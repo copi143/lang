@@ -1,0 +1,209 @@
+grammar Lang;
+
+@header { package lang.parse.antlr; }
+
+/*
+ * 第一版编译器实现子集：fun/act、val/var/mut、struct/enum、if/for、T or E。
+ * 完整语义见仓库根目录 example.g4。
+ */
+
+program: decl* EOF;
+
+decl
+    : defDecl
+    | funDecl
+    | actDecl
+    | structDecl
+    | enumDecl
+    | markDecl
+    ;
+
+markDecl: MARK NAME;
+
+defDecl
+    : DEF NAME ':' type '=' expr
+    | DEF NAME genericParams? paramList (ARROW type)? block
+    ;
+
+funDecl: FUN NAME genericParams? paramList? (ARROW type)? block;
+actDecl: ACT NAME genericParams? paramList? (ARROW type)? block;
+
+genericParams: '<' NAME (',' NAME)* '>';
+
+paramList: '(' (param (',' param)*)? ')';
+
+param
+    : VAR NAME ':' type
+    | MUT NAME ':' type
+    | NAME ':' type
+    ;
+
+structDecl: STRUCT NAME genericParams? '{' field* '}';
+field: NAME ':' type;
+
+enumDecl: ENUM NAME genericParams? '{' (variant (',' variant)* ','?)? '}';
+variant: NAME ('(' type ')')?;
+
+type: typePrimary (OR typePrimary)?;
+
+typePrimary
+    : ADDR '<' type '>'
+    | '[' ']' type
+    | '[' arraySize ']' type
+    | '[' type ']'
+    | INT_TYPE
+    | UINT_TYPE
+    | FLOAT_TYPE
+    | BOOL
+    | STR
+    | CH
+    | NAME ('<' type (',' type)* '>')?
+    | '(' type ')'
+    ;
+
+arraySize: INT | NAME;
+
+block: '{' stmt* '}';
+
+stmt
+    : bindStmt
+    | assignStmt
+    | withStmt
+    | ifStmt
+    | forStmt
+    | whileStmt
+    | returnStmt
+    | expr
+    ;
+
+bindStmt
+    : VAL NAME (':' type)? '=' expr
+    | VAR NAME (':' type)? '=' expr
+    | MUT NAME (':' type)? '=' expr
+    ;
+
+assignStmt: lvalue '=' expr;
+
+lvalue
+    : NAME
+    | lvalue '.' NAME
+    | lvalue '[' expr ']'
+    | '*' unaryExpr
+    ;
+
+withStmt
+    : WITH PIN NAME block
+    | WITH NAME '=' PIN expr block
+    ;
+
+ifStmt: IF expr block (ELSE ifStmt | ELSE block)?;
+ifExpr: IF expr block (ELSE ifExpr | ELSE block)?;
+forStmt: FOR NAME IN expr ('..' expr)? block;
+whileStmt: WHILE expr block;
+returnStmt: RETURN expr?;
+
+matchExpr: MATCH expr '{' matchArm* '}';
+matchArm: pattern '=>' expr;
+pattern
+    : INT
+    | NAME ('(' pattern ')')?
+    ;
+
+expr: catchExpr;
+catchExpr: orExpr (OR expr)*;
+orExpr: andExpr (OROR andExpr)*;
+andExpr: eqExpr (AND eqExpr)*;
+eqExpr: relExpr (('==' | '!=') relExpr)*;
+relExpr: addExpr (('<' | '>' | '<=' | '>=') addExpr)*;
+addExpr: mulExpr (('+' | '-') mulExpr)*;
+mulExpr: unaryExpr (('*' | '/') unaryExpr)*;
+
+unaryExpr
+    : '&' unaryExpr
+    | '-' unaryExpr
+    | '*' unaryExpr
+    | postfixExpr
+    ;
+
+postfixExpr: primary postfixOp*;
+
+postfixOp
+    : '.' NAME
+    | '[' expr ']'
+    | argList
+    | AS type
+    ;
+
+primary
+    : INT
+    | FLOAT
+    | STRING
+    | CHAR
+    | TRUE
+    | FALSE
+    | NAME ('<' type (',' type)* '>')? '{' (fieldInit (',' fieldInit)*)? '}'
+    | NAME
+    | matchExpr
+    | ifExpr
+    | FAIL ({$FAIL.line == _input.LT(1).getLine()}? expr)?
+    | '(' expr ')'
+    | block
+    ;
+
+fieldInit: NAME ':' expr;
+argList: '(' (expr (',' expr)*)? ')';
+
+DEF: 'def';
+FUN: 'fun';
+ACT: 'act';
+
+VAL: 'val';
+VAR: 'var';
+MUT: 'mut';
+
+STRUCT: 'struct';
+ENUM: 'enum';
+MARK: 'mark';
+
+IF: 'if';
+ELSE: 'else';
+FOR: 'for';
+WHILE: 'while';
+IN: 'in';
+MATCH: 'match';
+RETURN: 'return';
+FAIL: 'fail';
+WITH: 'with';
+PIN: 'pin';
+TRUE: 'true';
+FALSE: 'false';
+BOOL: 'bool';
+STR: 'string';
+CH: 'char';
+ADDR: 'Addr';
+AS: 'as';
+
+AND: '&&';
+OROR: '||';
+OR: 'or';
+
+ARROW: '->';
+
+INT_TYPE: 'i' DIGIT+;
+UINT_TYPE: 'u' DIGIT+;
+FLOAT_TYPE: 'f' DIGIT+;
+
+NAME: (LETTER | '_') (LETTER | DIGIT | '_')*;
+
+INT: DIGIT+ ('_' [iu] DIGIT+)?;
+FLOAT: DIGIT+ '.' DIGIT+ ('_' 'f' DIGIT+)?;
+
+STRING: '"' (~["\\\r\n] | '\\' .)* '"';
+CHAR: '\'' (~['\\\r\n] | '\\' .) '\'';
+
+WS: [ \t\r\n]+ -> channel(HIDDEN);
+LINE_COMMENT: '//' ~[\r\n]* -> channel(HIDDEN);
+BLOCK_COMMENT: '/*' .*? '*/' -> channel(HIDDEN);
+
+fragment DIGIT: [0-9];
+fragment LETTER: [a-zA-Z];

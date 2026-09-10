@@ -1,0 +1,10 @@
+[versions]
+kotlin = "2.4.20"
+antlr = "4.13.2"
+
+[libraries]
+antlr-tool = { module = "org.antlr:antlr4", version.ref = "antlr" }
+antlr-runtime = { module = "org.antlr:antlr4-runtime", version.ref = "antlr" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

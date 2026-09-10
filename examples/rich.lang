@@ -1,0 +1,36 @@
+def N: i32 = 10
+
+enum Opt {
+    none,
+    some(i32)
+}
+
+fun fib(n: i32) -> i32 {
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fun unwrap(x: Opt) -> i32 {
+    return match x {
+        none => 0
+        some(v) => v
+    }
+}
+
+act main() -> i32 {
+    var s = 0
+    for i in 0..N {
+        s = s + i
+    }
+    print(s)
+    print(fib(10))
+    print(unwrap(some(7)))
+    print(unwrap(none))
+    val flag: bool = true
+    if flag {
+        print(1)
+    }
+    return 0
+}

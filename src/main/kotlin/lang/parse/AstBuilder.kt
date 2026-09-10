@@ -1,0 +1,335 @@
+package lang.parse
+
+import lang.ast.*
+import lang.diag.Span
+import lang.parse.antlr.LangParser
+import org.antlr.v4.runtime.ParserRuleContext
+import org.antlr.v4.runtime.Token
+import org.antlr.v4.runtime.tree.TerminalNode
+
+class AstBuilder {
+    fun build(ctx: LangParser.ProgramContext): Program =
+        Program(ctx.decl().map { decl(it) }, span(ctx))
+
+    private fun decl(ctx: LangParser.DeclContext): Decl = when {
+        ctx.defDecl() != null -> defDecl(ctx.defDecl())
+        ctx.funDecl() != null -> fn(ctx.funDecl().NAME(), Color.Fun, ctx.funDecl().genericParams(), ctx.funDecl().paramList(), ctx.funDecl().type(), ctx.funDecl().block())
+        ctx.actDecl() != null -> fn(ctx.actDecl().NAME(), Color.Act, ctx.actDecl().genericParams(), ctx.actDecl().paramList(), ctx.actDecl().type(), ctx.actDecl().block())
+        ctx.structDecl() != null -> struct(ctx.structDecl())
+        ctx.enumDecl() != null -> enumDecl(ctx.enumDecl())
+        ctx.markDecl() != null -> MarkDecl(ctx.markDecl().NAME().text, span(ctx.markDecl()))
+        else -> UnsupportedDecl("<unknown>", "未知声明", span(ctx))
+    }
+
+    private fun defDecl(ctx: LangParser.DefDeclContext): Decl {
+        if (ctx.paramList() != null) {
+            return UnsupportedDecl(ctx.NAME().text, "def 函数第一版未实现", span(ctx))
+        }
+        return DefConstDecl(ctx.NAME().text, type(ctx.type()), expr(ctx.expr()), span(ctx))
+    }
+
+    private fun fn(
+        name: TerminalNode,
+        color: Color,
+        generics: LangParser.GenericParamsContext?,
+        params: LangParser.ParamListContext?,
+        ret: LangParser.TypeContext?,
+        body: LangParser.BlockContext,
+    ): Decl {
+        if (generics != null) {
+            return UnsupportedDecl(name.text, "泛型第一版未实现", span(name.symbol))
+        }
+        return FunDecl(
+            color = color,
+            name = name.text,
+            params = params?.param()?.map { param(it) } ?: emptyList(),
+            returnType = ret?.let { type(it) },
+            body = block(body),
+            span = span(name.symbol),
+        )
+    }
+
+    private fun param(ctx: LangParser.ParamContext): Param {
+        val kind = when {
+            ctx.VAR() != null -> BindKind.Var
+            ctx.MUT() != null -> BindKind.Mut
+            else -> BindKind.Val
+        }
+        return Param(kind, ctx.NAME().text, type(ctx.type()), span(ctx))
+    }
+
+    private fun struct(ctx: LangParser.StructDeclContext): Decl {
+        if (ctx.genericParams() != null) {
+            return UnsupportedDecl(ctx.NAME().text, "泛型第一版未实现", span(ctx))
+        }
+        return StructDecl(
+            name = ctx.NAME().text,
+            fields = ctx.field().map { FieldDecl(it.NAME().text, type(it.type()), span(it)) },
+            span = span(ctx),
+        )
+    }
+
+    private fun enumDecl(ctx: LangParser.EnumDeclContext): Decl {
+        if (ctx.genericParams() != null) {
+            return UnsupportedDecl(ctx.NAME().text, "泛型第一版未实现", span(ctx))
+        }
+        return EnumDecl(
+            name = ctx.NAME().text,
+            variants = ctx.variant().map {
+                VariantDecl(it.NAME().text, it.type()?.let { t -> type(t) }, span(it))
+            },
+            span = span(ctx),
+        )
+    }
+
+    private fun block(ctx: LangParser.BlockContext): Block =
+        Block(ctx.stmt().map { stmt(it) }, span(ctx))
+
+    private fun stmt(ctx: LangParser.StmtContext): Stmt = when {
+        ctx.bindStmt() != null -> bind(ctx.bindStmt())
+        ctx.assignStmt() != null -> AssignStmt(lvalue(ctx.assignStmt().lvalue()), expr(ctx.assignStmt().expr()), span(ctx))
+        ctx.withStmt() != null -> UnsupportedStmt("pin/with 第一版未实现", span(ctx))
+        ctx.ifStmt() != null -> ifStmt(ctx.ifStmt())
+        ctx.forStmt() != null -> ForStmt(
+            ctx.forStmt().NAME().text,
+            expr(ctx.forStmt().expr(0)),
+            ctx.forStmt().expr().getOrNull(1)?.let { expr(it) },
+            block(ctx.forStmt().block()),
+            span(ctx),
+        )
+        ctx.whileStmt() != null -> WhileStmt(expr(ctx.whileStmt().expr()), block(ctx.whileStmt().block()), span(ctx))
+        ctx.returnStmt() != null -> ReturnStmt(ctx.returnStmt().expr()?.let { expr(it) }, span(ctx))
+        ctx.expr() != null -> ExprStmt(expr(ctx.expr()), span(ctx))
+        else -> UnsupportedStmt("未知语句", span(ctx))
+    }
+
+    private fun bind(ctx: LangParser.BindStmtContext): BindStmt {
+        val kind = when {
+            ctx.VAL() != null -> BindKind.Val
+            ctx.VAR() != null -> BindKind.Var
+            else -> BindKind.Mut
+        }
+        return BindStmt(kind, ctx.NAME().text, ctx.type()?.let { type(it) }, expr(ctx.expr()), span(ctx))
+    }
+
+    private fun ifStmt(ctx: LangParser.IfStmtContext): IfStmt {
+        val elseBlock = when {
+            ctx.ifStmt() != null -> Block(listOf(ifStmt(ctx.ifStmt())), span(ctx.ifStmt()))
+            ctx.block().size > 1 -> block(ctx.block(1))
+            else -> null
+        }
+        return IfStmt(expr(ctx.expr()), block(ctx.block(0)), elseBlock, span(ctx))
+    }
+
+    private fun lvalue(ctx: LangParser.LvalueContext): LValue = when {
+        ctx.NAME() != null && ctx.lvalue() == null -> NameLValue(ctx.NAME().text, span(ctx))
+        ctx.lvalue() != null && ctx.NAME() != null -> FieldLValue(lvalue(ctx.lvalue()), ctx.NAME().text, span(ctx))
+        ctx.lvalue() != null && ctx.expr() != null -> IndexLValue(lvalue(ctx.lvalue()), expr(ctx.expr()), span(ctx))
+        ctx.unaryExpr() != null -> DerefLValue(unary(ctx.unaryExpr()), span(ctx))
+        else -> NameLValue("<invalid>", span(ctx))
+    }
+
+    private fun type(ctx: LangParser.TypeContext): TypeAst {
+        val left = typePrimary(ctx.typePrimary(0))
+        if (ctx.OR() != null) return OrType(left, typePrimary(ctx.typePrimary(1)), span(ctx))
+        return left
+    }
+
+    private fun typePrimary(ctx: LangParser.TypePrimaryContext): TypeAst {
+        if (ctx.ADDR() != null) return AddrType(type(ctx.type(0)), span(ctx))
+        if (ctx.arraySize() != null) return ArrayType(ctx.arraySize().text, type(ctx.type(0)), span(ctx))
+        if (ctx.INT_TYPE() != null) return BuiltinType(ctx.INT_TYPE().text, span(ctx))
+        if (ctx.UINT_TYPE() != null) return BuiltinType(ctx.UINT_TYPE().text, span(ctx))
+        if (ctx.FLOAT_TYPE() != null) return BuiltinType(ctx.FLOAT_TYPE().text, span(ctx))
+        if (ctx.BOOL() != null) return BuiltinType("bool", span(ctx))
+        if (ctx.STR() != null) return BuiltinType("string", span(ctx))
+        if (ctx.CH() != null) return BuiltinType("char", span(ctx))
+        if (ctx.NAME() != null) {
+            val args = ctx.type().map { type(it) }
+            return NamedType(ctx.NAME().text, args, span(ctx))
+        }
+        if (ctx.type() != null && ctx.type().size == 1 && ctx.getChild(0).text == "(") {
+            return ParenType(type(ctx.type(0)), span(ctx))
+        }
+        val inner = type(ctx.type(0))
+        return if (ctx.getChild(1).text == "]") SliceType(inner, span(ctx)) else PtrType(inner, span(ctx))
+    }
+
+    private fun expr(ctx: LangParser.ExprContext): Expr = catchExpr(ctx.catchExpr())
+
+    private fun catchExpr(ctx: LangParser.CatchExprContext): Expr {
+        var acc = or(ctx.orExpr())
+        val rights = ctx.expr()
+        for (i in rights.indices) {
+            acc = CatchExpr(acc, expr(rights[i]), span(ctx.OR(i).symbol))
+        }
+        return acc
+    }
+
+    private fun or(ctx: LangParser.OrExprContext): Expr =
+        fold(ctx.andExpr().map { and(it) }, ctx.OROR().map { it.symbol }, BinOp.Or)
+
+    private fun and(ctx: LangParser.AndExprContext): Expr =
+        fold(ctx.eqExpr().map { eq(it) }, ctx.AND().map { it.symbol }, BinOp.And)
+
+    private fun eq(ctx: LangParser.EqExprContext): Expr {
+        val parts = ctx.relExpr().map { rel(it) }
+        if (parts.size == 1) return parts[0]
+        var acc = parts[0]
+        for (i in 1 until parts.size) {
+            val opTok = ctx.getChild(2 * i - 1) as TerminalNode
+            val op = if (opTok.text == "==") BinOp.Eq else BinOp.Ne
+            acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
+        }
+        return acc
+    }
+
+    private fun rel(ctx: LangParser.RelExprContext): Expr {
+        val parts = ctx.addExpr().map { add(it) }
+        if (parts.size == 1) return parts[0]
+        var acc = parts[0]
+        for (i in 1 until parts.size) {
+            val opTok = ctx.getChild(2 * i - 1) as TerminalNode
+            val op = when (opTok.text) {
+                "<" -> BinOp.Lt
+                "<=" -> BinOp.Le
+                ">" -> BinOp.Gt
+                else -> BinOp.Ge
+            }
+            acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
+        }
+        return acc
+    }
+
+    private fun add(ctx: LangParser.AddExprContext): Expr {
+        val parts = ctx.mulExpr().map { mul(it) }
+        if (parts.size == 1) return parts[0]
+        var acc = parts[0]
+        for (i in 1 until parts.size) {
+            val opTok = ctx.getChild(2 * i - 1) as TerminalNode
+            val op = if (opTok.text == "+") BinOp.Add else BinOp.Sub
+            acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
+        }
+        return acc
+    }
+
+    private fun mul(ctx: LangParser.MulExprContext): Expr {
+        val parts = ctx.unaryExpr().map { unary(it) }
+        if (parts.size == 1) return parts[0]
+        var acc = parts[0]
+        for (i in 1 until parts.size) {
+            val opTok = ctx.getChild(2 * i - 1) as TerminalNode
+            val op = if (opTok.text == "*") BinOp.Mul else BinOp.Div
+            acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
+        }
+        return acc
+    }
+
+    private fun unary(ctx: LangParser.UnaryExprContext): Expr {
+        if (ctx.postfixExpr() != null) return postfix(ctx.postfixExpr())
+        return when (ctx.getChild(0).text) {
+            "&" -> UnsupportedExpr("& 取地址第一版未实现", span(ctx))
+            "*" -> UnsupportedExpr("解引用第一版未实现", span(ctx))
+            else -> UnaryMinus(unary(ctx.unaryExpr()), span(ctx))
+        }
+    }
+
+    private fun postfix(ctx: LangParser.PostfixExprContext): Expr {
+        var acc = primary(ctx.primary())
+        for (op in ctx.postfixOp()) {
+            acc = when {
+                op.NAME() != null -> FieldExpr(acc, op.NAME().text, span(op))
+                op.argList() != null -> CallExpr(acc, op.argList().expr().map { expr(it) }, span(op))
+                op.expr() != null -> IndexExpr(acc, expr(op.expr()), span(op))
+                op.type() != null -> CastExpr(acc, type(op.type()), span(op))
+                else -> acc
+            }
+        }
+        return acc
+    }
+
+    private fun primary(ctx: LangParser.PrimaryContext): Expr = when {
+        ctx.INT() != null -> intLit(ctx.INT().text, span(ctx))
+        ctx.FLOAT() != null -> floatLit(ctx.FLOAT().text, span(ctx))
+        ctx.STRING() != null -> StringLit(unquote(ctx.STRING().text), span(ctx))
+        ctx.CHAR() != null -> CharLit(unquoteChar(ctx.CHAR().text), span(ctx))
+        ctx.TRUE() != null -> BoolLit(true, span(ctx))
+        ctx.FALSE() != null -> BoolLit(false, span(ctx))
+        ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
+        ctx.ifExpr() != null -> ifExpr(ctx.ifExpr())
+        ctx.FAIL() != null -> FailExpr(ctx.expr()?.let { expr(it) }, span(ctx))
+        ctx.NAME() != null && ctx.childCount > 1 -> NewExpr(
+            ctx.NAME().text,
+            ctx.fieldInit().map { it.NAME().text to expr(it.expr()) },
+            span(ctx),
+        )
+        ctx.expr() != null -> GroupExpr(expr(ctx.expr()), span(ctx))
+        ctx.block() != null -> BlockExpr(block(ctx.block()), span(ctx))
+        ctx.NAME() != null -> NameExpr(ctx.NAME().text, span(ctx))
+        else -> UnsupportedExpr("未知表达式", span(ctx))
+    }
+
+    private fun ifExpr(ctx: LangParser.IfExprContext): IfExpr {
+        val elseBlock = when {
+            ctx.ifExpr() != null -> Block(listOf(ExprStmt(ifExpr(ctx.ifExpr()), span(ctx.ifExpr()))), span(ctx.ifExpr()))
+            ctx.block().size > 1 -> block(ctx.block(1))
+            else -> null
+        }
+        return IfExpr(expr(ctx.expr()), block(ctx.block(0)), elseBlock, span(ctx))
+    }
+
+    private fun matchExpr(ctx: LangParser.MatchExprContext): Expr = MatchExpr(
+        expr(ctx.expr()),
+        ctx.matchArm().map { MatchArm(pattern(it.pattern()), expr(it.expr()), span(it)) },
+        span(ctx),
+    )
+
+    private fun pattern(ctx: LangParser.PatternContext): Pattern = when {
+        ctx.INT() != null -> IntPattern(ctx.INT().text.toLong(), span(ctx))
+        ctx.NAME() != null && ctx.NAME().text == "_" && ctx.pattern() == null -> WildcardPattern(span(ctx))
+        ctx.NAME() != null -> NamePattern(ctx.NAME().text, ctx.pattern()?.let { pattern(it) }, span(ctx))
+        else -> WildcardPattern(span(ctx))
+    }
+
+    private fun fold(parts: List<Expr>, ops: List<Token>, op: BinOp): Expr {
+        if (parts.size == 1) return parts[0]
+        var acc = parts[0]
+        for (i in 1 until parts.size) {
+            acc = BinaryExpr(op, acc, parts[i], span(ops[i - 1]))
+        }
+        return acc
+    }
+
+    private fun intLit(raw: String, span: Span): IntLit {
+        val parts = raw.split('_', limit = 2)
+        return IntLit(parts[0].toLong(), parts.getOrNull(1), span)
+    }
+
+    private fun floatLit(raw: String, span: Span): FloatLit {
+        val parts = raw.split('_', limit = 2)
+        return FloatLit(parts[0].toDouble(), parts.getOrNull(1), span)
+    }
+
+    private fun unquoteChar(raw: String): Int {
+        val inner = raw.substring(1, raw.length - 1)
+        if (inner.startsWith("\\") && inner.length >= 2) {
+            return when (inner[1]) {
+                'n' -> '\n'.code
+                't' -> '\t'.code
+                'r' -> '\r'.code
+                '0' -> 0
+                '\'' -> '\''.code
+                '"' -> '"'.code
+                '\\' -> '\\'.code
+                else -> inner[1].code
+            }
+        }
+        return inner.codePointAt(0)
+    }
+
+    private fun unquote(raw: String): String =
+        raw.substring(1, raw.length - 1).replace("\\\"", "\"").replace("\\n", "\n")
+
+    private fun span(ctx: ParserRuleContext): Span = span(ctx.start)
+    private fun span(token: Token): Span = Span(token.line, token.charPositionInLine)
+}

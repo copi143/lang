@@ -1,0 +1,91 @@
+enum CalcErr {
+    Empty,
+    BadChar,
+    DivZero,
+    BadExpr
+}
+
+struct ListI32 {
+    buf: []i32
+    len: i32
+}
+
+fun push(var xs: ListI32, x: i32) {
+    val cap = len(xs.buf)
+    if xs.len >= cap {
+        val n = if cap == 0 { 4 } else { cap * 2 }
+        var nbuf = array(n)
+        for i in 0..xs.len {
+            nbuf[i] = xs.buf[i]
+        }
+        xs.buf = nbuf
+    }
+    xs.buf[xs.len] = x
+    xs.len = xs.len + 1
+}
+
+fun pop(var xs: ListI32) -> i32 or CalcErr {
+    if xs.len == 0 {
+        fail Empty
+    }
+    xs.len = xs.len - 1
+    return xs.buf[xs.len]
+}
+
+fun eval(s: string) -> i32 or CalcErr {
+    var st = ListI32 { buf: array(8), len: 0 }
+    var n = 0
+    var inNum = false
+    for i in 0..len(s) {
+        val b = s[i]
+        if b >= '0' && b <= '9' {
+            n = n * 10 + (b as i32 - 48)
+            inNum = true
+        } else {
+            if inNum {
+                push(st, n)
+                n = 0
+                inNum = false
+            }
+            if b == ' ' {
+            } else if b == '+' {
+                val y = pop(st) or fail
+                val x = pop(st) or fail
+                push(st, x + y)
+            } else if b == '-' {
+                val y = pop(st) or fail
+                val x = pop(st) or fail
+                push(st, x - y)
+            } else if b == '*' {
+                val y = pop(st) or fail
+                val x = pop(st) or fail
+                push(st, x * y)
+            } else if b == '/' {
+                val y = pop(st) or fail
+                val x = pop(st) or fail
+                if y == 0 {
+                    fail DivZero
+                }
+                push(st, x / y)
+            } else {
+                fail BadChar
+            }
+        }
+    }
+    if inNum {
+        push(st, n)
+    }
+    if st.len != 1 {
+        fail BadExpr
+    }
+    return pop(st) or fail
+}
+
+act main -> i32 {
+    print(eval("3 4 + 2 *") or -1)
+    print(eval("12 3 2 * +") or -1)
+    print(eval("10 0 /") or -1)
+    print(eval("+") or -1)
+    print(eval("1 2") or -1)
+    return 0
+}

@@ -1,0 +1,26 @@
+fun sort(var xs: []i32) {
+    val n = len(xs)
+    for i in 0..n {
+        for j in 0..(n - 1) {
+            if xs[j] > xs[j + 1] {
+                val t = xs[j]
+                xs[j] = xs[j + 1]
+                xs[j + 1] = t
+            }
+        }
+    }
+}
+
+act main -> i32 {
+    var xs = array(5)
+    xs[0] = 3
+    xs[1] = 1
+    xs[2] = 4
+    xs[3] = 1
+    xs[4] = 5
+    sort(xs)
+    for x in xs {
+        print(x)
+    }
+    return 0
+}

@@ -1,0 +1,16 @@
+act main -> i32 {
+    var xs = array(3)
+    xs[0] = 10
+    xs[1] = 20
+    xs[2] = 30
+    var sum = 0
+    for x in xs {
+        sum = sum + x
+        print(x)
+    }
+    print(sum)
+    for c in "ab" {
+        print(c)
+    }
+    return 0
+}

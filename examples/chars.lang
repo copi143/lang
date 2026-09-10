@@ -1,0 +1,10 @@
+act main -> i32 {
+    val a = 'A'
+    val z = 'z'
+    print(a)
+    print(z)
+    print(codepoint(a))
+    print(codepoint(z))
+    print(if a == 'A' && z == 'z' { 1 } else { 0 })
+    return 0
+}

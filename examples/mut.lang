@@ -1,0 +1,13 @@
+struct Point {
+    x: i32
+    y: i32
+}
+
+act main() -> i32 {
+    mut a = Point { x: 1, y: 2 }
+    mut b = a
+    b.x = 10
+    print(a.x)
+    print(b.x)
+    return 0
+}

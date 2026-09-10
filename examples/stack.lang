@@ -1,0 +1,35 @@
+struct ListI32 {
+    buf: []i32
+    len: i32
+}
+
+fun push(var xs: ListI32, x: i32) {
+    val cap = len(xs.buf)
+    if xs.len >= cap {
+        val n = if cap == 0 { 4 } else { cap * 2 }
+        var nbuf = array(n)
+        for i in 0..xs.len {
+            nbuf[i] = xs.buf[i]
+        }
+        xs.buf = nbuf
+    }
+    xs.buf[xs.len] = x
+    xs.len = xs.len + 1
+}
+
+fun pop(var xs: ListI32) -> i32 {
+    xs.len = xs.len - 1
+    return xs.buf[xs.len]
+}
+
+act main -> i32 {
+    var st = ListI32 { buf: array(4), len: 0 }
+    push(st, 1)
+    push(st, 2)
+    push(st, 3)
+    print(pop(st))
+    print(pop(st))
+    print(st.len)
+    print(pop(st))
+    return 0
+}
