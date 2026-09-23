@@ -19,6 +19,7 @@ class Uniq(
     private val program: Program,
     private val moves: Set<NameExpr> = emptySet(),
     private val failPlans: Map<FunDecl, FailOrder.Plan> = emptyMap(),
+    private val flat: Set<String> = emptySet(),
 ) {
     private enum class State { Uniq, Shared }
 
@@ -54,10 +55,14 @@ class Uniq(
         return Result(normal, unique)
     }
 
+    // flat struct 是纯值，无 rc，不属于对象世界
+    private fun isTrackable(ast: TypeAst?): Boolean =
+        isObjAst(ast, markNames) && (unwrapTypeAst(ast) as? NamedType)?.name !in flat
+
     // 非 failable 收 var 对象参数的函数直接克隆；
     // failable 只有在「写之后不会失败」（无回滚压力）时才克隆唯一版本
     private fun needsUniqueVariant(decl: FunDecl): Boolean {
-        val hasVarObj = decl.params.any { it.kind == BindKind.Var && isObjAst(it.type, markNames) }
+        val hasVarObj = decl.params.any { it.kind == BindKind.Var && isTrackable(it.type) }
         if (!hasVarObj) return false
         if (unwrapTypeAst(decl.returnType) !is OrType) return true
         return failPlans[decl]?.violation == false
@@ -80,7 +85,7 @@ class Uniq(
         scopes.clear()
         scopes.addLast(mutableMapOf())
         for (p in decl.params) {
-            if (!isObjAst(p.type, markNames)) continue
+            if (!isTrackable(p.type)) continue
             val st = if (p.kind == BindKind.Var &&
                 (varParamsUnique || (failable && cloneAtEntry(decl)))
             ) State.Uniq else State.Shared

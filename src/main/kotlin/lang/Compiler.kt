@@ -7,6 +7,7 @@ import lang.parse.Load
 import lang.sema.Check
 import lang.sema.FailOrder
 import lang.sema.LastUse
+import lang.sema.Layout
 import lang.sema.Uniq
 import java.nio.file.Path
 import kotlin.io.path.readText
@@ -20,8 +21,15 @@ class Compiler {
         Check(diagnostics).check(program)
         diagnostics.check()
         val moves = LastUse(program).analyze()
-        val failPlans = FailOrder(program).analyze()
-        return CEmitter(program, Uniq(program, moves, failPlans).analyze(), moves, failPlans).emit()
+        val layout = Layout(program)
+        val failPlans = FailOrder(program, layout.flat).analyze()
+        return CEmitter(
+            program,
+            Uniq(program, moves, failPlans, layout.flat).analyze(),
+            moves,
+            failPlans,
+            layout.flat,
+        ).emit()
     }
 
     fun compileToBinary(sourceFile: Path, output: Path, keepC: Path? = null) {

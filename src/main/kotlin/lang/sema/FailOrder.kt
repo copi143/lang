@@ -14,7 +14,7 @@ import java.util.IdentityHashMap
  *
  * 决策：violation → 入口 rt_clone（失败丢副本）；否则入口 rt_retain + 按需分裂。
  */
-class FailOrder(private val program: Program) {
+class FailOrder(private val program: Program, private val flat: Set<String> = emptySet()) {
     class Plan(val hasWrite: Boolean, val violation: Boolean)
 
     private class Acc {
@@ -25,6 +25,9 @@ class FailOrder(private val program: Program) {
 
     private val funDecls = program.decls.filterIsInstance<FunDecl>().associateBy { it.name }
     private val markNames = program.decls.filterIsInstance<MarkDecl>().map { it.name }.toSet()
+
+    private fun isFlat(ast: TypeAst?): Boolean =
+        (unwrapTypeAst(ast) as? NamedType)?.name in flat
     private var varObjParams = setOf<String>()
 
     fun analyze(): Map<FunDecl, Plan> {
@@ -32,7 +35,7 @@ class FailOrder(private val program: Program) {
         for (decl in program.decls.filterIsInstance<FunDecl>()) {
             if (unwrapTypeAst(decl.returnType) !is OrType) continue
             varObjParams = decl.params
-                .filter { it.kind == BindKind.Var && isObjAst(it.type, markNames) }
+                .filter { it.kind == BindKind.Var && isObjAst(it.type, markNames) && !isFlat(it.type) }
                 .map { it.name }.toSet()
             if (varObjParams.isEmpty()) continue
             val acc = Acc()
@@ -183,7 +186,7 @@ class FailOrder(private val program: Program) {
         val fn = funDecls[name] ?: return
         // 把 var 对象参数传给其它函数的 var/mut 对象参数 = 对它的写
         fn.params.forEachIndexed { i, p ->
-            if (i >= args.size || p.kind == BindKind.Val || !isObjAst(p.type, markNames)) return@forEachIndexed
+            if (i >= args.size || p.kind == BindKind.Val || !isObjAst(p.type, markNames) || isFlat(p.type)) return@forEachIndexed
             val a = unwrapName(args[i])
             if (a != null && a.name in varObjParams) acc.hasWrite = true
         }

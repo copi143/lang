@@ -2,31 +2,35 @@ package lang.emit
 
 import lang.ast.*
 import lang.sema.Uniq
+import lang.sema.unwrapTypeAst
 
 class CEmitter(
     private val program: Program,
     private val analysis: Uniq.Result,
     private val moves: Set<NameExpr> = emptySet(),
     private val failPlans: Map<FunDecl, lang.sema.FailOrder.Plan> = emptyMap(),
+    private val flat: Set<String> = emptySet(),
 ) {
-    private enum class Repr { I32, I64, U8, F64, Bool, Char, Obj, Unit, Res }
+    private enum class Repr { I32, I64, U8, F64, Bool, Char, Obj, Unit, Res, Flat }
 
     private val body = StringBuilder()
     private var tmp = 0
     private val structFields = linkedMapOf<String, List<Pair<String, Repr>>>()
     private val structIds = mutableMapOf<String, Int>()
+    private val enumNames = mutableSetOf<String>()
     private val enumNFields = mutableMapOf<String, Int>()
     private val variantInfo = mutableMapOf<String, Triple<String, Int, Boolean>>()
     private val constI32 = mutableMapOf<String, Long>()
     private val funDecls = mutableMapOf<String, FunDecl>()
     private val markNames = mutableSetOf<String>()
-    private val resultStructs = linkedMapOf<String, Pair<Repr, Repr>>()
+    private val resultStructs = linkedMapOf<String, Pair<SemaType, SemaType>>()
     private val indentStack = ArrayDeque<String>().apply { add("") }
     private val scope = ArrayDeque<MutableList<Pair<String, Repr>>>()
     private var currentFun: FunDecl? = null
     private var failable = false
     private var varObjParams = listOf<String>()
     private var varScalarParams = listOf<String>()
+    private var varFlatParams = listOf<String>()
     private var currentAssign: AssignStmt? = null
     private var curAnalysis: Uniq.FnAnalysis = Uniq.FnAnalysis(emptySet(), emptySet())
 
@@ -56,6 +60,7 @@ class CEmitter(
                 }
                 is EnumDecl -> {
                     val n = if (decl.variants.any { it.payload != null }) 2 else 1
+                    enumNames += decl.name
                     enumNFields[decl.name] = n
                     structIds[decl.name] = id++
                     decl.variants.forEachIndexed { i, v ->
@@ -77,12 +82,18 @@ class CEmitter(
     }
 
     private fun prototypes(): String = buildString {
+        for ((name, fields) in structFields) {
+            if (name !in flat) continue
+            append("typedef struct $name {\n")
+            for ((fname, r) in fields) append("    ${scalarC(r)} $fname;\n")
+            append("} $name;\n")
+        }
         for ((name, parts) in resultStructs) {
             val (ok, err) = parts
             append("typedef struct $name {\n")
             append("    int32_t ok;\n")
-            append("    ${scalarC(ok)} value;\n")
-            append("    ${scalarC(err)} error;\n")
+            append("    ${resFieldC(ok)} value;\n")
+            append("    ${resFieldC(err)} error;\n")
             append("} $name;\n")
         }
         for (decl in program.decls.filterIsInstance<FunDecl>()) {
@@ -111,6 +122,7 @@ class CEmitter(
 
     private fun paramC(p: Param): String = when {
         isVarObj(p) -> "Obj** p_${p.name}"
+        isVarFlat(p) -> "${cType(p.type)}* p_${p.name}"
         isVarScalar(p) -> "${cType(p.type)}* p_${p.name}"
         else -> "${cType(p.type)} ${local(p.name)}"
     }
@@ -121,10 +133,13 @@ class CEmitter(
     private fun isVarObj(p: Param): Boolean =
         isInout(p) && repr(p.type) == Repr.Obj
 
+    private fun isVarFlat(p: Param): Boolean =
+        isInout(p) && repr(p.type) == Repr.Flat
+
     private fun isVarScalar(p: Param): Boolean {
         if (!isInout(p)) return false
         val r = repr(p.type)
-        return r != Repr.Obj && r != Repr.Unit && r != Repr.Res
+        return r != Repr.Obj && r != Repr.Unit && r != Repr.Res && r != Repr.Flat
     }
 
     private fun emitCMain() {
@@ -134,6 +149,10 @@ class CEmitter(
             when (repr(main.returnType)) {
                 Repr.I32, Repr.I64, Repr.U8, Repr.F64, Repr.Char -> line("return (int)${cName("main")}();")
                 Repr.Unit -> {
+                    line("${cName("main")}();")
+                    line("return 0;")
+                }
+                Repr.Flat -> {
                     line("${cName("main")}();")
                     line("return 0;")
                 }
@@ -157,6 +176,7 @@ class CEmitter(
         failable = failableOf(decl)
         varObjParams = decl.params.filter { isVarObj(it) }.map { it.name }
         varScalarParams = decl.params.filter { isVarScalar(it) }.map { it.name }
+        varFlatParams = decl.params.filter { isVarFlat(it) }.map { it.name }
         line("${funSig(decl, cname)} {")
         indent {
             scope.clear()
@@ -166,6 +186,9 @@ class CEmitter(
                     failable && cloneAtEntry -> line("Obj* ${local(p.name)} = rt_clone(*p_${p.name});")
                     else -> line("Obj* ${local(p.name)} = rt_retain(*p_${p.name});")
                 }
+            }
+            for (p in decl.params.filter { isVarFlat(it) }) {
+                line("${cType(p.type)} ${local(p.name)} = *p_${p.name};")
             }
             for (p in decl.params.filter { isVarScalar(it) }) {
                 line("${cType(p.type)} ${local(p.name)} = *p_${p.name};")
@@ -182,6 +205,7 @@ class CEmitter(
         curAnalysis = Uniq.FnAnalysis(emptySet(), emptySet())
         varObjParams = emptyList()
         varScalarParams = emptyList()
+        varFlatParams = emptyList()
         failable = false
     }
 
@@ -280,7 +304,7 @@ class CEmitter(
                 if (valueTy is SemaType.Or) line("$t = ${v!!.code};")
                 else {
                     line("$t.ok = 1;")
-                    if (v != null && parts.first != Repr.Unit) line("$t.value = ${v.code};")
+                    if (v != null && parts.first != SemaType.Unit) line("$t.value = ${v.code};")
                 }
                 writebackVarParams(success = true)
             } else {
@@ -311,6 +335,9 @@ class CEmitter(
             }
         }
         if (!failable || success) {
+            for (name in varFlatParams) {
+                line("*p_$name = ${local(name)};")
+            }
             for (name in varScalarParams) {
                 line("*p_$name = ${local(name)};")
             }
@@ -327,6 +354,11 @@ class CEmitter(
             }
             is FieldLValue -> {
                 val root = rootNameLValue(t)
+                if (isFlatRoot(root)) {
+                    val v = emitExpr(stmt.value, own = true)
+                    line("${local(root.name)}.${t.field} = ${v.code};")
+                    return
+                }
                 if (rootKind(root) == BindKind.Var && needCow()) {
                     line("${local(root.name)} = rt_cow(${local(root.name)});")
                 }
@@ -354,6 +386,9 @@ class CEmitter(
             else -> Unit
         }
     }
+
+    private fun isFlatRoot(root: NameLValue): Boolean =
+        (root.symbol?.type as? SemaType.Struct)?.name in flat
 
     private fun mixedStruct(root: NameLValue): Boolean {
         val ty = root.symbol?.type as? SemaType.Struct ?: return false
@@ -582,6 +617,9 @@ class CEmitter(
             SemaType.ArrayI32, SemaType.Str -> "rt_i32_array_eq(${l.code}, ${r.code})"
             is SemaType.Struct -> {
                 val fields = structFields[ty.name]!!
+                if (ty.name in flat) {
+                    fields.joinToString(" && ") { (name, _) -> "((${l.code}).$name == (${r.code}).$name)" }.ifEmpty { "1" }
+                } else {
                 val mixed = fields.any { it.second == Repr.Obj }
                 fields.indices.joinToString(" && ") { i ->
                     when (fields[i].second) {
@@ -592,6 +630,7 @@ class CEmitter(
                         }
                     }
                 }.ifEmpty { "1" }
+                }
             }
             is SemaType.Enum -> {
                 val n = enumNFields[ty.name]!!
@@ -741,6 +780,9 @@ class CEmitter(
             else if (p != null && isVarObj(p)) {
                 val n = if (arg is GroupExpr) arg.inner else arg
                 V("&${local((n as NameExpr).name)}", Repr.Obj, release = false)
+            } else if (p != null && isVarFlat(p)) {
+                val n = if (arg is GroupExpr) arg.inner else arg
+                V("&${local((n as NameExpr).name)}", Repr.Flat, release = false)
             } else if (p != null && isVarScalar(p)) {
                 val n = if (arg is GroupExpr) arg.inner else arg
                 V("&${local((n as NameExpr).name)}", repr(p.type), release = false)
@@ -835,6 +877,9 @@ class CEmitter(
         val fields = structFields[st.name]!!
         val index = fields.indexOfFirst { it.first == expr.field }
         val fieldRepr = fields[index].second
+        if (st.name in flat) {
+            return V("(${recv.code}).${expr.field}", fieldRepr)
+        }
         val mixed = fields.any { it.second == Repr.Obj }
         if (fieldRepr == Repr.Obj) {
             val code = "rt_slot_obj(${recv.code}, $index)"
@@ -848,11 +893,17 @@ class CEmitter(
     }
 
     private fun emitNew(expr: NewExpr): V {
-        val id = structIds[expr.typeName]!!
         val fields = structFields[expr.typeName]!!
+        val values = expr.fields.associate { it.first to emitExpr(it.second, own = true) }
+        if (expr.typeName in flat) {
+            val t = "t${tmp++}"
+            val init = fields.joinToString(", ") { (name, _) -> values[name]!!.code }
+            line("${expr.typeName} $t = { $init };")
+            return V(t, Repr.Flat)
+        }
+        val id = structIds[expr.typeName]!!
         val mixed = fields.any { it.second == Repr.Obj }
         val obj = "t${tmp++}"
-        val values = expr.fields.associate { it.first to emitExpr(it.second, own = true) }
         if (mixed) {
             var mask = 0
             fields.forEachIndexed { i, (_, r) -> if (r == Repr.Obj) mask = mask or (1 shl i) }
@@ -915,7 +966,8 @@ class CEmitter(
         SemaType.Char -> Repr.Char
         SemaType.Unit, is SemaType.Mark -> Repr.Unit
         is SemaType.Or -> Repr.Res
-        SemaType.ArrayI32, SemaType.Str, is SemaType.Struct, is SemaType.Enum -> Repr.Obj
+        is SemaType.Struct -> if (ty.name in flat) Repr.Flat else Repr.Obj
+        SemaType.ArrayI32, SemaType.Str, is SemaType.Enum -> Repr.Obj
         else -> Repr.Obj
     }
 
@@ -937,30 +989,63 @@ class CEmitter(
         is BuiltinType if ast.name == "string" -> Repr.Obj
         is NamedType if ast.name == "string" -> Repr.Obj
         is NamedType if ast.name in markNames -> Repr.Unit
+        is NamedType if ast.name in flat -> Repr.Flat
         else -> Repr.Obj
     }
 
-    private fun orParts(ast: TypeAst?): Pair<Repr, Repr>? = when (ast) {
+    private fun orParts(ast: TypeAst?): Pair<SemaType, SemaType>? = when (ast) {
         is ParenType -> orParts(ast.inner)
-        is OrType -> repr(ast.ok) to repr(ast.err)
+        is OrType -> semaOf(ast.ok) to semaOf(ast.err)
         else -> null
     }
 
-    private fun resName(ok: Repr, err: Repr): String {
-        val n = "Res_${tag(ok)}_${tag(err)}"
+    private fun semaOf(ast: TypeAst): SemaType = when (ast) {
+        is ParenType -> semaOf(ast.inner)
+        is OrType -> SemaType.Or(semaOf(ast.ok), semaOf(ast.err))
+        is BuiltinType -> when (ast.name) {
+            "i64" -> SemaType.I64
+            "u8" -> SemaType.U8
+            "f64" -> SemaType.F64
+            "bool" -> SemaType.Bool
+            "char" -> SemaType.Char
+            "string" -> SemaType.Str
+            else -> SemaType.I32
+        }
+        is NamedType -> when (ast.name) {
+            "i64" -> SemaType.I64
+            "u8" -> SemaType.U8
+            "f64" -> SemaType.F64
+            "bool" -> SemaType.Bool
+            "char" -> SemaType.Char
+            "string" -> SemaType.Str
+            "i32" -> SemaType.I32
+            in structFields.keys -> SemaType.Struct(ast.name)
+            in enumNames -> SemaType.Enum(ast.name)
+            in markNames -> SemaType.Mark(ast.name)
+            else -> SemaType.Unit
+        }
+        is SliceType -> SemaType.ArrayI32
+        else -> SemaType.Unit
+    }
+
+    private fun resName(ok: SemaType, err: SemaType): String {
+        val n = "Res_${resTag(ok)}_${resTag(err)}"
         resultStructs.putIfAbsent(n, ok to err)
         return n
     }
 
-    private fun tag(r: Repr): String = when (r) {
-        Repr.I32, Repr.Bool -> "i32"
-        Repr.Char -> "char"
-        Repr.I64 -> "i64"
-        Repr.U8 -> "u8"
-        Repr.F64 -> "f64"
-        Repr.Obj -> "obj"
-        else -> "i32"
+    private fun resTag(ty: SemaType): String = when (ty) {
+        SemaType.I32, SemaType.Bool, SemaType.Unit -> "i32"
+        SemaType.Char -> "char"
+        SemaType.I64 -> "i64"
+        SemaType.U8 -> "u8"
+        SemaType.F64 -> "f64"
+        is SemaType.Struct -> if (ty.name in flat) ty.name else "obj"
+        else -> "obj"
     }
+
+    private fun resFieldC(ty: SemaType): String =
+        if (ty is SemaType.Struct && ty.name in flat) ty.name else scalarC(repr(ty))
 
     private fun scalarC(r: Repr): String = when (r) {
         Repr.I32, Repr.Bool -> "int32_t"
@@ -979,14 +1064,18 @@ class CEmitter(
         SemaType.U8 -> "uint8_t"
         SemaType.F64 -> "double"
         SemaType.Unit -> "void"
-        is SemaType.Or -> resName(repr(ty.ok), repr(ty.err))
+        is SemaType.Or -> resName(ty.ok, ty.err)
+        is SemaType.Struct -> if (ty.name in flat) ty.name else "Obj*"
         else -> "Obj*"
     }
 
     private fun cType(ast: TypeAst?): String {
         val parts = orParts(ast)
         if (parts != null) return resName(parts.first, parts.second)
-        return scalarC(repr(ast)).let { if (repr(ast) == Repr.Unit) "void" else it }
+        val r = repr(ast)
+        if (r == Repr.Unit) return "void"
+        if (r == Repr.Flat) return (unwrapTypeAst(ast) as NamedType).name
+        return scalarC(r)
     }
 
     private data class V(val code: String, val repr: Repr, val release: Boolean = true)

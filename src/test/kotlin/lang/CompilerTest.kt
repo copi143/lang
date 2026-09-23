@@ -726,7 +726,7 @@ act main -> i32 { return 0 }
     }
 
     @Test
-    fun valAliasKeepsCow() {
+    fun valAliasFlatCopies() {
         val src = """
             struct Point { x: i32 y: i32 }
             act main() -> i32 {
@@ -739,7 +739,8 @@ act main -> i32 { return 0 }
             }
         """.trimIndent()
         val c = Compiler().emitC(src)
-        assertEquals(1, occurrences(c, "v_a = rt_cow"))
+        assertTrue("rt_cow" !in c.substringAfter("int32_t fn_main"))
+        assertTrue("v_a.x = 3;" in c)
         assertEquals("1\n3\n", runProgram(src))
     }
 
@@ -761,15 +762,17 @@ act main -> i32 { return 0 }
             }
         """.trimIndent()
         val c = Compiler().emitC(src)
-        assertTrue("fn_bump_uq(&v_p);" in c)
-        val uq = c.substringAfter("fn_bump_uq(Obj** p_p) {").substringBefore("\n}")
-        assertTrue("rt_clone" !in uq)
-        assertTrue("rt_cow" !in uq)
+        assertTrue("fn_bump_uq" !in c)
+        val body = c.substringAfter("Res_i32_obj fn_bump(Point* p_p) {").substringBefore("\n}")
+        assertTrue("Point v_p = *p_p;" in body)
+        assertTrue("rt_clone" !in body)
+        assertTrue("rt_cow" !in body)
+        assertTrue("*p_p = v_p;" in body)
         assertEquals("2\n3\n", runProgram(src))
     }
 
     @Test
-    fun failableWriteThenFailKeepsClone() {
+    fun failableFlatVarParamRollbackOnFail() {
         val src = """
             struct Point { x: i32 y: i32 }
             enum Err { boom }
@@ -779,6 +782,28 @@ act main -> i32 { return 0 }
             }
             act main() -> i32 {
                 var p = Point { x: 1, y: 2 }
+                print(bump(p) or 0)
+                print(p.x)
+                return 0
+            }
+        """.trimIndent()
+        val c = Compiler().emitC(src)
+        val body = c.substringAfter("Res_i32_obj fn_bump(Point* p_p) {").substringBefore("\n}")
+        assertTrue("Point v_p = *p_p;" in body)
+        assertEquals("0\n1\n", runProgram(src))
+    }
+
+    @Test
+    fun failableWriteThenFailKeepsClone() {
+        val src = """
+            struct Point { x: i32 y: i32 s: string }
+            enum Err { boom }
+            fun bump(var p: Point) -> i32 or Err {
+                p.x = p.x + 1
+                fail boom
+            }
+            act main() -> i32 {
+                var p = Point { x: 1, y: 2, s: "a" }
                 print(bump(p) or 0)
                 print(p.x)
                 return 0
@@ -811,7 +836,8 @@ act main -> i32 { return 0 }
             }
         """.trimIndent()
         val c = Compiler().emitC(src)
-        val body = c.substringAfter("Res_i32_obj fn_bump(Obj** p_p, int32_t v_n) {").substringBefore("\n}")
+        val body = c.substringAfter("Res_i32_obj fn_bump(Point* p_p, int32_t v_n) {").substringBefore("\n}")
+        assertTrue("Point v_p = *p_p;" in body)
         assertTrue("rt_clone" !in body)
         assertEquals("-1\n1\n7\n7\n", runProgram(src))
     }
@@ -1108,6 +1134,113 @@ act main -> i32 { return 0 }
         val c = Compiler().emitC(src)
         assertTrue("fn_set0(&v_a);" in c)
         assertEquals("0\n1\n", runProgram(src))
+    }
+
+    @Test
+    fun flatStructHasNoRuntimeCalls() {
+        val src = """
+            struct Point { x: i32 y: i32 }
+            fun move(var p: Point, dx: i32) {
+                p.x = p.x + dx
+            }
+            fun sum(p: Point) -> i32 { return p.x + p.y }
+            act main() -> i32 {
+                var a = Point { x: 1, y: 2 }
+                move(a, 10)
+                print(sum(a))
+                print(a.x)
+                return 0
+            }
+        """.trimIndent()
+        val c = Compiler().emitC(src)
+        assertTrue("typedef struct Point {" in c)
+        assertTrue("rt_new_record" !in c.substringAfter("int32_t fn_main(void) {"))
+        val move = c.substringAfter("void fn_move(Point* p_p, int32_t v_dx) {").substringBefore("\n}")
+        assertTrue("rt_retain" !in move)
+        assertTrue("rt_clone" !in move)
+        assertTrue("rt_cow" !in move)
+        assertTrue("*p_p = v_p;" in move)
+        assertEquals("13\n11\n", runProgram(src))
+    }
+
+    @Test
+    fun flatStructInOrReturn() {
+        val src = """
+            struct Point { x: i32 y: i32 }
+            enum Err { boom }
+            fun mk(n: i32) -> Point or Err {
+                if n < 0 { fail boom }
+                return Point { x: n, y: n }
+            }
+            act main() -> i32 {
+                val p = mk(3) or Point { x: 0, y: 0 }
+                print(p.x + p.y)
+                val q = mk(0 - 1) or Point { x: 9, y: 9 }
+                print(q.x)
+                return 0
+            }
+        """.trimIndent()
+        val c = Compiler().emitC(src)
+        assertTrue("Res_Point_obj" in c)
+        assertEquals("6\n9\n", runProgram(src))
+    }
+
+    @Test
+    fun nestedStructStaysBoxed() {
+        val src = """
+            struct Inner { x: i32 }
+            struct Outer { i: Inner y: i32 }
+            act main() -> i32 {
+                return 0
+            }
+        """.trimIndent()
+        val c = Compiler().emitC(src)
+        assertTrue("typedef struct Inner {" !in c)
+        assertTrue("typedef struct Outer {" !in c)
+    }
+
+    @Test
+    fun mutTouchedStructStaysBoxed() {
+        val src = """
+            struct Point { x: i32 y: i32 }
+            act main() -> i32 {
+                mut a = Point { x: 1, y: 2 }
+                return 0
+            }
+        """.trimIndent()
+        val c = Compiler().emitC(src)
+        assertTrue("typedef struct Point {" !in c)
+    }
+
+    @Test
+    fun bigStructStaysBoxed() {
+        val src = """
+            struct Big { a: i32 b: i32 c: i32 d: i32 e: i32 f: i32 g: i32 h: i32 i: i32 }
+            act main() -> i32 {
+                var x = Big { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9 }
+                print(x.i)
+                return 0
+            }
+        """.trimIndent()
+        val c = Compiler().emitC(src)
+        assertTrue("typedef struct Big {" !in c)
+        assertEquals("9\n", runProgram(src))
+    }
+
+    @Test
+    fun flatStructEqAndReturn() {
+        val src = """
+            struct Point { x: i32 y: i32 }
+            fun mk(a: i32) -> Point { return Point { x: a, y: a + 1 } }
+            act main() -> i32 {
+                val p = mk(1)
+                val q = mk(1)
+                print(if p == q { 1 } else { 0 })
+                print(if p == mk(2) { 1 } else { 0 })
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("1\n0\n", runProgram(src))
     }
 
     private fun occurrences(s: String, sub: String): Int = s.split(sub).size - 1
