@@ -5,6 +5,9 @@ import lang.diag.DiagnosticBag
 import lang.emit.CEmitter
 import lang.parse.Load
 import lang.sema.Check
+import lang.sema.FailOrder
+import lang.sema.LastUse
+import lang.sema.Uniq
 import java.nio.file.Path
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -16,7 +19,9 @@ class Compiler {
         diagnostics.check()
         Check(diagnostics).check(program)
         diagnostics.check()
-        return CEmitter(program).emit()
+        val moves = LastUse(program).analyze()
+        val failPlans = FailOrder(program).analyze()
+        return CEmitter(program, Uniq(program, moves, failPlans).analyze(), moves, failPlans).emit()
     }
 
     fun compileToBinary(sourceFile: Path, output: Path, keepC: Path? = null) {

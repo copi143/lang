@@ -1,8 +1,14 @@
 package lang.emit
 
 import lang.ast.*
+import lang.sema.Uniq
 
-class CEmitter(private val program: Program) {
+class CEmitter(
+    private val program: Program,
+    private val analysis: Uniq.Result,
+    private val moves: Set<NameExpr> = emptySet(),
+    private val failPlans: Map<FunDecl, lang.sema.FailOrder.Plan> = emptyMap(),
+) {
     private enum class Repr { I32, I64, U8, F64, Bool, Char, Obj, Unit, Res }
 
     private val body = StringBuilder()
@@ -21,11 +27,19 @@ class CEmitter(private val program: Program) {
     private var failable = false
     private var varObjParams = listOf<String>()
     private var varScalarParams = listOf<String>()
+    private var currentAssign: AssignStmt? = null
+    private var curAnalysis: Uniq.FnAnalysis = Uniq.FnAnalysis(emptySet(), emptySet())
+
+    private fun needCow(): Boolean = currentAssign !in curAnalysis.skip
 
     fun emit(): String {
         collect()
         for (decl in program.decls) {
-            if (decl is FunDecl) emitFun(decl)
+            if (decl is FunDecl) {
+                val cloneEntry = failableOf(decl) && failPlans[decl]?.violation != false
+                emitFun(decl, cName(decl.name), analysis.normal.getValue(decl), cloneEntry)
+                analysis.unique[decl]?.let { emitFun(decl, cNameUq(decl.name), it, cloneAtEntry = false) }
+            }
         }
         emitCMain()
         val rt = CEmitter::class.java.getResource("/runtime/rt.c")!!.readText()
@@ -72,16 +86,19 @@ class CEmitter(private val program: Program) {
             append("} $name;\n")
         }
         for (decl in program.decls.filterIsInstance<FunDecl>()) {
-            append(funSig(decl)).append(";\n")
+            append(funSig(decl, cName(decl.name))).append(";\n")
+            if (analysis.unique.containsKey(decl)) {
+                append(funSig(decl, cNameUq(decl.name))).append(";\n")
+            }
         }
     }
 
-    private fun funSig(decl: FunDecl): String {
+    private fun funSig(decl: FunDecl, cname: String): String {
         val ret = cType(decl.returnType)
         val kept = decl.params.filter { !isMark(it.type) }
         val params = if (kept.isEmpty()) "void" else
             kept.joinToString(", ") { paramC(it) }
-        return "$ret ${cName(decl.name)}($params)"
+        return "$ret $cname($params)"
     }
 
     private fun isMark(ast: TypeAst?): Boolean = when (ast) {
@@ -132,18 +149,23 @@ class CEmitter(private val program: Program) {
         line("}")
     }
 
-    private fun emitFun(decl: FunDecl) {
+    private fun failableOf(decl: FunDecl): Boolean = orParts(decl.returnType) != null
+
+    private fun emitFun(decl: FunDecl, cname: String, fnAnalysis: Uniq.FnAnalysis, cloneAtEntry: Boolean) {
         currentFun = decl
-        failable = orParts(decl.returnType) != null
+        curAnalysis = fnAnalysis
+        failable = failableOf(decl)
         varObjParams = decl.params.filter { isVarObj(it) }.map { it.name }
         varScalarParams = decl.params.filter { isVarScalar(it) }.map { it.name }
-        line("${funSig(decl)} {")
+        line("${funSig(decl, cname)} {")
         indent {
             scope.clear()
             scope.add(mutableListOf())
             for (p in decl.params.filter { isVarObj(it) }) {
-                if (failable) line("Obj* ${local(p.name)} = rt_clone(*p_${p.name});")
-                else line("Obj* ${local(p.name)} = *p_${p.name};")
+                when {
+                    failable && cloneAtEntry -> line("Obj* ${local(p.name)} = rt_clone(*p_${p.name});")
+                    else -> line("Obj* ${local(p.name)} = rt_retain(*p_${p.name});")
+                }
             }
             for (p in decl.params.filter { isVarScalar(it) }) {
                 line("${cType(p.type)} ${local(p.name)} = *p_${p.name};")
@@ -157,6 +179,7 @@ class CEmitter(private val program: Program) {
         line("}")
         line("")
         currentFun = null
+        curAnalysis = Uniq.FnAnalysis(emptySet(), emptySet())
         varObjParams = emptyList()
         varScalarParams = emptyList()
         failable = false
@@ -284,7 +307,7 @@ class CEmitter(private val program: Program) {
                     line("rt_release(*$p);")
                     line("*$p = $v;")
                 }
-                else -> line("if (*$p != $v) { rt_release(*$p); *$p = $v; }")
+                else -> line("if (*$p != $v) { rt_release(*$p); *$p = $v; } else { rt_release($v); }")
             }
         }
         if (!failable || success) {
@@ -295,6 +318,7 @@ class CEmitter(private val program: Program) {
     }
 
     private fun emitAssign(stmt: AssignStmt) {
+        currentAssign = stmt
         when (val t = stmt.target) {
             is NameLValue -> {
                 val v = emitExpr(stmt.value, own = true)
@@ -303,7 +327,7 @@ class CEmitter(private val program: Program) {
             }
             is FieldLValue -> {
                 val root = rootNameLValue(t)
-                if (rootKind(root) == BindKind.Var) {
+                if (rootKind(root) == BindKind.Var && needCow()) {
                     line("${local(root.name)} = rt_cow(${local(root.name)});")
                 }
                 val v = emitExpr(stmt.value, own = true)
@@ -338,14 +362,14 @@ class CEmitter(private val program: Program) {
 
     private fun emitArrayForIndex(lv: LValue): String = when (lv) {
         is NameLValue -> {
-            if (rootKind(lv) == BindKind.Var) {
+            if (rootKind(lv) == BindKind.Var && needCow()) {
                 line("${local(lv.name)} = rt_cow(${local(lv.name)});")
             }
             local(lv.name)
         }
         is FieldLValue -> {
             val root = rootNameLValue(lv)
-            if (rootKind(root) == BindKind.Var) {
+            if (rootKind(root) == BindKind.Var && needCow()) {
                 line("${local(root.name)} = rt_cow(${local(root.name)});")
             }
             val (_, index, _) = fieldPath(lv)
@@ -449,6 +473,13 @@ class CEmitter(private val program: Program) {
         variantInfo[expr.name]?.let { return emitVariant(it.first, it.second, null) }
         val r = repr(expr.type)
         if (r != Repr.Obj) return V(local(expr.name), r)
+        if (own && expr in moves) {
+            // move：偷指针并置空源，作用域结束的 rt_release(0) 是空操作
+            val t = "t${tmp++}"
+            line("Obj* $t = ${local(expr.name)};")
+            line("${local(expr.name)} = 0;")
+            return V(t, Repr.Obj)
+        }
         if (!own) return V(local(expr.name), Repr.Obj)
         val t = "t${tmp++}"
         line("Obj* $t = rt_retain(${local(expr.name)});")
@@ -731,7 +762,7 @@ class CEmitter(private val program: Program) {
             }
             return V("0", Repr.Unit)
         }
-        val call = "${cName(name)}(${args.joinToString(", ") { it.code }})"
+        val call = "${callName(name, expr)}(${args.joinToString(", ") { it.code }})"
         val result = when (val ty = expr.type) {
             SemaType.Unit -> {
                 line("$call;")
@@ -960,7 +991,11 @@ class CEmitter(private val program: Program) {
 
     private data class V(val code: String, val repr: Repr, val release: Boolean = true)
 
+    private fun callName(name: String, expr: CallExpr): String =
+        if (expr in curAnalysis.uniqueCalls) cNameUq(name) else cName(name)
+
     private fun cName(name: String): String = "fn_$name"
+    private fun cNameUq(name: String): String = "fn_${name}_uq"
     private fun local(name: String): String = "v_$name"
 
     private val indent get() = indentStack.last()
