@@ -12,6 +12,7 @@ class AstBuilder {
         Program(ctx.decl().map { decl(it) }, span(ctx))
 
     private fun decl(ctx: LangParser.DeclContext): Decl = when {
+        ctx.useDecl() != null -> UseDecl(unquote(ctx.useDecl().STRING().text), span(ctx.useDecl()))
         ctx.defDecl() != null -> defDecl(ctx.defDecl())
         ctx.funDecl() != null -> fn(ctx.funDecl().NAME(), Color.Fun, ctx.funDecl().genericParams(), ctx.funDecl().paramList(), ctx.funDecl().type(), ctx.funDecl().block())
         ctx.actDecl() != null -> fn(ctx.actDecl().NAME(), Color.Act, ctx.actDecl().genericParams(), ctx.actDecl().paramList(), ctx.actDecl().type(), ctx.actDecl().block())
@@ -99,6 +100,7 @@ class AstBuilder {
         )
         ctx.whileStmt() != null -> WhileStmt(expr(ctx.whileStmt().expr()), block(ctx.whileStmt().block()), span(ctx))
         ctx.returnStmt() != null -> ReturnStmt(ctx.returnStmt().expr()?.let { expr(it) }, span(ctx))
+        ctx.breakStmt() != null -> BreakStmt(span(ctx))
         ctx.expr() != null -> ExprStmt(expr(ctx.expr()), span(ctx))
         else -> UnsupportedStmt("未知语句", span(ctx))
     }
@@ -159,9 +161,9 @@ class AstBuilder {
 
     private fun catchExpr(ctx: LangParser.CatchExprContext): Expr {
         var acc = or(ctx.orExpr())
-        val rights = ctx.expr()
-        for (i in rights.indices) {
-            acc = CatchExpr(acc, expr(rights[i]), span(ctx.OR(i).symbol))
+        ctx.catchRhs().forEachIndexed { i, rhs ->
+            val bind = if (rhs.NAME() != null) rhs.NAME().text else null
+            acc = CatchExpr(acc, expr(rhs.expr()), span(ctx.OR(i).symbol), bind)
         }
         return acc
     }

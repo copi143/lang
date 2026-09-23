@@ -10,13 +10,16 @@ grammar Lang;
 program: decl* EOF;
 
 decl
-    : defDecl
+    : useDecl
+    | defDecl
     | funDecl
     | actDecl
     | structDecl
     | enumDecl
     | markDecl
     ;
+
+useDecl: USE STRING;
 
 markDecl: MARK NAME;
 
@@ -73,6 +76,7 @@ stmt
     | forStmt
     | whileStmt
     | returnStmt
+    | breakStmt
     | expr
     ;
 
@@ -101,6 +105,7 @@ ifExpr: IF expr block (ELSE ifExpr | ELSE block)?;
 forStmt: FOR NAME IN expr ('..' expr)? block;
 whileStmt: WHILE expr block;
 returnStmt: RETURN expr?;
+breakStmt: BREAK;
 
 matchExpr: MATCH expr '{' matchArm* '}';
 matchArm: pattern '=>' expr;
@@ -110,7 +115,8 @@ pattern
     ;
 
 expr: catchExpr;
-catchExpr: orExpr (OR expr)*;
+catchExpr: orExpr (OR catchRhs)*;
+catchRhs: NAME '=>' expr | expr;
 orExpr: andExpr (OROR andExpr)*;
 andExpr: eqExpr (AND eqExpr)*;
 eqExpr: relExpr (('==' | '!=') relExpr)*;
@@ -153,6 +159,7 @@ primary
 fieldInit: NAME ':' expr;
 argList: '(' (expr (',' expr)*)? ')';
 
+USE: 'use';
 DEF: 'def';
 FUN: 'fun';
 ACT: 'act';
@@ -172,6 +179,7 @@ WHILE: 'while';
 IN: 'in';
 MATCH: 'match';
 RETURN: 'return';
+BREAK: 'break';
 FAIL: 'fail';
 WITH: 'with';
 PIN: 'pin';

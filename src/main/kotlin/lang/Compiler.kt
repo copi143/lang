@@ -3,7 +3,7 @@ package lang
 import lang.diag.CompileError
 import lang.diag.DiagnosticBag
 import lang.emit.CEmitter
-import lang.parse.Parse
+import lang.parse.Load
 import lang.sema.Check
 import java.nio.file.Path
 import kotlin.io.path.readText
@@ -12,7 +12,8 @@ import kotlin.io.path.writeText
 class Compiler {
     fun emitC(source: String, fileName: String = "<src>"): String {
         val diagnostics = DiagnosticBag()
-        val program = Parse.parse(source, fileName, diagnostics)
+        val program = Load.load(source, fileName, diagnostics)
+        diagnostics.check()
         Check(diagnostics).check(program)
         diagnostics.check()
         return CEmitter(program).emit()

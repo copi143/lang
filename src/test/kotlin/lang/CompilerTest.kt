@@ -270,6 +270,20 @@ class CompilerTest {
     }
 
     @Test
+    fun ufcsIsSugar() {
+        val src = """
+            fun twice(x: i32) -> i32 { return x + x }
+            act main -> i32 {
+                print(3.twice())
+                print(len("ab"))
+                print("ab".len())
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("6\n2\n2\n", runProgram(src))
+    }
+
+    @Test
     fun listI32InUserCode() {
         val out = runProgram(java.io.File("examples/list.lang").readText())
         assertEquals("3\n10\n20\n30\n3\n4\n40\n", out)
@@ -455,8 +469,92 @@ class CompilerTest {
 
     @Test
     fun stackExample() {
-        val out = runProgram(java.io.File("examples/stack.lang").readText())
+        val out = runProgram(java.io.File("examples/stack.lang"))
         assertEquals("3\n2\n1\n1\n", out)
+    }
+
+    @Test
+    fun orBindError() {
+        val src = """
+            enum Err { boom, other }
+            fun f(n: i32) -> i32 or Err {
+                if n == 0 { fail boom }
+                if n == 1 { fail other }
+                return n
+            }
+            fun code(e: Err) -> i32 {
+                return match e {
+                    boom => -1
+                    other => -2
+                }
+            }
+            act main -> i32 {
+                print(f(2) or e => code(e))
+                print(f(0) or e => code(e))
+                print(f(1) or e => code(e))
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("2\n-1\n-2\n", runProgram(src))
+    }
+
+    @Test
+    fun varScalarWriteback() {
+        val src = """
+            fun bump(var n: i32) {
+                n = n + 1
+            }
+            act main -> i32 {
+                var x = 1
+                bump(x)
+                print(x)
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("2\n", runProgram(src))
+    }
+
+    @Test
+    fun breakInWhile() {
+        val src = """
+            act main -> i32 {
+                var i = 0
+                while i < 10 {
+                    if i == 3 { break }
+                    i = i + 1
+                }
+                print(i)
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("3\n", runProgram(src))
+    }
+
+    @Test
+    fun breakOutsideLoop() {
+        val src = """
+            act main -> i32 {
+                break
+                return 0
+            }
+        """.trimIndent()
+        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        assertTrue(err.diagnostics.any { it.message.contains("break 只能用在循环里") })
+    }
+
+    @Test
+    fun mutCannotShareArgWithVal() {
+        val src = """
+            struct Point { x: i32 y: i32 }
+            act f(mut a: Point, b: Point) {}
+            act main -> i32 {
+                mut p = Point { x: 1, y: 2 }
+                f(p, p)
+                return 0
+            }
+        """.trimIndent()
+        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        assertTrue(err.diagnostics.any { it.message.contains("mut 不能和 val/var 别名") })
     }
 
     @Test
@@ -536,13 +634,13 @@ class CompilerTest {
 
     @Test
     fun vmExample() {
-        val out = runProgram(java.io.File("examples/vm.lang").readText())
+        val out = runProgram(java.io.File("examples/vm.lang"))
         assertEquals("14\n7\n-1\n-1\n", out)
     }
 
     @Test
     fun rpnExample() {
-        val out = runProgram(java.io.File("examples/rpn.lang").readText())
+        val out = runProgram(java.io.File("examples/rpn.lang"))
         assertEquals("14\n18\n5\n6\n-1\n-1\n-1\n7\n", out)
     }
 
@@ -552,11 +650,51 @@ class CompilerTest {
         assertEquals("A\nz\n65\n122\n1\n", out)
     }
 
-    private fun runProgram(src: String): String {
+    @Test
+    fun useImportsDecls() {
+        val src = """
+            use "list.lang"
+            act main -> i32 {
+                var xs = ListI32 { buf: array(2), len: 0 }
+                xs.push(7)
+                print(xs.len)
+                print(xs.buf[0])
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("1\n7\n", runProgram(src, "examples/user.lang"))
+    }
+
+    @Test
+    fun useMissingFile() {
+        val src = """
+            use "nope.lang"
+            act main -> i32 { return 0 }
+        """.trimIndent()
+        val err = assertFailsWith<CompileError> { Compiler().emitC(src, "examples/user.lang") }
+        assertTrue(err.diagnostics.any { it.message.contains("找不到文件") })
+    }
+
+    @Test
+    fun useCycle() {
+        val dir = Files.createTempDirectory("languse")
+        dir.resolve("a.lang").toFile().writeText("""use "b.lang"
+act main -> i32 { return 0 }
+""")
+        dir.resolve("b.lang").toFile().writeText("""use "a.lang"
+""")
+        val a = dir.resolve("a.lang")
+        val err = assertFailsWith<CompileError> { Compiler().emitC(a.toFile().readText(), a.toString()) }
+        assertTrue(err.diagnostics.any { it.message.contains("循环导入") })
+    }
+
+    private fun runProgram(file: java.io.File): String = runProgram(file.readText(), file.path)
+
+    private fun runProgram(src: String, fileName: String = "test.lang"): String {
         val dir = Files.createTempDirectory("langc")
         val cFile = dir.resolve("out.c")
         val bin = dir.resolve("out")
-        cFile.toFile().writeText(Compiler().emitC(src, "test.lang"))
+        cFile.toFile().writeText(Compiler().emitC(src, fileName))
         val gcc = ProcessBuilder("gcc", "-std=c11", "-O0", "-o", bin.toString(), cFile.toString())
             .redirectErrorStream(true)
             .start()

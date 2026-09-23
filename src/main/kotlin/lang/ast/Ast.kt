@@ -72,6 +72,13 @@ data class MarkDecl(
     override val span: Span,
 ) : Decl
 
+data class UseDecl(
+    val path: String,
+    override val span: Span,
+) : Decl {
+    override val name: String get() = path
+}
+
 data class UnsupportedDecl(
     override val name: String,
     val reason: String,
@@ -110,6 +117,7 @@ data class ForStmt(
 ) : Stmt
 
 data class ReturnStmt(val value: Expr?, override val span: Span) : Stmt
+data class BreakStmt(override val span: Span) : Stmt
 
 data class ExprStmt(val expr: Expr, override val span: Span) : Stmt
 
@@ -155,7 +163,12 @@ data class NewExpr(
 
 data class GroupExpr(val inner: Expr, override val span: Span) : Expr()
 data class MatchExpr(val scrutinee: Expr, val arms: List<MatchArm>, override val span: Span) : Expr()
-data class CatchExpr(val left: Expr, val right: Expr, override val span: Span) : Expr()
+data class CatchExpr(
+    val left: Expr,
+    val right: Expr,
+    override val span: Span,
+    val errBind: String? = null,
+) : Expr()
 data class IfExpr(
     val cond: Expr,
     val thenBlock: Block,

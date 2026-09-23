@@ -18,7 +18,8 @@ grammar example;
  *
  * 错误：fun 可声明 -> T or E；fail e 走错误侧；x or d 短路得到 T。
  * x or fail 原样穿透；x or fail e 包装成新错误再穿透。
- * or 右边是任意表达式；两边都是相同的 T or E 则结果仍是 T or E。
+ * x or e => expr 绑定原来的 E；or 右边是任意表达式。
+ * 两边都是相同的 T or E 则结果仍是 T or E。
  * 会失败的 fun 对 var 对象参数先拷再写，成功写回，失败丢副本。
  * act 必须立刻用 or 处理 T or E，不能把错误再往外抛。
  *
@@ -28,18 +29,28 @@ grammar example;
  * mark T  编译期证明，只能 val 传递，运行时擦除。需要身份时自己放 UUID 一类字段。
  *
  * 内存：源码不写 gc/rc/arena/pool/Frame。{} 都是 region 候选，失败则 GC。
+ *
+ * 成员调用只是糖：recv.f(a) ≡ f(recv, a)。没有 this、没有 impl。
+ *
+ * 导入：use "file.lang" 相对当前文件，名字摊进同一空间。
+ * 同一文件只收一次。循环导入报错。路径必须相对。
+ * 导入文件里的 main 丢掉，只留入口文件的 main。
+ * 没有改名、没有选择导入、没有包。
  */
 
 program: decl* EOF;
 
 decl
-    : defDecl
+    : useDecl
+    | defDecl
     | funDecl
     | actDecl
     | structDecl
     | enumDecl
     | markDecl
     ;
+
+useDecl: USE STRING;
 
 markDecl: MARK NAME;
 
@@ -111,6 +122,7 @@ stmt
     | forStmt
     | whileStmt
     | returnStmt
+    | breakStmt
     | expr
     ;
 
@@ -151,6 +163,7 @@ ifExpr: IF expr block (ELSE ifExpr | ELSE block)?;
 forStmt: FOR NAME IN expr ('..' expr)? block;
 whileStmt: WHILE expr block;
 returnStmt: RETURN expr?;
+breakStmt: BREAK;
 
 matchExpr: MATCH expr '{' matchArm* '}';
 matchArm: pattern '=>' expr;
@@ -160,7 +173,8 @@ pattern
     ;
 
 expr: catchExpr;
-catchExpr: orExpr (OR expr)*;
+catchExpr: orExpr (OR catchRhs)*;
+catchRhs: NAME '=>' expr | expr;
 orExpr: andExpr (OROR andExpr)*;
 andExpr: eqExpr (AND eqExpr)*;
 eqExpr: relExpr (('==' | '!=') relExpr)*;
@@ -208,6 +222,7 @@ argList: '(' (expr (',' expr)*)? ')';
 // ----- lexer -----
 // 关键字必须在 NAME / INT_TYPE 之前
 
+USE: 'use';
 DEF: 'def';
 FUN: 'fun';
 ACT: 'act';
@@ -227,6 +242,7 @@ WHILE: 'while';
 IN: 'in';
 MATCH: 'match';
 RETURN: 'return';
+BREAK: 'break';
 FAIL: 'fail';
 WITH: 'with';
 PIN: 'pin';

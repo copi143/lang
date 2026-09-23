@@ -20,6 +20,7 @@ class CEmitter(private val program: Program) {
     private var currentFun: FunDecl? = null
     private var failable = false
     private var varObjParams = listOf<String>()
+    private var varScalarParams = listOf<String>()
 
     fun emit(): String {
         collect()
@@ -91,11 +92,23 @@ class CEmitter(private val program: Program) {
 
     private fun isMark(ty: SemaType): Boolean = ty is SemaType.Mark
 
-    private fun paramC(p: Param): String =
-        if (isVarObj(p)) "Obj** p_${p.name}" else "${cType(p.type)} ${local(p.name)}"
+    private fun paramC(p: Param): String = when {
+        isVarObj(p) -> "Obj** p_${p.name}"
+        isVarScalar(p) -> "${cType(p.type)}* p_${p.name}"
+        else -> "${cType(p.type)} ${local(p.name)}"
+    }
+
+    private fun isInout(p: Param): Boolean =
+        p.kind == BindKind.Var || p.kind == BindKind.Mut
 
     private fun isVarObj(p: Param): Boolean =
-        p.kind == BindKind.Var && repr(p.type) == Repr.Obj
+        isInout(p) && repr(p.type) == Repr.Obj
+
+    private fun isVarScalar(p: Param): Boolean {
+        if (!isInout(p)) return false
+        val r = repr(p.type)
+        return r != Repr.Obj && r != Repr.Unit && r != Repr.Res
+    }
 
     private fun emitCMain() {
         val main = funDecls["main"] ?: return
@@ -123,6 +136,7 @@ class CEmitter(private val program: Program) {
         currentFun = decl
         failable = orParts(decl.returnType) != null
         varObjParams = decl.params.filter { isVarObj(it) }.map { it.name }
+        varScalarParams = decl.params.filter { isVarScalar(it) }.map { it.name }
         line("${funSig(decl)} {")
         indent {
             scope.clear()
@@ -130,6 +144,9 @@ class CEmitter(private val program: Program) {
             for (p in decl.params.filter { isVarObj(it) }) {
                 if (failable) line("Obj* ${local(p.name)} = rt_clone(*p_${p.name});")
                 else line("Obj* ${local(p.name)} = *p_${p.name};")
+            }
+            for (p in decl.params.filter { isVarScalar(it) }) {
+                line("${cType(p.type)} ${local(p.name)} = *p_${p.name};")
             }
             emitBlock(decl.body, isFunBody = true)
             if (!alwaysReturns(decl.body)) {
@@ -141,6 +158,7 @@ class CEmitter(private val program: Program) {
         line("")
         currentFun = null
         varObjParams = emptyList()
+        varScalarParams = emptyList()
         failable = false
     }
 
@@ -223,6 +241,7 @@ class CEmitter(private val program: Program) {
                 val v = stmt.value?.let { emitExpr(it, own = true) }
                 emitExit(ok = true, v, stmt.value?.type ?: SemaType.Unit)
             }
+            is BreakStmt -> line("break;")
             is ExprStmt -> emitExpr(stmt.expr, own = true)
             is UnsupportedStmt -> Unit
         }
@@ -266,6 +285,11 @@ class CEmitter(private val program: Program) {
                     line("*$p = $v;")
                 }
                 else -> line("if (*$p != $v) { rt_release(*$p); *$p = $v; }")
+            }
+        }
+        if (!failable || success) {
+            for (name in varScalarParams) {
+                line("*p_$name = ${local(name)};")
             }
         }
     }
@@ -555,6 +579,23 @@ class CEmitter(private val program: Program) {
         val orTy = expr.left.type as SemaType.Or
         val okTy = orTy.ok
         val errTy = orTy.err
+        if (expr.errBind != null) {
+            val t = "t${tmp++}"
+            line("${cType(okTy)} $t;")
+            line("if (${left.code}.ok) {")
+            indent { line("$t = ${left.code}.value;") }
+            line("} else {")
+            indent {
+                line("${cType(errTy)} ${local(expr.errBind)} = ${left.code}.error;")
+                scope.addLast(mutableListOf(expr.errBind to repr(errTy)))
+                val right = emitExpr(expr.right, own = true)
+                line("$t = ${right.code};")
+                releaseFrame(scope.last())
+                scope.removeLast()
+            }
+            line("}")
+            return V(t, repr(okTy))
+        }
         val fail = expr.right as? FailExpr
         if (fail != null && fail.value == null) {
             val t = "t${tmp++}"
@@ -635,42 +676,49 @@ class CEmitter(private val program: Program) {
     }
 
     private fun emitCall(expr: CallExpr): V {
-        val callee = expr.callee as NameExpr
-        if (callee.name == "codepoint") {
-            val a = emitExpr(expr.args[0], own = true)
+        val (name, callArgs) = when (val c = expr.callee) {
+            is NameExpr -> c.name to expr.args
+            is FieldExpr -> c.field to (listOf(c.receiver) + expr.args)
+            else -> error("只能调用函数")
+        }
+        if (name == "codepoint") {
+            val a = emitExpr(callArgs[0], own = true)
             return V("((int32_t)${a.code})", Repr.I32)
         }
-        if (callee.name == "array") {
-            val n = emitExpr(expr.args[0], own = true)
+        if (name == "array") {
+            val n = emitExpr(callArgs[0], own = true)
             val t = "t${tmp++}"
             line("Obj* $t = rt_new_i32_array(${n.code});")
             return V(t, Repr.Obj)
         }
-        if (callee.name == "len") {
-            val a = emitExpr(expr.args[0], own = true)
+        if (name == "len") {
+            val a = emitExpr(callArgs[0], own = true)
             val t = "t${tmp++}"
-            val fn = if (expr.args[0].type == SemaType.Str) "rt_str_len" else "rt_len"
+            val fn = if (callArgs[0].type == SemaType.Str) "rt_str_len" else "rt_len"
             line("int32_t $t = $fn(${a.code});")
             if (a.repr == Repr.Obj) line("rt_release(${a.code});")
             return V(t, Repr.I32)
         }
-        variantInfo[callee.name]?.let { info ->
-            val arg = emitExpr(expr.args[0], own = true)
+        variantInfo[name]?.let { info ->
+            val arg = emitExpr(callArgs[0], own = true)
             return emitVariant(info.first, info.second, arg)
         }
-        val fn = funDecls[callee.name]
-        val args = expr.args.mapIndexed { i, arg ->
+        val fn = funDecls[name]
+        val args = callArgs.mapIndexed { i, arg ->
             val p = fn?.params?.getOrNull(i)
             if (p != null && isMark(p.type)) null
             else if (p != null && isVarObj(p)) {
                 val n = if (arg is GroupExpr) arg.inner else arg
                 V("&${local((n as NameExpr).name)}", Repr.Obj, release = false)
+            } else if (p != null && isVarScalar(p)) {
+                val n = if (arg is GroupExpr) arg.inner else arg
+                V("&${local((n as NameExpr).name)}", repr(p.type), release = false)
             } else {
                 emitExpr(arg, own = true)
             }
         }.filterNotNull()
-        if (callee.name == "print") {
-            when (expr.args[0].type) {
+        if (name == "print") {
+            when (callArgs[0].type) {
                 SemaType.Str -> {
                     line("rt_print_str(${args[0].code});")
                     if (args[0].repr == Repr.Obj) line("rt_release(${args[0].code});")
@@ -683,7 +731,7 @@ class CEmitter(private val program: Program) {
             }
             return V("0", Repr.Unit)
         }
-        val call = "${cName(callee.name)}(${args.joinToString(", ") { it.code }})"
+        val call = "${cName(name)}(${args.joinToString(", ") { it.code }})"
         val result = when (val ty = expr.type) {
             SemaType.Unit -> {
                 line("$call;")
