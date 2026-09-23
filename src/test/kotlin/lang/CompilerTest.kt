@@ -511,9 +511,39 @@ class CompilerTest {
     }
 
     @Test
+    fun sieveExample() {
+        val out = runProgram(java.io.File("examples/sieve.lang").readText())
+        assertEquals("2\n3\n5\n7\n11\n13\n17\n19\n", out)
+    }
+
+    @Test
+    fun searchExample() {
+        val out = runProgram(java.io.File("examples/search.lang").readText())
+        assertEquals("3\n0\n4\n-1\n", out)
+    }
+
+    @Test
+    fun palExample() {
+        val out = runProgram(java.io.File("examples/pal.lang").readText())
+        assertEquals("1\n0\n1\n1\n0\n", out)
+    }
+
+    @Test
+    fun infixExample() {
+        val out = runProgram(java.io.File("examples/infix.lang").readText())
+        assertEquals("11\n14\n7\n5\n3\n2\n-1\n-1\n7\n", out)
+    }
+
+    @Test
+    fun vmExample() {
+        val out = runProgram(java.io.File("examples/vm.lang").readText())
+        assertEquals("14\n7\n-1\n-1\n", out)
+    }
+
+    @Test
     fun rpnExample() {
         val out = runProgram(java.io.File("examples/rpn.lang").readText())
-        assertEquals("14\n18\n-1\n-1\n-1\n", out)
+        assertEquals("14\n18\n5\n6\n-1\n-1\n-1\n7\n", out)
     }
 
     @Test

@@ -1,0 +1,21 @@
+fun pal(s: string) -> bool {
+    var i = 0
+    var j = len(s) - 1
+    while i < j {
+        if s[i] != s[j] {
+            return false
+        }
+        i = i + 1
+        j = j - 1
+    }
+    return true
+}
+
+act main -> i32 {
+    print(if pal("abba") { 1 } else { 0 })
+    print(if pal("abc") { 1 } else { 0 })
+    print(if pal("") { 1 } else { 0 })
+    print(if pal("a") { 1 } else { 0 })
+    print(if pal("ab") { 1 } else { 0 })
+    return 0
+}

@@ -1,0 +1,25 @@
+fun marks(n: i32) -> []i32 {
+    var m = array(n)
+    var p = 2
+    while p * p < n {
+        if m[p] == 0 {
+            var j = p * p
+            while j < n {
+                m[j] = 1
+                j = j + p
+            }
+        }
+        p = p + 1
+    }
+    return m
+}
+
+act main -> i32 {
+    val m = marks(20)
+    for i in 2..20 {
+        if m[i] == 0 {
+            print(i)
+        }
+    }
+    return 0
+}

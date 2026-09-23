@@ -1,0 +1,129 @@
+enum ParseErr {
+    Empty,
+    BadChar,
+    DivZero,
+    BadNum
+}
+
+struct Cursor {
+    s: string
+    i: i32
+}
+
+fun peek(c: Cursor) -> u8 {
+    if c.i >= len(c.s) {
+        return 0_u8
+    }
+    return c.s[c.i]
+}
+
+fun skip(var c: Cursor) {
+    while c.i < len(c.s) && c.s[c.i] == ' ' {
+        c.i = c.i + 1
+    }
+}
+
+fun num(var c: Cursor) -> i32 or ParseErr {
+    skip(c)
+    if peek(c) < '0' || peek(c) > '9' {
+        fail BadNum
+    }
+    var n = 0
+    while peek(c) >= '0' && peek(c) <= '9' {
+        n = n * 10 + (peek(c) as i32 - 48)
+        c.i = c.i + 1
+    }
+    return n
+}
+
+fun factor(var c: Cursor) -> i32 or ParseErr {
+    skip(c)
+    if peek(c) == '-' {
+        c.i = c.i + 1
+        val v = factor(c) or fail
+        return 0 - v
+    }
+    if peek(c) == '(' {
+        c.i = c.i + 1
+        val v = expr(c) or fail
+        skip(c)
+        if peek(c) != ')' {
+            fail BadChar
+        }
+        c.i = c.i + 1
+        return v
+    }
+    return num(c) or fail
+}
+
+fun term(var c: Cursor) -> i32 or ParseErr {
+    var v = factor(c) or fail
+    var more = true
+    while more {
+        skip(c)
+        val b = peek(c)
+        if b == '*' || b == '/' {
+            c.i = c.i + 1
+            val r = factor(c) or fail
+            if b == '*' {
+                v = v * r
+            } else {
+                if r == 0 {
+                    fail DivZero
+                }
+                v = v / r
+            }
+        } else {
+            more = false
+        }
+    }
+    return v
+}
+
+fun expr(var c: Cursor) -> i32 or ParseErr {
+    var v = term(c) or fail
+    var more = true
+    while more {
+        skip(c)
+        val b = peek(c)
+        if b == '+' || b == '-' {
+            c.i = c.i + 1
+            val r = term(c) or fail
+            if b == '+' {
+                v = v + r
+            } else {
+                v = v - r
+            }
+        } else {
+            more = false
+        }
+    }
+    return v
+}
+
+fun eval(src: string) -> i32 or ParseErr {
+    var c = Cursor { s: src, i: 0 }
+    val v = expr(c) or fail
+    skip(c)
+    if c.i != len(c.s) {
+        fail BadChar
+    }
+    return v
+}
+
+act show(src: string) {
+    print(eval(src) or -1)
+}
+
+act main -> i32 {
+    show("3+4*2")
+    show("(3+4)*2")
+    show("12-3-2")
+    show("10/2")
+    show("1 + 2 * 3 - 4")
+    show("-3+5")
+    show("10/0")
+    show("3+")
+    print(eval("nope") or eval("8-1") or -1)
+    return 0
+}
