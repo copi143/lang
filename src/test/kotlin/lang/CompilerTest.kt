@@ -763,7 +763,7 @@ act main -> i32 { return 0 }
         """.trimIndent()
         val c = Compiler().emitC(src)
         assertTrue("fn_bump_uq" !in c)
-        val body = c.substringAfter("Res_i32_obj fn_bump(Point* p_p) {").substringBefore("\n}")
+        val body = c.substringAfter("Res_i32_i32 fn_bump(Point* p_p) {").substringBefore("\n}")
         assertTrue("Point v_p = *p_p;" in body)
         assertTrue("rt_clone" !in body)
         assertTrue("rt_cow" !in body)
@@ -788,7 +788,7 @@ act main -> i32 { return 0 }
             }
         """.trimIndent()
         val c = Compiler().emitC(src)
-        val body = c.substringAfter("Res_i32_obj fn_bump(Point* p_p) {").substringBefore("\n}")
+        val body = c.substringAfter("Res_i32_i32 fn_bump(Point* p_p) {").substringBefore("\n}")
         assertTrue("Point v_p = *p_p;" in body)
         assertEquals("0\n1\n", runProgram(src))
     }
@@ -811,7 +811,7 @@ act main -> i32 { return 0 }
         """.trimIndent()
         val c = Compiler().emitC(src)
         assertTrue("fn_bump_uq" !in c)
-        val body = c.substringAfter("Res_i32_obj fn_bump(Obj** p_p) {").substringBefore("\n}")
+        val body = c.substringAfter("Res_i32_i32 fn_bump(Obj** p_p) {").substringBefore("\n}")
         assertTrue("rt_clone" in body)
         assertEquals("0\n1\n", runProgram(src))
     }
@@ -836,7 +836,7 @@ act main -> i32 { return 0 }
             }
         """.trimIndent()
         val c = Compiler().emitC(src)
-        val body = c.substringAfter("Res_i32_obj fn_bump(Point* p_p, int32_t v_n) {").substringBefore("\n}")
+        val body = c.substringAfter("Res_i32_i32 fn_bump(Point* p_p, int32_t v_n) {").substringBefore("\n}")
         assertTrue("Point v_p = *p_p;" in body)
         assertTrue("rt_clone" !in body)
         assertEquals("-1\n1\n7\n7\n", runProgram(src))
@@ -1181,7 +1181,7 @@ act main -> i32 { return 0 }
             }
         """.trimIndent()
         val c = Compiler().emitC(src)
-        assertTrue("Res_Point_obj" in c)
+        assertTrue("Res_Point_i32" in c)
         assertEquals("6\n9\n", runProgram(src))
     }
 
@@ -1241,6 +1241,51 @@ act main -> i32 { return 0 }
             }
         """.trimIndent()
         assertEquals("1\n0\n", runProgram(src))
+    }
+
+    @Test
+    fun flatEnumIsInt() {
+        val src = """
+            enum Op { add, sub }
+            enum Err { boom }
+            fun apply(op: Op, a: i32) -> i32 or Err {
+                return match op {
+                    add => a + 1
+                    sub => a - 1
+                    _ => 0
+                }
+            }
+            act main() -> i32 {
+                print(apply(add, 10) or 0)
+                print(apply(sub, 10) or 0)
+                return 0
+            }
+        """.trimIndent()
+        val c = Compiler().emitC(src)
+        assertTrue("fn_apply(int32_t v_op, int32_t v_a)" in c)
+        assertTrue("rt_new_record" !in c.substringAfter("Res_i32_i32 fn_apply"))
+        assertEquals("11\n9\n", runProgram(src))
+    }
+
+    @Test
+    fun payloadEnumStaysBoxed() {
+        val src = """
+            enum Val { none, some(i32) }
+            fun get(v: Val) -> i32 {
+                return match v {
+                    none => 0
+                    some(x) => x
+                }
+            }
+            act main() -> i32 {
+                print(get(some(42)))
+                print(get(none))
+                return 0
+            }
+        """.trimIndent()
+        val c = Compiler().emitC(src)
+        assertTrue("rt_new_record" in c)
+        assertEquals("42\n0\n", runProgram(src))
     }
 
     private fun occurrences(s: String, sub: String): Int = s.split(sub).size - 1

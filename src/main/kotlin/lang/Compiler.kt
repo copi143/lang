@@ -22,13 +22,15 @@ class Compiler {
         diagnostics.check()
         val moves = LastUse(program).analyze()
         val layout = Layout(program)
-        val failPlans = FailOrder(program, layout.flat).analyze()
+        val valued = layout.flat + layout.flatEnums
+        val failPlans = FailOrder(program, valued).analyze()
         return CEmitter(
             program,
-            Uniq(program, moves, failPlans, layout.flat).analyze(),
+            Uniq(program, moves, failPlans, valued).analyze(),
             moves,
             failPlans,
             layout.flat,
+            layout.flatEnums,
         ).emit()
     }
 

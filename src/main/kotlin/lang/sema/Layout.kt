@@ -8,12 +8,15 @@ import lang.ast.*
 // 需要后置 Check（依赖表达式的类型标注）。
 class Layout(private val program: Program) {
 
-    val flat: Set<String> = compute()
+    val flat: Set<String> = compute().first
 
-    private fun compute(): Set<String> {
+    val flatEnums: Set<String> = compute().second
+
+    private fun compute(): Pair<Set<String>, Set<String>> {
         val structs = program.decls.filterIsInstance<StructDecl>()
         val names = structs.mapTo(mutableSetOf()) { it.name }
-        if (names.isEmpty()) return emptySet()
+        val enumNames = program.decls.filterIsInstance<EnumDecl>().mapTo(mutableSetOf()) { it.name }
+        if (names.isEmpty() && enumNames.isEmpty()) return emptySet<String>() to emptySet()
 
         val nested = mutableSetOf<String>()
         for (s in structs) {
@@ -29,23 +32,37 @@ class Layout(private val program: Program) {
             for (p in decl.params) {
                 if (p.kind == BindKind.Mut) {
                     val n = (unwrapTypeAst(p.type) as? NamedType)?.name
-                    if (n != null && n in names) mutTouched += n
+                    if (n != null) mutTouched += n
                 }
             }
             walkBlock(decl.body) { stmt ->
                 if (stmt.kind == BindKind.Mut) {
-                    val ty = stmt.value.type
-                    if (ty is SemaType.Struct && ty.name in names) mutTouched += ty.name
+                    when (val ty = stmt.value.type) {
+                        is SemaType.Struct -> mutTouched += ty.name
+                        is SemaType.Enum -> mutTouched += ty.name
+                        else -> Unit
+                    }
                 }
             }
         }
 
-        return structs.filter { s ->
+        val flatEnums = program.decls.filterIsInstance<EnumDecl>()
+            .filter { it.name !in mutTouched && it.variants.all { v -> v.payload == null } }
+            .mapTo(linkedSetOf()) { it.name }
+
+        val flatStructs = structs.filter { s ->
             s.name !in nested &&
                 s.name !in mutTouched &&
                 s.fields.size in 1..MAX_FLAT_FIELDS &&
-                s.fields.all { isScalarAst(it.type) }
+                s.fields.all { isScalarAst(it.type) || isFlatEnumAst(it.type, flatEnums) }
         }.mapTo(linkedSetOf()) { it.name }
+
+        return flatStructs to flatEnums
+    }
+
+    private fun isFlatEnumAst(ast: TypeAst?, flatEnums: Set<String>): Boolean {
+        val n = (unwrapTypeAst(ast) as? NamedType)?.name ?: return false
+        return n in flatEnums
     }
 
     private fun isScalarAst(ast: TypeAst?): Boolean = when (val t = unwrapTypeAst(ast)) {

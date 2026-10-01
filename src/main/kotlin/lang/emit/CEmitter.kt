@@ -10,6 +10,7 @@ class CEmitter(
     private val moves: Set<NameExpr> = emptySet(),
     private val failPlans: Map<FunDecl, lang.sema.FailOrder.Plan> = emptyMap(),
     private val flat: Set<String> = emptySet(),
+    private val flatEnums: Set<String> = emptySet(),
 ) {
     private enum class Repr { I32, I64, U8, F64, Bool, Char, Obj, Unit, Res, Flat }
 
@@ -633,9 +634,12 @@ class CEmitter(
                 }
             }
             is SemaType.Enum -> {
+                if (ty.name in flatEnums) "(${l.code} == ${r.code})"
+                else {
                 val n = enumNFields[ty.name]!!
                 val tag = "(rt_i32_field(${l.code}, 0) == rt_i32_field(${r.code}, 0))"
                 if (n > 1) "($tag && rt_i32_field(${l.code}, 1) == rt_i32_field(${r.code}, 1))" else tag
+                }
             }
             else -> "(${l.code} == ${r.code})"
             }
@@ -766,7 +770,7 @@ class CEmitter(
             val t = "t${tmp++}"
             val fn = if (callArgs[0].type == SemaType.Str) "rt_str_len" else "rt_len"
             line("int32_t $t = $fn(${a.code});")
-            if (a.repr == Repr.Obj) line("rt_release(${a.code});")
+            if (a.release && a.repr == Repr.Obj) line("rt_release(${a.code});")
             return V(t, Repr.I32)
         }
         variantInfo[name]?.let { info ->
@@ -787,14 +791,14 @@ class CEmitter(
                 val n = if (arg is GroupExpr) arg.inner else arg
                 V("&${local((n as NameExpr).name)}", repr(p.type), release = false)
             } else {
-                emitExpr(arg, own = true)
+                borrowArg(arg, fn?.params?.getOrNull(i)) ?: emitExpr(arg, own = true)
             }
         }.filterNotNull()
         if (name == "print") {
             when (callArgs[0].type) {
                 SemaType.Str -> {
                     line("rt_print_str(${args[0].code});")
-                    if (args[0].repr == Repr.Obj) line("rt_release(${args[0].code});")
+                    if (args[0].release && args[0].repr == Repr.Obj) line("rt_release(${args[0].code});")
                 }
                 SemaType.Char -> line("rt_print_char(${args[0].code});")
                 SemaType.I64 -> line("printf(\"%lld\\n\", (long long)${args[0].code});")
@@ -820,7 +824,19 @@ class CEmitter(
         return result
     }
 
+    // val 对象参数的借用约定：实参是局部绑定时不 retain、不 release，
+    // 调用期间由调用方的引用保活；callee 逃逸路径（存字段/return/绑给 var）自行 retain
+    private fun borrowArg(arg: Expr, p: Param?): V? {
+        if (p != null && p.kind != BindKind.Val) return null
+        if (repr(arg.type) != Repr.Obj) return null
+        val n = lang.sema.unwrapName(arg) ?: return null
+        if (n in moves) return null
+        if (n.name in variantInfo || n.name in constI32) return null
+        return V(local(n.name), Repr.Obj, release = false)
+    }
+
     private fun emitVariant(enumName: String, tag: Int, payload: V?): V {
+        if (payload == null && enumName in flatEnums) return V("$tag", Repr.I32)
         val n = enumNFields[enumName]!!
         val id = structIds[enumName]!!
         val obj = "t${tmp++}"
@@ -835,7 +851,8 @@ class CEmitter(
         val resultRepr = repr(expr.type)
         val t = "t${tmp++}"
         if (resultRepr != Repr.Unit) line("${cType(expr.type)} $t;")
-        val scrutCode = if (expr.scrutinee.type is SemaType.Enum) {
+        val scrutTy = expr.scrutinee.type
+        val scrutCode = if (scrutTy is SemaType.Enum && scrutTy.name !in flatEnums) {
             "rt_i32_field(${scrut.code}, 0)"
         } else {
             scrut.code
@@ -967,7 +984,8 @@ class CEmitter(
         SemaType.Unit, is SemaType.Mark -> Repr.Unit
         is SemaType.Or -> Repr.Res
         is SemaType.Struct -> if (ty.name in flat) Repr.Flat else Repr.Obj
-        SemaType.ArrayI32, SemaType.Str, is SemaType.Enum -> Repr.Obj
+        is SemaType.Enum -> if (ty.name in flatEnums) Repr.I32 else Repr.Obj
+        SemaType.ArrayI32, SemaType.Str -> Repr.Obj
         else -> Repr.Obj
     }
 
@@ -990,6 +1008,7 @@ class CEmitter(
         is NamedType if ast.name == "string" -> Repr.Obj
         is NamedType if ast.name in markNames -> Repr.Unit
         is NamedType if ast.name in flat -> Repr.Flat
+        is NamedType if ast.name in flatEnums -> Repr.I32
         else -> Repr.Obj
     }
 
@@ -1041,6 +1060,7 @@ class CEmitter(
         SemaType.U8 -> "u8"
         SemaType.F64 -> "f64"
         is SemaType.Struct -> if (ty.name in flat) ty.name else "obj"
+        is SemaType.Enum -> if (ty.name in flatEnums) "i32" else "obj"
         else -> "obj"
     }
 
@@ -1066,6 +1086,7 @@ class CEmitter(
         SemaType.Unit -> "void"
         is SemaType.Or -> resName(ty.ok, ty.err)
         is SemaType.Struct -> if (ty.name in flat) ty.name else "Obj*"
+        is SemaType.Enum -> if (ty.name in flatEnums) "int32_t" else "Obj*"
         else -> "Obj*"
     }
 
