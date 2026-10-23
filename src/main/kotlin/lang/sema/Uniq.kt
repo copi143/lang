@@ -64,7 +64,7 @@ class Uniq(
     private fun needsUniqueVariant(decl: FunDecl): Boolean {
         val hasVarObj = decl.params.any { it.kind == BindKind.Var && isTrackable(it.type) }
         if (!hasVarObj) return false
-        if (unwrapTypeAst(decl.returnType) !is OrType) return true
+        if (resultParts(decl.returnType) == null) return true
         return failPlans[decl]?.violation == false
     }
 
@@ -81,7 +81,7 @@ class Uniq(
     }
 
     private fun analyzeFun(decl: FunDecl, varParamsUnique: Boolean) {
-        val failable = unwrapTypeAst(decl.returnType) is OrType
+        val failable = resultParts(decl.returnType) != null
         scopes.clear()
         scopes.addLast(mutableMapOf())
         for (p in decl.params) {
@@ -300,6 +300,15 @@ class Uniq(
             else -> emptySet()
         }
         is GroupExpr -> expr(e.inner)
+        is WrapExpr -> expr(e.inner)
+        is ResultExpr -> {
+            for (arg in e.args) {
+                val prov = expr(arg)
+                val mv = moved(arg)
+                if (mv != null) delete(mv.name) else prov?.forEach(::markShared)
+            }
+            emptySet()
+        }
         is UnaryMinus -> {
             expr(e.inner)
             emptySet()
@@ -429,7 +438,8 @@ class Uniq(
             return null
         }
         val provs = args.map { expr(it) }
-        val retObj = isObjAst(fn.returnType, markNames)
+        // Result 可持有对象实参；即使返回值本身不是 Obj*，也会产生共享。
+        val retObj = isObjAst(fn.returnType, markNames) || resultParts(fn.returnType) != null
         val hasVarMutObjParam = fn.params.any { it.kind != BindKind.Val && isObjAst(it.type, markNames) }
         // 所有 var 对象实参都可证唯一 → 可调用被调方的唯一变体
         if (needsUniqueVariant(fn) && fn.params.withIndex().all { (i, p) ->
@@ -460,7 +470,10 @@ class Uniq(
                 else -> {
                     if (retObj) {
                         val a = unwrapName(args[i])
-                        if (a != null) result += a.name
+                        if (a != null) {
+                            result += a.name
+                            markShared(a.name)
+                        }
                     }
                 }
             }

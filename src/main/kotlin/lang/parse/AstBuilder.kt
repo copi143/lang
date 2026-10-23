@@ -228,6 +228,7 @@ class AstBuilder {
     }
 
     private fun unary(ctx: LangParser.UnaryExprContext): Expr {
+        if (ctx.WRAP() != null) return WrapExpr(postfix(ctx.postfixExpr()), span(ctx))
         if (ctx.postfixExpr() != null) return postfix(ctx.postfixExpr())
         return when (ctx.getChild(0).text) {
             "&" -> UnsupportedExpr("& 取地址第一版未实现", span(ctx))
@@ -251,6 +252,9 @@ class AstBuilder {
     }
 
     private fun primary(ctx: LangParser.PrimaryContext): Expr = when {
+        ctx.resultConstruct() != null -> ctx.resultConstruct().let {
+            ResultExpr(it.NAME(0).text, it.NAME(1).text, it.argList().expr().map(::expr), span(it))
+        }
         ctx.INT() != null -> intLit(ctx.INT().text, span(ctx))
         ctx.FLOAT() != null -> floatLit(ctx.FLOAT().text, span(ctx))
         ctx.STRING() != null -> StringLit(unquote(ctx.STRING().text), span(ctx))
@@ -268,6 +272,7 @@ class AstBuilder {
         ctx.expr() != null -> GroupExpr(expr(ctx.expr()), span(ctx))
         ctx.block() != null -> BlockExpr(block(ctx.block()), span(ctx))
         ctx.NAME() != null -> NameExpr(ctx.NAME().text, span(ctx))
+        ctx.text == "()" -> BlockExpr(Block(emptyList(), span(ctx)), span(ctx))
         else -> UnsupportedExpr("未知表达式", span(ctx))
     }
 
@@ -287,6 +292,9 @@ class AstBuilder {
     )
 
     private fun pattern(ctx: LangParser.PatternContext): Pattern = when {
+        ctx.resultPattern() != null -> ctx.resultPattern().let {
+            ResultPattern(it.NAME(0).text, it.NAME(1).text, pattern(it.pattern()), span(it))
+        }
         ctx.INT() != null -> IntPattern(ctx.INT().text.toLong(), span(ctx))
         ctx.NAME() != null && ctx.NAME().text == "_" && ctx.pattern() == null -> WildcardPattern(span(ctx))
         ctx.NAME() != null -> NamePattern(ctx.NAME().text, ctx.pattern()?.let { pattern(it) }, span(ctx))

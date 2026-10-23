@@ -1,63 +1,8 @@
 grammar example;
 
 /*
- * 引用三档（T 是对象类型；变量里没有值语义）：
- *   val x: T     COW 只读副本，本绑定不可写，占着共享缓冲
- *   var x: T     COW 可写副本，不唯一则写时分裂，其它 val/var 看不见
- *   mut x: T     可变引用，原地写，所有 mut 别名立刻看见；编译器永不隐式拷贝
- *
- * 铁律：mut 不得与 val/var 同时指向同一对象。
- *
- * 函数颜色：
- *   def  编译期，只收 val，只调 def
- *   fun  无副作用，只收 val/var，只调 fun/def，禁止 pin 与可写 [T]
- *   act  有副作用，三档都能收，可 pin
- *   fun 用在 act 位置时自动升
- *
- * 相等：只比内容，不提供身份比较。val/var 语义上可随时拷贝。
- *
- * 错误：fun 可声明 -> T or E；fail e 走错误侧；x or d 短路得到 T。
- * x or fail 原样穿透；x or fail e 包装成新错误再穿透。
- * x or e => expr 绑定原来的 E；or 右边是任意表达式。
- * 两边都是相同的 T or E 则结果仍是 T or E。
- * 会失败的 fun 对 var 对象参数先拷再写，成功写回，失败丢副本。
- * act 必须立刻用 or 处理 T or E，不能把错误再往外抛。
- *
- * 布尔：&& ||。or 只用于错误。
- * 表达式：if / match / 块 / fail 都是表达式。
- *
- * mark T  编译期证明，只能 val 传递，运行时擦除。需要身份时自己放 UUID 一类字段。
- *
- * 内存：源码不写 gc/rc/arena/pool/Frame。{} 都是 region 候选，失败则 GC。
- *
- * 成员调用只是糖：recv.f(a) ≡ f(recv, a)。没有 this、没有 impl。
- *
- * 导入：use "file.lang" 相对当前文件，名字摊进同一空间。
- * 同一文件只收一次。循环导入报错。路径必须相对。
- * 导入文件里的 main 丢掉，只留入口文件的 main。
- * 没有改名、没有选择导入、没有包。
- *
- * COW 实现策略（不改语义：val/var 语义上都是拷贝；move/eager/COW 是实现选择）：
- *   var b = a 按（类型 × 源活性）分三档：
- *     源绑定之后不再读        → move，零成本
- *     flat 且 ≤ 内联预算      → eager copy，纯值类型，连 val 绑定都直接拷，无 refcount
- *     其余（boxed / 大 flat） → 真 COW，val 共享免费，var 首次写分裂
- *   flat = 无堆字段的定长类型；「内联预算」与栈内联优化共用同一个旋钮，不进 spec。
- *
- * 唯一性是可传播的数据流事实：
- *   别名只在两处产生：绑定语句、调用边界（callee 持有实参）。
- *   两个别名点之间的连续写共享一次唯一性检查；循环内不造别名则检查提出循环外。
- *   fun 无全局可写状态，逃逸分析容易，调用常常不破坏唯一性。
- *   双实现克隆：f$cow 为默认版本；调用点静态证明实参唯一时，按需实例化 f$unique，
- *   其内部写检查全消。只为单个热 var 参数特化，防 2^n 组合与泛型单态化叠加膨胀。
- *
- * 失败回滚（-> T or E 的 var 参数）：
- *   spec 只规定「失败时 var 参数对外无可见变化」，语义即 var 绑定 + 成功写回。
- *   优化器按 fail 点与写点的偏序分四档：
- *     从不写            → 本应是 val，lint
- *     可证无 fail       → unique 版本纯 inout，零拷贝零检查
- *     fail 全在写之前   → unique 版本原地写，失败时尚未动手
- *     写之后仍可能 fail → eager copy，失败丢副本
+ * 语言设计、语义约定、实现状态及设计评价见 docs/language-design.md。
+ * 本文件保留完整语法草案；编译器当前实现语法见 src/main/antlr/Lang.g4。
  */
 
 program: decl* EOF;
@@ -190,9 +135,12 @@ breakStmt: BREAK;
 matchExpr: MATCH expr '{' matchArm* '}';
 matchArm: pattern '=>' expr;
 pattern
-    : INT
+    : resultPattern
+    | INT
     | NAME ('(' pattern ')')?
     ;
+
+resultPattern: NAME '::' NAME '(' pattern ')';
 
 expr: catchExpr;
 catchExpr: orExpr (OR catchRhs)*;
@@ -205,7 +153,8 @@ addExpr: mulExpr (('+' | '-') mulExpr)*;
 mulExpr: unaryExpr (('*' | '/') unaryExpr)*;
 
 unaryExpr
-    : '&' unaryExpr          // 取 [T]；GC 对象须已 pin
+    : WRAP postfixExpr      // 将立即处理型调用显式封装为 Result
+    | '&' unaryExpr          // 取 [T]；GC 对象须已 pin
     | '-' unaryExpr
     | '*' unaryExpr          // 解引用 [T] / Addr<T>
     | postfixExpr
@@ -223,7 +172,8 @@ postfixOp
     ;
 
 primary
-    : INT
+    : resultConstruct
+    | INT
     | FLOAT
     | STRING
     | CHAR
@@ -235,10 +185,12 @@ primary
     | ifExpr
     | FAIL expr?   // 有参数必须同一行；or fail 单独出现则原样穿透
     | '(' expr ')'
+    | '(' ')'
     | block
     ;
 
 fieldInit: NAME ':' expr;
+resultConstruct: NAME '::' NAME argList;
 argList: '(' (expr (',' expr)*)? ')';
 
 // ----- lexer -----
@@ -266,6 +218,7 @@ MATCH: 'match';
 RETURN: 'return';
 BREAK: 'break';
 FAIL: 'fail';
+WRAP: 'wrap';
 WITH: 'with';
 PIN: 'pin';
 TRUE: 'true';

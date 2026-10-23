@@ -569,7 +569,7 @@ class CompilerTest {
                 val x = f(n) or fail
                 return x + 1
             }
-            fun wrap(n: i32) -> i32 or Err {
+            fun rethrow(n: i32) -> i32 or Err {
                 val x = f(n) or fail other
                 return x
             }
@@ -578,7 +578,7 @@ class CompilerTest {
                 print(g(0) or -1)
                 print(f(0) or f(3) or -1)
                 print(f(0) or { -2 })
-                print(wrap(0) or -1)
+                print(rethrow(0) or -1)
                 return 0
             }
         """.trimIndent()

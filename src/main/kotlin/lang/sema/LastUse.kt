@@ -120,6 +120,8 @@ class LastUse(private val program: Program) {
             is NameExpr -> lookup(e.name)?.let { useIds[e] = it }
             is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit, is UnsupportedExpr -> Unit
             is GroupExpr -> resolveExpr(e.inner)
+            is WrapExpr -> resolveExpr(e.inner)
+            is ResultExpr -> e.args.forEach(::resolveExpr)
             is UnaryMinus -> resolveExpr(e.inner)
             is CastExpr -> resolveExpr(e.inner)
             is BinaryExpr -> {
@@ -151,6 +153,7 @@ class LastUse(private val program: Program) {
                 for (arm in e.arms) {
                     scopes.addLast(mutableMapOf())
                     val pat = arm.pattern
+                    if (pat is ResultPattern && pat.inner is NamePattern) define(pat.inner.name)
                     if (pat is NamePattern) {
                         define(pat.name)
                         (pat.inner as? NamePattern)?.let { define(it.name) }
@@ -301,6 +304,11 @@ class LastUse(private val program: Program) {
             is NameExpr -> useIds[e]?.let { live += it }
             is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit, is UnsupportedExpr -> Unit
             is GroupExpr -> exprB(e.inner)
+            is WrapExpr -> exprB(e.inner)
+            is ResultExpr -> e.args.forEach {
+                moveCheck(it)
+                exprB(it)
+            }
             is UnaryMinus -> exprB(e.inner)
             is CastExpr -> exprB(e.inner)
             is BinaryExpr -> {

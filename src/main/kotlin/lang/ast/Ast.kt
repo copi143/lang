@@ -162,6 +162,10 @@ data class NewExpr(
 ) : Expr()
 
 data class GroupExpr(val inner: Expr, override val span: Span) : Expr()
+data class WrapExpr(val inner: Expr, override val span: Span) : Expr()
+data class ResultExpr(
+    val qualifier: String, val variant: String, val args: List<Expr>, override val span: Span,
+) : Expr()
 data class MatchExpr(val scrutinee: Expr, val arms: List<MatchArm>, override val span: Span) : Expr()
 data class CatchExpr(
     val left: Expr,
@@ -186,6 +190,7 @@ sealed interface Pattern : Node
 data class WildcardPattern(override val span: Span) : Pattern
 data class IntPattern(val value: Long, override val span: Span) : Pattern
 data class NamePattern(val name: String, val inner: Pattern?, override val span: Span) : Pattern
+data class ResultPattern(val qualifier: String, val variant: String, val inner: Pattern, override val span: Span) : Pattern
 
 sealed interface TypeAst : Node
 
@@ -213,7 +218,10 @@ sealed interface SemaType {
     data class Struct(val name: String) : SemaType
     data class Enum(val name: String) : SemaType
     data class Or(val ok: SemaType, val err: SemaType) : SemaType
-    data class Fun(val params: List<SemaType>, val ret: SemaType, val color: Color) : SemaType
+    data class Fun(
+        val params: List<SemaType>, val ret: SemaType, val color: Color,
+        val immediate: Boolean = false,
+    ) : SemaType
 }
 
 fun isNumeric(ty: SemaType) =

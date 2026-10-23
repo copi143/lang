@@ -105,6 +105,8 @@ class Layout(private val program: Program) {
     private fun walkExpr(expr: Expr, onBind: (BindStmt) -> Unit) {
         when (expr) {
             is GroupExpr -> walkExpr(expr.inner, onBind)
+            is WrapExpr -> walkExpr(expr.inner, onBind)
+            is ResultExpr -> expr.args.forEach { walkExpr(it, onBind) }
             is CastExpr -> walkExpr(expr.inner, onBind)
             is UnaryMinus -> walkExpr(expr.inner, onBind)
             is BinaryExpr -> {

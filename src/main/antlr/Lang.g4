@@ -110,9 +110,12 @@ breakStmt: BREAK;
 matchExpr: MATCH expr '{' matchArm* '}';
 matchArm: pattern '=>' expr;
 pattern
-    : INT
+    : resultPattern
+    | INT
     | NAME ('(' pattern ')')?
     ;
+
+resultPattern: NAME '::' NAME '(' pattern ')';
 
 expr: catchExpr;
 catchExpr: orExpr (OR catchRhs)*;
@@ -125,7 +128,8 @@ addExpr: mulExpr (('+' | '-') mulExpr)*;
 mulExpr: unaryExpr (('*' | '/') unaryExpr)*;
 
 unaryExpr
-    : '&' unaryExpr
+    : WRAP postfixExpr
+    | '&' unaryExpr
     | '-' unaryExpr
     | '*' unaryExpr
     | postfixExpr
@@ -141,7 +145,8 @@ postfixOp
     ;
 
 primary
-    : INT
+    : resultConstruct
+    | INT
     | FLOAT
     | STRING
     | CHAR
@@ -153,10 +158,12 @@ primary
     | ifExpr
     | FAIL ({$FAIL.line == _input.LT(1).getLine()}? expr)?
     | '(' expr ')'
+    | '(' ')'
     | block
     ;
 
 fieldInit: NAME ':' expr;
+resultConstruct: NAME '::' NAME argList;
 argList: '(' (expr (',' expr)*)? ')';
 
 USE: 'use';
@@ -181,6 +188,7 @@ MATCH: 'match';
 RETURN: 'return';
 BREAK: 'break';
 FAIL: 'fail';
+WRAP: 'wrap';
 WITH: 'with';
 PIN: 'pin';
 TRUE: 'true';

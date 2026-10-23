@@ -10,7 +10,7 @@ internal fun isObjAst(ast: TypeAst?, marks: Set<String>): Boolean = when (ast) {
     is OrType -> false
     is SliceType -> true
     is BuiltinType -> ast.name == "string"
-    is NamedType -> ast.name == "string" || (ast.name !in scalarTypeNames && ast.name !in marks)
+    is NamedType -> ast.name != "Result" && (ast.name == "string" || (ast.name !in scalarTypeNames && ast.name !in marks))
     is PtrType, is ArrayType, is AddrType -> false
 }
 
@@ -22,4 +22,14 @@ internal fun unwrapTypeAst(ast: TypeAst?): TypeAst? = when (ast) {
     else -> ast
 }
 
-internal fun unwrapName(e: Expr): NameExpr? = ((e as? GroupExpr)?.inner ?: e) as? NameExpr
+internal fun unwrapName(e: Expr): NameExpr? = when (e) {
+    is GroupExpr -> unwrapName(e.inner)
+    is NameExpr -> e
+    else -> null
+}
+
+internal fun resultParts(ast: TypeAst?): Pair<TypeAst, TypeAst>? = when (val t = unwrapTypeAst(ast)) {
+    is OrType -> t.ok to t.err
+    is NamedType -> if (t.name == "Result" && t.args.size == 2) t.args[0] to t.args[1] else null
+    else -> null
+}

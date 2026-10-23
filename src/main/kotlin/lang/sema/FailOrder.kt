@@ -33,7 +33,7 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
     fun analyze(): Map<FunDecl, Plan> {
         val plans = IdentityHashMap<FunDecl, Plan>()
         for (decl in program.decls.filterIsInstance<FunDecl>()) {
-            if (unwrapTypeAst(decl.returnType) !is OrType) continue
+            if (resultParts(decl.returnType) == null) continue
             varObjParams = decl.params
                 .filter { it.kind == BindKind.Var && isObjAst(it.type, markNames) && !isFlat(it.type) }
                 .map { it.name }.toSet()
@@ -83,6 +83,7 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
                 block(stmt.thenBlock, t)
                 val el = Acc()
                 stmt.elseBlock?.let { block(it, el) }
+                if (acc.hasWrite && (t.hasFail || el.hasFail)) acc.violation = true
                 merge(acc, t, sequential = false)
                 merge(acc, el, sequential = false)
             }
@@ -92,7 +93,7 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
                 merge(acc, c, sequential = true)
                 val b = Acc()
                 block(stmt.body, b)
-                if (b.hasWrite && b.hasFail) b.violation = true
+                if (b.hasWrite && (b.hasFail || c.hasFail)) b.violation = true
                 merge(acc, b, sequential = true)
             }
             is ForStmt -> {
@@ -143,6 +144,8 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
             }
             is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit, is NameExpr, is UnsupportedExpr -> Unit
             is GroupExpr -> expr(e.inner, acc)
+            is WrapExpr -> expr(e.inner, acc)
+            is ResultExpr -> e.args.forEach { expr(it, acc) }
             is UnaryMinus -> expr(e.inner, acc)
             is CastExpr -> expr(e.inner, acc)
             is BinaryExpr -> {

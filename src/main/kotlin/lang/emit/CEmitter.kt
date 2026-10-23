@@ -3,6 +3,7 @@ package lang.emit
 import lang.ast.*
 import lang.sema.Uniq
 import lang.sema.unwrapTypeAst
+import lang.sema.resultParts
 
 class CEmitter(
     private val program: Program,
@@ -26,7 +27,12 @@ class CEmitter(
     private val markNames = mutableSetOf<String>()
     private val resultStructs = linkedMapOf<String, Pair<SemaType, SemaType>>()
     private val indentStack = ArrayDeque<String>().apply { add("") }
-    private val scope = ArrayDeque<MutableList<Pair<String, Repr>>>()
+    private data class Binding(val name: String, val code: String, val type: SemaType, val owned: Boolean)
+    private val scope = ArrayDeque<MutableList<Binding>>()
+    private val usedLocalNames = mutableSetOf<String>()
+    private val loopFrames = ArrayDeque<Int>()
+    // 已求值、等待后续子表达式完成的拥有型临时值，供提前退出路径清理。
+    private val pendingTemps = mutableListOf<Pair<V, SemaType>>()
     private var currentFun: FunDecl? = null
     private var failable = false
     private var varObjParams = listOf<String>()
@@ -74,12 +80,12 @@ class CEmitter(
                 }
                 is FunDecl -> {
                     funDecls[decl.name] = decl
-                    orParts(decl.returnType)?.let { resName(it.first, it.second) }
                 }
                 is MarkDecl -> markNames += decl.name
                 else -> Unit
             }
         }
+        funDecls.values.forEach { decl -> orParts(decl.returnType)?.let { resName(it.first, it.second) } }
     }
 
     private fun prototypes(): String = buildString {
@@ -135,7 +141,7 @@ class CEmitter(
         isInout(p) && repr(p.type) == Repr.Obj
 
     private fun isVarFlat(p: Param): Boolean =
-        isInout(p) && repr(p.type) == Repr.Flat
+        isInout(p) && repr(p.type) in setOf(Repr.Flat, Repr.Res)
 
     private fun isVarScalar(p: Param): Boolean {
         if (!isInout(p)) return false
@@ -163,7 +169,11 @@ class CEmitter(
                     line("return 0;")
                 }
                 Repr.Bool -> line("return ${cName("main")}() ? 0 : 1;")
-                Repr.Res -> line("return ${cName("main")}().ok ? 0 : 1;")
+                Repr.Res -> {
+                    line("${cType(main.returnType)} r = ${cName("main")}();")
+                    releaseValue("r", semaOf(main.returnType!!))
+                    line("return r.ok ? 0 : 1;")
+                }
             }
         }
         line("}")
@@ -181,15 +191,20 @@ class CEmitter(
         line("${funSig(decl, cname)} {")
         indent {
             scope.clear()
+            usedLocalNames.clear()
+            usedLocalNames.addAll(decl.params.map { it.name })
+            loopFrames.clear()
+            pendingTemps.clear()
             scope.add(mutableListOf())
             for (p in decl.params.filter { isVarObj(it) }) {
                 when {
-                    failable && cloneAtEntry -> line("Obj* ${local(p.name)} = rt_clone(*p_${p.name});")
+                    failable && cloneAtEntry && p.kind == BindKind.Var -> line("Obj* ${local(p.name)} = rt_clone(*p_${p.name});")
                     else -> line("Obj* ${local(p.name)} = rt_retain(*p_${p.name});")
                 }
             }
             for (p in decl.params.filter { isVarFlat(it) }) {
                 line("${cType(p.type)} ${local(p.name)} = *p_${p.name};")
+                retainValue(local(p.name), semaOf(p.type))
             }
             for (p in decl.params.filter { isVarScalar(it) }) {
                 line("${cType(p.type)} ${local(p.name)} = *p_${p.name};")
@@ -220,8 +235,7 @@ class CEmitter(
             is BindStmt -> {
                 if (isMark(stmt.value.type)) return
                 val rhs = emitExpr(stmt.value, own = true)
-                line("${cType(stmt.value.type)} ${local(stmt.name)} = ${rhs.code};")
-                scope.last() += stmt.name to rhs.repr
+                declareLocal(stmt.name, stmt.value.type, rhs.code)
             }
             is AssignStmt -> emitAssign(stmt)
             is IfStmt -> {
@@ -248,7 +262,9 @@ class CEmitter(
                     val c = emitExpr(stmt.cond, own = true)
                     line("if (!(${c.code})) break;")
                     scope.addLast(mutableListOf())
+                    loopFrames.addLast(scope.size - 1)
                     emitBlock(stmt.body)
+                    loopFrames.removeLast()
                     scope.removeLast()
                 }
                 line("}")
@@ -257,40 +273,56 @@ class CEmitter(
                 if (stmt.end != null) {
                     val lo = emitExpr(stmt.start, own = true)
                     val hi = emitExpr(stmt.end, own = true)
-                    line("int32_t ${local(stmt.name)};")
+                    scope.addLast(mutableListOf())
+                    declareLocal(stmt.name, SemaType.I32, "0", owned = false)
                     line("for (${local(stmt.name)} = ${lo.code}; ${local(stmt.name)} < ${hi.code}; ${local(stmt.name)}++) {")
                     indent {
                         scope.addLast(mutableListOf())
+                        loopFrames.addLast(scope.size - 1)
                         emitBlock(stmt.body)
+                        loopFrames.removeLast()
                         scope.removeLast()
                     }
                     line("}")
+                    scope.removeLast()
                 } else {
                     val xs = emitExpr(stmt.start, own = true)
                     val i = "t${tmp++}"
                     val isStr = stmt.start.type == SemaType.Str
                     val lenFn = if (isStr) "rt_str_len" else "rt_len"
                     val atFn = if (isStr) "rt_str_at" else "rt_i32_at"
-                    val elemC = if (isStr) "uint8_t" else "int32_t"
+                    val elemTy = if (isStr) SemaType.U8 else SemaType.I32
+                    val elemC = cType(elemTy)
                     line("int32_t $i;")
-                    line("$elemC ${local(stmt.name)};")
-                    line("for ($i = 0; $i < $lenFn(${xs.code}); $i++) {")
+                    scope.addLast(mutableListOf())
+                    val buffer = declareLocal("iter${tmp++}", stmt.start.type, xs.code)
+                    declareLocal(stmt.name, elemTy, "0", owned = false)
+                    line("for ($i = 0; $i < $lenFn($buffer); $i++) {")
                     indent {
-                        line("${local(stmt.name)} = ($elemC)$atFn(${xs.code}, $i);")
+                        line("${local(stmt.name)} = ($elemC)$atFn($buffer, $i);")
                         scope.addLast(mutableListOf())
+                        loopFrames.addLast(scope.size - 1)
                         emitBlock(stmt.body)
+                        loopFrames.removeLast()
                         scope.removeLast()
                     }
                     line("}")
-                    if (xs.repr == Repr.Obj) line("rt_release(${xs.code});")
+                    releaseFrame(scope.last())
+                    scope.removeLast()
                 }
             }
             is ReturnStmt -> {
                 val v = stmt.value?.let { emitExpr(it, own = true) }
                 emitExit(ok = true, v, stmt.value?.type ?: SemaType.Unit)
             }
-            is BreakStmt -> line("break;")
-            is ExprStmt -> emitExpr(stmt.expr, own = true)
+            is BreakStmt -> {
+                scope.drop(loopFrames.last()).asReversed().forEach(::releaseFrame)
+                line("break;")
+            }
+            is ExprStmt -> {
+                val v = emitExpr(stmt.expr, own = true)
+                if (v.release && !alwaysReturnsExpr(stmt.expr)) releaseValue(v.code, stmt.expr.type)
+            }
             is UnsupportedStmt -> Unit
         }
     }
@@ -300,14 +332,20 @@ class CEmitter(
         if (parts != null) {
             val rn = resName(parts.first, parts.second)
             val t = "t${tmp++}"
-            line("$rn $t;")
+            line("$rn $t = {0};")
             if (ok) {
-                if (valueTy is SemaType.Or) line("$t = ${v!!.code};")
-                else {
+                if (valueTy == SemaType.Or(parts.first, parts.second)) {
+                    line("$t = ${v!!.code};")
+                    line("if ($t.ok) {")
+                    indent { writebackVarParams(success = true) }
+                    line("} else {")
+                    indent { writebackVarParams(success = false) }
+                    line("}")
+                } else {
                     line("$t.ok = 1;")
                     if (v != null && parts.first != SemaType.Unit) line("$t.value = ${v.code};")
+                    writebackVarParams(success = true)
                 }
-                writebackVarParams(success = true)
             } else {
                 line("$t.ok = 0;")
                 if (v != null) line("$t.error = ${v.code};")
@@ -324,23 +362,29 @@ class CEmitter(
 
     private fun writebackVarParams(success: Boolean) {
         for (name in varObjParams) {
-            val v = local(name)
+            val v = "v_$name"
             val p = "p_$name"
+            val transactional = failable && currentFun!!.params.first { it.name == name }.kind == BindKind.Var
             when {
-                failable && !success -> line("rt_release($v);")
-                failable && success -> {
+                transactional && !success -> line("rt_release($v);")
+                transactional && success -> {
                     line("rt_release(*$p);")
                     line("*$p = $v;")
                 }
                 else -> line("if (*$p != $v) { rt_release(*$p); *$p = $v; } else { rt_release($v); }")
             }
         }
-        if (!failable || success) {
-            for (name in varFlatParams) {
-                line("*p_$name = ${local(name)};")
-            }
-            for (name in varScalarParams) {
-                line("*p_$name = ${local(name)};")
+        for (name in varFlatParams) {
+            val p = currentFun!!.params.first { it.name == name }
+            val ty = semaOf(p.type)
+            if (!failable || success || p.kind == BindKind.Mut) {
+                releaseValue("(*p_$name)", ty)
+                line("*p_$name = v_$name;")
+            } else releaseValue("v_$name", ty)
+        }
+        for (name in varScalarParams) {
+            if (!failable || success || currentFun!!.params.first { it.name == name }.kind == BindKind.Mut) {
+                line("*p_$name = v_$name;")
             }
         }
     }
@@ -350,7 +394,7 @@ class CEmitter(
         when (val t = stmt.target) {
             is NameLValue -> {
                 val v = emitExpr(stmt.value, own = true)
-                if (v.repr == Repr.Obj) line("rt_release(${local(t.name)});")
+                releaseValue(local(t.name), stmt.value.type)
                 line("${local(t.name)} = ${v.code};")
             }
             is FieldLValue -> {
@@ -475,11 +519,24 @@ class CEmitter(
         }
         is NameExpr -> nameExpr(expr, own)
         is GroupExpr -> emitExpr(expr.inner, own)
+        is WrapExpr -> emitExpr(expr.inner, own)
+        is ResultExpr -> {
+            val ty = expr.type as SemaType.Or
+            val value = emitExpr(expr.args.single(), own = true)
+            val t = "t${tmp++}"
+            val ok = expr.variant == "ok"
+            line("${cType(ty)} $t = {0};")
+            line("$t.ok = ${if (ok) 1 else 0};")
+            if ((if (ok) ty.ok else ty.err) != SemaType.Unit) {
+                line("$t.${if (ok) "value" else "error"} = ${value.code};")
+            }
+            V(t, Repr.Res)
+        }
         is UnaryMinus -> {
             val inner = emitExpr(expr.inner, own = true)
             V("(-(${inner.code}))", repr(expr.type))
         }
-        is BinaryExpr -> emitBin(expr)
+        is BinaryExpr -> withTemps { emitBin(expr) }
         is FieldExpr -> emitField(expr, own)
         is IndexExpr -> {
             val recv = emitExpr(expr.receiver, own = false)
@@ -488,8 +545,8 @@ class CEmitter(
             val r = if (expr.receiver.type == SemaType.Str) Repr.U8 else Repr.I32
             V("($at(${recv.code}, ${idx.code}))", r)
         }
-        is CallExpr -> emitCall(expr)
-        is NewExpr -> emitNew(expr)
+        is CallExpr -> withTemps { emitCall(expr) }
+        is NewExpr -> withTemps { emitNew(expr) }
         is MatchExpr -> emitMatch(expr)
         is CatchExpr -> emitCatch(expr)
         is IfExpr -> emitIfExpr(expr)
@@ -498,16 +555,22 @@ class CEmitter(
             val inner = expr.value ?: return V("0", repr(expr.type))
             val v = emitExpr(inner, own = true)
             emitExit(ok = false, v, inner.type)
-            V("0", repr(expr.type))
+            V(if (repr(expr.type) in setOf(Repr.Res, Repr.Flat)) "(${cType(expr.type)}){0}" else "0", repr(expr.type))
         }
         is FloatLit, is UnsupportedExpr -> V("0", Repr.I32)
     }
 
     private fun nameExpr(expr: NameExpr, own: Boolean): V {
-        constI32[expr.name]?.let { return V(it.toString(), Repr.I32) }
+        if (expr.symbol is ConstSymbol) constI32[expr.name]?.let { return V(it.toString(), Repr.I32) }
         if (isMark(expr.type)) return V("0", Repr.Unit)
-        variantInfo[expr.name]?.let { return emitVariant(it.first, it.second, null) }
+        if (expr.symbol is VariantSymbol) variantInfo[expr.name]?.let { return emitVariant(it.first, it.second, null) }
         val r = repr(expr.type)
+        if (r == Repr.Res && own) {
+            val t = "t${tmp++}"
+            line("${cType(expr.type)} $t = ${local(expr.name)};")
+            retainValue(t, expr.type)
+            return V(t, r)
+        }
         if (r != Repr.Obj) return V(local(expr.name), r)
         if (own && expr in moves) {
             // move：偷指针并置空源，作用域结束的 rt_release(0) 是空操作
@@ -572,7 +635,7 @@ class CEmitter(
             }
             BinOp.Eq, BinOp.Ne -> return emitEq(expr)
             BinOp.Add if expr.left.type == SemaType.Str -> {
-                val l = emitExpr(expr.left, own = true)
+                val l = hold(emitExpr(expr.left, own = true), expr.left.type)
                 val r = emitExpr(expr.right, own = true)
                 val t = "t${tmp++}"
                 line("Obj* $t = rt_str_cat(${l.code}, ${r.code});")
@@ -609,8 +672,8 @@ class CEmitter(
         if (from == to) v.code else "((${cType(to)})(${v.code}))"
 
     private fun emitEq(expr: BinaryExpr): V {
-        val l = emitExpr(expr.left, own = false)
-        val r = emitExpr(expr.right, own = false)
+        val l = hold(emitExpr(expr.left, own = true), expr.left.type)
+        val r = emitExpr(expr.right, own = true)
         val promo = promoteCompare(expr.left.type, expr.right.type)
         val eq = when {
             promo != null -> "(${cmpCast(l, expr.left.type, promo)} == ${cmpCast(r, expr.right.type, promo)})"
@@ -645,7 +708,11 @@ class CEmitter(
             }
         }
         val code = if (expr.op == BinOp.Eq) eq else "!($eq)"
-        return V(code, Repr.Bool)
+        val t = "t${tmp++}"
+        line("int32_t $t = $code;")
+        releaseValue(l.code, expr.left.type)
+        releaseValue(r.code, expr.right.type)
+        return V(t, Repr.Bool)
     }
 
     private fun emitCatch(expr: CatchExpr): V {
@@ -655,16 +722,18 @@ class CEmitter(
         val errTy = orTy.err
         if (expr.errBind != null) {
             val t = "t${tmp++}"
-            line("${cType(okTy)} $t;")
+            line("${resFieldC(okTy)} $t;")
             line("if (${left.code}.ok) {")
             indent { line("$t = ${left.code}.value;") }
             line("} else {")
             indent {
-                line("${cType(errTy)} ${local(expr.errBind)} = ${left.code}.error;")
-                scope.addLast(mutableListOf(expr.errBind to repr(errTy)))
+                scope.addLast(mutableListOf())
+                declareLocal(expr.errBind, errTy, "${left.code}.error")
                 val right = emitExpr(expr.right, own = true)
-                line("$t = ${right.code};")
-                releaseFrame(scope.last())
+                if (!alwaysReturnsExpr(expr.right)) {
+                    line("$t = ${right.code};")
+                    releaseFrame(scope.last())
+                }
                 scope.removeLast()
             }
             line("}")
@@ -673,7 +742,7 @@ class CEmitter(
         val fail = expr.right as? FailExpr
         if (fail != null && fail.value == null) {
             val t = "t${tmp++}"
-            line("${cType(okTy)} $t;")
+            line("${resFieldC(okTy)} $t;")
             line("if (${left.code}.ok) {")
             indent { line("$t = ${left.code}.value;") }
             line("} else {")
@@ -683,14 +752,14 @@ class CEmitter(
             line("}")
             return V(t, repr(okTy))
         }
-        if (expr.type is SemaType.Or) {
+        if (expr.type == orTy && expr.type != okTy) {
             val t = "t${tmp++}"
             line("${cType(orTy)} $t;")
             line("if (${left.code}.ok) {")
             indent { line("$t = ${left.code};") }
             line("} else {")
             indent {
-                if (repr(errTy) == Repr.Obj) line("rt_release(${left.code}.error);")
+                releaseValue("${left.code}.error", errTy)
                 val right = emitExpr(expr.right, own = true)
                 line("$t = ${right.code};")
             }
@@ -698,12 +767,12 @@ class CEmitter(
             return V(t, Repr.Res)
         }
         val t = "t${tmp++}"
-        line("${cType(okTy)} $t;")
+        line("${resFieldC(okTy)} $t;")
         line("if (${left.code}.ok) {")
         indent { line("$t = ${left.code}.value;") }
         line("} else {")
         indent {
-            if (repr(errTy) == Repr.Obj) line("rt_release(${left.code}.error);")
+            releaseValue("${left.code}.error", errTy)
             val right = emitExpr(expr.right, own = true)
             line("$t = ${right.code};")
         }
@@ -739,14 +808,18 @@ class CEmitter(
 
     private fun emitBlockValue(block: Block): V {
         if (block.stmts.isEmpty()) return V("0", Repr.Unit)
+        scope.addLast(mutableListOf())
         for (stmt in block.stmts.dropLast(1)) emitStmt(stmt)
-        return when (val last = block.stmts.last()) {
+        val result = when (val last = block.stmts.last()) {
             is ExprStmt -> emitExpr(last.expr, own = true)
             else -> {
                 emitStmt(last)
                 V("0", Repr.Unit)
             }
         }
+        if (!alwaysReturns(block)) releaseFrame(scope.last())
+        scope.removeLast()
+        return result
     }
 
     private fun emitCall(expr: CallExpr): V {
@@ -782,16 +855,16 @@ class CEmitter(
             val p = fn?.params?.getOrNull(i)
             if (p != null && isMark(p.type)) null
             else if (p != null && isVarObj(p)) {
-                val n = if (arg is GroupExpr) arg.inner else arg
-                V("&${local((n as NameExpr).name)}", Repr.Obj, release = false)
+                val n = requireNotNull(lang.sema.unwrapName(arg))
+                V("&${local(n.name)}", Repr.Obj, release = false)
             } else if (p != null && isVarFlat(p)) {
-                val n = if (arg is GroupExpr) arg.inner else arg
-                V("&${local((n as NameExpr).name)}", Repr.Flat, release = false)
+                val n = requireNotNull(lang.sema.unwrapName(arg))
+                V("&${local(n.name)}", Repr.Flat, release = false)
             } else if (p != null && isVarScalar(p)) {
-                val n = if (arg is GroupExpr) arg.inner else arg
-                V("&${local((n as NameExpr).name)}", repr(p.type), release = false)
+                val n = requireNotNull(lang.sema.unwrapName(arg))
+                V("&${local(n.name)}", repr(p.type), release = false)
             } else {
-                borrowArg(arg, fn?.params?.getOrNull(i)) ?: emitExpr(arg, own = true)
+                hold(borrowArg(arg, fn?.params?.getOrNull(i)) ?: emitExpr(arg, own = true), arg.type)
             }
         }.filterNotNull()
         if (name == "print") {
@@ -820,7 +893,9 @@ class CEmitter(
                 V(t, repr(ty))
             }
         }
-        for (a in args) if (a.release && a.repr == Repr.Obj) line("rt_release(${a.code});")
+        args.zip(callArgs.filterNot { isMark(it.type) }).forEach { (a, arg) ->
+            if (a.release) releaseValue(a.code, arg.type)
+        }
         return result
     }
 
@@ -847,12 +922,19 @@ class CEmitter(
     }
 
     private fun emitMatch(expr: MatchExpr): V {
-        val scrut = emitExpr(expr.scrutinee, own = false)
+        val resultScrut = expr.scrutinee.type as? SemaType.Or
+        val source = emitExpr(expr.scrutinee, own = resultScrut != null)
+        scope.addLast(mutableListOf())
+        val scrut = if (resultScrut != null) {
+            val name = "match${tmp++}"
+            V(declareLocal(name, resultScrut, source.code), Repr.Res)
+        } else source
         val resultRepr = repr(expr.type)
         val t = "t${tmp++}"
         if (resultRepr != Repr.Unit) line("${cType(expr.type)} $t;")
         val scrutTy = expr.scrutinee.type
-        val scrutCode = if (scrutTy is SemaType.Enum && scrutTy.name !in flatEnums) {
+        val scrutCode = if (resultScrut != null) "${scrut.code}.ok"
+        else if (scrutTy is SemaType.Enum && scrutTy.name !in flatEnums) {
             "rt_i32_field(${scrut.code}, 0)"
         } else {
             scrut.code
@@ -861,16 +943,22 @@ class CEmitter(
             val cond = armCond(arm.pattern, scrutCode)
             line(if (i == 0) "if ($cond) {" else "} else if ($cond) {")
             indent {
-                bindArm(arm.pattern, scrut.code)
+                scope.addLast(mutableListOf())
+                bindArm(arm.pattern, scrut.code, expr.scrutinee.type)
                 val v = emitExpr(arm.result, own = true)
                 if (resultRepr != Repr.Unit) line("$t = ${v.code};")
+                releaseFrame(scope.last())
+                scope.removeLast()
             }
         }
         line("}")
+        releaseFrame(scope.last())
+        scope.removeLast()
         return if (resultRepr == Repr.Unit) V("0", Repr.Unit) else V(t, resultRepr)
     }
 
     private fun armCond(pattern: Pattern, tagCode: String): String = when (pattern) {
+        is ResultPattern -> "($tagCode == ${if (pattern.variant == "ok") 1 else 0})"
         is WildcardPattern -> "1"
         is IntPattern -> "($tagCode == ${pattern.value})"
         is NamePattern -> {
@@ -879,12 +967,17 @@ class CEmitter(
         }
     }
 
-    private fun bindArm(pattern: Pattern, scrut: String) {
-        if (pattern is NamePattern && pattern.inner is NamePattern) {
+    private fun bindArm(pattern: Pattern, scrut: String, ty: SemaType) {
+        if (pattern is ResultPattern && pattern.inner is NamePattern) {
+            val result = ty as SemaType.Or
+            val payload = if (pattern.variant == "ok") result.ok else result.err
+            val field = if (pattern.variant == "ok") "value" else "error"
+            declareLocal(pattern.inner.name, payload, "$scrut.$field", owned = false)
+        } else if (pattern is NamePattern && pattern.inner is NamePattern) {
             val inner = pattern.inner
-            line("int32_t ${local(inner.name)} = rt_i32_field($scrut, 1);")
+            declareLocal(inner.name, SemaType.I32, "rt_i32_field($scrut, 1)", owned = false)
         } else if (pattern is NamePattern && pattern.inner == null && pattern.name !in variantInfo) {
-            line("int32_t ${local(pattern.name)} = $scrut;")
+            declareLocal(pattern.name, ty, scrut, owned = false)
         }
     }
 
@@ -911,7 +1004,7 @@ class CEmitter(
 
     private fun emitNew(expr: NewExpr): V {
         val fields = structFields[expr.typeName]!!
-        val values = expr.fields.associate { it.first to emitExpr(it.second, own = true) }
+        val values = expr.fields.associate { it.first to hold(emitExpr(it.second, own = true), it.second.type) }
         if (expr.typeName in flat) {
             val t = "t${tmp++}"
             val init = fields.joinToString(", ") { (name, _) -> values[name]!!.code }
@@ -964,14 +1057,43 @@ class CEmitter(
         else -> false
     }
 
-    private fun releaseFrame(frame: List<Pair<String, Repr>>) {
-        for ((name, repr) in frame) {
-            if (repr == Repr.Obj) line("rt_release(${local(name)});")
+    private fun releaseFrame(frame: List<Binding>) {
+        for (binding in frame.asReversed()) if (binding.owned) releaseValue(binding.code, binding.type)
+    }
+
+    private fun retainValue(code: String, ty: SemaType) = manageValue(code, ty, retain = true)
+    private fun releaseValue(code: String, ty: SemaType) = manageValue(code, ty, retain = false)
+
+    private fun manageValue(code: String, ty: SemaType, retain: Boolean) {
+        if (ty is SemaType.Or) {
+            line("if ($code.ok) {")
+            indent { manageValue("$code.value", ty.ok, retain) }
+            line("} else {")
+            indent { manageValue("$code.error", ty.err, retain) }
+            line("}")
+        } else if (repr(ty) == Repr.Obj) {
+            line("rt_${if (retain) "retain" else "release"}($code);")
         }
     }
 
     private fun releaseAll() {
+        for ((v, ty) in pendingTemps.asReversed()) releaseValue(v.code, ty)
         for (frame in scope.reversed()) releaseFrame(frame)
+    }
+
+    private fun hold(v: V, ty: SemaType): V {
+        if (v.release && repr(ty) in setOf(Repr.Obj, Repr.Res)) pendingTemps += v to ty
+        return v
+    }
+
+    private inline fun withTemps(block: () -> V): V {
+        val start = pendingTemps.size
+        try {
+            return block()
+        } finally {
+            // 正常路径已由所属表达式释放/转移；登记仅用于该表达式内的提前退出。
+            pendingTemps.subList(start, pendingTemps.size).clear()
+        }
     }
 
     private fun repr(ty: SemaType): Repr = when (ty) {
@@ -993,6 +1115,8 @@ class CEmitter(
         null -> Repr.Unit
         is ParenType -> repr(ast.inner)
         is OrType -> Repr.Res
+        is NamedType if ast.name == "Result" -> Repr.Res
+        is NamedType if ast.name == "Unit" -> Repr.Unit
         is BuiltinType if ast.name == "i32" || ast.name == "bool" -> if (ast.name == "bool") Repr.Bool else Repr.I32
         is BuiltinType if ast.name == "i64" -> Repr.I64
         is BuiltinType if ast.name == "u8" -> Repr.U8
@@ -1012,11 +1136,8 @@ class CEmitter(
         else -> Repr.Obj
     }
 
-    private fun orParts(ast: TypeAst?): Pair<SemaType, SemaType>? = when (ast) {
-        is ParenType -> orParts(ast.inner)
-        is OrType -> semaOf(ast.ok) to semaOf(ast.err)
-        else -> null
-    }
+    private fun orParts(ast: TypeAst?): Pair<SemaType, SemaType>? =
+        resultParts(ast)?.let { semaOf(it.first) to semaOf(it.second) }
 
     private fun semaOf(ast: TypeAst): SemaType = when (ast) {
         is ParenType -> semaOf(ast.inner)
@@ -1031,6 +1152,7 @@ class CEmitter(
             else -> SemaType.I32
         }
         is NamedType -> when (ast.name) {
+            "Result" -> SemaType.Or(semaOf(ast.args[0]), semaOf(ast.args[1]))
             "i64" -> SemaType.I64
             "u8" -> SemaType.U8
             "f64" -> SemaType.F64
@@ -1054,6 +1176,7 @@ class CEmitter(
     }
 
     private fun resTag(ty: SemaType): String = when (ty) {
+        is SemaType.Or -> "nested_${resName(ty.ok, ty.err)}_end"
         SemaType.I32, SemaType.Bool, SemaType.Unit -> "i32"
         SemaType.Char -> "char"
         SemaType.I64 -> "i64"
@@ -1065,7 +1188,8 @@ class CEmitter(
     }
 
     private fun resFieldC(ty: SemaType): String =
-        if (ty is SemaType.Struct && ty.name in flat) ty.name else scalarC(repr(ty))
+        if (ty is SemaType.Or) cType(ty)
+        else if (ty is SemaType.Struct && ty.name in flat) ty.name else scalarC(repr(ty))
 
     private fun scalarC(r: Repr): String = when (r) {
         Repr.I32, Repr.Bool -> "int32_t"
@@ -1106,7 +1230,17 @@ class CEmitter(
 
     private fun cName(name: String): String = "fn_$name"
     private fun cNameUq(name: String): String = "fn_${name}_uq"
-    private fun local(name: String): String = "v_$name"
+    private fun local(name: String): String {
+        for (frame in scope.reversed()) frame.lastOrNull { it.name == name }?.let { return it.code }
+        return "v_$name"
+    }
+
+    private fun declareLocal(name: String, ty: SemaType, value: String, owned: Boolean = true): String {
+        val code = if (usedLocalNames.add(name)) "v_$name" else "v_${name}_${tmp++}"
+        line("${resFieldC(ty)} $code = $value;")
+        scope.last() += Binding(name, code, ty, owned)
+        return code
+    }
 
     private val indent get() = indentStack.last()
 

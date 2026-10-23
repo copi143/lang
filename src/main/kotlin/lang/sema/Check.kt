@@ -3,6 +3,8 @@ package lang.sema
 import lang.ast.*
 import lang.diag.DiagnosticBag
 import lang.diag.Span
+import java.util.IdentityHashMap
+import java.util.Collections
 
 class Check(private val diagnostics: DiagnosticBag) {
     private val structs = mutableMapOf<String, StructSymbol>()
@@ -15,6 +17,12 @@ class Check(private val diagnostics: DiagnosticBag) {
     private var currentColor = Color.Fun
     private var currentReturn: SemaType = SemaType.Unit
     private var loopDepth = 0
+    private val unusedResults = IdentityHashMap<Symbol, Span>()
+    private class Access {
+        val reads: MutableSet<Symbol> = Collections.newSetFromMap(IdentityHashMap())
+        val writes: MutableSet<Symbol> = Collections.newSetFromMap(IdentityHashMap())
+    }
+    private val argumentAccess = ArrayDeque<Access>()
 
     fun check(program: Program) {
         functions["print"] = BuiltinSymbol(
@@ -42,13 +50,10 @@ class Check(private val diagnostics: DiagnosticBag) {
                 is FunDecl -> {
                     if (decl.name in functions) diagnostics.error(decl.span, "重复的函数 ${decl.name}")
                     val params = decl.params.map { resolveType(it.type) }
-                    val ret = decl.returnType?.let { resolveType(it) } ?: SemaType.Unit
-                    if (ret is SemaType.Or && decl.color != Color.Fun) {
-                        diagnostics.error(decl.span, "只有 fun 能返回 T or E，act 必须立刻处理错误")
-                    }
+                    val ret = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
                     functions[decl.name] = FunSymbol(
                         decl.name,
-                        SemaType.Fun(params, ret, decl.color),
+                        SemaType.Fun(params, ret, decl.color, unwrapTypeAst(decl.returnType) is OrType),
                         decl.color,
                         decl.params.map { it.kind },
                     )
@@ -81,6 +86,11 @@ class Check(private val diagnostics: DiagnosticBag) {
         }
         for (decl in program.decls) {
             when (decl) {
+                is StructDecl -> decl.fields.forEach {
+                    if (resolveType(it.type) is SemaType.Or) {
+                        diagnostics.error(it.span, "Result 字段布局尚未实现；请先使用局部变量或参数保存 Result")
+                    }
+                }
                 is FunDecl -> checkFun(decl)
                 is DefConstDecl -> {
                     val ty = expr(decl.value)
@@ -93,13 +103,14 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     private fun checkFun(decl: FunDecl) {
         currentColor = decl.color
-        currentReturn = decl.returnType?.let { resolveType(it) } ?: SemaType.Unit
+        currentReturn = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
         push()
         for (p in decl.params) {
             if (decl.color == Color.Fun && p.kind == BindKind.Mut) {
                 diagnostics.error(p.span, "fun 不能接收 mut")
             }
             val pty = resolveType(p.type)
+            if (p.kind == BindKind.Mut && pty is SemaType.Or) diagnostics.error(p.span, "Result 不支持 mut 别名")
             requireMarkVal(p.kind, pty, p.span)
             define(ParamSymbol(p.name, pty, p.kind), p.span)
         }
@@ -113,18 +124,22 @@ class Check(private val diagnostics: DiagnosticBag) {
         pop()
     }
 
-    private fun stmt(stmt: Stmt) {
+    private fun stmt(stmt: Stmt, resultValue: Boolean = false, expected: SemaType? = null) {
         when (stmt) {
             is BindStmt -> {
                 if (stmt.kind == BindKind.Mut && currentColor == Color.Fun) {
                     diagnostics.error(stmt.span, "fun 里不能使用 mut")
                 }
-                val valueTy = expr(stmt.value)
-                val ty = stmt.type?.let { resolveType(it) } ?: valueTy
+                val declaredTy = stmt.type?.let { resolveType(it) }
+                val valueTy = expr(stmt.value, expected = declaredTy)
+                val ty = declaredTy ?: valueTy
+                if (stmt.kind == BindKind.Mut && ty is SemaType.Or) diagnostics.error(stmt.span, "Result 不支持 mut 别名")
                 expect(stmt.value.span, ty, valueTy)
                 requireMarkVal(stmt.kind, ty, stmt.span)
                 checkAlias(stmt.kind, stmt.value, stmt.span)
-                define(LocalSymbol(stmt.name, ty, stmt.kind), stmt.span)
+                val symbol = LocalSymbol(stmt.name, ty, stmt.kind)
+                define(symbol, stmt.span)
+                if (ty is SemaType.Or) unusedResults[symbol] = stmt.span
             }
             is AssignStmt -> assign(stmt)
             is IfStmt -> {
@@ -163,13 +178,16 @@ class Check(private val diagnostics: DiagnosticBag) {
                 pop()
             }
             is ReturnStmt -> {
-                val ty = stmt.value?.let { expr(it) } ?: SemaType.Unit
+                val ty = stmt.value?.let { expr(it, expected = currentReturn) } ?: SemaType.Unit
                 expectReturn(stmt.span, ty)
             }
             is BreakStmt -> {
                 if (loopDepth == 0) diagnostics.error(stmt.span, "break 只能用在循环里")
             }
-            is ExprStmt -> expr(stmt.expr)
+            is ExprStmt -> {
+                val ty = expr(stmt.expr, expected = expected)
+                if (ty is SemaType.Or && !resultValue) diagnostics.error(stmt.span, "不能丢弃 Result，请使用 or 处理或保存结果")
+            }
             is UnsupportedStmt -> diagnostics.error(stmt.span, stmt.reason)
         }
     }
@@ -184,7 +202,11 @@ class Check(private val diagnostics: DiagnosticBag) {
                     is ParamSymbol -> if (sym.kind == BindKind.Val) diagnostics.error(t.span, "val 参数不可重绑定")
                     else -> diagnostics.error(t.span, "不能赋值给 ${t.name}")
                 }
-                val valueTy = expr(stmt.value)
+                val valueTy = expr(stmt.value, expected = sym.type)
+                if (sym is LocalSymbol && sym.type is SemaType.Or) {
+                    unusedResults.remove(sym)?.let { diagnostics.error(it, "不能覆盖未使用的 Result") }
+                    unusedResults[sym] = stmt.span
+                }
                 expect(stmt.value.span, sym.type, valueTy)
                 val kind = when (sym) {
                     is LocalSymbol -> sym.kind
@@ -197,7 +219,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 val recv = lvalueType(t.receiver) ?: return
                 val fieldTy = fieldType(recv, t.field, t.span) ?: return
                 if (!writable(t.receiver)) diagnostics.error(t.span, "只读副本不能写字段")
-                expect(stmt.value.span, fieldTy, expr(stmt.value))
+                expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
                 if (fieldTy is SemaType.ArrayI32 || fieldTy is SemaType.Struct || fieldTy == SemaType.Str) {
                     val kind = if (writable(t.receiver)) BindKind.Var else BindKind.Val
                     checkAlias(kind, stmt.value, stmt.value.span)
@@ -214,6 +236,13 @@ class Check(private val diagnostics: DiagnosticBag) {
             }
             is DerefLValue -> diagnostics.error(t.span, "该左值第一版未实现")
         }
+        fun root(lv: LValue): NameLValue? = when (lv) {
+            is NameLValue -> lv
+            is FieldLValue -> root(lv.receiver)
+            is IndexLValue -> root(lv.receiver)
+            else -> null
+        }
+        root(stmt.target)?.symbol?.let { symbol -> argumentAccess.forEach { it.writes.add(symbol) } }
     }
 
     private fun writable(lv: LValue): Boolean = when (lv) {
@@ -254,7 +283,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         }
     }
 
-    private fun expr(expr: Expr): SemaType {
+    private fun expr(expr: Expr, allowImmediate: Boolean = false, expected: SemaType? = null): SemaType {
         val ty = when (expr) {
             is IntLit -> intLitType(expr)
             is BoolLit -> SemaType.Bool
@@ -263,13 +292,29 @@ class Check(private val diagnostics: DiagnosticBag) {
             is CharLit -> SemaType.Char
             is NameExpr -> {
                 val s = lookup(expr.name, expr.span)
+                if (s != null) unusedResults.remove(s)
+                if (s is LocalSymbol || s is ParamSymbol) argumentAccess.forEach { it.reads.add(s) }
                 expr.symbol = s
                 if (s is VariantSymbol && s.payload != null) {
                     diagnostics.error(expr.span, "${s.name} 需要参数")
                 }
+                if (s is FunSymbol) diagnostics.error(expr.span, "函数值尚未实现；请直接调用函数")
                 s?.type ?: SemaType.Error
             }
-            is GroupExpr -> expr(expr.inner)
+            is GroupExpr -> expr(expr.inner, allowImmediate, expected)
+            is ResultExpr -> resultExpr(expr, expected)
+            is WrapExpr -> {
+                val innerTy = expr(expr.inner, allowImmediate = true)
+                var operand = expr.inner
+                while (operand is GroupExpr) operand = operand.inner
+                val call = operand as? CallExpr
+                val name = call?.let { ufcs(it)?.first }
+                val fn = name?.let { lookup(it, expr.span)?.type as? SemaType.Fun }
+                if (call == null || fn?.immediate != true) {
+                    diagnostics.error(expr.span, "wrap 只能用于返回 T or E 的调用，不能重复封装普通 Result")
+                    SemaType.Error
+                } else innerTy
+            }
             is UnaryMinus -> {
                 val t = expr(expr.inner)
                 if (t != SemaType.I32 && t != SemaType.I64 && t != SemaType.F64) {
@@ -295,12 +340,12 @@ class Check(private val diagnostics: DiagnosticBag) {
                     SemaType.Error
                 } else elemType(recv)
             }
-            is CallExpr -> call(expr)
+            is CallExpr -> call(expr, allowImmediate)
             is NewExpr -> newExpr(expr)
-            is MatchExpr -> matchExpr(expr)
+            is MatchExpr -> matchExpr(expr, expected)
             is CatchExpr -> catchExpr(expr)
-            is IfExpr -> ifExpr(expr)
-            is BlockExpr -> blockValue(expr.block)
+            is IfExpr -> ifExpr(expr, expected)
+            is BlockExpr -> blockValue(expr.block, expected)
             is FailExpr -> failExpr(expr)
             is UnsupportedExpr -> {
                 diagnostics.error(expr.span, expr.reason)
@@ -353,7 +398,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         }
     }
 
-    private fun call(expr: CallExpr): SemaType {
+    private fun call(expr: CallExpr, allowImmediate: Boolean): SemaType {
         val (name, args) = ufcs(expr) ?: return SemaType.Error
         val callee = expr.callee as? NameExpr
         val span = callee?.span ?: expr.span
@@ -417,6 +462,9 @@ class Check(private val diagnostics: DiagnosticBag) {
         if (fn.color == Color.Act && currentColor == Color.Fun) {
             diagnostics.error(expr.span, "fun 不能调用 act（$name）")
         }
+        if (fn.immediate && !allowImmediate) {
+            diagnostics.error(expr.span, "返回 T or E 的调用必须立即使用 or 或 wrap")
+        }
         if (args.size != fn.params.size) {
             diagnostics.error(expr.span, "$name 期望 ${fn.params.size} 个参数")
         }
@@ -426,14 +474,38 @@ class Check(private val diagnostics: DiagnosticBag) {
         }
         val mutNames = mutableSetOf<String>()
         val cowNames = mutableSetOf<String>()
+        val previous = Access()
         args.zip(fn.params.zip(kinds)).forEach { (arg, pk) ->
             val (paramTy, paramKind) = pk
-            expect(arg.span, paramTy, expr(arg))
+            val access = Access()
+            argumentAccess.addLast(access)
+            expect(arg.span, paramTy, expr(arg, expected = paramTy))
+            argumentAccess.removeLast()
             checkAlias(paramKind, arg, arg.span)
             if (paramKind != BindKind.Val) {
-                val name = if (arg is GroupExpr) arg.inner else arg
+                var name = arg
+                while (name is GroupExpr) name = name.inner
                 if (name !is NameExpr) diagnostics.error(arg.span, "var/mut 参数必须是变量名")
+                else {
+                    val symbol = name.symbol
+                    val writable = when (symbol) {
+                        is LocalSymbol -> symbol.kind != BindKind.Val
+                        is ParamSymbol -> symbol.kind != BindKind.Val
+                        else -> false
+                    }
+                    if (!writable) diagnostics.error(arg.span, "var/mut 实参必须是可写绑定，不能传入 val 或常量")
+                    if (symbol != null) {
+                        access.writes.add(symbol)
+                        argumentAccess.forEach { it.writes.add(symbol) }
+                    }
+                }
             }
+            if (access.reads.any { it in previous.writes } ||
+                access.writes.any { it in previous.reads || it in previous.writes }) {
+                diagnostics.error(arg.span, "调用实参存在重叠读写：同一绑定不能在多个实参中同时读写或写回")
+            }
+            previous.reads.addAll(access.reads)
+            previous.writes.addAll(access.writes)
             val root = if (arg is GroupExpr) arg.inner else arg
             if (root is NameExpr) {
                 when (paramKind) {
@@ -474,7 +546,8 @@ class Check(private val diagnostics: DiagnosticBag) {
         }
         for ((name, value) in expr.fields) {
             val field = st.fields.find { it.name == name } ?: continue
-            expect(value.span, resolveType(field.type), expr(value))
+            val ty = resolveType(field.type)
+            expect(value.span, ty, expr(value, expected = ty))
         }
         return SemaType.Struct(expr.typeName)
     }
@@ -498,7 +571,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         return ty
     }
 
-    private fun resolveType(ast: TypeAst): SemaType = when (ast) {
+    private fun resolveType(ast: TypeAst, returnPosition: Boolean = false): SemaType = when (ast) {
         is BuiltinType -> when {
             ast.name == "i32" -> SemaType.I32
             ast.name == "i64" -> SemaType.I64
@@ -517,6 +590,20 @@ class Check(private val diagnostics: DiagnosticBag) {
             }
         }
         is NamedType -> when {
+            ast.name == "Unit" -> SemaType.Unit
+            ast.name == "Result" -> {
+                if (ast.args.size != 2) {
+                    diagnostics.error(ast.span, "Result 必须有两个类型参数 Result<T, E>")
+                    SemaType.Error
+                } else {
+                    val ok = resolveType(ast.args[0])
+                    val err = resolveType(ast.args[1])
+                    if (ok is SemaType.Mark || err is SemaType.Mark) {
+                        diagnostics.error(ast.span, "标记不能出现在 Result 里")
+                        SemaType.Error
+                    } else SemaType.Or(ok, err)
+                }
+            }
             ast.name == "i32" -> SemaType.I32
             ast.name == "i64" -> SemaType.I64
             ast.name == "u8" -> SemaType.U8
@@ -547,8 +634,9 @@ class Check(private val diagnostics: DiagnosticBag) {
             diagnostics.error(ast.span, "指针/切片/Addr 第一版未实现")
             SemaType.Error
         }
-        is ParenType -> resolveType(ast.inner)
+        is ParenType -> resolveType(ast.inner, returnPosition)
         is OrType -> {
+            if (!returnPosition) diagnostics.error(ast.span, "T or E 只能用于函数返回位置；存储结果请使用 Result<T, E>")
             val ok = resolveType(ast.ok)
             val err = resolveType(ast.err)
             if (ok is SemaType.Mark || err is SemaType.Mark) {
@@ -559,17 +647,17 @@ class Check(private val diagnostics: DiagnosticBag) {
     }
 
     private fun catchExpr(expr: CatchExpr): SemaType {
-        val left = expr(expr.left)
+        val left = expr(expr.left, allowImmediate = true)
         val orTy = left as? SemaType.Or
         if (orTy == null) {
-            diagnostics.error(expr.span, "or 只能用于 T or E")
+            diagnostics.error(expr.span, "or 只能用于 T or E 调用或 Result")
             expr(expr.right)
             return SemaType.Error
         }
         if (expr.errBind != null) {
             push()
             define(LocalSymbol(expr.errBind, orTy.err, BindKind.Val), expr.span)
-            val right = expr(expr.right)
+            val right = expr(expr.right, expected = orTy.ok)
             pop()
             expect(expr.right.span, orTy.ok, right)
             return orTy.ok
@@ -578,15 +666,16 @@ class Check(private val diagnostics: DiagnosticBag) {
         if (fail != null && fail.value == null) {
             val ret = currentReturn as? SemaType.Or
             if (ret == null) {
-                diagnostics.error(expr.span, "or fail 只能在返回 T or E 的 fun 里")
+                diagnostics.error(expr.span, "or fail 只能在返回 T or E 或 Result 的函数里")
                 return SemaType.Error
             }
             if (ret.err != orTy.err) expect(expr.span, ret.err, orTy.err)
             fail.type = orTy.ok
             return orTy.ok
         }
-        val right = expr(expr.right)
+        val right = expr(expr.right, expected = orTy.ok)
         return when {
+            right == orTy.ok -> orTy.ok
             right is SemaType.Or -> {
                 if (right.ok != orTy.ok || right.err != orTy.err) {
                     diagnostics.error(expr.right.span, "or 两边的 T or E 必须相同")
@@ -600,23 +689,26 @@ class Check(private val diagnostics: DiagnosticBag) {
         }
     }
 
-    private fun ifExpr(expr: IfExpr): SemaType {
+    private fun ifExpr(expr: IfExpr, expected: SemaType?): SemaType {
         expect(expr.cond.span, SemaType.Bool, expr(expr.cond))
-        val thenTy = blockValue(expr.thenBlock)
+        val thenTy = blockValue(expr.thenBlock, expected)
         if (expr.elseBlock == null) {
             if (thenTy != SemaType.Unit && thenTy != SemaType.Error) {
                 diagnostics.error(expr.span, "if 表达式需要 else")
             }
             return SemaType.Unit
         }
-        val elseTy = blockValue(expr.elseBlock)
+        val elseTy = blockValue(expr.elseBlock, expected)
         expect(expr.span, thenTy, elseTy)
         return thenTy
     }
 
-    private fun blockValue(block: Block): SemaType {
+    private fun blockValue(block: Block, expected: SemaType? = null): SemaType {
         push()
-        for (stmt in block.stmts) stmt(stmt)
+        block.stmts.forEachIndexed { i, s ->
+            val last = i == block.stmts.lastIndex
+            stmt(s, resultValue = last, expected = if (last) expected else null)
+        }
         val last = block.stmts.lastOrNull()
         val ty = if (last is ExprStmt) last.expr.type else SemaType.Unit
         pop()
@@ -630,11 +722,11 @@ class Check(private val diagnostics: DiagnosticBag) {
         }
         val ret = currentReturn as? SemaType.Or
         if (ret == null) {
-            diagnostics.error(expr.span, "只有返回 T or E 的 fun 才能 fail")
+            diagnostics.error(expr.span, "只有返回 T or E 或 Result 的函数才能 fail")
             expr(expr.value)
             return SemaType.Error
         }
-        expect(expr.value.span, ret.err, expr(expr.value))
+        expect(expr.value.span, ret.err, expr(expr.value, expected = ret.err))
         return ret.ok
     }
 
@@ -644,8 +736,16 @@ class Check(private val diagnostics: DiagnosticBag) {
         expect(span, expected, actual)
     }
 
-    private fun matchExpr(expr: MatchExpr): SemaType {
+    private fun matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
         val scrut = expr(expr.scrutinee)
+        if (scrut is SemaType.Or) {
+            val patterns = expr.arms.map { it.pattern }
+            val catchAll = patterns.any { it is WildcardPattern || (it is NamePattern && it.inner == null && it.name !in variants) }
+            val cases = patterns.filterIsInstance<ResultPattern>().filter { it.qualifier == "Result" }.map { it.variant }.toSet()
+            if (!catchAll && !cases.containsAll(listOf("ok", "err"))) {
+                diagnostics.error(expr.span, "Result match 必须覆盖 ok 和 err")
+            }
+        }
         if (expr.arms.isEmpty()) {
             diagnostics.error(expr.span, "match 至少需要一个分支")
             return SemaType.Error
@@ -654,7 +754,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         for (arm in expr.arms) {
             push()
             bindPattern(arm.pattern, scrut)
-            val t = expr(arm.result)
+            val t = expr(arm.result, expected = expected)
             if (result == null) result = t else expect(arm.span, result, t)
             pop()
         }
@@ -663,6 +763,14 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     private fun bindPattern(pattern: Pattern, scrut: SemaType) {
         when (pattern) {
+            is ResultPattern -> {
+                if (scrut !is SemaType.Or || pattern.qualifier != "Result" || pattern.variant !in setOf("ok", "err")) {
+                    diagnostics.error(pattern.span, "Result 模式必须是 Result::ok 或 Result::err，并匹配 Result")
+                } else if (pattern.inner !is WildcardPattern &&
+                    (pattern.inner !is NamePattern || pattern.inner.inner != null || pattern.inner.name in variants)) {
+                    diagnostics.error(pattern.span, "Result 载荷模式暂只支持变量名或 _")
+                } else bindPattern(pattern.inner, if (pattern.variant == "ok") scrut.ok else scrut.err)
+            }
             is WildcardPattern -> Unit
             is IntPattern -> expect(pattern.span, SemaType.I32, scrut)
             is NamePattern -> {
@@ -682,6 +790,22 @@ class Check(private val diagnostics: DiagnosticBag) {
                 }
             }
         }
+    }
+
+    private fun resultExpr(e: ResultExpr, expected: SemaType?): SemaType {
+        val result = expected as? SemaType.Or
+        if (e.qualifier != "Result" || e.variant !in setOf("ok", "err")) {
+            diagnostics.error(e.span, "结果构造器必须是 Result::ok 或 Result::err")
+        }
+        if (result == null) diagnostics.error(e.span, "Result 构造需要 Result<T, E> 上下文，请标注变量、参数或返回类型")
+        if (e.args.size != 1) diagnostics.error(e.span, "Result 构造器需要 1 个载荷；Unit 请写 ()")
+        val payload = result?.let { if (e.variant == "ok") it.ok else it.err }
+        for (arg in e.args) {
+            val actual = expr(arg, expected = payload)
+            if (payload != null) expect(arg.span, payload, actual)
+            checkAlias(BindKind.Val, arg, arg.span)
+        }
+        return result ?: SemaType.Error
     }
 
     private fun sourceKind(expr: Expr): BindKind? {
@@ -790,6 +914,8 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     private fun push() = scopes.addLast(mutableMapOf())
     private fun pop() {
-        scopes.removeLast()
+        for (symbol in scopes.removeLast().values) {
+            unusedResults.remove(symbol)?.let { diagnostics.error(it, "未使用的 Result，请处理、返回或传递结果") }
+        }
     }
 }

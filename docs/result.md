@@ -1,0 +1,101 @@
+# or、Result 与 wrap：当前实现
+
+`T or E` 是函数返回契约：调用结果必须立即由 `or` 处理，或通过 `wrap` 转成普通 `Result<T,E>`。`Result<T,E>` 可以保存在局部变量中、作为参数传递、返回、复制、重新赋值或稍后处理。
+
+这一区别适用于 fun 和 act。act 可以返回上述两种结果，但 fun 仍不能调用 act。两种返回形式共用 C 结果结构；立即处理要求保存在函数类型的 `immediate` 标记中，由类型检查执行。
+
+## 可运行示例
+
+```text
+enum Error { negative }
+
+fun check(n: i32) -> i32 or Error {
+    if n < 0 { fail negative }
+    return n
+}
+
+fun check_result(n: i32) -> Result<i32, Error> {
+    return wrap check(n)
+}
+
+act main() -> i32 {
+    print(check(3) or 0)
+
+    val saved: Result<i32, Error> = wrap check(-1)
+    print(saved or -7)
+
+    val ordinary = check_result(4)
+    print(match ordinary {
+        Result::ok(value) => value
+        Result::err(_) => 0
+    })
+    return 0
+}
+```
+
+输出为 `3`、`-7`、`4`，各占一行。当前仍使用未限定的用户 enum 变体名；Result 构造与匹配使用限定名。`return value` 成功返回语法仍兼容。
+
+## 显式构造与上下文推导
+
+```text
+val a: Result<i32, Error> = Result::ok(42)
+val b: Result<i32, Error> = Result::err(negative)
+
+fun make() -> Result<i32, Error> {
+    return Result::ok(42)
+}
+
+fun take(r: Result<i32, Error>) -> i32 { return r or 0 }
+// 在函数体中：
+print(take(Result::err(negative)))
+```
+
+构造器从显式变量类型、赋值目标、函数参数或函数返回类型获得完整的 `Result<T,E>` 上下文；上下文会继续传入括号、块尾表达式、if/match 分支及嵌套构造器。不会跨语句猜测类型，也不会仅凭另一个分支自动补全未标注的结果类型。
+
+`val r = Result::ok(42)` 缺少错误类型，报错并提示补全上下文。载荷类型不匹配、未知构造器、零个或多个载荷参数也会报错。Unit 载荷显式使用 `()`：`Result::ok(())`。
+
+嵌套结果必须明确保留层次：
+
+```text
+fun nested() -> Result<Result<i32, Error>, Error> {
+    return Result::ok(Result::err(negative))
+}
+```
+
+这里外层成功、内层失败，不会自动压平。`return value` 的兼容规则是：若 value 已经与整个返回结果类型相同则直接返回，否则只有它等于成功载荷类型时才包装一层 ok。显式构造器按上下文确定自己的整层 Result 类型，再检查其载荷。
+
+构造器不解除立即处理要求：`Result::ok(f())` 中若 f 返回 `T or E`，仍须先 `or` 或 `wrap`，并与当前载荷类型匹配。
+
+## 静态规则
+
+- 返回 `T or E` 的调用不能直接绑定、作为普通实参、直接返回、直接 match 或丢弃；括号不消除限制。
+- 合法写法包括 `f() or fallback`、`f() or e => recover(e)`、`f() or fail`、`wrap f()`。
+- `wrap` 只接受立即处理型调用或其括号分组，拒绝普通 Result、普通值以及重复封装。调用现在执行一次，不是延迟执行的闭包。
+- `wrap f() or fallback` 等价于 `(wrap f()) or fallback`。
+- 普通 Result 也能使用 `or`；成功时取值，失败时才求值右侧。`or fail` 需要外层函数的错误返回类型匹配。
+- `T or E` 仅允许在函数返回位置；局部变量、参数或嵌套类型需要写 Result。
+- `Result::ok(name)` / `Result::err(name)` 匹配可绑定载荷，也允许 `_`。必须覆盖两个分支，或提供兜底模式。载荷内部的递归模式暂未支持。
+- Result 表达式不能作为无用语句丢弃。局部 Result 完全未使用，或在使用前被覆盖，会产生诊断。这是基于绑定使用的检查，不是逐路径、线性的处理责任证明。
+- 函数值尚未实现，保存函数名会明确报错，不能借此丢失立即处理契约。
+
+## 运行时与回滚
+
+Result 的有效载荷可能是标量、flat struct、托管对象或另一个 Result。复制时持有当前有效分支的对象引用，覆盖与离开作用域时释放该分支。恢复、返回与 match 解包保留正确的载荷所有权。
+
+两种返回形式都按最外层结果标签决定 `var` 参数写回：成功提交，失败不提交。`wrap` 不改变被调用函数的判定；返回已保存的错误 Result 同样不提交。嵌套 Result 不压平，外层成功可以包含一个内部失败结果。
+
+act 已经产生的输出及 mut 对象修改不回滚。新增测试同时验证普通数组的写入被撤销、mut 数组写入保留。
+
+多实参调用按绑定身份检查重叠读写：同一绑定不能在多个实参中一边读取、一边写回，也不能重复作为可写参数。检查包含实参中的嵌套调用和赋值块；val/常量不能作为 var/mut 实参。两个独立的 COW 副本可以分别作为普通实参和写回实参。
+
+前面的实参、字段或字符串操作数已产生拥有型临时值时，后续表达式提前失败会释放这些临时值。同名变量遮蔽、循环迭代及提前返回的清理由各自绑定独立管理。
+
+## 当前边界与兼容性
+
+- Result 是内建的参数化结果类型，不代表用户定义泛型已实现。
+- 支持局部 val/var Result、val/var Result 参数和返回值；Result struct 字段与 mut Result 会给出未实现/不支持诊断。
+- `Result::ok(...)` / `Result::err(...)` 支持显式构造与匹配；构造时需要完整上下文，暂不支持在构造器上单独指定泛型实参。
+- 通用容器、函数类型源码语法、函数值和 lambda 仍需后续实现。
+- 现有成功返回写法和 `or` 链式恢复保持兼容。裸调用直接传播改为显式 `or fail` 或 `wrap`；`wrap` 现在是保留关键字，已有同名函数需要改名。
+
+验证：`./gradlew --offline test`。新增 `ResultTest` 覆盖静态拒绝规则和运行行为；运行用例使用 GCC ASan/UBSan（包含泄漏检测），临时产物在 `.tmp` 中创建并清理。
