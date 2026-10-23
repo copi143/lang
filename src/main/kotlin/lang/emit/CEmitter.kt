@@ -312,8 +312,19 @@ class CEmitter(
                 }
             }
             is ReturnStmt -> {
-                val v = stmt.value?.let { emitExpr(it, own = true) }
-                emitExit(ok = true, v, stmt.value?.type ?: SemaType.Unit)
+                val value = stmt.value
+                val v = value?.let {
+                    val inner = if (it is GroupExpr) it.inner else it
+                    if (inner is FailExpr) {
+                        // fail 表达式本身即失败返回：只执行一次失败路径，不再按成功路径提交 var。
+                        val ev = inner.value?.let { emitExpr(it, own = true) }
+                        emitExit(ok = false, ev, inner.value?.type ?: SemaType.Unit)
+                        null
+                    } else emitExpr(it, own = true)
+                }
+                if (value == null || v != null) {
+                    emitExit(ok = true, v, value?.type ?: SemaType.Unit)
+                }
             }
             is BreakStmt -> {
                 scope.drop(loopFrames.last()).asReversed().forEach(::releaseFrame)

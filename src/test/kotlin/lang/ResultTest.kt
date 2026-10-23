@@ -228,6 +228,31 @@ class ResultTest {
     }
 
     @Test
+    fun returnFailDoesNotCommitVarParameters() {
+        runs("""
+            enum Err { bad }
+            fun update(var xs: []i32, var n: i32, flag: i32) -> i32 or Err {
+                xs[0] = 9
+                n = 8
+                if flag < 0 { return fail bad }
+                return n
+            }
+            act main() -> i32 {
+                var xs = array(1)
+                xs[0] = 1
+                var n = 2
+                print(update(xs, n, -1) or -1)
+                print(xs[0])
+                print(n)
+                print(update(xs, n, 3) or -1)
+                print(xs[0])
+                print(n)
+                return 0
+            }
+        """, "-1\n1\n2\n8\n9\n8\n")
+    }
+
+    @Test
     fun resultInoutCopiesAndRollbackManagePayloads() {
         runs("""
             enum Err { bad }
