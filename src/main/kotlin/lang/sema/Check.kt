@@ -187,6 +187,36 @@ class Check(private val diagnostics: DiagnosticBag) {
             is ExprStmt -> {
                 val ty = expr(stmt.expr, expected = expected)
                 if (ty is SemaType.Or && !resultValue) diagnostics.error(stmt.span, "不能丢弃 Result，请使用 or 处理或保存结果")
+                // 纯表达式作为语句，若结果未被使用且无副作用，应拒绝。
+                // resultValue 为 true 时，表达式作为块的末尾表达式，其结果会被使用。
+                if (!resultValue) {
+                    when (stmt.expr) {
+                        is CallExpr -> {
+                            val sym = when (val c = stmt.expr.callee) {
+                                is NameExpr -> lookup(c.name, c.span)
+                                else -> null
+                            }
+                            when (sym) {
+                                is FunSymbol -> {
+                                    if (sym.type.color != Color.Act &&
+                                        sym.paramKinds.all { it == BindKind.Val }) {
+                                        diagnostics.error(stmt.expr.span, "函数调用结果未被使用：无副作用的操作不能作为语句")
+                                    }
+                                }
+                                is BuiltinSymbol -> {
+                                    if (sym.type.color != Color.Act) {
+                                        diagnostics.error(stmt.expr.span, "函数调用结果未被使用：无副作用的操作不能作为语句")
+                                    }
+                                }
+                                else -> Unit
+                            }
+                        }
+                        is BinaryExpr -> {
+                            diagnostics.error(stmt.expr.span, "表达式结果未被使用：无副作用的操作不能作为语句")
+                        }
+                        else -> Unit
+                    }
+                }
             }
             is UnsupportedStmt -> diagnostics.error(stmt.span, stmt.reason)
         }

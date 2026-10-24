@@ -1307,4 +1307,67 @@ act main -> i32 { return 0 }
         check(run.waitFor() == 0) { "program failed:\n$out" }
         return out
     }
+
+    @Test
+    fun actCallAsStatementIsAllowed() {
+        val src = """
+            act foo() -> i32 {
+                print(1)
+                return 1
+            }
+            act main() -> i32 {
+                foo()
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("1\n", runProgram(src))
+    }
+
+    @Test
+    fun funCallAsStatementIsRejected() {
+        val src = """
+            fun bar() -> i32 {
+                return 1
+            }
+            act main() -> i32 {
+                bar()
+                return 0
+            }
+        """.trimIndent()
+        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        assertTrue(err.diagnostics.any { it.message.contains("函数调用结果未被使用") })
+    }
+
+    @Test
+    fun binaryExprAsStatementIsRejected() {
+        val src = """
+            act foo() -> i32 {
+                print(1)
+                return 1
+            }
+            act main() -> i32 {
+                foo() + 1
+                return 0
+            }
+        """.trimIndent()
+        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        assertTrue(err.diagnostics.any { it.message.contains("表达式结果未被使用") })
+    }
+
+    @Test
+    fun valAssignmentWithUnusedResultIsAllowed() {
+        val src = """
+            act foo() -> i32 {
+                print(1)
+                return 1
+            }
+            act main() -> i32 {
+                val xxx = foo() + 1
+                print(xxx)
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("1\n2\n", runProgram(src))
+    }
+
 }
