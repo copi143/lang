@@ -19,12 +19,25 @@ dependencies {
 }
 
 tasks.named<AntlrTask>("generateGrammarSource") {
-    outputDirectory = layout.buildDirectory.dir("generated/sources/antlr/main/lang/parse/antlr").get().asFile
+    source = layout.projectDirectory.dir("src/antlr").asFileTree
+    outputDirectory = layout.buildDirectory.dir("generated/sources/antlr").get().asFile
     arguments = listOf("-visitor", "-no-listener")
 }
 
-sourceSets.named("main") {
-    java.srcDir(layout.buildDirectory.dir("generated/sources/antlr/main"))
+sourceSets.main {
+    java.srcDirs.clear()
+    kotlin.srcDirs.clear()
+    resources.srcDirs.clear()
+    java.srcDirs(layout.buildDirectory.dir("generated/sources/antlr"))
+    kotlin.srcDirs("src")
+    resources.srcDirs("resources")
+}
+
+sourceSets.test {
+    java.srcDirs.clear()
+    kotlin.srcDirs.clear()
+    resources.srcDirs.clear()
+    kotlin.srcDirs("test")
 }
 
 tasks.named("compileKotlin") {
