@@ -1,3 +1,5 @@
+import org.gradle.api.plugins.antlr.AntlrSourceDirectorySet
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
     application
@@ -19,7 +21,6 @@ dependencies {
 }
 
 tasks.named<AntlrTask>("generateGrammarSource") {
-    source = layout.projectDirectory.dir("src/antlr").asFileTree
     outputDirectory = layout.buildDirectory.dir("generated/sources/antlr").get().asFile
     arguments = listOf("-visitor", "-no-listener")
 }
@@ -31,6 +32,9 @@ sourceSets.main {
     java.srcDirs(layout.buildDirectory.dir("generated/sources/antlr"))
     kotlin.srcDirs("src")
     resources.srcDirs("resources")
+    extensions.configure<AntlrSourceDirectorySet>("antlr") {
+        setSrcDirs(listOf("src/antlr"))
+    }
 }
 
 sourceSets.test {
