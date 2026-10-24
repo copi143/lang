@@ -5,11 +5,7 @@ import lang.diag.DiagnosticBag
 import lang.diag.Span
 import lang.parse.antlr.LangLexer
 import lang.parse.antlr.LangParser
-import org.antlr.v4.runtime.BaseErrorListener
-import org.antlr.v4.runtime.CharStreams
-import org.antlr.v4.runtime.CommonTokenStream
-import org.antlr.v4.runtime.RecognitionException
-import org.antlr.v4.runtime.Recognizer
+import org.antlr.v4.runtime.*
 
 object Parse {
     fun parse(source: String, fileName: String, diagnostics: DiagnosticBag): Program {

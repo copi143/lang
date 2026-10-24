@@ -44,6 +44,7 @@ private data class Args(
                         if (i + 1 >= args.size) return null
                         output = Path(args[++i])
                     }
+
                     else -> rest += args[i]
                 }
                 i++

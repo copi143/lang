@@ -52,9 +52,9 @@ class Layout(private val program: Program) {
 
         val flatStructs = structs.filter { s ->
             s.name !in nested &&
-                s.name !in mutTouched &&
-                s.fields.size in 1..MAX_FLAT_FIELDS &&
-                s.fields.all { isScalarAst(it.type) || isFlatEnumAst(it.type, flatEnums) }
+                    s.name !in mutTouched &&
+                    s.fields.size in 1..MAX_FLAT_FIELDS &&
+                    s.fields.all { isScalarAst(it.type) || isFlatEnumAst(it.type, flatEnums) }
         }.mapTo(linkedSetOf()) { it.name }
 
         return flatStructs to flatEnums
@@ -81,21 +81,25 @@ class Layout(private val program: Program) {
                 onBind(stmt)
                 walkExpr(stmt.value, onBind)
             }
+
             is AssignStmt -> walkExpr(stmt.value, onBind)
             is IfStmt -> {
                 walkExpr(stmt.cond, onBind)
                 walkBlock(stmt.thenBlock, onBind)
                 stmt.elseBlock?.let { walkBlock(it, onBind) }
             }
+
             is WhileStmt -> {
                 walkExpr(stmt.cond, onBind)
                 walkBlock(stmt.body, onBind)
             }
+
             is ForStmt -> {
                 walkExpr(stmt.start, onBind)
                 stmt.end?.let { walkExpr(it, onBind) }
                 walkBlock(stmt.body, onBind)
             }
+
             is ReturnStmt -> stmt.value?.let { walkExpr(it, onBind) }
             is ExprStmt -> walkExpr(stmt.expr, onBind)
             else -> Unit
@@ -113,29 +117,35 @@ class Layout(private val program: Program) {
                 walkExpr(expr.left, onBind)
                 walkExpr(expr.right, onBind)
             }
+
             is FieldExpr -> walkExpr(expr.receiver, onBind)
             is IndexExpr -> {
                 walkExpr(expr.receiver, onBind)
                 walkExpr(expr.index, onBind)
             }
+
             is CallExpr -> {
                 walkExpr(expr.callee, onBind)
                 expr.args.forEach { walkExpr(it, onBind) }
             }
+
             is NewExpr -> expr.fields.forEach { walkExpr(it.second, onBind) }
             is MatchExpr -> {
                 walkExpr(expr.scrutinee, onBind)
                 expr.arms.forEach { walkExpr(it.result, onBind) }
             }
+
             is CatchExpr -> {
                 walkExpr(expr.left, onBind)
                 walkExpr(expr.right, onBind)
             }
+
             is IfExpr -> {
                 walkExpr(expr.cond, onBind)
                 walkBlock(expr.thenBlock, onBind)
                 expr.elseBlock?.let { walkBlock(it, onBind) }
             }
+
             is BlockExpr -> walkBlock(expr.block, onBind)
             is FailExpr -> expr.value?.let { walkExpr(it, onBind) }
             else -> Unit

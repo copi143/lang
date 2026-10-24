@@ -1,7 +1,7 @@
 package lang.sema
 
 import lang.ast.*
-import java.util.IdentityHashMap
+import java.util.*
 
 /*
  * 失败回滚分析：对每个返回 T or E 的 fun，判定 var 对象参数的写点与失败点的偏序。
@@ -28,6 +28,7 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
 
     private fun isFlat(ast: TypeAst?): Boolean =
         (unwrapTypeAst(ast) as? NamedType)?.name in flat
+
     private var varObjParams = setOf<String>()
 
     fun analyze(): Map<FunDecl, Plan> {
@@ -63,18 +64,21 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
                 expr(stmt.value, e)
                 merge(acc, e, sequential = true)
             }
+
             is AssignStmt -> {
                 val e = Acc()
                 expr(stmt.value, e)
-                if (stmt.target is IndexLValue) expr((stmt.target as IndexLValue).index, e)
+                if (stmt.target is IndexLValue) expr(stmt.target.index, e)
                 merge(acc, e, sequential = true)
                 if (writesVarObjParam(stmt.target)) acc.hasWrite = true
             }
+
             is ExprStmt -> {
                 val e = Acc()
                 expr(stmt.expr, e)
                 merge(acc, e, sequential = true)
             }
+
             is IfStmt -> {
                 val c = Acc()
                 expr(stmt.cond, c)
@@ -87,6 +91,7 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
                 merge(acc, t, sequential = false)
                 merge(acc, el, sequential = false)
             }
+
             is WhileStmt -> {
                 val c = Acc()
                 expr(stmt.cond, c)
@@ -96,6 +101,7 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
                 if (b.hasWrite && (b.hasFail || c.hasFail)) b.violation = true
                 merge(acc, b, sequential = true)
             }
+
             is ForStmt -> {
                 val s = Acc()
                 expr(stmt.start, s)
@@ -106,6 +112,7 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
                 if (b.hasWrite && b.hasFail) b.violation = true
                 merge(acc, b, sequential = true)
             }
+
             is ReturnStmt -> {
                 val e = Acc()
                 stmt.value?.let {
@@ -114,6 +121,7 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
                 }
                 merge(acc, e, sequential = true)
             }
+
             is BreakStmt -> Unit
             is UnsupportedStmt -> Unit
         }
@@ -142,6 +150,7 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
                 e.value?.let { expr(it, acc) }
                 acc.hasFail = true
             }
+
             is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit, is NameExpr, is UnsupportedExpr -> Unit
             is GroupExpr -> expr(e.inner, acc)
             is WrapExpr -> expr(e.inner, acc)
@@ -152,11 +161,13 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
                 expr(e.left, acc)
                 expr(e.right, acc)
             }
+
             is FieldExpr -> expr(e.receiver, acc)
             is IndexExpr -> {
                 expr(e.receiver, acc)
                 expr(e.index, acc)
             }
+
             is NewExpr -> e.fields.forEach { expr(it.second, acc) }
             is CallExpr -> call(e, acc)
             is IfExpr -> {
@@ -164,11 +175,13 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
                 block(e.thenBlock, acc)
                 e.elseBlock?.let { block(it, acc) }
             }
+
             is BlockExpr -> block(e.block, acc)
             is MatchExpr -> {
                 expr(e.scrutinee, acc)
                 e.arms.forEach { expr(it.result, acc) }
             }
+
             is CatchExpr -> {
                 expr(e.left, acc)
                 expr(e.right, acc)
@@ -189,7 +202,11 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
         val fn = funDecls[name] ?: return
         // 把 var 对象参数传给其它函数的 var/mut 对象参数 = 对它的写
         fn.params.forEachIndexed { i, p ->
-            if (i >= args.size || p.kind == BindKind.Val || !isObjAst(p.type, markNames) || isFlat(p.type)) return@forEachIndexed
+            if (i >= args.size || p.kind == BindKind.Val || !isObjAst(
+                    p.type,
+                    markNames
+                ) || isFlat(p.type)
+            ) return@forEachIndexed
             val a = unwrapName(args[i])
             if (a != null && a.name in varObjParams) acc.hasWrite = true
         }

@@ -14,8 +14,24 @@ class AstBuilder {
     private fun decl(ctx: LangParser.DeclContext): Decl = when {
         ctx.useDecl() != null -> UseDecl(unquote(ctx.useDecl().STRING().text), span(ctx.useDecl()))
         ctx.defDecl() != null -> defDecl(ctx.defDecl())
-        ctx.funDecl() != null -> fn(ctx.funDecl().NAME(), Color.Fun, ctx.funDecl().genericParams(), ctx.funDecl().paramList(), ctx.funDecl().type(), ctx.funDecl().block())
-        ctx.actDecl() != null -> fn(ctx.actDecl().NAME(), Color.Act, ctx.actDecl().genericParams(), ctx.actDecl().paramList(), ctx.actDecl().type(), ctx.actDecl().block())
+        ctx.funDecl() != null -> fn(
+            ctx.funDecl().NAME(),
+            Color.Fun,
+            ctx.funDecl().genericParams(),
+            ctx.funDecl().paramList(),
+            ctx.funDecl().type(),
+            ctx.funDecl().block()
+        )
+
+        ctx.actDecl() != null -> fn(
+            ctx.actDecl().NAME(),
+            Color.Act,
+            ctx.actDecl().genericParams(),
+            ctx.actDecl().paramList(),
+            ctx.actDecl().type(),
+            ctx.actDecl().block()
+        )
+
         ctx.structDecl() != null -> struct(ctx.structDecl())
         ctx.enumDecl() != null -> enumDecl(ctx.enumDecl())
         ctx.markDecl() != null -> MarkDecl(ctx.markDecl().NAME().text, span(ctx.markDecl()))
@@ -88,7 +104,12 @@ class AstBuilder {
 
     private fun stmt(ctx: LangParser.StmtContext): Stmt = when {
         ctx.bindStmt() != null -> bind(ctx.bindStmt())
-        ctx.assignStmt() != null -> AssignStmt(lvalue(ctx.assignStmt().lvalue()), expr(ctx.assignStmt().expr()), span(ctx))
+        ctx.assignStmt() != null -> AssignStmt(
+            lvalue(ctx.assignStmt().lvalue()),
+            expr(ctx.assignStmt().expr()),
+            span(ctx)
+        )
+
         ctx.withStmt() != null -> UnsupportedStmt("pin/with 第一版未实现", span(ctx))
         ctx.ifStmt() != null -> ifStmt(ctx.ifStmt())
         ctx.forStmt() != null -> ForStmt(
@@ -98,6 +119,7 @@ class AstBuilder {
             block(ctx.forStmt().block()),
             span(ctx),
         )
+
         ctx.whileStmt() != null -> WhileStmt(expr(ctx.whileStmt().expr()), block(ctx.whileStmt().block()), span(ctx))
         ctx.returnStmt() != null -> ReturnStmt(ctx.returnStmt().expr()?.let { expr(it) }, span(ctx))
         ctx.breakStmt() != null -> BreakStmt(span(ctx))
@@ -255,6 +277,7 @@ class AstBuilder {
         ctx.resultConstruct() != null -> ctx.resultConstruct().let {
             ResultExpr(it.NAME(0).text, it.NAME(1).text, it.argList().expr().map(::expr), span(it))
         }
+
         ctx.INT() != null -> intLit(ctx.INT().text, span(ctx))
         ctx.FLOAT() != null -> floatLit(ctx.FLOAT().text, span(ctx))
         ctx.STRING() != null -> StringLit(unquote(ctx.STRING().text), span(ctx))
@@ -269,6 +292,7 @@ class AstBuilder {
             ctx.fieldInit().map { it.NAME().text to expr(it.expr()) },
             span(ctx),
         )
+
         ctx.expr() != null -> GroupExpr(expr(ctx.expr()), span(ctx))
         ctx.block() != null -> BlockExpr(block(ctx.block()), span(ctx))
         ctx.NAME() != null -> NameExpr(ctx.NAME().text, span(ctx))
@@ -278,7 +302,11 @@ class AstBuilder {
 
     private fun ifExpr(ctx: LangParser.IfExprContext): IfExpr {
         val elseBlock = when {
-            ctx.ifExpr() != null -> Block(listOf(ExprStmt(ifExpr(ctx.ifExpr()), span(ctx.ifExpr()))), span(ctx.ifExpr()))
+            ctx.ifExpr() != null -> Block(
+                listOf(ExprStmt(ifExpr(ctx.ifExpr()), span(ctx.ifExpr()))),
+                span(ctx.ifExpr())
+            )
+
             ctx.block().size > 1 -> block(ctx.block(1))
             else -> null
         }
@@ -295,6 +323,7 @@ class AstBuilder {
         ctx.resultPattern() != null -> ctx.resultPattern().let {
             ResultPattern(it.NAME(0).text, it.NAME(1).text, pattern(it.pattern()), span(it))
         }
+
         ctx.INT() != null -> IntPattern(ctx.INT().text.toLong(), span(ctx))
         ctx.NAME() != null && ctx.NAME().text == "_" && ctx.pattern() == null -> WildcardPattern(span(ctx))
         ctx.NAME() != null -> NamePattern(ctx.NAME().text, ctx.pattern()?.let { pattern(it) }, span(ctx))

@@ -54,6 +54,7 @@ object Load {
                         walk(null, dir.resolve(rel).normalize(), decl.span, diagnostics, visiting, done, out, false)
                     }
                 }
+
                 is FunDecl -> if (decl.name == "main" && !isEntry) Unit else out.add(decl)
                 else -> out += decl
             }

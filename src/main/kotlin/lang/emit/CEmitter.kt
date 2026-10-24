@@ -2,8 +2,8 @@ package lang.emit
 
 import lang.ast.*
 import lang.sema.Uniq
-import lang.sema.unwrapTypeAst
 import lang.sema.resultParts
+import lang.sema.unwrapTypeAst
 
 class CEmitter(
     private val program: Program,
@@ -27,10 +27,13 @@ class CEmitter(
     private val markNames = mutableSetOf<String>()
     private val resultStructs = linkedMapOf<String, Pair<SemaType, SemaType>>()
     private val indentStack = ArrayDeque<String>().apply { add("") }
+
     private data class Binding(val name: String, val code: String, val type: SemaType, val owned: Boolean)
+
     private val scope = ArrayDeque<MutableList<Binding>>()
     private val usedLocalNames = mutableSetOf<String>()
     private val loopFrames = ArrayDeque<Int>()
+
     // 已求值、等待后续子表达式完成的拥有型临时值，供提前退出路径清理。
     private val pendingTemps = mutableListOf<Pair<V, SemaType>>()
     private var currentFun: FunDecl? = null
@@ -65,6 +68,7 @@ class CEmitter(
                     structFields[decl.name] = decl.fields.map { it.name to repr(it.type) }
                     structIds[decl.name] = id++
                 }
+
                 is EnumDecl -> {
                     val n = if (decl.variants.any { it.payload != null }) 2 else 1
                     enumNames += decl.name
@@ -74,13 +78,16 @@ class CEmitter(
                         variantInfo[v.name] = Triple(decl.name, i, v.payload != null)
                     }
                 }
+
                 is DefConstDecl -> {
                     val v = decl.value
                     if (v is IntLit) constI32[decl.name] = v.value
                 }
+
                 is FunDecl -> {
                     funDecls[decl.name] = decl
                 }
+
                 is MarkDecl -> markNames += decl.name
                 else -> Unit
             }
@@ -159,15 +166,18 @@ class CEmitter(
                     line("${cName("main")}();")
                     line("return 0;")
                 }
+
                 Repr.Flat -> {
                     line("${cName("main")}();")
                     line("return 0;")
                 }
+
                 Repr.Obj -> {
                     line("Obj* r = ${cName("main")}();")
                     line("rt_release(r);")
                     line("return 0;")
                 }
+
                 Repr.Bool -> line("return ${cName("main")}() ? 0 : 1;")
                 Repr.Res -> {
                     line("${cType(main.returnType)} r = ${cName("main")}();")
@@ -237,6 +247,7 @@ class CEmitter(
                 val rhs = emitExpr(stmt.value, own = true)
                 declareLocal(stmt.name, stmt.value.type, rhs.code)
             }
+
             is AssignStmt -> emitAssign(stmt)
             is IfStmt -> {
                 val c = emitExpr(stmt.cond, own = true)
@@ -256,6 +267,7 @@ class CEmitter(
                 }
                 line("}")
             }
+
             is WhileStmt -> {
                 line("for (;;) {")
                 indent {
@@ -269,6 +281,7 @@ class CEmitter(
                 }
                 line("}")
             }
+
             is ForStmt -> {
                 if (stmt.end != null) {
                     val lo = emitExpr(stmt.start, own = true)
@@ -311,6 +324,7 @@ class CEmitter(
                     scope.removeLast()
                 }
             }
+
             is ReturnStmt -> {
                 val value = stmt.value
                 val v = value?.let {
@@ -326,14 +340,17 @@ class CEmitter(
                     emitExit(ok = true, v, value?.type ?: SemaType.Unit)
                 }
             }
+
             is BreakStmt -> {
                 scope.drop(loopFrames.last()).asReversed().forEach(::releaseFrame)
                 line("break;")
             }
+
             is ExprStmt -> {
                 val v = emitExpr(stmt.expr, own = true)
                 if (v.release && !alwaysReturnsExpr(stmt.expr)) releaseValue(v.code, stmt.expr.type)
             }
+
             is UnsupportedStmt -> Unit
         }
     }
@@ -382,6 +399,7 @@ class CEmitter(
                     line("rt_release(*$p);")
                     line("*$p = $v;")
                 }
+
                 else -> line("if (*$p != $v) { rt_release(*$p); *$p = $v; } else { rt_release($v); }")
             }
         }
@@ -408,6 +426,7 @@ class CEmitter(
                 releaseValue(local(t.name), stmt.value.type)
                 line("${local(t.name)} = ${v.code};")
             }
+
             is FieldLValue -> {
                 val root = rootNameLValue(t)
                 if (isFlatRoot(root)) {
@@ -425,13 +444,16 @@ class CEmitter(
                     Repr.I32, Repr.Bool ->
                         if (mixed) line("rt_set_slot_i32($recv, $index, ${v.code});")
                         else line("rt_set_i32_field($recv, $index, ${v.code});")
+
                     Repr.Obj -> {
                         line("rt_set_slot_obj($recv, $index, ${v.code});")
                         line("rt_release(${v.code});")
                     }
+
                     else -> error("不支持的字段类型")
                 }
             }
+
             is IndexLValue -> {
                 val arr = emitArrayForIndex(t.receiver)
                 val idx = emitExpr(t.index, own = true)
@@ -439,6 +461,7 @@ class CEmitter(
                 val put = if (indexedType(t.receiver) == SemaType.Str) "rt_str_put" else "rt_i32_put"
                 line("$put($arr, ${idx.code}, ${v.code});")
             }
+
             else -> Unit
         }
     }
@@ -458,6 +481,7 @@ class CEmitter(
             }
             local(lv.name)
         }
+
         is FieldLValue -> {
             val root = rootNameLValue(lv)
             if (rootKind(root) == BindKind.Var && needCow()) {
@@ -472,6 +496,7 @@ class CEmitter(
             }
             t
         }
+
         else -> error("不支持的下标左值")
     }
 
@@ -493,6 +518,7 @@ class CEmitter(
                 }
             } else SemaType.I32
         }
+
         else -> SemaType.ArrayI32
     }
 
@@ -528,6 +554,7 @@ class CEmitter(
             val to = expr.type
             V("((${cType(to)})(${inner.code}))", repr(to))
         }
+
         is NameExpr -> nameExpr(expr, own)
         is GroupExpr -> emitExpr(expr.inner, own)
         is WrapExpr -> emitExpr(expr.inner, own)
@@ -543,10 +570,12 @@ class CEmitter(
             }
             V(t, Repr.Res)
         }
+
         is UnaryMinus -> {
             val inner = emitExpr(expr.inner, own = true)
             V("(-(${inner.code}))", repr(expr.type))
         }
+
         is BinaryExpr -> withTemps { emitBin(expr) }
         is FieldExpr -> emitField(expr, own)
         is IndexExpr -> {
@@ -556,6 +585,7 @@ class CEmitter(
             val r = if (expr.receiver.type == SemaType.Str) Repr.U8 else Repr.I32
             V("($at(${recv.code}, ${idx.code}))", r)
         }
+
         is CallExpr -> withTemps { emitCall(expr) }
         is NewExpr -> withTemps { emitNew(expr) }
         is MatchExpr -> emitMatch(expr)
@@ -568,6 +598,7 @@ class CEmitter(
             emitExit(ok = false, v, inner.type)
             V(if (repr(expr.type) in setOf(Repr.Res, Repr.Flat)) "(${cType(expr.type)}){0}" else "0", repr(expr.type))
         }
+
         is FloatLit, is UnsupportedExpr -> V("0", Repr.I32)
     }
 
@@ -632,6 +663,7 @@ class CEmitter(
                 line("}")
                 return V(t, Repr.Bool)
             }
+
             BinOp.Or -> {
                 val l = emitExpr(expr.left, own = true)
                 val t = "t${tmp++}"
@@ -644,6 +676,7 @@ class CEmitter(
                 line("}")
                 return V(t, Repr.Bool)
             }
+
             BinOp.Eq, BinOp.Ne -> return emitEq(expr)
             BinOp.Add if expr.left.type == SemaType.Str -> {
                 val l = hold(emitExpr(expr.left, own = true), expr.left.type)
@@ -654,6 +687,7 @@ class CEmitter(
                 if (r.repr == Repr.Obj) line("rt_release(${r.code});")
                 return V(t, Repr.Obj)
             }
+
             else -> Unit
         }
         val l = emitExpr(expr.left, own = true)
@@ -689,33 +723,36 @@ class CEmitter(
         val eq = when {
             promo != null -> "(${cmpCast(l, expr.left.type, promo)} == ${cmpCast(r, expr.right.type, promo)})"
             else -> when (val ty = expr.left.type) {
-            SemaType.ArrayI32, SemaType.Str -> "rt_i32_array_eq(${l.code}, ${r.code})"
-            is SemaType.Struct -> {
-                val fields = structFields[ty.name]!!
-                if (ty.name in flat) {
-                    fields.joinToString(" && ") { (name, _) -> "((${l.code}).$name == (${r.code}).$name)" }.ifEmpty { "1" }
-                } else {
-                val mixed = fields.any { it.second == Repr.Obj }
-                fields.indices.joinToString(" && ") { i ->
-                    when (fields[i].second) {
-                        Repr.Obj -> "rt_i32_array_eq(rt_slot_obj(${l.code}, $i), rt_slot_obj(${r.code}, $i))"
-                        else -> {
-                            val get = if (mixed) "rt_slot_i32" else "rt_i32_field"
-                            "($get(${l.code}, $i) == $get(${r.code}, $i))"
-                        }
+                SemaType.ArrayI32, SemaType.Str -> "rt_i32_array_eq(${l.code}, ${r.code})"
+                is SemaType.Struct -> {
+                    val fields = structFields[ty.name]!!
+                    if (ty.name in flat) {
+                        fields.joinToString(" && ") { (name, _) -> "((${l.code}).$name == (${r.code}).$name)" }
+                            .ifEmpty { "1" }
+                    } else {
+                        val mixed = fields.any { it.second == Repr.Obj }
+                        fields.indices.joinToString(" && ") { i ->
+                            when (fields[i].second) {
+                                Repr.Obj -> "rt_i32_array_eq(rt_slot_obj(${l.code}, $i), rt_slot_obj(${r.code}, $i))"
+                                else -> {
+                                    val get = if (mixed) "rt_slot_i32" else "rt_i32_field"
+                                    "($get(${l.code}, $i) == $get(${r.code}, $i))"
+                                }
+                            }
+                        }.ifEmpty { "1" }
                     }
-                }.ifEmpty { "1" }
                 }
-            }
-            is SemaType.Enum -> {
-                if (ty.name in flatEnums) "(${l.code} == ${r.code})"
-                else {
-                val n = enumNFields[ty.name]!!
-                val tag = "(rt_i32_field(${l.code}, 0) == rt_i32_field(${r.code}, 0))"
-                if (n > 1) "($tag && rt_i32_field(${l.code}, 1) == rt_i32_field(${r.code}, 1))" else tag
+
+                is SemaType.Enum -> {
+                    if (ty.name in flatEnums) "(${l.code} == ${r.code})"
+                    else {
+                        val n = enumNFields[ty.name]!!
+                        val tag = "(rt_i32_field(${l.code}, 0) == rt_i32_field(${r.code}, 0))"
+                        if (n > 1) "($tag && rt_i32_field(${l.code}, 1) == rt_i32_field(${r.code}, 1))" else tag
+                    }
                 }
-            }
-            else -> "(${l.code} == ${r.code})"
+
+                else -> "(${l.code} == ${r.code})"
             }
         }
         val code = if (expr.op == BinOp.Eq) eq else "!($eq)"
@@ -884,6 +921,7 @@ class CEmitter(
                     line("rt_print_str(${args[0].code});")
                     if (args[0].release && args[0].repr == Repr.Obj) line("rt_release(${args[0].code});")
                 }
+
                 SemaType.Char -> line("rt_print_char(${args[0].code});")
                 SemaType.I64 -> line("printf(\"%lld\\n\", (long long)${args[0].code});")
                 SemaType.U8 -> line("printf(\"%u\\n\", (unsigned)${args[0].code});")
@@ -898,6 +936,7 @@ class CEmitter(
                 line("$call;")
                 V("0", Repr.Unit)
             }
+
             else -> {
                 val t = "t${tmp++}"
                 line("${cType(ty)} $t = $call;")
@@ -1051,8 +1090,9 @@ class CEmitter(
             is ExprStmt -> alwaysReturnsExpr(last.expr)
             is IfStmt ->
                 last.elseBlock != null &&
-                    alwaysReturns(last.thenBlock) &&
-                    alwaysReturns(last.elseBlock)
+                        alwaysReturns(last.thenBlock) &&
+                        alwaysReturns(last.elseBlock)
+
             else -> false
         }
     }
@@ -1062,8 +1102,9 @@ class CEmitter(
         is BlockExpr -> alwaysReturns(expr.block)
         is IfExpr ->
             expr.elseBlock != null &&
-                alwaysReturns(expr.thenBlock) &&
-                alwaysReturns(expr.elseBlock)
+                    alwaysReturns(expr.thenBlock) &&
+                    alwaysReturns(expr.elseBlock)
+
         is GroupExpr -> alwaysReturnsExpr(expr.inner)
         else -> false
     }
@@ -1162,6 +1203,7 @@ class CEmitter(
             "string" -> SemaType.Str
             else -> SemaType.I32
         }
+
         is NamedType -> when (ast.name) {
             "Result" -> SemaType.Or(semaOf(ast.args[0]), semaOf(ast.args[1]))
             "i64" -> SemaType.I64
@@ -1176,6 +1218,7 @@ class CEmitter(
             in markNames -> SemaType.Mark(ast.name)
             else -> SemaType.Unit
         }
+
         is SliceType -> SemaType.ArrayI32
         else -> SemaType.Unit
     }

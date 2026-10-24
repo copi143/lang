@@ -3,8 +3,36 @@ package lang.sema
 import lang.ast.*
 import lang.diag.DiagnosticBag
 import lang.diag.Span
-import java.util.IdentityHashMap
 import java.util.Collections
+import java.util.IdentityHashMap
+import kotlin.collections.ArrayDeque
+import kotlin.collections.List
+import kotlin.collections.MutableMap
+import kotlin.collections.MutableSet
+import kotlin.collections.all
+import kotlin.collections.any
+import kotlin.collections.asReversed
+import kotlin.collections.contains
+import kotlin.collections.filter
+import kotlin.collections.filterIsInstance
+import kotlin.collections.find
+import kotlin.collections.forEach
+import kotlin.collections.forEachIndexed
+import kotlin.collections.isNotEmpty
+import kotlin.collections.lastIndex
+import kotlin.collections.lastOrNull
+import kotlin.collections.listOf
+import kotlin.collections.map
+import kotlin.collections.mapIndexed
+import kotlin.collections.mutableMapOf
+import kotlin.collections.mutableSetOf
+import kotlin.collections.plus
+import kotlin.collections.plusAssign
+import kotlin.collections.set
+import kotlin.collections.setOf
+import kotlin.collections.toSet
+import kotlin.collections.zip
+import kotlin.text.startsWith
 
 class Check(private val diagnostics: DiagnosticBag) {
     private val structs = mutableMapOf<String, StructSymbol>()
@@ -18,10 +46,12 @@ class Check(private val diagnostics: DiagnosticBag) {
     private var currentReturn: SemaType = SemaType.Unit
     private var loopDepth = 0
     private val unusedResults = IdentityHashMap<Symbol, Span>()
+
     private class Access {
         val reads: MutableSet<Symbol> = Collections.newSetFromMap(IdentityHashMap())
         val writes: MutableSet<Symbol> = Collections.newSetFromMap(IdentityHashMap())
     }
+
     private val argumentAccess = ArrayDeque<Access>()
 
     fun check(program: Program) {
@@ -44,9 +74,13 @@ class Check(private val diagnostics: DiagnosticBag) {
         for (decl in program.decls) {
             when (decl) {
                 is StructDecl -> {
-                    if (decl.name in structs || decl.name in marks) diagnostics.error(decl.span, "重复的结构体 ${decl.name}")
+                    if (decl.name in structs || decl.name in marks) diagnostics.error(
+                        decl.span,
+                        "重复的结构体 ${decl.name}"
+                    )
                     structs[decl.name] = StructSymbol(decl.name, decl.fields)
                 }
+
                 is FunDecl -> {
                     if (decl.name in functions) diagnostics.error(decl.span, "重复的函数 ${decl.name}")
                     val params = decl.params.map { resolveType(it.type) }
@@ -58,18 +92,24 @@ class Check(private val diagnostics: DiagnosticBag) {
                         decl.params.map { it.kind },
                     )
                 }
+
                 is DefConstDecl -> {
                     val ty = resolveType(decl.type)
                     constants[decl.name] = ConstSymbol(decl.name, ty, decl.value)
                 }
+
                 is MarkDecl -> {
                     if (decl.name in marks || decl.name in structs || decl.name in enums) {
                         diagnostics.error(decl.span, "重复的类型 ${decl.name}")
                     }
                     marks[decl.name] = MarkSymbol(decl.name)
                 }
+
                 is EnumDecl -> {
-                    if (decl.name in enums || decl.name in structs || decl.name in marks) diagnostics.error(decl.span, "重复的类型 ${decl.name}")
+                    if (decl.name in enums || decl.name in structs || decl.name in marks) diagnostics.error(
+                        decl.span,
+                        "重复的类型 ${decl.name}"
+                    )
                     val vs = decl.variants.mapIndexed { i, v ->
                         if (v.name in variants) diagnostics.error(v.span, "重复的变体 ${v.name}")
                         val payload = v.payload?.let { resolveType(it) }
@@ -80,6 +120,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                     }
                     enums[decl.name] = EnumSymbol(decl.name, vs)
                 }
+
                 is UseDecl -> diagnostics.error(decl.span, "use 未展开")
                 is UnsupportedDecl -> diagnostics.error(decl.span, decl.reason)
             }
@@ -91,11 +132,13 @@ class Check(private val diagnostics: DiagnosticBag) {
                         diagnostics.error(it.span, "Result 字段布局尚未实现；请先使用局部变量或参数保存 Result")
                     }
                 }
+
                 is FunDecl -> checkFun(decl)
                 is DefConstDecl -> {
                     val ty = expr(decl.value)
                     expect(decl.value.span, constants[decl.name]!!.type, ty)
                 }
+
                 else -> Unit
             }
         }
@@ -133,7 +176,10 @@ class Check(private val diagnostics: DiagnosticBag) {
                 val declaredTy = stmt.type?.let { resolveType(it) }
                 val valueTy = expr(stmt.value, expected = declaredTy)
                 val ty = declaredTy ?: valueTy
-                if (stmt.kind == BindKind.Mut && ty is SemaType.Or) diagnostics.error(stmt.span, "Result 不支持 mut 别名")
+                if (stmt.kind == BindKind.Mut && ty is SemaType.Or) diagnostics.error(
+                    stmt.span,
+                    "Result 不支持 mut 别名"
+                )
                 expect(stmt.value.span, ty, valueTy)
                 requireMarkVal(stmt.kind, ty, stmt.span)
                 checkAlias(stmt.kind, stmt.value, stmt.span)
@@ -141,18 +187,21 @@ class Check(private val diagnostics: DiagnosticBag) {
                 define(symbol, stmt.span)
                 if (ty is SemaType.Or) unusedResults[symbol] = stmt.span
             }
+
             is AssignStmt -> assign(stmt)
             is IfStmt -> {
                 expect(stmt.cond.span, SemaType.Bool, expr(stmt.cond))
                 block(stmt.thenBlock)
                 stmt.elseBlock?.let { block(it) }
             }
+
             is WhileStmt -> {
                 expect(stmt.cond.span, SemaType.Bool, expr(stmt.cond))
                 loopDepth++
                 block(stmt.body)
                 loopDepth--
             }
+
             is ForStmt -> {
                 if (stmt.end != null) {
                     expect(stmt.start.span, SemaType.I32, expr(stmt.start))
@@ -177,16 +226,22 @@ class Check(private val diagnostics: DiagnosticBag) {
                 loopDepth--
                 pop()
             }
+
             is ReturnStmt -> {
                 val ty = stmt.value?.let { expr(it, expected = currentReturn) } ?: SemaType.Unit
                 expectReturn(stmt.span, ty)
             }
+
             is BreakStmt -> {
                 if (loopDepth == 0) diagnostics.error(stmt.span, "break 只能用在循环里")
             }
+
             is ExprStmt -> {
                 val ty = expr(stmt.expr, expected = expected)
-                if (ty is SemaType.Or && !resultValue) diagnostics.error(stmt.span, "不能丢弃 Result，请使用 or 处理或保存结果")
+                if (ty is SemaType.Or && !resultValue) diagnostics.error(
+                    stmt.span,
+                    "不能丢弃 Result，请使用 or 处理或保存结果"
+                )
                 // 纯表达式作为语句，若结果未被使用且无副作用，应拒绝。
                 // resultValue 为 true 时，表达式作为块的末尾表达式，其结果会被使用。
                 if (!resultValue) {
@@ -199,25 +254,37 @@ class Check(private val diagnostics: DiagnosticBag) {
                             when (sym) {
                                 is FunSymbol -> {
                                     if (sym.type.color != Color.Act &&
-                                        sym.paramKinds.all { it == BindKind.Val }) {
-                                        diagnostics.error(stmt.expr.span, "函数调用结果未被使用：无副作用的操作不能作为语句")
+                                        sym.paramKinds.all { it == BindKind.Val }
+                                    ) {
+                                        diagnostics.error(
+                                            stmt.expr.span,
+                                            "函数调用结果未被使用：无副作用的操作不能作为语句"
+                                        )
                                     }
                                 }
+
                                 is BuiltinSymbol -> {
                                     if (sym.type.color != Color.Act) {
-                                        diagnostics.error(stmt.expr.span, "函数调用结果未被使用：无副作用的操作不能作为语句")
+                                        diagnostics.error(
+                                            stmt.expr.span,
+                                            "函数调用结果未被使用：无副作用的操作不能作为语句"
+                                        )
                                     }
                                 }
+
                                 else -> Unit
                             }
                         }
+
                         is BinaryExpr -> {
                             diagnostics.error(stmt.expr.span, "表达式结果未被使用：无副作用的操作不能作为语句")
                         }
+
                         else -> Unit
                     }
                 }
             }
+
             is UnsupportedStmt -> diagnostics.error(stmt.span, stmt.reason)
         }
     }
@@ -245,6 +312,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 }
                 checkAlias(kind, stmt.value, stmt.value.span)
             }
+
             is FieldLValue -> {
                 val recv = lvalueType(t.receiver) ?: return
                 val fieldTy = fieldType(recv, t.field, t.span) ?: return
@@ -255,6 +323,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                     checkAlias(kind, stmt.value, stmt.value.span)
                 }
             }
+
             is IndexLValue -> {
                 val recv = lvalueType(t.receiver) ?: return
                 if (recv != SemaType.ArrayI32 && recv != SemaType.Str) {
@@ -264,6 +333,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 expect(t.index.span, SemaType.I32, expr(t.index))
                 expect(stmt.value.span, elemType(recv), expr(stmt.value))
             }
+
             is DerefLValue -> diagnostics.error(t.span, "该左值第一版未实现")
         }
         fun root(lv: LValue): NameLValue? = when (lv) {
@@ -285,6 +355,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 else -> false
             }
         }
+
         is FieldLValue -> writable(lv.receiver)
         is IndexLValue -> writable(lv.receiver)
         else -> false
@@ -296,6 +367,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             lv.symbol = sym
             sym?.type
         }
+
         is FieldLValue -> lvalueType(lv.receiver)?.let { fieldType(it, lv.field, lv.span) }
         is IndexLValue -> {
             val recv = lvalueType(lv.receiver)
@@ -307,6 +379,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 elemType(recv)
             }
         }
+
         else -> {
             diagnostics.error(lv.span, "该左值第一版未实现")
             null
@@ -331,6 +404,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 if (s is FunSymbol) diagnostics.error(expr.span, "函数值尚未实现；请直接调用函数")
                 s?.type ?: SemaType.Error
             }
+
             is GroupExpr -> expr(expr.inner, allowImmediate, expected)
             is ResultExpr -> resultExpr(expr, expected)
             is WrapExpr -> {
@@ -345,6 +419,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                     SemaType.Error
                 } else innerTy
             }
+
             is UnaryMinus -> {
                 val t = expr(expr.inner)
                 if (t != SemaType.I32 && t != SemaType.I64 && t != SemaType.F64) {
@@ -352,6 +427,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                     SemaType.Error
                 } else t
             }
+
             is CastExpr -> {
                 val from = expr(expr.inner)
                 val to = resolveType(expr.target)
@@ -360,6 +436,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                     SemaType.Error
                 } else to
             }
+
             is BinaryExpr -> binary(expr)
             is FieldExpr -> fieldType(expr(expr.receiver), expr.field, expr.span) ?: SemaType.Error
             is IndexExpr -> {
@@ -370,6 +447,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                     SemaType.Error
                 } else elemType(recv)
             }
+
             is CallExpr -> call(expr, allowImmediate)
             is NewExpr -> newExpr(expr)
             is MatchExpr -> matchExpr(expr, expected)
@@ -399,6 +477,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                     sameNumeric(expr, l, r)
                 }
             }
+
             BinOp.Sub, BinOp.Mul, BinOp.Div -> sameNumeric(expr, l, r)
             BinOp.Eq, BinOp.Ne -> {
                 if (promoteCompare(l, r) != null) SemaType.Bool
@@ -407,6 +486,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                     when (l) {
                         SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64, SemaType.Bool, SemaType.Char,
                         SemaType.ArrayI32, SemaType.Str, is SemaType.Struct, is SemaType.Enum -> SemaType.Bool
+
                         else -> {
                             diagnostics.error(expr.span, "该类型不能用 == 比较内容")
                             SemaType.Error
@@ -414,12 +494,14 @@ class Check(private val diagnostics: DiagnosticBag) {
                     }
                 }
             }
+
             BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> {
                 if (promoteCompare(l, r) == null) {
                     diagnostics.error(expr.span, "比较两边必须是可提升的数值类型")
                     SemaType.Error
                 } else SemaType.Bool
             }
+
             BinOp.And, BinOp.Or -> {
                 expect(expr.left.span, SemaType.Bool, l)
                 expect(expr.right.span, SemaType.Bool, r)
@@ -444,7 +526,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 when {
                     t is SemaType.Or -> diagnostics.error(args[0].span, "必须用 or 处理错误")
                     t != SemaType.I32 && t != SemaType.I64 && t != SemaType.U8 && t != SemaType.F64 &&
-                        t != SemaType.Str && t != SemaType.Char && t != SemaType.Error ->
+                            t != SemaType.Str && t != SemaType.Char && t != SemaType.Error ->
                         diagnostics.error(expr.args[0].span, "print 不支持该类型")
                 }
             }
@@ -543,6 +625,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                         if (root.name in cowNames) diagnostics.error(arg.span, "mut 不能和 val/var 别名")
                         mutNames += root.name
                     }
+
                     BindKind.Val, BindKind.Var -> {
                         if (root.name in mutNames) diagnostics.error(arg.span, "mut 不能和 val/var 别名")
                         cowNames += root.name
@@ -614,11 +697,13 @@ class Check(private val diagnostics: DiagnosticBag) {
                 diagnostics.error(ast.span, "第一版只支持 i32/i64/u8/f64")
                 SemaType.Error
             }
+
             else -> {
                 diagnostics.error(ast.span, "第一版不支持 ${ast.name}")
                 SemaType.Error
             }
         }
+
         is NamedType -> when {
             ast.name == "Unit" -> SemaType.Unit
             ast.name == "Result" -> {
@@ -634,6 +719,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                     } else SemaType.Or(ok, err)
                 }
             }
+
             ast.name == "i32" -> SemaType.I32
             ast.name == "i64" -> SemaType.I64
             ast.name == "u8" -> SemaType.U8
@@ -645,6 +731,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 diagnostics.error(ast.span, "泛型第一版未实现")
                 SemaType.Error
             }
+
             ast.name in structs -> SemaType.Struct(ast.name)
             ast.name in enums -> SemaType.Enum(ast.name)
             ast.name in marks -> SemaType.Mark(ast.name)
@@ -653,6 +740,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 SemaType.Error
             }
         }
+
         is SliceType -> {
             val inner = resolveType(ast.inner)
             if (inner != SemaType.I32) {
@@ -660,10 +748,12 @@ class Check(private val diagnostics: DiagnosticBag) {
                 SemaType.Error
             } else SemaType.ArrayI32
         }
+
         is PtrType, is ArrayType, is AddrType -> {
             diagnostics.error(ast.span, "指针/切片/Addr 第一版未实现")
             SemaType.Error
         }
+
         is ParenType -> resolveType(ast.inner, returnPosition)
         is OrType -> {
             if (!returnPosition) diagnostics.error(ast.span, "T or E 只能用于函数返回位置；存储结果请使用 Result<T, E>")
@@ -712,6 +802,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                     SemaType.Error
                 } else right
             }
+
             else -> {
                 expect(expr.right.span, orTy.ok, right)
                 orTy.ok
@@ -770,8 +861,11 @@ class Check(private val diagnostics: DiagnosticBag) {
         val scrut = expr(expr.scrutinee)
         if (scrut is SemaType.Or) {
             val patterns = expr.arms.map { it.pattern }
-            val catchAll = patterns.any { it is WildcardPattern || (it is NamePattern && it.inner == null && it.name !in variants) }
-            val cases = patterns.filterIsInstance<ResultPattern>().filter { it.qualifier == "Result" }.map { it.variant }.toSet()
+            val catchAll =
+                patterns.any { it is WildcardPattern || (it is NamePattern && it.inner == null && it.name !in variants) }
+            val cases =
+                patterns.filterIsInstance<ResultPattern>().filter { it.qualifier == "Result" }.map { it.variant }
+                    .toSet()
             if (!catchAll && !cases.containsAll(listOf("ok", "err"))) {
                 diagnostics.error(expr.span, "Result match 必须覆盖 ok 和 err")
             }
@@ -797,10 +891,12 @@ class Check(private val diagnostics: DiagnosticBag) {
                 if (scrut !is SemaType.Or || pattern.qualifier != "Result" || pattern.variant !in setOf("ok", "err")) {
                     diagnostics.error(pattern.span, "Result 模式必须是 Result::ok 或 Result::err，并匹配 Result")
                 } else if (pattern.inner !is WildcardPattern &&
-                    (pattern.inner !is NamePattern || pattern.inner.inner != null || pattern.inner.name in variants)) {
+                    (pattern.inner !is NamePattern || pattern.inner.inner != null || pattern.inner.name in variants)
+                ) {
                     diagnostics.error(pattern.span, "Result 载荷模式暂只支持变量名或 _")
                 } else bindPattern(pattern.inner, if (pattern.variant == "ok") scrut.ok else scrut.err)
             }
+
             is WildcardPattern -> Unit
             is IntPattern -> expect(pattern.span, SemaType.I32, scrut)
             is NamePattern -> {
@@ -850,6 +946,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 is VariantSymbol -> null
                 else -> BindKind.Val
             }
+
             is CallExpr -> {
                 val c = e.callee
                 when {
@@ -858,6 +955,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                     else -> BindKind.Val
                 }
             }
+
             else -> BindKind.Val
         }
     }

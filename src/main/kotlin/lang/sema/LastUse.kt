@@ -3,6 +3,26 @@ package lang.sema
 import lang.ast.*
 import java.util.Collections
 import java.util.IdentityHashMap
+import kotlin.collections.ArrayDeque
+import kotlin.collections.List
+import kotlin.collections.MutableMap
+import kotlin.collections.Set
+import kotlin.collections.asReversed
+import kotlin.collections.associateBy
+import kotlin.collections.filterIsInstance
+import kotlin.collections.flatMap
+import kotlin.collections.forEach
+import kotlin.collections.forEachIndexed
+import kotlin.collections.getOrNull
+import kotlin.collections.listOf
+import kotlin.collections.map
+import kotlin.collections.minusAssign
+import kotlin.collections.mutableMapOf
+import kotlin.collections.mutableSetOf
+import kotlin.collections.plus
+import kotlin.collections.plusAssign
+import kotlin.collections.set
+import kotlin.collections.toSet
 
 /*
  * 末次使用分析：找出可以 move（偷指针而非 retain）的 NameExpr 位点。
@@ -77,6 +97,7 @@ class LastUse(private val program: Program) {
                 resolveLValue(lv.receiver)
                 resolveExpr(lv.index)
             }
+
             is DerefLValue -> resolveExpr(lv.expr)
         }
     }
@@ -87,20 +108,24 @@ class LastUse(private val program: Program) {
                 resolveExpr(stmt.value)
                 bindIds[stmt] = define(stmt.name).also { localIds += it }
             }
+
             is AssignStmt -> {
                 resolveLValue(stmt.target)
                 resolveExpr(stmt.value)
             }
+
             is ExprStmt -> resolveExpr(stmt.expr)
             is IfStmt -> {
                 resolveExpr(stmt.cond)
                 resolveBlock(stmt.thenBlock)
                 stmt.elseBlock?.let { resolveBlock(it) }
             }
+
             is WhileStmt -> {
                 resolveExpr(stmt.cond)
                 resolveBlock(stmt.body)
             }
+
             is ForStmt -> {
                 resolveExpr(stmt.start)
                 stmt.end?.let { resolveExpr(it) }
@@ -109,6 +134,7 @@ class LastUse(private val program: Program) {
                 resolveBlock(stmt.body)
                 scopes.removeLast()
             }
+
             is ReturnStmt -> stmt.value?.let { resolveExpr(it) }
             is BreakStmt -> Unit
             is UnsupportedStmt -> Unit
@@ -128,11 +154,13 @@ class LastUse(private val program: Program) {
                 resolveExpr(e.left)
                 resolveExpr(e.right)
             }
+
             is FieldExpr -> resolveExpr(e.receiver)
             is IndexExpr -> {
                 resolveExpr(e.receiver)
                 resolveExpr(e.index)
             }
+
             is NewExpr -> e.fields.forEach { resolveExpr(it.second) }
             is CallExpr -> {
                 when (val c = e.callee) {
@@ -142,11 +170,13 @@ class LastUse(private val program: Program) {
                 }
                 e.args.forEach { resolveExpr(it) }
             }
+
             is IfExpr -> {
                 resolveExpr(e.cond)
                 resolveBlock(e.thenBlock)
                 e.elseBlock?.let { resolveBlock(it) }
             }
+
             is BlockExpr -> resolveBlock(e.block)
             is MatchExpr -> {
                 resolveExpr(e.scrutinee)
@@ -162,6 +192,7 @@ class LastUse(private val program: Program) {
                     scopes.removeLast()
                 }
             }
+
             is CatchExpr -> {
                 resolveExpr(e.left)
                 scopes.addLast(mutableMapOf())
@@ -171,6 +202,7 @@ class LastUse(private val program: Program) {
                 resolveExpr(e.right)
                 scopes.removeLast()
             }
+
             is FailExpr -> e.value?.let { resolveExpr(it) }
         }
     }
@@ -209,6 +241,7 @@ class LastUse(private val program: Program) {
                 exprB(stmt.value)
                 bindIds[stmt]?.let { live -= it }
             }
+
             is AssignStmt -> assignB(stmt)
             is ExprStmt -> exprB(stmt.expr)
             is IfStmt -> {
@@ -221,6 +254,7 @@ class LastUse(private val program: Program) {
                 live += thenLive
                 exprB(stmt.cond)
             }
+
             is WhileStmt -> {
                 val after = live.toSet()
                 loopExits.addLast(after)
@@ -233,6 +267,7 @@ class LastUse(private val program: Program) {
                 loopDepth--
                 loopExits.removeLast()
             }
+
             is ForStmt -> {
                 val after = live.toSet()
                 loopExits.addLast(after)
@@ -248,15 +283,18 @@ class LastUse(private val program: Program) {
                 if (stmt.end == null) moveCheck(stmt.start)
                 exprB(stmt.start)
             }
+
             is ReturnStmt -> {
                 stmt.value?.let { moveCheck(it) }
                 live.clear()
                 stmt.value?.let { exprB(it) }
             }
+
             is BreakStmt -> {
                 live.clear()
                 live += loopExits.last()
             }
+
             is UnsupportedStmt -> Unit
         }
     }
@@ -268,16 +306,19 @@ class LastUse(private val program: Program) {
                 exprB(stmt.value)
                 lvIds[t]?.let { live -= it }
             }
+
             is FieldLValue -> {
                 moveCheck(stmt.value)
                 exprB(stmt.value)
                 lvalueUseB(t.receiver)
             }
+
             is IndexLValue -> {
                 exprB(stmt.value)
                 exprB(t.index)
                 lvalueUseB(t.receiver)
             }
+
             is DerefLValue -> {
                 exprB(stmt.value)
                 exprB(t.expr)
@@ -293,6 +334,7 @@ class LastUse(private val program: Program) {
                 exprB(lv.index)
                 lvalueUseB(lv.receiver)
             }
+
             is DerefLValue -> exprB(lv.expr)
         }
     }
@@ -309,21 +351,25 @@ class LastUse(private val program: Program) {
                 moveCheck(it)
                 exprB(it)
             }
+
             is UnaryMinus -> exprB(e.inner)
             is CastExpr -> exprB(e.inner)
             is BinaryExpr -> {
                 exprB(e.left)
                 exprB(e.right)
             }
+
             is FieldExpr -> exprB(e.receiver)
             is IndexExpr -> {
                 exprB(e.receiver)
                 exprB(e.index)
             }
+
             is NewExpr -> e.fields.forEach {
                 moveCheck(it.second)
                 exprB(it.second)
             }
+
             is CallExpr -> callB(e)
             is IfExpr -> {
                 val after = live.toSet()
@@ -335,6 +381,7 @@ class LastUse(private val program: Program) {
                 live += thenLive
                 exprB(e.cond)
             }
+
             is BlockExpr -> blockB(e.block)
             is MatchExpr -> {
                 val after = live.toSet()
@@ -349,6 +396,7 @@ class LastUse(private val program: Program) {
                 live += acc
                 exprB(e.scrutinee)
             }
+
             is CatchExpr -> {
                 val after = live.toSet()
                 exprB(e.right)
@@ -356,6 +404,7 @@ class LastUse(private val program: Program) {
                 live += after
                 exprB(e.left)
             }
+
             is FailExpr -> {
                 live.clear()
                 e.value?.let { exprB(it) }
@@ -369,6 +418,7 @@ class LastUse(private val program: Program) {
                 useIds[c]?.let { live += it }
                 c.name to e.args
             }
+
             is FieldExpr -> c.field to (listOf(c.receiver) + e.args)
             else -> {
                 e.args.forEach { exprB(it) }

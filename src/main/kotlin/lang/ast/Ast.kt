@@ -166,6 +166,7 @@ data class WrapExpr(val inner: Expr, override val span: Span) : Expr()
 data class ResultExpr(
     val qualifier: String, val variant: String, val args: List<Expr>, override val span: Span,
 ) : Expr()
+
 data class MatchExpr(val scrutinee: Expr, val arms: List<MatchArm>, override val span: Span) : Expr()
 data class CatchExpr(
     val left: Expr,
@@ -173,12 +174,14 @@ data class CatchExpr(
     override val span: Span,
     val errBind: String? = null,
 ) : Expr()
+
 data class IfExpr(
     val cond: Expr,
     val thenBlock: Block,
     val elseBlock: Block?,
     override val span: Span,
 ) : Expr()
+
 data class BlockExpr(val block: Block, override val span: Span) : Expr()
 data class FailExpr(val value: Expr?, override val span: Span) : Expr()
 data class UnsupportedExpr(val reason: String, override val span: Span) : Expr()
@@ -190,7 +193,8 @@ sealed interface Pattern : Node
 data class WildcardPattern(override val span: Span) : Pattern
 data class IntPattern(val value: Long, override val span: Span) : Pattern
 data class NamePattern(val name: String, val inner: Pattern?, override val span: Span) : Pattern
-data class ResultPattern(val qualifier: String, val variant: String, val inner: Pattern, override val span: Span) : Pattern
+data class ResultPattern(val qualifier: String, val variant: String, val inner: Pattern, override val span: Span) :
+    Pattern
 
 sealed interface TypeAst : Node
 
@@ -241,6 +245,7 @@ fun promoteCompare(a: SemaType, b: SemaType): SemaType? {
         SemaType.I64 -> 2
         else -> -1
     }
+
     val ra = rank(a2)
     val rb = rank(b2)
     if (ra < 0 || rb < 0) return null
