@@ -1,0 +1,49 @@
+package lang
+
+import lang.diag.CompileError
+import lang.diag.Diagnostic
+import java.nio.file.Files
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/**
+ * 测试公共基类：编译运行、运行时 trap 断言与诊断断言。
+ *
+ * 断言分三层：
+ * - runProgram：编译 + gcc + 运行，返回 stdout（编译或运行失败会抛错并带源码上下文）；
+ * - expectTrap：程序以非零退出且输出 `rt: <msg>`（运行期不变量违规）；
+ * - assertDiagnostic：编译期拒绝，返回匹配消息片段的第一条诊断（可继续断言 category/severity）。
+ */
+abstract class LangTest {
+    protected fun occurrences(s: String, sub: String): Int = s.split(sub).size - 1
+
+    protected fun runProgram(file: java.io.File): String = runProgram(file.readText(), file.path)
+
+    protected fun runProgram(src: String, fileName: String = "test.lang"): String {
+        val dir = Files.createTempDirectory("langc")
+        val cFile = dir.resolve("out.c")
+        val bin = dir.resolve("out")
+        cFile.toFile().writeText(Compiler().emitC(src, fileName))
+        val gcc =
+            ProcessBuilder("gcc", "-std=c11", "-O0", "-o", bin.toString(), cFile.toString()).redirectErrorStream(true)
+                .start()
+        val gccOut = gcc.inputStream.readBytes().decodeToString()
+        check(gcc.waitFor() == 0) { "gcc failed:\n$gccOut\n${cFile.toFile().readText()}" }
+        val run = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
+        val out = run.inputStream.readBytes().decodeToString()
+        check(run.waitFor() == 0) { "program failed:\n$out" }
+        return out
+    }
+
+    // 运行时 trap 断言：die() 输出 "rt: <msg>" 且进程非零退出
+    protected fun expectTrap(src: String, expected: String) {
+        val err = assertFailsWith<IllegalStateException> { runProgram(src) }
+        assertTrue(err.message.orEmpty().contains("rt: $expected"))
+    }
+
+    // 编译拒绝断言：触发包含片段的第一条诊断，供后续断言类别与级别
+    protected fun assertDiagnostic(src: String, contains: String, fileName: String = "test.lang"): Diagnostic {
+        val err = assertFailsWith<CompileError> { Compiler().emitC(src, fileName) }
+        return err.diagnostics.first { it.message.contains(contains) }
+    }
+}

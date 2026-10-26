@@ -1,0 +1,72 @@
+package lang
+
+import lang.diag.CompileError
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/** 语句与控制流：while/break/match 的行为与结构规则。 */
+class StatementTest : LangTest() {
+    @Test
+    fun breakInWhile() {
+        val src = """
+            act main -> i32 {
+                var i = 0
+                while i < 10 {
+                    if i == 3 { break }
+                    i = i + 1
+                }
+                print(i)
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("3\n", runProgram(src))
+    }
+
+    @Test
+    fun breakOutsideLoop() {
+        val src = """
+            act main -> i32 {
+                break
+                return 0
+            }
+        """.trimIndent()
+        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        assertTrue(err.diagnostics.any { it.message.contains("break 只能用在循环里") })
+    }
+
+    @Test
+    fun matchI32() {
+        val src = """
+            fun f(n: i32) -> i32 {
+                return match n {
+                    0 => 1
+                    _ => n
+                }
+            }
+            act main() -> i32 {
+                print(f(0))
+                print(f(3))
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("1\n3\n", runProgram(src))
+    }
+
+
+
+    @Test
+    fun ifExprRequiresElse() {
+        assertDiagnostic("act main -> i32 { val x = if true { 1 } }", "if 表达式需要 else")
+    }
+
+    @Test
+    fun matchNeedsAtLeastOneBranch() {
+        assertDiagnostic(
+            "fun f(n: i32) -> i32 { return match n { } }\nact main -> i32 { print(f(1)) }",
+            "match 至少需要一个分支",
+        )
+    }
+}
