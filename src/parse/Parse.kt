@@ -1,6 +1,7 @@
 package lang.parse
 
 import lang.ast.Program
+import lang.diag.Category
 import lang.diag.DiagnosticBag
 import lang.diag.Span
 import org.antlr.v4.runtime.*
@@ -18,7 +19,7 @@ object Parse {
                 msg: String,
                 e: RecognitionException?,
             ) {
-                diagnostics.error(Span(line, charPositionInLine), msg)
+                diagnostics.error(Category.Syntax, Span(line, charPositionInLine), msg)
             }
         }
         lexer.removeErrorListeners()

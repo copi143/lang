@@ -4,6 +4,7 @@ import lang.ast.Decl
 import lang.ast.FunDecl
 import lang.ast.Program
 import lang.ast.UseDecl
+import lang.diag.Category
 import lang.diag.DiagnosticBag
 import lang.diag.Span
 import java.nio.file.Files
@@ -28,7 +29,7 @@ object Load {
         isEntry: Boolean,
     ) {
         if (path in visiting) {
-            diagnostics.error(span, "循环导入")
+            diagnostics.error(Category.Syntax, span, "循环导入")
             return
         }
         if (path in done) return
@@ -36,7 +37,7 @@ object Load {
         val text = if (source != null) {
             source
         } else if (!Files.isRegularFile(path)) {
-            diagnostics.error(span, "找不到文件 $path")
+            diagnostics.error(Category.Syntax, span, "找不到文件 $path")
             visiting.remove(path)
             return
         } else {
@@ -49,7 +50,7 @@ object Load {
                 is UseDecl -> {
                     val rel = Path.of(decl.path)
                     if (rel.isAbsolute) {
-                        diagnostics.error(decl.span, "use 路径必须是相对路径")
+                        diagnostics.error(Category.Syntax, decl.span, "use 路径必须是相对路径")
                     } else {
                         walk(null, dir.resolve(rel).normalize(), decl.span, diagnostics, visiting, done, out, false)
                     }
