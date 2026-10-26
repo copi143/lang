@@ -121,8 +121,7 @@ class CEmitter(
     private fun funSig(decl: FunDecl, cname: String): String {
         val ret = cType(decl.returnType)
         val kept = decl.params.filter { !isMark(it.type) }
-        val params = if (kept.isEmpty()) "void" else
-            kept.joinToString(", ") { paramC(it) }
+        val params = if (kept.isEmpty()) "void" else kept.joinToString(", ") { paramC(it) }
         return "$ret $cname($params)"
     }
 
@@ -141,14 +140,11 @@ class CEmitter(
         else -> "${cType(p.type)} ${local(p.name)}"
     }
 
-    private fun isInout(p: Param): Boolean =
-        p.kind == BindKind.Var || p.kind == BindKind.Mut
+    private fun isInout(p: Param): Boolean = p.kind == BindKind.Var || p.kind == BindKind.Mut
 
-    private fun isVarObj(p: Param): Boolean =
-        isInout(p) && repr(p.type) == Repr.Obj
+    private fun isVarObj(p: Param): Boolean = isInout(p) && repr(p.type) == Repr.Obj
 
-    private fun isVarFlat(p: Param): Boolean =
-        isInout(p) && repr(p.type) in setOf(Repr.Flat, Repr.Res)
+    private fun isVarFlat(p: Param): Boolean = isInout(p) && repr(p.type) in setOf(Repr.Flat, Repr.Res)
 
     private fun isVarScalar(p: Param): Boolean {
         if (!isInout(p)) return false
@@ -445,9 +441,8 @@ class CEmitter(
                 val (recv, index, fieldRepr) = fieldPath(t)
                 val mixed = mixedStruct(root)
                 when (fieldRepr) {
-                    Repr.I32, Repr.Bool ->
-                        if (mixed) line("rt_set_slot_i32($recv, $index, ${v.code});")
-                        else line("rt_set_i32_field($recv, $index, ${v.code});")
+                    Repr.I32, Repr.Bool -> if (mixed) line("rt_set_slot_i32($recv, $index, ${v.code});")
+                    else line("rt_set_i32_field($recv, $index, ${v.code});")
 
                     Repr.Obj -> {
                         line("rt_set_slot_obj($recv, $index, ${v.code});")
@@ -469,8 +464,7 @@ class CEmitter(
         }
     }
 
-    private fun isFlatRoot(root: NameLValue): Boolean =
-        (root.symbol?.type as? SemaType.Struct)?.name in flat
+    private fun isFlatRoot(root: NameLValue): Boolean = (root.symbol?.type as? SemaType.Struct)?.name in flat
 
     private fun mixedStruct(root: NameLValue): Boolean {
         val ty = root.symbol?.type as? SemaType.Struct ?: return false
@@ -581,7 +575,7 @@ class CEmitter(
             V(if (repr(expr.type) in setOf(Repr.Res, Repr.Flat)) "(${cType(expr.type)}){0}" else "0", repr(expr.type))
         }
 
-        is FloatLit, is UnsupportedExpr -> V("0", Repr.I32)
+        is UnsupportedExpr -> V("0", Repr.I32)
     }
 
     private fun nameExpr(expr: NameExpr, own: Boolean): V {
@@ -1093,10 +1087,7 @@ class CEmitter(
         return when (last) {
             is ReturnStmt -> true
             is ExprStmt -> alwaysReturnsExpr(last.expr)
-            is IfStmt ->
-                last.elseBlock != null &&
-                        alwaysReturns(last.thenBlock) &&
-                        alwaysReturns(last.elseBlock)
+            is IfStmt -> last.elseBlock != null && alwaysReturns(last.thenBlock) && alwaysReturns(last.elseBlock)
 
             else -> false
         }
@@ -1105,10 +1096,7 @@ class CEmitter(
     private fun alwaysReturnsExpr(expr: Expr): Boolean = when (expr) {
         is FailExpr -> true
         is BlockExpr -> alwaysReturns(expr.block)
-        is IfExpr ->
-            expr.elseBlock != null &&
-                    alwaysReturns(expr.thenBlock) &&
-                    alwaysReturns(expr.elseBlock)
+        is IfExpr -> expr.elseBlock != null && alwaysReturns(expr.thenBlock) && alwaysReturns(expr.elseBlock)
 
         is GroupExpr -> alwaysReturnsExpr(expr.inner)
         else -> false
@@ -1174,7 +1162,8 @@ class CEmitter(
         is OrType -> Repr.Res
         is NamedType if ast.name == "Result" -> Repr.Res
         is NamedType if ast.name == "Unit" -> Repr.Unit
-        is BuiltinType if ast.name == "i32" || ast.name == "bool" -> if (ast.name == "bool") Repr.Bool else Repr.I32
+        is BuiltinType if ast.name == "bool" -> Repr.Bool
+        is BuiltinType if ast.name == "i32" -> Repr.I32
         is BuiltinType if ast.name == "i64" -> Repr.I64
         is BuiltinType if ast.name == "u8" -> Repr.U8
         is BuiltinType if ast.name == "f64" -> Repr.F64
@@ -1246,9 +1235,11 @@ class CEmitter(
         else -> "obj"
     }
 
-    private fun resFieldC(ty: SemaType): String =
-        if (ty is SemaType.Or) cType(ty)
-        else if (ty is SemaType.Struct && ty.name in flat) ty.name else scalarC(repr(ty))
+    private fun resFieldC(ty: SemaType): String = when (ty) {
+        is SemaType.Or -> cType(ty)
+        is SemaType.Struct if ty.name in flat -> ty.name
+        else -> scalarC(repr(ty))
+    }
 
     private fun scalarC(r: Repr): String = when (r) {
         Repr.I32, Repr.Bool -> "int32_t"
@@ -1308,7 +1299,7 @@ class CEmitter(
     }
 
     private inline fun indent(block: () -> Unit) {
-        indentStack.addLast(indent + "    ")
+        indentStack.addLast("$indent    ")
         block()
         indentStack.removeLast()
     }
