@@ -5,33 +5,7 @@ import lang.diag.DiagnosticBag
 import lang.diag.Span
 import java.util.Collections
 import java.util.IdentityHashMap
-import kotlin.collections.ArrayDeque
-import kotlin.collections.List
-import kotlin.collections.MutableMap
-import kotlin.collections.MutableSet
-import kotlin.collections.all
-import kotlin.collections.any
-import kotlin.collections.asReversed
-import kotlin.collections.contains
-import kotlin.collections.filter
-import kotlin.collections.filterIsInstance
-import kotlin.collections.find
-import kotlin.collections.forEach
-import kotlin.collections.forEachIndexed
-import kotlin.collections.isNotEmpty
-import kotlin.collections.lastIndex
-import kotlin.collections.lastOrNull
-import kotlin.collections.listOf
-import kotlin.collections.map
-import kotlin.collections.mapIndexed
-import kotlin.collections.mutableMapOf
-import kotlin.collections.mutableSetOf
-import kotlin.collections.plus
-import kotlin.collections.plusAssign
-import kotlin.collections.set
-import kotlin.collections.setOf
-import kotlin.collections.toSet
-import kotlin.collections.zip
+import kotlin.collections.*
 import kotlin.text.startsWith
 
 class Check(private val diagnostics: DiagnosticBag) {
@@ -75,8 +49,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             when (decl) {
                 is StructDecl -> {
                     if (decl.name in structs || decl.name in marks) diagnostics.error(
-                        decl.span,
-                        "重复的结构体 ${decl.name}"
+                        decl.span, "重复的结构体 ${decl.name}"
                     )
                     structs[decl.name] = StructSymbol(decl.name, decl.fields)
                 }
@@ -107,8 +80,7 @@ class Check(private val diagnostics: DiagnosticBag) {
 
                 is EnumDecl -> {
                     if (decl.name in enums || decl.name in structs || decl.name in marks) diagnostics.error(
-                        decl.span,
-                        "重复的类型 ${decl.name}"
+                        decl.span, "重复的类型 ${decl.name}"
                     )
                     val vs = decl.variants.mapIndexed { i, v ->
                         if (v.name in variants) diagnostics.error(v.span, "重复的变体 ${v.name}")
@@ -177,8 +149,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 val valueTy = expr(stmt.value, expected = declaredTy)
                 val ty = declaredTy ?: valueTy
                 if (stmt.kind == BindKind.Mut && ty is SemaType.Or) diagnostics.error(
-                    stmt.span,
-                    "Result 不支持 mut 别名"
+                    stmt.span, "Result 不支持 mut 别名"
                 )
                 expect(stmt.value.span, ty, valueTy)
                 requireMarkVal(stmt.kind, ty, stmt.span)
@@ -239,8 +210,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             is ExprStmt -> {
                 val ty = expr(stmt.expr, expected = expected)
                 if (ty is SemaType.Or && !resultValue) diagnostics.error(
-                    stmt.span,
-                    "不能丢弃 Result，请使用 or 处理或保存结果"
+                    stmt.span, "不能丢弃 Result，请使用 or 处理或保存结果"
                 )
                 // 纯表达式作为语句，若结果未被使用且无副作用，应拒绝。
                 // resultValue 为 true 时，表达式作为块的末尾表达式，其结果会被使用。
@@ -253,12 +223,9 @@ class Check(private val diagnostics: DiagnosticBag) {
                             }
                             when (sym) {
                                 is FunSymbol -> {
-                                    if (sym.type.color != Color.Act &&
-                                        sym.paramKinds.all { it == BindKind.Val }
-                                    ) {
+                                    if (sym.type.color != Color.Act && sym.paramKinds.all { it == BindKind.Val }) {
                                         diagnostics.error(
-                                            stmt.expr.span,
-                                            "函数调用结果未被使用：无副作用的操作不能作为语句"
+                                            stmt.expr.span, "函数调用结果未被使用：无副作用的操作不能作为语句"
                                         )
                                     }
                                 }
@@ -266,8 +233,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                                 is BuiltinSymbol -> {
                                     if (sym.type.color != Color.Act) {
                                         diagnostics.error(
-                                            stmt.expr.span,
-                                            "函数调用结果未被使用：无副作用的操作不能作为语句"
+                                            stmt.expr.span, "函数调用结果未被使用：无副作用的操作不能作为语句"
                                         )
                                     }
                                 }
@@ -484,8 +450,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 else {
                     if (l != r) expect(expr.right.span, l, r)
                     when (l) {
-                        SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64, SemaType.Bool, SemaType.Char,
-                        SemaType.ArrayI32, SemaType.Str, is SemaType.Struct, is SemaType.Enum -> SemaType.Bool
+                        SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64, SemaType.Bool, SemaType.Char, SemaType.ArrayI32, SemaType.Str, is SemaType.Struct, is SemaType.Enum -> SemaType.Bool
 
                         else -> {
                             diagnostics.error(expr.span, "该类型不能用 == 比较内容")
@@ -525,9 +490,9 @@ class Check(private val diagnostics: DiagnosticBag) {
                 val t = expr(args[0])
                 when {
                     t is SemaType.Or -> diagnostics.error(args[0].span, "必须用 or 处理错误")
-                    t != SemaType.I32 && t != SemaType.I64 && t != SemaType.U8 && t != SemaType.F64 &&
-                            t != SemaType.Str && t != SemaType.Char && t != SemaType.Error ->
-                        diagnostics.error(expr.args[0].span, "print 不支持该类型")
+                    t != SemaType.I32 && t != SemaType.I64 && t != SemaType.U8 && t != SemaType.F64 && t != SemaType.Str && t != SemaType.Char && t != SemaType.Error -> diagnostics.error(
+                        expr.args[0].span, "print 不支持该类型"
+                    )
                 }
             }
             return SemaType.Unit
@@ -612,8 +577,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                     }
                 }
             }
-            if (access.reads.any { it in previous.writes } ||
-                access.writes.any { it in previous.reads || it in previous.writes }) {
+            if (access.reads.any { it in previous.writes } || access.writes.any { it in previous.reads || it in previous.writes }) {
                 diagnostics.error(arg.span, "调用实参存在重叠读写：同一绑定不能在多个实参中同时读写或写回")
             }
             previous.reads.addAll(access.reads)
@@ -890,9 +854,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             is ResultPattern -> {
                 if (scrut !is SemaType.Or || pattern.qualifier != "Result" || pattern.variant !in setOf("ok", "err")) {
                     diagnostics.error(pattern.span, "Result 模式必须是 Result::ok 或 Result::err，并匹配 Result")
-                } else if (pattern.inner !is WildcardPattern &&
-                    (pattern.inner !is NamePattern || pattern.inner.inner != null || pattern.inner.name in variants)
-                ) {
+                } else if (pattern.inner !is WildcardPattern && (pattern.inner !is NamePattern || pattern.inner.inner != null || pattern.inner.name in variants)) {
                     diagnostics.error(pattern.span, "Result 载荷模式暂只支持变量名或 _")
                 } else bindPattern(pattern.inner, if (pattern.variant == "ok") scrut.ok else scrut.err)
             }

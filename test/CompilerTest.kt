@@ -10,8 +10,7 @@ import kotlin.test.assertTrue
 class CompilerTest {
     @Test
     fun cowSplitsOnWrite() {
-        val src = javaClass.getResource("/cow.lang")?.readText()
-            ?: java.io.File("examples/cow.lang").readText()
+        val src = javaClass.getResource("/cow.lang")?.readText() ?: java.io.File("examples/cow.lang").readText()
         val out = runProgram(src)
         assertEquals("1\n10\n", out)
     }
@@ -678,11 +677,15 @@ class CompilerTest {
     @Test
     fun useCycle() {
         val dir = Files.createTempDirectory("languse")
-        dir.resolve("a.lang").toFile().writeText("""use "b.lang"
+        dir.resolve("a.lang").toFile().writeText(
+            """use "b.lang"
 act main -> i32 { return 0 }
-""")
-        dir.resolve("b.lang").toFile().writeText("""use "a.lang"
-""")
+"""
+        )
+        dir.resolve("b.lang").toFile().writeText(
+            """use "a.lang"
+"""
+        )
         val a = dir.resolve("a.lang")
         val err = assertFailsWith<CompileError> { Compiler().emitC(a.toFile().readText(), a.toString()) }
         assertTrue(err.diagnostics.any { it.message.contains("循环导入") })
@@ -1297,9 +1300,9 @@ act main -> i32 { return 0 }
         val cFile = dir.resolve("out.c")
         val bin = dir.resolve("out")
         cFile.toFile().writeText(Compiler().emitC(src, fileName))
-        val gcc = ProcessBuilder("gcc", "-std=c11", "-O0", "-o", bin.toString(), cFile.toString())
-            .redirectErrorStream(true)
-            .start()
+        val gcc =
+            ProcessBuilder("gcc", "-std=c11", "-O0", "-o", bin.toString(), cFile.toString()).redirectErrorStream(true)
+                .start()
         val gccOut = gcc.inputStream.readBytes().decodeToString()
         check(gcc.waitFor() == 0) { "gcc failed:\n$gccOut\n${cFile.toFile().readText()}" }
         val run = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()

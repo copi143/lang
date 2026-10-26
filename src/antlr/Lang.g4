@@ -1,6 +1,6 @@
 grammar Lang;
 
-@header { package lang.parse.antlr; }
+@header { package lang.parse; }
 
 /*
  * 第一版编译器实现子集：fun/act、val/var/mut、struct/enum、if/for、T or E。

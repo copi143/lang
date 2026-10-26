@@ -3,41 +3,7 @@ package lang.sema
 import lang.ast.*
 import java.util.Collections
 import java.util.IdentityHashMap
-import kotlin.collections.ArrayDeque
-import kotlin.collections.HashMap
-import kotlin.collections.Map
-import kotlin.collections.MutableList
-import kotlin.collections.MutableMap
-import kotlin.collections.Set
-import kotlin.collections.all
-import kotlin.collections.any
-import kotlin.collections.asReversed
-import kotlin.collections.associateBy
-import kotlin.collections.component1
-import kotlin.collections.component2
-import kotlin.collections.contains
-import kotlin.collections.dropLast
-import kotlin.collections.emptyMap
-import kotlin.collections.emptySet
-import kotlin.collections.filterIsInstance
-import kotlin.collections.flatMap
-import kotlin.collections.forEach
-import kotlin.collections.forEachIndexed
-import kotlin.collections.getOrNull
-import kotlin.collections.iterator
-import kotlin.collections.lastOrNull
-import kotlin.collections.listOf
-import kotlin.collections.map
-import kotlin.collections.mutableListOf
-import kotlin.collections.mutableMapOf
-import kotlin.collections.mutableSetOf
-import kotlin.collections.plus
-import kotlin.collections.plusAssign
-import kotlin.collections.set
-import kotlin.collections.setOf
-import kotlin.collections.toMutableMap
-import kotlin.collections.toSet
-import kotlin.collections.withIndex
+import kotlin.collections.*
 
 /*
  * 唯一性数据流分析：对每个函数体内的对象绑定跟踪 Uniq/Shared，

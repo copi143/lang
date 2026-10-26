@@ -3,8 +3,6 @@ package lang.parse
 import lang.ast.Program
 import lang.diag.DiagnosticBag
 import lang.diag.Span
-import lang.parse.antlr.LangLexer
-import lang.parse.antlr.LangParser
 import org.antlr.v4.runtime.*
 
 object Parse {

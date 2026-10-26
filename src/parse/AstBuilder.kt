@@ -2,7 +2,6 @@ package lang.parse
 
 import lang.ast.*
 import lang.diag.Span
-import lang.parse.antlr.LangParser
 import org.antlr.v4.runtime.ParserRuleContext
 import org.antlr.v4.runtime.Token
 import org.antlr.v4.runtime.tree.TerminalNode

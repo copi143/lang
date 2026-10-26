@@ -3,26 +3,7 @@ package lang.sema
 import lang.ast.*
 import java.util.Collections
 import java.util.IdentityHashMap
-import kotlin.collections.ArrayDeque
-import kotlin.collections.List
-import kotlin.collections.MutableMap
-import kotlin.collections.Set
-import kotlin.collections.asReversed
-import kotlin.collections.associateBy
-import kotlin.collections.filterIsInstance
-import kotlin.collections.flatMap
-import kotlin.collections.forEach
-import kotlin.collections.forEachIndexed
-import kotlin.collections.getOrNull
-import kotlin.collections.listOf
-import kotlin.collections.map
-import kotlin.collections.minusAssign
-import kotlin.collections.mutableMapOf
-import kotlin.collections.mutableSetOf
-import kotlin.collections.plus
-import kotlin.collections.plusAssign
-import kotlin.collections.set
-import kotlin.collections.toSet
+import kotlin.collections.*
 
 /*
  * 末次使用分析：找出可以 move（偷指针而非 retain）的 NameExpr 位点。
@@ -41,8 +22,8 @@ import kotlin.collections.toSet
 class LastUse(private val program: Program) {
     private val moves = Collections.newSetFromMap(IdentityHashMap<NameExpr, Boolean>())
     private val funDecls = program.decls.filterIsInstance<FunDecl>().associateBy { it.name }
-    private val variantNames = program.decls.filterIsInstance<EnumDecl>()
-        .flatMap { it.variants.map { v -> v.name } }.toSet()
+    private val variantNames =
+        program.decls.filterIsInstance<EnumDecl>().flatMap { it.variants.map { v -> v.name } }.toSet()
     private val markNames = program.decls.filterIsInstance<MarkDecl>().map { it.name }.toSet()
 
     private val useIds = IdentityHashMap<NameExpr, Int>()

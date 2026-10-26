@@ -29,11 +29,13 @@ class ResultTest {
             "val r = match f(1) { _ => 0 }",
             "val r = f(f(1)) or 0",
         )) {
-            rejects("""
+            rejects(
+                """
                 $header
                 fun take(r: Result<i32, Err>) -> i32 { return r or 0 }
                 act main() -> i32 { $body return 0 }
-            """, "必须立即使用 or 或 wrap")
+                """ to "必须立即使用 or 或 wrap"
+            )
         }
         rejects("$header fun g() -> i32 or Err { return f(1) }", "必须立即使用 or 或 wrap")
     }
@@ -41,7 +43,8 @@ class ResultTest {
     @Test
     fun wrapOnlyAcceptsImmediateCalls() {
         for (value in listOf("1", "r", "g(1)", "(wrap f(1))", "{ f(1) or 0 }")) {
-            rejects("""
+            rejects(
+                """
                 $header
                 fun g(n: i32) -> Result<i32, Err> { return wrap f(n) }
                 act main() -> i32 {
@@ -49,7 +52,8 @@ class ResultTest {
                     val s = wrap $value
                     return 0
                 }
-            """, "wrap 只能用于")
+            """, "wrap 只能用于"
+            )
         }
     }
 
@@ -73,7 +77,8 @@ class ResultTest {
     fun storedResultsAreNotSilentlyDiscarded() {
         rejects("$header act main() -> i32 { val r = wrap f(1) return 0 }", "未使用的 Result")
         rejects("$header act main() -> i32 { wrap f(1) return 0 }", "不能丢弃 Result")
-        rejects("""
+        rejects(
+            """
             $header
             act main() -> i32 {
                 var r = wrap f(1)
@@ -81,12 +86,14 @@ class ResultTest {
                 print(r or 0)
                 return 0
             }
-        """, "不能覆盖未使用的 Result")
+        """, "不能覆盖未使用的 Result"
+        )
     }
 
     @Test
     fun wrapStoresResultsAndOrWorksLater() {
-        runs("""
+        runs(
+            """
             $header
             fun direct(n: i32) -> Result<i32, Err> {
                 if n < 0 { fail bad }
@@ -105,12 +112,14 @@ class ResultTest {
                 print(wrap f(5) or 0)
                 return 0
             }
-        """, "3\n3\n-7\n4\n5\n")
+        """, "3\n3\n-7\n4\n5\n"
+        )
     }
 
     @Test
     fun wrapExecutesOnceAndFallbackIsLazy() {
-        runs("""
+        runs(
+            """
             enum Err { bad }
             act fetch(n: i32) -> i32 or Err {
                 print(n)
@@ -129,12 +138,14 @@ class ResultTest {
                 print(b or fallback())
                 return 0
             }
-        """, "3\n10\n3\n-1\n90\n8\n")
+        """, "3\n10\n3\n-1\n90\n8\n"
+        )
     }
 
     @Test
     fun storedResultCopiesOwnTheirObjectPayloads() {
-        runs("""
+        runs(
+            """
             fun text(n: i32) -> string or string {
                 if n < 0 { fail "bad" }
                 return "good"
@@ -152,12 +163,14 @@ class ResultTest {
                 print(c or "fallback")
                 return 0
             }
-        """, "good\ngood\nbad\nfallback\ngood\n")
+        """, "good\ngood\nbad\nfallback\ngood\n"
+        )
     }
 
     @Test
     fun resultPayloadDoesNotHideSharingFromCowAnalysis() {
-        runs("""
+        runs(
+            """
             enum Err { bad }
             fun save(xs: []i32) -> Result<[]i32, Err> { return xs }
             act main() -> i32 {
@@ -170,12 +183,14 @@ class ResultTest {
                 print(xs[0])
                 return 0
             }
-        """, "1\n9\n")
+        """, "1\n9\n"
+        )
     }
 
     @Test
     fun returningStoredErrorRollsBackAllVarParameters() {
-        runs("""
+        runs(
+            """
             enum Err { bad }
             fun status(n: i32) -> i32 or Err {
                 if n < 0 { fail bad }
@@ -201,12 +216,14 @@ class ResultTest {
                 print(n)
                 return 0
             }
-        """, "-7\n1\n2\n3\n9\n8\n")
+        """, "-7\n1\n2\n3\n9\n8\n"
+        )
     }
 
     @Test
     fun failedActPreservesMutEffectsButNotVarWrites() {
-        runs("""
+        runs(
+            """
             enum Err { bad }
             act update(var xs: []i32, mut state: []i32) -> i32 or Err {
                 xs[0] = 9
@@ -224,12 +241,14 @@ class ResultTest {
                 print(state[0])
                 return 0
             }
-        """, "77\n-7\n1\n8\n")
+        """, "77\n-7\n1\n8\n"
+        )
     }
 
     @Test
     fun returnFailDoesNotCommitVarParameters() {
-        runs("""
+        runs(
+            """
             enum Err { bad }
             fun update(var xs: []i32, var n: i32, flag: i32) -> i32 or Err {
                 xs[0] = 9
@@ -249,12 +268,14 @@ class ResultTest {
                 print(n)
                 return 0
             }
-        """, "-1\n1\n2\n8\n9\n8\n")
+        """, "-1\n1\n2\n8\n9\n8\n"
+        )
     }
 
     @Test
     fun resultInoutCopiesAndRollbackManagePayloads() {
-        runs("""
+        runs(
+            """
             enum Err { bad }
             fun value() -> Result<string, string> { return "before" }
             fun replacement() -> Result<string, string> { fail "after" }
@@ -271,12 +292,14 @@ class ResultTest {
                 print(r or e => e)
                 return 0
             }
-        """, "-1\nbefore\n1\nafter\n")
+        """, "-1\nbefore\n1\nafter\n"
+        )
     }
 
     @Test
     fun nestedResultRemainsNested() {
-        runs("""
+        runs(
+            """
             fun inner() -> Result<string, string> { fail "inner" }
             fun outer() -> Result<Result<string, string>, string> { return inner() }
             act main() -> i32 {
@@ -286,12 +309,14 @@ class ResultTest {
                 print((r or inner()) or "fallback")
                 return 0
             }
-        """, "inner\nfallback\n")
+        """, "inner\nfallback\n"
+        )
     }
 
     @Test
     fun flatAndUnitPayloadsWork() {
-        runs("""
+        runs(
+            """
             struct Point { x: i32 y: i32 }
             enum Err { bad }
             fun point() -> Point or Err { return Point { x: 3, y: 4 } }
@@ -304,7 +329,8 @@ class ResultTest {
                 u or { print(0) }
                 return 0
             }
-        """, "3\n")
+        """, "3\n"
+        )
     }
 
     private fun rejects(source: String, message: String) {
@@ -312,9 +338,15 @@ class ResultTest {
         assertTrue(error.diagnostics.any { message in it.message }, error.message)
     }
 
+    private fun rejects(rejects: Pair<String, String>) {
+        val error = assertFailsWith<CompileError> { Compiler().emitC(rejects.first.trimIndent()) }
+        assertTrue(error.diagnostics.any { rejects.second in it.message }, error.message)
+    }
+
     @Test
     fun constructorsInferFromBindingsAssignmentsReturnsAndArguments() {
-        runs("""
+        runs(
+            """
             enum Err { bad }
             fun make(n: i32) -> i32 or Err {
                 if n < 0 { return Result::err(bad) }
@@ -332,12 +364,14 @@ class ResultTest {
                 print(make(-1) or -9)
                 return 0
             }
-        """, "42\n-7\n8\n-1\n3\n-9\n")
+        """, "42\n-7\n8\n-1\n3\n-9\n"
+        )
     }
 
     @Test
     fun constructorContextFlowsIntoGroupsBlocksAndBranches() {
-        runs("""
+        runs(
+            """
             enum Err { bad }
             fun choose(n: i32) -> Result<i32, Err> {
                 return if n > 0 { (Result::ok(n)) } else { Result::err(bad) }
@@ -355,12 +389,14 @@ class ResultTest {
                 print(select(0) or -1)
                 return 0
             }
-        """, "4\n2\n-1\n")
+        """, "4\n2\n-1\n"
+        )
     }
 
     @Test
     fun nestedConstructorsAndUnitKeepTheirTags() {
-        runs("""
+        runs(
+            """
             enum Err { bad }
             fun nested() -> Result<Result<string, Err>, Err> {
                 return Result::ok(Result::err(bad))
@@ -373,35 +409,49 @@ class ResultTest {
                 done() or { print(99) }
                 return 0
             }
-        """, "inner error\n")
+        """, "inner error\n"
+        )
     }
 
     @Test
     fun invalidConstructorsFailWithDiagnostics() {
-        rejects("""
+        rejects(
+            """
             act main() -> i32 { val r = Result::ok(1) return 0 }
-        """, "需要 Result<T, E> 上下文")
-        rejects("""
+        """, "需要 Result<T, E> 上下文"
+        )
+        rejects(
+            """
             act main() -> i32 { val r: Result<i32, string> = Result::ok("wrong") return 0 }
-        """, "类型不匹配")
-        rejects("""
+        """, "类型不匹配"
+        )
+        rejects(
+            """
             fun f() -> Result<i32, string> { return Result::ok() }
-        """, "需要 1 个载荷")
-        rejects("""
+        """, "需要 1 个载荷"
+        )
+        rejects(
+            """
             fun f() -> Result<i32, string> { return Result::err("a", "b") }
-        """, "需要 1 个载荷")
-        rejects("""
+        """, "需要 1 个载荷"
+        )
+        rejects(
+            """
             fun f() -> Result<i32, string> { return Result::other(1) }
-        """, "结果构造器必须是")
-        rejects("""
+        """, "结果构造器必须是"
+        )
+        rejects(
+            """
             $header
             fun g() -> Result<i32, Err> { return Result::ok(f(1)) }
-        """, "必须立即使用 or 或 wrap")
+        """, "必须立即使用 or 或 wrap"
+        )
     }
 
     @Test
     fun constructingResultPreservesCowCopies() {
-        runs("""
+        runs(
+            """
             enum Err { bad }
             act main() -> i32 {
                 var xs = array(1)
@@ -413,12 +463,14 @@ class ResultTest {
                 print(xs[0])
                 return 0
             }
-        """, "4\n9\n")
+        """, "4\n9\n"
+        )
     }
 
     @Test
     fun earlierArgumentsAreCleanedWhenLaterArgumentsFail() {
-        runs("""
+        runs(
+            """
             fun stop() -> i32 or string { fail "error" }
             fun consume(s: string, n: i32) -> string { return s }
             fun consume_result(r: Result<string, string>, n: i32) -> string { return r or "bad" }
@@ -433,37 +485,45 @@ class ResultTest {
                 print(second() or e => e)
                 return 0
             }
-        """, "error\nerror\n")
+        """, "error\nerror\n"
+        )
     }
 
     @Test
     fun overlappingWritableArgumentsAreRejected() {
         for (call in listOf("both(x, x)", "read_write(x, x)", "write_read(x, x)", "read_write(x, bump(x))")) {
-            rejects("""
+            rejects(
+                """
                 fun both(var a: i32, var b: i32) {}
                 fun read_write(a: i32, var b: i32) {}
                 fun write_read(var a: i32, b: i32) {}
                 fun bump(var a: i32) -> i32 { a = a + 1 return a }
                 act main() -> i32 { var x = 0 $call return 0 }
-            """, "重叠读写")
+            """, "重叠读写"
+            )
         }
-        rejects("""
+        rejects(
+            """
             fun bump(var x: i32) { x = 1 }
             act main() -> i32 { val x = 0 bump(x) return 0 }
-        """, "实参必须是可写绑定")
-        rejects("""
+        """, "实参必须是可写绑定"
+        )
+        rejects(
+            """
             fun read(a: i32, b: i32) -> i32 { return a + b }
             act main() -> i32 {
                 var x = 1
                 print(read(x, { x = 2 0 }))
                 return 0
             }
-        """, "重叠读写")
+        """, "重叠读写"
+        )
     }
 
     @Test
     fun shadowedResultsUseDistinctCleanupBindings() {
-        runs("""
+        runs(
+            """
             act early() -> Result<string, string> {
                 val r: Result<string, string> = Result::ok("outer")
                 print(r or "bad")
@@ -486,12 +546,14 @@ class ResultTest {
                 })
                 return 0
             }
-        """, "outer\ninner\nexit\ninside\noutside\ninside\n")
+        """, "outer\ninner\nexit\ninside\noutside\ninside\n"
+        )
     }
 
     @Test
     fun explicitErrorRollsBackMultipleOutputsAndShadowedParameter() {
-        runs("""
+        runs(
+            """
             fun change(var xs: []i32, var n: i32) -> Result<i32, string> {
                 xs[0] = 9
                 n = 8
@@ -517,12 +579,14 @@ class ResultTest {
                 print(n)
                 return 0
             }
-        """, "-1\n1\n2\n99\n7\n")
+        """, "-1\n1\n2\n99\n7\n"
+        )
     }
 
     @Test
     fun independentCopiesCanBeReadAndWrittenInOneCall() {
-        runs("""
+        runs(
+            """
             fun change(old: []i32, var target: []i32) -> i32 {
                 target[0] = 9
                 return old[0]
@@ -535,12 +599,14 @@ class ResultTest {
                 print(xs[0])
                 return 0
             }
-        """, "1\n9\n")
+        """, "1\n9\n"
+        )
     }
 
     @Test
     fun iterationAndExpressionTempsAreCleanedOnFailure() {
-        runs("""
+        runs(
+            """
             struct Pair { first: string second: string }
             fun stop() -> string or string { fail "error" }
             fun construct() -> Result<Pair, string> {
@@ -560,12 +626,14 @@ class ResultTest {
                 print(iterate() or -1)
                 return 0
             }
-        """, "error\nerror\n-1\n")
+        """, "error\nerror\n-1\n"
+        )
     }
 
     @Test
     fun matchResultPayloadsAndEarlyFailureReleaseOwnership() {
-        runs("""
+        runs(
+            """
             fun text(n: i32) -> string or string {
                 if n < 0 { fail "bad" }
                 return "good"
@@ -593,19 +661,23 @@ class ResultTest {
                 })
                 return 0
             }
-        """, "bad\nbad\ngood\ngood\n")
-        rejects("""
+        """, "bad\nbad\ngood\ngood\n"
+        )
+        rejects(
+            """
             $header
             act main() -> i32 {
                 val r = wrap f(1)
                 return match r { Result::ok(x) => x }
             }
-        """, "必须覆盖 ok 和 err")
+        """, "必须覆盖 ok 和 err"
+        )
     }
 
     @Test
     fun resultScopesAreCleanedOnBreak() {
-        runs("""
+        runs(
+            """
             fun text() -> Result<string, string> { return "good" }
             act main() -> i32 {
                 while true {
@@ -620,7 +692,8 @@ class ResultTest {
                 }
                 return 0
             }
-        """, "good\ngood\n")
+        """, "good\ngood\n"
+        )
     }
 
     // 存储 Result 引入分支载荷所有权；用 sanitizer 验证复制、覆盖和失败清理。
@@ -631,8 +704,18 @@ class ResultTest {
             val c = dir.resolve("out.c")
             val bin = dir.resolve("out")
             Files.writeString(c, Compiler().emitC(source.trimIndent()))
-            val gcc = ProcessBuilder("gcc", "-std=c11", "-O1", "-g", "-fsanitize=address,undefined",
-                "-fno-pie", "-no-pie", "-o", bin.toString(), c.toString()).redirectErrorStream(true).start()
+            val gcc = ProcessBuilder(
+                "gcc",
+                "-std=c11",
+                "-O1",
+                "-g",
+                "-fsanitize=address,undefined",
+                "-fno-pie",
+                "-no-pie",
+                "-o",
+                bin.toString(),
+                c.toString()
+            ).redirectErrorStream(true).start()
             val buildOut = gcc.inputStream.readBytes().decodeToString()
             assertEquals(0, gcc.waitFor(), buildOut + "\n" + Files.readString(c))
             val command = ProcessBuilder(bin.toAbsolutePath().toString()).redirectErrorStream(true)
