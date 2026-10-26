@@ -304,13 +304,17 @@ class CEmitter(
                     val isStr = stmt.start.type == SemaType.Str
                     val lenFn = if (isStr) "rt_str_len" else "rt_len"
                     val atFn = if (isStr) "rt_str_at" else "rt_i32_at"
-                    val elemTy = if (isStr) SemaType.U8 else SemaType.I32
+                    val elemTy = if (isStr) SemaType.Char else SemaType.I32
                     val elemC = cType(elemTy)
                     line("int32_t $i;")
                     scope.addLast(mutableListOf())
                     val buffer = declareLocal("iter${tmp++}", stmt.start.type, xs.code)
+                    // len 提升为循环前一次求值：string 的标量计数是 O(n) 扫描，
+                    // 放在循环条件里会变成 O(n^2)
+                    val count = declareLocal("itern${tmp++}", SemaType.I32, "0", owned = false)
+                    line("$count = $lenFn($buffer);")
                     declareLocal(stmt.name, elemTy, "0", owned = false)
-                    line("for ($i = 0; $i < $lenFn($buffer); $i++) {")
+                    line("for ($i = 0; $i < $count; $i++) {")
                     indent {
                         line("${local(stmt.name)} = ($elemC)$atFn($buffer, $i);")
                         scope.addLast(mutableListOf())
@@ -458,8 +462,7 @@ class CEmitter(
                 val arr = emitArrayForIndex(t.receiver)
                 val idx = emitExpr(t.index, own = true)
                 val v = emitExpr(stmt.value, own = true)
-                val put = if (indexedType(t.receiver) == SemaType.Str) "rt_str_put" else "rt_i32_put"
-                line("$put($arr, ${idx.code}, ${v.code});")
+                line("rt_i32_put($arr, ${idx.code}, ${v.code});")
             }
 
             else -> Unit
@@ -498,28 +501,6 @@ class CEmitter(
         }
 
         else -> error("不支持的下标左值")
-    }
-
-    private fun indexedType(lv: LValue): SemaType = when (lv) {
-        is NameLValue -> lv.symbol!!.type
-        is FieldLValue -> {
-            val root = rootNameLValue(lv)
-            val st = root.symbol!!.type as SemaType.Struct
-            val fields = structFields[st.name]!!
-            val i = fields.indexOfFirst { it.first == lv.field }
-            if (fields[i].second == Repr.Obj) {
-                val decl = program.decls.filterIsInstance<StructDecl>().find { it.name == st.name }!!
-                val ast = decl.fields.find { it.name == lv.field }!!.type
-                when {
-                    ast is BuiltinType && ast.name == "string" -> SemaType.Str
-                    ast is NamedType && ast.name == "string" -> SemaType.Str
-                    ast is SliceType -> SemaType.ArrayI32
-                    else -> SemaType.ArrayI32
-                }
-            } else SemaType.I32
-        }
-
-        else -> SemaType.ArrayI32
     }
 
     private fun rootNameLValue(lv: LValue): NameLValue = when (lv) {
@@ -581,8 +562,9 @@ class CEmitter(
         is IndexExpr -> {
             val recv = emitExpr(expr.receiver, own = false)
             val idx = emitExpr(expr.index, own = true)
-            val at = if (expr.receiver.type == SemaType.Str) "rt_str_at" else "rt_i32_at"
-            val r = if (expr.receiver.type == SemaType.Str) Repr.U8 else Repr.I32
+            val isStr = expr.receiver.type == SemaType.Str
+            val at = if (isStr) "rt_str_at" else "rt_i32_at"
+            val r = if (isStr) Repr.Char else Repr.I32
             V("($at(${recv.code}, ${idx.code}))", r)
         }
 
@@ -879,6 +861,29 @@ class CEmitter(
         if (name == "codepoint") {
             val a = emitExpr(callArgs[0], own = true)
             return V("((int32_t)${a.code})", Repr.I32)
+        }
+        if (name == "chr") {
+            val a = emitExpr(callArgs[0], own = true)
+            return V("rt_chr(${a.code})", Repr.Char)
+        }
+        if (name == "is_ascii") {
+            val a = emitExpr(callArgs[0], own = true)
+            return V("(${a.code} <= 0x7Fu)", Repr.Bool)
+        }
+        if (name == "bytes") {
+            val a = emitExpr(callArgs[0], own = true)
+            val t = "t${tmp++}"
+            line("Obj* $t = rt_bytes(${a.code});")
+            if (a.release && a.repr == Repr.Obj) line("rt_release(${a.code});")
+            return V(t, Repr.Obj)
+        }
+        if (name == "str") {
+            val a = emitExpr(callArgs[0], own = true)
+            val fn = if (callArgs[0].type == SemaType.ArrayI32) "rt_str_from_bytes" else "rt_str_from_char"
+            val t = "t${tmp++}"
+            line("Obj* $t = $fn(${a.code});")
+            if (a.release && a.repr == Repr.Obj) line("rt_release(${a.code});")
+            return V(t, Repr.Obj)
         }
         if (name == "array") {
             val n = emitExpr(callArgs[0], own = true)

@@ -10,9 +10,9 @@ struct Cursor {
     i: i32
 }
 
-fun peek(c: Cursor) -> u8 {
+fun peek(c: Cursor) -> char {
     if c.i >= len(c.s) {
-        return 0_u8
+        return chr(0)
     }
     return c.s[c.i]
 }

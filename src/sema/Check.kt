@@ -45,6 +45,22 @@ class Check(private val diagnostics: DiagnosticBag) {
             "codepoint",
             SemaType.Fun(listOf(SemaType.Char), SemaType.I32, Color.Fun),
         )
+        functions["chr"] = BuiltinSymbol(
+            "chr",
+            SemaType.Fun(listOf(SemaType.I32), SemaType.Char, Color.Fun),
+        )
+        functions["bytes"] = BuiltinSymbol(
+            "bytes",
+            SemaType.Fun(listOf(SemaType.Str), SemaType.ArrayI32, Color.Fun),
+        )
+        functions["str"] = BuiltinSymbol(
+            "str",
+            SemaType.Fun(listOf(SemaType.Char), SemaType.Str, Color.Fun),
+        )
+        functions["is_ascii"] = BuiltinSymbol(
+            "is_ascii",
+            SemaType.Fun(listOf(SemaType.Char), SemaType.Bool, Color.Fun),
+        )
         for (decl in program.decls) {
             when (decl) {
                 is StructDecl -> {
@@ -292,8 +308,19 @@ class Check(private val diagnostics: DiagnosticBag) {
 
             is IndexLValue -> {
                 val recv = lvalueType(t.receiver) ?: return
-                if (recv != SemaType.ArrayI32 && recv != SemaType.Str) {
-                    diagnostics.error(t.span, "只能对 []i32 或 string 下标赋值")
+                when {
+                    recv == SemaType.Str -> {
+                        expr(t.index)
+                        expr(stmt.value, expected = SemaType.Char)
+                        diagnostics.error(t.span, "string 不支持下标赋值；请用 bytes() 取副本修改")
+                        return
+                    }
+
+                    recv != SemaType.ArrayI32 -> {
+                        expr(t.index)
+                        diagnostics.error(t.span, "只能对 []i32 下标赋值")
+                        return
+                    }
                 }
                 if (!writable(t.receiver)) diagnostics.error(t.span, "只读副本不能写下标")
                 expect(t.index.span, SemaType.I32, expr(t.index))
@@ -397,10 +424,20 @@ class Check(private val diagnostics: DiagnosticBag) {
             is CastExpr -> {
                 val from = expr(expr.inner)
                 val to = resolveType(expr.target)
-                if (!isNumeric(from) || !isNumeric(to)) {
-                    diagnostics.error(expr.span, "只能在数值类型之间 as")
-                    SemaType.Error
-                } else to
+                when {
+                    to == SemaType.Char -> {
+                        diagnostics.error(expr.span, "构造 char 请用 chr()，标量值合法性由运行时检查")
+                        SemaType.Error
+                    }
+
+                    from == SemaType.Char && isNumeric(to) -> to
+                    !isNumeric(from) || !isNumeric(to) -> {
+                        diagnostics.error(expr.span, "只能在数值类型之间 as；char 到数值代表其标量值")
+                        SemaType.Error
+                    }
+
+                    else -> to
+                }
             }
 
             is BinaryExpr -> binary(expr)
@@ -501,6 +538,27 @@ class Check(private val diagnostics: DiagnosticBag) {
             if (args.size != 1) diagnostics.error(expr.span, "codepoint 期望 1 个参数")
             else expect(args[0].span, SemaType.Char, expr(args[0]))
             return SemaType.I32
+        }
+        if (name == "chr") {
+            if (args.size != 1) diagnostics.error(expr.span, "chr 期望 1 个参数")
+            else expect(args[0].span, SemaType.I32, expr(args[0]))
+            return SemaType.Char
+        }
+        if (name == "bytes") {
+            if (args.size != 1) diagnostics.error(expr.span, "bytes 期望 1 个参数")
+            else expect(args[0].span, SemaType.Str, expr(args[0]))
+            return SemaType.ArrayI32
+        }
+        if (name == "str") {
+            if (args.size != 1) {
+                diagnostics.error(expr.span, "str 期望 1 个参数")
+            } else {
+                val t = expr(args[0])
+                if (t != SemaType.Char && t != SemaType.ArrayI32 && t != SemaType.Error) {
+                    diagnostics.error(args[0].span, "str 只接受 char 或 []i32")
+                }
+            }
+            return SemaType.Str
         }
         if (name == "len") {
             if (args.size != 1) diagnostics.error(expr.span, "len 期望 1 个参数")
@@ -913,7 +971,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 val c = e.callee
                 when {
                     c is NameExpr && c.symbol is VariantSymbol -> null
-                    c is NameExpr && c.name == "array" -> null
+                    c is NameExpr && c.name in setOf("array", "bytes", "str") -> null
                     else -> BindKind.Val
                 }
             }
@@ -965,7 +1023,7 @@ class Check(private val diagnostics: DiagnosticBag) {
     }
 
     private fun elemType(recv: SemaType): SemaType = when (recv) {
-        SemaType.Str -> SemaType.U8
+        SemaType.Str -> SemaType.Char
         SemaType.ArrayI32 -> SemaType.I32
         else -> SemaType.I32
     }

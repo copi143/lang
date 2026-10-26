@@ -201,21 +201,168 @@ Obj *rt_new_str(const char *s, int32_t n) {
     return o;
 }
 
+/*
+ * string 不变量：payload 始终是合法规范编码的 UTF-8，且不含代理区伪码点。
+ * char 是 Unicode 标量值。下标含义为标量序号，len 返回标量个数。
+ */
+
+static int32_t rt_utf8_step(const unsigned char *p, int32_t n, uint32_t *cp) {
+    if (n <= 0) return -1;
+    unsigned char b0 = p[0];
+    int32_t len;
+    uint32_t v;
+    if (b0 < 0x80) {
+        len = 1;
+        v = b0;
+    } else if ((b0 & 0xE0) == 0xC0) {
+        len = 2;
+        v = b0 & 0x1F;
+        if (v < 2) return -1; /* C0/C1 属于超长编码 */
+    } else if ((b0 & 0xF0) == 0xE0) {
+        len = 3;
+        v = b0 & 0x0F;
+    } else if ((b0 & 0xF8) == 0xF0) {
+        len = 4;
+        v = b0 & 0x07;
+        if (v > 4) return -1;
+    } else {
+        return -1;
+    }
+    if (len > n) return -1;
+    for (int32_t k = 1; k < len; k++) {
+        if ((p[k] & 0xC0) != 0x80) return -1;
+        v = (v << 6) | (p[k] & 0x3F);
+    }
+    if (v >= 0xD800 && v <= 0xDFFF) return -1;
+    if (len == 2 && v < 0x80) return -1;
+    if (len == 3 && v < 0x800) return -1;
+    if (len == 4 && v < 0x10000) return -1;
+    *cp = v;
+    return len;
+}
+
+static int32_t rt_utf8_valid(const unsigned char *p, int32_t n) {
+    int32_t i = 0;
+    while (i < n) {
+        uint32_t cp;
+        int32_t step = rt_utf8_step(p + i, n - i, &cp);
+        if (step < 0) return 0;
+        i += step;
+    }
+    return 1;
+}
+
+static int rt_is_scalar(uint32_t c) {
+    return c <= 0x10FFFF && !(c >= 0xD800 && c <= 0xDFFF);
+}
+
+static int32_t rt_utf8_encode(uint32_t c, unsigned char *buf) {
+    if (c < 0x80) {
+        buf[0] = (unsigned char)c;
+        return 1;
+    }
+    if (c < 0x800) {
+        buf[0] = (unsigned char)(0xC0 | (c >> 6));
+        buf[1] = (unsigned char)(0x80 | (c & 0x3F));
+        return 2;
+    }
+    if (c < 0x10000) {
+        buf[0] = (unsigned char)(0xE0 | (c >> 12));
+        buf[1] = (unsigned char)(0x80 | ((c >> 6) & 0x3F));
+        buf[2] = (unsigned char)(0x80 | (c & 0x3F));
+        return 3;
+    }
+    buf[0] = (unsigned char)(0xF0 | (c >> 18));
+    buf[1] = (unsigned char)(0x80 | ((c >> 12) & 0x3F));
+    buf[2] = (unsigned char)(0x80 | ((c >> 6) & 0x3F));
+    buf[3] = (unsigned char)(0x80 | (c & 0x3F));
+    return 4;
+}
+
+/* len(s)：标量个数 */
 int32_t rt_str_len(Obj *o) {
     if (!o) die("null obj");
-    return o->payload_size;
+    const unsigned char *p = (const unsigned char *)o->payload;
+    int32_t pos = 0, count = 0;
+    while (pos < o->payload_size) {
+        uint32_t cp;
+        int32_t step = rt_utf8_step(p + pos, o->payload_size - pos, &cp);
+        if (step < 0) die("invalid utf8");
+        pos += step;
+        count++;
+    }
+    return count;
 }
 
-int32_t rt_str_at(Obj *o, int32_t i) {
+/* s[i]：第 i 个标量的码点 */
+uint32_t rt_str_at(Obj *o, int32_t i) {
     if (!o) die("null obj");
-    if (i < 0 || i >= o->payload_size) die("index out of bounds");
-    return (unsigned char)o->payload[i];
+    if (i < 0) die("index out of bounds");
+    const unsigned char *p = (const unsigned char *)o->payload;
+    int32_t pos = 0, idx = 0;
+    while (pos < o->payload_size) {
+        uint32_t cp;
+        int32_t step = rt_utf8_step(p + pos, o->payload_size - pos, &cp);
+        if (step < 0) die("invalid utf8");
+        if (idx == i) return cp;
+        pos += step;
+        idx++;
+    }
+    die("index out of bounds");
+    return 0;
 }
 
-void rt_str_put(Obj *o, int32_t i, int32_t v) {
-    if (!o) die("null obj");
-    if (i < 0 || i >= o->payload_size) die("index out of bounds");
-    o->payload[i] = (char)v;
+/* chr(v)：由标量值构造 char；代理区或超界 trap */
+uint32_t rt_chr(int32_t v) {
+    uint32_t c = (uint32_t)v;
+    if (!rt_is_scalar(c)) die("invalid codepoint");
+    return c;
+}
+
+/* str(c)：单标量字符串 */
+Obj *rt_str_from_char(uint32_t c) {
+    if (!rt_is_scalar(c)) die("invalid codepoint");
+    unsigned char buf[4];
+    int32_t n = rt_utf8_encode(c, buf);
+    Obj *o = rt_alloc(3, n, RT_BLOB);
+    memcpy(o->payload, buf, (size_t)n);
+    return o;
+}
+
+/* str(bs)：由 []i32 字节值构造 string；每个实参须在 0..255 且整体为合法 UTF-8 */
+Obj *rt_str_from_bytes(Obj *a) {
+    if (!a) die("null obj");
+    int32_t n = rt_len(a);
+    if (n <= 0) return rt_new_str("", 0);
+    unsigned char *buf = calloc((size_t)n, 1);
+    if (!buf) die("oom");
+    for (int32_t i = 0; i < n; i++) {
+        int32_t v = rt_i32_field(a, i);
+        if (v < 0 || v > 255) {
+            free(buf);
+            die("invalid utf8");
+        }
+        buf[i] = (unsigned char)v;
+    }
+    if (!rt_utf8_valid(buf, n)) {
+        free(buf);
+        die("invalid utf8");
+    }
+    Obj *o = rt_alloc(3, n, RT_BLOB);
+    memcpy(o->payload, buf, (size_t)n);
+    free(buf);
+    return o;
+}
+
+/* bytes(s)：独立副本，元素为各字节无符号值 */
+Obj *rt_bytes(Obj *s) {
+    if (!s) die("null obj");
+    int32_t n = s->payload_size;
+    Obj *a = rt_new_record(2, n);
+    for (int32_t i = 0; i < n; i++) {
+        rt_set_i32_field(a, i, (int32_t)(unsigned char)s->payload[i]);
+    }
+    return a;
 }
 
 int32_t rt_str_eq(Obj *a, Obj *b) {
@@ -232,27 +379,9 @@ Obj *rt_str_cat(Obj *a, Obj *b) {
 }
 
 void rt_print_char(uint32_t cp) {
+    if (!rt_is_scalar(cp)) die("invalid codepoint");
     unsigned char buf[4];
-    int n = 0;
-    if (cp <= 0x7F) {
-        buf[0] = (unsigned char)cp;
-        n = 1;
-    } else if (cp <= 0x7FF) {
-        buf[0] = (unsigned char)(0xC0 | (cp >> 6));
-        buf[1] = (unsigned char)(0x80 | (cp & 0x3F));
-        n = 2;
-    } else if (cp <= 0xFFFF) {
-        buf[0] = (unsigned char)(0xE0 | (cp >> 12));
-        buf[1] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
-        buf[2] = (unsigned char)(0x80 | (cp & 0x3F));
-        n = 3;
-    } else {
-        buf[0] = (unsigned char)(0xF0 | (cp >> 18));
-        buf[1] = (unsigned char)(0x80 | ((cp >> 12) & 0x3F));
-        buf[2] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
-        buf[3] = (unsigned char)(0x80 | (cp & 0x3F));
-        n = 4;
-    }
+    int n = rt_utf8_encode(cp, buf);
     fwrite(buf, 1, (size_t)n, stdout);
     fputc('\n', stdout);
 }

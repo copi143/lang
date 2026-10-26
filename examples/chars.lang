@@ -6,5 +6,16 @@ act main -> i32 {
     print(codepoint(a))
     print(codepoint(z))
     print(if a == 'A' && z == 'z' { 1 } else { 0 })
+    print(if is_ascii(a) { 1 } else { 0 })
+    val c = chr(20013)
+    print(c)
+    print(if is_ascii(c) { 1 } else { 0 })
+    val s = str(c)
+    print(s)
+    print(len(s))
+    print(len(bytes(s)))
+    for ch in s {
+        print(codepoint(ch))
+    }
     return 0
 }

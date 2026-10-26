@@ -1,21 +1,24 @@
-fun rot13(b: u8) -> u8 {
-    if b >= 97_u8 && b <= 122_u8 {
-        val n = b as i32 - 97 + 13
-        val r = if n >= 26 { n - 26 } else { n }
-        return (r + 97) as u8
+fun rot13(b: i32) -> i32 {
+    val a = codepoint('a')
+    val z = codepoint('z')
+    if b >= a && b <= z {
+        var r = b - a + 13
+        if r >= 26 {
+            r = r - 26
+        }
+        return r + a
     }
     return b
 }
 
 act main -> i32 {
     var s = "hello"
-    for i in 0..len(s) {
-        s[i] = rot13(s[i])
+    var bs = bytes(s)
+    for i in 0..len(bs) {
+        bs[i] = rot13(bs[i])
     }
-    print(s)
-    var t = s
-    t[0] = 97_u8
-    print(s)
-    print(t)
+    print(str(bs))
+    val n = codepoint('A')
+    print(chr(n + 1))
     return 0
 }

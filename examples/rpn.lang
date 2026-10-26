@@ -15,7 +15,7 @@ fun pop(var xs: ListI32) -> i32 or CalcErr {
     return xs.buf[xs.len]
 }
 
-fun apply(x: i32, y: i32, op: u8) -> i32 or CalcErr {
+fun apply(x: i32, y: i32, op: char) -> i32 or CalcErr {
     if op == '+' {
         return x + y
     }

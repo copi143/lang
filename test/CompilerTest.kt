@@ -390,7 +390,7 @@ class CompilerTest {
     @Test
     fun forInArrayAndString() {
         val out = runProgram(java.io.File("examples/walk.lang").readText())
-        assertEquals("10\n20\n30\n60\n97\n98\n", out)
+        assertEquals("10\n20\n30\n60\na\nb\n", out)
     }
 
     @Test
@@ -410,18 +410,131 @@ class CompilerTest {
     }
 
     @Test
-    fun stringCowOnWrite() {
+    fun bytesViewIsIndependentCopy() {
         val src = """
             act main -> i32 {
-                var a = "ab"
+                var a = "hi"
                 var b = a
-                b[0] = 120_u8
+                var bs = bytes(b)
+                bs[0] = 120
+                print(str(bs))
                 print(a)
-                print(b)
+                print(len(a))
                 return 0
             }
         """.trimIndent()
-        assertEquals("ab\nxb\n", runProgram(src))
+        assertEquals("xi\nhi\n2\n", runProgram(src))
+    }
+
+    @Test
+    fun stringScalarSemantics() {
+        val src = """
+            act main -> i32 {
+                val s = "abé中"
+                print(len(s))
+                for c in s {
+                    print(codepoint(c))
+                }
+                print(len(bytes(s)))
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("4\n97\n98\n233\n20013\n7\n", runProgram(src))
+    }
+
+    @Test
+    fun bytesStrRoundTrip() {
+        val src = """
+            act main -> i32 {
+                val s = "ab中é"
+                var bs = bytes(s)
+                print(len(bs))
+                print(if str(bs) == s { 1 } else { 0 })
+                bs[0] = 65
+                print(str(bs))
+                print(len(s))
+                print(len(str('中')))
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("7\n1\nAb中é\n4\n1\n", runProgram(src))
+    }
+
+    @Test
+    fun chrConstructsAndValidatesScalar() {
+        val src = """
+            act main -> i32 {
+                print(chr(20013))
+                print(chr(65))
+                print(if is_ascii(chr(65)) { 1 } else { 0 })
+                print(if is_ascii(chr(20013)) { 1 } else { 0 })
+                print(chr(0))
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("中\nA\n1\n0\n\u0000\n", runProgram(src))
+    }
+
+    @Test
+    fun chrTrapOnSurrogate() {
+        val src = """
+            act main -> i32 {
+                val c = chr(55296)
+                print(c)
+                return 0
+            }
+        """.trimIndent()
+        expectTrap(src, "invalid codepoint")
+    }
+
+    @Test
+    fun strFromBytesTrapOnInvalidUtf8() {
+        val src = """
+            act main -> i32 {
+                var bs = bytes("ab")
+                bs[1] = 128
+                print(str(bs))
+                return 0
+            }
+        """.trimIndent()
+        expectTrap(src, "invalid utf8")
+    }
+
+    @Test
+    fun stringIndexWriteIsRejected() {
+        val src = """
+            act main -> i32 {
+                var s = "ab"
+                s[0] = 'c'
+                return 0
+            }
+        """.trimIndent()
+        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        assertTrue(err.diagnostics.any { it.message.contains("string 不支持下标赋值") })
+    }
+
+    @Test
+    fun strWrongArgTypeIsRejected() {
+        val src = """
+            act main -> i32 {
+                print(str(1))
+                return 0
+            }
+        """.trimIndent()
+        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        assertTrue(err.diagnostics.any { it.message.contains("str 只接受 char 或 []i32") })
+    }
+
+    @Test
+    fun castToCharIsRejected() {
+        val src = """
+            act main -> i32 {
+                val c = 65 as char
+                return 0
+            }
+        """.trimIndent()
+        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        assertTrue(err.diagnostics.any { it.message.contains("构造 char 请用 chr()") })
     }
 
     @Test
@@ -463,7 +576,7 @@ class CompilerTest {
     @Test
     fun caesarExample() {
         val out = runProgram(java.io.File("examples/caesar.lang").readText())
-        assertEquals("uryyb\nuryyb\naryyb\n", out)
+        assertEquals("uryyb\nB\n", out)
     }
 
     @Test
@@ -646,7 +759,7 @@ class CompilerTest {
     @Test
     fun charsExample() {
         val out = runProgram(java.io.File("examples/chars.lang").readText())
-        assertEquals("A\nz\n65\n122\n1\n", out)
+        assertEquals("A\nz\n65\n122\n1\n1\n中\n0\n中\n1\n3\n20013\n", out)
     }
 
     @Test
@@ -1309,6 +1422,12 @@ act main -> i32 { return 0 }
         val out = run.inputStream.readBytes().decodeToString()
         check(run.waitFor() == 0) { "program failed:\n$out" }
         return out
+    }
+
+    // 运行时 trap 断言：die() 输出 "rt: <msg>" 且进程非零退出
+    private fun expectTrap(src: String, expected: String) {
+        val err = assertFailsWith<IllegalStateException> { runProgram(src) }
+        assertTrue(err.message.orEmpty().contains("rt: $expected"))
     }
 
     @Test
