@@ -17,6 +17,10 @@ application {
 dependencies {
     antlr(libs.antlr.tool)
     implementation(libs.antlr.runtime)
+    implementation(libs.lwjgl)
+    implementation(libs.lwjgl.llvm)
+    runtimeOnly(variantOf(libs.lwjgl) { classifier("natives-linux") })
+    runtimeOnly(variantOf(libs.lwjgl.llvm) { classifier("natives-linux") })
     testImplementation(kotlin("test"))
 }
 
@@ -50,6 +54,8 @@ tasks.named("compileJava") {
 
 tasks.test {
     useJUnitPlatform()
+    // 默认用 LLVM 后端跑运行测试；-Dlang.backend=c 可切回 C 后端做对照。
+    systemProperty("lang.backend", System.getProperty("lang.backend", "llvm"))
 }
 
 tasks.named<Jar>("jar") {

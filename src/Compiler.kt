@@ -3,14 +3,27 @@ package lang
 import lang.diag.CompileError
 import lang.diag.DiagnosticBag
 import lang.emit.CEmitter
+import lang.emit.LlvmEmitter
 import lang.parse.Load
 import lang.sema.*
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
+enum class Backend { C, LLVM }
+
 class Compiler {
-    fun emitC(source: String, fileName: String = "<src>"): String {
+    private class Prepared(
+        val program: lang.ast.Program,
+        val analysis: Uniq.Result,
+        val moves: Set<lang.ast.NameExpr>,
+        val failPlans: Map<lang.ast.FunDecl, FailOrder.Plan>,
+        val flat: Set<String>,
+        val flatEnums: Set<String>,
+    )
+
+    private fun prepare(source: String, fileName: String): Prepared {
         val diagnostics = DiagnosticBag()
         val program = Load.load(source, fileName, diagnostics)
         diagnostics.check()
@@ -20,26 +33,66 @@ class Compiler {
         val layout = Layout(program)
         val valued = layout.flat + layout.flatEnums
         val failPlans = FailOrder(program, valued).analyze()
-        return CEmitter(
+        return Prepared(
             program,
             Uniq(program, moves, failPlans, valued).analyze(),
             moves,
             failPlans,
             layout.flat,
             layout.flatEnums,
-        ).emit()
+        )
     }
 
-    fun compileToBinary(sourceFile: Path, output: Path, keepC: Path? = null) {
-        val c = emitC(sourceFile.readText(), sourceFile.toString())
-        keepC?.writeText(c)
-        val cFile = keepC ?: output.resolveSibling(output.fileName.toString() + ".c")
-        if (keepC == null) cFile.writeText(c)
-        val proc =
-            ProcessBuilder("gcc", "-std=c11", "-O0", "-o", output.toString(), cFile.toString()).inheritIO().start()
-        val code = proc.waitFor()
-        if (keepC == null) cFile.toFile().delete()
-        if (code != 0) error("gcc 失败 (exit $code)")
+    fun emitC(source: String, fileName: String = "<src>"): String {
+        val p = prepare(source, fileName)
+        return CEmitter(p.program, p.analysis, p.moves, p.failPlans, p.flat, p.flatEnums).emit()
+    }
+
+    fun emitLlvm(source: String, fileName: String = "<src>"): String {
+        val p = prepare(source, fileName)
+        return LlvmEmitter(p.program, p.analysis, p.moves, p.failPlans, p.flat, p.flatEnums).emit()
+    }
+
+    fun compileToBinary(
+        sourceFile: Path,
+        output: Path,
+        backend: Backend = Backend.LLVM,
+        keep: Path? = null,
+    ) {
+        when (backend) {
+            Backend.C -> {
+                val c = emitC(sourceFile.readText(), sourceFile.toString())
+                keep?.writeText(c)
+                val cFile = keep ?: output.resolveSibling(output.fileName.toString() + ".c")
+                if (keep == null) cFile.writeText(c)
+                val proc =
+                    ProcessBuilder("gcc", "-std=c11", "-O0", "-o", output.toString(), cFile.toString()).inheritIO().start()
+                val code = proc.waitFor()
+                if (keep == null) cFile.toFile().delete()
+                if (code != 0) error("gcc 失败 (exit $code)")
+            }
+
+            Backend.LLVM -> {
+                val ir = emitLlvm(sourceFile.readText(), sourceFile.toString())
+                keep?.writeText(ir)
+                val tmpDir = Files.createTempDirectory("langc-llvm")
+                try {
+                    val irFile = tmpDir.resolve("out.ll")
+                    irFile.writeText(ir)
+                    val rtFile = tmpDir.resolve("rt.c")
+                    val rt = Compiler::class.java.getResource("/runtime/rt.c")!!.readText()
+                    rtFile.writeText(rt)
+                    val proc = ProcessBuilder(
+                        "clang", "-std=c11", "-O0", "-Wno-override-module",
+                        "-o", output.toString(), irFile.toString(), rtFile.toString(),
+                    ).inheritIO().start()
+                    val code = proc.waitFor()
+                    if (code != 0) error("clang 失败 (exit $code)")
+                } finally {
+                    tmpDir.toFile().deleteRecursively()
+                }
+            }
+        }
     }
 }
 

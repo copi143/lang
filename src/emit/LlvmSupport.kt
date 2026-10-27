@@ -1,0 +1,302 @@
+package lang.emit
+
+import org.lwjgl.PointerBuffer
+import org.lwjgl.llvm.LLVMAnalysis
+import org.lwjgl.llvm.LLVMCore
+import org.lwjgl.llvm.LLVMTarget
+import org.lwjgl.llvm.LLVMTargetMachine
+import org.lwjgl.llvm.LLVMTargetX86
+import org.lwjgl.system.MemoryUtil
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * LWJGL 的 LLVM 绑定在静态初始化时会一次性解析全部 C API 符号。
+ * 3.3.6 的绑定仍引用 LLVM 19 的 X86 MMX 入口，LLVM 20+ 已移除该符号，
+ * 因此这里固定查找系统 LLVM 19；可用 -Dlang.llvm.lib=... 覆盖。
+ */
+object LlvmSupport {
+    private var loaded = false
+
+    @Synchronized
+    fun ensureLoaded() {
+        if (loaded) return
+        if (System.getProperty("org.lwjgl.llvm.libname") == null) {
+            val configured = System.getProperty("lang.llvm.lib") ?: System.getenv("LANG_LLVM_LIB")
+            val candidates = listOfNotNull(
+                configured,
+                "/usr/lib/x86_64-linux-gnu/libLLVM-19.so",
+                "/usr/lib/llvm-19/lib/libLLVM-19.so",
+                "/usr/lib/x86_64-linux-gnu/libLLVM.so.19.1",
+                "/usr/local/lib/libLLVM-19.so",
+            )
+            val found = candidates.firstOrNull { Files.isRegularFile(Path.of(it)) }
+            if (found != null) {
+                System.setProperty("org.lwjgl.llvm.libname", found)
+            } else {
+                System.setProperty("org.lwjgl.llvm.libname", "LLVM-19")
+            }
+        }
+        try {
+            LLVMTargetX86.LLVMInitializeX86TargetInfo()
+            LLVMTargetX86.LLVMInitializeX86Target()
+            LLVMTargetX86.LLVMInitializeX86TargetMC()
+            LLVMTargetX86.LLVMInitializeX86AsmPrinter()
+            // 触发一次绑定类初始化，尽早给出可读错误。
+            LLVMCore.LLVMGetGlobalContext()
+        } catch (e: Throwable) {
+            throw IllegalStateException(
+                "无法加载 LLVM 19 运行库；请安装 libLLVM-19，或用 -Dlang.llvm.lib=/path/to/libLLVM-19.so 指定",
+                e,
+            )
+        }
+        loaded = true
+    }
+}
+
+class LlvmModule(moduleName: String) : AutoCloseable {
+    private val context: Long
+    private val module: Long
+    private val builder: Long
+    private val allocaBuilder: Long
+    private val targetData: Long
+    private var closed = false
+
+    val i1: Long
+    val i8: Long
+    val i32: Long
+    val i64: Long
+    val f64: Long
+    val ptr: Long
+    val void: Long
+
+    init {
+        LlvmSupport.ensureLoaded()
+        context = LLVMCore.LLVMContextCreate()
+        module = LLVMCore.LLVMModuleCreateWithNameInContext(moduleName, context)
+        builder = LLVMCore.LLVMCreateBuilderInContext(context)
+        allocaBuilder = LLVMCore.LLVMCreateBuilderInContext(context)
+        i1 = LLVMCore.LLVMInt1TypeInContext(context)
+        i8 = LLVMCore.LLVMInt8TypeInContext(context)
+        i32 = LLVMCore.LLVMInt32TypeInContext(context)
+        i64 = LLVMCore.LLVMInt64TypeInContext(context)
+        f64 = LLVMCore.LLVMDoubleTypeInContext(context)
+        ptr = LLVMCore.LLVMPointerTypeInContext(context, 0)
+        void = LLVMCore.LLVMVoidTypeInContext(context)
+
+        val triple = LLVMTargetMachine.LLVMGetDefaultTargetTriple()
+            ?: throw IllegalStateException("LLVM 无法获取默认目标三元组")
+        LLVMCore.LLVMSetTarget(module, triple)
+        val targetOut = PointerBuffer.allocateDirect(1)
+        val errorOut = PointerBuffer.allocateDirect(1)
+        if (LLVMTargetMachine.LLVMGetTargetFromTriple(triple, targetOut, errorOut)) {
+            val msg = errorOut.get(0).let { p ->
+                if (p == 0L) "unknown target" else MemoryUtil.memUTF8(p)
+            }
+            throw IllegalStateException("LLVM 目标不可用: $msg")
+        }
+        val target = targetOut.get(0)
+        val machine = LLVMTargetMachine.LLVMCreateTargetMachine(
+            target,
+            triple,
+            "",
+            "",
+            LLVMTargetMachine.LLVMCodeGenLevelNone,
+            LLVMTargetMachine.LLVMRelocDefault,
+            LLVMTargetMachine.LLVMCodeModelDefault,
+        )
+        targetData = LLVMTargetMachine.LLVMCreateTargetDataLayout(machine)
+        LLVMCore.LLVMSetDataLayout(module, LLVMTarget.LLVMCopyStringRepOfTargetData(targetData) ?: "")
+        LLVMTargetMachine.LLVMDisposeTargetMachine(machine)
+    }
+
+    fun typeArray(element: Long, count: Int): Long = LLVMCore.LLVMArrayType2(element, count.toLong())
+
+    fun typeStruct(name: String, fields: List<Long>): Long {
+        val st = LLVMCore.LLVMStructCreateNamed(context, name)
+        setStructBody(st, fields)
+        return st
+    }
+
+    fun setStructBody(st: Long, fields: List<Long>) {
+        LLVMCore.LLVMStructSetBody(st, buffer(fields), false)
+    }
+
+    fun typeFunction(ret: Long, params: List<Long>, vararg: Boolean = false): Long =
+        LLVMCore.LLVMFunctionType(ret, buffer(params), vararg)
+
+    fun addFunction(name: String, type: Long): Long = LLVMCore.LLVMAddFunction(module, name, type)
+
+    fun namedFunction(name: String): Long = LLVMCore.LLVMGetNamedFunction(module, name)
+
+    fun addGlobal(name: String, type: Long, initializer: Long?, internal: Boolean = true): Long {
+        val g = LLVMCore.LLVMAddGlobal(module, type, name)
+        if (internal) LLVMCore.LLVMSetLinkage(g, LLVMCore.LLVMInternalLinkage)
+        if (initializer != null) LLVMCore.LLVMSetInitializer(g, initializer)
+        return g
+    }
+
+    fun appendBlock(fn: Long, name: String): Long =
+        LLVMCore.LLVMAppendBasicBlockInContext(context, fn, name)
+
+    fun positionAtEnd(block: Long) {
+        LLVMCore.LLVMPositionBuilderAtEnd(builder, block)
+    }
+
+    fun positionAllocaAtEnd(block: Long) {
+        LLVMCore.LLVMPositionBuilderAtEnd(allocaBuilder, block)
+    }
+
+    fun positionBefore(block: Long, instruction: Long) {
+        LLVMCore.LLVMPositionBuilderBefore(allocaBuilder, instruction)
+    }
+
+    fun currentBlock(): Long = LLVMCore.LLVMGetInsertBlock(builder)
+
+    fun isTerminated(): Boolean {
+        val b = currentBlock()
+        return b != 0L && LLVMCore.LLVMGetBasicBlockTerminator(b) != 0L
+    }
+
+    fun alloca(type: Long, name: String = ""): Long =
+        LLVMCore.LLVMBuildAlloca(allocaBuilder, type, name)
+
+    fun allocaHere(type: Long, name: String = ""): Long =
+        LLVMCore.LLVMBuildAlloca(builder, type, name)
+
+    fun load(type: Long, pointer: Long, name: String = ""): Long =
+        LLVMCore.LLVMBuildLoad2(builder, type, pointer, name)
+
+    fun store(value: Long, pointer: Long): Long = LLVMCore.LLVMBuildStore(builder, value, pointer)
+
+    fun gep(type: Long, pointer: Long, indices: List<Long>, name: String = ""): Long =
+        LLVMCore.LLVMBuildGEP2(builder, type, pointer, buffer(indices), name)
+
+    fun structGep(type: Long, pointer: Long, index: Int, name: String = ""): Long =
+        LLVMCore.LLVMBuildStructGEP2(builder, type, pointer, index, name)
+
+    fun call(fnType: Long, callee: Long, args: List<Long>, name: String = ""): Long {
+        // void 返回值不能命名，否则 LLVM 校验会拒绝。
+        val ret = LLVMCore.LLVMGetReturnType(fnType)
+        val valueName = if (LLVMCore.LLVMGetTypeKind(ret) == LLVMCore.LLVMVoidTypeKind) "" else name
+        return LLVMCore.LLVMBuildCall2(builder, fnType, callee, buffer(args), valueName)
+    }
+
+    fun br(target: Long): Long = LLVMCore.LLVMBuildBr(builder, target)
+
+    fun condBr(cond: Long, thenBlock: Long, elseBlock: Long): Long =
+        LLVMCore.LLVMBuildCondBr(builder, cond, thenBlock, elseBlock)
+
+    fun ret(value: Long): Long = LLVMCore.LLVMBuildRet(builder, value)
+
+    fun retVoid(): Long = LLVMCore.LLVMBuildRetVoid(builder)
+
+    fun unreachable(): Long = LLVMCore.LLVMBuildUnreachable(builder)
+
+    fun icmp(predicate: Int, left: Long, right: Long, name: String = ""): Long =
+        LLVMCore.LLVMBuildICmp(builder, predicate, left, right, name)
+
+    fun fcmp(predicate: Int, left: Long, right: Long, name: String = ""): Long =
+        LLVMCore.LLVMBuildFCmp(builder, predicate, left, right, name)
+
+    fun intAdd(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildAdd(builder, left, right, name)
+    fun intSub(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildSub(builder, left, right, name)
+    fun intMul(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildMul(builder, left, right, name)
+    fun intDiv(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildSDiv(builder, left, right, name)
+    fun intRem(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildSRem(builder, left, right, name)
+    fun intAnd(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildAnd(builder, left, right, name)
+    fun intOr(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildOr(builder, left, right, name)
+    fun intNot(value: Long, name: String = "") = LLVMCore.LLVMBuildNot(builder, value, name)
+    fun fAdd(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildFAdd(builder, left, right, name)
+    fun fSub(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildFSub(builder, left, right, name)
+    fun fMul(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildFMul(builder, left, right, name)
+    fun fDiv(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildFDiv(builder, left, right, name)
+    fun fNeg(value: Long, name: String = "") = LLVMCore.LLVMBuildFNeg(builder, value, name)
+    fun neg(value: Long, name: String = "") = LLVMCore.LLVMBuildNeg(builder, value, name)
+
+    fun select(cond: Long, ifTrue: Long, ifFalse: Long, name: String = "") =
+        LLVMCore.LLVMBuildSelect(builder, cond, ifTrue, ifFalse, name)
+
+    fun zext(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildZExt(builder, value, to, name)
+    fun sext(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildSExt(builder, value, to, name)
+    fun trunc(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildTrunc(builder, value, to, name)
+    fun bitcast(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildBitCast(builder, value, to, name)
+    fun intToPtr(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildIntToPtr(builder, value, to, name)
+    fun ptrToInt(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildPtrToInt(builder, value, to, name)
+    fun siToFp(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildSIToFP(builder, value, to, name)
+    fun uiToFp(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildUIToFP(builder, value, to, name)
+    fun fpToSi(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildFPToSI(builder, value, to, name)
+    fun fpToUi(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildFPToUI(builder, value, to, name)
+
+    fun extractValue(aggregate: Long, index: Int, name: String = "") =
+        LLVMCore.LLVMBuildExtractValue(builder, aggregate, index, name)
+
+    fun insertValue(aggregate: Long, value: Long, index: Int, name: String = "") =
+        LLVMCore.LLVMBuildInsertValue(builder, aggregate, value, index, name)
+
+    fun constInt(type: Long, value: Long): Long = LLVMCore.LLVMConstInt(type, value, false)
+    fun constReal(value: Double): Long = LLVMCore.LLVMConstReal(f64, value)
+    fun constNull(type: Long): Long = LLVMCore.LLVMConstNull(type)
+    fun constTrue(): Long = constInt(i32, 1)
+    fun constFalse(): Long = constInt(i32, 0)
+
+    fun globalString(value: String, name: String = ""): Long =
+        LLVMCore.LLVMBuildGlobalString(builder, value, name)
+
+    fun sizeOf(type: Long): Long = LLVMTarget.LLVMABISizeOfType(targetData, type)
+    fun alignOf(type: Long): Int = LLVMTarget.LLVMABIAlignmentOfType(targetData, type)
+
+    fun verify(): String? {
+        val out = PointerBuffer.allocateDirect(1)
+        val broken = LLVMAnalysis.LLVMVerifyModule(module, LLVMAnalysis.LLVMReturnStatusAction, out)
+        if (!broken) return null
+        val p = out.get(0)
+        if (p == 0L) return "LLVM 模块校验失败"
+        val msg = MemoryUtil.memUTF8(p)
+        LLVMCore.nLLVMDisposeMessage(p)
+        return msg
+    }
+
+    fun text(): String = LLVMCore.LLVMPrintModuleToString(module)
+
+    fun setValueName(value: Long, name: String) {
+        if (name.isNotEmpty()) LLVMCore.LLVMSetValueName2(value, name)
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        LLVMCore.LLVMDisposeBuilder(builder)
+        LLVMCore.LLVMDisposeBuilder(allocaBuilder)
+        LLVMTarget.LLVMDisposeTargetData(targetData)
+        LLVMCore.LLVMDisposeModule(module)
+        LLVMCore.LLVMContextDispose(context)
+    }
+
+    private fun buffer(values: List<Long>): PointerBuffer {
+        val b = PointerBuffer.allocateDirect(maxOf(1, values.size))
+        for (v in values) b.put(v)
+        b.flip()
+        return b
+    }
+}
+
+// 常用整数/浮点比较谓词，避免在 emitter 中反复散落魔法数字。
+object LlvmPred {
+    const val IntEq = LLVMCore.LLVMIntEQ
+    const val IntNe = LLVMCore.LLVMIntNE
+    const val IntSlt = LLVMCore.LLVMIntSLT
+    const val IntSle = LLVMCore.LLVMIntSLE
+    const val IntSgt = LLVMCore.LLVMIntSGT
+    const val IntSge = LLVMCore.LLVMIntSGE
+    const val IntUlt = LLVMCore.LLVMIntULT
+    const val IntUle = LLVMCore.LLVMIntULE
+    const val IntUgt = LLVMCore.LLVMIntUGT
+    const val IntUge = LLVMCore.LLVMIntUGE
+    const val Foeq = LLVMCore.LLVMRealOEQ
+    const val Fone = LLVMCore.LLVMRealONE
+    const val Flt = LLVMCore.LLVMRealOLT
+    const val Fle = LLVMCore.LLVMRealOLE
+    const val Fgt = LLVMCore.LLVMRealOGT
+    const val Fge = LLVMCore.LLVMRealOGE
+}
