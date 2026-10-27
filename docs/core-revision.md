@@ -132,14 +132,14 @@ increment(var n)
 
 本节根据讨论修订：**`Result<T,E>` 是可存储的数据类型；返回位置的 `T or E` 是要求调用方立即处理的函数返回契约；`wrap` 将本次调用的结果显式转换成普通 Result。** 两者可以采用相同的运行时表示，但不是类型别名，不能在静态检查中无条件互换。
 
-显式结果构造为 `Result::ok(v)` / `Result::err(e)`。沿用本提案的函数体返回规则：两种签名均可显式返回匹配的 Result；为避免成功类型本身也是 Result 时的嵌套歧义，核心要求显式成功构造。立即处理要求施加在调用表达式上，不禁止被调用函数在自身函数体中构造普通 Result。
+显式结果构造为 `Result::ok(v)` / `Result::err(e)`。根据再次讨论，成功返回保留**自动包装**，与现有实现一致：`return v` 中 v 已与整个返回结果类型相同时直接返回；只有它等于成功载荷类型时才自动包装一层 ok；两者都不匹配是类型错误，不做猜测。成功类型本身也是 Result 的嵌套歧义由"整类型精确匹配优先"消除：返回 `Result<T,E> or E2` 的函数对 `Result<T,E>` 值原样返回，想要嵌套包装才须显式构造。`Result::ok`/`Result::err` 是对普通 Result 的显式构造与匹配手段，不是成功返回的必经仪式。立即处理要求施加在调用表达式上，不禁止被调用函数在自身函数体中构造普通 Result。
 
 ```text
 enum ParseError { invalid, negative }
 
 fun check(n: i32) -> i32 or ParseError {
     if n < 0 { fail ParseError::negative }
-    return Result::ok(n)
+    return n
 }
 
 fun check_result(n: i32) -> Result<i32, ParseError> {
@@ -265,6 +265,15 @@ fun same<T>(a: T, b: T, eq: Eq<T>) -> bool {
 函数值和闭包环境属于核心。沿用 `{ x: i32 -> x + 1 }`、`{ -> 1 }`，箭头不可省。第一版只捕获 val 普通值的快照，不能捕获 var/mut/资源/借用；外层 var 可先显式绑定为 val 再捕获。lambda 参数暂显式标类型，返回类型由所有 return 路径与尾表达式共同确定。
 
 构造或传递 act 函数值不等于执行 act。一个 fun 可以构造仅捕获普通值的 act 闭包，调用它才需要 act 上下文。此规则修订旧 lambda 草案的“fun 中不能构造 act lambda”；结果是否为 Result 不再决定 lambda 的颜色。
+
+#### 4.8.1 return 与 leave：lambda 体内的两级退出
+
+修订本节及旧 lambda 草案中的 return 规则：**`return [e]` 永远从具名函数返回**，无论写在具名函数体还是 lambda 里。
+
+- 在 lambda 里写 `return e`，目标是词法外层最近的具名函数；第一版不允许跨多层指定目标。`return e` 的类型须满足该具名函数的返回类型，含 T or E 契约与立即处理规则；`fail` 语义不变。
+- lambda 自身的提前退出用新关键字 **`leave [e]`**：`leave e` 以 e 为 lambda 返回值，`leave` 无值仅当返回类型为 Unit。尾表达式仍是正常出口；`leave` 与 `break` 是并列的本层控制流。
+- 非局部 return 的静态前提是**目标帧必然存活**：带 `return` 的 lambda 只能作为实参传给具名高阶函数，且该形参不得逃逸；设计上可由调用点完整内联实现，展开后 return 即外层 return。lambda 可被存储（val 绑定、struct 字段、跨文件）时构成独立函数体，只能 `leave` 退出，写 `return` 报编译错误。当前后端以静态逃逸检查加运行时跳转实现同一可观察语义，清理语义限制见 [Lambda 与函数值规定](lambda.md)。
+- 语法骨架相应增补：`statement ::= ... | "leave" [expr] SEP`。
 
 ## 5. `mut`：保留语义，但划出扩展边界
 
@@ -401,7 +410,7 @@ paramTypes  = ["var"] type {"," ["var"] type} ;
 path        = NAME {"::" NAME} ;
 block       = "{" {statement} [tailExpr] "}" ;
 statement   = ("val" | "var") NAME [":" type] "=" expr SEP
-            | place "=" expr SEP | "return" [expr] SEP
+            | place "=" expr SEP | "return" [expr] SEP | "leave" [expr] SEP
             | "while" expr block | "break" SEP | "continue" SEP
             | expr SEP ;
 callArg     = expr | "var" place ;
@@ -433,7 +442,7 @@ enum Error { negative }
 fun append_checked(var xs: Vec<i32>, n: i32) -> Unit or Error {
     if n < 0 { fail Error::negative }
     push(var xs, n)
-    return Result::ok(())
+    return ()
 }
 
 act main() -> i32 {
@@ -462,7 +471,7 @@ act main() -> i32 {
 | fun | 文档称“无可观察副作用”，但允许 var 写回 | “无隐式外部效果”，显式输出进入签名 | 规范与效果检查调整 |
 | act 错误 | 禁止返回 T or E | 可返回立即处理型结果或普通 Result | Check、返回/清理/回滚代码与测试调整 |
 | or 与 Result | 前版提案视为类型别名 | 区分返回契约和数据类型；wrap 显式封装 | 函数类型、泛型、表达式使用检查及新关键字 |
-| 成功返回 | 自动包装成功值 | 核心显式 Result::ok | 现有 or 返回函数迁移；可做一次性机械改写 |
+| 成功返回 | 自动包装成功值 | 保留自动包装（与现行实现一致）；显式构造仅用于普通 Result 与嵌套场景 | 无迁移；检查规则已按整类型精确匹配优先实现 |
 | 写回调用 | `f(x)` 由形参决定 | `f(var x)` | AST/调用解析/所有示例迁移 |
 | enum 名字 | 变体全局可见 | `Enum::case` | 名称解析与模式 AST 调整 |
 | 布局 | 文档给 flat 值特殊表述 | 全部普通值共享相同语义 | 优化保持，测试覆盖表示切换 |
@@ -496,6 +505,7 @@ act main() -> i32 {
 - 函数值、lambda、泛型和 fun 到 act 的提升保留立即处理契约，不能隐式转换成返回普通 Result 的函数类型。
 - 变体新增触发穷尽检查；同名变体在不同 enum/module 中不冲突。
 - 闭包构造与执行颜色不同；捕获资源/状态/借用被拒绝。
+- 带非局部 return 的 lambda 只出现在目标帧必然存活的实参位置（当前以后端静态逃逸检查实现）；lambda 可存储时仅可 leave，return 报编译错误；leave 不改变外层帧的清理序。
 - 资源在各个正常控制流出口清理一次，清理不会吞掉原结果。
 - 关闭优化与开启优化语义一致；配合 sanitizer、差分测试、分配计数及有效基准。
 

@@ -121,6 +121,7 @@ class AstBuilder {
 
         ctx.whileStmt() != null -> WhileStmt(expr(ctx.whileStmt().expr()), block(ctx.whileStmt().block()), span(ctx))
         ctx.returnStmt() != null -> ReturnStmt(ctx.returnStmt().expr()?.let { expr(it) }, span(ctx))
+        ctx.leaveStmt() != null -> LeaveStmt(ctx.leaveStmt().expr()?.let { expr(it) }, span(ctx))
         ctx.breakStmt() != null -> BreakStmt(span(ctx))
         ctx.expr() != null -> ExprStmt(expr(ctx.expr()), span(ctx))
         else -> UnsupportedStmt("未知语句", span(ctx))
@@ -159,6 +160,8 @@ class AstBuilder {
     }
 
     private fun typePrimary(ctx: LangParser.TypePrimaryContext): TypeAst {
+        if (ctx.funType() != null) return funType(ctx.funType())
+        if (ctx.actType() != null) return actType(ctx.actType())
         if (ctx.ADDR() != null) return AddrType(type(ctx.type(0)), span(ctx))
         if (ctx.arraySize() != null) return ArrayType(ctx.arraySize().text, type(ctx.type(0)), span(ctx))
         if (ctx.INT_TYPE() != null) return BuiltinType(ctx.INT_TYPE().text, span(ctx))
@@ -176,6 +179,22 @@ class AstBuilder {
         }
         val inner = type(ctx.type(0))
         return if (ctx.getChild(1).text == "]") SliceType(inner, span(ctx)) else PtrType(inner, span(ctx))
+    }
+
+    private fun funType(ctx: LangParser.FunTypeContext): TypeAst {
+        val params = ctx.funParamList()?.funParam()?.map { type(it.type()) } ?: emptyList()
+        val ret = ctx.type()?.let { type(it) }
+        return FunType(params, ret, span(ctx))
+    }
+
+    private fun actType(ctx: LangParser.ActTypeContext): TypeAst {
+        val params = ctx.funParamList()?.funParam()?.map { type(it.type()) } ?: emptyList()
+        val ret = ctx.type()?.let { type(it) }
+        return ActType(params, ret, span(ctx))
+    }
+
+    private fun funParam(ctx: LangParser.FunParamContext): TypeAst {
+        return type(ctx.type())
     }
 
     private fun expr(ctx: LangParser.ExprContext): Expr = catchExpr(ctx.catchExpr())
@@ -286,6 +305,7 @@ class AstBuilder {
         ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
         ctx.ifExpr() != null -> ifExpr(ctx.ifExpr())
         ctx.FAIL() != null -> FailExpr(ctx.expr()?.let { expr(it) }, span(ctx))
+        ctx.lambdaExpr() != null -> lambdaExpr(ctx.lambdaExpr())
         ctx.NAME() != null && ctx.childCount > 1 -> NewExpr(
             ctx.NAME().text,
             ctx.fieldInit().map { it.NAME().text to expr(it.expr()) },
@@ -297,6 +317,21 @@ class AstBuilder {
         ctx.NAME() != null -> NameExpr(ctx.NAME().text, span(ctx))
         ctx.text == "()" -> BlockExpr(Block(emptyList(), span(ctx)), span(ctx))
         else -> UnsupportedExpr("未知表达式", span(ctx))
+    }
+
+    private fun lambdaExpr(ctx: LangParser.LambdaExprContext): Expr {
+        val params = ctx.lambdaParams()?.lambdaParam()?.map { lambdaParam(it) } ?: emptyList()
+        val parsedStmts = ctx.lambdaBody()?.stmt()?.map { stmt(it) } ?: emptyList()
+        // lambdaBody 的 stmt* 会贪婪吞掉末尾表达式；与块值语义一致，
+        // 把最后一个 ExprStmt 还原为尾表达式，否则 return 类型推断会丢值。
+        val tailExpr = ctx.lambdaBody()?.expr()?.let { expr(it) }
+            ?: (parsedStmts.lastOrNull() as? ExprStmt)?.expr
+        val bodyStmts = if (tailExpr != null && ctx.lambdaBody()?.expr() == null) parsedStmts.dropLast(1) else parsedStmts
+        return LambdaExpr(params, Block(bodyStmts, span(ctx)), tailExpr, span(ctx))
+    }
+
+    private fun lambdaParam(ctx: LangParser.LambdaParamContext): Pair<String, TypeAst> {
+        return ctx.NAME().text to type(ctx.type())
     }
 
     private fun ifExpr(ctx: LangParser.IfExprContext): IfExpr {

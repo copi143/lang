@@ -2,10 +2,14 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+#include <setjmp.h>
 
 #define RT_BLOB 0
 #define RT_REFS 1
 #define RT_MIXED 2
+#define RT_CLOSURE 3
+
+typedef struct Closure Closure;
 
 typedef struct Obj {
     int32_t rc;
@@ -14,6 +18,12 @@ typedef struct Obj {
     int32_t flags;
     char payload[];
 } Obj;
+
+struct Closure {
+    void (*fn)(void);
+    void *env;
+    void (*drop_env)(void *);
+};
 
 static void die(const char *msg) {
     fprintf(stderr, "rt: %s\n", msg);
@@ -73,6 +83,10 @@ static void rt_free_obj(Obj *o) {
                 }
             }
         }
+    } else if (o->flags == RT_CLOSURE) {
+        Closure *c = (Closure *)o->payload;
+        if (c->drop_env) c->drop_env(c->env);
+        free(c->env);
     }
     free(o);
 }
@@ -390,4 +404,25 @@ void rt_print_str(Obj *o) {
     if (!o) die("null obj");
     if (o->payload_size > 0) fwrite(o->payload, 1, (size_t)o->payload_size, stdout);
     fputc('\n', stdout);
+}
+
+Obj *rt_new_closure(void (*fn)(void), void *env, void (*drop_env)(void *)) {
+    Obj *o = rt_alloc(4, (int32_t)sizeof(Closure), RT_CLOSURE);
+    Closure *c = (Closure *)o->payload;
+    c->fn = fn;
+    c->env = env;
+    c->drop_env = drop_env;
+    return o;
+}
+
+void (*rt_closure_fn(Obj *o))(void) {
+    if (!o) die("null closure");
+    Closure *c = (Closure *)o->payload;
+    return c->fn;
+}
+
+void *rt_closure_env(Obj *o) {
+    if (!o) die("null closure");
+    Closure *c = (Closure *)o->payload;
+    return c->env;
 }

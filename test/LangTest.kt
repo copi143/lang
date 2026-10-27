@@ -3,6 +3,7 @@ package lang
 import lang.diag.CompileError
 import lang.diag.Diagnostic
 import java.nio.file.Files
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -45,5 +46,11 @@ abstract class LangTest {
     protected fun assertDiagnostic(src: String, contains: String, fileName: String = "test.lang"): Diagnostic {
         val err = assertFailsWith<CompileError> { Compiler().emitC(src, fileName) }
         return err.diagnostics.first { it.message.contains(contains) }
+    }
+
+    // 编译+运行并断言 stdout
+    protected fun runs(src: String, expected: String) {
+        val out = runProgram(src)
+        assertEquals(expected, out)
     }
 }

@@ -32,6 +32,8 @@ class LastUse(private val program: Program) {
     private val forIds = IdentityHashMap<ForStmt, Int>()
     private val catchIds = IdentityHashMap<CatchExpr, Int>()
     private val localIds = mutableSetOf<Int>()
+    private val lambdaUses = IdentityHashMap<LambdaExpr, List<Int>>()
+    private val lambdaUseStack = ArrayDeque<MutableList<Int>>()
 
     private val scopes = ArrayDeque<MutableMap<String, Int>>()
     private var nextId = 0
@@ -117,14 +119,22 @@ class LastUse(private val program: Program) {
             }
 
             is ReturnStmt -> stmt.value?.let { resolveExpr(it) }
+            is LeaveStmt -> stmt.value?.let { resolveExpr(it) }
             is BreakStmt -> Unit
             is UnsupportedStmt -> Unit
         }
     }
 
+    private fun recordUse(id: Int) {
+        for (list in lambdaUseStack) if (id !in list) list += id
+    }
+
     private fun resolveExpr(e: Expr) {
         when (e) {
-            is NameExpr -> lookup(e.name)?.let { useIds[e] = it }
+            is NameExpr -> lookup(e.name)?.let { id ->
+                useIds[e] = id
+                recordUse(id)
+            }
             is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit, is UnsupportedExpr -> Unit
             is GroupExpr -> resolveExpr(e.inner)
             is WrapExpr -> resolveExpr(e.inner)
@@ -145,9 +155,13 @@ class LastUse(private val program: Program) {
             is NewExpr -> e.fields.forEach { resolveExpr(it.second) }
             is CallExpr -> {
                 when (val c = e.callee) {
-                    is NameExpr -> lookup(c.name)?.let { useIds[c] = it }
+                    is NameExpr -> lookup(c.name)?.let { id ->
+                        useIds[c] = id
+                        recordUse(id)
+                    }
+
                     is FieldExpr -> resolveExpr(c.receiver)
-                    else -> Unit
+                    else -> resolveExpr(c)
                 }
                 e.args.forEach { resolveExpr(it) }
             }
@@ -185,6 +199,17 @@ class LastUse(private val program: Program) {
             }
 
             is FailExpr -> e.value?.let { resolveExpr(it) }
+            is LambdaExpr -> {
+                val uses = mutableListOf<Int>()
+                lambdaUseStack.addLast(uses)
+                scopes.addLast(mutableMapOf())
+                for ((name, _) in e.params) define(name)
+                resolveBlock(e.body)
+                e.tailExpr?.let { resolveExpr(it) }
+                scopes.removeLast()
+                lambdaUseStack.removeLast()
+                lambdaUses[e] = uses
+            }
         }
     }
 
@@ -271,6 +296,12 @@ class LastUse(private val program: Program) {
                 stmt.value?.let { exprB(it) }
             }
 
+            is LeaveStmt -> {
+                stmt.value?.let { moveCheck(it) }
+                live.clear()
+                stmt.value?.let { exprB(it) }
+            }
+
             is BreakStmt -> {
                 live.clear()
                 live += loopExits.last()
@@ -320,6 +351,56 @@ class LastUse(private val program: Program) {
         }
     }
 
+    private fun collectNameExprs(expr: Expr, allNameExprs: MutableList<NameExpr>) {
+        when (expr) {
+            is NameExpr -> allNameExprs.add(expr)
+            is BinaryExpr -> { collectNameExprs(expr.left, allNameExprs); collectNameExprs(expr.right, allNameExprs) }
+            is UnaryMinus -> collectNameExprs(expr.inner, allNameExprs)
+            is CastExpr -> collectNameExprs(expr.inner, allNameExprs)
+            is FieldExpr -> collectNameExprs(expr.receiver, allNameExprs)
+            is IndexExpr -> { collectNameExprs(expr.receiver, allNameExprs); collectNameExprs(expr.index, allNameExprs) }
+            is CallExpr -> { expr.args.forEach { collectNameExprs(it, allNameExprs) }; if (expr.callee is NameExpr) allNameExprs.add(expr.callee) else if (expr.callee is Expr) collectNameExprs(expr.callee, allNameExprs) }
+            is NewExpr -> expr.fields.forEach { collectNameExprs(it.second, allNameExprs) }
+            is MatchExpr -> { collectNameExprs(expr.scrutinee, allNameExprs); expr.arms.forEach { collectNameExprs(it.result, allNameExprs) } }
+            is CatchExpr -> { collectNameExprs(expr.left, allNameExprs); collectNameExprs(expr.right, allNameExprs) }
+            is IfExpr -> { collectNameExprs(expr.cond, allNameExprs); collectBlockNameExprs(expr.thenBlock, allNameExprs); expr.elseBlock?.let { collectBlockNameExprs(it, allNameExprs) } }
+            is BlockExpr -> expr.block.stmts.forEach { collectStmtNameExprs(it, allNameExprs) }
+            is LambdaExpr -> { expr.body.stmts.forEach { collectStmtNameExprs(it, allNameExprs) }; expr.tailExpr?.let { collectNameExprs(it, allNameExprs) } }
+            is ResultExpr -> expr.args.forEach { collectNameExprs(it, allNameExprs) }
+            is WrapExpr -> collectNameExprs(expr.inner, allNameExprs)
+            is FailExpr -> expr.value?.let { collectNameExprs(it, allNameExprs) }
+            is GroupExpr -> collectNameExprs(expr.inner, allNameExprs)
+            else -> Unit
+        }
+    }
+
+    private fun collectLValueNameExprs(lv: LValue, allNameExprs: MutableList<NameExpr>) {
+        when (lv) {
+            is NameLValue -> { }
+            is FieldLValue -> collectLValueNameExprs(lv.receiver, allNameExprs)
+            is IndexLValue -> { collectLValueNameExprs(lv.receiver, allNameExprs); collectNameExprs(lv.index, allNameExprs) }
+            is DerefLValue -> collectNameExprs(lv.expr, allNameExprs)
+        }
+    }
+
+    private fun collectStmtNameExprs(stmt: Stmt, allNameExprs: MutableList<NameExpr>) {
+        when (stmt) {
+            is ExprStmt -> collectNameExprs(stmt.expr, allNameExprs)
+            is AssignStmt -> { collectNameExprs(stmt.value, allNameExprs); collectLValueNameExprs(stmt.target, allNameExprs) }
+            is BindStmt -> collectNameExprs(stmt.value, allNameExprs)
+            is IfStmt -> { collectNameExprs(stmt.cond, allNameExprs); collectBlockNameExprs(stmt.thenBlock, allNameExprs); stmt.elseBlock?.let { collectBlockNameExprs(it, allNameExprs) } }
+            is WhileStmt -> { collectNameExprs(stmt.cond, allNameExprs); collectBlockNameExprs(stmt.body, allNameExprs) }
+            is ForStmt -> { collectNameExprs(stmt.start, allNameExprs); stmt.end?.let { collectNameExprs(it, allNameExprs) }; collectBlockNameExprs(stmt.body, allNameExprs) }
+            is ReturnStmt -> stmt.value?.let { collectNameExprs(it, allNameExprs) }
+            is LeaveStmt -> stmt.value?.let { collectNameExprs(it, allNameExprs) }
+            else -> Unit
+        }
+    }
+
+    private fun collectBlockNameExprs(block: Block, allNameExprs: MutableList<NameExpr>) {
+        block.stmts.forEach { collectStmtNameExprs(it, allNameExprs) }
+    }
+
     private fun blockB(block: Block) = stmts(block.stmts)
 
     private fun exprB(e: Expr) {
@@ -364,6 +445,11 @@ class LastUse(private val program: Program) {
             }
 
             is BlockExpr -> blockB(e.block)
+            is LambdaExpr -> {
+                // lambda 体在构造之后才执行；只把捕获值视为构造点读取，
+                // 不把体内使用当作外层即时使用，也就不在体内产生 move。
+                lambdaUses[e]?.let { live += it }
+            }
             is MatchExpr -> {
                 val after = live.toSet()
                 val acc = mutableSetOf<Int>()

@@ -11,11 +11,13 @@ internal fun isObjAst(ast: TypeAst?, marks: Set<String>): Boolean = when (ast) {
     is SliceType -> true
     is BuiltinType -> ast.name == "string"
     is NamedType -> ast.name != "Result" && (ast.name == "string" || (ast.name !in scalarTypeNames && ast.name !in marks))
+    is FunType, is ActType -> true
     is PtrType, is ArrayType, is AddrType -> false
 }
 
 internal fun isObjType(ty: SemaType): Boolean =
-    ty is SemaType.Struct || ty is SemaType.Enum || ty == SemaType.ArrayI32 || ty == SemaType.Str
+    ty is SemaType.Struct || ty is SemaType.Enum || ty is SemaType.Fun ||
+        ty == SemaType.ArrayI32 || ty == SemaType.Str
 
 internal fun unwrapTypeAst(ast: TypeAst?): TypeAst? = when (ast) {
     is ParenType -> unwrapTypeAst(ast.inner)

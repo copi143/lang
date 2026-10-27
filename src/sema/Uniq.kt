@@ -209,6 +209,8 @@ class Uniq(
                 moved(it)?.let { mv -> delete(mv.name) }
             }
 
+            is LeaveStmt -> { stmt.value?.let { expr(it) } }
+
             is BreakStmt -> breaks.lastOrNull()?.add(snapshot())
             is UnsupportedStmt -> Unit
         }
@@ -362,6 +364,11 @@ class Uniq(
         is CallExpr -> call(e)
         is IfExpr -> ifExpr(e)
         is BlockExpr -> blockProv(e.block)
+        is LambdaExpr -> {
+            // 捕获快照让外层绑定与闭包共享；lambda 体稍后执行，不参与当前函数的到点状态。
+            e.captures.forEach { markShared(it.name) }
+            emptySet()
+        }
         is MatchExpr -> matchExpr(e)
         is CatchExpr -> catchExpr(e)
         is FailExpr -> {

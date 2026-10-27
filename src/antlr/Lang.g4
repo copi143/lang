@@ -54,6 +54,8 @@ typePrimary
     | '[' ']' type
     | '[' arraySize ']' type
     | '[' type ']'
+    | funType
+    | actType
     | INT_TYPE
     | UINT_TYPE
     | FLOAT_TYPE
@@ -63,6 +65,12 @@ typePrimary
     | NAME ('<' type (',' type)* '>')?
     | '(' type ')'
     ;
+
+funType: FUN funParamList (ARROW type)?;
+actType: ACT funParamList (ARROW type)?;
+
+funParamList: '(' (funParam (',' funParam)*)? ')';
+funParam: type;
 
 arraySize: INT | NAME;
 
@@ -76,6 +84,7 @@ stmt
     | forStmt
     | whileStmt
     | returnStmt
+    | leaveStmt
     | breakStmt
     | expr
     ;
@@ -105,6 +114,7 @@ ifExpr: IF expr block (ELSE ifExpr | ELSE block)?;
 forStmt: FOR NAME IN expr ('..' expr)? block;
 whileStmt: WHILE expr block;
 returnStmt: RETURN expr?;
+leaveStmt: LEAVE expr?;
 breakStmt: BREAK;
 
 matchExpr: MATCH expr '{' matchArm* '}';
@@ -159,8 +169,17 @@ primary
     | FAIL ({$FAIL.line == _input.LT(1).getLine()}? expr)?
     | '(' expr ')'
     | '(' ')'
+    | lambdaExpr
     | block
     ;
+
+lambdaExpr: '{' lambdaParams? ARROW lambdaBody '}'
+    ;
+
+lambdaParams: lambdaParam (',' lambdaParam)*;
+lambdaParam: NAME ':' type;
+
+lambdaBody: stmt* expr?;
 
 fieldInit: NAME ':' expr;
 resultConstruct: NAME '::' NAME argList;
@@ -198,6 +217,7 @@ STR: 'string';
 CH: 'char';
 ADDR: 'Addr';
 AS: 'as';
+LEAVE: 'leave';
 
 AND: '&&';
 OROR: '||';

@@ -117,6 +117,7 @@ data class ForStmt(
 ) : Stmt
 
 data class ReturnStmt(val value: Expr?, override val span: Span) : Stmt
+data class LeaveStmt(val value: Expr?, override val span: Span) : Stmt
 data class BreakStmt(override val span: Span) : Stmt
 
 data class ExprStmt(val expr: Expr, override val span: Span) : Stmt
@@ -184,6 +185,21 @@ data class IfExpr(
 
 data class BlockExpr(val block: Block, override val span: Span) : Expr()
 data class FailExpr(val value: Expr?, override val span: Span) : Expr()
+data class LambdaExpr(
+    val params: List<Pair<String, TypeAst>>,
+    val body: Block,
+    val tailExpr: Expr?,
+    override val span: Span,
+    var inferredRetType: SemaType = SemaType.Unit,
+    var inferredColor: Color = Color.Fun,
+    var inferredFunType: SemaType.Fun? = null,
+    val captures: MutableList<Capture> = mutableListOf(),
+    /** 词法外层具名函数；lambda 内的 return/fail 非局部跳转到它。 */
+    var returnTarget: FunDecl? = null,
+    /** lambda 内含 return 或 fail，需要非局部退出通道。 */
+    var hasNonLocalExit: Boolean = false,
+) : Expr()
+
 data class UnsupportedExpr(val reason: String, override val span: Span) : Expr()
 
 data class MatchArm(val pattern: Pattern, val result: Expr, override val span: Span) : Node
@@ -206,6 +222,16 @@ data class ArrayType(val size: String, val inner: TypeAst, override val span: Sp
 data class AddrType(val inner: TypeAst, override val span: Span) : TypeAst
 data class OrType(val ok: TypeAst, val err: TypeAst, override val span: Span) : TypeAst
 data class ParenType(val inner: TypeAst, override val span: Span) : TypeAst
+data class FunType(val params: List<TypeAst>, val ret: TypeAst?, override val span: Span) : TypeAst
+data class ActType(val params: List<TypeAst>, val ret: TypeAst?, override val span: Span) : TypeAst
+
+data class Capture(
+    val name: String,
+    val type: SemaType,
+    val isMutable: Boolean,
+    val symbol: Symbol? = null,
+    override val span: Span = Span.none,
+) : Node
 
 sealed interface SemaType {
     data object I32 : SemaType

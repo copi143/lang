@@ -123,6 +123,7 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
             }
 
             is BreakStmt -> Unit
+            is LeaveStmt -> { stmt.value?.let { expr(it, acc) } }
             is UnsupportedStmt -> Unit
         }
     }
@@ -177,6 +178,7 @@ class FailOrder(private val program: Program, private val flat: Set<String> = em
             }
 
             is BlockExpr -> block(e.block, acc)
+            is LambdaExpr -> { e.body.stmts.forEach { stmt(it, acc) }; e.tailExpr?.let { expr(it, acc) } }
             is MatchExpr -> {
                 expr(e.scrutinee, acc)
                 e.arms.forEach { expr(it.result, acc) }

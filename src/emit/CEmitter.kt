@@ -26,6 +26,26 @@ class CEmitter(
     private val funDecls = mutableMapOf<String, FunDecl>()
     private val markNames = mutableSetOf<String>()
     private val resultStructs = linkedMapOf<String, Pair<SemaType, SemaType>>()
+
+    // Lambda / 函数值相关
+    private data class LambdaInfo(
+        val expr: LambdaExpr,
+        val captures: List<Capture>,
+        val funType: SemaType.Fun,
+        val cname: String,
+        val envName: String,
+        val dropName: String,
+        val targetFun: FunDecl?,
+    )
+
+    private val lambdas = mutableListOf<LambdaInfo>()
+    private val lambdaByExpr = java.util.IdentityHashMap<LambdaExpr, LambdaInfo>()
+    private val nonLocalTargets = java.util.IdentityHashMap<FunDecl, String>()
+    private val functionValueAdapters = java.util.IdentityHashMap<FunDecl, String>()
+    private var lambdaCounter = 0
+    private var currentLambda: LambdaInfo? = null
+    private var currentNlVar: String? = null
+
     private val indentStack = ArrayDeque<String>().apply { add("") }
 
     private data class Binding(val name: String, val code: String, val type: SemaType, val owned: Boolean)
@@ -54,6 +74,12 @@ class CEmitter(
                 emitFun(decl, cName(decl.name), analysis.normal.getValue(decl), cloneEntry)
                 analysis.unique[decl]?.let { emitFun(decl, cNameUq(decl.name), it, cloneAtEntry = false) }
             }
+        }
+        for (info in lambdas) {
+            emitLambdaFunc(info)
+        }
+        for ((decl, adapter) in functionValueAdapters) {
+            emitAdapter(decl, adapter)
         }
         emitCMain()
         val rt = CEmitter::class.java.getResource("/runtime/rt.c")!!.readText()
@@ -92,7 +118,380 @@ class CEmitter(
                 else -> Unit
             }
         }
-        funDecls.values.forEach { decl -> orParts(decl.returnType)?.let { resName(it.first, it.second) } }
+        // 收集 lambda 与具名函数值适配器
+        collectLambdas(program)
+
+        // 预注册所有可能出现在函数/适配器/lambda/NlRet 签名里的 Result 布局。
+        // prototypes() 生成 typedef 时不能再向 resultStructs 写入，否则会并发修改 map。
+        fun registerType(ty: SemaType) {
+            when (ty) {
+                is SemaType.Or -> {
+                    resName(ty.ok, ty.err)
+                    registerType(ty.ok)
+                    registerType(ty.err)
+                }
+
+                is SemaType.Fun -> {
+                    ty.params.forEach(::registerType)
+                    registerType(ty.ret)
+                }
+
+                else -> Unit
+            }
+        }
+        for (decl in program.decls.filterIsInstance<FunDecl>()) {
+            decl.returnType?.let { registerType(semaOf(it)) }
+            decl.params.forEach { registerType(semaOf(it.type)) }
+        }
+        for (info in lambdas) {
+            registerType(info.funType)
+            info.captures.forEach { registerType(it.type) }
+        }
+        for ((decl, _) in nonLocalTargets) decl.returnType?.let { registerType(semaOf(it)) }
+    }
+
+    private fun collectLambdas(program: Program) {
+        for (decl in program.decls) if (decl is FunDecl) collectNode(decl.body)
+        for (decl in program.decls) if (decl is FunDecl) collectFunctionRefs(decl.body)
+    }
+
+    private fun collectNode(node: Node) {
+        when (node) {
+            is Block -> node.stmts.forEach(::collectNode)
+            is BindStmt -> collectNode(node.value)
+            is AssignStmt -> {
+                collectNode(node.target)
+                collectNode(node.value)
+            }
+
+            is IfStmt -> {
+                collectNode(node.cond)
+                collectNode(node.thenBlock)
+                node.elseBlock?.let(::collectNode)
+            }
+
+            is WhileStmt -> {
+                collectNode(node.cond)
+                collectNode(node.body)
+            }
+
+            is ForStmt -> {
+                collectNode(node.start)
+                node.end?.let(::collectNode)
+                collectNode(node.body)
+            }
+
+            is ReturnStmt -> node.value?.let(::collectNode)
+            is LeaveStmt -> node.value?.let(::collectNode)
+            is ExprStmt -> collectNode(node.expr)
+            is BinaryExpr -> {
+                collectNode(node.left)
+                collectNode(node.right)
+            }
+
+            is UnaryMinus -> collectNode(node.inner)
+            is CastExpr -> collectNode(node.inner)
+            is FieldExpr -> collectNode(node.receiver)
+            is IndexExpr -> {
+                collectNode(node.receiver)
+                collectNode(node.index)
+            }
+
+            is CallExpr -> {
+                collectNode(node.callee)
+                node.args.forEach(::collectNode)
+            }
+
+            is NewExpr -> node.fields.forEach { collectNode(it.second) }
+            is MatchExpr -> {
+                collectNode(node.scrutinee)
+                node.arms.forEach { collectNode(it.result) }
+            }
+
+            is CatchExpr -> {
+                collectNode(node.left)
+                collectNode(node.right)
+            }
+
+            is IfExpr -> {
+                collectNode(node.cond)
+                collectNode(node.thenBlock)
+                node.elseBlock?.let(::collectNode)
+            }
+
+            is BlockExpr -> collectNode(node.block)
+            is LambdaExpr -> {
+                node.body.stmts.forEach(::collectNode)
+                node.tailExpr?.let(::collectNode)
+                if (lambdaByExpr[node] != null) return
+                val id = lambdaCounter++
+                val cname = "lambda_$id"
+                val envName = "LambdaEnv_$id"
+                val dropName = "lambda_env_drop_$id"
+                val funType = node.inferredFunType
+                    ?: SemaType.Fun(
+                        node.params.map { semaOf(it.second) },
+                        node.inferredRetType,
+                        node.inferredColor,
+                        immediate = node.inferredRetType is SemaType.Or,
+                    )
+                // mark 与 Unit 捕获不需要运行时槽位。
+                val captures = node.captures.filter { it.type != SemaType.Unit && it.type !is SemaType.Mark }
+                if (node.hasNonLocalExit) {
+                    node.returnTarget?.let { nonLocalTargets[it] = nlRetName(it) }
+                }
+                val info = LambdaInfo(node, captures, funType, cname, envName, dropName, node.returnTarget)
+                lambdaByExpr[node] = info
+                lambdas += info
+            }
+
+            is ResultExpr -> node.args.forEach(::collectNode)
+            is WrapExpr -> collectNode(node.inner)
+            is FailExpr -> node.value?.let(::collectNode)
+            is GroupExpr -> collectNode(node.inner)
+            is NameLValue -> Unit
+            is FieldLValue -> collectNode(node.receiver)
+            is IndexLValue -> {
+                collectNode(node.receiver)
+                collectNode(node.index)
+            }
+
+            is DerefLValue -> collectNode(node.expr)
+            else -> Unit
+        }
+    }
+
+    private fun collectFunctionRefs(block: Block) {
+        walkExprs(block) { expr ->
+            if (expr is NameExpr && expr.symbol is FunSymbol) {
+                val decl = funDecls[expr.name] ?: return@walkExprs
+                if (decl.params.all { it.kind == BindKind.Val } &&
+                    decl.params.none { isMark(it.type) } &&
+                    !isMark(decl.returnType)
+                ) {
+                    functionValueAdapters.putIfAbsent(decl, "fn_${decl.name}_closure")
+                }
+            }
+        }
+    }
+
+    private inner class RefWalker(private val visit: (Expr) -> Unit) {
+        fun walkBlock(b: Block) {
+            for (s in b.stmts) {
+                when (s) {
+                    is BindStmt -> walk(s.value)
+                    is AssignStmt -> {
+                        walkLValue(s.target)
+                        walk(s.value)
+                    }
+
+                    is IfStmt -> {
+                        walk(s.cond)
+                        walkBlock(s.thenBlock)
+                        s.elseBlock?.let(::walkBlock)
+                    }
+
+                    is WhileStmt -> {
+                        walk(s.cond)
+                        walkBlock(s.body)
+                    }
+
+                    is ForStmt -> {
+                        walk(s.start)
+                        s.end?.let(::walk)
+                        walkBlock(s.body)
+                    }
+
+                    is ReturnStmt -> s.value?.let(::walk)
+                    is LeaveStmt -> s.value?.let(::walk)
+                    is ExprStmt -> walk(s.expr)
+                    else -> Unit
+                }
+            }
+        }
+
+        fun walk(e: Expr) {
+            visit(e)
+            when (e) {
+                is GroupExpr -> walk(e.inner)
+                is WrapExpr -> walk(e.inner)
+                is ResultExpr -> e.args.forEach(::walk)
+                is UnaryMinus -> walk(e.inner)
+                is CastExpr -> walk(e.inner)
+                is BinaryExpr -> {
+                    walk(e.left)
+                    walk(e.right)
+                }
+
+                is FieldExpr -> walk(e.receiver)
+                is IndexExpr -> {
+                    walk(e.receiver)
+                    walk(e.index)
+                }
+
+                is CallExpr -> {
+                    walk(e.callee)
+                    e.args.forEach(::walk)
+                }
+
+                is NewExpr -> e.fields.forEach { walk(it.second) }
+                is MatchExpr -> {
+                    walk(e.scrutinee)
+                    e.arms.forEach { walk(it.result) }
+                }
+
+                is CatchExpr -> {
+                    walk(e.left)
+                    walk(e.right)
+                }
+
+                is IfExpr -> {
+                    walk(e.cond)
+                    walkBlock(e.thenBlock)
+                    e.elseBlock?.let(::walkBlock)
+                }
+
+                is BlockExpr -> walkBlock(e.block)
+                is LambdaExpr -> {
+                    walkBlock(e.body)
+                    e.tailExpr?.let(::walk)
+                }
+
+                is FailExpr -> e.value?.let(::walk)
+                else -> Unit
+            }
+        }
+
+        private fun walkLValue(lv: LValue) {
+            when (lv) {
+                is FieldLValue -> walkLValue(lv.receiver)
+                is IndexLValue -> {
+                    walkLValue(lv.receiver)
+                    walk(lv.index)
+                }
+
+                is DerefLValue -> walk(lv.expr)
+                else -> Unit
+            }
+        }
+    }
+
+    private fun walkExprs(block: Block, visit: (Expr) -> Unit) {
+        RefWalker(visit).walkBlock(block)
+    }
+
+    private fun nlRetName(decl: FunDecl): String = "NlRet_${cName(decl.name)}"
+
+    private fun envHasNl(info: LambdaInfo): Boolean =
+        info.targetFun != null && nonLocalTargets.containsKey(info.targetFun)
+
+    private fun adapterFor(decl: FunDecl): String =
+        functionValueAdapters[decl] ?: "fn_${decl.name}_closure".also { functionValueAdapters[decl] = it }
+
+    /** lambda 参数中 mark 不进入 C ABI；返回 (原下标, 名字, 类型)。 */
+    private fun lambdaKeptParams(info: LambdaInfo): List<Triple<Int, String, SemaType>> =
+        info.expr.params.mapIndexedNotNull { i, (name, ast) ->
+            val ty = info.funType.params.getOrNull(i) ?: semaOf(ast)
+            if (isMark(ty)) null else Triple(i, name, ty)
+        }
+
+    private fun lambdaParamC(info: LambdaInfo, names: Boolean): String {
+        val parts = mutableListOf("void *raw_env")
+        lambdaKeptParams(info).forEachIndexed { j, p ->
+            parts += if (names) "${cType(p.third)} p$j" else cType(p.third)
+        }
+        return parts.joinToString(", ")
+    }
+
+    private fun lambdaSig(info: LambdaInfo, names: Boolean): String =
+        "${cType(info.funType.ret)} ${info.cname}(${lambdaParamC(info, names)})"
+
+    private fun nlPointer(target: FunDecl?): String {
+        if (target == null) return "0"
+        currentLambda?.let { if (it.targetFun === target) return "env->nl" }
+        if (currentFun === target) currentNlVar?.let { return it }
+        return "0"
+    }
+
+    private fun emitLambdaFunc(info: LambdaInfo) {
+        val ret = cType(info.funType.ret)
+        val savedLambda = currentLambda
+        val savedFun = currentFun
+        val savedNl = currentNlVar
+        val savedFailable = failable
+        val savedObj = varObjParams
+        val savedScalar = varScalarParams
+        val savedFlat = varFlatParams
+        currentLambda = info
+        currentFun = info.targetFun
+        currentNlVar = null
+        failable = info.targetFun?.let { failableOf(it) } ?: false
+        varObjParams = emptyList()
+        varScalarParams = emptyList()
+        varFlatParams = emptyList()
+
+        line("static void ${info.dropName}(void *raw) {")
+        indent {
+            line("${info.envName} *env = (${info.envName} *)raw;")
+            for ((i, cap) in info.captures.withIndex()) {
+                releaseValue("env->c$i", cap.type)
+            }
+        }
+        line("}")
+        line("")
+        line("static $ret ${info.cname}(${lambdaParamC(info, names = true)}) {")
+        indent {
+            line("${info.envName} *env = (${info.envName} *)raw_env;")
+            scope.clear()
+            usedLocalNames.clear()
+            loopFrames.clear()
+            pendingTemps.clear()
+            scope.add(mutableListOf())
+            for ((i, cap) in info.captures.withIndex()) {
+                val code = "env->c$i"
+                usedLocalNames += cap.name
+                scope.last() += Binding(cap.name, code, cap.type, owned = false)
+            }
+            lambdaKeptParams(info).forEachIndexed { j, p ->
+                val code = "p$j"
+                usedLocalNames += p.second
+                scope.last() += Binding(p.second, code, p.third, owned = false)
+            }
+            info.expr.body.stmts.forEach { emitStmt(it) }
+            info.expr.tailExpr?.let { tail ->
+                val v = emitExpr(tail, own = true)
+                emitLambdaReturn(v)
+            }
+            if (info.expr.tailExpr == null && !alwaysReturns(info.expr.body)) {
+                releaseAll()
+                if (ret == "void") line("return;")
+                else line("return (${cType(info.funType.ret)}){0};")
+            }
+        }
+        line("}")
+        line("")
+
+        currentLambda = savedLambda
+        currentFun = savedFun
+        currentNlVar = savedNl
+        failable = savedFailable
+        varObjParams = savedObj
+        varScalarParams = savedScalar
+        varFlatParams = savedFlat
+    }
+
+    private fun emitAdapter(decl: FunDecl, adapter: String) {
+        val ret = cType(decl.returnType)
+        val kept = decl.params.filter { !isMark(it.type) }
+        line("static ${adapterSig(decl, adapter, names = true)} {")
+        indent {
+            line("(void)raw_env;")
+            val args = kept.joinToString(", ") { "a_${it.name}" }
+            if (ret == "void") line("${cName(decl.name)}($args);")
+            else line("return ${cName(decl.name)}($args);")
+        }
+        line("}")
+        line("")
     }
 
     private fun prototypes(): String = buildString {
@@ -110,12 +509,45 @@ class CEmitter(
             append("    ${resFieldC(err)} error;\n")
             append("} $name;\n")
         }
+        for ((decl, name) in nonLocalTargets) {
+            append("typedef struct $name {\n")
+            append("    jmp_buf jb;\n")
+            val ret = cType(decl.returnType)
+            if (ret != "void") append("    $ret value;\n")
+            append("} $name;\n")
+        }
+        for (info in lambdas) {
+            append("typedef struct ${info.envName} {\n")
+            if (envHasNl(info)) {
+                append("    ${nonLocalTargets.getValue(info.targetFun!!)} *nl;\n")
+            }
+            info.captures.forEachIndexed { i, cap ->
+                append("    ${resFieldC(cap.type)} c$i;\n")
+            }
+            append("    int32_t _unused;\n")
+            append("} ${info.envName};\n")
+        }
         for (decl in program.decls.filterIsInstance<FunDecl>()) {
             append(funSig(decl, cName(decl.name))).append(";\n")
             if (analysis.unique.containsKey(decl)) {
                 append(funSig(decl, cNameUq(decl.name))).append(";\n")
             }
         }
+        for (info in lambdas) {
+            append("static ${lambdaSig(info, names = false)};\n")
+            append("static void ${info.dropName}(void *raw);\n")
+        }
+        for ((decl, adapter) in functionValueAdapters) {
+            append("static ${adapterSig(decl, adapter, names = false)};\n")
+        }
+    }
+
+    private fun adapterSig(decl: FunDecl, name: String, names: Boolean): String {
+        val parts = mutableListOf("void *raw_env")
+        decl.params.filter { !isMark(it.type) }.forEachIndexed { i, p ->
+            parts += if (names) "${cType(p.type)} a_${p.name}" else "${cType(p.type)} a_param$i"
+        }
+        return "${cType(decl.returnType)} $name(${parts.joinToString(", ")})"
     }
 
     private fun funSig(decl: FunDecl, cname: String): String {
@@ -137,7 +569,7 @@ class CEmitter(
         isVarObj(p) -> "Obj** p_${p.name}"
         isVarFlat(p) -> "${cType(p.type)}* p_${p.name}"
         isVarScalar(p) -> "${cType(p.type)}* p_${p.name}"
-        else -> "${cType(p.type)} ${local(p.name)}"
+        else -> "${cType(p.type)} v_${p.name}"
     }
 
     private fun isInout(p: Param): Boolean = p.kind == BindKind.Var || p.kind == BindKind.Mut
@@ -189,6 +621,7 @@ class CEmitter(
 
     private fun emitFun(decl: FunDecl, cname: String, fnAnalysis: Uniq.FnAnalysis, cloneAtEntry: Boolean) {
         currentFun = decl
+        currentNlVar = null
         curAnalysis = fnAnalysis
         failable = failableOf(decl)
         varObjParams = decl.params.filter { isVarObj(it) }.map { it.name }
@@ -202,6 +635,24 @@ class CEmitter(
             loopFrames.clear()
             pendingTemps.clear()
             scope.add(mutableListOf())
+            val nlType = nonLocalTargets[decl]
+            if (nlType != null) {
+                currentNlVar = "nl"
+                val ret = cType(decl.returnType)
+                line("$nlType *nl = ($nlType *)calloc(1, sizeof($nlType));")
+                line("if (setjmp(nl->jb) != 0) {")
+                indent {
+                    if (ret == "void") {
+                        line("free(nl);")
+                        line("return;")
+                    } else {
+                        line("$ret out = nl->value;")
+                        line("free(nl);")
+                        line("return out;")
+                    }
+                }
+                line("}")
+            }
             for (p in decl.params.filter { isVarObj(it) }) {
                 when {
                     failable && cloneAtEntry && p.kind == BindKind.Var -> line("Obj* ${local(p.name)} = rt_clone(*p_${p.name});")
@@ -219,11 +670,13 @@ class CEmitter(
             if (!alwaysReturns(decl.body)) {
                 writebackVarParams(success = true)
                 releaseFrame(scope.last())
+                currentNlVar?.let { line("free($it);") }
             }
         }
         line("}")
         line("")
         currentFun = null
+        currentNlVar = null
         curAnalysis = Uniq.FnAnalysis(emptySet(), emptySet())
         varObjParams = emptyList()
         varScalarParams = emptyList()
@@ -327,23 +780,45 @@ class CEmitter(
 
             is ReturnStmt -> {
                 val value = stmt.value
-                val v = value?.let {
-                    val inner = if (it is GroupExpr) it.inner else it
+                if (currentLambda != null) {
+                    val inner = value?.let { if (it is GroupExpr) it.inner else it }
                     if (inner is FailExpr) {
-                        // fail 表达式本身即失败返回：只执行一次失败路径，不再按成功路径提交 var。
                         val ev = inner.value?.let { emitExpr(it, own = true) }
-                        emitExit(ok = false, ev, inner.value?.type ?: SemaType.Unit)
-                        null
-                    } else emitExpr(it, own = true)
-                }
-                if (value == null || v != null) {
-                    emitExit(ok = true, v, value?.type ?: SemaType.Unit)
+                        emitFailExit(ev, inner.value?.type ?: SemaType.Unit)
+                    } else {
+                        val v = value?.let { emitExpr(it, own = true) }
+                        emitNonLocalExit(ok = true, v, value?.type ?: SemaType.Unit)
+                    }
+                } else {
+                    val v = value?.let {
+                        val inner = if (it is GroupExpr) it.inner else it
+                        if (inner is FailExpr) {
+                            // fail 表达式本身即失败返回：只执行一次失败路径，不再按成功路径提交 var。
+                            val ev = inner.value?.let { emitExpr(it, own = true) }
+                            emitFailExit(ev, inner.value?.type ?: SemaType.Unit)
+                            null
+                        } else emitExpr(it, own = true)
+                    }
+                    if (value == null || v != null) {
+                        emitExit(ok = true, v, value?.type ?: SemaType.Unit)
+                    }
                 }
             }
 
             is BreakStmt -> {
                 scope.drop(loopFrames.last()).asReversed().forEach(::releaseFrame)
                 line("break;")
+            }
+
+            is LeaveStmt -> {
+                val value = stmt.value?.let { emitExpr(it, own = true) }
+                if (currentLambda != null) {
+                    emitLambdaReturn(value)
+                } else if (value != null) {
+                    emitExit(ok = true, value, stmt.value?.type ?: SemaType.Unit)
+                } else {
+                    emitExit(ok = true, null, SemaType.Unit)
+                }
             }
 
             is ExprStmt -> {
@@ -353,6 +828,49 @@ class CEmitter(
 
             is UnsupportedStmt -> Unit
         }
+    }
+
+    private fun emitLambdaReturn(v: V?) {
+        val lam = currentLambda ?: error("lambda 返回不在 lambda 中")
+        val ret = lam.funType.ret
+        releaseAll()
+        when {
+            ret == SemaType.Unit -> line("return;")
+            v == null -> line("return (${cType(ret)}){0};")
+            else -> line("return ${v.code};")
+        }
+    }
+
+    private fun emitFailExit(v: V?, valueTy: SemaType) {
+        if (currentLambda != null) emitNonLocalExit(ok = false, v, valueTy)
+        else emitExit(ok = false, v, valueTy)
+    }
+
+    private fun emitNonLocalExit(ok: Boolean, v: V?, valueTy: SemaType) {
+        val target = currentLambda?.targetFun ?: currentFun ?: error("非局部 return/fail 缺少目标函数")
+        val nlType = nonLocalTargets[target] ?: error("非局部 return/fail 目标未生成跳转结构")
+        val nl = currentLambda?.let { "env->nl" } ?: currentNlVar ?: error("非局部 return/fail 缺少跳转目标")
+        val parts = target.returnType?.let { orParts(it) }
+        if (parts != null) {
+            val rn = resName(parts.first, parts.second)
+            val t = "t${tmp++}"
+            line("$rn $t = {0};")
+            if (ok) {
+                if (valueTy == SemaType.Or(parts.first, parts.second)) {
+                    line("$t = ${v!!.code};")
+                } else {
+                    line("$t.ok = 1;")
+                    if (v != null && parts.first != SemaType.Unit) line("$t.value = ${v.code};")
+                }
+            } else {
+                line("$t.ok = 0;")
+                if (v != null) line("$t.error = ${v.code};")
+            }
+            line("$nl->value = $t;")
+        } else if (ok && v != null) {
+            line("$nl->value = ${v.code};")
+        }
+        line("longjmp($nl->jb, 1);")
     }
 
     private fun emitExit(ok: Boolean, v: V?, valueTy: SemaType) {
@@ -380,10 +898,12 @@ class CEmitter(
                 writebackVarParams(success = false)
             }
             releaseAll()
+            currentNlVar?.let { if (currentLambda == null) line("free($it);") }
             line("return $t;")
         } else {
             writebackVarParams(success = true)
             releaseAll()
+            currentNlVar?.let { if (currentLambda == null) line("free($it);") }
             if (v == null) line("return;") else line("return ${v.code};")
         }
     }
@@ -571,8 +1091,31 @@ class CEmitter(
         is FailExpr -> {
             val inner = expr.value ?: return V("0", repr(expr.type))
             val v = emitExpr(inner, own = true)
-            emitExit(ok = false, v, inner.type)
+            emitFailExit(v, inner.type)
             V(if (repr(expr.type) in setOf(Repr.Res, Repr.Flat)) "(${cType(expr.type)}){0}" else "0", repr(expr.type))
+        }
+
+        is LambdaExpr -> {
+            val lambda = lambdaByExpr[expr]
+                ?: error("Lambda info not found for expression")
+            val env = "env_${tmp++}"
+            line("${lambda.envName} *$env = (${lambda.envName} *)calloc(1, sizeof(${lambda.envName}));")
+            if (envHasNl(lambda)) line("$env->nl = ${nlPointer(lambda.targetFun)};")
+            for ((i, cap) in lambda.captures.withIndex()) {
+                val src = local(cap.name)
+                when {
+                    cap.type is SemaType.Or -> {
+                        line("$env->c$i = $src;")
+                        retainValue("$env->c$i", cap.type)
+                    }
+
+                    repr(cap.type) == Repr.Obj -> line("$env->c$i = rt_retain($src);")
+                    else -> line("$env->c$i = (${resFieldC(cap.type)})$src;")
+                }
+            }
+            val obj = "t${tmp++}"
+            line("Obj* $obj = rt_new_closure((void (*)(void))${lambda.cname}, $env, ${lambda.dropName});")
+            V(obj, Repr.Obj)
         }
 
         is UnsupportedExpr -> V("0", Repr.I32)
@@ -582,6 +1125,12 @@ class CEmitter(
         if (expr.symbol is ConstSymbol) constI32[expr.name]?.let { return V(it.toString(), Repr.I32) }
         if (isMark(expr.type)) return V("0", Repr.Unit)
         if (expr.symbol is VariantSymbol) variantInfo[expr.name]?.let { return emitVariant(it.first, it.second, null) }
+        if (expr.symbol is FunSymbol) {
+            val decl = funDecls[expr.name] ?: error("未知函数 ${expr.name}")
+            val t = "t${tmp++}"
+            line("Obj* $t = rt_new_closure((void (*)(void))${adapterFor(decl)}, 0, 0);")
+            return V(t, Repr.Obj)
+        }
         val r = repr(expr.type)
         if (r == Repr.Res && own) {
             val t = "t${tmp++}"
@@ -771,7 +1320,7 @@ class CEmitter(
             indent { line("$t = ${left.code}.value;") }
             line("} else {")
             indent {
-                emitExit(ok = false, V("${left.code}.error", repr(errTy)), errTy)
+                emitFailExit(V("${left.code}.error", repr(errTy)), errTy)
             }
             line("}")
             return V(t, repr(okTy))
@@ -847,11 +1396,25 @@ class CEmitter(
     }
 
     private fun emitCall(expr: CallExpr): V {
-        val (name, callArgs) = when (val c = expr.callee) {
-            is NameExpr -> c.name to expr.args
-            is FieldExpr -> c.field to (listOf(c.receiver) + expr.args)
+        val callee = expr.callee
+        if (callee is NameExpr) {
+            val sym = callee.symbol
+            if (sym is LocalSymbol || sym is ParamSymbol) {
+                val fn = sym.type as? SemaType.Fun
+                    ?: error("${callee.name} 不是函数")
+                return emitFunctionValueCall(expr, callee, fn)
+            }
+        } else if (callee !is FieldExpr) {
+            val fn = callee.type as? SemaType.Fun
+                ?: error("只能调用函数")
+            return emitFunctionValueCall(expr, callee, fn)
+        }
+        val (name, callArgs) = when (callee) {
+            is NameExpr -> callee.name to expr.args
+            is FieldExpr -> callee.field to (listOf(callee.receiver) + expr.args)
             else -> error("只能调用函数")
         }
+        
         if (name == "codepoint") {
             val a = emitExpr(callArgs[0], own = true)
             return V("((int32_t)${a.code})", Repr.I32)
@@ -948,14 +1511,46 @@ class CEmitter(
         return result
     }
 
+    private fun emitFunctionValueCall(expr: CallExpr, calleeExpr: Expr, fn: SemaType.Fun): V {
+        val calleeV = emitExpr(calleeExpr, own = true)
+        val calleeObj = "t${tmp++}"
+        line("Obj* $calleeObj = ${calleeV.code};")
+        val argPairs = expr.args.mapIndexedNotNull { i, arg ->
+            val p = fn.params.getOrNull(i)
+            if (p != null && isMark(p)) null else arg to (p ?: arg.type)
+        }
+        val args = argPairs.map { (arg, ty) ->
+            hold(borrowArg(arg, null) ?: emitExpr(arg, own = true), ty)
+        }
+        val argStr = (listOf("rt_closure_env($calleeObj)") + args.map { it.code }).joinToString(", ")
+        val call = "(((${funPtrCType(fn)})rt_closure_fn($calleeObj))($argStr))"
+        val result = when (val ty = expr.type) {
+            SemaType.Unit -> {
+                line("$call;")
+                V("0", Repr.Unit)
+            }
+
+            else -> {
+                val t = "t${tmp++}"
+                line("${cType(ty)} $t = $call;")
+                V(t, repr(ty))
+            }
+        }
+        if (calleeV.release) releaseValue(calleeObj, calleeExpr.type)
+        args.zip(argPairs).forEach { (a, pair) ->
+            if (a.release) releaseValue(a.code, pair.second)
+        }
+        return result
+    }
+
     // val 对象参数的借用约定：实参是局部绑定时不 retain、不 release，
     // 调用期间由调用方的引用保活；callee 逃逸路径（存字段/return/绑给 var）自行 retain
     private fun borrowArg(arg: Expr, p: Param?): V? {
         if (p != null && p.kind != BindKind.Val) return null
         if (repr(arg.type) != Repr.Obj) return null
         val n = lang.sema.unwrapName(arg) ?: return null
+        if (n.symbol !is LocalSymbol && n.symbol !is ParamSymbol) return null
         if (n in moves) return null
-        if (n.name in variantInfo || n.name in constI32) return null
         return V(local(n.name), Repr.Obj, release = false)
     }
 
@@ -1086,6 +1681,7 @@ class CEmitter(
         val last = block.stmts.lastOrNull() ?: return false
         return when (last) {
             is ReturnStmt -> true
+            is LeaveStmt -> true
             is ExprStmt -> alwaysReturnsExpr(last.expr)
             is IfStmt -> last.elseBlock != null && alwaysReturns(last.thenBlock) && alwaysReturns(last.elseBlock)
 
@@ -1152,6 +1748,7 @@ class CEmitter(
         is SemaType.Or -> Repr.Res
         is SemaType.Struct -> if (ty.name in flat) Repr.Flat else Repr.Obj
         is SemaType.Enum -> if (ty.name in flatEnums) Repr.I32 else Repr.Obj
+        is SemaType.Fun -> Repr.Obj
         SemaType.ArrayI32, SemaType.Str -> Repr.Obj
         else -> Repr.Obj
     }
@@ -1160,6 +1757,7 @@ class CEmitter(
         null -> Repr.Unit
         is ParenType -> repr(ast.inner)
         is OrType -> Repr.Res
+        is FunType, is ActType -> Repr.Obj
         is NamedType if ast.name == "Result" -> Repr.Res
         is NamedType if ast.name == "Unit" -> Repr.Unit
         is BuiltinType if ast.name == "bool" -> Repr.Bool
@@ -1188,6 +1786,16 @@ class CEmitter(
     private fun semaOf(ast: TypeAst): SemaType = when (ast) {
         is ParenType -> semaOf(ast.inner)
         is OrType -> SemaType.Or(semaOf(ast.ok), semaOf(ast.err))
+        is FunType -> {
+            val ret = ast.ret?.let { semaOf(it) } ?: SemaType.Unit
+            SemaType.Fun(ast.params.map { semaOf(it) }, ret, Color.Fun, immediate = ret is SemaType.Or)
+        }
+
+        is ActType -> {
+            val ret = ast.ret?.let { semaOf(it) } ?: SemaType.Unit
+            SemaType.Fun(ast.params.map { semaOf(it) }, ret, Color.Act, immediate = ret is SemaType.Or)
+        }
+
         is BuiltinType -> when (ast.name) {
             "i64" -> SemaType.I64
             "u8" -> SemaType.U8
@@ -1271,6 +1879,12 @@ class CEmitter(
         if (r == Repr.Unit) return "void"
         if (r == Repr.Flat) return (unwrapTypeAst(ast) as NamedType).name
         return scalarC(r)
+    }
+
+    private fun funPtrCType(fn: SemaType.Fun): String {
+        val retC = cType(fn.ret)
+        val paramsC = (listOf("void *") + fn.params.filterNot { isMark(it) }.map { cType(it) }).joinToString(", ")
+        return "$retC (*)($paramsC)"
     }
 
     private data class V(val code: String, val repr: Repr, val release: Boolean = true)

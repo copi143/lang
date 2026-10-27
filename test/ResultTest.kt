@@ -69,8 +69,15 @@ class ResultTest {
     }
 
     @Test
-    fun functionValuesAreRejectedRatherThanLosingTheContract() {
-        rejects("$header act main() -> i32 { val p = f return 0 }", "函数值尚未实现")
+    fun functionValuesPreserveImmediateContract() {
+        rejects(
+            "$header act main() -> i32 { val p = f val r = p(1) return 0 }",
+            "必须立即使用 or 或 wrap",
+        )
+        runs(
+            "$header act main() -> i32 { val p = f print(p(1) or -1) print(p(-1) or -1) return 0 }",
+            "1\n-1\n",
+        )
     }
 
     @Test

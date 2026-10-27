@@ -148,6 +148,11 @@ class Layout(private val program: Program) {
 
             is BlockExpr -> walkBlock(expr.block, onBind)
             is FailExpr -> expr.value?.let { walkExpr(it, onBind) }
+            is LambdaExpr -> {
+                walkBlock(expr.body, onBind)
+                expr.tailExpr?.let { walkExpr(it, onBind) }
+            }
+
             else -> Unit
         }
     }
