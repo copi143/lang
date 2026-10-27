@@ -1595,8 +1595,10 @@ class LlvmEmitter(
             }
         }
         m.positionAtEnd(endBB)
-        return if (resultAddr == 0L) V(m.constInt(m.i32, 0), Repr.Unit, false, SemaType.Unit)
-        else V(m.load(resultTy, resultAddr), repr(expr.type), expr.type == orTy, expr.type)
+        if (resultAddr == 0L) return V(m.constInt(m.i32, 0), Repr.Unit, false, SemaType.Unit)
+        val r = repr(expr.type)
+        // or 的两个分支都把载荷所有权转移给表达式结果；Obj/Res 结果必须在用完后释放。
+        return V(m.load(resultTy, resultAddr), r, r == Repr.Obj || r == Repr.Res, expr.type)
     }
 
     private fun emitIfExpr(expr: IfExpr): V {

@@ -160,6 +160,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 - LLVM 后端的非局部出口使用目标函数栈上的 `NlRet` 帧和模块内 pending 标记；调用点检查后沿调用链返回零值，目标帧消费真实结果并完成清理与写回。C 实验性对照后端仍使用堆上的 `NlRet`（`jmp_buf` 加返回值）和 `longjmp`，其清理限制见“已知限制”。
 - `test/LambdaTest.kt` 覆盖语法、类型、捕获、颜色、存储、返回、`leave`、非局部 `return`/`fail` 与诊断拒绝；`test/LlvmNonLocalExitTest.kt` 覆盖 LLVM 后端的非局部出口清理、目标 `var` 参数提交/回滚，以及被展开的中间函数不提交 `var` 写回；`test/ResultTest.kt` 覆盖立即处理契约随函数值保留。
 - `test/LlvmEndToEndTest.kt` 使用固定期望输出运行全部示例；`test/LlvmIrTest.kt` 检查 Unit 返回、闭包 ABI、非局部传播和 flat struct 等 IR 结构；`test/LlvmSemanticsTest.kt` 补充不依赖 C 后端的 LLVM 端到端语义用例。C 示例差分只在 `-Dlang.cDiff=1` 时运行。
+- `test/LlvmSanitizerTest.kt` 用 LLVM ASan pass 插桩 IR，再链接 gcc 的 ASan 运行时，覆盖全部示例以及 COW、可失败 `var` 回滚、Result/`or`/`match`、闭包捕获和非局部出口；缺少 `opt`/clang/gcc ASan 工具链时跳过。`or` 的所选载荷所有权归属表达式结果，Obj/Res 结果会在使用点释放，避免成功值和 fallback 泄漏。
 
 ## 实现状态
 

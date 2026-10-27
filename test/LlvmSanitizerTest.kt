@@ -1,0 +1,258 @@
+package lang
+
+import java.nio.file.Files
+import java.nio.file.Path
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * 用 AddressSanitizer 检查 LLVM 后端生成代码的内存安全。
+ *
+ * 当前环境的 clang 没有安装 ASan 运行时，因此使用以下流程：
+ * 1. `opt -passes=asan` 对生成的 .ll 插桩；
+ * 2. clang 把插桩后的 IR 编译为目标文件；
+ * 3. gcc 编译 rt.c，并提供 ASan 运行时完成链接。
+ *
+ * 缺少 opt/clang/gcc 或 gcc ASan 运行时则跳过，避免把可选工具链缺失当成代码失败。
+ */
+class LlvmSanitizerTest {
+    private fun runs(src: String, expected: String) {
+        assertEquals(expected, runUnderAsan(src))
+    }
+
+    @Test
+    fun examplesRunCleanUnderAsan() {
+        requireSanitizerToolchain()
+        val files = Files.list(Path.of("examples")).use {
+            it.filter { p -> p.toString().endsWith(".lang") }.toList()
+        }
+        check(files.isNotEmpty())
+        for (file in files.sorted()) {
+            runUnderAsan(file.toFile().readText(), file.toString())
+        }
+    }
+
+    @Test
+    fun cowAndFailableVarRollback() {
+        runs(
+            """
+            struct Box { s: string n: i32 }
+            enum Err { bad }
+            fun set(var b: Box) -> i32 or Err {
+                b.s = "new"
+                fail bad
+            }
+            act main -> i32 {
+                var i = 0
+                while i < 5 {
+                    var a = Box { s: "a", n: i }
+                    var b = a
+                    b.s = "b"
+                    b.n = i + 1
+                    print(a.s)
+                    print(a.n)
+                    print(b.s)
+                    print(b.n)
+                    print(set(b) or -1)
+                    print(b.s)
+                    val r = wrap set(a)
+                    print(r or -1)
+                    print(a.s)
+                    i = i + 1
+                }
+                return 0
+            }
+            """.trimIndent(),
+            buildString {
+                repeat(5) { i ->
+                    append("a\n$i\nb\n${i + 1}\n-1\nb\n-1\na\n")
+                }
+            },
+        )
+    }
+
+    @Test
+    fun nonLocalReturnAndFailCleanup() {
+        runs(
+            """
+            struct Box { s: string }
+            enum Err { bad }
+            act run(f: act() -> Unit) -> Unit { f() }
+            act keep(b: Box) -> i32 {
+                val local = b.s
+                run({ -> if len(local) > 0 { return len(local) } })
+                return 0
+            }
+            act find(b: Box) -> i32 or Err {
+                run({ -> if len(b.s) > 0 { fail bad } })
+                return 0
+            }
+            act main -> i32 {
+                var i = 0
+                while i < 5 {
+                    var b = Box { s: "hello" }
+                    print(keep(b))
+                    print(find(b) or -1)
+                    print(b.s)
+                    i = i + 1
+                }
+                return 0
+            }
+            """.trimIndent(),
+            "5\n-1\nhello\n".repeat(5),
+        )
+    }
+
+    @Test
+    fun resultOrFallbackAndMatch() {
+        runs(
+            """
+            fun text(n: i32) -> string or string {
+                if n < 0 { fail "bad" }
+                return "ok"
+            }
+            act main -> i32 {
+                var i = 0
+                while i < 5 {
+                    print(text(if i < 3 { i } else { -1 }) or "fallback")
+                    val w = wrap text(i)
+                    print(w or "x")
+                    print(match w {
+                        Result::ok(s) => s
+                        Result::err(e) => e
+                    })
+                    i = i + 1
+                }
+                return 0
+            }
+            """.trimIndent(),
+            buildString {
+                repeat(3) { append("ok\nok\nok\n") }
+                repeat(2) { append("fallback\nok\nok\n") }
+            },
+        )
+    }
+
+    @Test
+    fun orBindingAndFailPropagation() {
+        runs(
+            """
+            fun text(n: i32) -> string or string {
+                if n < 0 { fail "bad" }
+                return "ok"
+            }
+            fun outer(n: i32) -> string or string {
+                val s = text(n) or fail
+                return s
+            }
+            act main -> i32 {
+                print(text(-1) or e => e)
+                print(outer(0) or "x")
+                print(outer(-1) or "y")
+                return 0
+            }
+            """.trimIndent(),
+            "bad\nok\ny\n",
+        )
+    }
+
+    @Test
+    fun closureCaptureCleanup() {
+        runs(
+            """
+            fun maker(n: i32) -> fun(i32) -> i32 {
+                return { x: i32 -> n + x }
+            }
+            fun apply(f: fun(i32) -> i32, x: i32) -> i32 {
+                return f(x)
+            }
+            act main -> i32 {
+                var i = 0
+                while i < 5 {
+                    val f = maker(i)
+                    print(apply(f, 1))
+                    val g = { y: i32 -> f(y) + 1 }
+                    print(g(2))
+                    val h = { z: i32 -> val k = { w: i32 -> f(z) + w } k(3) }
+                    print(h(4))
+                    i = i + 1
+                }
+                return 0
+            }
+            """.trimIndent(),
+            buildString {
+                repeat(5) { i -> append("${i + 1}\n${i + 3}\n${i + 7}\n") }
+            },
+        )
+    }
+
+    private fun requireSanitizerToolchain() {
+        assumeTrue(commandExists("opt"), "需要 `opt` 执行 LLVM AddressSanitizer pass")
+        assumeTrue(commandExists("clang"), "需要 `clang` 编译插桩后的 IR")
+        assumeTrue(commandExists("gcc"), "需要 `gcc` 提供 AddressSanitizer 运行时")
+        assumeTrue(gccHasAsanRuntime(), "gcc 未提供 libasan 运行时")
+    }
+
+    private fun commandExists(name: String): Boolean = runCatching {
+        val process = ProcessBuilder(name, "--version").redirectErrorStream(true).start()
+        process.inputStream.readBytes()
+        process.waitFor() == 0
+    }.getOrDefault(false)
+
+    private fun gccHasAsanRuntime(): Boolean = runCatching {
+        val process = ProcessBuilder("gcc", "-print-file-name=libasan.so").redirectErrorStream(true).start()
+        val name = process.inputStream.readBytes().decodeToString().trim()
+        process.waitFor() == 0 && name != "libasan.so" && Path.of(name).toFile().isFile
+    }.getOrDefault(false)
+
+    private fun runUnderAsan(src: String, fileName: String = "test.lang"): String {
+        requireSanitizerToolchain()
+        val dir = Files.createTempDirectory("langc-llvm-asan")
+        try {
+            val irFile = dir.resolve("out.ll")
+            val asanIrFile = dir.resolve("out.asan.ll")
+            val objFile = dir.resolve("out.o")
+            val rtFile = dir.resolve("rt.c")
+            val rtObjFile = dir.resolve("rt.o")
+            val bin = dir.resolve("out")
+
+            irFile.toFile().writeText(Compiler().emitLlvm(src, fileName))
+            rtFile.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
+
+            exec(
+                "opt", "-passes=asan", "-S", irFile.toString(), "-o", asanIrFile.toString(),
+            )
+            exec(
+                "clang", "-std=c11", "-O0", "-g", "-Wno-override-module",
+                "-c", asanIrFile.toString(), "-o", objFile.toString(),
+            )
+            exec(
+                "gcc", "-std=c11", "-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=address",
+                "-c", rtFile.toString(), "-o", rtObjFile.toString(),
+            )
+            exec(
+                "gcc", "-fsanitize=address", "-o", bin.toString(), objFile.toString(), rtObjFile.toString(),
+            )
+
+            val builder = ProcessBuilder(bin.toString()).redirectErrorStream(true)
+            builder.environment()["ASAN_OPTIONS"] = "detect_leaks=1:halt_on_error=1"
+            builder.environment()["LSAN_OPTIONS"] = "exitcode=23"
+            val process = builder.start()
+            val out = process.inputStream.readBytes().decodeToString()
+            val code = process.waitFor()
+            check(code == 0) {
+                "ASan run failed (exit $code):\n$out\n${asanIrFile.toFile().readText()}"
+            }
+            return out
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    private fun exec(vararg cmd: String) {
+        val process = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+        val out = process.inputStream.readBytes().decodeToString()
+        check(process.waitFor() == 0) { "${cmd.joinToString(" ")} failed:\n$out" }
+    }
+}
