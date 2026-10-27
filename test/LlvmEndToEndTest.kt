@@ -2,54 +2,58 @@ package lang
 
 import java.nio.file.Files
 import java.nio.file.Path
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class LlvmEndToEndTest {
-    private fun run(src: String, fileName: String = "test.lang"): String {
-        val dir = Files.createTempDirectory("langc-llvm-test")
-        val irFile = dir.resolve("out.ll")
-        val bin = dir.resolve("out")
-        irFile.toFile().writeText(Compiler().emitLlvm(src, fileName))
-        val rt = dir.resolve("rt.c")
-        rt.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
-        val clang = ProcessBuilder(
-            "clang", "-std=c11", "-O0", "-Wno-override-module",
-            "-o", bin.toString(), irFile.toString(), rt.toString(),
-        ).redirectErrorStream(true).start()
-        val clangOut = clang.inputStream.readBytes().decodeToString()
-        check(clang.waitFor() == 0) { "clang failed:\n$clangOut\n${irFile.toFile().readText()}" }
-        val run = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
-        val out = run.inputStream.readBytes().decodeToString()
-        check(run.waitFor() == 0) { "program failed:\n$out\n${irFile.toFile().readText()}" }
-        return out
-    }
+    private val exampleOutputs = mapOf(
+        "caesar.lang" to "uryyb\nB\n",
+        "chars.lang" to "A\nz\n65\n122\n1\n1\n中\n0\n中\n1\n3\n20013\n",
+        "cow.lang" to "1\n10\n",
+        "infix.lang" to "11\n14\n7\n5\n3\n2\n-1\n-1\n7\n",
+        "list.lang" to "3\n10\n20\n30\n3\n4\n40\n",
+        "mut.lang" to "10\n10\n",
+        "pal.lang" to "1\n0\n1\n1\n0\n",
+        "rich.lang" to "45\n55\n7\n0\n1\n",
+        "rpn.lang" to "14\n18\n5\n6\n-1\n-1\n-1\n7\n",
+        "search.lang" to "3\n0\n4\n-1\n",
+        "sieve.lang" to "2\n3\n5\n7\n11\n13\n17\n19\n",
+        "sort.lang" to "1\n1\n3\n4\n5\n",
+        "stack.lang" to "3\n2\n1\n1\n",
+        "vm.lang" to "14\n7\n-1\n-1\n",
+        "walk.lang" to "10\n20\n30\n60\na\nb\n",
+    )
 
-    private fun runC(src: String, fileName: String = "test.lang"): String {
-        val dir = Files.createTempDirectory("langc-c-test")
-        val cFile = dir.resolve("out.c")
-        val bin = dir.resolve("out")
-        cFile.toFile().writeText(Compiler().emitC(src, fileName))
-        val gcc = ProcessBuilder("gcc", "-std=c11", "-O0", "-o", bin.toString(), cFile.toString())
-            .redirectErrorStream(true).start()
-        val gccOut = gcc.inputStream.readBytes().decodeToString()
-        check(gcc.waitFor() == 0) { "gcc failed:\n$gccOut" }
-        val run = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
-        val out = run.inputStream.readBytes().decodeToString()
-        check(run.waitFor() == 0) { "program failed:\n$out" }
-        return out
+    @Test
+    fun examplesMatchExpectedOutputs() {
+        val files = Files.list(Path.of("examples")).use {
+            it.filter { p -> p.toString().endsWith(".lang") }.toList()
+        }
+        check(files.isNotEmpty())
+        assertEquals(exampleOutputs.keys, files.map { it.fileName.toString() }.toSet())
+        for (file in files.sorted()) {
+            val expected = exampleOutputs.getValue(file.fileName.toString())
+            assertEquals(expected, LlvmTestSupport.run(file.toFile().readText(), file.toString()), "example ${file.fileName}")
+        }
     }
 
     @Test
-    fun examplesMatchCBackend() {
-        val dir = Path.of("examples")
-        val files = Files.list(dir).use { it.filter { p -> p.toString().endsWith(".lang") }.toList() }
-        check(files.isNotEmpty())
+    fun cBackendDiffMatchesExamplesWhenEnabled() {
+        assumeTrue(
+            System.getProperty("lang.cDiff") == "1",
+            "C 后端已降级为实验性对照；设置 -Dlang.cDiff=1 显式启用差分测试",
+        )
+        val files = Files.list(Path.of("examples")).use {
+            it.filter { p -> p.toString().endsWith(".lang") }.toList()
+        }
         for (file in files.sorted()) {
             val src = file.toFile().readText()
-            val expected = runC(src, file.toString())
-            val actual = run(src, file.toString())
-            assertEquals(expected, actual, "example ${file.fileName}")
+            assertEquals(
+                LlvmTestSupport.runC(src, file.toString()),
+                LlvmTestSupport.run(src, file.toString()),
+                "example ${file.fileName}",
+            )
         }
     }
 
@@ -57,7 +61,7 @@ class LlvmEndToEndTest {
     fun printsAndReturns() {
         assertEquals(
             "1\n",
-            run(
+            LlvmTestSupport.run(
                 """
                 act main() -> i32 {
                     print(1)

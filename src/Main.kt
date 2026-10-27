@@ -25,6 +25,9 @@ fun main(args: Array<String>) {
             }
 
             else -> {
+                if (opts.backend == Backend.C) {
+                    System.err.println("警告: C 后端已降级为实验性对照后端，不保证非局部出口的清理与写回语义")
+                }
                 val out = opts.output ?: Path(opts.input.fileName.toString().removeSuffix(".lang"))
                 compiler.compileToBinary(opts.input, out, opts.backend)
             }

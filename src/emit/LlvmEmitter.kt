@@ -138,6 +138,8 @@ class LlvmEmitter(
     private var varFlatParams = listOf<Param>()
     private var varScalarParams = listOf<Param>()
     private var paramValues = mapOf<String, Long>()
+    // 写回必须指向参数本身的本地槽，不能按名字重新查绑定（内层可能声明同名局部）。
+    private val inoutAddrs = mutableMapOf<String, Long>()
 
     private val scope = ArrayDeque<MutableList<Binding>>()
     private val usedLocalNames = mutableSetOf<String>()
@@ -877,6 +879,7 @@ class LlvmEmitter(
         usedLocalNames.clear()
         loopFrames.clear()
         pendingTemps.clear()
+        inoutAddrs.clear()
         scope.add(mutableListOf())
     }
 
@@ -909,6 +912,7 @@ class LlvmEmitter(
             }
             val addr = m.alloca(m.ptr, "v.${p.name}")
             m.store(v, addr)
+            inoutAddrs[p.name] = addr
             scope.last() += Binding(p.name, semaOf(p.type), addr, owned = false)
         }
         for (p in varFlatParams) {
@@ -918,6 +922,7 @@ class LlvmEmitter(
             val v = m.load(llvmType(ty), ptr, "p.${p.name}")
             m.store(v, addr)
             retainValue(v, ty)
+            inoutAddrs[p.name] = addr
             scope.last() += Binding(p.name, ty, addr, owned = false)
         }
         for (p in varScalarParams) {
@@ -926,6 +931,7 @@ class LlvmEmitter(
             val addr = m.alloca(llvmType(ty), "v.${p.name}")
             val v = m.load(llvmType(ty), ptr, "p.${p.name}")
             m.store(v, addr)
+            inoutAddrs[p.name] = addr
             scope.last() += Binding(p.name, ty, addr, owned = false)
         }
     }
@@ -2330,12 +2336,12 @@ class LlvmEmitter(
     private fun discardVarParams() {
         val rt = runtime!!
         for (p in varObjParams) {
-            val local = m.load(m.ptr, binding(p.name).addr, "drop")
+            val local = m.load(m.ptr, inoutAddrs.getValue(p.name), "drop")
             m.call(m.typeFunction(m.void, listOf(m.ptr)), rt.release, listOf(local))
         }
         for (p in varFlatParams) {
             val ty = semaOf(p.type)
-            val local = m.load(llvmType(ty), binding(p.name).addr, "drop")
+            val local = m.load(llvmType(ty), inoutAddrs.getValue(p.name), "drop")
             releaseValue(local, ty)
         }
     }
@@ -2348,8 +2354,7 @@ class LlvmEmitter(
         val fn = currentFun ?: return
         val rt = runtime!!
         for (p in varObjParams) {
-            val b = binding(p.name)
-            val local = m.load(m.ptr, b.addr, "wb")
+            val local = m.load(m.ptr, inoutAddrs.getValue(p.name), "wb")
             val ptr = paramValues.getValue(p.name)
             val old = m.load(m.ptr, ptr, "wb.old")
             val transactional = failable && p.kind == BindKind.Var
@@ -2383,9 +2388,8 @@ class LlvmEmitter(
             }
         }
         for (p in varFlatParams) {
-            val b = binding(p.name)
             val ty = semaOf(p.type)
-            val local = m.load(llvmType(ty), b.addr, "wb")
+            val local = m.load(llvmType(ty), inoutAddrs.getValue(p.name), "wb")
             val ptr = paramValues.getValue(p.name)
             val always = !failable || p.kind == BindKind.Mut
             if (always) {
@@ -2409,8 +2413,7 @@ class LlvmEmitter(
             }
         }
         for (p in varScalarParams) {
-            val b = binding(p.name)
-            val local = m.load(llvmType(semaOf(p.type)), b.addr, "wb")
+            val local = m.load(llvmType(semaOf(p.type)), inoutAddrs.getValue(p.name), "wb")
             val ptr = paramValues.getValue(p.name)
             if (!failable || p.kind == BindKind.Mut) {
                 m.store(local, ptr)

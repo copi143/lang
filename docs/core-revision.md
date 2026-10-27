@@ -272,7 +272,7 @@ fun same<T>(a: T, b: T, eq: Eq<T>) -> bool {
 
 - 在 lambda 里写 `return e`，目标是词法外层最近的具名函数；第一版不允许跨多层指定目标。`return e` 的类型须满足该具名函数的返回类型，含 T or E 契约与立即处理规则；`fail` 语义不变。
 - lambda 自身的提前退出用新关键字 **`leave [e]`**：`leave e` 以 e 为 lambda 返回值，`leave` 无值仅当返回类型为 Unit。尾表达式仍是正常出口；`leave` 与 `break` 是并列的本层控制流。
-- 非局部 return 的静态前提是**目标帧必然存活**：带 `return` 的 lambda 只能作为实参传给具名高阶函数，且该形参不得逃逸；设计上可由调用点完整内联实现，展开后 return 即外层 return。lambda 可被存储（val 绑定、struct 字段、跨文件）时构成独立函数体，只能 `leave` 退出，写 `return` 报编译错误。默认 LLVM 后端以静态逃逸检查加显式结果传播实现同一可观察语义，并在传播路径上完成清理和目标 `var` 参数写回；C 对照后端仍用运行时跳转，其边界行为见 [Lambda 与函数值规定](lambda.md)。
+- 非局部 return 的静态前提是**目标帧必然存活**：带 `return` 的 lambda 只能作为实参传给具名高阶函数，且该形参不得逃逸；设计上可由调用点完整内联实现，展开后 return 即外层 return。lambda 可被存储（val 绑定、struct 字段、跨文件）时构成独立函数体，只能 `leave` 退出，写 `return` 报编译错误。默认 LLVM 后端以静态逃逸检查加显式结果传播实现同一可观察语义，并在传播路径上完成清理和目标 `var` 参数写回；已降级的 C 实验性对照后端仍用运行时跳转，其边界行为见 [Lambda 与函数值规定](lambda.md)。
 - 语法骨架相应增补：`statement ::= ... | "leave" [expr] SEP`。
 
 ## 5. `mut`：保留语义，但划出扩展边界

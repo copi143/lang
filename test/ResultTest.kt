@@ -1,14 +1,12 @@
 package lang
 
 import lang.diag.CompileError
-import java.nio.file.Files
-import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-class ResultTest {
+class ResultTest : LangTest() {
     private val header = """
         enum Err { bad }
         fun f(n: i32) -> i32 or Err {
@@ -74,7 +72,7 @@ class ResultTest {
             "$header act main() -> i32 { val p = f val r = p(1) return 0 }",
             "必须立即使用 or 或 wrap",
         )
-        runs(
+        checkResult(
             "$header act main() -> i32 { val p = f print(p(1) or -1) print(p(-1) or -1) return 0 }",
             "1\n-1\n",
         )
@@ -99,7 +97,7 @@ class ResultTest {
 
     @Test
     fun wrapStoresResultsAndOrWorksLater() {
-        runs(
+        checkResult(
             """
             $header
             fun direct(n: i32) -> Result<i32, Err> {
@@ -125,7 +123,7 @@ class ResultTest {
 
     @Test
     fun wrapExecutesOnceAndFallbackIsLazy() {
-        runs(
+        checkResult(
             """
             enum Err { bad }
             act fetch(n: i32) -> i32 or Err {
@@ -151,7 +149,7 @@ class ResultTest {
 
     @Test
     fun storedResultCopiesOwnTheirObjectPayloads() {
-        runs(
+        checkResult(
             """
             fun text(n: i32) -> string or string {
                 if n < 0 { fail "bad" }
@@ -176,7 +174,7 @@ class ResultTest {
 
     @Test
     fun resultPayloadDoesNotHideSharingFromCowAnalysis() {
-        runs(
+        checkResult(
             """
             enum Err { bad }
             fun save(xs: []i32) -> Result<[]i32, Err> { return xs }
@@ -196,7 +194,7 @@ class ResultTest {
 
     @Test
     fun returningStoredErrorRollsBackAllVarParameters() {
-        runs(
+        checkResult(
             """
             enum Err { bad }
             fun status(n: i32) -> i32 or Err {
@@ -229,7 +227,7 @@ class ResultTest {
 
     @Test
     fun failedActPreservesMutEffectsButNotVarWrites() {
-        runs(
+        checkResult(
             """
             enum Err { bad }
             act update(var xs: []i32, mut state: []i32) -> i32 or Err {
@@ -254,7 +252,7 @@ class ResultTest {
 
     @Test
     fun returnFailDoesNotCommitVarParameters() {
-        runs(
+        checkResult(
             """
             enum Err { bad }
             fun update(var xs: []i32, var n: i32, flag: i32) -> i32 or Err {
@@ -281,7 +279,7 @@ class ResultTest {
 
     @Test
     fun resultInoutCopiesAndRollbackManagePayloads() {
-        runs(
+        checkResult(
             """
             enum Err { bad }
             fun value() -> Result<string, string> { return "before" }
@@ -305,7 +303,7 @@ class ResultTest {
 
     @Test
     fun nestedResultRemainsNested() {
-        runs(
+        checkResult(
             """
             fun inner() -> Result<string, string> { fail "inner" }
             fun outer() -> Result<Result<string, string>, string> { return inner() }
@@ -322,7 +320,7 @@ class ResultTest {
 
     @Test
     fun flatAndUnitPayloadsWork() {
-        runs(
+        checkResult(
             """
             struct Point { x: i32 y: i32 }
             enum Err { bad }
@@ -341,18 +339,18 @@ class ResultTest {
     }
 
     private fun rejects(source: String, message: String) {
-        val error = assertFailsWith<CompileError> { Compiler().emitC(source.trimIndent()) }
+        val error = assertFailsWith<CompileError> { Compiler().emitLlvm(source.trimIndent()) }
         assertTrue(error.diagnostics.any { message in it.message }, error.message)
     }
 
     private fun rejects(rejects: Pair<String, String>) {
-        val error = assertFailsWith<CompileError> { Compiler().emitC(rejects.first.trimIndent()) }
+        val error = assertFailsWith<CompileError> { Compiler().emitLlvm(rejects.first.trimIndent()) }
         assertTrue(error.diagnostics.any { rejects.second in it.message }, error.message)
     }
 
     @Test
     fun constructorsInferFromBindingsAssignmentsReturnsAndArguments() {
-        runs(
+        checkResult(
             """
             enum Err { bad }
             fun make(n: i32) -> i32 or Err {
@@ -377,7 +375,7 @@ class ResultTest {
 
     @Test
     fun constructorContextFlowsIntoGroupsBlocksAndBranches() {
-        runs(
+        checkResult(
             """
             enum Err { bad }
             fun choose(n: i32) -> Result<i32, Err> {
@@ -402,7 +400,7 @@ class ResultTest {
 
     @Test
     fun nestedConstructorsAndUnitKeepTheirTags() {
-        runs(
+        checkResult(
             """
             enum Err { bad }
             fun nested() -> Result<Result<string, Err>, Err> {
@@ -457,7 +455,7 @@ class ResultTest {
 
     @Test
     fun constructingResultPreservesCowCopies() {
-        runs(
+        checkResult(
             """
             enum Err { bad }
             act main() -> i32 {
@@ -476,7 +474,7 @@ class ResultTest {
 
     @Test
     fun earlierArgumentsAreCleanedWhenLaterArgumentsFail() {
-        runs(
+        checkResult(
             """
             fun stop() -> i32 or string { fail "error" }
             fun consume(s: string, n: i32) -> string { return s }
@@ -529,7 +527,7 @@ class ResultTest {
 
     @Test
     fun shadowedResultsUseDistinctCleanupBindings() {
-        runs(
+        checkResult(
             """
             act early() -> Result<string, string> {
                 val r: Result<string, string> = Result::ok("outer")
@@ -559,7 +557,7 @@ class ResultTest {
 
     @Test
     fun explicitErrorRollsBackMultipleOutputsAndShadowedParameter() {
-        runs(
+        checkResult(
             """
             fun change(var xs: []i32, var n: i32) -> Result<i32, string> {
                 xs[0] = 9
@@ -592,7 +590,7 @@ class ResultTest {
 
     @Test
     fun independentCopiesCanBeReadAndWrittenInOneCall() {
-        runs(
+        checkResult(
             """
             fun change(old: []i32, var target: []i32) -> i32 {
                 target[0] = 9
@@ -612,7 +610,7 @@ class ResultTest {
 
     @Test
     fun iterationAndExpressionTempsAreCleanedOnFailure() {
-        runs(
+        checkResult(
             """
             struct Pair { first: string second: string }
             fun stop() -> string or string { fail "error" }
@@ -639,7 +637,7 @@ class ResultTest {
 
     @Test
     fun matchResultPayloadsAndEarlyFailureReleaseOwnership() {
-        runs(
+        checkResult(
             """
             fun text(n: i32) -> string or string {
                 if n < 0 { fail "bad" }
@@ -683,7 +681,7 @@ class ResultTest {
 
     @Test
     fun resultScopesAreCleanedOnBreak() {
-        runs(
+        checkResult(
             """
             fun text() -> Result<string, string> { return "good" }
             act main() -> i32 {
@@ -703,37 +701,8 @@ class ResultTest {
         )
     }
 
-    // 存储 Result 引入分支载荷所有权；用 sanitizer 验证复制、覆盖和失败清理。
-    private fun runs(source: String, expected: String) {
-        val root = Files.createDirectories(Path.of(".tmp"))
-        val dir = Files.createTempDirectory(root, "result-test-")
-        try {
-            val c = dir.resolve("out.c")
-            val bin = dir.resolve("out")
-            Files.writeString(c, Compiler().emitC(source.trimIndent()))
-            val gcc = ProcessBuilder(
-                "gcc",
-                "-std=c11",
-                "-O1",
-                "-g",
-                "-fsanitize=address,undefined",
-                "-fno-pie",
-                "-no-pie",
-                "-o",
-                bin.toString(),
-                c.toString()
-            ).redirectErrorStream(true).start()
-            val buildOut = gcc.inputStream.readBytes().decodeToString()
-            assertEquals(0, gcc.waitFor(), buildOut + "\n" + Files.readString(c))
-            val command = ProcessBuilder(bin.toAbsolutePath().toString()).redirectErrorStream(true)
-            command.environment()["ASAN_OPTIONS"] = "detect_leaks=1:halt_on_error=1"
-            command.environment()["UBSAN_OPTIONS"] = "halt_on_error=1"
-            val run = command.start()
-            val out = run.inputStream.readBytes().decodeToString()
-            assertEquals(0, run.waitFor(), out)
-            assertEquals(expected, out)
-        } finally {
-            dir.toFile().deleteRecursively()
-        }
+    // 存储 Result 引入分支载荷所有权；默认后端负责复制、覆盖和失败清理的端到端验证。
+    private fun checkResult(source: String, expected: String) {
+        assertEquals(expected, runProgram(source.trimIndent()))
     }
 }

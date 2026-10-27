@@ -1,6 +1,5 @@
 package lang
 
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -11,22 +10,7 @@ import kotlin.test.assertEquals
  * 这些用例只验证默认 LLVM 后端的显式传播实现。
  */
 class LlvmNonLocalExitTest {
-    private fun runLlvm(src: String): String {
-        val dir = Files.createTempDirectory("langc-nl")
-        try {
-            val srcFile = dir.resolve("test.lang")
-            srcFile.toFile().writeText(src)
-            val bin = dir.resolve("out")
-            Compiler().compileToBinary(srcFile, bin, Backend.LLVM)
-            val run = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
-            val out = run.inputStream.readBytes().decodeToString()
-            val code = run.waitFor()
-            check(code == 0) { "program failed (exit $code):\n$out" }
-            return out
-        } finally {
-            dir.toFile().deleteRecursively()
-        }
-    }
+    private fun runLlvm(src: String): String = LlvmTestSupport.run(src)
 
     @Test
     fun nonLocalReturnCommitsObjectVarWriteback() {

@@ -11,6 +11,7 @@ import java.nio.file.Path
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
+/** LLVM 是默认后端；C 后端已降级为实验性对照实现，不保证完整语义。 */
 enum class Backend { C, LLVM }
 
 class Compiler {

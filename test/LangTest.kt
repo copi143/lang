@@ -59,7 +59,7 @@ abstract class LangTest {
 
     // 编译拒绝断言：触发包含片段的第一条诊断，供后续断言类别与级别
     protected fun assertDiagnostic(src: String, contains: String, fileName: String = "test.lang"): Diagnostic {
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src, fileName) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src, fileName) }
         return err.diagnostics.first { it.message.contains(contains) }
     }
 
