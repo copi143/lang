@@ -103,6 +103,29 @@ class LlvmNonLocalExitTest {
     }
 
     @Test
+    fun nonLocalExitDiscardsUnfinishedIntermediateVarWriteback() {
+        // mid 被非局部退出展开，没有正常返回，因此它的 var 参数修改不提交。
+        val src = """
+            struct P { x: i32 }
+            act mid(var q: P, f: act() -> Unit) -> Unit {
+                q.x = 100
+                f()
+            }
+            act outer(var p: P) -> i32 {
+                mid(p, { -> return 5 })
+                return 0
+            }
+            act main -> i32 {
+                var p = P { x: 1 }
+                print(outer(p))
+                print(p.x)
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("5\n1\n", runLlvm(src))
+    }
+
+    @Test
     fun nonLocalReturnCommitsScalarVarWriteback() {
         val src = """
             enum Err { boom }

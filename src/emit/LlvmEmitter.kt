@@ -2320,10 +2320,24 @@ class LlvmEmitter(
     }
 
     private fun propagateReturn() {
-        val ok = m.load(m.i32, nlOkGlobal, "nl.ok")
-        writebackVarParamsDynamic(ok)
+        // 非局部出口正在展开当前帧：它不会正常返回，因此 var 参数的修改不提交。
+        discardVarParams()
         releaseAll()
         if (currentRetType == SemaType.Unit) m.retVoid() else m.ret(zero(llvmType(currentRetType)))
+    }
+
+    /** 丢弃当前未完成调用的 var 参数本地副本，不写回调用方。 */
+    private fun discardVarParams() {
+        val rt = runtime!!
+        for (p in varObjParams) {
+            val local = m.load(m.ptr, binding(p.name).addr, "drop")
+            m.call(m.typeFunction(m.void, listOf(m.ptr)), rt.release, listOf(local))
+        }
+        for (p in varFlatParams) {
+            val ty = semaOf(p.type)
+            val local = m.load(llvmType(ty), binding(p.name).addr, "drop")
+            releaseValue(local, ty)
+        }
     }
 
     private fun writebackVarParams(success: Boolean) {
