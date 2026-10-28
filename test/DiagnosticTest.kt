@@ -14,7 +14,7 @@ class DiagnosticTest : LangTest() {
     @Test
     fun diagnosticsCarryCategoryAndSeverity() {
         fun diagOf(src: String, contains: String): Diagnostic {
-            val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+            val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
             return err.diagnostics.first { it.message.contains(contains) }
         }
 

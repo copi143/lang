@@ -23,27 +23,16 @@ abstract class LangTest {
     protected fun runProgram(src: String, fileName: String = "test.lang"): String {
         val dir = Files.createTempDirectory("langc")
         val bin = dir.resolve("out")
-        val backend = System.getProperty("lang.backend", "llvm")
-        if (backend == "c") {
-            val cFile = dir.resolve("out.c")
-            cFile.toFile().writeText(Compiler().emitC(src, fileName))
-            val gcc =
-                ProcessBuilder("gcc", "-std=c11", "-O0", "-o", bin.toString(), cFile.toString()).redirectErrorStream(true)
-                    .start()
-            val gccOut = gcc.inputStream.readBytes().decodeToString()
-            check(gcc.waitFor() == 0) { "gcc failed:\n$gccOut\n${cFile.toFile().readText()}" }
-        } else {
-            val irFile = dir.resolve("out.ll")
-            irFile.toFile().writeText(Compiler().emitLlvm(src, fileName))
-            val rtFile = dir.resolve("rt.c")
-            rtFile.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
-            val clang = ProcessBuilder(
-                "clang", "-std=c11", "-O0", "-Wno-override-module",
-                "-o", bin.toString(), irFile.toString(), rtFile.toString(),
-            ).redirectErrorStream(true).start()
-            val clangOut = clang.inputStream.readBytes().decodeToString()
-            check(clang.waitFor() == 0) { "clang failed:\n$clangOut\n${irFile.toFile().readText()}" }
-        }
+        val irFile = dir.resolve("out.ll")
+        irFile.toFile().writeText(Compiler().emitLlvm(src, fileName))
+        val rtFile = dir.resolve("rt.c")
+        rtFile.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
+        val clang = ProcessBuilder(
+            "clang", "-std=c11", "-O0", "-Wno-override-module",
+            "-o", bin.toString(), irFile.toString(), rtFile.toString(),
+        ).redirectErrorStream(true).start()
+        val clangOut = clang.inputStream.readBytes().decodeToString()
+        check(clang.waitFor() == 0) { "clang failed:\n$clangOut\n${irFile.toFile().readText()}" }
         val run = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
         val out = run.inputStream.readBytes().decodeToString()
         val code = run.waitFor()

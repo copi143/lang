@@ -6,8 +6,7 @@ import kotlin.test.assertEquals
 /**
  * LLVM 后端非局部 return/fail 的清理与写回语义。
  *
- * C 对照后端仍用 setjmp/longjmp，跳过目标帧已进入作用域的清理与写回；
- * 这些用例只验证默认 LLVM 后端的显式传播实现。
+ * 这些用例只验证 LLVM 后端的显式传播实现。
  */
 class LlvmNonLocalExitTest {
     private fun runLlvm(src: String): String = LlvmTestSupport.run(src)

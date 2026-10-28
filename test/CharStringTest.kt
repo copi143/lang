@@ -1,7 +1,6 @@
 package lang
 
 import lang.diag.CompileError
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -151,7 +150,7 @@ class CharStringTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("string 不支持下标赋值") })
     }
 
@@ -163,7 +162,7 @@ class CharStringTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("str 只接受 char 或 []i32") })
     }
 
@@ -175,7 +174,7 @@ class CharStringTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("构造 char 请用 chr()") })
     }
 

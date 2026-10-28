@@ -11,7 +11,7 @@ import lang.sema.unwrapTypeAst
 import java.util.IdentityHashMap
 
 /**
- * Core 上的失败回滚分析，对应 surface 的 FailOrder。
+ * Core AST 上的失败回滚分析。
  *
  * 对每个返回 T or E 且带 var 对象参数的 CoreFunction，判定写点与失败点的偏序：
  *   hasWrite  = 是否写 var 对象参数（含把参数传给其它函数的 var/mut 对象参数）

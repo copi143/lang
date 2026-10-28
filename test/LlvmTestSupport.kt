@@ -1,7 +1,6 @@
 package lang
 
 import java.nio.file.Files
-import java.nio.file.Path
 
 /** LLVM 后端测试的公共编译/运行辅助。 */
 internal object LlvmTestSupport {
@@ -25,27 +24,6 @@ internal object LlvmTestSupport {
             val out = process.inputStream.readBytes().decodeToString()
             val code = process.waitFor()
             check(code == 0) { "program failed (exit $code):\n$out\n${irFile.toFile().readText()}" }
-            return out
-        } finally {
-            dir.toFile().deleteRecursively()
-        }
-    }
-
-    /** C 后端仅用于显式开启的差分对照，不作为默认语义基准。 */
-    fun runC(src: String, fileName: String = "test.lang"): String {
-        val dir = Files.createTempDirectory("langc-c-test")
-        try {
-            val cFile = dir.resolve("out.c")
-            val bin = dir.resolve("out")
-            cFile.toFile().writeText(Compiler().emitC(src, fileName))
-            val gcc = ProcessBuilder("gcc", "-std=c11", "-O0", "-o", bin.toString(), cFile.toString())
-                .redirectErrorStream(true).start()
-            val gccOut = gcc.inputStream.readBytes().decodeToString()
-            check(gcc.waitFor() == 0) { "gcc failed:\n$gccOut\n${cFile.toFile().readText()}" }
-            val process = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
-            val out = process.inputStream.readBytes().decodeToString()
-            val code = process.waitFor()
-            check(code == 0) { "program failed (exit $code):\n$out\n${cFile.toFile().readText()}" }
             return out
         } finally {
             dir.toFile().deleteRecursively()

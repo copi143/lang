@@ -1,13 +1,10 @@
 package lang
 
-import lang.diag.CompileError
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-/** 唯一性与移动：独占判定引发的 COW 省略、move 与所有权的 C 代码级证据。 */
+/** 唯一性与移动：独占判定引发的 COW 省略、move 与所有权的 LLVM IR 证据。 */
 class UniquenessTest : LangTest() {
     @Test
     fun uniqueWritesSkipCow() {
@@ -21,8 +18,9 @@ class UniquenessTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("v_a = rt_cow" !in c)
+        val ir = Compiler().emitLlvm(src)
+        val main = ir.substringAfter("define i32 @fn_main()")
+        assertTrue("@rt_cow" !in main)
         assertEquals("6\n", runProgram(src))
     }
 
@@ -40,9 +38,9 @@ class UniquenessTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("v_a = rt_cow" !in c)
-        assertEquals(2, occurrences(c, "v_b = rt_cow"))
+        val ir = Compiler().emitLlvm(src)
+        val main = ir.substringAfter("define i32 @fn_main()")
+        assertEquals(2, occurrences(main, "@rt_cow"))
         assertEquals("1\n9\n", runProgram(src))
     }
 
@@ -58,10 +56,11 @@ class UniquenessTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("v_a = 0;" in c)
-        assertTrue("rt_retain(v_a)" !in c)
-        assertTrue("v_b = rt_cow" !in c)
+        val ir = Compiler().emitLlvm(src)
+        val main = ir.substringAfter("define i32 @fn_main()")
+        assertTrue("store ptr null, ptr %v.a" in ir)
+        assertTrue("@rt_retain(ptr %v.a" !in ir)
+        assertTrue("@rt_cow" !in main)
         assertEquals("6\n", runProgram(src))
     }
 
@@ -78,8 +77,8 @@ class UniquenessTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("v_a = 0;" !in c)
+        val ir = Compiler().emitLlvm(src)
+        assertTrue("store ptr null, ptr %v.a" !in ir)
         assertEquals("1\n9\n", runProgram(src))
     }
 
@@ -96,8 +95,9 @@ class UniquenessTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("v_a = 0;" in c)
+        val ir = Compiler().emitLlvm(src)
+        val mk = ir.substringAfter("define ptr @fn_mk()")
+        assertTrue("store ptr null, ptr %v.a" in mk)
         assertEquals("7\n", runProgram(src))
     }
 
@@ -116,9 +116,10 @@ class UniquenessTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("v_b = 0;" in c)
-        assertTrue("v_c = rt_cow" !in c)
+        val ir = Compiler().emitLlvm(src)
+        val main = ir.substringAfter("define i32 @fn_main()")
+        assertTrue("store ptr null, ptr %v.b" in main)
+        assertTrue("@rt_cow" !in main)
         assertEquals("9\n", runProgram(src))
     }
 
@@ -137,8 +138,8 @@ class UniquenessTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("v_xs = 0;" !in c)
+        val ir = Compiler().emitLlvm(src)
+        assertTrue("store ptr null, ptr %v.xs" !in ir)
         assertEquals("7\n", runProgram(src))
     }
 
@@ -159,8 +160,8 @@ class UniquenessTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("v_p = 0;" !in c)
+        val ir = Compiler().emitLlvm(src)
+        assertTrue("store ptr null, ptr %v.p" !in ir)
         assertEquals("1\n5\n", runProgram(src))
     }
 
@@ -176,8 +177,8 @@ class UniquenessTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("v_a = 0;" in c)
+        val ir = Compiler().emitLlvm(src)
+        assertTrue("store ptr null, ptr %v.a" in ir)
         assertEquals("4\n", runProgram(src))
     }
 
@@ -195,11 +196,11 @@ class UniquenessTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("fn_set0_uq" in c)
-        assertTrue("fn_set0_uq(&v_a);" in c)
-        val uq = c.substringAfter("fn_set0_uq(Obj** p_a) {").substringBefore("\n}")
-        assertTrue("rt_cow" !in uq)
+        val ir = Compiler().emitLlvm(src)
+        assertTrue("@fn_set0_uq" in ir)
+        assertTrue("call void @fn_set0_uq(ptr %v.a)" in ir)
+        val uq = ir.substringAfter("define void @fn_set0_uq(").substringBefore("\n}")
+        assertTrue("@rt_cow" !in uq)
         assertEquals("0\n", runProgram(src))
     }
 
@@ -219,8 +220,10 @@ class UniquenessTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("fn_set0(&v_a);" in c)
+        val ir = Compiler().emitLlvm(src)
+        val main = ir.substringAfter("define i32 @fn_main()")
+        assertTrue("call void @fn_set0(ptr %v.a)" in main)
+        assertTrue("@fn_set0_uq" !in main)
         assertEquals("0\n1\n", runProgram(src))
     }
 

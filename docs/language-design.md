@@ -72,13 +72,13 @@
 
 ## 当前实现范围
 
-当前编译器是核心子集，不等同于完整设计：已支持 `fun`/`act`、`val`/`var`/`mut` 的部分规则、标量、数组、struct、enum、控制流、`T or E`、move/COW、唯一性和失败顺序分析、flat struct/enum，以及默认的 LLVM IR 后端和用于对照的 C 代码生成。具体限制以编译器诊断、测试和 `Lang.g4` 为准。
+当前编译器是核心子集，不等同于完整设计：已支持 `fun`/`act`、`val`/`var`/`mut` 的部分规则、标量、数组、struct、enum、控制流、`T or E`、move/COW、唯一性和失败顺序分析、flat struct/enum，以及 LLVM IR 后端。具体限制以编译器诊断、测试和 `Lang.g4` 为准。
 
-lambda 与函数值已实现核心子集：函数类型语法、具名函数值、lambda 捕获快照、颜色推断、`leave`、函数值存储/传参/返回/调用，以及带静态逃逸检查的非局部 `return`/`fail`。`return` 永远从具名函数返回，lambda 自身退出用 `leave`；默认 LLVM 后端用目标栈帧加显式结果传播实现非局部出口，并在路径上完成清理和目标 `var` 参数写回；C 对照后端仍用运行时跳转，不保证这些边界行为，详见 [Lambda 与函数值规定](lambda.md)。
+lambda 与函数值已实现核心子集：函数类型语法、具名函数值、lambda 捕获快照、颜色推断、`leave`、函数值存储/传参/返回/调用，以及带静态逃逸检查的非局部 `return`/`fail`。`return` 永远从具名函数返回，lambda 自身退出用 `leave`；LLVM 后端用目标栈帧加显式结果传播实现非局部出口，并在路径上完成清理和目标 `var` 参数写回，详见 [Lambda 与函数值规定](lambda.md)。
 
-后端状态：LLVM 是默认、主要维护和测试基准；C 后端已降级为实验性对照实现，只用于调试或显式差分，不保证与 LLVM 在后端边界行为上完全一致。默认测试不再以 C 输出作为期望值，示例使用固定期望输出；需要运行 C 示例差分时使用 `-Dlang.cDiff=1`。`test/LlvmSanitizerTest.kt` 通过 LLVM ASan pass 与 gcc ASan 运行时检查全部示例及关键所有权路径的内存安全，工具链缺失时跳过。
+后端状态：LLVM 是唯一的编译后端，也是测试基准。示例和语义测试都使用固定期望输出，IR 结构由 `test/LlvmIrTest.kt` 等检查。`test/LlvmSanitizerTest.kt` 通过 LLVM ASan pass 与 gcc ASan 运行时检查全部示例及关键所有权路径的内存安全，工具链缺失时跳过。
 
-中间层状态：函数体在 surface Check 和声明级布局之后进入独立的 Core AST（`src/core/CoreAst.kt`），由 `Desugar` 去掉括号/`wrap` 等纯表达式包装，`CoreLastUse` / `CoreFailOrder` / `CoreUniq` 在 Core 上重新执行末次使用、失败回滚和唯一性分析，`CoreCheck` 验证内部不变量，LLVM 后端只消费 Core；C 后端继续消费 surface AST 和 surface 分析。当前 Core 仍保留 `for`、`if` 表达式、`match`、`or` 和 lambda 等高层节点，后续可继续下降，详见 [Core AST 与去糖](core-ast.md)。
+中间层状态：函数体在 surface Check 和声明级布局之后进入独立的 Core AST（`src/core/CoreAst.kt`），由 `Desugar` 去掉括号/`wrap` 等纯表达式包装，`CoreLastUse` / `CoreFailOrder` / `CoreUniq` 在 Core 上执行末次使用、失败回滚和唯一性分析，`CoreCheck` 验证内部不变量，LLVM 后端只消费 Core。当前 Core 仍保留 `for`、`if` 表达式、`match`、`or` 和 lambda 等高层节点，后续可继续下降，详见 [Core AST 与去糖](core-ast.md)。
 
 编译诊断带类别与严重级别：输出格式为 `行:列: 类别: 消息`，类别有语法、名称、类型、效果、错误处理（or/Result/fail/wrap）、别名（val/var/mut/COW/写回）、字符（char/string 标量模型）、未实现（核心子集限制）八种；所有现有诊断都是错误，`Warning` 级别通道已预留，待出现值得降级成 lint 的检查后再引入。
 

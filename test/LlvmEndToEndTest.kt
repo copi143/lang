@@ -2,7 +2,6 @@ package lang
 
 import java.nio.file.Files
 import java.nio.file.Path
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -35,25 +34,6 @@ class LlvmEndToEndTest {
         for (file in files.sorted()) {
             val expected = exampleOutputs.getValue(file.fileName.toString())
             assertEquals(expected, LlvmTestSupport.run(file.toFile().readText(), file.toString()), "example ${file.fileName}")
-        }
-    }
-
-    @Test
-    fun cBackendDiffMatchesExamplesWhenEnabled() {
-        assumeTrue(
-            System.getProperty("lang.cDiff") == "1",
-            "C 后端已降级为实验性对照；设置 -Dlang.cDiff=1 显式启用差分测试",
-        )
-        val files = Files.list(Path.of("examples")).use {
-            it.filter { p -> p.toString().endsWith(".lang") }.toList()
-        }
-        for (file in files.sorted()) {
-            val src = file.toFile().readText()
-            assertEquals(
-                LlvmTestSupport.runC(src, file.toString()),
-                LlvmTestSupport.run(src, file.toString()),
-                "example ${file.fileName}",
-            )
         }
     }
 

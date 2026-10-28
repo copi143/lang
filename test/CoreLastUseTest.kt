@@ -31,71 +31,70 @@ import lang.core.CoreReturnStmt
 import lang.core.CoreStmt
 import lang.core.CoreUnaryMinus
 import lang.core.CoreWhileStmt
-import lang.diag.DiagnosticBag
-import lang.parse.Load
-import lang.sema.Check
-import lang.sema.LastUse
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** 验证 CoreLastUse 与 surface LastUse 在样本上给出一致的 move 数量。 */
+/** 验证 CoreLastUse 在样本上的 move 数量。 */
 class CoreLastUseTest {
+    private data class Sample(val source: String, val moves: Int)
+
     private val samples = listOf(
-        """
-        act main -> i32 {
-            val a = array(2)
-            val b = a
-            print(b[0])
-            return 0
-        }
-        """.trimIndent(),
-        """
-        act main -> i32 {
-            val a = array(2)
-            print(a[0])
-            return 0
-        }
-        """.trimIndent(),
-        """
-        act main -> i32 {
-            var i = 0
-            while (i < 2) {
-                val a = array(1)
+        Sample(
+            """
+            act main -> i32 {
+                val a = array(2)
                 val b = a
-                i = i + 1
+                print(b[0])
+                return 0
             }
-            return 0
-        }
-        """.trimIndent(),
-        """
-        fun id(a: []i32) -> []i32 {
-            return a
-        }
-        act main -> i32 {
-            val a = array(2)
-            val b = id(a)
-            print(b[0])
-            return 0
-        }
-        """.trimIndent(),
+            """.trimIndent(),
+            1,
+        ),
+        Sample(
+            """
+            act main -> i32 {
+                val a = array(2)
+                print(a[0])
+                return 0
+            }
+            """.trimIndent(),
+            0,
+        ),
+        Sample(
+            """
+            act main -> i32 {
+                var i = 0
+                while (i < 2) {
+                    val a = array(1)
+                    val b = a
+                    i = i + 1
+                }
+                return 0
+            }
+            """.trimIndent(),
+            0,
+        ),
+        Sample(
+            """
+            fun id(a: []i32) -> []i32 {
+                return a
+            }
+            act main -> i32 {
+                val a = array(2)
+                val b = id(a)
+                print(b[0])
+                return 0
+            }
+            """.trimIndent(),
+            1,
+        ),
     )
 
     @Test
-    fun coreMovesMatchSurfaceMovesOnSamples() {
-        for (source in samples) {
-            val surface = surfaceMoveCount(source)
-            val core = coreMoveCount(Compiler().lowerToCore(source))
-            assertEquals(surface, core, "move count mismatch for:\n$source")
+    fun coreMoveCountsMatchExpected() {
+        for (sample in samples) {
+            assertEquals(sample.moves, coreMoveCount(Compiler().lowerToCore(sample.source)), "move count mismatch for:\n${sample.source}")
         }
-    }
-
-    private fun surfaceMoveCount(source: String): Int {
-        val diagnostics = DiagnosticBag()
-        val program = Load.load(source, "<core-lastuse-test>", diagnostics)
-        diagnostics.check()
-        Check(diagnostics).check(program)
-        diagnostics.check()
-        return LastUse(program).analyze().size
     }
 
     private fun coreMoveCount(program: lang.core.CoreProgram): Int =

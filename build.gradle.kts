@@ -54,10 +54,6 @@ tasks.named("compileJava") {
 
 tasks.test {
     useJUnitPlatform()
-    // LLVM 是默认且主要的测试后端；-Dlang.backend=c 仅用于调试已降级的 C 对照后端。
-    systemProperty("lang.backend", System.getProperty("lang.backend", "llvm"))
-    // C 后端不再作为默认语义基准；-Dlang.cDiff=1 显式开启示例差分。
-    systemProperty("lang.cDiff", System.getProperty("lang.cDiff", "0"))
 }
 
 tasks.withType<Test>().configureEach {

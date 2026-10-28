@@ -9,7 +9,7 @@ import java.util.Collections
 import java.util.IdentityHashMap
 
 /**
- * Core 上的唯一性数据流分析，对应 surface 的 Uniq。
+ * Core AST 上的唯一性数据流分析。
  *
  * 对每个 CoreFunction 分别分析普通变体和唯一变体，产生基于 Core 节点身份的
  * skip / uniqueCalls 集合。move 判定来自 CoreLastUse 写好的 CoreNameExpr.move。

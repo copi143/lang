@@ -7,7 +7,6 @@ import lang.ast.BuiltinType
 import lang.ast.Capture
 import lang.ast.Color
 import lang.ast.ConstSymbol
-import lang.ast.Decl
 import lang.ast.DefConstDecl
 import lang.ast.EnumDecl
 import lang.ast.FunDecl
@@ -27,9 +26,7 @@ import lang.ast.Pattern
 import lang.ast.ResultPattern
 import lang.ast.SemaType
 import lang.ast.SliceType
-import lang.diag.Span
 import lang.ast.StructDecl
-import lang.ast.Symbol
 import lang.ast.TypeAst
 import lang.ast.VariantSymbol
 import lang.ast.WildcardPattern
@@ -62,7 +59,6 @@ import lang.core.CoreIntLit as IntLit
 import lang.core.CoreLambdaExpr as LambdaExpr
 import lang.core.CoreLeaveStmt as LeaveStmt
 import lang.core.CoreLValue as LValue
-import lang.core.CoreMatchArm as MatchArm
 import lang.core.CoreMatchExpr as MatchExpr
 import lang.core.CoreNameExpr as NameExpr
 import lang.core.CoreNameLValue as NameLValue
@@ -77,13 +73,11 @@ import lang.core.CoreUnaryMinus as UnaryMinus
 import lang.core.CoreWhileStmt as WhileStmt
 import org.lwjgl.llvm.LLVMCore
 import lang.sema.resultParts
-import lang.sema.unwrapTypeAst
 import java.util.IdentityHashMap
 
 /**
  * 直接生成 LLVM IR 的后端。
  *
- * 与 CEmitter 保持相同的源码语义和对象生命周期约定，但不再生成 C：
  * - 具名函数、lambda、适配器都编译成 LLVM 函数；
  * - 函数值使用运行时 RT_CLOSURE 对象，统一 ABI 为 (env, params...)；
  * - 非局部 return/fail 不用 setjmp/longjmp，而是设置目标帧的 pending 值，
@@ -170,7 +164,6 @@ class LlvmEmitter(private val program: CoreProgram) {
     private val variantInfo = mutableMapOf<String, Triple<String, Int, Boolean>>()
     private val constI32 = mutableMapOf<String, Long>()
     private val funDecls = mutableMapOf<String, FunDecl>()
-    private val coreFuns = IdentityHashMap<FunDecl, CoreFunction>()
     private val markNames = mutableSetOf<String>()
 
     private val lambdas = mutableListOf<LambdaInfo>()
@@ -217,8 +210,6 @@ class LlvmEmitter(private val program: CoreProgram) {
 
     private var nlPendingGlobal = 0L
     private var nlOkGlobal = 0L
-
-    private val indent get() = ""
 
     fun emit(): String {
         try {
@@ -270,7 +261,6 @@ class LlvmEmitter(private val program: CoreProgram) {
         registerTypes()
         for (coreFun in program.functions) {
             funDecls[coreFun.decl.name] = coreFun.decl
-            coreFuns[coreFun.decl] = coreFun
             collectNode(coreFun.body)
         }
         for (coreFun in program.functions) {

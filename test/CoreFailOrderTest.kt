@@ -1,87 +1,100 @@
 package lang
 
-import lang.ast.FunDecl
-import lang.diag.DiagnosticBag
-import lang.parse.Load
-import lang.sema.Check
-import lang.sema.FailOrder
-import lang.sema.Layout
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
-/** 验证 CoreFailOrder 与 surface FailOrder 在样本上给出一致的 violation。 */
+/** 验证 CoreFailOrder 在样本上的 violation。 */
 class CoreFailOrderTest {
-    private val samples = listOf(
-        """
-        struct Cursor { p: i32 }
-        enum Err { bad }
-        fun badWrite(var c: Cursor) -> i32 or Err {
-            c.p = 1
-            fail bad
-        }
-        act main -> i32 { return 0 }
-        """.trimIndent(),
-        """
-        struct Cursor { p: i32 }
-        enum Err { bad }
-        fun ok(var c: Cursor) -> i32 or Err {
-            c.p = 1
-            return 0
-        }
-        act main -> i32 { return 0 }
-        """.trimIndent(),
-        """
-        struct Cursor { p: i32 }
-        enum Err { bad }
-        fun none(var c: Cursor) -> i32 or Err {
-            return 0
-        }
-        act main -> i32 { return 0 }
-        """.trimIndent(),
-        """
-        struct Cursor { p: i32 }
-        enum Err { bad }
-        fun inner(var c: Cursor) -> i32 or Err {
-            c.p = 1
-            return 0
-        }
-        fun outer(var c: Cursor) -> i32 or Err {
-            inner(c) or 0
-            fail bad
-        }
-        act main -> i32 { return 0 }
-        """.trimIndent(),
-        """
-        struct Cursor { p: i32 }
-        enum Err { bad }
-        fun noParam() -> i32 or Err {
-            fail bad
-        }
-        fun plain(c: Cursor) -> i32 {
-            return 0
-        }
-        act main -> i32 { return 0 }
-        """.trimIndent(),
-    )
+    @Test
+    fun writeThenFailIsViolation() {
+        val core = Compiler().lowerToCore(
+            """
+            struct Cursor {
+                s: string
+                p: i32
+            }
+            enum Err { bad }
+            fun badWrite(var c: Cursor) -> i32 or Err {
+                c.p = 1
+                fail bad
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+
+        assertEquals(true, core.functions.single { it.decl.name == "badWrite" }.failPlanViolation)
+    }
 
     @Test
-    fun coreFailOrderMatchesSurfaceOnSamples() {
-        for (source in samples) {
-            assertEquals(surfaceViolations(source), coreViolations(source), "fail-order mismatch for:\n$source")
-        }
+    fun writeThenSuccessIsNotViolation() {
+        val core = Compiler().lowerToCore(
+            """
+            struct Cursor {
+                s: string
+                p: i32
+            }
+            enum Err { bad }
+            fun ok(var c: Cursor) -> i32 or Err {
+                c.p = 1
+                return 0
+            }
+            fun none(var c: Cursor) -> i32 or Err {
+                return 0
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+
+        assertEquals(false, core.functions.single { it.decl.name == "ok" }.failPlanViolation)
+        assertEquals(false, core.functions.single { it.decl.name == "none" }.failPlanViolation)
     }
 
-    private fun surfaceViolations(source: String): Map<String, Boolean?> {
-        val diagnostics = DiagnosticBag()
-        val program = Load.load(source, "<core-failorder-test>", diagnostics)
-        diagnostics.check()
-        Check(diagnostics).check(program)
-        diagnostics.check()
-        val layout = Layout(program)
-        val plans = FailOrder(program, layout.flat + layout.flatEnums).analyze()
-        return program.decls.filterIsInstance<FunDecl>().associate { it.name to plans[it]?.violation }
+    @Test
+    fun passingVarObjectParamCountsAsWrite() {
+        val core = Compiler().lowerToCore(
+            """
+            struct Cursor {
+                s: string
+                p: i32
+            }
+            enum Err { bad }
+            fun inner(var c: Cursor) -> i32 or Err {
+                c.p = 1
+                return 0
+            }
+            fun outer(var c: Cursor) -> i32 or Err {
+                inner(c) or 0
+                fail bad
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+
+        assertEquals(false, core.functions.single { it.decl.name == "inner" }.failPlanViolation)
+        assertEquals(true, core.functions.single { it.decl.name == "outer" }.failPlanViolation)
     }
 
-    private fun coreViolations(source: String): Map<String, Boolean?> =
-        Compiler().lowerToCore(source).functions.associate { it.decl.name to it.failPlanViolation }
+    @Test
+    fun functionsWithoutVarObjectParamHaveNoPlan() {
+        val core = Compiler().lowerToCore(
+            """
+            struct Cursor {
+                s: string
+                p: i32
+            }
+            enum Err { bad }
+            fun noParam() -> i32 or Err {
+                fail bad
+            }
+            fun plain(c: Cursor) -> i32 {
+                return 0
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+
+        assertNull(core.functions.single { it.decl.name == "noParam" }.failPlanViolation)
+        assertNull(core.functions.single { it.decl.name == "plain" }.failPlanViolation)
+    }
 }

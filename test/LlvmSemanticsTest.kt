@@ -3,7 +3,7 @@ package lang
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** 默认 LLVM 后端的端到端语义覆盖，不依赖 C 后端作为期望值来源。 */
+/** LLVM 后端的端到端语义覆盖。 */
 class LlvmSemanticsTest {
     private fun runs(src: String, expected: String) {
         assertEquals(expected, LlvmTestSupport.run(src))

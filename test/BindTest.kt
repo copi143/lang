@@ -1,7 +1,6 @@
 package lang
 
 import lang.diag.CompileError
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -32,7 +31,7 @@ class BindTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("mut 不能和 val/var 别名") })
     }
 
@@ -46,7 +45,7 @@ class BindTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("不能把 COW 引用变成 mut") })
     }
 
@@ -60,7 +59,7 @@ class BindTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("只读") })
     }
 
@@ -89,7 +88,7 @@ class BindTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("只读") })
     }
 
@@ -104,7 +103,7 @@ class BindTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("mut 不能和 val/var 别名") })
     }
 
@@ -139,9 +138,8 @@ class BindTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("rt_cow" !in c.substringAfter("int32_t fn_main"))
-        assertTrue("v_a.x = 3;" in c)
+        val ir = Compiler().emitLlvm(src)
+        assertTrue("@rt_cow" !in ir.substringAfter("@fn_main"))
         assertEquals("1\n3\n", runProgram(src))
     }
 

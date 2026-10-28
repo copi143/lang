@@ -1,7 +1,6 @@
 package lang
 
 import lang.diag.CompileError
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -38,7 +37,7 @@ class ErrorHandlingTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("必须用 or 处理错误") })
     }
 
@@ -50,7 +49,7 @@ class ErrorHandlingTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("or 只能用于 T or E") })
     }
 
@@ -114,7 +113,7 @@ class ErrorHandlingTest : LangTest() {
             fun f() -> i32 or Err { fail }
             act main -> i32 { return 0 }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("裸 fail") })
     }
 

@@ -1,7 +1,6 @@
 package lang
 
 import lang.diag.CompileError
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -17,7 +16,7 @@ class EffectTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("fun 不能调用 act") })
     }
 
@@ -30,7 +29,7 @@ class EffectTest : LangTest() {
                 return a.x
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("fun 里不能使用 mut") })
     }
 
@@ -60,7 +59,7 @@ class EffectTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("函数调用结果未被使用") })
     }
 
@@ -76,7 +75,7 @@ class EffectTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("表达式结果未被使用") })
     }
 

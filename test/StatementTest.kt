@@ -1,7 +1,6 @@
 package lang
 
 import lang.diag.CompileError
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -33,7 +32,7 @@ class StatementTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("break 只能用在循环里") })
     }
 

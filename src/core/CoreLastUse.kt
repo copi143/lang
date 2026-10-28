@@ -8,13 +8,13 @@ import lang.sema.isObjType
 import java.util.IdentityHashMap
 
 /**
- * Core 上的末次使用分析，对应 surface 的 LastUse。
+ * Core AST 上的末次使用分析。
  *
  * 两遍实现：
  *  1. 前向解析：按 Check 相同的作用域规则给每个绑定定义一个 id，记录每个使用的解析结果
  *  2. 后向活性：move 位点 = 对象类型的 CoreNameExpr，其绑定在此之后不再活跃
  *
- * 限制与 surface 版本一致：循环体内不产生 move；源必须是本地绑定。
+ * 限制：循环体内不产生 move；源必须是本地绑定。
  */
 class CoreLastUse(private val program: CoreProgram) {
     private val funDecls = program.functions.associateBy { it.decl.name }

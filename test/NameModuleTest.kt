@@ -48,8 +48,8 @@ class NameModuleTest : LangTest() {
             }
         """.trimIndent()
         assertEquals("42\n2\n", runProgram(src))
-        val c = Compiler().emitC(src)
-        assertTrue("Read" !in c.substringAfter("int32_t fn_f"))
+        val ir = Compiler().emitLlvm(src)
+        assertTrue("Read" !in ir)
     }
 
     @Test
@@ -61,7 +61,7 @@ class NameModuleTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("标记只能用 val") })
     }
 
@@ -98,7 +98,7 @@ class NameModuleTest : LangTest() {
             use "nope.lang"
             act main -> i32 { return 0 }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitC(src, "examples/user.lang") }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src, "examples/user.lang") }
         assertTrue(err.diagnostics.any { it.message.contains("找不到文件") })
     }
 
@@ -115,7 +115,7 @@ act main -> i32 { return 0 }
 """
         )
         val a = dir.resolve("a.lang")
-        val err = assertFailsWith<CompileError> { Compiler().emitC(a.toFile().readText(), a.toString()) }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(a.toFile().readText(), a.toString()) }
         assertTrue(err.diagnostics.any { it.message.contains("循环导入") })
     }
 

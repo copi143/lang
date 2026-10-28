@@ -30,7 +30,7 @@ data class CoreFunction(
     /** 由 CoreUniq 在 Core 上填充；默认空表示尚未分析或无优化点。 */
     val normal: CoreFnAnalysis = CoreFnAnalysis(emptySet(), emptySet()),
     val unique: CoreFnAnalysis? = null,
-    /** FailOrder 的 violation；null 表示没有该函数的回滚计划。 */
+    /** CoreFailOrder 的 violation；null 表示没有该函数的回滚计划。 */
     val failPlanViolation: Boolean? = null,
 )
 

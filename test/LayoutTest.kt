@@ -1,23 +1,19 @@
 package lang
 
-import lang.diag.CompileError
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-/** 值布局：flat struct/enum 的拆箱条件与 C 代码级证据。 */
+/** 值布局：flat struct/enum 的拆箱条件与 LLVM IR 证据。 */
 class LayoutTest : LangTest() {
     @Test
     fun primitivesAreUnboxed() {
-        val c = Compiler().emitC(java.io.File("examples/cow.lang").readText())
-        assertTrue("rt_box_i32" !in c)
-        assertTrue("rt_cow" in c)
-        assertTrue("int32_t" in c)
-        val fn = c.substringAfter("fn_main").substringBefore("\nint main")
-        val afterReturn = fn.substringAfterLast("return 0;")
-        assertTrue("rt_release" !in afterReturn)
+        val ir = Compiler().emitLlvm(java.io.File("examples/cow.lang").readText())
+        assertTrue("rt_box_i32" !in ir)
+        assertTrue("@rt_cow" in ir)
+        assertTrue("i32" in ir)
+        val main = ir.substringAfter("define i32 @fn_main()").substringBefore("\n}")
+        assertTrue("@rt_release" !in main)
     }
 
     @Test
@@ -36,14 +32,15 @@ class LayoutTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("typedef struct Point {" in c)
-        assertTrue("rt_new_record" !in c.substringAfter("int32_t fn_main(void) {"))
-        val move = c.substringAfter("void fn_move(Point* p_p, int32_t v_dx) {").substringBefore("\n}")
-        assertTrue("rt_retain" !in move)
-        assertTrue("rt_clone" !in move)
-        assertTrue("rt_cow" !in move)
-        assertTrue("*p_p = v_p;" in move)
+        val ir = Compiler().emitLlvm(src)
+        assertTrue("%Flat_Point = type { i32, i32 }" in ir)
+        val main = ir.substringAfter("define i32 @fn_main()").substringBefore("\n}")
+        assertTrue("@rt_new_record" !in main)
+        val move = ir.substringAfter("define void @fn_move(").substringBefore("\n}")
+        assertTrue("@rt_retain" !in move)
+        assertTrue("@rt_clone" !in move)
+        assertTrue("@rt_cow" !in move)
+        assertTrue("store %Flat_Point" in move)
         assertEquals("13\n11\n", runProgram(src))
     }
 
@@ -64,8 +61,9 @@ class LayoutTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("Res_Point_i32" in c)
+        val ir = Compiler().emitLlvm(src)
+        assertTrue("%Flat_Point" in ir)
+        assertTrue("%Res_" in ir)
         assertEquals("6\n9\n", runProgram(src))
     }
 
@@ -78,9 +76,9 @@ class LayoutTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("typedef struct Inner {" !in c)
-        assertTrue("typedef struct Outer {" !in c)
+        val ir = Compiler().emitLlvm(src)
+        assertTrue("%Flat_Inner" !in ir)
+        assertTrue("%Flat_Outer" !in ir)
     }
 
     @Test
@@ -92,8 +90,8 @@ class LayoutTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("typedef struct Point {" !in c)
+        val ir = Compiler().emitLlvm(src)
+        assertTrue("%Flat_Point" !in ir)
     }
 
     @Test
@@ -106,8 +104,8 @@ class LayoutTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("typedef struct Big {" !in c)
+        val ir = Compiler().emitLlvm(src)
+        assertTrue("%Flat_Big" !in ir)
         assertEquals("9\n", runProgram(src))
     }
 
@@ -145,9 +143,9 @@ class LayoutTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("fn_apply(int32_t v_op, int32_t v_a)" in c)
-        assertTrue("rt_new_record" !in c.substringAfter("Res_i32_i32 fn_apply"))
+        val ir = Compiler().emitLlvm(src)
+        assertTrue("@fn_apply(i32" in ir)
+        assertTrue("@rt_new_record" !in ir.substringAfter("define %Res_0 @fn_apply").substringBefore("\n}"))
         assertEquals("11\n9\n", runProgram(src))
     }
 
@@ -167,8 +165,8 @@ class LayoutTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val c = Compiler().emitC(src)
-        assertTrue("rt_new_record" in c)
+        val ir = Compiler().emitLlvm(src)
+        assertTrue("@rt_new_record" in ir)
         assertEquals("42\n0\n", runProgram(src))
     }
 

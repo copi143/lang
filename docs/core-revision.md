@@ -526,4 +526,4 @@ act main() -> i32 {
 - [C1] C++ Core Guidelines，R.1 与资源管理：https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-raii
 - [E1] Koka Book，2.1–2.5（小核心、效果类型、Perceus）：https://koka-lang.github.io/koka/doc/book.html#why-mingen
 
-本地依据：`example.g4`、`src/main/antlr/Lang.g4`、`docs/language-design.md`、`docs/lambda.md`、`parse/Load.kt` 及此前审阅的 Check/Layout/Uniq/FailOrder/CEmitter/运行时代码。
+本地依据：`example.g4`、`src/main/antlr/Lang.g4`、`docs/language-design.md`、`docs/lambda.md`、`parse/Load.kt` 及此前审阅的 Check/Layout/运行时代码。
