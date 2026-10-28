@@ -1,0 +1,269 @@
+package lang.core
+
+import lang.ast.BindKind
+import lang.ast.Capture
+import lang.ast.Color
+import lang.ast.Decl
+import lang.ast.FunDecl
+import lang.ast.Pattern
+import lang.ast.SemaType
+import lang.diag.Span
+import lang.ast.Symbol
+import lang.ast.TypeAst
+
+/**
+ * 去糖后的核心 AST。
+ *
+ * 顶层声明仍复用 surface AST 的声明节点；函数体统一转换成这里的 CoreBlock。
+ * 当前阶段保留 for/if 表达式/match/or/lambda 等高层节点，后续可以继续下降到更小的核心。
+ */
+data class CoreProgram(
+    val decls: List<Decl>,
+    val functions: List<CoreFunction>,
+    val flat: Set<String> = emptySet(),
+    val flatEnums: Set<String> = emptySet(),
+)
+
+data class CoreFunction(
+    val decl: FunDecl,
+    val body: CoreBlock,
+    /** 由 CoreUniq 在 Core 上填充；默认空表示尚未分析或无优化点。 */
+    val normal: CoreFnAnalysis = CoreFnAnalysis(emptySet(), emptySet()),
+    val unique: CoreFnAnalysis? = null,
+    /** FailOrder 的 violation；null 表示没有该函数的回滚计划。 */
+    val failPlanViolation: Boolean? = null,
+)
+
+/** skip/uniqueCalls 使用 IdentityHashMap 语义的集合，节点身份必须来自同一棵 CoreBlock。 */
+data class CoreFnAnalysis(
+    val skip: Set<CoreAssignStmt>,
+    val uniqueCalls: Set<CoreCallExpr>,
+)
+
+sealed interface CoreNode {
+    val span: Span
+}
+
+data class CoreBlock(val stmts: List<CoreStmt>, override val span: Span) : CoreNode
+
+sealed interface CoreStmt : CoreNode
+
+data class CoreBindStmt(
+    val kind: BindKind,
+    val name: String,
+    val type: TypeAst?,
+    val value: CoreExpr,
+    override val span: Span,
+) : CoreStmt
+
+data class CoreAssignStmt(
+    val target: CoreLValue,
+    val value: CoreExpr,
+    override val span: Span,
+) : CoreStmt
+
+data class CoreIfStmt(
+    val cond: CoreExpr,
+    val thenBlock: CoreBlock,
+    val elseBlock: CoreBlock?,
+    override val span: Span,
+) : CoreStmt
+
+data class CoreWhileStmt(
+    val cond: CoreExpr,
+    val body: CoreBlock,
+    override val span: Span,
+) : CoreStmt
+
+data class CoreForStmt(
+    val name: String,
+    val start: CoreExpr,
+    val end: CoreExpr?,
+    val body: CoreBlock,
+    override val span: Span,
+) : CoreStmt
+
+data class CoreReturnStmt(val value: CoreExpr?, override val span: Span) : CoreStmt
+data class CoreLeaveStmt(val value: CoreExpr?, override val span: Span) : CoreStmt
+data class CoreBreakStmt(override val span: Span) : CoreStmt
+
+data class CoreExprStmt(val expr: CoreExpr, override val span: Span) : CoreStmt
+
+sealed interface CoreLValue : CoreNode
+
+data class CoreNameLValue(
+    val name: String,
+    val symbol: Symbol?,
+    override val span: Span,
+) : CoreLValue
+
+data class CoreFieldLValue(
+    val receiver: CoreLValue,
+    val field: String,
+    override val span: Span,
+) : CoreLValue
+
+data class CoreIndexLValue(
+    val receiver: CoreLValue,
+    val index: CoreExpr,
+    override val span: Span,
+) : CoreLValue
+
+data class CoreDerefLValue(val expr: CoreExpr, override val span: Span) : CoreLValue
+
+sealed class CoreExpr : CoreNode {
+    abstract val type: SemaType
+}
+
+data class CoreIntLit(
+    val value: Long,
+    val tag: String?,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreFloatLit(
+    val value: Double,
+    val tag: String?,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreStringLit(
+    val value: String,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreCharLit(
+    val value: Int,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreBoolLit(
+    val value: Boolean,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreNameExpr(
+    val name: String,
+    val symbol: Symbol?,
+    override val type: SemaType,
+    /** CoreLastUse 判定该使用点可以移走对象；只对 Obj 表示有意义。 */
+    var move: Boolean = false,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreBinaryExpr(
+    val op: lang.ast.BinOp,
+    val left: CoreExpr,
+    val right: CoreExpr,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreUnaryMinus(
+    val inner: CoreExpr,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreCastExpr(
+    val inner: CoreExpr,
+    val target: TypeAst,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreFieldExpr(
+    val receiver: CoreExpr,
+    val field: String,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreIndexExpr(
+    val receiver: CoreExpr,
+    val index: CoreExpr,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreCallExpr(
+    val callee: CoreExpr,
+    val args: List<CoreExpr>,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreNewExpr(
+    val typeName: String,
+    val fields: List<Pair<String, CoreExpr>>,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreMatchExpr(
+    val scrutinee: CoreExpr,
+    val arms: List<CoreMatchArm>,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreMatchArm(
+    val pattern: Pattern,
+    val result: CoreExpr,
+    override val span: Span,
+) : CoreNode
+
+data class CoreCatchExpr(
+    val left: CoreExpr,
+    val right: CoreExpr,
+    override val type: SemaType,
+    override val span: Span,
+    val errBind: String? = null,
+) : CoreExpr()
+
+data class CoreIfExpr(
+    val cond: CoreExpr,
+    val thenBlock: CoreBlock,
+    val elseBlock: CoreBlock?,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreBlockExpr(
+    val block: CoreBlock,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreFailExpr(
+    val value: CoreExpr?,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+data class CoreLambdaExpr(
+    val params: List<Pair<String, TypeAst>>,
+    val body: CoreBlock,
+    val tailExpr: CoreExpr?,
+    override val type: SemaType,
+    override val span: Span,
+    val inferredRetType: SemaType,
+    val inferredColor: Color,
+    val inferredFunType: SemaType.Fun?,
+    val captures: List<Capture>,
+    val returnTarget: FunDecl?,
+    val hasNonLocalExit: Boolean,
+) : CoreExpr()
+
+data class CoreResultExpr(
+    val qualifier: String,
+    val variant: String,
+    val args: List<CoreExpr>,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()

@@ -282,6 +282,7 @@ class LlvmModule(moduleName: String) : AutoCloseable {
 }
 
 // 常用整数/浮点比较谓词，避免在 emitter 中反复散落魔法数字。
+@Suppress("ConstPropertyName")
 object LlvmPred {
     const val IntEq = LLVMCore.LLVMIntEQ
     const val IntNe = LLVMCore.LLVMIntNE

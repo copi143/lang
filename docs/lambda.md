@@ -161,6 +161,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 - `test/LambdaTest.kt` 覆盖语法、类型、捕获、颜色、存储、返回、`leave`、非局部 `return`/`fail` 与诊断拒绝；`test/LlvmNonLocalExitTest.kt` 覆盖 LLVM 后端的非局部出口清理、目标 `var` 参数提交/回滚，以及被展开的中间函数不提交 `var` 写回；`test/ResultTest.kt` 覆盖立即处理契约随函数值保留。
 - `test/LlvmEndToEndTest.kt` 使用固定期望输出运行全部示例；`test/LlvmIrTest.kt` 检查 Unit 返回、闭包 ABI、非局部传播和 flat struct 等 IR 结构；`test/LlvmSemanticsTest.kt` 补充不依赖 C 后端的 LLVM 端到端语义用例。C 示例差分只在 `-Dlang.cDiff=1` 时运行。
 - `test/LlvmSanitizerTest.kt` 用 LLVM ASan pass 插桩 IR，再链接 gcc 的 ASan 运行时，覆盖全部示例以及 COW、可失败 `var` 回滚、Result/`or`/`match`、闭包捕获和非局部出口；缺少 `opt`/clang/gcc ASan 工具链时跳过。`or` 的所选载荷所有权归属表达式结果，Obj/Res 结果会在使用点释放，避免成功值和 fallback 泄漏。
+- `test/CoreAstTest.kt` 检查 surface AST 到 Core AST 的去糖边界、lambda 元数据/捕获保留、声明与函数体分离、CoreLastUse 的 move 判定，以及 CoreCheck 对未解析名字的拒绝；`test/CoreLastUseTest.kt` / `test/CoreFailOrderTest.kt` / `test/CoreUniqTest.kt` 对比 Core 与 surface 分析结果。LLVM 后端只消费 Core 并运行 CoreLastUse/CoreFailOrder/CoreUniq，C 后端仍走 surface AST 和 surface LastUse/FailOrder/Uniq。整体流程见 [Core AST 与去糖](core-ast.md)。
 
 ## 实现状态
 

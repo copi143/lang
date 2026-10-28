@@ -78,6 +78,8 @@ lambda 与函数值已实现核心子集：函数类型语法、具名函数值�
 
 后端状态：LLVM 是默认、主要维护和测试基准；C 后端已降级为实验性对照实现，只用于调试或显式差分，不保证与 LLVM 在后端边界行为上完全一致。默认测试不再以 C 输出作为期望值，示例使用固定期望输出；需要运行 C 示例差分时使用 `-Dlang.cDiff=1`。`test/LlvmSanitizerTest.kt` 通过 LLVM ASan pass 与 gcc ASan 运行时检查全部示例及关键所有权路径的内存安全，工具链缺失时跳过。
 
+中间层状态：函数体在 surface Check 和声明级布局之后进入独立的 Core AST（`src/core/CoreAst.kt`），由 `Desugar` 去掉括号/`wrap` 等纯表达式包装，`CoreLastUse` / `CoreFailOrder` / `CoreUniq` 在 Core 上重新执行末次使用、失败回滚和唯一性分析，`CoreCheck` 验证内部不变量，LLVM 后端只消费 Core；C 后端继续消费 surface AST 和 surface 分析。当前 Core 仍保留 `for`、`if` 表达式、`match`、`or` 和 lambda 等高层节点，后续可继续下降，详见 [Core AST 与去糖](core-ast.md)。
+
 编译诊断带类别与严重级别：输出格式为 `行:列: 类别: 消息`，类别有语法、名称、类型、效果、错误处理（or/Result/fail/wrap）、别名（val/var/mut/COW/写回）、字符（char/string 标量模型）、未实现（核心子集限制）八种；所有现有诊断都是错误，`Warning` 级别通道已预留，待出现值得降级成 lint 的检查后再引入。
 
 已实现的 use 装载包括相对路径、重复导入去重、循环检测及忽略依赖文件 main；字符/字符串已按标量语义定案并实现（`char` 为标量值，`string` 的 `len`/下标/迭代以标量为单位，字节访问经由 `bytes()` 副本，`chr`/`str`/`is_ascii` 显式构造与判断，非法编码一律 trap），相关测试见 [字符与字符串操作](char-ops.md)；mark 已有运行时擦除和只能 val 使用的测试。

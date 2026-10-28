@@ -1,5 +1,11 @@
 package lang
 
+import lang.core.CoreCheck
+import lang.core.CoreFailOrder
+import lang.core.CoreLastUse
+import lang.core.CoreProgram
+import lang.core.CoreUniq
+import lang.core.Desugar
 import lang.diag.CompileError
 import lang.diag.DiagnosticBag
 import lang.emit.CEmitter
@@ -24,6 +30,12 @@ class Compiler {
         val flatEnums: Set<String>,
     )
 
+    private class PreparedCore(
+        val program: lang.ast.Program,
+        val flat: Set<String>,
+        val flatEnums: Set<String>,
+    )
+
     private fun prepare(source: String, fileName: String): Prepared {
         val diagnostics = DiagnosticBag()
         val program = Load.load(source, fileName, diagnostics)
@@ -44,14 +56,48 @@ class Compiler {
         )
     }
 
+    /** LLVM/Core 路径只需要声明级布局；LastUse/Uniq/FailOrder 都在 Core 上重新分析。 */
+    private fun prepareCore(source: String, fileName: String): PreparedCore {
+        val diagnostics = DiagnosticBag()
+        val program = Load.load(source, fileName, diagnostics)
+        diagnostics.check()
+        Check(diagnostics).check(program)
+        diagnostics.check()
+        val layout = Layout(program)
+        return PreparedCore(program, layout.flat, layout.flatEnums)
+    }
+
     fun emitC(source: String, fileName: String = "<src>"): String {
         val p = prepare(source, fileName)
         return CEmitter(p.program, p.analysis, p.moves, p.failPlans, p.flat, p.flatEnums).emit()
     }
 
+    /** 去糖并检查 Core AST，供后端和 Core 结构测试使用。 */
+    fun lowerToCore(source: String, fileName: String = "<src>"): CoreProgram {
+        val p = prepareCore(source, fileName)
+        var core = Desugar(p.program, p.flat, p.flatEnums).lower()
+        CoreLastUse(core).analyze()
+        val violations = CoreFailOrder(core).analyze()
+        core = core.copy(
+            functions = core.functions.map { funDecl ->
+                funDecl.copy(failPlanViolation = violations[funDecl])
+            },
+        )
+        val uniq = CoreUniq(core).analyze()
+        core = core.copy(
+            functions = core.functions.map { funDecl ->
+                funDecl.copy(
+                    normal = uniq.normal.getValue(funDecl),
+                    unique = uniq.unique[funDecl],
+                )
+            },
+        )
+        CoreCheck(core).check()
+        return core
+    }
+
     fun emitLlvm(source: String, fileName: String = "<src>"): String {
-        val p = prepare(source, fileName)
-        return LlvmEmitter(p.program, p.analysis, p.moves, p.failPlans, p.flat, p.flatEnums).emit()
+        return LlvmEmitter(lowerToCore(source, fileName)).emit()
     }
 
     fun compileToBinary(

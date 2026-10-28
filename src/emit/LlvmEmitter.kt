@@ -1,9 +1,81 @@
 package lang.emit
 
-import lang.ast.*
+import lang.ast.ActType
+import lang.ast.BinOp
+import lang.ast.BindKind
+import lang.ast.BuiltinType
+import lang.ast.Capture
+import lang.ast.Color
+import lang.ast.ConstSymbol
+import lang.ast.Decl
+import lang.ast.DefConstDecl
+import lang.ast.EnumDecl
+import lang.ast.FunDecl
+import lang.ast.FunSymbol
+import lang.ast.FunType
+import lang.ast.IntPattern
+import lang.ast.LocalSymbol
+import lang.ast.MarkDecl
+import lang.ast.NamePattern
+import lang.ast.NamedType
+import lang.ast.OrType
+import lang.ast.promoteCompare
+import lang.ast.Param
+import lang.ast.ParamSymbol
+import lang.ast.ParenType
+import lang.ast.Pattern
+import lang.ast.ResultPattern
+import lang.ast.SemaType
+import lang.ast.SliceType
+import lang.diag.Span
+import lang.ast.StructDecl
+import lang.ast.Symbol
+import lang.ast.TypeAst
+import lang.ast.VariantSymbol
+import lang.ast.WildcardPattern
+import lang.core.CoreAssignStmt as AssignStmt
+import lang.core.CoreBinaryExpr as BinaryExpr
+import lang.core.CoreBindStmt as BindStmt
+import lang.core.CoreBlock as Block
+import lang.core.CoreBlockExpr as BlockExpr
+import lang.core.CoreBoolLit as BoolLit
+import lang.core.CoreBreakStmt as BreakStmt
+import lang.core.CoreCallExpr as CallExpr
+import lang.core.CoreCastExpr as CastExpr
+import lang.core.CoreCatchExpr as CatchExpr
+import lang.core.CoreCharLit as CharLit
+import lang.core.CoreDerefLValue as DerefLValue
+import lang.core.CoreExpr as Expr
+import lang.core.CoreExprStmt as ExprStmt
+import lang.core.CoreFailExpr as FailExpr
+import lang.core.CoreFieldExpr as FieldExpr
+import lang.core.CoreFieldLValue as FieldLValue
+import lang.core.CoreFloatLit as FloatLit
+import lang.core.CoreFnAnalysis
+import lang.core.CoreForStmt as ForStmt
+import lang.core.CoreFunction
+import lang.core.CoreIfExpr as IfExpr
+import lang.core.CoreIfStmt as IfStmt
+import lang.core.CoreIndexExpr as IndexExpr
+import lang.core.CoreIndexLValue as IndexLValue
+import lang.core.CoreIntLit as IntLit
+import lang.core.CoreLambdaExpr as LambdaExpr
+import lang.core.CoreLeaveStmt as LeaveStmt
+import lang.core.CoreLValue as LValue
+import lang.core.CoreMatchArm as MatchArm
+import lang.core.CoreMatchExpr as MatchExpr
+import lang.core.CoreNameExpr as NameExpr
+import lang.core.CoreNameLValue as NameLValue
+import lang.core.CoreNewExpr as NewExpr
+import lang.core.CoreNode as Node
+import lang.core.CoreProgram
+import lang.core.CoreResultExpr as ResultExpr
+import lang.core.CoreReturnStmt as ReturnStmt
+import lang.core.CoreStmt as Stmt
+import lang.core.CoreStringLit as StringLit
+import lang.core.CoreUnaryMinus as UnaryMinus
+import lang.core.CoreWhileStmt as WhileStmt
 import org.lwjgl.llvm.LLVMCore
-import lang.sema.FailOrder
-import lang.sema.Uniq
 import lang.sema.resultParts
 import lang.sema.unwrapTypeAst
 import java.util.IdentityHashMap
@@ -17,14 +89,10 @@ import java.util.IdentityHashMap
  * - 非局部 return/fail 不用 setjmp/longjmp，而是设置目标帧的 pending 值，
  *   调用点检查 pending 并沿调用链显式返回零值，目标帧消费后返回真实结果。
  */
-class LlvmEmitter(
-    private val program: Program,
-    private val analysis: Uniq.Result,
-    private val moves: Set<NameExpr> = emptySet(),
-    private val failPlans: Map<FunDecl, FailOrder.Plan> = emptyMap(),
-    private val flat: Set<String> = emptySet(),
-    private val flatEnums: Set<String> = emptySet(),
-) {
+class LlvmEmitter(private val program: CoreProgram) {
+    private val flat = program.flat
+    private val flatEnums = program.flatEnums
+
     private enum class Repr { I32, I64, U8, F64, Bool, Char, Obj, Unit, Res, Flat }
 
     private data class V(
@@ -102,6 +170,7 @@ class LlvmEmitter(
     private val variantInfo = mutableMapOf<String, Triple<String, Int, Boolean>>()
     private val constI32 = mutableMapOf<String, Long>()
     private val funDecls = mutableMapOf<String, FunDecl>()
+    private val coreFuns = IdentityHashMap<FunDecl, CoreFunction>()
     private val markNames = mutableSetOf<String>()
 
     private val lambdas = mutableListOf<LambdaInfo>()
@@ -131,7 +200,7 @@ class LlvmEmitter(
     private var currentNlType: Long = 0L
     private var currentRetType: SemaType = SemaType.Unit
     private var failable = false
-    private var curAnalysis = Uniq.FnAnalysis(emptySet(), emptySet())
+    private var curAnalysis = CoreFnAnalysis(emptySet(), emptySet())
     private var currentAssign: AssignStmt? = null
 
     private var varObjParams = listOf<Param>()
@@ -191,20 +260,21 @@ class LlvmEmitter(
 
                 is DefConstDecl -> {
                     val v = decl.value
-                    if (v is IntLit) constI32[decl.name] = v.value
+                    if (v is lang.ast.IntLit) constI32[decl.name] = v.value
                 }
 
-                is FunDecl -> funDecls[decl.name] = decl
                 is MarkDecl -> markNames += decl.name
                 else -> Unit
             }
         }
         registerTypes()
-        for (decl in program.decls) {
-            if (decl is FunDecl) collectNode(decl.body)
+        for (coreFun in program.functions) {
+            funDecls[coreFun.decl.name] = coreFun.decl
+            coreFuns[coreFun.decl] = coreFun
+            collectNode(coreFun.body)
         }
-        for (decl in program.decls) {
-            if (decl is FunDecl) collectFunctionRefs(decl.body)
+        for (coreFun in program.functions) {
+            collectFunctionRefs(coreFun.body)
         }
     }
 
@@ -304,9 +374,7 @@ class LlvmEmitter(
             }
 
             is ResultExpr -> node.args.forEach(::collectNode)
-            is WrapExpr -> collectNode(node.inner)
             is FailExpr -> node.value?.let(::collectNode)
-            is GroupExpr -> collectNode(node.inner)
             is NameLValue -> Unit
             is FieldLValue -> collectNode(node.receiver)
             is IndexLValue -> {
@@ -385,8 +453,6 @@ class LlvmEmitter(
         fun walk(e: Expr) {
             visit(e)
             when (e) {
-                is GroupExpr -> walk(e.inner)
-                is WrapExpr -> walk(e.inner)
                 is ResultExpr -> e.args.forEach(::walk)
                 is UnaryMinus -> walk(e.inner)
                 is CastExpr -> walk(e.inner)
@@ -683,9 +749,10 @@ class LlvmEmitter(
     }
 
     private fun declareFunctions() {
-        for (decl in program.decls.filterIsInstance<FunDecl>()) {
+        for (coreFun in program.functions) {
+            val decl = coreFun.decl
             normalFns[decl] = m.addFunction("fn_${decl.name}", funType(decl))
-            if (analysis.unique.containsKey(decl)) {
+            if (coreFun.unique != null) {
                 uniqueFns[decl] = m.addFunction("fn_${decl.name}_uq", funType(decl))
             }
         }
@@ -695,10 +762,11 @@ class LlvmEmitter(
     }
 
     private fun emitFunctions() {
-        for (decl in program.decls.filterIsInstance<FunDecl>()) {
-            val cloneEntry = failableOf(decl) && failPlans[decl]?.violation != false
-            emitFun(decl, normalFns.getValue(decl), analysis.normal.getValue(decl), cloneEntry)
-            analysis.unique[decl]?.let { emitFun(decl, uniqueFns.getValue(decl), it, cloneAtEntry = false) }
+        for (coreFun in program.functions) {
+            val decl = coreFun.decl
+            val cloneEntry = failableOf(decl) && coreFun.failPlanViolation != false
+            emitFun(coreFun, normalFns.getValue(decl), coreFun.normal, cloneEntry)
+            coreFun.unique?.let { emitFun(coreFun, uniqueFns.getValue(decl), it, cloneAtEntry = false) }
         }
         for (info in lambdas) {
             emitDrop(info)
@@ -713,7 +781,8 @@ class LlvmEmitter(
 
     // ----------------------------------------------------------- function body
 
-    private fun emitFun(decl: FunDecl, fn: Long, fnAnalysis: Uniq.FnAnalysis, cloneAtEntry: Boolean) {
+    private fun emitFun(coreFun: CoreFunction, fn: Long, fnAnalysis: CoreFnAnalysis, cloneAtEntry: Boolean) {
+        val decl = coreFun.decl
         val saved = saveState()
         currentFn = fn
         currentFnType = funType(decl)
@@ -742,7 +811,7 @@ class LlvmEmitter(
         currentNl.let { if (it != 0L) m.store(zero(currentNlType), it) }
         initValueParams(decl)
         initInoutParams(decl, cloneAtEntry)
-        emitBlock(decl.body, isFunBody = true)
+        emitBlock(coreFun.body, isFunBody = true)
         if (!m.isTerminated()) emitNormalFallthrough()
         restoreState(saved)
     }
@@ -758,7 +827,7 @@ class LlvmEmitter(
         currentNlType = 0
         currentRetType = info.funType.ret
         failable = info.targetFun?.let(::failableOf) ?: false
-        curAnalysis = Uniq.FnAnalysis(emptySet(), emptySet())
+        curAnalysis = CoreFnAnalysis(emptySet(), emptySet())
         varObjParams = emptyList()
         varFlatParams = emptyList()
         varScalarParams = emptyList()
@@ -810,7 +879,7 @@ class LlvmEmitter(
         currentNlType = 0
         currentRetType = semaOrUnit(decl.returnType)
         failable = failableOf(decl)
-        curAnalysis = Uniq.FnAnalysis(emptySet(), emptySet())
+        curAnalysis = CoreFnAnalysis(emptySet(), emptySet())
         varObjParams = emptyList()
         varFlatParams = emptyList()
         varScalarParams = emptyList()
@@ -836,7 +905,7 @@ class LlvmEmitter(
         val currentNlType: Long,
         val currentRetType: SemaType,
         val failable: Boolean,
-        val curAnalysis: Uniq.FnAnalysis,
+        val curAnalysis: CoreFnAnalysis,
         val varObjParams: List<Param>,
         val varFlatParams: List<Param>,
         val varScalarParams: List<Param>,
@@ -1000,19 +1069,17 @@ class LlvmEmitter(
             is ReturnStmt -> {
                 val value = stmt.value
                 if (currentLambda != null) {
-                    val inner = value?.let { if (it is GroupExpr) it.inner else it }
-                    if (inner is FailExpr) {
-                        val ev = inner.value?.let { emitExpr(it, own = true) }
-                        if (!m.isTerminated()) emitFailExit(ev, inner.value?.type ?: SemaType.Unit)
+                    if (value is FailExpr) {
+                        val ev = value.value?.let { emitExpr(it, own = true) }
+                        if (!m.isTerminated()) emitFailExit(ev, value.value?.type ?: SemaType.Unit)
                     } else {
                         val v = value?.let { emitExpr(it, own = true) }
                         if (!m.isTerminated()) emitNonLocalExit(ok = true, v, value?.type ?: SemaType.Unit)
                     }
                 } else {
-                    val inner = value?.let { if (it is GroupExpr) it.inner else it }
-                    if (inner is FailExpr) {
-                        val ev = inner.value?.let { emitExpr(it, own = true) }
-                        if (!m.isTerminated()) emitFailExit(ev, inner.value?.type ?: SemaType.Unit)
+                    if (value is FailExpr) {
+                        val ev = value.value?.let { emitExpr(it, own = true) }
+                        if (!m.isTerminated()) emitFailExit(ev, value.value?.type ?: SemaType.Unit)
                     } else {
                         val v = value?.let { emitExpr(it, own = true) }
                         if (!m.isTerminated()) emitExit(ok = true, v, value?.type ?: SemaType.Unit)
@@ -1037,8 +1104,6 @@ class LlvmEmitter(
                 val v = emitExpr(stmt.expr, own = true)
                 if (!m.isTerminated() && v.release && !alwaysReturnsExpr(stmt.expr)) releaseValue(v.value, stmt.expr.type)
             }
-
-            is UnsupportedStmt -> Unit
         }
     }
 
@@ -1279,8 +1344,6 @@ class LlvmEmitter(
         }
 
         is NameExpr -> nameExpr(expr, own)
-        is GroupExpr -> emitExpr(expr.inner, own)
-        is WrapExpr -> emitExpr(expr.inner, own)
         is ResultExpr -> {
             val ty = expr.type as SemaType.Or
             val value = emitExpr(expr.args.single(), own = true)
@@ -1328,8 +1391,6 @@ class LlvmEmitter(
             val info = lambdaByExpr[expr] ?: error("Lambda info not found for expression")
             emitClosure(info)
         }
-
-        is UnsupportedExpr -> V(m.constInt(m.i32, 0), Repr.I32, false, SemaType.I32)
     }
 
     private fun emitStrLit(expr: StringLit): V {
@@ -1367,7 +1428,7 @@ class LlvmEmitter(
             return V(loaded, r, true, expr.type)
         }
         if (r != Repr.Obj) return V(loaded, r, false, expr.type)
-        if (own && expr in moves) {
+        if (own && expr.move) {
             m.store(m.constNull(m.ptr), b.addr)
             return V(loaded, Repr.Obj, true, expr.type)
         }
@@ -1980,7 +2041,7 @@ class LlvmEmitter(
             val p = fnDecl?.params?.getOrNull(i)
             if (p != null && isMark(p.type)) return@mapIndexedNotNull null
             if (p != null && isInout(p)) {
-                val n = lang.sema.unwrapName(arg) ?: error("var/mut 实参必须是可寻址绑定")
+                val n = unwrapCoreName(arg) ?: error("var/mut 实参必须是可寻址绑定")
                 val b = binding(n.name)
                 evaluated += V(b.addr, Repr.Obj, false, semaOf(p.type)) to arg
                 b.addr
@@ -2045,12 +2106,17 @@ class LlvmEmitter(
         else -> V(result, repr(ty), repr(ty) == Repr.Obj || repr(ty) == Repr.Res, ty)
     }
 
+    private fun unwrapCoreName(expr: Expr): NameExpr? = when (expr) {
+        is NameExpr -> expr
+        else -> null
+    }
+
     private fun borrowArg(arg: Expr, p: Param?): V? {
         if (p != null && p.kind != BindKind.Val) return null
         if (repr(arg.type) != Repr.Obj) return null
-        val n = lang.sema.unwrapName(arg) ?: return null
+        val n = unwrapCoreName(arg) ?: return null
         if (n.symbol !is LocalSymbol && n.symbol !is ParamSymbol) return null
-        if (n in moves) return null
+        if (n.move) return null
         val b = binding(n.name)
         return V(m.load(m.ptr, b.addr), Repr.Obj, false, arg.type)
     }
@@ -2448,7 +2514,6 @@ class LlvmEmitter(
         is FailExpr -> true
         is BlockExpr -> alwaysReturns(expr.block)
         is IfExpr -> expr.elseBlock != null && alwaysReturns(expr.thenBlock) && alwaysReturns(expr.elseBlock)
-        is GroupExpr -> alwaysReturnsExpr(expr.inner)
         else -> false
     }
 

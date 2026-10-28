@@ -60,6 +60,10 @@ tasks.test {
     systemProperty("lang.cDiff", System.getProperty("lang.cDiff", "0"))
 }
 
+tasks.withType<Test>().configureEach {
+    outputs.upToDateWhen { false }
+}
+
 tasks.named<Jar>("jar") {
     manifest {
         attributes["Main-Class"] = "lang.MainKt"
