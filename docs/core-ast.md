@@ -18,8 +18,8 @@ Source
   -> Desugar（保留符号/类型/声明级信息）
   -> LowerFor（for -> while + 显式索引）
   -> Anf（let 规范化 / 值流显式化）
-  -> LowerIf（if 表达式 -> 语句 + 临时变量）
-  -> FlattenBranches（if-else 链 -> CoreMultiBranch）
+  -> LowerIf（if 表达式 -> MultiBranch + 临时变量）
+  -> FlattenBranches（嵌套 MultiBranch -> 扁平 MultiBranch）
   -> LowerMatch（match -> CoreMultiBranch）
   -> CoreLastUse（Core 上的末次使用分析）
   -> CoreFailOrder（Core 上的失败回滚分析）
@@ -35,6 +35,7 @@ Source
 - `GroupExpr` -> 内部表达式
 - `WrapExpr` -> 内部表达式（类型检查已经完成，运行时无需额外节点）
 - 函数体从 surface `Block` 转成 `CoreBlock`
+- surface `if` 语句直接转成 `CoreMultiBranch`，Core 中不再存在独立的 `CoreIfStmt`
 - 顶层函数声明、struct/enum/const/mark 声明继续复用 surface 声明和类型节点
 - lambda 的捕获、颜色、返回目标、非局部出口标记复制到 `CoreLambdaExpr`
 
@@ -46,16 +47,16 @@ Source
 
 `src/core/Anf.kt` 做 A-normal form / let 规范化：把函数调用实参、二元/一元运算数、字段/下标基址都拆成显式临时绑定，让求值顺序和值流可见。`&&` / `||` 的右侧保持条件求值，`while` 条件每轮重新求值，不会被错误地提升到循环外。
 
-`src/core/LowerIf.kt` 把表达式形式的 `if` 下降成 `CoreZeroExpr` 初始化 + `CoreIfStmt`，并在分支尾部写入临时变量；`CoreCheck` 会拒绝残留的 `CoreIfExpr`。
+`src/core/LowerIf.kt` 把表达式形式的 `if` 下降成 `CoreZeroExpr` 初始化 + `CoreMultiBranch`，并在分支尾部写入临时变量；`CoreCheck` 会拒绝残留的 `CoreIfExpr`。
 
-`src/core/FlattenBranches.kt` 把连续 `if / else if / else` 合并成统一的 `CoreMultiBranch`：
+`src/core/Desugar.kt` / `src/core/LowerIf.kt` 直接生成 `CoreMultiBranch`；`src/core/FlattenBranches.kt` 只负责把嵌套的多分支链合并成扁平的 `CoreMultiBranch`：
 
 ```kotlin
 data class CoreBranch(val cond: CoreExpr, val block: CoreBlock, val span: Span)
 data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBlock?, val span: Span)
 ```
 
-`match` 也下降成同一个节点；emitter 可以在所有条件都是同一 scrutinee 的 tag 比较时生成 LLVM `switch`，否则生成顺序 `br` 链。`CoreCheck` 会拒绝残留的 `CoreIfStmt`。
+`match` 也下降成同一个节点；emitter 直接按分支顺序生成 `br` 链，未来可以在所有条件都是同一 scrutinee 的 tag 比较时生成 LLVM `switch`。Core 中不再有独立的 `CoreIfStmt` 节点。
 
 `src/core/LowerMatch.kt` 把 `match` 下降成 `CoreMultiBranch`：
 
@@ -78,7 +79,7 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 - `CoreNameExpr` / `CoreNameLValue` 都已完成符号解析
 - `CoreNameExpr.move` 只出现在本地绑定上
 - Core 表达式不再带 `SemaType.Error`
-- 不再残留 `CoreIfExpr` / `CoreForStmt` / `CoreIfStmt` / `CoreMatchExpr`（应分别由 `LowerIf` / `LowerFor` / `FlattenBranches` / `LowerMatch` 处理）
+- 不再残留 `CoreIfExpr` / `CoreForStmt` / `CoreMatchExpr`（应分别由 `LowerIf` / `LowerFor` / `LowerMatch` 处理）
 - `CoreMultiBranch` 的分支条件必须是 `bool`，分支块合法
 - lambda 已有推断后的函数类型
 - `CoreFnAnalysis` 的 `skip` / `uniqueCalls` 只引用当前函数体内的 Core 节点
@@ -95,7 +96,7 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 
 - `test/CoreAstTest.kt`：验证表达式包装被去掉、lambda 元数据保留、声明和函数体分离、CoreLastUse 的 move 判定、CoreCheck 能拒绝未解析名字。
 - `test/AnfTest.kt`：验证嵌套调用参数被拆成原子、`&&` 右侧保持条件求值、`while` 条件不被提升到循环外。
-- `test/LowerIfTest.kt`：验证 `if` 表达式下降成零初始化临时变量 + `CoreIfStmt`。
+- `test/LowerIfTest.kt`：验证 `if` 表达式下降成零初始化临时变量 + `CoreMultiBranch`。
 - `test/LowerForTest.kt`：验证范围 for 和 for-in 下降成 `CoreScopeStmt` + `CoreWhileStmt`。
 - `test/MultiBranchTest.kt`：验证连续 `if / else if / else` 合并成 `CoreMultiBranch`。
 - `test/MatchLowerTest.kt`：验证 `match` 下降成 `CoreMultiBranch`，并生成 tag 和借用载荷绑定。

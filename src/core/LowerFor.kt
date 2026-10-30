@@ -55,14 +55,6 @@ class LowerFor(private val program: CoreProgram) {
         )
 
         is CoreExprStmt -> listOf(stmt.copy(expr = lowerExpr(stmt.expr)))
-        is CoreIfStmt -> listOf(
-            stmt.copy(
-                cond = lowerExpr(stmt.cond),
-                thenBlock = lowerBlock(stmt.thenBlock),
-                elseBlock = stmt.elseBlock?.let(::lowerBlock),
-            ),
-        )
-
         is CoreWhileStmt -> listOf(stmt.copy(cond = lowerExpr(stmt.cond), body = lowerBlock(stmt.body)))
         is CoreReturnStmt -> listOf(stmt.copy(value = stmt.value?.let(::lowerExpr)))
         is CoreLeaveStmt -> listOf(stmt.copy(value = stmt.value?.let(::lowerExpr)))

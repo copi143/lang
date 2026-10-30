@@ -75,7 +75,6 @@ import lang.core.CoreFieldLValue as FieldLValue
 import lang.core.CoreFloatLit as FloatLit
 import lang.core.CoreForStmt as ForStmt
 import lang.core.CoreIfExpr as IfExpr
-import lang.core.CoreIfStmt as IfStmt
 import lang.core.CoreIndexExpr as IndexExpr
 import lang.core.CoreIndexLValue as IndexLValue
 import lang.core.CoreIntLit as IntLit
@@ -302,12 +301,6 @@ class LlvmEmitter(private val program: CoreProgram) {
                 collectNode(node.value)
             }
 
-            is IfStmt -> {
-                collectNode(node.cond)
-                collectNode(node.thenBlock)
-                node.elseBlock?.let(::collectNode)
-            }
-
             is WhileStmt -> {
                 collectNode(node.cond)
                 collectNode(node.body)
@@ -460,12 +453,6 @@ class LlvmEmitter(private val program: CoreProgram) {
                     is AssignStmt -> {
                         walkLValue(s.target)
                         walk(s.value)
-                    }
-
-                    is IfStmt -> {
-                        walk(s.cond)
-                        walkBlock(s.thenBlock)
-                        s.elseBlock?.let(::walkBlock)
                     }
 
                     is WhileStmt -> {
@@ -1073,25 +1060,6 @@ class LlvmEmitter(private val program: CoreProgram) {
             }
 
             is AssignStmt -> emitAssign(stmt)
-            is IfStmt -> {
-                val c = truthy(emitExpr(stmt.cond, own = true).value, stmt.cond.type)
-                val thenBB = m.appendBlock(currentFn, "if.then")
-                val elseBB = m.appendBlock(currentFn, "if.else")
-                val endBB = m.appendBlock(currentFn, "if.end")
-                m.condBr(c, thenBB, elseBB)
-                m.positionAtEnd(thenBB)
-                scope.addLast(mutableListOf())
-                emitBlock(stmt.thenBlock)
-                if (!m.isTerminated()) m.br(endBB)
-                scope.removeLast()
-                m.positionAtEnd(elseBB)
-                scope.addLast(mutableListOf())
-                if (stmt.elseBlock != null) emitBlock(stmt.elseBlock)
-                if (!m.isTerminated()) m.br(endBB)
-                scope.removeLast()
-                m.positionAtEnd(endBB)
-            }
-
             is WhileStmt -> {
                 val condBB = m.appendBlock(currentFn, "while.cond")
                 val bodyBB = m.appendBlock(currentFn, "while.body")
@@ -1163,11 +1131,31 @@ class LlvmEmitter(private val program: CoreProgram) {
             }
 
             is MultiBranch -> {
-                var nested: Block? = stmt.elseBlock
-                for (branch in stmt.branches.asReversed()) {
-                    nested = Block(listOf(IfStmt(branch.cond, branch.block, nested, branch.span)), branch.span)
+                val endBB = m.appendBlock(currentFn, "multi.end")
+                for (branch in stmt.branches) {
+                    if (m.isTerminated()) break
+                    val cond = truthy(emitExpr(branch.cond, own = true).value, branch.cond.type)
+                    if (m.isTerminated()) break
+                    val bodyBB = m.appendBlock(currentFn, "multi.body")
+                    val nextBB = m.appendBlock(currentFn, "multi.next")
+                    m.condBr(cond, bodyBB, nextBB)
+                    m.positionAtEnd(bodyBB)
+                    scope.addLast(mutableListOf())
+                    emitBlock(branch.block)
+                    scope.removeLast()
+                    if (!m.isTerminated()) m.br(endBB)
+                    m.positionAtEnd(nextBB)
                 }
-                emitStmt(nested!!.stmts.single())
+                if (!m.isTerminated()) {
+                    val elseBlock = stmt.elseBlock
+                    if (elseBlock != null) {
+                        scope.addLast(mutableListOf())
+                        emitBlock(elseBlock)
+                        scope.removeLast()
+                    }
+                    if (!m.isTerminated()) m.br(endBB)
+                }
+                m.positionAtEnd(endBB)
             }
         }
     }
@@ -2733,7 +2721,10 @@ class LlvmEmitter(private val program: CoreProgram) {
             is ReturnStmt -> true
             is LeaveStmt -> true
             is ExprStmt -> alwaysReturnsExpr(last.expr)
-            is IfStmt -> last.elseBlock != null && alwaysReturns(last.thenBlock) && alwaysReturns(last.elseBlock)
+            is MultiBranch -> last.elseBlock != null &&
+                last.branches.all { alwaysReturns(it.block) } &&
+                alwaysReturns(last.elseBlock)
+
             else -> false
         }
     }

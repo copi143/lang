@@ -10,7 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
-/** if 表达式下降成零初始化临时变量 + CoreIfStmt。 */
+/** if 表达式下降成零初始化临时变量 + CoreMultiBranch。 */
 class LowerIfTest {
     @Test
     fun ifExpressionBecomesStatementAndTemp() {

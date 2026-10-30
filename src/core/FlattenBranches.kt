@@ -1,12 +1,12 @@
 package lang.core
 
 /**
- * 把连续的 if / else if / else 链合并成 CoreMultiBranch。
+ * 把嵌套的多分支链合并成扁平的 CoreMultiBranch。
  *
- * 例如：
- *   if c1 { a } else if c2 { b } else { c }
- * 变成：
- *   CoreMultiBranch([Branch(c1, a), Branch(c2, b)], else = c)
+ * `Desugar` / `LowerIf` 已经保证 `if` 使用 `CoreMultiBranch`；这里只做结构扁平化：
+ *
+ *   MultiBranch([c1 -> a], else = { MultiBranch([c2 -> b], else = c) })
+ *   -> MultiBranch([c1 -> a, c2 -> b], else = c)
  */
 class FlattenBranches(private val program: CoreProgram) {
     fun lower(): CoreProgram = program.copy(
@@ -19,7 +19,7 @@ class FlattenBranches(private val program: CoreProgram) {
         CoreBlock(block.stmts.flatMap(::lowerStmt), block.span)
 
     private fun lowerStmt(stmt: CoreStmt): List<CoreStmt> = when (stmt) {
-        is CoreIfStmt -> listOf(flattenChain(stmt))
+        is CoreMultiBranch -> listOf(flatten(stmt))
         is CoreBindStmt -> listOf(stmt.copy(value = lowerExpr(stmt.value)))
         is CoreAssignStmt -> listOf(
             stmt.copy(target = lowerLValue(stmt.target), value = lowerExpr(stmt.value)),
@@ -39,44 +39,51 @@ class FlattenBranches(private val program: CoreProgram) {
         is CoreLeaveStmt -> listOf(stmt.copy(value = stmt.value?.let(::lowerExpr)))
         is CoreBreakStmt -> listOf(stmt)
         is CoreScopeStmt -> listOf(stmt.copy(block = lowerBlock(stmt.block)))
-        is CoreMultiBranch -> listOf(
-            stmt.copy(
-                branches = stmt.branches.map { it.copy(cond = lowerExpr(it.cond), block = lowerBlock(it.block)) },
-                elseBlock = stmt.elseBlock?.let(::lowerBlock),
-            ),
-        )
     }
 
-    private fun flattenChain(stmt: CoreIfStmt): CoreMultiBranch {
+    private fun flatten(stmt: CoreMultiBranch): CoreMultiBranch {
         val branches = mutableListOf<CoreBranch>()
-        var elseBlock: CoreBlock? = null
-        var current: CoreIfStmt? = stmt
-        var nextCond: CoreExpr? = null
-        while (current != null) {
-            val cond = nextCond ?: lowerExpr(current.cond)
-            branches += CoreBranch(cond, lowerBlock(current.thenBlock), current.span)
-            nextCond = null
-            val e = current.elseBlock ?: break
-            val last = e.stmts.lastOrNull()
-            if (last is CoreIfStmt) {
-                // ANF 可能在 else 块中先放入条件临时绑定；它们必须和下一条件一起条件执行。
-                val prefix = e.stmts.dropLast(1)
-                nextCond = if (prefix.isEmpty()) {
-                    lowerExpr(last.cond)
-                } else {
-                    val prefixBlock = lowerBlock(CoreBlock(prefix, e.span))
-                    CoreBlockExpr(
-                        CoreBlock(prefixBlock.stmts + CoreExprStmt(lowerExpr(last.cond), last.cond.span), e.span),
-                        last.cond.type,
-                        e.span,
-                    )
-                }
-                current = last
-            } else {
-                elseBlock = lowerBlock(e)
-                current = null
-            }
+        for (branch in stmt.branches) {
+            branches += CoreBranch(
+                lowerExpr(branch.cond),
+                lowerBlock(branch.block),
+                branch.span,
+            )
         }
+
+        var elseBlock: CoreBlock? = stmt.elseBlock?.let(::lowerBlock)
+        while (true) {
+            val current = elseBlock ?: break
+            val nested = current.stmts.lastOrNull() as? CoreMultiBranch ?: break
+            if (nested.branches.isEmpty()) break
+
+            // else 块中位于嵌套多分支之前的语句，只在首次进入该 else 时执行一次。
+            val prefix = current.stmts.dropLast(1)
+            // 如果前缀声明了用户可见的绑定，扁平化会把它的作用域缩进条件块，
+            // 导致后续分支无法引用；此时保留嵌套结构。生成名含 '$'，源码标识符不允许。
+            if (prefix.any { it is CoreBindStmt && '$' !in it.name }) break
+
+            var first = true
+            for (branch in nested.branches) {
+                val cond = if (first && prefix.isNotEmpty()) {
+                    val prefixBlock = lowerBlock(CoreBlock(prefix, current.span))
+                    CoreBlockExpr(
+                        CoreBlock(
+                            prefixBlock.stmts + CoreExprStmt(lowerExpr(branch.cond), branch.cond.span),
+                            current.span,
+                        ),
+                        branch.cond.type,
+                        branch.cond.span,
+                    )
+                } else {
+                    lowerExpr(branch.cond)
+                }
+                branches += CoreBranch(cond, lowerBlock(branch.block), branch.span)
+                first = false
+            }
+            elseBlock = nested.elseBlock?.let(::lowerBlock)
+        }
+
         return CoreMultiBranch(branches, elseBlock, stmt.span)
     }
 

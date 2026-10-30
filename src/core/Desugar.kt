@@ -39,9 +39,8 @@ class Desugar(
         is BindStmt -> CoreBindStmt(stmt.kind, stmt.name, stmt.type, expr(stmt.value), stmt.span)
         is AssignStmt -> CoreAssignStmt(lvalue(stmt.target), expr(stmt.value), stmt.span)
 
-        is IfStmt -> CoreIfStmt(
-            expr(stmt.cond),
-            block(stmt.thenBlock),
+        is IfStmt -> CoreMultiBranch(
+            listOf(CoreBranch(expr(stmt.cond), block(stmt.thenBlock), stmt.span)),
             stmt.elseBlock?.let(::block),
             stmt.span,
         )

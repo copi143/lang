@@ -77,19 +77,6 @@ class CoreFailOrder(private val program: CoreProgram) {
                 merge(acc, e, sequential = true)
             }
 
-            is CoreIfStmt -> {
-                val c = Acc()
-                expr(stmt.cond, c)
-                merge(acc, c, sequential = true)
-                val t = Acc()
-                block(stmt.thenBlock, t)
-                val el = Acc()
-                stmt.elseBlock?.let { block(it, el) }
-                if (acc.hasWrite && (t.hasFail || el.hasFail)) acc.violation = true
-                merge(acc, t, sequential = false)
-                merge(acc, el, sequential = false)
-            }
-
             is CoreMultiBranch -> {
                 var anyFail = false
                 for (branch in stmt.branches) {

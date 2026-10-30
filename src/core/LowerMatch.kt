@@ -72,15 +72,6 @@ class LowerMatch(private val program: CoreProgram) {
             pre + stmt.copy(expr = expr)
         }
 
-        is CoreIfStmt -> {
-            val (pre, cond) = lowerExpr(stmt.cond)
-            pre + stmt.copy(
-                cond = cond,
-                thenBlock = lowerBlock(stmt.thenBlock),
-                elseBlock = stmt.elseBlock?.let(::lowerBlock)
-            )
-        }
-
         is CoreWhileStmt -> {
             val (pre, cond) = lowerExpr(stmt.cond)
             val condExpr = if (pre.isEmpty()) {

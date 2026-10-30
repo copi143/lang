@@ -56,20 +56,13 @@ data class CoreAssignStmt(
     override val span: Span,
 ) : CoreStmt
 
-data class CoreIfStmt(
-    val cond: CoreExpr,
-    val thenBlock: CoreBlock,
-    val elseBlock: CoreBlock?,
-    override val span: Span,
-) : CoreStmt
-
 data class CoreBranch(
     val cond: CoreExpr,
     val block: CoreBlock,
     override val span: Span,
 ) : CoreNode
 
-/** 统一的多分支：if / else if / else 和 match 最终都下降到这里。 */
+/** 统一的多分支：if / else-if 链和 match 都使用这个节点。 */
 data class CoreMultiBranch(
     val branches: List<CoreBranch>,
     val elseBlock: CoreBlock?,

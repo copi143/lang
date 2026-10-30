@@ -204,17 +204,6 @@ class CoreUniq(private val program: CoreProgram) {
 
             is CoreAssignStmt -> assign(stmt)
             is CoreExprStmt -> expr(stmt.expr)
-            is CoreIfStmt -> {
-                expr(stmt.cond)
-                val base = snapshot()
-                block(stmt.thenBlock)
-                val thenState = snapshot()
-                restore(base)
-                if (stmt.elseBlock != null) block(stmt.elseBlock)
-                val elseState = if (stmt.elseBlock != null) snapshot() else base
-                restore(join(thenState, elseState))
-            }
-
             is CoreMultiBranch -> {
                 var base = snapshot()
                 var joined: Map<String, State>? = null

@@ -58,9 +58,8 @@ class LowerIf(private val program: CoreProgram) {
     private fun lowerIfExpr(expr: CoreIfExpr): Pair<List<CoreStmt>, CoreExpr> {
         val (condPre, cond) = atomic(expr.cond)
         if (expr.type == SemaType.Unit) {
-            val stmt = CoreIfStmt(
-                cond,
-                lowerBlock(expr.thenBlock),
+            val stmt = CoreMultiBranch(
+                listOf(CoreBranch(cond, lowerBlock(expr.thenBlock), expr.span)),
                 expr.elseBlock?.let(::lowerBlock),
                 expr.span,
             )
@@ -71,7 +70,11 @@ class LowerIf(private val program: CoreProgram) {
         val decl = CoreBindStmt(BindKind.Var, name, null, CoreZeroExpr(expr.type, expr.span), expr.span)
         val thenBlock = assignTail(lowerBlock(expr.thenBlock), name, symbol)
         val elseBlock = expr.elseBlock?.let { assignTail(lowerBlock(it), name, symbol) }
-        val stmt = CoreIfStmt(cond, thenBlock, elseBlock, expr.span)
+        val stmt = CoreMultiBranch(
+            listOf(CoreBranch(cond, thenBlock, expr.span)),
+            elseBlock,
+            expr.span,
+        )
         val ref = CoreNameExpr(name, symbol, expr.type, move = false, span = expr.span)
         return condPre + decl + stmt to ref
     }
@@ -91,11 +94,6 @@ class LowerIf(private val program: CoreProgram) {
         is CoreExprStmt -> {
             val (pre, expr) = lowerExpr(stmt.expr)
             pre + CoreExprStmt(expr, stmt.span)
-        }
-
-        is CoreIfStmt -> {
-            val (pre, cond) = atomic(stmt.cond)
-            pre + CoreIfStmt(cond, lowerBlock(stmt.thenBlock), stmt.elseBlock?.let(::lowerBlock), stmt.span)
         }
 
         is CoreWhileStmt -> {
@@ -130,12 +128,34 @@ class LowerIf(private val program: CoreProgram) {
 
         is CoreBreakStmt -> listOf(stmt)
         is CoreScopeStmt -> listOf(stmt.copy(block = lowerBlock(stmt.block)))
-        is CoreMultiBranch -> listOf(
-            stmt.copy(
-                branches = stmt.branches.map { it.copy(block = lowerBlock(it.block)) },
-                elseBlock = stmt.elseBlock?.let(::lowerBlock),
-            ),
-        )
+        is CoreMultiBranch -> {
+            val (pre, lowered) = lowerBranches(stmt)
+            pre + lowered
+        }
+    }
+
+    private fun lowerBranches(
+        stmt: CoreMultiBranch,
+    ): Pair<List<CoreStmt>, CoreMultiBranch> {
+        val pre = mutableListOf<CoreStmt>()
+        val branches = mutableListOf<CoreBranch>()
+        for ((index, branch) in stmt.branches.withIndex()) {
+            val (condPre, cond) = lowerExpr(branch.cond)
+            val loweredCond = if (index == 0) {
+                pre += condPre
+                cond
+            } else if (condPre.isEmpty()) {
+                cond
+            } else {
+                CoreBlockExpr(
+                    CoreBlock(condPre + CoreExprStmt(cond, cond.span), cond.span),
+                    cond.type,
+                    cond.span,
+                )
+            }
+            branches += branch.copy(cond = loweredCond, block = lowerBlock(branch.block))
+        }
+        return pre to stmt.copy(branches = branches, elseBlock = stmt.elseBlock?.let(::lowerBlock))
     }
 
     private fun lowerLValue(lvalue: CoreLValue): Pair<List<CoreStmt>, CoreLValue> = when (lvalue) {

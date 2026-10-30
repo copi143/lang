@@ -69,11 +69,6 @@ class Anf(private val program: CoreProgram) {
             pre + CoreExprStmt(expr, stmt.span)
         }
 
-        is CoreIfStmt -> {
-            val (pre, cond) = atomic(stmt.cond)
-            pre + CoreIfStmt(cond, lowerBlock(stmt.thenBlock), stmt.elseBlock?.let(::lowerBlock), stmt.span)
-        }
-
         is CoreWhileStmt -> {
             // while 条件每轮都要重新求值，不能把临时绑定提到循环外。
             val (pre, cond) = lowerExpr(stmt.cond)
@@ -107,12 +102,38 @@ class Anf(private val program: CoreProgram) {
 
         is CoreBreakStmt -> listOf(stmt)
         is CoreScopeStmt -> listOf(stmt.copy(block = lowerBlock(stmt.block)))
-        is CoreMultiBranch -> listOf(
-            stmt.copy(
-                branches = stmt.branches.map { it.copy(block = lowerBlock(it.block)) },
-                elseBlock = stmt.elseBlock?.let(::lowerBlock),
-            ),
-        )
+        is CoreMultiBranch -> {
+            val (pre, lowered) = lowerBranches(stmt)
+            pre + lowered
+        }
+    }
+
+    /**
+     * 第一个分支的条件一定会求值，其临时绑定可以直接提到多分支之前；
+     * 后续分支的条件只在前面分支失败时求值，必须包进 BlockExpr。
+     */
+    private fun lowerBranches(
+        stmt: CoreMultiBranch,
+    ): Pair<List<CoreStmt>, CoreMultiBranch> {
+        val pre = mutableListOf<CoreStmt>()
+        val branches = mutableListOf<CoreBranch>()
+        for ((index, branch) in stmt.branches.withIndex()) {
+            val (condPre, cond) = atomic(branch.cond)
+            val loweredCond = if (index == 0) {
+                pre += condPre
+                cond
+            } else if (condPre.isEmpty()) {
+                cond
+            } else {
+                CoreBlockExpr(
+                    CoreBlock(condPre + CoreExprStmt(cond, cond.span), cond.span),
+                    cond.type,
+                    cond.span,
+                )
+            }
+            branches += branch.copy(cond = loweredCond, block = lowerBlock(branch.block))
+        }
+        return pre to stmt.copy(branches = branches, elseBlock = stmt.elseBlock?.let(::lowerBlock))
     }
 
     private fun lowerLValue(lvalue: CoreLValue): Pair<List<CoreStmt>, CoreLValue> = when (lvalue) {

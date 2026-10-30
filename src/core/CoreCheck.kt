@@ -51,8 +51,6 @@ class CoreCheck(private val program: CoreProgram) {
                     collectExpr(stmt.value, assigns, calls)
                 }
 
-                is CoreIfStmt -> error("CoreCheck: CoreIfStmt 应已由 FlattenBranches 合并")
-
                 is CoreMultiBranch -> {
                     stmt.branches.forEach {
                         collectExpr(it.cond, assigns, calls); collectBlock(
