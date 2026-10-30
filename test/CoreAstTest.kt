@@ -7,14 +7,15 @@ import lang.ast.SemaType
 import lang.core.CoreBindStmt
 import lang.core.CoreBlock
 import lang.core.CoreCheck
+import lang.core.CoreExitStmt
 import lang.core.CoreExprStmt
 import lang.core.CoreFnAnalysis
 import lang.core.CoreFunction
 import lang.core.CoreMultiBranch
 import lang.core.CoreNameExpr
 import lang.core.CoreProgram
-import lang.core.CoreReturnStmt
 import lang.core.CoreScopeStmt
+import lang.core.ExitEffect
 import lang.core.CoreWhileStmt
 import lang.diag.Span
 import kotlin.test.Test
@@ -40,8 +41,9 @@ class CoreAstTest {
         )
 
         val f = core.functions.single { it.decl.name == "f" }
-        val ret = assertIs<CoreReturnStmt>(f.body.stmts.last())
+        val ret = assertIs<CoreExitStmt>(f.body.stmts.last())
         assertIs<CoreNameExpr>(ret.value)
+        assertEquals(ExitEffect.Success, ret.effect)
 
         val main = core.functions.single { it.decl.name == "main" }
         val bindStmts = main.body.stmts.filterIsInstance<CoreBindStmt>()

@@ -5,10 +5,12 @@ import lang.core.CoreBinaryExpr
 import lang.core.CoreBindStmt
 import lang.core.CoreBlockExpr
 import lang.core.CoreCallExpr
+import lang.core.CoreExitStmt
 import lang.core.CoreNameExpr
-import lang.core.CoreReturnStmt
 import lang.core.CoreWhileStmt
+import lang.core.ExitEffect
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -28,8 +30,9 @@ class AnfTest {
         )
 
         val addFun = core.functions.single { it.decl.name == "add" }
-        val addReturn = assertIs<CoreReturnStmt>(addFun.body.stmts.last())
+        val addReturn = assertIs<CoreExitStmt>(addFun.body.stmts.last())
         assertIs<CoreNameExpr>(addReturn.value)
+        assertEquals(ExitEffect.Success, addReturn.effect)
 
         val main = core.functions.single { it.decl.name == "main" }
         val callValues = main.body.stmts

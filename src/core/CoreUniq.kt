@@ -239,17 +239,9 @@ class CoreUniq(private val program: CoreProgram) {
                 loopBody(stmt.body)
             }
 
-            is CoreReturnStmt -> stmt.value?.let {
+            is CoreExitStmt -> stmt.value?.let {
                 expr(it)
-                moved(it)?.let { mv -> delete(mv.name) }
-            }
-
-            is CoreLeaveStmt -> {
-                stmt.value?.let { expr(it) }
-            }
-
-            is CoreFailStmt -> {
-                stmt.value?.let { expr(it) }
+                if (stmt.effect == ExitEffect.Success) moved(it)?.let { mv -> delete(mv.name) }
             }
 
             is CoreBreakStmt -> breaks.lastOrNull()?.add(snapshot())

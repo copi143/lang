@@ -21,7 +21,7 @@ Source
   -> LowerIf（if 表达式 -> MultiBranch + 临时变量）
   -> FlattenBranches（嵌套 MultiBranch -> 扁平 MultiBranch）
   -> LowerMatch（match -> CoreMultiBranch）
-  -> LowerCatch（or / fail -> tag 检查 + CoreMultiBranch + CoreFailStmt）
+  -> LowerCatch（or / fail -> tag 检查 + CoreMultiBranch + CoreExitStmt(Fail)）
   -> CoreLastUse（Core 上的末次使用分析）
   -> CoreFailOrder（Core 上的失败回滚分析）
   -> CoreUniq（Core 上的唯一性数据流分析）
@@ -70,9 +70,10 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 `src/core/LowerCatch.kt` 把 `or` / `fail` 下降成显式 Result 检查：
 
 - `left or right` 先生成带作用域的 scrutinee 临时变量，再用 `CoreTagExpr` 判断 err tag，err 分支执行右侧或失败，ok 分支把成功载荷写入结果临时变量。
-- `or e => right` 的 `e` 是 `owned=false` 的借用绑定；`or fail` 直接把左侧错误载荷交给 `CoreFailStmt`，失败出口在 emitter 中统一处理局部返回和非局部帧。
+- `or e => right` 的 `e` 是 `owned=false` 的借用绑定；`or fail` 直接把左侧错误载荷交给 `CoreExitStmt(Fail)`，失败出口在 emitter 中统一处理局部返回和非局部帧。
 - `f() or g()` 的结果仍是 Result：ok 分支保留左侧 Result 的完整所有权，不拆出成功载荷。
-- `fail` 从表达式下降成语句级 `CoreFailStmt`；普通 `fail e`、ANF 产生的失败临时绑定以及 `return fail e` 都会在最终 Core 中变成失败出口。`CoreCheck` 会拒绝残留的 `CoreCatchExpr` / `CoreFailExpr`。
+- `fail` 从表达式下降成带目标帧的 `CoreExitStmt(Fail)`；普通 `fail e`、ANF 产生的失败临时绑定以及 `return fail e` 都会在最终 Core 中变成失败出口。`CoreCheck` 会拒绝残留的 `CoreCatchExpr` / `CoreFailExpr`。
+- `return` / `leave` / `fail` 已统一为带 `CoreFrameRef` 的 `CoreExitStmt`，退出目标用符号帧而不是 `Return` / `Leave` 区分；更完整的分层说明见 [编译器分层](compiler-layers.md)。
 
 `src/core/CoreLastUse.kt` 执行末次使用分析，把 move 位点写到 `CoreNameExpr.move`。`src/core/CoreFailOrder.kt` 执行失败回滚分析，填充 `CoreFunction.failPlanViolation`。`src/core/CoreUniq.kt` 最后执行唯一性数据流分析，填充 `CoreFunction.normal` / `unique` 的 `skip` 和 `uniqueCalls`。
 
@@ -107,6 +108,6 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 - `test/LowerForTest.kt`：验证范围 for 和 for-in 下降成 `CoreScopeStmt` + `CoreWhileStmt`。
 - `test/MultiBranchTest.kt`：验证连续 `if / else if / else` 合并成 `CoreMultiBranch`。
 - `test/MatchLowerTest.kt`：验证 `match` 下降成 `CoreMultiBranch`，并生成 tag 和借用载荷绑定。
-- `test/LowerCatchTest.kt`：验证 `or` 下降成 err tag 检查、`or fail` 重抛错误载荷，以及 `fail` 变成 `CoreFailStmt`。
+- `test/LowerCatchTest.kt`：验证 `or` 下降成 err tag 检查、`or fail` 重抛错误载荷，以及 `fail` 变成 `CoreExitStmt(Fail)`。
 - `test/CoreLastUseTest.kt` / `test/CoreFailOrderTest.kt` / `test/CoreUniqTest.kt`：在样本上断言 move 数量、violation、`skip` / `uniqueCalls` 和唯一变体生成。
 - 现有 LLVM 语义、IR、非局部出口、示例和 ASan 测试覆盖 Core -> LLVM 的端到端行为。

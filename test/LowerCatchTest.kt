@@ -5,21 +5,25 @@ import lang.ast.SemaType
 import lang.core.CoreBinaryExpr
 import lang.core.CoreBlock
 import lang.core.CoreCatchExpr
+import lang.core.CoreExitStmt
 import lang.core.CoreFailExpr
-import lang.core.CoreFailStmt
 import lang.core.CoreIntLit
+import lang.core.CoreLambdaExpr
 import lang.core.CoreMultiBranch
 import lang.core.CoreNameExpr
 import lang.core.CoreScopeStmt
 import lang.core.CoreStmt
 import lang.core.CoreTagExpr
+import lang.core.ExitEffect
+import lang.core.FunctionFrame
+import lang.core.LambdaFrame
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** 验证 or / fail 已下降成显式 tag 检查和语句级失败出口。 */
+/** 验证 or / fail 已下降成显式 tag 检查和带目标帧的失败出口。 */
 class LowerCatchTest {
     @Test
     fun orLowersToErrTagCheck() {
@@ -51,7 +55,7 @@ class LowerCatchTest {
     }
 
     @Test
-    fun bareFailBecomesFailStatementWithErrPayload() {
+    fun bareFailBecomesFailExitWithErrPayload() {
         val core = Compiler().lowerToCore(
             """
             fun f(n: i32) -> i32 or string {
@@ -70,14 +74,16 @@ class LowerCatchTest {
         )
 
         val g = core.functions.single { it.decl.name == "g" }
-        val fail = findFailStmts(g.body).single()
+        val fail = findFailExits(g.body).single()
         val payload = assertIs<CoreNameExpr>(fail.value)
+        val target = assertIs<FunctionFrame>(fail.target)
+        assertEquals(g.decl, target.decl)
         assertTrue(payload.name.startsWith("__catch_e"))
-        assertTrue(g.body.stmts.none { it is CoreFailStmt })
+        assertTrue(g.body.stmts.none { it is CoreExitStmt && it.effect == ExitEffect.Fail })
     }
 
     @Test
-    fun failValueBecomesFailStatement() {
+    fun failValueBecomesFailExit() {
         val core = Compiler().lowerToCore(
             """
             fun f() -> i32 or string {
@@ -88,7 +94,7 @@ class LowerCatchTest {
         )
 
         val f = core.functions.single { it.decl.name == "f" }
-        val fails = f.body.stmts.filterIsInstance<CoreFailStmt>()
+        val fails = f.body.stmts.filterIsInstance<CoreExitStmt>().filter { it.effect == ExitEffect.Fail }
         assertEquals(1, fails.size, f.body.stmts.toString())
         assertIs<lang.core.CoreStringLit>(fails.single().value)
     }
@@ -119,16 +125,47 @@ class LowerCatchTest {
         }
     }
 
-    private fun findFailStmts(block: CoreBlock): List<CoreFailStmt> =
-        block.stmts.flatMap(::findFailStmts)
+    @Test
+    fun symbolicFramesAreRecordedForReturnAndLeave() {
+        val core = Compiler().lowerToCore(
+            """
+            fun f() -> i32 or string { return 1 }
+            act main -> i32 {
+                val lam = { -> leave 7 }
+                print(lam())
+                print(f() or 0)
+                return 0
+            }
+            """.trimIndent(),
+        )
 
-    private fun findFailStmts(stmt: CoreStmt): List<CoreFailStmt> = when (stmt) {
-        is CoreFailStmt -> listOf(stmt)
-        is CoreScopeStmt -> findFailStmts(stmt.block)
-        is CoreMultiBranch -> stmt.branches.flatMap { findFailStmts(it.block) } +
-                (stmt.elseBlock?.let(::findFailStmts) ?: emptyList())
-        is lang.core.CoreWhileStmt -> findFailStmts(stmt.body)
-        is lang.core.CoreForStmt -> findFailStmts(stmt.body)
+        val f = core.functions.single { it.decl.name == "f" }
+        val returnExit = assertIs<CoreExitStmt>(f.body.stmts.single())
+        assertEquals(ExitEffect.Success, returnExit.effect)
+        val functionTarget = assertIs<FunctionFrame>(returnExit.target)
+        assertEquals(f.decl, functionTarget.decl)
+
+        val main = core.functions.single { it.decl.name == "main" }
+        val lambda = assertIs<CoreLambdaExpr>(
+            main.body.stmts.filterIsInstance<lang.core.CoreBindStmt>()
+                .single { it.value is CoreLambdaExpr }.value,
+        )
+        val left = assertIs<CoreExitStmt>(lambda.body.stmts.single())
+        assertEquals(ExitEffect.Success, left.effect)
+        val lambdaTarget = assertIs<LambdaFrame>(left.target)
+        assertEquals(lambda.frameId, lambdaTarget.frameId)
+    }
+
+    private fun findFailExits(block: CoreBlock): List<CoreExitStmt> =
+        block.stmts.flatMap(::findFailExits)
+
+    private fun findFailExits(stmt: CoreStmt): List<CoreExitStmt> = when (stmt) {
+        is CoreExitStmt -> if (stmt.effect == ExitEffect.Fail) listOf(stmt) else emptyList()
+        is CoreScopeStmt -> findFailExits(stmt.block)
+        is CoreMultiBranch -> stmt.branches.flatMap { findFailExits(it.block) } +
+                (stmt.elseBlock?.let(::findFailExits) ?: emptyList())
+        is lang.core.CoreWhileStmt -> findFailExits(stmt.body)
+        is lang.core.CoreForStmt -> findFailExits(stmt.body)
         else -> emptyList()
     }
 }

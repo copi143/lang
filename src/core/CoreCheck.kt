@@ -69,9 +69,7 @@ class CoreCheck(private val program: CoreProgram) {
 
                 is CoreForStmt -> error("CoreCheck: CoreForStmt 应已由 LowerFor 下降")
 
-                is CoreReturnStmt -> stmt.value?.let { collectExpr(it, assigns, calls) }
-                is CoreLeaveStmt -> stmt.value?.let { collectExpr(it, assigns, calls) }
-                is CoreFailStmt -> stmt.value?.let { collectExpr(it, assigns, calls) }
+                is CoreExitStmt -> stmt.value?.let { collectExpr(it, assigns, calls) }
                 is CoreBreakStmt -> Unit
                 is CoreExprStmt -> collectExpr(stmt.expr, assigns, calls)
                 is CoreScopeStmt -> collectBlock(stmt.block, assigns, calls)

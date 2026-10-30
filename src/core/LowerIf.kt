@@ -116,17 +116,10 @@ class LowerIf(private val program: CoreProgram) {
             startPre + endPre + CoreForStmt(stmt.name, start, end, lowerBlock(stmt.body), stmt.span)
         }
 
-        is CoreReturnStmt -> {
+        is CoreExitStmt -> {
             val (pre, value) = stmt.value?.let(::lowerExpr) ?: (emptyList<CoreStmt>() to null)
-            pre + CoreReturnStmt(value, stmt.span)
+            pre + stmt.copy(value = value)
         }
-
-        is CoreLeaveStmt -> {
-            val (pre, value) = stmt.value?.let(::lowerExpr) ?: (emptyList<CoreStmt>() to null)
-            pre + CoreLeaveStmt(value, stmt.span)
-        }
-
-        is CoreFailStmt -> error("LowerIf: CoreFailStmt 应只出现在 LowerCatch 之后")
 
         is CoreBreakStmt -> listOf(stmt)
         is CoreScopeStmt -> listOf(stmt.copy(block = lowerBlock(stmt.block)))

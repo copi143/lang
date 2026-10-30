@@ -84,17 +84,11 @@ class LowerMatch(private val program: CoreProgram) {
 
         is CoreForStmt -> error("LowerMatch: for 应已由 LowerFor 下降")
 
-        is CoreReturnStmt -> {
+        is CoreExitStmt -> {
             val (pre, value) = stmt.value?.let(::lowerExpr) ?: (emptyList<CoreStmt>() to null)
             pre + stmt.copy(value = value)
         }
 
-        is CoreLeaveStmt -> {
-            val (pre, value) = stmt.value?.let(::lowerExpr) ?: (emptyList<CoreStmt>() to null)
-            pre + stmt.copy(value = value)
-        }
-
-        is CoreFailStmt -> error("LowerMatch: CoreFailStmt 应只出现在 LowerCatch 之后")
         is CoreBreakStmt -> listOf(stmt)
         is CoreScopeStmt -> listOf(stmt.copy(block = lowerBlock(stmt.block)))
         is CoreMultiBranch -> listOf(

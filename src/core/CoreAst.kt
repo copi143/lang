@@ -83,10 +83,26 @@ data class CoreForStmt(
     override val span: Span,
 ) : CoreStmt
 
-data class CoreReturnStmt(val value: CoreExpr?, override val span: Span) : CoreStmt
-data class CoreLeaveStmt(val value: CoreExpr?, override val span: Span) : CoreStmt
-/** 显式失败出口：局部 fail 返回 Result::err，lambda 内的 fail 设置外层帧。 */
-data class CoreFailStmt(val value: CoreExpr?, override val span: Span) : CoreStmt
+/** 退出目标帧：具名函数用声明身份，lambda 用稳定 frameId。 */
+sealed interface CoreFrameRef
+data class FunctionFrame(val decl: FunDecl) : CoreFrameRef
+data class LambdaFrame(val frameId: Int) : CoreFrameRef
+
+enum class ExitEffect { Success, Fail }
+
+/**
+ * 统一的退出语句。
+ *
+ * return / leave / fail 都归到这里，差别只在目标帧和成功/失败效果；
+ * 以后支持跨多层退出时只需扩展 target，不需要再新增 CoreStmt 子类。
+ */
+data class CoreExitStmt(
+    val target: CoreFrameRef,
+    val effect: ExitEffect,
+    val value: CoreExpr?,
+    override val span: Span,
+) : CoreStmt
+
 data class CoreBreakStmt(override val span: Span) : CoreStmt
 
 data class CoreExprStmt(val expr: CoreExpr, override val span: Span) : CoreStmt
@@ -269,6 +285,7 @@ data class CoreBlockExpr(
 
 data class CoreFailExpr(
     val value: CoreExpr?,
+    val target: CoreFrameRef,
     override val type: SemaType,
     override val span: Span,
 ) : CoreExpr()
@@ -279,6 +296,8 @@ data class CoreLambdaExpr(
     val tailExpr: CoreExpr?,
     override val type: SemaType,
     override val span: Span,
+    /** 稳定帧标识；用于 CoreExitStmt 的 LambdaFrame 目标。 */
+    val frameId: Int,
     val inferredRetType: SemaType,
     val inferredColor: Color,
     val inferredFunType: SemaType.Fun?,

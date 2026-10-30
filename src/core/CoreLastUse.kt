@@ -133,9 +133,7 @@ class CoreLastUse(private val program: CoreProgram) {
                 scopes.removeLast()
             }
 
-            is CoreReturnStmt -> stmt.value?.let { resolveExpr(it) }
-            is CoreLeaveStmt -> stmt.value?.let { resolveExpr(it) }
-            is CoreFailStmt -> stmt.value?.let { resolveExpr(it) }
+            is CoreExitStmt -> stmt.value?.let { resolveExpr(it) }
             is CoreBreakStmt -> Unit
             is CoreScopeStmt -> resolveBlock(stmt.block)
         }
@@ -314,19 +312,8 @@ class CoreLastUse(private val program: CoreProgram) {
                 exprB(stmt.start)
             }
 
-            is CoreReturnStmt -> {
-                stmt.value?.let { moveCheck(it) }
-                live.clear()
-                stmt.value?.let { exprB(it) }
-            }
-
-            is CoreLeaveStmt -> {
-                stmt.value?.let { moveCheck(it) }
-                live.clear()
-                stmt.value?.let { exprB(it) }
-            }
-
-            is CoreFailStmt -> {
+            is CoreExitStmt -> {
+                if (stmt.effect == ExitEffect.Success) stmt.value?.let { moveCheck(it) }
                 live.clear()
                 stmt.value?.let { exprB(it) }
             }

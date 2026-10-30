@@ -116,27 +116,17 @@ class CoreFailOrder(private val program: CoreProgram) {
                 merge(acc, b, sequential = true)
             }
 
-            is CoreReturnStmt -> {
+            is CoreExitStmt -> {
                 val e = Acc()
                 stmt.value?.let {
                     expr(it, e)
-                    if (it.type is SemaType.Or) e.hasFail = true
+                    if (it.type is SemaType.Or && stmt.target is FunctionFrame) e.hasFail = true
                 }
+                if (stmt.effect == ExitEffect.Fail) e.hasFail = true
                 merge(acc, e, sequential = true)
             }
 
             is CoreBreakStmt -> Unit
-            is CoreLeaveStmt -> {
-                stmt.value?.let { expr(it, acc) }
-            }
-
-            is CoreFailStmt -> {
-                val e = Acc()
-                stmt.value?.let { expr(it, e) }
-                e.hasFail = true
-                merge(acc, e, sequential = true)
-            }
-
             is CoreScopeStmt -> block(stmt.block, acc)
         }
     }

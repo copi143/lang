@@ -10,18 +10,22 @@ import lang.ast.*
  * - 把函数体从 surface AST 中分离出来并保留符号/类型/声明级信息；
  * - LastUse/Uniq/FailOrder 由 CoreLastUse、CoreUniq、CoreFailOrder 在 Core 上重新分析；
  * - for / if 表达式 / match / or / lambda 仍作为高层 Core 节点保留，
- *   后续可以继续下降为更小的控制流和错误传播形式。
+ *   后续可以继续下降为更小的控制流和错误传播形式；
+ * - return / leave / fail 统一成带目标帧的 CoreExitStmt，但失败出口在 LowerCatch 后才最终成形。
  */
 class Desugar(
     private val program: Program,
     private val flat: Set<String>,
     private val flatEnums: Set<String>,
 ) {
+    private var nextFrameId = 0
+
     fun lower(): CoreProgram {
         val functions = program.decls.filterIsInstance<FunDecl>().map { decl ->
+            val frame = FunctionFrame(decl)
             CoreFunction(
                 decl = decl,
-                body = block(decl.body),
+                body = block(decl.body, frame, null),
             )
         }
         return CoreProgram(
@@ -32,43 +36,99 @@ class Desugar(
         )
     }
 
-    private fun block(block: Block): CoreBlock =
-        CoreBlock(block.stmts.map(::stmt), block.span)
+    private fun block(block: Block, functionFrame: FunctionFrame, lambdaFrame: LambdaFrame?): CoreBlock =
+        CoreBlock(block.stmts.map { stmt(it, functionFrame, lambdaFrame) }, block.span)
 
-    private fun stmt(stmt: Stmt): CoreStmt = when (stmt) {
-        is BindStmt -> CoreBindStmt(stmt.kind, stmt.name, stmt.type, expr(stmt.value), stmt.span)
-        is AssignStmt -> CoreAssignStmt(lvalue(stmt.target), expr(stmt.value), stmt.span)
+    private fun stmt(
+        stmt: Stmt,
+        functionFrame: FunctionFrame,
+        lambdaFrame: LambdaFrame?,
+    ): CoreStmt = when (stmt) {
+        is BindStmt -> CoreBindStmt(
+            stmt.kind,
+            stmt.name,
+            stmt.type,
+            expr(stmt.value, functionFrame, lambdaFrame),
+            stmt.span,
+        )
+
+        is AssignStmt -> CoreAssignStmt(
+            lvalue(stmt.target, functionFrame, lambdaFrame),
+            expr(stmt.value, functionFrame, lambdaFrame),
+            stmt.span,
+        )
 
         is IfStmt -> CoreMultiBranch(
-            listOf(CoreBranch(expr(stmt.cond), block(stmt.thenBlock), stmt.span)),
-            stmt.elseBlock?.let(::block),
+            listOf(
+                CoreBranch(
+                    expr(stmt.cond, functionFrame, lambdaFrame),
+                    block(stmt.thenBlock, functionFrame, lambdaFrame),
+                    stmt.span,
+                ),
+            ),
+            stmt.elseBlock?.let { block(it, functionFrame, lambdaFrame) },
             stmt.span,
         )
 
-        is WhileStmt -> CoreWhileStmt(expr(stmt.cond), block(stmt.body), stmt.span)
+        is WhileStmt -> CoreWhileStmt(
+            expr(stmt.cond, functionFrame, lambdaFrame),
+            block(stmt.body, functionFrame, lambdaFrame),
+            stmt.span,
+        )
+
         is ForStmt -> CoreForStmt(
             stmt.name,
-            expr(stmt.start),
-            stmt.end?.let(::expr),
-            block(stmt.body),
+            expr(stmt.start, functionFrame, lambdaFrame),
+            stmt.end?.let { expr(it, functionFrame, lambdaFrame) },
+            block(stmt.body, functionFrame, lambdaFrame),
             stmt.span,
         )
 
-        is ReturnStmt -> CoreReturnStmt(stmt.value?.let(::expr), stmt.span)
-        is LeaveStmt -> CoreLeaveStmt(stmt.value?.let(::expr), stmt.span)
+        is ReturnStmt -> CoreExitStmt(
+            target = functionFrame,
+            effect = ExitEffect.Success,
+            value = stmt.value?.let { expr(it, functionFrame, lambdaFrame) },
+            span = stmt.span,
+        )
+
+        is LeaveStmt -> CoreExitStmt(
+            target = lambdaFrame ?: error("Desugar: leave 只允许出现在 lambda 内"),
+            effect = ExitEffect.Success,
+            value = stmt.value?.let { expr(it, functionFrame, lambdaFrame) },
+            span = stmt.span,
+        )
+
         is BreakStmt -> CoreBreakStmt(stmt.span)
-        is ExprStmt -> CoreExprStmt(expr(stmt.expr), stmt.span)
+        is ExprStmt -> CoreExprStmt(expr(stmt.expr, functionFrame, lambdaFrame), stmt.span)
         is UnsupportedStmt -> error("去糖遇到未实现语句: ${stmt.reason}")
     }
 
-    private fun lvalue(lvalue: LValue): CoreLValue = when (lvalue) {
+    private fun lvalue(
+        lvalue: LValue,
+        functionFrame: FunctionFrame,
+        lambdaFrame: LambdaFrame?,
+    ): CoreLValue = when (lvalue) {
         is NameLValue -> CoreNameLValue(lvalue.name, lvalue.symbol, lvalue.span)
-        is FieldLValue -> CoreFieldLValue(this.lvalue(lvalue.receiver), lvalue.field, lvalue.span)
-        is IndexLValue -> CoreIndexLValue(this.lvalue(lvalue.receiver), expr(lvalue.index), lvalue.span)
-        is DerefLValue -> CoreDerefLValue(expr(lvalue.expr), lvalue.span)
+        is FieldLValue -> CoreFieldLValue(
+            this.lvalue(lvalue.receiver, functionFrame, lambdaFrame),
+            lvalue.field,
+            lvalue.span,
+        )
+
+        is IndexLValue -> CoreIndexLValue(
+            this.lvalue(lvalue.receiver, functionFrame, lambdaFrame),
+            expr(lvalue.index, functionFrame, lambdaFrame),
+            lvalue.span,
+        )
+
+        is DerefLValue -> CoreDerefLValue(expr(lvalue.expr, functionFrame, lambdaFrame), lvalue.span)
     }
 
-    private fun expr(expr: Expr): CoreExpr = when (expr) {
+    private fun expr(
+        expr: Expr,
+        functionFrame: FunctionFrame,
+        lambdaFrame: LambdaFrame?,
+    ): CoreExpr = when (expr) {
         is IntLit -> CoreIntLit(expr.value, expr.tag, expr.type, expr.span)
         is FloatLit -> CoreFloatLit(expr.value, expr.tag, expr.type, expr.span)
         is StringLit -> CoreStringLit(expr.value, expr.type, expr.span)
@@ -81,69 +141,99 @@ class Desugar(
             span = expr.span,
         )
 
-        is BinaryExpr -> CoreBinaryExpr(expr.op, expr(expr.left), expr(expr.right), expr.type, expr.span)
-        is UnaryMinus -> CoreUnaryMinus(expr(expr.inner), expr.type, expr.span)
-        is CastExpr -> CoreCastExpr(expr(expr.inner), expr.target, expr.type, expr.span)
-        is FieldExpr -> CoreFieldExpr(expr(expr.receiver), expr.field, expr.type, expr.span)
-        is IndexExpr -> CoreIndexExpr(expr(expr.receiver), expr(expr.index), expr.type, expr.span)
-        is CallExpr -> CoreCallExpr(expr(expr.callee), expr.args.map(::expr), expr.type, expr.span)
+        is BinaryExpr -> CoreBinaryExpr(
+            expr.op,
+            expr(expr.left, functionFrame, lambdaFrame),
+            expr(expr.right, functionFrame, lambdaFrame),
+            expr.type,
+            expr.span,
+        )
+
+        is UnaryMinus -> CoreUnaryMinus(expr(expr.inner, functionFrame, lambdaFrame), expr.type, expr.span)
+        is CastExpr -> CoreCastExpr(expr(expr.inner, functionFrame, lambdaFrame), expr.target, expr.type, expr.span)
+        is FieldExpr -> CoreFieldExpr(expr(expr.receiver, functionFrame, lambdaFrame), expr.field, expr.type, expr.span)
+        is IndexExpr -> CoreIndexExpr(
+            expr(expr.receiver, functionFrame, lambdaFrame),
+            expr(expr.index, functionFrame, lambdaFrame),
+            expr.type,
+            expr.span,
+        )
+
+        is CallExpr -> CoreCallExpr(
+            expr(expr.callee, functionFrame, lambdaFrame),
+            expr.args.map { expr(it, functionFrame, lambdaFrame) },
+            expr.type,
+            expr.span,
+        )
 
         is NewExpr -> CoreNewExpr(
             expr.typeName,
-            expr.fields.map { (name, value) -> name to expr(value) },
+            expr.fields.map { (name, value) -> name to expr(value, functionFrame, lambdaFrame) },
             expr.type,
             expr.span,
         )
 
         is MatchExpr -> CoreMatchExpr(
-            expr(expr.scrutinee),
-            expr.arms.map { CoreMatchArm(it.pattern, expr(it.result), it.span) },
+            expr(expr.scrutinee, functionFrame, lambdaFrame),
+            expr.arms.map { CoreMatchArm(it.pattern, expr(it.result, functionFrame, lambdaFrame), it.span) },
             expr.type,
             expr.span,
         )
 
         is CatchExpr -> CoreCatchExpr(
-            expr(expr.left),
-            expr(expr.right),
+            expr(expr.left, functionFrame, lambdaFrame),
+            expr(expr.right, functionFrame, lambdaFrame),
             expr.type,
             expr.span,
             expr.errBind,
         )
 
         is IfExpr -> CoreIfExpr(
-            expr(expr.cond),
-            block(expr.thenBlock),
-            expr.elseBlock?.let(::block),
+            expr(expr.cond, functionFrame, lambdaFrame),
+            block(expr.thenBlock, functionFrame, lambdaFrame),
+            expr.elseBlock?.let { block(it, functionFrame, lambdaFrame) },
             expr.type,
             expr.span,
         )
 
-        is BlockExpr -> CoreBlockExpr(block(expr.block), expr.type, expr.span)
-        is FailExpr -> CoreFailExpr(expr.value?.let(::expr), expr.type, expr.span)
-        is LambdaExpr -> CoreLambdaExpr(
-            params = expr.params,
-            body = block(expr.body),
-            tailExpr = expr.tailExpr?.let(::expr),
+        is BlockExpr -> CoreBlockExpr(block(expr.block, functionFrame, lambdaFrame), expr.type, expr.span)
+
+        is FailExpr -> CoreFailExpr(
+            value = expr.value?.let { expr(it, functionFrame, lambdaFrame) },
+            target = functionFrame,
             type = expr.type,
             span = expr.span,
-            inferredRetType = expr.inferredRetType,
-            inferredColor = expr.inferredColor,
-            inferredFunType = expr.inferredFunType,
-            captures = expr.captures.toList(),
-            returnTarget = expr.returnTarget,
-            hasNonLocalExit = expr.hasNonLocalExit,
         )
+
+        is LambdaExpr -> {
+            val frameId = nextFrameId++
+            val lambda = LambdaFrame(frameId)
+            CoreLambdaExpr(
+                params = expr.params,
+                body = block(expr.body, functionFrame, lambda),
+                tailExpr = expr.tailExpr?.let { expr(it, functionFrame, lambda) },
+                type = expr.type,
+                span = expr.span,
+                frameId = frameId,
+                inferredRetType = expr.inferredRetType,
+                inferredColor = expr.inferredColor,
+                inferredFunType = expr.inferredFunType,
+                captures = expr.captures.toList(),
+                returnTarget = expr.returnTarget,
+                hasNonLocalExit = expr.hasNonLocalExit,
+            )
+        }
 
         is ResultExpr -> CoreResultExpr(
             expr.qualifier,
             expr.variant,
-            expr.args.map(::expr),
+            expr.args.map { expr(it, functionFrame, lambdaFrame) },
             expr.type,
             expr.span,
         )
 
-        is GroupExpr -> expr(expr.inner)
-        is WrapExpr -> expr(expr.inner)
+        is GroupExpr -> expr(expr.inner, functionFrame, lambdaFrame)
+        is WrapExpr -> expr(expr.inner, functionFrame, lambdaFrame)
         is UnsupportedExpr -> error("去糖遇到未实现表达式: ${expr.reason}")
     }
 }

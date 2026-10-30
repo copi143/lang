@@ -78,7 +78,7 @@ lambda 与函数值已实现核心子集：函数类型语法、具名函数值�
 
 后端状态：LLVM 是唯一的编译后端，也是测试基准。示例和语义测试都使用固定期望输出，IR 结构由 `test/LlvmIrTest.kt` 等检查。`test/LlvmSanitizerTest.kt` 通过 LLVM ASan pass 与 gcc ASan 运行时检查全部示例及关键所有权路径的内存安全，工具链缺失时跳过。
 
-中间层状态：函数体在 surface Check 和声明级布局之后进入独立的 Core AST（`src/core/CoreAst.kt`），由 `Desugar` 去掉括号/`wrap` 等纯表达式包装，`LowerFor` 把 `for` 下降成带作用域的 `while`，`Anf` 做 let 规范化并显式化值流，`LowerIf` 把表达式形式的 `if` 下降成临时变量和 `CoreMultiBranch`，`FlattenBranches` 把嵌套的多分支链合并成扁平结构，`LowerMatch` 把 `match` 也下降成 `CoreMultiBranch`，`LowerCatch` 把 `or` / `fail` 下降成显式 tag 检查和失败出口，`CoreLastUse` / `CoreFailOrder` / `CoreUniq` 在 Core 上执行末次使用、失败回滚和唯一性分析，`CoreCheck` 验证内部不变量，LLVM 后端只消费 Core。Core 在下降前仍保留 `for`、`if` 表达式、`match`、`or` / `fail` 和 lambda 等高层节点；最终 Core 中 `for` / `if` / `match` / `or` / `fail` 已被下降成 `while`、`CoreMultiBranch` 和 `CoreFailStmt`，lambda 仍待后续下降，详见 [Core AST 与去糖](core-ast.md)。
+中间层状态：函数体在 surface Check 和声明级布局之后进入独立的 Core AST（`src/core/CoreAst.kt`），由 `Desugar` 去掉括号/`wrap` 等纯表达式包装，`LowerFor` 把 `for` 下降成带作用域的 `while`，`Anf` 做 let 规范化并显式化值流，`LowerIf` 把表达式形式的 `if` 下降成临时变量和 `CoreMultiBranch`，`FlattenBranches` 把嵌套的多分支链合并成扁平结构，`LowerMatch` 把 `match` 也下降成 `CoreMultiBranch`，`LowerCatch` 把 `or` / `fail` 下降成显式 tag 检查和失败出口，`CoreLastUse` / `CoreFailOrder` / `CoreUniq` 在 Core 上执行末次使用、失败回滚和唯一性分析，`CoreCheck` 验证内部不变量，LLVM 后端只消费 Core。Core 在下降前仍保留 `for`、`if` 表达式、`match`、`or` / `fail` 和 lambda 等高层节点；最终 Core 中 `for` / `if` / `match` / `or` / `fail` 已被下降成 `while`、`CoreMultiBranch` 和 `CoreExitStmt`，lambda 仍待后续下降，详见 [Core AST 与去糖](core-ast.md) 与 [编译器分层](compiler-layers.md)。
 
 编译诊断带类别与严重级别：输出格式为 `行:列: 类别: 消息`，类别有语法、名称、类型、效果、错误处理（or/Result/fail/wrap）、别名（val/var/mut/COW/写回）、字符（char/string 标量模型）、未实现（核心子集限制）八种；所有现有诊断都是错误，`Warning` 级别通道已预留，待出现值得降级成 lint 的检查后再引入。
 

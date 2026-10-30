@@ -69,8 +69,11 @@ import lang.core.CoreCharLit as CharLit
 import lang.core.CoreDerefLValue as DerefLValue
 import lang.core.CoreExpr as Expr
 import lang.core.CoreExprStmt as ExprStmt
+import lang.core.CoreExitStmt as ExitStmt
 import lang.core.CoreFailExpr as FailExpr
-import lang.core.CoreFailStmt as FailStmt
+import lang.core.ExitEffect
+import lang.core.FunctionFrame
+import lang.core.LambdaFrame
 import lang.core.CoreFieldExpr as FieldExpr
 import lang.core.CoreFieldLValue as FieldLValue
 import lang.core.CoreFloatLit as FloatLit
@@ -81,7 +84,6 @@ import lang.core.CoreIndexLValue as IndexLValue
 import lang.core.CoreIntLit as IntLit
 import lang.core.CoreLValue as LValue
 import lang.core.CoreLambdaExpr as LambdaExpr
-import lang.core.CoreLeaveStmt as LeaveStmt
 import lang.core.CoreMatchExpr as MatchExpr
 import lang.core.CoreMultiBranch as MultiBranch
 import lang.core.CoreNameExpr as NameExpr
@@ -90,7 +92,6 @@ import lang.core.CoreNewExpr as NewExpr
 import lang.core.CoreNode as Node
 import lang.core.CorePayloadExpr as PayloadExpr
 import lang.core.CoreResultExpr as ResultExpr
-import lang.core.CoreReturnStmt as ReturnStmt
 import lang.core.CoreScopeStmt as ScopeStmt
 import lang.core.CoreStmt as Stmt
 import lang.core.CoreStringLit as StringLit
@@ -322,9 +323,7 @@ class LlvmEmitter(private val program: CoreProgram) {
             }
 
             is ScopeStmt -> collectNode(node.block)
-            is ReturnStmt -> node.value?.let(::collectNode)
-            is LeaveStmt -> node.value?.let(::collectNode)
-            is FailStmt -> node.value?.let(::collectNode)
+            is ExitStmt -> node.value?.let(::collectNode)
             is ExprStmt -> collectNode(node.expr)
             is BinaryExpr -> {
                 collectNode(node.left)
@@ -477,9 +476,7 @@ class LlvmEmitter(private val program: CoreProgram) {
                     }
 
                     is ScopeStmt -> walkBlock(s.block)
-                    is ReturnStmt -> s.value?.let(::walk)
-                    is LeaveStmt -> s.value?.let(::walk)
-                    is FailStmt -> s.value?.let(::walk)
+                    is ExitStmt -> s.value?.let(::walk)
                     is ExprStmt -> walk(s.expr)
                     else -> Unit
                 }
@@ -1085,35 +1082,15 @@ class LlvmEmitter(private val program: CoreProgram) {
             }
 
             is ForStmt -> emitFor(stmt)
-            is ReturnStmt -> {
+            is ExitStmt -> {
                 val value = stmt.value
                 val v = value?.let { emitExpr(it, own = true) }
-                if (!m.isTerminated()) {
-                    if (currentLambda != null) {
-                        emitNonLocalExit(ok = true, v, value?.type ?: SemaType.Unit)
-                    } else {
-                        emitExit(ok = true, v, value?.type ?: SemaType.Unit)
-                    }
-                }
-            }
-
-            is FailStmt -> {
-                val value = stmt.value
-                val v = value?.let { emitExpr(it, own = true) }
-                if (!m.isTerminated()) emitFailExit(v, value?.type ?: SemaType.Unit)
+                if (!m.isTerminated()) emitExitStmt(stmt, v, value?.type ?: SemaType.Unit)
             }
 
             is BreakStmt -> {
                 scope.drop(loopFrames.last()).asReversed().forEach(::releaseFrame)
                 m.br(loopEndBlock ?: error("break 不在循环中"))
-            }
-
-            is LeaveStmt -> {
-                val value = stmt.value?.let { emitExpr(it, own = true) }
-                if (m.isTerminated()) return
-                if (currentLambda != null) emitLambdaReturn(value)
-                else if (value != null) emitExit(ok = true, value, stmt.value.type)
-                else emitExit(ok = true, null, SemaType.Unit)
             }
 
             is ExprStmt -> {
@@ -2456,19 +2433,50 @@ class LlvmEmitter(private val program: CoreProgram) {
         m.ret(result)
     }
 
-    private fun emitFailExit(v: V?, valueTy: SemaType) {
-        if (currentLambda != null) emitNonLocalExit(ok = false, v, valueTy)
-        else {
-            val retTy = currentRetType as? SemaType.Or
-            if (retTy == null) {
-                m.unreachable()
-                return
+    private fun emitExitStmt(stmt: ExitStmt, v: V?, valueTy: SemaType) {
+        when (val target = stmt.target) {
+            is LambdaFrame -> {
+                val lam = currentLambda
+                if (lam == null || lam.expr.frameId != target.frameId) {
+                    error("LlvmEmitter: 暂不支持跨 lambda 退出")
+                }
+                if (stmt.effect == ExitEffect.Fail) {
+                    error("LlvmEmitter: fail 不能以 lambda 为目标")
+                }
+                emitLambdaReturn(v)
             }
-            val result = buildResult(retTy, false, v?.value, valueTy, false)
-            writebackVarParams(success = false)
-            releaseAll()
-            m.ret(result)
+
+            is FunctionFrame -> {
+                if (currentLambda == null) {
+                    if (currentFun !== target.decl) {
+                        error("LlvmEmitter: 暂不支持跨函数退出")
+                    }
+                    if (stmt.effect == ExitEffect.Fail) {
+                        emitFailLocal(v, valueTy)
+                    } else {
+                        emitExit(ok = true, v, valueTy)
+                    }
+                } else {
+                    val nearest = currentLambda?.targetFun
+                    if (nearest == null || nearest !== target.decl) {
+                        error("LlvmEmitter: 暂不支持跨多层退出")
+                    }
+                    emitNonLocalExitTo(target.decl, ok = stmt.effect == ExitEffect.Success, v, valueTy)
+                }
+            }
         }
+    }
+
+    private fun emitFailLocal(v: V?, valueTy: SemaType) {
+        val retTy = currentRetType as? SemaType.Or
+        if (retTy == null) {
+            m.unreachable()
+            return
+        }
+        val result = buildResult(retTy, false, v?.value, valueTy, false)
+        writebackVarParams(success = false)
+        releaseAll()
+        m.ret(result)
     }
 
     private fun buildResult(ty: SemaType.Or, ok: Boolean, value: Long?, valueTy: SemaType, success: Boolean): Long {
@@ -2482,8 +2490,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         return r
     }
 
-    private fun emitNonLocalExit(ok: Boolean, v: V?, valueTy: SemaType) {
-        val target = currentLambda?.targetFun ?: currentFun ?: error("非局部 return/fail 缺少目标函数")
+    private fun emitNonLocalExitTo(target: FunDecl, ok: Boolean, v: V?, valueTy: SemaType) {
         val nl = lambdaNlPointer() ?: error("非局部 return/fail 缺少目标帧")
         val parts = orParts(target.returnType)
         if (parts != null) {
@@ -2658,9 +2665,7 @@ class LlvmEmitter(private val program: CoreProgram) {
     private fun alwaysReturns(block: Block): Boolean {
         val last = block.stmts.lastOrNull() ?: return false
         return when (last) {
-            is ReturnStmt -> true
-            is LeaveStmt -> true
-            is FailStmt -> true
+            is ExitStmt -> true
             is ExprStmt -> alwaysReturnsExpr(last.expr)
             is MultiBranch -> last.elseBlock != null &&
                 last.branches.all { alwaysReturns(it.block) } &&
