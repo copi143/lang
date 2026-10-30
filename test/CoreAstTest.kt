@@ -10,9 +10,11 @@ import lang.core.CoreCheck
 import lang.core.CoreExprStmt
 import lang.core.CoreFnAnalysis
 import lang.core.CoreFunction
+import lang.core.CoreMultiBranch
 import lang.core.CoreNameExpr
 import lang.core.CoreProgram
 import lang.core.CoreReturnStmt
+import lang.core.CoreScopeStmt
 import lang.core.CoreWhileStmt
 import lang.diag.Span
 import kotlin.test.Test
@@ -42,12 +44,16 @@ class CoreAstTest {
         assertIs<CoreNameExpr>(ret.value)
 
         val main = core.functions.single { it.decl.name == "main" }
-        val bindStmts = main.body.stmts.filterIsInstance<lang.core.CoreBindStmt>()
-        val catch = bindStmts
-            .map { it.value }
-            .filterIsInstance<lang.core.CoreCatchExpr>()
-            .single()
-        val left = assertIs<CoreNameExpr>(catch.left)
+        val bindStmts = main.body.stmts.filterIsInstance<CoreBindStmt>()
+        assertTrue(bindStmts.none { it.value is lang.core.CoreCatchExpr })
+
+        val scope = main.body.stmts.filterIsInstance<CoreScopeStmt>().single()
+        val multi = scope.block.stmts.filterIsInstance<CoreMultiBranch>().single()
+        assertTrue(multi.branches.single().cond is lang.core.CoreBinaryExpr)
+
+        val scrut = scope.block.stmts.filterIsInstance<CoreBindStmt>().single()
+        assertTrue(scrut.name.startsWith("__catch_s"))
+        val left = assertIs<CoreNameExpr>(scrut.value)
         val leftBind = bindStmts.single { it.name == left.name }
         assertIs<lang.core.CoreCallExpr>(leftBind.value)
     }

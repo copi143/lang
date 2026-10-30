@@ -126,6 +126,8 @@ class LowerIf(private val program: CoreProgram) {
             pre + CoreLeaveStmt(value, stmt.span)
         }
 
+        is CoreFailStmt -> error("LowerIf: CoreFailStmt 应只出现在 LowerCatch 之后")
+
         is CoreBreakStmt -> listOf(stmt)
         is CoreScopeStmt -> listOf(stmt.copy(block = lowerBlock(stmt.block)))
         is CoreMultiBranch -> {

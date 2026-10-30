@@ -248,6 +248,10 @@ class CoreUniq(private val program: CoreProgram) {
                 stmt.value?.let { expr(it) }
             }
 
+            is CoreFailStmt -> {
+                stmt.value?.let { expr(it) }
+            }
+
             is CoreBreakStmt -> breaks.lastOrNull()?.add(snapshot())
             is CoreScopeStmt -> block(stmt.block)
         }
@@ -417,11 +421,8 @@ class CoreUniq(private val program: CoreProgram) {
         }
 
         is CoreMatchExpr -> matchExpr(e)
-        is CoreCatchExpr -> catchExpr(e)
-        is CoreFailExpr -> {
-            e.value?.let { expr(it) }
-            emptySet()
-        }
+        is CoreCatchExpr -> error("CoreUniq: CoreCatchExpr 应已由 LowerCatch 下降")
+        is CoreFailExpr -> error("CoreUniq: CoreFailExpr 应已由 LowerCatch 下降")
     }
 
     private fun ifExpr(e: CoreIfExpr): Set<String>? {
@@ -471,18 +472,6 @@ class CoreUniq(private val program: CoreProgram) {
         }
         restore(joined)
         return prov
-    }
-
-    private fun catchExpr(e: CoreCatchExpr): Set<String>? {
-        expr(e.left)
-        val base = snapshot()
-        scopes.addLast(mutableMapOf())
-        val errBind = e.errBind
-        if (errBind != null) scopes.last()[errBind] = State.Shared
-        expr(e.right)
-        scopes.removeLast()
-        restore(join(base, snapshot()))
-        return if (isObjType(e.type)) null else emptySet()
     }
 
     private fun call(e: CoreCallExpr): Set<String>? {

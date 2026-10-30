@@ -188,6 +188,49 @@ class LlvmSanitizerTest {
     }
 
     @Test
+    fun failPathsWithObjectErrorsAreCleanUnderAsan() = runs(
+        """
+        fun text(n: i32) -> string or string {
+            if n < 0 { fail "bad" }
+            return "ok"
+        }
+        act run(f: act() -> Unit) -> Unit { f() }
+        act viaLambdaFail() -> string or string {
+            run({ -> if true { fail "lambda-bad" } })
+            return "ok"
+        }
+        fun viaOrFail(n: i32) -> string or string {
+            val s = text(n) or fail
+            return s
+        }
+        act main -> i32 {
+            print(viaLambdaFail() or e => e)
+            print(viaOrFail(-1) or e => e)
+            print(viaOrFail(0) or e => e)
+            return 0
+        }
+        """.trimIndent(),
+        "lambda-bad\nbad\nok\n",
+    )
+
+    @Test
+    fun nestedOrResultOwnershipIsCleanUnderAsan() = runs(
+        """
+        fun left() -> Result<string, string> { return "left" }
+        fun right() -> Result<string, string> { return "right" }
+        fun bad() -> Result<string, string> { fail "bad" }
+        act main -> i32 {
+            val r = left() or right()
+            print(r or e => e)
+            print((left() or right()) or e => e)
+            print((bad() or right()) or e => e)
+            return 0
+        }
+        """.trimIndent(),
+        "left\nleft\nright\n",
+    )
+
+    @Test
     fun matchPayloadOwnershipIsCleanUnderAsan() = runs(
         """
         enum Opt { some(i32), none }

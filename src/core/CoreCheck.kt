@@ -71,6 +71,7 @@ class CoreCheck(private val program: CoreProgram) {
 
                 is CoreReturnStmt -> stmt.value?.let { collectExpr(it, assigns, calls) }
                 is CoreLeaveStmt -> stmt.value?.let { collectExpr(it, assigns, calls) }
+                is CoreFailStmt -> stmt.value?.let { collectExpr(it, assigns, calls) }
                 is CoreBreakStmt -> Unit
                 is CoreExprStmt -> collectExpr(stmt.expr, assigns, calls)
                 is CoreScopeStmt -> collectBlock(stmt.block, assigns, calls)
@@ -132,15 +133,12 @@ class CoreCheck(private val program: CoreProgram) {
             is CoreNewExpr -> expr.fields.forEach { collectExpr(it.second, assigns, calls) }
             is CoreMatchExpr -> error("CoreCheck: CoreMatchExpr 应已由 LowerMatch 下降")
 
-            is CoreCatchExpr -> {
-                collectExpr(expr.left, assigns, calls)
-                collectExpr(expr.right, assigns, calls)
-            }
+            is CoreCatchExpr -> error("CoreCheck: CoreCatchExpr 应已由 LowerCatch 下降")
 
             is CoreIfExpr -> error("CoreCheck: CoreIfExpr 应已由 LowerIf 下降")
 
             is CoreBlockExpr -> collectBlock(expr.block, assigns, calls)
-            is CoreFailExpr -> expr.value?.let { collectExpr(it, assigns, calls) }
+            is CoreFailExpr -> error("CoreCheck: CoreFailExpr 应已由 LowerCatch 下降")
             is CoreLambdaExpr -> {
                 check(expr.inferredFunType != null) { "CoreCheck: lambda 缺少推断后的函数类型" }
                 collectBlock(expr.body, assigns, calls)

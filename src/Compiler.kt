@@ -39,6 +39,7 @@ class Compiler {
         core = LowerIf(core).lower()
         core = FlattenBranches(core).lower()
         core = LowerMatch(core).lower()
+        core = LowerCatch(core).lower()
         CoreLastUse(core).analyze()
         val violations = CoreFailOrder(core).analyze()
         core = core.copy(

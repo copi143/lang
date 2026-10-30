@@ -82,6 +82,7 @@ class CoreLastUseTest {
         is CoreForStmt -> countExpr(stmt.start) + (stmt.end?.let(::countExpr) ?: 0) + countBlock(stmt.body)
         is CoreReturnStmt -> stmt.value?.let(::countExpr) ?: 0
         is CoreLeaveStmt -> stmt.value?.let(::countExpr) ?: 0
+        is CoreFailStmt -> stmt.value?.let(::countExpr) ?: 0
         is CoreBreakStmt -> 0
         is CoreExprStmt -> countExpr(stmt.expr)
         is CoreScopeStmt -> countBlock(stmt.block)

@@ -97,13 +97,14 @@ class ErrorHandlingTest : LangTest() {
             act main -> i32 {
                 print(g(2) or -1)
                 print(g(0) or -1)
+                print(f(2) or f(3) or -1)
                 print(f(0) or f(3) or -1)
                 print(f(0) or { -2 })
                 print(rethrow(0) or -1)
                 return 0
             }
         """.trimIndent()
-        assertEquals("3\n-1\n3\n-2\n-1\n", runProgram(src))
+        assertEquals("3\n-1\n2\n3\n-2\n-1\n", runProgram(src))
     }
 
     @Test

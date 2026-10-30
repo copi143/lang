@@ -130,6 +130,13 @@ class CoreFailOrder(private val program: CoreProgram) {
                 stmt.value?.let { expr(it, acc) }
             }
 
+            is CoreFailStmt -> {
+                val e = Acc()
+                stmt.value?.let { expr(it, e) }
+                e.hasFail = true
+                merge(acc, e, sequential = true)
+            }
+
             is CoreScopeStmt -> block(stmt.block, acc)
         }
     }
@@ -158,10 +165,7 @@ class CoreFailOrder(private val program: CoreProgram) {
 
     private fun expr(e: CoreExpr, acc: Acc) {
         when (e) {
-            is CoreFailExpr -> {
-                e.value?.let { expr(it, acc) }
-                acc.hasFail = true
-            }
+            is CoreFailExpr -> error("CoreFailOrder: CoreFailExpr 应已由 LowerCatch 下降")
 
             is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit,
             is CoreStringLit, is CoreNameExpr, is CoreZeroExpr -> Unit
@@ -202,10 +206,7 @@ class CoreFailOrder(private val program: CoreProgram) {
                 e.arms.forEach { expr(it.result, acc) }
             }
 
-            is CoreCatchExpr -> {
-                expr(e.left, acc)
-                expr(e.right, acc)
-            }
+            is CoreCatchExpr -> error("CoreFailOrder: CoreCatchExpr 应已由 LowerCatch 下降")
         }
     }
 

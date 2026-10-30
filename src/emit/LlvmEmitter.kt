@@ -70,6 +70,7 @@ import lang.core.CoreDerefLValue as DerefLValue
 import lang.core.CoreExpr as Expr
 import lang.core.CoreExprStmt as ExprStmt
 import lang.core.CoreFailExpr as FailExpr
+import lang.core.CoreFailStmt as FailStmt
 import lang.core.CoreFieldExpr as FieldExpr
 import lang.core.CoreFieldLValue as FieldLValue
 import lang.core.CoreFloatLit as FloatLit
@@ -323,6 +324,7 @@ class LlvmEmitter(private val program: CoreProgram) {
             is ScopeStmt -> collectNode(node.block)
             is ReturnStmt -> node.value?.let(::collectNode)
             is LeaveStmt -> node.value?.let(::collectNode)
+            is FailStmt -> node.value?.let(::collectNode)
             is ExprStmt -> collectNode(node.expr)
             is BinaryExpr -> {
                 collectNode(node.left)
@@ -477,6 +479,7 @@ class LlvmEmitter(private val program: CoreProgram) {
                     is ScopeStmt -> walkBlock(s.block)
                     is ReturnStmt -> s.value?.let(::walk)
                     is LeaveStmt -> s.value?.let(::walk)
+                    is FailStmt -> s.value?.let(::walk)
                     is ExprStmt -> walk(s.expr)
                     else -> Unit
                 }
@@ -1084,23 +1087,20 @@ class LlvmEmitter(private val program: CoreProgram) {
             is ForStmt -> emitFor(stmt)
             is ReturnStmt -> {
                 val value = stmt.value
-                if (currentLambda != null) {
-                    if (value is FailExpr) {
-                        val ev = value.value?.let { emitExpr(it, own = true) }
-                        if (!m.isTerminated()) emitFailExit(ev, value.value?.type ?: SemaType.Unit)
+                val v = value?.let { emitExpr(it, own = true) }
+                if (!m.isTerminated()) {
+                    if (currentLambda != null) {
+                        emitNonLocalExit(ok = true, v, value?.type ?: SemaType.Unit)
                     } else {
-                        val v = value?.let { emitExpr(it, own = true) }
-                        if (!m.isTerminated()) emitNonLocalExit(ok = true, v, value?.type ?: SemaType.Unit)
-                    }
-                } else {
-                    if (value is FailExpr) {
-                        val ev = value.value?.let { emitExpr(it, own = true) }
-                        if (!m.isTerminated()) emitFailExit(ev, value.value?.type ?: SemaType.Unit)
-                    } else {
-                        val v = value?.let { emitExpr(it, own = true) }
-                        if (!m.isTerminated()) emitExit(ok = true, v, value?.type ?: SemaType.Unit)
+                        emitExit(ok = true, v, value?.type ?: SemaType.Unit)
                     }
                 }
+            }
+
+            is FailStmt -> {
+                val value = stmt.value
+                val v = value?.let { emitExpr(it, own = true) }
+                if (!m.isTerminated()) emitFailExit(v, value?.type ?: SemaType.Unit)
             }
 
             is BreakStmt -> {
@@ -1112,7 +1112,7 @@ class LlvmEmitter(private val program: CoreProgram) {
                 val value = stmt.value?.let { emitExpr(it, own = true) }
                 if (m.isTerminated()) return
                 if (currentLambda != null) emitLambdaReturn(value)
-                else if (value != null) emitExit(ok = true, value, stmt.value.type ?: SemaType.Unit)
+                else if (value != null) emitExit(ok = true, value, stmt.value.type)
                 else emitExit(ok = true, null, SemaType.Unit)
             }
 
@@ -1502,15 +1502,10 @@ class LlvmEmitter(private val program: CoreProgram) {
         is CallExpr -> withTemps { emitCall(expr) }
         is NewExpr -> withTemps { emitNew(expr) }
         is MatchExpr -> emitMatch(expr)
-        is CatchExpr -> emitCatch(expr)
+        is CatchExpr -> error("LlvmEmitter: CoreCatchExpr 应已由 LowerCatch 下降")
         is IfExpr -> emitIfExpr(expr)
         is BlockExpr -> emitBlockValue(expr.block)
-        is FailExpr -> {
-            val inner = expr.value
-            val v = inner?.let { emitExpr(it, own = true) }
-            if (!m.isTerminated()) emitFailExit(v, inner?.type ?: SemaType.Unit)
-            V(zero(llvmType(expr.type)), repr(expr.type), false, expr.type)
-        }
+        is FailExpr -> error("LlvmEmitter: CoreFailExpr 应已由 LowerCatch 下降")
 
         is LambdaExpr -> {
             val info = lambdaByExpr[expr] ?: error("Lambda info not found for expression")
@@ -1776,60 +1771,6 @@ class LlvmEmitter(private val program: CoreProgram) {
     private fun eqScalar(l: Long, r: Long, rp: Repr): Long = when (rp) {
         Repr.F64 -> m.fcmp(LlvmPred.Foeq, l, r, "eq")
         else -> m.icmp(LlvmPred.IntEq, l, r, "eq")
-    }
-
-    private fun emitCatch(expr: CatchExpr): V {
-        val left = emitExpr(expr.left, own = true)
-        val orTy = expr.left.type as SemaType.Or
-        val okTy = orTy.ok
-        val errTy = orTy.err
-        val ok = m.extractValue(left.value, 0, "ok")
-        val isOk = m.icmp(LlvmPred.IntNe, ok, m.constInt(m.i32, 0), "is.ok")
-        val okBB = m.appendBlock(currentFn, "or.ok")
-        val errBB = m.appendBlock(currentFn, "or.err")
-        val endBB = m.appendBlock(currentFn, "or.end")
-        val resultTy = llvmType(expr.type)
-        val resultAddr = if (expr.type == SemaType.Unit) 0L else m.alloca(resultTy, "or.result")
-        m.condBr(isOk, okBB, errBB)
-
-        m.positionAtEnd(okBB)
-        val okValue = m.extractValue(left.value, 1, "ok.value")
-        if (resultAddr != 0L) m.store(okValue, resultAddr)
-        if (!m.isTerminated()) m.br(endBB)
-
-        m.positionAtEnd(errBB)
-        val errValue = m.extractValue(left.value, 2, "err.value")
-        if (expr.errBind != null) {
-            scope.addLast(mutableListOf())
-            val addr = declareLocal(expr.errBind, errTy, errValue, owned = true)
-            val right = emitExpr(expr.right, own = true)
-            if (!m.isTerminated()) {
-                if (resultAddr != 0L) m.store(right.value, resultAddr)
-                releaseFrame(scope.last())
-                m.br(endBB)
-            }
-            scope.removeLast()
-        } else {
-            val fail = expr.right as? FailExpr
-            if (fail != null && fail.value == null) {
-                emitFailExit(V(errValue, repr(errTy), false, errTy), errTy)
-            } else if (expr.type == orTy && expr.type != okTy) {
-                if (resultAddr != 0L) m.store(left.value, resultAddr)
-                if (!m.isTerminated()) m.br(endBB)
-            } else {
-                releaseValue(errValue, errTy)
-                val right = emitExpr(expr.right, own = true)
-                if (!m.isTerminated()) {
-                    if (resultAddr != 0L) m.store(right.value, resultAddr)
-                    m.br(endBB)
-                }
-            }
-        }
-        m.positionAtEnd(endBB)
-        if (resultAddr == 0L) return V(m.constInt(m.i32, 0), Repr.Unit, false, SemaType.Unit)
-        val r = repr(expr.type)
-        // or 的两个分支都把载荷所有权转移给表达式结果；Obj/Res 结果必须在用完后释放。
-        return V(m.load(resultTy, resultAddr), r, r == Repr.Obj || r == Repr.Res, expr.type)
     }
 
     private fun emitIfExpr(expr: IfExpr): V {
@@ -2195,7 +2136,6 @@ class LlvmEmitter(private val program: CoreProgram) {
         val (name, callArgs) = when (callee) {
             is NameExpr -> callee.name to expr.args
             is FieldExpr -> callee.field to (listOf(callee.receiver) + expr.args)
-            else -> error("只能调用函数")
         }
         val rt = runtime!!
 
@@ -2720,6 +2660,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         return when (last) {
             is ReturnStmt -> true
             is LeaveStmt -> true
+            is FailStmt -> true
             is ExprStmt -> alwaysReturnsExpr(last.expr)
             is MultiBranch -> last.elseBlock != null &&
                 last.branches.all { alwaysReturns(it.block) } &&

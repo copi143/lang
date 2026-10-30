@@ -4,7 +4,7 @@
 
 在 surface AST 和后端之间增加一层独立的核心 AST，避免后端直接理解全部源语言语法，同时保持现有用户诊断不变。
 
-当前采用分阶段方案：先把函数体从 surface AST 中分离出来，去掉纯表达式包装，并让 LLVM 后端只消费 Core AST；`for`、`if` 表达式、`match`、`or`、lambda 等高层节点仍保留在 Core 中，后续再逐步下降。
+当前采用分阶段方案：先把函数体从 surface AST 中分离出来，去掉纯表达式包装，并让 LLVM 后端只消费 Core AST；`for`、`if` 表达式、`match`、`or` / `fail` 已经逐步下降，lambda 仍是 Core 中保留的高层节点，后续再下降。
 
 ## 流程
 
@@ -21,6 +21,7 @@ Source
   -> LowerIf（if 表达式 -> MultiBranch + 临时变量）
   -> FlattenBranches（嵌套 MultiBranch -> 扁平 MultiBranch）
   -> LowerMatch（match -> CoreMultiBranch）
+  -> LowerCatch（or / fail -> tag 检查 + CoreMultiBranch + CoreFailStmt）
   -> CoreLastUse（Core 上的末次使用分析）
   -> CoreFailOrder（Core 上的失败回滚分析）
   -> CoreUniq（Core 上的唯一性数据流分析）
@@ -66,9 +67,16 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 - 每个 arm 变成一条 `CoreBranch`：条件是对 tag 的比较，块内先做模式绑定，再写入结果临时变量。
 - `CoreCheck` 会拒绝残留的 `CoreMatchExpr`。
 
+`src/core/LowerCatch.kt` 把 `or` / `fail` 下降成显式 Result 检查：
+
+- `left or right` 先生成带作用域的 scrutinee 临时变量，再用 `CoreTagExpr` 判断 err tag，err 分支执行右侧或失败，ok 分支把成功载荷写入结果临时变量。
+- `or e => right` 的 `e` 是 `owned=false` 的借用绑定；`or fail` 直接把左侧错误载荷交给 `CoreFailStmt`，失败出口在 emitter 中统一处理局部返回和非局部帧。
+- `f() or g()` 的结果仍是 Result：ok 分支保留左侧 Result 的完整所有权，不拆出成功载荷。
+- `fail` 从表达式下降成语句级 `CoreFailStmt`；普通 `fail e`、ANF 产生的失败临时绑定以及 `return fail e` 都会在最终 Core 中变成失败出口。`CoreCheck` 会拒绝残留的 `CoreCatchExpr` / `CoreFailExpr`。
+
 `src/core/CoreLastUse.kt` 执行末次使用分析，把 move 位点写到 `CoreNameExpr.move`。`src/core/CoreFailOrder.kt` 执行失败回滚分析，填充 `CoreFunction.failPlanViolation`。`src/core/CoreUniq.kt` 最后执行唯一性数据流分析，填充 `CoreFunction.normal` / `unique` 的 `skip` 和 `uniqueCalls`。
 
-`CoreBlockExpr` 仍然保留，因为它承载条件求值（`&&` / `||` 右侧、`while` 条件等）；`or`、lambda 仍是高层 Core 节点。后续 CFG 阶段会继续下降它们，并最终移除 `CoreBlockExpr`。
+`CoreBlockExpr` 仍然保留，因为它承载条件求值（`&&` / `||` 右侧、`while` 条件等）；lambda 仍是高层 Core 节点。后续 lambda 下降和 CFG 阶段会继续处理它们，并最终移除 `CoreBlockExpr`。
 
 ## CoreCheck
 
@@ -79,7 +87,7 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 - `CoreNameExpr` / `CoreNameLValue` 都已完成符号解析
 - `CoreNameExpr.move` 只出现在本地绑定上
 - Core 表达式不再带 `SemaType.Error`
-- 不再残留 `CoreIfExpr` / `CoreForStmt` / `CoreMatchExpr`（应分别由 `LowerIf` / `LowerFor` / `LowerMatch` 处理）
+- 不再残留 `CoreIfExpr` / `CoreForStmt` / `CoreMatchExpr` / `CoreCatchExpr` / `CoreFailExpr`（应分别由 `LowerIf` / `LowerFor` / `LowerMatch` / `LowerCatch` 处理）
 - `CoreMultiBranch` 的分支条件必须是 `bool`，分支块合法
 - lambda 已有推断后的函数类型
 - `CoreFnAnalysis` 的 `skip` / `uniqueCalls` 只引用当前函数体内的 Core 节点
@@ -88,9 +96,8 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 
 ## 后续下降路径
 
-1. 把 `or` / `fail` 降成显式 Result 检查和传播。
-2. 把 lambda 降成显式闭包转换、捕获环境和非局部出口帧。
-3. 引入 CFG，并移除条件上下文中的 `CoreBlockExpr`。
+1. 把 lambda 降成显式闭包转换、捕获环境和非局部出口帧。
+2. 引入 CFG，并移除条件上下文中的 `CoreBlockExpr`。
 
 ## 测试
 
@@ -100,5 +107,6 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 - `test/LowerForTest.kt`：验证范围 for 和 for-in 下降成 `CoreScopeStmt` + `CoreWhileStmt`。
 - `test/MultiBranchTest.kt`：验证连续 `if / else if / else` 合并成 `CoreMultiBranch`。
 - `test/MatchLowerTest.kt`：验证 `match` 下降成 `CoreMultiBranch`，并生成 tag 和借用载荷绑定。
+- `test/LowerCatchTest.kt`：验证 `or` 下降成 err tag 检查、`or fail` 重抛错误载荷，以及 `fail` 变成 `CoreFailStmt`。
 - `test/CoreLastUseTest.kt` / `test/CoreFailOrderTest.kt` / `test/CoreUniqTest.kt`：在样本上断言 move 数量、violation、`skip` / `uniqueCalls` 和唯一变体生成。
 - 现有 LLVM 语义、IR、非局部出口、示例和 ASan 测试覆盖 Core -> LLVM 的端到端行为。

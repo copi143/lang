@@ -58,6 +58,7 @@ class LowerFor(private val program: CoreProgram) {
         is CoreWhileStmt -> listOf(stmt.copy(cond = lowerExpr(stmt.cond), body = lowerBlock(stmt.body)))
         is CoreReturnStmt -> listOf(stmt.copy(value = stmt.value?.let(::lowerExpr)))
         is CoreLeaveStmt -> listOf(stmt.copy(value = stmt.value?.let(::lowerExpr)))
+        is CoreFailStmt -> error("LowerFor: CoreFailStmt 应只出现在 LowerCatch 之后")
         is CoreBreakStmt -> listOf(stmt)
         is CoreScopeStmt -> listOf(stmt.copy(block = lowerBlock(stmt.block)))
         is CoreMultiBranch -> listOf(

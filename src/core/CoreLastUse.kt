@@ -48,7 +48,6 @@ class CoreLastUse(private val program: CoreProgram) {
     private val lvIds = IdentityHashMap<CoreNameLValue, Int>()
     private val bindIds = IdentityHashMap<CoreBindStmt, Int>()
     private val forIds = IdentityHashMap<CoreForStmt, Int>()
-    private val catchIds = IdentityHashMap<CoreCatchExpr, Int>()
     private val localIds = mutableSetOf<Int>()
     private val lambdaUses = IdentityHashMap<CoreLambdaExpr, List<Int>>()
     private val lambdaUseStack = ArrayDeque<MutableList<Int>>()
@@ -136,6 +135,7 @@ class CoreLastUse(private val program: CoreProgram) {
 
             is CoreReturnStmt -> stmt.value?.let { resolveExpr(it) }
             is CoreLeaveStmt -> stmt.value?.let { resolveExpr(it) }
+            is CoreFailStmt -> stmt.value?.let { resolveExpr(it) }
             is CoreBreakStmt -> Unit
             is CoreScopeStmt -> resolveBlock(stmt.block)
         }
@@ -207,17 +207,8 @@ class CoreLastUse(private val program: CoreProgram) {
                 }
             }
 
-            is CoreCatchExpr -> {
-                resolveExpr(e.left)
-                scopes.addLast(mutableMapOf())
-                if (e.errBind != null) {
-                    catchIds[e] = define(e.errBind).also { localIds += it }
-                }
-                resolveExpr(e.right)
-                scopes.removeLast()
-            }
-
-            is CoreFailExpr -> e.value?.let { resolveExpr(it) }
+            is CoreCatchExpr -> error("CoreLastUse: CoreCatchExpr 应已由 LowerCatch 下降")
+            is CoreFailExpr -> error("CoreLastUse: CoreFailExpr 应已由 LowerCatch 下降")
             is CoreLambdaExpr -> {
                 val uses = mutableListOf<Int>()
                 lambdaUseStack.addLast(uses)
@@ -335,6 +326,11 @@ class CoreLastUse(private val program: CoreProgram) {
                 stmt.value?.let { exprB(it) }
             }
 
+            is CoreFailStmt -> {
+                live.clear()
+                stmt.value?.let { exprB(it) }
+            }
+
             is CoreBreakStmt -> {
                 live.clear()
                 live += loopExits.last()
@@ -446,18 +442,8 @@ class CoreLastUse(private val program: CoreProgram) {
                 exprB(e.scrutinee)
             }
 
-            is CoreCatchExpr -> {
-                val after = live.toSet()
-                exprB(e.right)
-                catchIds[e]?.let { live -= it }
-                live += after
-                exprB(e.left)
-            }
-
-            is CoreFailExpr -> {
-                live.clear()
-                e.value?.let { exprB(it) }
-            }
+            is CoreCatchExpr -> error("CoreLastUse: CoreCatchExpr 应已由 LowerCatch 下降")
+            is CoreFailExpr -> error("CoreLastUse: CoreFailExpr 应已由 LowerCatch 下降")
         }
     }
 

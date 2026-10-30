@@ -7,7 +7,7 @@ import lang.diag.Span
  * 去糖后的核心 AST。
  *
  * 顶层声明仍复用 surface AST 的声明节点；函数体统一转换成这里的 CoreBlock。
- * 当前阶段保留 for/if 表达式/match/or/lambda 等高层节点，后续可以继续下降到更小的核心。
+ * for / if 表达式 / match / or / fail 会在后续下降阶段消除；lambda 仍作为高层节点保留。
  */
 data class CoreProgram(
     val decls: List<Decl>,
@@ -85,6 +85,8 @@ data class CoreForStmt(
 
 data class CoreReturnStmt(val value: CoreExpr?, override val span: Span) : CoreStmt
 data class CoreLeaveStmt(val value: CoreExpr?, override val span: Span) : CoreStmt
+/** 显式失败出口：局部 fail 返回 Result::err，lambda 内的 fail 设置外层帧。 */
+data class CoreFailStmt(val value: CoreExpr?, override val span: Span) : CoreStmt
 data class CoreBreakStmt(override val span: Span) : CoreStmt
 
 data class CoreExprStmt(val expr: CoreExpr, override val span: Span) : CoreStmt

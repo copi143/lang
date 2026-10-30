@@ -94,6 +94,7 @@ class LowerMatch(private val program: CoreProgram) {
             pre + stmt.copy(value = value)
         }
 
+        is CoreFailStmt -> error("LowerMatch: CoreFailStmt 应只出现在 LowerCatch 之后")
         is CoreBreakStmt -> listOf(stmt)
         is CoreScopeStmt -> listOf(stmt.copy(block = lowerBlock(stmt.block)))
         is CoreMultiBranch -> listOf(
