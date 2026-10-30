@@ -205,6 +205,7 @@ class CoreUniq(private val program: CoreProgram) {
             is CoreLeaveStmt -> { stmt.value?.let { expr(it) } }
 
             is CoreBreakStmt -> breaks.lastOrNull()?.add(snapshot())
+            is CoreScopeStmt -> block(stmt.block)
         }
     }
 
@@ -296,6 +297,7 @@ class CoreUniq(private val program: CoreProgram) {
     private fun expr(e: CoreExpr): Set<String>? = when (e) {
         is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit -> emptySet()
         is CoreStringLit -> emptySet()
+        is CoreZeroExpr -> emptySet()
         is CoreNameExpr -> when {
             e.name in variantNames -> emptySet()
             isObjType(e.type) -> setOf(e.name)

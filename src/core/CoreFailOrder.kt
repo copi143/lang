@@ -126,6 +126,7 @@ class CoreFailOrder(private val program: CoreProgram) {
 
             is CoreBreakStmt -> Unit
             is CoreLeaveStmt -> { stmt.value?.let { expr(it, acc) } }
+            is CoreScopeStmt -> block(stmt.block, acc)
         }
     }
 
@@ -159,7 +160,7 @@ class CoreFailOrder(private val program: CoreProgram) {
             }
 
             is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit,
-            is CoreStringLit, is CoreNameExpr -> Unit
+            is CoreStringLit, is CoreNameExpr, is CoreZeroExpr -> Unit
 
             is CoreResultExpr -> e.args.forEach { expr(it, acc) }
             is CoreUnaryMinus -> expr(e.inner, acc)

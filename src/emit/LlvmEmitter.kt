@@ -67,10 +67,12 @@ import lang.core.CoreNode as Node
 import lang.core.CoreProgram
 import lang.core.CoreResultExpr as ResultExpr
 import lang.core.CoreReturnStmt as ReturnStmt
+import lang.core.CoreScopeStmt as ScopeStmt
 import lang.core.CoreStmt as Stmt
 import lang.core.CoreStringLit as StringLit
 import lang.core.CoreUnaryMinus as UnaryMinus
 import lang.core.CoreWhileStmt as WhileStmt
+import lang.core.CoreZeroExpr as ZeroExpr
 import org.lwjgl.llvm.LLVMCore
 import lang.sema.resultParts
 import java.util.IdentityHashMap
@@ -1094,6 +1096,12 @@ class LlvmEmitter(private val program: CoreProgram) {
                 val v = emitExpr(stmt.expr, own = true)
                 if (!m.isTerminated() && v.release && !alwaysReturnsExpr(stmt.expr)) releaseValue(v.value, stmt.expr.type)
             }
+
+            is ScopeStmt -> {
+                scope.addLast(mutableListOf())
+                emitBlock(stmt.block)
+                scope.removeLast()
+            }
         }
     }
 
@@ -1327,6 +1335,10 @@ class LlvmEmitter(private val program: CoreProgram) {
         is CharLit -> V(m.constInt(m.i32, expr.value.toLong()), Repr.Char, false, SemaType.Char)
         is FloatLit -> V(m.constReal(expr.value), Repr.F64, false, SemaType.F64)
         is StringLit -> emitStrLit(expr)
+        is ZeroExpr -> {
+            val ty = expr.type
+            V(zero(llvmType(ty)), repr(ty), false, ty)
+        }
         is CastExpr -> {
             val inner = emitExpr(expr.inner, own = true)
             val to = expr.type

@@ -115,6 +115,7 @@ class CoreLastUse(private val program: CoreProgram) {
             is CoreReturnStmt -> stmt.value?.let { resolveExpr(it) }
             is CoreLeaveStmt -> stmt.value?.let { resolveExpr(it) }
             is CoreBreakStmt -> Unit
+            is CoreScopeStmt -> resolveBlock(stmt.block)
         }
     }
 
@@ -129,7 +130,8 @@ class CoreLastUse(private val program: CoreProgram) {
                 recordUse(id)
             }
 
-            is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit -> Unit
+            is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit,
+            is CoreZeroExpr -> Unit
             is CoreResultExpr -> e.args.forEach(::resolveExpr)
             is CoreUnaryMinus -> resolveExpr(e.inner)
             is CoreCastExpr -> resolveExpr(e.inner)
@@ -303,6 +305,8 @@ class CoreLastUse(private val program: CoreProgram) {
                 live.clear()
                 live += loopExits.last()
             }
+
+            is CoreScopeStmt -> stmts(stmt.block.stmts)
         }
     }
 
@@ -349,7 +353,8 @@ class CoreLastUse(private val program: CoreProgram) {
     private fun exprB(e: CoreExpr) {
         when (e) {
             is CoreNameExpr -> useIds[e]?.let { live += it }
-            is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit -> Unit
+            is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit,
+            is CoreZeroExpr -> Unit
             is CoreResultExpr -> e.args.forEach {
                 moveCheck(it)
                 exprB(it)

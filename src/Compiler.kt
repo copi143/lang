@@ -1,11 +1,14 @@
 package lang
 
+import lang.core.Anf
 import lang.core.CoreCheck
 import lang.core.CoreFailOrder
 import lang.core.CoreLastUse
 import lang.core.CoreProgram
 import lang.core.CoreUniq
 import lang.core.Desugar
+import lang.core.LowerFor
+import lang.core.LowerIf
 import lang.diag.DiagnosticBag
 import lang.emit.LlvmEmitter
 import lang.parse.Load
@@ -39,6 +42,9 @@ class Compiler {
     fun lowerToCore(source: String, fileName: String = "<src>"): CoreProgram {
         val p = prepareCore(source, fileName)
         var core = Desugar(p.program, p.flat, p.flatEnums).lower()
+        core = LowerFor(core).lower()
+        core = Anf(core).lower()
+        core = LowerIf(core).lower()
         CoreLastUse(core).analyze()
         val violations = CoreFailOrder(core).analyze()
         core = core.copy(

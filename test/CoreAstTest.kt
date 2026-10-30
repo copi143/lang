@@ -42,9 +42,14 @@ class CoreAstTest {
         assertIs<CoreNameExpr>(ret.value)
 
         val main = core.functions.single { it.decl.name == "main" }
-        val print = assertIs<lang.core.CoreExprStmt>(main.body.stmts.first()).expr
-        val call = assertIs<lang.core.CoreCallExpr>(print)
-        assertIs<lang.core.CoreCatchExpr>(call.args.single())
+        val bindStmts = main.body.stmts.filterIsInstance<lang.core.CoreBindStmt>()
+        val catch = bindStmts
+            .map { it.value }
+            .filterIsInstance<lang.core.CoreCatchExpr>()
+            .single()
+        val left = assertIs<CoreNameExpr>(catch.left)
+        val leftBind = bindStmts.single { it.name == left.name }
+        assertIs<lang.core.CoreCallExpr>(leftBind.value)
     }
 
     @Test

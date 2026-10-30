@@ -89,6 +89,9 @@ data class CoreBreakStmt(override val span: Span) : CoreStmt
 
 data class CoreExprStmt(val expr: CoreExpr, override val span: Span) : CoreStmt
 
+/** 引入新的词法作用域；用于 for 循环变量等需要限制作用域的场景。 */
+data class CoreScopeStmt(val block: CoreBlock, override val span: Span) : CoreStmt
+
 sealed interface CoreLValue : CoreNode
 
 data class CoreNameLValue(
@@ -143,6 +146,12 @@ data class CoreCharLit(
 
 data class CoreBoolLit(
     val value: Boolean,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+/** 未初始化的临时槽位，用于 if/block 下降时先声明再在分支中赋值。 */
+data class CoreZeroExpr(
     override val type: SemaType,
     override val span: Span,
 ) : CoreExpr()

@@ -113,6 +113,7 @@ class CoreLastUseTest {
         is CoreLeaveStmt -> stmt.value?.let(::countExpr) ?: 0
         is lang.core.CoreBreakStmt -> 0
         is CoreExprStmt -> countExpr(stmt.expr)
+        is lang.core.CoreScopeStmt -> countBlock(stmt.block)
     }
 
     private fun countLValue(lvalue: CoreLValue): Int = when (lvalue) {
@@ -123,9 +124,9 @@ class CoreLastUseTest {
     }
 
     private fun countExpr(expr: CoreExpr): Int = when (expr) {
-        is CoreNameExpr -> if (expr.move) 1 else 0
+        is CoreNameExpr -> if (expr.move && !expr.name.startsWith("__anf_")) 1 else 0
         is lang.core.CoreIntLit, is lang.core.CoreFloatLit, is lang.core.CoreStringLit,
-        is lang.core.CoreCharLit, is lang.core.CoreBoolLit -> 0
+        is lang.core.CoreCharLit, is lang.core.CoreBoolLit, is lang.core.CoreZeroExpr -> 0
 
         is CoreBinaryExpr -> countExpr(expr.left) + countExpr(expr.right)
         is CoreUnaryMinus -> countExpr(expr.inner)

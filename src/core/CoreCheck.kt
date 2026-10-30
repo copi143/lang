@@ -63,16 +63,13 @@ class CoreCheck(private val program: CoreProgram) {
                     collectBlock(stmt.body, assigns, calls)
                 }
 
-                is CoreForStmt -> {
-                    collectExpr(stmt.start, assigns, calls)
-                    stmt.end?.let { collectExpr(it, assigns, calls) }
-                    collectBlock(stmt.body, assigns, calls)
-                }
+                is CoreForStmt -> error("CoreCheck: CoreForStmt 应已由 LowerFor 下降")
 
                 is CoreReturnStmt -> stmt.value?.let { collectExpr(it, assigns, calls) }
                 is CoreLeaveStmt -> stmt.value?.let { collectExpr(it, assigns, calls) }
                 is CoreBreakStmt -> Unit
                 is CoreExprStmt -> collectExpr(stmt.expr, assigns, calls)
+                is CoreScopeStmt -> collectBlock(stmt.block, assigns, calls)
             }
         }
     }
@@ -93,7 +90,8 @@ class CoreCheck(private val program: CoreProgram) {
     private fun collectExpr(expr: CoreExpr, assigns: MutableSet<CoreAssignStmt>, calls: MutableSet<CoreCallExpr>) {
         check(expr.type != SemaType.Error) { "CoreCheck: 表达式 ${expr::class.simpleName} 仍带 Error 类型" }
         when (expr) {
-            is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit -> Unit
+            is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
+            is CoreZeroExpr -> Unit
             is CoreNameExpr -> {
                 check(expr.symbol != null) { "CoreCheck: 名字 ${expr.name} 没有解析符号" }
                 if (expr.move) {
@@ -130,11 +128,7 @@ class CoreCheck(private val program: CoreProgram) {
                 collectExpr(expr.right, assigns, calls)
             }
 
-            is CoreIfExpr -> {
-                collectExpr(expr.cond, assigns, calls)
-                collectBlock(expr.thenBlock, assigns, calls)
-                expr.elseBlock?.let { collectBlock(it, assigns, calls) }
-            }
+            is CoreIfExpr -> error("CoreCheck: CoreIfExpr 应已由 LowerIf 下降")
 
             is CoreBlockExpr -> collectBlock(expr.block, assigns, calls)
             is CoreFailExpr -> expr.value?.let { collectExpr(it, assigns, calls) }
