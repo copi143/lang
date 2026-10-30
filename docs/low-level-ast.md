@@ -45,21 +45,79 @@ Low-level AST 负责：
 
 ```kotlin
 sealed interface LowType
-data object LowI1 : LowType
-data object LowI8 : LowType
-data object LowI32 : LowType
-data object LowI64 : LowType
-data object LowF64 : LowType
+
+/** 任意宽度标量整数；符号性在操作和转换里，不在类型里。 */
+data class LowInt(val width: Int) : LowType
+val LowI1 = LowInt(1)
+val LowI8 = LowInt(8)
+val LowI32 = LowInt(32)
+val LowI64 = LowInt(64)
+
+/** 浮点也保留宽度，方便以后 f16 / f32 / f64。 */
+data class LowFloat(val width: Int) : LowType
+val LowF32 = LowFloat(32)
+val LowF64 = LowFloat(64)
+
 data class LowPtr(val pointee: LowType?) : LowType
 data class LowStruct(val name: String, val fields: List<LowType>) : LowType
 data class LowArray(val elem: LowType, val size: Int) : LowType
 data class LowFunc(val params: List<LowType>, val ret: LowType?) : LowType
+
+/** 向量：iN*M 即 LowVector(LowInt(N), M)。 */
+data class LowVector(
+    val elem: LowType,
+    val lanes: Int,
+    /** 预留给 LLVM <vscale x M x T>。 */
+    val scalable: Boolean = false,
+) : LowType
 ```
 
 说明：
 
 - 不在这里做 flat / boxed 选择，Core 阶段已经决定并写入类型描述。
 - 指针没有 LLVM 那样的 pointee 类型要求，但草案仍保留可选 pointee 方便校验。
+- `iN` / `uN` 的符号性不放在类型上，和 LLVM IR 一致；`Add` / `Sub` / `Mul` 这类不区分符号的操作不需要复制。
+- `bool` 标量是 `LowI1`，掩码向量是 `LowVector(LowI1, M)`。
+
+### 整数符号性与操作
+
+```kotlin
+enum class Signedness { Signed, Unsigned }
+
+enum class LowBinOp {
+    Add, Sub, Mul,
+    SDiv, UDiv,
+    SRem, URem,
+    Shl, LShr, AShr,
+    And, Or, Xor,
+}
+
+enum class LowCmpPred {
+    Eq, Ne,
+    Slt, Sle, Sgt, Sge,
+    Ult, Ule, Ugt, Uge,
+}
+
+enum class LowCastKind {
+    Trunc,
+    ZExt,
+    SExt,
+    BitCast,
+    SIToFP,
+    UIToFP,
+    FPToSI,
+    FPToUI,
+}
+```
+
+布局和 ABI 提升由 `LowInt(width)` 推导，不写死在类型里：
+
+```kotlin
+data class LowIntLayout(
+    val storageBytes: Int,
+    val align: Int,
+)
+```
 
 ### 模块 / 函数 / 基本块
 
@@ -102,8 +160,14 @@ data class LowBlock(
 sealed interface LowValue
 data class LowTemp(val id: Int, val type: LowType) : LowValue
 data class LowParamRef(val index: Int, val type: LowType) : LowValue
-data class LowConstInt(val value: Long, val type: LowType) : LowValue
-data class LowConstFloat(val value: Double, val type: LowType) : LowValue
+
+/** 第一版只覆盖 width <= 64。 */
+data class LowConstInt(val value: Long, val type: LowInt) : LowValue
+data class LowConstFloat(val value: Double, val type: LowFloat) : LowValue
+
+/** width > 64 的常量预留；bits 低位在前。 */
+data class LowConstWide(val bits: List<Int>, val type: LowInt) : LowValue
+
 data class LowConstNull(val type: LowType) : LowValue
 data object LowUnitValue : LowValue
 ```
@@ -115,8 +179,8 @@ sealed interface LowInst
 
 /** 只在需要取地址、可变参数、var/mut 参数或环境字段时使用。 */
 data class LowAlloca(val result: LowTemp, val type: LowType, val name: String?) : LowInst
-data class LowLoad(val result: LowTemp, val ptr: LowValue, val type: LowType) : LowInst
-data class LowStore(val ptr: LowValue, val value: LowValue) : LowInst
+data class LowLoad(val result: LowTemp, val ptr: LowValue, val type: LowType, val align: Int? = null) : LowInst
+data class LowStore(val ptr: LowValue, val value: LowValue, val align: Int? = null) : LowInst
 data class LowGep(val result: LowTemp, val base: LowValue, val indices: List<Int>) : LowInst
 
 data class LowBin(val result: LowTemp, val op: LowBinOp, val left: LowValue, val right: LowValue) : LowInst
@@ -159,7 +223,79 @@ data class LowRetain(val value: LowValue, val type: LowType) : LowInst
 data class LowRelease(val value: LowValue, val type: LowType) : LowInst
 data class LowClone(val result: LowTemp, val value: LowValue, val type: LowType) : LowInst
 data class LowCow(val result: LowTemp, val ptr: LowValue, val type: LowType) : LowInst
+
+/** 逐元素算术；符号性仍在 op 里。 */
+data class LowVectorBin(
+    val result: LowTemp,
+    val op: LowBinOp,
+    val left: LowValue,
+    val right: LowValue,
+    val type: LowVector,
+) : LowInst
+
+/** 逐元素比较，结果通常是 i1 向量掩码。 */
+data class LowVectorCmp(
+    val result: LowTemp,
+    val pred: LowCmpPred,
+    val left: LowValue,
+    val right: LowValue,
+    val type: LowVector,
+) : LowInst
+
+data class LowVectorSelect(
+    val result: LowTemp,
+    val cond: LowValue,
+    val thenValue: LowValue,
+    val elseValue: LowValue,
+    val type: LowVector,
+) : LowInst
+
+data class LowVectorSplat(
+    val result: LowTemp,
+    val scalar: LowValue,
+    val type: LowVector,
+) : LowInst
+
+data class LowVectorExtract(
+    val result: LowTemp,
+    val vector: LowValue,
+    val index: Int,
+) : LowInst
+
+data class LowVectorInsert(
+    val result: LowTemp,
+    val vector: LowValue,
+    val scalar: LowValue,
+    val index: Int,
+) : LowInst
+
+data class LowVectorShuffle(
+    val result: LowTemp,
+    val left: LowValue,
+    val right: LowValue,
+    /** 负数可以表示 undef。 */
+    val mask: List<Int>,
+    val type: LowVector,
+) : LowInst
+
+enum class LowVectorReduceKind { Add, Mul, Min, Max, And, Or, Xor }
+
+data class LowVectorReduce(
+    val result: LowTemp,
+    val vector: LowValue,
+    val kind: LowVectorReduceKind,
+) : LowInst
+
+data class LowVectorCast(
+    val result: LowTemp,
+    val value: LowValue,
+    val from: LowVector,
+    val to: LowVector,
+    val kind: LowCastKind,
+) : LowInst
 ```
+
+向量内存访问直接复用带 `align` 的 `LowLoad` / `LowStore`。
 
 第一版可以先只支持一部分，例如：
 
@@ -198,6 +334,23 @@ data object LowUnreachable : LowTerminator
 - 每个 `LowBlock` 必须以终结符结束。
 - 正常控制流的分支必须显式传块参数。
 - 不允许隐式 fallthrough。
+
+## 向量类型策略
+
+向量作为 Low-level 的一等值类型，目标是保留足够的语义给 LLVM 做本机 SIMD 选择：
+
+- `iN*M` -> `LowVector(LowInt(N), M)`。
+- `f32*4` -> `LowVector(LowF32, 4)`。
+- 掩码 -> `LowVector(LowI1, M)`。
+- 指针向量先预留 `LowVector(LowPtr(...), M)`，对象向量的所有权规则以后单独定。
+- `scalable` 预留 LLVM 的 `<vscale x M x T>`，第一版固定 `lanes`。
+
+分工建议：
+
+- Standard / Core 负责向量语义、逐元素规则、splat、掩码、归约和 shuffle 的表达。
+- Core -> Low 保留向量操作，不提前手工标量化。
+- LLVM 负责本机 SIMD 选择；对不支持或不友好的宽度 / lane 数，先让 LLVM legalize。
+- 如果以后需要控制本机宽度，再加一个 late `LegalizeVectors` pass，不要把它塞进类型系统。
 
 ## 闭包转换方案
 
@@ -313,3 +466,6 @@ Core 的 `CoreLastUse` / `CoreUniq` / `CoreFailOrder` 已经把：
 - 非局部退出的传播：是保留全局 pending 标志，还是改成每帧显式返回状态。
 - `InlineLambda` 放在 CFG 之后是否足够处理跨多层退出，还是需要在 Core 层先做部分帧消除。
 - 是否允许 Low-level 仍然调用运行时函数（`rt_retain` / `rt_release` 等），还是全部展开成显式原语。
+- 向量 legalize：完全交给 LLVM，还是增加 late `LegalizeVectors` pass 处理本机宽度 / lane 数。
+- 向量 ABI：参数按寄存器还是按内存传递；`align` 是显式还是推断。
+- 对象 / 指针向量：所有权和引用计数语义如何定义，还是第一版直接禁止。
