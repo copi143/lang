@@ -99,6 +99,7 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 
 1. 把 lambda 下降成闭包转换、环境布局和非局部出口传播；捕获信息和目标帧已经在 Core 中显式化。
 2. 引入 CFG，并移除条件上下文中的 `CoreBlockExpr`。
+3. 定义 Low-level AST 并让 LLVM emitter 从它生成 IR，草案见 [Low-level AST 草案](low-level-ast.md)。
 
 ## 测试
 
