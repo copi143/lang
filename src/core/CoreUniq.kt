@@ -317,6 +317,17 @@ class CoreUniq(private val program: CoreProgram) {
         is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit -> emptySet()
         is CoreStringLit -> emptySet()
         is CoreZeroExpr -> emptySet()
+
+        is CoreTagExpr -> {
+            expr(e.value)
+            emptySet()
+        }
+
+        is CorePayloadExpr -> {
+            expr(e.value)
+            if (isObjType(e.type)) null else emptySet()
+        }
+
         is CoreNameExpr -> when {
             e.name in variantNames -> emptySet()
             isObjType(e.type) -> setOf(e.name)

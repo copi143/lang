@@ -137,6 +137,9 @@ class CoreLastUse(private val program: CoreProgram) {
 
             is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit,
             is CoreZeroExpr -> Unit
+
+            is CoreTagExpr -> resolveExpr(e.value)
+            is CorePayloadExpr -> resolveExpr(e.value)
             is CoreResultExpr -> e.args.forEach(::resolveExpr)
             is CoreUnaryMinus -> resolveExpr(e.inner)
             is CoreCastExpr -> resolveExpr(e.inner)
@@ -380,6 +383,9 @@ class CoreLastUse(private val program: CoreProgram) {
             is CoreNameExpr -> useIds[e]?.let { live += it }
             is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit,
             is CoreZeroExpr -> Unit
+
+            is CoreTagExpr -> exprB(e.value)
+            is CorePayloadExpr -> exprB(e.value)
             is CoreResultExpr -> e.args.forEach {
                 moveCheck(it)
                 exprB(it)

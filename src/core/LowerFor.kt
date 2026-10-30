@@ -128,7 +128,7 @@ class LowerFor(private val program: CoreProgram) {
 
     private fun lowerExpr(expr: CoreExpr): CoreExpr = when (expr) {
         is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
-        is CoreZeroExpr, is CoreNameExpr -> expr
+        is CoreZeroExpr, is CoreNameExpr, is CoreTagExpr, is CorePayloadExpr -> expr
 
         is CoreUnaryMinus -> expr.copy(inner = lowerExpr(expr.inner))
         is CoreCastExpr -> expr.copy(inner = lowerExpr(expr.inner))

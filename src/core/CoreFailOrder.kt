@@ -180,6 +180,9 @@ class CoreFailOrder(private val program: CoreProgram) {
             is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit,
             is CoreStringLit, is CoreNameExpr, is CoreZeroExpr -> Unit
 
+            is CoreTagExpr -> expr(e.value, acc)
+            is CorePayloadExpr -> expr(e.value, acc)
+
             is CoreResultExpr -> e.args.forEach { expr(it, acc) }
             is CoreUnaryMinus -> expr(e.inner, acc)
             is CoreCastExpr -> expr(e.inner, acc)

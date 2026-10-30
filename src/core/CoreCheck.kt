@@ -93,6 +93,9 @@ class CoreCheck(private val program: CoreProgram) {
         when (expr) {
             is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
             is CoreZeroExpr -> Unit
+
+            is CoreTagExpr -> collectExpr(expr.value, assigns, calls)
+            is CorePayloadExpr -> collectExpr(expr.value, assigns, calls)
             is CoreNameExpr -> {
                 check(expr.symbol != null) { "CoreCheck: 名字 ${expr.name} 没有解析符号" }
                 if (expr.move) {
@@ -119,10 +122,7 @@ class CoreCheck(private val program: CoreProgram) {
             }
 
             is CoreNewExpr -> expr.fields.forEach { collectExpr(it.second, assigns, calls) }
-            is CoreMatchExpr -> {
-                collectExpr(expr.scrutinee, assigns, calls)
-                expr.arms.forEach { collectExpr(it.result, assigns, calls) }
-            }
+            is CoreMatchExpr -> error("CoreCheck: CoreMatchExpr 应已由 LowerMatch 下降")
 
             is CoreCatchExpr -> {
                 collectExpr(expr.left, assigns, calls)

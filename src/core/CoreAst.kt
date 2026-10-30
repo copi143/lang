@@ -54,6 +54,8 @@ data class CoreBindStmt(
     val type: TypeAst?,
     val value: CoreExpr,
     override val span: Span,
+    /** false 表示绑定是借用的（例如 match 载荷），不参与释放。 */
+    val owned: Boolean = true,
 ) : CoreStmt
 
 data class CoreAssignStmt(
@@ -165,6 +167,22 @@ data class CoreBoolLit(
 
 /** 未初始化的临时槽位，用于 if/block 下降时先声明再在分支中赋值。 */
 data class CoreZeroExpr(
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+/** 多分支/模式匹配的 tag：Result 取 ok 标志，boxed enum 取运行时字段，flat enum 直接用值。 */
+data class CoreTagExpr(
+    val value: CoreExpr,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+/** 模式匹配的载荷：Result 取 ok/err 字段，boxed enum 取运行时字段。owned=false 绑定使用。 */
+data class CorePayloadExpr(
+    val value: CoreExpr,
+    /** Result: true=ok, false=err；enum: null。 */
+    val ok: Boolean?,
     override val type: SemaType,
     override val span: Span,
 ) : CoreExpr()

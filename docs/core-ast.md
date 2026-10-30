@@ -20,6 +20,7 @@ Source
   -> Anf（let 规范化 / 值流显式化）
   -> LowerIf（if 表达式 -> 语句 + 临时变量）
   -> FlattenBranches（if-else 链 -> CoreMultiBranch）
+  -> LowerMatch（match -> CoreMultiBranch）
   -> CoreLastUse（Core 上的末次使用分析）
   -> CoreFailOrder（Core 上的失败回滚分析）
   -> CoreUniq（Core 上的唯一性数据流分析）
@@ -56,6 +57,14 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 
 后续 `match` 也会下降成同一个节点；emitter 可以在所有条件都是同一 scrutinee 的 tag 比较时生成 LLVM `switch`，否则生成顺序 `br` 链。`CoreCheck` 会拒绝残留的 `CoreIfStmt`。
 
+`src/core/LowerMatch.kt` 把 `match` 下降成 `CoreMultiBranch`：
+
+- 新增 `CoreTagExpr` / `CorePayloadExpr` 表示 tag 和载荷读取。
+- scrutinee 放在 `CoreScopeStmt` 中，退出时释放。
+- 模式绑定使用 `owned=false` 的借用绑定，避免重复释放。
+- 每个 arm 变成一条 `CoreBranch`：条件是对 tag 的比较，块内先做模式绑定，再写入结果临时变量。
+- `CoreCheck` 会拒绝残留的 `CoreMatchExpr`。
+
 `src/core/CoreLastUse.kt` 执行末次使用分析，把 move 位点写到 `CoreNameExpr.move`。`src/core/CoreFailOrder.kt` 执行失败回滚分析，填充 `CoreFunction.failPlanViolation`。`src/core/CoreUniq.kt` 最后执行唯一性数据流分析，填充 `CoreFunction.normal` / `unique` 的 `skip` 和 `uniqueCalls`。
 
 `CoreBlockExpr` 仍然保留，因为它承载条件求值（`&&` / `||` 右侧、`while` 条件等）；`match`、`or`、lambda 也仍是高层 Core 节点。后续 CFG 阶段会继续下降它们，并最终移除 `CoreBlockExpr`。
@@ -69,7 +78,7 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 - `CoreNameExpr` / `CoreNameLValue` 都已完成符号解析
 - `CoreNameExpr.move` 只出现在本地绑定上
 - Core 表达式不再带 `SemaType.Error`
-- 不再残留 `CoreIfExpr` / `CoreForStmt` / `CoreIfStmt`（应分别由 `LowerIf` / `LowerFor` / `FlattenBranches` 处理）
+- 不再残留 `CoreIfExpr` / `CoreForStmt` / `CoreIfStmt` / `CoreMatchExpr`（应分别由 `LowerIf` / `LowerFor` / `FlattenBranches` / `LowerMatch` 处理）
 - `CoreMultiBranch` 的分支条件必须是 `bool`，分支块合法
 - lambda 已有推断后的函数类型
 - `CoreFnAnalysis` 的 `skip` / `uniqueCalls` 只引用当前函数体内的 Core 节点
@@ -78,10 +87,9 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 
 ## 后续下降路径
 
-1. 把 `match` 降成 `CoreMultiBranch`（标签判断 + 模式绑定）。
-2. 把 `or` / `fail` 降成显式 Result 检查和传播。
-3. 把 lambda 降成显式闭包转换、捕获环境和非局部出口帧。
-4. 引入 CFG，并移除条件上下文中的 `CoreBlockExpr`。
+1. 把 `or` / `fail` 降成显式 Result 检查和传播。
+2. 把 lambda 降成显式闭包转换、捕获环境和非局部出口帧。
+3. 引入 CFG，并移除条件上下文中的 `CoreBlockExpr`。
 
 ## 测试
 
@@ -90,5 +98,6 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 - `test/LowerIfTest.kt`：验证 `if` 表达式下降成零初始化临时变量 + `CoreIfStmt`。
 - `test/LowerForTest.kt`：验证范围 for 和 for-in 下降成 `CoreScopeStmt` + `CoreWhileStmt`。
 - `test/MultiBranchTest.kt`：验证连续 `if / else if / else` 合并成 `CoreMultiBranch`。
+- `test/MatchLowerTest.kt`：验证 `match` 下降成 `CoreMultiBranch`，并生成 tag 和借用载荷绑定。
 - `test/CoreLastUseTest.kt` / `test/CoreFailOrderTest.kt` / `test/CoreUniqTest.kt`：在样本上断言 move 数量、violation、`skip` / `uniqueCalls` 和唯一变体生成。
 - 现有 LLVM 语义、IR、非局部出口、示例和 ASan 测试覆盖 Core -> LLVM 的端到端行为。

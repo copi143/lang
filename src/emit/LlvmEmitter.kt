@@ -64,6 +64,7 @@ import lang.core.CoreMultiBranch as MultiBranch
 import lang.core.CoreNameExpr as NameExpr
 import lang.core.CoreNameLValue as NameLValue
 import lang.core.CoreNewExpr as NewExpr
+import lang.core.CorePayloadExpr as PayloadExpr
 import lang.core.CoreNode as Node
 import lang.core.CoreProgram
 import lang.core.CoreResultExpr as ResultExpr
@@ -71,6 +72,7 @@ import lang.core.CoreReturnStmt as ReturnStmt
 import lang.core.CoreScopeStmt as ScopeStmt
 import lang.core.CoreStmt as Stmt
 import lang.core.CoreStringLit as StringLit
+import lang.core.CoreTagExpr as TagExpr
 import lang.core.CoreUnaryMinus as UnaryMinus
 import lang.core.CoreWhileStmt as WhileStmt
 import lang.core.CoreZeroExpr as ZeroExpr
@@ -1013,8 +1015,8 @@ class LlvmEmitter(private val program: CoreProgram) {
         when (stmt) {
             is BindStmt -> {
                 if (isMark(stmt.value.type)) return
-                val v = emitExpr(stmt.value, own = true)
-                if (!m.isTerminated()) declareLocal(stmt.name, stmt.value.type, v.value)
+                val v = emitExpr(stmt.value, own = stmt.owned)
+                if (!m.isTerminated()) declareLocal(stmt.name, stmt.value.type, v.value, owned = stmt.owned)
             }
 
             is AssignStmt -> emitAssign(stmt)
@@ -1347,6 +1349,28 @@ class LlvmEmitter(private val program: CoreProgram) {
         is ZeroExpr -> {
             val ty = expr.type
             V(zero(llvmType(ty)), repr(ty), false, ty)
+        }
+        is TagExpr -> {
+            val v = emitExpr(expr.value, own = false)
+            val ty = expr.value.type
+            val tag = when {
+                ty is SemaType.Or -> m.extractValue(v.value, 0, "tag")
+                ty is SemaType.Enum && ty.name !in flatEnums ->
+                    m.call(m.typeFunction(m.i32, listOf(m.ptr, m.i32)), runtime!!.i32Field, listOf(v.value, m.constInt(m.i32, 0)), "tag")
+                else -> v.value
+            }
+            V(tag, Repr.I32, false, expr.type)
+        }
+        is PayloadExpr -> {
+            val v = emitExpr(expr.value, own = false)
+            val ty = expr.value.type
+            val payload = when {
+                ty is SemaType.Or -> m.extractValue(v.value, if (expr.ok == true) 1 else 2, "payload")
+                ty is SemaType.Enum && ty.name !in flatEnums ->
+                    m.call(m.typeFunction(m.i32, listOf(m.ptr, m.i32)), runtime!!.i32Field, listOf(v.value, m.constInt(m.i32, 1)), "payload")
+                else -> v.value
+            }
+            V(payload, repr(expr.type), false, expr.type)
         }
         is CastExpr -> {
             val inner = emitExpr(expr.inner, own = true)

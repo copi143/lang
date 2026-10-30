@@ -129,6 +129,8 @@ class CoreLastUseTest {
         is CoreNameExpr -> if (expr.move && !expr.name.startsWith("__anf_")) 1 else 0
         is lang.core.CoreIntLit, is lang.core.CoreFloatLit, is lang.core.CoreStringLit,
         is lang.core.CoreCharLit, is lang.core.CoreBoolLit, is lang.core.CoreZeroExpr -> 0
+        is lang.core.CoreTagExpr -> countExpr(expr.value)
+        is lang.core.CorePayloadExpr -> countExpr(expr.value)
 
         is CoreBinaryExpr -> countExpr(expr.left) + countExpr(expr.right)
         is CoreUnaryMinus -> countExpr(expr.inner)

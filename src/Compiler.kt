@@ -10,6 +10,7 @@ import lang.core.Desugar
 import lang.core.FlattenBranches
 import lang.core.LowerFor
 import lang.core.LowerIf
+import lang.core.LowerMatch
 import lang.diag.DiagnosticBag
 import lang.emit.LlvmEmitter
 import lang.parse.Load
@@ -47,6 +48,7 @@ class Compiler {
         core = Anf(core).lower()
         core = LowerIf(core).lower()
         core = FlattenBranches(core).lower()
+        core = LowerMatch(core).lower()
         CoreLastUse(core).analyze()
         val violations = CoreFailOrder(core).analyze()
         core = core.copy(
