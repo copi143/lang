@@ -107,6 +107,12 @@ class Anf(private val program: CoreProgram) {
 
         is CoreBreakStmt -> listOf(stmt)
         is CoreScopeStmt -> listOf(stmt.copy(block = lowerBlock(stmt.block)))
+        is CoreMultiBranch -> listOf(
+            stmt.copy(
+                branches = stmt.branches.map { it.copy(block = lowerBlock(it.block)) },
+                elseBlock = stmt.elseBlock?.let(::lowerBlock),
+            ),
+        )
     }
 
     private fun lowerLValue(lvalue: CoreLValue): Pair<List<CoreStmt>, CoreLValue> = when (lvalue) {

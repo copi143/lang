@@ -19,6 +19,7 @@ Source
   -> LowerFor（for -> while + 显式索引）
   -> Anf（let 规范化 / 值流显式化）
   -> LowerIf（if 表达式 -> 语句 + 临时变量）
+  -> FlattenBranches（if-else 链 -> CoreMultiBranch）
   -> CoreLastUse（Core 上的末次使用分析）
   -> CoreFailOrder（Core 上的失败回滚分析）
   -> CoreUniq（Core 上的唯一性数据流分析）
@@ -46,6 +47,15 @@ Source
 
 `src/core/LowerIf.kt` 把表达式形式的 `if` 下降成 `CoreZeroExpr` 初始化 + `CoreIfStmt`，并在分支尾部写入临时变量；`CoreCheck` 会拒绝残留的 `CoreIfExpr`。
 
+`src/core/FlattenBranches.kt` 把连续 `if / else if / else` 合并成统一的 `CoreMultiBranch`：
+
+```kotlin
+data class CoreBranch(val cond: CoreExpr, val block: CoreBlock, val span: Span)
+data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBlock?, val span: Span)
+```
+
+后续 `match` 也会下降成同一个节点；emitter 可以在所有条件都是同一 scrutinee 的 tag 比较时生成 LLVM `switch`，否则生成顺序 `br` 链。`CoreCheck` 会拒绝残留的 `CoreIfStmt`。
+
 `src/core/CoreLastUse.kt` 执行末次使用分析，把 move 位点写到 `CoreNameExpr.move`。`src/core/CoreFailOrder.kt` 执行失败回滚分析，填充 `CoreFunction.failPlanViolation`。`src/core/CoreUniq.kt` 最后执行唯一性数据流分析，填充 `CoreFunction.normal` / `unique` 的 `skip` 和 `uniqueCalls`。
 
 `CoreBlockExpr` 仍然保留，因为它承载条件求值（`&&` / `||` 右侧、`while` 条件等）；`match`、`or`、lambda 也仍是高层 Core 节点。后续 CFG 阶段会继续下降它们，并最终移除 `CoreBlockExpr`。
@@ -59,7 +69,8 @@ Source
 - `CoreNameExpr` / `CoreNameLValue` 都已完成符号解析
 - `CoreNameExpr.move` 只出现在本地绑定上
 - Core 表达式不再带 `SemaType.Error`
-- 不再残留 `CoreIfExpr` / `CoreForStmt`（应分别由 `LowerIf` / `LowerFor` 处理）
+- 不再残留 `CoreIfExpr` / `CoreForStmt` / `CoreIfStmt`（应分别由 `LowerIf` / `LowerFor` / `FlattenBranches` 处理）
+- `CoreMultiBranch` 的分支条件必须是 `bool`，分支块合法
 - lambda 已有推断后的函数类型
 - `CoreFnAnalysis` 的 `skip` / `uniqueCalls` 只引用当前函数体内的 Core 节点
 
@@ -67,7 +78,7 @@ Source
 
 ## 后续下降路径
 
-1. 把 `match` 降成标签判断和绑定语句。
+1. 把 `match` 降成 `CoreMultiBranch`（标签判断 + 模式绑定）。
 2. 把 `or` / `fail` 降成显式 Result 检查和传播。
 3. 把 lambda 降成显式闭包转换、捕获环境和非局部出口帧。
 4. 引入 CFG，并移除条件上下文中的 `CoreBlockExpr`。
@@ -78,5 +89,6 @@ Source
 - `test/AnfTest.kt`：验证嵌套调用参数被拆成原子、`&&` 右侧保持条件求值、`while` 条件不被提升到循环外。
 - `test/LowerIfTest.kt`：验证 `if` 表达式下降成零初始化临时变量 + `CoreIfStmt`。
 - `test/LowerForTest.kt`：验证范围 for 和 for-in 下降成 `CoreScopeStmt` + `CoreWhileStmt`。
+- `test/MultiBranchTest.kt`：验证连续 `if / else if / else` 合并成 `CoreMultiBranch`。
 - `test/CoreLastUseTest.kt` / `test/CoreFailOrderTest.kt` / `test/CoreUniqTest.kt`：在样本上断言 move 数量、violation、`skip` / `uniqueCalls` 和唯一变体生成。
 - 现有 LLVM 语义、IR、非局部出口、示例和 ASan 测试覆盖 Core -> LLVM 的端到端行为。

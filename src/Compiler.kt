@@ -7,6 +7,7 @@ import lang.core.CoreLastUse
 import lang.core.CoreProgram
 import lang.core.CoreUniq
 import lang.core.Desugar
+import lang.core.FlattenBranches
 import lang.core.LowerFor
 import lang.core.LowerIf
 import lang.diag.DiagnosticBag
@@ -45,6 +46,7 @@ class Compiler {
         core = LowerFor(core).lower()
         core = Anf(core).lower()
         core = LowerIf(core).lower()
+        core = FlattenBranches(core).lower()
         CoreLastUse(core).analyze()
         val violations = CoreFailOrder(core).analyze()
         core = core.copy(

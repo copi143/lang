@@ -60,6 +60,7 @@ import lang.core.CoreLambdaExpr as LambdaExpr
 import lang.core.CoreLeaveStmt as LeaveStmt
 import lang.core.CoreLValue as LValue
 import lang.core.CoreMatchExpr as MatchExpr
+import lang.core.CoreMultiBranch as MultiBranch
 import lang.core.CoreNameExpr as NameExpr
 import lang.core.CoreNameLValue as NameLValue
 import lang.core.CoreNewExpr as NewExpr
@@ -1101,6 +1102,14 @@ class LlvmEmitter(private val program: CoreProgram) {
                 scope.addLast(mutableListOf())
                 emitBlock(stmt.block)
                 scope.removeLast()
+            }
+
+            is MultiBranch -> {
+                var nested: Block? = stmt.elseBlock
+                for (branch in stmt.branches.asReversed()) {
+                    nested = Block(listOf(IfStmt(branch.cond, branch.block, nested, branch.span)), branch.span)
+                }
+                emitStmt(nested!!.stmts.single())
             }
         }
     }

@@ -52,9 +52,10 @@ class CoreCheck(private val program: CoreProgram) {
                     collectExpr(stmt.value, assigns, calls)
                 }
 
-                is CoreIfStmt -> {
-                    collectExpr(stmt.cond, assigns, calls)
-                    collectBlock(stmt.thenBlock, assigns, calls)
+                is CoreIfStmt -> error("CoreCheck: CoreIfStmt 应已由 FlattenBranches 合并")
+
+                is CoreMultiBranch -> {
+                    stmt.branches.forEach { collectExpr(it.cond, assigns, calls); collectBlock(it.block, assigns, calls) }
                     stmt.elseBlock?.let { collectBlock(it, assigns, calls) }
                 }
 

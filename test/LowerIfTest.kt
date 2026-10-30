@@ -3,7 +3,7 @@ package lang
 import lang.ast.BindKind
 import lang.core.CoreAssignStmt
 import lang.core.CoreBindStmt
-import lang.core.CoreIfStmt
+import lang.core.CoreMultiBranch
 import lang.core.CoreNameLValue
 import lang.core.CoreZeroExpr
 import kotlin.test.Test
@@ -30,12 +30,12 @@ class LowerIfTest {
             .single { it.value is CoreZeroExpr }
         assertEquals(BindKind.Var, zeroBind.kind)
 
-        val ifStmt = main.body.stmts
-            .filterIsInstance<CoreIfStmt>()
-            .single { it.thenBlock.stmts.lastOrNull() is CoreAssignStmt }
-        val thenTarget = assertIs<CoreNameLValue>(assertIs<CoreAssignStmt>(ifStmt.thenBlock.stmts.last()).target)
+        val multi = main.body.stmts.filterIsInstance<CoreMultiBranch>().single()
+        val thenTarget = assertIs<CoreNameLValue>(
+            assertIs<CoreAssignStmt>(multi.branches.single().block.stmts.last()).target,
+        )
         val elseTarget = assertIs<CoreNameLValue>(
-            assertIs<CoreAssignStmt>(ifStmt.elseBlock!!.stmts.last()).target,
+            assertIs<CoreAssignStmt>(multi.elseBlock!!.stmts.last()).target,
         )
         assertEquals(zeroBind.name, thenTarget.name)
         assertEquals(zeroBind.name, elseTarget.name)

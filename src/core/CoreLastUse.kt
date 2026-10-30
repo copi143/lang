@@ -98,6 +98,11 @@ class CoreLastUse(private val program: CoreProgram) {
                 stmt.elseBlock?.let { resolveBlock(it) }
             }
 
+            is CoreMultiBranch -> {
+                stmt.branches.forEach { resolveExpr(it.cond); resolveBlock(it.block) }
+                stmt.elseBlock?.let { resolveBlock(it) }
+            }
+
             is CoreWhileStmt -> {
                 resolveExpr(stmt.cond)
                 resolveBlock(stmt.body)
@@ -258,6 +263,26 @@ class CoreLastUse(private val program: CoreProgram) {
                 if (stmt.elseBlock != null) stmts(stmt.elseBlock.stmts)
                 live += thenLive
                 exprB(stmt.cond)
+            }
+
+            is CoreMultiBranch -> {
+                val after = live.toSet()
+                val acc = after.toMutableSet()
+                stmt.elseBlock?.let {
+                    live.clear()
+                    live += after
+                    stmts(it.stmts)
+                    acc += live
+                }
+                for (branch in stmt.branches.asReversed()) {
+                    live.clear()
+                    live += after
+                    stmts(branch.block.stmts)
+                    acc += live
+                }
+                live.clear()
+                live += acc
+                for (branch in stmt.branches.asReversed()) exprB(branch.cond)
             }
 
             is CoreWhileStmt -> {

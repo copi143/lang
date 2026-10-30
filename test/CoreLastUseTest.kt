@@ -114,6 +114,8 @@ class CoreLastUseTest {
         is lang.core.CoreBreakStmt -> 0
         is CoreExprStmt -> countExpr(stmt.expr)
         is lang.core.CoreScopeStmt -> countBlock(stmt.block)
+        is lang.core.CoreMultiBranch -> stmt.branches.sumOf { countExpr(it.cond) + countBlock(it.block) } +
+            (stmt.elseBlock?.let(::countBlock) ?: 0)
     }
 
     private fun countLValue(lvalue: CoreLValue): Int = when (lvalue) {

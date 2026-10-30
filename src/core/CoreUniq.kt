@@ -181,6 +181,25 @@ class CoreUniq(private val program: CoreProgram) {
                 restore(join(thenState, elseState))
             }
 
+            is CoreMultiBranch -> {
+                var base = snapshot()
+                var joined: Map<String, State>? = null
+                for (branch in stmt.branches) {
+                    restore(base)
+                    expr(branch.cond)
+                    val afterCond = snapshot()
+                    restore(afterCond)
+                    block(branch.block)
+                    val branchState = snapshot()
+                    joined = if (joined == null) branchState else join(joined, branchState)
+                    base = afterCond
+                }
+                restore(base)
+                if (stmt.elseBlock != null) block(stmt.elseBlock)
+                val elseState = if (stmt.elseBlock != null) snapshot() else base
+                restore(joined?.let { join(it, elseState) } ?: elseState)
+            }
+
             is CoreWhileStmt -> {
                 expr(stmt.cond)
                 loopBody(stmt.body)

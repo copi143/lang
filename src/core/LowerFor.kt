@@ -68,6 +68,12 @@ class LowerFor(private val program: CoreProgram) {
         is CoreLeaveStmt -> listOf(stmt.copy(value = stmt.value?.let(::lowerExpr)))
         is CoreBreakStmt -> listOf(stmt)
         is CoreScopeStmt -> listOf(stmt.copy(block = lowerBlock(stmt.block)))
+        is CoreMultiBranch -> listOf(
+            stmt.copy(
+                branches = stmt.branches.map { it.copy(cond = lowerExpr(it.cond), block = lowerBlock(it.block)) },
+                elseBlock = stmt.elseBlock?.let(::lowerBlock),
+            ),
+        )
     }
 
     private fun lowerFor(stmt: CoreForStmt): CoreScopeStmt {
