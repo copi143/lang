@@ -272,6 +272,22 @@ class LambdaTest : LangTest() {
     }
 
     @Test
+    fun namedFunctionValueInsideLoweredBranches() {
+        runs(
+            "fun add1(x: i32) -> i32 { return x + 1 }\n" +
+            "fun add2(x: i32) -> i32 { return x + 2 }\n" +
+            "act main -> i32 {\n" +
+            "    val f = if true { add1 } else { add2 }\n" +
+            "    val g = match 0 { _ => add2 }\n" +
+            "    print(f(4))\n" +
+            "    print(g(4))\n" +
+            "    return 0\n" +
+            "}",
+            "5\n6\n",
+        )
+    }
+
+    @Test
     fun multipleNamedFunctionValues() {
         runs(
             "fun add1(x: i32) -> i32 { return x + 1 }\n" +

@@ -57,6 +57,38 @@ class StatementTest : LangTest() {
 
 
     @Test
+    fun matchWithoutTagPatterns() {
+        val src = """
+            struct Pair { first: i32 second: i32 }
+            act main -> i32 {
+                val p = Pair { first: 1, second: 2 }
+                val n = match p { q => q.first + q.second }
+                val s = match "hi" { x => x }
+                print(n)
+                print(s)
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("3\nhi\n", runProgram(src))
+    }
+
+    @Test
+    fun loweredNamesDoNotShadowUserBindings() {
+        val src = """
+            act main -> i32 {
+                val __match_s0 = 42
+                val __lc_0 = 7
+                val x = match 0 { _ => __match_s0 }
+                val y = if true { __lc_0 } else { 0 }
+                print(x)
+                print(y)
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("42\n7\n", runProgram(src))
+    }
+
+    @Test
     fun ifExprRequiresElse() {
         assertDiagnostic("act main -> i32 { val x = if true { 1 } }", "if 表达式需要 else")
     }

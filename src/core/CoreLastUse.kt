@@ -83,7 +83,7 @@ class CoreLastUse(private val program: CoreProgram) {
         when (stmt) {
             is CoreBindStmt -> {
                 resolveExpr(stmt.value)
-                bindIds[stmt] = define(stmt.name).also { localIds += it }
+                bindIds[stmt] = define(stmt.name).also { if (stmt.owned) localIds += it }
             }
 
             is CoreAssignStmt -> {
@@ -250,7 +250,7 @@ class CoreLastUse(private val program: CoreProgram) {
     private fun stmtB(stmt: CoreStmt) {
         when (stmt) {
             is CoreBindStmt -> {
-                moveCheck(stmt.value)
+                if (stmt.owned) moveCheck(stmt.value)
                 exprB(stmt.value)
                 bindIds[stmt]?.let { live -= it }
             }

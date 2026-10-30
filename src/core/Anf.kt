@@ -24,7 +24,7 @@ class Anf(private val program: CoreProgram) {
         },
     )
 
-    private fun freshName(): String = "__anf_${counter++}"
+    private fun freshName(): String = "__anf\$" + counter++
 
     private fun bind(value: CoreExpr, span: Span): Pair<List<CoreStmt>, CoreExpr> {
         val name = freshName()
@@ -55,7 +55,7 @@ class Anf(private val program: CoreProgram) {
     private fun lowerStmt(stmt: CoreStmt): List<CoreStmt> = when (stmt) {
         is CoreBindStmt -> {
             val (pre, value) = lowerExpr(stmt.value)
-            pre + CoreBindStmt(stmt.kind, stmt.name, stmt.type, value, stmt.span)
+            pre + stmt.copy(value = value)
         }
 
         is CoreAssignStmt -> {

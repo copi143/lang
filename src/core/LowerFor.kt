@@ -29,7 +29,7 @@ class LowerFor(private val program: CoreProgram) {
         },
     )
 
-    private fun freshName(prefix: String): String = "$prefix${counter++}"
+    private fun freshName(prefix: String): String = prefix + "\$" + counter++
 
     private fun name(name: String, type: SemaType, kind: BindKind = BindKind.Var, span: Span = Span.none): CoreNameExpr =
         CoreNameExpr(name, LocalSymbol(name, type, kind), type, move = false, span = span)

@@ -55,19 +55,19 @@ data class CoreBranch(val cond: CoreExpr, val block: CoreBlock, val span: Span)
 data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBlock?, val span: Span)
 ```
 
-后续 `match` 也会下降成同一个节点；emitter 可以在所有条件都是同一 scrutinee 的 tag 比较时生成 LLVM `switch`，否则生成顺序 `br` 链。`CoreCheck` 会拒绝残留的 `CoreIfStmt`。
+`match` 也下降成同一个节点；emitter 可以在所有条件都是同一 scrutinee 的 tag 比较时生成 LLVM `switch`，否则生成顺序 `br` 链。`CoreCheck` 会拒绝残留的 `CoreIfStmt`。
 
 `src/core/LowerMatch.kt` 把 `match` 下降成 `CoreMultiBranch`：
 
-- 新增 `CoreTagExpr` / `CorePayloadExpr` 表示 tag 和载荷读取。
+- 新增 `CoreTagExpr` / `CorePayloadExpr` 表示 tag 和载荷读取；只有存在 tag 模式时才生成 tag 临时变量。
 - scrutinee 放在 `CoreScopeStmt` 中，退出时释放。
-- 模式绑定使用 `owned=false` 的借用绑定，避免重复释放。
+- 模式绑定使用 `owned=false` 的借用绑定，避免重复释放；`CoreLastUse` 不会把借用绑定或其源标记为 move。
 - 每个 arm 变成一条 `CoreBranch`：条件是对 tag 的比较，块内先做模式绑定，再写入结果临时变量。
 - `CoreCheck` 会拒绝残留的 `CoreMatchExpr`。
 
 `src/core/CoreLastUse.kt` 执行末次使用分析，把 move 位点写到 `CoreNameExpr.move`。`src/core/CoreFailOrder.kt` 执行失败回滚分析，填充 `CoreFunction.failPlanViolation`。`src/core/CoreUniq.kt` 最后执行唯一性数据流分析，填充 `CoreFunction.normal` / `unique` 的 `skip` 和 `uniqueCalls`。
 
-`CoreBlockExpr` 仍然保留，因为它承载条件求值（`&&` / `||` 右侧、`while` 条件等）；`match`、`or`、lambda 也仍是高层 Core 节点。后续 CFG 阶段会继续下降它们，并最终移除 `CoreBlockExpr`。
+`CoreBlockExpr` 仍然保留，因为它承载条件求值（`&&` / `||` 右侧、`while` 条件等）；`or`、lambda 仍是高层 Core 节点。后续 CFG 阶段会继续下降它们，并最终移除 `CoreBlockExpr`。
 
 ## CoreCheck
 

@@ -25,7 +25,7 @@ class LowerIf(private val program: CoreProgram) {
         },
     )
 
-    private fun freshName(): String = "__lc_${counter++}"
+    private fun freshName(): String = "__lc\$" + counter++
 
     private fun isAtomic(expr: CoreExpr): Boolean = when (expr) {
         is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
@@ -80,7 +80,7 @@ class LowerIf(private val program: CoreProgram) {
     private fun lowerStmt(stmt: CoreStmt): List<CoreStmt> = when (stmt) {
         is CoreBindStmt -> {
             val (pre, value) = lowerExpr(stmt.value)
-            pre + CoreBindStmt(stmt.kind, stmt.name, stmt.type, value, stmt.span)
+            pre + stmt.copy(value = value)
         }
 
         is CoreAssignStmt -> {

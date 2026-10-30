@@ -299,6 +299,15 @@ class LlvmEmitter(private val program: CoreProgram) {
                 collectNode(node.body)
             }
 
+            is MultiBranch -> {
+                node.branches.forEach {
+                    collectNode(it.cond)
+                    collectNode(it.block)
+                }
+                node.elseBlock?.let(::collectNode)
+            }
+
+            is ScopeStmt -> collectNode(node.block)
             is ReturnStmt -> node.value?.let(::collectNode)
             is LeaveStmt -> node.value?.let(::collectNode)
             is ExprStmt -> collectNode(node.expr)
@@ -321,6 +330,8 @@ class LlvmEmitter(private val program: CoreProgram) {
             }
 
             is NewExpr -> node.fields.forEach { collectNode(it.second) }
+            is TagExpr -> collectNode(node.value)
+            is PayloadExpr -> collectNode(node.value)
             is MatchExpr -> {
                 collectNode(node.scrutinee)
                 node.arms.forEach { collectNode(it.result) }
@@ -437,6 +448,15 @@ class LlvmEmitter(private val program: CoreProgram) {
                         walkBlock(s.body)
                     }
 
+                    is MultiBranch -> {
+                        for (branch in s.branches) {
+                            walk(branch.cond)
+                            walkBlock(branch.block)
+                        }
+                        s.elseBlock?.let(::walkBlock)
+                    }
+
+                    is ScopeStmt -> walkBlock(s.block)
                     is ReturnStmt -> s.value?.let(::walk)
                     is LeaveStmt -> s.value?.let(::walk)
                     is ExprStmt -> walk(s.expr)
@@ -468,6 +488,8 @@ class LlvmEmitter(private val program: CoreProgram) {
                 }
 
                 is NewExpr -> e.fields.forEach { walk(it.second) }
+                is TagExpr -> walk(e.value)
+                is PayloadExpr -> walk(e.value)
                 is MatchExpr -> {
                     walk(e.scrutinee)
                     e.arms.forEach { walk(it.result) }

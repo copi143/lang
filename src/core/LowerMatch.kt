@@ -18,7 +18,7 @@ import lang.diag.Span
  *   var result = zero
  *   {
  *     val scrut = ...
- *     val tag = tag(scrut)
+ *     val tag = tag(scrut)   // 仅在有 tag 模式时生成
  *     CoreMultiBranch([
  *       Branch(tag == variant, { bind payload; result = armResult }),
  *       ...
@@ -42,7 +42,7 @@ class LowerMatch(private val program: CoreProgram) {
         },
     )
 
-    private fun freshName(prefix: String): String = "$prefix${counter++}"
+    private fun freshName(prefix: String): String = prefix + "\$" + counter++
 
     private fun name(name: String, type: SemaType, kind: BindKind = BindKind.Var, span: Span = Span.none): CoreNameExpr =
         CoreNameExpr(name, LocalSymbol(name, type, kind), type, move = false, span = span)
@@ -140,13 +140,19 @@ class LowerMatch(private val program: CoreProgram) {
         }
     }
 
-    private fun patternCond(pattern: Pattern, tagName: String): CoreExpr = when (pattern) {
+    private fun patternUsesTag(pattern: Pattern): Boolean = when (pattern) {
+        is WildcardPattern -> false
+        is IntPattern, is ResultPattern -> true
+        is NamePattern -> variantTags[pattern.name] != null
+    }
+
+    private fun patternCond(pattern: Pattern, tagName: String?): CoreExpr = when (pattern) {
         is WildcardPattern -> CoreBoolLit(true, SemaType.Bool, pattern.span)
-        is IntPattern -> tagEq(tagName, pattern.value, pattern.span)
-        is ResultPattern -> tagEq(tagName, if (pattern.variant == "ok") 1 else 0, pattern.span)
+        is IntPattern -> tagEq(tagName!!, pattern.value, pattern.span)
+        is ResultPattern -> tagEq(tagName!!, if (pattern.variant == "ok") 1 else 0, pattern.span)
         is NamePattern -> {
             val tag = variantTags[pattern.name]
-            if (tag != null) tagEq(tagName, tag.toLong(), pattern.span) else CoreBoolLit(true, SemaType.Bool, pattern.span)
+            if (tag != null) tagEq(tagName!!, tag.toLong(), pattern.span) else CoreBoolLit(true, SemaType.Bool, pattern.span)
         }
     }
 
@@ -208,14 +214,17 @@ class LowerMatch(private val program: CoreProgram) {
         val (scrutPre, scrutExpr) = lowerExpr(expr.scrutinee)
         val scrutName = freshName("__match_s")
         val bindScrut = CoreBindStmt(BindKind.Val, scrutName, null, scrutExpr, span)
-        val tagName = freshName("__match_tag")
-        val bindTag = CoreBindStmt(
-            BindKind.Val,
-            tagName,
-            null,
-            CoreTagExpr(name(scrutName, scrutType, BindKind.Val), SemaType.I32, span),
-            span,
-        )
+        val needsTag = expr.arms.any { patternUsesTag(it.pattern) }
+        val tagName = if (needsTag) freshName("__match_tag") else null
+        val bindTag = tagName?.let { tag ->
+            CoreBindStmt(
+                BindKind.Val,
+                tag,
+                null,
+                CoreTagExpr(name(scrutName, scrutType, BindKind.Val), SemaType.I32, span),
+                span,
+            )
+        }
 
         val resultName: String?
         val resultType = expr.type
@@ -240,7 +249,7 @@ class LowerMatch(private val program: CoreProgram) {
             CoreBranch(cond, CoreBlock(bindings + armPre + tail, arm.span), arm.span)
         }
         val multi = CoreMultiBranch(branches, null, span)
-        val scope = CoreScopeStmt(CoreBlock(listOf(bindScrut, bindTag, multi), span), span)
+        val scope = CoreScopeStmt(CoreBlock(listOfNotNull(bindScrut, bindTag, multi), span), span)
 
         return if (resultName == null) {
             scrutPre + scope to CoreZeroExpr(SemaType.Unit, span)

@@ -187,6 +187,39 @@ class LlvmSanitizerTest {
         )
     }
 
+    @Test
+    fun matchPayloadOwnershipIsCleanUnderAsan() = runs(
+        """
+        enum Opt { some(i32), none }
+        fun f() -> string or string { return "hi" }
+        fun g() -> i32 { return match some(2) { some(x) => x none => 0 } }
+        fun h(r: Result<string, string>) -> string {
+            return match r {
+                Result::ok(x) => x
+                Result::err(e) => e
+            }
+        }
+        fun h2(r: Result<string, string>) -> string {
+            val x = match r { all => all }
+            return x or e => e
+        }
+        act main -> i32 {
+            val s = match (wrap f()) {
+                Result::ok(x) => x
+                Result::err(e) => e
+            }
+            print(s)
+            print(g())
+            val t = match "yo" { x => x }
+            print(t)
+            print(h(wrap f()))
+            print(h2(wrap f()))
+            return 0
+        }
+        """.trimIndent(),
+        "hi\n2\nyo\nhi\nhi\n",
+    )
+
     private fun requireSanitizerToolchain() {
         assumeTrue(commandExists("opt"), "需要 `opt` 执行 LLVM AddressSanitizer pass")
         assumeTrue(commandExists("clang"), "需要 `clang` 编译插桩后的 IR")

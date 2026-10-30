@@ -126,7 +126,7 @@ class CoreLastUseTest {
     }
 
     private fun countExpr(expr: CoreExpr): Int = when (expr) {
-        is CoreNameExpr -> if (expr.move && !expr.name.startsWith("__anf_")) 1 else 0
+        is CoreNameExpr -> if (expr.move && !expr.name.startsWith("__anf\$")) 1 else 0
         is lang.core.CoreIntLit, is lang.core.CoreFloatLit, is lang.core.CoreStringLit,
         is lang.core.CoreCharLit, is lang.core.CoreBoolLit, is lang.core.CoreZeroExpr -> 0
         is lang.core.CoreTagExpr -> countExpr(expr.value)
