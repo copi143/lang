@@ -1,11 +1,7 @@
 package lang.emit
 
 import org.lwjgl.PointerBuffer
-import org.lwjgl.llvm.LLVMAnalysis
-import org.lwjgl.llvm.LLVMCore
-import org.lwjgl.llvm.LLVMTarget
-import org.lwjgl.llvm.LLVMTargetMachine
-import org.lwjgl.llvm.LLVMTargetX86
+import org.lwjgl.llvm.*
 import org.lwjgl.system.MemoryUtil
 import java.nio.file.Files
 import java.nio.file.Path

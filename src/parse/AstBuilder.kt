@@ -326,7 +326,8 @@ class AstBuilder {
         // 把最后一个 ExprStmt 还原为尾表达式，否则 return 类型推断会丢值。
         val tailExpr = ctx.lambdaBody()?.expr()?.let { expr(it) }
             ?: (parsedStmts.lastOrNull() as? ExprStmt)?.expr
-        val bodyStmts = if (tailExpr != null && ctx.lambdaBody()?.expr() == null) parsedStmts.dropLast(1) else parsedStmts
+        val bodyStmts =
+            if (tailExpr != null && ctx.lambdaBody()?.expr() == null) parsedStmts.dropLast(1) else parsedStmts
         return LambdaExpr(params, Block(bodyStmts, span(ctx)), tailExpr, span(ctx))
     }
 

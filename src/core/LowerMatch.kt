@@ -1,15 +1,6 @@
 package lang.core
 
-import lang.ast.BinOp
-import lang.ast.BindKind
-import lang.ast.EnumDecl
-import lang.ast.IntPattern
-import lang.ast.LocalSymbol
-import lang.ast.NamePattern
-import lang.ast.Pattern
-import lang.ast.ResultPattern
-import lang.ast.SemaType
-import lang.ast.WildcardPattern
+import lang.ast.*
 import lang.diag.Span
 
 /**
@@ -44,7 +35,12 @@ class LowerMatch(private val program: CoreProgram) {
 
     private fun freshName(prefix: String): String = prefix + "\$" + counter++
 
-    private fun name(name: String, type: SemaType, kind: BindKind = BindKind.Var, span: Span = Span.none): CoreNameExpr =
+    private fun name(
+        name: String,
+        type: SemaType,
+        kind: BindKind = BindKind.Var,
+        span: Span = Span.none
+    ): CoreNameExpr =
         CoreNameExpr(name, LocalSymbol(name, type, kind), type, move = false, span = span)
 
     private fun nameLValue(name: String, type: SemaType, span: Span): CoreNameLValue =
@@ -78,7 +74,11 @@ class LowerMatch(private val program: CoreProgram) {
 
         is CoreIfStmt -> {
             val (pre, cond) = lowerExpr(stmt.cond)
-            pre + stmt.copy(cond = cond, thenBlock = lowerBlock(stmt.thenBlock), elseBlock = stmt.elseBlock?.let(::lowerBlock))
+            pre + stmt.copy(
+                cond = cond,
+                thenBlock = lowerBlock(stmt.thenBlock),
+                elseBlock = stmt.elseBlock?.let(::lowerBlock)
+            )
         }
 
         is CoreWhileStmt -> {
@@ -152,7 +152,11 @@ class LowerMatch(private val program: CoreProgram) {
         is ResultPattern -> tagEq(tagName!!, if (pattern.variant == "ok") 1 else 0, pattern.span)
         is NamePattern -> {
             val tag = variantTags[pattern.name]
-            if (tag != null) tagEq(tagName!!, tag.toLong(), pattern.span) else CoreBoolLit(true, SemaType.Bool, pattern.span)
+            if (tag != null) tagEq(tagName!!, tag.toLong(), pattern.span) else CoreBoolLit(
+                true,
+                SemaType.Bool,
+                pattern.span
+            )
         }
     }
 
@@ -172,7 +176,12 @@ class LowerMatch(private val program: CoreProgram) {
                         BindKind.Val,
                         inner.name,
                         null,
-                        CorePayloadExpr(name(scrutName, scrutType, BindKind.Val), pattern.variant == "ok", payloadType, pattern.span),
+                        CorePayloadExpr(
+                            name(scrutName, scrutType, BindKind.Val),
+                            pattern.variant == "ok",
+                            payloadType,
+                            pattern.span
+                        ),
                         pattern.span,
                         owned = false,
                     )

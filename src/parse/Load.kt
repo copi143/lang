@@ -34,9 +34,7 @@ object Load {
         }
         if (path in done) return
         visiting.add(path)
-        val text = if (source != null) {
-            source
-        } else if (!Files.isRegularFile(path)) {
+        val text = source ?: if (!Files.isRegularFile(path)) {
             diagnostics.error(Category.Syntax, span, "找不到文件 $path")
             visiting.remove(path)
             return

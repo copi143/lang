@@ -1,35 +1,60 @@
 package lang.emit
 
-import lang.ast.ActType
-import lang.ast.BinOp
-import lang.ast.BindKind
-import lang.ast.BuiltinType
-import lang.ast.Capture
-import lang.ast.Color
-import lang.ast.ConstSymbol
-import lang.ast.DefConstDecl
-import lang.ast.EnumDecl
-import lang.ast.FunDecl
-import lang.ast.FunSymbol
-import lang.ast.FunType
-import lang.ast.IntPattern
-import lang.ast.LocalSymbol
-import lang.ast.MarkDecl
-import lang.ast.NamePattern
-import lang.ast.NamedType
-import lang.ast.OrType
-import lang.ast.promoteCompare
-import lang.ast.Param
-import lang.ast.ParamSymbol
-import lang.ast.ParenType
-import lang.ast.Pattern
-import lang.ast.ResultPattern
-import lang.ast.SemaType
-import lang.ast.SliceType
-import lang.ast.StructDecl
-import lang.ast.TypeAst
-import lang.ast.VariantSymbol
-import lang.ast.WildcardPattern
+import lang.ast.*
+import lang.core.CoreFnAnalysis
+import lang.core.CoreFunction
+import lang.core.CoreProgram
+import lang.sema.resultParts
+import org.lwjgl.llvm.LLVMCore
+import java.util.IdentityHashMap
+import kotlin.collections.ArrayDeque
+import kotlin.collections.List
+import kotlin.collections.Map
+import kotlin.collections.MutableList
+import kotlin.collections.Set
+import kotlin.collections.all
+import kotlin.collections.any
+import kotlin.collections.asReversed
+import kotlin.collections.component1
+import kotlin.collections.component2
+import kotlin.collections.contains
+import kotlin.collections.drop
+import kotlin.collections.dropLast
+import kotlin.collections.emptyList
+import kotlin.collections.emptyMap
+import kotlin.collections.emptySet
+import kotlin.collections.filter
+import kotlin.collections.filterNot
+import kotlin.collections.first
+import kotlin.collections.forEach
+import kotlin.collections.forEachIndexed
+import kotlin.collections.getOrNull
+import kotlin.collections.getOrPut
+import kotlin.collections.getValue
+import kotlin.collections.indexOfFirst
+import kotlin.collections.iterator
+import kotlin.collections.last
+import kotlin.collections.lastOrNull
+import kotlin.collections.linkedMapOf
+import kotlin.collections.listOf
+import kotlin.collections.map
+import kotlin.collections.mapIndexed
+import kotlin.collections.mapIndexedNotNull
+import kotlin.collections.mapOf
+import kotlin.collections.mutableListOf
+import kotlin.collections.mutableMapOf
+import kotlin.collections.mutableSetOf
+import kotlin.collections.none
+import kotlin.collections.plus
+import kotlin.collections.plusAssign
+import kotlin.collections.reversed
+import kotlin.collections.set
+import kotlin.collections.setOf
+import kotlin.collections.single
+import kotlin.collections.toList
+import kotlin.collections.toMap
+import kotlin.collections.toSet
+import kotlin.collections.zip
 import lang.core.CoreAssignStmt as AssignStmt
 import lang.core.CoreBinaryExpr as BinaryExpr
 import lang.core.CoreBindStmt as BindStmt
@@ -48,25 +73,22 @@ import lang.core.CoreFailExpr as FailExpr
 import lang.core.CoreFieldExpr as FieldExpr
 import lang.core.CoreFieldLValue as FieldLValue
 import lang.core.CoreFloatLit as FloatLit
-import lang.core.CoreFnAnalysis
 import lang.core.CoreForStmt as ForStmt
-import lang.core.CoreFunction
 import lang.core.CoreIfExpr as IfExpr
 import lang.core.CoreIfStmt as IfStmt
 import lang.core.CoreIndexExpr as IndexExpr
 import lang.core.CoreIndexLValue as IndexLValue
 import lang.core.CoreIntLit as IntLit
+import lang.core.CoreLValue as LValue
 import lang.core.CoreLambdaExpr as LambdaExpr
 import lang.core.CoreLeaveStmt as LeaveStmt
-import lang.core.CoreLValue as LValue
 import lang.core.CoreMatchExpr as MatchExpr
 import lang.core.CoreMultiBranch as MultiBranch
 import lang.core.CoreNameExpr as NameExpr
 import lang.core.CoreNameLValue as NameLValue
 import lang.core.CoreNewExpr as NewExpr
-import lang.core.CorePayloadExpr as PayloadExpr
 import lang.core.CoreNode as Node
-import lang.core.CoreProgram
+import lang.core.CorePayloadExpr as PayloadExpr
 import lang.core.CoreResultExpr as ResultExpr
 import lang.core.CoreReturnStmt as ReturnStmt
 import lang.core.CoreScopeStmt as ScopeStmt
@@ -76,9 +98,6 @@ import lang.core.CoreTagExpr as TagExpr
 import lang.core.CoreUnaryMinus as UnaryMinus
 import lang.core.CoreWhileStmt as WhileStmt
 import lang.core.CoreZeroExpr as ZeroExpr
-import org.lwjgl.llvm.LLVMCore
-import lang.sema.resultParts
-import java.util.IdentityHashMap
 
 /**
  * 直接生成 LLVM IR 的后端。
@@ -205,6 +224,7 @@ class LlvmEmitter(private val program: CoreProgram) {
     private var varFlatParams = listOf<Param>()
     private var varScalarParams = listOf<Param>()
     private var paramValues = mapOf<String, Long>()
+
     // 写回必须指向参数本身的本地槽，不能按名字重新查绑定（内层可能声明同名局部）。
     private val inoutAddrs = mutableMapOf<String, Long>()
 
@@ -374,7 +394,18 @@ class LlvmEmitter(private val program: CoreProgram) {
                     listOf(m.ptr) + funType.params.filterNot { isMark(it) }.map(::llvmType),
                 )
                 val fn = m.addFunction(cname, fnType)
-                val info = LambdaInfo(node, captures, funType, cname, envName, dropName, node.returnTarget, fn, envType, fnType)
+                val info = LambdaInfo(
+                    node,
+                    captures,
+                    funType,
+                    cname,
+                    envName,
+                    dropName,
+                    node.returnTarget,
+                    fn,
+                    envType,
+                    fnType
+                )
                 lambdaByExpr[node] = info
                 lambdas += info
             }
@@ -421,7 +452,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         }
     }
 
-    private inner class RefWalker(private val visit: (Expr) -> Unit) {
+    private class RefWalker(private val visit: (Expr) -> Unit) {
         fun walkBlock(b: Block) {
             for (s in b.stmts) {
                 when (s) {
@@ -1113,13 +1144,16 @@ class LlvmEmitter(private val program: CoreProgram) {
                 val value = stmt.value?.let { emitExpr(it, own = true) }
                 if (m.isTerminated()) return
                 if (currentLambda != null) emitLambdaReturn(value)
-                else if (value != null) emitExit(ok = true, value, stmt.value?.type ?: SemaType.Unit)
+                else if (value != null) emitExit(ok = true, value, stmt.value.type ?: SemaType.Unit)
                 else emitExit(ok = true, null, SemaType.Unit)
             }
 
             is ExprStmt -> {
                 val v = emitExpr(stmt.expr, own = true)
-                if (!m.isTerminated() && v.release && !alwaysReturnsExpr(stmt.expr)) releaseValue(v.value, stmt.expr.type)
+                if (!m.isTerminated() && v.release && !alwaysReturnsExpr(stmt.expr)) releaseValue(
+                    v.value,
+                    stmt.expr.type
+                )
             }
 
             is ScopeStmt -> {
@@ -1247,7 +1281,14 @@ class LlvmEmitter(private val program: CoreProgram) {
                 }
                 if (rootKind(root) == BindKind.Var && needCow()) {
                     val b = binding(root.name)
-                    m.store(m.call(m.typeFunction(m.ptr, listOf(m.ptr)), runtime!!.cow, listOf(m.load(m.ptr, b.addr)), "cow"), b.addr)
+                    m.store(
+                        m.call(
+                            m.typeFunction(m.ptr, listOf(m.ptr)),
+                            runtime!!.cow,
+                            listOf(m.load(m.ptr, b.addr)),
+                            "cow"
+                        ), b.addr
+                    )
                 }
                 val v = emitExpr(stmt.value, own = true)
                 if (m.isTerminated()) return
@@ -1308,7 +1349,14 @@ class LlvmEmitter(private val program: CoreProgram) {
         is NameLValue -> {
             if (rootKind(lv) == BindKind.Var && needCow()) {
                 val b = binding(lv.name)
-                m.store(m.call(m.typeFunction(m.ptr, listOf(m.ptr)), runtime!!.cow, listOf(m.load(m.ptr, b.addr)), "cow"), b.addr)
+                m.store(
+                    m.call(
+                        m.typeFunction(m.ptr, listOf(m.ptr)),
+                        runtime!!.cow,
+                        listOf(m.load(m.ptr, b.addr)),
+                        "cow"
+                    ), b.addr
+                )
             }
             m.load(m.ptr, binding(lv.name).addr)
         }
@@ -1317,14 +1365,31 @@ class LlvmEmitter(private val program: CoreProgram) {
             val root = rootNameLValue(lv)
             if (rootKind(root) == BindKind.Var && needCow()) {
                 val b = binding(root.name)
-                m.store(m.call(m.typeFunction(m.ptr, listOf(m.ptr)), runtime!!.cow, listOf(m.load(m.ptr, b.addr)), "cow"), b.addr)
+                m.store(
+                    m.call(
+                        m.typeFunction(m.ptr, listOf(m.ptr)),
+                        runtime!!.cow,
+                        listOf(m.load(m.ptr, b.addr)),
+                        "cow"
+                    ), b.addr
+                )
             }
             val (_, index, _) = fieldPath(lv)
             val recv = m.load(m.ptr, binding(root.name).addr)
             if (rootKind(root) == BindKind.Var) {
-                m.call(m.typeFunction(m.ptr, listOf(m.ptr, m.i32)), runtime!!.cowSlot, listOf(recv, m.constInt(m.i32, index.toLong())), "slot")
+                m.call(
+                    m.typeFunction(m.ptr, listOf(m.ptr, m.i32)),
+                    runtime!!.cowSlot,
+                    listOf(recv, m.constInt(m.i32, index.toLong())),
+                    "slot"
+                )
             } else {
-                m.call(m.typeFunction(m.ptr, listOf(m.ptr, m.i32)), runtime!!.slotObj, listOf(recv, m.constInt(m.i32, index.toLong())), "slot")
+                m.call(
+                    m.typeFunction(m.ptr, listOf(m.ptr, m.i32)),
+                    runtime!!.slotObj,
+                    listOf(recv, m.constInt(m.i32, index.toLong())),
+                    "slot"
+                )
             }
         }
 
@@ -1372,28 +1437,43 @@ class LlvmEmitter(private val program: CoreProgram) {
             val ty = expr.type
             V(zero(llvmType(ty)), repr(ty), false, ty)
         }
+
         is TagExpr -> {
             val v = emitExpr(expr.value, own = false)
             val ty = expr.value.type
             val tag = when {
                 ty is SemaType.Or -> m.extractValue(v.value, 0, "tag")
                 ty is SemaType.Enum && ty.name !in flatEnums ->
-                    m.call(m.typeFunction(m.i32, listOf(m.ptr, m.i32)), runtime!!.i32Field, listOf(v.value, m.constInt(m.i32, 0)), "tag")
+                    m.call(
+                        m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
+                        runtime!!.i32Field,
+                        listOf(v.value, m.constInt(m.i32, 0)),
+                        "tag"
+                    )
+
                 else -> v.value
             }
             V(tag, Repr.I32, false, expr.type)
         }
+
         is PayloadExpr -> {
             val v = emitExpr(expr.value, own = false)
             val ty = expr.value.type
             val payload = when {
                 ty is SemaType.Or -> m.extractValue(v.value, if (expr.ok == true) 1 else 2, "payload")
                 ty is SemaType.Enum && ty.name !in flatEnums ->
-                    m.call(m.typeFunction(m.i32, listOf(m.ptr, m.i32)), runtime!!.i32Field, listOf(v.value, m.constInt(m.i32, 1)), "payload")
+                    m.call(
+                        m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
+                        runtime!!.i32Field,
+                        listOf(v.value, m.constInt(m.i32, 1)),
+                        "payload"
+                    )
+
                 else -> v.value
             }
             V(payload, repr(expr.type), false, expr.type)
         }
+
         is CastExpr -> {
             val inner = emitExpr(expr.inner, own = true)
             val to = expr.type
@@ -1610,7 +1690,7 @@ class LlvmEmitter(private val program: CoreProgram) {
                         val lv = m.extractValue(l.value, i, "lf")
                         val rv = m.extractValue(r.value, i, "rf")
                         val one = eqScalar(lv, rv, rep)
-                        acc = if (acc == null) one else m.intAnd(acc!!, one, "eq.and")
+                        acc = if (acc == null) one else m.intAnd(acc, one, "eq.and")
                     }
                     acc ?: m.constInt(m.i1, 1)
                 } else {
@@ -1618,17 +1698,42 @@ class LlvmEmitter(private val program: CoreProgram) {
                     var acc: Long? = null
                     fields.forEachIndexed { i, (_, rep) ->
                         val one = if (rep == Repr.Obj) {
-                            val ls = m.call(m.typeFunction(m.ptr, listOf(m.ptr, m.i32)), runtime!!.slotObj, listOf(l.value, m.constInt(m.i32, i.toLong())), "ls")
-                            val rs = m.call(m.typeFunction(m.ptr, listOf(m.ptr, m.i32)), runtime!!.slotObj, listOf(r.value, m.constInt(m.i32, i.toLong())), "rs")
-                            val cmp = m.call(m.typeFunction(m.i32, listOf(m.ptr, m.ptr)), runtime!!.arrayEq, listOf(ls, rs), "eq")
+                            val ls = m.call(
+                                m.typeFunction(m.ptr, listOf(m.ptr, m.i32)),
+                                runtime!!.slotObj,
+                                listOf(l.value, m.constInt(m.i32, i.toLong())),
+                                "ls"
+                            )
+                            val rs = m.call(
+                                m.typeFunction(m.ptr, listOf(m.ptr, m.i32)),
+                                runtime!!.slotObj,
+                                listOf(r.value, m.constInt(m.i32, i.toLong())),
+                                "rs"
+                            )
+                            val cmp = m.call(
+                                m.typeFunction(m.i32, listOf(m.ptr, m.ptr)),
+                                runtime!!.arrayEq,
+                                listOf(ls, rs),
+                                "eq"
+                            )
                             truthyI32(cmp)
                         } else {
                             val get = if (mixed) runtime!!.slotI32 else runtime!!.i32Field
-                            val lv = m.call(m.typeFunction(m.i32, listOf(m.ptr, m.i32)), get, listOf(l.value, m.constInt(m.i32, i.toLong())), "lf")
-                            val rv = m.call(m.typeFunction(m.i32, listOf(m.ptr, m.i32)), get, listOf(r.value, m.constInt(m.i32, i.toLong())), "rf")
+                            val lv = m.call(
+                                m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
+                                get,
+                                listOf(l.value, m.constInt(m.i32, i.toLong())),
+                                "lf"
+                            )
+                            val rv = m.call(
+                                m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
+                                get,
+                                listOf(r.value, m.constInt(m.i32, i.toLong())),
+                                "rf"
+                            )
                             m.icmp(LlvmPred.IntEq, lv, rv, "eq")
                         }
-                        acc = if (acc == null) one else m.intAnd(acc!!, one, "eq.and")
+                        acc = if (acc == null) one else m.intAnd(acc, one, "eq.and")
                     }
                     acc ?: m.constInt(m.i1, 1)
                 }
@@ -1639,12 +1744,32 @@ class LlvmEmitter(private val program: CoreProgram) {
                     m.icmp(LlvmPred.IntEq, l.value, r.value, "eq")
                 } else {
                     val n = enumNFields[ty.name]!!
-                    val lt = m.call(m.typeFunction(m.i32, listOf(m.ptr, m.i32)), runtime!!.i32Field, listOf(l.value, m.constInt(m.i32, 0)), "lt")
-                    val rt = m.call(m.typeFunction(m.i32, listOf(m.ptr, m.i32)), runtime!!.i32Field, listOf(r.value, m.constInt(m.i32, 0)), "rt")
+                    val lt = m.call(
+                        m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
+                        runtime!!.i32Field,
+                        listOf(l.value, m.constInt(m.i32, 0)),
+                        "lt"
+                    )
+                    val rt = m.call(
+                        m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
+                        runtime!!.i32Field,
+                        listOf(r.value, m.constInt(m.i32, 0)),
+                        "rt"
+                    )
                     var acc = m.icmp(LlvmPred.IntEq, lt, rt, "tag")
                     if (n > 1) {
-                        val lp = m.call(m.typeFunction(m.i32, listOf(m.ptr, m.i32)), runtime!!.i32Field, listOf(l.value, m.constInt(m.i32, 1)), "lp")
-                        val rp = m.call(m.typeFunction(m.i32, listOf(m.ptr, m.i32)), runtime!!.i32Field, listOf(r.value, m.constInt(m.i32, 1)), "rp")
+                        val lp = m.call(
+                            m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
+                            runtime!!.i32Field,
+                            listOf(l.value, m.constInt(m.i32, 1)),
+                            "lp"
+                        )
+                        val rp = m.call(
+                            m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
+                            runtime!!.i32Field,
+                            listOf(r.value, m.constInt(m.i32, 1)),
+                            "rp"
+                        )
                         acc = m.intAnd(acc, m.icmp(LlvmPred.IntEq, lp, rp, "payload"), "eq")
                     }
                     acc
@@ -1792,7 +1917,13 @@ class LlvmEmitter(private val program: CoreProgram) {
         val tag = when {
             resultScrut != null -> m.extractValue(scrutVal, 0, "tag")
             scrutTy is SemaType.Enum && scrutTy.name !in flatEnums ->
-                m.call(m.typeFunction(m.i32, listOf(m.ptr, m.i32)), runtime!!.i32Field, listOf(scrutVal, m.constInt(m.i32, 0)), "tag")
+                m.call(
+                    m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
+                    runtime!!.i32Field,
+                    listOf(scrutVal, m.constInt(m.i32, 0)),
+                    "tag"
+                )
+
             else -> scrutVal
         }
         var nextBB = m.currentBlock()
@@ -1819,7 +1950,12 @@ class LlvmEmitter(private val program: CoreProgram) {
         releaseFrame(scope.last())
         scope.removeLast()
         return if (addr == 0L) V(m.constInt(m.i32, 0), Repr.Unit, false, SemaType.Unit)
-        else V(m.load(llvmType(expr.type), addr), resultRepr, resultRepr == Repr.Obj || resultRepr == Repr.Res, expr.type)
+        else V(
+            m.load(llvmType(expr.type), addr),
+            resultRepr,
+            resultRepr == Repr.Obj || resultRepr == Repr.Res,
+            expr.type
+        )
     }
 
     private fun armCond(pattern: Pattern, tag: Long): Long = when (pattern) {
@@ -1840,7 +1976,12 @@ class LlvmEmitter(private val program: CoreProgram) {
             val field = if (pattern.variant == "ok") 1 else 2
             declareLocal(pattern.inner.name, payload, m.extractValue(scrut, field), owned = false)
         } else if (pattern is NamePattern && pattern.inner is NamePattern) {
-            val v = m.call(m.typeFunction(m.i32, listOf(m.ptr, m.i32)), runtime!!.i32Field, listOf(scrut, m.constInt(m.i32, 1)), "payload")
+            val v = m.call(
+                m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
+                runtime!!.i32Field,
+                listOf(scrut, m.constInt(m.i32, 1)),
+                "payload"
+            )
             declareLocal(pattern.inner.name, SemaType.I32, v, owned = false)
         } else if (pattern is NamePattern && pattern.inner == null && pattern.name !in variantInfo) {
             declareLocal(pattern.name, ty, scrut, owned = false)
@@ -1869,7 +2010,12 @@ class LlvmEmitter(private val program: CoreProgram) {
             return V(r, Repr.Obj, true, expr.type)
         }
         val get = if (mixed) runtime!!.slotI32 else runtime!!.i32Field
-        val v = m.call(m.typeFunction(m.i32, listOf(m.ptr, m.i32)), get, listOf(recv.value, m.constInt(m.i32, index.toLong())), "field")
+        val v = m.call(
+            m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
+            get,
+            listOf(recv.value, m.constInt(m.i32, index.toLong())),
+            "field"
+        )
         return V(v, fieldRepr, false, expr.type)
     }
 
@@ -1892,7 +2038,11 @@ class LlvmEmitter(private val program: CoreProgram) {
             val obj = m.call(
                 m.typeFunction(m.ptr, listOf(m.i32, m.i32, m.i32)),
                 runtime!!.newMixed,
-                listOf(m.constInt(m.i32, id.toLong()), m.constInt(m.i32, fields.size.toLong()), m.constInt(m.i32, mask.toLong())),
+                listOf(
+                    m.constInt(m.i32, id.toLong()),
+                    m.constInt(m.i32, fields.size.toLong()),
+                    m.constInt(m.i32, mask.toLong())
+                ),
                 "new",
             )
             fields.forEachIndexed { i, (name, r) ->
@@ -1930,7 +2080,12 @@ class LlvmEmitter(private val program: CoreProgram) {
     }
 
     private fun emitVariant(enumName: String, tag: Int, payload: V?): V {
-        if (payload == null && enumName in flatEnums) return V(m.constInt(m.i32, tag.toLong()), Repr.I32, false, SemaType.Enum(enumName))
+        if (payload == null && enumName in flatEnums) return V(
+            m.constInt(m.i32, tag.toLong()),
+            Repr.I32,
+            false,
+            SemaType.Enum(enumName)
+        )
         val n = enumNFields.getValue(enumName)
         val id = structIds.getValue(enumName)
         val obj = m.call(
@@ -1939,9 +2094,17 @@ class LlvmEmitter(private val program: CoreProgram) {
             listOf(m.constInt(m.i32, id.toLong()), m.constInt(m.i32, n.toLong())),
             "variant",
         )
-        m.call(m.typeFunction(m.void, listOf(m.ptr, m.i32, m.i32)), runtime!!.setI32Field, listOf(obj, m.constInt(m.i32, 0), m.constInt(m.i32, tag.toLong())))
+        m.call(
+            m.typeFunction(m.void, listOf(m.ptr, m.i32, m.i32)),
+            runtime!!.setI32Field,
+            listOf(obj, m.constInt(m.i32, 0), m.constInt(m.i32, tag.toLong()))
+        )
         if (payload != null) {
-            m.call(m.typeFunction(m.void, listOf(m.ptr, m.i32, m.i32)), runtime!!.setI32Field, listOf(obj, m.constInt(m.i32, 1), payload.value))
+            m.call(
+                m.typeFunction(m.void, listOf(m.ptr, m.i32, m.i32)),
+                runtime!!.setI32Field,
+                listOf(obj, m.constInt(m.i32, 1), payload.value)
+            )
         }
         return V(obj, Repr.Obj, true, SemaType.Enum(enumName))
     }
@@ -2054,7 +2217,12 @@ class LlvmEmitter(private val program: CoreProgram) {
         }
         if (name == "chr") {
             val a = emitExpr(callArgs[0], own = true)
-            return V(m.call(m.typeFunction(m.i32, listOf(m.i32)), rt.chr, listOf(a.value), "chr"), Repr.Char, false, expr.type)
+            return V(
+                m.call(m.typeFunction(m.i32, listOf(m.i32)), rt.chr, listOf(a.value), "chr"),
+                Repr.Char,
+                false,
+                expr.type
+            )
         }
         if (name == "is_ascii") {
             val a = emitExpr(callArgs[0], own = true)
@@ -2070,7 +2238,10 @@ class LlvmEmitter(private val program: CoreProgram) {
         if (name == "str") {
             val a = emitExpr(callArgs[0], own = true)
             val fn = if (callArgs[0].type == SemaType.ArrayI32) rt.strFromBytes else rt.strFromChar
-            val ty = if (callArgs[0].type == SemaType.ArrayI32) m.typeFunction(m.ptr, listOf(m.ptr)) else m.typeFunction(m.ptr, listOf(m.i32))
+            val ty = if (callArgs[0].type == SemaType.ArrayI32) m.typeFunction(
+                m.ptr,
+                listOf(m.ptr)
+            ) else m.typeFunction(m.ptr, listOf(m.i32))
             val v = m.call(ty, fn, listOf(a.value), "str")
             if (a.release && a.repr == Repr.Obj) releaseValue(a.value, callArgs[0].type)
             return V(v, Repr.Obj, true, expr.type)

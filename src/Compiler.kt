@@ -1,16 +1,6 @@
 package lang
 
-import lang.core.Anf
-import lang.core.CoreCheck
-import lang.core.CoreFailOrder
-import lang.core.CoreLastUse
-import lang.core.CoreProgram
-import lang.core.CoreUniq
-import lang.core.Desugar
-import lang.core.FlattenBranches
-import lang.core.LowerFor
-import lang.core.LowerIf
-import lang.core.LowerMatch
+import lang.core.*
 import lang.diag.DiagnosticBag
 import lang.emit.LlvmEmitter
 import lang.parse.Load

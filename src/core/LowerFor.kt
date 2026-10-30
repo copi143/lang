@@ -1,11 +1,6 @@
 package lang.core
 
-import lang.ast.BinOp
-import lang.ast.BindKind
-import lang.ast.BuiltinSymbol
-import lang.ast.Color
-import lang.ast.LocalSymbol
-import lang.ast.SemaType
+import lang.ast.*
 import lang.diag.Span
 
 /**
@@ -31,7 +26,12 @@ class LowerFor(private val program: CoreProgram) {
 
     private fun freshName(prefix: String): String = prefix + "\$" + counter++
 
-    private fun name(name: String, type: SemaType, kind: BindKind = BindKind.Var, span: Span = Span.none): CoreNameExpr =
+    private fun name(
+        name: String,
+        type: SemaType,
+        kind: BindKind = BindKind.Var,
+        span: Span = Span.none
+    ): CoreNameExpr =
         CoreNameExpr(name, LocalSymbol(name, type, kind), type, move = false, span = span)
 
     private fun nameLValue(name: String, type: SemaType, span: Span): CoreNameLValue =
@@ -103,7 +103,8 @@ class LowerFor(private val program: CoreProgram) {
         val n = freshName("__for_n")
         val idx = freshName("__for_i")
         val bindXs = CoreBindStmt(BindKind.Val, xs, null, stmt.start, span)
-        val bindN = CoreBindStmt(BindKind.Val, n, null, lenCall(name(xs, xsType, BindKind.Val, span), xsType, span), span)
+        val bindN =
+            CoreBindStmt(BindKind.Val, n, null, lenCall(name(xs, xsType, BindKind.Val, span), xsType, span), span)
         val bindIdx = CoreBindStmt(BindKind.Var, idx, null, CoreIntLit(0, "i32", i32, span), span)
         val bindElemVar = CoreBindStmt(BindKind.Var, stmt.name, null, CoreZeroExpr(elemTy, span), span)
         val elem = CoreIndexExpr(name(xs, xsType, BindKind.Val, span), name(idx, i32), elemTy, span)

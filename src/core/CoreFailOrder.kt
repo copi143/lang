@@ -1,14 +1,10 @@
 package lang.core
 
-import lang.ast.BindKind
-import lang.ast.MarkDecl
-import lang.ast.NamedType
-import lang.ast.SemaType
-import lang.ast.TypeAst
+import lang.ast.*
 import lang.sema.isObjAst
 import lang.sema.resultParts
 import lang.sema.unwrapTypeAst
-import java.util.IdentityHashMap
+import java.util.*
 
 /**
  * Core AST 上的失败回滚分析。
@@ -143,7 +139,10 @@ class CoreFailOrder(private val program: CoreProgram) {
             }
 
             is CoreBreakStmt -> Unit
-            is CoreLeaveStmt -> { stmt.value?.let { expr(it, acc) } }
+            is CoreLeaveStmt -> {
+                stmt.value?.let { expr(it, acc) }
+            }
+
             is CoreScopeStmt -> block(stmt.block, acc)
         }
     }

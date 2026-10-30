@@ -1,15 +1,7 @@
 package lang.core
 
-import lang.ast.BindKind
-import lang.ast.Capture
-import lang.ast.Color
-import lang.ast.Decl
-import lang.ast.FunDecl
-import lang.ast.Pattern
-import lang.ast.SemaType
+import lang.ast.*
 import lang.diag.Span
-import lang.ast.Symbol
-import lang.ast.TypeAst
 
 /**
  * 去糖后的核心 AST。
@@ -197,7 +189,7 @@ data class CoreNameExpr(
 ) : CoreExpr()
 
 data class CoreBinaryExpr(
-    val op: lang.ast.BinOp,
+    val op: BinOp,
     val left: CoreExpr,
     val right: CoreExpr,
     override val type: SemaType,

@@ -6,6 +6,29 @@ import lang.ast.NamePattern
 import lang.ast.ResultPattern
 import lang.sema.isObjType
 import java.util.IdentityHashMap
+import kotlin.collections.ArrayDeque
+import kotlin.collections.List
+import kotlin.collections.MutableList
+import kotlin.collections.MutableMap
+import kotlin.collections.Set
+import kotlin.collections.asReversed
+import kotlin.collections.associateBy
+import kotlin.collections.filterIsInstance
+import kotlin.collections.flatMap
+import kotlin.collections.forEach
+import kotlin.collections.forEachIndexed
+import kotlin.collections.getOrNull
+import kotlin.collections.listOf
+import kotlin.collections.map
+import kotlin.collections.minusAssign
+import kotlin.collections.mutableListOf
+import kotlin.collections.mutableMapOf
+import kotlin.collections.mutableSetOf
+import kotlin.collections.plus
+import kotlin.collections.plusAssign
+import kotlin.collections.set
+import kotlin.collections.toMutableSet
+import kotlin.collections.toSet
 
 /**
  * Core AST 上的末次使用分析。

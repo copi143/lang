@@ -2,8 +2,7 @@ package lang.core
 
 import lang.ast.LocalSymbol
 import lang.ast.SemaType
-import java.util.Collections
-import java.util.IdentityHashMap
+import java.util.*
 
 /**
  * Core AST 的内部不变量检查。
@@ -55,7 +54,13 @@ class CoreCheck(private val program: CoreProgram) {
                 is CoreIfStmt -> error("CoreCheck: CoreIfStmt 应已由 FlattenBranches 合并")
 
                 is CoreMultiBranch -> {
-                    stmt.branches.forEach { collectExpr(it.cond, assigns, calls); collectBlock(it.block, assigns, calls) }
+                    stmt.branches.forEach {
+                        collectExpr(it.cond, assigns, calls); collectBlock(
+                        it.block,
+                        assigns,
+                        calls
+                    )
+                    }
                     stmt.elseBlock?.let { collectBlock(it, assigns, calls) }
                 }
 
@@ -75,7 +80,11 @@ class CoreCheck(private val program: CoreProgram) {
         }
     }
 
-    private fun collectLValue(lvalue: CoreLValue, assigns: MutableSet<CoreAssignStmt>, calls: MutableSet<CoreCallExpr>) {
+    private fun collectLValue(
+        lvalue: CoreLValue,
+        assigns: MutableSet<CoreAssignStmt>,
+        calls: MutableSet<CoreCallExpr>
+    ) {
         when (lvalue) {
             is CoreNameLValue -> check(lvalue.symbol != null) { "CoreCheck: 左值 ${lvalue.name} 没有解析符号" }
             is CoreFieldLValue -> collectLValue(lvalue.receiver, assigns, calls)
@@ -102,6 +111,7 @@ class CoreCheck(private val program: CoreProgram) {
                     check(expr.symbol is LocalSymbol) { "CoreCheck: move 位点 ${expr.name} 不是本地绑定" }
                 }
             }
+
             is CoreBinaryExpr -> {
                 collectExpr(expr.left, assigns, calls)
                 collectExpr(expr.right, assigns, calls)

@@ -4,7 +4,6 @@ import lang.ast.BinOp
 import lang.ast.BindKind
 import lang.ast.LocalSymbol
 import lang.ast.SemaType
-import lang.diag.Span
 
 /**
  * 把表达式形式的 if 下降成语句 + 临时变量：
