@@ -4,6 +4,7 @@ import lang.ast.Block
 import lang.ast.Color
 import lang.ast.FunDecl
 import lang.ast.SemaType
+import lang.core.CaptureMode
 import lang.core.CoreBindStmt
 import lang.core.CoreBlock
 import lang.core.CoreCheck
@@ -15,8 +16,10 @@ import lang.core.CoreMultiBranch
 import lang.core.CoreNameExpr
 import lang.core.CoreProgram
 import lang.core.CoreScopeStmt
-import lang.core.ExitEffect
 import lang.core.CoreWhileStmt
+import lang.core.ExitEffect
+import lang.core.FunctionFrame
+import lang.core.InlinePolicy
 import lang.diag.Span
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -77,7 +80,13 @@ class CoreAstTest {
         val lambda = findLambda(main.body)
         assertTrue(lambda.inferredFunType != null)
         assertEquals(SemaType.I32, lambda.inferredRetType)
-        assertEquals(1, lambda.captures.size)
+        val capture = lambda.captures.single()
+        assertEquals("n", capture.name)
+        assertEquals(SemaType.I32, capture.type)
+        assertEquals(CaptureMode.Shared, capture.mode)
+        assertEquals(InlinePolicy.Normal, lambda.inlinePolicy)
+        val exitTarget = assertIs<FunctionFrame>(lambda.exitTarget)
+        assertEquals(main.frameId, exitTarget.frameId)
     }
 
     @Test
@@ -115,6 +124,7 @@ class CoreAstTest {
                 CoreFunction(
                     decl = decl,
                     body = CoreBlock(listOf(stmt), Span.none),
+                    frameId = 0,
                     normal = CoreFnAnalysis(emptySet(), emptySet()),
                 ),
             ),

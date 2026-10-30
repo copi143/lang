@@ -38,7 +38,7 @@ Source
 - 函数体从 surface `Block` 转成 `CoreBlock`
 - surface `if` 语句直接转成 `CoreMultiBranch`，Core 中不再存在独立的 `CoreIfStmt`
 - 顶层函数声明、struct/enum/const/mark 声明继续复用 surface 声明和类型节点
-- lambda 的捕获、颜色、返回目标、非局部出口标记复制到 `CoreLambdaExpr`
+- lambda 的颜色、返回类型和函数类型复制到 `CoreLambdaExpr`；捕获转成显式 `CoreCapture`，并分配稳定 `frameId`，同时记录 `exitTarget` 和 `inlinePolicy`
 
 `src/core/LowerFor.kt` 把 `for` 下降成 `CoreScopeStmt` + `CoreWhileStmt`：
 
@@ -97,7 +97,7 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 
 ## 后续下降路径
 
-1. 把 lambda 降成显式闭包转换、捕获环境和非局部出口帧。
+1. 把 lambda 下降成闭包转换、环境布局和非局部出口传播；捕获信息和目标帧已经在 Core 中显式化。
 2. 引入 CFG，并移除条件上下文中的 `CoreBlockExpr`。
 
 ## 测试

@@ -60,7 +60,7 @@ Full AST
 
 ```kotlin
 sealed interface CoreFrameRef
-data class FunctionFrame(val decl: FunDecl) : CoreFrameRef
+data class FunctionFrame(val frameId: Int) : CoreFrameRef
 data class LambdaFrame(val frameId: Int) : CoreFrameRef
 
 enum class ExitEffect { Success, Fail }
@@ -82,6 +82,30 @@ data class CoreExitStmt(
 
 这样早期 pass 只处理一个 `CoreExitStmt`，不需要为某个“只在后期才出现的退出语句”补 `error(...)` 分支。
 以后增加多层退出时，只需要把标签解析成 `CoreFrameRef`，Core AST 结构不必再扩大。
+
+## Core AST 中的闭包
+
+Core 层已经显式化语义捕获：
+
+```kotlin
+enum class CaptureMode { Shared }
+
+data class CoreCapture(
+    val name: String,
+    val type: SemaType,
+    val mode: CaptureMode,
+    val span: Span,
+)
+
+enum class InlinePolicy { Normal, ForceInline }
+```
+
+- 每个 lambda 有稳定 `frameId`；具名函数也有 `CoreFunction.frameId`。
+- `CoreLambdaExpr.captures` 是显式的 `CoreCapture` 列表，不再复用 surface 的 `Capture` / `Symbol`。
+- `CoreLambdaExpr.exitTarget` 记录最近的词法具名函数帧，供内层 lambda 逐层传递非局部退出目标。
+- `inlinePolicy` 预留给之后的强制内联标记；当前默认 `Normal`。
+
+闭包环境布局、调用 ABI、环境分配和跨帧传播仍然属于 Core -> Low-level 的职责，不放进 Core。
 
 ## 降级边界
 

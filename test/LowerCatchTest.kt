@@ -77,7 +77,7 @@ class LowerCatchTest {
         val fail = findFailExits(g.body).single()
         val payload = assertIs<CoreNameExpr>(fail.value)
         val target = assertIs<FunctionFrame>(fail.target)
-        assertEquals(g.decl, target.decl)
+        assertEquals(g.frameId, target.frameId)
         assertTrue(payload.name.startsWith("__catch_e"))
         assertTrue(g.body.stmts.none { it is CoreExitStmt && it.effect == ExitEffect.Fail })
     }
@@ -143,7 +143,7 @@ class LowerCatchTest {
         val returnExit = assertIs<CoreExitStmt>(f.body.stmts.single())
         assertEquals(ExitEffect.Success, returnExit.effect)
         val functionTarget = assertIs<FunctionFrame>(returnExit.target)
-        assertEquals(f.decl, functionTarget.decl)
+        assertEquals(f.frameId, functionTarget.frameId)
 
         val main = core.functions.single { it.decl.name == "main" }
         val lambda = assertIs<CoreLambdaExpr>(

@@ -22,10 +22,12 @@ class Desugar(
 
     fun lower(): CoreProgram {
         val functions = program.decls.filterIsInstance<FunDecl>().map { decl ->
-            val frame = FunctionFrame(decl)
+            val frameId = nextFrameId++
+            val frame = FunctionFrame(frameId)
             CoreFunction(
                 decl = decl,
                 body = block(decl.body, frame, null),
+                frameId = frameId,
             )
         }
         return CoreProgram(
@@ -218,9 +220,12 @@ class Desugar(
                 inferredRetType = expr.inferredRetType,
                 inferredColor = expr.inferredColor,
                 inferredFunType = expr.inferredFunType,
-                captures = expr.captures.toList(),
-                returnTarget = expr.returnTarget,
+                captures = expr.captures.map { CoreCapture(it.name, it.type, CaptureMode.Shared, it.span) },
+                // 所有 lambda 都记录最近的词法具名函数帧；内层 lambda 的非局部退出
+                // 需要通过外层 lambda 环境逐层传递目标帧。
+                exitTarget = functionFrame,
                 hasNonLocalExit = expr.hasNonLocalExit,
+                inlinePolicy = InlinePolicy.Normal,
             )
         }
 

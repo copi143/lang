@@ -64,6 +64,7 @@ import lang.core.CoreBoolLit as BoolLit
 import lang.core.CoreBreakStmt as BreakStmt
 import lang.core.CoreCallExpr as CallExpr
 import lang.core.CoreCastExpr as CastExpr
+import lang.core.CoreCapture
 import lang.core.CoreCatchExpr as CatchExpr
 import lang.core.CoreCharLit as CharLit
 import lang.core.CoreDerefLValue as DerefLValue
@@ -130,12 +131,13 @@ class LlvmEmitter(private val program: CoreProgram) {
 
     private data class LambdaInfo(
         val expr: LambdaExpr,
-        val captures: List<Capture>,
+        val captures: List<CoreCapture>,
         val funType: SemaType.Fun,
         val cname: String,
         val envName: String,
         val dropName: String,
         val targetFun: FunDecl?,
+        val targetFrameId: Int?,
         val fn: Long,
         val envType: Long,
         val fnType: Long,
@@ -204,6 +206,11 @@ class LlvmEmitter(private val program: CoreProgram) {
     private val normalFns = IdentityHashMap<FunDecl, Long>()
     private val uniqueFns = IdentityHashMap<FunDecl, Long>()
     private val adapterFns = IdentityHashMap<FunDecl, Long>()
+    private val funDeclByFrameId: Map<Int, FunDecl> = program.functions.associate { it.frameId to it.decl }
+
+    private fun frameIdOf(decl: FunDecl?): Int =
+        if (decl == null) -1
+        else funDeclByFrameId.entries.firstOrNull { it.value === decl }?.key ?: -1
 
     private var lambdaCounter = 0
     private var resultCounter = 0
@@ -212,6 +219,7 @@ class LlvmEmitter(private val program: CoreProgram) {
     private var currentFn = 0L
     private var currentFnType = 0L
     private var currentFun: FunDecl? = null
+    private var currentFunFrameId: Int = -1
     private var currentLambda: LambdaInfo? = null
     private var currentLambdaEnv: Long = 0L
     private var currentNl: Long = 0L
@@ -379,8 +387,9 @@ class LlvmEmitter(private val program: CoreProgram) {
                         immediate = node.inferredRetType is SemaType.Or,
                     )
                 val captures = node.captures.filter { it.type != SemaType.Unit && it.type !is SemaType.Mark }
+                val targetDecl = node.exitTarget?.let { funDeclByFrameId[it.frameId] }
                 if (node.hasNonLocalExit) {
-                    node.returnTarget?.let { nonLocalTargets[it] = nlRetName(it) }
+                    targetDecl?.let { nonLocalTargets[it] = nlRetName(it) }
                 }
                 val envType = createEnvType(envName, captures, node)
                 val fnType = m.typeFunction(
@@ -395,7 +404,8 @@ class LlvmEmitter(private val program: CoreProgram) {
                     cname,
                     envName,
                     dropName,
-                    node.returnTarget,
+                    targetDecl,
+                    node.exitTarget?.frameId,
                     fn,
                     envType,
                     fnType
@@ -418,10 +428,11 @@ class LlvmEmitter(private val program: CoreProgram) {
         }
     }
 
-    private fun createEnvType(name: String, captures: List<Capture>, node: LambdaExpr): Long {
+    private fun createEnvType(name: String, captures: List<CoreCapture>, node: LambdaExpr): Long {
         envTypes[node]?.let { return it }
         val fields = mutableListOf<Long>()
-        val hasNl = node.returnTarget != null && nonLocalTargets.containsKey(node.returnTarget)
+        val hasNl = node.exitTarget?.let { funDeclByFrameId[it.frameId] }
+            ?.let { target -> nonLocalTargets.containsKey(target) } == true
         if (hasNl) fields += m.ptr
         captures.forEach { fields += resultFieldType(it.type) }
         fields += m.i32
@@ -822,6 +833,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         currentFn = fn
         currentFnType = funType(decl)
         currentFun = decl
+        currentFunFrameId = coreFun.frameId
         currentLambda = null
         currentLambdaEnv = 0
         currentNl = 0
@@ -856,6 +868,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         currentFn = info.fn
         currentFnType = info.fnType
         currentFun = info.targetFun
+        currentFunFrameId = info.targetFrameId ?: -1
         currentLambda = info
         currentLambdaEnv = LLVMCore.LLVMGetParam(info.fn, 0)
         currentNl = 0
@@ -908,6 +921,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         currentFn = fn
         currentFnType = adapterType(decl)
         currentFun = decl
+        currentFunFrameId = frameIdOf(decl)
         currentLambda = null
         currentLambdaEnv = 0
         currentNl = 0
@@ -934,6 +948,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         val currentFn: Long,
         val currentFnType: Long,
         val currentFun: FunDecl?,
+        val currentFunFrameId: Int,
         val currentLambda: LambdaInfo?,
         val currentLambdaEnv: Long,
         val currentNl: Long,
@@ -952,7 +967,7 @@ class LlvmEmitter(private val program: CoreProgram) {
     )
 
     private fun saveState() = SavedState(
-        currentFn, currentFnType, currentFun, currentLambda, currentLambdaEnv, currentNl, currentNlType,
+        currentFn, currentFnType, currentFun, currentFunFrameId, currentLambda, currentLambdaEnv, currentNl, currentNlType,
         currentRetType, failable, curAnalysis, varObjParams, varFlatParams, varScalarParams, paramValues,
         scope.toList(), usedLocalNames.toSet(), loopFrames.toList(), pendingTemps.toList(),
     )
@@ -961,6 +976,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         currentFn = s.currentFn
         currentFnType = s.currentFnType
         currentFun = s.currentFun
+        currentFunFrameId = s.currentFunFrameId
         currentLambda = s.currentLambda
         currentLambdaEnv = s.currentLambdaEnv
         currentNl = s.currentNl
@@ -2063,6 +2079,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         currentFn = fn
         currentFnType = m.typeFunction(m.void, listOf(m.ptr))
         currentFun = null
+        currentFunFrameId = -1
         currentLambda = null
         currentRetType = SemaType.Unit
         failable = false
@@ -2447,21 +2464,19 @@ class LlvmEmitter(private val program: CoreProgram) {
             }
 
             is FunctionFrame -> {
+                val targetDecl = funDeclByFrameId[target.frameId]
+                    ?: error("LlvmEmitter: 未知函数帧 ${target.frameId}")
+                if (currentFunFrameId != target.frameId) {
+                    error("LlvmEmitter: 暂不支持跨多层退出")
+                }
                 if (currentLambda == null) {
-                    if (currentFun !== target.decl) {
-                        error("LlvmEmitter: 暂不支持跨函数退出")
-                    }
                     if (stmt.effect == ExitEffect.Fail) {
                         emitFailLocal(v, valueTy)
                     } else {
                         emitExit(ok = true, v, valueTy)
                     }
                 } else {
-                    val nearest = currentLambda?.targetFun
-                    if (nearest == null || nearest !== target.decl) {
-                        error("LlvmEmitter: 暂不支持跨多层退出")
-                    }
-                    emitNonLocalExitTo(target.decl, ok = stmt.effect == ExitEffect.Success, v, valueTy)
+                    emitNonLocalExitTo(targetDecl, ok = stmt.effect == ExitEffect.Success, v, valueTy)
                 }
             }
         }

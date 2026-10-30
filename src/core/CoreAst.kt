@@ -19,6 +19,8 @@ data class CoreProgram(
 data class CoreFunction(
     val decl: FunDecl,
     val body: CoreBlock,
+    /** 稳定帧标识；用于 CoreExitStmt 的 FunctionFrame 目标。 */
+    val frameId: Int,
     /** 由 CoreUniq 在 Core 上填充；默认空表示尚未分析或无优化点。 */
     val normal: CoreFnAnalysis = CoreFnAnalysis(emptySet(), emptySet()),
     val unique: CoreFnAnalysis? = null,
@@ -83,12 +85,25 @@ data class CoreForStmt(
     override val span: Span,
 ) : CoreStmt
 
-/** 退出目标帧：具名函数用声明身份，lambda 用稳定 frameId。 */
+/** 退出目标帧：具名函数和 lambda 都用稳定 frameId。 */
 sealed interface CoreFrameRef
-data class FunctionFrame(val decl: FunDecl) : CoreFrameRef
+data class FunctionFrame(val frameId: Int) : CoreFrameRef
 data class LambdaFrame(val frameId: Int) : CoreFrameRef
 
 enum class ExitEffect { Success, Fail }
+
+/** 显式捕捉绑定；Core 层不再依赖 surface 的 Symbol。 */
+enum class CaptureMode { Shared }
+
+data class CoreCapture(
+    val name: String,
+    val type: SemaType,
+    val mode: CaptureMode = CaptureMode.Shared,
+    val span: Span = Span.none,
+)
+
+/** lambda 内联策略；surface 语法之后接入。 */
+enum class InlinePolicy { Normal, ForceInline }
 
 /**
  * 统一的退出语句。
@@ -301,9 +316,11 @@ data class CoreLambdaExpr(
     val inferredRetType: SemaType,
     val inferredColor: Color,
     val inferredFunType: SemaType.Fun?,
-    val captures: List<Capture>,
-    val returnTarget: FunDecl?,
+    val captures: List<CoreCapture>,
+    /** 非局部 return / fail 的目标具名函数帧；null 表示没有非局部出口。 */
+    val exitTarget: FunctionFrame?,
     val hasNonLocalExit: Boolean,
+    val inlinePolicy: InlinePolicy = InlinePolicy.Normal,
 ) : CoreExpr()
 
 data class CoreResultExpr(
