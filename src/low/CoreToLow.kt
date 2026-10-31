@@ -6,6 +6,7 @@ import lang.ast.ArrayType
 import lang.ast.BinOp
 import lang.ast.BindKind
 import lang.ast.BuiltinType
+import lang.ast.BuiltinSymbol
 import lang.ast.FunSymbol
 import lang.ast.FunType
 import lang.ast.NamedType
@@ -43,8 +44,11 @@ import lang.core.CoreMultiBranch
 import lang.core.CoreNameExpr
 import lang.core.CoreNameLValue
 import lang.core.CoreProgram
+import lang.core.CorePayloadExpr
+import lang.core.CoreResultExpr
 import lang.core.CoreScopeStmt
 import lang.core.CoreStmt
+import lang.core.CoreTagExpr
 import lang.core.CoreUnaryMinus
 import lang.core.CoreWhileStmt
 import lang.core.CoreZeroExpr
@@ -54,13 +58,17 @@ import lang.core.FunctionFrame
 /**
  * Core AST -> Low-level AST 的入口。
  *
- * 当前实现的是最小函数体下降：
- * - 参数和局部绑定使用 alloca 槽位，变量读写通过 load / store；
- * - 支持常量、名字、算术、比较、直接调用；
- * - 支持 `CoreMultiBranch` -> 基本块 + `LowCondBr`；
- * - 支持当前具名函数的 `CoreExitStmt(Success)` -> `LowReturn`。
+ * 已支持的最小下降：
+ * - 参数与局部绑定使用 alloca 槽位，变量读写通过 load / store；
+ * - 常量、名字、算术、比较、直接调用、一元负号；
+ * - `CoreMultiBranch` / `while` / `break` -> 基本块 + `LowCondBr` / `LowBr`；
+ * - 字段与 `[]i32` 下标 -> `LowGep` + load / store；
+ * - 当前具名函数的 `CoreExitStmt`（Success / Fail）-> `LowReturn`；
+ * - Result：`LowResult` 表示、构造（fail 出口与 `Result::ok` / `err`）、tag / 载荷读取；
+ *   flat variant（含表 enum）的 tag 直接用值本身。
  *
- * 暂不支持：lambda / 闭包、非局部退出、`while` / `for`、字段和下标、向量下降。
+ * 暂不支持：lambda / 闭包、非局部退出、`&&` / `||`、间接调用、非 `[]i32` 数组、
+ * boxed variant 的 tag / 载荷、向量。准确状态以 docs/low-level-ast.md 为准。
  */
 class CoreToLow {
     private data class Sig(
@@ -74,8 +82,12 @@ class CoreToLow {
     private var structDecls: Map<String, StructDecl> = emptyMap()
     private var structTypes: Map<String, LowStruct> = emptyMap()
     private var structFieldIndex: Map<String, Map<String, Int>> = emptyMap()
+    private var flatVariants: Set<String> = emptySet()
 
     fun lower(program: CoreProgram): LowModule {
+        tempId = 0
+        labelId = 0
+        flatVariants = program.flatVariants
         structDecls = program.decls.filterIsInstance<StructDecl>().associateBy { it.name }
         structTypes = structDecls.mapValues { (name, decl) ->
             LowStruct(name, decl.fields.map { fieldLowType(it.type) })
@@ -390,6 +402,12 @@ class CoreToLow {
 
             is CoreCallExpr -> lowerCall(expr)
 
+            is CoreTagExpr -> lowerTag(expr)
+
+            is CorePayloadExpr -> lowerPayload(expr)
+
+            is CoreResultExpr -> lowerResult(expr)
+
             else -> error("CoreToLow: 暂不支持表达式 ${expr::class.simpleName}")
         }
 
@@ -443,7 +461,15 @@ class CoreToLow {
                 val sig = sigs[expr.name] ?: error("CoreToLow: 未知函数 ${expr.name}")
                 return LowFuncRef(expr.name, LowFunc(sig.params.map { it.type }, sig.ret))
             }
-            val slot = slots[expr.name] ?: error("CoreToLow: 未知绑定 ${expr.name}")
+            if (symbol is BuiltinSymbol) {
+                error("CoreToLow: 内建函数 ${expr.name} 的下降属于 P1（运行时调用）")
+            }
+            val slot = slots[expr.name]
+            if (slot == null) {
+                // void 绑定不建槽；引用它的表达式类型也是 Unit（CoreCheck 已保证自洽）。
+                if (isVoidType(expr.type)) return LowUnitValue
+                error("CoreToLow: 未知绑定 ${expr.name}")
+            }
             val type = lowTypeOf(expr.type)
             val result = builder.temp(type)
             builder.emit(LowLoad(result, slot, type))
@@ -500,9 +526,56 @@ class CoreToLow {
             return result ?: LowUnitValue
         }
 
+        /** tag 读取：Result 读结构体字段 0；flat variant（含表 enum）的值本身就是 tag，直接透传。 */
+        private fun lowerTag(expr: CoreTagExpr): LowValue {
+            val scrutType = expr.value.type
+            if (scrutType is SemaType.Or) {
+                val lowered = lowerExpr(expr.value)
+                val tagPtr = builder.temp(LowPtr(LowI32))
+                builder.emit(LowGep(tagPtr, lowered, listOf(LowConstInt(0L, LowI32))))
+                val tag = builder.temp(LowI32)
+                builder.emit(LowLoad(tag, tagPtr, LowI32))
+                return tag
+            }
+            if (scrutType is SemaType.Variant && scrutType.name in flatVariants) {
+                return lowerExpr(expr.value)
+            }
+            error("CoreToLow: 暂不支持 boxed variant 的 tag 读取（见 docs/low-level-ast.md 的 enum 表示）")
+        }
+
+        /** 载荷读取：Result 按 ok（字段 1）/ err（字段 2）取值；enum 载荷随 boxed 表示一起实现。 */
+        private fun lowerPayload(expr: CorePayloadExpr): LowValue {
+            val scrutType = expr.value.type
+            if (scrutType is SemaType.Or && expr.ok != null) {
+                val lowered = lowerExpr(expr.value)
+                val fieldTy = lowTypeOf(expr.type)
+                val fieldIndex = if (expr.ok) 1L else 2L
+                val fieldPtr = builder.temp(LowPtr(fieldTy))
+                builder.emit(LowGep(fieldPtr, lowered, listOf(LowConstInt(fieldIndex, LowI32))))
+                val payload = builder.temp(fieldTy)
+                builder.emit(LowLoad(payload, fieldPtr, fieldTy))
+                return payload
+            }
+            error("CoreToLow: 暂不支持该载荷读取（enum 载荷随表示定案后实现）")
+        }
+
+        /** `Result::ok(v)` / `Result::err(e)` 构造；复用 fail 出口的 buildResult。 */
+        private fun lowerResult(expr: CoreResultExpr): LowValue {
+            if (expr.qualifier != "Result" || expr.args.size != 1) {
+                error("CoreToLow: 暂不支持构造器 ${expr.qualifier}::${expr.variant}")
+            }
+            val resultType = lowTypeOf(expr.type) as? LowResult
+                ?: error("CoreToLow: Result 构造器的类型不是 LowResult: ${expr.type}")
+            val payload = expr.args.single()
+            val lowered = if (isVoidType(payload.type)) null else lowerExpr(payload)
+            return buildResult(resultType, expr.variant == "ok", lowered)
+        }
+
+        /** 零值：嵌套 Result 递归构造 err 零值；struct 在 Low 层是指针，零值为 null。 */
         private fun zeroValue(type: LowType): LowValue = when (type) {
             is LowInt -> LowConstInt(0L, type)
             is LowFloat -> LowConstFloat(0.0, type)
+            is LowResult -> buildResult(type, ok = false, value = null)
             else -> LowConstNull(type)
         }
     }
@@ -580,10 +653,12 @@ class CoreToLow {
         type == SemaType.Unit || type is SemaType.Mark
 
     private fun requireInt(type: SemaType): LowInt =
-        lowTypeOf(type) as? LowInt ?: LowI32
+        lowTypeOf(type) as? LowInt
+            ?: error("CoreToLow: 期望整数类型，实际 $type")
 
     private fun requireFloat(type: SemaType): LowFloat =
-        lowTypeOf(type) as? LowFloat ?: LowF64
+        lowTypeOf(type) as? LowFloat
+            ?: error("CoreToLow: 期望浮点类型，实际 $type")
 
     private fun lowTypeOf(ast: TypeAst): LowType = when (ast) {
         is ParenType -> lowTypeOf(ast.inner)

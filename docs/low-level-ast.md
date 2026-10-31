@@ -12,10 +12,11 @@
   - `while` -> 基本块 + `LowCondBr`，`break` -> `LowBr`；
   - 字段和 `[]i32` 下标 -> `LowGep` + `LowLoad` / `LowStore`；
   - 当前具名函数的 `CoreExitStmt(Success)` -> `LowReturn`；
-  - `Result` 用 `LowResult(ok, err)` 表示，`fail` -> 构造 err 结果后 `LowReturn`。
-- `test/LowAstTest.kt`：验证签名映射、帧 id、基本块下降、字段 / 下标、`fail` / Result 和向量类型。
+  - `Result` 用 `LowResult(ok, err)` 表示，`fail` -> 构造 err 结果后 `LowReturn`；
+  - Result 读取侧：`CoreTagExpr` / `CorePayloadExpr` -> `LowGep` + `LowLoad`（`or` / `match` 的产物）；`CoreResultExpr`（`Result::ok` / `err`）-> 复用 `buildResult` 构造；flat variant（含表 enum）的 tag 直接用值本身；同类型 Result 的 `return`（`wrap` 透传）直接返回。
+- `test/LowAstTest.kt`：验证签名映射、帧 id、基本块下降、字段 / 下标、`fail` / Result、tag / 载荷读取、构造与透传、向量类型。
 
-暂未实现：lambda / 闭包转换、非局部退出、`for` 的 Low 层表示（当前已由 LowerFor 下降成 `while`）、向量下降、Low -> LLVM。
+暂未实现：lambda / 闭包转换、非局部退出、`for` 的 Low 层表示（当前已由 LowerFor 下降成 `while`）、`&&` / `||`、内建函数的运行时调用、非 `[]i32` 数组、boxed variant 的 tag / 载荷（待 enum 表示定案）、向量下降、Low -> LLVM。
 
 ## 目标
 
