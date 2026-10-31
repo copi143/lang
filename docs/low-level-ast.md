@@ -1,5 +1,15 @@
 # Low-level AST 草案
 
+## 当前状态
+
+已经建立最小骨架：
+
+- `src/low/LowAst.kt`：类型、基本块、值、指令和终结符。
+- `src/low/CoreToLow.kt`：Core -> Low 的入口，目前只建立函数签名和占位 entry block。
+- `test/LowAstTest.kt`：验证签名映射、帧 id 和向量类型。
+
+函数体下降、闭包转换、CFG 化、非局部退出和向量下降都还未实现。
+
 ## 目标
 
 Low-level AST 位于 Core AST 和 LLVM IR 之间：
