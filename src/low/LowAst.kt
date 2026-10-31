@@ -140,7 +140,7 @@ data class LowLoad(
 ) : LowInst
 
 data class LowStore(val ptr: LowValue, val value: LowValue, val align: Int? = null) : LowInst
-data class LowGep(val result: LowTemp, val base: LowValue, val indices: List<Int>) : LowInst
+data class LowGep(val result: LowTemp, val base: LowValue, val indices: List<LowValue>) : LowInst
 
 data class LowBin(val result: LowTemp, val op: LowBinOp, val left: LowValue, val right: LowValue) : LowInst
 data class LowCmp(val result: LowTemp, val pred: LowCmpPred, val left: LowValue, val right: LowValue) : LowInst

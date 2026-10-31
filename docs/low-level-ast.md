@@ -9,10 +9,12 @@
   - 参数和局部绑定使用 alloca 槽位；
   - 常量、名字、算术、比较、直接调用；
   - `CoreMultiBranch` -> 基本块 + `LowCondBr`；
+  - `while` -> 基本块 + `LowCondBr`，`break` -> `LowBr`；
+  - 字段和 `[]i32` 下标 -> `LowGep` + `LowLoad` / `LowStore`；
   - 当前具名函数的 `CoreExitStmt(Success)` -> `LowReturn`。
-- `test/LowAstTest.kt`：验证签名映射、帧 id、基本块下降和向量类型。
+- `test/LowAstTest.kt`：验证签名映射、帧 id、基本块下降、字段 / 下标和向量类型。
 
-暂未实现：lambda / 闭包转换、非局部退出、`while` / `for`、字段和下标、向量下降、Low -> LLVM。
+暂未实现：lambda / 闭包转换、非局部退出、`fail` 出口、`for` 的 Low 层表示（当前已由 LowerFor 下降成 `while`）、向量下降、Low -> LLVM。
 
 ## 目标
 
@@ -195,7 +197,7 @@ sealed interface LowInst
 data class LowAlloca(val result: LowTemp, val type: LowType, val name: String?) : LowInst
 data class LowLoad(val result: LowTemp, val ptr: LowValue, val type: LowType, val align: Int? = null) : LowInst
 data class LowStore(val ptr: LowValue, val value: LowValue, val align: Int? = null) : LowInst
-data class LowGep(val result: LowTemp, val base: LowValue, val indices: List<Int>) : LowInst
+data class LowGep(val result: LowTemp, val base: LowValue, val indices: List<LowValue>) : LowInst
 
 data class LowBin(val result: LowTemp, val op: LowBinOp, val left: LowValue, val right: LowValue) : LowInst
 data class LowCmp(val result: LowTemp, val pred: LowCmpPred, val left: LowValue, val right: LowValue) : LowInst

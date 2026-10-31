@@ -14,23 +14,31 @@ import lang.ast.ParenType
 import lang.ast.PtrType
 import lang.ast.SemaType
 import lang.ast.SliceType
+import lang.ast.StructDecl
 import lang.ast.Symbol
 import lang.ast.TypeAst
 import lang.core.CoreAssignStmt
 import lang.core.CoreBinaryExpr
 import lang.core.CoreBindStmt
 import lang.core.CoreBlock
+import lang.core.CoreBlockExpr
 import lang.core.CoreBoolLit
 import lang.core.CoreBreakStmt
 import lang.core.CoreCallExpr
 import lang.core.CoreCharLit
 import lang.core.CoreExitStmt
+import lang.core.CoreDerefLValue
 import lang.core.CoreExpr
 import lang.core.CoreExprStmt
+import lang.core.CoreFieldExpr
+import lang.core.CoreFieldLValue
 import lang.core.CoreFloatLit
 import lang.core.CoreForStmt
 import lang.core.CoreFunction
+import lang.core.CoreIndexExpr
+import lang.core.CoreIndexLValue
 import lang.core.CoreIntLit
+import lang.core.CoreLValue
 import lang.core.CoreMultiBranch
 import lang.core.CoreNameExpr
 import lang.core.CoreNameLValue
@@ -63,7 +71,18 @@ class CoreToLow {
     private var tempId = 0
     private var labelId = 0
 
+    private var structDecls: Map<String, StructDecl> = emptyMap()
+    private var structTypes: Map<String, LowStruct> = emptyMap()
+    private var structFieldIndex: Map<String, Map<String, Int>> = emptyMap()
+
     fun lower(program: CoreProgram): LowModule {
+        structDecls = program.decls.filterIsInstance<StructDecl>().associateBy { it.name }
+        structTypes = structDecls.mapValues { (name, decl) ->
+            LowStruct(name, decl.fields.map { fieldLowType(it.type) })
+        }
+        structFieldIndex = structDecls.mapValues { (_, decl) ->
+            decl.fields.mapIndexed { index, field -> field.name to index }.toMap()
+        }
         val sigs = program.functions.associate { it.decl.name to signature(it) }
         val functions = program.functions.map { lowerFunction(it, sigs) }
         return LowModule(globals = emptyList(), functions = functions)
@@ -93,6 +112,7 @@ class CoreToLow {
         private val sigs: Map<String, Sig>,
     ) {
         private val slots = mutableMapOf<String, LowTemp>()
+        private val loopEnds = ArrayDeque<String>()
         private val builder = Builder(coreFun.decl.name)
 
         fun run(sig: Sig): LowFunction {
@@ -136,14 +156,9 @@ class CoreToLow {
                 }
 
                 is CoreAssignStmt -> {
-                    val target = stmt.target
-                    if (target !is CoreNameLValue) {
-                        error("CoreToLow: 暂不支持非名字赋值 ${target::class.simpleName}")
-                    }
-                    val slot = slots[target.name]
-                        ?: error("CoreToLow: 未知赋值目标 ${target.name}")
+                    val address = lowerLValueAddr(stmt.target)
                     val value = lowerExpr(stmt.value)
-                    builder.emit(LowStore(slot, value))
+                    builder.emit(LowStore(address, value))
                 }
 
                 is CoreExprStmt -> {
@@ -156,9 +171,124 @@ class CoreToLow {
 
                 is CoreScopeStmt -> lowerBlock(stmt.block)
 
-                is CoreWhileStmt, is CoreForStmt, is CoreBreakStmt ->
-                    error("CoreToLow: 暂不支持 ${stmt::class.simpleName}")
+                is CoreWhileStmt -> lowerWhile(stmt)
+
+                is CoreBreakStmt -> {
+                    val end = loopEnds.lastOrNull()
+                        ?: error("CoreToLow: break 不在循环中")
+                    builder.terminate(LowBr(end, emptyList()))
+                }
+
+                is CoreForStmt -> error("CoreToLow: for 应已由 LowerFor 下降")
             }
+        }
+
+        private fun lowerWhile(stmt: CoreWhileStmt) {
+            val condLabel = builder.newLabel("while.cond")
+            val bodyLabel = builder.newLabel("while.body")
+            val endLabel = builder.newLabel("while.end")
+
+            builder.terminate(LowBr(condLabel, emptyList()))
+            builder.position(condLabel)
+            val cond = lowerExpr(stmt.cond)
+            builder.terminate(LowCondBr(cond, bodyLabel, emptyList(), endLabel, emptyList()))
+
+            builder.position(bodyLabel)
+            loopEnds.addLast(endLabel)
+            lowerBlock(stmt.body)
+            loopEnds.removeLast()
+            if (!builder.terminated()) builder.terminate(LowBr(condLabel, emptyList()))
+
+            builder.position(endLabel)
+        }
+
+        private fun lowerLValueAddr(lvalue: CoreLValue): LowValue = when (lvalue) {
+            is CoreNameLValue -> slots[lvalue.name]
+                ?: error("CoreToLow: 未知赋值目标 ${lvalue.name}")
+
+            is CoreFieldLValue -> lowerFieldAddr(lvalue)
+
+            is CoreDerefLValue -> lowerExpr(lvalue.expr)
+
+            is CoreIndexLValue -> lowerIndexAddr(lvalue)
+        }
+
+        private fun lowerFieldAddr(lvalue: CoreFieldLValue): LowValue {
+            val base = lowerLValueValue(lvalue.receiver)
+            val fieldType = fieldTypeOf(lvalue)
+            val index = fieldIndexOf(lvalue.receiver, lvalue.field)
+            val ptr = builder.temp(LowPtr(fieldType))
+            builder.emit(LowGep(ptr, base, listOf(LowConstInt(index.toLong(), LowI32))))
+            return ptr
+        }
+
+        private fun lowerIndexAddr(lvalue: CoreIndexLValue): LowValue {
+            val base = lowerLValueValue(lvalue.receiver)
+            val index = lowerExpr(lvalue.index)
+            val elemType = elemTypeOf(lvalue.receiver)
+            val ptr = builder.temp(LowPtr(elemType))
+            builder.emit(LowGep(ptr, base, listOf(index)))
+            return ptr
+        }
+
+        private fun lowerLValueValue(lvalue: CoreLValue): LowValue = when (lvalue) {
+            is CoreNameLValue -> {
+                val slot = slots[lvalue.name]
+                    ?: error("CoreToLow: 未知绑定 ${lvalue.name}")
+                val type = lvalueType(lvalue)
+                val loaded = builder.temp(type)
+                builder.emit(LowLoad(loaded, slot, type))
+                loaded
+            }
+
+            is CoreFieldLValue -> {
+                val addr = lowerFieldAddr(lvalue)
+                val type = fieldTypeOf(lvalue)
+                val loaded = builder.temp(type)
+                builder.emit(LowLoad(loaded, addr, type))
+                loaded
+            }
+
+            is CoreDerefLValue -> lowerExpr(lvalue.expr)
+
+            is CoreIndexLValue -> lowerIndexAddr(lvalue)
+        }
+
+        private fun lvalueType(lvalue: CoreLValue): LowType = when (lvalue) {
+            is CoreNameLValue -> lvalue.symbol?.type?.let(::lowTypeOf) ?: LowPtr(null)
+            is CoreFieldLValue -> fieldTypeOf(lvalue)
+            is CoreDerefLValue -> LowPtr(null)
+            is CoreIndexLValue -> elemTypeOf(lvalue.receiver)
+        }
+
+        private fun fieldTypeOf(lvalue: CoreFieldLValue): LowType {
+            val structName = structNameOf(lvalue.receiver) ?: error("CoreToLow: 字段接收者不是 struct")
+            val index = structFieldIndex[structName]?.get(lvalue.field)
+                ?: error("CoreToLow: struct $structName 没有字段 ${lvalue.field}")
+            return structTypes.getValue(structName).fields[index]
+        }
+
+        private fun fieldIndexOf(receiver: CoreLValue, field: String): Int {
+            val structName = structNameOf(receiver) ?: error("CoreToLow: 字段接收者不是 struct")
+            return structFieldIndex[structName]?.get(field)
+                ?: error("CoreToLow: struct $structName 没有字段 $field")
+        }
+
+        private fun structNameOf(lvalue: CoreLValue): String? = when (lvalue) {
+            is CoreNameLValue -> (lvalue.symbol?.type as? SemaType.Struct)?.name
+            is CoreFieldLValue -> null
+            is CoreDerefLValue -> null
+            is CoreIndexLValue -> null
+        }
+
+        private fun elemTypeOf(receiver: CoreLValue): LowType = when (receiver) {
+            is CoreNameLValue -> {
+                val type = receiver.symbol?.type
+                if (type == SemaType.ArrayI32) LowI32
+                else error("CoreToLow: 暂不支持该下标接收者")
+            }
+
+            else -> error("CoreToLow: 暂不支持该下标接收者")
         }
 
         private fun lowerMulti(stmt: CoreMultiBranch) {
@@ -219,9 +349,59 @@ class CoreToLow {
 
             is CoreBinaryExpr -> lowerBinary(expr)
 
+            is CoreBlockExpr -> lowerBlockValue(expr)
+
+            is CoreFieldExpr -> lowerField(expr)
+
+            is CoreIndexExpr -> lowerIndex(expr)
+
             is CoreCallExpr -> lowerCall(expr)
 
             else -> error("CoreToLow: 暂不支持表达式 ${expr::class.simpleName}")
+        }
+
+        private fun lowerBlockValue(expr: CoreBlockExpr): LowValue {
+            var result: LowValue = LowUnitValue
+            for (stmt in expr.block.stmts) {
+                if (builder.terminated()) break
+                if (stmt is CoreExprStmt) {
+                    result = lowerExpr(stmt.expr)
+                } else {
+                    lowerStmt(stmt)
+                    result = LowUnitValue
+                }
+            }
+            return result
+        }
+
+        private fun lowerField(expr: CoreFieldExpr): LowValue {
+            val structName = (expr.receiver.type as? SemaType.Struct)?.name
+                ?: error("CoreToLow: 字段接收者不是 struct")
+            val index = structFieldIndex[structName]?.get(expr.field)
+                ?: error("CoreToLow: struct $structName 没有字段 ${expr.field}")
+            val fieldType = structTypes.getValue(structName).fields[index]
+
+            val receiver = lowerExpr(expr.receiver)
+            val ptr = builder.temp(LowPtr(fieldType))
+            builder.emit(LowGep(ptr, receiver, listOf(LowConstInt(index.toLong(), LowI32))))
+            val result = builder.temp(fieldType)
+            builder.emit(LowLoad(result, ptr, fieldType))
+            return result
+        }
+
+        private fun lowerIndex(expr: CoreIndexExpr): LowValue {
+            val elemType = if (expr.receiver.type == SemaType.ArrayI32) {
+                LowI32
+            } else {
+                error("CoreToLow: 暂不支持该下标表达式")
+            }
+            val receiver = lowerExpr(expr.receiver)
+            val index = lowerExpr(expr.index)
+            val ptr = builder.temp(LowPtr(elemType))
+            builder.emit(LowGep(ptr, receiver, listOf(index)))
+            val result = builder.temp(elemType)
+            builder.emit(LowLoad(result, ptr, elemType))
+            return result
         }
 
         private fun lowerName(expr: CoreNameExpr): LowValue {
@@ -377,13 +557,31 @@ class CoreToLow {
         is BuiltinType -> builtin(ast.name)
         is NamedType -> when (ast.name) {
             "i32", "i64", "u8", "f32", "f64", "bool", "char" -> builtin(ast.name)
-            else -> LowPtr(null)
+            else -> structTypes[ast.name]?.let { LowPtr(it) } ?: LowPtr(null)
         }
 
         is PtrType -> LowPtr(lowTypeOf(ast.inner))
         is AddrType -> LowPtr(lowTypeOf(ast.inner))
-        is SliceType -> LowPtr(null)
-        is ArrayType -> LowPtr(null)
+        is SliceType -> LowPtr(lowTypeOf(ast.inner))
+        is ArrayType -> LowPtr(lowTypeOf(ast.inner))
+        is FunType, is ActType -> LowPtr(null)
+        is OrType -> LowPtr(null)
+    }
+
+    /** struct 字段布局只用基础类型；嵌套 struct 字段先退化成指针。 */
+    private fun fieldLowType(ast: TypeAst): LowType = when (ast) {
+        is ParenType -> fieldLowType(ast.inner)
+        is BuiltinType -> builtin(ast.name)
+        is NamedType -> if (ast.name in structDecls) LowPtr(null)
+        else when (ast.name) {
+            "i32", "i64", "u8", "f32", "f64", "bool", "char" -> builtin(ast.name)
+            else -> LowPtr(null)
+        }
+
+        is PtrType -> LowPtr(fieldLowType(ast.inner))
+        is AddrType -> LowPtr(fieldLowType(ast.inner))
+        is SliceType -> LowPtr(fieldLowType(ast.inner))
+        is ArrayType -> LowPtr(fieldLowType(ast.inner))
         is FunType, is ActType -> LowPtr(null)
         is OrType -> LowPtr(null)
     }
@@ -396,9 +594,10 @@ class CoreToLow {
         SemaType.Char -> LowI32
         SemaType.F64 -> LowF64
         SemaType.Unit -> LowI32
-        SemaType.Str, SemaType.ArrayI32, is SemaType.Fun,
-        is SemaType.Struct, is SemaType.Enum, is SemaType.Or,
-        is SemaType.Mark, SemaType.Error -> LowPtr(null)
+        SemaType.Str -> LowPtr(null)
+        SemaType.ArrayI32 -> LowPtr(LowI32)
+        is SemaType.Fun, is SemaType.Enum, is SemaType.Or, is SemaType.Mark, SemaType.Error -> LowPtr(null)
+        is SemaType.Struct -> structTypes[type.name]?.let { LowPtr(it) } ?: LowPtr(null)
     }
 
     private fun builtin(name: String): LowType = when (name) {

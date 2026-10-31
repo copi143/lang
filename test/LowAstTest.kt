@@ -4,9 +4,11 @@ import lang.low.CoreToLow
 import lang.low.LowAlloca
 import lang.low.LowBin
 import lang.low.LowCondBr
+import lang.low.LowGep
 import lang.low.LowI1
 import lang.low.LowI32
 import lang.low.LowInt
+import lang.low.LowLoad
 import lang.low.LowReturn
 import lang.low.LowStore
 import lang.low.LowVector
@@ -65,6 +67,51 @@ class LowAstTest {
         assertTrue(pick.blocks.size >= 3)
         assertTrue(pick.blocks.any { it.terminator is LowCondBr })
         assertTrue(pick.blocks.any { it.terminator is LowReturn })
+    }
+
+    @Test
+    fun whileAndBreakLowerToBlocks() {
+        val core = Compiler().lowerToCore(
+            """
+            fun sum(n: i32) -> i32 {
+                var i = 0
+                var s = 0
+                while i < n {
+                    s = s + i
+                    i = i + 1
+                }
+                return s
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+
+        val low = CoreToLow().lower(core)
+        val sum = low.functions.single { it.name == "sum" }
+        assertTrue(sum.blocks.size >= 3)
+        assertTrue(sum.blocks.any { it.terminator is LowCondBr })
+        assertTrue(sum.blocks.any { it.terminator is lang.low.LowBr })
+    }
+
+    @Test
+    fun fieldAndIndexUseGepAndLoad() {
+        val core = Compiler().lowerToCore(
+            """
+            struct Box { n: i32 }
+            fun get(b: Box) -> i32 { return b.n }
+            fun first(xs: []i32) -> i32 { return xs[0] }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+
+        val low = CoreToLow().lower(core)
+        val get = low.functions.single { it.name == "get" }
+        assertTrue(get.blocks.flatMap { it.instructions }.any { it is LowGep })
+        assertTrue(get.blocks.flatMap { it.instructions }.any { it is LowLoad })
+
+        val first = low.functions.single { it.name == "first" }
+        assertTrue(first.blocks.flatMap { it.instructions }.any { it is LowGep })
+        assertTrue(first.blocks.flatMap { it.instructions }.any { it is LowLoad })
     }
 
     @Test
