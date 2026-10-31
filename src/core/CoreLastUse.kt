@@ -1,6 +1,7 @@
 package lang.core
 
 import lang.ast.BindKind
+import lang.ast.EnumDecl
 import lang.ast.VariantTypeDecl
 import lang.ast.NamePattern
 import lang.ast.ResultPattern
@@ -42,7 +43,8 @@ import kotlin.collections.toSet
 class CoreLastUse(private val program: CoreProgram) {
     private val funDecls = program.functions.associateBy { it.decl.name }
     private val variantNames =
-        program.decls.filterIsInstance<VariantTypeDecl>().flatMap { it.variants.map { v -> v.name } }.toSet()
+        (program.decls.filterIsInstance<VariantTypeDecl>().flatMap { it.variants.map { v -> v.name } } +
+            program.decls.filterIsInstance<EnumDecl>().flatMap { it.rows.map { r -> r.name } }).toSet()
 
     private val useIds = IdentityHashMap<CoreNameExpr, Int>()
     private val lvIds = IdentityHashMap<CoreNameLValue, Int>()

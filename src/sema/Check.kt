@@ -12,6 +12,7 @@ import kotlin.text.startsWith
 class Check(private val diagnostics: DiagnosticBag) {
     private val structs = mutableMapOf<String, StructSymbol>()
     private val variantTypes = mutableMapOf<String, VariantTypeSymbol>()
+    private val enumTables = mutableMapOf<String, EnumDecl>()
     private val marks = mutableMapOf<String, MarkSymbol>()
     private val variants = mutableMapOf<String, VariantSymbol>()
     private val functions = mutableMapOf<String, Symbol>()
@@ -124,6 +125,13 @@ class Check(private val diagnostics: DiagnosticBag) {
                         VariantSymbol(v.name, decl.name, i, payload).also { variants[v.name] = it }
                     }
                     variantTypes[decl.name] = VariantTypeSymbol(decl.name, vs)
+                }
+
+                is EnumDecl -> {
+                    if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
+                        diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
+                    }
+                    checkEnumTable(decl)
                 }
 
                 is UseDecl -> diagnostics.error(Category.Syntax, decl.span, "use 未展开")
@@ -1143,7 +1151,86 @@ class Check(private val diagnostics: DiagnosticBag) {
         return SemaType.Struct(expr.typeName)
     }
 
+    /** 表 enum 的合法列类型；name 类型随列访问一起实现。 */
+    private val tableColumnTypes = setOf(
+        SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64,
+        SemaType.Bool, SemaType.Char, SemaType.Str,
+    )
+
+    /** 表 enum 声明检查；行注册为无载荷 VariantSymbol，tag 即行号，复用 flat variant 通道。 */
+    private fun checkEnumTable(decl: EnumDecl) {
+        if (decl.columns.any { it.name == "name" }) {
+            diagnostics.error(Category.Name, decl.span, "name 列由 variant 名称保留")
+        }
+        val seenColumns = mutableSetOf<String>()
+        for (col in decl.columns) {
+            if (!seenColumns.add(col.name)) {
+                diagnostics.error(Category.Name, col.span, "重复的列 ${col.name}")
+            }
+            if (col.index && col.repeatable) {
+                diagnostics.error(Category.Name, col.span, "index 列必须唯一")
+            }
+            if (resolveType(col.type) !in tableColumnTypes) {
+                diagnostics.error(Category.Unimplemented, col.span, "列类型第一版只支持标量和 string")
+            }
+        }
+        decl.rows.forEachIndexed { i, row ->
+            if (row.name in variants) diagnostics.error(Category.Name, row.span, "重复的变体 ${row.name}")
+            variants[row.name] = VariantSymbol(row.name, decl.name, i, payload = null)
+            if (row.values.size != decl.columns.size) {
+                diagnostics.error(Category.Type, row.span, "行 ${row.name} 的列数与表头不一致")
+                return@forEachIndexed
+            }
+            decl.columns.indices.forEach { j -> checkColumnValue(row, decl.columns[j], row.values[j]) }
+        }
+        checkColumnUniqueness(decl)
+        enumTables[decl.name] = decl
+    }
+
+    private fun checkColumnValue(row: TableRowDecl, col: TableColumnDecl, value: Expr) {
+        val ty = resolveType(col.type)
+        val ok = when (value) {
+            is IntLit -> ty == SemaType.I32 || ty == SemaType.I64 || ty == SemaType.U8
+            is FloatLit -> ty == SemaType.F64
+            is BoolLit -> ty == SemaType.Bool
+            is CharLit -> ty == SemaType.Char
+            is StringLit -> ty == SemaType.Str
+            else -> false
+        }
+        if (!ok) {
+            diagnostics.error(Category.Type, value.span, "列 ${col.name} 的值必须是匹配类型的编译期字面量")
+        }
+    }
+
+    /** 默认唯一的列在行间查重；repeatable 列跳过。 */
+    private fun checkColumnUniqueness(decl: EnumDecl) {
+        for ((j, col) in decl.columns.withIndex()) {
+            if (col.repeatable) continue
+            val seen = mutableMapOf<Any, Span>()
+            for (row in decl.rows) {
+                if (row.values.size != decl.columns.size) continue
+                val key = literalKey(row.values[j]) ?: continue
+                if (seen.put(key, row.span) != null) {
+                    diagnostics.error(Category.Type, row.span, "列 ${col.name} 默认唯一：行 ${row.name} 与前面的行重复")
+                }
+            }
+        }
+    }
+
+    private fun literalKey(value: Expr): Any? = when (value) {
+        is IntLit -> value.value
+        is FloatLit -> value.value
+        is BoolLit -> value.value
+        is CharLit -> value.value
+        is StringLit -> value.value
+        else -> null
+    }
+
     private fun fieldType(recv: SemaType, name: String, span: Span): SemaType? {
+        if (recv is SemaType.Variant && recv.name in enumTables) {
+            diagnostics.error(Category.Unimplemented, span, "表 enum 列访问第一版未实现")
+            return null
+        }
         val st = recv as? SemaType.Struct
         if (st == null) {
             diagnostics.error(Category.Type, span, "只能对结构体取字段")
@@ -1224,6 +1311,7 @@ class Check(private val diagnostics: DiagnosticBag) {
 
             ast.name in structs -> SemaType.Struct(ast.name)
             ast.name in variantTypes -> SemaType.Variant(ast.name)
+            ast.name in enumTables -> SemaType.Variant(ast.name)
             ast.name in marks -> SemaType.Mark(ast.name)
             else -> {
                 diagnostics.error(Category.Name, ast.span, "未知类型 ${ast.name}")

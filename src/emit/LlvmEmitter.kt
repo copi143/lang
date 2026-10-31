@@ -283,6 +283,16 @@ class LlvmEmitter(private val program: CoreProgram) {
                     }
                 }
 
+                is EnumDecl -> {
+                    // 表 enum：行即无载荷 variant，行号即 tag；flat 表示复用现有通道。
+                    variantTypeNames += decl.name
+                    variantNFields[decl.name] = 1
+                    structIds[decl.name] = id++
+                    decl.rows.forEachIndexed { i, r ->
+                        variantInfo[r.name] = Triple(decl.name, i, false)
+                    }
+                }
+
                 is DefConstDecl -> {
                     val v = decl.value
                     if (v is lang.ast.IntLit) constI32[decl.name] = v.value

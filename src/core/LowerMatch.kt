@@ -23,9 +23,11 @@ class LowerMatch(private val program: CoreProgram) {
     private var counter = 0
 
     private val variantTags: Map<String, Int> =
-        program.decls.filterIsInstance<VariantTypeDecl>()
-            .flatMap { it.variants.mapIndexed { index, variant -> variant.name to index } }
-            .toMap()
+        (program.decls.filterIsInstance<VariantTypeDecl>()
+            .flatMap { it.variants.mapIndexed { index, variant -> variant.name to index } } +
+            // 表 enum 的行即 variant，行号即 tag。
+            program.decls.filterIsInstance<EnumDecl>()
+                .flatMap { t -> t.rows.mapIndexed { index, row -> row.name to index } }).toMap()
 
     fun lower(): CoreProgram = program.copy(
         functions = program.functions.map { funDecl ->

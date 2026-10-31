@@ -14,6 +14,7 @@ decl
     | actDecl
     | structDecl
     | variantTypeDecl
+    | enumTableDecl
     | markDecl
     ;
 
@@ -48,6 +49,15 @@ field: NAME ':' type;
 // tagged union；数据表形式的 enum（[name: enum, ...] 行语法）另行声明，见 docs/enum-table.md。
 variantTypeDecl: VARIANT NAME genericParams? '{' (variant (',' variant)* ','?)? '}';
 variant: NAME ('(' type ')')?;
+
+// 数据表 enum：静态关联数据表，行即 variant；列默认唯一，repeatable 放弃唯一，index 生成反查。
+// 标注用 NAME 承载（unique / repeatable / index），避免它们成为全局关键字。
+enumTableDecl: ENUM NAME '{' tableHeader (',' tableRow)* ','? '}';
+tableHeader: '[' nameHeaderCol (',' tableCol)* ']';
+nameHeaderCol: NAME ':' ENUM;
+tableCol: NAME ':' type tableAttr*;
+tableAttr: NAME;
+tableRow: '[' NAME (',' expr)* ']';
 
 /*
  * 类型：

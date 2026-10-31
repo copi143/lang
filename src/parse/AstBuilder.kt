@@ -7,6 +7,11 @@ import org.antlr.v4.runtime.Token
 import org.antlr.v4.runtime.tree.TerminalNode
 
 class AstBuilder {
+    private companion object {
+        /** 列标注的合法取值；默认 unique 不需要写出。 */
+        val TABLE_ATTRS = setOf("unique", "repeatable", "index")
+    }
+
     fun build(ctx: LangParser.ProgramContext): Program =
         Program(ctx.decl().map { decl(it) }, span(ctx))
 
@@ -33,6 +38,7 @@ class AstBuilder {
 
         ctx.structDecl() != null -> struct(ctx.structDecl())
         ctx.variantTypeDecl() != null -> variantTypeDecl(ctx.variantTypeDecl())
+        ctx.enumTableDecl() != null -> enumTableDecl(ctx.enumTableDecl())
         ctx.markDecl() != null -> MarkDecl(ctx.markDecl().NAME().text, span(ctx.markDecl()))
         else -> UnsupportedDecl("<unknown>", "未知声明", span(ctx))
     }
@@ -96,6 +102,39 @@ class AstBuilder {
             name = ctx.NAME().text,
             variants = ctx.variant().map {
                 VariantDecl(it.NAME().text, it.type()?.let { t -> type(t) }, span(it))
+            },
+            span = span(ctx),
+        )
+    }
+
+    private fun enumTableDecl(ctx: LangParser.EnumTableDeclContext): Decl {
+        val header = ctx.tableHeader()
+        if (header.nameHeaderCol().NAME().text != "name") {
+            return UnsupportedDecl(ctx.NAME().text, "表头第一列必须是 name: enum", span(ctx))
+        }
+        val badAttr = header.tableCol()
+            .flatMap { col -> col.tableAttr().map { col to it } }
+            .firstOrNull { it.second.NAME().text !in TABLE_ATTRS }
+        if (badAttr != null) {
+            return UnsupportedDecl(ctx.NAME().text, "未知列标注 ${badAttr.second.NAME().text}", span(badAttr.second))
+        }
+        return EnumDecl(
+            name = ctx.NAME().text,
+            columns = header.tableCol().map { col ->
+                TableColumnDecl(
+                    name = col.NAME().text,
+                    type = BuiltinType(col.tableColType().start.text, span(col.tableColType().start)),
+                    repeatable = col.tableAttr().any { it.NAME().text == "repeatable" },
+                    index = col.tableAttr().any { it.NAME().text == "index" },
+                    span = span(col),
+                )
+            },
+            rows = ctx.tableRow().map { row ->
+                TableRowDecl(
+                    name = row.NAME().text,
+                    values = row.expr().map { expr(it) },
+                    span = span(row),
+                )
             },
             span = span(ctx),
         )

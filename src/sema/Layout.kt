@@ -16,6 +16,7 @@ class Layout(private val program: Program) {
         val structs = program.decls.filterIsInstance<StructDecl>()
         val names = structs.mapTo(mutableSetOf()) { it.name }
         val variantTypeNames = program.decls.filterIsInstance<VariantTypeDecl>().mapTo(mutableSetOf()) { it.name }
+        variantTypeNames += program.decls.filterIsInstance<EnumDecl>().map { it.name }
         if (names.isEmpty() && variantTypeNames.isEmpty()) return emptySet<String>() to emptySet()
 
         val nested = mutableSetOf<String>()
@@ -49,6 +50,10 @@ class Layout(private val program: Program) {
         val flatVariants = program.decls.filterIsInstance<VariantTypeDecl>()
             .filter { it.name !in mutTouched && it.variants.all { v -> v.payload == null } }
             .mapTo(linkedSetOf()) { it.name }
+        // 表 enum 实例是行号（i32），一律 flat；mut 触碰的类型保持保守 boxed。
+        flatVariants += program.decls.filterIsInstance<EnumDecl>()
+            .filter { it.name !in mutTouched }
+            .map { it.name }
 
         val flatStructs = structs.filter { s ->
             s.name !in nested &&

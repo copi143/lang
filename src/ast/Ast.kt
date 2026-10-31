@@ -67,6 +67,34 @@ data class VariantDecl(
     override val span: Span,
 ) : Node
 
+/**
+ * 数据表 enum 声明：静态关联数据表，行即 variant；见 docs/enum-table.md。
+ *
+ * 类型在 sema 层复用 `SemaType.Variant`（值空间与无载荷 variant 同构，行号即 tag），
+ * 列信息经 Check 的 `enumTables` 查询。
+ */
+data class EnumDecl(
+    override val name: String,
+    val columns: List<TableColumnDecl>,
+    val rows: List<TableRowDecl>,
+    override val span: Span,
+) : Decl
+
+/** 数据列；`name` 主键列不入列，其拼写由文法强制为 `name: enum`。 */
+data class TableColumnDecl(
+    val name: String,
+    val type: TypeAst,
+    val repeatable: Boolean,
+    val index: Boolean,
+    override val span: Span,
+) : Node
+
+data class TableRowDecl(
+    val name: String,
+    val values: List<Expr>,
+    override val span: Span,
+) : Node
+
 data class MarkDecl(
     override val name: String,
     override val span: Span,
