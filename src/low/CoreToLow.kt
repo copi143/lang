@@ -666,9 +666,11 @@ class CoreToLow {
         private fun lowerTag(expr: CoreTagExpr): LowValue {
             val scrutType = expr.value.type
             if (scrutType is SemaType.Or) {
-                val lowered = lowerExpr(expr.value)
+                val value = lowerExpr(expr.value)
+                val resultType = lowTypeOf(scrutType)
+                val addr = addressOf(value, resultType)
                 val tagPtr = builder.temp(LowPtr(LowI32))
-                builder.emit(LowGep(tagPtr, lowered, listOf(LowConstInt(0L, LowI32))))
+                builder.emit(LowGep(tagPtr, addr, listOf(LowConstInt(0L, LowI32))))
                 val tag = builder.temp(LowI32)
                 builder.emit(LowLoad(tag, tagPtr, LowI32))
                 return tag
@@ -683,16 +685,28 @@ class CoreToLow {
         private fun lowerPayload(expr: CorePayloadExpr): LowValue {
             val scrutType = expr.value.type
             if (scrutType is SemaType.Or && expr.ok != null) {
-                val lowered = lowerExpr(expr.value)
+                val value = lowerExpr(expr.value)
+                val resultType = lowTypeOf(scrutType)
+                val addr = addressOf(value, resultType)
                 val fieldTy = lowTypeOf(expr.type)
                 val fieldIndex = if (expr.ok) 1L else 2L
                 val fieldPtr = builder.temp(LowPtr(fieldTy))
-                builder.emit(LowGep(fieldPtr, lowered, listOf(LowConstInt(fieldIndex, LowI32))))
+                builder.emit(LowGep(fieldPtr, addr, listOf(LowConstInt(fieldIndex, LowI32))))
                 val payload = builder.temp(fieldTy)
                 builder.emit(LowLoad(payload, fieldPtr, fieldTy))
                 return payload
             }
             error("CoreToLow: 暂不支持该载荷读取（enum 载荷随表示定案后实现）")
+        }
+
+        /**
+         * 聚合值的寻址：LowResult 是 first-class 值，取字段需要地址。
+         * 统一经临时 alloca + store；绑定槽直连与消解留给后续优化。
+         */
+        private fun addressOf(value: LowValue, type: LowType): LowValue {
+            val slot = builder.alloca(type, "addr")
+            builder.emit(LowStore(slot, value))
+            return slot
         }
 
         /** `Result::ok(v)` / `Result::err(e)` 构造；复用 fail 出口的 buildResult。 */
@@ -799,9 +813,14 @@ class CoreToLow {
     private fun lowTypeOf(ast: TypeAst): LowType = when (ast) {
         is ParenType -> lowTypeOf(ast.inner)
         is BuiltinType -> builtin(ast.name)
-        is NamedType -> when (ast.name) {
-            "i32", "i64", "u8", "f32", "f64", "bool", "char" -> builtin(ast.name)
-            else -> structTypes[ast.name]?.let { LowPtr(it) } ?: LowPtr(null)
+        is NamedType -> when {
+            ast.name in setOf("i32", "i64", "u8", "f32", "f64", "bool", "char") -> builtin(ast.name)
+            ast.name == "Result" && ast.args.size == 2 ->
+                LowResult(lowFieldType(ast.args[0]), lowFieldType(ast.args[1]))
+
+            structTypes.containsKey(ast.name) -> LowPtr(structTypes.getValue(ast.name))
+            ast.name in flatVariants -> LowI32
+            else -> LowPtr(null)
         }
 
         is PtrType -> LowPtr(lowTypeOf(ast.inner))

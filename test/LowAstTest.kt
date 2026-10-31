@@ -26,6 +26,13 @@ import kotlin.test.assertTrue
 
 /** Low-level AST 骨架和 CoreToLow 的最小结构测试。 */
 class LowAstTest {
+    /** 下降后立即跑 LowCheck：所有正向用例同时也是验证器的回归。 */
+    private fun lowerChecked(core: lang.core.CoreProgram): lang.low.LowModule {
+        val low = lang.low.CoreToLow().lower(core)
+        lang.low.LowCheck(low).check()
+        return low
+    }
+
     @Test
     fun coreToLowBuildsFunctionSignatures() {
         val core = Compiler().lowerToCore(
@@ -37,7 +44,7 @@ class LowAstTest {
             """.trimIndent(),
         )
 
-        val low = CoreToLow().lower(core)
+        val low = lowerChecked(core)
         assertEquals(listOf("add", "main"), low.functions.map { it.name })
 
         val add = low.functions.single { it.name == "add" }
@@ -68,7 +75,7 @@ class LowAstTest {
             """.trimIndent(),
         )
 
-        val low = CoreToLow().lower(core)
+        val low = lowerChecked(core)
         val pick = low.functions.single { it.name == "pick" }
         assertTrue(pick.blocks.size >= 3)
         assertTrue(pick.blocks.any { it.terminator is LowCondBr })
@@ -92,7 +99,7 @@ class LowAstTest {
             """.trimIndent(),
         )
 
-        val low = CoreToLow().lower(core)
+        val low = lowerChecked(core)
         val sum = low.functions.single { it.name == "sum" }
         assertTrue(sum.blocks.size >= 3)
         assertTrue(sum.blocks.any { it.terminator is LowCondBr })
@@ -110,7 +117,7 @@ class LowAstTest {
             """.trimIndent(),
         )
 
-        val low = CoreToLow().lower(core)
+        val low = lowerChecked(core)
         val get = low.functions.single { it.name == "get" }
         assertTrue(get.blocks.flatMap { it.instructions }.any { it is LowGep })
         assertTrue(get.blocks.flatMap { it.instructions }.any { it is LowLoad })
@@ -132,7 +139,7 @@ class LowAstTest {
             """.trimIndent(),
         )
 
-        val low = CoreToLow().lower(core)
+        val low = lowerChecked(core)
         val f = low.functions.single { it.name == "f" }
         val ret = assertIs<LowResult>(f.ret)
         assertEquals(LowI32, ret.ok)
@@ -156,7 +163,7 @@ class LowAstTest {
             """.trimIndent(),
         )
 
-        val low = CoreToLow().lower(core)
+        val low = lowerChecked(core)
         val main = low.functions.single { it.name == "main" }
         val insts = main.blocks.flatMap { it.instructions }
         // tag 读取与 payload 读取都是 GEP + load；错误分支走 CondBr。
@@ -177,7 +184,7 @@ class LowAstTest {
             """.trimIndent(),
         )
 
-        val low = CoreToLow().lower(core)
+        val low = lowerChecked(core)
         val main = low.functions.single { it.name == "main" }
         val insts = main.blocks.flatMap { it.instructions }
         // 构造：alloca LowResult 槽 + 写 tag=1 的 store；读取：GEP + load。
@@ -201,7 +208,7 @@ class LowAstTest {
             """.trimIndent(),
         )
 
-        val low = CoreToLow().lower(core)
+        val low = lowerChecked(core)
         val h = low.functions.single { it.name == "h" }
         // 同类型 Result 的 return（wrap 透传）直接返回：无 tag 拆装，无 Result 构造。
         assertTrue(h.blocks.flatMap { it.instructions }.none { it is LowGep })
@@ -234,7 +241,7 @@ class LowAstTest {
             """.trimIndent(),
         )
 
-        val low = CoreToLow().lower(core)
+        val low = lowerChecked(core)
         val main = low.functions.single { it.name == "main" }
         val calls = main.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
         // print(i32) -> rt_print_i32；array -> rt_new_i32_array；len -> rt_len；字符串 -> rt_new_str + rt_print_str。
@@ -259,7 +266,7 @@ class LowAstTest {
             """.trimIndent(),
         )
 
-        val low = CoreToLow().lower(core)
+        val low = lowerChecked(core)
         val f = low.functions.single { it.name == "f" }
         // && 产生：短路槽 + 左侧 CondBr + 右侧求值块 + 合并块（label 带编号后缀）。
         assertTrue(f.blocks.any { it.label.contains("and.right") })
@@ -278,7 +285,7 @@ class LowAstTest {
             """.trimIndent(),
         )
 
-        val low = CoreToLow().lower(core)
+        val low = lowerChecked(core)
         val f = low.functions.single { it.name == "f" }
         val cast = f.blocks.flatMap { it.instructions }.filterIsInstance<lang.low.LowCast>().single()
         assertEquals(lang.low.LowCastKind.SExt, cast.kind)
@@ -309,7 +316,7 @@ class LowAstTest {
             """.trimIndent(),
         )
 
-        val low = CoreToLow().lower(core)
+        val low = lowerChecked(core)
         val main = low.functions.single { it.name == "main" }
         val call = main.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>().first()
         // B 的实参是行号常量 1。
