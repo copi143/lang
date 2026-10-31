@@ -8,14 +8,12 @@ import kotlin.test.assertEquals
 /**
  * 差分测试：同一源码分别走 Core emitter 与 Low -> LLVM 两条路径，运行输出必须一致。
  * 已知边界（差分列表外）：
- * - rich.lang / status.lang：boxed variant 与表 enum 列访问的 Low 表示待专项；
- * - list.lang：`var ys = xs` 后 `ys.push` 污染 xs（unique.skip 下共享直改）；
- * - infix.lang：normal.skip 下 inout Cursor 克隆链回退。
- * 后两者是同一个 COW/inout 判定问题的两面，修复后补回差分。
+ * - rich.lang：boxed variant 的 Low 表示待定案；
+ * - status.lang：表 enum 列访问待 LowGlobal 静态表。
  */
 class LowEndToEndTest : LangTest() {
     private val diffable = listOf(
-        "caesar.lang", "chars.lang", "cow.lang", "infix.lang",
+        "caesar.lang", "chars.lang", "cow.lang", "infix.lang", "list.lang",
         "mut.lang", "pal.lang", "rpn.lang", "search.lang", "sieve.lang",
         "sort.lang", "stack.lang", "vm.lang", "walk.lang",
     )
@@ -76,6 +74,35 @@ class LowEndToEndTest : LangTest() {
                 }
                 """.trimIndent(),
                 "sem.lang",
+            ),
+        )
+    }
+
+    /** 值语义隔离与 inout 提交：副本修改不得污染源。 */
+    @Test
+    fun valueSemanticsIsolationViaLow() {
+        assertEquals(
+            "1\n1\n2\n",
+            runViaLow(
+                """
+                struct Box { n: []i32
+                    len: i32 }
+                fun put(var b: Box, x: i32) {
+                    b.n[b.len] = x
+                    b.len = b.len + 1
+                }
+                act main -> i32 {
+                    var a = Box { n: array(4), len: 0 }
+                    put(a, 1)
+                    print(a.len)
+                    var c = a
+                    put(c, 2)
+                    print(a.len)
+                    print(c.len)
+                    return 0
+                }
+                """.trimIndent(),
+                "iso.lang",
             ),
         )
     }

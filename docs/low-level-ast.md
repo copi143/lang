@@ -30,12 +30,18 @@
 
 Low 层当前已能下降：内建 `codepoint` / `chr` / `is_ascii` / `bytes` / `str`、string 下标（`rt_str_at`）与标量长度（`rt_str_len`）、UFCS 调用（含 inout 首参）、def 整型常量折叠、嵌套变异（`rt_cow_slot`）。
 
-已知问题与边界：
+inout / COW 链已根治（14/15 差分通过）：
 
-- `list.lang` 差分未过：`var ys = xs` 后 `ys.push` 污染 xs——unique.skip 在共享对象上直改。正确修法是把 `skipCow` 收敛到 normal.skip，但这暴露了 inout 克隆链（entry clone 与逐层变异 COW 的计数）缺陷，需要专项修复后切换。
+- `rt_set_slot_obj` 内部 retain 即接管：对象字段写入（构造与赋值）不再额外 retain，owned 临时在转移后归还一份；
+- void 函数的隐式返回补 inout 提交（此前修改留在本地克隆上丢失）；
+- `skipCow` 只信 `CoreUniq` 的 normal 变体（unique.skip 仅在调用点走 unique 版本时成立）；
+- mut 绑定是别名语义，变异直改共享对象、不做 COW。
+
+已知边界：
+
 - `rich.lang`：boxed variant 的 tag / 载荷与构造调用（enum 表示待定案）。
 - `status.lang`：表 enum 列访问（LowGlobal 静态表待专项）。
-- `CoreUniq` 的 uniqueCalls 调用特化未下降（与上一条同根）。
+- `CoreUniq` 的 uniqueCalls 调用特化未下降（skip 收敛后已不再需要它维持正确性，属优化项）。
 
 其他：非局部退出、`for` 的 Low 层表示（当前已由 LowerFor 下降成 `while`）、向量下降、低层 IR 文本格式。
 

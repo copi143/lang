@@ -240,6 +240,11 @@ class CoreToLow {
                 }
             }
             lowerBlock(coreFun.body)
+            if (!builder.terminated()) {
+                // 隐式返回：void 函数没有显式 CoreExitStmt，inout 提交与释放在此收尾。
+                commitInout(success = true)
+                releaseAllOwned()
+            }
             builder.finish(sig.ret)
             return LowFunction(
                 name = coreFun.decl.name,
@@ -319,11 +324,12 @@ class CoreToLow {
             val fieldSema = expr.fields.associate { (name, e) -> name to e.type }
             // 求值全部字段；obj 字段按值语义接管（owned 转移 / borrow retain）。
             val values = LinkedHashMap<String, LowValue>()
+            val ownedFields = HashMap<String, Boolean>()
             for ((name, e) in expr.fields) {
                 val v = lowerExpr(e)
-                val fs = fieldSema.getValue(name)
-                if (isObj(fs) && !v.owned) retain(v.value, lowTypeOf(fs))
                 values[name] = v.value
+                ownedFields[name] = v.owned && isObj(fieldSema.getValue(name))
+                // 不在此 retain：对象字段经 set_slot_obj 内部 retain 完成接管。
             }
             val id = structIds.getValue(expr.typeName)
             val hasObj = decl.fields.any { isObj(fieldSema[it.name] ?: SemaType.Unit) }
@@ -355,7 +361,10 @@ class CoreToLow {
                 val v = values[f.name] ?: zeroValue(LowI32)
                 val fs = fieldSema[f.name] ?: SemaType.Unit
                 if (isObj(fs)) {
+                    // set_slot_obj 内部 retain 新值即完成接管；
+                    // owned 临时（构造 / move）转移后归还多余的一份。
                     callRt(null, "rt_set_slot_obj", rtFun(null, objPtr, LowI32, objPtr), listOf(obj, LowConstInt(i.toLong(), LowI32), v))
+                    if (ownedFields[f.name] == true) release(v, objPtr)
                 } else if (hasObj) {
                     callRt(null, "rt_set_slot_i32", rtFun(null, objPtr, LowI32, LowI32), listOf(obj, LowConstInt(i.toLong(), LowI32), v))
                 } else {
@@ -515,11 +524,10 @@ class CoreToLow {
         }
 
         private fun skipCow(assign: CoreAssignStmt): Boolean {
-            // 已知问题：normal.skip 保守判定下 inout 克隆链存在缺陷（list.lang 的值语义
-            // 污染、infix.lang 的解析回退），暂沿用 normal+unique 并集维持既有差分，
-            // 完整修复见 docs/low-level-ast.md 待办。
+            // 只信 normal 变体：unique.skip 仅在调用点走 unique 版本（实参引用转移）时成立，
+            // Low 层是单一函数体，一律按保守版本判定；共享对象上的变异必须 COW。
             val fn = coreFun ?: return false
-            return assign in fn.normal.skip || fn.unique?.let { assign in it.skip } == true
+            return assign in fn.normal.skip
         }
 
         private fun fieldSemaOf(receiver: CoreLValue, field: String): SemaType {
@@ -616,11 +624,12 @@ class CoreToLow {
                             val index = fieldIndexOf(t.receiver, t.field)
                             if (isObj(fieldSema)) {
                                 val v = lowerExpr(stmt.value)
-                                if (!v.owned) retain(v.value, lowTypeOf(fieldSema))
                                 callRt(
                                     null, "rt_set_slot_obj", rtFun(null, objPtr, LowI32, objPtr),
                                     listOf(obj, LowConstInt(index.toLong(), LowI32), v.value),
                                 )
+                                // set_slot_obj 内部 retain 即接管；owned 临时归还多余一份。
+                                if (v.owned) release(v.value, lowTypeOf(fieldSema))
                             } else {
                                 val v = lowerExpr(stmt.value).value
                                 // mixed 对象用 8 字节槽系；纯标量 record 是紧凑 i32 布局。
