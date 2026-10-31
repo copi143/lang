@@ -307,8 +307,12 @@ class CoreToLow {
                 var v: LV? = null
                 if (tail != null) {
                     v = lowerExpr(tail)
-                    if (!v.owned && tail.type != SemaType.Unit && isObj(tail.type)) {
-                        retain(v.value, lowTypeOf(tail.type))
+                    if (!v.owned) {
+                        if (tail.type is SemaType.Or && lowTypeOf(tail.type) is LowResult) {
+                            retainResult(v.value, lowTypeOf(tail.type) as LowResult, tail.type as SemaType.Or)
+                        } else if (isObj(tail.type)) {
+                            retain(v.value, lowTypeOf(tail.type))
+                        }
                     }
                 }
                 releaseAllOwned()
@@ -594,7 +598,8 @@ class CoreToLow {
                     val v = lowerExpr(stmt.value)
                     if (!isVoidType(stmt.value.type)) {
                         val sema = stmt.value.type
-                        val value = takeOwnership(v, sema)
+                        // 借用绑定（match 载荷等）不接管引用：直接存值，不参与释放。
+                        val value = if (stmt.owned) takeOwnership(v, sema) else v.value
                         val slot = builder.alloca(lowTypeOf(sema), stmt.name)
                         slots[stmt.name] = slot
                         if (stmt.owned && (isObj(sema) || sema is SemaType.Or)) {
@@ -715,17 +720,6 @@ class CoreToLow {
             if (!builder.terminated()) builder.terminate(LowBr(condLabel, emptyList()))
 
             builder.position(endLabel)
-        }
-
-        private fun lowerLValueAddr(lvalue: CoreLValue): LowValue = when (lvalue) {
-            is CoreNameLValue -> slots[lvalue.name]
-                ?: error("CoreToLow: 未知赋值目标 ${lvalue.name}")
-
-            is CoreFieldLValue -> lowerFieldAddr(lvalue)
-
-            is CoreDerefLValue -> lowerExpr(lvalue.expr).value
-
-            is CoreIndexLValue -> lowerIndexAddr(lvalue)
         }
 
         private fun lowerFieldAddr(lvalue: CoreFieldLValue): LowValue {
@@ -969,8 +963,13 @@ class CoreToLow {
             )
         }
 
-        /** 具名函数值：适配器闭包（env 为空，转发调用）。 */
-        private fun adapterFor(fnName: String): LowFuncRef {
+        private val adapterCache = mutableMapOf<String, LowFuncRef>()
+
+        /** 具名函数值：适配器闭包（env 为空，转发调用）；同一函数只生成一份。 */
+        private fun adapterFor(fnName: String): LowFuncRef =
+            adapterCache.getOrPut(fnName) { buildAdapter(fnName) }
+
+        private fun buildAdapter(fnName: String): LowFuncRef {
             val coreFn = funByName[fnName] ?: error("CoreToLow: 未知函数 $fnName")
             val sig = sigs[fnName] ?: error("CoreToLow: 未知函数签名 $fnName")
             val name = "adapter.${fnName}.${adapterCounter++}"
@@ -1103,20 +1102,21 @@ class CoreToLow {
             // 避免把未初始化的登记留到外层帧尾释放。
             val depth = ownedScopes.size
             ownedScopes.addLast(mutableListOf())
+            val stmts = expr.block.stmts
             var result: LV = LV(LowUnitValue, false)
-            for (stmt in expr.block.stmts) {
-                if (builder.terminated()) break
-                if (stmt is CoreExprStmt) {
-                    val v = lowerExpr(stmt.expr)
-                    if (stmt.expr.type == SemaType.Unit) {
-                        dropOwnedTemp(v, stmt.expr.type)
-                        result = LV(LowUnitValue, false)
-                    } else {
-                        result = v
-                    }
+            for ((i, stmt) in stmts.withIndex()) {
+                if (builder.terminated()) {
+                    result = LV(LowUnitValue, false)
+                    break
+                }
+                val isTailValue = i == stmts.lastIndex && stmt is CoreExprStmt && stmt.expr.type != SemaType.Unit
+                if (isTailValue) {
+                    // 只有最后一条非 Unit 表达式语句是块值。
+                    result = lowerExpr(stmt.expr)
+                } else if (stmt is CoreExprStmt) {
+                    dropOwnedTemp(lowerExpr(stmt.expr), stmt.expr.type)
                 } else {
                     lowerStmt(stmt)
-                    result = LV(LowUnitValue, false)
                 }
             }
             if (!builder.terminated()) {
@@ -1201,8 +1201,7 @@ class CoreToLow {
             val index = structFieldIndex[structName]?.get(expr.field)
                 ?: error("CoreToLow: struct $structName 没有字段 ${expr.field}")
             val recv = lowerExpr(expr.receiver)
-            borrowReceiver(recv, expr.receiver.type)
-            return if (isObj(expr.type)) {
+            val out = if (isObj(expr.type)) {
                 // obj 字段读取是借用。
                 val t = builder.temp(objPtr)
                 callRt(t, "rt_slot_obj", rtFun(objPtr, objPtr, LowI32), listOf(recv.value, LowConstInt(index.toLong(), LowI32)))
@@ -1213,6 +1212,8 @@ class CoreToLow {
                 callRt(t, fn, rtFun(LowI32, objPtr, LowI32), listOf(recv.value, LowConstInt(index.toLong(), LowI32)))
                 LV(t, false)
             }
+            borrowReceiver(recv, expr.receiver.type)
+            return out
         }
 
         /** 接收者是 move 的 owned 引用时，读取用毕即释放（字段 / 下标都是借用语义）。 */
@@ -1266,11 +1267,11 @@ class CoreToLow {
                 error("CoreToLow: 暂不支持该下标表达式")
             }
             val recv = lowerExpr(expr.receiver)
-            borrowReceiver(recv, recvTy)
             val index = lowerExpr(expr.index).value
             val fn = if (recvTy == SemaType.ArrayI32) "rt_i32_at" else "rt_str_at"
             val t = builder.temp(LowI32)
             callRt(t, fn, rtFun(LowI32, objPtr, LowI32), listOf(recv.value, index))
+            borrowReceiver(recv, recvTy)
             return LV(t, false)
         }
 
@@ -1440,32 +1441,20 @@ class CoreToLow {
             if (expr.callee is CoreFieldExpr) {
                 val field = expr.callee as CoreFieldExpr
                 if (sigs.containsKey(field.field)) {
-                    val recv = lowerExpr(field.receiver)
-                    val sema = field.receiver.type
-                    val p = sigs.getValue(field.field).params.firstOrNull()
-                    val recvValue = if (p != null && p.ownership == Ownership.Inout) {
-                        // inout 首参：接收者是绑定，直传槽地址。
+                    val first = sigs.getValue(field.field).params.firstOrNull()
+                    // inout 首参：直接取绑定槽地址，绝不求值接收者（move 会清空槽）。
+                    val recvValue = if (first != null && first.ownership == Ownership.Inout) {
                         val name = (field.receiver as? CoreNameExpr)?.name
                             ?: error("CoreToLow: inout 接收者必须是绑定")
                         slots.getValue(name)
                     } else {
-                        // 普通首参按 borrow ABI：owned（move）传毕释放，borrow 裸传。
-                        if (recv.owned && isObj(sema)) {
-                            pendingReleases += recv.value to sema
-                        }
-                        recv.value
+                        lowerExpr(field.receiver).value
                     }
-                    val call = CoreCallExpr(
-                        callee = CoreNameExpr(field.field, null, expr.type, span = expr.span),
-                        args = listOf(field.receiver) + expr.args,
-                        type = expr.type,
-                        span = expr.span,
-                    )
-                    return lowerCallWithArgs(field.field, call, listOf(recvValue) + listOf(field.receiver) + expr.args)
+                    return lowerNamedCall(field.field, listOf(field.receiver) + expr.args, recvValue)
                 }
             }
             if (callee != null && callee.symbol is FunSymbol && sigs.containsKey(callee.name)) {
-                return lowerDirectCall(callee.name, expr)
+                return lowerNamedCall(callee.name, expr.args)
             }
             // 函数值调用：闭包对象经运行时拆出 fn / env 后间接调用。
             val fnSema = expr.callee.type as? SemaType.Fun
@@ -1487,7 +1476,7 @@ class CoreToLow {
                 ),
             )
             for ((v, sema) in argVs.zip(expr.args.map { it.type })) {
-                if (v.owned && !isVoidType(sema)) release(v.value, lowTypeOf(sema))
+                if (v.owned && !isVoidType(sema)) dropOwnedTemp(v, sema)
             }
             if (closure.owned && fnSema != SemaType.Unit) {
                 release(closure.value, LowPtr(null))
@@ -1495,56 +1484,34 @@ class CoreToLow {
             return LV(result ?: LowUnitValue, result != null)
         }
 
-        /** UFCS 转发：预先求值接收者，其余实参按常规路径下降。 */
-        private fun lowerCallWithArgs(fnName: String, expr: CoreCallExpr, prelude: List<Any>): LV {
-            // prelude[0] 是接收者的低层值；expr.args 的第一个是接收者 Core 表达式。
+        /**
+         * 具名函数调用（含 UFCS）。inout 位传绑定槽地址（不求值）；普通位按 borrow ABI，
+         * owned 临时在调用完成后释放（Result 走分支释放）。`recvValue` 为 UFCS 预求值的接收者。
+         */
+        private fun lowerNamedCall(
+            fnName: String,
+            args: List<CoreExpr>,
+            recvValue: LowValue? = null,
+        ): LV {
             val sig = sigs.getValue(fnName)
-            val recvValue = prelude.first() as LowValue
-            val rest = expr.args.drop(1)
-            val argValues = rest.mapIndexed { i, arg ->
-                val p = sig.params.getOrNull(i + 1)
-                if (p != null && p.ownership == Ownership.Inout) {
-                    val nameExpr = arg as? CoreNameExpr
-                        ?: error("CoreToLow: var/mut 实参必须是绑定")
-                    slots[nameExpr.name]
-                        ?: error("CoreToLow: 未知绑定 ${nameExpr.name}")
+            val pend = mutableListOf<Pair<LowValue, SemaType>>()
+            val argValues = args.mapIndexed { i, arg ->
+                if (i == 0 && recvValue != null) {
+                    val recv = lowerExpr(arg)
+                    if (recv.owned && !isVoidType(arg.type)) pend += recv.value to arg.type
+                    recvValue
                 } else {
-                    val v = lowerExpr(arg)
-                    if (v.owned && !isVoidType(arg.type)) {
-                        pendingReleases += v.value to arg.type
+                    val p = sig.params.getOrNull(i)
+                    if (p != null && p.ownership == Ownership.Inout) {
+                        val nameExpr = arg as? CoreNameExpr
+                            ?: error("CoreToLow: var/mut 实参必须是绑定")
+                        slots[nameExpr.name]
+                            ?: error("CoreToLow: 未知绑定 ${nameExpr.name}")
+                    } else {
+                        val v = lowerExpr(arg)
+                        if (v.owned && !isVoidType(arg.type)) pend += v.value to arg.type
+                        v.value
                     }
-                    v.value
-                }
-            }
-            val result = sig.ret?.let { builder.temp(it) }
-            builder.emit(
-                LowCall(
-                    result = result,
-                    callee = LowFuncRef(fnName, LowFunc(sig.params.map { it.type }, sig.ret)),
-                    args = listOf(recvValue) + argValues,
-                ),
-            )
-            for ((v, sema) in pendingReleases) release(v, lowTypeOf(sema))
-            pendingReleases.clear()
-            return LV(result ?: LowUnitValue, result != null)
-        }
-
-        private fun lowerDirectCall(fnName: String, expr: CoreCallExpr): LV {
-            val sig = sigs.getValue(fnName)
-            // inout 位传绑定槽地址（不求值）；普通位按值（borrow ABI，owned 临时调用后释放）。
-            val argValues = expr.args.mapIndexed { i, arg ->
-                val p = sig.params.getOrNull(i)
-                if (p != null && p.ownership == Ownership.Inout) {
-                    val nameExpr = arg as? CoreNameExpr
-                        ?: error("CoreToLow: var/mut 实参必须是绑定")
-                    slots[nameExpr.name]
-                        ?: error("CoreToLow: 未知绑定 ${nameExpr.name}")
-                } else {
-                    val v = lowerExpr(arg)
-                    if (v.owned && !isVoidType(arg.type)) {
-                        pendingReleases += v.value to arg.type
-                    }
-                    v.value
                 }
             }
             val result = sig.ret?.let { builder.temp(it) }
@@ -1555,12 +1522,9 @@ class CoreToLow {
                     args = argValues,
                 ),
             )
-            for ((v, sema) in pendingReleases) release(v, lowTypeOf(sema))
-            pendingReleases.clear()
+            for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
             return LV(result ?: LowUnitValue, result != null)
         }
-
-        private val pendingReleases = mutableListOf<Pair<LowValue, SemaType>>()
 
         /** 内建下降：按实参类型分派到运行时函数；`rt_*` 的声明由 LowToLlvm 负责。 */
         private fun lowerBuiltin(name: String, expr: CoreCallExpr): LV {
@@ -1748,6 +1712,7 @@ class CoreToLow {
                 builder.emit(LowGep(tagPtr, addr, listOf(LowConstInt(0L, LowI32))))
                 val tag = builder.temp(LowI32)
                 builder.emit(LowLoad(tag, tagPtr, LowI32))
+                if (value.owned) releaseResult(value.value, resultType as LowResult, scrutType)
                 return LV(tag, false)
             }
             if (scrutType is SemaType.Variant && scrutType.name in flatVariants) {
@@ -1756,12 +1721,12 @@ class CoreToLow {
             if (scrutType is SemaType.Variant) {
                 // boxed variant：tag 在槽 0。
                 val v = lowerExpr(expr.value)
-                borrowReceiver(v, scrutType)
                 val t = builder.temp(LowI32)
                 callRt(
                     t, "rt_i32_field", rtFun(LowI32, objPtr, LowI32),
                     listOf(v.value, LowConstInt(0L, LowI32)),
                 )
+                borrowReceiver(v, scrutType)
                 return LV(t, false)
             }
             error("CoreToLow: 暂不支持该 tag 读取")
@@ -1780,17 +1745,18 @@ class CoreToLow {
                 builder.emit(LowGep(fieldPtr, addr, listOf(LowConstInt(fieldIndex, LowI32))))
                 val payload = builder.temp(fieldTy)
                 builder.emit(LowLoad(payload, fieldPtr, fieldTy))
+                if (value.owned) releaseResult(value.value, resultType as LowResult, scrutType)
                 return LV(payload, false)
             }
             if (scrutType is SemaType.Variant && expr.ok == null && scrutType.name !in flatVariants) {
                 // boxed variant：载荷在槽 1，按 i32 读，bool 载荷截到 i1。
                 val v = lowerExpr(expr.value)
-                borrowReceiver(v, scrutType)
                 val raw = builder.temp(LowI32)
                 callRt(
                     raw, "rt_i32_field", rtFun(LowI32, objPtr, LowI32),
                     listOf(v.value, LowConstInt(1L, LowI32)),
                 )
+                borrowReceiver(v, scrutType)
                 if (expr.type == SemaType.Bool) {
                     val b = builder.temp(LowI1)
                     builder.emit(LowCast(b, raw, LowI1, LowCastKind.Trunc))
@@ -1821,7 +1787,8 @@ class CoreToLow {
             val payload = expr.args.single()
             val lv = if (isVoidType(payload.type)) null else lowerExpr(payload)
             val result = buildResult(resultType, expr.variant == "ok", lv, payload.type)
-            return LV(result, false)
+            // 构造出的 Result 拥有载荷引用（转移或 retain 的一份），交给消费方。
+            return LV(result, true)
         }
 
         /** 零值：嵌套 Result 递归构造 err 零值；struct 在 Low 层是指针，零值为 null。 */

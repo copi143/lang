@@ -32,12 +32,24 @@ Low 层当前已能下降：内建 `codepoint` / `chr` / `is_ascii` / `bytes` / 
 
 boxed variant（P0b 已定案）：表示为 rt record 对象（槽 0 = tag、槽 1 = 载荷，载荷按 i32 槽存储），与 emit 层布局完全对齐；构造（无载荷值与带载荷调用）、tag / 载荷读取（`rt_i32_field`，bool 载荷读取后截位）、对象内容相等比较（string / 数组 / boxed variant 统一走 `rt_i32_array_eq`，owned 操作数用毕释放）均已下降。struct 与 variant 共享 rt 类型 id 空间。
 
-inout / COW 链已根治（15/15 差分通过）：
+inout / COW 链已根治（16/16 差分通过）：
 
 - `rt_set_slot_obj` 内部 retain 即接管：对象字段写入（构造与赋值）不再额外 retain，owned 临时在转移后归还一份；
 - void 函数的隐式返回补 inout 提交（此前修改留在本地克隆上丢失）；
 - `skipCow` 只信 `CoreUniq` 的 normal 变体（unique.skip 仅在调用点走 unique 版本时成立）；
 - mut 绑定是别名语义，变异直改共享对象、不做 COW。
+
+2026-11 正确性审查修复（消除对上游 anf 原子化 / CoreLastUse 位点策略的巧合性依赖）：
+
+- 字段 / 下标 / tag / 载荷读取对 owned（move）接收者**先读取后释放**（此前先释放后读取是潜在 UAF）；
+- 调用点的 owned 临时释放改为**调用点局部**登记（此前共享字段会被嵌套调用提前冲刷），且 Result 走分支释放而非对聚合值直接 release；
+- UFCS 的 inout 首参**先判定再取槽地址**（此前无条件求值接收者，move 会清空槽）；
+- `Result::ok/err` 构造返回 owned（透传返回不再双重 retain 载荷）；lambda 尾表达式对借用的 Result 补 `retainResult`；tag / 载荷读取对 owned Result 用毕释放；
+- 块值只有最后一条非 Unit 表达式语句是值，中间表达式值立即释放；
+- match 载荷等借用绑定（`owned=false`）不再接管引用；
+- 死代码清理：`lowerLValueAddr` 删除；具名函数的 adapter 闭包按函数名缓存；UFCS 与直调合并为 `lowerNamedCall`。
+
+已知待办（审查记录）：`semaOfTypeAst` 与 Check.resolveType 的双轨类型解析（Ptr/Addr/Fun 形态不识别且静默降级）——长期应收敛到单一类型源；表列访问的 `LowSwitch` default 读未初始化槽（空表 / 非法行号防御）；`Builder.finish` 对未终结块的静默补全。
 
 已知边界：
 

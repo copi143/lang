@@ -105,4 +105,33 @@ class LowEndToEndTest : LangTest() {
             ),
         )
     }
+
+    /** 显式 Result 构造与透传返回（构造 owned 的引用计数路径）。 */
+    @Test
+    fun explicitResultConstructionViaLow() {
+        assertEquals(
+            "5\n5\n-1\n",
+            runViaLow(
+                """
+                variant Err { bad }
+                fun make() -> Result<i32, Err> {
+                    return Result::ok(5)
+                }
+                fun makeErr() -> Result<i32, Err> {
+                    return Result::err(bad)
+                }
+                fun pass() -> Result<i32, Err> {
+                    return make()
+                }
+                act main -> i32 {
+                    print(make() or -1)
+                    print(pass() or -1)
+                    print(makeErr() or -1)
+                    return 0
+                }
+                """.trimIndent(),
+                "res.lang",
+            ),
+        )
+    }
 }
