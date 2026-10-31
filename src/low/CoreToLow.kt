@@ -21,6 +21,7 @@ import lang.ast.StructDecl
 import lang.ast.Symbol
 import lang.ast.TypeAst
 import lang.ast.VariantSymbol
+import lang.ast.VariantTypeDecl
 import lang.core.CoreAssignStmt
 import lang.core.CoreBinaryExpr
 import lang.core.CoreBindStmt
@@ -115,6 +116,10 @@ class CoreToLow {
     private var flatVariants: Set<String> = emptySet()
     private var flatStructs: Set<String> = emptySet()
     private var structIds: Map<String, Int> = emptyMap()
+    private var variantDecls: Map<String, VariantTypeDecl> = emptyMap()
+
+    /** boxed variant 的 rt 槽位数：有载荷 2（tag + payload），无载荷 1。 */
+    private var variantSlotCount: Map<String, Int> = emptyMap()
 
     /** lambda / drop / adapter 等下降期生成的附属函数。 */
     private val extraFns = mutableListOf<LowFunction>()
@@ -138,7 +143,20 @@ class CoreToLow {
         flatVariants = program.flatVariants
         flatStructs = program.flat
         structDecls = program.decls.filterIsInstance<StructDecl>().associateBy { it.name }
-        structIds = structDecls.keys.mapIndexed { i, name -> name to i }.toMap()
+        variantDecls = program.decls.filterIsInstance<VariantTypeDecl>().associateBy { it.name }
+        // struct 与 variant 共享 rt 类型 id 空间（按声明顺序编号）。
+        structIds = buildMap {
+            var id = 0
+            for (d in program.decls) {
+                when (d) {
+                    is StructDecl, is VariantTypeDecl -> put(d.name, id++)
+                    else -> Unit
+                }
+            }
+        }
+        variantSlotCount = variantDecls.mapValues { (_, d) ->
+            if (d.variants.any { it.payload != null }) 2 else 1
+        }
         structTypes = structDecls.mapValues { (name, decl) ->
             LowStruct(name, decl.fields.map { fieldLowType(it.type) })
         }
@@ -1195,11 +1213,11 @@ class CoreToLow {
                 error("CoreToLow: 内建函数 ${expr.name} 只能出现在调用位置")
             }
             if (symbol is VariantSymbol) {
-                // flat variant（含表 enum 行）的值就是行号 tag。
+                // flat variant（含表 enum 行）的值就是行号 tag；boxed 是 rt record 对象。
                 if (symbol.variantTypeName in flatVariants) {
                     return LV(LowConstInt(symbol.tag.toLong(), LowI32), false)
                 }
-                error("CoreToLow: boxed variant 的构造待表示定案后实现")
+                return LV(boxedVariant(symbol.variantTypeName, symbol.tag, payload = null), true)
             }
             if (symbol is ConstSymbol) {
                 // def 常量：只支持整型字面量值，直接折叠。
@@ -1241,10 +1259,32 @@ class CoreToLow {
                 LV(result, false)
             }
 
-            BinOp.Eq, BinOp.Ne, BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> {
+            BinOp.Eq, BinOp.Ne -> {
+                // 对象内容比较（string / 数组 / boxed variant）走运行时逐字节比较。
+                val lt = expr.left.type
+                val objCmp = lt == SemaType.Str || lt == SemaType.ArrayI32 ||
+                    (lt is SemaType.Variant && lt.name !in flatVariants)
+                if (objCmp) {
+                    val a = lowerExpr(expr.left)
+                    val b = lowerExpr(expr.right)
+                    if (a.owned) release(a.value, lowTypeOf(lt))
+                    if (b.owned) release(b.value, lowTypeOf(expr.right.type))
+                    val eq = builder.temp(LowI32)
+                    callRt(eq, "rt_i32_array_eq", rtFun(LowI32, objPtr, objPtr), listOf(a.value, b.value))
+                    val result = builder.temp(LowI1)
+                    val pred = if (expr.op == BinOp.Eq) LowCmpPred.Ne else LowCmpPred.Eq
+                    builder.emit(LowCmp(result, pred, eq, LowConstInt(0L, LowI32)))
+                    LV(result, false)
+                } else {
+                    val pred = if (expr.op == BinOp.Eq) LowCmpPred.Eq else LowCmpPred.Ne
+                    val result = builder.temp(LowI1)
+                    builder.emit(LowCmp(result, pred, lowerExpr(expr.left).value, lowerExpr(expr.right).value))
+                    LV(result, false)
+                }
+            }
+
+            BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> {
                 val pred = when (expr.op) {
-                    BinOp.Eq -> LowCmpPred.Eq
-                    BinOp.Ne -> LowCmpPred.Ne
                     BinOp.Lt -> LowCmpPred.Slt
                     BinOp.Le -> LowCmpPred.Sle
                     BinOp.Gt -> LowCmpPred.Sgt
@@ -1287,7 +1327,22 @@ class CoreToLow {
                 return lowerBuiltin(callee.name, expr)
             }
             if (callee != null && callee.symbol is VariantSymbol) {
-                error("CoreToLow: variant 构造调用待表示定案后实现")
+                // 带载荷构造：`some(v)`。载荷第一版为 i32 / bool（Check 保证）。
+                val sym = callee.symbol as VariantSymbol
+                if (sym.variantTypeName in flatVariants) {
+                    error("CoreToLow: flat variant 不接受载荷调用")
+                }
+                if (expr.args.size != 1) {
+                    error("CoreToLow: variant 构造期望 1 个载荷，实际 ${expr.args.size}")
+                }
+                val arg = lowerExpr(expr.args.single())
+                var pv = arg.value
+                if (expr.args.single().type == SemaType.Bool) {
+                    val z = builder.temp(LowI32)
+                    builder.emit(LowCast(z, pv, LowI32, LowCastKind.ZExt))
+                    pv = z
+                }
+                return LV(boxedVariant(sym.variantTypeName, sym.tag, pv), true)
             }
             // UFCS：recv.f(a) = f(recv, a)，callee 是字段表达式且字段名命中具名函数。
             if (expr.callee is CoreFieldExpr) {
@@ -1564,6 +1619,32 @@ class CoreToLow {
             return LV(result, false)
         }
 
+        /**
+         * boxed variant 构造：`rt_new_record(id, n)` + 槽 0 写 tag、槽 1 写载荷
+         * （与 emit 层布局对齐，载荷恒按 i32 槽存储）。
+         */
+        private fun boxedVariant(typeName: String, tag: Int, payload: LowValue?): LowValue {
+            val id = structIds[typeName]
+                ?: error("CoreToLow: 未知 variant 类型 $typeName")
+            val slots = variantSlotCount.getValue(typeName)
+            val obj = builder.temp(objPtr)
+            callRt(
+                obj, "rt_new_record", rtFun(objPtr, LowI32, LowI32),
+                listOf(LowConstInt(id.toLong(), LowI32), LowConstInt(slots.toLong(), LowI32)),
+            )
+            callRt(
+                null, "rt_set_i32_field", rtFun(null, objPtr, LowI32, LowI32),
+                listOf(obj, LowConstInt(0L, LowI32), LowConstInt(tag.toLong(), LowI32)),
+            )
+            if (payload != null) {
+                callRt(
+                    null, "rt_set_i32_field", rtFun(null, objPtr, LowI32, LowI32),
+                    listOf(obj, LowConstInt(1L, LowI32), payload),
+                )
+            }
+            return obj
+        }
+
         /** tag 读取：Result 读结构体字段 0；flat variant（含表 enum）的值本身就是 tag，直接透传。 */
         private fun lowerTag(expr: CoreTagExpr): LV {
             val scrutType = expr.value.type
@@ -1580,10 +1661,21 @@ class CoreToLow {
             if (scrutType is SemaType.Variant && scrutType.name in flatVariants) {
                 return lowerExpr(expr.value)
             }
-            error("CoreToLow: 暂不支持 boxed variant 的 tag 读取（见 docs/low-level-ast.md 的 enum 表示）")
+            if (scrutType is SemaType.Variant) {
+                // boxed variant：tag 在槽 0。
+                val v = lowerExpr(expr.value)
+                borrowReceiver(v, scrutType)
+                val t = builder.temp(LowI32)
+                callRt(
+                    t, "rt_i32_field", rtFun(LowI32, objPtr, LowI32),
+                    listOf(v.value, LowConstInt(0L, LowI32)),
+                )
+                return LV(t, false)
+            }
+            error("CoreToLow: 暂不支持该 tag 读取")
         }
 
-        /** 载荷读取：Result 按 ok（字段 1）/ err（字段 2）取值；enum 载荷随 boxed 表示一起实现。 */
+        /** 载荷读取：Result 按 ok（字段 1）/ err（字段 2）取值；boxed variant 的载荷在槽 1。 */
         private fun lowerPayload(expr: CorePayloadExpr): LV {
             val scrutType = expr.value.type
             if (scrutType is SemaType.Or && expr.ok != null) {
@@ -1598,7 +1690,23 @@ class CoreToLow {
                 builder.emit(LowLoad(payload, fieldPtr, fieldTy))
                 return LV(payload, false)
             }
-            error("CoreToLow: 暂不支持该载荷读取（enum 载荷随表示定案后实现）")
+            if (scrutType is SemaType.Variant && expr.ok == null && scrutType.name !in flatVariants) {
+                // boxed variant：载荷在槽 1，按 i32 读，bool 载荷截到 i1。
+                val v = lowerExpr(expr.value)
+                borrowReceiver(v, scrutType)
+                val raw = builder.temp(LowI32)
+                callRt(
+                    raw, "rt_i32_field", rtFun(LowI32, objPtr, LowI32),
+                    listOf(v.value, LowConstInt(1L, LowI32)),
+                )
+                if (expr.type == SemaType.Bool) {
+                    val b = builder.temp(LowI1)
+                    builder.emit(LowCast(b, raw, LowI1, LowCastKind.Trunc))
+                    return LV(b, false)
+                }
+                return LV(raw, false)
+            }
+            error("CoreToLow: 暂不支持该载荷读取")
         }
 
         /**

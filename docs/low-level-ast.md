@@ -30,7 +30,9 @@
 
 Low 层当前已能下降：内建 `codepoint` / `chr` / `is_ascii` / `bytes` / `str`、string 下标（`rt_str_at`）与标量长度（`rt_str_len`）、UFCS 调用（含 inout 首参）、def 整型常量折叠、嵌套变异（`rt_cow_slot`）。
 
-inout / COW 链已根治（14/15 差分通过）：
+boxed variant（P0b 已定案）：表示为 rt record 对象（槽 0 = tag、槽 1 = 载荷，载荷按 i32 槽存储），与 emit 层布局完全对齐；构造（无载荷值与带载荷调用）、tag / 载荷读取（`rt_i32_field`，bool 载荷读取后截位）、对象内容相等比较（string / 数组 / boxed variant 统一走 `rt_i32_array_eq`，owned 操作数用毕释放）均已下降。struct 与 variant 共享 rt 类型 id 空间。
+
+inout / COW 链已根治（15/15 差分通过）：
 
 - `rt_set_slot_obj` 内部 retain 即接管：对象字段写入（构造与赋值）不再额外 retain，owned 临时在转移后归还一份；
 - void 函数的隐式返回补 inout 提交（此前修改留在本地克隆上丢失）；
@@ -39,7 +41,6 @@ inout / COW 链已根治（14/15 差分通过）：
 
 已知边界：
 
-- `rich.lang`：boxed variant 的 tag / 载荷与构造调用（enum 表示待定案）。
 - `status.lang`：表 enum 列访问（LowGlobal 静态表待专项）。
 - `CoreUniq` 的 uniqueCalls 调用特化未下降（skip 收敛后已不再需要它维持正确性，属优化项）。
 

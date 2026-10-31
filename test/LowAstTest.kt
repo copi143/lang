@@ -327,4 +327,48 @@ class LowAstTest {
         assertEquals(1L, const.value)
         assertEquals(LowI32, const.type)
     }
+
+    @Test
+    fun boxedVariantLowersToRuntimeRecord() {
+        val core = Compiler().lowerToCore(
+            """
+            variant Opt { none, some(i32) }
+
+            fun unwrap(x: Opt) -> i32 {
+                return match x {
+                    none => 0
+                    some(v) => v
+                }
+            }
+
+            act main -> i32 {
+                print(unwrap(some(7)))
+                print(unwrap(none))
+                return 0
+            }
+            """.trimIndent(),
+        )
+
+        val low = lowerChecked(core)
+        val main = low.functions.single { it.name == "main" }
+        val calls = main.blocks.flatMap { it.instructions }
+            .filterIsInstance<LowCall>()
+            .map { (it.callee as? LowFuncRef)?.name }
+        // 带载荷构造走 rt record + 槽写入；无载荷 boxed 同样是 rt 对象。
+        assertTrue("rt_new_record" in calls)
+        assertTrue(calls.count { it == "rt_set_i32_field" } >= 3)
+
+        // match 的 tag 读取在槽 0。
+        val unwrap = low.functions.single { it.name == "unwrap" }
+        val unwrapCalls = unwrap.blocks.flatMap { it.instructions }
+            .filterIsInstance<LowCall>()
+            .map { (it.callee as? LowFuncRef)?.name }
+        assertTrue("rt_i32_field" in unwrapCalls)
+
+        // 构造的 variant 对象由帧释放。
+        assertTrue(
+            main.blocks.flatMap { it.instructions }.any { it is lang.low.LowRelease },
+            "boxed variant 构造结果应进入所有权管理",
+        )
+    }
 }
