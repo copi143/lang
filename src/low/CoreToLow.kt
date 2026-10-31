@@ -18,6 +18,7 @@ import lang.ast.SliceType
 import lang.ast.StructDecl
 import lang.ast.Symbol
 import lang.ast.TypeAst
+import lang.ast.VariantSymbol
 import lang.core.CoreAssignStmt
 import lang.core.CoreBinaryExpr
 import lang.core.CoreBindStmt
@@ -26,6 +27,7 @@ import lang.core.CoreBlockExpr
 import lang.core.CoreBoolLit
 import lang.core.CoreBreakStmt
 import lang.core.CoreCallExpr
+import lang.core.CoreCastExpr
 import lang.core.CoreCharLit
 import lang.core.CoreExitStmt
 import lang.core.CoreDerefLValue
@@ -48,6 +50,7 @@ import lang.core.CorePayloadExpr
 import lang.core.CoreResultExpr
 import lang.core.CoreScopeStmt
 import lang.core.CoreStmt
+import lang.core.CoreStringLit
 import lang.core.CoreTagExpr
 import lang.core.CoreUnaryMinus
 import lang.core.CoreWhileStmt
@@ -84,9 +87,15 @@ class CoreToLow {
     private var structFieldIndex: Map<String, Map<String, Int>> = emptyMap()
     private var flatVariants: Set<String> = emptySet()
 
+    /** 字符串字节全局（值 -> 全局名）；`LowModule.globals` 的内容来源之一。 */
+    private val stringGlobals = linkedMapOf<String, String>()
+    private var stringCounter = 0
+
     fun lower(program: CoreProgram): LowModule {
         tempId = 0
         labelId = 0
+        stringCounter = 0
+        stringGlobals.clear()
         flatVariants = program.flatVariants
         structDecls = program.decls.filterIsInstance<StructDecl>().associateBy { it.name }
         structTypes = structDecls.mapValues { (name, decl) ->
@@ -97,7 +106,10 @@ class CoreToLow {
         }
         val sigs = program.functions.associate { it.decl.name to signature(it) }
         val functions = program.functions.map { lowerFunction(it, sigs) }
-        return LowModule(globals = emptyList(), functions = functions)
+        val globals = stringGlobals.map { (value, name) ->
+            LowGlobal(name, LowPtr(null), LowConstString(value))
+        }
+        return LowModule(globals = globals, functions = functions)
     }
 
     private fun signature(coreFun: CoreFunction): Sig = Sig(
@@ -160,10 +172,10 @@ class CoreToLow {
         private fun lowerStmt(stmt: CoreStmt) {
             when (stmt) {
                 is CoreBindStmt -> {
-                    val type = lowTypeOf(stmt.value.type)
+                    // void 值也必须求值（调用副作用）；只是不需要槽位。
+                    val value = lowerExpr(stmt.value)
                     if (!isVoidType(stmt.value.type)) {
-                        val value = lowerExpr(stmt.value)
-                        val slot = builder.alloca(type, stmt.name)
+                        val slot = builder.alloca(type = lowTypeOf(stmt.value.type), name = stmt.name)
                         slots[stmt.name] = slot
                         builder.emit(LowStore(slot, value))
                     }
@@ -402,6 +414,10 @@ class CoreToLow {
 
             is CoreCallExpr -> lowerCall(expr)
 
+            is CoreStringLit -> lowerStringLit(expr)
+
+            is CoreCastExpr -> lowerCast(expr)
+
             is CoreTagExpr -> lowerTag(expr)
 
             is CorePayloadExpr -> lowerPayload(expr)
@@ -462,7 +478,14 @@ class CoreToLow {
                 return LowFuncRef(expr.name, LowFunc(sig.params.map { it.type }, sig.ret))
             }
             if (symbol is BuiltinSymbol) {
-                error("CoreToLow: 内建函数 ${expr.name} 的下降属于 P1（运行时调用）")
+                error("CoreToLow: 内建函数 ${expr.name} 只能出现在调用位置")
+            }
+            if (symbol is VariantSymbol) {
+                // flat variant（含表 enum 行）的值就是行号 tag。
+                if (symbol.variantTypeName in flatVariants) {
+                    return LowConstInt(symbol.tag.toLong(), LowI32)
+                }
+                error("CoreToLow: boxed variant 的构造待表示定案后实现")
             }
             val slot = slots[expr.name]
             if (slot == null) {
@@ -504,14 +527,40 @@ class CoreToLow {
                 result
             }
 
-            BinOp.And, BinOp.Or -> error("CoreToLow: && / || 暂不支持")
+            BinOp.And, BinOp.Or -> lowerShortCircuit(expr)
+        }
+
+        /** && / || 短路：结果经 alloca 槽跨块传递；左假（and）/左真（or）跳过右求值。 */
+        private fun lowerShortCircuit(expr: CoreBinaryExpr): LowValue {
+            val isAnd = expr.op == BinOp.And
+            val slot = builder.alloca(LowI1, "short")
+            builder.emit(LowStore(slot, LowConstInt(if (isAnd) 0L else 1L, LowI1)))
+            val evalRight = builder.newLabel(if (isAnd) "and.right" else "or.right")
+            val end = builder.newLabel("short.end")
+            val left = lowerExpr(expr.left)
+            if (isAnd) {
+                builder.terminate(LowCondBr(left, evalRight, emptyList(), end, emptyList()))
+            } else {
+                builder.terminate(LowCondBr(left, end, emptyList(), evalRight, emptyList()))
+            }
+            builder.position(evalRight)
+            val right = lowerExpr(expr.right)
+            builder.emit(LowStore(slot, right))
+            builder.terminate(LowBr(end, emptyList()))
+            builder.position(end)
+            val result = builder.temp(LowI1)
+            builder.emit(LowLoad(result, slot, LowI1))
+            return result
         }
 
         private fun lowerCall(expr: CoreCallExpr): LowValue {
             val callee = expr.callee as? CoreNameExpr
                 ?: error("CoreToLow: 暂不支持间接调用")
-            if (callee.symbol !is FunSymbol) {
-                error("CoreToLow: 暂不支持函数值调用 ${callee.name}")
+            when (val sym = callee.symbol) {
+                is BuiltinSymbol -> return lowerBuiltin(callee.name, expr)
+                is VariantSymbol -> error("CoreToLow: variant 构造调用待表示定案后实现")
+                is FunSymbol -> {}
+                else -> error("CoreToLow: 暂不支持函数值调用 ${callee.name}")
             }
             val sig = sigs[callee.name] ?: error("CoreToLow: 未知函数 ${callee.name}")
             val args = expr.args.map(::lowerExpr)
@@ -524,6 +573,93 @@ class CoreToLow {
                 ),
             )
             return result ?: LowUnitValue
+        }
+
+        /** 内建下降：按实参类型分派到运行时函数；`rt_*` 的声明由 LowToLlvm 负责。 */
+        private fun lowerBuiltin(name: String, expr: CoreCallExpr): LowValue {
+            val args = expr.args
+            when (name) {
+                "print" -> {
+                    val arg = args.single()
+                    val lowered = lowerExpr(arg)
+                    val (fn, ty) = printTarget(arg.type)
+                    builder.emit(LowCall(null, LowFuncRef(fn, ty), listOf(lowered)))
+                    return LowUnitValue
+                }
+
+                "len" -> {
+                    val lowered = lowerExpr(args.single())
+                    val result = builder.temp(LowI32)
+                    builder.emit(
+                        LowCall(result, LowFuncRef("rt_len", LowFunc(listOf(LowPtr(null)), LowI32)), listOf(lowered)),
+                    )
+                    return result
+                }
+
+                "array" -> {
+                    val lowered = lowerExpr(args.single())
+                    val result = builder.temp(LowPtr(LowI32))
+                    builder.emit(
+                        LowCall(result, LowFuncRef("rt_new_i32_array", LowFunc(listOf(LowI32), LowPtr(LowI32))), listOf(lowered)),
+                    )
+                    return result
+                }
+
+                else -> error("CoreToLow: 内建 $name 下降未实现")
+            }
+        }
+
+        private fun printTarget(ty: SemaType): Pair<String, LowFunc> = when (ty) {
+            SemaType.I32, SemaType.U8 -> "rt_print_i32" to LowFunc(listOf(LowI32), null)
+            SemaType.I64 -> "rt_print_i64" to LowFunc(listOf(LowI64), null)
+            SemaType.F64 -> "rt_print_f64" to LowFunc(listOf(LowF64), null)
+            SemaType.Bool -> "rt_print_bool" to LowFunc(listOf(LowI32), null)
+            SemaType.Char -> "rt_print_char" to LowFunc(listOf(LowI32), null)
+            SemaType.Str -> "rt_print_str" to LowFunc(listOf(LowPtr(null)), null)
+            SemaType.Name -> "rt_print_cstr" to LowFunc(listOf(LowPtr(null)), null)
+            else -> error("CoreToLow: print 不支持 ${ty}")
+        }
+
+        /** 字符串字面量：字节进只读全局，求值时经 rt_new_str 构造托管对象。 */
+        private fun lowerStringLit(expr: CoreStringLit): LowValue {
+            val globalName = stringGlobals.getOrPut(expr.value) { ".str.${stringCounter++}" }
+            val byteLen = expr.value.encodeToByteArray().size
+            val result = builder.temp(LowPtr(null))
+            builder.emit(
+                LowCall(
+                    result,
+                    LowFuncRef("rt_new_str", LowFunc(listOf(LowPtr(null), LowI32), LowPtr(null))),
+                    listOf(LowGlobalRef(globalName, LowPtr(null)), LowConstInt(byteLen.toLong(), LowI32)),
+                ),
+            )
+            return result
+        }
+
+        /** 数值转换；同宽同型直接透传。u8 无符号，其余整数有符号。 */
+        private fun lowerCast(expr: CoreCastExpr): LowValue {
+            val inner = lowerExpr(expr.inner)
+            val from = lowTypeOf(expr.inner.type)
+            val to = lowTypeOf(expr.type)
+            if (from == to) return inner
+            val kind = when {
+                from is LowInt && to is LowInt ->
+                    if (from.width < to.width) {
+                        if (expr.inner.type == SemaType.U8) LowCastKind.ZExt else LowCastKind.SExt
+                    } else {
+                        LowCastKind.Trunc
+                    }
+
+                from is LowInt && to is LowFloat ->
+                    if (expr.inner.type == SemaType.U8) LowCastKind.UIToFP else LowCastKind.SIToFP
+
+                from is LowFloat && to is LowInt ->
+                    if (expr.type == SemaType.U8) LowCastKind.FPToUI else LowCastKind.FPToSI
+
+                else -> error("CoreToLow: 不支持的转换 ${expr.inner.type} -> ${expr.type}")
+            }
+            val result = builder.temp(to)
+            builder.emit(LowCast(result, inner, to, kind))
+            return result
         }
 
         /** tag 读取：Result 读结构体字段 0；flat variant（含表 enum）的值本身就是 tag，直接透传。 */
@@ -709,7 +845,9 @@ class CoreToLow {
         SemaType.Name -> LowPtr(null)
         SemaType.ArrayI32 -> LowPtr(LowI32)
         is SemaType.Or -> LowResult(lowTypeOf(type.ok), lowTypeOf(type.err))
-        is SemaType.Fun, is SemaType.Variant, is SemaType.Mark, SemaType.Error -> LowPtr(null)
+        is SemaType.Fun, is SemaType.Mark, SemaType.Error -> LowPtr(null)
+        // flat variant（含表 enum）是行号；boxed 表示待定案。
+        is SemaType.Variant -> if (type.name in flatVariants) LowI32 else LowPtr(null)
         is SemaType.Struct -> structTypes[type.name]?.let { LowPtr(it) } ?: LowPtr(null)
     }
 

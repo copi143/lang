@@ -3,11 +3,15 @@ package lang
 import lang.low.CoreToLow
 import lang.low.LowAlloca
 import lang.low.LowBin
+import lang.low.LowCall
 import lang.low.LowCondBr
 import lang.low.LowConstInt
+import lang.low.LowConstString
+import lang.low.LowFuncRef
 import lang.low.LowGep
 import lang.low.LowI1
 import lang.low.LowI32
+import lang.low.LowI64
 import lang.low.LowInt
 import lang.low.LowLoad
 import lang.low.LowResult
@@ -214,5 +218,104 @@ class LowAstTest {
         val mask = LowVector(LowI1, 4)
         assertEquals(LowI1, mask.elem)
         assertEquals(4, mask.lanes)
+    }
+
+    @Test
+    fun builtinsLowerToRuntimeCalls() {
+        val core = Compiler().lowerToCore(
+            """
+            act main -> i32 {
+                print(41 + 1)
+                val a = array(4)
+                print(len(a))
+                print("hi")
+                return 0
+            }
+            """.trimIndent(),
+        )
+
+        val low = CoreToLow().lower(core)
+        val main = low.functions.single { it.name == "main" }
+        val calls = main.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
+        // print(i32) -> rt_print_i32；array -> rt_new_i32_array；len -> rt_len；字符串 -> rt_new_str + rt_print_str。
+        assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_print_i32" })
+        assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_new_i32_array" })
+        assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_len" })
+        assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_new_str" })
+        assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_print_str" })
+        // 字符串字节进全局。
+        assertEquals(1, low.globals.size)
+        assertIs<LowConstString>(low.globals.single().init)
+    }
+
+    @Test
+    fun shortCircuitLowerToBlocks() {
+        val core = Compiler().lowerToCore(
+            """
+            fun f(a: i32, b: i32) -> bool {
+                return a > 0 && b > 0
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+
+        val low = CoreToLow().lower(core)
+        val f = low.functions.single { it.name == "f" }
+        // && 产生：短路槽 + 左侧 CondBr + 右侧求值块 + 合并块（label 带编号后缀）。
+        assertTrue(f.blocks.any { it.label.contains("and.right") })
+        assertTrue(f.blocks.any { it.label.contains("short.end") })
+        assertTrue(f.blocks.count { it.terminator is LowCondBr } >= 1)
+    }
+
+    @Test
+    fun castLowersToLowCast() {
+        val core = Compiler().lowerToCore(
+            """
+            fun f(n: i32) -> i64 {
+                return n as i64
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+
+        val low = CoreToLow().lower(core)
+        val f = low.functions.single { it.name == "f" }
+        val cast = f.blocks.flatMap { it.instructions }.filterIsInstance<lang.low.LowCast>().single()
+        assertEquals(lang.low.LowCastKind.SExt, cast.kind)
+        assertEquals(LowI64, cast.to)
+    }
+
+    @Test
+    fun flatVariantValueLowersToTagConstant() {
+        val core = Compiler().lowerToCore(
+            """
+            enum E {
+              [name: enum, code: i32],
+              [A, 1],
+              [B, 2]
+            }
+
+            fun tagOf(e: E) -> i32 {
+                return match e {
+                    A => 10
+                    B => 20
+                }
+            }
+
+            act main -> i32 {
+                val x = tagOf(B)
+                return x
+            }
+            """.trimIndent(),
+        )
+
+        val low = CoreToLow().lower(core)
+        val main = low.functions.single { it.name == "main" }
+        val call = main.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>().first()
+        // B 的实参是行号常量 1。
+        val arg = call.args.single()
+        val const = assertIs<lang.low.LowConstInt>(arg)
+        assertEquals(1L, const.value)
+        assertEquals(LowI32, const.type)
     }
 }

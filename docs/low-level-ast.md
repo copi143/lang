@@ -13,10 +13,15 @@
   - 字段和 `[]i32` 下标 -> `LowGep` + `LowLoad` / `LowStore`；
   - 当前具名函数的 `CoreExitStmt(Success)` -> `LowReturn`；
   - `Result` 用 `LowResult(ok, err)` 表示，`fail` -> 构造 err 结果后 `LowReturn`；
-  - Result 读取侧：`CoreTagExpr` / `CorePayloadExpr` -> `LowGep` + `LowLoad`（`or` / `match` 的产物）；`CoreResultExpr`（`Result::ok` / `err`）-> 复用 `buildResult` 构造；flat variant（含表 enum）的 tag 直接用值本身；同类型 Result 的 `return`（`wrap` 透传）直接返回。
-- `test/LowAstTest.kt`：验证签名映射、帧 id、基本块下降、字段 / 下标、`fail` / Result、tag / 载荷读取、构造与透传、向量类型。
+  - Result 读取侧：`CoreTagExpr` / `CorePayloadExpr` -> `LowGep` + `LowLoad`（`or` / `match` 的产物）；`CoreResultExpr`（`Result::ok` / `err`）-> 复用 `buildResult` 构造；flat variant（含表 enum）的 tag 直接用值本身；同类型 Result 的 `return`（`wrap` 透传）直接返回；
+  - `&&` / `||` -> 短路基本块（结果经 alloca 槽跨块）；
+  - `CoreCastExpr` -> `LowCast`（`SExt` / `ZExt` / `Trunc` / `SIToFP` / `UIToFP` / `FPToSI` / `FPToUI`，u8 无符号其余有符号）；
+  - `CoreStringLit` -> 字节进只读全局（`LowGlobal` + `LowConstString`，经 `LowGlobalRef` 引用），求值时调 `rt_new_str` 构造托管对象；
+  - flat variant 值（含表 enum 行）-> 行号常量 `LowConstInt`；
+  - 内建 `print` / `len` / `array` -> 运行时函数调用（`rt_print_i32` / `i64` / `f64` / `bool` / `char` / `str` / `cstr`、`rt_len`、`rt_new_i32_array`）；void 调用（如 `print`）照常求值副作用。
+- `test/LowAstTest.kt`：验证签名映射、帧 id、基本块下降、字段 / 下标、`fail` / Result、tag / 载荷读取、构造与透传、内建运行时调用、短路块、cast、flat variant 常量、向量类型。
 
-暂未实现：lambda / 闭包转换、非局部退出、`for` 的 Low 层表示（当前已由 LowerFor 下降成 `while`）、`&&` / `||`、内建函数的运行时调用、非 `[]i32` 数组、boxed variant 的 tag / 载荷（待 enum 表示定案）、向量下降、Low -> LLVM。
+暂未实现：lambda / 闭包转换、非局部退出、`for` 的 Low 层表示（当前已由 LowerFor 下降成 `while`）、`CoreNewExpr`（分配策略随所有权下降定案）、boxed variant 的 tag / 载荷与构造调用（待 enum 表示定案）、其余内建（`codepoint` / `chr` / `str` / `is_ascii` / `bytes`）、非 `[]i32` 数组、向量下降、Low -> LLVM。
 
 ## 目标
 

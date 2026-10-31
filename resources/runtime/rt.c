@@ -430,6 +430,12 @@ void rt_print_cstr(const char *s) {
     fputc('\n', stdout);
 }
 
+/* 标量 print 包装：Low 层内建下降的目标，避免在 IR 层引入 printf 可变参数。 */
+void rt_print_i32(int32_t v) { printf("%d\n", v); }
+void rt_print_i64(int64_t v) { printf("%lld\n", (long long)v); }
+void rt_print_f64(double v) { printf("%g\n", v); }
+void rt_print_bool(int32_t v) { fputs(v ? "1\n" : "0\n", stdout); }
+
 Obj *rt_new_closure(void (*fn)(void), void *env, void (*drop_env)(void *)) {
     Obj *o = rt_alloc(4, (int32_t)sizeof(Closure), RT_CLOSURE);
     Closure *c = (Closure *)o->payload;

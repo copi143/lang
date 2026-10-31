@@ -127,6 +127,12 @@ data class LowConstNull(val type: LowType) : LowValue
 /** 直接函数引用；用于 LowCall 的 callee。 */
 data class LowFuncRef(val name: String, val type: LowFunc) : LowValue
 
+/** 全局变量引用；字符串字节全局等。 */
+data class LowGlobalRef(val name: String, val type: LowType) : LowValue
+
+/** 全局字符串字节；仅用作 LowGlobal.init。 */
+data class LowConstString(val value: String) : LowValue
+
 data object LowUnitValue : LowValue
 
 // ------------------------------------------------------------ instructions
