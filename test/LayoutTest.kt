@@ -126,7 +126,7 @@ class LayoutTest : LangTest() {
     }
 
     @Test
-    fun flatEnumIsInt() {
+    fun flatVariantIsInt() {
         val src = """
             variant Op { add, sub }
             variant Err { boom }
@@ -150,7 +150,7 @@ class LayoutTest : LangTest() {
     }
 
     @Test
-    fun payloadEnumStaysBoxed() {
+    fun payloadVariantStaysBoxed() {
         val src = """
             variant Val { none, some(i32) }
             fun get(v: Val) -> i32 {

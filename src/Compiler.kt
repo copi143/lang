@@ -16,7 +16,7 @@ class Compiler {
     private class PreparedCore(
         val program: lang.ast.Program,
         val flat: Set<String>,
-        val flatEnums: Set<String>,
+        val flatVariants: Set<String>,
     )
 
     /** Core 路径只需要声明级布局；LastUse/Uniq/FailOrder 都在 Core 上分析。 */
@@ -27,13 +27,13 @@ class Compiler {
         Check(diagnostics).check(program)
         diagnostics.check()
         val layout = Layout(program)
-        return PreparedCore(program, layout.flat, layout.flatEnums)
+        return PreparedCore(program, layout.flat, layout.flatVariants)
     }
 
     /** 去糖并检查 Core AST，供后端和 Core 结构测试使用。 */
     fun lowerToCore(source: String, fileName: String = "<src>"): CoreProgram {
         val p = prepareCore(source, fileName)
-        var core = Desugar(p.program, p.flat, p.flatEnums).lower()
+        var core = Desugar(p.program, p.flat, p.flatVariants).lower()
         core = LowerFor(core).lower()
         core = Anf(core).lower()
         core = LowerIf(core).lower()

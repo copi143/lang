@@ -633,7 +633,7 @@ class CoreToLow {
         SemaType.Str -> LowPtr(null)
         SemaType.ArrayI32 -> LowPtr(LowI32)
         is SemaType.Or -> LowResult(lowTypeOf(type.ok), lowTypeOf(type.err))
-        is SemaType.Fun, is SemaType.Enum, is SemaType.Mark, SemaType.Error -> LowPtr(null)
+        is SemaType.Fun, is SemaType.Variant, is SemaType.Mark, SemaType.Error -> LowPtr(null)
         is SemaType.Struct -> structTypes[type.name]?.let { LowPtr(it) } ?: LowPtr(null)
     }
 

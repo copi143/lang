@@ -3,7 +3,7 @@ grammar Lang;
 @header { package lang.parse; }
 
 /*
- * 第一版编译器实现子集：fun/act、val/var/mut、struct/enum、if/for、T or E。
+ * 第一版编译器实现子集：fun/act、val/var/mut、struct/variant、if/for、T or E。
  * 完整语义见仓库根目录 example.g4。
  */
 
@@ -15,7 +15,7 @@ decl
     | funDecl
     | actDecl
     | structDecl
-    | enumDecl
+    | variantTypeDecl
     | markDecl
     ;
 
@@ -45,7 +45,7 @@ structDecl: STRUCT NAME genericParams? '{' field* '}';
 field: NAME ':' type;
 
 // tagged union；源码关键字为 variant（原 enum），数据表形式的 enum 见 docs/enum-table.md。
-enumDecl: (VARIANT | ENUM) NAME genericParams? '{' (variant (',' variant)* ','?)? '}';
+variantTypeDecl: (VARIANT | ENUM) NAME genericParams? '{' (variant (',' variant)* ','?)? '}';
 variant: NAME ('(' type ')')?;
 
 type: typePrimary (OR typePrimary)?;

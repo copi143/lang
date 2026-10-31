@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 /** match 下降成 CoreMultiBranch，并生成 tag/载荷绑定。 */
 class MatchLowerTest {
     @Test
-    fun flatEnumMatchBecomesMultiBranch() {
+    fun flatVariantMatchBecomesMultiBranch() {
         val core = Compiler().lowerToCore(
             """
             variant Op { add, sub }

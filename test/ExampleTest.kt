@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 /** examples/ 下全部示例的端到端运行结果。 */
 class ExampleTest : LangTest() {
     @Test
-    fun fibForEnumMatchDefConst() {
+    fun fibForVariantMatchDefConst() {
         val out = runProgram(java.io.File("examples/rich.lang").readText())
         assertEquals("45\n55\n7\n0\n1\n", out)
     }

@@ -13,7 +13,7 @@ data class CoreProgram(
     val decls: List<Decl>,
     val functions: List<CoreFunction>,
     val flat: Set<String> = emptySet(),
-    val flatEnums: Set<String> = emptySet(),
+    val flatVariants: Set<String> = emptySet(),
 )
 
 data class CoreFunction(
@@ -196,10 +196,10 @@ data class CoreTagExpr(
     override val span: Span,
 ) : CoreExpr()
 
-/** 模式匹配的载荷：Result 取 ok/err 字段，boxed enum 取运行时字段。owned=false 绑定使用。 */
+/** 模式匹配的载荷：Result 取 ok/err 字段，boxed variant 取运行时字段。owned=false 绑定使用。 */
 data class CorePayloadExpr(
     val value: CoreExpr,
-    /** Result: true=ok, false=err；enum: null。 */
+    /** Result: true=ok, false=err；variant: null。 */
     val ok: Boolean?,
     override val type: SemaType,
     override val span: Span,

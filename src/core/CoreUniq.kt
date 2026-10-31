@@ -57,7 +57,7 @@ class CoreUniq(private val program: CoreProgram) {
     )
 
     private val funDecls = program.functions.associateBy { it.decl.name }
-    private val variantNames = program.decls.filterIsInstance<EnumDecl>()
+    private val variantNames = program.decls.filterIsInstance<VariantTypeDecl>()
         .flatMap { it.variants.map { v -> v.name } }.toSet()
     private val markNames = program.decls.filterIsInstance<MarkDecl>().map { it.name }.toSet()
     private val scopes = ArrayDeque<MutableMap<String, State>>()

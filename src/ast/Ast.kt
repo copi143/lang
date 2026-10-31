@@ -55,7 +55,7 @@ data class FieldDecl(
     override val span: Span,
 ) : Node
 
-data class EnumDecl(
+data class VariantTypeDecl(
     override val name: String,
     val variants: List<VariantDecl>,
     override val span: Span,
@@ -246,7 +246,7 @@ sealed interface SemaType {
     data object Str : SemaType
     data class Mark(val name: String) : SemaType
     data class Struct(val name: String) : SemaType
-    data class Enum(val name: String) : SemaType
+    data class Variant(val name: String) : SemaType
     data class Or(val ok: SemaType, val err: SemaType) : SemaType
     data class Fun(
         val params: List<SemaType>, val ret: SemaType, val color: Color,
@@ -320,11 +320,11 @@ data class BuiltinSymbol(
     override val type: SemaType.Fun,
 ) : Symbol
 
-data class EnumSymbol(
+data class VariantTypeSymbol(
     override val name: String,
     val variants: List<VariantSymbol>,
 ) : Symbol {
-    override val type: SemaType = SemaType.Enum(name)
+    override val type: SemaType = SemaType.Variant(name)
 }
 
 data class MarkSymbol(
@@ -335,9 +335,9 @@ data class MarkSymbol(
 
 data class VariantSymbol(
     override val name: String,
-    val enumName: String,
+    val variantTypeName: String,
     val tag: Int,
     val payload: SemaType?,
 ) : Symbol {
-    override val type: SemaType = SemaType.Enum(enumName)
+    override val type: SemaType = SemaType.Variant(variantTypeName)
 }

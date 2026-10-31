@@ -23,7 +23,7 @@ class LowerMatch(private val program: CoreProgram) {
     private var counter = 0
 
     private val variantTags: Map<String, Int> =
-        program.decls.filterIsInstance<EnumDecl>()
+        program.decls.filterIsInstance<VariantTypeDecl>()
             .flatMap { it.variants.mapIndexed { index, variant -> variant.name to index } }
             .toMap()
 

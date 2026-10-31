@@ -11,7 +11,7 @@ import kotlin.text.startsWith
 
 class Check(private val diagnostics: DiagnosticBag) {
     private val structs = mutableMapOf<String, StructSymbol>()
-    private val enums = mutableMapOf<String, EnumSymbol>()
+    private val variantTypes = mutableMapOf<String, VariantTypeSymbol>()
     private val marks = mutableMapOf<String, MarkSymbol>()
     private val variants = mutableMapOf<String, VariantSymbol>()
     private val functions = mutableMapOf<String, Symbol>()
@@ -105,14 +105,14 @@ class Check(private val diagnostics: DiagnosticBag) {
                 }
 
                 is MarkDecl -> {
-                    if (decl.name in marks || decl.name in structs || decl.name in enums) {
+                    if (decl.name in marks || decl.name in structs || decl.name in variantTypes) {
                         diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
                     }
                     marks[decl.name] = MarkSymbol(decl.name)
                 }
 
-                is EnumDecl -> {
-                    if (decl.name in enums || decl.name in structs || decl.name in marks) {
+                is VariantTypeDecl -> {
+                    if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
                         diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
                     }
                     val vs = decl.variants.mapIndexed { i, v ->
@@ -123,7 +123,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                         }
                         VariantSymbol(v.name, decl.name, i, payload).also { variants[v.name] = it }
                     }
-                    enums[decl.name] = EnumSymbol(decl.name, vs)
+                    variantTypes[decl.name] = VariantTypeSymbol(decl.name, vs)
                 }
 
                 is UseDecl -> diagnostics.error(Category.Syntax, decl.span, "use 未展开")
@@ -852,7 +852,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 else {
                     if (l != r) expect(expr.right.span, l, r)
                     when (l) {
-                        SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64, SemaType.Bool, SemaType.Char, SemaType.ArrayI32, SemaType.Str, is SemaType.Struct, is SemaType.Enum -> SemaType.Bool
+                        SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64, SemaType.Bool, SemaType.Char, SemaType.ArrayI32, SemaType.Str, is SemaType.Struct, is SemaType.Variant -> SemaType.Bool
 
                         else -> {
                             diagnostics.error(Category.Type, expr.span, "该类型不能用 == 比较内容")
@@ -1016,7 +1016,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             return SemaType.Error
         }
         expect(args[0].span, sym.payload, expr(args[0]))
-        return SemaType.Enum(sym.enumName)
+        return SemaType.Variant(sym.variantTypeName)
     }
 
     private fun directCall(
@@ -1223,7 +1223,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             }
 
             ast.name in structs -> SemaType.Struct(ast.name)
-            ast.name in enums -> SemaType.Enum(ast.name)
+            ast.name in variantTypes -> SemaType.Variant(ast.name)
             ast.name in marks -> SemaType.Mark(ast.name)
             else -> {
                 diagnostics.error(Category.Name, ast.span, "未知类型 ${ast.name}")
@@ -1455,7 +1455,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             is NamePattern -> {
                 val v = variants[pattern.name]
                 if (v != null) {
-                    expect(pattern.span, SemaType.Enum(v.enumName), scrut)
+                    expect(pattern.span, SemaType.Variant(v.variantTypeName), scrut)
                     if (pattern.inner != null) {
                         if (v.payload == null) diagnostics.error(Category.Name, pattern.span, "${v.name} 没有载荷")
                         else bindPattern(pattern.inner, v.payload)
@@ -1513,7 +1513,7 @@ class Check(private val diagnostics: DiagnosticBag) {
     }
 
     private fun checkAlias(dst: BindKind, value: Expr, span: Span) {
-        if (value.type !is SemaType.Struct && value.type !is SemaType.Enum && value.type != SemaType.ArrayI32 && value.type != SemaType.Str) return
+        if (value.type !is SemaType.Struct && value.type !is SemaType.Variant && value.type != SemaType.ArrayI32 && value.type != SemaType.Str) return
         val src = sourceKind(value) ?: return
         if (dst == BindKind.Mut && src != BindKind.Mut) {
             diagnostics.error(Category.Alias, span, "不能把 COW 引用变成 mut")
@@ -1596,7 +1596,7 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     private fun lookupQuiet(name: String): Symbol? {
         for (scope in scopes.asReversed()) scope[name]?.let { return it }
-        return functions[name] ?: constants[name] ?: variants[name] ?: marks[name] ?: structs[name] ?: enums[name]
+        return functions[name] ?: constants[name] ?: variants[name] ?: marks[name] ?: structs[name] ?: variantTypes[name]
     }
 
     /** 同时返回找到符号的作用域层数（0 = 最外层）；用于识别 lambda 捕获。 */
@@ -1610,7 +1610,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         variants[name]?.let { return it to -1 }
         marks[name]?.let { return it to -1 }
         structs[name]?.let { return it to -1 }
-        enums[name]?.let { return it to -1 }
+        variantTypes[name]?.let { return it to -1 }
         diagnostics.error(Category.Name, span, "未定义的名字 $name")
         return null
     }

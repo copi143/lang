@@ -86,7 +86,7 @@ class LlvmSemanticsTest {
     }
 
     @Test
-    fun payloadEnumMatch() {
+    fun payloadVariantMatch() {
         runs(
             """
             variant Val { none, some(i32) }

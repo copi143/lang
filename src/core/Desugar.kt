@@ -16,7 +16,7 @@ import lang.ast.*
 class Desugar(
     private val program: Program,
     private val flat: Set<String>,
-    private val flatEnums: Set<String>,
+    private val flatVariants: Set<String>,
 ) {
     private var nextFrameId = 0
 
@@ -34,7 +34,7 @@ class Desugar(
             decls = program.decls.filterNot { it is FunDecl },
             functions = functions,
             flat = flat,
-            flatEnums = flatEnums,
+            flatVariants = flatVariants,
         )
     }
 

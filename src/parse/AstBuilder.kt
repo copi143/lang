@@ -32,7 +32,7 @@ class AstBuilder {
         )
 
         ctx.structDecl() != null -> struct(ctx.structDecl())
-        ctx.enumDecl() != null -> enumDecl(ctx.enumDecl())
+        ctx.variantTypeDecl() != null -> variantTypeDecl(ctx.variantTypeDecl())
         ctx.markDecl() != null -> MarkDecl(ctx.markDecl().NAME().text, span(ctx.markDecl()))
         else -> UnsupportedDecl("<unknown>", "未知声明", span(ctx))
     }
@@ -85,14 +85,14 @@ class AstBuilder {
         )
     }
 
-    private fun enumDecl(ctx: LangParser.EnumDeclContext): Decl {
+    private fun variantTypeDecl(ctx: LangParser.VariantTypeDeclContext): Decl {
         if (ctx.ENUM() != null) {
             return UnsupportedDecl(ctx.NAME().text, "enum 已改名为 variant", span(ctx))
         }
         if (ctx.genericParams() != null) {
             return UnsupportedDecl(ctx.NAME().text, "泛型第一版未实现", span(ctx))
         }
-        return EnumDecl(
+        return VariantTypeDecl(
             name = ctx.NAME().text,
             variants = ctx.variant().map {
                 VariantDecl(it.NAME().text, it.type()?.let { t -> type(t) }, span(it))

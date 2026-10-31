@@ -111,7 +111,7 @@ import lang.core.CoreZeroExpr as ZeroExpr
  */
 class LlvmEmitter(private val program: CoreProgram) {
     private val flat = program.flat
-    private val flatEnums = program.flatEnums
+    private val flatVariants = program.flatVariants
 
     private enum class Repr { I32, I64, U8, F64, Bool, Char, Obj, Unit, Res, Flat }
 
@@ -186,8 +186,8 @@ class LlvmEmitter(private val program: CoreProgram) {
 
     private val structFields = linkedMapOf<String, List<Pair<String, Repr>>>()
     private val structIds = mutableMapOf<String, Int>()
-    private val enumNames = mutableSetOf<String>()
-    private val enumNFields = mutableMapOf<String, Int>()
+    private val variantTypeNames = mutableSetOf<String>()
+    private val variantNFields = mutableMapOf<String, Int>()
     private val variantInfo = mutableMapOf<String, Triple<String, Int, Boolean>>()
     private val constI32 = mutableMapOf<String, Long>()
     private val funDecls = mutableMapOf<String, FunDecl>()
@@ -273,10 +273,10 @@ class LlvmEmitter(private val program: CoreProgram) {
                     structIds[decl.name] = id++
                 }
 
-                is EnumDecl -> {
+                is VariantTypeDecl -> {
                     val n = if (decl.variants.any { it.payload != null }) 2 else 1
-                    enumNames += decl.name
-                    enumNFields[decl.name] = n
+                    variantTypeNames += decl.name
+                    variantNFields[decl.name] = n
                     structIds[decl.name] = id++
                     decl.variants.forEachIndexed { i, v ->
                         variantInfo[v.name] = Triple(decl.name, i, v.payload != null)
@@ -596,7 +596,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         SemaType.Unit, is SemaType.Mark, SemaType.Error -> m.i32
         is SemaType.Or -> resultType(ty)
         is SemaType.Struct -> if (ty.name in flat) flatStructTypes[ty.name]!! else m.ptr
-        is SemaType.Enum -> if (ty.name in flatEnums) m.i32 else m.ptr
+        is SemaType.Variant -> if (ty.name in flatVariants) m.i32 else m.ptr
         is SemaType.Fun, SemaType.Str, SemaType.ArrayI32 -> m.ptr
     }
 
@@ -639,7 +639,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         SemaType.Unit, is SemaType.Mark, SemaType.Error -> Repr.Unit
         is SemaType.Or -> Repr.Res
         is SemaType.Struct -> if (ty.name in flat) Repr.Flat else Repr.Obj
-        is SemaType.Enum -> if (ty.name in flatEnums) Repr.I32 else Repr.Obj
+        is SemaType.Variant -> if (ty.name in flatVariants) Repr.I32 else Repr.Obj
         is SemaType.Fun -> Repr.Obj
         SemaType.ArrayI32, SemaType.Str -> Repr.Obj
     }
@@ -667,7 +667,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         is NamedType if ast.name == "string" -> Repr.Obj
         is NamedType if ast.name in markNames -> Repr.Unit
         is NamedType if ast.name in flat -> Repr.Flat
-        is NamedType if ast.name in flatEnums -> Repr.I32
+        is NamedType if ast.name in flatVariants -> Repr.I32
         else -> Repr.Obj
     }
 
@@ -707,7 +707,7 @@ class LlvmEmitter(private val program: CoreProgram) {
             "string" -> SemaType.Str
             "i32" -> SemaType.I32
             in structFields.keys -> SemaType.Struct(ast.name)
-            in enumNames -> SemaType.Enum(ast.name)
+            in variantTypeNames -> SemaType.Variant(ast.name)
             in markNames -> SemaType.Mark(ast.name)
             else -> SemaType.Unit
         }
@@ -1424,7 +1424,7 @@ class LlvmEmitter(private val program: CoreProgram) {
             val ty = expr.value.type
             val tag = when {
                 ty is SemaType.Or -> m.extractValue(v.value, 0, "tag")
-                ty is SemaType.Enum && ty.name !in flatEnums ->
+                ty is SemaType.Variant && ty.name !in flatVariants ->
                     m.call(
                         m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
                         runtime!!.i32Field,
@@ -1442,7 +1442,7 @@ class LlvmEmitter(private val program: CoreProgram) {
             val ty = expr.value.type
             val payload = when {
                 ty is SemaType.Or -> m.extractValue(v.value, if (expr.ok == true) 1 else 2, "payload")
-                ty is SemaType.Enum && ty.name !in flatEnums ->
+                ty is SemaType.Variant && ty.name !in flatVariants ->
                     m.call(
                         m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
                         runtime!!.i32Field,
@@ -1715,11 +1715,11 @@ class LlvmEmitter(private val program: CoreProgram) {
                 }
             }
 
-            is SemaType.Enum -> {
-                if (ty.name in flatEnums) {
+            is SemaType.Variant -> {
+                if (ty.name in flatVariants) {
                     m.icmp(LlvmPred.IntEq, l.value, r.value, "eq")
                 } else {
-                    val n = enumNFields[ty.name]!!
+                    val n = variantNFields[ty.name]!!
                     val lt = m.call(
                         m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
                         runtime!!.i32Field,
@@ -1838,7 +1838,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         val scrutTy = expr.scrutinee.type
         val tag = when {
             resultScrut != null -> m.extractValue(scrutVal, 0, "tag")
-            scrutTy is SemaType.Enum && scrutTy.name !in flatEnums ->
+            scrutTy is SemaType.Variant && scrutTy.name !in flatVariants ->
                 m.call(
                     m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
                     runtime!!.i32Field,
@@ -2001,15 +2001,15 @@ class LlvmEmitter(private val program: CoreProgram) {
         return V(obj, Repr.Obj, true, SemaType.Struct(expr.typeName))
     }
 
-    private fun emitVariant(enumName: String, tag: Int, payload: V?): V {
-        if (payload == null && enumName in flatEnums) return V(
+    private fun emitVariant(variantTypeName: String, tag: Int, payload: V?): V {
+        if (payload == null && variantTypeName in flatVariants) return V(
             m.constInt(m.i32, tag.toLong()),
             Repr.I32,
             false,
-            SemaType.Enum(enumName)
+            SemaType.Variant(variantTypeName)
         )
-        val n = enumNFields.getValue(enumName)
-        val id = structIds.getValue(enumName)
+        val n = variantNFields.getValue(variantTypeName)
+        val id = structIds.getValue(variantTypeName)
         val obj = m.call(
             m.typeFunction(m.ptr, listOf(m.i32, m.i32)),
             runtime!!.newRecord,
@@ -2028,7 +2028,7 @@ class LlvmEmitter(private val program: CoreProgram) {
                 listOf(obj, m.constInt(m.i32, 1), payload.value)
             )
         }
-        return V(obj, Repr.Obj, true, SemaType.Enum(enumName))
+        return V(obj, Repr.Obj, true, SemaType.Variant(variantTypeName))
     }
 
     private fun emitClosure(info: LambdaInfo): V {
@@ -2716,8 +2716,8 @@ class LlvmEmitter(private val program: CoreProgram) {
                 m.ret(m.constInt(m.i32, 0))
             }
 
-            SemaType.Str, SemaType.ArrayI32, is SemaType.Fun, is SemaType.Enum -> {
-                if (ty is SemaType.Enum && ty.name in flatEnums) {
+            SemaType.Str, SemaType.ArrayI32, is SemaType.Fun, is SemaType.Variant -> {
+                if (ty is SemaType.Variant && ty.name in flatVariants) {
                     m.ret(r)
                 } else {
                     releaseValue(r, ty)
