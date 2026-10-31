@@ -20,10 +20,11 @@
   - flat variant 值（含表 enum 行）-> 行号常量 `LowConstInt`；
   - 内建 `print` / `len` / `array` -> 运行时函数调用（`rt_print_i32` / `i64` / `f64` / `bool` / `char` / `str` / `cstr`、`rt_len`、`rt_new_i32_array`）；void 调用（如 `print`）照常求值副作用；
   - 所有权基线（P2 第一阶段）：owned 对象绑定按值语义接管（borrow 拷贝走 `LowRetain`，`CoreLastUse` 的 move 位点直接转移并清空源槽）；块正常结束逆序 `LowRelease`，`return` / `fail` 退出路径释放全部活跃帧后恢复词法帧（双路径各释放一次，计数平衡）；`break` 释放循环体内绑定；对象赋值先释放旧值再接管新值；owned 临时实参（构造 / 调用结果）在调用后释放；Result 构造接管载荷（owned 转移 / borrow 的对象载荷 retain 一份）。
+  - 所有权进阶（P2 第二阶段）：`CoreNewExpr` -> `rt_new_record` / `rt_new_mixed` + 槽写入（字段按值语义接管）；struct 与数组访问切换到运行时 ABI（`rt_slot_i32` / `rt_slot_obj` / `rt_i32_field` / `rt_i32_at`，边界检查内建）；变异点（下标 / 字段写）按需 `LowCow` 并写回绑定槽，`CoreUniq` 的 skip 命中时跳过（唯一引用免复制）；move 的接收者（字段 / 下标读取）用毕即释放；Result 绑定登记进作用域帧，块结束按 tag 分支释放有效载荷（三块），borrow Result 透传返回时拷贝载荷——`or` / `match` 链的引用计数闭合。
 - `src/low/LowCheck.kt`：Low 模块验证器——块与标签完整性、跳转参数个数、SSA 唯一定义与 use 有定义、指令操作数类型一致（`LowPtr(null)` 为指针通配）、返回值与签名一致；指令与终结符遍历穷尽 `when`（新增节点由编译器强制补验证）。支配树与所有权配对检查随后续阶段补充。`LowAstTest` 的全部正向用例在下降后立即过验证。
-- `test/LowAstTest.kt`：验证签名映射、帧 id、基本块下降、字段 / 下标、`fail` / Result、tag / 载荷读取、构造与透传、内建运行时调用、短路块、cast、flat variant 常量、向量类型；`test/LowCheckTest.kt` 覆盖非法结构的拒绝；`test/LowOwnershipTest.kt` 覆盖所有权基线路径。
+- `test/LowAstTest.kt`：验证签名映射、帧 id、基本块下降、运行时槽访问、`fail` / Result、tag / 载荷读取、构造与透传、内建运行时调用、短路块、cast、flat variant 常量、向量类型；`test/LowCheckTest.kt` 覆盖非法结构的拒绝；`test/LowOwnershipTest.kt` 覆盖所有权路径（retain / move / 双路径释放、构造、COW 与 skip、Result 载荷闭合）。
 
-尚未实现（所有权后续）：`CoreNewExpr` 构造（分配策略）、COW 与 `CoreUniq` 的 skip / uniqueCalls、`var` / `mut` 参数写回、失败路径回滚、Result 自身的释放路径（当前构造接管载荷，Result 值释放为保守泄漏）。其他：lambda / 闭包转换、非局部退出、`for` 的 Low 层表示（当前已由 LowerFor 下降成 `while`）、boxed variant 的 tag / 载荷与构造调用（待 enum 表示定案）、其余内建（`codepoint` / `chr` / `str` / `is_ascii` / `bytes`）、非 `[]i32` 数组、向量下降、Low -> LLVM。
+尚未实现（所有权后续）：`var` / `mut` 参数写回与失败路径回滚（`CoreFailOrder`）、`CoreUniq` 的 uniqueCalls 调用特化。其他：lambda / 闭包转换、非局部退出、`for` 的 Low 层表示（当前已由 LowerFor 下降成 `while`）、boxed variant 的 tag / 载荷与构造调用（待 enum 表示定案）、其余内建（`codepoint` / `chr` / `str` / `is_ascii` / `bytes`）、非 `[]i32` 数组、向量下降、Low -> LLVM。
 
 ## 目标
 

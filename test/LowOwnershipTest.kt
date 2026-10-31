@@ -138,4 +138,83 @@ class LowOwnershipTest {
         // p 是借用（参数不能 move）：构造 err 载荷时 retain 一份。
         assertEquals(1, retains(f).size)
     }
+
+    @Test
+    fun structConstructionLowersToRuntimeRecord() {
+        val f = lower(
+            """
+            struct Box { n: i32 }
+            fun get(n: i32) -> i32 {
+                val b = Box { n: n }
+                return b.n
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        ).single { it.name == "get" }
+
+        val calls = f.blocks.flatMap { it.instructions }.filterIsInstance<lang.low.LowCall>().map { (it.callee as lang.low.LowFuncRef).name }
+        assertTrue("rt_new_record" in calls)
+        assertTrue("rt_set_slot_i32" in calls)
+        assertTrue("rt_i32_field" in calls)
+        // b.n 是末次使用：读取后立即释放 receiver，帧尾再释放（槽已空，安全）。
+        assertTrue(releases(f).isNotEmpty())
+    }
+
+    @Test
+    fun mutationPointCowsAndWritesBack() {
+        val f = lower(
+            """
+            fun f() -> i32 {
+                val a = array(2)
+                var b = a
+                b[0] = 1
+                return b[0] + a[0]
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        ).single { it.name == "f" }
+
+        val insts = f.blocks.flatMap { it.instructions }
+        // b = a 值语义拷贝（retain），变异点 COW 并写回绑定槽。
+        assertEquals(1, retains(f).size)
+        val cow = insts.filterIsInstance<lang.low.LowCow>().single()
+        assertTrue(insts.indexOf(cow) < insts.indexOfFirst { it is lang.low.LowCall && (it.callee as? lang.low.LowFuncRef)?.name == "rt_i32_put" })
+        assertTrue("rt_i32_put" in insts.filterIsInstance<lang.low.LowCall>().map { (it.callee as lang.low.LowFuncRef).name })
+    }
+
+    @Test
+    fun resultOrChainReleasesPayload() {
+        val f = lower(
+            """
+            fun g() -> i32 or string { fail "e" }
+            fun f() -> i32 {
+                val x = g() or -1
+                return x
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        ).single { it.name == "f" }
+
+        // or 的两个 Result 绑定（调用结果与 scrutinee）按 tag 分支释放有效载荷。
+        val releaseBlocks = f.blocks.filter { b -> b.instructions.any { it is LowRelease } }
+        assertTrue(releaseBlocks.isNotEmpty(), "应有按分支释放载荷的块")
+        assertTrue(releases(f).isNotEmpty())
+    }
+
+    @Test
+    fun skipAnalysisSkipsCow() {
+        val f = lower(
+            """
+            fun f() -> i32 {
+                var a = array(2)
+                a[0] = 1
+                return a[0]
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        ).single { it.name == "f" }
+
+        // a 唯一引用：CoreUniq 的 skip 命中，变异点不产生 COW。
+        assertTrue(f.blocks.flatMap { it.instructions }.none { it is lang.low.LowCow })
+    }
 }

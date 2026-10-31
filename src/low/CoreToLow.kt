@@ -45,6 +45,7 @@ import lang.core.CoreLValue
 import lang.core.CoreMultiBranch
 import lang.core.CoreNameExpr
 import lang.core.CoreNameLValue
+import lang.core.CoreNewExpr
 import lang.core.CoreProgram
 import lang.core.CorePayloadExpr
 import lang.core.CoreResultExpr
@@ -90,6 +91,7 @@ class CoreToLow {
     private var structFieldIndex: Map<String, Map<String, Int>> = emptyMap()
     private var flatVariants: Set<String> = emptySet()
     private var flatStructs: Set<String> = emptySet()
+    private var structIds: Map<String, Int> = emptyMap()
 
     /** 字符串字节全局（值 -> 全局名）；`LowModule.globals` 的内容来源之一。 */
     private val stringGlobals = linkedMapOf<String, String>()
@@ -103,6 +105,7 @@ class CoreToLow {
         flatVariants = program.flatVariants
         flatStructs = program.flat
         structDecls = program.decls.filterIsInstance<StructDecl>().associateBy { it.name }
+        structIds = structDecls.keys.mapIndexed { i, name -> name to i }.toMap()
         structTypes = structDecls.mapValues { (name, decl) ->
             LowStruct(name, decl.fields.map { fieldLowType(it.type) })
         }
@@ -147,10 +150,10 @@ class CoreToLow {
         private lateinit var sig: Sig
 
         /**
-         * owned 对象绑定的作用域栈；帧内按绑定序逆序释放。
+         * owned 绑定的作用域栈（对象与带载荷的 Result）；帧内按绑定序逆序释放。
          * 参数是借用（borrow ABI），不登记。
          */
-        private val ownedScopes = ArrayDeque<MutableList<Pair<String, LowType>>>()
+        private val ownedScopes = ArrayDeque<MutableList<Triple<String, LowType, SemaType>>>()
 
         fun run(sig: Sig): LowFunction {
             this.sig = sig
@@ -174,16 +177,89 @@ class CoreToLow {
             )
         }
 
-        /** 托管对象类型：进入 rc 世界的值。 */
+        /** 托管对象类型：进入 rc 世界的值。struct 一律走运行时对象（flat 布局优化属后端）。 */
         private fun isObj(type: SemaType): Boolean = when (type) {
             SemaType.Str, SemaType.ArrayI32 -> true
-            is SemaType.Struct -> type.name !in flatStructs
+            is SemaType.Struct -> true
             is SemaType.Variant -> type.name !in flatVariants
+            is SemaType.Or -> false
             else -> false
         }
 
+        private fun rtFun(ret: LowType?, vararg params: LowType) =
+            LowFunc(params.toList(), ret)
+
+        private fun callRt(result: LowTemp?, name: String, fn: LowFunc, args: List<LowValue>): LowValue {
+            builder.emit(LowCall(result, LowFuncRef(name, fn), args))
+            return result ?: LowUnitValue
+        }
+
+        /** 运行时对象的构造：`CoreNewExpr`（struct）。字段语义直接取字段表达式类型。 */
+        private fun lowerNew(expr: CoreNewExpr): LV {
+            val decl = structDecls.getValue(expr.typeName)
+            val fieldSema = expr.fields.associate { (name, e) -> name to e.type }
+            // 求值全部字段；obj 字段按值语义接管（owned 转移 / borrow retain）。
+            val values = LinkedHashMap<String, LowValue>()
+            for ((name, e) in expr.fields) {
+                val v = lowerExpr(e)
+                val fs = fieldSema.getValue(name)
+                if (isObj(fs) && !v.owned) retain(v.value, lowTypeOf(fs))
+                values[name] = v.value
+            }
+            val id = structIds.getValue(expr.typeName)
+            val hasObj = decl.fields.any { isObj(fieldSema[it.name] ?: SemaType.Unit) }
+            val obj: LowValue = if (!hasObj) {
+                val t = builder.temp(objPtr)
+                callRt(
+                    t, "rt_new_record", rtFun(objPtr, LowI32, LowI32),
+                    listOf(
+                        LowConstInt(id.toLong(), LowI32),
+                        LowConstInt(decl.fields.size.toLong(), LowI32),
+                    ),
+                )
+            } else {
+                var mask = 0
+                decl.fields.forEachIndexed { i, f ->
+                    if (isObj(fieldSema[f.name] ?: SemaType.Unit)) mask = mask or (1 shl i)
+                }
+                val t = builder.temp(objPtr)
+                callRt(
+                    t, "rt_new_mixed", rtFun(objPtr, LowI32, LowI32, LowI32),
+                    listOf(
+                        LowConstInt(id.toLong(), LowI32),
+                        LowConstInt(decl.fields.size.toLong(), LowI32),
+                        LowConstInt(mask.toLong(), LowI32),
+                    ),
+                )
+            }
+            decl.fields.forEachIndexed { i, f ->
+                val v = values[f.name] ?: zeroValue(LowI32)
+                val fs = fieldSema[f.name] ?: SemaType.Unit
+                if (isObj(fs)) {
+                    callRt(null, "rt_set_slot_obj", rtFun(null, objPtr, LowI32, objPtr), listOf(obj, LowConstInt(i.toLong(), LowI32), v))
+                } else {
+                    callRt(null, "rt_set_slot_i32", rtFun(null, objPtr, LowI32, LowI32), listOf(obj, LowConstInt(i.toLong(), LowI32), v))
+                }
+            }
+            return LV(obj, true)
+        }
+
+        private val objPtr: LowType get() = LowPtr(null)
+
+
         private fun retain(value: LowValue, type: LowType) {
             builder.emit(LowRetain(value, type))
+        }
+
+        /** 丢弃 owned 临时：对象直接释放，Result 释放有效载荷分支。 */
+        private fun dropOwnedTemp(v: LV, sema: SemaType) {
+            if (!v.owned || sema == SemaType.Unit) return
+            val ty = lowTypeOf(sema)
+            if (ty is LowResult && sema is SemaType.Or) {
+                releaseResult(v.value, ty, sema)
+            } else if (isObj(sema)) {
+                release(v.value, ty)
+            }
         }
 
         private fun release(value: LowValue, type: LowType) {
@@ -196,17 +272,122 @@ class CoreToLow {
             return v.value
         }
 
-        private fun releaseBinding(name: String, type: LowType) {
+        private fun releaseBinding(name: String, type: LowType, sema: SemaType) {
             val slot = slots[name] ?: return
             val v = builder.temp(type)
             builder.emit(LowLoad(v, slot, type))
-            release(v, type)
+            if (type is LowResult && sema is SemaType.Or) {
+                releaseResult(v, type, sema)
+            } else {
+                release(v, type)
+            }
         }
 
         /** 弹出并逆序释放当前帧的 owned 绑定。 */
         private fun releaseFrame() {
             val frame = ownedScopes.removeLast()
-            for ((name, ty) in frame.asReversed()) releaseBinding(name, ty)
+            for ((name, ty, sema) in frame.asReversed()) releaseBinding(name, ty, sema)
+        }
+
+        /** 释放 Result 的有效载荷分支；纯标量载荷的 Result 无所有权动作。 */
+        private fun releaseResult(value: LowValue, type: LowResult, sema: SemaType.Or) {
+            if (!isObj(sema.ok) && !isObj(sema.err)) return
+            val addr = addressOf(value, type)
+            val tagPtr = builder.temp(LowPtr(LowI32))
+            builder.emit(LowGep(tagPtr, addr, listOf(LowConstInt(0L, LowI32))))
+            val tag = builder.temp(LowI32)
+            builder.emit(LowLoad(tag, tagPtr, LowI32))
+            releaseResultByTag(addr, type, sema, tag)
+        }
+
+        /** 按 tag 分支释放字段 1 / 2（三块）。 */
+        private fun releaseResultByTag(addr: LowValue, type: LowResult, sema: SemaType.Or, tag: LowValue) {
+            val condT = builder.temp(LowI1)
+            builder.emit(LowCmp(condT, LowCmpPred.Eq, tag, LowConstInt(1L, LowI32)))
+            val okBB = builder.newLabel("res.ok")
+            val errBB = builder.newLabel("res.err")
+            val endBB = builder.newLabel("res.end")
+            builder.terminate(LowCondBr(condT, okBB, emptyList(), errBB, emptyList()))
+            builder.position(okBB)
+            if (isObj(sema.ok)) releaseCell(addr, type.ok, 1L)
+            builder.terminate(LowBr(endBB, emptyList()))
+            builder.position(errBB)
+            if (isObj(sema.err)) releaseCell(addr, type.err, 2L)
+            builder.terminate(LowBr(endBB, emptyList()))
+            builder.position(endBB)
+        }
+
+        private fun releaseCell(addr: LowValue, cellType: LowType, index: Long) {
+            val ptr = builder.temp(LowPtr(cellType))
+            builder.emit(LowGep(ptr, addr, listOf(LowConstInt(index, LowI32))))
+            val v = builder.temp(cellType)
+            builder.emit(LowLoad(v, ptr, cellType))
+            release(v, cellType)
+        }
+
+        /** 拷贝 Result：retain 有效载荷分支（透传返回等场景）。 */
+        private fun retainResult(value: LowValue, type: LowResult, sema: SemaType.Or) {
+            if (!isObj(sema.ok) && !isObj(sema.err)) return
+            val addr = addressOf(value, type)
+            val tagPtr = builder.temp(LowPtr(LowI32))
+            builder.emit(LowGep(tagPtr, addr, listOf(LowConstInt(0L, LowI32))))
+            val tag = builder.temp(LowI32)
+            builder.emit(LowLoad(tag, tagPtr, LowI32))
+            val condT = builder.temp(LowI1)
+            builder.emit(LowCmp(condT, LowCmpPred.Eq, tag, LowConstInt(1L, LowI32)))
+            val okBB = builder.newLabel("res.ret.ok")
+            val errBB = builder.newLabel("res.ret.err")
+            val endBB = builder.newLabel("res.ret.end")
+            builder.terminate(LowCondBr(condT, okBB, emptyList(), errBB, emptyList()))
+            builder.position(okBB)
+            if (isObj(sema.ok)) {
+                val (ptr, v) = loadCell(addr, type.ok, 1L)
+                retain(v, type.ok)
+            }
+            builder.terminate(LowBr(endBB, emptyList()))
+            builder.position(errBB)
+            if (isObj(sema.err)) {
+                val (ptr, v) = loadCell(addr, type.err, 2L)
+                retain(v, type.err)
+            }
+            builder.terminate(LowBr(endBB, emptyList()))
+            builder.position(endBB)
+        }
+
+        private fun loadCell(addr: LowValue, cellType: LowType, index: Long): Pair<LowValue, LowValue> {
+            val ptr = builder.temp(LowPtr(cellType))
+            builder.emit(LowGep(ptr, addr, listOf(LowConstInt(index, LowI32))))
+            val v = builder.temp(cellType)
+            builder.emit(LowLoad(v, ptr, cellType))
+            return ptr to v
+        }
+
+        /** 变异基址：按需 COW 并写回绑定槽；skip（唯一引用）直接用当前值。 */
+        private fun mutationBase(recv: CoreLValue, assign: CoreAssignStmt): LowValue {
+            val nameLv = recv as? CoreNameLValue
+                ?: error("CoreToLow: 变异接收者必须是绑定")
+            val sema = nameLv.symbol?.type ?: error("CoreToLow: 变异接收者缺少符号")
+            if (!isObj(sema)) error("CoreToLow: 只对托管对象做 COW 变异")
+            val ty = lowTypeOf(sema)
+            val slot = slots.getValue(nameLv.name)
+            val cur = builder.temp(ty)
+            builder.emit(LowLoad(cur, slot, ty))
+            if (skipCow(assign)) return cur
+            val cowed = builder.temp(ty)
+            builder.emit(LowCow(cowed, cur, ty))
+            builder.emit(LowStore(slot, cowed))
+            return cowed
+        }
+
+        private fun skipCow(assign: CoreAssignStmt): Boolean =
+            assign in coreFun.normal.skip || coreFun.unique?.let { assign in it.skip } == true
+
+        private fun fieldSemaOf(receiver: CoreLValue, field: String): SemaType {
+            val structName = structNameOf(receiver) ?: error("CoreToLow: 字段接收者不是 struct")
+            val decl = structDecls.getValue(structName)
+            val ast = decl.fields.firstOrNull { it.name == field }?.type
+                ?: error("CoreToLow: struct $structName 没有字段 $field")
+            return semaOfTypeAst(ast) ?: SemaType.I32
         }
 
         /**
@@ -244,35 +425,80 @@ class CoreToLow {
                         val value = takeOwnership(v, sema)
                         val slot = builder.alloca(lowTypeOf(sema), stmt.name)
                         slots[stmt.name] = slot
-                        if (isObj(sema) && stmt.owned) {
-                            ownedScopes.last() += stmt.name to lowTypeOf(sema)
+                        if (stmt.owned && (isObj(sema) || sema is SemaType.Or)) {
+                            ownedScopes.last() += Triple(stmt.name, lowTypeOf(sema), sema)
                         }
                         builder.emit(LowStore(slot, value))
                     }
                 }
 
                 is CoreAssignStmt -> {
-                    val address = lowerLValueAddr(stmt.target)
-                    val v = lowerExpr(stmt.value)
-                    val sema = stmt.value.type
-                    if (stmt.target is CoreNameLValue && isObj(sema)) {
-                        // 值语义覆盖：先释放槽里的旧引用，再接管新值。
-                        val ty = lowTypeOf(sema)
-                        val old = builder.temp(ty)
-                        builder.emit(LowLoad(old, address, ty))
-                        release(old, ty)
-                        builder.emit(LowStore(address, takeOwnership(v, sema)))
-                    } else {
-                        builder.emit(LowStore(address, v.value))
+                    when (val t = stmt.target) {
+                        is CoreNameLValue -> {
+                            val slot = slots[t.name]
+                                ?: error("CoreToLow: 未知赋值目标 ${t.name}")
+                            val v = lowerExpr(stmt.value)
+                            val sema = stmt.value.type
+                            if (isObj(sema)) {
+                                // 值语义覆盖：先释放槽里的旧引用，再接管新值。
+                                val ty = lowTypeOf(sema)
+                                val old = builder.temp(ty)
+                                builder.emit(LowLoad(old, slot, ty))
+                                release(old, ty)
+                                builder.emit(LowStore(slot, takeOwnership(v, sema)))
+                            } else if (sema is SemaType.Or && lowTypeOf(sema) is LowResult) {
+                                val ty = lowTypeOf(sema) as LowResult
+                                val old = builder.temp(ty)
+                                builder.emit(LowLoad(old, slot, ty))
+                                releaseResult(old, ty, sema)
+                                builder.emit(LowStore(slot, v.value))
+                            } else {
+                                builder.emit(LowStore(slot, v.value))
+                            }
+                        }
+
+                        is CoreIndexLValue -> {
+                            // 数组元素写：变异点，先按需 COW。
+                            val arr = mutationBase(t.receiver, stmt)
+                            val idx = lowerExpr(t.index).value
+                            val v = lowerExpr(stmt.value).value
+                            callRt(
+                                null, "rt_i32_put", rtFun(null, objPtr, LowI32, LowI32),
+                                listOf(arr, idx, v),
+                            )
+                        }
+
+                        is CoreFieldLValue -> {
+                            val fieldSema = fieldSemaOf(t.receiver, t.field)
+                            val obj = mutationBase(t.receiver, stmt)
+                            val index = fieldIndexOf(t.receiver, t.field)
+                            if (isObj(fieldSema)) {
+                                val v = lowerExpr(stmt.value)
+                                if (!v.owned) retain(v.value, lowTypeOf(fieldSema))
+                                callRt(
+                                    null, "rt_set_slot_obj", rtFun(null, objPtr, LowI32, objPtr),
+                                    listOf(obj, LowConstInt(index.toLong(), LowI32), v.value),
+                                )
+                            } else {
+                                val v = lowerExpr(stmt.value).value
+                                callRt(
+                                    null, "rt_set_slot_i32", rtFun(null, objPtr, LowI32, LowI32),
+                                    listOf(obj, LowConstInt(index.toLong(), LowI32), v),
+                                )
+                            }
+                        }
+
+                        is CoreDerefLValue -> {
+                            val address = lowerExpr(t.expr).value
+                            val v = lowerExpr(stmt.value)
+                            builder.emit(LowStore(address, v.value))
+                        }
                     }
                 }
 
                 is CoreExprStmt -> {
                     val v = lowerExpr(stmt.expr)
-                    if (v.owned && stmt.expr.type != SemaType.Unit) {
-                        // 丢弃的 owned 临时（构造 / 调用结果）立即释放。
-                        release(v.value, lowTypeOf(stmt.expr.type))
-                    }
+                    dropOwnedTemp(v, stmt.expr.type)
                 }
 
                 is CoreMultiBranch -> lowerMulti(stmt)
@@ -436,6 +662,8 @@ class CoreToLow {
                 val lv = if (value == null || isVoidType(value.type)) null else lowerExpr(value)
                 // `return g()` 且 g 也返回同类型 Result 时，直接返回已有 Result。
                 if (stmt.effect == ExitEffect.Success && lv != null && lowTypeOf(value!!.type) == resultType) {
+                    val orTy = value.type as? SemaType.Or
+                    if (!lv.owned && orTy != null) retainResult(lv.value, resultType, orTy)
                     releaseAllOwned()
                     builder.terminate(LowReturn(lv.value))
                 } else {
@@ -528,6 +756,8 @@ class CoreToLow {
 
             is CoreCallExpr -> lowerCall(expr)
 
+            is CoreNewExpr -> lowerNew(expr)
+
             is CoreStringLit -> lowerStringLit(expr)
 
             is CoreCastExpr -> lowerCast(expr)
@@ -547,11 +777,12 @@ class CoreToLow {
                 if (builder.terminated()) break
                 if (stmt is CoreExprStmt) {
                     val v = lowerExpr(stmt.expr)
-                    if (v.owned && stmt.expr.type != SemaType.Unit) {
-                        // 块中被覆盖的中间表达式值按丢弃处理。
-                        release(v.value, lowTypeOf(stmt.expr.type))
+                    if (stmt.expr.type == SemaType.Unit) {
+                        dropOwnedTemp(v, stmt.expr.type)
+                        result = LV(LowUnitValue, false)
+                    } else {
+                        result = v
                     }
-                    result = if (stmt.expr.type == SemaType.Unit) LV(LowUnitValue, false) else v
                 } else {
                     lowerStmt(stmt)
                     result = LV(LowUnitValue, false)
@@ -560,34 +791,82 @@ class CoreToLow {
             return result
         }
 
+        /** 字段读取：运行时对象槽访问；mixed 对象用 slot 系，纯标量 record 用 i32_field。 */
         private fun lowerField(expr: CoreFieldExpr): LV {
             val structName = (expr.receiver.type as? SemaType.Struct)?.name
                 ?: error("CoreToLow: 字段接收者不是 struct")
             val index = structFieldIndex[structName]?.get(expr.field)
                 ?: error("CoreToLow: struct $structName 没有字段 ${expr.field}")
-            val fieldType = structTypes.getValue(structName).fields[index]
-
-            val receiver = lowerExpr(expr.receiver).value
-            val ptr = builder.temp(LowPtr(fieldType))
-            builder.emit(LowGep(ptr, receiver, listOf(LowConstInt(index.toLong(), LowI32))))
-            val result = builder.temp(fieldType)
-            builder.emit(LowLoad(result, ptr, fieldType))
-            return LV(result, false)
+            val recv = lowerExpr(expr.receiver)
+            borrowReceiver(recv, expr.receiver.type)
+            return if (isObj(expr.type)) {
+                // obj 字段读取是借用。
+                val t = builder.temp(objPtr)
+                callRt(t, "rt_slot_obj", rtFun(objPtr, objPtr, LowI32), listOf(recv.value, LowConstInt(index.toLong(), LowI32)))
+                LV(t, false)
+            } else {
+                val fn = if (structIsMixed(structName)) "rt_slot_i32" else "rt_i32_field"
+                val t = builder.temp(LowI32)
+                callRt(t, fn, rtFun(LowI32, objPtr, LowI32), listOf(recv.value, LowConstInt(index.toLong(), LowI32)))
+                LV(t, false)
+            }
         }
 
+        /** 接收者是 move 的 owned 引用时，读取用毕即释放（字段 / 下标都是借用语义）。 */
+        private fun borrowReceiver(v: LV, sema: SemaType) {
+            if (v.owned && isObj(sema)) release(v.value, lowTypeOf(sema))
+        }
+
+        private val structMixedCache = mutableMapOf<String, Boolean>()
+
+        /** struct 是否含对象槽（决定槽读写的 rt 函数族）。 */
+        private fun structIsMixed(name: String): Boolean =
+            structMixedCache.getOrPut(name) {
+                val decl = structDecls.getValue(name)
+                decl.fields.any { f -> semaOfTypeAst(f.type)?.let { isObj(it) } == true }
+            }
+
+        /** 字段声明类型 -> SemaType（只覆盖 struct 字段允许的类型形态）。 */
+        private fun semaOfTypeAst(ast: TypeAst): SemaType? = when (ast) {
+            is ParenType -> semaOfTypeAst(ast.inner)
+            is BuiltinType -> when (ast.name) {
+                "i32" -> SemaType.I32
+                "i64" -> SemaType.I64
+                "u8" -> SemaType.U8
+                "f64" -> SemaType.F64
+                "bool" -> SemaType.Bool
+                "char" -> SemaType.Char
+                "string" -> SemaType.Str
+                else -> null
+            }
+            is NamedType -> when (ast.name) {
+                "string" -> SemaType.Str
+                "name" -> SemaType.Name
+                "i32" -> SemaType.I32
+                "i64" -> SemaType.I64
+                "u8" -> SemaType.U8
+                "f64" -> SemaType.F64
+                "bool" -> SemaType.Bool
+                "char" -> SemaType.Char
+                in structDecls -> SemaType.Struct(ast.name)
+                else -> null
+            }
+            is SliceType -> if (semaOfTypeAst(ast.inner) == SemaType.I32) SemaType.ArrayI32 else null
+            is OrType -> SemaType.Or(semaOfTypeAst(ast.ok) ?: return null, semaOfTypeAst(ast.err) ?: return null)
+            else -> null
+        }
+
+        /** 数组下标读取：`rt_i32_at` 带边界检查。 */
         private fun lowerIndex(expr: CoreIndexExpr): LV {
-            val elemType = if (expr.receiver.type == SemaType.ArrayI32) {
-                LowI32
-            } else {
+            if (expr.receiver.type != SemaType.ArrayI32) {
                 error("CoreToLow: 暂不支持该下标表达式")
             }
-            val receiver = lowerExpr(expr.receiver).value
+            val recv = lowerExpr(expr.receiver)
+            borrowReceiver(recv, expr.receiver.type)
             val index = lowerExpr(expr.index).value
-            val ptr = builder.temp(LowPtr(elemType))
-            builder.emit(LowGep(ptr, receiver, listOf(index)))
-            val result = builder.temp(elemType)
-            builder.emit(LowLoad(result, ptr, elemType))
-            return LV(result, false)
+            val t = builder.temp(LowI32)
+            callRt(t, "rt_i32_at", rtFun(LowI32, objPtr, LowI32), listOf(recv.value, index))
+            return LV(t, false)
         }
 
         private fun lowerName(expr: CoreNameExpr): LV {

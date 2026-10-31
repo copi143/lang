@@ -107,7 +107,7 @@ class LowAstTest {
     }
 
     @Test
-    fun fieldAndIndexUseGepAndLoad() {
+    fun fieldAndIndexLowerToRuntimeSlots() {
         val core = Compiler().lowerToCore(
             """
             struct Box { n: i32 }
@@ -119,12 +119,14 @@ class LowAstTest {
 
         val low = lowerChecked(core)
         val get = low.functions.single { it.name == "get" }
-        assertTrue(get.blocks.flatMap { it.instructions }.any { it is LowGep })
-        assertTrue(get.blocks.flatMap { it.instructions }.any { it is LowLoad })
+        val getCalls = get.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
+        // 纯标量 record 的字段读取走 rt_i32_field。
+        assertTrue(getCalls.any { (it.callee as? LowFuncRef)?.name == "rt_i32_field" })
 
         val first = low.functions.single { it.name == "first" }
-        assertTrue(first.blocks.flatMap { it.instructions }.any { it is LowGep })
-        assertTrue(first.blocks.flatMap { it.instructions }.any { it is LowLoad })
+        val firstCalls = first.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
+        // 数组下标读取走带边界检查的 rt_i32_at。
+        assertTrue(firstCalls.any { (it.callee as? LowFuncRef)?.name == "rt_i32_at" })
     }
 
     @Test
