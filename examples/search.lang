@@ -1,4 +1,4 @@
-enum Miss {
+variant Miss {
     miss
 }
 

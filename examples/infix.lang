@@ -1,4 +1,4 @@
-enum ParseErr {
+variant ParseErr {
     Empty,
     BadChar,
     DivZero,

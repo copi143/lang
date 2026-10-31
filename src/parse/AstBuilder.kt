@@ -86,6 +86,9 @@ class AstBuilder {
     }
 
     private fun enumDecl(ctx: LangParser.EnumDeclContext): Decl {
+        if (ctx.ENUM() != null) {
+            return UnsupportedDecl(ctx.NAME().text, "enum 已改名为 variant", span(ctx))
+        }
         if (ctx.genericParams() != null) {
             return UnsupportedDecl(ctx.NAME().text, "泛型第一版未实现", span(ctx))
         }

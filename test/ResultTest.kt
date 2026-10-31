@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
 
 class ResultTest : LangTest() {
     private val header = """
-        enum Err { bad }
+        variant Err { bad }
         fun f(n: i32) -> i32 or Err {
             if n < 0 { fail bad }
             return n
@@ -125,7 +125,7 @@ class ResultTest : LangTest() {
     fun wrapExecutesOnceAndFallbackIsLazy() {
         checkResult(
             """
-            enum Err { bad }
+            variant Err { bad }
             act fetch(n: i32) -> i32 or Err {
                 print(n)
                 if n < 0 { fail bad }
@@ -176,7 +176,7 @@ class ResultTest : LangTest() {
     fun resultPayloadDoesNotHideSharingFromCowAnalysis() {
         checkResult(
             """
-            enum Err { bad }
+            variant Err { bad }
             fun save(xs: []i32) -> Result<[]i32, Err> { return xs }
             act main() -> i32 {
                 var xs = array(1)
@@ -196,7 +196,7 @@ class ResultTest : LangTest() {
     fun returningStoredErrorRollsBackAllVarParameters() {
         checkResult(
             """
-            enum Err { bad }
+            variant Err { bad }
             fun status(n: i32) -> i32 or Err {
                 if n < 0 { fail bad }
                 return n
@@ -229,7 +229,7 @@ class ResultTest : LangTest() {
     fun failedActPreservesMutEffectsButNotVarWrites() {
         checkResult(
             """
-            enum Err { bad }
+            variant Err { bad }
             act update(var xs: []i32, mut state: []i32) -> i32 or Err {
                 xs[0] = 9
                 state[0] = 8
@@ -254,7 +254,7 @@ class ResultTest : LangTest() {
     fun returnFailDoesNotCommitVarParameters() {
         checkResult(
             """
-            enum Err { bad }
+            variant Err { bad }
             fun update(var xs: []i32, var n: i32, flag: i32) -> i32 or Err {
                 xs[0] = 9
                 n = 8
@@ -281,7 +281,7 @@ class ResultTest : LangTest() {
     fun resultInoutCopiesAndRollbackManagePayloads() {
         checkResult(
             """
-            enum Err { bad }
+            variant Err { bad }
             fun value() -> Result<string, string> { return "before" }
             fun replacement() -> Result<string, string> { fail "after" }
             fun edit(var r: Result<string, string>, flag: i32) -> i32 or Err {
@@ -323,7 +323,7 @@ class ResultTest : LangTest() {
         checkResult(
             """
             struct Point { x: i32 y: i32 }
-            enum Err { bad }
+            variant Err { bad }
             fun point() -> Point or Err { return Point { x: 3, y: 4 } }
             fun done() -> Unit or Err { return }
             act main() -> i32 {
@@ -352,7 +352,7 @@ class ResultTest : LangTest() {
     fun constructorsInferFromBindingsAssignmentsReturnsAndArguments() {
         checkResult(
             """
-            enum Err { bad }
+            variant Err { bad }
             fun make(n: i32) -> i32 or Err {
                 if n < 0 { return Result::err(bad) }
                 return Result::ok(n)
@@ -377,7 +377,7 @@ class ResultTest : LangTest() {
     fun constructorContextFlowsIntoGroupsBlocksAndBranches() {
         checkResult(
             """
-            enum Err { bad }
+            variant Err { bad }
             fun choose(n: i32) -> Result<i32, Err> {
                 return if n > 0 { (Result::ok(n)) } else { Result::err(bad) }
             }
@@ -402,7 +402,7 @@ class ResultTest : LangTest() {
     fun nestedConstructorsAndUnitKeepTheirTags() {
         checkResult(
             """
-            enum Err { bad }
+            variant Err { bad }
             fun nested() -> Result<Result<string, Err>, Err> {
                 return Result::ok(Result::err(bad))
             }
@@ -457,7 +457,7 @@ class ResultTest : LangTest() {
     fun constructingResultPreservesCowCopies() {
         checkResult(
             """
-            enum Err { bad }
+            variant Err { bad }
             act main() -> i32 {
                 var xs = array(1)
                 xs[0] = 4

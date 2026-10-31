@@ -89,7 +89,7 @@ class LlvmSemanticsTest {
     fun payloadEnumMatch() {
         runs(
             """
-            enum Val { none, some(i32) }
+            variant Val { none, some(i32) }
             fun get(v: Val) -> i32 {
                 return match v {
                     none => 0
@@ -137,7 +137,7 @@ class LlvmSemanticsTest {
     fun resultWrapAndFail() {
         runs(
             """
-            enum Err { bad }
+            variant Err { bad }
             fun f(n: i32) -> i32 or Err {
                 if n < 0 { fail bad }
                 return n * 2
@@ -201,7 +201,7 @@ class LlvmSemanticsTest {
                     i = i + 1
                 }
             }
-            enum Err { bad }
+            variant Err { bad }
             act check(xs: []i32) -> i32 or Err {
                 forEach(xs, { n: i32 -> if n < 0 { fail bad } })
                 return 0
@@ -287,7 +287,7 @@ class LlvmSemanticsTest {
         runs(
             """
             struct Box { s: string }
-            enum Err { bad }
+            variant Err { bad }
             fun set(var b: Box) -> i32 or Err {
                 b.s = "new"
                 fail bad

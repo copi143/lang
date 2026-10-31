@@ -11,7 +11,7 @@ class ErrorHandlingTest : LangTest() {
     @Test
     fun errorOrCatch() {
         val src = """
-            enum Err { boom }
+            variant Err { boom }
             fun f(n: i32) -> i32 or Err {
                 if n == 0 {
                     fail boom
@@ -30,7 +30,7 @@ class ErrorHandlingTest : LangTest() {
     @Test
     fun actMustCatchError() {
         val src = """
-            enum Err { boom }
+            variant Err { boom }
             fun f() -> i32 or Err { fail boom }
             act main() -> i32 {
                 print(f())
@@ -56,7 +56,7 @@ class ErrorHandlingTest : LangTest() {
     @Test
     fun orBindError() {
         val src = """
-            enum Err { boom, other }
+            variant Err { boom, other }
             fun f(n: i32) -> i32 or Err {
                 if n == 0 { fail boom }
                 if n == 1 { fail other }
@@ -81,7 +81,7 @@ class ErrorHandlingTest : LangTest() {
     @Test
     fun orFailPropagates() {
         val src = """
-            enum Err { boom, other }
+            variant Err { boom, other }
             fun f(n: i32) -> i32 or Err {
                 if n == 0 { fail boom }
                 return n
@@ -110,7 +110,7 @@ class ErrorHandlingTest : LangTest() {
     @Test
     fun bareFailMustFollowOr() {
         val src = """
-            enum Err { boom }
+            variant Err { boom }
             fun f() -> i32 or Err { fail }
             act main -> i32 { return 0 }
         """.trimIndent()

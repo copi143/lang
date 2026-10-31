@@ -38,7 +38,7 @@ class LlvmSanitizerTest {
         runs(
             """
             struct Box { s: string n: i32 }
-            enum Err { bad }
+            variant Err { bad }
             fun set(var b: Box) -> i32 or Err {
                 b.s = "new"
                 fail bad
@@ -77,7 +77,7 @@ class LlvmSanitizerTest {
         runs(
             """
             struct Box { s: string }
-            enum Err { bad }
+            variant Err { bad }
             act run(f: act() -> Unit) -> Unit { f() }
             act keep(b: Box) -> i32 {
                 val local = b.s
@@ -233,7 +233,7 @@ class LlvmSanitizerTest {
     @Test
     fun matchPayloadOwnershipIsCleanUnderAsan() = runs(
         """
-        enum Opt { some(i32), none }
+        variant Opt { some(i32), none }
         fun f() -> string or string { return "hi" }
         fun g() -> i32 { return match some(2) { some(x) => x none => 0 } }
         fun h(r: Result<string, string>) -> string {

@@ -146,7 +146,7 @@ class UniquenessTest : LangTest() {
     @Test
     fun paramNotMoved() {
         val src = """
-            enum Err { boom }
+            variant Err { boom }
             fun f(var p: []i32) -> i32 or Err {
                 var b = p
                 b[0] = 1

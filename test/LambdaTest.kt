@@ -320,7 +320,7 @@ class LambdaTest : LangTest() {
     @Test
     fun functionValueWithTOrEContract() {
         runs(
-            "enum Err { bad }\n" +
+            "variant Err { bad }\n" +
             "fun safeDiv(x: i32, y: i32) -> i32 or Err {\n" +
             "    if y == 0 { fail bad }\n" +
             "    return x / y\n" +
@@ -388,7 +388,7 @@ class LambdaTest : LangTest() {
             "    val n = len(xs)\n" +
             "    while i < n { f(xs[i])\n i = i + 1 }\n" +
             "}\n" +
-            "enum Err { not_found }\n" +
+            "variant Err { not_found }\n" +
             "act find(xs: []i32, want: i32) -> i32 or Err {\n" +
             "    forEach(xs, { n: i32 -> if n == want { return n } })\n" +
             "    fail not_found\n" +
@@ -414,7 +414,7 @@ class LambdaTest : LangTest() {
             "    val n = len(xs)\n" +
             "    while i < n { f(xs[i])\n i = i + 1 }\n" +
             "}\n" +
-            "enum Err { bad }\n" +
+            "variant Err { bad }\n" +
             "act check(xs: []i32) -> i32 or Err {\n" +
             "    forEach(xs, { n: i32 -> if n < 0 { fail bad } })\n" +
             "    return 0\n" +
@@ -440,7 +440,7 @@ class LambdaTest : LangTest() {
             "    while i < n { f(xs[i])\n i = i + 1 }\n" +
             "}\n" +
             "act once(f: act() -> Unit) -> Unit { f() }\n" +
-            "enum Err { not_found }\n" +
+            "variant Err { not_found }\n" +
             "act find(xs: []i32, want: i32) -> i32 or Err {\n" +
             "    once({ -> forEach(xs, { n: i32 -> if n == want { return n } }) })\n" +
             "    fail not_found\n" +

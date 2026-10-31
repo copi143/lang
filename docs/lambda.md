@@ -69,7 +69,7 @@ fun f() -> i32     // 函数声明返回类型的 ->，与 lambda 无关
 - `leave` 不会越过 lambda 捕获之外的控制流，与 `break`（退出循环）是并列的本层控制流。
 
 ```text
-enum Err { negative }
+variant Err { negative }
 
 fun find(xs: []i32, want: i32) -> i32 or Err {
     // forEach 是会完整内联的具名高阶函数

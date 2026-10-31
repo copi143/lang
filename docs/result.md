@@ -7,7 +7,7 @@
 ## 可运行示例
 
 ```text
-enum Error { negative }
+variant Error { negative }
 
 fun check(n: i32) -> i32 or Error {
     if n < 0 { fail negative }
@@ -33,7 +33,7 @@ act main() -> i32 {
 }
 ```
 
-输出为 `3`、`-7`、`4`，各占一行。当前仍使用未限定的用户 enum 变体名；Result 构造与匹配使用限定名。`return value` 成功返回是定案的自动包装写法。
+输出为 `3`、`-7`、`4`，各占一行。当前仍使用未限定的用户 variant 变体名；Result 构造与匹配使用限定名。`return value` 成功返回是定案的自动包装写法。
 
 ## 显式构造与上下文推导
 

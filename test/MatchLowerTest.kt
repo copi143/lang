@@ -15,7 +15,7 @@ class MatchLowerTest {
     fun flatEnumMatchBecomesMultiBranch() {
         val core = Compiler().lowerToCore(
             """
-            enum Op { add, sub }
+            variant Op { add, sub }
             act main -> i32 {
                 val x = match add {
                     add => 1

@@ -1,6 +1,6 @@
 def N: i32 = 10
 
-enum Opt {
+variant Opt {
     none,
     some(i32)
 }

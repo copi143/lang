@@ -4,7 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** 值布局：flat struct/enum 的拆箱条件与 LLVM IR 证据。 */
+/** 值布局：flat struct/variant 的拆箱条件与 LLVM IR 证据。 */
 class LayoutTest : LangTest() {
     @Test
     fun primitivesAreUnboxed() {
@@ -48,7 +48,7 @@ class LayoutTest : LangTest() {
     fun flatStructInOrReturn() {
         val src = """
             struct Point { x: i32 y: i32 }
-            enum Err { boom }
+            variant Err { boom }
             fun mk(n: i32) -> Point or Err {
                 if n < 0 { fail boom }
                 return Point { x: n, y: n }
@@ -128,8 +128,8 @@ class LayoutTest : LangTest() {
     @Test
     fun flatEnumIsInt() {
         val src = """
-            enum Op { add, sub }
-            enum Err { boom }
+            variant Op { add, sub }
+            variant Err { boom }
             fun apply(op: Op, a: i32) -> i32 or Err {
                 return match op {
                     add => a + 1
@@ -152,7 +152,7 @@ class LayoutTest : LangTest() {
     @Test
     fun payloadEnumStaysBoxed() {
         val src = """
-            enum Val { none, some(i32) }
+            variant Val { none, some(i32) }
             fun get(v: Val) -> i32 {
                 return match v {
                     none => 0

@@ -10,7 +10,7 @@ class WritebackTest : LangTest() {
     fun funVarCopyFirstOnFail() {
         val src = """
             struct Point { x: i32 y: i32 }
-            enum Err { boom }
+            variant Err { boom }
             fun bump(var p: Point) -> i32 or Err {
                 p.x = p.x + 1
                 fail boom
@@ -30,7 +30,7 @@ class WritebackTest : LangTest() {
     fun funVarCopyFirstOnSuccess() {
         val src = """
             struct Point { x: i32 y: i32 }
-            enum Err { boom }
+            variant Err { boom }
             fun bump(var p: Point) -> i32 or Err {
                 p.x = p.x + 1
                 return p.x
@@ -66,7 +66,7 @@ class WritebackTest : LangTest() {
     fun failableFunVarParamSkipsCow() {
         val src = """
             struct Point { x: i32 y: i32 }
-            enum Err { boom }
+            variant Err { boom }
             fun bump(var p: Point) -> i32 or Err {
                 p.x = p.x + 1
                 p.y = p.y + 1
@@ -93,7 +93,7 @@ class WritebackTest : LangTest() {
     fun failableFlatVarParamRollbackOnFail() {
         val src = """
             struct Point { x: i32 y: i32 }
-            enum Err { boom }
+            variant Err { boom }
             fun bump(var p: Point) -> i32 or Err {
                 p.x = p.x + 1
                 fail boom
@@ -115,7 +115,7 @@ class WritebackTest : LangTest() {
     fun failableWriteThenFailKeepsClone() {
         val src = """
             struct Point { x: i32 y: i32 s: string }
-            enum Err { boom }
+            variant Err { boom }
             fun bump(var p: Point) -> i32 or Err {
                 p.x = p.x + 1
                 fail boom
@@ -138,7 +138,7 @@ class WritebackTest : LangTest() {
     fun failableFailBeforeWriteDropsClone() {
         val src = """
             struct Point { x: i32 y: i32 }
-            enum Err { boom }
+            variant Err { boom }
             fun bump(var p: Point, n: i32) -> i32 or Err {
                 if n == 0 { fail boom }
                 p.x = n
@@ -164,7 +164,7 @@ class WritebackTest : LangTest() {
     fun failableNoWriteDropsClone() {
         val src = """
             struct Point { x: i32 y: i32 }
-            enum Err { boom }
+            variant Err { boom }
             fun readx(p: Point) -> i32 or Err {
                 if p.x < 0 { fail boom }
                 return p.x

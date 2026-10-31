@@ -158,7 +158,7 @@ act main -> i32 { return 0 }
     @Test
     fun unknownVariantInMatchIsRejected() {
         assertDiagnostic(
-            """enum Err { boom }
+            """variant Err { boom }
             fun f(e: Err) -> i32 {
                 return match e {
                     boom => 1
@@ -175,7 +175,7 @@ act main -> i32 { return 0 }
     @Test
     fun patternNeedsPayloadBinding() {
         assertDiagnostic(
-            """enum Val { none, some(i32) }
+            """variant Val { none, some(i32) }
             fun f(v: Val) -> i32 {
                 return match v {
                     none => 0

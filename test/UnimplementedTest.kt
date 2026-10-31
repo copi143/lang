@@ -15,7 +15,7 @@ class UnimplementedTest : LangTest() {
     @Test
     fun variantPayloadLimitedToI32AndBool() {
         assertDiagnostic(
-            "enum V { half(f64) }\nact main -> i32 { return 0 }",
+            "variant V { half(f64) }\nact main -> i32 { return 0 }",
             "变体载荷第一版只支持 i32/bool",
         )
     }
@@ -24,7 +24,7 @@ class UnimplementedTest : LangTest() {
     fun resultFieldLayoutIsRejected() {
         // 带附带的类型错误也会一起报告；这里只关心布局限制这条
         assertDiagnostic(
-            "enum Err { boom }\nstruct Box { r: i32 or Err }\nact main -> i32 { return 0 }",
+            "variant Err { boom }\nstruct Box { r: i32 or Err }\nact main -> i32 { return 0 }",
             "Result 字段布局尚未实现",
         )
     }

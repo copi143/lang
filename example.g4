@@ -45,7 +45,8 @@ param
 structDecl: STRUCT NAME genericParams? '{' field* '}';
 field: NAME ':' type;
 
-enumDecl: ENUM NAME genericParams? '{' (variant (',' variant)* ','?)? '}';
+// tagged union；数据表形式的 enum（[name: enum, ...] 行语法）另行声明，见 docs/enum-table.md。
+enumDecl: VARIANT NAME genericParams? '{' (variant (',' variant)* ','?)? '}';
 variant: NAME ('(' type ')')?;
 
 /*
@@ -206,7 +207,7 @@ VAR: 'var';
 MUT: 'mut';
 
 STRUCT: 'struct';
-ENUM: 'enum';
+VARIANT: 'variant';
 MARK: 'mark';
 
 IF: 'if';

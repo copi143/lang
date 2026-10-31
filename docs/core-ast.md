@@ -37,7 +37,7 @@ Source
 - `WrapExpr` -> 内部表达式（类型检查已经完成，运行时无需额外节点）
 - 函数体从 surface `Block` 转成 `CoreBlock`
 - surface `if` 语句直接转成 `CoreMultiBranch`，Core 中不再存在独立的 `CoreIfStmt`
-- 顶层函数声明、struct/enum/const/mark 声明继续复用 surface 声明和类型节点
+- 顶层函数声明、struct/variant/const/mark 声明继续复用 surface 声明和类型节点
 - lambda 的颜色、返回类型和函数类型复制到 `CoreLambdaExpr`；捕获转成显式 `CoreCapture`，并分配稳定 `frameId`，同时记录 `exitTarget` 和 `inlinePolicy`
 
 `src/core/LowerFor.kt` 把 `for` 下降成 `CoreScopeStmt` + `CoreWhileStmt`：

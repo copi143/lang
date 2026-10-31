@@ -1,6 +1,6 @@
 use "list.lang"
 
-enum CalcErr {
+variant CalcErr {
     Empty,
     BadChar,
     DivZero,

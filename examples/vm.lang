@@ -1,6 +1,6 @@
 use "list.lang"
 
-enum VmErr {
+variant VmErr {
     Empty,
     BadOp,
     BadImm,

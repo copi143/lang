@@ -15,7 +15,7 @@ class LlvmNonLocalExitTest {
     fun nonLocalReturnCommitsObjectVarWriteback() {
         val src = """
             struct Point { x: i32 name: string }
-            enum Err { boom }
+            variant Err { boom }
             act run(f: act() -> Unit) -> Unit { f() }
             act bump(var p: Point) -> i32 or Err {
                 p.x = p.x + 10
@@ -39,7 +39,7 @@ class LlvmNonLocalExitTest {
     fun nonLocalFailRollsBackObjectVarWriteback() {
         val src = """
             struct Point { x: i32 name: string }
-            enum Err { boom }
+            variant Err { boom }
             act run(f: act() -> Unit) -> Unit { f() }
             act bump(var p: Point) -> i32 or Err {
                 val local = p.name
@@ -111,7 +111,7 @@ class LlvmNonLocalExitTest {
     @Test
     fun nonLocalReturnCommitsScalarVarWriteback() {
         val src = """
-            enum Err { boom }
+            variant Err { boom }
             act run(f: act() -> Unit) -> Unit { f() }
             act bump(var n: i32) -> i32 or Err {
                 n = n + 10

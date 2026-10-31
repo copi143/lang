@@ -14,7 +14,7 @@ class CoreFailOrderTest {
                 s: string
                 p: i32
             }
-            enum Err { bad }
+            variant Err { bad }
             fun badWrite(var c: Cursor) -> i32 or Err {
                 c.p = 1
                 fail bad
@@ -34,7 +34,7 @@ class CoreFailOrderTest {
                 s: string
                 p: i32
             }
-            enum Err { bad }
+            variant Err { bad }
             fun ok(var c: Cursor) -> i32 or Err {
                 c.p = 1
                 return 0
@@ -58,7 +58,7 @@ class CoreFailOrderTest {
                 s: string
                 p: i32
             }
-            enum Err { bad }
+            variant Err { bad }
             fun inner(var c: Cursor) -> i32 or Err {
                 c.p = 1
                 return 0
@@ -83,7 +83,7 @@ class CoreFailOrderTest {
                 s: string
                 p: i32
             }
-            enum Err { bad }
+            variant Err { bad }
             fun noParam() -> i32 or Err {
                 fail bad
             }
