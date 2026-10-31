@@ -9,6 +9,7 @@ import lang.ast.LocalSymbol
 import lang.ast.BuiltinType
 import lang.ast.BuiltinSymbol
 import lang.ast.ConstSymbol
+import lang.ast.EnumDecl
 import lang.ast.FunSymbol
 import lang.ast.FunType
 import lang.ast.NamedType
@@ -18,6 +19,7 @@ import lang.ast.PtrType
 import lang.ast.SemaType
 import lang.ast.SliceType
 import lang.ast.StructDecl
+import lang.ast.TableRowDecl
 import lang.ast.Symbol
 import lang.ast.TypeAst
 import lang.ast.VariantSymbol
@@ -118,6 +120,9 @@ class CoreToLow {
     private var structIds: Map<String, Int> = emptyMap()
     private var variantDecls: Map<String, VariantTypeDecl> = emptyMap()
 
+    /** 表 enum 声明（列访问下降用）。 */
+    private var enumTables: Map<String, EnumDecl> = emptyMap()
+
     /** boxed variant 的 rt 槽位数：有载荷 2（tag + payload），无载荷 1。 */
     private var variantSlotCount: Map<String, Int> = emptyMap()
 
@@ -144,6 +149,7 @@ class CoreToLow {
         flatStructs = program.flat
         structDecls = program.decls.filterIsInstance<StructDecl>().associateBy { it.name }
         variantDecls = program.decls.filterIsInstance<VariantTypeDecl>().associateBy { it.name }
+        enumTables = program.decls.filterIsInstance<EnumDecl>().associateBy { it.name }
         // struct 与 variant 共享 rt 类型 id 空间（按声明顺序编号）。
         structIds = buildMap {
             var id = 0
@@ -1120,9 +1126,77 @@ class CoreToLow {
             return result
         }
 
-        /** 字段读取：运行时对象槽访问；mixed 对象用 slot 系，纯标量 record 用 i32_field。 */
+        /**
+         * 表 enum 列访问：列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽。
+         * name 列是静态字节（零分配）；string 列在行块内构造新值（owned）。
+         */
+        private fun lowerTableColumn(expr: CoreFieldExpr, tableName: String): LV {
+            val table = enumTables.getValue(tableName)
+            val isName = expr.field == "name"
+            val colIndex = if (isName) -1 else table.columns.indexOfFirst { it.name == expr.field }
+            if (!isName && colIndex < 0) {
+                error("CoreToLow: 表 $tableName 没有列 ${expr.field}")
+            }
+            val sema: SemaType = if (isName) SemaType.Name
+            else semaOfTypeAst(table.columns[colIndex].type) ?: SemaType.I32
+            val colTy = lowTypeOf(sema)
+            val recv = lowerExpr(expr.receiver).value
+            val slot = builder.alloca(colTy, "col")
+            val end = builder.newLabel("col.end")
+            // 先在当前块终结 switch，再生成各行块（顺序不可颠倒）。
+            val caseLabels = table.rows.mapIndexed { i, _ ->
+                i.toLong() to builder.newLabel("col.$i")
+            }
+            builder.terminate(LowSwitch(recv, caseLabels, end))
+            caseLabels.forEachIndexed { i, (_, lbl) ->
+                builder.position(lbl)
+                builder.emit(
+                    LowStore(slot, tableCellValue(table, table.rows[i], expr.field, colIndex, sema)),
+                )
+                builder.terminate(LowBr(end, emptyList()))
+            }
+            builder.position(end)
+            val t = builder.temp(colTy)
+            builder.emit(LowLoad(t, slot, colTy))
+            return LV(t, sema == SemaType.Str)
+        }
+
+        /** 行的列值：标量为常量，name / string 列经字符串全局，string 列构造新值。 */
+        private fun tableCellValue(
+            table: EnumDecl,
+            row: TableRowDecl,
+            field: String,
+            colIndex: Int,
+            sema: SemaType,
+        ): LowValue {
+            fun internString(value: String): LowValue {
+                val g = stringGlobals.getOrPut(value) { ".str.${stringCounter++}" }
+                return LowGlobalRef(g, LowPtr(null))
+            }
+            if (field == "name") return internString(row.name)
+            val v = row.values[colIndex]
+            return when (v) {
+                is lang.ast.IntLit -> LowConstInt(v.value, lowTypeOf(sema) as? LowInt ?: LowI32)
+                is lang.ast.BoolLit -> LowConstInt(if (v.value) 1L else 0L, if (sema == SemaType.Bool) LowI1 else LowI32)
+                is lang.ast.CharLit -> LowConstInt(v.value.toLong(), LowI32)
+                is lang.ast.FloatLit -> LowConstFloat(v.value, lowTypeOf(sema) as? LowFloat ?: LowF64)
+                is lang.ast.StringLit -> {
+                    val g = internString(v.value)
+                    val t = builder.temp(objPtr)
+                    callRt(t, "rt_str_from_cstr", rtFun(objPtr, objPtr), listOf(g))
+                    t
+                }
+
+                else -> error("CoreToLow: 表列值必须是编译期字面量")
+            }
+        }
+
         private fun lowerField(expr: CoreFieldExpr): LV {
-            val structName = (expr.receiver.type as? SemaType.Struct)?.name
+            val recvTy = expr.receiver.type
+            if (recvTy is SemaType.Variant && recvTy.name in enumTables) {
+                return lowerTableColumn(expr, recvTy.name)
+            }
+            val structName = (recvTy as? SemaType.Struct)?.name
                 ?: error("CoreToLow: 字段接收者不是 struct")
             val index = structFieldIndex[structName]?.get(expr.field)
                 ?: error("CoreToLow: struct $structName 没有字段 ${expr.field}")
@@ -1260,17 +1334,35 @@ class CoreToLow {
             }
 
             BinOp.Eq, BinOp.Ne -> {
-                // 对象内容比较（string / 数组 / boxed variant）走运行时逐字节比较。
                 val lt = expr.left.type
-                val objCmp = lt == SemaType.Str || lt == SemaType.ArrayI32 ||
-                    (lt is SemaType.Variant && lt.name !in flatVariants)
-                if (objCmp) {
+                val rt = expr.right.type
+                // name 与 name / string 的比较走静态字节比较。
+                val nameCmp = (lt == SemaType.Name && rt == SemaType.Name) ||
+                    (lt == SemaType.Name && rt == SemaType.Str) ||
+                    (lt == SemaType.Str && rt == SemaType.Name)
+                // 对象内容比较（string / 数组 / boxed variant）走运行时逐字节比较。
+                val objCmp = !nameCmp && (lt == SemaType.Str || lt == SemaType.ArrayI32 ||
+                    (lt is SemaType.Variant && lt.name !in flatVariants))
+                if (nameCmp || objCmp) {
                     val a = lowerExpr(expr.left)
                     val b = lowerExpr(expr.right)
-                    if (a.owned) release(a.value, lowTypeOf(lt))
-                    if (b.owned) release(b.value, lowTypeOf(expr.right.type))
                     val eq = builder.temp(LowI32)
-                    callRt(eq, "rt_i32_array_eq", rtFun(LowI32, objPtr, objPtr), listOf(a.value, b.value))
+                    when {
+                        lt == SemaType.Name && rt == SemaType.Name ->
+                            callRt(eq, "rt_cstr_eq", rtFun(LowI32, objPtr, objPtr), listOf(a.value, b.value))
+
+                        lt == SemaType.Name ->
+                            callRt(eq, "rt_cstr_eq_str", rtFun(LowI32, objPtr, objPtr), listOf(a.value, b.value))
+
+                        rt == SemaType.Name ->
+                            callRt(eq, "rt_cstr_eq_str", rtFun(LowI32, objPtr, objPtr), listOf(b.value, a.value))
+
+                        else ->
+                            callRt(eq, "rt_i32_array_eq", rtFun(LowI32, objPtr, objPtr), listOf(a.value, b.value))
+                    }
+                    // 用毕释放（owned 临时在比较完成后归还）。
+                    if (a.owned) release(a.value, lowTypeOf(lt))
+                    if (b.owned) release(b.value, lowTypeOf(rt))
                     val result = builder.temp(LowI1)
                     val pred = if (expr.op == BinOp.Eq) LowCmpPred.Ne else LowCmpPred.Eq
                     builder.emit(LowCmp(result, pred, eq, LowConstInt(0L, LowI32)))

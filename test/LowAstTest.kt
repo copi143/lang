@@ -329,6 +329,39 @@ class LowAstTest {
     }
 
     @Test
+    fun enumTableColumnAccessLowersToSwitch() {
+        val core = Compiler().lowerToCore(
+            """
+            enum E {
+              [name: enum, code: i32, tag2: string],
+              [A, 1, "a"],
+              [B, 2, "b"]
+            }
+
+            fun f(e: E) -> i32 { return e.code }
+
+            act main -> i32 {
+                print(f(A))
+                if B.name == "B" { print(1) }
+                return 0
+            }
+            """.trimIndent(),
+        )
+
+        val low = lowerChecked(core)
+        val f = low.functions.single { it.name == "f" }
+        // 列访问按行号 switch 分派。
+        assertTrue(f.blocks.any { it.terminator is lang.low.LowSwitch })
+        val main = low.functions.single { it.name == "main" }
+        // name 与 string 的比较走 rt_cstr_eq_str；name 列来自字符串全局。
+        val calls = main.blocks.flatMap { it.instructions }
+            .filterIsInstance<LowCall>()
+            .map { (it.callee as? LowFuncRef)?.name }
+        assertTrue("rt_cstr_eq_str" in calls)
+        assertTrue(low.globals.isNotEmpty())
+    }
+
+    @Test
     fun boxedVariantLowersToRuntimeRecord() {
         val core = Compiler().lowerToCore(
             """

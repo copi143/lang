@@ -7,13 +7,14 @@ import kotlin.test.assertEquals
 
 /**
  * 差分测试：同一源码分别走 Core emitter 与 Low -> LLVM 两条路径，运行输出必须一致。
- * 已知边界（差分列表外）：status.lang（表 enum 列访问待 LowGlobal 静态表）。
+ * 全部 examples 已对齐。
  */
 class LowEndToEndTest : LangTest() {
     private val diffable = listOf(
         "caesar.lang", "chars.lang", "cow.lang", "infix.lang", "list.lang",
         "mut.lang", "pal.lang", "rich.lang", "rpn.lang", "search.lang",
-        "sieve.lang", "sort.lang", "stack.lang", "vm.lang", "walk.lang",
+        "sieve.lang", "sort.lang", "stack.lang", "status.lang", "vm.lang",
+        "walk.lang",
     )
 
     private fun runViaLow(src: String, fileName: String): String {

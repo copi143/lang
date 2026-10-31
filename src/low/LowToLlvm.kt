@@ -346,7 +346,12 @@ class LowToLlvm(private val module: LowModule) {
             when (term) {
                 is LowBr -> m.br(blocks.getValue(term.dest))
                 is LowCondBr -> m.condBr(value(term.cond), blocks.getValue(term.thenBlock), blocks.getValue(term.elseBlock))
-                is LowSwitch -> error("LowToLlvm: switch 未实现")
+                is LowSwitch -> {
+                    val sw = m.switch(value(term.value), blocks.getValue(term.default), term.cases.size)
+                    for ((tag, lbl) in term.cases) {
+                        m.addCase(sw, m.constInt(m.i32, tag), blocks.getValue(lbl))
+                    }
+                }
                 is LowReturn -> {
                     val v = term.value
                     if (v == null || fn.ret == null) m.retVoid()

@@ -41,10 +41,11 @@ inout / COW 链已根治（15/15 差分通过）：
 
 已知边界：
 
-- `status.lang`：表 enum 列访问（LowGlobal 静态表待专项）。
 - `CoreUniq` 的 uniqueCalls 调用特化未下降（skip 收敛后已不再需要它维持正确性，属优化项）。
 
 其他：非局部退出、`for` 的 Low 层表示（当前已由 LowerFor 下降成 `while`）、向量下降、低层 IR 文本格式。
+
+表 enum 列访问（与 emit 的静态表语义等价）：列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽——name 列为静态字节全局（零分配），string 列在行块内构造新值（owned）；行名与列字符串字面量共享字符串全局。**双路径差分 16/16 全部对齐（全部 examples）。**
 
 ## 目标
 

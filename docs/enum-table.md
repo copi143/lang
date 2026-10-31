@@ -14,7 +14,9 @@ enum 是静态关联数据表：每个 variant 关联一组**编译期已知**�
 - 列访问与 `name` 类型：`e.name` 返回 `name`（NUL 结尾的静态字节，零分配、无所有权，绑定/传参不产生 retain/release）；`e.列名` 按列类型读取（标量直接 load，bool 按位存 i32）；`string` 列存静态 C 串，访问时经 `rt_str_from_cstr` 构造新值；`str(name)` 显式转换分配一次；`name` 与 `name`/`string` 的 `==`/`!=` 逐字节比较；`print(name)` 直接输出。`name` 是标量类型，可作局部绑定、参数与返回值；struct 字段与 Result 载荷暂显式拒绝。
 - 静态布局：每个表生成只读全局常量行数组（`{ name, 列... }` 结构体），列访问为 GEP 常量偏移；示例 `examples/status.lang` 已纳入端到端与 ASan 验证。
 
-尚未实现：`index` 反查（`by_code`）、列值的 `def` 常量引用（暂只接受字面量）、Low 层 `LowGlobal` 静态表下降、`variant` 侧 `.name` 成员。
+尚未实现：`index` 反查（`by_code`）、列值的 `def` 常量引用（暂只接受字面量）、`variant` 侧 `.name` 成员。
+
+Low 层状态：表 enum 列访问已下降——列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽；name 列是静态字节全局（零分配），string 列在行块内经 `rt_str_from_cstr` 构造新值（owned）；`name` 与 `name`/`string` 的比较走 `rt_cstr_eq` / `rt_cstr_eq_str`。`examples/status.lang` 已纳入双路径差分（16/16 全部对齐）。
 
 ## 示例
 

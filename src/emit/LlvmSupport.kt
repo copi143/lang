@@ -221,6 +221,13 @@ class LlvmModule(moduleName: String) : AutoCloseable {
 
     fun br(target: Long): Long = LLVMCore.LLVMBuildBr(builder, target)
 
+    fun switch(value: Long, defaultBlock: Long, caseCount: Int): Long =
+        LLVMCore.LLVMBuildSwitch(builder, value, defaultBlock, caseCount)
+
+    fun addCase(switch: Long, on: Long, dest: Long) {
+        LLVMCore.LLVMAddCase(switch, on, dest)
+    }
+
     fun condBr(cond: Long, thenBlock: Long, elseBlock: Long): Long =
         LLVMCore.LLVMBuildCondBr(builder, cond, thenBlock, elseBlock)
 
