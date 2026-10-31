@@ -22,10 +22,11 @@
   - 所有权基线（P2 第一阶段）：owned 对象绑定按值语义接管（borrow 拷贝走 `LowRetain`，`CoreLastUse` 的 move 位点直接转移并清空源槽）；块正常结束逆序 `LowRelease`，`return` / `fail` 退出路径释放全部活跃帧后恢复词法帧（双路径各释放一次，计数平衡）；`break` 释放循环体内绑定；对象赋值先释放旧值再接管新值；owned 临时实参（构造 / 调用结果）在调用后释放；Result 构造接管载荷（owned 转移 / borrow 的对象载荷 retain 一份）。
   - 所有权进阶（P2 第二阶段）：`CoreNewExpr` -> `rt_new_record` / `rt_new_mixed` + 槽写入（字段按值语义接管）；struct 与数组访问切换到运行时 ABI（`rt_slot_i32` / `rt_slot_obj` / `rt_i32_field` / `rt_i32_at`，边界检查内建）；变异点（下标 / 字段写）按需 `LowCow` 并写回绑定槽，`CoreUniq` 的 skip 命中时跳过（唯一引用免复制）；move 的接收者（字段 / 下标读取）用毕即释放；Result 绑定登记进作用域帧，块结束按 tag 分支释放有效载荷（三块），borrow Result 透传返回时拷贝载荷——`or` / `match` 链的引用计数闭合。
   - `var` / `mut` 参数写回（P2 第三阶段）：inout ABI 传绑定槽地址（`LowPtr(T)`）；可失败函数的 var 对象参数入口 `LowClone`（变异独立于调用方，失败即丢弃——这是 skip 免 COW 的前提，与 emit 的 cloneAtEntry 对齐），mut 与不可失败场景 retain 共享；成功提交 = 释放调用方槽旧值并转移本地份，var 失败不提交（归还引用），mut 失败也提交；调用点 inout 位直传槽地址、不求值。
+  - 闭包转换（P3）：lambda lifting 成独立低层函数（`env` 在 0 号参数、`isClosureBody`、lambda `frameId`），统一 `(env, params...)` ABI；entry 把捕获经 `LowEnvLoad` 快照进本地槽（引用归 env，不登记释放），嵌套 lambda 的外层捕获沿 entry 快照自然传递；创建点 `LowClosureCreate`（对象捕获 retain 一份，带对象捕获的 lambda 生成 `drop(env)` 释放函数）；`leave` 是 lambda 帧的提前返回；函数值调用经 `rt_closure_fn` / `rt_closure_env` 拆闭包后 `LowCallIndirect`；具名函数值经生成的 adapter 闭包转发（inout 位直传参数槽）。
 - `src/low/LowCheck.kt`：Low 模块验证器——块与标签完整性、跳转参数个数、SSA 唯一定义与 use 有定义、指令操作数类型一致（`LowPtr(null)` 为指针通配）、返回值与签名一致；指令与终结符遍历穷尽 `when`（新增节点由编译器强制补验证）。支配树与所有权配对检查随后续阶段补充。`LowAstTest` 的全部正向用例在下降后立即过验证。
-- `test/LowAstTest.kt`：验证签名映射、帧 id、基本块下降、运行时槽访问、`fail` / Result、tag / 载荷读取、构造与透传、内建运行时调用、短路块、cast、flat variant 常量、向量类型；`test/LowCheckTest.kt` 覆盖非法结构的拒绝；`test/LowOwnershipTest.kt` 覆盖所有权路径（retain / move / 双路径释放、构造、COW 与 skip、Result 载荷闭合）。
+- `test/LowAstTest.kt`：验证签名映射、帧 id、基本块下降、运行时槽访问、`fail` / Result、tag / 载荷读取、构造与透传、内建运行时调用、短路块、cast、flat variant 常量、向量类型；`test/LowCheckTest.kt` 覆盖非法结构的拒绝；`test/LowOwnershipTest.kt` 覆盖所有权路径（retain / move / 双路径释放、构造、COW 与 skip、Result 载荷闭合、var 写回与回滚）；`test/LowClosureTest.kt` 覆盖闭包转换（lifting、捕获与 drop、函数值调用、adapter、`leave`、嵌套捕获）。
 
-尚未实现（所有权后续）：`CoreUniq` 的 uniqueCalls 调用特化。其他：lambda / 闭包转换、非局部退出、`for` 的 Low 层表示（当前已由 LowerFor 下降成 `while`）、boxed variant 的 tag / 载荷与构造调用（待 enum 表示定案）、其余内建（`codepoint` / `chr` / `str` / `is_ascii` / `bytes`）、非 `[]i32` 数组、向量下降、Low -> LLVM。
+尚未实现（所有权后续）：`CoreUniq` 的 uniqueCalls 调用特化。闭包后续：带非局部 `return` / `fail` 的 lambda 与 `ForceInline`（属 P4 的显式传播与 InlineLambda）、lambda 参数的 inout ABI。其他：非局部退出、`for` 的 Low 层表示（当前已由 LowerFor 下降成 `while`）、boxed variant 的 tag / 载荷与构造调用（待 enum 表示定案）、其余内建（`codepoint` / `chr` / `str` / `is_ascii` / `bytes`）、非 `[]i32` 数组、向量下降、Low -> LLVM。
 
 ## 目标
 

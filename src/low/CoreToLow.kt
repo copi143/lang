@@ -41,6 +41,7 @@ import lang.core.CoreFunction
 import lang.core.CoreIndexExpr
 import lang.core.CoreIndexLValue
 import lang.core.CoreIntLit
+import lang.core.CoreLambdaExpr
 import lang.core.CoreLValue
 import lang.core.CoreMultiBranch
 import lang.core.CoreNameExpr
@@ -58,6 +59,8 @@ import lang.core.CoreWhileStmt
 import lang.core.CoreZeroExpr
 import lang.core.ExitEffect
 import lang.core.FunctionFrame
+import lang.core.InlinePolicy
+import lang.core.LambdaFrame
 
 /**
  * Core AST -> Low-level AST 的入口。
@@ -93,6 +96,14 @@ class CoreToLow {
         val alwaysCommit: Boolean,
     )
 
+    /** lambda 下降上下文：名字、返回类型与捕获槽位。 */
+    private class LambdaCtx(
+        val expr: CoreLambdaExpr,
+        val name: String,
+        val retType: LowType?,
+        val captureIndex: Map<String, Int>,
+    )
+
     private var tempId = 0
     private var labelId = 0
 
@@ -103,6 +114,12 @@ class CoreToLow {
     private var flatStructs: Set<String> = emptySet()
     private var structIds: Map<String, Int> = emptyMap()
 
+    /** lambda / drop / adapter 等下降期生成的附属函数。 */
+    private val extraFns = mutableListOf<LowFunction>()
+    private var funByName: Map<String, CoreFunction> = emptyMap()
+    private var lambdaCounter = 0
+    private var adapterCounter = 0
+
     /** 字符串字节全局（值 -> 全局名）；`LowModule.globals` 的内容来源之一。 */
     private val stringGlobals = linkedMapOf<String, String>()
     private var stringCounter = 0
@@ -112,6 +129,10 @@ class CoreToLow {
         labelId = 0
         stringCounter = 0
         stringGlobals.clear()
+        lambdaCounter = 0
+        adapterCounter = 0
+        extraFns.clear()
+        funByName = program.functions.associateBy { it.decl.name }
         flatVariants = program.flatVariants
         flatStructs = program.flat
         structDecls = program.decls.filterIsInstance<StructDecl>().associateBy { it.name }
@@ -127,7 +148,7 @@ class CoreToLow {
         val globals = stringGlobals.map { (value, name) ->
             LowGlobal(name, LowPtr(null), LowConstString(value))
         }
-        return LowModule(globals = globals, functions = functions)
+        return LowModule(globals = globals, functions = functions + extraFns)
     }
 
     private fun signature(coreFun: CoreFunction): Sig = Sig(
@@ -153,14 +174,19 @@ class CoreToLow {
     }
 
     private inner class FunctionLowering(
-        private val coreFun: CoreFunction,
+        private val coreFun: CoreFunction?,
         private val sigs: Map<String, Sig>,
+        private val lambdaCtx: LambdaCtx? = null,
     ) {
         private val slots = mutableMapOf<String, LowTemp>()
         /** 循环出口与压栈时的作用域深度（break 释放循环体内的 owned 绑定）。 */
         private val loopEnds = ArrayDeque<Pair<String, Int>>()
-        private val builder = Builder(coreFun.decl.name)
+        private val builder = Builder(coreFun?.decl?.name ?: lambdaCtx!!.name)
         private lateinit var sig: Sig
+
+        /** 当前函数的返回类型（具名函数或 lambda）。 */
+        private val currentRet: LowType?
+            get() = lambdaCtx?.retType ?: sig.ret
 
         /**
          * owned 绑定的作用域栈（对象与带载荷的 Result）；帧内按绑定序逆序释放。
@@ -174,7 +200,7 @@ class CoreToLow {
         fun run(sig: Sig): LowFunction {
             this.sig = sig
             builder.position(builder.newLabel("entry"))
-            coreFun.decl.params.forEachIndexed { index, param ->
+            coreFun!!.decl.params.forEachIndexed { index, param ->
                 if (isVoidType(param.type)) return@forEachIndexed
                 val ty = lowTypeOf(param.type)
                 if (param.kind == BindKind.Var || param.kind == BindKind.Mut) {
@@ -220,6 +246,51 @@ class CoreToLow {
                 frameId = coreFun.frameId,
                 blocks = builder.build(),
                 isClosureBody = false,
+            )
+        }
+
+        /** lambda 体下降：entry 把捕获快照进本地槽（引用归 env，不登记释放），参数从 1 号起。 */
+        fun runLambda(): LowFunction {
+            val lam = lambdaCtx!!
+            val params = listOf(LowParam("env", LowPtr(null), Ownership.Borrowed)) +
+                lam.expr.params.map { (n, t) -> LowParam(n, lowTypeOf(t), Ownership.Borrowed) }
+            builder.position(builder.newLabel("entry"))
+            val env = LowParamRef(0, LowPtr(null))
+            lam.expr.captures.forEachIndexed { i, cap ->
+                val ty = lowTypeOf(cap.type)
+                val local = builder.alloca(ty, cap.name)
+                slots[cap.name] = local
+                val v = builder.temp(ty)
+                builder.emit(LowEnvLoad(v, env, i, ty))
+                builder.emit(LowStore(local, v))
+            }
+            lam.expr.params.forEachIndexed { i, (pname, pty) ->
+                val ty = lowTypeOf(pty)
+                val slot = builder.alloca(ty, pname)
+                slots[pname] = slot
+                builder.emit(LowStore(slot, LowParamRef(i + 1, ty)))
+            }
+            lowerBlock(lam.expr.body)
+            if (!builder.terminated()) {
+                val tail = lam.expr.tailExpr
+                var v: LV? = null
+                if (tail != null) {
+                    v = lowerExpr(tail)
+                    if (!v.owned && tail.type != SemaType.Unit && isObj(tail.type)) {
+                        retain(v.value, lowTypeOf(tail.type))
+                    }
+                }
+                releaseAllOwned()
+                builder.terminate(LowReturn(v?.value))
+            }
+            builder.finish(lam.retType)
+            return LowFunction(
+                name = lam.name,
+                params = params,
+                ret = lam.retType,
+                frameId = lam.expr.frameId,
+                blocks = builder.build(),
+                isClosureBody = true,
             )
         }
 
@@ -425,8 +496,11 @@ class CoreToLow {
             return cowed
         }
 
-        private fun skipCow(assign: CoreAssignStmt): Boolean =
-            assign in coreFun.normal.skip || coreFun.unique?.let { assign in it.skip } == true
+        private fun skipCow(assign: CoreAssignStmt): Boolean {
+            val normal = coreFun?.normal ?: return false
+            val unique = coreFun?.unique
+            return assign in normal.skip || unique?.let { assign in it.skip } == true
+        }
 
         private fun fieldSemaOf(receiver: CoreLValue, field: String): SemaType {
             val structName = structNameOf(receiver) ?: error("CoreToLow: 字段接收者不是 struct")
@@ -723,12 +797,14 @@ class CoreToLow {
 
         private fun lowerExit(stmt: CoreExitStmt) {
             val target = stmt.target
-            if (target !is FunctionFrame || target.frameId != coreFun.frameId) {
-                error("CoreToLow: 暂不支持非局部退出")
+            val isFunExit = target is FunctionFrame && coreFun != null && target.frameId == coreFun.frameId
+            val isLambdaExit = target is LambdaFrame && lambdaCtx != null && target.frameId == lambdaCtx.expr.frameId
+            if (!isFunExit && !isLambdaExit) {
+                error("CoreToLow: 暂不支持非局部退出（属 P4）")
             }
             commitInout(stmt.effect == ExitEffect.Success)
             val value = stmt.value
-            val resultType = sig.ret as? LowResult
+            val resultType = currentRet as? LowResult
             if (resultType != null) {
                 val lv = if (value == null || isVoidType(value.type)) null else lowerExpr(value)
                 // `return g()` 且 g 也返回同类型 Result 时，直接返回已有 Result。
@@ -762,8 +838,129 @@ class CoreToLow {
         }
 
         /**
-         * Result 构造。载荷按值语义接管（owned 转移 / borrow 的对象载荷 retain 一份）；
-         * Result 自身的释放路径（有效分支 release）属 P2b，当前为安全的保守泄漏。
+         * lambda 创建（P3）：lambda lifting 成独立低层函数（env 在 0 号参数），
+         * 捕获快照进 env（对象 retain 一份，引用归 env），对象捕获配 drop 函数。
+         */
+        private fun lowerLambdaCreate(expr: CoreLambdaExpr): LV {
+            if (expr.hasNonLocalExit) {
+                error("CoreToLow: 带非局部退出的 lambda 属 P4")
+            }
+            if (expr.inlinePolicy == InlinePolicy.ForceInline) {
+                error("CoreToLow: ForceInline 内联属 P4 InlineLambda")
+            }
+            val name = "lambda.${lambdaCounter++}"
+            val retType = if (isVoidType(expr.inferredRetType)) null else lowTypeOf(expr.inferredRetType)
+            val ctx = LambdaCtx(expr, name, retType, expr.captures.mapIndexed { i, c -> c.name to i }.toMap())
+            val body = FunctionLowering(coreFun = null, sigs = sigs, lambdaCtx = ctx).runLambda()
+            extraFns += body
+
+            // 捕获源读取（host 的本地槽；嵌套 lambda 的外层捕获已在 entry 入槽）。
+            val stores = expr.captures.map { cap ->
+                val sema = cap.type
+                val ty = lowTypeOf(sema)
+                val slot = slots[cap.name]
+                    ?: error("CoreToLow: 未知捕获源 ${cap.name}")
+                val v = builder.temp(ty)
+                builder.emit(LowLoad(v, slot, ty))
+                if (isObj(sema)) retain(v, ty)
+                LowCaptureStore(v, ty, Ownership.Borrowed)
+            }
+            val fnType = LowFunc(
+                listOf(LowPtr(null)) + expr.params.map { lowTypeOf(it.second) },
+                retType,
+            )
+            val drop = if (expr.captures.any { isObj(it.type) }) {
+                val dropFn = dropFunctionFor(ctx)
+                extraFns += dropFn
+                LowFuncRef(dropFn.name, LowFunc(listOf(LowPtr(null)), null))
+            } else {
+                null
+            }
+            val result = builder.temp(LowPtr(null))
+            builder.emit(LowClosureCreate(result, LowFuncRef(name, fnType), stores, drop))
+            return LV(result, true)
+        }
+
+        /** drop(env)：释放 env 中对象捕获的引用（闭包释放时由运行时回调）。 */
+        private fun dropFunctionFor(ctx: LambdaCtx): LowFunction {
+            val lowering = FunctionLowering(coreFun = null, sigs = sigs, lambdaCtx = ctx)
+            return lowering.runDrop()
+        }
+
+        fun runDrop(): LowFunction {
+            val lam = lambdaCtx!!
+            val name = "drop.${lam.name}"
+            val params = listOf(LowParam("env", LowPtr(null), Ownership.Borrowed))
+            builder.position(builder.newLabel("entry"))
+            val env = LowParamRef(0, LowPtr(null))
+            lam.expr.captures.forEachIndexed { i, cap ->
+                if (isObj(cap.type)) {
+                    val ty = lowTypeOf(cap.type)
+                    val v = builder.temp(ty)
+                    builder.emit(LowEnvLoad(v, env, i, ty))
+                    builder.emit(LowRelease(v, ty))
+                }
+            }
+            builder.terminate(LowReturn(null))
+            return LowFunction(
+                name = name,
+                params = params,
+                ret = null,
+                frameId = null,
+                blocks = builder.build(),
+                isClosureBody = false,
+            )
+        }
+
+        /** 具名函数值：适配器闭包（env 为空，转发调用）。 */
+        private fun adapterFor(fnName: String): LowFuncRef {
+            val coreFn = funByName[fnName] ?: error("CoreToLow: 未知函数 $fnName")
+            val sig = sigs[fnName] ?: error("CoreToLow: 未知函数签名 $fnName")
+            val name = "adapter.${fnName}.${adapterCounter++}"
+            val params = listOf(LowParam("env", LowPtr(null), Ownership.Borrowed)) +
+                sig.params.map { LowParam(it.name, it.type, it.ownership) }
+            val lowering = FunctionLowering(coreFun = coreFn, sigs = sigs)
+            val fn = lowering.runAdapter(name, params, sig)
+            extraFns += fn
+            return LowFuncRef(name, LowFunc(params.map { it.type }, sig.ret))
+        }
+
+        fun runAdapter(name: String, params: List<LowParam>, sig: Sig): LowFunction {
+            this.sig = sig
+            builder.position(builder.newLabel("entry"))
+            // 转发：call fn(实参 = 1 号起的参数)；inout 位传对应参数槽。
+            val args = sig.params.mapIndexed { i, p ->
+                if (p.ownership == Ownership.Inout) {
+                    LowParamRef(i + 1, p.type)
+                } else {
+                    val ty = p.type
+                    val slot = builder.alloca(ty, params[i + 1].name)
+                    builder.emit(LowStore(slot, LowParamRef(i + 1, ty)))
+                    val v = builder.temp(ty)
+                    builder.emit(LowLoad(v, slot, ty))
+                    v
+                }
+            }
+            val result = sig.ret?.let { builder.temp(it) }
+            builder.emit(
+                LowCall(
+                    result = result,
+                    callee = LowFuncRef(coreFun!!.decl.name, LowFunc(sig.params.map { it.type }, sig.ret)),
+                    args = args,
+                ),
+            )
+            builder.terminate(LowReturn(result))
+            return LowFunction(
+                name = name,
+                params = params,
+                ret = sig.ret,
+                frameId = coreFun.frameId,
+                blocks = builder.build(),
+                isClosureBody = false,
+            )
+        }
+        /**
+         * Result 构造。载荷按值语义接管（owned 转移 / borrow 的对象载荷 retain 一份）。
          */
         private fun buildResult(
             type: LowResult,
@@ -828,6 +1025,8 @@ class CoreToLow {
             is CoreCallExpr -> lowerCall(expr)
 
             is CoreNewExpr -> lowerNew(expr)
+
+            is CoreLambdaExpr -> lowerLambdaCreate(expr)
 
             is CoreStringLit -> lowerStringLit(expr)
 
@@ -943,8 +1142,11 @@ class CoreToLow {
         private fun lowerName(expr: CoreNameExpr): LV {
             val symbol: Symbol? = expr.symbol
             if (symbol is FunSymbol) {
-                val sig = sigs[expr.name] ?: error("CoreToLow: 未知函数 ${expr.name}")
-                return LV(LowFuncRef(expr.name, LowFunc(sig.params.map { it.type }, sig.ret)), false)
+                // 值上下文的具名函数：经适配器闭包统一到 (env, params...) ABI。
+                val adapter = adapterFor(expr.name)
+                val t = builder.temp(LowPtr(null))
+                builder.emit(LowClosureCreate(t, adapter, emptyList(), null))
+                return LV(t, true)
             }
             if (symbol is BuiltinSymbol) {
                 error("CoreToLow: 内建函数 ${expr.name} 只能出现在调用位置")
@@ -1029,14 +1231,45 @@ class CoreToLow {
 
         private fun lowerCall(expr: CoreCallExpr): LV {
             val callee = expr.callee as? CoreNameExpr
-                ?: error("CoreToLow: 暂不支持间接调用")
-            when (val sym = callee.symbol) {
-                is BuiltinSymbol -> return lowerBuiltin(callee.name, expr)
-                is VariantSymbol -> error("CoreToLow: variant 构造调用待表示定案后实现")
-                is FunSymbol -> {}
-                else -> error("CoreToLow: 暂不支持函数值调用 ${callee.name}")
+            if (callee != null && callee.symbol is BuiltinSymbol) {
+                return lowerBuiltin(callee.name, expr)
             }
-            val sig = sigs[callee.name] ?: error("CoreToLow: 未知函数 ${callee.name}")
+            if (callee != null && callee.symbol is VariantSymbol) {
+                error("CoreToLow: variant 构造调用待表示定案后实现")
+            }
+            if (callee != null && callee.symbol is FunSymbol && sigs.containsKey(callee.name)) {
+                return lowerDirectCall(callee.name, expr)
+            }
+            // 函数值调用：闭包对象经运行时拆出 fn / env 后间接调用。
+            val fnSema = expr.callee.type as? SemaType.Fun
+                ?: error("CoreToLow: 被调者不是函数：${expr.callee.type}")
+            val closure = lowerExpr(expr.callee)
+            val argVs = expr.args.map { lowerExpr(it) }
+            val fnT = builder.temp(LowPtr(null))
+            callRt(fnT, "rt_closure_fn", rtFun(LowPtr(null), LowPtr(null)), listOf(closure.value))
+            val envT = builder.temp(LowPtr(null))
+            callRt(envT, "rt_closure_env", rtFun(LowPtr(null), LowPtr(null)), listOf(closure.value))
+            val retTy = lowTypeOf(fnSema.ret).takeUnless { it == LowI32 && fnSema.ret == SemaType.Unit }
+            val result = retTy?.let { builder.temp(it) }
+            builder.emit(
+                LowCallIndirect(
+                    result = result,
+                    fn = fnT,
+                    env = envT,
+                    args = argVs.map { it.value },
+                ),
+            )
+            for ((v, sema) in argVs.zip(expr.args.map { it.type })) {
+                if (v.owned && !isVoidType(sema)) release(v.value, lowTypeOf(sema))
+            }
+            if (closure.owned && fnSema != SemaType.Unit) {
+                release(closure.value, LowPtr(null))
+            }
+            return LV(result ?: LowUnitValue, result != null)
+        }
+
+        private fun lowerDirectCall(fnName: String, expr: CoreCallExpr): LV {
+            val sig = sigs.getValue(fnName)
             // inout 位传绑定槽地址（不求值）；普通位按值（borrow ABI，owned 临时调用后释放）。
             val argValues = expr.args.mapIndexed { i, arg ->
                 val p = sig.params.getOrNull(i)
@@ -1057,7 +1290,7 @@ class CoreToLow {
             builder.emit(
                 LowCall(
                     result = result,
-                    callee = LowFuncRef(callee.name, LowFunc(sig.params.map { it.type }, sig.ret)),
+                    callee = LowFuncRef(fnName, LowFunc(sig.params.map { it.type }, sig.ret)),
                     args = argValues,
                 ),
             )
