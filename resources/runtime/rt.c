@@ -406,6 +406,30 @@ void rt_print_str(Obj *o) {
     fputc('\n', stdout);
 }
 
+/*
+ * name 值：NUL 结尾的静态字节（variant 名，保证不含 NUL），不进入对象世界。
+ * 见 docs/enum-table.md。
+ */
+int32_t rt_cstr_eq(const char *a, const char *b) {
+    return strcmp(a, b) == 0;
+}
+
+int32_t rt_cstr_eq_str(const char *s, Obj *o) {
+    if (!o) die("null obj");
+    size_t n = strlen(s);
+    if ((size_t)o->payload_size != n) return 0;
+    return memcmp(o->payload, s, n) == 0;
+}
+
+Obj *rt_str_from_cstr(const char *s) {
+    return rt_new_str(s, (int32_t)strlen(s));
+}
+
+void rt_print_cstr(const char *s) {
+    fputs(s, stdout);
+    fputc('\n', stdout);
+}
+
 Obj *rt_new_closure(void (*fn)(void), void *env, void (*drop_env)(void *)) {
     Obj *o = rt_alloc(4, (int32_t)sizeof(Closure), RT_CLOSURE);
     Closure *c = (Closure *)o->payload;

@@ -1,0 +1,19 @@
+enum HttpStatus {
+  [name: enum, code: i32, message: string],
+  [Continue,  100, "Continue"      ],
+  [OK,        200, "OK"            ],
+  [NotFound,  404, "Not Found"     ],
+  [Error,     500, "Internal Error"],
+}
+
+fun code(s: HttpStatus) -> i32 { return s.code }
+
+act main -> i32 {
+    print(OK.name)
+    print(OK.code)
+    print(code(NotFound))
+    print(NotFound.message)
+    print(str(Error.name))
+    if Error.name == "Error" { print(1) }
+    return 0
+}

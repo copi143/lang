@@ -272,6 +272,8 @@ sealed interface SemaType {
     data object Error : SemaType
     data object ArrayI32 : SemaType
     data object Str : SemaType
+    /** 静态字符串：NUL 结尾的只读字节，零分配、无所有权；见 docs/enum-table.md。 */
+    data object Name : SemaType
     data class Mark(val name: String) : SemaType
     data class Struct(val name: String) : SemaType
     data class Variant(val name: String) : SemaType

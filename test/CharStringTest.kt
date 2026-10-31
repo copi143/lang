@@ -163,7 +163,7 @@ class CharStringTest : LangTest() {
             }
         """.trimIndent()
         val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
-        assertTrue(err.diagnostics.any { it.message.contains("str 只接受 char 或 []i32") })
+        assertTrue(err.diagnostics.any { it.message.contains("str 只接受 char、[]i32 或 name") })
     }
 
     @Test

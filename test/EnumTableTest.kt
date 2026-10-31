@@ -235,7 +235,38 @@ class EnumTableTest : LangTest() {
     }
 
     @Test
-    fun columnAccessIsNotImplementedYet() {
+    fun columnAccessNameTypeAndStr() {
+        runs(
+            """
+            enum HttpStatus {
+              [name: enum, code: i32, message: string],
+              [OK,         200, "OK"        ],
+              [NotFound,   404, "Not Found" ],
+            }
+
+            fun pick(s: HttpStatus) -> i32 { return s.code }
+
+            act main -> i32 {
+                print(OK.name)
+                print(OK.message)
+                print(pick(NotFound))
+                print(str(OK.name))
+                if OK.name == "OK" { print(1) }
+                if OK.name == NotFound.name { print(0) } else { print(2) }
+                if OK.message == "OK" { print(3) }
+                if NotFound.name == OK.message { print(4) } else { print(5) }
+                val n: name = NotFound.name
+                if n == "NotFound" { print(6) } else { print(7) }
+                if OK.name != NotFound.name { print(8) }
+                return 0
+            }
+            """.trimIndent(),
+            "OK\nOK\n404\nOK\n1\n2\n3\n5\n6\n8\n",
+        )
+    }
+
+    @Test
+    fun unknownColumnIsRejected() {
         assertDiagnostic(
             """
             enum E {
@@ -243,9 +274,55 @@ class EnumTableTest : LangTest() {
               [A, 1]
             }
 
-            act main -> i32 { print(A.code) return 0 }
+            act main -> i32 { print(A.tag) return 0 }
             """.trimIndent(),
-            "表 enum 列访问第一版未实现",
+            "E 没有列 tag",
+        )
+    }
+
+    @Test
+    fun nameIsNotAssignableToString() {
+        assertDiagnostic(
+            """
+            enum E {
+              [name: enum, code: i32],
+              [A, 1]
+            }
+
+            act main -> i32 { val s: string = A.name return 0 }
+            """.trimIndent(),
+            "类型不匹配",
+        )
+    }
+
+    @Test
+    fun nameDoesNotConcatenate() {
+        assertDiagnostic(
+            """
+            enum E {
+              [name: enum, code: i32],
+              [A, 1]
+            }
+
+            act main -> i32 { print("x" + A.name) return 0 }
+            """.trimIndent(),
+            "期望 Str，实际 Name",
+        )
+    }
+
+    @Test
+    fun nameStructFieldIsRejected() {
+        assertDiagnostic(
+            """
+            enum E {
+              [name: enum, code: i32],
+              [A, 1]
+            }
+
+            struct Box { n: name }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+            "name 字段布局尚未实现",
         )
     }
 }

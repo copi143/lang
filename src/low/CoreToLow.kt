@@ -631,6 +631,7 @@ class CoreToLow {
         SemaType.F64 -> LowF64
         SemaType.Unit -> LowI32
         SemaType.Str -> LowPtr(null)
+        SemaType.Name -> LowPtr(null)
         SemaType.ArrayI32 -> LowPtr(LowI32)
         is SemaType.Or -> LowResult(lowTypeOf(type.ok), lowTypeOf(type.err))
         is SemaType.Fun, is SemaType.Variant, is SemaType.Mark, SemaType.Error -> LowPtr(null)

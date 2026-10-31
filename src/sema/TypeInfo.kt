@@ -2,7 +2,7 @@ package lang.sema
 
 import lang.ast.*
 
-internal val scalarTypeNames = setOf("i32", "i64", "u8", "f64", "bool", "char")
+internal val scalarTypeNames = setOf("i32", "i64", "u8", "f64", "bool", "char", "name")
 
 internal fun isObjAst(ast: TypeAst?, marks: Set<String>): Boolean = when (ast) {
     null -> false

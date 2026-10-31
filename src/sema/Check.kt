@@ -141,9 +141,15 @@ class Check(private val diagnostics: DiagnosticBag) {
         for (decl in program.decls) {
             when (decl) {
                 is StructDecl -> decl.fields.forEach {
-                    if (resolveType(it.type) is SemaType.Or) {
+                    val t = resolveType(it.type)
+                    if (t is SemaType.Or) {
                         diagnostics.error(
                             Category.Unimplemented, it.span, "Result 字段布局尚未实现；请先使用局部变量或参数保存 Result"
+                        )
+                    }
+                    if (t == SemaType.Name) {
+                        diagnostics.error(
+                            Category.Unimplemented, it.span, "name 字段布局尚未实现；请先使用局部变量或参数保存 name"
                         )
                     }
                 }
@@ -856,7 +862,11 @@ class Check(private val diagnostics: DiagnosticBag) {
 
             BinOp.Sub, BinOp.Mul, BinOp.Div -> sameNumeric(expr, l, r)
             BinOp.Eq, BinOp.Ne -> {
-                if (promoteCompare(l, r) != null) SemaType.Bool
+                val nameCompare = (l == SemaType.Name && r == SemaType.Name) ||
+                    (l == SemaType.Name && r == SemaType.Str) ||
+                    (l == SemaType.Str && r == SemaType.Name)
+                if (nameCompare) SemaType.Bool
+                else if (promoteCompare(l, r) != null) SemaType.Bool
                 else {
                     if (l != r) expect(expr.right.span, l, r)
                     when (l) {
@@ -953,7 +963,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 val t = expr(args[0])
                 when {
                     t is SemaType.Or -> diagnostics.error(Category.Result, args[0].span, "必须用 or 处理错误")
-                    t != SemaType.I32 && t != SemaType.I64 && t != SemaType.U8 && t != SemaType.F64 && t != SemaType.Str && t != SemaType.Char && t != SemaType.Error -> diagnostics.error(
+                    t != SemaType.I32 && t != SemaType.I64 && t != SemaType.U8 && t != SemaType.F64 && t != SemaType.Str && t != SemaType.Char && t != SemaType.Name && t != SemaType.Error -> diagnostics.error(
                         Category.Type, expr.args[0].span, "print 不支持该类型"
                     )
                 }
@@ -990,8 +1000,8 @@ class Check(private val diagnostics: DiagnosticBag) {
                 diagnostics.error(Category.Type, expr.span, "str 期望 1 个参数")
             } else {
                 val t = expr(args[0])
-                if (t != SemaType.Char && t != SemaType.ArrayI32 && t != SemaType.Error) {
-                    diagnostics.error(Category.Type, args[0].span, "str 只接受 char 或 []i32")
+                if (t != SemaType.Char && t != SemaType.ArrayI32 && t != SemaType.Name && t != SemaType.Error) {
+                    diagnostics.error(Category.Type, args[0].span, "str 只接受 char、[]i32 或 name")
                 }
             }
             return SemaType.Str
@@ -1228,8 +1238,13 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     private fun fieldType(recv: SemaType, name: String, span: Span): SemaType? {
         if (recv is SemaType.Variant && recv.name in enumTables) {
-            diagnostics.error(Category.Unimplemented, span, "表 enum 列访问第一版未实现")
-            return null
+            if (name == "name") return SemaType.Name
+            val col = enumTables.getValue(recv.name).columns.find { it.name == name }
+            if (col == null) {
+                diagnostics.error(Category.Name, span, "${recv.name} 没有列 $name")
+                return null
+            }
+            return resolveType(col.type)
         }
         val st = recv as? SemaType.Struct
         if (st == null) {
@@ -1283,6 +1298,7 @@ class Check(private val diagnostics: DiagnosticBag) {
 
         is NamedType -> when {
             ast.name == "Unit" -> SemaType.Unit
+            ast.name == "name" -> SemaType.Name
             ast.name == "Result" -> {
                 if (ast.args.size != 2) {
                     diagnostics.error(Category.Result, ast.span, "Result 必须有两个类型参数 Result<T, E>")

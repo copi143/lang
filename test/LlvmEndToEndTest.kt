@@ -20,6 +20,7 @@ class LlvmEndToEndTest {
         "sieve.lang" to "2\n3\n5\n7\n11\n13\n17\n19\n",
         "sort.lang" to "1\n1\n3\n4\n5\n",
         "stack.lang" to "3\n2\n1\n1\n",
+        "status.lang" to "OK\n200\n404\nNot Found\nError\n1\n",
         "vm.lang" to "14\n7\n-1\n-1\n",
         "walk.lang" to "10\n20\n30\n60\na\nb\n",
     )

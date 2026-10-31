@@ -87,4 +87,10 @@ class ExampleTest : LangTest() {
         assertEquals("10\n20\n30\n60\na\nb\n", out)
     }
 
+    @Test
+    fun enumTableExample() {
+        val out = runProgram(java.io.File("examples/status.lang").readText())
+        assertEquals("OK\n200\n404\nNot Found\nError\n1\n", out)
+    }
+
 }

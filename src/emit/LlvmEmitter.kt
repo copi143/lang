@@ -113,7 +113,7 @@ class LlvmEmitter(private val program: CoreProgram) {
     private val flat = program.flat
     private val flatVariants = program.flatVariants
 
-    private enum class Repr { I32, I64, U8, F64, Bool, Char, Obj, Unit, Res, Flat }
+    private enum class Repr { I32, I64, U8, F64, Bool, Char, Obj, Unit, Res, Flat, Name }
 
     private data class V(
         val value: Long,
@@ -172,6 +172,10 @@ class LlvmEmitter(private val program: CoreProgram) {
         val strCat: Long,
         val printChar: Long,
         val printStr: Long,
+        val cstrEq: Long,
+        val cstrEqStr: Long,
+        val strFromCstr: Long,
+        val printCstr: Long,
         val newClosure: Long,
         val closureFn: Long,
         val closureEnv: Long,
@@ -188,6 +192,18 @@ class LlvmEmitter(private val program: CoreProgram) {
     private val structIds = mutableMapOf<String, Int>()
     private val variantTypeNames = mutableSetOf<String>()
     private val variantNFields = mutableMapOf<String, Int>()
+    private val enumTables = linkedMapOf<String, EnumDecl>()
+
+    /** 表 enum 的静态布局：行 = { name, 列... }；string 列存 C 串，访问时构造新值。 */
+    private class TableGlobal(
+        val arrayType: Long,
+        val rowType: Long,
+        val tablePtr: Long,
+        val columns: List<TableColumnDecl>,
+    )
+
+    private val tableGlobals = linkedMapOf<String, TableGlobal>()
+    private var tableConstCounter = 0
     private val variantInfo = mutableMapOf<String, Triple<String, Int, Boolean>>()
     private val constI32 = mutableMapOf<String, Long>()
     private val funDecls = mutableMapOf<String, FunDecl>()
@@ -249,6 +265,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         try {
             collect()
             declareRuntime()
+            emitEnumTables()
             declareFunctions()
             emitFunctions()
             emitMain()
@@ -288,6 +305,7 @@ class LlvmEmitter(private val program: CoreProgram) {
                     variantTypeNames += decl.name
                     variantNFields[decl.name] = 1
                     structIds[decl.name] = id++
+                    enumTables[decl.name] = decl
                     decl.rows.forEachIndexed { i, r ->
                         variantInfo[r.name] = Triple(decl.name, i, false)
                     }
@@ -592,7 +610,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         Repr.I64 -> m.i64
         Repr.U8 -> m.i8
         Repr.F64 -> m.f64
-        Repr.Obj -> m.ptr
+        Repr.Obj, Repr.Name -> m.ptr
         Repr.Unit -> m.i32
         Repr.Res -> m.i32
         Repr.Flat -> m.i32
@@ -607,7 +625,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         is SemaType.Or -> resultType(ty)
         is SemaType.Struct -> if (ty.name in flat) flatStructTypes[ty.name]!! else m.ptr
         is SemaType.Variant -> if (ty.name in flatVariants) m.i32 else m.ptr
-        is SemaType.Fun, SemaType.Str, SemaType.ArrayI32 -> m.ptr
+        is SemaType.Fun, SemaType.Str, SemaType.ArrayI32, SemaType.Name -> m.ptr
     }
 
     private fun retLlvmType(ty: SemaType): Long =
@@ -652,6 +670,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         is SemaType.Variant -> if (ty.name in flatVariants) Repr.I32 else Repr.Obj
         is SemaType.Fun -> Repr.Obj
         SemaType.ArrayI32, SemaType.Str -> Repr.Obj
+        SemaType.Name -> Repr.Name
     }
 
     private fun repr(ast: TypeAst?): Repr = when (ast) {
@@ -675,6 +694,7 @@ class LlvmEmitter(private val program: CoreProgram) {
         is NamedType if ast.name == "char" -> Repr.Char
         is BuiltinType if ast.name == "string" -> Repr.Obj
         is NamedType if ast.name == "string" -> Repr.Obj
+        is NamedType if ast.name == "name" -> Repr.Name
         is NamedType if ast.name in markNames -> Repr.Unit
         is NamedType if ast.name in flat -> Repr.Flat
         is NamedType if ast.name in flatVariants -> Repr.I32
@@ -715,6 +735,7 @@ class LlvmEmitter(private val program: CoreProgram) {
             "bool" -> SemaType.Bool
             "char" -> SemaType.Char
             "string" -> SemaType.Str
+            "name" -> SemaType.Name
             "i32" -> SemaType.I32
             in structFields.keys -> SemaType.Struct(ast.name)
             in variantTypeNames -> SemaType.Variant(ast.name)
@@ -759,6 +780,46 @@ class LlvmEmitter(private val program: CoreProgram) {
 
     // ---------------------------------------------------------- declarations
 
+    /** 生成表 enum 的只读静态行数组；调用早于任何函数体发射，不依赖 builder 位置。 */
+    private fun emitEnumTables() {
+        for ((tableName, decl) in enumTables) {
+            val rowType = m.structType(listOf(m.ptr) + decl.columns.map { tableStorage(semaOf(it.type)) })
+            val arrayTy = m.arrayType(rowType, decl.rows.size)
+            val tablePtr = m.addGlobal("table.$tableName", arrayTy, null)
+            val rows = decl.rows.map { row ->
+                val cells = mutableListOf(m.addCstringGlobal(row.name, ".name.${tableName}.${row.name}"))
+                row.values.forEachIndexed { j, v -> cells += tableConstant(v, decl.columns[j], tableName) }
+                m.constStruct(cells)
+            }
+            m.setInitializer(tablePtr, m.constArray(rowType, rows))
+            m.setGlobalConstant(tablePtr)
+            tableGlobals[tableName] = TableGlobal(arrayTy, rowType, tablePtr, decl.columns)
+        }
+    }
+
+    /** 列存储：bool 按位存 i32，name/string 存 C 串指针，其余按宽度。 */
+    private fun tableStorage(ty: SemaType): Long = when (ty) {
+        SemaType.I32, SemaType.U8, SemaType.Char, SemaType.Bool -> m.i32
+        SemaType.I64 -> m.i64
+        SemaType.F64 -> m.f64
+        else -> m.ptr
+    }
+
+    private fun tableConstant(
+        value: lang.ast.Expr,
+        col: TableColumnDecl,
+        tableName: String,
+    ): Long = when (value) {
+        is lang.ast.IntLit -> m.constInt(tableStorage(semaOf(col.type)), value.value)
+        is lang.ast.FloatLit -> m.constReal(value.value)
+        is lang.ast.BoolLit -> m.constInt(m.i32, if (value.value) 1L else 0L)
+        is lang.ast.CharLit -> m.constInt(m.i32, value.value.toLong())
+        is lang.ast.StringLit ->
+            m.addCstringGlobal(value.value, ".col.${tableName}.${col.name}.${tableConstCounter++}")
+
+        else -> error("表 enum 列值必须是编译期字面量")
+    }
+
     private fun declareRuntime() {
         fun f(ret: Long, vararg params: Long) = m.typeFunction(ret, params.toList())
         val printfType = m.typeFunction(m.i32, listOf(m.ptr), vararg = true)
@@ -791,6 +852,10 @@ class LlvmEmitter(private val program: CoreProgram) {
             strCat = m.addFunction("rt_str_cat", f(m.ptr, m.ptr, m.ptr)),
             printChar = m.addFunction("rt_print_char", f(m.void, m.i32)),
             printStr = m.addFunction("rt_print_str", f(m.void, m.ptr)),
+            cstrEq = m.addFunction("rt_cstr_eq", f(m.i32, m.ptr, m.ptr)),
+            cstrEqStr = m.addFunction("rt_cstr_eq_str", f(m.i32, m.ptr, m.ptr)),
+            strFromCstr = m.addFunction("rt_str_from_cstr", f(m.ptr, m.ptr)),
+            printCstr = m.addFunction("rt_print_cstr", f(m.void, m.ptr)),
             newClosure = m.addFunction("rt_new_closure", f(m.ptr, m.ptr, m.ptr, m.ptr)),
             closureFn = m.addFunction("rt_closure_fn", f(m.ptr, m.ptr)),
             closureEnv = m.addFunction("rt_closure_env", f(m.ptr, m.ptr)),
@@ -1664,9 +1729,26 @@ class LlvmEmitter(private val program: CoreProgram) {
             if (promo == SemaType.F64) m.fcmp(LlvmPred.Foeq, lv, rv, "eq")
             else m.icmp(LlvmPred.IntEq, lv, rv, "eq")
         } else when (val ty = expr.left.type) {
-            SemaType.ArrayI32, SemaType.Str -> truthyI32(
-                m.call(m.typeFunction(m.i32, listOf(m.ptr, m.ptr)), runtime!!.arrayEq, listOf(l.value, r.value), "eq"),
-            )
+            SemaType.ArrayI32, SemaType.Str ->
+                if (expr.right.type == SemaType.Name) {
+                    truthyI32(
+                        m.call(
+                            m.typeFunction(m.i32, listOf(m.ptr, m.ptr)),
+                            runtime!!.cstrEqStr,
+                            listOf(r.value, l.value),
+                            "eq",
+                        ),
+                    )
+                } else {
+                    truthyI32(
+                        m.call(m.typeFunction(m.i32, listOf(m.ptr, m.ptr)), runtime!!.arrayEq, listOf(l.value, r.value), "eq"),
+                    )
+                }
+
+            SemaType.Name -> {
+                val fn = if (expr.right.type == SemaType.Name) runtime!!.cstrEq else runtime!!.cstrEqStr
+                truthyI32(m.call(m.typeFunction(m.i32, listOf(m.ptr, m.ptr)), fn, listOf(l.value, r.value), "eq"))
+            }
 
             is SemaType.Struct -> {
                 val fields = structFields[ty.name]!!
@@ -1921,6 +2003,8 @@ class LlvmEmitter(private val program: CoreProgram) {
     }
 
     private fun emitField(expr: FieldExpr, own: Boolean): V {
+        val recvTy = expr.receiver.type
+        if (recvTy is SemaType.Variant && recvTy.name in tableGlobals) return emitTableColumn(expr)
         val recv = emitExpr(expr.receiver, own = false)
         val st = expr.receiver.type as SemaType.Struct
         val fields = structFields[st.name]!!
@@ -1949,6 +2033,36 @@ class LlvmEmitter(private val program: CoreProgram) {
             "field"
         )
         return V(v, fieldRepr, false, expr.type)
+    }
+
+    /** 表 enum 列访问：行号寻址只读静态表；name 零分配，string 列构造新值。 */
+    private fun emitTableColumn(expr: FieldExpr): V {
+        val g = tableGlobals.getValue((expr.receiver.type as SemaType.Variant).name)
+        val colIndex = if (expr.field == "name") 0 else g.columns.indexOfFirst { it.name == expr.field } + 1
+        val recv = emitExpr(expr.receiver, own = false)
+        val rowPtr = m.gep(g.arrayType, g.tablePtr, listOf(m.constInt(m.i32, 0), recv.value), "row")
+        val cellPtr = m.structGep(g.rowType, rowPtr, colIndex, "cell")
+        return when {
+            expr.field == "name" ->
+                V(m.load(m.ptr, cellPtr, "name"), Repr.Name, false, SemaType.Name)
+
+            expr.type == SemaType.Str -> {
+                val c = m.load(m.ptr, cellPtr, "cs")
+                val obj = m.call(m.typeFunction(m.ptr, listOf(m.ptr)), runtime!!.strFromCstr, listOf(c), "str")
+                V(obj, Repr.Obj, true, SemaType.Str)
+            }
+
+            expr.type == SemaType.F64 -> V(m.load(m.f64, cellPtr, "col.f"), Repr.F64, false, SemaType.F64)
+            expr.type == SemaType.I64 -> V(m.load(m.i64, cellPtr, "col.i"), Repr.I64, false, SemaType.I64)
+            expr.type == SemaType.Bool -> V(
+                m.icmp(LlvmPred.IntNe, m.load(m.i32, cellPtr, "col.b"), m.constInt(m.i32, 0), "col.b1"),
+                Repr.Bool,
+                false,
+                SemaType.Bool,
+            )
+
+            else -> V(m.load(m.i32, cellPtr, "col.i"), Repr.I32, false, expr.type)
+        }
     }
 
     private fun emitNew(expr: NewExpr): V {
@@ -2169,11 +2283,15 @@ class LlvmEmitter(private val program: CoreProgram) {
         }
         if (name == "str") {
             val a = emitExpr(callArgs[0], own = true)
-            val fn = if (callArgs[0].type == SemaType.ArrayI32) rt.strFromBytes else rt.strFromChar
-            val ty = if (callArgs[0].type == SemaType.ArrayI32) m.typeFunction(
-                m.ptr,
-                listOf(m.ptr)
-            ) else m.typeFunction(m.ptr, listOf(m.i32))
+            val fn = when (callArgs[0].type) {
+                SemaType.ArrayI32 -> rt.strFromBytes
+                SemaType.Name -> rt.strFromCstr
+                else -> rt.strFromChar
+            }
+            val ty = when (callArgs[0].type) {
+                SemaType.ArrayI32, SemaType.Name -> m.typeFunction(m.ptr, listOf(m.ptr))
+                else -> m.typeFunction(m.ptr, listOf(m.i32))
+            }
             val v = m.call(ty, fn, listOf(a.value), "str")
             if (a.release && a.repr == Repr.Obj) releaseValue(a.value, callArgs[0].type)
             return V(v, Repr.Obj, true, expr.type)
@@ -2218,6 +2336,8 @@ class LlvmEmitter(private val program: CoreProgram) {
                     m.call(m.typeFunction(m.void, listOf(m.ptr)), rt.printStr, listOf(arg.value))
                     if (arg.release && arg.repr == Repr.Obj) releaseValue(arg.value, callArgs[0].type)
                 }
+
+                SemaType.Name -> m.call(m.typeFunction(m.void, listOf(m.ptr)), rt.printCstr, listOf(arg.value))
 
                 SemaType.Char -> m.call(m.typeFunction(m.void, listOf(m.i32)), rt.printChar, listOf(arg.value))
                 SemaType.I64 -> printFmt("%lld\n", arg.value, m.i64)

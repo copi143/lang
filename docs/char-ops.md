@@ -12,6 +12,7 @@ chr(v: i32) -> char          // 由标量值构造 char；代理区或超出 0..
 bytes(s: string) -> []i32    // 独立字节副本；元素为各字节的无符号值 0..255
 str(c: char) -> string       // 单标量字符串
 str(bs: []i32) -> string     // 字节构造；元素必须都在 0..255 且整体为合法规范 UTF-8，否则 trap
+str(n: name) -> string       // 静态名称转 string，分配一次；见 enum 数据表
 is_ascii(c: char) -> bool    // 标量值 <= 0x7F
 ```
 

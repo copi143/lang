@@ -171,6 +171,45 @@ class LlvmModule(moduleName: String) : AutoCloseable {
     fun structGep(type: Long, pointer: Long, index: Int, name: String = ""): Long =
         LLVMCore.LLVMBuildStructGEP2(builder, type, pointer, index, name)
 
+    /** 字面结构体类型（匿名）；用于表 enum 的行布局。 */
+    fun structType(fields: List<Long>): Long =
+        LLVMCore.LLVMStructType(buffer(fields), false)
+
+    /** 常量字面结构体。 */
+    fun constStruct(values: List<Long>): Long =
+        LLVMCore.LLVMConstStruct(buffer(values), false)
+
+    /** 常量数组。 */
+    fun constArray(elemType: Long, values: List<Long>): Long =
+        LLVMCore.LLVMConstArray(elemType, buffer(values))
+
+    fun arrayType(elem: Long, count: Int): Long = LLVMCore.LLVMArrayType(elem, count)
+
+    fun setInitializer(g: Long, init: Long) {
+        LLVMCore.LLVMSetInitializer(g, init)
+    }
+
+    fun setGlobalConstant(g: Long) {
+        LLVMCore.LLVMSetGlobalConstant(g, true)
+    }
+
+    /** 不依赖 builder 位置的 C 字符串常量全局；返回句柄即 opaque ptr。 */
+    fun addCstringGlobal(value: String, name: String): Long {
+        val bytes = value.encodeToByteArray()
+        val buf = MemoryUtil.memAlloc(bytes.size)
+        try {
+            buf.put(bytes).flip()
+            val init = LLVMCore.LLVMConstStringInContext(context, buf, false)
+            val g = LLVMCore.LLVMAddGlobal(module, LLVMCore.LLVMArrayType(i8, bytes.size + 1), name)
+            LLVMCore.LLVMSetLinkage(g, LLVMCore.LLVMInternalLinkage)
+            LLVMCore.LLVMSetInitializer(g, init)
+            LLVMCore.LLVMSetGlobalConstant(g, true)
+            return g
+        } finally {
+            MemoryUtil.memFree(buf)
+        }
+    }
+
     fun call(fnType: Long, callee: Long, args: List<Long>, name: String = ""): Long {
         // void 返回值不能命名，否则 LLVM 校验会拒绝。
         val ret = LLVMCore.LLVMGetReturnType(fnType)
