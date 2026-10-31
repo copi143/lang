@@ -9,6 +9,7 @@ import lang.low.LowI1
 import lang.low.LowI32
 import lang.low.LowInt
 import lang.low.LowLoad
+import lang.low.LowResult
 import lang.low.LowReturn
 import lang.low.LowStore
 import lang.low.LowVector
@@ -112,6 +113,27 @@ class LowAstTest {
         val first = low.functions.single { it.name == "first" }
         assertTrue(first.blocks.flatMap { it.instructions }.any { it is LowGep })
         assertTrue(first.blocks.flatMap { it.instructions }.any { it is LowLoad })
+    }
+
+    @Test
+    fun failExitBuildsErrResult() {
+        val core = Compiler().lowerToCore(
+            """
+            fun f(n: i32) -> i32 or i32 {
+                if n < 0 { fail 7 }
+                return n
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+
+        val low = CoreToLow().lower(core)
+        val f = low.functions.single { it.name == "f" }
+        val ret = assertIs<LowResult>(f.ret)
+        assertEquals(LowI32, ret.ok)
+        assertEquals(LowI32, ret.err)
+        assertTrue(f.blocks.flatMap { it.instructions }.any { it is LowGep })
+        assertTrue(f.blocks.flatMap { it.instructions }.any { it is LowStore })
     }
 
     @Test

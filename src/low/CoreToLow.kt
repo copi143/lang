@@ -114,8 +114,10 @@ class CoreToLow {
         private val slots = mutableMapOf<String, LowTemp>()
         private val loopEnds = ArrayDeque<String>()
         private val builder = Builder(coreFun.decl.name)
+        private lateinit var sig: Sig
 
         fun run(sig: Sig): LowFunction {
+            this.sig = sig
             builder.position(builder.newLabel("entry"))
             coreFun.decl.params.forEachIndexed { index, param ->
                 val type = lowTypeOf(param.type)
@@ -314,19 +316,50 @@ class CoreToLow {
         }
 
         private fun lowerExit(stmt: CoreExitStmt) {
-            if (stmt.effect != ExitEffect.Success) {
-                error("CoreToLow: 暂不支持 fail 出口")
-            }
             val target = stmt.target
             if (target !is FunctionFrame || target.frameId != coreFun.frameId) {
                 error("CoreToLow: 暂不支持非局部退出")
             }
             val value = stmt.value
+            val resultType = sig.ret as? LowResult
+            if (resultType != null) {
+                val lowered = if (value == null || isVoidType(value.type)) null else lowerExpr(value)
+                // `return g()` 且 g 也返回同类型 Result 时，直接返回已有 Result。
+                if (stmt.effect == ExitEffect.Success && lowered != null && lowTypeOf(value!!.type) == resultType) {
+                    builder.terminate(LowReturn(lowered))
+                } else {
+                    val ok = stmt.effect == ExitEffect.Success
+                    builder.terminate(LowReturn(buildResult(resultType, ok, lowered)))
+                }
+                return
+            }
+            if (stmt.effect != ExitEffect.Success) {
+                error("CoreToLow: 非 Result 函数不能 fail")
+            }
             if (value == null || isVoidType(value.type)) {
                 builder.terminate(LowReturn(null))
             } else {
                 builder.terminate(LowReturn(lowerExpr(value)))
             }
+        }
+
+        private fun buildResult(type: LowResult, ok: Boolean, value: LowValue?): LowValue {
+            val slot = builder.alloca(type, "result")
+            val tagPtr = builder.temp(LowPtr(LowI32))
+            builder.emit(LowGep(tagPtr, slot, listOf(LowConstInt(0L, LowI32))))
+            builder.emit(LowStore(tagPtr, LowConstInt(if (ok) 1L else 0L, LowI32)))
+
+            val okPtr = builder.temp(LowPtr(type.ok))
+            builder.emit(LowGep(okPtr, slot, listOf(LowConstInt(1L, LowI32))))
+            builder.emit(LowStore(okPtr, if (ok) value ?: zeroValue(type.ok) else zeroValue(type.ok)))
+
+            val errPtr = builder.temp(LowPtr(type.err))
+            builder.emit(LowGep(errPtr, slot, listOf(LowConstInt(2L, LowI32))))
+            builder.emit(LowStore(errPtr, if (!ok) value ?: zeroValue(type.err) else zeroValue(type.err)))
+
+            val result = builder.temp(type)
+            builder.emit(LowLoad(result, slot, type))
+            return result
         }
 
         private fun lowerExpr(expr: CoreExpr): LowValue = when (expr) {
@@ -565,7 +598,7 @@ class CoreToLow {
         is SliceType -> LowPtr(lowTypeOf(ast.inner))
         is ArrayType -> LowPtr(lowTypeOf(ast.inner))
         is FunType, is ActType -> LowPtr(null)
-        is OrType -> LowPtr(null)
+        is OrType -> LowResult(lowFieldType(ast.ok), lowFieldType(ast.err))
     }
 
     /** struct 字段布局只用基础类型；嵌套 struct 字段先退化成指针。 */
@@ -586,6 +619,9 @@ class CoreToLow {
         is OrType -> LowPtr(null)
     }
 
+    private fun lowFieldType(ast: TypeAst): LowType =
+        if (isVoidType(ast)) LowI32 else lowTypeOf(ast)
+
     private fun lowTypeOf(type: SemaType): LowType = when (type) {
         SemaType.I32 -> LowI32
         SemaType.I64 -> LowI64
@@ -596,7 +632,8 @@ class CoreToLow {
         SemaType.Unit -> LowI32
         SemaType.Str -> LowPtr(null)
         SemaType.ArrayI32 -> LowPtr(LowI32)
-        is SemaType.Fun, is SemaType.Enum, is SemaType.Or, is SemaType.Mark, SemaType.Error -> LowPtr(null)
+        is SemaType.Or -> LowResult(lowTypeOf(type.ok), lowTypeOf(type.err))
+        is SemaType.Fun, is SemaType.Enum, is SemaType.Mark, SemaType.Error -> LowPtr(null)
         is SemaType.Struct -> structTypes[type.name]?.let { LowPtr(it) } ?: LowPtr(null)
     }
 

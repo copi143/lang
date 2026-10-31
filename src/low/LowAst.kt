@@ -28,6 +28,9 @@ data class LowStruct(val name: String, val fields: List<LowType>) : LowType
 data class LowArray(val elem: LowType, val size: Int) : LowType
 data class LowFunc(val params: List<LowType>, val ret: LowType?) : LowType
 
+/** Result 的结构化表示：tag / ok / err 三个字段。 */
+data class LowResult(val ok: LowType, val err: LowType) : LowType
+
 /** 向量：iN*M 即 LowVector(LowInt(N), M)。 */
 data class LowVector(
     val elem: LowType,

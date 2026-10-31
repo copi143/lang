@@ -11,10 +11,11 @@
   - `CoreMultiBranch` -> 基本块 + `LowCondBr`；
   - `while` -> 基本块 + `LowCondBr`，`break` -> `LowBr`；
   - 字段和 `[]i32` 下标 -> `LowGep` + `LowLoad` / `LowStore`；
-  - 当前具名函数的 `CoreExitStmt(Success)` -> `LowReturn`。
-- `test/LowAstTest.kt`：验证签名映射、帧 id、基本块下降、字段 / 下标和向量类型。
+  - 当前具名函数的 `CoreExitStmt(Success)` -> `LowReturn`；
+  - `Result` 用 `LowResult(ok, err)` 表示，`fail` -> 构造 err 结果后 `LowReturn`。
+- `test/LowAstTest.kt`：验证签名映射、帧 id、基本块下降、字段 / 下标、`fail` / Result 和向量类型。
 
-暂未实现：lambda / 闭包转换、非局部退出、`fail` 出口、`for` 的 Low 层表示（当前已由 LowerFor 下降成 `while`）、向量下降、Low -> LLVM。
+暂未实现：lambda / 闭包转换、非局部退出、`for` 的 Low 层表示（当前已由 LowerFor 下降成 `while`）、向量下降、Low -> LLVM。
 
 ## 目标
 
@@ -78,6 +79,9 @@ data class LowPtr(val pointee: LowType?) : LowType
 data class LowStruct(val name: String, val fields: List<LowType>) : LowType
 data class LowArray(val elem: LowType, val size: Int) : LowType
 data class LowFunc(val params: List<LowType>, val ret: LowType?) : LowType
+
+/** Result 的结构化表示：tag / ok / err 三个字段。 */
+data class LowResult(val ok: LowType, val err: LowType) : LowType
 
 /** 向量：iN*M 即 LowVector(LowInt(N), M)。 */
 data class LowVector(
