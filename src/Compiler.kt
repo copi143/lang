@@ -64,6 +64,13 @@ class Compiler {
         return LlvmEmitter(lowerToCore(source, fileName)).emit()
     }
 
+    /** 经 Low-level AST 的另一条发射路径：下降 -> LowCheck -> LowToLlvm。 */
+    fun emitLlvmViaLow(source: String, fileName: String = "<src>"): String {
+        val low = lang.low.CoreToLow().lower(lowerToCore(source, fileName))
+        lang.low.LowCheck(low).check()
+        return lang.low.LowToLlvm(low).emit()
+    }
+
     fun compileToBinary(
         sourceFile: Path,
         output: Path,

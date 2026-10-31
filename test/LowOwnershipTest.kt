@@ -154,7 +154,7 @@ class LowOwnershipTest {
 
         val calls = f.blocks.flatMap { it.instructions }.filterIsInstance<lang.low.LowCall>().map { (it.callee as lang.low.LowFuncRef).name }
         assertTrue("rt_new_record" in calls)
-        assertTrue("rt_set_slot_i32" in calls)
+        assertTrue("rt_set_i32_field" in calls)
         assertTrue("rt_i32_field" in calls)
         // b.n 是末次使用：读取后立即释放 receiver，帧尾再释放（槽已空，安全）。
         assertTrue(releases(f).isNotEmpty())

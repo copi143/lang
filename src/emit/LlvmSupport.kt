@@ -160,6 +160,8 @@ class LlvmModule(moduleName: String) : AutoCloseable {
     fun allocaHere(type: Long, name: String = ""): Long =
         LLVMCore.LLVMBuildAlloca(builder, type, name)
 
+    fun param(fn: Long, index: Int): Long = LLVMCore.LLVMGetParam(fn, index)
+
     fun load(type: Long, pointer: Long, name: String = ""): Long =
         LLVMCore.LLVMBuildLoad2(builder, type, pointer, name)
 
@@ -171,9 +173,9 @@ class LlvmModule(moduleName: String) : AutoCloseable {
     fun structGep(type: Long, pointer: Long, index: Int, name: String = ""): Long =
         LLVMCore.LLVMBuildStructGEP2(builder, type, pointer, index, name)
 
-    /** 字面结构体类型（匿名）；用于表 enum 的行布局。 */
+    /** 字面结构体类型（匿名）；必须用模块 context（LWJGL 的无 context 版走全局 context）。 */
     fun structType(fields: List<Long>): Long =
-        LLVMCore.LLVMStructType(buffer(fields), false)
+        LLVMCore.LLVMStructTypeInContext(context, buffer(fields), false)
 
     /** 常量字面结构体。 */
     fun constStruct(values: List<Long>): Long =
@@ -331,6 +333,10 @@ object LlvmPred {
     const val IntUge = LLVMCore.LLVMIntUGE
     const val Foeq = LLVMCore.LLVMRealOEQ
     const val Fone = LLVMCore.LLVMRealONE
+    const val Folt = LLVMCore.LLVMRealOLT
+    const val Fole = LLVMCore.LLVMRealOLE
+    const val Fogt = LLVMCore.LLVMRealOGT
+    const val Foge = LLVMCore.LLVMRealOGE
     const val Flt = LLVMCore.LLVMRealOLT
     const val Fle = LLVMCore.LLVMRealOLE
     const val Fgt = LLVMCore.LLVMRealOGT

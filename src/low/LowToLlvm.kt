@@ -1,0 +1,362 @@
+package lang.low
+
+import lang.emit.LlvmModule
+import lang.emit.LlvmPred
+
+/**
+ * Low-level AST -> LLVM IR 的机械翻译。
+ *
+ * 只做翻译，不做语义决策：类型映射（`LowPtr` 一律 opaque 指针）、指令与终结符直译、
+ * 运行时函数按 `LowFuncRef` 携带的签名声明。约定：
+ * - 所有用户级函数（含 lambda / adapter / drop）统一 `fn_` 前缀，由生成的 C `main` 包装调用；
+ * - alloca 统一提升到 entry 块（循环内 alloca 不随迭代增长栈）；
+ * - env 布局：每捕获槽 8 字节，`LowEnvLoad` / `LowEnvStore` 按字节偏移寻址；
+ * - `LowGep` 的单索引即字段索引（作用于 `LowResult` 等聚合的地址）。
+ */
+class LowToLlvm(private val module: LowModule) {
+    private val m = LlvmModule("lang_low")
+
+    /** 用户级函数：Low 名 -> (LLVM 函数, LLVM 类型)。 */
+    private val llvmFns = mutableMapOf<String, Pair<Long, Long>>()
+    private val rtFns = mutableMapOf<String, Pair<Long, Long>>()
+    private val globalValues = mutableMapOf<String, Long>()
+
+    fun emit(): String {
+        try {
+            emitGlobals()
+            declareUserFunctions()
+            for (fn in module.functions) emitFunction(fn)
+            emitMainWrapper()
+            val err = m.verify()
+            if (err != null) error("LowToLlvm: LLVM IR 校验失败:\n$err\n\n${m.text()}")
+            return m.text()
+        } finally {
+            m.close()
+        }
+    }
+
+    // ------------------------------------------------------------------ types
+
+    private fun lowType(t: LowType): Long = when (t) {
+        LowI1 -> m.i1
+        LowI8 -> m.i8
+        LowI32 -> m.i32
+        LowI64 -> m.i64
+        is LowInt -> m.i64 // 任意宽度暂按 i64 容纳（CoreToLow 只产生上述宽度）
+        LowF32 -> m.f64   // f32 暂无独立标量，回落 f64
+        LowF64 -> m.f64
+        is LowFloat -> m.f64
+        is LowPtr -> m.ptr // opaque；pointee 仅用于校验
+        is LowResult -> m.structType(listOf(m.i32, lowType(t.ok), lowType(t.err)))
+        is LowFunc -> m.typeFunction(t.ret?.let { lowType(it) } ?: m.void, t.params.map { lowType(it) })
+        is LowStruct -> m.structType(t.fields.map { lowType(it) }) // 仅作 pointee/校验用
+        is LowArray -> m.arrayType(lowType(t.elem), t.size)
+        is LowVector -> error("LowToLlvm: 向量翻译未实现")
+    }
+
+    // --------------------------------------------------------------- preamble
+
+    private fun emitGlobals() {
+        for (g in module.globals) {
+            globalValues[g.name] = m.addCstringGlobal((g.init as LowConstString).value, g.name)
+        }
+    }
+
+    private fun declareUserFunctions() {
+        for (fn in module.functions) {
+            val ty = m.typeFunction(fn.ret?.let { lowType(it) } ?: m.void, fn.params.map { lowType(it.type) })
+            llvmFns[fn.name] = m.addFunction("fn_${fn.name}", ty) to ty
+        }
+    }
+
+    /** 翻译中遇到的运行时函数按引用签名声明。 */
+    private fun rtFunction(name: String, type: LowFunc): Pair<Long, Long> =
+        rtFns.getOrPut(name) {
+            val ty = lowType(type)
+            m.addFunction(name, ty) to ty
+        }
+
+    private fun emitMainWrapper() {
+        val main = module.functions.firstOrNull { it.name == "main" } ?: return
+        if (main.params.isNotEmpty() || main.ret != null && main.ret != LowI32) return
+        val ty = m.typeFunction(m.i32, emptyList())
+        val fn = m.addFunction("main", ty)
+        val entry = m.appendBlock(fn, "entry")
+        m.positionAtEnd(entry)
+        val (userFn, userTy) = llvmFns.getValue("main")
+        val r = m.call(userTy, userFn, emptyList(), "rc")
+        m.ret(r)
+    }
+
+    // -------------------------------------------------------------- functions
+
+    private fun emitFunction(fn: LowFunction) {
+        val (llvmFn, _) = llvmFns.getValue(fn.name)
+        val blocks = fn.blocks.associate { b -> b.label to m.appendBlock(llvmFn, b.label) }
+        if (fn.blocks.isNotEmpty()) {
+            // alloca 一律插到 entry 最前（dummy 锚点之前），永不落在终结符后。
+            val entry = blocks.getValue(fn.blocks.first().label)
+            m.positionAtEnd(entry)
+            val dummy = m.allocaHere(m.i8, "entry.dummy")
+            m.positionBefore(entry, dummy)
+        }
+        val s = FunctionState(llvmFn, fn)
+        for (b in fn.blocks) {
+            m.positionAtEnd(blocks.getValue(b.label))
+            s.currentLabel = b.label
+            for (inst in b.instructions) s.emitInst(inst)
+            s.emitTerminator(b.terminator, blocks)
+        }
+    }
+
+    private inner class FunctionState(private val llvmFn: Long, private val fn: LowFunction) {
+        val temps = mutableMapOf<Int, Long>()
+        var currentLabel: String = ""
+
+        // ------------------------------------------------------------------ 值
+
+        fun value(v: LowValue): Long = when (v) {
+            is LowTemp -> temps[v.id]
+                ?: error("LowToLlvm: ${fn.name}@$currentLabel 使用了未定义的 temp %${v.id}")
+            is LowParamRef -> m.param(llvmFn, v.index)
+            is LowConstInt -> m.constInt(lowType(v.type), v.value)
+            is LowConstFloat -> m.constReal(v.value)
+            is LowConstNull -> m.constNull(lowType(v.type))
+            is LowConstString -> error("LowToLlvm: 字符串常量只出现在全局初始化")
+            is LowGlobalRef -> globalValues[v.name]
+                ?: error("LowToLlvm: 未知全局 ${v.name}")
+            is LowConstWide -> error("LowToLlvm: 宽整数常量未实现")
+            LowUnitValue -> m.constInt(m.i32, 0)
+            is LowFuncRef -> llvmFns[v.name]?.first
+                ?: rtFunction(v.name, v.type).first
+        }
+
+        fun typeOf(v: LowValue): LowType = when (v) {
+            is LowTemp -> v.type
+            is LowParamRef -> v.type
+            is LowConstInt -> v.type
+            is LowConstFloat -> v.type
+            is LowConstNull -> v.type
+            is LowFuncRef -> v.type
+            is LowGlobalRef -> v.type
+            is LowConstWide -> v.type
+            is LowConstString -> LowPtr(null)
+            LowUnitValue -> LowI32
+        }
+
+        // --------------------------------------------------------------- 指令
+
+        fun emitInst(inst: LowInst) {
+            when (inst) {
+                is LowAlloca -> temps[inst.result.id] = m.alloca(lowType(inst.type), inst.name ?: "")
+
+                is LowLoad -> temps[inst.result.id] = m.load(lowType(inst.type), value(inst.ptr))
+
+                is LowStore -> m.store(value(inst.value), value(inst.ptr))
+
+                is LowGep -> {
+                    // 单索引即字段索引；base 指向 LowResult 等聚合。
+                    val pointee = (typeOf(inst.base) as? LowPtr)?.pointee
+                        ?: error("LowToLlvm: gep 基址没有 pointee")
+                    val index = (inst.indices.single() as LowConstInt).value
+                    temps[inst.result.id] = m.structGep(lowType(pointee), value(inst.base), index.toInt())
+                }
+
+                is LowBin -> temps[inst.result.id] = intBin(inst)
+
+                is LowCmp -> {
+                    val lt = lowType(typeOf(inst.left))
+                    val pred = cmpPred(inst.pred, isFloat = lt == m.f64)
+                    temps[inst.result.id] =
+                        if (lt == m.f64) m.fcmp(pred, value(inst.left), value(inst.right), "cmp")
+                        else m.icmp(pred, value(inst.left), value(inst.right), "cmp")
+                }
+
+                is LowCast -> {
+                    val from = value(inst.value)
+                    val to = lowType(inst.to)
+                    val v = when (inst.kind) {
+                        LowCastKind.Trunc -> m.trunc(from, to, "cast")
+                        LowCastKind.ZExt -> m.zext(from, to, "cast")
+                        LowCastKind.SExt -> m.sext(from, to, "cast")
+                        LowCastKind.BitCast -> m.bitcast(from, to, "cast")
+                        LowCastKind.SIToFP -> m.siToFp(from, to, "cast")
+                        LowCastKind.UIToFP -> m.uiToFp(from, to, "cast")
+                        LowCastKind.FPToSI -> m.fpToSi(from, to, "cast")
+                        LowCastKind.FPToUI -> m.fpToUi(from, to, "cast")
+                    }
+                    temps[inst.result.id] = v
+                }
+
+                is LowSelect ->
+                    temps[inst.result.id] =
+                        m.select(value(inst.cond), value(inst.thenValue), value(inst.elseValue), "sel")
+
+                is LowCall -> {
+                    val (callee, fnTy) = calleeOf(inst.callee)
+                    val lowSig = (inst.callee as LowFuncRef).type
+                    val args = adaptArgs(lowSig, inst.args)
+                    val result = m.call(fnTy, callee, args, "call")
+                    inst.result?.let { temps[it.id] = result }
+                }
+
+                is LowCallIndirect -> {
+                    val fnTy = m.typeFunction(
+                        inst.result?.let { lowType(it.type) } ?: m.void,
+                        listOf(m.ptr) + inst.args.map { lowType(typeOf(it)) },
+                    )
+                    val result = m.call(
+                        fnTy, value(inst.fn),
+                        listOf(inst.env?.let { value(it) } ?: m.constNull(m.ptr)) + inst.args.map { value(it) },
+                        "icall",
+                    )
+                    inst.result?.let { temps[it.id] = result }
+                }
+
+                is LowClosureCreate -> temps[inst.result.id] = emitClosureCreate(inst)
+
+                is LowEnvLoad -> {
+                    val slot = envSlot(inst.env, inst.index)
+                    temps[inst.result.id] = m.load(lowType(inst.type), slot)
+                }
+
+                is LowEnvStore -> m.store(value(inst.value), envSlot(inst.env, inst.index))
+
+                is LowRetain -> {
+                    val (fn, ty) = rtFunction("rt_retain", LowFunc(listOf(LowPtr(null)), LowPtr(null)))
+                    m.call(ty, fn, listOf(value(inst.value)))
+                }
+
+                is LowRelease -> {
+                    val (fn, ty) = rtFunction("rt_release", LowFunc(listOf(LowPtr(null)), null))
+                    m.call(ty, fn, listOf(value(inst.value)))
+                }
+
+                is LowClone -> {
+                    val (fn, ty) = rtFunction("rt_clone", LowFunc(listOf(LowPtr(null)), LowPtr(null)))
+                    temps[inst.result.id] = m.call(ty, fn, listOf(value(inst.value)), "clone")
+                }
+
+                is LowCow -> {
+                    val (fn, ty) = rtFunction("rt_cow", LowFunc(listOf(LowPtr(null)), LowPtr(null)))
+                    temps[inst.result.id] = m.call(ty, fn, listOf(value(inst.ptr)), "cow")
+                }
+
+                // 向量族尚未由 CoreToLow 产生。
+                is LowVectorBin, is LowVectorCmp, is LowVectorSelect, is LowVectorSplat,
+                is LowVectorExtract, is LowVectorInsert, is LowVectorShuffle,
+                is LowVectorReduce, is LowVectorCast ->
+                    error("LowToLlvm: 向量翻译未实现")
+            }
+        }
+
+        private fun intBin(inst: LowBin): Long {
+            val l = value(inst.left)
+            val r = value(inst.right)
+            return when (inst.op) {
+                LowBinOp.Add -> m.intAdd(l, r, "bin")
+                LowBinOp.Sub -> m.intSub(l, r, "bin")
+                LowBinOp.Mul -> m.intMul(l, r, "bin")
+                LowBinOp.SDiv -> m.intDiv(l, r, "bin")
+                LowBinOp.UDiv -> m.intDiv(l, r, "bin") // 暂无无符号除场景
+                LowBinOp.SRem -> m.intRem(l, r, "bin")
+                LowBinOp.URem -> m.intRem(l, r, "bin")
+                LowBinOp.Shl -> error("LowToLlvm: shl 未实现")
+                LowBinOp.LShr, LowBinOp.AShr -> error("LowToLlvm: 移位未实现")
+                LowBinOp.And -> m.intAnd(l, r, "bin")
+                LowBinOp.Or -> m.intOr(l, r, "bin")
+                LowBinOp.Xor -> error("LowToLlvm: xor 未实现")
+            }
+        }
+
+        private fun cmpPred(pred: LowCmpPred, isFloat: Boolean): Int = if (isFloat) {
+            when (pred) {
+                LowCmpPred.Eq -> LlvmPred.Foeq
+                LowCmpPred.Ne -> LlvmPred.Fone
+                LowCmpPred.Slt, LowCmpPred.Ult -> LlvmPred.Folt
+                LowCmpPred.Sle, LowCmpPred.Ule -> LlvmPred.Fole
+                LowCmpPred.Sgt, LowCmpPred.Ugt -> LlvmPred.Fogt
+                LowCmpPred.Sge, LowCmpPred.Uge -> LlvmPred.Foge
+            }
+        } else {
+            when (pred) {
+                LowCmpPred.Eq -> LlvmPred.IntEq
+                LowCmpPred.Ne -> LlvmPred.IntNe
+                LowCmpPred.Slt -> LlvmPred.IntSlt
+                LowCmpPred.Sle -> LlvmPred.IntSle
+                LowCmpPred.Sgt -> LlvmPred.IntSgt
+                LowCmpPred.Sge -> LlvmPred.IntSge
+                LowCmpPred.Ult -> LlvmPred.IntUlt
+                LowCmpPred.Ule -> LlvmPred.IntUle
+                LowCmpPred.Ugt -> LlvmPred.IntUgt
+                LowCmpPred.Uge -> LlvmPred.IntUge
+            }
+        }
+
+        private fun calleeOf(callee: LowValue): Pair<Long, Long> = when (callee) {
+            is LowFuncRef -> llvmFns[callee.name] ?: rtFunction(callee.name, callee.type)
+            else -> error("LowToLlvm: 被调者必须是函数引用")
+        }
+
+        /** rt 调用的整型实参按签名宽度适配（i1 / i8 -> i32，i64 -> i32 截断）。 */
+        private fun adaptArgs(sig: LowFunc, args: List<LowValue>): List<Long> =
+            args.mapIndexed { i, a ->
+                val v = value(a)
+                val paramTy = sig.params.getOrNull(i) ?: return@mapIndexed v
+                val valTy = typeOf(a)
+                when {
+                    paramTy == LowI32 && valTy == LowI1 -> m.zext(v, m.i32, "arg")
+                    paramTy == LowI32 && valTy == LowI8 -> m.zext(v, m.i32, "arg")
+                    paramTy == LowI32 && valTy == LowI64 -> m.trunc(v, m.i32, "arg")
+                    else -> v
+                }
+            }
+
+        /** env 捕获槽：8 字节/槽，按字节偏移寻址。 */
+        private fun envSlot(env: LowValue, index: Int): Long =
+            m.gep(m.i8, value(env), listOf(m.constInt(m.i64, index * 8L)), "env.slot")
+
+        private fun emitClosureCreate(inst: LowClosureCreate): Long {
+            val size = m.constInt(m.i64, inst.captures.size * 8L)
+            val calloc = rtFunction(
+                "calloc",
+                LowFunc(listOf(LowI64, LowI64), LowPtr(null)),
+            )
+            val env = m.call(calloc.second, calloc.first, listOf(m.constInt(m.i64, 1), size), "env")
+            inst.captures.forEachIndexed { i, cap ->
+                val slot = m.gep(m.i8, env, listOf(m.constInt(m.i64, i * 8L)), "cap")
+                m.store(value(cap.value), slot)
+            }
+            val newClosure = rtFunction(
+                "rt_new_closure",
+                LowFunc(listOf(LowPtr(null), LowPtr(null), LowPtr(null)), LowPtr(null)),
+            )
+            val fn = value(inst.fn)
+            val drop = inst.dropFn?.let { value(it) } ?: m.constNull(m.ptr)
+            return m.call(
+                newClosure.second, newClosure.first,
+                listOf(fn, env, drop),
+                "closure",
+            )
+        }
+
+        // --------------------------------------------------------------- 终结符
+
+        fun emitTerminator(term: LowTerminator, blocks: Map<String, Long>) {
+            when (term) {
+                is LowBr -> m.br(blocks.getValue(term.dest))
+                is LowCondBr -> m.condBr(value(term.cond), blocks.getValue(term.thenBlock), blocks.getValue(term.elseBlock))
+                is LowSwitch -> error("LowToLlvm: switch 未实现")
+                is LowReturn -> {
+                    val v = term.value
+                    if (v == null || fn.ret == null) m.retVoid()
+                    else m.ret(adaptReturn(v))
+                }
+
+                is LowUnreachable -> m.unreachable()
+            }
+        }
+
+        private fun adaptReturn(v: LowValue): Long = value(v)
+    }
+}
