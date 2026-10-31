@@ -217,4 +217,70 @@ class LowOwnershipTest {
         // a 唯一引用：CoreUniq 的 skip 命中，变异点不产生 COW。
         assertTrue(f.blocks.flatMap { it.instructions }.none { it is lang.low.LowCow })
     }
+
+    @Test
+    fun failableVarParamClonesAtEntryAndCommitsOnSuccess() {
+        val f = lower(
+            """
+            fun setv(n: i32, var a: []i32) -> i32 or i32 {
+                a[0] = n
+                if n < 0 { fail 1 }
+                return n
+            }
+            act main -> i32 {
+                var xs = array(2)
+                val r1 = setv(5, xs) or -1
+                print(xs[0])
+                return 0
+            }
+            """.trimIndent(),
+        ).single { it.name == "setv" }
+
+        val insts = f.blocks.flatMap { it.instructions }
+        // 可失败函数的 var 对象参数：入口克隆（变异独立于调用方）。
+        assertTrue(insts.filterIsInstance<lang.low.LowClone>().isNotEmpty())
+        val returns = f.blocks.filter { it.terminator is lang.low.LowReturn }
+
+        // 成功路径的提交模式：load 本地 -> load 调用方槽 -> release 旧值 -> store 写回。
+        val committed = returns.single { b ->
+            val rel = b.instructions.indexOfFirst { it is LowRelease }
+            rel >= 2 &&
+                b.instructions[rel - 1] is lang.low.LowLoad &&
+                b.instructions[rel - 2] is lang.low.LowLoad &&
+                b.instructions.drop(rel + 1).any { it is lang.low.LowStore }
+        }
+        assertTrue(committed.terminator is lang.low.LowReturn)
+
+        // 失败路径：release（归还克隆）后没有对调用方槽的写回（随后的 store 是 Result 构造）。
+        val rolledBack = returns.single { b -> b !== committed }
+        val rel = rolledBack.instructions.indexOfFirst { it is LowRelease }
+        assertTrue(rel >= 0, "失败路径应归还克隆")
+        assertTrue(rolledBack.instructions.getOrNull(rel - 2) !is lang.low.LowLoad)
+    }
+
+    @Test
+    fun inoutCallPassesSlotAddress() {
+        val main = lower(
+            """
+            fun setv(n: i32, var a: []i32) -> i32 {
+                a[0] = n
+                return n
+            }
+            act main -> i32 {
+                var xs = array(2)
+                setv(5, xs)
+                return xs[0]
+            }
+            """.trimIndent(),
+        ).single { it.name == "main" }
+
+        val call = main.blocks.flatMap { it.instructions }.filterIsInstance<lang.low.LowCall>()
+            .single { (it.callee as? lang.low.LowFuncRef)?.name == "setv" }
+        // inout 实参是绑定槽地址（alloca 结果），不是 load 出的数组指针。
+        val arrArg = call.args[1]
+        val slotTemps = main.blocks.flatMap { it.instructions }
+            .filterIsInstance<lang.low.LowAlloca>()
+            .map { it.result }
+        assertTrue(slotTemps.contains(arrArg), "var 实参应传槽地址")
+    }
 }

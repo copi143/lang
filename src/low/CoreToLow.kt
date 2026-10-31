@@ -83,6 +83,16 @@ class CoreToLow {
     /** 表达式求值结果：owned 表示调用方拿到的是新引用（需要时可直接转移）。 */
     private data class LV(val value: LowValue, val owned: Boolean)
 
+    /** var / mut 参数的回写计划：本地槽、调用方槽地址与提交策略。 */
+    private class InoutParam(
+        val name: String,
+        val callerAddr: LowValue,
+        val ty: LowType,
+        val sema: SemaType?,
+        /** mut 的修改在失败路径也提交；var 失败不提交。 */
+        val alwaysCommit: Boolean,
+    )
+
     private var tempId = 0
     private var labelId = 0
 
@@ -122,9 +132,12 @@ class CoreToLow {
 
     private fun signature(coreFun: CoreFunction): Sig = Sig(
         params = coreFun.decl.params.map { param ->
+            val ty = lowTypeOf(param.type)
+            // var / mut 参数传绑定槽地址（inout ABI：本地副本 + 条件回写）。
+            val effective = if (param.kind == BindKind.Var || param.kind == BindKind.Mut) LowPtr(ty) else ty
             LowParam(
                 name = param.name,
-                type = lowTypeOf(param.type),
+                type = effective,
                 ownership = ownershipOf(param.kind),
             )
         },
@@ -155,15 +168,48 @@ class CoreToLow {
          */
         private val ownedScopes = ArrayDeque<MutableList<Triple<String, LowType, SemaType>>>()
 
+        /** var / mut 参数的回写计划登记（见外层 InoutParam）。 */
+        private val inoutParams = mutableListOf<InoutParam>()
+
         fun run(sig: Sig): LowFunction {
             this.sig = sig
             builder.position(builder.newLabel("entry"))
             coreFun.decl.params.forEachIndexed { index, param ->
-                val type = lowTypeOf(param.type)
                 if (isVoidType(param.type)) return@forEachIndexed
-                val slot = builder.alloca(type, param.name)
-                slots[param.name] = slot
-                builder.emit(LowStore(slot, LowParamRef(index, type)))
+                val ty = lowTypeOf(param.type)
+                if (param.kind == BindKind.Var || param.kind == BindKind.Mut) {
+                    // inout：参数是调用方槽地址。可失败函数的 var 对象参数入口克隆
+                    // （变异独立于调用方，失败即丢弃，这是 skip 免 COW 的前提）；
+                    // 其余对象参数 retain 共享，mut 的修改对调用方可见。
+                    val callerAddr = LowParamRef(index, LowPtr(ty))
+                    val local = builder.alloca(ty, param.name)
+                    slots[param.name] = local
+                    val loaded = builder.temp(ty)
+                    builder.emit(LowLoad(loaded, callerAddr, ty))
+                    val sema = semaOfTypeAst(param.type)
+                    var v: LowValue = loaded
+                    if (sema != null && isObj(sema)) {
+                        if (param.kind == BindKind.Var && this.sig.ret is LowResult) {
+                            val cloned = builder.temp(ty)
+                            builder.emit(LowClone(cloned, loaded, ty))
+                            v = cloned
+                        } else {
+                            retain(loaded, ty)
+                        }
+                    }
+                    builder.emit(LowStore(local, v))
+                    inoutParams += InoutParam(
+                        name = param.name,
+                        callerAddr = callerAddr,
+                        ty = ty,
+                        sema = sema,
+                        alwaysCommit = param.kind == BindKind.Mut,
+                    )
+                } else {
+                    val slot = builder.alloca(ty, param.name)
+                    slots[param.name] = slot
+                    builder.emit(LowStore(slot, LowParamRef(index, ty)))
+                }
             }
             lowerBlock(coreFun.body)
             builder.finish(sig.ret)
@@ -651,11 +697,36 @@ class CoreToLow {
             builder.position(end)
         }
 
+        /**
+         * var / mut 参数的提交：提交时释放调用方槽旧值并把本地当前值转移过去；
+         * 不提交（var 的失败路径）则归还本地副本的引用。mut 的修改总是提交。
+         */
+        private fun commitInout(success: Boolean) {
+            for (p in inoutParams) {
+                val local = slots.getValue(p.name)
+                val cur = builder.temp(p.ty)
+                builder.emit(LowLoad(cur, local, p.ty))
+                val commit = success || p.alwaysCommit
+                val obj = p.sema != null && isObj(p.sema!!)
+                if (commit) {
+                    if (obj) {
+                        val old = builder.temp(p.ty)
+                        builder.emit(LowLoad(old, p.callerAddr, p.ty))
+                        release(old, p.ty)
+                    }
+                    builder.emit(LowStore(p.callerAddr, cur))
+                } else if (obj) {
+                    release(cur, p.ty)
+                }
+            }
+        }
+
         private fun lowerExit(stmt: CoreExitStmt) {
             val target = stmt.target
             if (target !is FunctionFrame || target.frameId != coreFun.frameId) {
                 error("CoreToLow: 暂不支持非局部退出")
             }
+            commitInout(stmt.effect == ExitEffect.Success)
             val value = stmt.value
             val resultType = sig.ret as? LowResult
             if (resultType != null) {
@@ -966,21 +1037,36 @@ class CoreToLow {
                 else -> error("CoreToLow: 暂不支持函数值调用 ${callee.name}")
             }
             val sig = sigs[callee.name] ?: error("CoreToLow: 未知函数 ${callee.name}")
-            val argVs = expr.args.map { lowerExpr(it) }
+            // inout 位传绑定槽地址（不求值）；普通位按值（borrow ABI，owned 临时调用后释放）。
+            val argValues = expr.args.mapIndexed { i, arg ->
+                val p = sig.params.getOrNull(i)
+                if (p != null && p.ownership == Ownership.Inout) {
+                    val nameExpr = arg as? CoreNameExpr
+                        ?: error("CoreToLow: var/mut 实参必须是绑定")
+                    slots[nameExpr.name]
+                        ?: error("CoreToLow: 未知绑定 ${nameExpr.name}")
+                } else {
+                    val v = lowerExpr(arg)
+                    if (v.owned && !isVoidType(arg.type)) {
+                        pendingReleases += v.value to arg.type
+                    }
+                    v.value
+                }
+            }
             val result = sig.ret?.let { builder.temp(it) }
             builder.emit(
                 LowCall(
                     result = result,
                     callee = LowFuncRef(callee.name, LowFunc(sig.params.map { it.type }, sig.ret)),
-                    args = argVs.map { it.value },
+                    args = argValues,
                 ),
             )
-            // borrow 实参 ABI：owned 临时（构造 / 调用结果）传毕即释放。
-            expr.args.zip(argVs).forEach { (a, v) ->
-                if (v.owned && !isVoidType(a.type)) release(v.value, lowTypeOf(a.type))
-            }
+            for ((v, sema) in pendingReleases) release(v, lowTypeOf(sema))
+            pendingReleases.clear()
             return LV(result ?: LowUnitValue, result != null)
         }
+
+        private val pendingReleases = mutableListOf<Pair<LowValue, SemaType>>()
 
         /** 内建下降：按实参类型分派到运行时函数；`rt_*` 的声明由 LowToLlvm 负责。 */
         private fun lowerBuiltin(name: String, expr: CoreCallExpr): LV {
