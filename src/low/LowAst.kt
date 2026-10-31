@@ -120,6 +120,10 @@ data class LowConstFloat(val value: Double, val type: LowFloat) : LowValue
 data class LowConstWide(val bits: List<Int>, val type: LowInt) : LowValue
 
 data class LowConstNull(val type: LowType) : LowValue
+
+/** 直接函数引用；用于 LowCall 的 callee。 */
+data class LowFuncRef(val name: String, val type: LowFunc) : LowValue
+
 data object LowUnitValue : LowValue
 
 // ------------------------------------------------------------ instructions

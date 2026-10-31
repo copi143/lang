@@ -5,10 +5,14 @@
 已经建立最小骨架：
 
 - `src/low/LowAst.kt`：类型、基本块、值、指令和终结符。
-- `src/low/CoreToLow.kt`：Core -> Low 的入口，目前只建立函数签名和占位 entry block。
-- `test/LowAstTest.kt`：验证签名映射、帧 id 和向量类型。
+- `src/low/CoreToLow.kt`：Core -> Low 的入口；已经完成最小函数体下降：
+  - 参数和局部绑定使用 alloca 槽位；
+  - 常量、名字、算术、比较、直接调用；
+  - `CoreMultiBranch` -> 基本块 + `LowCondBr`；
+  - 当前具名函数的 `CoreExitStmt(Success)` -> `LowReturn`。
+- `test/LowAstTest.kt`：验证签名映射、帧 id、基本块下降和向量类型。
 
-函数体下降、闭包转换、CFG 化、非局部退出和向量下降都还未实现。
+暂未实现：lambda / 闭包转换、非局部退出、`while` / `for`、字段和下标、向量下降、Low -> LLVM。
 
 ## 目标
 
