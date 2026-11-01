@@ -1,0 +1,248 @@
+package lang.ast
+
+import lang.diag.Span
+
+/**
+ * 前端语法中被 Core 及后端（emit / low）在去糖之后仍持有的词汇与声明：
+ * 效果颜色 / 绑定与运算枚举、类型语法（TypeAst 族）、语义类型（SemaType）、
+ * 解析符号（Symbol 族）、声明（FunDecl / StructDecl / variant / 表 enum / mark）。
+ *
+ * 这一层是受控的共享面：Core AST 通过字段引用它们（CoreFunction.decl、
+ * CoreBindStmt.kind、CoreNameExpr.symbol 等）。Core 化完成前集中在此，
+ * 便于审计与将来收敛（如 semaOfTypeAst 双轨、FunDecl 的 Core 化）。
+ * 纯前端节点（仅 parse 构造、Desugar 消费）留在 Ast.kt。
+ */
+
+enum class Color { Def, Fun, Act }
+
+enum class BindKind { Val, Var, Mut }
+
+enum class BinOp {
+    Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div
+}
+
+sealed interface TypeAst : Node
+
+data class NamedType(val name: String, val args: List<TypeAst> = emptyList(), override val span: Span) : TypeAst
+
+data class BuiltinType(val name: String, override val span: Span) : TypeAst
+
+data class PtrType(val inner: TypeAst, override val span: Span) : TypeAst
+
+data class SliceType(val inner: TypeAst, override val span: Span) : TypeAst
+
+data class ArrayType(val size: String, val inner: TypeAst, override val span: Span) : TypeAst
+
+data class AddrType(val inner: TypeAst, override val span: Span) : TypeAst
+
+data class OrType(val ok: TypeAst, val err: TypeAst, override val span: Span) : TypeAst
+
+data class ParenType(val inner: TypeAst, override val span: Span) : TypeAst
+
+data class FunType(val params: List<TypeAst>, val ret: TypeAst?, override val span: Span) : TypeAst
+
+data class ActType(val params: List<TypeAst>, val ret: TypeAst?, override val span: Span) : TypeAst
+
+sealed interface SemaType {
+    data object I32 : SemaType
+    data object I64 : SemaType
+    data object U8 : SemaType
+    data object F64 : SemaType
+    data object Bool : SemaType
+    data object Char : SemaType
+    data object Unit : SemaType
+    data object Error : SemaType
+    data object ArrayI32 : SemaType
+    data object Str : SemaType
+    /** 静态字符串：NUL 结尾的只读字节，零分配、无所有权；见 docs/enum-table.md。 */
+    data object Name : SemaType
+    data class Mark(val name: String) : SemaType
+    data class Struct(val name: String) : SemaType
+    data class Variant(val name: String) : SemaType
+    data class Or(val ok: SemaType, val err: SemaType) : SemaType
+    data class Fun(
+        val params: List<SemaType>, val ret: SemaType, val color: Color,
+        val immediate: Boolean = false,
+    ) : SemaType
+}
+
+fun isNumeric(ty: SemaType) =
+    ty == SemaType.I32 || ty == SemaType.I64 || ty == SemaType.U8 || ty == SemaType.F64
+
+fun promoteCompare(a: SemaType, b: SemaType): SemaType? {
+    if (a == b && isNumeric(a)) return a
+    if (a == SemaType.Char && b == SemaType.Char) return a
+    fun norm(t: SemaType) = if (t == SemaType.Char) SemaType.I32 else t
+    val a2 = norm(a)
+    val b2 = norm(b)
+    if (!isNumeric(a2) || !isNumeric(b2)) return null
+    if (a2 == SemaType.F64 || b2 == SemaType.F64) return null
+    fun rank(t: SemaType) = when (t) {
+        SemaType.U8 -> 0
+        SemaType.I32 -> 1
+        SemaType.I64 -> 2
+        else -> -1
+    }
+
+    val ra = rank(a2)
+    val rb = rank(b2)
+    if (ra < 0 || rb < 0) return null
+    return if (ra >= rb) a2 else b2
+}
+
+sealed interface Symbol {
+    val name: String
+    val type: SemaType
+}
+
+data class LocalSymbol(
+    override val name: String,
+    override var type: SemaType,
+    val kind: BindKind,
+) : Symbol
+
+data class ParamSymbol(
+    override val name: String,
+    override val type: SemaType,
+    val kind: BindKind,
+) : Symbol
+
+data class FunSymbol(
+    override val name: String,
+    override val type: SemaType.Fun,
+    val color: Color,
+    val paramKinds: List<BindKind> = emptyList(),
+) : Symbol
+
+data class StructSymbol(
+    override val name: String,
+    val fields: List<FieldDecl>,
+) : Symbol {
+    override val type: SemaType = SemaType.Struct(name)
+}
+
+data class ConstSymbol(
+    override val name: String,
+    override val type: SemaType,
+    val value: Expr,
+) : Symbol
+
+data class BuiltinSymbol(
+    override val name: String,
+    override val type: SemaType.Fun,
+) : Symbol
+
+data class VariantTypeSymbol(
+    override val name: String,
+    val variants: List<VariantSymbol>,
+) : Symbol {
+    override val type: SemaType = SemaType.Variant(name)
+}
+
+data class MarkSymbol(
+    override val name: String,
+) : Symbol {
+    override val type: SemaType = SemaType.Mark(name)
+}
+
+data class VariantSymbol(
+    override val name: String,
+    val variantTypeName: String,
+    val tag: Int,
+    val payload: SemaType?,
+) : Symbol {
+    override val type: SemaType = SemaType.Variant(variantTypeName)
+}
+
+sealed interface Decl : Node {
+    val name: String
+}
+
+data class DefConstDecl(
+    override val name: String,
+    val type: TypeAst,
+    val value: Expr,
+    override val span: Span,
+) : Decl
+
+data class FunDecl(
+    val color: Color,
+    override val name: String,
+    val params: List<Param>,
+    val returnType: TypeAst?,
+    val body: Block,
+    override val span: Span,
+) : Decl
+
+data class Param(
+    val kind: BindKind,
+    val name: String,
+    val type: TypeAst,
+    override val span: Span,
+) : Node
+
+data class StructDecl(
+    override val name: String,
+    val fields: List<FieldDecl>,
+    override val span: Span,
+) : Decl
+
+data class FieldDecl(
+    val name: String,
+    val type: TypeAst,
+    override val span: Span,
+) : Node
+
+data class VariantTypeDecl(
+    override val name: String,
+    val variants: List<VariantDecl>,
+    override val span: Span,
+) : Decl
+
+data class VariantDecl(
+    val name: String,
+    val payload: TypeAst?,
+    override val span: Span,
+) : Node
+
+/**
+ * 数据表 enum 声明：静态关联数据表，行即 variant；见 docs/enum-table.md。
+ *
+ * 类型在 sema 层复用 `SemaType.Variant`（值空间与无载荷 variant 同构，行号即 tag），
+ * 列信息经 Check 的 `enumTables` 查询。
+ */
+
+/**
+ * 数据表 enum 声明：静态关联数据表，行即 variant；见 docs/enum-table.md。
+ *
+ * 类型在 sema 层复用 `SemaType.Variant`（值空间与无载荷 variant 同构，行号即 tag），
+ * 列信息经 Check 的 `enumTables` 查询。
+ */
+data class EnumDecl(
+    override val name: String,
+    val columns: List<TableColumnDecl>,
+    val rows: List<TableRowDecl>,
+    override val span: Span,
+) : Decl
+
+/** 数据列；`name` 主键列不入列，其拼写由文法强制为 `name: enum`。 */
+
+/** 数据列；`name` 主键列不入列，其拼写由文法强制为 `name: enum`。 */
+data class TableColumnDecl(
+    val name: String,
+    val type: TypeAst,
+    val repeatable: Boolean,
+    val index: Boolean,
+    override val span: Span,
+) : Node
+
+data class TableRowDecl(
+    val name: String,
+    val values: List<Expr>,
+    override val span: Span,
+) : Node
+
+data class MarkDecl(
+    override val name: String,
+    override val span: Span,
+) : Decl

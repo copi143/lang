@@ -88,6 +88,8 @@ ASan 验证：非局部 return 局部对象（borrow 透传）、非局部 fail 
 
 Core 遍历的单一事实源（2026-11）：`src/core/CoreWalk.kt` 开放递归基类承载"节点 → 子节点"结构（求值顺序、含 LValue、已降级节点防御性访问）。已迁移：`CoreToLow.NlScan`、`CoreCheck`（152→91 行）、`LlvmEmitter.RefWalker`（105→8 行）。新增 Core 节点只改 `CoreWalk` 一处；新的分析 pass 应继承它，override 感兴趣的节点。不适用：变换 pass（Anf / LowerIf / LowerMatch / LowerCatch / LowerFor / FlattenBranches / Desugar，重建节点）与顺序敏感分析（`CoreFailOrder` 的顺序合并、`CoreLastUse` 的作用域解析、`CoreUniq`）；`LlvmEmitter.collectNode`（lambda 提升的业务逻辑与遍历交织）。
 
+`lang.ast` 的复用面分离（2026-11）：`Ast.kt` 拆为 `Ast.kt`（纯前端节点，仅 parse 构造 / Check / Desugar 消费，52 个声明）与 `Shared.kt`（去糖之后仍被 Core 及后端持有的词汇与声明，37 个：Color / BindKind / BinOp、TypeAst 族、SemaType、Symbol 族、FunDecl / StructDecl / variant / 表 enum / mark 声明族）。同包零 import 搅动。`Shared.kt` 是受控共享面——Core 化（`CoreFunction.decl` 摆脱前端 `FunDecl`、`semaOfTypeAst` 双轨收敛）完成前的债务清单就集中在这一个文件。
+
 `InlineLambda` pass（`ForceInline` 内联与块复制重写）属 P4 第二阶段。
 
 已知边界：
