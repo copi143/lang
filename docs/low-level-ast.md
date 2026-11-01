@@ -90,6 +90,8 @@ Core 遍历的单一事实源（2026-11）：`src/core/CoreWalk.kt` 开放递归
 
 `lang.ast` 的复用面分离（2026-11）：`Ast.kt` 拆为 `Ast.kt`（纯前端节点，仅 parse 构造 / Check / Desugar 消费，52 个声明）与 `Shared.kt`（去糖之后仍被 Core 及后端持有的词汇与声明，37 个：Color / BindKind / BinOp、TypeAst 族、SemaType、Symbol 族、FunDecl / StructDecl / variant / 表 enum / mark 声明族）。同包零 import 搅动。`Shared.kt` 是受控共享面——Core 化（`CoreFunction.decl` 摆脱前端 `FunDecl`、`semaOfTypeAst` 双轨收敛）完成前的债务清单就集中在这一个文件。
 
+CoreToLow 按职责拆分（2026-11，2327 行单文件 → 7 个）：`CoreToLow.kt`（707 行：程序级状态、rtSigs、NlScan、lower 骨架、FunctionLowering 壳（字段 + run / runLambda + outer 成员转发层 + 工厂）、Builder、类型工具、Sig / LV 等数据壳）；扩展文件 `LowerExpr.kt`（748）、`LowerOwnership.kt`（383）、`LowerControl.kt`（374）、`LowerNonLocal.kt`（253）、`LowerLambda.kt`（224）、`LowerBuiltin.kt`（185）——均以 `fun CoreToLow.FunctionLowering.xxx` 双接收者扩展承载。注意：Kotlin 扩展函数访问 outer（CoreToLow）成员须经壳内的转发层；构造嵌套下降实例须经 `newLambdaLowering` / `newAdapterLowering` 工厂。
+
 `InlineLambda` pass（`ForceInline` 内联与块复制重写）属 P4 第二阶段。
 
 已知边界：
