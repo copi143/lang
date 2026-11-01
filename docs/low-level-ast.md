@@ -86,6 +86,8 @@ ASan 验证：非局部 return 局部对象（borrow 透传）、非局部 fail 
 
 简洁性重构（2026-11，纯重构零行为变化）：非局部元数据改为程序级单遍扫描（`NlScan`：any / targets / needsSlot 三表，替代 nlHas 家族 + 每函数 lazy 的 `collectNlTargets`，消 O(N²)，节点覆盖一处维护）；rt 签名集中一张 `rtSigs` 表（`callRt` 按名查表，替代 30 处内联 `rtFun(...)`，与 rt.c 原型对照维护，print / `rt_new_i32_array` 一并统一）；inout 归并提取 `releaseInoutLocalRefs()`；常用常量 `zeroI32` / `oneI32` / `nlPendingGlobal` 共享。行数持平（集中化的表抵消散删），结构性收益：新 Core 节点只需在 `NlScan` 一处补扫描、rt 新函数只加一行表项。
 
+Core 遍历的单一事实源（2026-11）：`src/core/CoreWalk.kt` 开放递归基类承载"节点 → 子节点"结构（求值顺序、含 LValue、已降级节点防御性访问）。已迁移：`CoreToLow.NlScan`、`CoreCheck`（152→91 行）、`LlvmEmitter.RefWalker`（105→8 行）。新增 Core 节点只改 `CoreWalk` 一处；新的分析 pass 应继承它，override 感兴趣的节点。不适用：变换 pass（Anf / LowerIf / LowerMatch / LowerCatch / LowerFor / FlattenBranches / Desugar，重建节点）与顺序敏感分析（`CoreFailOrder` 的顺序合并、`CoreLastUse` 的作用域解析、`CoreUniq`）；`LlvmEmitter.collectNode`（lambda 提升的业务逻辑与遍历交织）。
+
 `InlineLambda` pass（`ForceInline` 内联与块复制重写）属 P4 第二阶段。
 
 已知边界：

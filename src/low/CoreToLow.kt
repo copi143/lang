@@ -64,6 +64,7 @@ import lang.core.CoreStmt
 import lang.core.CoreStringLit
 import lang.core.CoreTagExpr
 import lang.core.CoreUnaryMinus
+import lang.core.CoreWalk
 import lang.core.CoreWhileStmt
 import lang.core.CoreZeroExpr
 import lang.core.ExitEffect
@@ -185,57 +186,34 @@ class CoreToLow {
      * [targets] 被指向的目标函数帧；[needsSlot] 需要 env[0] 存 nl 指针的 lambda
      * （自身带非局部退出，或嵌套了这样的 lambda 而需沿 env 链传递）。
      */
-    private class NlScan(program: CoreProgram) {
+    private class NlScan(program: CoreProgram) : CoreWalk() {
         var any = false
             private set
         val targets = mutableSetOf<Int>()
         val needsSlot = mutableSetOf<Int>()
 
+        /** 当前 lambda 子树内（含更深层嵌套）是否存在需要 nl 槽的 lambda。 */
+        private var subtreeNeeds = false
+
         init {
-            program.functions.forEach { blockHas(it.body) }
+            program.functions.forEach { walkBlock(it.body) }
         }
 
-        private fun blockHas(b: CoreBlock): Boolean = b.stmts.any(::stmtHas)
-
-        private fun stmtHas(s: CoreStmt): Boolean = when (s) {
-            is CoreBindStmt -> exprHas(s.value)
-            is CoreAssignStmt -> exprHas(s.value)
-            is CoreMultiBranch -> s.branches.any { exprHas(it.cond) || blockHas(it.block) } ||
-                s.elseBlock?.let(::blockHas) == true
-
-            is CoreWhileStmt -> exprHas(s.cond) || blockHas(s.body)
-            is CoreScopeStmt -> blockHas(s.block)
-            is CoreExitStmt -> s.value?.let(::exprHas) == true
-            is CoreExprStmt -> exprHas(s.expr)
-            else -> false
-        }
-
-        private fun exprHas(e: CoreExpr): Boolean = when (e) {
-            is CoreLambdaExpr -> {
-                val bodyHas = blockHas(e.body) || e.tailExpr?.let(::exprHas) == true
-                if (e.hasNonLocalExit) {
-                    any = true
-                    e.exitTarget?.let { targets += it.frameId }
-                }
-                val needs = e.hasNonLocalExit || bodyHas
-                if (needs) needsSlot += e.frameId
-                needs
+        override fun walkExpr(e: CoreExpr) {
+            if (e !is CoreLambdaExpr) {
+                super.walkExpr(e)
+                return
             }
-
-            is CoreBlockExpr -> blockHas(e.block)
-            is CoreCallExpr -> exprHas(e.callee) || e.args.any(::exprHas)
-            is CoreBinaryExpr -> exprHas(e.left) || exprHas(e.right)
-            is CoreUnaryMinus -> exprHas(e.inner)
-            is CoreCastExpr -> exprHas(e.inner)
-            is CoreFieldExpr -> exprHas(e.receiver)
-            is CoreIndexExpr -> exprHas(e.receiver) || exprHas(e.index)
-            is CoreTagExpr -> exprHas(e.value)
-            is CorePayloadExpr -> exprHas(e.value)
-            is CoreMatchExpr -> exprHas(e.scrutinee) || e.arms.any { exprHas(it.result) }
-            is CoreCatchExpr -> exprHas(e.left) || exprHas(e.right)
-            is CoreIfExpr -> exprHas(e.cond) || blockHas(e.thenBlock) || e.elseBlock?.let(::blockHas) == true
-            is CoreNewExpr -> e.fields.any { exprHas(it.second) }
-            else -> false
+            if (e.hasNonLocalExit) {
+                any = true
+                e.exitTarget?.let { targets += it.frameId }
+            }
+            val saved = subtreeNeeds
+            subtreeNeeds = false
+            super.walkExpr(e)
+            val needs = e.hasNonLocalExit || subtreeNeeds
+            if (needs) needsSlot += e.frameId
+            subtreeNeeds = saved || needs
         }
     }
 

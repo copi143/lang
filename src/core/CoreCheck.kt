@@ -18,11 +18,56 @@ class CoreCheck(private val program: CoreProgram) {
         val names = mutableSetOf<String>()
         for (funDecl in program.functions) {
             check(names.add(funDecl.decl.name)) { "CoreCheck: 重复函数 ${funDecl.decl.name}" }
-            val assigns = identitySet<CoreAssignStmt>()
-            val calls = identitySet<CoreCallExpr>()
-            collectBlock(funDecl.body, assigns, calls)
-            checkAnalysis(funDecl.decl.name, "normal", funDecl.normal, assigns, calls)
-            funDecl.unique?.let { checkAnalysis(funDecl.decl.name, "unique", it, assigns, calls) }
+            val collector = Collector()
+            collector.walkBlock(funDecl.body)
+            checkAnalysis(funDecl.decl.name, "normal", funDecl.normal, collector.assigns, collector.calls)
+            funDecl.unique?.let { checkAnalysis(funDecl.decl.name, "unique", it, collector.assigns, collector.calls) }
+        }
+    }
+
+    /**
+     * 遍历骨架复用 CoreWalk（子节点结构的单一事实源）；
+     * 这里只保留每类节点的校验与收集钩子。
+     */
+    private inner class Collector : CoreWalk() {
+        val assigns = identitySet<CoreAssignStmt>()
+        val calls = identitySet<CoreCallExpr>()
+
+        override fun walkStmt(stmt: CoreStmt) {
+            when (stmt) {
+                is CoreAssignStmt -> assigns += stmt
+                is CoreForStmt -> error("CoreCheck: CoreForStmt 应已由 LowerFor 下降")
+                else -> Unit
+            }
+            super.walkStmt(stmt)
+        }
+
+        override fun walkLValue(lv: CoreLValue) {
+            if (lv is CoreNameLValue) {
+                check(lv.symbol != null) { "CoreCheck: 左值 ${lv.name} 没有解析符号" }
+            }
+            super.walkLValue(lv)
+        }
+
+        override fun walkExpr(expr: CoreExpr) {
+            check(expr.type != SemaType.Error) { "CoreCheck: 表达式 ${expr::class.simpleName} 仍带 Error 类型" }
+            when (expr) {
+                is CoreNameExpr -> {
+                    check(expr.symbol != null) { "CoreCheck: 名字 ${expr.name} 没有解析符号" }
+                    if (expr.move) {
+                        check(expr.symbol is LocalSymbol) { "CoreCheck: move 位点 ${expr.name} 不是本地绑定" }
+                    }
+                }
+
+                is CoreCallExpr -> calls += expr
+                is CoreMatchExpr -> error("CoreCheck: CoreMatchExpr 应已由 LowerMatch 下降")
+                is CoreCatchExpr -> error("CoreCheck: CoreCatchExpr 应已由 LowerCatch 下降")
+                is CoreIfExpr -> error("CoreCheck: CoreIfExpr 应已由 LowerIf 下降")
+                is CoreFailExpr -> error("CoreCheck: CoreFailExpr 应已由 LowerCatch 下降")
+                is CoreLambdaExpr -> check(expr.inferredFunType != null) { "CoreCheck: lambda 缺少推断后的函数类型" }
+                else -> Unit
+            }
+            super.walkExpr(expr)
         }
     }
 
@@ -38,112 +83,6 @@ class CoreCheck(private val program: CoreProgram) {
         }
         for (call in analysis.uniqueCalls) {
             check(call in calls) { "CoreCheck: $funName/$variant 的 uniqueCalls 引用了函数体外的调用节点" }
-        }
-    }
-
-    private fun collectBlock(block: CoreBlock, assigns: MutableSet<CoreAssignStmt>, calls: MutableSet<CoreCallExpr>) {
-        for (stmt in block.stmts) {
-            when (stmt) {
-                is CoreBindStmt -> collectExpr(stmt.value, assigns, calls)
-                is CoreAssignStmt -> {
-                    assigns += stmt
-                    collectLValue(stmt.target, assigns, calls)
-                    collectExpr(stmt.value, assigns, calls)
-                }
-
-                is CoreMultiBranch -> {
-                    stmt.branches.forEach {
-                        collectExpr(it.cond, assigns, calls); collectBlock(
-                        it.block,
-                        assigns,
-                        calls
-                    )
-                    }
-                    stmt.elseBlock?.let { collectBlock(it, assigns, calls) }
-                }
-
-                is CoreWhileStmt -> {
-                    collectExpr(stmt.cond, assigns, calls)
-                    collectBlock(stmt.body, assigns, calls)
-                }
-
-                is CoreForStmt -> error("CoreCheck: CoreForStmt 应已由 LowerFor 下降")
-
-                is CoreExitStmt -> stmt.value?.let { collectExpr(it, assigns, calls) }
-                is CoreBreakStmt -> Unit
-                is CoreExprStmt -> collectExpr(stmt.expr, assigns, calls)
-                is CoreScopeStmt -> collectBlock(stmt.block, assigns, calls)
-            }
-        }
-    }
-
-    private fun collectLValue(
-        lvalue: CoreLValue,
-        assigns: MutableSet<CoreAssignStmt>,
-        calls: MutableSet<CoreCallExpr>
-    ) {
-        when (lvalue) {
-            is CoreNameLValue -> check(lvalue.symbol != null) { "CoreCheck: 左值 ${lvalue.name} 没有解析符号" }
-            is CoreFieldLValue -> collectLValue(lvalue.receiver, assigns, calls)
-            is CoreIndexLValue -> {
-                collectLValue(lvalue.receiver, assigns, calls)
-                collectExpr(lvalue.index, assigns, calls)
-            }
-
-            is CoreDerefLValue -> collectExpr(lvalue.expr, assigns, calls)
-        }
-    }
-
-    private fun collectExpr(expr: CoreExpr, assigns: MutableSet<CoreAssignStmt>, calls: MutableSet<CoreCallExpr>) {
-        check(expr.type != SemaType.Error) { "CoreCheck: 表达式 ${expr::class.simpleName} 仍带 Error 类型" }
-        when (expr) {
-            is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
-            is CoreZeroExpr -> Unit
-
-            is CoreTagExpr -> collectExpr(expr.value, assigns, calls)
-            is CorePayloadExpr -> collectExpr(expr.value, assigns, calls)
-            is CoreNameExpr -> {
-                check(expr.symbol != null) { "CoreCheck: 名字 ${expr.name} 没有解析符号" }
-                if (expr.move) {
-                    check(expr.symbol is LocalSymbol) { "CoreCheck: move 位点 ${expr.name} 不是本地绑定" }
-                }
-            }
-
-            is CoreBinaryExpr -> {
-                collectExpr(expr.left, assigns, calls)
-                collectExpr(expr.right, assigns, calls)
-            }
-
-            is CoreUnaryMinus -> collectExpr(expr.inner, assigns, calls)
-            is CoreCastExpr -> collectExpr(expr.inner, assigns, calls)
-            is CoreFieldExpr -> collectExpr(expr.receiver, assigns, calls)
-            is CoreIndexExpr -> {
-                collectExpr(expr.receiver, assigns, calls)
-                collectExpr(expr.index, assigns, calls)
-            }
-
-            is CoreCallExpr -> {
-                calls += expr
-                collectExpr(expr.callee, assigns, calls)
-                expr.args.forEach { collectExpr(it, assigns, calls) }
-            }
-
-            is CoreNewExpr -> expr.fields.forEach { collectExpr(it.second, assigns, calls) }
-            is CoreMatchExpr -> error("CoreCheck: CoreMatchExpr 应已由 LowerMatch 下降")
-
-            is CoreCatchExpr -> error("CoreCheck: CoreCatchExpr 应已由 LowerCatch 下降")
-
-            is CoreIfExpr -> error("CoreCheck: CoreIfExpr 应已由 LowerIf 下降")
-
-            is CoreBlockExpr -> collectBlock(expr.block, assigns, calls)
-            is CoreFailExpr -> error("CoreCheck: CoreFailExpr 应已由 LowerCatch 下降")
-            is CoreLambdaExpr -> {
-                check(expr.inferredFunType != null) { "CoreCheck: lambda 缺少推断后的函数类型" }
-                collectBlock(expr.body, assigns, calls)
-                expr.tailExpr?.let { collectExpr(it, assigns, calls) }
-            }
-
-            is CoreResultExpr -> expr.args.forEach { collectExpr(it, assigns, calls) }
         }
     }
 

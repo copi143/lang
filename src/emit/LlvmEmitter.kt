@@ -485,106 +485,11 @@ class LlvmEmitter(private val program: CoreProgram) {
         }
     }
 
-    private class RefWalker(private val visit: (Expr) -> Unit) {
-        fun walkBlock(b: Block) {
-            for (s in b.stmts) {
-                when (s) {
-                    is BindStmt -> walk(s.value)
-                    is AssignStmt -> {
-                        walkLValue(s.target)
-                        walk(s.value)
-                    }
-
-                    is WhileStmt -> {
-                        walk(s.cond)
-                        walkBlock(s.body)
-                    }
-
-                    is ForStmt -> {
-                        walk(s.start)
-                        s.end?.let(::walk)
-                        walkBlock(s.body)
-                    }
-
-                    is MultiBranch -> {
-                        for (branch in s.branches) {
-                            walk(branch.cond)
-                            walkBlock(branch.block)
-                        }
-                        s.elseBlock?.let(::walkBlock)
-                    }
-
-                    is ScopeStmt -> walkBlock(s.block)
-                    is ExitStmt -> s.value?.let(::walk)
-                    is ExprStmt -> walk(s.expr)
-                    else -> Unit
-                }
-            }
-        }
-
-        fun walk(e: Expr) {
+    /** 先序访问每个表达式；遍历骨架复用 CoreWalk。 */
+    private class RefWalker(private val visit: (Expr) -> Unit) : lang.core.CoreWalk() {
+        override fun walkExpr(e: Expr) {
             visit(e)
-            when (e) {
-                is ResultExpr -> e.args.forEach(::walk)
-                is UnaryMinus -> walk(e.inner)
-                is CastExpr -> walk(e.inner)
-                is BinaryExpr -> {
-                    walk(e.left)
-                    walk(e.right)
-                }
-
-                is FieldExpr -> walk(e.receiver)
-                is IndexExpr -> {
-                    walk(e.receiver)
-                    walk(e.index)
-                }
-
-                is CallExpr -> {
-                    walk(e.callee)
-                    e.args.forEach(::walk)
-                }
-
-                is NewExpr -> e.fields.forEach { walk(it.second) }
-                is TagExpr -> walk(e.value)
-                is PayloadExpr -> walk(e.value)
-                is MatchExpr -> {
-                    walk(e.scrutinee)
-                    e.arms.forEach { walk(it.result) }
-                }
-
-                is CatchExpr -> {
-                    walk(e.left)
-                    walk(e.right)
-                }
-
-                is IfExpr -> {
-                    walk(e.cond)
-                    walkBlock(e.thenBlock)
-                    e.elseBlock?.let(::walkBlock)
-                }
-
-                is BlockExpr -> walkBlock(e.block)
-                is LambdaExpr -> {
-                    walkBlock(e.body)
-                    e.tailExpr?.let(::walk)
-                }
-
-                is FailExpr -> e.value?.let(::walk)
-                else -> Unit
-            }
-        }
-
-        private fun walkLValue(lv: LValue) {
-            when (lv) {
-                is FieldLValue -> walkLValue(lv.receiver)
-                is IndexLValue -> {
-                    walkLValue(lv.receiver)
-                    walk(lv.index)
-                }
-
-                is DerefLValue -> walk(lv.expr)
-                else -> Unit
-            }
+            super.walkExpr(e)
         }
     }
 
