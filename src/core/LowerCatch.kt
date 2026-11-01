@@ -20,16 +20,18 @@ import lang.diag.Span
  * return / leave / fail 已经由 Desugar 统一成带目标帧的 CoreExitStmt；
  * LowerCatch 只负责把表达式形式的 fail 转成语句级 CoreExitStmt(Fail)。
  */
-class LowerCatch(private val program: CoreProgram) {
-    private var counter = 0
+class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
+    override fun rewriteStmt(stmt: CoreStmt): List<CoreStmt> = when (stmt) {
+        is CoreBindStmt ->
+            (stmt.value as? CoreFailExpr)?.let { lowerFailValue(it, stmt.span) }
+                ?: super.rewriteStmt(stmt)
 
-    fun lower(): CoreProgram = program.copy(
-        functions = program.functions.map { funDecl ->
-            funDecl.copy(body = lowerBlock(funDecl.body))
-        },
-    )
+        is CoreExprStmt ->
+            (stmt.expr as? CoreFailExpr)?.let { lowerFailValue(it, stmt.span) }
+                ?: super.rewriteStmt(stmt)
 
-    private fun freshName(prefix: String): String = prefix + "\$" + counter++
+        else -> super.rewriteStmt(stmt)
+    }
 
     private fun name(
         name: String,
@@ -54,102 +56,21 @@ class LowerCatch(private val program: CoreProgram) {
             span,
         )
 
-    private fun lowerBlock(block: CoreBlock): CoreBlock =
-        CoreBlock(block.stmts.flatMap(::lowerStmt), block.span)
-
     private fun lowerExit(stmt: CoreExitStmt): List<CoreStmt> {
         val fail = stmt.value as? CoreFailExpr
         if (fail != null) {
             val value = requireNotNull(fail.value) { "LowerCatch: 裸 fail 只能出现在 or 后面" }
-            val (pre, lowered) = lowerExpr(value)
+            val (pre, lowered) = rewriteExpr(value)
             return pre + CoreExitStmt(fail.target, ExitEffect.Fail, lowered, stmt.span)
         }
-        val (pre, value) = stmt.value?.let(::lowerExpr) ?: (emptyList<CoreStmt>() to null)
+        val (pre, value) = stmt.value?.let(::rewriteExpr) ?: (emptyList<CoreStmt>() to null)
         return pre + stmt.copy(value = value)
     }
 
     private fun lowerFailValue(fail: CoreFailExpr, span: Span): List<CoreStmt> {
         val value = requireNotNull(fail.value) { "LowerCatch: 裸 fail 只能由 or 下降处理" }
-        val (pre, lowered) = lowerExpr(value)
+        val (pre, lowered) = rewriteExpr(value)
         return pre + CoreExitStmt(fail.target, ExitEffect.Fail, lowered, span)
-    }
-
-    private fun lowerStmt(stmt: CoreStmt): List<CoreStmt> = when (stmt) {
-        is CoreBindStmt -> {
-            val value = stmt.value
-            if (value is CoreFailExpr) {
-                lowerFailValue(value, stmt.span)
-            } else {
-                val (pre, lowered) = lowerExpr(value)
-                pre + stmt.copy(value = lowered)
-            }
-        }
-
-        is CoreAssignStmt -> {
-            val (targetPre, target) = lowerLValue(stmt.target)
-            val (valuePre, value) = lowerExpr(stmt.value)
-            targetPre + valuePre + stmt.copy(target = target, value = value)
-        }
-
-        is CoreExprStmt -> {
-            val expr = stmt.expr
-            if (expr is CoreFailExpr) {
-                lowerFailValue(expr, stmt.span)
-            } else {
-                val (pre, lowered) = lowerExpr(expr)
-                pre + stmt.copy(expr = lowered)
-            }
-        }
-
-        is CoreWhileStmt -> {
-            val (pre, cond) = lowerExpr(stmt.cond)
-            val condExpr = if (pre.isEmpty()) {
-                cond
-            } else {
-                CoreBlockExpr(CoreBlock(pre + CoreExprStmt(cond, cond.span), cond.span), cond.type, cond.span)
-            }
-            listOf(stmt.copy(cond = condExpr, body = lowerBlock(stmt.body)))
-        }
-
-        is CoreForStmt -> error("LowerCatch: for 应已由 LowerFor 下降")
-
-        is CoreExitStmt -> lowerExit(stmt)
-
-        is CoreBreakStmt -> listOf(stmt)
-        is CoreScopeStmt -> listOf(stmt.copy(block = lowerBlock(stmt.block)))
-        is CoreMultiBranch -> listOf(
-            stmt.copy(
-                branches = stmt.branches.map { branch ->
-                    val (pre, cond) = lowerExpr(branch.cond)
-                    val condExpr = if (pre.isEmpty()) {
-                        cond
-                    } else {
-                        CoreBlockExpr(CoreBlock(pre + CoreExprStmt(cond, cond.span), cond.span), cond.type, cond.span)
-                    }
-                    branch.copy(cond = condExpr, block = lowerBlock(branch.block))
-                },
-                elseBlock = stmt.elseBlock?.let(::lowerBlock),
-            ),
-        )
-    }
-
-    private fun lowerLValue(lvalue: CoreLValue): Pair<List<CoreStmt>, CoreLValue> = when (lvalue) {
-        is CoreNameLValue -> emptyList<CoreStmt>() to lvalue
-        is CoreFieldLValue -> {
-            val (pre, receiver) = lowerLValue(lvalue.receiver)
-            pre to CoreFieldLValue(receiver, lvalue.field, lvalue.span)
-        }
-
-        is CoreIndexLValue -> {
-            val (receiverPre, receiver) = lowerLValue(lvalue.receiver)
-            val (indexPre, index) = lowerExpr(lvalue.index)
-            receiverPre + indexPre to CoreIndexLValue(receiver, index, lvalue.span)
-        }
-
-        is CoreDerefLValue -> {
-            val (pre, expr) = lowerExpr(lvalue.expr)
-            pre to CoreDerefLValue(expr, lvalue.span)
-        }
     }
 
     private fun isBareFail(expr: CoreExpr): Boolean =
@@ -159,7 +80,7 @@ class LowerCatch(private val program: CoreProgram) {
         val span = expr.span
         val orTy = expr.left.type as? SemaType.Or
             ?: error("LowerCatch: or 左侧不是 Result")
-        val (leftPre, left) = lowerExpr(expr.left)
+        val (leftPre, left) = rewriteExpr(expr.left)
         val scrutName = freshName("__catch_s")
         val bindScrut = CoreBindStmt(BindKind.Val, scrutName, null, left, span)
 
@@ -205,7 +126,7 @@ class LowerCatch(private val program: CoreProgram) {
                 span = span,
             )
         } else {
-            val (rightPre, right) = lowerExpr(expr.right)
+            val (rightPre, right) = rewriteExpr(expr.right)
             errBlock += rightPre
             if (resultName != null) {
                 errBlock += CoreAssignStmt(
@@ -270,115 +191,16 @@ class LowerCatch(private val program: CoreProgram) {
         }
     }
 
-    private fun lowerExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> = when (expr) {
+    override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> = when (expr) {
         is CoreCatchExpr -> lowerCatch(expr)
-
-        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
-        is CoreZeroExpr, is CoreNameExpr -> emptyList<CoreStmt>() to expr
-
-        is CoreLambdaExpr -> {
-            val body = lowerBlock(expr.body)
-            val (tailPre, tail) = expr.tailExpr?.let(::lowerExpr) ?: (emptyList<CoreStmt>() to null)
-            val fullBody = if (tailPre.isEmpty()) body else CoreBlock(body.stmts + tailPre, body.span)
-            emptyList<CoreStmt>() to expr.copy(body = fullBody, tailExpr = tail)
-        }
-
-        is CoreTagExpr -> {
-            val (pre, value) = lowerExpr(expr.value)
-            pre to expr.copy(value = value)
-        }
-
-        is CorePayloadExpr -> {
-            val (pre, value) = lowerExpr(expr.value)
-            pre to expr.copy(value = value)
-        }
-
-        is CoreUnaryMinus -> {
-            val (pre, inner) = lowerExpr(expr.inner)
-            pre to expr.copy(inner = inner)
-        }
-
-        is CoreCastExpr -> {
-            val (pre, inner) = lowerExpr(expr.inner)
-            pre to expr.copy(inner = inner)
-        }
-
-        is CoreBinaryExpr -> {
-            val (leftPre, left) = lowerExpr(expr.left)
-            val (rightPre, right) = lowerExpr(expr.right)
-            val rightExpr = if (rightPre.isEmpty()) {
-                right
-            } else {
-                CoreBlockExpr(CoreBlock(rightPre + CoreExprStmt(right, right.span), right.span), right.type, right.span)
-            }
-            leftPre to expr.copy(left = left, right = rightExpr)
-        }
-
-        is CoreFieldExpr -> {
-            val (pre, receiver) = lowerExpr(expr.receiver)
-            pre to expr.copy(receiver = receiver)
-        }
-
-        is CoreIndexExpr -> {
-            val (receiverPre, receiver) = lowerExpr(expr.receiver)
-            val (indexPre, index) = lowerExpr(expr.index)
-            receiverPre + indexPre to expr.copy(receiver = receiver, index = index)
-        }
-
-        is CoreCallExpr -> {
-            val pre = mutableListOf<CoreStmt>()
-            val callee = when (val c = expr.callee) {
-                is CoreFieldExpr -> {
-                    val (p, receiver) = lowerExpr(c.receiver)
-                    pre += p
-                    c.copy(receiver = receiver)
-                }
-
-                else -> {
-                    val (p, atom) = lowerExpr(c)
-                    pre += p
-                    atom
-                }
-            }
-            val args = expr.args.map { arg ->
-                val (p, atom) = lowerExpr(arg)
-                pre += p
-                atom
-            }
-            pre to expr.copy(callee = callee, args = args)
-        }
-
-        is CoreNewExpr -> {
-            val pre = mutableListOf<CoreStmt>()
-            val fields = expr.fields.map { (n, v) ->
-                val (p, atom) = lowerExpr(v)
-                pre += p
-                n to atom
-            }
-            pre to expr.copy(fields = fields)
-        }
-
-        is CoreResultExpr -> {
-            val pre = mutableListOf<CoreStmt>()
-            val args = expr.args.map { arg ->
-                val (p, atom) = lowerExpr(arg)
-                pre += p
-                atom
-            }
-            pre to expr.copy(args = args)
-        }
-
-        is CoreIfExpr -> error("LowerCatch: CoreIfExpr 应已由 LowerIf 下降")
-        is CoreMatchExpr -> error("LowerCatch: CoreMatchExpr 应已由 LowerMatch 下降")
-
-        is CoreBlockExpr -> emptyList<CoreStmt>() to expr.copy(block = lowerBlock(expr.block))
-
         is CoreFailExpr -> {
             val target = expr.target
             val value = requireNotNull(expr.value) { "LowerCatch: 裸 fail 只能由 or 下降处理" }
-            val (pre, lowered) = lowerExpr(value)
+            val (pre, lowered) = rewriteExpr(value)
             (pre + CoreExitStmt(target, ExitEffect.Fail, lowered, expr.span)) to
-                    CoreZeroExpr(expr.type, expr.span)
+                CoreZeroExpr(expr.type, expr.span)
         }
+
+        else -> super.rewriteExpr(expr)
     }
 }

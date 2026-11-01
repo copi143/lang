@@ -16,16 +16,11 @@ import lang.diag.Span
  *
  * 循环变量和临时值放在 CoreScopeStmt 中，避免泄漏到外层作用域。
  */
-class LowerFor(private val program: CoreProgram) {
-    private var counter = 0
-
-    fun lower(): CoreProgram = program.copy(
-        functions = program.functions.map { funDecl ->
-            funDecl.copy(body = lowerBlock(funDecl.body))
-        },
-    )
-
-    private fun freshName(prefix: String): String = prefix + "\$" + counter++
+class LowerFor(program: CoreProgram) : CoreRewrite(program) {
+    override fun rewriteStmt(stmt: CoreStmt): List<CoreStmt> = when (stmt) {
+        is CoreForStmt -> listOf(lowerFor(stmt))
+        else -> super.rewriteStmt(stmt)
+    }
 
     private fun name(
         name: String,
@@ -44,30 +39,6 @@ class LowerFor(private val program: CoreProgram) {
         return CoreCallExpr(callee, listOf(buffer), SemaType.I32, span)
     }
 
-    private fun lowerBlock(block: CoreBlock): CoreBlock =
-        CoreBlock(block.stmts.flatMap(::lowerStmt), block.span)
-
-    private fun lowerStmt(stmt: CoreStmt): List<CoreStmt> = when (stmt) {
-        is CoreForStmt -> listOf(lowerFor(stmt))
-
-        is CoreBindStmt -> listOf(stmt.copy(value = lowerExpr(stmt.value)))
-        is CoreAssignStmt -> listOf(
-            stmt.copy(target = lowerLValue(stmt.target), value = lowerExpr(stmt.value)),
-        )
-
-        is CoreExprStmt -> listOf(stmt.copy(expr = lowerExpr(stmt.expr)))
-        is CoreWhileStmt -> listOf(stmt.copy(cond = lowerExpr(stmt.cond), body = lowerBlock(stmt.body)))
-        is CoreExitStmt -> listOf(stmt.copy(value = stmt.value?.let(::lowerExpr)))
-        is CoreBreakStmt -> listOf(stmt)
-        is CoreScopeStmt -> listOf(stmt.copy(block = lowerBlock(stmt.block)))
-        is CoreMultiBranch -> listOf(
-            stmt.copy(
-                branches = stmt.branches.map { it.copy(cond = lowerExpr(it.cond), block = lowerBlock(it.block)) },
-                elseBlock = stmt.elseBlock?.let(::lowerBlock),
-            ),
-        )
-    }
-
     private fun lowerFor(stmt: CoreForStmt): CoreScopeStmt {
         val i32 = SemaType.I32
         val span = stmt.span
@@ -84,7 +55,7 @@ class LowerFor(private val program: CoreProgram) {
                 CoreBinaryExpr(BinOp.Add, name(i, i32), CoreIntLit(1, "i32", i32, span), i32, span),
                 span,
             )
-            val body = CoreBlock(lowerBlock(stmt.body).stmts + inc, span)
+            val body = CoreBlock(rewriteBlock(stmt.body).stmts + inc, span)
             val loop = CoreWhileStmt(cond, body, span)
             return CoreScopeStmt(CoreBlock(listOf(bindLo, bindHi, bindI, loop), span), span)
         }
@@ -106,55 +77,9 @@ class LowerFor(private val program: CoreProgram) {
             CoreBinaryExpr(BinOp.Add, name(idx, i32), CoreIntLit(1, "i32", i32, span), i32, span),
             span,
         )
-        val body = CoreBlock(listOf(bindElem) + lowerBlock(stmt.body).stmts + inc, span)
+        val body = CoreBlock(listOf(bindElem) + rewriteBlock(stmt.body).stmts + inc, span)
         val cond = CoreBinaryExpr(BinOp.Lt, name(idx, i32), name(n, i32), SemaType.Bool, span)
         val loop = CoreWhileStmt(cond, body, span)
         return CoreScopeStmt(CoreBlock(listOf(bindXs, bindN, bindIdx, bindElemVar, loop), span), span)
-    }
-
-    private fun lowerLValue(lvalue: CoreLValue): CoreLValue = when (lvalue) {
-        is CoreNameLValue -> lvalue
-        is CoreFieldLValue -> CoreFieldLValue(lowerLValue(lvalue.receiver), lvalue.field, lvalue.span)
-        is CoreIndexLValue -> CoreIndexLValue(lowerLValue(lvalue.receiver), lowerExpr(lvalue.index), lvalue.span)
-        is CoreDerefLValue -> CoreDerefLValue(lowerExpr(lvalue.expr), lvalue.span)
-    }
-
-    private fun lowerExpr(expr: CoreExpr): CoreExpr = when (expr) {
-        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
-        is CoreZeroExpr, is CoreNameExpr, is CoreTagExpr, is CorePayloadExpr -> expr
-
-        is CoreUnaryMinus -> expr.copy(inner = lowerExpr(expr.inner))
-        is CoreCastExpr -> expr.copy(inner = lowerExpr(expr.inner))
-        is CoreBinaryExpr -> expr.copy(left = lowerExpr(expr.left), right = lowerExpr(expr.right))
-        is CoreFieldExpr -> expr.copy(receiver = lowerExpr(expr.receiver))
-        is CoreIndexExpr -> expr.copy(receiver = lowerExpr(expr.receiver), index = lowerExpr(expr.index))
-        is CoreCallExpr -> {
-            val callee = when (val c = expr.callee) {
-                is CoreFieldExpr -> c.copy(receiver = lowerExpr(c.receiver))
-                else -> lowerExpr(c)
-            }
-            expr.copy(callee = callee, args = expr.args.map(::lowerExpr))
-        }
-
-        is CoreNewExpr -> expr.copy(fields = expr.fields.map { (n, v) -> n to lowerExpr(v) })
-        is CoreResultExpr -> expr.copy(args = expr.args.map(::lowerExpr))
-        is CoreIfExpr -> expr.copy(
-            cond = lowerExpr(expr.cond),
-            thenBlock = lowerBlock(expr.thenBlock),
-            elseBlock = expr.elseBlock?.let(::lowerBlock),
-        )
-
-        is CoreMatchExpr -> expr.copy(
-            scrutinee = lowerExpr(expr.scrutinee),
-            arms = expr.arms.map { it.copy(result = lowerExpr(it.result)) },
-        )
-
-        is CoreCatchExpr -> expr.copy(left = lowerExpr(expr.left), right = lowerExpr(expr.right))
-        is CoreBlockExpr -> expr.copy(block = lowerBlock(expr.block))
-        is CoreFailExpr -> expr.copy(value = expr.value?.let(::lowerExpr))
-        is CoreLambdaExpr -> expr.copy(
-            body = lowerBlock(expr.body),
-            tailExpr = expr.tailExpr?.let(::lowerExpr),
-        )
     }
 }

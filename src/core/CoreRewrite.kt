@@ -1,0 +1,224 @@
+package lang.core
+
+import lang.ast.BinOp
+import lang.ast.core.*
+
+/**
+ * Core AST 的自底向上变换基类（[CoreWalk] 的对偶）：子节点先变换，再原样重建节点。
+ *
+ * 默认实现覆盖全部节点的透传；pass 继承后 override 感兴趣的分支
+ * （`else -> super.rewriteXxx(...)` 保留默认透传）。
+ * 语义约定：
+ *  - 表达式与左值返回 `前置语句 + 结果`（Anf 风格）：pre 聚合按求值顺序，
+ *    语句级的 pre 由调用点决定去留；
+ *  - 短路运算（&& / ||）右侧的 pre 不能提到左侧求值之前，默认包成
+ *    CoreBlockExpr 保持求值顺序；
+ *  - lambda 边界：tailExpr 的 pre 追加进 lambda 体尾，不外泄；
+ *  - 已降级节点（For / Match / Catch / If / Fail）防御性递归，链序变动时
+ *    不静默丢失（CoreCheck 仍会拒绝残留）。
+ *
+ * 与 [CoreWalk] 一样：新增 Core 节点只需补这里的分派。
+ */
+abstract class CoreRewrite(protected val program: CoreProgram) {
+    protected var counter = 0
+
+    /** 各 pass 生成临时名：前缀 + $ + 序号（保持与既有命名约定一致）。 */
+    protected fun freshName(prefix: String): String = prefix + "\$" + counter++
+
+    /**
+     * 把表达式的 pre 包回表达式本身（BlockExpr）：pre 为空则原样返回。
+     * 用于不能外提 pre 的位置（循环条件 = 每轮求值、短路右侧、分支条件）。
+     */
+    protected fun wrapPre(pre: List<CoreStmt>, expr: CoreExpr): CoreExpr =
+        if (pre.isEmpty()) expr
+        else CoreBlockExpr(CoreBlock(pre + CoreExprStmt(expr, expr.span), expr.span), expr.type, expr.span)
+
+    fun lower(): CoreProgram = program.copy(
+        functions = program.functions.map { funDecl ->
+            funDecl.copy(body = rewriteBlock(funDecl.body))
+        },
+    )
+
+    open fun rewriteBlock(block: CoreBlock): CoreBlock =
+        CoreBlock(block.stmts.flatMap(::rewriteStmt), block.span)
+
+    open fun rewriteStmt(stmt: CoreStmt): List<CoreStmt> = when (stmt) {
+        is CoreBindStmt -> {
+            val (pre, value) = rewriteExpr(stmt.value)
+            pre + stmt.copy(value = value)
+        }
+
+        is CoreAssignStmt -> {
+            val (targetPre, target) = rewriteLValue(stmt.target)
+            val (valuePre, value) = rewriteExpr(stmt.value)
+            targetPre + valuePre + stmt.copy(target = target, value = value)
+        }
+
+        is CoreExprStmt -> {
+            val (pre, expr) = rewriteExpr(stmt.expr)
+            pre + stmt.copy(expr = expr)
+        }
+
+        is CoreWhileStmt -> {
+            // cond 的 pre 包回条件本身：保持每轮求值语义，不外提。
+            val (pre, cond) = rewriteExpr(stmt.cond)
+            listOf(stmt.copy(cond = wrapPre(pre, cond), body = rewriteBlock(stmt.body)))
+        }
+
+        is CoreMultiBranch -> {
+            // 首分支条件的 pre 可外提；后续分支的 pre 包回条件（各分支互斥，不能影响彼此）。
+            val pres = mutableListOf<CoreStmt>()
+            val branches = stmt.branches.mapIndexed { index, branch ->
+                val (condPre, cond) = rewriteExpr(branch.cond)
+                val lowered = if (index == 0) {
+                    pres += condPre
+                    cond
+                } else {
+                    wrapPre(condPre, cond)
+                }
+                branch.copy(cond = lowered, block = rewriteBlock(branch.block))
+            }
+            pres.toList() + listOf(
+                stmt.copy(branches = branches, elseBlock = stmt.elseBlock?.let(::rewriteBlock)),
+            )
+        }
+
+        is CoreScopeStmt -> listOf(stmt.copy(block = rewriteBlock(stmt.block)))
+        is CoreExitStmt -> {
+            val (pre, value) = stmt.value?.let(::rewriteExpr) ?: (emptyList<CoreStmt>() to null)
+            pre + stmt.copy(value = value)
+        }
+
+        is CoreForStmt -> {
+            val (startPre, start) = rewriteExpr(stmt.start)
+            val (endPre, end) = stmt.end?.let(::rewriteExpr) ?: (emptyList<CoreStmt>() to null)
+            startPre + endPre + listOf(stmt.copy(start = start, end = end))
+        }
+
+        is CoreBreakStmt -> listOf(stmt)
+    }
+
+    open fun rewriteLValue(lvalue: CoreLValue): Pair<List<CoreStmt>, CoreLValue> = when (lvalue) {
+        is CoreNameLValue -> emptyList<CoreStmt>() to lvalue
+        is CoreFieldLValue -> {
+            val (pre, receiver) = rewriteLValue(lvalue.receiver)
+            pre to CoreFieldLValue(receiver, lvalue.field, lvalue.span)
+        }
+
+        is CoreIndexLValue -> {
+            val (receiverPre, receiver) = rewriteLValue(lvalue.receiver)
+            val (indexPre, index) = rewriteExpr(lvalue.index)
+            receiverPre + indexPre to CoreIndexLValue(receiver, index, lvalue.span)
+        }
+
+        is CoreDerefLValue -> {
+            val (pre, expr) = rewriteExpr(lvalue.expr)
+            pre to CoreDerefLValue(expr, lvalue.span)
+        }
+    }
+
+    open fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> = when (expr) {
+        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
+        is CoreZeroExpr, is CoreNameExpr, is CoreTagExpr, is CorePayloadExpr -> emptyList<CoreStmt>() to expr
+
+        is CoreLambdaExpr -> {
+            val body = rewriteBlock(expr.body)
+            val (tailPre, tail) = expr.tailExpr?.let(::rewriteExpr) ?: (emptyList<CoreStmt>() to null)
+            val fullBody = if (tailPre.isEmpty()) body else CoreBlock(body.stmts + tailPre, body.span)
+            emptyList<CoreStmt>() to expr.copy(body = fullBody, tailExpr = tail)
+        }
+
+        is CoreBinaryExpr -> {
+            val (leftPre, left) = rewriteExpr(expr.left)
+            val (rightPre, right) = rewriteExpr(expr.right)
+            if ((expr.op == BinOp.And || expr.op == BinOp.Or) && rightPre.isNotEmpty()) {
+                val rightExpr = CoreBlockExpr(
+                    CoreBlock(rightPre + CoreExprStmt(right, right.span), right.span),
+                    right.type,
+                    right.span,
+                )
+                leftPre to expr.copy(left = left, right = rightExpr)
+            } else {
+                leftPre + rightPre to expr.copy(left = left, right = right)
+            }
+        }
+
+        is CoreUnaryMinus -> {
+            val (pre, inner) = rewriteExpr(expr.inner)
+            pre to expr.copy(inner = inner)
+        }
+
+        is CoreCastExpr -> {
+            val (pre, inner) = rewriteExpr(expr.inner)
+            pre to expr.copy(inner = inner)
+        }
+
+        is CoreFieldExpr -> {
+            val (pre, receiver) = rewriteExpr(expr.receiver)
+            pre to expr.copy(receiver = receiver)
+        }
+
+        is CoreIndexExpr -> {
+            val (receiverPre, receiver) = rewriteExpr(expr.receiver)
+            val (indexPre, index) = rewriteExpr(expr.index)
+            receiverPre + indexPre to expr.copy(receiver = receiver, index = index)
+        }
+
+        is CoreCallExpr -> {
+            val (calleePre, callee) = rewriteExpr(expr.callee)
+            val pres = mutableListOf<CoreStmt>()
+            val args = expr.args.map { arg ->
+                val (pre, a) = rewriteExpr(arg)
+                pres += pre
+                a
+            }
+            calleePre + pres to expr.copy(callee = callee, args = args)
+        }
+
+        is CoreNewExpr -> {
+            val pres = mutableListOf<CoreStmt>()
+            val fields = expr.fields.map { (name, value) ->
+                val (pre, v) = rewriteExpr(value)
+                pres += pre
+                name to v
+            }
+            pres.toList() to expr.copy(fields = fields)
+        }
+
+        is CoreResultExpr -> {
+            val pres = mutableListOf<CoreStmt>()
+            val args = expr.args.map { arg ->
+                val (pre, a) = rewriteExpr(arg)
+                pres += pre
+                a
+            }
+            pres.toList() to expr.copy(args = args)
+        }
+
+        is CoreIfExpr -> {
+            val (pre, cond) = rewriteExpr(expr.cond)
+            pre to expr.copy(
+                cond = cond,
+                thenBlock = rewriteBlock(expr.thenBlock),
+                elseBlock = expr.elseBlock?.let(::rewriteBlock),
+            )
+        }
+
+        is CoreMatchExpr -> {
+            val (pre, scrutinee) = rewriteExpr(expr.scrutinee)
+            pre to expr.copy(scrutinee = scrutinee, arms = expr.arms.map { it.copy(result = rewriteExpr(it.result).second) })
+        }
+
+        is CoreCatchExpr -> {
+            val (leftPre, left) = rewriteExpr(expr.left)
+            val (rightPre, right) = rewriteExpr(expr.right)
+            leftPre + rightPre to expr.copy(left = left, right = right)
+        }
+
+        is CoreBlockExpr -> emptyList<CoreStmt>() to expr.copy(block = rewriteBlock(expr.block))
+        is CoreFailExpr -> {
+            val (pre, value) = expr.value?.let(::rewriteExpr) ?: (emptyList<CoreStmt>() to null)
+            pre to expr.copy(value = value)
+        }
+    }
+}

@@ -92,6 +92,8 @@ Core 遍历的单一事实源（2026-11）：`src/core/CoreWalk.kt` 开放递归
 
 CoreToLow 按职责拆分（2026-11，2327 行单文件 → 7 个）：`CoreToLow.kt`（707 行：程序级状态、rtSigs、NlScan、lower 骨架、FunctionLowering 壳（字段 + run / runLambda + outer 成员转发层 + 工厂）、Builder、类型工具、Sig / LV 等数据壳）；扩展文件 `LowerExpr.kt`（748）、`LowerOwnership.kt`（383）、`LowerControl.kt`（374）、`LowerNonLocal.kt`（253）、`LowerLambda.kt`（224）、`LowerBuiltin.kt`（185）——均以 `fun CoreToLow.FunctionLowering.xxx` 双接收者扩展承载。注意：Kotlin 扩展函数访问 outer（CoreToLow）成员须经壳内的转发层；构造嵌套下降实例须经 `newLambdaLowering` / `newAdapterLowering` 工厂。
 
+Core 变换 pass 的透传骨架合并（2026-11）：新增 `src/core/CoreRewrite.kt`（`CoreWalk` 的对偶——自底向上变换基类），承载全部节点的默认透传与 pre 语义（Anf 风格的 `前置语句 + 结果`、循环条件 / 分支条件 / 短路右侧的 pre 包回 BlockExpr、lambda 边界 tailPre 不外泄、`wrapPre` / `freshName` 公共件）。六个变换 pass 迁移为子类，只 override 业务分支（`else -> super` 保留透传）：LowerFor 159→85、FlattenBranches 102→65、LowerIf 322→71、LowerMatch 380→179、LowerCatch 383→198、Anf 320→266，净减约 580 行。新增 Core 节点只需补 `CoreWalk`（分析）与 `CoreRewrite`（变换）两处。分析类 pass 的遍历仍以 `CoreWalk` 为准。
+
 `InlineLambda` pass（`ForceInline` 内联与块复制重写）属 P4 第二阶段。
 
 已知边界：

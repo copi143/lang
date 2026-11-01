@@ -16,15 +16,7 @@ import lang.diag.Span
  *
  * 该 pass 不改变语义，只让求值顺序和值流显式化，为后续 SSA/CFG 做准备。
  */
-class Anf(private val program: CoreProgram) {
-    private var counter = 0
-
-    fun lower(): CoreProgram = program.copy(
-        functions = program.functions.map { funDecl ->
-            funDecl.copy(body = lowerBlock(funDecl.body))
-        },
-    )
-
+class Anf(program: CoreProgram) : CoreRewrite(program) {
     private fun freshName(): String = "__anf\$" + counter++
 
     private fun bind(value: CoreExpr, span: Span): Pair<List<CoreStmt>, CoreExpr> {
@@ -44,51 +36,17 @@ class Anf(private val program: CoreProgram) {
 
     /** 把表达式降到原子形式；如果本身不是原子，就引入临时绑定。 */
     private fun atomic(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> {
-        val (pre, lowered) = lowerExpr(expr)
+        val (pre, lowered) = rewriteExpr(expr)
         if (isAtomic(lowered)) return pre to lowered
         val (bindStmts, ref) = bind(lowered, lowered.span)
         return pre + bindStmts to ref
     }
 
-    private fun lowerBlock(block: CoreBlock): CoreBlock =
-        CoreBlock(block.stmts.flatMap(::lowerStmt), block.span)
-
-    private fun lowerStmt(stmt: CoreStmt): List<CoreStmt> = when (stmt) {
-        is CoreBindStmt -> {
-            val (pre, value) = lowerExpr(stmt.value)
-            pre + stmt.copy(value = value)
-        }
-
-        is CoreAssignStmt -> {
-            val (targetPre, target) = lowerLValue(stmt.target)
-            val (valuePre, value) = lowerExpr(stmt.value)
-            targetPre + valuePre + CoreAssignStmt(target, value, stmt.span)
-        }
-
-        is CoreExprStmt -> {
-            val (pre, expr) = lowerExpr(stmt.expr)
-            pre + CoreExprStmt(expr, stmt.span)
-        }
-
-        is CoreWhileStmt -> {
-            // while 条件每轮都要重新求值，不能把临时绑定提到循环外。
-            val (pre, cond) = lowerExpr(stmt.cond)
-            val condExpr = if (pre.isEmpty()) {
-                cond
-            } else {
-                CoreBlockExpr(
-                    CoreBlock(pre + CoreExprStmt(cond, stmt.cond.span), stmt.cond.span),
-                    cond.type,
-                    stmt.cond.span,
-                )
-            }
-            listOf(CoreWhileStmt(condExpr, lowerBlock(stmt.body), stmt.span))
-        }
-
+    override fun rewriteStmt(stmt: CoreStmt): List<CoreStmt> = when (stmt) {
         is CoreForStmt -> {
             val (startPre, start) = atomic(stmt.start)
             val (endPre, end) = stmt.end?.let(::atomic) ?: (emptyList<CoreStmt>() to null)
-            startPre + endPre + CoreForStmt(stmt.name, start, end, lowerBlock(stmt.body), stmt.span)
+            startPre + endPre + CoreForStmt(stmt.name, start, end, rewriteBlock(stmt.body), stmt.span)
         }
 
         is CoreExitStmt -> {
@@ -96,12 +54,12 @@ class Anf(private val program: CoreProgram) {
             pre + stmt.copy(value = value)
         }
 
-        is CoreBreakStmt -> listOf(stmt)
-        is CoreScopeStmt -> listOf(stmt.copy(block = lowerBlock(stmt.block)))
         is CoreMultiBranch -> {
             val (pre, lowered) = lowerBranches(stmt)
             pre + lowered
         }
+
+        else -> super.rewriteStmt(stmt)
     }
 
     /**
@@ -127,20 +85,14 @@ class Anf(private val program: CoreProgram) {
                     cond.span,
                 )
             }
-            branches += branch.copy(cond = loweredCond, block = lowerBlock(branch.block))
+            branches += branch.copy(cond = loweredCond, block = rewriteBlock(branch.block))
         }
-        return pre to stmt.copy(branches = branches, elseBlock = stmt.elseBlock?.let(::lowerBlock))
+        return pre to stmt.copy(branches = branches, elseBlock = stmt.elseBlock?.let(::rewriteBlock))
     }
 
-    private fun lowerLValue(lvalue: CoreLValue): Pair<List<CoreStmt>, CoreLValue> = when (lvalue) {
-        is CoreNameLValue -> emptyList<CoreStmt>() to lvalue
-        is CoreFieldLValue -> {
-            val (pre, receiver) = lowerLValue(lvalue.receiver)
-            pre to CoreFieldLValue(receiver, lvalue.field, lvalue.span)
-        }
-
+    override fun rewriteLValue(lvalue: CoreLValue): Pair<List<CoreStmt>, CoreLValue> = when (lvalue) {
         is CoreIndexLValue -> {
-            val (receiverPre, receiver) = lowerLValue(lvalue.receiver)
+            val (receiverPre, receiver) = rewriteLValue(lvalue.receiver)
             val (indexPre, index) = atomic(lvalue.index)
             receiverPre + indexPre to CoreIndexLValue(receiver, index, lvalue.span)
         }
@@ -149,19 +101,11 @@ class Anf(private val program: CoreProgram) {
             val (pre, expr) = atomic(lvalue.expr)
             pre to CoreDerefLValue(expr, lvalue.span)
         }
+
+        else -> super.rewriteLValue(lvalue)
     }
 
-    private fun lowerExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> = when (expr) {
-        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
-        is CoreZeroExpr, is CoreNameExpr, is CoreTagExpr, is CorePayloadExpr -> emptyList<CoreStmt>() to expr
-
-        is CoreLambdaExpr -> {
-            val body = lowerBlock(expr.body)
-            val (tailPre, tail) = expr.tailExpr?.let(::lowerExpr) ?: (emptyList<CoreStmt>() to null)
-            val fullBody = if (tailPre.isEmpty()) body else CoreBlock(body.stmts + tailPre, body.span)
-            emptyList<CoreStmt>() to expr.copy(body = fullBody, tailExpr = tail)
-        }
-
+    override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> = when (expr) {
         is CoreUnaryMinus -> {
             val (pre, inner) = atomic(expr.inner)
             val (bindStmts, ref) = bind(expr.copy(inner = inner), expr.span)
@@ -178,7 +122,7 @@ class Anf(private val program: CoreProgram) {
             val (leftPre, left) = atomic(expr.left)
             if (expr.op == BinOp.And || expr.op == BinOp.Or) {
                 // && / || 右侧必须按短路求值，不能把它的临时绑定提到左侧之前。
-                val (rightPre, right) = lowerExpr(expr.right)
+                val (rightPre, right) = rewriteExpr(expr.right)
                 val rightExpr = if (rightPre.isEmpty()) {
                     right
                 } else {
@@ -263,8 +207,8 @@ class Anf(private val program: CoreProgram) {
             val (bindStmts, ref) = bind(
                 expr.copy(
                     cond = cond,
-                    thenBlock = lowerBlock(expr.thenBlock),
-                    elseBlock = expr.elseBlock?.let(::lowerBlock),
+                    thenBlock = rewriteBlock(expr.thenBlock),
+                    elseBlock = expr.elseBlock?.let(::rewriteBlock),
                 ),
                 expr.span,
             )
@@ -274,7 +218,7 @@ class Anf(private val program: CoreProgram) {
         is CoreMatchExpr -> {
             val (scrutPre, scrutinee) = atomic(expr.scrutinee)
             val arms = expr.arms.map { arm ->
-                val (armPre, result) = lowerExpr(arm.result)
+                val (armPre, result) = rewriteExpr(arm.result)
                 val wrapped = if (armPre.isEmpty()) {
                     result
                 } else {
@@ -292,7 +236,7 @@ class Anf(private val program: CoreProgram) {
 
         is CoreCatchExpr -> {
             val (leftPre, left) = atomic(expr.left)
-            val (rightPre, right) = lowerExpr(expr.right)
+            val (rightPre, right) = rewriteExpr(expr.right)
             val wrappedRight = if (rightPre.isEmpty()) {
                 right
             } else {
@@ -306,7 +250,7 @@ class Anf(private val program: CoreProgram) {
             leftPre + bindStmts to ref
         }
 
-        is CoreBlockExpr -> emptyList<CoreStmt>() to expr.copy(block = lowerBlock(expr.block))
+        is CoreBlockExpr -> emptyList<CoreStmt>() to expr.copy(block = rewriteBlock(expr.block))
 
         is CoreFailExpr -> {
             val value = expr.value
@@ -317,5 +261,6 @@ class Anf(private val program: CoreProgram) {
                 pre to expr.copy(value = atom)
             }
         }
+        else -> super.rewriteExpr(expr)
     }
 }
