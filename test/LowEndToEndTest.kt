@@ -231,4 +231,73 @@ class LowEndToEndTest : LangTest() {
             ),
         )
     }
+
+    /** P4：非局部 return 的值来自局部槽（borrow）：须越过本地释放存活到目标帧消费。 */
+    @Test
+    fun nonLocalReturnOfLocalObjectViaLow() {
+        assertEquals(
+            "found\nnone\n",
+            runViaLow(
+                """
+                act each(xs: []i32, f: fun(i32) -> Unit) {
+                    var i = 0
+                    while i < len(xs) {
+                        f(xs[i])
+                        i = i + 1
+                    }
+                }
+                act find(xs: []i32, want: i32) -> string {
+                    val msg = "found"
+                    each(xs, { n: i32 ->
+                        if n == want { return msg }
+                    })
+                    return "none"
+                }
+                fun mk() -> []i32 {
+                    var a = array(2)
+                    a[0] = 3
+                    a[1] = 7
+                    return a
+                }
+                act main -> i32 {
+                    print(find(mk(), 7))
+                    print(find(mk(), 9))
+                    return 0
+                }
+                """.trimIndent(),
+                "nlo.lang",
+            ),
+        )
+    }
+
+    /** P4：非局部 fail 到达目标帧时按失败回滚 var 参数（对齐 emit 的 ok 位分支写回）。 */
+    @Test
+    fun nonLocalFailRollsBackVarWritebackViaLow() {
+        assertEquals(
+            "-1\n1\na\n",
+            runViaLow(
+                """
+                struct Point { x: i32
+                    name: string }
+                variant Err { boom }
+                act run(f: act() -> Unit) -> Unit { f() }
+                act bump(var p: Point) -> i32 or Err {
+                    val local = p.name
+                    p.x = p.x + 10
+                    p.name = "b"
+                    run({ -> if len(local) > 0 { fail boom } })
+                    return 0
+                }
+                act main -> i32 {
+                    var p = Point { x: 1, name: "a" }
+                    print(bump(p) or -1)
+                    print(p.x)
+                    print(p.name)
+                    return 0
+                }
+                """.trimIndent(),
+                "wbf.lang",
+            ),
+        )
+    }
 }

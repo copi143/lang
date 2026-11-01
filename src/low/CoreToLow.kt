@@ -47,6 +47,9 @@ import lang.core.CoreFunction
 import lang.core.CoreIndexExpr
 import lang.core.CoreIndexLValue
 import lang.core.CoreIntLit
+import lang.core.CoreMatchExpr
+import lang.core.CoreCatchExpr
+import lang.core.CoreIfExpr
 import lang.core.CoreLambdaExpr
 import lang.core.CoreLValue
 import lang.core.CoreMultiBranch
@@ -163,6 +166,10 @@ class CoreToLow {
         is CoreIndexExpr -> nlExprHas(e.receiver) || nlExprHas(e.index)
         is CoreTagExpr -> nlExprHas(e.value)
         is CorePayloadExpr -> nlExprHas(e.value)
+        is CoreMatchExpr -> nlExprHas(e.scrutinee) || e.arms.any { nlExprHas(it.result) }
+        is CoreCatchExpr -> nlExprHas(e.left) || nlExprHas(e.right)
+        is CoreIfExpr -> nlExprHas(e.cond) || nlBlockHas(e.thenBlock) || e.elseBlock?.let(::nlBlockHas) == true
+        is CoreNewExpr -> e.fields.any { nlExprHas(it.second) }
         else -> false
     }
 
@@ -497,6 +504,9 @@ class CoreToLow {
                 releaseResult(v.value, ty, sema)
             } else if (isObj(sema)) {
                 release(v.value, ty)
+            } else if (sema is SemaType.Fun) {
+                // 闭包是 rt 堆对象（RT_CLOSURE 的 free 自带 env 回收）。
+                release(v.value, LowPtr(null))
             }
         }
 
@@ -931,7 +941,7 @@ class CoreToLow {
          * pending 未置则继续；本帧命中（NlRet.pending=1）则消费并返回真实结果；
          * 否则丢弃 var 写回、释放本地、返回零值继续上抛。
          */
-        private fun propagationCheck() {
+        private fun propagationCheck(pend: List<Pair<LowValue, SemaType>> = emptyList()) {
             if (!programHasNl || builder.terminated()) return
             val pendingGlobal = LowGlobalRef("rt_nl_pending", LowPtr(LowI32))
             val cont = builder.newLabel("nl.cont")
@@ -956,37 +966,70 @@ class CoreToLow {
                 builder.terminate(LowCondBr(ownCond, ownBB, emptyList(), outerEnd, emptyList()))
 
                 builder.position(ownBB)
-                // 消费：清全局 pending，按成功提交 inout，返回 NlRet 值。
+                // 消费：清全局 pending，返回 NlRet 值。Result 目标按 ok 位分支写回
+                //（ok 提交 / err 回滚，对齐 emit 的 emitResultReturnValue），其余按成功。
+                // own 分支接管展开点实参的释放（正常返回后调用点的释放代码不可达）。
                 builder.emit(LowStore(pendingGlobal, LowConstInt(0L, LowI32)))
-                commitInout(success = true)
-                releaseAllOwned()
+                fun releasePend() {
+                    for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
+                }
                 val ret = currentRet
-                if (ret == null) {
-                    builder.terminate(LowReturn(null))
-                } else {
+                if (ret is LowResult) {
                     val valuePtr = builder.temp(LowPtr(ret))
                     builder.emit(LowGep(valuePtr, nl, listOf(LowConstInt(1L, LowI32))))
                     val value = builder.temp(ret)
                     builder.emit(LowLoad(value, valuePtr, ret))
+                    val tagPtr = builder.temp(LowPtr(LowI32))
+                    builder.emit(LowGep(tagPtr, valuePtr, listOf(LowConstInt(0L, LowI32))))
+                    val tag = builder.temp(LowI32)
+                    builder.emit(LowLoad(tag, tagPtr, LowI32))
+                    val okCond = builder.temp(LowI1)
+                    builder.emit(LowCmp(okCond, LowCmpPred.Eq, tag, LowConstInt(1L, LowI32)))
+                    val okBB = builder.newLabel("nl.res.ok")
+                    val errBB = builder.newLabel("nl.res.err")
+                    builder.terminate(LowCondBr(okCond, okBB, emptyList(), errBB, emptyList()))
+                    builder.position(okBB)
+                    commitInout(success = true)
+                    releaseAllOwned()
+                    releasePend()
                     builder.terminate(LowReturn(value))
+                    builder.position(errBB)
+                    commitInout(success = false)
+                    releaseAllOwned()
+                    releasePend()
+                    builder.terminate(LowReturn(value))
+                } else {
+                    commitInout(success = true)
+                    releaseAllOwned()
+                    releasePend()
+                    if (ret == null) {
+                        builder.terminate(LowReturn(null))
+                    } else {
+                        val valuePtr = builder.temp(LowPtr(ret))
+                        builder.emit(LowGep(valuePtr, nl, listOf(LowConstInt(1L, LowI32))))
+                        val value = builder.temp(ret)
+                        builder.emit(LowLoad(value, valuePtr, ret))
+                        builder.terminate(LowReturn(value))
+                    }
                 }
 
                 builder.position(outerEnd)
-                propagateReturn()
+                propagateReturn(pend)
             } else {
-                propagateReturn()
+                propagateReturn(pend)
             }
             builder.position(cont)
         }
 
-        /** 非局部出口正在展开当前帧：不提交 inout（归还引用）、释放本地、返回零值上抛。 */
-        private fun propagateReturn() {
+        /** 非局部出口正在展开当前帧：不提交 inout（归还引用）、释放本地与展开点实参、返回零值上抛。 */
+        private fun propagateReturn(pend: List<Pair<LowValue, SemaType>> = emptyList()) {
             for (p in inoutParams) {
                 val cur = builder.temp(p.ty)
                 builder.emit(LowLoad(cur, p.localSlot, p.ty))
                 if (p.sema != null && isObj(p.sema)) release(cur, p.ty)
             }
             releaseAllOwned()
+            for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
             val ret = currentRet
             builder.terminate(LowReturn(ret?.let { zeroValue(it) }))
         }
@@ -1023,7 +1066,8 @@ class CoreToLow {
                 while (exprs.isNotEmpty()) {
                     when (val e = exprs.removeLast()) {
                         is CoreLambdaExpr -> {
-                            e.exitTarget?.let { targets += it.frameId }
+                            // exitTarget 是无条件填充的元数据：只有真实非局部退出才建立目标帧。
+                            if (e.hasNonLocalExit) e.exitTarget?.let { targets += it.frameId }
                             pushBlock(e.body)
                             e.tailExpr?.let(exprs::addLast)
                         }
@@ -1035,6 +1079,10 @@ class CoreToLow {
                         is CoreCastExpr -> exprs.addLast(e.inner)
                         is CoreFieldExpr -> exprs.addLast(e.receiver)
                         is CoreIndexExpr -> { exprs.addLast(e.receiver); exprs.addLast(e.index) }
+                        is CoreMatchExpr -> { exprs.addLast(e.scrutinee); e.arms.forEach { exprs.addLast(it.result) } }
+                        is CoreCatchExpr -> { exprs.addLast(e.left); exprs.addLast(e.right) }
+                        is CoreIfExpr -> { exprs.addLast(e.cond); pushBlock(e.thenBlock); e.elseBlock?.let(::pushBlock) }
+                        is CoreNewExpr -> e.fields.forEach { exprs.addLast(it.second) }
                         else -> Unit
                     }
                 }
@@ -1279,9 +1327,18 @@ class CoreToLow {
             if (targetRet != null) {
                 val lv = if (value == null || isVoidType(value.type)) null else lowerExpr(value)
                 val stored: LowValue = if (targetRet is LowResult) {
-                    if (ok && lv != null && lowTypeOf(value!!.type) == targetRet) lv.value
-                    else buildResult(targetRet, ok, lv, value?.type)
+                    if (ok && lv != null && lowTypeOf(value!!.type) == targetRet) {
+                        // 嵌套 Result 透传：borrow 来源槽随后会被释放，NlRet 侧须持一份。
+                        if (!lv.owned) retainResult(lv.value, targetRet, value.type as SemaType.Or)
+                        lv.value
+                    } else {
+                        buildResult(targetRet, ok, lv, value?.type)
+                    }
                 } else {
+                    // 对象值同理：borrow 的载荷要越过本地释放存活到目标帧消费。
+                    if (lv != null && !lv.owned && value != null && isObj(value.type)) {
+                        retain(lv.value, targetRet)
+                    }
                     lv?.value ?: zeroValue(targetRet)
                 }
                 val valuePtr = builder.temp(LowPtr(targetRet))
@@ -1788,10 +1845,11 @@ class CoreToLow {
                     args = argVs.map { it.value },
                 ),
             )
-            propagationCheck()
-            for ((v, sema) in argVs.zip(expr.args.map { it.type })) {
-                if (v.owned && !isVoidType(sema)) dropOwnedTemp(v, sema)
-            }
+            val pend = argVs.zip(expr.args.map { it.type })
+                .filter { it.first.owned && !isVoidType(it.second) }
+                .map { it.first.value to it.second }
+            propagationCheck(pend)
+            for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
             if (closure.owned && fnSema != SemaType.Unit) {
                 release(closure.value, LowPtr(null))
             }
@@ -1836,7 +1894,7 @@ class CoreToLow {
                     args = argValues,
                 ),
             )
-            propagationCheck()
+            propagationCheck(pend)
             for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
             return LV(result ?: LowUnitValue, result != null)
         }

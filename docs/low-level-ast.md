@@ -70,7 +70,21 @@ inout / COW 链已根治（16/16 差分通过）：
 - lambda 内 `return` / `fail`：按目标返回类型打包（Result 目标构造完整结果）写入 NlRet、置 pending，释放本地后按零值返回；
 - 每个直接 / 间接调用后的传播检查：pending 未置继续；本帧 NlRet 命中则清全局、按成功提交 inout、返回真实结果；否则归还 inout 引用、释放本地、按零值上抛。
 
-已验证：非局部 return / fail 穿透高阶调用、目标函数 var 参数按成功提交写回（与 `LlvmNonLocalExitTest` 同款期望）。`InlineLambda` pass（`ForceInline` 内联与块复制重写）属 P4 第二阶段。
+已验证：非局部 return / fail 穿透高阶调用、目标函数 var 参数按成功提交写回（与 `LlvmNonLocalExitTest` 同款期望）。
+
+P4 复审补丁（2026-11，消除"写得快"留下的四处缺口）：
+
+- **own 消费按 ok 位分支写回**：Result 目标读 NlRet 值的 tag——ok 提交 / err 回滚（对齐 emit 的 `emitResultReturnValue`；此前无条件 `success = true`，非局部 fail 到达目标帧时 var 参数被错误提交）；
+- **borrow 透传的所有权**：非局部 `return` 的值来自 load 槽（borrow）时，嵌套 Result 直通走 `retainResult`、对象值走 `retain`——否则 `releaseAllOwned` 释放原槽后 NlRet 载荷悬垂（UAF）；
+- **own / 传播分支接手展开点实参**：`propagationCheck(pend)` 把 owned 实参清单传入，own 消费与上抛路径统一补释（此前两分支 return 后调用点的释放代码不可达，闭包等实参泄漏）；
+- **闭包实参临时释放**：`dropOwnedTemp` 补 `SemaType.Fun` 分支（闭包是 rt 堆对象，`isObj` 不含 Fun 属存量设计——别名槽的 isObj 全链路覆盖仍是已知缺口）；
+- **扫描完备性**：`nlBlockHas` / `collectNlTargets` 补 `CoreMatchExpr` / `CoreCatchExpr` / `CoreIfExpr` / `CoreNewExpr`（lambda 在 match arm、or handler、if 分支内的调用实参上时，pending 全局与 NlRet 帧曾不会生成）；`collectNlTargets` 只信 `hasNonLocalExit`（`exitTarget` 无条件填充，曾让所有含普通 lambda 的函数白白分配 NlRet）。
+
+ASan 验证：非局部 return 局部对象（borrow 透传）、非局部 fail 回滚（含闭包 env 回收）双场景干净。
+
+已知取舍（与 emit 一致）：传播路径丢弃中间帧 var 写回（含 mut）；别名闭包槽与 struct 内 fun 字段的释放不在 `isObj` 体系内（泄漏不崩，`isObj(Fun)` 全链路覆盖待做）。
+
+`InlineLambda` pass（`ForceInline` 内联与块复制重写）属 P4 第二阶段。
 
 已知边界：
 
