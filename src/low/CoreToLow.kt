@@ -134,43 +134,109 @@ class CoreToLow {
     /** 表 enum 声明（列访问下降用）。 */
     private var enumTables: Map<String, EnumDecl> = emptyMap()
 
-    /** 程序中是否存在带非局部退出的 lambda（决定是否生成 pending 全局与调用点检查）。 */
-    private var programHasNl: Boolean = false
+    /** 常用常量与模块级全局引用（不可变 LowValue 可安全共享）。 */
+    private val zeroI32: LowConstInt = LowConstInt(0L, LowI32)
+    private val oneI32: LowConstInt = LowConstInt(1L, LowI32)
+    private val nlPendingGlobal: LowGlobalRef = LowGlobalRef("rt_nl_pending", LowPtr(LowI32))
 
-    private fun programHasNonLocalExit(program: CoreProgram): Boolean =
-        program.functions.any { nlBlockHas(it.body) }
+    /** rt 函数签名表：callRt 按名查表，签名集中一处维护（与 resources/runtime/rt.c 对照）。 */
+    private val rtSigs: Map<String, LowFunc> = mapOf(
+        "rt_new_record" to LowFunc(listOf(LowI32, LowI32), LowPtr(null)),
+        "rt_new_mixed" to LowFunc(listOf(LowI32, LowI32, LowI32), LowPtr(null)),
+        "rt_new_i32_array" to LowFunc(listOf(LowI32), LowPtr(LowI32)),
+        "rt_set_slot_obj" to LowFunc(listOf(LowPtr(null), LowI32, LowPtr(null)), null),
+        "rt_set_slot_i32" to LowFunc(listOf(LowPtr(null), LowI32, LowI32), null),
+        "rt_set_i32_field" to LowFunc(listOf(LowPtr(null), LowI32, LowI32), null),
+        "rt_i32_put" to LowFunc(listOf(LowPtr(null), LowI32, LowI32), null),
+        "rt_slot_obj" to LowFunc(listOf(LowPtr(null), LowI32), LowPtr(null)),
+        "rt_slot_i32" to LowFunc(listOf(LowPtr(null), LowI32), LowI32),
+        "rt_i32_field" to LowFunc(listOf(LowPtr(null), LowI32), LowI32),
+        "rt_cow_slot" to LowFunc(listOf(LowPtr(null), LowI32), LowPtr(null)),
+        "rt_i32_at" to LowFunc(listOf(LowPtr(null), LowI32), LowI32),
+        "rt_str_at" to LowFunc(listOf(LowPtr(null), LowI32), LowI32),
+        "rt_i32_array_eq" to LowFunc(listOf(LowPtr(null), LowPtr(null)), LowI32),
+        "rt_cstr_eq" to LowFunc(listOf(LowPtr(null), LowPtr(null)), LowI32),
+        "rt_cstr_eq_str" to LowFunc(listOf(LowPtr(null), LowPtr(null)), LowI32),
+        "rt_str_cat" to LowFunc(listOf(LowPtr(null), LowPtr(null)), LowPtr(null)),
+        "rt_str_from_cstr" to LowFunc(listOf(LowPtr(null)), LowPtr(null)),
+        "rt_str_from_char" to LowFunc(listOf(LowI32), LowPtr(null)),
+        "rt_str_from_bytes" to LowFunc(listOf(LowPtr(null)), LowPtr(null)),
+        "rt_str_len" to LowFunc(listOf(LowPtr(null)), LowI32),
+        "rt_len" to LowFunc(listOf(LowPtr(null)), LowI32),
+        "rt_closure_fn" to LowFunc(listOf(LowPtr(null)), LowPtr(null)),
+        "rt_closure_env" to LowFunc(listOf(LowPtr(null)), LowPtr(null)),
+        "rt_chr" to LowFunc(listOf(LowI32), LowI32),
+        "rt_bytes" to LowFunc(listOf(LowPtr(null)), LowPtr(null)),
+        "rt_print_i32" to LowFunc(listOf(LowI32), null),
+        "rt_print_i64" to LowFunc(listOf(LowI64), null),
+        "rt_print_f64" to LowFunc(listOf(LowF64), null),
+        "rt_print_bool" to LowFunc(listOf(LowI32), null),
+        "rt_print_char" to LowFunc(listOf(LowI32), null),
+        "rt_print_str" to LowFunc(listOf(LowPtr(null)), null),
+        "rt_print_cstr" to LowFunc(listOf(LowPtr(null)), null),
+    )
 
-    private fun nlBlockHas(b: CoreBlock): Boolean = b.stmts.any(::nlStmtHas)
+    /** 非局部退出的程序级预计算（lower 入口一次扫描）。 */
+    private lateinit var nlInfo: NlScan
 
-    private fun nlStmtHas(s: CoreStmt): Boolean = when (s) {
-        is CoreBindStmt -> nlExprHas(s.value)
-        is CoreAssignStmt -> nlExprHas(s.value)
-        is CoreMultiBranch -> s.branches.any { nlExprHas(it.cond) || nlBlockHas(it.block) } ||
-            s.elseBlock?.let(::nlBlockHas) == true
+    /**
+     * 非局部退出的程序级预计算（单遍扫描，下降期只查表）：
+     * [any] 存在带非局部退出的 lambda（决定 pending 全局与调用点检查）；
+     * [targets] 被指向的目标函数帧；[needsSlot] 需要 env[0] 存 nl 指针的 lambda
+     * （自身带非局部退出，或嵌套了这样的 lambda 而需沿 env 链传递）。
+     */
+    private class NlScan(program: CoreProgram) {
+        var any = false
+            private set
+        val targets = mutableSetOf<Int>()
+        val needsSlot = mutableSetOf<Int>()
 
-        is CoreWhileStmt -> nlExprHas(s.cond) || nlBlockHas(s.body)
-        is CoreScopeStmt -> nlBlockHas(s.block)
-        is CoreExitStmt -> s.value?.let(::nlExprHas) == true
-        is CoreExprStmt -> nlExprHas(s.expr)
-        else -> false
-    }
+        init {
+            program.functions.forEach { blockHas(it.body) }
+        }
 
-    private fun nlExprHas(e: CoreExpr): Boolean = when (e) {
-        is CoreLambdaExpr -> e.hasNonLocalExit || nlBlockHas(e.body) || e.tailExpr?.let(::nlExprHas) == true
-        is CoreBlockExpr -> nlBlockHas(e.block)
-        is CoreCallExpr -> nlExprHas(e.callee) || e.args.any(::nlExprHas)
-        is CoreBinaryExpr -> nlExprHas(e.left) || nlExprHas(e.right)
-        is CoreUnaryMinus -> nlExprHas(e.inner)
-        is CoreCastExpr -> nlExprHas(e.inner)
-        is CoreFieldExpr -> nlExprHas(e.receiver)
-        is CoreIndexExpr -> nlExprHas(e.receiver) || nlExprHas(e.index)
-        is CoreTagExpr -> nlExprHas(e.value)
-        is CorePayloadExpr -> nlExprHas(e.value)
-        is CoreMatchExpr -> nlExprHas(e.scrutinee) || e.arms.any { nlExprHas(it.result) }
-        is CoreCatchExpr -> nlExprHas(e.left) || nlExprHas(e.right)
-        is CoreIfExpr -> nlExprHas(e.cond) || nlBlockHas(e.thenBlock) || e.elseBlock?.let(::nlBlockHas) == true
-        is CoreNewExpr -> e.fields.any { nlExprHas(it.second) }
-        else -> false
+        private fun blockHas(b: CoreBlock): Boolean = b.stmts.any(::stmtHas)
+
+        private fun stmtHas(s: CoreStmt): Boolean = when (s) {
+            is CoreBindStmt -> exprHas(s.value)
+            is CoreAssignStmt -> exprHas(s.value)
+            is CoreMultiBranch -> s.branches.any { exprHas(it.cond) || blockHas(it.block) } ||
+                s.elseBlock?.let(::blockHas) == true
+
+            is CoreWhileStmt -> exprHas(s.cond) || blockHas(s.body)
+            is CoreScopeStmt -> blockHas(s.block)
+            is CoreExitStmt -> s.value?.let(::exprHas) == true
+            is CoreExprStmt -> exprHas(s.expr)
+            else -> false
+        }
+
+        private fun exprHas(e: CoreExpr): Boolean = when (e) {
+            is CoreLambdaExpr -> {
+                val bodyHas = blockHas(e.body) || e.tailExpr?.let(::exprHas) == true
+                if (e.hasNonLocalExit) {
+                    any = true
+                    e.exitTarget?.let { targets += it.frameId }
+                }
+                val needs = e.hasNonLocalExit || bodyHas
+                if (needs) needsSlot += e.frameId
+                needs
+            }
+
+            is CoreBlockExpr -> blockHas(e.block)
+            is CoreCallExpr -> exprHas(e.callee) || e.args.any(::exprHas)
+            is CoreBinaryExpr -> exprHas(e.left) || exprHas(e.right)
+            is CoreUnaryMinus -> exprHas(e.inner)
+            is CoreCastExpr -> exprHas(e.inner)
+            is CoreFieldExpr -> exprHas(e.receiver)
+            is CoreIndexExpr -> exprHas(e.receiver) || exprHas(e.index)
+            is CoreTagExpr -> exprHas(e.value)
+            is CorePayloadExpr -> exprHas(e.value)
+            is CoreMatchExpr -> exprHas(e.scrutinee) || e.arms.any { exprHas(it.result) }
+            is CoreCatchExpr -> exprHas(e.left) || exprHas(e.right)
+            is CoreIfExpr -> exprHas(e.cond) || blockHas(e.thenBlock) || e.elseBlock?.let(::blockHas) == true
+            is CoreNewExpr -> e.fields.any { exprHas(it.second) }
+            else -> false
+        }
     }
 
     /** boxed variant 的 rt 槽位数：有载荷 2（tag + payload），无载荷 1。 */
@@ -195,7 +261,7 @@ class CoreToLow {
         adapterCounter = 0
         extraFns.clear()
         funByName = program.functions.associateBy { it.decl.name }
-        programHasNl = programHasNonLocalExit(program)
+        nlInfo = NlScan(program)
         flatVariants = program.flatVariants
         flatStructs = program.flat
         structDecls = program.decls.filterIsInstance<StructDecl>().associateBy { it.name }
@@ -226,8 +292,8 @@ class CoreToLow {
         globals += stringGlobals.map { (value, name) ->
             LowGlobal(name, LowPtr(null), LowConstString(value))
         }
-        if (programHasNl) {
-            globals += LowGlobal("rt_nl_pending", LowI32, LowConstInt(0L, LowI32))
+        if (nlInfo.any) {
+            globals += LowGlobal("rt_nl_pending", LowI32, zeroI32)
         }
         return LowModule(globals = globals, functions = functions + extraFns)
     }
@@ -424,11 +490,9 @@ class CoreToLow {
             else -> false
         }
 
-        private fun rtFun(ret: LowType?, vararg params: LowType) =
-            LowFunc(params.toList(), ret)
 
-        private fun callRt(result: LowTemp?, name: String, fn: LowFunc, args: List<LowValue>): LowValue {
-            builder.emit(LowCall(result, LowFuncRef(name, fn), args))
+        private fun callRt(result: LowTemp?, name: String, args: List<LowValue>): LowValue {
+            builder.emit(LowCall(result, LowFuncRef(name, rtSigs.getValue(name)), args))
             return result ?: LowUnitValue
         }
 
@@ -450,7 +514,7 @@ class CoreToLow {
             val obj: LowValue = if (!hasObj) {
                 val t = builder.temp(objPtr)
                 callRt(
-                    t, "rt_new_record", rtFun(objPtr, LowI32, LowI32),
+                    t, "rt_new_record",
                     listOf(
                         LowConstInt(id.toLong(), LowI32),
                         LowConstInt(decl.fields.size.toLong(), LowI32),
@@ -463,7 +527,7 @@ class CoreToLow {
                 }
                 val t = builder.temp(objPtr)
                 callRt(
-                    t, "rt_new_mixed", rtFun(objPtr, LowI32, LowI32, LowI32),
+                    t, "rt_new_mixed",
                     listOf(
                         LowConstInt(id.toLong(), LowI32),
                         LowConstInt(decl.fields.size.toLong(), LowI32),
@@ -477,13 +541,13 @@ class CoreToLow {
                 if (isObj(fs)) {
                     // set_slot_obj 内部 retain 新值即完成接管；
                     // owned 临时（构造 / move）转移后归还多余的一份。
-                    callRt(null, "rt_set_slot_obj", rtFun(null, objPtr, LowI32, objPtr), listOf(obj, LowConstInt(i.toLong(), LowI32), v))
+                    callRt(null, "rt_set_slot_obj", listOf(obj, LowConstInt(i.toLong(), LowI32), v))
                     if (ownedFields[f.name] == true) release(v, objPtr)
                 } else if (hasObj) {
-                    callRt(null, "rt_set_slot_i32", rtFun(null, objPtr, LowI32, LowI32), listOf(obj, LowConstInt(i.toLong(), LowI32), v))
+                    callRt(null, "rt_set_slot_i32", listOf(obj, LowConstInt(i.toLong(), LowI32), v))
                 } else {
                     // 纯标量 record 是紧凑 i32 布局，走 i32_field 系列。
-                    callRt(null, "rt_set_i32_field", rtFun(null, objPtr, LowI32, LowI32), listOf(obj, LowConstInt(i.toLong(), LowI32), v))
+                    callRt(null, "rt_set_i32_field", listOf(obj, LowConstInt(i.toLong(), LowI32), v))
                 }
             }
             return LV(obj, true)
@@ -552,7 +616,7 @@ class CoreToLow {
             if (!isObj(sema.ok) && !isObj(sema.err)) return
             val addr = addressOf(value, type)
             val tagPtr = builder.temp(LowPtr(LowI32))
-            builder.emit(LowGep(tagPtr, addr, listOf(LowConstInt(0L, LowI32))))
+            builder.emit(LowGep(tagPtr, addr, listOf(zeroI32)))
             val tag = builder.temp(LowI32)
             builder.emit(LowLoad(tag, tagPtr, LowI32))
             releaseResultByTag(addr, type, sema, tag)
@@ -561,7 +625,7 @@ class CoreToLow {
         /** 按 tag 分支释放字段 1 / 2（三块）。 */
         private fun releaseResultByTag(addr: LowValue, type: LowResult, sema: SemaType.Or, tag: LowValue) {
             val condT = builder.temp(LowI1)
-            builder.emit(LowCmp(condT, LowCmpPred.Eq, tag, LowConstInt(1L, LowI32)))
+            builder.emit(LowCmp(condT, LowCmpPred.Eq, tag, oneI32))
             val okBB = builder.newLabel("res.ok")
             val errBB = builder.newLabel("res.err")
             val endBB = builder.newLabel("res.end")
@@ -588,11 +652,11 @@ class CoreToLow {
             if (!isObj(sema.ok) && !isObj(sema.err)) return
             val addr = addressOf(value, type)
             val tagPtr = builder.temp(LowPtr(LowI32))
-            builder.emit(LowGep(tagPtr, addr, listOf(LowConstInt(0L, LowI32))))
+            builder.emit(LowGep(tagPtr, addr, listOf(zeroI32)))
             val tag = builder.temp(LowI32)
             builder.emit(LowLoad(tag, tagPtr, LowI32))
             val condT = builder.temp(LowI1)
-            builder.emit(LowCmp(condT, LowCmpPred.Eq, tag, LowConstInt(1L, LowI32)))
+            builder.emit(LowCmp(condT, LowCmpPred.Eq, tag, oneI32))
             val okBB = builder.newLabel("res.ret.ok")
             val errBB = builder.newLabel("res.ret.err")
             val endBB = builder.newLabel("res.ret.end")
@@ -628,7 +692,7 @@ class CoreToLow {
                 val index = fieldIndexOf(recv.receiver, recv.field)
                 val t = builder.temp(objPtr)
                 callRt(
-                    t, "rt_cow_slot", rtFun(objPtr, objPtr, LowI32),
+                    t, "rt_cow_slot",
                     listOf(outer, LowConstInt(index.toLong(), LowI32)),
                 )
                 return t
@@ -740,7 +804,7 @@ class CoreToLow {
                             val idx = lowerExpr(t.index).value
                             val v = lowerExpr(stmt.value).value
                             callRt(
-                                null, "rt_i32_put", rtFun(null, objPtr, LowI32, LowI32),
+                                null, "rt_i32_put",
                                 listOf(arr, idx, v),
                             )
                         }
@@ -754,7 +818,7 @@ class CoreToLow {
                             if (isObj(fieldSema)) {
                                 val v = lowerExpr(stmt.value)
                                 callRt(
-                                    null, "rt_set_slot_obj", rtFun(null, objPtr, LowI32, objPtr),
+                                    null, "rt_set_slot_obj",
                                     listOf(obj, LowConstInt(index.toLong(), LowI32), v.value),
                                 )
                                 // set_slot_obj 内部 retain 即接管；owned 临时归还多余一份。
@@ -764,7 +828,7 @@ class CoreToLow {
                                 // mixed 对象用 8 字节槽系；纯标量 record 是紧凑 i32 布局。
                                 val fn = if (structIsMixed(structName)) "rt_set_slot_i32" else "rt_set_i32_field"
                                 callRt(
-                                    null, fn, rtFun(null, objPtr, LowI32, LowI32),
+                                    null, fn,
                                     listOf(obj, LowConstInt(index.toLong(), LowI32), v),
                                 )
                             }
@@ -924,14 +988,14 @@ class CoreToLow {
 
         /** 本函数是某个 lambda 的非局部退出目标时，entry 分配 NlRet 帧并清零。 */
         private fun maybeAllocNlFrame() {
-            if (coreFun == null || !programHasNl) return
-            val isTarget = nlTargets.contains(coreFun.frameId)
+            if (coreFun == null || !nlInfo.any) return
+            val isTarget = coreFun.frameId in nlInfo.targets
             if (!isTarget) return
             val ty = nlRetType(sig.ret)
             val frame = builder.alloca(ty, "nl.frame")
             val pendingPtr = builder.temp(LowPtr(LowI32))
-            builder.emit(LowGep(pendingPtr, frame, listOf(LowConstInt(0L, LowI32))))
-            builder.emit(LowStore(pendingPtr, LowConstInt(0L, LowI32)))
+            builder.emit(LowGep(pendingPtr, frame, listOf(zeroI32)))
+            builder.emit(LowStore(pendingPtr, zeroI32))
             currentNl = frame
             currentNlType = ty
         }
@@ -942,14 +1006,13 @@ class CoreToLow {
          * 否则丢弃 var 写回、释放本地、返回零值继续上抛。
          */
         private fun propagationCheck(pend: List<Pair<LowValue, SemaType>> = emptyList()) {
-            if (!programHasNl || builder.terminated()) return
-            val pendingGlobal = LowGlobalRef("rt_nl_pending", LowPtr(LowI32))
+            if (!nlInfo.any || builder.terminated()) return
             val cont = builder.newLabel("nl.cont")
             val prop = builder.newLabel("nl.prop")
             val pending = builder.temp(LowI32)
-            builder.emit(LowLoad(pending, pendingGlobal, LowI32))
+            builder.emit(LowLoad(pending, nlPendingGlobal, LowI32))
             val cond = builder.temp(LowI1)
-            builder.emit(LowCmp(cond, LowCmpPred.Ne, pending, LowConstInt(0L, LowI32)))
+            builder.emit(LowCmp(cond, LowCmpPred.Ne, pending, zeroI32))
             builder.terminate(LowCondBr(cond, prop, emptyList(), cont, emptyList()))
 
             builder.position(prop)
@@ -957,11 +1020,11 @@ class CoreToLow {
             if (nl != null) {
                 val outerEnd = builder.newLabel("nl.outer")
                 val ownPendingPtr = builder.temp(LowPtr(LowI32))
-                builder.emit(LowGep(ownPendingPtr, nl, listOf(LowConstInt(0L, LowI32))))
+                builder.emit(LowGep(ownPendingPtr, nl, listOf(zeroI32)))
                 val own = builder.temp(LowI32)
                 builder.emit(LowLoad(own, ownPendingPtr, LowI32))
                 val ownCond = builder.temp(LowI1)
-                builder.emit(LowCmp(ownCond, LowCmpPred.Ne, own, LowConstInt(0L, LowI32)))
+                builder.emit(LowCmp(ownCond, LowCmpPred.Ne, own, zeroI32))
                 val ownBB = builder.newLabel("nl.own")
                 builder.terminate(LowCondBr(ownCond, ownBB, emptyList(), outerEnd, emptyList()))
 
@@ -969,22 +1032,22 @@ class CoreToLow {
                 // 消费：清全局 pending，返回 NlRet 值。Result 目标按 ok 位分支写回
                 //（ok 提交 / err 回滚，对齐 emit 的 emitResultReturnValue），其余按成功。
                 // own 分支接管展开点实参的释放（正常返回后调用点的释放代码不可达）。
-                builder.emit(LowStore(pendingGlobal, LowConstInt(0L, LowI32)))
+                builder.emit(LowStore(nlPendingGlobal, zeroI32))
                 fun releasePend() {
                     for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
                 }
                 val ret = currentRet
                 if (ret is LowResult) {
                     val valuePtr = builder.temp(LowPtr(ret))
-                    builder.emit(LowGep(valuePtr, nl, listOf(LowConstInt(1L, LowI32))))
+                    builder.emit(LowGep(valuePtr, nl, listOf(oneI32)))
                     val value = builder.temp(ret)
                     builder.emit(LowLoad(value, valuePtr, ret))
                     val tagPtr = builder.temp(LowPtr(LowI32))
-                    builder.emit(LowGep(tagPtr, valuePtr, listOf(LowConstInt(0L, LowI32))))
+                    builder.emit(LowGep(tagPtr, valuePtr, listOf(zeroI32)))
                     val tag = builder.temp(LowI32)
                     builder.emit(LowLoad(tag, tagPtr, LowI32))
                     val okCond = builder.temp(LowI1)
-                    builder.emit(LowCmp(okCond, LowCmpPred.Eq, tag, LowConstInt(1L, LowI32)))
+                    builder.emit(LowCmp(okCond, LowCmpPred.Eq, tag, oneI32))
                     val okBB = builder.newLabel("nl.res.ok")
                     val errBB = builder.newLabel("nl.res.err")
                     builder.terminate(LowCondBr(okCond, okBB, emptyList(), errBB, emptyList()))
@@ -1006,7 +1069,7 @@ class CoreToLow {
                         builder.terminate(LowReturn(null))
                     } else {
                         val valuePtr = builder.temp(LowPtr(ret))
-                        builder.emit(LowGep(valuePtr, nl, listOf(LowConstInt(1L, LowI32))))
+                        builder.emit(LowGep(valuePtr, nl, listOf(oneI32)))
                         val value = builder.temp(ret)
                         builder.emit(LowLoad(value, valuePtr, ret))
                         builder.terminate(LowReturn(value))
@@ -1021,73 +1084,22 @@ class CoreToLow {
             builder.position(cont)
         }
 
-        /** 非局部出口正在展开当前帧：不提交 inout（归还引用）、释放本地与展开点实参、返回零值上抛。 */
-        private fun propagateReturn(pend: List<Pair<LowValue, SemaType>> = emptyList()) {
+        /** 非局部出口展开时的 inout 归还：只归还本地引用，不写回调用方（语义由目标帧决定）。 */
+        private fun releaseInoutLocalRefs() {
             for (p in inoutParams) {
                 val cur = builder.temp(p.ty)
                 builder.emit(LowLoad(cur, p.localSlot, p.ty))
                 if (p.sema != null && isObj(p.sema)) release(cur, p.ty)
             }
+        }
+
+        /** 非局部出口正在展开当前帧：不提交 inout（归还引用）、释放本地与展开点实参、返回零值上抛。 */
+        private fun propagateReturn(pend: List<Pair<LowValue, SemaType>> = emptyList()) {
+            releaseInoutLocalRefs()
             releaseAllOwned()
             for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
             val ret = currentRet
             builder.terminate(LowReturn(ret?.let { zeroValue(it) }))
-        }
-
-        /** 本程序中作为非局部退出目标的函数帧（lambda.exitTarget）。 */
-        private val nlTargets: Set<Int> by lazy {
-            if (!programHasNl) emptySet()
-            else collectNlTargets()
-        }
-
-        private fun collectNlTargets(): Set<Int> {
-            val targets = mutableSetOf<Int>()
-            val stmts = ArrayDeque<CoreStmt>()
-            val exprs = ArrayDeque<CoreExpr>()
-            fun pushBlock(b: CoreBlock) = b.stmts.forEach(stmts::addLast)
-            coreFun?.let { pushBlock(it.body) }
-            while (stmts.isNotEmpty() || exprs.isNotEmpty()) {
-                while (stmts.isNotEmpty()) {
-                    when (val s = stmts.removeLast()) {
-                        is CoreBindStmt -> exprs.addLast(s.value)
-                        is CoreAssignStmt -> exprs.addLast(s.value)
-                        is CoreMultiBranch -> {
-                            s.branches.forEach { exprs.addLast(it.cond); pushBlock(it.block) }
-                            s.elseBlock?.let(::pushBlock)
-                        }
-
-                        is CoreWhileStmt -> { exprs.addLast(s.cond); pushBlock(s.body) }
-                        is CoreScopeStmt -> pushBlock(s.block)
-                        is CoreExitStmt -> s.value?.let(exprs::addLast)
-                        is CoreExprStmt -> exprs.addLast(s.expr)
-                        else -> Unit
-                    }
-                }
-                while (exprs.isNotEmpty()) {
-                    when (val e = exprs.removeLast()) {
-                        is CoreLambdaExpr -> {
-                            // exitTarget 是无条件填充的元数据：只有真实非局部退出才建立目标帧。
-                            if (e.hasNonLocalExit) e.exitTarget?.let { targets += it.frameId }
-                            pushBlock(e.body)
-                            e.tailExpr?.let(exprs::addLast)
-                        }
-
-                        is CoreBlockExpr -> pushBlock(e.block)
-                        is CoreCallExpr -> { exprs.addLast(e.callee); e.args.forEach(exprs::addLast) }
-                        is CoreBinaryExpr -> { exprs.addLast(e.left); exprs.addLast(e.right) }
-                        is CoreUnaryMinus -> exprs.addLast(e.inner)
-                        is CoreCastExpr -> exprs.addLast(e.inner)
-                        is CoreFieldExpr -> exprs.addLast(e.receiver)
-                        is CoreIndexExpr -> { exprs.addLast(e.receiver); exprs.addLast(e.index) }
-                        is CoreMatchExpr -> { exprs.addLast(e.scrutinee); e.arms.forEach { exprs.addLast(it.result) } }
-                        is CoreCatchExpr -> { exprs.addLast(e.left); exprs.addLast(e.right) }
-                        is CoreIfExpr -> { exprs.addLast(e.cond); pushBlock(e.thenBlock); e.elseBlock?.let(::pushBlock) }
-                        is CoreNewExpr -> e.fields.forEach { exprs.addLast(it.second) }
-                        else -> Unit
-                    }
-                }
-            }
-            return targets
         }
 
         /**
@@ -1160,9 +1172,8 @@ class CoreToLow {
          * 捕获快照进 env（对象 retain 一份，引用归 env），对象捕获配 drop 函数。
          */
         private fun lowerLambdaCreate(expr: CoreLambdaExpr): LV {
-            // exitTarget 是无条件填充的元数据；真实标志是 hasNonLocalExit。
-            // 嵌套 lambda 的非局部 return 指向同一具名函数，需要沿 env 链传递 nl 槽。
-            val hasNl = expr.hasNonLocalExit || nlBlockHas(expr.body)
+            // 自身带非局部退出，或嵌套了这样的 lambda（沿 env 链传递 nl 槽）。
+            val hasNl = expr.frameId in nlInfo.needsSlot
             // 非局部退出要求目标帧指针可用：lambda 内取 env[0]（嵌套经外层 env 传递）。
             val nlValue: LowValue? = if (hasNl) {
                 val target = expr.exitTarget
@@ -1342,19 +1353,15 @@ class CoreToLow {
                     lv?.value ?: zeroValue(targetRet)
                 }
                 val valuePtr = builder.temp(LowPtr(targetRet))
-                builder.emit(LowGep(valuePtr, nl, listOf(LowConstInt(1L, LowI32))))
+                builder.emit(LowGep(valuePtr, nl, listOf(oneI32)))
                 builder.emit(LowStore(valuePtr, stored))
             }
             val pendingPtr = builder.temp(LowPtr(LowI32))
-            builder.emit(LowGep(pendingPtr, nl, listOf(LowConstInt(0L, LowI32))))
-            builder.emit(LowStore(pendingPtr, LowConstInt(1L, LowI32)))
-            builder.emit(LowStore(LowGlobalRef("rt_nl_pending", LowPtr(LowI32)), LowConstInt(1L, LowI32)))
+            builder.emit(LowGep(pendingPtr, nl, listOf(zeroI32)))
+            builder.emit(LowStore(pendingPtr, oneI32))
+            builder.emit(LowStore(LowGlobalRef("rt_nl_pending", LowPtr(LowI32)), oneI32))
             // 本地不提交 inout，归还引用后按零值返回。
-            for (p in inoutParams) {
-                val cur = builder.temp(p.ty)
-                builder.emit(LowLoad(cur, p.localSlot, p.ty))
-                if (p.sema != null && isObj(p.sema)) release(cur, p.ty)
-            }
+            releaseInoutLocalRefs()
             releaseAllOwned()
             val ret = currentRet
             builder.terminate(LowReturn(ret?.let { zeroValue(it) }))
@@ -1371,7 +1378,7 @@ class CoreToLow {
         ): LowValue {
             val slot = builder.alloca(type, "result")
             val tagPtr = builder.temp(LowPtr(LowI32))
-            builder.emit(LowGep(tagPtr, slot, listOf(LowConstInt(0L, LowI32))))
+            builder.emit(LowGep(tagPtr, slot, listOf(zeroI32)))
             builder.emit(LowStore(tagPtr, LowConstInt(if (ok) 1L else 0L, LowI32)))
 
             fun cell(index: Long, cellType: LowType, v: LowValue?) {
@@ -1528,7 +1535,7 @@ class CoreToLow {
                 is lang.ast.StringLit -> {
                     val g = internString(v.value)
                     val t = builder.temp(objPtr)
-                    callRt(t, "rt_str_from_cstr", rtFun(objPtr, objPtr), listOf(g))
+                    callRt(t, "rt_str_from_cstr", listOf(g))
                     t
                 }
 
@@ -1549,12 +1556,12 @@ class CoreToLow {
             val out = if (isObj(expr.type)) {
                 // obj 字段读取是借用。
                 val t = builder.temp(objPtr)
-                callRt(t, "rt_slot_obj", rtFun(objPtr, objPtr, LowI32), listOf(recv.value, LowConstInt(index.toLong(), LowI32)))
+                callRt(t, "rt_slot_obj", listOf(recv.value, LowConstInt(index.toLong(), LowI32)))
                 LV(t, false)
             } else {
                 val fn = if (structIsMixed(structName)) "rt_slot_i32" else "rt_i32_field"
                 val t = builder.temp(LowI32)
-                callRt(t, fn, rtFun(LowI32, objPtr, LowI32), listOf(recv.value, LowConstInt(index.toLong(), LowI32)))
+                callRt(t, fn, listOf(recv.value, LowConstInt(index.toLong(), LowI32)))
                 LV(t, false)
             }
             borrowReceiver(recv, expr.receiver.type)
@@ -1629,7 +1636,7 @@ class CoreToLow {
             val index = lowerExpr(expr.index).value
             val fn = if (recvTy == SemaType.ArrayI32) "rt_i32_at" else "rt_str_at"
             val t = builder.temp(LowI32)
-            callRt(t, fn, rtFun(LowI32, objPtr, LowI32), listOf(recv.value, index))
+            callRt(t, fn, listOf(recv.value, index))
             borrowReceiver(recv, recvTy)
             return LV(t, false)
         }
@@ -1687,7 +1694,7 @@ class CoreToLow {
                     val a = lowerExpr(expr.left)
                     val b = lowerExpr(expr.right)
                     val t = builder.temp(objPtr)
-                    callRt(t, "rt_str_cat", rtFun(objPtr, objPtr, objPtr), listOf(a.value, b.value))
+                    callRt(t, "rt_str_cat", listOf(a.value, b.value))
                     if (a.owned) release(a.value, objPtr)
                     if (b.owned) release(b.value, objPtr)
                     return LV(t, true)
@@ -1720,23 +1727,23 @@ class CoreToLow {
                     val eq = builder.temp(LowI32)
                     when {
                         lt == SemaType.Name && rt == SemaType.Name ->
-                            callRt(eq, "rt_cstr_eq", rtFun(LowI32, objPtr, objPtr), listOf(a.value, b.value))
+                            callRt(eq, "rt_cstr_eq", listOf(a.value, b.value))
 
                         lt == SemaType.Name ->
-                            callRt(eq, "rt_cstr_eq_str", rtFun(LowI32, objPtr, objPtr), listOf(a.value, b.value))
+                            callRt(eq, "rt_cstr_eq_str", listOf(a.value, b.value))
 
                         rt == SemaType.Name ->
-                            callRt(eq, "rt_cstr_eq_str", rtFun(LowI32, objPtr, objPtr), listOf(b.value, a.value))
+                            callRt(eq, "rt_cstr_eq_str", listOf(b.value, a.value))
 
                         else ->
-                            callRt(eq, "rt_i32_array_eq", rtFun(LowI32, objPtr, objPtr), listOf(a.value, b.value))
+                            callRt(eq, "rt_i32_array_eq", listOf(a.value, b.value))
                     }
                     // 用毕释放（owned 临时在比较完成后归还）。
                     if (a.owned) release(a.value, lowTypeOf(lt))
                     if (b.owned) release(b.value, lowTypeOf(rt))
                     val result = builder.temp(LowI1)
                     val pred = if (expr.op == BinOp.Eq) LowCmpPred.Ne else LowCmpPred.Eq
-                    builder.emit(LowCmp(result, pred, eq, LowConstInt(0L, LowI32)))
+                    builder.emit(LowCmp(result, pred, eq, zeroI32))
                     LV(result, false)
                 } else {
                     val pred = if (expr.op == BinOp.Eq) LowCmpPred.Eq else LowCmpPred.Ne
@@ -1832,9 +1839,9 @@ class CoreToLow {
             val closure = lowerExpr(expr.callee)
             val argVs = expr.args.map { lowerExpr(it) }
             val fnT = builder.temp(LowPtr(null))
-            callRt(fnT, "rt_closure_fn", rtFun(LowPtr(null), LowPtr(null)), listOf(closure.value))
+            callRt(fnT, "rt_closure_fn", listOf(closure.value))
             val envT = builder.temp(LowPtr(null))
-            callRt(envT, "rt_closure_env", rtFun(LowPtr(null), LowPtr(null)), listOf(closure.value))
+            callRt(envT, "rt_closure_env", listOf(closure.value))
             val retTy = lowTypeOf(fnSema.ret).takeUnless { it == LowI32 && fnSema.ret == SemaType.Unit }
             val result = retTy?.let { builder.temp(it) }
             builder.emit(
@@ -1906,8 +1913,7 @@ class CoreToLow {
                 "print" -> {
                     val arg = args.single()
                     val lowered = lowerExpr(arg)
-                    val (fn, ty) = printTarget(arg.type)
-                    builder.emit(LowCall(null, LowFuncRef(fn, ty), listOf(lowered.value)))
+                    callRt(null, printTarget(arg.type), listOf(lowered.value))
                     if (lowered.owned) release(lowered.value, lowTypeOf(arg.type))
                     return LV(LowUnitValue, false)
                 }
@@ -1928,9 +1934,7 @@ class CoreToLow {
                 "array" -> {
                     val lowered = lowerExpr(args.single())
                     val result = builder.temp(LowPtr(LowI32))
-                    builder.emit(
-                        LowCall(result, LowFuncRef("rt_new_i32_array", LowFunc(listOf(LowI32), LowPtr(LowI32))), listOf(lowered.value)),
-                    )
+                    callRt(result, "rt_new_i32_array", listOf(lowered.value))
                     if (lowered.owned) release(lowered.value, lowTypeOf(args.single().type))
                     return LV(result, true)
                 }
@@ -1941,7 +1945,7 @@ class CoreToLow {
                 "chr" -> {
                     val lowered = lowerExpr(args.single())
                     val result = builder.temp(LowI32)
-                    callRt(result, "rt_chr", rtFun(LowI32, LowI32), listOf(lowered.value))
+                    callRt(result, "rt_chr", listOf(lowered.value))
                     if (lowered.owned) release(lowered.value, lowTypeOf(args.single().type))
                     return LV(result, false)
                 }
@@ -1958,7 +1962,7 @@ class CoreToLow {
                 "bytes" -> {
                     val lowered = lowerExpr(args.single())
                     val result = builder.temp(objPtr)
-                    callRt(result, "rt_bytes", rtFun(objPtr, objPtr), listOf(lowered.value))
+                    callRt(result, "rt_bytes", listOf(lowered.value))
                     if (lowered.owned) release(lowered.value, lowTypeOf(args.single().type))
                     return LV(result, true)
                 }
@@ -1970,18 +1974,18 @@ class CoreToLow {
                     val result = builder.temp(objPtr)
                     when (t) {
                         SemaType.Char -> callRt(
-                            result, "rt_str_from_char", rtFun(objPtr, LowI32),
+                            result, "rt_str_from_char",
                             listOf(a.value),
                         )
 
                         SemaType.ArrayI32 -> callRt(
-                            result, "rt_str_from_bytes", rtFun(objPtr, objPtr),
+                            result, "rt_str_from_bytes",
                             listOf(a.value),
                         )
 
                         SemaType.Name -> {
                             val bytes = builder.temp(objPtr)
-                            callRt(bytes, "rt_str_from_cstr", rtFun(objPtr, objPtr), listOf(a.value))
+                            callRt(bytes, "rt_str_from_cstr", listOf(a.value))
                             return LV(bytes, true)
                         }
 
@@ -1995,14 +1999,14 @@ class CoreToLow {
             }
         }
 
-        private fun printTarget(ty: SemaType): Pair<String, LowFunc> = when (ty) {
-            SemaType.I32, SemaType.U8 -> "rt_print_i32" to LowFunc(listOf(LowI32), null)
-            SemaType.I64 -> "rt_print_i64" to LowFunc(listOf(LowI64), null)
-            SemaType.F64 -> "rt_print_f64" to LowFunc(listOf(LowF64), null)
-            SemaType.Bool -> "rt_print_bool" to LowFunc(listOf(LowI32), null)
-            SemaType.Char -> "rt_print_char" to LowFunc(listOf(LowI32), null)
-            SemaType.Str -> "rt_print_str" to LowFunc(listOf(LowPtr(null)), null)
-            SemaType.Name -> "rt_print_cstr" to LowFunc(listOf(LowPtr(null)), null)
+        private fun printTarget(ty: SemaType): String = when (ty) {
+            SemaType.I32, SemaType.U8 -> "rt_print_i32"
+            SemaType.I64 -> "rt_print_i64"
+            SemaType.F64 -> "rt_print_f64"
+            SemaType.Bool -> "rt_print_bool"
+            SemaType.Char -> "rt_print_char"
+            SemaType.Str -> "rt_print_str"
+            SemaType.Name -> "rt_print_cstr"
             else -> error("CoreToLow: print 不支持 ${ty}")
         }
 
@@ -2058,17 +2062,17 @@ class CoreToLow {
             val slots = variantSlotCount.getValue(typeName)
             val obj = builder.temp(objPtr)
             callRt(
-                obj, "rt_new_record", rtFun(objPtr, LowI32, LowI32),
+                obj, "rt_new_record",
                 listOf(LowConstInt(id.toLong(), LowI32), LowConstInt(slots.toLong(), LowI32)),
             )
             callRt(
-                null, "rt_set_i32_field", rtFun(null, objPtr, LowI32, LowI32),
-                listOf(obj, LowConstInt(0L, LowI32), LowConstInt(tag.toLong(), LowI32)),
+                null, "rt_set_i32_field",
+                listOf(obj, zeroI32, LowConstInt(tag.toLong(), LowI32)),
             )
             if (payload != null) {
                 callRt(
-                    null, "rt_set_i32_field", rtFun(null, objPtr, LowI32, LowI32),
-                    listOf(obj, LowConstInt(1L, LowI32), payload),
+                    null, "rt_set_i32_field",
+                    listOf(obj, oneI32, payload),
                 )
             }
             return obj
@@ -2082,7 +2086,7 @@ class CoreToLow {
                 val resultType = lowTypeOf(scrutType)
                 val addr = addressOf(value.value, resultType)
                 val tagPtr = builder.temp(LowPtr(LowI32))
-                builder.emit(LowGep(tagPtr, addr, listOf(LowConstInt(0L, LowI32))))
+                builder.emit(LowGep(tagPtr, addr, listOf(zeroI32)))
                 val tag = builder.temp(LowI32)
                 builder.emit(LowLoad(tag, tagPtr, LowI32))
                 if (value.owned) releaseResult(value.value, resultType as LowResult, scrutType)
@@ -2096,8 +2100,8 @@ class CoreToLow {
                 val v = lowerExpr(expr.value)
                 val t = builder.temp(LowI32)
                 callRt(
-                    t, "rt_i32_field", rtFun(LowI32, objPtr, LowI32),
-                    listOf(v.value, LowConstInt(0L, LowI32)),
+                    t, "rt_i32_field",
+                    listOf(v.value, zeroI32),
                 )
                 borrowReceiver(v, scrutType)
                 return LV(t, false)
@@ -2126,8 +2130,8 @@ class CoreToLow {
                 val v = lowerExpr(expr.value)
                 val raw = builder.temp(LowI32)
                 callRt(
-                    raw, "rt_i32_field", rtFun(LowI32, objPtr, LowI32),
-                    listOf(v.value, LowConstInt(1L, LowI32)),
+                    raw, "rt_i32_field",
+                    listOf(v.value, oneI32),
                 )
                 borrowReceiver(v, scrutType)
                 if (expr.type == SemaType.Bool) {
