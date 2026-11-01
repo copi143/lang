@@ -4,7 +4,7 @@
 
 已经建立最小骨架：
 
-- `src/low/LowAst.kt`：类型、基本块、值、指令和终结符。
+- `src/ast/low/LowAst.kt`（`lang.ast.low`）：类型、基本块、值、指令和终结符。
 - `src/low/CoreToLow.kt`：Core -> Low 的入口；已经完成最小函数体下降：
   - 参数和局部绑定使用 alloca 槽位；
   - 常量、名字、算术、比较、直接调用；

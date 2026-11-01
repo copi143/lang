@@ -1,5 +1,12 @@
 package lang.low
 
+/**
+ * 闭包下降（FunctionLowering 扩展）：闭包创建（env 布局：nl 槽 + 捕获）、
+ * env 释放 drop 函数、fun/act 适配器。lambda 体下降在 CoreToLow.FunctionLowering
+ * 的 runLambda（宿主文件）。程序级状态经 `ctx` 访问。
+ */
+
+
 
 import lang.ast.core.CoreLambdaExpr
 import lang.ast.core.InlinePolicy
@@ -11,7 +18,7 @@ import lang.ast.low.*
  */
 internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr): LV {
     // 自身带非局部退出，或嵌套了这样的 lambda（沿 env 链传递 nl 槽）。
-    val hasNl = expr.frameId in nlInfo.needsSlot
+    val hasNl = expr.frameId in ctx.nlInfo.needsSlot
     // 非局部退出要求目标帧指针可用：lambda 内取 env[0]（嵌套经外层 env 传递）。
     val nlValue: LowValue? = if (hasNl) {
         val target = expr.exitTarget
@@ -24,17 +31,17 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
     if (expr.inlinePolicy == InlinePolicy.ForceInline) {
         error("CoreToLow: ForceInline 内联属 P4 InlineLambda")
     }
-    val name = "lambda.${lambdaCounter++}"
-    val retType = if (isVoidType(expr.inferredRetType)) null else lowTypeOf(expr.inferredRetType)
+    val name = "lambda.${ctx.lambdaCounter++}"
+    val retType = if (ctx.isVoidType(expr.inferredRetType)) null else ctx.lowTypeOf(expr.inferredRetType)
     val nlType = nlValue?.let { nlTypeForTarget(expr.exitTarget!!) }
-    val ctx = LambdaCtx(
+    val lamCtx = LambdaCtx(
         expr, name, retType,
         expr.captures.mapIndexed { i, c -> c.name to i }.toMap(),
         hasNl = nlValue != null,
         nlType = nlType,
     )
-    val body = newLambdaLowering(null, sigs, ctx).runLambda()
-    extraFns += body
+    val body = newLambdaLowering(null, sigs, lamCtx).runLambda()
+    ctx.extraFns += body
 
     // 捕获源读取（host 的本地槽；嵌套 lambda 的外层捕获已在 entry 入槽）。
     val stores = mutableListOf<LowCaptureStore>()
@@ -43,7 +50,7 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
     }
     stores.addAll(expr.captures.map { cap ->
         val sema = cap.type
-        val ty = lowTypeOf(sema)
+        val ty = ctx.lowTypeOf(sema)
         val slot = slots[cap.name]
             ?: error("CoreToLow: 未知捕获源 ${cap.name}")
         val v = builder.temp(ty)
@@ -52,12 +59,12 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
         LowCaptureStore(v, ty, Ownership.Borrowed)
     })
     val fnType = LowType.Func(
-        listOf(LowType.Ptr(null)) + expr.params.map { lowTypeOf(it.second) },
+        listOf(LowType.Ptr(null)) + expr.params.map { ctx.lowTypeOf(it.second) },
         retType,
     )
     val drop = if (expr.captures.any { isObj(it.type) }) {
-        val dropFn = dropFunctionFor(ctx)
-        extraFns += dropFn
+        val dropFn = dropFunctionFor(lamCtx)
+        ctx.extraFns += dropFn
         LowFuncRef(dropFn.name, LowType.Func(listOf(LowType.Ptr(null)), null))
     } else {
         null
@@ -69,8 +76,8 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
 
 
 /** drop(env)：释放 env 中对象捕获的引用（闭包释放时由运行时回调）。 */
-internal fun CoreToLow.FunctionLowering.dropFunctionFor(ctx: LambdaCtx): LowFunction {
-    val lowering = newLambdaLowering(null, sigs, ctx)
+internal fun CoreToLow.FunctionLowering.dropFunctionFor(lamCtx: LambdaCtx): LowFunction {
+    val lowering = newLambdaLowering(null, sigs, lamCtx)
     return lowering.runDrop()
 }
 
@@ -84,7 +91,7 @@ internal fun CoreToLow.FunctionLowering.runDrop(): LowFunction {
     val capBase = if (lam.hasNl) 1 else 0
     lam.expr.captures.forEachIndexed { i, cap ->
         if (isObj(cap.type)) {
-            val ty = lowTypeOf(cap.type)
+            val ty = ctx.lowTypeOf(cap.type)
             val v = builder.temp(ty)
             builder.emit(LowEnvLoad(v, env, i + capBase, ty))
             builder.emit(LowRelease(v, ty))
@@ -108,14 +115,14 @@ internal fun CoreToLow.FunctionLowering.adapterFor(fnName: String): LowFuncRef =
 
 
 internal fun CoreToLow.FunctionLowering.buildAdapter(fnName: String): LowFuncRef {
-    val coreFn = funByName[fnName] ?: error("CoreToLow: 未知函数 $fnName")
+    val coreFn = ctx.funByName[fnName] ?: error("CoreToLow: 未知函数 $fnName")
     val sig = sigs[fnName] ?: error("CoreToLow: 未知函数签名 $fnName")
-    val name = "adapter.${fnName}.${adapterCounter++}"
+    val name = "adapter.${fnName}.${ctx.adapterCounter++}"
     val params = listOf(LowParam("env", LowType.Ptr(null), Ownership.Borrowed)) +
             sig.params.map { LowParam(it.name, it.type, it.ownership) }
     val lowering = newAdapterLowering(coreFn, sigs)
     val fn = lowering.runAdapter(name, params, sig)
-    extraFns += fn
+    ctx.extraFns += fn
     return LowFuncRef(name, LowType.Func(params.map { it.type }, sig.ret))
 }
 

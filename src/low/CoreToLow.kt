@@ -78,7 +78,7 @@ class CoreToLow {
     )
 
     /** 非局部退出的程序级预计算（lower 入口一次扫描）。 */
-    private lateinit var nlInfo: NlScan
+    internal lateinit var nlInfo: NlScan
 
     /**
      * 非局部退出的程序级预计算（单遍扫描，下降期只查表）：
@@ -407,40 +407,8 @@ class CoreToLow {
         internal fun newAdapterLowering(coreFun: CoreFunction, sigs: Map<String, Sig>) =
             FunctionLowering(coreFun, sigs)
 
-        // ---- outer(CoreToLow)成员转发：扩展文件以 FunctionLowering 为接收者，经此访问程序级状态与类型工具 ----
-
-        internal val nlInfo get() = this@CoreToLow.nlInfo
-        internal val zeroI32 get() = this@CoreToLow.zeroI32
-        internal val oneI32 get() = this@CoreToLow.oneI32
-        internal val rtSigs get() = this@CoreToLow.rtSigs
-        internal val structTypes get() = this@CoreToLow.structTypes
-        internal val structIds get() = this@CoreToLow.structIds
-        internal val structFieldIndex get() = this@CoreToLow.structFieldIndex
-        internal val structDecls get() = this@CoreToLow.structDecls
-        internal val variantSlotCount get() = this@CoreToLow.variantSlotCount
-        internal val enumTables get() = this@CoreToLow.enumTables
-        internal val flatVariants get() = this@CoreToLow.flatVariants
-        internal val funByName get() = this@CoreToLow.funByName
-        internal val extraFns get() = this@CoreToLow.extraFns
-        internal val stringGlobals get() = this@CoreToLow.stringGlobals
-        internal val nlPendingGlobal get() = this@CoreToLow.nlPendingGlobal
-        internal var lambdaCounter
-            get() = this@CoreToLow.lambdaCounter
-            set(v) { this@CoreToLow.lambdaCounter = v }
-        internal var adapterCounter
-            get() = this@CoreToLow.adapterCounter
-            set(v) { this@CoreToLow.adapterCounter = v }
-        internal var stringCounter
-            get() = this@CoreToLow.stringCounter
-            set(v) { this@CoreToLow.stringCounter = v }
-
-        internal fun lowTypeOf(type: SemaType): LowType = this@CoreToLow.lowTypeOf(type)
-        internal fun lowTypeOf(ast: TypeAst): LowType = this@CoreToLow.lowTypeOf(ast)
-        internal fun isVoidType(type: SemaType): Boolean = this@CoreToLow.isVoidType(type)
-        internal fun isVoidType(type: TypeAst): Boolean = this@CoreToLow.isVoidType(type)
-        internal fun requireInt(type: SemaType): LowType.Int = this@CoreToLow.requireInt(type)
-        internal fun requireFloat(type: SemaType): LowType.Float = this@CoreToLow.requireFloat(type)
-        internal fun signature(coreFun: CoreFunction): Sig = this@CoreToLow.signature(coreFun)
+        /** 程序级上下文（类型表 / rt 签名 / 全局计数等）：扩展文件经此直访唯一真身。 */
+        internal val ctx: CoreToLow get() = this@CoreToLow
     }
 
 

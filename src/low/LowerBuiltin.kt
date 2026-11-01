@@ -1,5 +1,11 @@
 package lang.low
 
+/**
+ * 内建函数下降（FunctionLowering 扩展）：print / len / array / chr / bytes 等
+ * 到 rt_* 运行时函数（签名表见 CoreToLow.rtSigs）。程序级状态经 `ctx` 访问。
+ */
+
+
 import lang.ast.low.*
 import lang.ast.SemaType
 import lang.ast.core.CoreCallExpr
@@ -12,7 +18,7 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, expr: CoreCal
             val arg = args.single()
             val lowered = lowerExpr(arg)
             callRt(null, printTarget(arg.type), listOf(lowered.value))
-            if (lowered.owned) release(lowered.value, lowTypeOf(arg.type))
+            if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
             return LV(LowUnitValue, false)
         }
 
@@ -25,7 +31,7 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, expr: CoreCal
             builder.emit(
                 LowCall(result, LowFuncRef(fn, LowType.Func(listOf(LowType.Ptr(null)), LowI32)), listOf(lowered.value)),
             )
-            if (lowered.owned) release(lowered.value, lowTypeOf(arg.type))
+            if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
             return LV(result, false)
         }
 
@@ -33,7 +39,7 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, expr: CoreCal
             val lowered = lowerExpr(args.single())
             val result = builder.temp(LowType.Ptr(LowI32))
             callRt(result, "rt_new_i32_array", listOf(lowered.value))
-            if (lowered.owned) release(lowered.value, lowTypeOf(args.single().type))
+            if (lowered.owned) release(lowered.value, ctx.lowTypeOf(args.single().type))
             return LV(result, true)
         }
 
@@ -44,7 +50,7 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, expr: CoreCal
             val lowered = lowerExpr(args.single())
             val result = builder.temp(LowI32)
             callRt(result, "rt_chr", listOf(lowered.value))
-            if (lowered.owned) release(lowered.value, lowTypeOf(args.single().type))
+            if (lowered.owned) release(lowered.value, ctx.lowTypeOf(args.single().type))
             return LV(result, false)
         }
 
@@ -61,7 +67,7 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, expr: CoreCal
             val lowered = lowerExpr(args.single())
             val result = builder.temp(objPtr)
             callRt(result, "rt_bytes", listOf(lowered.value))
-            if (lowered.owned) release(lowered.value, lowTypeOf(args.single().type))
+            if (lowered.owned) release(lowered.value, ctx.lowTypeOf(args.single().type))
             return LV(result, true)
         }
 
@@ -89,7 +95,7 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, expr: CoreCal
 
                 else -> return lowerExpr(args.single())
             }
-            if (a.owned) release(a.value, lowTypeOf(t))
+            if (a.owned) release(a.value, ctx.lowTypeOf(t))
             return LV(result, true)
         }
 
@@ -111,6 +117,6 @@ internal fun CoreToLow.FunctionLowering.printTarget(ty: SemaType): String = when
 
 
 internal fun CoreToLow.FunctionLowering.callRt(result: LowTemp?, name: String, args: List<LowValue>): LowValue {
-    builder.emit(LowCall(result, LowFuncRef(name, rtSigs.getValue(name)), args))
+    builder.emit(LowCall(result, LowFuncRef(name, ctx.rtSigs.getValue(name)), args))
     return result ?: LowUnitValue
 }

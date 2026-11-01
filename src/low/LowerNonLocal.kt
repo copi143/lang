@@ -1,5 +1,13 @@
 package lang.low
 
+/**
+ * P4 非局部退出（FunctionLowering 扩展）：目标函数的 NlRet 帧分配、lambda 内
+ * return / fail 写目标帧（lowerNonLocalExit）、每个调用点后的传播检查
+ * （propagationCheck）与目标帧消费（按 Result ok 位提交 / 回滚 var 写回）。
+ * 程序级状态经 `ctx` 访问。
+ */
+
+
 import lang.ast.SemaType
 import lang.ast.core.CoreExitStmt
 import lang.ast.core.CoreFrame
@@ -22,14 +30,14 @@ internal fun CoreToLow.FunctionLowering.nlRetType(ret: LowType?): LowType.Struct
 
 /** 本函数是某个 lambda 的非局部退出目标时，entry 分配 NlRet 帧并清零。 */
 internal fun CoreToLow.FunctionLowering.maybeAllocNlFrame() {
-    if (coreFun == null || !nlInfo.any) return
-    val isTarget = coreFun.frameId in nlInfo.targets
+    if (coreFun == null || !ctx.nlInfo.any) return
+    val isTarget = coreFun.frameId in ctx.nlInfo.targets
     if (!isTarget) return
     val ty = nlRetType(sig.ret)
     val frame = builder.alloca(ty, "nl.frame")
     val pendingPtr = builder.temp(LowType.Ptr(LowI32))
-    builder.emit(LowGep(pendingPtr, frame, listOf(zeroI32)))
-    builder.emit(LowStore(pendingPtr, zeroI32))
+    builder.emit(LowGep(pendingPtr, frame, listOf(ctx.zeroI32)))
+    builder.emit(LowStore(pendingPtr, ctx.zeroI32))
     currentNl = frame
     currentNlType = ty
 }
@@ -41,13 +49,13 @@ internal fun CoreToLow.FunctionLowering.maybeAllocNlFrame() {
  * 否则丢弃 var 写回、释放本地、返回零值继续上抛。
  */
 internal fun CoreToLow.FunctionLowering.propagationCheck(pend: List<Pair<LowValue, SemaType>> = emptyList()) {
-    if (!nlInfo.any || builder.terminated()) return
+    if (!ctx.nlInfo.any || builder.terminated()) return
     val cont = builder.newLabel("nl.cont")
     val prop = builder.newLabel("nl.prop")
     val pending = builder.temp(LowI32)
-    builder.emit(LowLoad(pending, nlPendingGlobal, LowI32))
+    builder.emit(LowLoad(pending, ctx.nlPendingGlobal, LowI32))
     val cond = builder.temp(LowI1)
-    builder.emit(LowCmp(cond, LowCmpPred.Ne, pending, zeroI32))
+    builder.emit(LowCmp(cond, LowCmpPred.Ne, pending, ctx.zeroI32))
     builder.terminate(LowCondBr(cond, prop, emptyList(), cont, emptyList()))
 
     builder.position(prop)
@@ -55,11 +63,11 @@ internal fun CoreToLow.FunctionLowering.propagationCheck(pend: List<Pair<LowValu
     if (nl != null) {
         val outerEnd = builder.newLabel("nl.outer")
         val ownPendingPtr = builder.temp(LowType.Ptr(LowI32))
-        builder.emit(LowGep(ownPendingPtr, nl, listOf(zeroI32)))
+        builder.emit(LowGep(ownPendingPtr, nl, listOf(ctx.zeroI32)))
         val own = builder.temp(LowI32)
         builder.emit(LowLoad(own, ownPendingPtr, LowI32))
         val ownCond = builder.temp(LowI1)
-        builder.emit(LowCmp(ownCond, LowCmpPred.Ne, own, zeroI32))
+        builder.emit(LowCmp(ownCond, LowCmpPred.Ne, own, ctx.zeroI32))
         val ownBB = builder.newLabel("nl.own")
         builder.terminate(LowCondBr(ownCond, ownBB, emptyList(), outerEnd, emptyList()))
 
@@ -67,7 +75,7 @@ internal fun CoreToLow.FunctionLowering.propagationCheck(pend: List<Pair<LowValu
         // 消费：清全局 pending，返回 NlRet 值。Result 目标按 ok 位分支写回
         //（ok 提交 / err 回滚，对齐 emit 的 emitResultReturnValue），其余按成功。
         // own 分支接管展开点实参的释放（正常返回后调用点的释放代码不可达）。
-        builder.emit(LowStore(nlPendingGlobal, zeroI32))
+        builder.emit(LowStore(ctx.nlPendingGlobal, ctx.zeroI32))
         fun releasePend() {
             for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
         }
@@ -75,15 +83,15 @@ internal fun CoreToLow.FunctionLowering.propagationCheck(pend: List<Pair<LowValu
         val ret = currentRet
         if (ret is LowType.Result) {
             val valuePtr = builder.temp(LowType.Ptr(ret))
-            builder.emit(LowGep(valuePtr, nl, listOf(oneI32)))
+            builder.emit(LowGep(valuePtr, nl, listOf(ctx.oneI32)))
             val value = builder.temp(ret)
             builder.emit(LowLoad(value, valuePtr, ret))
             val tagPtr = builder.temp(LowType.Ptr(LowI32))
-            builder.emit(LowGep(tagPtr, valuePtr, listOf(zeroI32)))
+            builder.emit(LowGep(tagPtr, valuePtr, listOf(ctx.zeroI32)))
             val tag = builder.temp(LowI32)
             builder.emit(LowLoad(tag, tagPtr, LowI32))
             val okCond = builder.temp(LowI1)
-            builder.emit(LowCmp(okCond, LowCmpPred.Eq, tag, oneI32))
+            builder.emit(LowCmp(okCond, LowCmpPred.Eq, tag, ctx.oneI32))
             val okBB = builder.newLabel("nl.res.ok")
             val errBB = builder.newLabel("nl.res.err")
             builder.terminate(LowCondBr(okCond, okBB, emptyList(), errBB, emptyList()))
@@ -105,7 +113,7 @@ internal fun CoreToLow.FunctionLowering.propagationCheck(pend: List<Pair<LowValu
                 builder.terminate(LowReturn(null))
             } else {
                 val valuePtr = builder.temp(LowType.Ptr(ret))
-                builder.emit(LowGep(valuePtr, nl, listOf(oneI32)))
+                builder.emit(LowGep(valuePtr, nl, listOf(ctx.oneI32)))
                 val value = builder.temp(ret)
                 builder.emit(LowLoad(value, valuePtr, ret))
                 builder.terminate(LowReturn(value))
@@ -133,9 +141,9 @@ internal fun CoreToLow.FunctionLowering.propagateReturn(pend: List<Pair<LowValue
 
 /** 目标函数的 NlRet 结构类型。 */
 internal fun CoreToLow.FunctionLowering.nlTypeForTarget(target: CoreFrame.Function): LowType.Struct {
-    val targetDecl = funByName.entries.firstOrNull { it.value.frameId == target.frameId }?.value
+    val targetDecl = ctx.funByName.entries.firstOrNull { it.value.frameId == target.frameId }?.value
         ?: error("CoreToLow: 未知目标帧 ${target.frameId}")
-    return nlRetType(signature(targetDecl).ret)
+    return nlRetType(ctx.signature(targetDecl).ret)
 }
 
 
@@ -149,15 +157,15 @@ internal fun CoreToLow.FunctionLowering.lowerNonLocalExit(stmt: CoreExitStmt, ta
     val nl = nlPtrFor(funTarget.frameId)
         ?: error("CoreToLow: 非局部退出的目标帧不可达")
     // 目标函数的返回类型（Result 打包语义与目标一致）。
-    val targetDecl = funByName.entries.firstOrNull { it.value.frameId == funTarget.frameId }?.value
+    val targetDecl = ctx.funByName.entries.firstOrNull { it.value.frameId == funTarget.frameId }?.value
         ?: error("CoreToLow: 未知目标帧 ${funTarget.frameId}")
-    val targetRet = signature(targetDecl).ret
+    val targetRet = ctx.signature(targetDecl).ret
     val ok = stmt.effect == ExitEffect.Success
     val value = stmt.value
     if (targetRet != null) {
-        val lv = if (value == null || isVoidType(value.type)) null else lowerExpr(value)
+        val lv = if (value == null || ctx.isVoidType(value.type)) null else lowerExpr(value)
         val stored: LowValue = if (targetRet is LowType.Result) {
-            if (ok && lv != null && lowTypeOf(value!!.type) == targetRet) {
+            if (ok && lv != null && ctx.lowTypeOf(value!!.type) == targetRet) {
                 // 嵌套 Result 透传：borrow 来源槽随后会被释放，NlRet 侧须持一份。
                 if (!lv.owned) retainResult(lv.value, targetRet, value.type as SemaType.Or)
                 lv.value
@@ -172,13 +180,13 @@ internal fun CoreToLow.FunctionLowering.lowerNonLocalExit(stmt: CoreExitStmt, ta
             lv?.value ?: zeroValue(targetRet)
         }
         val valuePtr = builder.temp(LowType.Ptr(targetRet))
-        builder.emit(LowGep(valuePtr, nl, listOf(oneI32)))
+        builder.emit(LowGep(valuePtr, nl, listOf(ctx.oneI32)))
         builder.emit(LowStore(valuePtr, stored))
     }
     val pendingPtr = builder.temp(LowType.Ptr(LowI32))
-    builder.emit(LowGep(pendingPtr, nl, listOf(zeroI32)))
-    builder.emit(LowStore(pendingPtr, oneI32))
-    builder.emit(LowStore(LowGlobalRef("rt_nl_pending", LowType.Ptr(LowI32)), oneI32))
+    builder.emit(LowGep(pendingPtr, nl, listOf(ctx.zeroI32)))
+    builder.emit(LowStore(pendingPtr, ctx.oneI32))
+    builder.emit(LowStore(LowGlobalRef("rt_nl_pending", LowType.Ptr(LowI32)), ctx.oneI32))
     // 本地不提交 inout，归还引用后按零值返回。
     releaseInoutLocalRefs()
     releaseAllOwned()

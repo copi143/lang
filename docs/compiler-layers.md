@@ -16,6 +16,10 @@ Full AST
 
 当前实现还没有完整落地 Standard AST 和 Low-level AST，但 Core AST 正在往“语言核心语义最小集”收敛。
 
+## 包结构与分层约定
+
+数据与操作分离：三层 IR 的**节点定义**统一放在 `lang.ast` 子树（`lang.ast.standard` / `lang.ast.core` / `lang.ast.low`，目录 `src/ast/...`）；对 IR 的**变换与分析**放在顶层包（`lang.core` 为 Core 上的 pass，`lang.low` 为 Core→Low 下降与 Low 翻译，`lang.emit` 为直接消费 Core 的旧 emitter）。跨层共享的词汇（`SemaType`、`TypeAst` 族、`Symbol` 族、声明族）在 `lang.ast` 根部的 `Shared.kt`。
+
 ## 各层职责
 
 ### Full AST

@@ -1,5 +1,13 @@
 package lang.low
 
+/**
+ * 所有权与引用计数（FunctionLowering 扩展）：retain / release、绑定接管
+ * （takeOwnership）、块级 owned 作用域（releaseFrame / releaseAllOwned）、
+ * Result 聚合的构造与分支释放（buildResult / releaseResult）、inout 参数提交
+ * （commitInout）与临时释放（dropOwnedTemp）。程序级状态经 `ctx` 访问。
+ */
+
+
 import lang.ast.BindKind
 import lang.ast.LocalSymbol
 import lang.ast.SemaType
@@ -13,7 +21,7 @@ import lang.ast.low.*
 internal fun CoreToLow.FunctionLowering.isObj(type: SemaType): Boolean = when (type) {
     SemaType.Str, SemaType.ArrayI32 -> true
     is SemaType.Struct -> true
-    is SemaType.Variant -> type.name !in flatVariants
+    is SemaType.Variant -> type.name !in ctx.flatVariants
     is SemaType.Or -> false
     else -> false
 }
@@ -35,7 +43,7 @@ internal fun CoreToLow.FunctionLowering.release(value: LowValue, type: LowType) 
 /** 丢弃 owned 临时：对象直接释放，Result 释放有效载荷分支。 */
 internal fun CoreToLow.FunctionLowering.dropOwnedTemp(v: LV, sema: SemaType) {
     if (!v.owned || sema == SemaType.Unit) return
-    val ty = lowTypeOf(sema)
+    val ty = ctx.lowTypeOf(sema)
     if (ty is LowType.Result && sema is SemaType.Or) {
         releaseResult(v.value, ty, sema)
     } else if (isObj(sema)) {
@@ -53,7 +61,7 @@ internal fun CoreToLow.FunctionLowering.dropOwnedTemp(v: LV, sema: SemaType) {
  */
 internal fun CoreToLow.FunctionLowering.takeOwnership(v: LV, sema: SemaType): LowValue {
     if (!v.owned) {
-        val ty = lowTypeOf(sema)
+        val ty = ctx.lowTypeOf(sema)
         if (isObj(sema)) {
             retain(v.value, ty)
         } else if (sema is SemaType.Or && ty is LowType.Result) {
@@ -88,7 +96,7 @@ internal fun CoreToLow.FunctionLowering.releaseResult(value: LowValue, type: Low
     if (!isObj(sema.ok) && !isObj(sema.err)) return
     val addr = addressOf(value, type)
     val tagPtr = builder.temp(LowType.Ptr(LowI32))
-    builder.emit(LowGep(tagPtr, addr, listOf(zeroI32)))
+    builder.emit(LowGep(tagPtr, addr, listOf(ctx.zeroI32)))
     val tag = builder.temp(LowI32)
     builder.emit(LowLoad(tag, tagPtr, LowI32))
     releaseResultByTag(addr, type, sema, tag)
@@ -103,7 +111,7 @@ internal fun CoreToLow.FunctionLowering.releaseResultByTag(
     tag: LowValue
 ) {
     val condT = builder.temp(LowI1)
-    builder.emit(LowCmp(condT, LowCmpPred.Eq, tag, oneI32))
+    builder.emit(LowCmp(condT, LowCmpPred.Eq, tag, ctx.oneI32))
     val okBB = builder.newLabel("res.ok")
     val errBB = builder.newLabel("res.err")
     val endBB = builder.newLabel("res.end")
@@ -132,11 +140,11 @@ internal fun CoreToLow.FunctionLowering.retainResult(value: LowValue, type: LowT
     if (!isObj(sema.ok) && !isObj(sema.err)) return
     val addr = addressOf(value, type)
     val tagPtr = builder.temp(LowType.Ptr(LowI32))
-    builder.emit(LowGep(tagPtr, addr, listOf(zeroI32)))
+    builder.emit(LowGep(tagPtr, addr, listOf(ctx.zeroI32)))
     val tag = builder.temp(LowI32)
     builder.emit(LowLoad(tag, tagPtr, LowI32))
     val condT = builder.temp(LowI1)
-    builder.emit(LowCmp(condT, LowCmpPred.Eq, tag, oneI32))
+    builder.emit(LowCmp(condT, LowCmpPred.Eq, tag, ctx.oneI32))
     val okBB = builder.newLabel("res.ret.ok")
     val errBB = builder.newLabel("res.ret.err")
     val endBB = builder.newLabel("res.ret.end")
@@ -233,7 +241,7 @@ internal fun CoreToLow.FunctionLowering.mutationBase(recv: CoreLValue, assign: C
         ?: error("CoreToLow: 变异接收者必须是绑定")
     val sema = nameLv.symbol?.type ?: error("CoreToLow: 变异接收者缺少符号")
     if (!isObj(sema)) error("CoreToLow: 只对托管对象做 COW 变异")
-    val ty = lowTypeOf(sema)
+    val ty = ctx.lowTypeOf(sema)
     val slot = slots.getValue(nameLv.name)
     val cur = builder.temp(ty)
     builder.emit(LowLoad(cur, slot, ty))
@@ -257,7 +265,7 @@ internal fun CoreToLow.FunctionLowering.skipCow(assign: CoreAssignStmt): Boolean
 
 internal fun CoreToLow.FunctionLowering.fieldSemaOf(receiver: CoreLValue, field: String): SemaType {
     val structName = structNameOf(receiver) ?: error("CoreToLow: 字段接收者不是 struct")
-    val decl = structDecls.getValue(structName)
+    val decl = ctx.structDecls.getValue(structName)
     val ast = decl.fields.firstOrNull { it.name == field }?.type
         ?: error("CoreToLow: struct $structName 没有字段 $field")
     return semaOfTypeAst(ast) ?: SemaType.I32
@@ -266,7 +274,7 @@ internal fun CoreToLow.FunctionLowering.fieldSemaOf(receiver: CoreLValue, field:
 
 /** 接收者是 move 的 owned 引用时，读取用毕即释放（字段 / 下标都是借用语义）。 */
 internal fun CoreToLow.FunctionLowering.borrowReceiver(v: LV, sema: SemaType) {
-    if (v.owned && isObj(sema)) release(v.value, lowTypeOf(sema))
+    if (v.owned && isObj(sema)) release(v.value, ctx.lowTypeOf(sema))
 }
 
 
@@ -301,7 +309,7 @@ internal fun CoreToLow.FunctionLowering.buildResult(
 ): LowValue {
     val slot = builder.alloca(type, "result")
     val tagPtr = builder.temp(LowType.Ptr(LowI32))
-    builder.emit(LowGep(tagPtr, slot, listOf(zeroI32)))
+    builder.emit(LowGep(tagPtr, slot, listOf(ctx.zeroI32)))
     builder.emit(LowStore(tagPtr, LowConstInt(if (ok) 1L else 0L, LowI32)))
 
     fun cell(index: Long, cellType: LowType, v: LowValue?) {

@@ -1,5 +1,12 @@
 package lang.low
 
+/**
+ * 语句与控制流下降（FunctionLowering 扩展）：块 / 绑定 / 赋值 / while / 多分支、
+ * LValue 寻址（字段与下标的槽地址）、本帧 return / fail 出口。非局部退出见
+ * LowerNonLocal.kt。程序级状态经 `ctx` 访问。
+ */
+
+
 import lang.ast.SemaType
 import lang.ast.core.*
 import lang.ast.low.*
@@ -24,14 +31,14 @@ internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
         is CoreBindStmt -> {
             // void 值也必须求值（调用副作用）；只是不需要槽位。
             val v = lowerExpr(stmt.value)
-            if (!isVoidType(stmt.value.type)) {
+            if (!ctx.isVoidType(stmt.value.type)) {
                 val sema = stmt.value.type
                 // 借用绑定（match 载荷等）不接管引用：直接存值，不参与释放。
                 val value = if (stmt.owned) takeOwnership(v, sema) else v.value
-                val slot = builder.alloca(lowTypeOf(sema), stmt.name)
+                val slot = builder.alloca(ctx.lowTypeOf(sema), stmt.name)
                 slots[stmt.name] = slot
                 if (stmt.owned && (isObj(sema) || sema is SemaType.Or)) {
-                    ownedScopes.last() += Triple(stmt.name, lowTypeOf(sema), sema)
+                    ownedScopes.last() += Triple(stmt.name, ctx.lowTypeOf(sema), sema)
                 }
                 builder.emit(LowStore(slot, value))
             }
@@ -46,13 +53,13 @@ internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
                     val sema = stmt.value.type
                     if (isObj(sema)) {
                         // 值语义覆盖：先释放槽里的旧引用，再接管新值。
-                        val ty = lowTypeOf(sema)
+                        val ty = ctx.lowTypeOf(sema)
                         val old = builder.temp(ty)
                         builder.emit(LowLoad(old, slot, ty))
                         release(old, ty)
                         builder.emit(LowStore(slot, takeOwnership(v, sema)))
-                    } else if (sema is SemaType.Or && lowTypeOf(sema) is LowType.Result) {
-                        val ty = lowTypeOf(sema) as LowType.Result
+                    } else if (sema is SemaType.Or && ctx.lowTypeOf(sema) is LowType.Result) {
+                        val ty = ctx.lowTypeOf(sema) as LowType.Result
                         val old = builder.temp(ty)
                         builder.emit(LowLoad(old, slot, ty))
                         releaseResult(old, ty, sema)
@@ -87,7 +94,7 @@ internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
                             listOf(obj, LowConstInt(index.toLong(), LowI32), v.value),
                         )
                         // set_slot_obj 内部 retain 即接管；owned 临时归还多余一份。
-                        if (v.owned) release(v.value, lowTypeOf(fieldSema))
+                        if (v.owned) release(v.value, ctx.lowTypeOf(fieldSema))
                     } else {
                         val v = lowerExpr(stmt.value).value
                         // mixed 对象用 8 字节槽系；纯标量 record 是紧凑 i32 布局。
@@ -221,7 +228,7 @@ internal fun CoreToLow.FunctionLowering.lowerLValueValue(lvalue: CoreLValue): Lo
 
 
 internal fun CoreToLow.FunctionLowering.lvalueType(lvalue: CoreLValue): LowType = when (lvalue) {
-    is CoreNameLValue -> lvalue.symbol?.type?.let(::lowTypeOf) ?: LowType.Ptr(null)
+    is CoreNameLValue -> lvalue.symbol?.type?.let { ctx.lowTypeOf(it) } ?: LowType.Ptr(null)
     is CoreFieldLValue -> fieldTypeOf(lvalue)
     is CoreDerefLValue -> LowType.Ptr(null)
     is CoreIndexLValue -> elemTypeOf(lvalue.receiver)
@@ -230,15 +237,15 @@ internal fun CoreToLow.FunctionLowering.lvalueType(lvalue: CoreLValue): LowType 
 
 internal fun CoreToLow.FunctionLowering.fieldTypeOf(lvalue: CoreFieldLValue): LowType {
     val structName = structNameOf(lvalue.receiver) ?: error("CoreToLow: 字段接收者不是 struct")
-    val index = structFieldIndex[structName]?.get(lvalue.field)
+    val index = ctx.structFieldIndex[structName]?.get(lvalue.field)
         ?: error("CoreToLow: struct $structName 没有字段 ${lvalue.field}")
-    return structTypes.getValue(structName).fields[index]
+    return ctx.structTypes.getValue(structName).fields[index]
 }
 
 
 internal fun CoreToLow.FunctionLowering.fieldIndexOf(receiver: CoreLValue, field: String): Int {
     val structName = structNameOf(receiver) ?: error("CoreToLow: 字段接收者不是 struct")
-    return structFieldIndex[structName]?.get(field)
+    return ctx.structFieldIndex[structName]?.get(field)
         ?: error("CoreToLow: struct $structName 没有字段 $field")
 }
 
@@ -273,16 +280,16 @@ internal fun CoreToLow.FunctionLowering.lowerExit(stmt: CoreExitStmt) {
     val value = stmt.value
     val resultType = currentRet as? LowType.Result
     if (resultType != null) {
-        val lv = if (value == null || isVoidType(value.type)) null else lowerExpr(value)
+        val lv = if (value == null || ctx.isVoidType(value.type)) null else lowerExpr(value)
         // `return g()` 且 g 也返回同类型 Result 时，直接返回已有 Result。
-        if (stmt.effect == ExitEffect.Success && lv != null && lowTypeOf(value!!.type) == resultType) {
+        if (stmt.effect == ExitEffect.Success && lv != null && ctx.lowTypeOf(value!!.type) == resultType) {
             val orTy = value.type as? SemaType.Or
             if (!lv.owned && orTy != null) retainResult(lv.value, resultType, orTy)
             releaseAllOwned()
             builder.terminate(LowReturn(lv.value))
         } else {
             val ok = stmt.effect == ExitEffect.Success
-            val payloadSema = if (value != null && !isVoidType(value.type)) value.type else null
+            val payloadSema = if (value != null && !ctx.isVoidType(value.type)) value.type else null
             val result = buildResult(resultType, ok, lv, payloadSema)
             releaseAllOwned()
             builder.terminate(LowReturn(result))
@@ -292,13 +299,13 @@ internal fun CoreToLow.FunctionLowering.lowerExit(stmt: CoreExitStmt) {
     if (stmt.effect != ExitEffect.Success) {
         error("CoreToLow: 非 Result 函数不能 fail")
     }
-    if (value == null || isVoidType(value.type)) {
+    if (value == null || ctx.isVoidType(value.type)) {
         releaseAllOwned()
         builder.terminate(LowReturn(null))
     } else {
         val lv = lowerExpr(value)
         // 返回 borrow 的对象值时拷贝一份；owned（move / 构造 / 调用）直接转移。
-        if (!lv.owned && isObj(value.type)) retain(lv.value, lowTypeOf(value.type))
+        if (!lv.owned && isObj(value.type)) retain(lv.value, ctx.lowTypeOf(value.type))
         releaseAllOwned()
         builder.terminate(LowReturn(lv.value))
     }
