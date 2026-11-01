@@ -1,28 +1,13 @@
 package lang
 
-import lang.low.LowBin
-import lang.low.LowBinOp
-import lang.low.LowBlock
-import lang.low.LowBr
-import lang.low.LowCondBr
-import lang.low.LowConstFloat
-import lang.low.LowConstInt
-import lang.low.LowF64
-import lang.low.LowFunction
-import lang.low.LowI1
-import lang.low.LowI32
-import lang.low.LowI64
-import lang.low.LowLoad
-import lang.low.LowModule
-import lang.low.LowReturn
-import lang.low.LowTemp
+import lang.ast.low.*
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** LowCheck：非法 Low 模块必须被验证器拒绝。 */
 class LowCheckTest {
-    private fun fn(ret: lang.low.LowType?, vararg blocks: LowBlock) = LowFunction(
+    private fun fn(ret: LowType?, vararg blocks: LowBlock) = LowFunction(
         name = "f",
         params = emptyList(),
         ret = ret,
@@ -31,7 +16,7 @@ class LowCheckTest {
         isClosureBody = false,
     )
 
-    private fun block(label: String, insts: List<lang.low.LowInst> = emptyList(), term: lang.low.LowTerminator) =
+    private fun block(label: String, insts: List<LowInst> = emptyList(), term: LowTerminator) =
         LowBlock(label, emptyList(), insts, term)
 
     private fun ret() = LowReturn(null)
@@ -98,7 +83,10 @@ class LowCheckTest {
             listOf(
                 fn(
                     null,
-                    block("f.entry.0", term = LowCondBr(LowConstInt(3L, LowI32), "f.a.1", emptyList(), "f.b.2", emptyList())),
+                    block(
+                        "f.entry.0",
+                        term = LowCondBr(LowConstInt(3L, LowI32), "f.a.1", emptyList(), "f.b.2", emptyList())
+                    ),
                     block("f.a.1", term = ret()),
                     block("f.b.2", term = ret()),
                 ),

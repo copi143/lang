@@ -1,24 +1,9 @@
 package lang
 
+import lang.ast.core.CoreProgram
+import lang.ast.low.*
 import lang.low.CoreToLow
-import lang.low.LowAlloca
-import lang.low.LowBin
-import lang.low.LowCall
-import lang.low.LowCondBr
-import lang.low.LowConstInt
-import lang.low.LowConstString
-import lang.low.LowFuncRef
-import lang.low.LowGep
-import lang.low.LowI1
-import lang.low.LowI32
-import lang.low.LowI64
-import lang.low.LowInt
-import lang.low.LowLoad
-import lang.low.LowResult
-import lang.low.LowReturn
-import lang.low.LowStore
-import lang.low.LowVector
-import lang.low.Ownership
+import lang.low.LowCheck
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -27,9 +12,9 @@ import kotlin.test.assertTrue
 /** Low-level AST 骨架和 CoreToLow 的最小结构测试。 */
 class LowAstTest {
     /** 下降后立即跑 LowCheck：所有正向用例同时也是验证器的回归。 */
-    private fun lowerChecked(core: lang.core.CoreProgram): lang.low.LowModule {
-        val low = lang.low.CoreToLow().lower(core)
-        lang.low.LowCheck(low).check()
+    private fun lowerChecked(core: CoreProgram): LowModule {
+        val low = CoreToLow().lower(core)
+        LowCheck(low).check()
         return low
     }
 
@@ -103,7 +88,7 @@ class LowAstTest {
         val sum = low.functions.single { it.name == "sum" }
         assertTrue(sum.blocks.size >= 3)
         assertTrue(sum.blocks.any { it.terminator is LowCondBr })
-        assertTrue(sum.blocks.any { it.terminator is lang.low.LowBr })
+        assertTrue(sum.blocks.any { it.terminator is LowBr })
     }
 
     @Test
@@ -143,7 +128,7 @@ class LowAstTest {
 
         val low = lowerChecked(core)
         val f = low.functions.single { it.name == "f" }
-        val ret = assertIs<LowResult>(f.ret)
+        val ret = assertIs<LowType.Result>(f.ret)
         assertEquals(LowI32, ret.ok)
         assertEquals(LowI32, ret.err)
         assertTrue(f.blocks.flatMap { it.instructions }.any { it is LowGep })
@@ -189,8 +174,8 @@ class LowAstTest {
         val low = lowerChecked(core)
         val main = low.functions.single { it.name == "main" }
         val insts = main.blocks.flatMap { it.instructions }
-        // 构造：alloca LowResult 槽 + 写 tag=1 的 store；读取：GEP + load。
-        assertTrue(insts.any { it is LowAlloca && it.type is LowResult })
+        // 构造：alloca LowType.Result 槽 + 写 tag=1 的 store；读取：GEP + load。
+        assertTrue(insts.any { it is LowAlloca && it.type is LowType.Result })
         assertTrue(insts.any { it is LowStore && (it.value as? LowConstInt)?.value == 1L })
         assertTrue(insts.any { it is LowGep })
     }
@@ -214,17 +199,17 @@ class LowAstTest {
         val h = low.functions.single { it.name == "h" }
         // 同类型 Result 的 return（wrap 透传）直接返回：无 tag 拆装，无 Result 构造。
         assertTrue(h.blocks.flatMap { it.instructions }.none { it is LowGep })
-        assertTrue(h.blocks.all { it.terminator !is lang.low.LowUnreachable })
+        assertTrue(h.blocks.all { it.terminator !is LowUnreachable })
     }
 
     @Test
     fun vectorTypeIsFirstClassAndKeepsElementSignednessOut() {
-        val i16x8 = LowVector(LowInt(16), 8)
-        assertEquals(LowInt(16), i16x8.elem)
+        val i16x8 = LowType.Vector(LowType.Int(16), 8)
+        assertEquals(LowType.Int(16), i16x8.elem)
         assertEquals(8, i16x8.lanes)
         assertEquals(false, i16x8.scalable)
 
-        val mask = LowVector(LowI1, 4)
+        val mask = LowType.Vector(LowI1, 4)
         assertEquals(LowI1, mask.elem)
         assertEquals(4, mask.lanes)
     }
@@ -289,8 +274,8 @@ class LowAstTest {
 
         val low = lowerChecked(core)
         val f = low.functions.single { it.name == "f" }
-        val cast = f.blocks.flatMap { it.instructions }.filterIsInstance<lang.low.LowCast>().single()
-        assertEquals(lang.low.LowCastKind.SExt, cast.kind)
+        val cast = f.blocks.flatMap { it.instructions }.filterIsInstance<LowCast>().single()
+        assertEquals(LowCastKind.SExt, cast.kind)
         assertEquals(LowI64, cast.to)
     }
 
@@ -323,7 +308,7 @@ class LowAstTest {
         val call = main.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>().first()
         // B 的实参是行号常量 1。
         val arg = call.args.single()
-        val const = assertIs<lang.low.LowConstInt>(arg)
+        val const = assertIs<LowConstInt>(arg)
         assertEquals(1L, const.value)
         assertEquals(LowI32, const.type)
     }
@@ -351,7 +336,7 @@ class LowAstTest {
         val low = lowerChecked(core)
         val f = low.functions.single { it.name == "f" }
         // 列访问按行号 switch 分派。
-        assertTrue(f.blocks.any { it.terminator is lang.low.LowSwitch })
+        assertTrue(f.blocks.any { it.terminator is LowSwitch })
         val main = low.functions.single { it.name == "main" }
         // name 与 string 的比较走 rt_cstr_eq_str；name 列来自字符串全局。
         val calls = main.blocks.flatMap { it.instructions }
@@ -400,7 +385,7 @@ class LowAstTest {
 
         // 构造的 variant 对象由帧释放。
         assertTrue(
-            main.blocks.flatMap { it.instructions }.any { it is lang.low.LowRelease },
+            main.blocks.flatMap { it.instructions }.any { it is LowRelease },
             "boxed variant 构造结果应进入所有权管理",
         )
     }

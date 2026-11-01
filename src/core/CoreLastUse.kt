@@ -1,35 +1,9 @@
 package lang.core
 
-import lang.ast.BindKind
-import lang.ast.EnumDecl
-import lang.ast.VariantTypeDecl
-import lang.ast.NamePattern
-import lang.ast.ResultPattern
+import lang.ast.*
+import lang.ast.core.*
 import lang.sema.isObjType
 import java.util.IdentityHashMap
-import kotlin.collections.ArrayDeque
-import kotlin.collections.List
-import kotlin.collections.MutableList
-import kotlin.collections.MutableMap
-import kotlin.collections.Set
-import kotlin.collections.asReversed
-import kotlin.collections.associateBy
-import kotlin.collections.filterIsInstance
-import kotlin.collections.flatMap
-import kotlin.collections.forEach
-import kotlin.collections.forEachIndexed
-import kotlin.collections.getOrNull
-import kotlin.collections.listOf
-import kotlin.collections.map
-import kotlin.collections.minusAssign
-import kotlin.collections.mutableListOf
-import kotlin.collections.mutableMapOf
-import kotlin.collections.mutableSetOf
-import kotlin.collections.plus
-import kotlin.collections.plusAssign
-import kotlin.collections.set
-import kotlin.collections.toMutableSet
-import kotlin.collections.toSet
 
 /**
  * Core AST 上的末次使用分析。
@@ -197,10 +171,10 @@ class CoreLastUse(private val program: CoreProgram) {
                 for (arm in e.arms) {
                     scopes.addLast(mutableMapOf())
                     val pat = arm.pattern
-                    if (pat is ResultPattern && pat.inner is NamePattern) define(pat.inner.name)
-                    if (pat is NamePattern) {
+                    if (pat is Pattern.Result && pat.inner is Pattern.Name) define(pat.inner.name)
+                    if (pat is Pattern.Name) {
                         define(pat.name)
-                        (pat.inner as? NamePattern)?.let { define(it.name) }
+                        (pat.inner as? Pattern.Name)?.let { define(it.name) }
                     }
                     resolveExpr(arm.result)
                     scopes.removeLast()

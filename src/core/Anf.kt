@@ -1,5 +1,6 @@
 package lang.core
 
+import lang.ast.core.*
 import lang.ast.BinOp
 import lang.ast.BindKind
 import lang.ast.LocalSymbol

@@ -1,32 +1,11 @@
 package lang
 
-import lang.ast.Block
-import lang.ast.Color
-import lang.ast.FunDecl
-import lang.ast.SemaType
-import lang.core.CaptureMode
-import lang.core.CoreBindStmt
-import lang.core.CoreBlock
+import lang.ast.*
+import lang.ast.core.*
+import lang.ast.standard.Block
 import lang.core.CoreCheck
-import lang.core.CoreExitStmt
-import lang.core.CoreExprStmt
-import lang.core.CoreFnAnalysis
-import lang.core.CoreFunction
-import lang.core.CoreMultiBranch
-import lang.core.CoreNameExpr
-import lang.core.CoreProgram
-import lang.core.CoreScopeStmt
-import lang.core.CoreWhileStmt
-import lang.core.ExitEffect
-import lang.core.FunctionFrame
-import lang.core.InlinePolicy
 import lang.diag.Span
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
+import kotlin.test.*
 
 class CoreAstTest {
     @Test
@@ -50,17 +29,17 @@ class CoreAstTest {
 
         val main = core.functions.single { it.decl.name == "main" }
         val bindStmts = main.body.stmts.filterIsInstance<CoreBindStmt>()
-        assertTrue(bindStmts.none { it.value is lang.core.CoreCatchExpr })
+        assertTrue(bindStmts.none { it.value is CoreCatchExpr })
 
         val scope = main.body.stmts.filterIsInstance<CoreScopeStmt>().single()
         val multi = scope.block.stmts.filterIsInstance<CoreMultiBranch>().single()
-        assertTrue(multi.branches.single().cond is lang.core.CoreBinaryExpr)
+        assertTrue(multi.branches.single().cond is CoreBinaryExpr)
 
         val scrut = scope.block.stmts.filterIsInstance<CoreBindStmt>().single()
         assertTrue(scrut.name.startsWith("__catch_s"))
         val left = assertIs<CoreNameExpr>(scrut.value)
         val leftBind = bindStmts.single { it.name == left.name }
-        assertIs<lang.core.CoreCallExpr>(leftBind.value)
+        assertIs<CoreCallExpr>(leftBind.value)
     }
 
     @Test
@@ -85,7 +64,7 @@ class CoreAstTest {
         assertEquals(SemaType.I32, capture.type)
         assertEquals(CaptureMode.Shared, capture.mode)
         assertEquals(InlinePolicy.Normal, lambda.inlinePolicy)
-        val exitTarget = assertIs<FunctionFrame>(lambda.exitTarget)
+        val exitTarget = assertIs<CoreFrame.Function>(lambda.exitTarget)
         assertEquals(main.frameId, exitTarget.frameId)
     }
 
@@ -181,12 +160,12 @@ class CoreAstTest {
     private fun findBind(block: CoreBlock, name: String): CoreBindStmt =
         block.stmts.filterIsInstance<CoreBindStmt>().single { it.name == name }
 
-    private fun findLambda(block: CoreBlock): lang.core.CoreLambdaExpr {
+    private fun findLambda(block: CoreBlock): CoreLambdaExpr {
         for (stmt in block.stmts) {
             when (stmt) {
-                is lang.core.CoreBindStmt -> {
+                is CoreBindStmt -> {
                     val value = stmt.value
-                    if (value is lang.core.CoreLambdaExpr) return value
+                    if (value is CoreLambdaExpr) return value
                 }
 
                 else -> Unit

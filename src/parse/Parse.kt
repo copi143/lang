@@ -1,6 +1,6 @@
 package lang.parse
 
-import lang.ast.Program
+import lang.ast.standard.Program
 import lang.diag.Category
 import lang.diag.DiagnosticBag
 import lang.diag.Span

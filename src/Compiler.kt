@@ -1,5 +1,7 @@
 package lang
 
+import lang.ast.standard.*
+import lang.ast.core.*
 import lang.core.*
 import lang.diag.DiagnosticBag
 import lang.emit.LlvmEmitter
@@ -14,7 +16,7 @@ import kotlin.io.path.writeText
 /** LLVM 是唯一的编译后端；源码先经过 Check、声明级 Layout，再进入 Core AST。 */
 class Compiler {
     private class PreparedCore(
-        val program: lang.ast.Program,
+        val program: Program,
         val flat: Set<String>,
         val flatVariants: Set<String>,
     )

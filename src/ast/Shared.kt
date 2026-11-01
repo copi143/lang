@@ -1,5 +1,6 @@
 package lang.ast
 
+import lang.ast.standard.Block
 import lang.diag.Span
 
 /**
@@ -21,7 +22,9 @@ enum class BinOp {
     Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div
 }
 
-sealed interface TypeAst : Node
+sealed interface SharedNode: Node
+
+sealed interface TypeAst : SharedNode
 
 data class NamedType(val name: String, val args: List<TypeAst> = emptyList(), override val span: Span) : TypeAst
 
@@ -42,6 +45,7 @@ data class ParenType(val inner: TypeAst, override val span: Span) : TypeAst
 data class FunType(val params: List<TypeAst>, val ret: TypeAst?, override val span: Span) : TypeAst
 
 data class ActType(val params: List<TypeAst>, val ret: TypeAst?, override val span: Span) : TypeAst
+
 
 sealed interface SemaType {
     data object I32 : SemaType
@@ -154,16 +158,15 @@ data class VariantSymbol(
     override val type: SemaType = SemaType.Variant(variantTypeName)
 }
 
-sealed interface Decl : Node {
-    val name: String
-}
+
+sealed interface SharedDecl : SharedNode, Decl
 
 data class DefConstDecl(
     override val name: String,
     val type: TypeAst,
     val value: Expr,
     override val span: Span,
-) : Decl
+) : SharedDecl
 
 data class FunDecl(
     val color: Color,
@@ -172,7 +175,7 @@ data class FunDecl(
     val returnType: TypeAst?,
     val body: Block,
     override val span: Span,
-) : Decl
+) : SharedDecl
 
 data class Param(
     val kind: BindKind,
@@ -185,7 +188,7 @@ data class StructDecl(
     override val name: String,
     val fields: List<FieldDecl>,
     override val span: Span,
-) : Decl
+) : SharedDecl
 
 data class FieldDecl(
     val name: String,
@@ -197,7 +200,7 @@ data class VariantTypeDecl(
     override val name: String,
     val variants: List<VariantDecl>,
     override val span: Span,
-) : Decl
+) : SharedDecl
 
 data class VariantDecl(
     val name: String,
@@ -211,21 +214,12 @@ data class VariantDecl(
  * 类型在 sema 层复用 `SemaType.Variant`（值空间与无载荷 variant 同构，行号即 tag），
  * 列信息经 Check 的 `enumTables` 查询。
  */
-
-/**
- * 数据表 enum 声明：静态关联数据表，行即 variant；见 docs/enum-table.md。
- *
- * 类型在 sema 层复用 `SemaType.Variant`（值空间与无载荷 variant 同构，行号即 tag），
- * 列信息经 Check 的 `enumTables` 查询。
- */
 data class EnumDecl(
     override val name: String,
     val columns: List<TableColumnDecl>,
     val rows: List<TableRowDecl>,
     override val span: Span,
-) : Decl
-
-/** 数据列；`name` 主键列不入列，其拼写由文法强制为 `name: enum`。 */
+) : SharedDecl
 
 /** 数据列；`name` 主键列不入列，其拼写由文法强制为 `name: enum`。 */
 data class TableColumnDecl(
@@ -246,3 +240,10 @@ data class MarkDecl(
     override val name: String,
     override val span: Span,
 ) : Decl
+
+sealed interface Pattern : SharedNode {
+    data class Wildcard(override val span: Span) : Pattern
+    data class Int(val value: Long, override val span: Span) : Pattern
+    data class Name(val name: String, val inner: Pattern?, override val span: Span) : Pattern
+    data class Result(val qualifier: String, val variant: String, val inner: Pattern, override val span: Span) : Pattern
+}

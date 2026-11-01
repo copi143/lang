@@ -1,8 +1,8 @@
 package lang
 
-import lang.core.CoreBindStmt
-import lang.core.CoreScopeStmt
-import lang.core.CoreWhileStmt
+import lang.ast.core.CoreBindStmt
+import lang.ast.core.CoreScopeStmt
+import lang.ast.core.CoreWhileStmt
 import kotlin.test.Test
 import kotlin.test.assertTrue
 

@@ -1,5 +1,7 @@
 package lang.low
 
+import lang.ast.low.*
+
 /**
  * Low-level AST 的内部不变量检查。
  *
@@ -7,7 +9,7 @@ package lang.low
  * 当前覆盖：
  * - 每个函数有基本块，块标签唯一，终结符引用的块都存在，跳转参数个数匹配；
  * - SSA：每个 temp 恰好定义一次，每处 use 都有定义（支配性检查随后续阶段补充）；
- * - 指令操作数类型一致（含 `LowPtr(null)` 作为指针通配）；
+ * - 指令操作数类型一致（含 `LowType.Ptr(null)` 作为指针通配）；
  * - `LowReturn` 与函数签名一致。
  *
  * 所有权配对（retain/release）与支配树分析属 P2/P5，占位不查。
@@ -137,17 +139,17 @@ class LowCheck(private val module: LowModule) {
         LowUnitValue -> null
     }
 
-    /** `LowPtr(null)` 是指针通配（与具体 pointee 兼容）。 */
+    /** `LowType.Ptr(null)` 是指针通配（与具体 pointee 兼容）。 */
     private fun compatible(expected: LowType?, actual: LowType?): Boolean = when {
         expected == null || actual == null -> true
         expected == actual -> true
-        expected is LowPtr && actual is LowPtr &&
+        expected is LowType.Ptr && actual is LowType.Ptr &&
             (expected.pointee == null || actual.pointee == null) -> true
 
         else -> false
     }
 
-    private fun isNumeric(t: LowType?) = t is LowInt || t is LowFloat
+    private fun isNumeric(t: LowType?) = t is LowType.Int || t is LowType.Float
 
     private fun checkOperand(v: LowValue, expected: LowType?, where: String, what: String) {
         val actual = typeOf(v)
@@ -165,11 +167,11 @@ class LowCheck(private val module: LowModule) {
     private fun checkInst(inst: LowInst, where: String) {
         when (inst) {
             is LowAlloca ->
-                check(inst.result.type is LowPtr) { "LowCheck: $where 的 alloca 结果必须是指针" }
+                check(inst.result.type is LowType.Ptr) { "LowCheck: $where 的 alloca 结果必须是指针" }
 
             is LowLoad -> {
-                check(typeOf(inst.ptr) is LowPtr) { "LowCheck: $where 的 load 目标必须是指针" }
-                val pointee = (typeOf(inst.ptr) as? LowPtr)?.pointee
+                check(typeOf(inst.ptr) is LowType.Ptr) { "LowCheck: $where 的 load 目标必须是指针" }
+                val pointee = (typeOf(inst.ptr) as? LowType.Ptr)?.pointee
                 checkOperand(inst.ptr, null, where, "指针")
                 check(compatible(pointee, inst.type)) {
                     "LowCheck: $where 的 load 类型 ${inst.type} 与指针 pointee $pointee 不一致"
@@ -177,15 +179,15 @@ class LowCheck(private val module: LowModule) {
             }
 
             is LowStore -> {
-                check(typeOf(inst.ptr) is LowPtr) { "LowCheck: $where 的 store 目标必须是指针" }
-                val pointee = (typeOf(inst.ptr) as? LowPtr)?.pointee
+                check(typeOf(inst.ptr) is LowType.Ptr) { "LowCheck: $where 的 store 目标必须是指针" }
+                val pointee = (typeOf(inst.ptr) as? LowType.Ptr)?.pointee
                 check(compatible(pointee, typeOf(inst.value))) {
                     "LowCheck: $where 的 store 值 ${typeOf(inst.value)} 与 pointee $pointee 不一致"
                 }
             }
 
             is LowGep ->
-                check(typeOf(inst.base) is LowPtr) { "LowCheck: $where 的 gep 基址必须是指针" }
+                check(typeOf(inst.base) is LowType.Ptr) { "LowCheck: $where 的 gep 基址必须是指针" }
 
             is LowBin -> {
                 checkSame(inst.left, inst.right, where, "二元运算")
@@ -214,7 +216,7 @@ class LowCheck(private val module: LowModule) {
             }
 
             is LowCall -> {
-                val fn = typeOf(inst.callee) as? LowFunc
+                val fn = typeOf(inst.callee) as? LowType.Func
                 check(fn != null) { "LowCheck: $where 的被调者必须是函数引用" }
                 if (fn != null) {
                     check(fn.params.size == inst.args.size) {

@@ -1,0 +1,165 @@
+package lang.ast.standard
+
+import lang.ast.*
+import lang.diag.Span
+
+/** 纯前端语法节点：仅 parse 构造、Check / Desugar 消费（之后由 Core 接管）。 */
+
+sealed interface StandardNode : Node
+
+data class Program(val decls: List<Decl>, override val span: Span = Span.none) : StandardNode
+
+data class UseDecl(
+    val path: String,
+    override val span: Span,
+) : Decl {
+    override val name: String get() = path
+}
+
+data class UnsupportedDecl(
+    override val name: String,
+    val reason: String,
+    override val span: Span,
+) : Decl
+
+data class Block(val stmts: List<Stmt>, override val span: Span) : StandardNode
+
+sealed interface Stmt : StandardNode
+
+data class BindStmt(
+    val kind: BindKind,
+    val name: String,
+    val type: TypeAst?,
+    val value: StandardExpr,
+    override val span: Span,
+) : Stmt
+
+data class AssignStmt(val target: LValue, val value: StandardExpr, override val span: Span) : Stmt
+
+data class IfStmt(
+    val cond: StandardExpr,
+    val thenBlock: Block,
+    val elseBlock: Block?,
+    override val span: Span,
+) : Stmt
+
+data class WhileStmt(val cond: StandardExpr, val body: Block, override val span: Span) : Stmt
+
+data class ForStmt(
+    val name: String,
+    val start: StandardExpr,
+    val end: StandardExpr?,
+    val body: Block,
+    override val span: Span,
+) : Stmt
+
+data class ReturnStmt(val value: StandardExpr?, override val span: Span) : Stmt
+
+data class LeaveStmt(val value: StandardExpr?, override val span: Span) : Stmt
+
+data class BreakStmt(override val span: Span) : Stmt
+
+data class ExprStmt(val expr: StandardExpr, override val span: Span) : Stmt
+
+data class UnsupportedStmt(val reason: String, override val span: Span) : Stmt
+
+sealed interface LValue : StandardNode
+
+data class NameLValue(val name: String, override val span: Span) : LValue {
+    var symbol: Symbol? = null
+}
+
+data class FieldLValue(val receiver: LValue, val field: String, override val span: Span) : LValue
+
+data class IndexLValue(val receiver: LValue, val index: StandardExpr, override val span: Span) : LValue
+
+data class DerefLValue(val expr: StandardExpr, override val span: Span) : LValue
+
+sealed class StandardExpr : StandardNode, Expr()
+
+data class IntLit(val value: Long, val tag: String? = null, override val span: Span) : StandardExpr()
+
+data class FloatLit(val value: Double, val tag: String? = null, override val span: Span) : StandardExpr()
+
+data class StringLit(val value: String, override val span: Span) : StandardExpr()
+
+data class CharLit(val value: Int, override val span: Span) : StandardExpr()
+
+data class BoolLit(val value: Boolean, override val span: Span) : StandardExpr()
+
+data class NameExpr(val name: String, override val span: Span) : StandardExpr() {
+    var symbol: Symbol? = null
+}
+
+data class BinaryExpr(val op: BinOp, val left: StandardExpr, val right: StandardExpr, override val span: Span) : StandardExpr()
+
+data class UnaryMinus(val inner: StandardExpr, override val span: Span) : StandardExpr()
+
+data class CastExpr(val inner: StandardExpr, val target: TypeAst, override val span: Span) : StandardExpr()
+
+data class FieldExpr(val receiver: StandardExpr, val field: String, override val span: Span) : StandardExpr()
+
+data class IndexExpr(val receiver: StandardExpr, val index: StandardExpr, override val span: Span) : StandardExpr()
+
+data class CallExpr(val callee: StandardExpr, val args: List<StandardExpr>, override val span: Span) : StandardExpr()
+
+data class NewExpr(
+    val typeName: String,
+    val fields: List<Pair<String, StandardExpr>>,
+    override val span: Span,
+) : StandardExpr()
+
+data class GroupExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
+
+data class WrapExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
+
+data class ResultExpr(
+    val qualifier: String, val variant: String, val args: List<StandardExpr>, override val span: Span,
+) : StandardExpr()
+
+data class MatchExpr(val scrutinee: StandardExpr, val arms: List<MatchArm>, override val span: Span) : StandardExpr()
+
+data class CatchExpr(
+    val left: StandardExpr,
+    val right: StandardExpr,
+    override val span: Span,
+    val errBind: String? = null,
+) : StandardExpr()
+
+data class IfExpr(
+    val cond: StandardExpr,
+    val thenBlock: Block,
+    val elseBlock: Block?,
+    override val span: Span,
+) : StandardExpr()
+
+data class BlockExpr(val block: Block, override val span: Span) : StandardExpr()
+
+data class FailExpr(val value: StandardExpr?, override val span: Span) : StandardExpr()
+
+data class LambdaExpr(
+    val params: List<Pair<String, TypeAst>>,
+    val body: Block,
+    val tailExpr: StandardExpr?,
+    override val span: Span,
+    var inferredRetType: SemaType = SemaType.Unit,
+    var inferredColor: Color = Color.Fun,
+    var inferredFunType: SemaType.Fun? = null,
+    val captures: MutableList<Capture> = mutableListOf(),
+    /** 词法外层具名函数；lambda 内的 return/fail 非局部跳转到它。 */
+    var returnTarget: FunDecl? = null,
+    /** lambda 内含 return 或 fail，需要非局部退出通道。 */
+    var hasNonLocalExit: Boolean = false,
+) : StandardExpr()
+
+data class UnsupportedExpr(val reason: String, override val span: Span) : StandardExpr()
+
+data class MatchArm(val pattern: Pattern, val result: StandardExpr, override val span: Span) : StandardNode
+
+data class Capture(
+    val name: String,
+    val type: SemaType,
+    val isMutable: Boolean,
+    val symbol: Symbol? = null,
+    override val span: Span = Span.none,
+) : StandardNode

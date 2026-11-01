@@ -1,5 +1,7 @@
 package lang.core
 
+import lang.ast.core.*
+
 /**
  * Core AST 的开放递归遍历基类：子节点结构的单一事实源。
  *

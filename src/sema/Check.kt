@@ -1,6 +1,7 @@
 package lang.sema
 
 import lang.ast.*
+import lang.ast.standard.*
 import lang.diag.Category
 import lang.diag.DiagnosticBag
 import lang.diag.Span
@@ -156,7 +157,7 @@ class Check(private val diagnostics: DiagnosticBag) {
 
                 is FunDecl -> checkFun(decl)
                 is DefConstDecl -> {
-                    val ty = expr(decl.value)
+                    val ty = expr(decl.value as? StandardExpr ?: throw IllegalStateException())
                     expect(decl.value.span, constants[decl.name]!!.type, ty)
                 }
 
@@ -314,7 +315,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         private var paramDepth = 0
 
         private fun isParam(e: Expr): Boolean {
-            val n = unwrapGroup(e)
+            val n = unwrapGroup(e as? StandardExpr ?: throw IllegalStateException())
             return n is NameExpr && n.name == paramName && (n.symbol is ParamSymbol)
         }
 
@@ -742,7 +743,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         }
     }
 
-    private fun expr(expr: Expr, allowImmediate: Boolean = false, expected: SemaType? = null): SemaType {
+    private fun expr(expr: StandardExpr, allowImmediate: Boolean = false, expected: SemaType? = null): SemaType {
         val ty = when (expr) {
             is IntLit -> intLitType(expr)
             is BoolLit -> SemaType.Bool
@@ -862,9 +863,8 @@ class Check(private val diagnostics: DiagnosticBag) {
 
             BinOp.Sub, BinOp.Mul, BinOp.Div -> sameNumeric(expr, l, r)
             BinOp.Eq, BinOp.Ne -> {
-                val nameCompare = (l == SemaType.Name && r == SemaType.Name) ||
-                    (l == SemaType.Name && r == SemaType.Str) ||
-                    (l == SemaType.Str && r == SemaType.Name)
+                val nameCompare =
+                    (l == SemaType.Name && r == SemaType.Name) || (l == SemaType.Name && r == SemaType.Str) || (l == SemaType.Str && r == SemaType.Name)
                 if (nameCompare) SemaType.Bool
                 else if (promoteCompare(l, r) != null) SemaType.Bool
                 else {
@@ -955,7 +955,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         return SemaType.Error
     }
 
-    private fun builtinCall(name: String, expr: CallExpr, args: List<Expr>): SemaType {
+    private fun builtinCall(name: String, expr: CallExpr, args: List<StandardExpr>): SemaType {
         if (name == "print") {
             noteActEffect(expr.span, "fun 不能调用 act（print）")
             if (args.size != 1) diagnostics.error(Category.Type, expr.span, "print 期望 1 个参数")
@@ -1020,7 +1020,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         return SemaType.Error
     }
 
-    private fun variantCall(sym: VariantSymbol, expr: CallExpr, args: List<Expr>): SemaType {
+    private fun variantCall(sym: VariantSymbol, expr: CallExpr, args: List<StandardExpr>): SemaType {
         if (expr.callee is FieldExpr) {
             diagnostics.error(Category.Name, expr.span, "${sym.name} 不是函数")
             return SemaType.Error
@@ -1041,7 +1041,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         name: String,
         sym: FunSymbol,
         expr: CallExpr,
-        args: List<Expr>,
+        args: List<StandardExpr>,
         allowImmediate: Boolean,
     ): SemaType {
         val fn = sym.type
@@ -1113,7 +1113,7 @@ class Check(private val diagnostics: DiagnosticBag) {
     }
 
     private fun functionValueCall(
-        expr: CallExpr, fn: SemaType.Fun, args: List<Expr>, allowImmediate: Boolean
+        expr: CallExpr, fn: SemaType.Fun, args: List<StandardExpr>, allowImmediate: Boolean
     ): SemaType {
         if (fn.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act（函数值）")
         if (fn.immediate && !allowImmediate) {
@@ -1129,10 +1129,10 @@ class Check(private val diagnostics: DiagnosticBag) {
         return fn.ret
     }
 
-    private fun unwrapGroup(expr: Expr): Expr = if (expr is GroupExpr) unwrapGroup(expr.inner) else expr
+    private fun unwrapGroup(expr: StandardExpr): StandardExpr = if (expr is GroupExpr) unwrapGroup(expr.inner) else expr
 
     /** 仅供 wrap 判断操作数是否真的是立即处理型调用。 */
-    private fun immediateCall(expr: Expr): Boolean {
+    private fun immediateCall(expr: StandardExpr): Boolean {
         val call = unwrapGroup(expr) as? CallExpr ?: return false
         val fnTy = when (val callee = unwrapGroup(call.callee)) {
             is NameExpr -> lookupQuiet(callee.name)?.type as? SemaType.Fun
@@ -1519,9 +1519,9 @@ class Check(private val diagnostics: DiagnosticBag) {
         if (scrut is SemaType.Or) {
             val patterns = expr.arms.map { it.pattern }
             val catchAll =
-                patterns.any { it is WildcardPattern || (it is NamePattern && it.inner == null && it.name !in variants) }
+                patterns.any { it is Pattern.Wildcard || (it is Pattern.Name && it.inner == null && it.name !in variants) }
             val cases =
-                patterns.filterIsInstance<ResultPattern>().filter { it.qualifier == "Result" }.map { it.variant }
+                patterns.filterIsInstance<Pattern.Result>().filter { it.qualifier == "Result" }.map { it.variant }
                     .toSet()
             if (!catchAll && !cases.containsAll(listOf("ok", "err"))) {
                 diagnostics.error(Category.Result, expr.span, "Result match 必须覆盖 ok 和 err")
@@ -1544,19 +1544,19 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     private fun bindPattern(pattern: Pattern, scrut: SemaType) {
         when (pattern) {
-            is ResultPattern -> {
+            is Pattern.Result -> {
                 if (scrut !is SemaType.Or || pattern.qualifier != "Result" || pattern.variant !in setOf("ok", "err")) {
                     diagnostics.error(
                         Category.Result, pattern.span, "Result 模式必须是 Result::ok 或 Result::err，并匹配 Result"
                     )
-                } else if (pattern.inner !is WildcardPattern && (pattern.inner !is NamePattern || pattern.inner.inner != null || pattern.inner.name in variants)) {
+                } else if (pattern.inner !is Pattern.Wildcard && (pattern.inner !is Pattern.Name || pattern.inner.inner != null || pattern.inner.name in variants)) {
                     diagnostics.error(Category.Unimplemented, pattern.span, "Result 载荷模式暂只支持变量名或 _")
                 } else bindPattern(pattern.inner, if (pattern.variant == "ok") scrut.ok else scrut.err)
             }
 
-            is WildcardPattern -> Unit
-            is IntPattern -> expect(pattern.span, SemaType.I32, scrut)
-            is NamePattern -> {
+            is Pattern.Wildcard -> Unit
+            is Pattern.Int -> expect(pattern.span, SemaType.I32, scrut)
+            is Pattern.Name -> {
                 val v = variants[pattern.name]
                 if (v != null) {
                     expect(pattern.span, SemaType.Variant(v.variantTypeName), scrut)
@@ -1700,7 +1700,8 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     private fun lookupQuiet(name: String): Symbol? {
         for (scope in scopes.asReversed()) scope[name]?.let { return it }
-        return functions[name] ?: constants[name] ?: variants[name] ?: marks[name] ?: structs[name] ?: variantTypes[name]
+        return functions[name] ?: constants[name] ?: variants[name] ?: marks[name] ?: structs[name]
+        ?: variantTypes[name]
     }
 
     /** 同时返回找到符号的作用域层数（0 = 最外层）；用于识别 lambda 捕获。 */

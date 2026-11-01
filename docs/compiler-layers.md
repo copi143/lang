@@ -84,7 +84,7 @@ data class CoreExitStmt(
 - `return fail e` -> 在 LowerCatch 中转换为 `Fail`
 
 这样早期 pass 只处理一个 `CoreExitStmt`，不需要为某个“只在后期才出现的退出语句”补 `error(...)` 分支。
-以后增加多层退出时，只需要把标签解析成 `CoreFrameRef`，Core AST 结构不必再扩大。
+以后增加多层退出时，只需要把标签解析成 `CoreFrame`，Core AST 结构不必再扩大。
 
 ## Core AST 中的闭包
 

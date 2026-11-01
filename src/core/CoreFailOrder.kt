@@ -1,6 +1,7 @@
 package lang.core
 
 import lang.ast.*
+import lang.ast.core.*
 import lang.sema.isObjAst
 import lang.sema.resultParts
 import lang.sema.unwrapTypeAst
@@ -120,7 +121,7 @@ class CoreFailOrder(private val program: CoreProgram) {
                 val e = Acc()
                 stmt.value?.let {
                     expr(it, e)
-                    if (it.type is SemaType.Or && stmt.target is FunctionFrame) e.hasFail = true
+                    if (it.type is SemaType.Or && stmt.target is CoreFrame.Function) e.hasFail = true
                 }
                 if (stmt.effect == ExitEffect.Fail) e.hasFail = true
                 merge(acc, e, sequential = true)

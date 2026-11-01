@@ -1,5 +1,6 @@
 package lang.core
 
+import lang.ast.core.*
 import lang.ast.LocalSymbol
 import lang.ast.SemaType
 import java.util.*

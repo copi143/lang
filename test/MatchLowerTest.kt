@@ -1,10 +1,6 @@
 package lang
 
-import lang.core.CoreBindStmt
-import lang.core.CoreMultiBranch
-import lang.core.CorePayloadExpr
-import lang.core.CoreScopeStmt
-import lang.core.CoreTagExpr
+import lang.ast.core.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

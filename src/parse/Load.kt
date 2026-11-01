@@ -2,8 +2,8 @@ package lang.parse
 
 import lang.ast.Decl
 import lang.ast.FunDecl
-import lang.ast.Program
-import lang.ast.UseDecl
+import lang.ast.standard.Program
+import lang.ast.standard.UseDecl
 import lang.diag.Category
 import lang.diag.DiagnosticBag
 import lang.diag.Span

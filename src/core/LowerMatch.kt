@@ -1,6 +1,7 @@
 package lang.core
 
 import lang.ast.*
+import lang.ast.core.*
 import lang.diag.Span
 
 /**
@@ -129,16 +130,16 @@ class LowerMatch(private val program: CoreProgram) {
     }
 
     private fun patternUsesTag(pattern: Pattern): Boolean = when (pattern) {
-        is WildcardPattern -> false
-        is IntPattern, is ResultPattern -> true
-        is NamePattern -> variantTags[pattern.name] != null
+        is Pattern.Wildcard -> false
+        is Pattern.Int, is Pattern.Result -> true
+        is Pattern.Name -> variantTags[pattern.name] != null
     }
 
     private fun patternCond(pattern: Pattern, tagName: String?): CoreExpr = when (pattern) {
-        is WildcardPattern -> CoreBoolLit(true, SemaType.Bool, pattern.span)
-        is IntPattern -> tagEq(tagName!!, pattern.value, pattern.span)
-        is ResultPattern -> tagEq(tagName!!, if (pattern.variant == "ok") 1 else 0, pattern.span)
-        is NamePattern -> {
+        is Pattern.Wildcard -> CoreBoolLit(true, SemaType.Bool, pattern.span)
+        is Pattern.Int -> tagEq(tagName!!, pattern.value, pattern.span)
+        is Pattern.Result -> tagEq(tagName!!, if (pattern.variant == "ok") 1 else 0, pattern.span)
+        is Pattern.Name -> {
             val tag = variantTags[pattern.name]
             if (tag != null) tagEq(tagName!!, tag.toLong(), pattern.span) else CoreBoolLit(
                 true,
@@ -155,8 +156,8 @@ class LowerMatch(private val program: CoreProgram) {
     ): List<CoreStmt> {
         val out = mutableListOf<CoreStmt>()
         when (pattern) {
-            is ResultPattern -> {
-                val inner = pattern.inner as? NamePattern
+            is Pattern.Result -> {
+                val inner = pattern.inner as? Pattern.Name
                 if (inner != null) {
                     val or = scrutType as SemaType.Or
                     val payloadType = if (pattern.variant == "ok") or.ok else or.err
@@ -176,9 +177,9 @@ class LowerMatch(private val program: CoreProgram) {
                 }
             }
 
-            is NamePattern -> {
+            is Pattern.Name -> {
                 val tag = variantTags[pattern.name]
-                val inner = pattern.inner as? NamePattern
+                val inner = pattern.inner as? Pattern.Name
                 if (tag != null && inner != null) {
                     out += CoreBindStmt(
                         BindKind.Val,

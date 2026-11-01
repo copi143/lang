@@ -1,6 +1,7 @@
 package lang.core
 
 import lang.ast.*
+import lang.ast.core.*
 import lang.diag.Span
 
 /**

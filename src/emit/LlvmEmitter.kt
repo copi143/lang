@@ -1,105 +1,55 @@
 package lang.emit
 
 import lang.ast.*
-import lang.core.CoreFnAnalysis
-import lang.core.CoreFunction
-import lang.core.CoreProgram
+import lang.ast.core.*
+import lang.core.CoreWalk
 import lang.sema.resultParts
 import org.lwjgl.llvm.LLVMCore
 import java.util.IdentityHashMap
 import kotlin.collections.ArrayDeque
-import kotlin.collections.List
-import kotlin.collections.Map
-import kotlin.collections.MutableList
-import kotlin.collections.Set
-import kotlin.collections.all
-import kotlin.collections.any
-import kotlin.collections.asReversed
-import kotlin.collections.component1
-import kotlin.collections.component2
-import kotlin.collections.contains
-import kotlin.collections.drop
-import kotlin.collections.dropLast
-import kotlin.collections.emptyList
-import kotlin.collections.emptyMap
-import kotlin.collections.emptySet
-import kotlin.collections.filter
-import kotlin.collections.filterNot
-import kotlin.collections.first
-import kotlin.collections.forEach
-import kotlin.collections.forEachIndexed
-import kotlin.collections.getOrNull
-import kotlin.collections.getOrPut
-import kotlin.collections.getValue
-import kotlin.collections.indexOfFirst
-import kotlin.collections.iterator
 import kotlin.collections.last
-import kotlin.collections.lastOrNull
-import kotlin.collections.linkedMapOf
-import kotlin.collections.listOf
-import kotlin.collections.map
-import kotlin.collections.mapIndexed
-import kotlin.collections.mapIndexedNotNull
-import kotlin.collections.mapOf
-import kotlin.collections.mutableListOf
-import kotlin.collections.mutableMapOf
-import kotlin.collections.mutableSetOf
-import kotlin.collections.none
-import kotlin.collections.plus
-import kotlin.collections.plusAssign
 import kotlin.collections.reversed
-import kotlin.collections.set
-import kotlin.collections.setOf
-import kotlin.collections.single
-import kotlin.collections.toList
-import kotlin.collections.toMap
-import kotlin.collections.toSet
-import kotlin.collections.zip
-import lang.core.CoreAssignStmt as AssignStmt
-import lang.core.CoreBinaryExpr as BinaryExpr
-import lang.core.CoreBindStmt as BindStmt
-import lang.core.CoreBlock as Block
-import lang.core.CoreBlockExpr as BlockExpr
-import lang.core.CoreBoolLit as BoolLit
-import lang.core.CoreBreakStmt as BreakStmt
-import lang.core.CoreCallExpr as CallExpr
-import lang.core.CoreCastExpr as CastExpr
-import lang.core.CoreCapture
-import lang.core.CoreCatchExpr as CatchExpr
-import lang.core.CoreCharLit as CharLit
-import lang.core.CoreDerefLValue as DerefLValue
-import lang.core.CoreExpr as Expr
-import lang.core.CoreExprStmt as ExprStmt
-import lang.core.CoreExitStmt as ExitStmt
-import lang.core.CoreFailExpr as FailExpr
-import lang.core.ExitEffect
-import lang.core.FunctionFrame
-import lang.core.LambdaFrame
-import lang.core.CoreFieldExpr as FieldExpr
-import lang.core.CoreFieldLValue as FieldLValue
-import lang.core.CoreFloatLit as FloatLit
-import lang.core.CoreForStmt as ForStmt
-import lang.core.CoreIfExpr as IfExpr
-import lang.core.CoreIndexExpr as IndexExpr
-import lang.core.CoreIndexLValue as IndexLValue
-import lang.core.CoreIntLit as IntLit
-import lang.core.CoreLValue as LValue
-import lang.core.CoreLambdaExpr as LambdaExpr
-import lang.core.CoreMatchExpr as MatchExpr
-import lang.core.CoreMultiBranch as MultiBranch
-import lang.core.CoreNameExpr as NameExpr
-import lang.core.CoreNameLValue as NameLValue
-import lang.core.CoreNewExpr as NewExpr
-import lang.core.CoreNode as Node
-import lang.core.CorePayloadExpr as PayloadExpr
-import lang.core.CoreResultExpr as ResultExpr
-import lang.core.CoreScopeStmt as ScopeStmt
-import lang.core.CoreStmt as Stmt
-import lang.core.CoreStringLit as StringLit
-import lang.core.CoreTagExpr as TagExpr
-import lang.core.CoreUnaryMinus as UnaryMinus
-import lang.core.CoreWhileStmt as WhileStmt
-import lang.core.CoreZeroExpr as ZeroExpr
+import lang.ast.core.CoreAssignStmt as AssignStmt
+import lang.ast.core.CoreBinaryExpr as BinaryExpr
+import lang.ast.core.CoreBindStmt as BindStmt
+import lang.ast.core.CoreBlock as Block
+import lang.ast.core.CoreBlockExpr as BlockExpr
+import lang.ast.core.CoreBoolLit as BoolLit
+import lang.ast.core.CoreBreakStmt as BreakStmt
+import lang.ast.core.CoreCallExpr as CallExpr
+import lang.ast.core.CoreCastExpr as CastExpr
+import lang.ast.core.CoreCatchExpr as CatchExpr
+import lang.ast.core.CoreCharLit as CharLit
+import lang.ast.core.CoreDerefLValue as DerefLValue
+import lang.ast.core.CoreExitStmt as ExitStmt
+import lang.ast.core.CoreExpr as Expr
+import lang.ast.core.CoreExprStmt as ExprStmt
+import lang.ast.core.CoreFailExpr as FailExpr
+import lang.ast.core.CoreFieldExpr as FieldExpr
+import lang.ast.core.CoreFieldLValue as FieldLValue
+import lang.ast.core.CoreFloatLit as FloatLit
+import lang.ast.core.CoreForStmt as ForStmt
+import lang.ast.core.CoreIfExpr as IfExpr
+import lang.ast.core.CoreIndexExpr as IndexExpr
+import lang.ast.core.CoreIndexLValue as IndexLValue
+import lang.ast.core.CoreIntLit as IntLit
+import lang.ast.core.CoreLValue as LValue
+import lang.ast.core.CoreLambdaExpr as LambdaExpr
+import lang.ast.core.CoreMatchExpr as MatchExpr
+import lang.ast.core.CoreMultiBranch as MultiBranch
+import lang.ast.core.CoreNameExpr as NameExpr
+import lang.ast.core.CoreNameLValue as NameLValue
+import lang.ast.core.CoreNewExpr as NewExpr
+import lang.ast.core.CoreNode as Node
+import lang.ast.core.CorePayloadExpr as PayloadExpr
+import lang.ast.core.CoreResultExpr as ResultExpr
+import lang.ast.core.CoreScopeStmt as ScopeStmt
+import lang.ast.core.CoreStmt as Stmt
+import lang.ast.core.CoreStringLit as StringLit
+import lang.ast.core.CoreTagExpr as TagExpr
+import lang.ast.core.CoreUnaryMinus as UnaryMinus
+import lang.ast.core.CoreWhileStmt as WhileStmt
+import lang.ast.core.CoreZeroExpr as ZeroExpr
 
 /**
  * 直接生成 LLVM IR 的后端。
@@ -313,7 +263,7 @@ class LlvmEmitter(private val program: CoreProgram) {
 
                 is DefConstDecl -> {
                     val v = decl.value
-                    if (v is lang.ast.IntLit) constI32[decl.name] = v.value
+                    if (v is lang.ast.standard.IntLit) constI32[decl.name] = v.value
                 }
 
                 is MarkDecl -> markNames += decl.name
@@ -486,7 +436,7 @@ class LlvmEmitter(private val program: CoreProgram) {
     }
 
     /** 先序访问每个表达式；遍历骨架复用 CoreWalk。 */
-    private class RefWalker(private val visit: (Expr) -> Unit) : lang.core.CoreWalk() {
+    private class RefWalker(private val visit: (Expr) -> Unit) : CoreWalk() {
         override fun walkExpr(e: Expr) {
             visit(e)
             super.walkExpr(e)
@@ -715,11 +665,11 @@ class LlvmEmitter(private val program: CoreProgram) {
         col: TableColumnDecl,
         tableName: String,
     ): Long = when (value) {
-        is lang.ast.IntLit -> m.constInt(tableStorage(semaOf(col.type)), value.value)
-        is lang.ast.FloatLit -> m.constReal(value.value)
-        is lang.ast.BoolLit -> m.constInt(m.i32, if (value.value) 1L else 0L)
-        is lang.ast.CharLit -> m.constInt(m.i32, value.value.toLong())
-        is lang.ast.StringLit ->
+        is lang.ast.standard.IntLit -> m.constInt(tableStorage(semaOf(col.type)), value.value)
+        is lang.ast.standard.FloatLit -> m.constReal(value.value)
+        is lang.ast.standard.BoolLit -> m.constInt(m.i32, if (value.value) 1L else 0L)
+        is lang.ast.standard.CharLit -> m.constInt(m.i32, value.value.toLong())
+        is lang.ast.standard.StringLit ->
             m.addCstringGlobal(value.value, ".col.${tableName}.${col.name}.${tableConstCounter++}")
 
         else -> error("表 enum 列值必须是编译期字面量")
@@ -947,9 +897,25 @@ class LlvmEmitter(private val program: CoreProgram) {
     )
 
     private fun saveState() = SavedState(
-        currentFn, currentFnType, currentFun, currentFunFrameId, currentLambda, currentLambdaEnv, currentNl, currentNlType,
-        currentRetType, failable, curAnalysis, varObjParams, varFlatParams, varScalarParams, paramValues,
-        scope.toList(), usedLocalNames.toSet(), loopFrames.toList(), pendingTemps.toList(),
+        currentFn,
+        currentFnType,
+        currentFun,
+        currentFunFrameId,
+        currentLambda,
+        currentLambdaEnv,
+        currentNl,
+        currentNlType,
+        currentRetType,
+        failable,
+        curAnalysis,
+        varObjParams,
+        varFlatParams,
+        varScalarParams,
+        paramValues,
+        scope.toList(),
+        usedLocalNames.toSet(),
+        loopFrames.toList(),
+        pendingTemps.toList(),
     )
 
     private fun restoreState(s: SavedState) {
@@ -1646,7 +1612,12 @@ class LlvmEmitter(private val program: CoreProgram) {
                     )
                 } else {
                     truthyI32(
-                        m.call(m.typeFunction(m.i32, listOf(m.ptr, m.ptr)), runtime!!.arrayEq, listOf(l.value, r.value), "eq"),
+                        m.call(
+                            m.typeFunction(m.i32, listOf(m.ptr, m.ptr)),
+                            runtime!!.arrayEq,
+                            listOf(l.value, r.value),
+                            "eq"
+                        ),
                     )
                 }
 
@@ -1878,10 +1849,16 @@ class LlvmEmitter(private val program: CoreProgram) {
     }
 
     private fun armCond(pattern: Pattern, tag: Long): Long = when (pattern) {
-        is ResultPattern -> m.icmp(LlvmPred.IntEq, tag, m.constInt(m.i32, if (pattern.variant == "ok") 1 else 0), "arm")
-        is WildcardPattern -> m.constInt(m.i1, 1)
-        is IntPattern -> m.icmp(LlvmPred.IntEq, tag, m.constInt(m.i32, pattern.value), "arm")
-        is NamePattern -> {
+        is Pattern.Result -> m.icmp(
+            LlvmPred.IntEq,
+            tag,
+            m.constInt(m.i32, if (pattern.variant == "ok") 1 else 0),
+            "arm"
+        )
+
+        is Pattern.Wildcard -> m.constInt(m.i1, 1)
+        is Pattern.Int -> m.icmp(LlvmPred.IntEq, tag, m.constInt(m.i32, pattern.value), "arm")
+        is Pattern.Name -> {
             val v = variantInfo[pattern.name]
             if (v != null) m.icmp(LlvmPred.IntEq, tag, m.constInt(m.i32, v.second.toLong()), "arm")
             else m.constInt(m.i1, 1)
@@ -1889,12 +1866,12 @@ class LlvmEmitter(private val program: CoreProgram) {
     }
 
     private fun bindArm(pattern: Pattern, scrut: Long, ty: SemaType) {
-        if (pattern is ResultPattern && pattern.inner is NamePattern) {
+        if (pattern is Pattern.Result && pattern.inner is Pattern.Name) {
             val result = ty as SemaType.Or
             val payload = if (pattern.variant == "ok") result.ok else result.err
             val field = if (pattern.variant == "ok") 1 else 2
             declareLocal(pattern.inner.name, payload, m.extractValue(scrut, field), owned = false)
-        } else if (pattern is NamePattern && pattern.inner is NamePattern) {
+        } else if (pattern is Pattern.Name && pattern.inner is Pattern.Name) {
             val v = m.call(
                 m.typeFunction(m.i32, listOf(m.ptr, m.i32)),
                 runtime!!.i32Field,
@@ -1902,7 +1879,7 @@ class LlvmEmitter(private val program: CoreProgram) {
                 "payload"
             )
             declareLocal(pattern.inner.name, SemaType.I32, v, owned = false)
-        } else if (pattern is NamePattern && pattern.inner == null && pattern.name !in variantInfo) {
+        } else if (pattern is Pattern.Name && pattern.inner == null && pattern.name !in variantInfo) {
             declareLocal(pattern.name, ty, scrut, owned = false)
         }
     }
@@ -2485,34 +2462,31 @@ class LlvmEmitter(private val program: CoreProgram) {
         m.ret(result)
     }
 
-    private fun emitExitStmt(stmt: ExitStmt, v: V?, valueTy: SemaType) {
-        when (val target = stmt.target) {
-            is LambdaFrame -> {
-                val lam = currentLambda
-                if (lam == null || lam.expr.frameId != target.frameId) {
-                    error("LlvmEmitter: 暂不支持跨 lambda 退出")
-                }
-                if (stmt.effect == ExitEffect.Fail) {
-                    error("LlvmEmitter: fail 不能以 lambda 为目标")
-                }
-                emitLambdaReturn(v)
+    private fun emitExitStmt(stmt: ExitStmt, v: V?, valueTy: SemaType) = when (val target = stmt.target) {
+        is CoreFrame.Lambda -> {
+            val lam = currentLambda
+            if (lam == null || lam.expr.frameId != target.frameId) {
+                error("LlvmEmitter: 暂不支持跨 lambda 退出")
             }
+            if (stmt.effect == ExitEffect.Fail) {
+                error("LlvmEmitter: fail 不能以 lambda 为目标")
+            }
+            emitLambdaReturn(v)
+        }
 
-            is FunctionFrame -> {
-                val targetDecl = funDeclByFrameId[target.frameId]
-                    ?: error("LlvmEmitter: 未知函数帧 ${target.frameId}")
-                if (currentFunFrameId != target.frameId) {
-                    error("LlvmEmitter: 暂不支持跨多层退出")
-                }
-                if (currentLambda == null) {
-                    if (stmt.effect == ExitEffect.Fail) {
-                        emitFailLocal(v, valueTy)
-                    } else {
-                        emitExit(ok = true, v, valueTy)
-                    }
+        is CoreFrame.Function -> {
+            val targetDecl = funDeclByFrameId[target.frameId] ?: error("LlvmEmitter: 未知函数帧 ${target.frameId}")
+            if (currentFunFrameId != target.frameId) {
+                error("LlvmEmitter: 暂不支持跨多层退出")
+            }
+            if (currentLambda == null) {
+                if (stmt.effect == ExitEffect.Fail) {
+                    emitFailLocal(v, valueTy)
                 } else {
-                    emitNonLocalExitTo(targetDecl, ok = stmt.effect == ExitEffect.Success, v, valueTy)
+                    emitExit(ok = true, v, valueTy)
                 }
+            } else {
+                emitNonLocalExitTo(targetDecl, ok = stmt.effect == ExitEffect.Success, v, valueTy)
             }
         }
     }
@@ -2718,8 +2692,8 @@ class LlvmEmitter(private val program: CoreProgram) {
             is ExitStmt -> true
             is ExprStmt -> alwaysReturnsExpr(last.expr)
             is MultiBranch -> last.elseBlock != null &&
-                last.branches.all { alwaysReturns(it.block) } &&
-                alwaysReturns(last.elseBlock)
+                    last.branches.all { alwaysReturns(it.block) } &&
+                    alwaysReturns(last.elseBlock)
 
             else -> false
         }

@@ -1,6 +1,7 @@
 package lang.parse
 
 import lang.ast.*
+import lang.ast.standard.*
 import lang.diag.Span
 import org.antlr.v4.runtime.ParserRuleContext
 import org.antlr.v4.runtime.Token
@@ -12,8 +13,7 @@ class AstBuilder {
         val TABLE_ATTRS = setOf("unique", "repeatable", "index")
     }
 
-    fun build(ctx: LangParser.ProgramContext): Program =
-        Program(ctx.decl().map { decl(it) }, span(ctx))
+    fun build(ctx: LangParser.ProgramContext): Program = Program(ctx.decl().map { decl(it) }, span(ctx))
 
     private fun decl(ctx: LangParser.DeclContext): Decl = when {
         ctx.useDecl() != null -> UseDecl(unquote(ctx.useDecl().STRING().text), span(ctx.useDecl()))
@@ -112,8 +112,7 @@ class AstBuilder {
         if (header.nameHeaderCol().NAME().text != "name") {
             return UnsupportedDecl(ctx.NAME().text, "表头第一列必须是 name: enum", span(ctx))
         }
-        val badAttr = header.tableCol()
-            .flatMap { col -> col.tableAttr().map { col to it } }
+        val badAttr = header.tableCol().flatMap { col -> col.tableAttr().map { col to it } }
             .firstOrNull { it.second.NAME().text !in TABLE_ATTRS }
         if (badAttr != null) {
             return UnsupportedDecl(ctx.NAME().text, "未知列标注 ${badAttr.second.NAME().text}", span(badAttr.second))
@@ -140,15 +139,12 @@ class AstBuilder {
         )
     }
 
-    private fun block(ctx: LangParser.BlockContext): Block =
-        Block(ctx.stmt().map { stmt(it) }, span(ctx))
+    private fun block(ctx: LangParser.BlockContext): Block = Block(ctx.stmt().map { stmt(it) }, span(ctx))
 
     private fun stmt(ctx: LangParser.StmtContext): Stmt = when {
         ctx.bindStmt() != null -> bind(ctx.bindStmt())
         ctx.assignStmt() != null -> AssignStmt(
-            lvalue(ctx.assignStmt().lvalue()),
-            expr(ctx.assignStmt().expr()),
-            span(ctx)
+            lvalue(ctx.assignStmt().lvalue()), expr(ctx.assignStmt().expr()), span(ctx)
         )
 
         ctx.withStmt() != null -> UnsupportedStmt("pin/with 第一版未实现", span(ctx))
@@ -239,9 +235,9 @@ class AstBuilder {
         return type(ctx.type())
     }
 
-    private fun expr(ctx: LangParser.ExprContext): Expr = catchExpr(ctx.catchExpr())
+    private fun expr(ctx: LangParser.ExprContext): StandardExpr = catchExpr(ctx.catchExpr())
 
-    private fun catchExpr(ctx: LangParser.CatchExprContext): Expr {
+    private fun catchExpr(ctx: LangParser.CatchExprContext): StandardExpr {
         var acc = or(ctx.orExpr())
         ctx.catchRhs().forEachIndexed { i, rhs ->
             val bind = if (rhs.NAME() != null) rhs.NAME().text else null
@@ -250,13 +246,13 @@ class AstBuilder {
         return acc
     }
 
-    private fun or(ctx: LangParser.OrExprContext): Expr =
+    private fun or(ctx: LangParser.OrExprContext): StandardExpr =
         fold(ctx.andExpr().map { and(it) }, ctx.OROR().map { it.symbol }, BinOp.Or)
 
-    private fun and(ctx: LangParser.AndExprContext): Expr =
+    private fun and(ctx: LangParser.AndExprContext): StandardExpr =
         fold(ctx.eqExpr().map { eq(it) }, ctx.AND().map { it.symbol }, BinOp.And)
 
-    private fun eq(ctx: LangParser.EqExprContext): Expr {
+    private fun eq(ctx: LangParser.EqExprContext): StandardExpr {
         val parts = ctx.relExpr().map { rel(it) }
         if (parts.size == 1) return parts[0]
         var acc = parts[0]
@@ -268,7 +264,7 @@ class AstBuilder {
         return acc
     }
 
-    private fun rel(ctx: LangParser.RelExprContext): Expr {
+    private fun rel(ctx: LangParser.RelExprContext): StandardExpr {
         val parts = ctx.addExpr().map { add(it) }
         if (parts.size == 1) return parts[0]
         var acc = parts[0]
@@ -285,7 +281,7 @@ class AstBuilder {
         return acc
     }
 
-    private fun add(ctx: LangParser.AddExprContext): Expr {
+    private fun add(ctx: LangParser.AddExprContext): StandardExpr {
         val parts = ctx.mulExpr().map { mul(it) }
         if (parts.size == 1) return parts[0]
         var acc = parts[0]
@@ -297,7 +293,7 @@ class AstBuilder {
         return acc
     }
 
-    private fun mul(ctx: LangParser.MulExprContext): Expr {
+    private fun mul(ctx: LangParser.MulExprContext): StandardExpr {
         val parts = ctx.unaryExpr().map { unary(it) }
         if (parts.size == 1) return parts[0]
         var acc = parts[0]
@@ -309,7 +305,7 @@ class AstBuilder {
         return acc
     }
 
-    private fun unary(ctx: LangParser.UnaryExprContext): Expr {
+    private fun unary(ctx: LangParser.UnaryExprContext): StandardExpr {
         if (ctx.WRAP() != null) return WrapExpr(postfix(ctx.postfixExpr()), span(ctx))
         if (ctx.postfixExpr() != null) return postfix(ctx.postfixExpr())
         return when (ctx.getChild(0).text) {
@@ -319,7 +315,7 @@ class AstBuilder {
         }
     }
 
-    private fun postfix(ctx: LangParser.PostfixExprContext): Expr {
+    private fun postfix(ctx: LangParser.PostfixExprContext): StandardExpr {
         var acc = primary(ctx.primary())
         for (op in ctx.postfixOp()) {
             acc = when {
@@ -333,7 +329,7 @@ class AstBuilder {
         return acc
     }
 
-    private fun primary(ctx: LangParser.PrimaryContext): Expr = when {
+    private fun primary(ctx: LangParser.PrimaryContext): StandardExpr = when {
         ctx.resultConstruct() != null -> ctx.resultConstruct().let {
             ResultExpr(it.NAME(0).text, it.NAME(1).text, it.argList().expr().map(::expr), span(it))
         }
@@ -361,13 +357,12 @@ class AstBuilder {
         else -> UnsupportedExpr("未知表达式", span(ctx))
     }
 
-    private fun lambdaExpr(ctx: LangParser.LambdaExprContext): Expr {
+    private fun lambdaExpr(ctx: LangParser.LambdaExprContext): StandardExpr {
         val params = ctx.lambdaParams()?.lambdaParam()?.map { lambdaParam(it) } ?: emptyList()
         val parsedStmts = ctx.lambdaBody()?.stmt()?.map { stmt(it) } ?: emptyList()
         // lambdaBody 的 stmt* 会贪婪吞掉末尾表达式；与块值语义一致，
         // 把最后一个 ExprStmt 还原为尾表达式，否则 return 类型推断会丢值。
-        val tailExpr = ctx.lambdaBody()?.expr()?.let { expr(it) }
-            ?: (parsedStmts.lastOrNull() as? ExprStmt)?.expr
+        val tailExpr = ctx.lambdaBody()?.expr()?.let { expr(it) } ?: (parsedStmts.lastOrNull() as? ExprStmt)?.expr
         val bodyStmts =
             if (tailExpr != null && ctx.lambdaBody()?.expr() == null) parsedStmts.dropLast(1) else parsedStmts
         return LambdaExpr(params, Block(bodyStmts, span(ctx)), tailExpr, span(ctx))
@@ -380,8 +375,7 @@ class AstBuilder {
     private fun ifExpr(ctx: LangParser.IfExprContext): IfExpr {
         val elseBlock = when {
             ctx.ifExpr() != null -> Block(
-                listOf(ExprStmt(ifExpr(ctx.ifExpr()), span(ctx.ifExpr()))),
-                span(ctx.ifExpr())
+                listOf(ExprStmt(ifExpr(ctx.ifExpr()), span(ctx.ifExpr()))), span(ctx.ifExpr())
             )
 
             ctx.block().size > 1 -> block(ctx.block(1))
@@ -390,7 +384,7 @@ class AstBuilder {
         return IfExpr(expr(ctx.expr()), block(ctx.block(0)), elseBlock, span(ctx))
     }
 
-    private fun matchExpr(ctx: LangParser.MatchExprContext): Expr = MatchExpr(
+    private fun matchExpr(ctx: LangParser.MatchExprContext): StandardExpr = MatchExpr(
         expr(ctx.expr()),
         ctx.matchArm().map { MatchArm(pattern(it.pattern()), expr(it.expr()), span(it)) },
         span(ctx),
@@ -398,16 +392,16 @@ class AstBuilder {
 
     private fun pattern(ctx: LangParser.PatternContext): Pattern = when {
         ctx.resultPattern() != null -> ctx.resultPattern().let {
-            ResultPattern(it.NAME(0).text, it.NAME(1).text, pattern(it.pattern()), span(it))
+            Pattern.Result(it.NAME(0).text, it.NAME(1).text, pattern(it.pattern()), span(it))
         }
 
-        ctx.INT() != null -> IntPattern(ctx.INT().text.toLong(), span(ctx))
-        ctx.NAME() != null && ctx.NAME().text == "_" && ctx.pattern() == null -> WildcardPattern(span(ctx))
-        ctx.NAME() != null -> NamePattern(ctx.NAME().text, ctx.pattern()?.let { pattern(it) }, span(ctx))
-        else -> WildcardPattern(span(ctx))
+        ctx.INT() != null -> Pattern.Int(ctx.INT().text.toLong(), span(ctx))
+        ctx.NAME() != null && ctx.NAME().text == "_" && ctx.pattern() == null -> Pattern.Wildcard(span(ctx))
+        ctx.NAME() != null -> Pattern.Name(ctx.NAME().text, ctx.pattern()?.let { pattern(it) }, span(ctx))
+        else -> Pattern.Wildcard(span(ctx))
     }
 
-    private fun fold(parts: List<Expr>, ops: List<Token>, op: BinOp): Expr {
+    private fun fold(parts: List<StandardExpr>, ops: List<Token>, op: BinOp): StandardExpr {
         if (parts.size == 1) return parts[0]
         var acc = parts[0]
         for (i in 1 until parts.size) {

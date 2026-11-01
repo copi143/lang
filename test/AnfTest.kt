@@ -1,14 +1,7 @@
 package lang
 
 import lang.ast.BinOp
-import lang.core.CoreBinaryExpr
-import lang.core.CoreBindStmt
-import lang.core.CoreBlockExpr
-import lang.core.CoreCallExpr
-import lang.core.CoreExitStmt
-import lang.core.CoreNameExpr
-import lang.core.CoreWhileStmt
-import lang.core.ExitEffect
+import lang.ast.core.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -35,9 +28,7 @@ class AnfTest {
         assertEquals(ExitEffect.Success, addReturn.effect)
 
         val main = core.functions.single { it.decl.name == "main" }
-        val callValues = main.body.stmts
-            .filterIsInstance<CoreBindStmt>()
-            .mapNotNull { it.value as? CoreCallExpr }
+        val callValues = main.body.stmts.filterIsInstance<CoreBindStmt>().mapNotNull { it.value as? CoreCallExpr }
         val addCall = callValues.single { (it.callee as? CoreNameExpr)?.name == "add" }
         assertTrue(addCall.args.all { it is CoreNameExpr })
         assertTrue(callValues.any { (it.callee as? CoreNameExpr)?.name == "inc" })
@@ -61,9 +52,7 @@ class AnfTest {
         val main = core.functions.single { it.decl.name == "main" }
         val loop = main.body.stmts.filterIsInstance<CoreWhileStmt>().single()
         val condBlock = assertIs<CoreBlockExpr>(loop.cond)
-        val and = condBlock.block.stmts
-            .filterIsInstance<CoreBindStmt>()
-            .mapNotNull { it.value as? CoreBinaryExpr }
+        val and = condBlock.block.stmts.filterIsInstance<CoreBindStmt>().mapNotNull { it.value as? CoreBinaryExpr }
             .single { it.op == BinOp.And }
         assertIs<CoreBlockExpr>(and.right)
     }

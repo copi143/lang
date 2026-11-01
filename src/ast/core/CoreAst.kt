@@ -1,4 +1,4 @@
-package lang.core
+package lang.ast.core
 
 import lang.ast.*
 import lang.diag.Span
@@ -19,7 +19,7 @@ data class CoreProgram(
 data class CoreFunction(
     val decl: FunDecl,
     val body: CoreBlock,
-    /** 稳定帧标识；用于 CoreExitStmt 的 FunctionFrame 目标。 */
+    /** 稳定帧标识；用于 CoreExitStmt 的 CoreFrame.Function 目标。 */
     val frameId: Int,
     /** 由 CoreUniq 在 Core 上填充；默认空表示尚未分析或无优化点。 */
     val normal: CoreFnAnalysis = CoreFnAnalysis(emptySet(), emptySet()),
@@ -34,9 +34,7 @@ data class CoreFnAnalysis(
     val uniqueCalls: Set<CoreCallExpr>,
 )
 
-sealed interface CoreNode {
-    val span: Span
-}
+sealed interface CoreNode: Node
 
 data class CoreBlock(val stmts: List<CoreStmt>, override val span: Span) : CoreNode
 
@@ -86,9 +84,10 @@ data class CoreForStmt(
 ) : CoreStmt
 
 /** 退出目标帧：具名函数和 lambda 都用稳定 frameId。 */
-sealed interface CoreFrameRef
-data class FunctionFrame(val frameId: Int) : CoreFrameRef
-data class LambdaFrame(val frameId: Int) : CoreFrameRef
+sealed interface CoreFrame {
+    data class Function(val frameId: Int) : CoreFrame
+    data class Lambda(val frameId: Int) : CoreFrame
+}
 
 enum class ExitEffect { Success, Fail }
 
@@ -112,7 +111,7 @@ enum class InlinePolicy { Normal, ForceInline }
  * 以后支持跨多层退出时只需扩展 target，不需要再新增 CoreStmt 子类。
  */
 data class CoreExitStmt(
-    val target: CoreFrameRef,
+    val target: CoreFrame,
     val effect: ExitEffect,
     val value: CoreExpr?,
     override val span: Span,
@@ -300,7 +299,7 @@ data class CoreBlockExpr(
 
 data class CoreFailExpr(
     val value: CoreExpr?,
-    val target: CoreFrameRef,
+    val target: CoreFrame,
     override val type: SemaType,
     override val span: Span,
 ) : CoreExpr()
@@ -311,14 +310,14 @@ data class CoreLambdaExpr(
     val tailExpr: CoreExpr?,
     override val type: SemaType,
     override val span: Span,
-    /** 稳定帧标识；用于 CoreExitStmt 的 LambdaFrame 目标。 */
+    /** 稳定帧标识；用于 CoreExitStmt 的 CoreFrame.Lambda 目标。 */
     val frameId: Int,
     val inferredRetType: SemaType,
     val inferredColor: Color,
     val inferredFunType: SemaType.Fun?,
     val captures: List<CoreCapture>,
     /** 非局部 return / fail 的目标具名函数帧；null 表示没有非局部出口。 */
-    val exitTarget: FunctionFrame?,
+    val exitTarget: CoreFrame.Function?,
     val hasNonLocalExit: Boolean,
     val inlinePolicy: InlinePolicy = InlinePolicy.Normal,
 ) : CoreExpr()

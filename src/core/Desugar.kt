@@ -1,6 +1,8 @@
 package lang.core
 
 import lang.ast.*
+import lang.ast.core.*
+import lang.ast.standard.*
 
 /**
  * Surface AST -> Core AST。
@@ -23,7 +25,7 @@ class Desugar(
     fun lower(): CoreProgram {
         val functions = program.decls.filterIsInstance<FunDecl>().map { decl ->
             val frameId = nextFrameId++
-            val frame = FunctionFrame(frameId)
+            val frame = CoreFrame.Function(frameId)
             CoreFunction(
                 decl = decl,
                 body = block(decl.body, frame, null),
@@ -38,13 +40,13 @@ class Desugar(
         )
     }
 
-    private fun block(block: Block, functionFrame: FunctionFrame, lambdaFrame: LambdaFrame?): CoreBlock =
+    private fun block(block: Block, functionFrame: CoreFrame.Function, lambdaFrame: CoreFrame.Lambda?): CoreBlock =
         CoreBlock(block.stmts.map { stmt(it, functionFrame, lambdaFrame) }, block.span)
 
     private fun stmt(
         stmt: Stmt,
-        functionFrame: FunctionFrame,
-        lambdaFrame: LambdaFrame?,
+        functionFrame: CoreFrame.Function,
+        lambdaFrame: CoreFrame.Lambda?,
     ): CoreStmt = when (stmt) {
         is BindStmt -> CoreBindStmt(
             stmt.kind,
@@ -107,8 +109,8 @@ class Desugar(
 
     private fun lvalue(
         lvalue: LValue,
-        functionFrame: FunctionFrame,
-        lambdaFrame: LambdaFrame?,
+        functionFrame: CoreFrame.Function,
+        lambdaFrame: CoreFrame.Lambda?,
     ): CoreLValue = when (lvalue) {
         is NameLValue -> CoreNameLValue(lvalue.name, lvalue.symbol, lvalue.span)
         is FieldLValue -> CoreFieldLValue(
@@ -127,9 +129,9 @@ class Desugar(
     }
 
     private fun expr(
-        expr: Expr,
-        functionFrame: FunctionFrame,
-        lambdaFrame: LambdaFrame?,
+        expr: StandardExpr,
+        functionFrame: CoreFrame.Function,
+        lambdaFrame: CoreFrame.Lambda?,
     ): CoreExpr = when (expr) {
         is IntLit -> CoreIntLit(expr.value, expr.tag, expr.type, expr.span)
         is FloatLit -> CoreFloatLit(expr.value, expr.tag, expr.type, expr.span)
@@ -209,7 +211,7 @@ class Desugar(
 
         is LambdaExpr -> {
             val frameId = nextFrameId++
-            val lambda = LambdaFrame(frameId)
+            val lambda = CoreFrame.Lambda(frameId)
             CoreLambdaExpr(
                 params = expr.params,
                 body = block(expr.body, functionFrame, lambda),

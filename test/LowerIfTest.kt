@@ -1,11 +1,7 @@
 package lang
 
 import lang.ast.BindKind
-import lang.core.CoreAssignStmt
-import lang.core.CoreBindStmt
-import lang.core.CoreMultiBranch
-import lang.core.CoreNameLValue
-import lang.core.CoreZeroExpr
+import lang.ast.core.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -25,9 +21,7 @@ class LowerIfTest {
         )
 
         val main = core.functions.single { it.decl.name == "main" }
-        val zeroBind = main.body.stmts
-            .filterIsInstance<CoreBindStmt>()
-            .single { it.value is CoreZeroExpr }
+        val zeroBind = main.body.stmts.filterIsInstance<CoreBindStmt>().single { it.value is CoreZeroExpr }
         assertEquals(BindKind.Var, zeroBind.kind)
 
         val multi = main.body.stmts.filterIsInstance<CoreMultiBranch>().single()

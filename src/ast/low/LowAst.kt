@@ -1,4 +1,4 @@
-package lang.low
+package lang.ast.low
 
 /**
  * Low-level AST：平台无关、接近 LLVM IR 的中间表示。
@@ -9,63 +9,52 @@ package lang.low
 
 // ------------------------------------------------------------------ types
 
-sealed interface LowType
+sealed interface LowType {
+    /** 任意宽度标量整数；符号性在操作/比较/转换里。 */
+    data class Int(val width: kotlin.Int) : LowType
 
-/** 任意宽度标量整数；符号性在操作/比较/转换里。 */
-data class LowInt(val width: Int) : LowType
-val LowI1 = LowInt(1)
-val LowI8 = LowInt(8)
-val LowI32 = LowInt(32)
-val LowI64 = LowInt(64)
+    /** 任意宽度浮点。 */
+    data class Float(val width: kotlin.Int) : LowType
 
-/** 任意宽度浮点。 */
-data class LowFloat(val width: Int) : LowType
-val LowF32 = LowFloat(32)
-val LowF64 = LowFloat(64)
+    data class Ptr(val pointee: LowType? = null) : LowType
 
-data class LowPtr(val pointee: LowType? = null) : LowType
-data class LowStruct(val name: String, val fields: List<LowType>) : LowType
-data class LowArray(val elem: LowType, val size: Int) : LowType
-data class LowFunc(val params: List<LowType>, val ret: LowType?) : LowType
+    data class Struct(val name: String, val fields: List<LowType>) : LowType
+    data class Array(val elem: LowType, val size: kotlin.Int) : LowType
+    data class Func(val params: List<LowType>, val ret: LowType?) : LowType
 
-/** Result 的结构化表示：tag / ok / err 三个字段。 */
-data class LowResult(val ok: LowType, val err: LowType) : LowType
+    /** Result 的结构化表示：tag / ok / err 三个字段。 */
+    data class Result(val ok: LowType, val err: LowType) : LowType
 
-/** 向量：iN*M 即 LowVector(LowInt(N), M)。 */
-data class LowVector(
-    val elem: LowType,
-    val lanes: Int,
-    /** 预留给 LLVM <vscale x M x T>。 */
-    val scalable: Boolean = false,
-) : LowType
+    /** 向量：iN*M 即 LowType.Vector(LowType.Int(N), M)。 */
+    data class Vector(
+        val elem: LowType,
+        val lanes: kotlin.Int,
+        /** 预留给 LLVM <vscale x M x T>。 */
+        val scalable: Boolean = false,
+    ) : LowType
+}
+
+val LowI1 = LowType.Int(1)
+val LowI8 = LowType.Int(8)
+val LowI32 = LowType.Int(32)
+val LowI64 = LowType.Int(64)
+val LowF32 = LowType.Float(32)
+val LowF64 = LowType.Float(64)
 
 data class LowIntLayout(val storageBytes: Int, val align: Int)
 
 enum class Signedness { Signed, Unsigned }
 
 enum class LowBinOp {
-    Add, Sub, Mul,
-    SDiv, UDiv,
-    SRem, URem,
-    Shl, LShr, AShr,
-    And, Or, Xor,
+    Add, Sub, Mul, SDiv, UDiv, SRem, URem, Shl, LShr, AShr, And, Or, Xor,
 }
 
 enum class LowCmpPred {
-    Eq, Ne,
-    Slt, Sle, Sgt, Sge,
-    Ult, Ule, Ugt, Uge,
+    Eq, Ne, Slt, Sle, Sgt, Sge, Ult, Ule, Ugt, Uge,
 }
 
 enum class LowCastKind {
-    Trunc,
-    ZExt,
-    SExt,
-    BitCast,
-    SIToFP,
-    UIToFP,
-    FPToSI,
-    FPToUI,
+    Trunc, ZExt, SExt, BitCast, SIToFP, UIToFP, FPToSI, FPToUI,
 }
 
 enum class LowVectorReduceKind { Add, Mul, Min, Max, And, Or, Xor }
@@ -116,16 +105,16 @@ data class LowTemp(val id: Int, val type: LowType) : LowValue
 data class LowParamRef(val index: Int, val type: LowType) : LowValue
 
 /** 第一版只覆盖 width <= 64。 */
-data class LowConstInt(val value: Long, val type: LowInt) : LowValue
-data class LowConstFloat(val value: Double, val type: LowFloat) : LowValue
+data class LowConstInt(val value: Long, val type: LowType.Int) : LowValue
+data class LowConstFloat(val value: Double, val type: LowType.Float) : LowValue
 
 /** width > 64 的常量预留；bits 低位在前。 */
-data class LowConstWide(val bits: List<Int>, val type: LowInt) : LowValue
+data class LowConstWide(val bits: List<Int>, val type: LowType.Int) : LowValue
 
 data class LowConstNull(val type: LowType) : LowValue
 
 /** 直接函数引用；用于 LowCall 的 callee。 */
-data class LowFuncRef(val name: String, val type: LowFunc) : LowValue
+data class LowFuncRef(val name: String, val type: LowType.Func) : LowValue
 
 /** 全局变量引用；字符串字节全局等。 */
 data class LowGlobalRef(val name: String, val type: LowType) : LowValue
@@ -206,7 +195,7 @@ data class LowVectorBin(
     val op: LowBinOp,
     val left: LowValue,
     val right: LowValue,
-    val type: LowVector,
+    val type: LowType.Vector,
 ) : LowInst
 
 /** 逐元素比较，结果通常是 i1 向量掩码。 */
@@ -215,7 +204,7 @@ data class LowVectorCmp(
     val pred: LowCmpPred,
     val left: LowValue,
     val right: LowValue,
-    val type: LowVector,
+    val type: LowType.Vector,
 ) : LowInst
 
 data class LowVectorSelect(
@@ -223,13 +212,13 @@ data class LowVectorSelect(
     val cond: LowValue,
     val thenValue: LowValue,
     val elseValue: LowValue,
-    val type: LowVector,
+    val type: LowType.Vector,
 ) : LowInst
 
 data class LowVectorSplat(
     val result: LowTemp,
     val scalar: LowValue,
-    val type: LowVector,
+    val type: LowType.Vector,
 ) : LowInst
 
 data class LowVectorExtract(
@@ -251,7 +240,7 @@ data class LowVectorShuffle(
     val right: LowValue,
     /** 负数可以表示 undef。 */
     val mask: List<Int>,
-    val type: LowVector,
+    val type: LowType.Vector,
 ) : LowInst
 
 data class LowVectorReduce(
@@ -263,8 +252,8 @@ data class LowVectorReduce(
 data class LowVectorCast(
     val result: LowTemp,
     val value: LowValue,
-    val from: LowVector,
-    val to: LowVector,
+    val from: LowType.Vector,
+    val to: LowType.Vector,
     val kind: LowCastKind,
 ) : LowInst
 

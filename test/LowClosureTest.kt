@@ -1,8 +1,9 @@
 package lang
 
+
+import lang.ast.low.*
 import lang.low.CoreToLow
 import lang.low.LowCheck
-import lang.low.LowFunction
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -16,8 +17,8 @@ class LowClosureTest {
     }
 
     private fun calls(f: LowFunction) =
-        f.blocks.flatMap { it.instructions }.filterIsInstance<lang.low.LowCall>()
-            .map { (it.callee as? lang.low.LowFuncRef)?.name }
+        f.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
+            .map { (it.callee as? LowFuncRef)?.name }
 
     @Test
     fun lambdaLiftsToClosureBodyWithEnvParam() {
@@ -35,13 +36,13 @@ class LowClosureTest {
         assertEquals(listOf("env", "x"), lambda.params.map { it.name })
         // 捕获 k：entry 快照进本地槽。
         assertTrue(
-            lambda.blocks.single().instructions.any { it is lang.low.LowEnvLoad },
+            lambda.blocks.single().instructions.any { it is LowEnvLoad },
             "lambda 体内应经 EnvLoad 读取捕获",
         )
         // 创建点：闭包捕获一个值，标量捕获不需要 drop。
         val main = fns.single { it.name == "main" }
         val create = main.blocks.flatMap { it.instructions }
-            .filterIsInstance<lang.low.LowClosureCreate>().single()
+            .filterIsInstance<LowClosureCreate>().single()
         assertEquals(1, create.captures.size)
         assertEquals(null, create.dropFn)
     }
@@ -60,11 +61,11 @@ class LowClosureTest {
         )
         val main = fns.single { it.name == "main" }
         // 对象捕获：构造点 retain 一份，引用归 env。
-        assertTrue(main.blocks.flatMap { it.instructions }.any { it is lang.low.LowRetain })
+        assertTrue(main.blocks.flatMap { it.instructions }.any { it is LowRetain })
         // drop 函数释放 env 中的对象捕获。
         val drop = fns.single { it.name.startsWith("drop.") }
-        assertTrue(drop.blocks.single().instructions.any { it is lang.low.LowEnvLoad })
-        assertTrue(drop.blocks.single().instructions.any { it is lang.low.LowRelease })
+        assertTrue(drop.blocks.single().instructions.any { it is LowEnvLoad })
+        assertTrue(drop.blocks.single().instructions.any { it is LowRelease })
     }
 
     @Test
@@ -83,7 +84,7 @@ class LowClosureTest {
         assertTrue("rt_closure_fn" in cs)
         assertTrue("rt_closure_env" in cs)
         assertTrue(
-            main.blocks.flatMap { it.instructions }.any { it is lang.low.LowCallIndirect },
+            main.blocks.flatMap { it.instructions }.any { it is LowCallIndirect },
             "函数值调用应经 LowCallIndirect",
         )
     }
@@ -104,7 +105,7 @@ class LowClosureTest {
         // 适配器转发调用具名函数。
         assertTrue("twice" in calls(adapter))
         val main = fns.single { it.name == "main" }
-        assertTrue(main.blocks.flatMap { it.instructions }.any { it is lang.low.LowClosureCreate })
+        assertTrue(main.blocks.flatMap { it.instructions }.any { it is LowClosureCreate })
     }
 
     @Test
@@ -124,7 +125,7 @@ class LowClosureTest {
         )
         val lambda = fns.single { it.isClosureBody }
         // leave 是 lambda 帧的提前返回：至少两个 return 终结（leave + 尾表达式）。
-        assertTrue(lambda.blocks.count { it.terminator is lang.low.LowReturn } >= 2)
+        assertTrue(lambda.blocks.count { it.terminator is LowReturn } >= 2)
     }
 
     @Test
@@ -146,7 +147,7 @@ class LowClosureTest {
         assertEquals(2, lambdas.size)
         // 内层 lambda 同时捕获外层参数 x 与 main 的 k。
         val inner = lambdas.single { it.params.map { it.name } == listOf("env", "y") }
-        val envLoads = inner.blocks.single().instructions.filterIsInstance<lang.low.LowEnvLoad>()
+        val envLoads = inner.blocks.single().instructions.filterIsInstance<LowEnvLoad>()
         assertEquals(2, envLoads.size)
     }
 }

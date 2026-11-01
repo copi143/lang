@@ -1,5 +1,7 @@
 package lang.core
 
+import lang.ast.core.*
+
 /**
  * 把嵌套的多分支链合并成扁平的 CoreMultiBranch。
  *

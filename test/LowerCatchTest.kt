@@ -2,21 +2,7 @@ package lang
 
 import lang.ast.BinOp
 import lang.ast.SemaType
-import lang.core.CoreBinaryExpr
-import lang.core.CoreBlock
-import lang.core.CoreCatchExpr
-import lang.core.CoreExitStmt
-import lang.core.CoreFailExpr
-import lang.core.CoreIntLit
-import lang.core.CoreLambdaExpr
-import lang.core.CoreMultiBranch
-import lang.core.CoreNameExpr
-import lang.core.CoreScopeStmt
-import lang.core.CoreStmt
-import lang.core.CoreTagExpr
-import lang.core.ExitEffect
-import lang.core.FunctionFrame
-import lang.core.LambdaFrame
+import lang.ast.core.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -76,7 +62,7 @@ class LowerCatchTest {
         val g = core.functions.single { it.decl.name == "g" }
         val fail = findFailExits(g.body).single()
         val payload = assertIs<CoreNameExpr>(fail.value)
-        val target = assertIs<FunctionFrame>(fail.target)
+        val target = assertIs<CoreFrame.Function>(fail.target)
         assertEquals(g.frameId, target.frameId)
         assertTrue(payload.name.startsWith("__catch_e"))
         assertTrue(g.body.stmts.none { it is CoreExitStmt && it.effect == ExitEffect.Fail })
@@ -96,7 +82,7 @@ class LowerCatchTest {
         val f = core.functions.single { it.decl.name == "f" }
         val fails = f.body.stmts.filterIsInstance<CoreExitStmt>().filter { it.effect == ExitEffect.Fail }
         assertEquals(1, fails.size, f.body.stmts.toString())
-        assertIs<lang.core.CoreStringLit>(fails.single().value)
+        assertIs<CoreStringLit>(fails.single().value)
     }
 
     @Test
@@ -120,7 +106,7 @@ class LowerCatchTest {
 
         for (funDecl in core.functions) {
             assertTrue(funDecl.body.stmts.none {
-                it is lang.core.CoreBindStmt && (it.value is CoreCatchExpr || it.value is CoreFailExpr)
+                it is CoreBindStmt && (it.value is CoreCatchExpr || it.value is CoreFailExpr)
             })
         }
     }
@@ -142,17 +128,17 @@ class LowerCatchTest {
         val f = core.functions.single { it.decl.name == "f" }
         val returnExit = assertIs<CoreExitStmt>(f.body.stmts.single())
         assertEquals(ExitEffect.Success, returnExit.effect)
-        val functionTarget = assertIs<FunctionFrame>(returnExit.target)
+        val functionTarget = assertIs<CoreFrame.Function>(returnExit.target)
         assertEquals(f.frameId, functionTarget.frameId)
 
         val main = core.functions.single { it.decl.name == "main" }
         val lambda = assertIs<CoreLambdaExpr>(
-            main.body.stmts.filterIsInstance<lang.core.CoreBindStmt>()
+            main.body.stmts.filterIsInstance<CoreBindStmt>()
                 .single { it.value is CoreLambdaExpr }.value,
         )
         val left = assertIs<CoreExitStmt>(lambda.body.stmts.single())
         assertEquals(ExitEffect.Success, left.effect)
-        val lambdaTarget = assertIs<LambdaFrame>(left.target)
+        val lambdaTarget = assertIs<CoreFrame.Lambda>(left.target)
         assertEquals(lambda.frameId, lambdaTarget.frameId)
     }
 
@@ -164,8 +150,8 @@ class LowerCatchTest {
         is CoreScopeStmt -> findFailExits(stmt.block)
         is CoreMultiBranch -> stmt.branches.flatMap { findFailExits(it.block) } +
                 (stmt.elseBlock?.let(::findFailExits) ?: emptyList())
-        is lang.core.CoreWhileStmt -> findFailExits(stmt.body)
-        is lang.core.CoreForStmt -> findFailExits(stmt.body)
+        is CoreWhileStmt -> findFailExits(stmt.body)
+        is CoreForStmt -> findFailExits(stmt.body)
         else -> emptyList()
     }
 }

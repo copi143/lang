@@ -1,6 +1,6 @@
 package lang
 
-import lang.core.CoreMultiBranch
+import lang.ast.core.CoreMultiBranch
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull

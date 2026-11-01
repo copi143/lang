@@ -1,77 +1,9 @@
 package lang.low
 
-import lang.ast.ActType
-import lang.ast.AddrType
-import lang.ast.ArrayType
-import lang.ast.BinOp
-import lang.ast.BindKind
-import lang.ast.LocalSymbol
-import lang.ast.BuiltinType
-import lang.ast.BuiltinSymbol
-import lang.ast.Color
-import lang.ast.ConstSymbol
-import lang.ast.EnumDecl
-import lang.ast.FunSymbol
-import lang.ast.FunType
-import lang.ast.NamedType
-import lang.ast.OrType
-import lang.ast.ParenType
-import lang.ast.PtrType
-import lang.ast.SemaType
-import lang.ast.SliceType
-import lang.ast.StructDecl
-import lang.ast.TableRowDecl
-import lang.ast.Symbol
-import lang.ast.TypeAst
-import lang.ast.VariantSymbol
-import lang.ast.VariantTypeDecl
-import lang.core.CoreAssignStmt
-import lang.core.CoreBinaryExpr
-import lang.core.CoreBindStmt
-import lang.core.CoreBlock
-import lang.core.CoreBlockExpr
-import lang.core.CoreBoolLit
-import lang.core.CoreBreakStmt
-import lang.core.CoreCallExpr
-import lang.core.CoreCastExpr
-import lang.core.CoreCharLit
-import lang.core.CoreExitStmt
-import lang.core.CoreDerefLValue
-import lang.core.CoreExpr
-import lang.core.CoreExprStmt
-import lang.core.CoreFieldExpr
-import lang.core.CoreFieldLValue
-import lang.core.CoreFloatLit
-import lang.core.CoreForStmt
-import lang.core.CoreFunction
-import lang.core.CoreIndexExpr
-import lang.core.CoreIndexLValue
-import lang.core.CoreIntLit
-import lang.core.CoreMatchExpr
-import lang.core.CoreCatchExpr
-import lang.core.CoreIfExpr
-import lang.core.CoreLambdaExpr
-import lang.core.CoreLValue
-import lang.core.CoreMultiBranch
-import lang.core.CoreNameExpr
-import lang.core.CoreNameLValue
-import lang.core.CoreNewExpr
-import lang.core.CoreProgram
-import lang.core.CorePayloadExpr
-import lang.core.CoreResultExpr
-import lang.core.CoreScopeStmt
-import lang.core.CoreStmt
-import lang.core.CoreStringLit
-import lang.core.CoreTagExpr
-import lang.core.CoreUnaryMinus
+import lang.ast.*
+import lang.ast.core.*
+import lang.ast.low.*
 import lang.core.CoreWalk
-import lang.core.CoreWhileStmt
-import lang.core.CoreZeroExpr
-import lang.core.ExitEffect
-import lang.core.CoreFrameRef
-import lang.core.FunctionFrame
-import lang.core.InlinePolicy
-import lang.core.LambdaFrame
 
 /**
  * Core AST -> Low-level AST 的入口。
@@ -82,22 +14,18 @@ import lang.core.LambdaFrame
  * - `CoreMultiBranch` / `while` / `break` -> 基本块 + `LowCondBr` / `LowBr`；
  * - 字段与 `[]i32` 下标 -> `LowGep` + load / store；
  * - 当前具名函数的 `CoreExitStmt`（Success / Fail）-> `LowReturn`；
- * - Result：`LowResult` 表示、构造（fail 出口与 `Result::ok` / `err`）、tag / 载荷读取；
+ * - Result：`LowType.Result` 表示、构造（fail 出口与 `Result::ok` / `err`）、tag / 载荷读取；
  *   flat variant（含表 enum）的 tag 直接用值本身。
  *
  * 暂不支持：lambda / 闭包、非局部退出、`&&` / `||`、间接调用、非 `[]i32` 数组、
  * boxed variant 的 tag / 载荷、向量。准确状态以 docs/low-level-ast.md 为准。
  */
 class CoreToLow {
-
-
-
-
     internal var tempId = 0
     internal var labelId = 0
 
     internal var structDecls: Map<String, StructDecl> = emptyMap()
-    internal var structTypes: Map<String, LowStruct> = emptyMap()
+    internal var structTypes: Map<String, LowType.Struct> = emptyMap()
     internal var structFieldIndex: Map<String, Map<String, Int>> = emptyMap()
     internal var flatVariants: Set<String> = emptySet()
     internal var flatStructs: Set<String> = emptySet()
@@ -110,43 +38,43 @@ class CoreToLow {
     /** 常用常量与模块级全局引用（不可变 LowValue 可安全共享）。 */
     internal val zeroI32: LowConstInt = LowConstInt(0L, LowI32)
     internal val oneI32: LowConstInt = LowConstInt(1L, LowI32)
-    internal val nlPendingGlobal: LowGlobalRef = LowGlobalRef("rt_nl_pending", LowPtr(LowI32))
+    internal val nlPendingGlobal: LowGlobalRef = LowGlobalRef("rt_nl_pending", LowType.Ptr(LowI32))
 
     /** rt 函数签名表：callRt 按名查表，签名集中一处维护（与 resources/runtime/rt.c 对照）。 */
-    internal val rtSigs: Map<String, LowFunc> = mapOf(
-        "rt_new_record" to LowFunc(listOf(LowI32, LowI32), LowPtr(null)),
-        "rt_new_mixed" to LowFunc(listOf(LowI32, LowI32, LowI32), LowPtr(null)),
-        "rt_new_i32_array" to LowFunc(listOf(LowI32), LowPtr(LowI32)),
-        "rt_set_slot_obj" to LowFunc(listOf(LowPtr(null), LowI32, LowPtr(null)), null),
-        "rt_set_slot_i32" to LowFunc(listOf(LowPtr(null), LowI32, LowI32), null),
-        "rt_set_i32_field" to LowFunc(listOf(LowPtr(null), LowI32, LowI32), null),
-        "rt_i32_put" to LowFunc(listOf(LowPtr(null), LowI32, LowI32), null),
-        "rt_slot_obj" to LowFunc(listOf(LowPtr(null), LowI32), LowPtr(null)),
-        "rt_slot_i32" to LowFunc(listOf(LowPtr(null), LowI32), LowI32),
-        "rt_i32_field" to LowFunc(listOf(LowPtr(null), LowI32), LowI32),
-        "rt_cow_slot" to LowFunc(listOf(LowPtr(null), LowI32), LowPtr(null)),
-        "rt_i32_at" to LowFunc(listOf(LowPtr(null), LowI32), LowI32),
-        "rt_str_at" to LowFunc(listOf(LowPtr(null), LowI32), LowI32),
-        "rt_i32_array_eq" to LowFunc(listOf(LowPtr(null), LowPtr(null)), LowI32),
-        "rt_cstr_eq" to LowFunc(listOf(LowPtr(null), LowPtr(null)), LowI32),
-        "rt_cstr_eq_str" to LowFunc(listOf(LowPtr(null), LowPtr(null)), LowI32),
-        "rt_str_cat" to LowFunc(listOf(LowPtr(null), LowPtr(null)), LowPtr(null)),
-        "rt_str_from_cstr" to LowFunc(listOf(LowPtr(null)), LowPtr(null)),
-        "rt_str_from_char" to LowFunc(listOf(LowI32), LowPtr(null)),
-        "rt_str_from_bytes" to LowFunc(listOf(LowPtr(null)), LowPtr(null)),
-        "rt_str_len" to LowFunc(listOf(LowPtr(null)), LowI32),
-        "rt_len" to LowFunc(listOf(LowPtr(null)), LowI32),
-        "rt_closure_fn" to LowFunc(listOf(LowPtr(null)), LowPtr(null)),
-        "rt_closure_env" to LowFunc(listOf(LowPtr(null)), LowPtr(null)),
-        "rt_chr" to LowFunc(listOf(LowI32), LowI32),
-        "rt_bytes" to LowFunc(listOf(LowPtr(null)), LowPtr(null)),
-        "rt_print_i32" to LowFunc(listOf(LowI32), null),
-        "rt_print_i64" to LowFunc(listOf(LowI64), null),
-        "rt_print_f64" to LowFunc(listOf(LowF64), null),
-        "rt_print_bool" to LowFunc(listOf(LowI32), null),
-        "rt_print_char" to LowFunc(listOf(LowI32), null),
-        "rt_print_str" to LowFunc(listOf(LowPtr(null)), null),
-        "rt_print_cstr" to LowFunc(listOf(LowPtr(null)), null),
+    internal val rtSigs: Map<String, LowType.Func> = mapOf(
+        "rt_new_record" to LowType.Func(listOf(LowI32, LowI32), LowType.Ptr(null)),
+        "rt_new_mixed" to LowType.Func(listOf(LowI32, LowI32, LowI32), LowType.Ptr(null)),
+        "rt_new_i32_array" to LowType.Func(listOf(LowI32), LowType.Ptr(LowI32)),
+        "rt_set_slot_obj" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowType.Ptr(null)), null),
+        "rt_set_slot_i32" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), null),
+        "rt_set_i32_field" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), null),
+        "rt_i32_put" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), null),
+        "rt_slot_obj" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_slot_i32" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
+        "rt_i32_field" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
+        "rt_cow_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_i32_at" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
+        "rt_str_at" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
+        "rt_i32_array_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_cstr_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_cstr_eq_str" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_str_cat" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_str_from_cstr" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_str_from_char" to LowType.Func(listOf(LowI32), LowType.Ptr(null)),
+        "rt_str_from_bytes" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_str_len" to LowType.Func(listOf(LowType.Ptr(null)), LowI32),
+        "rt_len" to LowType.Func(listOf(LowType.Ptr(null)), LowI32),
+        "rt_closure_fn" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_closure_env" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_chr" to LowType.Func(listOf(LowI32), LowI32),
+        "rt_bytes" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_print_i32" to LowType.Func(listOf(LowI32), null),
+        "rt_print_i64" to LowType.Func(listOf(LowI64), null),
+        "rt_print_f64" to LowType.Func(listOf(LowF64), null),
+        "rt_print_bool" to LowType.Func(listOf(LowI32), null),
+        "rt_print_char" to LowType.Func(listOf(LowI32), null),
+        "rt_print_str" to LowType.Func(listOf(LowType.Ptr(null)), null),
+        "rt_print_cstr" to LowType.Func(listOf(LowType.Ptr(null)), null),
     )
 
     /** 非局部退出的程序级预计算（lower 入口一次扫描）。 */
@@ -231,7 +159,7 @@ class CoreToLow {
             if (d.variants.any { it.payload != null }) 2 else 1
         }
         structTypes = structDecls.mapValues { (name, decl) ->
-            LowStruct(name, decl.fields.map { fieldLowType(it.type) })
+            LowType.Struct(name, decl.fields.map { fieldLowType(it.type) })
         }
         structFieldIndex = structDecls.mapValues { (_, decl) ->
             decl.fields.mapIndexed { index, field -> field.name to index }.toMap()
@@ -240,7 +168,7 @@ class CoreToLow {
         val functions = program.functions.map { lowerFunction(it, sigs) }
         val globals = mutableListOf<LowGlobal>()
         globals += stringGlobals.map { (value, name) ->
-            LowGlobal(name, LowPtr(null), LowConstString(value))
+            LowGlobal(name, LowType.Ptr(null), LowConstString(value))
         }
         if (nlInfo.any) {
             globals += LowGlobal("rt_nl_pending", LowI32, zeroI32)
@@ -252,7 +180,7 @@ class CoreToLow {
         params = coreFun.decl.params.map { param ->
             val ty = lowTypeOf(param.type)
             // var / mut 参数传绑定槽地址（inout ABI：本地副本 + 条件回写）。
-            val effective = if (param.kind == BindKind.Var || param.kind == BindKind.Mut) LowPtr(ty) else ty
+            val effective = if (param.kind == BindKind.Var || param.kind == BindKind.Mut) LowType.Ptr(ty) else ty
             LowParam(
                 name = param.name,
                 type = effective,
@@ -304,7 +232,7 @@ class CoreToLow {
          */
         internal var currentNl: LowTemp? = null
 
-        internal var currentNlType: LowStruct? = null
+        internal var currentNlType: LowType.Struct? = null
 
         /** lambda 体内：从 env[0] 读到的目标帧指针（外层逐层传递）。 */
         internal var lambdaNl: LowValue? = null
@@ -319,7 +247,7 @@ class CoreToLow {
                     // inout：参数是调用方槽地址。可失败函数的 var 对象参数入口克隆
                     // （变异独立于调用方，失败即丢弃，这是 skip 免 COW 的前提）；
                     // 其余对象参数 retain 共享，mut 的修改对调用方可见。
-                    val callerAddr = LowParamRef(index, LowPtr(ty))
+                    val callerAddr = LowParamRef(index, LowType.Ptr(ty))
                     val local = builder.alloca(ty, param.name)
                     slots[param.name] = local
                     val loaded = builder.temp(ty)
@@ -327,7 +255,7 @@ class CoreToLow {
                     val sema = semaOfTypeAst(param.type)
                     var v: LowValue = loaded
                     if (sema != null && isObj(sema)) {
-                        if (param.kind == BindKind.Var && this.sig.ret is LowResult) {
+                        if (param.kind == BindKind.Var && this.sig.ret is LowType.Result) {
                             val cloned = builder.temp(ty)
                             builder.emit(LowClone(cloned, loaded, ty))
                             v = cloned
@@ -371,13 +299,13 @@ class CoreToLow {
         /** lambda 体下降：entry 把捕获快照进本地槽（引用归 env，不登记释放），参数从 1 号起。 */
         fun runLambda(): LowFunction {
             val lam = lambdaCtx!!
-            val params = listOf(LowParam("env", LowPtr(null), Ownership.Borrowed)) +
+            val params = listOf(LowParam("env", LowType.Ptr(null), Ownership.Borrowed)) +
                 lam.expr.params.map { (n, t) -> LowParam(n, lowTypeOf(t), Ownership.Borrowed) }
             builder.position(builder.newLabel("entry"))
-            val env = LowParamRef(0, LowPtr(null))
+            val env = LowParamRef(0, LowType.Ptr(null))
             val capBase = if (lam.hasNl) 1 else 0
             if (lam.hasNl && lam.nlType != null) {
-                val nlTy = LowPtr(lam.nlType)
+                val nlTy = LowType.Ptr(lam.nlType)
                 val nl = builder.temp(nlTy)
                 builder.emit(LowEnvLoad(nl, env, 0, nlTy))
                 lambdaNl = nl
@@ -403,8 +331,8 @@ class CoreToLow {
                 if (tail != null) {
                     v = lowerExpr(tail)
                     if (!v.owned) {
-                        if (tail.type is SemaType.Or && lowTypeOf(tail.type) is LowResult) {
-                            retainResult(v.value, lowTypeOf(tail.type) as LowResult, tail.type as SemaType.Or)
+                        if (tail.type is SemaType.Or && lowTypeOf(tail.type) is LowType.Result) {
+                            retainResult(v.value, lowTypeOf(tail.type) as LowType.Result, tail.type as SemaType.Or)
                         } else if (isObj(tail.type)) {
                             retain(v.value, lowTypeOf(tail.type))
                         }
@@ -510,8 +438,8 @@ class CoreToLow {
         internal fun lowTypeOf(ast: TypeAst): LowType = this@CoreToLow.lowTypeOf(ast)
         internal fun isVoidType(type: SemaType): Boolean = this@CoreToLow.isVoidType(type)
         internal fun isVoidType(type: TypeAst): Boolean = this@CoreToLow.isVoidType(type)
-        internal fun requireInt(type: SemaType): LowInt = this@CoreToLow.requireInt(type)
-        internal fun requireFloat(type: SemaType): LowFloat = this@CoreToLow.requireFloat(type)
+        internal fun requireInt(type: SemaType): LowType.Int = this@CoreToLow.requireInt(type)
+        internal fun requireFloat(type: SemaType): LowType.Float = this@CoreToLow.requireFloat(type)
         internal fun signature(coreFun: CoreFunction): Sig = this@CoreToLow.signature(coreFun)
     }
 
@@ -553,7 +481,7 @@ class CoreToLow {
         fun temp(type: LowType): LowTemp = LowTemp(tempId++, type)
 
         fun alloca(type: LowType, name: String?): LowTemp {
-            val slot = temp(LowPtr(type))
+            val slot = temp(LowType.Ptr(type))
             emit(LowAlloca(slot, type, name))
             return slot
         }
@@ -591,12 +519,12 @@ class CoreToLow {
     internal fun isVoidType(type: SemaType): Boolean =
         type == SemaType.Unit || type is SemaType.Mark
 
-    internal fun requireInt(type: SemaType): LowInt =
-        lowTypeOf(type) as? LowInt
+    internal fun requireInt(type: SemaType): LowType.Int =
+        lowTypeOf(type) as? LowType.Int
             ?: error("CoreToLow: 期望整数类型，实际 $type")
 
-    internal fun requireFloat(type: SemaType): LowFloat =
-        lowTypeOf(type) as? LowFloat
+    internal fun requireFloat(type: SemaType): LowType.Float =
+        lowTypeOf(type) as? LowType.Float
             ?: error("CoreToLow: 期望浮点类型，实际 $type")
 
     internal fun lowTypeOf(ast: TypeAst): LowType = when (ast) {
@@ -605,37 +533,37 @@ class CoreToLow {
         is NamedType -> when {
             ast.name in setOf("i32", "i64", "u8", "f32", "f64", "bool", "char") -> builtin(ast.name)
             ast.name == "Result" && ast.args.size == 2 ->
-                LowResult(lowFieldType(ast.args[0]), lowFieldType(ast.args[1]))
+                LowType.Result(lowFieldType(ast.args[0]), lowFieldType(ast.args[1]))
 
-            structTypes.containsKey(ast.name) -> LowPtr(structTypes.getValue(ast.name))
+            structTypes.containsKey(ast.name) -> LowType.Ptr(structTypes.getValue(ast.name))
             ast.name in flatVariants -> LowI32
-            else -> LowPtr(null)
+            else -> LowType.Ptr(null)
         }
 
-        is PtrType -> LowPtr(lowTypeOf(ast.inner))
-        is AddrType -> LowPtr(lowTypeOf(ast.inner))
-        is SliceType -> LowPtr(lowTypeOf(ast.inner))
-        is ArrayType -> LowPtr(lowTypeOf(ast.inner))
-        is FunType, is ActType -> LowPtr(null)
-        is OrType -> LowResult(lowFieldType(ast.ok), lowFieldType(ast.err))
+        is PtrType -> LowType.Ptr(lowTypeOf(ast.inner))
+        is AddrType -> LowType.Ptr(lowTypeOf(ast.inner))
+        is SliceType -> LowType.Ptr(lowTypeOf(ast.inner))
+        is ArrayType -> LowType.Ptr(lowTypeOf(ast.inner))
+        is FunType, is ActType -> LowType.Ptr(null)
+        is OrType -> LowType.Result(lowFieldType(ast.ok), lowFieldType(ast.err))
     }
 
     /** struct 字段布局只用基础类型；嵌套 struct 字段先退化成指针。 */
     internal fun fieldLowType(ast: TypeAst): LowType = when (ast) {
         is ParenType -> fieldLowType(ast.inner)
         is BuiltinType -> builtin(ast.name)
-        is NamedType -> if (ast.name in structDecls) LowPtr(null)
+        is NamedType -> if (ast.name in structDecls) LowType.Ptr(null)
         else when (ast.name) {
             "i32", "i64", "u8", "f32", "f64", "bool", "char" -> builtin(ast.name)
-            else -> LowPtr(null)
+            else -> LowType.Ptr(null)
         }
 
-        is PtrType -> LowPtr(fieldLowType(ast.inner))
-        is AddrType -> LowPtr(fieldLowType(ast.inner))
-        is SliceType -> LowPtr(fieldLowType(ast.inner))
-        is ArrayType -> LowPtr(fieldLowType(ast.inner))
-        is FunType, is ActType -> LowPtr(null)
-        is OrType -> LowPtr(null)
+        is PtrType -> LowType.Ptr(fieldLowType(ast.inner))
+        is AddrType -> LowType.Ptr(fieldLowType(ast.inner))
+        is SliceType -> LowType.Ptr(fieldLowType(ast.inner))
+        is ArrayType -> LowType.Ptr(fieldLowType(ast.inner))
+        is FunType, is ActType -> LowType.Ptr(null)
+        is OrType -> LowType.Ptr(null)
     }
 
     internal fun lowFieldType(ast: TypeAst): LowType =
@@ -649,14 +577,14 @@ class CoreToLow {
         SemaType.Char -> LowI32
         SemaType.F64 -> LowF64
         SemaType.Unit -> LowI32
-        SemaType.Str -> LowPtr(null)
-        SemaType.Name -> LowPtr(null)
-        SemaType.ArrayI32 -> LowPtr(LowI32)
-        is SemaType.Or -> LowResult(lowTypeOf(type.ok), lowTypeOf(type.err))
-        is SemaType.Fun, is SemaType.Mark, SemaType.Error -> LowPtr(null)
+        SemaType.Str -> LowType.Ptr(null)
+        SemaType.Name -> LowType.Ptr(null)
+        SemaType.ArrayI32 -> LowType.Ptr(LowI32)
+        is SemaType.Or -> LowType.Result(lowTypeOf(type.ok), lowTypeOf(type.err))
+        is SemaType.Fun, is SemaType.Mark, SemaType.Error -> LowType.Ptr(null)
         // flat variant（含表 enum）是行号；boxed 表示待定案。
-        is SemaType.Variant -> if (type.name in flatVariants) LowI32 else LowPtr(null)
-        is SemaType.Struct -> structTypes[type.name]?.let { LowPtr(it) } ?: LowPtr(null)
+        is SemaType.Variant -> if (type.name in flatVariants) LowI32 else LowType.Ptr(null)
+        is SemaType.Struct -> structTypes[type.name]?.let { LowType.Ptr(it) } ?: LowType.Ptr(null)
     }
 
     internal fun builtin(name: String): LowType = when (name) {
@@ -667,8 +595,8 @@ class CoreToLow {
         "f64" -> LowF64
         "bool" -> LowI1
         "char" -> LowI32
-        "string" -> LowPtr(null)
-        else -> LowPtr(null)
+        "string" -> LowType.Ptr(null)
+        else -> LowType.Ptr(null)
     }
 
 
@@ -703,5 +631,5 @@ internal class LambdaCtx(
     /** 非局部退出：env[0] 是目标帧 NlRet 指针，捕获从槽 1 起。 */
     val hasNl: Boolean = false,
     /** 目标帧的 NlRet 结构（GEP 寻址用）。 */
-    val nlType: LowStruct? = null,
+    val nlType: LowType.Struct? = null,
 )

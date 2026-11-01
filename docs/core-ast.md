@@ -73,7 +73,7 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 - `or e => right` 的 `e` 是 `owned=false` 的借用绑定；`or fail` 直接把左侧错误载荷交给 `CoreExitStmt(Fail)`，失败出口在 emitter 中统一处理局部返回和非局部帧。
 - `f() or g()` 的结果仍是 Result：ok 分支保留左侧 Result 的完整所有权，不拆出成功载荷。
 - `fail` 从表达式下降成带目标帧的 `CoreExitStmt(Fail)`；普通 `fail e`、ANF 产生的失败临时绑定以及 `return fail e` 都会在最终 Core 中变成失败出口。`CoreCheck` 会拒绝残留的 `CoreCatchExpr` / `CoreFailExpr`。
-- `return` / `leave` / `fail` 已统一为带 `CoreFrameRef` 的 `CoreExitStmt`，退出目标用符号帧而不是 `Return` / `Leave` 区分；更完整的分层说明见 [编译器分层](compiler-layers.md)。
+- `return` / `leave` / `fail` 已统一为带 `CoreFrame` 的 `CoreExitStmt`，退出目标用符号帧而不是 `Return` / `Leave` 区分；更完整的分层说明见 [编译器分层](compiler-layers.md)。
 
 `src/core/CoreLastUse.kt` 执行末次使用分析，把 move 位点写到 `CoreNameExpr.move`。`src/core/CoreFailOrder.kt` 执行失败回滚分析，填充 `CoreFunction.failPlanViolation`。`src/core/CoreUniq.kt` 最后执行唯一性数据流分析，填充 `CoreFunction.normal` / `unique` 的 `skip` 和 `uniqueCalls`。
 

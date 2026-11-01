@@ -1,6 +1,6 @@
 package lang
 
-import lang.core.*
+import lang.ast.core.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

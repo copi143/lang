@@ -1,10 +1,9 @@
 package lang
 
+
+import lang.ast.low.*
 import lang.low.CoreToLow
 import lang.low.LowCheck
-import lang.low.LowFunction
-import lang.low.LowRelease
-import lang.low.LowRetain
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -75,7 +74,7 @@ class LowOwnershipTest {
         ).single { it.name == "f" }
 
         // return 分支与正常路径各释放一次。
-        val returnBlocks = f.blocks.filter { it.terminator is lang.low.LowReturn }
+        val returnBlocks = f.blocks.filter { it.terminator is LowReturn }
         assertEquals(2, returnBlocks.size)
         returnBlocks.forEach { b ->
             assertTrue(
@@ -102,7 +101,7 @@ class LowOwnershipTest {
         val releaseIdx = insts.indexOfFirst { it is LowRelease }
         // 新值构造 -> 释放旧值 -> store 新值。
         assertTrue(releaseIdx > 0, "赋值应先释放旧值")
-        assertTrue(insts.drop(releaseIdx).any { it is lang.low.LowStore })
+        assertTrue(insts.drop(releaseIdx).any { it is LowStore })
     }
 
     @Test
@@ -117,7 +116,7 @@ class LowOwnershipTest {
         ).single { it.name == "main" }
 
         val insts = main.blocks.single().instructions
-        val callIdx = insts.indexOfFirst { it is lang.low.LowCall }
+        val callIdx = insts.indexOfFirst { it is LowCall }
         val releaseIdx = insts.indexOfFirst { it is LowRelease }
         assertTrue(callIdx in 0 until releaseIdx, "owned 临时实参在调用后释放")
     }
@@ -153,7 +152,8 @@ class LowOwnershipTest {
             """.trimIndent(),
         ).single { it.name == "get" }
 
-        val calls = f.blocks.flatMap { it.instructions }.filterIsInstance<lang.low.LowCall>().map { (it.callee as lang.low.LowFuncRef).name }
+        val calls =
+            f.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>().map { (it.callee as LowFuncRef).name }
         assertTrue("rt_new_record" in calls)
         assertTrue("rt_set_i32_field" in calls)
         assertTrue("rt_i32_field" in calls)
@@ -178,9 +178,10 @@ class LowOwnershipTest {
         val insts = f.blocks.flatMap { it.instructions }
         // b = a 值语义拷贝（retain），变异点 COW 并写回绑定槽。
         assertEquals(1, retains(f).size)
-        val cow = insts.filterIsInstance<lang.low.LowCow>().single()
-        assertTrue(insts.indexOf(cow) < insts.indexOfFirst { it is lang.low.LowCall && (it.callee as? lang.low.LowFuncRef)?.name == "rt_i32_put" })
-        assertTrue("rt_i32_put" in insts.filterIsInstance<lang.low.LowCall>().map { (it.callee as lang.low.LowFuncRef).name })
+        val cow = insts.filterIsInstance<LowCow>().single()
+        assertTrue(insts.indexOf(cow) < insts.indexOfFirst { it is LowCall && (it.callee as? LowFuncRef)?.name == "rt_i32_put" })
+        assertTrue(
+            "rt_i32_put" in insts.filterIsInstance<LowCall>().map { (it.callee as LowFuncRef).name })
     }
 
     @Test
@@ -216,7 +217,7 @@ class LowOwnershipTest {
         ).single { it.name == "f" }
 
         // a 唯一引用：CoreUniq 的 skip 命中，变异点不产生 COW。
-        assertTrue(f.blocks.flatMap { it.instructions }.none { it is lang.low.LowCow })
+        assertTrue(f.blocks.flatMap { it.instructions }.none { it is LowCow })
     }
 
     @Test
@@ -239,24 +240,23 @@ class LowOwnershipTest {
 
         val insts = f.blocks.flatMap { it.instructions }
         // 可失败函数的 var 对象参数：入口克隆（变异独立于调用方）。
-        assertTrue(insts.filterIsInstance<lang.low.LowClone>().isNotEmpty())
-        val returns = f.blocks.filter { it.terminator is lang.low.LowReturn }
+        assertTrue(insts.filterIsInstance<LowClone>().isNotEmpty())
+        val returns = f.blocks.filter { it.terminator is LowReturn }
 
         // 成功路径的提交模式：load 本地 -> load 调用方槽 -> release 旧值 -> store 写回。
         val committed = returns.single { b ->
             val rel = b.instructions.indexOfFirst { it is LowRelease }
-            rel >= 2 &&
-                b.instructions[rel - 1] is lang.low.LowLoad &&
-                b.instructions[rel - 2] is lang.low.LowLoad &&
-                b.instructions.drop(rel + 1).any { it is lang.low.LowStore }
+            rel >= 2 && b.instructions[rel - 1] is LowLoad && b.instructions[rel - 2] is LowLoad && b.instructions.drop(
+                rel + 1
+            ).any { it is LowStore }
         }
-        assertTrue(committed.terminator is lang.low.LowReturn)
+        assertTrue(committed.terminator is LowReturn)
 
         // 失败路径：release（归还克隆）后没有对调用方槽的写回（随后的 store 是 Result 构造）。
         val rolledBack = returns.single { b -> b !== committed }
         val rel = rolledBack.instructions.indexOfFirst { it is LowRelease }
         assertTrue(rel >= 0, "失败路径应归还克隆")
-        assertTrue(rolledBack.instructions.getOrNull(rel - 2) !is lang.low.LowLoad)
+        assertTrue(rolledBack.instructions.getOrNull(rel - 2) !is LowLoad)
     }
 
     @Test
@@ -275,13 +275,11 @@ class LowOwnershipTest {
             """.trimIndent(),
         ).single { it.name == "main" }
 
-        val call = main.blocks.flatMap { it.instructions }.filterIsInstance<lang.low.LowCall>()
-            .single { (it.callee as? lang.low.LowFuncRef)?.name == "setv" }
+        val call = main.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
+            .single { (it.callee as? LowFuncRef)?.name == "setv" }
         // inout 实参是绑定槽地址（alloca 结果），不是 load 出的数组指针。
         val arrArg = call.args[1]
-        val slotTemps = main.blocks.flatMap { it.instructions }
-            .filterIsInstance<lang.low.LowAlloca>()
-            .map { it.result }
+        val slotTemps = main.blocks.flatMap { it.instructions }.filterIsInstance<LowAlloca>().map { it.result }
         assertTrue(slotTemps.contains(arrArg), "var 实参应传槽地址")
     }
 }
