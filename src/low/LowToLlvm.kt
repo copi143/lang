@@ -58,7 +58,23 @@ class LowToLlvm(private val module: LowModule) {
 
     private fun emitGlobals() {
         for (g in module.globals) {
-            globalValues[g.name] = m.addCstringGlobal((g.init as LowConstString).value, g.name)
+            when (val init = g.init) {
+                is LowConstString ->
+                    globalValues[g.name] = m.addCstringGlobal(init.value, g.name)
+
+                is LowConstInt -> {
+                    val ty = lowType(g.type)
+                    globalValues[g.name] = m.addGlobal(g.name, ty, m.constInt(ty, init.value))
+                }
+
+                null -> {
+                    // 零初始化全局（如非局部退出的 pending 标记）。
+                    val ty = lowType(g.type)
+                    globalValues[g.name] = m.addGlobal(g.name, ty, m.constInt(ty, 0))
+                }
+
+                else -> error("LowToLlvm: 不支持的全局初始化 ${init::class.simpleName}")
+            }
         }
     }
 

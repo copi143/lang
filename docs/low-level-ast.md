@@ -51,6 +51,16 @@ inout / COW 链已根治（16/16 差分通过）：
 
 已知待办（审查记录）：`semaOfTypeAst` 与 Check.resolveType 的双轨类型解析（Ptr/Addr/Fun 形态不识别且静默降级）——长期应收敛到单一类型源；表列访问的 `LowSwitch` default 读未初始化槽（空表 / 非法行号防御）；`Builder.finish` 对未终结块的静默补全。
 
+非局部退出（P4 第一阶段，显式传播模型，与 emit 对齐）：
+
+- 程序含带非局部退出的 lambda 时生成模块级 `rt_nl_pending` 全局（i32 零初始化，其余程序零开销）；
+- 目标函数 entry 分配 NlRet 帧（`{pending: i32, value?}`，`LowStruct` + GEP 槽寻址）；
+- 闭包 env 前置 nl 槽（有非局部或嵌套传播时），创建点从当前函数帧或外层 lambda 的 env 注入目标帧指针，嵌套 lambda 沿 env 链逐层传递；
+- lambda 内 `return` / `fail`：按目标返回类型打包（Result 目标构造完整结果）写入 NlRet、置 pending，释放本地后按零值返回；
+- 每个直接 / 间接调用后的传播检查：pending 未置继续；本帧 NlRet 命中则清全局、按成功提交 inout、返回真实结果；否则归还 inout 引用、释放本地、按零值上抛。
+
+已验证：非局部 return / fail 穿透高阶调用、目标函数 var 参数按成功提交写回（与 `LlvmNonLocalExitTest` 同款期望）。`InlineLambda` pass（`ForceInline` 内联与块复制重写）属 P4 第二阶段。
+
 已知边界：
 
 - `CoreUniq` 的 uniqueCalls 调用特化未下降（skip 收敛后已不再需要它维持正确性，属优化项）。

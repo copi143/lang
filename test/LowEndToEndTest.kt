@@ -134,4 +134,101 @@ class LowEndToEndTest : LangTest() {
             ),
         )
     }
+
+    /** P4：非局部 return 穿透高阶调用返回目标函数。 */
+    @Test
+    fun nonLocalReturnViaLow() {
+        assertEquals(
+            "7\n-1\n",
+            runViaLow(
+                """
+                act each(xs: []i32, f: fun(i32) -> Unit) {
+                    var i = 0
+                    while i < len(xs) {
+                        f(xs[i])
+                        i = i + 1
+                    }
+                }
+                act find(xs: []i32, want: i32) -> i32 {
+                    each(xs, { n: i32 ->
+                        if n == want { return want }
+                    })
+                    return -1
+                }
+                fun mk() -> []i32 {
+                    var a = array(3)
+                    a[0] = 3
+                    a[1] = 7
+                    a[2] = 9
+                    return a
+                }
+                act main -> i32 {
+                    print(find(mk(), 7))
+                    print(find(mk(), 5))
+                    return 0
+                }
+                """.trimIndent(),
+                "nlr.lang",
+            ),
+        )
+    }
+
+    /** P4：非局部 fail 穿透（Result 打包语义与目标一致）。 */
+    @Test
+    fun nonLocalFailViaLow() {
+        assertEquals(
+            "3\n42\n",
+            runViaLow(
+                """
+                variant Err { boom }
+                act each(f: fun(i32) -> Unit, n: i32) {
+                    f(n)
+                }
+                act guard(n: i32) -> i32 or Err {
+                    each({ x: i32 ->
+                        if x > 10 { fail boom }
+                    }, n)
+                    return n
+                }
+                act main -> i32 {
+                    print(guard(3) or 42)
+                    print(guard(11) or 42)
+                    return 0
+                }
+                """.trimIndent(),
+                "nlf.lang",
+            ),
+        )
+    }
+
+    /** P4：非局部 return 穿透后目标函数按成功提交 var 写回并返回真实结果。 */
+    @Test
+    fun nonLocalReturnCommitsVarWritebackViaLow() {
+        assertEquals(
+            "11\n11\nb\n",
+            runViaLow(
+                """
+                struct Point { x: i32
+                    name: string }
+                variant Err { boom }
+                act run(f: act() -> Unit) -> Unit { f() }
+                act bump(var p: Point) -> i32 or Err {
+                    p.x = p.x + 10
+                    p.name = "b"
+                    val n = p.x
+                    run({ -> return n })
+                    return 0
+                }
+                act main -> i32 {
+                    var p = Point { x: 1, name: "a" }
+                    print(bump(p) or -1)
+                    print(p.x)
+                    print(p.name)
+                    return 0
+                }
+                """.trimIndent(),
+                "wb.lang",
+            ),
+        )
+    }
 }

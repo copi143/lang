@@ -63,6 +63,7 @@ import lang.core.CoreUnaryMinus
 import lang.core.CoreWhileStmt
 import lang.core.CoreZeroExpr
 import lang.core.ExitEffect
+import lang.core.CoreFrameRef
 import lang.core.FunctionFrame
 import lang.core.InlinePolicy
 import lang.core.LambdaFrame
@@ -107,6 +108,10 @@ class CoreToLow {
         val name: String,
         val retType: LowType?,
         val captureIndex: Map<String, Int>,
+        /** 非局部退出：env[0] 是目标帧 NlRet 指针，捕获从槽 1 起。 */
+        val hasNl: Boolean = false,
+        /** 目标帧的 NlRet 结构（GEP 寻址用）。 */
+        val nlType: LowStruct? = null,
     )
 
     private var tempId = 0
@@ -122,6 +127,41 @@ class CoreToLow {
 
     /** 表 enum 声明（列访问下降用）。 */
     private var enumTables: Map<String, EnumDecl> = emptyMap()
+
+    /** 程序中是否存在带非局部退出的 lambda（决定是否生成 pending 全局与调用点检查）。 */
+    private var programHasNl: Boolean = false
+
+    private fun programHasNonLocalExit(program: CoreProgram): Boolean =
+        program.functions.any { nlBlockHas(it.body) }
+
+    private fun nlBlockHas(b: CoreBlock): Boolean = b.stmts.any(::nlStmtHas)
+
+    private fun nlStmtHas(s: CoreStmt): Boolean = when (s) {
+        is CoreBindStmt -> nlExprHas(s.value)
+        is CoreAssignStmt -> nlExprHas(s.value)
+        is CoreMultiBranch -> s.branches.any { nlExprHas(it.cond) || nlBlockHas(it.block) } ||
+            s.elseBlock?.let(::nlBlockHas) == true
+
+        is CoreWhileStmt -> nlExprHas(s.cond) || nlBlockHas(s.body)
+        is CoreScopeStmt -> nlBlockHas(s.block)
+        is CoreExitStmt -> s.value?.let(::nlExprHas) == true
+        is CoreExprStmt -> nlExprHas(s.expr)
+        else -> false
+    }
+
+    private fun nlExprHas(e: CoreExpr): Boolean = when (e) {
+        is CoreLambdaExpr -> e.hasNonLocalExit || nlBlockHas(e.body) || e.tailExpr?.let(::nlExprHas) == true
+        is CoreBlockExpr -> nlBlockHas(e.block)
+        is CoreCallExpr -> nlExprHas(e.callee) || e.args.any(::nlExprHas)
+        is CoreBinaryExpr -> nlExprHas(e.left) || nlExprHas(e.right)
+        is CoreUnaryMinus -> nlExprHas(e.inner)
+        is CoreCastExpr -> nlExprHas(e.inner)
+        is CoreFieldExpr -> nlExprHas(e.receiver)
+        is CoreIndexExpr -> nlExprHas(e.receiver) || nlExprHas(e.index)
+        is CoreTagExpr -> nlExprHas(e.value)
+        is CorePayloadExpr -> nlExprHas(e.value)
+        else -> false
+    }
 
     /** boxed variant 的 rt 槽位数：有载荷 2（tag + payload），无载荷 1。 */
     private var variantSlotCount: Map<String, Int> = emptyMap()
@@ -145,6 +185,7 @@ class CoreToLow {
         adapterCounter = 0
         extraFns.clear()
         funByName = program.functions.associateBy { it.decl.name }
+        programHasNl = programHasNonLocalExit(program)
         flatVariants = program.flatVariants
         flatStructs = program.flat
         structDecls = program.decls.filterIsInstance<StructDecl>().associateBy { it.name }
@@ -171,8 +212,12 @@ class CoreToLow {
         }
         val sigs = program.functions.associate { it.decl.name to signature(it) }
         val functions = program.functions.map { lowerFunction(it, sigs) }
-        val globals = stringGlobals.map { (value, name) ->
+        val globals = mutableListOf<LowGlobal>()
+        globals += stringGlobals.map { (value, name) ->
             LowGlobal(name, LowPtr(null), LowConstString(value))
+        }
+        if (programHasNl) {
+            globals += LowGlobal("rt_nl_pending", LowI32, LowConstInt(0L, LowI32))
         }
         return LowModule(globals = globals, functions = functions + extraFns)
     }
@@ -210,9 +255,9 @@ class CoreToLow {
         private val builder = Builder(coreFun?.decl?.name ?: lambdaCtx!!.name)
         private lateinit var sig: Sig
 
-        /** 当前函数的返回类型（具名函数或 lambda）。 */
+        /** 当前函数的返回类型（具名函数或 lambda；lambda 的 Unit 返回就是 null）。 */
         private val currentRet: LowType?
-            get() = lambdaCtx?.retType ?: sig.ret
+            get() = if (lambdaCtx != null) lambdaCtx.retType else sig.ret
 
         /**
          * owned 绑定的作用域栈（对象与带载荷的 Result）；帧内按绑定序逆序释放。
@@ -222,6 +267,28 @@ class CoreToLow {
 
         /** var / mut 参数的回写计划登记（见外层 InoutParam）。 */
         private val inoutParams = mutableListOf<InoutParam>()
+
+        /**
+         * 本函数作为非局部退出目标时的 NlRet 帧（{pending, value?}，GEP 槽寻址）。
+         * 非局部 return 写入它并置模块 pending；调用点检查发现 pending 且本帧命中时消费。
+         */
+        private var currentNl: LowTemp? = null
+        private var currentNlType: LowStruct? = null
+
+        /** lambda 体内：从 env[0] 读到的目标帧指针（外层逐层传递）。 */
+        private var lambdaNl: LowValue? = null
+
+        private fun nlPtrFor(frameId: Int): LowValue? {
+            if (lambdaCtx != null) return lambdaNl
+            if (coreFun?.frameId == frameId) return currentNl
+            return null
+        }
+
+        /** NlRet 结构：槽 0 = pending(i32)，有返回值时槽 1 = 值。 */
+        private fun nlRetType(ret: LowType?): LowStruct = LowStruct(
+            "NlRet",
+            if (ret == null) listOf(LowI32) else listOf(LowI32, ret),
+        )
 
         fun run(sig: Sig): LowFunction {
             this.sig = sig
@@ -263,6 +330,7 @@ class CoreToLow {
                     builder.emit(LowStore(slot, LowParamRef(index, ty)))
                 }
             }
+            maybeAllocNlFrame()
             lowerBlock(coreFun.body)
             if (!builder.terminated()) {
                 // 隐式返回：void 函数没有显式 CoreExitStmt，inout 提交与释放在此收尾。
@@ -287,12 +355,19 @@ class CoreToLow {
                 lam.expr.params.map { (n, t) -> LowParam(n, lowTypeOf(t), Ownership.Borrowed) }
             builder.position(builder.newLabel("entry"))
             val env = LowParamRef(0, LowPtr(null))
+            val capBase = if (lam.hasNl) 1 else 0
+            if (lam.hasNl && lam.nlType != null) {
+                val nlTy = LowPtr(lam.nlType)
+                val nl = builder.temp(nlTy)
+                builder.emit(LowEnvLoad(nl, env, 0, nlTy))
+                lambdaNl = nl
+            }
             lam.expr.captures.forEachIndexed { i, cap ->
                 val ty = lowTypeOf(cap.type)
                 val local = builder.alloca(ty, cap.name)
                 slots[cap.name] = local
                 val v = builder.temp(ty)
-                builder.emit(LowEnvLoad(v, env, i, ty))
+                builder.emit(LowEnvLoad(v, env, i + capBase, ty))
                 builder.emit(LowStore(local, v))
             }
             lam.expr.params.forEachIndexed { i, (pname, pty) ->
@@ -822,6 +897,137 @@ class CoreToLow {
             builder.position(end)
         }
 
+        /** 本函数是某个 lambda 的非局部退出目标时，entry 分配 NlRet 帧并清零。 */
+        private fun maybeAllocNlFrame() {
+            if (coreFun == null || !programHasNl) return
+            val isTarget = nlTargets.contains(coreFun.frameId)
+            if (!isTarget) return
+            val ty = nlRetType(sig.ret)
+            val frame = builder.alloca(ty, "nl.frame")
+            val pendingPtr = builder.temp(LowPtr(LowI32))
+            builder.emit(LowGep(pendingPtr, frame, listOf(LowConstInt(0L, LowI32))))
+            builder.emit(LowStore(pendingPtr, LowConstInt(0L, LowI32)))
+            currentNl = frame
+            currentNlType = ty
+        }
+
+        /**
+         * 调用点传播检查（程序含非局部 lambda 时在每个直接 / 间接调用后）：
+         * pending 未置则继续；本帧命中（NlRet.pending=1）则消费并返回真实结果；
+         * 否则丢弃 var 写回、释放本地、返回零值继续上抛。
+         */
+        private fun propagationCheck() {
+            if (!programHasNl || builder.terminated()) return
+            val pendingGlobal = LowGlobalRef("rt_nl_pending", LowPtr(LowI32))
+            val cont = builder.newLabel("nl.cont")
+            val prop = builder.newLabel("nl.prop")
+            val pending = builder.temp(LowI32)
+            builder.emit(LowLoad(pending, pendingGlobal, LowI32))
+            val cond = builder.temp(LowI1)
+            builder.emit(LowCmp(cond, LowCmpPred.Ne, pending, LowConstInt(0L, LowI32)))
+            builder.terminate(LowCondBr(cond, prop, emptyList(), cont, emptyList()))
+
+            builder.position(prop)
+            val nl = currentNl
+            if (nl != null) {
+                val outerEnd = builder.newLabel("nl.outer")
+                val ownPendingPtr = builder.temp(LowPtr(LowI32))
+                builder.emit(LowGep(ownPendingPtr, nl, listOf(LowConstInt(0L, LowI32))))
+                val own = builder.temp(LowI32)
+                builder.emit(LowLoad(own, ownPendingPtr, LowI32))
+                val ownCond = builder.temp(LowI1)
+                builder.emit(LowCmp(ownCond, LowCmpPred.Ne, own, LowConstInt(0L, LowI32)))
+                val ownBB = builder.newLabel("nl.own")
+                builder.terminate(LowCondBr(ownCond, ownBB, emptyList(), outerEnd, emptyList()))
+
+                builder.position(ownBB)
+                // 消费：清全局 pending，按成功提交 inout，返回 NlRet 值。
+                builder.emit(LowStore(pendingGlobal, LowConstInt(0L, LowI32)))
+                commitInout(success = true)
+                releaseAllOwned()
+                val ret = currentRet
+                if (ret == null) {
+                    builder.terminate(LowReturn(null))
+                } else {
+                    val valuePtr = builder.temp(LowPtr(ret))
+                    builder.emit(LowGep(valuePtr, nl, listOf(LowConstInt(1L, LowI32))))
+                    val value = builder.temp(ret)
+                    builder.emit(LowLoad(value, valuePtr, ret))
+                    builder.terminate(LowReturn(value))
+                }
+
+                builder.position(outerEnd)
+                propagateReturn()
+            } else {
+                propagateReturn()
+            }
+            builder.position(cont)
+        }
+
+        /** 非局部出口正在展开当前帧：不提交 inout（归还引用）、释放本地、返回零值上抛。 */
+        private fun propagateReturn() {
+            for (p in inoutParams) {
+                val local = slots[p.name] ?: continue
+                val cur = builder.temp(p.ty)
+                builder.emit(LowLoad(cur, local, p.ty))
+                if (p.sema != null && isObj(p.sema)) release(cur, p.ty)
+            }
+            releaseAllOwned()
+            val ret = currentRet
+            builder.terminate(LowReturn(ret?.let { zeroValue(it) }))
+        }
+
+        /** 本程序中作为非局部退出目标的函数帧（lambda.exitTarget）。 */
+        private val nlTargets: Set<Int> by lazy {
+            if (!programHasNl) emptySet()
+            else collectNlTargets()
+        }
+
+        private fun collectNlTargets(): Set<Int> {
+            val targets = mutableSetOf<Int>()
+            val stmts = ArrayDeque<CoreStmt>()
+            val exprs = ArrayDeque<CoreExpr>()
+            fun pushBlock(b: CoreBlock) = b.stmts.forEach(stmts::addLast)
+            coreFun?.let { pushBlock(it.body) }
+            while (stmts.isNotEmpty() || exprs.isNotEmpty()) {
+                while (stmts.isNotEmpty()) {
+                    when (val s = stmts.removeLast()) {
+                        is CoreBindStmt -> exprs.addLast(s.value)
+                        is CoreAssignStmt -> exprs.addLast(s.value)
+                        is CoreMultiBranch -> {
+                            s.branches.forEach { exprs.addLast(it.cond); pushBlock(it.block) }
+                            s.elseBlock?.let(::pushBlock)
+                        }
+
+                        is CoreWhileStmt -> { exprs.addLast(s.cond); pushBlock(s.body) }
+                        is CoreScopeStmt -> pushBlock(s.block)
+                        is CoreExitStmt -> s.value?.let(exprs::addLast)
+                        is CoreExprStmt -> exprs.addLast(s.expr)
+                        else -> Unit
+                    }
+                }
+                while (exprs.isNotEmpty()) {
+                    when (val e = exprs.removeLast()) {
+                        is CoreLambdaExpr -> {
+                            e.exitTarget?.let { targets += it.frameId }
+                            pushBlock(e.body)
+                            e.tailExpr?.let(exprs::addLast)
+                        }
+
+                        is CoreBlockExpr -> pushBlock(e.block)
+                        is CoreCallExpr -> { exprs.addLast(e.callee); e.args.forEach(exprs::addLast) }
+                        is CoreBinaryExpr -> { exprs.addLast(e.left); exprs.addLast(e.right) }
+                        is CoreUnaryMinus -> exprs.addLast(e.inner)
+                        is CoreCastExpr -> exprs.addLast(e.inner)
+                        is CoreFieldExpr -> exprs.addLast(e.receiver)
+                        is CoreIndexExpr -> { exprs.addLast(e.receiver); exprs.addLast(e.index) }
+                        else -> Unit
+                    }
+                }
+            }
+            return targets
+        }
+
         /**
          * var / mut 参数的提交：提交时释放调用方槽旧值并把本地当前值转移过去；
          * 不提交（var 的失败路径）则归还本地副本的引用。mut 的修改总是提交。
@@ -851,7 +1057,7 @@ class CoreToLow {
             val isFunExit = target is FunctionFrame && coreFun != null && target.frameId == coreFun.frameId
             val isLambdaExit = target is LambdaFrame && lambdaCtx != null && target.frameId == lambdaCtx.expr.frameId
             if (!isFunExit && !isLambdaExit) {
-                error("CoreToLow: 暂不支持非局部退出（属 P4）")
+                return lowerNonLocalExit(stmt, target)
             }
             commitInout(stmt.effect == ExitEffect.Success)
             val value = stmt.value
@@ -893,20 +1099,39 @@ class CoreToLow {
          * 捕获快照进 env（对象 retain 一份，引用归 env），对象捕获配 drop 函数。
          */
         private fun lowerLambdaCreate(expr: CoreLambdaExpr): LV {
-            if (expr.hasNonLocalExit) {
-                error("CoreToLow: 带非局部退出的 lambda 属 P4")
+            // exitTarget 是无条件填充的元数据；真实标志是 hasNonLocalExit。
+            // 嵌套 lambda 的非局部 return 指向同一具名函数，需要沿 env 链传递 nl 槽。
+            val hasNl = expr.hasNonLocalExit || nlBlockHas(expr.body)
+            // 非局部退出要求目标帧指针可用：lambda 内取 env[0]（嵌套经外层 env 传递）。
+            val nlValue: LowValue? = if (hasNl) {
+                val target = expr.exitTarget
+                    ?: error("CoreToLow: 非局部 lambda 缺少目标帧")
+                nlPtrFor(target.frameId)
+                    ?: error("CoreToLow: 非局部退出的目标帧不可达（跨多层暂不支持）")
+            } else {
+                null
             }
             if (expr.inlinePolicy == InlinePolicy.ForceInline) {
                 error("CoreToLow: ForceInline 内联属 P4 InlineLambda")
             }
             val name = "lambda.${lambdaCounter++}"
             val retType = if (isVoidType(expr.inferredRetType)) null else lowTypeOf(expr.inferredRetType)
-            val ctx = LambdaCtx(expr, name, retType, expr.captures.mapIndexed { i, c -> c.name to i }.toMap())
+            val nlType = nlValue?.let { nlTypeForTarget(expr.exitTarget!!) }
+            val ctx = LambdaCtx(
+                expr, name, retType,
+                expr.captures.mapIndexed { i, c -> c.name to i }.toMap(),
+                hasNl = nlValue != null,
+                nlType = nlType,
+            )
             val body = FunctionLowering(coreFun = null, sigs = sigs, lambdaCtx = ctx).runLambda()
             extraFns += body
 
             // 捕获源读取（host 的本地槽；嵌套 lambda 的外层捕获已在 entry 入槽）。
-            val stores = expr.captures.map { cap ->
+            val stores = mutableListOf<LowCaptureStore>()
+            if (nlValue != null && nlType != null) {
+                stores += LowCaptureStore(nlValue, LowPtr(nlType), Ownership.Borrowed)
+            }
+            stores.addAll(expr.captures.map { cap ->
                 val sema = cap.type
                 val ty = lowTypeOf(sema)
                 val slot = slots[cap.name]
@@ -915,7 +1140,7 @@ class CoreToLow {
                 builder.emit(LowLoad(v, slot, ty))
                 if (isObj(sema)) retain(v, ty)
                 LowCaptureStore(v, ty, Ownership.Borrowed)
-            }
+            })
             val fnType = LowFunc(
                 listOf(LowPtr(null)) + expr.params.map { lowTypeOf(it.second) },
                 retType,
@@ -944,11 +1169,12 @@ class CoreToLow {
             val params = listOf(LowParam("env", LowPtr(null), Ownership.Borrowed))
             builder.position(builder.newLabel("entry"))
             val env = LowParamRef(0, LowPtr(null))
+            val capBase = if (lam.hasNl) 1 else 0
             lam.expr.captures.forEachIndexed { i, cap ->
                 if (isObj(cap.type)) {
                     val ty = lowTypeOf(cap.type)
                     val v = builder.temp(ty)
-                    builder.emit(LowEnvLoad(v, env, i, ty))
+                    builder.emit(LowEnvLoad(v, env, i + capBase, ty))
                     builder.emit(LowRelease(v, ty))
                 }
             }
@@ -1015,6 +1241,56 @@ class CoreToLow {
                 isClosureBody = false,
             )
         }
+        /** 目标函数的 NlRet 结构类型。 */
+        private fun nlTypeForTarget(target: FunctionFrame): LowStruct {
+            val targetDecl = funByName.entries.firstOrNull { it.value.frameId == target.frameId }?.value
+                ?: error("CoreToLow: 未知目标帧 ${target.frameId}")
+            return nlRetType(signature(targetDecl).ret)
+        }
+
+        /**
+         * 非局部 return / fail：写目标函数的 NlRet（值 + pending），置模块 pending，
+         * 释放本地后按零值返回，由各调用点的传播检查接力到目标帧。
+         */
+        private fun lowerNonLocalExit(stmt: CoreExitStmt, target: CoreFrameRef) {
+            val funTarget = target as? FunctionFrame
+                ?: error("CoreToLow: 暂不支持指向 lambda 帧的非局部退出")
+            val nl = nlPtrFor(funTarget.frameId)
+                ?: error("CoreToLow: 非局部退出的目标帧不可达")
+            // 目标函数的返回类型（Result 打包语义与目标一致）。
+            val targetDecl = funByName.entries.firstOrNull { it.value.frameId == funTarget.frameId }?.value
+                ?: error("CoreToLow: 未知目标帧 ${funTarget.frameId}")
+            val targetRet = signature(targetDecl).ret
+            val ok = stmt.effect == ExitEffect.Success
+            val value = stmt.value
+            if (targetRet != null) {
+                val lv = if (value == null || isVoidType(value.type)) null else lowerExpr(value)
+                val stored: LowValue = if (targetRet is LowResult) {
+                    if (ok && lv != null && lowTypeOf(value!!.type) == targetRet) lv.value
+                    else buildResult(targetRet, ok, lv, value?.type)
+                } else {
+                    lv?.value ?: zeroValue(targetRet)
+                }
+                val valuePtr = builder.temp(LowPtr(targetRet))
+                builder.emit(LowGep(valuePtr, nl, listOf(LowConstInt(1L, LowI32))))
+                builder.emit(LowStore(valuePtr, stored))
+            }
+            val pendingPtr = builder.temp(LowPtr(LowI32))
+            builder.emit(LowGep(pendingPtr, nl, listOf(LowConstInt(0L, LowI32))))
+            builder.emit(LowStore(pendingPtr, LowConstInt(1L, LowI32)))
+            builder.emit(LowStore(LowGlobalRef("rt_nl_pending", LowPtr(LowI32)), LowConstInt(1L, LowI32)))
+            // 本地不提交 inout，归还引用后按零值返回。
+            for (p in inoutParams) {
+                val local = slots[p.name] ?: continue
+                val cur = builder.temp(p.ty)
+                builder.emit(LowLoad(cur, local, p.ty))
+                if (p.sema != null && isObj(p.sema)) release(cur, p.ty)
+            }
+            releaseAllOwned()
+            val ret = currentRet
+            builder.terminate(LowReturn(ret?.let { zeroValue(it) }))
+        }
+
         /**
          * Result 构造。载荷按值语义接管（owned 转移 / borrow 的对象载荷 retain 一份）。
          */
@@ -1475,6 +1751,7 @@ class CoreToLow {
                     args = argVs.map { it.value },
                 ),
             )
+            propagationCheck()
             for ((v, sema) in argVs.zip(expr.args.map { it.type })) {
                 if (v.owned && !isVoidType(sema)) dropOwnedTemp(v, sema)
             }
@@ -1522,6 +1799,7 @@ class CoreToLow {
                     args = argValues,
                 ),
             )
+            propagationCheck()
             for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
             return LV(result ?: LowUnitValue, result != null)
         }
