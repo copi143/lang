@@ -8,6 +8,7 @@ import lang.ast.BindKind
 import lang.ast.LocalSymbol
 import lang.ast.BuiltinType
 import lang.ast.BuiltinSymbol
+import lang.ast.Color
 import lang.ast.ConstSymbol
 import lang.ast.EnumDecl
 import lang.ast.FunSymbol
@@ -95,6 +96,8 @@ class CoreToLow {
     /** var / mut 参数的回写计划：本地槽、调用方槽地址与提交策略。 */
     private class InoutParam(
         val name: String,
+        /** 登记时的本地槽（shadowed 绑定不得干扰写回）。 */
+        val localSlot: LowTemp,
         val callerAddr: LowValue,
         val ty: LowType,
         val sema: SemaType?,
@@ -319,6 +322,7 @@ class CoreToLow {
                     builder.emit(LowStore(local, v))
                     inoutParams += InoutParam(
                         name = param.name,
+                        localSlot = local,
                         callerAddr = callerAddr,
                         ty = ty,
                         sema = sema,
@@ -500,9 +504,19 @@ class CoreToLow {
             builder.emit(LowRelease(value, type))
         }
 
-        /** 绑定按值语义接管：owned 直接转移，borrow 拷贝一份（retain）。 */
+        /**
+         * 绑定按值语义接管：owned 直接转移，borrow 拷贝一份。
+         * 对象 retain；Result 聚合按值拷贝时 retain 有效载荷（对应释放时的分支 release）。
+         */
         private fun takeOwnership(v: LV, sema: SemaType): LowValue {
-            if (!v.owned && isObj(sema)) retain(v.value, lowTypeOf(sema))
+            if (!v.owned) {
+                val ty = lowTypeOf(sema)
+                if (isObj(sema)) {
+                    retain(v.value, ty)
+                } else if (sema is SemaType.Or && ty is LowResult) {
+                    retainResult(v.value, ty, sema)
+                }
+            }
             return v.value
         }
 
@@ -703,6 +717,7 @@ class CoreToLow {
                                 val old = builder.temp(ty)
                                 builder.emit(LowLoad(old, slot, ty))
                                 releaseResult(old, ty, sema)
+                                if (!v.owned) retainResult(v.value, ty, sema)
                                 builder.emit(LowStore(slot, v.value))
                             } else {
                                 builder.emit(LowStore(slot, v.value))
@@ -967,9 +982,8 @@ class CoreToLow {
         /** 非局部出口正在展开当前帧：不提交 inout（归还引用）、释放本地、返回零值上抛。 */
         private fun propagateReturn() {
             for (p in inoutParams) {
-                val local = slots[p.name] ?: continue
                 val cur = builder.temp(p.ty)
-                builder.emit(LowLoad(cur, local, p.ty))
+                builder.emit(LowLoad(cur, p.localSlot, p.ty))
                 if (p.sema != null && isObj(p.sema)) release(cur, p.ty)
             }
             releaseAllOwned()
@@ -1034,9 +1048,8 @@ class CoreToLow {
          */
         private fun commitInout(success: Boolean) {
             for (p in inoutParams) {
-                val local = slots.getValue(p.name)
                 val cur = builder.temp(p.ty)
-                builder.emit(LowLoad(cur, local, p.ty))
+                builder.emit(LowLoad(cur, p.localSlot, p.ty))
                 val commit = success || p.alwaysCommit
                 val obj = p.sema != null && isObj(p.sema!!)
                 if (commit) {
@@ -1281,9 +1294,8 @@ class CoreToLow {
             builder.emit(LowStore(LowGlobalRef("rt_nl_pending", LowPtr(LowI32)), LowConstInt(1L, LowI32)))
             // 本地不提交 inout，归还引用后按零值返回。
             for (p in inoutParams) {
-                val local = slots[p.name] ?: continue
                 val cur = builder.temp(p.ty)
-                builder.emit(LowLoad(cur, local, p.ty))
+                builder.emit(LowLoad(cur, p.localSlot, p.ty))
                 if (p.sema != null && isObj(p.sema)) release(cur, p.ty)
             }
             releaseAllOwned()
@@ -1533,6 +1545,20 @@ class CoreToLow {
             }
             is SliceType -> if (semaOfTypeAst(ast.inner) == SemaType.I32) SemaType.ArrayI32 else null
             is OrType -> SemaType.Or(semaOfTypeAst(ast.ok) ?: return null, semaOfTypeAst(ast.err) ?: return null)
+            is FunType -> SemaType.Fun(
+                ast.params.map { semaOfTypeAst(it) ?: return null },
+                ast.ret?.let { semaOfTypeAst(it) ?: return null } ?: SemaType.Unit,
+                Color.Fun,
+                immediate = ast.ret?.let { it is OrType } == true,
+            )
+
+            is ActType -> SemaType.Fun(
+                ast.params.map { semaOfTypeAst(it) ?: return null },
+                ast.ret?.let { semaOfTypeAst(it) ?: return null } ?: SemaType.Unit,
+                Color.Act,
+                immediate = ast.ret?.let { it is OrType } == true,
+            )
+
             else -> null
         }
 
@@ -1598,6 +1624,17 @@ class CoreToLow {
 
         private fun lowerBinary(expr: CoreBinaryExpr): LV = when (expr.op) {
             BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div -> {
+                if (expr.type == SemaType.Str) {
+                    // 字符串拼接（仅 +）。
+                    if (expr.op != BinOp.Add) error("CoreToLow: string 只支持 + 拼接")
+                    val a = lowerExpr(expr.left)
+                    val b = lowerExpr(expr.right)
+                    val t = builder.temp(objPtr)
+                    callRt(t, "rt_str_cat", rtFun(objPtr, objPtr, objPtr), listOf(a.value, b.value))
+                    if (a.owned) release(a.value, objPtr)
+                    if (b.owned) release(b.value, objPtr)
+                    return LV(t, true)
+                }
                 val type = lowTypeOf(expr.type)
                 val op = when (expr.op) {
                     BinOp.Add -> LowBinOp.Add

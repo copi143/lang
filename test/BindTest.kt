@@ -138,7 +138,7 @@ class BindTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val ir = Compiler().emitLlvm(src)
+        val ir = Compiler().emitLlvmViaCore(src)
         assertTrue("@rt_cow" !in ir.substringAfter("@fn_main"))
         assertEquals("1\n3\n", runProgram(src))
     }

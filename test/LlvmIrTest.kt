@@ -7,7 +7,7 @@ import kotlin.test.assertTrue
 
 /** LLVM IR 结构级回归：默认后端生成的关键约定。 */
 class LlvmIrTest {
-    private fun ir(src: String): String = LlvmTestSupport.emit(src)
+    private fun ir(src: String): String = Compiler().emitLlvmViaCore(src)
 
     @Test
     fun unitFunctionUsesVoidReturn() {
@@ -85,7 +85,7 @@ class LlvmIrTest {
         }
         check(files.isNotEmpty())
         for (file in files.sorted()) {
-            val out = LlvmTestSupport.emit(file.toFile().readText(), file.toString())
+            val out = Compiler().emitLlvmViaCore(file.toFile().readText(), file.toString())
             assertTrue("define " in out, "example ${file.fileName} 没有生成函数")
         }
     }

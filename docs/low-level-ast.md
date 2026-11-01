@@ -51,6 +51,17 @@ inout / COW 链已根治（16/16 差分通过）：
 
 已知待办（审查记录）：`semaOfTypeAst` 与 Check.resolveType 的双轨类型解析（Ptr/Addr/Fun 形态不识别且静默降级）——长期应收敛到单一类型源；表列访问的 `LowSwitch` default 读未初始化槽（空表 / 非法行号防御）；`Builder.finish` 对未终结块的静默补全。
 
+**切换默认后端的前置工作**（2026-11 试切暴露，51 项失败已修 18 项，剩余清单）：
+
+- 已修：float 算术分派（`fAdd` 族）、string `+` 拼接（`rt_str_cat`）、shadowed 绑定对 inout 写回的干扰（`InoutParam` 持槽引用）、函数值字段类型（`semaOfTypeAst` 补 `FunType`/`ActType`）、**Result 聚合按值拷贝的所有权**（绑定接管 `retainResult`，对应释放的分支 `releaseResult`——修复对象载荷双释放的 ASan UAF）；`LlvmIrTest` / `LayoutTest` / `BindTest` 中断言 Core 路径实现特性（IR 结构 / flat 布局 / cow 计数）的用例显式走 `emitLlvmViaCore`。
+- 剩余（约 34 项，按主题分组）：
+  - 数值提升：`u8`/`i64` 混合比较与 `print(u8)` 的宽度适配（比较前按提升类型 cast）；
+  - struct 内容相等：`==` 需按槽逐字段比较（mixed 的 obj 槽不能 memcmp 指针）；
+  - 嵌套 Result 的载荷所有权（`retainResult`/`releaseResult` 递归）与构造上下文（`CoreToLow: 暂不支持该 tag 读取` 的块值 scrutinee）；
+  - `UniquenessTest` / `WritebackTest` 的 cow / move 计数断言（大部分可迁 `emitLlvmViaCore`，行为断言需核对）；
+  - 4 个 ASan 场景（非局部清理、失败路径临时释放）待定位；
+  - `returningStoredErrorRollsBackAllVarParameters` 等回滚细节。
+
 非局部退出（P4 第一阶段，显式传播模型，与 emit 对齐）：
 
 - 程序含带非局部退出的 lambda 时生成模块级 `rt_nl_pending` 全局（i32 零初始化，其余程序零开销）；

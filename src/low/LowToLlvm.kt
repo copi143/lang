@@ -269,6 +269,17 @@ class LowToLlvm(private val module: LowModule) {
         private fun intBin(inst: LowBin): Long {
             val l = value(inst.left)
             val r = value(inst.right)
+            // 浮点操作数走浮点指令族（LowBinOp 不区分，按类型分派）。
+            val isFloat = lowType(typeOf(inst.left)) == m.f64
+            if (isFloat) {
+                return when (inst.op) {
+                    LowBinOp.Add -> m.fAdd(l, r, "bin")
+                    LowBinOp.Sub -> m.fSub(l, r, "bin")
+                    LowBinOp.Mul -> m.fMul(l, r, "bin")
+                    LowBinOp.SDiv, LowBinOp.UDiv -> m.fDiv(l, r, "bin")
+                    else -> error("LowToLlvm: 浮点不支持 ${inst.op}")
+                }
+            }
             return when (inst.op) {
                 LowBinOp.Add -> m.intAdd(l, r, "bin")
                 LowBinOp.Sub -> m.intSub(l, r, "bin")
