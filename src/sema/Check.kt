@@ -929,7 +929,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         }
         if (direct is FieldExpr) {
             // 成员调用仍是 UFCS 语法糖；函数值字段留待成员/字段调用规则明确。
-            val sym = lookup(direct.field, direct.span)
+            val sym = lookupQuiet(direct.field)
             if (sym is FunSymbol) {
                 return directCall(sym.name, sym, expr, listOf(direct.receiver) + expr.args, allowImmediate)
             }
@@ -942,8 +942,20 @@ class Check(private val diagnostics: DiagnosticBag) {
                 expr.args.forEach { expr(it) }
                 return SemaType.Error
             }
-            expr(direct.receiver)
+            val recvTy = expr(direct.receiver)
             expr.args.forEach { expr(it) }
+            // f 不是全局名字：区分“字段是函数值但不支持成员调用”与“真的未定义”，
+            // 避免对存在的 struct 字段误报“未定义的名字”。
+            val fieldSema = (recvTy as? SemaType.Struct)
+                ?.let { structs[it.name] }?.fields?.find { f -> f.name == direct.field }?.sema
+            if (fieldSema is SemaType.Fun) {
+                diagnostics.error(
+                    Category.Unimplemented, expr.span,
+                    "函数值字段的调用尚未实现：请先把 ${direct.field} 取出绑定再调用",
+                )
+                return SemaType.Error
+            }
+            diagnostics.error(Category.Name, direct.span, "未定义的名字 ${direct.field}")
             return SemaType.Error
         }
         val calleeTy = expr(expr.callee)

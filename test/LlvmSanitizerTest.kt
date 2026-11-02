@@ -263,6 +263,57 @@ class LlvmSanitizerTest {
         "hi\n2\nyo\nhi\nhi\n",
     )
 
+    /** 闭包作为一等对象的所有权链：var 别名与覆写、failable 的 inout 克隆（曾 double-free env）、struct fun 字段的 COW 与析构。 */
+    @Test
+    fun closureOwnershipIsCleanUnderAsan() {
+        runs(
+            """
+            variant Err { bad }
+            fun pick(var g: fun (i32) -> i32, x: i32) -> i32 or Err {
+                if x < 0 { fail bad }
+                return g(x)
+            }
+            act main -> i32 {
+                val k = 5
+                var g = { x: i32 -> x + k }
+                var h = g
+                h = { x: i32 -> x * k }
+                print(h(5))
+                print(pick(g, 3) or -1)
+                val r = wrap pick(g, -1)
+                print(r or -2)
+                print(g(1))
+                return 0
+            }
+            """.trimIndent(),
+            "25\n8\n-2\n6\n",
+        )
+    }
+
+    @Test
+    fun closureFieldStructCowAndDropIsCleanUnderAsan() = runs(
+        """
+        struct Box { f: fun (i32) -> i32 n: i32 }
+        act main -> i32 {
+            val k = 5
+            val g = { x: i32 -> x + k }
+            val b = Box { f: g, n: 1 }
+            var c = b
+            c.n = 2
+            print(b.n)
+            print(c.n)
+            var i = 0
+            while i < 3 {
+                val d = Box { f: g, n: i }
+                print(d.n)
+                i = i + 1
+            }
+            return 0
+        }
+        """.trimIndent(),
+        "1\n2\n0\n1\n2\n",
+    )
+
     private fun requireSanitizerToolchain() {
         assumeTrue(commandExists("opt"), "需要 `opt` 执行 LLVM AddressSanitizer pass")
         assumeTrue(commandExists("clang"), "需要 `clang` 编译插桩后的 IR")

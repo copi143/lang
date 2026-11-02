@@ -48,10 +48,8 @@ internal fun CoreToLow.FunctionLowering.dropOwnedTemp(v: LV, sema: SemaType) {
     if (ty is LowType.Result && sema is SemaType.Or) {
         releaseResult(v.value, ty, sema)
     } else if (isObj(sema)) {
+        // 闭包（SemaType.Fun）也是 rt 堆对象，RT_CLOSURE 的 free 自带 env 回收。
         release(v.value, ty)
-    } else if (sema is SemaType.Fun) {
-        // 闭包是 rt 堆对象（RT_CLOSURE 的 free 自带 env 回收）。
-        release(v.value, LowType.Ptr(null))
     }
 }
 

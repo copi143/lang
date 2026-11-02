@@ -49,7 +49,7 @@ inout / COW 链已根治（16/16 差分通过）：
 - match 载荷等借用绑定（`owned=false`）不再接管引用；
 - 死代码清理：`lowerLValueAddr` 删除；具名函数的 adapter 闭包按函数名缓存；UFCS 与直调合并为 `lowerNamedCall`。
 
-已知待办（审查记录）：表列访问的 `LowSwitch` default 读未初始化槽（空表 / 非法行号防御）；`Builder.finish` 对未终结块的静默补全。
+已知待办（审查记录）：（2026-11 正确性加固后清空：表列访问的 `LowSwitch` default 改为写零值的防御块；`Builder.finish` 保留 Unit 返回的隐式 return（合法语义），非 Unit 返回的未终结块直接断言失败。）
 
 切换默认后端（2026-11）：清零切换清单（51 项缺口全部修复）后，`emitLlvm` 默认走 Low 路径（Core -> CoreToLow -> LowCheck -> LowToLlvm），全量测试（含 examples 差分、ASan）在 Low 路径下通过。旧 emitter（LlvmEmitter，约 2900 行）与 `emitLlvmViaCore` 已删除（2026-11）：断言旧路径 flat 布局 / cow 计数的 IR 用例随之移除（行为断言保留），`LlvmSupport`（LLVM C API 封装）由 LowToLlvm 继续共用。清零过程中修复的缺口：数值提升（u8/i64 比较与 print）、struct 逐槽内容相等、mark 参数 ABI 擦除（签名与实参双侧过滤）、UFCS 内建（recv.len() 等）、块值尾值接管（borrow 出块前持引用）、return 存储结果按实际 tag 决定 var 写回（err 回滚）、buildResult 对嵌套 Result 载荷的递归接管与透传/非透传出口的接管-释放顺序（UAF）、块级名字作用域（or arm 绑定遮蔽外层）、for-in 循环帧被 break 连锁释放后的误弹外层帧（UAF）、闭包字段类型与临时释放（isObj 补 Fun）。
 
@@ -82,7 +82,9 @@ P4 复审补丁（2026-11，消除"写得快"留下的四处缺口）：
 
 ASan 验证：非局部 return 局部对象（borrow 透传）、非局部 fail 回滚（含闭包 env 回收）双场景干净。
 
-已知取舍（与 emit 一致）：传播路径丢弃中间帧 var 写回（含 mut）；别名闭包槽与 struct 内 fun 字段的释放不在 `isObj` 体系内（泄漏不崩，`isObj(Fun)` 全链路覆盖待做）。
+已知取舍（与 emit 一致）：传播路径丢弃中间帧 var 写回（含 mut）。`isObj(Fun)` 全链路已覆盖（2026-11 验证：var 别名槽、failable inout 克隆、struct fun 字段的 COW 与析构在 LSan 下零泄漏；顺带修复 `rt_clone` 对 `RT_CLOSURE` 的 memcpy 克隆共享裸 env 导致的 double-free——闭包不可变，克隆即 retain 共享）。
+
+正确性加固（2026-11）：`rt_clone` 对 `RT_CLOSURE` 改为 retain 共享（memcpy 克隆曾使两个闭包共享裸 env，任一 free 连带 free env，闭包作 failable var 参数即 double-free——ASan 定位，回归测试 `closureOwnershipIsCleanUnderAsan`）；表列访问 `LowSwitch` default 增加写零值防御块（行号不匹配不再读未初始化槽）；`Builder.finish` 区分 Unit（隐式 return 是合法自然结束）与非 Unit（断言失败，消灭静默补 unreachable）；struct 函数值字段调用给出定向 Unimplemented 诊断（此前误报“未定义的名字”）。
 
 简洁性重构（2026-11，纯重构零行为变化）：非局部元数据改为程序级单遍扫描（`NlScan`：any / targets / needsSlot 三表，替代 nlHas 家族 + 每函数 lazy 的 `collectNlTargets`，消 O(N²)，节点覆盖一处维护）；rt 签名集中一张 `rtSigs` 表（`callRt` 按名查表，替代 30 处内联 `rtFun(...)`，与 rt.c 原型对照维护，print / `rt_new_i32_array` 一并统一）；inout 归并提取 `releaseInoutLocalRefs()`；常用常量 `zeroI32` / `oneI32` / `nlPendingGlobal` 共享。行数持平（集中化的表抵消散删），结构性收益：新 Core 节点只需在 `NlScan` 一处补扫描、rt 新函数只加一行表项。
 

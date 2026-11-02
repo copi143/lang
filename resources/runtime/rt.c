@@ -124,6 +124,13 @@ void rt_set_slot_i32(Obj *o, int32_t i, int32_t v) {
 }
 
 Obj *rt_clone(Obj *o) {
+    /* 闭包不可变（payload 只含 fn/env/drop）：克隆即共享，retain 原对象。
+       memcpy 克隆会让两个闭包共享裸 env 指针，任一 free 都连带 free env，
+       造成 double-free。 */
+    if (o->flags == RT_CLOSURE) {
+        o->rc++;
+        return o;
+    }
     Obj *n = rt_alloc(o->type_id, o->payload_size, o->flags);
     memcpy(n->payload, o->payload, (size_t)o->payload_size);
     if (o->flags == RT_REFS) {

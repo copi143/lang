@@ -414,7 +414,13 @@ class CoreToLow {
         fun finish(ret: LowType?) {
             for (block in blocks.values) {
                 if (block.terminator == null) {
-                    block.terminator = if (ret == null) LowReturn(null) else LowUnreachable
+                    // Unit 返回的函数体可自然结束（如 while 是尾语句），隐式补 return。
+                    // 非 Unit 返回的块未终结属 lowering bug（全量测试已验证不存在），
+                    // 直接断言失败而非静默补 unreachable。
+                    check(ret == null) {
+                        "CoreToLow: 函数 $functionName 的块 ${block.label} 未终结（非 Unit 返回应有显式出口）"
+                    }
+                    block.terminator = LowReturn(null)
                 }
             }
             if (blocks.isEmpty()) {
@@ -428,7 +434,7 @@ class CoreToLow {
                 label = block.label,
                 params = emptyList(),
                 instructions = block.instructions.toList(),
-                terminator = block.terminator ?: LowUnreachable,
+                terminator = block.terminator!!,
             )
         }
     }
