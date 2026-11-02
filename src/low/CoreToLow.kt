@@ -145,6 +145,7 @@ class CoreToLow {
         structDecls = program.decls.filterIsInstance<StructDecl>().associateBy { it.name }
         variantDecls = program.decls.filterIsInstance<VariantTypeDecl>().associateBy { it.name }
         enumTables = program.decls.filterIsInstance<EnumDecl>().associateBy { it.name }
+        markNames = program.decls.filterIsInstance<MarkDecl>().map { it.name }.toSet()
         // struct 与 variant 共享 rt 类型 id 空间（按声明顺序编号）。
         structIds = buildMap {
             var id = 0
@@ -176,8 +177,16 @@ class CoreToLow {
         return LowModule(globals = globals, functions = functions + extraFns)
     }
 
+    private var markNames: Set<String> = emptySet()
+
+    private fun isMarkType(ast: TypeAst): Boolean = when (ast) {
+        is ParenType -> isMarkType(ast.inner)
+        is NamedType -> ast.name in markNames
+        else -> false
+    }
+
     internal fun signature(coreFun: CoreFunction): Sig = Sig(
-        params = coreFun.decl.params.map { param ->
+        params = coreFun.decl.params.filterNot { isMarkType(it.type) }.map { param ->
             val ty = lowTypeOf(param.type)
             // var / mut 参数传绑定槽地址（inout ABI：本地副本 + 条件回写）。
             val effective = if (param.kind == BindKind.Var || param.kind == BindKind.Mut) LowType.Ptr(ty) else ty
@@ -241,7 +250,7 @@ class CoreToLow {
             this.sig = sig
             builder.position(builder.newLabel("entry"))
             coreFun!!.decl.params.forEachIndexed { index, param ->
-                if (isVoidType(param.type)) return@forEachIndexed
+                if (isVoidType(param.type) || isMarkType(param.type)) return@forEachIndexed
                 val ty = lowTypeOf(param.type)
                 if (param.kind == BindKind.Var || param.kind == BindKind.Mut) {
                     // inout：参数是调用方槽地址。可失败函数的 var 对象参数入口克隆

@@ -18,7 +18,9 @@ internal fun CoreToLow.FunctionLowering.lowerBlock(block: CoreBlock) {
         if (builder.terminated()) break
         lowerStmt(stmt)
     }
-    if (!builder.terminated()) {
+    // 自己的帧仍在才由此处释放：break 的连锁释放可能已把本帧（连同更深的）弹掉，
+    // 此时绝不能弹外层帧（否则循环体每轮误释放外层绑定）。
+    if (!builder.terminated() && ownedScopes.size == depth + 1) {
         releaseFrame()
     }
     // 栈平衡：退出 / break 路径可能已释放并弹出更深的帧。
@@ -276,36 +278,62 @@ internal fun CoreToLow.FunctionLowering.lowerExit(stmt: CoreExitStmt) {
     if (!isFunExit && !isLambdaExit) {
         return lowerNonLocalExit(stmt, target)
     }
-    commitInout(stmt.effect == ExitEffect.Success)
     val value = stmt.value
     val resultType = currentRet as? LowType.Result
     if (resultType != null) {
         val lv = if (value == null || ctx.isVoidType(value.type)) null else lowerExpr(value)
-        // `return g()` 且 g 也返回同类型 Result 时，直接返回已有 Result。
+        // `return g()` 且 g 也返回同类型 Result 时，直接返回已有 Result；
+        // 此时 var 写回按 Result 实际 tag 决定（err 回滚），不是按语句效果。
         if (stmt.effect == ExitEffect.Success && lv != null && ctx.lowTypeOf(value!!.type) == resultType) {
             val orTy = value.type as? SemaType.Or
             if (!lv.owned && orTy != null) retainResult(lv.value, resultType, orTy)
+            // 无 inout 参数时写回是空操作：保持直接返回（无 tag 拆装的透传形态）。
+            if (inoutParams.isEmpty()) {
+                releaseAllOwned()
+                builder.terminate(LowReturn(lv.value))
+                return
+            }
+            val addr = addressOf(lv.value, resultType)
+            val tagPtr = builder.temp(LowType.Ptr(LowI32))
+            builder.emit(LowGep(tagPtr, addr, listOf(ctx.zeroI32)))
+            val tag = builder.temp(LowI32)
+            builder.emit(LowLoad(tag, tagPtr, LowI32))
+            val cond = builder.temp(LowI1)
+            builder.emit(LowCmp(cond, LowCmpPred.Eq, tag, ctx.oneI32))
+            val okBB = builder.newLabel("exit.res.ok")
+            val errBB = builder.newLabel("exit.res.err")
+            builder.terminate(LowCondBr(cond, okBB, emptyList(), errBB, emptyList()))
+            builder.position(okBB)
+            commitInout(success = true)
             releaseAllOwned()
             builder.terminate(LowReturn(lv.value))
-        } else {
-            val ok = stmt.effect == ExitEffect.Success
-            val payloadSema = if (value != null && !ctx.isVoidType(value.type)) value.type else null
-            val result = buildResult(resultType, ok, lv, payloadSema)
+            builder.position(errBB)
+            commitInout(success = false)
             releaseAllOwned()
-            builder.terminate(LowReturn(result))
+            builder.terminate(LowReturn(lv.value))
+            return
         }
+        val ok = stmt.effect == ExitEffect.Success
+        val payloadSema = if (value != null && !ctx.isVoidType(value.type)) value.type else null
+        // 顺序：先接管（buildResult 对 borrow 载荷 retain）再释放本地帧，否则载荷 rc 归零。
+        commitInout(ok)
+        val result = buildResult(resultType, ok, lv, payloadSema)
+        releaseAllOwned()
+        builder.terminate(LowReturn(result))
         return
     }
     if (stmt.effect != ExitEffect.Success) {
         error("CoreToLow: 非 Result 函数不能 fail")
     }
     if (value == null || ctx.isVoidType(value.type)) {
+        commitInout(success = true)
         releaseAllOwned()
         builder.terminate(LowReturn(null))
     } else {
         val lv = lowerExpr(value)
         // 返回 borrow 的对象值时拷贝一份；owned（move / 构造 / 调用）直接转移。
         if (!lv.owned && isObj(value.type)) retain(lv.value, ctx.lowTypeOf(value.type))
+        commitInout(success = true)
         releaseAllOwned()
         builder.terminate(LowReturn(lv.value))
     }

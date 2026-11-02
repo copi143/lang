@@ -21,6 +21,7 @@ import lang.ast.low.*
 internal fun CoreToLow.FunctionLowering.isObj(type: SemaType): Boolean = when (type) {
     SemaType.Str, SemaType.ArrayI32 -> true
     is SemaType.Struct -> true
+    is SemaType.Fun -> true // 闭包是 rt 堆对象（RT_CLOSURE 的 free 自带 env 回收）
     is SemaType.Variant -> type.name !in ctx.flatVariants
     is SemaType.Or -> false
     else -> false
@@ -93,7 +94,7 @@ internal fun CoreToLow.FunctionLowering.releaseFrame() {
 
 /** 释放 Result 的有效载荷分支；纯标量载荷的 Result 无所有权动作。 */
 internal fun CoreToLow.FunctionLowering.releaseResult(value: LowValue, type: LowType.Result, sema: SemaType.Or) {
-    if (!isObj(sema.ok) && !isObj(sema.err)) return
+    if (!hasOwnedCell(sema)) return
     val addr = addressOf(value, type)
     val tagPtr = builder.temp(LowType.Ptr(LowI32))
     builder.emit(LowGep(tagPtr, addr, listOf(ctx.zeroI32)))
@@ -126,6 +127,34 @@ internal fun CoreToLow.FunctionLowering.releaseResultByTag(
 }
 
 
+/** Result 槽是否携带引用语义（对象或嵌套 Result）。 */
+internal fun CoreToLow.FunctionLowering.hasOwnedCell(sema: SemaType.Or): Boolean =
+    isObj(sema.ok) || isObj(sema.err) || sema.ok is SemaType.Or || sema.err is SemaType.Or
+
+/** 释放一个 Result 槽：对象直接释放；嵌套 Result 按 tag 递归释放有效分支。 */
+internal fun CoreToLow.FunctionLowering.releaseOwnedCell(
+    addr: LowValue,
+    cellType: LowType,
+    cellSema: SemaType,
+    index: Long,
+) {
+    if (isObj(cellSema)) {
+        releaseCell(addr, cellType, index)
+    } else if (cellSema is SemaType.Or && cellType is LowType.Result) {
+        val (ptr, v) = loadCell(addr, cellType, index)
+        releaseResultByTag(ptr, cellType, cellSema, tagOf(ptr, cellType))
+    }
+}
+
+/** 读 Result 聚合地址的 tag。 */
+internal fun CoreToLow.FunctionLowering.tagOf(addr: LowValue, type: LowType.Result): LowValue {
+    val tagPtr = builder.temp(LowType.Ptr(LowI32))
+    builder.emit(LowGep(tagPtr, addr, listOf(ctx.zeroI32)))
+    val tag = builder.temp(LowI32)
+    builder.emit(LowLoad(tag, tagPtr, LowI32))
+    return tag
+}
+
 internal fun CoreToLow.FunctionLowering.releaseCell(addr: LowValue, cellType: LowType, index: Long) {
     val ptr = builder.temp(LowType.Ptr(cellType))
     builder.emit(LowGep(ptr, addr, listOf(LowConstInt(index, LowI32))))
@@ -135,9 +164,25 @@ internal fun CoreToLow.FunctionLowering.releaseCell(addr: LowValue, cellType: Lo
 }
 
 
+/** retain 一个 Result 槽：对象直接 retain；嵌套 Result 递归。 */
+internal fun CoreToLow.FunctionLowering.retainOwnedCell(
+    addr: LowValue,
+    cellType: LowType,
+    cellSema: SemaType,
+    index: Long,
+) {
+    if (isObj(cellSema)) {
+        val (ptr, v) = loadCell(addr, cellType, index)
+        retain(v, cellType)
+    } else if (cellSema is SemaType.Or && cellType is LowType.Result) {
+        val (ptr, v) = loadCell(addr, cellType, index)
+        retainResult(v, cellType, cellSema)
+    }
+}
+
 /** 拷贝 Result：retain 有效载荷分支（透传返回等场景）。 */
 internal fun CoreToLow.FunctionLowering.retainResult(value: LowValue, type: LowType.Result, sema: SemaType.Or) {
-    if (!isObj(sema.ok) && !isObj(sema.err)) return
+    if (!hasOwnedCell(sema)) return
     val addr = addressOf(value, type)
     val tagPtr = builder.temp(LowType.Ptr(LowI32))
     builder.emit(LowGep(tagPtr, addr, listOf(ctx.zeroI32)))
@@ -150,16 +195,10 @@ internal fun CoreToLow.FunctionLowering.retainResult(value: LowValue, type: LowT
     val endBB = builder.newLabel("res.ret.end")
     builder.terminate(LowCondBr(condT, okBB, emptyList(), errBB, emptyList()))
     builder.position(okBB)
-    if (isObj(sema.ok)) {
-        val (ptr, v) = loadCell(addr, type.ok, 1L)
-        retain(v, type.ok)
-    }
+    retainOwnedCell(addr, type.ok, sema.ok, 1L)
     builder.terminate(LowBr(endBB, emptyList()))
     builder.position(errBB)
-    if (isObj(sema.err)) {
-        val (ptr, v) = loadCell(addr, type.err, 2L)
-        retain(v, type.err)
-    }
+    retainOwnedCell(addr, type.err, sema.err, 2L)
     builder.terminate(LowBr(endBB, emptyList()))
     builder.position(endBB)
 }

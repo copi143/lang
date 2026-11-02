@@ -8,16 +8,24 @@ package lang.low
 
 import lang.ast.low.*
 import lang.ast.SemaType
+import lang.ast.core.*
 import lang.ast.core.CoreCallExpr
 
 /** 内建下降：按实参类型分派到运行时函数；`rt_*` 的声明由 LowToLlvm 负责。 */
-internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, expr: CoreCallExpr): LV {
-    val args = expr.args
+internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<CoreExpr>): LV {
     when (name) {
         "print" -> {
             val arg = args.single()
             val lowered = lowerExpr(arg)
-            callRt(null, printTarget(arg.type), listOf(lowered.value))
+            // u8 实参按无符号零扩展到 i32(rt_print_i32 的 ABI)。
+            val value = if (arg.type == SemaType.U8 && lowered.value is LowValue) {
+                val wide = builder.temp(LowI32)
+                builder.emit(LowCast(wide, lowered.value, LowI32, LowCastKind.ZExt))
+                wide
+            } else {
+                lowered.value
+            }
+            callRt(null, printTarget(arg.type), listOf(value))
             if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
             return LV(LowUnitValue, false)
         }

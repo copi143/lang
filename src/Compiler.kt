@@ -64,7 +64,7 @@ class Compiler {
 
     /** 默认发射路径（当前仍为直接消费 Core 的 emitter；Low 路径对齐后切换）。 */
     fun emitLlvm(source: String, fileName: String = "<src>"): String {
-        return emitLlvmViaCore(source, fileName)
+        return emitLlvmViaLow(source, fileName)
     }
 
     /** 对照路径：直接消费 Core 的旧 emitter（差分测试与 IR 结构测试使用）。 */
