@@ -942,28 +942,19 @@ class Check(private val diagnostics: DiagnosticBag) {
                 expr.args.forEach { expr(it) }
                 return SemaType.Error
             }
-            val recvTy = expr(direct.receiver)
+            // f 不是全局名字：receiver.f(…) 的 f 可能是函数值字段（闭包），
+            // 按函数值调用；否则维持“未定义的名字”。
+            val calleeTy = expr(direct)
             expr.args.forEach { expr(it) }
-            // f 不是全局名字：区分“字段是函数值但不支持成员调用”与“真的未定义”，
-            // 避免对存在的 struct 字段误报“未定义的名字”。
-            val fieldSema = (recvTy as? SemaType.Struct)
-                ?.let { structs[it.name] }?.fields?.find { f -> f.name == direct.field }?.sema
-            if (fieldSema is SemaType.Fun) {
-                diagnostics.error(
-                    Category.Unimplemented, expr.span,
-                    "函数值字段的调用尚未实现：请先把 ${direct.field} 取出绑定再调用",
-                )
-                return SemaType.Error
+            if (calleeTy is SemaType.Fun) {
+                return functionValueCall(expr, calleeTy, expr.args, allowImmediate)
             }
-            diagnostics.error(Category.Name, direct.span, "未定义的名字 ${direct.field}")
+            if (calleeTy != SemaType.Error) {
+                diagnostics.error(Category.Name, expr.span, "${direct.field} 不是函数")
+            }
             return SemaType.Error
         }
         val calleeTy = expr(expr.callee)
-        if (unwrapGroup(expr.callee) is LambdaExpr) {
-            diagnostics.error(Category.Unimplemented, expr.span, "lambda 不能直接调用，请先绑定名字")
-            expr.args.forEach { expr(it) }
-            return SemaType.Error
-        }
         if (calleeTy is SemaType.Fun) return functionValueCall(expr, calleeTy, expr.args, allowImmediate)
         diagnostics.error(Category.Syntax, expr.span, "只能调用函数、函数值或 receiver.f(…)")
         expr.args.forEach { expr(it) }

@@ -84,6 +84,8 @@ ASan 验证：非局部 return 局部对象（borrow 透传）、非局部 fail 
 
 已知取舍（与 emit 一致）：传播路径丢弃中间帧 var 写回（含 mut）。`isObj(Fun)` 全链路已覆盖（2026-11 验证：var 别名槽、failable inout 克隆、struct fun 字段的 COW 与析构在 LSan 下零泄漏；顺带修复 `rt_clone` 对 `RT_CLOSURE` 的 memcpy 克隆共享裸 env 导致的 double-free——闭包不可变，克隆即 retain 共享）。
 
+函数值调用补全（2026-11）：lambda 字面量直接调用（`{ x: i32 -> x + k }(5)`，含 `f(1)(2)` 链式）与函数值字段调用（`b.f(3)`：UFCS 全局函数优先，未命中时读字段闭包间接调用）在 Check 放行——lowering 的函数值调用路径（`lowerExpr(callee)` 拆包 `rt_closure_fn`/`rt_closure_env` 后 `LowCallIndirect`）与 ANF 的 callee 原子化本就支持任意 callee 形态，两处拦截只在 Check。带非局部退出的 lambda 字面量直接调用仍被“不安全位置”检查拦截（callee 位 `safePosition=false`）。
+
 正确性加固（2026-11）：`rt_clone` 对 `RT_CLOSURE` 改为 retain 共享（memcpy 克隆曾使两个闭包共享裸 env，任一 free 连带 free env，闭包作 failable var 参数即 double-free——ASan 定位，回归测试 `closureOwnershipIsCleanUnderAsan`）；表列访问 `LowSwitch` default 增加写零值防御块（行号不匹配不再读未初始化槽）；`Builder.finish` 区分 Unit（隐式 return 是合法自然结束）与非 Unit（断言失败，消灭静默补 unreachable）；struct 函数值字段调用给出定向 Unimplemented 诊断（此前误报“未定义的名字”）。
 
 简洁性重构（2026-11，纯重构零行为变化）：非局部元数据改为程序级单遍扫描（`NlScan`：any / targets / needsSlot 三表，替代 nlHas 家族 + 每函数 lazy 的 `collectNlTargets`，消 O(N²)，节点覆盖一处维护）；rt 签名集中一张 `rtSigs` 表（`callRt` 按名查表，替代 30 处内联 `rtFun(...)`，与 rt.c 原型对照维护，print / `rt_new_i32_array` 一并统一）；inout 归并提取 `releaseInoutLocalRefs()`；常用常量 `zeroI32` / `oneI32` / `nlPendingGlobal` 共享。行数持平（集中化的表抵消散删），结构性收益：新 Core 节点只需在 `NlScan` 一处补扫描、rt 新函数只加一行表项。

@@ -345,10 +345,68 @@ class LambdaTest : LangTest() {
     }
 
     @Test
-    fun lambdaCannotBeCalledImmediately() {
+    fun lambdaCalledImmediatelyReturnsValue() {
+        runs(
+            "act main -> i32 { val r = { -> 1 }() print(r) return 0 }",
+            "1\n",
+        )
+    }
+
+    @Test
+    fun immediateLambdaCallWithCaptureAndParams() {
+        runs(
+            """
+            act main -> i32 {
+                val k = 10
+                print({ x: i32 -> x + k }(5))
+                print({ x: i32, y: i32 -> x * y }(3, 4))
+                print({ -> { z: i32 -> z * 2 } }()(7))
+                return 0
+            }
+            """.trimIndent(),
+            "15\n12\n14\n",
+        )
+    }
+
+    @Test
+    fun functionValueFieldCallSupportsRebindAndCow() {
+        runs(
+            """
+            struct Box { f: fun (i32) -> i32 n: i32 }
+            fun call(b: Box, x: i32) -> i32 { return b.f(x) }
+            act main -> i32 {
+                val k = 5
+                val b = Box { f: { y: i32 -> y + k }, n: 1 }
+                print(b.f(3))
+                var c = b
+                c.f = { y: i32 -> y * k }
+                print(c.f(3))
+                print(b.f(3))
+                print(call(b, 10))
+                print(call(c, 10))
+                return 0
+            }
+            """.trimIndent(),
+            "8\n15\n8\n15\n50\n",
+        )
+    }
+
+    @Test
+    fun callingNonFunctionFieldIsRejected() {
+        assertDiagnostic(
+            """
+            struct Box { n: i32 }
+            act main -> i32 { val b = Box { n: 1 } print(b.n(3)) return 0 }
+            """.trimIndent(),
+            "n 不是函数",
+        )
+    }
+
+    @Test
+    fun nonLocalExitLambdaCannotBeCalledImmediately() {
         val d = assertDiagnostic(
-            "act main -> i32 { val r = { -> 1 }() return 0 }",
-            "lambda 不能直接调用",
+            "act main -> i32 { { -> return 5 }() return 0 }",
+            "带非局部 return/fail 的 lambda",
         )
         assertEquals(Category.Unimplemented, d.category)
     }

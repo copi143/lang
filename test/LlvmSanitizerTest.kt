@@ -314,6 +314,26 @@ class LlvmSanitizerTest {
         "1\n2\n0\n1\n2\n",
     )
 
+    /** 立即调用的 lambda（用后即释）与函数值字段调用（borrow 期间 receiver 存活）在循环中也无泄漏。 */
+    @Test
+    fun immediateLambdaCallAndFieldCallAreCleanUnderAsan() = runs(
+        """
+        struct Box { f: fun (i32) -> i32 }
+        act main -> i32 {
+            var i = 0
+            while i < 4 {
+                val k = i
+                print({ x: i32 -> x + k }(10))
+                val b = Box { f: { x: i32 -> x * k } }
+                print(b.f(3))
+                i = i + 1
+            }
+            return 0
+        }
+        """.trimIndent(),
+        "10\n0\n11\n3\n12\n6\n13\n9\n",
+    )
+
     private fun requireSanitizerToolchain() {
         assumeTrue(commandExists("opt"), "需要 `opt` 执行 LLVM AddressSanitizer pass")
         assumeTrue(commandExists("clang"), "需要 `clang` 编译插桩后的 IR")
