@@ -358,8 +358,14 @@ internal fun CoreToLow.FunctionLowering.buildResult(
     }
 
     val payloadType = if (ok) type.ok else type.err
-    if (payload != null && payloadSema != null && !payload.owned && isObj(payloadSema)) {
-        retain(payload.value, payloadType)
+    if (payload != null && payloadSema != null && !payload.owned) {
+        // 对象载荷 retain；嵌套 Result 载荷按其 tag 递归 retain（否则 anf 临时
+        // 释放后聚合槽内的引用悬垂）。
+        if (isObj(payloadSema)) {
+            retain(payload.value, payloadType)
+        } else if (payloadSema is SemaType.Or && payloadType is LowType.Result) {
+            retainResult(payload.value, payloadType, payloadSema)
+        }
     }
     if (ok) {
         cell(1L, type.ok, payload?.value)

@@ -62,12 +62,12 @@ class Compiler {
         return core
     }
 
-    /** 默认发射路径（当前仍为直接消费 Core 的 emitter；Low 路径对齐后切换）。 */
+    /** 默认发射路径：Core -> Low（LowCheck 校验）-> LowToLlvm。 */
     fun emitLlvm(source: String, fileName: String = "<src>"): String {
         return emitLlvmViaLow(source, fileName)
     }
 
-    /** 对照路径：直接消费 Core 的旧 emitter（差分测试与 IR 结构测试使用）。 */
+    /** 旧对照路径：直接消费 Core 的 emitter（差分期间使用；切换后将随旧路径退役）。 */
     fun emitLlvmViaCore(source: String, fileName: String = "<src>"): String {
         return LlvmEmitter(lowerToCore(source, fileName)).emit()
     }

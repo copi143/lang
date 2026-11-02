@@ -11,11 +11,12 @@ import lang.ast.SemaType
 import lang.ast.core.*
 import lang.ast.low.*
 
-internal fun CoreToLow.FunctionLowering.lowerBlock(block: CoreBlock) {
+internal fun CoreToLow.FunctionLowering.lowerBlock(block: CoreBlock, scoped: Boolean = true) {
     val depth = ownedScopes.size
     // 块级名字作用域：块内同名绑定（如 or e => e 的 arm 绑定遮蔽外层 e）
-    // 不得外泄，退出块时恢复外层可见性。
-    val savedSlots = HashMap(slots)
+    // 不得外泄，退出块时恢复外层可见性。tailExpr 与 lambda body 同域的调用方
+    // 传 scoped=false（tail 引用 body 内的 anf 临时）。
+    val savedSlots = if (scoped) HashMap(slots) else null
     ownedScopes.addLast(mutableListOf())
     for (stmt in block.stmts) {
         if (builder.terminated()) break
@@ -28,8 +29,10 @@ internal fun CoreToLow.FunctionLowering.lowerBlock(block: CoreBlock) {
     }
     // 栈平衡：退出 / break 路径可能已释放并弹出更深的帧。
     while (ownedScopes.size > depth) ownedScopes.removeLast()
-    slots.clear()
-    slots.putAll(savedSlots)
+    if (savedSlots != null) {
+        slots.clear()
+        slots.putAll(savedSlots)
+    }
 }
 
 

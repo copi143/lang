@@ -51,7 +51,7 @@ inout / COW 链已根治（16/16 差分通过）：
 
 已知待办（审查记录）：`semaOfTypeAst` 与 Check.resolveType 的双轨类型解析（Ptr/Addr/Fun 形态不识别且静默降级）——长期应收敛到单一类型源；表列访问的 `LowSwitch` default 读未初始化槽（空表 / 非法行号防御）；`Builder.finish` 对未终结块的静默补全。
 
-**切换默认后端的前置工作**（2026-11 试切暴露，51 项失败已修 18 项，剩余清单）：
+切换默认后端（2026-11）：清零切换清单（51 项缺口全部修复）后，`emitLlvm` 默认走 Low 路径（Core -> CoreToLow -> LowCheck -> LowToLlvm），全量测试（含 examples 差分、ASan）在 Low 路径下通过。`emitLlvmViaCore` 保留为对照，旧 emitter（LlvmEmitter，约 2900 行）待删除——测试中约 13 处 `ViaCore` 锚定（IR 结构 / flat 布局 / cow 计数断言）随之处置。清零过程中修复的缺口：数值提升（u8/i64 比较与 print）、struct 逐槽内容相等、mark 参数 ABI 擦除（签名与实参双侧过滤）、UFCS 内建（recv.len() 等）、块值尾值接管（borrow 出块前持引用）、return 存储结果按实际 tag 决定 var 写回（err 回滚）、buildResult 对嵌套 Result 载荷的递归接管与透传/非透传出口的接管-释放顺序（UAF）、块级名字作用域（or arm 绑定遮蔽外层）、for-in 循环帧被 break 连锁释放后的误弹外层帧（UAF）、闭包字段类型与临时释放（isObj 补 Fun）。
 
 - 已修：float 算术分派（`fAdd` 族）、string `+` 拼接（`rt_str_cat`）、shadowed 绑定对 inout 写回的干扰（`InoutParam` 持槽引用）、函数值字段类型（`semaOfTypeAst` 补 `FunType`/`ActType`）、**Result 聚合按值拷贝的所有权**（绑定接管 `retainResult`，对应释放的分支 `releaseResult`——修复对象载荷双释放的 ASan UAF）；`LlvmIrTest` / `LayoutTest` / `BindTest` 中断言 Core 路径实现特性（IR 结构 / flat 布局 / cow 计数）的用例显式走 `emitLlvmViaCore`。
 - 剩余（约 34 项，按主题分组）：

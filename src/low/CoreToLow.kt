@@ -333,7 +333,7 @@ class CoreToLow {
                 slots[pname] = slot
                 builder.emit(LowStore(slot, LowParamRef(i + 1, ty)))
             }
-            lowerBlock(lam.expr.body)
+            lowerBlock(lam.expr.body, scoped = false)
             if (!builder.terminated()) {
                 val tail = lam.expr.tailExpr
                 var v: LV? = null
