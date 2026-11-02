@@ -26,7 +26,7 @@ Source
   -> CoreFailOrder（Core 上的失败回滚分析）
   -> CoreUniq（Core 上的唯一性数据流分析）
   -> CoreCheck（内部不变量）
-  -> LlvmEmitter（LLVM IR）
+  -> CoreToLow -> LowToLlvm（LLVM IR）
 ```
 
 ## 当前去糖边界

@@ -154,7 +154,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 
 ## 实现备注
 
-- 后端是直接生成 LLVM IR 的 `LlvmEmitter`。函数值表示为运行时 `RT_CLOSURE` 对象：统一 ABI 的函数指针、堆环境指针与 env 释放函数；每个 lambda 编译成一个独立函数。
+- 后端是 `CoreToLow -> LowToLlvm`。函数值表示为运行时 `RT_CLOSURE` 对象：统一 ABI 的函数指针、堆环境指针与 env 释放函数；每个 lambda 编译成一个独立函数。
 - 捕获按符号身份去重，环境持有所捕获 `val` 的引用计数；嵌套 lambda 的捕获沿外层 lambda 逐层传递。捕获在构造点按读取处理并禁止 move，`CoreUniq` 将捕获绑定标记为共享。
 - 具名函数值通过生成的适配器转换成同一 `(void* env, params...)` ABI。带 `var`/`mut` 参数或带 `mark` 的函数不能作为值。
 - LLVM 后端的非局部出口使用目标函数栈上的 `NlRet` 帧和模块内 pending 标记；调用点检查后沿调用链返回零值，目标帧消费真实结果并完成清理与写回。C 实验性对照后端仍使用堆上的 `NlRet`（`jmp_buf` 加返回值）和 `longjmp`，其清理限制见“已知限制”。

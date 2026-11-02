@@ -10,13 +10,6 @@ import kotlin.test.assertEquals
  * 全部 examples 已对齐。
  */
 class LowEndToEndTest : LangTest() {
-    private val diffable = listOf(
-        "caesar.lang", "chars.lang", "cow.lang", "infix.lang", "list.lang",
-        "mut.lang", "pal.lang", "rich.lang", "rpn.lang", "search.lang",
-        "sieve.lang", "sort.lang", "stack.lang", "status.lang", "vm.lang",
-        "walk.lang",
-    )
-
     private fun runViaLow(src: String, fileName: String): String {
         val ir = Compiler().emitLlvmViaLow(src, fileName)
         val dir = Files.createTempDirectory("low-e2e")
@@ -39,18 +32,6 @@ class LowEndToEndTest : LangTest() {
         } finally {
             dir.toFile().deleteRecursively()
         }
-    }
-
-    private fun diff(name: String) {
-        val file = Path.of("examples", name).toFile()
-        val expected = runProgram(file.readText(), file.path)
-        val actual = runViaLow(file.readText(), file.path)
-        assertEquals(expected, actual, name)
-    }
-
-    @Test
-    fun examplesMatchBetweenEmitters() {
-        for (name in diffable) diff(name)
     }
 
     @Test

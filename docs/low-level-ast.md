@@ -51,7 +51,7 @@ inout / COW 链已根治（16/16 差分通过）：
 
 已知待办（审查记录）：`semaOfTypeAst` 与 Check.resolveType 的双轨类型解析（Ptr/Addr/Fun 形态不识别且静默降级）——长期应收敛到单一类型源；表列访问的 `LowSwitch` default 读未初始化槽（空表 / 非法行号防御）；`Builder.finish` 对未终结块的静默补全。
 
-切换默认后端（2026-11）：清零切换清单（51 项缺口全部修复）后，`emitLlvm` 默认走 Low 路径（Core -> CoreToLow -> LowCheck -> LowToLlvm），全量测试（含 examples 差分、ASan）在 Low 路径下通过。`emitLlvmViaCore` 保留为对照，旧 emitter（LlvmEmitter，约 2900 行）待删除——测试中约 13 处 `ViaCore` 锚定（IR 结构 / flat 布局 / cow 计数断言）随之处置。清零过程中修复的缺口：数值提升（u8/i64 比较与 print）、struct 逐槽内容相等、mark 参数 ABI 擦除（签名与实参双侧过滤）、UFCS 内建（recv.len() 等）、块值尾值接管（borrow 出块前持引用）、return 存储结果按实际 tag 决定 var 写回（err 回滚）、buildResult 对嵌套 Result 载荷的递归接管与透传/非透传出口的接管-释放顺序（UAF）、块级名字作用域（or arm 绑定遮蔽外层）、for-in 循环帧被 break 连锁释放后的误弹外层帧（UAF）、闭包字段类型与临时释放（isObj 补 Fun）。
+切换默认后端（2026-11）：清零切换清单（51 项缺口全部修复）后，`emitLlvm` 默认走 Low 路径（Core -> CoreToLow -> LowCheck -> LowToLlvm），全量测试（含 examples 差分、ASan）在 Low 路径下通过。旧 emitter（LlvmEmitter，约 2900 行）与 `emitLlvmViaCore` 已删除（2026-11）：断言旧路径 flat 布局 / cow 计数的 IR 用例随之移除（行为断言保留），`LlvmSupport`（LLVM C API 封装）由 LowToLlvm 继续共用。清零过程中修复的缺口：数值提升（u8/i64 比较与 print）、struct 逐槽内容相等、mark 参数 ABI 擦除（签名与实参双侧过滤）、UFCS 内建（recv.len() 等）、块值尾值接管（borrow 出块前持引用）、return 存储结果按实际 tag 决定 var 写回（err 回滚）、buildResult 对嵌套 Result 载荷的递归接管与透传/非透传出口的接管-释放顺序（UAF）、块级名字作用域（or arm 绑定遮蔽外层）、for-in 循环帧被 break 连锁释放后的误弹外层帧（UAF）、闭包字段类型与临时释放（isObj 补 Fun）。
 
 - 已修：float 算术分派（`fAdd` 族）、string `+` 拼接（`rt_str_cat`）、shadowed 绑定对 inout 写回的干扰（`InoutParam` 持槽引用）、函数值字段类型（`semaOfTypeAst` 补 `FunType`/`ActType`）、**Result 聚合按值拷贝的所有权**（绑定接管 `retainResult`，对应释放的分支 `releaseResult`——修复对象载荷双释放的 ASan UAF）；`LlvmIrTest` / `LayoutTest` / `BindTest` 中断言 Core 路径实现特性（IR 结构 / flat 布局 / cow 计数）的用例显式走 `emitLlvmViaCore`。
 - 剩余（约 34 项，按主题分组）：
@@ -86,7 +86,7 @@ ASan 验证：非局部 return 局部对象（borrow 透传）、非局部 fail 
 
 简洁性重构（2026-11，纯重构零行为变化）：非局部元数据改为程序级单遍扫描（`NlScan`：any / targets / needsSlot 三表，替代 nlHas 家族 + 每函数 lazy 的 `collectNlTargets`，消 O(N²)，节点覆盖一处维护）；rt 签名集中一张 `rtSigs` 表（`callRt` 按名查表，替代 30 处内联 `rtFun(...)`，与 rt.c 原型对照维护，print / `rt_new_i32_array` 一并统一）；inout 归并提取 `releaseInoutLocalRefs()`；常用常量 `zeroI32` / `oneI32` / `nlPendingGlobal` 共享。行数持平（集中化的表抵消散删），结构性收益：新 Core 节点只需在 `NlScan` 一处补扫描、rt 新函数只加一行表项。
 
-Core 遍历的单一事实源（2026-11）：`src/core/CoreWalk.kt` 开放递归基类承载"节点 → 子节点"结构（求值顺序、含 LValue、已降级节点防御性访问）。已迁移：`CoreToLow.NlScan`、`CoreCheck`（152→91 行）、`LlvmEmitter.RefWalker`（105→8 行）。新增 Core 节点只改 `CoreWalk` 一处；新的分析 pass 应继承它，override 感兴趣的节点。不适用：变换 pass（Anf / LowerIf / LowerMatch / LowerCatch / LowerFor / FlattenBranches / Desugar，重建节点）与顺序敏感分析（`CoreFailOrder` 的顺序合并、`CoreLastUse` 的作用域解析、`CoreUniq`）；`LlvmEmitter.collectNode`（lambda 提升的业务逻辑与遍历交织）。
+Core 遍历的单一事实源（2026-11）：`src/core/CoreWalk.kt` 开放递归基类承载"节点 → 子节点"结构（求值顺序、含 LValue、已降级节点防御性访问）。已迁移：`CoreToLow.NlScan`、`CoreCheck`（152→91 行）、旧 emitter 的 RefWalker（105→8 行，已随其删除）。新增 Core 节点只改 `CoreWalk` 一处；新的分析 pass 应继承它，override 感兴趣的节点。不适用：变换 pass（Anf / LowerIf / LowerMatch / LowerCatch / LowerFor / FlattenBranches / Desugar，重建节点）与顺序敏感分析（`CoreFailOrder` 的顺序合并、`CoreLastUse` 的作用域解析、`CoreUniq`）；`LlvmEmitter.collectNode`（lambda 提升的业务逻辑与遍历交织）。
 
 `lang.ast` 的复用面分离（2026-11）：`Ast.kt` 拆为 `Ast.kt`（纯前端节点，仅 parse 构造 / Check / Desugar 消费，52 个声明）与 `Shared.kt`（去糖之后仍被 Core 及后端持有的词汇与声明，37 个：Color / BindKind / BinOp、TypeAst 族、SemaType、Symbol 族、FunDecl / StructDecl / variant / 表 enum / mark 声明族）。同包零 import 搅动。`Shared.kt` 是受控共享面——Core 化（`CoreFunction.decl` 摆脱前端 `FunDecl`、`semaOfTypeAst` 双轨收敛）完成前的债务清单就集中在这一个文件。
 

@@ -44,12 +44,12 @@ build/install/lang/bin/langc examples/caesar.lang -o caesar
 | `lang.ast.low` | Low AST 节点(接近 LLVM IR) | `LowAst.kt` |
 | `lang.core` | Core 上的 pass:去糖 / 规范化 / 分析 | `Desugar.kt`, `Anf.kt`, `CoreLastUse.kt`, `CoreWalk.kt`(遍历基类) |
 | `lang.low` | Core→Low 下降与 Low→LLVM 翻译 | `CoreToLow.kt`(入口与骨架), `LowerExpr.kt` 等(按职责的扩展文件) |
-| `lang.emit` | 直接消费 Core 的旧 LLVM 发射器(差分对照,将退役) | `LlvmEmitter.kt` |
+| `lang.emit` | LLVM C API 封装(LowToLlvm 共用) | `LlvmSupport.kt` |
 | `resources/runtime` | C 运行时(引用计数 / 字符串 / 数组) | `rt.c` |
 
 一段源码的旅程:`parse → sema → Desugar → LowerFor → Anf → LowerIf/Match/Catch → 分析
-(LastUse/FailOrder/Uniq)→ CoreCheck` 得到 Core;然后两条路:
-`LlvmEmitter`(旧)或 `CoreToLow → LowCheck → LowToLlvm`(新)。两条路对全部 examples 做输出差分。
+(LastUse/FailOrder/Uniq)→ CoreCheck` 得到 Core;然后 `CoreToLow → LowCheck → LowToLlvm`
+生成 LLVM IR。(历史上曾以双路径输出差分验证,差分完成后旧 emitter 已删除。)
 
 ## 文档
 

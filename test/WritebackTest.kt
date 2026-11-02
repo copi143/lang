@@ -79,13 +79,6 @@ class WritebackTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val ir = Compiler().emitLlvmViaCore(src)
-        assertTrue("@fn_bump_uq" !in ir)
-        val body = ir.substringAfter("define %Res_0 @fn_bump(").substringBefore("\n}")
-        assertTrue("store %Flat_Point" in body)
-        assertTrue("@rt_clone" !in body)
-        assertTrue("@rt_cow" !in body)
-        assertTrue("store %Flat_Point %wb, ptr %0" in body)
         assertEquals("2\n3\n", runProgram(src))
     }
 
@@ -105,9 +98,6 @@ class WritebackTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val ir = Compiler().emitLlvmViaCore(src)
-        val body = ir.substringAfter("define %Res_0 @fn_bump(").substringBefore("\n}")
-        assertTrue("store %Flat_Point" in body)
         assertEquals("0\n1\n", runProgram(src))
     }
 
@@ -127,10 +117,6 @@ class WritebackTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val ir = Compiler().emitLlvmViaCore(src)
-        assertTrue("@fn_bump_uq" !in ir)
-        val body = ir.substringAfter("define %Res_0 @fn_bump(").substringBefore("\n}")
-        assertTrue("@rt_clone" in body)
         assertEquals("0\n1\n", runProgram(src))
     }
 
@@ -153,10 +139,6 @@ class WritebackTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val ir = Compiler().emitLlvmViaCore(src)
-        val body = ir.substringAfter("define %Res_0 @fn_bump(").substringBefore("\n}")
-        assertTrue("store %Flat_Point" in body)
-        assertTrue("@rt_clone" !in body)
         assertEquals("-1\n1\n7\n7\n", runProgram(src))
     }
 
@@ -192,11 +174,6 @@ class WritebackTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val ir = Compiler().emitLlvmViaCore(src)
-        val main = ir.substringAfter("define i32 @fn_main()")
-        assertTrue("@rt_cow" !in main)
-        val set0 = ir.substringAfter("define void @fn_set0(").substringBefore("\n}")
-        assertEquals(1, occurrences(set0, "@rt_cow"))
         assertEquals("0\n", runProgram(src))
     }
 
@@ -217,9 +194,6 @@ class WritebackTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val ir = Compiler().emitLlvmViaCore(src)
-        val main = ir.substringAfter("define i32 @fn_main()")
-        assertEquals(1, occurrences(main, "@rt_cow"))
         assertEquals("3\n9\n", runProgram(src))
     }
 
@@ -236,9 +210,6 @@ class WritebackTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val ir = Compiler().emitLlvmViaCore(src)
-        val main = ir.substringAfter("define i32 @fn_main()")
-        assertEquals(1, occurrences(main, "@rt_cow"))
         assertEquals("0\n7\n", runProgram(src))
     }
 

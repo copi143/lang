@@ -7,16 +7,6 @@ import kotlin.test.assertTrue
 /** 值布局：flat struct/variant 的拆箱条件与 LLVM IR 证据。 */
 class LayoutTest : LangTest() {
     @Test
-    fun primitivesAreUnboxed() {
-        val ir = Compiler().emitLlvmViaCore(java.io.File("examples/cow.lang").readText())
-        assertTrue("rt_box_i32" !in ir)
-        assertTrue("@rt_cow" in ir)
-        assertTrue("i32" in ir)
-        val main = ir.substringAfter("define i32 @fn_main()").substringBefore("\n}")
-        assertTrue("@rt_release" !in main)
-    }
-
-    @Test
     fun flatStructHasNoRuntimeCalls() {
         val src = """
             struct Point { x: i32 y: i32 }
@@ -32,15 +22,6 @@ class LayoutTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val ir = Compiler().emitLlvmViaCore(src)
-        assertTrue("%Flat_Point = type { i32, i32 }" in ir)
-        val main = ir.substringAfter("define i32 @fn_main()").substringBefore("\n}")
-        assertTrue("@rt_new_record" !in main)
-        val move = ir.substringAfter("define void @fn_move(").substringBefore("\n}")
-        assertTrue("@rt_retain" !in move)
-        assertTrue("@rt_clone" !in move)
-        assertTrue("@rt_cow" !in move)
-        assertTrue("store %Flat_Point" in move)
         assertEquals("13\n11\n", runProgram(src))
     }
 
@@ -61,37 +42,7 @@ class LayoutTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val ir = Compiler().emitLlvmViaCore(src)
-        assertTrue("%Flat_Point" in ir)
-        assertTrue("%Res_" in ir)
         assertEquals("6\n9\n", runProgram(src))
-    }
-
-    @Test
-    fun nestedStructStaysBoxed() {
-        val src = """
-            struct Inner { x: i32 }
-            struct Outer { i: Inner y: i32 }
-            act main() -> i32 {
-                return 0
-            }
-        """.trimIndent()
-        val ir = Compiler().emitLlvmViaCore(src)
-        assertTrue("%Flat_Inner" !in ir)
-        assertTrue("%Flat_Outer" !in ir)
-    }
-
-    @Test
-    fun mutTouchedStructStaysBoxed() {
-        val src = """
-            struct Point { x: i32 y: i32 }
-            act main() -> i32 {
-                mut a = Point { x: 1, y: 2 }
-                return 0
-            }
-        """.trimIndent()
-        val ir = Compiler().emitLlvmViaCore(src)
-        assertTrue("%Flat_Point" !in ir)
     }
 
     @Test
@@ -104,8 +55,6 @@ class LayoutTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val ir = Compiler().emitLlvmViaCore(src)
-        assertTrue("%Flat_Big" !in ir)
         assertEquals("9\n", runProgram(src))
     }
 
@@ -143,9 +92,6 @@ class LayoutTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val ir = Compiler().emitLlvmViaCore(src)
-        assertTrue("@fn_apply(i32" in ir)
-        assertTrue("@rt_new_record" !in ir.substringAfter("define %Res_0 @fn_apply").substringBefore("\n}"))
         assertEquals("11\n9\n", runProgram(src))
     }
 
@@ -165,8 +111,6 @@ class LayoutTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        val ir = Compiler().emitLlvmViaCore(src)
-        assertTrue("@rt_new_record" in ir)
         assertEquals("42\n0\n", runProgram(src))
     }
 

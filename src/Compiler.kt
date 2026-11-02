@@ -4,7 +4,6 @@ import lang.ast.standard.*
 import lang.ast.core.*
 import lang.core.*
 import lang.diag.DiagnosticBag
-import lang.emit.LlvmEmitter
 import lang.parse.Load
 import lang.sema.Check
 import lang.sema.Layout
@@ -65,11 +64,6 @@ class Compiler {
     /** 默认发射路径：Core -> Low（LowCheck 校验）-> LowToLlvm。 */
     fun emitLlvm(source: String, fileName: String = "<src>"): String {
         return emitLlvmViaLow(source, fileName)
-    }
-
-    /** 旧对照路径：直接消费 Core 的 emitter（差分期间使用；切换后将随旧路径退役）。 */
-    fun emitLlvmViaCore(source: String, fileName: String = "<src>"): String {
-        return LlvmEmitter(lowerToCore(source, fileName)).emit()
     }
 
     /** 经 Low-level AST 的发射路径：下降 -> LowCheck -> LowToLlvm。 */
