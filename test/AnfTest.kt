@@ -22,12 +22,12 @@ class AnfTest {
             """.trimIndent(),
         )
 
-        val addFun = core.functions.single { it.decl.name == "add" }
+        val addFun = core.functions.single { it.name == "add" }
         val addReturn = assertIs<CoreExitStmt>(addFun.body.stmts.last())
         assertIs<CoreNameExpr>(addReturn.value)
         assertEquals(ExitEffect.Success, addReturn.effect)
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         val callValues = main.body.stmts.filterIsInstance<CoreBindStmt>().mapNotNull { it.value as? CoreCallExpr }
         val addCall = callValues.single { (it.callee as? CoreNameExpr)?.name == "add" }
         assertTrue(addCall.args.all { it is CoreNameExpr })
@@ -49,7 +49,7 @@ class AnfTest {
             """.trimIndent(),
         )
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         val loop = main.body.stmts.filterIsInstance<CoreWhileStmt>().single()
         val condBlock = assertIs<CoreBlockExpr>(loop.cond)
         val and = condBlock.block.stmts.filterIsInstance<CoreBindStmt>().mapNotNull { it.value as? CoreBinaryExpr }
@@ -71,7 +71,7 @@ class AnfTest {
             """.trimIndent(),
         )
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         val loop = main.body.stmts.filterIsInstance<CoreWhileStmt>().single()
         assertIs<CoreBlockExpr>(loop.cond)
     }

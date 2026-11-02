@@ -22,7 +22,7 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
     private fun bind(value: CoreExpr, span: Span): Pair<List<CoreStmt>, CoreExpr> {
         val name = freshName()
         val symbol = LocalSymbol(name, value.type, BindKind.Val)
-        val stmt = CoreBindStmt(BindKind.Val, name, null, value, span)
+        val stmt = CoreBindStmt(BindKind.Val, name, value, span)
         val ref = CoreNameExpr(name, symbol, value.type, move = false, span = span)
         return listOf(stmt) to ref
     }

@@ -8,10 +8,11 @@ import lang.diag.Span
  * 效果颜色 / 绑定与运算枚举、类型语法（TypeAst 族）、语义类型（SemaType）、
  * 解析符号（Symbol 族）、声明（FunDecl / StructDecl / variant / 表 enum / mark）。
  *
- * 这一层是受控的共享面：Core AST 通过字段引用它们（CoreFunction.decl、
- * CoreBindStmt.kind、CoreNameExpr.symbol 等）。Core 化完成前集中在此，
- * 便于审计与将来收敛（如 semaOfTypeAst 双轨、FunDecl 的 Core 化）。
- * 纯前端节点（仅 parse 构造、Desugar 消费）留在 Ast.kt。
+ * 这一层是受控的共享面：Core AST 引用其中的词汇（BindKind、Symbol 族、
+ * SemaType）与声明（struct / variant / 表 enum / mark）。函数与字段的
+ * Check 解析结果经注入字段（FunDecl.semaReturnType / semaParams、
+ * FieldDecl.sema、TableColumnDecl.sema）带给后端，后端不再有第二份
+ * TypeAst -> SemaType 解析。纯前端节点留在 Ast.kt。
  */
 
 enum class Color { Def, Fun, Act }
@@ -175,6 +176,9 @@ data class FunDecl(
     val returnType: TypeAst?,
     val body: Block,
     override val span: Span,
+    /** Check 解析的签名(去糖时注入 Core;mark 参数已滤)。 */
+    var semaReturnType: SemaType? = null,
+    var semaParams: List<SemaType>? = null,
 ) : SharedDecl
 
 data class Param(
@@ -194,6 +198,8 @@ data class FieldDecl(
     val name: String,
     val type: TypeAst,
     override val span: Span,
+    /** Check 解析的字段类型（后端直接消费）。 */
+    var sema: SemaType? = null,
 ) : Node
 
 data class VariantTypeDecl(
@@ -228,6 +234,8 @@ data class TableColumnDecl(
     val repeatable: Boolean,
     val index: Boolean,
     override val span: Span,
+    /** Check 解析的列类型。 */
+    var sema: SemaType? = null,
 ) : Node
 
 data class TableRowDecl(

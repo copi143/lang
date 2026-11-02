@@ -68,7 +68,7 @@ class MultiBranchTest : LangTest() {
             """.trimIndent(),
         )
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         val multi = main.body.stmts.filterIsInstance<CoreMultiBranch>().single()
         assertEquals(2, multi.branches.size)
         assertNotNull(multi.elseBlock)

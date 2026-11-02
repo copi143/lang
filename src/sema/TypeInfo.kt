@@ -35,3 +35,14 @@ internal fun resultParts(ast: TypeAst?): Pair<TypeAst, TypeAst>? = when (val t =
     is NamedType -> if (t.name == "Result" && t.args.size == 2) t.args[0] to t.args[1] else null
     else -> null
 }
+
+/** SemaType 版的 Result 拆解（与 resultParts 同语义，供 Core 消费）。 */
+internal fun resultPartsSema(ty: SemaType?): Pair<SemaType, SemaType>? = when (ty) {
+    is SemaType.Or -> ty.ok to ty.err
+    else -> null
+}
+
+/** SemaType 版的对象类型判定（与 isObjAst 同语义）。 */
+internal fun isObjSema(ty: SemaType): Boolean =
+    ty is SemaType.Struct || ty is SemaType.Variant || ty is SemaType.Fun ||
+        ty == SemaType.ArrayI32 || ty == SemaType.Str

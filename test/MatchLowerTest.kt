@@ -24,7 +24,7 @@ class MatchLowerTest {
             """.trimIndent(),
         )
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         val scope = main.body.stmts.filterIsInstance<CoreScopeStmt>().single()
         val multi = scope.block.stmts.filterIsInstance<CoreMultiBranch>().single()
         assertEquals(3, multi.branches.size)
@@ -46,7 +46,7 @@ class MatchLowerTest {
             """.trimIndent(),
         )
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         val scope = main.body.stmts.filterIsInstance<CoreScopeStmt>().single()
         val multi = scope.block.stmts.filterIsInstance<CoreMultiBranch>().single()
         val payloadBinds = multi.branches

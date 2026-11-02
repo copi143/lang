@@ -305,9 +305,8 @@ internal fun CoreToLow.FunctionLowering.skipCow(assign: CoreAssignStmt): Boolean
 internal fun CoreToLow.FunctionLowering.fieldSemaOf(receiver: CoreLValue, field: String): SemaType {
     val structName = structNameOf(receiver) ?: error("CoreToLow: 字段接收者不是 struct")
     val decl = ctx.structDecls.getValue(structName)
-    val ast = decl.fields.firstOrNull { it.name == field }?.type
-        ?: error("CoreToLow: struct $structName 没有字段 $field")
-    return semaOfTypeAst(ast) ?: SemaType.I32
+    return decl.fields.firstOrNull { it.name == field }?.sema
+        ?: error("CoreToLow: struct $structName 没有字段 $field 或字段未解析")
 }
 
 

@@ -23,7 +23,7 @@ class LowerForTest {
             """.trimIndent(),
         )
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         val scope = main.body.stmts.filterIsInstance<CoreScopeStmt>().single()
         assertTrue(scope.block.stmts.filterIsInstance<CoreBindStmt>().any { it.name == "i" })
         assertTrue(scope.block.stmts.any { it is CoreWhileStmt })
@@ -45,7 +45,7 @@ class LowerForTest {
             """.trimIndent(),
         )
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         val scope = main.body.stmts.filterIsInstance<CoreScopeStmt>().single()
         assertTrue(scope.block.stmts.filterIsInstance<CoreBindStmt>().any { it.name == "ch" })
         assertTrue(scope.block.stmts.any { it is CoreWhileStmt })

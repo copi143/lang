@@ -46,9 +46,9 @@ class LowerFor(program: CoreProgram) : CoreRewrite(program) {
             val lo = freshName("__for_lo")
             val hi = freshName("__for_hi")
             val i = stmt.name
-            val bindLo = CoreBindStmt(BindKind.Var, lo, null, stmt.start, span)
-            val bindHi = CoreBindStmt(BindKind.Var, hi, null, stmt.end, span)
-            val bindI = CoreBindStmt(BindKind.Var, i, null, name(lo, i32), span)
+            val bindLo = CoreBindStmt(BindKind.Var, lo, stmt.start, span)
+            val bindHi = CoreBindStmt(BindKind.Var, hi, stmt.end, span)
+            val bindI = CoreBindStmt(BindKind.Var, i, name(lo, i32), span)
             val cond = CoreBinaryExpr(BinOp.Lt, name(i, i32), name(hi, i32), SemaType.Bool, span)
             val inc = CoreAssignStmt(
                 nameLValue(i, i32, span),
@@ -65,11 +65,11 @@ class LowerFor(program: CoreProgram) : CoreRewrite(program) {
         val xs = freshName("__for_xs")
         val n = freshName("__for_n")
         val idx = freshName("__for_i")
-        val bindXs = CoreBindStmt(BindKind.Val, xs, null, stmt.start, span)
+        val bindXs = CoreBindStmt(BindKind.Val, xs, stmt.start, span)
         val bindN =
-            CoreBindStmt(BindKind.Val, n, null, lenCall(name(xs, xsType, BindKind.Val, span), xsType, span), span)
-        val bindIdx = CoreBindStmt(BindKind.Var, idx, null, CoreIntLit(0, "i32", i32, span), span)
-        val bindElemVar = CoreBindStmt(BindKind.Var, stmt.name, null, CoreZeroExpr(elemTy, span), span)
+            CoreBindStmt(BindKind.Val, n, lenCall(name(xs, xsType, BindKind.Val, span), xsType, span), span)
+        val bindIdx = CoreBindStmt(BindKind.Var, idx, CoreIntLit(0, "i32", i32, span), span)
+        val bindElemVar = CoreBindStmt(BindKind.Var, stmt.name, CoreZeroExpr(elemTy, span), span)
         val elem = CoreIndexExpr(name(xs, xsType, BindKind.Val, span), name(idx, i32), elemTy, span)
         val bindElem = CoreAssignStmt(nameLValue(stmt.name, elemTy, span), elem, span)
         val inc = CoreAssignStmt(

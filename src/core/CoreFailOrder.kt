@@ -3,7 +3,8 @@ package lang.core
 import lang.ast.*
 import lang.ast.core.*
 import lang.sema.isObjAst
-import lang.sema.resultParts
+import lang.sema.isObjSema
+import lang.sema.resultPartsSema
 import lang.sema.unwrapTypeAst
 import java.util.*
 
@@ -21,11 +22,11 @@ class CoreFailOrder(private val program: CoreProgram) {
         var violation = false
     }
 
-    private val funDecls = program.functions.associateBy { it.decl.name }
+    private val funDecls = program.functions.associateBy { it.name }
     private val markNames = program.decls.filterIsInstance<MarkDecl>().map { it.name }.toSet()
 
-    private fun isFlat(ast: TypeAst?): Boolean =
-        (unwrapTypeAst(ast) as? NamedType)?.name in program.flat
+    private fun isFlatSema(ty: SemaType): Boolean =
+        (ty as? SemaType.Struct)?.name in program.flat
 
     private var varObjParams = setOf<String>()
 
@@ -33,9 +34,9 @@ class CoreFailOrder(private val program: CoreProgram) {
     fun analyze(): Map<CoreFunction, Boolean> {
         val plans = IdentityHashMap<CoreFunction, Boolean>()
         for (coreFun in program.functions) {
-            if (resultParts(coreFun.decl.returnType) == null) continue
-            varObjParams = coreFun.decl.params
-                .filter { it.kind == BindKind.Var && isObjAst(it.type, markNames) && !isFlat(it.type) }
+            if (coreFun.retType?.let { resultPartsSema(it) } == null) continue
+            varObjParams = coreFun.params
+                .filter { it.kind == BindKind.Var && isObjSema(it.type) && !isFlatSema(it.type) }
                 .map { it.name }.toSet()
             if (varObjParams.isEmpty()) continue
             val acc = Acc()
@@ -213,12 +214,10 @@ class CoreFailOrder(private val program: CoreProgram) {
         args.forEach { expr(it, acc) }
         val fn = funDecls[name] ?: return
         // 把 var 对象参数传给其它函数的 var/mut 对象参数 = 对它的写
-        fn.decl.params.forEachIndexed { i, p ->
-            if (i >= args.size || p.kind == BindKind.Val || !isObjAst(
-                    p.type,
-                    markNames
-                ) || isFlat(p.type)
-            ) return@forEachIndexed
+        fn.params.forEachIndexed { i, p ->
+            if (i >= args.size || p.kind == BindKind.Val || !isObjSema(p.type) || isFlatSema(p.type)) {
+                return@forEachIndexed
+            }
             val a = unwrapCoreName(args[i])
             if (a != null && a.name in varObjParams) acc.hasWrite = true
         }

@@ -27,7 +27,13 @@ class Desugar(
             val frameId = nextFrameId++
             val frame = CoreFrame.Function(frameId)
             CoreFunction(
-                decl = decl,
+                name = decl.name,
+                color = decl.color,
+                // mark 参数编译期擦除，不进 Core（Check 注入的 sema 签名按位对齐）。
+                params = decl.params.zip(decl.semaParams ?: List(decl.params.size) { SemaType.Unit })
+                    .filterNot { (_, sema) -> sema is SemaType.Mark }
+                    .map { (p, sema) -> CoreParam(p.name, sema, p.kind) },
+                retType = decl.semaReturnType,
                 body = block(decl.body, frame, null),
                 frameId = frameId,
             )
@@ -51,7 +57,6 @@ class Desugar(
         is BindStmt -> CoreBindStmt(
             stmt.kind,
             stmt.name,
-            stmt.type,
             expr(stmt.value, functionFrame, lambdaFrame),
             stmt.span,
         )
@@ -154,7 +159,7 @@ class Desugar(
         )
 
         is UnaryMinus -> CoreUnaryMinus(expr(expr.inner, functionFrame, lambdaFrame), expr.type, expr.span)
-        is CastExpr -> CoreCastExpr(expr(expr.inner, functionFrame, lambdaFrame), expr.target, expr.type, expr.span)
+        is CastExpr -> CoreCastExpr(expr(expr.inner, functionFrame, lambdaFrame), expr.type, expr.span)
         is FieldExpr -> CoreFieldExpr(expr(expr.receiver, functionFrame, lambdaFrame), expr.field, expr.type, expr.span)
         is IndexExpr -> CoreIndexExpr(
             expr(expr.receiver, functionFrame, lambdaFrame),
@@ -212,8 +217,12 @@ class Desugar(
         is LambdaExpr -> {
             val frameId = nextFrameId++
             val lambda = CoreFrame.Lambda(frameId)
+            // 参数类型取 Check 推断的函数类型（TypeAst 不再进入 Core）。
+            val inferred = expr.inferredFunType
             CoreLambdaExpr(
-                params = expr.params,
+                params = expr.params.mapIndexed { i, (n, _) ->
+                    n to (inferred?.params?.getOrNull(i) ?: expr.params[i].second.let { SemaType.Unit })
+                },
                 body = block(expr.body, functionFrame, lambda),
                 tailExpr = expr.tailExpr?.let { expr(it, functionFrame, lambda) },
                 type = expr.type,

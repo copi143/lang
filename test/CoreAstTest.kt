@@ -22,12 +22,12 @@ class CoreAstTest {
             """.trimIndent(),
         )
 
-        val f = core.functions.single { it.decl.name == "f" }
+        val f = core.functions.single { it.name == "f" }
         val ret = assertIs<CoreExitStmt>(f.body.stmts.last())
         assertIs<CoreNameExpr>(ret.value)
         assertEquals(ExitEffect.Success, ret.effect)
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         val bindStmts = main.body.stmts.filterIsInstance<CoreBindStmt>()
         assertTrue(bindStmts.none { it.value is CoreCatchExpr })
 
@@ -55,7 +55,7 @@ class CoreAstTest {
             """.trimIndent(),
         )
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         val lambda = findLambda(main.body)
         assertTrue(lambda.inferredFunType != null)
         assertEquals(SemaType.I32, lambda.inferredRetType)
@@ -82,7 +82,7 @@ class CoreAstTest {
         )
 
         assertTrue(core.decls.none { it is FunDecl })
-        assertEquals(listOf("get", "main"), core.functions.map { it.decl.name })
+        assertEquals(listOf("get", "main"), core.functions.map { it.name })
     }
 
     @Test
@@ -101,7 +101,11 @@ class CoreAstTest {
             decls = emptyList(),
             functions = listOf(
                 CoreFunction(
-                    decl = decl,
+                    name = decl.name,
+                    color = decl.color,
+                    params = decl.params.zip(decl.semaParams ?: emptyList())
+                        .map { (p, sema) -> CoreParam(p.name, sema, p.kind) },
+                    retType = decl.semaReturnType,
                     body = CoreBlock(listOf(stmt), Span.none),
                     frameId = 0,
                     normal = CoreFnAnalysis(emptySet(), emptySet()),
@@ -126,7 +130,7 @@ class CoreAstTest {
             """.trimIndent(),
         )
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         val b = findBind(main.body, "b")
         val moved = assertIs<CoreNameExpr>(b.value)
         assertEquals("a", moved.name)
@@ -149,7 +153,7 @@ class CoreAstTest {
             """.trimIndent(),
         )
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         val loop = main.body.stmts.filterIsInstance<CoreWhileStmt>().single()
         val b = findBind(loop.body, "b")
         val moved = assertIs<CoreNameExpr>(b.value)

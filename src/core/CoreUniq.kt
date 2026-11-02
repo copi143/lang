@@ -2,8 +2,10 @@ package lang.core
 
 import lang.ast.*
 import lang.ast.core.*
+import lang.sema.isObjSema
 import lang.sema.isObjAst
 import lang.sema.isObjType
+import lang.sema.resultPartsSema
 import lang.sema.resultParts
 import lang.sema.unwrapTypeAst
 import java.util.Collections
@@ -23,7 +25,7 @@ class CoreUniq(private val program: CoreProgram) {
         val unique: Map<CoreFunction, CoreFnAnalysis>,
     )
 
-    private val funDecls = program.functions.associateBy { it.decl.name }
+    private val funDecls = program.functions.associateBy { it.name }
     private val variantNames = (program.decls.filterIsInstance<VariantTypeDecl>()
         .flatMap { it.variants.map { v -> v.name } } +
         program.decls.filterIsInstance<EnumDecl>().flatMap { it.rows.map { r -> r.name } }).toSet()
@@ -47,15 +49,15 @@ class CoreUniq(private val program: CoreProgram) {
     }
 
     // flat struct 是纯值，无 rc，不属于对象世界
-    private fun isTrackable(ast: TypeAst?): Boolean =
-        isObjAst(ast, markNames) && (unwrapTypeAst(ast) as? NamedType)?.name !in program.flat
+    private fun isTrackable(ty: SemaType): Boolean =
+        isObjSema(ty) && (ty as? SemaType.Struct)?.name !in program.flat
 
     // 非 failable 收 var 对象参数的函数直接克隆；
     // failable 只有在「写之后不会失败」（无回滚压力）时才克隆唯一版本
     private fun needsUniqueVariant(coreFun: CoreFunction): Boolean {
-        val hasVarObj = coreFun.decl.params.any { it.kind == BindKind.Var && isTrackable(it.type) }
+        val hasVarObj = coreFun.params.any { it.kind == BindKind.Var && isTrackable(it.type) }
         if (!hasVarObj) return false
-        if (resultParts(coreFun.decl.returnType) == null) return true
+        if (resultPartsSema(coreFun.retType) == null) return true
         return coreFun.failPlanViolation == false
     }
 
@@ -72,10 +74,10 @@ class CoreUniq(private val program: CoreProgram) {
     }
 
     private fun analyzeFun(coreFun: CoreFunction, varParamsUnique: Boolean) {
-        val failable = resultParts(coreFun.decl.returnType) != null
+        val failable = resultPartsSema(coreFun.retType) != null
         scopes.clear()
         scopes.addLast(mutableMapOf())
-        for (p in coreFun.decl.params) {
+        for (p in coreFun.params) {
             if (!isTrackable(p.type)) continue
             val st = if (p.kind == BindKind.Var &&
                 (varParamsUnique || (failable && cloneAtEntry(coreFun)))
@@ -459,11 +461,11 @@ class CoreUniq(private val program: CoreProgram) {
         }
         val provs = args.map { expr(it) }
         // Result 可持有对象实参；即使返回值本身不是 Obj*，也会产生共享。
-        val retObj = isObjAst(fn.decl.returnType, markNames) || resultParts(fn.decl.returnType) != null
-        val hasVarMutObjParam = fn.decl.params.any { it.kind != BindKind.Val && isObjAst(it.type, markNames) }
+        val retObj = fn.retType?.let { isObjSema(it) } == true || resultPartsSema(fn.retType) != null
+        val hasVarMutObjParam = fn.params.any { it.kind != BindKind.Val && isObjSema(it.type) }
         // 所有 var 对象实参都可证唯一 → 可调用被调方的唯一变体
-        if (needsUniqueVariant(fn) && fn.decl.params.withIndex().all { (i, p) ->
-                p.kind != BindKind.Var || !isObjAst(p.type, markNames) ||
+        if (needsUniqueVariant(fn) && fn.params.withIndex().all { (i, p) ->
+                p.kind != BindKind.Var || !isObjSema(p.type) ||
                         unwrapCoreName(
                             args.getOrNull(i) ?: return@all false
                         )?.let { stateOf(it.name) == State.Uniq } == true
@@ -473,8 +475,8 @@ class CoreUniq(private val program: CoreProgram) {
         }
         val result = mutableSetOf<String>()
         var unknown = false
-        fn.decl.params.forEachIndexed { i, p ->
-            if (i >= args.size || !isObjAst(p.type, markNames)) return@forEachIndexed
+        fn.params.forEachIndexed { i, p ->
+            if (i >= args.size || !isObjSema(p.type)) return@forEachIndexed
             when (p.kind) {
                 BindKind.Val -> {
                     val mv = moved(args[i])

@@ -21,7 +21,7 @@ class CoreUniqTest {
             """.trimIndent(),
         )
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         assertEquals(1, main.normal.skip.size)
         assertEquals(0, main.normal.uniqueCalls.size)
         assertNull(main.unique)
@@ -43,13 +43,13 @@ class CoreUniqTest {
             """.trimIndent(),
         )
 
-        val fill = core.functions.single { it.decl.name == "fill" }
+        val fill = core.functions.single { it.name == "fill" }
         assertTrue(fill.normal.skip.isEmpty())
         val unique = assertNotNull(fill.unique)
         assertEquals(1, unique.skip.size)
         assertEquals(0, unique.uniqueCalls.size)
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         assertEquals(1, main.normal.uniqueCalls.size)
     }
 }

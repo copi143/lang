@@ -16,8 +16,19 @@ data class CoreProgram(
     val flatVariants: Set<String> = emptySet(),
 )
 
+/** 去糖后的函数参数：类型已是 Check 解析的 SemaType（mark 参数已滤）。 */
+data class CoreParam(
+    val name: String,
+    val type: SemaType,
+    val kind: BindKind,
+)
+
 data class CoreFunction(
-    val decl: FunDecl,
+    val name: String,
+    val color: Color,
+    val params: List<CoreParam>,
+    /** Check 解析的返回类型；null 表示 Unit。 */
+    val retType: SemaType?,
     val body: CoreBlock,
     /** 稳定帧标识；用于 CoreExitStmt 的 CoreFrame.Function 目标。 */
     val frameId: Int,
@@ -43,7 +54,6 @@ sealed interface CoreStmt : CoreNode
 data class CoreBindStmt(
     val kind: BindKind,
     val name: String,
-    val type: TypeAst?,
     val value: CoreExpr,
     override val span: Span,
     /** false 表示绑定是借用的（例如 match 载荷），不参与释放。 */
@@ -229,7 +239,6 @@ data class CoreUnaryMinus(
 
 data class CoreCastExpr(
     val inner: CoreExpr,
-    val target: TypeAst,
     override val type: SemaType,
     override val span: Span,
 ) : CoreExpr()
@@ -305,7 +314,7 @@ data class CoreFailExpr(
 ) : CoreExpr()
 
 data class CoreLambdaExpr(
-    val params: List<Pair<String, TypeAst>>,
+    val params: List<Pair<String, SemaType>>,
     val body: CoreBlock,
     val tailExpr: CoreExpr?,
     override val type: SemaType,

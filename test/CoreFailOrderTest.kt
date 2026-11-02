@@ -23,7 +23,7 @@ class CoreFailOrderTest {
             """.trimIndent(),
         )
 
-        assertEquals(true, core.functions.single { it.decl.name == "badWrite" }.failPlanViolation)
+        assertEquals(true, core.functions.single { it.name == "badWrite" }.failPlanViolation)
     }
 
     @Test
@@ -46,8 +46,8 @@ class CoreFailOrderTest {
             """.trimIndent(),
         )
 
-        assertEquals(false, core.functions.single { it.decl.name == "ok" }.failPlanViolation)
-        assertEquals(false, core.functions.single { it.decl.name == "none" }.failPlanViolation)
+        assertEquals(false, core.functions.single { it.name == "ok" }.failPlanViolation)
+        assertEquals(false, core.functions.single { it.name == "none" }.failPlanViolation)
     }
 
     @Test
@@ -71,8 +71,8 @@ class CoreFailOrderTest {
             """.trimIndent(),
         )
 
-        assertEquals(false, core.functions.single { it.decl.name == "inner" }.failPlanViolation)
-        assertEquals(true, core.functions.single { it.decl.name == "outer" }.failPlanViolation)
+        assertEquals(false, core.functions.single { it.name == "inner" }.failPlanViolation)
+        assertEquals(true, core.functions.single { it.name == "outer" }.failPlanViolation)
     }
 
     @Test
@@ -94,7 +94,7 @@ class CoreFailOrderTest {
             """.trimIndent(),
         )
 
-        assertNull(core.functions.single { it.decl.name == "noParam" }.failPlanViolation)
-        assertNull(core.functions.single { it.decl.name == "plain" }.failPlanViolation)
+        assertNull(core.functions.single { it.name == "noParam" }.failPlanViolation)
+        assertNull(core.functions.single { it.name == "plain" }.failPlanViolation)
     }
 }

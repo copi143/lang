@@ -82,14 +82,14 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
             ?: error("LowerCatch: or 左侧不是 Result")
         val (leftPre, left) = rewriteExpr(expr.left)
         val scrutName = freshName("__catch_s")
-        val bindScrut = CoreBindStmt(BindKind.Val, scrutName, null, left, span)
+        val bindScrut = CoreBindStmt(BindKind.Val, scrutName, left, span)
 
         val resultType = expr.type
         val resultName: String?
         val prefix = leftPre.toMutableList()
         if (resultType != SemaType.Unit) {
             val name = freshName("__catch_r")
-            prefix += CoreBindStmt(BindKind.Var, name, null, CoreZeroExpr(resultType, span), span)
+            prefix += CoreBindStmt(BindKind.Var, name, CoreZeroExpr(resultType, span), span)
             resultName = name
         } else {
             resultName = null
@@ -99,10 +99,7 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
         val bareFail = expr.errBind == null && isBareFail(expr.right)
         val errName = expr.errBind ?: if (bareFail) freshName("__catch_e") else null
         if (errName != null) {
-            errBlock += CoreBindStmt(
-                BindKind.Val,
-                errName,
-                null,
+            errBlock += CoreBindStmt(BindKind.Val, errName,
                 CorePayloadExpr(
                     name(scrutName, orTy, BindKind.Val, span),
                     ok = false,
@@ -146,10 +143,7 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
                 name(scrutName, orTy, BindKind.Val, span)
             } else {
                 val okName = freshName("__catch_ok")
-                okBlock += CoreBindStmt(
-                    BindKind.Val,
-                    okName,
-                    null,
+                okBlock += CoreBindStmt(BindKind.Val, okName,
                     CorePayloadExpr(
                         name(scrutName, orTy, BindKind.Val, span),
                         ok = true,

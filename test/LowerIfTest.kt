@@ -20,7 +20,7 @@ class LowerIfTest {
             """.trimIndent(),
         )
 
-        val main = core.functions.single { it.decl.name == "main" }
+        val main = core.functions.single { it.name == "main" }
         val zeroBind = main.body.stmts.filterIsInstance<CoreBindStmt>().single { it.value is CoreZeroExpr }
         assertEquals(BindKind.Var, zeroBind.kind)
 

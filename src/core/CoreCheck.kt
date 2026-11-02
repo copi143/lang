@@ -18,11 +18,11 @@ class CoreCheck(private val program: CoreProgram) {
         }
         val names = mutableSetOf<String>()
         for (funDecl in program.functions) {
-            check(names.add(funDecl.decl.name)) { "CoreCheck: 重复函数 ${funDecl.decl.name}" }
+            check(names.add(funDecl.name)) { "CoreCheck: 重复函数 ${funDecl.name}" }
             val collector = Collector()
             collector.walkBlock(funDecl.body)
-            checkAnalysis(funDecl.decl.name, "normal", funDecl.normal, collector.assigns, collector.calls)
-            funDecl.unique?.let { checkAnalysis(funDecl.decl.name, "unique", it, collector.assigns, collector.calls) }
+            checkAnalysis(funDecl.name, "normal", funDecl.normal, collector.assigns, collector.calls)
+            funDecl.unique?.let { checkAnalysis(funDecl.name, "unique", it, collector.assigns, collector.calls) }
         }
     }
 

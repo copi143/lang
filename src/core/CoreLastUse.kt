@@ -15,7 +15,7 @@ import java.util.IdentityHashMap
  * 限制：循环体内不产生 move；源必须是本地绑定。
  */
 class CoreLastUse(private val program: CoreProgram) {
-    private val funDecls = program.functions.associateBy { it.decl.name }
+    private val funDecls = program.functions.associateBy { it.name }
     private val variantNames =
         (program.decls.filterIsInstance<VariantTypeDecl>().flatMap { it.variants.map { v -> v.name } } +
             program.decls.filterIsInstance<EnumDecl>().flatMap { it.rows.map { r -> r.name } }).toSet()
@@ -53,7 +53,7 @@ class CoreLastUse(private val program: CoreProgram) {
     private fun resolveFun(coreFun: CoreFunction) {
         scopes.clear()
         scopes.addLast(mutableMapOf())
-        for (p in coreFun.decl.params) define(p.name)
+        for (p in coreFun.params) define(p.name)
         resolveBlock(coreFun.body)
         scopes.removeLast()
     }
@@ -440,7 +440,7 @@ class CoreLastUse(private val program: CoreProgram) {
         }
         val fn = funDecls[name]
         args.forEachIndexed { i, arg ->
-            val p = fn?.decl?.params?.getOrNull(i)
+            val p = fn?.params?.getOrNull(i)
             if (p != null && p.kind == BindKind.Val) moveCheck(arg)
             exprB(arg)
         }

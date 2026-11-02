@@ -80,7 +80,6 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
                     out += CoreBindStmt(
                         BindKind.Val,
                         inner.name,
-                        null,
                         CorePayloadExpr(
                             name(scrutName, scrutType, BindKind.Val),
                             pattern.variant == "ok",
@@ -100,7 +99,6 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
                     out += CoreBindStmt(
                         BindKind.Val,
                         inner.name,
-                        null,
                         CorePayloadExpr(name(scrutName, scrutType, BindKind.Val), null, SemaType.I32, pattern.span),
                         pattern.span,
                         owned = false,
@@ -109,7 +107,6 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
                     out += CoreBindStmt(
                         BindKind.Val,
                         pattern.name,
-                        null,
                         name(scrutName, scrutType, BindKind.Val),
                         pattern.span,
                         owned = false,
@@ -127,14 +124,11 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         val scrutType = expr.scrutinee.type
         val (scrutPre, scrutExpr) = rewriteExpr(expr.scrutinee)
         val scrutName = freshName("__match_s")
-        val bindScrut = CoreBindStmt(BindKind.Val, scrutName, null, scrutExpr, span)
+        val bindScrut = CoreBindStmt(BindKind.Val, scrutName, scrutExpr, span)
         val needsTag = expr.arms.any { patternUsesTag(it.pattern) }
         val tagName = if (needsTag) freshName("__match_tag") else null
         val bindTag = tagName?.let { tag ->
-            CoreBindStmt(
-                BindKind.Val,
-                tag,
-                null,
+            CoreBindStmt(BindKind.Val, tag,
                 CoreTagExpr(name(scrutName, scrutType, BindKind.Val), SemaType.I32, span),
                 span,
             )
@@ -145,7 +139,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         val prefix = mutableListOf<CoreStmt>()
         if (resultType != SemaType.Unit) {
             val name = freshName("__match_r")
-            prefix += CoreBindStmt(BindKind.Var, name, null, CoreZeroExpr(resultType, span), span)
+            prefix += CoreBindStmt(BindKind.Var, name, CoreZeroExpr(resultType, span), span)
             resultName = name
         } else {
             resultName = null

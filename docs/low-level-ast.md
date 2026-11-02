@@ -49,7 +49,7 @@ inout / COW 链已根治（16/16 差分通过）：
 - match 载荷等借用绑定（`owned=false`）不再接管引用；
 - 死代码清理：`lowerLValueAddr` 删除；具名函数的 adapter 闭包按函数名缓存；UFCS 与直调合并为 `lowerNamedCall`。
 
-已知待办（审查记录）：`semaOfTypeAst` 与 Check.resolveType 的双轨类型解析（Ptr/Addr/Fun 形态不识别且静默降级）——长期应收敛到单一类型源；表列访问的 `LowSwitch` default 读未初始化槽（空表 / 非法行号防御）；`Builder.finish` 对未终结块的静默补全。
+已知待办（审查记录）：表列访问的 `LowSwitch` default 读未初始化槽（空表 / 非法行号防御）；`Builder.finish` 对未终结块的静默补全。
 
 切换默认后端（2026-11）：清零切换清单（51 项缺口全部修复）后，`emitLlvm` 默认走 Low 路径（Core -> CoreToLow -> LowCheck -> LowToLlvm），全量测试（含 examples 差分、ASan）在 Low 路径下通过。旧 emitter（LlvmEmitter，约 2900 行）与 `emitLlvmViaCore` 已删除（2026-11）：断言旧路径 flat 布局 / cow 计数的 IR 用例随之移除（行为断言保留），`LlvmSupport`（LLVM C API 封装）由 LowToLlvm 继续共用。清零过程中修复的缺口：数值提升（u8/i64 比较与 print）、struct 逐槽内容相等、mark 参数 ABI 擦除（签名与实参双侧过滤）、UFCS 内建（recv.len() 等）、块值尾值接管（borrow 出块前持引用）、return 存储结果按实际 tag 决定 var 写回（err 回滚）、buildResult 对嵌套 Result 载荷的递归接管与透传/非透传出口的接管-释放顺序（UAF）、块级名字作用域（or arm 绑定遮蔽外层）、for-in 循环帧被 break 连锁释放后的误弹外层帧（UAF）、闭包字段类型与临时释放（isObj 补 Fun）。
 
@@ -91,6 +91,8 @@ Core 遍历的单一事实源（2026-11）：`src/core/CoreWalk.kt` 开放递归
 `lang.ast` 的复用面分离（2026-11）：`Ast.kt` 拆为 `Ast.kt`（纯前端节点，仅 parse 构造 / Check / Desugar 消费，52 个声明）与 `Shared.kt`（去糖之后仍被 Core 及后端持有的词汇与声明，37 个：Color / BindKind / BinOp、TypeAst 族、SemaType、Symbol 族、FunDecl / StructDecl / variant / 表 enum / mark 声明族）。同包零 import 搅动。`Shared.kt` 是受控共享面——Core 化（`CoreFunction.decl` 摆脱前端 `FunDecl`、`semaOfTypeAst` 双轨收敛）完成前的债务清单就集中在这一个文件。
 
 CoreToLow 按职责拆分（2026-11，2327 行单文件 → 7 个）：`CoreToLow.kt`（707 行：程序级状态、rtSigs、NlScan、lower 骨架、FunctionLowering 壳（字段 + run / runLambda + outer 成员转发层 + 工厂）、Builder、类型工具、Sig / LV 等数据壳）；扩展文件 `LowerExpr.kt`（748）、`LowerOwnership.kt`（383）、`LowerControl.kt`（374）、`LowerNonLocal.kt`（253）、`LowerLambda.kt`（224）、`LowerBuiltin.kt`（185）——均以 `fun CoreToLow.FunctionLowering.xxx` 双接收者扩展承载。注意：Kotlin 扩展函数访问 outer（CoreToLow）成员须经壳内的转发层；构造嵌套下降实例须经 `newLambdaLowering` / `newAdapterLowering` 工厂。
+
+Core 化收尾（2026-11）：Core 节点不再引用 TypeAst / FunDecl——`CoreFunction` 自立（name / color / params（`CoreParam`，SemaType 类型，mark 参数在去糖时滤除）/ retType），`CoreLambdaExpr.params`、`CoreBindStmt`（删只写不读的 type 字段）、`CoreCastExpr`（删 target）同步收敛；Check 的解析结果经注入字段（`FunDecl.semaReturnType` / `semaParams`、`FieldDecl.sema`、`TableColumnDecl.sema`）流向后端，CoreToLow 的 `semaOfTypeAst` 双轨与 mark 名单判定删除。`lang.ast` 根部（Shared.kt）只剩词汇与声明数据。
 
 Core 变换 pass 的透传骨架合并（2026-11）：新增 `src/core/CoreRewrite.kt`（`CoreWalk` 的对偶——自底向上变换基类），承载全部节点的默认透传与 pre 语义（Anf 风格的 `前置语句 + 结果`、循环条件 / 分支条件 / 短路右侧的 pre 包回 BlockExpr、lambda 边界 tailPre 不外泄、`wrapPre` / `freshName` 公共件）。六个变换 pass 迁移为子类，只 override 业务分支（`else -> super` 保留透传）：LowerFor 159→85、FlattenBranches 102→65、LowerIf 322→71、LowerMatch 380→179、LowerCatch 383→198、Anf 320→266，净减约 580 行。新增 Core 节点只需补 `CoreWalk`（分析）与 `CoreRewrite`（变换）两处。分析类 pass 的遍历仍以 `CoreWalk` 为准。
 

@@ -138,14 +138,13 @@ class CoreToLow {
         lambdaCounter = 0
         adapterCounter = 0
         extraFns.clear()
-        funByName = program.functions.associateBy { it.decl.name }
+        funByName = program.functions.associateBy { it.name }
         nlInfo = NlScan(program)
         flatVariants = program.flatVariants
         flatStructs = program.flat
         structDecls = program.decls.filterIsInstance<StructDecl>().associateBy { it.name }
         variantDecls = program.decls.filterIsInstance<VariantTypeDecl>().associateBy { it.name }
         enumTables = program.decls.filterIsInstance<EnumDecl>().associateBy { it.name }
-        markNames = program.decls.filterIsInstance<MarkDecl>().map { it.name }.toSet()
         // struct 与 variant 共享 rt 类型 id 空间（按声明顺序编号）。
         structIds = buildMap {
             var id = 0
@@ -165,7 +164,7 @@ class CoreToLow {
         structFieldIndex = structDecls.mapValues { (_, decl) ->
             decl.fields.mapIndexed { index, field -> field.name to index }.toMap()
         }
-        val sigs = program.functions.associate { it.decl.name to signature(it) }
+        val sigs = program.functions.associate { it.name to signature(it) }
         val functions = program.functions.map { lowerFunction(it, sigs) }
         val globals = mutableListOf<LowGlobal>()
         globals += stringGlobals.map { (value, name) ->
@@ -177,16 +176,8 @@ class CoreToLow {
         return LowModule(globals = globals, functions = functions + extraFns)
     }
 
-    private var markNames: Set<String> = emptySet()
-
-    private fun isMarkType(ast: TypeAst): Boolean = when (ast) {
-        is ParenType -> isMarkType(ast.inner)
-        is NamedType -> ast.name in markNames
-        else -> false
-    }
-
     internal fun signature(coreFun: CoreFunction): Sig = Sig(
-        params = coreFun.decl.params.filterNot { isMarkType(it.type) }.map { param ->
+        params = coreFun.params.map { param ->
             val ty = lowTypeOf(param.type)
             // var / mut 参数传绑定槽地址（inout ABI：本地副本 + 条件回写）。
             val effective = if (param.kind == BindKind.Var || param.kind == BindKind.Mut) LowType.Ptr(ty) else ty
@@ -196,13 +187,13 @@ class CoreToLow {
                 ownership = ownershipOf(param.kind),
             )
         },
-        ret = coreFun.decl.returnType
-            ?.takeUnless(::isVoidType)
+        ret = coreFun.retType
+            ?.takeUnless { it == SemaType.Unit }
             ?.let(::lowTypeOf),
     )
 
     internal fun lowerFunction(coreFun: CoreFunction, sigs: Map<String, Sig>): LowFunction {
-        val sig = sigs.getValue(coreFun.decl.name)
+        val sig = sigs.getValue(coreFun.name)
         val lowering = FunctionLowering(coreFun, sigs)
         return lowering.run(sig)
     }
@@ -219,7 +210,7 @@ class CoreToLow {
         /** 循环出口与压栈时的作用域深度（break 释放循环体内的 owned 绑定）。 */
         internal val loopEnds = ArrayDeque<Pair<String, Int>>()
 
-        internal val builder = Builder(coreFun?.decl?.name ?: lambdaCtx!!.name)
+        internal val builder = Builder(coreFun?.name ?: lambdaCtx!!.name)
         internal lateinit var sig: Sig
 
         /** 当前函数的返回类型（具名函数或 lambda；lambda 的 Unit 返回就是 null）。 */
@@ -249,8 +240,8 @@ class CoreToLow {
         fun run(sig: Sig): LowFunction {
             this.sig = sig
             builder.position(builder.newLabel("entry"))
-            coreFun!!.decl.params.forEachIndexed { index, param ->
-                if (isVoidType(param.type) || isMarkType(param.type)) return@forEachIndexed
+            coreFun!!.params.forEachIndexed { index, param ->
+                if (param.type == SemaType.Unit) return@forEachIndexed
                 val ty = lowTypeOf(param.type)
                 if (param.kind == BindKind.Var || param.kind == BindKind.Mut) {
                     // inout：参数是调用方槽地址。可失败函数的 var 对象参数入口克隆
@@ -261,7 +252,7 @@ class CoreToLow {
                     slots[param.name] = local
                     val loaded = builder.temp(ty)
                     builder.emit(LowLoad(loaded, callerAddr, ty))
-                    val sema = semaOfTypeAst(param.type)
+                    val sema = param.type
                     var v: LowValue = loaded
                     if (sema != null && isObj(sema)) {
                         if (param.kind == BindKind.Var && this.sig.ret is LowType.Result) {
@@ -288,7 +279,7 @@ class CoreToLow {
                 }
             }
             maybeAllocNlFrame()
-            lowerBlock(coreFun.body)
+            lowerBlock(coreFun!!.body)
             if (!builder.terminated()) {
                 // 隐式返回：void 函数没有显式 CoreExitStmt，inout 提交与释放在此收尾。
                 commitInout(success = true)
@@ -296,10 +287,10 @@ class CoreToLow {
             }
             builder.finish(sig.ret)
             return LowFunction(
-                name = coreFun.decl.name,
+                name = coreFun!!.name,
                 params = sig.params,
                 ret = sig.ret,
-                frameId = coreFun.frameId,
+                frameId = coreFun!!.frameId,
                 blocks = builder.build(),
                 isClosureBody = false,
             )
@@ -365,49 +356,6 @@ class CoreToLow {
 
         internal val structMixedCache = mutableMapOf<String, Boolean>()
 
-        /** 字段声明类型 -> SemaType（只覆盖 struct 字段允许的类型形态）。 */
-        internal fun semaOfTypeAst(ast: TypeAst): SemaType? = when (ast) {
-            is ParenType -> semaOfTypeAst(ast.inner)
-            is BuiltinType -> when (ast.name) {
-                "i32" -> SemaType.I32
-                "i64" -> SemaType.I64
-                "u8" -> SemaType.U8
-                "f64" -> SemaType.F64
-                "bool" -> SemaType.Bool
-                "char" -> SemaType.Char
-                "string" -> SemaType.Str
-                else -> null
-            }
-            is NamedType -> when (ast.name) {
-                "string" -> SemaType.Str
-                "name" -> SemaType.Name
-                "i32" -> SemaType.I32
-                "i64" -> SemaType.I64
-                "u8" -> SemaType.U8
-                "f64" -> SemaType.F64
-                "bool" -> SemaType.Bool
-                "char" -> SemaType.Char
-                in structDecls -> SemaType.Struct(ast.name)
-                else -> null
-            }
-            is SliceType -> if (semaOfTypeAst(ast.inner) == SemaType.I32) SemaType.ArrayI32 else null
-            is OrType -> SemaType.Or(semaOfTypeAst(ast.ok) ?: return null, semaOfTypeAst(ast.err) ?: return null)
-            is FunType -> SemaType.Fun(
-                ast.params.map { semaOfTypeAst(it) ?: return null },
-                ast.ret?.let { semaOfTypeAst(it) ?: return null } ?: SemaType.Unit,
-                Color.Fun,
-                immediate = ast.ret?.let { it is OrType } == true,
-            )
-
-            is ActType -> SemaType.Fun(
-                ast.params.map { semaOfTypeAst(it) ?: return null },
-                ast.ret?.let { semaOfTypeAst(it) ?: return null } ?: SemaType.Unit,
-                Color.Act,
-                immediate = ast.ret?.let { it is OrType } == true,
-            )
-
-            else -> null
-        }
 
         /** 扩展文件里构造嵌套下降实例须经宿主接收者，统一走工厂。 */
         internal fun newLambdaLowering(coreFun: CoreFunction?, sigs: Map<String, Sig>, ctx: LambdaCtx) =

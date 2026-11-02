@@ -147,7 +147,7 @@ internal fun CoreToLow.FunctionLowering.runAdapter(name: String, params: List<Lo
     builder.emit(
         LowCall(
             result = result,
-            callee = LowFuncRef(coreFun!!.decl.name, LowType.Func(sig.params.map { it.type }, sig.ret)),
+            callee = LowFuncRef(coreFun!!.name, LowType.Func(sig.params.map { it.type }, sig.ret)),
             args = args,
         ),
     )

@@ -161,7 +161,7 @@ internal fun CoreToLow.FunctionLowering.lowerTableColumn(expr: CoreFieldExpr, ta
         error("CoreToLow: 表 $tableName 没有列 ${expr.field}")
     }
     val sema: SemaType = if (isName) SemaType.Name
-    else semaOfTypeAst(table.columns[colIndex].type) ?: SemaType.I32
+    else table.columns[colIndex].sema ?: SemaType.I32
     val colTy = ctx.lowTypeOf(sema)
     val recv = lowerExpr(expr.receiver).value
     val slot = builder.alloca(colTy, "col")
@@ -437,7 +437,7 @@ internal fun CoreToLow.FunctionLowering.structEq(
     val getObj = "rt_slot_obj"
     var acc: LowValue? = null
     decl.fields.forEachIndexed { i, field ->
-        val fSema = semaOfTypeAst(field.type)
+        val fSema = field.sema
         val isObjField = fSema != null && isObj(fSema)
         val one: LowValue = if (isObjField) {
             val ls = builder.temp(objPtr)
@@ -762,5 +762,5 @@ internal fun CoreToLow.FunctionLowering.boxedVariant(typeName: String, tag: Int,
 /** struct 是否含对象槽（决定槽读写的 rt 函数族）。 */
 internal fun CoreToLow.FunctionLowering.structIsMixed(name: String): Boolean = structMixedCache.getOrPut(name) {
     val decl = ctx.structDecls.getValue(name)
-    decl.fields.any { f -> semaOfTypeAst(f.type)?.let { isObj(it) } == true }
+    decl.fields.any { f -> f.sema?.let { isObj(it) } == true }
 }

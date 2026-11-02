@@ -26,7 +26,7 @@ class LowerIf(program: CoreProgram) : CoreRewrite(program) {
         if (isAtomic(lowered)) return pre to lowered
         val name = freshName("__lc")
         val symbol = LocalSymbol(name, lowered.type, BindKind.Val)
-        val bind = CoreBindStmt(BindKind.Val, name, null, lowered, lowered.span)
+        val bind = CoreBindStmt(BindKind.Val, name, lowered, lowered.span)
         return pre + bind to CoreNameExpr(name, symbol, lowered.type, move = false, span = lowered.span)
     }
 
@@ -52,7 +52,7 @@ class LowerIf(program: CoreProgram) : CoreRewrite(program) {
         }
         val name = freshName("__lc")
         val symbol = LocalSymbol(name, expr.type, BindKind.Var)
-        val decl = CoreBindStmt(BindKind.Var, name, null, CoreZeroExpr(expr.type, expr.span), expr.span)
+        val decl = CoreBindStmt(BindKind.Var, name, CoreZeroExpr(expr.type, expr.span), expr.span)
         val thenBlock = assignTail(rewriteBlock(expr.thenBlock), name, symbol)
         val elseBlock = expr.elseBlock?.let { assignTail(rewriteBlock(it), name, symbol) }
         val stmt = CoreMultiBranch(

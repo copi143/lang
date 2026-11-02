@@ -93,6 +93,8 @@ class Check(private val diagnostics: DiagnosticBag) {
                     }
                     val params = decl.params.map { resolveType(it.type) }
                     val ret = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+                    decl.semaReturnType = ret
+                    decl.semaParams = params
                     functions[decl.name] = FunSymbol(
                         decl.name,
                         SemaType.Fun(params, ret, decl.color, unwrapTypeAst(decl.returnType) is OrType),
@@ -143,6 +145,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             when (decl) {
                 is StructDecl -> decl.fields.forEach {
                     val t = resolveType(it.type)
+                    it.sema = t
                     if (t is SemaType.Or) {
                         diagnostics.error(
                             Category.Unimplemented, it.span, "Result 字段布局尚未实现；请先使用局部变量或参数保存 Result"
@@ -1180,7 +1183,9 @@ class Check(private val diagnostics: DiagnosticBag) {
             if (col.index && col.repeatable) {
                 diagnostics.error(Category.Name, col.span, "index 列必须唯一")
             }
-            if (resolveType(col.type) !in tableColumnTypes) {
+            val colSema = resolveType(col.type)
+            col.sema = colSema
+            if (colSema !in tableColumnTypes) {
                 diagnostics.error(Category.Unimplemented, col.span, "列类型第一版只支持标量和 string")
             }
         }
