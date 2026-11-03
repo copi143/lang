@@ -159,7 +159,7 @@ class CoreToLow {
             if (d.variants.any { it.payload != null }) 2 else 1
         }
         structTypes = structDecls.mapValues { (name, decl) ->
-            LowType.Struct(name, decl.fields.map { fieldLowType(it.type) })
+            LowType.Struct(name, decl.fields.map { f -> lowTypeOf(f.sema ?: error("CoreToLow: struct $name 字段 ${f.name} 未解析")) })
         }
         structFieldIndex = structDecls.mapValues { (_, decl) ->
             decl.fields.mapIndexed { index, field -> field.name to index }.toMap()
@@ -444,9 +444,6 @@ class CoreToLow {
         BindKind.Var, BindKind.Mut -> Ownership.Inout
     }
 
-    internal fun isVoidType(type: TypeAst): Boolean =
-        (type as? BuiltinType)?.name == "Unit" || (type as? NamedType)?.name == "Unit"
-
     internal fun isVoidType(type: SemaType): Boolean =
         type == SemaType.Unit || type is SemaType.Mark
 
@@ -457,48 +454,6 @@ class CoreToLow {
     internal fun requireFloat(type: SemaType): LowType.Float =
         lowTypeOf(type) as? LowType.Float
             ?: error("CoreToLow: 期望浮点类型，实际 $type")
-
-    internal fun lowTypeOf(ast: TypeAst): LowType = when (ast) {
-        is ParenType -> lowTypeOf(ast.inner)
-        is BuiltinType -> builtin(ast.name)
-        is NamedType -> when {
-            ast.name in setOf("i32", "i64", "u8", "f32", "f64", "bool", "char") -> builtin(ast.name)
-            ast.name == "Result" && ast.args.size == 2 ->
-                LowType.Result(lowFieldType(ast.args[0]), lowFieldType(ast.args[1]))
-
-            structTypes.containsKey(ast.name) -> LowType.Ptr(structTypes.getValue(ast.name))
-            ast.name in flatVariants -> LowI32
-            else -> LowType.Ptr(null)
-        }
-
-        is PtrType -> LowType.Ptr(lowTypeOf(ast.inner))
-        is AddrType -> LowType.Ptr(lowTypeOf(ast.inner))
-        is SliceType -> LowType.Ptr(lowTypeOf(ast.inner))
-        is ArrayType -> LowType.Ptr(lowTypeOf(ast.inner))
-        is FunType, is ActType -> LowType.Ptr(null)
-        is OrType -> LowType.Result(lowFieldType(ast.ok), lowFieldType(ast.err))
-    }
-
-    /** struct 字段布局只用基础类型；嵌套 struct 字段先退化成指针。 */
-    internal fun fieldLowType(ast: TypeAst): LowType = when (ast) {
-        is ParenType -> fieldLowType(ast.inner)
-        is BuiltinType -> builtin(ast.name)
-        is NamedType -> if (ast.name in structDecls) LowType.Ptr(null)
-        else when (ast.name) {
-            "i32", "i64", "u8", "f32", "f64", "bool", "char" -> builtin(ast.name)
-            else -> LowType.Ptr(null)
-        }
-
-        is PtrType -> LowType.Ptr(fieldLowType(ast.inner))
-        is AddrType -> LowType.Ptr(fieldLowType(ast.inner))
-        is SliceType -> LowType.Ptr(fieldLowType(ast.inner))
-        is ArrayType -> LowType.Ptr(fieldLowType(ast.inner))
-        is FunType, is ActType -> LowType.Ptr(null)
-        is OrType -> LowType.Ptr(null)
-    }
-
-    internal fun lowFieldType(ast: TypeAst): LowType =
-        if (isVoidType(ast)) LowI32 else lowTypeOf(ast)
 
     /** 数组元素存储尺寸（字节）：bool（i1）收敛为 1 字节，char 按 i32 存储。 */
     internal fun arrayElemBytes(elem: SemaType): Int = when (val ty = lowTypeOf(elem)) {
@@ -523,18 +478,6 @@ class CoreToLow {
         // flat variant（含表 enum）是行号；boxed 表示待定案。
         is SemaType.Variant -> if (type.name in flatVariants) LowI32 else LowType.Ptr(null)
         is SemaType.Struct -> structTypes[type.name]?.let { LowType.Ptr(it) } ?: LowType.Ptr(null)
-    }
-
-    internal fun builtin(name: String): LowType = when (name) {
-        "i32" -> LowI32
-        "i64" -> LowI64
-        "u8" -> LowI8
-        "f32" -> LowF32
-        "f64" -> LowF64
-        "bool" -> LowI1
-        "char" -> LowI32
-        "string" -> LowType.Ptr(null)
-        else -> LowType.Ptr(null)
     }
 
 

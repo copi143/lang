@@ -78,12 +78,6 @@ typePrimary
     | '[' ']' type
     | '[' arraySize ']' type
     | '[' type ']'
-    | INT_TYPE
-    | UINT_TYPE
-    | FLOAT_TYPE
-    | BOOL
-    | STR
-    | CH
     | NAME ('<' type (',' type)* '>')?
     | '(' type ')'
     ;
@@ -208,7 +202,7 @@ resultConstruct: NAME '::' NAME argList;
 argList: '(' (expr (',' expr)*)? ')';
 
 // ----- lexer -----
-// 关键字必须在 NAME / INT_TYPE 之前
+// 关键字必须在 NAME 之前
 
 USE: 'use';
 DEF: 'def';
@@ -237,9 +231,6 @@ WITH: 'with';
 PIN: 'pin';
 TRUE: 'true';
 FALSE: 'false';
-BOOL: 'bool';
-STR: 'string';
-CH: 'char';
 ADDR: 'Addr';
 AS: 'as';
 
@@ -249,9 +240,6 @@ OR: 'or';
 
 ARROW: '->';
 
-INT_TYPE: 'i' DIGIT+;
-UINT_TYPE: 'u' DIGIT+;
-FLOAT_TYPE: 'f' DIGIT+;
 
 NAME: (LETTER | '_') (LETTER | DIGIT | '_')*;
 

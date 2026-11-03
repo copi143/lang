@@ -125,7 +125,7 @@ class AstBuilder {
             columns = header.tableCol().map { col ->
                 TableColumnDecl(
                     name = col.NAME().text,
-                    type = BuiltinType(col.tableColType().start.text, span(col.tableColType().start)),
+                    type = NamedType(col.tableColType().NAME().text, emptyList(), span(col.tableColType().start)),
                     repeatable = col.tableAttr().any { it.NAME().text == "repeatable" },
                     index = col.tableAttr().any { it.NAME().text == "index" },
                     span = span(col),
@@ -205,12 +205,6 @@ class AstBuilder {
         if (ctx.actType() != null) return actType(ctx.actType())
         if (ctx.ADDR() != null) return AddrType(type(ctx.type(0)), span(ctx))
         if (ctx.arraySize() != null) return ArrayType(ctx.arraySize().text, type(ctx.type(0)), span(ctx))
-        if (ctx.INT_TYPE() != null) return BuiltinType(ctx.INT_TYPE().text, span(ctx))
-        if (ctx.UINT_TYPE() != null) return BuiltinType(ctx.UINT_TYPE().text, span(ctx))
-        if (ctx.FLOAT_TYPE() != null) return BuiltinType(ctx.FLOAT_TYPE().text, span(ctx))
-        if (ctx.BOOL() != null) return BuiltinType("bool", span(ctx))
-        if (ctx.STR() != null) return BuiltinType("string", span(ctx))
-        if (ctx.CH() != null) return BuiltinType("char", span(ctx))
         if (ctx.NAME() != null) {
             val args = ctx.type().map { type(it) }
             return NamedType(ctx.NAME().text, args, span(ctx))

@@ -89,6 +89,52 @@ class TypeTest : LangTest() {
         assertDiagnostic("act main -> i32 { print(-'a) }", "该类型不能取负")
     }
 
+    // ----- 类型名统一从标识符解析（词法不再有类型专词） -----
+
+    @Test
+    fun malformedNumericTypeNameIsNamedDiagnostic() {
+        // 旧词法会把 i32x 撕成 INT_TYPE + NAME,产生意外的语法错误;现在点名诊断。
+        assertDiagnostic(
+            "act main -> i32 { val x: i32x = 1 return 0 }",
+            "i32x",
+        )
+    }
+
+    @Test
+    fun builtinScalarTypeNamesResolveViaIdentifiers() {
+        runs(
+            """
+            act main -> i32 {
+                val b: bool = true
+                print(if b { 1 } else { 0 })
+                val c: char = 'z
+                print(c)
+                val s: string = "ok"
+                print(s)
+                return 0
+            }
+            """.trimIndent(),
+            "1\nz\nok\n",
+        )
+    }
+
+    @Test
+    fun builtinTypeNamesAreSoftKeywords() {
+        // bool/string/char 等不再是词法保留字,可作普通名字(类型位置仍解析为内建)。
+        runs(
+            """
+            act main -> i32 {
+                val string = "v"
+                print(string)
+                val bool = 2
+                print(bool)
+                return 0
+            }
+            """.trimIndent(),
+            "v\n2\n",
+        )
+    }
+
     // ----- u8 无符号语义：比较谓词、除法、提升零扩展（intN/uintN 基建的行为锁定） -----
 
     @Test

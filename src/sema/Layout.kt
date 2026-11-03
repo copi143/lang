@@ -71,11 +71,8 @@ class Layout(private val program: Program) {
         return n in flatVariants
     }
 
-    private fun isScalarAst(ast: TypeAst?): Boolean = when (val t = unwrapTypeAst(ast)) {
-        is BuiltinType -> t.name in scalarTypeNames
-        is NamedType -> t.name in scalarTypeNames
-        else -> false
-    }
+    private fun isScalarAst(ast: TypeAst?): Boolean =
+        (unwrapTypeAst(ast) as? NamedType)?.name in scalarTypeNames
 
     private fun walkBlock(block: Block, onBind: (BindStmt) -> Unit) {
         for (stmt in block.stmts) walkStmt(stmt, onBind)

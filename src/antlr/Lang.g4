@@ -54,7 +54,7 @@ enumTableDecl: ENUM NAME '{' tableHeader (',' tableRow)* ','? '}';
 tableHeader: '[' nameHeaderCol (',' tableCol)* ']';
 nameHeaderCol: NAME ':' ENUM;
 tableCol: NAME ':' tableColType tableAttr*;
-tableColType: INT_TYPE | UINT_TYPE | FLOAT_TYPE | BOOL | STR | CH;
+tableColType: NAME;
 // 标注用 NAME 承载（unique / repeatable / index），避免它们成为全局关键字；取值在构建器校验。
 tableAttr: NAME;
 tableRow: '[' NAME (',' expr)* ']';
@@ -68,12 +68,6 @@ typePrimary
     | '[' type ']'
     | funType
     | actType
-    | INT_TYPE
-    | UINT_TYPE
-    | FLOAT_TYPE
-    | BOOL
-    | STR
-    | CH
     | NAME ('<' type (',' type)* '>')?
     | '(' type ')'
     ;
@@ -229,9 +223,6 @@ WITH: 'with';
 PIN: 'pin';
 TRUE: 'true';
 FALSE: 'false';
-BOOL: 'bool';
-STR: 'string';
-CH: 'char';
 ADDR: 'Addr';
 AS: 'as';
 LEAVE: 'leave';
@@ -242,9 +233,6 @@ OR: 'or';
 
 ARROW: '->';
 
-INT_TYPE: 'i' DIGIT+;
-UINT_TYPE: 'u' DIGIT+;
-FLOAT_TYPE: 'f' DIGIT+;
 
 NAME: (LETTER | '_') (LETTER | DIGIT | '_')*;
 

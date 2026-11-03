@@ -29,7 +29,6 @@ sealed interface TypeAst : SharedNode
 
 data class NamedType(val name: String, val args: List<TypeAst> = emptyList(), override val span: Span) : TypeAst
 
-data class BuiltinType(val name: String, override val span: Span) : TypeAst
 
 data class PtrType(val inner: TypeAst, override val span: Span) : TypeAst
 

@@ -1290,26 +1290,11 @@ class Check(private val diagnostics: DiagnosticBag) {
             SemaType.Fun(params, ret, Color.Act, ret is SemaType.Or)
         }
 
-        is BuiltinType -> {
-            // 数值书写(i8/u16/f32…)按宽度白名单映射,优先于内建名。
+        is NamedType -> {
+            // 类型名统一从标识符解析（词法不再有类型专词）：数值书写(i8/u16/f32…)按宽度白名单映射。
             bitsTypeOf(ast.name)?.let { return it }
-            when (ast.name) {
-                "bool" -> SemaType.Bool
-                "char" -> SemaType.Char
-                "string" -> SemaType.Str
-                else -> {
-                    val why = if (ast.name.firstOrNull() in setOf('i', 'u', 'f')) {
-                        numericWidthError(ast.name)
-                    } else {
-                        "第一版不支持 ${ast.name}"
-                    }
-                    diagnostics.error(Category.Unimplemented, ast.span, why)
-                    SemaType.Error
-                }
-            }
-        }
-
-        is NamedType -> when {
+            when {
+            ast.name == "bool" -> SemaType.Bool
             ast.name == "Unit" -> SemaType.Unit
             ast.name == "name" -> SemaType.Name
             ast.name == "Result" -> {
@@ -1328,6 +1313,10 @@ class Check(private val diagnostics: DiagnosticBag) {
 
             ast.name == "char" -> SemaType.Char
             ast.name == "string" -> SemaType.Str
+            ast.name.firstOrNull() in setOf('i', 'u', 'f') && ast.args.isEmpty() -> {
+                diagnostics.error(Category.Unimplemented, ast.span, numericWidthError(ast.name))
+                SemaType.Error
+            }
             ast.args.isNotEmpty() -> {
                 diagnostics.error(Category.Unimplemented, ast.span, "泛型第一版未实现")
                 SemaType.Error
@@ -1341,6 +1330,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 diagnostics.error(Category.Name, ast.span, "未知类型 ${ast.name}")
                 SemaType.Error
             }
+        }
         }
 
         is SliceType -> {

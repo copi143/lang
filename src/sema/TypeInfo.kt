@@ -13,7 +13,6 @@ internal fun isObjAst(ast: TypeAst?, marks: Set<String>): Boolean = when (ast) {
     is ParenType -> isObjAst(ast.inner, marks)
     is OrType -> false
     is SliceType -> true
-    is BuiltinType -> ast.name == "string"
     is NamedType -> ast.name != "Result" && (ast.name == "string" || (ast.name !in scalarTypeNames && ast.name !in marks))
     is FunType, is ActType -> true
     is PtrType, is ArrayType, is AddrType -> false
