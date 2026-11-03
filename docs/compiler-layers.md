@@ -14,7 +14,7 @@ Full AST
   -> LLVM IR
 ```
 
-当前实现还没有完整落地 Standard AST 和 Low-level AST，但 Core AST 正在往“语言核心语义最小集”收敛。
+当前实现已落地 Core AST 与 Low-level AST（LLVM 后端只消费 Low，经 `CoreToLow -> LowCheck -> LowToLlvm` 生成 IR）；Full / Standard AST 的拆分仍未开始。
 
 ## 包结构与分层约定
 
@@ -47,7 +47,7 @@ Full AST
 
 ### Low-level AST
 
-节点草案和下降方案见 [Low-level AST 草案](low-level-ast.md)。
+节点草案和下降方案见 [Low-level AST 设计与实现状态](low-level-ast.md)。
 
 - 平台无关、接近 LLVM IR 的简化表示。
 - 任意宽度 `iN` / `uN` 以 `LowInt(width)` + 操作符号性表示；向量以 `LowVector(elem, lanes)` 作为一等类型预留。
@@ -135,8 +135,7 @@ Standard-like surface AST
 
 后续计划：
 
-1. `CoreExitStmt` + 符号帧：统一 `return` / `leave` / `fail`，去掉阶段专属退出语句。
-2. lambda 下降：显式闭包转换、捕获环境和目标帧。
-3. CFG + 块参数：把 `CoreMultiBranch` / `CoreExitStmt` / `CoreBlockExpr` 下降成基本块和终结符。
-4. Low-level AST：在 CFG 稳定后抽取，替代 LLVM emitter 直接消费 Core 的方式。
-5. Full AST / Standard AST 拆分：宏与 SDL 的展开、卫生作用域和诊断来源。
+1. lambda 下降：把 lambda 从 Core 的高层节点下降成显式闭包转换与目标帧（当前闭包转换发生在 CoreToLow）。
+2. Full AST / Standard AST 拆分：宏与 SDL 的展开、卫生作用域和诊断来源。
+
+（原计划中的 `CoreExitStmt` 符号帧统一、CFG 下降与 Low-level AST 抽取已完成。）

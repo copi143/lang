@@ -73,7 +73,7 @@ internal fun CoreToLow.FunctionLowering.propagationCheck(pend: List<Pair<LowValu
 
         builder.position(ownBB)
         // 消费：清全局 pending，返回 NlRet 值。Result 目标按 ok 位分支写回
-        //（ok 提交 / err 回滚，对齐 emit 的 emitResultReturnValue），其余按成功。
+        //（ok 提交 / err 回滚），其余按成功。
         // own 分支接管展开点实参的释放（正常返回后调用点的释放代码不可达）。
         builder.emit(LowStore(ctx.nlPendingGlobal, ctx.zeroI32))
         fun releasePend() {

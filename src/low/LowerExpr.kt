@@ -703,7 +703,7 @@ internal fun CoreToLow.FunctionLowering.lowerTag(expr: CoreTagExpr): LV {
         borrowReceiver(v, scrutType)
         return LV(t, false)
     }
-    // 其余（i32 等 match scrut）：tag 就是值本身（对齐 emit 的 else 分支）。
+    // 其余（i32 等 match scrut）：tag 就是值本身。
     return lowerExpr(expr.value)
 }
 
@@ -761,7 +761,7 @@ internal fun CoreToLow.FunctionLowering.lowerResult(expr: CoreResultExpr): LV {
 
 /**
  * boxed variant 构造：`rt_new_record(id, n)` + 槽 0 写 tag、槽 1 写载荷
- * （与 emit 层布局对齐，载荷恒按 i32 槽存储）。
+ * （载荷恒按 i32 槽存储）。
  */
 internal fun CoreToLow.FunctionLowering.boxedVariant(typeName: String, tag: Int, payload: LowValue?): LowValue {
     val id = ctx.structIds[typeName] ?: error("CoreToLow: 未知 variant 类型 $typeName")

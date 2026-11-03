@@ -3,7 +3,8 @@ grammar Lang;
 @header { package lang.parse; }
 
 /*
- * 第一版编译器实现子集：fun/act、val/var/mut、struct/variant、if/for、T or E。
+ * 第一版编译器实现子集：fun/act、val/var/mut、struct/variant、表 enum、数组、
+ * lambda 与函数值、if/for/while/match、leave、T or E、宽整数(i8..i128/u8..u128/f32/f64)。
  * 语言语义与实现状态见 docs/language-design.md(本文件即当前语法的单一事实源)。
  */
 

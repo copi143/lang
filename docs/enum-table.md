@@ -1,8 +1,8 @@
-# enum 数据表：设计草案
+# enum 数据表
 
-enum 是静态关联数据表：每个 variant 关联一组**编译期已知**的列数据，第一列 `name` 是主键。它表达“状态码、错误码、配置项、维表”这类所有数据在编译期完全确定的场景；载荷在运行时产生、逐成员类型不同的和类型改用 `variant` 关键字（接管现 `enum` 的 tagged union 语义）。两者正交，`Result` 与带载荷的选项类型永远属于 `variant`。
+enum 是静态关联数据表：每个 variant 关联一组**编译期已知**的列数据，第一列 `name` 是主键。它表达“状态码、错误码、配置项、维表”这类所有数据在编译期完全确定的场景；载荷在运行时产生、逐成员类型不同的和类型用 `variant` 关键字（tagged union 语义已整体迁移过去，`enum` 关键字专属表形态）。两者正交，`Result` 与带载荷的选项类型永远属于 `variant`。
 
-本文是设计草案，声明层已实现（语法、静态检查、行值与 match 复用 flat variant 通道）；列访问、`name` 类型与 `by_code` 反查尚未实现。语法以 `Lang.g4` 为准。
+语法、静态检查、行值、列访问与 `name` 类型均已实现；`by_code` 反查与 `def` 常量列值尚未实现。语法以 `Lang.g4` 为准。
 
 ## 当前状态
 
@@ -16,7 +16,7 @@ enum 是静态关联数据表：每个 variant 关联一组**编译期已知**�
 
 尚未实现：`index` 反查（`by_code`）、列值的 `def` 常量引用（暂只接受字面量）、`variant` 侧 `.name` 成员。
 
-Low 层状态：表 enum 列访问已下降——列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽；name 列是静态字节全局（零分配），string 列在行块内经 `rt_str_from_cstr` 构造新值（owned）；`name` 与 `name`/`string` 的比较走 `rt_cstr_eq` / `rt_cstr_eq_str`。`examples/status.lang` 已纳入双路径差分（16/16 全部对齐）。
+Low 层状态：表 enum 列访问已下降——列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽；name 列是静态字节全局（零分配），string 列在行块内经 `rt_str_from_cstr` 构造新值（owned）；`name` 与 `name`/`string` 的比较走 `rt_cstr_eq` / `rt_cstr_eq_str`。
 
 ## 示例
 
@@ -101,18 +101,10 @@ HttpStatus.by_code(404)   // -> HttpStatus or NotFound
 
 - 实例：`LowI32` 行号，与 flat enum 同一表示，无 boxed 形式。
 - 列数据：`LowGlobal` 只读结构体数组（每行一个结构体),启用当前空置的 `LowModule.globals`;`e.列名` 下降为对全局表的 `LowGep` + `LowLoad`。
-- `name` 列：指向静态字节区的指针；Low 层不产生 `LowRetain` / `LowRelease`,所有权分析（见 [Low-level AST 草案](low-level-ast.md)）跳过该类型。
+- `name` 列：指向静态字节区的指针；Low 层不产生 `LowRetain` / `LowRelease`,所有权分析（见 [Low-level AST 设计与实现状态](low-level-ast.md)）跳过该类型。
 - 反查：静态 `LowGlobal` 查找表加一个生成的查找函数。
 
 相比 boxed enum(运行时对象、经运行时函数读 tag/载荷),表 enum 全程无堆分配、无引用计数，ASan 天然干净。
-
-## 实现顺序
-
-1. 关键字迁移先行：`enum` 声明整体改名 `variant`,纯重命名，不依赖本表设计落地；examples、测试、文档一次切换。
-2. 语法与 sema:表头/行解析、unique/repeatable/index 检查、列访问类型化、`name` 类型与 `str` 转换。
-3. 反查生成与 `T or E` 契约对接。
-4. Low 层下降：`LowGlobal` 基建与路线图 P1(字符串全局常量）合流；`e.name` 常量折叠。
-5. `variant` 侧 `.name` 成员补齐。
 
 ## 明确不做（第一版)
 

@@ -20,7 +20,7 @@ class Compiler {
         val flatVariants: Set<String>,
     )
 
-    /** Core 路径只需要声明级布局；LastUse/Uniq/FailOrder 都在 Core 上分析。 */
+    /** 布局只需要声明级信息；LastUse/Uniq/FailOrder 都在 Core 上分析。 */
     private fun prepareCore(source: String, fileName: String): PreparedCore {
         val diagnostics = DiagnosticBag()
         val program = Load.load(source, fileName, diagnostics)

@@ -76,7 +76,7 @@ fun nested() -> Result<Result<i32, Error>, Error> {
 - `T or E` 仅允许在函数返回位置；局部变量、参数或嵌套类型需要写 Result。
 - `Result::ok(name)` / `Result::err(name)` 匹配可绑定载荷，也允许 `_`。必须覆盖两个分支，或提供兜底模式。载荷内部的递归模式暂未支持。
 - Result 表达式不能作为无用语句丢弃。局部 Result 完全未使用，或在使用前被覆盖，会产生诊断。这是基于绑定使用的检查，不是逐路径、线性的处理责任证明。
-- 函数值尚未实现，保存函数名会明确报错，不能借此丢失立即处理契约。
+- 函数值已实现：`T or E` 契约随函数类型保留，`fun(i32) -> i32 or E` 与 `fun(i32) -> Result<i32, E>` 是不同类型、不隐式互转，见 [Lambda 与函数值规定](lambda.md)。
 
 ## 运行时与回滚
 
@@ -95,7 +95,7 @@ act 已经产生的输出及 mut 对象修改不回滚。新增测试同时验�
 - Result 是内建的参数化结果类型，不代表用户定义泛型已实现。
 - 支持局部 val/var Result、val/var Result 参数和返回值；Result struct 字段与 mut Result 会给出未实现/不支持诊断。
 - `Result::ok(...)` / `Result::err(...)` 支持显式构造与匹配；构造时需要完整上下文，暂不支持在构造器上单独指定泛型实参。
-- 通用容器、函数类型源码语法、函数值和 lambda 仍需后续实现。
+- 通用容器仍需后续实现；函数类型语法、函数值与 lambda 已实现（见 [Lambda 与函数值规定](lambda.md)）。
 - 现有成功返回写法和 `or` 链式恢复保持兼容。裸调用直接传播改为显式 `or fail` 或 `wrap`；`wrap` 现在是保留关键字，已有同名函数需要改名。
 
 验证：`./gradlew --offline test`。新增 `ResultTest` 覆盖静态拒绝规则和运行行为；运行用例使用 GCC ASan/UBSan（包含泄漏检测），临时产物在 `.tmp` 中创建并清理。

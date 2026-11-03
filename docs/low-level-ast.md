@@ -1,4 +1,4 @@
-# Low-level AST 草案
+# Low-level AST 设计与实现状态
 
 ## 当前状态
 
@@ -21,16 +21,16 @@
   - 内建 `print` / `len` / `array` -> 运行时函数调用（`rt_print_i32` / `i64` / `f64` / `bool` / `char` / `str` / `cstr`、`rt_len`、`rt_new_i32_array`）；void 调用（如 `print`）照常求值副作用；
   - 所有权基线（P2 第一阶段）：owned 对象绑定按值语义接管（borrow 拷贝走 `LowRetain`，`CoreLastUse` 的 move 位点直接转移并清空源槽）；块正常结束逆序 `LowRelease`，`return` / `fail` 退出路径释放全部活跃帧后恢复词法帧（双路径各释放一次，计数平衡）；`break` 释放循环体内绑定；对象赋值先释放旧值再接管新值；owned 临时实参（构造 / 调用结果）在调用后释放；Result 构造接管载荷（owned 转移 / borrow 的对象载荷 retain 一份）。
   - 所有权进阶（P2 第二阶段）：`CoreNewExpr` -> `rt_new_record` / `rt_new_mixed` + 槽写入（字段按值语义接管）；struct 与数组访问切换到运行时 ABI（`rt_slot_i32` / `rt_slot_obj` / `rt_i32_field` / `rt_i32_at`，边界检查内建）；变异点（下标 / 字段写）按需 `LowCow` 并写回绑定槽，`CoreUniq` 的 skip 命中时跳过（唯一引用免复制）；move 的接收者（字段 / 下标读取）用毕即释放；Result 绑定登记进作用域帧，块结束按 tag 分支释放有效载荷（三块），borrow Result 透传返回时拷贝载荷——`or` / `match` 链的引用计数闭合。
-  - `var` / `mut` 参数写回（P2 第三阶段）：inout ABI 传绑定槽地址（`LowPtr(T)`）；可失败函数的 var 对象参数入口 `LowClone`（变异独立于调用方，失败即丢弃——这是 skip 免 COW 的前提，与 emit 的 cloneAtEntry 对齐），mut 与不可失败场景 retain 共享；成功提交 = 释放调用方槽旧值并转移本地份，var 失败不提交（归还引用），mut 失败也提交；调用点 inout 位直传槽地址、不求值。
+  - `var` / `mut` 参数写回（P2 第三阶段）：inout ABI 传绑定槽地址（`LowPtr(T)`）；可失败函数的 var 对象参数入口 `LowClone`（变异独立于调用方，失败即丢弃——这是 skip 免 COW 的前提），mut 与不可失败场景 retain 共享；成功提交 = 释放调用方槽旧值并转移本地份，var 失败不提交（归还引用），mut 失败也提交；调用点 inout 位直传槽地址、不求值。
   - 闭包转换（P3）：lambda lifting 成独立低层函数（`env` 在 0 号参数、`isClosureBody`、lambda `frameId`），统一 `(env, params...)` ABI；entry 把捕获经 `LowEnvLoad` 快照进本地槽（引用归 env，不登记释放），嵌套 lambda 的外层捕获沿 entry 快照自然传递；创建点 `LowClosureCreate`（对象捕获 retain 一份，带对象捕获的 lambda 生成 `drop(env)` 释放函数）；`leave` 是 lambda 帧的提前返回；函数值调用经 `rt_closure_fn` / `rt_closure_env` 拆闭包后 `LowCallIndirect`；具名函数值经生成的 adapter 闭包转发（inout 位直传参数槽）。
 - `src/low/LowCheck.kt`：Low 模块验证器——块与标签完整性、跳转参数个数、SSA 唯一定义与 use 有定义、指令操作数类型一致（`LowPtr(null)` 为指针通配）、返回值与签名一致；指令与终结符遍历穷尽 `when`（新增节点由编译器强制补验证）。支配树与所有权配对检查随后续阶段补充。`LowAstTest` 的全部正向用例在下降后立即过验证。
 - `src/low/LowToLlvm.kt`：Low -> LLVM IR 的机械翻译——类型映射（`LowPtr` 一律 opaque 指针）、指令与终结符直译、运行时函数按 `LowFuncRef` 携带的签名声明；alloca 统一提升到 entry（dummy 锚点）、用户函数统一 `fn_` 前缀并由生成的 C `main` 包装、env 捕获槽 8 字节按字节偏移寻址、rt 调用实参整型宽度自适应（i1/i8 -> i32）。经 `Compiler.emitLlvmViaLow`（Check -> LowCheck -> LowToLlvm）提供第二条发射路径。
-- `test/LowEndToEndTest.kt`：差分测试——同一源码分别走 Core emitter 与 Low -> LLVM，运行输出必须一致；当前 13/15 examples 通过。
+- `test/LowEndToEndTest.kt`：端到端测试——经 Low -> LLVM 编译并运行，断言固定期望输出（原为与旧 Core emitter 的双路径差分，差分清零后旧 emitter 删除，examples 的固定期望输出由 `LlvmEndToEndTest` 承担）。
 - `test/LowAstTest.kt`：验证签名映射、帧 id、基本块下降、运行时槽访问、`fail` / Result、tag / 载荷读取、构造与透传、内建运行时调用、短路块、cast、flat variant 常量、向量类型；`test/LowCheckTest.kt` 覆盖非法结构的拒绝；`test/LowOwnershipTest.kt` 覆盖所有权路径（retain / move / 双路径释放、构造、COW 与 skip、Result 载荷闭合、var 写回与回滚、mut 别名直改）；`test/LowClosureTest.kt` 覆盖闭包转换（lifting、捕获与 drop、函数值调用、adapter、`leave`、嵌套捕获）。
 
 Low 层当前已能下降：内建 `codepoint` / `chr` / `is_ascii` / `bytes` / `str`、string 下标（`rt_str_at`）与标量长度（`rt_str_len`）、UFCS 调用（含 inout 首参）、def 整型常量折叠、嵌套变异（`rt_cow_slot`）。
 
-boxed variant（P0b 已定案）：表示为 rt record 对象（槽 0 = tag、槽 1 = 载荷，载荷按 i32 槽存储），与 emit 层布局完全对齐；构造（无载荷值与带载荷调用）、tag / 载荷读取（`rt_i32_field`，bool 载荷读取后截位）、对象内容相等比较（string / 数组 / boxed variant 统一走 `rt_i32_array_eq`，owned 操作数用毕释放）均已下降。struct 与 variant 共享 rt 类型 id 空间。
+boxed variant（P0b 已定案）：表示为 rt record 对象（槽 0 = tag、槽 1 = 载荷，载荷按 i32 槽存储）；构造（无载荷值与带载荷调用）、tag / 载荷读取（`rt_i32_field`，bool 载荷读取后截位）、对象内容相等比较（string / 数组 / boxed variant 统一走 `rt_i32_array_eq`，owned 操作数用毕释放）均已下降。struct 与 variant 共享 rt 类型 id 空间。
 
 inout / COW 链已根治（16/16 差分通过）：
 
@@ -53,16 +53,7 @@ inout / COW 链已根治（16/16 差分通过）：
 
 切换默认后端（2026-11）：清零切换清单（51 项缺口全部修复）后，`emitLlvm` 默认走 Low 路径（Core -> CoreToLow -> LowCheck -> LowToLlvm），全量测试（含 examples 差分、ASan）在 Low 路径下通过。旧 emitter（LlvmEmitter，约 2900 行）与 `emitLlvmViaCore` 已删除（2026-11）：断言旧路径 flat 布局 / cow 计数的 IR 用例随之移除（行为断言保留），`LlvmSupport`（LLVM C API 封装）由 LowToLlvm 继续共用。清零过程中修复的缺口：数值提升（u8/i64 比较与 print）、struct 逐槽内容相等、mark 参数 ABI 擦除（签名与实参双侧过滤）、UFCS 内建（recv.len() 等）、块值尾值接管（borrow 出块前持引用）、return 存储结果按实际 tag 决定 var 写回（err 回滚）、buildResult 对嵌套 Result 载荷的递归接管与透传/非透传出口的接管-释放顺序（UAF）、块级名字作用域（or arm 绑定遮蔽外层）、for-in 循环帧被 break 连锁释放后的误弹外层帧（UAF）、闭包字段类型与临时释放（isObj 补 Fun）。
 
-- 已修：float 算术分派（`fAdd` 族）、string `+` 拼接（`rt_str_cat`）、shadowed 绑定对 inout 写回的干扰（`InoutParam` 持槽引用）、函数值字段类型（`semaOfTypeAst` 补 `FunType`/`ActType`）、**Result 聚合按值拷贝的所有权**（绑定接管 `retainResult`，对应释放的分支 `releaseResult`——修复对象载荷双释放的 ASan UAF）；`LlvmIrTest` / `LayoutTest` / `BindTest` 中断言 Core 路径实现特性（IR 结构 / flat 布局 / cow 计数）的用例显式走 `emitLlvmViaCore`。
-- 剩余（约 34 项，按主题分组）：
-  - 数值提升：`u8`/`i64` 混合比较与 `print(u8)` 的宽度适配（比较前按提升类型 cast）；
-  - struct 内容相等：`==` 需按槽逐字段比较（mixed 的 obj 槽不能 memcmp 指针）；
-  - 嵌套 Result 的载荷所有权（`retainResult`/`releaseResult` 递归）与构造上下文（`CoreToLow: 暂不支持该 tag 读取` 的块值 scrutinee）；
-  - `UniquenessTest` / `WritebackTest` 的 cow / move 计数断言（大部分可迁 `emitLlvmViaCore`，行为断言需核对）；
-  - 4 个 ASan 场景（非局部清理、失败路径临时释放）待定位；
-  - `returningStoredErrorRollsBackAllVarParameters` 等回滚细节。
-
-非局部退出（P4 第一阶段，显式传播模型，与 emit 对齐）：
+非局部退出（P4 第一阶段，显式传播模型）：
 
 - 程序含带非局部退出的 lambda 时生成模块级 `rt_nl_pending` 全局（i32 零初始化，其余程序零开销）；
 - 目标函数 entry 分配 NlRet 帧（`{pending: i32, value?}`，`LowStruct` + GEP 槽寻址）；
@@ -74,7 +65,7 @@ inout / COW 链已根治（16/16 差分通过）：
 
 P4 复审补丁（2026-11，消除"写得快"留下的四处缺口）：
 
-- **own 消费按 ok 位分支写回**：Result 目标读 NlRet 值的 tag——ok 提交 / err 回滚（对齐 emit 的 `emitResultReturnValue`；此前无条件 `success = true`，非局部 fail 到达目标帧时 var 参数被错误提交）；
+- **own 消费按 ok 位分支写回**：Result 目标读 NlRet 值的 tag——ok 提交 / err 回滚（此前无条件 `success = true`，非局部 fail 到达目标帧时 var 参数被错误提交）；
 - **borrow 透传的所有权**：非局部 `return` 的值来自 load 槽（borrow）时，嵌套 Result 直通走 `retainResult`、对象值走 `retain`——否则 `releaseAllOwned` 释放原槽后 NlRet 载荷悬垂（UAF）；
 - **own / 传播分支接手展开点实参**：`propagationCheck(pend)` 把 owned 实参清单传入，own 消费与上抛路径统一补释（此前两分支 return 后调用点的释放代码不可达，闭包等实参泄漏）；
 - **闭包实参临时释放**：`dropOwnedTemp` 补 `SemaType.Fun` 分支（闭包是 rt 堆对象，`isObj` 不含 Fun 属存量设计——别名槽的 isObj 全链路覆盖仍是已知缺口）；
@@ -83,6 +74,8 @@ P4 复审补丁（2026-11，消除"写得快"留下的四处缺口）：
 ASan 验证：非局部 return 局部对象（borrow 透传）、非局部 fail 回滚（含闭包 env 回收）双场景干净。
 
 已知取舍（与 emit 一致）：传播路径丢弃中间帧 var 写回（含 mut）。`isObj(Fun)` 全链路已覆盖（2026-11 验证：var 别名槽、failable inout 克隆、struct fun 字段的 COW 与析构在 LSan 下零泄漏；顺带修复 `rt_clone` 对 `RT_CLOSURE` 的 memcpy 克隆共享裸 env 导致的 double-free——闭包不可变，克隆即 retain 共享）。
+
+注释与文档清理（2026-11）：清除对已删除旧 emitter / C 实验性对照后端的全部残留引用（lambda.md 三处、language-design.md 三处、LowerNonLocal/LowerExpr 注释、LowEndToEndTest 头注释）；low-level-ast.md 删除与"切换完成"矛盾的"剩余约 34 项"中途清单与双路径差分表述，标题从"草案"改为"设计与实现状态"；enum-table.md 开头状态与后文对齐（列访问 / name 类型已实现）、删除已完成的"实现顺序"段；result.md / char-ops.md 更新"函数值未实现 / []i32 唯一数组"等过期状态；compiler-layers.md / core-ast.md 的"后续计划"收敛为真正待办（lambda 下降、Full/Standard 拆分）；rt.c 删除无消费者的 `setjmp.h`；Lang.g4 文件头特性清单补齐（表 enum、数组、lambda、宽整数）。
 
 语法单一事实源（2026-11）：删除仓库根目录的 example.g4（历史语法草案，与实现分叉后靠人工同步），`src/antlr/Lang.g4` 成为唯一语法事实源；`variantTypeDecl` 的 `(VARIANT | ENUM)` 过渡兼容删除——enum 关键字专属表 enum 形态，tagged union 一律 variant（AstBuilder 的"enum 已改名为 variant"降级分支随之删除，零存量消费者）。
 
@@ -120,7 +113,7 @@ Core 变换 pass 的透传骨架合并（2026-11）：新增 `src/core/CoreRewri
 
 其他：非局部退出、`for` 的 Low 层表示（当前已由 LowerFor 下降成 `while`）、向量下降、低层 IR 文本格式。
 
-表 enum 列访问（与 emit 的静态表语义等价）：列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽——name 列为静态字节全局（零分配），string 列在行块内构造新值（owned）；行名与列字符串字面量共享字符串全局。**双路径差分 16/16 全部对齐（全部 examples）。**
+表 enum 列访问：列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽——name 列为静态字节全局（零分配），string 列在行块内构造新值（owned）；行名与列字符串字面量共享字符串全局。
 
 ## 目标
 
@@ -161,7 +154,7 @@ Low-level AST 负责：
 
 ## 最小节点草案
 
-下面只是第一版草案，目标是先把边界定清楚，不要求一次实现全部指令。
+节点基本按此草案落地（`src/ast/low/LowAst.kt`；另有 `LowFuncRef` / `LowGlobalRef` / `LowConstString` 等实现中补充的节点，向量族已定义、暂无下降方）。
 
 ### 类型
 

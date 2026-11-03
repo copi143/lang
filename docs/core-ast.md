@@ -57,7 +57,7 @@ data class CoreBranch(val cond: CoreExpr, val block: CoreBlock, val span: Span)
 data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBlock?, val span: Span)
 ```
 
-`match` 也下降成同一个节点；emitter 直接按分支顺序生成 `br` 链，未来可以在所有条件都是同一 scrutinee 的 tag 比较时生成 LLVM `switch`。Core 中不再有独立的 `CoreIfStmt` 节点。
+`match` 也下降成同一个节点；`CoreToLow` 按分支顺序生成 `LowCondBr` 链（表 enum 列访问已用 `LowSwitch`，match 的 tag 链仍是 `br` 链）。Core 中不再有独立的 `CoreIfStmt` 节点。
 
 `src/core/LowerMatch.kt` 把 `match` 下降成 `CoreMultiBranch`：
 
@@ -97,9 +97,10 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 
 ## 后续下降路径
 
-1. 把 lambda 下降成闭包转换、环境布局和非局部出口传播；捕获信息和目标帧已经在 Core 中显式化。
+1. 把 lambda 下降成闭包转换、环境布局和非局部出口传播；捕获信息和目标帧已经在 Core 中显式化（当前闭包转换发生在 CoreToLow）。
 2. 引入 CFG，并移除条件上下文中的 `CoreBlockExpr`。
-3. 定义 Low-level AST 并让 LLVM emitter 从它生成 IR，草案见 [Low-level AST 草案](low-level-ast.md)。
+
+（原路径中的"定义 Low-level AST 并让 LLVM emitter 从它生成 IR"已完成，见 [Low-level AST 设计与实现状态](low-level-ast.md)。）
 
 ## 测试
 

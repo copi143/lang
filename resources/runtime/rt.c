@@ -2,7 +2,6 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
-#include <setjmp.h>
 
 #define RT_BLOB 0
 #define RT_REFS 1

@@ -6,8 +6,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * 差分测试：同一源码分别走 Core emitter 与 Low -> LLVM 两条路径，运行输出必须一致。
- * 全部 examples 已对齐。
+ * 端到端测试：经 Low -> LLVM 编译并运行，断言固定期望输出。
+ * （原为与旧 Core emitter 的双路径差分，差分清零后旧 emitter 已删除。）
  */
 class LowEndToEndTest : LangTest() {
     private fun runViaLow(src: String, fileName: String): String {
