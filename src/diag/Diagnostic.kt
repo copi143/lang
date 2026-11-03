@@ -48,6 +48,8 @@ data class Diagnostic(
     val message: String,
     val severity: Severity,
     val category: Category,
+    /** 诊断来源文件(绝对路径);null 归属入口文件。语法错误由 Parse 标注,sema 错误暂归入口。 */
+    val fileName: String? = null,
 ) {
     override fun toString(): String = when (severity) {
         Severity.Error -> "$span: ${category.label}: $message"
@@ -59,13 +61,13 @@ class DiagnosticBag {
     val all: List<Diagnostic> field = mutableListOf<Diagnostic>()
     var hasErrors: Boolean = false; private set
 
-    fun error(category: Category, span: Span, message: String) {
-        all += Diagnostic(span, message, Severity.Error, category)
+    fun error(category: Category, span: Span, message: String, fileName: String? = null) {
+        all += Diagnostic(span, message, Severity.Error, category, fileName)
         hasErrors = true
     }
 
-    fun warning(category: Category, span: Span, message: String) {
-        all += Diagnostic(span, message, Severity.Warning, category)
+    fun warning(category: Category, span: Span, message: String, fileName: String? = null) {
+        all += Diagnostic(span, message, Severity.Warning, category, fileName)
     }
 
     fun check() {

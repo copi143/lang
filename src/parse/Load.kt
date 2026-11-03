@@ -11,10 +11,16 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 object Load {
-    fun load(source: String, fileName: String, diagnostics: DiagnosticBag): Program {
+    /** overlay:编辑器(LSP)在内存中打开的文档优先于磁盘内容;磁盘行为不受影响。 */
+    fun load(
+        source: String,
+        fileName: String,
+        diagnostics: DiagnosticBag,
+        overlay: (Path) -> String? = { null },
+    ): Program {
         val entry = Path.of(fileName).toAbsolutePath().normalize()
         val decls = mutableListOf<Decl>()
-        walk(source, entry, Span.none, diagnostics, mutableSetOf(), mutableSetOf(), decls, isEntry = true)
+        walk(source, entry, Span.none, diagnostics, mutableSetOf(), mutableSetOf(), decls, isEntry = true, overlay = overlay)
         return Program(decls)
     }
 
@@ -27,6 +33,7 @@ object Load {
         done: MutableSet<Path>,
         out: MutableList<Decl>,
         isEntry: Boolean,
+        overlay: (Path) -> String? = { null },
     ) {
         if (path in visiting) {
             diagnostics.error(Category.Syntax, span, "循环导入")
@@ -34,7 +41,7 @@ object Load {
         }
         if (path in done) return
         visiting.add(path)
-        val text = source ?: if (!Files.isRegularFile(path)) {
+        val text = source ?: overlay(path) ?: if (!Files.isRegularFile(path)) {
             diagnostics.error(Category.Syntax, span, "找不到文件 $path")
             visiting.remove(path)
             return
@@ -50,7 +57,7 @@ object Load {
                     if (rel.isAbsolute) {
                         diagnostics.error(Category.Syntax, decl.span, "use 路径必须是相对路径")
                     } else {
-                        walk(null, dir.resolve(rel).normalize(), decl.span, diagnostics, visiting, done, out, false)
+                        walk(null, dir.resolve(rel).normalize(), decl.span, diagnostics, visiting, done, out, false, overlay)
                     }
                 }
 

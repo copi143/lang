@@ -19,7 +19,7 @@ object Parse {
                 msg: String,
                 e: RecognitionException?,
             ) {
-                diagnostics.error(Category.Syntax, Span(line, charPositionInLine), msg)
+                diagnostics.error(Category.Syntax, Span(line, charPositionInLine), msg, fileName)
             }
         }
         lexer.removeErrorListeners()

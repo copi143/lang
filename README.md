@@ -60,3 +60,4 @@ build/install/lang/bin/langc examples/caesar.lang -o caesar
 - [docs/lambda.md](docs/lambda.md) — 闭包与非局部退出
 - [docs/result.md](docs/result.md) — Result 与失败回滚
 - [docs/enum-table.md](docs/enum-table.md) — 数据表 enum
+- [docs/lsp.md](docs/lsp.md) — LSP 服务(langc-lsp,编辑器集成)
