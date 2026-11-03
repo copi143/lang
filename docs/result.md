@@ -96,6 +96,6 @@ act 已经产生的输出及 mut 对象修改不回滚。新增测试同时验�
 - 支持局部 val/var Result、val/var Result 参数和返回值；Result struct 字段与 mut Result 会给出未实现/不支持诊断。
 - `Result::ok(...)` / `Result::err(...)` 支持显式构造与匹配；构造时需要完整上下文，暂不支持在构造器上单独指定泛型实参。
 - 通用容器仍需后续实现；函数类型语法、函数值与 lambda 已实现（见 [Lambda 与函数值规定](lambda.md)）。
-- 现有成功返回写法和 `or` 链式恢复保持兼容。裸调用直接传播改为显式 `or fail` 或 `wrap`；`wrap` 现在是保留关键字，已有同名函数需要改名。
+- 失败传播是显式的：裸调用必须 `or fail` 或 `wrap`；`wrap` 是保留关键字。
 
 验证：`./gradlew --offline test`。新增 `ResultTest` 覆盖静态拒绝规则和运行行为；运行用例使用 GCC ASan/UBSan（包含泄漏检测），临时产物在 `.tmp` 中创建并清理。

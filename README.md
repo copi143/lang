@@ -53,14 +53,14 @@ build/install/lumos/bin/lumos examples/caesar.lm -o caesar
 
 一段源码的旅程:`parse → sema → Desugar → LowerFor → Anf → LowerIf/Match/Catch → 分析
 (LastUse/FailOrder/Uniq)→ CoreCheck` 得到 Core;然后 `CoreToLow → LowCheck → LowToLlvm`
-生成 LLVM IR。(历史上曾以双路径输出差分验证,差分完成后旧 emitter 已删除。)
+生成 LLVM IR。
 
 ## 文档
 
 - [docs/language-design.md](docs/language-design.md) — 语言语义总览
 - [docs/compiler-layers.md](docs/compiler-layers.md) — 分层设计与包结构约定
 - [docs/core-ast.md](docs/core-ast.md) — Core AST 与去糖规则
-- [docs/low-level-ast.md](docs/low-level-ast.md) — Low AST 路线图与实现状态
+- [docs/low-level-ast.md](docs/low-level-ast.md) — Low-level AST 设计与实现
 - [docs/lambda.md](docs/lambda.md) — 闭包与非局部退出
 - [docs/result.md](docs/result.md) — Result 与失败回滚
 - [docs/enum-table.md](docs/enum-table.md) — 数据表 enum

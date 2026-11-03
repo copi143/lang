@@ -35,10 +35,10 @@ is_ascii(c: char) -> bool    // 标量值 <= 0x7F
 - `bytes(s)` 产生之间相互独立的字节副本；对副本的写入不会影响源 string 或其他副本。string 本身已无任何原位写入口，其 COW 行为只作为实现优化存在。
 - 运行时 trap 字符串：`invalid codepoint`（代理区/超界标量）、`invalid utf8`（非法或非规范编码）、`index out of bounds`。
 
-## 已迁移范围
+## 支持范围
 
 - 语法层：`char` 字面量、`\n`/`\t`/`\r`/`\0`/`\'`/`\"`/`\\` 转义；源码中的非 ASCII 字符直接按 UTF-8 读取。
-- 决策记录：`T or E` 返回契约与 Result 不受影响；数组元素已泛化到全部标量（字节视图沿用 `[]i32`）；`u8` 标量保留，用于需要字节类型标注的代码。
+- 数组元素支持全部标量（字节视图沿用 `[]i32`）；`u8` 标量保留，用于需要字节类型标注的代码。
 - 明确不做：字素簇迭代、归一化等价（`==` 只保证逐码点相等）、uchar 算术、string 的可写整数下标、`as char` 缩写。
 
 ## 与设计文档的关系
@@ -51,5 +51,5 @@ is_ascii(c: char) -> bool    // 标量值 <= 0x7F
 - 视图独立性：`bytes()` 副本写入不影响源 string 与其他绑定（`bytesViewIsIndependentCopy`、`bytesStrRoundTrip`）。
 - 构造校验：`chr` 接受合法标量、拒绝代理区（`chrConstructsAndValidatesScalar`、`chrTrapOnSurrogate`）；`str([]i32)` 拒绝非法字节序列（`strFromBytesTrapOnInvalidUtf8`）。
 - 静态拒绝：string 下标写（`stringIndexWriteIsRejected`）、`str` 错误实参（`strWrongArgTypeIsRejected`）、`as char`（`castToCharIsRejected`）。
-- 示例回归：`chars.lm`、`caesar.lm`、`infix.lm`、`rpn.lm`、`pal.lm`、`walk.lm` 已全部迁移并纳入 `charsExample`、`caesarExample`、`forInArrayAndString` 等测试。
+- 示例回归：`chars.lm`、`caesar.lm`、`infix.lm`、`rpn.lm`、`pal.lm`、`walk.lm` 纳入 `charsExample`、`caesarExample`、`forInArrayAndString` 等测试。
 - 运行用例使用 GCC（临时产物在 `.tmp` 下创建并清理）；`./gradlew --offline test` 全量通过。

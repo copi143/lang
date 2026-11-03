@@ -1,6 +1,6 @@
 # enum 数据表
 
-enum 是静态关联数据表：每个 variant 关联一组**编译期已知**的列数据，第一列 `name` 是主键。它表达“状态码、错误码、配置项、维表”这类所有数据在编译期完全确定的场景；载荷在运行时产生、逐成员类型不同的和类型用 `variant` 关键字（tagged union 语义已整体迁移过去，`enum` 关键字专属表形态）。两者正交，`Result` 与带载荷的选项类型永远属于 `variant`。
+enum 是静态关联数据表：每个 variant 关联一组**编译期已知**的列数据，第一列 `name` 是主键。它表达“状态码、错误码、配置项、维表”这类所有数据在编译期完全确定的场景；载荷在运行时产生、逐成员类型不同的和类型用 `variant` 关键字；`enum` 关键字专属表形态。两者正交，`Result` 与带载荷的选项类型永远属于 `variant`。
 
 语法、静态检查、行值、列访问与 `name` 类型均已实现；`by_code` 反查与 `def` 常量列值尚未实现。语法以 `Lumos.g4` 为准。
 
@@ -101,7 +101,7 @@ HttpStatus.by_code(404)   // -> HttpStatus or NotFound
 
 - 实例：`LowI32` 行号，与 flat enum 同一表示，无 boxed 形式。
 - 列数据：`LowGlobal` 只读结构体数组（每行一个结构体),启用当前空置的 `LowModule.globals`;`e.列名` 下降为对全局表的 `LowGep` + `LowLoad`。
-- `name` 列：指向静态字节区的指针；Low 层不产生 `LowRetain` / `LowRelease`,所有权分析（见 [Low-level AST 设计与实现状态](low-level-ast.md)）跳过该类型。
+- `name` 列：指向静态字节区的指针；Low 层不产生 `LowRetain` / `LowRelease`,所有权分析（见 [Low-level AST](low-level-ast.md)）跳过该类型。
 - 反查：静态 `LowGlobal` 查找表加一个生成的查找函数。
 
 相比 boxed enum(运行时对象、经运行时函数读 tag/载荷),表 enum 全程无堆分配、无引用计数，ASan 天然干净。

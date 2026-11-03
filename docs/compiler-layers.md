@@ -47,7 +47,7 @@ Full AST
 
 ### Low-level AST
 
-节点草案和下降方案见 [Low-level AST 设计与实现状态](low-level-ast.md)。
+节点草案和下降方案见 [Low-level AST](low-level-ast.md)。
 
 - 平台无关、接近 LLVM IR 的简化表示。
 - 任意宽度 `iN` / `uN` 以 `LowInt(width)` + 操作符号性表示；向量以 `LowVector(elem, lanes)` 作为一等类型预留。
@@ -137,5 +137,3 @@ Standard-like surface AST
 
 1. lambda 下降：把 lambda 从 Core 的高层节点下降成显式闭包转换与目标帧（当前闭包转换发生在 CoreToLow）。
 2. Full AST / Standard AST 拆分：宏与 SDL 的展开、卫生作用域和诊断来源。
-
-（原计划中的 `CoreExitStmt` 符号帧统一、CFG 下降与 Low-level AST 抽取已完成。）
