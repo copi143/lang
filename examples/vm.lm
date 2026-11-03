@@ -4,7 +4,7 @@ variant VmErr {
     Empty,
     BadOp,
     BadImm,
-    NoHalt
+    NoHalt,
 }
 
 fun pop(var xs: ListI32) -> i32 or VmErr {

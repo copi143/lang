@@ -9,7 +9,8 @@ import org.antlr.v4.runtime.*
 object Parse {
     fun parse(source: String, fileName: String, diagnostics: DiagnosticBag): Program {
         val lexer = LumosLexer(CharStreams.fromString(source, fileName))
-        val parser = LumosParser(CommonTokenStream(lexer))
+        val tokens = CommonTokenStream(lexer)
+        val parser = LumosParser(tokens)
         val listener = object : BaseErrorListener() {
             override fun syntaxError(
                 recognizer: Recognizer<*, *>?,
@@ -27,6 +28,7 @@ object Parse {
         lexer.addErrorListener(listener)
         parser.addErrorListener(listener)
         val tree = parser.program()
+        LayoutCheck.check(tree, tokens, diagnostics)
         diagnostics.check()
         return AstBuilder().build(tree)
     }

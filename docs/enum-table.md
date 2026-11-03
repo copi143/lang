@@ -8,7 +8,7 @@ enum 是静态关联数据表：每个 variant 关联一组**编译期已知**�
 
 已实现：
 
-- 声明语法：表头 `[name: enum, 列名: 类型 [标注], ...]` 与数据行；标注 `unique` / `repeatable` / `index` 以上下文关键字（NAME）承载，不占用全局关键字；行间逗号必需、末行可选。
+- 声明语法：表头 `[name: enum, 列名: 类型 [标注], ...]` 与数据行；标注 `unique` / `repeatable` / `index` 以上下文关键字（NAME）承载，不占用全局关键字；行间逗号必需；尾逗号由布局规则裁决——单行书写禁止，多行书写必须(见下)。
 - 静态检查：表头第一列强制 `name: enum`；`name` 列名保留；列重名、行重名、类型重名；`index` 要求唯一；默认 unique 的列间查重（`repeatable` 豁免）；列数与表头一致；列值必须是匹配类型的编译期字面量。
 - 类型与值：表 enum 类型复用 `SemaType.Variant`；行注册为无载荷 `VariantSymbol`（tag 即行号），构造、传参、match 全链路复用 flat variant 通道（i32 表示），`LowerMatch` / `CoreLastUse` / `CoreUniq` / `Layout` 的变体收集已包含表行。
 - 列访问与 `name` 类型：`e.name` 返回 `name`（NUL 结尾的静态字节，零分配、无所有权，绑定/传参不产生 retain/release）；`e.列名` 按列类型读取（标量直接 load，bool 按位存 i32）；`string` 列存静态 C 串，访问时经 `rt_str_from_cstr` 构造新值；`str(name)` 显式转换分配一次；`name` 与 `name`/`string` 的 `==`/`!=` 逐字节比较；`print(name)` 直接输出。`name` 是标量类型，可作局部绑定、参数与返回值；struct 字段与 Result 载荷暂显式拒绝。
@@ -50,7 +50,7 @@ act find(code: i32) -> Unit {
 - 表头一行，声明所有列：`[name: enum, 列名: 类型 [标注], ...]`。第一列**强制**拼写为 `name: enum`，写其他名字报错；`name` 同时是保留列名，数据列不得使用。
 - 数据列默认 `unique`:列值在行间不得重复，编译期查重。`repeatable` 显式放弃唯一保证。
 - `index` 标注声明反查能力（见下节),要求该列 unique;`unique` 不隐含 `index`,两者解耦。默认唯一的成本为零，只是编译期断言。
-- 数据行：`[variant 名， 列值， ...]`,行间逗号必需，末行逗号可选，与现有 enum 声明规则一致。列对齐排版是纯视觉的，语法只认逗号。
+- 数据行：`[variant 名, 列值, ...]`,行间逗号必需。**布局规则**(variant 成员、enum 表头、enum 行同规)：列表区域出现任何换行(包括只是开/收括号另起一行)即多行书写，**必须以尾逗号收束**；全部同一行则**禁止尾逗号**。文法保持换行不敏感，规则由解析后的布局检查(LayoutCheck)用 token 行号裁决。列对齐排版是纯视觉的，语法只认逗号。
 - 数据列类型第一版限标量、`string`、`name`;列值必须是编译期常量，允许引用 `def` 常量。
 
 ## 成员访问与 name 类型
@@ -124,7 +124,7 @@ HttpStatus.by_code(404)   // -> HttpStatus or NotFound
 
 ## 验证计划
 
-- 语法：表头强制拼写、行间/末行逗号、对齐排版、`repeatable`/`index` 标注解析。
+- 语法：表头强制拼写、尾逗号布局规则(单行禁/多行必)、`repeatable`/`index` 标注解析。
 - 诊断：数据列重名、`name` 列名占用、unique 冲突、`index` 修饰非 unique 列、非 const 列值。
 - 语义：`e.name` 类型与常量折叠、`str` 转换分配一次、`by_code` 命中/未命中与 `or` 衔接、match 按 variant。
 - 后端：静态区无写路径（ASan/全局只读段）、列访问 IR 为常量偏移 GEP。

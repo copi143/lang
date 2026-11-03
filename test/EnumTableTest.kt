@@ -66,8 +66,8 @@ class EnumTableTest : LumosTest() {
             """
             enum E {
               [name: enum, code: i32 unique],
-              [A, 1]
-            }
+              [A, 1],
+}
 
             act main -> i32 { return 0 }
             """.trimIndent(),
@@ -81,8 +81,8 @@ class EnumTableTest : LumosTest() {
             """
             enum E {
               [tag: enum, code: i32],
-              [A, 1]
-            }
+              [A, 1],
+}
 
             act main -> i32 { return 0 }
             """.trimIndent(),
@@ -96,8 +96,8 @@ class EnumTableTest : LumosTest() {
             """
             enum E {
               [name: enum, name: i32],
-              [A, 1]
-            }
+              [A, 1],
+}
 
             act main -> i32 { return 0 }
             """.trimIndent(),
@@ -111,8 +111,8 @@ class EnumTableTest : LumosTest() {
             """
             enum E {
               [name: enum, code: i32, code: i32],
-              [A, 1, 2]
-            }
+              [A, 1, 2],
+}
 
             act main -> i32 { return 0 }
             """.trimIndent(),
@@ -126,8 +126,8 @@ class EnumTableTest : LumosTest() {
             """
             enum E {
               [name: enum, code: i32 repeatable index],
-              [A, 1]
-            }
+              [A, 1],
+}
 
             act main -> i32 { return 0 }
             """.trimIndent(),
@@ -142,8 +142,8 @@ class EnumTableTest : LumosTest() {
             enum E {
               [name: enum, code: i32],
               [A, 200],
-              [B, 200]
-            }
+              [B, 200],
+}
 
             act main -> i32 { return 0 }
             """.trimIndent(),
@@ -158,8 +158,8 @@ class EnumTableTest : LumosTest() {
             enum E {
               [name: enum, code: i32, flag: bool],
               [A, 1, true],
-              [B, 2]
-            }
+              [B, 2],
+}
 
             act main -> i32 { return 0 }
             """.trimIndent(),
@@ -173,8 +173,8 @@ class EnumTableTest : LumosTest() {
             """
             enum E {
               [name: enum, code: i32],
-              [A, "x"]
-            }
+              [A, "x"],
+}
 
             act main -> i32 { return 0 }
             """.trimIndent(),
@@ -188,8 +188,8 @@ class EnumTableTest : LumosTest() {
             """
             enum E {
               [name: enum, code: i32],
-              [A, n]
-            }
+              [A, n],
+}
 
             act main -> i32 { return 0 }
             """.trimIndent(),
@@ -204,8 +204,8 @@ class EnumTableTest : LumosTest() {
             enum E {
               [name: enum, code: i32],
               [A, 1],
-              [A, 2]
-            }
+              [A, 2],
+}
 
             act main -> i32 { return 0 }
             """.trimIndent(),
@@ -220,8 +220,8 @@ class EnumTableTest : LumosTest() {
             variant E { a }
             enum E {
               [name: enum, code: i32],
-              [A, 1]
-            }
+              [A, 1],
+}
 
             act main -> i32 { return 0 }
             """.trimIndent(),
@@ -235,8 +235,8 @@ class EnumTableTest : LumosTest() {
             """
             enum E {
               [name: enum, code: i32 sort],
-              [A, 1]
-            }
+              [A, 1],
+}
 
             act main -> i32 { return 0 }
             """.trimIndent(),
@@ -281,8 +281,8 @@ class EnumTableTest : LumosTest() {
             """
             enum E {
               [name: enum, code: i32],
-              [A, 1]
-            }
+              [A, 1],
+}
 
             act main -> i32 { print(A.tag) return 0 }
             """.trimIndent(),
@@ -296,8 +296,8 @@ class EnumTableTest : LumosTest() {
             """
             enum E {
               [name: enum, code: i32],
-              [A, 1]
-            }
+              [A, 1],
+}
 
             act main -> i32 { val s: string = A.name return 0 }
             """.trimIndent(),
@@ -311,8 +311,8 @@ class EnumTableTest : LumosTest() {
             """
             enum E {
               [name: enum, code: i32],
-              [A, 1]
-            }
+              [A, 1],
+}
 
             act main -> i32 { print("x" + A.name) return 0 }
             """.trimIndent(),
@@ -326,8 +326,8 @@ class EnumTableTest : LumosTest() {
             """
             enum E {
               [name: enum, code: i32],
-              [A, 1]
-            }
+              [A, 1],
+}
 
             struct Box { n: name }
             act main -> i32 { return 0 }

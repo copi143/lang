@@ -47,12 +47,14 @@ structDecl: STRUCT NAME genericParams? '{' field* '}';
 field: NAME ':' type;
 
 // tagged union；源码关键字为 variant（原 enum），数据表形式的 enum 见 docs/enum-table.md。
+// 尾逗号的取舍由布局规则裁决(单行禁/多行必,见 LayoutCheck)。
 variantTypeDecl: VARIANT NAME genericParams? '{' (variant (',' variant)* ','?)? '}';
 variant: NAME ('(' type ')')?;
 
 // 数据表 enum：静态关联数据表，行即 variant；见 docs/enum-table.md。
+// 尾逗号的取舍由布局规则裁决(单行禁/多行必,见 LayoutCheck)。
 enumTableDecl: ENUM NAME '{' tableHeader (',' tableRow)* ','? '}';
-tableHeader: '[' nameHeaderCol (',' tableCol)* ']';
+tableHeader: '[' nameHeaderCol (',' tableCol)* ','? ']';
 nameHeaderCol: NAME ':' ENUM;
 tableCol: NAME ':' tableColType tableAttr*;
 tableColType: NAME;

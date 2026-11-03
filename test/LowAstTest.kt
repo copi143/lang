@@ -286,8 +286,8 @@ class LowAstTest {
             enum E {
               [name: enum, code: i32],
               [A, 1],
-              [B, 2]
-            }
+              [B, 2],
+}
 
             fun tagOf(e: E) -> i32 {
                 return match e {
@@ -320,8 +320,8 @@ class LowAstTest {
             enum E {
               [name: enum, code: i32, tag2: string],
               [A, 1, "a"],
-              [B, 2, "b"]
-            }
+              [B, 2, "b"],
+}
 
             fun f(e: E) -> i32 { return e.code }
 

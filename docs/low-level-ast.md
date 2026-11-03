@@ -75,6 +75,8 @@ ASan 验证：非局部 return 局部对象（borrow 透传）、非局部 fail 
 
 已知取舍（与 emit 一致）：传播路径丢弃中间帧 var 写回（含 mut）。`isObj(Fun)` 全链路已覆盖（2026-11 验证：var 别名槽、failable inout 克隆、struct fun 字段的 COW 与析构在 LSan 下零泄漏；顺带修复 `rt_clone` 对 `RT_CLOSURE` 的 memcpy 克隆共享裸 env 导致的 double-free——闭包不可变，克隆即 retain 共享）。
 
+声明层列表布局规范化（2026-11）：variant 成员、enum 表头、enum 行遵守"单行禁尾逗号 / 多行必尾逗号"——多行的判定是列表区域出现任何换行（含只是开/收括号另起一行）。实现走解析后布局检查（`src/parse/LayoutCheck.kt`，parse 完成后用 token 行号裁决，诊断点名"variant 成员/enum 表头/enum 行"），文法保持换行不敏感、只放开表头尾逗号（`tableHeader` 补 `','?`）。纯 ANTLR 路线被否决：语义谓词会让报错退化成 no viable alternative、削弱全上下文预测、错误恢复时可能被跳过；换行进词法则是表达式续行规则的大改。语句"一行一条"暂缓（存量测试大量单行多语句写法，拆行波及面大）。存量示例与测试的 23 处多行列表补齐尾逗号。
+
 项目名统一 lumos（2026-11）：编译器/项目名 lumosc → lumos（rootProject、二进制、安装目录 build/install/lumos/、诊断 source 标签、usage 文本）；LSP 入口保持 lumos-lsp，与 bin/lumos 并列。
 
 语言更名 lumos（2026-11）：语言名 lang → lumos、扩展名 .lang → .lm（直接切换不留兼容）、CLI langc → lumosc（LSP 入口随之 langc-lsp → lumos-lsp）、Kotlin 包名 lang.* → lumos.* 全量同步（86 个文件，git mv + 分层 sed，顺序：长特异（langc-lsp）→ 词边界（langc、LangParser、LangTest）→ 包语句/import/FQN（lang.）→ 扩展名（.lang\b））。语法文件 Lang.g4 → Lumos.g4（grammar Lumos，生成 LumosLexer/LumosParser）。docs/core-revision.md 是历史审阅记录，保持旧名原样。坑：CreateStartScripts 的 outputDir 不随任务配置自清理，更名后旧脚本会混进 installDist，需删 build/lsp-scripts 重装。

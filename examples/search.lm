@@ -1,5 +1,5 @@
 variant Miss {
-    miss
+    miss,
 }
 
 fun find(xs: []i32, x: i32) -> i32 or Miss {

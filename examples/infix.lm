@@ -2,7 +2,7 @@ variant ParseErr {
     Empty,
     BadChar,
     DivZero,
-    BadNum
+    BadNum,
 }
 
 struct Cursor {
