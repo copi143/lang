@@ -80,7 +80,7 @@ class Compiler {
     ) {
         val ir = emitLlvm(sourceFile.readText(), sourceFile.toString())
         keep?.writeText(ir)
-        val tmpDir = Files.createTempDirectory("lumosc-llvm")
+        val tmpDir = Files.createTempDirectory("lumos-llvm")
         try {
             val irFile = tmpDir.resolve("out.ll")
             irFile.writeText(ir)

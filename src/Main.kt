@@ -8,7 +8,7 @@ import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
     val opts = Args.parse(args) ?: run {
-        System.err.println("usage: lumosc [--emit-llvm] [-o out] <file>")
+        System.err.println("usage: lumos [--emit-llvm] [-o out] <file>")
         exitProcess(2)
     }
     try {

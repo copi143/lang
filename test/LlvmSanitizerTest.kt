@@ -426,7 +426,7 @@ class LlvmSanitizerTest {
 
     private fun runUnderAsan(src: String, fileName: String = "test.lm"): String {
         requireSanitizerToolchain()
-        val dir = Files.createTempDirectory("lumosc-llvm-asan")
+        val dir = Files.createTempDirectory("lumos-llvm-asan")
         try {
             val irFile = dir.resolve("out.ll")
             val asanIrFile = dir.resolve("out.asan.ll")

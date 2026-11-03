@@ -21,7 +21,7 @@ abstract class LumosTest {
     protected fun runProgram(file: java.io.File): String = runProgram(file.readText(), file.path)
 
     protected fun runProgram(src: String, fileName: String = "test.lm"): String {
-        val dir = Files.createTempDirectory("lumosc")
+        val dir = Files.createTempDirectory("lumos")
         val bin = dir.resolve("out")
         val irFile = dir.resolve("out.ll")
         irFile.toFile().writeText(Compiler().emitLlvm(src, fileName))

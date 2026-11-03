@@ -75,6 +75,8 @@ ASan 验证：非局部 return 局部对象（borrow 透传）、非局部 fail 
 
 已知取舍（与 emit 一致）：传播路径丢弃中间帧 var 写回（含 mut）。`isObj(Fun)` 全链路已覆盖（2026-11 验证：var 别名槽、failable inout 克隆、struct fun 字段的 COW 与析构在 LSan 下零泄漏；顺带修复 `rt_clone` 对 `RT_CLOSURE` 的 memcpy 克隆共享裸 env 导致的 double-free——闭包不可变，克隆即 retain 共享）。
 
+项目名统一 lumos（2026-11）：编译器/项目名 lumosc → lumos（rootProject、二进制、安装目录 build/install/lumos/、诊断 source 标签、usage 文本）；LSP 入口保持 lumos-lsp，与 bin/lumos 并列。
+
 语言更名 lumos（2026-11）：语言名 lang → lumos、扩展名 .lang → .lm（直接切换不留兼容）、CLI langc → lumosc（LSP 入口随之 langc-lsp → lumos-lsp）、Kotlin 包名 lang.* → lumos.* 全量同步（86 个文件，git mv + 分层 sed，顺序：长特异（langc-lsp）→ 词边界（langc、LangParser、LangTest）→ 包语句/import/FQN（lang.）→ 扩展名（.lang\b））。语法文件 Lang.g4 → Lumos.g4（grammar Lumos，生成 LumosLexer/LumosParser）。docs/core-revision.md 是历史审阅记录，保持旧名原样。坑：CreateStartScripts 的 outputDir 不随任务配置自清理，更名后旧脚本会混进 installDist，需删 build/lsp-scripts 重装。
 
 注释与文档清理（2026-11）：清除对已删除旧 emitter / C 实验性对照后端的全部残留引用（lambda.md 三处、language-design.md 三处、LowerNonLocal/LowerExpr 注释、LowEndToEndTest 头注释）；low-level-ast.md 删除与"切换完成"矛盾的"剩余约 34 项"中途清单与双路径差分表述，标题从"草案"改为"设计与实现状态"；enum-table.md 开头状态与后文对齐（列访问 / name 类型已实现）、删除已完成的"实现顺序"段；result.md / char-ops.md 更新"函数值未实现 / []i32 唯一数组"等过期状态；compiler-layers.md / core-ast.md 的"后续计划"收敛为真正待办（lambda 下降、Full/Standard 拆分）；rt.c 删除无消费者的 `setjmp.h`；Lumos.g4 文件头特性清单补齐（表 enum、数组、lambda、宽整数）。

@@ -7,7 +7,7 @@ internal object LlvmTestSupport {
     fun emit(src: String, fileName: String = "test.lm"): String = Compiler().emitLlvm(src, fileName)
 
     fun run(src: String, fileName: String = "test.lm"): String {
-        val dir = Files.createTempDirectory("lumosc-llvm-test")
+        val dir = Files.createTempDirectory("lumos-llvm-test")
         try {
             val irFile = dir.resolve("out.ll")
             val bin = dir.resolve("out")

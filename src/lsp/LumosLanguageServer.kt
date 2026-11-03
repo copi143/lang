@@ -166,7 +166,7 @@ class LumosLanguageServer(
             ),
             message,
             if (severity == Severity.Error) DiagnosticSeverity.Error else DiagnosticSeverity.Warning,
-            "lumosc",
+            "lumos",
             category.name,
         )
     }

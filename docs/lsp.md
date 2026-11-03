@@ -8,7 +8,7 @@
 ./gradlew installDist --offline
 ```
 
-同一 jar 两个入口:`bin/lumosc`(CLI 编译器)与 `bin/lumos-lsp`(LSP,stdio JSON-RPC)。
+同一 jar 两个入口:`bin/lumos`(CLI 编译器)与 `bin/lumos-lsp`(LSP,stdio JSON-RPC)。
 
 Neovim(内置客户端):
 
@@ -17,8 +17,8 @@ vim.api.nvim_create_autocmd({ "BufRead", "BufNewFile" }, {
   pattern = "*.lm",
   callback = function(args)
     vim.lsp.start({
-      name = "lumosc",
-      cmd = { "/path/to/lumos/build/install/lumosc/bin/lumos-lsp" },
+      name = "lumos",
+      cmd = { "/path/to/lumos/build/install/lumos/bin/lumos-lsp" },
       root_dir = vim.fs.dirname(vim.fs.find({ ".git" }, { upward = true })[1] or args.file),
     })
   end,
@@ -26,7 +26,7 @@ vim.api.nvim_create_autocmd({ "BufRead", "BufNewFile" }, {
 ```
 
 VS Code:任选一个通用 LSP 客户端扩展(如 `marioslab.vscode-lsp` 类),server 命令填
-`build/install/lumosc/bin/lumos-lsp`,文件关联 `*.lm`。
+`build/install/lumos/bin/lumos-lsp`,文件关联 `*.lm`。
 
 ## 工作方式
 

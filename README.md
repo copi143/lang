@@ -28,11 +28,11 @@ act main -> i32 {
 
 ```
 ./gradlew installDist --offline
-build/install/lumosc/bin/lumosc examples/caesar.lm -o caesar
+build/install/lumos/bin/lumos examples/caesar.lm -o caesar
 ./caesar
 ```
 
-`lumosc [--emit-llvm] [-o out] <file>`:默认编译到二进制,`--emit-llvm` 输出 LLVM IR 文本。
+`lumos [--emit-llvm] [-o out] <file>`:默认编译到二进制,`--emit-llvm` 输出 LLVM IR 文本。
 
 ## 编译器怎么读(目录地图)
 
