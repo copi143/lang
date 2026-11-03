@@ -336,7 +336,9 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
             BinOp.Add -> LowBinOp.Add
             BinOp.Sub -> LowBinOp.Sub
             BinOp.Mul -> LowBinOp.Mul
-            else -> LowBinOp.SDiv
+            // 除法按操作数符号性:无符号整型(如 u8)必须 UDiv,否则按补码解释出错误商。
+            BinOp.Div ->
+                if (isUnsignedInt(expr.type) && expr.type !is SemaType.F64) LowBinOp.UDiv else LowBinOp.SDiv
         }
         val result = builder.temp(type)
         builder.emit(LowBin(result, op, lowerExpr(expr.left).value, lowerExpr(expr.right).value))
@@ -390,17 +392,19 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
     }
 
     BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> {
-        val pred = when (expr.op) {
-            BinOp.Lt -> LowCmpPred.Slt
-            BinOp.Le -> LowCmpPred.Sle
-            BinOp.Gt -> LowCmpPred.Sgt
-            else -> LowCmpPred.Sge
-        }
         val a = lowerExpr(expr.left)
         val b = lowerExpr(expr.right)
         val promo = promoteCompare(expr.left.type, expr.right.type)
         val lv = promo?.let { convertNumeric(a.value, expr.left.type, it) } ?: a.value
         val rv = promo?.let { convertNumeric(b.value, expr.right.type, it) } ?: b.value
+        // 谓词按提升后的目标类型选符号性:同型 u8 等窄无符号不提升,必须用 Ult/Ugt。
+        val unsigned = promo != null && isUnsignedInt(promo)
+        val pred = when (expr.op) {
+            BinOp.Lt -> if (unsigned) LowCmpPred.Ult else LowCmpPred.Slt
+            BinOp.Le -> if (unsigned) LowCmpPred.Ule else LowCmpPred.Sle
+            BinOp.Gt -> if (unsigned) LowCmpPred.Ugt else LowCmpPred.Sgt
+            else -> if (unsigned) LowCmpPred.Uge else LowCmpPred.Sge
+        }
         val result = builder.temp(LowI1)
         builder.emit(LowCmp(result, pred, lv, rv))
         LV(result, false)
@@ -426,13 +430,13 @@ internal fun CoreToLow.FunctionLowering.convertNumeric(
     val kind = when {
         fromTy is LowType.Int && toTy is LowType.Int ->
             if (fromTy.width < toTy.width) {
-                if (from == SemaType.U8 || from == SemaType.Char) LowCastKind.ZExt else LowCastKind.SExt
+                if (isUnsignedInt(from)) LowCastKind.ZExt else LowCastKind.SExt
             } else {
                 LowCastKind.Trunc
             }
 
         fromTy is LowType.Int && toTy is LowType.Float ->
-            if (from == SemaType.U8 || from == SemaType.Char) LowCastKind.UIToFP else LowCastKind.SIToFP
+            if (isUnsignedInt(from)) LowCastKind.UIToFP else LowCastKind.SIToFP
 
         else -> error("CoreToLow: 不支持的比较提升 $from -> $to")
     }
@@ -632,14 +636,14 @@ internal fun CoreToLow.FunctionLowering.lowerCast(expr: CoreCastExpr): LV {
     if (from == to) return inner
     val kind = when {
         from is LowType.Int && to is LowType.Int -> if (from.width < to.width) {
-            if (expr.inner.type == SemaType.U8) LowCastKind.ZExt else LowCastKind.SExt
+            if (isUnsignedInt(expr.inner.type)) LowCastKind.ZExt else LowCastKind.SExt
         } else {
             LowCastKind.Trunc
         }
 
-        from is LowType.Int && to is LowType.Float -> if (expr.inner.type == SemaType.U8) LowCastKind.UIToFP else LowCastKind.SIToFP
+        from is LowType.Int && to is LowType.Float -> if (isUnsignedInt(expr.inner.type)) LowCastKind.UIToFP else LowCastKind.SIToFP
 
-        from is LowType.Float && to is LowType.Int -> if (expr.type == SemaType.U8) LowCastKind.FPToUI else LowCastKind.FPToSI
+        from is LowType.Float && to is LowType.Int -> if (isUnsignedInt(expr.type)) LowCastKind.FPToUI else LowCastKind.FPToSI
 
         else -> error("CoreToLow: 不支持的转换 ${expr.inner.type} -> ${expr.type}")
     }

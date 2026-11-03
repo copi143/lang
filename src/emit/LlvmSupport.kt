@@ -247,6 +247,7 @@ class LlvmModule(moduleName: String) : AutoCloseable {
     fun intSub(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildSub(builder, left, right, name)
     fun intMul(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildMul(builder, left, right, name)
     fun intDiv(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildSDiv(builder, left, right, name)
+    fun intUDiv(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildUDiv(builder, left, right, name)
     fun intRem(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildSRem(builder, left, right, name)
     fun intAnd(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildAnd(builder, left, right, name)
     fun intOr(left: Long, right: Long, name: String = "") = LLVMCore.LLVMBuildOr(builder, left, right, name)

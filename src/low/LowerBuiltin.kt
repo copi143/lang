@@ -17,8 +17,9 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
         "print" -> {
             val arg = args.single()
             val lowered = lowerExpr(arg)
-            // u8 实参按无符号零扩展到 i32(rt_print_i32 的 ABI)。
-            val value = if (arg.type == SemaType.U8 && lowered.value is LowValue) {
+            // 无符号窄整实参零扩展到 i32(rt_print_i32 的 ABI)。
+            val argTy = arg.type
+            val value = if (argTy is SemaType.Int && argTy.width < 32 && lowered.value is LowValue) {
                 val wide = builder.temp(LowI32)
                 builder.emit(LowCast(wide, lowered.value, LowI32, LowCastKind.ZExt))
                 wide

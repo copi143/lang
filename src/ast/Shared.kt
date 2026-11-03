@@ -49,9 +49,12 @@ data class ActType(val params: List<TypeAst>, val ret: TypeAst?, override val sp
 
 
 sealed interface SemaType {
-    data object I32 : SemaType
-    data object I64 : SemaType
-    data object U8 : SemaType
+    /**
+     * 位宽 + 符号性的整数类型。I32/I64/U8 是常用宽度的伴生别名；将来开放
+     * 更宽/更窄的书写（u16、u32、i128…）时 Core 与以下层无需再改——
+     * 符号性由类型携带（扩展 ZExt / 截断 Sext 的决策不再按类型名匹配）。
+     */
+    data class Int(val width: kotlin.Int, val signed: Boolean = true) : SemaType
     data object F64 : SemaType
     data object Bool : SemaType
     data object Char : SemaType
@@ -71,10 +74,20 @@ sealed interface SemaType {
         val params: List<SemaType>, val ret: SemaType, val color: Color,
         val immediate: Boolean = false,
     ) : SemaType
+
+    companion object {
+        val I32 = Int(32)
+        val I64 = Int(64)
+        val U8 = Int(8, signed = false)
+    }
 }
 
 fun isNumeric(ty: SemaType) =
-    ty == SemaType.I32 || ty == SemaType.I64 || ty == SemaType.U8 || ty == SemaType.F64
+    ty is SemaType.Int || ty == SemaType.F64
+
+/** 无符号整数（扩展/舍入选零扩展一侧）；char 是标量值，按非负处理。 */
+fun isUnsignedInt(ty: SemaType): Boolean =
+    (ty as? SemaType.Int)?.signed == false || ty == SemaType.Char
 
 fun promoteCompare(a: SemaType, b: SemaType): SemaType? {
     if (a == b && isNumeric(a)) return a
@@ -84,17 +97,18 @@ fun promoteCompare(a: SemaType, b: SemaType): SemaType? {
     val b2 = norm(b)
     if (!isNumeric(a2) || !isNumeric(b2)) return null
     if (a2 == SemaType.F64 || b2 == SemaType.F64) return null
-    fun rank(t: SemaType) = when (t) {
-        SemaType.U8 -> 0
-        SemaType.I32 -> 1
-        SemaType.I64 -> 2
-        else -> -1
+    // 宽者优先;同宽混合符号时对齐到有符号一侧（零扩展后的无符号值在带符号域安全）。
+    val ai = a2 as? SemaType.Int
+    val bi = b2 as? SemaType.Int
+    if (ai != null && bi != null) {
+        return when {
+            ai.width > bi.width -> a2
+            ai.width < bi.width -> b2
+            ai.signed -> a2
+            else -> b2
+        }
     }
-
-    val ra = rank(a2)
-    val rb = rank(b2)
-    if (ra < 0 || rb < 0) return null
-    return if (ra >= rb) a2 else b2
+    return if (ai != null) a2 else b2
 }
 
 sealed interface Symbol {

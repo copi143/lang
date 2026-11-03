@@ -278,9 +278,9 @@ class LowToLlvm(private val module: LowModule) {
                 LowBinOp.Sub -> m.intSub(l, r, "bin")
                 LowBinOp.Mul -> m.intMul(l, r, "bin")
                 LowBinOp.SDiv -> m.intDiv(l, r, "bin")
-                LowBinOp.UDiv -> m.intDiv(l, r, "bin") // 暂无无符号除场景
+                LowBinOp.UDiv -> m.intUDiv(l, r, "bin")
                 LowBinOp.SRem -> m.intRem(l, r, "bin")
-                LowBinOp.URem -> m.intRem(l, r, "bin")
+                LowBinOp.URem -> m.intRem(l, r, "bin") // 语言暂无取模;URem 语义待其加入时接 LLVMBuildURem
                 LowBinOp.Shl -> error("LowToLlvm: shl 未实现")
                 LowBinOp.LShr, LowBinOp.AShr -> error("LowToLlvm: 移位未实现")
                 LowBinOp.And -> m.intAnd(l, r, "bin")

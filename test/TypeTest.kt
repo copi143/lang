@@ -88,4 +88,55 @@ class TypeTest : LangTest() {
     fun charNegationIsRejected() {
         assertDiagnostic("act main -> i32 { print(-'a) }", "该类型不能取负")
     }
+
+    // ----- u8 无符号语义：比较谓词、除法、提升零扩展（intN/uintN 基建的行为锁定） -----
+
+    @Test
+    fun u8OrderingIsUnsigned() {
+        runs(
+            """
+            act main -> i32 {
+                val hi: u8 = 200_u8
+                val lo: u8 = 100_u8
+                print(if hi > lo { 1 } else { 0 })
+                print(if hi < lo { 1 } else { 0 })
+                print(if hi >= 200_u8 { 1 } else { 0 })
+                return 0
+            }
+            """.trimIndent(),
+            "1\n0\n1\n",
+        )
+    }
+
+    @Test
+    fun u8DivisionIsUnsigned() {
+        runs(
+            """
+            act main -> i32 {
+                val a: u8 = 200_u8
+                val b: u8 = 3_u8
+                print(a / b)
+                print(b / a)
+                return 0
+            }
+            """.trimIndent(),
+            "66\n0\n",
+        )
+    }
+
+    @Test
+    fun u8PromotesZeroExtendedToI32() {
+        runs(
+            """
+            act main -> i32 {
+                val a: u8 = 250_u8
+                print(a)
+                print((a + 5_u8) as i32)
+                print((a as i32) / 10)
+                return 0
+            }
+            """.trimIndent(),
+            "250\n255\n25\n",
+        )
+    }
 }

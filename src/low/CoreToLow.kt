@@ -508,9 +508,8 @@ class CoreToLow {
     }
 
     internal fun lowTypeOf(type: SemaType): LowType = when (type) {
-        SemaType.I32 -> LowI32
-        SemaType.I64 -> LowI64
-        SemaType.U8 -> LowI8
+        // 任意位宽直接映射;signedness 由 cast kind 显式携带(LowType 只描述存储形态)。
+        is SemaType.Int -> LowType.Int(type.width)
         SemaType.Bool -> LowI1
         SemaType.Char -> LowI32
         SemaType.F64 -> LowF64
