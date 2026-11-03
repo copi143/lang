@@ -1,8 +1,12 @@
-# lang
+# lumos
 
 一门实验性语言:值语义 struct、tagged union(`variant`)、数据表 enum、`Result<T, E>` 错误处理、
 lambda 与非局部退出、显式所有权(`val` / `var` / `mut` inout 参数)。
 编译到 LLVM IR,自带小型 C 运行时(引用计数)。
+
+> **开发阶段声明**:lumos 尚在开发阶段。语言语义、语法、诊断、ABI、运行时与工具链的
+> 所有约定均不稳定,随时可能更改,且**不保留兼容性**;一切以仓库当前实现、测试与
+> `Lumos.g4` 为准,不做迁移承诺。
 
 ```
 act main -> i32 {
