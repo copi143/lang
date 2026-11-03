@@ -84,6 +84,8 @@ ASan 验证：非局部 return 局部对象（borrow 透传）、非局部 fail 
 
 已知取舍（与 emit 一致）：传播路径丢弃中间帧 var 写回（含 mut）。`isObj(Fun)` 全链路已覆盖（2026-11 验证：var 别名槽、failable inout 克隆、struct fun 字段的 COW 与析构在 LSan 下零泄漏；顺带修复 `rt_clone` 对 `RT_CLOSURE` 的 memcpy 克隆共享裸 env 导致的 double-free——闭包不可变，克隆即 retain 共享）。
 
+语法单一事实源（2026-11）：删除仓库根目录的 example.g4（历史语法草案，与实现分叉后靠人工同步），`src/antlr/Lang.g4` 成为唯一语法事实源；`variantTypeDecl` 的 `(VARIANT | ENUM)` 过渡兼容删除——enum 关键字专属表 enum 形态，tagged union 一律 variant（AstBuilder 的"enum 已改名为 variant"降级分支随之删除，零存量消费者）。
+
 类型名标识符化（2026-11，第四轮）：词法删除 INT_TYPE/UINT_TYPE/FLOAT_TYPE/BOOL/STR/CH 六条类型专词——类型位置统一匹配 NAME，`resolveType` 集中解析（数值宽度白名单、bool/char/string 软关键字）。`BuiltinType` AST 节点删除（类型名只有 `NamedType` 一种形态）；顺带清除 Core 化漏网的 TypeAst 二轨：`CoreToLow.lowTypeOf(ast)`/`fieldLowType`/`lowFieldType` 整族删除，struct 布局改用 Check 注入的 `FieldDecl.sema`（此前按 TypeAst 解析不认识 i16/u128 等新宽度）。`i32x` 类书写从"词法撕成 i32 + x 的意外语法错误"变为点名宽度诊断。
 
 宽整数按需打印（2026-11，第三轮）：Core/Low 对任意位宽整数的通路收口——书写白名单加入 i128/u128（字面量值仍受 i63 书写域限制，大数靠运算构造）；rt 数组元素尺寸放宽到 {1,2,4,8,16} 字节（偏移与尺寸同级对齐）；print 通道三分：≤32 位扩展走 `rt_print_i32`、33..64 走 `rt_print_i64`、>64 位由 emitter 扫描 `__print_bits{N}_{s|u}` 调用**按需生成 IR 定义**（递归 `udiv 10` 核心 `_uc` + 带换行入口，余数用 `v - q*10` 避免 URem 原语，数字位经新 rt 原语 `rt_put_ascii` 输出；生成先于函数体并登记 `rtFns`，防止同名重复声明被 LLVM 自动改名）。s 版依赖 uc 版递归生成。任意非常规宽度（i48/i256）在 Bits 表示与 `lowTypeOf`/`intType(N)` 映射层已通用，书写白名单外待逐个开放。

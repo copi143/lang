@@ -4,7 +4,7 @@ grammar Lang;
 
 /*
  * 第一版编译器实现子集：fun/act、val/var/mut、struct/variant、if/for、T or E。
- * 完整语义见仓库根目录 example.g4。
+ * 语言语义与实现状态见 docs/language-design.md(本文件即当前语法的单一事实源)。
  */
 
 program: decl* EOF;
@@ -46,7 +46,7 @@ structDecl: STRUCT NAME genericParams? '{' field* '}';
 field: NAME ':' type;
 
 // tagged union；源码关键字为 variant（原 enum），数据表形式的 enum 见 docs/enum-table.md。
-variantTypeDecl: (VARIANT | ENUM) NAME genericParams? '{' (variant (',' variant)* ','?)? '}';
+variantTypeDecl: VARIANT NAME genericParams? '{' (variant (',' variant)* ','?)? '}';
 variant: NAME ('(' type ')')?;
 
 // 数据表 enum：静态关联数据表，行即 variant；见 docs/enum-table.md。
