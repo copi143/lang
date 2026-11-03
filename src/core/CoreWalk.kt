@@ -94,6 +94,7 @@ open class CoreWalk {
             }
 
             is CoreNewExpr -> expr.fields.forEach { walkExpr(it.second) }
+            is CoreArrayLit -> expr.elements.forEach { walkExpr(it) }
             is CoreMatchExpr -> {
                 walkExpr(expr.scrutinee)
                 expr.arms.forEach { walkExpr(it.result) }

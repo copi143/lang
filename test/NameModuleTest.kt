@@ -82,7 +82,7 @@ class NameModuleTest : LumosTest() {
         val src = """
             use "list.lm"
             act main -> i32 {
-                var xs = ListI32 { buf: array(2), len: 0 }
+                var xs = ListI32#{ buf: array(2), len: 0 }
                 xs.push(7)
                 print(xs.len)
                 print(xs.buf[0])
@@ -143,13 +143,13 @@ act main -> i32 { return 0 }
 
     @Test
     fun unknownStructIsRejected() {
-        assertDiagnostic("act main -> i32 { val p = Nope { x: 1 } }", "未知结构体 Nope")
+        assertDiagnostic("act main -> i32 { val p = Nope#{ x: 1 } }", "未知结构体 Nope")
     }
 
     @Test
     fun structFieldNotFoundIsRejected() {
         assertDiagnostic(
-            "struct Point { x: i32 y: i32 }\nact main -> i32 { val a = Point { x: 1, y: 2 } ; print(a.z) }",
+            "struct Point { x: i32 y: i32 }\nact main -> i32 { val a = Point#{ x: 1, y: 2 } ; print(a.z) }",
             "Point 没有字段 z",
         )
     }

@@ -349,6 +349,11 @@ class AstBuilder {
 
         ctx.TRUE() != null -> BoolLit(true, span(ctx))
         ctx.FALSE() != null -> BoolLit(false, span(ctx))
+        ctx.arrayLit() != null -> ArrayLit(
+            ctx.arrayLit().NAME()?.text,
+            ctx.arrayLit().expr().map { expr(it) },
+            span(ctx),
+        )
         ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
         ctx.ifExpr() != null -> ifExpr(ctx.ifExpr())
         ctx.FAIL() != null -> FailExpr(ctx.expr()?.let { expr(it) }, span(ctx))

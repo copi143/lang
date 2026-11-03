@@ -110,6 +110,13 @@ data class NewExpr(
     override val span: Span,
 ) : StandardExpr()
 
+/** 数组字面量 `#[e, ...]`;elemTypeName 是可选的显式元素类型标注(`i32#[1, 2]`)。 */
+data class ArrayLit(
+    val elemTypeName: String?,
+    val elements: List<StandardExpr>,
+    override val span: Span,
+) : StandardExpr()
+
 data class GroupExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
 
 data class WrapExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()

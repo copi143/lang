@@ -264,6 +264,7 @@ class Check(private val diagnostics: DiagnosticBag) {
 
             is CallExpr -> validateCall(expr, parentSafe)
             is NewExpr -> expr.fields.forEach { validateExpr(it.second, parentSafe, safePosition = false) }
+            is ArrayLit -> expr.elements.forEach { validateExpr(it, parentSafe, safePosition = false) }
             is MatchExpr -> {
                 validateExpr(expr.scrutinee, parentSafe, safePosition = false)
                 expr.arms.forEach { validateExpr(it.result, parentSafe, safePosition = false) }
@@ -402,6 +403,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 }
 
                 is NewExpr -> expr.fields.forEach { (_, v) -> if (containsParam(v)) escaped = true else scanExpr(v) }
+                is ArrayLit -> expr.elements.forEach { if (containsParam(it)) escaped = true else scanExpr(it) }
                 is LambdaExpr -> if (containsParamBlock(expr.body) || expr.tailExpr?.let { containsParam(it) } == true) {
                     escaped = true
                 }
@@ -834,6 +836,7 @@ class Check(private val diagnostics: DiagnosticBag) {
 
             is CallExpr -> call(expr, allowImmediate, expected)
             is NewExpr -> newExpr(expr)
+            is ArrayLit -> arrayLit(expr, expected)
             is MatchExpr -> matchExpr(expr, expected)
             is CatchExpr -> catchExpr(expr)
             is IfExpr -> ifExpr(expr, expected)
@@ -1167,6 +1170,37 @@ class Check(private val diagnostics: DiagnosticBag) {
             expect(value.span, ty, expr(value, expected = ty))
         }
         return SemaType.Struct(expr.typeName)
+    }
+
+    /** 数组字面量:元素类型按 显式标注 > 上下文期望 > 首元素 推断;空数组必须可推断。 */
+    private fun arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
+        val annotated = expr.elemTypeName?.let { resolveType(NamedType(it, emptyList(), expr.span)) }
+        if (annotated != null && annotated !is SemaType.Error && !isArrayElemScalar(annotated)) {
+            diagnostics.error(Category.Unimplemented, expr.span, "第一版数组元素只支持数值标量与 bool/char")
+            return SemaType.Error
+        }
+        val expectedElem = (expected as? SemaType.Array)?.elem
+        val elem: SemaType? = when {
+            annotated != null -> annotated
+            expectedElem != null && isArrayElemScalar(expectedElem) -> expectedElem
+            else -> null
+        }
+        if (elem == null && expr.elements.isEmpty()) {
+            diagnostics.error(Category.Type, expr.span, "空数组字面量无法推断元素类型:请显式标注(如 i32#[])或提供期望类型")
+            return SemaType.Array(SemaType.Error)
+        }
+        val types = expr.elements.mapIndexed { i, e ->
+            val t = if (i == 0 && elem == null) expr(e) else expr(e, expected = elem)
+            if (i == 0 && elem == null) {
+                if (t !is SemaType.Error && !isArrayElemScalar(t)) {
+                    diagnostics.error(Category.Unimplemented, e.span, "第一版数组元素只支持数值标量与 bool/char")
+                    SemaType.Error
+                } else t
+            } else t
+        }
+        val finalElem = elem ?: types.first()
+        expr.elements.zip(types).drop(1).forEach { (e, t) -> expect(e.span, finalElem, t) }
+        return SemaType.Array(finalElem)
     }
 
     /** 表 enum 的合法列类型；name 类型随列访问一起实现。 */

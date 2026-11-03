@@ -271,6 +271,13 @@ data class CoreNewExpr(
     override val span: Span,
 ) : CoreExpr()
 
+/** 数组字面量;type 是 SemaType.Array,元素类型在 Check 已定。 */
+data class CoreArrayLit(
+    val elements: List<CoreExpr>,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
 data class CoreMatchExpr(
     val scrutinee: CoreExpr,
     val arms: List<CoreMatchArm>,

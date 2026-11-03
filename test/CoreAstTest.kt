@@ -77,7 +77,7 @@ class CoreAstTest {
             struct Box { n: i32 }
             fun get(b: Box) -> i32 { return b.n }
             act main -> i32 {
-                print(get(Box { n: 3 }))
+                print(get(Box#{ n: 3 }))
                 return 0
             }
             """.trimIndent(),

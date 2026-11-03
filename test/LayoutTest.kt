@@ -229,7 +229,7 @@ class LayoutTest : LumosTest() {
             struct Point { x: i32
                 y: i32 }
             act main -> i32 {
-                val p = Point {
+                val p = Point#{
                     x: 1,
                     y: 2,
                 }

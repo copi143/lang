@@ -46,6 +46,7 @@ import lumos.ast.standard.LeaveStmt
 import lumos.ast.standard.MatchExpr
 import lumos.ast.standard.NameExpr
 import lumos.ast.standard.NameLValue
+import lumos.ast.standard.ArrayLit
 import lumos.ast.standard.NewExpr
 import lumos.ast.standard.ReturnStmt
 import lumos.ast.standard.StandardExpr
@@ -140,6 +141,7 @@ object SemanticHighlight {
         val names = mutableListOf<NameToken>()
         var prevType = Token.EOF
         var prevText = ""
+        var lastName: Triple<Int, Int, Int>? = null
         while (true) {
             val t = lexer.nextToken()
             if (t.type == Token.EOF) break
@@ -152,8 +154,14 @@ object SemanticHighlight {
                 LumosLexer.STRING, LumosLexer.CHAR, LumosLexer.CHAR_CODE -> put(line, col, tokText.length, T_STRING, 0)
                 LumosLexer.INT, LumosLexer.FLOAT, LumosLexer.RADIX_INT -> put(line, col, tokText.length, T_NUMBER, 0)
                 LumosLexer.ADDR -> put(line, col, tokText.length, T_TYPE, 0)
+                LumosLexer.LSHARPBRACK, LumosLexer.LSHARPLBRACE -> {
+                    // 构造标记;紧邻其前的 NAME 是类型名(i32#[…] / S#{…}),补标类型色。
+                    lastName?.let { (l, c, n) -> put(l, c, n, T_TYPE, 0) }
+                    put(line, col, tokText.length, T_KEYWORD, 0)
+                }
                 LumosLexer.NAME -> {
                     names += NameToken(line, col, tokText)
+                    lastName = Triple(line, col, tokText.length)
                     val (ty, mods) = when {
                         prevText == "." || prevText == "::" -> T_PROPERTY to 0
                         prevType == LumosLexer.FUN || prevType == LumosLexer.ACT || prevType == LumosLexer.DEF ->
@@ -296,6 +304,7 @@ object SemanticHighlight {
                     expr(se.callee); se.args.forEach(::expr)
                 }
                 is NewExpr -> mark(se.span.line, se.span.col, T_TYPE)
+                is ArrayLit -> se.elements.forEach(::expr)
                 is GroupExpr -> expr(se.inner)
                 is WrapExpr -> expr(se.inner)
                 is ResultExpr -> mark(se.span.line, se.span.col, T_TYPE)

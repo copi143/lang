@@ -38,7 +38,9 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   flat variant（含表 enum 行）的 tag 就是值本身；boxed variant 是 rt record 对象
   （槽 0 = tag、槽 1 = 载荷），内容相等统一走 `rt_i32_array_eq`；struct 与 variant
   共享 rt 类型 id 空间。
-- **对象与数组**：`CoreNewExpr` -> `rt_new_record` / `rt_new_mixed` + 槽写入；下标
+- **对象与数组**：`CoreNewExpr` -> `rt_new_record` / `rt_new_mixed` + 槽写入；`CoreArrayLit`
+  （数组字面量 `#[...]`）先按书写顺序求值全部元素、后 `rt_new_array` 分配并逐槽写入
+  （元素求值失败时数组尚未分配，失败路径零泄漏）；下标
   `rt_array_slot` 定址 + 类型化 load/store（元素 {1,2,4,8,16} 字节对齐）；边界检查内建；
   string 下标 `rt_str_at`、标量长度 `rt_str_len`。
 - **所有权**（详见下节不变量）：owned 按值语义接管、borrow 走 `LowRetain`、

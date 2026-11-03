@@ -71,9 +71,9 @@ class TypeTest : LumosTest() {
         val src = """
             struct Point { x: i32 y: i32 }
             act main() -> i32 {
-                val a = Point { x: 1, y: 2 }
-                val b = Point { x: 1, y: 2 }
-                val c = Point { x: 3, y: 2 }
+                val a = Point#{ x: 1, y: 2 }
+                val b = Point#{ x: 1, y: 2 }
+                val c = Point#{ x: 3, y: 2 }
                 print(if a == b { 1 } else { 0 })
                 print(if a == c { 1 } else { 0 })
                 return 0

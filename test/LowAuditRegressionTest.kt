@@ -78,7 +78,7 @@ class LowAuditRegressionTest {
                 b.len = b.len + 1
             }
             act main -> i32 {
-                var b = Box { n: array(2), len: 0 }
+                var b = Box#{ n: array(2), len: 0 }
                 b.put(7)
                 print(b.len)
                 return 0

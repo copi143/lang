@@ -191,6 +191,17 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
             fieldsPre + bindStmts to ref
         }
 
+        is CoreArrayLit -> {
+            val elemsPre = mutableListOf<CoreStmt>()
+            val elements = expr.elements.map { e ->
+                val (pre, atom) = atomic(e)
+                elemsPre += pre
+                atom
+            }
+            val (bindStmts, ref) = bind(expr.copy(elements = elements), expr.span)
+            elemsPre + bindStmts to ref
+        }
+
         is CoreResultExpr -> {
             val argsPre = mutableListOf<CoreStmt>()
             val args = expr.args.map { arg ->

@@ -183,6 +183,12 @@ class Desugar(
             expr.span,
         )
 
+        is ArrayLit -> CoreArrayLit(
+            expr.elements.map { expr(it, functionFrame, lambdaFrame) },
+            expr.type,
+            expr.span,
+        )
+
         is MatchExpr -> CoreMatchExpr(
             expr(expr.scrutinee, functionFrame, lambdaFrame),
             expr.arms.map { CoreMatchArm(it.pattern, expr(it.result, functionFrame, lambdaFrame), it.span) },

@@ -18,7 +18,7 @@ fun push(var xs: ListI32, x: i32) {
 }
 
 act main() -> i32 {
-    var xs = ListI32 { buf: array(2), len: 0 }
+    var xs = ListI32 #{ buf: array(2), len: 0 }
     xs.push(10)
     xs.push(20)
     xs.push(30)

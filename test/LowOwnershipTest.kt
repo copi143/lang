@@ -145,7 +145,7 @@ class LowOwnershipTest {
             """
             struct Box { n: i32 }
             fun get(n: i32) -> i32 {
-                val b = Box { n: n }
+                val b = Box#{ n: n }
                 return b.n
             }
             act main -> i32 { return 0 }

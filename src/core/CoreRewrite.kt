@@ -185,6 +185,16 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
             pres.toList() to expr.copy(fields = fields)
         }
 
+        is CoreArrayLit -> {
+            val pres = mutableListOf<CoreStmt>()
+            val elements = expr.elements.map { e ->
+                val (pre, v) = rewriteExpr(e)
+                pres += pre
+                v
+            }
+            pres.toList() to expr.copy(elements = elements)
+        }
+
         is CoreResultExpr -> {
             val pres = mutableListOf<CoreStmt>()
             val args = expr.args.map { arg ->

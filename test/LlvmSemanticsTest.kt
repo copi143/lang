@@ -53,7 +53,7 @@ class LlvmSemanticsTest {
                 p.y = p.y + n
             }
             act main -> i32 {
-                var p = Point { x: 1, y: 2 }
+                var p = Point#{ x: 1, y: 2 }
                 add(p, 10)
                 print(p.x)
                 print(p.y)
@@ -70,7 +70,7 @@ class LlvmSemanticsTest {
             """
             struct Box { n: i32 s: string }
             act main -> i32 {
-                var a = Box { n: 1, s: "a" }
+                var a = Box#{ n: 1, s: "a" }
                 var b = a
                 b.s = "b"
                 b.n = 2
@@ -293,7 +293,7 @@ class LlvmSemanticsTest {
                 fail bad
             }
             act main -> i32 {
-                var b = Box { s: "old" }
+                var b = Box#{ s: "old" }
                 print(set(b) or -1)
                 print(b.s)
                 return 0

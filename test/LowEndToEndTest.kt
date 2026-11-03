@@ -71,7 +71,7 @@ class LowEndToEndTest : LumosTest() {
                     b.len = b.len + 1
                 }
                 act main -> i32 {
-                    var a = Box { n: array(4), len: 0 }
+                    var a = Box#{ n: array(4), len: 0 }
                     put(a, 1)
                     print(a.len)
                     var c = a
@@ -200,7 +200,7 @@ class LowEndToEndTest : LumosTest() {
                     return 0
                 }
                 act main -> i32 {
-                    var p = Point { x: 1, name: "a" }
+                    var p = Point#{ x: 1, name: "a" }
                     print(bump(p) or -1)
                     print(p.x)
                     print(p.name)
@@ -269,7 +269,7 @@ class LowEndToEndTest : LumosTest() {
                     return 0
                 }
                 act main -> i32 {
-                    var p = Point { x: 1, name: "a" }
+                    var p = Point#{ x: 1, name: "a" }
                     print(bump(p) or -1)
                     print(p.x)
                     print(p.name)

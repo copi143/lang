@@ -42,6 +42,8 @@ internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (ex
 
     is CoreNewExpr -> lowerNew(expr)
 
+    is CoreArrayLit -> lowerArrayLit(expr)
+
     is CoreLambdaExpr -> lowerLambdaCreate(expr)
 
     is CoreStringLit -> lowerStringLit(expr)
@@ -113,6 +115,29 @@ internal fun CoreToLow.FunctionLowering.lowerNew(expr: CoreNewExpr): LV {
         }
     }
     return LV(obj, true)
+}
+
+/** 数组字面量下降：先按书写顺序求值全部元素（标量 copy），后分配并逐槽写入——
+ *  元素求值失败时数组尚未分配，失败路径零泄漏。 */
+internal fun CoreToLow.FunctionLowering.lowerArrayLit(expr: CoreArrayLit): LV {
+    val elem = (expr.type as? SemaType.Array)?.elem ?: SemaType.I32
+    val elemTy = ctx.lowTypeOf(elem)
+    val elemBytes = ctx.arrayElemBytes(elem).toLong()
+    val values = expr.elements.map { lowerExpr(it).value }
+    val arr = builder.temp(LowType.Ptr(elemTy))
+    callRt(
+        arr, "rt_new_array",
+        listOf(LowConstInt(expr.elements.size.toLong(), LowI32), LowConstInt(elemBytes, LowI32)),
+    )
+    values.forEachIndexed { i, v ->
+        val slot = builder.temp(LowType.Ptr(elemTy))
+        callRt(
+            slot, "rt_array_slot",
+            listOf(arr, LowConstInt(i.toLong(), LowI32), LowConstInt(elemBytes, LowI32)),
+        )
+        builder.emit(LowStore(slot, v))
+    }
+    return LV(arr, true)
 }
 
 

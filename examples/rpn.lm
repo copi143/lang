@@ -35,7 +35,7 @@ fun apply(x: i32, y: i32, op: char) -> i32 or CalcErr {
 }
 
 fun eval(s: string) -> i32 or CalcErr {
-    var st = ListI32 { buf: array(8), len: 0 }
+    var st = ListI32 #{ buf: array(8), len: 0 }
     var n = 0
     var inNum = false
     for i in 0..len(s) {

@@ -26,7 +26,7 @@ class BindTest : LumosTest() {
         val src = """
             struct Point { x: i32 y: i32 }
             act main() -> i32 {
-                mut a = Point { x: 1, y: 2 }
+                mut a = Point#{ x: 1, y: 2 }
                 val b = a
                 return 0
             }
@@ -40,7 +40,7 @@ class BindTest : LumosTest() {
         val src = """
             struct Point { x: i32 y: i32 }
             act main() -> i32 {
-                val a = Point { x: 1, y: 2 }
+                val a = Point#{ x: 1, y: 2 }
                 mut b = a
                 return 0
             }
@@ -54,7 +54,7 @@ class BindTest : LumosTest() {
         val src = """
             struct Point { x: i32 y: i32 }
             act main() -> i32 {
-                val a = Point { x: 1, y: 2 }
+                val a = Point#{ x: 1, y: 2 }
                 a.x = 3
                 return 0
             }
@@ -98,7 +98,7 @@ class BindTest : LumosTest() {
             struct Point { x: i32 y: i32 }
             act f(mut a: Point, b: Point) {}
             act main -> i32 {
-                mut p = Point { x: 1, y: 2 }
+                mut p = Point#{ x: 1, y: 2 }
                 f(p, p)
                 return 0
             }
@@ -130,7 +130,7 @@ class BindTest : LumosTest() {
         val src = """
             struct Point { x: i32 y: i32 }
             act main() -> i32 {
-                var a = Point { x: 1, y: 2 }
+                var a = Point#{ x: 1, y: 2 }
                 val b = a
                 a.x = 3
                 print(b.x)

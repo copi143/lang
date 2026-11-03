@@ -100,7 +100,7 @@ fun expr(var c: Cursor) -> i32 or ParseErr {
 }
 
 fun eval(src: string) -> i32 or ParseErr {
-    var c = Cursor { s: src, i: 0 }
+    var c = Cursor #{ s: src, i: 0 }
     val v = expr(c) or fail
     skip(c)
     if c.i != len(c.s) {

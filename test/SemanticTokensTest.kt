@@ -85,13 +85,28 @@ class SemanticTokensTest {
             struct Point { x: i32
                 name: string }
             act main -> i32 {
-                val p = Point { x: 1, name: "a" }
+                val p = Point#{ x: 1, name: "a" }
                 return p.x
             }
         """.trimIndent()
         assertType(src, "Point {", "Point", "type", 1) // struct 声明名
         assertType(src, "i32", "i32", "type") // 类型注解(NamedType)
         assertType(src, "p = Point", "Point", "type", shift = 4) // 构造点(NewExpr 起始)
+    }
+
+    @Test
+    fun arrayLitAnnotationAndSharpBraceConstructsAreType() {
+        val src = """
+            struct Box { n: i32 }
+            act main -> i32 {
+                val a = i32#[1, 2]
+                val b = Box#{ n: a[0] }
+                return b.n
+            }
+        """.trimIndent()
+        // 词法层前驱规则:紧邻 #[ / #{ 的 NAME 着类型色(含显式元素标注)。
+        assertType(src, "= i32#", "i32", "type", shift = 2)
+        assertType(src, "= Box#", "Box", "type", shift = 2)
     }
 
     @Test

@@ -147,7 +147,7 @@ class UniquenessTest : LumosTest() {
             act main() -> i32 {
                 var a = array(1)
                 a[0] = 4
-                val box = Box { items: a }
+                val box = Box#{ items: a }
                 print(box.items[0])
                 return 0
             }

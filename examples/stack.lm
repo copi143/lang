@@ -6,7 +6,7 @@ fun pop(var xs: ListI32) -> i32 {
 }
 
 act main -> i32 {
-    var st = ListI32 { buf: array(4), len: 0 }
+    var st = ListI32 #{ buf: array(4), len: 0 }
     push(st, 1)
     push(st, 2)
     push(st, 3)

@@ -180,6 +180,7 @@ class CoreFailOrder(private val program: CoreProgram) {
             }
 
             is CoreNewExpr -> e.fields.forEach { expr(it.second, acc) }
+            is CoreArrayLit -> e.elements.forEach { expr(it, acc) }
             is CoreCallExpr -> call(e, acc)
             is CoreIfExpr -> {
                 expr(e.cond, acc)

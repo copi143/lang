@@ -109,6 +109,7 @@ class CoreLastUseTest {
         is CoreIndexExpr -> countExpr(expr.receiver) + countExpr(expr.index)
         is CoreCallExpr -> countExpr(expr.callee) + expr.args.sumOf(::countExpr)
         is CoreNewExpr -> expr.fields.sumOf { countExpr(it.second) }
+        is CoreArrayLit -> expr.elements.sumOf(::countExpr)
         is CoreMatchExpr -> countExpr(expr.scrutinee) + expr.arms.sumOf { countExpr(it.result) }
         is CoreCatchExpr -> countExpr(expr.left) + countExpr(expr.right)
         is CoreIfExpr -> countExpr(expr.cond) + countBlock(expr.thenBlock) + (expr.elseBlock?.let(::countBlock) ?: 0)

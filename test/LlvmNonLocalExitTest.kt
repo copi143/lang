@@ -25,7 +25,7 @@ class LlvmNonLocalExitTest {
                 return 0
             }
             act main -> i32 {
-                var p = Point { x: 1, name: "a" }
+                var p = Point#{ x: 1, name: "a" }
                 print(bump(p) or -1)
                 print(p.x)
                 print(p.name)
@@ -49,7 +49,7 @@ class LlvmNonLocalExitTest {
                 return 0
             }
             act main -> i32 {
-                var p = Point { x: 1, name: "a" }
+                var p = Point#{ x: 1, name: "a" }
                 print(bump(p) or -1)
                 print(p.x)
                 print(p.name)
@@ -72,7 +72,7 @@ class LlvmNonLocalExitTest {
                 return 0
             }
             act main -> i32 {
-                var b = Box { text: "hello" }
+                var b = Box#{ text: "hello" }
                 var i = 0
                 while i < 3 {
                     print(keep(b))
@@ -99,7 +99,7 @@ class LlvmNonLocalExitTest {
                 return 0
             }
             act main -> i32 {
-                var p = P { x: 1 }
+                var p = P#{ x: 1 }
                 print(outer(p))
                 print(p.x)
                 return 0

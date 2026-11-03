@@ -149,6 +149,7 @@ class CoreLastUse(private val program: CoreProgram) {
             }
 
             is CoreNewExpr -> e.fields.forEach { resolveExpr(it.second) }
+            is CoreArrayLit -> e.elements.forEach { resolveExpr(it) }
             is CoreCallExpr -> {
                 when (val c = e.callee) {
                     is CoreNameExpr -> lookup(c.name)?.let { id ->
@@ -375,6 +376,11 @@ class CoreLastUse(private val program: CoreProgram) {
             is CoreNewExpr -> e.fields.forEach {
                 moveCheck(it.second)
                 exprB(it.second)
+            }
+
+            is CoreArrayLit -> e.elements.forEach {
+                moveCheck(it)
+                exprB(it)
             }
 
             is CoreCallExpr -> callB(e)

@@ -115,7 +115,7 @@ class ArrayGenericTest : LumosTest() {
                 return t
             }
             act main -> i32 {
-                var r = Row { xs: array(2), n: 2 }
+                var r = Row#{ xs: array(2), n: 2 }
                 r.xs[0] = 1.5
                 r.xs[1] = 2.5
                 print(total(r))
@@ -203,6 +203,166 @@ class ArrayGenericTest : LumosTest() {
             }
             """.trimIndent(),
             "7\n",
+        )
+    }
+
+    // ----- 数组字面量 #[...]:自动推断 > 上下文期望 > 显式标注 -----
+
+    @Test
+    fun arrayLitInfersElementFromFirstElement() {
+        runs(
+            """
+            fun sum(xs: []i32) -> i32 {
+                var t = 0
+                for x in xs {
+                    t = t + x
+                }
+                return t
+            }
+            act main -> i32 {
+                val a = #[1, 2, 3]
+                print(len(a))
+                print(a[2])
+                print(sum(a))
+                return 0
+            }
+            """.trimIndent(),
+            "3\n3\n6\n",
+        )
+    }
+
+    @Test
+    fun arrayLitUsesContextExpectation() {
+        runs(
+            """
+            fun sum(xs: []f64) -> f64 {
+                var t = 0.0
+                for x in xs {
+                    t = t + x
+                }
+                return t
+            }
+            act main -> i32 {
+                print(sum(#[1.5, 2.25]))
+                return 0
+            }
+            """.trimIndent(),
+            "3.75\n",
+        )
+    }
+
+    @Test
+    fun arrayLitAcceptsExplicitAnnotation() {
+        runs(
+            """
+            act main -> i32 {
+                val a = i64#[10_i64, 20_i64, 30_i64]
+                print((a[0] + a[2]) as i32)
+                val empty = bool#[true, false]
+                print(if empty[0] { 1 } else { 0 })
+                return 0
+            }
+            """.trimIndent(),
+            "40\n1\n",
+        )
+    }
+
+    @Test
+    fun emptyArrayLitNeedsAnnotationOrExpectation() {
+        runs(
+            """
+            fun take(xs: []i32) -> i32 { return len(xs) }
+            act main -> i32 {
+                print(take(#[]))
+                return 0
+            }
+            """.trimIndent(),
+            "0\n",
+        )
+        assertDiagnostic(
+            "act main -> i32 { val a = #[] ; return 0 }",
+            "空数组字面量无法推断元素类型",
+        )
+    }
+
+    @Test
+    fun arrayLitRejectsMismatchedElementsAndNonScalarAnnotation() {
+        assertDiagnostic(
+            "act main -> i32 { val a = #[1, 2_i64] ; return 0 }",
+            "类型不匹配",
+        )
+        assertDiagnostic(
+            "act main -> i32 { val a = string#[\"x\"] ; return 0 }",
+            "第一版数组元素只支持数值标量与 bool/char",
+        )
+    }
+
+    @Test
+    fun arrayLitElementsEvaluateLeftToRight() {
+        runs(
+            """
+            act bump(n: i32) -> i32 {
+                print(n)
+                return n * 10
+            }
+            act main -> i32 {
+                val a = #[bump(1), bump(2), bump(3)]
+                print(a[0] + a[1] + a[2])
+                return 0
+            }
+            """.trimIndent(),
+            "1\n2\n3\n60\n",
+        )
+    }
+
+    @Test
+    fun arrayLitSpansLinesInsideBrackets() {
+        runs(
+            """
+            act main -> i32 {
+                val a = #[1,
+                         2,
+                         3]
+                print(a[0] + a[2])
+                return 0
+            }
+            """.trimIndent(),
+            "4\n",
+        )
+    }
+
+    @Test
+    fun structLiteralUsesSharpBraceForm() {
+        runs(
+            """
+            struct Point {
+                x: i32
+                y: i32
+            }
+            act main -> i32 {
+                val p = Point#{ x: 3, y: 4 }
+                print(p.x + p.y)
+                val q = Point#{
+                    x: 10,
+                    y: 20,
+                }
+                print(q.x * q.y)
+                return 0
+            }
+            """.trimIndent(),
+            "7\n200\n",
+        )
+    }
+
+    @Test
+    fun plainBraceStructLiteralIsRejected() {
+        // 旧形式已移除:NAME { 是语法错误,提示走 #。
+        assertDiagnostic(
+            """
+            struct S { n: i32 }
+            act main -> i32 { val s = S { n: 1 } ; return 0 }
+            """.trimIndent(),
+            "mismatched",
         )
     }
 }

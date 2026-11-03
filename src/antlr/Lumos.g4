@@ -182,7 +182,8 @@ primary
     | RADIX_INT
     | TRUE
     | FALSE
-    | NAME ('<' type (',' type)* '>')? '{' (fieldInit | ',' | nl)* '}'
+    | NAME ('<' type (',' type)* '>')? LSHARPLBRACE (fieldInit | ',' | nl)* '}'
+    | arrayLit
     | NAME
     | matchExpr
     | ifExpr
@@ -202,6 +203,8 @@ lambdaParam: NAME ':' type;
 lambdaBody: (stmt | ';' | nl)* expr? nl*;
 
 fieldInit: NAME ':' expr;
+// 数组字面量:#[1, 2, 3] 自动推断;i32#[1, 2, 3] 显式标注元素类型。
+arrayLit: NAME? LSHARPBRACK (expr (',' expr)*)? RBRACK;
 resultConstruct: NAME '::' NAME argList;
 argList: LPAREN (expr (',' expr)*)? RPAREN;
 
@@ -273,6 +276,8 @@ WS: [ \t]+ -> channel(HIDDEN);
 SEMI: ';';
 LPAREN: '(' { bracketDepth++; };
 RPAREN: ')' { if (bracketDepth > 0) bracketDepth--; };
+LSHARPBRACK: '#[' { bracketDepth++; };
+LSHARPLBRACE: '#{';
 LBRACK: '[' { bracketDepth++; };
 RBRACK: ']' { if (bracketDepth > 0) bracketDepth--; };
 LINE_COMMENT: '//' ~[\r\n]* -> channel(HIDDEN);

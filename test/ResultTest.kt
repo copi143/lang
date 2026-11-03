@@ -324,11 +324,11 @@ class ResultTest : LumosTest() {
             """
             struct Point { x: i32 y: i32 }
             variant Err { bad }
-            fun point() -> Point or Err { return Point { x: 3, y: 4 } }
+            fun point() -> Point or Err { return Point#{ x: 3, y: 4 } }
             fun done() -> Unit or Err { return }
             act main() -> i32 {
                 val r = wrap point()
-                val p = r or Point { x: 0, y: 0 }
+                val p = r or Point#{ x: 0, y: 0 }
                 print(p.x)
                 val u = wrap done()
                 u or { print(0) }
@@ -615,7 +615,7 @@ class ResultTest : LumosTest() {
             struct Pair { first: string second: string }
             fun stop() -> string or string { fail "error" }
             fun construct() -> Result<Pair, string> {
-                return Result::ok(Pair { first: "owned", second: stop() or fail })
+                return Result::ok(Pair#{ first: "owned", second: stop() or fail })
             }
             fun concat() -> Result<string, string> {
                 return Result::ok("owned" + (stop() or fail))

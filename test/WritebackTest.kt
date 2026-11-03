@@ -15,7 +15,7 @@ class WritebackTest : LumosTest() {
                 fail boom
             }
             act main() -> i32 {
-                var p = Point { x: 1, y: 2 }
+                var p = Point#{ x: 1, y: 2 }
                 val n = bump(p) or 0
                 print(p.x)
                 print(n)
@@ -35,7 +35,7 @@ class WritebackTest : LumosTest() {
                 return p.x
             }
             act main() -> i32 {
-                var p = Point { x: 1, y: 2 }
+                var p = Point#{ x: 1, y: 2 }
                 val n = bump(p) or 0
                 print(p.x)
                 print(n)
@@ -72,7 +72,7 @@ class WritebackTest : LumosTest() {
                 return p.x
             }
             act main() -> i32 {
-                var p = Point { x: 1, y: 2 }
+                var p = Point#{ x: 1, y: 2 }
                 print(bump(p) or 0)
                 print(p.y)
                 return 0
@@ -91,7 +91,7 @@ class WritebackTest : LumosTest() {
                 fail boom
             }
             act main() -> i32 {
-                var p = Point { x: 1, y: 2 }
+                var p = Point#{ x: 1, y: 2 }
                 print(bump(p) or 0)
                 print(p.x)
                 return 0
@@ -110,7 +110,7 @@ class WritebackTest : LumosTest() {
                 fail boom
             }
             act main() -> i32 {
-                var p = Point { x: 1, y: 2, s: "a" }
+                var p = Point#{ x: 1, y: 2, s: "a" }
                 print(bump(p) or 0)
                 print(p.x)
                 return 0
@@ -130,7 +130,7 @@ class WritebackTest : LumosTest() {
                 return p.x
             }
             act main() -> i32 {
-                var p = Point { x: 1, y: 2 }
+                var p = Point#{ x: 1, y: 2 }
                 print(bump(p, 0) or -1)
                 print(p.x)
                 print(bump(p, 7) or -1)
@@ -151,7 +151,7 @@ class WritebackTest : LumosTest() {
                 return p.x
             }
             act main() -> i32 {
-                var p = Point { x: 1, y: 2 }
+                var p = Point#{ x: 1, y: 2 }
                 print(readx(p) or -1)
                 return 0
             }
@@ -202,7 +202,7 @@ class WritebackTest : LumosTest() {
             struct Box { items: []i32 }
             act main() -> i32 {
                 var a = array(1)
-                val box = Box { items: a }
+                val box = Box#{ items: a }
                 a[0] = 7
                 print(box.items[0])
                 print(a[0])

@@ -46,7 +46,7 @@ class LlvmSanitizerTest {
             act main -> i32 {
                 var i = 0
                 while i < 5 {
-                    var a = Box { s: "a", n: i }
+                    var a = Box#{ s: "a", n: i }
                     var b = a
                     b.s = "b"
                     b.n = i + 1
@@ -91,7 +91,7 @@ class LlvmSanitizerTest {
             act main -> i32 {
                 var i = 0
                 while i < 5 {
-                    var b = Box { s: "hello" }
+                    var b = Box#{ s: "hello" }
                     print(keep(b))
                     print(find(b) or -1)
                     print(b.s)
@@ -297,14 +297,14 @@ class LlvmSanitizerTest {
         act main -> i32 {
             val k = 5
             val g = { x: i32 -> x + k }
-            val b = Box { f: g, n: 1 }
+            val b = Box#{ f: g, n: 1 }
             var c = b
             c.n = 2
             print(b.n)
             print(c.n)
             var i = 0
             while i < 3 {
-                val d = Box { f: g, n: i }
+                val d = Box#{ f: g, n: i }
                 print(d.n)
                 i = i + 1
             }
@@ -324,7 +324,7 @@ class LlvmSanitizerTest {
             while i < 4 {
                 val k = i
                 print({ x: i32 -> x + k }(10))
-                val b = Box { f: { x: i32 -> x * k } }
+                val b = Box#{ f: { x: i32 -> x * k } }
                 print(b.f(3))
                 i = i + 1
             }
@@ -361,7 +361,7 @@ class LlvmSanitizerTest {
                 by[0] = 7_u8
                 var f: []bool = array(2)
                 f[0] = true
-                var row = Row { xs: array(3), flags: array(3) }
+                var row = Row#{ xs: array(3), flags: array(3) }
                 row.xs[0] = 0.25
                 print(w[0] + (by[0] as i64))
                 i = i + 1

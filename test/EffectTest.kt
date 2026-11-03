@@ -25,7 +25,7 @@ class EffectTest : LumosTest() {
         val src = """
             struct Point { x: i32 y: i32 }
             fun f() -> i32 {
-                mut a = Point { x: 1, y: 2 }
+                mut a = Point#{ x: 1, y: 2 }
                 return a.x
             }
         """.trimIndent()

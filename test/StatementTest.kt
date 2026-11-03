@@ -60,7 +60,7 @@ class StatementTest : LumosTest() {
         val src = """
             struct Pair { first: i32 second: i32 }
             act main -> i32 {
-                val p = Pair { first: 1, second: 2 }
+                val p = Pair#{ first: 1, second: 2 }
                 val n = match p { q => q.first + q.second }
                 val s = match "hi" { x => x }
                 print(n)

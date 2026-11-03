@@ -136,7 +136,7 @@ class LambdaTest : LumosTest() {
     @Test
     fun lambdaCannotCaptureMut() {
         val d = assertDiagnostic(
-            "struct S { x: i32 }\nact main -> i32 { mut s = S { x: 1 }; val f = { -> s.x }; return 0 }",
+            "struct S { x: i32 }\nact main -> i32 { mut s = S#{ x: 1 }; val f = { -> s.x }; return 0 }",
             "lambda 只能捕获 val 绑定",
         )
         assertEquals(Category.Unimplemented, d.category)
@@ -148,7 +148,7 @@ class LambdaTest : LumosTest() {
         runs(
             "struct S { x: i32 }\n" +
                     "act main -> i32 {\n" +
-                    "    val s = S { x: 1 }\n" +
+                    "    val s = S#{ x: 1 }\n" +
                     "    val f = { -> s.x }\n" +
                     "    var t = s\n" +
                     "    t.x = 2\n" +
@@ -225,7 +225,7 @@ class LambdaTest : LumosTest() {
         runs(
             "struct Holder { f: fun(i32) -> i32 }\n" +
                     "act main -> i32 {\n" +
-                    "    val h = Holder { f: { x: i32 -> x + 1 } }\n" +
+                    "    val h = Holder#{ f: { x: i32 -> x + 1 } }\n" +
                     "    val g = h.f\n" +
                     "    print(g(4))\n" +
                     "    return 0\n" +
@@ -367,7 +367,7 @@ class LambdaTest : LumosTest() {
             fun call(b: Box, x: i32) -> i32 { return b.f(x) }
             act main -> i32 {
                 val k = 5
-                val b = Box { f: { y: i32 -> y + k }, n: 1 }
+                val b = Box#{ f: { y: i32 -> y + k }, n: 1 }
                 print(b.f(3))
                 var c = b
                 c.f = { y: i32 -> y * k }
@@ -387,7 +387,7 @@ class LambdaTest : LumosTest() {
         assertDiagnostic(
             """
             struct Box { n: i32 }
-            act main -> i32 { val b = Box { n: 1 }; print(b.n(3)); return 0 }
+            act main -> i32 { val b = Box#{ n: 1 }; print(b.n(3)); return 0 }
             """.trimIndent(),
             "n 不是函数",
         )
@@ -522,7 +522,7 @@ class LambdaTest : LumosTest() {
             "struct Holder { f: fun() -> i32 }\n" +
                     "fun store(h: Holder, f: fun() -> i32) -> Unit { h.f = f }\n" +
                     "act main -> i32 {\n" +
-                    "    val h = Holder { f: { -> 0 } }\n" +
+                    "    val h = Holder#{ f: { -> 0 } }\n" +
                     "    store(h, { -> return 1 })\n" +
                     "    return 0\n" +
                     "}",

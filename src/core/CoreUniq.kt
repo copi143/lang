@@ -370,6 +370,12 @@ class CoreUniq(private val program: CoreProgram) {
             emptySet()
         }
 
+        is CoreArrayLit -> {
+            // 元素是标量白名单,copy 语义,无需共享标记;仅维持求值遍历。
+            e.elements.forEach { expr(it) }
+            emptySet()
+        }
+
         is CoreCallExpr -> call(e)
         is CoreIfExpr -> ifExpr(e)
         is CoreBlockExpr -> blockProv(e.block)

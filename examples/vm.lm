@@ -29,7 +29,7 @@ fun apply(x: i32, y: i32, op: i32) -> i32 or VmErr {
 }
 
 fun run(code: []i32) -> i32 or VmErr {
-    var st = ListI32 { buf: array(8), len: 0 }
+    var st = ListI32 #{ buf: array(8), len: 0 }
     var ip = 0
     while ip < len(code) {
         val op = code[ip]
