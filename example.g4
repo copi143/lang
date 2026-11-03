@@ -148,6 +148,7 @@ matchArm: pattern '=>' expr;
 pattern
     : resultPattern
     | INT
+    | RADIX_INT
     | NAME ('(' pattern ')')?
     ;
 
@@ -188,6 +189,8 @@ primary
     | FLOAT
     | STRING
     | CHAR
+    | CHAR_CODE
+    | RADIX_INT
     | TRUE
     | FALSE
     | NAME ('<' type (',' type)* '>')? '{' (fieldInit (',' fieldInit)*)? '}'
@@ -256,7 +259,12 @@ INT: DIGIT+ ('_' [iu] DIGIT+)?;
 FLOAT: DIGIT+ '.' DIGIT+ ('_' 'f' DIGIT+)?;
 
 STRING: '"' (~["\\\r\n] | '\\' .)* '"';
-CHAR: '\'' (~['\\\r\n] | '\\' .) '\'';
+// 字符字面量：撇号前缀 + 一个码点（无闭合引号）；码点书写用 \' + 十六进制标量。
+CHAR: '\'' ~[\r\n];
+CHAR_CODE: '\\' '\'' [0-9A-Fa-f]+;
+
+// 进制数字字面量：b'1010 / o'644 / h'e03（可选类型后缀 h'FF_i64）。
+RADIX_INT: [boh] '\'' [0-9a-zA-Z]+ ('_' [iuf] DIGIT+)?;
 
 WS: [ \t\r\n]+ -> channel(HIDDEN);
 LINE_COMMENT: '//' ~[\r\n]* -> channel(HIDDEN);

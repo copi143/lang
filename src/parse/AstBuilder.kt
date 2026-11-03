@@ -3,6 +3,9 @@ package lang.parse
 import lang.ast.*
 import lang.ast.standard.*
 import lang.diag.Span
+import lang.util.CharLiterals
+import lang.util.NumberLiterals
+import lang.util.ParsedNumber
 import org.antlr.v4.runtime.ParserRuleContext
 import org.antlr.v4.runtime.Token
 import org.antlr.v4.runtime.tree.TerminalNode
@@ -337,7 +340,16 @@ class AstBuilder {
         ctx.INT() != null -> intLit(ctx.INT().text, span(ctx))
         ctx.FLOAT() != null -> floatLit(ctx.FLOAT().text, span(ctx))
         ctx.STRING() != null -> StringLit(unquote(ctx.STRING().text), span(ctx))
-        ctx.CHAR() != null -> CharLit(unquoteChar(ctx.CHAR().text), span(ctx))
+        ctx.CHAR() != null -> CharLit(CharLiterals.parseDirect(ctx.CHAR().text), span(ctx))
+        ctx.CHAR_CODE() != null -> when (val c = CharLiterals.parseCode(ctx.CHAR_CODE().text)) {
+            is ParsedNumber.Ok -> CharLit(c.value, span(ctx))
+            is ParsedNumber.Invalid -> UnsupportedExpr(c.reason, span(ctx))
+        }
+
+        ctx.RADIX_INT() != null -> when (val n = NumberLiterals.parseRadix(ctx.RADIX_INT().text)) {
+            is ParsedNumber.Ok -> IntLit(n.value, n.tag, span(ctx))
+            is ParsedNumber.Invalid -> UnsupportedExpr(n.reason, span(ctx))
+        }
         ctx.TRUE() != null -> BoolLit(true, span(ctx))
         ctx.FALSE() != null -> BoolLit(false, span(ctx))
         ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
@@ -395,10 +407,20 @@ class AstBuilder {
             Pattern.Result(it.NAME(0).text, it.NAME(1).text, pattern(it.pattern()), span(it))
         }
 
-        ctx.INT() != null -> Pattern.Int(ctx.INT().text.toLong(), span(ctx))
+        ctx.INT() != null -> patternInt(NumberLiterals.parseInt(ctx.INT().text), span(ctx))
+        ctx.RADIX_INT() != null -> patternInt(NumberLiterals.parseRadix(ctx.RADIX_INT().text), span(ctx))
         ctx.NAME() != null && ctx.NAME().text == "_" && ctx.pattern() == null -> Pattern.Wildcard(span(ctx))
         ctx.NAME() != null -> Pattern.Name(ctx.NAME().text, ctx.pattern()?.let { pattern(it) }, span(ctx))
         else -> Pattern.Wildcard(span(ctx))
+    }
+
+    /** 模式整数字面量（十进制 / 进制共用）：Pattern 无错误通道，带后缀或非法形态在此 fail-fast。 */
+    private fun patternInt(n: ParsedNumber<Long>, span: Span): Pattern = when (n) {
+        is ParsedNumber.Ok if n.tag == null -> Pattern.Int(n.value, span)
+        is ParsedNumber.Ok ->
+            error("match 模式字面量不支持类型后缀 _${n.tag}（第一版只支持无后缀的 i32）")
+        is ParsedNumber.Invalid ->
+            error("match 模式字面量不合法：${n.reason}")
     }
 
     private fun fold(parts: List<StandardExpr>, ops: List<Token>, op: BinOp): StandardExpr {
@@ -410,32 +432,17 @@ class AstBuilder {
         return acc
     }
 
-    private fun intLit(raw: String, span: Span): IntLit {
-        val parts = raw.split('_', limit = 2)
-        return IntLit(parts[0].toLong(), parts.getOrNull(1), span)
-    }
-
-    private fun floatLit(raw: String, span: Span): FloatLit {
-        val parts = raw.split('_', limit = 2)
-        return FloatLit(parts[0].toDouble(), parts.getOrNull(1), span)
-    }
-
-    private fun unquoteChar(raw: String): Int {
-        val inner = raw.substring(1, raw.length - 1)
-        if (inner.startsWith("\\") && inner.length >= 2) {
-            return when (inner[1]) {
-                'n' -> '\n'.code
-                't' -> '\t'.code
-                'r' -> '\r'.code
-                '0' -> 0
-                '\'' -> '\''.code
-                '"' -> '"'.code
-                '\\' -> '\\'.code
-                else -> inner[1].code
-            }
+    private fun intLit(raw: String, span: Span): StandardExpr =
+        when (val n = NumberLiterals.parseInt(raw)) {
+            is ParsedNumber.Ok -> IntLit(n.value, n.tag, span)
+            is ParsedNumber.Invalid -> UnsupportedExpr(n.reason, span)
         }
-        return inner.codePointAt(0)
-    }
+
+    private fun floatLit(raw: String, span: Span): StandardExpr =
+        when (val n = NumberLiterals.parseFloat(raw)) {
+            is ParsedNumber.Ok -> FloatLit(n.value, n.tag, span)
+            is ParsedNumber.Invalid -> UnsupportedExpr(n.reason, span)
+        }
 
     private fun unquote(raw: String): String =
         raw.substring(1, raw.length - 1).replace("\\\"", "\"").replace("\\n", "\n")

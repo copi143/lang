@@ -12,10 +12,10 @@ class CharStringTest : LangTest() {
     fun charTypeAndCodepoint() {
         val src = """
             act main -> i32 {
-                val c: char = 'A'
+                val c: char = 'A
                 print(c)
                 print(codepoint(c))
-                print(if c == 'A' { 1 } else { 0 })
+                print(if c == 'A { 1 } else { 0 })
                 return 0
             }
         """.trimIndent()
@@ -42,8 +42,8 @@ class CharStringTest : LangTest() {
     fun charEqU8() {
         val src = """
             act main -> i32 {
-                print(if "A"[0] == 'A' { 1 } else { 0 })
-                print(if "+"[0] == '+' { 1 } else { 0 })
+                print(if "A"[0] == 'A { 1 } else { 0 })
+                print(if "+"[0] == '+ { 1 } else { 0 })
                 return 0
             }
         """.trimIndent()
@@ -94,7 +94,7 @@ class CharStringTest : LangTest() {
                 bs[0] = 65
                 print(str(bs))
                 print(len(s))
-                print(len(str('中')))
+                print(len(str('中)))
                 return 0
             }
         """.trimIndent()
@@ -146,7 +146,7 @@ class CharStringTest : LangTest() {
         val src = """
             act main -> i32 {
                 var s = "ab"
-                s[0] = 'c'
+                s[0] = 'c
                 return 0
             }
         """.trimIndent()
@@ -178,4 +178,59 @@ class CharStringTest : LangTest() {
         assertTrue(err.diagnostics.any { it.message.contains("构造 char 请用 chr()") })
     }
 
+    // ----- 前缀式字符字面量：'x（直接字符）与 \'xx（十六进制码点） -----
+
+    @Test
+    fun charLiteralDirectForms() {
+        val src = """
+            act main -> i32 {
+                print(codepoint('A))
+                print(codepoint('中))
+                print(codepoint(''))
+                print(codepoint('\))
+                print(codepoint('😀))
+                return 0
+            }
+        """.trimIndent()
+        // 'A=65  '中=20013  ''=撇号39  '\=反斜杠92  '😀=128512
+        assertEquals("65\n20013\n39\n92\n128512\n", runProgram(src))
+    }
+
+    @Test
+    fun charLiteralSpaceIsAllowed() {
+        // 空格允许直接书写（规范建议 \'20，此处锁定"词法不拒绝"的语义决策）。
+        val src = """
+            act main -> i32 {
+                print(codepoint(' ))
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("32\n", runProgram(src))
+    }
+
+    @Test
+    fun charLiteralCodeForms() {
+        val src = """
+            act main -> i32 {
+                print(codepoint(\'20))
+                print(codepoint(\'09))
+                print(codepoint(\'1F600))
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("32\n9\n128512\n", runProgram(src))
+    }
+
+    @Test
+    fun charLiteralCodeRejectsNonScalar() {
+        val upper = """
+            act main -> i32 { print(codepoint(\'110000)) return 0 }
+        """.trimIndent()
+        assertDiagnostic(upper, "超出 Unicode 上限")
+
+        val surrogate = """
+            act main -> i32 { print(codepoint(\'D800)) return 0 }
+        """.trimIndent()
+        assertDiagnostic(surrogate, "代理区")
+    }
 }

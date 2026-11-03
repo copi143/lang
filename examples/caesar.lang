@@ -1,6 +1,6 @@
 fun rot13(b: i32) -> i32 {
-    val a = codepoint('a')
-    val z = codepoint('z')
+    val a = codepoint('a)
+    val z = codepoint('z)
     if b >= a && b <= z {
         var r = b - a + 13
         if r >= 26 {
@@ -18,7 +18,7 @@ act main -> i32 {
         bs[i] = rot13(bs[i])
     }
     print(str(bs))
-    val n = codepoint('A')
+    val n = codepoint('A)
     print(chr(n + 1))
     return 0
 }

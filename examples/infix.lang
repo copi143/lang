@@ -18,18 +18,18 @@ fun peek(c: Cursor) -> char {
 }
 
 fun skip(var c: Cursor) {
-    while c.i < len(c.s) && c.s[c.i] == ' ' {
+    while c.i < len(c.s) && c.s[c.i] == \'20 {
         c.i = c.i + 1
     }
 }
 
 fun num(var c: Cursor) -> i32 or ParseErr {
     skip(c)
-    if peek(c) < '0' || peek(c) > '9' {
+    if peek(c) < '0 || peek(c) > '9 {
         fail BadNum
     }
     var n = 0
-    while peek(c) >= '0' && peek(c) <= '9' {
+    while peek(c) >= '0 && peek(c) <= '9 {
         n = n * 10 + (peek(c) as i32 - 48)
         c.i = c.i + 1
     }
@@ -38,16 +38,16 @@ fun num(var c: Cursor) -> i32 or ParseErr {
 
 fun factor(var c: Cursor) -> i32 or ParseErr {
     skip(c)
-    if peek(c) == '-' {
+    if peek(c) == '- {
         c.i = c.i + 1
         val v = factor(c) or fail
         return 0 - v
     }
-    if peek(c) == '(' {
+    if peek(c) == '( {
         c.i = c.i + 1
         val v = expr(c) or fail
         skip(c)
-        if peek(c) != ')' {
+        if peek(c) != ') {
             fail BadChar
         }
         c.i = c.i + 1
@@ -61,10 +61,10 @@ fun term(var c: Cursor) -> i32 or ParseErr {
     while true {
         skip(c)
         val b = peek(c)
-        if b == '*' || b == '/' {
+        if b == '* || b == '/ {
             c.i = c.i + 1
             val r = factor(c) or fail
-            if b == '*' {
+            if b == '* {
                 v = v * r
             } else {
                 if r == 0 {
@@ -84,10 +84,10 @@ fun expr(var c: Cursor) -> i32 or ParseErr {
     while true {
         skip(c)
         val b = peek(c)
-        if b == '+' || b == '-' {
+        if b == '+ || b == '- {
             c.i = c.i + 1
             val r = term(c) or fail
-            if b == '+' {
+            if b == '+ {
                 v = v + r
             } else {
                 v = v - r

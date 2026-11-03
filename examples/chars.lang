@@ -1,11 +1,11 @@
 act main -> i32 {
-    val a = 'A'
-    val z = 'z'
+    val a = 'A
+    val z = 'z
     print(a)
     print(z)
     print(codepoint(a))
     print(codepoint(z))
-    print(if a == 'A' && z == 'z' { 1 } else { 0 })
+    print(if a == 'A && z == 'z { 1 } else { 0 })
     print(if is_ascii(a) { 1 } else { 0 })
     val c = chr(20013)
     print(c)

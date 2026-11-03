@@ -16,16 +16,16 @@ fun pop(var xs: ListI32) -> i32 or CalcErr {
 }
 
 fun apply(x: i32, y: i32, op: char) -> i32 or CalcErr {
-    if op == '+' {
+    if op == '+ {
         return x + y
     }
-    if op == '-' {
+    if op == '- {
         return x - y
     }
-    if op == '*' {
+    if op == '* {
         return x * y
     }
-    if op == '/' {
+    if op == '/ {
         if y == 0 {
             fail DivZero
         }
@@ -40,7 +40,7 @@ fun eval(s: string) -> i32 or CalcErr {
     var inNum = false
     for i in 0..len(s) {
         val b = s[i]
-        if b >= '0' && b <= '9' {
+        if b >= '0 && b <= '9 {
             n = n * 10 + (b as i32 - 48)
             inNum = true
         } else {
@@ -49,8 +49,8 @@ fun eval(s: string) -> i32 or CalcErr {
                 n = 0
                 inNum = false
             }
-            if b == ' ' {
-            } else if b == '+' || b == '-' || b == '*' || b == '/' {
+            if b == \'20 {
+            } else if b == '+ || b == '- || b == '* || b == '/ {
                 val y = pop(st) or fail
                 val x = pop(st) or fail
                 push(st, apply(x, y, b) or fail)

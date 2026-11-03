@@ -134,6 +134,7 @@ matchArm: pattern '=>' expr;
 pattern
     : resultPattern
     | INT
+    | RADIX_INT
     | NAME ('(' pattern ')')?
     ;
 
@@ -172,6 +173,8 @@ primary
     | FLOAT
     | STRING
     | CHAR
+    | CHAR_CODE
+    | RADIX_INT
     | TRUE
     | FALSE
     | NAME ('<' type (',' type)* '>')? '{' (fieldInit (',' fieldInit)*)? '}'
@@ -249,7 +252,19 @@ INT: DIGIT+ ('_' [iu] DIGIT+)?;
 FLOAT: DIGIT+ '.' DIGIT+ ('_' 'f' DIGIT+)?;
 
 STRING: '"' (~["\\\r\n] | '\\' .)* '"';
-CHAR: '\'' (~['\\\r\n] | '\\' .) '\'';
+// 字符字面量：撇号前缀 + 一个码点（'A / '字 / ''），不设闭合引号。
+// 换行排除在外：断行错误应报错，而不是静默吞成 LF 字符值（书写请用 \'0a）。
+CHAR: '\'' ~[\r\n];
+
+// 码点书写：\' 十六进制标量（\'00 / \'1b / \'1F600），贪婪吃连续 hex 位。
+// 与 CHAR 前缀分立（' 与 \），扫描时一眼分流；与数字字面量的后缀体系同属
+// "前缀声明解释方式" 家族。
+CHAR_CODE: '\\' '\'' [0-9A-Fa-f]+;
+
+// 进制数字字面量：b'1010 / o'644 / h'e03（可选类型后缀 h'FF_i64）。
+// 词法只圈定形态（最长匹配整串归此，b/o/h 紧贴撇号在表达式位置本就非法），
+// 按进制的字符集合法性由 NumberLiterals.parseRadix 校验并给出点名诊断。
+RADIX_INT: [boh] '\'' [0-9a-zA-Z]+ ('_' [iuf] DIGIT+)?;
 
 WS: [ \t\r\n]+ -> channel(HIDDEN);
 LINE_COMMENT: '//' ~[\r\n]* -> channel(HIDDEN);

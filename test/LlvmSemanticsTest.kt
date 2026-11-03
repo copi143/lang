@@ -15,7 +15,7 @@ class LlvmSemanticsTest {
             """
             act main -> i32 {
                 print(2.5_f64 + 0.5)
-                print(codepoint('A'))
+                print(codepoint('A))
                 print(chr(20013))
                 return 0
             }
