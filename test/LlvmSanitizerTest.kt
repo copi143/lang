@@ -372,6 +372,39 @@ class LlvmSanitizerTest {
         "0\n8\n".repeat(5),
     )
 
+    /** 16 字节元素（i128）数组与编译器生成的宽整数打印函数在循环中也无泄漏。 */
+    @Test
+    fun i128ArraysAndGeneratedPrintersAreCleanUnderAsan() = runs(
+        """
+        act main -> i32 {
+            var t = 0
+            var k = 0
+            while k < 3 {
+                var a: []i128 = array(2)
+                a[0] = 1_i128
+                var i = 0
+                while i < 70 {
+                    a[0] = a[0] * 3_i128
+                    i = i + 1
+                }
+                print(a[0])
+                var u: u128 = 1_u128
+                i = 0
+                while i < 110 {
+                    u = u * 2_u128
+                    i = i + 1
+                }
+                print(u)
+                t = t + 1
+                k = k + 1
+            }
+            print(t)
+            return 0
+        }
+        """.trimIndent(),
+            "2503155504993241601315571986085849\n1298074214633706907132624082305024\n".repeat(3) + "3\n",
+    )
+
     private fun requireSanitizerToolchain() {
         assumeTrue(commandExists("opt"), "需要 `opt` 执行 LLVM AddressSanitizer pass")
         assumeTrue(commandExists("clang"), "需要 `clang` 编译插桩后的 IR")

@@ -18,22 +18,8 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
         "print" -> {
             val arg = args.single()
             val lowered = lowerExpr(arg)
-            // 窄整实参按符号性扩展到 i32、f32 经 FpExt 到 f64(rt print 的 ABI)。
-            val argTy = arg.type
-            var value = lowered.value
-            if (argTy is SemaType.Bits && lowered.value is LowValue) {
-                if (argTy.arith != NumArith.Float && argTy.width < 32) {
-                    val wide = builder.temp(LowI32)
-                    val kind = if (argTy.arith == NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
-                    builder.emit(LowCast(wide, lowered.value, LowI32, kind))
-                    value = wide
-                } else if (argTy.arith == NumArith.Float && argTy.width == 32) {
-                    val wide = builder.temp(LowF64)
-                    builder.emit(LowCast(wide, lowered.value, LowF64, LowCastKind.FpExt))
-                    value = wide
-                }
-            }
-            callRt(null, printTarget(arg.type), listOf(value))
+            val value = widenedForPrint(lowered.value, arg.type)
+            callPrint(value, arg.type)
             if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
             return LV(LowUnitValue, false)
         }
@@ -127,15 +113,62 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
 
 
 internal fun CoreToLow.FunctionLowering.printTarget(ty: SemaType): String = when {
-    // 窄整已在实参侧提升;64 位(含 u64,超 i63 的打印精度是已知边界)走 i64 通道。
+    // 窄整已在实参侧提升;33..64 位经 i64 通道(u64 超 i63 的 printf 精度是已知边界);
+    // 更宽(>64)走编译器按需生成的 __print_bits 系列(emitter 拼递归除 10 的 IR)。
     ty is SemaType.Bits && ty.arith != NumArith.Float && ty.width <= 32 -> "rt_print_i32"
-    ty is SemaType.Bits && ty.arith != NumArith.Float -> "rt_print_i64"
+    ty is SemaType.Bits && ty.arith != NumArith.Float && ty.width <= 64 -> "rt_print_i64"
+    ty is SemaType.Bits && ty.arith != NumArith.Float -> bitsPrintName(ty)
     ty is SemaType.Bits -> "rt_print_f64"
     ty == SemaType.Bool -> "rt_print_bool"
     ty == SemaType.Char -> "rt_print_char"
     ty == SemaType.Str -> "rt_print_str"
     ty == SemaType.Name -> "rt_print_cstr"
     else -> error("CoreToLow: print 不支持 ${ty}")
+}
+
+/** 宽整数打印函数名（emitter 扫描到此前缀时生成定义）：__print_bits{N}_{s|u}。 */
+internal fun bitsPrintName(ty: SemaType.Bits): String =
+    "__print_bits${ty.width}_${if (ty.arith == NumArith.Unsigned) "u" else "s"}"
+
+/**
+ * print 实参的通道适配：窄整(<=32)按 arith 扩展到 i32、f32 经 FpExt 到 f64、
+ * 33..64 位整数扩展/透传到 i64(ABI 通道),>64 位保持原宽(由生成的打印函数接)。
+ */
+internal fun CoreToLow.FunctionLowering.widenedForPrint(v: LowValue, ty: SemaType): LowValue {
+    val argTy = ty as? SemaType.Bits ?: return v
+    if (v !is LowValue) return v
+    return when {
+        argTy.arith != NumArith.Float && argTy.width < 32 -> {
+            val wide = builder.temp(LowI32)
+            val kind = if (argTy.arith == NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
+            builder.emit(LowCast(wide, v, LowI32, kind))
+            wide
+        }
+        argTy.arith != NumArith.Float && argTy.width > 32 && argTy.width < 64 -> {
+            val wide = builder.temp(LowI64)
+            val kind = if (argTy.arith == NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
+            builder.emit(LowCast(wide, v, LowI64, kind))
+            wide
+        }
+        argTy.arith == NumArith.Float && argTy.width == 32 -> {
+            val wide = builder.temp(LowF64)
+            builder.emit(LowCast(wide, v, LowF64, LowCastKind.FpExt))
+            wide
+        }
+        else -> v
+    }
+}
+
+/** print 调用：生成函数带 iN 参数签名(rt 签名表之外的动态签名)。 */
+internal fun CoreToLow.FunctionLowering.callPrint(v: LowValue, ty: SemaType) {
+    val target = printTarget(ty)
+    if (target.startsWith("__print_bits")) {
+        val argTy = ty as SemaType.Bits
+        val sig = LowType.Func(listOf(LowType.Int(argTy.width)), null)
+        builder.emit(LowCall(null, LowFuncRef(target, sig), listOf(v)))
+    } else {
+        callRt(null, target, listOf(v))
+    }
 }
 
 

@@ -132,4 +132,69 @@ class BitsWidthTest : LangTest() {
             "该类型不能取负",
         )
     }
+
+    // ----- i128/u128：>64 位走编译器生成的 __print_bits 系列（递归除 10） -----
+
+    @Test
+    fun u128PowersAndPrint() {
+        runs(
+            """
+            act main -> i32 {
+                var v: u128 = 1_u128
+                var i = 0
+                while i < 100 {
+                    v = v * 2_u128
+                    i = i + 1
+                }
+                print(v)
+                print(v / 4_u128)
+                return 0
+            }
+            """.trimIndent(),
+            "1267650600228229401496703205376\n316912650057057350374175801344\n",
+        )
+    }
+
+    @Test
+    fun i128NegativeArithmeticAndPrint() {
+        runs(
+            """
+            act main -> i32 {
+                var w: i128 = 1_i128
+                var i = 0
+                while i < 40 {
+                    w = w * 2_i128
+                    i = i + 1
+                }
+                print(-w)
+                print(w / 1000000000000_i128)
+                print(if w > 1000000000000_i128 { 1 } else { 0 })
+                return 0
+            }
+            """.trimIndent(),
+            "-1099511627776\n1\n1\n",
+        )
+    }
+
+    @Test
+    fun i128ArrayElements() {
+        runs(
+            """
+            act main -> i32 {
+                var a: []i128 = array(2)
+                a[0] = 1_i128
+                var i = 0
+                while i < 80 {
+                    a[0] = a[0] * 2_i128
+                    i = i + 1
+                }
+                a[1] = a[0] + 1_i128
+                print(a[1])
+                print(len(a))
+                return 0
+            }
+            """.trimIndent(),
+            "1208925819614629174706177\n2\n",
+        )
+    }
 }

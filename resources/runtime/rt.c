@@ -184,7 +184,9 @@ Obj *rt_new_i32_array(int32_t n) {
 
 Obj *rt_new_array(int32_t n, int32_t elem_size) {
     if (n < 0) die("negative array");
-    if (elem_size != 1 && elem_size != 2 && elem_size != 4 && elem_size != 8) {
+    /* 1/2/4/8/16：元素偏移保持与尺寸同级的对齐（calloc 返回 >= 16 对齐，
+       i * size 的偏移对 size 对齐），LLVM load/store 可按默认对齐访问。 */
+    if (elem_size != 1 && elem_size != 2 && elem_size != 4 && elem_size != 8 && elem_size != 16) {
         die("bad elem size");
     }
     return rt_alloc(2, n * elem_size, RT_BLOB);
@@ -473,6 +475,9 @@ void rt_print_i32(int32_t v) { printf("%d\n", v); }
 void rt_print_i64(int64_t v) { printf("%lld\n", (long long)v); }
 void rt_print_f64(double v) { printf("%g\n", v); }
 void rt_print_bool(int32_t v) { fputs(v ? "1\n" : "0\n", stdout); }
+
+/* 单字符输出原语：宽整数打印(__print_bits*)由编译器生成 IR，经此输出数字位与换行。 */
+void rt_put_ascii(int32_t c) { fputc((int)(unsigned char)c, stdout); }
 
 Obj *rt_new_closure(void (*fn)(void), void *env, void (*drop_env)(void *)) {
     Obj *o = rt_alloc(4, (int32_t)sizeof(Closure), RT_CLOSURE);

@@ -1703,9 +1703,9 @@ class Check(private val diagnostics: DiagnosticBag) {
         scope[symbol.name] = symbol
     }
 
-    /** 数值类型书写 -> Bits;整数宽度 {8,16,32,64}(i/u 两系),浮点 {32,64}。 */
-    private val intWidths = setOf(8, 16, 32, 64)
-    private val intSuffixes = listOf("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64")
+    /** 数值类型书写 -> Bits;整数宽度 {8,16,32,64,128}(i/u 两系;>64 位打印走生成的 __print_bits),浮点 {32,64}。 */
+    private val intWidths = setOf(8, 16, 32, 64, 128)
+    private val intSuffixes = listOf("i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128")
 
     private fun bitsTypeOf(name: String): SemaType.Bits? {
         if (name.length < 2 || name.drop(1).any { !it.isDigit() }) return null

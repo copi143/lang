@@ -3,6 +3,7 @@ package lang.low
 import lang.ast.low.*
 import lang.emit.LlvmModule
 import lang.emit.LlvmPred
+import org.lwjgl.llvm.LLVMCore
 
 /**
  * Low-level AST -> LLVM IR 的机械翻译。
@@ -26,6 +27,8 @@ class LowToLlvm(private val module: LowModule) {
         try {
             emitGlobals()
             declareUserFunctions()
+            // 宽整数打印函数先于函数体生成并登记,调用点经 rtFns 复用(避免同名重复声明)。
+            generateBitsPrinters()
             for (fn in module.functions) emitFunction(fn)
             emitMainWrapper()
             val err = m.verify()
@@ -33,6 +36,103 @@ class LowToLlvm(private val module: LowModule) {
             return m.text()
         } finally {
             m.close()
+        }
+    }
+
+    /**
+     * 宽整数（>64 位）打印按需生成：CoreToLow 对超出 rt 通道的宽度发出
+     * `__print_bits{N}_{s|u}` 调用，此处扫描模块按名生成定义。
+     *
+     * u 版：递归 udiv 10，余数用 `v - q*10`（避免 URem 原语）；
+     * s 版：负数输出 '-' 后转 u 版，结尾补 '\n'（与 rt_print_iN 的换行一致）。
+     * 数字位经 rt_put_ascii 输出。
+     */
+    private fun generateBitsPrinters() {
+        val wanted = module.functions.asSequence()
+            .flatMap { it.blocks.asSequence() }
+            .flatMap { it.instructions.asSequence() }
+            .filterIsInstance<LowCall>()
+            .mapNotNull { (it.callee as? LowFuncRef)?.name }
+            .filter { it.startsWith("__print_bits") }
+            .toSet()
+        for (name in wanted) generateBitsPrinter(name)
+    }
+
+    private val generatedBitsPrinters = mutableSetOf<String>()
+
+    /**
+     * 生成形态（数字位经 rt_put_ascii 输出,与 rt_print_iN 的换行一致）:
+     * - `__print_bits{N}_uc`：递归核心,只输出数字位（余数用 `v - q*10`,避免 URem 原语）;
+     * - `__print_bits{N}_u`：入口 = core + '\\n';
+     * - `__print_bits{N}_s`：入口 = 可选 '-' + core + '\\n'。
+     */
+    private fun generateBitsPrinter(name: String) {
+        if (name in generatedBitsPrinters) return
+        generatedBitsPrinters += name
+        val match = Regex("__print_bits(\\d+)_(s|uc?)").matchEntire(name)
+            ?: error("LowToLlvm: 无法解析宽整数打印函数名 $name")
+        val width = match.groupValues[1].toInt()
+        val kind = match.groupValues[2]
+        val iN = m.intType(width)
+        val fnTy = m.typeFunction(m.void, listOf(iN))
+        val putAsciiTy = m.typeFunction(m.void, listOf(m.i32))
+        // 同名重复 addFunction 会被 LLVM 自动改名(.1),经 rtFns 复用同一声明。
+        val putAscii = rtFns.getOrPut("rt_put_ascii") { m.addFunction("rt_put_ascii", putAsciiTy) to putAsciiTy }.first
+        val newline = { m.call(putAsciiTy, putAscii, listOf(m.constInt(m.i32, '\n'.code.toLong()))) }
+
+        if (kind == "uc") {
+            val fn = m.addFunction(name, fnTy)
+            rtFns[name] = fn to fnTy
+            val param = LLVMCore.LLVMGetFirstParam(fn)
+            val entry = m.appendBlock(fn, "entry")
+            val rec = m.appendBlock(fn, "rec")
+            val last = m.appendBlock(fn, "last")
+            m.positionAtEnd(entry)
+            val ten = m.constInt(iN, 10)
+            val q = m.intUDiv(param, ten, "q")
+            val q10 = m.intMul(q, ten, "q10")
+            val r = m.intSub(param, q10, "r")
+            val q0 = m.icmp(LlvmPred.IntEq, q, m.constInt(iN, 0), "q0")
+            m.condBr(q0, last, rec)
+            m.positionAtEnd(rec)
+            m.call(fnTy, fn, listOf(q))
+            m.br(last)
+            m.positionAtEnd(last)
+            val r32 = m.trunc(r, m.i32, "r32")
+            val c = m.intAdd(r32, m.constInt(m.i32, '0'.code.toLong()), "c")
+            m.call(putAsciiTy, putAscii, listOf(c))
+            m.retVoid()
+            return
+        }
+
+        generateBitsPrinter("__print_bits${width}_uc")
+        val core = rtFns.getValue("__print_bits${width}_uc").first
+        val fn = m.addFunction(name, fnTy)
+        rtFns[name] = fn to fnTy
+        val param = LLVMCore.LLVMGetFirstParam(fn)
+        if (kind == "s") {
+            val entry = m.appendBlock(fn, "entry")
+            val minus = m.appendBlock(fn, "minus")
+            val digits = m.appendBlock(fn, "digits")
+            m.positionAtEnd(entry)
+            val zero = m.constInt(iN, 0)
+            val neg = m.icmp(LlvmPred.IntSlt, param, zero, "neg")
+            val negV = m.intSub(zero, param, "negv")
+            val abs = m.select(neg, negV, param, "abs")
+            m.condBr(neg, minus, digits)
+            m.positionAtEnd(minus)
+            m.call(putAsciiTy, putAscii, listOf(m.constInt(m.i32, '-'.code.toLong())))
+            m.br(digits)
+            m.positionAtEnd(digits)
+            m.call(fnTy, core, listOf(abs))
+            newline()
+            m.retVoid()
+        } else {
+            val entry = m.appendBlock(fn, "entry")
+            m.positionAtEnd(entry)
+            m.call(fnTy, core, listOf(param))
+            newline()
+            m.retVoid()
         }
     }
 
