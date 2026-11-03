@@ -32,6 +32,12 @@ VS Code:任选一个通用 LSP 客户端扩展(如 `marioslab.vscode-lsp` 类),s
 
 - **文档同步 Full**:每次 didOpen/didChange 编辑器推送全文,防抖 250ms 后全量
   `Load + Check`(文件小,单次检查毫秒级,增量解析暂无必要)。
+- **语义高亮**(textDocument/semanticTokens/full):两层合成——词法层永远可用
+  (关键字/字符串/数字/注释 + 前驱 token 规则定位声明名与 `.field`/`::member`),
+  Check 成功时叠加语义层(`NameExpr.symbol` 精确分类引用,天然处理遮蔽;NamedType
+  覆盖类型位置;NewExpr/ResultExpr/match 模式覆盖构造点)。类别:comment/keyword/
+  string/number/type/function/variable/parameter/property/enumMember,修饰
+  declaration/builtin。残缺代码退化为纯词法着色。
 - **内存覆盖磁盘**:打开的文档以内存文本参与 `use` 依赖装载——依赖文件的未保存修改
   立即生效于引用它的文件;任一文档变化后重查全部打开文档(依赖失效的最简正确解)。
 - **诊断归组**:语法错误按 Parse 标注的来源文件归组发布(依赖文件的语法错误显示在该
@@ -47,11 +53,14 @@ VS Code:任选一个通用 LSP 客户端扩展(如 `marioslab.vscode-lsp` 类),s
 - **依赖语法错误中止装载**:某文件语法错误会让整条装载链提前中断(与 CLI 同款行为),
   其他文件的 sema 检查要等语法修复后才恢复。
 - 未实现补全/悬停/跳转定义等请求(能力未声明,编辑器不会发送);`Span` 是单点不是
-  区间,做跳转/高亮前需先把 span 扩成 range。
+  区间,跳转定义/重命名前需先把 span 扩成 range(高亮不受影响——token 流自带长度)。
 
 ## 测试
 
 - `test/LspTest.kt`:录制客户端断言发布行为——打开/修改/关闭、UTF-16 换算(😀 同行
   差 1)、依赖内存覆盖、依赖修改的跨文件失效、错误修复清空。
+- `test/SemanticTokensTest.kt`:词法层在残缺代码上可用、函数声明/调用/内建、局部
+  遮蔽内建仍标 variable、参数/类型注解/构造点/变体与 match 模式、UTF-16 列换算、
+  delta 编码良构。
 - 协议冒烟(python 构帧,stdin/stdout):initialize 握手 → didOpen 出诊断 →
-  didChange 清空 → shutdown/exit 退出码 0。
+  didChange 清空 → shutdown/exit 退出码 0;semanticTokens/full 端到端解码校验。

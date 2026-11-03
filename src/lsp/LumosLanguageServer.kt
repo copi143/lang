@@ -49,6 +49,10 @@ class LumosLanguageServer(
     override fun initialize(params: InitializeParams): CompletableFuture<InitializeResult> {
         val caps = ServerCapabilities()
         caps.textDocumentSync = Either.forLeft(TextDocumentSyncKind.Full)
+        caps.semanticTokensProvider = SemanticTokensWithRegistrationOptions().apply {
+            legend = SemanticTokensLegend(SemanticHighlight.tokenTypes, SemanticHighlight.tokenModifiers)
+            full = Either.forLeft(true)
+        }
         return CompletableFuture.completedFuture(InitializeResult(caps))
     }
 
@@ -197,6 +201,24 @@ class LumosLanguageServer(
             docs.remove(key)?.let {
                 client.publishDiagnostics(PublishDiagnosticsParams(it.clientUri, emptyList()))
             }
+        }
+
+        /** 全量语义高亮:词法层兜底 + Check 成功时的语义覆盖(见 SemanticHighlight)。 */
+        override fun semanticTokensFull(params: SemanticTokensParams): CompletableFuture<SemanticTokens> {
+            val uri = params.textDocument.uri
+            val path = uriToPath(uri)
+            val result = CompletableFuture<SemanticTokens>()
+            scheduler.execute {
+                val text = docs[canonicalKey(uri)]?.text
+                result.complete(
+                    if (text != null && path != null) {
+                        SemanticTokens(SemanticHighlight.compute(text, path.toString()))
+                    } else {
+                        SemanticTokens(emptyList())
+                    },
+                )
+            }
+            return result
         }
     }
 }
