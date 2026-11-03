@@ -1,8 +1,8 @@
-package lang
+package lumos
 
-import lang.ast.BinOp
-import lang.ast.SemaType
-import lang.ast.core.*
+import lumos.ast.BinOp
+import lumos.ast.SemaType
+import lumos.ast.core.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs

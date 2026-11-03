@@ -1,10 +1,10 @@
-package lang.core
+package lumos.core
 
-import lang.ast.core.*
-import lang.ast.BinOp
-import lang.ast.BindKind
-import lang.ast.LocalSymbol
-import lang.diag.Span
+import lumos.ast.core.*
+import lumos.ast.BinOp
+import lumos.ast.BindKind
+import lumos.ast.LocalSymbol
+import lumos.diag.Span
 
 /**
  * A-normal form / let 规范化。

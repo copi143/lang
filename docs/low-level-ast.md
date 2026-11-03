@@ -4,7 +4,7 @@
 
 已经建立最小骨架：
 
-- `src/ast/low/LowAst.kt`（`lang.ast.low`）：类型、基本块、值、指令和终结符。
+- `src/ast/low/LowAst.kt`（`lumos.ast.low`）：类型、基本块、值、指令和终结符。
 - `src/low/CoreToLow.kt`：Core -> Low 的入口；已经完成最小函数体下降：
   - 参数和局部绑定使用 alloca 槽位；
   - 常量、名字、算术、比较、直接调用；
@@ -75,9 +75,11 @@ ASan 验证：非局部 return 局部对象（borrow 透传）、非局部 fail 
 
 已知取舍（与 emit 一致）：传播路径丢弃中间帧 var 写回（含 mut）。`isObj(Fun)` 全链路已覆盖（2026-11 验证：var 别名槽、failable inout 克隆、struct fun 字段的 COW 与析构在 LSan 下零泄漏；顺带修复 `rt_clone` 对 `RT_CLOSURE` 的 memcpy 克隆共享裸 env 导致的 double-free——闭包不可变，克隆即 retain 共享）。
 
-注释与文档清理（2026-11）：清除对已删除旧 emitter / C 实验性对照后端的全部残留引用（lambda.md 三处、language-design.md 三处、LowerNonLocal/LowerExpr 注释、LowEndToEndTest 头注释）；low-level-ast.md 删除与"切换完成"矛盾的"剩余约 34 项"中途清单与双路径差分表述，标题从"草案"改为"设计与实现状态"；enum-table.md 开头状态与后文对齐（列访问 / name 类型已实现）、删除已完成的"实现顺序"段；result.md / char-ops.md 更新"函数值未实现 / []i32 唯一数组"等过期状态；compiler-layers.md / core-ast.md 的"后续计划"收敛为真正待办（lambda 下降、Full/Standard 拆分）；rt.c 删除无消费者的 `setjmp.h`；Lang.g4 文件头特性清单补齐（表 enum、数组、lambda、宽整数）。
+语言更名 lumos（2026-11）：语言名 lang → lumos、扩展名 .lang → .lm（直接切换不留兼容）、CLI langc → lumosc（LSP 入口随之 langc-lsp → lumos-lsp）、Kotlin 包名 lang.* → lumos.* 全量同步（86 个文件，git mv + 分层 sed，顺序：长特异（langc-lsp）→ 词边界（langc、LangParser、LangTest）→ 包语句/import/FQN（lang.）→ 扩展名（.lang\b））。语法文件 Lang.g4 → Lumos.g4（grammar Lumos，生成 LumosLexer/LumosParser）。docs/core-revision.md 是历史审阅记录，保持旧名原样。坑：CreateStartScripts 的 outputDir 不随任务配置自清理，更名后旧脚本会混进 installDist，需删 build/lsp-scripts 重装。
 
-语法单一事实源（2026-11）：删除仓库根目录的 example.g4（历史语法草案，与实现分叉后靠人工同步），`src/antlr/Lang.g4` 成为唯一语法事实源；`variantTypeDecl` 的 `(VARIANT | ENUM)` 过渡兼容删除——enum 关键字专属表 enum 形态，tagged union 一律 variant（AstBuilder 的"enum 已改名为 variant"降级分支随之删除，零存量消费者）。
+注释与文档清理（2026-11）：清除对已删除旧 emitter / C 实验性对照后端的全部残留引用（lambda.md 三处、language-design.md 三处、LowerNonLocal/LowerExpr 注释、LowEndToEndTest 头注释）；low-level-ast.md 删除与"切换完成"矛盾的"剩余约 34 项"中途清单与双路径差分表述，标题从"草案"改为"设计与实现状态"；enum-table.md 开头状态与后文对齐（列访问 / name 类型已实现）、删除已完成的"实现顺序"段；result.md / char-ops.md 更新"函数值未实现 / []i32 唯一数组"等过期状态；compiler-layers.md / core-ast.md 的"后续计划"收敛为真正待办（lambda 下降、Full/Standard 拆分）；rt.c 删除无消费者的 `setjmp.h`；Lumos.g4 文件头特性清单补齐（表 enum、数组、lambda、宽整数）。
+
+语法单一事实源（2026-11）：删除仓库根目录的 example.g4（历史语法草案，与实现分叉后靠人工同步），`src/antlr/Lumos.g4` 成为唯一语法事实源；`variantTypeDecl` 的 `(VARIANT | ENUM)` 过渡兼容删除——enum 关键字专属表 enum 形态，tagged union 一律 variant（AstBuilder 的"enum 已改名为 variant"降级分支随之删除，零存量消费者）。
 
 类型名标识符化（2026-11，第四轮）：词法删除 INT_TYPE/UINT_TYPE/FLOAT_TYPE/BOOL/STR/CH 六条类型专词——类型位置统一匹配 NAME，`resolveType` 集中解析（数值宽度白名单、bool/char/string 软关键字）。`BuiltinType` AST 节点删除（类型名只有 `NamedType` 一种形态）；顺带清除 Core 化漏网的 TypeAst 二轨：`CoreToLow.lowTypeOf(ast)`/`fieldLowType`/`lowFieldType` 整族删除，struct 布局改用 Check 注入的 `FieldDecl.sema`（此前按 TypeAst 解析不认识 i16/u128 等新宽度）。`i32x` 类书写从"词法撕成 i32 + x 的意外语法错误"变为点名宽度诊断。
 
@@ -97,11 +99,11 @@ ASan 验证：非局部 return 局部对象（borrow 透传）、非局部 fail 
 
 Core 遍历的单一事实源（2026-11）：`src/core/CoreWalk.kt` 开放递归基类承载"节点 → 子节点"结构（求值顺序、含 LValue、已降级节点防御性访问）。已迁移：`CoreToLow.NlScan`、`CoreCheck`（152→91 行）、旧 emitter 的 RefWalker（105→8 行，已随其删除）。新增 Core 节点只改 `CoreWalk` 一处；新的分析 pass 应继承它，override 感兴趣的节点。不适用：变换 pass（Anf / LowerIf / LowerMatch / LowerCatch / LowerFor / FlattenBranches / Desugar，重建节点）与顺序敏感分析（`CoreFailOrder` 的顺序合并、`CoreLastUse` 的作用域解析、`CoreUniq`）；`LlvmEmitter.collectNode`（lambda 提升的业务逻辑与遍历交织）。
 
-`lang.ast` 的复用面分离（2026-11）：`Ast.kt` 拆为 `Ast.kt`（纯前端节点，仅 parse 构造 / Check / Desugar 消费，52 个声明）与 `Shared.kt`（去糖之后仍被 Core 及后端持有的词汇与声明，37 个：Color / BindKind / BinOp、TypeAst 族、SemaType、Symbol 族、FunDecl / StructDecl / variant / 表 enum / mark 声明族）。同包零 import 搅动。`Shared.kt` 是受控共享面——Core 化（`CoreFunction.decl` 摆脱前端 `FunDecl`、`semaOfTypeAst` 双轨收敛）完成前的债务清单就集中在这一个文件。
+`lumos.ast` 的复用面分离（2026-11）：`Ast.kt` 拆为 `Ast.kt`（纯前端节点，仅 parse 构造 / Check / Desugar 消费，52 个声明）与 `Shared.kt`（去糖之后仍被 Core 及后端持有的词汇与声明，37 个：Color / BindKind / BinOp、TypeAst 族、SemaType、Symbol 族、FunDecl / StructDecl / variant / 表 enum / mark 声明族）。同包零 import 搅动。`Shared.kt` 是受控共享面——Core 化（`CoreFunction.decl` 摆脱前端 `FunDecl`、`semaOfTypeAst` 双轨收敛）完成前的债务清单就集中在这一个文件。
 
 CoreToLow 按职责拆分（2026-11，2327 行单文件 → 7 个）：`CoreToLow.kt`（707 行：程序级状态、rtSigs、NlScan、lower 骨架、FunctionLowering 壳（字段 + run / runLambda + outer 成员转发层 + 工厂）、Builder、类型工具、Sig / LV 等数据壳）；扩展文件 `LowerExpr.kt`（748）、`LowerOwnership.kt`（383）、`LowerControl.kt`（374）、`LowerNonLocal.kt`（253）、`LowerLambda.kt`（224）、`LowerBuiltin.kt`（185）——均以 `fun CoreToLow.FunctionLowering.xxx` 双接收者扩展承载。注意：Kotlin 扩展函数访问 outer（CoreToLow）成员须经壳内的转发层；构造嵌套下降实例须经 `newLambdaLowering` / `newAdapterLowering` 工厂。
 
-Core 化收尾（2026-11）：Core 节点不再引用 TypeAst / FunDecl——`CoreFunction` 自立（name / color / params（`CoreParam`，SemaType 类型，mark 参数在去糖时滤除）/ retType），`CoreLambdaExpr.params`、`CoreBindStmt`（删只写不读的 type 字段）、`CoreCastExpr`（删 target）同步收敛；Check 的解析结果经注入字段（`FunDecl.semaReturnType` / `semaParams`、`FieldDecl.sema`、`TableColumnDecl.sema`）流向后端，CoreToLow 的 `semaOfTypeAst` 双轨与 mark 名单判定删除。`lang.ast` 根部（Shared.kt）只剩词汇与声明数据。
+Core 化收尾（2026-11）：Core 节点不再引用 TypeAst / FunDecl——`CoreFunction` 自立（name / color / params（`CoreParam`，SemaType 类型，mark 参数在去糖时滤除）/ retType），`CoreLambdaExpr.params`、`CoreBindStmt`（删只写不读的 type 字段）、`CoreCastExpr`（删 target）同步收敛；Check 的解析结果经注入字段（`FunDecl.semaReturnType` / `semaParams`、`FieldDecl.sema`、`TableColumnDecl.sema`）流向后端，CoreToLow 的 `semaOfTypeAst` 双轨与 mark 名单判定删除。`lumos.ast` 根部（Shared.kt）只剩词汇与声明数据。
 
 Core 变换 pass 的透传骨架合并（2026-11）：新增 `src/core/CoreRewrite.kt`（`CoreWalk` 的对偶——自底向上变换基类），承载全部节点的默认透传与 pre 语义（Anf 风格的 `前置语句 + 结果`、循环条件 / 分支条件 / 短路右侧的 pre 包回 BlockExpr、lambda 边界 tailPre 不外泄、`wrapPre` / `freshName` 公共件）。六个变换 pass 迁移为子类，只 override 业务分支（`else -> super` 保留透传）：LowerFor 159→85、FlattenBranches 102→65、LowerIf 322→71、LowerMatch 380→179、LowerCatch 383→198、Anf 320→266，净减约 580 行。新增 Core 节点只需补 `CoreWalk`（分析）与 `CoreRewrite`（变换）两处。分析类 pass 的遍历仍以 `CoreWalk` 为准。
 

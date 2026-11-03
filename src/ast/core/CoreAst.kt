@@ -1,7 +1,7 @@
-package lang.ast.core
+package lumos.ast.core
 
-import lang.ast.*
-import lang.diag.Span
+import lumos.ast.*
+import lumos.diag.Span
 
 /**
  * 去糖后的核心 AST。

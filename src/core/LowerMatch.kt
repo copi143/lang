@@ -1,8 +1,8 @@
-package lang.core
+package lumos.core
 
-import lang.ast.*
-import lang.ast.core.*
-import lang.diag.Span
+import lumos.ast.*
+import lumos.ast.core.*
+import lumos.diag.Span
 
 /**
  * 把 match 下降成 CoreMultiBranch：

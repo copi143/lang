@@ -1,6 +1,6 @@
-package lang
+package lumos
 
-import lang.diag.CompileError
+import lumos.diag.CompileError
 import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.io.path.writeText
@@ -8,7 +8,7 @@ import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
     val opts = Args.parse(args) ?: run {
-        System.err.println("usage: langc [--emit-llvm] [-o out] <file>")
+        System.err.println("usage: lumosc [--emit-llvm] [-o out] <file>")
         exitProcess(2)
     }
     try {
@@ -17,7 +17,7 @@ fun main(args: Array<String>) {
             val ir = compiler.emitLlvm(opts.input.toFile().readText(), opts.input.toString())
             if (opts.output != null) opts.output.writeText(ir) else print(ir)
         } else {
-            val out = opts.output ?: Path(opts.input.fileName.toString().removeSuffix(".lang"))
+            val out = opts.output ?: Path(opts.input.fileName.toString().removeSuffix(".lm"))
             compiler.compileToBinary(opts.input, out)
         }
     } catch (e: CompileError) {

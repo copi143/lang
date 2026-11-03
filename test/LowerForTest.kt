@@ -1,8 +1,8 @@
-package lang
+package lumos
 
-import lang.ast.core.CoreBindStmt
-import lang.ast.core.CoreScopeStmt
-import lang.ast.core.CoreWhileStmt
+import lumos.ast.core.CoreBindStmt
+import lumos.ast.core.CoreScopeStmt
+import lumos.ast.core.CoreWhileStmt
 import kotlin.test.Test
 import kotlin.test.assertTrue
 

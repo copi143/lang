@@ -1,4 +1,4 @@
-package lang.low
+package lumos.low
 
 /**
  * P4 非局部退出（FunctionLowering 扩展）：目标函数的 NlRet 帧分配、lambda 内
@@ -8,11 +8,11 @@ package lang.low
  */
 
 
-import lang.ast.SemaType
-import lang.ast.core.CoreExitStmt
-import lang.ast.core.CoreFrame
-import lang.ast.core.ExitEffect
-import lang.ast.low.*
+import lumos.ast.SemaType
+import lumos.ast.core.CoreExitStmt
+import lumos.ast.core.CoreFrame
+import lumos.ast.core.ExitEffect
+import lumos.ast.low.*
 
 internal fun CoreToLow.FunctionLowering.nlPtrFor(frameId: Int): LowValue? {
     if (lambdaCtx != null) return lambdaNl

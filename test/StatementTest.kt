@@ -1,13 +1,13 @@
-package lang
+package lumos
 
-import lang.diag.CompileError
+import lumos.diag.CompileError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 语句与控制流：while/break/match 的行为与结构规则。 */
-class StatementTest : LangTest() {
+class StatementTest : LumosTest() {
     @Test
     fun breakInWhile() {
         val src = """

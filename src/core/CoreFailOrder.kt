@@ -1,11 +1,11 @@
-package lang.core
+package lumos.core
 
-import lang.ast.*
-import lang.ast.core.*
-import lang.sema.isObjAst
-import lang.sema.isObjSema
-import lang.sema.resultPartsSema
-import lang.sema.unwrapTypeAst
+import lumos.ast.*
+import lumos.ast.core.*
+import lumos.sema.isObjAst
+import lumos.sema.isObjSema
+import lumos.sema.resultPartsSema
+import lumos.sema.unwrapTypeAst
 import java.util.*
 
 /**

@@ -1,15 +1,15 @@
-package lang.parse
+package lumos.parse
 
-import lang.ast.standard.Program
-import lang.diag.Category
-import lang.diag.DiagnosticBag
-import lang.diag.Span
+import lumos.ast.standard.Program
+import lumos.diag.Category
+import lumos.diag.DiagnosticBag
+import lumos.diag.Span
 import org.antlr.v4.runtime.*
 
 object Parse {
     fun parse(source: String, fileName: String, diagnostics: DiagnosticBag): Program {
-        val lexer = LangLexer(CharStreams.fromString(source, fileName))
-        val parser = LangParser(CommonTokenStream(lexer))
+        val lexer = LumosLexer(CharStreams.fromString(source, fileName))
+        val parser = LumosParser(CommonTokenStream(lexer))
         val listener = object : BaseErrorListener() {
             override fun syntaxError(
                 recognizer: Recognizer<*, *>?,

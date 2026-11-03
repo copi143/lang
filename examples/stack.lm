@@ -1,4 +1,4 @@
-use "list.lang"
+use "list.lm"
 
 fun pop(var xs: ListI32) -> i32 {
     xs.len = xs.len - 1

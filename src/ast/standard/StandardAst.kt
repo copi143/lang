@@ -1,7 +1,7 @@
-package lang.ast.standard
+package lumos.ast.standard
 
-import lang.ast.*
-import lang.diag.Span
+import lumos.ast.*
+import lumos.diag.Span
 
 /** 纯前端语法节点：仅 parse 构造、Check / Desugar 消费（之后由 Core 接管）。 */
 

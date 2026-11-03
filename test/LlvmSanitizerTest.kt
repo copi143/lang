@@ -1,4 +1,4 @@
-package lang
+package lumos
 
 import java.nio.file.Files
 import java.nio.file.Path
@@ -25,7 +25,7 @@ class LlvmSanitizerTest {
     fun examplesRunCleanUnderAsan() {
         requireSanitizerToolchain()
         val files = Files.list(Path.of("examples")).use {
-            it.filter { p -> p.toString().endsWith(".lang") }.toList()
+            it.filter { p -> p.toString().endsWith(".lm") }.toList()
         }
         check(files.isNotEmpty())
         for (file in files.sorted()) {
@@ -424,9 +424,9 @@ class LlvmSanitizerTest {
         process.waitFor() == 0 && name != "libasan.so" && Path.of(name).toFile().isFile
     }.getOrDefault(false)
 
-    private fun runUnderAsan(src: String, fileName: String = "test.lang"): String {
+    private fun runUnderAsan(src: String, fileName: String = "test.lm"): String {
         requireSanitizerToolchain()
-        val dir = Files.createTempDirectory("langc-llvm-asan")
+        val dir = Files.createTempDirectory("lumosc-llvm-asan")
         try {
             val irFile = dir.resolve("out.ll")
             val asanIrFile = dir.resolve("out.asan.ll")

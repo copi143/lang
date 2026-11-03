@@ -1,7 +1,7 @@
-package lang
+package lumos
 
-import lang.ast.BindKind
-import lang.ast.core.*
+import lumos.ast.BindKind
+import lumos.ast.core.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs

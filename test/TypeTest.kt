@@ -1,13 +1,13 @@
-package lang
+package lumos
 
-import lang.diag.CompileError
+import lumos.diag.CompileError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 类型与标量：字面量后缀、as 转换、比较提升与运算规则。 */
-class TypeTest : LangTest() {
+class TypeTest : LumosTest() {
     @Test
     fun primitiveSuffixAndAs() {
         val src = """

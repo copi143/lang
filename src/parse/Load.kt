@@ -1,12 +1,12 @@
-package lang.parse
+package lumos.parse
 
-import lang.ast.Decl
-import lang.ast.FunDecl
-import lang.ast.standard.Program
-import lang.ast.standard.UseDecl
-import lang.diag.Category
-import lang.diag.DiagnosticBag
-import lang.diag.Span
+import lumos.ast.Decl
+import lumos.ast.FunDecl
+import lumos.ast.standard.Program
+import lumos.ast.standard.UseDecl
+import lumos.diag.Category
+import lumos.diag.DiagnosticBag
+import lumos.diag.Span
 import java.nio.file.Files
 import java.nio.file.Path
 

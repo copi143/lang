@@ -1,13 +1,13 @@
-package lang
+package lumos
 
-import lang.diag.CompileError
+import lumos.diag.CompileError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 字符与字符串：char 标量模型、UTF-8 不变量与运行时 trap。 */
-class CharStringTest : LangTest() {
+class CharStringTest : LumosTest() {
     @Test
     fun charTypeAndCodepoint() {
         val src = """

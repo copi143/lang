@@ -1,23 +1,23 @@
-package lang
+package lumos
 
-import lang.diag.CompileError
+import lumos.diag.CompileError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 绑定与别名：val/var/mut/COW 的语义运行结果与排他规则报错。 */
-class BindTest : LangTest() {
+class BindTest : LumosTest() {
     @Test
     fun cowSplitsOnWrite() {
-        val src = javaClass.getResource("/cow.lang")?.readText() ?: java.io.File("examples/cow.lang").readText()
+        val src = javaClass.getResource("/cow.lm")?.readText() ?: java.io.File("examples/cow.lm").readText()
         val out = runProgram(src)
         assertEquals("1\n10\n", out)
     }
 
     @Test
     fun mutAliasesInPlace() {
-        val out = runProgram(java.io.File("examples/mut.lang").readText())
+        val out = runProgram(java.io.File("examples/mut.lm").readText())
         assertEquals("10\n10\n", out)
     }
 

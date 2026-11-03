@@ -1,12 +1,12 @@
-package lang
+package lumos
 
-import lang.diag.CompileError
+import lumos.diag.CompileError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-class ResultTest : LangTest() {
+class ResultTest : LumosTest() {
     private val header = """
         variant Err { bad }
         fun f(n: i32) -> i32 or Err {

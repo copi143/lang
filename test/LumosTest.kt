@@ -1,7 +1,7 @@
-package lang
+package lumos
 
-import lang.diag.CompileError
-import lang.diag.Diagnostic
+import lumos.diag.CompileError
+import lumos.diag.Diagnostic
 import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -15,13 +15,13 @@ import kotlin.test.assertTrue
  * - expectTrap：程序以非零退出且输出 `rt: <msg>`（运行期不变量违规）；
  * - assertDiagnostic：编译期拒绝，返回匹配消息片段的第一条诊断（可继续断言 category/severity）。
  */
-abstract class LangTest {
+abstract class LumosTest {
     protected fun occurrences(s: String, sub: String): Int = s.split(sub).size - 1
 
     protected fun runProgram(file: java.io.File): String = runProgram(file.readText(), file.path)
 
-    protected fun runProgram(src: String, fileName: String = "test.lang"): String {
-        val dir = Files.createTempDirectory("langc")
+    protected fun runProgram(src: String, fileName: String = "test.lm"): String {
+        val dir = Files.createTempDirectory("lumosc")
         val bin = dir.resolve("out")
         val irFile = dir.resolve("out.ll")
         irFile.toFile().writeText(Compiler().emitLlvm(src, fileName))
@@ -47,7 +47,7 @@ abstract class LangTest {
     }
 
     // 编译拒绝断言：触发包含片段的第一条诊断，供后续断言类别与级别
-    protected fun assertDiagnostic(src: String, contains: String, fileName: String = "test.lang"): Diagnostic {
+    protected fun assertDiagnostic(src: String, contains: String, fileName: String = "test.lm"): Diagnostic {
         val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src, fileName) }
         return err.diagnostics.first { it.message.contains(contains) }
     }

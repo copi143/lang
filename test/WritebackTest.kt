@@ -1,11 +1,11 @@
-package lang
+package lumos
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** 写回与失败：var 实参的写回语义（普通/可失败函数两套策略）。 */
-class WritebackTest : LangTest() {
+class WritebackTest : LumosTest() {
     @Test
     fun funVarCopyFirstOnFail() {
         val src = """

@@ -1,4 +1,4 @@
-# LSP 服务(langc-lsp)
+# LSP 服务(lumos-lsp)
 
 诊断先行的语言服务器:打开/修改即检查,语法与类型错误实时推送到编辑器。
 
@@ -8,17 +8,17 @@
 ./gradlew installDist --offline
 ```
 
-同一 jar 两个入口:`bin/langc`(CLI 编译器)与 `bin/langc-lsp`(LSP,stdio JSON-RPC)。
+同一 jar 两个入口:`bin/lumosc`(CLI 编译器)与 `bin/lumos-lsp`(LSP,stdio JSON-RPC)。
 
 Neovim(内置客户端):
 
 ```lua
 vim.api.nvim_create_autocmd({ "BufRead", "BufNewFile" }, {
-  pattern = "*.lang",
+  pattern = "*.lm",
   callback = function(args)
     vim.lsp.start({
-      name = "langc",
-      cmd = { "/path/to/lang/build/install/langc/bin/langc-lsp" },
+      name = "lumosc",
+      cmd = { "/path/to/lumos/build/install/lumosc/bin/lumos-lsp" },
       root_dir = vim.fs.dirname(vim.fs.find({ ".git" }, { upward = true })[1] or args.file),
     })
   end,
@@ -26,7 +26,7 @@ vim.api.nvim_create_autocmd({ "BufRead", "BufNewFile" }, {
 ```
 
 VS Code:任选一个通用 LSP 客户端扩展(如 `marioslab.vscode-lsp` 类),server 命令填
-`build/install/langc/bin/langc-lsp`,文件关联 `*.lang`。
+`build/install/lumosc/bin/lumos-lsp`,文件关联 `*.lm`。
 
 ## 工作方式
 

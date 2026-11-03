@@ -1,16 +1,16 @@
-package lang
+package lumos
 
-import lang.diag.Category
-import lang.diag.CompileError
-import lang.diag.Diagnostic
-import lang.diag.Severity
+import lumos.diag.Category
+import lumos.diag.CompileError
+import lumos.diag.Diagnostic
+import lumos.diag.Severity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 诊断：类别与严重级别标注。 */
-class DiagnosticTest : LangTest() {
+class DiagnosticTest : LumosTest() {
     @Test
     fun diagnosticsCarryCategoryAndSeverity() {
         fun diagOf(src: String, contains: String): Diagnostic {

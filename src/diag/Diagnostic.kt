@@ -1,4 +1,4 @@
-package lang.diag
+package lumos.diag
 
 data class Span(val line: Int, val col: Int) {
     companion object {

@@ -1,4 +1,4 @@
-package lang.emit
+package lumos.emit
 
 import org.lwjgl.PointerBuffer
 import org.lwjgl.llvm.*
@@ -18,7 +18,7 @@ object LlvmSupport {
     fun ensureLoaded() {
         if (loaded) return
         if (System.getProperty("org.lwjgl.llvm.libname") == null) {
-            val configured = System.getProperty("lang.llvm.lib") ?: System.getenv("LANG_LLVM_LIB")
+            val configured = System.getProperty("lumos.llvm.lib") ?: System.getenv("LANG_LLVM_LIB")
             val candidates = listOfNotNull(
                 configured,
                 "/usr/lib/x86_64-linux-gnu/libLLVM-19.so",

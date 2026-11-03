@@ -1,8 +1,8 @@
-package lang.core
+package lumos.core
 
-import lang.ast.*
-import lang.ast.core.*
-import lang.sema.isObjType
+import lumos.ast.*
+import lumos.ast.core.*
+import lumos.sema.isObjType
 import java.util.IdentityHashMap
 
 /**

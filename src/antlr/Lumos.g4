@@ -1,6 +1,6 @@
-grammar Lang;
+grammar Lumos;
 
-@header { package lang.parse; }
+@header { package lumos.parse; }
 
 /*
  * 第一版编译器实现子集：fun/act、val/var/mut、struct/variant、表 enum、数组、

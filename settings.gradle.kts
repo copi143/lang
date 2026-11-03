@@ -1,4 +1,4 @@
-rootProject.name = "langc"
+rootProject.name = "lumosc"
 
 pluginManagement {
     repositories {

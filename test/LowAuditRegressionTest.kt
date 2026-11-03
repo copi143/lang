@@ -1,4 +1,4 @@
-package lang
+package lumos
 
 import java.nio.file.Files
 import kotlin.test.Test
@@ -7,7 +7,7 @@ import kotlin.test.Test
 class LowAuditRegressionTest {
     private fun tryLow(src: String, name: String): String {
         return try {
-            val ir = Compiler().emitLlvmViaLow(src, "$name.lang")
+            val ir = Compiler().emitLlvmViaLow(src, "$name.lm")
             val dir = Files.createTempDirectory("audit")
             try {
                 java.io.File(dir.toFile(), "o.ll").writeText(ir)

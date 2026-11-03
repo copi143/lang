@@ -1,12 +1,12 @@
-package lang
+package lumos
 
-import lang.ast.core.CoreMultiBranch
+import lumos.ast.core.CoreMultiBranch
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 /** 连续 if / else if / else 合并成 CoreMultiBranch。 */
-class MultiBranchTest : LangTest() {
+class MultiBranchTest : LumosTest() {
     @Test
     fun ifElseChainRuntime() {
         runs(

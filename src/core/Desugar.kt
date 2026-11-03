@@ -1,8 +1,8 @@
-package lang.core
+package lumos.core
 
-import lang.ast.*
-import lang.ast.core.*
-import lang.ast.standard.*
+import lumos.ast.*
+import lumos.ast.core.*
+import lumos.ast.standard.*
 
 /**
  * Surface AST -> Core AST。

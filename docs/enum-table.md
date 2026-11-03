@@ -2,7 +2,7 @@
 
 enum 是静态关联数据表：每个 variant 关联一组**编译期已知**的列数据，第一列 `name` 是主键。它表达“状态码、错误码、配置项、维表”这类所有数据在编译期完全确定的场景；载荷在运行时产生、逐成员类型不同的和类型用 `variant` 关键字（tagged union 语义已整体迁移过去，`enum` 关键字专属表形态）。两者正交，`Result` 与带载荷的选项类型永远属于 `variant`。
 
-语法、静态检查、行值、列访问与 `name` 类型均已实现；`by_code` 反查与 `def` 常量列值尚未实现。语法以 `Lang.g4` 为准。
+语法、静态检查、行值、列访问与 `name` 类型均已实现；`by_code` 反查与 `def` 常量列值尚未实现。语法以 `Lumos.g4` 为准。
 
 ## 当前状态
 
@@ -12,7 +12,7 @@ enum 是静态关联数据表：每个 variant 关联一组**编译期已知**�
 - 静态检查：表头第一列强制 `name: enum`；`name` 列名保留；列重名、行重名、类型重名；`index` 要求唯一；默认 unique 的列间查重（`repeatable` 豁免）；列数与表头一致；列值必须是匹配类型的编译期字面量。
 - 类型与值：表 enum 类型复用 `SemaType.Variant`；行注册为无载荷 `VariantSymbol`（tag 即行号），构造、传参、match 全链路复用 flat variant 通道（i32 表示），`LowerMatch` / `CoreLastUse` / `CoreUniq` / `Layout` 的变体收集已包含表行。
 - 列访问与 `name` 类型：`e.name` 返回 `name`（NUL 结尾的静态字节，零分配、无所有权，绑定/传参不产生 retain/release）；`e.列名` 按列类型读取（标量直接 load，bool 按位存 i32）；`string` 列存静态 C 串，访问时经 `rt_str_from_cstr` 构造新值；`str(name)` 显式转换分配一次；`name` 与 `name`/`string` 的 `==`/`!=` 逐字节比较；`print(name)` 直接输出。`name` 是标量类型，可作局部绑定、参数与返回值；struct 字段与 Result 载荷暂显式拒绝。
-- 静态布局：每个表生成只读全局常量行数组（`{ name, 列... }` 结构体），列访问为 GEP 常量偏移；示例 `examples/status.lang` 已纳入端到端与 ASan 验证。
+- 静态布局：每个表生成只读全局常量行数组（`{ name, 列... }` 结构体），列访问为 GEP 常量偏移；示例 `examples/status.lm` 已纳入端到端与 ASan 验证。
 
 尚未实现：`index` 反查（`by_code`）、列值的 `def` 常量引用（暂只接受字面量）、`variant` 侧 `.name` 成员。
 

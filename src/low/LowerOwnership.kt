@@ -1,4 +1,4 @@
-package lang.low
+package lumos.low
 
 /**
  * 所有权与引用计数（FunctionLowering 扩展）：retain / release、绑定接管
@@ -8,14 +8,14 @@ package lang.low
  */
 
 
-import lang.ast.BindKind
-import lang.ast.LocalSymbol
-import lang.ast.SemaType
-import lang.ast.core.CoreAssignStmt
-import lang.ast.core.CoreFieldLValue
-import lang.ast.core.CoreLValue
-import lang.ast.core.CoreNameLValue
-import lang.ast.low.*
+import lumos.ast.BindKind
+import lumos.ast.LocalSymbol
+import lumos.ast.SemaType
+import lumos.ast.core.CoreAssignStmt
+import lumos.ast.core.CoreFieldLValue
+import lumos.ast.core.CoreLValue
+import lumos.ast.core.CoreNameLValue
+import lumos.ast.low.*
 
 /** 托管对象类型：进入 rc 世界的值。struct 一律走运行时对象（flat 布局优化属后端）。 */
 internal fun CoreToLow.FunctionLowering.isObj(type: SemaType): Boolean = when (type) {

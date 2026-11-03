@@ -1,7 +1,7 @@
-package lang.core
+package lumos.core
 
-import lang.ast.*
-import lang.ast.core.*
+import lumos.ast.*
+import lumos.ast.core.*
 
 /**
  * 把表达式形式的 if 下降成语句 + 临时变量：

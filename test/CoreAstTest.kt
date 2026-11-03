@@ -1,10 +1,10 @@
-package lang
+package lumos
 
-import lang.ast.*
-import lang.ast.core.*
-import lang.ast.standard.Block
-import lang.core.CoreCheck
-import lang.diag.Span
+import lumos.ast.*
+import lumos.ast.core.*
+import lumos.ast.standard.Block
+import lumos.core.CoreCheck
+import lumos.diag.Span
 import kotlin.test.*
 
 class CoreAstTest {

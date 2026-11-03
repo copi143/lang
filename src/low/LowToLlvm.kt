@@ -1,8 +1,8 @@
-package lang.low
+package lumos.low
 
-import lang.ast.low.*
-import lang.emit.LlvmModule
-import lang.emit.LlvmPred
+import lumos.ast.low.*
+import lumos.emit.LlvmModule
+import lumos.emit.LlvmPred
 import org.lwjgl.llvm.LLVMCore
 
 /**

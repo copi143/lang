@@ -1,6 +1,6 @@
-package lang
+package lumos
 
-import lang.ast.low.*
+import lumos.ast.low.*
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -28,7 +28,7 @@ class LowCheckTest {
             LowBin(LowTemp(0, LowI32), LowBinOp.Add, LowConstInt(1L, LowI32), ghost),
         )
         val module = LowModule(emptyList(), listOf(fn(null, block("f.entry.0", insts, ret()))))
-        val err = assertFailsWith<IllegalStateException> { lang.low.LowCheck(module).check() }
+        val err = assertFailsWith<IllegalStateException> { lumos.low.LowCheck(module).check() }
         assertTrue(err.message.orEmpty().contains("未定义的 temp"))
     }
 
@@ -40,7 +40,7 @@ class LowCheckTest {
             LowBin(t, LowBinOp.Sub, LowConstInt(1L, LowI32), LowConstInt(2L, LowI32)),
         )
         val module = LowModule(emptyList(), listOf(fn(null, block("f.entry.0", insts, ret()))))
-        val err = assertFailsWith<IllegalStateException> { lang.low.LowCheck(module).check() }
+        val err = assertFailsWith<IllegalStateException> { lumos.low.LowCheck(module).check() }
         assertTrue(err.message.orEmpty().contains("定义多次"))
     }
 
@@ -50,7 +50,7 @@ class LowCheckTest {
             LowBin(LowTemp(0, LowI32), LowBinOp.Add, LowConstInt(1L, LowI32), LowConstInt(2L, LowI64)),
         )
         val module = LowModule(emptyList(), listOf(fn(null, block("f.entry.0", insts, ret()))))
-        val err = assertFailsWith<IllegalStateException> { lang.low.LowCheck(module).check() }
+        val err = assertFailsWith<IllegalStateException> { lumos.low.LowCheck(module).check() }
         assertTrue(err.message.orEmpty().contains("两侧类型不一致"))
     }
 
@@ -60,7 +60,7 @@ class LowCheckTest {
             emptyList(),
             listOf(fn(null, block("f.entry.0", term = LowBr("f.nowhere.1", emptyList())))),
         )
-        val err = assertFailsWith<IllegalStateException> { lang.low.LowCheck(module).check() }
+        val err = assertFailsWith<IllegalStateException> { lumos.low.LowCheck(module).check() }
         assertTrue(err.message.orEmpty().contains("不存在的块"))
     }
 
@@ -72,7 +72,7 @@ class LowCheckTest {
                 fn(LowI32, block("f.entry.0", term = LowReturn(LowConstFloat(1.0, LowF64)))),
             ),
         )
-        val err = assertFailsWith<IllegalStateException> { lang.low.LowCheck(module).check() }
+        val err = assertFailsWith<IllegalStateException> { lumos.low.LowCheck(module).check() }
         assertTrue(err.message.orEmpty().contains("返回值"))
     }
 
@@ -92,7 +92,7 @@ class LowCheckTest {
                 ),
             ),
         )
-        val err = assertFailsWith<IllegalStateException> { lang.low.LowCheck(module).check() }
+        val err = assertFailsWith<IllegalStateException> { lumos.low.LowCheck(module).check() }
         assertTrue(err.message.orEmpty().contains("条件必须是 i1"))
     }
 
@@ -102,7 +102,7 @@ class LowCheckTest {
             LowLoad(LowTemp(0, LowI32), LowConstInt(7L, LowI32), LowI32),
         )
         val module = LowModule(emptyList(), listOf(fn(null, block("f.entry.0", insts, ret()))))
-        val err = assertFailsWith<IllegalStateException> { lang.low.LowCheck(module).check() }
+        val err = assertFailsWith<IllegalStateException> { lumos.low.LowCheck(module).check() }
         assertTrue(err.message.orEmpty().contains("指针"))
     }
 
@@ -116,6 +116,6 @@ class LowCheckTest {
             emptyList(),
             listOf(fn(LowI32, block("f.entry.0", insts, LowReturn(t0)))),
         )
-        lang.low.LowCheck(module).check()
+        lumos.low.LowCheck(module).check()
     }
 }

@@ -1,4 +1,4 @@
-use "list.lang"
+use "list.lm"
 
 variant CalcErr {
     Empty,

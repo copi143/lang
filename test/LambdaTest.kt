@@ -1,6 +1,6 @@
-package lang
+package lumos
 
-import lang.diag.Category
+import lumos.diag.Category
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -13,7 +13,7 @@ import kotlin.test.assertEquals
  * - leave 的正常退出，以及 return/fail 跳出 lambda 的运行行为
  * - 对不安全位置（存储带非局部 return 的 lambda）的静态拒绝
  */
-class LambdaTest : LangTest() {
+class LambdaTest : LumosTest() {
 
     // ========== 基础语法与类型 ==========
 

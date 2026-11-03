@@ -1,13 +1,13 @@
-package lang.core
+package lumos.core
 
-import lang.ast.*
-import lang.ast.core.*
-import lang.sema.isObjSema
-import lang.sema.isObjAst
-import lang.sema.isObjType
-import lang.sema.resultPartsSema
-import lang.sema.resultParts
-import lang.sema.unwrapTypeAst
+import lumos.ast.*
+import lumos.ast.core.*
+import lumos.sema.isObjSema
+import lumos.sema.isObjAst
+import lumos.sema.isObjType
+import lumos.sema.resultPartsSema
+import lumos.sema.resultParts
+import lumos.sema.unwrapTypeAst
 import java.util.Collections
 import java.util.IdentityHashMap
 

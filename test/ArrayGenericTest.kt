@@ -1,4 +1,4 @@
-package lang
+package lumos
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -7,7 +7,7 @@ import kotlin.test.assertEquals
  * []T 数组泛化(第一版:标量元素 i32/i64/u8/f64/bool/char):
  * 声明/传参/返回、array(n) 期望推断、len、下标读写、for-in、==、struct 字段。
  */
-class ArrayGenericTest : LangTest() {
+class ArrayGenericTest : LumosTest() {
 
     @Test
     fun f64ArrayRoundTrip() {

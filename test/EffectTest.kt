@@ -1,13 +1,13 @@
-package lang
+package lumos
 
-import lang.diag.CompileError
+import lumos.diag.CompileError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 效果与颜色：fun/act 颜色约束与无副作用表达式不能作语句。 */
-class EffectTest : LangTest() {
+class EffectTest : LumosTest() {
     @Test
     fun funCannotCallPrint() {
         val src = """

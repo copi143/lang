@@ -1,12 +1,12 @@
-package lang
+package lumos
 
-import lang.ast.standard.*
-import lang.ast.core.*
-import lang.core.*
-import lang.diag.DiagnosticBag
-import lang.parse.Load
-import lang.sema.Check
-import lang.sema.Layout
+import lumos.ast.standard.*
+import lumos.ast.core.*
+import lumos.core.*
+import lumos.diag.DiagnosticBag
+import lumos.parse.Load
+import lumos.sema.Check
+import lumos.sema.Layout
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText
@@ -68,9 +68,9 @@ class Compiler {
 
     /** 经 Low-level AST 的发射路径：下降 -> LowCheck -> LowToLlvm。 */
     fun emitLlvmViaLow(source: String, fileName: String = "<src>"): String {
-        val low = lang.low.CoreToLow().lower(lowerToCore(source, fileName))
-        lang.low.LowCheck(low).check()
-        return lang.low.LowToLlvm(low).emit()
+        val low = lumos.low.CoreToLow().lower(lowerToCore(source, fileName))
+        lumos.low.LowCheck(low).check()
+        return lumos.low.LowToLlvm(low).emit()
     }
 
     fun compileToBinary(
@@ -80,7 +80,7 @@ class Compiler {
     ) {
         val ir = emitLlvm(sourceFile.readText(), sourceFile.toString())
         keep?.writeText(ir)
-        val tmpDir = Files.createTempDirectory("langc-llvm")
+        val tmpDir = Files.createTempDirectory("lumosc-llvm")
         try {
             val irFile = tmpDir.resolve("out.ll")
             irFile.writeText(ir)

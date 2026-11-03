@@ -1,11 +1,11 @@
-package lang.parse
+package lumos.parse
 
-import lang.ast.*
-import lang.ast.standard.*
-import lang.diag.Span
-import lang.util.CharLiterals
-import lang.util.NumberLiterals
-import lang.util.ParsedNumber
+import lumos.ast.*
+import lumos.ast.standard.*
+import lumos.diag.Span
+import lumos.util.CharLiterals
+import lumos.util.NumberLiterals
+import lumos.util.ParsedNumber
 import org.antlr.v4.runtime.ParserRuleContext
 import org.antlr.v4.runtime.Token
 import org.antlr.v4.runtime.tree.TerminalNode
@@ -16,9 +16,9 @@ class AstBuilder {
         val TABLE_ATTRS = setOf("unique", "repeatable", "index")
     }
 
-    fun build(ctx: LangParser.ProgramContext): Program = Program(ctx.decl().map { decl(it) }, span(ctx))
+    fun build(ctx: LumosParser.ProgramContext): Program = Program(ctx.decl().map { decl(it) }, span(ctx))
 
-    private fun decl(ctx: LangParser.DeclContext): Decl = when {
+    private fun decl(ctx: LumosParser.DeclContext): Decl = when {
         ctx.useDecl() != null -> UseDecl(unquote(ctx.useDecl().STRING().text), span(ctx.useDecl()))
         ctx.defDecl() != null -> defDecl(ctx.defDecl())
         ctx.funDecl() != null -> fn(
@@ -46,7 +46,7 @@ class AstBuilder {
         else -> UnsupportedDecl("<unknown>", "未知声明", span(ctx))
     }
 
-    private fun defDecl(ctx: LangParser.DefDeclContext): Decl {
+    private fun defDecl(ctx: LumosParser.DefDeclContext): Decl {
         if (ctx.paramList() != null) {
             return UnsupportedDecl(ctx.NAME().text, "def 函数第一版未实现", span(ctx))
         }
@@ -56,10 +56,10 @@ class AstBuilder {
     private fun fn(
         name: TerminalNode,
         color: Color,
-        generics: LangParser.GenericParamsContext?,
-        params: LangParser.ParamListContext?,
-        ret: LangParser.TypeContext?,
-        body: LangParser.BlockContext,
+        generics: LumosParser.GenericParamsContext?,
+        params: LumosParser.ParamListContext?,
+        ret: LumosParser.TypeContext?,
+        body: LumosParser.BlockContext,
     ): Decl {
         if (generics != null) {
             return UnsupportedDecl(name.text, "泛型第一版未实现", span(name.symbol))
@@ -74,7 +74,7 @@ class AstBuilder {
         )
     }
 
-    private fun param(ctx: LangParser.ParamContext): Param {
+    private fun param(ctx: LumosParser.ParamContext): Param {
         val kind = when {
             ctx.VAR() != null -> BindKind.Var
             ctx.MUT() != null -> BindKind.Mut
@@ -83,7 +83,7 @@ class AstBuilder {
         return Param(kind, ctx.NAME().text, type(ctx.type()), span(ctx))
     }
 
-    private fun struct(ctx: LangParser.StructDeclContext): Decl {
+    private fun struct(ctx: LumosParser.StructDeclContext): Decl {
         if (ctx.genericParams() != null) {
             return UnsupportedDecl(ctx.NAME().text, "泛型第一版未实现", span(ctx))
         }
@@ -94,7 +94,7 @@ class AstBuilder {
         )
     }
 
-    private fun variantTypeDecl(ctx: LangParser.VariantTypeDeclContext): Decl {
+    private fun variantTypeDecl(ctx: LumosParser.VariantTypeDeclContext): Decl {
         if (ctx.genericParams() != null) {
             return UnsupportedDecl(ctx.NAME().text, "泛型第一版未实现", span(ctx))
         }
@@ -107,7 +107,7 @@ class AstBuilder {
         )
     }
 
-    private fun enumTableDecl(ctx: LangParser.EnumTableDeclContext): Decl {
+    private fun enumTableDecl(ctx: LumosParser.EnumTableDeclContext): Decl {
         val header = ctx.tableHeader()
         if (header.nameHeaderCol().NAME().text != "name") {
             return UnsupportedDecl(ctx.NAME().text, "表头第一列必须是 name: enum", span(ctx))
@@ -139,9 +139,9 @@ class AstBuilder {
         )
     }
 
-    private fun block(ctx: LangParser.BlockContext): Block = Block(ctx.stmt().map { stmt(it) }, span(ctx))
+    private fun block(ctx: LumosParser.BlockContext): Block = Block(ctx.stmt().map { stmt(it) }, span(ctx))
 
-    private fun stmt(ctx: LangParser.StmtContext): Stmt = when {
+    private fun stmt(ctx: LumosParser.StmtContext): Stmt = when {
         ctx.bindStmt() != null -> bind(ctx.bindStmt())
         ctx.assignStmt() != null -> AssignStmt(
             lvalue(ctx.assignStmt().lvalue()), expr(ctx.assignStmt().expr()), span(ctx)
@@ -165,7 +165,7 @@ class AstBuilder {
         else -> UnsupportedStmt("未知语句", span(ctx))
     }
 
-    private fun bind(ctx: LangParser.BindStmtContext): BindStmt {
+    private fun bind(ctx: LumosParser.BindStmtContext): BindStmt {
         val kind = when {
             ctx.VAL() != null -> BindKind.Val
             ctx.VAR() != null -> BindKind.Var
@@ -174,7 +174,7 @@ class AstBuilder {
         return BindStmt(kind, ctx.NAME().text, ctx.type()?.let { type(it) }, expr(ctx.expr()), span(ctx))
     }
 
-    private fun ifStmt(ctx: LangParser.IfStmtContext): IfStmt {
+    private fun ifStmt(ctx: LumosParser.IfStmtContext): IfStmt {
         val elseBlock = when {
             ctx.ifStmt() != null -> Block(listOf(ifStmt(ctx.ifStmt())), span(ctx.ifStmt()))
             ctx.block().size > 1 -> block(ctx.block(1))
@@ -183,7 +183,7 @@ class AstBuilder {
         return IfStmt(expr(ctx.expr()), block(ctx.block(0)), elseBlock, span(ctx))
     }
 
-    private fun lvalue(ctx: LangParser.LvalueContext): LValue = when {
+    private fun lvalue(ctx: LumosParser.LvalueContext): LValue = when {
         ctx.NAME() != null && ctx.lvalue() == null -> NameLValue(ctx.NAME().text, span(ctx))
         ctx.lvalue() != null && ctx.NAME() != null -> FieldLValue(lvalue(ctx.lvalue()), ctx.NAME().text, span(ctx))
         ctx.lvalue() != null && ctx.expr() != null -> IndexLValue(lvalue(ctx.lvalue()), expr(ctx.expr()), span(ctx))
@@ -191,13 +191,13 @@ class AstBuilder {
         else -> NameLValue("<invalid>", span(ctx))
     }
 
-    private fun type(ctx: LangParser.TypeContext): TypeAst {
+    private fun type(ctx: LumosParser.TypeContext): TypeAst {
         val left = typePrimary(ctx.typePrimary(0))
         if (ctx.OR() != null) return OrType(left, typePrimary(ctx.typePrimary(1)), span(ctx))
         return left
     }
 
-    private fun typePrimary(ctx: LangParser.TypePrimaryContext): TypeAst {
+    private fun typePrimary(ctx: LumosParser.TypePrimaryContext): TypeAst {
         if (ctx.funType() != null) return funType(ctx.funType())
         if (ctx.actType() != null) return actType(ctx.actType())
         if (ctx.ADDR() != null) return AddrType(type(ctx.type(0)), span(ctx))
@@ -213,25 +213,25 @@ class AstBuilder {
         return if (ctx.getChild(1).text == "]") SliceType(inner, span(ctx)) else PtrType(inner, span(ctx))
     }
 
-    private fun funType(ctx: LangParser.FunTypeContext): TypeAst {
+    private fun funType(ctx: LumosParser.FunTypeContext): TypeAst {
         val params = ctx.funParamList()?.funParam()?.map { type(it.type()) } ?: emptyList()
         val ret = ctx.type()?.let { type(it) }
         return FunType(params, ret, span(ctx))
     }
 
-    private fun actType(ctx: LangParser.ActTypeContext): TypeAst {
+    private fun actType(ctx: LumosParser.ActTypeContext): TypeAst {
         val params = ctx.funParamList()?.funParam()?.map { type(it.type()) } ?: emptyList()
         val ret = ctx.type()?.let { type(it) }
         return ActType(params, ret, span(ctx))
     }
 
-    private fun funParam(ctx: LangParser.FunParamContext): TypeAst {
+    private fun funParam(ctx: LumosParser.FunParamContext): TypeAst {
         return type(ctx.type())
     }
 
-    private fun expr(ctx: LangParser.ExprContext): StandardExpr = catchExpr(ctx.catchExpr())
+    private fun expr(ctx: LumosParser.ExprContext): StandardExpr = catchExpr(ctx.catchExpr())
 
-    private fun catchExpr(ctx: LangParser.CatchExprContext): StandardExpr {
+    private fun catchExpr(ctx: LumosParser.CatchExprContext): StandardExpr {
         var acc = or(ctx.orExpr())
         ctx.catchRhs().forEachIndexed { i, rhs ->
             val bind = if (rhs.NAME() != null) rhs.NAME().text else null
@@ -240,13 +240,13 @@ class AstBuilder {
         return acc
     }
 
-    private fun or(ctx: LangParser.OrExprContext): StandardExpr =
+    private fun or(ctx: LumosParser.OrExprContext): StandardExpr =
         fold(ctx.andExpr().map { and(it) }, ctx.OROR().map { it.symbol }, BinOp.Or)
 
-    private fun and(ctx: LangParser.AndExprContext): StandardExpr =
+    private fun and(ctx: LumosParser.AndExprContext): StandardExpr =
         fold(ctx.eqExpr().map { eq(it) }, ctx.AND().map { it.symbol }, BinOp.And)
 
-    private fun eq(ctx: LangParser.EqExprContext): StandardExpr {
+    private fun eq(ctx: LumosParser.EqExprContext): StandardExpr {
         val parts = ctx.relExpr().map { rel(it) }
         if (parts.size == 1) return parts[0]
         var acc = parts[0]
@@ -258,7 +258,7 @@ class AstBuilder {
         return acc
     }
 
-    private fun rel(ctx: LangParser.RelExprContext): StandardExpr {
+    private fun rel(ctx: LumosParser.RelExprContext): StandardExpr {
         val parts = ctx.addExpr().map { add(it) }
         if (parts.size == 1) return parts[0]
         var acc = parts[0]
@@ -275,7 +275,7 @@ class AstBuilder {
         return acc
     }
 
-    private fun add(ctx: LangParser.AddExprContext): StandardExpr {
+    private fun add(ctx: LumosParser.AddExprContext): StandardExpr {
         val parts = ctx.mulExpr().map { mul(it) }
         if (parts.size == 1) return parts[0]
         var acc = parts[0]
@@ -287,7 +287,7 @@ class AstBuilder {
         return acc
     }
 
-    private fun mul(ctx: LangParser.MulExprContext): StandardExpr {
+    private fun mul(ctx: LumosParser.MulExprContext): StandardExpr {
         val parts = ctx.unaryExpr().map { unary(it) }
         if (parts.size == 1) return parts[0]
         var acc = parts[0]
@@ -299,7 +299,7 @@ class AstBuilder {
         return acc
     }
 
-    private fun unary(ctx: LangParser.UnaryExprContext): StandardExpr {
+    private fun unary(ctx: LumosParser.UnaryExprContext): StandardExpr {
         if (ctx.WRAP() != null) return WrapExpr(postfix(ctx.postfixExpr()), span(ctx))
         if (ctx.postfixExpr() != null) return postfix(ctx.postfixExpr())
         return when (ctx.getChild(0).text) {
@@ -309,7 +309,7 @@ class AstBuilder {
         }
     }
 
-    private fun postfix(ctx: LangParser.PostfixExprContext): StandardExpr {
+    private fun postfix(ctx: LumosParser.PostfixExprContext): StandardExpr {
         var acc = primary(ctx.primary())
         for (op in ctx.postfixOp()) {
             acc = when {
@@ -323,7 +323,7 @@ class AstBuilder {
         return acc
     }
 
-    private fun primary(ctx: LangParser.PrimaryContext): StandardExpr = when {
+    private fun primary(ctx: LumosParser.PrimaryContext): StandardExpr = when {
         ctx.resultConstruct() != null -> ctx.resultConstruct().let {
             ResultExpr(it.NAME(0).text, it.NAME(1).text, it.argList().expr().map(::expr), span(it))
         }
@@ -360,7 +360,7 @@ class AstBuilder {
         else -> UnsupportedExpr("未知表达式", span(ctx))
     }
 
-    private fun lambdaExpr(ctx: LangParser.LambdaExprContext): StandardExpr {
+    private fun lambdaExpr(ctx: LumosParser.LambdaExprContext): StandardExpr {
         val params = ctx.lambdaParams()?.lambdaParam()?.map { lambdaParam(it) } ?: emptyList()
         val parsedStmts = ctx.lambdaBody()?.stmt()?.map { stmt(it) } ?: emptyList()
         // lambdaBody 的 stmt* 会贪婪吞掉末尾表达式；与块值语义一致，
@@ -371,11 +371,11 @@ class AstBuilder {
         return LambdaExpr(params, Block(bodyStmts, span(ctx)), tailExpr, span(ctx))
     }
 
-    private fun lambdaParam(ctx: LangParser.LambdaParamContext): Pair<String, TypeAst> {
+    private fun lambdaParam(ctx: LumosParser.LambdaParamContext): Pair<String, TypeAst> {
         return ctx.NAME().text to type(ctx.type())
     }
 
-    private fun ifExpr(ctx: LangParser.IfExprContext): IfExpr {
+    private fun ifExpr(ctx: LumosParser.IfExprContext): IfExpr {
         val elseBlock = when {
             ctx.ifExpr() != null -> Block(
                 listOf(ExprStmt(ifExpr(ctx.ifExpr()), span(ctx.ifExpr()))), span(ctx.ifExpr())
@@ -387,13 +387,13 @@ class AstBuilder {
         return IfExpr(expr(ctx.expr()), block(ctx.block(0)), elseBlock, span(ctx))
     }
 
-    private fun matchExpr(ctx: LangParser.MatchExprContext): StandardExpr = MatchExpr(
+    private fun matchExpr(ctx: LumosParser.MatchExprContext): StandardExpr = MatchExpr(
         expr(ctx.expr()),
         ctx.matchArm().map { MatchArm(pattern(it.pattern()), expr(it.expr()), span(it)) },
         span(ctx),
     )
 
-    private fun pattern(ctx: LangParser.PatternContext): Pattern = when {
+    private fun pattern(ctx: LumosParser.PatternContext): Pattern = when {
         ctx.resultPattern() != null -> ctx.resultPattern().let {
             Pattern.Result(it.NAME(0).text, it.NAME(1).text, pattern(it.pattern()), span(it))
         }

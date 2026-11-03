@@ -1,9 +1,9 @@
-package lang.low
+package lumos.low
 
-import lang.ast.*
-import lang.ast.core.*
-import lang.ast.low.*
-import lang.core.CoreWalk
+import lumos.ast.*
+import lumos.ast.core.*
+import lumos.ast.low.*
+import lumos.core.CoreWalk
 
 /**
  * Core AST -> Low-level AST 的入口。

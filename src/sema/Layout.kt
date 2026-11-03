@@ -1,7 +1,7 @@
-package lang.sema
+package lumos.sema
 
-import lang.ast.*
-import lang.ast.standard.*
+import lumos.ast.*
+import lumos.ast.standard.*
 
 // 表示决策：哪些 struct 是 flat（C 值语义结构体，无堆无 rc），哪些保持 boxed（Obj*）。
 // flat 条件：全标量字段、字段数不超预算、不被其它 struct 嵌套、不参与 mut 别名

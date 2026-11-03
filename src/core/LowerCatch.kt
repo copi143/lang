@@ -1,8 +1,8 @@
-package lang.core
+package lumos.core
 
-import lang.ast.*
-import lang.ast.core.*
-import lang.diag.Span
+import lumos.ast.*
+import lumos.ast.core.*
+import lumos.diag.Span
 
 /**
  * 把 `or` / `fail` 下降成显式 Result 检查和失败出口：

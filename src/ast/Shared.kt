@@ -1,7 +1,7 @@
-package lang.ast
+package lumos.ast
 
-import lang.ast.standard.Block
-import lang.diag.Span
+import lumos.ast.standard.Block
+import lumos.diag.Span
 
 /**
  * 前端语法中被 Core 及后端（emit / low）在去糖之后仍持有的词汇与声明：

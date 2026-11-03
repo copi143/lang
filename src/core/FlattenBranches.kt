@@ -1,6 +1,6 @@
-package lang.core
+package lumos.core
 
-import lang.ast.core.*
+import lumos.ast.core.*
 
 /**
  * 把嵌套的多分支链合并成扁平的 CoreMultiBranch。

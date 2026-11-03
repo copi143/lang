@@ -51,5 +51,5 @@ is_ascii(c: char) -> bool    // 标量值 <= 0x7F
 - 视图独立性：`bytes()` 副本写入不影响源 string 与其他绑定（`bytesViewIsIndependentCopy`、`bytesStrRoundTrip`）。
 - 构造校验：`chr` 接受合法标量、拒绝代理区（`chrConstructsAndValidatesScalar`、`chrTrapOnSurrogate`）；`str([]i32)` 拒绝非法字节序列（`strFromBytesTrapOnInvalidUtf8`）。
 - 静态拒绝：string 下标写（`stringIndexWriteIsRejected`）、`str` 错误实参（`strWrongArgTypeIsRejected`）、`as char`（`castToCharIsRejected`）。
-- 示例回归：`chars.lang`、`caesar.lang`、`infix.lang`、`rpn.lang`、`pal.lang`、`walk.lang` 已全部迁移并纳入 `charsExample`、`caesarExample`、`forInArrayAndString` 等测试。
+- 示例回归：`chars.lm`、`caesar.lm`、`infix.lm`、`rpn.lm`、`pal.lm`、`walk.lm` 已全部迁移并纳入 `charsExample`、`caesarExample`、`forInArrayAndString` 等测试。
 - 运行用例使用 GCC（临时产物在 `.tmp` 下创建并清理）；`./gradlew --offline test` 全量通过。

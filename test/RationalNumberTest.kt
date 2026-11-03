@@ -1,6 +1,6 @@
-package lang
+package lumos
 
-import lang.util.RationalNumber
+import lumos.util.RationalNumber
 import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -1,12 +1,12 @@
-package lang
+package lumos
 
-import lang.ast.NumArith
-import lang.ast.SemaType
-import lang.ast.isNumeric
-import lang.ast.isUnsignedInt
-import lang.ast.promoteCompare
-import lang.low.CoreToLow
-import lang.ast.low.LowType
+import lumos.ast.NumArith
+import lumos.ast.SemaType
+import lumos.ast.isNumeric
+import lumos.ast.isUnsignedInt
+import lumos.ast.promoteCompare
+import lumos.low.CoreToLow
+import lumos.ast.low.LowType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

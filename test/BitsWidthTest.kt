@@ -1,4 +1,4 @@
-package lang
+package lumos
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -8,7 +8,7 @@ import kotlin.test.assertEquals
  * 整数 {8,16,32,64} 的 i/u 两系与浮点 {32,64} 端到端行为(声明、算术、比较、
  * 提升、数组、print)。f31/i48 等宽度点名拒绝。
  */
-class BitsWidthTest : LangTest() {
+class BitsWidthTest : LumosTest() {
 
     @Test
     fun u16ArithmeticComparisonAndDivision() {

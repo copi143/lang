@@ -1,9 +1,9 @@
-package lang
+package lumos
 
-import lang.ast.core.CoreProgram
-import lang.ast.low.*
-import lang.low.CoreToLow
-import lang.low.LowCheck
+import lumos.ast.core.CoreProgram
+import lumos.ast.low.*
+import lumos.low.CoreToLow
+import lumos.low.LowCheck
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs

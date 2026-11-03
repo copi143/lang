@@ -1,4 +1,4 @@
-package lang.low
+package lumos.low
 
 /**
  * 内建函数下降（FunctionLowering 扩展）：print / len / array / chr / bytes 等
@@ -6,11 +6,11 @@ package lang.low
  */
 
 
-import lang.ast.low.*
-import lang.ast.SemaType
-import lang.ast.NumArith
-import lang.ast.core.*
-import lang.ast.core.CoreCallExpr
+import lumos.ast.low.*
+import lumos.ast.SemaType
+import lumos.ast.NumArith
+import lumos.ast.core.*
+import lumos.ast.core.CoreCallExpr
 
 /** 内建下降：按实参类型分派到运行时函数；`rt_*` 的声明由 LowToLlvm 负责。 */
 internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<CoreExpr>, call: CoreCallExpr): LV {

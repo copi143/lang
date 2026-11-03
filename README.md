@@ -24,27 +24,27 @@ act main -> i32 {
 
 ```
 ./gradlew installDist --offline
-build/install/lang/bin/langc examples/caesar.lang -o caesar
+build/install/lumosc/bin/lumosc examples/caesar.lm -o caesar
 ./caesar
 ```
 
-`langc [--emit-llvm] [-o out] <file>`:默认编译到二进制,`--emit-llvm` 输出 LLVM IR 文本。
+`lumosc [--emit-llvm] [-o out] <file>`:默认编译到二进制,`--emit-llvm` 输出 LLVM IR 文本。
 
 ## 编译器怎么读(目录地图)
 
-数据与操作分离:**三层 IR 的节点定义**在 `lang.ast` 子树,**变换与分析**在顶层包。
+数据与操作分离:**三层 IR 的节点定义**在 `lumos.ast` 子树,**变换与分析**在顶层包。
 
 | 包 | 职责 | 关键文件 |
 |---|---|---|
-| `lang.parse` | 文法到前端 AST | `Parse.kt`, `AstBuilder.kt` |
-| `lang.sema` | 类型检查、布局 | `Check.kt`, `Layout.kt` |
-| `lang.ast` | IR 数据定义与跨层词汇 | `Shared.kt`(SemaType / Symbol / 声明) |
-| `lang.ast.standard` | 前端 AST 节点 | `StandardAst.kt` |
-| `lang.ast.core` | Core AST 节点(去糖后的核心) | `CoreAst.kt` |
-| `lang.ast.low` | Low AST 节点(接近 LLVM IR) | `LowAst.kt` |
-| `lang.core` | Core 上的 pass:去糖 / 规范化 / 分析 | `Desugar.kt`, `Anf.kt`, `CoreLastUse.kt`, `CoreWalk.kt`(遍历基类) |
-| `lang.low` | Core→Low 下降与 Low→LLVM 翻译 | `CoreToLow.kt`(入口与骨架), `LowerExpr.kt` 等(按职责的扩展文件) |
-| `lang.emit` | LLVM C API 封装(LowToLlvm 共用) | `LlvmSupport.kt` |
+| `lumos.parse` | 文法到前端 AST | `Parse.kt`, `AstBuilder.kt` |
+| `lumos.sema` | 类型检查、布局 | `Check.kt`, `Layout.kt` |
+| `lumos.ast` | IR 数据定义与跨层词汇 | `Shared.kt`(SemaType / Symbol / 声明) |
+| `lumos.ast.standard` | 前端 AST 节点 | `StandardAst.kt` |
+| `lumos.ast.core` | Core AST 节点(去糖后的核心) | `CoreAst.kt` |
+| `lumos.ast.low` | Low AST 节点(接近 LLVM IR) | `LowAst.kt` |
+| `lumos.core` | Core 上的 pass:去糖 / 规范化 / 分析 | `Desugar.kt`, `Anf.kt`, `CoreLastUse.kt`, `CoreWalk.kt`(遍历基类) |
+| `lumos.low` | Core→Low 下降与 Low→LLVM 翻译 | `CoreToLow.kt`(入口与骨架), `LowerExpr.kt` 等(按职责的扩展文件) |
+| `lumos.emit` | LLVM C API 封装(LowToLlvm 共用) | `LlvmSupport.kt` |
 | `resources/runtime` | C 运行时(引用计数 / 字符串 / 数组) | `rt.c` |
 
 一段源码的旅程:`parse → sema → Desugar → LowerFor → Anf → LowerIf/Match/Catch → 分析
@@ -60,4 +60,4 @@ build/install/lang/bin/langc examples/caesar.lang -o caesar
 - [docs/lambda.md](docs/lambda.md) — 闭包与非局部退出
 - [docs/result.md](docs/result.md) — Result 与失败回滚
 - [docs/enum-table.md](docs/enum-table.md) — 数据表 enum
-- [docs/lsp.md](docs/lsp.md) — LSP 服务(langc-lsp,编辑器集成)
+- [docs/lsp.md](docs/lsp.md) — LSP 服务(lumos-lsp,编辑器集成)

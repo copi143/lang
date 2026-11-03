@@ -1,7 +1,7 @@
-package lang.sema
+package lumos.sema
 
-import lang.ast.*
-import lang.ast.standard.*
+import lumos.ast.*
+import lumos.ast.standard.*
 
 internal val scalarTypeNames = setOf("i32", "i64", "u8", "f64", "bool", "char", "name")
 

@@ -1,13 +1,13 @@
-package lang
+package lumos
 
 import java.nio.file.Files
 
 /** LLVM 后端测试的公共编译/运行辅助。 */
 internal object LlvmTestSupport {
-    fun emit(src: String, fileName: String = "test.lang"): String = Compiler().emitLlvm(src, fileName)
+    fun emit(src: String, fileName: String = "test.lm"): String = Compiler().emitLlvm(src, fileName)
 
-    fun run(src: String, fileName: String = "test.lang"): String {
-        val dir = Files.createTempDirectory("langc-llvm-test")
+    fun run(src: String, fileName: String = "test.lm"): String {
+        val dir = Files.createTempDirectory("lumosc-llvm-test")
         try {
             val irFile = dir.resolve("out.ll")
             val bin = dir.resolve("out")

@@ -1,11 +1,11 @@
-package lang
+package lumos
 
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
-import lang.diag.CompileError
+import lumos.diag.CompileError
 
 /** 表 enum：声明语法、静态检查（表头/标注/唯一性/列值）与值和 match 复用 flat variant 通道。 */
-class EnumTableTest : LangTest() {
+class EnumTableTest : LumosTest() {
     @Test
     fun enumKeywordIsTableOnly() {
         // enum 关键字专属表形态;tagged union 一律 variant(过渡期 (VARIANT | ENUM) 兼容已删除)。

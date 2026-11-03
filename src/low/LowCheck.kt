@@ -1,6 +1,6 @@
-package lang.low
+package lumos.low
 
-import lang.ast.low.*
+import lumos.ast.low.*
 
 /**
  * Low-level AST 的内部不变量检查。

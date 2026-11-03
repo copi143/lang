@@ -1,8 +1,8 @@
-package lang.core
+package lumos.core
 
-import lang.ast.core.*
-import lang.ast.LocalSymbol
-import lang.ast.SemaType
+import lumos.ast.core.*
+import lumos.ast.LocalSymbol
+import lumos.ast.SemaType
 import java.util.*
 
 /**
@@ -13,7 +13,7 @@ import java.util.*
  */
 class CoreCheck(private val program: CoreProgram) {
     fun check() {
-        check(program.decls.none { it is lang.ast.FunDecl }) {
+        check(program.decls.none { it is lumos.ast.FunDecl }) {
             "CoreCheck: 顶层声明中仍包含 surface FunDecl"
         }
         val names = mutableSetOf<String>()

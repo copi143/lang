@@ -1,4 +1,4 @@
-package lang.low
+package lumos.low
 
 /**
  * 表达式下降（FunctionLowering 扩展）：字面量 / 名字 / 算术比较 / 字段与下标 /
@@ -8,10 +8,10 @@ package lang.low
 
 
 
-import lang.ast.*
-import lang.ast.core.*
-import lang.ast.low.*
-import lang.ast.standard.*
+import lumos.ast.*
+import lumos.ast.core.*
+import lumos.ast.low.*
+import lumos.ast.standard.*
 
 internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (expr) {
     is CoreIntLit -> LV(LowConstInt(expr.value, ctx.requireInt(expr.type)), false)

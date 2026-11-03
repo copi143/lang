@@ -1,4 +1,4 @@
-package lang.low
+package lumos.low
 
 /**
  * 语句与控制流下降（FunctionLowering 扩展）：块 / 绑定 / 赋值 / while / 多分支、
@@ -7,9 +7,9 @@ package lang.low
  */
 
 
-import lang.ast.SemaType
-import lang.ast.core.*
-import lang.ast.low.*
+import lumos.ast.SemaType
+import lumos.ast.core.*
+import lumos.ast.low.*
 
 internal fun CoreToLow.FunctionLowering.lowerBlock(block: CoreBlock, scoped: Boolean = true) {
     val depth = ownedScopes.size

@@ -1,6 +1,6 @@
-package lang
+package lumos
 
-import lang.diag.CompileError
+import lumos.diag.CompileError
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -8,7 +8,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 名称与模块：UFCS、标记、use 装载与名称解析类报错。 */
-class NameModuleTest : LangTest() {
+class NameModuleTest : LumosTest() {
     @Test
     fun ufcsIsSugar() {
         val src = """
@@ -80,7 +80,7 @@ class NameModuleTest : LangTest() {
     @Test
     fun useImportsDecls() {
         val src = """
-            use "list.lang"
+            use "list.lm"
             act main -> i32 {
                 var xs = ListI32 { buf: array(2), len: 0 }
                 xs.push(7)
@@ -89,32 +89,32 @@ class NameModuleTest : LangTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("1\n7\n", runProgram(src, "examples/user.lang"))
+        assertEquals("1\n7\n", runProgram(src, "examples/user.lm"))
     }
 
     @Test
     fun useMissingFile() {
         val src = """
-            use "nope.lang"
+            use "nope.lm"
             act main -> i32 { return 0 }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src, "examples/user.lang") }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src, "examples/user.lm") }
         assertTrue(err.diagnostics.any { it.message.contains("找不到文件") })
     }
 
     @Test
     fun useCycle() {
         val dir = Files.createTempDirectory("languse")
-        dir.resolve("a.lang").toFile().writeText(
-            """use "b.lang"
+        dir.resolve("a.lm").toFile().writeText(
+            """use "b.lm"
 act main -> i32 { return 0 }
 """
         )
-        dir.resolve("b.lang").toFile().writeText(
-            """use "a.lang"
+        dir.resolve("b.lm").toFile().writeText(
+            """use "a.lm"
 """
         )
-        val a = dir.resolve("a.lang")
+        val a = dir.resolve("a.lm")
         val err = assertFailsWith<CompileError> { Compiler().emitLlvm(a.toFile().readText(), a.toString()) }
         assertTrue(err.diagnostics.any { it.message.contains("循环导入") })
     }

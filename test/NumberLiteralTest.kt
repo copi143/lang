@@ -1,15 +1,15 @@
-package lang
+package lumos
 
-import lang.diag.Category
-import lang.util.NumberLiterals
-import lang.util.ParsedNumber
+import lumos.diag.Category
+import lumos.util.NumberLiterals
+import lumos.util.ParsedNumber
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 数字字面量统一解析：后缀拆分、溢出防护与三处消费点（表达式 / 浮点 / match 模式）。 */
-class NumberLiteralTest : LangTest() {
+class NumberLiteralTest : LumosTest() {
     // ----- NumberLiterals.parseInt -----
 
     @Test

@@ -1,4 +1,4 @@
-package lang.low
+package lumos.low
 
 /**
  * 闭包下降（FunctionLowering 扩展）：闭包创建（env 布局：nl 槽 + 捕获）、
@@ -8,9 +8,9 @@ package lang.low
 
 
 
-import lang.ast.core.CoreLambdaExpr
-import lang.ast.core.InlinePolicy
-import lang.ast.low.*
+import lumos.ast.core.CoreLambdaExpr
+import lumos.ast.core.InlinePolicy
+import lumos.ast.low.*
 
 /**
  * lambda 创建（P3）：lambda lifting 成独立低层函数（env 在 0 号参数），

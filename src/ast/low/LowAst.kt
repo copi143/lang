@@ -1,4 +1,4 @@
-package lang.ast.low
+package lumos.ast.low
 
 /**
  * Low-level AST：平台无关、接近 LLVM IR 的中间表示。

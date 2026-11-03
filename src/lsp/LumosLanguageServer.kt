@@ -1,10 +1,10 @@
-package lang.lsp
+package lumos.lsp
 
-import lang.diag.CompileError
-import lang.diag.DiagnosticBag
-import lang.diag.Severity
-import lang.parse.Load
-import lang.sema.Check
+import lumos.diag.CompileError
+import lumos.diag.DiagnosticBag
+import lumos.diag.Severity
+import lumos.parse.Load
+import lumos.sema.Check
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.DidChangeConfigurationParams
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
@@ -43,7 +43,7 @@ import java.util.concurrent.TimeUnit
  * 文档以「规范 URI」(Path.toUri 百分号编码)为键做路径匹配,发布诊断时回显客户端发来的原始
  * URI——编辑器总是发送编码后的 URI,手写测试可能发裸路径,两者都要能工作。
  */
-class LangLanguageServer(
+class LumosLanguageServer(
     private val debounceMs: Long = 250,
     private val scheduler: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "lang-lsp").apply { isDaemon = true } },
@@ -107,7 +107,7 @@ class LangLanguageServer(
             try {
                 runCheck(doc)
             } catch (t: Throwable) {
-                System.err.println("langc-lsp: check failed for ${doc.clientUri}: $t")
+                System.err.println("lumos-lsp: check failed for ${doc.clientUri}: $t")
             }
         }
     }
@@ -117,7 +117,7 @@ class LangLanguageServer(
         val entryLines = doc.text.split('\n')
 
         val bag = DiagnosticBag()
-        var program: lang.ast.standard.Program? = null
+        var program: lumos.ast.standard.Program? = null
         try {
             program = Load.load(doc.text, entryPath.toString(), bag, overlay())
         } catch (_: CompileError) {
@@ -132,7 +132,7 @@ class LangLanguageServer(
         }
 
         // 按来源文件归组;未打开的文件不发布(其自身被打开时会独立检查)。
-        val byClientUri = mutableMapOf<String, MutableList<lang.diag.Diagnostic>>()
+        val byClientUri = mutableMapOf<String, MutableList<lumos.diag.Diagnostic>>()
         for (d in bag.all) {
             val canonical = (d.fileName?.let(::pathOrNull) ?: entryPath).toUri().toString()
             docs[canonical]?.let { doc -> byClientUri.getOrPut(doc.clientUri) { mutableListOf() }.add(d) }
@@ -169,7 +169,7 @@ class LangLanguageServer(
      * Span(1 基行、0 基列,码点计) -> LSP 诊断(0 基,UTF-16 码元计)。
      * 范围从报错点延到词尾,便于编辑器渲染波浪线;空词则零宽。
      */
-    private fun lang.diag.Diagnostic.toLsp(lines: List<String>): org.eclipse.lsp4j.Diagnostic {
+    private fun lumos.diag.Diagnostic.toLsp(lines: List<String>): org.eclipse.lsp4j.Diagnostic {
         val lineIdx = (span.line - 1).coerceIn(0, (lines.size - 1).coerceAtLeast(0))
         val lineText = lines.getOrElse(lineIdx) { "" }
         val limit = lineText.codePointCount(0, lineText.length)
@@ -183,7 +183,7 @@ class LangLanguageServer(
             ),
             message,
             if (severity == Severity.Error) DiagnosticSeverity.Error else DiagnosticSeverity.Warning,
-            "langc",
+            "lumosc",
             category.name,
         )
     }

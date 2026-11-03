@@ -1,6 +1,6 @@
-package lang.core
+package lumos.core
 
-import lang.ast.core.*
+import lumos.ast.core.*
 
 /**
  * Core AST 的开放递归遍历基类：子节点结构的单一事实源。

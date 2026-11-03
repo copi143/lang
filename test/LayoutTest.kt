@@ -1,11 +1,11 @@
-package lang
+package lumos
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** 值布局：flat struct/variant 的拆箱条件与 LLVM IR 证据。 */
-class LayoutTest : LangTest() {
+class LayoutTest : LumosTest() {
     @Test
     fun flatStructHasNoRuntimeCalls() {
         val src = """

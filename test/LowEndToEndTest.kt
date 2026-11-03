@@ -1,4 +1,4 @@
-package lang
+package lumos
 
 import java.nio.file.Files
 import java.nio.file.Path
@@ -9,7 +9,7 @@ import kotlin.test.assertEquals
  * 端到端测试：经 Low -> LLVM 编译并运行，断言固定期望输出。
  * （原为与旧 Core emitter 的双路径差分，差分清零后旧 emitter 已删除。）
  */
-class LowEndToEndTest : LangTest() {
+class LowEndToEndTest : LumosTest() {
     private fun runViaLow(src: String, fileName: String): String {
         val ir = Compiler().emitLlvmViaLow(src, fileName)
         val dir = Files.createTempDirectory("low-e2e")
@@ -53,7 +53,7 @@ class LowEndToEndTest : LangTest() {
                     return 0
                 }
                 """.trimIndent(),
-                "sem.lang",
+                "sem.lm",
             ),
         )
     }
@@ -82,7 +82,7 @@ class LowEndToEndTest : LangTest() {
                     return 0
                 }
                 """.trimIndent(),
-                "iso.lang",
+                "iso.lm",
             ),
         )
     }
@@ -111,7 +111,7 @@ class LowEndToEndTest : LangTest() {
                     return 0
                 }
                 """.trimIndent(),
-                "res.lang",
+                "res.lm",
             ),
         )
     }
@@ -149,7 +149,7 @@ class LowEndToEndTest : LangTest() {
                     return 0
                 }
                 """.trimIndent(),
-                "nlr.lang",
+                "nlr.lm",
             ),
         )
     }
@@ -177,7 +177,7 @@ class LowEndToEndTest : LangTest() {
                     return 0
                 }
                 """.trimIndent(),
-                "nlf.lang",
+                "nlf.lm",
             ),
         )
     }
@@ -208,7 +208,7 @@ class LowEndToEndTest : LangTest() {
                     return 0
                 }
                 """.trimIndent(),
-                "wb.lang",
+                "wb.lm",
             ),
         )
     }
@@ -246,7 +246,7 @@ class LowEndToEndTest : LangTest() {
                     return 0
                 }
                 """.trimIndent(),
-                "nlo.lang",
+                "nlo.lm",
             ),
         )
     }
@@ -277,7 +277,7 @@ class LowEndToEndTest : LangTest() {
                     return 0
                 }
                 """.trimIndent(),
-                "wbf.lang",
+                "wbf.lm",
             ),
         )
     }

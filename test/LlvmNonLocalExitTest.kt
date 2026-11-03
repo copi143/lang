@@ -1,4 +1,4 @@
-package lang
+package lumos
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
