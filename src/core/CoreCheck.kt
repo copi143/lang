@@ -1,8 +1,8 @@
 package lumos.core
 
-import lumos.ast.core.*
 import lumos.ast.LocalSymbol
 import lumos.ast.SemaType
+import lumos.ast.core.*
 import java.util.*
 
 /**

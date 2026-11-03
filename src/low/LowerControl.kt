@@ -87,7 +87,11 @@ internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
                     val elem = arrayElemSemaOf(t.receiver)
                     val elemTy = ctx.lowTypeOf(elem)
                     val slot = builder.temp(LowType.Ptr(elemTy))
-                    callRt(slot, "rt_array_slot", listOf(arr, idx, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
+                    callRt(
+                        slot,
+                        "rt_array_slot",
+                        listOf(arr, idx, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
+                    )
                     val v = lowerExpr(stmt.value).value
                     builder.emit(LowStore(slot, v))
                 }

@@ -1,11 +1,11 @@
 package lumos.core
 
-import lumos.ast.*
+import lumos.ast.BindKind
+import lumos.ast.MarkDecl
+import lumos.ast.SemaType
 import lumos.ast.core.*
-import lumos.sema.isObjAst
 import lumos.sema.isObjSema
 import lumos.sema.resultPartsSema
-import lumos.sema.unwrapTypeAst
 import java.util.*
 
 /**

@@ -1,7 +1,10 @@
 package lumos.low
 
 import lumos.ast.*
-import lumos.ast.core.*
+import lumos.ast.core.CoreExpr
+import lumos.ast.core.CoreFunction
+import lumos.ast.core.CoreLambdaExpr
+import lumos.ast.core.CoreProgram
 import lumos.ast.low.*
 import lumos.core.CoreWalk
 
@@ -159,7 +162,9 @@ class CoreToLow {
             if (d.variants.any { it.payload != null }) 2 else 1
         }
         structTypes = structDecls.mapValues { (name, decl) ->
-            LowType.Struct(name, decl.fields.map { f -> lowTypeOf(f.sema ?: error("CoreToLow: struct $name 字段 ${f.name} 未解析")) })
+            LowType.Struct(
+                name,
+                decl.fields.map { f -> lowTypeOf(f.sema ?: error("CoreToLow: struct $name 字段 ${f.name} 未解析")) })
         }
         structFieldIndex = structDecls.mapValues { (_, decl) ->
             decl.fields.mapIndexed { index, field -> field.name to index }.toMap()
@@ -279,7 +284,7 @@ class CoreToLow {
                 }
             }
             maybeAllocNlFrame()
-            lowerBlock(coreFun!!.body)
+            lowerBlock(coreFun.body)
             if (!builder.terminated()) {
                 // 隐式返回：void 函数没有显式 CoreExitStmt，inout 提交与释放在此收尾。
                 commitInout(success = true)
@@ -287,10 +292,10 @@ class CoreToLow {
             }
             builder.finish(sig.ret)
             return LowFunction(
-                name = coreFun!!.name,
+                name = coreFun.name,
                 params = sig.params,
                 ret = sig.ret,
-                frameId = coreFun!!.frameId,
+                frameId = coreFun.frameId,
                 blocks = builder.build(),
                 isClosureBody = false,
             )
@@ -300,7 +305,7 @@ class CoreToLow {
         fun runLambda(): LowFunction {
             val lam = lambdaCtx!!
             val params = listOf(LowParam("env", LowType.Ptr(null), Ownership.Borrowed)) +
-                lam.expr.params.map { (n, t) -> LowParam(n, lowTypeOf(t), Ownership.Borrowed) }
+                    lam.expr.params.map { (n, t) -> LowParam(n, lowTypeOf(t), Ownership.Borrowed) }
             builder.position(builder.newLabel("entry"))
             val env = LowParamRef(0, LowType.Ptr(null))
             val capBase = if (lam.hasNl) 1 else 0
@@ -367,9 +372,6 @@ class CoreToLow {
         /** 程序级上下文（类型表 / rt 签名 / 全局计数等）：扩展文件经此直访唯一真身。 */
         internal val ctx: CoreToLow get() = this@CoreToLow
     }
-
-
-
 
 
     internal inner class Builder(private val functionName: String) {
@@ -467,6 +469,7 @@ class CoreToLow {
         // 符号性/类别由 cast kind 显式携带(LowType 只描述存储形态)。
         is SemaType.Bits ->
             if (type.arith == NumArith.Float) LowType.Float(type.width) else LowType.Int(type.width)
+
         SemaType.Bool -> LowI1
         SemaType.Char -> LowI32
         SemaType.Unit -> LowI32

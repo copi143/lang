@@ -1,7 +1,6 @@
 package lumos
 
 import kotlin.test.Test
-import kotlin.test.assertEquals
 
 /**
  * SemaType.Bits(width, bitwise, shift, arith) 能力集表示下的宽度书写:

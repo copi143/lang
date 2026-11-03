@@ -20,7 +20,17 @@ object Load {
     ): Program {
         val entry = Path.of(fileName).toAbsolutePath().normalize()
         val decls = mutableListOf<Decl>()
-        walk(source, entry, Span.none, diagnostics, mutableSetOf(), mutableSetOf(), decls, isEntry = true, overlay = overlay)
+        walk(
+            source,
+            entry,
+            Span.none,
+            diagnostics,
+            mutableSetOf(),
+            mutableSetOf(),
+            decls,
+            isEntry = true,
+            overlay = overlay
+        )
         return Program(decls)
     }
 
@@ -57,7 +67,17 @@ object Load {
                     if (rel.isAbsolute) {
                         diagnostics.error(Category.Syntax, decl.span, "use 路径必须是相对路径")
                     } else {
-                        walk(null, dir.resolve(rel).normalize(), decl.span, diagnostics, visiting, done, out, false, overlay)
+                        walk(
+                            null,
+                            dir.resolve(rel).normalize(),
+                            decl.span,
+                            diagnostics,
+                            visiting,
+                            done,
+                            out,
+                            false,
+                            overlay
+                        )
                     }
                 }
 

@@ -91,7 +91,8 @@ data class NameExpr(val name: String, override val span: Span) : StandardExpr() 
     var symbol: Symbol? = null
 }
 
-data class BinaryExpr(val op: BinOp, val left: StandardExpr, val right: StandardExpr, override val span: Span) : StandardExpr()
+data class BinaryExpr(val op: BinOp, val left: StandardExpr, val right: StandardExpr, override val span: Span) :
+    StandardExpr()
 
 data class UnaryMinus(val inner: StandardExpr, override val span: Span) : StandardExpr()
 

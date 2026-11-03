@@ -3,11 +3,7 @@ package lumos
 import lumos.ast.BinOp
 import lumos.ast.SemaType
 import lumos.ast.core.*
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
+import kotlin.test.*
 
 /** 验证 or / fail 已下降成显式 tag 检查和带目标帧的失败出口。 */
 class LowerCatchTest {
@@ -150,6 +146,7 @@ class LowerCatchTest {
         is CoreScopeStmt -> findFailExits(stmt.block)
         is CoreMultiBranch -> stmt.branches.flatMap { findFailExits(it.block) } +
                 (stmt.elseBlock?.let(::findFailExits) ?: emptyList())
+
         is CoreWhileStmt -> findFailExits(stmt.body)
         is CoreForStmt -> findFailExits(stmt.body)
         else -> emptyList()

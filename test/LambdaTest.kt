@@ -45,11 +45,11 @@ class LambdaTest : LumosTest() {
     fun lambdaReturnTypeInferredFromLeave() {
         runs(
             "act main -> i32 {\n" +
-            "    val f = { x: i32 -> if x > 0 { leave x } leave 0 }\n" +
-            "    print(f(5))\n" +
-            "    print(f(0))\n" +
-            "    return 0\n" +
-            "}",
+                    "    val f = { x: i32 -> if x > 0 { leave x } leave 0 }\n" +
+                    "    print(f(5))\n" +
+                    "    print(f(0))\n" +
+                    "    return 0\n" +
+                    "}",
             "5\n0\n",
         )
     }
@@ -66,11 +66,11 @@ class LambdaTest : LumosTest() {
     fun leaveWithoutValueOnlyForUnit() {
         runs(
             "act main -> i32 {\n" +
-            "    val f = { x: i32 -> if x > 0 { leave } print(x) }\n" +
-            "    f(1)\n" +
-            "    f(0)\n" +
-            "    return 0\n" +
-            "}",
+                    "    val f = { x: i32 -> if x > 0 { leave } print(x) }\n" +
+                    "    f(1)\n" +
+                    "    f(0)\n" +
+                    "    return 0\n" +
+                    "}",
             "0\n",
         )
     }
@@ -81,7 +81,7 @@ class LambdaTest : LumosTest() {
     fun lambdaColorInferredFromBodyPure() {
         runs(
             "fun higher(f: fun(i32) -> i32) -> i32 { return f(1) }\n" +
-            "act main -> i32 { val r = higher({ x: i32 -> x + 1 }) print(r) return 0 }",
+                    "act main -> i32 { val r = higher({ x: i32 -> x + 1 }) print(r) return 0 }",
             "2\n",
         )
     }
@@ -90,7 +90,7 @@ class LambdaTest : LumosTest() {
     fun lambdaColorInferredFromBodyEffect() {
         runs(
             "act higher(f: act(i32) -> i32) -> i32 { return f(1) }\n" +
-            "act main -> i32 { val r = higher({ x: i32 -> print(x)\n x }) print(r) return 0 }",
+                    "act main -> i32 { val r = higher({ x: i32 -> print(x)\n x }) print(r) return 0 }",
             "1\n1\n",
         )
     }
@@ -99,7 +99,7 @@ class LambdaTest : LumosTest() {
     fun lambdaCannotBeStoredAsActWhenContextExpectsFun() {
         val d = assertDiagnostic(
             "fun higher(f: fun(i32) -> i32) -> i32 { return f(1) }\n" +
-            "act main -> i32 { val r = higher({ x: i32 -> print(x)\n x }) return 0 }",
+                    "act main -> i32 { val r = higher({ x: i32 -> print(x)\n x }) return 0 }",
             "fun 不能调用 act",
         )
         assertEquals(Category.Effect, d.category)
@@ -109,12 +109,12 @@ class LambdaTest : LumosTest() {
     fun funValueCanBePromotedToActPosition() {
         runs(
             "act take(f: act(i32) -> i32) -> i32 { return f(1) }\n" +
-            "act main -> i32 {\n" +
-            "    val f: fun(i32) -> i32 = { x: i32 -> x + 1 }\n" +
-            "    val r = take(f)\n" +
-            "    print(r)\n" +
-            "    return 0\n" +
-            "}",
+                    "act main -> i32 {\n" +
+                    "    val f: fun(i32) -> i32 = { x: i32 -> x + 1 }\n" +
+                    "    val r = take(f)\n" +
+                    "    print(r)\n" +
+                    "    return 0\n" +
+                    "}",
             "2\n",
         )
     }
@@ -142,7 +142,7 @@ class LambdaTest : LumosTest() {
     fun lambdaCannotCaptureMut() {
         val d = assertDiagnostic(
             "struct S { x: i32 }\n" +
-            "act main -> i32 { mut s = S { x: 1 } val f = { -> s.x } return 0 }",
+                    "act main -> i32 { mut s = S { x: 1 } val f = { -> s.x } return 0 }",
             "lambda 只能捕获 val 绑定",
         )
         assertEquals(Category.Unimplemented, d.category)
@@ -153,14 +153,14 @@ class LambdaTest : LumosTest() {
         // 捕获会让外层对象变为共享；对 var 别名写字段必须 COW，快照保持为 1。
         runs(
             "struct S { x: i32 }\n" +
-            "act main -> i32 {\n" +
-            "    val s = S { x: 1 }\n" +
-            "    val f = { -> s.x }\n" +
-            "    var t = s\n" +
-            "    t.x = 2\n" +
-            "    print(f())\n" +
-            "    return 0\n" +
-            "}",
+                    "act main -> i32 {\n" +
+                    "    val s = S { x: 1 }\n" +
+                    "    val f = { -> s.x }\n" +
+                    "    var t = s\n" +
+                    "    t.x = 2\n" +
+                    "    print(f())\n" +
+                    "    return 0\n" +
+                    "}",
             "1\n",
         )
     }
@@ -169,11 +169,11 @@ class LambdaTest : LumosTest() {
     fun nestedLambdaCapturesAcrossFrames() {
         runs(
             "act main -> i32 {\n" +
-            "    val x = 10\n" +
-            "    val f = { y: i32 -> val g = { z: i32 -> x + y + z } g(1) }\n" +
-            "    print(f(2))\n" +
-            "    return 0\n" +
-            "}",
+                    "    val x = 10\n" +
+                    "    val f = { y: i32 -> val g = { z: i32 -> x + y + z } g(1) }\n" +
+                    "    print(f(2))\n" +
+                    "    return 0\n" +
+                    "}",
             "13\n",
         )
     }
@@ -182,12 +182,12 @@ class LambdaTest : LumosTest() {
     fun lambdaCanCaptureFunctionValue() {
         runs(
             "fun add1(x: i32) -> i32 { return x + 1 }\n" +
-            "act main -> i32 {\n" +
-            "    val g = add1\n" +
-            "    val f = { x: i32 -> g(x) + 1 }\n" +
-            "    print(f(1))\n" +
-            "    return 0\n" +
-            "}",
+                    "act main -> i32 {\n" +
+                    "    val g = add1\n" +
+                    "    val f = { x: i32 -> g(x) + 1 }\n" +
+                    "    print(f(1))\n" +
+                    "    return 0\n" +
+                    "}",
             "3\n",
         )
     }
@@ -206,7 +206,7 @@ class LambdaTest : LumosTest() {
     fun lambdaCanBePassedAsArgument() {
         runs(
             "fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }\n" +
-            "act main -> i32 { val r = apply({ x: i32 -> x * 2 }, 5) print(r) return 0 }",
+                    "act main -> i32 { val r = apply({ x: i32 -> x * 2 }, 5) print(r) return 0 }",
             "10\n",
         )
     }
@@ -215,7 +215,7 @@ class LambdaTest : LumosTest() {
     fun lambdaCanBeReturned() {
         runs(
             "fun maker() -> fun(i32) -> i32 { return { x: i32 -> x + 1 } }\n" +
-            "act main -> i32 { val f = maker() val r = f(3) print(r) return 0 }",
+                    "act main -> i32 { val f = maker() val r = f(3) print(r) return 0 }",
             "4\n",
         )
     }
@@ -224,7 +224,7 @@ class LambdaTest : LumosTest() {
     fun returnedLambdaKeepsCaptureAlive() {
         runs(
             "fun maker(n: i32) -> fun(i32) -> i32 { return { x: i32 -> n + x } }\n" +
-            "act main -> i32 { val f = maker(5) val r = f(3) print(r) return 0 }",
+                    "act main -> i32 { val f = maker(5) val r = f(3) print(r) return 0 }",
             "8\n",
         )
     }
@@ -233,12 +233,12 @@ class LambdaTest : LumosTest() {
     fun lambdaCanBeStoredInStructField() {
         runs(
             "struct Holder { f: fun(i32) -> i32 }\n" +
-            "act main -> i32 {\n" +
-            "    val h = Holder { f: { x: i32 -> x + 1 } }\n" +
-            "    val g = h.f\n" +
-            "    print(g(4))\n" +
-            "    return 0\n" +
-            "}",
+                    "act main -> i32 {\n" +
+                    "    val h = Holder { f: { x: i32 -> x + 1 } }\n" +
+                    "    val g = h.f\n" +
+                    "    print(g(4))\n" +
+                    "    return 0\n" +
+                    "}",
             "5\n",
         )
     }
@@ -247,12 +247,12 @@ class LambdaTest : LumosTest() {
     fun namedFunctionCanBeUsedAsFunctionValue() {
         runs(
             "fun add1(x: i32) -> i32 { return x + 1 }\n" +
-            "fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }\n" +
-            "act main -> i32 {\n" +
-            "    val r = apply(add1, 5)\n" +
-            "    print(r)\n" +
-            "    return 0\n" +
-            "}",
+                    "fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }\n" +
+                    "act main -> i32 {\n" +
+                    "    val r = apply(add1, 5)\n" +
+                    "    print(r)\n" +
+                    "    return 0\n" +
+                    "}",
             "6\n",
         )
     }
@@ -261,12 +261,12 @@ class LambdaTest : LumosTest() {
     fun namedFunctionValueCanBeStoredAndCalled() {
         runs(
             "fun add1(x: i32) -> i32 { return x + 1 }\n" +
-            "act main -> i32 {\n" +
-            "    val f = add1\n" +
-            "    val r = f(10)\n" +
-            "    print(r)\n" +
-            "    return 0\n" +
-            "}",
+                    "act main -> i32 {\n" +
+                    "    val f = add1\n" +
+                    "    val r = f(10)\n" +
+                    "    print(r)\n" +
+                    "    return 0\n" +
+                    "}",
             "11\n",
         )
     }
@@ -275,14 +275,14 @@ class LambdaTest : LumosTest() {
     fun namedFunctionValueInsideLoweredBranches() {
         runs(
             "fun add1(x: i32) -> i32 { return x + 1 }\n" +
-            "fun add2(x: i32) -> i32 { return x + 2 }\n" +
-            "act main -> i32 {\n" +
-            "    val f = if true { add1 } else { add2 }\n" +
-            "    val g = match 0 { _ => add2 }\n" +
-            "    print(f(4))\n" +
-            "    print(g(4))\n" +
-            "    return 0\n" +
-            "}",
+                    "fun add2(x: i32) -> i32 { return x + 2 }\n" +
+                    "act main -> i32 {\n" +
+                    "    val f = if true { add1 } else { add2 }\n" +
+                    "    val g = match 0 { _ => add2 }\n" +
+                    "    print(f(4))\n" +
+                    "    print(g(4))\n" +
+                    "    return 0\n" +
+                    "}",
             "5\n6\n",
         )
     }
@@ -291,15 +291,15 @@ class LambdaTest : LumosTest() {
     fun multipleNamedFunctionValues() {
         runs(
             "fun add1(x: i32) -> i32 { return x + 1 }\n" +
-            "fun mul2(x: i32) -> i32 { return x * 2 }\n" +
-            "fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }\n" +
-            "act main -> i32 {\n" +
-            "    val r1 = apply(add1, 5)\n" +
-            "    val r2 = apply(mul2, 5)\n" +
-            "    print(r1)\n" +
-            "    print(r2)\n" +
-            "    return 0\n" +
-            "}",
+                    "fun mul2(x: i32) -> i32 { return x * 2 }\n" +
+                    "fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }\n" +
+                    "act main -> i32 {\n" +
+                    "    val r1 = apply(add1, 5)\n" +
+                    "    val r2 = apply(mul2, 5)\n" +
+                    "    print(r1)\n" +
+                    "    print(r2)\n" +
+                    "    return 0\n" +
+                    "}",
             "6\n10\n",
         )
     }
@@ -308,11 +308,11 @@ class LambdaTest : LumosTest() {
     fun functionTypeSyntaxInValDeclaration() {
         runs(
             "act main -> i32 {\n" +
-            "    val f: fun(i32) -> i32 = { x: i32 -> x + 1 }\n" +
-            "    val r = f(3)\n" +
-            "    print(r)\n" +
-            "    return 0\n" +
-            "}",
+                    "    val f: fun(i32) -> i32 = { x: i32 -> x + 1 }\n" +
+                    "    val r = f(3)\n" +
+                    "    print(r)\n" +
+                    "    return 0\n" +
+                    "}",
             "4\n",
         )
     }
@@ -321,16 +321,16 @@ class LambdaTest : LumosTest() {
     fun functionValueWithTOrEContract() {
         runs(
             "variant Err { bad }\n" +
-            "fun safeDiv(x: i32, y: i32) -> i32 or Err {\n" +
-            "    if y == 0 { fail bad }\n" +
-            "    return x / y\n" +
-            "}\n" +
-            "act main -> i32 {\n" +
-            "    val f = safeDiv\n" +
-            "    val r = f(10, 2) or 0\n" +
-            "    print(r)\n" +
-            "    return 0\n" +
-            "}",
+                    "fun safeDiv(x: i32, y: i32) -> i32 or Err {\n" +
+                    "    if y == 0 { fail bad }\n" +
+                    "    return x / y\n" +
+                    "}\n" +
+                    "act main -> i32 {\n" +
+                    "    val f = safeDiv\n" +
+                    "    val r = f(10, 2) or 0\n" +
+                    "    print(r)\n" +
+                    "    return 0\n" +
+                    "}",
             "5\n",
         )
     }
@@ -417,12 +417,12 @@ class LambdaTest : LumosTest() {
     fun leaveOnlyExitsLambda() {
         runs(
             "fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }\n" +
-            "act main -> i32 {\n" +
-            "    val f = { x: i32 -> if x > 0 { leave x } 0 }\n" +
-            "    print(apply(f, 7))\n" +
-            "    print(f(0))\n" +
-            "    return 0\n" +
-            "}",
+                    "act main -> i32 {\n" +
+                    "    val f = { x: i32 -> if x > 0 { leave x } 0 }\n" +
+                    "    print(apply(f, 7))\n" +
+                    "    print(f(0))\n" +
+                    "    return 0\n" +
+                    "}",
             "7\n0\n",
         )
     }
@@ -442,24 +442,24 @@ class LambdaTest : LumosTest() {
     fun returnInLambdaTargetsEnclosingFunction() {
         runs(
             "act forEach(xs: []i32, f: act(i32) -> Unit) -> Unit {\n" +
-            "    var i = 0\n" +
-            "    val n = len(xs)\n" +
-            "    while i < n { f(xs[i])\n i = i + 1 }\n" +
-            "}\n" +
-            "variant Err { not_found }\n" +
-            "act find(xs: []i32, want: i32) -> i32 or Err {\n" +
-            "    forEach(xs, { n: i32 -> if n == want { return n } })\n" +
-            "    fail not_found\n" +
-            "}\n" +
-            "act main -> i32 {\n" +
-            "    var xs = array(3)\n" +
-            "    xs[0] = 1\n" +
-            "    xs[1] = 2\n" +
-            "    xs[2] = 3\n" +
-            "    print(find(xs, 2) or -1)\n" +
-            "    print(find(xs, 9) or -1)\n" +
-            "    return 0\n" +
-            "}",
+                    "    var i = 0\n" +
+                    "    val n = len(xs)\n" +
+                    "    while i < n { f(xs[i])\n i = i + 1 }\n" +
+                    "}\n" +
+                    "variant Err { not_found }\n" +
+                    "act find(xs: []i32, want: i32) -> i32 or Err {\n" +
+                    "    forEach(xs, { n: i32 -> if n == want { return n } })\n" +
+                    "    fail not_found\n" +
+                    "}\n" +
+                    "act main -> i32 {\n" +
+                    "    var xs = array(3)\n" +
+                    "    xs[0] = 1\n" +
+                    "    xs[1] = 2\n" +
+                    "    xs[2] = 3\n" +
+                    "    print(find(xs, 2) or -1)\n" +
+                    "    print(find(xs, 9) or -1)\n" +
+                    "    return 0\n" +
+                    "}",
             "2\n-1\n",
         )
     }
@@ -468,23 +468,23 @@ class LambdaTest : LumosTest() {
     fun failInLambdaTargetsEnclosingFunction() {
         runs(
             "act forEach(xs: []i32, f: act(i32) -> Unit) -> Unit {\n" +
-            "    var i = 0\n" +
-            "    val n = len(xs)\n" +
-            "    while i < n { f(xs[i])\n i = i + 1 }\n" +
-            "}\n" +
-            "variant Err { bad }\n" +
-            "act check(xs: []i32) -> i32 or Err {\n" +
-            "    forEach(xs, { n: i32 -> if n < 0 { fail bad } })\n" +
-            "    return 0\n" +
-            "}\n" +
-            "act main -> i32 {\n" +
-            "    var xs = array(3)\n" +
-            "    xs[0] = -1\n" +
-            "    xs[1] = 2\n" +
-            "    xs[2] = 3\n" +
-            "    print(check(xs) or -1)\n" +
-            "    return 0\n" +
-            "}",
+                    "    var i = 0\n" +
+                    "    val n = len(xs)\n" +
+                    "    while i < n { f(xs[i])\n i = i + 1 }\n" +
+                    "}\n" +
+                    "variant Err { bad }\n" +
+                    "act check(xs: []i32) -> i32 or Err {\n" +
+                    "    forEach(xs, { n: i32 -> if n < 0 { fail bad } })\n" +
+                    "    return 0\n" +
+                    "}\n" +
+                    "act main -> i32 {\n" +
+                    "    var xs = array(3)\n" +
+                    "    xs[0] = -1\n" +
+                    "    xs[1] = 2\n" +
+                    "    xs[2] = 3\n" +
+                    "    print(check(xs) or -1)\n" +
+                    "    return 0\n" +
+                    "}",
             "-1\n",
         )
     }
@@ -493,25 +493,25 @@ class LambdaTest : LumosTest() {
     fun nonLocalReturnPropagatesThroughNestedLambdas() {
         runs(
             "act forEach(xs: []i32, f: act(i32) -> Unit) -> Unit {\n" +
-            "    var i = 0\n" +
-            "    val n = len(xs)\n" +
-            "    while i < n { f(xs[i])\n i = i + 1 }\n" +
-            "}\n" +
-            "act once(f: act() -> Unit) -> Unit { f() }\n" +
-            "variant Err { not_found }\n" +
-            "act find(xs: []i32, want: i32) -> i32 or Err {\n" +
-            "    once({ -> forEach(xs, { n: i32 -> if n == want { return n } }) })\n" +
-            "    fail not_found\n" +
-            "}\n" +
-            "act main -> i32 {\n" +
-            "    var xs = array(3)\n" +
-            "    xs[0] = 1\n" +
-            "    xs[1] = 2\n" +
-            "    xs[2] = 3\n" +
-            "    print(find(xs, 2) or -1)\n" +
-            "    print(find(xs, 9) or -1)\n" +
-            "    return 0\n" +
-            "}",
+                    "    var i = 0\n" +
+                    "    val n = len(xs)\n" +
+                    "    while i < n { f(xs[i])\n i = i + 1 }\n" +
+                    "}\n" +
+                    "act once(f: act() -> Unit) -> Unit { f() }\n" +
+                    "variant Err { not_found }\n" +
+                    "act find(xs: []i32, want: i32) -> i32 or Err {\n" +
+                    "    once({ -> forEach(xs, { n: i32 -> if n == want { return n } }) })\n" +
+                    "    fail not_found\n" +
+                    "}\n" +
+                    "act main -> i32 {\n" +
+                    "    var xs = array(3)\n" +
+                    "    xs[0] = 1\n" +
+                    "    xs[1] = 2\n" +
+                    "    xs[2] = 3\n" +
+                    "    print(find(xs, 2) or -1)\n" +
+                    "    print(find(xs, 9) or -1)\n" +
+                    "    return 0\n" +
+                    "}",
             "2\n-1\n",
         )
     }
@@ -529,12 +529,12 @@ class LambdaTest : LumosTest() {
     fun nonLocalReturnLambdaRejectedWhenCallbackEscapes() {
         val d = assertDiagnostic(
             "struct Holder { f: fun() -> i32 }\n" +
-            "fun store(h: Holder, f: fun() -> i32) -> Unit { h.f = f }\n" +
-            "act main -> i32 {\n" +
-            "    val h = Holder { f: { -> 0 } }\n" +
-            "    store(h, { -> return 1 })\n" +
-            "    return 0\n" +
-            "}",
+                    "fun store(h: Holder, f: fun() -> i32) -> Unit { h.f = f }\n" +
+                    "act main -> i32 {\n" +
+                    "    val h = Holder { f: { -> 0 } }\n" +
+                    "    store(h, { -> return 1 })\n" +
+                    "    return 0\n" +
+                    "}",
             "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数",
         )
         assertEquals(Category.Unimplemented, d.category)

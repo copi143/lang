@@ -341,6 +341,7 @@ class AstBuilder {
             is ParsedNumber.Ok -> IntLit(n.value, n.tag, span(ctx))
             is ParsedNumber.Invalid -> UnsupportedExpr(n.reason, span(ctx))
         }
+
         ctx.TRUE() != null -> BoolLit(true, span(ctx))
         ctx.FALSE() != null -> BoolLit(false, span(ctx))
         ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
@@ -410,6 +411,7 @@ class AstBuilder {
         is ParsedNumber.Ok if n.tag == null -> Pattern.Int(n.value, span)
         is ParsedNumber.Ok ->
             error("match 模式字面量不支持类型后缀 _${n.tag}（第一版只支持无后缀的 i32）")
+
         is ParsedNumber.Invalid ->
             error("match 模式字面量不合法：${n.reason}")
     }

@@ -1,6 +1,9 @@
 package lumos.core
 
-import lumos.ast.*
+import lumos.ast.BinOp
+import lumos.ast.BindKind
+import lumos.ast.LocalSymbol
+import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.diag.Span
 
@@ -99,7 +102,8 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
         val bareFail = expr.errBind == null && isBareFail(expr.right)
         val errName = expr.errBind ?: if (bareFail) freshName("__catch_e") else null
         if (errName != null) {
-            errBlock += CoreBindStmt(BindKind.Val, errName,
+            errBlock += CoreBindStmt(
+                BindKind.Val, errName,
                 CorePayloadExpr(
                     name(scrutName, orTy, BindKind.Val, span),
                     ok = false,
@@ -143,7 +147,8 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
                 name(scrutName, orTy, BindKind.Val, span)
             } else {
                 val okName = freshName("__catch_ok")
-                okBlock += CoreBindStmt(BindKind.Val, okName,
+                okBlock += CoreBindStmt(
+                    BindKind.Val, okName,
                     CorePayloadExpr(
                         name(scrutName, orTy, BindKind.Val, span),
                         ok = true,
@@ -192,7 +197,7 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
             val value = requireNotNull(expr.value) { "LowerCatch: 裸 fail 只能由 or 下降处理" }
             val (pre, lowered) = rewriteExpr(value)
             (pre + CoreExitStmt(target, ExitEffect.Fail, lowered, expr.span)) to
-                CoreZeroExpr(expr.type, expr.span)
+                    CoreZeroExpr(expr.type, expr.span)
         }
 
         else -> super.rewriteExpr(expr)

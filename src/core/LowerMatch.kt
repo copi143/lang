@@ -24,9 +24,9 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
     private val variantTags: Map<String, Int> =
         (program.decls.filterIsInstance<VariantTypeDecl>()
             .flatMap { it.variants.mapIndexed { index, variant -> variant.name to index } } +
-            // 表 enum 的行即 variant，行号即 tag。
-            program.decls.filterIsInstance<EnumDecl>()
-                .flatMap { t -> t.rows.mapIndexed { index, row -> row.name to index } }).toMap()
+                // 表 enum 的行即 variant，行号即 tag。
+                program.decls.filterIsInstance<EnumDecl>()
+                    .flatMap { t -> t.rows.mapIndexed { index, row -> row.name to index } }).toMap()
 
     private fun name(
         name: String,
@@ -128,7 +128,8 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         val needsTag = expr.arms.any { patternUsesTag(it.pattern) }
         val tagName = if (needsTag) freshName("__match_tag") else null
         val bindTag = tagName?.let { tag ->
-            CoreBindStmt(BindKind.Val, tag,
+            CoreBindStmt(
+                BindKind.Val, tag,
                 CoreTagExpr(name(scrutName, scrutType, BindKind.Val), SemaType.I32, span),
                 span,
             )

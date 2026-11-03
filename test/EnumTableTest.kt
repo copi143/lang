@@ -1,8 +1,8 @@
 package lumos
 
+import lumos.diag.CompileError
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
-import lumos.diag.CompileError
 
 /** 表 enum：声明语法、静态检查（表头/标注/唯一性/列值）与值和 match 复用 flat variant 通道。 */
 class EnumTableTest : LumosTest() {

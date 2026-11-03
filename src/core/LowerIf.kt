@@ -1,6 +1,8 @@
 package lumos.core
 
-import lumos.ast.*
+import lumos.ast.BindKind
+import lumos.ast.LocalSymbol
+import lumos.ast.SemaType
 import lumos.ast.core.*
 
 /**

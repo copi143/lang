@@ -1,9 +1,9 @@
 package lumos.core
 
-import lumos.ast.core.*
 import lumos.ast.BinOp
 import lumos.ast.BindKind
 import lumos.ast.LocalSymbol
+import lumos.ast.core.*
 import lumos.diag.Span
 
 /**
@@ -261,6 +261,7 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
                 pre to expr.copy(value = atom)
             }
         }
+
         else -> super.rewriteExpr(expr)
     }
 }

@@ -6,11 +6,11 @@ package lumos.low
  */
 
 
-import lumos.ast.low.*
-import lumos.ast.SemaType
 import lumos.ast.NumArith
-import lumos.ast.core.*
+import lumos.ast.SemaType
 import lumos.ast.core.CoreCallExpr
+import lumos.ast.core.CoreExpr
+import lumos.ast.low.*
 
 /** 内建下降：按实参类型分派到运行时函数；`rt_*` 的声明由 LowToLlvm 负责。 */
 internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<CoreExpr>, call: CoreCallExpr): LV {
@@ -31,10 +31,21 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
             val result = builder.temp(LowI32)
             if (arg.type == SemaType.Str) {
                 builder.emit(
-                    LowCall(result, LowFuncRef("rt_str_len", LowType.Func(listOf(LowType.Ptr(null)), LowI32)), listOf(lowered.value)),
+                    LowCall(
+                        result,
+                        LowFuncRef("rt_str_len", LowType.Func(listOf(LowType.Ptr(null)), LowI32)),
+                        listOf(lowered.value)
+                    ),
                 )
             } else {
-                callRt(result, "rt_len_es", listOf(lowered.value, LowConstInt(ctx.arrayElemBytes((arg.type as SemaType.Array).elem).toLong(), LowI32)))
+                callRt(
+                    result,
+                    "rt_len_es",
+                    listOf(
+                        lowered.value,
+                        LowConstInt(ctx.arrayElemBytes((arg.type as SemaType.Array).elem).toLong(), LowI32)
+                    )
+                )
             }
             if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
             return LV(result, false)
@@ -46,7 +57,11 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
             val elem = (call.type as? SemaType.Array)?.elem ?: SemaType.I32
             val elemTy = ctx.lowTypeOf(elem)
             val result = builder.temp(LowType.Ptr(elemTy))
-            callRt(result, "rt_new_array", listOf(lowered.value, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
+            callRt(
+                result,
+                "rt_new_array",
+                listOf(lowered.value, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
+            )
             if (lowered.owned) release(lowered.value, ctx.lowTypeOf(args.single().type))
             return LV(result, true)
         }
@@ -144,17 +159,20 @@ internal fun CoreToLow.FunctionLowering.widenedForPrint(v: LowValue, ty: SemaTyp
             builder.emit(LowCast(wide, v, LowI32, kind))
             wide
         }
+
         argTy.arith != NumArith.Float && argTy.width > 32 && argTy.width < 64 -> {
             val wide = builder.temp(LowI64)
             val kind = if (argTy.arith == NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
             builder.emit(LowCast(wide, v, LowI64, kind))
             wide
         }
+
         argTy.arith == NumArith.Float && argTy.width == 32 -> {
             val wide = builder.temp(LowF64)
             builder.emit(LowCast(wide, v, LowF64, LowCastKind.FpExt))
             wide
         }
+
         else -> v
     }
 }

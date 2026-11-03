@@ -144,7 +144,7 @@ class LowCheck(private val module: LowModule) {
         expected == null || actual == null -> true
         expected == actual -> true
         expected is LowType.Ptr && actual is LowType.Ptr &&
-            (expected.pointee == null || actual.pointee == null) -> true
+                (expected.pointee == null || actual.pointee == null) -> true
 
         else -> false
     }

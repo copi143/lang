@@ -1,12 +1,8 @@
 package lumos
 
-import lumos.ast.NumArith
-import lumos.ast.SemaType
-import lumos.ast.isNumeric
-import lumos.ast.isUnsignedInt
-import lumos.ast.promoteCompare
-import lumos.low.CoreToLow
+import lumos.ast.*
 import lumos.ast.low.LowType
+import lumos.low.CoreToLow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -65,7 +61,10 @@ class IntNTypeTest {
         val u16 = SemaType.Bits(16, true, true, NumArith.Unsigned)
         // 宽者优先;同宽混合符号对齐到有符号一侧(零扩展后在带符号域安全)。
         assertEquals(SemaType.I32, promoteCompare(u16, SemaType.I32))
-        assertEquals(SemaType.Bits(16, true, true, NumArith.Signed), promoteCompare(u16, SemaType.Bits(16, true, true, NumArith.Signed)))
+        assertEquals(
+            SemaType.Bits(16, true, true, NumArith.Signed),
+            promoteCompare(u16, SemaType.Bits(16, true, true, NumArith.Signed))
+        )
         // 浮点与整数互不提升(跨域比较要求显式 cast)。
         assertEquals(null, promoteCompare(SemaType.F64, SemaType.I32))
         assertEquals(SemaType.F64, promoteCompare(SemaType.F64, SemaType.F64))

@@ -1,6 +1,7 @@
 package lumos.core
 
-import lumos.ast.*
+import lumos.ast.FunDecl
+import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.ast.standard.*
 

@@ -152,6 +152,7 @@ class LowToLlvm(private val module: LowModule) {
             64 -> m.i64
             else -> m.intType(t.width)
         }
+
         LowF32 -> m.f32
         LowF64 -> m.f64
         // 其他宽度(f16…)将来开放时需在此接入。
@@ -245,6 +246,7 @@ class LowToLlvm(private val module: LowModule) {
             is LowConstInt -> m.constInt(lowType(v.type), v.value)
             is LowConstFloat ->
                 if (lowType(v.type) == m.f64) m.constReal(v.value) else m.constReal(lowType(v.type), v.value)
+
             is LowConstNull -> m.constNull(lowType(v.type))
             is LowConstString -> error("LowToLlvm: 字符串常量只出现在全局初始化")
             is LowGlobalRef -> globalValues[v.name] ?: error("LowToLlvm: 未知全局 ${v.name}")
@@ -290,8 +292,9 @@ class LowToLlvm(private val module: LowModule) {
                     // 浮点操作数走 fcmp,整数走 icmp(按 LowType 分派,句柄只作转换)。
                     val lt = typeOf(inst.left)
                     val pred = cmpPred(inst.pred, isFloat = lt is LowType.Float)
-                    temps[inst.result.id] = if (lt is LowType.Float) m.fcmp(pred, value(inst.left), value(inst.right), "cmp")
-                    else m.icmp(pred, value(inst.left), value(inst.right), "cmp")
+                    temps[inst.result.id] =
+                        if (lt is LowType.Float) m.fcmp(pred, value(inst.left), value(inst.right), "cmp")
+                        else m.icmp(pred, value(inst.left), value(inst.right), "cmp")
                 }
 
                 is LowCast -> {

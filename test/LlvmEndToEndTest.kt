@@ -35,7 +35,11 @@ class LlvmEndToEndTest {
         assertEquals(exampleOutputs.keys, files.map { it.fileName.toString() }.toSet())
         for (file in files.sorted()) {
             val expected = exampleOutputs.getValue(file.fileName.toString())
-            assertEquals(expected, LlvmTestSupport.run(file.toFile().readText(), file.toString()), "example ${file.fileName}")
+            assertEquals(
+                expected,
+                LlvmTestSupport.run(file.toFile().readText(), file.toString()),
+                "example ${file.fileName}"
+            )
         }
     }
 

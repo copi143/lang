@@ -55,7 +55,6 @@ class StatementTest : LumosTest() {
     }
 
 
-
     @Test
     fun matchWithoutTagPatterns() {
         val src = """

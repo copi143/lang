@@ -7,7 +7,6 @@ package lumos.low
  */
 
 
-
 import lumos.ast.*
 import lumos.ast.core.*
 import lumos.ast.low.*
@@ -227,7 +226,8 @@ internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
     }
     val structName = (recvTy as? SemaType.Struct)?.name ?: error("CoreToLow: 字段接收者不是 struct")
     val index =
-        ctx.structFieldIndex[structName]?.get(expr.field) ?: error("CoreToLow: struct $structName 没有字段 ${expr.field}")
+        ctx.structFieldIndex[structName]?.get(expr.field)
+            ?: error("CoreToLow: struct $structName 没有字段 ${expr.field}")
     val recv = lowerExpr(expr.receiver)
     val out = if (isObj(expr.type)) {
         // obj 字段读取是借用。
@@ -353,7 +353,7 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
             (lt == SemaType.Name && rt == SemaType.Name) || (lt == SemaType.Name && rt == SemaType.Str) || (lt == SemaType.Str && rt == SemaType.Name)
         // 对象内容比较（string / 数组 / boxed variant）走运行时逐字节比较。
         val objCmp = !nameCmp && (lt == SemaType.Str || lt is SemaType.Array ||
-            (lt is SemaType.Variant && lt.name !in ctx.flatVariants) || lt is SemaType.Struct)
+                (lt is SemaType.Variant && lt.name !in ctx.flatVariants) || lt is SemaType.Struct)
         if (nameCmp || objCmp) {
             val a = lowerExpr(expr.left)
             val b = lowerExpr(expr.right)
@@ -483,7 +483,7 @@ internal fun CoreToLow.FunctionLowering.structEq(
         }
         acc = if (acc == null) one else {
             val and = builder.temp(LowI32)
-            builder.emit(LowBin(and, LowBinOp.And, acc!!, one))
+            builder.emit(LowBin(and, LowBinOp.And, acc, one))
             and
         }
     }
@@ -750,7 +750,8 @@ internal fun CoreToLow.FunctionLowering.lowerResult(expr: CoreResultExpr): LV {
         error("CoreToLow: 暂不支持构造器 ${expr.qualifier}::${expr.variant}")
     }
     val resultType =
-        ctx.lowTypeOf(expr.type) as? LowType.Result ?: error("CoreToLow: Result 构造器的类型不是 LowType.Result: ${expr.type}")
+        ctx.lowTypeOf(expr.type) as? LowType.Result
+            ?: error("CoreToLow: Result 构造器的类型不是 LowType.Result: ${expr.type}")
     val payload = expr.args.single()
     val lv = if (ctx.isVoidType(payload.type)) null else lowerExpr(payload)
     val result = buildResult(resultType, expr.variant == "ok", lv, payload.type)

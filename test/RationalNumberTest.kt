@@ -2,12 +2,7 @@ package lumos
 
 import lumos.util.RationalNumber
 import java.math.BigInteger
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import kotlin.test.*
 
 /** 有理数：归一化、四则、比较、精确转换与浮点舍入。 */
 class RationalNumberTest {
@@ -143,16 +138,25 @@ class RationalNumberTest {
     @Test
     fun ieeeRoundingEdges() {
         val two = BigInteger.TWO
-        assertEquals(Double.MAX_VALUE, RationalNumber.of((BigInteger.ONE.shiftLeft(53) - BigInteger.ONE).shiftLeft(971)).toDouble())
+        assertEquals(
+            Double.MAX_VALUE,
+            RationalNumber.of((BigInteger.ONE.shiftLeft(53) - BigInteger.ONE).shiftLeft(971)).toDouble()
+        )
         assertEquals(Double.POSITIVE_INFINITY, RationalNumber.of(BigInteger.ONE.shiftLeft(1024)).toDouble())
         assertEquals(Double.NEGATIVE_INFINITY, RationalNumber.of(BigInteger.ONE.shiftLeft(1024).negate()).toDouble())
         assertEquals(Math.scalb(1.0, -1022), RationalNumber.of(BigInteger.ONE, two.pow(1022)).toDouble())
         assertEquals(Double.MIN_VALUE, RationalNumber.of(BigInteger.ONE, two.pow(1074)).toDouble())
         assertEquals(0.0, RationalNumber.of(BigInteger.ONE, two.pow(1075)).toDouble())
         assertEquals(2.0 * Double.MIN_VALUE, RationalNumber.of(BigInteger.valueOf(3), two.pow(1075)).toDouble())
-        assertEquals((-0.0).toRawBits(), RationalNumber.of(BigInteger.ONE.negate(), two.pow(1075)).toDouble().toRawBits())
+        assertEquals(
+            (-0.0).toRawBits(),
+            RationalNumber.of(BigInteger.ONE.negate(), two.pow(1075)).toDouble().toRawBits()
+        )
 
-        assertEquals(Float.MAX_VALUE, RationalNumber.of((BigInteger.ONE.shiftLeft(24) - BigInteger.ONE).shiftLeft(104)).toFloat())
+        assertEquals(
+            Float.MAX_VALUE,
+            RationalNumber.of((BigInteger.ONE.shiftLeft(24) - BigInteger.ONE).shiftLeft(104)).toFloat()
+        )
         assertEquals(Float.POSITIVE_INFINITY, RationalNumber.of(BigInteger.ONE.shiftLeft(128)).toFloat())
         assertEquals(Math.scalb(1.0f, -126), RationalNumber.of(BigInteger.ONE, two.pow(126)).toFloat())
         assertEquals(Float.MIN_VALUE, RationalNumber.of(BigInteger.ONE, two.pow(149)).toFloat())

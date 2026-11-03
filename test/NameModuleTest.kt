@@ -120,7 +120,6 @@ act main -> i32 { return 0 }
     }
 
 
-
     @Test
     fun duplicateStructIsRejected() {
         assertDiagnostic(

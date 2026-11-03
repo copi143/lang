@@ -1,17 +1,7 @@
 package lumos
 
 import lumos.lsp.LumosLanguageServer
-import org.eclipse.lsp4j.DidChangeTextDocumentParams
-import org.eclipse.lsp4j.DidCloseTextDocumentParams
-import org.eclipse.lsp4j.DidOpenTextDocumentParams
-import org.eclipse.lsp4j.MessageActionItem
-import org.eclipse.lsp4j.MessageParams
-import org.eclipse.lsp4j.PublishDiagnosticsParams
-import org.eclipse.lsp4j.ShowMessageRequestParams
-import org.eclipse.lsp4j.TextDocumentContentChangeEvent
-import org.eclipse.lsp4j.TextDocumentIdentifier
-import org.eclipse.lsp4j.TextDocumentItem
-import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.services.LanguageClient
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -27,9 +17,11 @@ class LspTest {
         override fun publishDiagnostics(params: PublishDiagnosticsParams) {
             published += params
         }
+
         override fun showMessage(messageParams: MessageParams) {}
         override fun showMessageRequest(requestParams: ShowMessageRequestParams): CompletableFuture<MessageActionItem> =
             CompletableFuture.completedFuture(MessageActionItem())
+
         override fun logMessage(message: MessageParams) {}
     }
 

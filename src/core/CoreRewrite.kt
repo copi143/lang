@@ -206,7 +206,9 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
 
         is CoreMatchExpr -> {
             val (pre, scrutinee) = rewriteExpr(expr.scrutinee)
-            pre to expr.copy(scrutinee = scrutinee, arms = expr.arms.map { it.copy(result = rewriteExpr(it.result).second) })
+            pre to expr.copy(
+                scrutinee = scrutinee,
+                arms = expr.arms.map { it.copy(result = rewriteExpr(it.result).second) })
         }
 
         is CoreCatchExpr -> {

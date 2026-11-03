@@ -1,14 +1,11 @@
 package lumos.sema
-
 import lumos.ast.*
 import lumos.ast.standard.*
 import lumos.diag.Category
 import lumos.diag.DiagnosticBag
 import lumos.diag.Span
-import java.util.Collections
-import java.util.IdentityHashMap
+import java.util.*
 import kotlin.collections.*
-import kotlin.text.startsWith
 
 class Check(private val diagnostics: DiagnosticBag) {
     private val structs = mutableMapOf<String, StructSymbol>()

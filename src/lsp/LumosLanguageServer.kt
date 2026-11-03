@@ -5,20 +5,7 @@ import lumos.diag.DiagnosticBag
 import lumos.diag.Severity
 import lumos.parse.Load
 import lumos.sema.Check
-import org.eclipse.lsp4j.DiagnosticSeverity
-import org.eclipse.lsp4j.DidChangeConfigurationParams
-import org.eclipse.lsp4j.DidChangeTextDocumentParams
-import org.eclipse.lsp4j.DidChangeWatchedFilesParams
-import org.eclipse.lsp4j.DidCloseTextDocumentParams
-import org.eclipse.lsp4j.DidOpenTextDocumentParams
-import org.eclipse.lsp4j.DidSaveTextDocumentParams
-import org.eclipse.lsp4j.InitializeParams
-import org.eclipse.lsp4j.InitializeResult
-import org.eclipse.lsp4j.Position
-import org.eclipse.lsp4j.PublishDiagnosticsParams
-import org.eclipse.lsp4j.Range
-import org.eclipse.lsp4j.ServerCapabilities
-import org.eclipse.lsp4j.TextDocumentSyncKind
+import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.services.LanguageClient
 import org.eclipse.lsp4j.services.LanguageServer
@@ -26,12 +13,7 @@ import org.eclipse.lsp4j.services.TextDocumentService
 import org.eclipse.lsp4j.services.WorkspaceService
 import java.net.URI
 import java.nio.file.Path
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.*
 
 /**
  * 诊断先行的 LSP 服务:
@@ -66,7 +48,7 @@ class LumosLanguageServer(
 
     override fun initialize(params: InitializeParams): CompletableFuture<InitializeResult> {
         val caps = ServerCapabilities()
-        caps.setTextDocumentSync(Either.forLeft(TextDocumentSyncKind.Full))
+        caps.textDocumentSync = Either.forLeft(TextDocumentSyncKind.Full)
         return CompletableFuture.completedFuture(InitializeResult(caps))
     }
 
@@ -148,7 +130,8 @@ class LumosLanguageServer(
 
     /** 诊断所在文件的行文本:入口用自身,依赖文件用其打开文档的内容。 */
     private fun linesOf(clientUri: String, entry: OpenDoc, entryLines: List<String>): List<String> =
-        if (clientUri == entry.clientUri) entryLines else docs[canonicalKey(clientUri)]?.text?.split('\n') ?: emptyList()
+        if (clientUri == entry.clientUri) entryLines else docs[canonicalKey(clientUri)]?.text?.split('\n')
+            ?: emptyList()
 
     private fun uriToPath(uri: String): Path? = try {
         Path.of(URI.create(uri)).toAbsolutePath().normalize()
@@ -169,14 +152,14 @@ class LumosLanguageServer(
      * Span(1 基行、0 基列,码点计) -> LSP 诊断(0 基,UTF-16 码元计)。
      * 范围从报错点延到词尾,便于编辑器渲染波浪线;空词则零宽。
      */
-    private fun lumos.diag.Diagnostic.toLsp(lines: List<String>): org.eclipse.lsp4j.Diagnostic {
+    private fun lumos.diag.Diagnostic.toLsp(lines: List<String>): Diagnostic {
         val lineIdx = (span.line - 1).coerceIn(0, (lines.size - 1).coerceAtLeast(0))
         val lineText = lines.getOrElse(lineIdx) { "" }
         val limit = lineText.codePointCount(0, lineText.length)
         val col = span.col.coerceIn(0, limit)
         var end = col
         while (end < limit && !Character.isWhitespace(lineText.codePointAt(lineText.offsetByCodePoints(0, end)))) end++
-        return org.eclipse.lsp4j.Diagnostic(
+        return Diagnostic(
             Range(
                 Position(lineIdx, lineText.offsetByCodePoints(0, col)),
                 Position(lineIdx, lineText.offsetByCodePoints(0, end)),

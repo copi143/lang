@@ -1,10 +1,6 @@
 package lumos
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import kotlin.test.*
 
 /** 验证 CoreUniq 在样本上的 skip/uniqueCalls 和唯一变体生成。 */
 class CoreUniqTest {

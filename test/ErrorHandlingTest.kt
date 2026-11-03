@@ -119,7 +119,6 @@ class ErrorHandlingTest : LumosTest() {
     }
 
 
-
     @Test
     fun resultConstructorRequiresContext() {
         val d = assertDiagnostic("act main -> i32 { val r = Result::ok(1) }", "Result 构造需要")

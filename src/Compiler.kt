@@ -1,7 +1,7 @@
 package lumos
 
-import lumos.ast.standard.*
 import lumos.ast.core.*
+import lumos.ast.standard.*
 import lumos.core.*
 import lumos.diag.DiagnosticBag
 import lumos.parse.Load

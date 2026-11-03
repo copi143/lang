@@ -7,7 +7,6 @@ package lumos.low
  */
 
 
-
 import lumos.ast.core.CoreLambdaExpr
 import lumos.ast.core.InlinePolicy
 import lumos.ast.low.*

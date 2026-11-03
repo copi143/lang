@@ -1,11 +1,7 @@
 package lumos
 
-import lumos.diag.CompileError
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 
 /** examples/ 下全部示例的端到端运行结果。 */
 class ExampleTest : LumosTest() {

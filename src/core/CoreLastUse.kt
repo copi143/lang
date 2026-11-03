@@ -1,6 +1,9 @@
 package lumos.core
 
-import lumos.ast.*
+import lumos.ast.BindKind
+import lumos.ast.EnumDecl
+import lumos.ast.Pattern
+import lumos.ast.VariantTypeDecl
 import lumos.ast.core.*
 import lumos.sema.isObjType
 import java.util.IdentityHashMap
@@ -18,7 +21,7 @@ class CoreLastUse(private val program: CoreProgram) {
     private val funDecls = program.functions.associateBy { it.name }
     private val variantNames =
         (program.decls.filterIsInstance<VariantTypeDecl>().flatMap { it.variants.map { v -> v.name } } +
-            program.decls.filterIsInstance<EnumDecl>().flatMap { it.rows.map { r -> r.name } }).toSet()
+                program.decls.filterIsInstance<EnumDecl>().flatMap { it.rows.map { r -> r.name } }).toSet()
 
     private val useIds = IdentityHashMap<CoreNameExpr, Int>()
     private val lvIds = IdentityHashMap<CoreNameLValue, Int>()

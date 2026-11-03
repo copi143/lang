@@ -1,8 +1,8 @@
 package lumos
 
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.nio.file.Files
 import java.nio.file.Path
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -402,7 +402,7 @@ class LlvmSanitizerTest {
             return 0
         }
         """.trimIndent(),
-            "2503155504993241601315571986085849\n1298074214633706907132624082305024\n".repeat(3) + "3\n",
+        "2503155504993241601315571986085849\n1298074214633706907132624082305024\n".repeat(3) + "3\n",
     )
 
     private fun requireSanitizerToolchain() {

@@ -1,12 +1,14 @@
 package lumos.sema
 
 import lumos.ast.*
-import lumos.ast.standard.*
+import lumos.ast.standard.GroupExpr
+import lumos.ast.standard.NameExpr
 
 internal val scalarTypeNames = setOf("i32", "i64", "u8", "f64", "bool", "char", "name")
 
 /** 数组第一版允许的元素类型检查：任意数值(Bits)与 bool/char;name 是静态指针、string/struct 是对象，均不在内。 */
-internal fun isArrayElemScalar(ty: SemaType): Boolean = ty is SemaType.Bits || ty == SemaType.Bool || ty == SemaType.Char
+internal fun isArrayElemScalar(ty: SemaType): Boolean =
+    ty is SemaType.Bits || ty == SemaType.Bool || ty == SemaType.Char
 
 internal fun isObjAst(ast: TypeAst?, marks: Set<String>): Boolean = when (ast) {
     null -> false
@@ -47,4 +49,4 @@ internal fun resultPartsSema(ty: SemaType?): Pair<SemaType, SemaType>? = when (t
 /** SemaType 版的对象类型判定（与 isObjAst 同语义）。 */
 internal fun isObjSema(ty: SemaType): Boolean =
     ty is SemaType.Struct || ty is SemaType.Variant || ty is SemaType.Fun || ty is SemaType.Array ||
-        ty == SemaType.Str
+            ty == SemaType.Str

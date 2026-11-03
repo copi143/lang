@@ -45,7 +45,7 @@ data class CoreFnAnalysis(
     val uniqueCalls: Set<CoreCallExpr>,
 )
 
-sealed interface CoreNode: Node
+sealed interface CoreNode : Node
 
 data class CoreBlock(val stmts: List<CoreStmt>, override val span: Span) : CoreNode
 

@@ -23,7 +23,7 @@ enum class BinOp {
     Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div
 }
 
-sealed interface SharedNode: Node
+sealed interface SharedNode : Node
 
 sealed interface TypeAst : SharedNode
 
@@ -57,7 +57,7 @@ sealed interface SemaType {
      * 与 arith 组合在 resolveType 校验（整数 {8,16,32,64}，浮点 {32,64}）。
      */
     data class Bits(
-        val width: kotlin.Int,
+        val width: Int,
         /** 按位二进制运算（& | ^ ~）。 */
         val bitwise: Boolean,
         /** 移位运算（<< >>，LLVM 语义：同宽操作数，移位量超界 poison）。 */
@@ -65,6 +65,7 @@ sealed interface SemaType {
         /** 算术及数值比较；==/!= 不属于此（任何类型永远可判等，浮点走 oeq）。 */
         val arith: NumArith,
     ) : SemaType
+
     data object Bool : SemaType
     data object Char : SemaType
     data object Unit : SemaType
@@ -73,6 +74,7 @@ sealed interface SemaType {
     /** 元素平铺的托管数组（rt type_id 2，RT_BLOB）；第一版元素为标量。 */
     data class Array(val elem: SemaType) : SemaType
     data object Str : SemaType
+
     /** 静态字符串：NUL 结尾的只读字节，零分配、无所有权；见 docs/enum-table.md。 */
     data object Name : SemaType
     data class Mark(val name: String) : SemaType

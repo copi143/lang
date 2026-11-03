@@ -83,7 +83,6 @@ class TypeTest : LumosTest() {
     }
 
 
-
     @Test
     fun charNegationIsRejected() {
         assertDiagnostic("act main -> i32 { print(-'a) }", "该类型不能取负")
