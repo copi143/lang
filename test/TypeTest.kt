@@ -94,7 +94,7 @@ class TypeTest : LumosTest() {
     fun malformedNumericTypeNameIsNamedDiagnostic() {
         // 旧词法会把 i32x 撕成 INT_TYPE + NAME,产生意外的语法错误;现在点名诊断。
         assertDiagnostic(
-            "act main -> i32 { val x: i32x = 1 return 0 }",
+            "act main -> i32 { val x: i32x = 1; return 0 }",
             "i32x",
         )
     }

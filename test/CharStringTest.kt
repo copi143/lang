@@ -224,12 +224,12 @@ class CharStringTest : LumosTest() {
     @Test
     fun charLiteralCodeRejectsNonScalar() {
         val upper = """
-            act main -> i32 { print(codepoint(\'110000)) return 0 }
+            act main -> i32 { print(codepoint(\'110000)) ; return 0 }
         """.trimIndent()
         assertDiagnostic(upper, "超出 Unicode 上限")
 
         val surrogate = """
-            act main -> i32 { print(codepoint(\'D800)) return 0 }
+            act main -> i32 { print(codepoint(\'D800)) ; return 0 }
         """.trimIndent()
         assertDiagnostic(surrogate, "代理区")
     }

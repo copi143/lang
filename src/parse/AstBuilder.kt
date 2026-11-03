@@ -108,7 +108,12 @@ class AstBuilder {
     }
 
     private fun enumTableDecl(ctx: LumosParser.EnumTableDeclContext): Decl {
-        val header = ctx.tableHeader()
+        val header = ctx.tableHeader().firstOrNull() ?: run {
+            return UnsupportedDecl(ctx.NAME().text, "enum 缺少表头", span(ctx))
+        }
+        if (ctx.tableHeader().size > 1) {
+            return UnsupportedDecl(ctx.NAME().text, "enum 只能有一个表头", span(ctx.tableHeader()[1]))
+        }
         if (header.nameHeaderCol().NAME().text != "name") {
             return UnsupportedDecl(ctx.NAME().text, "表头第一列必须是 name: enum", span(ctx))
         }

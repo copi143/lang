@@ -31,7 +31,7 @@ class ResultTest : LumosTest() {
                 """
                 $header
                 fun take(r: Result<i32, Err>) -> i32 { return r or 0 }
-                act main() -> i32 { $body return 0 }
+                act main() -> i32 { $body; return 0 }
                 """ to "必须立即使用 or 或 wrap"
             )
         }
@@ -61,7 +61,7 @@ class ResultTest : LumosTest() {
             "fun g(r: i32 or Err) {}",
             "struct Box { r: i32 or Err }",
             "fun g() -> Result<i32 or Err, Err> { return 1 }",
-            "act main() -> i32 { val r: i32 or Err = wrap f(1) return 0 }",
+            "act main() -> i32 { val r: i32 or Err = wrap f(1); return 0 }",
         )) rejects("$header $decl", "只能用于函数返回位置")
         rejects("$header fun g(r: Result<i32>) {}", "必须有两个类型参数")
     }
@@ -69,19 +69,19 @@ class ResultTest : LumosTest() {
     @Test
     fun functionValuesPreserveImmediateContract() {
         rejects(
-            "$header act main() -> i32 { val p = f val r = p(1) return 0 }",
+            "$header act main() -> i32 { val p = f; val r = p(1); return 0 }",
             "必须立即使用 or 或 wrap",
         )
         checkResult(
-            "$header act main() -> i32 { val p = f print(p(1) or -1) print(p(-1) or -1) return 0 }",
+            "$header act main() -> i32 { val p = f; print(p(1) or -1); print(p(-1) or -1); return 0 }",
             "1\n-1\n",
         )
     }
 
     @Test
     fun storedResultsAreNotSilentlyDiscarded() {
-        rejects("$header act main() -> i32 { val r = wrap f(1) return 0 }", "未使用的 Result")
-        rejects("$header act main() -> i32 { wrap f(1) return 0 }", "不能丢弃 Result")
+        rejects("$header act main() -> i32 { val r = wrap f(1); return 0 }", "未使用的 Result")
+        rejects("$header act main() -> i32 { wrap f(1); return 0 }", "不能丢弃 Result")
         rejects(
             """
             $header
@@ -131,7 +131,7 @@ class ResultTest : LumosTest() {
                 if n < 0 { fail bad }
                 return n
             }
-            act fallback() -> i32 { print(90) return 8 }
+            act fallback() -> i32 { print(90) ; return 8 }
             act forward(n: i32) -> Result<i32, Err> {
                 return fetch(n) or fail
             }
@@ -164,7 +164,7 @@ class ResultTest : LumosTest() {
                 print(b or "fallback")
                 print(a or e => e)
                 print(a or "fallback")
-                val c = { val local = wrap text(1) local }
+                val c = { val local = wrap text(1) ; local }
                 print(c or "fallback")
                 return 0
             }
@@ -422,12 +422,12 @@ class ResultTest : LumosTest() {
     fun invalidConstructorsFailWithDiagnostics() {
         rejects(
             """
-            act main() -> i32 { val r = Result::ok(1) return 0 }
+            act main() -> i32 { val r = Result::ok(1) ; return 0 }
         """, "需要 Result<T, E> 上下文"
         )
         rejects(
             """
-            act main() -> i32 { val r: Result<i32, string> = Result::ok("wrong") return 0 }
+            act main() -> i32 { val r: Result<i32, string> = Result::ok("wrong") ; return 0 }
         """, "类型不匹配"
         )
         rejects(
@@ -502,15 +502,15 @@ class ResultTest : LumosTest() {
                 fun both(var a: i32, var b: i32) {}
                 fun read_write(a: i32, var b: i32) {}
                 fun write_read(var a: i32, b: i32) {}
-                fun bump(var a: i32) -> i32 { a = a + 1 return a }
-                act main() -> i32 { var x = 0 $call return 0 }
+                fun bump(var a: i32) -> i32 { a = a + 1; return a }
+                act main() -> i32 { var x = 0; $call; return 0 }
             """, "重叠读写"
             )
         }
         rejects(
             """
             fun bump(var x: i32) { x = 1 }
-            act main() -> i32 { val x = 0 bump(x) return 0 }
+            act main() -> i32 { val x = 0 ; bump(x) ; return 0 }
         """, "实参必须是可写绑定"
         )
         rejects(
@@ -518,7 +518,7 @@ class ResultTest : LumosTest() {
             fun read(a: i32, b: i32) -> i32 { return a + b }
             act main() -> i32 {
                 var x = 1
-                print(read(x, { x = 2 0 }))
+                print(read(x, { x = 2 ; 0 }))
                 return 0
             }
         """, "重叠读写"
@@ -570,7 +570,7 @@ class ResultTest : LumosTest() {
             }
             fun success(var n: i32) -> Result<i32, string> {
                 n = 7
-                if true { val n = 99 return Result::ok(n) }
+                if true { val n = 99 ; return Result::ok(n) }
                 return Result::ok(n)
             }
             act main() -> i32 {

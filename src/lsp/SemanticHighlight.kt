@@ -168,7 +168,7 @@ object SemanticHighlight {
                 }
                 else -> if (type in KEYWORDS) put(line, col, tokText.length, T_KEYWORD, 0)
             }
-            if (t.channel != LumosLexer.HIDDEN) {
+            if (t.channel != LumosLexer.HIDDEN && t.type != LumosLexer.NL) {
                 prevType = type
                 prevText = tokText
             }

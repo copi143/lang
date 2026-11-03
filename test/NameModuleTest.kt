@@ -138,7 +138,7 @@ act main -> i32 { return 0 }
 
     @Test
     fun duplicateLocalNameIsRejected() {
-        assertDiagnostic("act main -> i32 { val a = 1 val a = 2 print(a) }", "重复的名字 a")
+        assertDiagnostic("act main -> i32 { val a = 1; val a = 2;  print(a) }", "重复的名字 a")
     }
 
     @Test
@@ -149,7 +149,7 @@ act main -> i32 { return 0 }
     @Test
     fun structFieldNotFoundIsRejected() {
         assertDiagnostic(
-            "struct Point { x: i32 y: i32 }\nact main -> i32 { val a = Point { x: 1, y: 2 } print(a.z) }",
+            "struct Point { x: i32 y: i32 }\nact main -> i32 { val a = Point { x: 1, y: 2 } ; print(a.z) }",
             "Point 没有字段 z",
         )
     }

@@ -53,7 +53,7 @@ class LspTest {
     @Test
     fun syntaxErrorIsPublishedOnOpen() {
         val f = Fixture()
-        f.open("main.lm", "act main -> i32 { val x: i32x = 1 return 0 }")
+        f.open("main.lm", "act main -> i32 { val x: i32x = 1; return 0 }")
         f.flush()
         val p = f.lastFor(f.uri("main.lm"))!!
         assertEquals(1, p.diagnostics.size)
@@ -65,7 +65,7 @@ class LspTest {
     fun semaErrorPositionsConvertToUtf16() {
         val f = Fixture()
         // 😀 与错误点同行且在其之前:ANTLR 列按码点计,LSP character 按 UTF-16 码元计,二者差 1。
-        val line = "    val s: string = \"😀\" val n: i32 = s"
+        val line = "    val s: string = \"😀\"; val n: i32 = s"
         f.open("main.lm", "act main -> i32 {\n$line\n    return 0\n}")
         f.flush()
         val d = f.lastFor(f.uri("main.lm"))!!.diagnostics.single()
@@ -77,10 +77,10 @@ class LspTest {
     @Test
     fun changeFixesAndClearsDiagnostics() {
         val f = Fixture()
-        f.open("main.lm", "act main -> i32 { val x: i32 = \"s\" return 0 }")
+        f.open("main.lm", "act main -> i32 { val x: i32 = \"s\"; return 0 }")
         f.flush()
         assertTrue(f.lastFor(f.uri("main.lm"))!!.diagnostics.isNotEmpty())
-        f.change("main.lm", "act main -> i32 { val x: i32 = 1 return 0 }")
+        f.change("main.lm", "act main -> i32 { val x: i32 = 1; return 0 }")
         f.flush()
         assertEquals(0, f.lastFor(f.uri("main.lm"))!!.diagnostics.size)
     }
@@ -88,7 +88,7 @@ class LspTest {
     @Test
     fun didCloseClearsDiagnostics() {
         val f = Fixture()
-        f.open("main.lm", "act main -> i32 { val x: i32x = 1 return 0 }")
+        f.open("main.lm", "act main -> i32 { val x: i32x = 1; return 0 }")
         f.flush()
         f.server.textDocumentService.didClose(
             DidCloseTextDocumentParams(TextDocumentIdentifier(f.uri("main.lm"))),

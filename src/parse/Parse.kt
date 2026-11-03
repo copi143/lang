@@ -20,7 +20,16 @@ object Parse {
                 msg: String,
                 e: RecognitionException?,
             ) {
-                diagnostics.error(Category.Syntax, Span(line, charPositionInLine), msg, fileName)
+                diagnostics.error(
+                    Category.Syntax,
+                    Span(line, charPositionInLine),
+                    if ((offendingSymbol as? Token)?.text?.contains('\n') == true) {
+                        "表达式在换行处被中断:括号外的换行结束语句,跨行表达式请用小括号包裹"
+                    } else {
+                        msg
+                    },
+                    fileName,
+                )
             }
         }
         lexer.removeErrorListeners()

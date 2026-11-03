@@ -1,7 +1,9 @@
 package lumos
 
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import lumos.diag.CompileError
 
 /** 声明层逗号列表的布局规范化:单行禁尾逗号、多行(含收括号另起一行)必尾逗号。 */
 class LayoutTest : LumosTest() {
@@ -147,5 +149,94 @@ class LayoutTest : LumosTest() {
     @Test
     fun emptyListsAreExempt() {
         Compiler().emitLlvm("variant Err { }\n$main")
+    }
+
+    // ----- 表达式换行:括号外换行即中断,括号内任意换行 -----
+
+    @Test
+    fun expressionBreaksAtNewlineOutsideBrackets() {
+        // val c = a + 后换行:读到 a + 即不完整,点名提示用括号包裹。
+        assertDiagnostic(
+            """
+            act main -> i32 {
+                val a = 1
+                val b = 2
+                val c = a +
+                        b
+                return 0
+            }
+            """.trimIndent(),
+            "表达式在换行处被中断",
+        )
+    }
+
+    @Test
+    fun leadingOperatorOnNextLineIsRejected() {
+        // val c = a 读到 a 即完整;下一行 + b 不是合法语句。
+        assertFailsWith<CompileError> {
+            Compiler().emitLlvm(
+                """
+                act main -> i32 {
+                    val a = 1
+                    val b = 2
+                    val c = a
+                            + b
+                    return 0
+                }
+                """.trimIndent(),
+            )
+        }
+    }
+
+    @Test
+    fun parenthesizedExpressionSpansLinesFreely() {
+        Compiler().emitLlvm(
+            """
+            act main -> i32 {
+                val a = 1
+                val b = 2
+                val c = (a
+                        + b)
+                print(c)
+                return 0
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun callAndIndexArgumentsSpanLinesInsideBrackets() {
+        Compiler().emitLlvm(
+            """
+            fun add(a: i32, b: i32) -> i32 { return a + b }
+            act main -> i32 {
+                var xs = array(2)
+                xs[0] = add(1,
+                            2)
+                xs[1 +
+                     0] = 5
+                print(xs[0] + xs[1])
+                return 0
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun structLiteralFieldsSpanLines() {
+        Compiler().emitLlvm(
+            """
+            struct Point { x: i32
+                y: i32 }
+            act main -> i32 {
+                val p = Point {
+                    x: 1,
+                    y: 2,
+                }
+                print(p.x + p.y)
+                return 0
+            }
+            """.trimIndent(),
+        )
     }
 }

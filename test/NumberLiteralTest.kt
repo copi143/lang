@@ -60,7 +60,7 @@ class NumberLiteralTest : LumosTest() {
     @Test
     fun intOverflowIsDiagnostic() {
         val d = assertDiagnostic(
-            "act main -> i32 { val x = 99999999999999999999_i64 return 0 }",
+            "act main -> i32 { val x = 99999999999999999999_i64; return 0 }",
             "超出 i64",
         )
         assertEquals(Category.Unimplemented, d.category)
@@ -69,7 +69,7 @@ class NumberLiteralTest : LumosTest() {
     @Test
     fun floatOverflowIsDiagnostic() {
         assertDiagnostic(
-            "act main -> i32 { val x = " + "9".repeat(400) + ".0_f64 return 0 }",
+            "act main -> i32 { val x = " + "9".repeat(400) + ".0_f64 ; return 0 }",
             "超出 f64",
         )
     }
@@ -78,7 +78,7 @@ class NumberLiteralTest : LumosTest() {
     fun suffixedLiteralsStillCompile() {
         // 后缀拆分回归：带后缀字面量正常通过全流程（emitLlvm 成功即止，不依赖 clang）。
         Compiler().emitLlvm(
-            "fun f() -> i64 { return 42_i64 } act main -> i32 { val d = 1.5_f64 return 0 }",
+            "fun f() -> i64 { return 42_i64 } act main -> i32 { val d = 1.5_f64; return 0 }",
         )
     }
 
@@ -86,13 +86,13 @@ class NumberLiteralTest : LumosTest() {
 
     @Test
     fun plainIntPatternStillWorks() {
-        Compiler().emitLlvm("act main -> i32 { val x = match 1 { 1 => 1 _ => 0 } return x }")
+        Compiler().emitLlvm("act main -> i32 { val x = match 1 { 1 => 1 _ => 0 }; return x }")
     }
 
     @Test
     fun suffixedPatternFailsFastWithClearMessage() {
         val e = assertFailsWith<IllegalStateException> {
-            Compiler().emitLlvm("act main -> i32 { val x = match 1 { 1_i64 => 1 _ => 0 } return x }")
+            Compiler().emitLlvm("act main -> i32 { val x = match 1 { 1_i64 => 1 _ => 0 }; return x }")
         }
         assertTrue(e.message.orEmpty().contains("不支持类型后缀 _i64"))
     }
@@ -101,7 +101,7 @@ class NumberLiteralTest : LumosTest() {
     fun overflowedPatternFailsFastWithClearMessage() {
         val e = assertFailsWith<IllegalStateException> {
             Compiler().emitLlvm(
-                "act main -> i32 { val x = match 1 { 99999999999999999999 => 1 _ => 0 } return x }",
+                "act main -> i32 { val x = match 1 { 99999999999999999999 => 1 _ => 0 }; return x }",
             )
         }
         assertTrue(e.message.orEmpty().contains("超出 i64"))
@@ -139,10 +139,10 @@ class NumberLiteralTest : LumosTest() {
     @Test
     fun radixLiteralEndToEnd() {
         // 端到端：与十进制等值、类型后缀参与 Check、非法位得到诊断。
-        assertDiagnostic("act main -> i32 { val x = b'102 return 0 }", "非法二进制位")
-        assertDiagnostic("act main -> i32 { val x = h'1Z return 0 }", "非法十六进制位")
+        assertDiagnostic("act main -> i32 { val x = b'102; return 0 }", "非法二进制位")
+        assertDiagnostic("act main -> i32 { val x = h'1Z; return 0 }", "非法十六进制位")
         Compiler().emitLlvm(
-            "fun f() -> i64 { return h'FF_i64 } act main -> i32 { val m = b'1010 val p = o'644 return 0 }",
+            "fun f() -> i64 { return h'FF_i64 } act main -> i32 { val m = b'1010; val p = o'644;  return 0 }",
         )
     }
 
@@ -167,12 +167,12 @@ class NumberLiteralTest : LumosTest() {
     @Test
     fun radixPatternRejectsSuffixAndIllegalDigit() {
         val e1 = assertFailsWith<IllegalStateException> {
-            Compiler().emitLlvm("act main -> i32 { val x = match 1 { h'FF_i64 => 1 _ => 0 } return x }")
+            Compiler().emitLlvm("act main -> i32 { val x = match 1 { h'FF_i64 => 1 _ => 0 }; return x }")
         }
         assertTrue(e1.message.orEmpty().contains("不支持类型后缀 _i64"))
 
         val e2 = assertFailsWith<IllegalStateException> {
-            Compiler().emitLlvm("act main -> i32 { val x = match 1 { b'102 => 1 _ => 0 } return x }")
+            Compiler().emitLlvm("act main -> i32 { val x = match 1 { b'102 => 1 _ => 0 }; return x }")
         }
         assertTrue(e2.message.orEmpty().contains("非法二进制位"))
     }

@@ -178,13 +178,13 @@ class ArrayGenericTest : LumosTest() {
     @Test
     fun nonScalarElementStillRejected() {
         assertDiagnostic(
-            "act main -> i32 { var a: []string = array(2) return 0 }",
+            "act main -> i32 { var a: []string = array(2) ; return 0 }",
             "第一版数组元素只支持数值标量",
         )
         assertDiagnostic(
             """
             struct S { n: i32 }
-            act main -> i32 { var a: []S = array(2) return 0 }
+            act main -> i32 { var a: []S = array(2) ; return 0 }
             """.trimIndent(),
             "第一版数组元素只支持数值标量",
         )

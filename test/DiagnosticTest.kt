@@ -35,7 +35,7 @@ class DiagnosticTest : LumosTest() {
         )
         assertEquals(
             Category.Alias,
-            diagOf("act main -> i32 { val a = 1 a = 2 }", "val 绑定不可重绑定").category,
+            diagOf("act main -> i32 { val a = 1 ; a = 2 }", "val 绑定不可重绑定").category,
         )
         assertEquals(
             Category.Name,
@@ -43,7 +43,7 @@ class DiagnosticTest : LumosTest() {
         )
         assertEquals(
             Category.Char,
-            diagOf("act main -> i32 { var s = \"ab\" s[0] = 'c }", "string 不支持下标赋值").category,
+            diagOf("act main -> i32 { var s = \"ab\" ; s[0] = 'c }", "string 不支持下标赋值").category,
         )
         assertEquals(
             Category.Syntax,
@@ -54,7 +54,7 @@ class DiagnosticTest : LumosTest() {
             diagOf("fun g<T>(x: T) -> T { return x } act main -> i32 { }", "泛型第一版未实现").category,
         )
         // 错误诊断的输出格式带类别标签
-        val d = diagOf("act main -> i32 { var s = \"ab\" s[0] = 'c }", "string 不支持下标赋值")
+        val d = diagOf("act main -> i32 { var s = \"ab\" ; s[0] = 'c }", "string 不支持下标赋值")
         assertTrue(d.toString().contains(": 字符: "))
         assertEquals(Severity.Error, d.severity)
     }

@@ -284,7 +284,7 @@ class EnumTableTest : LumosTest() {
               [A, 1],
 }
 
-            act main -> i32 { print(A.tag) return 0 }
+            act main -> i32 { print(A.tag) ; return 0 }
             """.trimIndent(),
             "E 没有列 tag",
         )
@@ -299,7 +299,7 @@ class EnumTableTest : LumosTest() {
               [A, 1],
 }
 
-            act main -> i32 { val s: string = A.name return 0 }
+            act main -> i32 { val s: string = A.name ; return 0 }
             """.trimIndent(),
             "类型不匹配",
         )
@@ -314,7 +314,7 @@ class EnumTableTest : LumosTest() {
               [A, 1],
 }
 
-            act main -> i32 { print("x" + A.name) return 0 }
+            act main -> i32 { print("x" + A.name) ; return 0 }
             """.trimIndent(),
             "期望 Str，实际 Name",
         )

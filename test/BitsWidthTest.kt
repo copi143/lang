@@ -111,15 +111,15 @@ class BitsWidthTest : LumosTest() {
     @Test
     fun illegalWidthsAreRejectedByName() {
         assertDiagnostic(
-            "act main -> i32 { val x: f31 = 1.0_f31 return 0 }",
+            "act main -> i32 { val x: f31 = 1.0_f31 ; return 0 }",
             "第一版浮点宽度只支持 f32/f64：f31",
         )
         assertDiagnostic(
-            "act main -> i32 { val x: i48 = 1 return 0 }",
+            "act main -> i32 { val x: i48 = 1 ; return 0 }",
             "第一版有符号整数宽度只支持",
         )
         assertDiagnostic(
-            "act main -> i32 { val x: u256 = 1 return 0 }",
+            "act main -> i32 { val x: u256 = 1 ; return 0 }",
             "第一版无符号整数宽度只支持",
         )
     }
@@ -127,7 +127,7 @@ class BitsWidthTest : LumosTest() {
     @Test
     fun negativeOnUnsignedIsRejected() {
         assertDiagnostic(
-            "act main -> i32 { val x: u16 = -1_u16 return 0 }",
+            "act main -> i32 { val x: u16 = -1_u16 ; return 0 }",
             "该类型不能取负",
         )
     }

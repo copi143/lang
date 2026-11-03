@@ -75,6 +75,10 @@ ASan 验证：非局部 return 局部对象（borrow 透传）、非局部 fail 
 
 已知取舍（与 emit 一致）：传播路径丢弃中间帧 var 写回（含 mut）。`isObj(Fun)` 全链路已覆盖（2026-11 验证：var 别名槽、failable inout 克隆、struct fun 字段的 COW 与析构在 LSan 下零泄漏；顺带修复 `rt_clone` 对 `RT_CLOSURE` 的 memcpy 克隆共享裸 env 导致的 double-free——闭包不可变，克隆即 retain 共享）。
 
+换行敏感化（2026-11）：表达式在括号外遇换行即中断，括号内任意换行。实现取“括号深度”路线而非全量 NL 文法：词法维护 bracketDepth（`(` `[` 深度+1，`)` `]` 深度-1，`{` 不计入——词法无法区分 block 与 struct 字面量的花括号），`NL: [\r\n]+` 在深度 0 发射 token、括号内 skip——表达式文法因此完全不含 NL，括号外换行自然“接不上”（诊断点名“表达式在换行处被中断…请用小括号包裹”），括号内换行隐藏。语句位放行 NL：program/block/lambdaBody/lambdaParams/match 臂/struct 字段/variant 成员/enum 表头与行的文法加入 `nl` 交替；括号字面量改名 LPAREN/RPAREN/LBRACK/RBRACK（带深度动作）；WS 拆出 `\n`；enum 声明改为 `(tableHeader | tableRow | ',' | nl)*`（表头唯一性由构建器诊断，AstBuilder 取首个）。struct 字面量花括号内换行经文法放行（`(fieldInit | ',' | nl)*`）。存量测试的表达式断行由诊断驱动的修复脚本合并回行。修复脚本踩过三个坑(均已成防御):诊断显示列是 1 基而插入按 0 基,整体偏移 1 位;同一行多处插入必须按列降序执行,升序会让先插入的 `; ` 使后续列号失效、把分号插进移位后的词中间而雪崩(修复器熔断 + Kotlin 字符串拼接链需先合并再修);NL token 进入默认通道后,LayoutCheck 的 prevSignificant 必须同时跳过 HIDDEN 与 NL,否则 enum 尾逗号检查会把换行当"前一个 token"。
+
+语句分隔规范化（2026-11）：`;` 成为显式语句分隔符——文法放开 `block: '{' (stmt | ';')* '}'` 与 lambdaBody 同构（`';'` 记入孩子序列），规则由 LayoutCheck 裁决：`;` 前后都必须有语句或尾表达式（打头、尾随、连续分号点名"无效的分号"）；同一行相邻语句必须 `;` 分隔（`;` 或换行二选一，`val a = 1 val b = 2` 并排非法）。纯文法路线（`stmt (';' stmt)*`）被否决：尾随分号的报错会指到 `}` 而非分号本身。存量测试的单行多语句写法由编译器诊断驱动的修复脚本批量补 `;`（诊断显示列是 1 基，脚本按 0 基用曾整体偏移 1 位，已修正）。
+
 声明层列表布局规范化（2026-11）：variant 成员、enum 表头、enum 行遵守"单行禁尾逗号 / 多行必尾逗号"——多行的判定是列表区域出现任何换行（含只是开/收括号另起一行）。实现走解析后布局检查（`src/parse/LayoutCheck.kt`，parse 完成后用 token 行号裁决，诊断点名"variant 成员/enum 表头/enum 行"），文法保持换行不敏感、只放开表头尾逗号（`tableHeader` 补 `','?`）。纯 ANTLR 路线被否决：语义谓词会让报错退化成 no viable alternative、削弱全上下文预测、错误恢复时可能被跳过；换行进词法则是表达式续行规则的大改。语句"一行一条"暂缓（存量测试大量单行多语句写法，拆行波及面大）。存量示例与测试的 23 处多行列表补齐尾逗号。
 
 项目名统一 lumos（2026-11）：编译器/项目名 lumosc → lumos（rootProject、二进制、安装目录 build/install/lumos/、诊断 source 标签、usage 文本）；LSP 入口保持 lumos-lsp，与 bin/lumos 并列。

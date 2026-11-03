@@ -174,7 +174,7 @@ class LlvmSanitizerTest {
                     print(apply(f, 1))
                     val g = { y: i32 -> f(y) + 1 }
                     print(g(2))
-                    val h = { z: i32 -> val k = { w: i32 -> f(z) + w } k(3) }
+                    val h = { z: i32 -> val k = { w: i32 -> f(z) + w } ; k(3) }
                     print(h(4))
                     i = i + 1
                 }

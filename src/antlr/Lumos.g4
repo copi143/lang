@@ -2,13 +2,19 @@ grammar Lumos;
 
 @header { package lumos.parse; }
 
+@lexer::members {
+    /** 括号深度:() 与 [] 内的换行不产生 NL token(表达式可任意换行);
+     *  {} 不计入——词法无法区分 block 与 struct 字面量的花括号。 */
+    private int bracketDepth = 0;
+}
+
 /*
  * 第一版编译器实现子集：fun/act、val/var/mut、struct/variant、表 enum、数组、
  * lambda 与函数值、if/for/while/match、leave、T or E、宽整数(i8..i128/u8..u128/f32/f64)。
  * 语言语义与实现状态见 docs/language-design.md(本文件即当前语法的单一事实源)。
  */
 
-program: decl* EOF;
+program: (decl | nl)* EOF;
 
 decl
     : useDecl
@@ -35,7 +41,7 @@ actDecl: ACT NAME genericParams? paramList? (ARROW type)? block;
 
 genericParams: '<' NAME (',' NAME)* '>';
 
-paramList: '(' (param (',' param)*)? ')';
+paramList: LPAREN (param (',' param)*)? RPAREN;
 
 param
     : VAR NAME ':' type
@@ -43,47 +49,49 @@ param
     | NAME ':' type
     ;
 
-structDecl: STRUCT NAME genericParams? '{' field* '}';
+structDecl: STRUCT NAME genericParams? '{' (field | nl)* '}';
 field: NAME ':' type;
 
 // tagged union；源码关键字为 variant（原 enum），数据表形式的 enum 见 docs/enum-table.md。
 // 尾逗号的取舍由布局规则裁决(单行禁/多行必,见 LayoutCheck)。
-variantTypeDecl: VARIANT NAME genericParams? '{' (variant (',' variant)* ','?)? '}';
-variant: NAME ('(' type ')')?;
+variantTypeDecl: VARIANT NAME genericParams? '{' (variant | ',' | nl)* '}';
+variant: NAME (LPAREN type RPAREN)?;
 
 // 数据表 enum：静态关联数据表，行即 variant；见 docs/enum-table.md。
 // 尾逗号的取舍由布局规则裁决(单行禁/多行必,见 LayoutCheck)。
-enumTableDecl: ENUM NAME '{' tableHeader (',' tableRow)* ','? '}';
-tableHeader: '[' nameHeaderCol (',' tableCol)* ','? ']';
+enumTableDecl: ENUM NAME '{' (tableHeader | tableRow | ',' | nl)* '}';
+tableHeader: LBRACK nameHeaderCol (',' tableCol)* ','? RBRACK;
 nameHeaderCol: NAME ':' ENUM;
 tableCol: NAME ':' tableColType tableAttr*;
 tableColType: NAME;
 // 标注用 NAME 承载（unique / repeatable / index），避免它们成为全局关键字；取值在构建器校验。
 tableAttr: NAME;
-tableRow: '[' NAME (',' expr)* ']';
+tableRow: LBRACK NAME (',' expr)* RBRACK;
 
 type: typePrimary (OR typePrimary)?;
 
 typePrimary
     : ADDR '<' type '>'
-    | '[' ']' type
-    | '[' arraySize ']' type
-    | '[' type ']'
+    | LBRACK RBRACK type
+    | LBRACK arraySize RBRACK type
+    | LBRACK type RBRACK
     | funType
     | actType
     | NAME ('<' type (',' type)* '>')?
-    | '(' type ')'
+    | LPAREN type RPAREN
     ;
 
 funType: FUN funParamList (ARROW type)?;
 actType: ACT funParamList (ARROW type)?;
 
-funParamList: '(' (funParam (',' funParam)*)? ')';
+funParamList: LPAREN (funParam (',' funParam)*)? RPAREN;
 funParam: type;
 
 arraySize: INT | NAME;
 
-block: '{' stmt* '}';
+// ';' 只作语句分隔符;是否"有效"(后面还有语句)由 LayoutCheck 裁决并点名,
+// 文法放开是为了让错误恢复与报错定位不受损。
+block: '{' (stmt | ';' | nl)* '}';
 
 stmt
     : bindStmt
@@ -109,7 +117,7 @@ assignStmt: lvalue '=' expr;
 lvalue
     : NAME
     | lvalue '.' NAME
-    | lvalue '[' expr ']'
+    | lvalue LBRACK expr RBRACK
     | '*' unaryExpr
     ;
 
@@ -126,16 +134,16 @@ returnStmt: RETURN expr?;
 leaveStmt: LEAVE expr?;
 breakStmt: BREAK;
 
-matchExpr: MATCH expr '{' matchArm* '}';
+matchExpr: MATCH expr '{' (matchArm | nl)* '}';
 matchArm: pattern '=>' expr;
 pattern
     : resultPattern
     | INT
     | RADIX_INT
-    | NAME ('(' pattern ')')?
+    | NAME (LPAREN pattern RPAREN)?
     ;
 
-resultPattern: NAME '::' NAME '(' pattern ')';
+resultPattern: NAME '::' NAME LPAREN pattern RPAREN;
 
 expr: catchExpr;
 catchExpr: orExpr (OR catchRhs)*;
@@ -159,7 +167,7 @@ postfixExpr: primary postfixOp*;
 
 postfixOp
     : '.' NAME
-    | '[' expr ']'
+    | LBRACK expr RBRACK
     | argList
     | AS type
     ;
@@ -174,13 +182,13 @@ primary
     | RADIX_INT
     | TRUE
     | FALSE
-    | NAME ('<' type (',' type)* '>')? '{' (fieldInit (',' fieldInit)*)? '}'
+    | NAME ('<' type (',' type)* '>')? '{' (fieldInit | ',' | nl)* '}'
     | NAME
     | matchExpr
     | ifExpr
     | FAIL ({$FAIL.line == _input.LT(1).getLine()}? expr)?
-    | '(' expr ')'
-    | '(' ')'
+    | LPAREN expr RPAREN
+    | LPAREN RPAREN
     | lambdaExpr
     | block
     ;
@@ -188,14 +196,14 @@ primary
 lambdaExpr: '{' lambdaParams? ARROW lambdaBody '}'
     ;
 
-lambdaParams: lambdaParam (',' lambdaParam)*;
+lambdaParams: (lambdaParam | ',' | nl)*;
 lambdaParam: NAME ':' type;
 
-lambdaBody: stmt* expr?;
+lambdaBody: (stmt | ';' | nl)* expr? nl*;
 
 fieldInit: NAME ':' expr;
 resultConstruct: NAME '::' NAME argList;
-argList: '(' (expr (',' expr)*)? ')';
+argList: LPAREN (expr (',' expr)*)? RPAREN;
 
 USE: 'use';
 DEF: 'def';
@@ -257,7 +265,16 @@ CHAR_CODE: '\\' '\'' [0-9A-Fa-f]+;
 // 按进制的字符集合法性由 NumberLiterals.parseRadix 校验并给出点名诊断。
 RADIX_INT: [boh] '\'' [0-9a-zA-Z]+ ('_' [iuf] DIGIT+)?;
 
-WS: [ \t\r\n]+ -> channel(HIDDEN);
+// 换行:深度 0 时是语句分隔 token,括号内隐藏(表达式任意换行)。
+NL: [\r\n]+ { if (bracketDepth > 0) skip(); };
+nl: NL+;
+
+WS: [ \t]+ -> channel(HIDDEN);
+SEMI: ';';
+LPAREN: '(' { bracketDepth++; };
+RPAREN: ')' { if (bracketDepth > 0) bracketDepth--; };
+LBRACK: '[' { bracketDepth++; };
+RBRACK: ']' { if (bracketDepth > 0) bracketDepth--; };
 LINE_COMMENT: '//' ~[\r\n]* -> channel(HIDDEN);
 BLOCK_COMMENT: '/*' .*? '*/' -> channel(HIDDEN);
 
