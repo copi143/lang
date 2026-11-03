@@ -50,12 +50,22 @@ data class ActType(val params: List<TypeAst>, val ret: TypeAst?, override val sp
 
 sealed interface SemaType {
     /**
-     * 位宽 + 符号性的整数类型。I32/I64/U8 是常用宽度的伴生别名；将来开放
-     * 更宽/更窄的书写（u16、u32、i128…）时 Core 与以下层无需再改——
-     * 符号性由类型携带（扩展 ZExt / 截断 Sext 的决策不再按类型名匹配）。
+     * N 位二进制数据 + 运算能力集（源码书写 i32/u8/f64… 在 resolveType 处映射为 Bits，
+     * Core 与以下层只见能力，不再按类型名匹配运算规则）。
+     *
+     * 能力组合全部合法——不一定有对应的源码书写形态，是为将来数值类型
+     * （仅按位的 flags、仅判等类型等）预留的表示接口；书写侧的宽度白名单
+     * 与 arith 组合在 resolveType 校验（整数 {8,16,32,64}，浮点 {32,64}）。
      */
-    data class Int(val width: kotlin.Int, val signed: Boolean = true) : SemaType
-    data object F64 : SemaType
+    data class Bits(
+        val width: kotlin.Int,
+        /** 按位二进制运算（& | ^ ~）。 */
+        val bitwise: Boolean,
+        /** 移位运算（<< >>，LLVM 语义：同宽操作数，移位量超界 poison）。 */
+        val shift: Boolean,
+        /** 算术及数值比较；==/!= 不属于此（任何类型永远可判等，浮点走 oeq）。 */
+        val arith: NumArith,
+    ) : SemaType
     data object Bool : SemaType
     data object Char : SemaType
     data object Unit : SemaType
@@ -76,18 +86,22 @@ sealed interface SemaType {
     ) : SemaType
 
     companion object {
-        val I32 = Int(32)
-        val I64 = Int(64)
-        val U8 = Int(8, signed = false)
+        val I32 = Bits(32, bitwise = true, shift = true, arith = NumArith.Signed)
+        val I64 = Bits(64, true, true, NumArith.Signed)
+        val U8 = Bits(8, true, true, NumArith.Unsigned)
+        val F64 = Bits(64, bitwise = false, shift = false, arith = NumArith.Float)
     }
 }
 
-fun isNumeric(ty: SemaType) =
-    ty is SemaType.Int || ty == SemaType.F64
+/** 数值运算能力类别；None 为"仅按位/仅移位/仅判等"的将来类型预留。 */
+enum class NumArith { None, Signed, Unsigned, Float }
 
-/** 无符号整数（扩展/舍入选零扩展一侧）；char 是标量值，按非负处理。 */
+/** 数值类型（Bits;arith 能力可为 None——仅按位类型也属于数值域）。 */
+fun isNumeric(ty: SemaType): Boolean = ty is SemaType.Bits
+
+/** 无符号整数（扩展/舍入/比较/除法选零扩展一侧）；char 是标量值，按非负处理。 */
 fun isUnsignedInt(ty: SemaType): Boolean =
-    (ty as? SemaType.Int)?.signed == false || ty == SemaType.Char
+    (ty as? SemaType.Bits)?.arith == NumArith.Unsigned || ty == SemaType.Char
 
 fun promoteCompare(a: SemaType, b: SemaType): SemaType? {
     if (a == b && isNumeric(a)) return a
@@ -96,19 +110,17 @@ fun promoteCompare(a: SemaType, b: SemaType): SemaType? {
     val a2 = norm(a)
     val b2 = norm(b)
     if (!isNumeric(a2) || !isNumeric(b2)) return null
-    if (a2 == SemaType.F64 || b2 == SemaType.F64) return null
+    val ab = a2 as SemaType.Bits
+    val bb = b2 as SemaType.Bits
+    // 浮点与整数互不提升（现状：跨域比较要求先显式 cast）。
+    if (ab.arith == NumArith.Float || bb.arith == NumArith.Float) return null
     // 宽者优先;同宽混合符号时对齐到有符号一侧（零扩展后的无符号值在带符号域安全）。
-    val ai = a2 as? SemaType.Int
-    val bi = b2 as? SemaType.Int
-    if (ai != null && bi != null) {
-        return when {
-            ai.width > bi.width -> a2
-            ai.width < bi.width -> b2
-            ai.signed -> a2
-            else -> b2
-        }
+    return when {
+        ab.width > bb.width -> a2
+        ab.width < bb.width -> b2
+        ab.arith == NumArith.Signed -> a2
+        else -> b2
     }
-    return if (ai != null) a2 else b2
 }
 
 sealed interface Symbol {

@@ -54,7 +54,7 @@ enum class LowCmpPred {
 }
 
 enum class LowCastKind {
-    Trunc, ZExt, SExt, BitCast, SIToFP, UIToFP, FPToSI, FPToUI,
+    Trunc, ZExt, SExt, BitCast, SIToFP, UIToFP, FPToSI, FPToUI, FpExt, FpTrunc,
 }
 
 enum class LowVectorReduceKind { Add, Mul, Min, Max, And, Or, Xor }

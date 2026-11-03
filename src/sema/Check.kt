@@ -797,7 +797,9 @@ class Check(private val diagnostics: DiagnosticBag) {
 
             is UnaryMinus -> {
                 val t = expr(expr.inner)
-                if (t != SemaType.I32 && t != SemaType.I64 && t != SemaType.F64) {
+                // 取负要求算术能力(浮点/有符号整数;无符号取负无值语义)。
+                val ok = t is SemaType.Bits && (t.arith == NumArith.Float || t.arith == NumArith.Signed)
+                if (!ok) {
                     diagnostics.error(Category.Type, expr.span, "该类型不能取负")
                     SemaType.Error
                 } else t
@@ -969,9 +971,10 @@ class Check(private val diagnostics: DiagnosticBag) {
                 val t = expr(args[0])
                 when {
                     t is SemaType.Or -> diagnostics.error(Category.Result, args[0].span, "必须用 or 处理错误")
-                    t != SemaType.I32 && t != SemaType.I64 && t != SemaType.U8 && t != SemaType.F64 && t != SemaType.Str && t != SemaType.Char && t != SemaType.Name && t != SemaType.Error -> diagnostics.error(
-                        Category.Type, expr.args[0].span, "print 不支持该类型"
-                    )
+                    t is SemaType.Bits && t.arith == NumArith.None ->
+                        diagnostics.error(Category.Type, args[0].span, "仅按位类型没有值语义,不能 print")
+                    t !is SemaType.Bits && t != SemaType.Str && t != SemaType.Char && t != SemaType.Name && t != SemaType.Error && t != SemaType.Bool ->
+                        diagnostics.error(Category.Type, expr.args[0].span, "print 不支持该类型")
                 }
             }
             return SemaType.Unit
@@ -995,7 +998,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             if (args.size != 1) diagnostics.error(Category.Type, expr.span, "array 期望 1 个参数")
             else expect(args[0].span, SemaType.I32, expr(args[0]))
             // 期望类型是数组时按期望元素零值分配；无期望时默认 []i32（兼容既有代码）。
-            val elem = (expected as? SemaType.Array)?.elem?.takeIf { it in arrayElemScalars } ?: SemaType.I32
+            val elem = (expected as? SemaType.Array)?.elem?.takeIf(::isArrayElemScalar) ?: SemaType.I32
             return SemaType.Array(elem)
         }
         if (name == "bytes") {
@@ -1287,22 +1290,22 @@ class Check(private val diagnostics: DiagnosticBag) {
             SemaType.Fun(params, ret, Color.Act, ret is SemaType.Or)
         }
 
-        is BuiltinType -> when {
-            ast.name == "i32" -> SemaType.I32
-            ast.name == "i64" -> SemaType.I64
-            ast.name == "u8" -> SemaType.U8
-            ast.name == "f64" -> SemaType.F64
-            ast.name == "bool" -> SemaType.Bool
-            ast.name == "char" -> SemaType.Char
-            ast.name == "string" -> SemaType.Str
-            ast.name.startsWith("i") || ast.name.startsWith("u") || ast.name.startsWith("f") -> {
-                diagnostics.error(Category.Unimplemented, ast.span, "第一版只支持 i32/i64/u8/f64")
-                SemaType.Error
-            }
-
-            else -> {
-                diagnostics.error(Category.Unimplemented, ast.span, "第一版不支持 ${ast.name}")
-                SemaType.Error
+        is BuiltinType -> {
+            // 数值书写(i8/u16/f32…)按宽度白名单映射,优先于内建名。
+            bitsTypeOf(ast.name)?.let { return it }
+            when (ast.name) {
+                "bool" -> SemaType.Bool
+                "char" -> SemaType.Char
+                "string" -> SemaType.Str
+                else -> {
+                    val why = if (ast.name.firstOrNull() in setOf('i', 'u', 'f')) {
+                        numericWidthError(ast.name)
+                    } else {
+                        "第一版不支持 ${ast.name}"
+                    }
+                    diagnostics.error(Category.Unimplemented, ast.span, why)
+                    SemaType.Error
+                }
             }
         }
 
@@ -1323,11 +1326,6 @@ class Check(private val diagnostics: DiagnosticBag) {
                 }
             }
 
-            ast.name == "i32" -> SemaType.I32
-            ast.name == "i64" -> SemaType.I64
-            ast.name == "u8" -> SemaType.U8
-            ast.name == "f64" -> SemaType.F64
-            ast.name == "bool" -> SemaType.Bool
             ast.name == "char" -> SemaType.Char
             ast.name == "string" -> SemaType.Str
             ast.args.isNotEmpty() -> {
@@ -1347,8 +1345,8 @@ class Check(private val diagnostics: DiagnosticBag) {
 
         is SliceType -> {
             val inner = resolveType(ast.inner)
-            if (inner !is SemaType.Error && inner !in arrayElemScalars) {
-                diagnostics.error(Category.Unimplemented, ast.span, "第一版数组元素只支持标量（i32/i64/u8/f64/bool/char）")
+            if (inner !is SemaType.Error && !isArrayElemScalar(inner)) {
+                diagnostics.error(Category.Unimplemented, ast.span, "第一版数组元素只支持数值标量与 bool/char")
                 SemaType.Error
             } else {
                 SemaType.Array(if (inner is SemaType.Error) SemaType.I32 else inner)
@@ -1705,6 +1703,39 @@ class Check(private val diagnostics: DiagnosticBag) {
         scope[symbol.name] = symbol
     }
 
+    /** 数值类型书写 -> Bits;整数宽度 {8,16,32,64}(i/u 两系),浮点 {32,64}。 */
+    private val intWidths = setOf(8, 16, 32, 64)
+    private val intSuffixes = listOf("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64")
+
+    private fun bitsTypeOf(name: String): SemaType.Bits? {
+        if (name.length < 2 || name.drop(1).any { !it.isDigit() }) return null
+        val width = name.drop(1).toIntOrNull() ?: return null
+        val arith = when (name.first()) {
+            'i' -> NumArith.Signed
+            'u' -> NumArith.Unsigned
+            'f' -> NumArith.Float
+            else -> return null
+        }
+        val legal = if (arith == NumArith.Float) width == 32 || width == 64 else width in intWidths
+        if (!legal) return null
+        return if (arith == NumArith.Float) {
+            SemaType.Bits(width, bitwise = false, shift = false, arith = arith)
+        } else {
+            SemaType.Bits(width, bitwise = true, shift = true, arith = arith)
+        }
+    }
+
+    private fun numericWidthError(name: String): String {
+        val kind = when (name.firstOrNull()) {
+            'f' -> "浮点"
+            'i' -> "有符号整数"
+            'u' -> "无符号整数"
+            else -> "数值类型"
+        }
+        val legal = if (name.firstOrNull() == 'f') "f32/f64" else intSuffixes.joinToString("/")
+        return "第一版${kind}宽度只支持 $legal：$name"
+    }
+
     private fun lookup(name: String, span: Span): Symbol? {
         val found = lookupScoped(name, span) ?: return null
         return found.first
@@ -1746,20 +1777,26 @@ class Check(private val diagnostics: DiagnosticBag) {
         return l
     }
 
-    private fun intLitType(lit: IntLit): SemaType = when (lit.tag) {
-        null, "i32" -> SemaType.I32
-        "i64" -> SemaType.I64
-        "u8" -> SemaType.U8
-        else -> {
-            diagnostics.error(Category.Unimplemented, lit.span, "第一版只支持 i32/i64/u8 字面量")
-            SemaType.Error
+    private fun intLitType(lit: IntLit): SemaType {
+        val t = lit.tag ?: return SemaType.I32
+        val bits = bitsTypeOf(t)
+        if (bits == null || bits.arith == NumArith.Float) {
+            diagnostics.error(
+                Category.Unimplemented, lit.span,
+                "整数字面量后缀第一版支持 ${intSuffixes.joinToString("/")}",
+            )
+            return SemaType.Error
         }
+        return bits
     }
 
-    private fun floatLitType(lit: FloatLit): SemaType = when (lit.tag) {
-        null, "f64" -> SemaType.F64
-        else -> {
-            diagnostics.error(Category.Unimplemented, lit.span, "第一版只支持 f64 字面量")
+    private fun floatLitType(lit: FloatLit): SemaType {
+        val t = lit.tag ?: return SemaType.F64
+        val bits = bitsTypeOf(t)
+        return if (bits != null && bits.arith == NumArith.Float) {
+            bits
+        } else {
+            diagnostics.error(Category.Unimplemented, lit.span, "浮点字面量后缀第一版支持 f64/f32")
             SemaType.Error
         }
     }

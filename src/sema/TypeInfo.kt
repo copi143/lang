@@ -5,10 +5,8 @@ import lang.ast.standard.*
 
 internal val scalarTypeNames = setOf("i32", "i64", "u8", "f64", "bool", "char", "name")
 
-/** 数组第一版允许的元素类型（name 是静态指针、string/struct 是对象，均不在内）。 */
-internal val arrayElemScalars = setOf<SemaType>(
-    SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64, SemaType.Bool, SemaType.Char,
-)
+/** 数组第一版允许的元素类型检查：任意数值(Bits)与 bool/char;name 是静态指针、string/struct 是对象，均不在内。 */
+internal fun isArrayElemScalar(ty: SemaType): Boolean = ty is SemaType.Bits || ty == SemaType.Bool || ty == SemaType.Char
 
 internal fun isObjAst(ast: TypeAst?, marks: Set<String>): Boolean = when (ast) {
     null -> false

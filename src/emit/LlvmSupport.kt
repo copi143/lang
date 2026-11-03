@@ -60,8 +60,10 @@ class LlvmModule(moduleName: String) : AutoCloseable {
 
     val i1: Long
     val i8: Long
+    val i16: Long
     val i32: Long
     val i64: Long
+    val f32: Long
     val f64: Long
     val ptr: Long
     val void: Long
@@ -74,8 +76,10 @@ class LlvmModule(moduleName: String) : AutoCloseable {
         allocaBuilder = LLVMCore.LLVMCreateBuilderInContext(context)
         i1 = LLVMCore.LLVMInt1TypeInContext(context)
         i8 = LLVMCore.LLVMInt8TypeInContext(context)
+        i16 = LLVMCore.LLVMInt16TypeInContext(context)
         i32 = LLVMCore.LLVMInt32TypeInContext(context)
         i64 = LLVMCore.LLVMInt64TypeInContext(context)
+        f32 = LLVMCore.LLVMFloatTypeInContext(context)
         f64 = LLVMCore.LLVMDoubleTypeInContext(context)
         ptr = LLVMCore.LLVMPointerTypeInContext(context, 0)
         void = LLVMCore.LLVMVoidTypeInContext(context)
@@ -272,6 +276,8 @@ class LlvmModule(moduleName: String) : AutoCloseable {
     fun uiToFp(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildUIToFP(builder, value, to, name)
     fun fpToSi(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildFPToSI(builder, value, to, name)
     fun fpToUi(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildFPToUI(builder, value, to, name)
+    fun fpExt(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildFPExt(builder, value, to, name)
+    fun fpTrunc(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildFPTrunc(builder, value, to, name)
 
     fun extractValue(aggregate: Long, index: Int, name: String = "") =
         LLVMCore.LLVMBuildExtractValue(builder, aggregate, index, name)
@@ -281,7 +287,9 @@ class LlvmModule(moduleName: String) : AutoCloseable {
 
     fun constInt(type: Long, value: Long): Long = LLVMCore.LLVMConstInt(type, value, false)
     fun constReal(value: Double): Long = LLVMCore.LLVMConstReal(f64, value)
+    fun constReal(type: Long, value: Double): Long = LLVMCore.LLVMConstReal(type, value)
     fun constNull(type: Long): Long = LLVMCore.LLVMConstNull(type)
+    fun intType(width: Int): Long = LLVMCore.LLVMIntTypeInContext(context, width)
     fun constTrue(): Long = constInt(i32, 1)
     fun constFalse(): Long = constInt(i32, 0)
 

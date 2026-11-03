@@ -8,6 +8,7 @@ package lang.low
 
 import lang.ast.low.*
 import lang.ast.SemaType
+import lang.ast.NumArith
 import lang.ast.core.*
 import lang.ast.core.CoreCallExpr
 
@@ -17,14 +18,20 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
         "print" -> {
             val arg = args.single()
             val lowered = lowerExpr(arg)
-            // 无符号窄整实参零扩展到 i32(rt_print_i32 的 ABI)。
+            // 窄整实参按符号性扩展到 i32、f32 经 FpExt 到 f64(rt print 的 ABI)。
             val argTy = arg.type
-            val value = if (argTy is SemaType.Int && argTy.width < 32 && lowered.value is LowValue) {
-                val wide = builder.temp(LowI32)
-                builder.emit(LowCast(wide, lowered.value, LowI32, LowCastKind.ZExt))
-                wide
-            } else {
-                lowered.value
+            var value = lowered.value
+            if (argTy is SemaType.Bits && lowered.value is LowValue) {
+                if (argTy.arith != NumArith.Float && argTy.width < 32) {
+                    val wide = builder.temp(LowI32)
+                    val kind = if (argTy.arith == NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
+                    builder.emit(LowCast(wide, lowered.value, LowI32, kind))
+                    value = wide
+                } else if (argTy.arith == NumArith.Float && argTy.width == 32) {
+                    val wide = builder.temp(LowF64)
+                    builder.emit(LowCast(wide, lowered.value, LowF64, LowCastKind.FpExt))
+                    value = wide
+                }
             }
             callRt(null, printTarget(arg.type), listOf(value))
             if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
@@ -119,14 +126,15 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
 }
 
 
-internal fun CoreToLow.FunctionLowering.printTarget(ty: SemaType): String = when (ty) {
-    SemaType.I32, SemaType.U8 -> "rt_print_i32"
-    SemaType.I64 -> "rt_print_i64"
-    SemaType.F64 -> "rt_print_f64"
-    SemaType.Bool -> "rt_print_bool"
-    SemaType.Char -> "rt_print_char"
-    SemaType.Str -> "rt_print_str"
-    SemaType.Name -> "rt_print_cstr"
+internal fun CoreToLow.FunctionLowering.printTarget(ty: SemaType): String = when {
+    // 窄整已在实参侧提升;64 位(含 u64,超 i63 的打印精度是已知边界)走 i64 通道。
+    ty is SemaType.Bits && ty.arith != NumArith.Float && ty.width <= 32 -> "rt_print_i32"
+    ty is SemaType.Bits && ty.arith != NumArith.Float -> "rt_print_i64"
+    ty is SemaType.Bits -> "rt_print_f64"
+    ty == SemaType.Bool -> "rt_print_bool"
+    ty == SemaType.Char -> "rt_print_char"
+    ty == SemaType.Str -> "rt_print_str"
+    ty == SemaType.Name -> "rt_print_cstr"
     else -> error("CoreToLow: print 不支持 ${ty}")
 }
 

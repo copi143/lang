@@ -43,10 +43,19 @@ class LowToLlvm(private val module: LowModule) {
         LowI8 -> m.i8
         LowI32 -> m.i32
         LowI64 -> m.i64
-        is LowType.Int -> m.i64 // 任意宽度暂按 i64 容纳（CoreToLow 只产生上述宽度）
-        LowF32 -> m.f64   // f32 暂无独立标量，回落 f64
+        // 任意位宽精确映射(LLVM 原生支持 iN;书写白名单外的宽度经 Bits 预留接口可达)。
+        is LowType.Int -> when (t.width) {
+            1 -> m.i1
+            8 -> m.i8
+            16 -> m.i16
+            32 -> m.i32
+            64 -> m.i64
+            else -> m.intType(t.width)
+        }
+        LowF32 -> m.f32
         LowF64 -> m.f64
-        is LowType.Float -> m.f64
+        // 其他宽度(f16…)将来开放时需在此接入。
+        is LowType.Float -> if (t.width == 32) m.f32 else m.f64
         is LowType.Ptr -> m.ptr // opaque；pointee 仅用于校验
         is LowType.Result -> m.structType(listOf(m.i32, lowType(t.ok), lowType(t.err)))
         is LowType.Func -> m.typeFunction(t.ret?.let { lowType(it) } ?: m.void, t.params.map { lowType(it) })
@@ -134,7 +143,8 @@ class LowToLlvm(private val module: LowModule) {
             is LowTemp -> temps[v.id] ?: error("LowToLlvm: ${fn.name}@$currentLabel 使用了未定义的 temp %${v.id}")
             is LowParamRef -> m.param(llvmFn, v.index)
             is LowConstInt -> m.constInt(lowType(v.type), v.value)
-            is LowConstFloat -> m.constReal(v.value)
+            is LowConstFloat ->
+                if (lowType(v.type) == m.f64) m.constReal(v.value) else m.constReal(lowType(v.type), v.value)
             is LowConstNull -> m.constNull(lowType(v.type))
             is LowConstString -> error("LowToLlvm: 字符串常量只出现在全局初始化")
             is LowGlobalRef -> globalValues[v.name] ?: error("LowToLlvm: 未知全局 ${v.name}")
@@ -177,9 +187,10 @@ class LowToLlvm(private val module: LowModule) {
                 is LowBin -> temps[inst.result.id] = intBin(inst)
 
                 is LowCmp -> {
-                    val lt = lowType(typeOf(inst.left))
-                    val pred = cmpPred(inst.pred, isFloat = lt == m.f64)
-                    temps[inst.result.id] = if (lt == m.f64) m.fcmp(pred, value(inst.left), value(inst.right), "cmp")
+                    // 浮点操作数走 fcmp,整数走 icmp(按 LowType 分派,句柄只作转换)。
+                    val lt = typeOf(inst.left)
+                    val pred = cmpPred(inst.pred, isFloat = lt is LowType.Float)
+                    temps[inst.result.id] = if (lt is LowType.Float) m.fcmp(pred, value(inst.left), value(inst.right), "cmp")
                     else m.icmp(pred, value(inst.left), value(inst.right), "cmp")
                 }
 
@@ -195,6 +206,8 @@ class LowToLlvm(private val module: LowModule) {
                         LowCastKind.UIToFP -> m.uiToFp(from, to, "cast")
                         LowCastKind.FPToSI -> m.fpToSi(from, to, "cast")
                         LowCastKind.FPToUI -> m.fpToUi(from, to, "cast")
+                        LowCastKind.FpExt -> m.fpExt(from, to, "cast")
+                        LowCastKind.FpTrunc -> m.fpTrunc(from, to, "cast")
                     }
                     temps[inst.result.id] = v
                 }
@@ -263,7 +276,7 @@ class LowToLlvm(private val module: LowModule) {
             val l = value(inst.left)
             val r = value(inst.right)
             // 浮点操作数走浮点指令族（LowBinOp 不区分，按类型分派）。
-            val isFloat = lowType(typeOf(inst.left)) == m.f64
+            val isFloat = typeOf(inst.left) is LowType.Float
             if (isFloat) {
                 return when (inst.op) {
                     LowBinOp.Add -> m.fAdd(l, r, "bin")

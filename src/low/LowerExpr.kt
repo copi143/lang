@@ -338,7 +338,7 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
             BinOp.Mul -> LowBinOp.Mul
             // 除法按操作数符号性:无符号整型(如 u8)必须 UDiv,否则按补码解释出错误商。
             BinOp.Div ->
-                if (isUnsignedInt(expr.type) && expr.type !is SemaType.F64) LowBinOp.UDiv else LowBinOp.SDiv
+                if (isUnsignedInt(expr.type)) LowBinOp.UDiv else LowBinOp.SDiv
         }
         val result = builder.temp(type)
         builder.emit(LowBin(result, op, lowerExpr(expr.left).value, lowerExpr(expr.right).value))
@@ -437,6 +437,9 @@ internal fun CoreToLow.FunctionLowering.convertNumeric(
 
         fromTy is LowType.Int && toTy is LowType.Float ->
             if (isUnsignedInt(from)) LowCastKind.UIToFP else LowCastKind.SIToFP
+
+        fromTy is LowType.Float && toTy is LowType.Float ->
+            if (fromTy.width < toTy.width) LowCastKind.FpExt else LowCastKind.FpTrunc
 
         else -> error("CoreToLow: 不支持的比较提升 $from -> $to")
     }
@@ -628,7 +631,7 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
 }
 
 
-/** 数值转换；同宽同型直接透传。u8 无符号，其余整数有符号。 */
+/** 数值转换；同宽同型直接透传,扩展/舍入按类型的 arith 能力分派。 */
 internal fun CoreToLow.FunctionLowering.lowerCast(expr: CoreCastExpr): LV {
     val inner = lowerExpr(expr.inner)
     val from = ctx.lowTypeOf(expr.inner.type)
@@ -644,6 +647,9 @@ internal fun CoreToLow.FunctionLowering.lowerCast(expr: CoreCastExpr): LV {
         from is LowType.Int && to is LowType.Float -> if (isUnsignedInt(expr.inner.type)) LowCastKind.UIToFP else LowCastKind.SIToFP
 
         from is LowType.Float && to is LowType.Int -> if (isUnsignedInt(expr.type)) LowCastKind.FPToUI else LowCastKind.FPToSI
+
+        from is LowType.Float && to is LowType.Float ->
+            if (from.width < to.width) LowCastKind.FpExt else LowCastKind.FpTrunc
 
         else -> error("CoreToLow: 不支持的转换 ${expr.inner.type} -> ${expr.type}")
     }
