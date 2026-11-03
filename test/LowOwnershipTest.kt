@@ -179,9 +179,9 @@ class LowOwnershipTest {
         // b = a 值语义拷贝（retain），变异点 COW 并写回绑定槽。
         assertEquals(1, retains(f).size)
         val cow = insts.filterIsInstance<LowCow>().single()
-        assertTrue(insts.indexOf(cow) < insts.indexOfFirst { it is LowCall && (it.callee as? LowFuncRef)?.name == "rt_i32_put" })
+        assertTrue(insts.indexOf(cow) < insts.indexOfFirst { it is LowCall && (it.callee as? LowFuncRef)?.name == "rt_array_slot" })
         assertTrue(
-            "rt_i32_put" in insts.filterIsInstance<LowCall>().map { (it.callee as LowFuncRef).name })
+            "rt_array_slot" in insts.filterIsInstance<LowCall>().map { (it.callee as LowFuncRef).name })
     }
 
     @Test

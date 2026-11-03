@@ -61,7 +61,11 @@ class LowerFor(program: CoreProgram) : CoreRewrite(program) {
         }
 
         val xsType = stmt.start.type
-        val elemTy = if (xsType == SemaType.Str) SemaType.Char else SemaType.I32
+        val elemTy = when (xsType) {
+            SemaType.Str -> SemaType.Char
+            is SemaType.Array -> xsType.elem
+            else -> SemaType.I32
+        }
         val xs = freshName("__for_xs")
         val n = freshName("__for_n")
         val idx = freshName("__for_i")

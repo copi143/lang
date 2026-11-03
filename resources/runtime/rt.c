@@ -180,6 +180,37 @@ Obj *rt_new_i32_array(int32_t n) {
     return rt_new_record(2, n);
 }
 
+/* ---- 泛化数组：元素为平铺标量（1/2/4/8 字节），type_id 仍是 2 ---- */
+
+Obj *rt_new_array(int32_t n, int32_t elem_size) {
+    if (n < 0) die("negative array");
+    if (elem_size != 1 && elem_size != 2 && elem_size != 4 && elem_size != 8) {
+        die("bad elem size");
+    }
+    return rt_alloc(2, n * elem_size, RT_BLOB);
+}
+
+int32_t rt_len_es(Obj *o, int32_t elem_size) {
+    if (!o) die("null obj");
+    if (elem_size <= 0) die("bad elem size");
+    return o->payload_size / elem_size;
+}
+
+/* 边界检查后返回第 i 个元素的地址；值的类型化 load/store 由编译器生成。 */
+void *rt_array_slot(Obj *o, int32_t i, int32_t elem_size) {
+    if (!o) die("null obj");
+    int32_t n = rt_len_es(o, elem_size);
+    if (i < 0 || i >= n) die("index out of bounds");
+    return o->payload + (size_t)i * (size_t)elem_size;
+}
+
+/* 平铺字节相等（memcmp）；对任意标量元素数组成立。 */
+int32_t rt_array_eq(Obj *a, Obj *b) {
+    if (!a || !b) return a == b;
+    if (a->payload_size != b->payload_size) return 0;
+    return memcmp(a->payload, b->payload, (size_t)a->payload_size) == 0;
+}
+
 int32_t rt_len(Obj *o) {
     if (!o) die("null obj");
     return o->payload_size / (int32_t)sizeof(int32_t);

@@ -12,7 +12,7 @@ import lang.ast.core.*
 import lang.ast.core.CoreCallExpr
 
 /** 内建下降：按实参类型分派到运行时函数；`rt_*` 的声明由 LowToLlvm 负责。 */
-internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<CoreExpr>): LV {
+internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<CoreExpr>, call: CoreCallExpr): LV {
     when (name) {
         "print" -> {
             val arg = args.single()
@@ -33,20 +33,26 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
         "len" -> {
             val arg = args.single()
             val lowered = lowerExpr(arg)
-            // string 的 len 是标量数（线性扫描），数组是元素个数。
-            val fn = if (arg.type == SemaType.Str) "rt_str_len" else "rt_len"
+            // string 的 len 是标量数（线性扫描），数组是元素个数（按元素尺寸换算）。
             val result = builder.temp(LowI32)
-            builder.emit(
-                LowCall(result, LowFuncRef(fn, LowType.Func(listOf(LowType.Ptr(null)), LowI32)), listOf(lowered.value)),
-            )
+            if (arg.type == SemaType.Str) {
+                builder.emit(
+                    LowCall(result, LowFuncRef("rt_str_len", LowType.Func(listOf(LowType.Ptr(null)), LowI32)), listOf(lowered.value)),
+                )
+            } else {
+                callRt(result, "rt_len_es", listOf(lowered.value, LowConstInt(ctx.arrayElemBytes((arg.type as SemaType.Array).elem).toLong(), LowI32)))
+            }
             if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
             return LV(result, false)
         }
 
         "array" -> {
             val lowered = lowerExpr(args.single())
-            val result = builder.temp(LowType.Ptr(LowI32))
-            callRt(result, "rt_new_i32_array", listOf(lowered.value))
+            // 元素类型经期望推断记在调用类型上（无期望时为 []i32）。
+            val elem = (call.type as? SemaType.Array)?.elem ?: SemaType.I32
+            val elemTy = ctx.lowTypeOf(elem)
+            val result = builder.temp(LowType.Ptr(elemTy))
+            callRt(result, "rt_new_array", listOf(lowered.value, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
             if (lowered.owned) release(lowered.value, ctx.lowTypeOf(args.single().type))
             return LV(result, true)
         }
@@ -90,7 +96,7 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
                     listOf(a.value),
                 )
 
-                SemaType.ArrayI32 -> callRt(
+                SemaType.Array(SemaType.I32) -> callRt(
                     result, "rt_str_from_bytes",
                     listOf(a.value),
                 )

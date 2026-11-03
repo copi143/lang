@@ -44,18 +44,18 @@ class CoreToLow {
     internal val rtSigs: Map<String, LowType.Func> = mapOf(
         "rt_new_record" to LowType.Func(listOf(LowI32, LowI32), LowType.Ptr(null)),
         "rt_new_mixed" to LowType.Func(listOf(LowI32, LowI32, LowI32), LowType.Ptr(null)),
-        "rt_new_i32_array" to LowType.Func(listOf(LowI32), LowType.Ptr(LowI32)),
+        "rt_new_array" to LowType.Func(listOf(LowI32, LowI32), LowType.Ptr(null)),
+        "rt_len_es" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
+        "rt_array_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), LowType.Ptr(null)),
+        "rt_array_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
         "rt_set_slot_obj" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowType.Ptr(null)), null),
         "rt_set_slot_i32" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), null),
         "rt_set_i32_field" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), null),
-        "rt_i32_put" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), null),
         "rt_slot_obj" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
         "rt_slot_i32" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
         "rt_i32_field" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
         "rt_cow_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
-        "rt_i32_at" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
         "rt_str_at" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
-        "rt_i32_array_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
         "rt_cstr_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
         "rt_cstr_eq_str" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
         "rt_str_cat" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowType.Ptr(null)),
@@ -500,6 +500,13 @@ class CoreToLow {
     internal fun lowFieldType(ast: TypeAst): LowType =
         if (isVoidType(ast)) LowI32 else lowTypeOf(ast)
 
+    /** 数组元素存储尺寸（字节）：bool（i1）收敛为 1 字节，char 按 i32 存储。 */
+    internal fun arrayElemBytes(elem: SemaType): Int = when (val ty = lowTypeOf(elem)) {
+        is LowType.Int -> maxOf(1, ty.width / 8)
+        is LowType.Float -> ty.width / 8
+        else -> error("CoreToLow: 非标量元素 $elem")
+    }
+
     internal fun lowTypeOf(type: SemaType): LowType = when (type) {
         SemaType.I32 -> LowI32
         SemaType.I64 -> LowI64
@@ -510,7 +517,7 @@ class CoreToLow {
         SemaType.Unit -> LowI32
         SemaType.Str -> LowType.Ptr(null)
         SemaType.Name -> LowType.Ptr(null)
-        SemaType.ArrayI32 -> LowType.Ptr(LowI32)
+        is SemaType.Array -> LowType.Ptr(lowTypeOf(type.elem))
         is SemaType.Or -> LowType.Result(lowTypeOf(type.ok), lowTypeOf(type.err))
         is SemaType.Fun, is SemaType.Mark, SemaType.Error -> LowType.Ptr(null)
         // flat variant（含表 enum）是行号；boxed 表示待定案。

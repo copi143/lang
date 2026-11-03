@@ -84,6 +84,8 @@ ASan 验证：非局部 return 局部对象（borrow 透传）、非局部 fail 
 
 已知取舍（与 emit 一致）：传播路径丢弃中间帧 var 写回（含 mut）。`isObj(Fun)` 全链路已覆盖（2026-11 验证：var 别名槽、failable inout 克隆、struct fun 字段的 COW 与析构在 LSan 下零泄漏；顺带修复 `rt_clone` 对 `RT_CLOSURE` 的 memcpy 克隆共享裸 env 导致的 double-free——闭包不可变，克隆即 retain 共享）。
 
+数组泛化（2026-11）：`SemaType.Array(elem)` 参数化（原 `ArrayI32` 单例），第一版元素为标量（i32/i64/u8/f64/bool/char）。对象模型不变（rt type_id 2 的 RT_BLOB 平铺），rt.c 新增 `rt_new_array(n, elem_size)` / `rt_len_es` / `rt_array_slot`（边界检查 + 元素地址）/ `rt_array_eq`（memcmp，对任意平铺标量成立）；下标读写从类型化的 `rt_i32_at` / `rt_i32_put` 改为 `rt_array_slot` 定址 + 编译器生成的类型化 load/store（f64 等宽度自然正确）。`array(n)` 经期望类型推断元素（无期望默认 `[]i32` 兼容既有代码），for-in / len / == / struct 字段同步泛化；旧 i32 函数族仅剩 rt.c 内部消费者（`rt_str_from_bytes` 等）。
+
 函数值调用补全（2026-11）：lambda 字面量直接调用（`{ x: i32 -> x + k }(5)`，含 `f(1)(2)` 链式）与函数值字段调用（`b.f(3)`：UFCS 全局函数优先，未命中时读字段闭包间接调用）在 Check 放行——lowering 的函数值调用路径（`lowerExpr(callee)` 拆包 `rt_closure_fn`/`rt_closure_env` 后 `LowCallIndirect`）与 ANF 的 callee 原子化本就支持任意 callee 形态，两处拦截只在 Check。带非局部退出的 lambda 字面量直接调用仍被“不安全位置”检查拦截（callee 位 `safePosition=false`）。
 
 正确性加固（2026-11）：`rt_clone` 对 `RT_CLOSURE` 改为 retain 共享（memcpy 克隆曾使两个闭包共享裸 env，任一 free 连带 free env，闭包作 failable var 参数即 double-free——ASan 定位，回归测试 `closureOwnershipIsCleanUnderAsan`）；表列访问 `LowSwitch` default 增加写零值防御块（行号不匹配不再读未初始化槽）；`Builder.finish` 区分 Unit（隐式 return 是合法自然结束）与非 Unit（断言失败，消灭静默补 unreachable）；struct 函数值字段调用给出定向 Unimplemented 诊断（此前误报“未定义的名字”）。

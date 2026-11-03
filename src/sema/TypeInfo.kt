@@ -5,6 +5,11 @@ import lang.ast.standard.*
 
 internal val scalarTypeNames = setOf("i32", "i64", "u8", "f64", "bool", "char", "name")
 
+/** 数组第一版允许的元素类型（name 是静态指针、string/struct 是对象，均不在内）。 */
+internal val arrayElemScalars = setOf<SemaType>(
+    SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64, SemaType.Bool, SemaType.Char,
+)
+
 internal fun isObjAst(ast: TypeAst?, marks: Set<String>): Boolean = when (ast) {
     null -> false
     is ParenType -> isObjAst(ast.inner, marks)
@@ -17,7 +22,7 @@ internal fun isObjAst(ast: TypeAst?, marks: Set<String>): Boolean = when (ast) {
 }
 
 internal fun isObjType(ty: SemaType): Boolean =
-    ty is SemaType.Struct || ty is SemaType.Variant || ty is SemaType.Fun || ty == SemaType.ArrayI32 || ty == SemaType.Str
+    ty is SemaType.Struct || ty is SemaType.Variant || ty is SemaType.Fun || ty is SemaType.Array || ty == SemaType.Str
 
 internal fun unwrapTypeAst(ast: TypeAst?): TypeAst? = when (ast) {
     is ParenType -> unwrapTypeAst(ast.inner)
@@ -44,5 +49,5 @@ internal fun resultPartsSema(ty: SemaType?): Pair<SemaType, SemaType>? = when (t
 
 /** SemaType 版的对象类型判定（与 isObjAst 同语义）。 */
 internal fun isObjSema(ty: SemaType): Boolean =
-    ty is SemaType.Struct || ty is SemaType.Variant || ty is SemaType.Fun ||
-        ty == SemaType.ArrayI32 || ty == SemaType.Str
+    ty is SemaType.Struct || ty is SemaType.Variant || ty is SemaType.Fun || ty is SemaType.Array ||
+        ty == SemaType.Str

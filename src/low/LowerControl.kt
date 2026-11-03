@@ -81,14 +81,15 @@ internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
                 }
 
                 is CoreIndexLValue -> {
-                    // 数组元素写：变异点，先按需 COW。
+                    // 数组元素写：变异点，先按需 COW；rt_array_slot 定址后类型化 store。
                     val arr = mutationBase(t.receiver, stmt)
                     val idx = lowerExpr(t.index).value
+                    val elem = arrayElemSemaOf(t.receiver)
+                    val elemTy = ctx.lowTypeOf(elem)
+                    val slot = builder.temp(LowType.Ptr(elemTy))
+                    callRt(slot, "rt_array_slot", listOf(arr, idx, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
                     val v = lowerExpr(stmt.value).value
-                    callRt(
-                        null, "rt_i32_put",
-                        listOf(arr, idx, v),
-                    )
+                    builder.emit(LowStore(slot, v))
                 }
 
                 is CoreFieldLValue -> {
@@ -270,13 +271,21 @@ internal fun CoreToLow.FunctionLowering.structNameOf(lvalue: CoreLValue): String
 
 internal fun CoreToLow.FunctionLowering.elemTypeOf(receiver: CoreLValue): LowType = when (receiver) {
     is CoreNameLValue -> {
-        val type = receiver.symbol?.type
-        if (type == SemaType.ArrayI32) LowI32
-        else error("CoreToLow: 暂不支持该下标接收者")
+        val type = receiver.symbol?.type as? SemaType.Array
+            ?: error("CoreToLow: 暂不支持该下标接收者")
+        ctx.lowTypeOf(type.elem)
     }
 
     else -> error("CoreToLow: 暂不支持该下标接收者")
 }
+
+/** 下标写的元素类型：绑定或字段链（xs.buf[i] = v 的 buf 字段）上的数组元素。 */
+internal fun CoreToLow.FunctionLowering.arrayElemSemaOf(receiver: CoreLValue): SemaType =
+    when (receiver) {
+        is CoreNameLValue -> receiver.symbol?.type as? SemaType.Array
+        is CoreFieldLValue -> fieldSemaOf(receiver.receiver, receiver.field) as? SemaType.Array
+        else -> null
+    }?.elem ?: error("CoreToLow: 下标接收者缺少数组类型（${receiver::class.simpleName}）")
 
 
 internal fun CoreToLow.FunctionLowering.lowerExit(stmt: CoreExitStmt) {

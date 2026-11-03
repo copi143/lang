@@ -110,8 +110,8 @@ class LowAstTest {
 
         val first = low.functions.single { it.name == "first" }
         val firstCalls = first.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
-        // 数组下标读取走带边界检查的 rt_i32_at。
-        assertTrue(firstCalls.any { (it.callee as? LowFuncRef)?.name == "rt_i32_at" })
+        // 数组下标读取走带边界检查的 rt_array_slot + 类型化 load。
+        assertTrue(firstCalls.any { (it.callee as? LowFuncRef)?.name == "rt_array_slot" })
     }
 
     @Test
@@ -231,10 +231,10 @@ class LowAstTest {
         val low = lowerChecked(core)
         val main = low.functions.single { it.name == "main" }
         val calls = main.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
-        // print(i32) -> rt_print_i32；array -> rt_new_i32_array；len -> rt_len；字符串 -> rt_new_str + rt_print_str。
+        // print(i32) -> rt_print_i32；array -> rt_new_array；len -> rt_len_es；字符串 -> rt_new_str + rt_print_str。
         assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_print_i32" })
-        assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_new_i32_array" })
-        assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_len" })
+        assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_new_array" })
+        assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_len_es" })
         assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_new_str" })
         assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_print_str" })
         // 字符串字节进全局。

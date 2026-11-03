@@ -22,6 +22,12 @@ class ExampleTest : LangTest() {
     }
 
     @Test
+    fun statsExample() {
+        val out = runProgram(java.io.File("examples/stats.lang").readText())
+        assertEquals("2.5\n1\na\nc\n", out)
+    }
+
+    @Test
     fun caesarExample() {
         val out = runProgram(java.io.File("examples/caesar.lang").readText())
         assertEquals("uryyb\nB\n", out)

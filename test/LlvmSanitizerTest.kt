@@ -334,6 +334,44 @@ class LlvmSanitizerTest {
         "10\n0\n11\n3\n12\n6\n13\n9\n",
     )
 
+    /** 各元素尺寸（1/4/8 字节）数组的分配、COW、struct 字段持有与释放全链路。 */
+    @Test
+    fun genericArraysOfEveryElemSizeAreCleanUnderAsan() = runs(
+        """
+        struct Row { xs: []f64 flags: []bool }
+        fun make(n: i32) -> []f64 {
+            var a: []f64 = array(n)
+            var i = 0
+            while i < n {
+                a[i] = (i as f64) / 2.0
+                i = i + 1
+            }
+            return a
+        }
+        act main -> i32 {
+            var i = 0
+            while i < 5 {
+                val a = make(4)
+                var b = a
+                b[0] = 9.5
+                print(a[0])
+                var w: []i64 = array(2)
+                w[0] = 1_i64
+                var by: []u8 = array(2)
+                by[0] = 7_u8
+                var f: []bool = array(2)
+                f[0] = true
+                var row = Row { xs: array(3), flags: array(3) }
+                row.xs[0] = 0.25
+                print(w[0] + (by[0] as i64))
+                i = i + 1
+            }
+            return 0
+        }
+        """.trimIndent(),
+        "0\n8\n".repeat(5),
+    )
+
     private fun requireSanitizerToolchain() {
         assumeTrue(commandExists("opt"), "需要 `opt` 执行 LLVM AddressSanitizer pass")
         assumeTrue(commandExists("clang"), "需要 `clang` 编译插桩后的 IR")

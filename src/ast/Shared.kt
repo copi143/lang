@@ -57,7 +57,9 @@ sealed interface SemaType {
     data object Char : SemaType
     data object Unit : SemaType
     data object Error : SemaType
-    data object ArrayI32 : SemaType
+
+    /** 元素平铺的托管数组（rt type_id 2，RT_BLOB）；第一版元素为标量。 */
+    data class Array(val elem: SemaType) : SemaType
     data object Str : SemaType
     /** 静态字符串：NUL 结尾的只读字节，零分配、无所有权；见 docs/enum-table.md。 */
     data object Name : SemaType

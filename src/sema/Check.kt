@@ -52,11 +52,11 @@ class Check(private val diagnostics: DiagnosticBag) {
         )
         functions["array"] = BuiltinSymbol(
             "array",
-            SemaType.Fun(listOf(SemaType.I32), SemaType.ArrayI32, Color.Fun),
+            SemaType.Fun(listOf(SemaType.I32), SemaType.Array(SemaType.I32), Color.Fun),
         )
         functions["len"] = BuiltinSymbol(
             "len",
-            SemaType.Fun(listOf(SemaType.ArrayI32), SemaType.I32, Color.Fun),
+            SemaType.Fun(listOf(SemaType.Array(SemaType.I32)), SemaType.I32, Color.Fun),
         )
         functions["codepoint"] = BuiltinSymbol(
             "codepoint",
@@ -68,7 +68,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         )
         functions["bytes"] = BuiltinSymbol(
             "bytes",
-            SemaType.Fun(listOf(SemaType.Str), SemaType.ArrayI32, Color.Fun),
+            SemaType.Fun(listOf(SemaType.Str), SemaType.Array(SemaType.I32), Color.Fun),
         )
         functions["str"] = BuiltinSymbol(
             "str",
@@ -531,8 +531,8 @@ class Check(private val diagnostics: DiagnosticBag) {
                     expect(stmt.end.span, SemaType.I32, expr(stmt.end))
                 } else {
                     val t = expr(stmt.start)
-                    if (t != SemaType.ArrayI32 && t != SemaType.Str) {
-                        diagnostics.error(Category.Type, stmt.start.span, "for-in 只支持 []i32 或 string")
+                    if (t !is SemaType.Array && t != SemaType.Str) {
+                        diagnostics.error(Category.Type, stmt.start.span, "for-in 只支持数组或 string")
                     }
                     push()
                     define(LocalSymbol(stmt.name, elemType(t), BindKind.Var), stmt.span)
@@ -667,7 +667,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 val fieldTy = fieldType(recv, t.field, t.span) ?: return
                 if (!writable(t.receiver)) diagnostics.error(Category.Alias, t.span, "只读副本不能写字段")
                 expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
-                if (fieldTy is SemaType.ArrayI32 || fieldTy is SemaType.Struct || fieldTy == SemaType.Str) {
+                if (fieldTy is SemaType.Array || fieldTy is SemaType.Struct || fieldTy == SemaType.Str) {
                     val kind = if (writable(t.receiver)) BindKind.Var else BindKind.Val
                     checkAlias(kind, stmt.value, stmt.value.span)
                 }
@@ -683,9 +683,9 @@ class Check(private val diagnostics: DiagnosticBag) {
                         return
                     }
 
-                    recv != SemaType.ArrayI32 -> {
+                    recv !is SemaType.Array -> {
                         expr(t.index)
-                        diagnostics.error(Category.Type, t.span, "只能对 []i32 下标赋值")
+                        diagnostics.error(Category.Type, t.span, "只能对数组下标赋值")
                         return
                     }
                 }
@@ -731,7 +731,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         is FieldLValue -> lvalueType(lv.receiver)?.let { fieldType(it, lv.field, lv.span) }
         is IndexLValue -> {
             val recv = lvalueType(lv.receiver)
-            if (recv != SemaType.ArrayI32 && recv != SemaType.Str) {
+            if (recv !is SemaType.Array && recv != SemaType.Str) {
                 diagnostics.error(Category.Type, lv.span, "只能对 []i32 或 string 取下标")
                 null
             } else {
@@ -827,13 +827,13 @@ class Check(private val diagnostics: DiagnosticBag) {
             is IndexExpr -> {
                 val recv = expr(expr.receiver)
                 expect(expr.index.span, SemaType.I32, expr(expr.index))
-                if (recv != SemaType.ArrayI32 && recv != SemaType.Str) {
-                    diagnostics.error(Category.Type, expr.span, "只能对 []i32 或 string 取下标")
+                if (recv !is SemaType.Array && recv != SemaType.Str) {
+                    diagnostics.error(Category.Type, expr.span, "只能对数组或 string 取下标")
                     SemaType.Error
                 } else elemType(recv)
             }
 
-            is CallExpr -> call(expr, allowImmediate)
+            is CallExpr -> call(expr, allowImmediate, expected)
             is NewExpr -> newExpr(expr)
             is MatchExpr -> matchExpr(expr, expected)
             is CatchExpr -> catchExpr(expr)
@@ -873,7 +873,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 else {
                     if (l != r) expect(expr.right.span, l, r)
                     when (l) {
-                        SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64, SemaType.Bool, SemaType.Char, SemaType.ArrayI32, SemaType.Str, is SemaType.Struct, is SemaType.Variant -> SemaType.Bool
+                        SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64, SemaType.Bool, SemaType.Char, is SemaType.Array, SemaType.Str, is SemaType.Struct, is SemaType.Variant -> SemaType.Bool
 
                         else -> {
                             diagnostics.error(Category.Type, expr.span, "该类型不能用 == 比较内容")
@@ -898,7 +898,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         }
     }
 
-    private fun call(expr: CallExpr, allowImmediate: Boolean): SemaType {
+    private fun call(expr: CallExpr, allowImmediate: Boolean, expected: SemaType? = null): SemaType {
         val direct = unwrapGroup(expr.callee)
         if (direct is NameExpr) {
             val sym = lookup(direct.name, direct.span) ?: run {
@@ -907,7 +907,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             }
             direct.symbol = sym
             return when (sym) {
-                is BuiltinSymbol -> builtinCall(sym.name, expr, expr.args)
+                is BuiltinSymbol -> builtinCall(sym.name, expr, expr.args, expected)
                 is VariantSymbol -> variantCall(sym, expr, expr.args)
                 is FunSymbol -> directCall(sym.name, sym, expr, expr.args, allowImmediate)
                 is LocalSymbol, is ParamSymbol -> {
@@ -934,7 +934,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 return directCall(sym.name, sym, expr, listOf(direct.receiver) + expr.args, allowImmediate)
             }
             if (sym is BuiltinSymbol) {
-                return builtinCall(sym.name, expr, listOf(direct.receiver) + expr.args)
+                return builtinCall(sym.name, expr, listOf(direct.receiver) + expr.args, expected)
             }
             if (sym != null) {
                 diagnostics.error(Category.Name, expr.span, "${direct.field} 不是函数")
@@ -961,7 +961,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         return SemaType.Error
     }
 
-    private fun builtinCall(name: String, expr: CallExpr, args: List<StandardExpr>): SemaType {
+    private fun builtinCall(name: String, expr: CallExpr, args: List<StandardExpr>, expected: SemaType? = null): SemaType {
         if (name == "print") {
             noteActEffect(expr.span, "fun 不能调用 act（print）")
             if (args.size != 1) diagnostics.error(Category.Type, expr.span, "print 期望 1 个参数")
@@ -994,19 +994,21 @@ class Check(private val diagnostics: DiagnosticBag) {
         if (name == "array") {
             if (args.size != 1) diagnostics.error(Category.Type, expr.span, "array 期望 1 个参数")
             else expect(args[0].span, SemaType.I32, expr(args[0]))
-            return SemaType.ArrayI32
+            // 期望类型是数组时按期望元素零值分配；无期望时默认 []i32（兼容既有代码）。
+            val elem = (expected as? SemaType.Array)?.elem?.takeIf { it in arrayElemScalars } ?: SemaType.I32
+            return SemaType.Array(elem)
         }
         if (name == "bytes") {
             if (args.size != 1) diagnostics.error(Category.Type, expr.span, "bytes 期望 1 个参数")
             else expect(args[0].span, SemaType.Str, expr(args[0]))
-            return SemaType.ArrayI32
+            return SemaType.Array(SemaType.I32)
         }
         if (name == "str") {
             if (args.size != 1) {
                 diagnostics.error(Category.Type, expr.span, "str 期望 1 个参数")
             } else {
                 val t = expr(args[0])
-                if (t != SemaType.Char && t != SemaType.ArrayI32 && t != SemaType.Name && t != SemaType.Error) {
+                if (t != SemaType.Char && t != SemaType.Array(SemaType.I32) && t != SemaType.Name && t != SemaType.Error) {
                     diagnostics.error(Category.Type, args[0].span, "str 只接受 char、[]i32 或 name")
                 }
             }
@@ -1016,8 +1018,8 @@ class Check(private val diagnostics: DiagnosticBag) {
             if (args.size != 1) diagnostics.error(Category.Type, expr.span, "len 期望 1 个参数")
             else {
                 val t = expr(args[0])
-                if (t != SemaType.ArrayI32 && t != SemaType.Str && t != SemaType.Error) {
-                    diagnostics.error(Category.Type, args[0].span, "len 只支持 []i32 或 string")
+                if (t !is SemaType.Array && t != SemaType.Str && t != SemaType.Error) {
+                    diagnostics.error(Category.Type, args[0].span, "len 只支持数组或 string")
                 }
             }
             return SemaType.I32
@@ -1345,10 +1347,12 @@ class Check(private val diagnostics: DiagnosticBag) {
 
         is SliceType -> {
             val inner = resolveType(ast.inner)
-            if (inner != SemaType.I32) {
-                diagnostics.error(Category.Unimplemented, ast.span, "第一版只支持 []i32")
+            if (inner !is SemaType.Error && inner !in arrayElemScalars) {
+                diagnostics.error(Category.Unimplemented, ast.span, "第一版数组元素只支持标量（i32/i64/u8/f64/bool/char）")
                 SemaType.Error
-            } else SemaType.ArrayI32
+            } else {
+                SemaType.Array(if (inner is SemaType.Error) SemaType.I32 else inner)
+            }
         }
 
         is PtrType, is ArrayType, is AddrType -> {
@@ -1625,7 +1629,7 @@ class Check(private val diagnostics: DiagnosticBag) {
     }
 
     private fun checkAlias(dst: BindKind, value: Expr, span: Span) {
-        if (value.type !is SemaType.Struct && value.type !is SemaType.Variant && value.type != SemaType.ArrayI32 && value.type != SemaType.Str) return
+        if (value.type !is SemaType.Struct && value.type !is SemaType.Variant && value.type !is SemaType.Array && value.type != SemaType.Str) return
         val src = sourceKind(value) ?: return
         if (dst == BindKind.Mut && src != BindKind.Mut) {
             diagnostics.error(Category.Alias, span, "不能把 COW 引用变成 mut")
@@ -1730,7 +1734,7 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     private fun elemType(recv: SemaType): SemaType = when (recv) {
         SemaType.Str -> SemaType.Char
-        SemaType.ArrayI32 -> SemaType.I32
+        is SemaType.Array -> recv.elem
         else -> SemaType.I32
     }
 

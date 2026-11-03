@@ -245,17 +245,28 @@ internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
 }
 
 
-/** 下标读取：数组走 rt_i32_at（边界检查），string 走 rt_str_at（标量序）。 */
+/**
+ * 下标读取：数组走 rt_array_slot（边界检查）+ 类型化 load，string 走 rt_str_at（标量序）。
+ */
 internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
     val recvTy = expr.receiver.type
-    if (recvTy != SemaType.ArrayI32 && recvTy != SemaType.Str) {
+    if (recvTy !is SemaType.Array && recvTy != SemaType.Str) {
         error("CoreToLow: 暂不支持该下标表达式")
     }
     val recv = lowerExpr(expr.receiver)
     val index = lowerExpr(expr.index).value
-    val fn = if (recvTy == SemaType.ArrayI32) "rt_i32_at" else "rt_str_at"
+    if (recvTy is SemaType.Array) {
+        val elem = recvTy.elem
+        val elemTy = ctx.lowTypeOf(elem)
+        val slot = builder.temp(LowType.Ptr(elemTy))
+        callRt(slot, "rt_array_slot", listOf(recv.value, index, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
+        val t = builder.temp(elemTy)
+        builder.emit(LowLoad(t, slot, elemTy))
+        borrowReceiver(recv, recvTy)
+        return LV(t, false)
+    }
     val t = builder.temp(LowI32)
-    callRt(t, fn, listOf(recv.value, index))
+    callRt(t, "rt_str_at", listOf(recv.value, index))
     borrowReceiver(recv, recvTy)
     return LV(t, false)
 }
@@ -339,7 +350,7 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
         val nameCmp =
             (lt == SemaType.Name && rt == SemaType.Name) || (lt == SemaType.Name && rt == SemaType.Str) || (lt == SemaType.Str && rt == SemaType.Name)
         // 对象内容比较（string / 数组 / boxed variant）走运行时逐字节比较。
-        val objCmp = !nameCmp && (lt == SemaType.Str || lt == SemaType.ArrayI32 ||
+        val objCmp = !nameCmp && (lt == SemaType.Str || lt is SemaType.Array ||
             (lt is SemaType.Variant && lt.name !in ctx.flatVariants) || lt is SemaType.Struct)
         if (nameCmp || objCmp) {
             val a = lowerExpr(expr.left)
@@ -356,7 +367,7 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
 
                 lt is SemaType.Struct -> structEq(a.value, b.value, lt.name)
 
-                else -> callRt(builder.temp(LowI32), "rt_i32_array_eq", listOf(a.value, b.value))
+                else -> callRt(builder.temp(LowI32), "rt_array_eq", listOf(a.value, b.value))
             }
             // 用毕释放（owned 临时在比较完成后归还）。
             if (a.owned) release(a.value, ctx.lowTypeOf(lt))
@@ -430,7 +441,7 @@ internal fun CoreToLow.FunctionLowering.convertNumeric(
     return result
 }
 
-/** struct 内容相等：逐槽比较（obj 槽递归 rt_i32_array_eq，标量槽 icmp），按位与聚合。 */
+/** struct 内容相等：逐槽比较（obj 槽递归 rt_array_eq，标量槽 icmp），按位与聚合。 */
 internal fun CoreToLow.FunctionLowering.structEq(
     l: LowValue,
     r: LowValue,
@@ -450,7 +461,7 @@ internal fun CoreToLow.FunctionLowering.structEq(
             val rs = builder.temp(objPtr)
             callRt(rs, getObj, listOf(r, LowConstInt(i.toLong(), LowI32)))
             val eq = builder.temp(LowI32)
-            callRt(eq, "rt_i32_array_eq", listOf(ls, rs))
+            callRt(eq, "rt_array_eq", listOf(ls, rs))
             eq
         } else {
             val ls = builder.temp(LowI32)
@@ -499,7 +510,7 @@ internal fun CoreToLow.FunctionLowering.lowerShortCircuit(expr: CoreBinaryExpr):
 internal fun CoreToLow.FunctionLowering.lowerCall(expr: CoreCallExpr): LV {
     val callee = expr.callee as? CoreNameExpr
     if (callee != null && callee.symbol is BuiltinSymbol) {
-        return lowerBuiltin(callee.name, expr.args)
+        return lowerBuiltin(callee.name, expr.args, expr)
     }
     if (callee != null && callee.symbol is VariantSymbol) {
         // 带载荷构造：`some(v)`。载荷第一版为 i32 / bool（Check 保证）。
@@ -523,7 +534,7 @@ internal fun CoreToLow.FunctionLowering.lowerCall(expr: CoreCallExpr): LV {
     if (expr.callee is CoreFieldExpr) {
         val field = expr.callee
         if (field.field in ufsBuiltins) {
-            return lowerBuiltin(field.field, listOf(field.receiver) + expr.args)
+            return lowerBuiltin(field.field, listOf(field.receiver) + expr.args, expr)
         }
         if (sigs.containsKey(field.field)) {
             val first = sigs.getValue(field.field).params.firstOrNull()
