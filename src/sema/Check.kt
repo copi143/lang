@@ -20,6 +20,9 @@ class Check(private val diagnostics: DiagnosticBag) {
     private var currentFun: FunDecl? = null
     private var currentReturn: SemaType = SemaType.Unit
     private var loopDepth = 0
+
+    /** 当前函数/lambda 内处于作用域的循环标签（与 loopDepth 同层，未命名循环为 null）。 */
+    private val loopLabels = ArrayDeque<String?>()
     private val unusedResults = IdentityHashMap<Symbol, Span>()
 
     private class LambdaCtx(
@@ -214,7 +217,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             is ReturnStmt -> stmt.value?.let { validateExpr(it, parentSafe, safePosition = false) }
             is LeaveStmt -> stmt.value?.let { validateExpr(it, parentSafe, safePosition = false) }
             is ExprStmt -> validateExpr(stmt.expr, parentSafe, safePosition = false)
-            is BreakStmt, is UnsupportedStmt -> Unit
+            is BreakStmt, is ContinueStmt, is UnsupportedStmt -> Unit
         }
     }
 
@@ -364,7 +367,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 }
 
                 is ExprStmt -> scanExpr(stmt.expr)
-                is BreakStmt, is UnsupportedStmt -> Unit
+                is BreakStmt, is ContinueStmt, is UnsupportedStmt -> Unit
             }
         }
 
@@ -494,6 +497,30 @@ class Check(private val diagnostics: DiagnosticBag) {
         pop()
     }
 
+    private fun enterLoop(span: Span, label: String?) {
+        if (label != null && label in loopLabels) {
+            diagnostics.error(Category.Syntax, span, "标签 $label 已在当前作用域内")
+        }
+        loopLabels.addLast(label)
+        loopDepth++
+    }
+
+    private fun exitLoop() {
+        loopLabels.removeLast()
+        loopDepth--
+    }
+
+    /** break / continue 的标签检查：无标签要求处于循环内，有标签要求能解析到外层循环。 */
+    private fun checkJump(span: Span, keyword: String, label: String?) {
+        if (label == null) {
+            if (loopDepth == 0) diagnostics.error(Category.Syntax, span, "$keyword 只能用在循环里")
+            return
+        }
+        if (label !in loopLabels) {
+            diagnostics.error(Category.Syntax, span, "找不到可跳转的循环标签 $label（$keyword）")
+        }
+    }
+
     private fun stmt(stmt: Stmt, resultValue: Boolean = false, expected: SemaType? = null) {
         when (stmt) {
             is BindStmt -> {
@@ -521,9 +548,9 @@ class Check(private val diagnostics: DiagnosticBag) {
 
             is WhileStmt -> {
                 expect(stmt.cond.span, SemaType.Bool, expr(stmt.cond))
-                loopDepth++
+                enterLoop(stmt.span, stmt.label)
                 block(stmt.body)
-                loopDepth--
+                exitLoop()
             }
 
             is ForStmt -> {
@@ -537,17 +564,17 @@ class Check(private val diagnostics: DiagnosticBag) {
                     }
                     push()
                     define(LocalSymbol(stmt.name, elemType(t), BindKind.Var), stmt.span)
-                    loopDepth++
+                    enterLoop(stmt.span, stmt.label)
                     block(stmt.body)
-                    loopDepth--
+                    exitLoop()
                     pop()
                     return
                 }
                 push()
                 define(LocalSymbol(stmt.name, SemaType.I32, BindKind.Var), stmt.span)
-                loopDepth++
+                enterLoop(stmt.span, stmt.label)
                 block(stmt.body)
-                loopDepth--
+                exitLoop()
                 pop()
             }
 
@@ -571,9 +598,9 @@ class Check(private val diagnostics: DiagnosticBag) {
                 }
             }
 
-            is BreakStmt -> {
-                if (loopDepth == 0) diagnostics.error(Category.Syntax, stmt.span, "break 只能用在循环里")
-            }
+            is BreakStmt -> checkJump(stmt.span, "break", stmt.label)
+
+            is ContinueStmt -> checkJump(stmt.span, "continue", stmt.label)
 
             is ExprStmt -> {
                 val ty = expr(stmt.expr, expected = expected)
@@ -1500,7 +1527,9 @@ class Check(private val diagnostics: DiagnosticBag) {
         val ctx = LambdaCtx(expr, scopes.size, parent)
         lambdaCtxs.addLast(ctx)
         val savedLoopDepth = loopDepth
+        val savedLoopLabels = loopLabels.toList()
         loopDepth = 0
+        loopLabels.clear()
 
         push()
         val paramTypes = expr.params.map { (name, typeAst) ->
@@ -1519,6 +1548,8 @@ class Check(private val diagnostics: DiagnosticBag) {
 
         pop()
         loopDepth = savedLoopDepth
+        loopLabels.clear()
+        loopLabels.addAll(savedLoopLabels)
         lambdaCtxs.removeLast()
 
         val ret = ctx.retType ?: SemaType.Unit

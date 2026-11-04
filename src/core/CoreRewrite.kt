@@ -62,7 +62,13 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
         is CoreWhileStmt -> {
             // cond 的 pre 包回条件本身：保持每轮求值语义，不外提。
             val (pre, cond) = rewriteExpr(stmt.cond)
-            listOf(stmt.copy(cond = wrapPre(pre, cond), body = rewriteBlock(stmt.body)))
+            listOf(
+                stmt.copy(
+                    cond = wrapPre(pre, cond),
+                    body = rewriteBlock(stmt.body),
+                    step = stmt.step?.let(::rewriteBlock),
+                ),
+            )
         }
 
         is CoreMultiBranch -> {
@@ -96,6 +102,7 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
         }
 
         is CoreBreakStmt -> listOf(stmt)
+        is CoreContinueStmt -> listOf(stmt)
     }
 
     open fun rewriteLValue(lvalue: CoreLValue): Pair<List<CoreStmt>, CoreLValue> = when (lvalue) {

@@ -405,6 +405,57 @@ class LlvmSanitizerTest {
         "2503155504993241601315571986085849\n1298074214633706907132624082305024\n".repeat(3) + "3\n",
     )
 
+    /** continue / 带标签跳转时，循环体内的 owned 绑定必须在跳转前释放（否则泄漏或 double-free）。 */
+    @Test
+    fun continueReleasesLoopOwnedBindingsUnderAsan() = runs(
+        """
+        struct Box { s: string n: i32 }
+        act main -> i32 {
+            var i = 0
+            while i < 5 {
+                var b = Box#{ s: "x", n: i }
+                if i == 2 {
+                    i = i + 1
+                    continue
+                }
+                print(b.s)
+                print(b.n)
+                i = i + 1
+            }
+            var s = 0
+            outer@for j in 0..5 {
+                var t = "y"
+                if j == 3 { continue@outer }
+                print(t)
+                s = s + 1
+            }
+            print(s)
+            return 0
+        }
+        """.trimIndent(),
+        "x\n0\nx\n1\nx\n3\nx\n4\ny\ny\ny\ny\n4\n",
+    )
+
+    /** break 在条件分支里时，非跳转路径仍要在块尾释放循环体内的 owned 绑定。 */
+    @Test
+    fun breakInsideBranchReleasesLoopOwnedBindingsUnderAsan() = runs(
+        """
+        struct Box { s: string n: i32 }
+        act main -> i32 {
+            var i = 0
+            while i < 5 {
+                var b = Box#{ s: "z", n: i }
+                if i == 3 { break }
+                print(b.s)
+                i = i + 1
+            }
+            print(i)
+            return 0
+        }
+        """.trimIndent(),
+        "z\nz\nz\n3\n",
+    )
+
     private fun requireSanitizerToolchain() {
         assumeTrue(commandExists("opt"), "需要 `opt` 执行 LLVM AddressSanitizer pass")
         assumeTrue(commandExists("clang"), "需要 `clang` 编译插桩后的 IR")

@@ -30,7 +30,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 
 ## 下降能力
 
-- **控制流**：`CoreMultiBranch` -> 基本块 + `LowCondBr`；`while` 循环、`break` -> `LowBr`；
+- **控制流**：`CoreMultiBranch` -> 基本块 + `LowCondBr`；`while` 循环、`break` / `continue` -> `LowBr`（`continue` 跳 step 或 cond，跳转前按作用域释放循环体内 owned 绑定，但不弹栈，避免其它路径漏释放）；
   `&&` / `||` 短路块（结果经 alloca 槽跨块）；表 enum 列访问按行号 `LowSwitch` 分派
   （name 列是静态字节全局零分配，string 列在行块内构造新值，default 写零值防御块）。
 - **Result 与变体**：`LowResult(ok, err)` 结构化表示；`or` / `match` 产物经

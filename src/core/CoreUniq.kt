@@ -29,6 +29,8 @@ class CoreUniq(private val program: CoreProgram) {
     private val markNames = program.decls.filterIsInstance<MarkDecl>().map { it.name }.toSet()
     private val scopes = ArrayDeque<MutableMap<String, State>>()
     private val breaks = ArrayDeque<MutableList<Map<String, State>>>()
+    private val continues = ArrayDeque<MutableList<Map<String, State>>>()
+    private val loopLabels = ArrayDeque<String?>()
 
     private var skip = Collections.newSetFromMap(IdentityHashMap<CoreAssignStmt, Boolean>())
     private var uniqueCalls = Collections.newSetFromMap(IdentityHashMap<CoreCallExpr, Boolean>())
@@ -192,7 +194,7 @@ class CoreUniq(private val program: CoreProgram) {
 
             is CoreWhileStmt -> {
                 expr(stmt.cond)
-                loopBody(stmt.body)
+                loopBody(stmt.body, stmt.step, stmt.label)
             }
 
             is CoreForStmt -> {
@@ -203,7 +205,7 @@ class CoreUniq(private val program: CoreProgram) {
                     if (mv != null) delete(mv.name)
                     else prov?.forEach(::markShared)
                 }
-                loopBody(stmt.body)
+                loopBody(stmt.body, null, stmt.label)
             }
 
             is CoreExitStmt -> stmt.value?.let {
@@ -211,25 +213,45 @@ class CoreUniq(private val program: CoreProgram) {
                 if (stmt.effect == ExitEffect.Success) moved(it)?.let { mv -> delete(mv.name) }
             }
 
-            is CoreBreakStmt -> breaks.lastOrNull()?.add(snapshot())
+            is CoreBreakStmt -> targetLoop(stmt.label, breaks)?.add(snapshot())
+            is CoreContinueStmt -> targetLoop(stmt.label, continues)?.add(snapshot())
             is CoreScopeStmt -> block(stmt.block)
         }
     }
 
-    private fun loopBody(body: CoreBlock) {
+    /** 按标签从内到外找目标循环的挂载列表；无标签取最内层。 */
+    private fun targetLoop(
+        label: String?,
+        stack: ArrayDeque<MutableList<Map<String, State>>>,
+    ): MutableList<Map<String, State>>? {
+        if (label == null) return stack.lastOrNull()
+        for (i in stack.indices.reversed()) if (loopLabels.getOrNull(i) == label) return stack[i]
+        return null
+    }
+
+    private fun loopBody(body: CoreBlock, step: CoreBlock?, label: String?) {
         breaks.addLast(mutableListOf())
+        continues.addLast(mutableListOf())
+        loopLabels.addLast(label)
         val entry = snapshot()
         val skipBefore = skip.toSet()
         val callsBefore = uniqueCalls.toSet()
         block(body)
+        step?.let { block(it) }
         if (raisedSince(entry)) {
             skip.retainAll(skipBefore)
             uniqueCalls.retainAll(callsBefore)
-            restore(join(entry, snapshot()))
+            // continue 回到循环头：把 continue 到点状态并入头部估计后再重跑。
+            var head = entry
+            for (c in continues.last()) head = join(head, c)
+            restore(join(head, snapshot()))
             block(body)
+            step?.let { block(it) }
         }
         var exit = entry
         for (b in breaks.removeLast()) exit = join(exit, b)
+        continues.removeLast()
+        loopLabels.removeLast()
         restore(exit)
     }
 

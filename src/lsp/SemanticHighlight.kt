@@ -159,10 +159,16 @@ object SemanticHighlight {
                     lastName?.let { (l, c, n) -> put(l, c, n, T_TYPE, 0) }
                     put(line, col, tokText.length, T_KEYWORD, 0)
                 }
+                LumosLexer.AT -> {
+                    // 循环标签:`name@for` 的声明名字紧跟 AT 之前;break@name 的引用在 AT 之后。
+                    if (prevType == LumosLexer.NAME) lastName?.let { (l, c, n) -> put(l, c, n, T_FUNCTION, 0) }
+                    put(line, col, tokText.length, T_KEYWORD, 0)
+                }
                 LumosLexer.NAME -> {
                     names += NameToken(line, col, tokText)
                     lastName = Triple(line, col, tokText.length)
                     val (ty, mods) = when {
+                        prevType == LumosLexer.AT -> T_FUNCTION to 0
                         prevText == "." || prevText == "::" -> T_PROPERTY to 0
                         prevType == LumosLexer.FUN || prevType == LumosLexer.ACT || prevType == LumosLexer.DEF ->
                             T_FUNCTION to M_DECLARATION
@@ -189,7 +195,7 @@ object SemanticHighlight {
         LumosLexer.VAL, LumosLexer.VAR, LumosLexer.MUT,
         LumosLexer.STRUCT, LumosLexer.VARIANT, LumosLexer.ENUM, LumosLexer.MARK,
         LumosLexer.IF, LumosLexer.ELSE, LumosLexer.FOR, LumosLexer.WHILE, LumosLexer.IN,
-        LumosLexer.MATCH, LumosLexer.RETURN, LumosLexer.BREAK, LumosLexer.FAIL,
+        LumosLexer.MATCH, LumosLexer.RETURN, LumosLexer.BREAK, LumosLexer.CONTINUE, LumosLexer.FAIL,
         LumosLexer.WRAP, LumosLexer.WITH, LumosLexer.PIN, LumosLexer.LEAVE,
         LumosLexer.TRUE, LumosLexer.FALSE, LumosLexer.AS, LumosLexer.OR,
     )

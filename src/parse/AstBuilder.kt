@@ -159,13 +159,21 @@ class AstBuilder {
             expr(ctx.forStmt().expr(0)),
             ctx.forStmt().expr().getOrNull(1)?.let { expr(it) },
             block(ctx.forStmt().block()),
+            ctx.forStmt().label()?.NAME()?.text,
             span(ctx),
         )
 
-        ctx.whileStmt() != null -> WhileStmt(expr(ctx.whileStmt().expr()), block(ctx.whileStmt().block()), span(ctx))
+        ctx.whileStmt() != null -> WhileStmt(
+            expr(ctx.whileStmt().expr()),
+            block(ctx.whileStmt().block()),
+            ctx.whileStmt().label()?.NAME()?.text,
+            span(ctx),
+        )
+
         ctx.returnStmt() != null -> ReturnStmt(ctx.returnStmt().expr()?.let { expr(it) }, span(ctx))
         ctx.leaveStmt() != null -> LeaveStmt(ctx.leaveStmt().expr()?.let { expr(it) }, span(ctx))
-        ctx.breakStmt() != null -> BreakStmt(span(ctx))
+        ctx.breakStmt() != null -> BreakStmt(ctx.breakStmt().NAME()?.text, span(ctx))
+        ctx.continueStmt() != null -> ContinueStmt(ctx.continueStmt().NAME()?.text, span(ctx))
         ctx.expr() != null -> ExprStmt(expr(ctx.expr()), span(ctx))
         else -> UnsupportedStmt("未知语句", span(ctx))
     }

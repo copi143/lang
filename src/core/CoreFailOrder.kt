@@ -103,6 +103,7 @@ class CoreFailOrder(private val program: CoreProgram) {
                 merge(acc, c, sequential = true)
                 val b = Acc()
                 block(stmt.body, b)
+                stmt.step?.let { block(it, b) }
                 if (b.hasWrite && (b.hasFail || c.hasFail)) b.violation = true
                 merge(acc, b, sequential = true)
             }
@@ -129,6 +130,7 @@ class CoreFailOrder(private val program: CoreProgram) {
             }
 
             is CoreBreakStmt -> Unit
+            is CoreContinueStmt -> Unit
             is CoreScopeStmt -> block(stmt.block, acc)
         }
     }

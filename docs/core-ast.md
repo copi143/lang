@@ -16,7 +16,7 @@ Source
   -> Check（名字、类型、效果、lambda 捕获/逃逸、别名规则）
   -> Layout（surface，类型/声明级信息）
   -> Desugar（保留符号/类型/声明级信息）
-  -> LowerFor（for -> while + 显式索引）
+  -> LowerFor（for -> while + 显式索引；循环体的递增放进 CoreWhileStmt.step，供 continue 跳转）
   -> Anf（let 规范化 / 值流显式化）
   -> LowerIf（if 表达式 -> MultiBranch + 临时变量）
   -> FlattenBranches（嵌套 MultiBranch -> 扁平 MultiBranch）

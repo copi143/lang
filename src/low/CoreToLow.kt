@@ -212,8 +212,8 @@ class CoreToLow {
 
         internal val slots = mutableMapOf<String, LowTemp>()
 
-        /** 循环出口与压栈时的作用域深度（break 释放循环体内的 owned 绑定）。 */
-        internal val loopEnds = ArrayDeque<Pair<String, Int>>()
+        /** 活动循环栈（break / continue 跳转与循环体内的 owned 释放）。 */
+        internal val loopEnds = ArrayDeque<LoopFrame>()
 
         internal val builder = Builder(coreFun?.name ?: lambdaCtx!!.name)
         internal lateinit var sig: Sig
@@ -493,6 +493,17 @@ internal data class Sig(
 
 /** 表达式求值结果：owned 表示调用方拿到的是新引用（需要时可直接转移）。 */
 internal data class LV(val value: LowValue, val owned: Boolean)
+
+/**
+ * 活动循环的下降状态：`break` 跳 end，`continue` 跳 cont（有 step 则跳 step，否则 cond）；
+ * depth 是进入循环时的 owned 作用域深度，跳转时释放到该层。
+ */
+internal class LoopFrame(
+    val label: String?,
+    val end: String,
+    val cont: String,
+    val depth: Int,
+)
 
 /** var / mut 参数的回写计划：本地槽、调用方槽地址与提交策略。 */
 internal class InoutParam(

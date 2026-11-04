@@ -90,6 +90,20 @@ internal fun CoreToLow.FunctionLowering.releaseFrame() {
 }
 
 
+/**
+ * 释放栈顶到 depth（不含 depth）的所有 owned 绑定，但**不弹栈**。
+ *
+ * break / continue 只在当前控制流路径上离开这些作用域：同一块在其它路径上仍会正常
+ * 走到块尾，由 lowerBlock 的 releaseFrame 释放。弹栈会让那些路径丢掉帧而漏释放，
+ * 所以这里只发释放指令，帧由各层 lowerBlock 的清理循环按路径分别弹出。
+ */
+internal fun CoreToLow.FunctionLowering.releaseScopesDownTo(depth: Int) {
+    for (i in ownedScopes.size - 1 downTo depth) {
+        for ((name, ty, sema) in ownedScopes[i].asReversed()) releaseBinding(name, ty, sema)
+    }
+}
+
+
 /** 释放 Result 的有效载荷分支；纯标量载荷的 Result 无所有权动作。 */
 internal fun CoreToLow.FunctionLowering.releaseResult(value: LowValue, type: LowType.Result, sema: SemaType.Or) {
     if (!hasOwnedCell(sema)) return

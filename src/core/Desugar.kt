@@ -85,6 +85,7 @@ class Desugar(
             expr(stmt.cond, functionFrame, lambdaFrame),
             block(stmt.body, functionFrame, lambdaFrame),
             stmt.span,
+            label = stmt.label,
         )
 
         is ForStmt -> CoreForStmt(
@@ -93,6 +94,7 @@ class Desugar(
             stmt.end?.let { expr(it, functionFrame, lambdaFrame) },
             block(stmt.body, functionFrame, lambdaFrame),
             stmt.span,
+            label = stmt.label,
         )
 
         is ReturnStmt -> CoreExitStmt(
@@ -109,7 +111,8 @@ class Desugar(
             span = stmt.span,
         )
 
-        is BreakStmt -> CoreBreakStmt(stmt.span)
+        is BreakStmt -> CoreBreakStmt(stmt.span, label = stmt.label)
+        is ContinueStmt -> CoreContinueStmt(stmt.span, label = stmt.label)
         is ExprStmt -> CoreExprStmt(expr(stmt.expr, functionFrame, lambdaFrame), stmt.span)
         is UnsupportedStmt -> error("去糖遇到未实现语句: ${stmt.reason}")
     }

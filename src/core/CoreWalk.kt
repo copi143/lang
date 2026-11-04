@@ -40,6 +40,7 @@ open class CoreWalk {
             is CoreWhileStmt -> {
                 walkExpr(stmt.cond)
                 walkBlock(stmt.body)
+                stmt.step?.let(::walkBlock)
             }
 
             is CoreForStmt -> {
@@ -50,6 +51,7 @@ open class CoreWalk {
 
             is CoreExitStmt -> stmt.value?.let(::walkExpr)
             is CoreBreakStmt -> Unit
+            is CoreContinueStmt -> Unit
             is CoreExprStmt -> walkExpr(stmt.expr)
             is CoreScopeStmt -> walkBlock(stmt.block)
         }

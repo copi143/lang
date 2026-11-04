@@ -55,8 +55,10 @@ class LowerFor(program: CoreProgram) : CoreRewrite(program) {
                 CoreBinaryExpr(BinOp.Add, name(i, i32), CoreIntLit(1, "i32", i32, span), i32, span),
                 span,
             )
-            val body = CoreBlock(rewriteBlock(stmt.body).stmts + inc, span)
-            val loop = CoreWhileStmt(cond, body, span)
+            // 步进放进 step：`continue` 跳到 step 后仍会递增，语义正确。
+            val body = CoreBlock(rewriteBlock(stmt.body).stmts, span)
+            val step = CoreBlock(listOf(inc), span)
+            val loop = CoreWhileStmt(cond, body, span, step = step, label = stmt.label)
             return CoreScopeStmt(CoreBlock(listOf(bindLo, bindHi, bindI, loop), span), span)
         }
 
@@ -81,9 +83,10 @@ class LowerFor(program: CoreProgram) : CoreRewrite(program) {
             CoreBinaryExpr(BinOp.Add, name(idx, i32), CoreIntLit(1, "i32", i32, span), i32, span),
             span,
         )
-        val body = CoreBlock(listOf(bindElem) + rewriteBlock(stmt.body).stmts + inc, span)
+        val body = CoreBlock(listOf(bindElem) + rewriteBlock(stmt.body).stmts, span)
+        val step = CoreBlock(listOf(inc), span)
         val cond = CoreBinaryExpr(BinOp.Lt, name(idx, i32), name(n, i32), SemaType.Bool, span)
-        val loop = CoreWhileStmt(cond, body, span)
+        val loop = CoreWhileStmt(cond, body, span, step = step, label = stmt.label)
         return CoreScopeStmt(CoreBlock(listOf(bindXs, bindN, bindIdx, bindElemVar, loop), span), span)
     }
 }

@@ -83,6 +83,10 @@ data class CoreWhileStmt(
     val cond: CoreExpr,
     val body: CoreBlock,
     override val span: Span,
+    /** for 下降后的每轮步进；`continue` 跳到 step（无 step 则跳 cond）。 */
+    val step: CoreBlock? = null,
+    /** 循环标签；`break@label` / `continue@label` 据此定位目标循环。 */
+    val label: String? = null,
 ) : CoreStmt
 
 data class CoreForStmt(
@@ -91,6 +95,7 @@ data class CoreForStmt(
     val end: CoreExpr?,
     val body: CoreBlock,
     override val span: Span,
+    val label: String? = null,
 ) : CoreStmt
 
 /** 退出目标帧：具名函数和 lambda 都用稳定 frameId。 */
@@ -127,7 +132,9 @@ data class CoreExitStmt(
     override val span: Span,
 ) : CoreStmt
 
-data class CoreBreakStmt(override val span: Span) : CoreStmt
+data class CoreBreakStmt(override val span: Span, val label: String? = null) : CoreStmt
+
+data class CoreContinueStmt(override val span: Span, val label: String? = null) : CoreStmt
 
 data class CoreExprStmt(val expr: CoreExpr, override val span: Span) : CoreStmt
 

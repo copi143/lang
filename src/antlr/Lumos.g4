@@ -103,6 +103,7 @@ stmt
     | returnStmt
     | leaveStmt
     | breakStmt
+    | continueStmt
     | expr
     ;
 
@@ -128,11 +129,14 @@ withStmt
 
 ifStmt: IF expr block (ELSE ifStmt | ELSE block)?;
 ifExpr: IF expr block (ELSE ifExpr | ELSE block)?;
-forStmt: FOR NAME IN expr ('..' expr)? block;
-whileStmt: WHILE expr block;
+// 循环标签:`name@for` / `name@while`,配合 `break@name` / `continue@name` 跳转。
+label: NAME AT;
+forStmt: label? FOR NAME IN expr ('..' expr)? block;
+whileStmt: label? WHILE expr block;
 returnStmt: RETURN expr?;
 leaveStmt: LEAVE expr?;
-breakStmt: BREAK;
+breakStmt: BREAK (AT NAME)?;
+continueStmt: CONTINUE (AT NAME)?;
 
 matchExpr: MATCH expr '{' (matchArm | nl)* '}';
 matchArm: pattern '=>' expr;
@@ -239,6 +243,7 @@ IN: 'in';
 MATCH: 'match';
 RETURN: 'return';
 BREAK: 'break';
+CONTINUE: 'continue';
 FAIL: 'fail';
 WRAP: 'wrap';
 WITH: 'with';
@@ -255,6 +260,8 @@ OR: 'or';
 
 ARROW: '->';
 
+// 循环标签标记:`name@for` / `break@name`。仅出现在 label / break / continue 位置。
+AT: '@';
 
 NAME: (LETTER | '_') (LETTER | DIGIT | '_')*;
 

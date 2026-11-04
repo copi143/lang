@@ -143,15 +143,27 @@ internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
         is CoreWhileStmt -> lowerWhile(stmt)
 
         is CoreBreakStmt -> {
-            val (end, depth) = loopEnds.lastOrNull()
-                ?: error("CoreToLow: break 不在循环中")
-            // 循环体内的 owned 绑定随跳出一并释放。
-            while (ownedScopes.size > depth) releaseFrame()
-            builder.terminate(LowBr(end, emptyList()))
+            val frame = findLoop(stmt.label) ?: error("CoreToLow: break 不在循环中")
+            // 只在本路径释放循环体内的 owned 绑定，不弹栈（其它路径仍要走到块尾）。
+            releaseScopesDownTo(frame.depth)
+            builder.terminate(LowBr(frame.end, emptyList()))
+        }
+
+        is CoreContinueStmt -> {
+            val frame = findLoop(stmt.label) ?: error("CoreToLow: continue 不在循环中")
+            releaseScopesDownTo(frame.depth)
+            builder.terminate(LowBr(frame.cont, emptyList()))
         }
 
         is CoreForStmt -> error("CoreToLow: for 应已由 LowerFor 下降")
     }
+}
+
+/** 由内到外找目标循环：无标签取最内层，有标签取最近的同名循环。 */
+internal fun CoreToLow.FunctionLowering.findLoop(label: String?): LoopFrame? {
+    if (label == null) return loopEnds.lastOrNull()
+    for (i in loopEnds.indices.reversed()) if (loopEnds[i].label == label) return loopEnds[i]
+    return null
 }
 
 
@@ -159,6 +171,9 @@ internal fun CoreToLow.FunctionLowering.lowerWhile(stmt: CoreWhileStmt) {
     val condLabel = builder.newLabel("while.cond")
     val bodyLabel = builder.newLabel("while.body")
     val endLabel = builder.newLabel("while.end")
+    val stepLabel = stmt.step?.let { builder.newLabel("while.step") }
+    // continue 指向 step（for 的递增）或 cond。
+    val contLabel = stepLabel ?: condLabel
 
     builder.terminate(LowBr(condLabel, emptyList()))
     builder.position(condLabel)
@@ -166,10 +181,16 @@ internal fun CoreToLow.FunctionLowering.lowerWhile(stmt: CoreWhileStmt) {
     builder.terminate(LowCondBr(cond.value, bodyLabel, emptyList(), endLabel, emptyList()))
 
     builder.position(bodyLabel)
-    loopEnds.addLast(endLabel to ownedScopes.size)
+    loopEnds.addLast(LoopFrame(stmt.label, endLabel, contLabel, ownedScopes.size))
     lowerBlock(stmt.body)
     loopEnds.removeLast()
-    if (!builder.terminated()) builder.terminate(LowBr(condLabel, emptyList()))
+    if (!builder.terminated()) builder.terminate(LowBr(contLabel, emptyList()))
+
+    if (stepLabel != null) {
+        builder.position(stepLabel)
+        lowerBlock(stmt.step)
+        if (!builder.terminated()) builder.terminate(LowBr(condLabel, emptyList()))
+    }
 
     builder.position(endLabel)
 }

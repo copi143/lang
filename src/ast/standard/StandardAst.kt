@@ -43,13 +43,19 @@ data class IfStmt(
     override val span: Span,
 ) : Stmt
 
-data class WhileStmt(val cond: StandardExpr, val body: Block, override val span: Span) : Stmt
+data class WhileStmt(
+    val cond: StandardExpr,
+    val body: Block,
+    val label: String?,
+    override val span: Span,
+) : Stmt
 
 data class ForStmt(
     val name: String,
     val start: StandardExpr,
     val end: StandardExpr?,
     val body: Block,
+    val label: String?,
     override val span: Span,
 ) : Stmt
 
@@ -57,7 +63,9 @@ data class ReturnStmt(val value: StandardExpr?, override val span: Span) : Stmt
 
 data class LeaveStmt(val value: StandardExpr?, override val span: Span) : Stmt
 
-data class BreakStmt(override val span: Span) : Stmt
+data class BreakStmt(val label: String?, override val span: Span) : Stmt
+
+data class ContinueStmt(val label: String?, override val span: Span) : Stmt
 
 data class ExprStmt(val expr: StandardExpr, override val span: Span) : Stmt
 

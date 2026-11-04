@@ -35,7 +35,8 @@ class CoreLastUse(private val program: CoreProgram) {
     private var nextId = 0
 
     private val live = mutableSetOf<Int>()
-    private val loopExits = ArrayDeque<Set<Int>>()
+    /** 每个活动循环的 (标签, 循环之后的活跃集)；break@label 据此选目标。 */
+    private val loopExits = ArrayDeque<Pair<String?, Set<Int>>>()
     private var loopDepth = 0
 
     fun analyze() {
@@ -101,6 +102,7 @@ class CoreLastUse(private val program: CoreProgram) {
             is CoreWhileStmt -> {
                 resolveExpr(stmt.cond)
                 resolveBlock(stmt.body)
+                stmt.step?.let(::resolveBlock)
             }
 
             is CoreForStmt -> {
@@ -114,6 +116,7 @@ class CoreLastUse(private val program: CoreProgram) {
 
             is CoreExitStmt -> stmt.value?.let { resolveExpr(it) }
             is CoreBreakStmt -> Unit
+            is CoreContinueStmt -> Unit
             is CoreScopeStmt -> resolveBlock(stmt.block)
         }
     }
@@ -265,12 +268,14 @@ class CoreLastUse(private val program: CoreProgram) {
 
             is CoreWhileStmt -> {
                 val after = live.toSet()
-                loopExits.addLast(after)
+                loopExits.addLast(stmt.label to after)
                 loopDepth++
                 do {
                     val prev = live.toSet()
-                    stmts(stmt.body.stmts)
+                    // 逆序：cond -> step -> body（源顺序 body -> step -> cond）。
                     exprB(stmt.cond)
+                    stmt.step?.let { stmts(it.stmts) }
+                    stmts(stmt.body.stmts)
                 } while (live.toSet() != prev)
                 loopDepth--
                 loopExits.removeLast()
@@ -278,7 +283,7 @@ class CoreLastUse(private val program: CoreProgram) {
 
             is CoreForStmt -> {
                 val after = live.toSet()
-                loopExits.addLast(after)
+                loopExits.addLast(stmt.label to after)
                 loopDepth++
                 do {
                     val prev = live.toSet()
@@ -299,9 +304,16 @@ class CoreLastUse(private val program: CoreProgram) {
             }
 
             is CoreBreakStmt -> {
-                live.clear()
-                live += loopExits.last()
+                val target = if (stmt.label == null) loopExits.lastOrNull()
+                else loopExits.lastOrNull { it.first == stmt.label }
+                if (target != null) {
+                    live.clear()
+                    live += target.second
+                }
             }
+
+            // continue 不退出循环：其活性就是循环头活性，而当前点已在循环内（活动集为循环头估计）。
+            is CoreContinueStmt -> Unit
 
             is CoreScopeStmt -> stmts(stmt.block.stmts)
         }

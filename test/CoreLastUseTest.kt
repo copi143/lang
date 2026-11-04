@@ -78,10 +78,12 @@ class CoreLastUseTest {
     private fun countStmt(stmt: CoreStmt): Int = when (stmt) {
         is CoreBindStmt -> countExpr(stmt.value)
         is CoreAssignStmt -> countLValue(stmt.target) + countExpr(stmt.value)
-        is CoreWhileStmt -> countExpr(stmt.cond) + countBlock(stmt.body)
+        is CoreWhileStmt ->
+            countExpr(stmt.cond) + countBlock(stmt.body) + (stmt.step?.let(::countBlock) ?: 0)
         is CoreForStmt -> countExpr(stmt.start) + (stmt.end?.let(::countExpr) ?: 0) + countBlock(stmt.body)
         is CoreExitStmt -> stmt.value?.let(::countExpr) ?: 0
         is CoreBreakStmt -> 0
+        is CoreContinueStmt -> 0
         is CoreExprStmt -> countExpr(stmt.expr)
         is CoreScopeStmt -> countBlock(stmt.block)
         is CoreMultiBranch -> stmt.branches.sumOf {
