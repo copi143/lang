@@ -29,6 +29,8 @@ class Check(private val diagnostics: DiagnosticBag) {
         val expr: LambdaExpr,
         val baseScopeDepth: Int,
         val parent: LambdaCtx?,
+        /** lambda 标签（`name@{ ... }`）；`leave@name` 据此定位。 */
+        val label: String? = null,
         var color: Color = Color.Fun,
         var retType: SemaType? = null,
         var hasReturn: Boolean = false,
@@ -579,6 +581,12 @@ class Check(private val diagnostics: DiagnosticBag) {
             }
 
             is ReturnStmt -> {
+                if (stmt.label != null && stmt.label != currentFun?.name) {
+                    diagnostics.error(
+                        Category.Syntax, stmt.span,
+                        "return@${stmt.label} 只能指向当前具名函数（跨具名函数暂不支持）",
+                    )
+                }
                 val ty = stmt.value?.let { expr(it, expected = currentReturn) } ?: SemaType.Unit
                 expectReturn(stmt.span, ty)
                 lambdaCtxs.lastOrNull()?.let { ctx ->
@@ -588,7 +596,19 @@ class Check(private val diagnostics: DiagnosticBag) {
             }
 
             is LeaveStmt -> {
-                val ctx = lambdaCtxs.lastOrNull()
+                val explicit = stmt.label?.let { name -> lambdaCtxs.lastOrNull { it.label == name } }
+                if (stmt.label != null && explicit == null) {
+                    diagnostics.error(Category.Syntax, stmt.span, "找不到可跳转的 lambda 标签 ${stmt.label}（leave）")
+                    stmt.value?.let { expr(it) }
+                    return
+                }
+                if (explicit != null && explicit !== lambdaCtxs.last()) {
+                    // 语义已定（退出外层 lambda），但运行时尚未实现跨 lambda 退出。
+                    diagnostics.error(Category.Syntax, stmt.span, "leave@${stmt.label} 跨 lambda 退出的运行时尚不支持")
+                    stmt.value?.let { expr(it) }
+                    return
+                }
+                val ctx = explicit ?: lambdaCtxs.lastOrNull()
                 if (ctx == null) {
                     diagnostics.error(Category.Syntax, stmt.span, "leave 只能用在 lambda 里")
                     stmt.value?.let { expr(it) }
@@ -1524,7 +1544,10 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     private fun lambdaExpr(expr: LambdaExpr): SemaType {
         val parent = lambdaCtxs.lastOrNull()
-        val ctx = LambdaCtx(expr, scopes.size, parent)
+        if (expr.label != null && lambdaCtxs.any { it.label == expr.label }) {
+            diagnostics.error(Category.Syntax, expr.span, "标签 ${expr.label} 已在当前作用域内")
+        }
+        val ctx = LambdaCtx(expr, scopes.size, parent, expr.label)
         lambdaCtxs.addLast(ctx)
         val savedLoopDepth = loopDepth
         val savedLoopLabels = loopLabels.toList()

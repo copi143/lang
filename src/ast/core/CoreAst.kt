@@ -343,6 +343,8 @@ data class CoreLambdaExpr(
     val exitTarget: CoreFrame.Function?,
     val hasNonLocalExit: Boolean,
     val inlinePolicy: InlinePolicy = InlinePolicy.Normal,
+    /** lambda 标签（`name@{ ... }`）；`leave@name` 的目标解析依据。 */
+    val label: String? = null,
 ) : CoreExpr()
 
 data class CoreResultExpr(

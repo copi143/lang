@@ -170,8 +170,17 @@ class AstBuilder {
             span(ctx),
         )
 
-        ctx.returnStmt() != null -> ReturnStmt(ctx.returnStmt().expr()?.let { expr(it) }, span(ctx))
-        ctx.leaveStmt() != null -> LeaveStmt(ctx.leaveStmt().expr()?.let { expr(it) }, span(ctx))
+        ctx.returnStmt() != null -> ReturnStmt(
+            ctx.returnStmt().expr()?.let { expr(it) },
+            span(ctx),
+            ctx.returnStmt().NAME()?.text,
+        )
+
+        ctx.leaveStmt() != null -> LeaveStmt(
+            ctx.leaveStmt().expr()?.let { expr(it) },
+            span(ctx),
+            ctx.leaveStmt().NAME()?.text,
+        )
         ctx.breakStmt() != null -> BreakStmt(ctx.breakStmt().NAME()?.text, span(ctx))
         ctx.continueStmt() != null -> ContinueStmt(ctx.continueStmt().NAME()?.text, span(ctx))
         ctx.expr() != null -> ExprStmt(expr(ctx.expr()), span(ctx))
@@ -398,7 +407,7 @@ class AstBuilder {
         ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
         ctx.ifExpr() != null -> ifExpr(ctx.ifExpr())
         ctx.FAIL() != null -> FailExpr(ctx.expr()?.let { expr(it) }, span(ctx))
-        ctx.lambdaExpr() != null -> lambdaExpr(ctx.lambdaExpr())
+        ctx.lambdaExpr() != null -> lambdaExpr(ctx.lambdaExpr(), ctx.label()?.NAME()?.text)
         ctx.NAME() != null && ctx.childCount > 1 -> NewExpr(
             ctx.NAME().text,
             ctx.fieldInit().map { it.NAME().text to expr(it.expr()) },
@@ -412,7 +421,7 @@ class AstBuilder {
         else -> UnsupportedExpr("未知表达式", span(ctx))
     }
 
-    private fun lambdaExpr(ctx: LumosParser.LambdaExprContext): StandardExpr {
+    private fun lambdaExpr(ctx: LumosParser.LambdaExprContext, label: String?): StandardExpr {
         val params = ctx.lambdaParams()?.lambdaParam()?.map { lambdaParam(it) } ?: emptyList()
         val parsedStmts = ctx.lambdaBody()?.stmt()?.map { stmt(it) } ?: emptyList()
         // lambdaBody 的 stmt* 会贪婪吞掉末尾表达式；与块值语义一致，
@@ -420,7 +429,7 @@ class AstBuilder {
         val tailExpr = ctx.lambdaBody()?.expr()?.let { expr(it) } ?: (parsedStmts.lastOrNull() as? ExprStmt)?.expr
         val bodyStmts =
             if (tailExpr != null && ctx.lambdaBody()?.expr() == null) parsedStmts.dropLast(1) else parsedStmts
-        return LambdaExpr(params, Block(bodyStmts, span(ctx)), tailExpr, span(ctx))
+        return LambdaExpr(params, Block(bodyStmts, span(ctx)), tailExpr, span(ctx), label = label)
     }
 
     private fun lambdaParam(ctx: LumosParser.LambdaParamContext): Pair<String, TypeAst> {

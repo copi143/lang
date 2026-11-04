@@ -59,9 +59,19 @@ data class ForStmt(
     override val span: Span,
 ) : Stmt
 
-data class ReturnStmt(val value: StandardExpr?, override val span: Span) : Stmt
+data class ReturnStmt(
+    val value: StandardExpr?,
+    override val span: Span,
+    /** `return@name`：指定的具名函数（名字即标签）；null 表示最近的具名函数。 */
+    val label: String? = null,
+) : Stmt
 
-data class LeaveStmt(val value: StandardExpr?, override val span: Span) : Stmt
+data class LeaveStmt(
+    val value: StandardExpr?,
+    override val span: Span,
+    /** `leave@name`：要退出的外层 lambda 标签；null 表示当前 lambda。 */
+    val label: String? = null,
+) : Stmt
 
 data class BreakStmt(val label: String?, override val span: Span) : Stmt
 
@@ -169,6 +179,8 @@ data class LambdaExpr(
     var returnTarget: FunDecl? = null,
     /** lambda 内含 return 或 fail，需要非局部退出通道。 */
     var hasNonLocalExit: Boolean = false,
+    /** lambda 标签（`name@{ ... }`）；`leave@name` 据此定位。 */
+    val label: String? = null,
 ) : StandardExpr()
 
 data class UnsupportedExpr(val reason: String, override val span: Span) : StandardExpr()

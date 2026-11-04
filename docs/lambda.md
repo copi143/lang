@@ -68,6 +68,14 @@ fun f() -> i32     // 函数声明返回类型的 ->，与 lambda 无关
 - 尾表达式仍是正常出口；`leave` 用于提前退出的路径。
 - `leave` 不会越过 lambda 捕获之外的控制流，与 `break`（退出循环）是并列的本层控制流。
 
+**带标签形式**：
+
+- `name@{ -> ... }` 给 lambda 命名。`leave@name` 指定标签对应的 lambda（当前只支持标签就是当前 lambda 的情况，等价 `leave`）。
+- `return@name` 指定具名函数；`name` 必须是当前词法具名函数的名字，跨具名函数不允许。
+- 嵌套出现同名 lambda 标签直接报错；标签不跨 sibling lambda 泄漏。
+
+> 从内层 lambda 用 `leave@outer` 退出**外层** lambda 的语义已经确定，但运行时的跨 lambda 退出尚未实现：当前会在编译期明确报错。实现它需要在闭包环境里额外携带目标 lambda 的退出帧，并让目标 lambda 的调用点消费。
+
 ```text
 variant Err { negative }
 
@@ -149,6 +157,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 - 函数类型当泛型参数（等功能字典落地）
 - 与 `match` / `or e =>` 共用一套闭包语法
 - 跨多层具名函数的 `return` 目标指定
+- 跨 lambda 退出的运行时（`leave@outer` 语义已定，运行时未实现，编译期报错）
 - `var` 参数 lambda（等写回函数值 ABI 完成）
 
 ## 实现备注
@@ -164,6 +173,6 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 
 ## 实现状态
 
-已实现：函数类型语法、具名函数值、lambda 解析、捕获快照、颜色推断与 `fun`→`act` 提升、`leave`、函数值存储/传参/返回/调用、非局部 `return`/`fail` 的静态位置检查与运行行为；默认 LLVM 后端在非局部出口路径上完成局部清理和目标函数 `var` 参数写回。
+已实现：函数类型语法、具名函数值、lambda 解析、捕获快照、颜色推断与 `fun`→`act` 提升、`leave`、函数值存储/传参/返回/调用、非局部 `return`/`fail` 的静态位置检查与运行行为、lambda 标签与 `return@name` / `leave@name` 的语法与检查；默认 LLVM 后端在非局部出口路径上完成局部清理和目标函数 `var` 参数写回。
 
 仍受限：lambda 体内不参与外层唯一性分析（保守按需 COW，不改变语义）；当前没有真正内联，非局部出口用显式结果传播实现。后续若引入完整内联，应保持本文规定的可观察语义不变。

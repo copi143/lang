@@ -133,8 +133,9 @@ ifExpr: IF expr block (ELSE ifExpr | ELSE block)?;
 label: NAME AT;
 forStmt: label? FOR NAME IN expr ('..' expr)? block;
 whileStmt: label? WHILE expr block;
-returnStmt: RETURN expr?;
-leaveStmt: LEAVE expr?;
+// return@name 指定具名函数(名字即标签)；leave@name 指定外层 lambda 标签。
+returnStmt: RETURN (AT NAME)? expr?;
+leaveStmt: LEAVE (AT NAME)? expr?;
 breakStmt: BREAK (AT NAME)?;
 continueStmt: CONTINUE (AT NAME)?;
 
@@ -202,6 +203,7 @@ primary
     | FAIL ({$FAIL.line == _input.LT(1).getLine()}? expr)?
     | LPAREN expr RPAREN
     | LPAREN RPAREN
+    | label lambdaExpr
     | lambdaExpr
     | block
     ;

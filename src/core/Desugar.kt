@@ -24,6 +24,9 @@ class Desugar(
 ) {
     private var nextFrameId = 0
 
+    /** 当前函数体内嵌套 lambda 的 (标签, 帧) 链，供 leave@label 解析外层目标。 */
+    private val lambdaChain = ArrayDeque<Pair<String?, CoreFrame.Lambda>>()
+
     fun lower(): CoreProgram {
         val functions = program.decls.filterIsInstance<FunDecl>().map { decl ->
             val frameId = nextFrameId++
@@ -104,12 +107,20 @@ class Desugar(
             span = stmt.span,
         )
 
-        is LeaveStmt -> CoreExitStmt(
-            target = lambdaFrame ?: error("Desugar: leave 只允许出现在 lambda 内"),
-            effect = ExitEffect.Success,
-            value = stmt.value?.let { expr(it, functionFrame, lambdaFrame) },
-            span = stmt.span,
-        )
+        is LeaveStmt -> {
+            val target = if (stmt.label == null) {
+                lambdaFrame ?: error("Desugar: leave 只允许出现在 lambda 内")
+            } else {
+                lambdaChain.lastOrNull { it.first == stmt.label }?.second
+                    ?: error("Desugar: 未知 lambda 标签 ${stmt.label}")
+            }
+            CoreExitStmt(
+                target = target,
+                effect = ExitEffect.Success,
+                value = stmt.value?.let { expr(it, functionFrame, lambdaFrame) },
+                span = stmt.span,
+            )
+        }
 
         is BreakStmt -> CoreBreakStmt(stmt.span, label = stmt.label)
         is ContinueStmt -> CoreContinueStmt(stmt.span, label = stmt.label)
@@ -242,12 +253,16 @@ class Desugar(
             val lambda = CoreFrame.Lambda(frameId)
             // 参数类型取 Check 推断的函数类型（TypeAst 不再进入 Core）。
             val inferred = expr.inferredFunType
+            lambdaChain.addLast(expr.label to lambda)
+            val body = block(expr.body, functionFrame, lambda)
+            val tail = expr.tailExpr?.let { expr(it, functionFrame, lambda) }
+            lambdaChain.removeLast()
             CoreLambdaExpr(
                 params = expr.params.mapIndexed { i, (n, _) ->
                     n to (inferred?.params?.getOrNull(i) ?: expr.params[i].second.let { SemaType.Unit })
                 },
-                body = block(expr.body, functionFrame, lambda),
-                tailExpr = expr.tailExpr?.let { expr(it, functionFrame, lambda) },
+                body = body,
+                tailExpr = tail,
                 type = expr.type,
                 span = expr.span,
                 frameId = frameId,
@@ -260,6 +275,7 @@ class Desugar(
                 exitTarget = functionFrame,
                 hasNonLocalExit = expr.hasNonLocalExit,
                 inlinePolicy = InlinePolicy.Normal,
+                label = expr.label,
             )
         }
 

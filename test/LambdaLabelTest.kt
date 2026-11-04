@@ -1,0 +1,145 @@
+package lumos
+
+import kotlin.test.Test
+
+/**
+ * lambda 标签与 return@name / leave@name：
+ * - `name@{ -> ... }` 给 lambda 命名；
+ * - `return@name` 指定当前具名函数（名字即标签）；
+ * - `leave@name` 退出当前 lambda（跨 lambda 的运行时暂不支持，报错）；
+ * - 嵌套同名 lambda 标签、未知标签、跨具名函数 return 都报错。
+ */
+class LambdaLabelTest : LumosTest() {
+
+    @Test
+    fun returnTargetsCurrentFunctionByName() {
+        runs(
+            """
+            fun f() -> i32 {
+                var i = 0
+                while true {
+                    if i == 3 { return@f 7 }
+                    i = i + 1
+                }
+                return 0
+            }
+            act main -> i32 {
+                print(f())
+                return 0
+            }
+            """.trimIndent(),
+            "7\n",
+        )
+    }
+
+    @Test
+    fun returnByNameFromInsideLambda() {
+        runs(
+            """
+            act run(f: act() -> Unit) -> Unit { f() }
+            act f() -> i32 {
+                run({ -> return@f 7 })
+                return 9
+            }
+            act main -> i32 {
+                print(f())
+                return 0
+            }
+            """.trimIndent(),
+            "7\n",
+        )
+    }
+
+    @Test
+    fun leaveTargetsCurrentLabeledLambda() {
+        runs(
+            """
+            act main -> i32 {
+                val g = L@{ x: i32 ->
+                    if x < 0 { leave@L 0 }
+                    x
+                }
+                print(g(-5))
+                print(g(3))
+                return 0
+            }
+            """.trimIndent(),
+            "0\n3\n",
+        )
+    }
+
+    @Test
+    fun duplicateNestedLambdaLabelRejected() {
+        assertDiagnostic(
+            """
+            act main -> i32 {
+                val f = A@{ ->
+                    val g = A@{ -> 1 }
+                    g()
+                }
+                print(f())
+                return 0
+            }
+            """.trimIndent(),
+            "标签 A 已在当前作用域内",
+        )
+    }
+
+    @Test
+    fun unknownLambdaLabelRejected() {
+        assertDiagnostic(
+            """
+            act main -> i32 {
+                val f = { -> leave@nope 1 }
+                print(f())
+                return 0
+            }
+            """.trimIndent(),
+            "找不到可跳转的 lambda 标签 nope",
+        )
+    }
+
+    @Test
+    fun labelDoesNotLeakToSiblingLambdaRejected() {
+        assertDiagnostic(
+            """
+            act main -> i32 {
+                val f = L@{ -> 1 }
+                val g = { -> leave@L 2 }
+                print(f())
+                print(g())
+                return 0
+            }
+            """.trimIndent(),
+            "找不到可跳转的 lambda 标签 L",
+        )
+    }
+
+    @Test
+    fun crossLambdaLeaveRejectedForNow() {
+        assertDiagnostic(
+            """
+            act main -> i32 {
+                val f = outer@{ ->
+                    val g = { -> leave@outer 5 }
+                    g()
+                }
+                print(f())
+                return 0
+            }
+            """.trimIndent(),
+            "leave@outer 跨 lambda 退出的运行时尚不支持",
+        )
+    }
+
+    @Test
+    fun returnToOtherFunctionRejected() {
+        assertDiagnostic(
+            """
+            fun f() -> i32 { return@g 1 }
+            act main -> i32 { print(f()) ; return 0 }
+            """.trimIndent(),
+            "return@g 只能指向当前具名函数",
+        )
+    }
+}
