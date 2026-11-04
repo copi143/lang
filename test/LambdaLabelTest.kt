@@ -116,19 +116,60 @@ class LambdaLabelTest : LumosTest() {
     }
 
     @Test
-    fun crossLambdaLeaveRejectedForNow() {
-        assertDiagnostic(
+    fun crossLambdaLeaveWorks() {
+        runs(
             """
+            act run(f: act() -> Unit) -> Unit { f() }
             act main -> i32 {
-                val f = outer@{ ->
-                    val g = { -> leave@outer 5 }
-                    g()
+                val outer = outer@{ ->
+                    run({ -> leave@outer 7 })
+                    print(99)
+                    1
                 }
-                print(f())
+                print(outer())
                 return 0
             }
             """.trimIndent(),
-            "leave@outer 跨 lambda 退出的运行时尚不支持",
+            "7\n",
+        )
+    }
+
+    @Test
+    fun crossLambdaLeaveCarriesValue() {
+        runs(
+            """
+            act run(f: act(i32) -> Unit) -> Unit { f(5) }
+            act main -> i32 {
+                val outer = L@{ x: i32 ->
+                    run({ n: i32 -> if n > 3 { leave@L (n + 1) } })
+                    x
+                }
+                print(outer(0))
+                return 0
+            }
+            """.trimIndent(),
+            "6\n",
+        )
+    }
+
+    @Test
+    fun crossLambdaLeaveThroughIntermediateLambda() {
+        // 目标帧指针要经中间 lambda 的 env 逐层转发。
+        runs(
+            """
+            act run(f: act() -> Unit) -> Unit { f() }
+            act main -> i32 {
+                val outer = L@{ ->
+                    run({ ->
+                        run({ -> leave@L 9 })
+                    })
+                    0
+                }
+                print(outer())
+                return 0
+            }
+            """.trimIndent(),
+            "9\n",
         )
     }
 

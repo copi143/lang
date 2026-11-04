@@ -179,6 +179,8 @@ data class LambdaExpr(
     var returnTarget: FunDecl? = null,
     /** lambda 内含 return 或 fail，需要非局部退出通道。 */
     var hasNonLocalExit: Boolean = false,
+    /** lambda 子树内含跨 lambda 的 `leave@outer`：本 lambda 也不得逃逸。 */
+    var hasLambdaExit: Boolean = false,
     /** lambda 标签（`name@{ ... }`）；`leave@name` 据此定位。 */
     val label: String? = null,
 ) : StandardExpr()

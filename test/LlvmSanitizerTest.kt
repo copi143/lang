@@ -456,6 +456,26 @@ class LlvmSanitizerTest {
         "z\nz\nz\n3\n",
     )
 
+    /** 跨 lambda leave：目标 lambda 的本地 owned 绑定必须在退出时释放，且返回值不泄漏。 */
+    @Test
+    fun crossLambdaLeaveReleasesUnderAsan() = runs(
+        """
+        struct Box { s: string n: i32 }
+        act run(f: act() -> Unit) -> Unit { f() }
+        act main -> i32 {
+            val outer = L@{ ->
+                var local = Box#{ s: "inner", n: 1 }
+                print(local.n)
+                run({ -> leave@L "result" })
+                "tail"
+            }
+            print(outer())
+            return 0
+        }
+        """.trimIndent(),
+        "1\nresult\n",
+    )
+
     private fun requireSanitizerToolchain() {
         assumeTrue(commandExists("opt"), "需要 `opt` 执行 LLVM AddressSanitizer pass")
         assumeTrue(commandExists("clang"), "需要 `clang` 编译插桩后的 IR")

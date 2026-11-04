@@ -240,11 +240,21 @@ class Check(private val diagnostics: DiagnosticBag) {
         when (expr) {
             is LambdaExpr -> {
                 val safe = parentSafe && safePosition
+                // return/fail 飞向具名函数：整条祖先链都必须存活（parentSafe）。
                 if (expr.hasNonLocalExit && !safe) {
                     diagnostics.error(
                         Category.Unimplemented,
                         expr.span,
                         "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数",
+                    )
+                }
+                // leave@outer 只依赖目标 lambda 存活：只要本 lambda 被同步调用即可；
+                // 中间 lambda 也会被标记并在各自位置单独检查。
+                if (expr.hasLambdaExit && !safePosition) {
+                    diagnostics.error(
+                        Category.Unimplemented,
+                        expr.span,
+                        "带跨 lambda leave 的 lambda 只能直接传给不会保存该回调的具名函数",
                     )
                 }
                 validateBlock(expr.body, safe)
@@ -602,20 +612,22 @@ class Check(private val diagnostics: DiagnosticBag) {
                     stmt.value?.let { expr(it) }
                     return
                 }
-                if (explicit != null && explicit !== lambdaCtxs.last()) {
-                    // 语义已定（退出外层 lambda），但运行时尚未实现跨 lambda 退出。
-                    diagnostics.error(Category.Syntax, stmt.span, "leave@${stmt.label} 跨 lambda 退出的运行时尚不支持")
-                    stmt.value?.let { expr(it) }
-                    return
-                }
                 val ctx = explicit ?: lambdaCtxs.lastOrNull()
                 if (ctx == null) {
                     diagnostics.error(Category.Syntax, stmt.span, "leave 只能用在 lambda 里")
                     stmt.value?.let { expr(it) }
-                } else {
-                    val ty = stmt.value?.let { expr(it) } ?: SemaType.Unit
-                    mergeLambdaExit(ctx, stmt.span, ty)
+                    return
                 }
+                if (ctx !== lambdaCtxs.last()) {
+                    // 跨 lambda 退出：当前 lambda 到目标 lambda（不含目标）之间的 lambda
+                    // 都会把控制流经目标帧带走，因此都不得逃逸（目标帧须存活）。
+                    for (i in lambdaCtxs.size - 1 downTo 0) {
+                        if (lambdaCtxs[i] === ctx) break
+                        lambdaCtxs[i].expr.hasLambdaExit = true
+                    }
+                }
+                val ty = stmt.value?.let { expr(it) } ?: SemaType.Unit
+                mergeLambdaExit(ctx, stmt.span, ty)
             }
 
             is BreakStmt -> checkJump(stmt.span, "break", stmt.label)

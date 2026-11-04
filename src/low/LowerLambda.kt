@@ -7,6 +7,7 @@ package lumos.low
  */
 
 
+import lumos.ast.core.CoreFrame
 import lumos.ast.core.CoreLambdaExpr
 import lumos.ast.core.InlinePolicy
 import lumos.ast.low.*
@@ -18,12 +19,22 @@ import lumos.ast.low.*
 internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr): LV {
     // 自身带非局部退出，或嵌套了这样的 lambda（沿 env 链传递 nl 槽）。
     val hasNl = expr.frameId in ctx.nlInfo.needsSlot
-    // 非局部退出要求目标帧指针可用：lambda 内取 env[0]（嵌套经外层 env 传递）。
+    // 非局部退出要求目标帧指针可用：lambda 内取 env 槽（嵌套经外层 env 传递）。
     val nlValue: LowValue? = if (hasNl) {
         val target = expr.exitTarget
             ?: error("CoreToLow: 非局部 lambda 缺少目标帧")
-        nlPtrFor(target.frameId)
-            ?: error("CoreToLow: 非局部退出的目标帧不可达（跨多层暂不支持）")
+        nlPtrFor(target)
+            ?: error("CoreToLow: 非局部退出的目标帧不可达")
+    } else {
+        null
+    }
+    // 跨 lambda leave：env 槽存「目标 lambda 退出帧指针」，同样是外层传递。
+    val hasLambdaNl = expr.frameId in ctx.nlInfo.lambdaNeedsSlot
+    val lambdaNlValue: LowValue? = if (hasLambdaNl) {
+        val target = ctx.nlInfo.lambdaForward[expr.frameId]
+            ?: error("CoreToLow: 缺少 lambda 退出目标 ${expr.frameId}")
+        nlPtrFor(CoreFrame.Lambda(target))
+            ?: error("CoreToLow: 跨 lambda 退出的目标帧不可达")
     } else {
         null
     }
@@ -33,11 +44,16 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
     val name = "lambda.${ctx.lambdaCounter++}"
     val retType = if (ctx.isVoidType(expr.inferredRetType)) null else ctx.lowTypeOf(expr.inferredRetType)
     val nlType = nlValue?.let { nlTypeForTarget(expr.exitTarget!!) }
+    val lambdaNlType = lambdaNlValue?.let {
+        nlTypeForTarget(CoreFrame.Lambda(ctx.nlInfo.lambdaForward.getValue(expr.frameId)))
+    }
     val lamCtx = LambdaCtx(
         expr, name, retType,
         expr.captures.mapIndexed { i, c -> c.name to i }.toMap(),
         hasNl = nlValue != null,
         nlType = nlType,
+        hasLambdaNl = lambdaNlValue != null,
+        lambdaNlType = lambdaNlType,
     )
     val body = newLambdaLowering(null, sigs, lamCtx).runLambda()
     ctx.extraFns += body
@@ -46,6 +62,9 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
     val stores = mutableListOf<LowCaptureStore>()
     if (nlValue != null && nlType != null) {
         stores += LowCaptureStore(nlValue, LowType.Ptr(nlType), Ownership.Borrowed)
+    }
+    if (lambdaNlValue != null && lambdaNlType != null) {
+        stores += LowCaptureStore(lambdaNlValue, LowType.Ptr(lambdaNlType), Ownership.Borrowed)
     }
     stores.addAll(expr.captures.map { cap ->
         val sema = cap.type
@@ -87,7 +106,7 @@ internal fun CoreToLow.FunctionLowering.runDrop(): LowFunction {
     val params = listOf(LowParam("env", LowType.Ptr(null), Ownership.Borrowed))
     builder.position(builder.newLabel("entry"))
     val env = LowParamRef(0, LowType.Ptr(null))
-    val capBase = if (lam.hasNl) 1 else 0
+    val capBase = (if (lam.hasNl) 1 else 0) + (if (lam.hasLambdaNl) 1 else 0)
     lam.expr.captures.forEachIndexed { i, cap ->
         if (isObj(cap.type)) {
             val ty = ctx.lowTypeOf(cap.type)

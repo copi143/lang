@@ -1,10 +1,13 @@
 package lumos.low
 
 import lumos.ast.*
+import lumos.ast.core.CoreExitStmt
 import lumos.ast.core.CoreExpr
+import lumos.ast.core.CoreFrame
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreLambdaExpr
 import lumos.ast.core.CoreProgram
+import lumos.ast.core.CoreStmt
 import lumos.ast.low.*
 import lumos.core.CoreWalk
 
@@ -92,14 +95,48 @@ class CoreToLow {
     internal class NlScan(program: CoreProgram) : CoreWalk() {
         var any = false
             private set
+
+        /** 被非局部 return/fail 指向的具名函数帧。 */
         val targets = mutableSetOf<Int>()
+
+        /** 需要 env 槽存具名函数帧指针的 lambda（自身或子树带非局部 return/fail）。 */
         val needsSlot = mutableSetOf<Int>()
+
+        /** 被 `leave@outer` 指向的 lambda 帧（跨 lambda 退出的目标）。 */
+        val lambdaTargets = mutableSetOf<Int>()
+
+        /** 需要 env 槽转发「目标 lambda 退出帧指针」的 lambda。 */
+        val lambdaNeedsSlot = mutableSetOf<Int>()
+
+        /** lambda 帧 -> 其子树需要转发的那个目标 lambda 帧 id（每棵子树至多一个）。 */
+        val lambdaForward = mutableMapOf<Int, Int>()
 
         /** 当前 lambda 子树内（含更深层嵌套）是否存在需要 nl 槽的 lambda。 */
         internal var subtreeNeeds = false
 
+        /** 词法嵌套的 lambda 帧栈，用于把 CoreExitStmt 归属到最内层 lambda。 */
+        private val lambdaStack = ArrayDeque<Int>()
+
+        /** 每个活动 lambda 的子树 lambda 目标集合。 */
+        private val targetSetStack = ArrayDeque<MutableSet<Int>>()
+
         init {
             program.functions.forEach { walkBlock(it.body) }
+        }
+
+        override fun walkStmt(stmt: CoreStmt) {
+            if (stmt is CoreExitStmt) {
+                val t = stmt.target
+                if (t is CoreFrame.Lambda) {
+                    any = true
+                    lambdaTargets += t.frameId
+                    // 归属到最内层 lambda；自身帧是本层退出，不算子树目标。
+                    if (lambdaStack.lastOrNull() != t.frameId && targetSetStack.isNotEmpty()) {
+                        targetSetStack.last().add(t.frameId)
+                    }
+                }
+            }
+            super.walkStmt(stmt)
         }
 
         override fun walkExpr(e: CoreExpr) {
@@ -113,7 +150,23 @@ class CoreToLow {
             }
             val saved = subtreeNeeds
             subtreeNeeds = false
+            lambdaStack.addLast(e.frameId)
+            val childTargets = mutableSetOf<Int>()
+            targetSetStack.addLast(childTargets)
             super.walkExpr(e)
+            targetSetStack.removeLast()
+            lambdaStack.removeLast()
+            // 子树里属于「外层 lambda」的目标；至多允许一个（env 只有一个转发槽）。
+            val forwarded = childTargets.filter { it != e.frameId }
+            if (forwarded.size > 1) {
+                error("CoreToLow: lambda 子树需要多个不同的 leave 目标，暂不支持")
+            }
+            forwarded.firstOrNull()?.let {
+                lambdaNeedsSlot += e.frameId
+                lambdaForward[e.frameId] = it
+            }
+            targetSetStack.lastOrNull()?.addAll(childTargets)
+
             val needs = e.hasNonLocalExit || subtreeNeeds
             if (needs) needsSlot += e.frameId
             subtreeNeeds = saved || needs
@@ -126,6 +179,9 @@ class CoreToLow {
     /** lambda / drop / adapter 等下降期生成的附属函数。 */
     internal val extraFns = mutableListOf<LowFunction>()
     internal var funByName: Map<String, CoreFunction> = emptyMap()
+
+    /** lambda 帧 id -> 返回类型（跨 lambda leave 的目标帧布局与消费用）。 */
+    internal var lambdaRetById: Map<Int, LowType?> = emptyMap()
     internal var lambdaCounter = 0
     internal var adapterCounter = 0
 
@@ -169,6 +225,17 @@ class CoreToLow {
         structFieldIndex = structDecls.mapValues { (_, decl) ->
             decl.fields.mapIndexed { index, field -> field.name to index }.toMap()
         }
+        val lambdaRet = HashMap<Int, LowType?>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreLambdaExpr) {
+                    lambdaRet[expr.frameId] =
+                        if (isVoidType(expr.inferredRetType)) null else lowTypeOf(expr.inferredRetType)
+                }
+                super.walkExpr(expr)
+            }
+        }.also { w -> program.functions.forEach { w.walkBlock(it.body) } }
+        lambdaRetById = lambdaRet
         val sigs = program.functions.associate { it.name to signature(it) }
         val functions = program.functions.map { lowerFunction(it, sigs) }
         val globals = mutableListOf<LowGlobal>()
@@ -239,8 +306,16 @@ class CoreToLow {
 
         internal var currentNlType: LowType.Struct? = null
 
-        /** lambda 体内：从 env[0] 读到的目标帧指针（外层逐层传递）。 */
+        /** lambda 体内：从 env 读到的具名函数目标帧指针（外层逐层传递）。 */
         internal var lambdaNl: LowValue? = null
+
+        /** 本 lambda 作为 `leave@outer` 目标时，entry 分配的退出帧。 */
+        internal var currentLambdaNl: LowTemp? = null
+
+        internal var currentLambdaNlType: LowType.Struct? = null
+
+        /** lambda 体内：从 env 读到的「目标 lambda 退出帧」指针（外层逐层传递）。 */
+        internal var lambdaTargetNl: LowValue? = null
 
         fun run(sig: Sig): LowFunction {
             this.sig = sig
@@ -308,12 +383,30 @@ class CoreToLow {
                     lam.expr.params.map { (n, t) -> LowParam(n, lowTypeOf(t), Ownership.Borrowed) }
             builder.position(builder.newLabel("entry"))
             val env = LowParamRef(0, LowType.Ptr(null))
-            val capBase = if (lam.hasNl) 1 else 0
+            var capBase = 0
             if (lam.hasNl && lam.nlType != null) {
                 val nlTy = LowType.Ptr(lam.nlType)
                 val nl = builder.temp(nlTy)
                 builder.emit(LowEnvLoad(nl, env, 0, nlTy))
                 lambdaNl = nl
+                capBase++
+            }
+            if (lam.hasLambdaNl && lam.lambdaNlType != null) {
+                val nlTy = LowType.Ptr(lam.lambdaNlType)
+                val nl = builder.temp(nlTy)
+                builder.emit(LowEnvLoad(nl, env, capBase, nlTy))
+                lambdaTargetNl = nl
+                capBase++
+            }
+            // 本 lambda 是某个内层 `leave@outer` 的目标：分配自己的退出帧。
+            if (lam.expr.frameId in ctx.nlInfo.lambdaTargets) {
+                val ty = nlRetType(lam.retType)
+                val frame = builder.alloca(ty, "leave.frame")
+                val pendingPtr = builder.temp(LowType.Ptr(LowI32))
+                builder.emit(LowGep(pendingPtr, frame, listOf(ctx.zeroI32)))
+                builder.emit(LowStore(pendingPtr, ctx.zeroI32))
+                currentLambdaNl = frame
+                currentLambdaNlType = ty
             }
             lam.expr.captures.forEachIndexed { i, cap ->
                 val ty = lowTypeOf(cap.type)
@@ -523,8 +616,12 @@ internal class LambdaCtx(
     val name: String,
     val retType: LowType?,
     val captureIndex: Map<String, Int>,
-    /** 非局部退出：env[0] 是目标帧 NlRet 指针，捕获从槽 1 起。 */
+    /** 非局部 return/fail：env 槽存具名函数目标帧 NlRet 指针。 */
     val hasNl: Boolean = false,
-    /** 目标帧的 NlRet 结构（GEP 寻址用）。 */
+    /** 目标具名函数的 NlRet 结构（GEP 寻址用）。 */
     val nlType: LowType.Struct? = null,
+    /** 跨 lambda leave：env 槽存「目标 lambda 退出帧」指针。 */
+    val hasLambdaNl: Boolean = false,
+    /** 目标 lambda 退出帧的结构。 */
+    val lambdaNlType: LowType.Struct? = null,
 )

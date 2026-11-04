@@ -14,10 +14,21 @@ import lumos.ast.core.CoreFrame
 import lumos.ast.core.ExitEffect
 import lumos.ast.low.*
 
-internal fun CoreToLow.FunctionLowering.nlPtrFor(frameId: Int): LowValue? {
-    if (lambdaCtx != null) return lambdaNl
-    if (coreFun?.frameId == frameId) return currentNl
-    return null
+/**
+ * 取目标帧的退出帧指针：
+ * - 具名函数帧：当前函数用 `currentNl`，lambda 体内用 env 转发的 `lambdaNl`；
+ * - lambda 帧：目标就是本 lambda 用 `currentLambdaNl`，否则用 env 转发的 `lambdaTargetNl`。
+ */
+internal fun CoreToLow.FunctionLowering.nlPtrFor(frame: CoreFrame): LowValue? = when (frame) {
+    is CoreFrame.Function ->
+        if (coreFun != null && coreFun.frameId == frame.frameId) currentNl
+        else if (lambdaCtx != null) lambdaNl
+        else null
+
+    is CoreFrame.Lambda ->
+        if (lambdaCtx != null) {
+            if (lambdaCtx.expr.frameId == frame.frameId) currentLambdaNl else lambdaTargetNl
+        } else null
 }
 
 
@@ -59,7 +70,8 @@ internal fun CoreToLow.FunctionLowering.propagationCheck(pend: List<Pair<LowValu
     builder.terminate(LowCondBr(cond, prop, emptyList(), cont, emptyList()))
 
     builder.position(prop)
-    val nl = currentNl
+    // 本帧「自己拥有」的退出帧：具名函数帧或本 lambda 的退出帧（互斥）。
+    val nl = currentNl ?: currentLambdaNl
     if (nl != null) {
         val outerEnd = builder.newLabel("nl.outer")
         val ownPendingPtr = builder.temp(LowType.Ptr(LowI32))
@@ -139,27 +151,35 @@ internal fun CoreToLow.FunctionLowering.propagateReturn(pend: List<Pair<LowValue
 }
 
 
-/** 目标函数的 NlRet 结构类型。 */
-internal fun CoreToLow.FunctionLowering.nlTypeForTarget(target: CoreFrame.Function): LowType.Struct {
-    val targetDecl = ctx.funByName.entries.firstOrNull { it.value.frameId == target.frameId }?.value
-        ?: error("CoreToLow: 未知目标帧 ${target.frameId}")
-    return nlRetType(ctx.signature(targetDecl).ret)
+/** 目标帧（具名函数 / lambda）的 NlRet 结构类型。 */
+internal fun CoreToLow.FunctionLowering.nlTypeForTarget(target: CoreFrame): LowType.Struct = when (target) {
+    is CoreFrame.Function -> {
+        val targetDecl = ctx.funByName.entries.firstOrNull { it.value.frameId == target.frameId }?.value
+            ?: error("CoreToLow: 未知目标帧 ${target.frameId}")
+        nlRetType(ctx.signature(targetDecl).ret)
+    }
+
+    is CoreFrame.Lambda -> nlRetType(ctx.lambdaRetById[target.frameId])
 }
 
 
 /**
- * 非局部 return / fail：写目标函数的 NlRet（值 + pending），置模块 pending，
- * 释放本地后按零值返回，由各调用点的传播检查接力到目标帧。
+ * 非局部 return / fail / 跨 lambda leave：写目标帧的 NlRet（值 + pending），
+ * 置模块 pending，释放本地后按零值返回，由各调用点的传播检查接力到目标帧。
  */
 internal fun CoreToLow.FunctionLowering.lowerNonLocalExit(stmt: CoreExitStmt, target: CoreFrame) {
-    val funTarget = target as? CoreFrame.Function
-        ?: error("CoreToLow: 暂不支持指向 lambda 帧的非局部退出")
-    val nl = nlPtrFor(funTarget.frameId)
+    val nl = nlPtrFor(target)
         ?: error("CoreToLow: 非局部退出的目标帧不可达")
-    // 目标函数的返回类型（Result 打包语义与目标一致）。
-    val targetDecl = ctx.funByName.entries.firstOrNull { it.value.frameId == funTarget.frameId }?.value
-        ?: error("CoreToLow: 未知目标帧 ${funTarget.frameId}")
-    val targetRet = ctx.signature(targetDecl).ret
+    // 目标帧的返回类型（Result 打包语义与目标一致）。
+    val targetRet = when (target) {
+        is CoreFrame.Function -> {
+            val targetDecl = ctx.funByName.entries.firstOrNull { it.value.frameId == target.frameId }?.value
+                ?: error("CoreToLow: 未知目标帧 ${target.frameId}")
+            ctx.signature(targetDecl).ret
+        }
+
+        is CoreFrame.Lambda -> ctx.lambdaRetById[target.frameId]
+    }
     val ok = stmt.effect == ExitEffect.Success
     val value = stmt.value
     if (targetRet != null) {
