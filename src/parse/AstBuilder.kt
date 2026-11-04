@@ -249,7 +249,26 @@ class AstBuilder {
         fold(ctx.andExpr().map { and(it) }, ctx.OROR().map { it.symbol }, BinOp.Or)
 
     private fun and(ctx: LumosParser.AndExprContext): StandardExpr =
-        fold(ctx.eqExpr().map { eq(it) }, ctx.AND().map { it.symbol }, BinOp.And)
+        fold(ctx.bitOrExpr().map { bitOr(it) }, ctx.AND().map { it.symbol }, BinOp.And)
+
+    private fun bitOr(ctx: LumosParser.BitOrExprContext): StandardExpr =
+        bitFold(ctx.bitXorExpr().map { bitXor(it) }, ctx, BinOp.BitOr)
+
+    private fun bitXor(ctx: LumosParser.BitXorExprContext): StandardExpr =
+        bitFold(ctx.bitAndExpr().map { bitAnd(it) }, ctx, BinOp.BitXor)
+
+    private fun bitAnd(ctx: LumosParser.BitAndExprContext): StandardExpr =
+        bitFold(ctx.eqExpr().map { eq(it) }, ctx, BinOp.BitAnd)
+
+    /** | ^ & 单符号链:操作符 token 在 2*i-1(与 eq 同布局)。 */
+    private fun bitFold(parts: List<StandardExpr>, ctx: ParserRuleContext, op: BinOp): StandardExpr {
+        if (parts.size == 1) return parts[0]
+        var acc = parts[0]
+        for (i in 1 until parts.size) {
+            acc = BinaryExpr(op, acc, parts[i], span((ctx.getChild(2 * i - 1) as TerminalNode).symbol))
+        }
+        return acc
+    }
 
     private fun eq(ctx: LumosParser.EqExprContext): StandardExpr {
         val parts = ctx.relExpr().map { rel(it) }
@@ -264,7 +283,7 @@ class AstBuilder {
     }
 
     private fun rel(ctx: LumosParser.RelExprContext): StandardExpr {
-        val parts = ctx.addExpr().map { add(it) }
+        val parts = ctx.shiftExpr().map { shift(it) }
         if (parts.size == 1) return parts[0]
         var acc = parts[0]
         for (i in 1 until parts.size) {
@@ -276,6 +295,19 @@ class AstBuilder {
                 else -> BinOp.Ge
             }
             acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
+        }
+        return acc
+    }
+
+    private fun shift(ctx: LumosParser.ShiftExprContext): StandardExpr {
+        val parts = ctx.addExpr().map { add(it) }
+        if (parts.size == 1) return parts[0]
+        var acc = parts[0]
+        for (i in 1 until parts.size) {
+            // 操作符是 '<' '<' / '>' '>' 两个 token(避免 '>>' 吞并嵌套泛型闭合);取首 token 定位。
+            val first = ctx.getChild(3 * i - 2) as TerminalNode
+            val op = if (first.text == "<") BinOp.Shl else BinOp.Shr
+            acc = BinaryExpr(op, acc, parts[i], span(first.symbol))
         }
         return acc
     }
@@ -310,6 +342,7 @@ class AstBuilder {
         return when (ctx.getChild(0).text) {
             "&" -> UnsupportedExpr("& 取地址第一版未实现", span(ctx))
             "*" -> UnsupportedExpr("解引用第一版未实现", span(ctx))
+            "~" -> BitNotExpr(unary(ctx.unaryExpr()), span(ctx))
             else -> UnaryMinus(unary(ctx.unaryExpr()), span(ctx))
         }
     }

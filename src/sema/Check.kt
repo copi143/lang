@@ -250,6 +250,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             is WrapExpr -> validateExpr(expr.inner, parentSafe, safePosition = false)
             is ResultExpr -> expr.args.forEach { validateExpr(it, parentSafe, safePosition = false) }
             is UnaryMinus -> validateExpr(expr.inner, parentSafe, safePosition = false)
+            is BitNotExpr -> validateExpr(expr.inner, parentSafe, safePosition = false)
             is CastExpr -> validateExpr(expr.inner, parentSafe, safePosition = false)
             is BinaryExpr -> {
                 validateExpr(expr.left, parentSafe, safePosition = false)
@@ -412,6 +413,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 is WrapExpr -> scanExpr(expr.inner)
                 is ResultExpr -> expr.args.forEach { if (containsParam(it)) escaped = true else scanExpr(it) }
                 is UnaryMinus -> scanExpr(expr.inner)
+                is BitNotExpr -> scanExpr(expr.inner)
                 is CastExpr -> scanExpr(expr.inner)
                 is BinaryExpr -> {
                     if (containsParam(expr.left) || containsParam(expr.right)) escaped = true
@@ -804,6 +806,16 @@ class Check(private val diagnostics: DiagnosticBag) {
                 } else t
             }
 
+            is BitNotExpr -> {
+                val t = expr(expr.inner)
+                // 按位非要求 bitwise 能力(整数开、浮点关)。
+                val ok = t is SemaType.Bits && t.bitwise
+                if (!ok) {
+                    diagnostics.error(Category.Type, expr.span, "该类型不支持按位运算")
+                    SemaType.Error
+                } else t
+            }
+
             is CastExpr -> {
                 val from = expr(expr.inner)
                 val to = resolveType(expr.target)
@@ -896,6 +908,26 @@ class Check(private val diagnostics: DiagnosticBag) {
                 expect(expr.left.span, SemaType.Bool, l)
                 expect(expr.right.span, SemaType.Bool, r)
                 SemaType.Bool
+            }
+
+            BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor -> {
+                // 按位:两边同一整数类型(bitwise 能力位已排除浮点)。
+                if (l is SemaType.Bits && l.bitwise && l == r) l
+                else {
+                    diagnostics.error(Category.Type, expr.span, "按位运算两边必须是同一支持按位的整数类型")
+                    SemaType.Error
+                }
+            }
+
+            BinOp.Shl, BinOp.Shr -> {
+                // 移位:左操作数需 shift 能力,移位量恒为 i32(与数组下标同约定)。
+                if (l !is SemaType.Bits || !l.shift) {
+                    diagnostics.error(Category.Type, expr.left.span, "该类型不支持移位")
+                    SemaType.Error
+                } else {
+                    expect(expr.right.span, SemaType.I32, r)
+                    l
+                }
             }
         }
     }

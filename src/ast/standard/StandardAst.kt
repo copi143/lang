@@ -96,6 +96,9 @@ data class BinaryExpr(val op: BinOp, val left: StandardExpr, val right: Standard
 
 data class UnaryMinus(val inner: StandardExpr, override val span: Span) : StandardExpr()
 
+/** 按位非 `~x`;整数补码下等价于 xor 全 1,Desugar 按操作数类型展开。 */
+data class BitNotExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
+
 data class CastExpr(val inner: StandardExpr, val target: TypeAst, override val span: Span) : StandardExpr()
 
 data class FieldExpr(val receiver: StandardExpr, val field: String, override val span: Span) : StandardExpr()

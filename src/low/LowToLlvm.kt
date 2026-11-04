@@ -397,11 +397,12 @@ class LowToLlvm(private val module: LowModule) {
                 LowBinOp.UDiv -> m.intUDiv(l, r, "bin")
                 LowBinOp.SRem -> m.intRem(l, r, "bin")
                 LowBinOp.URem -> m.intRem(l, r, "bin") // 语言暂无取模;URem 语义待其加入时接 LLVMBuildURem
-                LowBinOp.Shl -> error("LowToLlvm: shl 未实现")
-                LowBinOp.LShr, LowBinOp.AShr -> error("LowToLlvm: 移位未实现")
+                LowBinOp.Shl -> m.intShl(l, r, "bin")
+                LowBinOp.LShr -> m.intLShr(l, r, "bin")
+                LowBinOp.AShr -> m.intAShr(l, r, "bin")
                 LowBinOp.And -> m.intAnd(l, r, "bin")
                 LowBinOp.Or -> m.intOr(l, r, "bin")
-                LowBinOp.Xor -> error("LowToLlvm: xor 未实现")
+                LowBinOp.Xor -> m.intXor(l, r, "bin")
             }
         }
 

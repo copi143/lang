@@ -1,5 +1,6 @@
 package lumos.core
 
+import lumos.ast.BinOp
 import lumos.ast.FunDecl
 import lumos.ast.SemaType
 import lumos.ast.core.*
@@ -160,6 +161,18 @@ class Desugar(
         )
 
         is UnaryMinus -> CoreUnaryMinus(expr(expr.inner, functionFrame, lambdaFrame), expr.type, expr.span)
+
+        // 按位非:整数补码下 -1 即全 1,xor 之;字面量按操作数类型携带,无需期望自适应。
+        is BitNotExpr -> {
+            val inner = expr(expr.inner, functionFrame, lambdaFrame)
+            CoreBinaryExpr(
+                BinOp.BitXor,
+                inner,
+                CoreIntLit(-1, null, inner.type, expr.span),
+                inner.type,
+                expr.span,
+            )
+        }
         is CastExpr -> CoreCastExpr(expr(expr.inner, functionFrame, lambdaFrame), expr.type, expr.span)
         is FieldExpr -> CoreFieldExpr(expr(expr.receiver, functionFrame, lambdaFrame), expr.field, expr.type, expr.span)
         is IndexExpr -> CoreIndexExpr(

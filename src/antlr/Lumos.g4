@@ -145,13 +145,20 @@ pattern
 
 resultPattern: NAME '::' NAME LPAREN pattern RPAREN;
 
+// 二元优先级(高到低):* /  →  + -  →  移位  →  关系  →  相等  →  &  →  ^  →  |  →  &&  →  ||  →  or-catch。
+// 按位/移位全用符号;<< 与 >> 不设独立 token,写成 '<' '<' / '>' '>' 两个 token——
+// 否则 '>>' 会吞掉嵌套泛型 Vec<Vec<i32>> 的闭合尖括号。
 expr: catchExpr;
 catchExpr: orExpr (OR catchRhs)*;
 catchRhs: NAME '=>' expr | expr;
 orExpr: andExpr (OROR andExpr)*;
-andExpr: eqExpr (AND eqExpr)*;
+andExpr: bitOrExpr (AND bitOrExpr)*;
+bitOrExpr: bitXorExpr ('|' bitXorExpr)*;
+bitXorExpr: bitAndExpr ('^' bitAndExpr)*;
+bitAndExpr: eqExpr ('&' eqExpr)*;
 eqExpr: relExpr (('==' | '!=') relExpr)*;
-relExpr: addExpr (('<' | '>' | '<=' | '>=') addExpr)*;
+relExpr: shiftExpr (('<' | '>' | '<=' | '>=') shiftExpr)*;
+shiftExpr: addExpr (('<' '<' | '>' '>') addExpr)*;
 addExpr: mulExpr (('+' | '-') mulExpr)*;
 mulExpr: unaryExpr (('*' | '/') unaryExpr)*;
 
@@ -160,6 +167,7 @@ unaryExpr
     | '&' unaryExpr
     | '-' unaryExpr
     | '*' unaryExpr
+    | '~' unaryExpr
     | postfixExpr
     ;
 

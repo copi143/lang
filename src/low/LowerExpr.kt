@@ -344,7 +344,9 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
 
 
 internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = when (expr.op) {
-    BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div -> {
+    BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div,
+    BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor, BinOp.Shl, BinOp.Shr,
+    -> {
         if (expr.type == SemaType.Str) {
             // 字符串拼接（仅 +）。
             if (expr.op != BinOp.Add) error("CoreToLow: string 只支持 + 拼接")
@@ -357,6 +359,33 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
             return LV(t, true)
         }
         val type = ctx.lowTypeOf(expr.type)
+        if (expr.op == BinOp.Shl || expr.op == BinOp.Shr) {
+            // 移位:LLVM 要求移位量与操作数同宽;移位量恒 i32,按左操作数宽度 Trunc/ZExt/SExt。
+            // 越界移位量(>= 宽度)是 LLVM poison,与除零同为第一版未防护项。
+            val amountTy = type
+            val raw = lowerExpr(expr.right).value
+            val width = (amountTy as LowType.Int).width
+            val amount = when {
+                width == 32 -> raw
+                width < 32 -> builder.temp(amountTy).also {
+                    builder.emit(LowCast(it, raw, amountTy, LowCastKind.Trunc))
+                }
+                isUnsignedInt(expr.type) -> builder.temp(amountTy).also {
+                    builder.emit(LowCast(it, raw, amountTy, LowCastKind.ZExt))
+                }
+                else -> builder.temp(amountTy).also {
+                    builder.emit(LowCast(it, raw, amountTy, LowCastKind.SExt))
+                }
+            }
+            val op = when {
+                expr.op == BinOp.Shl -> LowBinOp.Shl
+                isUnsignedInt(expr.type) -> LowBinOp.LShr
+                else -> LowBinOp.AShr
+            }
+            val result = builder.temp(type)
+            builder.emit(LowBin(result, op, lowerExpr(expr.left).value, amount))
+            return LV(result, false)
+        }
         val op = when (expr.op) {
             BinOp.Add -> LowBinOp.Add
             BinOp.Sub -> LowBinOp.Sub
@@ -364,6 +393,10 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
             // 除法按操作数符号性:无符号整型(如 u8)必须 UDiv,否则按补码解释出错误商。
             BinOp.Div ->
                 if (isUnsignedInt(expr.type)) LowBinOp.UDiv else LowBinOp.SDiv
+            BinOp.BitAnd -> LowBinOp.And
+            BinOp.BitOr -> LowBinOp.Or
+            BinOp.BitXor -> LowBinOp.Xor
+            else -> error("CoreToLow: 未知二元运算 ${expr.op}")
         }
         val result = builder.temp(type)
         builder.emit(LowBin(result, op, lowerExpr(expr.left).value, lowerExpr(expr.right).value))

@@ -57,6 +57,9 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   帧指针；lambda 内 `return` / `fail` 打包写 NlRet、置 pending、按零值返回；每个调用
   点后检查——本帧命中则按 ok/err 提交或回滚 inout 并返回真实结果，否则归还引用、
   释放本地、按零值上抛。
+- **按位/移位**：`&`/`|`/`^`/`~` 直译 LowBinOp（`~` 在 Desugar 展开为 `xor -1`，零专属节点）；移位量恒
+  i32，下降时按左操作数宽度 Trunc/ZExt/SExt 适配（LLVM 要求移位量与操作数同宽），`>>` 按符号性
+  选 AShr/LShr。
 - **内建**：`print`（三分通道：≤32 位走 `rt_print_i32`、33..64 走 `rt_print_i64`、
   >64 位按需生成 `__print_bits`）、`len` / `array` / `bytes` / `str` / `chr` /
   `codepoint` / `is_ascii`；UFCS 调用（含 inout 首参）；def 整型常量折叠。
