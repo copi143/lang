@@ -50,7 +50,16 @@ class AstBuilder {
 
     private fun defDecl(ctx: LumosParser.DefDeclContext): Decl {
         if (ctx.paramList() != null) {
-            return UnsupportedDecl(ctx.NAME().text, "def 函数第一版未实现", span(ctx))
+            // def 函数:Color.Def 走通用函数链(登记/检查/下降),编译期求值在 Core 层完成。
+            return fn(
+                ctx.NAME(),
+                Color.Def,
+                ctx.genericParams(),
+                ctx.paramList(),
+                ctx.type(),
+                ctx.block(),
+                emptyList(),
+            )
         }
         return DefConstDecl(ctx.NAME().text, type(ctx.type()), expr(ctx.expr()), span(ctx))
     }

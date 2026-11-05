@@ -1,0 +1,415 @@
+package lumos.core
+
+import lumos.ast.BinOp
+import lumos.ast.Color
+import lumos.ast.SemaType
+import lumos.ast.core.*
+
+/**
+ * Core 层编译期求值（def 的完整实现）。
+ *
+ * 位置在 Desugar 之后、LowerFor/LowerIf 等结构下降之前：糖已脱（`~`、数组
+ * 字面量等已是 Core 形态），而 If/Match 等结构还在原位，比展开后的多块形式
+ * 好解释。
+ *
+ * 做两件事：
+ *  - def 函数的调用点（实参全部可求值）解释执行，替换为结果字面量；
+ *  - def 常量（Desugar 合成的 `def.const.<名>` 零参函数）的引用点同样替换。
+ *
+ * 解释器只走标量值（整/浮/bool/char）：def 的纯度（只接受 val 参数、只调用
+ * def、无 act 副作用）由 Check 保证，所有权机制完全不参与。任何求值障碍
+ * （除零、移位越界、递归过深、暂不支持的节点）都收集为 [EvalFailure]，
+ * 由 Compiler 统一转为诊断——失败即中止，不产生部分折叠。
+ */
+class CoreEval(private val program: CoreProgram) {
+
+    fun evaluate(): Pair<CoreProgram, List<EvalFailure>> {
+        val failures = linkedSetOf<EvalFailure>()
+        val defFns = program.functions.filter { it.color == Color.Def }.associateBy { it.name }
+        val interpreter = Interpreter(program, defFns, failures)
+        // def 是「编译期计算」:定义即求值(eager)。未被引用的 def 常量也求值,
+        // 死代码里的编译期错误(除零/递归等)不被掩盖;失败收集后照常中止。
+        for (name in defFns.keys.filter { it.startsWith("def.const.") }) {
+            try {
+                interpreter.invokePublic(defFns.getValue(name), emptyList(), null)
+            } catch (a: Abort) {
+                // 已记入 failures
+            }
+        }
+        val functions = program.functions.map { f ->
+            if (f.color == Color.Def) {
+                f
+            } else {
+                try {
+                    f.copy(body = interpreter.rewriteBlock(f.body))
+                } catch (a: Abort) {
+                    f
+                }
+            }
+        }
+        return program.copy(functions = functions) to failures.toList()
+    }
+
+    data class EvalFailure(val span: lumos.diag.Span, val message: String)
+
+    /** 单点失败即放弃当前函数的重写（violations 非空整个编译中止，无需收集更多）。 */
+    private class Abort(val failure: EvalFailure) : RuntimeException()
+
+    private class Interpreter(
+        prog: CoreProgram,
+        private val defFns: Map<String, CoreFunction>,
+        private val failures: MutableCollection<EvalFailure>,
+    ) : CoreRewrite(prog) {
+
+        override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> {
+            val (pre, e) = super.rewriteExpr(expr)
+            try {
+                if (e is CoreCallExpr && directDefName(e.callee) != null) {
+                    val name = directDefName(e.callee)!!
+                    return emptyList<CoreStmt>() to literalOf(evalCall(name, e.args, e), e.type, e.span)
+                }
+                if (e is CoreNameExpr && e.symbol is lumos.ast.ConstSymbol) {
+                    val fn = defFns["def.const.${e.name}"]
+                        ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
+                    return emptyList<CoreStmt>() to literalOf(invoke(fn, emptyList(), e.span), e.type, e.span)
+                }
+            } catch (a: Abort) {
+                throw a
+            }
+            return pre to e
+        }
+
+        // ----- 解释器 -----
+
+        private val depth = ArrayDeque<Int>()
+
+        private fun abort(span: lumos.diag.Span, message: String): Abort =
+            Abort(EvalFailure(span, message)).also { failures += it.failure }
+
+        private sealed class CVal {
+            data class I(val v: Long, val bits: SemaType.Bits) : CVal()
+            data class F(val v: Double) : CVal()
+            data class B(val v: Boolean) : CVal()
+            data class C(val v: Int) : CVal()
+            object U : CVal()
+        }
+
+        private class ReturnSignal(val value: CVal) : RuntimeException(null, null, false, false)
+
+        private fun directDefName(callee: CoreExpr): String? =
+            (callee as? CoreNameExpr)?.takeIf { it.symbol is lumos.ast.FunSymbol }
+                ?.let { defFns[it.name]?.name }
+
+        private fun evalCall(name: String, args: List<CoreExpr>, at: CoreExpr): CVal {
+            val fn = defFns[name] ?: throw abort(at.span, "def 调用目标 $name 不可求值")
+            return invoke(fn, args.map { evalExpr(it, scopes()) }, at.span)
+        }
+
+        fun invokePublic(fn: CoreFunction, args: List<CVal>, span: lumos.diag.Span?): CVal =
+            invoke(fn, args, span ?: lumos.diag.Span.none)
+
+        private fun invoke(fn: CoreFunction, args: List<CVal>, span: lumos.diag.Span): CVal {
+            if (depth.size >= 64) throw abort(span, "def 求值递归过深（上限 64 层）")
+            if (fn.color != Color.Def) throw abort(span, "def 只能调用 def 函数（${fn.name}）")
+            if (args.size != fn.params.size) throw abort(span, "${fn.name} 期望 ${fn.params.size} 个参数")
+            depth.addLast(fn.frameId)
+            val saved = scopeStack
+            try {
+                scopeStack = ArrayDeque()
+                push()
+                fn.params.forEachIndexed { i, p -> topScope()[p.name] = args[i] }
+                val result = try {
+                    execBlock(fn.body)
+                } catch (r: ReturnSignal) {
+                    r.value
+                }
+                return result
+            } finally {
+                scopeStack = saved
+                depth.removeLast()
+            }
+        }
+
+        private var scopeStack = ArrayDeque<MutableMap<String, CVal>>()
+
+        private fun push() {
+            scopeStack.addLast(mutableMapOf())
+        }
+
+        private fun pop() {
+            scopeStack.removeLast()
+        }
+
+        private fun topScope(): MutableMap<String, CVal> = scopeStack.last()
+
+        private fun scopes(): ArrayDeque<MutableMap<String, CVal>> = scopeStack
+
+        private fun lookup(name: String): CVal? {
+            for (scope in scopeStack.asReversed()) scope[name]?.let { return it }
+            return null
+        }
+
+        /** 块的值 = 最后一个非 Unit 表达式语句；def 函数无尾表达式时为 Unit。 */
+        private fun execBlock(block: CoreBlock): CVal {
+            push()
+            var value: CVal = CVal.U
+            try {
+                for (stmt in block.stmts) {
+                    value = execStmt(stmt)
+                }
+            } finally {
+                pop()
+            }
+            return value
+        }
+
+        private fun execStmt(stmt: CoreStmt): CVal = when (stmt) {
+            is CoreBindStmt -> {
+                val v = evalExpr(stmt.value, scopeStack)
+                topScope()[stmt.name] = v
+                CVal.U
+            }
+
+            is CoreAssignStmt -> {
+                val target = stmt.target
+                if (target is CoreNameLValue) {
+                    val v = evalExpr(stmt.value, scopeStack)
+                    var set = false
+                    for (scope in scopeStack.asReversed()) {
+                        if (target.name in scope) {
+                            scope[target.name] = v
+                            set = true
+                            break
+                        }
+                    }
+                    if (!set) throw abort(stmt.span, "def 求值赋值目标 ${target.name} 不可见")
+                } else {
+                    throw abort(stmt.span, "def 求值只支持对简单名字赋值")
+                }
+                CVal.U
+            }
+
+            is CoreExprStmt -> evalExpr(stmt.expr, scopeStack)
+
+            is CoreExitStmt -> {
+                if (stmt.effect == ExitEffect.Fail) throw abort(stmt.span, "def 求值暂不支持 fail")
+                throw ReturnSignal(stmt.value?.let { evalExpr(it, scopeStack) } ?: CVal.U)
+            }
+
+            is CoreScopeStmt -> execBlock(stmt.block)
+
+            is CoreMultiBranch -> {
+                var result: CVal = CVal.U
+                var taken = false
+                for (branch in stmt.branches) {
+                    val c = evalExpr(branch.cond, scopeStack) as? CVal.B
+                        ?: throw abort(branch.span, "def 求值：if 条件不是 bool")
+                    if (c.v) {
+                        result = execBlock(branch.block)
+                        taken = true
+                        break
+                    }
+                }
+                if (!taken) stmt.elseBlock?.let { result = execBlock(it) }
+                result
+            }
+
+            else -> throw abort(stmt.span, "def 求值暂支持语句：绑定/赋值/表达式/return/if（得到 ${stmt::class.simpleName}）")
+        }
+
+        private fun evalExpr(e: CoreExpr, env: ArrayDeque<MutableMap<String, CVal>>): CVal = when (e) {
+            is CoreIntLit -> CVal.I(e.value, e.type as? SemaType.Bits ?: bitsOf(e.type, e.span))
+            is CoreFloatLit -> CVal.F(e.value)
+            is CoreBoolLit -> CVal.B(e.value)
+            is CoreCharLit -> CVal.C(e.value)
+            is CoreZeroExpr -> CVal.I(0, bitsOf(e.type, e.span))
+
+            is CoreNameExpr -> when {
+                e.symbol is lumos.ast.ConstSymbol -> {
+                    val fn = defFns["def.const.${e.name}"]
+                        ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
+                    invoke(fn, emptyList(), e.span)
+                }
+
+                else -> lookup(e.name)
+                    ?: throw abort(e.span, "def 求值引用了非常量名字 ${e.name}")
+            }
+
+            is CoreUnaryMinus -> when (val v = evalExpr(e.inner, env)) {
+                is CVal.I -> CVal.I(wrap(-v.v, v.bits, e.span), v.bits)
+                is CVal.F -> CVal.F(-v.v)
+                else -> throw abort(e.span, "def 求值：取负的操作数不是数值")
+            }
+
+            is CoreBinaryExpr -> binary(e, evalExpr(e.left, env), evalExpr(e.right, env))
+
+            is CoreCastExpr -> cast(e, evalExpr(e.inner, env))
+
+            is CoreIfExpr -> {
+                val c = evalExpr(e.cond, env) as? CVal.B
+                    ?: throw abort(e.span, "def 求值：if 条件不是 bool")
+                if (c.v) execBlock(e.thenBlock) else e.elseBlock?.let { execBlock(it) } ?: CVal.U
+            }
+
+            is CoreBlockExpr -> execBlock(e.block)
+
+            is CoreCallExpr -> {
+                val name = directDefName(e.callee)
+                    ?: throw abort(e.span, "def 求值暂只支持直接调用 def 函数")
+                evalCall(name, e.args, e)
+            }
+
+            else -> throw abort(e.span, "def 求值暂不支持表达式 ${e::class.simpleName}")
+        }
+
+        private fun bitsOf(type: SemaType, span: lumos.diag.Span): SemaType.Bits =
+            type as? SemaType.Bits ?: throw abort(span, "def 求值期望整数类型，实际 $type")
+
+        /** 按宽度回绕：无符号截断高位，有符号截断后符号扩展（与运行时回绕一致）。 */
+        private fun wrap(v: Long, bits: SemaType.Bits, span: lumos.diag.Span): Long = when (bits.width) {
+            64 -> v
+            else -> {
+                if (bits.width > 64) throw abort(span, "def 求值第一版只支持不超过 64 位的整数宽度")
+                if (bits.arith == lumos.ast.NumArith.Unsigned) v and ((1L shl bits.width) - 1)
+                else {
+                    val sh = 64 - bits.width
+                    (v shl sh) shr sh
+                }
+            }
+        }
+
+        private fun binary(e: CoreBinaryExpr, l: CVal, r: CVal): CVal = when (e.op) {
+            BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div -> arith(e, l, r)
+            BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor -> bitwise(e, l, r)
+            BinOp.Shl, BinOp.Shr -> shift(e, l, r)
+            BinOp.Eq, BinOp.Ne -> CVal.B(
+                if (e.op == BinOp.Eq) l == r || fuzzyEq(l, r) else !(l == r || fuzzyEq(l, r)),
+            )
+
+            BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> compare(e, l, r)
+            BinOp.And, BinOp.Or -> {
+                val a = l as? CVal.B ?: throw abort(e.span, "def 求值：逻辑运算操作数不是 bool")
+                val b = r as? CVal.B ?: throw abort(e.span, "def 求值：逻辑运算操作数不是 bool")
+                CVal.B(if (e.op == BinOp.And) a.v && b.v else a.v || b.v)
+            }
+        }
+
+        private fun fuzzyEq(l: CVal, r: CVal): Boolean = false
+
+        private fun arith(e: CoreBinaryExpr, l: CVal, r: CVal): CVal {
+            if (l is CVal.F && r is CVal.F) {
+                return CVal.F(
+                    when (e.op) {
+                        BinOp.Add -> l.v + r.v
+                        BinOp.Sub -> l.v - r.v
+                        BinOp.Mul -> l.v * r.v
+                        BinOp.Div -> l.v / r.v
+                        else -> throw abort(e.span, "def 求值：浮点不支持该运算")
+                    },
+                )
+            }
+            val a = l as? CVal.I ?: throw abort(e.span, "def 求值：算术操作数不是数值")
+            val b = r as? CVal.I ?: throw abort(e.span, "def 求值：算术操作数不是数值")
+            if (a.bits != b.bits) throw abort(e.span, "def 求值：算术两边宽度不一致（${a.bits} 与 ${b.bits}）")
+            val raw = when (e.op) {
+                BinOp.Add -> a.v + b.v
+                BinOp.Sub -> a.v - b.v
+                BinOp.Mul -> a.v * b.v
+                BinOp.Div -> {
+                    if (b.v == 0L) throw abort(e.span, "def 求值：编译期除零")
+                    val q = if (a.bits.arith == lumos.ast.NumArith.Unsigned) {
+                        java.lang.Long.divideUnsigned(a.v, b.v)
+                    } else a.v / b.v
+                    q
+                }
+
+                else -> throw abort(e.span, "def 求值：不支持的算术")
+            }
+            return CVal.I(wrap(raw, a.bits, e.span), a.bits)
+        }
+
+        private fun bitwise(e: CoreBinaryExpr, l: CVal, r: CVal): CVal {
+            val a = l as? CVal.I ?: throw abort(e.span, "def 求值：按位操作数不是整数")
+            val b = r as? CVal.I ?: throw abort(e.span, "def 求值：按位操作数不是整数")
+            if (a.bits != b.bits) throw abort(e.span, "def 求值：按位两边宽度不一致")
+            return CVal.I(
+                wrap(
+                    when (e.op) {
+                        BinOp.BitAnd -> a.v and b.v
+                        BinOp.BitOr -> a.v or b.v
+                        else -> a.v xor b.v
+                    },
+                    a.bits,
+                    e.span,
+                ),
+                a.bits,
+            )
+        }
+
+        private fun shift(e: CoreBinaryExpr, l: CVal, r: CVal): CVal {
+            val a = l as? CVal.I ?: throw abort(e.span, "def 求值：移位左操作数不是整数")
+            val b = r as? CVal.I ?: throw abort(e.span, "def 求值：移位量不是整数")
+            val n = b.v
+            if (n < 0 || n >= a.bits.width) throw abort(e.span, "def 求值：移位量 $n 越界（0..${a.bits.width - 1}）")
+            val raw = if (e.op == BinOp.Shl) {
+                if (a.bits.width == 64 && n >= 64) throw abort(e.span, "def 求值：移位量越界")
+                a.v shl n.toInt()
+            } else {
+                if (a.bits.arith == lumos.ast.NumArith.Unsigned) a.v ushr n.toInt() else a.v shr n.toInt()
+            }
+            return CVal.I(wrap(raw, a.bits, e.span), a.bits)
+        }
+
+        private fun compare(e: CoreBinaryExpr, l: CVal, r: CVal): CVal {
+            val c: Int = when {
+                l is CVal.I && r is CVal.I -> {
+                    if (l.bits != r.bits) throw abort(e.span, "def 求值：比较两边宽度不一致")
+                    if (l.bits.arith == lumos.ast.NumArith.Unsigned) l.v.compareTo(r.v)
+                    else l.v.compareTo(r.v)
+                }
+
+                l is CVal.F && r is CVal.F -> l.v.compareTo(r.v)
+                l is CVal.C && r is CVal.C -> l.v.compareTo(r.v)
+                else -> throw abort(e.span, "def 求值：比较操作数类型不匹配")
+            }
+            return CVal.B(
+                when (e.op) {
+                    BinOp.Lt -> c < 0
+                    BinOp.Le -> c <= 0
+                    BinOp.Gt -> c > 0
+                    else -> c >= 0
+                },
+            )
+        }
+
+        private fun cast(e: CoreCastExpr, v: CVal): CVal {
+            val to = e.type
+            return when {
+                v is CVal.I && to is SemaType.Bits && to.arith != lumos.ast.NumArith.Float -> {
+                    if (to.width > 64) throw abort(e.span, "def 求值第一版只支持不超过 64 位的整数宽度")
+                    CVal.I(wrap(v.v, to, e.span), to)
+                }
+
+                v is CVal.I && to is SemaType.Bits -> CVal.F(v.v.toDouble())
+                v is CVal.F && to is SemaType.Bits && to.arith == lumos.ast.NumArith.Float -> CVal.F(v.v)
+                v is CVal.F && to is SemaType.Bits -> {
+                    val d = v.v
+                    if (d > Long.MAX_VALUE.toDouble() || d < Long.MIN_VALUE.toDouble()) {
+                        throw abort(e.span, "def 求值：浮点转整数越界")
+                    }
+                    CVal.I(wrap(d.toLong(), to, e.span), to)
+                }
+
+                else -> throw abort(e.span, "def 求值：不支持的转换（$v -> $to）")
+            }
+        }
+
+        private fun literalOf(v: CVal, type: SemaType, span: lumos.diag.Span): CoreExpr = when (v) {
+            is CVal.I -> CoreIntLit(v.v, null, type, span)
+            is CVal.F -> CoreFloatLit(v.v, null, type, span)
+            is CVal.B -> CoreBoolLit(v.v, type, span)
+            is CVal.C -> CoreCharLit(v.v.toInt(), type, span)
+            CVal.U -> throw abort(span, "def 求值结果为 Unit，没有可折叠的值")
+        }
+    }
+}

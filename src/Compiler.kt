@@ -3,6 +3,7 @@ package lumos
 import lumos.ast.core.*
 import lumos.ast.standard.*
 import lumos.core.*
+import lumos.diag.Category
 import lumos.diag.Diagnostic
 import lumos.diag.DiagnosticBag
 import lumos.diag.Severity
@@ -42,6 +43,16 @@ class Compiler {
     fun lowerToCore(source: String, fileName: String = "<src>"): CoreProgram {
         val p = prepareCore(source, fileName)
         var core = Desugar(p.program, p.flat, p.flatVariants).lower()
+        // def 的编译期求值:调用点/常量引用替换为字面量;失败转诊断(带位置)。
+        val (evaled, evalFailures) = CoreEval(core).evaluate()
+        if (evalFailures.isNotEmpty()) {
+            val diagnostics = DiagnosticBag()
+            evalFailures.forEach { f ->
+                diagnostics.error(Category.Unimplemented, f.span, "def 编译期求值失败:${f.message}", fileName)
+            }
+            diagnostics.check()
+        }
+        core = evaled
         core = LowerFor(core).lower()
         core = Anf(core).lower()
         core = LowerIf(core).lower()

@@ -162,7 +162,11 @@ class Check(private val diagnostics: DiagnosticBag) {
 
                 is FunDecl -> checkFun(decl)
                 is DefConstDecl -> {
+                    val savedColor = currentColor
+                    currentColor = Color.Def
                     val ty = expr(decl.value as? StandardExpr ?: throw IllegalStateException())
+                    currentColor = savedColor
+                    decl.semaType = constants[decl.name]!!.type
                     expect(decl.value.span, constants[decl.name]!!.type, ty)
                 }
 
@@ -505,6 +509,9 @@ class Check(private val diagnostics: DiagnosticBag) {
         for (p in decl.params) {
             if (decl.color == Color.Fun && p.kind == BindKind.Mut) {
                 diagnostics.error(Category.Effect, p.span, "fun 不能接收 mut")
+            }
+            if (decl.color == Color.Def && p.kind != BindKind.Val) {
+                diagnostics.error(Category.Effect, p.span, "def 只接受 val 参数")
             }
             val pty = resolveType(p.type)
             if (p.kind == BindKind.Mut && pty is SemaType.Or) {
@@ -1163,6 +1170,9 @@ class Check(private val diagnostics: DiagnosticBag) {
     ): SemaType {
         val fn = sym.type
         if (fn.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act（$name）")
+        if (currentColor == Color.Def && fn.color != Color.Def) {
+            diagnostics.error(Category.Effect, expr.span, "def 只能调用 def 函数（$name 是 ${labelOf(fn.color)}）")
+        }
         if (fn.immediate && !allowImmediate) {
             diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 wrap")
         }
@@ -1779,7 +1789,13 @@ class Check(private val diagnostics: DiagnosticBag) {
     private fun noteActEffect(span: Span, message: String) {
         val ctx = lambdaCtxs.lastOrNull()
         if (ctx != null) ctx.color = Color.Act
-        else if (currentColor == Color.Fun) diagnostics.error(Category.Effect, span, message)
+        else if (currentColor != Color.Act) diagnostics.error(Category.Effect, span, message)
+    }
+
+    private fun labelOf(color: Color): String = when (color) {
+        Color.Def -> "def"
+        Color.Fun -> "fun"
+        Color.Act -> "act"
     }
 
     private fun noteCapture(sym: Symbol, scopeIndex: Int, span: Span) {

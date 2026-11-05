@@ -15,7 +15,8 @@ Source
   -> Parse（surface AST）
   -> Check（名字、类型、效果、lambda 捕获/逃逸、别名规则）
   -> Layout（surface，类型/声明级信息）
-  -> Desugar（保留符号/类型/声明级信息）
+  -> Desugar（保留符号/类型/声明级信息；def 常量合成为零参 def 函数 def.const.<名>）
+  -> CoreEval（def 的编译期求值：def 函数调用点与 def 常量引用点解释执行并替换为字面量；失败转诊断，定义即求值；详见下文）
   -> LowerFor（for -> while + 显式索引；循环体的递增放进 CoreWhileStmt.step，供 continue 跳转）
   -> Anf（let 规范化 / 值流显式化）
   -> LowerIf（if 表达式 -> MultiBranch + 临时变量）
@@ -30,6 +31,8 @@ Source
 ```
 
 ## 当前去糖边界
+
+`src/core/CoreEval.kt` 实现 def 的编译期求值：位置在 Desugar 之后、结构下降（LowerIf/LowerMatch 等）之前——糖已脱而 If/Match 等结构还在原位，是解释的最佳形态。解释器只走标量值（整/浮/bool/char，整数宽度第一版限 ≤64 位）：def 的纯度（val 参数、只调 def、无 act 副作）由 Check 保证，所有权机制完全不参与。支持绑定/赋值/表达式/return/if（语句与表达式位）、算术/位/移位/比较/逻辑/cast（按类型宽度回绕，与运行时一致）；while/match/lambda/fail/string 等报「暂不支持」。def 定义即求值（eager）：未被引用的 def 常量错误（如编译期除零）同样暴露。求值失败（除零、递归超 64 层、非常量名字、宽度越界）按 `行:列: 未实现: def 编译期求值失败: ...` 报告并中止——不做部分折叠。def 函数与 def 常量都不发射机器码（CoreToLow 跳过 Def 色）。
 
 `src/core/Desugar.kt` 当前做以下转换：
 

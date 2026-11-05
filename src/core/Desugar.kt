@@ -1,6 +1,8 @@
 package lumos.core
 
 import lumos.ast.BinOp
+import lumos.ast.Color
+import lumos.ast.DefConstDecl
 import lumos.ast.FunDecl
 import lumos.ast.SemaType
 import lumos.ast.core.*
@@ -28,7 +30,26 @@ class Desugar(
     private val lambdaChain = ArrayDeque<Pair<String?, CoreFrame.Lambda>>()
 
     fun lower(): CoreProgram {
-        val functions = program.decls.filterIsInstance<FunDecl>().map { decl ->
+        val functions = mutableListOf<CoreFunction>()
+        // def 常量合成为零参 def 函数(def.const.<名>):编译期求值走统一路径,
+        // 引用点(CoreNameExpr.symbol 是 ConstSymbol)由 CoreEval 解释替换。
+        for (d in program.decls.filterIsInstance<DefConstDecl>()) {
+            val frameId = nextFrameId++
+            val frame = CoreFrame.Function(frameId)
+            val sema = d.semaType ?: SemaType.Error
+            functions += CoreFunction(
+                name = "def.const.${d.name}",
+                color = Color.Def,
+                params = emptyList(),
+                retType = sema,
+                body = CoreBlock(
+                    listOf(CoreExitStmt(frame, ExitEffect.Success, expr(d.value as lumos.ast.standard.StandardExpr, frame, null), d.span)),
+                    d.span,
+                ),
+                frameId = frameId,
+            )
+        }
+        functions += program.decls.filterIsInstance<FunDecl>().map { decl ->
             val frameId = nextFrameId++
             val frame = CoreFrame.Function(frameId)
             CoreFunction(
@@ -49,7 +70,7 @@ class Desugar(
             )
         }
         return CoreProgram(
-            decls = program.decls.filterNot { it is FunDecl },
+            decls = program.decls.filterNot { it is FunDecl || it is DefConstDecl },
             functions = functions,
             flat = flat,
             flatVariants = flatVariants,

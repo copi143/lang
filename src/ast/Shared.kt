@@ -197,6 +197,8 @@ data class DefConstDecl(
     val type: TypeAst,
     val value: Expr,
     override val span: Span,
+    /** Check 回填的初值类型;Desugar 合成零参 def 函数时使用。 */
+    var semaType: lumos.ast.SemaType? = null,
 ) : SharedDecl
 
 /** 声明/lambda 修饰（注解）。名字用普通标识符承载，取值在 Check 校验。 */
