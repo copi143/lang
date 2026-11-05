@@ -174,6 +174,61 @@ class LambdaLabelTest : LumosTest() {
     }
 
     @Test
+    fun crossLambdaLeaveTargetsMiddleLambda() {
+        // 目标是中间层 lambda:q 自身是目标(退出帧就地取),p 无需转发该帧。
+        // 锁定 NlScan 曾把「本层自身目标」原样上报父层导致的不可达崩溃。
+        runs(
+            """
+            act run(f: act() -> i32) -> i32 { return f() }
+            act main -> i32 {
+                print(run(p@ { -> run(q@ { -> run(x@ { ->
+                    run({ -> leave@q 5 ; 0 })
+                }) }) }))
+                return 0
+            }
+            """.trimIndent(),
+            "5\n",
+        )
+    }
+
+    @Test
+    fun multipleLeaveTargetsShareSubtree() {
+        // 同一子树两个不同的 leave 目标:env 为每个目标留一个转发槽,先触发者退出。
+        runs(
+            """
+            act run(f: act() -> i32) -> i32 { return f() }
+            act main -> i32 {
+                print(run(p@ { -> run(q@ { -> run(x@ { ->
+                    run({ -> leave@p 7 ; 0 }) + run({ -> leave@q 5 ; 0 })
+                }) }) }))
+                return 0
+            }
+            """.trimIndent(),
+            "7\n",
+        )
+    }
+
+    @Test
+    fun bothTargetsTakeEffectInOrder() {
+        // 先 leave@q(q 以 5 返回),值送达后再 leave@p(p 以 7 退出);
+        // 分支按 a==5 选择,证明 5 真实到达调用点而非默认零值。
+        runs(
+            """
+            act run(f: act() -> i32) -> i32 { return f() }
+            act main -> i32 {
+                print(run(p@ { ->
+                    val a = run(q@ { -> run(x@ { -> run({ -> leave@q 5 ; 0 }) }) })
+                    val r = if a == 5 { run({ -> leave@p 7 ; 0 }) } else { run({ -> leave@p 70 ; 0 }) }
+                    r
+                }))
+                return 0
+            }
+            """.trimIndent(),
+            "7\n",
+        )
+    }
+
+    @Test
     fun returnToOtherFunctionRejected() {
         assertDiagnostic(
             """

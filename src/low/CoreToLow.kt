@@ -108,8 +108,8 @@ class CoreToLow {
         /** 需要 env 槽转发「目标 lambda 退出帧指针」的 lambda。 */
         val lambdaNeedsSlot = mutableSetOf<Int>()
 
-        /** lambda 帧 -> 其子树需要转发的那个目标 lambda 帧 id（每棵子树至多一个）。 */
-        val lambdaForward = mutableMapOf<Int, Int>()
+        /** lambda 帧 -> 其子树需要转发的目标 lambda 帧 id 列表（有序；env 槽位即列表下标）。 */
+        val lambdaForward = mutableMapOf<Int, List<Int>>()
 
         /** 当前 lambda 子树内（含更深层嵌套）是否存在需要 nl 槽的 lambda。 */
         internal var subtreeNeeds = false
@@ -151,21 +151,21 @@ class CoreToLow {
             val saved = subtreeNeeds
             subtreeNeeds = false
             lambdaStack.addLast(e.frameId)
-            val childTargets = mutableSetOf<Int>()
+            val childTargets = LinkedHashSet<Int>()
             targetSetStack.addLast(childTargets)
             super.walkExpr(e)
             targetSetStack.removeLast()
             lambdaStack.removeLast()
-            // 子树里属于「外层 lambda」的目标；至多允许一个（env 只有一个转发槽）。
+            // 子树里属于「外层 lambda」的目标：逐个转发（env 为每个目标留一个槽）。
+            // LinkedHashSet 插入序在两次编译间确定，写槽/读槽按列表下标对齐。
             val forwarded = childTargets.filter { it != e.frameId }
-            if (forwarded.size > 1) {
-                error("CoreToLow: lambda 子树需要多个不同的 leave 目标，暂不支持")
-            }
-            forwarded.firstOrNull()?.let {
+            if (forwarded.isNotEmpty()) {
                 lambdaNeedsSlot += e.frameId
-                lambdaForward[e.frameId] = it
+                lambdaForward[e.frameId] = forwarded
             }
-            targetSetStack.lastOrNull()?.addAll(childTargets)
+            // 上报父层的必须是过滤后的集合：本层自身是目标时不需要任何转发，
+            // 原样上传会让更外层误以为要转发该帧（而它不可达）。
+            targetSetStack.lastOrNull()?.addAll(forwarded)
 
             val needs = e.hasNonLocalExit || subtreeNeeds
             if (needs) needsSlot += e.frameId
@@ -315,7 +315,7 @@ class CoreToLow {
         internal var currentLambdaNlType: LowType.Struct? = null
 
         /** lambda 体内：从 env 读到的「目标 lambda 退出帧」指针（外层逐层传递）。 */
-        internal var lambdaTargetNl: LowValue? = null
+        internal var lambdaTargetNls: List<LowValue> = emptyList()
 
         fun run(sig: Sig): LowFunction {
             this.sig = sig
@@ -391,13 +391,13 @@ class CoreToLow {
                 lambdaNl = nl
                 capBase++
             }
-            if (lam.hasLambdaNl && lam.lambdaNlType != null) {
-                val nlTy = LowType.Ptr(lam.lambdaNlType)
+            lam.lambdaNlTypes.forEachIndexed { i, ty0 ->
+                val nlTy = LowType.Ptr(ty0)
                 val nl = builder.temp(nlTy)
-                builder.emit(LowEnvLoad(nl, env, capBase, nlTy))
-                lambdaTargetNl = nl
-                capBase++
+                builder.emit(LowEnvLoad(nl, env, capBase + i, nlTy))
+                lambdaTargetNls += nl
             }
+            capBase += lam.lambdaNlTypes.size
             // 本 lambda 是某个内层 `leave@outer` 的目标：分配自己的退出帧。
             if (lam.expr.frameId in ctx.nlInfo.lambdaTargets) {
                 val ty = nlRetType(lam.retType)
@@ -620,8 +620,6 @@ internal class LambdaCtx(
     val hasNl: Boolean = false,
     /** 目标具名函数的 NlRet 结构（GEP 寻址用）。 */
     val nlType: LowType.Struct? = null,
-    /** 跨 lambda leave：env 槽存「目标 lambda 退出帧」指针。 */
-    val hasLambdaNl: Boolean = false,
-    /** 目标 lambda 退出帧的结构。 */
-    val lambdaNlType: LowType.Struct? = null,
+    /** 跨 lambda leave：env 槽存「目标 lambda 退出帧」指针（每个转发目标一槽，有序）。 */
+    val lambdaNlTypes: List<LowType.Struct> = emptyList(),
 )

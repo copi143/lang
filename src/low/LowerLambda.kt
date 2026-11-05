@@ -27,31 +27,24 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
     } else {
         null
     }
-    // 跨 lambda leave：env 槽存「目标 lambda 退出帧指针」，同样是外层传递。
-    val hasLambdaNl = expr.frameId in ctx.nlInfo.lambdaNeedsSlot
-    val lambdaNlValue: LowValue? = if (hasLambdaNl) {
-        val target = ctx.nlInfo.lambdaForward[expr.frameId]
-            ?: error("CoreToLow: 缺少 lambda 退出目标 ${expr.frameId}")
-        nlPtrFor(CoreFrame.Lambda(target))
-            ?: error("CoreToLow: 跨 lambda 退出的目标帧不可达")
-    } else {
-        null
-    }
+    // 跨 lambda leave：env 为每个转发目标留一槽，指针同样经外层 env 传递（或取自身退出帧）。
+    val lambdaNlValues: List<Pair<LowValue, LowType.Struct>> =
+        (ctx.nlInfo.lambdaForward[expr.frameId] ?: emptyList()).map { t ->
+            val ptr = nlPtrFor(CoreFrame.Lambda(t))
+                ?: error("CoreToLow: 跨 lambda 退出的目标帧不可达（目标 $t）")
+            ptr to nlTypeForTarget(CoreFrame.Lambda(t))
+        }
     // ForceInline 目前只是已记录的策略：真正的 InlineLambda pass 未实现，
     // Check 已对 `@inline` 发出警告，这里按普通闭包下降（不报错）。
     val name = "lambda.${ctx.lambdaCounter++}"
     val retType = if (ctx.isVoidType(expr.inferredRetType)) null else ctx.lowTypeOf(expr.inferredRetType)
     val nlType = nlValue?.let { nlTypeForTarget(expr.exitTarget!!) }
-    val lambdaNlType = lambdaNlValue?.let {
-        nlTypeForTarget(CoreFrame.Lambda(ctx.nlInfo.lambdaForward.getValue(expr.frameId)))
-    }
     val lamCtx = LambdaCtx(
         expr, name, retType,
         expr.captures.mapIndexed { i, c -> c.name to i }.toMap(),
         hasNl = nlValue != null,
         nlType = nlType,
-        hasLambdaNl = lambdaNlValue != null,
-        lambdaNlType = lambdaNlType,
+        lambdaNlTypes = lambdaNlValues.map { it.second },
     )
     val body = newLambdaLowering(null, sigs, lamCtx).runLambda()
     ctx.extraFns += body
@@ -61,8 +54,8 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
     if (nlValue != null && nlType != null) {
         stores += LowCaptureStore(nlValue, LowType.Ptr(nlType), Ownership.Borrowed)
     }
-    if (lambdaNlValue != null && lambdaNlType != null) {
-        stores += LowCaptureStore(lambdaNlValue, LowType.Ptr(lambdaNlType), Ownership.Borrowed)
+    lambdaNlValues.forEach { (v, t) ->
+        stores += LowCaptureStore(v, LowType.Ptr(t), Ownership.Borrowed)
     }
     stores.addAll(expr.captures.map { cap ->
         val sema = cap.type
@@ -104,7 +97,7 @@ internal fun CoreToLow.FunctionLowering.runDrop(): LowFunction {
     val params = listOf(LowParam("env", LowType.Ptr(null), Ownership.Borrowed))
     builder.position(builder.newLabel("entry"))
     val env = LowParamRef(0, LowType.Ptr(null))
-    val capBase = (if (lam.hasNl) 1 else 0) + (if (lam.hasLambdaNl) 1 else 0)
+    val capBase = (if (lam.hasNl) 1 else 0) + lam.lambdaNlTypes.size
     lam.expr.captures.forEachIndexed { i, cap ->
         if (isObj(cap.type)) {
             val ty = ctx.lowTypeOf(cap.type)

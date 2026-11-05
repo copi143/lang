@@ -17,7 +17,7 @@ import lumos.ast.low.*
 /**
  * 取目标帧的退出帧指针：
  * - 具名函数帧：当前函数用 `currentNl`，lambda 体内用 env 转发的 `lambdaNl`；
- * - lambda 帧：目标就是本 lambda 用 `currentLambdaNl`，否则用 env 转发的 `lambdaTargetNl`。
+ * - lambda 帧：目标就是本 lambda 用 `currentLambdaNl`，否则按转发列表下标取 env 转发槽。
  */
 internal fun CoreToLow.FunctionLowering.nlPtrFor(frame: CoreFrame): LowValue? = when (frame) {
     is CoreFrame.Function ->
@@ -27,7 +27,12 @@ internal fun CoreToLow.FunctionLowering.nlPtrFor(frame: CoreFrame): LowValue? = 
 
     is CoreFrame.Lambda ->
         if (lambdaCtx != null) {
-            if (lambdaCtx.expr.frameId == frame.frameId) currentLambdaNl else lambdaTargetNl
+            if (lambdaCtx.expr.frameId == frame.frameId) {
+                currentLambdaNl
+            } else {
+                val idx = ctx.nlInfo.lambdaForward.getValue(lambdaCtx.expr.frameId).indexOf(frame.frameId)
+                lambdaTargetNls.getOrNull(idx)
+            }
         } else null
 }
 
