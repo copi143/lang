@@ -845,9 +845,9 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     private fun expr(expr: StandardExpr, allowImmediate: Boolean = false, expected: SemaType? = null): SemaType {
         val ty = when (expr) {
-            is IntLit -> intLitType(expr)
+            is IntLit -> intLitType(expr, expected)
             is BoolLit -> SemaType.Bool
-            is FloatLit -> floatLitType(expr)
+            is FloatLit -> floatLitType(expr, expected)
             is StringLit -> SemaType.Str
             is CharLit -> SemaType.Char
             is NameExpr -> {
@@ -960,9 +960,43 @@ class Check(private val diagnostics: DiagnosticBag) {
         return ty
     }
 
+    /** 无后缀数值字面量(协同判定用)。 */
+    private fun unsuffixedLiteral(e: StandardExpr): Boolean =
+        (e is IntLit && e.tag == null) || (e is FloatLit && e.tag == null)
+
+    /** 把无后缀字面量重解释到目标类型(值域检查后回填 type);不适用则返回 null。 */
+    private fun adaptLiteral(e: StandardExpr, target: SemaType.Bits): SemaType? = when {
+        e is IntLit && e.tag == null && target.arith != NumArith.Float ->
+            if (fitsInt(e.value, target)) {
+                e.type = target
+                target
+            } else {
+                diagnostics.error(Category.Type, e.span, "字面量 ${e.value} 超出 ${typeNameOf(target)} 值域")
+                SemaType.Error
+            }
+
+        e is FloatLit && e.tag == null && target.arith == NumArith.Float -> {
+            e.type = target
+            target
+        }
+
+        else -> null
+    }
+
     private fun binary(expr: BinaryExpr): SemaType {
-        val l = expr(expr.left)
-        val r = expr(expr.right)
+        val l0 = expr(expr.left)
+        // 双侧字面量协同:无后缀字面量按对侧数值类型适配(a + 1、1 + a_i64 同样工作)。
+        // 仅算术与按位——移位量恒 i32、比较走自身的提升规则、逻辑是 bool,都不参与。
+        val literalCoOp = expr.op in setOf(
+            BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div,
+            BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor,
+        )
+        val rHint = (l0 as? SemaType.Bits)?.takeIf { literalCoOp && unsuffixedLiteral(expr.right) }
+        val r = expr(expr.right, expected = rHint)
+        var l = l0
+        if (literalCoOp && l0 != r && unsuffixedLiteral(expr.left) && r is SemaType.Bits) {
+            adaptLiteral(expr.left, r)?.let { l = it }
+        }
         return when (expr.op) {
             BinOp.Add -> {
                 if (l == SemaType.Str || r == SemaType.Str) {
@@ -1902,6 +1936,21 @@ class Check(private val diagnostics: DiagnosticBag) {
         return "第一版${kind}宽度只支持 $legal：$name"
     }
 
+    private fun fitsInt(v: Long, bits: SemaType.Bits): Boolean {
+        if (bits.width > 64) return true // 更宽域无法用 Long 判定,放行(CoreEval 另有域检查)
+        return when (bits.arith) {
+            NumArith.Unsigned -> v >= 0 && (bits.width == 64 || v < (1L shl bits.width))
+            NumArith.Signed -> when (bits.width) {
+                64 -> true
+                else -> v in (-(1L shl (bits.width - 1))..(1L shl (bits.width - 1)) - 1)
+            }
+            else -> true
+        }
+    }
+
+    private fun typeNameOf(bits: SemaType.Bits): String =
+        (if (bits.arith == NumArith.Unsigned) "u" else "i") + bits.width
+
     private fun lookup(name: String, span: Span): Symbol? {
         val found = lookupScoped(name, span) ?: return null
         return found.first
@@ -1943,8 +1992,23 @@ class Check(private val diagnostics: DiagnosticBag) {
         return l
     }
 
-    private fun intLitType(lit: IntLit): SemaType {
-        val t = lit.tag ?: return SemaType.I32
+    /** 无后缀整数字面量在期望位置自适应期望类型(带值域检查);无期望时默认 i32。 */
+    private fun intLitType(lit: IntLit, expected: SemaType? = null): SemaType {
+        if (lit.tag == null) {
+            val exp = expected as? SemaType.Bits
+            if (exp != null && exp.arith != NumArith.Float) {
+                if (!fitsInt(lit.value, exp)) {
+                    diagnostics.error(
+                        Category.Type, lit.span,
+                        "字面量 ${lit.value} 超出 ${typeNameOf(exp)} 值域",
+                    )
+                    return SemaType.Error
+                }
+                return exp
+            }
+            return SemaType.I32
+        }
+        val t = lit.tag!!
         val bits = bitsTypeOf(t)
         if (bits == null || bits.arith == NumArith.Float) {
             diagnostics.error(
@@ -1956,8 +2020,14 @@ class Check(private val diagnostics: DiagnosticBag) {
         return bits
     }
 
-    private fun floatLitType(lit: FloatLit): SemaType {
-        val t = lit.tag ?: return SemaType.F64
+    /** 无后缀浮点字面量在期望位置自适应(f32/f64);无期望时默认 f64。 */
+    private fun floatLitType(lit: FloatLit, expected: SemaType? = null): SemaType {
+        if (lit.tag == null) {
+            val exp = expected as? SemaType.Bits
+            if (exp != null && exp.arith == NumArith.Float) return exp
+            return SemaType.F64
+        }
+        val t = lit.tag!!
         val bits = bitsTypeOf(t)
         return if (bits != null && bits.arith == NumArith.Float) {
             bits

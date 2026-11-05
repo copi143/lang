@@ -118,8 +118,13 @@ class BitOpsTest : LumosTest() {
 
     @Test
     fun mixedWidthsAreRejected() {
+        // 无后缀字面量按对侧适配(1 成为 i64);变量侧不参与协同,仍拒绝。
+        runs(
+            "act main -> i32 { val x = 1 & 2_i64 ; print(x as i32) ; return 0 }",
+            "0\n",
+        )
         assertDiagnostic(
-            "act main -> i32 { val x = 1 & 2_i64 ; return 0 }",
+            "act main -> i32 { val a = 1 ; val x = a & 2_i64 ; return 0 }",
             "按位运算两边必须是同一支持按位的整数类型",
         )
         assertDiagnostic(

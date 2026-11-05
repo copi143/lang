@@ -41,13 +41,28 @@ class TypeTest : LumosTest() {
 
     @Test
     fun noImplicitWiden() {
-        val src = """
+        // 无后缀字面量按对侧适配(1 + 1_i64 的 1 成为 i64)——协同是显式字面量行为;
+        // 变量侧没有隐式提升:val a = 1 的 a 是 i32,与 i64 运算仍报错。
+        runs(
+            """
             act main -> i32 {
-                print(1 + 1_i64)
+                print((1 + 1_i64) as i32)
                 return 0
             }
-        """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
+            """.trimIndent(),
+            "2\n",
+        )
+        val err = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(
+                """
+                act main -> i32 {
+                    val a = 1
+                    print((a + 1_i64) as i32)
+                    return 0
+                }
+                """.trimIndent(),
+            )
+        }
         assertTrue(err.diagnostics.any { it.message.contains("同一数值类型") })
     }
 
