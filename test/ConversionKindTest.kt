@@ -1,0 +1,102 @@
+package lumos
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import lumos.ast.SemaType
+import lumos.ast.core.ConversionKind
+import lumos.core.ConversionClassify
+
+/**
+ * 转换语义分类(六类体系,见 docs/conversions.md)的数值域矩阵:
+ * 扩展(无符源/有符→有符)值保持;收缩与浮侧转换规范化;同宽异符号重解释;
+ * 精确界限内整→浮值保持(i32→f64 是,i64→f64 不是)。
+ */
+class ConversionKindTest : LumosTest() {
+
+    private fun bits(w: Int, u: Boolean = false, f: Boolean = false): SemaType.Bits {
+        val arith = when {
+            f -> lumos.ast.NumArith.Float
+            u -> lumos.ast.NumArith.Unsigned
+            else -> lumos.ast.NumArith.Signed
+        }
+        return SemaType.Bits(w, bitwise = !f, shift = !f, arith = arith)
+    }
+
+    @Test
+    fun integerMatrix() {
+        // 扩展:值保持
+        assertEquals(ConversionKind.ValuePreserving, ConversionClassify.classify(bits(8), bits(32)))
+        assertEquals(ConversionKind.ValuePreserving, ConversionClassify.classify(bits(8, u = true), bits(16, u = true)))
+        assertEquals(ConversionKind.ValuePreserving, ConversionClassify.classify(bits(8, u = true), bits(16)))
+        // 有符→无符扩展:负值按符号扩展后的位模式重新解释,来回在低位上稳定
+        assertEquals(ConversionKind.Canonicalizing, ConversionClassify.classify(bits(8), bits(16, u = true)))
+        // 收缩:规范化
+        assertEquals(ConversionKind.Canonicalizing, ConversionClassify.classify(bits(32), bits(8)))
+        assertEquals(ConversionKind.Canonicalizing, ConversionClassify.classify(bits(32), bits(8, u = true)))
+        // 同宽异符号:重解释
+        assertEquals(ConversionKind.Reinterpretation, ConversionClassify.classify(bits(32), bits(32, u = true)))
+        assertEquals(ConversionKind.Reinterpretation, ConversionClassify.classify(bits(32, u = true), bits(32)))
+        // 同型:不产生转换
+        assertEquals(null, ConversionClassify.classify(bits(32), bits(32)))
+    }
+
+    @Test
+    fun floatMatrix() {
+        // 精确界限:53 位内整→f64 值保持;i64(64 位)→f64 超出,规范化
+        assertEquals(ConversionKind.ValuePreserving, ConversionClassify.classify(bits(32), bits(64, f = true)))
+        assertEquals(ConversionKind.Canonicalizing, ConversionClassify.classify(bits(64), bits(64, f = true)))
+        assertEquals(ConversionKind.Canonicalizing, ConversionClassify.classify(bits(128), bits(64, f = true)))
+        // 24 位界限:i8→f32 值保持,i32→f32 规范化
+        assertEquals(ConversionKind.ValuePreserving, ConversionClassify.classify(bits(8), bits(32, f = true)))
+        assertEquals(ConversionKind.Canonicalizing, ConversionClassify.classify(bits(32), bits(32, f = true)))
+        // 浮→整与浮收缩:规范化;浮扩展:值保持
+        assertEquals(ConversionKind.Canonicalizing, ConversionClassify.classify(bits(64, f = true), bits(32)))
+        assertEquals(ConversionKind.Canonicalizing, ConversionClassify.classify(bits(64, f = true), bits(32, f = true)))
+        assertEquals(ConversionKind.ValuePreserving, ConversionClassify.classify(bits(32, f = true), bits(64, f = true)))
+    }
+
+    @Test
+    fun charParticipatesByScalarWidth() {
+        assertEquals(ConversionKind.ValuePreserving, ConversionClassify.classify(SemaType.Char, bits(64)))
+        assertEquals(ConversionKind.Canonicalizing, ConversionClassify.classify(SemaType.Char, bits(8)))
+        // 数值→char 由 Check 拒绝(chr() 构造,运行时查码点域);分类器按位宽
+        // 算出的该方向结果(同宽=重解释)不会被任何合法 cast 使用。
+        assertEquals(ConversionKind.Reinterpretation, ConversionClassify.classify(bits(32), SemaType.Char))
+    }
+
+    @Test
+    fun coreCastCarriesItsClassifiedKind() {
+        // 贯通:as 的 Core 节点带正确分类(行为不变,分类是纯标注)。
+        val core = Compiler().lowerToCore(
+            """
+            act main -> i32 {
+                val a: i8 = 1
+                val b = a as i64
+                val c = 300 as u8
+                val d = 1_u32 as i32
+                print(b as i32)
+                print(c as i32)
+                print(d)
+                return 0
+            }
+            """.trimIndent(),
+        )
+        val kinds = mutableListOf<ConversionKind>()
+        fun walk(e: lumos.ast.core.CoreExpr) {
+            if (e is lumos.ast.core.CoreCastExpr) kinds += e.kind
+            // 只需顶层链(b/c/d 均为初值表达式)
+        }
+        core.functions.single().body.stmts.forEach { st ->
+            if (st is lumos.ast.core.CoreBindStmt) walk(st.value)
+        }
+        // Anf 保求值序:b/c/d 的转换在前,print 的 as 在后——断言前三。
+        assertEquals(
+            listOf(
+                ConversionKind.ValuePreserving,   // i8 -> i64
+                ConversionKind.Canonicalizing,    // i32 -> u8
+                ConversionKind.Reinterpretation,  // u32 -> i32
+            ),
+            kinds.take(3),
+        )
+    }
+}

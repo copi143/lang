@@ -6,6 +6,7 @@ import lumos.ast.DefConstDecl
 import lumos.ast.FunDecl
 import lumos.ast.SemaType
 import lumos.ast.core.*
+import lumos.ast.core.ConversionKind
 import lumos.ast.standard.*
 
 /**
@@ -213,7 +214,12 @@ class Desugar(
                 expr.span,
             )
         }
-        is CastExpr -> CoreCastExpr(expr(expr.inner, functionFrame, lambdaFrame), expr.type, expr.span)
+        is CastExpr -> {
+            val inner = expr(expr.inner, functionFrame, lambdaFrame)
+            // 转换语义分类(Check 已回填类型;数值域恒可分类,不可分类属内部错误)。
+            val kind = ConversionClassify.classify(inner.type, expr.type) ?: ConversionKind.Unrestricted
+            CoreCastExpr(inner, kind, false, expr.type, expr.span)
+        }
         is FieldExpr -> CoreFieldExpr(expr(expr.receiver, functionFrame, lambdaFrame), expr.field, expr.type, expr.span)
         is IndexExpr -> CoreIndexExpr(
             expr(expr.receiver, functionFrame, lambdaFrame),
