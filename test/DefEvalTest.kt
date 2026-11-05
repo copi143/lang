@@ -133,14 +133,37 @@ class DefEvalTest : LumosTest() {
     }
 
     @Test
-    fun nonConstantArgumentIsRejected() {
-        assertDiagnostic(
+    fun defCallsWithRuntimeArgumentsFallBackToRuntime() {
+        // 双模式:常量实参编译期折叠;含运行时值的调用(fun/lambda/体内)按普通
+        // 纯函数运行时调用——def 的纯度(只调 def、无副作用)由 Check 保证。
+        runs(
             """
-            def add(x: i32, y: i32) -> i32 { return x + y }
-            act main -> i32 { val a = 1 ; print(add(a, 2)) ; return 0 }
+            val base: i32 = 100
+            def scale(x: i32, k: i32) -> i32 { return x * k + base }
+            fun pure(n: i32) -> i32 { return scale(n, 3) }
+            act main -> i32 {
+                val f = { n: i32 -> scale(n, 5) }
+                print(pure(7))
+                print(f(7))
+                print(scale(2, 10))
+                return 0
+            }
             """.trimIndent(),
-            "def 求值引用了非常量名字 a",
+            "121\n135\n120\n",
         )
+    }
+
+    @Test
+    fun referencedDefsAreEmittedAndUnreferencedAreDropped() {
+        val ir = Compiler().emitLlvm(
+            """
+            def used(x: i32) -> i32 { return x + 1 }
+            def unused(x: i32) -> i32 { return x * 100 }
+            act main -> i32 { var a = 1 ; print(used(a)) ; return 0 }
+            """.trimIndent(),
+        )
+        assertTrue(ir.contains("fn_used"), "被运行时引用的 def 应发射")
+        assertTrue(!ir.contains("fn_unused"), "只被编译期消费的 def 不应发射")
     }
 
     @Test

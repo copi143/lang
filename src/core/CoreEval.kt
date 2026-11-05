@@ -36,17 +36,43 @@ class CoreEval(private val program: CoreProgram) {
                 // 已记入 failures
             }
         }
-        val functions = program.functions.map { f ->
-            if (f.color == Color.Def) {
+        val rewritten = program.functions.map { f ->
+            try {
+                f.copy(body = interpreter.rewriteBlock(f.body))
+            } catch (a: Abort) {
                 f
-            } else {
-                try {
-                    f.copy(body = interpreter.rewriteBlock(f.body))
-                } catch (a: Abort) {
-                    f
-                }
             }
         }
+        // 引用闭包:被运行时调用点(直接或经 def 调 def 链)引用的 def 保留并照常发射;
+        // 其余 def(只被编译期消费)删除——IR 里没有只折叠不调用的 def 函数体。
+        val kept = mutableSetOf<String>()
+        val queue = ArrayDeque<String>()
+        object : CoreWalk() {
+            override fun walkExpr(e: CoreExpr) {
+                val callee = (e as? CoreCallExpr)?.callee as? CoreNameExpr
+                if (callee != null && callee.name in defFns && callee.symbol is lumos.ast.FunSymbol) {
+                    if (kept.add(callee.name)) queue.addLast(callee.name)
+                }
+                super.walkExpr(e)
+            }
+        }.also { w ->
+            rewritten.filter { it.color != Color.Def }.forEach { w.walkBlock(it.body) }
+        }
+        while (queue.isNotEmpty()) {
+            val name = queue.removeFirst()
+            rewritten.firstOrNull { it.name == name }?.let { fn ->
+                object : CoreWalk() {
+                    override fun walkExpr(e: CoreExpr) {
+                        val callee = (e as? CoreCallExpr)?.callee as? CoreNameExpr
+                        if (callee != null && callee.name in defFns && callee.symbol is lumos.ast.FunSymbol) {
+                            if (kept.add(callee.name)) queue.addLast(callee.name)
+                        }
+                        super.walkExpr(e)
+                    }
+                }.also { it.walkBlock(fn.body) }
+            }
+        }
+        val functions = rewritten.filter { it.color != Color.Def || it.name in kept }
         return program.copy(functions = functions) to failures.toList()
     }
 
@@ -63,28 +89,40 @@ class CoreEval(private val program: CoreProgram) {
 
         override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> {
             val (pre, e) = super.rewriteExpr(expr)
-            try {
-                if (e is CoreCallExpr && directDefName(e.callee) != null) {
-                    val name = directDefName(e.callee)!!
-                    return emptyList<CoreStmt>() to literalOf(evalCall(name, e.args, e), e.type, e.span)
-                }
-                if (e is CoreNameExpr && e.symbol is lumos.ast.ConstSymbol) {
-                    val fn = defFns["def.const.${e.name}"]
-                        ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
-                    return emptyList<CoreStmt>() to literalOf(invoke(fn, emptyList(), e.span), e.type, e.span)
-                }
-            } catch (a: Abort) {
-                throw a
+            if (e is CoreCallExpr && directDefName(e.callee) != null) {
+                val name = directDefName(e.callee)!!
+                // 实参全部是编译期常量才折叠;含运行时值则保留调用点,
+                // def 按普通纯函数运行时调用(纯度由 Check 保证)。
+                val args = e.args.map { tryEval(it) }
+                if (args.any { it == null }) return pre to e
+                return emptyList<CoreStmt>() to literalOf(
+                    invoke(defFns.getValue(name), args.filterNotNull(), e.span),
+                    e.type,
+                    e.span,
+                )
+            }
+            if (e is CoreNameExpr && e.symbol is lumos.ast.ConstSymbol) {
+                val fn = defFns["def.const.${e.name}"]
+                    ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
+                return emptyList<CoreStmt>() to literalOf(invoke(fn, emptyList(), e.span), e.type, e.span)
             }
             return pre to e
+        }
+
+        /** 试探求值:任何障碍都静默返回 null(用于判断实参是否可常量折叠)。 */
+        private fun tryEval(e: CoreExpr): CVal? = try {
+            evalExpr(e, scopeStack)
+        } catch (a: Abort) {
+            failures.remove(a.failure)
+            null
         }
 
         // ----- 解释器 -----
 
         private val depth = ArrayDeque<Int>()
 
-        private fun abort(span: lumos.diag.Span, message: String): Abort =
-            Abort(EvalFailure(span, message)).also { failures += it.failure }
+        private fun abort(span: lumos.diag.Span, message: String, silent: Boolean = false): Abort =
+            Abort(EvalFailure(span, message)).also { if (!silent) failures += it.failure }
 
         private sealed class CVal {
             data class I(val v: Long, val bits: SemaType.Bits) : CVal()

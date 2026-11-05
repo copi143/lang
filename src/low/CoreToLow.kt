@@ -190,8 +190,8 @@ class CoreToLow {
     internal var stringCounter = 0
 
     fun lower(program: CoreProgram): LowModule {
-        // def 函数只参与编译期求值(CoreEval 已把调用点替换为字面量),不发射。
-        val program = program.copy(functions = program.functions.filterNot { it.color == Color.Def })
+        // def 函数:只被编译期消费的已被 CoreEval 删除;含运行时调用点的
+        // def(常量实参折叠、运行时实参照常调用)保留在此,与 fun/act 同路发射。
         tempId = 0
         labelId = 0
         stringCounter = 0
