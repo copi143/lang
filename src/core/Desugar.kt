@@ -41,6 +41,11 @@ class Desugar(
                 retType = decl.semaReturnType,
                 body = block(decl.body, frame, null),
                 frameId = frameId,
+                inlinePolicy = if (decl.annotations.any { it.name == "inline" }) {
+                    InlinePolicy.ForceInline
+                } else {
+                    InlinePolicy.Normal
+                },
             )
         }
         return CoreProgram(
@@ -274,7 +279,11 @@ class Desugar(
                 // 需要通过外层 lambda 环境逐层传递目标帧。
                 exitTarget = functionFrame,
                 hasNonLocalExit = expr.hasNonLocalExit,
-                inlinePolicy = InlinePolicy.Normal,
+                inlinePolicy = if (expr.annotations.any { it.name == "inline" }) {
+                    InlinePolicy.ForceInline
+                } else {
+                    InlinePolicy.Normal
+                },
                 label = expr.label,
             )
         }

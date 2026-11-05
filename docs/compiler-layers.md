@@ -110,7 +110,7 @@ enum class InlinePolicy { Normal, ForceInline }
 - 每个 lambda 有稳定 `frameId`；具名函数也有 `CoreFunction.frameId`。
 - `CoreLambdaExpr.captures` 是显式的 `CoreCapture` 列表，不再复用 surface 的 `Capture` / `Symbol`。
 - `CoreLambdaExpr.exitTarget` 记录最近的词法具名函数帧，供内层 lambda 逐层传递非局部退出目标。
-- `inlinePolicy` 预留给之后的强制内联标记；当前默认 `Normal`。
+- `CoreFunction.inlinePolicy` / `CoreLambdaExpr.inlinePolicy` 承载 `@inline` 来源的强制内联策略；默认 `Normal`。真正的内联（`InlineLambda`）尚未实现，Check 对 `@inline` 发警告，Core -> Low 仍按普通调用 / 闭包下降。
 
 闭包环境布局、调用 ABI、环境分配和跨帧传播仍然属于 Core -> Low-level 的职责，不放进 Core。
 

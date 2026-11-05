@@ -199,6 +199,9 @@ data class DefConstDecl(
     override val span: Span,
 ) : SharedDecl
 
+/** 声明/lambda 修饰（注解）。名字用普通标识符承载，取值在 Check 校验。 */
+data class Modifier(val name: String, override val span: Span) : Node
+
 data class FunDecl(
     val color: Color,
     override val name: String,
@@ -206,6 +209,8 @@ data class FunDecl(
     val returnType: TypeAst?,
     val body: Block,
     override val span: Span,
+    /** 声明前的前缀修饰，如 `@inline`。 */
+    val annotations: List<Modifier> = emptyList(),
     /** Check 解析的签名(去糖时注入 Core;mark 参数已滤)。 */
     var semaReturnType: SemaType? = null,
     var semaParams: List<SemaType>? = null,

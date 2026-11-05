@@ -9,7 +9,6 @@ package lumos.low
 
 import lumos.ast.core.CoreFrame
 import lumos.ast.core.CoreLambdaExpr
-import lumos.ast.core.InlinePolicy
 import lumos.ast.low.*
 
 /**
@@ -38,9 +37,8 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
     } else {
         null
     }
-    if (expr.inlinePolicy == InlinePolicy.ForceInline) {
-        error("CoreToLow: ForceInline 内联属 P4 InlineLambda")
-    }
+    // ForceInline 目前只是已记录的策略：真正的 InlineLambda pass 未实现，
+    // Check 已对 `@inline` 发出警告，这里按普通闭包下降（不报错）。
     val name = "lambda.${ctx.lambdaCounter++}"
     val retType = if (ctx.isVoidType(expr.inferredRetType)) null else ctx.lowTypeOf(expr.inferredRetType)
     val nlType = nlValue?.let { nlTypeForTarget(expr.exitTarget!!) }

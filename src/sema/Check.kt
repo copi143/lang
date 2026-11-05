@@ -482,7 +482,22 @@ class Check(private val diagnostics: DiagnosticBag) {
         }
     }
 
+    /** 校验声明 / lambda 的前缀修饰：未知报错，`inline` 记录策略但暂未实现，给出警告。 */
+    private fun validateAnnotations(annotations: List<Modifier>) {
+        for (a in annotations) {
+            when (a.name) {
+                "inline" -> diagnostics.warning(
+                    Category.Unimplemented, a.span,
+                    "@inline 已记为强制内联策略；强制内联尚未实现，本次未内联",
+                )
+
+                else -> diagnostics.error(Category.Syntax, a.span, "未知的修饰 @${a.name}")
+            }
+        }
+    }
+
     private fun checkFun(decl: FunDecl) {
+        validateAnnotations(decl.annotations)
         currentColor = decl.color
         currentFun = decl
         currentReturn = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
@@ -1555,6 +1570,7 @@ class Check(private val diagnostics: DiagnosticBag) {
     }
 
     private fun lambdaExpr(expr: LambdaExpr): SemaType {
+        validateAnnotations(expr.annotations)
         val parent = lambdaCtxs.lastOrNull()
         if (expr.label != null && lambdaCtxs.any { it.label == expr.label }) {
             diagnostics.error(Category.Syntax, expr.span, "标签 ${expr.label} 已在当前作用域内")

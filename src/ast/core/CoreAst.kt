@@ -32,6 +32,8 @@ data class CoreFunction(
     val body: CoreBlock,
     /** 稳定帧标识；用于 CoreExitStmt 的 CoreFrame.Function 目标。 */
     val frameId: Int,
+    /** `@inline` 等来源的强制内联策略；默认 Normal。 */
+    val inlinePolicy: InlinePolicy = InlinePolicy.Normal,
     /** 由 CoreUniq 在 Core 上填充；默认空表示尚未分析或无优化点。 */
     val normal: CoreFnAnalysis = CoreFnAnalysis(emptySet(), emptySet()),
     val unique: CoreFnAnalysis? = null,

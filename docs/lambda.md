@@ -73,6 +73,7 @@ fun f() -> i32     // 函数声明返回类型的 ->，与 lambda 无关
 - `name@{ -> ... }` 给 lambda 命名。`leave@name` 指定标签对应的 lambda（当前只支持标签就是当前 lambda 的情况，等价 `leave`）。
 - `return@name` 指定具名函数；`name` 必须是当前词法具名函数的名字，跨具名函数不允许。
 - 嵌套出现同名 lambda 标签直接报错；标签不跨 sibling lambda 泄漏。
+- lambda 可带 `@inline` 前缀（`@inline { -> ... }`）：记录为 `InlinePolicy.ForceInline`；强制内联尚未实现（Check 警告），当前仍按普通闭包下降。
 
 > 跨 lambda 退出（`leave@outer`）已实现：目标 lambda 在入口分配自己的退出帧（`{pending, value?}`），内层 lambda 的环境额外携带该帧指针并逐层转发；内层 lambda 写入值、置模块 pending 后按零值返回，沿调用点传播到目标 lambda，目标 lambda 消费并作为自己的结果返回。带跨 lambda leave 的 lambda 与带非局部 `return` 的 lambda 受同一逃逸限制：必须直接传给不会保存该回调的具名函数。同一 lambda 子树里出现多个不同的 leave 目标暂不支持（闭包环境只留一个转发槽）。
 

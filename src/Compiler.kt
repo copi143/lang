@@ -3,7 +3,9 @@ package lumos
 import lumos.ast.core.*
 import lumos.ast.standard.*
 import lumos.core.*
+import lumos.diag.Diagnostic
 import lumos.diag.DiagnosticBag
+import lumos.diag.Severity
 import lumos.parse.Load
 import lumos.sema.Check
 import lumos.sema.Layout
@@ -20,6 +22,10 @@ class Compiler {
         val flatVariants: Set<String>,
     )
 
+    /** 最近一次 prepareCore 收集到的警告（CLI 打印用；LSP 自行读取 DiagnosticBag）。 */
+    var warnings: List<Diagnostic> = emptyList()
+        private set
+
     /** 布局只需要声明级信息；LastUse/Uniq/FailOrder 都在 Core 上分析。 */
     private fun prepareCore(source: String, fileName: String): PreparedCore {
         val diagnostics = DiagnosticBag()
@@ -28,6 +34,7 @@ class Compiler {
         Check(diagnostics).check(program)
         diagnostics.check()
         val layout = Layout(program)
+        warnings = diagnostics.all.filter { it.severity == Severity.Warning }
         return PreparedCore(program, layout.flat, layout.flatVariants)
     }
 

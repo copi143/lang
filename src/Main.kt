@@ -20,6 +20,7 @@ fun main(args: Array<String>) {
             val out = opts.output ?: Path(opts.input.fileName.toString().removeSuffix(".lm"))
             compiler.compileToBinary(opts.input, out)
         }
+        for (w in compiler.warnings) System.err.println(w)
     } catch (e: CompileError) {
         System.err.println(e.message ?: "compile failed")
         exitProcess(1)

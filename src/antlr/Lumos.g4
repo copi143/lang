@@ -36,8 +36,10 @@ defDecl
     | DEF NAME genericParams? paramList (ARROW type)? block
     ;
 
-funDecl: FUN NAME genericParams? paramList? (ARROW type)? block;
-actDecl: ACT NAME genericParams? paramList? (ARROW type)? block;
+// 声明修饰:`@inline fun foo(...)`。注解名用 NAME 承载,避免成为全局关键字。
+annotation: AT NAME;
+funDecl: annotation* FUN NAME genericParams? paramList? (ARROW type)? block;
+actDecl: annotation* ACT NAME genericParams? paramList? (ARROW type)? block;
 
 genericParams: '<' NAME (',' NAME)* '>';
 
@@ -203,6 +205,7 @@ primary
     | FAIL ({$FAIL.line == _input.LT(1).getLine()}? expr)?
     | LPAREN expr RPAREN
     | LPAREN RPAREN
+    | annotation+ label? lambdaExpr
     | label lambdaExpr
     | lambdaExpr
     | block

@@ -508,7 +508,7 @@ CoreExitStmt(target: CoreFrameRef, effect: ExitEffect, value)
 - 把指向被内联帧的 `return` / `fail` 改成对目标 exit block 的 `LowBr`；
 - 如果目标帧没有被内联，仍然走非局部传播。
 
-`InlinePolicy.ForceInline` 的 lambda 必须内联，否则报错。
+`@inline` 会把函数 / lambda 记为 `InlinePolicy.ForceInline`。`InlineLambda` pass 尚未实现，Check 对 `@inline` 发警告（记为策略但本次未内联），`CoreToLow` 按普通调用 / 闭包下降。实现该 pass 后，`ForceInline` 才成为必须内联的硬约束。
 
 ## 所有权与清理
 

@@ -27,7 +27,8 @@ class AstBuilder {
             ctx.funDecl().genericParams(),
             ctx.funDecl().paramList(),
             ctx.funDecl().type(),
-            ctx.funDecl().block()
+            ctx.funDecl().block(),
+            annotations(ctx.funDecl().annotation()),
         )
 
         ctx.actDecl() != null -> fn(
@@ -36,7 +37,8 @@ class AstBuilder {
             ctx.actDecl().genericParams(),
             ctx.actDecl().paramList(),
             ctx.actDecl().type(),
-            ctx.actDecl().block()
+            ctx.actDecl().block(),
+            annotations(ctx.actDecl().annotation()),
         )
 
         ctx.structDecl() != null -> struct(ctx.structDecl())
@@ -53,6 +55,9 @@ class AstBuilder {
         return DefConstDecl(ctx.NAME().text, type(ctx.type()), expr(ctx.expr()), span(ctx))
     }
 
+    private fun annotations(list: List<LumosParser.AnnotationContext>): List<Modifier> =
+        list.map { Modifier(it.NAME().text, span(it)) }
+
     private fun fn(
         name: TerminalNode,
         color: Color,
@@ -60,6 +65,7 @@ class AstBuilder {
         params: LumosParser.ParamListContext?,
         ret: LumosParser.TypeContext?,
         body: LumosParser.BlockContext,
+        annotations: List<Modifier> = emptyList(),
     ): Decl {
         if (generics != null) {
             return UnsupportedDecl(name.text, "泛型第一版未实现", span(name.symbol))
@@ -71,6 +77,7 @@ class AstBuilder {
             returnType = ret?.let { type(it) },
             body = block(body),
             span = span(name.symbol),
+            annotations = annotations,
         )
     }
 
@@ -407,7 +414,11 @@ class AstBuilder {
         ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
         ctx.ifExpr() != null -> ifExpr(ctx.ifExpr())
         ctx.FAIL() != null -> FailExpr(ctx.expr()?.let { expr(it) }, span(ctx))
-        ctx.lambdaExpr() != null -> lambdaExpr(ctx.lambdaExpr(), ctx.label()?.NAME()?.text)
+        ctx.lambdaExpr() != null -> lambdaExpr(
+            ctx.lambdaExpr(),
+            ctx.label()?.NAME()?.text,
+            annotations(ctx.annotation()),
+        )
         ctx.NAME() != null && ctx.childCount > 1 -> NewExpr(
             ctx.NAME().text,
             ctx.fieldInit().map { it.NAME().text to expr(it.expr()) },
@@ -421,7 +432,11 @@ class AstBuilder {
         else -> UnsupportedExpr("未知表达式", span(ctx))
     }
 
-    private fun lambdaExpr(ctx: LumosParser.LambdaExprContext, label: String?): StandardExpr {
+    private fun lambdaExpr(
+        ctx: LumosParser.LambdaExprContext,
+        label: String?,
+        annotations: List<Modifier> = emptyList(),
+    ): StandardExpr {
         val params = ctx.lambdaParams()?.lambdaParam()?.map { lambdaParam(it) } ?: emptyList()
         val parsedStmts = ctx.lambdaBody()?.stmt()?.map { stmt(it) } ?: emptyList()
         // lambdaBody 的 stmt* 会贪婪吞掉末尾表达式；与块值语义一致，
@@ -429,7 +444,10 @@ class AstBuilder {
         val tailExpr = ctx.lambdaBody()?.expr()?.let { expr(it) } ?: (parsedStmts.lastOrNull() as? ExprStmt)?.expr
         val bodyStmts =
             if (tailExpr != null && ctx.lambdaBody()?.expr() == null) parsedStmts.dropLast(1) else parsedStmts
-        return LambdaExpr(params, Block(bodyStmts, span(ctx)), tailExpr, span(ctx), label = label)
+        return LambdaExpr(
+            params, Block(bodyStmts, span(ctx)), tailExpr, span(ctx),
+            label = label, annotations = annotations,
+        )
     }
 
     private fun lambdaParam(ctx: LumosParser.LambdaParamContext): Pair<String, TypeAst> {

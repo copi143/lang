@@ -183,6 +183,8 @@ data class LambdaExpr(
     var hasLambdaExit: Boolean = false,
     /** lambda 标签（`name@{ ... }`）；`leave@name` 据此定位。 */
     val label: String? = null,
+    /** lambda 前缀修饰，如 `@inline { -> ... }`。 */
+    val annotations: List<Modifier> = emptyList(),
 ) : StandardExpr()
 
 data class UnsupportedExpr(val reason: String, override val span: Span) : StandardExpr()
