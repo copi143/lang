@@ -257,7 +257,7 @@ class ArrayGenericTest : LumosTest() {
             """
             act main -> i32 {
                 val a = i64#[10_i64, 20_i64, 30_i64]
-                print((a[0] + a[2]) as i32)
+                print((a[0] + a[2]) to i32)
                 val empty = bool#[true, false]
                 print(if empty[0] { 1 } else { 0 })
                 return 0

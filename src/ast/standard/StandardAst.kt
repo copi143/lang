@@ -117,7 +117,15 @@ data class UnaryMinus(val inner: StandardExpr, override val span: Span) : Standa
 /** 按位非 `~x`;整数补码下等价于 xor 全 1,Desugar 按操作数类型展开。 */
 data class BitNotExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
 
-data class CastExpr(val inner: StandardExpr, val target: TypeAst, override val span: Span) : StandardExpr()
+/** 转换运算的语法形态:as 只准值保持,to 是规范化,bitcast 是重解释(见 docs/conversions.md)。 */
+enum class CastOp { As, To, Bitcast }
+
+data class CastExpr(
+    val inner: StandardExpr,
+    val target: TypeAst,
+    val op: CastOp = CastOp.As,
+    override val span: Span,
+) : StandardExpr()
 
 data class FieldExpr(val receiver: StandardExpr, val field: String, override val span: Span) : StandardExpr()
 

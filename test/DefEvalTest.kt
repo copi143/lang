@@ -181,7 +181,7 @@ class DefEvalTest : LumosTest() {
     @Test
     fun wideIntegerDomainsAreRejected() {
         assertDiagnostic(
-            "val X: i128 = (5 as i128) * 2_i128\nact main -> i32 { print(X as i32) ; return 0 }",
+            "val X: i128 = (5 as i128) * 2_i128\nact main -> i32 { print(X to i32) ; return 0 }",
             "def 求值第一版只支持不超过 64 位的整数宽度",
         )
     }

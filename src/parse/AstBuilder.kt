@@ -388,7 +388,16 @@ class AstBuilder {
                 op.NAME() != null -> FieldExpr(acc, op.NAME().text, span(op))
                 op.argList() != null -> CallExpr(acc, op.argList().expr().map { expr(it) }, span(op))
                 op.expr() != null -> IndexExpr(acc, expr(op.expr()), span(op))
-                op.type() != null -> CastExpr(acc, type(op.type()), span(op))
+                op.type() != null -> CastExpr(
+                    acc,
+                    type(op.type()),
+                    when (op.start.type) {
+                        LumosLexer.TO -> CastOp.To
+                        LumosLexer.BITCAST -> CastOp.Bitcast
+                        else -> CastOp.As
+                    },
+                    span(op),
+                )
                 else -> acc
             }
         }

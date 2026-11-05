@@ -1,5 +1,7 @@
 package lumos.sema
 import lumos.ast.*
+import lumos.ast.ConversionClassify
+import lumos.ast.core.ConversionKind
 import lumos.ast.standard.*
 import lumos.diag.Category
 import lumos.diag.DiagnosticBag
@@ -921,13 +923,23 @@ class Check(private val diagnostics: DiagnosticBag) {
                         SemaType.Error
                     }
 
-                    from == SemaType.Char && isNumeric(to) -> to
+                    from == SemaType.Char && isNumeric(to) -> {
+                        castOpMatches(expr, from, to)
+                        to
+                    }
+
                     !isNumeric(from) || !isNumeric(to) -> {
-                        diagnostics.error(Category.Type, expr.span, "只能在数值类型之间 as；char 到数值代表其标量值")
+                        diagnostics.error(
+                            Category.Type, expr.span,
+                            "只能在数值类型之间转换(as/to/bitcast)；char 到数值代表其标量值",
+                        )
                         SemaType.Error
                     }
 
-                    else -> to
+                    else -> {
+                        castOpMatches(expr, from, to)
+                        to
+                    }
                 }
             }
 
@@ -1950,6 +1962,33 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     private fun typeNameOf(bits: SemaType.Bits): String =
         (if (bits.arith == NumArith.Unsigned) "u" else "i") + bits.width
+
+    /** as/to/bitcast 与转换语义分类的一致性:分类见 [ConversionClassify] 与 docs/conversions.md。 */
+    private fun castOpMatches(expr: CastExpr, from: SemaType, to: SemaType) {
+        val kind = ConversionClassify.classify(from, to) ?: return // 同型:无转换
+        val expected = when (expr.op) {
+            CastOp.As -> ConversionKind.ValuePreserving
+            CastOp.To -> ConversionKind.Canonicalizing
+            CastOp.Bitcast -> ConversionKind.Reinterpretation
+        }
+        if (kind != expected) {
+            val right = when (kind) {
+                ConversionKind.ValuePreserving -> "as"
+                ConversionKind.Canonicalizing -> "to"
+                ConversionKind.Reinterpretation -> "bitcast"
+                else -> "into"
+            }
+            val noun = when (expr.op) {
+                CastOp.As -> "as 只做值保持转换(源类型的所有值保持到目标)"
+                CastOp.To -> "to 是规范化转换(值可能改变,来回稳定)"
+                CastOp.Bitcast -> "bitcast 是重解释(位不变)"
+            }
+            diagnostics.error(
+                Category.Type, expr.span,
+                "$noun;$from -> $to 是${ConversionClassify.labelOf(kind)},请写 $right",
+            )
+        }
+    }
 
     private fun lookup(name: String, span: Span): Symbol? {
         val found = lookupScoped(name, span) ?: return null

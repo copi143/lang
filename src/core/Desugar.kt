@@ -6,6 +6,7 @@ import lumos.ast.DefConstDecl
 import lumos.ast.FunDecl
 import lumos.ast.SemaType
 import lumos.ast.core.*
+import lumos.ast.ConversionClassify
 import lumos.ast.core.ConversionKind
 import lumos.ast.standard.*
 

@@ -1,7 +1,5 @@
-package lumos.core
+package lumos.ast
 
-import lumos.ast.NumArith
-import lumos.ast.SemaType
 import lumos.ast.core.ConversionKind
 
 /**
@@ -45,6 +43,11 @@ object ConversionClassify {
     }
 
     private fun intToInt(f: Bits, t: Bits): ConversionKind = when {
+        // char 是值域受限的标量(合法码点 0..0x10FFFF),不是任意位模式:
+        // char -> 同宽数值,值域映入无损,是值保持而非重解释。
+        // (数值 -> char 由 Check 拒绝,该方向归类不被使用。)
+        f.width == t.width && f.isChar -> ConversionKind.ValuePreserving
+
         f.width == t.width -> ConversionKind.Reinterpretation
 
         f.width < t.width -> when {

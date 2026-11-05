@@ -25,12 +25,12 @@ class LiteralAdaptTest : LumosTest() {
                 val b: u8 = 200
                 val c: f32 = 1.5
                 val d = i64#[10, 20]
-                print((a + d[1]) as i32)
+                print((a + d[1]) to i32)
                 print(b as i32)
-                print(c as i32)
-                print((take(5) + 1) as i32)
-                print((scale(3, 4)) as i32)
-                print(f32ret() as i32)
+                print(c to i32)
+                print((take(5) + 1) to i32)
+                print((scale(3, 4)) to i32)
+                print(f32ret() to i32)
                 return 0
             }
             """.trimIndent(),
@@ -44,10 +44,10 @@ class LiteralAdaptTest : LumosTest() {
             """
             act main -> i32 {
                 val big = 1_i64
-                print((big + 1) as i32)
-                print((1 + big) as i32)
-                print((1 & 3_i64) as i32)
-                print((big * 2) as i32)
+                print((big + 1) to i32)
+                print((1 + big) to i32)
+                print((1 & 3_i64) to i32)
+                print((big * 2) to i32)
                 return 0
             }
             """.trimIndent(),

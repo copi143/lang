@@ -1,5 +1,6 @@
 package lumos.core
 
+import lumos.ast.ConversionClassify
 import lumos.ast.LocalSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.*

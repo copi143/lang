@@ -49,8 +49,8 @@ class BitOpsTest : LumosTest() {
             """
             act main -> i32 {
                 val big = 1_i64 << 40
-                print((big >> 40) as i32)
-                print(((1_i64 << 34) >> 33) as i32)
+                print((big >> 40) to i32)
+                print(((1_i64 << 34) >> 33) to i32)
                 val b = 64_u8 << 1
                 print(b as i32)
                 print((128_u8 << 1) as i32)
@@ -120,7 +120,7 @@ class BitOpsTest : LumosTest() {
     fun mixedWidthsAreRejected() {
         // 无后缀字面量按对侧适配(1 成为 i64);变量侧不参与协同,仍拒绝。
         runs(
-            "act main -> i32 { val x = 1 & 2_i64 ; print(x as i32) ; return 0 }",
+            "act main -> i32 { val x = 1 & 2_i64 ; print(x to i32) ; return 0 }",
             "0\n",
         )
         assertDiagnostic(

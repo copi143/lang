@@ -19,7 +19,7 @@ class TypeTest : LumosTest() {
                 print(2.5)
                 print(2.5_f64 + 0.5)
                 val x: i64 = 4_i64
-                print(x as i32)
+                print(x to i32)
                 return 0
             }
         """.trimIndent()
@@ -46,7 +46,7 @@ class TypeTest : LumosTest() {
         runs(
             """
             act main -> i32 {
-                print((1 + 1_i64) as i32)
+                print((1 + 1_i64) to i32)
                 return 0
             }
             """.trimIndent(),

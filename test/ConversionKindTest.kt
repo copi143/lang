@@ -4,7 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import lumos.ast.SemaType
 import lumos.ast.core.ConversionKind
-import lumos.core.ConversionClassify
+import lumos.ast.ConversionClassify
 
 /**
  * 转换语义分类(六类体系,见 docs/conversions.md)的数值域矩阵:
@@ -59,9 +59,42 @@ class ConversionKindTest : LumosTest() {
     fun charParticipatesByScalarWidth() {
         assertEquals(ConversionKind.ValuePreserving, ConversionClassify.classify(SemaType.Char, bits(64)))
         assertEquals(ConversionKind.Canonicalizing, ConversionClassify.classify(SemaType.Char, bits(8)))
-        // 数值→char 由 Check 拒绝(chr() 构造,运行时查码点域);分类器按位宽
-        // 算出的该方向结果(同宽=重解释)不会被任何合法 cast 使用。
+        // 数值→char 由 Check 拒绝(chr() 构造,运行时查码点域);该方向归类不被使用。
         assertEquals(ConversionKind.Reinterpretation, ConversionClassify.classify(bits(32), SemaType.Char))
+        // char→同宽数值:码点值域映入无损,是值保持(char 不是任意 32 位模式)。
+        assertEquals(ConversionKind.ValuePreserving, ConversionClassify.classify(SemaType.Char, bits(32)))
+    }
+
+    @Test
+    fun castSyntaxSplitEnforcesMatching() {
+        // as = 值保持,to = 规范化,bitcast = 重解释;错用给出正确写法建议。
+        runs(
+            """
+            act main -> i32 {
+                val a: i8 = 1
+                val b = a as i64
+                val c = 300 to u8
+                val d = 1_u32 bitcast i32
+                print(b to i32)
+                print(c as i32)
+                print(d)
+                return 0
+            }
+            """.trimIndent(),
+            "1\n44\n1\n",
+        )
+        assertDiagnostic(
+            "act main -> i32 { val x = 300 as u8 ; return 0 }",
+            "是规范化,请写 to",
+        )
+        assertDiagnostic(
+            "act main -> i32 { val x = 1_u32 as i32 ; return 0 }",
+            "是重解释,请写 bitcast",
+        )
+        assertDiagnostic(
+            "act main -> i32 { val x = 1_i8 to i64 ; return 0 }",
+            "to 是规范化转换(值可能改变,来回稳定);Bits(width=8",
+        )
     }
 
     @Test
@@ -72,9 +105,9 @@ class ConversionKindTest : LumosTest() {
             act main -> i32 {
                 val a: i8 = 1
                 val b = a as i64
-                val c = 300 as u8
-                val d = 1_u32 as i32
-                print(b as i32)
+                val c = 300 to u8
+                val d = 1_u32 bitcast i32
+                print(b to i32)
                 print(c as i32)
                 print(d)
                 return 0
