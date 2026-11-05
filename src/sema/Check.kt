@@ -106,7 +106,9 @@ class Check(private val diagnostics: DiagnosticBag) {
                 }
 
                 is DefConstDecl -> {
-                    val ty = resolveType(decl.type)
+                    // 带类型:直接登记。省略类型(顶层 val):先占位,登记遍结束后
+                    // 按声明序推导回填——常量之间的引用必须先声明。
+                    val ty = decl.type?.let { resolveType(it) } ?: SemaType.Error
                     constants[decl.name] = ConstSymbol(decl.name, ty, decl.value)
                 }
 
@@ -141,6 +143,19 @@ class Check(private val diagnostics: DiagnosticBag) {
 
                 is UseDecl -> diagnostics.error(Category.Syntax, decl.span, "use 未展开")
                 is UnsupportedDecl -> diagnostics.error(Category.Unimplemented, decl.span, decl.reason)
+            }
+        }
+        // 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。
+        for (decl in program.decls.filterIsInstance<DefConstDecl>()) {
+            if (decl.type == null) {
+                val savedColor = currentColor
+                currentColor = Color.Def
+                val inferred = expr(decl.value as? StandardExpr ?: continue)
+                currentColor = savedColor
+                decl.semaType = inferred
+                constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value)
+            } else {
+                decl.semaType = constants[decl.name]?.type
             }
         }
         for (decl in program.decls) {

@@ -194,7 +194,8 @@ sealed interface SharedDecl : SharedNode, Decl
 
 data class DefConstDecl(
     override val name: String,
-    val type: TypeAst,
+    /** null 表示顶层 val 省略了类型,由初值推导。 */
+    val type: TypeAst?,
     val value: Expr,
     override val span: Span,
     /** Check 回填的初值类型;Desugar 合成零参 def 函数时使用。 */

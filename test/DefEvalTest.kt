@@ -15,9 +15,9 @@ class DefEvalTest : LumosTest() {
     fun constExpressionsAndChainsFold() {
         runs(
             """
-            def N: i32 = 2 + 3 * 4
-            def M: i32 = N * 2
-            def B: bool = 3 > 2 && 1 <= 1
+            val N: i32 = 2 + 3 * 4
+            val M: i32 = N * 2
+            val B: bool = 3 > 2 && 1 <= 1
             act main -> i32 {
                 print(N)
                 print(M)
@@ -54,9 +54,9 @@ class DefEvalTest : LumosTest() {
     fun bitwiseShiftAndWrapSemantics() {
         runs(
             """
-            def A: i32 = (7 & 3) | 8 ^ 2
-            def S: i32 = 1 << 4
-            def W: u8 = 255_u8 + 1_u8
+            val A: i32 = (7 & 3) | 8 ^ 2
+            val S: i32 = 1 << 4
+            val W: u8 = 255_u8 + 1_u8
             act main -> i32 {
                 print(A)
                 print(S)
@@ -73,7 +73,7 @@ class DefEvalTest : LumosTest() {
         // def 函数与 def 常量都不发射:LLVM 里没有 def 函数体,只剩折叠后的常量。
         val ir = Compiler().emitLlvm(
             """
-            def N: i32 = 6 * 7
+            val N: i32 = 6 * 7
             def f(x: i32) -> i32 { return x + 1 }
             act main -> i32 { print(N) ; print(f(1)) ; return 0 }
             """.trimIndent(),
@@ -82,10 +82,44 @@ class DefEvalTest : LumosTest() {
     }
 
     @Test
+    fun topLevelValInfersTypeAndChainsInOrder() {
+        runs(
+            """
+            val A = 10
+            val B = A * 3
+            val C = 2.5
+            def double(x: i32) -> i32 { return x * 2 }
+            val D = double(B)
+            act main -> i32 {
+                print(A)
+                print(B)
+                print(C)
+                print(D)
+                return 0
+            }
+            """.trimIndent(),
+            "10\n30\n2.5\n60\n",
+        )
+    }
+
+    @Test
+    fun topLevelVarAndDefConstantFormsAreRejected() {
+        // 顶层只有 val 是编译期常量;var/mut 与旧 def 常量形式都是语法错误。
+        assertDiagnostic(
+            "var X: i32 = 1\nact main -> i32 { print(X) ; return 0 }",
+            "mismatched input 'var'",
+        )
+        assertDiagnostic(
+            "def N: i32 = 1\nact main -> i32 { print(N) ; return 0 }",
+            "mismatched input ':'",
+        )
+    }
+
+    @Test
     fun divisionByZeroIsReportedEvenWhenUnused() {
         // def 定义即求值:未被引用的 def 常量错误同样暴露。
         assertDiagnostic(
-            "def X: i32 = 1 / 0\nact main -> i32 { return 0 }",
+            "val X: i32 = 1 / 0\nact main -> i32 { return 0 }",
             "def 求值：编译期除零",
         )
     }
@@ -124,7 +158,7 @@ class DefEvalTest : LumosTest() {
     @Test
     fun wideIntegerDomainsAreRejected() {
         assertDiagnostic(
-            "def X: i128 = (5 as i128) * 2_i128\nact main -> i32 { print(X as i32) ; return 0 }",
+            "val X: i128 = (5 as i128) * 2_i128\nact main -> i32 { print(X as i32) ; return 0 }",
             "def 求值第一版只支持不超过 64 位的整数宽度",
         )
     }

@@ -19,6 +19,7 @@ program: (decl | nl)* EOF;
 decl
     : useDecl
     | defDecl
+    | constDecl
     | funDecl
     | actDecl
     | structDecl
@@ -32,9 +33,11 @@ useDecl: USE STRING;
 markDecl: MARK NAME;
 
 defDecl
-    : DEF NAME ':' type '=' expr
-    | DEF NAME genericParams? paramList (ARROW type)? block
+    : DEF NAME genericParams? paramList (ARROW type)? block
     ;
+
+// 顶层 val 是编译期常量(与函数内 val 的运行时绑定不同;顶层 var/mut 不支持)。
+constDecl: VAL NAME (':' type)? '=' expr;
 
 // 声明修饰:`@inline fun foo(...)`。注解名用 NAME 承载,避免成为全局关键字。
 annotation: AT NAME;

@@ -21,6 +21,12 @@ class AstBuilder {
     private fun decl(ctx: LumosParser.DeclContext): Decl = when {
         ctx.useDecl() != null -> UseDecl(unquote(ctx.useDecl().STRING().text), span(ctx.useDecl()))
         ctx.defDecl() != null -> defDecl(ctx.defDecl())
+        ctx.constDecl() != null -> DefConstDecl(
+            ctx.constDecl().NAME().text,
+            ctx.constDecl().type()?.let { type(it) },
+            expr(ctx.constDecl().expr()),
+            span(ctx.constDecl()),
+        )
         ctx.funDecl() != null -> fn(
             ctx.funDecl().NAME(),
             Color.Fun,
@@ -48,21 +54,16 @@ class AstBuilder {
         else -> UnsupportedDecl("<unknown>", "未知声明", span(ctx))
     }
 
-    private fun defDecl(ctx: LumosParser.DefDeclContext): Decl {
-        if (ctx.paramList() != null) {
-            // def 函数:Color.Def 走通用函数链(登记/检查/下降),编译期求值在 Core 层完成。
-            return fn(
-                ctx.NAME(),
-                Color.Def,
-                ctx.genericParams(),
-                ctx.paramList(),
-                ctx.type(),
-                ctx.block(),
-                emptyList(),
-            )
-        }
-        return DefConstDecl(ctx.NAME().text, type(ctx.type()), expr(ctx.expr()), span(ctx))
-    }
+    private fun defDecl(ctx: LumosParser.DefDeclContext): Decl = fn(
+        // def 只剩函数形态;编译期常量用顶层 val(constDecl)。
+        ctx.NAME(),
+        Color.Def,
+        ctx.genericParams(),
+        ctx.paramList(),
+        ctx.type(),
+        ctx.block(),
+        emptyList(),
+    )
 
     private fun annotations(list: List<LumosParser.AnnotationContext>): List<Modifier> =
         list.map { Modifier(it.NAME().text, span(it)) }
