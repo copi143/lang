@@ -158,9 +158,17 @@ class Check(private val diagnostics: DiagnosticBag) {
                         val vs = decl.variants.mapIndexed { i, v ->
                             if (v.name in variants) diagnostics.error(Category.Name, v.span, "重复的变体 ${v.name}")
                             val payload = v.payload?.let { resolveType(it) }
-                            if (payload != null && payload != SemaType.I32 && payload != SemaType.Bool) {
-                                diagnostics.error(Category.Unimplemented, v.span, "变体载荷第一版只支持 i32/bool")
+                            // 载荷域:≤64 位数值标量/bool/char,或对象(string/数组/struct/variant/闭包)。
+                            if (payload != null && payload !is SemaType.Error && !isArrayElemAllowed(payload)) {
+                                diagnostics.error(
+                                    Category.Unimplemented, v.span,
+                                    "变体载荷只支持数值标量(≤64 位)/bool/char 或对象(string/数组/struct/variant/闭包)",
+                                )
                             }
+                            if (payload is SemaType.Bits && payload.width > 64) {
+                                diagnostics.error(Category.Unimplemented, v.span, "变体载荷第一版不支持超过 64 位的宽度")
+                            }
+                            v.semaPayload = payload
                             VariantSymbol(v.name, decl.name, i, payload).also {
                                 it.declSpan = v.span; it.declFile = program.declFiles[decl]; variants[v.name] = it
                             }
@@ -1334,7 +1342,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             diagnostics.error(Category.Type, expr.span, "${sym.name} 需要 1 个参数")
             return SemaType.Error
         }
-        expect(args[0].span, sym.payload, expr(args[0]))
+        expect(args[0].span, sym.payload, expr(args[0], expected = sym.payload))
         return SemaType.Variant(sym.variantTypeName)
     }
 

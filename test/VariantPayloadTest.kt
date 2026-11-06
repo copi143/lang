@@ -1,0 +1,91 @@
+package lumos
+
+import kotlin.test.Test
+
+/**
+ * 变体载荷扩展:MIXED 形态(类型级,载荷含非 i32/bool 时)——槽 0 tag,
+ * 槽 1 载荷 8 字节(窄标量低 4 位、宽标量全 8、对象为 Obj*)。
+ * 释放/克隆/COW 走 MIXED 机制,== 走 rt_deep_eq(string 载荷逐字比较)。
+ */
+class VariantPayloadTest : LumosTest() {
+
+    @Test
+    fun mixedPayloadKindsConstructAndDestructure() {
+        runs(
+            """
+            variant Msg {
+                text(string),
+                count(i64),
+                flag(bool),
+                ratio(f64),
+            }
+            act show(m: Msg) -> i32 {
+                return match m {
+                    text(s) => len(s)
+                    count(c) => (c to i32)
+                    flag(b) => if b { 1 } else { 0 }
+                    ratio(r) => if r == 1.5 { 2 } else { 3 }
+                }
+            }
+            act main -> i32 {
+                print(show(text("hello")))
+                print(show(count(10000000000)))
+                print(show(flag(true)))
+                print(show(flag(false)))
+                print(show(ratio(1.5)))
+                return 0
+            }
+            """.trimIndent(),
+            "5\n1410065408\n1\n0\n2\n",
+        )
+    }
+
+    @Test
+    fun deepEqualityComparesPayloads() {
+        runs(
+            """
+            variant Msg {
+                text(string),
+                count(i64),
+            }
+            act main -> i32 {
+                val a = text("abc")
+                val b = text("abc")
+                val c = text("abd")
+                print(if a == b { 1 } else { 0 })
+                print(if a == c { 1 } else { 0 })
+                print(if a == count(1) { 1 } else { 0 })
+                print(if count(7) == count(7) { 1 } else { 0 })
+                return 0
+            }
+            """.trimIndent(),
+            "1\n0\n0\n1\n",
+        )
+    }
+
+    @Test
+    fun nestedVariantPayload() {
+        runs(
+            """
+            variant Msg {
+                text(string),
+            }
+            variant Nest {
+                inner(Msg),
+                leaf(i32),
+            }
+            act main -> i32 {
+                print(match inner(text("nested")) {
+                    inner(m) => match m {
+                        text(s) => len(s)
+                        _ => 0
+                    }
+                    leaf(n) => n
+                })
+                return 0
+            }
+            """.trimIndent(),
+            "6\n",
+        )
+    }
+}

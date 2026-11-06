@@ -28,6 +28,12 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
                 program.decls.filterIsInstance<EnumDecl>()
                     .flatMap { t -> t.rows.mapIndexed { index, row -> row.name to index } }).toMap()
 
+    /** 变体名 -> 载荷的 SemaType(Check 回填;无载荷/未知默认 i32 兼容旧行为)。 */
+    private val variantPayloads: Map<String, SemaType> =
+        program.decls.filterIsInstance<VariantTypeDecl>()
+            .flatMap { d -> d.variants.mapNotNull { v -> v.semaPayload?.let { v.name to it } } }
+            .toMap()
+
     private fun name(
         name: String,
         type: SemaType,
@@ -99,7 +105,12 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
                     out += CoreBindStmt(
                         BindKind.Val,
                         inner.name,
-                        CorePayloadExpr(name(scrutName, scrutType, BindKind.Val), null, SemaType.I32, pattern.span),
+                        CorePayloadExpr(
+                            name(scrutName, scrutType, BindKind.Val),
+                            null,
+                            variantPayloads[pattern.name] ?: SemaType.I32,
+                            pattern.span
+                        ),
                         pattern.span,
                         owned = false,
                     )

@@ -105,6 +105,36 @@ class LlvmSanitizerTest {
     }
 
     @Test
+    fun variantPayloadLifetime() {
+        runs(
+            """
+            variant Msg {
+                text(string),
+                count(i64),
+            }
+            fun tag(m: Msg) -> i32 {
+                return match m {
+                    text(s) => len(s)
+                    count(c) => (c to i32)
+                }
+            }
+            act main -> i32 {
+                var m = text("hello")
+                print(tag(m))
+                m = count(42)
+                print(tag(m))
+                val a = text("abc")
+                val b = a
+                print(if a == b { 1 } else { 0 })
+                print(tag(text("x")))
+                return 0
+            }
+            """.trimIndent(),
+            "5\n42\n1\n1\n",
+        )
+    }
+
+    @Test
     fun closureArraysLifetime() {
         runs(
             """

@@ -5,10 +5,11 @@ import kotlin.test.Test
 /** 未实现：核心子集的能力限制类报错（def 函数、变体载荷、Result 字段布局等）。 */
 class UnimplementedTest : LumosTest() {
     @Test
-    fun variantPayloadLimitedToI32AndBool() {
+    fun variantPayloadRejectsWideBits() {
+        // >64 位宽度仍拒;f64/string 等载荷已支持(见 VariantPayloadTest)。
         assertDiagnostic(
-            "variant V { half(f64) }\nact main -> i32 { return 0 }",
-            "变体载荷第一版只支持 i32/bool",
+            "variant V { huge(i128) }\nact main -> i32 { return 0 }",
+            "变体载荷第一版不支持超过 64 位的宽度",
         )
     }
 

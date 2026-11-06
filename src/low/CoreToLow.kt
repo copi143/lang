@@ -59,6 +59,9 @@ class CoreToLow {
         "rt_cat_arrays" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null), LowI32), LowType.Ptr(null)),
         "rt_cat_obj_arrays" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowType.Ptr(null)),
         "rt_obj_array_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_slot_i64" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI64),
+        "rt_set_slot_i64" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI64), null),
+        "rt_deep_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
         "rt_len_es" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
         "rt_array_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), LowType.Ptr(null)),
         "rt_array_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
@@ -184,6 +187,9 @@ class CoreToLow {
     /** boxed variant 的 rt 槽位数：有载荷 2（tag + payload），无载荷 1。 */
     internal var variantSlotCount: Map<String, Int> = emptyMap()
 
+    /** MIXED 存储形态的变体类型(载荷含非 i32/bool)。 */
+    internal var variantMixed: Set<String> = emptySet()
+
     /** lambda / drop / adapter 等下降期生成的附属函数。 */
     internal val extraFns = mutableListOf<LowFunction>()
     internal var funByName: Map<String, CoreFunction> = emptyMap()
@@ -224,6 +230,15 @@ class CoreToLow {
                 }
             }
         }
+        // 变体存储形态(类型级):全部载荷为 null/i32/bool 走旧 record 布局(零改动),
+        // 否则统一 MIXED 两槽(槽 0 tag,槽 1 载荷 8 字节——窄标量低 4 位、宽标量全 8、对象为 Obj*)。
+        variantMixed = variantDecls.filterValues { d ->
+            d.variants.any { v ->
+                val p = v.payload ?: return@any false
+                val n = (p as? lumos.ast.NamedType)?.name ?: return@any true
+                n != "i32" && n != "bool"
+            }
+        }.keys
         variantSlotCount = variantDecls.mapValues { (_, d) ->
             if (d.variants.any { it.payload != null }) 2 else 1
         }

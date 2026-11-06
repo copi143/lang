@@ -105,6 +105,18 @@ Obj *rt_slot_obj(Obj *o, int32_t i) {
     return v;
 }
 
+int64_t rt_slot_i64(Obj *o, int32_t i) {
+    if (!o) die("null obj");
+    int64_t v;
+    memcpy(&v, slot_ptr(o, i), sizeof(int64_t));
+    return v;
+}
+
+void rt_set_slot_i64(Obj *o, int32_t i, int64_t v) {
+    if (!o) die("null obj");
+    memcpy(slot_ptr(o, i), &v, sizeof(int64_t));
+}
+
 void rt_set_slot_obj(Obj *o, int32_t i, Obj *v) {
     Obj *old = rt_slot_obj(o, i);
     if (v) v->rc++;

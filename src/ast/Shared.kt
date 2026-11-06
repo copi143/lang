@@ -273,6 +273,8 @@ data class VariantDecl(
     val name: String,
     val payload: TypeAst?,
     override val span: Span,
+    /** Check 回填的载荷 SemaType(LowerMatch 的模式绑定用)。 */
+    var semaPayload: SemaType? = null,
 ) : Node
 
 /**

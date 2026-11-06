@@ -11,6 +11,7 @@ import lumos.ast.*
 import lumos.ast.core.*
 import lumos.ast.low.*
 import lumos.ast.standard.*
+import lumos.sema.isObjType
 
 internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (expr) {
     is CoreIntLit -> LV(LowConstInt(expr.value, ctx.requireInt(expr.type)), false)
@@ -444,6 +445,9 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
                 lt is SemaType.Array && ctx.isObjElem(lt.elem) ->
                     callRt(builder.temp(LowI32), "rt_obj_array_eq", listOf(a.value, b.value))
 
+                lt is SemaType.Variant && lt.name in ctx.variantMixed ->
+                    callRt(builder.temp(LowI32), "rt_deep_eq", listOf(a.value, b.value))
+
                 else -> callRt(builder.temp(LowI32), "rt_array_eq", listOf(a.value, b.value))
             }
             // 用毕释放（owned 临时在比较完成后归还）。
@@ -600,9 +604,29 @@ internal fun CoreToLow.FunctionLowering.lowerCall(expr: CoreCallExpr): LV {
         if (expr.args.size != 1) {
             error("CoreToLow: variant 构造期望 1 个载荷，实际 ${expr.args.size}")
         }
+        val argSema = expr.args.single().type
         val arg = lowerExpr(expr.args.single())
         var pv = arg.value
-        if (expr.args.single().type == SemaType.Bool) {
+        // MIXED 形态的 8 字节槽按载荷类型解释;窄标量/bool 提升到存储宽度。
+        if (sym.variantTypeName in ctx.variantMixed) {
+            if ((argSema is SemaType.Bits && argSema.width <= 32) || argSema == SemaType.Bool) {
+                val w = builder.temp(LowI32)
+                builder.emit(LowCast(w, pv, LowI32, if (argSema == SemaType.Bool || (argSema as? SemaType.Bits)?.arith == lumos.ast.NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt))
+                pv = w
+            }
+            if (argSema is SemaType.Bits && argSema.arith == lumos.ast.NumArith.Float) {
+                // f64 按位模式存进 8 字节槽。
+                val bits = builder.temp(LowI64)
+                builder.emit(LowCast(bits, pv, LowI64, LowCastKind.BitCast))
+                pv = bits
+            }
+            if (arg.owned && isObjType(argSema)) {
+                // owned 临时转移进槽(set_slot_obj retain 一份),归还多余的一份。
+                return LV(boxedVariant(sym.variantTypeName, sym.tag, pv, argSema).also { release(pv, objPtr) }, true)
+            }
+            return LV(boxedVariant(sym.variantTypeName, sym.tag, pv, argSema), true)
+        }
+        if (argSema == SemaType.Bool) {
             val z = builder.temp(LowI32)
             builder.emit(LowCast(z, pv, LowI32, LowCastKind.ZExt))
             pv = z
@@ -846,13 +870,14 @@ internal fun CoreToLow.FunctionLowering.lowerTag(expr: CoreTagExpr): LV {
         return lowerExpr(expr.value)
     }
     if (scrutType is SemaType.Variant) {
-        // boxed variant：tag 在槽 0。
+        // boxed variant:tag 在槽 0(MIXED 形态经 rt_slot_i32,record 形态 rt_i32_field)。
         val v = lowerExpr(expr.value)
         val t = builder.temp(LowI32)
-        callRt(
-            t, "rt_i32_field",
-            listOf(v.value, ctx.zeroI32),
-        )
+        if (scrutType.name in ctx.variantMixed) {
+            callRt(t, "rt_slot_i32", listOf(v.value, ctx.zeroI32))
+        } else {
+            callRt(t, "rt_i32_field", listOf(v.value, ctx.zeroI32))
+        }
         borrowReceiver(v, scrutType)
         return LV(t, false)
     }
@@ -878,8 +903,51 @@ internal fun CoreToLow.FunctionLowering.lowerPayload(expr: CorePayloadExpr): LV 
         return LV(payload, false)
     }
     if (scrutType is SemaType.Variant && expr.ok == null && scrutType.name !in ctx.flatVariants) {
-        // boxed variant：载荷在槽 1，按 i32 读，bool 载荷截到 i1。
         val v = lowerExpr(expr.value)
+        if (scrutType.name in ctx.variantMixed) {
+            // MIXED 形态:槽 1 的 8 字节按载荷类型解释(窄低 4 位/宽全 8/对象 Obj*)。
+            return when {
+                isObjType(expr.type) -> {
+                    val loaded = builder.temp(objPtr)
+                    callRt(loaded, "rt_slot_obj", listOf(v.value, ctx.oneI32))
+                    callRt(null, "rt_retain", listOf(loaded))
+                    borrowReceiver(v, scrutType)
+                    LV(loaded, true)
+                }
+
+                expr.type is SemaType.Bits && expr.type.width > 32 -> {
+                    val w = builder.temp(LowI64)
+                    callRt(w, "rt_slot_i64", listOf(v.value, ctx.oneI32))
+                    borrowReceiver(v, scrutType)
+                    val r = builder.temp(ctx.lowTypeOf(expr.type))
+                    val kind = if (expr.type.arith == lumos.ast.NumArith.Float) LowCastKind.BitCast else LowCastKind.Trunc
+                    builder.emit(LowCast(r, w, ctx.lowTypeOf(expr.type), kind))
+                    LV(r, false)
+                }
+
+                else -> {
+                    val raw = builder.temp(LowI32)
+                    callRt(raw, "rt_slot_i32", listOf(v.value, ctx.oneI32))
+                    borrowReceiver(v, scrutType)
+                    when {
+                        expr.type == SemaType.Bool -> {
+                            val b = builder.temp(LowI1)
+                            builder.emit(LowCast(b, raw, LowI1, LowCastKind.Trunc))
+                            LV(b, false)
+                        }
+
+                        expr.type is SemaType.Bits && expr.type.width < 32 -> {
+                            val r = builder.temp(ctx.lowTypeOf(expr.type))
+                            builder.emit(LowCast(r, raw, ctx.lowTypeOf(expr.type), LowCastKind.Trunc))
+                            LV(r, false)
+                        }
+
+                        else -> LV(raw, false)
+                    }
+                }
+            }
+        }
+        // record 形态：载荷在槽 1，按 i32 读，bool 载荷截到 i1。
         val raw = builder.temp(LowI32)
         callRt(
             raw, "rt_i32_field",
@@ -916,8 +984,30 @@ internal fun CoreToLow.FunctionLowering.lowerResult(expr: CoreResultExpr): LV {
  * boxed variant 构造：`rt_new_record(id, n)` + 槽 0 写 tag、槽 1 写载荷
  * （载荷恒按 i32 槽存储）。
  */
-internal fun CoreToLow.FunctionLowering.boxedVariant(typeName: String, tag: Int, payload: LowValue?): LowValue {
+internal fun CoreToLow.FunctionLowering.boxedVariant(
+    typeName: String,
+    tag: Int,
+    payload: LowValue?,
+    payloadType: SemaType? = null,
+): LowValue {
     val id = ctx.structIds[typeName] ?: error("CoreToLow: 未知 variant 类型 $typeName")
+    // MIXED 形态:槽 0 tag、槽 1 载荷(8 字节槽;释放/克隆/深比较走 MIXED 机制)。
+    if (typeName in ctx.variantMixed) {
+        val hasObj = payloadType != null && isObjType(payloadType)
+        val obj = builder.temp(objPtr)
+        callRt(obj, "rt_new_mixed", listOf(LowConstInt(id.toLong(), LowI32), LowConstInt(2, LowI32), LowConstInt(if (hasObj) 2 else 0, LowI32)))
+        callRt(null, "rt_set_slot_i32", listOf(obj, ctx.zeroI32, LowConstInt(tag.toLong(), LowI32)))
+        if (payload != null && payloadType != null) {
+            when {
+                hasObj -> callRt(null, "rt_set_slot_obj", listOf(obj, ctx.oneI32, payload))
+                payloadType is SemaType.Bits && payloadType.width > 32 ->
+                    callRt(null, "rt_set_slot_i64", listOf(obj, ctx.oneI32, payload))
+
+                else -> callRt(null, "rt_set_slot_i32", listOf(obj, ctx.oneI32, payload))
+            }
+        }
+        return obj
+    }
     val slots = ctx.variantSlotCount.getValue(typeName)
     val obj = builder.temp(objPtr)
     callRt(
