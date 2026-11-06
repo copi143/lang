@@ -5,6 +5,7 @@ import lumos.ast.Color
 import lumos.ast.ConstSymbol
 import lumos.ast.FunSymbol
 import lumos.ast.NumArith
+import lumos.ast.Pattern
 import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.diag.Span
@@ -133,8 +134,14 @@ class CoreEval(private val program: CoreProgram) {
             data class F(val v: Double) : CVal()
             data class B(val v: Boolean) : CVal()
             data class C(val v: Int) : CVal()
+            data class S(val v: String) : CVal()
+            data class A(val elems: List<CVal>, val elemType: SemaType) : CVal()
             object U : CVal()
         }
+
+        private class BreakSignal : RuntimeException(null, null, false, false)
+
+        private class ContinueSignal : RuntimeException(null, null, false, false)
 
         private class ReturnSignal(val value: CVal) : RuntimeException(null, null, false, false)
 
@@ -240,6 +247,36 @@ class CoreEval(private val program: CoreProgram) {
 
             is CoreScopeStmt -> execBlock(stmt.block)
 
+            is CoreWhileStmt -> {
+                if (stmt.label != null) throw abort(stmt.span, "def 求值暂不支持带标签循环")
+                var rounds = 0
+                while (true) {
+                    val c = evalExpr(stmt.cond, scopeStack) as? CVal.B
+                        ?: throw abort(stmt.span, "def 求值：循环条件不是 bool")
+                    if (!c.v) break
+                    try {
+                        for (st in stmt.body.stmts) execStmt(st)
+                    } catch (_: ContinueSignal) {
+                        // 落到 step 后继续
+                    } catch (_: BreakSignal) {
+                        break
+                    }
+                    stmt.step?.let { for (st in it.stmts) execStmt(st) }
+                    if (++rounds > 100_000) throw abort(stmt.span, "def 求值循环超过 100000 轮上限")
+                }
+                CVal.U
+            }
+
+            is CoreBreakStmt -> {
+                if (stmt.label != null) throw abort(stmt.span, "def 求值暂不支持带标签 break")
+                throw BreakSignal()
+            }
+
+            is CoreContinueStmt -> {
+                if (stmt.label != null) throw abort(stmt.span, "def 求值暂不支持带标签 continue")
+                throw ContinueSignal()
+            }
+
             is CoreMultiBranch -> {
                 var result: CVal = CVal.U
                 var taken = false
@@ -295,13 +332,77 @@ class CoreEval(private val program: CoreProgram) {
 
             is CoreBlockExpr -> execBlock(e.block)
 
+            is CoreStringLit -> CVal.S(e.value)
+
+            is CoreArrayLit -> CVal.A(
+                e.elements.map { evalExpr(it, env) },
+                (e.type as? SemaType.Array)?.elem ?: SemaType.I32,
+            )
+
+            is CoreIndexExpr -> {
+                val recv = evalExpr(e.receiver, env)
+                val idx = evalExpr(e.index, env) as? CVal.I
+                    ?: throw abort(e.span, "def 求值：下标不是整数")
+                when (recv) {
+                    is CVal.A -> {
+                        val i = idx.v.toInt()
+                        if (i < 0 || i >= recv.elems.size) throw abort(e.span, "def 求值：下标越界 $i")
+                        recv.elems[i]
+                    }
+
+                    is CVal.S -> {
+                        val i = idx.v.toInt()
+                        if (i < 0 || i >= recv.v.length) throw abort(e.span, "def 求值：下标越界 $i")
+                        CVal.C(recv.v[i].code)
+                    }
+
+                    else -> throw abort(e.span, "def 求值：下标接收者不是数组或字符串")
+                }
+            }
+
+            is CoreMatchExpr -> {
+                val v = evalExpr(e.scrutinee, env)
+                var result: CVal? = null
+                for (arm in e.arms) {
+                    if (matchPattern(arm.pattern, v)) {
+                        result = evalExpr(arm.result, env)
+                        break
+                    }
+                }
+                result ?: throw abort(e.span, "def 求值：match 无匹配分支")
+            }
+
             is CoreCallExpr -> {
                 val name = directDefName(e.callee)
-                    ?: throw abort(e.span, "def 求值暂只支持直接调用 def 函数")
-                evalCall(name, e.args, e)
+                if (name != null) evalCall(name, e.args, e)
+                else builtinEval(e, env) ?: throw abort(e.span, "def 求值暂只支持直接调用 def 函数或 len")
             }
 
             else -> throw abort(e.span, "def 求值暂不支持表达式 ${e::class.simpleName}")
+        }
+
+        /** def 域的 match:通配与整数字面量模式;变体/Result 模式报暂不支持。 */
+        private fun matchPattern(p: Pattern, v: CVal): Boolean = when (p) {
+            is Pattern.Wildcard -> true
+            is Pattern.Int -> v is CVal.I && v.v == p.value
+            is Pattern.Name -> throw abort(p.span, "def 求值暂不支持变体模式（${p.name}）")
+
+            is Pattern.Result -> throw abort(p.span, "def 求值暂不支持 Result 模式")
+        }
+
+        /** def 域内的内建:len(数组/字符串)。返回 null 表示不是内建。 */
+        private fun builtinEval(e: CoreCallExpr, env: ArrayDeque<MutableMap<String, CVal>>): CVal? {
+            val callee = e.callee as? CoreNameExpr ?: return null
+            if (callee.symbol !is lumos.ast.BuiltinSymbol) return null
+            return when (callee.name) {
+                "len" -> when (val recv = evalExpr(e.args.single(), env)) {
+                    is CVal.A -> CVal.I(recv.elems.size.toLong(), SemaType.I32 as SemaType.Bits)
+                    is CVal.S -> CVal.I(recv.v.length.toLong(), SemaType.I32 as SemaType.Bits)
+                    else -> throw abort(e.span, "def 求值：len 的实参不是数组或字符串")
+                }
+
+                else -> throw abort(e.span, "def 求值不支持内建 ${callee.name}")
+            }
         }
 
         private fun bitsOf(type: SemaType, span: Span): SemaType.Bits =
@@ -321,7 +422,8 @@ class CoreEval(private val program: CoreProgram) {
         }
 
         private fun binary(e: CoreBinaryExpr, l: CVal, r: CVal): CVal = when (e.op) {
-            BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div -> arith(e, l, r)
+            BinOp.Add -> if (l is CVal.S && r is CVal.S) CVal.S(l.v + r.v) else arith(e, l, r)
+            BinOp.Sub, BinOp.Mul, BinOp.Div -> arith(e, l, r)
             BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor -> bitwise(e, l, r)
             BinOp.Shl, BinOp.Shr -> shift(e, l, r)
             BinOp.Eq, BinOp.Ne -> CVal.B(
@@ -451,6 +553,8 @@ class CoreEval(private val program: CoreProgram) {
             is CVal.F -> CoreFloatLit(v.v, null, type, span)
             is CVal.B -> CoreBoolLit(v.v, type, span)
             is CVal.C -> CoreCharLit(v.v.toInt(), type, span)
+            is CVal.S -> CoreStringLit(v.v, type, span)
+            is CVal.A -> CoreArrayLit(v.elems.map { literalOf(it, v.elemType, span) }, type, span)
             CVal.U -> throw abort(span, "def 求值结果为 Unit，没有可折叠的值")
         }
     }

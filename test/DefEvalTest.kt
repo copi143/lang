@@ -116,6 +116,91 @@ class DefEvalTest : LumosTest() {
     }
 
     @Test
+    fun whileLoopsWithBreakAndContinueFold() {
+        runs(
+            """
+            def sumTo(n: i32) -> i32 {
+                var t = 0
+                var i = 1
+                while i <= n {
+                    if i == 3 { i = i + 1 ; continue }
+                    if i > 90 { break }
+                    t = t + i
+                    i = i + 1
+                }
+                return t
+            }
+            act main -> i32 { print(sumTo(100)) ; return 0 }
+            """.trimIndent(),
+            // 1..90 求和(4095)去掉 3(continue),>90 break:4092
+            "4092\n",
+        )
+    }
+
+    @Test
+    fun matchExpressionsFold() {
+        runs(
+            """
+            def classify(n: i32) -> string {
+                return match n {
+                    0 => "zero"
+                    1 => "one"
+                    _ => "many"
+                }
+            }
+            act main -> i32 {
+                print(classify(0))
+                print(classify(7))
+                return 0
+            }
+            """.trimIndent(),
+            "zero\nmany\n",
+        )
+    }
+
+    @Test
+    fun stringAndArrayValuesFold() {
+        runs(
+            """
+            def table() -> []i32 { return #[1 + 1, 2 * 3, 10 - 3] }
+            val GREET = "hello" + ", " + "world"
+            act main -> i32 {
+                print(len(table()))
+                print(table()[2])
+                print(table()[0] + table()[1])
+                print(GREET)
+                print(len(GREET))
+                return 0
+            }
+            """.trimIndent(),
+            "3\n7\n8\nhello, world\n12\n",
+        )
+    }
+
+    @Test
+    fun runawayWhileIsBounded() {
+        assertDiagnostic(
+            "def spin() -> i32 {\n    var i = 0\n    while true { i = i + 1 }\n    return i\n}\nact main -> i32 { print(spin()) ; return 0 }",
+            "def 求值循环超过",
+        )
+    }
+
+    @Test
+    fun unmatchedMatchArmIsReported() {
+        assertDiagnostic(
+            """
+            def pick(n: i32) -> i32 {
+                return match n {
+                    1 => 10
+                }
+            }
+            act main -> i32 { print(pick(2)) ; return 0 }
+            """.trimIndent(),
+            "def 求值：match 无匹配分支",
+        )
+    }
+
+    @Test
     fun divisionByZeroIsReportedEvenWhenUnused() {
         // def 定义即求值:未被引用的 def 常量错误同样暴露。
         assertDiagnostic(
