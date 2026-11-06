@@ -617,7 +617,7 @@ class ResultTest : LumosTest() {
             fun construct() -> Result<Pair, string> {
                 return Result::ok(Pair#{ first: "owned", second: stop() or fail })
             }
-            fun concat() -> Result<string, string> {
+            fun joinTwo() -> Result<string, string> {
                 return Result::ok("owned" + (stop() or fail))
             }
             fun iterate() -> Result<i32, string> {
@@ -627,7 +627,7 @@ class ResultTest : LumosTest() {
             act main() -> i32 {
                 val r = construct()
                 print(match r { Result::ok(p) => p.first Result::err(e) => e })
-                print(concat() or e => e)
+                print(joinTwo() or e => e)
                 print(iterate() or -1)
                 return 0
             }

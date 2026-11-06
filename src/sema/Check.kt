@@ -80,6 +80,18 @@ class Check(private val diagnostics: DiagnosticBag) {
             "chr",
             SemaType.Fun(listOf(SemaType.I32), SemaType.Char, Color.Fun),
         )
+        for ((n, sig) in listOf(
+            "abs" to SemaType.Fun(listOf(SemaType.I32), SemaType.I32, Color.Fun),
+            "min" to SemaType.Fun(listOf(SemaType.I32, SemaType.I32), SemaType.I32, Color.Fun),
+            "max" to SemaType.Fun(listOf(SemaType.I32, SemaType.I32), SemaType.I32, Color.Fun),
+            "substr" to SemaType.Fun(listOf(SemaType.Str, SemaType.I32, SemaType.I32), SemaType.Str, Color.Fun),
+            "concat" to SemaType.Fun(
+                listOf(SemaType.Array(SemaType.I32), SemaType.Array(SemaType.I32)),
+                SemaType.Array(SemaType.I32), Color.Fun,
+            ),
+        )) {
+            functions[n] = BuiltinSymbol(n, sig as SemaType.Fun)
+        }
         functions["bytes"] = BuiltinSymbol(
             "bytes",
             SemaType.Fun(listOf(SemaType.Str), SemaType.Array(SemaType.I32), Color.Fun),
@@ -1235,6 +1247,49 @@ class Check(private val diagnostics: DiagnosticBag) {
             // 期望类型是数组时按期望元素零值分配；无期望时默认 []i32（兼容既有代码）。
             val elem = (expected as? SemaType.Array)?.elem?.takeIf(::isArrayElemAllowed) ?: SemaType.I32
             return SemaType.Array(elem)
+        }
+        if (name == "abs" || name == "min" || name == "max") {
+            if (args.size != if (name == "abs") 1 else 2) {
+                diagnostics.error(Category.Type, expr.span, "$name 期望 ${if (name == "abs") 1 else 2} 个参数")
+                args.forEach { expr(it) }
+                return SemaType.Error
+            }
+            val ts = args.map { expr(it, expected = (expected as? SemaType.Bits)) }
+            val t0 = ts[0]
+            if (t0 !is SemaType.Bits || t0.arith == NumArith.None) {
+                diagnostics.error(Category.Type, args[0].span, "$name 只支持数值类型")
+                return SemaType.Error
+            }
+            if (ts.size == 2 && ts[1] != t0) {
+                diagnostics.error(Category.Type, args[1].span, "$name 两边必须是同一数值类型（$t0 与 ${ts[1]}）")
+            }
+            return t0
+        }
+        if (name == "substr") {
+            if (args.size != 3) {
+                diagnostics.error(Category.Type, expr.span, "substr 期望 3 个参数（string, start, len）")
+                args.forEach { expr(it) }
+                return SemaType.Error
+            }
+            expect(args[0].span, SemaType.Str, expr(args[0], expected = SemaType.Str))
+            expect(args[1].span, SemaType.I32, expr(args[1], expected = SemaType.I32))
+            expect(args[2].span, SemaType.I32, expr(args[2], expected = SemaType.I32))
+            return SemaType.Str
+        }
+        if (name == "concat") {
+            if (args.size != 2) {
+                diagnostics.error(Category.Type, expr.span, "concat 期望 2 个参数")
+                args.forEach { expr(it) }
+                return SemaType.Error
+            }
+            val l = expr(args[0])
+            val r = expr(args[1])
+            val le = (l as? SemaType.Array)?.elem
+            if (l !is SemaType.Array || r !is SemaType.Array || le == null || (r as SemaType.Array).elem != le) {
+                diagnostics.error(Category.Type, expr.span, "concat 两边必须是同一元素类型的数组")
+                return SemaType.Error
+            }
+            return SemaType.Array(le)
         }
         if (name == "bytes") {
             if (args.size != 1) diagnostics.error(Category.Type, expr.span, "bytes 期望 1 个参数")

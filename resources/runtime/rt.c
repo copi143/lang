@@ -269,6 +269,44 @@ int32_t rt_deep_eq(Obj *a, Obj *b) {
     return memcmp(a->payload, b->payload, (size_t)a->payload_size) == 0;
 }
 
+double rt_fabs(double x) { return x < 0 ? -x : x; }
+
+Obj *rt_new_str(const char *s, int32_t n);
+
+/* 子串:拷贝 start 起 len 个字节为合法新串;越界 trap。 */
+Obj *rt_sub_str(Obj *s, int32_t start, int32_t len) {
+    if (!s) die("null obj");
+    if (start < 0 || len < 0) die("substring bounds");
+    int32_t n = s->payload_size;
+    if (start > n || len > n - start) die("substring bounds");
+    Obj *o = rt_new_str(s->payload + start, len);
+    return o;
+}
+
+/* 标量数组拼接:新 BLOB 数组,两段 memcpy。 */
+Obj *rt_cat_arrays(Obj *a, Obj *b, int32_t elem_size) {
+    if (!a || !b) die("null obj");
+    int32_t na = a->payload_size / elem_size;
+    int32_t nb = b->payload_size / elem_size;
+    Obj *o = rt_new_array(na + nb, elem_size);
+    memcpy(o->payload, a->payload, (size_t)a->payload_size);
+    memcpy(o->payload + a->payload_size, b->payload, (size_t)b->payload_size);
+    return o;
+}
+
+/* 对象数组拼接:新 REFS 数组,逐槽 set(retain)。 */
+Obj *rt_cat_obj_arrays(Obj *a, Obj *b) {
+    if (!a || !b) die("null obj");
+    int32_t na = a->payload_size / (int32_t)sizeof(Obj *);
+    int32_t nb = b->payload_size / (int32_t)sizeof(Obj *);
+    Obj *o = rt_new_obj_array(na + nb);
+    Obj **fa = (Obj **)a->payload;
+    Obj **fb = (Obj **)b->payload;
+    for (int32_t i = 0; i < na; i++) rt_set_slot_obj(o, i, fa[i]);
+    for (int32_t i = 0; i < nb; i++) rt_set_slot_obj(o, na + i, fb[i]);
+    return o;
+}
+
 /* 平铺字节相等（memcmp）；对任意标量元素数组成立。 */
 int32_t rt_array_eq(Obj *a, Obj *b) {
     if (!a || !b) return a == b;

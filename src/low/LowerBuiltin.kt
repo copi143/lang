@@ -7,6 +7,7 @@ package lumos.low
 
 
 import lumos.ast.NumArith
+import lumos.ast.isUnsignedInt
 import lumos.ast.SemaType
 import lumos.ast.core.CoreCallExpr
 import lumos.ast.core.CoreExpr
@@ -69,6 +70,65 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
             }
             if (lowered.owned) release(lowered.value, ctx.lowTypeOf(args.single().type))
             return LV(result, true)
+        }
+
+        "abs" -> {
+            val x = lowerExpr(args.single())
+            val t = args.single().type as SemaType.Bits
+            if (t.arith == NumArith.Float) {
+                val r = builder.temp(ctx.lowTypeOf(t))
+                callRt(r, "rt_fabs", listOf(x.value))
+                return LV(r, false)
+            }
+            // 整数:x < 0 ? -x : x(符号性无碍,补码取负)。
+            val ty = ctx.lowTypeOf(t)
+            val neg = builder.temp(ty)
+            builder.emit(LowBin(neg, LowBinOp.Sub, zeroValue(ty), x.value))
+            val cond = builder.temp(LowI1)
+            builder.emit(LowCmp(cond, if (isUnsignedInt(t)) LowCmpPred.Ult else LowCmpPred.Slt, x.value, zeroValue(ty)))
+            val r = builder.temp(ty)
+            builder.emit(LowSelect(r, cond, neg, x.value))
+            return LV(r, false)
+        }
+
+        "min", "max" -> {
+            val a = lowerExpr(args[0])
+            val b = lowerExpr(args[1])
+            val t = args[0].type as SemaType.Bits
+            val ty = ctx.lowTypeOf(t)
+            val predLt = if (isUnsignedInt(t)) LowCmpPred.Ult else LowCmpPred.Slt
+            // 统一比较 a < b:min 取 a 侧,max 取 b 侧(相等时任取,结果一致)。
+            val cond = builder.temp(LowI1)
+            builder.emit(LowCmp(cond, predLt, a.value, b.value))
+            val r = builder.temp(ty)
+            builder.emit(LowSelect(r, cond, if (name == "min") a.value else b.value, if (name == "min") b.value else a.value))
+            return LV(r, false)
+        }
+
+        "substr" -> {
+            val s = lowerExpr(args[0])
+            val start = lowerExpr(args[1]).value
+            val len = lowerExpr(args[2]).value
+            val r = builder.temp(objPtr)
+            callRt(r, "rt_sub_str", listOf(s.value, start, len))
+            if (s.owned) release(s.value, objPtr)
+            return LV(r, true)
+        }
+
+        "concat" -> {
+            val a = lowerExpr(args[0])
+            val b = lowerExpr(args[1])
+            val elem = (args[0].type as SemaType.Array).elem
+            val elemTy = ctx.lowTypeOf(elem)
+            val r = builder.temp(LowType.Ptr(elemTy))
+            if (ctx.isObjElem(elem)) {
+                callRt(r, "rt_cat_obj_arrays", listOf(a.value, b.value))
+            } else {
+                callRt(r, "rt_cat_arrays", listOf(a.value, b.value, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
+            }
+            if (a.owned) release(a.value, objPtr)
+            if (b.owned) release(b.value, objPtr)
+            return LV(r, true)
         }
 
         // char 就是标量值；codepoint 直接透传，chr 经运行时校验构造。
