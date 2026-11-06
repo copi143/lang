@@ -1233,7 +1233,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             if (args.size != 1) diagnostics.error(Category.Type, expr.span, "array 期望 1 个参数")
             else expect(args[0].span, SemaType.I32, expr(args[0]))
             // 期望类型是数组时按期望元素零值分配；无期望时默认 []i32（兼容既有代码）。
-            val elem = (expected as? SemaType.Array)?.elem?.takeIf(::isArrayElemScalar) ?: SemaType.I32
+            val elem = (expected as? SemaType.Array)?.elem?.takeIf(::isArrayElemAllowed) ?: SemaType.I32
             return SemaType.Array(elem)
         }
         if (name == "bytes") {
@@ -1413,14 +1413,14 @@ class Check(private val diagnostics: DiagnosticBag) {
     /** 数组字面量:元素类型按 显式标注 > 上下文期望 > 首元素 推断;空数组必须可推断。 */
     private fun arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
         val annotated = expr.elemTypeName?.let { resolveType(NamedType(it, emptyList(), expr.span)) }
-        if (annotated != null && annotated !is SemaType.Error && !isArrayElemScalar(annotated)) {
-            diagnostics.error(Category.Unimplemented, expr.span, "第一版数组元素只支持数值标量与 bool/char")
+        if (annotated != null && annotated !is SemaType.Error && !isArrayElemAllowed(annotated)) {
+            diagnostics.error(Category.Unimplemented, expr.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
             return SemaType.Error
         }
         val expectedElem = (expected as? SemaType.Array)?.elem
         val elem: SemaType? = when {
             annotated != null -> annotated
-            expectedElem != null && isArrayElemScalar(expectedElem) -> expectedElem
+            expectedElem != null && isArrayElemAllowed(expectedElem) -> expectedElem
             else -> null
         }
         if (elem == null && expr.elements.isEmpty()) {
@@ -1434,8 +1434,8 @@ class Check(private val diagnostics: DiagnosticBag) {
         val types = expr.elements.mapIndexed { i, e ->
             val t = if (i == 0 && elem == null) expr(e) else expr(e, expected = elem)
             if (i == 0 && elem == null) {
-                if (t !is SemaType.Error && !isArrayElemScalar(t)) {
-                    diagnostics.error(Category.Unimplemented, e.span, "第一版数组元素只支持数值标量与 bool/char")
+                if (t !is SemaType.Error && !isArrayElemAllowed(t)) {
+                    diagnostics.error(Category.Unimplemented, e.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
                     SemaType.Error
                 } else t
             } else t
@@ -1609,8 +1609,8 @@ class Check(private val diagnostics: DiagnosticBag) {
 
         is SliceType -> {
             val inner = resolveType(ast.inner)
-            if (inner !is SemaType.Error && !isArrayElemScalar(inner)) {
-                diagnostics.error(Category.Unimplemented, ast.span, "第一版数组元素只支持数值标量与 bool/char")
+            if (inner !is SemaType.Error && !isArrayElemAllowed(inner)) {
+                diagnostics.error(Category.Unimplemented, ast.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
                 SemaType.Error
             } else {
                 SemaType.Array(if (inner is SemaType.Error) SemaType.I32 else inner)

@@ -111,19 +111,35 @@ internal fun CoreToLow.FunctionLowering.lowerArrayLit(expr: CoreArrayLit): LV {
     val elem = (expr.type as? SemaType.Array)?.elem ?: SemaType.I32
     val elemTy = ctx.lowTypeOf(elem)
     val elemBytes = ctx.arrayElemBytes(elem).toLong()
-    val values = expr.elements.map { lowerExpr(it).value }
-    val arr = builder.temp(LowType.Ptr(elemTy))
-    callRt(
-        arr, "rt_new_array",
-        listOf(LowConstInt(expr.elements.size.toLong(), LowI32), LowConstInt(elemBytes, LowI32)),
-    )
-    values.forEachIndexed { i, v ->
-        val slot = builder.temp(LowType.Ptr(elemTy))
+    return if (ctx.isObjElem(elem)) lowerObjArrayLit(expr, elem) else {
+        val values = expr.elements.map { lowerExpr(it).value }
+        val arr = builder.temp(LowType.Ptr(elemTy))
         callRt(
-            slot, "rt_array_slot",
-            listOf(arr, LowConstInt(i.toLong(), LowI32), LowConstInt(elemBytes, LowI32)),
+            arr, "rt_new_array",
+            listOf(LowConstInt(expr.elements.size.toLong(), LowI32), LowConstInt(elemBytes, LowI32)),
         )
-        builder.emit(LowStore(slot, v))
+        values.forEachIndexed { i, v ->
+            val slot = builder.temp(LowType.Ptr(elemTy))
+            callRt(
+                slot, "rt_array_slot",
+                listOf(arr, LowConstInt(i.toLong(), LowI32), LowConstInt(elemBytes, LowI32)),
+            )
+            builder.emit(LowStore(slot, v))
+        }
+        LV(arr, true)
+    }
+}
+
+/** 对象元素数组:rt_new_obj_array 分配,元素经 rt_set_slot_obj 入槽(retain 进槽,
+ *  owned 临时归还多余一份),读出即拥有独立引用。 */
+internal fun CoreToLow.FunctionLowering.lowerObjArrayLit(expr: CoreArrayLit, elem: SemaType): LV {
+    val elemTy = ctx.lowTypeOf(elem)
+    val lowered = expr.elements.map { lowerExpr(it) }
+    val arr = builder.temp(LowType.Ptr(elemTy))
+    callRt(arr, "rt_new_obj_array", listOf(LowConstInt(expr.elements.size.toLong(), LowI32)))
+    lowered.forEachIndexed { i, lv ->
+        callRt(null, "rt_set_slot_obj", listOf(arr, LowConstInt(i.toLong(), LowI32), lv.value))
+        if (lv.owned) release(lv.value, objPtr)
     }
     return LV(arr, true)
 }
@@ -270,6 +286,14 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
     if (recvTy is SemaType.Array) {
         val elem = recvTy.elem
         val elemTy = ctx.lowTypeOf(elem)
+        // 对象元素:槽读出 Obj*,retain 一份作为独立引用(数组仍持有)。
+        if (ctx.isObjElem(elem)) {
+            val loaded = builder.temp(LowType.Ptr(null))
+            callRt(loaded, "rt_slot_obj", listOf(recv.value, index))
+            callRt(null, "rt_retain", listOf(loaded))
+            borrowReceiver(recv, recvTy)
+            return LV(loaded, true)
+        }
         val slot = builder.temp(LowType.Ptr(elemTy))
         callRt(slot, "rt_array_slot", listOf(recv.value, index, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
         val t = builder.temp(elemTy)
@@ -416,6 +440,9 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
                 rt == SemaType.Name -> callRt(builder.temp(LowI32), "rt_cstr_eq_str", listOf(b.value, a.value))
 
                 lt is SemaType.Struct -> structEq(a.value, b.value, lt.name)
+
+                lt is SemaType.Array && ctx.isObjElem(lt.elem) ->
+                    callRt(builder.temp(LowI32), "rt_obj_array_eq", listOf(a.value, b.value))
 
                 else -> callRt(builder.temp(LowI32), "rt_array_eq", listOf(a.value, b.value))
             }

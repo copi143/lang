@@ -105,6 +105,35 @@ class LlvmSanitizerTest {
     }
 
     @Test
+    fun objectArraysLifetime() {
+        runs(
+            """
+            struct P {
+                x: i32
+            }
+            variant Err { bad }
+            fun pick(a: []P) -> i32 or Err {
+                return a[0].x
+            }
+            act main -> i32 {
+                var xs: []string = array(2)
+                xs[0] = "hello"
+                xs[1] = "world"
+                var ys = #[P#{ x: 1 }, P#{ x: 2 }]
+                var zs = ys
+                zs[0] = P#{ x: 9 }
+                val r = wrap pick(ys)
+                print(r or -1)
+                print(if ys == zs { 1 } else { 0 })
+                print(xs[0] + xs[1])
+                return 0
+            }
+            """.trimIndent(),
+            "1\n0\nhelloworld\n",
+        )
+    }
+
+    @Test
     fun resultOrFallbackAndMatch() {
         runs(
             """

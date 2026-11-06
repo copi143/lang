@@ -1,6 +1,7 @@
 package lumos.low
 
 import lumos.ast.*
+import lumos.sema.isObjType
 import lumos.ast.core.CoreExitStmt
 import lumos.ast.core.CoreExpr
 import lumos.ast.core.CoreFrame
@@ -51,6 +52,9 @@ class CoreToLow {
         "rt_new_record" to LowType.Func(listOf(LowI32, LowI32), LowType.Ptr(null)),
         "rt_new_mixed" to LowType.Func(listOf(LowI32, LowI32, LowI32), LowType.Ptr(null)),
         "rt_new_array" to LowType.Func(listOf(LowI32, LowI32), LowType.Ptr(null)),
+        "rt_new_obj_array" to LowType.Func(listOf(LowI32), LowType.Ptr(null)),
+        "rt_retain" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_obj_array_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
         "rt_len_es" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
         "rt_array_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), LowType.Ptr(null)),
         "rt_array_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
@@ -553,10 +557,13 @@ class CoreToLow {
             ?: error("CoreToLow: 期望浮点类型，实际 $type")
 
     /** 数组元素存储尺寸（字节）：bool（i1）收敛为 1 字节，char 按 i32 存储。 */
+    /** 对象元素(string/struct/variant/嵌套数组)按 8 字节 Obj* 槽存储。 */
+    internal fun isObjElem(elem: SemaType): Boolean = isObjType(elem)
+
     internal fun arrayElemBytes(elem: SemaType): Int = when (val ty = lowTypeOf(elem)) {
         is LowType.Int -> maxOf(1, ty.width / 8)
         is LowType.Float -> ty.width / 8
-        else -> error("CoreToLow: 非标量元素 $elem")
+        else -> if (isObjElem(elem)) 8 else error("CoreToLow: 非标量元素 $elem")
     }
 
     internal fun lowTypeOf(type: SemaType): LowType = when (type) {

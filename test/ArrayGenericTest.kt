@@ -176,17 +176,29 @@ class ArrayGenericTest : LumosTest() {
     }
 
     @Test
-    fun nonScalarElementStillRejected() {
-        assertDiagnostic(
-            "act main -> i32 { var a: []string = array(2) ; return 0 }",
-            "第一版数组元素只支持数值标量",
-        )
-        assertDiagnostic(
+    fun objectElementsWorkWithAllocation() {
+        runs(
             """
-            struct S { n: i32 }
-            act main -> i32 { var a: []S = array(2) ; return 0 }
+            struct S {
+                n: i32
+            }
+            act main -> i32 {
+                var a: []string = array(2)
+                a[0] = "x"
+                print(len(a))
+                print(a[0])
+                var b: []S = array(1)
+                b[0] = S#{ n: 7 }
+                print(b[0].n)
+                return 0
+            }
             """.trimIndent(),
-            "第一版数组元素只支持数值标量",
+            "2\nx\n7\n",
+        )
+        // 闭包数组第一版仍拒绝。
+        assertDiagnostic(
+            "act main -> i32 { var a: []fun() -> i32 = array(1) ; return 0 }",
+            "数组元素只支持数值标量/bool/char 或对象",
         )
     }
 
@@ -291,9 +303,9 @@ class ArrayGenericTest : LumosTest() {
             "act main -> i32 { val a = #[1, 2_i64] ; return 0 }",
             "类型不匹配",
         )
-        assertDiagnostic(
-            "act main -> i32 { val a = string#[\"x\"] ; return 0 }",
-            "第一版数组元素只支持数值标量与 bool/char",
+        runs(
+            "act main -> i32 { val a = string#[\"x\", \"yy\"] ; print(len(a)) ; print(a[1]) ; return 0 }",
+            "2\nyy\n",
         )
     }
 

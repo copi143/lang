@@ -30,7 +30,9 @@ static void die(const char *msg) {
 }
 
 static char *slot_ptr(Obj *o, int32_t i) {
-    return o->payload + 8 + (size_t)i * 8;
+    /* 对象数组(type 5)是裸 Obj* 槽,无 MIXED 的 8 字节掩码头。 */
+    size_t base = o->type_id == 5 ? 0 : 8;
+    return o->payload + base + (size_t)i * 8;
 }
 
 Obj *rt_alloc(int32_t type_id, int32_t payload_size, int32_t flags) {
@@ -203,6 +205,68 @@ void *rt_array_slot(Obj *o, int32_t i, int32_t elem_size) {
     int32_t n = rt_len_es(o, elem_size);
     if (i < 0 || i >= n) die("index out of bounds");
     return o->payload + (size_t)i * (size_t)elem_size;
+}
+
+/* 对象元素数组：n 个 Obj* 槽,RT_REFS 追踪(释放逐槽减引用,克隆逐槽 retain)。
+   type_id 5;元素定址与读改走 rt_slot_obj/rt_set_slot_obj(8 字节槽)。 */
+Obj *rt_new_obj_array(int32_t n) {
+    if (n < 0) die("negative array");
+    return rt_alloc(5, n * (int32_t)sizeof(Obj *), RT_REFS);
+}
+
+int32_t rt_deep_eq(Obj *a, Obj *b);
+
+/* 对象数组的相等：长度一致后逐槽深比较。 */
+int32_t rt_obj_array_eq(Obj *a, Obj *b) {
+    if (!a || !b) return a == b;
+    if (a->payload_size != b->payload_size) return 0;
+    int32_t n = a->payload_size / (int32_t)sizeof(Obj *);
+    Obj **fa = (Obj **)a->payload;
+    Obj **fb = (Obj **)b->payload;
+    for (int32_t i = 0; i < n; i++) {
+        Obj *x = fa[i];
+        Obj *y = fb[i];
+        if (!x && !y) continue;
+        if (!x || !y || !rt_deep_eq(x, y)) return 0;
+    }
+    return 1;
+}
+
+/* 通用对象深比较(不依赖类型表):REFS 逐槽递归;MIXED 按掩码分派
+   (对象槽递归,标量槽按低 4 字节);BLOB(数组/字符串/纯标量)memcmp。 */
+int32_t rt_deep_eq(Obj *a, Obj *b) {
+    if (!a || !b) return a == b;
+    if (a->flags != b->flags || a->payload_size != b->payload_size) return 0;
+    if (a->flags == RT_REFS) {
+        if (a->type_id == 5) return rt_obj_array_eq(a, b);
+        int32_t n = a->payload_size / (int32_t)sizeof(Obj *);
+        Obj **fa = (Obj **)a->payload;
+        Obj **fb = (Obj **)b->payload;
+        for (int32_t i = 0; i < n; i++) {
+            Obj *x = fa[i];
+            Obj *y = fb[i];
+            if (!x && !y) continue;
+            if (!x || !y || !rt_deep_eq(x, y)) return 0;
+        }
+        return 1;
+    }
+    if (a->flags == RT_MIXED) {
+        int32_t mask = mixed_mask(a);
+        int32_t n = mixed_nslots(a);
+        for (int32_t i = 0; i < n; i++) {
+            if (mask & (1 << i)) {
+                Obj *x = rt_slot_obj(a, i);
+                Obj *y = rt_slot_obj(b, i);
+                if (!x && !y) continue;
+                if (!x || !y || !rt_deep_eq(x, y)) return 0;
+            } else {
+                if (rt_slot_i32(a, i) != rt_slot_i32(b, i)) return 0;
+            }
+        }
+        return 1;
+    }
+    if (a->flags == RT_CLOSURE) return a == b; /* 闭包按身份 */
+    return memcmp(a->payload, b->payload, (size_t)a->payload_size) == 0;
 }
 
 /* 平铺字节相等（memcmp）；对任意标量元素数组成立。 */

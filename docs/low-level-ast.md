@@ -40,8 +40,10 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   共享 rt 类型 id 空间。
 - **对象与数组**：`CoreNewExpr` -> `rt_new_record` / `rt_new_mixed` + 槽写入；`CoreArrayLit`
   （数组字面量 `#[...]`）先按书写顺序求值全部元素、后 `rt_new_array` 分配并逐槽写入
-  （元素求值失败时数组尚未分配，失败路径零泄漏）；下标
-  `rt_array_slot` 定址 + 类型化 load/store（元素 {1,2,4,8,16} 字节对齐）；边界检查内建；
+  （元素求值失败时数组尚未分配，失败路径零泄漏）；对象元素数组（string/struct/variant/嵌套数组,type 5,RT_REFS 引用槽）经
+  `rt_new_obj_array`/`rt_slot_obj`/`rt_set_slot_obj`（retain 新值并释放旧值）,克隆与释放走
+  RT_REFS 逐槽机制,`==` 走 `rt_obj_array_eq`/`rt_deep_eq` 通用深比较（REFS 递归、MIXED 按掩码、
+  BLOB memcmp、闭包按身份）;标量数组仍走 `rt_array_slot` 定址 + 类型化 load/store（元素 {1,2,4,8,16} 字节对齐）；边界检查内建；
   string 下标 `rt_str_at`、标量长度 `rt_str_len`。
 - **所有权**（详见下节不变量）：owned 按值语义接管、borrow 走 `LowRetain`、
   `CoreLastUse` move 位点直接转移；变异点按需 `LowCow`（`CoreUniq` skip 命中即免

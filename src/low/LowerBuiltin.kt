@@ -57,11 +57,16 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
             val elem = (call.type as? SemaType.Array)?.elem ?: SemaType.I32
             val elemTy = ctx.lowTypeOf(elem)
             val result = builder.temp(LowType.Ptr(elemTy))
-            callRt(
-                result,
-                "rt_new_array",
-                listOf(lowered.value, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
-            )
+            if (ctx.isObjElem(elem)) {
+                // 对象元素:引用追踪的 Obj* 槽数组,零值槽为 NULL。
+                callRt(result, "rt_new_obj_array", listOf(lowered.value))
+            } else {
+                callRt(
+                    result,
+                    "rt_new_array",
+                    listOf(lowered.value, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
+                )
+            }
             if (lowered.owned) release(lowered.value, ctx.lowTypeOf(args.single().type))
             return LV(result, true)
         }

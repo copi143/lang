@@ -81,19 +81,26 @@ internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
                 }
 
                 is CoreIndexLValue -> {
-                    // 数组元素写：变异点，先按需 COW；rt_array_slot 定址后类型化 store。
+                    // 数组元素写：变异点，先按需 COW；对象元素经 rt_set_slot_obj
+                    // (retain 新值并释放旧值),标量 rt_array_slot 定址后类型化 store。
                     val arr = mutationBase(t.receiver, stmt)
                     val idx = lowerExpr(t.index).value
                     val elem = arrayElemSemaOf(t.receiver)
-                    val elemTy = ctx.lowTypeOf(elem)
-                    val slot = builder.temp(LowType.Ptr(elemTy))
-                    callRt(
-                        slot,
-                        "rt_array_slot",
-                        listOf(arr, idx, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
-                    )
-                    val v = lowerExpr(stmt.value).value
-                    builder.emit(LowStore(slot, v))
+                    if (ctx.isObjElem(elem)) {
+                        val v = lowerExpr(stmt.value)
+                        callRt(null, "rt_set_slot_obj", listOf(arr, idx, v.value))
+                        if (v.owned) release(v.value, objPtr)
+                    } else {
+                        val elemTy = ctx.lowTypeOf(elem)
+                        val slot = builder.temp(LowType.Ptr(elemTy))
+                        callRt(
+                            slot,
+                            "rt_array_slot",
+                            listOf(arr, idx, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
+                        )
+                        val v = lowerExpr(stmt.value).value
+                        builder.emit(LowStore(slot, v))
+                    }
                 }
 
                 is CoreFieldLValue -> {
