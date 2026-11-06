@@ -90,7 +90,10 @@ internal fun CoreToLow.FunctionLowering.lowerTag(expr: CoreTagExpr): LV {
 }
 
 
-/** 载荷读取：Result 按 ok（字段 1）/ err（字段 2）取值；boxed variant 的载荷在槽 1。 */
+/**
+ * 载荷读取：Result 按 ok（字段 1）/ err（字段 2）取值；boxed variant 的载荷
+ * 在槽 1——MIXED 按 [readMixedPayload] 三形态解释,record 恒 i32 槽。
+ */
 internal fun CoreToLow.FunctionLowering.lowerPayload(expr: CorePayloadExpr): LV {
     val scrutType = expr.value.type
     if (scrutType is SemaType.Or && expr.ok != null) {
@@ -108,72 +111,68 @@ internal fun CoreToLow.FunctionLowering.lowerPayload(expr: CorePayloadExpr): LV 
     }
     if (scrutType is SemaType.Variant && expr.ok == null && scrutType.name !in ctx.flatVariants) {
         val v = lowerExpr(expr.value)
-        if (scrutType.name in ctx.variantMixed) {
-            // MIXED 形态:槽 1 的 8 字节按载荷类型解释(窄低 4 位/宽全 8/对象 Obj*)。
-            return when {
-                isObjType(expr.type) -> {
-                    val loaded = builder.temp(objPtr)
-                    callRt(loaded, "rt_slot_obj", listOf(v.value, ctx.oneI32))
-                    callRt(null, "rt_retain", listOf(loaded))
-                    borrowReceiver(v, scrutType)
-                    LV(loaded, true)
-                }
-
-                expr.type is SemaType.Bits && expr.type.width > 32 -> {
-                    val w = builder.temp(LowI64)
-                    callRt(w, "rt_slot_i64", listOf(v.value, ctx.oneI32))
-                    borrowReceiver(v, scrutType)
-                    val r = builder.temp(ctx.lowTypeOf(expr.type))
-                    val kind = if (expr.type.arith == lumos.ast.NumArith.Float) LowCastKind.BitCast else LowCastKind.Trunc
-                    builder.emit(LowCast(r, w, ctx.lowTypeOf(expr.type), kind))
-                    LV(r, false)
-                }
-
-                expr.type is SemaType.Bits && expr.type.arith == lumos.ast.NumArith.Float -> {
-                    // f32 载荷:位模式在槽低 4 字节,BitCast 还原。
-                    val raw = builder.temp(LowI32)
-                    callRt(raw, "rt_slot_i32", listOf(v.value, ctx.oneI32))
-                    borrowReceiver(v, scrutType)
-                    val r = builder.temp(ctx.lowTypeOf(expr.type))
-                    builder.emit(LowCast(r, raw, ctx.lowTypeOf(expr.type), LowCastKind.BitCast))
-                    LV(r, false)
-                }
-
-                else -> {
-                    val raw = builder.temp(LowI32)
-                    callRt(raw, "rt_slot_i32", listOf(v.value, ctx.oneI32))
-                    borrowReceiver(v, scrutType)
-                    when {
-                        expr.type == SemaType.Bool -> {
-                            val b = builder.temp(LowI1)
-                            builder.emit(LowCast(b, raw, LowI1, LowCastKind.Trunc))
-                            LV(b, false)
-                        }
-
-                        expr.type is SemaType.Bits && expr.type.width < 32 -> {
-                            val r = builder.temp(ctx.lowTypeOf(expr.type))
-                            builder.emit(LowCast(r, raw, ctx.lowTypeOf(expr.type), LowCastKind.Trunc))
-                            LV(r, false)
-                        }
-
-                        else -> LV(raw, false)
-                    }
-                }
-            }
-        }
+        if (scrutType.name in ctx.variantMixed) return readMixedPayload(v, scrutType, expr.type)
         // record 形态：载荷在槽 1，按 i32 读，bool 载荷截到 i1。
         val raw = builder.temp(LowI32)
-        callRt(
-            raw, "rt_i32_field",
-            listOf(v.value, ctx.oneI32),
-        )
+        callRt(raw, "rt_i32_field", listOf(v.value, ctx.oneI32))
         borrowReceiver(v, scrutType)
-        if (expr.type == SemaType.Bool) {
-            val b = builder.temp(LowI1)
-            builder.emit(LowCast(b, raw, LowI1, LowCastKind.Trunc))
-            return LV(b, false)
-        }
+        if (expr.type == SemaType.Bool) return LV(truncI32ToBool(raw), false)
         return LV(raw, false)
     }
     error("CoreToLow: 暂不支持该载荷读取")
+}
+
+/**
+ * MIXED 载荷槽(槽 1,8 字节)按载荷类型解释——对象为 Obj*(读出 retain 成
+ * 独立引用)、宽标量 i64/f64 全 8 字节(f64 BitCast 还原)、窄标量/bool/f32
+ * 低 4 字节(f32 是位模式)。与构造侧(lowerVariantConstruct)对称。
+ */
+internal fun CoreToLow.FunctionLowering.readMixedPayload(
+    v: LV,
+    scrutType: SemaType.Variant,
+    payloadType: SemaType,
+): LV = when {
+    isObjType(payloadType) -> {
+        val loaded = builder.temp(objPtr)
+        callRt(loaded, "rt_slot_obj", listOf(v.value, ctx.oneI32))
+        callRt(null, "rt_retain", listOf(loaded))
+        borrowReceiver(v, scrutType)
+        LV(loaded, true)
+    }
+
+    payloadType is SemaType.Bits && payloadType.width > 32 -> {
+        val w = builder.temp(LowI64)
+        callRt(w, "rt_slot_i64", listOf(v.value, ctx.oneI32))
+        borrowReceiver(v, scrutType)
+        val r = builder.temp(ctx.lowTypeOf(payloadType))
+        val kind = if (payloadType.arith == lumos.ast.NumArith.Float) LowCastKind.BitCast else LowCastKind.Trunc
+        builder.emit(LowCast(r, w, ctx.lowTypeOf(payloadType), kind))
+        LV(r, false)
+    }
+
+    payloadType is SemaType.Bits && payloadType.arith == lumos.ast.NumArith.Float -> {
+        // f32 载荷:位模式在槽低 4 字节,BitCast 还原。
+        val raw = builder.temp(LowI32)
+        callRt(raw, "rt_slot_i32", listOf(v.value, ctx.oneI32))
+        borrowReceiver(v, scrutType)
+        val r = builder.temp(ctx.lowTypeOf(payloadType))
+        builder.emit(LowCast(r, raw, ctx.lowTypeOf(payloadType), LowCastKind.BitCast))
+        LV(r, false)
+    }
+
+    else -> {
+        val raw = builder.temp(LowI32)
+        callRt(raw, "rt_slot_i32", listOf(v.value, ctx.oneI32))
+        borrowReceiver(v, scrutType)
+        when {
+            payloadType == SemaType.Bool -> LV(truncI32ToBool(raw), false)
+            payloadType is SemaType.Bits && payloadType.width < 32 -> {
+                val r = builder.temp(ctx.lowTypeOf(payloadType))
+                builder.emit(LowCast(r, raw, ctx.lowTypeOf(payloadType), LowCastKind.Trunc))
+                LV(r, false)
+            }
+
+            else -> LV(raw, false)
+        }
+    }
 }

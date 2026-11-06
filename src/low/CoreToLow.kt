@@ -219,6 +219,24 @@ class CoreToLow {
     fun lower(program: CoreProgram): LowModule {
         // def 函数:只被编译期消费的已被 CoreEval 删除;含运行时调用点的
         // def(常量实参折叠、运行时实参照常调用)保留在此,与 fun/act 同路发射。
+        resetCounters()
+        funByName = program.functions.associateBy { it.name }
+        nlInfo = NlScan(program)
+        buildTypeTables(program)
+        lambdaRetById = collectLambdaReturns(program)
+        val sigs = program.functions.associate { it.name to signature(it) }
+        val functions = program.functions.map { lowerFunction(it, sigs) }
+        val globals = mutableListOf<LowGlobal>()
+        globals += stringGlobals.map { (value, name) ->
+            LowGlobal(name, LowType.Ptr(null), LowConstString(value))
+        }
+        if (nlInfo.any) {
+            globals += LowGlobal("rt_nl_pending", LowI32, zeroI32)
+        }
+        return LowModule(globals = globals, functions = functions + extraFns)
+    }
+
+    private fun resetCounters() {
         tempId = 0
         labelId = 0
         stringCounter = 0
@@ -226,14 +244,23 @@ class CoreToLow {
         lambdaCounter = 0
         adapterCounter = 0
         extraFns.clear()
-        funByName = program.functions.associateBy { it.name }
-        nlInfo = NlScan(program)
+    }
+
+    /**
+     * 声明级类型表（形态判定规则见 docs/object-model.md「变体的两种形态」）：
+     * - 声明索引（struct/variant 共享 rt 类型 id 空间,按声明顺序编号）；
+     * - 变体存储形态：全部载荷为 null/i32/bool 走旧 record 布局(零改动),
+     *   否则统一 MIXED 两槽(槽 0 tag,槽 1 载荷 8 字节——窄标量低 4 位、
+     *   宽标量全 8、对象为 Obj*);判定看 AST 载荷书写形态(ParenType 包裹
+     *   也判 MIXED,存储更宽但语义一致);
+     * - record 形态槽位数(有载荷 2,无载荷 1)与 struct 的 Low 类型/字段下标。
+     */
+    private fun buildTypeTables(program: CoreProgram) {
         flatVariants = program.flatVariants
         flatStructs = program.flat
         structDecls = program.decls.filterIsInstance<StructDecl>().associateBy { it.name }
         variantDecls = program.decls.filterIsInstance<VariantTypeDecl>().associateBy { it.name }
         enumTables = program.decls.filterIsInstance<EnumDecl>().associateBy { it.name }
-        // struct 与 variant 共享 rt 类型 id 空间（按声明顺序编号）。
         structIds = buildMap {
             var id = 0
             for (d in program.decls) {
@@ -243,8 +270,6 @@ class CoreToLow {
                 }
             }
         }
-        // 变体存储形态(类型级):全部载荷为 null/i32/bool 走旧 record 布局(零改动),
-        // 否则统一 MIXED 两槽(槽 0 tag,槽 1 载荷 8 字节——窄标量低 4 位、宽标量全 8、对象为 Obj*)。
         variantMixed = variantDecls.filterValues { d ->
             d.variants.any { v ->
                 val p = v.payload ?: return@any false
@@ -263,6 +288,10 @@ class CoreToLow {
         structFieldIndex = structDecls.mapValues { (_, decl) ->
             decl.fields.mapIndexed { index, field -> field.name to index }.toMap()
         }
+    }
+
+    /** lambda 帧 id -> 返回类型（跨 lambda leave 的目标帧布局与消费用）。 */
+    private fun collectLambdaReturns(program: CoreProgram): Map<Int, LowType?> {
         val lambdaRet = HashMap<Int, LowType?>()
         object : CoreWalk() {
             override fun walkExpr(expr: CoreExpr) {
@@ -273,17 +302,7 @@ class CoreToLow {
                 super.walkExpr(expr)
             }
         }.also { w -> program.functions.forEach { w.walkBlock(it.body) } }
-        lambdaRetById = lambdaRet
-        val sigs = program.functions.associate { it.name to signature(it) }
-        val functions = program.functions.map { lowerFunction(it, sigs) }
-        val globals = mutableListOf<LowGlobal>()
-        globals += stringGlobals.map { (value, name) ->
-            LowGlobal(name, LowType.Ptr(null), LowConstString(value))
-        }
-        if (nlInfo.any) {
-            globals += LowGlobal("rt_nl_pending", LowI32, zeroI32)
-        }
-        return LowModule(globals = globals, functions = functions + extraFns)
+        return lambdaRet
     }
 
     internal fun signature(coreFun: CoreFunction): Sig = Sig(

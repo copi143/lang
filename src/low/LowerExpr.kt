@@ -291,143 +291,13 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
 internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = when (expr.op) {
     BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div,
     BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor, BinOp.Shl, BinOp.Shr,
-        -> {
-        if (expr.type == SemaType.Str) {
-            // 字符串拼接（仅 +）。
-            if (expr.op != BinOp.Add) error("CoreToLow: string 只支持 + 拼接")
-            val a = lowerExpr(expr.left)
-            val b = lowerExpr(expr.right)
-            val t = builder.temp(objPtr)
-            callRt(t, "rt_str_cat", listOf(a.value, b.value))
-            if (a.owned) release(a.value, objPtr)
-            if (b.owned) release(b.value, objPtr)
-            return LV(t, true)
-        }
-        val type = ctx.lowTypeOf(expr.type)
-        if (expr.op == BinOp.Shl || expr.op == BinOp.Shr) {
-            // 移位:LLVM 要求移位量与操作数同宽;移位量恒 i32,按左操作数宽度 Trunc/ZExt/SExt。
-            // 越界移位量(>= 宽度)是 LLVM poison,与除零同为第一版未防护项。
-            val amountTy = type
-            val raw = lowerExpr(expr.right).value
-            val width = (amountTy as LowType.Int).width
-            val amount = when {
-                width == 32 -> raw
-                width < 32 -> builder.temp(amountTy).also {
-                    builder.emit(LowCast(it, raw, amountTy, LowCastKind.Trunc))
-                }
+        -> lowerArithBitShift(expr)
 
-                isUnsignedInt(expr.type) -> builder.temp(amountTy).also {
-                    builder.emit(LowCast(it, raw, amountTy, LowCastKind.ZExt))
-                }
-
-                else -> builder.temp(amountTy).also {
-                    builder.emit(LowCast(it, raw, amountTy, LowCastKind.SExt))
-                }
-            }
-            val op = when {
-                expr.op == BinOp.Shl -> LowBinOp.Shl
-                isUnsignedInt(expr.type) -> LowBinOp.LShr
-                else -> LowBinOp.AShr
-            }
-            val result = builder.temp(type)
-            builder.emit(LowBin(result, op, lowerExpr(expr.left).value, amount))
-            return LV(result, false)
-        }
-        val op = when (expr.op) {
-            BinOp.Add -> LowBinOp.Add
-            BinOp.Sub -> LowBinOp.Sub
-            BinOp.Mul -> LowBinOp.Mul
-            // 除法按操作数符号性:无符号整型(如 u8)必须 UDiv,否则按补码解释出错误商。
-            BinOp.Div -> if (isUnsignedInt(expr.type)) LowBinOp.UDiv else LowBinOp.SDiv
-            BinOp.BitAnd -> LowBinOp.And
-            BinOp.BitOr -> LowBinOp.Or
-            BinOp.BitXor -> LowBinOp.Xor
-            else -> error("CoreToLow: 未知二元运算 ${expr.op}")
-        }
-        val result = builder.temp(type)
-        builder.emit(LowBin(result, op, lowerExpr(expr.left).value, lowerExpr(expr.right).value))
-        LV(result, false)
-    }
-
-    BinOp.Eq, BinOp.Ne -> {
-        val lt = expr.left.type
-        val rt = expr.right.type
-        // name 与 name / string 的比较走静态字节比较。
-        val nameCmp =
-            (lt == SemaType.Name && rt == SemaType.Name) ||
-                (lt == SemaType.Name && rt == SemaType.Str) || (lt == SemaType.Str && rt == SemaType.Name)
-        // 对象内容比较（string / 数组 / boxed variant）走运行时逐字节比较。
-        val objCmp =
-            !nameCmp &&
-                (lt == SemaType.Str || lt is SemaType.Array ||
-                    (lt is SemaType.Variant && lt.name !in ctx.flatVariants) || lt is SemaType.Struct)
-        if (nameCmp || objCmp) {
-            val a = lowerExpr(expr.left)
-            val b = lowerExpr(expr.right)
-            val eq: LowValue = when {
-                lt == SemaType.Name && rt == SemaType.Name -> callRt(
-                    builder.temp(LowI32), "rt_cstr_eq", listOf(a.value, b.value)
-                )
-
-                lt == SemaType.Name -> callRt(builder.temp(LowI32), "rt_cstr_eq_str", listOf(a.value, b.value))
-
-                rt == SemaType.Name -> callRt(builder.temp(LowI32), "rt_cstr_eq_str", listOf(b.value, a.value))
-
-                lt is SemaType.Struct -> structEq(a.value, b.value, lt.name)
-
-                lt is SemaType.Array && ctx.isObjElem(lt.elem) ->
-                    callRt(builder.temp(LowI32), "rt_obj_array_eq", listOf(a.value, b.value))
-
-                lt is SemaType.Variant && lt.name in ctx.variantMixed ->
-                    callRt(builder.temp(LowI32), "rt_deep_eq", listOf(a.value, b.value))
-
-                else -> callRt(builder.temp(LowI32), "rt_array_eq", listOf(a.value, b.value))
-            }
-            // 用毕释放（owned 临时在比较完成后归还）。
-            if (a.owned) release(a.value, ctx.lowTypeOf(lt))
-            if (b.owned) release(b.value, ctx.lowTypeOf(rt))
-            val result = builder.temp(LowI1)
-            val pred = if (expr.op == BinOp.Eq) LowCmpPred.Ne else LowCmpPred.Eq
-            builder.emit(LowCmp(result, pred, eq, ctx.zeroI32))
-            LV(result, false)
-        } else {
-            val a = lowerExpr(expr.left)
-            val b = lowerExpr(expr.right)
-            val promo = promoteCompare(expr.left.type, expr.right.type)
-            val lv = promo?.let { convertNumeric(a.value, expr.left.type, it) } ?: a.value
-            val rv = promo?.let { convertNumeric(b.value, expr.right.type, it) } ?: b.value
-            val pred = if (expr.op == BinOp.Eq) LowCmpPred.Eq else LowCmpPred.Ne
-            val result = builder.temp(LowI1)
-            builder.emit(LowCmp(result, pred, lv, rv))
-            LV(result, false)
-        }
-    }
-
-    BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> {
-        val a = lowerExpr(expr.left)
-        val b = lowerExpr(expr.right)
-        val promo = promoteCompare(expr.left.type, expr.right.type)
-        val lv = promo?.let { convertNumeric(a.value, expr.left.type, it) } ?: a.value
-        val rv = promo?.let { convertNumeric(b.value, expr.right.type, it) } ?: b.value
-        // 谓词按提升后的目标类型选符号性:同型 u8 等窄无符号不提升,必须用 Ult/Ugt。
-        val unsigned = promo != null && isUnsignedInt(promo)
-        val pred = when (expr.op) {
-            BinOp.Lt -> if (unsigned) LowCmpPred.Ult else LowCmpPred.Slt
-            BinOp.Le -> if (unsigned) LowCmpPred.Ule else LowCmpPred.Sle
-            BinOp.Gt -> if (unsigned) LowCmpPred.Ugt else LowCmpPred.Sgt
-            else -> if (unsigned) LowCmpPred.Uge else LowCmpPred.Sge
-        }
-        val result = builder.temp(LowI1)
-        builder.emit(LowCmp(result, pred, lv, rv))
-        LV(result, false)
-    }
-
+    BinOp.Eq, BinOp.Ne -> lowerEquality(expr)
+    BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> lowerRelational(expr)
     BinOp.And, BinOp.Or -> lowerShortCircuit(expr)
 }
 
-
-/** 支持 UFCS 形态（recv.f()）的内建。 */
-private val ufsBuiltins = setOf("len", "print", "chr", "bytes", "codepoint")
 
 /** 数值操作数按比较提升类型对齐（共享的 promoteCompare 决定目标；u8 无符号 zext）。 */
 internal fun CoreToLow.FunctionLowering.convertNumeric(
@@ -503,6 +373,138 @@ internal fun CoreToLow.FunctionLowering.structEq(
     return acc ?: ctx.oneI32
 }
 
+/**
+ * 算术/按位/移位。string 的 + 走拼接；移位量恒 i32,按左操作数宽度
+ * Trunc/ZExt/SExt 对齐(LLVM 要求移位量与操作数同宽;越界移位量是底层
+ * poison,与除零同为未防护项)。
+ */
+internal fun CoreToLow.FunctionLowering.lowerArithBitShift(expr: CoreBinaryExpr): LV {
+    if (expr.type == SemaType.Str) {
+        // 字符串拼接（仅 +）。
+        if (expr.op != BinOp.Add) error("CoreToLow: string 只支持 + 拼接")
+        val a = lowerExpr(expr.left)
+        val b = lowerExpr(expr.right)
+        val t = builder.temp(objPtr)
+        callRt(t, "rt_str_cat", listOf(a.value, b.value))
+        if (a.owned) release(a.value, objPtr)
+        if (b.owned) release(b.value, objPtr)
+        return LV(t, true)
+    }
+    val type = ctx.lowTypeOf(expr.type)
+    if (expr.op == BinOp.Shl || expr.op == BinOp.Shr) {
+        val raw = lowerExpr(expr.right).value
+        val width = (type as LowType.Int).width
+        val amount = when {
+            width == 32 -> raw
+            width < 32 -> builder.temp(type).also {
+                builder.emit(LowCast(it, raw, type, LowCastKind.Trunc))
+            }
+
+            isUnsignedInt(expr.type) -> builder.temp(type).also {
+                builder.emit(LowCast(it, raw, type, LowCastKind.ZExt))
+            }
+
+            else -> builder.temp(type).also {
+                builder.emit(LowCast(it, raw, type, LowCastKind.SExt))
+            }
+        }
+        val op = when {
+            expr.op == BinOp.Shl -> LowBinOp.Shl
+            isUnsignedInt(expr.type) -> LowBinOp.LShr
+            else -> LowBinOp.AShr
+        }
+        val result = builder.temp(type)
+        builder.emit(LowBin(result, op, lowerExpr(expr.left).value, amount))
+        return LV(result, false)
+    }
+    val op = when (expr.op) {
+        BinOp.Add -> LowBinOp.Add
+        BinOp.Sub -> LowBinOp.Sub
+        BinOp.Mul -> LowBinOp.Mul
+        // 除法按操作数符号性:无符号整型(如 u8)必须 UDiv,否则按补码解释出错误商。
+        BinOp.Div -> if (isUnsignedInt(expr.type)) LowBinOp.UDiv else LowBinOp.SDiv
+        BinOp.BitAnd -> LowBinOp.And
+        BinOp.BitOr -> LowBinOp.Or
+        BinOp.BitXor -> LowBinOp.Xor
+        else -> error("CoreToLow: 未知二元运算 ${expr.op}")
+    }
+    val result = builder.temp(type)
+    builder.emit(LowBin(result, op, lowerExpr(expr.left).value, lowerExpr(expr.right).value))
+    return LV(result, false)
+}
+
+/**
+ * `==` / `!=`:name 与静态字节比较;对象类型(string/数组/boxed variant/
+ * struct)按内容分派到 rt 比较(深比较矩阵见 docs/object-model.md);其余数值
+ * 走比较提升后 icmp。
+ */
+internal fun CoreToLow.FunctionLowering.lowerEquality(expr: CoreBinaryExpr): LV {
+    val lt = expr.left.type
+    val rt = expr.right.type
+    val nameCmp =
+        (lt == SemaType.Name && rt == SemaType.Name) ||
+            (lt == SemaType.Name && rt == SemaType.Str) || (lt == SemaType.Str && rt == SemaType.Name)
+    // 对象内容比较（string / 数组 / boxed variant）走运行时逐字节比较。
+    val objCmp =
+        !nameCmp &&
+            (lt == SemaType.Str || lt is SemaType.Array ||
+                (lt is SemaType.Variant && lt.name !in ctx.flatVariants) || lt is SemaType.Struct)
+    if (nameCmp || objCmp) {
+        val a = lowerExpr(expr.left)
+        val b = lowerExpr(expr.right)
+        val eq: LowValue = when {
+            lt == SemaType.Name && rt == SemaType.Name -> callRt(
+                builder.temp(LowI32), "rt_cstr_eq", listOf(a.value, b.value)
+            )
+
+            lt == SemaType.Name -> callRt(builder.temp(LowI32), "rt_cstr_eq_str", listOf(a.value, b.value))
+
+            rt == SemaType.Name -> callRt(builder.temp(LowI32), "rt_cstr_eq_str", listOf(b.value, a.value))
+
+            lt is SemaType.Struct -> structEq(a.value, b.value, lt.name)
+
+            lt is SemaType.Array && ctx.isObjElem(lt.elem) ->
+                callRt(builder.temp(LowI32), "rt_obj_array_eq", listOf(a.value, b.value))
+
+            lt is SemaType.Variant && lt.name in ctx.variantMixed ->
+                callRt(builder.temp(LowI32), "rt_deep_eq", listOf(a.value, b.value))
+
+            else -> callRt(builder.temp(LowI32), "rt_array_eq", listOf(a.value, b.value))
+        }
+        // 用毕释放（owned 临时在比较完成后归还）。
+        if (a.owned) release(a.value, ctx.lowTypeOf(lt))
+        if (b.owned) release(b.value, ctx.lowTypeOf(rt))
+        val result = builder.temp(LowI1)
+        val pred = if (expr.op == BinOp.Eq) LowCmpPred.Ne else LowCmpPred.Eq
+        builder.emit(LowCmp(result, pred, eq, ctx.zeroI32))
+        return LV(result, false)
+    }
+    return lowerNumericCompare(expr)
+}
+
+/** 关系比较:数值按 [promoteCompare] 提升对齐后按提升类型符号性选谓词。 */
+internal fun CoreToLow.FunctionLowering.lowerRelational(expr: CoreBinaryExpr): LV = lowerNumericCompare(expr)
+
+/** 数值比较公共路径:按 [promoteCompare] 提升对齐(Eq/Ne 用 Eq/Ne 谓词,符号无关)。 */
+internal fun CoreToLow.FunctionLowering.lowerNumericCompare(expr: CoreBinaryExpr): LV {
+    val a = lowerExpr(expr.left)
+    val b = lowerExpr(expr.right)
+    val promo = promoteCompare(expr.left.type, expr.right.type)
+    val lv = promo?.let { convertNumeric(a.value, expr.left.type, it) } ?: a.value
+    val rv = promo?.let { convertNumeric(b.value, expr.right.type, it) } ?: b.value
+    val pred = when (expr.op) {
+        BinOp.Eq -> LowCmpPred.Eq
+        BinOp.Ne -> LowCmpPred.Ne
+        BinOp.Lt -> if (promo != null && isUnsignedInt(promo)) LowCmpPred.Ult else LowCmpPred.Slt
+        BinOp.Le -> if (promo != null && isUnsignedInt(promo)) LowCmpPred.Ule else LowCmpPred.Sle
+        BinOp.Gt -> if (promo != null && isUnsignedInt(promo)) LowCmpPred.Ugt else LowCmpPred.Sgt
+        else -> if (promo != null && isUnsignedInt(promo)) LowCmpPred.Uge else LowCmpPred.Sge
+    }
+    val result = builder.temp(LowI1)
+    builder.emit(LowCmp(result, pred, lv, rv))
+    return LV(result, false)
+}
+
 /** && / || 短路：结果经 alloca 槽跨块传递；左假（and）/左真（or）跳过右求值。 */
 internal fun CoreToLow.FunctionLowering.lowerShortCircuit(expr: CoreBinaryExpr): LV {
     val isAnd = expr.op == BinOp.And
@@ -538,7 +540,7 @@ internal fun CoreToLow.FunctionLowering.lowerCall(expr: CoreCallExpr): LV {
     // UFCS：recv.f(a) = f(recv, a)，callee 是字段表达式且字段名命中具名函数或内建。
     if (expr.callee is CoreFieldExpr) {
         val field = expr.callee
-        if (field.field in ufsBuiltins) {
+        if (BuiltinRegistry.contains(field.field)) {
             return lowerBuiltin(field.field, listOf(field.receiver) + expr.args, expr)
         }
         if (sigs.containsKey(field.field)) {

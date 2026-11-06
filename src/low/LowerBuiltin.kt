@@ -25,52 +25,9 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
             return LV(LowUnitValue, false)
         }
 
-        "len" -> {
-            val arg = args.single()
-            val lowered = lowerExpr(arg)
-            // string 的 len 是标量数（线性扫描），数组是元素个数（按元素尺寸换算）。
-            val result = builder.temp(LowI32)
-            if (arg.type == SemaType.Str) {
-                builder.emit(
-                    LowCall(
-                        result,
-                        LowFuncRef("rt_str_len", LowType.Func(listOf(LowType.Ptr(null)), LowI32)),
-                        listOf(lowered.value)
-                    ),
-                )
-            } else {
-                callRt(
-                    result,
-                    "rt_len_es",
-                    listOf(
-                        lowered.value,
-                        LowConstInt(ctx.arrayElemBytes((arg.type as SemaType.Array).elem).toLong(), LowI32)
-                    )
-                )
-            }
-            if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
-            return LV(result, false)
-        }
+        "len" -> return lowerLen(args.single())
 
-        "array" -> {
-            val lowered = lowerExpr(args.single())
-            // 元素类型经期望推断记在调用类型上（无期望时为 []i32）。
-            val elem = (call.type as? SemaType.Array)?.elem ?: SemaType.I32
-            val elemTy = ctx.lowTypeOf(elem)
-            val result = builder.temp(LowType.Ptr(elemTy))
-            if (ctx.isObjElem(elem)) {
-                // 对象元素:引用追踪的 Obj* 槽数组,零值槽为 NULL。
-                callRt(result, "rt_new_obj_array", listOf(lowered.value))
-            } else {
-                callRt(
-                    result,
-                    "rt_new_array",
-                    listOf(lowered.value, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
-                )
-            }
-            if (lowered.owned) release(lowered.value, ctx.lowTypeOf(args.single().type))
-            return LV(result, true)
-        }
+        "array" -> return lowerArrayNew(args.single(), call)
 
         "abs" -> {
             val x = lowerExpr(args.single())
@@ -115,21 +72,7 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
             return LV(r, true)
         }
 
-        "concat" -> {
-            val a = lowerExpr(args[0])
-            val b = lowerExpr(args[1])
-            val elem = (args[0].type as SemaType.Array).elem
-            val elemTy = ctx.lowTypeOf(elem)
-            val r = builder.temp(LowType.Ptr(elemTy))
-            if (ctx.isObjElem(elem)) {
-                callRt(r, "rt_cat_obj_arrays", listOf(a.value, b.value))
-            } else {
-                callRt(r, "rt_cat_arrays", listOf(a.value, b.value, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
-            }
-            if (a.owned) release(a.value, objPtr)
-            if (b.owned) release(b.value, objPtr)
-            return LV(r, true)
-        }
+        "concat" -> return lowerConcat(args)
 
         "upper", "lower", "trim" -> {
             val src = lowerExpr(args.single())
@@ -151,25 +94,7 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
             return LV(r, false)
         }
 
-        "push" -> {
-            val a = lowerExpr(args[0])
-            val elem = (args[0].type as SemaType.Array).elem
-            val elemTy = ctx.lowTypeOf(elem)
-            val r = builder.temp(LowType.Ptr(elemTy))
-            if (ctx.isObjElem(elem)) {
-                val v = lowerExpr(args[1])
-                callRt(r, "rt_push_obj", listOf(a.value, v.value))
-                if (v.owned) release(v.value, objPtr)
-            } else {
-                // 标量:值拷贝进栈槽,再由 rt 整体拷入新数组。
-                val v = lowerExpr(args[1]).value
-                val cell = builder.alloca(elemTy, "push.cell")
-                builder.emit(LowStore(cell, v))
-                callRt(r, "rt_push_scalar", listOf(a.value, cell, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
-            }
-            if (a.owned) release(a.value, objPtr)
-            return LV(r, true)
-        }
+        "push" -> return lowerPush(args)
 
         "find", "contains" -> {
             val a = lowerExpr(args[0])
@@ -184,57 +109,9 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
             return LV(r, false)
         }
 
-        "slice" -> {
-            val a = lowerExpr(args[0])
-            val start = lowerExpr(args[1]).value
-            val len = lowerExpr(args[2]).value
-            val elem = (args[0].type as SemaType.Array).elem
-            val elemTy = ctx.lowTypeOf(elem)
-            val r = builder.temp(LowType.Ptr(elemTy))
-            if (ctx.isObjElem(elem)) {
-                callRt(r, "rt_slice_obj_arrays", listOf(a.value, start, len))
-            } else {
-                callRt(
-                    r, "rt_slice_arrays",
-                    listOf(a.value, start, len, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
-                )
-            }
-            if (a.owned) release(a.value, objPtr)
-            return LV(r, true)
-        }
+        "slice" -> return lowerSlice(args)
 
-        "parse" -> {
-            // 严格解析:成功构造 i32 or ParseErr 的 ok,失败构造 invalid(flat tag 0)。
-            val src = lowerExpr(args.single())
-            val resultType = ctx.lowTypeOf(call.type) as LowType.Result
-            val outSlot = builder.alloca(LowI32, "parse.out")
-            val slot = builder.alloca(resultType, "parse.result")
-            val okRaw = builder.temp(LowI32)
-            callRt(okRaw, "rt_parse_i32_str", listOf(src.value, outSlot))
-            if (src.owned) release(src.value, objPtr)
-            val ok = builder.temp(LowI1)
-            builder.emit(LowCmp(ok, LowCmpPred.Ne, okRaw, LowConstInt(0, LowI32)))
-            val okBB = builder.newLabel("parse.ok")
-            val errBB = builder.newLabel("parse.err")
-            val endBB = builder.newLabel("parse.end")
-            builder.terminate(LowCondBr(ok, okBB, emptyList(), errBB, emptyList()))
-            builder.position(okBB)
-            val v = builder.temp(LowI32)
-            builder.emit(LowLoad(v, outSlot, LowI32))
-            val okRes = buildResult(resultType, true, LV(v, false), SemaType.I32)
-            builder.emit(LowStore(slot, okRes))
-            builder.terminate(LowBr(endBB, emptyList()))
-            builder.position(errBB)
-            val errRes = buildResult(
-                resultType, false, LV(LowConstInt(0, LowI32), false), SemaType.Variant("ParseErr")
-            )
-            builder.emit(LowStore(slot, errRes))
-            builder.terminate(LowBr(endBB, emptyList()))
-            builder.position(endBB)
-            val result = builder.temp(resultType)
-            builder.emit(LowLoad(result, slot, resultType))
-            return LV(result, true)
-        }
+        "parse" -> return lowerParseBuiltin(args.single(), call)
 
         // char 就是标量值；codepoint 直接透传，chr 经运行时校验构造。
         "codepoint" -> return lowerExpr(args.single())
@@ -264,36 +141,166 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
             return LV(result, true)
         }
 
-        "str" -> {
-            // str(char) / str([]i32) / str(name)；char 与字节按运行时函数构造。
-            val a = lowerExpr(args.single())
-            val t = args.single().type
-            val result = builder.temp(objPtr)
-            when (t) {
-                SemaType.Char -> callRt(
-                    result, "rt_str_from_char",
-                    listOf(a.value),
-                )
-
-                SemaType.Array(SemaType.I32) -> callRt(
-                    result, "rt_str_from_bytes",
-                    listOf(a.value),
-                )
-
-                SemaType.Name -> {
-                    val bytes = builder.temp(objPtr)
-                    callRt(bytes, "rt_str_from_cstr", listOf(a.value))
-                    return LV(bytes, true)
-                }
-
-                else -> return lowerExpr(args.single())
-            }
-            if (a.owned) release(a.value, ctx.lowTypeOf(t))
-            return LV(result, true)
-        }
+        "str" -> return lowerStrBuiltin(args.single())
 
         else -> error("CoreToLow: 内建 $name 下降未实现")
     }
+}
+
+/** len:string 是标量数（线性扫描），数组是元素个数（按元素尺寸换算）。 */
+internal fun CoreToLow.FunctionLowering.lowerLen(arg: CoreExpr): LV {
+    val lowered = lowerExpr(arg)
+    val result = builder.temp(LowI32)
+    if (arg.type == SemaType.Str) {
+        builder.emit(
+            LowCall(
+                result,
+                LowFuncRef("rt_str_len", LowType.Func(listOf(LowType.Ptr(null)), LowI32)),
+                listOf(lowered.value)
+            ),
+        )
+    } else {
+        callRt(
+            result,
+            "rt_len_es",
+            listOf(
+                lowered.value,
+                LowConstInt(ctx.arrayElemBytes((arg.type as SemaType.Array).elem).toLong(), LowI32)
+            )
+        )
+    }
+    if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
+    return LV(result, false)
+}
+
+/** array(n):元素类型经期望推断记在调用类型上（无期望时为 []i32）。 */
+internal fun CoreToLow.FunctionLowering.lowerArrayNew(arg: CoreExpr, call: CoreCallExpr): LV {
+    val lowered = lowerExpr(arg)
+    val elem = (call.type as? SemaType.Array)?.elem ?: SemaType.I32
+    val elemTy = ctx.lowTypeOf(elem)
+    val result = builder.temp(LowType.Ptr(elemTy))
+    if (ctx.isObjElem(elem)) {
+        // 对象元素:引用追踪的 Obj* 槽数组,零值槽为 NULL。
+        callRt(result, "rt_new_obj_array", listOf(lowered.value))
+    } else {
+        callRt(result, "rt_new_array", listOf(lowered.value, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
+    }
+    if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
+    return LV(result, true)
+}
+
+/** concat(a, b):对象元素逐槽 retain,标量平铺拼接。 */
+internal fun CoreToLow.FunctionLowering.lowerConcat(args: List<CoreExpr>): LV {
+    val a = lowerExpr(args[0])
+    val b = lowerExpr(args[1])
+    val elem = (args[0].type as SemaType.Array).elem
+    val r = builder.temp(LowType.Ptr(ctx.lowTypeOf(elem)))
+    if (ctx.isObjElem(elem)) {
+        callRt(r, "rt_cat_obj_arrays", listOf(a.value, b.value))
+    } else {
+        callRt(r, "rt_cat_arrays", listOf(a.value, b.value, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
+    }
+    if (a.owned) release(a.value, objPtr)
+    if (b.owned) release(b.value, objPtr)
+    return LV(r, true)
+}
+
+/** push(a, x):拷贝追加返回新数组;对象元素入槽 retain,标量暂存栈槽后整体拷入。 */
+internal fun CoreToLow.FunctionLowering.lowerPush(args: List<CoreExpr>): LV {
+    val a = lowerExpr(args[0])
+    val elem = (args[0].type as SemaType.Array).elem
+    val elemTy = ctx.lowTypeOf(elem)
+    val r = builder.temp(LowType.Ptr(elemTy))
+    if (ctx.isObjElem(elem)) {
+        val v = lowerExpr(args[1])
+        callRt(r, "rt_push_obj", listOf(a.value, v.value))
+        if (v.owned) release(v.value, objPtr)
+    } else {
+        val v = lowerExpr(args[1]).value
+        val cell = builder.alloca(elemTy, "push.cell")
+        builder.emit(LowStore(cell, v))
+        callRt(r, "rt_push_scalar", listOf(a.value, cell, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
+    }
+    if (a.owned) release(a.value, objPtr)
+    return LV(r, true)
+}
+
+/** slice(a, start, len):拷贝切片,越界 trap;对象元素逐槽 retain。 */
+internal fun CoreToLow.FunctionLowering.lowerSlice(args: List<CoreExpr>): LV {
+    val a = lowerExpr(args[0])
+    val start = lowerExpr(args[1]).value
+    val len = lowerExpr(args[2]).value
+    val elem = (args[0].type as SemaType.Array).elem
+    val r = builder.temp(LowType.Ptr(ctx.lowTypeOf(elem)))
+    if (ctx.isObjElem(elem)) {
+        callRt(r, "rt_slice_obj_arrays", listOf(a.value, start, len))
+    } else {
+        callRt(
+            r, "rt_slice_arrays",
+            listOf(a.value, start, len, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
+        )
+    }
+    if (a.owned) release(a.value, objPtr)
+    return LV(r, true)
+}
+
+/**
+ * parse(s):严格十进制解析 → i32 or ParseErr。ok/err 槽模式(与 as? 同款):
+ * alloca 前置、release 先于 terminate、i32 结果窄化为 i1 分支条件;
+ * 失败构造 invalid(flat tag 0)。
+ */
+internal fun CoreToLow.FunctionLowering.lowerParseBuiltin(arg: CoreExpr, call: CoreCallExpr): LV {
+    val src = lowerExpr(arg)
+    val resultType = ctx.lowTypeOf(call.type) as LowType.Result
+    val outSlot = builder.alloca(LowI32, "parse.out")
+    val slot = builder.alloca(resultType, "parse.result")
+    val okRaw = builder.temp(LowI32)
+    callRt(okRaw, "rt_parse_i32_str", listOf(src.value, outSlot))
+    if (src.owned) release(src.value, objPtr)
+    val ok = builder.temp(LowI1)
+    builder.emit(LowCmp(ok, LowCmpPred.Ne, okRaw, LowConstInt(0, LowI32)))
+    val okBB = builder.newLabel("parse.ok")
+    val errBB = builder.newLabel("parse.err")
+    val endBB = builder.newLabel("parse.end")
+    builder.terminate(LowCondBr(ok, okBB, emptyList(), errBB, emptyList()))
+    builder.position(okBB)
+    val v = builder.temp(LowI32)
+    builder.emit(LowLoad(v, outSlot, LowI32))
+    val okRes = buildResult(resultType, true, LV(v, false), SemaType.I32)
+    builder.emit(LowStore(slot, okRes))
+    builder.terminate(LowBr(endBB, emptyList()))
+    builder.position(errBB)
+    val errRes = buildResult(
+        resultType, false, LV(LowConstInt(0, LowI32), false), SemaType.Variant("ParseErr")
+    )
+    builder.emit(LowStore(slot, errRes))
+    builder.terminate(LowBr(endBB, emptyList()))
+    builder.position(endBB)
+    val result = builder.temp(resultType)
+    builder.emit(LowLoad(result, slot, resultType))
+    return LV(result, true)
+}
+
+/** str(char) / str([]i32) / str(name)。 */
+internal fun CoreToLow.FunctionLowering.lowerStrBuiltin(arg: CoreExpr): LV {
+    val a = lowerExpr(arg)
+    val t = arg.type
+    val result = builder.temp(objPtr)
+    when (t) {
+        SemaType.Char -> callRt(result, "rt_str_from_char", listOf(a.value))
+
+        SemaType.Array(SemaType.I32) -> callRt(result, "rt_str_from_bytes", listOf(a.value))
+
+        SemaType.Name -> {
+            val bytes = builder.temp(objPtr)
+            callRt(bytes, "rt_str_from_cstr", listOf(a.value))
+            return LV(bytes, true)
+        }
+
+        else -> return lowerExpr(arg)
+    }
+    if (a.owned) release(a.value, ctx.lowTypeOf(t))
+    return LV(result, true)
 }
 
 

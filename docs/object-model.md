@@ -108,8 +108,10 @@ MIXED 载荷槽的三形态（构造与读取对称）：
 
 新增/修改一个内建必须同步：
 
-1. `Check` 的 `builtinTypes` 注册（签名与效果色）；
-2. `Check.builtinCall` 的检查分支（实参数/类型/期望类型透传）；
+1. `Check` 的内建注册（签名与效果色；注册完成即回填 `BuiltinRegistry` 名录，
+   UFCS 的 `recv.f()` 下降分派按名录自动生效，无手工名单）；
+2. `Check.builtinCall` 的检查分支（实参数/类型/期望类型透传；类型固定的内建
+   优先入 `simpleBuiltinSigs` 签名表）；
 3. `LowerBuiltin` 的下降分支（owned 语义、释放顺序）；
 4. `CoreToLow.rtSigs` 签名表（与 rt.c 定义对照）；
 5. `rt.c` 的实现（trap 语义、retain/release 平衡）。

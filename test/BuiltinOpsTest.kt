@@ -143,6 +143,30 @@ class BuiltinOpsTest : LumosTest() {
     }
 
     @Test
+    fun ufcsWorksAcrossAllBuiltins() {
+        // 回归:下降层的 UFCS 名录曾停在最初 5 个内建,其余经 recv.f() 调用
+        // 直接内部崩溃;名录现由 Check 注册表派生(登记即生效)。
+        runs(
+            """
+            act main -> i32 {
+                print("ab".len())
+                print("a".upper())
+                print("  x ".trim() + "|")
+                print(if "banana".starts_with("ban") { 1 } else { 0 })
+                print(#[1, 2].push(3)[2])
+                print("42".parse() or -1)
+                print(#["a"].concat(#["b"])[1])
+                print((-5).abs())
+                print(3.min(4))
+                print("hello"[1].codepoint())
+                return 0
+            }
+            """.trimIndent(),
+            "2\nA\nx|\n1\n3\n42\nb\n5\n3\n101\n",
+        )
+    }
+
+    @Test
     fun mixedTypesAreRejected() {
         assertDiagnostic(
             "act main -> i32 { val x = min(1, 2_i64) ; return 0 }",

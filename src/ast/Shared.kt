@@ -184,6 +184,21 @@ data class BuiltinSymbol(
     override var declFile: String? = null,
 ) : Symbol
 
+/**
+ * 内建函数名录(单一事实源):Check 注册完成后从符号表派生回填,
+ * 供下降层 UFCS 分派(recv.f() 对任意内建生效)——新增内建无需再改名单。
+ */
+object BuiltinRegistry {
+    private val names = mutableSetOf<String>()
+
+    fun reset(registered: Set<String>) {
+        names.clear()
+        names += registered
+    }
+
+    fun contains(name: String): Boolean = name in names
+}
+
 data class VariantTypeSymbol(
     override val name: String,
     val variants: List<VariantSymbol>,

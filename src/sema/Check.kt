@@ -132,6 +132,8 @@ class Check(private val diagnostics: DiagnosticBag) {
             "is_ascii",
             SemaType.Fun(listOf(SemaType.Char), SemaType.Bool, Color.Fun),
         )
+        // 名录派生回填:UFCS 下降分派的单一名录(见 BuiltinRegistry)。
+        BuiltinRegistry.reset(functions.filterValues { it is BuiltinSymbol }.keys)
         // as? 的内建错误类型(保留名):注入为普通 variant,走全部既有管道
         // (flat 判定、or/fail/match、Result 下降)。
         registerDecls(program)
@@ -1126,6 +1128,13 @@ class Check(private val diagnostics: DiagnosticBag) {
         else -> null
     }
 
+    /** `==`/`!=` 按内容比较的类型域:bool 与对象(string/数组/struct/variant)
+     *  加标量回退(数值对通常已走 promoteCompare,此处的标量是同型兜底)。 */
+    private fun comparableByContent(t: SemaType): Boolean =
+        t == SemaType.Bool || t == SemaType.Str || t is SemaType.Array ||
+            t is SemaType.Struct || t is SemaType.Variant ||
+            (t is SemaType.Bits && t.arith != NumArith.None) || t == SemaType.Char
+
     private fun binary(expr: BinaryExpr): SemaType {
         val l0 = expr(expr.left)
         // 双侧字面量协同:无后缀字面量按对侧数值类型适配(a + 1、1 + a_i64 同样工作)。
@@ -1159,14 +1168,13 @@ class Check(private val diagnostics: DiagnosticBag) {
                 else if (promoteCompare(l, r) != null) SemaType.Bool
                 else {
                     if (l != r) expect(expr.right.span, l, r)
-                    when (l) {
-                        SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64, SemaType.Bool, SemaType.Char,
-                        is SemaType.Array, SemaType.Str, is SemaType.Struct, is SemaType.Variant -> SemaType.Bool
-
-                        else -> {
-                            diagnostics.error(Category.Type, expr.span, "该类型不能用 == 比较内容")
-                            SemaType.Error
-                        }
+                    // 数值/char 对在上方 promoteCompare 已走;此处是 bool 与
+                    // 按内容比较的对象域(与 low 层 eq 分派对应,深比较矩阵见
+                    // docs/object-model.md)。
+                    if (comparableByContent(l)) SemaType.Bool
+                    else {
+                        diagnostics.error(Category.Type, expr.span, "该类型不能用 == 比较内容")
+                        SemaType.Error
                     }
                 }
             }
