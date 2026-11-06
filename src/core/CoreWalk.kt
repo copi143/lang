@@ -17,109 +17,100 @@ import lumos.ast.core.*
  *    分析（CoreFailOrder 的顺序合并、CoreLastUse 的作用域解析）不适用本基类。
  */
 open class CoreWalk {
-    open fun walkBlock(block: CoreBlock) {
-        for (s in block.stmts) walkStmt(s)
-    }
+    open fun walkBlock(block: CoreBlock): Unit = block.stmts.forEach(::walkStmt)
 
-    open fun walkStmt(stmt: CoreStmt) {
-        when (stmt) {
-            is CoreBindStmt -> walkExpr(stmt.value)
-            is CoreAssignStmt -> {
-                walkLValue(stmt.target)
-                walkExpr(stmt.value)
-            }
-
-            is CoreMultiBranch -> {
-                for (b in stmt.branches) {
-                    walkExpr(b.cond)
-                    walkBlock(b.block)
-                }
-                stmt.elseBlock?.let(::walkBlock)
-            }
-
-            is CoreWhileStmt -> {
-                walkExpr(stmt.cond)
-                walkBlock(stmt.body)
-                stmt.step?.let(::walkBlock)
-            }
-
-            is CoreForStmt -> {
-                walkExpr(stmt.start)
-                stmt.end?.let(::walkExpr)
-                walkBlock(stmt.body)
-            }
-
-            is CoreExitStmt -> stmt.value?.let(::walkExpr)
-            is CoreBreakStmt -> Unit
-            is CoreContinueStmt -> Unit
-            is CoreExprStmt -> walkExpr(stmt.expr)
-            is CoreScopeStmt -> walkBlock(stmt.block)
+    open fun walkStmt(stmt: CoreStmt): Unit = when (stmt) {
+        is CoreBindStmt -> walkExpr(stmt.value)
+        is CoreAssignStmt -> {
+            walkLValue(stmt.target)
+            walkExpr(stmt.value)
         }
-    }
 
-    open fun walkLValue(lv: CoreLValue) {
-        when (lv) {
-            is CoreNameLValue -> Unit
-            is CoreFieldLValue -> walkLValue(lv.receiver)
-            is CoreIndexLValue -> {
-                walkLValue(lv.receiver)
-                walkExpr(lv.index)
+        is CoreMultiBranch -> {
+            for (b in stmt.branches) {
+                walkExpr(b.cond)
+                walkBlock(b.block)
             }
-
-            is CoreDerefLValue -> walkExpr(lv.expr)
+            stmt.elseBlock?.let(::walkBlock) ?: Unit
         }
+
+        is CoreWhileStmt -> {
+            walkExpr(stmt.cond)
+            walkBlock(stmt.body)
+            stmt.step?.let(::walkBlock) ?: Unit
+        }
+
+        is CoreForStmt -> {
+            walkExpr(stmt.start)
+            stmt.end?.let(::walkExpr) ?: Unit
+            walkBlock(stmt.body)
+        }
+
+        is CoreExitStmt -> stmt.value?.let(::walkExpr) ?: Unit
+        is CoreBreakStmt -> Unit
+        is CoreContinueStmt -> Unit
+        is CoreExprStmt -> walkExpr(stmt.expr)
+        is CoreScopeStmt -> walkBlock(stmt.block)
     }
 
-    open fun walkExpr(expr: CoreExpr) {
-        when (expr) {
-            is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit,
-            is CoreBoolLit, is CoreZeroExpr, is CoreNameExpr -> Unit
+    open fun walkLValue(lv: CoreLValue): Unit = when (lv) {
+        is CoreNameLValue -> Unit
+        is CoreFieldLValue -> walkLValue(lv.receiver)
+        is CoreIndexLValue -> {
+            walkLValue(lv.receiver)
+            walkExpr(lv.index)
+        }
 
-            is CoreTagExpr -> walkExpr(expr.value)
-            is CorePayloadExpr -> walkExpr(expr.value)
-            is CoreBinaryExpr -> {
-                walkExpr(expr.left)
-                walkExpr(expr.right)
-            }
+        is CoreDerefLValue -> walkExpr(lv.expr)
+    }
 
-            is CoreUnaryMinus -> walkExpr(expr.inner)
-            is CoreCastExpr -> walkExpr(expr.inner)
-            is CoreFieldExpr -> walkExpr(expr.receiver)
-            is CoreIndexExpr -> {
-                walkExpr(expr.receiver)
-                walkExpr(expr.index)
-            }
+    open fun walkExpr(expr: CoreExpr): Unit = when (expr) {
+        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreZeroExpr, is CoreNameExpr -> Unit
 
-            is CoreCallExpr -> {
-                walkExpr(expr.callee)
-                expr.args.forEach(::walkExpr)
-            }
+        is CoreTagExpr -> walkExpr(expr.value)
+        is CorePayloadExpr -> walkExpr(expr.value)
+        is CoreBinaryExpr -> {
+            walkExpr(expr.left)
+            walkExpr(expr.right)
+        }
 
-            is CoreNewExpr -> expr.fields.forEach { walkExpr(it.second) }
-            is CoreArrayLit -> expr.elements.forEach { walkExpr(it) }
-            is CoreMatchExpr -> {
-                walkExpr(expr.scrutinee)
-                expr.arms.forEach { walkExpr(it.result) }
-            }
+        is CoreUnaryMinus -> walkExpr(expr.inner)
+        is CoreCastExpr -> walkExpr(expr.inner)
+        is CoreFieldExpr -> walkExpr(expr.receiver)
+        is CoreIndexExpr -> {
+            walkExpr(expr.receiver)
+            walkExpr(expr.index)
+        }
 
-            is CoreCatchExpr -> {
-                walkExpr(expr.left)
-                walkExpr(expr.right)
-            }
+        is CoreCallExpr -> {
+            walkExpr(expr.callee)
+            expr.args.forEach(::walkExpr)
+        }
 
-            is CoreIfExpr -> {
-                walkExpr(expr.cond)
-                walkBlock(expr.thenBlock)
-                expr.elseBlock?.let(::walkBlock)
-            }
+        is CoreNewExpr -> expr.fields.forEach { walkExpr(it.second) }
+        is CoreArrayLit -> expr.elements.forEach { walkExpr(it) }
+        is CoreMatchExpr -> {
+            walkExpr(expr.scrutinee)
+            expr.arms.forEach { walkExpr(it.result) }
+        }
 
-            is CoreBlockExpr -> walkBlock(expr.block)
-            is CoreFailExpr -> expr.value?.let(::walkExpr)
-            is CoreResultExpr -> expr.args.forEach(::walkExpr)
-            is CoreLambdaExpr -> {
-                walkBlock(expr.body)
-                expr.tailExpr?.let(::walkExpr)
-            }
+        is CoreCatchExpr -> {
+            walkExpr(expr.left)
+            walkExpr(expr.right)
+        }
+
+        is CoreIfExpr -> {
+            walkExpr(expr.cond)
+            walkBlock(expr.thenBlock)
+            expr.elseBlock?.let(::walkBlock) ?: Unit
+        }
+
+        is CoreBlockExpr -> walkBlock(expr.block)
+        is CoreFailExpr -> expr.value?.let(::walkExpr) ?: Unit
+        is CoreResultExpr -> expr.args.forEach(::walkExpr)
+        is CoreLambdaExpr -> {
+            walkBlock(expr.body)
+            expr.tailExpr?.let(::walkExpr) ?: Unit
         }
     }
 }

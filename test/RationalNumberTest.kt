@@ -6,6 +6,7 @@ import kotlin.test.*
 
 /** 有理数：归一化、四则、比较、精确转换与浮点舍入。 */
 class RationalNumberTest {
+    @Suppress("KotlinMisorderedAssertEqualsArguments")
     @Test
     fun normalizationMakesEqualValuesIdentical() {
         assertEquals(RationalNumber.ONE, RationalNumber.of(1, 1))

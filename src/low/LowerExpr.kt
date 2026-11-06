@@ -31,29 +31,17 @@ internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (ex
     }
 
     is CoreBinaryExpr -> lowerBinary(expr)
-
     is CoreBlockExpr -> lowerBlockValue(expr)
-
     is CoreFieldExpr -> lowerField(expr)
-
     is CoreIndexExpr -> lowerIndex(expr)
-
     is CoreCallExpr -> lowerCall(expr)
-
     is CoreNewExpr -> lowerNew(expr)
-
     is CoreArrayLit -> lowerArrayLit(expr)
-
     is CoreLambdaExpr -> lowerLambdaCreate(expr)
-
     is CoreStringLit -> lowerStringLit(expr)
-
     is CoreCastExpr -> lowerCast(expr)
-
     is CoreTagExpr -> lowerTag(expr)
-
     is CorePayloadExpr -> lowerPayload(expr)
-
     is CoreResultExpr -> lowerResult(expr)
 
     else -> error("CoreToLow: 暂不支持表达式 ${expr::class.simpleName}")
@@ -250,9 +238,8 @@ internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
         return lowerTableColumn(expr, recvTy.name)
     }
     val structName = (recvTy as? SemaType.Struct)?.name ?: error("CoreToLow: 字段接收者不是 struct")
-    val index =
-        ctx.structFieldIndex[structName]?.get(expr.field)
-            ?: error("CoreToLow: struct $structName 没有字段 ${expr.field}")
+    val index = ctx.structFieldIndex[structName]?.get(expr.field)
+        ?: error("CoreToLow: struct $structName 没有字段 ${expr.field}")
     val recv = lowerExpr(expr.receiver)
     val out = if (isObj(expr.type)) {
         // obj 字段读取是借用。
@@ -346,7 +333,7 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
 internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = when (expr.op) {
     BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div,
     BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor, BinOp.Shl, BinOp.Shr,
-    -> {
+        -> {
         if (expr.type == SemaType.Str) {
             // 字符串拼接（仅 +）。
             if (expr.op != BinOp.Add) error("CoreToLow: string 只支持 + 拼接")
@@ -370,9 +357,11 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
                 width < 32 -> builder.temp(amountTy).also {
                     builder.emit(LowCast(it, raw, amountTy, LowCastKind.Trunc))
                 }
+
                 isUnsignedInt(expr.type) -> builder.temp(amountTy).also {
                     builder.emit(LowCast(it, raw, amountTy, LowCastKind.ZExt))
                 }
+
                 else -> builder.temp(amountTy).also {
                     builder.emit(LowCast(it, raw, amountTy, LowCastKind.SExt))
                 }
@@ -391,8 +380,7 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
             BinOp.Sub -> LowBinOp.Sub
             BinOp.Mul -> LowBinOp.Mul
             // 除法按操作数符号性:无符号整型(如 u8)必须 UDiv,否则按补码解释出错误商。
-            BinOp.Div ->
-                if (isUnsignedInt(expr.type)) LowBinOp.UDiv else LowBinOp.SDiv
+            BinOp.Div -> if (isUnsignedInt(expr.type)) LowBinOp.UDiv else LowBinOp.SDiv
             BinOp.BitAnd -> LowBinOp.And
             BinOp.BitOr -> LowBinOp.Or
             BinOp.BitXor -> LowBinOp.Xor
@@ -410,20 +398,19 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
         val nameCmp =
             (lt == SemaType.Name && rt == SemaType.Name) || (lt == SemaType.Name && rt == SemaType.Str) || (lt == SemaType.Str && rt == SemaType.Name)
         // 对象内容比较（string / 数组 / boxed variant）走运行时逐字节比较。
-        val objCmp = !nameCmp && (lt == SemaType.Str || lt is SemaType.Array ||
-                (lt is SemaType.Variant && lt.name !in ctx.flatVariants) || lt is SemaType.Struct)
+        val objCmp =
+            !nameCmp && (lt == SemaType.Str || lt is SemaType.Array || (lt is SemaType.Variant && lt.name !in ctx.flatVariants) || lt is SemaType.Struct)
         if (nameCmp || objCmp) {
             val a = lowerExpr(expr.left)
             val b = lowerExpr(expr.right)
             val eq: LowValue = when {
-                lt == SemaType.Name && rt == SemaType.Name ->
-                    callRt(builder.temp(LowI32), "rt_cstr_eq", listOf(a.value, b.value))
+                lt == SemaType.Name && rt == SemaType.Name -> callRt(
+                    builder.temp(LowI32), "rt_cstr_eq", listOf(a.value, b.value)
+                )
 
-                lt == SemaType.Name ->
-                    callRt(builder.temp(LowI32), "rt_cstr_eq_str", listOf(a.value, b.value))
+                lt == SemaType.Name -> callRt(builder.temp(LowI32), "rt_cstr_eq_str", listOf(a.value, b.value))
 
-                rt == SemaType.Name ->
-                    callRt(builder.temp(LowI32), "rt_cstr_eq_str", listOf(b.value, a.value))
+                rt == SemaType.Name -> callRt(builder.temp(LowI32), "rt_cstr_eq_str", listOf(b.value, a.value))
 
                 lt is SemaType.Struct -> structEq(a.value, b.value, lt.name)
 
@@ -486,18 +473,15 @@ internal fun CoreToLow.FunctionLowering.convertNumeric(
     val toTy = ctx.lowTypeOf(to)
     if (fromTy == toTy) return v
     val kind = when {
-        fromTy is LowType.Int && toTy is LowType.Int ->
-            if (fromTy.width < toTy.width) {
-                if (isUnsignedInt(from)) LowCastKind.ZExt else LowCastKind.SExt
-            } else {
-                LowCastKind.Trunc
-            }
+        fromTy is LowType.Int && toTy is LowType.Int -> if (fromTy.width < toTy.width) {
+            if (isUnsignedInt(from)) LowCastKind.ZExt else LowCastKind.SExt
+        } else {
+            LowCastKind.Trunc
+        }
 
-        fromTy is LowType.Int && toTy is LowType.Float ->
-            if (isUnsignedInt(from)) LowCastKind.UIToFP else LowCastKind.SIToFP
+        fromTy is LowType.Int && toTy is LowType.Float -> if (isUnsignedInt(from)) LowCastKind.UIToFP else LowCastKind.SIToFP
 
-        fromTy is LowType.Float && toTy is LowType.Float ->
-            if (fromTy.width < toTy.width) LowCastKind.FpExt else LowCastKind.FpTrunc
+        fromTy is LowType.Float && toTy is LowType.Float -> if (fromTy.width < toTy.width) LowCastKind.FpExt else LowCastKind.FpTrunc
 
         else -> error("CoreToLow: 不支持的比较提升 $from -> $to")
     }
@@ -707,8 +691,7 @@ internal fun CoreToLow.FunctionLowering.lowerCast(expr: CoreCastExpr): LV {
 
         from is LowType.Float && to is LowType.Int -> if (isUnsignedInt(expr.type)) LowCastKind.FPToUI else LowCastKind.FPToSI
 
-        from is LowType.Float && to is LowType.Float ->
-            if (from.width < to.width) LowCastKind.FpExt else LowCastKind.FpTrunc
+        from is LowType.Float && to is LowType.Float -> if (from.width < to.width) LowCastKind.FpExt else LowCastKind.FpTrunc
 
         else -> error("CoreToLow: 不支持的转换 ${expr.inner.type} -> ${expr.type}")
     }
@@ -734,14 +717,13 @@ private fun rangeOf(width: Int, unsigned: Boolean): IntRange_ = when {
  */
 internal fun CoreToLow.FunctionLowering.lowerFallibleCast(expr: CoreCastExpr): LV {
     val okSema = (expr.type as? SemaType.Or)?.ok ?: error("CoreToLow: as? 的类型不是 Or: ${expr.type}")
-    val srcSema = expr.inner.type as? SemaType.Bits
-        ?: error("CoreToLow: as? 源不是整数: ${expr.inner.type}")
+    val srcSema = expr.inner.type as? SemaType.Bits ?: error("CoreToLow: as? 源不是整数: ${expr.inner.type}")
     val dstSema = okSema as? SemaType.Bits ?: error("CoreToLow: as? 目标不是整数: $okSema")
     val srcTy = ctx.lowTypeOf(srcSema) as LowType.Int
     val dstTy = ctx.lowTypeOf(dstSema)
-    val srcUnsigned = srcSema.arith == lumos.ast.NumArith.Unsigned
+    val srcUnsigned = srcSema.arith == NumArith.Unsigned
     val srcRange = rangeOf(srcSema.width, srcUnsigned)
-    val range = rangeOf(dstSema.width, dstSema.arith == lumos.ast.NumArith.Unsigned)
+    val range = rangeOf(dstSema.width, dstSema.arith == NumArith.Unsigned)
     val maxV = if (dstSema.width >= 64 && range.max == -1L) -1L else range.max
 
     val v = lowerExpr(expr.inner).value
@@ -756,7 +738,7 @@ internal fun CoreToLow.FunctionLowering.lowerFallibleCast(expr: CoreCastExpr): L
         builder.emit(LowCmp(lo, pred, LowConstInt(range.min, srcTy), v))
         checks += lo
     }
-    if (maxV < srcRange.max || (srcUnsigned && range.max != -1L && range.max < srcRange.max)) {
+    if (maxV < srcRange.max) {
         val hi = builder.temp(LowI1)
         builder.emit(LowCmp(hi, pred, v, LowConstInt(maxV, srcTy)))
         checks += hi
@@ -794,8 +776,7 @@ internal fun CoreToLow.FunctionLowering.lowerFallibleCast(expr: CoreCastExpr): L
 
 /** 不可失败转换的指令选择(宽度与符号;与 lowerCast 的类型对规则一致)。 */
 internal fun plainCastKind(src: SemaType.Bits, dst: SemaType.Bits): LowCastKind = when {
-    src.width < dst.width ->
-        if (src.arith == lumos.ast.NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
+    src.width < dst.width -> if (src.arith == NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
 
     src.width > dst.width -> LowCastKind.Trunc
     else -> LowCastKind.BitCast
@@ -891,9 +872,8 @@ internal fun CoreToLow.FunctionLowering.lowerResult(expr: CoreResultExpr): LV {
     if (expr.qualifier != "Result" || expr.args.size != 1) {
         error("CoreToLow: 暂不支持构造器 ${expr.qualifier}::${expr.variant}")
     }
-    val resultType =
-        ctx.lowTypeOf(expr.type) as? LowType.Result
-            ?: error("CoreToLow: Result 构造器的类型不是 LowType.Result: ${expr.type}")
+    val resultType = ctx.lowTypeOf(expr.type) as? LowType.Result
+        ?: error("CoreToLow: Result 构造器的类型不是 LowType.Result: ${expr.type}")
     val payload = expr.args.single()
     val lv = if (ctx.isVoidType(payload.type)) null else lowerExpr(payload)
     val result = buildResult(resultType, expr.variant == "ok", lv, payload.type)

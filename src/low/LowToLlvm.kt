@@ -23,20 +23,16 @@ class LowToLlvm(private val module: LowModule) {
     private val rtFns = mutableMapOf<String, Pair<Long, Long>>()
     private val globalValues = mutableMapOf<String, Long>()
 
-    fun emit(): String {
-        try {
-            emitGlobals()
-            declareUserFunctions()
-            // 宽整数打印函数先于函数体生成并登记,调用点经 rtFns 复用(避免同名重复声明)。
-            generateBitsPrinters()
-            for (fn in module.functions) emitFunction(fn)
-            emitMainWrapper()
-            val err = m.verify()
-            if (err != null) error("LowToLlvm: LLVM IR 校验失败:\n$err\n\n${m.text()}")
-            return m.text()
-        } finally {
-            m.close()
-        }
+    fun emit(): String = m.use { m ->
+        emitGlobals()
+        declareUserFunctions()
+        // 宽整数打印函数先于函数体生成并登记,调用点经 rtFns 复用(避免同名重复声明)。
+        generateBitsPrinters()
+        for (fn in module.functions) emitFunction(fn)
+        emitMainWrapper()
+        val err = m.verify()
+        if (err != null) error("LowToLlvm: LLVM IR 校验失败:\n$err\n\n${m.text()}")
+        m.text()
     }
 
     /**
@@ -48,13 +44,10 @@ class LowToLlvm(private val module: LowModule) {
      * 数字位经 rt_put_ascii 输出。
      */
     private fun generateBitsPrinters() {
-        val wanted = module.functions.asSequence()
-            .flatMap { it.blocks.asSequence() }
-            .flatMap { it.instructions.asSequence() }
-            .filterIsInstance<LowCall>()
-            .mapNotNull { (it.callee as? LowFuncRef)?.name }
-            .filter { it.startsWith("__print_bits") }
-            .toSet()
+        val wanted =
+            module.functions.asSequence().flatMap { it.blocks.asSequence() }.flatMap { it.instructions.asSequence() }
+                .filterIsInstance<LowCall>().mapNotNull { (it.callee as? LowFuncRef)?.name }
+                .filter { it.startsWith("__print_bits") }.toSet()
         for (name in wanted) generateBitsPrinter(name)
     }
 
@@ -69,8 +62,8 @@ class LowToLlvm(private val module: LowModule) {
     private fun generateBitsPrinter(name: String) {
         if (name in generatedBitsPrinters) return
         generatedBitsPrinters += name
-        val match = Regex("__print_bits(\\d+)_(s|uc?)").matchEntire(name)
-            ?: error("LowToLlvm: 无法解析宽整数打印函数名 $name")
+        val match =
+            Regex("__print_bits(\\d+)_(s|uc?)").matchEntire(name) ?: error("LowToLlvm: 无法解析宽整数打印函数名 $name")
         val width = match.groupValues[1].toInt()
         val kind = match.groupValues[2]
         val iN = m.intType(width)
@@ -139,11 +132,6 @@ class LowToLlvm(private val module: LowModule) {
     // ------------------------------------------------------------------ types
 
     private fun lowType(t: LowType): Long = when (t) {
-        LowI1 -> m.i1
-        LowI8 -> m.i8
-        LowI32 -> m.i32
-        LowI64 -> m.i64
-        // 任意位宽精确映射(LLVM 原生支持 iN;书写白名单外的宽度经 Bits 预留接口可达)。
         is LowType.Int -> when (t.width) {
             1 -> m.i1
             8 -> m.i8
@@ -153,10 +141,12 @@ class LowToLlvm(private val module: LowModule) {
             else -> m.intType(t.width)
         }
 
-        LowF32 -> m.f32
-        LowF64 -> m.f64
-        // 其他宽度(f16…)将来开放时需在此接入。
-        is LowType.Float -> if (t.width == 32) m.f32 else m.f64
+        is LowType.Float -> when (t.width) {
+            32 -> m.f32
+            64 -> m.f64
+            else -> error("LowToLlvm: 不支持的浮点宽度 ${t.width}")
+        }
+
         is LowType.Ptr -> m.ptr // opaque；pointee 仅用于校验
         is LowType.Result -> m.structType(listOf(m.i32, lowType(t.ok), lowType(t.err)))
         is LowType.Func -> m.typeFunction(t.ret?.let { lowType(it) } ?: m.void, t.params.map { lowType(it) })
@@ -244,8 +234,9 @@ class LowToLlvm(private val module: LowModule) {
             is LowTemp -> temps[v.id] ?: error("LowToLlvm: ${fn.name}@$currentLabel 使用了未定义的 temp %${v.id}")
             is LowParamRef -> m.param(llvmFn, v.index)
             is LowConstInt -> m.constInt(lowType(v.type), v.value)
-            is LowConstFloat ->
-                if (lowType(v.type) == m.f64) m.constReal(v.value) else m.constReal(lowType(v.type), v.value)
+            is LowConstFloat -> if (lowType(v.type) == m.f64) m.constReal(v.value) else m.constReal(
+                lowType(v.type), v.value
+            )
 
             is LowConstNull -> m.constNull(lowType(v.type))
             is LowConstString -> error("LowToLlvm: 字符串常量只出现在全局初始化")

@@ -10,6 +10,26 @@ package lumos.ast.low
 // ------------------------------------------------------------------ types
 
 sealed interface LowType {
+    /**
+     * 有效 bit 数：类型值本身需要多少位表示，不含 ABI 对齐和填充。
+     *
+     * - 标量取声明宽度；指针按当前后端的 64 位目标计；
+     * - struct / array / vector 递归累加字段、元素；
+     * - Result 按 `{ i32 tag, ok, err }` 布局累加；
+     * - 函数类型不是可存储值，计 0；可伸缩向量按 vscale=1 计下界。
+     */
+    val effectiveBits: kotlin.Int
+        get() = when (this) {
+            is Int -> width
+            is Float -> width
+            is Ptr -> 64
+            is Struct -> fields.sumOf { it.effectiveBits }
+            is Array -> elem.effectiveBits * size
+            is Func -> 0
+            is Result -> 32 + ok.effectiveBits + err.effectiveBits
+            is Vector -> elem.effectiveBits * lanes
+        }
+
     /** 任意宽度标量整数；符号性在操作/比较/转换里。 */
     data class Int(val width: kotlin.Int) : LowType
 

@@ -7,7 +7,6 @@ package lumos.low
  * 程序级状态经 `ctx` 访问。
  */
 
-
 import lumos.ast.SemaType
 import lumos.ast.core.CoreExitStmt
 import lumos.ast.core.CoreFrame
@@ -36,13 +35,11 @@ internal fun CoreToLow.FunctionLowering.nlPtrFor(frame: CoreFrame): LowValue? = 
         } else null
 }
 
-
 /** NlRet 结构：槽 0 = pending(i32)，有返回值时槽 1 = 值。 */
 internal fun CoreToLow.FunctionLowering.nlRetType(ret: LowType?): LowType.Struct = LowType.Struct(
     "NlRet",
     if (ret == null) listOf(LowI32) else listOf(LowI32, ret),
 )
-
 
 /** 本函数是某个 lambda 的非局部退出目标时，entry 分配 NlRet 帧并清零。 */
 internal fun CoreToLow.FunctionLowering.maybeAllocNlFrame() {
@@ -57,7 +54,6 @@ internal fun CoreToLow.FunctionLowering.maybeAllocNlFrame() {
     currentNl = frame
     currentNlType = ty
 }
-
 
 /**
  * 调用点传播检查（程序含非局部 lambda 时在每个直接 / 间接调用后）：

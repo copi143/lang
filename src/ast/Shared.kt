@@ -19,10 +19,7 @@ enum class Color { Def, Fun, Act }
 
 enum class BindKind { Val, Var, Mut }
 
-enum class BinOp {
-    Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div,
-    BitAnd, BitOr, BitXor, Shl, Shr,
-}
+enum class BinOp { Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, BitAnd, BitOr, BitXor, Shl, Shr }
 
 sealed interface SharedNode : Node
 
@@ -102,8 +99,7 @@ enum class NumArith { None, Signed, Unsigned, Float }
 fun isNumeric(ty: SemaType): Boolean = ty is SemaType.Bits
 
 /** 无符号整数（扩展/舍入/比较/除法选零扩展一侧）；char 是标量值，按非负处理。 */
-fun isUnsignedInt(ty: SemaType): Boolean =
-    (ty as? SemaType.Bits)?.arith == NumArith.Unsigned || ty == SemaType.Char
+fun isUnsignedInt(ty: SemaType): Boolean = (ty as? SemaType.Bits)?.arith == NumArith.Unsigned || ty == SemaType.Char
 
 fun promoteCompare(a: SemaType, b: SemaType): SemaType? {
     if (a == b && isNumeric(a)) return a
@@ -130,20 +126,20 @@ sealed interface Symbol {
     val type: SemaType
 
     /** 声明位置(LSP 跳转定义用;define/登记处回填)。 */
-    var declSpan: lumos.diag.Span
+    var declSpan: Span
 
     /** 声明来源文件(null = 入口/未知;use 依赖的声明在其自身文件)。 */
     var declFile: String?
 }
 
 /** 声明位置默认值(data class 主构造参数带默认,既有构造点零改动)。 */
-internal val NoDeclSpan = lumos.diag.Span.none
+internal val NoDeclSpan = Span.none
 
 data class LocalSymbol(
     override val name: String,
     override var type: SemaType,
     val kind: BindKind,
-    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
 ) : Symbol
 
@@ -151,7 +147,7 @@ data class ParamSymbol(
     override val name: String,
     override val type: SemaType,
     val kind: BindKind,
-    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
 ) : Symbol
 
@@ -160,14 +156,14 @@ data class FunSymbol(
     override val type: SemaType.Fun,
     val color: Color,
     val paramKinds: List<BindKind> = emptyList(),
-    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
 ) : Symbol
 
 data class StructSymbol(
     override val name: String,
     val fields: List<FieldDecl>,
-    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
 ) : Symbol {
     override val type: SemaType = SemaType.Struct(name)
@@ -177,21 +173,21 @@ data class ConstSymbol(
     override val name: String,
     override val type: SemaType,
     val value: Expr,
-    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
 ) : Symbol
 
 data class BuiltinSymbol(
     override val name: String,
     override val type: SemaType.Fun,
-    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
 ) : Symbol
 
 data class VariantTypeSymbol(
     override val name: String,
     val variants: List<VariantSymbol>,
-    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
 ) : Symbol {
     override val type: SemaType = SemaType.Variant(name)
@@ -199,7 +195,7 @@ data class VariantTypeSymbol(
 
 data class MarkSymbol(
     override val name: String,
-    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
 ) : Symbol {
     override val type: SemaType = SemaType.Mark(name)
@@ -210,7 +206,7 @@ data class VariantSymbol(
     val variantTypeName: String,
     val tag: Int,
     val payload: SemaType?,
-    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
 ) : Symbol {
     override val type: SemaType = SemaType.Variant(variantTypeName)
@@ -226,7 +222,7 @@ data class DefConstDecl(
     val value: Expr,
     override val span: Span,
     /** Check 回填的初值类型;Desugar 合成零参 def 函数时使用。 */
-    var semaType: lumos.ast.SemaType? = null,
+    var semaType: SemaType? = null,
 ) : SharedDecl
 
 /** 声明/lambda 修饰（注解）。名字用普通标识符承载，取值在 Check 校验。 */

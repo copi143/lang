@@ -138,7 +138,7 @@ internal fun CoreToLow.FunctionLowering.printTarget(ty: SemaType): String = when
     ty == SemaType.Char -> "rt_print_char"
     ty == SemaType.Str -> "rt_print_str"
     ty == SemaType.Name -> "rt_print_cstr"
-    else -> error("CoreToLow: print 不支持 ${ty}")
+    else -> error("CoreToLow: print 不支持 $ty")
 }
 
 /** 宽整数打印函数名（emitter 扫描到此前缀时生成定义）：__print_bits{N}_{s|u}。 */

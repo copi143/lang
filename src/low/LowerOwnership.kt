@@ -7,7 +7,6 @@ package lumos.low
  * （commitInout）与临时释放（dropOwnedTemp）。程序级状态经 `ctx` 访问。
  */
 
-
 import lumos.ast.BindKind
 import lumos.ast.LocalSymbol
 import lumos.ast.SemaType
@@ -40,7 +39,6 @@ internal fun CoreToLow.FunctionLowering.release(value: LowValue, type: LowType) 
     builder.emit(LowRelease(value, type))
 }
 
-
 /** 丢弃 owned 临时：对象直接释放，Result 释放有效载荷分支。 */
 internal fun CoreToLow.FunctionLowering.dropOwnedTemp(v: LV, sema: SemaType) {
     if (!v.owned || sema == SemaType.Unit) return
@@ -52,7 +50,6 @@ internal fun CoreToLow.FunctionLowering.dropOwnedTemp(v: LV, sema: SemaType) {
         release(v.value, ty)
     }
 }
-
 
 /**
  * 绑定按值语义接管：owned 直接转移，borrow 拷贝一份。
@@ -70,7 +67,6 @@ internal fun CoreToLow.FunctionLowering.takeOwnership(v: LV, sema: SemaType): Lo
     return v.value
 }
 
-
 internal fun CoreToLow.FunctionLowering.releaseBinding(name: String, type: LowType, sema: SemaType) {
     val slot = slots[name] ?: return
     val v = builder.temp(type)
@@ -82,13 +78,11 @@ internal fun CoreToLow.FunctionLowering.releaseBinding(name: String, type: LowTy
     }
 }
 
-
 /** 弹出并逆序释放当前帧的 owned 绑定。 */
 internal fun CoreToLow.FunctionLowering.releaseFrame() {
     val frame = ownedScopes.removeLast()
     for ((name, ty, sema) in frame.asReversed()) releaseBinding(name, ty, sema)
 }
-
 
 /**
  * 释放栈顶到 depth（不含 depth）的所有 owned 绑定，但**不弹栈**。
@@ -103,7 +97,6 @@ internal fun CoreToLow.FunctionLowering.releaseScopesDownTo(depth: Int) {
     }
 }
 
-
 /** 释放 Result 的有效载荷分支；纯标量载荷的 Result 无所有权动作。 */
 internal fun CoreToLow.FunctionLowering.releaseResult(value: LowValue, type: LowType.Result, sema: SemaType.Or) {
     if (!hasOwnedCell(sema)) return
@@ -115,13 +108,9 @@ internal fun CoreToLow.FunctionLowering.releaseResult(value: LowValue, type: Low
     releaseResultByTag(addr, type, sema, tag)
 }
 
-
 /** 按 tag 分支释放字段 1 / 2（三块）。 */
 internal fun CoreToLow.FunctionLowering.releaseResultByTag(
-    addr: LowValue,
-    type: LowType.Result,
-    sema: SemaType.Or,
-    tag: LowValue
+    addr: LowValue, type: LowType.Result, sema: SemaType.Or, tag: LowValue
 ) {
     val condT = builder.temp(LowI1)
     builder.emit(LowCmp(condT, LowCmpPred.Eq, tag, ctx.oneI32))
@@ -217,9 +206,7 @@ internal fun CoreToLow.FunctionLowering.retainResult(value: LowValue, type: LowT
 
 
 internal fun CoreToLow.FunctionLowering.loadCell(
-    addr: LowValue,
-    cellType: LowType,
-    index: Long
+    addr: LowValue, cellType: LowType, index: Long
 ): Pair<LowValue, LowValue> {
     val ptr = builder.temp(LowType.Ptr(cellType))
     builder.emit(LowGep(ptr, addr, listOf(LowConstInt(index, LowI32))))
@@ -288,8 +275,7 @@ internal fun CoreToLow.FunctionLowering.mutationBase(recv: CoreLValue, assign: C
         )
         return t
     }
-    val nameLv = recv as? CoreNameLValue
-        ?: error("CoreToLow: 变异接收者必须是绑定")
+    val nameLv = recv as? CoreNameLValue ?: error("CoreToLow: 变异接收者必须是绑定")
     val sema = nameLv.symbol?.type ?: error("CoreToLow: 变异接收者缺少符号")
     if (!isObj(sema)) error("CoreToLow: 只对托管对象做 COW 变异")
     val ty = ctx.lowTypeOf(sema)

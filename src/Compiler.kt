@@ -1,12 +1,15 @@
 package lumos
 
-import lumos.ast.core.*
-import lumos.ast.standard.*
+import lumos.ast.core.CoreProgram
+import lumos.ast.standard.Program
 import lumos.core.*
 import lumos.diag.Category
 import lumos.diag.Diagnostic
 import lumos.diag.DiagnosticBag
 import lumos.diag.Severity
+import lumos.low.CoreToLow
+import lumos.low.LowCheck
+import lumos.low.LowToLlvm
 import lumos.parse.Load
 import lumos.sema.Check
 import lumos.sema.Layout
@@ -86,9 +89,9 @@ class Compiler {
 
     /** 经 Low-level AST 的发射路径：下降 -> LowCheck -> LowToLlvm。 */
     fun emitLlvmViaLow(source: String, fileName: String = "<src>"): String {
-        val low = lumos.low.CoreToLow().lower(lowerToCore(source, fileName))
-        lumos.low.LowCheck(low).check()
-        return lumos.low.LowToLlvm(low).emit()
+        val low = CoreToLow().lower(lowerToCore(source, fileName))
+        LowCheck(low).check()
+        return LowToLlvm(low).emit()
     }
 
     fun compileToBinary(

@@ -17,7 +17,7 @@ import lumos.diag.Span
  * 该 pass 不改变语义，只让求值顺序和值流显式化，为后续 SSA/CFG 做准备。
  */
 class Anf(program: CoreProgram) : CoreRewrite(program) {
-    private fun freshName(): String = "__anf\$" + counter++
+    private fun freshName(): String = freshName("__anf")
 
     private fun bind(value: CoreExpr, span: Span): Pair<List<CoreStmt>, CoreExpr> {
         val name = freshName()

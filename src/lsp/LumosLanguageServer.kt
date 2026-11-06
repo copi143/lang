@@ -27,8 +27,12 @@ import java.util.concurrent.*
  */
 class LumosLanguageServer(
     private val debounceMs: Long = 250,
-    private val scheduler: ScheduledExecutorService =
-        Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "lumos-lsp").apply { isDaemon = true } },
+    private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(
+            r,
+            "lumos-lsp"
+        ).apply { isDaemon = true }
+    },
 ) : LanguageServer {
     private lateinit var client: LanguageClient
 
@@ -238,7 +242,7 @@ class LumosLanguageServer(
                     )
                 }
             }
-            result.complete(Either.forLeft<List<Location>, List<LocationLink>>(if (located != null) listOf(located) else emptyList()))
+            result.complete(Either.forLeft(if (located != null) listOf(located) else emptyList()))
             return result
         }
 

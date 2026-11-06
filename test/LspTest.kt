@@ -28,7 +28,7 @@ class LspTest {
     private class Fixture {
         val client = RecordingClient()
         val server = LumosLanguageServer(debounceMs = 0).apply { connect(client) }
-        val dir = Path.of(".tmp", "lsp-test").toAbsolutePath().normalize()
+        val dir: Path = Path.of(".tmp", "lsp-test").toAbsolutePath().normalize()
 
         fun uri(name: String): String = dir.resolve(name).toUri().toString()
         fun open(name: String, text: String) {
@@ -44,8 +44,7 @@ class LspTest {
             server.textDocumentService.didChange(DidChangeTextDocumentParams(id, listOf(event)))
         }
 
-        fun lastFor(uri: String): PublishDiagnosticsParams? =
-            client.published.lastOrNull { it.uri == uri }
+        fun lastFor(uri: String): PublishDiagnosticsParams? = client.published.lastOrNull { it.uri == uri }
 
         fun flush() = server.awaitChecks()
     }

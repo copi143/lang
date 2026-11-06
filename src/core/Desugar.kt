@@ -46,7 +46,7 @@ class Desugar(
                 params = emptyList(),
                 retType = sema,
                 body = CoreBlock(
-                    listOf(CoreExitStmt(frame, ExitEffect.Success, expr(d.value as lumos.ast.standard.StandardExpr, frame, null), d.span)),
+                    listOf(CoreExitStmt(frame, ExitEffect.Success, expr(d.value as StandardExpr, frame, null), d.span)),
                     d.span,
                 ),
                 frameId = frameId,

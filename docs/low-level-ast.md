@@ -157,6 +157,11 @@ data class LowVector(
 ) : LowType
 ```
 
+`LowType.effectiveBits` 统计类型值本身所需的有效 bit 数，不含 ABI 对齐和填充：
+标量取声明宽度，指针按当前后端的 64 位目标计，struct / array / vector 递归累加字段与
+元素，`Result` 按 `{ i32 tag, ok, err }` 布局累加，函数类型不是可存储值计 0，
+可伸缩向量按 vscale=1 计下界。
+
 说明：
 
 - 不在这里做 flat / boxed 选择，Core 阶段已经决定并写入类型描述。

@@ -22,16 +22,20 @@ import lumos.ast.core.*
 abstract class CoreRewrite(protected val program: CoreProgram) {
     protected var counter = 0
 
+    protected val nextId get() = counter++
+
     /** 各 pass 生成临时名：前缀 + $ + 序号（保持与既有命名约定一致）。 */
-    protected fun freshName(prefix: String): String = prefix + "\$" + counter++
+    protected fun freshName(prefix: String): String = "$prefix$$nextId"
 
     /**
      * 把表达式的 pre 包回表达式本身（BlockExpr）：pre 为空则原样返回。
      * 用于不能外提 pre 的位置（循环条件 = 每轮求值、短路右侧、分支条件）。
      */
-    protected fun wrapPre(pre: List<CoreStmt>, expr: CoreExpr): CoreExpr =
-        if (pre.isEmpty()) expr
-        else CoreBlockExpr(CoreBlock(pre + CoreExprStmt(expr, expr.span), expr.span), expr.type, expr.span)
+    protected fun wrapPre(pre: List<CoreStmt>, expr: CoreExpr): CoreExpr = if (pre.isEmpty()) {
+        expr
+    } else {
+        CoreBlockExpr(CoreBlock(pre + CoreExprStmt(expr, expr.span), expr.span), expr.type, expr.span)
+    }
 
     fun lower(): CoreProgram = program.copy(
         functions = program.functions.map { funDecl ->
@@ -39,8 +43,7 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
         },
     )
 
-    open fun rewriteBlock(block: CoreBlock): CoreBlock =
-        CoreBlock(block.stmts.flatMap(::rewriteStmt), block.span)
+    open fun rewriteBlock(block: CoreBlock): CoreBlock = CoreBlock(block.stmts.flatMap(::rewriteStmt), block.span)
 
     open fun rewriteStmt(stmt: CoreStmt): List<CoreStmt> = when (stmt) {
         is CoreBindStmt -> {
@@ -125,8 +128,7 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
     }
 
     open fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> = when (expr) {
-        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
-        is CoreZeroExpr, is CoreNameExpr, is CoreTagExpr, is CorePayloadExpr -> emptyList<CoreStmt>() to expr
+        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreZeroExpr, is CoreNameExpr, is CoreTagExpr, is CorePayloadExpr -> emptyList<CoreStmt>() to expr
 
         is CoreLambdaExpr -> {
             val body = rewriteBlock(expr.body)
@@ -224,8 +226,7 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
         is CoreMatchExpr -> {
             val (pre, scrutinee) = rewriteExpr(expr.scrutinee)
             pre to expr.copy(
-                scrutinee = scrutinee,
-                arms = expr.arms.map { it.copy(result = rewriteExpr(it.result).second) })
+                scrutinee = scrutinee, arms = expr.arms.map { it.copy(result = rewriteExpr(it.result).second) })
         }
 
         is CoreCatchExpr -> {

@@ -1,12 +1,7 @@
 package lumos.lsp
 
 import lumos.ast.*
-import lumos.ast.Decl
-import lumos.ast.Expr
-import lumos.ast.NamedType
-import lumos.ast.TypeAst
 import lumos.ast.standard.*
-import lumos.diag.CompileError
 import lumos.diag.DiagnosticBag
 import lumos.diag.Severity
 import lumos.diag.Span
@@ -26,7 +21,7 @@ import lumos.sema.TypeDisplay
 object SymbolQuery {
 
     /** 名字引用:1 基行、0 基码点列、文本与解析出的符号。 */
-    data class NameRef(val line: Int, val col: Int, val text: String, val symbol: lumos.ast.Symbol?)
+    data class NameRef(val line: Int, val col: Int, val text: String, val symbol: Symbol?)
 
     fun hover(text: String, fileName: String, line: Int, colU16: Int): String? {
         val ref = refAt(text, fileName, line, colU16) ?: return null
@@ -97,7 +92,7 @@ object SymbolQuery {
             return if (end16 > start16) t.substring(start16, end16) else null
         }
 
-        fun add(span: Span, symbol: lumos.ast.Symbol?) {
+        fun add(span: Span, symbol: Symbol?) {
             if (symbol == null) return
             val name = nameOf(span) ?: return
             out += NameRef(span.line, span.col, name, symbol)
@@ -110,8 +105,8 @@ object SymbolQuery {
 
     /** 与 SemanticHighlight.Walker 同构的收集器(两处遍历需随新节点同步)。 */
     private class Collector(
-        private val add: (Span, lumos.ast.Symbol?) -> Unit,
-        private val typeSymbols: Map<String, lumos.ast.Symbol>,
+        private val add: (Span, Symbol?) -> Unit,
+        private val typeSymbols: Map<String, Symbol>,
     ) {
 
         fun type(t: TypeAst?) {
@@ -158,7 +153,6 @@ object SymbolQuery {
                 }
 
                 is DerefLValue -> expr(lv.expr)
-                else -> {}
             }
         }
 

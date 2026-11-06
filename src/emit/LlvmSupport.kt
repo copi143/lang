@@ -51,45 +51,21 @@ object LlvmSupport {
 }
 
 class LlvmModule(moduleName: String) : AutoCloseable {
-    private val context: Long
-    private val module: Long
-    private val builder: Long
-    private val allocaBuilder: Long
-    private val targetData: Long
-    private var closed = false
-
-    val i1: Long
-    val i8: Long
-    val i16: Long
-    val i32: Long
-    val i64: Long
-    val f32: Long
-    val f64: Long
-    val ptr: Long
-    val void: Long
-
     init {
         LlvmSupport.ensureLoaded()
-        context = LLVMCore.LLVMContextCreate()
-        module = LLVMCore.LLVMModuleCreateWithNameInContext(moduleName, context)
-        builder = LLVMCore.LLVMCreateBuilderInContext(context)
-        allocaBuilder = LLVMCore.LLVMCreateBuilderInContext(context)
-        i1 = LLVMCore.LLVMInt1TypeInContext(context)
-        i8 = LLVMCore.LLVMInt8TypeInContext(context)
-        i16 = LLVMCore.LLVMInt16TypeInContext(context)
-        i32 = LLVMCore.LLVMInt32TypeInContext(context)
-        i64 = LLVMCore.LLVMInt64TypeInContext(context)
-        f32 = LLVMCore.LLVMFloatTypeInContext(context)
-        f64 = LLVMCore.LLVMDoubleTypeInContext(context)
-        ptr = LLVMCore.LLVMPointerTypeInContext(context, 0)
-        void = LLVMCore.LLVMVoidTypeInContext(context)
+    }
 
-        val triple = LLVMTargetMachine.LLVMGetDefaultTargetTriple()
-            ?: throw IllegalStateException("LLVM 无法获取默认目标三元组")
-        LLVMCore.LLVMSetTarget(module, triple)
+    private var closed = false
+    private val context: Long = LLVMCore.LLVMContextCreate()
+    private val module: Long = LLVMCore.LLVMModuleCreateWithNameInContext(moduleName, context)
+    private val builder: Long = LLVMCore.LLVMCreateBuilderInContext(context)
+    private val allocaBuilder: Long = LLVMCore.LLVMCreateBuilderInContext(context)
+    private val targetData: Long = run {
+        val targetTriple = LLVMTargetMachine.LLVMGetDefaultTargetTriple() ?: throw IllegalStateException("LLVM 无法获取默认目标三元组")
+        LLVMCore.LLVMSetTarget(module, targetTriple)
         val targetOut = PointerBuffer.allocateDirect(1)
         val errorOut = PointerBuffer.allocateDirect(1)
-        if (LLVMTargetMachine.LLVMGetTargetFromTriple(triple, targetOut, errorOut)) {
+        if (LLVMTargetMachine.LLVMGetTargetFromTriple(targetTriple, targetOut, errorOut)) {
             val msg = errorOut.get(0).let { p ->
                 if (p == 0L) "unknown target" else MemoryUtil.memUTF8(p)
             }
@@ -98,17 +74,28 @@ class LlvmModule(moduleName: String) : AutoCloseable {
         val target = targetOut.get(0)
         val machine = LLVMTargetMachine.LLVMCreateTargetMachine(
             target,
-            triple,
+            targetTriple,
             "",
             "",
             LLVMTargetMachine.LLVMCodeGenLevelNone,
             LLVMTargetMachine.LLVMRelocDefault,
             LLVMTargetMachine.LLVMCodeModelDefault,
         )
-        targetData = LLVMTargetMachine.LLVMCreateTargetDataLayout(machine)
+        val targetData = LLVMTargetMachine.LLVMCreateTargetDataLayout(machine)
         LLVMCore.LLVMSetDataLayout(module, LLVMTarget.LLVMCopyStringRepOfTargetData(targetData) ?: "")
         LLVMTargetMachine.LLVMDisposeTargetMachine(machine)
+        targetData
     }
+
+    val i1: Long = LLVMCore.LLVMInt1TypeInContext(context)
+    val i8: Long = LLVMCore.LLVMInt8TypeInContext(context)
+    val i16: Long = LLVMCore.LLVMInt16TypeInContext(context)
+    val i32: Long = LLVMCore.LLVMInt32TypeInContext(context)
+    val i64: Long = LLVMCore.LLVMInt64TypeInContext(context)
+    val f32: Long = LLVMCore.LLVMFloatTypeInContext(context)
+    val f64: Long = LLVMCore.LLVMDoubleTypeInContext(context)
+    val ptr: Long = LLVMCore.LLVMPointerTypeInContext(context, 0)
+    val void: Long = LLVMCore.LLVMVoidTypeInContext(context)
 
     fun typeArray(element: Long, count: Int): Long = LLVMCore.LLVMArrayType2(element, count.toLong())
 

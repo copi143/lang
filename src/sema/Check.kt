@@ -1,6 +1,6 @@
 package lumos.sema
+
 import lumos.ast.*
-import lumos.ast.ConversionClassify
 import lumos.ast.core.ConversionKind
 import lumos.ast.standard.*
 import lumos.diag.Category
@@ -8,6 +8,13 @@ import lumos.diag.DiagnosticBag
 import lumos.diag.Span
 import java.util.*
 import kotlin.collections.*
+import kotlin.ranges.downTo
+import kotlin.text.any
+import kotlin.text.drop
+import kotlin.text.first
+import kotlin.text.firstOrNull
+import kotlin.text.isDigit
+import kotlin.text.toIntOrNull
 
 class Check(private val diagnostics: DiagnosticBag) {
     private val structs = mutableMapOf<String, StructSymbol>()
@@ -51,7 +58,15 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     fun check(p: Program): Program {
         // 注入 CastErr(as? 的错误类型;保留名,用户同名声明会被重复检查拦截)。
-        val program = p.copy(decls = listOf<Decl>(VariantTypeDecl("CastErr", listOf(VariantDecl("overflow", null, Span.none)), Span.none)) + p.decls)
+        val program = p.copy(
+            decls = listOf<Decl>(
+                VariantTypeDecl(
+                    "CastErr",
+                    listOf(VariantDecl("overflow", null, Span.none)),
+                    Span.none
+                )
+            ) + p.decls
+        )
         functions["print"] = BuiltinSymbol(
             "print",
             SemaType.Fun(listOf(SemaType.I32), SemaType.Unit, Color.Act),
@@ -89,69 +104,77 @@ class Check(private val diagnostics: DiagnosticBag) {
         for (decl in program.decls) {
             diagnostics.pushFile(program.declFiles[decl])
             try {
-            when (decl) {
-                is StructDecl -> {
-                    if (decl.name in structs || decl.name in marks) {
-                        diagnostics.error(Category.Name, decl.span, "重复的结构体 ${decl.name}")
-                    }
-                    structs[decl.name] = StructSymbol(decl.name, decl.fields).also { it.declSpan = decl.span ; it.declFile = program.declFiles[decl] }
-                }
-
-                is FunDecl -> {
-                    if (decl.name in functions) {
-                        diagnostics.error(Category.Name, decl.span, "重复的函数 ${decl.name}")
-                    }
-                    val params = decl.params.map { resolveType(it.type) }
-                    val ret = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
-                    decl.semaReturnType = ret
-                    decl.semaParams = params
-                    functions[decl.name] = FunSymbol(
-                        decl.name,
-                        SemaType.Fun(params, ret, decl.color, unwrapTypeAst(decl.returnType) is OrType),
-                        decl.color,
-                        decl.params.map { it.kind },
-                    ).also { it.declSpan = decl.span ; it.declFile = program.declFiles[decl] }
-                }
-
-                is DefConstDecl -> {
-                    // 带类型:直接登记。省略类型(顶层 val):先占位,登记遍结束后
-                    // 按声明序推导回填——常量之间的引用必须先声明。
-                    val ty = decl.type?.let { resolveType(it) } ?: SemaType.Error
-                    constants[decl.name] = ConstSymbol(decl.name, ty, decl.value).also { it.declSpan = decl.span ; it.declFile = program.declFiles[decl] }
-                }
-
-                is MarkDecl -> {
-                    if (decl.name in marks || decl.name in structs || decl.name in variantTypes) {
-                        diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
-                    }
-                    marks[decl.name] = MarkSymbol(decl.name)
-                }
-
-                is VariantTypeDecl -> {
-                    if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
-                        diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
-                    }
-                    val vs = decl.variants.mapIndexed { i, v ->
-                        if (v.name in variants) diagnostics.error(Category.Name, v.span, "重复的变体 ${v.name}")
-                        val payload = v.payload?.let { resolveType(it) }
-                        if (payload != null && payload != SemaType.I32 && payload != SemaType.Bool) {
-                            diagnostics.error(Category.Unimplemented, v.span, "变体载荷第一版只支持 i32/bool")
+                when (decl) {
+                    is StructDecl -> {
+                        if (decl.name in structs || decl.name in marks) {
+                            diagnostics.error(Category.Name, decl.span, "重复的结构体 ${decl.name}")
                         }
-                        VariantSymbol(v.name, decl.name, i, payload).also { it.declSpan = v.span ; it.declFile = program.declFiles[decl] ; variants[v.name] = it }
+                        structs[decl.name] = StructSymbol(decl.name, decl.fields).also {
+                            it.declSpan = decl.span; it.declFile = program.declFiles[decl]
+                        }
                     }
-                    variantTypes[decl.name] = VariantTypeSymbol(decl.name, vs).also { it.declSpan = decl.span ; it.declFile = program.declFiles[decl] }
-                }
 
-                is EnumDecl -> {
-                    if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
-                        diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
+                    is FunDecl -> {
+                        if (decl.name in functions) {
+                            diagnostics.error(Category.Name, decl.span, "重复的函数 ${decl.name}")
+                        }
+                        val params = decl.params.map { resolveType(it.type) }
+                        val ret = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+                        decl.semaReturnType = ret
+                        decl.semaParams = params
+                        functions[decl.name] = FunSymbol(
+                            decl.name,
+                            SemaType.Fun(params, ret, decl.color, unwrapTypeAst(decl.returnType) is OrType),
+                            decl.color,
+                            decl.params.map { it.kind },
+                        ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
                     }
-                    checkEnumTable(decl)
-                }
 
-                is UseDecl -> diagnostics.error(Category.Syntax, decl.span, "use 未展开")
-                is UnsupportedDecl -> diagnostics.error(Category.Unimplemented, decl.span, decl.reason)
-            }
+                    is DefConstDecl -> {
+                        // 带类型:直接登记。省略类型(顶层 val):先占位,登记遍结束后
+                        // 按声明序推导回填——常量之间的引用必须先声明。
+                        val ty = decl.type?.let { resolveType(it) } ?: SemaType.Error
+                        constants[decl.name] = ConstSymbol(decl.name, ty, decl.value).also {
+                            it.declSpan = decl.span; it.declFile = program.declFiles[decl]
+                        }
+                    }
+
+                    is MarkDecl -> {
+                        if (decl.name in marks || decl.name in structs || decl.name in variantTypes) {
+                            diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
+                        }
+                        marks[decl.name] = MarkSymbol(decl.name)
+                    }
+
+                    is VariantTypeDecl -> {
+                        if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
+                            diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
+                        }
+                        val vs = decl.variants.mapIndexed { i, v ->
+                            if (v.name in variants) diagnostics.error(Category.Name, v.span, "重复的变体 ${v.name}")
+                            val payload = v.payload?.let { resolveType(it) }
+                            if (payload != null && payload != SemaType.I32 && payload != SemaType.Bool) {
+                                diagnostics.error(Category.Unimplemented, v.span, "变体载荷第一版只支持 i32/bool")
+                            }
+                            VariantSymbol(v.name, decl.name, i, payload).also {
+                                it.declSpan = v.span; it.declFile = program.declFiles[decl]; variants[v.name] = it
+                            }
+                        }
+                        variantTypes[decl.name] = VariantTypeSymbol(decl.name, vs).also {
+                            it.declSpan = decl.span; it.declFile = program.declFiles[decl]
+                        }
+                    }
+
+                    is EnumDecl -> {
+                        if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
+                            diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
+                        }
+                        checkEnumTable(decl)
+                    }
+
+                    is UseDecl -> diagnostics.error(Category.Syntax, decl.span, "use 未展开")
+                    is UnsupportedDecl -> diagnostics.error(Category.Unimplemented, decl.span, decl.reason)
+                }
             } finally {
                 diagnostics.popFile()
             }
@@ -160,16 +183,18 @@ class Check(private val diagnostics: DiagnosticBag) {
         for (decl in program.decls.filterIsInstance<DefConstDecl>()) {
             diagnostics.pushFile(program.declFiles[decl])
             try {
-            if (decl.type == null) {
-                val savedColor = currentColor
-                currentColor = Color.Def
-                val inferred = expr(decl.value as? StandardExpr ?: continue)
-                currentColor = savedColor
-                decl.semaType = inferred
-                constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value).also { it.declSpan = decl.span ; it.declFile = program.declFiles[decl] }
-            } else {
-                decl.semaType = constants[decl.name]?.type
-            }
+                if (decl.type == null) {
+                    val savedColor = currentColor
+                    currentColor = Color.Def
+                    val inferred = expr(decl.value as? StandardExpr ?: continue)
+                    currentColor = savedColor
+                    decl.semaType = inferred
+                    constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value).also {
+                        it.declSpan = decl.span; it.declFile = program.declFiles[decl]
+                    }
+                } else {
+                    decl.semaType = constants[decl.name]?.type
+                }
             } finally {
                 diagnostics.popFile()
             }
@@ -177,34 +202,36 @@ class Check(private val diagnostics: DiagnosticBag) {
         for (decl in program.decls) {
             diagnostics.pushFile(program.declFiles[decl])
             try {
-            when (decl) {
-                is StructDecl -> decl.fields.forEach {
-                    val t = resolveType(it.type)
-                    it.sema = t
-                    if (t is SemaType.Or) {
-                        diagnostics.error(
-                            Category.Unimplemented, it.span, "Result 字段布局尚未实现；请先使用局部变量或参数保存 Result"
-                        )
+                when (decl) {
+                    is StructDecl -> decl.fields.forEach {
+                        val t = resolveType(it.type)
+                        it.sema = t
+                        if (t is SemaType.Or) {
+                            diagnostics.error(
+                                Category.Unimplemented,
+                                it.span,
+                                "Result 字段布局尚未实现；请先使用局部变量或参数保存 Result"
+                            )
+                        }
+                        if (t == SemaType.Name) {
+                            diagnostics.error(
+                                Category.Unimplemented, it.span, "name 字段布局尚未实现；请先使用局部变量或参数保存 name"
+                            )
+                        }
                     }
-                    if (t == SemaType.Name) {
-                        diagnostics.error(
-                            Category.Unimplemented, it.span, "name 字段布局尚未实现；请先使用局部变量或参数保存 name"
-                        )
+
+                    is FunDecl -> checkFun(decl)
+                    is DefConstDecl -> {
+                        val savedColor = currentColor
+                        currentColor = Color.Def
+                        val ty = expr(decl.value as? StandardExpr ?: throw IllegalStateException())
+                        currentColor = savedColor
+                        decl.semaType = constants[decl.name]!!.type
+                        expect(decl.value.span, constants[decl.name]!!.type, ty)
                     }
-                }
 
-                is FunDecl -> checkFun(decl)
-                is DefConstDecl -> {
-                    val savedColor = currentColor
-                    currentColor = Color.Def
-                    val ty = expr(decl.value as? StandardExpr ?: throw IllegalStateException())
-                    currentColor = savedColor
-                    decl.semaType = constants[decl.name]!!.type
-                    expect(decl.value.span, constants[decl.name]!!.type, ty)
+                    else -> Unit
                 }
-
-                else -> Unit
-            }
             } finally {
                 diagnostics.popFile()
             }
@@ -1170,7 +1197,12 @@ class Check(private val diagnostics: DiagnosticBag) {
         return SemaType.Error
     }
 
-    private fun builtinCall(name: String, expr: CallExpr, args: List<StandardExpr>, expected: SemaType? = null): SemaType {
+    private fun builtinCall(
+        name: String,
+        expr: CallExpr,
+        args: List<StandardExpr>,
+        expected: SemaType? = null
+    ): SemaType {
         if (name == "print") {
             noteActEffect(expr.span, "fun 不能调用 act（print）")
             if (args.size != 1) diagnostics.error(Category.Type, expr.span, "print 期望 1 个参数")
@@ -1180,6 +1212,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                     t is SemaType.Or -> diagnostics.error(Category.Result, args[0].span, "必须用 or 处理错误")
                     t is SemaType.Bits && t.arith == NumArith.None ->
                         diagnostics.error(Category.Type, args[0].span, "仅按位类型没有值语义,不能 print")
+
                     t !is SemaType.Bits && t != SemaType.Str && t != SemaType.Char && t != SemaType.Name && t != SemaType.Error && t != SemaType.Bool ->
                         diagnostics.error(Category.Type, expr.args[0].span, "print 不支持该类型")
                 }
@@ -1396,7 +1429,11 @@ class Check(private val diagnostics: DiagnosticBag) {
             else -> null
         }
         if (elem == null && expr.elements.isEmpty()) {
-            diagnostics.error(Category.Type, expr.span, "空数组字面量无法推断元素类型:请显式标注(如 i32#[])或提供期望类型")
+            diagnostics.error(
+                Category.Type,
+                expr.span,
+                "空数组字面量无法推断元素类型:请显式标注(如 i32#[])或提供期望类型"
+            )
             return SemaType.Array(SemaType.Error)
         }
         val types = expr.elements.mapIndexed { i, e ->
@@ -1535,43 +1572,44 @@ class Check(private val diagnostics: DiagnosticBag) {
             // 类型名统一从标识符解析（词法不再有类型专词）：数值书写(i8/u16/f32…)按宽度白名单映射。
             bitsTypeOf(ast.name)?.let { return it }
             when {
-            ast.name == "bool" -> SemaType.Bool
-            ast.name == "Unit" -> SemaType.Unit
-            ast.name == "name" -> SemaType.Name
-            ast.name == "Result" -> {
-                if (ast.args.size != 2) {
-                    diagnostics.error(Category.Result, ast.span, "Result 必须有两个类型参数 Result<T, E>")
-                    SemaType.Error
-                } else {
-                    val ok = resolveType(ast.args[0])
-                    val err = resolveType(ast.args[1])
-                    if (ok is SemaType.Mark || err is SemaType.Mark) {
-                        diagnostics.error(Category.Result, ast.span, "标记不能出现在 Result 里")
+                ast.name == "bool" -> SemaType.Bool
+                ast.name == "Unit" -> SemaType.Unit
+                ast.name == "name" -> SemaType.Name
+                ast.name == "Result" -> {
+                    if (ast.args.size != 2) {
+                        diagnostics.error(Category.Result, ast.span, "Result 必须有两个类型参数 Result<T, E>")
                         SemaType.Error
-                    } else SemaType.Or(ok, err)
+                    } else {
+                        val ok = resolveType(ast.args[0])
+                        val err = resolveType(ast.args[1])
+                        if (ok is SemaType.Mark || err is SemaType.Mark) {
+                            diagnostics.error(Category.Result, ast.span, "标记不能出现在 Result 里")
+                            SemaType.Error
+                        } else SemaType.Or(ok, err)
+                    }
+                }
+
+                ast.name == "char" -> SemaType.Char
+                ast.name == "string" -> SemaType.Str
+                ast.name.firstOrNull() in setOf('i', 'u', 'f') && ast.args.isEmpty() -> {
+                    diagnostics.error(Category.Unimplemented, ast.span, numericWidthError(ast.name))
+                    SemaType.Error
+                }
+
+                ast.args.isNotEmpty() -> {
+                    diagnostics.error(Category.Unimplemented, ast.span, "泛型第一版未实现")
+                    SemaType.Error
+                }
+
+                ast.name in structs -> SemaType.Struct(ast.name)
+                ast.name in variantTypes -> SemaType.Variant(ast.name)
+                ast.name in enumTables -> SemaType.Variant(ast.name)
+                ast.name in marks -> SemaType.Mark(ast.name)
+                else -> {
+                    diagnostics.error(Category.Name, ast.span, "未知类型 ${ast.name}")
+                    SemaType.Error
                 }
             }
-
-            ast.name == "char" -> SemaType.Char
-            ast.name == "string" -> SemaType.Str
-            ast.name.firstOrNull() in setOf('i', 'u', 'f') && ast.args.isEmpty() -> {
-                diagnostics.error(Category.Unimplemented, ast.span, numericWidthError(ast.name))
-                SemaType.Error
-            }
-            ast.args.isNotEmpty() -> {
-                diagnostics.error(Category.Unimplemented, ast.span, "泛型第一版未实现")
-                SemaType.Error
-            }
-
-            ast.name in structs -> SemaType.Struct(ast.name)
-            ast.name in variantTypes -> SemaType.Variant(ast.name)
-            ast.name in enumTables -> SemaType.Variant(ast.name)
-            ast.name in marks -> SemaType.Mark(ast.name)
-            else -> {
-                diagnostics.error(Category.Name, ast.span, "未知类型 ${ast.name}")
-                SemaType.Error
-            }
-        }
         }
 
         is SliceType -> {
@@ -1982,16 +2020,14 @@ class Check(private val diagnostics: DiagnosticBag) {
         return "第一版${kind}宽度只支持 $legal：$name"
     }
 
-    private fun fitsInt(v: Long, bits: SemaType.Bits): Boolean {
-        if (bits.width > 64) return true // 更宽域无法用 Long 判定,放行(CoreEval 另有域检查)
-        return when (bits.arith) {
-            NumArith.Unsigned -> v >= 0 && (bits.width == 64 || v < (1L shl bits.width))
-            NumArith.Signed -> when (bits.width) {
-                64 -> true
-                else -> v in (-(1L shl (bits.width - 1))..(1L shl (bits.width - 1)) - 1)
-            }
-            else -> true
+    private fun fitsInt(v: Long, bits: SemaType.Bits): Boolean = bits.width > 64 || when (bits.arith) {
+        NumArith.Unsigned -> v >= 0 && (bits.width == 64 || v < (1L shl bits.width))
+        NumArith.Signed -> when (bits.width) {
+            64 -> true
+            else -> v in (-(1L shl (bits.width - 1))..(1L shl (bits.width - 1)) - 1)
         }
+
+        else -> true
     }
 
     private fun typeNameOf(bits: SemaType.Bits): String =
@@ -2111,7 +2147,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             }
             return SemaType.I32
         }
-        val t = lit.tag!!
+        val t = lit.tag
         val bits = bitsTypeOf(t)
         if (bits == null || bits.arith == NumArith.Float) {
             diagnostics.error(
@@ -2130,7 +2166,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             if (exp != null && exp.arith == NumArith.Float) return exp
             return SemaType.F64
         }
-        val t = lit.tag!!
+        val t = lit.tag
         val bits = bitsTypeOf(t)
         return if (bits != null && bits.arith == NumArith.Float) {
             bits

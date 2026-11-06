@@ -1,60 +1,7 @@
 package lumos.lsp
 
-import lumos.ast.Decl
-import lumos.ast.EnumDecl
-import lumos.ast.Expr
-import lumos.ast.FunDecl
-import lumos.ast.FunSymbol
-import lumos.ast.BuiltinSymbol
-import lumos.ast.ConstSymbol
-import lumos.ast.DefConstDecl
-import lumos.ast.LocalSymbol
-import lumos.ast.MarkSymbol
-import lumos.ast.NamedType
-import lumos.ast.ParamSymbol
-import lumos.ast.Pattern
-import lumos.ast.StructDecl
-import lumos.ast.StructSymbol
-import lumos.ast.Symbol
-import lumos.ast.TypeAst
-import lumos.ast.VariantDecl
-import lumos.ast.VariantSymbol
-import lumos.ast.VariantTypeDecl
-import lumos.ast.VariantTypeSymbol
-import lumos.ast.standard.AssignStmt
-import lumos.ast.standard.BindStmt
-import lumos.ast.standard.Block
-import lumos.ast.standard.BlockExpr
-import lumos.ast.standard.BinaryExpr
-import lumos.ast.standard.CallExpr
-import lumos.ast.standard.CastExpr
-import lumos.ast.standard.CatchExpr
-import lumos.ast.standard.DerefLValue
-import lumos.ast.standard.ExprStmt
-import lumos.ast.standard.FailExpr
-import lumos.ast.standard.FieldExpr
-import lumos.ast.standard.FieldLValue
-import lumos.ast.standard.ForStmt
-import lumos.ast.standard.GroupExpr
-import lumos.ast.standard.IfExpr
-import lumos.ast.standard.IfStmt
-import lumos.ast.standard.IndexExpr
-import lumos.ast.standard.IndexLValue
-import lumos.ast.standard.LValue
-import lumos.ast.standard.LambdaExpr
-import lumos.ast.standard.LeaveStmt
-import lumos.ast.standard.MatchExpr
-import lumos.ast.standard.NameExpr
-import lumos.ast.standard.NameLValue
-import lumos.ast.standard.ArrayLit
-import lumos.ast.standard.NewExpr
-import lumos.ast.standard.ReturnStmt
-import lumos.ast.standard.StandardExpr
-import lumos.ast.standard.Stmt
-import lumos.ast.standard.ResultExpr
-import lumos.ast.standard.UnaryMinus
-import lumos.ast.standard.WhileStmt
-import lumos.ast.standard.WrapExpr
+import lumos.ast.*
+import lumos.ast.standard.*
 import lumos.diag.CompileError
 import lumos.diag.DiagnosticBag
 import lumos.parse.Load
@@ -159,27 +106,27 @@ object SemanticHighlight {
                     lastName?.let { (l, c, n) -> put(l, c, n, T_TYPE, 0) }
                     put(line, col, tokText.length, T_KEYWORD, 0)
                 }
+
                 LumosLexer.AT -> {
                     // 循环标签:`name@for` 的声明名字紧跟 AT 之前;break@name 的引用在 AT 之后。
                     if (prevType == LumosLexer.NAME) lastName?.let { (l, c, n) -> put(l, c, n, T_FUNCTION, 0) }
                     put(line, col, tokText.length, T_KEYWORD, 0)
                 }
+
                 LumosLexer.NAME -> {
                     names += NameToken(line, col, tokText)
                     lastName = Triple(line, col, tokText.length)
                     val (ty, mods) = when {
                         prevType == LumosLexer.AT -> T_FUNCTION to 0
                         prevText == "." || prevText == "::" -> T_PROPERTY to 0
-                        prevType == LumosLexer.FUN || prevType == LumosLexer.ACT || prevType == LumosLexer.DEF ->
-                            T_FUNCTION to M_DECLARATION
-                        prevType == LumosLexer.STRUCT || prevType == LumosLexer.VARIANT ||
-                            prevType == LumosLexer.ENUM || prevType == LumosLexer.MARK -> T_TYPE to M_DECLARATION
-                        prevType == LumosLexer.VAL || prevType == LumosLexer.VAR || prevType == LumosLexer.MUT ||
-                            prevType == LumosLexer.FOR -> T_VARIABLE to M_DECLARATION
+                        prevType == LumosLexer.FUN || prevType == LumosLexer.ACT || prevType == LumosLexer.DEF -> T_FUNCTION to M_DECLARATION
+                        prevType == LumosLexer.STRUCT || prevType == LumosLexer.VARIANT || prevType == LumosLexer.ENUM || prevType == LumosLexer.MARK -> T_TYPE to M_DECLARATION
+                        prevType == LumosLexer.VAL || prevType == LumosLexer.VAR || prevType == LumosLexer.MUT || prevType == LumosLexer.FOR -> T_VARIABLE to M_DECLARATION
                         else -> -1 to 0
                     }
                     put(line, col, tokText.length, ty, mods)
                 }
+
                 else -> if (type in KEYWORDS) put(line, col, tokText.length, T_KEYWORD, 0)
             }
             if (t.channel != LumosLexer.HIDDEN && t.type != LumosLexer.NL) {
@@ -222,20 +169,24 @@ object SemanticHighlight {
                     mark(t.span.line, t.span.col, T_TYPE)
                     t.args.forEach(::type)
                 }
-                is lumos.ast.ParenType -> type(t.inner)
-                is lumos.ast.PtrType -> type(t.inner)
-                is lumos.ast.SliceType -> type(t.inner)
-                is lumos.ast.ArrayType -> type(t.inner)
-                is lumos.ast.AddrType -> type(t.inner)
-                is lumos.ast.OrType -> {
+
+                is ParenType -> type(t.inner)
+                is PtrType -> type(t.inner)
+                is SliceType -> type(t.inner)
+                is ArrayType -> type(t.inner)
+                is AddrType -> type(t.inner)
+                is OrType -> {
                     type(t.ok); type(t.err)
                 }
-                is lumos.ast.FunType -> {
+
+                is FunType -> {
                     t.params.forEach(::type); type(t.ret)
                 }
-                is lumos.ast.ActType -> {
+
+                is ActType -> {
                     t.params.forEach(::type); type(t.ret)
                 }
+
                 else -> {}
             }
         }
@@ -261,18 +212,23 @@ object SemanticHighlight {
                 is BindStmt -> {
                     type(s.type); expr(s.value)
                 }
+
                 is AssignStmt -> {
                     lvalue(s.target); expr(s.value)
                 }
+
                 is IfStmt -> {
                     expr(s.cond); block(s.thenBlock); s.elseBlock?.let(::block)
                 }
+
                 is WhileStmt -> {
                     expr(s.cond); block(s.body)
                 }
+
                 is ForStmt -> {
                     expr(s.start); s.end?.let(::expr); block(s.body)
                 }
+
                 is ReturnStmt -> s.value?.let(::expr)
                 is LeaveStmt -> s.value?.let(::expr)
                 is ExprStmt -> expr(s.expr)
@@ -287,6 +243,7 @@ object SemanticHighlight {
                 is IndexLValue -> {
                     lvalue(lv.receiver); expr(lv.index)
                 }
+
                 is DerefLValue -> expr(lv.expr)
                 else -> {}
             }
@@ -299,17 +256,21 @@ object SemanticHighlight {
                 is BinaryExpr -> {
                     expr(se.left); expr(se.right)
                 }
+
                 is UnaryMinus -> expr(se.inner)
                 is CastExpr -> {
                     expr(se.inner); type(se.target)
                 }
+
                 is FieldExpr -> expr(se.receiver)
                 is IndexExpr -> {
                     expr(se.receiver); expr(se.index)
                 }
+
                 is CallExpr -> {
                     expr(se.callee); se.args.forEach(::expr)
                 }
+
                 is NewExpr -> mark(se.span.line, se.span.col, T_TYPE)
                 is ArrayLit -> se.elements.forEach(::expr)
                 is GroupExpr -> expr(se.inner)
@@ -322,12 +283,15 @@ object SemanticHighlight {
                         expr(arm.result)
                     }
                 }
+
                 is CatchExpr -> {
                     expr(se.left); expr(se.right)
                 }
+
                 is IfExpr -> {
                     expr(se.cond); block(se.thenBlock); se.elseBlock?.let(::block)
                 }
+
                 is BlockExpr -> block(se.block)
                 is FailExpr -> se.value?.let(::expr)
                 is LambdaExpr -> {
@@ -335,6 +299,7 @@ object SemanticHighlight {
                     block(se.body)
                     se.tailExpr?.let(::expr)
                 }
+
                 else -> {}
             }
         }
@@ -354,15 +319,18 @@ object SemanticHighlight {
                     type(d.returnType)
                     block(d.body)
                 }
+
                 is StructDecl -> d.fields.forEach { type(it.type) }
                 is VariantTypeDecl -> d.variants.forEach { type(it.payload) }
                 is EnumDecl -> {
                     d.columns.forEach { type(it.type) }
                     d.rows.forEach { row -> row.values.forEach(::expr) }
                 }
+
                 is DefConstDecl -> {
                     type(d.type); expr(d.value)
                 }
+
                 else -> {}
             }
         }

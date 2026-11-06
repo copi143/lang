@@ -12,11 +12,13 @@ import kotlin.test.assertTrue
 class NumberLiteralTest : LumosTest() {
     // ----- NumberLiterals.parseInt -----
 
+    @Suppress("KotlinMisorderedAssertEqualsArguments")
     @Test
     fun intWithoutSuffix() {
         assertEquals(ParsedNumber.Ok(123L, null), NumberLiterals.parseInt("123"))
     }
 
+    @Suppress("KotlinMisorderedAssertEqualsArguments")
     @Test
     fun intWithSuffix() {
         assertEquals(ParsedNumber.Ok(42L, "i64"), NumberLiterals.parseInt("42_i64"))
@@ -38,11 +40,13 @@ class NumberLiteralTest : LumosTest() {
 
     // ----- NumberLiterals.parseFloat -----
 
+    @Suppress("KotlinMisorderedAssertEqualsArguments")
     @Test
     fun floatWithoutSuffix() {
         assertEquals(ParsedNumber.Ok(1.5, null), NumberLiterals.parseFloat("1.5"))
     }
 
+    @Suppress("KotlinMisorderedAssertEqualsArguments")
     @Test
     fun floatWithSuffix() {
         assertEquals(ParsedNumber.Ok(2.0, "f64"), NumberLiterals.parseFloat("2.0_f64"))
@@ -109,6 +113,7 @@ class NumberLiteralTest : LumosTest() {
 
     // ----- 进制字面量：b'1010 / o'644 / h'e03 -----
 
+    @Suppress("KotlinMisorderedAssertEqualsArguments")
     @Test
     fun radixLiteralValues() {
         assertEquals(ParsedNumber.Ok(10L, null), NumberLiterals.parseRadix("b'1010"))
@@ -117,6 +122,7 @@ class NumberLiteralTest : LumosTest() {
         assertEquals(ParsedNumber.Ok(255L, null), NumberLiterals.parseRadix("h'FF"))
     }
 
+    @Suppress("KotlinMisorderedAssertEqualsArguments")
     @Test
     fun radixLiteralWithSuffix() {
         assertEquals(ParsedNumber.Ok(255L, "i64"), NumberLiterals.parseRadix("h'FF_i64"))

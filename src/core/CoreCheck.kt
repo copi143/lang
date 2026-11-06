@@ -1,6 +1,7 @@
 package lumos.core
 
 import lumos.ast.ConversionClassify
+import lumos.ast.FunDecl
 import lumos.ast.LocalSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.*
@@ -14,7 +15,7 @@ import java.util.*
  */
 class CoreCheck(private val program: CoreProgram) {
     fun check() {
-        check(program.decls.none { it is lumos.ast.FunDecl }) {
+        check(program.decls.none { it is FunDecl }) {
             "CoreCheck: 顶层声明中仍包含 surface FunDecl"
         }
         val names = mutableSetOf<String>()
@@ -71,6 +72,7 @@ class CoreCheck(private val program: CoreProgram) {
                         "CoreCheck: 转换 ${expr.inner.type} -> ${expr.type} 的分类是 ${expr.kind},应为 $expect"
                     }
                 }
+
                 is CoreMatchExpr -> error("CoreCheck: CoreMatchExpr 应已由 LowerMatch 下降")
                 is CoreCatchExpr -> error("CoreCheck: CoreCatchExpr 应已由 LowerCatch 下降")
                 is CoreIfExpr -> error("CoreCheck: CoreIfExpr 应已由 LowerIf 下降")
@@ -97,6 +99,5 @@ class CoreCheck(private val program: CoreProgram) {
         }
     }
 
-    private fun <T> identitySet(): MutableSet<T> =
-        Collections.newSetFromMap(IdentityHashMap<T, Boolean>())
+    private fun <T> identitySet(): MutableSet<T> = Collections.newSetFromMap(IdentityHashMap<T, Boolean>())
 }

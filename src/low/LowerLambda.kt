@@ -51,7 +51,7 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
 
     // 捕获源读取（host 的本地槽；嵌套 lambda 的外层捕获已在 entry 入槽）。
     val stores = mutableListOf<LowCaptureStore>()
-    if (nlValue != null && nlType != null) {
+    if (nlType != null) {
         stores += LowCaptureStore(nlValue, LowType.Ptr(nlType), Ownership.Borrowed)
     }
     lambdaNlValues.forEach { (v, t) ->
