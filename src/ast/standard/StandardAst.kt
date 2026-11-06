@@ -12,6 +12,8 @@ data class Program(
     override val span: Span = Span.none,
     /** 声明 -> 来源文件(Load 装载时回填;身份语义,LSP 跳转与诊断归属用)。 */
     val declFiles: MutableMap<Decl, String> = java.util.IdentityHashMap(),
+    /** 类型名 -> 符号(Check 登记后填充;LSP 类型名悬停/跳转用)。 */
+    val typeSymbols: MutableMap<String, Symbol> = mutableMapOf(),
 ) : StandardNode
 
 data class UseDecl(

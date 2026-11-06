@@ -79,7 +79,8 @@ object Load {
                             done,
                             out,
                             false,
-                            overlay
+                            overlay,
+                            files,
                         )
                     }
                 }

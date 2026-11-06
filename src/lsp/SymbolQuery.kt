@@ -103,17 +103,19 @@ object SymbolQuery {
             out += NameRef(span.line, span.col, name, symbol)
         }
 
-        val w = Collector(::add)
+        val w = Collector(::add, checked.typeSymbols)
         checked.decls.forEach(w::decl)
         return out
     }
 
     /** 与 SemanticHighlight.Walker 同构的收集器(两处遍历需随新节点同步)。 */
-    private class Collector(private val add: (Span, lumos.ast.Symbol?) -> Unit) {
+    private class Collector(
+        private val add: (Span, lumos.ast.Symbol?) -> Unit,
+        private val typeSymbols: Map<String, lumos.ast.Symbol>,
+    ) {
 
         fun type(t: TypeAst?) {
-            // 类型名的悬停/跳转需要 Check 的类型表,后续暴露;本轮覆盖值引用面。
-            if (t is NamedType) return
+            if (t is NamedType) add(t.span, typeSymbols[t.name])
         }
 
         fun block(b: Block) = b.stmts.forEach(::stmt)
@@ -174,6 +176,7 @@ object SymbolQuery {
                     expr(se.inner); type(se.target)
                 }
 
+                is NewExpr -> add(se.span, typeSymbols[se.typeName])
                 is FieldExpr -> expr(se.receiver)
                 is IndexExpr -> {
                     expr(se.receiver); expr(se.index)

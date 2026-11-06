@@ -87,6 +87,8 @@ class Check(private val diagnostics: DiagnosticBag) {
         // as? 的内建错误类型(保留名):注入为普通 variant,走全部既有管道
         // (flat 判定、or/fail/match、Result 下降)。
         for (decl in program.decls) {
+            diagnostics.pushFile(program.declFiles[decl])
+            try {
             when (decl) {
                 is StructDecl -> {
                     if (decl.name in structs || decl.name in marks) {
@@ -150,9 +152,14 @@ class Check(private val diagnostics: DiagnosticBag) {
                 is UseDecl -> diagnostics.error(Category.Syntax, decl.span, "use 未展开")
                 is UnsupportedDecl -> diagnostics.error(Category.Unimplemented, decl.span, decl.reason)
             }
+            } finally {
+                diagnostics.popFile()
+            }
         }
         // 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。
         for (decl in program.decls.filterIsInstance<DefConstDecl>()) {
+            diagnostics.pushFile(program.declFiles[decl])
+            try {
             if (decl.type == null) {
                 val savedColor = currentColor
                 currentColor = Color.Def
@@ -163,8 +170,13 @@ class Check(private val diagnostics: DiagnosticBag) {
             } else {
                 decl.semaType = constants[decl.name]?.type
             }
+            } finally {
+                diagnostics.popFile()
+            }
         }
         for (decl in program.decls) {
+            diagnostics.pushFile(program.declFiles[decl])
+            try {
             when (decl) {
                 is StructDecl -> decl.fields.forEach {
                     val t = resolveType(it.type)
@@ -193,8 +205,15 @@ class Check(private val diagnostics: DiagnosticBag) {
 
                 else -> Unit
             }
+            } finally {
+                diagnostics.popFile()
+            }
         }
         validateNonLocalReturns(program)
+        // 类型表暴露给消费方(LSP 类型名悬停/跳转)。
+        program.typeSymbols.putAll(structs)
+        program.typeSymbols.putAll(variantTypes)
+        program.typeSymbols.putAll(marks)
         return program
     }
 
@@ -209,7 +228,12 @@ class Check(private val diagnostics: DiagnosticBag) {
     private fun validateNonLocalReturns(program: Program) {
         funDeclsByName = program.decls.filterIsInstance<FunDecl>().associateBy { it.name }
         for (decl in program.decls) {
-            if (decl is FunDecl) validateBlock(decl.body, parentSafe = true)
+            diagnostics.pushFile(program.declFiles[decl])
+            try {
+                if (decl is FunDecl) validateBlock(decl.body, parentSafe = true)
+            } finally {
+                diagnostics.popFile()
+            }
         }
     }
 

@@ -69,6 +69,22 @@ class SymbolQueryTest {
     }
 
     @Test
+    fun typeNameHoverAndDefinition() {
+        // NewExpr 构造点(Point#{...}):struct 摘要悬停 + 跳声明。
+        val line = 9
+        val col = src.split('\n')[line].indexOf("Point")
+        val h = SymbolQuery.hover(src, "t.lm", line, col)
+        assertNotNull(h)
+        assertTrue(h.contains("struct Point") && h.contains("x: i32"), h)
+        val d = SymbolQuery.definition(src, "t.lm", line, col)
+        assertNotNull(d)
+        assertEquals(2, d.second.line) // struct Point 声明(1 基第 2 行)
+        // 内建类型名(i32)不在类型表:悬停无结果。
+        val h2 = SymbolQuery.hover(src, "t.lm", 6, src.split('\n')[6].indexOf("i32"))
+        assertNull(h2)
+    }
+
+    @Test
     fun plainTextPositionReturnsNull() {
         assertNull(SymbolQuery.hover(src, "t.lm", 10, 0)) // 行首缩进
         assertNull(SymbolQuery.definition(src, "t.lm", 10, 0))
