@@ -8,13 +8,6 @@ import lumos.diag.DiagnosticBag
 import lumos.diag.Span
 import java.util.*
 import kotlin.collections.*
-import kotlin.ranges.downTo
-import kotlin.text.any
-import kotlin.text.drop
-import kotlin.text.first
-import kotlin.text.firstOrNull
-import kotlin.text.isDigit
-import kotlin.text.toIntOrNull
 
 class Check(private val diagnostics: DiagnosticBag) {
     private val structs = mutableMapOf<String, StructSymbol>()
