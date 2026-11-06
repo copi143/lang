@@ -392,7 +392,16 @@ int32_t rt_find_str(Obj *s, Obj *sub) {
     if (m == 0) return 0;
     if (m > n) return -1;
     for (int32_t i = 0; i + m <= n; i++) {
-        if (memcmp(s->payload + i, sub->payload, (size_t)m) == 0) return i;
+        if (memcmp(s->payload + i, sub->payload, (size_t)m) == 0) {
+            /* 命中后把字节偏移换算成码点序(与下标语义一致)。 */
+            int32_t cp = 0;
+            for (int32_t j = 0; j < i;) {
+                unsigned char c = (unsigned char)s->payload[j];
+                j += (c < 0x80) ? 1 : ((c & 0xE0) == 0xC0 ? 2 : ((c & 0xF0) == 0xE0 ? 3 : 4));
+                cp++;
+            }
+            return cp;
+        }
     }
     return -1;
 }
@@ -403,15 +412,23 @@ int32_t rt_parse_i32_str(Obj *s, int32_t *out) {
     if (!s) die("null obj");
     int32_t n = s->payload_size;
     if (n <= 0 || n > 11) return 0;
-    char buf[16];
-    memcpy(buf, s->payload, (size_t)n);
-    buf[n] = '\0';
-    char *end = NULL;
-    errno = 0;
-    long v = strtol(buf, &end, 10);
-    if (errno != 0 || end == buf || *end != '\0') return 0;
-    if (v < INT32_MIN || v > INT32_MAX) return 0;
-    *out = (int32_t)v;
+    const char *p = s->payload;
+    /* 严格逐字符(不用 strtol:它会跳过前导空白,与"整串 [+-]?[0-9]+"矛盾)。 */
+    int32_t i = 0;
+    int neg = 0;
+    if (p[0] == '+' || p[0] == '-') {
+        neg = p[0] == '-';
+        i = 1;
+    }
+    if (i >= n) return 0;
+    long v = 0;
+    for (; i < n; i++) {
+        if (p[i] < '0' || p[i] > '9') return 0;
+        v = v * 10 + (p[i] - '0');
+        if (v > 2147483648L) return 0;
+    }
+    if (neg ? v > 2147483648L : v > 2147483647L) return 0;
+    *out = neg ? (int32_t)(-v) : (int32_t)v;
     return 1;
 }
 

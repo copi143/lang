@@ -105,6 +105,33 @@ class LlvmSanitizerTest {
     }
 
     @Test
+    fun objectBuiltinsLifetime() {
+        runs(
+            """
+            struct P {
+                x: i32
+            }
+            act main -> i32 {
+                val a = #["x", "yy"]
+                val b = push(a, "zzz")
+                print(len(b))
+                val c = concat(a, b)
+                print(len(c))
+                val d = slice(c, 1, 2)
+                print(d[0])
+                val ps = #[P#{ x: 1 }]
+                val ps2 = push(ps, P#{ x: 2 })
+                print(ps2[1].x)
+                print(len(slice(ps2, 0, 1)))
+                print(substr(concat(b, b)[1], 1, 1))
+                return 0
+            }
+            """.trimIndent(),
+            "3\n5\nyy\n2\n1\ny\n",
+        )
+    }
+
+    @Test
     fun variantPayloadLifetime() {
         runs(
             """

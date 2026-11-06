@@ -121,6 +121,28 @@ class BuiltinOpsTest : LumosTest() {
     }
 
     @Test
+    fun parseIsStrictAndFindIsCodepointIndexed() {
+        runs(
+            """
+            act main -> i32 {
+                print(parse(" 42") or -1)
+                print(parse("+42") or -1)
+                print(parse("-0") or -1)
+                print(parse("42x") or -1)
+                print(parse("-2147483648") or -1)
+                print(parse("2147483648") or -1)
+                val s = "中文abc"
+                print(find(s, "abc"))
+                print(s[find(s, "abc")])
+                print(find("aaa", "aa"))
+                return 0
+            }
+            """.trimIndent(),
+            "-1\n42\n0\n-1\n-2147483648\n-1\n2\na\n0\n",
+        )
+    }
+
+    @Test
     fun mixedTypesAreRejected() {
         assertDiagnostic(
             "act main -> i32 { val x = min(1, 2_i64) ; return 0 }",
