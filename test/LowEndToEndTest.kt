@@ -129,7 +129,7 @@ class LowEndToEndTest : LumosTest() {
                         i = i + 1
                     }
                 }
-                act find(xs: []i32, want: i32) -> i32 {
+                act lookup(xs: []i32, want: i32) -> i32 {
                     each(xs, { n: i32 ->
                         if n == want { return want }
                     })
@@ -143,8 +143,8 @@ class LowEndToEndTest : LumosTest() {
                     return a
                 }
                 act main -> i32 {
-                    print(find(mk(), 7))
-                    print(find(mk(), 5))
+                    print(lookup(mk(), 7))
+                    print(lookup(mk(), 5))
                     return 0
                 }
                 """.trimIndent(),
@@ -226,7 +226,7 @@ class LowEndToEndTest : LumosTest() {
                         i = i + 1
                     }
                 }
-                act find(xs: []i32, want: i32) -> string {
+                act lookup(xs: []i32, want: i32) -> string {
                     val msg = "found"
                     each(xs, { n: i32 ->
                         if n == want { return msg }
@@ -240,8 +240,8 @@ class LowEndToEndTest : LumosTest() {
                     return a
                 }
                 act main -> i32 {
-                    print(find(mk(), 7))
-                    print(find(mk(), 9))
+                    print(lookup(mk(), 7))
+                    print(lookup(mk(), 9))
                     return 0
                 }
                 """.trimIndent(),

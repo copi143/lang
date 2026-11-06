@@ -438,7 +438,7 @@ class LambdaTest : LumosTest() {
                     "    while i < n { f(xs[i])\n i = i + 1 }\n" +
                     "}\n" +
                     "variant Err { not_found }\n" +
-                    "act find(xs: []i32, want: i32) -> i32 or Err {\n" +
+                    "act seek(xs: []i32, want: i32) -> i32 or Err {\n" +
                     "    forEach(xs, { n: i32 -> if n == want { return n } })\n" +
                     "    fail not_found\n" +
                     "}\n" +
@@ -447,8 +447,8 @@ class LambdaTest : LumosTest() {
                     "    xs[0] = 1\n" +
                     "    xs[1] = 2\n" +
                     "    xs[2] = 3\n" +
-                    "    print(find(xs, 2) or -1)\n" +
-                    "    print(find(xs, 9) or -1)\n" +
+                    "    print(seek(xs, 2) or -1)\n" +
+                    "    print(seek(xs, 9) or -1)\n" +
                     "    return 0\n" +
                     "}",
             "2\n-1\n",
@@ -490,7 +490,7 @@ class LambdaTest : LumosTest() {
                     "}\n" +
                     "act once(f: act() -> Unit) -> Unit { f() }\n" +
                     "variant Err { not_found }\n" +
-                    "act find(xs: []i32, want: i32) -> i32 or Err {\n" +
+                    "act seek(xs: []i32, want: i32) -> i32 or Err {\n" +
                     "    once({ -> forEach(xs, { n: i32 -> if n == want { return n } }) })\n" +
                     "    fail not_found\n" +
                     "}\n" +
@@ -499,8 +499,8 @@ class LambdaTest : LumosTest() {
                     "    xs[0] = 1\n" +
                     "    xs[1] = 2\n" +
                     "    xs[2] = 3\n" +
-                    "    print(find(xs, 2) or -1)\n" +
-                    "    print(find(xs, 9) or -1)\n" +
+                    "    print(seek(xs, 2) or -1)\n" +
+                    "    print(seek(xs, 9) or -1)\n" +
                     "    return 0\n" +
                     "}",
             "2\n-1\n",

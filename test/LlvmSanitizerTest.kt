@@ -84,7 +84,7 @@ class LlvmSanitizerTest {
                 run({ -> if len(local) > 0 { return len(local) } })
                 return 0
             }
-            act find(b: Box) -> i32 or Err {
+            act seek(b: Box) -> i32 or Err {
                 run({ -> if len(b.s) > 0 { fail bad } })
                 return 0
             }
@@ -93,7 +93,7 @@ class LlvmSanitizerTest {
                 while i < 5 {
                     var b = Box#{ s: "hello" }
                     print(keep(b))
-                    print(find(b) or -1)
+                    print(seek(b) or -1)
                     print(b.s)
                     i = i + 1
                 }

@@ -2,6 +2,8 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+#include <errno.h>
+#include <stdint.h>
 
 #define RT_BLOB 0
 #define RT_REFS 1
@@ -316,6 +318,59 @@ Obj *rt_cat_obj_arrays(Obj *a, Obj *b) {
     Obj **fb = (Obj **)b->payload;
     for (int32_t i = 0; i < na; i++) rt_set_slot_obj(o, i, fa[i]);
     for (int32_t i = 0; i < nb; i++) rt_set_slot_obj(o, na + i, fb[i]);
+    return o;
+}
+
+/* 子串查找:返回首次出现的字节偏移,未找到 -1。 */
+int32_t rt_find_str(Obj *s, Obj *sub) {
+    if (!s || !sub) die("null obj");
+    int32_t n = s->payload_size, m = sub->payload_size;
+    if (m == 0) return 0;
+    if (m > n) return -1;
+    for (int32_t i = 0; i + m <= n; i++) {
+        if (memcmp(s->payload + i, sub->payload, (size_t)m) == 0) return i;
+    }
+    return -1;
+}
+
+/* 严格十进制整数解析:整串必须是 [+-]?[0-9]+ 且落在 i32 域内。
+ * 出参写值,返回 1 成功 / 0 失败。 */
+int32_t rt_parse_i32_str(Obj *s, int32_t *out) {
+    if (!s) die("null obj");
+    int32_t n = s->payload_size;
+    if (n <= 0 || n > 11) return 0;
+    char buf[16];
+    memcpy(buf, s->payload, (size_t)n);
+    buf[n] = '\0';
+    char *end = NULL;
+    errno = 0;
+    long v = strtol(buf, &end, 10);
+    if (errno != 0 || end == buf || *end != '\0') return 0;
+    if (v < INT32_MIN || v > INT32_MAX) return 0;
+    *out = (int32_t)v;
+    return 1;
+}
+
+/* 标量数组切片:新数组拷贝 [start, start+len)。 */
+Obj *rt_slice_arrays(Obj *a, int32_t start, int32_t len, int32_t elem_size) {
+    if (!a) die("null obj");
+    if (start < 0 || len < 0) die("slice bounds");
+    int32_t n = a->payload_size / elem_size;
+    if (start > n || len > n - start) die("slice bounds");
+    Obj *o = rt_new_array(len, elem_size);
+    memcpy(o->payload, a->payload + (size_t)start * (size_t)elem_size, (size_t)len * (size_t)elem_size);
+    return o;
+}
+
+/* 对象数组切片:新 REFS 数组逐槽 set(retain)。 */
+Obj *rt_slice_obj_arrays(Obj *a, int32_t start, int32_t len) {
+    if (!a) die("null obj");
+    if (start < 0 || len < 0) die("slice bounds");
+    int32_t n = a->payload_size / (int32_t)sizeof(Obj *);
+    if (start > n || len > n - start) die("slice bounds");
+    Obj *o = rt_new_obj_array(len);
+    Obj **fa = (Obj **)a->payload;
+    for (int32_t i = 0; i < len; i++) rt_set_slot_obj(o, i, fa[start + i]);
     return o;
 }
 

@@ -1,4 +1,4 @@
-variant ParseErr {
+variant LexErr {
     Empty,
     BadChar,
     DivZero,
@@ -23,7 +23,7 @@ fun skip(var c: Cursor) {
     }
 }
 
-fun num(var c: Cursor) -> i32 or ParseErr {
+fun num(var c: Cursor) -> i32 or LexErr {
     skip(c)
     if peek(c) < '0 || peek(c) > '9 {
         fail BadNum
@@ -36,7 +36,7 @@ fun num(var c: Cursor) -> i32 or ParseErr {
     return n
 }
 
-fun factor(var c: Cursor) -> i32 or ParseErr {
+fun factor(var c: Cursor) -> i32 or LexErr {
     skip(c)
     if peek(c) == '- {
         c.i = c.i + 1
@@ -56,7 +56,7 @@ fun factor(var c: Cursor) -> i32 or ParseErr {
     return num(c) or fail
 }
 
-fun term(var c: Cursor) -> i32 or ParseErr {
+fun term(var c: Cursor) -> i32 or LexErr {
     var v = factor(c) or fail
     while true {
         skip(c)
@@ -79,7 +79,7 @@ fun term(var c: Cursor) -> i32 or ParseErr {
     return v
 }
 
-fun expr(var c: Cursor) -> i32 or ParseErr {
+fun expr(var c: Cursor) -> i32 or LexErr {
     var v = term(c) or fail
     while true {
         skip(c)
@@ -99,7 +99,7 @@ fun expr(var c: Cursor) -> i32 or ParseErr {
     return v
 }
 
-fun eval(src: string) -> i32 or ParseErr {
+fun eval(src: string) -> i32 or LexErr {
     var c = Cursor #{ s: src, i: 0 }
     val v = expr(c) or fail
     skip(c)

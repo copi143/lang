@@ -131,6 +131,71 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
             return LV(r, true)
         }
 
+        "find", "contains" -> {
+            val a = lowerExpr(args[0])
+            val b = lowerExpr(args[1])
+            val pos = builder.temp(LowI32)
+            callRt(pos, "rt_find_str", listOf(a.value, b.value))
+            if (a.owned) release(a.value, objPtr)
+            if (b.owned) release(b.value, objPtr)
+            if (name == "find") return LV(pos, false)
+            val r = builder.temp(LowI1)
+            builder.emit(LowCmp(r, LowCmpPred.Sge, pos, LowConstInt(0, LowI32)))
+            return LV(r, false)
+        }
+
+        "slice" -> {
+            val a = lowerExpr(args[0])
+            val start = lowerExpr(args[1]).value
+            val len = lowerExpr(args[2]).value
+            val elem = (args[0].type as SemaType.Array).elem
+            val elemTy = ctx.lowTypeOf(elem)
+            val r = builder.temp(LowType.Ptr(elemTy))
+            if (ctx.isObjElem(elem)) {
+                callRt(r, "rt_slice_obj_arrays", listOf(a.value, start, len))
+            } else {
+                callRt(
+                    r, "rt_slice_arrays",
+                    listOf(a.value, start, len, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
+                )
+            }
+            if (a.owned) release(a.value, objPtr)
+            return LV(r, true)
+        }
+
+        "parse" -> {
+            // 严格解析:成功构造 i32 or ParseErr 的 ok,失败构造 invalid(flat tag 0)。
+            val src = lowerExpr(args.single())
+            val resultType = ctx.lowTypeOf(call.type) as LowType.Result
+            val outSlot = builder.alloca(LowI32, "parse.out")
+            val slot = builder.alloca(resultType, "parse.result")
+            val okRaw = builder.temp(LowI32)
+            callRt(okRaw, "rt_parse_i32_str", listOf(src.value, outSlot))
+            if (src.owned) release(src.value, objPtr)
+            val ok = builder.temp(LowI1)
+            builder.emit(LowCmp(ok, LowCmpPred.Ne, okRaw, LowConstInt(0, LowI32)))
+            val okBB = builder.newLabel("parse.ok")
+            val errBB = builder.newLabel("parse.err")
+            val endBB = builder.newLabel("parse.end")
+            builder.terminate(LowCondBr(ok, okBB, emptyList(), errBB, emptyList()))
+            builder.position(okBB)
+            val v = builder.temp(LowI32)
+            builder.emit(LowLoad(v, outSlot, LowI32))
+            val okRes = buildResult(resultType, true, LV(v, false), SemaType.I32)
+            builder.emit(LowStore(slot, okRes))
+            builder.terminate(LowBr(endBB, emptyList()))
+            builder.position(errBB)
+            val errRes = buildResult(
+                resultType, false, LV(LowConstInt(0, LowI32), false), SemaType.Variant("ParseErr")
+            )
+            builder.emit(LowStore(slot, errRes))
+            builder.terminate(LowBr(endBB, emptyList()))
+            builder.position(endBB)
+            val result = builder.temp(resultType)
+            builder.emit(LowLoad(result, slot, resultType))
+            return LV(result, true)
+        }
+
         // char 就是标量值；codepoint 直接透传，chr 经运行时校验构造。
         "codepoint" -> return lowerExpr(args.single())
 

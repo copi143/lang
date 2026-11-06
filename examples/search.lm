@@ -2,7 +2,7 @@ variant Miss {
     miss,
 }
 
-fun find(xs: []i32, x: i32) -> i32 or Miss {
+fun locate(xs: []i32, x: i32) -> i32 or Miss {
     var lo = 0
     var hi = len(xs)
     while lo < hi {
@@ -26,9 +26,9 @@ act main -> i32 {
     xs[2] = 4
     xs[3] = 7
     xs[4] = 9
-    print(find(xs, 7) or -1)
-    print(find(xs, 1) or -1)
-    print(find(xs, 9) or -1)
-    print(find(xs, 2) or -1)
+    print(locate(xs, 7) or -1)
+    print(locate(xs, 1) or -1)
+    print(locate(xs, 9) or -1)
+    print(locate(xs, 2) or -1)
     return 0
 }

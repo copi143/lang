@@ -57,7 +57,12 @@ class Check(private val diagnostics: DiagnosticBag) {
                     "CastErr",
                     listOf(VariantDecl("overflow", null, Span.none)),
                     Span.none
-                )
+                ),
+                VariantTypeDecl(
+                    "ParseErr",
+                    listOf(VariantDecl("invalid", null, Span.none)),
+                    Span.none
+                ),
             ) + p.decls
         )
         functions["print"] = BuiltinSymbol(
@@ -85,6 +90,13 @@ class Check(private val diagnostics: DiagnosticBag) {
             "min" to SemaType.Fun(listOf(SemaType.I32, SemaType.I32), SemaType.I32, Color.Fun),
             "max" to SemaType.Fun(listOf(SemaType.I32, SemaType.I32), SemaType.I32, Color.Fun),
             "substr" to SemaType.Fun(listOf(SemaType.Str, SemaType.I32, SemaType.I32), SemaType.Str, Color.Fun),
+            "find" to SemaType.Fun(listOf(SemaType.Str, SemaType.Str), SemaType.I32, Color.Fun),
+            "contains" to SemaType.Fun(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, Color.Fun),
+            "slice" to SemaType.Fun(
+                listOf(SemaType.Array(SemaType.I32), SemaType.I32, SemaType.I32),
+                SemaType.Array(SemaType.I32), Color.Fun,
+            ),
+            "parse" to SemaType.Fun(listOf(SemaType.Str), SemaType.I32, Color.Fun),
             "concat" to SemaType.Fun(
                 listOf(SemaType.Array(SemaType.I32), SemaType.Array(SemaType.I32)),
                 SemaType.Array(SemaType.I32), Color.Fun,
@@ -1298,6 +1310,40 @@ class Check(private val diagnostics: DiagnosticBag) {
                 return SemaType.Error
             }
             return SemaType.Array(le)
+        }
+        if (name == "find" || name == "contains") {
+            if (args.size != 2) {
+                diagnostics.error(Category.Type, expr.span, "$name 期望 2 个参数（string, string）")
+                args.forEach { expr(it) }
+                return SemaType.Error
+            }
+            expect(args[0].span, SemaType.Str, expr(args[0], expected = SemaType.Str))
+            expect(args[1].span, SemaType.Str, expr(args[1], expected = SemaType.Str))
+            return if (name == "find") SemaType.I32 else SemaType.Bool
+        }
+        if (name == "slice") {
+            if (args.size != 3) {
+                diagnostics.error(Category.Type, expr.span, "slice 期望 3 个参数（数组, start, len）")
+                args.forEach { expr(it) }
+                return SemaType.Error
+            }
+            val l = expr(args[0])
+            if (l !is SemaType.Array) {
+                diagnostics.error(Category.Type, args[0].span, "slice 第一参数必须是数组")
+                return SemaType.Error
+            }
+            expect(args[1].span, SemaType.I32, expr(args[1], expected = SemaType.I32))
+            expect(args[2].span, SemaType.I32, expr(args[2], expected = SemaType.I32))
+            return SemaType.Array(l.elem)
+        }
+        if (name == "parse") {
+            if (args.size != 1) {
+                diagnostics.error(Category.Type, expr.span, "parse 期望 1 个参数")
+                args.forEach { expr(it) }
+                return SemaType.Error
+            }
+            expect(args[0].span, SemaType.Str, expr(args[0], expected = SemaType.Str))
+            return SemaType.Or(SemaType.I32, SemaType.Variant("ParseErr"))
         }
         if (name == "bytes") {
             if (args.size != 1) diagnostics.error(Category.Type, expr.span, "bytes 期望 1 个参数")

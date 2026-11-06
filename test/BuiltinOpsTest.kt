@@ -67,6 +67,36 @@ class BuiltinOpsTest : LumosTest() {
     }
 
     @Test
+    fun findContainsSliceAndParse() {
+        runs(
+            """
+            act main -> i32 {
+                print(find("hello, world", "o, w"))
+                print(find("hello", "zz"))
+                print(if contains("banana", "nan") { 1 } else { 0 })
+                print(if contains("banana", "xyz") { 1 } else { 0 })
+                val xs = #[10, 20, 30, 40]
+                print(len(slice(xs, 1, 2)))
+                print(slice(xs, 1, 2)[1])
+                val ss = #["aa", "bb", "cc"]
+                print(slice(ss, 2, 1)[0])
+                print(parse("42") or -1)
+                print(parse("-7") or -1)
+                print(parse("4x2") or 99)
+                print(parse("2147483648") or 77)
+                print(parse("2147483647") or -1)
+                return 0
+            }
+            """.trimIndent(),
+            "4\n-1\n1\n0\n2\n30\ncc\n42\n-7\n99\n77\n2147483647\n",
+        )
+        expectTrap(
+            "act main -> i32 { val xs = #[1] ; print(len(slice(xs, 1, 5))) ; return 0 }",
+            "slice bounds",
+        )
+    }
+
+    @Test
     fun mixedTypesAreRejected() {
         assertDiagnostic(
             "act main -> i32 { val x = min(1, 2_i64) ; return 0 }",
