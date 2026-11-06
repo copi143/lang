@@ -20,6 +20,7 @@ object Load {
     ): Program {
         val entry = Path.of(fileName).toAbsolutePath().normalize()
         val decls = mutableListOf<Decl>()
+        val files = java.util.IdentityHashMap<Decl, String>()
         walk(
             source,
             entry,
@@ -29,9 +30,10 @@ object Load {
             mutableSetOf(),
             decls,
             isEntry = true,
-            overlay = overlay
+            overlay = overlay,
+            files = files,
         )
-        return Program(decls)
+        return Program(decls, declFiles = files)
     }
 
     private fun walk(
@@ -44,6 +46,7 @@ object Load {
         out: MutableList<Decl>,
         isEntry: Boolean,
         overlay: (Path) -> String? = { null },
+        files: java.util.IdentityHashMap<Decl, String> = java.util.IdentityHashMap(),
     ) {
         if (path in visiting) {
             diagnostics.error(Category.Syntax, span, "循环导入")
@@ -81,8 +84,15 @@ object Load {
                     }
                 }
 
-                is FunDecl -> if (decl.name == "main" && !isEntry) Unit else out.add(decl)
-                else -> out += decl
+                is FunDecl -> if (decl.name == "main" && !isEntry) Unit else {
+                    out.add(decl)
+                    files[decl] = path.toString()
+                }
+
+                else -> {
+                    out += decl
+                    files[decl] = path.toString()
+                }
             }
         }
         visiting.remove(path)

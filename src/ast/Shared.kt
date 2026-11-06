@@ -128,18 +128,31 @@ fun promoteCompare(a: SemaType, b: SemaType): SemaType? {
 sealed interface Symbol {
     val name: String
     val type: SemaType
+
+    /** 声明位置(LSP 跳转定义用;define/登记处回填)。 */
+    var declSpan: lumos.diag.Span
+
+    /** 声明来源文件(null = 入口/未知;use 依赖的声明在其自身文件)。 */
+    var declFile: String?
 }
+
+/** 声明位置默认值(data class 主构造参数带默认,既有构造点零改动)。 */
+internal val NoDeclSpan = lumos.diag.Span.none
 
 data class LocalSymbol(
     override val name: String,
     override var type: SemaType,
     val kind: BindKind,
+    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declFile: String? = null,
 ) : Symbol
 
 data class ParamSymbol(
     override val name: String,
     override val type: SemaType,
     val kind: BindKind,
+    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declFile: String? = null,
 ) : Symbol
 
 data class FunSymbol(
@@ -147,11 +160,15 @@ data class FunSymbol(
     override val type: SemaType.Fun,
     val color: Color,
     val paramKinds: List<BindKind> = emptyList(),
+    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declFile: String? = null,
 ) : Symbol
 
 data class StructSymbol(
     override val name: String,
     val fields: List<FieldDecl>,
+    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declFile: String? = null,
 ) : Symbol {
     override val type: SemaType = SemaType.Struct(name)
 }
@@ -160,22 +177,30 @@ data class ConstSymbol(
     override val name: String,
     override val type: SemaType,
     val value: Expr,
+    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declFile: String? = null,
 ) : Symbol
 
 data class BuiltinSymbol(
     override val name: String,
     override val type: SemaType.Fun,
+    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declFile: String? = null,
 ) : Symbol
 
 data class VariantTypeSymbol(
     override val name: String,
     val variants: List<VariantSymbol>,
+    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declFile: String? = null,
 ) : Symbol {
     override val type: SemaType = SemaType.Variant(name)
 }
 
 data class MarkSymbol(
     override val name: String,
+    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declFile: String? = null,
 ) : Symbol {
     override val type: SemaType = SemaType.Mark(name)
 }
@@ -185,6 +210,8 @@ data class VariantSymbol(
     val variantTypeName: String,
     val tag: Int,
     val payload: SemaType?,
+    override var declSpan: lumos.diag.Span = NoDeclSpan,
+    override var declFile: String? = null,
 ) : Symbol {
     override val type: SemaType = SemaType.Variant(variantTypeName)
 }

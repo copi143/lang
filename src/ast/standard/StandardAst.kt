@@ -7,7 +7,12 @@ import lumos.diag.Span
 
 sealed interface StandardNode : Node
 
-data class Program(val decls: List<Decl>, override val span: Span = Span.none) : StandardNode
+data class Program(
+    val decls: List<Decl>,
+    override val span: Span = Span.none,
+    /** 声明 -> 来源文件(Load 装载时回填;身份语义,LSP 跳转与诊断归属用)。 */
+    val declFiles: MutableMap<Decl, String> = java.util.IdentityHashMap(),
+) : StandardNode
 
 data class UseDecl(
     val path: String,

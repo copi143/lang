@@ -92,7 +92,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                     if (decl.name in structs || decl.name in marks) {
                         diagnostics.error(Category.Name, decl.span, "重复的结构体 ${decl.name}")
                     }
-                    structs[decl.name] = StructSymbol(decl.name, decl.fields)
+                    structs[decl.name] = StructSymbol(decl.name, decl.fields).also { it.declSpan = decl.span ; it.declFile = program.declFiles[decl] }
                 }
 
                 is FunDecl -> {
@@ -108,14 +108,14 @@ class Check(private val diagnostics: DiagnosticBag) {
                         SemaType.Fun(params, ret, decl.color, unwrapTypeAst(decl.returnType) is OrType),
                         decl.color,
                         decl.params.map { it.kind },
-                    )
+                    ).also { it.declSpan = decl.span ; it.declFile = program.declFiles[decl] }
                 }
 
                 is DefConstDecl -> {
                     // 带类型:直接登记。省略类型(顶层 val):先占位,登记遍结束后
                     // 按声明序推导回填——常量之间的引用必须先声明。
                     val ty = decl.type?.let { resolveType(it) } ?: SemaType.Error
-                    constants[decl.name] = ConstSymbol(decl.name, ty, decl.value)
+                    constants[decl.name] = ConstSymbol(decl.name, ty, decl.value).also { it.declSpan = decl.span ; it.declFile = program.declFiles[decl] }
                 }
 
                 is MarkDecl -> {
@@ -135,9 +135,9 @@ class Check(private val diagnostics: DiagnosticBag) {
                         if (payload != null && payload != SemaType.I32 && payload != SemaType.Bool) {
                             diagnostics.error(Category.Unimplemented, v.span, "变体载荷第一版只支持 i32/bool")
                         }
-                        VariantSymbol(v.name, decl.name, i, payload).also { variants[v.name] = it }
+                        VariantSymbol(v.name, decl.name, i, payload).also { it.declSpan = v.span ; it.declFile = program.declFiles[decl] ; variants[v.name] = it }
                     }
-                    variantTypes[decl.name] = VariantTypeSymbol(decl.name, vs)
+                    variantTypes[decl.name] = VariantTypeSymbol(decl.name, vs).also { it.declSpan = decl.span ; it.declFile = program.declFiles[decl] }
                 }
 
                 is EnumDecl -> {
@@ -159,7 +159,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 val inferred = expr(decl.value as? StandardExpr ?: continue)
                 currentColor = savedColor
                 decl.semaType = inferred
-                constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value)
+                constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value).also { it.declSpan = decl.span ; it.declFile = program.declFiles[decl] }
             } else {
                 decl.semaType = constants[decl.name]?.type
             }
@@ -1919,6 +1919,7 @@ class Check(private val diagnostics: DiagnosticBag) {
     }
 
     private fun define(symbol: Symbol, span: Span) {
+        symbol.declSpan = span
         val scope = scopes.last()
         if (symbol.name in scope) diagnostics.error(Category.Name, span, "重复的名字 ${symbol.name}")
         scope[symbol.name] = symbol

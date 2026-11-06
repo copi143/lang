@@ -53,6 +53,8 @@ class LumosLanguageServer(
             legend = SemanticTokensLegend(SemanticHighlight.tokenTypes, SemanticHighlight.tokenModifiers)
             full = Either.forLeft(true)
         }
+        caps.hoverProvider = Either.forLeft(true)
+        caps.definitionProvider = Either.forLeft(true)
         return CompletableFuture.completedFuture(InitializeResult(caps))
     }
 
@@ -201,6 +203,53 @@ class LumosLanguageServer(
             docs.remove(key)?.let {
                 client.publishDiagnostics(PublishDiagnosticsParams(it.clientUri, emptyList()))
             }
+        }
+
+        /** 悬停:光标处名字的符号信息(类型/签名/说明);Check 失败时无结果。 */
+        override fun hover(params: HoverParams): CompletableFuture<Hover> {
+            val result = CompletableFuture<Hover>()
+            val contents: String? = withDoc(params.textDocument.uri, params.position) { text, path, line, col ->
+                SymbolQuery.hover(text, path.toString(), line, col)
+            }
+            if (contents != null) {
+                result.complete(Hover(MarkupContent("markdown", contents)))
+            } else {
+                result.complete(null) // 无结果按协议答 null(Hover() 的 contents 为 null 会炸序列化)
+            }
+            return result
+        }
+
+        /** 跳转定义:名字引用 -> 声明位置(use 依赖跳到其自身文件)。 */
+        override fun definition(params: DefinitionParams): CompletableFuture<Either<List<Location>, List<LocationLink>>> {
+            val result = CompletableFuture<Either<List<Location>, List<LocationLink>>>()
+            val located = withDoc(params.textDocument.uri, params.position) { text, path, line, col ->
+                SymbolQuery.definition(text, path.toString(), line, col)?.let { (file, span) ->
+                    val lines = (if (file == path.toString()) text else null)?.split('\n')
+                    fun col16(line1: Int, colCp: Int): Int {
+                        val t = lines?.getOrNull(line1 - 1) ?: return colCp
+                        val limit = t.codePointCount(0, t.length)
+                        return t.offsetByCodePoints(0, colCp.coerceIn(0, limit))
+                    }
+
+                    val endCol = col16(span.line, span.col) + 1
+                    Location(
+                        Path.of(file).toUri().toString(),
+                        Range(Position(span.line - 1, col16(span.line, span.col)), Position(span.line - 1, endCol)),
+                    )
+                }
+            }
+            result.complete(Either.forLeft<List<Location>, List<LocationLink>>(if (located != null) listOf(located) else emptyList()))
+            return result
+        }
+
+        private fun <T> withDoc(
+            uri: String,
+            position: Position,
+            body: (String, Path, Int, Int) -> T?,
+        ): T? {
+            val path = uriToPath(uri) ?: return null
+            val text = docs[canonicalKey(uri)]?.text ?: return null
+            return body(text, path, position.line, position.character)
         }
 
         /** 全量语义高亮:词法层兜底 + Check 成功时的语义覆盖(见 SemanticHighlight)。 */
