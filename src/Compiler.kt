@@ -30,9 +30,9 @@ class Compiler {
     /** 布局只需要声明级信息；LastUse/Uniq/FailOrder 都在 Core 上分析。 */
     private fun prepareCore(source: String, fileName: String): PreparedCore {
         val diagnostics = DiagnosticBag()
-        val program = Load.load(source, fileName, diagnostics)
+        var program = Load.load(source, fileName, diagnostics)
         diagnostics.check()
-        Check(diagnostics).check(program)
+        program = Check(diagnostics).check(program)
         diagnostics.check()
         val layout = Layout(program)
         warnings = diagnostics.all.filter { it.severity == Severity.Warning }

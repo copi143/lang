@@ -63,12 +63,13 @@ class CoreCheck(private val program: CoreProgram) {
 
                 is CoreCallExpr -> calls += expr
                 is CoreCastExpr -> {
-                    // 转换分类与类型对必须一致(Desugar 判定漂移即内部错误)。
-                    val expect = ConversionClassify.classify(expr.inner.type, expr.type)
+                    // 转换分类与类型对必须一致(Desugar 判定漂移即内部错误);
+                    // 可失败转换的类型是 Or,按剥壳后的 ok 校验。
+                    val target = if (expr.fallible) (expr.type as? SemaType.Or)?.ok else expr.type
+                    val expect = ConversionClassify.classify(expr.inner.type, target ?: expr.type)
                     check(expr.kind == expect) {
                         "CoreCheck: 转换 ${expr.inner.type} -> ${expr.type} 的分类是 ${expr.kind},应为 $expect"
                     }
-                    check(!expr.fallible) { "CoreCheck: 数值域转换不支持可失败维度" }
                 }
                 is CoreMatchExpr -> error("CoreCheck: CoreMatchExpr 应已由 LowerMatch 下降")
                 is CoreCatchExpr -> error("CoreCheck: CoreCatchExpr 应已由 LowerCatch 下降")

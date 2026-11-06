@@ -691,6 +691,7 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
 
 /** 数值转换；同宽同型直接透传,扩展/舍入按类型的 arith 能力分派。 */
 internal fun CoreToLow.FunctionLowering.lowerCast(expr: CoreCastExpr): LV {
+    if (expr.fallible) return lowerFallibleCast(expr)
     val inner = lowerExpr(expr.inner)
     val from = ctx.lowTypeOf(expr.inner.type)
     val to = ctx.lowTypeOf(expr.type)
@@ -716,6 +717,89 @@ internal fun CoreToLow.FunctionLowering.lowerCast(expr: CoreCastExpr): LV {
     return LV(result, false)
 }
 
+
+/** 值域(数学值,Long 表示;宽度 ≤64 由 Check 与字面量域保证)。 */
+private data class IntRange_(val min: Long, val max: Long)
+
+private fun rangeOf(width: Int, unsigned: Boolean): IntRange_ = when {
+    unsigned -> IntRange_(0L, if (width >= 64) -1L /* 全 1 位模式 */ else (1L shl width) - 1)
+    width == 64 -> IntRange_(Long.MIN_VALUE, Long.MAX_VALUE)
+    else -> IntRange_(-(1L shl (width - 1)), (1L shl (width - 1)) - 1)
+}
+
+/**
+ * `x as? T`(可失败值保持):值域检查 + 成功路径转换 + 失败路径构造 `T or CastErr`
+ * 的错误值(CastErr 是 flat 单变体,载荷即 tag 常量)。检查在源宽度类型下比较
+ * (可失败当量必是收缩或符号受限扩展,目标域数学值落在源域内);结果经槽汇合。
+ */
+internal fun CoreToLow.FunctionLowering.lowerFallibleCast(expr: CoreCastExpr): LV {
+    val okSema = (expr.type as? SemaType.Or)?.ok ?: error("CoreToLow: as? 的类型不是 Or: ${expr.type}")
+    val srcSema = expr.inner.type as? SemaType.Bits
+        ?: error("CoreToLow: as? 源不是整数: ${expr.inner.type}")
+    val dstSema = okSema as? SemaType.Bits ?: error("CoreToLow: as? 目标不是整数: $okSema")
+    val srcTy = ctx.lowTypeOf(srcSema) as LowType.Int
+    val dstTy = ctx.lowTypeOf(dstSema)
+    val srcUnsigned = srcSema.arith == lumos.ast.NumArith.Unsigned
+    val srcRange = rangeOf(srcSema.width, srcUnsigned)
+    val range = rangeOf(dstSema.width, dstSema.arith == lumos.ast.NumArith.Unsigned)
+    val maxV = if (dstSema.width >= 64 && range.max == -1L) -1L else range.max
+
+    val v = lowerExpr(expr.inner).value
+    val resultType = ctx.lowTypeOf(expr.type) as LowType.Result
+
+    // 域检查(按源符号性选比较)。目标边界若超出源类型可表示域,该侧检查永真
+    // 直接跳过——否则边界常量按源位模式表示会出错(如 u8 上界 255 在 i8 是 -1)。
+    val pred = if (srcUnsigned) LowCmpPred.Ule else LowCmpPred.Sle
+    val checks = mutableListOf<LowTemp>()
+    if (range.min > srcRange.min) {
+        val lo = builder.temp(LowI1)
+        builder.emit(LowCmp(lo, pred, LowConstInt(range.min, srcTy), v))
+        checks += lo
+    }
+    if (maxV < srcRange.max || (srcUnsigned && range.max != -1L && range.max < srcRange.max)) {
+        val hi = builder.temp(LowI1)
+        builder.emit(LowCmp(hi, pred, v, LowConstInt(maxV, srcTy)))
+        checks += hi
+    }
+    val inRange = when (checks.size) {
+        0 -> LowConstInt(1, LowI1)
+        1 -> checks[0]
+        else -> builder.temp(LowI1).also { builder.emit(LowBin(it, LowBinOp.And, checks[0], checks[1])) }
+    }
+
+    val slot = builder.alloca(resultType, "asq.result")
+    val okBB = builder.newLabel("asq.ok")
+    val errBB = builder.newLabel("asq.err")
+    val endBB = builder.newLabel("asq.end")
+    builder.terminate(LowCondBr(inRange, okBB, emptyList(), errBB, emptyList()))
+
+    builder.position(okBB)
+    val conv = builder.temp(dstTy)
+    builder.emit(LowCast(conv, v, dstTy, plainCastKind(srcSema, dstSema)))
+    val okRes = buildResult(resultType, true, LV(conv, false), dstSema)
+    builder.emit(LowStore(slot, okRes))
+    builder.terminate(LowBr(endBB, emptyList()))
+
+    builder.position(errBB)
+    // CastErr 是 flat 单变体:错误载荷即行号常量 0(overflow)。
+    val errRes = buildResult(resultType, false, LV(LowConstInt(0, LowI32), false), SemaType.Variant("CastErr"))
+    builder.emit(LowStore(slot, errRes))
+    builder.terminate(LowBr(endBB, emptyList()))
+
+    builder.position(endBB)
+    val result = builder.temp(resultType)
+    builder.emit(LowLoad(result, slot, resultType))
+    return LV(result, true)
+}
+
+/** 不可失败转换的指令选择(宽度与符号;与 lowerCast 的类型对规则一致)。 */
+internal fun plainCastKind(src: SemaType.Bits, dst: SemaType.Bits): LowCastKind = when {
+    src.width < dst.width ->
+        if (src.arith == lumos.ast.NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
+
+    src.width > dst.width -> LowCastKind.Trunc
+    else -> LowCastKind.BitCast
+}
 
 /** 字符串字面量：字节进只读全局，求值时经 rt_new_str 构造托管对象。 */
 internal fun CoreToLow.FunctionLowering.lowerStringLit(expr: CoreStringLit): LV {

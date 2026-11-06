@@ -392,6 +392,7 @@ class AstBuilder {
                     acc,
                     type(op.type()),
                     when (op.start.type) {
+                        LumosLexer.ASQ -> CastOp.AsQ
                         LumosLexer.TO -> CastOp.To
                         LumosLexer.BITCAST -> CastOp.Bitcast
                         else -> CastOp.As

@@ -118,7 +118,7 @@ data class UnaryMinus(val inner: StandardExpr, override val span: Span) : Standa
 data class BitNotExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
 
 /** 转换运算的语法形态:as 只准值保持,to 是规范化,bitcast 是重解释(见 docs/conversions.md)。 */
-enum class CastOp { As, To, Bitcast }
+enum class CastOp { As, AsQ, To, Bitcast }
 
 data class CastExpr(
     val inner: StandardExpr,

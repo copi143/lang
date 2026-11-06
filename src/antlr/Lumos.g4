@@ -188,6 +188,7 @@ postfixOp
     | LBRACK expr RBRACK
     | argList
     | AS type
+    | ASQ type
     | TO type
     | BITCAST type
     ;
@@ -262,6 +263,7 @@ TRUE: 'true';
 FALSE: 'false';
 ADDR: 'Addr';
 AS: 'as';
+ASQ: 'as?';
 TO: 'to';
 BITCAST: 'bitcast';
 LEAVE: 'leave';

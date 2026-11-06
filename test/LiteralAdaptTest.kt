@@ -88,15 +88,16 @@ class LiteralAdaptTest : LumosTest() {
     }
 
     @Test
-    fun negativeLiteralsNeedSuffix() {
-        // 负号是独立一元节点,不参与自适应:u8 = -1 报错(写 -1_i8 需后缀)。
-        assertDiagnostic(
-            "act main -> i32 { val x: i8 = -1 ; return 0 }",
-            "类型不匹配",
-        )
+    fun negativeLiteralsFollowExpectation() {
+        // 负号一元节点把期望透传给内侧无后缀字面量:i8 = -1 直接可用(or -1 同理);
+        // 无符期望下取负仍被能力检查拒绝(-1 不是 u8 值)。
         runs(
-            "act main -> i32 { val x: i8 = -1_i8 ; print(x as i32) ; return 0 }",
+            "act main -> i32 { val x: i8 = -1 ; print(x as i32) ; return 0 }",
             "-1\n",
+        )
+        assertDiagnostic(
+            "act main -> i32 { val x: u8 = -1 ; return 0 }",
+            "该类型不能取负",
         )
     }
 }

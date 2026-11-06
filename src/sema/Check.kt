@@ -49,7 +49,9 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     private val argumentAccess = ArrayDeque<Access>()
 
-    fun check(program: Program) {
+    fun check(p: Program): Program {
+        // 注入 CastErr(as? 的错误类型;保留名,用户同名声明会被重复检查拦截)。
+        val program = p.copy(decls = listOf<Decl>(VariantTypeDecl("CastErr", listOf(VariantDecl("overflow", null, Span.none)), Span.none)) + p.decls)
         functions["print"] = BuiltinSymbol(
             "print",
             SemaType.Fun(listOf(SemaType.I32), SemaType.Unit, Color.Act),
@@ -82,6 +84,8 @@ class Check(private val diagnostics: DiagnosticBag) {
             "is_ascii",
             SemaType.Fun(listOf(SemaType.Char), SemaType.Bool, Color.Fun),
         )
+        // as? 的内建错误类型(保留名):注入为普通 variant,走全部既有管道
+        // (flat 判定、or/fail/match、Result 下降)。
         for (decl in program.decls) {
             when (decl) {
                 is StructDecl -> {
@@ -191,6 +195,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             }
         }
         validateNonLocalReturns(program)
+        return program
     }
 
     // ----- 非局部 return/fail 的位置检查 -----
@@ -895,7 +900,9 @@ class Check(private val diagnostics: DiagnosticBag) {
             }
 
             is UnaryMinus -> {
-                val t = expr(expr.inner)
+                // 期望透传给内侧无后缀字面量(or -1 的 -1 适配 ok 类型);
+                // 无符期望下取负仍由能力检查拒绝。
+                val t = expr(expr.inner, expected = expected?.takeIf { e -> e is SemaType.Bits })
                 // 取负要求算术能力(浮点/有符号整数;无符号取负无值语义)。
                 val ok = t is SemaType.Bits && (t.arith == NumArith.Float || t.arith == NumArith.Signed)
                 if (!ok) {
@@ -922,6 +929,8 @@ class Check(private val diagnostics: DiagnosticBag) {
                         diagnostics.error(Category.Char, expr.span, "构造 char 请用 chr()，标量值合法性由运行时检查")
                         SemaType.Error
                     }
+
+                    expr.op == CastOp.AsQ -> castFallible(expr, from, to)
 
                     from == SemaType.Char && isNumeric(to) -> {
                         castOpMatches(expr, from, to)
@@ -1963,11 +1972,41 @@ class Check(private val diagnostics: DiagnosticBag) {
     private fun typeNameOf(bits: SemaType.Bits): String =
         (if (bits.arith == NumArith.Unsigned) "u" else "i") + bits.width
 
+    /**
+     * `x as? T`:可失败值保持。成功条件是值域包含——整数收缩(域内值保持)与
+     * 有符→无符扩展(非负值保持);失败构造 CastErr::overflow。总成功方向直接用 as。
+     */
+    private fun castFallible(expr: CastExpr, from: SemaType, to: SemaType): SemaType {
+        val f = from as? SemaType.Bits
+        val t = to as? SemaType.Bits
+        if (f == null || t == null || f.arith == NumArith.Float || t.arith == NumArith.Float) {
+            diagnostics.error(
+                Category.Unimplemented, expr.span,
+                "as? 第一版只支持整数之间的可失败值保持(浮点暂不支持)",
+            )
+            return SemaType.Error
+        }
+        val fallible = when {
+            f.width > t.width -> true                       // 收缩:域内成功,溢出失败
+            f.width == t.width -> f.arith != t.arith        // 同宽异符号:非负/全负域受限
+            f.arith == NumArith.Signed && t.arith == NumArith.Unsigned -> true  // 有符→无符扩展
+            else -> false                                   // 总成功:请直接 as
+        }
+        if (!fallible) {
+            diagnostics.error(
+                Category.Type, expr.span,
+                "该转换总会成功,请直接写 as",
+            )
+            return to
+        }
+        return SemaType.Or(to, SemaType.Variant("CastErr"))
+    }
+
     /** as/to/bitcast 与转换语义分类的一致性:分类见 [ConversionClassify] 与 docs/conversions.md。 */
     private fun castOpMatches(expr: CastExpr, from: SemaType, to: SemaType) {
         val kind = ConversionClassify.classify(from, to) ?: return // 同型:无转换
         val expected = when (expr.op) {
-            CastOp.As -> ConversionKind.ValuePreserving
+            CastOp.As, CastOp.AsQ -> ConversionKind.ValuePreserving // AsQ 由 castFallible 处理,不到达
             CastOp.To -> ConversionKind.Canonicalizing
             CastOp.Bitcast -> ConversionKind.Reinterpretation
         }
@@ -1979,7 +2018,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 else -> "into"
             }
             val noun = when (expr.op) {
-                CastOp.As -> "as 只做值保持转换(源类型的所有值保持到目标)"
+                CastOp.As, CastOp.AsQ -> "as 只做值保持转换(源类型的所有值保持到目标)"
                 CastOp.To -> "to 是规范化转换(值可能改变,来回稳定)"
                 CastOp.Bitcast -> "bitcast 是重解释(位不变)"
             }
