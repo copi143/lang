@@ -195,10 +195,24 @@ class ArrayGenericTest : LumosTest() {
             """.trimIndent(),
             "2\nx\n7\n",
         )
-        // 闭包数组第一版仍拒绝。
-        assertDiagnostic(
-            "act main -> i32 { var a: []fun() -> i32 = array(1) ; return 0 }",
-            "数组元素只支持数值标量/bool/char 或对象",
+        // 闭包数组:存储、下标直调、传参遍历逐个调用。
+        runs(
+            """
+            fun applyAll(fs: []fun(i32) -> i32, x: i32) -> i32 {
+                var t = 0
+                for f in fs {
+                    t = t + f(x)
+                }
+                return t
+            }
+            act main -> i32 {
+                val fs = #[{ n: i32 -> n }, { n: i32 -> n * 3 }, { n: i32 -> n + 100 }]
+                print(fs[0](21))
+                print(applyAll(fs, 5))
+                return 0
+            }
+            """.trimIndent(),
+            "21\n125\n",
         )
     }
 

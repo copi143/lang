@@ -105,6 +105,32 @@ class LlvmSanitizerTest {
     }
 
     @Test
+    fun closureArraysLifetime() {
+        runs(
+            """
+            fun make(k: i32) -> fun(i32) -> i32 {
+                return { n: i32 -> n * k }
+            }
+            act main -> i32 {
+                var fs: []fun(i32) -> i32 = array(2)
+                fs[0] = make(2)
+                fs[1] = make(10)
+                print(fs[0](21))
+                print(fs[1](21))
+                var more = #[make(3), make(4)]
+                var t = 0
+                for f in more {
+                    t = t + f(5)
+                }
+                print(t)
+                return 0
+            }
+            """.trimIndent(),
+            "42\n210\n35\n",
+        )
+    }
+
+    @Test
     fun objectArraysLifetime() {
         runs(
             """

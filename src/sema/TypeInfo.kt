@@ -10,11 +10,10 @@ internal val scalarTypeNames = setOf("i32", "i64", "u8", "f64", "bool", "char", 
 internal fun isArrayElemScalar(ty: SemaType): Boolean =
     ty is SemaType.Bits || ty == SemaType.Bool || ty == SemaType.Char
 
-/** 数组允许的元素类型:数值标量/bool/char,或对象(string/嵌套数组/struct/variant;
- *  闭包数组第一版不支持)。 */
+/** 数组允许的元素类型:数值标量/bool/char,或对象(string/嵌套数组/struct/variant/闭包)。 */
 internal fun isArrayElemAllowed(ty: SemaType): Boolean =
     isArrayElemScalar(ty) || ty == SemaType.Str || ty is SemaType.Array ||
-        ty is SemaType.Struct || ty is SemaType.Variant
+        ty is SemaType.Struct || ty is SemaType.Variant || ty is SemaType.Fun
 
 internal fun isObjAst(ast: TypeAst?, marks: Set<String>): Boolean = when (ast) {
     null -> false
