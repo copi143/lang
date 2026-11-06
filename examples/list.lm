@@ -3,7 +3,7 @@ struct ListI32 {
     len: i32
 }
 
-fun push(var xs: ListI32, x: i32) {
+fun add(var xs: ListI32, x: i32) {
     val cap = len(xs.buf)
     if xs.len >= cap {
         val n = if cap == 0 { 4 } else { cap * 2 }
@@ -19,15 +19,15 @@ fun push(var xs: ListI32, x: i32) {
 
 act main() -> i32 {
     var xs = ListI32 #{ buf: array(2), len: 0 }
-    xs.push(10)
-    xs.push(20)
-    xs.push(30)
+    xs.add(10)
+    xs.add(20)
+    xs.add(30)
     print(xs.len)
     print(xs.buf[0])
     print(xs.buf[1])
     print(xs.buf[2])
     var ys = xs
-    ys.push(40)
+    ys.add(40)
     print(xs.len)
     print(ys.len)
     print(ys.buf[3])

@@ -83,7 +83,7 @@ class NameModuleTest : LumosTest() {
             use "list.lm"
             act main -> i32 {
                 var xs = ListI32#{ buf: array(2), len: 0 }
-                xs.push(7)
+                xs.add(7)
                 print(xs.len)
                 print(xs.buf[0])
                 return 0

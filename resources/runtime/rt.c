@@ -321,6 +321,70 @@ Obj *rt_cat_obj_arrays(Obj *a, Obj *b) {
     return o;
 }
 
+/* ASCII 大小写与空白裁剪;非 ASCII 字节原样保留。 */
+Obj *rt_upper_str(Obj *s) {
+    if (!s) die("null obj");
+    Obj *o = rt_new_str(NULL, s->payload_size);
+    for (int32_t i = 0; i < s->payload_size; i++) {
+        char c = s->payload[i];
+        o->payload[i] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
+    }
+    return o;
+}
+
+Obj *rt_lower_str(Obj *s) {
+    if (!s) die("null obj");
+    Obj *o = rt_new_str(NULL, s->payload_size);
+    for (int32_t i = 0; i < s->payload_size; i++) {
+        char c = s->payload[i];
+        o->payload[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+    }
+    return o;
+}
+
+Obj *rt_trim_str(Obj *s) {
+    if (!s) die("null obj");
+    int32_t b = 0, e = s->payload_size;
+    while (b < e && (s->payload[b] == ' ' || s->payload[b] == '\t' ||
+                     s->payload[b] == '\r' || s->payload[b] == '\n')) b++;
+    while (e > b && (s->payload[e - 1] == ' ' || s->payload[e - 1] == '\t' ||
+                     s->payload[e - 1] == '\r' || s->payload[e - 1] == '\n')) e--;
+    return rt_new_str(s->payload + b, e - b);
+}
+
+int32_t rt_starts_with(Obj *s, Obj *pre) {
+    if (!s || !pre) die("null obj");
+    int32_t m = pre->payload_size;
+    if (m > s->payload_size) return 0;
+    return memcmp(s->payload, pre->payload, (size_t)m) == 0;
+}
+
+int32_t rt_ends_with(Obj *s, Obj *suf) {
+    if (!s || !suf) die("null obj");
+    int32_t m = suf->payload_size;
+    if (m > s->payload_size) return 0;
+    return memcmp(s->payload + (s->payload_size - m), suf->payload, (size_t)m) == 0;
+}
+
+Obj *rt_push_scalar(Obj *a, const void *elem, int32_t elem_size) {
+    if (!a) die("null obj");
+    int32_t n = a->payload_size / elem_size;
+    Obj *o = rt_new_array(n + 1, elem_size);
+    memcpy(o->payload, a->payload, (size_t)a->payload_size);
+    memcpy(o->payload + a->payload_size, elem, (size_t)elem_size);
+    return o;
+}
+
+Obj *rt_push_obj(Obj *a, Obj *v) {
+    if (!a) die("null obj");
+    int32_t n = a->payload_size / (int32_t)sizeof(Obj *);
+    Obj *o = rt_new_obj_array(n + 1);
+    Obj **fa = (Obj **)a->payload;
+    for (int32_t i = 0; i < n; i++) rt_set_slot_obj(o, i, fa[i]);
+    rt_set_slot_obj(o, n, v);
+    return o;
+}
+
 /* 子串查找:返回首次出现的字节偏移,未找到 -1。 */
 int32_t rt_find_str(Obj *s, Obj *sub) {
     if (!s || !sub) die("null obj");

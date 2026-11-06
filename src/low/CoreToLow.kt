@@ -59,6 +59,16 @@ class CoreToLow {
         "rt_cat_arrays" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null), LowI32), LowType.Ptr(null)),
         "rt_cat_obj_arrays" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowType.Ptr(null)),
         "rt_find_str" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_upper_str" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_lower_str" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_trim_str" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_starts_with" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_ends_with" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_push_obj" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_push_scalar" to LowType.Func(
+            listOf(LowType.Ptr(null), LowType.Ptr(null), LowI32),
+            LowType.Ptr(null)
+        ),
         "rt_parse_i32_str" to LowType.Func(
             listOf(LowType.Ptr(null), LowType.Ptr(LowI32)),
             LowI32,

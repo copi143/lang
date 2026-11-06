@@ -131,6 +131,46 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
             return LV(r, true)
         }
 
+        "upper", "lower", "trim" -> {
+            val src = lowerExpr(args.single())
+            val r = builder.temp(objPtr)
+            callRt(r, "rt_${name}_str", listOf(src.value))
+            if (src.owned) release(src.value, objPtr)
+            return LV(r, true)
+        }
+
+        "starts_with", "ends_with" -> {
+            val a = lowerExpr(args[0])
+            val b = lowerExpr(args[1])
+            val raw = builder.temp(LowI32)
+            callRt(raw, "rt_$name", listOf(a.value, b.value))
+            if (a.owned) release(a.value, objPtr)
+            if (b.owned) release(b.value, objPtr)
+            val r = builder.temp(LowI1)
+            builder.emit(LowCmp(r, LowCmpPred.Ne, raw, LowConstInt(0, LowI32)))
+            return LV(r, false)
+        }
+
+        "push" -> {
+            val a = lowerExpr(args[0])
+            val elem = (args[0].type as SemaType.Array).elem
+            val elemTy = ctx.lowTypeOf(elem)
+            val r = builder.temp(LowType.Ptr(elemTy))
+            if (ctx.isObjElem(elem)) {
+                val v = lowerExpr(args[1])
+                callRt(r, "rt_push_obj", listOf(a.value, v.value))
+                if (v.owned) release(v.value, objPtr)
+            } else {
+                // 标量:值拷贝进栈槽,再由 rt 整体拷入新数组。
+                val v = lowerExpr(args[1]).value
+                val cell = builder.alloca(elemTy, "push.cell")
+                builder.emit(LowStore(cell, v))
+                callRt(r, "rt_push_scalar", listOf(a.value, cell, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
+            }
+            if (a.owned) release(a.value, objPtr)
+            return LV(r, true)
+        }
+
         "find", "contains" -> {
             val a = lowerExpr(args[0])
             val b = lowerExpr(args[1])

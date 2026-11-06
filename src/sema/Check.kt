@@ -90,6 +90,15 @@ class Check(private val diagnostics: DiagnosticBag) {
             "min" to SemaType.Fun(listOf(SemaType.I32, SemaType.I32), SemaType.I32, Color.Fun),
             "max" to SemaType.Fun(listOf(SemaType.I32, SemaType.I32), SemaType.I32, Color.Fun),
             "substr" to SemaType.Fun(listOf(SemaType.Str, SemaType.I32, SemaType.I32), SemaType.Str, Color.Fun),
+            "upper" to SemaType.Fun(listOf(SemaType.Str), SemaType.Str, Color.Fun),
+            "lower" to SemaType.Fun(listOf(SemaType.Str), SemaType.Str, Color.Fun),
+            "trim" to SemaType.Fun(listOf(SemaType.Str), SemaType.Str, Color.Fun),
+            "starts_with" to SemaType.Fun(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, Color.Fun),
+            "ends_with" to SemaType.Fun(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, Color.Fun),
+            "push" to SemaType.Fun(
+                listOf(SemaType.Array(SemaType.I32), SemaType.I32),
+                SemaType.Array(SemaType.I32), Color.Fun,
+            ),
             "find" to SemaType.Fun(listOf(SemaType.Str, SemaType.Str), SemaType.I32, Color.Fun),
             "contains" to SemaType.Fun(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, Color.Fun),
             "slice" to SemaType.Fun(
@@ -1310,6 +1319,39 @@ class Check(private val diagnostics: DiagnosticBag) {
                 return SemaType.Error
             }
             return SemaType.Array(le)
+        }
+        if (name == "upper" || name == "lower" || name == "trim") {
+            if (args.size != 1) {
+                diagnostics.error(Category.Type, expr.span, "$name 期望 1 个参数")
+                args.forEach { expr(it) }
+                return SemaType.Error
+            }
+            expect(args[0].span, SemaType.Str, expr(args[0], expected = SemaType.Str))
+            return SemaType.Str
+        }
+        if (name == "starts_with" || name == "ends_with") {
+            if (args.size != 2) {
+                diagnostics.error(Category.Type, expr.span, "$name 期望 2 个参数（string, string）")
+                args.forEach { expr(it) }
+                return SemaType.Error
+            }
+            expect(args[0].span, SemaType.Str, expr(args[0], expected = SemaType.Str))
+            expect(args[1].span, SemaType.Str, expr(args[1], expected = SemaType.Str))
+            return SemaType.Bool
+        }
+        if (name == "push") {
+            if (args.size != 2) {
+                diagnostics.error(Category.Type, expr.span, "push 期望 2 个参数（数组, 元素）")
+                args.forEach { expr(it) }
+                return SemaType.Error
+            }
+            val l = expr(args[0])
+            if (l !is SemaType.Array) {
+                diagnostics.error(Category.Type, args[0].span, "push 第一参数必须是数组")
+                return SemaType.Error
+            }
+            expect(args[1].span, l.elem, expr(args[1], expected = l.elem))
+            return SemaType.Array(l.elem)
         }
         if (name == "find" || name == "contains") {
             if (args.size != 2) {

@@ -45,7 +45,7 @@ fun eval(s: string) -> i32 or CalcErr {
             inNum = true
         } else {
             if inNum {
-                push(st, n)
+                add(st, n)
                 n = 0
                 inNum = false
             }
@@ -53,14 +53,14 @@ fun eval(s: string) -> i32 or CalcErr {
             } else if b == '+ || b == '- || b == '* || b == '/ {
                 val y = pop(st) or fail
                 val x = pop(st) or fail
-                push(st, apply(x, y, b) or fail)
+                add(st, apply(x, y, b) or fail)
             } else {
                 fail BadChar
             }
         }
     }
     if inNum {
-        push(st, n)
+        add(st, n)
     }
     if st.len != 1 {
         fail BadExpr

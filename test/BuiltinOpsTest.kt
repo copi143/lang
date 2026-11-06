@@ -97,6 +97,30 @@ class BuiltinOpsTest : LumosTest() {
     }
 
     @Test
+    fun stringCaseTrimAffixAndPush() {
+        runs(
+            """
+            act main -> i32 {
+                print(upper("Hello, World 42"))
+                print(lower("Hello, World 42"))
+                print(trim("  hi  ") + "|")
+                print(if starts_with("banana", "ban") { 1 } else { 0 })
+                print(if ends_with("banana", "nana") { 1 } else { 0 })
+                print(if starts_with("ab", "abc") { 1 } else { 0 })
+                val xs = push(#[1, 2], 3)
+                print(len(xs))
+                print(xs[2])
+                val ss = push(#["a"], "b")
+                print(ss[1])
+                print(len(push(i32#[], 9)))
+                return 0
+            }
+            """.trimIndent(),
+            "HELLO, WORLD 42\nhello, world 42\nhi|\n1\n1\n0\n3\n3\nb\n1\n",
+        )
+    }
+
+    @Test
     fun mixedTypesAreRejected() {
         assertDiagnostic(
             "act main -> i32 { val x = min(1, 2_i64) ; return 0 }",

@@ -40,12 +40,12 @@ fun run(code: []i32) -> i32 or VmErr {
             if ip >= len(code) {
                 fail BadImm
             }
-            push(st, code[ip])
+            add(st, code[ip])
             ip = ip + 1
         } else if op == 2 || op == 3 || op == 4 {
             val y = pop(st) or fail
             val x = pop(st) or fail
-            push(st, apply(x, y, op) or fail)
+            add(st, apply(x, y, op) or fail)
         } else {
             fail BadOp
         }
