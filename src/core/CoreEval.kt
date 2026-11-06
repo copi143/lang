@@ -2,8 +2,12 @@ package lumos.core
 
 import lumos.ast.BinOp
 import lumos.ast.Color
+import lumos.ast.ConstSymbol
+import lumos.ast.FunSymbol
+import lumos.ast.NumArith
 import lumos.ast.SemaType
 import lumos.ast.core.*
+import lumos.diag.Span
 
 /**
  * Core 层编译期求值（def 的完整实现）。
@@ -50,7 +54,7 @@ class CoreEval(private val program: CoreProgram) {
         object : CoreWalk() {
             override fun walkExpr(e: CoreExpr) {
                 val callee = (e as? CoreCallExpr)?.callee as? CoreNameExpr
-                if (callee != null && callee.name in defFns && callee.symbol is lumos.ast.FunSymbol) {
+                if (callee != null && callee.name in defFns && callee.symbol is FunSymbol) {
                     if (kept.add(callee.name)) queue.addLast(callee.name)
                 }
                 super.walkExpr(e)
@@ -64,7 +68,7 @@ class CoreEval(private val program: CoreProgram) {
                 object : CoreWalk() {
                     override fun walkExpr(e: CoreExpr) {
                         val callee = (e as? CoreCallExpr)?.callee as? CoreNameExpr
-                        if (callee != null && callee.name in defFns && callee.symbol is lumos.ast.FunSymbol) {
+                        if (callee != null && callee.name in defFns && callee.symbol is FunSymbol) {
                             if (kept.add(callee.name)) queue.addLast(callee.name)
                         }
                         super.walkExpr(e)
@@ -76,7 +80,7 @@ class CoreEval(private val program: CoreProgram) {
         return program.copy(functions = functions) to failures.toList()
     }
 
-    data class EvalFailure(val span: lumos.diag.Span, val message: String)
+    data class EvalFailure(val span: Span, val message: String)
 
     /** 单点失败即放弃当前函数的重写（violations 非空整个编译中止，无需收集更多）。 */
     private class Abort(val failure: EvalFailure) : RuntimeException()
@@ -101,7 +105,7 @@ class CoreEval(private val program: CoreProgram) {
                     e.span,
                 )
             }
-            if (e is CoreNameExpr && e.symbol is lumos.ast.ConstSymbol) {
+            if (e is CoreNameExpr && e.symbol is ConstSymbol) {
                 val fn = defFns["def.const.${e.name}"]
                     ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
                 return emptyList<CoreStmt>() to literalOf(invoke(fn, emptyList(), e.span), e.type, e.span)
@@ -121,7 +125,7 @@ class CoreEval(private val program: CoreProgram) {
 
         private val depth = ArrayDeque<Int>()
 
-        private fun abort(span: lumos.diag.Span, message: String, silent: Boolean = false): Abort =
+        private fun abort(span: Span, message: String, silent: Boolean = false): Abort =
             Abort(EvalFailure(span, message)).also { if (!silent) failures += it.failure }
 
         private sealed class CVal {
@@ -135,7 +139,7 @@ class CoreEval(private val program: CoreProgram) {
         private class ReturnSignal(val value: CVal) : RuntimeException(null, null, false, false)
 
         private fun directDefName(callee: CoreExpr): String? =
-            (callee as? CoreNameExpr)?.takeIf { it.symbol is lumos.ast.FunSymbol }
+            (callee as? CoreNameExpr)?.takeIf { it.symbol is FunSymbol }
                 ?.let { defFns[it.name]?.name }
 
         private fun evalCall(name: String, args: List<CoreExpr>, at: CoreExpr): CVal {
@@ -143,10 +147,10 @@ class CoreEval(private val program: CoreProgram) {
             return invoke(fn, args.map { evalExpr(it, scopes()) }, at.span)
         }
 
-        fun invokePublic(fn: CoreFunction, args: List<CVal>, span: lumos.diag.Span?): CVal =
-            invoke(fn, args, span ?: lumos.diag.Span.none)
+        fun invokePublic(fn: CoreFunction, args: List<CVal>, span: Span?): CVal =
+            invoke(fn, args, span ?: Span.none)
 
-        private fun invoke(fn: CoreFunction, args: List<CVal>, span: lumos.diag.Span): CVal {
+        private fun invoke(fn: CoreFunction, args: List<CVal>, span: Span): CVal {
             if (depth.size >= 64) throw abort(span, "def 求值递归过深（上限 64 层）")
             if (fn.color != Color.Def) throw abort(span, "def 只能调用 def 函数（${fn.name}）")
             if (args.size != fn.params.size) throw abort(span, "${fn.name} 期望 ${fn.params.size} 个参数")
@@ -263,7 +267,7 @@ class CoreEval(private val program: CoreProgram) {
             is CoreZeroExpr -> CVal.I(0, bitsOf(e.type, e.span))
 
             is CoreNameExpr -> when {
-                e.symbol is lumos.ast.ConstSymbol -> {
+                e.symbol is ConstSymbol -> {
                     val fn = defFns["def.const.${e.name}"]
                         ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
                     invoke(fn, emptyList(), e.span)
@@ -300,15 +304,15 @@ class CoreEval(private val program: CoreProgram) {
             else -> throw abort(e.span, "def 求值暂不支持表达式 ${e::class.simpleName}")
         }
 
-        private fun bitsOf(type: SemaType, span: lumos.diag.Span): SemaType.Bits =
+        private fun bitsOf(type: SemaType, span: Span): SemaType.Bits =
             type as? SemaType.Bits ?: throw abort(span, "def 求值期望整数类型，实际 $type")
 
         /** 按宽度回绕：无符号截断高位，有符号截断后符号扩展（与运行时回绕一致）。 */
-        private fun wrap(v: Long, bits: SemaType.Bits, span: lumos.diag.Span): Long = when (bits.width) {
+        private fun wrap(v: Long, bits: SemaType.Bits, span: Span): Long = when (bits.width) {
             64 -> v
             else -> {
                 if (bits.width > 64) throw abort(span, "def 求值第一版只支持不超过 64 位的整数宽度")
-                if (bits.arith == lumos.ast.NumArith.Unsigned) v and ((1L shl bits.width) - 1)
+                if (bits.arith == NumArith.Unsigned) v and ((1L shl bits.width) - 1)
                 else {
                     val sh = 64 - bits.width
                     (v shl sh) shr sh
@@ -355,7 +359,7 @@ class CoreEval(private val program: CoreProgram) {
                 BinOp.Mul -> a.v * b.v
                 BinOp.Div -> {
                     if (b.v == 0L) throw abort(e.span, "def 求值：编译期除零")
-                    val q = if (a.bits.arith == lumos.ast.NumArith.Unsigned) {
+                    val q = if (a.bits.arith == NumArith.Unsigned) {
                         java.lang.Long.divideUnsigned(a.v, b.v)
                     } else a.v / b.v
                     q
@@ -393,7 +397,7 @@ class CoreEval(private val program: CoreProgram) {
                 if (a.bits.width == 64 && n >= 64) throw abort(e.span, "def 求值：移位量越界")
                 a.v shl n.toInt()
             } else {
-                if (a.bits.arith == lumos.ast.NumArith.Unsigned) a.v ushr n.toInt() else a.v shr n.toInt()
+                if (a.bits.arith == NumArith.Unsigned) a.v ushr n.toInt() else a.v shr n.toInt()
             }
             return CVal.I(wrap(raw, a.bits, e.span), a.bits)
         }
@@ -402,7 +406,7 @@ class CoreEval(private val program: CoreProgram) {
             val c: Int = when {
                 l is CVal.I && r is CVal.I -> {
                     if (l.bits != r.bits) throw abort(e.span, "def 求值：比较两边宽度不一致")
-                    if (l.bits.arith == lumos.ast.NumArith.Unsigned) l.v.compareTo(r.v)
+                    if (l.bits.arith == NumArith.Unsigned) l.v.compareTo(r.v)
                     else l.v.compareTo(r.v)
                 }
 
@@ -423,13 +427,13 @@ class CoreEval(private val program: CoreProgram) {
         private fun cast(e: CoreCastExpr, v: CVal): CVal {
             val to = e.type
             return when {
-                v is CVal.I && to is SemaType.Bits && to.arith != lumos.ast.NumArith.Float -> {
+                v is CVal.I && to is SemaType.Bits && to.arith != NumArith.Float -> {
                     if (to.width > 64) throw abort(e.span, "def 求值第一版只支持不超过 64 位的整数宽度")
                     CVal.I(wrap(v.v, to, e.span), to)
                 }
 
                 v is CVal.I && to is SemaType.Bits -> CVal.F(v.v.toDouble())
-                v is CVal.F && to is SemaType.Bits && to.arith == lumos.ast.NumArith.Float -> CVal.F(v.v)
+                v is CVal.F && to is SemaType.Bits && to.arith == NumArith.Float -> CVal.F(v.v)
                 v is CVal.F && to is SemaType.Bits -> {
                     val d = v.v
                     if (d > Long.MAX_VALUE.toDouble() || d < Long.MIN_VALUE.toDouble()) {
@@ -442,7 +446,7 @@ class CoreEval(private val program: CoreProgram) {
             }
         }
 
-        private fun literalOf(v: CVal, type: SemaType, span: lumos.diag.Span): CoreExpr = when (v) {
+        private fun literalOf(v: CVal, type: SemaType, span: Span): CoreExpr = when (v) {
             is CVal.I -> CoreIntLit(v.v, null, type, span)
             is CVal.F -> CoreFloatLit(v.v, null, type, span)
             is CVal.B -> CoreBoolLit(v.v, type, span)

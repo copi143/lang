@@ -119,9 +119,16 @@ object SemanticHighlight {
                     val (ty, mods) = when {
                         prevType == LumosLexer.AT -> T_FUNCTION to 0
                         prevText == "." || prevText == "::" -> T_PROPERTY to 0
-                        prevType == LumosLexer.FUN || prevType == LumosLexer.ACT || prevType == LumosLexer.DEF -> T_FUNCTION to M_DECLARATION
-                        prevType == LumosLexer.STRUCT || prevType == LumosLexer.VARIANT || prevType == LumosLexer.ENUM || prevType == LumosLexer.MARK -> T_TYPE to M_DECLARATION
-                        prevType == LumosLexer.VAL || prevType == LumosLexer.VAR || prevType == LumosLexer.MUT || prevType == LumosLexer.FOR -> T_VARIABLE to M_DECLARATION
+                        prevType == LumosLexer.FUN || prevType == LumosLexer.ACT ||
+                            prevType == LumosLexer.DEF
+                        -> T_FUNCTION to M_DECLARATION
+                        prevType == LumosLexer.STRUCT || prevType == LumosLexer.VARIANT ||
+                            prevType == LumosLexer.ENUM || prevType == LumosLexer.MARK
+                        -> T_TYPE to M_DECLARATION
+
+                        prevType == LumosLexer.VAL || prevType == LumosLexer.VAR ||
+                            prevType == LumosLexer.MUT || prevType == LumosLexer.FOR
+                        -> T_VARIABLE to M_DECLARATION
                         else -> -1 to 0
                     }
                     put(line, col, tokText.length, ty, mods)

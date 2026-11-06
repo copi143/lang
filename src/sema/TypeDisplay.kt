@@ -1,10 +1,19 @@
 package lumos.sema
 
 import lumos.ast.BindKind
+import lumos.ast.BuiltinSymbol
 import lumos.ast.Color
+import lumos.ast.ConstSymbol
+import lumos.ast.FunSymbol
+import lumos.ast.LocalSymbol
+import lumos.ast.MarkSymbol
 import lumos.ast.NumArith
+import lumos.ast.ParamSymbol
 import lumos.ast.SemaType
+import lumos.ast.StructSymbol
 import lumos.ast.Symbol
+import lumos.ast.VariantSymbol
+import lumos.ast.VariantTypeSymbol
 
 /** 人读的类型/符号描述(LSP 悬停用)。 */
 object TypeDisplay {
@@ -45,30 +54,32 @@ object TypeDisplay {
 
     /** 符号的悬停文本(code block 里的签名 + 一行说明)。 */
     fun symbol(sym: Symbol): String = when (sym) {
-        is lumos.ast.LocalSymbol -> "```lumos\n${kindLabel(sym.kind)} ${sym.name}: ${type(sym.type)}\n```"
-        is lumos.ast.ParamSymbol -> "```lumos\nparam ${sym.name}: ${type(sym.type)}\n```"
-        is lumos.ast.FunSymbol -> {
+        is LocalSymbol -> "```lumos\n${kindLabel(sym.kind)} ${sym.name}: ${type(sym.type)}\n```"
+        is ParamSymbol -> "```lumos\nparam ${sym.name}: ${type(sym.type)}\n```"
+        is FunSymbol -> {
             val f = sym.type
             "```lumos\n${colorLabel(sym.color)} ${sym.name}(${f.params.joinToString(", ") { type(it) }}) -> ${type(f.ret)}\n```"
         }
 
-        is lumos.ast.BuiltinSymbol -> {
+        is BuiltinSymbol -> {
             val f = sym.type
             "```lumos\n内建 ${sym.name}(${f.params.joinToString(", ") { type(it) }}) -> ${type(f.ret)}\n```"
         }
 
-        is lumos.ast.ConstSymbol -> "```lumos\nval ${sym.name}: ${type(sym.type)}\n```\n编译期常量(def 求值)"
-        is lumos.ast.StructSymbol ->
+        is ConstSymbol -> "```lumos\nval ${sym.name}: ${type(sym.type)}\n```\n编译期常量(def 求值)"
+        is StructSymbol ->
             "```lumos\nstruct ${sym.name}\n```\n${sym.fields.joinToString(" · ") { "${it.name}: ${type(it.sema ?: SemaType.Unit)}" }}"
 
-        is lumos.ast.VariantTypeSymbol ->
-            "```lumos\nvariant ${sym.name}\n```\n${sym.variants.joinToString(" · ") { v -> v.payload?.let { "${v.name}(${type(it)})" } ?: v.name }}"
+        is VariantTypeSymbol -> {
+            val members = sym.variants.joinToString(" · ") { v -> v.payload?.let { "${v.name}(${type(it)})" } ?: v.name }
+            "```lumos\nvariant ${sym.name}\n```\n$members"
+        }
 
-        is lumos.ast.VariantSymbol -> {
+        is VariantSymbol -> {
             val payload = sym.payload?.let { "(${type(it)})" } ?: ""
             "```lumos\n${sym.variantTypeName}::${sym.name}$payload\n```"
         }
 
-        is lumos.ast.MarkSymbol -> "```lumos\nmark ${sym.name}\n```\n编译期名义标记,运行时擦除"
+        is MarkSymbol -> "```lumos\nmark ${sym.name}\n```\n编译期名义标记,运行时擦除"
     }
 }

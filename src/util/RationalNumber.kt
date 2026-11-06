@@ -5,33 +5,6 @@ import java.math.BigInteger
 import java.math.MathContext
 import java.math.RoundingMode
 
-data class ComplexNumber(
-    val r: RationalNumber,
-    val i: RationalNumber,
-    val j: RationalNumber,
-    val k: RationalNumber,
-) {
-    constructor(r: RationalNumber, i: RationalNumber) : this(r, i, RationalNumber.ZERO, RationalNumber.ZERO)
-
-    operator fun plus(other: ComplexNumber): ComplexNumber =
-        ComplexNumber(r + other.r, i + other.i, j + other.j, k + other.k)
-
-    operator fun minus(other: ComplexNumber): ComplexNumber =
-        ComplexNumber(r - other.r, i - other.i, j - other.j, k - other.k)
-
-    companion object {
-        val ZERO = ComplexNumber(RationalNumber.ZERO, RationalNumber.ZERO, RationalNumber.ZERO, RationalNumber.ZERO)
-        val ONE_R = ComplexNumber(RationalNumber.ONE, RationalNumber.ZERO, RationalNumber.ZERO, RationalNumber.ZERO)
-        val ONE_I = ComplexNumber(RationalNumber.ZERO, RationalNumber.ONE, RationalNumber.ZERO, RationalNumber.ZERO)
-        val ONE_J = ComplexNumber(RationalNumber.ZERO, RationalNumber.ZERO, RationalNumber.ONE, RationalNumber.ZERO)
-        val ONE_K = ComplexNumber(RationalNumber.ZERO, RationalNumber.ZERO, RationalNumber.ZERO, RationalNumber.ONE)
-
-        fun of(real: RationalNumber, imag: RationalNumber): ComplexNumber = ComplexNumber(real, imag)
-
-        fun of(real: Long, imag: Long): ComplexNumber = of(RationalNumber.of(real), RationalNumber.of(imag))
-    }
-}
-
 /**
  * 精确有理数。`den` 为 null 表示整数；否则为大于 1 的规范分母，
  * 且 `num` 与 `den` 互质。所有构造都经过 [of] 归一化，因此数学相等的

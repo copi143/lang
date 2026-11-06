@@ -1,5 +1,6 @@
 package lumos.lsp
 
+import lumos.ast.standard.Program
 import lumos.diag.CompileError
 import lumos.diag.DiagnosticBag
 import lumos.diag.Severity
@@ -109,7 +110,7 @@ class LumosLanguageServer(
         val entryLines = doc.text.split('\n')
 
         val bag = DiagnosticBag()
-        var program: lumos.ast.standard.Program? = null
+        var program: Program? = null
         try {
             program = Load.load(doc.text, entryPath.toString(), bag, overlay())
         } catch (_: CompileError) {

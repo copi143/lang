@@ -360,7 +360,9 @@ class LowToLlvm(private val module: LowModule) {
                 }
 
                 // 向量族尚未由 CoreToLow 产生。
-                is LowVectorBin, is LowVectorCmp, is LowVectorSelect, is LowVectorSplat, is LowVectorExtract, is LowVectorInsert, is LowVectorShuffle, is LowVectorReduce, is LowVectorCast -> error(
+                is LowVectorBin, is LowVectorCmp, is LowVectorSelect, is LowVectorSplat,
+                is LowVectorExtract, is LowVectorInsert, is LowVectorShuffle,
+                is LowVectorReduce, is LowVectorCast -> error(
                     "LowToLlvm: 向量翻译未实现"
                 )
             }

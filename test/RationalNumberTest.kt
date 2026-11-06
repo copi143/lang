@@ -1,5 +1,7 @@
 package lumos
 
+import lumos.util.ComplexNumber
+import lumos.util.QuaternionNumber
 import lumos.util.RationalNumber
 import java.math.BigInteger
 import kotlin.test.*
@@ -201,5 +203,41 @@ class RationalNumberTest {
         assertEquals(BigInteger.valueOf(-3), RationalNumber.of(-7, 3).floor())
         assertEquals(BigInteger.valueOf(-2), RationalNumber.of(-7, 3).ceil())
         assertEquals(BigInteger.valueOf(-2), RationalNumber.of(-7, 3).roundHalfEven())
+    }
+}
+
+
+class ComplexNumberTest {
+    @Test
+    fun arithmetic() {
+        val a = ComplexNumber.of(1, 2)
+        val b = ComplexNumber.of(3, -1)
+        assertEquals(ComplexNumber.of(4, 1), a + b)
+        assertEquals(ComplexNumber.of(-2, 3), a - b)
+        assertEquals(ComplexNumber.of(5, 5), a * b)          // (1+2i)(3-i) = 5+5i
+        assertEquals(ComplexNumber.ONE, a / a)
+        assertEquals(ComplexNumber.of(1, -2), a.conjugate)
+        assertEquals(RationalNumber.of(5), a.absSquared)     // 1+4
+    }
+
+    @Test
+    fun iSquaredIsMinusOne() {
+        assertEquals(ComplexNumber.of(-1, 0), ComplexNumber.I * ComplexNumber.I)
+    }
+}
+
+class QuaternionNumberTest {
+    @Test
+    fun hamiltonProductUnits() {
+        val i = QuaternionNumber.unit('i')
+        val j = QuaternionNumber.unit('j')
+        val k = QuaternionNumber.unit('k')
+        assertEquals(QuaternionNumber.ofComponents(-1, 0, 0, 0), i * i)
+        assertEquals(k, i * j)
+        assertEquals(-k, j * i)
+        assertEquals(QuaternionNumber.ofComponents(-1, 0, 0, 0), j * j)
+        assertEquals(QuaternionNumber.ofComponents(-1, 0, 0, 0), k * k)
+        assertEquals(i, j * k)
+        assertEquals(QuaternionNumber.of(2, 3), QuaternionNumber.of(1, 1) + QuaternionNumber.of(1, 2))
     }
 }

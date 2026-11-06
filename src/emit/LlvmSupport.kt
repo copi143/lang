@@ -61,7 +61,8 @@ class LlvmModule(moduleName: String) : AutoCloseable {
     private val builder: Long = LLVMCore.LLVMCreateBuilderInContext(context)
     private val allocaBuilder: Long = LLVMCore.LLVMCreateBuilderInContext(context)
     private val targetData: Long = run {
-        val targetTriple = LLVMTargetMachine.LLVMGetDefaultTargetTriple() ?: throw IllegalStateException("LLVM 无法获取默认目标三元组")
+        val targetTriple = LLVMTargetMachine.LLVMGetDefaultTargetTriple()
+        ?: throw IllegalStateException("LLVM 无法获取默认目标三元组")
         LLVMCore.LLVMSetTarget(module, targetTriple)
         val targetOut = PointerBuffer.allocateDirect(1)
         val errorOut = PointerBuffer.allocateDirect(1)

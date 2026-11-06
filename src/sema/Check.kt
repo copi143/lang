@@ -1075,14 +1075,15 @@ class Check(private val diagnostics: DiagnosticBag) {
 
             BinOp.Sub, BinOp.Mul, BinOp.Div -> sameNumeric(expr, l, r)
             BinOp.Eq, BinOp.Ne -> {
-                val nameCompare =
-                    (l == SemaType.Name && r == SemaType.Name) || (l == SemaType.Name && r == SemaType.Str) || (l == SemaType.Str && r == SemaType.Name)
+                val nameCompare = (l == SemaType.Name && r == SemaType.Name) ||
+                    (l == SemaType.Name && r == SemaType.Str) || (l == SemaType.Str && r == SemaType.Name)
                 if (nameCompare) SemaType.Bool
                 else if (promoteCompare(l, r) != null) SemaType.Bool
                 else {
                     if (l != r) expect(expr.right.span, l, r)
                     when (l) {
-                        SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64, SemaType.Bool, SemaType.Char, is SemaType.Array, SemaType.Str, is SemaType.Struct, is SemaType.Variant -> SemaType.Bool
+                        SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64, SemaType.Bool, SemaType.Char,
+                        is SemaType.Array, SemaType.Str, is SemaType.Struct, is SemaType.Variant -> SemaType.Bool
 
                         else -> {
                             diagnostics.error(Category.Type, expr.span, "该类型不能用 == 比较内容")
@@ -1206,7 +1207,8 @@ class Check(private val diagnostics: DiagnosticBag) {
                     t is SemaType.Bits && t.arith == NumArith.None ->
                         diagnostics.error(Category.Type, args[0].span, "仅按位类型没有值语义,不能 print")
 
-                    t !is SemaType.Bits && t != SemaType.Str && t != SemaType.Char && t != SemaType.Name && t != SemaType.Error && t != SemaType.Bool ->
+                    t !is SemaType.Bits && t != SemaType.Str && t != SemaType.Char &&
+                    t != SemaType.Name && t != SemaType.Error && t != SemaType.Bool ->
                         diagnostics.error(Category.Type, expr.args[0].span, "print 不支持该类型")
                 }
             }
@@ -1829,7 +1831,9 @@ class Check(private val diagnostics: DiagnosticBag) {
                     diagnostics.error(
                         Category.Result, pattern.span, "Result 模式必须是 Result::ok 或 Result::err，并匹配 Result"
                     )
-                } else if (pattern.inner !is Pattern.Wildcard && (pattern.inner !is Pattern.Name || pattern.inner.inner != null || pattern.inner.name in variants)) {
+                } else if (pattern.inner !is Pattern.Wildcard &&
+                    (pattern.inner !is Pattern.Name || pattern.inner.inner != null || pattern.inner.name in variants)
+                ) {
                     diagnostics.error(Category.Unimplemented, pattern.span, "Result 载荷模式暂只支持变量名或 _")
                 } else bindPattern(pattern.inner, if (pattern.variant == "ok") scrut.ok else scrut.err)
             }
@@ -1897,7 +1901,9 @@ class Check(private val diagnostics: DiagnosticBag) {
     }
 
     private fun checkAlias(dst: BindKind, value: Expr, span: Span) {
-        if (value.type !is SemaType.Struct && value.type !is SemaType.Variant && value.type !is SemaType.Array && value.type != SemaType.Str) return
+        if (value.type !is SemaType.Struct && value.type !is SemaType.Variant &&
+            value.type !is SemaType.Array && value.type != SemaType.Str
+        ) return
         val src = sourceKind(value) ?: return
         if (dst == BindKind.Mut && src != BindKind.Mut) {
             diagnostics.error(Category.Alias, span, "不能把 COW 引用变成 mut")

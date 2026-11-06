@@ -396,10 +396,13 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
         val rt = expr.right.type
         // name 与 name / string 的比较走静态字节比较。
         val nameCmp =
-            (lt == SemaType.Name && rt == SemaType.Name) || (lt == SemaType.Name && rt == SemaType.Str) || (lt == SemaType.Str && rt == SemaType.Name)
+            (lt == SemaType.Name && rt == SemaType.Name) ||
+                (lt == SemaType.Name && rt == SemaType.Str) || (lt == SemaType.Str && rt == SemaType.Name)
         // 对象内容比较（string / 数组 / boxed variant）走运行时逐字节比较。
         val objCmp =
-            !nameCmp && (lt == SemaType.Str || lt is SemaType.Array || (lt is SemaType.Variant && lt.name !in ctx.flatVariants) || lt is SemaType.Struct)
+            !nameCmp &&
+                (lt == SemaType.Str || lt is SemaType.Array ||
+                    (lt is SemaType.Variant && lt.name !in ctx.flatVariants) || lt is SemaType.Struct)
         if (nameCmp || objCmp) {
             val a = lowerExpr(expr.left)
             val b = lowerExpr(expr.right)
