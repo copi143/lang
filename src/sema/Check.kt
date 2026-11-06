@@ -9,6 +9,13 @@ import lumos.diag.Span
 import java.util.*
 import kotlin.collections.*
 
+/**
+ * Surface 语义检查（名字/类型/效果/错误处理/别名/字符）。
+ *
+ * [check] 分三个相位：[registerDecls] 声明注册（重复名、变体载荷域）→
+ * [inferConstTypes] 顶层 val 类型推导 → [checkDecls] 声明体检查（struct 字段域、
+ * 函数体、常量初值）；内建函数的检查签名见 [simpleBuiltinSigs] 与 [builtinCall]。
+ */
 class Check(private val diagnostics: DiagnosticBag) {
     private val structs = mutableMapOf<String, StructSymbol>()
     private val variantTypes = mutableMapOf<String, VariantTypeSymbol>()
@@ -127,6 +134,21 @@ class Check(private val diagnostics: DiagnosticBag) {
         )
         // as? 的内建错误类型(保留名):注入为普通 variant,走全部既有管道
         // (flat 判定、or/fail/match、Result 下降)。
+        registerDecls(program)
+        inferConstTypes(program)
+        checkDecls(program)
+        validateNonLocalReturns(program)
+        // 类型表暴露给消费方(LSP 类型名悬停/跳转)。
+        program.typeSymbols.putAll(structs)
+        program.typeSymbols.putAll(variantTypes)
+        program.typeSymbols.putAll(marks)
+        return program
+    }
+
+    /** 声明注册:struct/fun/常量/mark/variant/enum 登记进符号表;重复名与
+     *  变体载荷域在此报错。省略类型的顶层 val 先按 Error 占位,类型推导
+     *  在 [inferConstTypes] 按声明序回填。 */
+    private fun registerDecls(program: Program) {
         for (decl in program.decls) {
             diagnostics.pushFile(program.declFiles[decl])
             try {
@@ -213,6 +235,10 @@ class Check(private val diagnostics: DiagnosticBag) {
                 diagnostics.popFile()
             }
         }
+    }
+
+    /** 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。 */
+    private fun inferConstTypes(program: Program) {
         // 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。
         for (decl in program.decls.filterIsInstance<DefConstDecl>()) {
             diagnostics.pushFile(program.declFiles[decl])
@@ -233,6 +259,10 @@ class Check(private val diagnostics: DiagnosticBag) {
                 diagnostics.popFile()
             }
         }
+    }
+
+    /** 声明体检查:struct 字段域校验、函数体、常量初值与标注一致性。 */
+    private fun checkDecls(program: Program) {
         for (decl in program.decls) {
             diagnostics.pushFile(program.declFiles[decl])
             try {
@@ -283,12 +313,6 @@ class Check(private val diagnostics: DiagnosticBag) {
                 diagnostics.popFile()
             }
         }
-        validateNonLocalReturns(program)
-        // 类型表暴露给消费方(LSP 类型名悬停/跳转)。
-        program.typeSymbols.putAll(structs)
-        program.typeSymbols.putAll(variantTypes)
-        program.typeSymbols.putAll(marks)
-        return program
     }
 
     // ----- 非局部 return/fail 的位置检查 -----
@@ -1245,12 +1269,45 @@ class Check(private val diagnostics: DiagnosticBag) {
         return SemaType.Error
     }
 
+    /**
+     * builtinCall 的检查签名:位置实参类型 + 返回类型 + 元数报错的角色提示。
+     * 只收录类型完全固定的内建;元素类型随实参流动的(concat/push/slice)、
+     * 期望驱动的(array)、同型数值约束的(abs/min/max)与域检查的(print/str/len)
+     * 在 builtinCall 内单独分支。名字解析/LSP 展示用的注册表在 [check] 开头,
+     * 两表按名字对齐。
+     */
+    private val simpleBuiltinSigs: Map<String, Triple<List<SemaType>, SemaType, String>> = mapOf(
+        "codepoint" to Triple(listOf(SemaType.Char), SemaType.I32, ""),
+        "chr" to Triple(listOf(SemaType.I32), SemaType.Char, ""),
+        "is_ascii" to Triple(listOf(SemaType.Char), SemaType.Bool, ""),
+        "bytes" to Triple(listOf(SemaType.Str), SemaType.Array(SemaType.I32), ""),
+        "substr" to Triple(listOf(SemaType.Str, SemaType.I32, SemaType.I32), SemaType.Str, "（string, start, len）"),
+        "upper" to Triple(listOf(SemaType.Str), SemaType.Str, ""),
+        "lower" to Triple(listOf(SemaType.Str), SemaType.Str, ""),
+        "trim" to Triple(listOf(SemaType.Str), SemaType.Str, ""),
+        "starts_with" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, "（string, string）"),
+        "ends_with" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, "（string, string）"),
+        "find" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.I32, "（string, string）"),
+        "contains" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, "（string, string）"),
+        "parse" to Triple(listOf(SemaType.Str), SemaType.Or(SemaType.I32, SemaType.Variant("ParseErr")), ""),
+    )
+
     private fun builtinCall(
         name: String,
         expr: CallExpr,
         args: List<StandardExpr>,
         expected: SemaType? = null
     ): SemaType {
+        // 简单内建:元数 + 逐参期望类型全部表驱动。
+        simpleBuiltinSigs[name]?.let { (params, ret, hint) ->
+            if (args.size != params.size) {
+                diagnostics.error(Category.Type, expr.span, "$name 期望 ${params.size} 个参数$hint")
+                args.forEach { expr(it) }
+                return SemaType.Error
+            }
+            args.zip(params).forEach { (a, p) -> expect(a.span, p, expr(a, expected = p)) }
+            return ret
+        }
         if (name == "print") {
             noteActEffect(expr.span, "fun 不能调用 act（print）")
             if (args.size != 1) diagnostics.error(Category.Type, expr.span, "print 期望 1 个参数")
@@ -1267,21 +1324,6 @@ class Check(private val diagnostics: DiagnosticBag) {
                 }
             }
             return SemaType.Unit
-        }
-        if (name == "codepoint") {
-            if (args.size != 1) diagnostics.error(Category.Type, expr.span, "codepoint 期望 1 个参数")
-            else expect(args[0].span, SemaType.Char, expr(args[0]))
-            return SemaType.I32
-        }
-        if (name == "chr") {
-            if (args.size != 1) diagnostics.error(Category.Type, expr.span, "chr 期望 1 个参数")
-            else expect(args[0].span, SemaType.I32, expr(args[0]))
-            return SemaType.Char
-        }
-        if (name == "is_ascii") {
-            if (args.size != 1) diagnostics.error(Category.Type, expr.span, "is_ascii 期望 1 个参数")
-            else expect(args[0].span, SemaType.Char, expr(args[0]))
-            return SemaType.Bool
         }
         if (name == "array") {
             if (args.size != 1) diagnostics.error(Category.Type, expr.span, "array 期望 1 个参数")
@@ -1307,103 +1349,32 @@ class Check(private val diagnostics: DiagnosticBag) {
             }
             return t0
         }
-        if (name == "substr") {
-            if (args.size != 3) {
-                diagnostics.error(Category.Type, expr.span, "substr 期望 3 个参数（string, start, len）")
-                args.forEach { expr(it) }
-                return SemaType.Error
-            }
-            expect(args[0].span, SemaType.Str, expr(args[0], expected = SemaType.Str))
-            expect(args[1].span, SemaType.I32, expr(args[1], expected = SemaType.I32))
-            expect(args[2].span, SemaType.I32, expr(args[2], expected = SemaType.I32))
-            return SemaType.Str
-        }
-        if (name == "concat") {
-            if (args.size != 2) {
-                diagnostics.error(Category.Type, expr.span, "concat 期望 2 个参数")
-                args.forEach { expr(it) }
-                return SemaType.Error
-            }
-            val l = expr(args[0])
-            val r = expr(args[1])
-            val le = (l as? SemaType.Array)?.elem
-            if (l !is SemaType.Array || r !is SemaType.Array || le == null || (r as SemaType.Array).elem != le) {
-                diagnostics.error(Category.Type, expr.span, "concat 两边必须是同一元素类型的数组")
-                return SemaType.Error
-            }
-            return SemaType.Array(le)
-        }
-        if (name == "upper" || name == "lower" || name == "trim") {
-            if (args.size != 1) {
-                diagnostics.error(Category.Type, expr.span, "$name 期望 1 个参数")
-                args.forEach { expr(it) }
-                return SemaType.Error
-            }
-            expect(args[0].span, SemaType.Str, expr(args[0], expected = SemaType.Str))
-            return SemaType.Str
-        }
-        if (name == "starts_with" || name == "ends_with") {
-            if (args.size != 2) {
-                diagnostics.error(Category.Type, expr.span, "$name 期望 2 个参数（string, string）")
-                args.forEach { expr(it) }
-                return SemaType.Error
-            }
-            expect(args[0].span, SemaType.Str, expr(args[0], expected = SemaType.Str))
-            expect(args[1].span, SemaType.Str, expr(args[1], expected = SemaType.Str))
-            return SemaType.Bool
-        }
-        if (name == "push") {
-            if (args.size != 2) {
-                diagnostics.error(Category.Type, expr.span, "push 期望 2 个参数（数组, 元素）")
+        if (name == "concat" || name == "push" || name == "slice") {
+            // 三个内建共用形态:首参数组,元素类型向结果与(如有)第二参传播。
+            val want = if (name == "concat") 2 else if (name == "push") 2 else 3
+            if (args.size != want) {
+                diagnostics.error(Category.Type, expr.span, "$name 期望 $want 个参数")
                 args.forEach { expr(it) }
                 return SemaType.Error
             }
             val l = expr(args[0])
             if (l !is SemaType.Array) {
-                diagnostics.error(Category.Type, args[0].span, "push 第一参数必须是数组")
+                diagnostics.error(Category.Type, args[0].span, "$name 第一参数必须是数组")
                 return SemaType.Error
             }
-            expect(args[1].span, l.elem, expr(args[1], expected = l.elem))
+            if (name == "concat") {
+                val r = expr(args[1])
+                if (r !is SemaType.Array || r.elem != l.elem) {
+                    diagnostics.error(Category.Type, expr.span, "concat 两边必须是同一元素类型的数组")
+                    return SemaType.Error
+                }
+            }
+            if (name == "push") expect(args[1].span, l.elem, expr(args[1], expected = l.elem))
+            if (name == "slice") {
+                expect(args[1].span, SemaType.I32, expr(args[1], expected = SemaType.I32))
+                expect(args[2].span, SemaType.I32, expr(args[2], expected = SemaType.I32))
+            }
             return SemaType.Array(l.elem)
-        }
-        if (name == "find" || name == "contains") {
-            if (args.size != 2) {
-                diagnostics.error(Category.Type, expr.span, "$name 期望 2 个参数（string, string）")
-                args.forEach { expr(it) }
-                return SemaType.Error
-            }
-            expect(args[0].span, SemaType.Str, expr(args[0], expected = SemaType.Str))
-            expect(args[1].span, SemaType.Str, expr(args[1], expected = SemaType.Str))
-            return if (name == "find") SemaType.I32 else SemaType.Bool
-        }
-        if (name == "slice") {
-            if (args.size != 3) {
-                diagnostics.error(Category.Type, expr.span, "slice 期望 3 个参数（数组, start, len）")
-                args.forEach { expr(it) }
-                return SemaType.Error
-            }
-            val l = expr(args[0])
-            if (l !is SemaType.Array) {
-                diagnostics.error(Category.Type, args[0].span, "slice 第一参数必须是数组")
-                return SemaType.Error
-            }
-            expect(args[1].span, SemaType.I32, expr(args[1], expected = SemaType.I32))
-            expect(args[2].span, SemaType.I32, expr(args[2], expected = SemaType.I32))
-            return SemaType.Array(l.elem)
-        }
-        if (name == "parse") {
-            if (args.size != 1) {
-                diagnostics.error(Category.Type, expr.span, "parse 期望 1 个参数")
-                args.forEach { expr(it) }
-                return SemaType.Error
-            }
-            expect(args[0].span, SemaType.Str, expr(args[0], expected = SemaType.Str))
-            return SemaType.Or(SemaType.I32, SemaType.Variant("ParseErr"))
-        }
-        if (name == "bytes") {
-            if (args.size != 1) diagnostics.error(Category.Type, expr.span, "bytes 期望 1 个参数")
-            else expect(args[0].span, SemaType.Str, expr(args[0]))
-            return SemaType.Array(SemaType.I32)
         }
         if (name == "str") {
             if (args.size != 1) {
@@ -1429,7 +1400,6 @@ class Check(private val diagnostics: DiagnosticBag) {
         args.forEach { expr(it) }
         return SemaType.Error
     }
-
     private fun variantCall(sym: VariantSymbol, expr: CallExpr, args: List<StandardExpr>): SemaType {
         if (expr.callee is FieldExpr) {
             diagnostics.error(Category.Name, expr.span, "${sym.name} 不是函数")

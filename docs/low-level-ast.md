@@ -9,12 +9,13 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 ## 组成
 
 - `src/ast/low/LowAst.kt`（`lumos.ast.low`）：类型、基本块、值、指令与终结符（节点清单见文末）。
-- `src/low/`：Core -> Low 的下降与翻译，按职责分七个文件——
+- `src/low/`：Core -> Low 的下降与翻译，按职责分九个文件——
   `CoreToLow.kt`（程序级状态、`rtSigs` 运行时签名表、`NlScan` 非局部扫描、lower 骨架、
   `FunctionLowering` 壳与工厂、Builder、类型工具）；
   `LowerExpr.kt` / `LowerOwnership.kt` / `LowerControl.kt` / `LowerNonLocal.kt` /
-  `LowerLambda.kt` / `LowerBuiltin.kt`（均以 `fun CoreToLow.FunctionLowering.xxx`
-  扩展承载；扩展访问 outer 成员经壳内转发层，构造嵌套下降实例经
+  `LowerLambda.kt` / `LowerBuiltin.kt` / `LowerVariant.kt`（变体构造与 tag/载荷读写、
+  两形态 boxed 布局）/ `LowerTable.kt`（表 enum 列访问）（均以
+  `fun CoreToLow.FunctionLowering.xxx` 扩展承载；扩展访问 outer 成员经壳内转发层，构造嵌套下降实例经
   `newLambdaLowering` / `newAdapterLowering` 工厂）。
 - `src/low/LowCheck.kt`：模块验证器——块与标签完整性、跳转参数个数、SSA 唯一定义与
   use 有定义、操作数类型一致（`LowPtr(null)` 为指针通配）、返回值与签名一致；指令与

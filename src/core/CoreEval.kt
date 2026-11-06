@@ -116,7 +116,7 @@ class CoreEval(private val program: CoreProgram) {
 
         /** 试探求值:任何障碍都静默返回 null(用于判断实参是否可常量折叠)。 */
         private fun tryEval(e: CoreExpr): CVal? = try {
-            evalExpr(e, scopeStack)
+            evalExpr(e)
         } catch (a: Abort) {
             failures.remove(a.failure)
             null
@@ -151,7 +151,7 @@ class CoreEval(private val program: CoreProgram) {
 
         private fun evalCall(name: String, args: List<CoreExpr>, at: CoreExpr): CVal {
             val fn = defFns[name] ?: throw abort(at.span, "def 调用目标 $name 不可求值")
-            return invoke(fn, args.map { evalExpr(it, scopes()) }, at.span)
+            return invoke(fn, args.map { evalExpr(it) }, at.span)
         }
 
         fun invokePublic(fn: CoreFunction, args: List<CVal>, span: Span?): CVal =
@@ -191,9 +191,7 @@ class CoreEval(private val program: CoreProgram) {
 
         private fun topScope(): MutableMap<String, CVal> = scopeStack.last()
 
-        private fun scopes(): ArrayDeque<MutableMap<String, CVal>> = scopeStack
-
-        private fun lookup(name: String): CVal? {
+                private fun lookup(name: String): CVal? {
             for (scope in scopeStack.asReversed()) scope[name]?.let { return it }
             return null
         }
@@ -214,7 +212,7 @@ class CoreEval(private val program: CoreProgram) {
 
         private fun execStmt(stmt: CoreStmt): CVal = when (stmt) {
             is CoreBindStmt -> {
-                val v = evalExpr(stmt.value, scopeStack)
+                val v = evalExpr(stmt.value)
                 topScope()[stmt.name] = v
                 CVal.U
             }
@@ -222,7 +220,7 @@ class CoreEval(private val program: CoreProgram) {
             is CoreAssignStmt -> {
                 val target = stmt.target
                 if (target is CoreNameLValue) {
-                    val v = evalExpr(stmt.value, scopeStack)
+                    val v = evalExpr(stmt.value)
                     var set = false
                     for (scope in scopeStack.asReversed()) {
                         if (target.name in scope) {
@@ -238,11 +236,11 @@ class CoreEval(private val program: CoreProgram) {
                 CVal.U
             }
 
-            is CoreExprStmt -> evalExpr(stmt.expr, scopeStack)
+            is CoreExprStmt -> evalExpr(stmt.expr)
 
             is CoreExitStmt -> {
                 if (stmt.effect == ExitEffect.Fail) throw abort(stmt.span, "def 求值暂不支持 fail")
-                throw ReturnSignal(stmt.value?.let { evalExpr(it, scopeStack) } ?: CVal.U)
+                throw ReturnSignal(stmt.value?.let { evalExpr(it) } ?: CVal.U)
             }
 
             is CoreScopeStmt -> execBlock(stmt.block)
@@ -251,7 +249,7 @@ class CoreEval(private val program: CoreProgram) {
                 if (stmt.label != null) throw abort(stmt.span, "def 求值暂不支持带标签循环")
                 var rounds = 0
                 while (true) {
-                    val c = evalExpr(stmt.cond, scopeStack) as? CVal.B
+                    val c = evalExpr(stmt.cond) as? CVal.B
                         ?: throw abort(stmt.span, "def 求值：循环条件不是 bool")
                     if (!c.v) break
                     try {
@@ -281,7 +279,7 @@ class CoreEval(private val program: CoreProgram) {
                 var result: CVal = CVal.U
                 var taken = false
                 for (branch in stmt.branches) {
-                    val c = evalExpr(branch.cond, scopeStack) as? CVal.B
+                    val c = evalExpr(branch.cond) as? CVal.B
                         ?: throw abort(branch.span, "def 求值：if 条件不是 bool")
                     if (c.v) {
                         result = execBlock(branch.block)
@@ -296,7 +294,7 @@ class CoreEval(private val program: CoreProgram) {
             else -> throw abort(stmt.span, "def 求值暂支持语句：绑定/赋值/表达式/return/if（得到 ${stmt::class.simpleName}）")
         }
 
-        private fun evalExpr(e: CoreExpr, env: ArrayDeque<MutableMap<String, CVal>>): CVal = when (e) {
+        private fun evalExpr(e: CoreExpr): CVal = when (e) {
             is CoreIntLit -> CVal.I(e.value, e.type as? SemaType.Bits ?: bitsOf(e.type, e.span))
             is CoreFloatLit -> CVal.F(e.value)
             is CoreBoolLit -> CVal.B(e.value)
@@ -314,18 +312,18 @@ class CoreEval(private val program: CoreProgram) {
                     ?: throw abort(e.span, "def 求值引用了非常量名字 ${e.name}")
             }
 
-            is CoreUnaryMinus -> when (val v = evalExpr(e.inner, env)) {
+            is CoreUnaryMinus -> when (val v = evalExpr(e.inner)) {
                 is CVal.I -> CVal.I(wrap(-v.v, v.bits, e.span), v.bits)
                 is CVal.F -> CVal.F(-v.v)
                 else -> throw abort(e.span, "def 求值：取负的操作数不是数值")
             }
 
-            is CoreBinaryExpr -> binary(e, evalExpr(e.left, env), evalExpr(e.right, env))
+            is CoreBinaryExpr -> binary(e, evalExpr(e.left), evalExpr(e.right))
 
-            is CoreCastExpr -> cast(e, evalExpr(e.inner, env))
+            is CoreCastExpr -> cast(e, evalExpr(e.inner))
 
             is CoreIfExpr -> {
-                val c = evalExpr(e.cond, env) as? CVal.B
+                val c = evalExpr(e.cond) as? CVal.B
                     ?: throw abort(e.span, "def 求值：if 条件不是 bool")
                 if (c.v) execBlock(e.thenBlock) else e.elseBlock?.let { execBlock(it) } ?: CVal.U
             }
@@ -335,13 +333,13 @@ class CoreEval(private val program: CoreProgram) {
             is CoreStringLit -> CVal.S(e.value)
 
             is CoreArrayLit -> CVal.A(
-                e.elements.map { evalExpr(it, env) },
+                e.elements.map { evalExpr(it) },
                 (e.type as? SemaType.Array)?.elem ?: SemaType.I32,
             )
 
             is CoreIndexExpr -> {
-                val recv = evalExpr(e.receiver, env)
-                val idx = evalExpr(e.index, env) as? CVal.I
+                val recv = evalExpr(e.receiver)
+                val idx = evalExpr(e.index) as? CVal.I
                     ?: throw abort(e.span, "def 求值：下标不是整数")
                 when (recv) {
                     is CVal.A -> {
@@ -372,11 +370,11 @@ class CoreEval(private val program: CoreProgram) {
             }
 
             is CoreMatchExpr -> {
-                val v = evalExpr(e.scrutinee, env)
+                val v = evalExpr(e.scrutinee)
                 var result: CVal? = null
                 for (arm in e.arms) {
                     if (matchPattern(arm.pattern, v)) {
-                        result = evalExpr(arm.result, env)
+                        result = evalExpr(arm.result)
                         break
                     }
                 }
@@ -386,7 +384,7 @@ class CoreEval(private val program: CoreProgram) {
             is CoreCallExpr -> {
                 val name = directDefName(e.callee)
                 if (name != null) evalCall(name, e.args, e)
-                else builtinEval(e, env) ?: throw abort(e.span, "def 求值暂只支持直接调用 def 函数或 len")
+                else builtinEval(e) ?: throw abort(e.span, "def 求值暂只支持直接调用 def 函数或 len")
             }
 
             else -> throw abort(e.span, "def 求值暂不支持表达式 ${e::class.simpleName}")
@@ -402,11 +400,11 @@ class CoreEval(private val program: CoreProgram) {
         }
 
         /** def 域内的内建:len(数组/字符串)。返回 null 表示不是内建。 */
-        private fun builtinEval(e: CoreCallExpr, env: ArrayDeque<MutableMap<String, CVal>>): CVal? {
+        private fun builtinEval(e: CoreCallExpr): CVal? {
             val callee = e.callee as? CoreNameExpr ?: return null
             if (callee.symbol !is lumos.ast.BuiltinSymbol) return null
             return when (callee.name) {
-                "len" -> when (val recv = evalExpr(e.args.single(), env)) {
+                "len" -> when (val recv = evalExpr(e.args.single())) {
                     is CVal.A -> CVal.I(recv.elems.size.toLong(), SemaType.I32 as SemaType.Bits)
                     // 码点数(与运行时 rt_str_len 一致,不是 UTF-16 单位数)。
                     is CVal.S -> CVal.I(recv.v.codePointCount(0, recv.v.length).toLong(), SemaType.I32 as SemaType.Bits)

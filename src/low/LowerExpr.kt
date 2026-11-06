@@ -2,8 +2,9 @@ package lumos.low
 
 /**
  * 表达式下降（FunctionLowering 扩展）：字面量 / 名字 / 算术比较 / 字段与下标 /
- * 调用（直调与闭包间接调用在 LowerCall）/ tag 与 payload / 类型转换 / 表 enum 列访问。
- * 入口 [lowerExpr]；所有权工具见 LowerOwnership.kt，内建见 LowerBuiltin.kt。
+ * 调用分派（内建、变体构造、UFCS、直调、闭包间接调用）/ 类型转换 / struct 相等。
+ * 变体构造与 tag/载荷读写在 LowerVariant.kt，表 enum 列访问在 LowerTable.kt，
+ * 所有权工具见 LowerOwnership.kt，内建见 LowerBuiltin.kt。
  */
 
 
@@ -91,14 +92,8 @@ internal fun CoreToLow.FunctionLowering.lowerNew(expr: CoreNewExpr): LV {
     decl.fields.forEachIndexed { i, f ->
         var v = values[f.name] ?: zeroValue(LowI32)
         val fs = fieldSema[f.name] ?: SemaType.Unit
-        if (fs == SemaType.Bool) {
-            // bool 字段按 i32 槽存储:入槽前统一到 i32(record 槽恒 4 字节)。
-            v = if (v is LowConstInt) LowConstInt(v.value, LowI32) else {
-                val w = builder.temp(LowI32)
-                builder.emit(LowCast(w, v, LowI32, LowCastKind.ZExt))
-                w
-            }
-        }
+        // bool 字段按 i32 槽存储(record 槽恒 4 字节)。
+        if (fs == SemaType.Bool) v = widenBoolToI32(v)
         if (isObj(fs)) {
             // set_slot_obj 内部 retain 新值即完成接管；
             // owned 临时（构造 / move）转移后归还多余的一份。
@@ -186,77 +181,6 @@ internal fun CoreToLow.FunctionLowering.lowerBlockValue(expr: CoreBlockExpr): LV
 }
 
 
-/**
- * 表 enum 列访问：列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽。
- * name 列是静态字节（零分配）；string 列在行块内构造新值（owned）。
- */
-internal fun CoreToLow.FunctionLowering.lowerTableColumn(expr: CoreFieldExpr, tableName: String): LV {
-    val table = ctx.enumTables.getValue(tableName)
-    val isName = expr.field == "name"
-    val colIndex = if (isName) -1 else table.columns.indexOfFirst { it.name == expr.field }
-    if (!isName && colIndex < 0) {
-        error("CoreToLow: 表 $tableName 没有列 ${expr.field}")
-    }
-    val sema: SemaType = if (isName) SemaType.Name
-    else table.columns[colIndex].sema ?: SemaType.I32
-    val colTy = ctx.lowTypeOf(sema)
-    val recv = lowerExpr(expr.receiver).value
-    val slot = builder.alloca(colTy, "col")
-    val end = builder.newLabel("col.end")
-    // default 块写零值：行号不匹配任何行（如空表 / 非法 tag）时不读未初始化槽。
-    val fallback = builder.newLabel("col.default")
-    // 先在当前块终结 switch，再生成各行块（顺序不可颠倒）。
-    val caseLabels = table.rows.mapIndexed { i, _ ->
-        i.toLong() to builder.newLabel("col.$i")
-    }
-    builder.terminate(LowSwitch(recv, caseLabels, fallback))
-    builder.position(fallback)
-    builder.emit(LowStore(slot, zeroValue(colTy)))
-    builder.terminate(LowBr(end, emptyList()))
-    caseLabels.forEachIndexed { i, (_, lbl) ->
-        builder.position(lbl)
-        builder.emit(
-            LowStore(slot, tableCellValue(table, table.rows[i], expr.field, colIndex, sema)),
-        )
-        builder.terminate(LowBr(end, emptyList()))
-    }
-    builder.position(end)
-    val t = builder.temp(colTy)
-    builder.emit(LowLoad(t, slot, colTy))
-    return LV(t, sema == SemaType.Str)
-}
-
-
-/** 行的列值：标量为常量，name / string 列经字符串全局，string 列构造新值。 */
-internal fun CoreToLow.FunctionLowering.tableCellValue(
-    table: EnumDecl,
-    row: TableRowDecl,
-    field: String,
-    colIndex: Int,
-    sema: SemaType,
-): LowValue {
-    fun internString(value: String): LowValue {
-        val g = ctx.stringGlobals.getOrPut(value) { ".str.${ctx.stringCounter++}" }
-        return LowGlobalRef(g, LowType.Ptr(null))
-    }
-    if (field == "name") return internString(row.name)
-    return when (val v = row.values[colIndex]) {
-        is IntLit -> LowConstInt(v.value, ctx.lowTypeOf(sema) as? LowType.Int ?: LowI32)
-        is BoolLit -> LowConstInt(if (v.value) 1L else 0L, if (sema == SemaType.Bool) LowI1 else LowI32)
-        is CharLit -> LowConstInt(v.value.toLong(), LowI32)
-        is FloatLit -> LowConstFloat(v.value, ctx.lowTypeOf(sema) as? LowType.Float ?: LowF64)
-        is StringLit -> {
-            val g = internString(v.value)
-            val t = builder.temp(objPtr)
-            callRt(t, "rt_str_from_cstr", listOf(g))
-            t
-        }
-
-        else -> error("CoreToLow: 表列值必须是编译期字面量")
-    }
-}
-
-
 internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
     val recvTy = expr.receiver.type
     if (recvTy is SemaType.Variant && recvTy.name in ctx.enumTables) {
@@ -271,19 +195,12 @@ internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
         val t = builder.temp(objPtr)
         callRt(t, "rt_slot_obj", listOf(recv.value, LowConstInt(index.toLong(), LowI32)))
         LV(t, false)
-    } else if (expr.type == SemaType.Bool) {
-        // bool 字段按 i32 槽存储,读出截到 i1。
-        val fn = if (structIsMixed(structName)) "rt_slot_i32" else "rt_i32_field"
-        val raw = builder.temp(LowI32)
-        callRt(raw, fn, listOf(recv.value, LowConstInt(index.toLong(), LowI32)))
-        val b = builder.temp(LowI1)
-        builder.emit(LowCast(b, raw, LowI1, LowCastKind.Trunc))
-        LV(b, false)
     } else {
-        val fn = if (structIsMixed(structName)) "rt_slot_i32" else "rt_i32_field"
-        val t = builder.temp(LowI32)
-        callRt(t, fn, listOf(recv.value, LowConstInt(index.toLong(), LowI32)))
-        LV(t, false)
+        val (get, _) = scalarSlotFns(structName)
+        val raw = builder.temp(LowI32)
+        callRt(raw, get, listOf(recv.value, LowConstInt(index.toLong(), LowI32)))
+        // bool 字段按 i32 槽存储,读出截到 i1。
+        if (expr.type == SemaType.Bool) LV(truncI32ToBool(raw), false) else LV(raw, false)
     }
     borrowReceiver(recv, expr.receiver.type)
     return out
@@ -548,8 +465,7 @@ internal fun CoreToLow.FunctionLowering.structEq(
     structName: String,
 ): LowValue {
     val decl = ctx.structDecls.getValue(structName)
-    val mixed = structIsMixed(structName)
-    val getI32 = if (mixed) "rt_slot_i32" else "rt_i32_field"
+    val (getI32, _) = scalarSlotFns(structName)
     val getObj = "rt_slot_obj"
     var acc: LowValue? = null
     decl.fields.forEachIndexed { i, field ->
@@ -617,43 +533,7 @@ internal fun CoreToLow.FunctionLowering.lowerCall(expr: CoreCallExpr): LV {
         return lowerBuiltin(callee.name, expr.args, expr)
     }
     if (callee != null && callee.symbol is VariantSymbol) {
-        // 带载荷构造：`some(v)`。载荷域见 Check（≤64 位标量/bool/char/对象）。
-        val sym = callee.symbol
-        if (sym.variantTypeName in ctx.flatVariants) {
-            error("CoreToLow: flat variant 不接受载荷调用")
-        }
-        if (expr.args.size != 1) {
-            error("CoreToLow: variant 构造期望 1 个载荷，实际 ${expr.args.size}")
-        }
-        val argSema = expr.args.single().type
-        val arg = lowerExpr(expr.args.single())
-        var pv = arg.value
-        // MIXED 形态的 8 字节槽按载荷类型解释;浮点按位模式入槽,
-        // 窄整数/bool 提升到存储宽度。
-        if (sym.variantTypeName in ctx.variantMixed) {
-            if (argSema is SemaType.Bits && argSema.arith == lumos.ast.NumArith.Float) {
-                // 浮点载荷存位模式:f64→i64 全 8 字节、f32→i32 低 4 字节。
-                val slotTy = if (argSema.width == 64) LowI64 else LowI32
-                val bits = builder.temp(slotTy)
-                builder.emit(LowCast(bits, pv, slotTy, LowCastKind.BitCast))
-                pv = bits
-            } else if ((argSema is SemaType.Bits && argSema.width <= 32) || argSema == SemaType.Bool) {
-                val w = builder.temp(LowI32)
-                builder.emit(LowCast(w, pv, LowI32, if (argSema == SemaType.Bool || (argSema as? SemaType.Bits)?.arith == lumos.ast.NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt))
-                pv = w
-            }
-            if (arg.owned && isObjType(argSema)) {
-                // owned 临时转移进槽(set_slot_obj retain 一份),归还多余的一份。
-                return LV(boxedVariant(sym.variantTypeName, sym.tag, pv, argSema).also { release(pv, objPtr) }, true)
-            }
-            return LV(boxedVariant(sym.variantTypeName, sym.tag, pv, argSema), true)
-        }
-        if (argSema == SemaType.Bool) {
-            val z = builder.temp(LowI32)
-            builder.emit(LowCast(z, pv, LowI32, LowCastKind.ZExt))
-            pv = z
-        }
-        return LV(boxedVariant(sym.variantTypeName, sym.tag, pv), true)
+        return lowerVariantConstruct(callee.symbol, expr)
     }
     // UFCS：recv.f(a) = f(recv, a)，callee 是字段表达式且字段名命中具名函数或内建。
     if (expr.callee is CoreFieldExpr) {
@@ -662,21 +542,30 @@ internal fun CoreToLow.FunctionLowering.lowerCall(expr: CoreCallExpr): LV {
             return lowerBuiltin(field.field, listOf(field.receiver) + expr.args, expr)
         }
         if (sigs.containsKey(field.field)) {
-            val first = sigs.getValue(field.field).params.firstOrNull()
-            // inout 首参：直接取绑定槽地址，绝不求值接收者（move 会清空槽）。
-            val recvValue = if (first != null && first.ownership == Ownership.Inout) {
-                val name = (field.receiver as? CoreNameExpr)?.name ?: error("CoreToLow: inout 接收者必须是绑定")
-                slots.getValue(name)
-            } else {
-                lowerExpr(field.receiver).value
-            }
-            return lowerNamedCall(field.field, listOf(field.receiver) + expr.args, recvValue)
+            return lowerUfcsCall(field.field, expr)
         }
     }
     if (callee != null && callee.symbol is FunSymbol && sigs.containsKey(callee.name)) {
         return lowerNamedCall(callee.name, expr.args)
     }
-    // 函数值调用：闭包对象经运行时拆出 fn / env 后间接调用。
+    return lowerIndirectCall(expr)
+}
+
+/** UFCS 具名调用：inout 首参直接取绑定槽地址，绝不求值接收者（move 会清空槽）。 */
+internal fun CoreToLow.FunctionLowering.lowerUfcsCall(fnName: String, expr: CoreCallExpr): LV {
+    val field = expr.callee as CoreFieldExpr
+    val first = sigs.getValue(fnName).params.firstOrNull()
+    val recvValue = if (first != null && first.ownership == Ownership.Inout) {
+        val name = (field.receiver as? CoreNameExpr)?.name ?: error("CoreToLow: inout 接收者必须是绑定")
+        slots.getValue(name)
+    } else {
+        lowerExpr(field.receiver).value
+    }
+    return lowerNamedCall(fnName, listOf(field.receiver) + expr.args, recvValue)
+}
+
+/** 函数值调用：闭包对象经运行时拆出 fn / env 后间接调用。 */
+internal fun CoreToLow.FunctionLowering.lowerIndirectCall(expr: CoreCallExpr): LV {
     val fnSema = expr.callee.type as? SemaType.Fun ?: error("CoreToLow: 被调者不是函数：${expr.callee.type}")
     val closure = lowerExpr(expr.callee)
     val argVs = expr.args.map { lowerExpr(it) }
@@ -874,129 +763,6 @@ internal fun CoreToLow.FunctionLowering.lowerStringLit(expr: CoreStringLit): LV 
 }
 
 
-/** tag 读取：Result 读结构体字段 0；flat variant（含表 enum）的值本身就是 tag，直接透传。 */
-internal fun CoreToLow.FunctionLowering.lowerTag(expr: CoreTagExpr): LV {
-    val scrutType = expr.value.type
-    if (scrutType is SemaType.Or) {
-        val value = lowerExpr(expr.value)
-        val resultType = ctx.lowTypeOf(scrutType)
-        val addr = addressOf(value.value, resultType)
-        val tagPtr = builder.temp(LowType.Ptr(LowI32))
-        builder.emit(LowGep(tagPtr, addr, listOf(ctx.zeroI32)))
-        val tag = builder.temp(LowI32)
-        builder.emit(LowLoad(tag, tagPtr, LowI32))
-        if (value.owned) releaseResult(value.value, resultType as LowType.Result, scrutType)
-        return LV(tag, false)
-    }
-    if (scrutType is SemaType.Variant && scrutType.name in ctx.flatVariants) {
-        return lowerExpr(expr.value)
-    }
-    if (scrutType is SemaType.Variant) {
-        // boxed variant:tag 在槽 0(MIXED 形态经 rt_slot_i32,record 形态 rt_i32_field)。
-        val v = lowerExpr(expr.value)
-        val t = builder.temp(LowI32)
-        if (scrutType.name in ctx.variantMixed) {
-            callRt(t, "rt_slot_i32", listOf(v.value, ctx.zeroI32))
-        } else {
-            callRt(t, "rt_i32_field", listOf(v.value, ctx.zeroI32))
-        }
-        borrowReceiver(v, scrutType)
-        return LV(t, false)
-    }
-    // 其余（i32 等 match scrut）：tag 就是值本身。
-    return lowerExpr(expr.value)
-}
-
-
-/** 载荷读取：Result 按 ok（字段 1）/ err（字段 2）取值；boxed variant 的载荷在槽 1。 */
-internal fun CoreToLow.FunctionLowering.lowerPayload(expr: CorePayloadExpr): LV {
-    val scrutType = expr.value.type
-    if (scrutType is SemaType.Or && expr.ok != null) {
-        val value = lowerExpr(expr.value)
-        val resultType = ctx.lowTypeOf(scrutType)
-        val addr = addressOf(value.value, resultType)
-        val fieldTy = ctx.lowTypeOf(expr.type)
-        val fieldIndex = if (expr.ok) 1L else 2L
-        val fieldPtr = builder.temp(LowType.Ptr(fieldTy))
-        builder.emit(LowGep(fieldPtr, addr, listOf(LowConstInt(fieldIndex, LowI32))))
-        val payload = builder.temp(fieldTy)
-        builder.emit(LowLoad(payload, fieldPtr, fieldTy))
-        if (value.owned) releaseResult(value.value, resultType as LowType.Result, scrutType)
-        return LV(payload, false)
-    }
-    if (scrutType is SemaType.Variant && expr.ok == null && scrutType.name !in ctx.flatVariants) {
-        val v = lowerExpr(expr.value)
-        if (scrutType.name in ctx.variantMixed) {
-            // MIXED 形态:槽 1 的 8 字节按载荷类型解释(窄低 4 位/宽全 8/对象 Obj*)。
-            return when {
-                isObjType(expr.type) -> {
-                    val loaded = builder.temp(objPtr)
-                    callRt(loaded, "rt_slot_obj", listOf(v.value, ctx.oneI32))
-                    callRt(null, "rt_retain", listOf(loaded))
-                    borrowReceiver(v, scrutType)
-                    LV(loaded, true)
-                }
-
-                expr.type is SemaType.Bits && expr.type.width > 32 -> {
-                    val w = builder.temp(LowI64)
-                    callRt(w, "rt_slot_i64", listOf(v.value, ctx.oneI32))
-                    borrowReceiver(v, scrutType)
-                    val r = builder.temp(ctx.lowTypeOf(expr.type))
-                    val kind = if (expr.type.arith == lumos.ast.NumArith.Float) LowCastKind.BitCast else LowCastKind.Trunc
-                    builder.emit(LowCast(r, w, ctx.lowTypeOf(expr.type), kind))
-                    LV(r, false)
-                }
-
-                expr.type is SemaType.Bits && expr.type.arith == lumos.ast.NumArith.Float -> {
-                    // f32 载荷:位模式在槽低 4 字节,BitCast 还原。
-                    val raw = builder.temp(LowI32)
-                    callRt(raw, "rt_slot_i32", listOf(v.value, ctx.oneI32))
-                    borrowReceiver(v, scrutType)
-                    val r = builder.temp(ctx.lowTypeOf(expr.type))
-                    builder.emit(LowCast(r, raw, ctx.lowTypeOf(expr.type), LowCastKind.BitCast))
-                    LV(r, false)
-                }
-
-                else -> {
-                    val raw = builder.temp(LowI32)
-                    callRt(raw, "rt_slot_i32", listOf(v.value, ctx.oneI32))
-                    borrowReceiver(v, scrutType)
-                    when {
-                        expr.type == SemaType.Bool -> {
-                            val b = builder.temp(LowI1)
-                            builder.emit(LowCast(b, raw, LowI1, LowCastKind.Trunc))
-                            LV(b, false)
-                        }
-
-                        expr.type is SemaType.Bits && expr.type.width < 32 -> {
-                            val r = builder.temp(ctx.lowTypeOf(expr.type))
-                            builder.emit(LowCast(r, raw, ctx.lowTypeOf(expr.type), LowCastKind.Trunc))
-                            LV(r, false)
-                        }
-
-                        else -> LV(raw, false)
-                    }
-                }
-            }
-        }
-        // record 形态：载荷在槽 1，按 i32 读，bool 载荷截到 i1。
-        val raw = builder.temp(LowI32)
-        callRt(
-            raw, "rt_i32_field",
-            listOf(v.value, ctx.oneI32),
-        )
-        borrowReceiver(v, scrutType)
-        if (expr.type == SemaType.Bool) {
-            val b = builder.temp(LowI1)
-            builder.emit(LowCast(b, raw, LowI1, LowCastKind.Trunc))
-            return LV(b, false)
-        }
-        return LV(raw, false)
-    }
-    error("CoreToLow: 暂不支持该载荷读取")
-}
-
-
 /** `Result::ok(v)` / `Result::err(e)` 构造；复用 fail 出口的 buildResult。 */
 internal fun CoreToLow.FunctionLowering.lowerResult(expr: CoreResultExpr): LV {
     if (expr.qualifier != "Result" || expr.args.size != 1) {
@@ -1064,4 +830,27 @@ internal fun CoreToLow.FunctionLowering.boxedVariant(
 internal fun CoreToLow.FunctionLowering.structIsMixed(name: String): Boolean = structMixedCache.getOrPut(name) {
     val decl = ctx.structDecls.getValue(name)
     decl.fields.any { f -> f.sema?.let { isObj(it) } == true }
+}
+
+/**
+ * struct 标量槽的 (读, 写) rt 函数名:MIXED 走 8 字节槽系,纯标量 record
+ * 走紧凑 i32 布局。bool 字段在两侧都按 i32 槽存取(入槽 [widenBoolToI32],
+ * 读出 [truncI32ToBool])。
+ */
+internal fun CoreToLow.FunctionLowering.scalarSlotFns(structName: String): Pair<String, String> =
+    if (structIsMixed(structName)) "rt_slot_i32" to "rt_set_slot_i32" else "rt_i32_field" to "rt_set_i32_field"
+
+/** bool 值统一到 i32 槽宽度:常量重定型,临时 zext。 */
+internal fun CoreToLow.FunctionLowering.widenBoolToI32(v: LowValue): LowValue =
+    if (v is LowConstInt) LowConstInt(v.value, LowI32) else {
+        val w = builder.temp(LowI32)
+        builder.emit(LowCast(w, v, LowI32, LowCastKind.ZExt))
+        w
+    }
+
+/** i32 槽读出截到 i1。 */
+internal fun CoreToLow.FunctionLowering.truncI32ToBool(raw: LowValue): LowTemp {
+    val b = builder.temp(LowI1)
+    builder.emit(LowCast(b, raw, LowI1, LowCastKind.Trunc))
+    return b
 }
