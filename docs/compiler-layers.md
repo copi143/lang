@@ -47,7 +47,8 @@ Full AST
 
 ### Low-level AST
 
-节点草案和下降方案见 [Low-level AST](low-level-ast.md)。
+节点草案和下降方案见 [Low-level AST](low-level-ast.md)；下降产物的运行时
+对象布局（存储形态、槽定址、深比较、所有权约定）见 [运行时对象模型](object-model.md)。
 
 - 平台无关、接近 LLVM IR 的简化表示。
 - 任意宽度 `iN` / `uN` 以 `LowInt(width)` + 操作符号性表示；向量以 `LowVector(elem, lanes)` 作为一等类型预留。

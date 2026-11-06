@@ -10,6 +10,64 @@ import kotlin.test.Test
 class VariantPayloadTest : LumosTest() {
 
     @Test
+    fun f32PayloadRoundTripsThroughBitPattern() {
+        runs(
+            """
+            variant V {
+                f(f32),
+            }
+            act main -> i32 {
+                val x = match f(1.5_f32) {
+                    f(v) => v
+                }
+                print(if x == 1.5_f32 { 1 } else { 0 })
+                return 0
+            }
+            """.trimIndent(),
+            "1\n",
+        )
+    }
+
+    @Test
+    fun widePayloadHighBitsParticipateInEquality() {
+        runs(
+            """
+            variant W {
+                w(i64),
+            }
+            act main -> i32 {
+                print(if w(4294967296_i64) == w(8589934592_i64) { 1 } else { 0 })
+                print(if w(7_i64) == w(7_i64) { 1 } else { 0 })
+                return 0
+            }
+            """.trimIndent(),
+            "0\n1\n",
+        )
+    }
+
+    @Test
+    fun mixedVariantAtCollidingTypeIdStaysConsistent() {
+        // 回归:struct/variant 与内建形态共享 type_id 数字空间,用户第 4 个
+        // 声明(含注入的 CastErr/ParseErr)恰为 5;按 type_id 判定槽基址会
+        // 把掩码当槽位写掉(泄漏/克隆漏 retain/深比较错)。
+        runs(
+            """
+            variant A { a }
+            struct B2 { x: i32 }
+            variant C { c(i32) }
+            variant D { d(string) }
+            act main -> i32 {
+                print(match d("hi") { d(s) => s })
+                print(if d("hi") == d("hi") { 1 } else { 0 })
+                print(if d("a") == d("b") { 1 } else { 0 })
+                return 0
+            }
+            """.trimIndent(),
+            "hi\n1\n0\n",
+        )
+    }
+
+    @Test
     fun mixedPayloadKindsConstructAndDestructure() {
         runs(
             """

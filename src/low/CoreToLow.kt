@@ -15,17 +15,14 @@ import lumos.core.CoreWalk
 /**
  * Core AST -> Low-level AST 的入口。
  *
- * 已支持的最小下降：
- * - 参数与局部绑定使用 alloca 槽位，变量读写通过 load / store；
- * - 常量、名字、算术、比较、直接调用、一元负号；
- * - `CoreMultiBranch` / `while` / `break` -> 基本块 + `LowCondBr` / `LowBr`；
- * - 字段与 `[]i32` 下标 -> `LowGep` + load / store；
- * - 当前具名函数的 `CoreExitStmt`（Success / Fail）-> `LowReturn`；
- * - Result：`LowType.Result` 表示、构造（fail 出口与 `Result::ok` / `err`）、tag / 载荷读取；
- *   flat variant（含表 enum）的 tag 直接用值本身。
+ * 职责：程序级状态（类型表 / rt 签名表 / 变体形态判定 / 非局部扫描）、
+ * FunctionLowering 壳与工厂、Builder、类型工具。表达式/所有权/内建等下降
+ * 在 LowerExpr / LowerOwnership / LowerBuiltin 等扩展文件。
  *
- * 暂不支持：lambda / 闭包、非局部退出、`&&` / `||`、间接调用、非 `[]i32` 数组、
- * boxed variant 的 tag / 载荷、向量。准确状态以 docs/low-level-ast.md 为准。
+ * 已覆盖：全部 Core 表达式与语句（含闭包、间接调用、`&&` / `||`、任意元素
+ * 数组的 load/store、boxed variant 的 tag 与载荷、MIXED 载荷三形态——对象 /
+ * 宽标量 / 窄标量）。运行时对象模型与槽布局见 docs/object-model.md；
+ * 文件职责划分见 docs/low-level-ast.md。
  */
 class CoreToLow {
     internal var tempId = 0
@@ -97,7 +94,6 @@ class CoreToLow {
         "rt_str_from_char" to LowType.Func(listOf(LowI32), LowType.Ptr(null)),
         "rt_str_from_bytes" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
         "rt_str_len" to LowType.Func(listOf(LowType.Ptr(null)), LowI32),
-        "rt_len" to LowType.Func(listOf(LowType.Ptr(null)), LowI32),
         "rt_closure_fn" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
         "rt_closure_env" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
         "rt_chr" to LowType.Func(listOf(LowI32), LowI32),
@@ -592,8 +588,7 @@ class CoreToLow {
         lowTypeOf(type) as? LowType.Float
             ?: error("CoreToLow: 期望浮点类型，实际 $type")
 
-    /** 数组元素存储尺寸（字节）：bool（i1）收敛为 1 字节，char 按 i32 存储。 */
-    /** 对象元素(string/struct/variant/嵌套数组)按 8 字节 Obj* 槽存储。 */
+    /** 对象元素(string/struct/variant/闭包/嵌套数组)按 8 字节 Obj* 槽存储。 */
     internal fun isObjElem(elem: SemaType): Boolean = isObjType(elem)
 
     internal fun arrayElemBytes(elem: SemaType): Int = when (val ty = lowTypeOf(elem)) {

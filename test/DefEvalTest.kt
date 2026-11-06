@@ -12,6 +12,43 @@ import kotlin.test.assertTrue
 class DefEvalTest : LumosTest() {
 
     @Test
+    fun unsignedWraparoundComparesLikeRuntime() {
+        // 回归:u64 回绕值以 Long 位模式承载,编译期比较必须按无符号序,
+        // 与运行时 Ugt 一致(否则 def 折叠出与运行时相反的 bool)。
+        runs(
+            """
+            def big() -> bool { return (5_u64 - 10_u64) > 1_u64 }
+            def small() -> bool { return 1_u64 < 5_u64 }
+            val X = big()
+            val Y = small()
+            act main -> i32 {
+                print(if X { 1 } else { 0 })
+                print(if Y { 1 } else { 0 })
+                return 0
+            }
+            """.trimIndent(),
+            "1\n1\n",
+        )
+    }
+
+    @Test
+    fun defStringLengthIsCodepointBased() {
+        // 编译期 len 与运行时 rt_str_len 同为码点计数(非 UTF-16 单位数)。
+        runs(
+            """
+            val N = len("😀中")
+            val M = len("abc")
+            act main -> i32 {
+                print(N)
+                print(M)
+                return 0
+            }
+            """.trimIndent(),
+            "2\n3\n",
+        )
+    }
+
+    @Test
     fun constExpressionsAndChainsFold() {
         runs(
             """

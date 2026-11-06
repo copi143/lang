@@ -118,7 +118,15 @@ internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
                         // set_slot_obj 内部 retain 即接管；owned 临时归还多余一份。
                         if (v.owned) release(v.value, ctx.lowTypeOf(fieldSema))
                     } else {
-                        val v = lowerExpr(stmt.value).value
+                        var v = lowerExpr(stmt.value).value
+                        // bool 字段按 i32 槽存储:与构造路径对称,入槽前统一到 i32。
+                        if (fieldSema == SemaType.Bool) {
+                            v = if (v is LowConstInt) LowConstInt(v.value, LowI32) else {
+                                val w = builder.temp(LowI32)
+                                builder.emit(LowCast(w, v, LowI32, LowCastKind.ZExt))
+                                w
+                            }
+                        }
                         // mixed 对象用 8 字节槽系；纯标量 record 是紧凑 i32 布局。
                         val fn = if (structIsMixed(structName)) "rt_set_slot_i32" else "rt_set_i32_field"
                         callRt(

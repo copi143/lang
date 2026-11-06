@@ -1,0 +1,128 @@
+# 运行时对象模型与所有权
+
+后端当前以引用计数 + copy-on-write 落地托管对象（语言语义见
+language-design.md「内存与优化边界」；那是实现策略，本文描述**当前实现的事实**，
+给读代码与改代码的人一张地图，防止跨层漂移）。layout 常量以
+`resources/runtime/rt.c` 与 `src/low/` 为准。
+
+## 对象头
+
+```c
+typedef struct Obj { int32_t rc, type_id, payload_size, flags; char payload[]; } Obj;
+```
+
+- `rc` 引用计数，`rt_retain`/`rt_release` 增减，归零经 `rt_free_obj` 递归释放。
+- `type_id`：**struct/variant 声明共享 0..N 顺序编号**（含编译器注入的
+  `CastErr`/`ParseErr`，恒为 0/1）；数组=2、字符串=3、闭包=4、对象数组=5。
+  注意用户声明与内建形态**共享同一数字空间**——编号撞上 2..5 的用户类型
+  只要不引入新的按数字分派就无害。历史上 `slot_ptr` 曾按 `type_id==5`
+  判槽基址，id 恰为 5 的 MIXED 对象被错位定址（掩码被当槽位写掉，2026-11
+  审计修复）；现槽定址一律按 `flags`，`rt_deep_eq` 里残留的 `type_id==5`
+  短路在「REFS ⇒ 对象数组」下恒真、无害。
+- `flags` 决定 payload 的解释方式，是槽定址与深比较的唯一依据。
+
+## 四种存储形态
+
+| flags | 常量 | payload 布局 | 使用者 |
+|---|---|---|---|
+| BLOB | `RT_BLOB` 0 | 平铺字节 | 标量数组（type 2）、字符串（3）、**纯标量 record struct**、**record variant** |
+| REFS | `RT_REFS` 1 | 裸 `Obj*` 槽×N（无头） | 对象元素数组（type 5） |
+| MIXED | `RT_MIXED` 2 | 8 字节头（低 4 位掩码）+ N×8 字节槽 | 含对象字段的 struct；**MIXED variant** |
+| CLOSURE | `RT_CLOSURE` 3 | `fn`/`env`/`drop_env` | 闭包 |
+
+- record struct：全部字段为 i32/char/bool（bool 以 zext 后的 i32 入槽），
+  4 字节紧凑槽，读写走 `rt_i32_field` / `rt_set_i32_field`。
+- MIXED struct：任一字段是对象（string/数组/struct/variant/闭包）即整体
+  MIXED；掩码位 i = 槽 i 是 `Obj*`。对象字段读写走 `rt_slot_obj` /
+  `rt_set_slot_obj`（内部 retain 新值、release 旧值），标量字段走
+  `rt_slot_i32` / `rt_set_slot_i32`（写低 4 字节）。
+- 释放/克隆/深比较都按 flags 分派：REFS 逐槽递归；MIXED 按**本对象**的掩码
+  逐槽处理；CLOSURE 经 `drop_env` 清环境（克隆=共享 retain，绝不 memcpy）。
+
+## 槽定址（易错点）
+
+`slot_ptr(o, i)`：REFS 基址 0（裸槽），其余基址 8（跳过 MIXED 掩码头）。
+**判断依据是 flags，不是 type_id**。所有 `rt_slot_*` / `rt_set_slot_*` 共用
+这一定址；新增持有槽的形态必须同时考虑两种基址。
+
+## 变体的两种形态
+
+类型级判定（`CoreToLow.variantMixed`）：全部载荷为 无/i32/bool → **record**
+（旧布局，BLOB，tag 在 4 字节槽 0、载荷在槽 1）；否则 → **MIXED**
+（2 槽：槽 0 tag、槽 1 载荷 8 字节）。判定看 AST 载荷书写形态（`ParenType`
+包裹的 `i32` 也判 MIXED，存储更宽但语义一致，非 bug）。同一变体类型的
+构造（`boxedVariant`）、tag 读（`lowerTag`）、载荷读（`lowerPayload`）、
+深比较全部按同一集合分派——**改判定必须四处同步**。
+
+MIXED 载荷槽的三形态（构造与读取对称）：
+
+| 载荷 | 存放 | 构造 | 读取 |
+|---|---|---|---|
+| 对象（string/数组/struct/variant/闭包） | `Obj*` 全 8 字节 | `rt_set_slot_obj`（retain） | `rt_slot_obj` + `rt_retain`（读出即独立引用） |
+| 宽标量 i64/u64/f64 | 全 8 字节（f64 存位模式） | `rt_set_slot_i64` | `rt_slot_i64`（f64 BitCast 还原） |
+| 窄标量（≤32 位整）/bool/f32/char | 低 4 字节（f32 存位模式，高位恒 0） | `rt_set_slot_i32` | `rt_slot_i32`（按类型 Trunc/BitCast） |
+
+掩码按**本次构造的载荷是否为对象**置位（`boxedVariant`：对象载荷 mask=2，
+标量载荷 mask=0），所以同类型不同变体的对象槽/标量槽在释放与深比较时各自
+正确分派。窄标量只写 4 字节、其余字节保持 calloc 零——**同一对象不要对同一
+槽混用 i32/i64 写入**，否则残留字节会让深比较失真。
+
+## 数组元素的两类存储
+
+- 标量元素（数值/bool/char）：BLOB 平铺，元素尺寸 `arrayElemBytes`
+  （bool 收敛 1 字节，char 4 字节），定址 `rt_array_slot`（带边界检查）。
+- 对象元素（string/嵌套数组/struct/variant/闭包）：REFS 裸槽数组，
+  元素级引用追踪；下标读 `rt_slot_obj` + retain，写/构造 `rt_set_slot_obj`。
+  判定入口 `isArrayElemAllowed`（sema 白名单，同时约束变体载荷域）与
+  `ctx.isObjElem`（low 层）必须保持同一集合。
+
+## 深比较矩阵（`==`）
+
+| 类型 | 语义 | 实现 |
+|---|---|---|
+| 标量 / flat variant / name | 值相等 | icmp / strcmp |
+| string / 标量数组 / record variant / 纯标量 record struct | 字节相等 | `rt_array_eq`（memcmp） |
+| MIXED variant / 对象数组 / MIXED struct | 内容递归相等 | `rt_deep_eq`（按 flags/掩码递归，标量槽全 8 字节比较） |
+| struct（任意） | 逐字段：对象槽 `rt_deep_eq`、标量槽 icmp | `structEq` |
+| 闭包 | 身份相等 | 指针比较 |
+
+含指针的形态**不可**用 memcmp（对象数组/嵌套对象字段会退化成指针比较）；
+标量槽必须比全 8 字节（i64 载荷只有高位不同时低 4 字节看不出）。
+
+## 所有权约定（lowering 层）
+
+- `LV(value, owned)`：owned=true 表示调用方拿到**新引用**（构造产物、
+  retain 过的读出、move 出的槽值），用完负责 release；owned=false 是借用，
+  生存期由持有者保证，不得 release。
+- 传参 borrow ABI：普通实参借用进被调方，owned 临时由**调用方**在调用后
+  release；var/mut 参数传绑定槽地址（inout），被调方入口克隆或 retain、
+  出口按失败/成功策略写回。
+- 规则化模式（内建下降反复出现）：`rt_*_obj` 系内部 retain 新值 →
+  owned 临时入槽后把多余的一份 release；终结块（terminate）之前先完成
+  本块全部 release；跨基本块的值经 alloca 槽汇合（parse / as? 的
+  ok/err 槽模式）。
+- match 的对象载荷绑定 owned=true（接管读出的引用，出域释放）；标量载荷
+  是拷贝、维持借用。
+
+## 内建管线：五处同步点
+
+新增/修改一个内建必须同步：
+
+1. `Check` 的 `builtinTypes` 注册（签名与效果色）；
+2. `Check.builtinCall` 的检查分支（实参数/类型/期望类型透传）；
+3. `LowerBuiltin` 的下降分支（owned 语义、释放顺序）；
+4. `CoreToLow.rtSigs` 签名表（与 rt.c 定义对照）；
+5. `rt.c` 的实现（trap 语义、retain/release 平衡）。
+
+需要编译期可用的内建另要在 `CoreEval.builtinEval` 加白名单（当前仅 `len`），
+否则 def 内调用以「def 求值不支持内建 X」点名拒绝。
+
+## 已知边界（有意为之，改动需另行决策）
+
+- 变体载荷宽度 >64 位：Check 拒绝。
+- `name`/`Result`/mark 与 i32/char/bool 以外的标量 struct 字段：Check
+  点名拒绝（record/MIXED 槽只有 4 字节标量路径）。
+- u64 经 printf 打印超出 i63 精度；移位量 ≥ 位宽为底层 poison。
+- 闭包与闭包载荷的 `==` 是身份比较。
+- `CoreEval`（def 求值）值域：整数 ≤64 位、浮点、bool、char、string、
+  数组；字符串 len/下标按码点序，与运行时一致。

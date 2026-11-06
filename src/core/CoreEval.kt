@@ -351,9 +351,20 @@ class CoreEval(private val program: CoreProgram) {
                     }
 
                     is CVal.S -> {
+                        // 码点序下标(与运行时 rt_str_at 一致;Kotlin 的 [] 是 UTF-16 单位,
+                        // 非码点字符上两者结果不同)。
                         val i = idx.v.toInt()
-                        if (i < 0 || i >= recv.v.length) throw abort(e.span, "def 求值：下标越界 $i")
-                        CVal.C(recv.v[i].code)
+                        if (i < 0) throw abort(e.span, "def 求值：下标越界 $i")
+                        var pos = 0
+                        var idx2 = 0
+                        var hit: Int? = null
+                        while (pos < recv.v.length) {
+                            val cp = recv.v.codePointAt(pos)
+                            if (idx2 == i) { hit = cp; break }
+                            pos += Character.charCount(cp)
+                            idx2++
+                        }
+                        hit?.let { return CVal.C(it) } ?: throw abort(e.span, "def 求值：下标越界 $i")
                     }
 
                     else -> throw abort(e.span, "def 求值：下标接收者不是数组或字符串")
@@ -397,7 +408,8 @@ class CoreEval(private val program: CoreProgram) {
             return when (callee.name) {
                 "len" -> when (val recv = evalExpr(e.args.single(), env)) {
                     is CVal.A -> CVal.I(recv.elems.size.toLong(), SemaType.I32 as SemaType.Bits)
-                    is CVal.S -> CVal.I(recv.v.length.toLong(), SemaType.I32 as SemaType.Bits)
+                    // 码点数(与运行时 rt_str_len 一致,不是 UTF-16 单位数)。
+                    is CVal.S -> CVal.I(recv.v.codePointCount(0, recv.v.length).toLong(), SemaType.I32 as SemaType.Bits)
                     else -> throw abort(e.span, "def 求值：len 的实参不是数组或字符串")
                 }
 
@@ -426,9 +438,7 @@ class CoreEval(private val program: CoreProgram) {
             BinOp.Sub, BinOp.Mul, BinOp.Div -> arith(e, l, r)
             BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor -> bitwise(e, l, r)
             BinOp.Shl, BinOp.Shr -> shift(e, l, r)
-            BinOp.Eq, BinOp.Ne -> CVal.B(
-                if (e.op == BinOp.Eq) l == r || fuzzyEq(l, r) else !(l == r || fuzzyEq(l, r)),
-            )
+            BinOp.Eq, BinOp.Ne -> CVal.B(if (e.op == BinOp.Eq) l == r else l != r)
 
             BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> compare(e, l, r)
             BinOp.And, BinOp.Or -> {
@@ -437,8 +447,6 @@ class CoreEval(private val program: CoreProgram) {
                 CVal.B(if (e.op == BinOp.And) a.v && b.v else a.v || b.v)
             }
         }
-
-        private fun fuzzyEq(l: CVal, r: CVal): Boolean = false
 
         private fun arith(e: CoreBinaryExpr, l: CVal, r: CVal): CVal {
             if (l is CVal.F && r is CVal.F) {
@@ -496,7 +504,6 @@ class CoreEval(private val program: CoreProgram) {
             val n = b.v
             if (n < 0 || n >= a.bits.width) throw abort(e.span, "def 求值：移位量 $n 越界（0..${a.bits.width - 1}）")
             val raw = if (e.op == BinOp.Shl) {
-                if (a.bits.width == 64 && n >= 64) throw abort(e.span, "def 求值：移位量越界")
                 a.v shl n.toInt()
             } else {
                 if (a.bits.arith == NumArith.Unsigned) a.v ushr n.toInt() else a.v shr n.toInt()
@@ -508,7 +515,10 @@ class CoreEval(private val program: CoreProgram) {
             val c: Int = when {
                 l is CVal.I && r is CVal.I -> {
                     if (l.bits != r.bits) throw abort(e.span, "def 求值：比较两边宽度不一致")
-                    if (l.bits.arith == NumArith.Unsigned) l.v.compareTo(r.v)
+                    // 无符值以 Long 位模式承载,回绕后的高位是数值位:
+                    // 必须按无符号序比较(与运行时 Ult/Ugt 一致),否则 5_u64-10_u64
+                    // 这类回绕值在编译期与运行时给出相反结果。
+                    if (l.bits.arith == NumArith.Unsigned) java.lang.Long.compareUnsigned(l.v, r.v)
                     else l.v.compareTo(r.v)
                 }
 

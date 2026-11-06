@@ -32,8 +32,10 @@ static void die(const char *msg) {
 }
 
 static char *slot_ptr(Obj *o, int32_t i) {
-    /* 对象数组(type 5)是裸 Obj* 槽,无 MIXED 的 8 字节掩码头。 */
-    size_t base = o->type_id == 5 ? 0 : 8;
+    /* 裸 Obj* 槽(对象数组,RT_REFS)无 MIXED 的 8 字节掩码头。
+       不能按 type_id==5 判定:struct/variant 与数组共享 id 空间,
+       id 恰为 5 的 MIXED 对象会被错位定址(掩码被当槽位写掉)。 */
+    size_t base = o->flags == RT_REFS ? 0 : 8;
     return o->payload + base + (size_t)i * 8;
 }
 
@@ -190,10 +192,7 @@ Obj *rt_new_mixed(int32_t type_id, int32_t nslots, int32_t mask) {
     return o;
 }
 
-Obj *rt_new_i32_array(int32_t n) {
-    if (n < 0) die("negative array");
-    return rt_new_record(2, n);
-}
+
 
 /* ---- 泛化数组：元素为平铺标量（1/2/4/8 字节），type_id 仍是 2 ---- */
 
@@ -274,7 +273,8 @@ int32_t rt_deep_eq(Obj *a, Obj *b) {
                 if (!x && !y) continue;
                 if (!x || !y || !rt_deep_eq(x, y)) return 0;
             } else {
-                if (rt_slot_i32(a, i) != rt_slot_i32(b, i)) return 0;
+                /* 标量槽全 8 字节比较:i64/f64 载荷只有高位不同时低 4 字节看不出。 */
+                if (rt_slot_i64(a, i) != rt_slot_i64(b, i)) return 0;
             }
         }
         return 1;
@@ -479,23 +479,7 @@ void rt_set_i32_field(Obj *o, int32_t i, int32_t v) {
     memcpy(o->payload + (size_t)i * sizeof(int32_t), &v, sizeof(int32_t));
 }
 
-int32_t rt_i32_at(Obj *o, int32_t i) {
-    int32_t n = rt_len(o);
-    if (i < 0 || i >= n) die("index out of bounds");
-    return rt_i32_field(o, i);
-}
 
-void rt_i32_put(Obj *o, int32_t i, int32_t v) {
-    int32_t n = rt_len(o);
-    if (i < 0 || i >= n) die("index out of bounds");
-    rt_set_i32_field(o, i, v);
-}
-
-int32_t rt_i32_array_eq(Obj *a, Obj *b) {
-    if (!a || !b) return a == b;
-    if (a->payload_size != b->payload_size) return 0;
-    return memcmp(a->payload, b->payload, (size_t)a->payload_size) == 0;
-}
 
 Obj *rt_new_str(const char *s, int32_t n) {
     if (n < 0) die("negative string");
@@ -666,10 +650,6 @@ Obj *rt_bytes(Obj *s) {
         rt_set_i32_field(a, i, (int32_t)(unsigned char)s->payload[i]);
     }
     return a;
-}
-
-int32_t rt_str_eq(Obj *a, Obj *b) {
-    return rt_i32_array_eq(a, b);
 }
 
 Obj *rt_str_cat(Obj *a, Obj *b) {

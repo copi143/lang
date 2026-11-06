@@ -25,6 +25,79 @@ class LlvmSemanticsTest {
     }
 
     @Test
+    fun structDeepEqualityCoversObjectFields() {
+        // 回归:struct 的对象字段必须递归深比较(对象数组/嵌套 struct/MIXED
+        // 变体字段),平铺 memcmp 会退化成指针比较,内容相等的不同对象误判不等。
+        runs(
+            """
+            struct Inner {
+                tag: i32
+                name: string
+            }
+            struct Outer {
+                words: []string
+                inner: Inner
+            }
+            variant Opt {
+                some(string),
+                none,
+            }
+            struct Holder {
+                v: Opt
+                flag: bool
+            }
+            act main -> i32 {
+                val a = Outer#{ words: #["x", "y"], inner: Inner#{ tag: 1, name: "n" } }
+                val b = Outer#{ words: #["x", "y"], inner: Inner#{ tag: 1, name: "n" } }
+                print(if a == b { 1 } else { 0 })
+                val c = Outer#{ words: #["x", "z"], inner: Inner#{ tag: 1, name: "n" } }
+                print(if a == c { 1 } else { 0 })
+                val h1 = Holder#{ v: some("q"), flag: true }
+                val h2 = Holder#{ v: some("q"), flag: true }
+                val h3 = Holder#{ v: some("r"), flag: true }
+                print(if h1 == h2 { 1 } else { 0 })
+                print(if h1 == h3 { 1 } else { 0 })
+                print(if h1.flag { 7 } else { 8 })
+                return 0
+            }
+            """.trimIndent(),
+            "1\n0\n1\n0\n7\n",
+        )
+    }
+
+    @Test
+    fun boolStructFieldsRoundTrip() {
+        // record 与 MIXED(含对象字段)两种 struct 的 bool 字段都按 i32 槽
+        // 存取(zext 入槽 / 截断读出)。
+        runs(
+            """
+            struct T {
+                b: bool
+                x: i32
+            }
+            struct M {
+                s: string
+                b: bool
+            }
+            act main -> i32 {
+                val t = T#{ b: true, x: 7 }
+                print(if t.b { 1 } else { 0 })
+                val m = M#{ s: "w", b: false }
+                print(if m.b { 1 } else { 0 })
+                print(m.s)
+                var u = T#{ b: true, x: 1 }
+                u.b = false
+                u.x = 9
+                print(if u.b { 1 } else { 0 })
+                print(u.x)
+                return 0
+            }
+            """.trimIndent(),
+            "1\n0\nw\n0\n9\n",
+        )
+    }
+
+    @Test
     fun recursionAndShortCircuit() {
         runs(
             """
