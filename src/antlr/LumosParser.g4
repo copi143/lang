@@ -1,0 +1,232 @@
+// 语法文法:声明/语句/表达式(二元优先级链见 expr 系注释)。
+// 词法(token 定义/换行与括号深度/字面量形态)见 LumosLexer.g4;
+// 语义与实现状态见 docs/language-design.md(本文件与词法文件即当前语法的单一事实源)。
+parser grammar LumosParser;
+
+options { tokenVocab = LumosLexer; }
+
+@header { package lumos.parse; }
+
+/*
+ * 第一版编译器实现子集：fun/act、val/var/mut、struct/variant、表 enum、数组、
+ * lambda 与函数值、if/for/while/match、leave、T or E、宽整数(i8..i128/u8..u128/f32/f64)。
+ */
+
+program: (decl | nl)* EOF;
+
+decl
+    : useDecl
+    | defDecl
+    | constDecl
+    | funDecl
+    | actDecl
+    | structDecl
+    | variantTypeDecl
+    | enumTableDecl
+    | markDecl
+    ;
+
+useDecl: USE STRING;
+
+markDecl: MARK NAME;
+
+defDecl
+    : DEF NAME genericParams? paramList (ARROW type)? block
+    ;
+
+// 顶层 val 是编译期常量(与函数内 val 的运行时绑定不同;顶层 var/mut 不支持)。
+constDecl: VAL NAME (COLON type)? ASSIGN expr;
+
+// 声明修饰:`@inline fun foo(...)`。注解名用 NAME 承载,避免成为全局关键字。
+annotation: AT NAME;
+funDecl: annotation* FUN NAME genericParams? paramList? (ARROW type)? block;
+actDecl: annotation* ACT NAME genericParams? paramList? (ARROW type)? block;
+
+genericParams: LT NAME (COMMA NAME)* GT;
+
+paramList: LPAREN (param (COMMA param)*)? RPAREN;
+
+param
+    : VAR NAME COLON type
+    | MUT NAME COLON type
+    | NAME COLON type
+    ;
+
+structDecl: STRUCT NAME genericParams? LBRACE (field | nl)* RBRACE;
+field: NAME COLON type;
+
+// tagged union；源码关键字为 variant（原 enum），数据表形式的 enum 见 docs/enum-table.md。
+// 尾逗号的取舍由布局规则裁决(单行禁/多行必,见 LayoutCheck)。
+variantTypeDecl: VARIANT NAME genericParams? LBRACE (variant | COMMA | nl)* RBRACE;
+variant: NAME (LPAREN type RPAREN)?;
+
+// 数据表 enum：静态关联数据表，行即 variant；见 docs/enum-table.md。
+// 尾逗号的取舍由布局规则裁决(单行禁/多行必,见 LayoutCheck)。
+enumTableDecl: ENUM NAME LBRACE (tableHeader | tableRow | COMMA | nl)* RBRACE;
+tableHeader: LBRACK nameHeaderCol (COMMA tableCol)* COMMA? RBRACK;
+nameHeaderCol: NAME COLON ENUM;
+tableCol: NAME COLON tableColType tableAttr*;
+tableColType: NAME;
+// 标注用 NAME 承载（unique / repeatable / index），避免它们成为全局关键字；取值在构建器校验。
+tableAttr: NAME;
+tableRow: LBRACK NAME (COMMA expr)* RBRACK;
+
+type: typePrimary (OR typePrimary)?;
+
+typePrimary
+    : ADDR LT type GT
+    | LBRACK RBRACK type
+    | LBRACK arraySize RBRACK type
+    | LBRACK type RBRACK
+    | funType
+    | actType
+    | NAME (LT type (COMMA type)* GT)?
+    | LPAREN type RPAREN
+    ;
+
+funType: FUN funParamList (ARROW type)?;
+actType: ACT funParamList (ARROW type)?;
+
+funParamList: LPAREN (funParam (COMMA funParam)*)? RPAREN;
+funParam: type;
+
+arraySize: INT | NAME;
+
+// SEMI 只作语句分隔符;是否"有效"(后面还有语句)由 LayoutCheck 裁决并点名,
+// 文法放开是为了让错误恢复与报错定位不受损。
+block: LBRACE (stmt | SEMI | nl)* RBRACE;
+
+stmt
+    : bindStmt
+    | assignStmt
+    | withStmt
+    | ifStmt
+    | forStmt
+    | whileStmt
+    | returnStmt
+    | leaveStmt
+    | breakStmt
+    | continueStmt
+    | expr
+    ;
+
+bindStmt
+    : VAL NAME (COLON type)? ASSIGN expr
+    | VAR NAME (COLON type)? ASSIGN expr
+    | MUT NAME (COLON type)? ASSIGN expr
+    ;
+
+assignStmt: lvalue ASSIGN expr;
+
+lvalue
+    : NAME
+    | lvalue DOT NAME
+    | lvalue LBRACK expr RBRACK
+    | STAR unaryExpr
+    ;
+
+withStmt
+    : WITH PIN NAME block
+    | WITH NAME ASSIGN PIN expr block
+    ;
+
+ifStmt: IF expr block (ELSE ifStmt | ELSE block)?;
+ifExpr: IF expr block (ELSE ifExpr | ELSE block)?;
+// 循环标签:`name@for` / `name@while`,配合 `break@name` / `continue@name` 跳转。
+label: NAME AT;
+forStmt: label? FOR NAME IN expr (DOTDOT expr)? block;
+whileStmt: label? WHILE expr block;
+// return@name 指定具名函数(名字即标签)；leave@name 指定外层 lambda 标签。
+returnStmt: RETURN (AT NAME)? expr?;
+leaveStmt: LEAVE (AT NAME)? expr?;
+breakStmt: BREAK (AT NAME)?;
+continueStmt: CONTINUE (AT NAME)?;
+
+matchExpr: MATCH expr LBRACE (matchArm | nl)* RBRACE;
+matchArm: pattern MATCHARROW expr;
+pattern
+    : resultPattern
+    | INT
+    | RADIX_INT
+    | NAME (LPAREN pattern RPAREN)?
+    ;
+
+resultPattern: NAME DCOLON NAME LPAREN pattern RPAREN;
+
+// 二元优先级(高到低):* /  →  + -  →  移位  →  关系  →  相等  →  &  →  ^  →  |  →  &&  →  ||  →  or-catch。
+// 按位/移位全用符号;<< 与 >> 不设独立 token,写成 LT LT / GT GT 两个 token——
+// 否则 '>>' 会吞掉嵌套泛型 Vec<Vec<i32>> 的闭合尖括号。
+expr: catchExpr;
+catchExpr: orExpr (OR catchRhs)*;
+catchRhs: NAME MATCHARROW expr | expr;
+orExpr: andExpr (OROR andExpr)*;
+andExpr: bitOrExpr (AND bitOrExpr)*;
+bitOrExpr: bitXorExpr (PIPE bitXorExpr)*;
+bitXorExpr: bitAndExpr (CARET bitAndExpr)*;
+bitAndExpr: eqExpr (AMP eqExpr)*;
+eqExpr: relExpr ((EQ | NE) relExpr)*;
+relExpr: shiftExpr ((LT | GT | LE | GE) shiftExpr)*;
+shiftExpr: addExpr ((LT LT | GT GT) addExpr)*;
+addExpr: mulExpr ((PLUS | MINUS) mulExpr)*;
+mulExpr: unaryExpr ((STAR | SLASH) unaryExpr)*;
+
+unaryExpr
+    : WRAP postfixExpr
+    | AMP unaryExpr
+    | MINUS unaryExpr
+    | STAR unaryExpr
+    | TILDE unaryExpr
+    | postfixExpr
+    ;
+
+postfixExpr: primary postfixOp*;
+
+postfixOp
+    : DOT NAME
+    | LBRACK expr RBRACK
+    | argList
+    | AS type
+    | ASQ type
+    | TO type
+    | BITCAST type
+    ;
+
+primary
+    : resultConstruct
+    | INT
+    | FLOAT
+    | STRING
+    | CHAR
+    | CHAR_CODE
+    | RADIX_INT
+    | TRUE
+    | FALSE
+    | NAME (LT type (COMMA type)* GT)? LSHARPLBRACE (fieldInit | COMMA | nl)* RBRACE
+    | arrayLit
+    | NAME
+    | matchExpr
+    | ifExpr
+    | FAIL ({$FAIL.line == _input.LT(1).getLine()}? expr)?
+    | LPAREN expr RPAREN
+    | LPAREN RPAREN
+    | annotation+ label? lambdaExpr
+    | label lambdaExpr
+    | lambdaExpr
+    | block
+    ;
+
+lambdaExpr: LBRACE lambdaParams? ARROW lambdaBody RBRACE
+    ;
+
+lambdaParams: (lambdaParam | COMMA | nl)*;
+lambdaParam: NAME COLON type;
+
+lambdaBody: (stmt | SEMI | nl)* expr? nl*;
+
+fieldInit: NAME COLON expr;
+// 数组字面量:#[1, 2, 3] 自动推断;i32#[1, 2, 3] 显式标注元素类型。
+arrayLit: NAME? LSHARPBRACK (expr (COMMA expr)*)? RBRACK;
+resultConstruct: NAME DCOLON NAME argList;
+argList: LPAREN (expr (COMMA expr)*)? RPAREN;
+
+nl: NL+;

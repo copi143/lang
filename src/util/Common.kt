@@ -3,7 +3,7 @@ package lumos.util
 /**
  * 数字字面量的统一解析（表达式字面量与 match 模式共用）。
  *
- * 文法（Lumos.g4）已限定进入解析的文本形态：
+ * 文法（LumosLexer.g4）已限定进入解析的文本形态：
  *   INT   = DIGIT+ ('_' [iu] DIGIT+)?            如 123 / 42_i64 / 1_u8
  *   FLOAT = DIGIT+ '.' DIGIT+ ('_' 'f' DIGIT+)?  如 1.5 / 2.0_f64
  *
