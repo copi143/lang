@@ -130,6 +130,8 @@ withStmt
     | WITH NAME ASSIGN PIN expr block
     ;
 
+// 两规则除递归目标外必须保持一致(语句位与表达式位各自命名,树形分开);
+// 改动其一必须同步另一,否则语法在两个位置接受不同的东西。
 ifStmt: IF expr block (ELSE ifStmt | ELSE block)?;
 ifExpr: IF expr block (ELSE ifExpr | ELSE block)?;
 // 循环标签:`name@for` / `name@while`,配合 `break@name` / `continue@name` 跳转。
@@ -156,8 +158,8 @@ resultPattern: NAME DCOLON NAME LPAREN pattern RPAREN;
 // 二元优先级(高到低):* /  →  + -  →  移位  →  关系  →  相等  →  &  →  ^  →  |  →  &&  →  ||  →  or-catch。
 // 按位/移位全用符号;<< 与 >> 不设独立 token,写成 LT LT / GT GT 两个 token——
 // 否则 '>>' 会吞掉嵌套泛型 Vec<Vec<i32>> 的闭合尖括号。
-expr: catchExpr;
-catchExpr: orExpr (OR catchRhs)*;
+// expr 即最低优先级层(or-catch):透传包装层已裁掉,优先级链每层都是必要的。
+expr: orExpr (OR catchRhs)*;
 catchRhs: NAME MATCHARROW expr | expr;
 orExpr: andExpr (OROR andExpr)*;
 andExpr: bitOrExpr (AND bitOrExpr)*;

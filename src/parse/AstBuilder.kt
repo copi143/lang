@@ -281,9 +281,8 @@ class AstBuilder {
         return type(ctx.type())
     }
 
-    private fun expr(ctx: LumosParser.ExprContext): StandardExpr = catchExpr(ctx.catchExpr())
-
-    private fun catchExpr(ctx: LumosParser.CatchExprContext): StandardExpr {
+    /** expr 即最低优先级层(or-catch):左链折叠,`or e => rhs` 绑定 e。 */
+    private fun expr(ctx: LumosParser.ExprContext): StandardExpr {
         var acc = or(ctx.orExpr())
         ctx.catchRhs().forEachIndexed { i, rhs ->
             val bind = if (rhs.NAME() != null) rhs.NAME().text else null
