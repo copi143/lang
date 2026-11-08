@@ -227,6 +227,29 @@ class CompletionTest {
                 "// note",
             ).isEmpty(),
         )
+        // 块注释未闭合,光标在内。
+        assertTrue(
+            f.completeAfter(
+                "main.lm",
+                """act main -> i32 { /* open ; return 0 }""",
+                "open",
+            ).isEmpty(),
+        )
+        // 串尾刚敲了反斜杠(转义写到一半)。
+        assertTrue(
+            f.completeAfter(
+                "main.lm",
+                """act main -> i32 { val s = "half\ ; return 0 }""",
+                "half\\",
+            ).isEmpty(),
+        )
+        // 闭合的串/块注释之后:补全照常。
+        val labels = f.completeAfter(
+            "main.lm",
+            """act main -> i32 { val s = "x"; /* c */ val n = s.len(); return n }""",
+            "val n",
+        )
+        assertTrue(labels.isNotEmpty())
     }
 
     @Test

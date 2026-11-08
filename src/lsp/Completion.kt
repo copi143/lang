@@ -12,7 +12,10 @@ import lumos.ast.VariantTypeDecl
 import lumos.ast.standard.*
 import lumos.diag.DiagnosticBag
 import lumos.parse.Load
+import lumos.parse.LumosLexer
 import lumos.sema.Check
+import org.antlr.v4.runtime.CharStreams
+import org.antlr.v4.runtime.Token
 import org.eclipse.lsp4j.CompletionItemKind
 
 /**
@@ -440,45 +443,39 @@ object Completion {
     }
 
     /**
-     * 光标是否在字符串字面量或注释内(`#` 构造标记不是注释;字符字面量
-     * `'A 无闭引号,按 `'`+单字符消费,不进入持续状态)。逐字符状态机:
-     * 状态在光标处非 0 即"字面量/注释内",不补全。
+     * 光标是否在字符串或注释内(不补全)。跑真 LumosLexer:给光标前缀拼上
+     * 哨兵 [SENTINEL] 让未闭合的字符串/块注释得以在光标后闭合成 token,
+     * 再按 token 区间判定"光标在内":
+     * - 字符串/块注释:start 在光标前且 stop 达到光标(由哨兵收尾——
+     *   自然闭合的 token 一定整体停在光标之前);
+     * - 行注释:无闭符,token 吃到光标前一字符即在内(stop >= 光标-1);
+     * - 字符字面量永不抑制('A 无闭引号,语法上还未成字面量,补全照常)。
+     *
+     * 与旧手写状态机的两处已知差(均为单键瞬态位置,这里的行为更合理):
+     * 光标在 `//`/`/*` 两字符之间不抑制(第二斜杠未敲,还算注释);
+     * 在 `*/` 两字符之间抑制(斜杠未敲,注释仍开)。
      */
     private fun inLiteralOrComment(text: String, offset: Int): Boolean {
-        var i = 0
-        var state = 0 // 0 普通 / 1 行注释 / 2 块注释 / 3 字符串 / 4 字符
-        while (i < offset) {
-            val c = text[i]
-            when (state) {
-                0 -> when {
-                    c == '/' && text.getOrNull(i + 1) == '/' -> {
-                        state = 1; i += 2; continue
-                    }
-
-                    c == '/' && text.getOrNull(i + 1) == '*' -> {
-                        state = 2; i += 2; continue
-                    }
-
-                    c == '"' -> state = 3
-                    // 字符字面量是 ' + 一个字符(CHAR 文法无闭引号,
-                    // 转义形如 '\n 也算"一个字符"):消费两位即回到普通态。
-                    c == '\'' -> i++
-                }
-
-                1 -> if (c == '\n') state = 0
-                2 -> if (c == '*' && text.getOrNull(i + 1) == '/') {
-                    state = 0; i += 2; continue
-                }
-
-                3 -> {
-                    if (c == '\\' && text.getOrNull(i + 1) != null) i++
-                    else if (c == '"') state = 0
-                }
+        val prefix = text.substring(0, offset.coerceAtMost(text.length))
+        // LSP 光标偏移按 UTF-16 码元计,ANTLR token 索引按码点计——统一到码点。
+        val cpOffset = prefix.codePointCount(0, prefix.length)
+        val lexer = LumosLexer(CharStreams.fromString(prefix + SENTINEL))
+        lexer.removeErrorListeners()
+        while (true) {
+            val t = lexer.nextToken()
+            if (t.type == Token.EOF) return false
+            if (t.startIndex >= cpOffset) continue // 哨兵区域产生的 token
+            val inside = when (t.type) {
+                LumosLexer.STRING, LumosLexer.BLOCK_COMMENT -> t.stopIndex >= cpOffset
+                LumosLexer.LINE_COMMENT -> t.stopIndex >= cpOffset - 1
+                else -> false
             }
-            i++
+            if (inside) return true
         }
-        return state != 0
     }
+
+    /** 哨兵:首个 `"` 闭串(或与串尾反斜杠配成转义),中段闭块注释,末 `"` 兜底闭串。 */
+    private const val SENTINEL = "\" */\""
 
     /** 类型注记的文本形态(细节列展示用,非权威)。 */
     internal fun typeText(t: TypeAst?): String? = when (t) {
