@@ -301,12 +301,19 @@ class Check(private val diagnostics: DiagnosticBag) {
 
                     is FunDecl -> checkFun(decl)
                     is DefConstDecl -> {
-                        val savedColor = currentColor
-                        currentColor = Color.Def
-                        val ty = expr(decl.value as? StandardExpr ?: throw IllegalStateException())
-                        currentColor = savedColor
-                        decl.semaType = constants[decl.name]!!.type
-                        expect(decl.value.span, constants[decl.name]!!.type, ty)
+                        // lenient 装载下初值可能缺失/残缺:降级为诊断而非硬抛,
+                        // 不拖垮其余声明的检查。
+                        val v = decl.value as? StandardExpr
+                        if (v == null) {
+                            diagnostics.error(Category.Syntax, decl.span, "常量初值缺失（语法错误）")
+                        } else {
+                            val savedColor = currentColor
+                            currentColor = Color.Def
+                            val ty = expr(v)
+                            currentColor = savedColor
+                            decl.semaType = constants[decl.name]!!.type
+                            expect(decl.value.span, constants[decl.name]!!.type, ty)
+                        }
                     }
 
                     else -> Unit
@@ -482,7 +489,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         private var paramDepth = 0
 
         private fun isParam(e: Expr): Boolean {
-            val n = unwrapGroup(e as? StandardExpr ?: throw IllegalStateException())
+            val n = (e as? StandardExpr)?.let(::unwrapGroup) ?: return false
             return n is NameExpr && n.name == paramName && (n.symbol is ParamSymbol)
         }
 
@@ -1968,6 +1975,7 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     private fun bindPattern(pattern: Pattern, scrut: SemaType) {
         when (pattern) {
+            is Pattern.Invalid -> diagnostics.error(Category.Syntax, pattern.span, pattern.reason)
             is Pattern.Result -> {
                 if (scrut !is SemaType.Or || pattern.qualifier != "Result" || pattern.variant !in setOf("ok", "err")) {
                     diagnostics.error(

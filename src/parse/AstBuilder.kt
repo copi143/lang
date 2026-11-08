@@ -18,7 +18,20 @@ class AstBuilder {
 
     fun build(ctx: LumosParser.ProgramContext): Program = Program(ctx.decl().map { decl(it) }, span(ctx))
 
-    private fun decl(ctx: LumosParser.DeclContext): Decl = when {
+    /**
+     * 声明级隔离:lenient 装载(LSP)下,错误恢复的树可能缺 token(如 `fun f( ->`
+     * 的 NAME 为 null),本构建器会在 .text 上抛空指针。单条声明构建失败只把
+     * 该声明降级为 UnsupportedDecl,其余声明照常产出——sema 不再因一处语法
+     * 错误整体缺阵。严格装载(CLI)在语法错误时于 AstBuilder 之前即中止,
+     * 此兜底不会触发。
+     */
+    private fun decl(ctx: LumosParser.DeclContext): Decl = try {
+        declStrict(ctx)
+    } catch (_: RuntimeException) {
+        UnsupportedDecl("<语法错误>", "声明包含语法错误，已跳过该声明的检查", span(ctx))
+    }
+
+    private fun declStrict(ctx: LumosParser.DeclContext): Decl = when {
         ctx.useDecl() != null -> UseDecl(unquote(ctx.useDecl().STRING().text), span(ctx.useDecl()))
         ctx.defDecl() != null -> defDecl(ctx.defDecl())
         ctx.constDecl() != null -> DefConstDecl(
@@ -507,11 +520,13 @@ class AstBuilder {
     /** 模式整数字面量（十进制 / 进制共用）：Pattern 无错误通道，带后缀或非法形态在此 fail-fast。 */
     private fun patternInt(n: ParsedNumber<Long>, span: Span): Pattern = when (n) {
         is ParsedNumber.Ok if n.tag == null -> Pattern.Int(n.value, span)
+        // 与表达式侧 UnsupportedExpr 同款:降级为携带原因的节点,Check 报诊断
+        // (不再 error() 崩溃——lenient 装载下会拖垮其余声明的检查)。
         is ParsedNumber.Ok ->
-            error("match 模式字面量不支持类型后缀 _${n.tag}（第一版只支持无后缀的 i32）")
+            Pattern.Invalid("match 模式字面量不支持类型后缀 _${n.tag}（第一版只支持无后缀的 i32）", span)
 
         is ParsedNumber.Invalid ->
-            error("match 模式字面量不合法：${n.reason}")
+            Pattern.Invalid("match 模式字面量不合法：${n.reason}", span)
     }
 
     private fun fold(parts: List<StandardExpr>, ops: List<Token>, op: BinOp): StandardExpr {

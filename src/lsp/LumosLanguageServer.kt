@@ -1,7 +1,6 @@
 package lumos.lsp
 
 import lumos.ast.standard.Program
-import lumos.diag.CompileError
 import lumos.diag.DiagnosticBag
 import lumos.diag.Severity
 import lumos.parse.Load
@@ -21,7 +20,9 @@ import java.util.concurrent.*
  * - 文档同步 TextDocumentSyncKind.Full(didChange 推送全文),变更防抖后全量 Load + Check;
  * - 打开的文档以内存文本参与 use 依赖装载(未保存的修改立即生效于依赖它的文件);
  * - 任一文档变化后重查全部打开文档(use 依赖图未建反向索引,文件数少,全量代价可忽略);
- * - 语法错误按 Parse 标注的来源文件归组发布;sema 错误暂归入口文件(AST 尚未携带文件信息)。
+ * - 装载走 lenient 通道:语法错误按声明粒度隔离(AstBuilder 降级为 UnsupportedDecl),
+ *   其余声明照常 sema——依赖文件的语法错误不再让整条装载链缺阵;Check 中途抛出时
+ *   已收集的诊断照常发布。CLI 编译主路径保持严格(语法错误即中止)。
  *
  * 文档以「规范 URI」(Path.toUri 百分号编码)为键做路径匹配,发布诊断时回显客户端发来的原始
  * URI——编辑器总是发送编码后的 URI,手写测试可能发裸路径,两者都要能工作。
@@ -115,15 +116,19 @@ class LumosLanguageServer(
         val bag = DiagnosticBag()
         var program: Program? = null
         try {
-            program = Load.load(doc.text, entryPath.toString(), bag, overlay())
-        } catch (_: CompileError) {
-            // 语法错误已收入 bag;残缺 AST 不做 sema(CLI 同款行为)。
+            // lenient:语法错误降级到声明粒度(单条声明变 UnsupportedDecl),
+            // 其余声明的 sema 照常——依赖文件语法错误不再让整条装载链缺阵。
+            program = Load.load(doc.text, entryPath.toString(), bag, overlay(), lenient = true)
+        } catch (t: Throwable) {
+            // 树残缺到无法装载(极端恢复):语法诊断已入 bag,跳过 sema。
+            System.err.println("lumos-lsp: lenient load failed for ${doc.clientUri}: $t")
         }
         if (program != null) {
             try {
                 Check(bag).check(program)
-            } catch (_: CompileError) {
-                // sema 错误已收入 bag。
+            } catch (t: Throwable) {
+                // Check 中途抛出(残缺代码的极端形态):已收集的诊断照常发布。
+                System.err.println("lumos-lsp: check aborted for ${doc.clientUri}: $t")
             }
         }
 

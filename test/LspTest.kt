@@ -114,8 +114,51 @@ class LspTest {
         f.flush()
         val dep = f.lastFor(f.uri("dep.lm"))!!
         assertTrue(dep.diagnostics.isNotEmpty())
-        // 语法错误让装载中止,主文件没有可发布内容(尚未发布过即为空)。
-        assertTrue(f.lastFor(f.uri("main.lm"))?.diagnostics?.isEmpty() ?: true)
+        // 容错装载:依赖的语法错误只隔离该声明,主文件照常 sema——
+        // helper 被降级为 UnsupportedDecl,调用处报未定义名字。
+        val main = f.lastFor(f.uri("main.lm"))!!
+        assertTrue(main.diagnostics.any { "helper" in it.message.left })
+    }
+
+    @Test
+    fun entrySyntaxErrorOnlyQuarantinesItsDecl() {
+        val f = Fixture()
+        // 声明 1 语法残缺(隔离为 UnsupportedDecl),声明 2 完好但内含类型错误:
+        // 两条诊断都要发布——sema 不因语法错误整体缺阵。
+        f.open(
+            "main.lm",
+            """
+            fun broken( -> i32 { return 1 }
+            fun ok(v: i32) -> i32 { return v }
+            act main -> i32 {
+                print(ok("s"))
+                return 0
+            }
+            """.trimIndent(),
+        )
+        f.flush()
+        val p = f.lastFor(f.uri("main.lm"))!!
+        assertTrue(p.diagnostics.any { "语法" in it.message.left })          // ANTLR 恢复诊断
+        assertTrue(p.diagnostics.any { "声明包含语法错误" in it.message.left }) // 隔离降级
+        assertTrue(p.diagnostics.any { "类型不匹配" in it.message.left })      // sema 照常
+    }
+
+    @Test
+    fun brokenConstValueDoesNotAbortCheck() {
+        val f = Fixture()
+        // 常量初值残缺 + 后续函数类型错误:两者都发布,Check 不中途崩。
+        f.open(
+            "main.lm",
+            """
+            val N: i32 =
+            fun bad() -> i32 { return "s" }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+        f.flush()
+        val p = f.lastFor(f.uri("main.lm"))!!
+        assertTrue(p.diagnostics.any { "声明包含语法错误" in it.message.left }) // 常量声明被隔离
+        assertTrue(p.diagnostics.any { "类型不匹配" in it.message.left })      // 后续检查照常
     }
 
     @Test

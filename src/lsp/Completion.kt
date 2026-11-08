@@ -339,7 +339,7 @@ object Completion {
         /** 模式绑定:裸名是捕获(除非是变体成员名),`some(x)` 绑内层 x。 */
         private fun pattern(p: Pattern?) {
             when (p) {
-                null, is Pattern.Wildcard, is Pattern.Int -> {}
+                null, is Pattern.Wildcard, is Pattern.Int, is Pattern.Invalid -> {}
                 is Pattern.Name -> {
                     if (p.inner != null) {
                         pattern(p.inner)

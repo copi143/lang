@@ -392,6 +392,7 @@ class CoreEval(private val program: CoreProgram) {
 
         /** def 域的 match:通配与整数字面量模式;变体/Result 模式报暂不支持。 */
         private fun matchPattern(p: Pattern, v: CVal): Boolean = when (p) {
+            is Pattern.Invalid -> throw abort(p.span, "def 求值：不合法的模式字面量")
             is Pattern.Wildcard -> true
             is Pattern.Int -> v is CVal.I && v.v == p.value
             is Pattern.Name -> throw abort(p.span, "def 求值暂不支持变体模式（${p.name}）")

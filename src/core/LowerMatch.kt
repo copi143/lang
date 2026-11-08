@@ -52,12 +52,14 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         CoreBinaryExpr(BinOp.Eq, name(tagName, SemaType.I32), intLit(tag, span), SemaType.Bool, span)
 
     private fun patternUsesTag(pattern: Pattern): Boolean = when (pattern) {
+        is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
         is Pattern.Wildcard -> false
         is Pattern.Int, is Pattern.Result -> true
         is Pattern.Name -> variantTags[pattern.name] != null
     }
 
     private fun patternCond(pattern: Pattern, tagName: String?): CoreExpr = when (pattern) {
+        is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
         is Pattern.Wildcard -> CoreBoolLit(true, SemaType.Bool, pattern.span)
         is Pattern.Int -> tagEq(tagName!!, pattern.value, pattern.span)
         is Pattern.Result -> tagEq(tagName!!, if (pattern.variant == "ok") 1 else 0, pattern.span)
