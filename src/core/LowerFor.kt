@@ -22,17 +22,6 @@ class LowerFor(program: CoreProgram) : CoreRewrite(program) {
         else -> super.rewriteStmt(stmt)
     }
 
-    private fun name(
-        name: String,
-        type: SemaType,
-        kind: BindKind = BindKind.Var,
-        span: Span = Span.none
-    ): CoreNameExpr =
-        CoreNameExpr(name, LocalSymbol(name, type, kind), type, move = false, span = span)
-
-    private fun nameLValue(name: String, type: SemaType, span: Span): CoreNameLValue =
-        CoreNameLValue(name, LocalSymbol(name, type, BindKind.Var), span)
-
     private fun lenCall(buffer: CoreExpr, bufferType: SemaType, span: Span): CoreCallExpr {
         val fnTy = SemaType.Fun(listOf(bufferType), SemaType.I32, Color.Fun)
         val callee = CoreNameExpr("len", BuiltinSymbol("len", fnTy), fnTy, move = false, span = span)

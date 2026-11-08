@@ -218,10 +218,15 @@ object Completion {
         program.decls.filterIsInstance<VariantTypeDecl>().flatMap { d -> d.variants.map { it.name } }.toSet() +
             program.decls.filterIsInstance<EnumDecl>().flatMap { t -> t.rows.map { it.name } }
 
+    /**
+     * 语法层作用域走(骨架见 [StandardWalker]):收集光标前可见的绑定——
+     * 局部 val/var/mut、for 变量、lambda 参数、match 模式捕获、catch 的 err
+     * 绑定;声明位值符号借尽力 Check 的回填(如 `val r = Alpha`)。
+     */
     private class ScopeWalk(
         private val cursor: Cursor,
         private val variantNames: Set<String>,
-    ) {
+    ) : StandardWalker() {
         val out = LinkedHashMap<String, BindingInfo>()
 
         fun bind(
@@ -236,113 +241,35 @@ object Completion {
             if (visible) out[name] = BindingInfo(typeText, ctorStruct, semaType)
         }
 
-        fun block(b: Block) = b.stmts.forEach(::stmt)
+        override fun type(t: TypeAst?) {} // 补全不消费类型位置
 
-        fun stmt(s: Stmt) {
-            when (s) {
-                is BindStmt -> {
-                    expr(s.value)
-                    // 声明位符号定型:值是简单名字时借尽力 Check 回填的符号
-                    // (如 val r = Alpha → Variant(E)),供 `.` 补全分派字段/列。
-                    bind(
-                        s.name, typeText(s.type), (s.value as? NewExpr)?.typeName, s.span,
-                        (s.value as? NameExpr)?.symbol?.type,
-                    )
-                }
-
-                is AssignStmt -> {
-                    lvalue(s.target); expr(s.value)
-                }
-
-                is IfStmt -> {
-                    expr(s.cond); block(s.thenBlock); s.elseBlock?.let(::block)
-                }
-
-                is WhileStmt -> {
-                    expr(s.cond); block(s.body)
-                }
-
-                is ForStmt -> {
-                    expr(s.start); s.end?.let(::expr)
-                    bind(s.name, null, null, s.span)
-                    block(s.body)
-                }
-
-                is ReturnStmt -> s.value?.let(::expr)
-                is LeaveStmt -> s.value?.let(::expr)
-                is ExprStmt -> expr(s.expr)
-                else -> {}
-            }
+        override fun bindStmt(s: BindStmt) {
+            expr(s.value)
+            // 声明位符号定型:值是简单名字时借尽力 Check 回填的符号
+            // (如 val r = Alpha → Variant(E)),供 `.` 补全分派字段/列。
+            bind(
+                s.name, typeText(s.type), (s.value as? NewExpr)?.typeName, s.span,
+                (s.value as? NameExpr)?.symbol?.type,
+            )
         }
 
-        private fun lvalue(lv: LValue) {
-            when (lv) {
-                is FieldLValue -> lvalue(lv.receiver)
-                is IndexLValue -> {
-                    lvalue(lv.receiver); expr(lv.index)
-                }
-
-                is DerefLValue -> expr(lv.expr)
-                else -> {}
-            }
+        override fun onForVar(name: String, span: lumos.diag.Span) {
+            bind(name, null, null, span)
         }
 
-        fun expr(e: StandardExpr?) {
-            when (e) {
-                null -> {}
-                is LambdaExpr -> {
-                    e.params.forEach { (n, t) -> bind(n, typeText(t), null, e.span) }
-                    block(e.body); e.tailExpr?.let(::expr)
-                }
+        override fun lambdaExpr(e: LambdaExpr) {
+            e.params.forEach { (n, t) -> bind(n, typeText(t), null, e.span) }
+            block(e.body)
+            e.tailExpr?.let(::expr)
+        }
 
-                is MatchExpr -> {
-                    expr(e.scrutinee)
-                    e.arms.forEach { arm ->
-                        pattern(arm.pattern)
-                        expr(arm.result)
-                    }
-                }
-
-                is CatchExpr -> {
-                    expr(e.left)
-                    e.errBind?.let { bind(it, null, null, e.span) }
-                    expr(e.right)
-                }
-
-                is BinaryExpr -> {
-                    expr(e.left); expr(e.right)
-                }
-
-                is BitNotExpr -> expr(e.inner)
-                is UnaryMinus -> expr(e.inner)
-                is CastExpr -> expr(e.inner)
-                is FieldExpr -> expr(e.receiver)
-                is IndexExpr -> {
-                    expr(e.receiver); expr(e.index)
-                }
-
-                is CallExpr -> {
-                    expr(e.callee); e.args.forEach(::expr)
-                }
-
-                is ArrayLit -> e.elements.forEach(::expr)
-                is GroupExpr -> expr(e.inner)
-                is WrapExpr -> expr(e.inner)
-                is IfExpr -> {
-                    expr(e.cond); block(e.thenBlock); e.elseBlock?.let(::block)
-                }
-
-                is BlockExpr -> block(e.block)
-                is FailExpr -> e.value?.let(::expr)
-                is ResultExpr -> e.args.forEach(::expr)
-                else -> {}
-            }
+        override fun onErrBind(e: CatchExpr) {
+            e.errBind?.let { bind(it, null, null, e.span) }
         }
 
         /** 模式绑定:裸名是捕获(除非是变体成员名),`some(x)` 绑内层 x。 */
-        private fun pattern(p: Pattern?) {
+        override fun pattern(p: Pattern) {
             when (p) {
-                null, is Pattern.Wildcard, is Pattern.Int, is Pattern.Invalid -> {}
                 is Pattern.Name -> {
                     if (p.inner != null) {
                         pattern(p.inner)
@@ -352,6 +279,7 @@ object Completion {
                 }
 
                 is Pattern.Result -> pattern(p.inner)
+                else -> {}
             }
         }
     }

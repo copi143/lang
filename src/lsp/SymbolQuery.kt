@@ -12,7 +12,8 @@ import lumos.sema.TypeDisplay
 /**
  * 符号查询(textDocument/hover 与 textDocument/definition)。
  *
- * 与语义高亮同构:Load+Check 成功时遍历 AST,收集名字引用(NameExpr /
+ * 遍历走共享骨架 StandardWalker(与语义高亮/补全同一份分派):
+ * Load+Check 成功时收集名字引用(NameExpr /
  * NameLValue 携带 Check 回填的 symbol,遮蔽天然正确;NamedType 走类型表),
  * 找覆盖光标的那个。跳转经 Symbol.declSpan/declFile 定位(use 依赖的声明
  * 跳到其自身文件)。Check 失败(语法/语义错误)时返回 null——悬停与跳转
@@ -103,132 +104,29 @@ object SymbolQuery {
         return out
     }
 
-    /** 与 SemanticHighlight.Walker 同构的收集器(两处遍历需随新节点同步)。 */
+    /** 名字引用收集器(骨架见 [StandardWalker]):名字/构造点经 Check 回填的 symbol 定位。 */
     private class Collector(
         private val add: (Span, Symbol?) -> Unit,
         private val typeSymbols: Map<String, Symbol>,
-    ) {
-
-        fun type(t: TypeAst?) {
+    ) : StandardWalker() {
+        override fun type(t: TypeAst?) {
             if (t is NamedType) add(t.span, typeSymbols[t.name])
         }
 
-        fun block(b: Block) = b.stmts.forEach(::stmt)
-
-        fun stmt(s: Stmt) {
-            when (s) {
-                is BindStmt -> {
-                    type(s.type); expr(s.value)
-                }
-
-                is AssignStmt -> {
-                    lvalue(s.target); expr(s.value)
-                }
-
-                is IfStmt -> {
-                    expr(s.cond); block(s.thenBlock); s.elseBlock?.let(::block)
-                }
-
-                is WhileStmt -> {
-                    expr(s.cond); block(s.body)
-                }
-
-                is ForStmt -> {
-                    expr(s.start); s.end?.let(::expr); block(s.body)
-                }
-
-                is ReturnStmt -> s.value?.let(::expr)
-                is LeaveStmt -> s.value?.let(::expr)
-                is ExprStmt -> expr(s.expr)
-                else -> {}
-            }
+        override fun onNameLValue(lv: NameLValue) {
+            add(lv.span, lv.symbol)
         }
 
-        private fun lvalue(lv: LValue) {
-            when (lv) {
-                is NameLValue -> add(lv.span, lv.symbol)
-                is FieldLValue -> lvalue(lv.receiver)
-                is IndexLValue -> {
-                    lvalue(lv.receiver); expr(lv.index)
-                }
-
-                is DerefLValue -> expr(lv.expr)
-            }
+        override fun onNameExpr(e: NameExpr) {
+            add(e.span, e.symbol)
         }
 
-        fun expr(e: Expr) {
-            val se = e as? StandardExpr ?: return
-            when (se) {
-                is NameExpr -> add(se.span, se.symbol)
-                is BinaryExpr -> {
-                    expr(se.left); expr(se.right)
-                }
-
-                is BitNotExpr -> expr(se.inner)
-                is UnaryMinus -> expr(se.inner)
-                is CastExpr -> {
-                    expr(se.inner); type(se.target)
-                }
-
-                is NewExpr -> add(se.span, typeSymbols[se.typeName])
-                is FieldExpr -> expr(se.receiver)
-                is IndexExpr -> {
-                    expr(se.receiver); expr(se.index)
-                }
-
-                is CallExpr -> {
-                    expr(se.callee); se.args.forEach(::expr)
-                }
-
-                is ArrayLit -> se.elements.forEach(::expr)
-                is GroupExpr -> expr(se.inner)
-                is WrapExpr -> expr(se.inner)
-                is MatchExpr -> {
-                    expr(se.scrutinee)
-                    se.arms.forEach { arm -> expr(arm.result) }
-                }
-
-                is CatchExpr -> {
-                    expr(se.left); expr(se.right)
-                }
-
-                is IfExpr -> {
-                    expr(se.cond); block(se.thenBlock); se.elseBlock?.let(::block)
-                }
-
-                is BlockExpr -> block(se.block)
-                is FailExpr -> se.value?.let(::expr)
-                is LambdaExpr -> {
-                    se.params.forEach { type(it.second) }
-                    block(se.body)
-                    se.tailExpr?.let(::expr)
-                }
-
-                else -> {}
-            }
+        override fun onNewExpr(e: NewExpr) {
+            add(e.span, typeSymbols[e.typeName])
         }
 
-        fun decl(d: Decl) {
-            when (d) {
-                is FunDecl -> {
-                    d.params.forEach { type(it.type) }
-                    type(d.returnType)
-                    block(d.body)
-                }
-
-                is StructDecl -> d.fields.forEach { type(it.type) }
-                is VariantTypeDecl -> d.variants.forEach { type(it.payload) }
-                is EnumDecl -> {
-                    d.columns.forEach { type(it.type) }
-                    d.rows.forEach { row -> row.values.forEach(::expr) }
-                }
-
-                is DefConstDecl -> {
-                    type(d.type); expr(d.value)
-                }
-
-                else -> {}
-            }
+        override fun onResultExpr(e: ResultExpr) {
+            add(e.span, typeSymbols[e.qualifier])
         }
     }
 }

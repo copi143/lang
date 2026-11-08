@@ -1,57 +1,15 @@
 package lumos
 
-import lumos.lsp.LumosLanguageServer
 import org.eclipse.lsp4j.*
-import org.eclipse.lsp4j.services.LanguageClient
-import java.nio.file.Path
-import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** LSP 诊断服务:打开/修改/关闭的发布行为、UTF-16 位置换算、use 依赖的内存覆盖。 */
 class LspTest {
-    private class RecordingClient : LanguageClient {
-        val published = mutableListOf<PublishDiagnosticsParams>()
-        override fun telemetryEvent(`object`: Any?) {}
-        override fun publishDiagnostics(params: PublishDiagnosticsParams) {
-            published += params
-        }
-
-        override fun showMessage(messageParams: MessageParams) {}
-        override fun showMessageRequest(requestParams: ShowMessageRequestParams): CompletableFuture<MessageActionItem> =
-            CompletableFuture.completedFuture(MessageActionItem())
-
-        override fun logMessage(message: MessageParams) {}
-    }
-
-    private class Fixture {
-        val client = RecordingClient()
-        val server = LumosLanguageServer(debounceMs = 0).apply { connect(client) }
-        val dir: Path = Path.of(".tmp", "lsp-test").toAbsolutePath().normalize()
-
-        fun uri(name: String): String = dir.resolve(name).toUri().toString()
-        fun open(name: String, text: String) {
-            val params = DidOpenTextDocumentParams()
-            params.textDocument = TextDocumentItem(uri(name), "lumos", 1, text)
-            server.textDocumentService.didOpen(params)
-        }
-
-        fun change(name: String, text: String) {
-            val id = VersionedTextDocumentIdentifier(uri(name), 2)
-            val event = TextDocumentContentChangeEvent()
-            event.text = text
-            server.textDocumentService.didChange(DidChangeTextDocumentParams(id, listOf(event)))
-        }
-
-        fun lastFor(uri: String): PublishDiagnosticsParams? = client.published.lastOrNull { it.uri == uri }
-
-        fun flush() = server.awaitChecks()
-    }
-
     @Test
     fun syntaxErrorIsPublishedOnOpen() {
-        val f = Fixture()
+        val f = LspTestFixture("lsp-test")
         f.open("main.lm", "act main -> i32 { val x: i32x = 1; return 0 }")
         f.flush()
         val p = f.lastFor(f.uri("main.lm"))!!
@@ -62,7 +20,7 @@ class LspTest {
 
     @Test
     fun semaErrorPositionsConvertToUtf16() {
-        val f = Fixture()
+        val f = LspTestFixture("lsp-test")
         // 😀 与错误点同行且在其之前:ANTLR 列按码点计,LSP character 按 UTF-16 码元计,二者差 1。
         val line = "    val s: string = \"😀\"; val n: i32 = s"
         f.open("main.lm", "act main -> i32 {\n$line\n    return 0\n}")
@@ -75,7 +33,7 @@ class LspTest {
 
     @Test
     fun changeFixesAndClearsDiagnostics() {
-        val f = Fixture()
+        val f = LspTestFixture("lsp-test")
         f.open("main.lm", "act main -> i32 { val x: i32 = \"s\"; return 0 }")
         f.flush()
         assertTrue(f.lastFor(f.uri("main.lm"))!!.diagnostics.isNotEmpty())
@@ -86,7 +44,7 @@ class LspTest {
 
     @Test
     fun didCloseClearsDiagnostics() {
-        val f = Fixture()
+        val f = LspTestFixture("lsp-test")
         f.open("main.lm", "act main -> i32 { val x: i32x = 1; return 0 }")
         f.flush()
         f.server.textDocumentService.didClose(
@@ -98,7 +56,7 @@ class LspTest {
 
     @Test
     fun openDependencyOverridesDiskAndAttributesSyntaxErrorsToItsUri() {
-        val f = Fixture()
+        val f = LspTestFixture("lsp-test")
         // 依赖文件只存在于内存(磁盘上没有),且带语法错误:错误应归到依赖自身的 URI。
         f.open("dep.lm", "fun helper( -> i32 { return 1 }")
         f.open(
@@ -122,7 +80,7 @@ class LspTest {
 
     @Test
     fun entrySyntaxErrorOnlyQuarantinesItsDecl() {
-        val f = Fixture()
+        val f = LspTestFixture("lsp-test")
         // 声明 1 语法残缺(隔离为 UnsupportedDecl),声明 2 完好但内含类型错误:
         // 两条诊断都要发布——sema 不因语法错误整体缺阵。
         f.open(
@@ -145,7 +103,7 @@ class LspTest {
 
     @Test
     fun brokenConstValueDoesNotAbortCheck() {
-        val f = Fixture()
+        val f = LspTestFixture("lsp-test")
         // 常量初值残缺 + 后续函数类型错误:两者都发布,Check 不中途崩。
         f.open(
             "main.lm",
@@ -163,7 +121,7 @@ class LspTest {
 
     @Test
     fun dependencyEditTakesEffectWithoutDiskRoundTrip() {
-        val f = Fixture()
+        val f = LspTestFixture("lsp-test")
         f.open("dep.lm", "fun helper() -> i32 { return 1 }")
         f.open(
             "main.lm",

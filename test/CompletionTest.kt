@@ -1,10 +1,6 @@
 package lumos
 
-import lumos.lsp.LumosLanguageServer
 import org.eclipse.lsp4j.*
-import org.eclipse.lsp4j.services.LanguageClient
-import java.nio.file.Path
-import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -14,54 +10,26 @@ import kotlin.test.assertTrue
  * 语法层作用域 + 尽力 Check 的符号定型(见 Completion.kt 头注)。
  */
 class CompletionTest {
-    private class RecordingClient : LanguageClient {
-        val published = mutableListOf<PublishDiagnosticsParams>()
-        override fun telemetryEvent(`object`: Any?) {}
-        override fun publishDiagnostics(params: PublishDiagnosticsParams) {
-            published.add(params)
-        }
-
-        override fun showMessage(messageParams: MessageParams) {}
-        override fun showMessageRequest(requestParams: ShowMessageRequestParams): CompletableFuture<MessageActionItem> =
-            CompletableFuture.completedFuture(null)
-
-        override fun logMessage(message: MessageParams) {}
-    }
-
-    private class Fixture {
-        val client = RecordingClient()
-        val server = LumosLanguageServer(debounceMs = 0).apply { connect(client) }
-        val dir: Path = Path.of(".tmp", "completion-test").toAbsolutePath().normalize()
-
-        fun uri(name: String): String = dir.resolve(name).toUri().toString()
-
-        fun open(name: String, text: String) {
-            val params = DidOpenTextDocumentParams()
-            params.textDocument = TextDocumentItem(uri(name), "lumos", 1, text)
-            server.textDocumentService.didOpen(params)
-        }
-
-        /** marker(唯一子串)结束后一处的补全标签列表。 */
-        fun completeAfter(name: String, text: String, marker: String): List<String> {
-            open(name, text)
-            val idx = text.indexOf(marker) + marker.length
-            var line = 0
-            var col = 0
-            for (i in 0 until idx) {
-                if (text[i] == '\n') {
-                    line++; col = 0
-                } else {
-                    col++
-                }
+    /** marker(唯一子串)结束后一处的补全标签列表。 */
+    private fun LspTestFixture.completeAfter(name: String, text: String, marker: String): List<String> {
+        open(name, text)
+        val idx = text.indexOf(marker) + marker.length
+        var line = 0
+        var col = 0
+        for (i in 0 until idx) {
+            if (text[i] == '\n') {
+                line++; col = 0
+            } else {
+                col++
             }
-            val params = CompletionParams(TextDocumentIdentifier(uri(name)), Position(line, col))
-            return server.textDocumentService.completion(params).get().left.map { it.label }
         }
+        val params = CompletionParams(TextDocumentIdentifier(uri(name)), Position(line, col))
+        return server.textDocumentService.completion(params).get().left.map { it.label }
     }
 
     @Test
     fun plainPositionOffersLocalsGlobalsBuiltinsKeywordsAndTypes() {
-        val labels = Fixture().completeAfter(
+        val labels = LspTestFixture("completion-test").completeAfter(
             "main.lm",
             """
             struct S {
@@ -87,7 +55,7 @@ class CompletionTest {
 
     @Test
     fun prefixFiltersCandidates() {
-        val labels = Fixture().completeAfter(
+        val labels = LspTestFixture("completion-test").completeAfter(
             "main.lm",
             """
             act main -> i32 {
@@ -104,7 +72,7 @@ class CompletionTest {
 
     @Test
     fun dotOffersStructFieldsAndUfcs() {
-        val labels = Fixture().completeAfter(
+        val labels = LspTestFixture("completion-test").completeAfter(
             "main.lm",
             """
             struct P {
@@ -128,7 +96,7 @@ class CompletionTest {
 
     @Test
     fun dotOnEnumRowOffersColumns() {
-        val labels = Fixture().completeAfter(
+        val labels = LspTestFixture("completion-test").completeAfter(
             "main.lm",
             """
             enum E {
@@ -149,7 +117,7 @@ class CompletionTest {
 
     @Test
     fun colonColonOffersResultConstructors() {
-        val labels = Fixture().completeAfter(
+        val labels = LspTestFixture("completion-test").completeAfter(
             "main.lm",
             """
             act main -> i32 {
@@ -166,7 +134,7 @@ class CompletionTest {
     fun receiverSymbolIsConfinedToEnclosingFunction() {
         // 回归:fun b 里笔误的接收者名(未定义)曾从更早的 fun a 捡到同名
         // struct 绑定的符号,按错误类型提供字段——错提供比不提供更糟。
-        val labels = Fixture().completeAfter(
+        val labels = LspTestFixture("completion-test").completeAfter(
             "main.lm",
             """
             struct P {
@@ -192,7 +160,7 @@ class CompletionTest {
     fun completionWorksAfterCharLiteralOnSameLine() {
         // 回归:字符字面量 'A 无闭引号,状态机曾按"等闭引号"进入持续状态,
         // 抑制同一行后续位置的补全。
-        val labels = Fixture().completeAfter(
+        val labels = LspTestFixture("completion-test").completeAfter(
             "main.lm",
             """
             act main -> i32 {
@@ -207,7 +175,7 @@ class CompletionTest {
 
     @Test
     fun noCompletionInsideStringOrComment() {
-        val f = Fixture()
+        val f = LspTestFixture("completion-test")
         assertTrue(
             f.completeAfter(
                 "main.lm",
@@ -255,7 +223,7 @@ class CompletionTest {
     @Test
     fun semaErrorsDoNotBlockCompletion() {
         // 行 2 有未定义名字(sema 必失败),行 3 的补全照常工作。
-        val labels = Fixture().completeAfter(
+        val labels = LspTestFixture("completion-test").completeAfter(
             "main.lm",
             """
             act main -> i32 {
@@ -271,7 +239,7 @@ class CompletionTest {
 
     @Test
     fun lambdaParamsAndMatchBindingsAreVisible() {
-        val labels = Fixture().completeAfter(
+        val labels = LspTestFixture("completion-test").completeAfter(
             "main.lm",
             """
             variant Opt {

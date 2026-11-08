@@ -35,20 +35,6 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
             .flatMap { d -> d.variants.mapNotNull { v -> v.semaPayload?.let { v.name to it } } }
             .toMap()
 
-    private fun name(
-        name: String,
-        type: SemaType,
-        kind: BindKind = BindKind.Var,
-        span: Span = Span.none
-    ): CoreNameExpr =
-        CoreNameExpr(name, LocalSymbol(name, type, kind), type, move = false, span = span)
-
-    private fun nameLValue(name: String, type: SemaType, span: Span): CoreNameLValue =
-        CoreNameLValue(name, LocalSymbol(name, type, BindKind.Var), span)
-
-    private fun intLit(value: Long, span: Span): CoreIntLit =
-        CoreIntLit(value, "i32", SemaType.I32, span)
-
     private fun tagEq(tagName: String, tag: Long, span: Span): CoreBinaryExpr =
         CoreBinaryExpr(BinOp.Eq, name(tagName, SemaType.I32), intLit(tag, span), SemaType.Bool, span)
 

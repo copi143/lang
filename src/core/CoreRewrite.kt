@@ -1,7 +1,11 @@
 package lumos.core
 
+import lumos.ast.BindKind
 import lumos.ast.BinOp
+import lumos.ast.LocalSymbol
+import lumos.ast.SemaType
 import lumos.ast.core.*
+import lumos.diag.Span
 
 /**
  * Core AST 的自底向上变换基类（[CoreWalk] 的对偶）：子节点先变换，再原样重建节点。
@@ -26,6 +30,21 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
 
     /** 各 pass 生成临时名：前缀 + $ + 序号（保持与既有命名约定一致）。 */
     protected fun freshName(prefix: String): String = "$prefix$$nextId"
+
+    /** 合成名字引用(LowerFor/LowerMatch/LowerCatch 共用的节点工厂)。 */
+    protected fun name(
+        name: String,
+        type: SemaType,
+        kind: BindKind = BindKind.Var,
+        span: Span = Span.none,
+    ): CoreNameExpr =
+        CoreNameExpr(name, LocalSymbol(name, type, kind), type, move = false, span = span)
+
+    protected fun nameLValue(name: String, type: SemaType, span: Span): CoreNameLValue =
+        CoreNameLValue(name, LocalSymbol(name, type, BindKind.Var), span)
+
+    protected fun intLit(value: Long, span: Span): CoreIntLit =
+        CoreIntLit(value, "i32", SemaType.I32, span)
 
     /**
      * 把表达式的 pre 包回表达式本身（BlockExpr）：pre 为空则原样返回。
