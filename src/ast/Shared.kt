@@ -196,6 +196,9 @@ object BuiltinRegistry {
         names += registered
     }
 
+    /** 已登记名录(补全等消费方枚举用)。 */
+    val registered: Set<String> get() = names.toSet()
+
     fun contains(name: String): Boolean = name in names
 }
 

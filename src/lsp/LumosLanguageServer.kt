@@ -60,6 +60,9 @@ class LumosLanguageServer(
         }
         caps.hoverProvider = Either.forLeft(true)
         caps.definitionProvider = Either.forLeft(true)
+        caps.completionProvider = CompletionOptions().apply {
+            triggerCharacters = listOf(".", ":")
+        }
         return CompletableFuture.completedFuture(InitializeResult(caps))
     }
 
@@ -255,6 +258,22 @@ class LumosLanguageServer(
             val path = uriToPath(uri) ?: return null
             val text = docs[canonicalKey(uri)]?.text ?: return null
             return body(text, path, position.line, position.character)
+        }
+
+        /** 补全:残缺代码是常态,候选来自语法层作用域 + 尽力 Check 的符号定型(见 Completion)。 */
+        override fun completion(params: CompletionParams): CompletableFuture<Either<List<CompletionItem>, CompletionList>> {
+            val result = CompletableFuture<Either<List<CompletionItem>, CompletionList>>()
+            val items = withDoc(params.textDocument.uri, params.position) { text, path, line, col ->
+                Completion.complete(text, path.toString(), line, col)
+            }.orEmpty().map { it.toLsp() }
+            result.complete(Either.forLeft(items))
+            return result
+        }
+
+        private fun Completion.Item.toLsp(): CompletionItem = CompletionItem().apply {
+            label = this@toLsp.label
+            kind = this@toLsp.kind
+            detail = this@toLsp.detail
         }
 
         /** 全量语义高亮:词法层兜底 + Check 成功时的语义覆盖(见 SemanticHighlight)。 */

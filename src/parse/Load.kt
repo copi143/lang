@@ -17,6 +17,7 @@ object Load {
         fileName: String,
         diagnostics: DiagnosticBag,
         overlay: (Path) -> String? = { null },
+        lenient: Boolean = false,
     ): Program {
         val entry = Path.of(fileName).toAbsolutePath().normalize()
         val decls = mutableListOf<Decl>()
@@ -32,6 +33,7 @@ object Load {
             isEntry = true,
             overlay = overlay,
             files = files,
+            lenient = lenient,
         )
         return Program(decls, declFiles = files)
     }
@@ -47,6 +49,7 @@ object Load {
         isEntry: Boolean,
         overlay: (Path) -> String? = { null },
         files: java.util.IdentityHashMap<Decl, String> = java.util.IdentityHashMap(),
+        lenient: Boolean = false,
     ) {
         if (path in visiting) {
             diagnostics.error(Category.Syntax, span, "循环导入")
@@ -61,7 +64,7 @@ object Load {
         } else {
             Files.readString(path)
         }
-        val program = Parse.parse(text, path.toString(), diagnostics)
+        val program = Parse.parse(text, path.toString(), diagnostics, lenient)
         val dir = path.parent ?: Path.of(".").toAbsolutePath()
         for (decl in program.decls) {
             when (decl) {
@@ -81,6 +84,7 @@ object Load {
                             false,
                             overlay,
                             files,
+                            lenient,
                         )
                     }
                 }
