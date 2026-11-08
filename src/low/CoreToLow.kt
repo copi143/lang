@@ -3,6 +3,7 @@ package lumos.low
 import lumos.ast.*
 import lumos.sema.isObjType
 import lumos.ast.core.CoreExitStmt
+import lumos.ast.core.CoreParam
 import lumos.ast.core.CoreExpr
 import lumos.ast.core.CoreFrame
 import lumos.ast.core.CoreFunction
@@ -180,20 +181,26 @@ class CoreToLow {
             super.walkExpr(e)
             targetSetStack.removeLast()
             lambdaStack.removeLast()
-            // 子树里属于「外层 lambda」的目标：逐个转发（env 为每个目标留一个槽）。
-            // LinkedHashSet 插入序在两次编译间确定，写槽/读槽按列表下标对齐。
+            closeLambda(e, childTargets, saved)
+        }
+
+        /**
+         * 离开一个 lambda 的收尾簿记：把子树里「属于外层 lambda」的退出目标
+         * 登记为转发（env 为每个目标留一槽，插入序即槽位序），并向父层上报。
+         * 上报父层的必须是过滤后的集合：本层自身是目标时不需要任何转发，
+         * 原样上传会让更外层误以为要转发该帧（而它不可达）。
+         */
+        private fun closeLambda(e: CoreLambdaExpr, childTargets: Set<Int>, savedSubtreeNeeds: Boolean) {
             val forwarded = childTargets.filter { it != e.frameId }
             if (forwarded.isNotEmpty()) {
                 lambdaNeedsSlot += e.frameId
                 lambdaForward[e.frameId] = forwarded
             }
-            // 上报父层的必须是过滤后的集合：本层自身是目标时不需要任何转发，
-            // 原样上传会让更外层误以为要转发该帧（而它不可达）。
             targetSetStack.lastOrNull()?.addAll(forwarded)
 
             val needs = e.hasNonLocalExit || subtreeNeeds
             if (needs) needsSlot += e.frameId
-            subtreeNeeds = saved || needs
+            subtreeNeeds = savedSubtreeNeeds || needs
         }
     }
 
@@ -355,66 +362,34 @@ class CoreToLow {
         /** var / mut 参数的回写计划登记（见外层 InoutParam）。 */
         internal val inoutParams = mutableListOf<InoutParam>()
 
-        /**
-         * 本函数作为非局部退出目标时的 NlRet 帧（{pending, value?}，GEP 槽寻址）。
-         * 非局部 return 写入它并置模块 pending；调用点检查发现 pending 且本帧命中时消费。
+        /*
+         * 非局部退出通道的三组正交状态（谁写谁读见 LowerNonLocal.kt 头注）：
+         * 1. 具名函数作为 return/fail 目标:[currentNl]/[currentNlType] 是本帧
+         *    entry 分配的 NlRet({pending, value?});只可能出现在具名函数体
+         *    (coreFun != null)的下降里。
+         * 2. lambda 体内指向具名函数目标:[lambdaNl] 是 env 槽 0 读来的指针,
+         *    由外层逐层转发;只在 lambda 体(lambdaCtx != null)下降里非空。
+         * 3. 跨 lambda 的 leave@outer:[currentLambdaNl]/[currentLambdaNlType]
+         *    是本 lambda 自身作为目标时的退出帧;[lambdaTargetNls] 是从 env
+         *    转发槽读来的、指向更外层目标帧的指针列表(NlScan.lambdaForward
+         *    决定下标)。三组互不干扰,统一经 nlPtrFor(frame) 分派(LowerNonLocal)。
          */
         internal var currentNl: LowTemp? = null
 
         internal var currentNlType: LowType.Struct? = null
 
-        /** lambda 体内：从 env 读到的具名函数目标帧指针（外层逐层传递）。 */
         internal var lambdaNl: LowValue? = null
 
-        /** 本 lambda 作为 `leave@outer` 目标时，entry 分配的退出帧。 */
         internal var currentLambdaNl: LowTemp? = null
 
         internal var currentLambdaNlType: LowType.Struct? = null
 
-        /** lambda 体内：从 env 读到的「目标 lambda 退出帧」指针（外层逐层传递）。 */
         internal var lambdaTargetNls: List<LowValue> = emptyList()
 
         fun run(sig: Sig): LowFunction {
             this.sig = sig
             builder.position(builder.newLabel("entry"))
-            coreFun!!.params.forEachIndexed { index, param ->
-                if (param.type == SemaType.Unit) return@forEachIndexed
-                val ty = lowTypeOf(param.type)
-                if (param.kind == BindKind.Var || param.kind == BindKind.Mut) {
-                    // inout：参数是调用方槽地址。可失败函数的 var 对象参数入口克隆
-                    // （变异独立于调用方，失败即丢弃，这是 skip 免 COW 的前提）；
-                    // 其余对象参数 retain 共享，mut 的修改对调用方可见。
-                    val callerAddr = LowParamRef(index, LowType.Ptr(ty))
-                    val local = builder.alloca(ty, param.name)
-                    slots[param.name] = local
-                    val loaded = builder.temp(ty)
-                    builder.emit(LowLoad(loaded, callerAddr, ty))
-                    val sema = param.type
-                    var v: LowValue = loaded
-                    if (sema != null && isObj(sema)) {
-                        if (param.kind == BindKind.Var && this.sig.ret is LowType.Result) {
-                            val cloned = builder.temp(ty)
-                            builder.emit(LowClone(cloned, loaded, ty))
-                            v = cloned
-                        } else {
-                            retain(loaded, ty)
-                        }
-                    }
-                    builder.emit(LowStore(local, v))
-                    inoutParams += InoutParam(
-                        name = param.name,
-                        localSlot = local,
-                        callerAddr = callerAddr,
-                        ty = ty,
-                        sema = sema,
-                        alwaysCommit = param.kind == BindKind.Mut,
-                    )
-                } else {
-                    val slot = builder.alloca(ty, param.name)
-                    slots[param.name] = slot
-                    builder.emit(LowStore(slot, LowParamRef(index, ty)))
-                }
-            }
+            coreFun!!.params.forEachIndexed(::prologueParam)
             maybeAllocNlFrame()
             lowerBlock(coreFun.body)
             if (!builder.terminated()) {
@@ -433,46 +408,65 @@ class CoreToLow {
             )
         }
 
-        /** lambda 体下降：entry 把捕获快照进本地槽（引用归 env，不登记释放），参数从 1 号起。 */
+        /**
+         * 单个具名函数参数的入口序言：
+         * - `val` 参数按 borrow ABI 存入本地槽；
+         * - `var`/`mut` 参数是 inout——实参为调用方槽地址：本地槽装载后按
+         *   可失败 var 克隆 / 其余对象 retain 的规则接管，出口按失败/成功
+         *   策略写回（登记进 [inoutParams]）。
+         */
+        private fun prologueParam(index: Int, param: CoreParam) {
+            if (param.type == SemaType.Unit) return
+            val ty = lowTypeOf(param.type)
+            if (param.kind == BindKind.Val) {
+                val slot = builder.alloca(ty, param.name)
+                slots[param.name] = slot
+                builder.emit(LowStore(slot, LowParamRef(index, ty)))
+                return
+            }
+            // 可失败函数的 var 对象参数入口克隆（变异独立于调用方，失败即丢弃，
+            // 这是 skip 免 COW 的前提）；其余对象参数 retain 共享，mut 的修改对调用方可见。
+            val callerAddr = LowParamRef(index, LowType.Ptr(ty))
+            val local = builder.alloca(ty, param.name)
+            slots[param.name] = local
+            val loaded = builder.temp(ty)
+            builder.emit(LowLoad(loaded, callerAddr, ty))
+            var v: LowValue = loaded
+            if (isObj(param.type)) {
+                if (param.kind == BindKind.Var && sig.ret is LowType.Result) {
+                    val cloned = builder.temp(ty)
+                    builder.emit(LowClone(cloned, loaded, ty))
+                    v = cloned
+                } else {
+                    retain(loaded, ty)
+                }
+            }
+            builder.emit(LowStore(local, v))
+            inoutParams += InoutParam(
+                name = param.name,
+                localSlot = local,
+                callerAddr = callerAddr,
+                ty = ty,
+                sema = param.type,
+                alwaysCommit = param.kind == BindKind.Mut,
+            )
+        }
+
+        /**
+         * lambda 体下降：entry 依次装载退出帧引用与捕获快照（引用归 env，
+         * 不登记释放），参数从 1 号起（0 号是 env）。env 槽位约定见
+         * [LowerLambda] 的建 env 侧——槽 0 起先是 nl 指针（如有），随后是
+         * 转发的目标 lambda 退出帧，最后是捕获。
+         */
         fun runLambda(): LowFunction {
             val lam = lambdaCtx!!
             val params = listOf(LowParam("env", LowType.Ptr(null), Ownership.Borrowed)) +
                     lam.expr.params.map { (n, t) -> LowParam(n, lowTypeOf(t), Ownership.Borrowed) }
             builder.position(builder.newLabel("entry"))
             val env = LowParamRef(0, LowType.Ptr(null))
-            var capBase = 0
-            if (lam.hasNl && lam.nlType != null) {
-                val nlTy = LowType.Ptr(lam.nlType)
-                val nl = builder.temp(nlTy)
-                builder.emit(LowEnvLoad(nl, env, 0, nlTy))
-                lambdaNl = nl
-                capBase++
-            }
-            lam.lambdaNlTypes.forEachIndexed { i, ty0 ->
-                val nlTy = LowType.Ptr(ty0)
-                val nl = builder.temp(nlTy)
-                builder.emit(LowEnvLoad(nl, env, capBase + i, nlTy))
-                lambdaTargetNls += nl
-            }
-            capBase += lam.lambdaNlTypes.size
-            // 本 lambda 是某个内层 `leave@outer` 的目标：分配自己的退出帧。
-            if (lam.expr.frameId in ctx.nlInfo.lambdaTargets) {
-                val ty = nlRetType(lam.retType)
-                val frame = builder.alloca(ty, "leave.frame")
-                val pendingPtr = builder.temp(LowType.Ptr(LowI32))
-                builder.emit(LowGep(pendingPtr, frame, listOf(ctx.zeroI32)))
-                builder.emit(LowStore(pendingPtr, ctx.zeroI32))
-                currentLambdaNl = frame
-                currentLambdaNlType = ty
-            }
-            lam.expr.captures.forEachIndexed { i, cap ->
-                val ty = lowTypeOf(cap.type)
-                val local = builder.alloca(ty, cap.name)
-                slots[cap.name] = local
-                val v = builder.temp(ty)
-                builder.emit(LowEnvLoad(v, env, i + capBase, ty))
-                builder.emit(LowStore(local, v))
-            }
+            loadExitFrameRefs(lam, env)
+            val capBase = (if (lam.hasNl) 1 else 0) + lam.lambdaNlTypes.size
+            snapshotCaptures(lam, env, capBase)
             lam.expr.params.forEachIndexed { i, (pname, pty) ->
                 val ty = lowTypeOf(pty)
                 val slot = builder.alloca(ty, pname)
@@ -480,22 +474,7 @@ class CoreToLow {
                 builder.emit(LowStore(slot, LowParamRef(i + 1, ty)))
             }
             lowerBlock(lam.expr.body, scoped = false)
-            if (!builder.terminated()) {
-                val tail = lam.expr.tailExpr
-                var v: LV? = null
-                if (tail != null) {
-                    v = lowerExpr(tail)
-                    if (!v.owned) {
-                        if (tail.type is SemaType.Or && lowTypeOf(tail.type) is LowType.Result) {
-                            retainResult(v.value, lowTypeOf(tail.type) as LowType.Result, tail.type as SemaType.Or)
-                        } else if (isObj(tail.type)) {
-                            retain(v.value, lowTypeOf(tail.type))
-                        }
-                    }
-                }
-                releaseAllOwned()
-                builder.terminate(LowReturn(v?.value))
-            }
+            if (!builder.terminated()) terminateWithLambdaTail(lam)
             builder.finish(lam.retType)
             return LowFunction(
                 name = lam.name,
@@ -505,6 +484,65 @@ class CoreToLow {
                 blocks = builder.build(),
                 isClosureBody = true,
             )
+        }
+
+        /**
+         * 装载退出通道引用：非局部 return/fail 的目标具名函数帧（env 槽 0，
+         * 如有）、内层 `leave@outer` 经 env 转发的目标 lambda 帧（每目标一槽），
+         * 以及本 lambda 自身作为 leave 目标时的退出帧（entry 分配并清 pending）。
+         */
+        private fun loadExitFrameRefs(lam: LambdaCtx, env: LowValue) {
+            if (lam.hasNl && lam.nlType != null) {
+                val nlTy = LowType.Ptr(lam.nlType)
+                val nl = builder.temp(nlTy)
+                builder.emit(LowEnvLoad(nl, env, 0, nlTy))
+                lambdaNl = nl
+            }
+            lam.lambdaNlTypes.forEachIndexed { i, ty0 ->
+                val nlTy = LowType.Ptr(ty0)
+                val nl = builder.temp(nlTy)
+                builder.emit(LowEnvLoad(nl, env, (if (lam.hasNl) 1 else 0) + i, nlTy))
+                lambdaTargetNls += nl
+            }
+            if (lam.expr.frameId in ctx.nlInfo.lambdaTargets) {
+                val ty = nlRetType(lam.retType)
+                val frame = builder.alloca(ty, "leave.frame")
+                val pendingPtr = builder.temp(LowType.Ptr(LowI32))
+                builder.emit(LowGep(pendingPtr, frame, listOf(ctx.zeroI32)))
+                builder.emit(LowStore(pendingPtr, ctx.zeroI32))
+                currentLambdaNl = frame
+                currentLambdaNlType = ty
+            }
+        }
+
+        /** 捕获快照进本地槽（env 仍持有引用，这里不登记释放）。 */
+        private fun snapshotCaptures(lam: LambdaCtx, env: LowValue, capBase: Int) {
+            lam.expr.captures.forEachIndexed { i, cap ->
+                val ty = lowTypeOf(cap.type)
+                val local = builder.alloca(ty, cap.name)
+                slots[cap.name] = local
+                val v = builder.temp(ty)
+                builder.emit(LowEnvLoad(v, env, i + capBase, ty))
+                builder.emit(LowStore(local, v))
+            }
+        }
+
+        /** 无显式出口的 lambda 尾：尾表达式借用的值接管引用后随帧释放并返回。 */
+        private fun terminateWithLambdaTail(lam: LambdaCtx) {
+            val tail = lam.expr.tailExpr
+            var v: LV? = null
+            if (tail != null) {
+                v = lowerExpr(tail)
+                if (!v.owned) {
+                    if (tail.type is SemaType.Or && lowTypeOf(tail.type) is LowType.Result) {
+                        retainResult(v.value, lowTypeOf(tail.type) as LowType.Result, tail.type as SemaType.Or)
+                    } else if (isObj(tail.type)) {
+                        retain(v.value, lowTypeOf(tail.type))
+                    }
+                }
+            }
+            releaseAllOwned()
+            builder.terminate(LowReturn(v?.value))
         }
 
         internal val adapterCache = mutableMapOf<String, LowFuncRef>()
