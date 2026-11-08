@@ -50,10 +50,10 @@ class IntNTypeTest {
     @Test
     fun signednessDrivesExtensionDecisions() {
         // 扩展方向按类型携带的 arith 选 ZExt/SExt,不再按类型名匹配。
-        assertTrue(isUnsignedInt(SemaType.Bits(16, true, true, NumArith.Unsigned)))
-        assertTrue(!isUnsignedInt(SemaType.Bits(16, true, true, NumArith.Signed)))
-        assertTrue(isNumeric(SemaType.Bits(16, true, true, NumArith.None)))
-        assertTrue(isNumeric(SemaType.F64))
+        assertTrue(SemaType.Bits(16, true, true, NumArith.Unsigned).isUnsignedInt)
+        assertTrue(!SemaType.Bits(16, true, true, NumArith.Signed).isUnsignedInt)
+        assertTrue(SemaType.Bits(16, true, true, NumArith.None).isNumeric)
+        assertTrue(SemaType.F64.isNumeric)
     }
 
     @Test

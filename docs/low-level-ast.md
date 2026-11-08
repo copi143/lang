@@ -8,7 +8,9 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 
 ## 组成
 
-- `src/ast/low/LowAst.kt`（`lumos.ast.low`）：类型、基本块、值、指令与终结符（节点清单见文末）。
+- `src/ast/low/`（`lumos.ast.low`）按节点类别分四个文件：`LowType.kt`（类型/运算与谓词枚举）、
+  `LowValue.kt`（操作数值）、`LowAst.kt`（模块/函数/基本块/指令）、`LowTerminator.kt`（终结符）。
+  节点清单见文末。
 - `src/low/`：Core -> Low 的下降与翻译，按职责分九个文件——
   `CoreToLow.kt`（程序级状态、`rtSigs` 运行时签名表、`NlScan` 非局部扫描、lower 骨架、
   `FunctionLowering` 壳与工厂、Builder、类型工具）；
@@ -124,7 +126,8 @@ Low-level AST 负责：
 
 ## 节点清单
 
-节点定义在 `src/ast/low/LowAst.kt`（另有 `LowFuncRef` / `LowGlobalRef` / `LowConstString` 等；向量族已定义、暂无下降方）。
+节点定义在 `src/ast/low/` 的四个文件（`LowType.kt` / `LowValue.kt` / `LowAst.kt` / `LowTerminator.kt`；
+另有 `LowFuncRef` / `LowGlobalRef` / `LowConstString` 等；向量族已定义、暂无下降方）。
 
 ### 类型
 

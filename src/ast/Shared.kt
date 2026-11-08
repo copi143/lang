@@ -15,6 +15,8 @@ import lumos.diag.Span
  * TypeAst -> SemaType 解析。纯前端节点留在 Ast.kt。
  */
 
+enum class Signedness { Signed, Unsigned }
+
 enum class Color { Def, Fun, Act }
 
 enum class BindKind { Val, Var, Mut }
@@ -26,7 +28,6 @@ sealed interface SharedNode : Node
 sealed interface TypeAst : SharedNode
 
 data class NamedType(val name: String, val args: List<TypeAst> = emptyList(), override val span: Span) : TypeAst
-
 
 data class PtrType(val inner: TypeAst, override val span: Span) : TypeAst
 
@@ -43,7 +44,6 @@ data class ParenType(val inner: TypeAst, override val span: Span) : TypeAst
 data class FunType(val params: List<TypeAst>, val ret: TypeAst?, override val span: Span) : TypeAst
 
 data class ActType(val params: List<TypeAst>, val ret: TypeAst?, override val span: Span) : TypeAst
-
 
 sealed interface SemaType {
     /**
@@ -96,18 +96,20 @@ sealed interface SemaType {
 enum class NumArith { None, Signed, Unsigned, Float }
 
 /** 数值类型（Bits;arith 能力可为 None——仅按位类型也属于数值域）。 */
-fun isNumeric(ty: SemaType): Boolean = ty is SemaType.Bits
+val SemaType.isNumeric: Boolean get() = this is SemaType.Bits
 
 /** 无符号整数（扩展/舍入/比较/除法选零扩展一侧）；char 是标量值，按非负处理。 */
-fun isUnsignedInt(ty: SemaType): Boolean = (ty as? SemaType.Bits)?.arith == NumArith.Unsigned || ty == SemaType.Char
+val SemaType.isUnsignedInt: Boolean get() = (this as? SemaType.Bits)?.arith == NumArith.Unsigned || this == SemaType.Char
+
+val SemaType.signedness: Signedness get() = if (this.isUnsignedInt) Signedness.Unsigned else Signedness.Signed
 
 fun promoteCompare(a: SemaType, b: SemaType): SemaType? {
-    if (a == b && isNumeric(a)) return a
+    if (a == b && a.isNumeric) return a
     if (a == SemaType.Char && b == SemaType.Char) return a
     fun norm(t: SemaType) = if (t == SemaType.Char) SemaType.I32 else t
     val a2 = norm(a)
     val b2 = norm(b)
-    if (!isNumeric(a2) || !isNumeric(b2)) return null
+    if (!a2.isNumeric || !b2.isNumeric) return null
     val ab = a2 as SemaType.Bits
     val bb = b2 as SemaType.Bits
     // 浮点与整数互不提升（现状：跨域比较要求先显式 cast）。

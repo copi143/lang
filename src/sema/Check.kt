@@ -1063,12 +1063,12 @@ class Check(private val diagnostics: DiagnosticBag) {
 
                     expr.op == CastOp.AsQ -> castFallible(expr, from, to)
 
-                    from == SemaType.Char && isNumeric(to) -> {
+                    from == SemaType.Char && to.isNumeric -> {
                         castOpMatches(expr, from, to)
                         to
                     }
 
-                    !isNumeric(from) || !isNumeric(to) -> {
+                    !from.isNumeric || !to.isNumeric -> {
                         diagnostics.error(
                             Category.Type, expr.span,
                             "只能在数值类型之间转换(as/to/bitcast)；char 到数值代表其标量值",
@@ -2273,7 +2273,7 @@ class Check(private val diagnostics: DiagnosticBag) {
     }
 
     private fun sameNumeric(expr: BinaryExpr, l: SemaType, r: SemaType): SemaType {
-        if (!isNumeric(l) || l != r) {
+        if (!l.isNumeric || l != r) {
             diagnostics.error(Category.Type, expr.span, "运算两边必须是同一数值类型")
             return SemaType.Error
         }

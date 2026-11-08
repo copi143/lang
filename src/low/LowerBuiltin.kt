@@ -42,7 +42,7 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
             val neg = builder.temp(ty)
             builder.emit(LowBin(neg, LowBinOp.Sub, zeroValue(ty), x.value))
             val cond = builder.temp(LowI1)
-            builder.emit(LowCmp(cond, if (isUnsignedInt(t)) LowCmpPred.Ult else LowCmpPred.Slt, x.value, zeroValue(ty)))
+            builder.emit(LowCmp(cond, if (t.isUnsignedInt) LowCmpPred.Ult else LowCmpPred.Slt, x.value, zeroValue(ty)))
             val r = builder.temp(ty)
             builder.emit(LowSelect(r, cond, neg, x.value))
             return LV(r, false)
@@ -53,7 +53,7 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
             val b = lowerExpr(args[1])
             val t = args[0].type as SemaType.Bits
             val ty = ctx.lowTypeOf(t)
-            val predLt = if (isUnsignedInt(t)) LowCmpPred.Ult else LowCmpPred.Slt
+            val predLt = if (t.isUnsignedInt) LowCmpPred.Ult else LowCmpPred.Slt
             // 统一比较 a < b:min 取 a 侧,max 取 b 侧(相等时任取,结果一致)。
             val cond = builder.temp(LowI1)
             builder.emit(LowCmp(cond, predLt, a.value, b.value))
