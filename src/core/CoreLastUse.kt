@@ -230,7 +230,7 @@ class CoreLastUse(private val program: CoreProgram) {
     private fun moveCheck(e: CoreExpr) {
         if (loopDepth > 0) return
         val n = unwrapCoreName(e) ?: return
-        if (!isObjType(n.type)) return
+        if (!n.type.isObjType) return
         val id = useIds[n] ?: return
         if (id !in localIds) return
         if (id !in live) n.move = true

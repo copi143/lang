@@ -2,9 +2,8 @@ package lumos.core
 
 import lumos.ast.*
 import lumos.ast.core.*
-import lumos.sema.isObjSema
 import lumos.sema.isObjType
-import lumos.sema.resultPartsSema
+import lumos.sema.resultParts
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -49,14 +48,14 @@ class CoreUniq(private val program: CoreProgram) {
 
     // flat struct 是纯值，无 rc，不属于对象世界
     private fun isTrackable(ty: SemaType): Boolean =
-        isObjSema(ty) && (ty as? SemaType.Struct)?.name !in program.flat
+        ty.isObjType && (ty as? SemaType.Struct)?.name !in program.flat
 
     // 非 failable 收 var 对象参数的函数直接克隆；
     // failable 只有在「写之后不会失败」（无回滚压力）时才克隆唯一版本
     private fun needsUniqueVariant(coreFun: CoreFunction): Boolean {
         val hasVarObj = coreFun.params.any { it.kind == BindKind.Var && isTrackable(it.type) }
         if (!hasVarObj) return false
-        if (resultPartsSema(coreFun.retType) == null) return true
+        if (coreFun.retType.resultParts == null) return true
         return coreFun.failPlanViolation == false
     }
 
@@ -73,7 +72,7 @@ class CoreUniq(private val program: CoreProgram) {
     }
 
     private fun analyzeFun(coreFun: CoreFunction, varParamsUnique: Boolean) {
-        val failable = resultPartsSema(coreFun.retType) != null
+        val failable = coreFun.retType.resultParts != null
         scopes.clear()
         scopes.addLast(mutableMapOf())
         for (p in coreFun.params) {
@@ -159,7 +158,7 @@ class CoreUniq(private val program: CoreProgram) {
         when (stmt) {
             is CoreBindStmt -> {
                 val prov = expr(stmt.value)
-                if (isObjType(stmt.value.type)) {
+                if (stmt.value.type.isObjType) {
                     val mv = moved(stmt.value)
                     if (mv != null) {
                         // move：新绑定继承源的状态，源死亡
@@ -200,7 +199,7 @@ class CoreUniq(private val program: CoreProgram) {
             is CoreForStmt -> {
                 val prov = expr(stmt.start)
                 stmt.end?.let { expr(it) }
-                if (stmt.end == null && isObjType(stmt.start.type)) {
+                if (stmt.end == null && stmt.start.type.isObjType) {
                     val mv = moved(stmt.start)
                     if (mv != null) delete(mv.name)
                     else prov?.forEach(::markShared)
@@ -259,7 +258,7 @@ class CoreUniq(private val program: CoreProgram) {
         when (val t = stmt.target) {
             is CoreNameLValue -> {
                 val prov = expr(stmt.value)
-                if (isObjType(stmt.value.type)) {
+                if (stmt.value.type.isObjType) {
                     val mv = moved(stmt.value)
                     if (mv != null) {
                         setState(t.name, stateOf(mv.name) ?: State.Uniq)
@@ -273,7 +272,7 @@ class CoreUniq(private val program: CoreProgram) {
             is CoreFieldLValue -> {
                 writePoint(stmt, t)
                 val prov = expr(stmt.value)
-                if (isObjType(stmt.value.type)) {
+                if (stmt.value.type.isObjType) {
                     val mv = moved(stmt.value)
                     if (mv != null) delete(mv.name)
                     else prov?.forEach(::markShared)
@@ -335,12 +334,12 @@ class CoreUniq(private val program: CoreProgram) {
 
         is CorePayloadExpr -> {
             expr(e.value)
-            if (isObjType(e.type)) null else emptySet()
+            if (e.type.isObjType) null else emptySet()
         }
 
         is CoreNameExpr -> when {
             e.name in variantNames -> emptySet()
-            isObjType(e.type) -> setOf(e.name)
+            e.type.isObjType -> setOf(e.name)
             else -> emptySet()
         }
 
@@ -383,7 +382,7 @@ class CoreUniq(private val program: CoreProgram) {
         is CoreNewExpr -> {
             for ((_, v) in e.fields) {
                 val prov = expr(v)
-                if (isObjType(v.type)) {
+                if (v.type.isObjType) {
                     val mv = moved(v)
                     if (mv != null) delete(mv.name)
                     else prov?.forEach(::markShared)
@@ -442,7 +441,7 @@ class CoreUniq(private val program: CoreProgram) {
 
     private fun matchExpr(e: CoreMatchExpr): Set<String>? {
         expr(e.scrutinee)
-        val scrutObj = isObjType(e.scrutinee.type)
+        val scrutObj = e.scrutinee.type.isObjType
         var joined = snapshot()
         var prov: Set<String>? = emptySet()
         e.arms.forEachIndexed { i, arm ->
@@ -486,11 +485,11 @@ class CoreUniq(private val program: CoreProgram) {
         }
         val provs = args.map { expr(it) }
         // Result 可持有对象实参；即使返回值本身不是 Obj*，也会产生共享。
-        val retObj = fn.retType?.let { isObjSema(it) } == true || resultPartsSema(fn.retType) != null
-        val hasVarMutObjParam = fn.params.any { it.kind != BindKind.Val && isObjSema(it.type) }
+        val retObj = fn.retType?.isObjType == true || fn.retType.resultParts != null
+        val hasVarMutObjParam = fn.params.any { it.kind != BindKind.Val && it.type.isObjType }
         // 所有 var 对象实参都可证唯一 → 可调用被调方的唯一变体
         if (needsUniqueVariant(fn) && fn.params.withIndex().all { (i, p) ->
-                p.kind != BindKind.Var || !isObjSema(p.type) ||
+                p.kind != BindKind.Var || !p.type.isObjType ||
                         unwrapCoreName(
                             args.getOrNull(i) ?: return@all false
                         )?.let { stateOf(it.name) == State.Uniq } == true
@@ -501,7 +500,7 @@ class CoreUniq(private val program: CoreProgram) {
         val result = mutableSetOf<String>()
         var unknown = false
         fn.params.forEachIndexed { i, p ->
-            if (i >= args.size || !isObjSema(p.type)) return@forEachIndexed
+            if (i >= args.size || !p.type.isObjType) return@forEachIndexed
             when (p.kind) {
                 BindKind.Val -> {
                     val mv = moved(args[i])

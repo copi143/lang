@@ -174,7 +174,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                         decl.semaParams = params
                         functions[decl.name] = FunSymbol(
                             decl.name,
-                            SemaType.Fun(params, ret, decl.color, unwrapTypeAst(decl.returnType) is OrType),
+                            SemaType.Fun(params, ret, decl.color, decl.returnType.unwrapped is OrType),
                             decl.color,
                             decl.params.map { it.kind },
                         ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
@@ -204,7 +204,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                             if (v.name in variants) diagnostics.error(Category.Name, v.span, "重复的变体 ${v.name}")
                             val payload = v.payload?.let { resolveType(it) }
                             // 载荷域:≤64 位数值标量/bool/char,或对象(string/数组/struct/variant/闭包)。
-                            if (payload != null && payload !is SemaType.Error && !isArrayElemAllowed(payload)) {
+                            if (payload != null && payload !is SemaType.Error && !payload.isArrayElemAllowed) {
                                 diagnostics.error(
                                     Category.Unimplemented, v.span,
                                     "变体载荷只支持数值标量(≤64 位)/bool/char 或对象(string/数组/struct/variant/闭包)",
@@ -289,7 +289,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                         // 避免放过后以编译器内部错误(LowCheck)收场。
                         val scalarFieldOk = t == SemaType.Char || t == SemaType.Bool ||
                             (t is SemaType.Bits && t.width == 32 && t.arith != NumArith.Float)
-                        if (!scalarFieldOk && !isObjType(t) && t !is SemaType.Error &&
+                        if (!scalarFieldOk && !t.isObjType && t !is SemaType.Error &&
                             t !is SemaType.Or && t != SemaType.Name
                         ) {
                             diagnostics.error(
@@ -1117,8 +1117,8 @@ class Check(private val diagnostics: DiagnosticBag) {
         (e is IntLit && e.tag == null) || (e is FloatLit && e.tag == null)
 
     /** 把无后缀字面量重解释到目标类型(值域检查后回填 type);不适用则返回 null。 */
-    private fun adaptLiteral(e: StandardExpr, target: SemaType.Bits): SemaType? = when {
-        e is IntLit && e.tag == null && target.arith != NumArith.Float ->
+    private fun adaptLiteral(e: StandardExpr, target: SemaType.Bits): SemaType? = when (e) {
+        is IntLit if e.tag == null && target.arith != NumArith.Float ->
             if (fitsInt(e.value, target)) {
                 e.type = target
                 target
@@ -1127,7 +1127,7 @@ class Check(private val diagnostics: DiagnosticBag) {
                 SemaType.Error
             }
 
-        e is FloatLit && e.tag == null && target.arith == NumArith.Float -> {
+        is FloatLit if e.tag == null && target.arith == NumArith.Float -> {
             e.type = target
             target
         }
@@ -1328,14 +1328,15 @@ class Check(private val diagnostics: DiagnosticBag) {
             if (args.size != 1) diagnostics.error(Category.Type, expr.span, "print 期望 1 个参数")
             else {
                 val t = expr(args[0])
-                when {
-                    t is SemaType.Or -> diagnostics.error(Category.Result, args[0].span, "必须用 or 处理错误")
-                    t is SemaType.Bits && t.arith == NumArith.None ->
+                when (t) {
+                    is SemaType.Or -> diagnostics.error(Category.Result, args[0].span, "必须用 or 处理错误")
+                    is SemaType.Bits if t.arith == NumArith.None ->
                         diagnostics.error(Category.Type, args[0].span, "仅按位类型没有值语义,不能 print")
 
-                    t !is SemaType.Bits && t != SemaType.Str && t != SemaType.Char &&
-                    t != SemaType.Name && t != SemaType.Error && t != SemaType.Bool ->
-                        diagnostics.error(Category.Type, expr.args[0].span, "print 不支持该类型")
+                    // 允许域:数值(非 None)/string/char/name/bool;Error 是上游已报的透传。
+                    is SemaType.Bits, SemaType.Str, SemaType.Char, SemaType.Name, SemaType.Error, SemaType.Bool -> {}
+
+                    else -> diagnostics.error(Category.Type, expr.args[0].span, "print 不支持该类型")
                 }
             }
             return SemaType.Unit
@@ -1344,7 +1345,7 @@ class Check(private val diagnostics: DiagnosticBag) {
             if (args.size != 1) diagnostics.error(Category.Type, expr.span, "array 期望 1 个参数")
             else expect(args[0].span, SemaType.I32, expr(args[0]))
             // 期望类型是数组时按期望元素零值分配；无期望时默认 []i32（兼容既有代码）。
-            val elem = (expected as? SemaType.Array)?.elem?.takeIf(::isArrayElemAllowed) ?: SemaType.I32
+            val elem = (expected as? SemaType.Array)?.elem?.takeIf { it.isArrayElemAllowed } ?: SemaType.I32
             return SemaType.Array(elem)
         }
         if (name == "abs" || name == "min" || name == "max") {
@@ -1562,14 +1563,14 @@ class Check(private val diagnostics: DiagnosticBag) {
     /** 数组字面量:元素类型按 显式标注 > 上下文期望 > 首元素 推断;空数组必须可推断。 */
     private fun arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
         val annotated = expr.elemTypeName?.let { resolveType(NamedType(it, emptyList(), expr.span)) }
-        if (annotated != null && annotated !is SemaType.Error && !isArrayElemAllowed(annotated)) {
+        if (annotated != null && annotated !is SemaType.Error && !annotated.isArrayElemAllowed) {
             diagnostics.error(Category.Unimplemented, expr.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
             return SemaType.Error
         }
         val expectedElem = (expected as? SemaType.Array)?.elem
         val elem: SemaType? = when {
             annotated != null -> annotated
-            expectedElem != null && isArrayElemAllowed(expectedElem) -> expectedElem
+            expectedElem != null && expectedElem.isArrayElemAllowed -> expectedElem
             else -> null
         }
         if (elem == null && expr.elements.isEmpty()) {
@@ -1583,7 +1584,7 @@ class Check(private val diagnostics: DiagnosticBag) {
         val types = expr.elements.mapIndexed { i, e ->
             val t = if (i == 0 && elem == null) expr(e) else expr(e, expected = elem)
             if (i == 0 && elem == null) {
-                if (t !is SemaType.Error && !isArrayElemAllowed(t)) {
+                if (t !is SemaType.Error && !t.isArrayElemAllowed) {
                     diagnostics.error(Category.Unimplemented, e.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
                     SemaType.Error
                 } else t
@@ -1758,7 +1759,7 @@ class Check(private val diagnostics: DiagnosticBag) {
 
         is SliceType -> {
             val inner = resolveType(ast.inner)
-            if (inner !is SemaType.Error && !isArrayElemAllowed(inner)) {
+            if (inner !is SemaType.Error && !inner.isArrayElemAllowed) {
                 diagnostics.error(Category.Unimplemented, ast.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
                 SemaType.Error
             } else {

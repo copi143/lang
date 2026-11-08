@@ -23,7 +23,7 @@ class Layout(private val program: Program) {
         val nested = mutableSetOf<String>()
         for (s in structs) {
             for (f in s.fields) {
-                val n = (unwrapTypeAst(f.type) as? NamedType)?.name
+                val n = (f.type.unwrapped as? NamedType)?.name
                 if (n != null && n in names) nested += n
             }
         }
@@ -33,7 +33,7 @@ class Layout(private val program: Program) {
             if (decl !is FunDecl) continue
             for (p in decl.params) {
                 if (p.kind == BindKind.Mut) {
-                    val n = (unwrapTypeAst(p.type) as? NamedType)?.name
+                    val n = (p.type.unwrapped as? NamedType)?.name
                     if (n != null) mutTouched += n
                 }
             }
@@ -67,12 +67,12 @@ class Layout(private val program: Program) {
     }
 
     private fun isFlatVariantAst(ast: TypeAst?, flatVariants: Set<String>): Boolean {
-        val n = (unwrapTypeAst(ast) as? NamedType)?.name ?: return false
+        val n = (ast.unwrapped as? NamedType)?.name ?: return false
         return n in flatVariants
     }
 
     private fun isScalarAst(ast: TypeAst?): Boolean =
-        (unwrapTypeAst(ast) as? NamedType)?.name in scalarTypeNames
+        (ast.unwrapped as? NamedType)?.name in scalarTypeNames
 
     private fun walkBlock(block: Block, onBind: (BindStmt) -> Unit) {
         for (stmt in block.stmts) walkStmt(stmt, onBind)

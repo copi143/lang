@@ -4,8 +4,8 @@ import lumos.ast.BindKind
 import lumos.ast.MarkDecl
 import lumos.ast.SemaType
 import lumos.ast.core.*
-import lumos.sema.isObjSema
-import lumos.sema.resultPartsSema
+import lumos.sema.isObjType
+import lumos.sema.resultParts
 import java.util.*
 
 /**
@@ -34,9 +34,9 @@ class CoreFailOrder(private val program: CoreProgram) {
     fun analyze(): Map<CoreFunction, Boolean> {
         val plans = IdentityHashMap<CoreFunction, Boolean>()
         for (coreFun in program.functions) {
-            if (coreFun.retType?.let { resultPartsSema(it) } == null) continue
+            if (coreFun.retType.resultParts == null) continue
             varObjParams = coreFun.params
-                .filter { it.kind == BindKind.Var && isObjSema(it.type) && !isFlatSema(it.type) }
+                .filter { it.kind == BindKind.Var && it.type.isObjType && !isFlatSema(it.type) }
                 .map { it.name }.toSet()
             if (varObjParams.isEmpty()) continue
             val acc = Acc()
@@ -218,7 +218,7 @@ class CoreFailOrder(private val program: CoreProgram) {
         val fn = funDecls[name] ?: return
         // 把 var 对象参数传给其它函数的 var/mut 对象参数 = 对它的写
         fn.params.forEachIndexed { i, p ->
-            if (i >= args.size || p.kind == BindKind.Val || !isObjSema(p.type) || isFlatSema(p.type)) {
+            if (i >= args.size || p.kind == BindKind.Val || !p.type.isObjType || isFlatSema(p.type)) {
                 return@forEachIndexed
             }
             val a = unwrapCoreName(args[i])

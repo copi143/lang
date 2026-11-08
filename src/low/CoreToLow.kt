@@ -646,7 +646,7 @@ class CoreToLow {
             ?: error("CoreToLow: 期望浮点类型，实际 $type")
 
     /** 对象元素(string/struct/variant/闭包/嵌套数组)按 8 字节 Obj* 槽存储。 */
-    internal fun isObjElem(elem: SemaType): Boolean = isObjType(elem)
+    internal fun isObjElem(elem: SemaType): Boolean = elem.isObjType
 
     internal fun arrayElemBytes(elem: SemaType): Int = when (val ty = lowTypeOf(elem)) {
         is LowType.Int -> maxOf(1, ty.width / 8)

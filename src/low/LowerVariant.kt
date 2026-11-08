@@ -44,7 +44,7 @@ internal fun CoreToLow.FunctionLowering.lowerVariantConstruct(
             builder.emit(LowCast(w, pv, LowI32, kind))
             pv = w
         }
-        if (arg.owned && isObjType(argSema)) {
+        if (arg.owned && argSema.isObjType) {
             // owned 临时转移进槽(set_slot_obj retain 一份),归还多余的一份。
             return LV(boxedVariant(sym.variantTypeName, sym.tag, pv, argSema).also { release(pv, objPtr) }, true)
         }
@@ -132,7 +132,7 @@ internal fun CoreToLow.FunctionLowering.readMixedPayload(
     scrutType: SemaType.Variant,
     payloadType: SemaType,
 ): LV = when {
-    isObjType(payloadType) -> {
+    payloadType.isObjType -> {
         val loaded = builder.temp(objPtr)
         callRt(loaded, "rt_slot_obj", listOf(v.value, ctx.oneI32))
         callRt(null, "rt_retain", listOf(loaded))

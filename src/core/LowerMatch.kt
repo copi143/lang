@@ -2,6 +2,7 @@ package lumos.core
 
 import lumos.ast.*
 import lumos.ast.core.*
+import lumos.sema.isObjType
 import lumos.diag.Span
 
 /**
@@ -107,7 +108,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
                     val payloadTy = variantPayloads[pattern.name] ?: SemaType.I32
                     // 对象载荷:读取 retain 了一份,绑定接管(出域释放),借用会在
                     // 臂值逃逸时悬垂;标量载荷是拷贝,维持借用。
-                    val payloadOwned = lumos.sema.isObjType(payloadTy)
+                    val payloadOwned = payloadTy.isObjType
                     out += CoreBindStmt(
                         BindKind.Val,
                         inner.name,

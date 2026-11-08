@@ -310,7 +310,7 @@ internal fun CoreToLow.FunctionLowering.convertNumeric(
         toTy -> return v
 
         is LowType.Int if toTy is LowType.Int -> if (fromTy.width < toTy.width) {
-            if (from.isUnsignedInt) LowCastKind.ZExt else LowCastKind.SExt
+            LowCastKind.ext(from.signedness)
         } else {
             LowCastKind.Trunc
         }
@@ -647,7 +647,7 @@ internal fun CoreToLow.FunctionLowering.lowerCast(expr: CoreCastExpr): LV {
         to -> return inner
 
         is LowType.Int if to is LowType.Int -> if (from.width < to.width) {
-            if (expr.inner.type.isUnsignedInt) LowCastKind.ZExt else LowCastKind.SExt
+            LowCastKind.ext(expr.inner.type.signedness)
         } else {
             LowCastKind.Trunc
         }
@@ -737,7 +737,7 @@ internal fun CoreToLow.FunctionLowering.lowerFallibleCast(expr: CoreCastExpr): L
 
 /** 不可失败转换的指令选择(宽度与符号;与 lowerCast 的类型对规则一致)。 */
 internal fun plainCastKind(src: SemaType.Bits, dst: SemaType.Bits): LowCastKind = when {
-    src.width < dst.width -> if (src.arith == NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
+    src.width < dst.width -> LowCastKind.ext(src.signedness)
 
     src.width > dst.width -> LowCastKind.Trunc
     else -> LowCastKind.BitCast
@@ -787,7 +787,7 @@ internal fun CoreToLow.FunctionLowering.boxedVariant(
     val id = ctx.structIds[typeName] ?: error("CoreToLow: 未知 variant 类型 $typeName")
     // MIXED 形态:槽 0 tag、槽 1 载荷(8 字节槽;释放/克隆/深比较走 MIXED 机制)。
     if (typeName in ctx.variantMixed) {
-        val hasObj = payloadType != null && isObjType(payloadType)
+        val hasObj = payloadType != null && payloadType.isObjType
         val obj = builder.temp(objPtr)
         callRt(
             obj,

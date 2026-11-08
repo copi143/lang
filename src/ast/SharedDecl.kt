@@ -1,0 +1,104 @@
+// 声明(SharedDecl 族):跨层持有的声明形态;Check 解析结果经注入字段带给后端。
+package lumos.ast
+
+import lumos.ast.standard.Block
+import lumos.diag.Span
+
+sealed interface SharedDecl : SharedNode, Decl
+
+data class DefConstDecl(
+    override val name: String,
+    /** null 表示顶层 val 省略了类型,由初值推导。 */
+    val type: TypeAst?,
+    val value: Expr,
+    override val span: Span,
+    /** Check 回填的初值类型;Desugar 合成零参 def 函数时使用。 */
+    var semaType: SemaType? = null,
+) : SharedDecl
+
+/** 声明/lambda 修饰(注解)。名字用普通标识符承载,取值在 Check 校验。 */
+data class Modifier(val name: String, override val span: Span) : Node
+
+data class FunDecl(
+    val color: Color,
+    override val name: String,
+    val params: List<Param>,
+    val returnType: TypeAst?,
+    val body: Block,
+    override val span: Span,
+    /** 声明前的前缀修饰,如 `@inline`。 */
+    val annotations: List<Modifier> = emptyList(),
+    /** Check 解析的签名(去糖时注入 Core;mark 参数已滤)。 */
+    var semaReturnType: SemaType? = null,
+    var semaParams: List<SemaType>? = null,
+) : SharedDecl
+
+data class Param(
+    val kind: BindKind,
+    val name: String,
+    val type: TypeAst,
+    override val span: Span,
+) : Node
+
+data class StructDecl(
+    override val name: String,
+    val fields: List<FieldDecl>,
+    override val span: Span,
+) : SharedDecl
+
+data class FieldDecl(
+    val name: String,
+    val type: TypeAst,
+    override val span: Span,
+    /** Check 解析的字段类型(后端直接消费)。 */
+    var sema: SemaType? = null,
+) : Node
+
+data class VariantTypeDecl(
+    override val name: String,
+    val variants: List<VariantDecl>,
+    override val span: Span,
+) : SharedDecl
+
+data class VariantDecl(
+    val name: String,
+    val payload: TypeAst?,
+    override val span: Span,
+    /** Check 回填的载荷 SemaType(LowerMatch 的模式绑定用)。 */
+    var semaPayload: SemaType? = null,
+) : Node
+
+/**
+ * 数据表 enum 声明:静态关联数据表,行即 variant;见 docs/enum-table.md。
+ *
+ * 类型在 sema 层复用 `SemaType.Variant`(值空间与无载荷 variant 同构,行号即 tag),
+ * 列信息经 Check 的 `enumTables` 查询。
+ */
+data class EnumDecl(
+    override val name: String,
+    val columns: List<TableColumnDecl>,
+    val rows: List<TableRowDecl>,
+    override val span: Span,
+) : SharedDecl
+
+/** 数据列;`name` 主键列不入列,其拼写由文法强制为 `name: enum`。 */
+data class TableColumnDecl(
+    val name: String,
+    val type: TypeAst,
+    val repeatable: Boolean,
+    val index: Boolean,
+    override val span: Span,
+    /** Check 解析的列类型。 */
+    var sema: SemaType? = null,
+) : Node
+
+data class TableRowDecl(
+    val name: String,
+    val values: List<Expr>,
+    override val span: Span,
+) : Node
+
+data class MarkDecl(
+    override val name: String,
+    override val span: Span,
+) : Decl
