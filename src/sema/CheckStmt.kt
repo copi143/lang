@@ -1,0 +1,327 @@
+package lumos.sema
+
+import lumos.ast.*
+import lumos.ast.standard.*
+import lumos.diag.Category
+import lumos.diag.Span
+import java.util.*
+import kotlin.collections.*
+
+/**
+ * 语句层检查:语句分派([stmt])与各形态;赋值目标可写性与类型;
+ * lambda 退出的类型合并。类壳与相位驱动见 Check.kt。
+ */
+
+internal fun Check.enterLoop(span: Span, label: String?) {
+    if (label != null && label in loopLabels) {
+        diagnostics.error(Category.Syntax, span, "标签 $label 已在当前作用域内")
+    }
+    loopLabels.addLast(label)
+    loopDepth++
+}
+
+internal fun Check.exitLoop() {
+    loopLabels.removeLast()
+    loopDepth--
+}
+
+/** break / continue 的标签检查：无标签要求处于循环内，有标签要求能解析到外层循环。 */
+internal fun Check.checkJump(span: Span, keyword: String, label: String?) {
+    if (label == null) {
+        if (loopDepth == 0) diagnostics.error(Category.Syntax, span, "$keyword 只能用在循环里")
+        return
+    }
+    if (label !in loopLabels) {
+        diagnostics.error(Category.Syntax, span, "找不到可跳转的循环标签 $label（$keyword）")
+    }
+}
+
+internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: SemaType? = null) {
+    when (stmt) {
+        is BindStmt -> bindStmt(stmt)
+
+        is AssignStmt -> assign(stmt)
+        is IfStmt -> {
+            expect(stmt.cond.span, SemaType.Bool, expr(stmt.cond))
+            block(stmt.thenBlock)
+            stmt.elseBlock?.let { block(it) }
+        }
+
+        is WhileStmt -> {
+            expect(stmt.cond.span, SemaType.Bool, expr(stmt.cond))
+            enterLoop(stmt.span, stmt.label)
+            block(stmt.body)
+            exitLoop()
+        }
+
+        is ForStmt -> forStmt(stmt)
+
+        is ReturnStmt -> returnStmt(stmt)
+
+        is LeaveStmt -> leaveStmt(stmt)
+
+        is BreakStmt -> checkJump(stmt.span, "break", stmt.label)
+
+        is ContinueStmt -> checkJump(stmt.span, "continue", stmt.label)
+
+        is ExprStmt -> exprStmt(stmt, resultValue, expected)
+
+        is UnsupportedStmt -> diagnostics.error(Category.Unimplemented, stmt.span, stmt.reason)
+    }
+}
+
+/** 绑定语句:声明/推断类型、mut/别名/mark 约束,定义符号并登记未处理 Result。 */
+internal fun Check.bindStmt(stmt: BindStmt) {
+    if (stmt.kind == BindKind.Mut) noteActEffect(stmt.span, "fun 里不能使用 mut")
+    val declaredTy = stmt.type?.let { resolveType(it) }
+    val valueTy = expr(stmt.value, expected = declaredTy)
+    val ty = declaredTy ?: valueTy
+    if (stmt.kind == BindKind.Mut && ty is SemaType.Or) {
+        diagnostics.error(Category.Result, stmt.span, "Result 不支持 mut 别名")
+    }
+    expect(stmt.value.span, ty, valueTy)
+    requireMarkVal(stmt.kind, ty, stmt.span)
+    checkAlias(stmt.kind, stmt.value, stmt.span)
+    val symbol = LocalSymbol(stmt.name, ty, stmt.kind)
+    define(symbol, stmt.span)
+    if (ty is SemaType.Or) unusedResults[symbol] = stmt.span
+}
+
+/** for 语句:range 形态(start..end)元素为 i32;for-in 形态元素取自数组/string。 */
+internal fun Check.forStmt(stmt: ForStmt) {
+    val elemTy = if (stmt.end != null) {
+        expect(stmt.start.span, SemaType.I32, expr(stmt.start))
+        expect(stmt.end.span, SemaType.I32, expr(stmt.end))
+        SemaType.I32
+    } else {
+        val t = expr(stmt.start)
+        if (t !is SemaType.Array && t != SemaType.Str) {
+            diagnostics.error(Category.Type, stmt.start.span, "for-in 只支持数组或 string")
+        }
+        elemType(t)
+    }
+    push()
+    define(LocalSymbol(stmt.name, elemTy, BindKind.Var), stmt.span)
+    enterLoop(stmt.span, stmt.label)
+    block(stmt.body)
+    exitLoop()
+    pop()
+}
+
+/** return 语句:标签校验、值对齐返回类型,并把 lambda 上下文标记为有非局部返回。 */
+internal fun Check.returnStmt(stmt: ReturnStmt) {
+    if (stmt.label != null && stmt.label != currentFun?.name) {
+        diagnostics.error(
+            Category.Syntax, stmt.span,
+            "return@${stmt.label} 只能指向当前具名函数（跨具名函数暂不支持）",
+        )
+    }
+    val ty = stmt.value?.let { expr(it, expected = currentReturn) } ?: SemaType.Unit
+    expectReturn(stmt.span, ty)
+    lambdaCtxs.lastOrNull()?.let { ctx ->
+        ctx.hasReturn = true
+        ctx.expr.returnTarget = currentFun
+    }
+}
+
+/** leave 语句:定位目标 lambda 上下文,跨层退出时标记沿途帧,合并退出类型。 */
+internal fun Check.leaveStmt(stmt: LeaveStmt) {
+    val explicit = stmt.label?.let { name -> lambdaCtxs.lastOrNull { it.label == name } }
+    if (stmt.label != null && explicit == null) {
+        diagnostics.error(Category.Syntax, stmt.span, "找不到可跳转的 lambda 标签 ${stmt.label}（leave）")
+        stmt.value?.let { expr(it) }
+        return
+    }
+    val ctx = explicit ?: lambdaCtxs.lastOrNull()
+    if (ctx == null) {
+        diagnostics.error(Category.Syntax, stmt.span, "leave 只能用在 lambda 里")
+        stmt.value?.let { expr(it) }
+        return
+    }
+    if (ctx !== lambdaCtxs.last()) {
+        // 跨 lambda 退出：当前 lambda 到目标 lambda（不含目标）之间的 lambda
+        // 都会把控制流经目标帧带走，因此都不得逃逸（目标帧须存活）。
+        for (i in lambdaCtxs.size - 1 downTo 0) {
+            if (lambdaCtxs[i] === ctx) break
+            lambdaCtxs[i].expr.hasLambdaExit = true
+        }
+    }
+    val ty = stmt.value?.let { expr(it) } ?: SemaType.Unit
+    mergeLambdaExit(ctx, stmt.span, ty)
+}
+
+/**
+ * 表达式语句:Result 不能被丢弃;纯表达式作为语句、结果未被使用且无副作用时拒绝。
+ * resultValue 为 true 时是块的末尾表达式,结果会被使用,两检都豁免。
+ */
+internal fun Check.exprStmt(stmt: ExprStmt, resultValue: Boolean, expected: SemaType?) {
+    val ty = expr(stmt.expr, expected = expected)
+    if (ty is SemaType.Or && !resultValue) diagnostics.error(
+        Category.Result, stmt.span, "不能丢弃 Result，请使用 or 处理或保存结果"
+    )
+    if (!resultValue) {
+        when (stmt.expr) {
+            is CallExpr -> checkUnusedCall(stmt.expr)
+            is BinaryExpr -> diagnostics.error(
+                Category.Effect, stmt.expr.span, "表达式结果未被使用：无副作用的操作不能作为语句"
+            )
+
+            else -> Unit
+        }
+    }
+}
+
+/** 纯调用作为语句:仅当是 act 或带非 val 参数( inout 有副作用)时放行。 */
+internal fun Check.checkUnusedCall(call: CallExpr) {
+    val sym = when (val c = call.callee) {
+        is NameExpr -> lookup(c.name, c.span)
+        else -> null
+    }
+    when (sym) {
+        is FunSymbol -> {
+            if (sym.type.color != Color.Act && sym.paramKinds.all { it == BindKind.Val }) {
+                diagnostics.error(
+                    Category.Effect, call.span, "函数调用结果未被使用：无副作用的操作不能作为语句"
+                )
+            }
+        }
+
+        is BuiltinSymbol -> {
+            if (sym.type.color != Color.Act) {
+                diagnostics.error(
+                    Category.Effect, call.span, "函数调用结果未被使用：无副作用的操作不能作为语句"
+                )
+            }
+        }
+
+        else -> Unit
+    }
+}
+
+internal fun Check.assign(stmt: AssignStmt) {
+    when (val t = stmt.target) {
+        is NameLValue -> {
+            val sym = lookup(t.name, t.span) ?: return
+            t.symbol = sym
+            when (sym) {
+                is LocalSymbol -> if (sym.kind == BindKind.Val) {
+                    diagnostics.error(
+                        Category.Alias, t.span, "val 绑定不可重绑定"
+                    )
+                }
+
+                is ParamSymbol -> if (sym.kind == BindKind.Val) {
+                    diagnostics.error(
+                        Category.Alias, t.span, "val 参数不可重绑定"
+                    )
+                }
+
+                else -> diagnostics.error(Category.Alias, t.span, "不能赋值给 ${t.name}")
+            }
+            val valueTy = expr(stmt.value, expected = sym.type)
+            if (sym is LocalSymbol && sym.type is SemaType.Or) {
+                unusedResults.remove(sym)?.let { diagnostics.error(Category.Result, it, "不能覆盖未使用的 Result") }
+                unusedResults[sym] = stmt.span
+            }
+            expect(stmt.value.span, sym.type, valueTy)
+            val kind = when (sym) {
+                is LocalSymbol -> sym.kind
+                is ParamSymbol -> sym.kind
+                else -> BindKind.Val
+            }
+            checkAlias(kind, stmt.value, stmt.value.span)
+        }
+
+        is FieldLValue -> {
+            val recv = lvalueType(t.receiver) ?: return
+            val fieldTy = fieldType(recv, t.field, t.span) ?: return
+            if (!writable(t.receiver)) diagnostics.error(Category.Alias, t.span, "只读副本不能写字段")
+            expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
+            if (fieldTy is SemaType.Array || fieldTy is SemaType.Struct || fieldTy == SemaType.Str) {
+                val kind = if (writable(t.receiver)) BindKind.Var else BindKind.Val
+                checkAlias(kind, stmt.value, stmt.value.span)
+            }
+        }
+
+        is IndexLValue -> {
+            val recv = lvalueType(t.receiver) ?: return
+            when {
+                recv == SemaType.Str -> {
+                    expr(t.index)
+                    expr(stmt.value, expected = SemaType.Char)
+                    diagnostics.error(Category.Char, t.span, "string 不支持下标赋值；请用 bytes() 取副本修改")
+                    return
+                }
+
+                recv !is SemaType.Array -> {
+                    expr(t.index)
+                    diagnostics.error(Category.Type, t.span, "只能对数组下标赋值")
+                    return
+                }
+            }
+            if (!writable(t.receiver)) diagnostics.error(Category.Alias, t.span, "只读副本不能写下标")
+            expect(t.index.span, SemaType.I32, expr(t.index))
+            expect(stmt.value.span, elemType(recv), expr(stmt.value))
+        }
+
+        is DerefLValue -> diagnostics.error(Category.Unimplemented, t.span, "该左值第一版未实现")
+    }
+    fun root(lv: LValue): NameLValue? = when (lv) {
+        is NameLValue -> lv
+        is FieldLValue -> root(lv.receiver)
+        is IndexLValue -> root(lv.receiver)
+        else -> null
+    }
+    root(stmt.target)?.symbol?.let { symbol -> argumentAccess.forEach { it.writes.add(symbol) } }
+}
+
+internal fun Check.writable(lv: LValue): Boolean = when (lv) {
+    is NameLValue -> {
+        val sym = lookup(lv.name, lv.span)
+        lv.symbol = sym
+        when (sym) {
+            is LocalSymbol -> sym.kind != BindKind.Val
+            is ParamSymbol -> sym.kind != BindKind.Val
+            else -> false
+        }
+    }
+
+    is FieldLValue -> writable(lv.receiver)
+    is IndexLValue -> writable(lv.receiver)
+    else -> false
+}
+
+internal fun Check.lvalueType(lv: LValue): SemaType? = when (lv) {
+    is NameLValue -> {
+        val sym = lookup(lv.name, lv.span)
+        lv.symbol = sym
+        sym?.type
+    }
+
+    is FieldLValue -> lvalueType(lv.receiver)?.let { fieldType(it, lv.field, lv.span) }
+    is IndexLValue -> {
+        val recv = lvalueType(lv.receiver)
+        if (recv !is SemaType.Array && recv != SemaType.Str) {
+            diagnostics.error(Category.Type, lv.span, "只能对 []i32 或 string 取下标")
+            null
+        } else {
+            expr(lv.index)
+            elemType(recv)
+        }
+    }
+
+    else -> {
+        diagnostics.error(Category.Unimplemented, lv.span, "该左值第一版未实现")
+        null
+    }
+}
+
+internal fun Check.mergeLambdaExit(ctx: LambdaCtx, span: Span, ty: SemaType) {
+    if (ty == SemaType.Error) return
+    val old = ctx.retType
+    if (old == null || old == SemaType.Error) {
+        ctx.retType = ty
+    } else if (old != ty) {
+        diagnostics.error(Category.Type, span, "lambda 所有出口的类型必须一致：$old 与 $ty")
+    }
+}

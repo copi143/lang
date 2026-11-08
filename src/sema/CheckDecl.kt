@@ -1,0 +1,598 @@
+package lumos.sema
+
+import lumos.ast.*
+import lumos.ast.standard.*
+import lumos.diag.Category
+import lumos.diag.Span
+import java.util.*
+import kotlin.collections.*
+
+/**
+ * 声明层检查:注册([registerDecls] 重复名/变体载荷域)、顶层 val 类型推导、
+ * 声明体检查(struct 字段域/函数体/常量初值)、非局部退出安全、注解校验
+ * 与表 enum(列域/行唯一性)。类壳与相位驱动见 Check.kt。
+ */
+
+/** 声明注册:struct/fun/常量/mark/variant/enum 登记进符号表;重复名与
+ *  变体载荷域在此报错。省略类型的顶层 val 先按 Error 占位,类型推导
+ *  在 [inferConstTypes] 按声明序回填。 */
+internal fun Check.registerDecls(program: Program) {
+    for (decl in program.decls) {
+        diagnostics.pushFile(program.declFiles[decl])
+        try {
+            when (decl) {
+                is StructDecl -> {
+                    if (decl.name in structs || decl.name in marks) {
+                        diagnostics.error(Category.Name, decl.span, "重复的结构体 ${decl.name}")
+                    }
+                    structs[decl.name] = StructSymbol(decl.name, decl.fields).also {
+                        it.declSpan = decl.span; it.declFile = program.declFiles[decl]
+                    }
+                }
+
+                is FunDecl -> {
+                    if (decl.name in functions) {
+                        diagnostics.error(Category.Name, decl.span, "重复的函数 ${decl.name}")
+                    }
+                    val params = decl.params.map { resolveType(it.type) }
+                    val ret = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+                    decl.semaReturnType = ret
+                    decl.semaParams = params
+                    functions[decl.name] = FunSymbol(
+                        decl.name,
+                        SemaType.Fun(params, ret, decl.color, decl.returnType.unwrapped is OrType),
+                        decl.color,
+                        decl.params.map { it.kind },
+                    ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
+                }
+
+                is DefConstDecl -> {
+                    // 带类型:直接登记。省略类型(顶层 val):先占位,登记遍结束后
+                    // 按声明序推导回填——常量之间的引用必须先声明。
+                    val ty = decl.type?.let { resolveType(it) } ?: SemaType.Error
+                    constants[decl.name] = ConstSymbol(decl.name, ty, decl.value).also {
+                        it.declSpan = decl.span; it.declFile = program.declFiles[decl]
+                    }
+                }
+
+                is MarkDecl -> {
+                    if (decl.name in marks || decl.name in structs || decl.name in variantTypes) {
+                        diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
+                    }
+                    marks[decl.name] = MarkSymbol(decl.name)
+                }
+
+                is VariantTypeDecl -> {
+                    if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
+                        diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
+                    }
+                    val vs = decl.variants.mapIndexed { i, v ->
+                        if (v.name in variants) diagnostics.error(Category.Name, v.span, "重复的变体 ${v.name}")
+                        val payload = v.payload?.let { resolveType(it) }
+                        // 载荷域:≤64 位数值标量/bool/char,或对象(string/数组/struct/variant/闭包)。
+                        if (payload != null && payload !is SemaType.Error && !payload.isArrayElemAllowed) {
+                            diagnostics.error(
+                                Category.Unimplemented, v.span,
+                                "变体载荷只支持数值标量(≤64 位)/bool/char 或对象(string/数组/struct/variant/闭包)",
+                            )
+                        }
+                        if (payload is SemaType.Bits && payload.width > 64) {
+                            diagnostics.error(Category.Unimplemented, v.span, "变体载荷第一版不支持超过 64 位的宽度")
+                        }
+                        v.semaPayload = payload
+                        VariantSymbol(v.name, decl.name, i, payload).also {
+                            it.declSpan = v.span; it.declFile = program.declFiles[decl]; variants[v.name] = it
+                        }
+                    }
+                    variantTypes[decl.name] = VariantTypeSymbol(decl.name, vs).also {
+                        it.declSpan = decl.span; it.declFile = program.declFiles[decl]
+                    }
+                }
+
+                is EnumDecl -> {
+                    if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
+                        diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
+                    }
+                    checkEnumTable(decl)
+                }
+
+                is UseDecl -> diagnostics.error(Category.Syntax, decl.span, "use 未展开")
+                is UnsupportedDecl -> diagnostics.error(Category.Unimplemented, decl.span, decl.reason)
+            }
+        } finally {
+            diagnostics.popFile()
+        }
+    }
+}
+
+/** 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。 */
+internal fun Check.inferConstTypes(program: Program) {
+    // 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。
+    for (decl in program.decls.filterIsInstance<DefConstDecl>()) {
+        diagnostics.pushFile(program.declFiles[decl])
+        try {
+            if (decl.type == null) {
+                val savedColor = currentColor
+                currentColor = Color.Def
+                val inferred = expr(decl.value as? StandardExpr ?: continue)
+                currentColor = savedColor
+                decl.semaType = inferred
+                constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value).also {
+                    it.declSpan = decl.span; it.declFile = program.declFiles[decl]
+                }
+            } else {
+                decl.semaType = constants[decl.name]?.type
+            }
+        } finally {
+            diagnostics.popFile()
+        }
+    }
+}
+
+/** 声明体检查:struct 字段域校验、函数体、常量初值与标注一致性。 */
+internal fun Check.checkDecls(program: Program) {
+    for (decl in program.decls) {
+        diagnostics.pushFile(program.declFiles[decl])
+        try {
+            when (decl) {
+                is StructDecl -> decl.fields.forEach {
+                    val t = resolveType(it.type)
+                    it.sema = t
+                    if (t is SemaType.Or) {
+                        diagnostics.error(
+                            Category.Unimplemented,
+                            it.span,
+                            "Result 字段布局尚未实现；请先使用局部变量或参数保存 Result"
+                        )
+                    }
+                    if (t == SemaType.Name) {
+                        diagnostics.error(
+                            Category.Unimplemented, it.span, "name 字段布局尚未实现；请先使用局部变量或参数保存 name"
+                        )
+                    }
+                    // 标量字段域:record/MIXED 槽当前只支持 4 字节标量(i32/char/bool);
+                    // 其余宽度与浮点字段在下降层没有对应存储路径,在此点名拒绝,
+                    // 避免放过后以编译器内部错误(LowCheck)收场。
+                    val scalarFieldOk = t == SemaType.Char || t == SemaType.Bool ||
+                        (t is SemaType.Bits && t.width == 32 && t.arith != NumArith.Float)
+                    if (!scalarFieldOk && !t.isObjType && t !is SemaType.Error &&
+                        t !is SemaType.Or && t != SemaType.Name
+                    ) {
+                        diagnostics.error(
+                            Category.Unimplemented, it.span,
+                            "struct 标量字段当前仅支持 i32/char/bool（对象字段不受限）",
+                        )
+                    }
+                }
+
+                is FunDecl -> checkFun(decl)
+                is DefConstDecl -> {
+                    // lenient 装载下初值可能缺失/残缺:降级为诊断而非硬抛,
+                    // 不拖垮其余声明的检查。
+                    val v = decl.value as? StandardExpr
+                    if (v == null) {
+                        diagnostics.error(Category.Syntax, decl.span, "常量初值缺失（语法错误）")
+                    } else {
+                        val savedColor = currentColor
+                        currentColor = Color.Def
+                        val ty = expr(v)
+                        currentColor = savedColor
+                        decl.semaType = constants[decl.name]!!.type
+                        expect(decl.value.span, constants[decl.name]!!.type, ty)
+                    }
+                }
+
+                else -> Unit
+            }
+        } finally {
+            diagnostics.popFile()
+        }
+    }
+}
+
+// ----- 非局部 return/fail 的位置检查 -----
+//
+// return/fail 要跳出 lambda 帧，目标帧必须存活。实现上只接受两种位置：
+// 直接作为具名高阶函数实参，且该形参在函数体内只被同步调用（不存储、不返回、不逃逸）。
+// 其余位置一律拒绝，避免 lambda 被保存后跳到已失效的外层帧。
+
+private lateinit var funDeclsByName: Map<String, FunDecl>
+
+internal fun Check.validateNonLocalReturns(program: Program) {
+    funDeclsByName = program.decls.filterIsInstance<FunDecl>().associateBy { it.name }
+    for (decl in program.decls) {
+        diagnostics.pushFile(program.declFiles[decl])
+        try {
+            if (decl is FunDecl) validateBlock(decl.body, parentSafe = true)
+        } finally {
+            diagnostics.popFile()
+        }
+    }
+}
+
+internal fun Check.validateBlock(block: Block, parentSafe: Boolean) {
+    for (stmt in block.stmts) validateStmt(stmt, parentSafe)
+}
+
+internal fun Check.validateStmt(stmt: Stmt, parentSafe: Boolean) {
+    when (stmt) {
+        is BindStmt -> validateExpr(stmt.value, parentSafe, safePosition = false)
+        is AssignStmt -> {
+            validateLValue(stmt.target, parentSafe)
+            validateExpr(stmt.value, parentSafe, safePosition = false)
+        }
+
+        is IfStmt -> {
+            validateExpr(stmt.cond, parentSafe, safePosition = false)
+            validateBlock(stmt.thenBlock, parentSafe)
+            stmt.elseBlock?.let { validateBlock(it, parentSafe) }
+        }
+
+        is WhileStmt -> {
+            validateExpr(stmt.cond, parentSafe, safePosition = false)
+            validateBlock(stmt.body, parentSafe)
+        }
+
+        is ForStmt -> {
+            validateExpr(stmt.start, parentSafe, safePosition = false)
+            stmt.end?.let { validateExpr(it, parentSafe, safePosition = false) }
+            validateBlock(stmt.body, parentSafe)
+        }
+
+        is ReturnStmt -> stmt.value?.let { validateExpr(it, parentSafe, safePosition = false) }
+        is LeaveStmt -> stmt.value?.let { validateExpr(it, parentSafe, safePosition = false) }
+        is ExprStmt -> validateExpr(stmt.expr, parentSafe, safePosition = false)
+        is BreakStmt, is ContinueStmt, is UnsupportedStmt -> Unit
+    }
+}
+
+internal fun Check.validateLValue(lv: LValue, parentSafe: Boolean) {
+    when (lv) {
+        is NameLValue -> Unit
+        is FieldLValue -> validateLValue(lv.receiver, parentSafe)
+        is IndexLValue -> {
+            validateLValue(lv.receiver, parentSafe)
+            validateExpr(lv.index, parentSafe, safePosition = false)
+        }
+
+        is DerefLValue -> validateExpr(lv.expr, parentSafe, safePosition = false)
+    }
+}
+
+internal fun Check.validateExpr(expr: Expr, parentSafe: Boolean, safePosition: Boolean) {
+    when (expr) {
+        is LambdaExpr -> {
+            val safe = parentSafe && safePosition
+            // return/fail 飞向具名函数：整条祖先链都必须存活（parentSafe）。
+            if (expr.hasNonLocalExit && !safe) {
+                diagnostics.error(
+                    Category.Unimplemented,
+                    expr.span,
+                    "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数",
+                )
+            }
+            // leave@outer 只依赖目标 lambda 存活：只要本 lambda 被同步调用即可；
+            // 中间 lambda 也会被标记并在各自位置单独检查。
+            if (expr.hasLambdaExit && !safePosition) {
+                diagnostics.error(
+                    Category.Unimplemented,
+                    expr.span,
+                    "带跨 lambda leave 的 lambda 只能直接传给不会保存该回调的具名函数",
+                )
+            }
+            validateBlock(expr.body, safe)
+            expr.tailExpr?.let { validateExpr(it, safe, safePosition = false) }
+        }
+
+        is GroupExpr -> validateExpr(expr.inner, parentSafe, safePosition)
+        is WrapExpr -> validateExpr(expr.inner, parentSafe, safePosition = false)
+        is ResultExpr -> expr.args.forEach { validateExpr(it, parentSafe, safePosition = false) }
+        is UnaryMinus -> validateExpr(expr.inner, parentSafe, safePosition = false)
+        is BitNotExpr -> validateExpr(expr.inner, parentSafe, safePosition = false)
+        is CastExpr -> validateExpr(expr.inner, parentSafe, safePosition = false)
+        is BinaryExpr -> {
+            validateExpr(expr.left, parentSafe, safePosition = false)
+            validateExpr(expr.right, parentSafe, safePosition = false)
+        }
+
+        is FieldExpr -> validateExpr(expr.receiver, parentSafe, safePosition = false)
+        is IndexExpr -> {
+            validateExpr(expr.receiver, parentSafe, safePosition = false)
+            validateExpr(expr.index, parentSafe, safePosition = false)
+        }
+
+        is CallExpr -> validateCall(expr, parentSafe)
+        is NewExpr -> expr.fields.forEach { validateExpr(it.second, parentSafe, safePosition = false) }
+        is ArrayLit -> expr.elements.forEach { validateExpr(it, parentSafe, safePosition = false) }
+        is MatchExpr -> {
+            validateExpr(expr.scrutinee, parentSafe, safePosition = false)
+            expr.arms.forEach { validateExpr(it.result, parentSafe, safePosition = false) }
+        }
+
+        is CatchExpr -> {
+            validateExpr(expr.left, parentSafe, safePosition = false)
+            validateExpr(expr.right, parentSafe, safePosition = false)
+        }
+
+        is IfExpr -> {
+            validateExpr(expr.cond, parentSafe, safePosition = false)
+            validateBlock(expr.thenBlock, parentSafe)
+            expr.elseBlock?.let { validateBlock(it, parentSafe) }
+        }
+
+        is BlockExpr -> validateBlock(expr.block, parentSafe)
+        is FailExpr, is NameExpr, is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit, is UnsupportedExpr -> Unit
+    }
+}
+
+internal fun Check.validateCall(expr: CallExpr, parentSafe: Boolean) {
+    val callee = unwrapGroup(expr.callee)
+    val fn = when (callee) {
+        is NameExpr -> callee.symbol as? FunSymbol
+        else -> null
+    }
+    validateExpr(callee, parentSafe, safePosition = false)
+    val decl = fn?.let { funDeclsByName[it.name] }
+    expr.args.forEachIndexed { i, arg ->
+        val paramSafe = decl != null && !paramEscapes(decl, i, mutableSetOf())
+        validateExpr(arg, parentSafe, safePosition = paramSafe)
+    }
+}
+
+/** 该函数是否可能在返回后仍持有第 index 个形参（存储、返回、捕获或传给未知函数）。 */
+internal fun Check.paramEscapes(decl: FunDecl, index: Int, visiting: MutableSet<String>): Boolean {
+    val p = decl.params.getOrNull(index) ?: return true
+    if (p.kind != BindKind.Val) return true
+    if (!visiting.add(decl.name)) return true
+    val esc = EscapeScan(decl.params[index].name)
+    esc.scanBlock(decl.body)
+    visiting.remove(decl.name)
+    return esc.escaped
+}
+
+/** 形参逃逸扫描:定位参数名在嵌套 lambda/赋值中的逃逸。 */
+private class EscapeScan(private val paramName: String) {
+    var escaped = false
+    private var paramDepth = 0
+
+    private fun isParam(e: Expr): Boolean {
+        val n = (e as? StandardExpr)?.let(::unwrapGroup) ?: return false
+        return n is NameExpr && n.name == paramName && (n.symbol is ParamSymbol)
+    }
+
+    fun scanBlock(block: Block) {
+        block.stmts.forEach(::scanStmt)
+    }
+
+    private fun scanStmt(stmt: Stmt) {
+        if (escaped) return
+        when (stmt) {
+            is BindStmt -> if (containsParam(stmt.value)) escaped = true else scanExpr(stmt.value)
+            is AssignStmt -> {
+                if (containsParam(stmt.value)) escaped = true else scanExpr(stmt.value)
+                scanLValue(stmt.target)
+            }
+
+            is IfStmt -> {
+                scanExpr(stmt.cond)
+                scanBlock(stmt.thenBlock)
+                stmt.elseBlock?.let { scanBlock(it) }
+            }
+
+            is WhileStmt -> {
+                scanExpr(stmt.cond)
+                scanBlock(stmt.body)
+            }
+
+            is ForStmt -> {
+                scanExpr(stmt.start)
+                stmt.end?.let(::scanExpr)
+                scanBlock(stmt.body)
+            }
+
+            is ReturnStmt -> if (stmt.value != null && containsParam(stmt.value)) {
+                escaped = true
+            } else {
+                stmt.value?.let(::scanExpr)
+            }
+
+            is LeaveStmt -> if (stmt.value != null && containsParam(stmt.value)) {
+                escaped = true
+            } else {
+                stmt.value?.let(::scanExpr)
+            }
+
+            is ExprStmt -> scanExpr(stmt.expr)
+            is BreakStmt, is ContinueStmt, is UnsupportedStmt -> Unit
+        }
+    }
+
+    private fun scanLValue(lv: LValue) {
+        if (escaped) return
+        when (lv) {
+            is NameLValue -> Unit
+            is FieldLValue -> scanLValue(lv.receiver)
+            is IndexLValue -> {
+                scanLValue(lv.receiver)
+                scanExpr(lv.index)
+            }
+
+            is DerefLValue -> scanExpr(lv.expr)
+        }
+    }
+
+    private fun scanExpr(expr: Expr) {
+        if (escaped) return
+        when (expr) {
+            is CallExpr -> {
+                val callee = unwrapGroup(expr.callee)
+                if (isParam(callee)) {
+                    // 直接调用回调是安全用法。
+                } else {
+                    scanExpr(callee)
+                }
+                expr.args.forEach { arg ->
+                    if (isParam(arg)) escaped = true else scanExpr(arg)
+                }
+            }
+
+            is FieldExpr -> if (isParam(expr.receiver)) escaped = true else scanExpr(expr.receiver)
+            is IndexExpr -> {
+                if (isParam(expr.receiver)) escaped = true else scanExpr(expr.receiver)
+                scanExpr(expr.index)
+            }
+
+            is NewExpr -> expr.fields.forEach { (_, v) -> if (containsParam(v)) escaped = true else scanExpr(v) }
+            is ArrayLit -> expr.elements.forEach { if (containsParam(it)) escaped = true else scanExpr(it) }
+            is LambdaExpr -> if (containsParamBlock(expr.body) || expr.tailExpr?.let { containsParam(it) } == true) {
+                escaped = true
+            }
+
+            is GroupExpr -> scanExpr(expr.inner)
+            is WrapExpr -> scanExpr(expr.inner)
+            is ResultExpr -> expr.args.forEach { if (containsParam(it)) escaped = true else scanExpr(it) }
+            is UnaryMinus -> scanExpr(expr.inner)
+            is BitNotExpr -> scanExpr(expr.inner)
+            is CastExpr -> scanExpr(expr.inner)
+            is BinaryExpr -> {
+                if (containsParam(expr.left) || containsParam(expr.right)) escaped = true
+                scanExpr(expr.left)
+                scanExpr(expr.right)
+            }
+
+            is MatchExpr -> {
+                if (containsParam(expr.scrutinee)) escaped = true
+                scanExpr(expr.scrutinee)
+                expr.arms.forEach { scanExpr(it.result) }
+            }
+
+            is CatchExpr -> {
+                scanExpr(expr.left)
+                scanExpr(expr.right)
+            }
+
+            is IfExpr -> {
+                scanExpr(expr.cond)
+                scanBlock(expr.thenBlock)
+                expr.elseBlock?.let { scanBlock(it) }
+            }
+
+            is BlockExpr -> scanBlock(expr.block)
+            is FailExpr -> expr.value?.let { if (containsParam(it)) escaped = true else scanExpr(it) }
+            is NameExpr -> if (isParam(expr)) escaped = true
+            is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit, is UnsupportedExpr -> Unit
+        }
+    }
+
+    private fun containsParamBlock(block: Block): Boolean {
+        val old = escaped
+        escaped = false
+        val before = paramDepth
+        paramDepth++
+        scanBlock(block)
+        val found = escaped
+        paramDepth = before
+        escaped = old
+        return found
+    }
+
+    private fun containsParam(expr: Expr): Boolean {
+        val old = escaped
+        escaped = false
+        scanExpr(expr)
+        val found = escaped
+        escaped = old
+        return found
+    }
+}
+
+/** 校验声明 / lambda 的前缀修饰：未知报错，`inline` 记录策略但暂未实现，给出警告。 */
+internal fun Check.validateAnnotations(annotations: List<Modifier>) {
+    for (a in annotations) {
+        when (a.name) {
+            "inline" -> diagnostics.warning(
+                Category.Unimplemented, a.span,
+                "@inline 已记为强制内联策略；强制内联尚未实现，本次未内联",
+            )
+
+            else -> diagnostics.error(Category.Syntax, a.span, "未知的修饰 @${a.name}")
+        }
+    }
+}
+
+/** 表 enum 的合法列类型；name 类型随列访问一起实现。 */
+private val tableColumnTypes = setOf(
+    SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64,
+    SemaType.Bool, SemaType.Char, SemaType.Str,
+)
+
+/** 表 enum 声明检查；行注册为无载荷 VariantSymbol，tag 即行号，复用 flat variant 通道。 */
+internal fun Check.checkEnumTable(decl: EnumDecl) {
+    if (decl.columns.any { it.name == "name" }) {
+        diagnostics.error(Category.Name, decl.span, "name 列由 variant 名称保留")
+    }
+    val seenColumns = mutableSetOf<String>()
+    for (col in decl.columns) {
+        if (!seenColumns.add(col.name)) {
+            diagnostics.error(Category.Name, col.span, "重复的列 ${col.name}")
+        }
+        if (col.index && col.repeatable) {
+            diagnostics.error(Category.Name, col.span, "index 列必须唯一")
+        }
+        val colSema = resolveType(col.type)
+        col.sema = colSema
+        if (colSema !in tableColumnTypes) {
+            diagnostics.error(Category.Unimplemented, col.span, "列类型第一版只支持标量和 string")
+        }
+    }
+    decl.rows.forEachIndexed { i, row ->
+        if (row.name in variants) diagnostics.error(Category.Name, row.span, "重复的变体 ${row.name}")
+        variants[row.name] = VariantSymbol(row.name, decl.name, i, payload = null)
+        if (row.values.size != decl.columns.size) {
+            diagnostics.error(Category.Type, row.span, "行 ${row.name} 的列数与表头不一致")
+            return@forEachIndexed
+        }
+        decl.columns.indices.forEach { j -> checkColumnValue(row, decl.columns[j], row.values[j]) }
+    }
+    checkColumnUniqueness(decl)
+    enumTables[decl.name] = decl
+}
+
+internal fun Check.checkColumnValue(row: TableRowDecl, col: TableColumnDecl, value: Expr) {
+    val ty = resolveType(col.type)
+    val ok = when (value) {
+        is IntLit -> ty == SemaType.I32 || ty == SemaType.I64 || ty == SemaType.U8
+        is FloatLit -> ty == SemaType.F64
+        is BoolLit -> ty == SemaType.Bool
+        is CharLit -> ty == SemaType.Char
+        is StringLit -> ty == SemaType.Str
+        else -> false
+    }
+    if (!ok) {
+        diagnostics.error(Category.Type, value.span, "列 ${col.name} 的值必须是匹配类型的编译期字面量")
+    }
+}
+
+/** 默认唯一的列在行间查重；repeatable 列跳过。 */
+internal fun Check.checkColumnUniqueness(decl: EnumDecl) {
+    for ((j, col) in decl.columns.withIndex()) {
+        if (col.repeatable) continue
+        val seen = mutableMapOf<Any, Span>()
+        for (row in decl.rows) {
+            if (row.values.size != decl.columns.size) continue
+            val key = literalKey(row.values[j]) ?: continue
+            if (seen.put(key, row.span) != null) {
+                diagnostics.error(Category.Type, row.span, "列 ${col.name} 默认唯一：行 ${row.name} 与前面的行重复")
+            }
+        }
+    }
+}
+
+internal fun Check.literalKey(value: Expr): Any? = when (value) {
+    is IntLit -> value.value
+    is FloatLit -> value.value
+    is BoolLit -> value.value
+    is CharLit -> value.value
+    is StringLit -> value.value
+    else -> null
+}

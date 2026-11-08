@@ -1,0 +1,354 @@
+package lumos.sema
+
+import lumos.ast.*
+import lumos.ast.standard.*
+import lumos.diag.Category
+import java.util.*
+import kotlin.collections.*
+
+/**
+ * 调用检查:分派([call])与直接调用/函数值调用/变体构造/内建调用;
+ * 简单内建的签名表([simpleBuiltinSigs])。类壳与相位驱动见 Check.kt。
+ */
+
+internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaType? = null): SemaType {
+    val direct = unwrapGroup(expr.callee)
+    if (direct is NameExpr) {
+        val sym = lookup(direct.name, direct.span) ?: run {
+            expr.args.forEach { expr(it) }
+            return SemaType.Error
+        }
+        direct.symbol = sym
+        return when (sym) {
+            is BuiltinSymbol -> builtinCall(sym.name, expr, expr.args, expected)
+            is VariantSymbol -> variantCall(sym, expr, expr.args)
+            is FunSymbol -> directCall(sym.name, sym, expr, expr.args, allowImmediate)
+            is LocalSymbol, is ParamSymbol -> {
+                val ty = expr(direct)
+                if (ty is SemaType.Fun) functionValueCall(expr, ty, expr.args, allowImmediate)
+                else {
+                    diagnostics.error(Category.Name, expr.span, "${sym.name} 不是函数")
+                    expr.args.forEach { expr(it) }
+                    SemaType.Error
+                }
+            }
+
+            else -> {
+                diagnostics.error(Category.Name, expr.span, "${direct.name} 不是函数")
+                expr.args.forEach { expr(it) }
+                SemaType.Error
+            }
+        }
+    }
+    if (direct is FieldExpr) {
+        // 成员调用仍是 UFCS 语法糖；函数值字段留待成员/字段调用规则明确。
+        val sym = lookupQuiet(direct.field)
+        if (sym is FunSymbol) {
+            return directCall(sym.name, sym, expr, listOf(direct.receiver) + expr.args, allowImmediate)
+        }
+        if (sym is BuiltinSymbol) {
+            return builtinCall(sym.name, expr, listOf(direct.receiver) + expr.args, expected)
+        }
+        if (sym != null) {
+            diagnostics.error(Category.Name, expr.span, "${direct.field} 不是函数")
+            expr(direct.receiver)
+            expr.args.forEach { expr(it) }
+            return SemaType.Error
+        }
+        // f 不是全局名字：receiver.f(…) 的 f 可能是函数值字段（闭包），
+        // 按函数值调用；否则维持“未定义的名字”。
+        val calleeTy = expr(direct)
+        expr.args.forEach { expr(it) }
+        if (calleeTy is SemaType.Fun) {
+            return functionValueCall(expr, calleeTy, expr.args, allowImmediate)
+        }
+        if (calleeTy != SemaType.Error) {
+            diagnostics.error(Category.Name, expr.span, "${direct.field} 不是函数")
+        }
+        return SemaType.Error
+    }
+    val calleeTy = expr(expr.callee)
+    if (calleeTy is SemaType.Fun) return functionValueCall(expr, calleeTy, expr.args, allowImmediate)
+    diagnostics.error(Category.Syntax, expr.span, "只能调用函数、函数值或 receiver.f(…)")
+    expr.args.forEach { expr(it) }
+    return SemaType.Error
+}
+
+/**
+ * builtinCall 的检查签名:位置实参类型 + 返回类型 + 元数报错的角色提示。
+ * 只收录类型完全固定的内建;元素类型随实参流动的(concat/push/slice)、
+ * 期望驱动的(array)、同型数值约束的(abs/min/max)与域检查的(print/str/len)
+ * 在 builtinCall 内单独分支。名字解析/LSP 展示用的注册表在 [check] 开头,
+ * 两表按名字对齐。
+ */
+private val simpleBuiltinSigs: Map<String, Triple<List<SemaType>, SemaType, String>> = mapOf(
+    "codepoint" to Triple(listOf(SemaType.Char), SemaType.I32, ""),
+    "chr" to Triple(listOf(SemaType.I32), SemaType.Char, ""),
+    "is_ascii" to Triple(listOf(SemaType.Char), SemaType.Bool, ""),
+    "bytes" to Triple(listOf(SemaType.Str), SemaType.Array(SemaType.I32), ""),
+    "substr" to Triple(listOf(SemaType.Str, SemaType.I32, SemaType.I32), SemaType.Str, "（string, start, len）"),
+    "upper" to Triple(listOf(SemaType.Str), SemaType.Str, ""),
+    "lower" to Triple(listOf(SemaType.Str), SemaType.Str, ""),
+    "trim" to Triple(listOf(SemaType.Str), SemaType.Str, ""),
+    "starts_with" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, "（string, string）"),
+    "ends_with" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, "（string, string）"),
+    "find" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.I32, "（string, string）"),
+    "contains" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, "（string, string）"),
+    "parse" to Triple(listOf(SemaType.Str), SemaType.Or(SemaType.I32, SemaType.Variant("ParseErr")), ""),
+)
+
+internal fun Check.builtinCall(
+    name: String,
+    expr: CallExpr,
+    args: List<StandardExpr>,
+    expected: SemaType? = null
+): SemaType {
+    // 简单内建:元数 + 逐参期望类型全部表驱动。
+    simpleBuiltinSigs[name]?.let { (params, ret, hint) ->
+        if (args.size != params.size) {
+            diagnostics.error(Category.Type, expr.span, "$name 期望 ${params.size} 个参数$hint")
+            args.forEach { expr(it) }
+            return SemaType.Error
+        }
+        args.zip(params).forEach { (a, p) -> expect(a.span, p, expr(a, expected = p)) }
+        return ret
+    }
+    return when (name) {
+        "print" -> printCall(expr, args)
+        "array" -> arrayCall(expr, args, expected)
+        "abs", "min", "max" -> absMinMaxCall(name, expr, args, expected)
+        "concat", "push", "slice" -> arrayOpCall(name, expr, args)
+        "str" -> strCall(expr, args)
+        "len" -> lenCall(expr, args)
+        else -> {
+            args.forEach { expr(it) }
+            SemaType.Error
+        }
+    }
+}
+
+/** print 是 act:参数限数值(非仅按位)/string/char/name/bool。 */
+internal fun Check.printCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
+    noteActEffect(expr.span, "fun 不能调用 act（print）")
+    if (args.size != 1) diagnostics.error(Category.Type, expr.span, "print 期望 1 个参数")
+    else {
+        val t = expr(args[0])
+        when (t) {
+            is SemaType.Or -> diagnostics.error(Category.Result, args[0].span, "必须用 or 处理错误")
+            is SemaType.Bits if t.arith == NumArith.None ->
+                diagnostics.error(Category.Type, args[0].span, "仅按位类型没有值语义,不能 print")
+
+            // 允许域:数值(非 None)/string/char/name/bool;Error 是上游已报的透传。
+            is SemaType.Bits, SemaType.Str, SemaType.Char, SemaType.Name, SemaType.Error, SemaType.Bool -> {}
+
+            else -> diagnostics.error(Category.Type, expr.args[0].span, "print 不支持该类型")
+        }
+    }
+    return SemaType.Unit
+}
+
+/** array(n):期望类型是数组时按期望元素零值分配;无期望时默认 []i32。 */
+internal fun Check.arrayCall(expr: CallExpr, args: List<StandardExpr>, expected: SemaType?): SemaType {
+    if (args.size != 1) diagnostics.error(Category.Type, expr.span, "array 期望 1 个参数")
+    else expect(args[0].span, SemaType.I32, expr(args[0]))
+    val elem = (expected as? SemaType.Array)?.elem?.takeIf { it.isArrayElemAllowed } ?: SemaType.I32
+    return SemaType.Array(elem)
+}
+
+/** abs/min/max:全参数同一数值类型(期望透传给字面量适配)。 */
+internal fun Check.absMinMaxCall(name: String, expr: CallExpr, args: List<StandardExpr>, expected: SemaType?): SemaType {
+    if (args.size != if (name == "abs") 1 else 2) {
+        diagnostics.error(Category.Type, expr.span, "$name 期望 ${if (name == "abs") 1 else 2} 个参数")
+        args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    val ts = args.map { expr(it, expected = (expected as? SemaType.Bits)) }
+    val t0 = ts[0]
+    if (t0 !is SemaType.Bits || t0.arith == NumArith.None) {
+        diagnostics.error(Category.Type, args[0].span, "$name 只支持数值类型")
+        return SemaType.Error
+    }
+    if (ts.size == 2 && ts[1] != t0) {
+        diagnostics.error(Category.Type, args[1].span, "$name 两边必须是同一数值类型（$t0 与 ${ts[1]}）")
+    }
+    return t0
+}
+
+/** concat/push/slice 共用形态:首参数组,元素类型向结果与(如有)第二参传播。 */
+internal fun Check.arrayOpCall(name: String, expr: CallExpr, args: List<StandardExpr>): SemaType {
+    val want = if (name == "concat") 2 else if (name == "push") 2 else 3
+    if (args.size != want) {
+        diagnostics.error(Category.Type, expr.span, "$name 期望 $want 个参数")
+        args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    val l = expr(args[0])
+    if (l !is SemaType.Array) {
+        diagnostics.error(Category.Type, args[0].span, "$name 第一参数必须是数组")
+        return SemaType.Error
+    }
+    if (name == "concat") {
+        val r = expr(args[1])
+        if (r !is SemaType.Array || r.elem != l.elem) {
+            diagnostics.error(Category.Type, expr.span, "concat 两边必须是同一元素类型的数组")
+            return SemaType.Error
+        }
+    }
+    if (name == "push") expect(args[1].span, l.elem, expr(args[1], expected = l.elem))
+    if (name == "slice") {
+        expect(args[1].span, SemaType.I32, expr(args[1], expected = SemaType.I32))
+        expect(args[2].span, SemaType.I32, expr(args[2], expected = SemaType.I32))
+    }
+    return SemaType.Array(l.elem)
+}
+
+/** str:char/[]i32/name 到 string 的格式化。 */
+internal fun Check.strCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
+    if (args.size != 1) {
+        diagnostics.error(Category.Type, expr.span, "str 期望 1 个参数")
+    } else {
+        val t = expr(args[0])
+        if (t != SemaType.Char && t != SemaType.Array(SemaType.I32) && t != SemaType.Name && t != SemaType.Error) {
+            diagnostics.error(Category.Type, args[0].span, "str 只接受 char、[]i32 或 name")
+        }
+    }
+    return SemaType.Str
+}
+
+/** len:数组元素个数或 string 长度。 */
+internal fun Check.lenCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
+    if (args.size != 1) diagnostics.error(Category.Type, expr.span, "len 期望 1 个参数")
+    else {
+        val t = expr(args[0])
+        if (t !is SemaType.Array && t != SemaType.Str && t != SemaType.Error) {
+            diagnostics.error(Category.Type, args[0].span, "len 只支持数组或 string")
+        }
+    }
+    return SemaType.I32
+}
+
+internal fun Check.variantCall(sym: VariantSymbol, expr: CallExpr, args: List<StandardExpr>): SemaType {
+    if (expr.callee is FieldExpr) {
+        diagnostics.error(Category.Name, expr.span, "${sym.name} 不是函数")
+        return SemaType.Error
+    }
+    if (sym.payload == null) {
+        diagnostics.error(Category.Name, expr.span, "${sym.name} 没有载荷")
+        return SemaType.Error
+    }
+    if (args.size != 1) {
+        diagnostics.error(Category.Type, expr.span, "${sym.name} 需要 1 个参数")
+        return SemaType.Error
+    }
+    expect(args[0].span, sym.payload, expr(args[0], expected = sym.payload))
+    return SemaType.Variant(sym.variantTypeName)
+}
+
+internal fun Check.directCall(
+    name: String,
+    sym: FunSymbol,
+    expr: CallExpr,
+    args: List<StandardExpr>,
+    allowImmediate: Boolean,
+): SemaType {
+    val fn = sym.type
+    if (fn.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act（$name）")
+    if (currentColor == Color.Def && fn.color != Color.Def) {
+        diagnostics.error(Category.Effect, expr.span, "def 只能调用 def 函数（$name 是 ${labelOf(fn.color)}）")
+    }
+    if (fn.immediate && !allowImmediate) {
+        diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 wrap")
+    }
+    if (args.size != fn.params.size) {
+        diagnostics.error(Category.Type, expr.span, "$name 期望 ${fn.params.size} 个参数")
+    }
+    val kinds = sym.paramKinds
+    val mutNames = mutableSetOf<String>()
+    val cowNames = mutableSetOf<String>()
+    val previous = Access()
+    args.zip(fn.params.zip(kinds)).forEach { (arg, pk) ->
+        val (paramTy, paramKind) = pk
+        val access = Access()
+        argumentAccess.addLast(access)
+        expect(arg.span, paramTy, expr(arg, expected = paramTy))
+        argumentAccess.removeLast()
+        checkAlias(paramKind, arg, arg.span)
+        if (paramKind != BindKind.Val) {
+            var name = arg
+            while (name is GroupExpr) name = name.inner
+            if (name !is NameExpr) diagnostics.error(Category.Alias, arg.span, "var/mut 参数必须是变量名")
+            else {
+                val symbol = name.symbol
+                val writable = when (symbol) {
+                    is LocalSymbol -> symbol.kind != BindKind.Val
+                    is ParamSymbol -> symbol.kind != BindKind.Val
+                    else -> false
+                }
+                if (!writable) diagnostics.error(
+                    Category.Alias, arg.span, "var/mut 实参必须是可写绑定，不能传入 val 或常量"
+                )
+                if (symbol != null) {
+                    access.writes.add(symbol)
+                    argumentAccess.forEach { it.writes.add(symbol) }
+                }
+            }
+        }
+        if (access.reads.any { it in previous.writes } || access.writes.any { it in previous.reads || it in previous.writes }) {
+            diagnostics.error(
+                Category.Alias, arg.span, "调用实参存在重叠读写：同一绑定不能在多个实参中同时读写或写回"
+            )
+        }
+        previous.reads.addAll(access.reads)
+        previous.writes.addAll(access.writes)
+        val root = if (arg is GroupExpr) arg.inner else arg
+        if (root is NameExpr) {
+            when (paramKind) {
+                BindKind.Mut -> {
+                    if (root.name in cowNames) diagnostics.error(
+                        Category.Alias, arg.span, "mut 不能和 val/var 别名"
+                    )
+                    mutNames += root.name
+                }
+
+                BindKind.Val, BindKind.Var -> {
+                    if (root.name in mutNames) diagnostics.error(
+                        Category.Alias, arg.span, "mut 不能和 val/var 别名"
+                    )
+                    cowNames += root.name
+                }
+            }
+        }
+    }
+    return fn.ret
+}
+
+internal fun Check.functionValueCall(
+    expr: CallExpr, fn: SemaType.Fun, args: List<StandardExpr>, allowImmediate: Boolean
+): SemaType {
+    if (fn.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act（函数值）")
+    if (fn.immediate && !allowImmediate) {
+        diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 wrap")
+    }
+    if (args.size != fn.params.size) {
+        diagnostics.error(Category.Type, expr.span, "函数值期望 ${fn.params.size} 个参数")
+    }
+    args.zip(fn.params).forEach { (arg, paramTy) ->
+        expect(arg.span, paramTy, expr(arg, expected = paramTy))
+        checkAlias(BindKind.Val, arg, arg.span)
+    }
+    return fn.ret
+}
+
+/** 剥掉括号层(GroupExpr),得到承载实际操作的节点。 */
+internal fun unwrapGroup(expr: StandardExpr): StandardExpr = if (expr is GroupExpr) unwrapGroup(expr.inner) else expr
+
+/** 仅供 wrap 判断操作数是否真的是立即处理型调用。 */
+internal fun Check.immediateCall(expr: StandardExpr): Boolean {
+    val call = unwrapGroup(expr) as? CallExpr ?: return false
+    val fnTy = when (val callee = unwrapGroup(call.callee)) {
+        is NameExpr -> lookupQuiet(callee.name)?.type as? SemaType.Fun
+        is FieldExpr -> lookupQuiet(callee.field)?.type as? SemaType.Fun
+        else -> null
+    }
+    return fnTy?.immediate == true
+}

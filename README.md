@@ -41,7 +41,7 @@ build/install/lumos/bin/lumos examples/caesar.lm -o caesar
 | 包 | 职责 | 关键文件 |
 |---|---|---|
 | `lumos.parse` | 文法到前端 AST | `Parse.kt`, `AstBuilder.kt` |
-| `lumos.sema` | 类型检查、布局 | `Check.kt`, `Layout.kt` |
+| `lumos.sema` | 类型检查、布局 | `Check.kt`(壳/相位)+ `CheckDecl.kt` / `CheckStmt.kt` / `CheckExpr.kt` / `CheckCall.kt` / `CheckType.kt`, `Layout.kt` |
 | `lumos.ast` | IR 数据定义与跨层词汇 | `Shared.kt`/`TypeAst.kt`/`SemaType.kt`/`Symbol.kt`/`SharedDecl.kt`/`Pattern.kt` |
 | `lumos.ast.standard` | 前端 AST 节点 | `StandardAst.kt` |
 | `lumos.ast.core` | Core AST 节点(去糖后的核心) | `CoreAst.kt` |
