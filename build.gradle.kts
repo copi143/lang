@@ -47,6 +47,18 @@ tasks.named<Sync>("installDist") {
 tasks.named<AntlrTask>("generateGrammarSource") {
     outputDirectory = layout.buildDirectory.dir("generated/sources/antlr/lumos/parse").get().asFile
     arguments = listOf("-visitor", "-no-listener")
+    // 拆分文法的 tokenVocab:编辑器侧的 ANTLR 工具(vscode-antlr4 等)按默认
+    // 查找路径在文法目录解析 LumosLexer.tokens,而生成产物在 build 目录。
+    // 把 .tokens 复制一份回 src/antlr(gitignore;构建自身不消费这些副本,
+    // 首次构建后编辑器即不再报 error(114))。直接扫输出目录——outputs.files
+    // 在 doLast 时点的解析不可靠(冷构建实测为空)。
+    doLast {
+        val outDir = layout.buildDirectory.dir("generated/sources/antlr/lumos/parse").get().asFile
+        val grammarDir = rootProject.file("src/antlr")
+        outDir.listFiles { f -> f.isFile && f.name.endsWith(".tokens") }?.forEach { f ->
+            f.copyTo(File(grammarDir, f.name), overwrite = true)
+        }
+    }
 }
 
 sourceSets.main {

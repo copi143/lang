@@ -4,5 +4,6 @@ build/
 *.iml
 out/
 .antlr/
+src/antlr/*.tokens
 .kotlin/
 .tmp/
