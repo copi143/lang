@@ -217,24 +217,7 @@ class CoreEval(private val program: CoreProgram) {
                 CVal.U
             }
 
-            is CoreAssignStmt -> {
-                val target = stmt.target
-                if (target is CoreNameLValue) {
-                    val v = evalExpr(stmt.value)
-                    var set = false
-                    for (scope in scopeStack.asReversed()) {
-                        if (target.name in scope) {
-                            scope[target.name] = v
-                            set = true
-                            break
-                        }
-                    }
-                    if (!set) throw abort(stmt.span, "def 求值赋值目标 ${target.name} 不可见")
-                } else {
-                    throw abort(stmt.span, "def 求值只支持对简单名字赋值")
-                }
-                CVal.U
-            }
+            is CoreAssignStmt -> execAssign(stmt)
 
             is CoreExprStmt -> evalExpr(stmt.expr)
 
@@ -245,25 +228,7 @@ class CoreEval(private val program: CoreProgram) {
 
             is CoreScopeStmt -> execBlock(stmt.block)
 
-            is CoreWhileStmt -> {
-                if (stmt.label != null) throw abort(stmt.span, "def 求值暂不支持带标签循环")
-                var rounds = 0
-                while (true) {
-                    val c = evalExpr(stmt.cond) as? CVal.B
-                        ?: throw abort(stmt.span, "def 求值：循环条件不是 bool")
-                    if (!c.v) break
-                    try {
-                        for (st in stmt.body.stmts) execStmt(st)
-                    } catch (_: ContinueSignal) {
-                        // 落到 step 后继续
-                    } catch (_: BreakSignal) {
-                        break
-                    }
-                    stmt.step?.let { for (st in it.stmts) execStmt(st) }
-                    if (++rounds > 100_000) throw abort(stmt.span, "def 求值循环超过 100000 轮上限")
-                }
-                CVal.U
-            }
+            is CoreWhileStmt -> execWhile(stmt)
 
             is CoreBreakStmt -> {
                 if (stmt.label != null) throw abort(stmt.span, "def 求值暂不支持带标签 break")
@@ -275,21 +240,7 @@ class CoreEval(private val program: CoreProgram) {
                 throw ContinueSignal()
             }
 
-            is CoreMultiBranch -> {
-                var result: CVal = CVal.U
-                var taken = false
-                for (branch in stmt.branches) {
-                    val c = evalExpr(branch.cond) as? CVal.B
-                        ?: throw abort(branch.span, "def 求值：if 条件不是 bool")
-                    if (c.v) {
-                        result = execBlock(branch.block)
-                        taken = true
-                        break
-                    }
-                }
-                if (!taken) stmt.elseBlock?.let { result = execBlock(it) }
-                result
-            }
+            is CoreMultiBranch -> execMulti(stmt)
 
             else -> throw abort(stmt.span, "def 求值暂支持语句：绑定/赋值/表达式/return/if（得到 ${stmt::class.simpleName}）")
         }
@@ -301,16 +252,7 @@ class CoreEval(private val program: CoreProgram) {
             is CoreCharLit -> CVal.C(e.value)
             is CoreZeroExpr -> CVal.I(0, bitsOf(e.type, e.span))
 
-            is CoreNameExpr -> when {
-                e.symbol is ConstSymbol -> {
-                    val fn = defFns["def.const.${e.name}"]
-                        ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
-                    invoke(fn, emptyList(), e.span)
-                }
-
-                else -> lookup(e.name)
-                    ?: throw abort(e.span, "def 求值引用了非常量名字 ${e.name}")
-            }
+            is CoreNameExpr -> evalName(e)
 
             is CoreUnaryMinus -> when (val v = evalExpr(e.inner)) {
                 is CVal.I -> CVal.I(wrap(-v.v, v.bits, e.span), v.bits)
@@ -337,37 +279,7 @@ class CoreEval(private val program: CoreProgram) {
                 (e.type as? SemaType.Array)?.elem ?: SemaType.I32,
             )
 
-            is CoreIndexExpr -> {
-                val recv = evalExpr(e.receiver)
-                val idx = evalExpr(e.index) as? CVal.I
-                    ?: throw abort(e.span, "def 求值：下标不是整数")
-                when (recv) {
-                    is CVal.A -> {
-                        val i = idx.v.toInt()
-                        if (i < 0 || i >= recv.elems.size) throw abort(e.span, "def 求值：下标越界 $i")
-                        recv.elems[i]
-                    }
-
-                    is CVal.S -> {
-                        // 码点序下标(与运行时 rt_str_at 一致;Kotlin 的 [] 是 UTF-16 单位,
-                        // 非码点字符上两者结果不同)。
-                        val i = idx.v.toInt()
-                        if (i < 0) throw abort(e.span, "def 求值：下标越界 $i")
-                        var pos = 0
-                        var idx2 = 0
-                        var hit: Int? = null
-                        while (pos < recv.v.length) {
-                            val cp = recv.v.codePointAt(pos)
-                            if (idx2 == i) { hit = cp; break }
-                            pos += Character.charCount(cp)
-                            idx2++
-                        }
-                        hit?.let { return CVal.C(it) } ?: throw abort(e.span, "def 求值：下标越界 $i")
-                    }
-
-                    else -> throw abort(e.span, "def 求值：下标接收者不是数组或字符串")
-                }
-            }
+            is CoreIndexExpr -> evalIndex(e)
 
             is CoreMatchExpr -> {
                 val v = evalExpr(e.scrutinee)
@@ -388,6 +300,108 @@ class CoreEval(private val program: CoreProgram) {
             }
 
             else -> throw abort(e.span, "def 求值暂不支持表达式 ${e::class.simpleName}")
+        }
+
+        /** 名字求值:ConstSymbol 走其合成 def 函数,其余查词法作用域。 */
+        private fun evalName(e: CoreNameExpr): CVal = when {
+            e.symbol is ConstSymbol -> {
+                val fn = defFns["def.const.${e.name}"]
+                    ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
+                invoke(fn, emptyList(), e.span)
+            }
+
+            else -> lookup(e.name)
+                ?: throw abort(e.span, "def 求值引用了非常量名字 ${e.name}")
+        }
+
+        /** 下标求值:数组按元素序;string 按码点序(与运行时 rt_str_at 一致)。 */
+        private fun evalIndex(e: CoreIndexExpr): CVal {
+            val recv = evalExpr(e.receiver)
+            val idx = evalExpr(e.index) as? CVal.I
+                ?: throw abort(e.span, "def 求值：下标不是整数")
+            return when (recv) {
+                is CVal.A -> {
+                    val i = idx.v.toInt()
+                    if (i < 0 || i >= recv.elems.size) throw abort(e.span, "def 求值：下标越界 $i")
+                    recv.elems[i]
+                }
+
+                is CVal.S -> {
+                    // 码点序下标(与运行时 rt_str_at 一致;Kotlin 的 [] 是 UTF-16 单位,
+                    // 非码点字符上两者结果不同)。
+                    val i = idx.v.toInt()
+                    if (i < 0) throw abort(e.span, "def 求值：下标越界 $i")
+                    var pos = 0
+                    var idx2 = 0
+                    while (pos < recv.v.length) {
+                        val cp = recv.v.codePointAt(pos)
+                        if (idx2 == i) return CVal.C(cp)
+                        pos += Character.charCount(cp)
+                        idx2++
+                    }
+                    throw abort(e.span, "def 求值：下标越界 $i")
+                }
+
+                else -> throw abort(e.span, "def 求值：下标接收者不是数组或字符串")
+            }
+        }
+
+        /** 赋值:仅简单名字,沿词法作用域栈逆序定位。 */
+        private fun execAssign(stmt: CoreAssignStmt): CVal {
+            val target = stmt.target
+            if (target is CoreNameLValue) {
+                val v = evalExpr(stmt.value)
+                var set = false
+                for (scope in scopeStack.asReversed()) {
+                    if (target.name in scope) {
+                        scope[target.name] = v
+                        set = true
+                        break
+                    }
+                }
+                if (!set) throw abort(stmt.span, "def 求值赋值目标 ${target.name} 不可见")
+            } else {
+                throw abort(stmt.span, "def 求值只支持对简单名字赋值")
+            }
+            return CVal.U
+        }
+
+        /** 循环:continue 落到 step,break 出局;100000 轮上限防失控。 */
+        private fun execWhile(stmt: CoreWhileStmt): CVal {
+            if (stmt.label != null) throw abort(stmt.span, "def 求值暂不支持带标签循环")
+            var rounds = 0
+            while (true) {
+                val c = evalExpr(stmt.cond) as? CVal.B
+                    ?: throw abort(stmt.span, "def 求值：循环条件不是 bool")
+                if (!c.v) break
+                try {
+                    for (st in stmt.body.stmts) execStmt(st)
+                } catch (_: ContinueSignal) {
+                    // 落到 step 后继续
+                } catch (_: BreakSignal) {
+                    break
+                }
+                stmt.step?.let { for (st in it.stmts) execStmt(st) }
+                if (++rounds > 100_000) throw abort(stmt.span, "def 求值循环超过 100000 轮上限")
+            }
+            return CVal.U
+        }
+
+        /** 多分支:顺序取首个命中臂,否则 else 块。 */
+        private fun execMulti(stmt: CoreMultiBranch): CVal {
+            var result: CVal = CVal.U
+            var taken = false
+            for (branch in stmt.branches) {
+                val c = evalExpr(branch.cond) as? CVal.B
+                    ?: throw abort(branch.span, "def 求值：if 条件不是 bool")
+                if (c.v) {
+                    result = execBlock(branch.block)
+                    taken = true
+                    break
+                }
+            }
+            if (!taken) stmt.elseBlock?.let { result = execBlock(it) }
+            return result
         }
 
         /** def 域的 match:通配与整数字面量模式;变体/Result 模式报暂不支持。 */

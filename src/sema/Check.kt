@@ -710,21 +710,7 @@ class Check(private val diagnostics: DiagnosticBag) {
 
     private fun stmt(stmt: Stmt, resultValue: Boolean = false, expected: SemaType? = null) {
         when (stmt) {
-            is BindStmt -> {
-                if (stmt.kind == BindKind.Mut) noteActEffect(stmt.span, "fun 里不能使用 mut")
-                val declaredTy = stmt.type?.let { resolveType(it) }
-                val valueTy = expr(stmt.value, expected = declaredTy)
-                val ty = declaredTy ?: valueTy
-                if (stmt.kind == BindKind.Mut && ty is SemaType.Or) {
-                    diagnostics.error(Category.Result, stmt.span, "Result 不支持 mut 别名")
-                }
-                expect(stmt.value.span, ty, valueTy)
-                requireMarkVal(stmt.kind, ty, stmt.span)
-                checkAlias(stmt.kind, stmt.value, stmt.span)
-                val symbol = LocalSymbol(stmt.name, ty, stmt.kind)
-                define(symbol, stmt.span)
-                if (ty is SemaType.Or) unusedResults[symbol] = stmt.span
-            }
+            is BindStmt -> bindStmt(stmt)
 
             is AssignStmt -> assign(stmt)
             is IfStmt -> {
@@ -740,126 +726,147 @@ class Check(private val diagnostics: DiagnosticBag) {
                 exitLoop()
             }
 
-            is ForStmt -> {
-                if (stmt.end != null) {
-                    expect(stmt.start.span, SemaType.I32, expr(stmt.start))
-                    expect(stmt.end.span, SemaType.I32, expr(stmt.end))
-                } else {
-                    val t = expr(stmt.start)
-                    if (t !is SemaType.Array && t != SemaType.Str) {
-                        diagnostics.error(Category.Type, stmt.start.span, "for-in 只支持数组或 string")
-                    }
-                    push()
-                    define(LocalSymbol(stmt.name, elemType(t), BindKind.Var), stmt.span)
-                    enterLoop(stmt.span, stmt.label)
-                    block(stmt.body)
-                    exitLoop()
-                    pop()
-                    return
-                }
-                push()
-                define(LocalSymbol(stmt.name, SemaType.I32, BindKind.Var), stmt.span)
-                enterLoop(stmt.span, stmt.label)
-                block(stmt.body)
-                exitLoop()
-                pop()
-            }
+            is ForStmt -> forStmt(stmt)
 
-            is ReturnStmt -> {
-                if (stmt.label != null && stmt.label != currentFun?.name) {
-                    diagnostics.error(
-                        Category.Syntax, stmt.span,
-                        "return@${stmt.label} 只能指向当前具名函数（跨具名函数暂不支持）",
-                    )
-                }
-                val ty = stmt.value?.let { expr(it, expected = currentReturn) } ?: SemaType.Unit
-                expectReturn(stmt.span, ty)
-                lambdaCtxs.lastOrNull()?.let { ctx ->
-                    ctx.hasReturn = true
-                    ctx.expr.returnTarget = currentFun
-                }
-            }
+            is ReturnStmt -> returnStmt(stmt)
 
-            is LeaveStmt -> {
-                val explicit = stmt.label?.let { name -> lambdaCtxs.lastOrNull { it.label == name } }
-                if (stmt.label != null && explicit == null) {
-                    diagnostics.error(Category.Syntax, stmt.span, "找不到可跳转的 lambda 标签 ${stmt.label}（leave）")
-                    stmt.value?.let { expr(it) }
-                    return
-                }
-                val ctx = explicit ?: lambdaCtxs.lastOrNull()
-                if (ctx == null) {
-                    diagnostics.error(Category.Syntax, stmt.span, "leave 只能用在 lambda 里")
-                    stmt.value?.let { expr(it) }
-                    return
-                }
-                if (ctx !== lambdaCtxs.last()) {
-                    // 跨 lambda 退出：当前 lambda 到目标 lambda（不含目标）之间的 lambda
-                    // 都会把控制流经目标帧带走，因此都不得逃逸（目标帧须存活）。
-                    for (i in lambdaCtxs.size - 1 downTo 0) {
-                        if (lambdaCtxs[i] === ctx) break
-                        lambdaCtxs[i].expr.hasLambdaExit = true
-                    }
-                }
-                val ty = stmt.value?.let { expr(it) } ?: SemaType.Unit
-                mergeLambdaExit(ctx, stmt.span, ty)
-            }
+            is LeaveStmt -> leaveStmt(stmt)
 
             is BreakStmt -> checkJump(stmt.span, "break", stmt.label)
 
             is ContinueStmt -> checkJump(stmt.span, "continue", stmt.label)
 
-            is ExprStmt -> {
-                val ty = expr(stmt.expr, expected = expected)
-                if (ty is SemaType.Or && !resultValue) diagnostics.error(
-                    Category.Result, stmt.span, "不能丢弃 Result，请使用 or 处理或保存结果"
+            is ExprStmt -> exprStmt(stmt, resultValue, expected)
+
+            is UnsupportedStmt -> diagnostics.error(Category.Unimplemented, stmt.span, stmt.reason)
+        }
+    }
+
+    /** 绑定语句:声明/推断类型、mut/别名/mark 约束,定义符号并登记未处理 Result。 */
+    private fun bindStmt(stmt: BindStmt) {
+        if (stmt.kind == BindKind.Mut) noteActEffect(stmt.span, "fun 里不能使用 mut")
+        val declaredTy = stmt.type?.let { resolveType(it) }
+        val valueTy = expr(stmt.value, expected = declaredTy)
+        val ty = declaredTy ?: valueTy
+        if (stmt.kind == BindKind.Mut && ty is SemaType.Or) {
+            diagnostics.error(Category.Result, stmt.span, "Result 不支持 mut 别名")
+        }
+        expect(stmt.value.span, ty, valueTy)
+        requireMarkVal(stmt.kind, ty, stmt.span)
+        checkAlias(stmt.kind, stmt.value, stmt.span)
+        val symbol = LocalSymbol(stmt.name, ty, stmt.kind)
+        define(symbol, stmt.span)
+        if (ty is SemaType.Or) unusedResults[symbol] = stmt.span
+    }
+
+    /** for 语句:range 形态(start..end)元素为 i32;for-in 形态元素取自数组/string。 */
+    private fun forStmt(stmt: ForStmt) {
+        val elemTy = if (stmt.end != null) {
+            expect(stmt.start.span, SemaType.I32, expr(stmt.start))
+            expect(stmt.end.span, SemaType.I32, expr(stmt.end))
+            SemaType.I32
+        } else {
+            val t = expr(stmt.start)
+            if (t !is SemaType.Array && t != SemaType.Str) {
+                diagnostics.error(Category.Type, stmt.start.span, "for-in 只支持数组或 string")
+            }
+            elemType(t)
+        }
+        push()
+        define(LocalSymbol(stmt.name, elemTy, BindKind.Var), stmt.span)
+        enterLoop(stmt.span, stmt.label)
+        block(stmt.body)
+        exitLoop()
+        pop()
+    }
+
+    /** return 语句:标签校验、值对齐返回类型,并把 lambda 上下文标记为有非局部返回。 */
+    private fun returnStmt(stmt: ReturnStmt) {
+        if (stmt.label != null && stmt.label != currentFun?.name) {
+            diagnostics.error(
+                Category.Syntax, stmt.span,
+                "return@${stmt.label} 只能指向当前具名函数（跨具名函数暂不支持）",
+            )
+        }
+        val ty = stmt.value?.let { expr(it, expected = currentReturn) } ?: SemaType.Unit
+        expectReturn(stmt.span, ty)
+        lambdaCtxs.lastOrNull()?.let { ctx ->
+            ctx.hasReturn = true
+            ctx.expr.returnTarget = currentFun
+        }
+    }
+
+    /** leave 语句:定位目标 lambda 上下文,跨层退出时标记沿途帧,合并退出类型。 */
+    private fun leaveStmt(stmt: LeaveStmt) {
+        val explicit = stmt.label?.let { name -> lambdaCtxs.lastOrNull { it.label == name } }
+        if (stmt.label != null && explicit == null) {
+            diagnostics.error(Category.Syntax, stmt.span, "找不到可跳转的 lambda 标签 ${stmt.label}（leave）")
+            stmt.value?.let { expr(it) }
+            return
+        }
+        val ctx = explicit ?: lambdaCtxs.lastOrNull()
+        if (ctx == null) {
+            diagnostics.error(Category.Syntax, stmt.span, "leave 只能用在 lambda 里")
+            stmt.value?.let { expr(it) }
+            return
+        }
+        if (ctx !== lambdaCtxs.last()) {
+            // 跨 lambda 退出：当前 lambda 到目标 lambda（不含目标）之间的 lambda
+            // 都会把控制流经目标帧带走，因此都不得逃逸（目标帧须存活）。
+            for (i in lambdaCtxs.size - 1 downTo 0) {
+                if (lambdaCtxs[i] === ctx) break
+                lambdaCtxs[i].expr.hasLambdaExit = true
+            }
+        }
+        val ty = stmt.value?.let { expr(it) } ?: SemaType.Unit
+        mergeLambdaExit(ctx, stmt.span, ty)
+    }
+
+    /**
+     * 表达式语句:Result 不能被丢弃;纯表达式作为语句、结果未被使用且无副作用时拒绝。
+     * resultValue 为 true 时是块的末尾表达式,结果会被使用,两检都豁免。
+     */
+    private fun exprStmt(stmt: ExprStmt, resultValue: Boolean, expected: SemaType?) {
+        val ty = expr(stmt.expr, expected = expected)
+        if (ty is SemaType.Or && !resultValue) diagnostics.error(
+            Category.Result, stmt.span, "不能丢弃 Result，请使用 or 处理或保存结果"
+        )
+        if (!resultValue) {
+            when (stmt.expr) {
+                is CallExpr -> checkUnusedCall(stmt.expr)
+                is BinaryExpr -> diagnostics.error(
+                    Category.Effect, stmt.expr.span, "表达式结果未被使用：无副作用的操作不能作为语句"
                 )
-                // 纯表达式作为语句，若结果未被使用且无副作用，应拒绝。
-                // resultValue 为 true 时，表达式作为块的末尾表达式，其结果会被使用。
-                if (!resultValue) {
-                    when (stmt.expr) {
-                        is CallExpr -> {
-                            val sym = when (val c = stmt.expr.callee) {
-                                is NameExpr -> lookup(c.name, c.span)
-                                else -> null
-                            }
-                            when (sym) {
-                                is FunSymbol -> {
-                                    if (sym.type.color != Color.Act && sym.paramKinds.all { it == BindKind.Val }) {
-                                        diagnostics.error(
-                                            Category.Effect,
-                                            stmt.expr.span,
-                                            "函数调用结果未被使用：无副作用的操作不能作为语句"
-                                        )
-                                    }
-                                }
 
-                                is BuiltinSymbol -> {
-                                    if (sym.type.color != Color.Act) {
-                                        diagnostics.error(
-                                            Category.Effect,
-                                            stmt.expr.span,
-                                            "函数调用结果未被使用：无副作用的操作不能作为语句"
-                                        )
-                                    }
-                                }
+                else -> Unit
+            }
+        }
+    }
 
-                                else -> Unit
-                            }
-                        }
-
-                        is BinaryExpr -> {
-                            diagnostics.error(
-                                Category.Effect, stmt.expr.span, "表达式结果未被使用：无副作用的操作不能作为语句"
-                            )
-                        }
-
-                        else -> Unit
-                    }
+    /** 纯调用作为语句:仅当是 act 或带非 val 参数( inout 有副作用)时放行。 */
+    private fun checkUnusedCall(call: CallExpr) {
+        val sym = when (val c = call.callee) {
+            is NameExpr -> lookup(c.name, c.span)
+            else -> null
+        }
+        when (sym) {
+            is FunSymbol -> {
+                if (sym.type.color != Color.Act && sym.paramKinds.all { it == BindKind.Val }) {
+                    diagnostics.error(
+                        Category.Effect, call.span, "函数调用结果未被使用：无副作用的操作不能作为语句"
+                    )
                 }
             }
 
-            is UnsupportedStmt -> diagnostics.error(Category.Unimplemented, stmt.span, stmt.reason)
+            is BuiltinSymbol -> {
+                if (sym.type.color != Color.Act) {
+                    diagnostics.error(
+                        Category.Effect, call.span, "函数调用结果未被使用：无副作用的操作不能作为语句"
+                    )
+                }
+            }
+
+            else -> Unit
         }
     }
 
@@ -988,111 +995,21 @@ class Check(private val diagnostics: DiagnosticBag) {
             is FloatLit -> floatLitType(expr, expected)
             is StringLit -> SemaType.Str
             is CharLit -> SemaType.Char
-            is NameExpr -> {
-                val found = lookupScoped(expr.name, expr.span)
-                val s = found?.first
-                if (s != null) unusedResults.remove(s)
-                if (s is LocalSymbol || s is ParamSymbol) argumentAccess.forEach { it.reads.add(s) }
-                expr.symbol = s
-                if (found != null) noteCapture(s!!, found.second, expr.span)
-                if (s is VariantSymbol && s.payload != null) {
-                    diagnostics.error(Category.Type, expr.span, "${s.name} 需要参数")
-                }
-                when (s) {
-                    is FunSymbol -> {
-                        if (s.paramKinds.any { it != BindKind.Val }) {
-                            diagnostics.error(Category.Unimplemented, expr.span, "带 var/mut 参数的函数不能作为函数值")
-                            SemaType.Error
-                        } else if (s.type.params.any { it is SemaType.Mark } || s.type.ret is SemaType.Mark) {
-                            diagnostics.error(Category.Unimplemented, expr.span, "带 mark 的函数不能作为函数值")
-                            SemaType.Error
-                        } else s.type
-                    }
-
-                    is BuiltinSymbol -> {
-                        diagnostics.error(Category.Unimplemented, expr.span, "内建函数值尚未实现")
-                        SemaType.Error
-                    }
-
-                    else -> s?.type ?: SemaType.Error
-                }
-            }
+            is NameExpr -> nameExpr(expr)
 
             is GroupExpr -> expr(expr.inner, allowImmediate, expected)
             is ResultExpr -> resultExpr(expr, expected)
-            is WrapExpr -> {
-                val innerTy = expr(expr.inner, allowImmediate = true)
-                if (!immediateCall(expr.inner)) {
-                    diagnostics.error(
-                        Category.Result, expr.span, "wrap 只能用于返回 T or E 的调用，不能重复封装普通 Result"
-                    )
-                    SemaType.Error
-                } else innerTy
-            }
+            is WrapExpr -> wrapExpr(expr)
 
-            is UnaryMinus -> {
-                // 期望透传给内侧无后缀字面量(or -1 的 -1 适配 ok 类型);
-                // 无符期望下取负仍由能力检查拒绝。
-                val t = expr(expr.inner, expected = expected?.takeIf { e -> e is SemaType.Bits })
-                // 取负要求算术能力(浮点/有符号整数;无符号取负无值语义)。
-                val ok = t is SemaType.Bits && (t.arith == NumArith.Float || t.arith == NumArith.Signed)
-                if (!ok) {
-                    diagnostics.error(Category.Type, expr.span, "该类型不能取负")
-                    SemaType.Error
-                } else t
-            }
+            is UnaryMinus -> unaryMinus(expr, expected)
 
-            is BitNotExpr -> {
-                val t = expr(expr.inner)
-                // 按位非要求 bitwise 能力(整数开、浮点关)。
-                val ok = t is SemaType.Bits && t.bitwise
-                if (!ok) {
-                    diagnostics.error(Category.Type, expr.span, "该类型不支持按位运算")
-                    SemaType.Error
-                } else t
-            }
+            is BitNotExpr -> bitNot(expr)
 
-            is CastExpr -> {
-                val from = expr(expr.inner)
-                val to = resolveType(expr.target)
-                when {
-                    to == SemaType.Char -> {
-                        diagnostics.error(Category.Char, expr.span, "构造 char 请用 chr()，标量值合法性由运行时检查")
-                        SemaType.Error
-                    }
-
-                    expr.op == CastOp.AsQ -> castFallible(expr, from, to)
-
-                    from == SemaType.Char && to.isNumeric -> {
-                        castOpMatches(expr, from, to)
-                        to
-                    }
-
-                    !from.isNumeric || !to.isNumeric -> {
-                        diagnostics.error(
-                            Category.Type, expr.span,
-                            "只能在数值类型之间转换(as/to/bitcast)；char 到数值代表其标量值",
-                        )
-                        SemaType.Error
-                    }
-
-                    else -> {
-                        castOpMatches(expr, from, to)
-                        to
-                    }
-                }
-            }
+            is CastExpr -> castExpr(expr)
 
             is BinaryExpr -> binary(expr)
             is FieldExpr -> fieldType(expr(expr.receiver), expr.field, expr.span) ?: SemaType.Error
-            is IndexExpr -> {
-                val recv = expr(expr.receiver)
-                expect(expr.index.span, SemaType.I32, expr(expr.index))
-                if (recv !is SemaType.Array && recv != SemaType.Str) {
-                    diagnostics.error(Category.Type, expr.span, "只能对数组或 string 取下标")
-                    SemaType.Error
-                } else elemType(recv)
-            }
+            is IndexExpr -> indexExpr(expr)
 
             is CallExpr -> call(expr, allowImmediate, expected)
             is NewExpr -> newExpr(expr)
@@ -1110,6 +1027,112 @@ class Check(private val diagnostics: DiagnosticBag) {
         }
         expr.type = ty
         return ty
+    }
+
+    /**
+     * 名字引用:作用域查找、未用 Result 回记、lambda 捕获注记;函数名作值
+     * 仅限全 val 参数且不带 mark 的 fun(其余尚不支持,Builtin 一律拒绝)。
+     */
+    private fun nameExpr(expr: NameExpr): SemaType {
+        val found = lookupScoped(expr.name, expr.span)
+        val s = found?.first
+        if (s != null) unusedResults.remove(s)
+        if (s is LocalSymbol || s is ParamSymbol) argumentAccess.forEach { it.reads.add(s) }
+        expr.symbol = s
+        if (found != null) noteCapture(s!!, found.second, expr.span)
+        if (s is VariantSymbol && s.payload != null) {
+            diagnostics.error(Category.Type, expr.span, "${s.name} 需要参数")
+        }
+        return when (s) {
+            is FunSymbol -> {
+                if (s.paramKinds.any { it != BindKind.Val }) {
+                    diagnostics.error(Category.Unimplemented, expr.span, "带 var/mut 参数的函数不能作为函数值")
+                    SemaType.Error
+                } else if (s.type.params.any { it is SemaType.Mark } || s.type.ret is SemaType.Mark) {
+                    diagnostics.error(Category.Unimplemented, expr.span, "带 mark 的函数不能作为函数值")
+                    SemaType.Error
+                } else s.type
+            }
+
+            is BuiltinSymbol -> {
+                diagnostics.error(Category.Unimplemented, expr.span, "内建函数值尚未实现")
+                SemaType.Error
+            }
+
+            else -> s?.type ?: SemaType.Error
+        }
+    }
+
+    /** wrap 只能包直接返回 T or E 的调用,防重复封装。 */
+    private fun wrapExpr(expr: WrapExpr): SemaType {
+        val innerTy = expr(expr.inner, allowImmediate = true)
+        return if (!immediateCall(expr.inner)) {
+            diagnostics.error(
+                Category.Result, expr.span, "wrap 只能用于返回 T or E 的调用，不能重复封装普通 Result"
+            )
+            SemaType.Error
+        } else innerTy
+    }
+
+    private fun unaryMinus(expr: UnaryMinus, expected: SemaType?): SemaType {
+        // 期望透传给内侧无后缀字面量(or -1 的 -1 适配 ok 类型);
+        // 无符期望下取负仍由能力检查拒绝。
+        val t = expr(expr.inner, expected = expected?.takeIf { e -> e is SemaType.Bits })
+        // 取负要求算术能力(浮点/有符号整数;无符号取负无值语义)。
+        return if (t !is SemaType.Bits || (t.arith != NumArith.Float && t.arith != NumArith.Signed)) {
+            diagnostics.error(Category.Type, expr.span, "该类型不能取负")
+            SemaType.Error
+        } else t
+    }
+
+    private fun bitNot(expr: BitNotExpr): SemaType {
+        val t = expr(expr.inner)
+        // 按位非要求 bitwise 能力(整数开、浮点关)。
+        return if (t !is SemaType.Bits || !t.bitwise) {
+            diagnostics.error(Category.Type, expr.span, "该类型不支持按位运算")
+            SemaType.Error
+        } else t
+    }
+
+    /** 转换规则全集:char 目标拒绝(走 chr());as? 可失败;char 源按标量值;其余要求数值域。 */
+    private fun castExpr(expr: CastExpr): SemaType {
+        val from = expr(expr.inner)
+        val to = resolveType(expr.target)
+        return when {
+            to == SemaType.Char -> {
+                diagnostics.error(Category.Char, expr.span, "构造 char 请用 chr()，标量值合法性由运行时检查")
+                SemaType.Error
+            }
+
+            expr.op == CastOp.AsQ -> castFallible(expr, from, to)
+
+            from == SemaType.Char && to.isNumeric -> {
+                castOpMatches(expr, from, to)
+                to
+            }
+
+            !from.isNumeric || !to.isNumeric -> {
+                diagnostics.error(
+                    Category.Type, expr.span,
+                    "只能在数值类型之间转换(as/to/bitcast)；char 到数值代表其标量值",
+                )
+                SemaType.Error
+            }
+
+            else -> {
+                castOpMatches(expr, from, to)
+                to
+            }
+        }
+    }
+
+    private fun indexExpr(expr: IndexExpr): SemaType {
+        val recv = expr(expr.receiver)
+        expect(expr.index.span, SemaType.I32, expr(expr.index))
+        return if (recv !is SemaType.Array && recv != SemaType.Str) {
+            diagnostics.error(Category.Type, expr.span, "只能对数组或 string 取下标")
+            SemaType.Error
+        } else elemType(recv)
     }
 
     /** 无后缀数值字面量(协同判定用)。 */
@@ -1323,98 +1346,118 @@ class Check(private val diagnostics: DiagnosticBag) {
             args.zip(params).forEach { (a, p) -> expect(a.span, p, expr(a, expected = p)) }
             return ret
         }
-        if (name == "print") {
-            noteActEffect(expr.span, "fun 不能调用 act（print）")
-            if (args.size != 1) diagnostics.error(Category.Type, expr.span, "print 期望 1 个参数")
-            else {
-                val t = expr(args[0])
-                when (t) {
-                    is SemaType.Or -> diagnostics.error(Category.Result, args[0].span, "必须用 or 处理错误")
-                    is SemaType.Bits if t.arith == NumArith.None ->
-                        diagnostics.error(Category.Type, args[0].span, "仅按位类型没有值语义,不能 print")
-
-                    // 允许域:数值(非 None)/string/char/name/bool;Error 是上游已报的透传。
-                    is SemaType.Bits, SemaType.Str, SemaType.Char, SemaType.Name, SemaType.Error, SemaType.Bool -> {}
-
-                    else -> diagnostics.error(Category.Type, expr.args[0].span, "print 不支持该类型")
-                }
-            }
-            return SemaType.Unit
-        }
-        if (name == "array") {
-            if (args.size != 1) diagnostics.error(Category.Type, expr.span, "array 期望 1 个参数")
-            else expect(args[0].span, SemaType.I32, expr(args[0]))
-            // 期望类型是数组时按期望元素零值分配；无期望时默认 []i32（兼容既有代码）。
-            val elem = (expected as? SemaType.Array)?.elem?.takeIf { it.isArrayElemAllowed } ?: SemaType.I32
-            return SemaType.Array(elem)
-        }
-        if (name == "abs" || name == "min" || name == "max") {
-            if (args.size != if (name == "abs") 1 else 2) {
-                diagnostics.error(Category.Type, expr.span, "$name 期望 ${if (name == "abs") 1 else 2} 个参数")
+        return when (name) {
+            "print" -> printCall(expr, args)
+            "array" -> arrayCall(expr, args, expected)
+            "abs", "min", "max" -> absMinMaxCall(name, expr, args, expected)
+            "concat", "push", "slice" -> arrayOpCall(name, expr, args)
+            "str" -> strCall(expr, args)
+            "len" -> lenCall(expr, args)
+            else -> {
                 args.forEach { expr(it) }
+                SemaType.Error
+            }
+        }
+    }
+
+    /** print 是 act:参数限数值(非仅按位)/string/char/name/bool。 */
+    private fun printCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
+        noteActEffect(expr.span, "fun 不能调用 act（print）")
+        if (args.size != 1) diagnostics.error(Category.Type, expr.span, "print 期望 1 个参数")
+        else {
+            val t = expr(args[0])
+            when (t) {
+                is SemaType.Or -> diagnostics.error(Category.Result, args[0].span, "必须用 or 处理错误")
+                is SemaType.Bits if t.arith == NumArith.None ->
+                    diagnostics.error(Category.Type, args[0].span, "仅按位类型没有值语义,不能 print")
+
+                // 允许域:数值(非 None)/string/char/name/bool;Error 是上游已报的透传。
+                is SemaType.Bits, SemaType.Str, SemaType.Char, SemaType.Name, SemaType.Error, SemaType.Bool -> {}
+
+                else -> diagnostics.error(Category.Type, expr.args[0].span, "print 不支持该类型")
+            }
+        }
+        return SemaType.Unit
+    }
+
+    /** array(n):期望类型是数组时按期望元素零值分配;无期望时默认 []i32。 */
+    private fun arrayCall(expr: CallExpr, args: List<StandardExpr>, expected: SemaType?): SemaType {
+        if (args.size != 1) diagnostics.error(Category.Type, expr.span, "array 期望 1 个参数")
+        else expect(args[0].span, SemaType.I32, expr(args[0]))
+        val elem = (expected as? SemaType.Array)?.elem?.takeIf { it.isArrayElemAllowed } ?: SemaType.I32
+        return SemaType.Array(elem)
+    }
+
+    /** abs/min/max:全参数同一数值类型(期望透传给字面量适配)。 */
+    private fun absMinMaxCall(name: String, expr: CallExpr, args: List<StandardExpr>, expected: SemaType?): SemaType {
+        if (args.size != if (name == "abs") 1 else 2) {
+            diagnostics.error(Category.Type, expr.span, "$name 期望 ${if (name == "abs") 1 else 2} 个参数")
+            args.forEach { expr(it) }
+            return SemaType.Error
+        }
+        val ts = args.map { expr(it, expected = (expected as? SemaType.Bits)) }
+        val t0 = ts[0]
+        if (t0 !is SemaType.Bits || t0.arith == NumArith.None) {
+            diagnostics.error(Category.Type, args[0].span, "$name 只支持数值类型")
+            return SemaType.Error
+        }
+        if (ts.size == 2 && ts[1] != t0) {
+            diagnostics.error(Category.Type, args[1].span, "$name 两边必须是同一数值类型（$t0 与 ${ts[1]}）")
+        }
+        return t0
+    }
+
+    /** concat/push/slice 共用形态:首参数组,元素类型向结果与(如有)第二参传播。 */
+    private fun arrayOpCall(name: String, expr: CallExpr, args: List<StandardExpr>): SemaType {
+        val want = if (name == "concat") 2 else if (name == "push") 2 else 3
+        if (args.size != want) {
+            diagnostics.error(Category.Type, expr.span, "$name 期望 $want 个参数")
+            args.forEach { expr(it) }
+            return SemaType.Error
+        }
+        val l = expr(args[0])
+        if (l !is SemaType.Array) {
+            diagnostics.error(Category.Type, args[0].span, "$name 第一参数必须是数组")
+            return SemaType.Error
+        }
+        if (name == "concat") {
+            val r = expr(args[1])
+            if (r !is SemaType.Array || r.elem != l.elem) {
+                diagnostics.error(Category.Type, expr.span, "concat 两边必须是同一元素类型的数组")
                 return SemaType.Error
             }
-            val ts = args.map { expr(it, expected = (expected as? SemaType.Bits)) }
-            val t0 = ts[0]
-            if (t0 !is SemaType.Bits || t0.arith == NumArith.None) {
-                diagnostics.error(Category.Type, args[0].span, "$name 只支持数值类型")
-                return SemaType.Error
-            }
-            if (ts.size == 2 && ts[1] != t0) {
-                diagnostics.error(Category.Type, args[1].span, "$name 两边必须是同一数值类型（$t0 与 ${ts[1]}）")
-            }
-            return t0
         }
-        if (name == "concat" || name == "push" || name == "slice") {
-            // 三个内建共用形态:首参数组,元素类型向结果与(如有)第二参传播。
-            val want = if (name == "concat") 2 else if (name == "push") 2 else 3
-            if (args.size != want) {
-                diagnostics.error(Category.Type, expr.span, "$name 期望 $want 个参数")
-                args.forEach { expr(it) }
-                return SemaType.Error
-            }
-            val l = expr(args[0])
-            if (l !is SemaType.Array) {
-                diagnostics.error(Category.Type, args[0].span, "$name 第一参数必须是数组")
-                return SemaType.Error
-            }
-            if (name == "concat") {
-                val r = expr(args[1])
-                if (r !is SemaType.Array || r.elem != l.elem) {
-                    diagnostics.error(Category.Type, expr.span, "concat 两边必须是同一元素类型的数组")
-                    return SemaType.Error
-                }
-            }
-            if (name == "push") expect(args[1].span, l.elem, expr(args[1], expected = l.elem))
-            if (name == "slice") {
-                expect(args[1].span, SemaType.I32, expr(args[1], expected = SemaType.I32))
-                expect(args[2].span, SemaType.I32, expr(args[2], expected = SemaType.I32))
-            }
-            return SemaType.Array(l.elem)
+        if (name == "push") expect(args[1].span, l.elem, expr(args[1], expected = l.elem))
+        if (name == "slice") {
+            expect(args[1].span, SemaType.I32, expr(args[1], expected = SemaType.I32))
+            expect(args[2].span, SemaType.I32, expr(args[2], expected = SemaType.I32))
         }
-        if (name == "str") {
-            if (args.size != 1) {
-                diagnostics.error(Category.Type, expr.span, "str 期望 1 个参数")
-            } else {
-                val t = expr(args[0])
-                if (t != SemaType.Char && t != SemaType.Array(SemaType.I32) && t != SemaType.Name && t != SemaType.Error) {
-                    diagnostics.error(Category.Type, args[0].span, "str 只接受 char、[]i32 或 name")
-                }
+        return SemaType.Array(l.elem)
+    }
+
+    /** str:char/[]i32/name 到 string 的格式化。 */
+    private fun strCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
+        if (args.size != 1) {
+            diagnostics.error(Category.Type, expr.span, "str 期望 1 个参数")
+        } else {
+            val t = expr(args[0])
+            if (t != SemaType.Char && t != SemaType.Array(SemaType.I32) && t != SemaType.Name && t != SemaType.Error) {
+                diagnostics.error(Category.Type, args[0].span, "str 只接受 char、[]i32 或 name")
             }
-            return SemaType.Str
         }
-        if (name == "len") {
-            if (args.size != 1) diagnostics.error(Category.Type, expr.span, "len 期望 1 个参数")
-            else {
-                val t = expr(args[0])
-                if (t !is SemaType.Array && t != SemaType.Str && t != SemaType.Error) {
-                    diagnostics.error(Category.Type, args[0].span, "len 只支持数组或 string")
-                }
+        return SemaType.Str
+    }
+
+    /** len:数组元素个数或 string 长度。 */
+    private fun lenCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
+        if (args.size != 1) diagnostics.error(Category.Type, expr.span, "len 期望 1 个参数")
+        else {
+            val t = expr(args[0])
+            if (t !is SemaType.Array && t != SemaType.Str && t != SemaType.Error) {
+                diagnostics.error(Category.Type, args[0].span, "len 只支持数组或 string")
             }
-            return SemaType.I32
         }
-        args.forEach { expr(it) }
-        return SemaType.Error
+        return SemaType.I32
     }
     private fun variantCall(sym: VariantSymbol, expr: CallExpr, args: List<StandardExpr>): SemaType {
         if (expr.callee is FieldExpr) {

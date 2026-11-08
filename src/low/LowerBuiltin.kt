@@ -14,141 +14,150 @@ import lumos.ast.core.CoreExpr
 import lumos.ast.low.*
 
 /** 内建下降：按实参类型分派到运行时函数；`rt_*` 的声明由 LowToLlvm 负责。 */
-internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<CoreExpr>, call: CoreCallExpr): LV {
+/**
+ * 内建函数下降入口:纯分派表;各内建的实现是本文件的私有扩展
+ * (lowerXxx 系列,与被取代前的内联分支一一对应)。
+ */
+internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<CoreExpr>, call: CoreCallExpr): LV =
     when (name) {
-        "print" -> {
-            val arg = args.single()
-            val lowered = lowerExpr(arg)
-            val value = widenedForPrint(lowered.value, arg.type)
-            callPrint(value, arg.type)
-            if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
-            return LV(LowUnitValue, false)
-        }
-
-        "len" -> return lowerLen(args.single())
-
-        "array" -> return lowerArrayNew(args.single(), call)
-
-        "abs" -> {
-            val x = lowerExpr(args.single())
-            val t = args.single().type as SemaType.Bits
-            if (t.arith == NumArith.Float) {
-                val r = builder.temp(ctx.lowTypeOf(t))
-                callRt(r, "rt_fabs", listOf(x.value))
-                return LV(r, false)
-            }
-            // 整数:x < 0 ? -x : x(符号性无碍,补码取负)。
-            val ty = ctx.lowTypeOf(t)
-            val neg = builder.temp(ty)
-            builder.emit(LowBin(neg, LowBinOp.Sub, zeroValue(ty), x.value))
-            val cond = builder.temp(LowI1)
-            builder.emit(LowCmp(cond, LowCmpPred.lt(t.signedness), x.value, zeroValue(ty)))
-            val r = builder.temp(ty)
-            builder.emit(LowSelect(r, cond, neg, x.value))
-            return LV(r, false)
-        }
-
-        "min", "max" -> {
-            val a = lowerExpr(args[0])
-            val b = lowerExpr(args[1])
-            val t = args[0].type as SemaType.Bits
-            val ty = ctx.lowTypeOf(t)
-            val predLt = LowCmpPred.lt(t.signedness)
-            // 统一比较 a < b:min 取 a 侧,max 取 b 侧(相等时任取,结果一致)。
-            val cond = builder.temp(LowI1)
-            builder.emit(LowCmp(cond, predLt, a.value, b.value))
-            val r = builder.temp(ty)
-            builder.emit(LowSelect(r, cond, if (name == "min") a.value else b.value, if (name == "min") b.value else a.value))
-            return LV(r, false)
-        }
-
-        "substr" -> {
-            val s = lowerExpr(args[0])
-            val start = lowerExpr(args[1]).value
-            val len = lowerExpr(args[2]).value
-            val r = builder.temp(objPtr)
-            callRt(r, "rt_sub_str", listOf(s.value, start, len))
-            if (s.owned) release(s.value, objPtr)
-            return LV(r, true)
-        }
-
-        "concat" -> return lowerConcat(args)
-
-        "upper", "lower", "trim" -> {
-            val src = lowerExpr(args.single())
-            val r = builder.temp(objPtr)
-            callRt(r, "rt_${name}_str", listOf(src.value))
-            if (src.owned) release(src.value, objPtr)
-            return LV(r, true)
-        }
-
-        "starts_with", "ends_with" -> {
-            val a = lowerExpr(args[0])
-            val b = lowerExpr(args[1])
-            val raw = builder.temp(LowI32)
-            callRt(raw, "rt_$name", listOf(a.value, b.value))
-            if (a.owned) release(a.value, objPtr)
-            if (b.owned) release(b.value, objPtr)
-            val r = builder.temp(LowI1)
-            builder.emit(LowCmp(r, LowCmpPred.Ne, raw, LowConstInt(0, LowI32)))
-            return LV(r, false)
-        }
-
-        "push" -> return lowerPush(args)
-
-        "find", "contains" -> {
-            val a = lowerExpr(args[0])
-            val b = lowerExpr(args[1])
-            val pos = builder.temp(LowI32)
-            callRt(pos, "rt_find_str", listOf(a.value, b.value))
-            if (a.owned) release(a.value, objPtr)
-            if (b.owned) release(b.value, objPtr)
-            if (name == "find") return LV(pos, false)
-            val r = builder.temp(LowI1)
-            builder.emit(LowCmp(r, LowCmpPred.Sge, pos, LowConstInt(0, LowI32)))
-            return LV(r, false)
-        }
-
-        "slice" -> return lowerSlice(args)
-
-        "parse" -> return lowerParseBuiltin(args.single(), call)
-
-        // char 就是标量值；codepoint 直接透传，chr 经运行时校验构造。
-        "codepoint" -> return lowerExpr(args.single())
-
-        "chr" -> {
-            val lowered = lowerExpr(args.single())
-            val result = builder.temp(LowI32)
-            callRt(result, "rt_chr", listOf(lowered.value))
-            if (lowered.owned) release(lowered.value, ctx.lowTypeOf(args.single().type))
-            return LV(result, false)
-        }
-
-        "is_ascii" -> {
-            val c = lowerExpr(args.single())
-            val result = builder.temp(LowI1)
-            builder.emit(
-                LowCmp(result, LowCmpPred.Ule, c.value, LowConstInt(0x7FL, LowI32)),
-            )
-            return LV(result, false)
-        }
-
-        "bytes" -> {
-            val lowered = lowerExpr(args.single())
-            val result = builder.temp(objPtr)
-            callRt(result, "rt_bytes", listOf(lowered.value))
-            if (lowered.owned) release(lowered.value, ctx.lowTypeOf(args.single().type))
-            return LV(result, true)
-        }
-
-        "str" -> return lowerStrBuiltin(args.single())
-
+        "print" -> lowerPrint(args.single())
+        "len" -> lowerLen(args.single())
+        "array" -> lowerArrayNew(args.single(), call)
+        "abs" -> lowerAbs(args.single())
+        "min", "max" -> lowerMinMax(name, args)
+        "substr" -> lowerSubstr(args)
+        "concat" -> lowerConcat(args)
+        "upper", "lower", "trim" -> lowerStrTransform(name, args.single())
+        "starts_with", "ends_with" -> lowerStrPredicate(name, args)
+        "push" -> lowerPush(args)
+        "find", "contains" -> lowerFindContains(name, args)
+        "slice" -> lowerSlice(args)
+        "parse" -> lowerParseBuiltin(args.single(), call)
+        // char 就是标量值;codepoint 直接透传,chr 经运行时校验构造。
+        "codepoint" -> lowerExpr(args.single())
+        "chr" -> lowerChr(args.single())
+        "is_ascii" -> lowerIsAscii(args.single())
+        "bytes" -> lowerBytes(args.single())
+        "str" -> lowerStrBuiltin(args.single())
         else -> error("CoreToLow: 内建 $name 下降未实现")
     }
+
+/** print:按打印宽度族换算后走 rt;实参归自己所有,印完释放。 */
+private fun CoreToLow.FunctionLowering.lowerPrint(arg: CoreExpr): LV {
+    val lowered = lowerExpr(arg)
+    val value = widenedForPrint(lowered.value, arg.type)
+    callPrint(value, arg.type)
+    if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
+    return LV(LowUnitValue, false)
+}
+
+/** abs:浮点走 rt_fabs;整数 x < 0 ? -x : x(符号性无碍,补码取负)。 */
+private fun CoreToLow.FunctionLowering.lowerAbs(arg: CoreExpr): LV {
+    val x = lowerExpr(arg)
+    val t = arg.type as SemaType.Bits
+    if (t.arith == NumArith.Float) {
+        val r = builder.temp(ctx.lowTypeOf(t))
+        callRt(r, "rt_fabs", listOf(x.value))
+        return LV(r, false)
+    }
+    val ty = ctx.lowTypeOf(t)
+    val neg = builder.temp(ty)
+    builder.emit(LowBin(neg, LowBinOp.Sub, zeroValue(ty), x.value))
+    val cond = builder.temp(LowI1)
+    builder.emit(LowCmp(cond, LowCmpPred.lt(t.signedness), x.value, zeroValue(ty)))
+    val r = builder.temp(ty)
+    builder.emit(LowSelect(r, cond, neg, x.value))
+    return LV(r, false)
+}
+
+/** min/max:统一比较 a < b,min 取 a 侧,max 取 b 侧(相等时任取,结果一致)。 */
+private fun CoreToLow.FunctionLowering.lowerMinMax(name: String, args: List<CoreExpr>): LV {
+    val a = lowerExpr(args[0])
+    val b = lowerExpr(args[1])
+    val t = args[0].type as SemaType.Bits
+    val ty = ctx.lowTypeOf(t)
+    val cond = builder.temp(LowI1)
+    builder.emit(LowCmp(cond, LowCmpPred.lt(t.signedness), a.value, b.value))
+    val r = builder.temp(ty)
+    builder.emit(LowSelect(r, cond, if (name == "min") a.value else b.value, if (name == "min") b.value else a.value))
+    return LV(r, false)
+}
+
+/** substr(s, start, len):rt 生成新串(owned),源串按所有权释放。 */
+private fun CoreToLow.FunctionLowering.lowerSubstr(args: List<CoreExpr>): LV {
+    val s = lowerExpr(args[0])
+    val start = lowerExpr(args[1]).value
+    val len = lowerExpr(args[2]).value
+    val r = builder.temp(objPtr)
+    callRt(r, "rt_sub_str", listOf(s.value, start, len))
+    if (s.owned) release(s.value, objPtr)
+    return LV(r, true)
+}
+
+/** upper/lower/trim:同族 rt 变换(upper_str/lower_str/trim_str),产新串。 */
+private fun CoreToLow.FunctionLowering.lowerStrTransform(name: String, arg: CoreExpr): LV {
+    val src = lowerExpr(arg)
+    val r = builder.temp(objPtr)
+    callRt(r, "rt_${name}_str", listOf(src.value))
+    if (src.owned) release(src.value, objPtr)
+    return LV(r, true)
+}
+
+/** starts_with/ends_with:rt 返回 i32 判定,转 bool。 */
+private fun CoreToLow.FunctionLowering.lowerStrPredicate(name: String, args: List<CoreExpr>): LV {
+    val a = lowerExpr(args[0])
+    val b = lowerExpr(args[1])
+    val raw = builder.temp(LowI32)
+    callRt(raw, "rt_$name", listOf(a.value, b.value))
+    if (a.owned) release(a.value, objPtr)
+    if (b.owned) release(b.value, objPtr)
+    val r = builder.temp(LowI1)
+    builder.emit(LowCmp(r, LowCmpPred.Ne, raw, LowConstInt(0, LowI32)))
+    return LV(r, false)
+}
+
+/** find/contains:rt_find_str 返回首个码点位置(未找到 -1);contains 即 pos >= 0。 */
+private fun CoreToLow.FunctionLowering.lowerFindContains(name: String, args: List<CoreExpr>): LV {
+    val a = lowerExpr(args[0])
+    val b = lowerExpr(args[1])
+    val pos = builder.temp(LowI32)
+    callRt(pos, "rt_find_str", listOf(a.value, b.value))
+    if (a.owned) release(a.value, objPtr)
+    if (b.owned) release(b.value, objPtr)
+    if (name == "find") return LV(pos, false)
+    val r = builder.temp(LowI1)
+    builder.emit(LowCmp(r, LowCmpPred.Sge, pos, LowConstInt(0, LowI32)))
+    return LV(r, false)
+}
+
+/** chr:经运行时校验码点合法性后构造 char 标量值。 */
+private fun CoreToLow.FunctionLowering.lowerChr(arg: CoreExpr): LV {
+    val lowered = lowerExpr(arg)
+    val result = builder.temp(LowI32)
+    callRt(result, "rt_chr", listOf(lowered.value))
+    if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
+    return LV(result, false)
+}
+
+/** is_ascii:码点值 <= 0x7F。 */
+private fun CoreToLow.FunctionLowering.lowerIsAscii(arg: CoreExpr): LV {
+    val c = lowerExpr(arg)
+    val result = builder.temp(LowI1)
+    builder.emit(LowCmp(result, LowCmpPred.Ule, c.value, LowConstInt(0x7FL, LowI32)))
+    return LV(result, false)
+}
+
+/** bytes:串转字节只读视图(rt_bytes),owned。 */
+private fun CoreToLow.FunctionLowering.lowerBytes(arg: CoreExpr): LV {
+    val lowered = lowerExpr(arg)
+    val result = builder.temp(objPtr)
+    callRt(result, "rt_bytes", listOf(lowered.value))
+    if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
+    return LV(result, true)
 }
 
 /** len:string 是标量数（线性扫描），数组是元素个数（按元素尺寸换算）。 */
-internal fun CoreToLow.FunctionLowering.lowerLen(arg: CoreExpr): LV {
+private fun CoreToLow.FunctionLowering.lowerLen(arg: CoreExpr): LV {
     val lowered = lowerExpr(arg)
     val result = builder.temp(LowI32)
     if (arg.type == SemaType.Str) {
@@ -174,7 +183,7 @@ internal fun CoreToLow.FunctionLowering.lowerLen(arg: CoreExpr): LV {
 }
 
 /** array(n):元素类型经期望推断记在调用类型上（无期望时为 []i32）。 */
-internal fun CoreToLow.FunctionLowering.lowerArrayNew(arg: CoreExpr, call: CoreCallExpr): LV {
+private fun CoreToLow.FunctionLowering.lowerArrayNew(arg: CoreExpr, call: CoreCallExpr): LV {
     val lowered = lowerExpr(arg)
     val elem = (call.type as? SemaType.Array)?.elem ?: SemaType.I32
     val elemTy = ctx.lowTypeOf(elem)
@@ -190,7 +199,7 @@ internal fun CoreToLow.FunctionLowering.lowerArrayNew(arg: CoreExpr, call: CoreC
 }
 
 /** concat(a, b):对象元素逐槽 retain,标量平铺拼接。 */
-internal fun CoreToLow.FunctionLowering.lowerConcat(args: List<CoreExpr>): LV {
+private fun CoreToLow.FunctionLowering.lowerConcat(args: List<CoreExpr>): LV {
     val a = lowerExpr(args[0])
     val b = lowerExpr(args[1])
     val elem = (args[0].type as SemaType.Array).elem
@@ -206,7 +215,7 @@ internal fun CoreToLow.FunctionLowering.lowerConcat(args: List<CoreExpr>): LV {
 }
 
 /** push(a, x):拷贝追加返回新数组;对象元素入槽 retain,标量暂存栈槽后整体拷入。 */
-internal fun CoreToLow.FunctionLowering.lowerPush(args: List<CoreExpr>): LV {
+private fun CoreToLow.FunctionLowering.lowerPush(args: List<CoreExpr>): LV {
     val a = lowerExpr(args[0])
     val elem = (args[0].type as SemaType.Array).elem
     val elemTy = ctx.lowTypeOf(elem)
@@ -226,7 +235,7 @@ internal fun CoreToLow.FunctionLowering.lowerPush(args: List<CoreExpr>): LV {
 }
 
 /** slice(a, start, len):拷贝切片,越界 trap;对象元素逐槽 retain。 */
-internal fun CoreToLow.FunctionLowering.lowerSlice(args: List<CoreExpr>): LV {
+private fun CoreToLow.FunctionLowering.lowerSlice(args: List<CoreExpr>): LV {
     val a = lowerExpr(args[0])
     val start = lowerExpr(args[1]).value
     val len = lowerExpr(args[2]).value
@@ -249,7 +258,7 @@ internal fun CoreToLow.FunctionLowering.lowerSlice(args: List<CoreExpr>): LV {
  * alloca 前置、release 先于 terminate、i32 结果窄化为 i1 分支条件;
  * 失败构造 invalid(flat tag 0)。
  */
-internal fun CoreToLow.FunctionLowering.lowerParseBuiltin(arg: CoreExpr, call: CoreCallExpr): LV {
+private fun CoreToLow.FunctionLowering.lowerParseBuiltin(arg: CoreExpr, call: CoreCallExpr): LV {
     val src = lowerExpr(arg)
     val resultType = ctx.lowTypeOf(call.type) as LowType.Result
     val outSlot = builder.alloca(LowI32, "parse.out")
@@ -282,7 +291,7 @@ internal fun CoreToLow.FunctionLowering.lowerParseBuiltin(arg: CoreExpr, call: C
 }
 
 /** str(char) / str([]i32) / str(name)。 */
-internal fun CoreToLow.FunctionLowering.lowerStrBuiltin(arg: CoreExpr): LV {
+private fun CoreToLow.FunctionLowering.lowerStrBuiltin(arg: CoreExpr): LV {
     val a = lowerExpr(arg)
     val t = arg.type
     val result = builder.temp(objPtr)

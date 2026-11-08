@@ -98,74 +98,8 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
             resultName = null
         }
 
-        val errBlock = mutableListOf<CoreStmt>()
-        val bareFail = expr.errBind == null && isBareFail(expr.right)
-        val errName = expr.errBind ?: if (bareFail) freshName("__catch_e") else null
-        if (errName != null) {
-            errBlock += CoreBindStmt(
-                BindKind.Val, errName,
-                CorePayloadExpr(
-                    name(scrutName, orTy, BindKind.Val, span),
-                    ok = false,
-                    type = orTy.err,
-                    span = span,
-                ),
-                span,
-                owned = false,
-            )
-        }
-
-        if (bareFail) {
-            // 裸 fail：直接重抛左侧的 err 载荷。借用的 errName 在 emitter 中会保留一份
-            // 所有权，随后 CoreScopeStmt 退出时释放左侧 Result。
-            val fail = expr.right as CoreFailExpr
-            val reused = requireNotNull(errName) { "LowerCatch: 裸 fail 缺少错误载荷绑定" }
-            errBlock += CoreExitStmt(
-                target = fail.target,
-                effect = ExitEffect.Fail,
-                value = name(reused, orTy.err, BindKind.Val, span),
-                span = span,
-            )
-        } else {
-            val (rightPre, right) = rewriteExpr(expr.right)
-            errBlock += rightPre
-            if (resultName != null) {
-                errBlock += CoreAssignStmt(
-                    nameLValue(resultName, resultType, span),
-                    right,
-                    span,
-                )
-            } else {
-                errBlock += CoreExprStmt(right, span)
-            }
-        }
-
-        val okBlock = mutableListOf<CoreStmt>()
-        if (resultName != null) {
-            val okValue = if (resultType == orTy) {
-                // `f() or g()` 的结果类型仍是 Result：ok 时原样保留左侧 Result。
-                name(scrutName, orTy, BindKind.Val, span)
-            } else {
-                val okName = freshName("__catch_ok")
-                okBlock += CoreBindStmt(
-                    BindKind.Val, okName,
-                    CorePayloadExpr(
-                        name(scrutName, orTy, BindKind.Val, span),
-                        ok = true,
-                        type = orTy.ok,
-                        span = span,
-                    ),
-                    span,
-                    owned = false,
-                )
-                name(okName, orTy.ok, BindKind.Val, span)
-            }
-            okBlock += CoreAssignStmt(
-                nameLValue(resultName, resultType, span),
-                okValue,
-                span,
-            )
-        }
+        val errBlock = errBlockOf(expr, orTy, scrutName, resultName, resultType, span)
+        val okBlock = okBlockOf(orTy, scrutName, resultName, resultType, span)
 
         val multi = CoreMultiBranch(
             branches = listOf(
@@ -188,6 +122,101 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
         } else {
             prefix + scope to name(resultName, resultType, BindKind.Var, span)
         }
+    }
+
+
+    /**
+     * 失败臂:errBind(或裸 fail 的匿名绑定)绑定 err 载荷;裸 fail 直接重抛
+     * (借用的 errName 在 emitter 中会保留一份所有权,随后 CoreScopeStmt
+     * 退出时释放左侧 Result),否则求值右侧并存入结果槽。
+     */
+    private fun errBlockOf(
+        expr: CoreCatchExpr,
+        orTy: SemaType.Or,
+        scrutName: String,
+        resultName: String?,
+        resultType: SemaType,
+        span: Span,
+    ): List<CoreStmt> {
+        val block = mutableListOf<CoreStmt>()
+        val bareFail = expr.errBind == null && isBareFail(expr.right)
+        val errName = expr.errBind ?: if (bareFail) freshName("__catch_e") else null
+        if (errName != null) {
+            block += CoreBindStmt(
+                BindKind.Val, errName,
+                CorePayloadExpr(
+                    name(scrutName, orTy, BindKind.Val, span),
+                    ok = false,
+                    type = orTy.err,
+                    span = span,
+                ),
+                span,
+                owned = false,
+            )
+        }
+
+        if (bareFail) {
+            val fail = expr.right as CoreFailExpr
+            val reused = requireNotNull(errName) { "LowerCatch: 裸 fail 缺少错误载荷绑定" }
+            block += CoreExitStmt(
+                target = fail.target,
+                effect = ExitEffect.Fail,
+                value = name(reused, orTy.err, BindKind.Val, span),
+                span = span,
+            )
+        } else {
+            val (rightPre, right) = rewriteExpr(expr.right)
+            block += rightPre
+            if (resultName != null) {
+                block += CoreAssignStmt(
+                    nameLValue(resultName, resultType, span),
+                    right,
+                    span,
+                )
+            } else {
+                block += CoreExprStmt(right, span)
+            }
+        }
+        return block
+    }
+
+    /**
+     * 成功臂:结果类型仍是 Result(`f() or g()` 保 Result)时原样保留左侧,
+     * 否则剥 ok 载荷存入结果槽;void 结果无臂体。
+     */
+    private fun okBlockOf(
+        orTy: SemaType.Or,
+        scrutName: String,
+        resultName: String?,
+        resultType: SemaType,
+        span: Span,
+    ): List<CoreStmt> {
+        val block = mutableListOf<CoreStmt>()
+        if (resultName != null) {
+            val okValue = if (resultType == orTy) {
+                name(scrutName, orTy, BindKind.Val, span)
+            } else {
+                val okName = freshName("__catch_ok")
+                block += CoreBindStmt(
+                    BindKind.Val, okName,
+                    CorePayloadExpr(
+                        name(scrutName, orTy, BindKind.Val, span),
+                        ok = true,
+                        type = orTy.ok,
+                        span = span,
+                    ),
+                    span,
+                    owned = false,
+                )
+                name(okName, orTy.ok, BindKind.Val, span)
+            }
+            block += CoreAssignStmt(
+                nameLValue(resultName, resultType, span),
+                okValue,
+                span,
+            )
+        }
+        return block
     }
 
     override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> = when (expr) {

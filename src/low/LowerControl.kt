@@ -38,101 +38,9 @@ internal fun CoreToLow.FunctionLowering.lowerBlock(block: CoreBlock, scoped: Boo
 
 internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
     when (stmt) {
-        is CoreBindStmt -> {
-            // void 值也必须求值（调用副作用）；只是不需要槽位。
-            val v = lowerExpr(stmt.value)
-            if (!ctx.isVoidType(stmt.value.type)) {
-                val sema = stmt.value.type
-                // 借用绑定（match 载荷等）不接管引用：直接存值，不参与释放。
-                val value = if (stmt.owned) takeOwnership(v, sema) else v.value
-                val slot = builder.alloca(ctx.lowTypeOf(sema), stmt.name)
-                slots[stmt.name] = slot
-                if (stmt.owned && (isObj(sema) || sema is SemaType.Or)) {
-                    ownedScopes.last() += Triple(stmt.name, ctx.lowTypeOf(sema), sema)
-                }
-                builder.emit(LowStore(slot, value))
-            }
-        }
+        is CoreBindStmt -> lowerBindStmt(stmt)
 
-        is CoreAssignStmt -> {
-            when (val t = stmt.target) {
-                is CoreNameLValue -> {
-                    val slot = slots[t.name]
-                        ?: error("CoreToLow: 未知赋值目标 ${t.name}")
-                    val v = lowerExpr(stmt.value)
-                    val sema = stmt.value.type
-                    if (isObj(sema)) {
-                        // 值语义覆盖：先释放槽里的旧引用，再接管新值。
-                        val ty = ctx.lowTypeOf(sema)
-                        val old = builder.temp(ty)
-                        builder.emit(LowLoad(old, slot, ty))
-                        release(old, ty)
-                        builder.emit(LowStore(slot, takeOwnership(v, sema)))
-                    } else if (sema is SemaType.Or && ctx.lowTypeOf(sema) is LowType.Result) {
-                        val ty = ctx.lowTypeOf(sema) as LowType.Result
-                        val old = builder.temp(ty)
-                        builder.emit(LowLoad(old, slot, ty))
-                        releaseResult(old, ty, sema)
-                        if (!v.owned) retainResult(v.value, ty, sema)
-                        builder.emit(LowStore(slot, v.value))
-                    } else {
-                        builder.emit(LowStore(slot, v.value))
-                    }
-                }
-
-                is CoreIndexLValue -> {
-                    // 数组元素写：变异点，先按需 COW；对象元素经 rt_set_slot_obj
-                    // (retain 新值并释放旧值),标量 rt_array_slot 定址后类型化 store。
-                    val arr = mutationBase(t.receiver, stmt)
-                    val idx = lowerExpr(t.index).value
-                    val elem = arrayElemSemaOf(t.receiver)
-                    if (ctx.isObjElem(elem)) {
-                        val v = lowerExpr(stmt.value)
-                        callRt(null, "rt_set_slot_obj", listOf(arr, idx, v.value))
-                        if (v.owned) release(v.value, objPtr)
-                    } else {
-                        val elemTy = ctx.lowTypeOf(elem)
-                        val slot = builder.temp(LowType.Ptr(elemTy))
-                        callRt(
-                            slot,
-                            "rt_array_slot",
-                            listOf(arr, idx, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
-                        )
-                        val v = lowerExpr(stmt.value).value
-                        builder.emit(LowStore(slot, v))
-                    }
-                }
-
-                is CoreFieldLValue -> {
-                    val fieldSema = fieldSemaOf(t.receiver, t.field)
-                    val structName = structNameOf(t.receiver)
-                        ?: error("CoreToLow: 字段接收者不是 struct")
-                    val obj = mutationBase(t.receiver, stmt)
-                    val index = fieldIndexOf(t.receiver, t.field)
-                    if (isObj(fieldSema)) {
-                        val v = lowerExpr(stmt.value)
-                        callRt(
-                            null, "rt_set_slot_obj",
-                            listOf(obj, LowConstInt(index.toLong(), LowI32), v.value),
-                        )
-                        // set_slot_obj 内部 retain 即接管；owned 临时归还多余一份。
-                        if (v.owned) release(v.value, ctx.lowTypeOf(fieldSema))
-                    } else {
-                        var v = lowerExpr(stmt.value).value
-                        // bool 字段按 i32 槽存储,与构造路径对称。
-                        if (fieldSema == SemaType.Bool) v = widenBoolToI32(v)
-                        val (_, set) = scalarSlotFns(structName)
-                        callRt(null, set, listOf(obj, LowConstInt(index.toLong(), LowI32), v))
-                    }
-                }
-
-                is CoreDerefLValue -> {
-                    val address = lowerExpr(t.expr).value
-                    val v = lowerExpr(stmt.value)
-                    builder.emit(LowStore(address, v.value))
-                }
-            }
-        }
+        is CoreAssignStmt -> lowerAssignStmt(stmt)
 
         is CoreExprStmt -> {
             val v = lowerExpr(stmt.expr)
@@ -162,6 +70,112 @@ internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
 
         is CoreForStmt -> error("CoreToLow: for 应已由 LowerFor 下降")
     }
+}
+
+/** 绑定语句:求值后按 owned/借用接管引用,槽存值;对象/Result 登记 releasing。 */
+internal fun CoreToLow.FunctionLowering.lowerBindStmt(stmt: CoreBindStmt) {
+    // void 值也必须求值（调用副作用）；只是不需要槽位。
+    val v = lowerExpr(stmt.value)
+    if (!ctx.isVoidType(stmt.value.type)) {
+        val sema = stmt.value.type
+        // 借用绑定（match 载荷等）不接管引用：直接存值，不参与释放。
+        val value = if (stmt.owned) takeOwnership(v, sema) else v.value
+        val slot = builder.alloca(ctx.lowTypeOf(sema), stmt.name)
+        slots[stmt.name] = slot
+        if (stmt.owned && (isObj(sema) || sema is SemaType.Or)) {
+            ownedScopes.last() += Triple(stmt.name, ctx.lowTypeOf(sema), sema)
+        }
+        builder.emit(LowStore(slot, value))
+    }
+}
+
+/** 赋值语句:按目标形态(名字/下标/字段/解引用)分派,各有一套所有权纪律。 */
+internal fun CoreToLow.FunctionLowering.lowerAssignStmt(stmt: CoreAssignStmt) {
+    when (val t = stmt.target) {
+        is CoreNameLValue -> assignName(t, stmt)
+        is CoreIndexLValue -> assignIndex(t, stmt)
+        is CoreFieldLValue -> assignField(t, stmt)
+        is CoreDerefLValue -> assignDeref(t, stmt)
+    }
+}
+
+/** 名字赋值:对象是值语义覆盖(先释放旧引用再接管);Result 逐臂释放/保留。 */
+private fun CoreToLow.FunctionLowering.assignName(t: CoreNameLValue, stmt: CoreAssignStmt) {
+    val slot = slots[t.name]
+        ?: error("CoreToLow: 未知赋值目标 ${t.name}")
+    val v = lowerExpr(stmt.value)
+    val sema = stmt.value.type
+    if (isObj(sema)) {
+        // 值语义覆盖：先释放槽里的旧引用，再接管新值。
+        val ty = ctx.lowTypeOf(sema)
+        val old = builder.temp(ty)
+        builder.emit(LowLoad(old, slot, ty))
+        release(old, ty)
+        builder.emit(LowStore(slot, takeOwnership(v, sema)))
+    } else if (sema is SemaType.Or && ctx.lowTypeOf(sema) is LowType.Result) {
+        val ty = ctx.lowTypeOf(sema) as LowType.Result
+        val old = builder.temp(ty)
+        builder.emit(LowLoad(old, slot, ty))
+        releaseResult(old, ty, sema)
+        if (!v.owned) retainResult(v.value, ty, sema)
+        builder.emit(LowStore(slot, v.value))
+    } else {
+        builder.emit(LowStore(slot, v.value))
+    }
+}
+
+/** 数组元素写:变异点,先按需 COW;对象元素经 rt_set_slot_obj(retain 新/释放旧),
+ *  标量经 rt_array_slot 定址后类型化 store。 */
+private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: CoreAssignStmt) {
+    val arr = mutationBase(t.receiver, stmt)
+    val idx = lowerExpr(t.index).value
+    val elem = arrayElemSemaOf(t.receiver)
+    if (ctx.isObjElem(elem)) {
+        val v = lowerExpr(stmt.value)
+        callRt(null, "rt_set_slot_obj", listOf(arr, idx, v.value))
+        if (v.owned) release(v.value, objPtr)
+    } else {
+        val elemTy = ctx.lowTypeOf(elem)
+        val slot = builder.temp(LowType.Ptr(elemTy))
+        callRt(
+            slot,
+            "rt_array_slot",
+            listOf(arr, idx, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
+        )
+        val v = lowerExpr(stmt.value).value
+        builder.emit(LowStore(slot, v))
+    }
+}
+
+/** struct 字段写:对象字段经 rt_set_slot_obj;标量字段按 i32 槽(bool 同构造路径加宽)。 */
+private fun CoreToLow.FunctionLowering.assignField(t: CoreFieldLValue, stmt: CoreAssignStmt) {
+    val fieldSema = fieldSemaOf(t.receiver, t.field)
+    val structName = structNameOf(t.receiver)
+        ?: error("CoreToLow: 字段接收者不是 struct")
+    val obj = mutationBase(t.receiver, stmt)
+    val index = fieldIndexOf(t.receiver, t.field)
+    if (isObj(fieldSema)) {
+        val v = lowerExpr(stmt.value)
+        callRt(
+            null, "rt_set_slot_obj",
+            listOf(obj, LowConstInt(index.toLong(), LowI32), v.value),
+        )
+        // set_slot_obj 内部 retain 即接管；owned 临时归还多余一份。
+        if (v.owned) release(v.value, ctx.lowTypeOf(fieldSema))
+    } else {
+        var v = lowerExpr(stmt.value).value
+        // bool 字段按 i32 槽存储,与构造路径对称。
+        if (fieldSema == SemaType.Bool) v = widenBoolToI32(v)
+        val (_, set) = scalarSlotFns(structName)
+        callRt(null, set, listOf(obj, LowConstInt(index.toLong(), LowI32), v))
+    }
+}
+
+/** 解引用写:地址即槽,直接 store(指针语义,无所有权动作)。 */
+private fun CoreToLow.FunctionLowering.assignDeref(t: CoreDerefLValue, stmt: CoreAssignStmt) {
+    val address = lowerExpr(t.expr).value
+    val v = lowerExpr(stmt.value)
+    builder.emit(LowStore(address, v.value))
 }
 
 /** 由内到外找目标循环：无标签取最内层，有标签取最近的同名循环。 */

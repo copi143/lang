@@ -269,42 +269,13 @@ class LowToLlvm(private val module: LowModule) {
 
                 is LowStore -> m.store(value(inst.value), value(inst.ptr))
 
-                is LowGep -> {
-                    // 单索引即字段索引；base 指向 LowType.Result 等聚合。
-                    val pointee =
-                        (typeOf(inst.base) as? LowType.Ptr)?.pointee ?: error("LowToLlvm: gep 基址没有 pointee")
-                    val index = (inst.indices.single() as LowConstInt).value
-                    temps[inst.result.id] = m.structGep(lowType(pointee), value(inst.base), index.toInt())
-                }
+                is LowGep -> emitGep(inst)
 
                 is LowBin -> temps[inst.result.id] = intBin(inst)
 
-                is LowCmp -> {
-                    // 浮点操作数走 fcmp,整数走 icmp(按 LowType 分派,句柄只作转换)。
-                    val lt = typeOf(inst.left)
-                    val pred = cmpPred(inst.pred, isFloat = lt is LowType.Float)
-                    temps[inst.result.id] =
-                        if (lt is LowType.Float) m.fcmp(pred, value(inst.left), value(inst.right), "cmp")
-                        else m.icmp(pred, value(inst.left), value(inst.right), "cmp")
-                }
+                is LowCmp -> emitCmp(inst)
 
-                is LowCast -> {
-                    val from = value(inst.value)
-                    val to = lowType(inst.to)
-                    val v = when (inst.kind) {
-                        LowCastKind.Trunc -> m.trunc(from, to, "cast")
-                        LowCastKind.ZExt -> m.zext(from, to, "cast")
-                        LowCastKind.SExt -> m.sext(from, to, "cast")
-                        LowCastKind.BitCast -> m.bitcast(from, to, "cast")
-                        LowCastKind.SIToFP -> m.siToFp(from, to, "cast")
-                        LowCastKind.UIToFP -> m.uiToFp(from, to, "cast")
-                        LowCastKind.FPToSI -> m.fpToSi(from, to, "cast")
-                        LowCastKind.FPToUI -> m.fpToUi(from, to, "cast")
-                        LowCastKind.FpExt -> m.fpExt(from, to, "cast")
-                        LowCastKind.FpTrunc -> m.fpTrunc(from, to, "cast")
-                    }
-                    temps[inst.result.id] = v
-                }
+                is LowCast -> temps[inst.result.id] = emitCast(inst)
 
                 is LowSelect -> temps[inst.result.id] =
                     m.select(value(inst.cond), value(inst.thenValue), value(inst.elseValue), "sel")
@@ -317,18 +288,7 @@ class LowToLlvm(private val module: LowModule) {
                     inst.result?.let { temps[it.id] = result }
                 }
 
-                is LowCallIndirect -> {
-                    val fnTy = m.typeFunction(
-                        inst.result?.let { lowType(it.type) } ?: m.void,
-                        listOf(m.ptr) + inst.args.map { lowType(typeOf(it)) },
-                    )
-                    val result = m.call(
-                        fnTy, value(inst.fn),
-                        listOf(inst.env?.let { value(it) } ?: m.constNull(m.ptr)) + inst.args.map { value(it) },
-                        "icall",
-                    )
-                    inst.result?.let { temps[it.id] = result }
-                }
+                is LowCallIndirect -> emitCallIndirect(inst)
 
                 is LowClosureCreate -> temps[inst.result.id] = emitClosureCreate(inst)
 
@@ -366,6 +326,54 @@ class LowToLlvm(private val module: LowModule) {
                     "LowToLlvm: 向量翻译未实现"
                 )
             }
+        }
+
+        /** 单索引 gep:字段索引;base 指向 LowType.Result 等聚合。 */
+        private fun emitGep(inst: LowGep) {
+            val pointee =
+                (typeOf(inst.base) as? LowType.Ptr)?.pointee ?: error("LowToLlvm: gep 基址没有 pointee")
+            val index = (inst.indices.single() as LowConstInt).value
+            temps[inst.result.id] = m.structGep(lowType(pointee), value(inst.base), index.toInt())
+        }
+
+        /** 浮点操作数走 fcmp,整数走 icmp(按 LowType 分派,句柄只作转换)。 */
+        private fun emitCmp(inst: LowCmp) {
+            val lt = typeOf(inst.left)
+            val pred = cmpPred(inst.pred, isFloat = lt is LowType.Float)
+            temps[inst.result.id] =
+                if (lt is LowType.Float) m.fcmp(pred, value(inst.left), value(inst.right), "cmp")
+                else m.icmp(pred, value(inst.left), value(inst.right), "cmp")
+        }
+
+        private fun emitCast(inst: LowCast): Long {
+            val from = value(inst.value)
+            val to = lowType(inst.to)
+            return when (inst.kind) {
+                LowCastKind.Trunc -> m.trunc(from, to, "cast")
+                LowCastKind.ZExt -> m.zext(from, to, "cast")
+                LowCastKind.SExt -> m.sext(from, to, "cast")
+                LowCastKind.BitCast -> m.bitcast(from, to, "cast")
+                LowCastKind.SIToFP -> m.siToFp(from, to, "cast")
+                LowCastKind.UIToFP -> m.uiToFp(from, to, "cast")
+                LowCastKind.FPToSI -> m.fpToSi(from, to, "cast")
+                LowCastKind.FPToUI -> m.fpToUi(from, to, "cast")
+                LowCastKind.FpExt -> m.fpExt(from, to, "cast")
+                LowCastKind.FpTrunc -> m.fpTrunc(from, to, "cast")
+            }
+        }
+
+        /** 间接调用:env 作 0 号实参(无 env 填 null),其余实参按 Low 类型后接。 */
+        private fun emitCallIndirect(inst: LowCallIndirect) {
+            val fnTy = m.typeFunction(
+                inst.result?.let { lowType(it.type) } ?: m.void,
+                listOf(m.ptr) + inst.args.map { lowType(typeOf(it)) },
+            )
+            val result = m.call(
+                fnTy, value(inst.fn),
+                listOf(inst.env?.let { value(it) } ?: m.constNull(m.ptr)) + inst.args.map { value(it) },
+                "icall",
+            )
+            inst.result?.let { temps[it.id] = result }
         }
 
         private fun intBin(inst: LowBin): Long {

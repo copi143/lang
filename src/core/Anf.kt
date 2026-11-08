@@ -105,6 +105,26 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
         else -> super.rewriteLValue(lvalue)
     }
 
+    /** 把前导语句包成表达式位置的块(进入才求值——短路右值/match 臂/catch 右侧的惰性序)。 */
+    private fun lazyBlock(pre: List<CoreStmt>, result: CoreExpr): CoreExpr =
+        if (pre.isEmpty()) result
+        else CoreBlockExpr(
+            CoreBlock(pre + CoreExprStmt(result, result.span), result.span),
+            result.type,
+            result.span,
+        )
+
+    /** 逐个原子化子表达式;前导语句按实参/元素序累积。 */
+    private fun atomicAll(exprs: List<CoreExpr>): Pair<List<CoreStmt>, List<CoreExpr>> {
+        val pre = mutableListOf<CoreStmt>()
+        val atoms = exprs.map { e ->
+            val (p, atom) = atomic(e)
+            pre += p
+            atom
+        }
+        return pre to atoms
+    }
+
     override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> = when (expr) {
         is CoreUnaryMinus -> {
             val (pre, inner) = atomic(expr.inner)
@@ -120,25 +140,18 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
 
         is CoreBinaryExpr -> {
             val (leftPre, left) = atomic(expr.left)
-            if (expr.op == BinOp.And || expr.op == BinOp.Or) {
-                // && / || 右侧必须按短路求值，不能把它的临时绑定提到左侧之前。
-                val (rightPre, right) = rewriteExpr(expr.right)
-                val rightExpr = if (rightPre.isEmpty()) {
-                    right
+            // && / || 的右侧必须短路:其前导语句包进惰性块(求值移入绑定右值),
+            // 不能提升到左侧求值之前;其余二元运算两侧急切求值,前导语句正常
+            // 按序前移(注意 atomic 可返回"非空前导 + 原子结果",不可误包块)。
+            val rightLowered: Pair<List<CoreStmt>, CoreExpr> =
+                if (expr.op == BinOp.And || expr.op == BinOp.Or) {
+                    rewriteExpr(expr.right).let { (p, r) -> emptyList<CoreStmt>() to lazyBlock(p, r) }
                 } else {
-                    CoreBlockExpr(
-                        CoreBlock(rightPre + CoreExprStmt(right, right.span), right.span),
-                        right.type,
-                        right.span,
-                    )
+                    atomic(expr.right)
                 }
-                val (bindStmts, ref) = bind(expr.copy(left = left, right = rightExpr), expr.span)
-                leftPre + bindStmts to ref
-            } else {
-                val (rightPre, right) = atomic(expr.right)
-                val (bindStmts, ref) = bind(expr.copy(left = left, right = right), expr.span)
-                leftPre + rightPre + bindStmts to ref
-            }
+            val (rightPre, right) = rightLowered
+            val (bindStmts, ref) = bind(expr.copy(left = left, right = right), expr.span)
+            leftPre + rightPre + bindStmts to ref
         }
 
         is CoreFieldExpr -> {
@@ -155,62 +168,37 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
         }
 
         is CoreCallExpr -> {
-            val calleePre: List<CoreStmt>
-            val callee: CoreExpr
-            when (val c = expr.callee) {
+            // 字段形式的 callee 只原子化接收者,字段选择本身保留(UFCS 调用点信息不丢)。
+            val (calleePre, callee) = when (val c = expr.callee) {
                 is CoreFieldExpr -> {
                     val (pre, receiver) = atomic(c.receiver)
-                    calleePre = pre
-                    callee = CoreFieldExpr(receiver, c.field, c.type, c.span)
+                    pre to CoreFieldExpr(receiver, c.field, c.type, c.span)
                 }
 
-                else -> {
-                    val (pre, atom) = atomic(c)
-                    calleePre = pre
-                    callee = atom
-                }
+                else -> atomic(c)
             }
-            val argsPre = mutableListOf<CoreStmt>()
-            val args = expr.args.map { arg ->
-                val (pre, atom) = atomic(arg)
-                argsPre += pre
-                atom
-            }
+            val (argsPre, args) = atomicAll(expr.args)
             val (bindStmts, ref) = bind(expr.copy(callee = callee, args = args), expr.span)
             calleePre + argsPre + bindStmts to ref
         }
 
         is CoreNewExpr -> {
-            val fieldsPre = mutableListOf<CoreStmt>()
-            val fields = expr.fields.map { (name, value) ->
-                val (pre, atom) = atomic(value)
-                fieldsPre += pre
-                name to atom
-            }
+            val (pre, values) = atomicAll(expr.fields.map { it.second })
+            val fields = expr.fields.mapIndexed { i, (name, _) -> name to values[i] }
             val (bindStmts, ref) = bind(expr.copy(fields = fields), expr.span)
-            fieldsPre + bindStmts to ref
+            pre + bindStmts to ref
         }
 
         is CoreArrayLit -> {
-            val elemsPre = mutableListOf<CoreStmt>()
-            val elements = expr.elements.map { e ->
-                val (pre, atom) = atomic(e)
-                elemsPre += pre
-                atom
-            }
+            val (pre, elements) = atomicAll(expr.elements)
             val (bindStmts, ref) = bind(expr.copy(elements = elements), expr.span)
-            elemsPre + bindStmts to ref
+            pre + bindStmts to ref
         }
 
         is CoreResultExpr -> {
-            val argsPre = mutableListOf<CoreStmt>()
-            val args = expr.args.map { arg ->
-                val (pre, atom) = atomic(arg)
-                argsPre += pre
-                atom
-            }
+            val (pre, args) = atomicAll(expr.args)
             val (bindStmts, ref) = bind(expr.copy(args = args), expr.span)
-            argsPre + bindStmts to ref
+            pre + bindStmts to ref
         }
 
         is CoreIfExpr -> {
@@ -228,18 +216,10 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
 
         is CoreMatchExpr -> {
             val (scrutPre, scrutinee) = atomic(expr.scrutinee)
+            // 臂体只在被选中时求值,前导语句同样包惰性块。
             val arms = expr.arms.map { arm ->
                 val (armPre, result) = rewriteExpr(arm.result)
-                val wrapped = if (armPre.isEmpty()) {
-                    result
-                } else {
-                    CoreBlockExpr(
-                        CoreBlock(armPre + CoreExprStmt(result, result.span), result.span),
-                        result.type,
-                        result.span,
-                    )
-                }
-                CoreMatchArm(arm.pattern, wrapped, arm.span)
+                CoreMatchArm(arm.pattern, lazyBlock(armPre, result), arm.span)
             }
             val (bindStmts, ref) = bind(expr.copy(scrutinee = scrutinee, arms = arms), expr.span)
             scrutPre + bindStmts to ref
@@ -247,17 +227,9 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
 
         is CoreCatchExpr -> {
             val (leftPre, left) = atomic(expr.left)
+            // catch 右侧只在失败进入时求值,前导语句包惰性块。
             val (rightPre, right) = rewriteExpr(expr.right)
-            val wrappedRight = if (rightPre.isEmpty()) {
-                right
-            } else {
-                CoreBlockExpr(
-                    CoreBlock(rightPre + CoreExprStmt(right, right.span), right.span),
-                    right.type,
-                    right.span,
-                )
-            }
-            val (bindStmts, ref) = bind(expr.copy(left = left, right = wrappedRight), expr.span)
+            val (bindStmts, ref) = bind(expr.copy(left = left, right = lazyBlock(rightPre, right)), expr.span)
             leftPre + bindStmts to ref
         }
 

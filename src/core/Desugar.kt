@@ -283,40 +283,7 @@ class Desugar(
             span = expr.span,
         )
 
-        is LambdaExpr -> {
-            val frameId = nextFrameId++
-            val lambda = CoreFrame.Lambda(frameId)
-            // 参数类型取 Check 推断的函数类型（TypeAst 不再进入 Core）。
-            val inferred = expr.inferredFunType
-            lambdaChain.addLast(expr.label to lambda)
-            val body = block(expr.body, functionFrame, lambda)
-            val tail = expr.tailExpr?.let { expr(it, functionFrame, lambda) }
-            lambdaChain.removeLast()
-            CoreLambdaExpr(
-                params = expr.params.mapIndexed { i, (n, _) ->
-                    n to (inferred?.params?.getOrNull(i) ?: expr.params[i].second.let { SemaType.Unit })
-                },
-                body = body,
-                tailExpr = tail,
-                type = expr.type,
-                span = expr.span,
-                frameId = frameId,
-                inferredRetType = expr.inferredRetType,
-                inferredColor = expr.inferredColor,
-                inferredFunType = expr.inferredFunType,
-                captures = expr.captures.map { CoreCapture(it.name, it.type, CaptureMode.Shared, it.span) },
-                // 所有 lambda 都记录最近的词法具名函数帧；内层 lambda 的非局部退出
-                // 需要通过外层 lambda 环境逐层传递目标帧。
-                exitTarget = functionFrame,
-                hasNonLocalExit = expr.hasNonLocalExit,
-                inlinePolicy = if (expr.annotations.any { it.name == "inline" }) {
-                    InlinePolicy.ForceInline
-                } else {
-                    InlinePolicy.Normal
-                },
-                label = expr.label,
-            )
-        }
+        is LambdaExpr -> lambda(expr, functionFrame)
 
         is ResultExpr -> CoreResultExpr(
             expr.qualifier,
@@ -329,5 +296,43 @@ class Desugar(
         is GroupExpr -> expr(expr.inner, functionFrame, lambdaFrame)
         is WrapExpr -> expr(expr.inner, functionFrame, lambdaFrame)
         is UnsupportedExpr -> error("去糖遇到未实现表达式: ${expr.reason}")
+    }
+
+    /**
+     * lambda 去糖:分配退出帧并入链登记词法关系,参数类型取 Check 推断的
+     * 函数类型(TypeAst 不再进入 Core);@inline 注解转成 InlinePolicy。
+     */
+    private fun lambda(expr: LambdaExpr, functionFrame: CoreFrame.Function): CoreLambdaExpr {
+        val frameId = nextFrameId++
+        val lambda = CoreFrame.Lambda(frameId)
+        val inferred = expr.inferredFunType
+        lambdaChain.addLast(expr.label to lambda)
+        val body = block(expr.body, functionFrame, lambda)
+        val tail = expr.tailExpr?.let { expr(it, functionFrame, lambda) }
+        lambdaChain.removeLast()
+        return CoreLambdaExpr(
+            params = expr.params.mapIndexed { i, (n, _) ->
+                n to (inferred?.params?.getOrNull(i) ?: expr.params[i].second.let { SemaType.Unit })
+            },
+            body = body,
+            tailExpr = tail,
+            type = expr.type,
+            span = expr.span,
+            frameId = frameId,
+            inferredRetType = expr.inferredRetType,
+            inferredColor = expr.inferredColor,
+            inferredFunType = expr.inferredFunType,
+            captures = expr.captures.map { CoreCapture(it.name, it.type, CaptureMode.Shared, it.span) },
+            // 所有 lambda 都记录最近的词法具名函数帧；内层 lambda 的非局部退出
+            // 需要通过外层 lambda 环境逐层传递目标帧。
+            exitTarget = functionFrame,
+            hasNonLocalExit = expr.hasNonLocalExit,
+            inlinePolicy = if (expr.annotations.any { it.name == "inline" }) {
+                InlinePolicy.ForceInline
+            } else {
+                InlinePolicy.Normal
+            },
+            label = expr.label,
+        )
     }
 }
