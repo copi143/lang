@@ -187,19 +187,23 @@ data class BuiltinSymbol(
 /**
  * 内建函数名录(单一事实源):Check 注册完成后从符号表派生回填,
  * 供下降层 UFCS 分派(recv.f() 对任意内建生效)——新增内建无需再改名单。
+ *
+ * 进程级共享可变状态,LSP 里诊断线程与补全线程会并发跑 Check:
+ * 读写下用同一把锁,避免 reset 的 clear/add 与快照读取竞态出空集。
  */
 object BuiltinRegistry {
-    private val names = mutableSetOf<String>()
+    private val names = LinkedHashSet<String>()
+    private val lock = Any()
 
-    fun reset(registered: Set<String>) {
+    fun reset(registered: Set<String>) = synchronized(lock) {
         names.clear()
         names += registered
     }
 
-    /** 已登记名录(补全等消费方枚举用)。 */
-    val registered: Set<String> get() = names.toSet()
+    /** 已登记名录(补全等消费方枚举用;快照副本)。 */
+    val registered: Set<String> get() = synchronized(lock) { names.toSet() }
 
-    fun contains(name: String): Boolean = name in names
+    fun contains(name: String): Boolean = synchronized(lock) { name in names }
 }
 
 data class VariantTypeSymbol(
