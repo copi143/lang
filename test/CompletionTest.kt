@@ -163,6 +163,49 @@ class CompletionTest {
     }
 
     @Test
+    fun receiverSymbolIsConfinedToEnclosingFunction() {
+        // 回归:fun b 里笔误的接收者名(未定义)曾从更早的 fun a 捡到同名
+        // struct 绑定的符号,按错误类型提供字段——错提供比不提供更糟。
+        val labels = Fixture().completeAfter(
+            "main.lm",
+            """
+            struct P {
+                x: i32
+            }
+            fun a() -> i32 {
+                val p = P#{ x: 1 }
+                return p.x
+            }
+            fun b() -> i32 {
+                val s = "x"
+                val n = p.
+                return n
+            }
+            """.trimIndent(),
+            "val n = p.",
+        )
+        assertTrue("x" !in labels)         // 不捡 fun a 的字段
+        assertTrue("len" in labels)        // UFCS 候选照常
+    }
+
+    @Test
+    fun completionWorksAfterCharLiteralOnSameLine() {
+        // 回归:字符字面量 'A 无闭引号,状态机曾按"等闭引号"进入持续状态,
+        // 抑制同一行后续位置的补全。
+        val labels = Fixture().completeAfter(
+            "main.lm",
+            """
+            act main -> i32 {
+                val k = codepoint('A) ; val n = uppe
+                return n
+            }
+            """.trimIndent(),
+            "uppe",
+        )
+        assertTrue("upper" in labels)
+    }
+
+    @Test
     fun noCompletionInsideStringOrComment() {
         val f = Fixture()
         assertTrue(

@@ -356,12 +356,17 @@ object Completion {
     // ---------------------------------------------------------------- 尽力 Check 的符号定型
 
     /**
-     * 同名 NameExpr 中声明位置在光标前最近的那个的符号(Check 回填;
-     * 残缺树下可能部分回填,查不到就返回 null,由语法层兜底)。
+     * 包住光标的函数内,同名 NameExpr 中光标前最近者的符号(Check 回填;
+     * 残缺树下可能部分回填,查不到返回 null,由语法层兜底)。
+     * 限定在包住光标的函数:否则笔误的接收者名会从更早函数捡到同名绑定的
+     * 符号,按错误类型提供字段(错提供比不提供更糟)。
      */
     private fun receiverSymbol(program: Program?, name: String, line0: Int, colU16: Int): lumos.ast.Symbol? {
         if (program == null) return null
         val cursor = Cursor(line0 + 1, colU16)
+        // 与 localsAt 同启发:声明起点在光标前的最后一个函数(无区间信息)。
+        val enclosing = program.decls.filterIsInstance<FunDecl>()
+            .filter { it.span.line <= cursor.line }.lastOrNull() ?: return null
         var best: lumos.ast.Symbol? = null
         var bestSpan: lumos.diag.Span? = null
 
@@ -409,7 +414,7 @@ object Completion {
             }
         }
 
-        program.decls.filterIsInstance<FunDecl>().forEach { d -> d.body.stmts.forEach(::visitStmt) }
+        enclosing.body.stmts.forEach(::visitStmt)
         return best
     }
 
@@ -435,7 +440,8 @@ object Completion {
     }
 
     /**
-     * 光标是否在字符串/字符字面量或注释内(`#` 构造标记不是注释)。逐字符状态机:
+     * 光标是否在字符串字面量或注释内(`#` 构造标记不是注释;字符字面量
+     * `'A 无闭引号,按 `'`+单字符消费,不进入持续状态)。逐字符状态机:
      * 状态在光标处非 0 即"字面量/注释内",不补全。
      */
     private fun inLiteralOrComment(text: String, offset: Int): Boolean {
@@ -454,7 +460,9 @@ object Completion {
                     }
 
                     c == '"' -> state = 3
-                    c == '\'' -> state = 4
+                    // 字符字面量是 ' + 一个字符(CHAR 文法无闭引号,
+                    // 转义形如 '\n 也算"一个字符"):消费两位即回到普通态。
+                    c == '\'' -> i++
                 }
 
                 1 -> if (c == '\n') state = 0
@@ -465,11 +473,6 @@ object Completion {
                 3 -> {
                     if (c == '\\' && text.getOrNull(i + 1) != null) i++
                     else if (c == '"') state = 0
-                }
-
-                4 -> {
-                    if (c == '\\' && text.getOrNull(i + 1) != null) i++
-                    else if (c == '\'' || c == '\n') state = 0
                 }
             }
             i++
