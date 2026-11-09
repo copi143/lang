@@ -377,7 +377,11 @@ class AstBuilder {
         var acc = parts[0]
         for (i in 1 until parts.size) {
             val opTok = ctx.getChild(2 * i - 1) as TerminalNode
-            val op = if (opTok.text == "*") BinOp.Mul else BinOp.Div
+            val op = when (opTok.text) {
+                "*" -> BinOp.Mul
+                "%" -> BinOp.Mod
+                else -> BinOp.Div
+            }
             acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
         }
         return acc
@@ -387,6 +391,7 @@ class AstBuilder {
         if (ctx.WRAP() != null) return WrapExpr(postfix(ctx.postfixExpr()), span(ctx))
         if (ctx.postfixExpr() != null) return postfix(ctx.postfixExpr())
         return when (ctx.getChild(0).text) {
+            "!" -> NotExpr(unary(ctx.unaryExpr()), span(ctx))
             "&" -> UnsupportedExpr("& 取地址第一版未实现", span(ctx))
             "*" -> UnsupportedExpr("解引用第一版未实现", span(ctx))
             "~" -> BitNotExpr(unary(ctx.unaryExpr()), span(ctx))
@@ -495,7 +500,11 @@ class AstBuilder {
 
     private fun matchExpr(ctx: LumosParser.MatchExprContext): StandardExpr = MatchExpr(
         expr(ctx.expr()),
-        ctx.matchArm().map { MatchArm(pattern(it.pattern()), expr(it.expr()), span(it)) },
+        ctx.matchArm().map { arm ->
+            val alts = arm.pattern().map { pattern(it) }
+            val p = if (alts.size == 1) alts[0] else Pattern.Or(alts, span(arm))
+            MatchArm(p, expr(arm.expr()), span(arm))
+        },
         span(ctx),
     )
 
@@ -504,7 +513,26 @@ class AstBuilder {
             Pattern.Result(it.NAME(0).text, it.NAME(1).text, pattern(it.pattern()), span(it))
         }
 
-        ctx.NUM() != null -> patternInt(NumberLiterals.parse(ctx.NUM().text), span(ctx))
+        // 范围模式 lo..hi:两端都是无后缀整数(上界开区间,与 for 一致)。
+        ctx.NUM().size == 2 -> {
+            val lo = NumberLiterals.parse(ctx.NUM(0).text)
+            val hi = NumberLiterals.parse(ctx.NUM(1).text)
+            if (lo is NumLit.Int && lo.tag == null && hi is NumLit.Int && hi.tag == null) {
+                Pattern.Range(lo.value, hi.value, span(ctx))
+            } else {
+                Pattern.Invalid("范围模式两端必须是无后缀整数字面量", span(ctx))
+            }
+        }
+
+        ctx.NUM().size == 1 -> patternInt(NumberLiterals.parse(ctx.NUM(0).text), span(ctx))
+        ctx.TRUE() != null -> Pattern.Bool(true, span(ctx))
+        ctx.FALSE() != null -> Pattern.Bool(false, span(ctx))
+        ctx.CHAR() != null -> Pattern.Char(CharLiterals.parseDirect(ctx.CHAR().text), span(ctx))
+        ctx.CHAR_CODE() != null -> when (val c = CharLiterals.parseCode(ctx.CHAR_CODE().text)) {
+            is ParsedNumber.Ok -> Pattern.Char(c.value, span(ctx))
+            is ParsedNumber.Invalid -> Pattern.Invalid(c.reason, span(ctx))
+        }
+
         ctx.NAME() != null && ctx.NAME().text == "_" && ctx.pattern() == null -> Pattern.Wildcard(span(ctx))
         ctx.NAME() != null -> Pattern.Name(ctx.NAME().text, ctx.pattern()?.let { pattern(it) }, span(ctx))
         else -> Pattern.Wildcard(span(ctx))

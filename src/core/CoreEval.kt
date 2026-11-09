@@ -409,6 +409,10 @@ class CoreEval(private val program: CoreProgram) {
             is Pattern.Invalid -> throw abort(p.span, "def 求值：不合法的模式字面量")
             is Pattern.Wildcard -> true
             is Pattern.Int -> v is CVal.I && v.v == p.value
+            is Pattern.Bool -> v is CVal.B && v.v == p.value
+            is Pattern.Char -> v is CVal.C && v.v == p.value
+            is Pattern.Range -> v is CVal.I && p.lo <= v.v && v.v < p.hi
+            is Pattern.Or -> p.alternatives.any { matchPattern(it, v) }
             is Pattern.Name -> throw abort(p.span, "def 求值暂不支持变体模式（${p.name}）")
 
             is Pattern.Result -> throw abort(p.span, "def 求值暂不支持 Result 模式")
@@ -449,6 +453,10 @@ class CoreEval(private val program: CoreProgram) {
         private fun binary(e: CoreBinaryExpr, l: CVal, r: CVal): CVal = when (e.op) {
             BinOp.Add -> if (l is CVal.S && r is CVal.S) CVal.S(l.v + r.v) else arith(e, l, r)
             BinOp.Sub, BinOp.Mul, BinOp.Div -> arith(e, l, r)
+            BinOp.Mod -> {
+                if (l is CVal.I && r is CVal.I) CVal.I(l.v % r.v, l.bits)
+                else throw abort(e.span, "def 求值:取模仅支持整数")
+            }
             BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor -> bitwise(e, l, r)
             BinOp.Shl, BinOp.Shr -> shift(e, l, r)
             BinOp.Eq, BinOp.Ne -> CVal.B(if (e.op == BinOp.Eq) l == r else l != r)

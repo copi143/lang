@@ -71,12 +71,35 @@ object NumberLiterals {
             return lit(value, tag)
         }
 
-        // ---- 十进制:至多一个点(词法已保证点后是数字);f 后缀 = 无点浮点 ----
-        val body = if (tag == null) raw else raw.substring(0, q)
+        // ---- 十进制:至多一个点(词法已保证点后是数字);f 后缀/指数段 = 浮点 ----
+        var body = if (tag == null) raw else raw.substring(0, q)
         val dot = body.count { it == '.' }
         if (dot > 1) return bad(raw, "小数点至多一个")
-        // 分隔符剥除只动 '_':点必须保留给浮点值解析(1_000.5 → 1000.5)。
+        // 分隔符剥除只动 '_':点与指数符号必须保留给浮点值解析(1_000.5 → 1000.5)。
         val sepBody = stripSeparators(body) ?: return bad(raw, "'_' 分隔符必须夹在数字位之间")
+        // 指数段:第一个 e/E,其后(可选正负号)全是数字即指数形态;凡有指数即浮点。
+        val eIdx = sepBody.indexOfFirst { it == 'e' || it == 'E' }
+        if (eIdx >= 0) {
+            val after = sepBody.substring(eIdx + 1)
+            val expDigits = after.removePrefix("+").removePrefix("-")
+            if (expDigits.isEmpty() || expDigits.any { it !in '0'..'9' }) {
+                return bad(raw, "指数 'e' 之后必须是数字(可带正负号)")
+            }
+            if (sepBody[eIdx] == 'E') {
+                val v = sepBody.replace('E', 'e').toDoubleOrNull()
+                return if (v != null && !v.isInfinite()) bad(raw, "指数请用小写 e(已识别为 $v)")
+                else bad(raw, "指数请用小写 e")
+            }
+            body = sepBody
+            val mantissa = sepBody.substring(0, eIdx)
+            if (mantissa.any { it !in '0'..'9' && it != '.' }) {
+                val c = mantissa.first { it !in '0'..'9' && it != '.' }
+                return bad(raw, "非法十进制位 '$c'(进制请用 b'/o'/h' 前缀)")
+            }
+            val v = sepBody.toDoubleOrNull() ?: return bad(raw, "浮点数不合法")
+            if (v.isInfinite()) return bad(raw, "浮点数超出 f64 表示范围")
+            return NumLit.Flt(v, tag)
+        }
         val floatShape = dot == 1 || (tag != null && tag.first() == 'f')
         val strippedAll = sepBody.replace(".", "")
         if (strippedAll.any { it !in '0'..'9' }) {

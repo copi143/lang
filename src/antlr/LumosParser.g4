@@ -145,10 +145,16 @@ breakStmt: BREAK (AT NAME)?;
 continueStmt: CONTINUE (AT NAME)?;
 
 matchExpr: MATCH expr LBRACE (matchArm | nl)* RBRACE;
-matchArm: pattern MATCHARROW expr;
+// or 模式:A | B => e;分支不得绑定(绑定存在性无法在各分支间对齐)。
+matchArm: pattern (PIPE pattern)* MATCHARROW expr;
 pattern
     : resultPattern
+    | NUM DOTDOT NUM
     | NUM
+    | TRUE
+    | FALSE
+    | CHAR
+    | CHAR_CODE
     | NAME (LPAREN pattern RPAREN)?
     ;
 
@@ -169,10 +175,11 @@ eqExpr: relExpr ((EQ | NE) relExpr)*;
 relExpr: shiftExpr ((LT | GT | LE | GE) shiftExpr)*;
 shiftExpr: addExpr ((LT LT | GT GT) addExpr)*;
 addExpr: mulExpr ((PLUS | MINUS) mulExpr)*;
-mulExpr: unaryExpr ((STAR | SLASH) unaryExpr)*;
+mulExpr: unaryExpr ((STAR | SLASH | PERCENT) unaryExpr)*;
 
 unaryExpr
-    : WRAP postfixExpr
+    : EXCL unaryExpr
+    | WRAP postfixExpr
     | AMP unaryExpr
     | MINUS unaryExpr
     | STAR unaryExpr

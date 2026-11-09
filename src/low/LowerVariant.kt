@@ -85,6 +85,11 @@ internal fun CoreToLow.FunctionLowering.lowerTag(expr: CoreTagExpr): LV {
         borrowReceiver(v, scrutType)
         return LV(t, false)
     }
+    // bool 的 tag 是加宽后的 0/1(模式比较统一 i32 视图);char 本身即码点。
+    if (scrutType == SemaType.Bool) {
+        val v = lowerExpr(expr.value)
+        return LV(widenBoolToI32(v.value), false)
+    }
     // 其余（i32 等 match scrut）：tag 就是值本身。
     return lowerExpr(expr.value)
 }

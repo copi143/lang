@@ -121,6 +121,9 @@ data class BinaryExpr(val op: BinOp, val left: StandardExpr, val right: Standard
 
 data class UnaryMinus(val inner: StandardExpr, override val span: Span) : StandardExpr()
 
+/** 逻辑非(!b):纯语法糖,Check 后去糖为 b == false。 */
+data class NotExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
+
 /** 按位非 `~x`;整数补码下等价于 xor 全 1,Desugar 按操作数类型展开。 */
 data class BitNotExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
 

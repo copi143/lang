@@ -205,6 +205,15 @@ class Desugar(
 
         is UnaryMinus -> CoreUnaryMinus(expr(expr.inner, functionFrame, lambdaFrame), expr.type, expr.span)
 
+        // 逻辑非是纯糖:!b 即 b == false(CoreBoolLit),后续层零新增节点。
+        is NotExpr -> CoreBinaryExpr(
+            BinOp.Eq,
+            expr(expr.inner, functionFrame, lambdaFrame),
+            CoreBoolLit(false, SemaType.Bool, expr.span),
+            SemaType.Bool,
+            expr.span,
+        )
+
         // 按位非:整数补码下 -1 即全 1,xor 之;字面量按操作数类型携带,无需期望自适应。
         is BitNotExpr -> {
             val inner = expr(expr.inner, functionFrame, lambdaFrame)

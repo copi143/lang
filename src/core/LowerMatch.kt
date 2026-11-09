@@ -41,7 +41,8 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
     private fun patternUsesTag(pattern: Pattern): Boolean = when (pattern) {
         is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
         is Pattern.Wildcard -> false
-        is Pattern.Int, is Pattern.Result -> true
+        is Pattern.Int, is Pattern.Result, is Pattern.Bool, is Pattern.Char, is Pattern.Range -> true
+        is Pattern.Or -> pattern.alternatives.any(::patternUsesTag)
         is Pattern.Name -> variantTags[pattern.name] != null
     }
 
@@ -49,6 +50,19 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
         is Pattern.Wildcard -> CoreBoolLit(true, SemaType.Bool, pattern.span)
         is Pattern.Int -> tagEq(tagName!!, pattern.value, pattern.span)
+        // bool/char 的 tag 由 lowerTag 统一为 i32 视图(bool 加宽 0/1,char 即码点)。
+        is Pattern.Bool -> tagEq(tagName!!, if (pattern.value) 1 else 0, pattern.span)
+        is Pattern.Char -> tagEq(tagName!!, pattern.value.toLong(), pattern.span)
+        is Pattern.Range -> {
+            // 上界开区间,与 for 的 start..end 一致:lo <= x && x < hi。
+            val s = name(tagName!!, SemaType.I32)
+            val ge = CoreBinaryExpr(BinOp.Ge, s, intLit(pattern.lo, pattern.span), SemaType.Bool, pattern.span)
+            val lt = CoreBinaryExpr(BinOp.Lt, s, intLit(pattern.hi, pattern.span), SemaType.Bool, pattern.span)
+            CoreBinaryExpr(BinOp.And, ge, lt, SemaType.Bool, pattern.span)
+        }
+
+        is Pattern.Or -> pattern.alternatives.map { patternCond(it, tagName) }
+            .reduce { a, b -> CoreBinaryExpr(BinOp.Or, a, b, SemaType.Bool, pattern.span) }
         is Pattern.Result -> tagEq(tagName!!, if (pattern.variant == "ok") 1 else 0, pattern.span)
         is Pattern.Name -> {
             val tag = variantTags[pattern.name]

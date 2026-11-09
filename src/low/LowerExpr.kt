@@ -288,7 +288,7 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
 
 
 internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = when (expr.op) {
-    BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div,
+    BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div, BinOp.Mod,
     BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor, BinOp.Shl, BinOp.Shr,
         -> lowerArithBitShift(expr)
 
@@ -420,6 +420,8 @@ internal fun CoreToLow.FunctionLowering.lowerArithBitShift(expr: CoreBinaryExpr)
         BinOp.Mul -> LowBinOp.Mul
         // 除法按操作数符号性:无符号整型(如 u8)必须 UDiv,否则按补码解释出错误商。
         BinOp.Div -> if (expr.type.isUnsignedInt) LowBinOp.UDiv else LowBinOp.SDiv
+        // 余数符号性跟随除法:无符号整型必须 URem,否则按补码解释出错值。
+        BinOp.Mod -> if (expr.type.isUnsignedInt) LowBinOp.URem else LowBinOp.SRem
         BinOp.BitAnd -> LowBinOp.And
         BinOp.BitOr -> LowBinOp.Or
         BinOp.BitXor -> LowBinOp.Xor

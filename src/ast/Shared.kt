@@ -18,6 +18,6 @@ enum class Color { Def, Fun, Act }
 
 enum class BindKind { Val, Var, Mut }
 
-enum class BinOp { Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, BitAnd, BitOr, BitXor, Shl, Shr }
+enum class BinOp { Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Mod, BitAnd, BitOr, BitXor, Shl, Shr }
 
 sealed interface SharedNode : Node

@@ -85,6 +85,8 @@ PLUS: '+';
 MINUS: '-';
 SLASH: '/';
 TILDE: '~';
+EXCL: '!';
+PERCENT: '%';
 SEMI: ';';
 
 // 括号对:() 与 [] 维护深度(括号内换行隐藏),#[ 同为开括号家族,#{ 不计。
@@ -103,7 +105,7 @@ NAME: (LETTER | '_') (LETTER | DIGIT | '_')*;
 // 进制前缀(b'/o'/h' 小写正式,大写整词识别后由解析层点名)、分隔符 _、
 // 后缀定界 '(123'i32 / 456'f32 无点浮点 / h'def'f32)。' 在位串内,故
 // 123'i32'a 也是一个 token(双后缀由解析层点名),词法永不撕裂。
-NUM: [0-9] [0-9A-Za-z_']* ('.' [0-9] [0-9A-Za-z_']*)?
+NUM: [0-9] [0-9A-Za-z_']* ('.' [0-9] [0-9A-Za-z_']*)? EXPONENT?
     | [bBoOhH] '\'' [0-9A-Za-z_']*
     ;
 
@@ -126,5 +128,8 @@ WS: [ \t]+ -> channel(HIDDEN);
 LINE_COMMENT: '//' ~[\r\n]* -> channel(HIDDEN);
 BLOCK_COMMENT: '/*' .*? '*/' -> channel(HIDDEN);
 
+// 指数段(仅十进制尾部):e/E 都吃以保整词(1E-5 不撕裂),大写由解析层点名;
+// 正负号只在此处放行——1-3 仍按减法切分。
+fragment EXPONENT: [eE] [+-]? [0-9] [0-9A-Za-z_']*;
 fragment DIGIT: [0-9];
 fragment LETTER: [a-zA-Z];

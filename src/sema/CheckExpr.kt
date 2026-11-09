@@ -27,6 +27,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is WrapExpr -> wrapExpr(expr)
 
         is UnaryMinus -> unaryMinus(expr, expected)
+        is NotExpr -> notExpr(expr)
 
         is BitNotExpr -> bitNot(expr)
 
@@ -108,6 +109,15 @@ internal fun Check.unaryMinus(expr: UnaryMinus, expected: SemaType?): SemaType {
         diagnostics.error(Category.Type, expr.span, "该类型不能取负")
         SemaType.Error
     } else t
+}
+
+/** 逻辑非:操作数必须是 bool。 */
+internal fun Check.notExpr(expr: NotExpr): SemaType {
+    val t = expr(expr.inner)
+    return if (t != SemaType.Bool) {
+        diagnostics.error(Category.Type, expr.span, "逻辑非(!)只能作用于 bool")
+        SemaType.Error
+    } else SemaType.Bool
 }
 
 internal fun Check.bitNot(expr: BitNotExpr): SemaType {
@@ -195,7 +205,7 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
     // 双侧字面量协同:无后缀字面量按对侧数值类型适配(a + 1、1 + a_i64 同样工作)。
     // 仅算术与按位——移位量恒 i32、比较走自身的提升规则、逻辑是 bool,都不参与。
     val literalCoOp = expr.op in setOf(
-        BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div,
+        BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div, BinOp.Mod,
         BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor,
     )
     val rHint = (l0 as? SemaType.Bits)?.takeIf { literalCoOp && unsuffixedLiteral(expr.right) }
@@ -216,6 +226,14 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
         }
 
         BinOp.Sub, BinOp.Mul, BinOp.Div -> sameNumeric(expr, l, r)
+        BinOp.Mod -> {
+            // 取模按补码余数语义;浮点无 % (Low 层只有 SRem/URem)。
+            val t = sameNumeric(expr, l, r)
+            if (t is SemaType.Bits && t.arith == NumArith.Float) {
+                diagnostics.error(Category.Type, expr.span, "取模(%)仅支持整数,浮点请自行换算")
+                SemaType.Error
+            } else t
+        }
         BinOp.Eq, BinOp.Ne -> {
             val nameCompare = (l == SemaType.Name && r == SemaType.Name) ||
                 (l == SemaType.Name && r == SemaType.Str) || (l == SemaType.Str && r == SemaType.Name)
@@ -479,8 +497,11 @@ internal fun Check.failExpr(expr: FailExpr): SemaType {
 
 internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
     val scrut = expr(expr.scrutinee)
+    // or 模式的分支摊平后统一做覆盖性检查。
+    val patterns = expr.arms.flatMap { p ->
+        if (p.pattern is Pattern.Or) p.pattern.alternatives else listOf(p.pattern)
+    }
     if (scrut is SemaType.Or) {
-        val patterns = expr.arms.map { it.pattern }
         val catchAll =
             patterns.any { it is Pattern.Wildcard || (it is Pattern.Name && it.inner == null && it.name !in variants) }
         val cases =
@@ -488,6 +509,14 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
                 .toSet()
         if (!catchAll && !cases.containsAll(listOf("ok", "err"))) {
             diagnostics.error(Category.Result, expr.span, "Result match 必须覆盖 ok 和 err")
+        }
+    }
+    if (scrut == SemaType.Bool) {
+        val catchAll =
+            patterns.any { it is Pattern.Wildcard || (it is Pattern.Name && it.inner == null && it.name !in variants) }
+        val bools = patterns.filterIsInstance<Pattern.Bool>().map { it.value }.toSet()
+        if (!catchAll && !bools.containsAll(listOf(true, false))) {
+            diagnostics.error(Category.Type, expr.span, "bool match 必须覆盖 true 和 false(或用 _ 兜底)")
         }
     }
     if (expr.arms.isEmpty()) {
@@ -522,6 +551,26 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType) {
 
         is Pattern.Wildcard -> Unit
         is Pattern.Int -> expect(pattern.span, SemaType.I32, scrut)
+        is Pattern.Bool -> expect(pattern.span, SemaType.Bool, scrut)
+        is Pattern.Char -> expect(pattern.span, SemaType.Char, scrut)
+        is Pattern.Range -> {
+            expect(pattern.span, SemaType.I32, scrut)
+            if (pattern.lo >= pattern.hi) {
+                diagnostics.error(Category.Syntax, pattern.span, "范围模式上界必须大于下界(上界开区间)")
+            }
+        }
+
+        is Pattern.Or -> for (alt in pattern.alternatives) {
+            // 绑定的存在性无法在各分支间对齐,or 分支只允许条件形态;
+            // 载荷绑定同样拒绝(下降层 or 不产绑定,晚拒绝只会得到糊涂错误)。
+            if (alt is Pattern.Name && alt.name !in variants) {
+                diagnostics.error(Category.Syntax, alt.span, "or 模式分支不能绑定变量(只能是字面量/范围/无载荷变体)")
+            }
+            if ((alt is Pattern.Name && alt.inner is Pattern.Name) || (alt is Pattern.Result && alt.inner is Pattern.Name)) {
+                diagnostics.error(Category.Syntax, alt.span, "or 模式分支不能绑定载荷(载荷请用 _)")
+            }
+            bindPattern(alt, scrut)
+        }
         is Pattern.Name -> {
             val v = variants[pattern.name]
             if (v != null) {
