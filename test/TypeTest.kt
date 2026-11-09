@@ -9,6 +9,16 @@ import kotlin.test.assertTrue
 /** 类型与标量：字面量后缀、as 转换、比较提升与运算规则。 */
 class TypeTest : LumosTest() {
     @Test
+    fun printBoolWidensToI32() {
+        // 回归:bool 不是 Bits,widenedForPrint 曾按原样透传 LowI1,
+        // LowCheck 崩溃(期望 i32 实参)。表示统一:存储 i1,打印按 i32 加宽。
+        runs(
+            "act main -> i32 { print(true); val z = false == true; print(z); print(true && false); return 0 }",
+            "1\n0\n0\n",
+        )
+    }
+
+    @Test
     fun primitiveSuffixAndAs() {
         val src = """
             act main -> i32 {

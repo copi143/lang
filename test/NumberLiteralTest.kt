@@ -79,6 +79,15 @@ class NumberLiteralTest : LumosTest() {
     }
 
     @Test
+    fun mismatchedSuffixesGetNamedDiagnosticsInsteadOfTearing() {
+        // 词法统一放行 _i/_u/_f 形态:错配后缀由 Check 点名,
+        // 而不是撕成 字面量+NAME 触发误导性的"同行必须分号"语法错误。
+        assertDiagnostic("act main -> i32 { val x = 123_f32 ; return 0 }", "整数字面量后缀第一版支持")
+        assertDiagnostic("act main -> i32 { val x = 1.5_i32 ; return 0 }", "浮点字面量后缀第一版支持")
+        assertDiagnostic("act main -> i32 { val x = h'FF_f32 ; return 0 }", "整数字面量后缀第一版支持")
+    }
+
+    @Test
     fun suffixedLiteralsStillCompile() {
         // 后缀拆分回归：带后缀字面量正常通过全流程（emitLlvm 成功即止，不依赖 clang）。
         Compiler().emitLlvm(

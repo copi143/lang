@@ -336,6 +336,8 @@ internal fun bitsPrintName(ty: SemaType.Bits): String =
  * 33..64 位整数扩展/透传到 i64(ABI 通道),>64 位保持原宽(由生成的打印函数接)。
  */
 internal fun CoreToLow.FunctionLowering.widenedForPrint(v: LowValue, ty: SemaType): LowValue {
+    // bool 不是 Bits:表示是 LowI1,入参前按 i32 加宽(与 struct 字段入槽同款)。
+    if (ty == SemaType.Bool) return widenBoolToI32(v)
     val argTy = ty as? SemaType.Bits ?: return v
     if (v !is LowValue) return v
     return when {

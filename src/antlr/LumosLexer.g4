@@ -99,8 +99,11 @@ RBRACK: ']' { if (bracketDepth > 0) bracketDepth--; };
 
 NAME: (LETTER | '_') (LETTER | DIGIT | '_')*;
 
-INT: DIGIT+ ('_' [iu] DIGIT+)?;
-FLOAT: DIGIT+ '.' DIGIT+ ('_' 'f' DIGIT+)?;
+// 后缀形态统一放行 _i/_u/_f 三族:错配后缀(123_f32、1.5_i32)由 Check 点名
+// ("整型/浮点字面量后缀第一版支持 …"),而不是撕成 字面量+NAME 的意外语法错误
+// (与 parseRadix 的"词法圈定形态,进制位点名校验"同一哲学)。
+INT: DIGIT+ ('_' [iuf] DIGIT+)?;
+FLOAT: DIGIT+ '.' DIGIT+ ('_' [iuf] DIGIT+)?;
 
 STRING: '"' (~["\\\r\n] | '\\' .)* '"';
 // 字符字面量：撇号前缀 + 一个码点（'A / '字 / ''），不设闭合引号。
