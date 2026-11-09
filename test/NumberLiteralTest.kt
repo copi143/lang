@@ -1,70 +1,98 @@
 package lumos
 
 import lumos.diag.Category
+import lumos.util.NumLit
 import lumos.util.NumberLiterals
-import lumos.util.ParsedNumber
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-/** 数字字面量统一解析：后缀拆分、溢出防护与三处消费点（表达式 / 浮点 / match 模式）。 */
+/** 数字字面量统一解析:后缀 '定界、分隔符、进制、无点浮点,与三处消费点(表达式/浮点/match 模式)。 */
 class NumberLiteralTest : LumosTest() {
-    // ----- NumberLiterals.parseInt -----
+    // ----- NumberLiterals.parse:整数 -----
 
-    @Suppress("KotlinMisorderedAssertEqualsArguments")
     @Test
     fun intWithoutSuffix() {
-        assertEquals(ParsedNumber.Ok(123L, null), NumberLiterals.parseInt("123"))
+        assertEquals(NumLit.Int(123L, null), NumberLiterals.parse("123"))
     }
 
-    @Suppress("KotlinMisorderedAssertEqualsArguments")
     @Test
     fun intWithSuffix() {
-        assertEquals(ParsedNumber.Ok(42L, "i64"), NumberLiterals.parseInt("42_i64"))
-        assertEquals(ParsedNumber.Ok(1L, "u8"), NumberLiterals.parseInt("1_u8"))
+        assertEquals(NumLit.Int(42L, "i64"), NumberLiterals.parse("42'i64"))
+        assertEquals(NumLit.Int(1L, "u8"), NumberLiterals.parse("1'u8"))
     }
 
     @Test
     fun intOverflowReportedInsteadOfException() {
-        val n = NumberLiterals.parseInt("9223372036854775808_i64") // Long.MAX_VALUE + 1
-        assertTrue(n is ParsedNumber.Invalid && n.reason.contains("超出 i64"))
+        val n = NumberLiterals.parse("9223372036854775808'i64") // Long.MAX_VALUE + 1
+        assertTrue(n is NumLit.Bad && n.reason.contains("超出 i64"))
     }
 
     @Test
-    fun intShapeErrors() {
-        assertTrue(NumberLiterals.parseInt("1_") is ParsedNumber.Invalid)
-        assertTrue(NumberLiterals.parseInt("_i64") is ParsedNumber.Invalid)
-        assertTrue(NumberLiterals.parseInt("1__i64") is ParsedNumber.Invalid)
+    fun separatorShapeErrors() {
+        // '_' 是纯分隔符,必须夹在位之间:首/尾/连续/后缀内都不合法。
+        assertTrue(NumberLiterals.parse("1_") is NumLit.Bad)
+        assertTrue(NumberLiterals.parse("_i64") is NumLit.Bad)
+        assertTrue(NumberLiterals.parse("1__0") is NumLit.Bad)
+        assertTrue(NumberLiterals.parse("123'_i64") is NumLit.Bad)
     }
 
-    // ----- NumberLiterals.parseFloat -----
+    // ----- NumberLiterals.parse:浮点(带点 / 无点) -----
 
-    @Suppress("KotlinMisorderedAssertEqualsArguments")
     @Test
     fun floatWithoutSuffix() {
-        assertEquals(ParsedNumber.Ok(1.5, null), NumberLiterals.parseFloat("1.5"))
+        assertEquals(NumLit.Flt(1.5, null), NumberLiterals.parse("1.5"))
     }
 
-    @Suppress("KotlinMisorderedAssertEqualsArguments")
     @Test
     fun floatWithSuffix() {
-        assertEquals(ParsedNumber.Ok(2.0, "f64"), NumberLiterals.parseFloat("2.0_f64"))
+        assertEquals(NumLit.Flt(2.0, "f64"), NumberLiterals.parse("2.0'f64"))
+    }
+
+    @Test
+    fun dotlessFloatLiterals() {
+        // 无点浮点:f 后缀即浮点形态(456'f32 = 456.0f32),进制按值转(0xDEF = 3567.0)。
+        assertEquals(NumLit.Flt(456.0, "f32"), NumberLiterals.parse("456'f32"))
+        assertEquals(NumLit.Flt(3567.0, "f32"), NumberLiterals.parse("h'def'f32"))
     }
 
     @Test
     fun floatOverflowReportedInsteadOfInfinity() {
-        val raw = "9".repeat(400) + ".0" // 约 1e400，超出 f64 范围
-        val n = NumberLiterals.parseFloat(raw)
-        assertTrue(n is ParsedNumber.Invalid && n.reason.contains("超出 f64"))
+        val raw = "9".repeat(400) + ".0" // 约 1e400,超出 f64 范围
+        val n = NumberLiterals.parse(raw)
+        assertTrue(n is NumLit.Bad && n.reason.contains("超出 f64"))
     }
 
-    // ----- 编译期行为：表达式位置溢出走诊断，不再裸抛 NumberFormatException -----
+    // ----- 分隔符与最长匹配 -----
+
+    @Test
+    fun digitSeparatorsGroupDigits() {
+        assertEquals(NumLit.Int(1000000L, null), NumberLiterals.parse("1_000_000"))
+        assertEquals(NumLit.Int(170L, null), NumberLiterals.parse("b'1010_1010"))
+        assertEquals(NumLit.Int(233832242L, null), NumberLiterals.parse("h'deff_f32"))
+        assertEquals(NumLit.Flt(1000.5, "f64"), NumberLiterals.parse("1_000.5'f64"))
+    }
+
+    @Test
+    fun singleTokenNeverTears() {
+        // ' 在位串内:双后缀是一个 token 进解析层,点名而非撕成两个字面量。
+        val n = NumberLiterals.parse("123'i32'a")
+        assertTrue(n is NumLit.Bad && n.reason.contains("后缀只能有一个"))
+    }
+
+    @Test
+    fun oldUnderscoreSuffixGetsMigrationHint() {
+        val n = NumberLiterals.parse("123_i32")
+        assertTrue(n is NumLit.Bad && n.reason.contains("旧 _ 后缀已废除"))
+    }
+
+    // ----- 编译期行为:表达式位置溢出走诊断,不再裸抛 NumberFormatException -----
 
     @Test
     fun intOverflowIsDiagnostic() {
         val d = assertDiagnostic(
-            "act main -> i32 { val x = 99999999999999999999_i64; return 0 }",
+            "act main -> i32 { val x = 99999999999999999999'i64; return 0 }",
             "超出 i64",
         )
         assertEquals(Category.Unimplemented, d.category)
@@ -73,29 +101,54 @@ class NumberLiteralTest : LumosTest() {
     @Test
     fun floatOverflowIsDiagnostic() {
         assertDiagnostic(
-            "act main -> i32 { val x = " + "9".repeat(400) + ".0_f64 ; return 0 }",
+            "act main -> i32 { val x = " + "9".repeat(400) + ".0'f64 ; return 0 }",
             "超出 f64",
         )
     }
 
     @Test
     fun mismatchedSuffixesGetNamedDiagnosticsInsteadOfTearing() {
-        // 词法统一放行 _i/_u/_f 形态:错配后缀由 Check 点名,
-        // 而不是撕成 字面量+NAME 触发误导性的"同行必须分号"语法错误。
-        assertDiagnostic("act main -> i32 { val x = 123_f32 ; return 0 }", "整数字面量后缀第一版支持")
-        assertDiagnostic("act main -> i32 { val x = 1.5_i32 ; return 0 }", "浮点字面量后缀第一版支持")
-        assertDiagnostic("act main -> i32 { val x = h'FF_f32 ; return 0 }", "整数字面量后缀第一版支持")
+        // 未知后缀/错配后缀由 Check 点名,而不是撕成 字面量+NAME 的意外语法错误。
+        assertDiagnostic("act main -> i32 { val x = 123'x9 ; return 0 }", "整数字面量后缀第一版支持")
+        assertDiagnostic("act main -> i32 { val x = 1.5'i32 ; return 0 }", "浮点字面量后缀第一版支持")
+        assertDiagnostic("act main -> i32 { val x = 1.5_f32 ; return 0 }", "旧 _ 后缀已废除")
+    }
+
+    @Test
+    fun uppercaseRadixPrefixRecognizedButRejected() {
+        // 大写前缀整词识别(不撕裂)、按小写算出正常值,再点名要求小写写法。
+        val n = NumberLiterals.parse("H'FF")
+        assertTrue(n is NumLit.Bad && n.reason.contains("请用小写 h'") && n.reason.contains("255"))
+        assertDiagnostic("act main -> i32 { val x = H'FF; return 0 }", "进制前缀请用小写")
     }
 
     @Test
     fun suffixedLiteralsStillCompile() {
-        // 后缀拆分回归：带后缀字面量正常通过全流程（emitLlvm 成功即止，不依赖 clang）。
+        // 后缀拆分回归:带后缀字面量正常通过全流程(emitLlvm 成功即止,不依赖 clang)。
         Compiler().emitLlvm(
-            "fun f() -> i64 { return 42_i64 } act main -> i32 { val d = 1.5_f64; return 0 }",
+            "fun f() -> i64 { return 42'i64 } act main -> i32 { val d = 1.5'f64; return 0 }",
         )
     }
 
-    // ----- 编译期行为：match 模式字面量 -----
+    @Test
+    fun separatorsAndDotlessFloatRunEndToEnd() {
+        runs(
+            """
+            act main -> i32 {
+                val a: i64 = 1_000_000
+                val f = 456'f32
+                val h = h'deff_f32
+                val g = h'def'f32
+                val b = b'1010_1010
+                print(a); print(f); print(h); print(g); print(b)
+                return 0
+            }
+            """.trimIndent(),
+            "1000000\n456\n233832242\n3567\n170\n",
+        )
+    }
+
+    // ----- 编译期行为:match 模式字面量 -----
 
     @Test
     fun plainIntPatternStillWorks() {
@@ -106,9 +159,9 @@ class NumberLiteralTest : LumosTest() {
     fun suffixedPatternFailsFastWithClearMessage() {
         // 曾经是 AstBuilder 的 error() 崩溃;现在是携带原因的语法诊断(Invalid 模式)。
         val e = assertFailsWith<lumos.diag.CompileError> {
-            Compiler().emitLlvm("act main -> i32 { val x = match 1 { 1_i64 => 1 _ => 0 }; return x }")
+            Compiler().emitLlvm("act main -> i32 { val x = match 1 { 1'i64 => 1 _ => 0 }; return x }")
         }
-        assertTrue(e.message.orEmpty().contains("不支持类型后缀 _i64"))
+        assertTrue(e.message.orEmpty().contains("不支持类型后缀 'i64"))
     }
 
     @Test
@@ -121,44 +174,49 @@ class NumberLiteralTest : LumosTest() {
         assertTrue(e.message.orEmpty().contains("超出 i64"))
     }
 
-    // ----- 进制字面量：b'1010 / o'644 / h'e03 -----
+    // ----- 进制字面量:b'1010 / o'644 / h'e03 -----
 
-    @Suppress("KotlinMisorderedAssertEqualsArguments")
     @Test
     fun radixLiteralValues() {
-        assertEquals(ParsedNumber.Ok(10L, null), NumberLiterals.parseRadix("b'1010"))
-        assertEquals(ParsedNumber.Ok(420L, null), NumberLiterals.parseRadix("o'644"))
-        assertEquals(ParsedNumber.Ok(3587L, null), NumberLiterals.parseRadix("h'e03"))
-        assertEquals(ParsedNumber.Ok(255L, null), NumberLiterals.parseRadix("h'FF"))
+        assertEquals(NumLit.Int(10L, null), NumberLiterals.parse("b'1010"))
+        assertEquals(NumLit.Int(420L, null), NumberLiterals.parse("o'644"))
+        assertEquals(NumLit.Int(3587L, null), NumberLiterals.parse("h'e03"))
+        assertEquals(NumLit.Int(255L, null), NumberLiterals.parse("h'FF"))
     }
 
-    @Suppress("KotlinMisorderedAssertEqualsArguments")
     @Test
     fun radixLiteralWithSuffix() {
-        assertEquals(ParsedNumber.Ok(255L, "i64"), NumberLiterals.parseRadix("h'FF_i64"))
-        assertEquals(ParsedNumber.Ok(5L, "u8"), NumberLiterals.parseRadix("b'101_u8"))
+        assertEquals(NumLit.Int(255L, "i64"), NumberLiterals.parse("h'FF'i64"))
+        assertEquals(NumLit.Int(5L, "u8"), NumberLiterals.parse("b'101'u8"))
+    }
+
+    @Test
+    fun radixSeparatorIsNotSuffix() {
+        // 用户示例:h'def_f32(分隔符,0xDEFF32)与 h'def'f32(后缀,3567.0)是两个不同的值。
+        assertEquals(NumLit.Int(14614322L, null), NumberLiterals.parse("h'def_f32"))
+        assertEquals(NumLit.Flt(3567.0, "f32"), NumberLiterals.parse("h'def'f32"))
     }
 
     @Test
     fun radixLiteralRejectsIllegalDigit() {
-        assertTrue(NumberLiterals.parseRadix("b'102") is ParsedNumber.Invalid)
-        assertTrue(NumberLiterals.parseRadix("o'648") is ParsedNumber.Invalid)
-        assertTrue(NumberLiterals.parseRadix("h'g0") is ParsedNumber.Invalid)
+        assertTrue(NumberLiterals.parse("b'102") is NumLit.Bad)
+        assertTrue(NumberLiterals.parse("o'648") is NumLit.Bad)
+        assertTrue(NumberLiterals.parse("h'g0") is NumLit.Bad)
     }
 
     @Test
     fun radixLiteralOverflow() {
-        val n = NumberLiterals.parseRadix("b'" + "1".repeat(65)) // 65 位装不进 i64
-        assertTrue(n is ParsedNumber.Invalid && n.reason.contains("超出 i64"))
+        val n = NumberLiterals.parse("b'" + "1".repeat(65)) // 65 位装不进 i64
+        assertTrue(n is NumLit.Bad && n.reason.contains("超出 i64"))
     }
 
     @Test
     fun radixLiteralEndToEnd() {
-        // 端到端：与十进制等值、类型后缀参与 Check、非法位得到诊断。
+        // 端到端:与十进制等值、类型后缀参与 Check、非法位得到诊断。
         assertDiagnostic("act main -> i32 { val x = b'102; return 0 }", "非法二进制位")
         assertDiagnostic("act main -> i32 { val x = h'1Z; return 0 }", "非法十六进制位")
         Compiler().emitLlvm(
-            "fun f() -> i64 { return h'FF_i64 } act main -> i32 { val m = b'1010; val p = o'644;  return 0 }",
+            "fun f() -> i64 { return h'FF'i64 } act main -> i32 { val m = b'1010; val p = o'644;  return 0 }",
         )
     }
 
@@ -183,9 +241,9 @@ class NumberLiteralTest : LumosTest() {
     @Test
     fun radixPatternRejectsSuffixAndIllegalDigit() {
         val e1 = assertFailsWith<lumos.diag.CompileError> {
-            Compiler().emitLlvm("act main -> i32 { val x = match 1 { h'FF_i64 => 1 _ => 0 }; return x }")
+            Compiler().emitLlvm("act main -> i32 { val x = match 1 { h'FF'i64 => 1 _ => 0 }; return x }")
         }
-        assertTrue(e1.message.orEmpty().contains("不支持类型后缀 _i64"))
+        assertTrue(e1.message.orEmpty().contains("不支持类型后缀 'i64"))
 
         val e2 = assertFailsWith<lumos.diag.CompileError> {
             Compiler().emitLlvm("act main -> i32 { val x = match 1 { b'102 => 1 _ => 0 }; return x }")

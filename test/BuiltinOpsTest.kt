@@ -18,8 +18,8 @@ class BuiltinOpsTest : LumosTest() {
                 print(if abs(-2.5) == 2.5 { 1 } else { 0 })
                 print(min(-1, 1))
                 print(max(-1, 1))
-                print(max(1_i64, 2_i64) to i32)
-                print(min(200_u8, 0_u8) as i32)
+                print(max(1'i64, 2'i64) to i32)
+                print(min(200'u8, 0'u8) as i32)
                 print(if min(1.5, 0.25) == 0.25 { 1 } else { 0 })
                 return 0
             }
@@ -169,7 +169,7 @@ class BuiltinOpsTest : LumosTest() {
     @Test
     fun mixedTypesAreRejected() {
         assertDiagnostic(
-            "act main -> i32 { val x = min(1, 2_i64) ; return 0 }",
+            "act main -> i32 { val x = min(1, 2'i64) ; return 0 }",
             "同一数值类型",
         )
         assertDiagnostic(

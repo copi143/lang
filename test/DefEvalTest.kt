@@ -17,8 +17,8 @@ class DefEvalTest : LumosTest() {
         // 与运行时 Ugt 一致(否则 def 折叠出与运行时相反的 bool)。
         runs(
             """
-            def big() -> bool { return (5_u64 - 10_u64) > 1_u64 }
-            def small() -> bool { return 1_u64 < 5_u64 }
+            def big() -> bool { return (5'u64 - 10'u64) > 1'u64 }
+            def small() -> bool { return 1'u64 < 5'u64 }
             val X = big()
             val Y = small()
             act main -> i32 {
@@ -93,7 +93,7 @@ class DefEvalTest : LumosTest() {
             """
             val A: i32 = (7 & 3) | 8 ^ 2
             val S: i32 = 1 << 4
-            val W: u8 = 255_u8 + 1_u8
+            val W: u8 = 255'u8 + 1'u8
             act main -> i32 {
                 print(A)
                 print(S)
@@ -303,7 +303,7 @@ class DefEvalTest : LumosTest() {
     @Test
     fun wideIntegerDomainsAreRejected() {
         assertDiagnostic(
-            "val X: i128 = (5 as i128) * 2_i128\nact main -> i32 { print(X to i32) ; return 0 }",
+            "val X: i128 = (5 as i128) * 2'i128\nact main -> i32 { print(X to i32) ; return 0 }",
             "def 求值第一版只支持不超过 64 位的整数宽度",
         )
     }

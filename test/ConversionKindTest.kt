@@ -74,7 +74,7 @@ class ConversionKindTest : LumosTest() {
                 val a: i8 = 1
                 val b = a as i64
                 val c = 300 to u8
-                val d = 1_u32 bitcast i32
+                val d = 1'u32 bitcast i32
                 print(b to i32)
                 print(c as i32)
                 print(d)
@@ -88,11 +88,11 @@ class ConversionKindTest : LumosTest() {
             "是规范化,请写 to",
         )
         assertDiagnostic(
-            "act main -> i32 { val x = 1_u32 as i32 ; return 0 }",
+            "act main -> i32 { val x = 1'u32 as i32 ; return 0 }",
             "是重解释,请写 bitcast",
         )
         assertDiagnostic(
-            "act main -> i32 { val x = 1_i8 to i64 ; return 0 }",
+            "act main -> i32 { val x = 1'i8 to i64 ; return 0 }",
             "to 是规范化转换(值可能改变,来回稳定);Bits(width=8",
         )
     }
@@ -106,8 +106,8 @@ class ConversionKindTest : LumosTest() {
                 val a = 300
                 print(a as? i8 or -1)
                 print((a - 200) as? i8 or -1)
-                print((-1_i8) as? u8 or 255)
-                print(1_i8 as? u8 or 255)
+                print((-1'i8) as? u8 or 255)
+                print(1'i8 as? u8 or 255)
                 print(70000 as? u16 or 0)
                 return 0
             }
@@ -119,7 +119,7 @@ class ConversionKindTest : LumosTest() {
     @Test
     fun asQRejectsAlwaysSucceedingAndFloatDirections() {
         assertDiagnostic(
-            "act main -> i32 { val x = 1_i8 as? i64 or 0 ; return 0 }",
+            "act main -> i32 { val x = 1'i8 as? i64 or 0 ; return 0 }",
             "该转换总会成功,请直接写 as",
         )
         assertDiagnostic(
@@ -137,7 +137,7 @@ class ConversionKindTest : LumosTest() {
                 val a: i8 = 1
                 val b = a as i64
                 val c = 300 to u8
-                val d = 1_u32 bitcast i32
+                val d = 1'u32 bitcast i32
                 print(b to i32)
                 print(c as i32)
                 print(d)

@@ -43,10 +43,10 @@ class LiteralAdaptTest : LumosTest() {
         runs(
             """
             act main -> i32 {
-                val big = 1_i64
+                val big = 1'i64
                 print((big + 1) to i32)
                 print((1 + big) to i32)
-                print((1 & 3_i64) to i32)
+                print((1 & 3'i64) to i32)
                 print((big * 2) to i32)
                 return 0
             }
@@ -70,7 +70,7 @@ class LiteralAdaptTest : LumosTest() {
     @Test
     fun suffixedLiteralsStayExact() {
         val err = assertFailsWith<CompileError> {
-            Compiler().emitLlvm("act main -> i32 { val x: i64 = 10_i32 ; return 0 }")
+            Compiler().emitLlvm("act main -> i32 { val x: i64 = 10'i32 ; return 0 }")
         }
         assertTrue(err.diagnostics.any { it.message.contains("类型不匹配") })
     }
@@ -78,11 +78,11 @@ class LiteralAdaptTest : LumosTest() {
     @Test
     fun variablesDoNotWidenAndShiftAmountStaysI32() {
         assertDiagnostic(
-            "act main -> i32 { val a = 1 ; val x = a + 1_i64 ; return 0 }",
+            "act main -> i32 { val a = 1 ; val x = a + 1'i64 ; return 0 }",
             "运算两边必须是同一数值类型",
         )
         assertDiagnostic(
-            "act main -> i32 { val x = 1_i64 << 2_i64 ; return 0 }",
+            "act main -> i32 { val x = 1'i64 << 2'i64 ; return 0 }",
             "类型不匹配",
         )
     }

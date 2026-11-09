@@ -33,8 +33,8 @@ class BitOpsTest : LumosTest() {
             act main -> i32 {
                 print(1 << 4)
                 print(-16 >> 2)
-                print(240_u8 >> 2)
-                print((~240_u8 as i32) & 255)
+                print(240'u8 >> 2)
+                print((~240'u8 as i32) & 255)
                 return 0
             }
             """.trimIndent(),
@@ -48,12 +48,12 @@ class BitOpsTest : LumosTest() {
         runs(
             """
             act main -> i32 {
-                val big = 1_i64 << 40
+                val big = 1'i64 << 40
                 print((big >> 40) to i32)
-                print(((1_i64 << 34) >> 33) to i32)
-                val b = 64_u8 << 1
+                print(((1'i64 << 34) >> 33) to i32)
+                val b = 64'u8 << 1
                 print(b as i32)
-                print((128_u8 << 1) as i32)
+                print((128'u8 << 1) as i32)
                 return 0
             }
             """.trimIndent(),
@@ -120,15 +120,15 @@ class BitOpsTest : LumosTest() {
     fun mixedWidthsAreRejected() {
         // 无后缀字面量按对侧适配(1 成为 i64);变量侧不参与协同,仍拒绝。
         runs(
-            "act main -> i32 { val x = 1 & 2_i64 ; print(x to i32) ; return 0 }",
+            "act main -> i32 { val x = 1 & 2'i64 ; print(x to i32) ; return 0 }",
             "0\n",
         )
         assertDiagnostic(
-            "act main -> i32 { val a = 1 ; val x = a & 2_i64 ; return 0 }",
+            "act main -> i32 { val a = 1 ; val x = a & 2'i64 ; return 0 }",
             "按位运算两边必须是同一支持按位的整数类型",
         )
         assertDiagnostic(
-            "act main -> i32 { val x = 1 << 2_i64 ; return 0 }",
+            "act main -> i32 { val x = 1 << 2'i64 ; return 0 }",
             "类型不匹配",
         )
     }

@@ -1,85 +1,124 @@
 package lumos.util
 
 /**
- * 数字字面量的统一解析（表达式字面量与 match 模式共用）。
+ * 数字字面量的统一解析(表达式字面量与 match 模式共用)。
  *
- * 文法（LumosLexer.g4）已限定进入解析的文本形态：
- *   INT   = DIGIT+ ('_' [iu] DIGIT+)?            如 123 / 42_i64 / 1_u8
- *   FLOAT = DIGIT+ '.' DIGIT+ ('_' 'f' DIGIT+)?  如 1.5 / 2.0_f64
+ * 文法(LumosLexer.g4)以单条 NUM 规则吃满最长匹配,进入解析的文本形态:
+ *   十进制   = 数字位串,可带一个点(点后必须数字)  如 1_000 / 1.5 / 1.5'f64
+ *   进制     = [bBoOhH]' + 位串                    如 b'1010 / h'deff_f32
+ *   后缀     = 最后一个 ' 之后的类型名              如 123'i32 / 456'f32(无点浮点)
+ *   分隔符   = 夹在位之间的 _(纯分组,解析时剥除)
  *
- * 这里负责把文本拆成「数值 + 类型后缀」并完成数值转换：
- * - `'_'` 作为后缀分隔符的约定收口在此，调用方不再各自 split；
- * - 溢出（超出 Long / Double 表示范围）与结构异常（空后缀、多 `_`）
- *   返回 [ParsedNumber.Invalid]，由调用方走 UnsupportedExpr 等既有通道报告，
- *   避免 toLong() / toDouble() 直接抛 NumberFormatException 炸掉编译器；
- * - 后缀到 SemaType 的映射不属于解析职责，仍由 Check 的
- *   intLitType / floatLitType 负责。
+ * 职责边界:
+ * - 后缀定界(')、分隔符校验、进制字符集、数值转换与溢出检查在此收口,
+ *   错误返回 [NumLit.Bad],由调用方走 UnsupportedExpr 等既有通道点名报告
+ *   (词法层永不撕裂,123'i32'a / 1_ / 1__0 / H'FF 都是一个 token 进来);
+ * - 大写进制前缀整词识别并算出正常值,但按语言约定报错并建议小写写法;
+ * - 后缀到 SemaType 的映射不属于解析职责,仍由 Check 的
+ *   intLitType / floatLitType 负责(未知后缀原样透传,Check 点名)。
  */
+/** 带失败通道的解析结果(字符字面量等仍用;数字字面量见 [NumLit])。 */
 sealed interface ParsedNumber<out T> {
-    /** 解析成功：value 已完成数值转换；tag 为 '_' 之后的类型后缀（null = 未写）。 */
-    data class Ok<out T>(val value: T, val tag: String?) : ParsedNumber<T>
-
-    /** 文本不合法或数值不可表示；reason 面向使用者，可直接进入诊断。 */
+    data class Ok<out T>(val value: T) : ParsedNumber<T>
     data class Invalid(val reason: String) : ParsedNumber<Nothing>
 }
 
+sealed interface NumLit {
+    /** 十进制/进制整数;tag 为 ' 后缀(null = 未写)。 */
+    data class Int(val value: Long, val tag: String?) : NumLit
+
+    /** 浮点(带点,或无点浮点后缀 456'f32 = 456.0)。 */
+    data class Flt(val value: Double, val tag: String?) : NumLit
+
+    /** 文本不合法或数值不可表示;reason 面向使用者,可直接进入诊断。 */
+    data class Bad(val reason: String) : NumLit
+}
+
 object NumberLiterals {
-    /** 整数字面量：值装不进 i64 时报 Invalid（tag 只拆分不解释）。 */
-    fun parseInt(raw: String): ParsedNumber<Long> {
-        val (digits, tag) = splitSuffix(raw)
-        shapeError(digits, tag)?.let { return invalid(raw, it) }
-        val value = digits.toLongOrNull() ?: return invalid(raw, "整数超出 i64 表示范围")
-        return ParsedNumber.Ok(value, tag)
-    }
+    fun parse(raw: String): NumLit {
+        // 进制前缀引号位(b'/o'/h' 的 '):后缀搜索必须跳过它,否则 h'deff_f32
+        // 的前缀 ' 会被误认成后缀定界。
+        val prefixQuote = if (raw.length >= 2 && raw[1] == '\'' && raw[0] in "bBoOhH") 1 else -1
 
-    /** 浮点字面量：值超出 f64 范围（toDouble 得到 Infinity）时报 Invalid。 */
-    fun parseFloat(raw: String): ParsedNumber<Double> {
-        val (digits, tag) = splitSuffix(raw)
-        shapeError(digits, tag)?.let { return invalid(raw, it) }
-        val value = digits.toDoubleOrNull() ?: return invalid(raw, "浮点数不合法")
-        if (value.isInfinite()) return invalid(raw, "浮点数超出 f64 表示范围")
-        return ParsedNumber.Ok(value, tag)
-    }
-
-    /**
-     * 进制数字字面量：b'1010 / o'644 / h'e03，可选类型后缀（h'FF_i64）。
-     *
-     * 词法（RADIX_INT）只圈定形态，字符集合法性在此按进制校验——
-     * 非法位（如 b'102 的 2）得到点名诊断，而不是被撕成 NAME+CHAR 后的意外语法错误。
-     * 产出与十进制相同的 value+tag，后缀到类型的映射仍由 Check 负责。
-     */
-    fun parseRadix(raw: String): ParsedNumber<Long> {
-        val (base, baseLabel) = when (raw.first()) {
-            'b' -> 2 to "二进制"
-            'o' -> 8 to "八进制"
-            'h' -> 16 to "十六进制"
-            else -> return invalid(raw, "未知进制前缀")
+        // ---- 后缀:前缀引号之后的最后一个 ';再往前不许有 '(双后缀整词点名) ----
+        val q = raw.lastIndexOf('\'')
+        var tag: String? = null
+        if (q > prefixQuote) {
+            val before = raw.substring(0, q)
+            if ('\'' in before.drop(prefixQuote + 1)) return bad(raw, "后缀只能有一个('之后不能再有')")
+            tag = raw.substring(q + 1)
+            if (tag.isEmpty()) return bad(raw, "后缀 ' 之后缺少类型名")
+            if ('_' in tag) return bad(raw, "类型后缀不能包含 '_'")
         }
-        val (digits, tag) = splitSuffix(raw.substring(2))
-        shapeError(digits, tag)?.let { return invalid(raw, it) }
-        if (digits.any { Character.digit(it, base) < 0 }) {
-            return invalid(raw, "存在非法${baseLabel}位")
+
+        // ---- 进制:小写正式;大写整词识别、给值、点名建议小写 ----
+        if (prefixQuote >= 0) {
+            val prefix = raw[0]
+            val (base, label) = when (prefix.lowercaseChar()) {
+                'b' -> 2 to "二进制"
+                'o' -> 8 to "八进制"
+                else -> 16 to "十六进制"
+            }
+            val digitEnd = if (tag == null) raw.length else raw.length - tag.length - 1
+            val stripped = stripSeparators(raw.substring(2, digitEnd))
+                ?: return bad(raw, "'_' 分隔符必须夹在数字位之间")
+            if (stripped.isEmpty()) return bad(raw, "进制位部分为空")
+            if (stripped.any { Character.digit(it, base) < 0 }) return bad(raw, "存在非法${label}位")
+            val value = stripped.toLongOrNull(base) ?: return bad(raw, "整数超出 i64 表示范围")
+            if (prefix.isUpperCase()) {
+                return bad(raw, "进制前缀请用小写 ${prefix.lowercaseChar()}'(已识别为 $value)")
+            }
+            return lit(value, tag)
         }
-        val value = digits.toLongOrNull(base) ?: return invalid(raw, "整数超出 i64 表示范围")
-        return ParsedNumber.Ok(value, tag)
+
+        // ---- 十进制:至多一个点(词法已保证点后是数字);f 后缀 = 无点浮点 ----
+        val body = if (tag == null) raw else raw.substring(0, q)
+        val dot = body.count { it == '.' }
+        if (dot > 1) return bad(raw, "小数点至多一个")
+        // 分隔符剥除只动 '_':点必须保留给浮点值解析(1_000.5 → 1000.5)。
+        val sepBody = stripSeparators(body) ?: return bad(raw, "'_' 分隔符必须夹在数字位之间")
+        val floatShape = dot == 1 || (tag != null && tag.first() == 'f')
+        val strippedAll = sepBody.replace(".", "")
+        if (strippedAll.any { it !in '0'..'9' }) {
+            val c = strippedAll.first { it !in '0'..'9' }
+            // 旧 _ 后缀写法的迁移提示:位串剥分隔符后形如 123i32
+            return if (c in "iuf") bad(raw, "类型后缀请用 ' 形态(如 123'$c 开头的后缀):旧 _ 后缀已废除")
+            else bad(raw, "非法十进制位 '$c'(进制请用 b'/o'/h' 前缀)")
+        }
+        if (floatShape) {
+            val v = sepBody.toDoubleOrNull() ?: return bad(raw, "浮点数不合法")
+            if (v.isInfinite()) return bad(raw, "浮点数超出 f64 表示范围")
+            return NumLit.Flt(v, tag)
+        }
+        val v = strippedAll.toLongOrNull() ?: return bad(raw, "整数超出 i64 表示范围")
+        return NumLit.Int(v, tag)
     }
 
-    /** "123_i64" -> ("123", "i64")；"123" -> ("123", null)。 */
-    private fun splitSuffix(raw: String): Pair<String, String?> {
-        val parts = raw.split('_', limit = 2)
-        return parts[0] to parts.getOrNull(1)
+    /** 分隔符剥除与校验:_ 必须夹在位之间(不许首/尾/连续)。非法返回 null。 */
+    private fun stripSeparators(s: String): String? {
+        if ('_' !in s) return s
+        val out = StringBuilder()
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '_') {
+                val prev = s.getOrNull(i - 1)
+                val next = s.getOrNull(i + 1)
+                if (prev == null || next == null || !prev.isLetterOrDigit() || !next.isLetterOrDigit()) return null
+                i++
+                continue
+            }
+            out.append(c)
+            i++
+        }
+        return out.toString()
     }
 
-    /** 文法正常时不可达的结构异常兜底（如手写测试或未来文法放宽）。 */
-    private fun shapeError(digits: String, tag: String?): String? = when {
-        digits.isEmpty() -> "数字部分为空"
-        tag == "" -> "'_' 之后缺少类型后缀"
-        tag != null && '_' in tag -> "类型后缀不能包含 '_'"
-        else -> null
-    }
+    private fun bad(raw: String, why: String): NumLit = NumLit.Bad("$why: $raw")
 
-    private fun invalid(raw: String, why: String): ParsedNumber.Invalid =
-        ParsedNumber.Invalid("$why: $raw")
+    /** 整数值按后缀族分派:f 族 → 无点浮点(值转 Double);其余透传,Check 定型。 */
+    private fun lit(value: Long, tag: String?): NumLit =
+        if (tag != null && tag.first() == 'f') NumLit.Flt(value.toDouble(), tag) else NumLit.Int(value, tag)
 }
 
 /**
@@ -102,6 +141,6 @@ object CharLiterals {
             ?: return ParsedNumber.Invalid("码点书写不合法: $raw")
         if (value > 0x10FFFFL) return ParsedNumber.Invalid("码点超出 Unicode 上限: $raw")
         if (value in 0xD800..0xDFFFL) return ParsedNumber.Invalid("码点位于代理区，不是标量值: $raw")
-        return ParsedNumber.Ok(value.toInt(), null)
+        return ParsedNumber.Ok(value.toInt())
     }
 }

@@ -40,13 +40,13 @@ class ArrayGenericTest : LumosTest() {
             """
             act main -> i32 {
                 var b: []u8 = array(2)
-                b[0] = 200_u8
-                b[1] = 57_u8
+                b[0] = 200'u8
+                b[1] = 57'u8
                 print(b[0])
                 print(b[1])
                 var w: []i64 = array(2)
-                w[0] = 5000000000_i64
-                w[1] = w[0] + 1_i64
+                w[0] = 5000000000'i64
+                w[1] = w[0] + 1'i64
                 print(w[1])
                 return 0
             }
@@ -142,7 +142,7 @@ class ArrayGenericTest : LumosTest() {
             act main -> i32 {
                 val a = make(3)
                 var b = a
-                b[0] = 999_i64
+                b[0] = 999'i64
                 print(a[0])
                 print(b[0])
                 print(if a == b { 1 } else { 0 })
@@ -282,7 +282,7 @@ class ArrayGenericTest : LumosTest() {
         runs(
             """
             act main -> i32 {
-                val a = i64#[10_i64, 20_i64, 30_i64]
+                val a = i64#[10'i64, 20'i64, 30'i64]
                 print((a[0] + a[2]) to i32)
                 val empty = bool#[true, false]
                 print(if empty[0] { 1 } else { 0 })
@@ -314,7 +314,7 @@ class ArrayGenericTest : LumosTest() {
     @Test
     fun arrayLitRejectsMismatchedElementsAndNonScalarAnnotation() {
         assertDiagnostic(
-            "act main -> i32 { val a = #[1, 2_i64] ; return 0 }",
+            "act main -> i32 { val a = #[1, 2'i64] ; return 0 }",
             "类型不匹配",
         )
         runs(

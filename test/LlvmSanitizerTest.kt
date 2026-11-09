@@ -468,9 +468,9 @@ class LlvmSanitizerTest {
                 b[0] = 9.5
                 print(a[0])
                 var w: []i64 = array(2)
-                w[0] = 1_i64
+                w[0] = 1'i64
                 var by: []u8 = array(2)
-                by[0] = 7_u8
+                by[0] = 7'u8
                 var f: []bool = array(2)
                 f[0] = true
                 var row = Row#{ xs: array(3), flags: array(3) }
@@ -493,17 +493,17 @@ class LlvmSanitizerTest {
             var k = 0
             while k < 3 {
                 var a: []i128 = array(2)
-                a[0] = 1_i128
+                a[0] = 1'i128
                 var i = 0
                 while i < 70 {
-                    a[0] = a[0] * 3_i128
+                    a[0] = a[0] * 3'i128
                     i = i + 1
                 }
                 print(a[0])
-                var u: u128 = 1_u128
+                var u: u128 = 1'u128
                 i = 0
                 while i < 110 {
-                    u = u * 2_u128
+                    u = u * 2'u128
                     i = i + 1
                 }
                 print(u)

@@ -22,13 +22,13 @@ class TypeTest : LumosTest() {
     fun primitiveSuffixAndAs() {
         val src = """
             act main -> i32 {
-                print(1_i64)
-                print(1_i64 + 2_i64)
+                print(1'i64)
+                print(1'i64 + 2'i64)
                 print(3 as i64)
-                print(1_u8)
+                print(1'u8)
                 print(2.5)
-                print(2.5_f64 + 0.5)
-                val x: i64 = 4_i64
+                print(2.5'f64 + 0.5)
+                val x: i64 = 4'i64
                 print(x to i32)
                 return 0
             }
@@ -40,9 +40,9 @@ class TypeTest : LumosTest() {
     fun comparePromotesInts() {
         val src = """
             act main -> i32 {
-                print(if 1 == 1_i64 { 1 } else { 0 })
-                print(if 1_u8 < 2 { 1 } else { 0 })
-                print(if 1_i64 > 0 { 1 } else { 0 })
+                print(if 1 == 1'i64 { 1 } else { 0 })
+                print(if 1'u8 < 2 { 1 } else { 0 })
+                print(if 1'i64 > 0 { 1 } else { 0 })
                 return 0
             }
         """.trimIndent()
@@ -51,12 +51,12 @@ class TypeTest : LumosTest() {
 
     @Test
     fun noImplicitWiden() {
-        // 无后缀字面量按对侧适配(1 + 1_i64 的 1 成为 i64)——协同是显式字面量行为;
+        // 无后缀字面量按对侧适配(1 + 1'i64 的 1 成为 i64)——协同是显式字面量行为;
         // 变量侧没有隐式提升:val a = 1 的 a 是 i32,与 i64 运算仍报错。
         runs(
             """
             act main -> i32 {
-                print((1 + 1_i64) to i32)
+                print((1 + 1'i64) to i32)
                 return 0
             }
             """.trimIndent(),
@@ -67,7 +67,7 @@ class TypeTest : LumosTest() {
                 """
                 act main -> i32 {
                     val a = 1
-                    print((a + 1_i64) as i32)
+                    print((a + 1'i64) as i32)
                     return 0
                 }
                 """.trimIndent(),
@@ -166,11 +166,11 @@ class TypeTest : LumosTest() {
         runs(
             """
             act main -> i32 {
-                val hi: u8 = 200_u8
-                val lo: u8 = 100_u8
+                val hi: u8 = 200'u8
+                val lo: u8 = 100'u8
                 print(if hi > lo { 1 } else { 0 })
                 print(if hi < lo { 1 } else { 0 })
-                print(if hi >= 200_u8 { 1 } else { 0 })
+                print(if hi >= 200'u8 { 1 } else { 0 })
                 return 0
             }
             """.trimIndent(),
@@ -183,8 +183,8 @@ class TypeTest : LumosTest() {
         runs(
             """
             act main -> i32 {
-                val a: u8 = 200_u8
-                val b: u8 = 3_u8
+                val a: u8 = 200'u8
+                val b: u8 = 3'u8
                 print(a / b)
                 print(b / a)
                 return 0
@@ -199,9 +199,9 @@ class TypeTest : LumosTest() {
         runs(
             """
             act main -> i32 {
-                val a: u8 = 250_u8
+                val a: u8 = 250'u8
                 print(a)
-                print((a + 5_u8) as i32)
+                print((a + 5'u8) as i32)
                 print((a as i32) / 10)
                 return 0
             }

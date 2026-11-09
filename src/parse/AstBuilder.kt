@@ -5,6 +5,7 @@ import lumos.ast.standard.*
 import lumos.diag.Span
 import lumos.util.CharLiterals
 import lumos.util.NumberLiterals
+import lumos.util.NumLit
 import lumos.util.ParsedNumber
 import org.antlr.v4.runtime.ParserRuleContext
 import org.antlr.v4.runtime.Token
@@ -422,18 +423,12 @@ class AstBuilder {
             ResultExpr(it.NAME(0).text, it.NAME(1).text, it.argList().expr().map(::expr), span(it))
         }
 
-        ctx.INT() != null -> intLit(ctx.INT().text, span(ctx))
-        ctx.FLOAT() != null -> floatLit(ctx.FLOAT().text, span(ctx))
+        ctx.NUM() != null -> numLit(ctx.NUM().text, span(ctx))
         ctx.STRING() != null -> StringLit(unquote(ctx.STRING().text), span(ctx))
         ctx.CHAR() != null -> CharLit(CharLiterals.parseDirect(ctx.CHAR().text), span(ctx))
         ctx.CHAR_CODE() != null -> when (val c = CharLiterals.parseCode(ctx.CHAR_CODE().text)) {
             is ParsedNumber.Ok -> CharLit(c.value, span(ctx))
             is ParsedNumber.Invalid -> UnsupportedExpr(c.reason, span(ctx))
-        }
-
-        ctx.RADIX_INT() != null -> when (val n = NumberLiterals.parseRadix(ctx.RADIX_INT().text)) {
-            is ParsedNumber.Ok -> IntLit(n.value, n.tag, span(ctx))
-            is ParsedNumber.Invalid -> UnsupportedExpr(n.reason, span(ctx))
         }
 
         ctx.TRUE() != null -> BoolLit(true, span(ctx))
@@ -509,23 +504,20 @@ class AstBuilder {
             Pattern.Result(it.NAME(0).text, it.NAME(1).text, pattern(it.pattern()), span(it))
         }
 
-        ctx.INT() != null -> patternInt(NumberLiterals.parseInt(ctx.INT().text), span(ctx))
-        ctx.RADIX_INT() != null -> patternInt(NumberLiterals.parseRadix(ctx.RADIX_INT().text), span(ctx))
+        ctx.NUM() != null -> patternInt(NumberLiterals.parse(ctx.NUM().text), span(ctx))
         ctx.NAME() != null && ctx.NAME().text == "_" && ctx.pattern() == null -> Pattern.Wildcard(span(ctx))
         ctx.NAME() != null -> Pattern.Name(ctx.NAME().text, ctx.pattern()?.let { pattern(it) }, span(ctx))
         else -> Pattern.Wildcard(span(ctx))
     }
 
-    /** 模式整数字面量（十进制 / 进制共用）：Pattern 无错误通道，带后缀或非法形态在此 fail-fast。 */
-    private fun patternInt(n: ParsedNumber<Long>, span: Span): Pattern = when (n) {
-        is ParsedNumber.Ok if n.tag == null -> Pattern.Int(n.value, span)
+    /** 模式整数字面量(十进制/进制共用):Pattern 无错误通道,带后缀或非法形态在此 fail-fast。 */
+    private fun patternInt(n: NumLit, span: Span): Pattern = when (n) {
+        is NumLit.Int if n.tag == null -> Pattern.Int(n.value, span)
         // 与表达式侧 UnsupportedExpr 同款:降级为携带原因的节点,Check 报诊断
         // (不再 error() 崩溃——lenient 装载下会拖垮其余声明的检查)。
-        is ParsedNumber.Ok ->
-            Pattern.Invalid("match 模式字面量不支持类型后缀 _${n.tag}（第一版只支持无后缀的 i32）", span)
-
-        is ParsedNumber.Invalid ->
-            Pattern.Invalid("match 模式字面量不合法：${n.reason}", span)
+        is NumLit.Int -> Pattern.Invalid("match 模式字面量不支持类型后缀 '${n.tag}(第一版只支持无后缀的 i32)", span)
+        is NumLit.Flt -> Pattern.Invalid("match 模式字面量不支持浮点(${n.value})", span)
+        is NumLit.Bad -> Pattern.Invalid("match 模式字面量不合法：${n.reason}", span)
     }
 
     private fun fold(parts: List<StandardExpr>, ops: List<Token>, op: BinOp): StandardExpr {
@@ -537,16 +529,12 @@ class AstBuilder {
         return acc
     }
 
-    private fun intLit(raw: String, span: Span): StandardExpr =
-        when (val n = NumberLiterals.parseInt(raw)) {
-            is ParsedNumber.Ok -> IntLit(n.value, n.tag, span)
-            is ParsedNumber.Invalid -> UnsupportedExpr(n.reason, span)
-        }
-
-    private fun floatLit(raw: String, span: Span): StandardExpr =
-        when (val n = NumberLiterals.parseFloat(raw)) {
-            is ParsedNumber.Ok -> FloatLit(n.value, n.tag, span)
-            is ParsedNumber.Invalid -> UnsupportedExpr(n.reason, span)
+    /** NUM 字面量:按解析结果分整/浮(456'f32 无点浮点在解析层已判浮)。 */
+    private fun numLit(raw: String, span: Span): StandardExpr =
+        when (val n = NumberLiterals.parse(raw)) {
+            is NumLit.Int -> IntLit(n.value, n.tag, span)
+            is NumLit.Flt -> FloatLit(n.value, n.tag, span)
+            is NumLit.Bad -> UnsupportedExpr(n.reason, span)
         }
 
     private fun unquote(raw: String): String =

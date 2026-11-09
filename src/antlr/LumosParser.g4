@@ -90,7 +90,7 @@ actType: ACT funParamList (ARROW type)?;
 funParamList: LPAREN (funParam (COMMA funParam)*)? RPAREN;
 funParam: type;
 
-arraySize: INT | NAME;
+arraySize: NUM | NAME;
 
 // SEMI 只作语句分隔符;是否"有效"(后面还有语句)由 LayoutCheck 裁决并点名,
 // 文法放开是为了让错误恢复与报错定位不受损。
@@ -148,8 +148,7 @@ matchExpr: MATCH expr LBRACE (matchArm | nl)* RBRACE;
 matchArm: pattern MATCHARROW expr;
 pattern
     : resultPattern
-    | INT
-    | RADIX_INT
+    | NUM
     | NAME (LPAREN pattern RPAREN)?
     ;
 
@@ -195,12 +194,10 @@ postfixOp
 
 primary
     : resultConstruct
-    | INT
-    | FLOAT
+    | NUM
     | STRING
     | CHAR
     | CHAR_CODE
-    | RADIX_INT
     | TRUE
     | FALSE
     | NAME (LT type (COMMA type)* GT)? LSHARPLBRACE (fieldInit | COMMA | nl)* RBRACE

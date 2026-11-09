@@ -99,7 +99,7 @@ object SemanticHighlight {
             when (type) {
                 LumosLexer.LINE_COMMENT, LumosLexer.BLOCK_COMMENT -> put(line, col, tokText.length, T_COMMENT, 0)
                 LumosLexer.STRING, LumosLexer.CHAR, LumosLexer.CHAR_CODE -> put(line, col, tokText.length, T_STRING, 0)
-                LumosLexer.INT, LumosLexer.FLOAT, LumosLexer.RADIX_INT -> put(line, col, tokText.length, T_NUMBER, 0)
+                LumosLexer.NUM -> put(line, col, tokText.length, T_NUMBER, 0)
                 LumosLexer.ADDR -> put(line, col, tokText.length, T_TYPE, 0)
                 LumosLexer.LSHARPBRACK, LumosLexer.LSHARPLBRACE -> {
                     // 构造标记;紧邻其前的 NAME 是类型名(i32#[…] / S#{…}),补标类型色。

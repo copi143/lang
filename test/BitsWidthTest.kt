@@ -14,11 +14,11 @@ class BitsWidthTest : LumosTest() {
         runs(
             """
             act main -> i32 {
-                var u: u16 = 60000_u16
+                var u: u16 = 60000'u16
                 print(u)
-                print(u / 1000_u16)
-                print(if u > 50000_u16 { 1 } else { 0 })
-                print(if u < 50000_u16 { 1 } else { 0 })
+                print(u / 1000'u16)
+                print(if u > 50000'u16 { 1 } else { 0 })
+                print(if u < 50000'u16 { 1 } else { 0 })
                 return 0
             }
             """.trimIndent(),
@@ -31,10 +31,10 @@ class BitsWidthTest : LumosTest() {
         runs(
             """
             act main -> i32 {
-                val i: i16 = -300_i16
+                val i: i16 = -300'i16
                 print(i)
                 print(-i)
-                print(i / 3_i16)
+                print(i / 3'i16)
                 return 0
             }
             """.trimIndent(),
@@ -47,10 +47,10 @@ class BitsWidthTest : LumosTest() {
         runs(
             """
             act main -> i32 {
-                val f: f32 = 2.5_f32
-                print(f * 2.0_f32)
-                print(0.5_f32 + 0.25_f32)
-                print(if 1.5_f32 < 2.5_f32 { 1 } else { 0 })
+                val f: f32 = 2.5'f32
+                print(f * 2.0'f32)
+                print(0.5'f32 + 0.25'f32)
+                print(if 1.5'f32 < 2.5'f32 { 1 } else { 0 })
                 return 0
             }
             """.trimIndent(),
@@ -64,8 +64,8 @@ class BitsWidthTest : LumosTest() {
             """
             act main -> i32 {
                 var a: []f32 = array(2)
-                a[0] = 1.5_f32
-                a[1] = 0.25_f32
+                a[0] = 1.5'f32
+                a[1] = 0.25'f32
                 print(a[0] + a[1])
                 print((a[0] as f64) + 0.25)
                 print(len(a))
@@ -81,10 +81,10 @@ class BitsWidthTest : LumosTest() {
         runs(
             """
             act main -> i32 {
-                val a: u32 = 4000000000_u32
-                print(a / 1000000000_u32)
-                val b: u64 = 10000000000_u64
-                print(b / 1000000000_u64)
+                val a: u32 = 4000000000'u32
+                print(a / 1000000000'u32)
+                val b: u64 = 10000000000'u64
+                print(b / 1000000000'u64)
                 return 0
             }
             """.trimIndent(),
@@ -97,10 +97,10 @@ class BitsWidthTest : LumosTest() {
         runs(
             """
             act main -> i32 {
-                val u: u8 = 200_u8
+                val u: u8 = 200'u8
                 print(if u < 1000 { 1 } else { 0 })
-                val i: i64 = -1_i64
-                print(if i < 1_i64 { 1 } else { 0 })
+                val i: i64 = -1'i64
+                print(if i < 1'i64 { 1 } else { 0 })
                 return 0
             }
             """.trimIndent(),
@@ -127,7 +127,7 @@ class BitsWidthTest : LumosTest() {
     @Test
     fun negativeOnUnsignedIsRejected() {
         assertDiagnostic(
-            "act main -> i32 { val x: u16 = -1_u16 ; return 0 }",
+            "act main -> i32 { val x: u16 = -1'u16 ; return 0 }",
             "该类型不能取负",
         )
     }
@@ -139,14 +139,14 @@ class BitsWidthTest : LumosTest() {
         runs(
             """
             act main -> i32 {
-                var v: u128 = 1_u128
+                var v: u128 = 1'u128
                 var i = 0
                 while i < 100 {
-                    v = v * 2_u128
+                    v = v * 2'u128
                     i = i + 1
                 }
                 print(v)
-                print(v / 4_u128)
+                print(v / 4'u128)
                 return 0
             }
             """.trimIndent(),
@@ -159,15 +159,15 @@ class BitsWidthTest : LumosTest() {
         runs(
             """
             act main -> i32 {
-                var w: i128 = 1_i128
+                var w: i128 = 1'i128
                 var i = 0
                 while i < 40 {
-                    w = w * 2_i128
+                    w = w * 2'i128
                     i = i + 1
                 }
                 print(-w)
-                print(w / 1000000000000_i128)
-                print(if w > 1000000000000_i128 { 1 } else { 0 })
+                print(w / 1000000000000'i128)
+                print(if w > 1000000000000'i128 { 1 } else { 0 })
                 return 0
             }
             """.trimIndent(),
@@ -181,13 +181,13 @@ class BitsWidthTest : LumosTest() {
             """
             act main -> i32 {
                 var a: []i128 = array(2)
-                a[0] = 1_i128
+                a[0] = 1'i128
                 var i = 0
                 while i < 80 {
-                    a[0] = a[0] * 2_i128
+                    a[0] = a[0] * 2'i128
                     i = i + 1
                 }
-                a[1] = a[0] + 1_i128
+                a[1] = a[0] + 1'i128
                 print(a[1])
                 print(len(a))
                 return 0

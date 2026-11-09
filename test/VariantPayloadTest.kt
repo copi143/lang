@@ -17,10 +17,10 @@ class VariantPayloadTest : LumosTest() {
                 f(f32),
             }
             act main -> i32 {
-                val x = match f(1.5_f32) {
+                val x = match f(1.5'f32) {
                     f(v) => v
                 }
-                print(if x == 1.5_f32 { 1 } else { 0 })
+                print(if x == 1.5'f32 { 1 } else { 0 })
                 return 0
             }
             """.trimIndent(),
@@ -36,8 +36,8 @@ class VariantPayloadTest : LumosTest() {
                 w(i64),
             }
             act main -> i32 {
-                print(if w(4294967296_i64) == w(8589934592_i64) { 1 } else { 0 })
-                print(if w(7_i64) == w(7_i64) { 1 } else { 0 })
+                print(if w(4294967296'i64) == w(8589934592'i64) { 1 } else { 0 })
+                print(if w(7'i64) == w(7'i64) { 1 } else { 0 })
                 return 0
             }
             """.trimIndent(),
