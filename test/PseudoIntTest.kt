@@ -259,6 +259,50 @@ class PseudoIntTest : LumosTest() {
     }
 
     @Test
+    fun signThreeStateRules() {
+        // 未定(无后缀)吸附任意显式符号;显式 'i/'u 只配同符号。
+        runs(
+            """
+            act main -> i32 {
+                print(1'i32 + 1)
+                print(1'u32 + 1)
+                print(1'i32 + 1'i)
+                print(1'u32 + 1'u)
+                return 0
+            }
+            """.trimIndent(),
+            "2\n2\n2\n2\n",
+        )
+    }
+
+    @Test
+    fun explicitSignDoesNotCross() {
+        assertDiagnostic("act main -> i32 { val x = 1'i32 + 1'u ; return 0 }", "已显式声明为无符号('u),不能物化为 i32")
+        assertDiagnostic("act main -> i32 { val x = 1'u32 + 1'i ; return 0 }", "已显式声明为有符号('i),不能物化为 u32")
+    }
+
+    @Test
+    fun explicitSignConflictNamedAtFold() {
+        assertDiagnostic("act main -> i32 { val x = 1'i + 1'u ; return 0 }", "显式符号冲突:'i 与 'u 不能直接运算")
+        assertDiagnostic("act main -> i32 { val b = 1'i == 1'u ; return 0 }", "显式符号冲突:'i 与 'u 不能直接比较")
+    }
+
+    @Test
+    fun undecidedSideAbsorbsExplicitSignInComparison() {
+        // 100'u == 100:未定侧吸附无符号,在无符号域比较。
+        runs(
+            """
+            act main -> i32 {
+                print(if 100'u == 100 { 1 } else { 0 })
+                print(if 100'i == 100 { 1 } else { 0 })
+                return 0
+            }
+            """.trimIndent(),
+            "1\n1\n",
+        )
+    }
+
+    @Test
     fun hoverShowsPendingBeforeSweepAsMaterialized() {
         // 悬停走完整 Check(含兜底物化),显示的是凝固后的具体类型。
         val src = "act main -> i32 {\n    val a = 1\n    print(a)\n    return 0\n}"

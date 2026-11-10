@@ -20,17 +20,22 @@ sealed interface SemaType {
         val arith: NumArith,
     ) : SemaType
 
+    /** 伪类型符号性:未定(无后缀,可吸附任意具体符号)/ 显有符号('i)/ 显无符号('u)。 */
+    enum class PseudoSign { Undecided, Signed, Unsigned }
+
     /**
-     * 编译期整型伪类型(占位):无后缀整数字面量的延迟物化形态——值已知,
-     * 宽度待定;接触具体类型(后缀/期望/赋值目标)时凝固,无约束时按值域
-     * 晋升(i32→i64)。仅存在于 Check 层,Core/Low 永远见不到(函数末尾
-     * 扫描兜底物化)。uint 形态已定义、暂无产生源(留待无符号字面量书写)。
+     * 编译期整型伪类型(占位):无后缀(未定)或 'i/'u(显式符号)整数字面量的
+     * 延迟物化形态——值已知,宽度待定;接触具体类型时凝固(显式符号不可跨界:
+     * 'i 不进无符号、'u 不进有符号),无约束时按值域梯子凝固(未定/有符号走
+     * i32→i64,无符号走 u32→u64)。仅存在于 Check 层,Core/Low 永远见不到。
      */
-    data class PseudoInt(val value: Long, val unsigned: Boolean = false) : SemaType {
+    data class PseudoInt(val value: Long, val sign: PseudoSign = PseudoSign.Undecided) : SemaType {
+        val unsigned: Boolean get() = sign == PseudoSign.Unsigned
+
         // 类型同一性只看符号性:值是物化用的伴随数据,不参与类型相等
         // (否则 if/match 分支统一会把 PseudoInt(1) 与 PseudoInt(0) 视为不同类型)。
-        override fun equals(other: Any?): Boolean = other is PseudoInt && other.unsigned == unsigned
-        override fun hashCode(): Int = unsigned.hashCode() * 31 + PseudoInt::class.hashCode()
+        override fun equals(other: Any?): Boolean = other is PseudoInt && other.sign == sign
+        override fun hashCode(): Int = sign.hashCode() * 31 + PseudoInt::class.hashCode()
     }
 
     data object Bool : SemaType
