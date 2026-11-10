@@ -560,7 +560,7 @@ class AstBuilder {
     /** NUM 字面量:按解析结果分整/浮(456'f32 无点浮点在解析层已判浮)。 */
     private fun numLit(raw: String, span: Span): StandardExpr =
         when (val n = NumberLiterals.parse(raw)) {
-            is NumLit.Int -> IntLit(n.value, n.tag, span)
+            is NumLit.Int -> IntLit(n.value, n.tag, span, n.wide)
             is NumLit.Flt -> FloatLit(n.value, n.tag, span)
             is NumLit.Bad -> UnsupportedExpr(n.reason, span)
         }

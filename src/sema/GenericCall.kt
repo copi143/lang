@@ -152,7 +152,7 @@ internal fun Check.genericCall(
                     // 自由 Var(具体调用方):伪值上梯子并绑定 T(id(5) ⇒ T = i32)。
                     bound == null -> {
                         val p = argTys[i] as SemaType.PseudoInt
-                        val ladder = ladderOf(p.value, p.sign)
+                        val ladder = ladderOf(p.value, p.sign, p.wide)
                         materializeExpr(args[i], ladder)
                         argTys[i] = ladder
                         bindings[target.name] = ladder
@@ -171,7 +171,8 @@ internal fun Check.genericCall(
             }
 
             else -> {
-                val ladder = ladderOf((argTys[i] as SemaType.PseudoInt).value, (argTys[i] as SemaType.PseudoInt).sign)
+                val pv = argTys[i] as SemaType.PseudoInt
+                        val ladder = ladderOf(pv.value, pv.sign, pv.wide)
                 materializeExpr(args[i], ladder)
                 argTys[i] = ladder
                 unifyGeneric(paramTys[i], ladder, bindings)

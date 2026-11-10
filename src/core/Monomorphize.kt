@@ -210,12 +210,7 @@ class Monomorphize(private val program: CoreProgram) {
             is CoreIntLit -> {
                 val t = subst(e.type)
                 if (t is SemaType.Bits && t.arith != lumos.ast.NumArith.Float) {
-                    val fits = t.width > 64 || when (t.arith) {
-                        lumos.ast.NumArith.Unsigned -> e.value in 0..(1L shl t.width.coerceAtMost(63)) - 1
-                        else -> e.value >= -(1L shl (t.width.coerceAtMost(63) - 1)) &&
-                            e.value < (1L shl (t.width.coerceAtMost(63) - 1))
-                    }
-                    if (!fits) throw CompileError(
+                    if (!lumos.sema.fitsLongInBits(e.value, t)) throw CompileError(
                         listOf(
                             lumos.diag.Diagnostic(
                                 e.span,

@@ -145,12 +145,24 @@ internal fun Check.numericWidthError(name: String): String {
 internal fun Check.typeNameOf(bits: SemaType.Bits): String =
     (if (bits.arith == NumArith.Unsigned) "u" else "i") + bits.width
 
-internal fun Check.fitsInt(v: Long, bits: SemaType.Bits): Boolean = bits.width > 64 || when (bits.arith) {
-    NumArith.Unsigned -> v >= 0 && (bits.width == 64 || v < (1L shl bits.width))
-    NumArith.Signed -> when (bits.width) {
-        64 -> true
-        else -> v in (-(1L shl (bits.width - 1))..(1L shl (bits.width - 1)) - 1)
-    }
+internal fun Check.fitsInt(v: Long, bits: SemaType.Bits, wide: Boolean = false): Boolean =
+    fitsLongInBits(v, bits, wide)
+
+/**
+ * Long 位模式能否放进目标整数域(ULong 解析使值域到 2^64-1):
+ * - >64 位恒放;u64 任意位模式都放(负位模式是 ≥2^63 的正值);
+ * - 无符号按位模式无符号比较;有符号按补码区间。
+ */
+internal fun fitsLongInBits(v: Long, bits: SemaType.Bits, wide: Boolean = false): Boolean = when {
+    // wide(真值 ∈ [2^63, 2^64)):仅 >64 位有符号或 u64 放得下。
+    wide -> bits.width > 64 ||
+        (bits.arith == NumArith.Unsigned && bits.width == 64)
+    bits.width > 64 -> true
+    bits.arith == NumArith.Unsigned ->
+        bits.width == 64 || v >= 0 && v.toULong() < (1UL shl bits.width)
+
+    bits.arith == NumArith.Signed -> bits.width == 64 ||
+        v in (-(1L shl (bits.width - 1))..(1L shl (bits.width - 1)) - 1)
 
     else -> true
 }

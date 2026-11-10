@@ -318,10 +318,11 @@ private fun CoreToLow.FunctionLowering.lowerStrBuiltin(arg: CoreExpr): LV {
 
 
 internal fun CoreToLow.FunctionLowering.printTarget(ty: SemaType): String = when {
-    // 窄整已在实参侧提升;33..64 位经 i64 通道(u64 超 i63 的 printf 精度是已知边界);
-    // 更宽(>64)走编译器按需生成的 __print_bits 系列(emitter 拼递归除 10 的 IR)。
+    // 窄整已在实参侧提升;33..64 位有符号经 i64 通道;
+    // u64 与 >64 位走编译器按需生成的 __print_bits 系列(u64 的 ≥2^63 值
+    // 经 i64 通道会按补码误打印——曾经的已知边界,现已路由到生成器)。
     ty is SemaType.Bits && ty.arith != NumArith.Float && ty.width <= 32 -> "rt_print_i32"
-    ty is SemaType.Bits && ty.arith != NumArith.Float && ty.width <= 64 -> "rt_print_i64"
+    ty is SemaType.Bits && ty.arith == NumArith.Signed && ty.width <= 64 -> "rt_print_i64"
     ty is SemaType.Bits && ty.arith != NumArith.Float -> bitsPrintName(ty)
     ty is SemaType.Bits -> "rt_print_f64"
     ty == SemaType.Bool -> "rt_print_bool"

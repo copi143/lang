@@ -29,7 +29,12 @@ sealed interface SemaType {
      * 'i 不进无符号、'u 不进有符号),无约束时按值域梯子凝固(未定/有符号走
      * i32→i64,无符号走 u32→u64)。仅存在于 Check 层,Core/Low 永远见不到。
      */
-    data class PseudoInt(val value: Long, val sign: PseudoSign = PseudoSign.Undecided) : SemaType {
+    data class PseudoInt(
+        val value: Long,
+        val sign: PseudoSign = PseudoSign.Undecided,
+        /** 字面量经 ULong 兜底解析(真值 ∈ [2^63, 2^64));折叠结果恒 false。 */
+        val wide: Boolean = false,
+    ) : SemaType {
         val unsigned: Boolean get() = sign == PseudoSign.Unsigned
 
         // 类型同一性只看符号性:值是物化用的伴随数据,不参与类型相等

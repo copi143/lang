@@ -24,8 +24,10 @@ sealed interface ParsedNumber<out T> {
 }
 
 sealed interface NumLit {
-    /** 十进制/进制整数;tag 为 ' 后缀(null = 未写)。 */
-    data class Int(val value: Long, val tag: String?) : NumLit
+    /** 十进制/进制整数;tag 为 ' 后缀(null = 未写)。
+     *  wide = 值经 ULong 兜底解析(真值在 [2^63, 2^64),位模式为负)——
+     *  梯子按它区分"真负数折叠值"与"≥2^63 的正值"。 */
+    data class Int(val value: Long, val tag: String?, val wide: Boolean = false) : NumLit
 
     /** 浮点(带点,或无点浮点后缀 456'f32 = 456.0)。 */
     data class Flt(val value: Double, val tag: String?) : NumLit
@@ -87,7 +89,18 @@ object NumberLiterals {
                 ?: return bad(raw, "'_' 分隔符必须夹在数字位之间")
             if (stripped.isEmpty()) return bad(raw, "进制位部分为空")
             if (stripped.any { Character.digit(it, base) < 0 }) return bad(raw, "存在非法${label}位")
-            val value = stripped.toLongOrNull(base) ?: return bad(raw, "整数超出 i64 表示范围")
+            // Long 先行,ULong 兜底(正字面量可到 2^64-1,由梯子物化到 i128/u64);
+            // 更大的值等 BigInteger 化(独立相位)。兜底成功 = wide(位模式为负)。
+            val direct = stripped.toLongOrNull(base)
+            if (direct == null) {
+                val u = stripped.toULongOrNull(base)
+                    ?: return bad(raw, "整数超出 2^64-1 表示范围(更大的字面量待 BigInteger 支持)")
+                if (prefix.isUpperCase()) {
+                    return bad(raw, "进制前缀请用小写 ${prefix.lowercaseChar()}'(已识别为 ${u})")
+                }
+                return lit(u.toLong(), tag, wide = true)
+            }
+            val value = direct
             if (prefix.isUpperCase()) {
                 return bad(raw, "进制前缀请用小写 ${prefix.lowercaseChar()}'(已识别为 $value)")
             }
@@ -136,8 +149,11 @@ object NumberLiterals {
             if (v.isInfinite()) return bad(raw, "浮点数超出 f64 表示范围")
             return NumLit.Flt(v, tag)
         }
-        val v = strippedAll.toLongOrNull() ?: return bad(raw, "整数超出 i64 表示范围")
-        return NumLit.Int(v, tag)
+        val direct = strippedAll.toLongOrNull()
+        if (direct != null) return NumLit.Int(direct, tag)
+        val u = strippedAll.toULongOrNull()
+            ?: return bad(raw, "整数超出 2^64-1 表示范围(更大的字面量待 BigInteger 支持)")
+        return NumLit.Int(u.toLong(), tag, wide = true)
     }
 
     /** 分隔符剥除与校验:_ 必须夹在位之间(不许首/尾/连续)。非法返回 null。 */
@@ -163,8 +179,8 @@ object NumberLiterals {
     private fun bad(raw: String, why: String): NumLit = NumLit.Bad("$why: $raw")
 
     /** 整数值按后缀族分派:f 族 → 无点浮点(值转 Double);其余透传,Check 定型。 */
-    private fun lit(value: Long, tag: String?): NumLit =
-        if (tag != null && tag.first() == 'f') NumLit.Flt(value.toDouble(), tag) else NumLit.Int(value, tag)
+    private fun lit(value: Long, tag: String?, wide: Boolean = false): NumLit =
+        if (tag != null && tag.first() == 'f') NumLit.Flt(value.toDouble(), tag) else NumLit.Int(value, tag, wide)
 }
 
 /**

@@ -102,7 +102,13 @@ data class DerefLValue(val expr: StandardExpr, override val span: Span) : LValue
 
 sealed class StandardExpr : StandardNode, Expr()
 
-data class IntLit(val value: Long, val tag: String? = null, override val span: Span) : StandardExpr()
+data class IntLit(
+    val value: Long,
+    val tag: String? = null,
+    override val span: Span,
+    /** 值经 ULong 兜底解析(真值 ∈ [2^63, 2^64),位模式为负);梯子据此分档。 */
+    val wide: Boolean = false,
+) : StandardExpr()
 
 data class FloatLit(val value: Double, val tag: String? = null, override val span: Span) : StandardExpr()
 

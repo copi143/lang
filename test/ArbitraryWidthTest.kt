@@ -67,6 +67,38 @@ class ArbitraryWidthTest : LumosTest() {
     }
 
     @Test
+    fun doublingLadderAndWideLiterals() {
+        // 梯子自 32 翻倍:超 i63 的无后缀值 → i128;[2^63, 2^64) 的 u 后缀 → u64。
+        runs(
+            """
+            act main -> i32 {
+                print(9999999999999999999)
+                print(9223372036854775808)
+                print(18446744073709551615'u)
+                val x: u64 = 9223372036854775808
+                print(x)
+                return 0
+            }
+            """.trimIndent(),
+            "9999999999999999999\n9223372036854775808\n18446744073709551615\n9223372036854775808\n",
+        )
+    }
+
+    @Test
+    fun wideLiteralWithFiniteSuffixChecked() {
+        // [2^63, 2^64) 的值带有限后缀:u64 放得下;i64 点名(位模式不得静默当负数)。
+        runs("act main -> i32 { val x = 18446744073709551615'u64 ; print(x) ; return 0 }", "18446744073709551615\n")
+        assertDiagnostic(
+            "act main -> i32 { val x = 9223372036854775808'i64 ; return 0 }",
+            "字面量 9223372036854775808 超出 i64 值域",
+        )
+        assertDiagnostic(
+            "act main -> i32 { val x = 99999999999999999999 ; return 0 }",
+            "超出 2^64-1 表示范围",
+        )
+    }
+
+    @Test
     fun boundaries() {
         // i1/u1 拒(bool 域);f31 拒(浮点仍限 32/64);数组元素 >128 位拒(rt 槽上限)。
         assertDiagnostic("act main -> i32 { val x: i1 = 1 ; return 0 }", "宽度只支持")

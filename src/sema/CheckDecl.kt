@@ -180,7 +180,7 @@ internal fun Check.inferConstTypes(program: Program) {
                 currentColor = savedColor
                 // 顶层常量是编译期值:整型伪值即刻按梯子凝固(def 求值要具体类型)。
                 if (inferred is SemaType.PseudoInt) {
-                    val target = ladderOf(inferred.value, inferred.sign)
+                    val target = ladderOf(inferred.value, inferred.sign, inferred.wide)
                     materializeExpr(value, target)
                     inferred = target
                 }
@@ -261,7 +261,7 @@ internal fun Check.checkDecls(program: Program) {
                         currentColor = savedColor
                         // 无标注常量的占位 Error 或伪值:按登记类型/梯子凝固。
                         if (ty is SemaType.PseudoInt) {
-                            val target = if (constTy is SemaType.Bits && constTy.arith != NumArith.Float) constTy else ladderOf(ty.value, ty.sign)
+                            val target = if (constTy is SemaType.Bits && constTy.arith != NumArith.Float) constTy else ladderOf(ty.value, ty.sign, ty.wide)
                             materializeExpr(v, target)
                             ty = target
                         }

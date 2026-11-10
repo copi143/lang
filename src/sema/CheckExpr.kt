@@ -90,7 +90,7 @@ internal fun Check.materializeExpr(e: StandardExpr, target: SemaType.Bits) {
     }
     when (e) {
         is IntLit -> {
-            if (!fitsInt(e.value, target)) {
+            if (!fitsInt(e.value, target, e.wide)) {
                 diagnostics.error(Category.Type, e.span, "字面量 ${e.value} 超出 ${typeNameOf(target)} 值域")
                 e.type = SemaType.Error
             } else {
@@ -173,7 +173,7 @@ internal fun Check.materializePending() {
     pendingInts.clear()
     for ((sym, e) in entries) {
         val p = sym.type as? SemaType.PseudoInt ?: continue
-        val target = ladderOf(p.value, p.sign)
+        val target = ladderOf(p.value, p.sign, p.wide)
         (sym as? LocalSymbol)?.type = target
         materializeExpr(e, target)
     }
@@ -188,7 +188,7 @@ internal fun Check.materializeBlockValue(b: Block, target: SemaType.Bits) {
 /** 伪类型定型辅助:伪 → 梯子物化(回调节点回写);非伪原样返回。 */
 internal fun Check.settlePseudo(ty: SemaType, materializeNode: (SemaType.Bits) -> Unit): SemaType =
     if (ty is SemaType.PseudoInt) {
-        val target = ladderOf(ty.value, ty.sign)
+        val target = ladderOf(ty.value, ty.sign, ty.wide)
         materializeNode(target)
         target
     } else ty
@@ -196,12 +196,29 @@ internal fun Check.settlePseudo(ty: SemaType, materializeNode: (SemaType.Bits) -
 // ---------------------------------------------------------------- 伪类型物化引擎(标记)
 
 /** 值域梯子:能装下 value 的最窄默认宽度(i32 → i64;u 系同构留给 uint 产生源)。 */
-internal fun ladderOf(value: Long, sign: SemaType.PseudoSign = SemaType.PseudoSign.Undecided): SemaType.Bits =
+/**
+ * 值域梯子:自 32 位起**每次翻倍**直到值放下(i/u32 → 64 → 128 → 256 → …)。
+ * Long 值域下最多走到 128;ULong 解析的值(位模式可能为负)按无符号比较。
+ */
+internal fun ladderOf(
+    value: Long,
+    sign: SemaType.PseudoSign = SemaType.PseudoSign.Undecided,
+    wide: Boolean = false,
+): SemaType.Bits {
     if (sign == SemaType.PseudoSign.Unsigned) {
-        if (value >= 0 && value <= 0xFFFFFFFFL) uBits(32) else uBits(64)
-    } else {
-        if (value >= Int.MIN_VALUE && value <= Int.MAX_VALUE) SemaType.I32 else SemaType.I64
+        // 位模式按无符号读;wide 的值(≥2^63)u64 恰好放下。
+        var width = 32
+        val uv = value.toULong()
+        while (width < 64 && uv > (1UL shl width) - 1UL) width *= 2
+        return uBits(width)
     }
+    // wide(真值 ∈ [2^63, 2^64))按有符号需要 >64 位:直接 i128;
+    // 真负数折叠值走正常翻倍(位模式歧义由 wide 标记消解)。
+    if (wide) return SemaType.Bits(128, bitwise = true, shift = true, arith = NumArith.Signed)
+    var width = 32
+    while (width < 64 && (value < -(1L shl (width - 1)) || value >= (1L shl (width - 1)))) width *= 2
+    return SemaType.Bits(width, bitwise = true, shift = true, arith = NumArith.Signed)
+}
 
 private fun uBits(width: Int) = SemaType.Bits(width, bitwise = true, shift = true, arith = NumArith.Unsigned)
 
@@ -280,7 +297,7 @@ internal fun Check.foldPseudo(expr: BinaryExpr, l: SemaType.PseudoInt, r: SemaTy
 
     BinOp.Shl, BinOp.Shr -> {
         // 移位不折叠(无界语义未定):左按梯子物化,移位量已在上方定为 i32。
-        val tl = ladderOf(l.value, l.sign)
+        val tl = ladderOf(l.value, l.sign, l.wide)
         materializeExpr(expr.left, tl)
         tl
     }
@@ -409,7 +426,7 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
     // 伪源按值域梯子物化(不是转换目标!)——转换合法性由 cast 规则分类,
     // 例如 300 as u8 是 i32→u8 的域检查,而不是把 300 塞进 u8。
     if (from is SemaType.PseudoInt) {
-        val srcTy = ladderOf(from.value, from.sign)
+        val srcTy = ladderOf(from.value, from.sign, from.wide)
         materializeExpr(expr.inner, srcTy)
         from = srcTy
     }
@@ -503,12 +520,12 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
     val isCompare = expr.op in setOf(BinOp.Eq, BinOp.Ne, BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge)
     if (l is SemaType.PseudoInt && r is SemaType.Bits && r.arith != NumArith.Float) {
         // 比较走梯子+promoteCompare 提升;其余运算物化到对侧。
-        val target = if (isCompare) ladderOf(l.value, l.sign) else r
+        val target = if (isCompare) ladderOf(l.value, l.sign, l.wide) else r
         materializeExpr(expr.left, target)
         l = target
     }
     if (r is SemaType.PseudoInt && l is SemaType.Bits && l.arith != NumArith.Float) {
-        val target = if (isCompare) ladderOf(r.value, r.sign) else l
+        val target = if (isCompare) ladderOf(r.value, r.sign, r.wide) else l
         materializeExpr(expr.right, target)
         r = target
     }
@@ -652,7 +669,7 @@ internal fun Check.arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
     if (elem == null && expr.elements.isNotEmpty()) {
         val first = expr(expr.elements[0])
         if (first is SemaType.PseudoInt) {
-            val target = ladderOf(first.value, first.sign)
+            val target = ladderOf(first.value, first.sign, first.wide)
             materializeExpr(expr.elements[0], target)
             return arrayLitElems(expr, target)
         }
@@ -797,7 +814,7 @@ internal fun Check.lambdaExpr(expr: LambdaExpr): SemaType {
     loopLabels.addAll(savedLoopLabels)
     lambdaCtxs.removeLast()
 
-    val ret = (ctx.retType as? SemaType.PseudoInt)?.let { ladderOf(it.value, it.sign) } ?: ctx.retType ?: SemaType.Unit
+    val ret = (ctx.retType as? SemaType.PseudoInt)?.let { ladderOf(it.value, it.sign, it.wide) } ?: ctx.retType ?: SemaType.Unit
     val funTy = SemaType.Fun(paramTypes, ret, ctx.color, immediate = ret is SemaType.Or)
     expr.inferredRetType = ret
     expr.inferredColor = ctx.color
@@ -1065,13 +1082,22 @@ internal fun Check.intLitType(lit: IntLit, expected: SemaType? = null): SemaType
         }
         // 无约束:整型伪类型占位(int(value)),接触具体类型时物化,
         // 始终无约束则函数末尾按值域梯子凝固(见 materializePending)。
-        return SemaType.PseudoInt(lit.value)
+        return SemaType.PseudoInt(lit.value, wide = lit.wide)
     }
     val t = lit.tag
     // 无宽度后缀 'i/'u:显式符号性、宽度仍待定;无后缀则是未定(可吸附任意符号)。
     if (t == "i") return SemaType.PseudoInt(lit.value, SemaType.PseudoSign.Signed)
     if (t == "u") return SemaType.PseudoInt(lit.value, SemaType.PseudoSign.Unsigned)
     val bits = bitsTypeOf(t)
+    // wide 值(真值 ∈ [2^63, 2^64))带有限后缀:按目标域检查(u64 放得下,
+    // 其余 ≤64 位目标点名——否则位模式会被静默当负数)。
+    if (bits != null && lit.wide && !fitsInt(lit.value, bits, wide = true)) {
+        diagnostics.error(
+            Category.Type, lit.span,
+            "字面量 ${lit.value.toULong()} 超出 ${typeNameOf(bits)} 值域",
+        )
+        return SemaType.Error
+    }
     if (bits == null || bits.arith == NumArith.Float) {
         diagnostics.error(
             Category.Unimplemented, lit.span,

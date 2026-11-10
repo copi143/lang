@@ -25,8 +25,13 @@ class NumberLiteralTest : LumosTest() {
 
     @Test
     fun intOverflowReportedInsteadOfException() {
-        val n = NumberLiterals.parse("9223372036854775808'i64") // Long.MAX_VALUE + 1
-        assertTrue(n is NumLit.Bad && n.reason.contains("超出 i64"))
+        // >2^64-1 在解析层点名;2^63(经 ULong 兜底解析)带有限后缀在 Check 点名。
+        val n = NumberLiterals.parse("99999999999999999999")
+        assertTrue(n is NumLit.Bad && n.reason.contains("超出 2^64-1"))
+        assertDiagnostic(
+            "act main -> i32 { val x = 9223372036854775808'i64 ; return 0 }",
+            "超出 i64 值域",
+        )
     }
 
     @Test
@@ -93,7 +98,7 @@ class NumberLiteralTest : LumosTest() {
     fun intOverflowIsDiagnostic() {
         val d = assertDiagnostic(
             "act main -> i32 { val x = 99999999999999999999'i64; return 0 }",
-            "超出 i64",
+            "超出 2^64-1",
         )
         assertEquals(Category.Unimplemented, d.category)
     }
@@ -171,7 +176,7 @@ class NumberLiteralTest : LumosTest() {
                 "act main -> i32 { val x = match 1 { 99999999999999999999 => 1 _ => 0 }; return x }",
             )
         }
-        assertTrue(e.message.orEmpty().contains("超出 i64"))
+        assertTrue(e.message.orEmpty().contains("超出 2^64-1"))
     }
 
     // ----- 进制字面量:b'1010 / o'644 / h'e03 -----
@@ -207,7 +212,7 @@ class NumberLiteralTest : LumosTest() {
     @Test
     fun radixLiteralOverflow() {
         val n = NumberLiterals.parse("b'" + "1".repeat(65)) // 65 位装不进 i64
-        assertTrue(n is NumLit.Bad && n.reason.contains("超出 i64"))
+        assertTrue(n is NumLit.Bad && n.reason.contains("超出 2^64-1"))
     }
 
     @Test
