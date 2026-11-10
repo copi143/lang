@@ -69,6 +69,17 @@ internal fun Check.registerDecls(program: Program) {
                     } finally {
                         genericTypeParams = saved
                     }
+                    // 泛型参数必须出现在参数或返回类型——否则任何约束位都够不着它。
+                    for (p in decl.genericParams) {
+                        val used = decl.semaParams.orEmpty().any { containsVarNamed(it, p) } ||
+                            containsVarNamed(decl.semaReturnType ?: SemaType.Unit, p)
+                        if (!used) {
+                            diagnostics.error(
+                                Category.Type, decl.span,
+                                "泛型参数 $p 未使用(必须出现在参数或返回类型,否则无法约束)",
+                            )
+                        }
+                    }
                     genericFuns[decl.name] = decl
                 }
 

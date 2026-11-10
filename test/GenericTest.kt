@@ -108,7 +108,7 @@ class GenericTest : LumosTest() {
         )
         assertDiagnostic(
             "fun f<T>(a: bool) -> i32 { return 0 } act main -> i32 { print(f(true)) ; return 0 }",
-            "无法从实参推断 T",
+            "无法推断 T",
         )
     }
 
@@ -182,7 +182,39 @@ class GenericTest : LumosTest() {
             """.trimIndent(),
             "1\n",
         )
-        assertDiagnostic("act main -> i32 { val a: i32 = 1 ; print(a as i32) ; return 0 }", "同型转换无意义")
+        // 同型 as 是合法恒等(语义角色:泛型约束/显式性标记)。
+        runs("act main -> i32 { val a: i32 = 1 ; print(a as i32) ; return 0 }", "1\n")
+    }
+
+    @Test
+    fun postfixAsConstrainsReturnTypeGeneric() {
+        // 后置 as 约束:返回位 T 经 as 目标绑定(foo(x) as T 的机制——
+        // 与数字字面量的期望自适应同构)。
+        runs(
+            """
+            fun zero<T>() -> T { return 0 }
+            act main -> i32 {
+                val a = zero() as i32
+                val b: i64 = zero()
+                print(a + a)
+                print(b + 1)
+                return 0
+            }
+            """.trimIndent(),
+            "0\n1\n",
+        )
+    }
+
+    @Test
+    fun unconstrainedAndUnusedGenericsAreNamed() {
+        assertDiagnostic(
+            "fun z<T>() -> T { return 0 } act main -> i32 { print(z()) ; return 0 }",
+            "无法推断 T(实参/期望位都未约束,可用 as 约束或标注期望)",
+        )
+        assertDiagnostic(
+            "fun f<T>(x: i32) -> i32 { return x } act main -> i32 { return 0 }",
+            "泛型参数 T 未使用(必须出现在参数或返回类型,否则无法约束)",
+        )
     }
 
     @Test

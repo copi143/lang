@@ -382,11 +382,17 @@ internal fun Check.bitNot(expr: BitNotExpr): SemaType {
 
 /** 转换规则全集:char 目标拒绝(走 chr());as? 可失败;char 源按标量值;其余要求数值域。 */
 internal fun Check.castExpr(expr: CastExpr): SemaType {
-    var from = expr(expr.inner)
+    // as 的目标作为期望穿给内侧:泛型调用据此绑定返回位的类型参数
+    // (foo(x) as i32 即"约束 T 为 i32");非泛型内侧对期望不敏感。
+    val innerIsGenericCall = when (val d = unwrapGroup(expr.inner)) {
+        is CallExpr -> (d.callee as? lumos.ast.standard.NameExpr)?.name in genericFuns
+        else -> false
+    }
+    var from = if (innerIsGenericCall) expr(expr.inner, expected = resolveType(expr.target)) else expr(expr.inner)
     val to = resolveType(expr.target)
-    // 同型转换点名拒绝(CoreCheck 曾对此炸内部错误而非诊断)。
+    // 同型 as 是合法的恒等操作——它的语义角色是泛型约束/显式性标记。
     if (from == to && from != SemaType.Error) {
-        diagnostics.error(Category.Type, expr.span, "同型转换无意义,直接使用原值即可")
+        expr.type = from
         return from
     }
     // 伪源按值域梯子物化(不是转换目标!)——转换合法性由 cast 规则分类,

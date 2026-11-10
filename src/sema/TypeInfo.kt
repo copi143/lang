@@ -30,3 +30,12 @@ internal val TypeAst?.unwrapped: TypeAst?
 /** Result(T or E)的(ok, err)拆解;非 Result 类型返回 null。 */
 internal val SemaType?.resultParts: Pair<SemaType, SemaType>?
     get() = (this as? SemaType.Or)?.let { it.ok to it.err }
+
+/** SemaType 树里是否出现指定名字的泛型参数。 */
+internal fun containsVarNamed(t: SemaType, name: String): Boolean = when (t) {
+    is SemaType.Var -> t.name == name
+    is SemaType.Array -> containsVarNamed(t.elem, name)
+    is SemaType.Or -> containsVarNamed(t.ok, name) || containsVarNamed(t.err, name)
+    is SemaType.Fun -> t.params.any { containsVarNamed(it, name) } || containsVarNamed(t.ret, name)
+    else -> false
+}

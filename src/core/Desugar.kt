@@ -230,8 +230,13 @@ class Desugar(
             val inner = expr(expr.inner, functionFrame, lambdaFrame)
             // 转换语义分类(Check 已回填类型;as? 的类型是 Or,按剥壳后的 ok 分类)。
             val target = if (expr.op == CastOp.AsQ) (expr.type as? SemaType.Or)?.ok ?: expr.type else expr.type
-            val kind = ConversionClassify.classify(inner.type, target) ?: ConversionKind.Unrestricted
-            CoreCastExpr(inner, kind, expr.op == CastOp.AsQ, expr.type, expr.span)
+            // 同型 as 是恒等约束(foo(x) as i32 的语义角色),去糖时消解为原值。
+            if (inner.type == target && expr.op != CastOp.AsQ) {
+                inner
+            } else {
+                val kind = ConversionClassify.classify(inner.type, target) ?: ConversionKind.Unrestricted
+                CoreCastExpr(inner, kind, expr.op == CastOp.AsQ, expr.type, expr.span)
+            }
         }
         is FieldExpr -> CoreFieldExpr(expr(expr.receiver, functionFrame, lambdaFrame), expr.field, expr.type, expr.span)
         is IndexExpr -> CoreIndexExpr(

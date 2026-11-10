@@ -185,11 +185,16 @@ internal fun Check.genericCall(
         }
     }
 
+    // 期望位统一:返回类型里的自由 Var 与期望结构统一(as 约束/val 标注/实参位)。
+    if (expected != null) {
+        val retTy = decl.semaReturnType ?: SemaType.Unit
+        unifyGeneric(substituteVars(retTy, bindings), expected, bindings)
+    }
     val missing = decl.genericParams.filter { it !in bindings }
     if (missing.isNotEmpty()) {
         diagnostics.error(
             Category.Type, expr.span,
-            "无法从实参推断 ${missing.joinToString("、") { it }}(仅实参位置参与推断)",
+            "无法推断 ${missing.joinToString("、") { it }}(实参/期望位都未约束,可用 as 约束或标注期望)",
         )
         return SemaType.Error
     }
