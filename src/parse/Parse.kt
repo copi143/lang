@@ -29,6 +29,9 @@ object Parse {
                     Span(line, charPositionInLine),
                     if ((offendingSymbol as? Token)?.text?.contains('\n') == true) {
                         "表达式在换行处被中断:括号外的换行结束语句,跨行表达式请用小括号包裹"
+                    } else if (msg.startsWith("token recognition error at: '#")) {
+                        // #[/#{ 是单记号(数组/struct 构造符),与 :: => 一样不容内部空格。
+                        "游离的 '#':构造标记 #[ (数组)与 #{ (struct)中间不能有空格"
                     } else {
                         msg
                     },

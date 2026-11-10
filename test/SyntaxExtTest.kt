@@ -88,6 +88,15 @@ class SyntaxExtTest : LumosTest() {
         assertDiagnostic("act main -> i32 { val x = 1.5p ; return 0 }", "指数 p 之后必须是数字")
     }
 
+    // ----- 构造标记不可拆 -----
+
+    @Test
+    fun sharpConstructorsAreSingleTokens() {
+        // #[ 与 #{ 是单记号(与 :: => 一致),内部空格按游离 '#' 点名。
+        assertDiagnostic("act main -> i32 { val a = # [1, 2] ; return 0 }", "构造标记 #[ (数组)与 #{ (struct)中间不能有空格")
+        assertDiagnostic("act main -> i32 { val p = P # { x: 1 } ; return 0 }", "中间不能有空格")
+    }
+
     // ----- f' 位形态浮点 -----
 
     @Test
