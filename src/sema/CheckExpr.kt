@@ -206,10 +206,20 @@ internal fun Check.foldPseudo(expr: BinaryExpr, l: SemaType.PseudoInt, r: SemaTy
             diagnostics.error(Category.Type, expr.span, "无符号整数值折叠出负数 $v,请改用有符号('i)")
             SemaType.Error
         } else SemaType.PseudoInt(v, sign)
+
+    // Long 域折叠:溢出点名而不是静默回绕(9999999999 * 9999999999 会
+    // 回绕成错误值再被物化——比晚报错误更糟)。
+    fun fold(op: String, f: () -> Long): SemaType = try {
+        pseudo(f())
+    } catch (_: ArithmeticException) {
+        diagnostics.error(Category.Type, expr.span, "编译期整数折叠${op}溢出 i64 表示范围,请拆分表达式或缩小操作数")
+        SemaType.Error
+    }
+
     return when (expr.op) {
-    BinOp.Add -> pseudo(l.value + r.value)
-    BinOp.Sub -> pseudo(l.value - r.value)
-    BinOp.Mul -> pseudo(l.value * r.value)
+    BinOp.Add -> fold("加") { Math.addExact(l.value, r.value) }
+    BinOp.Sub -> fold("减") { Math.subtractExact(l.value, r.value) }
+    BinOp.Mul -> fold("乘") { Math.multiplyExact(l.value, r.value) }
     BinOp.Div -> if (r.value == 0L) {
         diagnostics.error(Category.Type, expr.span, "编译期除零")
         SemaType.Error

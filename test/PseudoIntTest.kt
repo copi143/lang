@@ -303,6 +303,16 @@ class PseudoIntTest : LumosTest() {
     }
 
     @Test
+    fun foldOverflowIsNamedNotWrapped() {
+        // 回归:Long 域折叠曾静默回绕(9999999999² 错误地物化为回绕值)。
+        assertDiagnostic(
+            "act main -> i32 { val x = 9999999999 * 9999999999 ; return 0 }",
+            "编译期整数折叠乘溢出 i64 表示范围",
+        )
+        runs("act main -> i32 { val x = 100000 * 100000 ; print(x) ; return 0 }", "10000000000\n")
+    }
+
+    @Test
     fun hoverShowsPendingBeforeSweepAsMaterialized() {
         // 悬停走完整 Check(含兜底物化),显示的是凝固后的具体类型。
         val src = "act main -> i32 {\n    val a = 1\n    print(a)\n    return 0\n}"
