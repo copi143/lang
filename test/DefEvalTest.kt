@@ -240,9 +240,10 @@ class DefEvalTest : LumosTest() {
     @Test
     fun divisionByZeroIsReportedEvenWhenUnused() {
         // def 定义即求值:未被引用的 def 常量错误同样暴露。
+        // 整型伪值在 Check 折叠层即报除零(早于 def 求值)。
         assertDiagnostic(
             "val X: i32 = 1 / 0\nact main -> i32 { return 0 }",
-            "def 求值：编译期除零",
+            "编译期除零",
         )
     }
 

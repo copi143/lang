@@ -125,8 +125,15 @@ internal fun Check.inferConstTypes(program: Program) {
             if (decl.type == null) {
                 val savedColor = currentColor
                 currentColor = Color.Def
-                val inferred = expr(decl.value as? StandardExpr ?: continue)
+                val value = decl.value as? StandardExpr ?: continue
+                var inferred = expr(value)
                 currentColor = savedColor
+                // 顶层常量是编译期值:整型伪值即刻按梯子凝固(def 求值要具体类型)。
+                if (inferred is SemaType.PseudoInt) {
+                    val target = ladderOf(inferred.value, inferred.unsigned)
+                    materializeExpr(value, target)
+                    inferred = target
+                }
                 decl.semaType = inferred
                 constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value).also {
                     it.declSpan = decl.span; it.declFile = program.declFiles[decl]
@@ -186,10 +193,17 @@ internal fun Check.checkDecls(program: Program) {
                     } else {
                         val savedColor = currentColor
                         currentColor = Color.Def
-                        val ty = expr(v)
+                        val constTy = constants[decl.name]!!.type
+                        var ty = expr(v, expected = constTy)
                         currentColor = savedColor
-                        decl.semaType = constants[decl.name]!!.type
-                        expect(decl.value.span, constants[decl.name]!!.type, ty)
+                        // 无标注常量的占位 Error 或伪值:按登记类型/梯子凝固。
+                        if (ty is SemaType.PseudoInt) {
+                            val target = if (constTy is SemaType.Bits && constTy.arith != NumArith.Float) constTy else ladderOf(ty.value, ty.unsigned)
+                            materializeExpr(v, target)
+                            ty = target
+                        }
+                        decl.semaType = constTy
+                        expect(decl.value.span, constTy, ty)
                     }
                 }
 

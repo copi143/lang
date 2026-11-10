@@ -123,8 +123,11 @@ class BitOpsTest : LumosTest() {
             "act main -> i32 { val x = 1 & 2'i64 ; print(x to i32) ; return 0 }",
             "0\n",
         )
+        // 待物化伪值现在参与物化(val a = 1 的 a 凝固为 i64);契约:
+        // 具体类型的变量侧仍不提升。
+        runs("act main -> i32 { val a = 1 ; val x = a & 2'i64 ; print(x) ; return 0 }", "0\n")
         assertDiagnostic(
-            "act main -> i32 { val a = 1 ; val x = a & 2'i64 ; return 0 }",
+            "act main -> i32 { val a: i32 = 1 ; val x = a & 2'i64 ; return 0 }",
             "按位运算两边必须是同一支持按位的整数类型",
         )
         assertDiagnostic(

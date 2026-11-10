@@ -84,14 +84,16 @@ internal fun Check.bindStmt(stmt: BindStmt) {
     checkAlias(stmt.kind, stmt.value, stmt.span)
     val symbol = LocalSymbol(stmt.name, ty, stmt.kind)
     define(symbol, stmt.span)
+    // 伪类型绑定登记待物化:后续接触具体类型时回写字面量与符号。
+    if (ty is SemaType.PseudoInt) pendingInts[symbol] = stmt.value
     if (ty is SemaType.Or) unusedResults[symbol] = stmt.span
 }
 
 /** for 语句:range 形态(start..end)元素为 i32;for-in 形态元素取自数组/string。 */
 internal fun Check.forStmt(stmt: ForStmt) {
     val elemTy = if (stmt.end != null) {
-        expect(stmt.start.span, SemaType.I32, expr(stmt.start))
-        expect(stmt.end.span, SemaType.I32, expr(stmt.end))
+        expect(stmt.start.span, SemaType.I32, expr(stmt.start, expected = SemaType.I32))
+        expect(stmt.end.span, SemaType.I32, expr(stmt.end, expected = SemaType.I32))
         SemaType.I32
     } else {
         val t = expr(stmt.start)
@@ -116,7 +118,15 @@ internal fun Check.returnStmt(stmt: ReturnStmt) {
             "return@${stmt.label} 只能指向当前具名函数（跨具名函数暂不支持）",
         )
     }
-    val ty = stmt.value?.let { expr(it, expected = currentReturn) } ?: SemaType.Unit
+    // Or 返回函数的 return x 即 Ok(x)。期望仍穿完整 Or(Result 构造需要上下文),
+    // 整型伪值在此后置沉淀:按 ok 侧物化。
+    var ty = stmt.value?.let { expr(it, expected = currentReturn) } ?: SemaType.Unit
+    ty = settlePseudo(ty) { t ->
+        val ok = (currentReturn as? SemaType.Or)?.ok as? SemaType.Bits
+        val target = ok ?: t
+        stmt.value?.let { materializeExpr(it, target) }
+    }
+    if (ty is SemaType.Bits && currentReturn is SemaType.Or) ty = currentReturn
     expectReturn(stmt.span, ty)
     lambdaCtxs.lastOrNull()?.let { ctx ->
         ctx.hasReturn = true
@@ -146,7 +156,9 @@ internal fun Check.leaveStmt(stmt: LeaveStmt) {
             lambdaCtxs[i].expr.hasLambdaExit = true
         }
     }
-    val ty = stmt.value?.let { expr(it) } ?: SemaType.Unit
+    var ty = stmt.value?.let { expr(it) } ?: SemaType.Unit
+    // 伪类型退出值按梯子凝固(合并类型里不能携带伪类型)。
+    ty = settlePseudo(ty) { t -> stmt.value?.let { materializeExpr(it, t) } }
     mergeLambdaExit(ctx, stmt.span, ty)
 }
 
@@ -218,7 +230,12 @@ internal fun Check.assign(stmt: AssignStmt) {
 
                 else -> diagnostics.error(Category.Alias, t.span, "不能赋值给 ${t.name}")
             }
-            val valueTy = expr(stmt.value, expected = sym.type)
+            var valueTy = expr(stmt.value, expected = sym.type)
+            // 目标自身是待物化伪值:赋值让值不再可折叠,按右值梯子即刻凝固。
+            if (sym.type is SemaType.PseudoInt) {
+                valueTy = settlePseudo(valueTy) { t -> materializeExpr(stmt.value, t) }
+                materializeSymbol(sym, valueTy as? SemaType.Bits ?: SemaType.I32)
+            }
             if (sym is LocalSymbol && sym.type is SemaType.Or) {
                 unusedResults.remove(sym)?.let { diagnostics.error(Category.Result, it, "不能覆盖未使用的 Result") }
                 unusedResults[sym] = stmt.span
@@ -260,8 +277,8 @@ internal fun Check.assign(stmt: AssignStmt) {
                 }
             }
             if (!writable(t.receiver)) diagnostics.error(Category.Alias, t.span, "只读副本不能写下标")
-            expect(t.index.span, SemaType.I32, expr(t.index))
-            expect(stmt.value.span, elemType(recv), expr(stmt.value))
+            expect(t.index.span, SemaType.I32, expr(t.index, expected = SemaType.I32))
+            expect(stmt.value.span, elemType(recv), expr(stmt.value, expected = elemType(recv)))
         }
 
         is DerefLValue -> diagnostics.error(Category.Unimplemented, t.span, "该左值第一版未实现")

@@ -1,0 +1,220 @@
+package lumos
+
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+/** int/uint 编译期伪类型:无后缀整数字面量延迟物化(值已知,宽度待定)。 */
+class PseudoIntTest : LumosTest() {
+    @Test
+    fun userExampleMaterializesAcrossBindings() {
+        // 用户示例:a、b 相加后转换为 i64,再和 3'i64 相加。
+        runs(
+            """
+            act main -> i32 {
+                val a = 1
+                val b = 2
+                val c = a + b + 3'i64
+                print(c)
+                return 0
+            }
+            """.trimIndent(),
+            "6\n",
+        )
+    }
+
+    @Test
+    fun rangeLadderPromotesWhenUnconstrained() {
+        // 无约束时按值域选最窄:小值 i32,超 i32 的值 i64。
+        runs(
+            """
+            act main -> i32 {
+                val a = 1
+                val big = 9999999999
+                print(a); print(big)
+                return 0
+            }
+            """.trimIndent(),
+            "1\n9999999999\n",
+        )
+    }
+
+    @Test
+    fun pendingValueFoldsThroughArithmetic() {
+        // 双伪算术按无界值折叠继续传播;a * b - 10 = -8。
+        runs(
+            """
+            act main -> i32 {
+                val a = 1
+                val b = 2
+                val d = a * b - 10
+                print(d)
+                return 0
+            }
+            """.trimIndent(),
+            "-8\n",
+        )
+    }
+
+    @Test
+    fun comparisonWithBothPendingFoldsAndMaterializes() {
+        // 双伪比较按值定型 Bool;两侧按各自梯子物化(宽度须一致)。
+        runs(
+            """
+            act main -> i32 {
+                val a = 1
+                val b = 2
+                print(if a > b { 1 } else { 0 })
+                return 0
+            }
+            """.trimIndent(),
+            "0\n",
+        )
+    }
+
+    @Test
+    fun comparisonAlignsToConcreteSide() {
+        runs(
+            """
+            act main -> i32 {
+                val a = 100
+                val u = 7'u8
+                print(if u > a { 1 } else { 0 })
+                return 0
+            }
+            """.trimIndent(),
+            "0\n",
+        )
+    }
+
+    @Test
+    fun captureMaterializesThroughLambda() {
+        // 捕获记录随物化回写:lambda 内接触具体类型,x 凝固为 i32。
+        runs(
+            """
+            act main -> i32 {
+                val x = 10
+                val f = { y: i32 -> x + y }
+                print(f(5))
+                return 0
+            }
+            """.trimIndent(),
+            "15\n",
+        )
+    }
+
+    @Test
+    fun annotationsAndArgumentsMaterialize() {
+        runs(
+            """
+            fun add(a: i64, b: i64) -> i64 { return a + b }
+            act main -> i32 {
+                val x: i64 = 5
+                print(add(x, 7))
+                return 0
+            }
+            """.trimIndent(),
+            "12\n",
+        )
+    }
+
+    @Test
+    fun arrayLiteralsLadderFromFirstElement() {
+        runs(
+            """
+            act main -> i32 {
+                val a = #[1, 2, 3]
+                val big = #[9999999999, 1]
+                print(len(a)); print(big[0])
+                return 0
+            }
+            """.trimIndent(),
+            "3\n9999999999\n",
+        )
+    }
+
+    @Test
+    fun firstMaterializationWinsAndConflictsAreNamed() {
+        // 首次物化即定格:先 i64 再当 i32 用 → 点名冲突。
+        assertDiagnostic(
+            """
+            act main -> i32 {
+                val a = 1
+                val x = a + 1'i64
+                val y: i32 = a
+                return 0
+            }
+            """.trimIndent(),
+            "类型不匹配",
+        )
+    }
+
+    @Test
+    fun divisionByZeroFoldsAtCheckTime() {
+        assertDiagnostic(
+            "act main -> i32 { val a = 1 ; val b = a / 0 ; return 0 }",
+            "编译期除零",
+        )
+    }
+
+    @Test
+    fun shiftsMaterializeLeftByLadder() {
+        runs(
+            """
+            act main -> i32 {
+                val a = 1
+                print(a << 4)
+                return 0
+            }
+            """.trimIndent(),
+            "16\n",
+        )
+    }
+
+    @Test
+    fun ifAndMatchBranchesSettleIndependently() {
+        runs(
+            """
+            act main -> i32 {
+                val a = 1
+                print(if a == 1 { 10 } else { 20 })
+                print(match a { 1 => 100 _ => 200 })
+                return 0
+            }
+            """.trimIndent(),
+            "10\n100\n",
+        )
+    }
+
+    @Test
+    fun assignmentMaterializesPendingTarget() {
+        runs(
+            """
+            act main -> i32 {
+                var a = 1
+                a = 42
+                print(a)
+                return 0
+            }
+            """.trimIndent(),
+            "42\n",
+        )
+    }
+
+    @Test
+    fun concreteVariablesStillDoNotWiden() {
+        // 契约边界:具体类型变量侧没有隐式提升。
+        assertDiagnostic(
+            "act main -> i32 { val a: i32 = 1 ; val x = a + 1'i64 ; return 0 }",
+            "运算两边必须是同一数值类型",
+        )
+    }
+
+    @Test
+    fun hoverShowsPendingBeforeSweepAsMaterialized() {
+        // 悬停走完整 Check(含兜底物化),显示的是凝固后的具体类型。
+        val src = "act main -> i32 {\n    val a = 1\n    print(a)\n    return 0\n}"
+        // 悬停引用处(声明名悬停本轮不支持,见 SymbolQueryTest 契约)。
+        val h = lumos.lsp.SymbolQuery.hover(src, "t.lm", 2, 10)
+        assertTrue(h != null && h.contains("val a: i32"), h ?: "")
+    }
+}

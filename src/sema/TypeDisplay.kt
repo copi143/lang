@@ -20,6 +20,7 @@ import lumos.ast.VariantTypeSymbol
 object TypeDisplay {
 
     fun type(t: SemaType): String = when (t) {
+        is SemaType.PseudoInt -> (if (t.unsigned) "uint" else "int") + "(${t.value}, 待物化)"
         is SemaType.Bits -> when (t.arith) {
             NumArith.Signed -> "i${t.width}"
             NumArith.Unsigned -> "u${t.width}"

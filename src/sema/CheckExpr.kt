@@ -51,8 +51,168 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
             SemaType.Error
         }
     }
+    // 伪类型 × 具体期望:物化后返回期望类型(声明标注/实参/return/数组元素
+    // 等所有传期望的位置都经此收口)。
+    if (ty is SemaType.PseudoInt && expected is SemaType.Bits && expected.arith != NumArith.Float) {
+        materializeExpr(expr, expected)
+        expr.type = expected
+        return expected
+    }
     expr.type = ty
     return ty
+}
+
+/**
+ * 把(伪类型)表达式凝固为 target:字面量回写类型;名字沿 pending 递归
+ * 物化其绑定树;已物化为其他宽度 → 点名冲突。节点自身类型一并回写
+ * (expr() 在物化发生前可能已把它定为伪类型)。
+ */
+internal fun Check.materializeExpr(e: StandardExpr, target: SemaType.Bits) {
+    when (e) {
+        is IntLit -> {
+            if (!fitsInt(e.value, target)) {
+                diagnostics.error(Category.Type, e.span, "字面量 ${e.value} 超出 ${typeNameOf(target)} 值域")
+                e.type = SemaType.Error
+            } else {
+                e.type = target
+            }
+        }
+
+        is GroupExpr -> {
+            materializeExpr(e.inner, target)
+            e.type = target
+        }
+
+        is NameExpr -> {
+            e.symbol?.let { materializeSymbol(it, target) }
+            e.type = target
+        }
+
+        is BinaryExpr -> {
+            materializeExpr(e.left, target)
+            materializeExpr(e.right, target)
+            e.type = target
+        }
+
+        is UnaryMinus -> {
+            materializeExpr(e.inner, target)
+            e.type = target
+        }
+
+        is BitNotExpr -> {
+            materializeExpr(e.inner, target)
+            e.type = target
+        }
+
+        else -> diagnostics.error(
+            Category.Type, e.span,
+            "该位置的整数值无法物化为 ${typeNameOf(target)}",
+        )
+    }
+}
+
+internal fun Check.materializeSymbol(sym: Symbol, target: SemaType.Bits) {
+    val cur = sym.type
+    if (cur is SemaType.Bits) {
+        if (cur != target) {
+            diagnostics.error(
+                Category.Type, sym.declSpan,
+                "整数值已物化为 ${typeNameOf(cur)},不能再用作 ${typeNameOf(target)}",
+            )
+        }
+        return
+    }
+    val pendingExpr = pendingInts.remove(sym)
+    // 仅局部绑定可回写类型(Symbol.type 唯一的 var);伪类型也只在局部绑定上登记。
+    (sym as? LocalSymbol)?.type = target
+    // 捕获记录同步回写(Capture 建立于物化之前,持有的是伪类型快照)。
+    capturesOf[sym]?.forEach { it.type = target }
+    if (pendingExpr != null) materializeExpr(pendingExpr, target)
+}
+
+/** 函数体末尾兜底:仍未物化的绑定按值域梯子凝固(Core/Low 永不见伪类型)。 */
+internal fun Check.materializePending() {
+    // IdentityHashMap 的 entrySet 迭代器返回复用的活条目对象(JDK 怪癖),
+    // 直接 toList 会拿到迭代结束后的空态;逐元素拷成 Pair 才是安全快照。
+    val entries = pendingInts.entries.map { it.key to it.value }
+    pendingInts.clear()
+    for ((sym, e) in entries) {
+        val p = sym.type as? SemaType.PseudoInt ?: continue
+        val target = ladderOf(p.value, p.unsigned)
+        (sym as? LocalSymbol)?.type = target
+        materializeExpr(e, target)
+    }
+}
+
+/** 块值(尾表达式)按 target 物化:if/match 的伪类型分支统一时用。 */
+internal fun Check.materializeBlockValue(b: Block, target: SemaType.Bits) {
+    val tail = b.stmts.lastOrNull() as? ExprStmt ?: return
+    materializeExpr(tail.expr, target)
+}
+
+/** 伪类型定型辅助:伪 → 梯子物化(回调节点回写);非伪原样返回。 */
+internal fun Check.settlePseudo(ty: SemaType, materializeNode: (SemaType.Bits) -> Unit): SemaType =
+    if (ty is SemaType.PseudoInt) {
+        val target = ladderOf(ty.value, ty.unsigned)
+        materializeNode(target)
+        target
+    } else ty
+
+// ---------------------------------------------------------------- 伪类型物化引擎(标记)
+
+/** 值域梯子:能装下 value 的最窄默认宽度(i32 → i64;u 系同构留给 uint 产生源)。 */
+internal fun ladderOf(value: Long, unsigned: Boolean = false): SemaType.Bits =
+    if (unsigned) {
+        if (value >= 0 && value <= 0xFFFFFFFFL) uBits(32) else uBits(64)
+    } else {
+        if (value >= Int.MIN_VALUE && value <= Int.MAX_VALUE) SemaType.I32 else SemaType.I64
+    }
+
+private fun uBits(width: Int) = SemaType.Bits(width, bitwise = true, shift = true, arith = NumArith.Unsigned)
+
+/** 双伪二元:算术/按位按无界值折叠继续传播;比较按值定型 Bool(两侧各自梯子物化,宽度不一致点名)。 */
+internal fun Check.foldPseudo(expr: BinaryExpr, l: SemaType.PseudoInt, r: SemaType.PseudoInt): SemaType = when (expr.op) {
+    BinOp.Add -> SemaType.PseudoInt(l.value + r.value)
+    BinOp.Sub -> SemaType.PseudoInt(l.value - r.value)
+    BinOp.Mul -> SemaType.PseudoInt(l.value * r.value)
+    BinOp.Div -> if (r.value == 0L) {
+        diagnostics.error(Category.Type, expr.span, "编译期除零")
+        SemaType.Error
+    } else SemaType.PseudoInt(l.value / r.value)
+
+    BinOp.Mod -> if (r.value == 0L) {
+        diagnostics.error(Category.Type, expr.span, "编译期取模零")
+        SemaType.Error
+    } else SemaType.PseudoInt(l.value % r.value)
+
+    BinOp.BitAnd -> SemaType.PseudoInt(l.value and r.value)
+    BinOp.BitOr -> SemaType.PseudoInt(l.value or r.value)
+    BinOp.BitXor -> SemaType.PseudoInt(l.value xor r.value)
+    BinOp.Eq, BinOp.Ne, BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> {
+        val tl = ladderOf(l.value, l.unsigned)
+        val tr = ladderOf(r.value, r.unsigned)
+        materializeExpr(expr.left, tl)
+        materializeExpr(expr.right, tr)
+        if (tl != tr) {
+            diagnostics.error(
+                Category.Type, expr.span,
+                "比较两侧整数值的默认宽度不一致(${typeNameOf(tl)} 与 ${typeNameOf(tr)}),请显式后缀",
+            )
+            SemaType.Error
+        } else SemaType.Bool
+    }
+
+    BinOp.Shl, BinOp.Shr -> {
+        // 移位不折叠(无界语义未定):左按梯子物化,移位量已在上方定为 i32。
+        val tl = ladderOf(l.value, l.unsigned)
+        materializeExpr(expr.left, tl)
+        tl
+    }
+
+    else -> {
+        diagnostics.error(Category.Type, expr.span, "该运算不接受未定宽整数值,请先物化(显式类型或后缀)")
+        SemaType.Error
+    }
 }
 
 /**
@@ -104,6 +264,11 @@ internal fun Check.unaryMinus(expr: UnaryMinus, expected: SemaType?): SemaType {
     // 期望透传给内侧无后缀字面量(or -1 的 -1 适配 ok 类型);
     // 无符期望下取负仍由能力检查拒绝。
     val t = expr(expr.inner, expected = expected?.takeIf { e -> e is SemaType.Bits })
+    // 伪值折叠取负(值已知,继续以伪类型传播)。
+    if (t is SemaType.PseudoInt) {
+        expr.type = SemaType.PseudoInt(-t.value, t.unsigned)
+        return expr.type as SemaType.PseudoInt
+    }
     // 取负要求算术能力(浮点/有符号整数;无符号取负无值语义)。
     return if (t !is SemaType.Bits || (t.arith != NumArith.Float && t.arith != NumArith.Signed)) {
         diagnostics.error(Category.Type, expr.span, "该类型不能取负")
@@ -122,6 +287,12 @@ internal fun Check.notExpr(expr: NotExpr): SemaType {
 
 internal fun Check.bitNot(expr: BitNotExpr): SemaType {
     val t = expr(expr.inner)
+    // 伪值折叠:~x = -x-1(补码恒等式,物化后与运行期一致)。
+    if (t is SemaType.PseudoInt) {
+        val folded = SemaType.PseudoInt(-t.value - 1, t.unsigned)
+        expr.type = folded
+        return folded
+    }
     // 按位非要求 bitwise 能力(整数开、浮点关)。
     return if (t !is SemaType.Bits || !t.bitwise) {
         diagnostics.error(Category.Type, expr.span, "该类型不支持按位运算")
@@ -131,8 +302,15 @@ internal fun Check.bitNot(expr: BitNotExpr): SemaType {
 
 /** 转换规则全集:char 目标拒绝(走 chr());as? 可失败;char 源按标量值;其余要求数值域。 */
 internal fun Check.castExpr(expr: CastExpr): SemaType {
-    val from = expr(expr.inner)
+    var from = expr(expr.inner)
     val to = resolveType(expr.target)
+    // 伪源按值域梯子物化(不是转换目标!)——转换合法性由 cast 规则分类,
+    // 例如 300 as u8 是 i32→u8 的域检查,而不是把 300 塞进 u8。
+    if (from is SemaType.PseudoInt) {
+        val srcTy = ladderOf(from.value, from.unsigned)
+        materializeExpr(expr.inner, srcTy)
+        from = srcTy
+    }
     return when {
         to == SemaType.Char -> {
             diagnostics.error(Category.Char, expr.span, "构造 char 请用 chr()，标量值合法性由运行时检查")
@@ -163,7 +341,7 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
 
 internal fun Check.indexExpr(expr: IndexExpr): SemaType {
     val recv = expr(expr.receiver)
-    expect(expr.index.span, SemaType.I32, expr(expr.index))
+    expect(expr.index.span, SemaType.I32, expr(expr.index, expected = SemaType.I32))
     return if (recv !is SemaType.Array && recv != SemaType.Str) {
         diagnostics.error(Category.Type, expr.span, "只能对数组或 string 取下标")
         SemaType.Error
@@ -209,10 +387,31 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
         BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor,
     )
     val rHint = (l0 as? SemaType.Bits)?.takeIf { literalCoOp && unsuffixedLiteral(expr.right) }
-    val r = expr(expr.right, expected = rHint)
+    var r = expr(expr.right, expected = rHint)
     var l = l0
     if (literalCoOp && l0 != r && unsuffixedLiteral(expr.left) && r is SemaType.Bits) {
         adaptLiteral(expr.left, r)?.let { l = it }
+    }
+    // 伪类型(int)归一:移位量恒 i32;一侧伪一侧具体 → 物化到具体侧;
+    // 双伪的算术/按位折叠出新伪值(带值传播),比较按值定型 Bool。
+    if ((expr.op == BinOp.Shl || expr.op == BinOp.Shr) && r is SemaType.PseudoInt) {
+        materializeExpr(expr.right, SemaType.I32)
+        r = SemaType.I32
+    }
+    val isCompare = expr.op in setOf(BinOp.Eq, BinOp.Ne, BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge)
+    if (l is SemaType.PseudoInt && r is SemaType.Bits && r.arith != NumArith.Float) {
+        // 比较走梯子+promoteCompare 提升;其余运算物化到对侧。
+        val target = if (isCompare) ladderOf(l.value, l.unsigned) else r
+        materializeExpr(expr.left, target)
+        l = target
+    }
+    if (r is SemaType.PseudoInt && l is SemaType.Bits && l.arith != NumArith.Float) {
+        val target = if (isCompare) ladderOf(r.value, r.unsigned) else l
+        materializeExpr(expr.right, target)
+        r = target
+    }
+    if (l is SemaType.PseudoInt && r is SemaType.PseudoInt) {
+        return foldPseudo(expr, l, r)
     }
     return when (expr.op) {
         BinOp.Add -> {
@@ -319,6 +518,17 @@ internal fun Check.arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
         expectedElem != null && expectedElem.isArrayElemAllowed -> expectedElem
         else -> null
     }
+    // 元素类型未定且首元素是伪值:按首元素梯子凝固元素类型
+    // (#[1, 2] 即 []i32;#[9999999999, 0] 即 []i64)。
+    if (elem == null && expr.elements.isNotEmpty()) {
+        val first = expr(expr.elements[0])
+        if (first is SemaType.PseudoInt) {
+            val target = ladderOf(first.value, first.unsigned)
+            materializeExpr(expr.elements[0], target)
+            return arrayLitElems(expr, target)
+        }
+    }
+    if (elem != null) return arrayLitElems(expr, elem)
     if (elem == null && expr.elements.isEmpty()) {
         diagnostics.error(
             Category.Type,
@@ -327,18 +537,19 @@ internal fun Check.arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
         )
         return SemaType.Array(SemaType.Error)
     }
-    val types = expr.elements.mapIndexed { i, e ->
-        val t = if (i == 0 && elem == null) expr(e) else expr(e, expected = elem)
-        if (i == 0 && elem == null) {
-            if (t !is SemaType.Error && !t.isArrayElemAllowed) {
-                diagnostics.error(Category.Unimplemented, e.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
-                SemaType.Error
-            } else t
-        } else t
+    // 首元素非伪但元素类型仍未定:按首元素定型(原推断路径)。
+    val first0 = expr(expr.elements[0])
+    if (first0 !is SemaType.Error && !first0.isArrayElemAllowed) {
+        diagnostics.error(Category.Unimplemented, expr.elements[0].span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
+        return SemaType.Array(SemaType.Error)
     }
-    val finalElem = elem ?: types.first()
-    expr.elements.zip(types).drop(1).forEach { (e, t) -> expect(e.span, finalElem, t) }
-    return SemaType.Array(finalElem)
+    return arrayLitElems(expr, first0)
+}
+
+/** 元素类型已定:逐元素按期望求值并对齐。 */
+private fun Check.arrayLitElems(expr: ArrayLit, elem: SemaType): SemaType {
+    expr.elements.forEach { e -> expect(e.span, elem, expr(e, expected = elem)) }
+    return SemaType.Array(elem)
 }
 
 internal fun Check.catchExpr(expr: CatchExpr): SemaType {
@@ -387,14 +598,17 @@ internal fun Check.catchExpr(expr: CatchExpr): SemaType {
 
 internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {
     expect(expr.cond.span, SemaType.Bool, expr(expr.cond))
-    val thenTy = blockValue(expr.thenBlock, expected)
+    var thenTy = blockValue(expr.thenBlock, expected)
     if (expr.elseBlock == null) {
         if (thenTy != SemaType.Unit && thenTy != SemaType.Error) {
             diagnostics.error(Category.Syntax, expr.span, "if 表达式需要 else")
         }
         return SemaType.Unit
     }
-    val elseTy = blockValue(expr.elseBlock, expected)
+    var elseTy = blockValue(expr.elseBlock, expected)
+    // 伪类型分支按值域梯子即刻凝固(分支各自物化;宽度不一由下方 expect 点名)。
+    thenTy = settlePseudo(thenTy) { materializeBlockValue(expr.thenBlock, it) }
+    elseTy = settlePseudo(elseTy) { materializeBlockValue(expr.elseBlock, it) }
     expect(expr.span, thenTy, elseTy)
     return thenTy
 }
@@ -432,7 +646,12 @@ internal fun Check.lambdaExpr(expr: LambdaExpr): SemaType {
     }
 
     for (stmt in expr.body.stmts) stmt(stmt, expected = null)
-    expr.tailExpr?.let { tail -> mergeLambdaExit(ctx, tail.span, expr(tail)) }
+    expr.tailExpr?.let { tail ->
+        var t = expr(tail)
+        // 伪类型尾按梯子凝固(合并类型与尾节点都不能携带伪类型)。
+        t = settlePseudo(t) { target -> materializeExpr(tail, target) }
+        mergeLambdaExit(ctx, tail.span, t)
+    }
 
     // 没有尾表达式且可能自然落到末尾时，Unit 也是一个出口。
     if (expr.tailExpr == null && !lambdaAlwaysExits(expr.body)) {
@@ -445,7 +664,7 @@ internal fun Check.lambdaExpr(expr: LambdaExpr): SemaType {
     loopLabels.addAll(savedLoopLabels)
     lambdaCtxs.removeLast()
 
-    val ret = ctx.retType ?: SemaType.Unit
+    val ret = (ctx.retType as? SemaType.PseudoInt)?.let { ladderOf(it.value, it.unsigned) } ?: ctx.retType ?: SemaType.Unit
     val funTy = SemaType.Fun(paramTypes, ret, ctx.color, immediate = ret is SemaType.Or)
     expr.inferredRetType = ret
     expr.inferredColor = ctx.color
@@ -496,7 +715,9 @@ internal fun Check.failExpr(expr: FailExpr): SemaType {
 }
 
 internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
-    val scrut = expr(expr.scrutinee)
+    var scrut = expr(expr.scrutinee)
+    // 伪类型 scrutinee 按梯子凝固后再走模式检查。
+    scrut = settlePseudo(scrut) { materializeExpr(expr.scrutinee, it) }
     // or 模式的分支摊平后统一做覆盖性检查。
     val patterns = expr.arms.flatMap { p ->
         if (p.pattern is Pattern.Or) p.pattern.alternatives else listOf(p.pattern)
@@ -527,7 +748,9 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
     for (arm in expr.arms) {
         push()
         bindPattern(arm.pattern, scrut)
-        val t = expr(arm.result, expected = expected)
+        var t = expr(arm.result, expected = expected)
+        // 伪类型臂值按梯子即刻凝固(各臂不同值,不存在单一编译期值)。
+        t = settlePseudo(t) { materializeExpr(arm.result, it) }
         if (result == null) result = t else expect(arm.span, result, t)
         pop()
     }
@@ -706,7 +929,9 @@ internal fun Check.intLitType(lit: IntLit, expected: SemaType? = null): SemaType
             }
             return exp
         }
-        return SemaType.I32
+        // 无约束:整型伪类型占位(int(value)),接触具体类型时物化,
+        // 始终无约束则函数末尾按值域梯子凝固(见 materializePending)。
+        return SemaType.PseudoInt(lit.value)
     }
     val t = lit.tag
     val bits = bitsTypeOf(t)

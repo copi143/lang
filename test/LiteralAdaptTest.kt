@@ -77,8 +77,10 @@ class LiteralAdaptTest : LumosTest() {
 
     @Test
     fun variablesDoNotWidenAndShiftAmountStaysI32() {
+        // 待物化伪值按对侧凝固(a 成为 i64,特性行为);具体类型变量侧仍拒绝。
+        runs("act main -> i32 { val a = 1 ; val x = a + 1'i64 ; print(x) ; return 0 }", "2\n")
         assertDiagnostic(
-            "act main -> i32 { val a = 1 ; val x = a + 1'i64 ; return 0 }",
+            "act main -> i32 { val a: i32 = 1 ; val x = a + 1'i64 ; return 0 }",
             "运算两边必须是同一数值类型",
         )
         assertDiagnostic(

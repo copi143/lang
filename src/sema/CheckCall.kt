@@ -132,7 +132,13 @@ internal fun Check.printCall(expr: CallExpr, args: List<StandardExpr>): SemaType
     noteActEffect(expr.span, "fun 不能调用 act（print）")
     if (args.size != 1) diagnostics.error(Category.Type, expr.span, "print 期望 1 个参数")
     else {
-        val t = expr(args[0])
+        val t0 = expr(args[0])
+        // 整型伪值按值域梯子凝固后再进打印通道。
+        val t = if (t0 is SemaType.PseudoInt) {
+            val target = ladderOf(t0.value, t0.unsigned)
+            materializeExpr(args[0], target)
+            target
+        } else t0
         when (t) {
             is SemaType.Or -> diagnostics.error(Category.Result, args[0].span, "必须用 or 处理错误")
             is SemaType.Bits if t.arith == NumArith.None ->
@@ -150,7 +156,7 @@ internal fun Check.printCall(expr: CallExpr, args: List<StandardExpr>): SemaType
 /** array(n):期望类型是数组时按期望元素零值分配;无期望时默认 []i32。 */
 internal fun Check.arrayCall(expr: CallExpr, args: List<StandardExpr>, expected: SemaType?): SemaType {
     if (args.size != 1) diagnostics.error(Category.Type, expr.span, "array 期望 1 个参数")
-    else expect(args[0].span, SemaType.I32, expr(args[0]))
+    else expect(args[0].span, SemaType.I32, expr(args[0], expected = SemaType.I32))
     val elem = (expected as? SemaType.Array)?.elem?.takeIf { it.isArrayElemAllowed } ?: SemaType.I32
     return SemaType.Array(elem)
 }
@@ -162,7 +168,16 @@ internal fun Check.absMinMaxCall(name: String, expr: CallExpr, args: List<Standa
         args.forEach { expr(it) }
         return SemaType.Error
     }
-    val ts = args.map { expr(it, expected = (expected as? SemaType.Bits)) }
+    val ts = args.map { e ->
+        var t = expr(e, expected = (expected as? SemaType.Bits))
+        // 伪值按梯子凝固(无期望时同型检查需要具体宽度)。
+        if (t is SemaType.PseudoInt) {
+            val target = ladderOf(t.value, t.unsigned)
+            materializeExpr(e, target)
+            t = target
+        }
+        t
+    }
     val t0 = ts[0]
     if (t0 !is SemaType.Bits || t0.arith == NumArith.None) {
         diagnostics.error(Category.Type, args[0].span, "$name 只支持数值类型")

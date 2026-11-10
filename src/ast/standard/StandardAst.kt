@@ -211,7 +211,8 @@ data class MatchArm(val pattern: Pattern, val result: StandardExpr, override val
 
 data class Capture(
     val name: String,
-    val type: SemaType,
+    /** 捕获类型:整型伪值物化时回写(见 Check.materializeSymbol)。 */
+    var type: SemaType,
     val isMutable: Boolean,
     val symbol: Symbol? = null,
     override val span: Span = Span.none,

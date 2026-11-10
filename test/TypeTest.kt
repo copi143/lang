@@ -52,7 +52,7 @@ class TypeTest : LumosTest() {
     @Test
     fun noImplicitWiden() {
         // 无后缀字面量按对侧适配(1 + 1'i64 的 1 成为 i64)——协同是显式字面量行为;
-        // 变量侧没有隐式提升:val a = 1 的 a 是 i32,与 i64 运算仍报错。
+        // 待物化伪值同样按对侧凝固;具体类型变量(val a: i32)侧没有隐式提升。
         runs(
             """
             act main -> i32 {
@@ -66,7 +66,7 @@ class TypeTest : LumosTest() {
             Compiler().emitLlvm(
                 """
                 act main -> i32 {
-                    val a = 1
+                    val a: i32 = 1
                     print((a + 1'i64) as i32)
                     return 0
                 }

@@ -42,6 +42,14 @@ class Check(internal val diagnostics: DiagnosticBag) {
 
     internal val argumentAccess = ArrayDeque<Access>()
 
+    /** 待物化绑定:伪类型(int/uint)符号 → 绑定值表达式;物化引擎见 CheckExpr.kt。
+     *  身份键:LocalSymbol 是 data class 且物化会改 type(参与 hashCode),
+     *  值键会在改型后错位 miss。 */
+    internal val pendingInts = IdentityHashMap<Symbol, StandardExpr>()
+
+    /** 符号 → 捕获它的 Capture 记录(伪值物化时同步回写捕获类型);身份键同理。 */
+    internal val capturesOf = IdentityHashMap<Symbol, MutableList<Capture>>()
+
 
     fun check(p: Program): Program {
         // 注入 CastErr(as? 的错误类型;保留名,用户同名声明会被重复检查拦截)。
@@ -156,6 +164,9 @@ class Check(internal val diagnostics: DiagnosticBag) {
             define(ParamSymbol(p.name, pty, p.kind), p.span)
         }
         block(decl.body)
+        // 函数体末尾兜底:未接触具体类型的整型伪值按值域梯子凝固
+        // (Core/Low 永远见不到伪类型)。
+        materializePending()
         pop()
         currentFun = null
     }
@@ -267,7 +278,9 @@ class Check(internal val diagnostics: DiagnosticBag) {
         // 内层 lambda 捕获的绑定也必须沿所有外层 lambda 传递，否则闭包构造时拿不到值。
         for (ctx in lambdaCtxs) {
             if (scopeIndex < ctx.baseScopeDepth && ctx.captures.values.none { it.symbol === sym }) {
-                ctx.captures[sym] = Capture(sym.name, sym.type, false, sym, span)
+                val cap = Capture(sym.name, sym.type, false, sym, span)
+                ctx.captures[sym] = cap
+                capturesOf.getOrPut(sym) { mutableListOf() }.add(cap)
             }
         }
     }
