@@ -328,9 +328,9 @@ class LlvmSanitizerTest {
     @Test
     fun nestedOrResultOwnershipIsCleanUnderAsan() = runs(
         """
-        fun left() -> Result<string, string> { return "left" }
-        fun right() -> Result<string, string> { return "right" }
-        fun bad() -> Result<string, string> { fail "bad" }
+        fun left() -> Result[string, string] { return "left" }
+        fun right() -> Result[string, string] { return "right" }
+        fun bad() -> Result[string, string] { fail "bad" }
         act main -> i32 {
             val r = left() or right()
             print(r or e => e)
@@ -348,13 +348,13 @@ class LlvmSanitizerTest {
         variant Opt { some(i32), none }
         fun f() -> string or string { return "hi" }
         fun g() -> i32 { return match some(2) { some(x) => x none => 0 } }
-        fun h(r: Result<string, string>) -> string {
+        fun h(r: Result[string, string]) -> string {
             return match r {
                 Result::ok(x) => x
                 Result::err(e) => e
             }
         }
-        fun h2(r: Result<string, string>) -> string {
+        fun h2(r: Result[string, string]) -> string {
             val x = match r { all => all }
             return x or e => e
         }

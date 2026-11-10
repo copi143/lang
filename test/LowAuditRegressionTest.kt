@@ -92,7 +92,7 @@ class LowAuditRegressionTest {
             "A4: " + tryLow(
                 """
             fun g() -> i32 or i32 { return 5 }
-            fun f(r: Result<i32, i32>) -> i32 { return r or -1 }
+            fun f(r: Result[i32, i32]) -> i32 { return r or -1 }
             act main -> i32 {
                 print(f(wrap g()))
                 return 0

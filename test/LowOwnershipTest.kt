@@ -126,7 +126,7 @@ class LowOwnershipTest {
         val f = lower(
             """
             fun f(p: string) -> i32 {
-                val r: Result<i32, string> = Result::err(p)
+                val r: Result[i32, string] = Result::err(p)
                 val y = r or -1
                 return y
             }

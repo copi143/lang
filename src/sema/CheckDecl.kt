@@ -28,17 +28,38 @@ internal fun Check.registerDecls(program: Program) {
         diagnostics.pushFile(program.declFiles[decl])
         try {
             when (decl) {
-                is StructDecl -> {
-                    if (decl.genericParams.isNotEmpty()) {
-                        diagnostics.error(Category.Unimplemented, decl.span, "泛型 struct 第一版未实现(仅 fun/act)")
-                    }
+                is StructDecl -> if (decl.genericParams.isEmpty()) {
                     rejectBuiltinTypeName(decl.name, decl.span)
-                    if (decl.name in structs || decl.name in marks) {
+                    if (decl.name in structs || decl.name in marks || decl.name in genericStructs) {
                         diagnostics.error(Category.Name, decl.span, "重复的结构体 ${decl.name}")
                     }
                     structs[decl.name] = StructSymbol(decl.name, decl.fields).also {
                         it.declSpan = decl.span; it.declFile = program.declFiles[decl]
                     }
+                } else {
+                    // 泛型 struct 模板:进独立名录,字段在 checkDecls 符号化解析;
+                    // 实例化在类型位/构造位触达时按修饰名生成具体声明。
+                    rejectBuiltinTypeName(decl.name, decl.span)
+                    if (decl.name in structs || decl.name in marks || decl.name in genericStructs) {
+                        diagnostics.error(Category.Name, decl.span, "重复的结构体 ${decl.name}")
+                    }
+                    // 与泛型函数同款:参数必须出现在字段类型里,否则任何实例化都约束不到它。
+                    val saved = genericTypeParams
+                    genericTypeParams = decl.genericParams.toSet()
+                    val fieldTys = try {
+                        decl.fields.map { resolveType(it.type) }
+                    } finally {
+                        genericTypeParams = saved
+                    }
+                    for (p in decl.genericParams) {
+                        if (fieldTys.none { containsVarNamed(it, p) }) {
+                            diagnostics.error(
+                                Category.Type, decl.span,
+                                "泛型参数 $p 未使用(必须出现在字段类型,否则无法约束)",
+                            )
+                        }
+                    }
+                    genericStructs[decl.name] = decl
                 }
 
                 is FunDecl -> if (decl.genericParams.isEmpty()) {
@@ -182,36 +203,49 @@ internal fun Check.checkDecls(program: Program) {
         diagnostics.pushFile(program.declFiles[decl])
         try {
             when (decl) {
-                is StructDecl -> decl.fields.forEach {
-                    val t = resolveType(it.type)
-                    it.sema = t
-                    if (t is SemaType.Or) {
-                        diagnostics.error(
-                            Category.Unimplemented,
-                            it.span,
-                            "Result 字段布局尚未实现；请先使用局部变量或参数保存 Result"
-                        )
-                    }
-                    if (t == SemaType.Name) {
-                        diagnostics.error(
-                            Category.Unimplemented, it.span, "name 字段布局尚未实现；请先使用局部变量或参数保存 name"
-                        )
-                    }
-                    // 标量字段域:record/MIXED 槽当前只支持 4 字节标量(i32/char/bool);
-                    // 其余宽度与浮点字段在下降层没有对应存储路径,在此点名拒绝,
-                    // 避免放过后以编译器内部错误(LowCheck)收场。
-                    val scalarFieldOk = t == SemaType.Char || t == SemaType.Bool ||
-                        (t is SemaType.Bits && t.width == 32 && t.arith != NumArith.Float)
-                    if (!scalarFieldOk && !t.isObjType && t !is SemaType.Error &&
-                        t !is SemaType.Or && t != SemaType.Name
-                    ) {
-                        diagnostics.error(
-                            Category.Unimplemented, it.span,
-                            "struct 标量字段当前仅支持 i32/char/bool（对象字段不受限）",
-                        )
+                is StructDecl -> {
+                    if (decl.genericParams.isEmpty()) {
+                        decl.fields.forEach {
+                            val t = resolveType(it.type)
+                            it.sema = t
+                            if (t is SemaType.Or) {
+                                diagnostics.error(
+                                    Category.Unimplemented,
+                                    it.span,
+                                    "Result 字段布局尚未实现；请先使用局部变量或参数保存 Result"
+                                )
+                            }
+                            if (t == SemaType.Name) {
+                                diagnostics.error(
+                                    Category.Unimplemented, it.span,
+                                    "name 字段布局尚未实现；请先使用局部变量或参数保存 name"
+                                )
+                            }
+                            // 标量字段域:record/MIXED 槽当前只支持 4 字节标量(i32/char/bool);
+                            // 其余宽度与浮点字段在下降层没有对应存储路径,在此点名拒绝,
+                            // 避免放过后以编译器内部错误(LowCheck)收场。
+                            val scalarFieldOk = t == SemaType.Char || t == SemaType.Bool ||
+                                (t is SemaType.Bits && t.width == 32 && t.arith != NumArith.Float)
+                            if (!scalarFieldOk && !t.isObjType && t !is SemaType.Error &&
+                                t !is SemaType.Or && t != SemaType.Name
+                            ) {
+                                diagnostics.error(
+                                    Category.Unimplemented, it.span,
+                                    "struct 标量字段当前仅支持 i32/char/bool（对象字段不受限）",
+                                )
+                            }
+                        }
+                    } else {
+                        // 泛型模板字段符号化解析(T → Var),实例化时按绑定替换。
+                        val saved = genericTypeParams
+                        genericTypeParams = decl.genericParams.toSet()
+                        try {
+                            decl.fields.forEach { it.sema = resolveType(it.type) }
+                        } finally {
+                            genericTypeParams = saved
+                        }
                     }
                 }
-
                 is FunDecl -> if (decl.genericParams.isEmpty()) checkFun(decl) else checkGenericFun(decl)
                 is DefConstDecl -> {
                     // lenient 装载下初值可能缺失/残缺:降级为诊断而非硬抛,

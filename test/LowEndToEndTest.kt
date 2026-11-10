@@ -94,13 +94,13 @@ class LowEndToEndTest : LumosTest() {
             runViaLow(
                 """
                 variant Err { bad }
-                fun make() -> Result<i32, Err> {
+                fun make() -> Result[i32, Err] {
                     return Result::ok(5)
                 }
-                fun makeErr() -> Result<i32, Err> {
+                fun makeErr() -> Result[i32, Err] {
                     return Result::err(bad)
                 }
-                fun pass() -> Result<i32, Err> {
+                fun pass() -> Result[i32, Err] {
                     return make()
                 }
                 act main -> i32 {

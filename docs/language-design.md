@@ -80,7 +80,7 @@
 
 ## 当前实现范围
 
-当前编译器是核心子集，不等同于完整设计：已支持 `fun`/`act`、`val`/`var`/`mut` 的部分规则、标量、数组、struct、variant、控制流、`T or E`、move/COW、唯一性和失败顺序分析、flat struct/variant、**泛型函数（单态化通道，见 core-revision §15）**，以及 LLVM IR 后端。具体限制以编译器诊断、测试和 `LumosParser.g4`/`LumosLexer.g4` 为准。
+当前编译器是核心子集，不等同于完整设计：已支持 `fun`/`act`、`val`/`var`/`mut` 的部分规则、标量、数组、struct、variant、控制流、`T or E`、move/COW、唯一性和失败顺序分析、flat struct/variant、**泛型函数与泛型 struct（`fun f[T]` / `struct S[T]` / `Vec[i32]`，单态化通道，见 core-revision §15）**，以及 LLVM IR 后端。具体限制以编译器诊断、测试和 `LumosParser.g4`/`LumosLexer.g4` 为准。
 
 lambda 与函数值已实现核心子集：函数类型语法、具名函数值、lambda 捕获快照、颜色推断、`leave`、函数值存储/传参/返回/调用，以及带静态逃逸检查的非局部 `return`/`fail`。`return` 永远从具名函数返回，lambda 自身退出用 `leave`；LLVM 后端用目标栈帧加显式结果传播实现非局部出口，并在路径上完成清理和目标 `var` 参数写回，详见 [Lambda 与函数值规定](lambda.md)。
 

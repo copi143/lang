@@ -30,7 +30,7 @@ class ResultTest : LumosTest() {
             rejects(
                 """
                 $header
-                fun take(r: Result<i32, Err>) -> i32 { return r or 0 }
+                fun take(r: Result[i32, Err]) -> i32 { return r or 0 }
                 act main() -> i32 { $body; return 0 }
                 """ to "必须立即使用 or 或 wrap"
             )
@@ -44,7 +44,7 @@ class ResultTest : LumosTest() {
             rejects(
                 """
                 $header
-                fun g(n: i32) -> Result<i32, Err> { return wrap f(n) }
+                fun g(n: i32) -> Result[i32, Err] { return wrap f(n) }
                 act main() -> i32 {
                     val r = wrap f(1)
                     val s = wrap $value
@@ -60,10 +60,10 @@ class ResultTest : LumosTest() {
         for (decl in listOf(
             "fun g(r: i32 or Err) {}",
             "struct Box { r: i32 or Err }",
-            "fun g() -> Result<i32 or Err, Err> { return 1 }",
+            "fun g() -> Result[i32 or Err, Err] { return 1 }",
             "act main() -> i32 { val r: i32 or Err = wrap f(1); return 0 }",
         )) rejects("$header $decl", "只能用于函数返回位置")
-        rejects("$header fun g(r: Result<i32>) {}", "必须有两个类型参数")
+        rejects("$header fun g(r: Result[i32]) {}", "必须有两个类型参数")
     }
 
     @Test
@@ -100,16 +100,16 @@ class ResultTest : LumosTest() {
         checkResult(
             """
             $header
-            fun direct(n: i32) -> Result<i32, Err> {
+            fun direct(n: i32) -> Result[i32, Err] {
                 if n < 0 { fail bad }
                 return n
             }
-            fun saved(n: i32) -> Result<i32, Err> { return wrap f(n) }
-            fun take(r: Result<i32, Err>) -> i32 { return r or -7 }
+            fun saved(n: i32) -> Result[i32, Err] { return wrap f(n) }
+            fun take(r: Result[i32, Err]) -> i32 { return r or -7 }
             act main() -> i32 {
                 val a = wrap ((f(3)))
                 val b = saved(-1)
-                val c: Result<i32, Err> = direct(4)
+                val c: Result[i32, Err] = direct(4)
                 print(a or 0)
                 print(a or 0)
                 print(take(b))
@@ -132,7 +132,7 @@ class ResultTest : LumosTest() {
                 return n
             }
             act fallback() -> i32 { print(90) ; return 8 }
-            act forward(n: i32) -> Result<i32, Err> {
+            act forward(n: i32) -> Result[i32, Err] {
                 return fetch(n) or fail
             }
             act main() -> i32 {
@@ -155,7 +155,7 @@ class ResultTest : LumosTest() {
                 if n < 0 { fail "bad" }
                 return "good"
             }
-            fun copy(r: Result<string, string>) -> Result<string, string> { return r }
+            fun copy(r: Result[string, string]) -> Result[string, string] { return r }
             act main() -> i32 {
                 var a = wrap text(1)
                 val b = copy(a)
@@ -177,7 +177,7 @@ class ResultTest : LumosTest() {
         checkResult(
             """
             variant Err { bad }
-            fun save(xs: []i32) -> Result<[]i32, Err> { return xs }
+            fun save(xs: []i32) -> Result[[]i32, Err] { return xs }
             act main() -> i32 {
                 var xs = array(1)
                 xs[0] = 1
@@ -201,7 +201,7 @@ class ResultTest : LumosTest() {
                 if n < 0 { fail bad }
                 return n
             }
-            fun update(var xs: []i32, var n: i32, flag: i32) -> Result<i32, Err> {
+            fun update(var xs: []i32, var n: i32, flag: i32) -> Result[i32, Err] {
                 xs[0] = 9
                 n = 8
                 val r = wrap status(flag)
@@ -282,9 +282,9 @@ class ResultTest : LumosTest() {
         checkResult(
             """
             variant Err { bad }
-            fun value() -> Result<string, string> { return "before" }
-            fun replacement() -> Result<string, string> { fail "after" }
-            fun edit(var r: Result<string, string>, flag: i32) -> i32 or Err {
+            fun value() -> Result[string, string] { return "before" }
+            fun replacement() -> Result[string, string] { fail "after" }
+            fun edit(var r: Result[string, string], flag: i32) -> i32 or Err {
                 r = replacement()
                 if flag < 0 { fail bad }
                 return 1
@@ -305,8 +305,8 @@ class ResultTest : LumosTest() {
     fun nestedResultRemainsNested() {
         checkResult(
             """
-            fun inner() -> Result<string, string> { fail "inner" }
-            fun outer() -> Result<Result<string, string>, string> { return inner() }
+            fun inner() -> Result[string, string] { fail "inner" }
+            fun outer() -> Result[Result[string, string], string] { return inner() }
             act main() -> i32 {
                 val r = outer()
                 val nested = r or inner()
@@ -357,9 +357,9 @@ class ResultTest : LumosTest() {
                 if n < 0 { return Result::err(bad) }
                 return Result::ok(n)
             }
-            fun take(r: Result<i32, Err>) -> i32 { return r or -1 }
+            fun take(r: Result[i32, Err]) -> i32 { return r or -1 }
             act main() -> i32 {
-                var r: Result<i32, Err> = Result::ok(42)
+                var r: Result[i32, Err] = Result::ok(42)
                 print(r or 0)
                 r = Result::err(bad)
                 print(r or -7)
@@ -378,17 +378,17 @@ class ResultTest : LumosTest() {
         checkResult(
             """
             variant Err { bad }
-            fun choose(n: i32) -> Result<i32, Err> {
+            fun choose(n: i32) -> Result[i32, Err] {
                 return if n > 0 { (Result::ok(n)) } else { Result::err(bad) }
             }
-            fun select(n: i32) -> Result<i32, Err> {
+            fun select(n: i32) -> Result[i32, Err] {
                 return match n {
                     0 => Result::err(bad)
                     _ => { Result::ok(n) }
                 }
             }
             act main() -> i32 {
-                val a: Result<i32, Err> = { Result::ok(4) }
+                val a: Result[i32, Err] = { Result::ok(4) }
                 print(a or 0)
                 print(choose(2) or -1)
                 print(select(0) or -1)
@@ -403,7 +403,7 @@ class ResultTest : LumosTest() {
         checkResult(
             """
             variant Err { bad }
-            fun nested() -> Result<Result<string, Err>, Err> {
+            fun nested() -> Result[Result[string, Err], Err] {
                 return Result::ok(Result::err(bad))
             }
             fun done() -> Unit or Err { return Result::ok(()) }
@@ -423,32 +423,32 @@ class ResultTest : LumosTest() {
         rejects(
             """
             act main() -> i32 { val r = Result::ok(1) ; return 0 }
-        """, "需要 Result<T, E> 上下文"
+        """, "需要 Result[T, E] 上下文"
         )
         rejects(
             """
-            act main() -> i32 { val r: Result<i32, string> = Result::ok("wrong") ; return 0 }
+            act main() -> i32 { val r: Result[i32, string] = Result::ok("wrong") ; return 0 }
         """, "类型不匹配"
         )
         rejects(
             """
-            fun f() -> Result<i32, string> { return Result::ok() }
+            fun f() -> Result[i32, string] { return Result::ok() }
         """, "需要 1 个载荷"
         )
         rejects(
             """
-            fun f() -> Result<i32, string> { return Result::err("a", "b") }
+            fun f() -> Result[i32, string] { return Result::err("a", "b") }
         """, "需要 1 个载荷"
         )
         rejects(
             """
-            fun f() -> Result<i32, string> { return Result::other(1) }
+            fun f() -> Result[i32, string] { return Result::other(1) }
         """, "结果构造器必须是"
         )
         rejects(
             """
             $header
-            fun g() -> Result<i32, Err> { return Result::ok(f(1)) }
+            fun g() -> Result[i32, Err] { return Result::ok(f(1)) }
         """, "必须立即使用 or 或 wrap"
         )
     }
@@ -461,7 +461,7 @@ class ResultTest : LumosTest() {
             act main() -> i32 {
                 var xs = array(1)
                 xs[0] = 4
-                val r: Result<[]i32, Err> = Result::ok(xs)
+                val r: Result[[]i32, Err] = Result::ok(xs)
                 xs[0] = 9
                 val saved = r or array(1)
                 print(saved[0])
@@ -478,11 +478,11 @@ class ResultTest : LumosTest() {
             """
             fun stop() -> i32 or string { fail "error" }
             fun consume(s: string, n: i32) -> string { return s }
-            fun consume_result(r: Result<string, string>, n: i32) -> string { return r or "bad" }
-            fun first() -> Result<string, string> {
+            fun consume_result(r: Result[string, string], n: i32) -> string { return r or "bad" }
+            fun first() -> Result[string, string] {
                 return Result::ok(consume("owned", stop() or fail))
             }
-            fun second() -> Result<string, string> {
+            fun second() -> Result[string, string] {
                 return Result::ok(consume_result(Result::ok("owned"), stop() or fail))
             }
             act main() -> i32 {
@@ -529,11 +529,11 @@ class ResultTest : LumosTest() {
     fun shadowedResultsUseDistinctCleanupBindings() {
         checkResult(
             """
-            act early() -> Result<string, string> {
-                val r: Result<string, string> = Result::ok("outer")
+            act early() -> Result[string, string] {
+                val r: Result[string, string] = Result::ok("outer")
                 print(r or "bad")
                 if true {
-                    val r: Result<string, string> = Result::err("inner")
+                    val r: Result[string, string] = Result::err("inner")
                     print(r or e => e)
                     return Result::err("exit")
                 }
@@ -542,7 +542,7 @@ class ResultTest : LumosTest() {
             act main() -> i32 {
                 print(early() or e => e)
                 val e = "outside"
-                val r: Result<string, string> = Result::err("inside")
+                val r: Result[string, string] = Result::err("inside")
                 print(r or e => e)
                 print(e)
                 print(match r {
@@ -559,7 +559,7 @@ class ResultTest : LumosTest() {
     fun explicitErrorRollsBackMultipleOutputsAndShadowedParameter() {
         checkResult(
             """
-            fun change(var xs: []i32, var n: i32) -> Result<i32, string> {
+            fun change(var xs: []i32, var n: i32) -> Result[i32, string] {
                 xs[0] = 9
                 n = 8
                 if true {
@@ -568,7 +568,7 @@ class ResultTest : LumosTest() {
                 }
                 return Result::ok(n)
             }
-            fun success(var n: i32) -> Result<i32, string> {
+            fun success(var n: i32) -> Result[i32, string] {
                 n = 7
                 if true { val n = 99 ; return Result::ok(n) }
                 return Result::ok(n)
@@ -614,13 +614,13 @@ class ResultTest : LumosTest() {
             """
             struct Pair { first: string second: string }
             fun stop() -> string or string { fail "error" }
-            fun construct() -> Result<Pair, string> {
+            fun construct() -> Result[Pair, string] {
                 return Result::ok(Pair#{ first: "owned", second: stop() or fail })
             }
-            fun joinTwo() -> Result<string, string> {
+            fun joinTwo() -> Result[string, string] {
                 return Result::ok("owned" + (stop() or fail))
             }
-            fun iterate() -> Result<i32, string> {
+            fun iterate() -> Result[i32, string] {
                 for c in "owned" { return Result::err("error") }
                 return Result::ok(0)
             }
@@ -643,13 +643,13 @@ class ResultTest : LumosTest() {
                 if n < 0 { fail "bad" }
                 return "good"
             }
-            fun handle(r: Result<string, string>) -> string {
+            fun handle(r: Result[string, string]) -> string {
                 return match r {
                     Result::ok(value) => value
                     Result::err(error) => error
                 }
             }
-            fun propagate(r: Result<string, string>) -> string or string {
+            fun propagate(r: Result[string, string]) -> string or string {
                 return match r {
                     Result::ok(value) => value
                     Result::err(error) => fail error
@@ -683,7 +683,7 @@ class ResultTest : LumosTest() {
     fun resultScopesAreCleanedOnBreak() {
         checkResult(
             """
-            fun text() -> Result<string, string> { return "good" }
+            fun text() -> Result[string, string] { return "good" }
             act main() -> i32 {
                 while true {
                     val r = text()

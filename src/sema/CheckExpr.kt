@@ -589,6 +589,18 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
 }
 
 internal fun Check.newExpr(expr: NewExpr): SemaType {
+    // 泛型构造:Box[i32]#{…} 的实参先实例化,typeName 回填为修饰名。
+    if (expr.typeArgs.isNotEmpty()) {
+        val template = genericStructs[expr.typeName]
+        if (template == null) {
+            diagnostics.error(Category.Name, expr.span, "未知泛型结构体 ${expr.typeName}")
+            return SemaType.Error
+        }
+        val inst = instantiateStructByAst(template, expr.typeArgs, expr.span)
+        if (inst !is SemaType.Struct) return SemaType.Error
+        expr.typeName = inst.name
+        expr.typeArgs = emptyList()
+    }
     val st = structs[expr.typeName]
     if (st == null) {
         diagnostics.error(Category.Name, expr.span, "未知结构体 ${expr.typeName}")
@@ -601,7 +613,8 @@ internal fun Check.newExpr(expr: NewExpr): SemaType {
     }
     for ((name, value) in expr.fields) {
         val field = st.fields.find { it.name == name } ?: continue
-        val ty = resolveType(field.type)
+        // 泛型实例化字段用 Check 回填的 sema(TypeAst 是模板原文)。
+        val ty = field.sema ?: resolveType(field.type)
         expect(value.span, ty, expr(value, expected = ty))
     }
     return SemaType.Struct(expr.typeName)
@@ -921,7 +934,7 @@ internal fun Check.resultExpr(e: ResultExpr, expected: SemaType?): SemaType {
         diagnostics.error(Category.Result, e.span, "结果构造器必须是 Result::ok 或 Result::err")
     }
     if (result == null) {
-        diagnostics.error(Category.Result, e.span, "Result 构造需要 Result<T, E> 上下文，请标注变量、参数或返回类型")
+        diagnostics.error(Category.Result, e.span, "Result 构造需要 Result[T, E] 上下文，请标注变量、参数或返回类型")
     }
     if (e.args.size != 1) diagnostics.error(Category.Result, e.span, "Result 构造器需要 1 个载荷；Unit 请写 ()")
     val payload = result?.let { if (e.variant == "ok") it.ok else it.err }
@@ -995,7 +1008,8 @@ internal fun Check.fieldType(recv: SemaType, name: String, span: Span): SemaType
         diagnostics.error(Category.Name, span, "${st.name} 没有字段 $name")
         return null
     }
-    val ty = resolveType(field.type)
+    // 泛型实例化声明的字段 TypeAst 是模板原文(T),必须用 Check 回填的 sema。
+    val ty = field.sema ?: resolveType(field.type)
     if (ty is SemaType.Mark) {
         diagnostics.error(Category.Alias, span, "标记不能做字段，请用 val 参数传递")
         return SemaType.Error

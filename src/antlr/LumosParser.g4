@@ -42,7 +42,7 @@ annotation: AT NAME;
 funDecl: annotation* FUN NAME genericParams? paramList? (ARROW type)? block;
 actDecl: annotation* ACT NAME genericParams? paramList? (ARROW type)? block;
 
-genericParams: LT NAME (COMMA NAME)* GT;
+genericParams: LBRACK NAME (COMMA NAME)* RBRACK;
 
 paramList: LPAREN (param (COMMA param)*)? RPAREN;
 
@@ -80,7 +80,8 @@ typePrimary
     | LBRACK type RBRACK
     | funType
     | actType
-    | NAME (LT type (COMMA type)* GT)?
+    | NAME LBRACK type (COMMA type)* RBRACK
+    | NAME
     | LPAREN type RPAREN
     ;
 
@@ -161,8 +162,8 @@ pattern
 resultPattern: NAME DCOLON NAME LPAREN pattern RPAREN;
 
 // 二元优先级(高到低):* /  →  + -  →  移位  →  关系  →  相等  →  &  →  ^  →  |  →  &&  →  ||  →  or-catch。
-// 按位/移位全用符号;<< 与 >> 不设独立 token,写成 LT LT / GT GT 两个 token——
-// 否则 '>>' 会吞掉嵌套泛型 Vec<Vec<i32>> 的闭合尖括号。
+// 移位写作 LT LT / GT GT 两个 token;泛型实参用后缀方括号 Name[...],与数组
+// []T/定长 [3]T/指针 [T] 的前导形态零重叠——尖括号只剩比较用途。
 // expr 即最低优先级层(or-catch):透传包装层已裁掉,优先级链每层都是必要的。
 expr: orExpr (OR catchRhs)*;
 catchRhs: NAME MATCHARROW expr | expr;
@@ -207,7 +208,7 @@ primary
     | CHAR_CODE
     | TRUE
     | FALSE
-    | NAME (LT type (COMMA type)* GT)? LSHARPLBRACE (fieldInit | COMMA | nl)* RBRACE
+    | NAME (LBRACK type (COMMA type)* RBRACK)? LSHARPLBRACE (fieldInit | COMMA | nl)* RBRACE
     | arrayLit
     | NAME
     | matchExpr

@@ -265,7 +265,8 @@ class CoreToLow {
     private fun buildTypeTables(program: CoreProgram) {
         flatVariants = program.flatVariants
         flatStructs = program.flat
-        structDecls = program.decls.filterIsInstance<StructDecl>().associateBy { it.name }
+        structDecls = program.decls.filterIsInstance<StructDecl>().filter { it.genericParams.isEmpty() }
+            .associateBy { it.name }
         variantDecls = program.decls.filterIsInstance<VariantTypeDecl>().associateBy { it.name }
         enumTables = program.decls.filterIsInstance<EnumDecl>().associateBy { it.name }
         structIds = buildMap {

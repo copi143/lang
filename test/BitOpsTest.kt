@@ -83,9 +83,9 @@ class BitOpsTest : LumosTest() {
         runs(
             """
             variant E { bad }
-            fun inner() -> Result<i32, E> { return Result::ok(3) }
-            fun outer() -> Result<Result<i32, E>, E> { return Result::ok(inner()) }
-            fun show(r: Result<Result<i32, E>, E>) -> i32 or E {
+            fun inner() -> Result[i32, E] { return Result::ok(3) }
+            fun outer() -> Result[Result[i32, E], E] { return Result::ok(inner()) }
+            fun show(r: Result[Result[i32, E], E]) -> i32 or E {
                 return (r or fail) or -1
             }
             act main -> i32 {

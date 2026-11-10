@@ -164,7 +164,7 @@ class LowAstTest {
         val core = Compiler().lowerToCore(
             """
             act main -> i32 {
-                val r: Result<i32, i32> = Result::ok(42)
+                val r: Result[i32, i32] = Result::ok(42)
                 val y = r or -1
                 return y
             }
@@ -188,7 +188,7 @@ class LowAstTest {
                 if n < 0 { fail 1 }
                 return n
             }
-            fun h(n: i32) -> Result<i32, i32> {
+            fun h(n: i32) -> Result[i32, i32] {
                 return wrap g(n)
             }
             act main -> i32 { return 0 }

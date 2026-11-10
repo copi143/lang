@@ -33,7 +33,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         when {
             ast.name == "Result" -> {
                 if (ast.args.size != 2) {
-                    diagnostics.error(Category.Result, ast.span, "Result 必须有两个类型参数 Result<T, E>")
+                    diagnostics.error(Category.Result, ast.span, "Result 必须有两个类型参数 Result[T, E]")
                     SemaType.Error
                 } else {
                     val ok = resolveType(ast.args[0])
@@ -50,8 +50,12 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
                 SemaType.Error
             }
 
+            // 泛型 struct 实例化:Box[i32] → 具体声明 Box$i32(字段已替换)。
+            ast.args.isNotEmpty() && ast.name in genericStructs ->
+                instantiateStructByAst(genericStructs.getValue(ast.name), ast.args, ast.span)
+
             ast.args.isNotEmpty() -> {
-                diagnostics.error(Category.Unimplemented, ast.span, "泛型第一版未实现")
+                diagnostics.error(Category.Unimplemented, ast.span, "类型 ${ast.name} 不接受类型实参(或尚未实现泛型)")
                 SemaType.Error
             }
 
@@ -60,7 +64,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
             ast.name in enumTables -> SemaType.Variant(ast.name)
             ast.name in marks -> SemaType.Mark(ast.name)
             else -> {
-                diagnostics.error(Category.Name, ast.span, "未知类型 ${ast.name}")
+    diagnostics.error(Category.Name, ast.span, "未知类型 ${ast.name}")
                 SemaType.Error
             }
         }
@@ -84,7 +88,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     is ParenType -> resolveType(ast.inner, returnPosition)
     is OrType -> {
         if (!returnPosition) diagnostics.error(
-            Category.Result, ast.span, "T or E 只能用于函数返回位置；存储结果请使用 Result<T, E>"
+            Category.Result, ast.span, "T or E 只能用于函数返回位置；存储结果请使用 Result[T, E]"
         )
         val ok = resolveType(ast.ok)
         val err = resolveType(ast.err)

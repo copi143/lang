@@ -454,6 +454,7 @@ class AstBuilder {
             ctx.NAME().text,
             ctx.fieldInit().map { it.NAME().text to expr(it.expr()) },
             span(ctx),
+            typeArgs = ctx.type().map { type(it) },
         )
 
         ctx.expr() != null -> GroupExpr(expr(ctx.expr()), span(ctx))

@@ -53,6 +53,12 @@ class Check(internal val diagnostics: DiagnosticBag) {
     /** 泛型函数名录(名 → 声明);调用走 genericCall 推断通道,不进普通函数表。 */
     internal val genericFuns = LinkedHashMap<String, FunDecl>()
 
+    /** 泛型 struct 模板名录(名 → 声明);实例化见 GenericStruct.kt。 */
+    internal val genericStructs = LinkedHashMap<String, StructDecl>()
+
+    /** struct 实例化声明(修饰名 → 具体声明);check() 末尾并入 program.decls。 */
+    internal val structInstantiations = LinkedHashMap<String, StructDecl>()
+
     /** 具体实例化登记(修饰名 → 绑定);符号化体检查之外,单态化通道消费。 */
     internal val genericInstantiations = LinkedHashMap<String, Pair<FunDecl, List<SemaType>>>()
 
@@ -152,7 +158,9 @@ class Check(internal val diagnostics: DiagnosticBag) {
         program.typeSymbols.putAll(structs)
         program.typeSymbols.putAll(variantTypes)
         program.typeSymbols.putAll(marks)
-        return program
+        // 泛型 struct 实例化声明并入:Layout/下降按具体声明工作。
+        return if (structInstantiations.isEmpty()) program
+        else program.copy(decls = program.decls + structInstantiations.values.toList())
     }
 
     internal fun checkFun(decl: FunDecl) {

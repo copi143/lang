@@ -151,9 +151,12 @@ data class CallExpr(
 ) : StandardExpr()
 
 data class NewExpr(
-    val typeName: String,
+    /** 泛型构造时为模板名;Check 解析后回填为实例化修饰名(Box[i32]#{…} → Box$i32)。 */
+    var typeName: String,
     val fields: List<Pair<String, StandardExpr>>,
     override val span: Span,
+    /** 构造位书写的类型实参(Box[i32]#{…} 的 [i32]);Check 消费后清空。 */
+    var typeArgs: List<TypeAst> = emptyList(),
 ) : StandardExpr()
 
 /** 数组字面量 `#[e, ...]`;elemTypeName 是可选的显式元素类型标注(`i32#[1, 2]`)。 */
