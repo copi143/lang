@@ -168,6 +168,24 @@ class GenericTest : LumosTest() {
     }
 
     @Test
+    fun castThenComparisonDoesNotAmbiguate() {
+        // 裸 cast 目标后的 < 无闭合 > 自然回退为比较:x as i32 < y 即 (x as i32) < y。
+        // (同型 cast 会被点名拒绝,用 i64 目标构造真实转换。)
+        runs(
+            """
+            act main -> i32 {
+                val a: i32 = 1
+                val b: i64 = 2
+                print(if a as i64 < b { 1 } else { 0 })
+                return 0
+            }
+            """.trimIndent(),
+            "1\n",
+        )
+        assertDiagnostic("act main -> i32 { val a: i32 = 1 ; print(a as i32) ; return 0 }", "同型转换无意义")
+    }
+
+    @Test
     fun hoverShowsSubstitutedReturnType() {
         val src = "fun id<T>(x: T) -> T { return x }\nact main -> i32 {\n    val a = id(5)\n    print(a)\n    return 0\n}"
         // 悬停引用处(3 行 0 基的 print(a)):a 的类型是替换后的 i32。

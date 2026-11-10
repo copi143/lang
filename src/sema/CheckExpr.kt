@@ -384,6 +384,11 @@ internal fun Check.bitNot(expr: BitNotExpr): SemaType {
 internal fun Check.castExpr(expr: CastExpr): SemaType {
     var from = expr(expr.inner)
     val to = resolveType(expr.target)
+    // 同型转换点名拒绝(CoreCheck 曾对此炸内部错误而非诊断)。
+    if (from == to && from != SemaType.Error) {
+        diagnostics.error(Category.Type, expr.span, "同型转换无意义,直接使用原值即可")
+        return from
+    }
     // 伪源按值域梯子物化(不是转换目标!)——转换合法性由 cast 规则分类,
     // 例如 300 as u8 是 i32→u8 的域检查,而不是把 300 塞进 u8。
     if (from is SemaType.PseudoInt) {
