@@ -541,7 +541,11 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
             if (nameCompare) SemaType.Bool
             else if (promoteCompare(l, r) != null) SemaType.Bool
             else {
-                if (l != r) expect(expr.right.span, l, r)
+                // 数组的内容比较按运行时长度与元素(定长×动态字面量可比较;
+                // 长度差异由 rt 深比较得出 false,不是类型错误)。
+                if (l != r && !(l is SemaType.Array && r is SemaType.Array && l.elem == r.elem)) {
+                    expect(expr.right.span, l, r)
+                }
                 // 数值/char 对在上方 promoteCompare 已走;此处是 bool 与
                 // 按内容比较的对象域(与 low 层 eq 分派对应,深比较矩阵见
                 // docs/object-model.md)。
@@ -627,11 +631,21 @@ internal fun Check.arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
         diagnostics.error(Category.Unimplemented, expr.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
         return SemaType.Error
     }
-    val expectedElem = (expected as? SemaType.Array)?.elem
+    val expectedArray = expected as? SemaType.Array
+    val expectedElem = expectedArray?.elem
     val elem: SemaType? = when {
         annotated != null -> annotated
         expectedElem != null && expectedElem.isArrayElemAllowed -> expectedElem
         else -> null
+    }
+    // 定长期望:元素数必须恰等于定长(构造位是定长不变量的唯一校验点)。
+    val wantSize = expectedArray?.takeIf { it.isArrayElemAllowed }?.size
+    if (wantSize != null && expr.elements.size != wantSize) {
+        diagnostics.error(
+            Category.Type, expr.span,
+            "定长数组期望 ${wantSize} 个元素,字面量提供了 ${expr.elements.size} 个",
+        )
+        return SemaType.Error
     }
     // 元素类型未定且首元素是伪值:按首元素梯子凝固元素类型
     // (#[1, 2] 即 []i32;#[9999999999, 0] 即 []i64)。
@@ -643,7 +657,11 @@ internal fun Check.arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
             return arrayLitElems(expr, target)
         }
     }
-    if (elem != null) return arrayLitElems(expr, elem)
+    // 定长期望:结果类型携带长度(表示同构,长度是不变量)。
+    if (elem != null) {
+        val ty = arrayLitElems(expr, elem)
+        return if (wantSize != null && ty is SemaType.Array) SemaType.Array(ty.elem, wantSize) else ty
+    }
     if (elem == null && expr.elements.isEmpty()) {
         diagnostics.error(
             Category.Type,

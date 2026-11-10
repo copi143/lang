@@ -209,6 +209,10 @@ internal fun Check.arrayOpCall(name: String, expr: CallExpr, args: List<Standard
         diagnostics.error(Category.Type, args[0].span, "$name 第一参数必须是数组")
         return SemaType.Error
     }
+    if (name == "push" && l.size != null) {
+        diagnostics.error(Category.Type, args[0].span, "定长数组(长度 ${l.size})不支持 push——长度是编译期不变量")
+        return SemaType.Error
+    }
     if (name == "concat") {
         val r = expr(args[1])
         if (r !is SemaType.Array || r.elem != l.elem) {

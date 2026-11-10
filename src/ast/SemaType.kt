@@ -49,8 +49,12 @@ sealed interface SemaType {
     data object Unit : SemaType
     data object Error : SemaType
 
-    /** 元素平铺的托管数组（rt type_id 2，RT_BLOB）；第一版元素为标量。 */
-    data class Array(val elem: SemaType) : SemaType
+    /**
+     * 托管数组（rt type_id 2，RT_BLOB）。size = null 为动态数组 `[]T`;
+     * size = n 为定长 `[n]T`——表示与动态完全同构(rt 对象 + COW 值语义),
+     * 长度是编译期不变量:构造位点名校验元素数,len 折叠常量,push 拒绝。
+     */
+    data class Array(val elem: SemaType, val size: Int? = null) : SemaType
     data object Str : SemaType
 
     /** 静态字符串：NUL 结尾的只读字节，零分配、无所有权；见 docs/enum-table.md。 */

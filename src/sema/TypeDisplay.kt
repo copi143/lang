@@ -36,7 +36,7 @@ object TypeDisplay {
         SemaType.Name -> "name"
         SemaType.Unit -> "Unit"
         SemaType.Error -> "<error>"
-        is SemaType.Array -> "[${type(t.elem)}]"
+        is SemaType.Array -> if (t.size == null) "[${type(t.elem)}]" else "[${t.size}${type(t.elem)}]"
         is SemaType.Struct -> t.name
         is SemaType.Variant -> t.name
         is SemaType.Mark -> t.name

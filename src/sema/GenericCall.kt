@@ -35,7 +35,8 @@ internal fun Check.unifyGeneric(param: SemaType, arg: SemaType, bindings: Mutabl
         return bound == arg
     }
     return when {
-        param is SemaType.Array && arg is SemaType.Array -> unifyGeneric(param.elem, arg.elem, bindings)
+        param is SemaType.Array && arg is SemaType.Array && param.size == arg.size ->
+            unifyGeneric(param.elem, arg.elem, bindings)
         param is SemaType.Or && arg is SemaType.Or ->
             unifyGeneric(param.ok, arg.ok, bindings) && unifyGeneric(param.err, arg.err, bindings)
         param is SemaType.Fun && arg is SemaType.Fun -> {
@@ -51,7 +52,7 @@ internal fun Check.unifyGeneric(param: SemaType, arg: SemaType, bindings: Mutabl
 /** Var 替换(返回类型/复合位置);未绑定的 Var 保持原样(模板层嵌套调用)。 */
 internal fun substituteVars(t: SemaType, bindings: Map<String, SemaType>): SemaType = when {
     t is SemaType.Var -> bindings[t.name] ?: t
-    t is SemaType.Array -> SemaType.Array(substituteVars(t.elem, bindings))
+    t is SemaType.Array -> SemaType.Array(substituteVars(t.elem, bindings), t.size)
     t is SemaType.Or -> SemaType.Or(substituteVars(t.ok, bindings), substituteVars(t.err, bindings))
     t is SemaType.Fun -> SemaType.Fun(
         t.params.map { substituteVars(it, bindings) },

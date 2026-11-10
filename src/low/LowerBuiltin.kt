@@ -158,6 +158,10 @@ private fun CoreToLow.FunctionLowering.lowerBytes(arg: CoreExpr): LV {
 
 /** len:string 是标量数（线性扫描），数组是元素个数（按元素尺寸换算）。 */
 private fun CoreToLow.FunctionLowering.lowerLen(arg: CoreExpr): LV {
+    // 定长数组的 len 是编译期常量,直接折叠。
+    (arg.type as? SemaType.Array)?.size?.let { n ->
+        return LV(LowConstInt(n.toLong(), LowI32), false)
+    }
     val lowered = lowerExpr(arg)
     val result = builder.temp(LowI32)
     if (arg.type == SemaType.Str) {

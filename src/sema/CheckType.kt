@@ -80,7 +80,25 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         }
     }
 
-    is PtrType, is ArrayType, is AddrType -> {
+    is ArrayType -> {
+        // 定长数组 [n]T:命名尺寸第一版不支持(需要常量折叠通道,后置)。
+        val inner = resolveType(ast.inner)
+        val n = ast.size.toIntOrNull()
+        if (n == null) {
+            diagnostics.error(Category.Unimplemented, ast.span, "定长数组的尺寸第一版仅支持整数字面量(命名常量后置)")
+            SemaType.Error
+        } else if (n <= 0) {
+            diagnostics.error(Category.Type, ast.span, "定长数组的尺寸必须为正(得到 $n)")
+            SemaType.Error
+        } else if (inner !is SemaType.Error && !inner.isArrayElemAllowed) {
+            diagnostics.error(Category.Unimplemented, ast.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
+            SemaType.Error
+        } else {
+            SemaType.Array(inner, n)
+        }
+    }
+
+    is PtrType, is AddrType -> {
         diagnostics.error(Category.Unimplemented, ast.span, "指针/切片/Addr 第一版未实现")
         SemaType.Error
     }
