@@ -59,6 +59,9 @@ class Check(internal val diagnostics: DiagnosticBag) {
     /** 正在符号化检查的泛型声明的类型参数名(resolveType 把它们解析为 Var)。 */
     internal var genericTypeParams: Set<String> = emptySet()
 
+    /** 最近一次泛型调用的期望通道是否绑定了此前未定的类型参数(同型 as 警告豁免依据)。 */
+    internal var lastGenericExpectBound = false
+
 
     fun check(p: Program): Program {
         // 注入 CastErr(as? 的错误类型;保留名,用户同名声明会被重复检查拦截)。

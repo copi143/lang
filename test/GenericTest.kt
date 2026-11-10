@@ -182,8 +182,11 @@ class GenericTest : LumosTest() {
             """.trimIndent(),
             "1\n",
         )
-        // 同型 as 是合法恒等(语义角色:泛型约束/显式性标记)。
-        runs("act main -> i32 { val a: i32 = 1 ; print(a as i32) ; return 0 }", "1\n")
+        // 同型 as 合法但记警告——除非承担物化(无后缀字面量)或泛型绑定。
+        runs("act main -> i32 { print(5 as i32) ; return 0 }", "5\n")
+        val warn = Compiler()
+        warn.emitLlvm("act main -> i32 { val a: i32 = 1 ; print(a as i32) ; return 0 }")
+        assertTrue(warn.warnings.any { it.message.contains("同型转换未承担约束或物化") }, warn.warnings.toString())
     }
 
     @Test
@@ -215,6 +218,22 @@ class GenericTest : LumosTest() {
             "fun f<T>(x: i32) -> i32 { return x } act main -> i32 { return 0 }",
             "泛型参数 T 未使用(必须出现在参数或返回类型,否则无法约束)",
         )
+    }
+
+    @Test
+    fun sameTypeAsWarnsOnlyWhenRedundant() {
+        // 物化豁免:5 as i32 的 5 原本是伪类型,as 承担了物化。
+        val m = Compiler()
+        m.emitLlvm("act main -> i32 { print(5 as i32) ; print(0 as i32) ; return 0 }")
+        assertTrue(m.warnings.none { it.message.contains("同型转换") }, m.warnings.toString())
+        // 泛型绑定豁免:zero() 的 T 正是由 as 绑定的。
+        val g = Compiler()
+        g.emitLlvm("fun zero<T>() -> T { return 0 }\nact main -> i32 { print(zero() as i32) ; return 0 }")
+        assertTrue(g.warnings.none { it.message.contains("同型转换") }, g.warnings.toString())
+        // 不豁免:T 已由实参绑定,as 冗余 → 警告。
+        val r = Compiler()
+        r.emitLlvm("fun echo<T>(v: T) -> T { return v }\nact main -> i32 { print(echo(5) as i32) ; return 0 }")
+        assertTrue(r.warnings.any { it.message.contains("同型转换未承担") }, r.warnings.toString())
     }
 
     @Test

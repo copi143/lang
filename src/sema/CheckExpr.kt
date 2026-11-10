@@ -388,10 +388,21 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
         is CallExpr -> (d.callee as? lumos.ast.standard.NameExpr)?.name in genericFuns
         else -> false
     }
-    var from = if (innerIsGenericCall) expr(expr.inner, expected = resolveType(expr.target)) else expr(expr.inner)
+    lastGenericExpectBound = false
+    val from0 = if (innerIsGenericCall) expr(expr.inner, expected = resolveType(expr.target)) else expr(expr.inner)
+    var from = from0
     val to = resolveType(expr.target)
-    // 同型 as 是合法的恒等操作——它的语义角色是泛型约束/显式性标记。
+    // 同型 as 是合法恒等;记警告——除非它承担了实际工作:
+    // 物化无后缀字面量(内侧原本是伪类型),或绑定了泛型返回位的类型参数。
     if (from == to && from != SemaType.Error) {
+        val materializedLiteral = from0 is SemaType.PseudoInt
+        val boundGeneric = innerIsGenericCall && lastGenericExpectBound
+        if (!materializedLiteral && !boundGeneric) {
+            diagnostics.warning(
+                Category.Type, expr.span,
+                "同型转换未承担约束或物化(值已是该类型),可直接省略",
+            )
+        }
         expr.type = from
         return from
     }

@@ -186,9 +186,12 @@ internal fun Check.genericCall(
     }
 
     // 期望位统一:返回类型里的自由 Var 与期望结构统一(as 约束/val 标注/实参位)。
+    // 记录本次期望是否真的绑定了此前未定的参数——同型 as 警告的豁免依据。
     if (expected != null) {
+        val boundBefore = decl.genericParams.count { it in bindings }
         val retTy = decl.semaReturnType ?: SemaType.Unit
         unifyGeneric(substituteVars(retTy, bindings), expected, bindings)
+        lastGenericExpectBound = decl.genericParams.count { it in bindings } > boundBefore
     }
     val missing = decl.genericParams.filter { it !in bindings }
     if (missing.isNotEmpty()) {
