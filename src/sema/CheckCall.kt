@@ -14,7 +14,12 @@ import kotlin.collections.*
 internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaType? = null): SemaType {
     val direct = unwrapGroup(expr.callee)
     if (direct is NameExpr) {
-        val sym = lookup(direct.name, direct.span) ?: run {
+        // 静默探查先行:lookup 内部会报"未定义",泛型路由要先于它。
+        val sym = if (lookupQuiet(direct.name) != null) lookup(direct.name, direct.span) else null
+        if (sym == null) {
+            val g = genericFuns[direct.name]
+            if (g != null) return genericCall(g, expr, expr.args, allowImmediate, expected)
+            diagnostics.error(Category.Name, direct.span, "未定义的名字 ${direct.name}")
             expr.args.forEach { expr(it) }
             return SemaType.Error
         }
@@ -42,6 +47,8 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
     }
     if (direct is FieldExpr) {
         // 成员调用仍是 UFCS 语法糖；函数值字段留待成员/字段调用规则明确。
+        val g = genericFuns[direct.field]
+        if (g != null) return genericCall(g, expr, listOf(direct.receiver) + expr.args, allowImmediate, expected)
         val sym = lookupQuiet(direct.field)
         if (sym is FunSymbol) {
             return directCall(sym.name, sym, expr, listOf(direct.receiver) + expr.args, allowImmediate)

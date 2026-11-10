@@ -14,12 +14,14 @@ internal val SemaType.isArrayElemScalar: Boolean
 /** 数组允许的元素类型:数值标量/bool/char,或对象(string/嵌套数组/struct/variant/闭包)。 */
 internal val SemaType.isArrayElemAllowed: Boolean
     get() = isArrayElemScalar || this == SemaType.Str || this is SemaType.Array ||
-        this is SemaType.Struct || this is SemaType.Variant || this is SemaType.Fun
+        this is SemaType.Struct || this is SemaType.Variant || this is SemaType.Fun ||
+        // 泛型域:元素是类型参数(符号化期)或擦除后的统一对象域。
+        this is SemaType.Var || this == SemaType.AnyObj
 
 /** 对象类型(堆槽、引用计数语义):string/数组/struct/variant/闭包。 */
 internal val SemaType.isObjType: Boolean
     get() = this is SemaType.Struct || this is SemaType.Variant || this is SemaType.Fun ||
-        this is SemaType.Array || this == SemaType.Str
+        this is SemaType.Array || this == SemaType.Str || this == SemaType.AnyObj
 
 /** 剥掉句法括号层(ParenType),得到承载实际类型的节点。 */
 internal val TypeAst?.unwrapped: TypeAst?

@@ -22,6 +22,7 @@ internal fun CoreToLow.FunctionLowering.isObj(type: SemaType): Boolean = when (t
     is SemaType.Struct -> true
     is SemaType.Fun -> true // 闭包是 rt 堆对象（RT_CLOSURE 的 free 自带 env 回收）
     is SemaType.Variant -> type.name !in ctx.flatVariants
+    SemaType.AnyObj -> true // 泛型擦除体里 T 的定型:统一 rt 对象表示
     is SemaType.Or -> false
     else -> false
 }

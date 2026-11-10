@@ -141,7 +141,14 @@ data class FieldExpr(val receiver: StandardExpr, val field: String, override val
 
 data class IndexExpr(val receiver: StandardExpr, val index: StandardExpr, override val span: Span) : StandardExpr()
 
-data class CallExpr(val callee: StandardExpr, val args: List<StandardExpr>, override val span: Span) : StandardExpr()
+data class CallExpr(
+    /** 泛型调用在 Check 重写为裸名字(单态化通道解析);UFCS 合并实参也在此写回。 */
+    var callee: StandardExpr,
+    var args: List<StandardExpr>,
+    override val span: Span,
+    /** 泛型调用点由 Check 回填的类型实参(单态化消费;非泛型调用为 null)。 */
+    var instantiation: List<SemaType>? = null,
+) : StandardExpr()
 
 data class NewExpr(
     val typeName: String,

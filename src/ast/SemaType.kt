@@ -38,6 +38,12 @@ sealed interface SemaType {
         override fun hashCode(): Int = sign.hashCode() * 31 + PseudoInt::class.hashCode()
     }
 
+    /** 泛型类型参数(泛型体的符号化检查里作为不透明类型流动;单态化时替换)。 */
+    data class Var(val name: String) : SemaType
+
+    /** 擦除体里 T 的定型:对象域统一表示(rt 统一头 + 8 字节引用槽)。 */
+    data object AnyObj : SemaType
+
     data object Bool : SemaType
     data object Char : SemaType
     data object Unit : SemaType

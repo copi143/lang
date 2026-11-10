@@ -51,7 +51,7 @@ class DiagnosticTest : LumosTest() {
         )
         assertEquals(
             Category.Unimplemented,
-            diagOf("fun g<T>(x: T) -> T { return x } act main -> i32 { }", "泛型第一版未实现").category,
+            diagOf("struct S<T> { x: i32 } act main -> i32 { return 0 }", "泛型 struct 第一版未实现").category,
         )
         // 错误诊断的输出格式带类别标签
         val d = diagOf("act main -> i32 { var s = \"ab\" ; s[0] = 'c }", "string 不支持下标赋值")

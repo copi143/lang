@@ -29,6 +29,9 @@ internal fun Check.registerDecls(program: Program) {
         try {
             when (decl) {
                 is StructDecl -> {
+                    if (decl.genericParams.isNotEmpty()) {
+                        diagnostics.error(Category.Unimplemented, decl.span, "泛型 struct 第一版未实现(仅 fun/act)")
+                    }
                     rejectBuiltinTypeName(decl.name, decl.span)
                     if (decl.name in structs || decl.name in marks) {
                         diagnostics.error(Category.Name, decl.span, "重复的结构体 ${decl.name}")
@@ -38,8 +41,8 @@ internal fun Check.registerDecls(program: Program) {
                     }
                 }
 
-                is FunDecl -> {
-                    if (decl.name in functions) {
+                is FunDecl -> if (decl.genericParams.isEmpty()) {
+                    if (decl.name in functions || decl.name in genericFuns) {
                         diagnostics.error(Category.Name, decl.span, "重复的函数 ${decl.name}")
                     }
                     val params = decl.params.map { resolveType(it.type) }
@@ -52,6 +55,21 @@ internal fun Check.registerDecls(program: Program) {
                         decl.color,
                         decl.params.map { it.kind },
                     ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
+                } else {
+                    // 泛型函数:签名符号化解析(T → Var),进独立名录;
+                    // 调用点走推断通道,体在 checkDecls 做一次符号化检查。
+                    if (decl.name in functions || decl.name in genericFuns) {
+                        diagnostics.error(Category.Name, decl.span, "重复的函数 ${decl.name}")
+                    }
+                    val saved = genericTypeParams
+                    genericTypeParams = decl.genericParams.toSet()
+                    try {
+                        decl.semaParams = decl.params.map { resolveType(it.type) }
+                        decl.semaReturnType = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+                    } finally {
+                        genericTypeParams = saved
+                    }
+                    genericFuns[decl.name] = decl
                 }
 
                 is DefConstDecl -> {
@@ -183,7 +201,7 @@ internal fun Check.checkDecls(program: Program) {
                     }
                 }
 
-                is FunDecl -> checkFun(decl)
+                is FunDecl -> if (decl.genericParams.isEmpty()) checkFun(decl) else checkGenericFun(decl)
                 is DefConstDecl -> {
                     // lenient 装载下初值可能缺失/残缺:降级为诊断而非硬抛,
                     // 不拖垮其余声明的检查。

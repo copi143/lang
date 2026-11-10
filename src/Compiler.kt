@@ -62,6 +62,9 @@ class Compiler {
         core = FlattenBranches(core).lower()
         core = LowerMatch(core).lower()
         core = LowerCatch(core).lower()
+        // 泛型单态化:结构下降完成后、Core 分析之前(实例体同样接受
+        // LastUse/FailOrder/Uniq/CoreCheck 的全套检查)。
+        core = Monomorphize(core).lower()
         CoreLastUse(core).analyze()
         val violations = CoreFailOrder(core).analyze()
         core = core.copy(

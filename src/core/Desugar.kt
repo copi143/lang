@@ -56,6 +56,7 @@ class Desugar(
             val frameId = nextFrameId++
             val frame = CoreFrame.Function(frameId)
             CoreFunction(
+                genericParams = decl.genericParams,
                 name = decl.name,
                 color = decl.color,
                 // mark 参数编译期擦除，不进 Core（Check 注入的 sema 签名按位对齐）。
@@ -245,6 +246,7 @@ class Desugar(
             expr.args.map { expr(it, functionFrame, lambdaFrame) },
             expr.type,
             expr.span,
+            instantiation = expr.instantiation,
         )
 
         is NewExpr -> CoreNewExpr(

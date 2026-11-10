@@ -50,6 +50,15 @@ class Check(internal val diagnostics: DiagnosticBag) {
     /** 符号 → 捕获它的 Capture 记录(伪值物化时同步回写捕获类型);身份键同理。 */
     internal val capturesOf = IdentityHashMap<Symbol, MutableList<Capture>>()
 
+    /** 泛型函数名录(名 → 声明);调用走 genericCall 推断通道,不进普通函数表。 */
+    internal val genericFuns = LinkedHashMap<String, FunDecl>()
+
+    /** 具体实例化登记(修饰名 → 绑定);符号化体检查之外,单态化通道消费。 */
+    internal val genericInstantiations = LinkedHashMap<String, Pair<FunDecl, List<SemaType>>>()
+
+    /** 正在符号化检查的泛型声明的类型参数名(resolveType 把它们解析为 Var)。 */
+    internal var genericTypeParams: Set<String> = emptySet()
+
 
     fun check(p: Program): Program {
         // 注入 CastErr(as? 的错误类型;保留名,用户同名声明会被重复检查拦截)。

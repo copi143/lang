@@ -657,6 +657,9 @@ class CoreToLow {
     internal fun lowTypeOf(type: SemaType): LowType = when (type) {
         // 伪类型只存在于 Check 层;物化扫描保证不泄漏到这里(到达即 bug)。
         is SemaType.PseudoInt -> error("CoreToLow: 伪类型 ${if (type.unsigned) "uint" else "int"}(${type.value}) 未物化")
+        // Var/AnyObj 只存在于泛型模板;单态化通道保证不泄漏到这里(到达即 bug)。
+        is SemaType.Var -> error("CoreToLow: 泛型参数 ${type.name} 未单态化")
+        SemaType.AnyObj -> LowType.Ptr(null)
         // Bits 统一映射:整数 Int(width)、浮点 Float(width);
         // 符号性/类别由 cast kind 显式携带(LowType 只描述存储形态)。
         is SemaType.Bits ->

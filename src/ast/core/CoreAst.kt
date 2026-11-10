@@ -34,6 +34,8 @@ data class CoreFunction(
     val frameId: Int,
     /** `@inline` 等来源的强制内联策略；默认 Normal。 */
     val inlinePolicy: InlinePolicy = InlinePolicy.Normal,
+    /** 泛型类型参数名;非空即模板(单态化通道深拷贝替换后按修饰名生成)。 */
+    val genericParams: List<String> = emptyList(),
     /** 由 CoreUniq 在 Core 上填充；默认空表示尚未分析或无优化点。 */
     val normal: CoreFnAnalysis = CoreFnAnalysis(emptySet(), emptySet()),
     val unique: CoreFnAnalysis? = null,
@@ -285,6 +287,8 @@ data class CoreCallExpr(
     val args: List<CoreExpr>,
     override val type: SemaType,
     override val span: Span,
+    /** 泛型调用点的类型实参(Check 回填,Desugar 转录;单态化消费)。 */
+    val instantiation: List<SemaType>? = null,
 ) : CoreExpr()
 
 data class CoreNewExpr(

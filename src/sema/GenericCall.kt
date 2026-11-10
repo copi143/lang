@@ -1,0 +1,219 @@
+package lumos.sema
+
+import lumos.ast.BindKind
+import lumos.ast.Color
+import lumos.ast.FunDecl
+import lumos.ast.LocalSymbol
+import lumos.ast.ParamSymbol
+import lumos.ast.SemaType
+import lumos.ast.Symbol
+import lumos.ast.standard.CallExpr
+import lumos.ast.standard.StandardExpr
+import lumos.diag.Category
+
+/**
+ * 泛型调用与符号化体检查(设计见 docs/core-revision.md §15):
+ *
+ * - 泛型函数签名在 registerDecls 做一次**符号化解析**(T → SemaType.Var),
+ *   体在 checkDecls 做一次**符号化检查**(T 作为不透明类型流动——v1 无约束,
+ *   除移动/存储/传递/返回外的操作点名拒绝);
+ * - 调用点做**实参推断**(结构统一,伪类型作通配物化进推断结果),算出
+ *   实例化键(每类型参数 → 具体标量 | Obj 域),登记进 [Check.genericInstantiations];
+ * - 实际体生成在 Core 的单态化通道(Monomorphize):按键深拷贝模板并替换
+ *   Var,字面量的值域检查发生在替换时——符号化检查 + 替换期检查合起来
+ *   等价于"每实例化检查"(对无约束 T 而言)。
+ */
+
+/** 调用点推断:把形参类型(可含 Var)与实参类型结构统一,收集绑定。 */
+internal fun Check.unifyGeneric(param: SemaType, arg: SemaType, bindings: MutableMap<String, SemaType>): Boolean {
+    if (param is SemaType.Var) {
+        val bound = bindings[param.name]
+        if (bound == null) {
+            bindings[param.name] = arg
+            return true
+        }
+        return bound == arg
+    }
+    return when {
+        param is SemaType.Array && arg is SemaType.Array -> unifyGeneric(param.elem, arg.elem, bindings)
+        param is SemaType.Or && arg is SemaType.Or ->
+            unifyGeneric(param.ok, arg.ok, bindings) && unifyGeneric(param.err, arg.err, bindings)
+        param is SemaType.Fun && arg is SemaType.Fun -> {
+            if (param.params.size != arg.params.size) false
+            else param.params.zip(arg.params).all { (p, a) -> unifyGeneric(p, a, bindings) } &&
+                unifyGeneric(param.ret, arg.ret, bindings)
+        }
+
+        else -> param == arg
+    }
+}
+
+/** Var 替换(返回类型/复合位置);未绑定的 Var 保持原样(模板层嵌套调用)。 */
+internal fun substituteVars(t: SemaType, bindings: Map<String, SemaType>): SemaType = when {
+    t is SemaType.Var -> bindings[t.name] ?: t
+    t is SemaType.Array -> SemaType.Array(substituteVars(t.elem, bindings))
+    t is SemaType.Or -> SemaType.Or(substituteVars(t.ok, bindings), substituteVars(t.err, bindings))
+    t is SemaType.Fun -> SemaType.Fun(
+        t.params.map { substituteVars(it, bindings) },
+        substituteVars(t.ret, bindings),
+        t.color,
+        t.immediate,
+    )
+
+    else -> t
+}
+
+/** 实例化域归约:对象域 → AnyObj(共享 Obj 体);标量保持原类型。 */
+internal fun instantiationDomain(t: SemaType): SemaType =
+    if (t.isObjType && t != SemaType.AnyObj) SemaType.AnyObj else t
+
+/** 修饰名:fun$T1$T2(对象域统一为 Obj)。 */
+internal fun mangleGeneric(name: String, args: List<SemaType>): String =
+    name + "$" + args.joinToString("$") {
+        if (it == SemaType.AnyObj) "Obj" else lumos.sema.TypeDisplay.type(it)
+    }
+
+/**
+ * 泛型体的符号化检查:参数与体按 T = Var(T) 检查(不透明);
+ * `val x: T = 5` 的伪值吸收进 Var(字面量携带 Var 类型,替换期做值域检查)。
+ */
+internal fun Check.checkGenericFun(decl: FunDecl) {
+    val savedColor = currentColor
+    val savedFun = currentFun
+    val savedRet = currentReturn
+    val savedGenerics = genericTypeParams
+    currentColor = decl.color
+    currentFun = decl
+    genericTypeParams = decl.genericParams.toSet()
+    currentReturn = decl.semaReturnType ?: SemaType.Unit
+    push()
+    decl.params.forEach { p ->
+        val pty = decl.semaParams?.getOrNull(decl.params.indexOf(p)) ?: SemaType.Error
+        define(ParamSymbol(p.name, pty, p.kind), p.span)
+    }
+    block(decl.body)
+    materializePending()
+    pop()
+    currentColor = savedColor
+    currentFun = savedFun
+    currentReturn = savedRet
+    genericTypeParams = savedGenerics
+}
+
+/**
+ * 泛型调用:实参推断(两遍——具体实参先绑定,伪值实参后物化进绑定/梯子)、
+ * 实例化登记(全具体时)与返回类型替换。符号化上下文里(泛型体内部调用泛型)
+ * 绑定可含 Var——那是模板层嵌套,不登记实例,由外层实例化时在 Core 展开。
+ */
+internal fun Check.genericCall(
+    decl: FunDecl,
+    expr: CallExpr,
+    args: List<StandardExpr>,
+    allowImmediate: Boolean,
+    expected: SemaType?,
+): SemaType {
+    val paramTys = decl.semaParams ?: emptyList()
+    if (args.size != paramTys.size) {
+        diagnostics.error(Category.Type, expr.span, "${decl.name} 期望 ${paramTys.size} 个参数,得到 ${args.size}")
+        args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    if (decl.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act(${decl.name})")
+
+    // 第一遍:具体实参统一绑定;伪值实参暂缓。
+    val argTys = args.map { expr(it) }.toMutableList()
+    val bindings = mutableMapOf<String, SemaType>()
+    val deferred = mutableListOf<Int>()
+    for (i in args.indices) {
+        val a = argTys[i]
+        if (a is SemaType.PseudoInt) {
+            deferred += i
+        } else if (!unifyGeneric(paramTys[i], a, bindings)) {
+            diagnostics.error(
+                Category.Type, args[i].span,
+                "类型实参推断冲突:参数 ${i + 1} 是 ${TypeDisplay.type(a)},与已推断的绑定不符",
+            )
+            return SemaType.Error
+        }
+    }
+    // 第二遍:伪值实参物化进(已绑定或梯子的)形参类型。
+    for (i in deferred) {
+        val target = substituteVars(paramTys[i], bindings)
+        when (target) {
+            is SemaType.Bits -> {
+                materializeExpr(args[i], target)
+                argTys[i] = target
+            }
+
+            is SemaType.Var -> {
+                val bound = bindings[target.name]
+                when {
+                    // 自由 Var(具体调用方):伪值上梯子并绑定 T(id(5) ⇒ T = i32)。
+                    bound == null -> {
+                        val p = argTys[i] as SemaType.PseudoInt
+                        val ladder = ladderOf(p.value, p.sign)
+                        materializeExpr(args[i], ladder)
+                        argTys[i] = ladder
+                        bindings[target.name] = ladder
+                    }
+                    // 已绑定具体宽度:物化进绑定。
+                    bound is SemaType.Bits -> {
+                        materializeExpr(args[i], bound)
+                        argTys[i] = bound
+                    }
+                    // 绑定是 Var(外层模板的 T):吸收。
+                    else -> {
+                        absorbPseudoIntoVar(args[i], target)
+                        argTys[i] = target
+                    }
+                }
+            }
+
+            else -> {
+                val ladder = ladderOf((argTys[i] as SemaType.PseudoInt).value, (argTys[i] as SemaType.PseudoInt).sign)
+                materializeExpr(args[i], ladder)
+                argTys[i] = ladder
+                unifyGeneric(paramTys[i], ladder, bindings)
+            }
+        }
+    }
+    // 逐实参对齐(绑定后形参类型)——复合位置与显式类型的错配在此点名。
+    paramTys.forEachIndexed { i, p ->
+        val want = substituteVars(p, bindings)
+        if (argTys[i] != SemaType.Error && want != argTys[i] && want !is SemaType.Var) {
+            expect(args[i].span, want, argTys[i])
+        }
+    }
+
+    val missing = decl.genericParams.filter { it !in bindings }
+    if (missing.isNotEmpty()) {
+        diagnostics.error(
+            Category.Type, expr.span,
+            "无法从实参推断 ${missing.joinToString("、") { it }}(仅实参位置参与推断)",
+        )
+        return SemaType.Error
+    }
+    // callee 重写为裸名字(UFCS 的 FieldExpr 形态一并归一):统一由单态化
+    // 通道解析——具体调用替换为修饰名;模板层的嵌套调用在实例化时按已
+    // 替换的实参类型就地推导。
+    expr.callee = lumos.ast.standard.NameExpr(decl.name, expr.callee.span)
+    expr.args = args
+    val ordered = decl.genericParams.map { bindings.getValue(it) }
+
+    // 全具体才登记实例(模板层嵌套调用由外层实例化在 Core 展开)。
+    if (ordered.none { containsVar(it) }) {
+        val domains = ordered.map(::instantiationDomain)
+        val mangled = mangleGeneric(decl.name, domains)
+        genericInstantiations.getOrPut(mangled) { decl to domains }
+        expr.instantiation = ordered
+    }
+    return substituteVars(decl.semaReturnType ?: SemaType.Unit, bindings)
+}
+
+internal fun containsVar(t: SemaType): Boolean = when (t) {
+    is SemaType.Var -> true
+    is SemaType.Array -> containsVar(t.elem)
+    is SemaType.Or -> containsVar(t.ok) || containsVar(t.err)
+    is SemaType.Fun -> t.params.any(::containsVar) || containsVar(t.ret)
+    else -> false
+}

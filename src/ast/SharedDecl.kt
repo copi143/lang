@@ -28,6 +28,8 @@ data class FunDecl(
     override val span: Span,
     /** 声明前的前缀修饰,如 `@inline`。 */
     val annotations: List<Modifier> = emptyList(),
+    /** 泛型类型参数名(fun/act;def 不泛型)。非空即泛型函数,走单态化通道。 */
+    val genericParams: List<String> = emptyList(),
     /** Check 解析的签名(去糖时注入 Core;mark 参数已滤)。 */
     var semaReturnType: SemaType? = null,
     var semaParams: List<SemaType>? = null,
@@ -44,6 +46,8 @@ data class StructDecl(
     override val name: String,
     val fields: List<FieldDecl>,
     override val span: Span,
+    /** 泛型类型参数名(第一版未实现,声明位点名拒绝)。 */
+    val genericParams: List<String> = emptyList(),
 ) : SharedDecl
 
 data class FieldDecl(

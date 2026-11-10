@@ -58,6 +58,12 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         expr.type = expected
         return expected
     }
+    // 伪值 × 泛型参数:整棵字面量树吸收为 Var 类型(值域检查推迟到单态化替换)。
+    if (ty is SemaType.PseudoInt && expected is SemaType.Var) {
+        absorbPseudoIntoVar(expr, expected)
+        expr.type = expected
+        return expected
+    }
     expr.type = ty
     return ty
 }
@@ -121,6 +127,21 @@ internal fun Check.materializeExpr(e: StandardExpr, target: SemaType.Bits) {
         else -> diagnostics.error(
             Category.Type, e.span,
             "该位置的整数值无法物化为 ${typeNameOf(target)}",
+        )
+    }
+}
+
+/** 伪值树吸收为 Var:字面量与复合节点改挂 Var 类型(名字绑定不走此路,点名)。 */
+internal fun Check.absorbPseudoIntoVar(e: StandardExpr, target: SemaType.Var) {
+    when (e) {
+        is IntLit -> e.type = target
+        is GroupExpr -> { absorbPseudoIntoVar(e.inner, target); e.type = target }
+        is BinaryExpr -> { absorbPseudoIntoVar(e.left, target); absorbPseudoIntoVar(e.right, target); e.type = target }
+        is UnaryMinus -> { absorbPseudoIntoVar(e.inner, target); e.type = target }
+        is BitNotExpr -> { absorbPseudoIntoVar(e.inner, target); e.type = target }
+        else -> diagnostics.error(
+            Category.Type, e.span,
+            "泛型参数 ${target.name} 位置只能吸收字面量值,请使用具体类型的中间绑定",
         )
     }
 }
@@ -301,7 +322,10 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
             SemaType.Error
         }
 
-        else -> s?.type ?: SemaType.Error
+        else -> if (s == null && expr.name in genericFuns) {
+            diagnostics.error(Category.Unimplemented, expr.span, "泛型函数不能作为函数值(仅支持直接调用)")
+            SemaType.Error
+        } else s?.type ?: SemaType.Error
     }
 }
 

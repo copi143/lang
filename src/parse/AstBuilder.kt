@@ -91,8 +91,8 @@ class AstBuilder {
         body: LumosParser.BlockContext,
         annotations: List<Modifier> = emptyList(),
     ): Decl {
-        if (generics != null) {
-            return UnsupportedDecl(name.text, "泛型第一版未实现", span(name.symbol))
+        if (generics != null && color == Color.Def) {
+            return UnsupportedDecl(name.text, "def 不支持泛型(def 是编译期求值函数)", span(name.symbol))
         }
         return FunDecl(
             color = color,
@@ -102,6 +102,7 @@ class AstBuilder {
             body = block(body),
             span = span(name.symbol),
             annotations = annotations,
+            genericParams = generics?.NAME()?.map { it.text } ?: emptyList(),
         )
     }
 
@@ -115,10 +116,8 @@ class AstBuilder {
     }
 
     private fun struct(ctx: LumosParser.StructDeclContext): Decl {
-        if (ctx.genericParams() != null) {
-            return UnsupportedDecl(ctx.NAME().text, "泛型第一版未实现", span(ctx))
-        }
         return StructDecl(
+            genericParams = ctx.genericParams()?.NAME()?.map { it.text } ?: emptyList(),
             name = ctx.NAME().text,
             fields = ctx.field().map { FieldDecl(it.NAME().text, type(it.type()), span(it)) },
             span = span(ctx),

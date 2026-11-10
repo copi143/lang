@@ -25,6 +25,8 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     }
 
     is NamedType -> {
+        // 泛型类型参数:符号化检查/推断期间解析为 Var(单态化时替换)。
+        if (ast.args.isEmpty() && ast.name in genericTypeParams) return SemaType.Var(ast.name)
         // 类型名统一从标识符解析(词法无类型专词):内建查 BuiltinTypes 名录,
         // 用户类型查声明表——同一符号域,同名声明在 registerDecls 已按重复拒绝。
         BuiltinTypes.byName[ast.name]?.let { return it }
