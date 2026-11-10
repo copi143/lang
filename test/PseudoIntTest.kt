@@ -313,6 +313,27 @@ class PseudoIntTest : LumosTest() {
     }
 
     @Test
+    fun unaryMinusAndComparisonsNowAdapt() {
+        // 伪类型带来的顺带改良(旧契约是"需写 -1'i8"/"不参与自适应",已废止):
+        // 负号折叠参与期望自适应;比较中的无后缀字面量吸附对侧符号。
+        runs("act main -> i32 { val x: i8 = -1 ; print(x) ; return 0 }", "-1\n")
+        runs(
+            """
+            act main -> i32 {
+                val u = 7'u8
+                print(if u > 1 { 1 } else { 0 })
+                val a: i64 = 5
+                print(a + -1)
+                return 0
+            }
+            """.trimIndent(),
+            "1\n4\n",
+        )
+        // 移位量仍恒 i32(不参与自适应的仅剩这一条)。
+        assertDiagnostic("act main -> i32 { val a = 1 ; print(a << 3'u8) ; return 0 }", "类型不匹配")
+    }
+
+    @Test
     fun hoverShowsPendingBeforeSweepAsMaterialized() {
         // 悬停走完整 Check(含兜底物化),显示的是凝固后的具体类型。
         val src = "act main -> i32 {\n    val a = 1\n    print(a)\n    return 0\n}"
