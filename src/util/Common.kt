@@ -38,7 +38,7 @@ object NumberLiterals {
     fun parse(raw: String): NumLit {
         // 进制前缀引号位(b'/o'/h' 的 '):后缀搜索必须跳过它,否则 h'deff_f32
         // 的前缀 ' 会被误认成后缀定界。
-        val prefixQuote = if (raw.length >= 2 && raw[1] == '\'' && raw[0] in "bBoOhH") 1 else -1
+        val prefixQuote = if (raw.length >= 2 && raw[1] == '\'' && raw[0] in "bBfFoOhH") 1 else -1
 
         // ---- 后缀:前缀引号之后的最后一个 ';再往前不许有 '(双后缀整词点名) ----
         val q = raw.lastIndexOf('\'')
@@ -54,6 +54,29 @@ object NumberLiterals {
         // ---- 进制:小写正式;大写整词识别、给值、点名建议小写 ----
         if (prefixQuote >= 0) {
             val prefix = raw[0]
+
+            // f' 位形态浮点:位模式直译(0x3F800000 → 1.0),宽度由位数决定
+            // (8 位十六进制 = f32,16 位 = f64);后缀冗余,拒。与值语义形态
+            // (456'f32 / h'def'f32)互补——那两条路是数值转换,这条路是重解释。
+            if (prefix == 'f' || prefix == 'F') {
+                if (tag != null) return bad(raw, "f' 形态不接受类型后缀(宽度由位数决定)")
+                val digits = stripSeparators(raw.substring(2))
+                    ?: return bad(raw, "'_' 分隔符必须夹在数字位之间")
+                if (digits.isEmpty() || digits.any { Character.digit(it, 16) < 0 }) {
+                    return bad(raw, "存在非法十六进制位")
+                }
+                val width = when (digits.length) {
+                    8 -> 32
+                    16 -> 64
+                    else -> return bad(raw, "f' 形态要求 8 位(f32)或 16 位(f64)十六进制位,得到 ${digits.length} 位")
+                }
+                // 位模式按无符号解释(0xC000… 的高位符号位是数据,不是符号)。
+                val bits = digits.toULongOrNull(16)?.toLong() ?: return bad(raw, "位模式超出表示范围")
+                val v = if (width == 32) Float.fromBits(bits.toInt()).toDouble() else Double.fromBits(bits)
+                if (prefix == 'F') return bad(raw, "前缀请用小写 f'(已识别为 $v)")
+                return NumLit.Flt(v, if (width == 32) "f32" else "f64")
+            }
+
             val (base, label) = when (prefix.lowercaseChar()) {
                 'b' -> 2 to "二进制"
                 'o' -> 8 to "八进制"

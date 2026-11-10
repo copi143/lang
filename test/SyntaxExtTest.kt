@@ -88,6 +88,45 @@ class SyntaxExtTest : LumosTest() {
         assertDiagnostic("act main -> i32 { val x = 1.5p ; return 0 }", "指数 p 之后必须是数字")
     }
 
+    // ----- f' 位形态浮点 -----
+
+    @Test
+    fun floatByBitPattern() {
+        // 位模式直译(与值语义的 456'f32 / h'def'f32 互补);宽度由位数决定。
+        runs(
+            """
+            act main -> i32 {
+                print(f'3F800000)
+                print(f'BFC00000)
+                print(f'3F80_0000)
+                print(f'4000000000000000)
+                val x: f64 = f'C000000000000000
+                print(x)
+                return 0
+            }
+            """.trimIndent(),
+            "1\n-1.5\n1\n2\n-2\n",
+        )
+    }
+
+    @Test
+    fun floatBitPatternShapesAreNamed() {
+        assertDiagnostic("act main -> i32 { val x = f'3F80 ; return 0 }", "f' 形态要求 8 位(f32)或 16 位(f64)")
+        assertDiagnostic("act main -> i32 { val x = f'3F800000'f32 ; return 0 }", "f' 形态不接受类型后缀")
+        assertDiagnostic("act main -> i32 { val x = F'3F800000 ; return 0 }", "前缀请用小写 f'(已识别为 1.0)")
+    }
+
+    @Test
+    fun floatBitPatternInDefEval() {
+        runs(
+            """
+            def one() -> f32 { return f'3F800000 }
+            act main -> i32 { print(one()); return 0 }
+            """.trimIndent(),
+            "1\n",
+        )
+    }
+
     @Test
     fun scientificNotationInDefEval() {
         // def 域编译期求值同样支持指数。
