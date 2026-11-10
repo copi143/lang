@@ -649,10 +649,22 @@ class CoreToLow {
     /** 对象元素(string/struct/variant/闭包/嵌套数组)按 8 字节 Obj* 槽存储。 */
     internal fun isObjElem(elem: SemaType): Boolean = elem.isObjType
 
+    /**
+     * 数组元素槽字节数:向上取整到 2 的幂(i24 → 4 字节槽,i12 → 2)——
+     * rt 的元素定址只收 1/2/4/8/16(偏移与尺寸同级对齐,LLVM 默认对齐访问);
+     * 高位 padding 由类型化 load/store 截断,值域不受影响。
+     */
     internal fun arrayElemBytes(elem: SemaType): Int = when (val ty = lowTypeOf(elem)) {
-        is LowType.Int -> maxOf(1, ty.width / 8)
+        is LowType.Int -> pow2SlotBytes(ty.width)
         is LowType.Float -> ty.width / 8
         else -> if (isObjElem(elem)) 8 else error("CoreToLow: 非标量元素 $elem")
+    }
+
+    private fun pow2SlotBytes(width: Int): Int {
+        var b = 1
+        while (b * 8 < width) b *= 2
+        check(b <= 16) { "CoreToLow: 数组元素位宽 $width 超过 rt 槽上限(128 位)" }
+        return b
     }
 
     internal fun lowTypeOf(type: SemaType): LowType = when (type) {

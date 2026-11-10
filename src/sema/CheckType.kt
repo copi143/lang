@@ -72,7 +72,10 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
 
     is SliceType -> {
         val inner = resolveType(ast.inner)
-        if (inner !is SemaType.Error && !inner.isArrayElemAllowed) {
+        if (inner is SemaType.Bits && inner.width > 128) {
+            diagnostics.error(Category.Unimplemented, ast.span, "数组元素位宽 ${inner.width} 超过 rt 槽上限(128 位)")
+            SemaType.Error
+        } else if (inner !is SemaType.Error && !inner.isArrayElemAllowed) {
             diagnostics.error(Category.Unimplemented, ast.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
             SemaType.Error
         } else {
@@ -89,6 +92,9 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
             SemaType.Error
         } else if (n <= 0) {
             diagnostics.error(Category.Type, ast.span, "定长数组的尺寸必须为正(得到 $n)")
+            SemaType.Error
+        } else if (inner is SemaType.Bits && inner.width > 128) {
+            diagnostics.error(Category.Unimplemented, ast.span, "数组元素位宽 ${inner.width} 超过 rt 槽上限(128 位)")
             SemaType.Error
         } else if (inner !is SemaType.Error && !inner.isArrayElemAllowed) {
             diagnostics.error(Category.Unimplemented, ast.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
@@ -131,7 +137,8 @@ internal fun Check.numericWidthError(name: String): String {
         'u' -> "无符号整数"
         else -> "数值类型"
     }
-    val legal = if (name.firstOrNull() == 'f') "f32/f64" else intSuffixes.joinToString("/")
+    // 整型任意宽度合法(i2..∞),此处实际只覆盖浮点非白名单与前导零等形态。
+    val legal = if (name.firstOrNull() == 'f') "f32/f64" else "i2/i3/…(任意宽度,无前导零)"
     return "第一版${kind}宽度只支持 $legal：$name"
 }
 

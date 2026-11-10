@@ -50,7 +50,36 @@ object BuiltinTypes {
         Decl("Unit", SemaType.Unit, "无值"),
     )
 
-    val byName: Map<String, SemaType> = all.associate { it.name to it.sema }
+    /**
+     * 名字 → 类型。固定家族查表;**任意宽度整数按名生成**(i2..∞/u2..∞,
+     * N 不许前导零)——表层不设上限,效率合法化(LLVM 任意位宽原生支持)
+     * 与打印(>64 位按需生成 __print_bits{N})全部下沉给后端。
+     * i1 不开放(1 位是 bool 的命题域)。浮点仍限 {32,64}。
+     */
+    val byName: Map<String, SemaType>
+        get() {
+            val fixed = all.associate { it.name to it.sema }
+            return object : AbstractMap<String, SemaType>() {
+                override val entries: Set<Map.Entry<String, SemaType>> = fixed.entries
+                override fun containsKey(key: String): Boolean = fixed.containsKey(key) || parseWidth(key) != null
+                override fun get(key: String): SemaType? =
+                    fixed[key] ?: parseWidth(key)?.let { (w, arith) ->
+                        SemaType.Bits(w, bitwise = arith != NumArith.Float, shift = arith != NumArith.Float, arith = arith)
+                    }
+            }
+        }
+
+    /** iN/uN(N>=2,无前导零)的名字解析;i1 拒绝(bool 域)。 */
+    fun parseWidth(name: String): Pair<Int, NumArith>? {
+        val m = Regex("^([iuf])([1-9][0-9]*)$").matchEntire(name) ?: return null
+        val (k, digits) = m.destructured
+        val w = digits.toIntOrNull() ?: return null
+        return when (k) {
+            "i" -> if (w < 2) null else w to NumArith.Signed
+            "u" -> if (w < 2) null else w to NumArith.Unsigned
+            else -> if (w == 32 || w == 64) w to NumArith.Float else null
+        }
+    }
 
     /** 符号表条目(LSP 悬停/高亮;declSpan 为 none,跳转定义按无位置处理)。 */
     fun symbols(): Map<String, BuiltinTypeSymbol> = all.associate { it.name to BuiltinTypeSymbol(it.name, it.sema, it.doc) }

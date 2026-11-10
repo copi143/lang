@@ -110,17 +110,15 @@ class BitsWidthTest : LumosTest() {
 
     @Test
     fun illegalWidthsAreRejectedByName() {
+        // 浮点仍限 {32,64};整型任意宽度(i2..∞)已放开——效率合法化交给 LLVM。
         assertDiagnostic(
             "act main -> i32 { val x: f31 = 1.0_f31 ; return 0 }",
             "第一版浮点宽度只支持 f32/f64：f31",
         )
+        // i1/u1 是 bool 的命题域,不开放。
         assertDiagnostic(
-            "act main -> i32 { val x: i48 = 1 ; return 0 }",
+            "act main -> i32 { val x: i1 = 1 ; return 0 }",
             "第一版有符号整数宽度只支持",
-        )
-        assertDiagnostic(
-            "act main -> i32 { val x: u256 = 1 ; return 0 }",
-            "第一版无符号整数宽度只支持",
         )
     }
 
