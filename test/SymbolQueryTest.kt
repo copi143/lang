@@ -37,6 +37,16 @@ class SymbolQueryTest {
     }
 
     @Test
+    fun hoversBuiltinType() {
+        // 内建类型名走 BuiltinTypes 名录进符号表:悬停给出定义文档。
+        // 行 2(0 基)是 struct 字段 `x: i32`。
+        val h = SymbolQuery.hover(src, "t.lm", 2, colOf(2, "i32"))
+        assertNotNull(h)
+        assertTrue(h.contains("内建类型 i32"), h)
+        assertTrue(h.contains("32 位有符号整数"), h)
+    }
+
+    @Test
     fun hoversLocalParameterFunctionAndConstant() {
         // total(局部 val;悬停在引用处——声明名悬停本轮不做)
         val h1 = SymbolQuery.hover(src, "t.lm", 11, colOf(11, "total"))

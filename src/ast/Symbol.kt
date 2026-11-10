@@ -59,6 +59,15 @@ data class ConstSymbol(
     override var declFile: String? = null,
 ) : Symbol
 
+/** 内建类型条目(名录见 sema.BuiltinTypes);declSpan 恒 none,无定义可跳。 */
+data class BuiltinTypeSymbol(
+    override val name: String,
+    override val type: SemaType,
+    val doc: String,
+    override var declSpan: Span = NoDeclSpan,
+    override var declFile: String? = null,
+) : Symbol
+
 data class BuiltinSymbol(
     override val name: String,
     override val type: SemaType.Fun,

@@ -4,7 +4,8 @@ import lumos.ast.ParenType
 import lumos.ast.SemaType
 import lumos.ast.TypeAst
 
-internal val scalarTypeNames = setOf("i32", "i64", "u8", "f64", "bool", "char", "name")
+/** 布局层第一版标量白名单(派生自 BuiltinTypes.layoutScalars)。 */
+internal val scalarTypeNames: Set<String> = BuiltinTypes.layoutScalars
 
 /** 数组第一版允许的标量元素:任意数值(Bits)与 bool/char;name 是静态指针、string/struct 是对象,均不在内。 */
 internal val SemaType.isArrayElemScalar: Boolean

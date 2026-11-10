@@ -128,6 +128,7 @@ class Check(internal val diagnostics: DiagnosticBag) {
         checkDecls(program)
         validateNonLocalReturns(program)
         // 类型表暴露给消费方(LSP 类型名悬停/跳转)。
+        program.typeSymbols.putAll(BuiltinTypes.symbols())
         program.typeSymbols.putAll(structs)
         program.typeSymbols.putAll(variantTypes)
         program.typeSymbols.putAll(marks)

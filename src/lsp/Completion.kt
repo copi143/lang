@@ -13,6 +13,7 @@ import lumos.ast.standard.*
 import lumos.diag.DiagnosticBag
 import lumos.parse.Load
 import lumos.parse.LumosLexer
+import lumos.sema.BuiltinTypes
 import lumos.sema.Check
 import org.antlr.v4.runtime.CharStreams
 import org.antlr.v4.runtime.Token
@@ -50,11 +51,9 @@ object Completion {
         "struct", "to", "true", "use", "val", "var", "variant", "while", "with", "wrap",
     )
 
-    /** 书写白名单内的内建类型名(language-design §53)。 */
-    private val typeNames = listOf(
-        "bool", "string", "char", "name",
-        "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "f32", "f64",
-    )
+    /** 内建类型候选(派生自 BuiltinTypes 名录;Unit 不作补全候选,Result 另计入)。 */
+    private val typeNames: List<String> =
+        (BuiltinTypes.all.map { it.name }.filter { it != "Unit" }) + "Result"
 
     fun complete(text: String, fileName: String, line0: Int, colU16: Int): List<Item> {
         val offset = offsetOf(text, line0, colU16) ?: return emptyList()

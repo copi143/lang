@@ -16,12 +16,20 @@ import kotlin.collections.*
 /** 声明注册:struct/fun/常量/mark/variant/enum 登记进符号表;重复名与
  *  变体载荷域在此报错。省略类型的顶层 val 先按 Error 占位,类型推导
  *  在 [inferConstTypes] 按声明序回填。 */
+/** 内建类型名不可被用户类型声明遮蔽(名录见 BuiltinTypes;旧实现是静默遮蔽)。 */
+private fun Check.rejectBuiltinTypeName(name: String, span: Span) {
+    if (name in BuiltinTypes.byName) {
+        diagnostics.error(Category.Name, span, "重复的类型 $name(与内建同名)")
+    }
+}
+
 internal fun Check.registerDecls(program: Program) {
     for (decl in program.decls) {
         diagnostics.pushFile(program.declFiles[decl])
         try {
             when (decl) {
                 is StructDecl -> {
+                    rejectBuiltinTypeName(decl.name, decl.span)
                     if (decl.name in structs || decl.name in marks) {
                         diagnostics.error(Category.Name, decl.span, "重复的结构体 ${decl.name}")
                     }
@@ -56,6 +64,7 @@ internal fun Check.registerDecls(program: Program) {
                 }
 
                 is MarkDecl -> {
+                    rejectBuiltinTypeName(decl.name, decl.span)
                     if (decl.name in marks || decl.name in structs || decl.name in variantTypes) {
                         diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
                     }
@@ -63,6 +72,7 @@ internal fun Check.registerDecls(program: Program) {
                 }
 
                 is VariantTypeDecl -> {
+                    rejectBuiltinTypeName(decl.name, decl.span)
                     if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
                         diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
                     }
@@ -90,6 +100,7 @@ internal fun Check.registerDecls(program: Program) {
                 }
 
                 is EnumDecl -> {
+                    rejectBuiltinTypeName(decl.name, decl.span)
                     if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
                         diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
                     }

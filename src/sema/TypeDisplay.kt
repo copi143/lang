@@ -1,5 +1,6 @@
 package lumos.sema
 
+import lumos.ast.BuiltinTypeSymbol
 import lumos.ast.BindKind
 import lumos.ast.BuiltinSymbol
 import lumos.ast.Color
@@ -66,6 +67,7 @@ object TypeDisplay {
             "```lumos\n内建 ${sym.name}(${f.params.joinToString(", ") { type(it) }}) -> ${type(f.ret)}\n```"
         }
 
+        is BuiltinTypeSymbol -> "```lumos\n内建类型 ${sym.name}\n```\n${sym.doc}"
         is ConstSymbol -> "```lumos\nval ${sym.name}: ${type(sym.type)}\n```\n编译期常量(def 求值)"
         is StructSymbol ->
             "```lumos\nstruct ${sym.name}\n```\n${sym.fields.joinToString(" · ") { "${it.name}: ${type(it.sema ?: SemaType.Unit)}" }}"

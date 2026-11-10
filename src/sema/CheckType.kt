@@ -25,12 +25,10 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     }
 
     is NamedType -> {
-        // 类型名统一从标识符解析（词法不再有类型专词）：数值书写(i8/u16/f32…)按宽度白名单映射。
-        bitsTypeOf(ast.name)?.let { return it }
+        // 类型名统一从标识符解析(词法无类型专词):内建查 BuiltinTypes 名录,
+        // 用户类型查声明表——同一符号域,同名声明在 registerDecls 已按重复拒绝。
+        BuiltinTypes.byName[ast.name]?.let { return it }
         when {
-            ast.name == "bool" -> SemaType.Bool
-            ast.name == "Unit" -> SemaType.Unit
-            ast.name == "name" -> SemaType.Name
             ast.name == "Result" -> {
                 if (ast.args.size != 2) {
                     diagnostics.error(Category.Result, ast.span, "Result 必须有两个类型参数 Result<T, E>")
@@ -45,8 +43,6 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
                 }
             }
 
-            ast.name == "char" -> SemaType.Char
-            ast.name == "string" -> SemaType.Str
             ast.name.firstOrNull() in setOf('i', 'u', 'f') && ast.args.isEmpty() -> {
                 diagnostics.error(Category.Unimplemented, ast.span, numericWidthError(ast.name))
                 SemaType.Error
@@ -97,28 +93,12 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     }
 }
 
-/** 数值类型书写 -> Bits;整数宽度 {8,16,32,64,128}(i/u 两系;>64 位打印走生成的 __print_bits),浮点 {32,64}。 */
-private val intWidths = setOf(8, 16, 32, 64, 128)
+/** 数值后缀域(派生自 BuiltinTypes;'i64 的 i64 即类型名)。 */
+internal val intSuffixes: List<String> = BuiltinTypes.numericNames.filter { !it.startsWith("f") }
 
-internal val intSuffixes = listOf("i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128")
-
-internal fun Check.bitsTypeOf(name: String): SemaType.Bits? {
-    if (name.length < 2 || name.drop(1).any { !it.isDigit() }) return null
-    val width = name.drop(1).toIntOrNull() ?: return null
-    val arith = when (name.first()) {
-        'i' -> NumArith.Signed
-        'u' -> NumArith.Unsigned
-        'f' -> NumArith.Float
-        else -> return null
-    }
-    val legal = if (arith == NumArith.Float) width == 32 || width == 64 else width in intWidths
-    if (!legal) return null
-    return if (arith == NumArith.Float) {
-        SemaType.Bits(width, bitwise = false, shift = false, arith = arith)
-    } else {
-        SemaType.Bits(width, bitwise = true, shift = true, arith = arith)
-    }
-}
+/** 数值类型名 -> Bits(注册表派生;旧实现按名字形状算宽度,i032 会静默解析成 i32)。 */
+internal fun Check.bitsTypeOf(name: String): SemaType.Bits? =
+    BuiltinTypes.byName[name] as? SemaType.Bits
 
 internal fun Check.numericWidthError(name: String): String {
     val kind = when (name.firstOrNull()) {

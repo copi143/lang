@@ -189,7 +189,7 @@ object SemanticHighlight {
                 is ParamSymbol -> T_PARAMETER to 0
                 is LocalSymbol -> T_VARIABLE to 0
                 is VariantSymbol -> T_ENUM_MEMBER to 0
-                is StructSymbol, is VariantTypeSymbol, is MarkSymbol -> T_TYPE to 0
+                is StructSymbol, is VariantTypeSymbol, is MarkSymbol, is BuiltinTypeSymbol -> T_TYPE to 0
                 is ConstSymbol -> T_VARIABLE to 0
                 null -> return
             }
