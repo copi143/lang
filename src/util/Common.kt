@@ -77,27 +77,26 @@ object NumberLiterals {
         if (dot > 1) return bad(raw, "小数点至多一个")
         // 分隔符剥除只动 '_':点与指数符号必须保留给浮点值解析(1_000.5 → 1000.5)。
         val sepBody = stripSeparators(body) ?: return bad(raw, "'_' 分隔符必须夹在数字位之间")
-        // 指数段:第一个 e/E,其后(可选正负号)全是数字即指数形态;凡有指数即浮点。
-        val eIdx = sepBody.indexOfFirst { it == 'e' || it == 'E' }
-        if (eIdx >= 0) {
-            val after = sepBody.substring(eIdx + 1)
-            val expDigits = after.removePrefix("+").removePrefix("-")
+        // 指数:p(正)/n(负)即指数标记,其后全是数字;凡有指数即浮点。
+        // +/- 在字面量内无任何特判(恒为运算符),符号信息编码在标记字母里。
+        val mIdx = sepBody.indexOfFirst { it == 'p' || it == 'n' || it == 'P' || it == 'N' }
+        if (mIdx >= 0) {
+            val marker = sepBody[mIdx]
+            val expDigits = sepBody.substring(mIdx + 1)
             if (expDigits.isEmpty() || expDigits.any { it !in '0'..'9' }) {
-                return bad(raw, "指数 'e' 之后必须是数字(可带正负号)")
+                return bad(raw, "指数 ${marker} 之后必须是数字")
             }
-            if (sepBody[eIdx] == 'E') {
-                val v = sepBody.replace('E', 'e').toDoubleOrNull()
-                return if (v != null && !v.isInfinite()) bad(raw, "指数请用小写 e(已识别为 $v)")
-                else bad(raw, "指数请用小写 e")
+            val mantissa = sepBody.substring(0, mIdx)
+            if (mantissa.isEmpty() || mantissa.any { it !in '0'..'9' && it != '.' }) {
+                return bad(raw, "指数前必须是(可带点的)数字尾数")
             }
-            body = sepBody
-            val mantissa = sepBody.substring(0, eIdx)
-            if (mantissa.any { it !in '0'..'9' && it != '.' }) {
-                val c = mantissa.first { it !in '0'..'9' && it != '.' }
-                return bad(raw, "非法十进制位 '$c'(进制请用 b'/o'/h' 前缀)")
-            }
-            val v = sepBody.toDoubleOrNull() ?: return bad(raw, "浮点数不合法")
+            // 值经 e 形态重建后交给 toDouble(10 的幂由标准库精确处理)。
+            val rebuilt = mantissa + "e" + (if (marker == 'n' || marker == 'N') "-" else "") + expDigits
+            val v = rebuilt.toDoubleOrNull() ?: return bad(raw, "浮点数不合法")
             if (v.isInfinite()) return bad(raw, "浮点数超出 f64 表示范围")
+            if (marker == 'P' || marker == 'N') {
+                return bad(raw, "指数请用小写 ${marker.lowercaseChar()}(已识别为 $v)")
+            }
             return NumLit.Flt(v, tag)
         }
         val floatShape = dot == 1 || (tag != null && tag.first() == 'f')
@@ -106,6 +105,7 @@ object NumberLiterals {
             val c = strippedAll.first { it !in '0'..'9' }
             // 旧 _ 后缀写法的迁移提示:位串剥分隔符后形如 123i32
             return if (c in "iuf") bad(raw, "类型后缀请用 ' 形态(如 123'$c 开头的后缀):旧 _ 后缀已废除")
+            else if (c == 'e' || c == 'E') bad(raw, "指数请用 p/n 形态(如 1.5p3 / 1.5n3)")
             else bad(raw, "非法十进制位 '$c'(进制请用 b'/o'/h' 前缀)")
         }
         if (floatShape) {

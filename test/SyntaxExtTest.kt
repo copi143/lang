@@ -67,22 +67,25 @@ class SyntaxExtTest : LumosTest() {
 
     @Test
     fun scientificNotationLiterals() {
+        // p/n 即指数标记(正/负),+/- 在字面量内无特判恒为运算符。
         runs(
             """
             act main -> i32 {
-                print(1e5); print(1.5e-3); print(2.5e3'f32); print(2e0)
+                print(1.5p3); print(1.5n3); print(1p5); print(2.5p3'f32); print(2p0)
+                print(1 - 3)
                 return 0
             }
             """.trimIndent(),
-            "100000\n0.0015\n2500\n2\n",
+            "1500\n0.0015\n100000\n2500\n2\n-2\n",
         )
     }
 
     @Test
     fun scientificNotationShapesAreNamed() {
-        // 大写 E 整词识别后点名;指数缺数字点名。
-        assertDiagnostic("act main -> i32 { val x = 1E5 ; return 0 }", "指数请用小写 e")
-        assertDiagnostic("act main -> i32 { val x = 1e ; return 0 }", "指数 'e' 之后必须是数字")
+        // e 形态点名给迁移提示;大写整词识别后点名;指数缺数字点名。
+        assertDiagnostic("act main -> i32 { val x = 1e5 ; return 0 }", "指数请用 p/n 形态")
+        assertDiagnostic("act main -> i32 { val x = 1.5P3 ; return 0 }", "指数请用小写 p(已识别为 1500.0)")
+        assertDiagnostic("act main -> i32 { val x = 1.5p ; return 0 }", "指数 p 之后必须是数字")
     }
 
     @Test
@@ -90,7 +93,7 @@ class SyntaxExtTest : LumosTest() {
         // def 域编译期求值同样支持指数。
         runs(
             """
-            def half() -> f64 { return 5e-1 }
+            def half() -> f64 { return 5n1 }
             act main -> i32 { print(half()); return 0 }
             """.trimIndent(),
             "0.5\n",
