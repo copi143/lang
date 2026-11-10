@@ -210,6 +210,55 @@ class PseudoIntTest : LumosTest() {
     }
 
     @Test
+    fun widthlessSuffixesIMatchesDefaultAndUProducesUint() {
+        // 'i 同无后缀(默认 int);'u 是 uint 的产生源,梯子 u32 → u64。
+        runs(
+            """
+            act main -> i32 {
+                val a = 123'i
+                val b = 123'u
+                val big = 9999999999'u
+                print(a); print(b); print(big)
+                return 0
+            }
+            """.trimIndent(),
+            "123\n123\n9999999999\n",
+        )
+    }
+
+    @Test
+    fun unsignedPseudoFoldsAndMixedCompareUsesSignedCommonLadder() {
+        runs(
+            """
+            act main -> i32 {
+                val s = 1'u + 2
+                print(s)
+                print(if 100'u == 100 { 1 } else { 0 })
+                return 0
+            }
+            """.trimIndent(),
+            "3\n1\n",
+        )
+    }
+
+    @Test
+    fun unsignedPseudoRejectsNegativeFoldAtMaterialization() {
+        // 无符号伪值折叠出负数:折叠时点名(运行期回绕会静默得到巨数)。
+        assertDiagnostic(
+            "act main -> i32 { val a = 0'u - 1 ; print(a) ; return 0 }",
+            "无符号整数值折叠出负数 -1",
+        )
+    }
+
+    @Test
+    fun radixWidthlessSuffix() {
+        runs(
+            "act main -> i32 { val h = h'FF'u ; print(h) ; return 0 }",
+            "255\n",
+        )
+    }
+
+    @Test
     fun hoverShowsPendingBeforeSweepAsMaterialized() {
         // 悬停走完整 Check(含兜底物化),显示的是凝固后的具体类型。
         val src = "act main -> i32 {\n    val a = 1\n    print(a)\n    return 0\n}"
