@@ -30,6 +30,8 @@ data class FunDecl(
     val annotations: List<Modifier> = emptyList(),
     /** 泛型类型参数名(fun/act;def 不泛型)。非空即泛型函数,走单态化通道。 */
     val genericParams: List<String> = emptyList(),
+    /** 类型参数约束(参数名 → 契约名组合;需求集 = 各契约集合并集)。 */
+    val genericParamConstraints: Map<String, List<String>> = emptyMap(),
     /** Check 解析的签名(去糖时注入 Core;mark 参数已滤)。 */
     var semaReturnType: SemaType? = null,
     var semaParams: List<SemaType>? = null,
@@ -70,6 +72,8 @@ data class StructDecl(
     override val span: Span,
     /** 泛型类型参数名(第一版未实现,声明位点名拒绝)。 */
     val genericParams: List<String> = emptyList(),
+    /** 结构体泛型 v1 不支持约束(语法可写,Check 点名)。 */
+    val genericParamConstraints: Map<String, List<String>> = emptyMap(),
 ) : SharedDecl
 
 data class FieldDecl(

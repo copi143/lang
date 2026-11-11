@@ -171,6 +171,7 @@ internal fun Check.registerDecls(program: Program) {
     }
     // 契约实现延后注册收尾:集合计算(身份铸造归一)完成后,实现按集合解析铸造根。
     computeContractSets()
+    resolveGenericConstraints(program)
     for (d in implDecls) {
         diagnostics.pushFile(program.declFiles[d])
         try {

@@ -108,7 +108,11 @@ class AstBuilder {
             body = fnBody(body),
             span = span(nameTok),
             annotations = annotations,
-            genericParams = generics?.NAME()?.map { it.text } ?: emptyList(),
+            genericParams = generics?.genericParam()?.map { it.NAME().text } ?: emptyList(),
+            genericParamConstraints = generics?.genericParam()?.mapNotNull { gp ->
+                gp.constraint()?.qualifiedName()?.map { it.text }?.takeIf { it.isNotEmpty() }
+                    ?.let { gp.NAME().text to it }
+            }?.toMap() ?: emptyMap(),
         )
     }
 
@@ -142,7 +146,11 @@ class AstBuilder {
 
     private fun struct(ctx: LumosParser.StructDeclContext): Decl {
         return StructDecl(
-            genericParams = ctx.genericParams()?.NAME()?.map { it.text } ?: emptyList(),
+            genericParams = ctx.genericParams()?.genericParam()?.map { it.NAME().text } ?: emptyList(),
+            genericParamConstraints = ctx.genericParams()?.genericParam()?.mapNotNull { gp ->
+                gp.constraint()?.qualifiedName()?.map { it.text }?.takeIf { it.isNotEmpty() }
+                    ?.let { gp.NAME().text to it }
+            }?.toMap() ?: emptyMap(),
             name = ctx.NAME().text,
             fields = ctx.field().map { FieldDecl(it.NAME().text, type(it.type()), span(it)) },
             span = span(ctx),

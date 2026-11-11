@@ -52,7 +52,11 @@ qualifiedName: NAME (DOT NAME)*;
 funDecl: annotation* FUN qualifiedName genericParams? paramList? (ARROW type)? fnBody;
 actDecl: annotation* ACT NAME genericParams? paramList? (ARROW type)? fnBody;
 
-genericParams: LBRACK NAME (COMMA NAME)* RBRACK;
+genericParams: LBRACK genericParam (COMMA genericParam)* RBRACK;
+
+// 类型参数约束:T: C / T: C1 + C2(组合 = 需求集并集;| 与 - 是开放项)。
+genericParam: NAME (COLON constraint)?;
+constraint: qualifiedName (PLUS qualifiedName)*;
 
 paramList: LPAREN (param (COMMA param)*)? RPAREN;
 

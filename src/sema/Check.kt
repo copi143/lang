@@ -40,6 +40,9 @@ class Check(internal val diagnostics: DiagnosticBag) {
 
     /** 全体能力函数名(方法式调用预过滤;registerImpl 维护)。 */
     internal val capabilityNames = mutableSetOf<String>()
+
+    /** 泛型函数约束(函数名 → 参数名 → 需求集身份;符号化检查与实例化判定共用)。 */
+    internal val genericFunConstraints = mutableMapOf<String, Map<String, Set<ContractIdentity>>>()
     internal val constants = mutableMapOf<String, ConstSymbol>()
     internal val scopes = ArrayDeque<MutableMap<String, Symbol>>()
     internal var currentColor = Color.Fun

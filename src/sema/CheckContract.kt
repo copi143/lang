@@ -11,6 +11,7 @@ import lumos.ast.ContractSymbol
 import lumos.ast.FunSymbol
 import lumos.ast.OrType
 import lumos.ast.SemaType
+import lumos.ast.StructDecl
 import lumos.ast.standard.*
 import lumos.diag.Category
 
@@ -286,4 +287,53 @@ internal fun Check.qualifiedContractCall(
     // 求值副作用幂等(reads/捕获均有去重),directCall 再查一遍安全。
     expr.callee = lumos.ast.standard.NameExpr(impl.name, expr.callee.span).also { it.symbol = impl }
     return directCall(impl.name, impl, expr, expr.args, allowImmediate)
+}
+
+/**
+ * 泛型约束解析(registerDecls 收尾,集合计算之后):约束名 → 需求集身份
+ * (各契约集合并);组合纪律——同名双身份在约束声明处点名(15.4,组合即需求集)。
+ */
+internal fun Check.resolveGenericConstraints(program: Program) {
+    for (decl in program.decls.filterIsInstance<FunDecl>()) {
+        if (decl.genericParams.isEmpty() || decl.genericParamConstraints.isEmpty()) continue
+        val map = mutableMapOf<String, Set<ContractIdentity>>()
+        for ((param, cnames) in decl.genericParamConstraints) {
+            if (param !in decl.genericParams) {
+                diagnostics.error(
+                    Category.Type, decl.span,
+                    "约束的 $param 不是 ${decl.name} 的类型参数",
+                )
+                continue
+            }
+            val set = mutableSetOf<ContractIdentity>()
+            for (c in cnames) {
+                val cs = contractSets[c]
+                if (cs == null) {
+                    diagnostics.error(Category.Name, decl.span, "未定义的契约 $c(约束)")
+                    continue
+                }
+                set.addAll(cs)
+            }
+            set.groupBy { it.funName }.forEach { (fname, ids) ->
+                if (ids.toSet().size > 1) {
+                    diagnostics.error(
+                        Category.Name, decl.span,
+                        "$param 的约束需求集内 $fname 有 ${ids.toSet().size} 个身份" +
+                            "(${ids.toSet().joinToString(", ") { it.toString() }}),同名双身份必须在声明处消除",
+                    )
+                }
+            }
+            map[param] = set
+        }
+        genericFunConstraints[decl.name] = map
+    }
+    // 结构体泛型约束:语法可写,v1 点名(字段无体可消费约束)。
+    for (decl in program.decls.filterIsInstance<StructDecl>()) {
+        if (decl.genericParamConstraints.isNotEmpty()) {
+            diagnostics.error(
+                Category.Unimplemented, decl.span,
+                "结构体泛型约束随后(v1 约束只在 fun/act)",
+            )
+        }
+    }
 }
