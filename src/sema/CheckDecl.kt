@@ -16,13 +16,6 @@ import kotlin.collections.*
 /** 声明注册:struct/fun/常量/mark/variant/enum 登记进符号表;重复名与
  *  变体载荷域在此报错。省略类型的顶层 val 先按 Error 占位,类型推导
  *  在 [inferConstTypes] 按声明序回填。 */
-/** 内建类型名不可被用户类型声明遮蔽(名录见 BuiltinTypes;旧实现是静默遮蔽)。 */
-private fun Check.rejectBuiltinTypeName(name: String, span: Span) {
-    if (name in BuiltinTypes.byName) {
-        diagnostics.error(Category.Name, span, "重复的类型 $name(与内建同名)")
-    }
-}
-
 internal fun Check.registerDecls(program: Program) {
     // 契约实现(限定名函数)延后注册:依赖集合计算完成(铸造路径沿集合解析)。
     val implDecls = mutableListOf<FunDecl>()
@@ -32,7 +25,6 @@ internal fun Check.registerDecls(program: Program) {
             when (decl) {
                 is ContractDecl -> registerContract(decl, program)
                 is StructDecl -> if (decl.genericParams.isEmpty()) {
-                    rejectBuiltinTypeName(decl.name, decl.span)
                     if (decl.name in structs || decl.name in marks || decl.name in genericStructs) {
                         diagnostics.error(Category.Name, decl.span, "重复的结构体 ${decl.name}")
                     }
@@ -42,7 +34,6 @@ internal fun Check.registerDecls(program: Program) {
                 } else {
                     // 泛型 struct 模板:进独立名录,字段在 checkDecls 符号化解析;
                     // 实例化在类型位/构造位触达时按修饰名生成具体声明。
-                    rejectBuiltinTypeName(decl.name, decl.span)
                     if (decl.name in structs || decl.name in marks || decl.name in genericStructs) {
                         diagnostics.error(Category.Name, decl.span, "重复的结构体 ${decl.name}")
                     }
@@ -68,7 +59,10 @@ internal fun Check.registerDecls(program: Program) {
                 is FunDecl -> if (decl.name.contains('.')) {
                     implDecls += decl
                 } else if (decl.genericParams.isEmpty()) {
-                    if (decl.name in functions || decl.name in genericFuns) {
+                    // 预导入别名可被遮蔽:内建符号(BuiltinSymbol)允许用户同名覆盖,
+                    // 真内建经 %% 路径恒可达(名字体系期 1:保留名制废除)。
+                    val existing = functions[decl.name]
+                    if ((existing != null && existing !is BuiltinSymbol) || decl.name in genericFuns) {
                         diagnostics.error(Category.Name, decl.span, "重复的函数 ${decl.name}")
                     }
                     val params = decl.params.map { resolveType(it.type) }
@@ -84,7 +78,7 @@ internal fun Check.registerDecls(program: Program) {
                 } else {
                     // 泛型函数:签名符号化解析(T → Var),进独立名录;
                     // 调用点走推断通道,体在 checkDecls 做一次符号化检查。
-                    if (decl.name in functions || decl.name in genericFuns) {
+                    if (functions[decl.name]?.let { it !is BuiltinSymbol } == true || decl.name in genericFuns) {
                         diagnostics.error(Category.Name, decl.span, "重复的函数 ${decl.name}")
                     }
                     val saved = genericTypeParams
@@ -119,7 +113,6 @@ internal fun Check.registerDecls(program: Program) {
                 }
 
                 is MarkDecl -> {
-                    rejectBuiltinTypeName(decl.name, decl.span)
                     if (decl.name in marks || decl.name in structs || decl.name in variantTypes) {
                         diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
                     }
@@ -127,7 +120,6 @@ internal fun Check.registerDecls(program: Program) {
                 }
 
                 is VariantTypeDecl -> {
-                    rejectBuiltinTypeName(decl.name, decl.span)
                     if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
                         diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
                     }
@@ -155,7 +147,6 @@ internal fun Check.registerDecls(program: Program) {
                 }
 
                 is EnumDecl -> {
-                    rejectBuiltinTypeName(decl.name, decl.span)
                     if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
                         diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
                     }

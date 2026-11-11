@@ -57,7 +57,7 @@ core-revision §8(模块与名字)由本文档接管,language-design 的名字�
 %%types.num.i32      %%types.num.u8      %%types.num.f64    …(任意宽度按名生成)
 %%types.logic.bool
 %%types.text.char    %%types.text.string
-%%types.name.name
+%%types.name
 %%types.err.CastErr  %%types.err.ParseErr
 %%num.abs  %%num.min  %%num.max
 %%text.len %%text.substr %%text.find %%text.contains %%text.starts_with %%text.ends_with
@@ -117,11 +117,13 @@ use ::std.text                      # 无别名:挂入路径末段名(text)
 use p = "./parse.lm"                # 文件模块引用(路径相对本文件)
 ```
 
-**通配**:
+**通配**(改名与别名同位——左侧就是目标模式):
 
 ```text
 use ::mylab.*                       # 纯通配
-use ::mylab.* as My*                # 通配前缀改名:每名 n → "My" + n
+use My* = ::mylab.*                 # 前缀:每名 n → "My" + n
+use *Vec = ::mylab.*                # 后缀:n → n + "Vec"
+use My*Vec = ::mylab.*              # 前后缀同加
 ```
 
 - **语义展开,实现共享**:通配在装载期解析为那一刻的完整名字集(冲突检测、错误
@@ -129,8 +131,9 @@ use ::mylab.* as My*                # 通配前缀改名:每名 n → "My" + n
   引用,增量编译缓存命中,不为每文件复制。
 - **冲突纪律**:通配之间的同名/通配与库升级新增名的碰撞在**使用点点名**(不在导入
   点——否则库升级成为破坏性更改);本文件显式声明 shadow 通配(显式优先于 glob)。
-- **前缀改名规则**:`as` 侧的 `*` 至多一个、只能在末尾,语义 = 前缀拼接。用例:
-  两个通配导入的批量消歧(`use a.* as A*` / `use b.* as B*`)。
+- **模式改名规则**:左侧别名含 `*` 时源侧必须是通配(`.*` 结尾);`*` 恰一个、
+  可在任意位置,语义 = 捕获名插入点(前缀/后缀/前后缀同加)。用例:两个通配导入
+  的批量消歧(`use A* = a.*` / `use B* = b.*`)。
 - **否决项**(入档防止再议):**源侧模式匹配**(`use ::lab.My* as Other*`——导入的
   职责是"选择"不是"变换",个别改名用逐名别名,批量消歧用前缀);**语义层正则**
   (`/i[0-9]+/` 作导入搜索——匹配不可预测,LSP 补全/重命名/审计工具化噩梦;
@@ -175,9 +178,13 @@ yyy = "yyy:2.0"
 
 ## 9. 分期实施
 
-1. **内建树与预导入**:`%%` 词法、内建树归置、预导入别名表(第一阶段)、裸名解析
-   接入别名、保留名制废除(同名内建声明翻为合法 shadow,现存点名与测试契约翻转)。
-   单文件即可完整验证。
+1. **内建树与预导入**(✅ 2026-11-12 完成):`%%` 词法(PP token,最长匹配,带空格的
+   `% %` 仍是两个取模)、内建树([BuiltinTree]:类型树生成式派生自 BuiltinTypes——
+   `%%types.num.i72` 按名生成;函数树持**符号本体**,Check 的函数名录只是**预导入
+   别名的物化**)、`%%` 路径只在类型位与调用位可用(内建不作值)、保留名制废除
+   (rejectBuiltinTypeName 退役;用户同名类型/函数 = shadow 预导入别名——裸名走
+   用户声明,真内建经 `%%` 恒可达;resolveType 解析序翻转为用户类型优先、内建兜底)。
+   默认预导入文档化为 `BuiltinTree.defaultPrelude`(裸名 → %% 路径)。
 2. **文件根显式化与 use**:`use` 进文件根(左别名语法)、跨文件显式导入、pub 可见性、
    文件根内唯一纪律、通配与前缀改名的展开语义。
 3. **清单与全局根**:`[deps]` 解析、别名唯一性、全局根挂载、`::std`/自定义 std、

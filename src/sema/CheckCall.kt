@@ -13,6 +13,21 @@ import kotlin.collections.*
 
 internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaType? = null): SemaType {
     val direct = unwrapGroup(expr.callee)
+    if (direct is BuiltinPathExpr) {
+        // 内建根路径调用:树解析回裸名,走既有内建管线(符号本体在函数名录)。
+        // 树持符号本体:%% 路径恒指内建,不受用户 shadow 影响。
+        val sym = BuiltinTree.funcs[direct.segments]
+        if (sym == null) {
+            diagnostics.error(
+                Category.Name, direct.span,
+                "%% 路径不存在:${direct.segments.joinToString(".")}(内建树见 docs/name-system.md)",
+            )
+            expr.args.forEach { expr(it) }
+            return SemaType.Error
+        }
+        expr.callee = NameExpr(sym.name, direct.span).also { it.symbol = sym }
+        return builtinCall(sym.name, expr, expr.args, expected)
+    }
     if (direct is NameExpr) {
         // 静默探查先行:lookup 内部会报"未定义",泛型路由要先于它。
         val sym = if (lookupQuiet(direct.name) != null) lookup(direct.name, direct.span) else null

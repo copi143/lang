@@ -17,6 +17,72 @@ import kotlin.collections.*
  * 语句 CheckStmt.kt、表达式 CheckExpr.kt、调用 CheckCall.kt、类型解析 CheckType.kt;
  * 状态字段、相位驱动与作用域/符号管道留在本文件。
  */
+/** 内建函数名录(符号本体;BuiltinTree 是根,Check.functions 里的是预导入别名物化)。 */
+internal val builtinFuncSymbols: Map<String, BuiltinSymbol> by lazy {
+    val m = mutableMapOf<String, BuiltinSymbol>()
+    m["print"] = BuiltinSymbol(
+    "print",
+    SemaType.Fun(listOf(SemaType.I32), SemaType.Unit, Color.Act),
+    )
+    m["array"] = BuiltinSymbol(
+    "array",
+    SemaType.Fun(listOf(SemaType.I32), SemaType.Array(SemaType.I32), Color.Fun),
+    )
+    m["len"] = BuiltinSymbol(
+    "len",
+    SemaType.Fun(listOf(SemaType.Array(SemaType.I32)), SemaType.I32, Color.Fun),
+    )
+    m["codepoint"] = BuiltinSymbol(
+    "codepoint",
+    SemaType.Fun(listOf(SemaType.Char), SemaType.I32, Color.Fun),
+    )
+    m["chr"] = BuiltinSymbol(
+    "chr",
+    SemaType.Fun(listOf(SemaType.I32), SemaType.Char, Color.Fun),
+    )
+    for ((n, sig) in listOf(
+    "abs" to SemaType.Fun(listOf(SemaType.I32), SemaType.I32, Color.Fun),
+    "min" to SemaType.Fun(listOf(SemaType.I32, SemaType.I32), SemaType.I32, Color.Fun),
+    "max" to SemaType.Fun(listOf(SemaType.I32, SemaType.I32), SemaType.I32, Color.Fun),
+    "substr" to SemaType.Fun(listOf(SemaType.Str, SemaType.I32, SemaType.I32), SemaType.Str, Color.Fun),
+    "upper" to SemaType.Fun(listOf(SemaType.Str), SemaType.Str, Color.Fun),
+    "lower" to SemaType.Fun(listOf(SemaType.Str), SemaType.Str, Color.Fun),
+    "trim" to SemaType.Fun(listOf(SemaType.Str), SemaType.Str, Color.Fun),
+    "starts_with" to SemaType.Fun(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, Color.Fun),
+    "ends_with" to SemaType.Fun(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, Color.Fun),
+    "push" to SemaType.Fun(
+    listOf(SemaType.Array(SemaType.I32), SemaType.I32),
+    SemaType.Array(SemaType.I32), Color.Fun,
+    ),
+    "find" to SemaType.Fun(listOf(SemaType.Str, SemaType.Str), SemaType.I32, Color.Fun),
+    "contains" to SemaType.Fun(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, Color.Fun),
+    "slice" to SemaType.Fun(
+    listOf(SemaType.Array(SemaType.I32), SemaType.I32, SemaType.I32),
+    SemaType.Array(SemaType.I32), Color.Fun,
+    ),
+    "parse" to SemaType.Fun(listOf(SemaType.Str), SemaType.I32, Color.Fun),
+    "concat" to SemaType.Fun(
+    listOf(SemaType.Array(SemaType.I32), SemaType.Array(SemaType.I32)),
+    SemaType.Array(SemaType.I32), Color.Fun,
+    ),
+    )) {
+    m[n] = BuiltinSymbol(n, sig as SemaType.Fun)
+    }
+    m["bytes"] = BuiltinSymbol(
+    "bytes",
+    SemaType.Fun(listOf(SemaType.Str), SemaType.Array(SemaType.I32), Color.Fun),
+    )
+    m["str"] = BuiltinSymbol(
+    "str",
+    SemaType.Fun(listOf(SemaType.Char), SemaType.Str, Color.Fun),
+    )
+    m["is_ascii"] = BuiltinSymbol(
+    "is_ascii",
+    SemaType.Fun(listOf(SemaType.Char), SemaType.Bool, Color.Fun),
+    )
+    m
+}
+
 class Check(internal val diagnostics: DiagnosticBag) {
 
     internal val structs = mutableMapOf<String, StructSymbol>()
@@ -103,66 +169,9 @@ class Check(internal val diagnostics: DiagnosticBag) {
                 ),
             ) + p.decls
         )
-        functions["print"] = BuiltinSymbol(
-            "print",
-            SemaType.Fun(listOf(SemaType.I32), SemaType.Unit, Color.Act),
-        )
-        functions["array"] = BuiltinSymbol(
-            "array",
-            SemaType.Fun(listOf(SemaType.I32), SemaType.Array(SemaType.I32), Color.Fun),
-        )
-        functions["len"] = BuiltinSymbol(
-            "len",
-            SemaType.Fun(listOf(SemaType.Array(SemaType.I32)), SemaType.I32, Color.Fun),
-        )
-        functions["codepoint"] = BuiltinSymbol(
-            "codepoint",
-            SemaType.Fun(listOf(SemaType.Char), SemaType.I32, Color.Fun),
-        )
-        functions["chr"] = BuiltinSymbol(
-            "chr",
-            SemaType.Fun(listOf(SemaType.I32), SemaType.Char, Color.Fun),
-        )
-        for ((n, sig) in listOf(
-            "abs" to SemaType.Fun(listOf(SemaType.I32), SemaType.I32, Color.Fun),
-            "min" to SemaType.Fun(listOf(SemaType.I32, SemaType.I32), SemaType.I32, Color.Fun),
-            "max" to SemaType.Fun(listOf(SemaType.I32, SemaType.I32), SemaType.I32, Color.Fun),
-            "substr" to SemaType.Fun(listOf(SemaType.Str, SemaType.I32, SemaType.I32), SemaType.Str, Color.Fun),
-            "upper" to SemaType.Fun(listOf(SemaType.Str), SemaType.Str, Color.Fun),
-            "lower" to SemaType.Fun(listOf(SemaType.Str), SemaType.Str, Color.Fun),
-            "trim" to SemaType.Fun(listOf(SemaType.Str), SemaType.Str, Color.Fun),
-            "starts_with" to SemaType.Fun(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, Color.Fun),
-            "ends_with" to SemaType.Fun(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, Color.Fun),
-            "push" to SemaType.Fun(
-                listOf(SemaType.Array(SemaType.I32), SemaType.I32),
-                SemaType.Array(SemaType.I32), Color.Fun,
-            ),
-            "find" to SemaType.Fun(listOf(SemaType.Str, SemaType.Str), SemaType.I32, Color.Fun),
-            "contains" to SemaType.Fun(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, Color.Fun),
-            "slice" to SemaType.Fun(
-                listOf(SemaType.Array(SemaType.I32), SemaType.I32, SemaType.I32),
-                SemaType.Array(SemaType.I32), Color.Fun,
-            ),
-            "parse" to SemaType.Fun(listOf(SemaType.Str), SemaType.I32, Color.Fun),
-            "concat" to SemaType.Fun(
-                listOf(SemaType.Array(SemaType.I32), SemaType.Array(SemaType.I32)),
-                SemaType.Array(SemaType.I32), Color.Fun,
-            ),
-        )) {
-            functions[n] = BuiltinSymbol(n, sig as SemaType.Fun)
-        }
-        functions["bytes"] = BuiltinSymbol(
-            "bytes",
-            SemaType.Fun(listOf(SemaType.Str), SemaType.Array(SemaType.I32), Color.Fun),
-        )
-        functions["str"] = BuiltinSymbol(
-            "str",
-            SemaType.Fun(listOf(SemaType.Char), SemaType.Str, Color.Fun),
-        )
-        functions["is_ascii"] = BuiltinSymbol(
-            "is_ascii",
-            SemaType.Fun(listOf(SemaType.Char), SemaType.Bool, Color.Fun),
-        )
+        // 预导入物化:内建符号进函数名录(用户同名声明 = shadow 覆盖,
+        // 真内建经 %% 路径恒可达——符号本体在 builtinFuncSymbols/BuiltinTree)。
+        functions.putAll(builtinFuncSymbols)
         // 名录派生回填:UFCS 下降分派的单一名录(见 BuiltinRegistry)。
         BuiltinRegistry.reset(functions.filterValues { it is BuiltinSymbol }.keys)
         // as? 的内建错误类型(保留名):注入为普通 variant,走全部既有管道

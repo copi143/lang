@@ -294,6 +294,12 @@ class AstBuilder {
     }
 
     private fun typePrimary(ctx: LumosParser.TypePrimaryContext): TypeAst {
+        if (ctx.PP() != null) {
+            return lumos.ast.BuiltinPathType(
+                ctx.qualifiedName().NAME().map { it.text },
+                span(ctx.PP().symbol),
+            )
+        }
         if (ctx.funType() != null) return funType(ctx.funType())
         if (ctx.actType() != null) return actType(ctx.actType())
         if (ctx.ADDR() != null) return AddrType(type(ctx.type(0)), span(ctx))
@@ -467,6 +473,11 @@ class AstBuilder {
     }
 
     private fun primary(ctx: LumosParser.PrimaryContext): StandardExpr = when {
+        ctx.PP() != null -> lumos.ast.standard.BuiltinPathExpr(
+            ctx.qualifiedName().NAME().map { it.text },
+            span(ctx.PP().symbol),
+        )
+
         ctx.resultConstruct() != null -> ctx.resultConstruct().let {
             ResultExpr(it.NAME(0).text, it.NAME(1).text, it.argList().expr().map(::expr), span(it))
         }

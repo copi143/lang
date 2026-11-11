@@ -5,6 +5,9 @@ import lumos.diag.Span
 
 sealed interface TypeAst : SharedNode
 
+/** 内建根路径类型(%%types.num.i32):树路径,Check 解析到编译器内嵌名录。 */
+data class BuiltinPathType(val segments: List<String>, override val span: Span) : TypeAst
+
 data class NamedType(val name: String, val args: List<TypeAst> = emptyList(), override val span: Span) : TypeAst
 
 data class PtrType(val inner: TypeAst, override val span: Span) : TypeAst

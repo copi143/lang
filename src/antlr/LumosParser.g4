@@ -88,7 +88,8 @@ tableRow: LBRACK NAME (COMMA expr)* RBRACK;
 type: typePrimary (OR typePrimary)?;
 
 typePrimary
-    : ADDR LT type GT
+    : PP qualifiedName
+    | ADDR LT type GT
     | LBRACK RBRACK type
     | LBRACK arraySize RBRACK type
     | LBRACK type RBRACK
@@ -219,6 +220,7 @@ postfixOp
 
 primary
     : resultConstruct
+    | PP qualifiedName
     | NUM
     | STRING
     | CHAR

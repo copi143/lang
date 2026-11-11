@@ -23,6 +23,14 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is StringLit -> SemaType.Str
         is CharLit -> SemaType.Char
         is NameExpr -> nameExpr(expr)
+        is BuiltinPathExpr -> {
+            // 调用位由 [call] 拦截重写;独立出现的 %% 路径不是值。
+            diagnostics.error(
+                Category.Name, expr.span,
+                "%% 路径只在类型位与调用位可用(内建函数不作值)",
+            )
+            SemaType.Error
+        }
 
         is GroupExpr -> expr(expr.inner, allowImmediate, expected)
         is ResultExpr -> resultExpr(expr, expected)

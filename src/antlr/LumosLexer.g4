@@ -90,6 +90,8 @@ MINUS: '-';
 SLASH: '/';
 TILDE: '~';
 EXCL: '!';
+// 内建根标记(%%types.num.i32)。紧邻的两个 % 贪婪成 PP;a % % b(带空格)仍是两个取模。
+PP: '%%';
 PERCENT: '%';
 SEMI: ';';
 

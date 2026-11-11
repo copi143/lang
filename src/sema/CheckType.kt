@@ -31,10 +31,19 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         if (ast.args.isEmpty() && ast.name in genericTypeParams) return SemaType.Var(ast.name)
         // 契约签名里的接收者占位:只在签名解析上下文生效,不进用户程序类型位。
         if (ast.args.isEmpty() && resolvingContractSig && ast.name == "Self") return SemaType.Self
-        // 类型名统一从标识符解析(词法无类型专词):内建查 BuiltinTypes 名录,
-        // 用户类型查声明表——同一符号域,同名声明在 registerDecls 已按重复拒绝。
-        BuiltinTypes.byName[ast.name]?.let { return it }
+        // 类型名统一从标识符解析(词法无类型专词)。名字体系期 1:用户类型
+        // (文件根)优先,内建(预导入别名)兜底——同名声明是 shadow 而非重复,
+        // 真内建经 %% 路径恒可达。
         when {
+            // 用户类型优先。
+            ast.args.isNotEmpty() && ast.name in genericStructs ->
+                instantiateStructByAst(genericStructs.getValue(ast.name), ast.args, ast.span)
+            ast.name in structs -> SemaType.Struct(ast.name)
+            ast.name in variantTypes -> SemaType.Variant(ast.name)
+            ast.name in enumTables -> SemaType.Variant(ast.name)
+            ast.name in marks -> SemaType.Mark(ast.name)
+
+            // 预导入别名兜底。
             ast.name == "Result" -> {
                 if (ast.args.size != 2) {
                     diagnostics.error(Category.Result, ast.span, "Result 必须有两个类型参数 Result[T, E]")
@@ -49,26 +58,21 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
                 }
             }
 
+            // 内建兜底(预导入别名;任意宽度按名生成)。
+            BuiltinTypes.byName.containsKey(ast.name) -> BuiltinTypes.byName.getValue(ast.name)
+
             ast.name.firstOrNull() in setOf('i', 'u', 'f') && ast.args.isEmpty() -> {
                 diagnostics.error(Category.Unimplemented, ast.span, numericWidthError(ast.name))
                 SemaType.Error
             }
-
-            // 泛型 struct 实例化:Box[i32] → 具体声明 Box$i32(字段已替换)。
-            ast.args.isNotEmpty() && ast.name in genericStructs ->
-                instantiateStructByAst(genericStructs.getValue(ast.name), ast.args, ast.span)
 
             ast.args.isNotEmpty() -> {
                 diagnostics.error(Category.Unimplemented, ast.span, "类型 ${ast.name} 不接受类型实参(或尚未实现泛型)")
                 SemaType.Error
             }
 
-            ast.name in structs -> SemaType.Struct(ast.name)
-            ast.name in variantTypes -> SemaType.Variant(ast.name)
-            ast.name in enumTables -> SemaType.Variant(ast.name)
-            ast.name in marks -> SemaType.Mark(ast.name)
             else -> {
-    diagnostics.error(Category.Name, ast.span, "未知类型 ${ast.name}")
+                diagnostics.error(Category.Name, ast.span, "未知类型 ${ast.name}")
                 SemaType.Error
             }
         }
@@ -114,6 +118,14 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     }
 
     is ParenType -> resolveType(ast.inner, returnPosition)
+
+    is BuiltinPathType -> BuiltinTree.typeAt(ast.segments) ?: run {
+        diagnostics.error(
+            Category.Name, ast.span,
+            "%% 路径不存在:${ast.segments.joinToString(".")}(内建树见 docs/name-system.md)",
+        )
+        SemaType.Error
+    }
     is OrType -> {
         if (!returnPosition) diagnostics.error(
             Category.Result, ast.span, "T or E 只能用于函数返回位置；存储结果请使用 Result[T, E]"

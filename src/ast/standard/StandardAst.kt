@@ -182,6 +182,9 @@ data class ArrayLit(
 
 data class GroupExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
 
+/** 内建根路径表达式(%%text.len):只在类型位与调用位合法,树路径解析。 */
+data class BuiltinPathExpr(val segments: List<String>, override val span: Span) : StandardExpr()
+
 data class WrapExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
 
 data class ResultExpr(
