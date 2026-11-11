@@ -136,8 +136,7 @@ class FixedArrayTest : LumosTest() {
             val Nums: [3]i32 = #[10, 20, 30]
             def total() -> i32 {
                 var s = 0
-                var i = 0
-                while i < 3 { s = s + Nums[i] ; i = i + 1 }
+                for x in Nums { s = s + x }
                 return s
             }
             act main -> i32 { print(total()) ; return 0 }

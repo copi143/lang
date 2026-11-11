@@ -301,6 +301,138 @@ class DefEvalTest : LumosTest() {
         )
     }
 
+    // ----- L1:for-in 与内建纯函数表(def 域与运行时逐对对照) -----
+
+    @Test
+    fun forInAllThreeForms() {
+        // range 开区间计数 / 数组元素序 / string 标量序,def 折叠输出。
+        runs(
+            """
+            def sumRange(n: i32) -> i32 { var s = 0 ; for i in 0..n { s = s + i } ; return s }
+            def sumArr(xs: []i32) -> i32 { var s = 0 ; for x in xs { s = s + x } ; return s }
+            def countVowel(s: string) -> i32 {
+                var n = 0
+                for c in s { if c == 'a || c == 'e { n = n + 1 } }
+                return n
+            }
+            act main -> i32 {
+                print(sumRange(5))
+                print(sumArr(#[10, 20, 30]))
+                print(countVowel("héllo wörld"))
+                return 0
+            }
+            """.trimIndent(),
+            "10\n60\n0\n",
+        )
+    }
+
+    @Test
+    fun scalarBuiltinsDefMatchesRuntime() {
+        // abs/min/max:def 折叠值与运行时路径逐对相同(每行两遍)。
+        runs(
+            """
+            fun rtAbs(x: i32) -> i32 { return abs(x) }
+            fun rtAbsF(x: f64) -> f64 { return abs(x) }
+            fun rtMin(a: i32, b: i32) -> i32 { return min(a, b) }
+            fun rtMax(a: i32, b: i32) -> i32 { return max(a, b) }
+            def dAbs(x: i32) -> i32 { return abs(x) }
+            def dAbsF(x: f64) -> f64 { return abs(x) }
+            def dMin(a: i32, b: i32) -> i32 { return min(a, b) }
+            def dMax(a: i32, b: i32) -> i32 { return max(a, b) }
+            act main -> i32 {
+                print(dAbs(-42)) ; print(rtAbs(-42))
+                print(dMin(3, 7)) ; print(rtMin(3, 7))
+                print(dMax(-2, 9)) ; print(rtMax(-2, 9))
+                print(dAbsF(-5.5) == 5.5) ; print(rtAbsF(-5.5) == 5.5)
+                return 0
+            }
+""".trimIndent(),
+            "42\n42\n3\n3\n9\n9\n1\n1\n",
+        )
+    }
+
+    @Test
+    fun stringBuiltinsDefMatchesRuntime() {
+        // find(码点序返回)/contains/starts_with/ends_with/upper/lower/trim/substr(字节偏移):
+        // def 与运行时同输入同输出;多字节串验证 find 的码点换算。
+        runs(
+            """
+            fun rt() -> i32 { return find("héllo world", "world") }
+            def df() -> i32 { return find("héllo world", "world") }
+            fun rtSub() -> string { return substr("hello world", 6, 5) }
+            def dSub() -> string { return substr("hello world", 6, 5) }
+            act main -> i32 {
+                print(df()) ; print(rt())
+                print(dSub()) ; print(rtSub())
+                print(upper("aéz")) ; print(lower("AéZ")) ; print(trim("  hi  "))
+                print(contains("abc", "bd")) ; print(starts_with("abc", "ab")) ; print(ends_with("abc", "bc"))
+                return 0
+            }
+            """.trimIndent(),
+            "6\n6\nworld\nworld\nAéZ\naéz\nhi\n0\n1\n1\n",
+        )
+    }
+
+    @Test
+    fun arrayAndCharBuiltinsDefMatchesRuntime() {
+        runs(
+            """
+            fun rtSum(xs: []i32) -> i32 { var s = 0 ; for x in xs { s = s + x } ; return s }
+            def dSum(xs: []i32) -> i32 { var s = 0 ; for x in xs { s = s + x } ; return s }
+            def dParts() -> i32 { return dSum(concat(slice(#[1, 2, 3, 4], 1, 2), #[9])) }
+            fun rtParts() -> i32 { return rtSum(concat(slice(#[1, 2, 3, 4], 1, 2), #[9])) }
+            act main -> i32 {
+                print(dParts()) ; print(rtParts())
+                print(codepoint('A)) ; print(is_ascii('é)) ; print(is_ascii('a))
+                print(str('h)) ; print(len(str('i)))
+                print(chr(233))
+                return 0
+            }
+            """.trimIndent(),
+            "14\n14\n65\n0\n1\nh\n1\né\n",
+        )
+    }
+
+    @Test
+    fun defBuiltinsNameObstacles() {
+        // 越界/代理区/非法 UTF-8:def 域点名(比 rt 的 trap 更早、带位置)。
+        assertDiagnostic(
+            "def f() -> string { return substr(\"abc\", 0, 4) }\nact main -> i32 { print(f()) ; return 0 }",
+            "substr 越界",
+        )
+        assertDiagnostic(
+            "def f() -> i32 { return slice(#[1], 5, 2)[0] }\nact main -> i32 { print(f()) ; return 0 }",
+            "slice 越界",
+        )
+        assertDiagnostic(
+            "def f() -> char { return chr(h'D800) }\nact main -> i32 { print(f()) ; return 0 }",
+            "不是合法标量值",
+        )
+        assertDiagnostic(
+            "def f() -> string { return str(#[h'FF, h'FE]) }\nact main -> i32 { print(f()) ; return 0 }",
+            "不是合法 UTF-8",
+        )
+    }
+
+    @Test
+    fun matchLiteralPatternFamiliesInDef() {
+        // 四件套锁定:int/bool/char 字面量、范围(开区间)、or —— def 域 match 全部可折叠。
+        runs(
+            """
+            def cls(n: i32) -> i32 { return match n { 1 | 2 => 10  3..6 => 20  _ => 30 } }
+            def fb(b: bool) -> i32 { return match b { true => 1 _ => 0 } }
+            def cc(c: char) -> i32 { return match c { 'a => 7 'b | 'c => 8 _ => 9 } }
+            act main -> i32 {
+                print(cls(2)) ; print(cls(5)) ; print(cls(9))
+                print(fb(true)) ; print(fb(false))
+                print(cc('a)) ; print(cc('c)) ; print(cc('z))
+                return 0
+            }
+            """.trimIndent(),
+            "10\n20\n30\n1\n0\n7\n8\n9\n",
+        )
+    }
+
     @Test
     fun wideIntegerDomainsFoldEndToEnd() {
         // 契约翻转:>64 位 def 域求值已支持(CVal BigInteger 化)。

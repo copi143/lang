@@ -244,7 +244,9 @@ class CoreEval(private val program: CoreProgram) {
 
             is CoreMultiBranch -> execMulti(stmt)
 
-            else -> throw abort(stmt.span, "def 求值暂支持语句：绑定/赋值/表达式/return/if（得到 ${stmt::class.simpleName}）")
+            is CoreForStmt -> execFor(stmt)
+
+            else -> throw abort(stmt.span, "def 求值暂支持语句：绑定/赋值/表达式/return/if/for（得到 ${stmt::class.simpleName}）")
         }
 
         private fun evalExpr(e: CoreExpr): CVal = when (e) {
@@ -389,6 +391,52 @@ class CoreEval(private val program: CoreProgram) {
             return CVal.U
         }
 
+        /** for-in:range 形态按 start..end 开区间计数;迭代形态按元素序(数组)/标量序(string,与 rt 一致)。 */
+        private fun execFor(stmt: CoreForStmt): CVal {
+            if (stmt.label != null) throw abort(stmt.span, "def 求值暂不支持带标签循环")
+            var rounds = 0
+            push()
+            try {
+                if (stmt.end != null) {
+                    var i = intOf(evalExpr(stmt.start), stmt.span, "for 起点")
+                    val hi = intOf(evalExpr(stmt.end), stmt.span, "for 终点")
+                    while (i < hi) {
+                        topScope()[stmt.name] = CVal.I(i, SemaType.I32 as SemaType.Bits)
+                        try {
+                            for (st in stmt.body.stmts) execStmt(st)
+                        } catch (_: ContinueSignal) {
+                        } catch (_: BreakSignal) {
+                            return CVal.U
+                        }
+                        i = i.add(BigInteger.ONE)
+                        if (++rounds > 100_000) throw abort(stmt.span, "def 求值循环超过 100000 轮上限")
+                    }
+                } else {
+                    val items: List<CVal> = when (val xs = evalExpr(stmt.start)) {
+                        is CVal.A -> xs.elems
+                        is CVal.S -> xs.v.codePoints().toArray().map { CVal.C(it) }
+                        else -> throw abort(stmt.span, "def 求值：for 的迭代对象不是数组或字符串")
+                    }
+                    for (item in items) {
+                        topScope()[stmt.name] = item
+                        try {
+                            for (st in stmt.body.stmts) execStmt(st)
+                        } catch (_: ContinueSignal) {
+                        } catch (_: BreakSignal) {
+                            return CVal.U
+                        }
+                        if (++rounds > 100_000) throw abort(stmt.span, "def 求值循环超过 100000 轮上限")
+                    }
+                }
+            } finally {
+                pop()
+            }
+            return CVal.U
+        }
+
+        private fun intOf(v: CVal, span: Span, what: String): BigInteger =
+            (v as? CVal.I)?.v ?: throw abort(span, "def 求值：$what 不是整数")
+
         /** 多分支:顺序取首个命中臂,否则 else 块。 */
         private fun execMulti(stmt: CoreMultiBranch): CVal {
             var result: CVal = CVal.U
@@ -406,7 +454,7 @@ class CoreEval(private val program: CoreProgram) {
             return result
         }
 
-        /** def 域的 match:通配与整数字面量模式;变体/Result 模式报暂不支持。 */
+        /** def 域的 match:字面量四族(int/bool/char/范围)与 or/通配;变体/Result 载荷模式待变体值。 */
         private fun matchPattern(p: Pattern, v: CVal): Boolean = when (p) {
             is Pattern.Invalid -> throw abort(p.span, "def 求值：不合法的模式字面量")
             is Pattern.Wildcard -> true
@@ -420,19 +468,197 @@ class CoreEval(private val program: CoreProgram) {
             is Pattern.Result -> throw abort(p.span, "def 求值暂不支持 Result 模式")
         }
 
-        /** def 域内的内建:len(数组/字符串)。返回 null 表示不是内建。 */
+        /** def 域内建纯函数表:逐个与 rt 语义对齐(字符串内建是字节级的,find 返回码点序)。 */
         private fun builtinEval(e: CoreCallExpr): CVal? {
             val callee = e.callee as? CoreNameExpr ?: return null
             if (callee.symbol !is lumos.ast.BuiltinSymbol) return null
+            val span = e.span
+            val i32 = SemaType.I32 as SemaType.Bits
+
+            fun arg(i: Int): CVal = evalExpr(e.args[i])
+            fun intArg(i: Int): Int = intOf(arg(i), span, callee.name).toInt()
+            fun strArg(i: Int): ByteArray =
+                (arg(i) as? CVal.S ?: throw abort(span, "def 求值：${callee.name} 的实参不是字符串"))
+                    .v.toByteArray(Charsets.UTF_8)
+
+            // 首现字节偏移(空 sub = 0);未找到 -1 —— rt_find_str 同款朴素搜索。
+            fun findByte(s: ByteArray, sub: ByteArray): Int {
+                if (sub.isEmpty()) return 0
+                if (sub.size > s.size) return -1
+                outer@ for (i in 0..s.size - sub.size) {
+                    for (j in sub.indices) if (s[i + j] != sub[j]) continue@outer
+                    return i
+                }
+                return -1
+            }
+
+            // 前 upto 字节里的码点数(rt 同款步进:非续字节即码点首字节)。
+            fun cpPrefix(bytes: ByteArray, upto: Int): Int {
+                var j = 0
+                var cp = 0
+                while (j < upto) {
+                    val c = bytes[j].toInt() and 0xFF
+                    j += if (c < 0x80) 1 else if (c and 0xE0 == 0xC0) 2 else if (c and 0xF0 == 0xE0) 3 else 4
+                    cp++
+                }
+                return cp
+            }
+
+            // 字节段裁剪:先查界,再要求切在码点边界(def 比 rt 严:rt 静默产非法串,这里点名)。
+            fun cut(bytes: ByteArray, start: Int, len: Int, what: String): CVal.S {
+                if (start < 0 || len < 0 || start > bytes.size || len > bytes.size - start) {
+                    throw abort(span, "def 求值：$what 越界（start=$start, len=$len, 长度=${bytes.size}）")
+                }
+                val lead = { b: Byte -> b.toInt() and 0xC0 != 0x80 }
+                if ((start < bytes.size && !lead(bytes[start])) ||
+                    (start + len < bytes.size && !lead(bytes[start + len]))
+                ) throw abort(span, "def 求值：$what 切在了多字节码点中间")
+                return CVal.S(String(bytes, start, len, Charsets.UTF_8))
+            }
+
             return when (callee.name) {
-                "len" -> when (val recv = evalExpr(e.args.single())) {
-                    is CVal.A -> CVal.I(BigInteger.valueOf(recv.elems.size.toLong()), SemaType.I32 as SemaType.Bits)
+                "len" -> when (val recv = arg(0)) {
+                    is CVal.A -> CVal.I(BigInteger.valueOf(recv.elems.size.toLong()), i32)
                     // 码点数(与运行时 rt_str_len 一致,不是 UTF-16 单位数)。
-                    is CVal.S -> CVal.I(BigInteger.valueOf(recv.v.codePointCount(0, recv.v.length).toLong()), SemaType.I32 as SemaType.Bits)
-                    else -> throw abort(e.span, "def 求值：len 的实参不是数组或字符串")
+                    is CVal.S -> CVal.I(BigInteger.valueOf(recv.v.codePointCount(0, recv.v.length).toLong()), i32)
+                    else -> throw abort(span, "def 求值：len 的实参不是数组或字符串")
                 }
 
-                else -> throw abort(e.span, "def 求值不支持内建 ${callee.name}")
+                // ---- 标量 ----
+                "abs" -> when (val v = arg(0)) {
+                    // 整数取负后回绕:INT_MIN 域取自身,与 rt 的 select(0-x) 一致。
+                    is CVal.I -> CVal.I(wrap(v.v.abs(), v.bits, span), v.bits)
+                    is CVal.F -> CVal.F(kotlin.math.abs(v.v))
+                    else -> throw abort(span, "def 求值：abs 的实参不是数值")
+                }
+
+                "min", "max" -> {
+                    val a = arg(0)
+                    val b = arg(1)
+                    // a < b 定型:min 取 a 侧;NaN 比较恒 false 与 select 一致。
+                    val takeA = when {
+                        a is CVal.I && b is CVal.I ->
+                            if (callee.name == "min") a.v < b.v else a.v > b.v
+                        a is CVal.F && b is CVal.F ->
+                            if (callee.name == "min") a.v < b.v else a.v > b.v
+                        else -> throw abort(span, "def 求值：${callee.name} 的实参不是同型数值")
+                    }
+                    if (takeA) a else b
+                }
+
+                // ---- 数组 ----
+                "concat" -> {
+                    val a = arg(0) as? CVal.A ?: throw abort(span, "def 求值：concat 的实参不是数组")
+                    val b = arg(1) as? CVal.A ?: throw abort(span, "def 求值：concat 的实参不是数组")
+                    CVal.A(a.elems + b.elems, a.elemType)
+                }
+
+                "slice" -> {
+                    val a = arg(0) as? CVal.A ?: throw abort(span, "def 求值：slice 的实参不是数组")
+                    val start = intArg(1)
+                    val len = intArg(2)
+                    if (start < 0 || len < 0 || start > a.elems.size || len > a.elems.size - start) {
+                        throw abort(span, "def 求值：slice 越界（start=$start, len=$len, 长度=${a.elems.size}）")
+                    }
+                    CVal.A(a.elems.subList(start, start + len), a.elemType)
+                }
+
+                // ---- 字符串(字节级,与 rt 一致) ----
+                "substr" -> cut(strArg(0), intArg(1), intArg(2), "substr")
+
+                "find", "contains" -> {
+                    val s = strArg(0)
+                    val pos = findByte(s, strArg(1))
+                    if (callee.name == "contains") CVal.B(pos >= 0)
+                    else CVal.I(
+                        BigInteger.valueOf((if (pos < 0) -1 else cpPrefix(s, pos)).toLong()),
+                        i32,
+                    )
+                }
+
+                "starts_with", "ends_with" -> {
+                    val s = strArg(0)
+                    val t = strArg(1)
+                    CVal.B(
+                        if (callee.name == "starts_with") {
+                            s.size >= t.size && s.copyOfRange(0, t.size).contentEquals(t)
+                        } else {
+                            s.size >= t.size && s.copyOfRange(s.size - t.size, s.size).contentEquals(t)
+                        },
+                    )
+                }
+
+                "upper", "lower" -> {
+                    val up = callee.name == "upper"
+                    CVal.S(
+                        String(
+                            strArg(0).map { b ->
+                                when {
+                                    up && b.toInt() in 97..122 -> (b - 32).toByte() // 'a'..'z'
+                                    !up && b.toInt() in 65..90 -> (b + 32).toByte() // 'A'..'Z'
+                                    else -> b
+                                }
+                            }.toByteArray(),
+                            Charsets.UTF_8,
+                        ),
+                    )
+                }
+
+                "trim" -> {
+                    val bs = strArg(0)
+                    fun ws(x: Byte) = x == ' '.code.toByte() || x == '\t'.code.toByte() ||
+                        x == '\r'.code.toByte() || x == '\n'.code.toByte()
+                    var b = 0
+                    var e = bs.size
+                    while (b < e && ws(bs[b])) b++
+                    while (e > b && ws(bs[e - 1])) e--
+                    CVal.S(String(bs, b, e - b, Charsets.UTF_8))
+                }
+
+                // ---- char ----
+                "codepoint" -> {
+                    val c = arg(0) as? CVal.C ?: throw abort(span, "def 求值：codepoint 的实参不是 char")
+                    CVal.I(BigInteger.valueOf(c.v.toLong()), i32)
+                }
+
+                "chr" -> {
+                    val v = intArg(0)
+                    if (!Character.isValidCodePoint(v) || v in 0xD800..0xDFFF) {
+                        throw abort(span, "def 求值：chr 的 $v 不是合法标量值（拒绝代理区）")
+                    }
+                    CVal.C(v)
+                }
+
+                "is_ascii" -> {
+                    val c = arg(0) as? CVal.C ?: throw abort(span, "def 求值：is_ascii 的实参不是 char")
+                    CVal.B(c.v < 128)
+                }
+
+                "str" -> when (val v = arg(0)) {
+                    is CVal.C -> CVal.S(String(Character.toChars(v.v)))
+                    is CVal.A -> {
+                        val vals = v.elems.map {
+                            intOf(it, span, "str 的数组元素")
+                        }
+                        if (vals.any { it.signum() < 0 || it > BigInteger.valueOf(255) }) {
+                            throw abort(span, "def 求值：str 的字节值必须在 0..255")
+                        }
+                        val arr = ByteArray(vals.size) { vals[it].toByte() }
+                        // 整体须是合法 UTF-8(rt 同款校验;def 点名而非 trap)。
+                        try {
+                            val dec = Charsets.UTF_8.newDecoder()
+                                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                            CVal.S(dec.decode(java.nio.ByteBuffer.wrap(arr)).toString())
+                        } catch (_: java.nio.charset.CharacterCodingException) {
+                            throw abort(span, "def 求值：str 的字节序列不是合法 UTF-8")
+                        }
+                    }
+
+                    else -> throw abort(span, "def 求值：str 的实参在此域不支持（${v::class.simpleName}）")
+                }
+
+                else -> throw abort(span, "def 求值不支持内建 ${callee.name}")
             }
         }
 
