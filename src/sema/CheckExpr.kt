@@ -43,7 +43,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is NewExpr -> newExpr(expr)
         is ArrayLit -> arrayLit(expr, expected)
         is MatchExpr -> matchExpr(expr, expected)
-        is CatchExpr -> catchExpr(expr)
+        is CatchExpr -> catchExpr(expr, expected)
         is IfExpr -> ifExpr(expr, expected)
         is BlockExpr -> blockValue(expr.block, expected)
         is FailExpr -> failExpr(expr)
@@ -693,8 +693,9 @@ private fun Check.arrayLitElems(expr: ArrayLit, elem: SemaType): SemaType {
     return SemaType.Array(elem)
 }
 
-internal fun Check.catchExpr(expr: CatchExpr): SemaType {
-    val left = expr(expr.left, allowImmediate = true)
+internal fun Check.catchExpr(expr: CatchExpr, expected: SemaType? = null): SemaType {
+    // 期望透传给左侧调用(or 的成功类型):构造形态的契约调用按期望定位实现。
+    val left = expr(expr.left, allowImmediate = true, expected = expected?.takeIf { it !is SemaType.Or })
     val orTy = left as? SemaType.Or
     if (orTy == null) {
         diagnostics.error(Category.Result, expr.span, "or 只能用于 T or E 调用或 Result")

@@ -52,8 +52,8 @@ internal fun Check.registerContract(decl: ContractDecl, program: Program) {
             // 类型无关联,进契约无意义。Self 的位置决定调用定位:
             // 首参数 = 方法形态(方法式可用);其他参数位 = 限定式按该位实参定位;
             // 仅返回位 = 构造形态(限定式按期望类型定位)。
-            val ret = sig.returnType?.let { resolveType(it) } ?: SemaType.Unit
-            val hasSelf = params.any { it == SemaType.Self } || ret == SemaType.Self
+            val ret = sig.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+            val hasSelf = params.any { containsSelf(it) } || containsSelf(ret)
             if (!hasSelf) {
                 diagnostics.error(
                     Category.Type, sig.span,
@@ -175,7 +175,9 @@ internal fun Check.registerImpl(decl: FunDecl, program: Program) {
     // 归属类型:按身份的 Self 定位——首个 Self 参数位的实参类型;
     // 构造形态(无 Self 参数)归属在返回类型。
     val selfIdx = identity.selfParamIndex()
-    val recvTy = if (selfIdx >= 0) params.getOrNull(selfIdx) else ret
+    // 构造形态(无 Self 参数)的归属 = 返回位结构对照提取的实现类型
+    // (`Self or E` ↔ `Q or E` → Q),不是替换后的整个返回类型。
+    val recvTy = if (selfIdx >= 0) params.getOrNull(selfIdx) else extractOwner(identity.ret, ret)
     if (recvTy == null || recvTy == SemaType.Self || recvTy == SemaType.Error || recvTy is SemaType.Var ||
         recvTy is SemaType.PseudoInt || recvTy == SemaType.Unit
     ) {
@@ -190,9 +192,8 @@ internal fun Check.registerImpl(decl: FunDecl, program: Program) {
         decl.params.map { it.kind },
     ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
     functions[sym.name] = sym
-    fun subst(t: SemaType): SemaType = if (t == SemaType.Self) recvTy else t
-    val expectParams = identity.params.map { subst(it) }
-    val expectRet = subst(identity.ret)
+    val expectParams = identity.params.map { substSelf(it, recvTy) }
+    val expectRet = substSelf(identity.ret, recvTy)
     if (params != expectParams || ret != expectRet) {
         diagnostics.error(
             Category.Type, decl.span,
@@ -208,6 +209,35 @@ internal fun Check.registerImpl(decl: FunDecl, program: Program) {
         capabilitySets.getOrPut(recvTy) { mutableSetOf() }.add(identity)
         capabilityNames.add(identity.funName)
     }
+}
+
+/** Self 深检测:参数/返回的任意嵌套位(Or/Array 内)出现即视为关联实现类型。 */
+private fun containsSelf(t: SemaType): Boolean = when {
+    t == SemaType.Self -> true
+    t is SemaType.Or -> containsSelf(t.ok) || containsSelf(t.err)
+    t is SemaType.Array -> containsSelf(t.elem)
+    else -> false
+}
+
+/**
+ * 构造形态的归属类型:身份返回位(含嵌套)的 Self 与实现返回的结构对照提取
+ * (`Self or CastErr` ↔ `Q or CastErr` → Q;结构不对应返回 null)。
+ */
+private fun extractOwner(sig: SemaType, impl: SemaType): SemaType? = when {
+    sig == SemaType.Self -> impl
+    sig is SemaType.Or && impl is SemaType.Or ->
+        extractOwner(sig.ok, impl.ok) ?: extractOwner(sig.err, impl.err)
+    sig is SemaType.Array && impl is SemaType.Array && sig.size == impl.size ->
+        extractOwner(sig.elem, impl.elem)
+    else -> null
+}
+
+/** Self 深替换(Or/Array 内一并替换为归属类型)。 */
+internal fun substSelf(t: SemaType, owner: SemaType): SemaType = when {
+    t == SemaType.Self -> owner
+    t is SemaType.Or -> SemaType.Or(substSelf(t.ok, owner), substSelf(t.err, owner))
+    t is SemaType.Array -> SemaType.Array(substSelf(t.elem, owner), t.size)
+    else -> t
 }
 
 /**
@@ -235,8 +265,7 @@ internal fun Check.symbolicDispatchCall(
     args: List<StandardExpr>,
     allowImmediate: Boolean,
 ): SemaType {
-    fun subst(t: SemaType): SemaType = if (t == SemaType.Self) tyVar else t
-    val expectParams = identity.params.map { subst(it) }
+    val expectParams = identity.params.map { substSelf(it, tyVar) }
     if (args.size != expectParams.size) {
         diagnostics.error(
             Category.Type, expr.span,
@@ -246,7 +275,7 @@ internal fun Check.symbolicDispatchCall(
         return SemaType.Error
     }
     args.zip(expectParams).forEach { (a, p) -> expect(a.span, p, expr(a, expected = p)) }
-    val ret = subst(identity.ret)
+    val ret = substSelf(identity.ret, tyVar)
     if (ret is SemaType.Or && !allowImmediate) {
         diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 wrap")
     }

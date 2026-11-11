@@ -85,13 +85,14 @@ object SemanticHighlight {
     private fun lexPass(text: String, fileName: String, put: (Int, Int, Int, Int, Int) -> Unit): List<NameToken> {
         val lexer = LumosLexer(CharStreams.fromString(text, fileName))
         lexer.removeErrorListeners()
+        // 全量收 token(单遍前瞻:fun Show.foo 的段色需要看下一个 token)。
+        val toks = generateSequence { lexer.nextToken() }.takeWhile { it.type != Token.EOF }.toList()
         val names = mutableListOf<NameToken>()
         var prevType = Token.EOF
         var prevText = ""
         var lastName: Triple<Int, Int, Int>? = null
-        while (true) {
-            val t = lexer.nextToken()
-            if (t.type == Token.EOF) break
+        for ((idx, t) in toks.withIndex()) {
+            val nextText = toks.getOrNull(idx + 1)?.text ?: ""
             val type = t.type
             val line = t.line
             val col = t.charPositionInLine
@@ -119,12 +120,20 @@ object SemanticHighlight {
                     val (ty, mods) = when {
                         prevType == LumosLexer.AT -> T_FUNCTION to 0
                         prevText == "." || prevText == "::" -> T_PROPERTY to 0
-                        prevType == LumosLexer.FUN || prevType == LumosLexer.ACT ||
-                            prevType == LumosLexer.DEF
+                        prevType == LumosLexer.ACT || prevType == LumosLexer.DEF
+                        -> T_FUNCTION to M_DECLARATION
+                        prevType == LumosLexer.CONTRACT
+                        -> T_TYPE to M_DECLARATION
+                        // fun 后首个名字:契约实现段(后随 .)→ 类型色;函数名 → 函数声明色。
+                        prevType == LumosLexer.FUN && nextText == "."
+                        -> T_TYPE to M_DECLARATION
+                        prevType == LumosLexer.FUN
                         -> T_FUNCTION to M_DECLARATION
                         prevType == LumosLexer.STRUCT || prevType == LumosLexer.VARIANT ||
                             prevType == LumosLexer.ENUM || prevType == LumosLexer.MARK
                         -> T_TYPE to M_DECLARATION
+                        // Self:契约签名的接收者占位(保留名,词法级即可定色)。
+                        tokText == "Self" -> T_TYPE to 0
 
                         prevType == LumosLexer.VAL || prevType == LumosLexer.VAR ||
                             prevType == LumosLexer.MUT || prevType == LumosLexer.FOR
@@ -153,6 +162,7 @@ object SemanticHighlight {
         LumosLexer.WRAP, LumosLexer.WITH, LumosLexer.PIN, LumosLexer.LEAVE,
         LumosLexer.TRUE, LumosLexer.FALSE, LumosLexer.AS, LumosLexer.TO,
         LumosLexer.BITCAST, LumosLexer.OR,
+        LumosLexer.CONTRACT, LumosLexer.SUPSET, LumosLexer.SUBSET,
     )
 
     // ---------- 语义层 ----------

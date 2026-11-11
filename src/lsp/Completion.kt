@@ -1,5 +1,6 @@
 package lumos.lsp
 
+import lumos.ast.ContractDecl
 import lumos.ast.BuiltinRegistry
 import lumos.ast.DefConstDecl
 import lumos.ast.EnumDecl
@@ -47,7 +48,7 @@ object Completion {
     /** 文法关键字(含 true/false 字面量;来自 LumosLexer.g4 的保留词表)。 */
     private val keywords = listOf(
         "act", "as", "bitcast", "break", "continue", "def", "else", "enum", "fail", "false",
-        "for", "fun", "if", "in", "leave", "mark", "match", "mut", "or", "pin", "return",
+        "contract", "for", "fun", "if", "in", "leave", "mark", "match", "mut", "or", "pin", "return",
         "struct", "to", "true", "use", "val", "var", "variant", "while", "with", "wrap",
     )
 
@@ -77,9 +78,10 @@ object Completion {
             null
         }
         // 尽力 Check:失败不致命——登记过的内建名录与已回填的符号照常可用。
+        var checker: lumos.sema.Check? = null
         if (program != null) {
             try {
-                Check(DiagnosticBag()).check(program)
+                checker = lumos.sema.Check(DiagnosticBag()).also { it.check(program) }
             } catch (_: Exception) {
                 // 残缺代码常态;已回填的部分符号保留在 AST 上。
             }
@@ -87,7 +89,7 @@ object Completion {
 
         val raw = when (context) {
             is Context.Plain -> plainCandidates(program, line0, colU16)
-            is Context.Dot -> dotCandidates(program, context.receiver, line0, colU16)
+            is Context.Dot -> dotCandidates(program, checker, context.receiver, line0, colU16)
             is Context.ColonColon -> colonColonCandidates(context.qualifier)
         }
         return raw
@@ -137,6 +139,7 @@ object Completion {
 
                 is DefConstDecl -> items += Item(d.name, CompletionItemKind.Constant, "编译期常量")
                 is MarkDecl -> items += Item(d.name, CompletionItemKind.Class, "mark 标记类型")
+                is ContractDecl -> items += Item(d.name, CompletionItemKind.Interface, "契约")
                 else -> {}
             }
         }
@@ -146,7 +149,13 @@ object Completion {
         return items
     }
 
-    private fun dotCandidates(program: Program?, receiver: String?, line0: Int, colU16: Int): List<Item> {
+    private fun dotCandidates(
+        program: Program?,
+        checker: lumos.sema.Check?,
+        receiver: String?,
+        line0: Int,
+        colU16: Int,
+    ): List<Item> {
         if (receiver == null) return emptyList()
         val items = mutableListOf<Item>()
 
@@ -170,9 +179,17 @@ object Completion {
                 ?.columns?.forEach { c -> items += Item(c.name, CompletionItemKind.Field, typeText(c.type)) }
         }
 
+        // 能力集方法:接收者类型实现的契约身份(方法式调用位)。
+        if (sema != null) {
+            checker?.capabilitySets?.get(sema)?.forEach { id ->
+                items += Item(id.funName, CompletionItemKind.Method, id.toString())
+            }
+        }
         // UFCS:内建与全局函数对任意接收者可用(recv.f() == f(recv, ...))。
+        // 限定名实现(契约.函数)不在此列——它们只经能力集/限定式调用。
         BuiltinRegistry.registered.forEach { items += Item(it, CompletionItemKind.Function, "内建(UFCS)") }
         program?.decls?.filterIsInstance<FunDecl>()?.forEach { d ->
+            if ('.' in d.name) return@forEach
             items += Item(
                 d.name, CompletionItemKind.Function,
                 "(recv, " + d.params.joinToString { it.name + ": " + typeText(it.type) } + ")" +

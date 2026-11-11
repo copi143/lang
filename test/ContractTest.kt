@@ -361,6 +361,73 @@ class ContractTest : LumosTest() {
         )
     }
 
+    // ----- 完整性体检第二轮:组合盲区矩阵 -----
+
+    @Test
+    fun receiverKindMatrix() {
+        // 归属类型矩阵:定长数组/标量族(u8/f64/bool/char)全部可作能力接收者。
+        runs(
+            """
+            contract Tag { tag(a: Self) -> string }
+            fun Tag.tag(a: [3]i32) -> string = "arr3"
+            fun Tag.tag(a: u8) -> string = "u8"
+            fun Tag.tag(a: f64) -> string = "f64"
+            fun Tag.tag(a: bool) -> string = "bool"
+            fun Tag.tag(a: char) -> string = "char"
+            act main() -> i32 {
+                val arr: [3]i32 = #[1, 2, 3]
+                print(arr.tag())
+                print((7'u8).tag())
+                print((2.5).tag())
+                print(true.tag())
+                print(('x).tag())
+                return 0
+            }
+            """.trimIndent(),
+            "arr3\nu8\nf64\nbool\nchar\n",
+        )
+    }
+
+    @Test
+    fun builtinNameConflictLayers() {
+        // 契约函数名撞内建(len):方法式走能力集、裸调走内建、UFCS 函数体内也走能力集。
+        runs(
+            """
+            contract Len2 { len(a: Self) -> i32 }
+            struct W { v: i32 }
+            fun Len2.len(a: W) -> i32 = 77
+            fun get(a: W) -> i32 = a.len()
+            act main() -> i32 {
+                val w = W#{ v: 1 }
+                print(w.len())
+                print(len("abc"))
+                print(get(w))
+                return 0
+            }
+            """.trimIndent(),
+            "77\n3\n77\n",
+        )
+    }
+
+    @Test
+    fun torEContractReturnAndOrExpectation() {
+        // 契约签名返回 Self or E:深位 Self(Or 内嵌)检测/替换、构造形态归属提取、
+        // or 的期望透传(成功类型穿给左侧调用定位实现)。
+        runs(
+            """
+            contract Make2 { make(s: string) -> Self or CastErr }
+            struct Q { v: i32 }
+            fun Make2.make(s: string) -> Q or CastErr = Q#{ v: 1 }
+            act main() -> i32 {
+                val q: Q = Make2.make("x") or Q#{ v: 0 }
+                print(q.v)
+                return 0
+            }
+            """.trimIndent(),
+            "1\n",
+        )
+    }
+
     @Test
     fun plainUfcsCoexistsWithCapabilities() {
         // 同名普通函数与能力集并行:无该能力的类型走普通 UFCS;有能力的方法式先命中契约。
