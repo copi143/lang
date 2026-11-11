@@ -99,7 +99,21 @@ object SymbolQuery {
             out += NameRef(span.line, span.col, name, symbol)
         }
 
-        val w = Collector(::add, checked.typeSymbols)
+        // 任意宽度(iN/uN 按名生成)不在静态符号表:悬停时按名即时造条目。
+        val staticSymbols = checked.typeSymbols
+        val symbols = object : Map<String, Symbol> by staticSymbols {
+            override fun get(key: String): Symbol? = staticSymbols[key]
+                ?: if (key == "Self") lumos.ast.BuiltinTypeSymbol(
+                    "Self", lumos.ast.SemaType.Self, "契约签名的接收者占位(实现处被具体类型替换)",
+                ) else null
+                ?: run {
+                val sema = lumos.sema.BuiltinTypes.byName[key] ?: return@run null
+                val bits = sema as? lumos.ast.SemaType.Bits ?: return@run null
+                val unsigned = bits.arith == lumos.ast.NumArith.Unsigned
+                lumos.ast.BuiltinTypeSymbol(key, sema, "${bits.width} 位${if (unsigned) "无" else ""}符号整数")
+            }
+        }
+        val w = Collector(::add, symbols)
         checked.decls.forEach(w::decl)
         return out
     }
@@ -111,6 +125,9 @@ object SymbolQuery {
     ) : StandardWalker() {
         override fun type(t: TypeAst?) {
             if (t is NamedType) add(t.span, typeSymbols[t.name])
+            // super 递归内层:[]T/[T]/[n]T/addr<T>/括号/或 类型的内层 NamedType
+            // 也要收集(漏 super 曾使数组元素位的类型名悬停全空)。
+            super.type(t)
         }
 
         override fun onNameLValue(lv: NameLValue) {

@@ -32,6 +32,8 @@ data class FunDecl(
     val genericParams: List<String> = emptyList(),
     /** 类型参数约束(参数名 → 契约名组合;需求集 = 各契约集合并集)。 */
     val genericParamConstraints: Map<String, List<String>> = emptyMap(),
+    /** 约束位的类型 AST(带 span;LSP 悬停/跳转收集用,与上字段同步填充)。 */
+    val genericConstraintTypes: Map<String, List<NamedType>> = emptyMap(),
     /** Check 解析的签名(去糖时注入 Core;mark 参数已滤)。 */
     var semaReturnType: SemaType? = null,
     var semaParams: List<SemaType>? = null,
@@ -44,6 +46,8 @@ data class ContractDecl(
     override val name: String,
     val supersets: List<String>,
     val subsets: List<String>,
+    /** 依赖位的类型 AST(带 span;LSP 悬停/跳转用,与上两字段同步)。 */
+    val depTypes: List<NamedType> = emptyList(),
     val sigs: List<ContractSig>,
     override val span: Span,
 ) : SharedDecl

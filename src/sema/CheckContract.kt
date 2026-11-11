@@ -250,10 +250,22 @@ internal fun Check.symbolicDispatchCall(
     if (ret is SemaType.Or && !allowImmediate) {
         diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 wrap")
     }
+    val symFieldSpan = (unwrapGroup(expr.callee) as? lumos.ast.standard.FieldExpr)?.fieldSpan
     expr.callee = lumos.ast.standard.NameExpr(
         identity.path.joinToString(".") + "." + identity.funName,
-        expr.callee.span,
-    )
+        symFieldSpan ?: expr.callee.span,
+    ).also { c ->
+        // 悬停/跳转:合成"签名符号"(declSpan 指向契约声明里的签名行)。
+        val mintDecl = contracts[identity.path.firstOrNull()]
+        val sigSpan = mintDecl?.sigs?.firstOrNull { it.name == identity.funName }?.span
+        c.symbol = lumos.ast.FunSymbol(
+            identity.path.joinToString(".") + "." + identity.funName,
+            lumos.ast.SemaType.Fun(expectParams, ret, lumos.ast.Color.Fun),
+            lumos.ast.Color.Fun,
+        ).also {
+            it.declSpan = sigSpan ?: mintDecl?.span ?: lumos.diag.Span.none
+        }
+    }
     expr.args = args
     expr.type = ret
     expr.dispatch = identity
@@ -330,7 +342,8 @@ internal fun Check.qualifiedContractCall(
     // 重写 callee 为限定名(FieldExpr 的接收者是契约名,不是值;CoreToLow 的
     // UFCS 通道只认裸字段名,必须在 Check 前置重写)。首实参已求值过一次;
     // 求值副作用幂等(reads/捕获均有去重),directCall 再查一遍安全。
-    expr.callee = lumos.ast.standard.NameExpr(impl.name, expr.callee.span).also { it.symbol = impl }
+    val fieldSpan = (unwrapGroup(expr.callee) as? lumos.ast.standard.FieldExpr)?.fieldSpan
+    expr.callee = lumos.ast.standard.NameExpr(impl.name, fieldSpan ?: expr.callee.span).also { it.symbol = impl }
     return directCall(impl.name, impl, expr, expr.args, allowImmediate)
 }
 

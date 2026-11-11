@@ -206,7 +206,19 @@ internal fun Check.genericCall(
     // callee 重写为裸名字(UFCS 的 FieldExpr 形态一并归一):统一由单态化
     // 通道解析——具体调用替换为修饰名;模板层的嵌套调用在实例化时按已
     // 替换的实参类型就地推导。
-    expr.callee = lumos.ast.standard.NameExpr(decl.name, expr.callee.span)
+    val gFieldSpan = (unwrapGroup(expr.callee) as? lumos.ast.standard.FieldExpr)?.fieldSpan
+    expr.callee = lumos.ast.standard.NameExpr(decl.name, gFieldSpan ?: expr.callee.span).also { c ->
+        // 悬停/跳转:模板签名符号(泛型模板无普通 FunSymbol,在此按 sema 签名合成)。
+        c.symbol = lumos.ast.FunSymbol(
+            decl.name,
+            lumos.ast.SemaType.Fun(
+                decl.semaParams ?: emptyList(),
+                decl.semaReturnType ?: lumos.ast.SemaType.Unit,
+                decl.color,
+            ),
+            decl.color,
+        ).also { it.declSpan = decl.span }
+    }
     expr.args = args
     val ordered = decl.genericParams.map { bindings.getValue(it) }
 

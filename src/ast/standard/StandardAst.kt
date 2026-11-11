@@ -143,7 +143,13 @@ data class CastExpr(
     override val span: Span,
 ) : StandardExpr()
 
-data class FieldExpr(val receiver: StandardExpr, val field: String, override val span: Span) : StandardExpr()
+data class FieldExpr(
+    val receiver: StandardExpr,
+    val field: String,
+    override val span: Span,
+    /** 字段名自身的位置(调用点重写后 callee 的悬停/跳转位;缺省用整段)。 */
+    val fieldSpan: Span? = null,
+) : StandardExpr()
 
 data class IndexExpr(val receiver: StandardExpr, val index: StandardExpr, override val span: Span) : StandardExpr()
 

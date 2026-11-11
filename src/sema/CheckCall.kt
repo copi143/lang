@@ -117,7 +117,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
                     expr.args.forEach { expr(it) }
                     return SemaType.Error
                 }
-                expr.callee = NameExpr(impl.name, expr.callee.span).also { it.symbol = impl }
+                expr.callee = NameExpr(impl.name, direct.fieldSpan ?: expr.callee.span).also { it.symbol = impl }
                 expr.args = listOf(direct.receiver) + expr.args
                 return directCall(impl.name, impl, expr, expr.args, allowImmediate)
             }

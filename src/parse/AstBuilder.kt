@@ -113,6 +113,11 @@ class AstBuilder {
                 gp.constraint()?.qualifiedName()?.map { it.text }?.takeIf { it.isNotEmpty() }
                     ?.let { gp.NAME().text to it }
             }?.toMap() ?: emptyMap(),
+            genericConstraintTypes = generics?.genericParam()?.mapNotNull { gp ->
+                gp.constraint()?.qualifiedName()?.map { qn ->
+                    NamedType(qn.text, emptyList(), span(qn))
+                }?.takeIf { it.isNotEmpty() }?.let { gp.NAME().text to it }
+            }?.toMap() ?: emptyMap(),
         )
     }
 
@@ -123,6 +128,7 @@ class AstBuilder {
             name = ctx.NAME().text,
             supersets = if (dep?.SUPSET() != null) dep.qualifiedName().map { it.text } else emptyList(),
             subsets = if (dep?.SUBSET() != null) dep.qualifiedName().map { it.text } else emptyList(),
+            depTypes = dep?.qualifiedName()?.map { qn -> NamedType(qn.text, emptyList(), span(qn)) } ?: emptyList(),
             sigs = ctx.contractSig().map { sig ->
                 ContractSig(
                     sig.NAME().text,
@@ -440,7 +446,7 @@ class AstBuilder {
         var acc = primary(ctx.primary())
         for (op in ctx.postfixOp()) {
             acc = when {
-                op.NAME() != null -> FieldExpr(acc, op.NAME().text, span(op))
+                op.NAME() != null -> FieldExpr(acc, op.NAME().text, span(op), span(op.NAME().symbol))
                 op.argList() != null -> CallExpr(acc, op.argList().expr().map { expr(it) }, span(op))
                 op.expr() != null -> IndexExpr(acc, expr(op.expr()), span(op))
                 op.type() != null -> CastExpr(

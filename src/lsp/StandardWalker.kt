@@ -181,6 +181,7 @@ internal abstract class StandardWalker {
             is FunDecl -> {
                 d.params.forEach { type(it.type) }
                 type(d.returnType)
+                d.genericConstraintTypes.values.flatten().forEach { type(it) }
                 block(d.body)
             }
 
@@ -193,6 +194,14 @@ internal abstract class StandardWalker {
 
             is DefConstDecl -> {
                 type(d.type); expr(d.value)
+            }
+
+            is ContractDecl -> {
+                d.depTypes.forEach { type(it) }
+                d.sigs.forEach { sig ->
+                    sig.params.forEach { type(it.type) }
+                    type(sig.returnType)
+                }
             }
 
             else -> {}
