@@ -199,6 +199,16 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
             receiverPre + indexPre to expr.copy(receiver = receiver, index = index)
         }
 
+        is CoreDispatchCall -> {
+            val pres = mutableListOf<CoreStmt>()
+            val args = expr.args.map { arg ->
+                val (pre, a) = rewriteExpr(arg)
+                pres += pre
+                a
+            }
+            pres to CoreDispatchCall(expr.identity, args, expr.type, expr.span)
+        }
+
         is CoreCallExpr -> {
             val (calleePre, callee) = rewriteExpr(expr.callee)
             val pres = mutableListOf<CoreStmt>()

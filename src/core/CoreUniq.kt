@@ -398,6 +398,10 @@ class CoreUniq(private val program: CoreProgram) {
         }
 
         is CoreCallExpr -> call(e)
+        is CoreDispatchCall -> {
+            e.args.forEach { expr(it) }
+            null
+        }
         is CoreIfExpr -> ifExpr(e)
         is CoreBlockExpr -> blockProv(e.block)
         is CoreLambdaExpr -> {

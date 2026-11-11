@@ -5,6 +5,7 @@ import lumos.ast.LocalSymbol
 import lumos.ast.ParamSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.CoreAssignStmt
+import lumos.ast.core.CoreDispatchCall
 import lumos.ast.core.CoreBindStmt
 import lumos.ast.core.CoreBinaryExpr
 import lumos.ast.core.CoreArrayLit
@@ -65,7 +66,11 @@ import lumos.sema.substituteVars
  * - 实例体内再出现的实例标记递归展开(工作列到不动点);
  * - 调用点改指修饰名;模板本体从最终程序中移除(CoreCheck 之后只见具体)。
  */
-class Monomorphize(private val program: CoreProgram) {
+class Monomorphize(
+    private val program: CoreProgram,
+    /** 契约实现名录(身份 → 归属类型 → 实现函数);CoreDispatchCall 的解析表。 */
+    private val implTable: Map<lumos.ast.ContractIdentity, Map<SemaType, lumos.ast.FunSymbol>> = emptyMap(),
+) {
     private val templates = program.functions.filter { it.genericParams.isNotEmpty() }
         .associateBy { it.name }
     private val generated = LinkedHashMap<String, CoreFunction>()
@@ -235,6 +240,29 @@ class Monomorphize(private val program: CoreProgram) {
             is CoreCastExpr -> CoreCastExpr(expr(e.inner), e.kind, e.fallible, subst(e.type) ?: e.type, e.span)
             is CoreFieldExpr -> CoreFieldExpr(expr(e.receiver), e.field, subst(e.type) ?: e.type, e.span)
             is CoreIndexExpr -> CoreIndexExpr(expr(e.receiver), expr(e.index), subst(e.type) ?: e.type, e.span)
+            is CoreDispatchCall -> {
+                // 身份分派 → 具体实现调用:定位位(首个 Self 参数;构造形态按返回)
+                // 实参此刻已替换为具体类型,查实现名录得修饰名函数。
+                val args = e.args.map { expr(it) }
+                val selfIdx = e.identity.params.indexOfFirst { it == SemaType.Self }
+                val ownerTy = if (selfIdx >= 0) args.getOrNull(selfIdx)?.type else subst(e.type) ?: e.type
+                val impl = ownerTy?.let { implTable[e.identity]?.get(it) }
+                    ?: throw CompileError(
+                        listOf(
+                            lumos.diag.Diagnostic(
+                                e.span, "实例化失败:${ownerTy ?: "？"} 未实现 ${e.identity}(实现集 ⊇ 需求集 应已在 Check 判定)",
+                                lumos.diag.Severity.Error, lumos.diag.Category.Type,
+                            ),
+                        ),
+                    )
+                val retTy = subst(e.type) ?: e.type
+                CoreCallExpr(
+                    CoreNameExpr(impl.name, impl, impl.type, span = e.span),
+                    args,
+                    retTy,
+                    e.span,
+                )
+            }
             is CoreCallExpr -> {
                 val calleeName = (e.callee as? CoreNameExpr)?.name
                 val template = templates[calleeName]
@@ -246,10 +274,15 @@ class Monomorphize(private val program: CoreProgram) {
                         if (t.params.size == substArgs.size &&
                             t.params.zip(substArgs).all { (p, a) -> p.type is SemaType.Var || p.type == a }
                         ) {
+                            // 约束参数豁免域归约(保持具体类型):身份分派在实例体内
+                            // 按定位实参解析实现,AnyObj 共享体会丢失分派信息。
                             t.params.map { p ->
-                                (p.type as? SemaType.Var)?.let { v ->
-                                    substArgs[t.params.indexOf(p)].let(::instantiationDomain)
-                                } ?: instantiationDomain(p.type)
+                                val idx = t.params.indexOf(p)
+                                (p.type as? SemaType.Var)
+                                    ?.takeIf { it.name !in t.genericConstraints }
+                                    ?.let { instantiationDomain(substArgs[idx]) }
+                                    ?: (p.type as? SemaType.Var)?.let { substArgs[idx] }
+                                    ?: instantiationDomain(p.type)
                             }
                         } else null
                     }

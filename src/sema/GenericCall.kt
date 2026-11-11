@@ -212,7 +212,25 @@ internal fun Check.genericCall(
 
     // 全具体才登记实例(模板层嵌套调用由外层实例化在 Core 展开)。
     if (ordered.none { containsVar(it) }) {
-        val domains = ordered.map(::instantiationDomain)
+        // 约束判定:实现集 ⊇ 需求集(编译期保证能力调用可用;分派方式是实现策略)。
+        for ((param, demand) in genericFunConstraints[decl.name] ?: emptyMap()) {
+            val concrete = bindings.getValue(param)
+            if (containsVar(concrete)) continue
+            val caps = capabilitySets[concrete] ?: emptySet()
+            val missing = demand.filter { it !in caps }
+            if (missing.isNotEmpty()) {
+                diagnostics.error(
+                    Category.Type, expr.span,
+                    "类型 ${TypeDisplay.type(concrete)} 未实现 ${missing.joinToString(", ") { it.toString() }}" +
+                        "(约束 $param 的需求集未满足)",
+                )
+            }
+        }
+        // 约束参数豁免域归约(与 Monomorphize 的嵌套推导同规则):
+        // 实例键保持具体类型,身份分派依赖它。
+        val domains = decl.genericParams.mapIndexed { i, p ->
+            if (p in decl.genericParamConstraints) ordered[i] else instantiationDomain(ordered[i])
+        }
         val mangled = mangleGeneric(decl.name, domains)
         genericInstantiations.getOrPut(mangled) { decl to domains }
         expr.instantiation = ordered

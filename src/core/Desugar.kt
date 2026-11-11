@@ -59,6 +59,7 @@ class Desugar(
             val frame = CoreFrame.Function(frameId)
             CoreFunction(
                 genericParams = decl.genericParams,
+                genericConstraints = decl.genericParamConstraints.keys,
                 // 契约实现:表面名按接收者类型修饰(Check 的调用点重写同规则)。
                 name = if (decl.name.contains('.'))
                     lumos.sema.implMangledName(decl.name, decl.implOwnerType ?: decl.semaParams?.firstOrNull() ?: SemaType.Unit)
@@ -251,7 +252,13 @@ class Desugar(
             expr.span,
         )
 
-        is CallExpr -> CoreCallExpr(
+        is CallExpr -> if (expr.dispatch != null) CoreDispatchCall(
+            // 泛型体内的能力调用:符号化身份分派,单态化时按定位实参解析实现。
+            expr.dispatch!!,
+            expr.args.map { expr(it, functionFrame, lambdaFrame) },
+            expr.type,
+            expr.span,
+        ) else CoreCallExpr(
             expr(expr.callee, functionFrame, lambdaFrame),
             expr.args.map { expr(it, functionFrame, lambdaFrame) },
             expr.type,

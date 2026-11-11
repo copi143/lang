@@ -154,6 +154,8 @@ data class CallExpr(
     override val span: Span,
     /** 泛型调用点由 Check 回填的类型实参(单态化消费;非泛型调用为 null)。 */
     var instantiation: List<SemaType>? = null,
+    /** 契约身份分派(泛型体内的能力调用;Desugar → CoreDispatchCall)。 */
+    var dispatch: lumos.ast.ContractIdentity? = null,
 ) : StandardExpr()
 
 data class NewExpr(

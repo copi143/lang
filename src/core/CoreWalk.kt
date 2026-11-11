@@ -87,6 +87,8 @@ open class CoreWalk {
             expr.args.forEach(::walkExpr)
         }
 
+        is CoreDispatchCall -> expr.args.forEach(::walkExpr)
+
         is CoreNewExpr -> expr.fields.forEach { walkExpr(it.second) }
         is CoreArrayLit -> expr.elements.forEach { walkExpr(it) }
         is CoreMatchExpr -> {

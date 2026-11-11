@@ -24,6 +24,8 @@ class Compiler {
         val program: Program,
         val flat: Set<String>,
         val flatVariants: Set<String>,
+        /** 契约实现名录(身份 → 归属类型 → 实现);单态化的身份分派解析表。 */
+        val impls: Map<lumos.ast.ContractIdentity, Map<lumos.ast.SemaType, lumos.ast.FunSymbol>>,
     )
 
     /** 最近一次 prepareCore 收集到的警告（CLI 打印用；LSP 自行读取 DiagnosticBag）。 */
@@ -35,11 +37,12 @@ class Compiler {
         val diagnostics = DiagnosticBag()
         var program = Load.load(source, fileName, diagnostics)
         diagnostics.check()
-        program = Check(diagnostics).check(program)
+        val checker = Check(diagnostics)
+        program = checker.check(program)
         diagnostics.check()
         val layout = Layout(program)
         warnings = diagnostics.all.filter { it.severity == Severity.Warning }
-        return PreparedCore(program, layout.flat, layout.flatVariants)
+        return PreparedCore(program, layout.flat, layout.flatVariants, checker.impls)
     }
 
     /** 去糖并检查 Core AST，供后端和 Core 结构测试使用。 */
@@ -64,7 +67,7 @@ class Compiler {
         core = LowerCatch(core).lower()
         // 泛型单态化:结构下降完成后、Core 分析之前(实例体同样接受
         // LastUse/FailOrder/Uniq/CoreCheck 的全套检查)。
-        core = Monomorphize(core).lower()
+        core = Monomorphize(core, p.impls).lower()
         CoreLastUse(core).analyze()
         val violations = CoreFailOrder(core).analyze()
         core = core.copy(

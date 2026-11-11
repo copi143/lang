@@ -38,6 +38,9 @@ data class CoreFunction(
     val inlinePolicy: InlinePolicy = InlinePolicy.Normal,
     /** 泛型类型参数名;非空即模板(单态化通道深拷贝替换后按修饰名生成)。 */
     val genericParams: List<String> = emptyList(),
+    /** 带契约约束的泛型参数名(域归约豁免:实例键保持具体类型——身份分派
+     *  依赖定位实参的具体类型,AnyObj 共享体会丢失分派信息)。 */
+    val genericConstraints: Set<String> = emptySet(),
     /** 由 CoreUniq 在 Core 上填充；默认空表示尚未分析或无优化点。 */
     val normal: CoreFnAnalysis = CoreFnAnalysis(emptySet(), emptySet()),
     val unique: CoreFnAnalysis? = null,
@@ -172,6 +175,15 @@ data class CoreDerefLValue(val expr: CoreExpr, override val span: Span) : CoreLV
 sealed class CoreExpr : CoreNode {
     abstract val type: SemaType
 }
+
+/** 契约身份分派调用(泛型体内符号化的能力调用;定位位由身份的 Self 位置决定,
+ * 单态化时按定位实参的具体类型解析为具体实现调用)。 */
+data class CoreDispatchCall(
+    val identity: lumos.ast.ContractIdentity,
+    val args: List<CoreExpr>,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
 
 data class CoreIntLit(
     val value: BigInteger,

@@ -182,6 +182,12 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
             calleePre + argsPre + bindStmts to ref
         }
 
+        is CoreDispatchCall -> {
+            val (argsPre, args) = atomicAll(expr.args)
+            val (bindStmts, ref) = bind(expr.copy(args = args), expr.span)
+            argsPre + bindStmts to ref
+        }
+
         is CoreNewExpr -> {
             val (pre, values) = atomicAll(expr.fields.map { it.second })
             val fields = expr.fields.mapIndexed { i, (name, _) -> name to values[i] }

@@ -57,8 +57,31 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
         // 契约方法式调用:接收者能力集解析(§15.5:命中必须唯一;碰撞指向限定式)。
         // 预过滤:字段名命中某能力名才走(无契约的程序零行为变化;miss 回落原 UFCS 路径,
         // 接收者可能被求值两次——求值副作用幂等,重复安全)。
-        if (capabilitySets.isNotEmpty() && capabilityNames.contains(direct.field)) {
+        val inConstrainedGeneric = currentFun?.let { genericFunConstraints.containsKey(it.name) } == true
+        if (capabilitySets.isNotEmpty() && capabilityNames.contains(direct.field) || inConstrainedGeneric) {
             var recvTy = expr(direct.receiver)
+            // 约束类型参数的接收者:T 的能力集 = 约束需求集(符号化分派)。
+            if (recvTy is SemaType.Var && inConstrainedGeneric) {
+                val demand = genericFunConstraints.getValue(currentFun!!.name)[recvTy.name]
+                if (demand != null) {
+                    val hits = demand.filter { it.funName == direct.field }
+                    if (hits.isNotEmpty()) {
+                        val identity = hits.toSet().single()
+                        if (identity.selfParamIndex() != 0) {
+                            diagnostics.error(
+                                Category.Name, expr.span,
+                                "能力集内 ${direct.field} 的 Self 不在接收者位,方法式调用不可用,请用限定式(契约.函数)",
+                            )
+                            expr.args.forEach { expr(it) }
+                            return SemaType.Error
+                        }
+                        return symbolicDispatchCall(
+                            identity, recvTy, expr,
+                            listOf(direct.receiver) + expr.args, allowImmediate,
+                        )
+                    }
+                }
+            }
             // 伪类型接收者按值域梯子凝固后再查能力集(3.show() → i32 的能力)。
             if (recvTy is SemaType.PseudoInt) {
                 val target = ladderOf(recvTy.value, recvTy.sign)

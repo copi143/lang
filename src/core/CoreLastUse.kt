@@ -132,6 +132,8 @@ class CoreLastUse(private val program: CoreProgram) {
                 recordUse(id)
             }
 
+            is CoreDispatchCall -> e.args.forEach(::resolveExpr)
+
             is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit,
             is CoreZeroExpr -> Unit
 
@@ -396,6 +398,7 @@ class CoreLastUse(private val program: CoreProgram) {
             }
 
             is CoreCallExpr -> callB(e)
+            is CoreDispatchCall -> e.args.forEach { exprB(it) }
             is CoreIfExpr -> {
                 val after = live.toSet()
                 blockB(e.thenBlock)

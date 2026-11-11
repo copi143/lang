@@ -223,6 +223,43 @@ internal fun ContractIdentity.selfParamIndex(): Int = params.indexOfFirst { it =
 internal fun implMangledName(surface: String, recvTy: SemaType): String =
     surface + "$" + TypeDisplay.type(recvTy).replace(Regex("[^A-Za-z0-9_]"), "_")
 
+/**
+ * 符号化身份分派(泛型体内的能力调用):T 是类型参数,实现未知——按身份签名
+ * (Self ≔ Var(T))全链检查,调用点标记 dispatch(Desugar → CoreDispatchCall),
+ * 单态化时按定位实参的具体类型解析实现。
+ */
+internal fun Check.symbolicDispatchCall(
+    identity: ContractIdentity,
+    tyVar: SemaType.Var,
+    expr: CallExpr,
+    args: List<StandardExpr>,
+    allowImmediate: Boolean,
+): SemaType {
+    fun subst(t: SemaType): SemaType = if (t == SemaType.Self) tyVar else t
+    val expectParams = identity.params.map { subst(it) }
+    if (args.size != expectParams.size) {
+        diagnostics.error(
+            Category.Type, expr.span,
+            "${identity.path.joinToString(".")}.$.${identity.funName} 期望 ${expectParams.size} 个实参",
+        )
+        args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    args.zip(expectParams).forEach { (a, p) -> expect(a.span, p, expr(a, expected = p)) }
+    val ret = subst(identity.ret)
+    if (ret is SemaType.Or && !allowImmediate) {
+        diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 wrap")
+    }
+    expr.callee = lumos.ast.standard.NameExpr(
+        identity.path.joinToString(".") + "." + identity.funName,
+        expr.callee.span,
+    )
+    expr.args = args
+    expr.type = ret
+    expr.dispatch = identity
+    return ret
+}
+
 /** 限定式契约调用:`A.foo(recv, args…)`——身份路径直取,按首实参类型定位实现。 */
 internal fun Check.qualifiedContractCall(
     cdecl: ContractDecl,
@@ -255,6 +292,10 @@ internal fun Check.qualifiedContractCall(
             return SemaType.Error
         }
         recvTy = expr(locArg)
+        // 泛型体内的定位实参是类型参数:符号化分派(实现单态化时解析)。
+        if (recvTy is SemaType.Var) {
+            return symbolicDispatchCall(identity, recvTy, expr, expr.args, allowImmediate)
+        }
         // 伪类型定位实参按梯子凝固(Num.show(7) → i32 的实现)。
         if (recvTy is SemaType.PseudoInt) {
             val target = ladderOf(recvTy.value, recvTy.sign)
@@ -264,7 +305,11 @@ internal fun Check.qualifiedContractCall(
     } else {
         recvTy = expected
         if (recvTy is SemaType.PseudoInt) recvTy = ladderOf(recvTy.value, recvTy.sign)
-        if (recvTy == null || recvTy == SemaType.Error || recvTy is SemaType.Var) {
+        // 泛型体内的期望是类型参数:符号化分派(构造形态)。
+        if (recvTy is SemaType.Var) {
+            return symbolicDispatchCall(identity, recvTy, expr, expr.args, allowImmediate)
+        }
+        if (recvTy == null || recvTy == SemaType.Error) {
             diagnostics.error(
                 Category.Type, expr.span,
                 "${cdecl.name}.$fname 是构造形态(返回 Self),限定式调用需要期望类型定位实现",

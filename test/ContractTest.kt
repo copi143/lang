@@ -287,6 +287,80 @@ class ContractTest : LumosTest() {
         )
     }
 
+    // ----- 泛型约束(§15.1 定位:约束 = 需求集;分派方式是实现策略) -----
+
+    @Test
+    fun constrainedDispatchAllForms() {
+        // 泛型体内方法式/构造形态的符号化分派;对象类型逐实例(string/Point 各自解析实现)。
+        runs(
+            """
+            contract Show { show(a: Self) -> string }
+            contract Make { from_i32(x: i32) -> Self }
+            struct Point { x: i32 y: i32 }
+            fun Show.show(a: Point) -> string = "pt"
+            fun Show.show(a: string) -> string = "str"
+            fun Make.from_i32(x: i32) -> Point = Point#{ x: x, y: 0 }
+            fun announce[T: Show](v: T) -> string = v.show()
+            fun build[T: Make](n: i32) -> T = Make.from_i32(n)
+            act main() -> i32 {
+                print(announce(Point#{ x: 1, y: 2 }))
+                print(announce("hey"))
+                val q: Point = build(7)
+                print(q.x)
+                return 0
+            }
+            """.trimIndent(),
+            "pt\nstr\n7\n",
+        )
+    }
+
+    @Test
+    fun nestedConstrainedDispatch() {
+        // 约束参数嵌套传递:外层实例化的类型替换沿嵌套调用传递,
+        // 内层分派按具体类型解析(曾经的 AnyObj 归约丢失分派信息,已豁免)。
+        runs(
+            """
+            contract Show { show(a: Self) -> string }
+            struct Point { x: i32 }
+            fun Show.show(a: Point) -> string = "pt"
+            fun announce[T: Show](v: T) -> string = v.show()
+            fun outer[T: Show](v: T) -> string = announce(v)
+            act main() -> i32 { print(outer(Point#{ x: 1 })) ; return 0 }
+            """.trimIndent(),
+            "pt\n",
+        )
+    }
+
+    @Test
+    fun unsatisfiedConstraintNamed() {
+        assertDiagnostic(
+            """
+            contract Show { show(a: Self) -> string }
+            struct Q { v: i32 }
+            fun announce[T: Show](v: T) -> string = v.show()
+            act main() -> i32 { print(announce(Q#{ v: 1 })) ; return 0 }
+            """.trimIndent(),
+            "类型 Q 未实现 Show:show(Self) -> string(约束 T 的需求集未满足)",
+        )
+    }
+
+    @Test
+    fun dependencyTransitiveDemand() {
+        // T: Named 的需求集 = Named 集合(⊇ Show:show,铸造身份保留)——体内可调 show。
+        runs(
+            """
+            contract Show { show(a: Self) -> string }
+            contract Named :> Show { name(a: Self) -> string }
+            struct Point { x: i32 }
+            fun Show.show(a: Point) -> string = "pt"
+            fun Named.name(a: Point) -> string = "pt-name"
+            fun describe[T: Named](v: T) -> string = v.show() + "/" + v.name()
+            act main() -> i32 { print(describe(Point#{ x: 1 })) ; return 0 }
+            """.trimIndent(),
+            "pt/pt-name\n",
+        )
+    }
+
     @Test
     fun plainUfcsCoexistsWithCapabilities() {
         // 同名普通函数与能力集并行:无该能力的类型走普通 UFCS;有能力的方法式先命中契约。
