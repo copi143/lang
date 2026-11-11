@@ -51,7 +51,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
             val recvName = direct.receiver as? NameExpr
             if (recvName != null && lookupQuiet(recvName.name) == null) {
                 val cdecl = contracts[recvName.name]
-                if (cdecl != null) return qualifiedContractCall(cdecl, direct.field, expr, allowImmediate)
+                if (cdecl != null) return qualifiedContractCall(cdecl, direct.field, expr, allowImmediate, expected)
             }
         }
         // 契约方法式调用:接收者能力集解析(§15.5:命中必须唯一;碰撞指向限定式)。
@@ -65,7 +65,17 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
                 materializeExpr(direct.receiver, target)
                 recvTy = target
             }
-            val hits = (capabilitySets[recvTy] ?: emptySet()).filter { it.funName == direct.field }
+            val named = (capabilitySets[recvTy] ?: emptySet()).filter { it.funName == direct.field }
+            // 方法式只属于接收者形态(Self 在首参数位);其他形态点名指向限定式。
+            val hits = named.filter { it.selfParamIndex() == 0 }
+            if (named.isNotEmpty() && hits.isEmpty()) {
+                diagnostics.error(
+                    Category.Name, expr.span,
+                    "能力集内 ${direct.field} 的 Self 不在接收者位,方法式调用不可用,请用限定式(契约.函数)",
+                )
+                expr.args.forEach { expr(it) }
+                return SemaType.Error
+            }
             if (hits.isNotEmpty()) {
                 val distinct = hits.toSet()
                 if (distinct.size > 1) {

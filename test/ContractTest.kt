@@ -200,7 +200,7 @@ class ContractTest : LumosTest() {
         )
         assertDiagnostic(
             "contract A { foo(a: i32) -> i32 }\nact main -> i32 { return 0 }",
-            "契约函数 foo 的第一参数必须是 Self 接收者",
+            "契约函数 foo 的签名不含 Self,与实现类型无关联(请用普通函数)",
         )
     }
 
@@ -227,6 +227,63 @@ class ContractTest : LumosTest() {
         assertDiagnostic(
             "fun Unknown.foo(a: i32) -> i32 { return 1 }\nact main -> i32 { return 0 }",
             "未定义的契约 Unknown",
+        )
+    }
+
+    @Test
+    fun selfPositioningForms() {
+        // Self 定位三形态:首参数(方法形态)/其他参数位(按该位实参定位)/仅返回位(构造,期望定位)。
+        runs(
+            """
+            contract Pick { pick(a: i32, b: Self) -> bool }
+            contract Make { from_i32(x: i32) -> Self }
+            contract Show { show(a: Self) -> string }
+            struct Point { x: i32 y: i32 }
+            fun Pick.pick(a: i32, b: Point) -> bool = b.x > a
+            fun Make.from_i32(x: i32) -> Point = Point#{ x: x, y: 0 }
+            fun Show.show(a: Point) -> string = "pt"
+            act main -> i32 {
+                val p = Point#{ x: 5, y: 0 }
+                print(Pick.pick(3, p))
+                print(Pick.pick(9, p))
+                val q: Point = Make.from_i32(7)
+                print(q.x)
+                print(p.show())
+                return 0
+            }
+            """.trimIndent(),
+            "1\n0\n7\npt\n",
+        )
+    }
+
+    @Test
+    fun selfPositioningErrors() {
+        // 零 Self:与实现类型无关联;非首 Self 方法式点名;构造无期望点名。
+        assertDiagnostic(
+            "contract B { helper(x: i32) -> i32 }\nact main -> i32 { return 0 }",
+            "契约函数 helper 的签名不含 Self,与实现类型无关联(请用普通函数)",
+        )
+        assertDiagnostic(
+            """
+            contract Pick { pick(a: i32, b: Self) -> bool }
+            struct Point { x: i32 }
+            fun Pick.pick(a: i32, b: Point) -> bool = b.x > a
+            act main -> i32 {
+                val p = Point#{ x: 5 }
+                print(p.pick(3))
+                return 0
+            }
+            """.trimIndent(),
+            "能力集内 pick 的 Self 不在接收者位,方法式调用不可用,请用限定式",
+        )
+        assertDiagnostic(
+            """
+            contract Make { from_i32(x: i32) -> Self }
+            struct Point { x: i32 }
+            fun Make.from_i32(x: i32) -> Point = Point#{ x: x }
+            act main -> i32 { print(Make.from_i32(7).x) ; return 0 }
+            """.trimIndent(),
+            "构造形态(返回 Self),限定式调用需要期望类型定位实现",
         )
     }
 

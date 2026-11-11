@@ -61,7 +61,7 @@ class Desugar(
                 genericParams = decl.genericParams,
                 // 契约实现:表面名按接收者类型修饰(Check 的调用点重写同规则)。
                 name = if (decl.name.contains('.'))
-                    lumos.sema.implMangledName(decl.name, decl.semaParams?.firstOrNull() ?: SemaType.Unit)
+                    lumos.sema.implMangledName(decl.name, decl.implOwnerType ?: decl.semaParams?.firstOrNull() ?: SemaType.Unit)
                 else decl.name,
                 color = decl.color,
                 // mark 参数编译期擦除，不进 Core（Check 注入的 sema 签名按位对齐）。

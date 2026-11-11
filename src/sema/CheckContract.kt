@@ -47,11 +47,20 @@ internal fun Check.registerContract(decl: ContractDecl, program: Program) {
                 }
             }
             val params = sig.params.map { resolveType(it.type) }
-            if (params.isEmpty() || params[0] != SemaType.Self) {
-                diagnostics.error(Category.Type, sig.span, "契约函数 ${sig.name} 的第一参数必须是 Self 接收者")
+            // 验证:签名必须至少含一个 Self(参数任意位或返回位)——否则与实现
+            // 类型无关联,进契约无意义。Self 的位置决定调用定位:
+            // 首参数 = 方法形态(方法式可用);其他参数位 = 限定式按该位实参定位;
+            // 仅返回位 = 构造形态(限定式按期望类型定位)。
+            val ret = sig.returnType?.let { resolveType(it) } ?: SemaType.Unit
+            val hasSelf = params.any { it == SemaType.Self } || ret == SemaType.Self
+            if (!hasSelf) {
+                diagnostics.error(
+                    Category.Type, sig.span,
+                    "契约函数 ${sig.name} 的签名不含 Self,与实现类型无关联(请用普通函数)",
+                )
             }
             sig.semaParams = params
-            sig.semaRet = sig.returnType?.let { resolveType(it) } ?: SemaType.Unit
+            sig.semaRet = ret
         }
         decl.sigs.groupBy { it.name }.filterValues { it.size > 1 }.keys.forEach {
             diagnostics.error(Category.Name, decl.span, "契约 ${decl.name} 内函数 $it 重复声明")
@@ -162,17 +171,17 @@ internal fun Check.registerImpl(decl: FunDecl, program: Program) {
         ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
         return
     }
-    if (params.isEmpty()) {
-        diagnostics.error(Category.Type, decl.span, "实现 $cname.$fname 必须带接收者(第一参数)")
-        return
-    }
-    val recvTy = params[0]
-    if (recvTy == SemaType.Self || recvTy == SemaType.Error || recvTy is SemaType.Var ||
+    // 归属类型:按身份的 Self 定位——首个 Self 参数位的实参类型;
+    // 构造形态(无 Self 参数)归属在返回类型。
+    val selfIdx = identity.selfParamIndex()
+    val recvTy = if (selfIdx >= 0) params.getOrNull(selfIdx) else ret
+    if (recvTy == null || recvTy == SemaType.Self || recvTy == SemaType.Error || recvTy is SemaType.Var ||
         recvTy is SemaType.PseudoInt || recvTy == SemaType.Unit
     ) {
-        diagnostics.error(Category.Type, decl.span, "实现 $cname.$fname 的接收者必须是具体类型")
+        diagnostics.error(Category.Type, decl.span, "实现 $cname.$fname 的归属类型必须是具体类型")
         return
     }
+    decl.implOwnerType = recvTy
     val sym = FunSymbol(
         implMangledName(decl.name, recvTy),
         SemaType.Fun(params, ret, decl.color, decl.returnType?.unwrapped is OrType),
@@ -201,6 +210,11 @@ internal fun Check.registerImpl(decl: FunDecl, program: Program) {
 }
 
 /**
+ * 身份的 Self 定位:第一个 Self 参数位;无 Self 参数 = 构造形态(-1,归属在返回位)。
+ */
+internal fun ContractIdentity.selfParamIndex(): Int = params.indexOfFirst { it == SemaType.Self }
+
+/**
  * 实现的内部修饰名(同名不同接收者的实现共享表面名,Core/lowering 层按名索引
  * 必须唯一):表面名 + $ + 接收者类型名(非法名字符净化为 _)。Check 与 Desugar
  * 以同一条规则推导,调用点重写用的就是它。
@@ -214,6 +228,7 @@ internal fun Check.qualifiedContractCall(
     fname: String,
     expr: CallExpr,
     allowImmediate: Boolean,
+    expected: SemaType? = null,
 ): SemaType {
     val identities = (contractSets[cdecl.name] ?: emptySet()).filter { it.funName == fname }.toSet()
     if (identities.isEmpty()) {
@@ -228,16 +243,34 @@ internal fun Check.qualifiedContractCall(
         return SemaType.Error
     }
     val identity = identities.single()
-    if (expr.args.isEmpty()) {
-        diagnostics.error(Category.Type, expr.span, "${cdecl.name}.$fname 至少需要接收者实参")
-        return SemaType.Error
-    }
-    var recvTy = expr(expr.args[0])
-    // 伪类型首实参按梯子凝固后定位实现(Num.show(7) → i32 的实现)。
-    if (recvTy is SemaType.PseudoInt) {
-        val target = ladderOf(recvTy.value, recvTy.sign)
-        materializeExpr(expr.args[0], target)
-        recvTy = target
+    // 定位:首个 Self 参数位按该位实参类型;构造形态(无 Self 参数)按期望类型。
+    val selfIdx = identity.selfParamIndex()
+    var recvTy: SemaType?
+    if (selfIdx >= 0) {
+        val locArg = expr.args.getOrNull(selfIdx)
+        if (locArg == null) {
+            diagnostics.error(Category.Type, expr.span, "${cdecl.name}.$fname 需要 ${identity.params.size} 个实参")
+            expr.args.forEach { expr(it) }
+            return SemaType.Error
+        }
+        recvTy = expr(locArg)
+        // 伪类型定位实参按梯子凝固(Num.show(7) → i32 的实现)。
+        if (recvTy is SemaType.PseudoInt) {
+            val target = ladderOf(recvTy.value, recvTy.sign)
+            materializeExpr(locArg, target)
+            recvTy = target
+        }
+    } else {
+        recvTy = expected
+        if (recvTy is SemaType.PseudoInt) recvTy = ladderOf(recvTy.value, recvTy.sign)
+        if (recvTy == null || recvTy == SemaType.Error || recvTy is SemaType.Var) {
+            diagnostics.error(
+                Category.Type, expr.span,
+                "${cdecl.name}.$fname 是构造形态(返回 Self),限定式调用需要期望类型定位实现",
+            )
+            expr.args.forEach { expr(it) }
+            return SemaType.Error
+        }
     }
     val impl = impls[identity]?.get(recvTy)
     if (impl == null) {
@@ -245,7 +278,7 @@ internal fun Check.qualifiedContractCall(
             Category.Type, expr.span,
             "${TypeDisplay.type(recvTy)} 未实现 $identity(限定式调用需要既有实现)",
         )
-        expr.args.drop(1).forEach { expr(it) }
+        expr.args.forEach { expr(it) }
         return SemaType.Error
     }
     // 重写 callee 为限定名(FieldExpr 的接收者是契约名,不是值;CoreToLow 的

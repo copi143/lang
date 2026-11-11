@@ -33,6 +33,8 @@ data class FunDecl(
     /** Check 解析的签名(去糖时注入 Core;mark 参数已滤)。 */
     var semaReturnType: SemaType? = null,
     var semaParams: List<SemaType>? = null,
+    /** 契约实现的归属类型(Check 按身份的 Self 定位推导;Desugar 修饰名共用)。 */
+    var implOwnerType: SemaType? = null,
 ) : SharedDecl
 
 /** 契约声明:身份集合的命名视图(§15)。依赖双向写法::>(本契约是超集)/ <:(本契约是子集)。 */
