@@ -32,7 +32,7 @@ useDecl: USE STRING;
 markDecl: MARK NAME;
 
 defDecl
-    : DEF NAME genericParams? paramList (ARROW type)? block
+    : DEF NAME genericParams? paramList (ARROW type)? fnBody
     ;
 
 // 顶层 val 是编译期常量(与函数内 val 的运行时绑定不同;顶层 var/mut 不支持)。
@@ -49,8 +49,8 @@ contractSig: NAME paramList (ARROW type)?;
 // 限定名:实现位(fun A.foo)与依赖位的路径;更长路径预留给命名空间。
 qualifiedName: NAME (DOT NAME)*;
 
-funDecl: annotation* FUN qualifiedName genericParams? paramList? (ARROW type)? block;
-actDecl: annotation* ACT NAME genericParams? paramList? (ARROW type)? block;
+funDecl: annotation* FUN qualifiedName genericParams? paramList? (ARROW type)? fnBody;
+actDecl: annotation* ACT NAME genericParams? paramList? (ARROW type)? fnBody;
 
 genericParams: LBRACK NAME (COMMA NAME)* RBRACK;
 
@@ -106,6 +106,9 @@ arraySize: NUM | NAME;
 // SEMI 只作语句分隔符;是否"有效"(后面还有语句)由 LayoutCheck 裁决并点名,
 // 文法放开是为了让错误恢复与报错定位不受损。
 block: LBRACE (stmt | SEMI | nl)* RBRACE;
+
+// 函数体:块,或 = expr(表达式体,严格展开为 { return expr }——AstBuilder 合成,下游零改动)。
+fnBody: block | ASSIGN expr;
 
 stmt
     : bindStmt

@@ -48,7 +48,7 @@ class AstBuilder {
             ctx.funDecl().genericParams(),
             ctx.funDecl().paramList(),
             ctx.funDecl().type(),
-            ctx.funDecl().block(),
+            ctx.funDecl().fnBody(),
             annotations(ctx.funDecl().annotation()),
         )
 
@@ -61,7 +61,7 @@ class AstBuilder {
             ctx.actDecl().genericParams(),
             ctx.actDecl().paramList(),
             ctx.actDecl().type(),
-            ctx.actDecl().block(),
+            ctx.actDecl().fnBody(),
             annotations(ctx.actDecl().annotation()),
         )
 
@@ -80,7 +80,7 @@ class AstBuilder {
         ctx.genericParams(),
         ctx.paramList(),
         ctx.type(),
-        ctx.block(),
+        ctx.fnBody(),
         emptyList(),
     )
 
@@ -94,7 +94,7 @@ class AstBuilder {
         generics: LumosParser.GenericParamsContext?,
         params: LumosParser.ParamListContext?,
         ret: LumosParser.TypeContext?,
-        body: LumosParser.BlockContext,
+        body: LumosParser.FnBodyContext,
         annotations: List<Modifier> = emptyList(),
     ): Decl {
         if (generics != null && color == Color.Def) {
@@ -105,7 +105,7 @@ class AstBuilder {
             name = name,
             params = params?.param()?.map { param(it) } ?: emptyList(),
             returnType = ret?.let { type(it) },
-            body = block(body),
+            body = fnBody(body),
             span = span(nameTok),
             annotations = annotations,
             genericParams = generics?.NAME()?.map { it.text } ?: emptyList(),
@@ -200,6 +200,11 @@ class AstBuilder {
     }
 
     private fun block(ctx: LumosParser.BlockContext): Block = Block(ctx.stmt().map { stmt(it) }, span(ctx))
+
+    /** 函数体:块原样;`= expr` 严格展开为 { return expr }(糖在此消化,下游零改动)。 */
+    private fun fnBody(ctx: LumosParser.FnBodyContext): Block =
+        if (ctx.block() != null) block(ctx.block())
+        else Block(listOf(ReturnStmt(expr(ctx.expr()), span(ctx))), span(ctx))
 
     private fun stmt(ctx: LumosParser.StmtContext): Stmt = when {
         ctx.bindStmt() != null -> bind(ctx.bindStmt())
