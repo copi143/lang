@@ -14,7 +14,13 @@ import lumos.ast.standard.IntLit
 import lumos.sema.isObjType
 
 internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (expr) {
-    is CoreIntLit -> LV(LowConstInt(expr.value, ctx.requireInt(expr.type)), false)
+    // ≤64 位:Long 位模式(负值补码/≥2^63 正值经包装,发射零扩展即正确模式);
+    // 更宽:LowConstWide(发射层按小端 limb 拼装)。
+    is CoreIntLit -> LV(
+        if (expr.value.bitLength() <= 64) LowConstInt(expr.value.toLong(), ctx.requireInt(expr.type))
+        else LowConstWide(expr.value, ctx.requireInt(expr.type)),
+        false,
+    )
     is CoreFloatLit -> LV(LowConstFloat(expr.value, ctx.requireFloat(expr.type)), false)
     is CoreBoolLit -> LV(LowConstInt(if (expr.value) 1L else 0L, LowI1), false)
     is CoreCharLit -> LV(LowConstInt(expr.value.toLong(), ctx.requireInt(expr.type)), false)
@@ -265,7 +271,11 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
         val v = symbol.value
         if (v is IntLit) {
             val t = ctx.lowTypeOf(symbol.type) as? LowType.Int ?: LowI32
-            return LV(LowConstInt(v.value, t), false)
+            return LV(
+                if (v.value.bitLength() <= 64) LowConstInt(v.value.toLong(), t)
+                else LowConstWide(v.value, t),
+                false,
+            )
         }
         error("CoreToLow: def 常量 ${expr.name} 的值暂只支持整型字面量")
     }

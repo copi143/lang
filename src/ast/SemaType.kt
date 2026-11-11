@@ -1,6 +1,8 @@
 // 语义类型(SemaType 族):Check 之后的类型表示,Core 与后端只消费这一层。
 package lumos.ast
 
+import java.math.BigInteger
+
 sealed interface SemaType {
     /**
      * N 位二进制数据 + 运算能力集（源码书写 i32/u8/f64… 在 resolveType 处映射为 Bits，
@@ -30,10 +32,8 @@ sealed interface SemaType {
      * i32→i64,无符号走 u32→u64)。仅存在于 Check 层,Core/Low 永远见不到。
      */
     data class PseudoInt(
-        val value: Long,
+        val value: BigInteger,
         val sign: PseudoSign = PseudoSign.Undecided,
-        /** 字面量经 ULong 兜底解析(真值 ∈ [2^63, 2^64));折叠结果恒 false。 */
-        val wide: Boolean = false,
     ) : SemaType {
         val unsigned: Boolean get() = sign == PseudoSign.Unsigned
 

@@ -1,18 +1,20 @@
 // 匹配模式(Pattern 族):match 臂的左值形态;Check 校验并绑定变量。
 package lumos.ast
 
+import java.math.BigInteger
+
 import lumos.diag.Span
 
 sealed interface Pattern : SharedNode {
     /** 词法/域不合法的模式字面量(AstBuilder 降级产出;Check 报诊断)。 */
     data class Invalid(val reason: String, override val span: Span) : Pattern
     data class Wildcard(override val span: Span) : Pattern
-    data class Int(val value: Long, override val span: Span) : Pattern
+    data class Int(val value: BigInteger, override val span: Span) : Pattern
     data class Bool(val value: Boolean, override val span: Span) : Pattern
     data class Char(val value: kotlin.Int, override val span: Span) : Pattern
 
     /** 范围模式 lo..hi:上界开区间,与 for 的 start..end 语义一致。 */
-    data class Range(val lo: Long, val hi: Long, override val span: Span) : Pattern
+    data class Range(val lo: BigInteger, val hi: BigInteger, override val span: Span) : Pattern
 
     /** or 模式:任一分支命中即中;分支不得绑定(Check 强制)。 */
     data class Or(val alternatives: List<Pattern>, override val span: Span) : Pattern

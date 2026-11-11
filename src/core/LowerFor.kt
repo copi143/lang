@@ -1,5 +1,7 @@
 package lumos.core
 
+import java.math.BigInteger
+
 import lumos.ast.*
 import lumos.ast.core.*
 import lumos.diag.Span
@@ -41,7 +43,7 @@ class LowerFor(program: CoreProgram) : CoreRewrite(program) {
             val cond = CoreBinaryExpr(BinOp.Lt, name(i, i32), name(hi, i32), SemaType.Bool, span)
             val inc = CoreAssignStmt(
                 nameLValue(i, i32, span),
-                CoreBinaryExpr(BinOp.Add, name(i, i32), CoreIntLit(1, "i32", i32, span), i32, span),
+                CoreBinaryExpr(BinOp.Add, name(i, i32), CoreIntLit(BigInteger.ONE, "i32", i32, span), i32, span),
                 span,
             )
             // 步进放进 step：`continue` 跳到 step 后仍会递增，语义正确。
@@ -63,13 +65,13 @@ class LowerFor(program: CoreProgram) : CoreRewrite(program) {
         val bindXs = CoreBindStmt(BindKind.Val, xs, stmt.start, span)
         val bindN =
             CoreBindStmt(BindKind.Val, n, lenCall(name(xs, xsType, BindKind.Val, span), xsType, span), span)
-        val bindIdx = CoreBindStmt(BindKind.Var, idx, CoreIntLit(0, "i32", i32, span), span)
+        val bindIdx = CoreBindStmt(BindKind.Var, idx, CoreIntLit(BigInteger.ZERO, "i32", i32, span), span)
         val bindElemVar = CoreBindStmt(BindKind.Var, stmt.name, CoreZeroExpr(elemTy, span), span)
         val elem = CoreIndexExpr(name(xs, xsType, BindKind.Val, span), name(idx, i32), elemTy, span)
         val bindElem = CoreAssignStmt(nameLValue(stmt.name, elemTy, span), elem, span)
         val inc = CoreAssignStmt(
             nameLValue(idx, i32, span),
-            CoreBinaryExpr(BinOp.Add, name(idx, i32), CoreIntLit(1, "i32", i32, span), i32, span),
+            CoreBinaryExpr(BinOp.Add, name(idx, i32), CoreIntLit(BigInteger.ONE, "i32", i32, span), i32, span),
             span,
         )
         val body = CoreBlock(listOf(bindElem) + rewriteBlock(stmt.body).stmts, span)

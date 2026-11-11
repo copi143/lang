@@ -66,7 +66,10 @@ internal fun CoreToLow.FunctionLowering.tableCellValue(
     }
     if (field == "name") return internString(row.name)
     return when (val v = row.values[colIndex]) {
-        is IntLit -> LowConstInt(v.value, ctx.lowTypeOf(sema) as? LowType.Int ?: LowI32)
+        is IntLit -> {
+            val t = ctx.lowTypeOf(sema) as? LowType.Int ?: LowI32
+            if (v.value.bitLength() <= 64) LowConstInt(v.value.toLong(), t) else LowConstWide(v.value, t)
+        }
         is BoolLit -> LowConstInt(if (v.value) 1L else 0L, if (sema == SemaType.Bool) LowI1 else LowI32)
         is CharLit -> LowConstInt(v.value.toLong(), LowI32)
         is FloatLit -> LowConstFloat(v.value, ctx.lowTypeOf(sema) as? LowType.Float ?: LowF64)

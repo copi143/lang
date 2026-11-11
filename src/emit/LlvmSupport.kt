@@ -278,6 +278,19 @@ class LlvmModule(moduleName: String) : AutoCloseable {
         LLVMCore.LLVMBuildInsertValue(builder, aggregate, value, index, name)
 
     fun constInt(type: Long, value: Long): Long = LLVMCore.LLVMConstInt(type, value, false)
+
+    /** 任意位宽整数常量:值须已是 [0, 2^w) 无符号位模式;小端 64 位 limb 经 ArbitraryPrecision 构造。 */
+    fun constIntBig(type: Long, pattern: java.math.BigInteger): Long =
+        org.lwjgl.system.MemoryStack.stackPush().use { st ->
+            val ba = pattern.toByteArray() // 大端
+            val n = (ba.size + 7) / 8
+            val words = st.callocLong(n)
+            for (i in 0 until n * 8) {
+                val b = if (i < ba.size) ba[ba.size - 1 - i].toLong() and 0xFF else 0L
+                words.put(i / 8, words.get(i / 8) or (b shl ((i % 8) * 8)))
+            }
+            LLVMCore.LLVMConstIntOfArbitraryPrecision(type, words)
+        }
     fun constReal(value: Double): Long = LLVMCore.LLVMConstReal(f64, value)
     fun constReal(type: Long, value: Double): Long = LLVMCore.LLVMConstReal(type, value)
     fun constNull(type: Long): Long = LLVMCore.LLVMConstNull(type)

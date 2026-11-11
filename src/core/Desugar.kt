@@ -1,5 +1,7 @@
 package lumos.core
 
+import java.math.BigInteger
+
 import lumos.ast.BinOp
 import lumos.ast.Color
 import lumos.ast.standard.CastOp
@@ -221,7 +223,7 @@ class Desugar(
             CoreBinaryExpr(
                 BinOp.BitXor,
                 inner,
-                CoreIntLit(-1, null, inner.type, expr.span),
+                CoreIntLit(BigInteger.ONE.negate(), null, inner.type, expr.span),
                 inner.type,
                 expr.span,
             )

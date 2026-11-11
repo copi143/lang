@@ -210,7 +210,7 @@ class Monomorphize(private val program: CoreProgram) {
             is CoreIntLit -> {
                 val t = subst(e.type)
                 if (t is SemaType.Bits && t.arith != lumos.ast.NumArith.Float) {
-                    if (!lumos.sema.fitsLongInBits(e.value, t)) throw CompileError(
+                    if (!lumos.sema.fitsBigIntInBits(e.value, t)) throw CompileError(
                         listOf(
                             lumos.diag.Diagnostic(
                                 e.span,

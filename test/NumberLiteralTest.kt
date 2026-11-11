@@ -14,20 +14,22 @@ class NumberLiteralTest : LumosTest() {
 
     @Test
     fun intWithoutSuffix() {
-        assertEquals(NumLit.Int(123L, null), NumberLiterals.parse("123"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(123L), null), NumberLiterals.parse("123"))
     }
 
     @Test
     fun intWithSuffix() {
-        assertEquals(NumLit.Int(42L, "i64"), NumberLiterals.parse("42'i64"))
-        assertEquals(NumLit.Int(1L, "u8"), NumberLiterals.parse("1'u8"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(42L), "i64"), NumberLiterals.parse("42'i64"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(1L), "u8"), NumberLiterals.parse("1'u8"))
     }
 
     @Test
     fun intOverflowReportedInsteadOfException() {
-        // >2^64-1 在解析层点名;2^63(经 ULong 兜底解析)带有限后缀在 Check 点名。
-        val n = NumberLiterals.parse("99999999999999999999")
-        assertTrue(n is NumLit.Bad && n.reason.contains("超出 2^64-1"))
+        // 契约翻转:解析层任意精度(>2^64-1 合法);带限后缀超域在 Check 点名。
+        assertEquals(
+            NumLit.Int(java.math.BigInteger("99999999999999999999"), null),
+            NumberLiterals.parse("99999999999999999999"),
+        )
         assertDiagnostic(
             "act main -> i32 { val x = 9223372036854775808'i64 ; return 0 }",
             "超出 i64 值域",
@@ -73,9 +75,9 @@ class NumberLiteralTest : LumosTest() {
 
     @Test
     fun digitSeparatorsGroupDigits() {
-        assertEquals(NumLit.Int(1000000L, null), NumberLiterals.parse("1_000_000"))
-        assertEquals(NumLit.Int(170L, null), NumberLiterals.parse("b'1010_1010"))
-        assertEquals(NumLit.Int(233832242L, null), NumberLiterals.parse("h'deff_f32"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(1000000L), null), NumberLiterals.parse("1_000_000"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(170L), null), NumberLiterals.parse("b'1010_1010"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(233832242L), null), NumberLiterals.parse("h'deff_f32"))
         assertEquals(NumLit.Flt(1000.5, "f64"), NumberLiterals.parse("1_000.5'f64"))
     }
 
@@ -96,11 +98,12 @@ class NumberLiteralTest : LumosTest() {
 
     @Test
     fun intOverflowIsDiagnostic() {
+        // 1e20 装不进 i64:有限后缀按目标域点名(类型错误,不再是解析层的量级拒绝)。
         val d = assertDiagnostic(
             "act main -> i32 { val x = 99999999999999999999'i64; return 0 }",
-            "超出 2^64-1",
+            "超出 i64 值域",
         )
-        assertEquals(Category.Unimplemented, d.category)
+        assertEquals(Category.Type, d.category)
     }
 
     @Test
@@ -176,29 +179,29 @@ class NumberLiteralTest : LumosTest() {
                 "act main -> i32 { val x = match 1 { 99999999999999999999 => 1 _ => 0 }; return x }",
             )
         }
-        assertTrue(e.message.orEmpty().contains("超出 2^64-1"))
+        assertTrue(e.message.orEmpty().contains("模式字面量 99999999999999999999 超出 i32 值域"))
     }
 
     // ----- 进制字面量:b'1010 / o'644 / h'e03 -----
 
     @Test
     fun radixLiteralValues() {
-        assertEquals(NumLit.Int(10L, null), NumberLiterals.parse("b'1010"))
-        assertEquals(NumLit.Int(420L, null), NumberLiterals.parse("o'644"))
-        assertEquals(NumLit.Int(3587L, null), NumberLiterals.parse("h'e03"))
-        assertEquals(NumLit.Int(255L, null), NumberLiterals.parse("h'FF"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(10L), null), NumberLiterals.parse("b'1010"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(420L), null), NumberLiterals.parse("o'644"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(3587L), null), NumberLiterals.parse("h'e03"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(255L), null), NumberLiterals.parse("h'FF"))
     }
 
     @Test
     fun radixLiteralWithSuffix() {
-        assertEquals(NumLit.Int(255L, "i64"), NumberLiterals.parse("h'FF'i64"))
-        assertEquals(NumLit.Int(5L, "u8"), NumberLiterals.parse("b'101'u8"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(255L), "i64"), NumberLiterals.parse("h'FF'i64"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(5L), "u8"), NumberLiterals.parse("b'101'u8"))
     }
 
     @Test
     fun radixSeparatorIsNotSuffix() {
         // 用户示例:h'def_f32(分隔符,0xDEFF32)与 h'def'f32(后缀,3567.0)是两个不同的值。
-        assertEquals(NumLit.Int(14614322L, null), NumberLiterals.parse("h'def_f32"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(14614322L), null), NumberLiterals.parse("h'def_f32"))
         assertEquals(NumLit.Flt(3567.0, "f32"), NumberLiterals.parse("h'def'f32"))
     }
 
@@ -211,8 +214,13 @@ class NumberLiteralTest : LumosTest() {
 
     @Test
     fun radixLiteralOverflow() {
-        val n = NumberLiterals.parse("b'" + "1".repeat(65)) // 65 位装不进 i64
-        assertTrue(n is NumLit.Bad && n.reason.contains("超出 2^64-1"))
+        // 契约翻转:65 位二进制合法(任意精度);防线只剩 65536 位上限。
+        assertEquals(
+            java.math.BigInteger.ONE.shiftLeft(65) - java.math.BigInteger.ONE,
+            (NumberLiterals.parse("b'" + "1".repeat(65)) as NumLit.Int).value,
+        )
+        val huge = NumberLiterals.parse("1" + "0".repeat(20000)) // >65536 位
+        assertTrue(huge is NumLit.Bad && huge.reason.contains("65536"))
     }
 
     @Test

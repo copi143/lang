@@ -1,5 +1,7 @@
 package lumos.ast.core
 
+import java.math.BigInteger
+
 import lumos.ast.*
 import lumos.diag.Span
 
@@ -172,7 +174,7 @@ sealed class CoreExpr : CoreNode {
 }
 
 data class CoreIntLit(
-    val value: Long,
+    val value: BigInteger,
     val tag: String?,
     override val type: SemaType,
     override val span: Span,

@@ -10,7 +10,7 @@ data class LowConstInt(val value: Long, val type: LowType.Int) : LowValue
 data class LowConstFloat(val value: Double, val type: LowType.Float) : LowValue
 
 /** width > 64 的常量预留；bits 低位在前。 */
-data class LowConstWide(val bits: List<Int>, val type: LowType.Int) : LowValue
+data class LowConstWide(val value: java.math.BigInteger, val type: LowType.Int) : LowValue
 
 data class LowConstNull(val type: LowType) : LowValue
 

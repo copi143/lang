@@ -1,5 +1,7 @@
 package lumos.core
 
+import java.math.BigInteger
+
 import lumos.ast.BindKind
 import lumos.ast.BinOp
 import lumos.ast.LocalSymbol
@@ -44,6 +46,9 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
         CoreNameLValue(name, LocalSymbol(name, type, BindKind.Var), span)
 
     protected fun intLit(value: Long, span: Span): CoreIntLit =
+        intLit(BigInteger.valueOf(value), span)
+
+    protected fun intLit(value: BigInteger, span: Span): CoreIntLit =
         CoreIntLit(value, "i32", SemaType.I32, span)
 
     /**

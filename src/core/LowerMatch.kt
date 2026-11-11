@@ -1,5 +1,7 @@
 package lumos.core
 
+import java.math.BigInteger
+
 import lumos.ast.*
 import lumos.ast.core.*
 import lumos.sema.isObjType
@@ -38,6 +40,9 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
     private fun tagEq(tagName: String, tag: Long, span: Span): CoreBinaryExpr =
         CoreBinaryExpr(BinOp.Eq, name(tagName, SemaType.I32), intLit(tag, span), SemaType.Bool, span)
 
+    private fun tagEq(tagName: String, tag: BigInteger, span: Span): CoreBinaryExpr =
+        CoreBinaryExpr(BinOp.Eq, name(tagName, SemaType.I32), intLit(tag, span), SemaType.Bool, span)
+
     private fun patternUsesTag(pattern: Pattern): Boolean = when (pattern) {
         is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
         is Pattern.Wildcard -> false
@@ -49,7 +54,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
     private fun patternCond(pattern: Pattern, tagName: String?): CoreExpr = when (pattern) {
         is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
         is Pattern.Wildcard -> CoreBoolLit(true, SemaType.Bool, pattern.span)
-        is Pattern.Int -> tagEq(tagName!!, pattern.value, pattern.span)
+        is Pattern.Int -> tagEq(tagName!!, pattern.value, pattern.span)  // BigInteger 重载
         // bool/char 的 tag 由 lowerTag 统一为 i32 视图(bool 加宽 0/1,char 即码点)。
         is Pattern.Bool -> tagEq(tagName!!, if (pattern.value) 1 else 0, pattern.span)
         is Pattern.Char -> tagEq(tagName!!, pattern.value.toLong(), pattern.span)

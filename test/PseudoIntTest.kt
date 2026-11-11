@@ -303,11 +303,12 @@ class PseudoIntTest : LumosTest() {
     }
 
     @Test
-    fun foldOverflowIsNamedNotWrapped() {
-        // 回归:Long 域折叠曾静默回绕(9999999999² 错误地物化为回绕值)。
-        assertDiagnostic(
-            "act main -> i32 { val x = 9999999999 * 9999999999 ; return 0 }",
-            "编译期整数折叠乘溢出 i64 表示范围",
+    fun foldIsUnboundedNeverOverflow() {
+        // 契约翻转:折叠 BigInteger 无界(曾经的"溢出 i64 点名"不再存在);
+        // 梯子按值翻倍物化,9999999999²(≈1e20 > i63)落 i128。
+        runs(
+            "act main -> i32 { val x = 9999999999 * 9999999999 ; print(x) ; return 0 }",
+            "99999999980000000001\n",
         )
         runs("act main -> i32 { val x = 100000 * 100000 ; print(x) ; return 0 }", "10000000000\n")
     }

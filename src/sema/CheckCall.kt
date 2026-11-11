@@ -142,7 +142,7 @@ internal fun Check.printCall(expr: CallExpr, args: List<StandardExpr>): SemaType
         val t0 = expr(args[0])
         // 整型伪值按值域梯子凝固后再进打印通道。
         val t = if (t0 is SemaType.PseudoInt) {
-            val target = ladderOf(t0.value, t0.sign, t0.wide)
+            val target = ladderOf(t0.value, t0.sign)
             materializeExpr(args[0], target)
             target
         } else t0
@@ -179,7 +179,7 @@ internal fun Check.absMinMaxCall(name: String, expr: CallExpr, args: List<Standa
         var t = expr(e, expected = (expected as? SemaType.Bits))
         // 伪值按梯子凝固(无期望时同型检查需要具体宽度)。
         if (t is SemaType.PseudoInt) {
-            val target = ladderOf(t.value, t.sign, t.wide)
+            val target = ladderOf(t.value, t.sign)
             materializeExpr(e, target)
             t = target
         }

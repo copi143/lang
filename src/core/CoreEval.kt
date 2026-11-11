@@ -1,5 +1,7 @@
 package lumos.core
 
+import java.math.BigInteger
+
 import lumos.ast.BinOp
 import lumos.ast.Color
 import lumos.ast.ConstSymbol
@@ -130,7 +132,7 @@ class CoreEval(private val program: CoreProgram) {
             Abort(EvalFailure(span, message)).also { if (!silent) failures += it.failure }
 
         private sealed class CVal {
-            data class I(val v: Long, val bits: SemaType.Bits) : CVal()
+            data class I(val v: BigInteger, val bits: SemaType.Bits) : CVal()
             data class F(val v: Double) : CVal()
             data class B(val v: Boolean) : CVal()
             data class C(val v: Int) : CVal()
@@ -250,12 +252,12 @@ class CoreEval(private val program: CoreProgram) {
             is CoreFloatLit -> CVal.F(e.value)
             is CoreBoolLit -> CVal.B(e.value)
             is CoreCharLit -> CVal.C(e.value)
-            is CoreZeroExpr -> CVal.I(0, bitsOf(e.type, e.span))
+            is CoreZeroExpr -> CVal.I(BigInteger.ZERO, bitsOf(e.type, e.span))
 
             is CoreNameExpr -> evalName(e)
 
             is CoreUnaryMinus -> when (val v = evalExpr(e.inner)) {
-                is CVal.I -> CVal.I(wrap(-v.v, v.bits, e.span), v.bits)
+                is CVal.I -> CVal.I(wrap(v.v.negate(), v.bits, e.span), v.bits)
                 is CVal.F -> CVal.F(-v.v)
                 else -> throw abort(e.span, "def 求值：取负的操作数不是数值")
             }
@@ -424,9 +426,9 @@ class CoreEval(private val program: CoreProgram) {
             if (callee.symbol !is lumos.ast.BuiltinSymbol) return null
             return when (callee.name) {
                 "len" -> when (val recv = evalExpr(e.args.single())) {
-                    is CVal.A -> CVal.I(recv.elems.size.toLong(), SemaType.I32 as SemaType.Bits)
+                    is CVal.A -> CVal.I(BigInteger.valueOf(recv.elems.size.toLong()), SemaType.I32 as SemaType.Bits)
                     // 码点数(与运行时 rt_str_len 一致,不是 UTF-16 单位数)。
-                    is CVal.S -> CVal.I(recv.v.codePointCount(0, recv.v.length).toLong(), SemaType.I32 as SemaType.Bits)
+                    is CVal.S -> CVal.I(BigInteger.valueOf(recv.v.codePointCount(0, recv.v.length).toLong()), SemaType.I32 as SemaType.Bits)
                     else -> throw abort(e.span, "def 求值：len 的实参不是数组或字符串")
                 }
 
@@ -437,16 +439,14 @@ class CoreEval(private val program: CoreProgram) {
         private fun bitsOf(type: SemaType, span: Span): SemaType.Bits =
             type as? SemaType.Bits ?: throw abort(span, "def 求值期望整数类型，实际 $type")
 
-        /** 按宽度回绕：无符号截断高位，有符号截断后符号扩展（与运行时回绕一致）。 */
-        private fun wrap(v: Long, bits: SemaType.Bits, span: Span): Long = when (bits.width) {
-            64 -> v
-            else -> {
-                if (bits.width > 64) throw abort(span, "def 求值第一版只支持不超过 64 位的整数宽度")
-                if (bits.arith == NumArith.Unsigned) v and ((1L shl bits.width) - 1)
-                else {
-                    val sh = 64 - bits.width
-                    (v shl sh) shr sh
-                }
+        /** 按宽度回绕到类型域:无符号 → [0, 2^w);有符号 → [-2^(w-1), 2^(w-1))(与运行时回绕一致)。 */
+        private fun wrap(v: BigInteger, bits: SemaType.Bits, span: Span): BigInteger {
+            val m = BigInteger.ONE.shiftLeft(bits.width)
+            return if (bits.arith == NumArith.Unsigned) {
+                v.mod(m)
+            } else {
+                val half = BigInteger.ONE.shiftLeft(bits.width - 1)
+                v.add(half).mod(m).subtract(half)
             }
         }
 
@@ -488,12 +488,10 @@ class CoreEval(private val program: CoreProgram) {
                 BinOp.Add -> a.v + b.v
                 BinOp.Sub -> a.v - b.v
                 BinOp.Mul -> a.v * b.v
+                // 无符值恒以非负真值承载,除法/取模天然按无符号;有符号按截断商。
                 BinOp.Div -> {
-                    if (b.v == 0L) throw abort(e.span, "def 求值：编译期除零")
-                    val q = if (a.bits.arith == NumArith.Unsigned) {
-                        java.lang.Long.divideUnsigned(a.v, b.v)
-                    } else a.v / b.v
-                    q
+                    if (b.v.signum() == 0) throw abort(e.span, "def 求值：编译期除零")
+                    a.v / b.v
                 }
 
                 else -> throw abort(e.span, "def 求值：不支持的算术")
@@ -508,9 +506,9 @@ class CoreEval(private val program: CoreProgram) {
             return CVal.I(
                 wrap(
                     when (e.op) {
-                        BinOp.BitAnd -> a.v and b.v
-                        BinOp.BitOr -> a.v or b.v
-                        else -> a.v xor b.v
+                        BinOp.BitAnd -> a.v.and(b.v)
+                        BinOp.BitOr -> a.v.or(b.v)
+                        else -> a.v.xor(b.v)
                     },
                     a.bits,
                     e.span,
@@ -523,12 +521,11 @@ class CoreEval(private val program: CoreProgram) {
             val a = l as? CVal.I ?: throw abort(e.span, "def 求值：移位左操作数不是整数")
             val b = r as? CVal.I ?: throw abort(e.span, "def 求值：移位量不是整数")
             val n = b.v
-            if (n < 0 || n >= a.bits.width) throw abort(e.span, "def 求值：移位量 $n 越界（0..${a.bits.width - 1}）")
-            val raw = if (e.op == BinOp.Shl) {
-                a.v shl n.toInt()
-            } else {
-                if (a.bits.arith == NumArith.Unsigned) a.v ushr n.toInt() else a.v shr n.toInt()
+            if (n.signum() < 0 || n >= BigInteger.valueOf(a.bits.width.toLong())) {
+                throw abort(e.span, "def 求值：移位量 $n 越界（0..${a.bits.width - 1}）")
             }
+            // 非负值的 shiftRight 即逻辑右移;负值(有符号域)即算术右移。
+            val raw = if (e.op == BinOp.Shl) a.v.shiftLeft(n.toInt()) else a.v.shiftRight(n.toInt())
             return CVal.I(wrap(raw, a.bits, e.span), a.bits)
         }
 
@@ -536,11 +533,8 @@ class CoreEval(private val program: CoreProgram) {
             val c: Int = when {
                 l is CVal.I && r is CVal.I -> {
                     if (l.bits != r.bits) throw abort(e.span, "def 求值：比较两边宽度不一致")
-                    // 无符值以 Long 位模式承载,回绕后的高位是数值位:
-                    // 必须按无符号序比较(与运行时 Ult/Ugt 一致),否则 5_u64-10_u64
-                    // 这类回绕值在编译期与运行时给出相反结果。
-                    if (l.bits.arith == NumArith.Unsigned) java.lang.Long.compareUnsigned(l.v, r.v)
-                    else l.v.compareTo(r.v)
+                    // 值域回绕保证:无符恒非负、有符带符号——自然序即类型序。
+                    l.v.compareTo(r.v)
                 }
 
                 l is CVal.F && r is CVal.F -> l.v.compareTo(r.v)
@@ -560,19 +554,16 @@ class CoreEval(private val program: CoreProgram) {
         private fun cast(e: CoreCastExpr, v: CVal): CVal {
             val to = e.type
             return when {
-                v is CVal.I && to is SemaType.Bits && to.arith != NumArith.Float -> {
-                    if (to.width > 64) throw abort(e.span, "def 求值第一版只支持不超过 64 位的整数宽度")
-                    CVal.I(wrap(v.v, to, e.span), to)
-                }
+                v is CVal.I && to is SemaType.Bits && to.arith != NumArith.Float -> CVal.I(wrap(v.v, to, e.span), to)
 
                 v is CVal.I && to is SemaType.Bits -> CVal.F(v.v.toDouble())
                 v is CVal.F && to is SemaType.Bits && to.arith == NumArith.Float -> CVal.F(v.v)
                 v is CVal.F && to is SemaType.Bits -> {
                     val d = v.v
-                    if (d > Long.MAX_VALUE.toDouble() || d < Long.MIN_VALUE.toDouble()) {
-                        throw abort(e.span, "def 求值：浮点转整数越界")
-                    }
-                    CVal.I(wrap(d.toLong(), to, e.span), to)
+                    if (d.isInfinite()) throw abort(e.span, "def 求值：浮点转整数越界")
+                    // NaN 截断为 0(沿用旧 Long 通道);其余 BigDecimal 精确截断后回绕。
+                    val bi = if (d.isNaN()) BigInteger.ZERO else java.math.BigDecimal(d).toBigInteger()
+                    CVal.I(wrap(bi, to, e.span), to)
                 }
 
                 else -> throw abort(e.span, "def 求值：不支持的转换（$v -> $to）")

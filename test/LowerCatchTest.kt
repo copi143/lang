@@ -32,7 +32,7 @@ class LowerCatchTest {
         assertEquals(BinOp.Eq, cond.op)
         assertIs<CoreTagExpr>(cond.left)
         val errTag = assertIs<CoreIntLit>(cond.right)
-        assertEquals(0L, errTag.value)
+        assertEquals(java.math.BigInteger.ZERO, errTag.value)
         assertEquals(SemaType.I32, cond.left.type)
     }
 

@@ -241,7 +241,12 @@ class LowToLlvm(private val module: LowModule) {
             is LowConstNull -> m.constNull(lowType(v.type))
             is LowConstString -> error("LowToLlvm: 字符串常量只出现在全局初始化")
             is LowGlobalRef -> globalValues[v.name] ?: error("LowToLlvm: 未知全局 ${v.name}")
-            is LowConstWide -> error("LowToLlvm: 宽整数常量未实现")
+            is LowConstWide -> {
+                // 负值先化为 2^w 无符号位模式,再按小端 64 位 limb 拼装常量。
+                val w = v.type.width
+                val pattern = if (v.value.signum() < 0) v.value.add(java.math.BigInteger.ONE.shiftLeft(w)) else v.value
+                m.constIntBig(lowType(v.type), pattern)
+            }
             LowUnitValue -> m.constInt(m.i32, 0)
             is LowFuncRef -> llvmFns[v.name]?.first ?: rtFunction(v.name, v.type).first
         }
