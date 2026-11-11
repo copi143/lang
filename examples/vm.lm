@@ -1,4 +1,4 @@
-use "list.lm"
+use list = "list.lm"
 
 variant VmErr {
     Empty,
@@ -7,7 +7,7 @@ variant VmErr {
     NoHalt,
 }
 
-fun pop(var xs: ListI32) -> i32 or VmErr {
+fun pop(var xs: list.ListI32) -> i32 or VmErr {
     if xs.len == 0 {
         fail Empty
     }
@@ -29,7 +29,7 @@ fun apply(x: i32, y: i32, op: i32) -> i32 or VmErr {
 }
 
 fun run(code: []i32) -> i32 or VmErr {
-    var st = ListI32 #{ buf: array(8), len: 0 }
+    var st = list.ListI32#{ buf: array(8), len: 0 }
     var ip = 0
     while ip < len(code) {
         val op = code[ip]
@@ -40,12 +40,12 @@ fun run(code: []i32) -> i32 or VmErr {
             if ip >= len(code) {
                 fail BadImm
             }
-            add(st, code[ip])
+            list.add(st, code[ip])
             ip = ip + 1
         } else if op == 2 || op == 3 || op == 4 {
             val y = pop(st) or fail
             val x = pop(st) or fail
-            add(st, apply(x, y, op) or fail)
+            list.add(st, apply(x, y, op) or fail)
         } else {
             fail BadOp
         }

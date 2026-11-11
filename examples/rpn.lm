@@ -1,4 +1,4 @@
-use "list.lm"
+use list = "list.lm"
 
 variant CalcErr {
     Empty,
@@ -7,7 +7,7 @@ variant CalcErr {
     BadExpr,
 }
 
-fun pop(var xs: ListI32) -> i32 or CalcErr {
+fun pop(var xs: list.ListI32) -> i32 or CalcErr {
     if xs.len == 0 {
         fail Empty
     }
@@ -35,7 +35,7 @@ fun apply(x: i32, y: i32, op: char) -> i32 or CalcErr {
 }
 
 fun eval(s: string) -> i32 or CalcErr {
-    var st = ListI32 #{ buf: array(8), len: 0 }
+    var st = list.ListI32#{ buf: array(8), len: 0 }
     var n = 0
     var inNum = false
     for i in 0..len(s) {
@@ -45,7 +45,7 @@ fun eval(s: string) -> i32 or CalcErr {
             inNum = true
         } else {
             if inNum {
-                add(st, n)
+                list.add(st, n)
                 n = 0
                 inNum = false
             }
@@ -53,14 +53,14 @@ fun eval(s: string) -> i32 or CalcErr {
             } else if b == '+ || b == '- || b == '* || b == '/ {
                 val y = pop(st) or fail
                 val x = pop(st) or fail
-                add(st, apply(x, y, b) or fail)
+                list.add(st, apply(x, y, b) or fail)
             } else {
                 fail BadChar
             }
         }
     }
     if inNum {
-        add(st, n)
+        list.add(st, n)
     }
     if st.len != 1 {
         fail BadExpr

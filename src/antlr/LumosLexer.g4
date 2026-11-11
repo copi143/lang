@@ -17,6 +17,7 @@ USE: 'use';
 DEF: 'def';
 FUN: 'fun';
 CONTRACT: 'contract';
+PUB: 'pub';
 ACT: 'act';
 
 VAL: 'val';

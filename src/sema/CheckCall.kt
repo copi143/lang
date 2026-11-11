@@ -61,6 +61,11 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
         }
     }
     if (direct is FieldExpr) {
+        // 模块别名限定式:util.f(x) —— util 是当前文件的导入别名且无值名遮蔽。
+        val recvName = (direct.receiver as? NameExpr)?.name
+        if (recvName != null && lookupQuiet(recvName) == null && fileImport(recvName) != null) {
+            return moduleQualifiedCall(recvName, direct.field, expr, allowImmediate, expected)
+        }
         // 契约限定式调用:A.foo(recv, …) —— A 是契约名且无值名遮蔽(§15.5 身份路径直取)。
         if (contracts.isNotEmpty()) {
             val recvName = direct.receiver as? NameExpr
@@ -142,7 +147,13 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
         if (g != null) return genericCall(g, expr, listOf(direct.receiver) + expr.args, allowImmediate, expected)
         val sym = lookupQuiet(direct.field)
         if (sym is FunSymbol) {
-            return directCall(sym.name, sym, expr, listOf(direct.receiver) + expr.args, allowImmediate)
+            // 重写 callee 为(内部)名:下降层按名索引,短名/内部名分派统一在 Check 消化。
+            expr.callee = NameExpr(sym.name, direct.fieldSpan ?: expr.callee.span).also {
+                it.symbol = sym
+                it.type = sym.type
+            }
+            expr.args = listOf(direct.receiver) + expr.args
+            return directCall(sym.name, sym, expr, expr.args, allowImmediate)
         }
         if (sym is BuiltinSymbol) {
             return builtinCall(sym.name, expr, listOf(direct.receiver) + expr.args, expected)

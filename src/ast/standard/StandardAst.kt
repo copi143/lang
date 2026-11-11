@@ -16,13 +16,19 @@ data class Program(
     val declFiles: MutableMap<Decl, String> = java.util.IdentityHashMap(),
     /** 类型名 -> 符号(Check 登记后填充;LSP 类型名悬停/跳转用)。 */
     val typeSymbols: MutableMap<String, Symbol> = mutableMapOf(),
+    /** 文件根装载产物(文件键 → 模块信息;Check 的文件语境解析用)。多文件为非空。 */
+    val fileModules: Map<String, Any>? = null,
 ) : StandardNode
 
 data class UseDecl(
     val path: String,
     override val span: Span,
+    /** 左别名;null = 省略(文件 stem,- 格式化为 _)。 */
+    val alias: String? = null,
+    /** pub use:导入并转发(目标 pub 面并入本文件导出面)。 */
+    val pub: Boolean = false,
 ) : Decl {
-    override val name: String get() = path
+    override val name: String get() = alias ?: path
 }
 
 data class UnsupportedDecl(
@@ -144,11 +150,13 @@ data class CastExpr(
 ) : StandardExpr()
 
 data class FieldExpr(
-    val receiver: StandardExpr,
-    val field: String,
+    var receiver: StandardExpr,
+    var field: String,
     override val span: Span,
     /** 字段名自身的位置(调用点重写后 callee 的悬停/跳转位;缺省用整段)。 */
     val fieldSpan: Span? = null,
+    /** Check 重写为名字引用(模块常量限定访问);Desugar 按名产出,不走字段。 */
+    var asNameRef: Boolean = false,
 ) : StandardExpr()
 
 data class IndexExpr(val receiver: StandardExpr, val index: StandardExpr, override val span: Span) : StandardExpr()

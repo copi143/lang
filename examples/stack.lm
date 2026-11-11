@@ -1,15 +1,15 @@
-use "list.lm"
+use list = "list.lm"
 
-fun pop(var xs: ListI32) -> i32 {
+fun pop(var xs: list.ListI32) -> i32 {
     xs.len = xs.len - 1
     return xs.buf[xs.len]
 }
 
 act main -> i32 {
-    var st = ListI32 #{ buf: array(4), len: 0 }
-    add(st, 1)
-    add(st, 2)
-    add(st, 3)
+    var st = list.ListI32#{ buf: array(4), len: 0 }
+    list.add(st, 1)
+    list.add(st, 2)
+    list.add(st, 3)
     print(pop(st))
     print(pop(st))
     print(st.len)

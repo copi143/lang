@@ -44,7 +44,38 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is CastExpr -> castExpr(expr)
 
         is BinaryExpr -> binary(expr)
-        is FieldExpr -> fieldType(expr(expr.receiver), expr.field, expr.span) ?: SemaType.Error
+        is FieldExpr -> {
+            // 模块别名成员(表达式位):alias.E 常量访问(pub 面),重写为内部名。
+            val recvName = (expr.receiver as? NameExpr)?.name
+            if (recvName != null && lookupQuiet(recvName) == null && fileImport(recvName) != null) {
+                val target = fileImport(recvName)!!
+                val internal = target.exports[expr.field]
+                if (internal == null) {
+                    diagnostics.error(
+                        Category.Name, expr.span,
+                        "$recvName 未导出名称 ${expr.field}(非 pub 或不存在)",
+                    )
+                    SemaType.Error
+                } else if (ownerFileOf(internal) == currentFileKey) {
+                    diagnostics.error(Category.Name, expr.span, "名称 ${expr.field} 被屏蔽(循环导入)")
+                    SemaType.Error
+                } else {
+                    val sym = constants[internal]
+                    if (sym == null) {
+                        diagnostics.error(Category.Name, expr.span, "$recvName.${expr.field} 不是常量")
+                        SemaType.Error
+                    } else {
+                        // 重写为名字引用:receiver 承载内部名,Desugar 按名产出。
+                        expr.receiver = NameExpr(internal, expr.fieldSpan ?: expr.span).also {
+                            it.symbol = sym
+                            it.type = sym.type
+                        }
+                        expr.asNameRef = true
+                        sym.type
+                    }
+                }
+            } else fieldType(expr(expr.receiver), expr.field, expr.span) ?: SemaType.Error
+        }
         is IndexExpr -> indexExpr(expr)
 
         is CallExpr -> call(expr, allowImmediate, expected)
@@ -609,21 +640,46 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
 }
 
 internal fun Check.newExpr(expr: NewExpr): SemaType {
+    // 文件语境:别名限定(list.Point#{...})拆解到内部名;裸名经短名表。
+    var typeName = expr.typeName
+    if (typeName.contains('.')) {
+        val dot = typeName.indexOf('.')
+        val target = fileImport(typeName.substring(0, dot))
+        val member = typeName.substring(dot + 1)
+        if (target == null) {
+            diagnostics.error(Category.Name, expr.span, "未定义的导入别名 ${typeName.substring(0, dot)}")
+            return SemaType.Error
+        }
+        val internal = target.exports[member]
+        if (internal == null) {
+            diagnostics.error(Category.Name, expr.span, "${typeName.substring(0, dot)} 未导出结构体 $member")
+            return SemaType.Error
+        }
+        typeName = internal
+        expr.typeName = internal
+    } else {
+        val short = currentFileKey?.let { fileModules[it]?.shortNames?.get(typeName) }
+        if (short != null && short in structs) {
+            typeName = short
+            expr.typeName = short
+        }
+    }
     // 泛型构造:Box[i32]#{…} 的实参先实例化,typeName 回填为修饰名。
     if (expr.typeArgs.isNotEmpty()) {
-        val template = genericStructs[expr.typeName]
+        val template = genericStructs[typeName]
         if (template == null) {
-            diagnostics.error(Category.Name, expr.span, "未知泛型结构体 ${expr.typeName}")
+            diagnostics.error(Category.Name, expr.span, "未知泛型结构体 $typeName")
             return SemaType.Error
         }
         val inst = instantiateStructByAst(template, expr.typeArgs, expr.span)
         if (inst !is SemaType.Struct) return SemaType.Error
         expr.typeName = inst.name
         expr.typeArgs = emptyList()
+        typeName = inst.name
     }
-    val st = structs[expr.typeName]
+    val st = structs[typeName]
     if (st == null) {
-        diagnostics.error(Category.Name, expr.span, "未知结构体 ${expr.typeName}")
+        diagnostics.error(Category.Name, expr.span, "未知结构体 $typeName")
         return SemaType.Error
     }
     val provided = expr.fields.map { it.first }.toSet()

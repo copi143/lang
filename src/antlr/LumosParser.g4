@@ -27,30 +27,37 @@ decl
     | contractDecl
     ;
 
-useDecl: USE STRING;
+// use:左别名 = 文件路径(规范形);省略别名 = 文件 stem(- 格式化为 _);
+// pub use = 导入并转发(聚合入口文件的写法)。全局根导入(::)期 3。
+useDecl: PUB? USE useTarget;
+useTarget
+    : NAME ASSIGN STRING
+    | STRING
+    | NAME ASSIGN DCOLON qualifiedName
+    ;
 
-markDecl: MARK NAME;
+markDecl: PUB? MARK NAME;
 
 defDecl
-    : DEF NAME genericParams? paramList (ARROW type)? fnBody
+    : PUB? DEF NAME genericParams? paramList (ARROW type)? fnBody
     ;
 
 // 顶层 val 是编译期常量(与函数内 val 的运行时绑定不同;顶层 var/mut 不支持)。
-constDecl: VAL NAME (COLON type)? ASSIGN expr;
+constDecl: PUB? VAL NAME (COLON type)? ASSIGN expr;
 
 // 声明修饰:`@inline fun foo(...)`。注解名用 NAME 承载,避免成为全局关键字。
 annotation: AT NAME;
 // 契约:身份集合的命名视图;签名以 Self 接收者(第一参数)标记实现位。
 // 依赖双向可写:A :> B(A 为 B 超集)/ A <: B(子集),推理归一为集合包含。
-contractDecl: CONTRACT NAME depClause? LBRACE (contractSig | nl)* RBRACE;
+contractDecl: PUB? CONTRACT NAME depClause? LBRACE (contractSig | nl)* RBRACE;
 depClause: (SUPSET | SUBSET) qualifiedName (COMMA qualifiedName)*;
 contractSig: NAME paramList (ARROW type)?;
 
 // 限定名:实现位(fun A.foo)与依赖位的路径;更长路径预留给命名空间。
 qualifiedName: NAME (DOT NAME)*;
 
-funDecl: annotation* FUN qualifiedName genericParams? paramList? (ARROW type)? fnBody;
-actDecl: annotation* ACT NAME genericParams? paramList? (ARROW type)? fnBody;
+funDecl: PUB? annotation* FUN qualifiedName genericParams? paramList? (ARROW type)? fnBody;
+actDecl: PUB? annotation* ACT NAME genericParams? paramList? (ARROW type)? fnBody;
 
 genericParams: LBRACK genericParam (COMMA genericParam)* RBRACK;
 
@@ -66,17 +73,17 @@ param
     | NAME COLON type
     ;
 
-structDecl: STRUCT NAME genericParams? LBRACE (field | nl)* RBRACE;
+structDecl: PUB? STRUCT NAME genericParams? LBRACE (field | nl)* RBRACE;
 field: NAME COLON type;
 
 // tagged union；源码关键字为 variant（原 enum），数据表形式的 enum 见 docs/enum-table.md。
 // 尾逗号的取舍由布局规则裁决(单行禁/多行必,见 LayoutCheck)。
-variantTypeDecl: VARIANT NAME genericParams? LBRACE (variant | COMMA | nl)* RBRACE;
+variantTypeDecl: PUB? VARIANT NAME genericParams? LBRACE (variant | COMMA | nl)* RBRACE;
 variant: NAME (LPAREN type RPAREN)?;
 
 // 数据表 enum：静态关联数据表，行即 variant；见 docs/enum-table.md。
 // 尾逗号的取舍由布局规则裁决(单行禁/多行必,见 LayoutCheck)。
-enumTableDecl: ENUM NAME LBRACE (tableHeader | tableRow | COMMA | nl)* RBRACE;
+enumTableDecl: PUB? ENUM NAME LBRACE (tableHeader | tableRow | COMMA | nl)* RBRACE;
 tableHeader: LBRACK nameHeaderCol (COMMA tableCol)* COMMA? RBRACK;
 nameHeaderCol: NAME COLON ENUM;
 tableCol: NAME COLON tableColType tableAttr*;
@@ -95,8 +102,8 @@ typePrimary
     | LBRACK type RBRACK
     | funType
     | actType
-    | NAME LBRACK type (COMMA type)* RBRACK
-    | NAME
+    | qualifiedName LBRACK type (COMMA type)* RBRACK
+    | qualifiedName
     | LPAREN type RPAREN
     ;
 
@@ -227,9 +234,9 @@ primary
     | CHAR_CODE
     | TRUE
     | FALSE
-    | NAME (LBRACK type (COMMA type)* RBRACK)? LSHARPLBRACE (fieldInit | COMMA | nl)* RBRACE
+    | qualifiedName (LBRACK type (COMMA type)* RBRACK)? LSHARPLBRACE (fieldInit | COMMA | nl)* RBRACE
     | arrayLit
-    | NAME
+    | qualifiedName
     | matchExpr
     | ifExpr
     | FAIL ({$FAIL.line == _input.LT(1).getLine()}? expr)?

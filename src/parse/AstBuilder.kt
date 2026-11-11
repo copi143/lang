@@ -33,18 +33,39 @@ class AstBuilder {
     }
 
     private fun declStrict(ctx: LumosParser.DeclContext): Decl = when {
-        ctx.useDecl() != null -> UseDecl(unquote(ctx.useDecl().STRING().text), span(ctx.useDecl()))
+        ctx.useDecl() != null -> {
+            val u = ctx.useDecl()
+            val t = u.useTarget()
+            when {
+                // 全局根导入:期 3,装载点名。
+                t.DCOLON() != null -> UseDecl(
+                    "::" + t.qualifiedName().text,
+                    span(u),
+                    alias = t.NAME()?.text,
+                    pub = u.PUB() != null,
+                )
+                // 显式别名 / 省略别名(stem 由装载层格式化)。
+                else -> UseDecl(
+                    unquote(t.STRING().text),
+                    span(u),
+                    alias = t.NAME()?.text,
+                    pub = u.PUB() != null,
+                )
+            }
+        }
         ctx.defDecl() != null -> defDecl(ctx.defDecl())
         ctx.constDecl() != null -> DefConstDecl(
             ctx.constDecl().NAME().text,
             ctx.constDecl().type()?.let { type(it) },
             expr(ctx.constDecl().expr()),
             span(ctx.constDecl()),
+            pub = ctx.constDecl().PUB() != null,
         )
         ctx.funDecl() != null -> fn(
             ctx.funDecl().qualifiedName().text,
             ctx.funDecl().qualifiedName().NAME(0).symbol,
             Color.Fun,
+            ctx.funDecl().PUB() != null,
             ctx.funDecl().genericParams(),
             ctx.funDecl().paramList(),
             ctx.funDecl().type(),
@@ -58,6 +79,7 @@ class AstBuilder {
             ctx.actDecl().NAME().text,
             ctx.actDecl().NAME().symbol,
             Color.Act,
+            ctx.actDecl().PUB() != null,
             ctx.actDecl().genericParams(),
             ctx.actDecl().paramList(),
             ctx.actDecl().type(),
@@ -68,7 +90,7 @@ class AstBuilder {
         ctx.structDecl() != null -> struct(ctx.structDecl())
         ctx.variantTypeDecl() != null -> variantTypeDecl(ctx.variantTypeDecl())
         ctx.enumTableDecl() != null -> enumTableDecl(ctx.enumTableDecl())
-        ctx.markDecl() != null -> MarkDecl(ctx.markDecl().NAME().text, span(ctx.markDecl()))
+        ctx.markDecl() != null -> MarkDecl(ctx.markDecl().NAME().text, span(ctx.markDecl()), ctx.markDecl().PUB() != null)
         else -> UnsupportedDecl("<unknown>", "未知声明", span(ctx))
     }
 
@@ -77,6 +99,7 @@ class AstBuilder {
         ctx.NAME().text,
         ctx.NAME().symbol,
         Color.Def,
+        ctx.PUB() != null,
         ctx.genericParams(),
         ctx.paramList(),
         ctx.type(),
@@ -91,6 +114,7 @@ class AstBuilder {
         name: String,
         nameTok: org.antlr.v4.runtime.Token,
         color: Color,
+        pub: Boolean = false,
         generics: LumosParser.GenericParamsContext?,
         params: LumosParser.ParamListContext?,
         ret: LumosParser.TypeContext?,
@@ -101,6 +125,7 @@ class AstBuilder {
             return UnsupportedDecl(name, "def 不支持泛型(def 是编译期求值函数)", span(nameTok))
         }
         return FunDecl(
+            pub = pub,
             color = color,
             name = name,
             params = params?.param()?.map { param(it) } ?: emptyList(),
@@ -125,6 +150,7 @@ class AstBuilder {
     private fun contractDecl(ctx: LumosParser.ContractDeclContext): Decl {
         val dep = ctx.depClause()
         return ContractDecl(
+            pub = ctx.PUB() != null,
             name = ctx.NAME().text,
             supersets = if (dep?.SUPSET() != null) dep.qualifiedName().map { it.text } else emptyList(),
             subsets = if (dep?.SUBSET() != null) dep.qualifiedName().map { it.text } else emptyList(),
@@ -152,6 +178,7 @@ class AstBuilder {
 
     private fun struct(ctx: LumosParser.StructDeclContext): Decl {
         return StructDecl(
+            pub = ctx.PUB() != null,
             genericParams = ctx.genericParams()?.genericParam()?.map { it.NAME().text } ?: emptyList(),
             genericParamConstraints = ctx.genericParams()?.genericParam()?.mapNotNull { gp ->
                 gp.constraint()?.qualifiedName()?.map { it.text }?.takeIf { it.isNotEmpty() }
@@ -168,6 +195,7 @@ class AstBuilder {
             return UnsupportedDecl(ctx.NAME().text, "泛型第一版未实现", span(ctx))
         }
         return VariantTypeDecl(
+            pub = ctx.PUB() != null,
             name = ctx.NAME().text,
             variants = ctx.variant().map {
                 VariantDecl(it.NAME().text, it.type()?.let { t -> type(t) }, span(it))
@@ -192,6 +220,7 @@ class AstBuilder {
             return UnsupportedDecl(ctx.NAME().text, "未知列标注 ${badAttr.second.NAME().text}", span(badAttr.second))
         }
         return EnumDecl(
+            pub = ctx.PUB() != null,
             name = ctx.NAME().text,
             columns = header.tableCol().map { col ->
                 TableColumnDecl(
@@ -304,9 +333,10 @@ class AstBuilder {
         if (ctx.actType() != null) return actType(ctx.actType())
         if (ctx.ADDR() != null) return AddrType(type(ctx.type(0)), span(ctx))
         if (ctx.arraySize() != null) return ArrayType(ctx.arraySize().text, type(ctx.type(0)), span(ctx))
-        if (ctx.NAME() != null) {
+        if (ctx.qualifiedName() != null) {
             val args = ctx.type().map { type(it) }
-            return NamedType(ctx.NAME().text, args, span(ctx))
+            // 点接名:alias.Point 的模块限定(单段名与既有行为一致)。
+            return NamedType(ctx.qualifiedName().text, args, span(ctx))
         }
         if (ctx.type() != null && ctx.type().size == 1 && ctx.getChild(0).text == "(") {
             return ParenType(type(ctx.type(0)), span(ctx))
@@ -505,8 +535,9 @@ class AstBuilder {
             ctx.label()?.NAME()?.text,
             annotations(ctx.annotation()),
         )
-        ctx.NAME() != null && ctx.childCount > 1 -> NewExpr(
-            ctx.NAME().text,
+        ctx.LSHARPLBRACE() != null -> NewExpr(
+            // 构造形态:NAME[...]#{...}(NAME 是构造备选的直接 token)。
+            ctx.qualifiedName().text,
             ctx.fieldInit().map { it.NAME().text to expr(it.expr()) },
             span(ctx),
             typeArgs = ctx.type().map { type(it) },
@@ -514,7 +545,14 @@ class AstBuilder {
 
         ctx.expr() != null -> GroupExpr(expr(ctx.expr()), span(ctx))
         ctx.block() != null -> BlockExpr(block(ctx.block()), span(ctx))
-        ctx.NAME() != null -> NameExpr(ctx.NAME().text, span(ctx))
+        // 点接路径:单段 = 名字引用;多段折叠为字段链(alias.f 限定访问的载体)。
+        // 每段 fieldSpan = 段 token 自身位置(限定式重写后的悬停/跳转位)。
+        ctx.qualifiedName() != null -> {
+            val toks = ctx.qualifiedName().NAME()
+            toks.drop(1).fold(NameExpr(toks[0].text, span(toks[0].symbol)) as StandardExpr) { acc, t ->
+                FieldExpr(acc, t.text, span(ctx), span(t.symbol))
+            }
+        }
         ctx.text == "()" -> BlockExpr(Block(emptyList(), span(ctx)), span(ctx))
         else -> UnsupportedExpr("未知表达式", span(ctx))
     }

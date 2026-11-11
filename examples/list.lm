@@ -1,9 +1,9 @@
-struct ListI32 {
+pub struct ListI32 {
     buf: []i32
     len: i32
 }
 
-fun add(var xs: ListI32, x: i32) {
+pub fun add(var xs: ListI32, x: i32) {
     val cap = len(xs.buf)
     if xs.len >= cap {
         val n = if cap == 0 { 4 } else { cap * 2 }
@@ -33,3 +33,5 @@ act main() -> i32 {
     print(ys.buf[3])
     return 0
 }
+
+fun helper(x: i32) -> i32 = x

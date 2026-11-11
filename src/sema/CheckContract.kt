@@ -142,10 +142,15 @@ internal fun Check.registerImpl(decl: FunDecl, program: Program) {
         )
         return
     }
-    val (cname, fname) = segs
+    val (rawCname, fname) = segs.takeLast(2)
+    // 契约名按实现归属文件的短名表解析(模块内契约的内部名)。
+    savedFileKey = currentFileKey
+    currentFileKey = program.declFiles[decl]
+    val cname = currentFileKey?.let { fileModules[it]?.shortNames?.get(rawCname) } ?: rawCname
     val cdecl = contracts[cname]
     if (cdecl == null) {
-        diagnostics.error(Category.Name, decl.span, "未定义的契约 $cname")
+        diagnostics.error(Category.Name, decl.span, "未定义的契约 $rawCname")
+        currentFileKey = savedFileKey
         return
     }
     if (decl.genericParams.isNotEmpty()) {
@@ -162,7 +167,8 @@ internal fun Check.registerImpl(decl: FunDecl, program: Program) {
     decl.semaParams = params
     val identity = (contractSets[cname] ?: emptySet()).filter { it.funName == fname }.toSet().singleOrNull()
     if (identity == null) {
-        diagnostics.error(Category.Name, decl.span, "契约 $cname 的集合里没有函数 $fname")
+        diagnostics.error(Category.Name, decl.span, "契约 $rawCname 的集合里没有函数 $fname")
+        currentFileKey = savedFileKey
         // 体照常检查:按表面名注册为普通函数(无调用点会引用它)。
         functions[decl.name] = FunSymbol(
             decl.name,
@@ -209,6 +215,7 @@ internal fun Check.registerImpl(decl: FunDecl, program: Program) {
         capabilitySets.getOrPut(recvTy) { mutableSetOf() }.add(identity)
         capabilityNames.add(identity.funName)
     }
+    currentFileKey = savedFileKey
 }
 
 /** Self 深检测:参数/返回的任意嵌套位(Or/Array 内)出现即视为关联实现类型。 */
@@ -423,4 +430,44 @@ internal fun Check.resolveGenericConstraints(program: Program) {
             )
         }
     }
+}
+
+/**
+ * 模块别名限定式调用:`alias.f(args…)`——别名 → 目标模块导出面 → 内部名,
+ * 重写为具名调用。折返到当前文件的内部名 = 环,点名"名称被屏蔽"。
+ */
+internal fun Check.moduleQualifiedCall(
+    alias: String,
+    member: String,
+    expr: CallExpr,
+    allowImmediate: Boolean,
+    expected: SemaType?,
+): SemaType {
+    val target = fileImport(alias)!!
+    val internal = target.exports[member]
+    if (internal == null) {
+        diagnostics.error(
+            Category.Name, expr.span,
+            "$alias 未导出函数 $member(非 pub 或不存在)",
+        )
+        expr.args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    if (ownerFileOf(internal) == currentFileKey) {
+        diagnostics.error(Category.Name, expr.span, "名称 $member 被屏蔽(循环导入)")
+        expr.args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    val sym = functions[internal]
+    if (sym !is lumos.ast.FunSymbol) {
+        diagnostics.error(Category.Name, expr.span, "$alias.$member 不是函数")
+        expr.args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    val fieldSpan = (unwrapGroup(expr.callee) as? lumos.ast.standard.FieldExpr)?.fieldSpan
+    expr.callee = lumos.ast.standard.NameExpr(internal, fieldSpan ?: expr.callee.span).also {
+        it.symbol = sym
+        it.type = sym.type
+    }
+    return directCall(internal, sym, expr, expr.args, allowImmediate)
 }

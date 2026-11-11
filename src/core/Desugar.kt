@@ -247,7 +247,10 @@ class Desugar(
                 CoreCastExpr(inner, kind, expr.op == CastOp.AsQ, expr.type, expr.span)
             }
         }
-        is FieldExpr -> CoreFieldExpr(expr(expr.receiver, functionFrame, lambdaFrame), expr.field, expr.type, expr.span)
+        is FieldExpr -> if (expr.asNameRef) {
+            // Check 重写的模块常量引用:receiver 是内部名载体。
+            expr(expr.receiver, functionFrame, lambdaFrame)
+        } else CoreFieldExpr(expr(expr.receiver, functionFrame, lambdaFrame), expr.field, expr.type, expr.span)
         is IndexExpr -> CoreIndexExpr(
             expr(expr.receiver, functionFrame, lambdaFrame),
             expr(expr.index, functionFrame, lambdaFrame),

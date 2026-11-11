@@ -122,13 +122,13 @@ class LspTest {
     @Test
     fun dependencyEditTakesEffectWithoutDiskRoundTrip() {
         val f = LspTestFixture("lsp-test")
-        f.open("dep.lm", "fun helper() -> i32 { return 1 }")
+        f.open("dep.lm", "pub fun helper() -> i32 { return 1 }")
         f.open(
             "main.lm",
             """
-            use "dep.lm"
+            use dep = "dep.lm"
             act main -> i32 {
-                print(helper())
+                print(dep.helper())
                 return 0
             }
             """.trimIndent(),
@@ -136,7 +136,7 @@ class LspTest {
         f.flush()
         assertTrue(f.lastFor(f.uri("main.lm"))?.diagnostics?.isEmpty() ?: true)
         // 依赖改为需要参数,主文件的调用立刻报错(内存覆盖生效,与磁盘无关)。
-        f.change("dep.lm", "fun helper(a: i32) -> i32 { return a }")
+        f.change("dep.lm", "pub fun helper(a: i32) -> i32 { return a }")
         f.flush()
         val main = f.lastFor(f.uri("main.lm"))!!
         assertTrue(main.diagnostics.isNotEmpty())

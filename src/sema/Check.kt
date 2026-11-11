@@ -154,6 +154,8 @@ class Check(internal val diagnostics: DiagnosticBag) {
 
 
     fun check(p: Program): Program {
+        fileModules = @Suppress("UNCHECKED_CAST") (p.fileModules as? Map<String, lumos.parse.FileModule>)
+            ?: emptyMap()
         // 注入 CastErr(as? 的错误类型;保留名,用户同名声明会被重复检查拦截)。
         val program = p.copy(
             decls = listOf<Decl>(
@@ -248,8 +250,34 @@ class Check(internal val diagnostics: DiagnosticBag) {
 
     internal fun lookupQuiet(name: String): Symbol? {
         for (scope in scopes.asReversed()) scope[name]?.let { return it }
-        return functions[name] ?: constants[name] ?: variants[name] ?: marks[name] ?: structs[name]
-        ?: variantTypes[name]
+        return fileSymbol(name) ?: functions[name] ?: constants[name] ?: variants[name]
+        ?: marks[name] ?: structs[name] ?: variantTypes[name]
+    }
+
+    // ---- 文件根语境(名字体系期 2:多文件装载的文件短名/别名/归属) ----
+    internal var fileModules: Map<String, lumos.parse.FileModule> = emptyMap()
+    internal var currentFileKey: String? = null
+    internal var savedFileKey: String? = null
+
+    /** 裸名 → 当前文件的符号:短名表(本文件顶层,含私有)→ 内部名 → 平面表。 */
+    internal fun fileSymbol(name: String): Symbol? {
+        val internal = currentFileKey?.let { fileModules[it]?.shortNames?.get(name) } ?: return null
+        return functions[internal] ?: constants[internal] ?: variants[internal] ?: marks[internal]
+        ?: structs[internal] ?: variantTypes[internal]
+    }
+
+    /** 当前文件的导入别名 → 目标模块;非别名返回 null。 */
+    internal fun fileImport(alias: String): lumos.parse.FileModule? =
+        currentFileKey?.let { k -> fileModules[k]?.imports?.get(alias)?.let { fileModules[it] } }
+
+    /** 内部名的归属文件键(mN$x 按 N 找装载文件;入口名归入口)。 */
+    internal fun ownerFileOf(name: String): String? {
+        val entry = fileModules.values.firstOrNull { it.isEntry } ?: return null
+        if (!name.startsWith('m')) return entry.path
+        val dollar = name.indexOf('$')
+        if (dollar <= 1) return entry.path
+        val idx = name.substring(1, dollar).toIntOrNull() ?: return entry.path
+        return fileModules.values.firstOrNull { it.index == idx }?.path
     }
 
     /** 同时返回找到符号的作用域层数（0 = 最外层）；用于识别 lambda 捕获。 */
@@ -258,6 +286,8 @@ class Check(internal val diagnostics: DiagnosticBag) {
         for (i in indices) {
             scopes[i][name]?.let { return it to i }
         }
+        // 文件根:本文件顶层(含私有),内部名化后查平面表。
+        fileSymbol(name)?.let { return it to -1 }
         functions[name]?.let { return it to -1 }
         constants[name]?.let { return it to -1 }
         variants[name]?.let { return it to -1 }

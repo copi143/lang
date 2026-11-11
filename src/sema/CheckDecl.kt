@@ -21,6 +21,7 @@ internal fun Check.registerDecls(program: Program) {
     val implDecls = mutableListOf<FunDecl>()
     for (decl in program.decls) {
         diagnostics.pushFile(program.declFiles[decl])
+            currentFileKey = program.declFiles[decl]
         try {
             when (decl) {
                 is ContractDecl -> registerContract(decl, program)
@@ -179,6 +180,7 @@ internal fun Check.inferConstTypes(program: Program) {
     // 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。
     for (decl in program.decls.filterIsInstance<DefConstDecl>()) {
         diagnostics.pushFile(program.declFiles[decl])
+            currentFileKey = program.declFiles[decl]
         try {
             if (decl.type == null) {
                 val savedColor = currentColor
@@ -209,6 +211,7 @@ internal fun Check.inferConstTypes(program: Program) {
 internal fun Check.checkDecls(program: Program) {
     for (decl in program.decls) {
         diagnostics.pushFile(program.declFiles[decl])
+            currentFileKey = program.declFiles[decl]
         try {
             when (decl) {
                 is StructDecl -> {
@@ -298,6 +301,7 @@ internal fun Check.validateNonLocalReturns(program: Program) {
     funDeclsByName = program.decls.filterIsInstance<FunDecl>().associateBy { it.name }
     for (decl in program.decls) {
         diagnostics.pushFile(program.declFiles[decl])
+            currentFileKey = program.declFiles[decl]
         try {
             if (decl is FunDecl) validateBlock(decl.body, parentSafe = true)
         } finally {

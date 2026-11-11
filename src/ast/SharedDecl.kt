@@ -14,6 +14,8 @@ data class DefConstDecl(
     override val span: Span,
     /** Check 回填的初值类型;Desugar 合成零参 def 函数时使用。 */
     var semaType: SemaType? = null,
+    /** pub 声明:进入文件导出面;默认私有。 */
+    val pub: Boolean = false,
 ) : SharedDecl
 
 /** 声明/lambda 修饰(注解)。名字用普通标识符承载,取值在 Check 校验。 */
@@ -34,6 +36,8 @@ data class FunDecl(
     val genericParamConstraints: Map<String, List<String>> = emptyMap(),
     /** 约束位的类型 AST(带 span;LSP 悬停/跳转收集用,与上字段同步填充)。 */
     val genericConstraintTypes: Map<String, List<NamedType>> = emptyMap(),
+    /** pub 声明:进入文件导出面;默认私有(仅本文件可见)。 */
+    val pub: Boolean = false,
     /** Check 解析的签名(去糖时注入 Core;mark 参数已滤)。 */
     var semaReturnType: SemaType? = null,
     var semaParams: List<SemaType>? = null,
@@ -49,8 +53,9 @@ data class ContractDecl(
     /** 依赖位的类型 AST(带 span;LSP 悬停/跳转用,与上两字段同步)。 */
     val depTypes: List<NamedType> = emptyList(),
     val sigs: List<ContractSig>,
-    override val span: Span,
-) : SharedDecl
+    override val span: Span,    /** pub 声明:进入文件导出面;默认私有。 */
+    val pub: Boolean = false,
+) :  SharedDecl
 
 /** 契约签名行:无体的函数形态;接收者 = 第一参数,类型位写 Self。 */
 data class ContractSig(
@@ -78,6 +83,8 @@ data class StructDecl(
     val genericParams: List<String> = emptyList(),
     /** 结构体泛型 v1 不支持约束(语法可写,Check 点名)。 */
     val genericParamConstraints: Map<String, List<String>> = emptyMap(),
+    /** pub 声明:进入文件导出面;默认私有。 */
+    val pub: Boolean = false,
 ) : SharedDecl
 
 data class FieldDecl(
@@ -91,8 +98,9 @@ data class FieldDecl(
 data class VariantTypeDecl(
     override val name: String,
     val variants: List<VariantDecl>,
-    override val span: Span,
-) : SharedDecl
+    override val span: Span,    /** pub 声明:进入文件导出面;默认私有。 */
+    val pub: Boolean = false,
+) :  SharedDecl
 
 data class VariantDecl(
     val name: String,
@@ -112,8 +120,9 @@ data class EnumDecl(
     override val name: String,
     val columns: List<TableColumnDecl>,
     val rows: List<TableRowDecl>,
-    override val span: Span,
-) : SharedDecl
+    override val span: Span,    /** pub 声明:进入文件导出面;默认私有。 */
+    val pub: Boolean = false,
+) :  SharedDecl
 
 /** 数据列;`name` 主键列不入列,其拼写由文法强制为 `name: enum`。 */
 data class TableColumnDecl(
@@ -134,5 +143,6 @@ data class TableRowDecl(
 
 data class MarkDecl(
     override val name: String,
-    override val span: Span,
-) : Decl
+    override val span: Span,    /** pub 声明:进入文件导出面;默认私有。 */
+    val pub: Boolean = false,
+) :  Decl

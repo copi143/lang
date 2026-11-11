@@ -31,20 +31,49 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         if (ast.args.isEmpty() && ast.name in genericTypeParams) return SemaType.Var(ast.name)
         // 契约签名里的接收者占位:只在签名解析上下文生效,不进用户程序类型位。
         if (ast.args.isEmpty() && resolvingContractSig && ast.name == "Self") return SemaType.Self
-        // 类型名统一从标识符解析(词法无类型专词)。名字体系期 1:用户类型
-        // (文件根)优先,内建(预导入别名)兜底——同名声明是 shadow 而非重复,
-        // 真内建经 %% 路径恒可达。
+        // 模块限定类型(alias.Point):别名 → 目标导出面 → 内部名,再走常规查表。
+        val effectiveName = if (ast.name.contains('.')) {
+            val dot = ast.name.indexOf('.')
+            val alias = ast.name.substring(0, dot)
+            val member = ast.name.substring(dot + 1)
+            val target = fileImport(alias)
+            if (target == null) {
+                diagnostics.error(Category.Name, ast.span, "未定义的导入别名 $alias")
+                return SemaType.Error
+            }
+            val internal = target.exports[member]
+            if (internal == null) {
+                if (ownerFileOf(internal ?: "") == currentFileKey) {
+                    diagnostics.error(Category.Name, ast.span, "名称 $member 被屏蔽(循环导入)")
+                } else {
+                    diagnostics.error(
+                        Category.Name, ast.span,
+                        "$alias 未导出类型 $member(非 pub 或不存在)",
+                    )
+                }
+                return SemaType.Error
+            }
+            if (ownerFileOf(internal) == currentFileKey) {
+                diagnostics.error(Category.Name, ast.span, "名称 $member 被屏蔽(循环导入)")
+                return SemaType.Error
+            }
+            internal
+        } else ast.name
+        // 类型名统一从标识符解析。文件根(短名表)优先,内建(预导入别名)兜底;
+        // 同名声明是 shadow,真内建经 %% 恒可达。
+        val resolvedName = currentFileKey
+            ?.let { fileModules[it]?.shortNames?.get(effectiveName) } ?: effectiveName
         when {
             // 用户类型优先。
-            ast.args.isNotEmpty() && ast.name in genericStructs ->
-                instantiateStructByAst(genericStructs.getValue(ast.name), ast.args, ast.span)
-            ast.name in structs -> SemaType.Struct(ast.name)
-            ast.name in variantTypes -> SemaType.Variant(ast.name)
-            ast.name in enumTables -> SemaType.Variant(ast.name)
-            ast.name in marks -> SemaType.Mark(ast.name)
+            ast.args.isNotEmpty() && resolvedName in genericStructs ->
+                instantiateStructByAst(genericStructs.getValue(resolvedName), ast.args, ast.span)
+            resolvedName in structs -> SemaType.Struct(resolvedName)
+            resolvedName in variantTypes -> SemaType.Variant(resolvedName)
+            resolvedName in enumTables -> SemaType.Variant(resolvedName)
+            resolvedName in marks -> SemaType.Mark(resolvedName)
 
             // 预导入别名兜底。
-            ast.name == "Result" -> {
+            effectiveName == "Result" -> {
                 if (ast.args.size != 2) {
                     diagnostics.error(Category.Result, ast.span, "Result 必须有两个类型参数 Result[T, E]")
                     SemaType.Error
@@ -59,10 +88,10 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
             }
 
             // 内建兜底(预导入别名;任意宽度按名生成)。
-            BuiltinTypes.byName.containsKey(ast.name) -> BuiltinTypes.byName.getValue(ast.name)
+            BuiltinTypes.byName.containsKey(effectiveName) -> BuiltinTypes.byName.getValue(effectiveName)
 
-            ast.name.firstOrNull() in setOf('i', 'u', 'f') && ast.args.isEmpty() -> {
-                diagnostics.error(Category.Unimplemented, ast.span, numericWidthError(ast.name))
+            effectiveName.firstOrNull() in setOf('i', 'u', 'f') && ast.args.isEmpty() -> {
+                diagnostics.error(Category.Unimplemented, ast.span, numericWidthError(effectiveName))
                 SemaType.Error
             }
 
@@ -72,7 +101,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
             }
 
             else -> {
-                diagnostics.error(Category.Name, ast.span, "未知类型 ${ast.name}")
+                diagnostics.error(Category.Name, ast.span, "未知类型 ${effectiveName}")
                 SemaType.Error
             }
         }
