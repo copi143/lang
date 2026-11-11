@@ -24,6 +24,7 @@ decl
     | variantTypeDecl
     | enumTableDecl
     | markDecl
+    | contractDecl
     ;
 
 useDecl: USE STRING;
@@ -39,7 +40,16 @@ constDecl: VAL NAME (COLON type)? ASSIGN expr;
 
 // 声明修饰:`@inline fun foo(...)`。注解名用 NAME 承载,避免成为全局关键字。
 annotation: AT NAME;
-funDecl: annotation* FUN NAME genericParams? paramList? (ARROW type)? block;
+// 契约:身份集合的命名视图;签名以 Self 接收者(第一参数)标记实现位。
+// 依赖双向可写:A :> B(A 为 B 超集)/ A <: B(子集),推理归一为集合包含。
+contractDecl: CONTRACT NAME depClause? LBRACE (contractSig | nl)* RBRACE;
+depClause: (SUPSET | SUBSET) qualifiedName (COMMA qualifiedName)*;
+contractSig: NAME paramList (ARROW type)?;
+
+// 限定名:实现位(fun A.foo)与依赖位的路径;更长路径预留给命名空间。
+qualifiedName: NAME (DOT NAME)*;
+
+funDecl: annotation* FUN qualifiedName genericParams? paramList? (ARROW type)? block;
 actDecl: annotation* ACT NAME genericParams? paramList? (ARROW type)? block;
 
 genericParams: LBRACK NAME (COMMA NAME)* RBRACK;

@@ -35,6 +35,26 @@ data class FunDecl(
     var semaParams: List<SemaType>? = null,
 ) : SharedDecl
 
+/** 契约声明:身份集合的命名视图(§15)。依赖双向写法::>(本契约是超集)/ <:(本契约是子集)。 */
+data class ContractDecl(
+    override val name: String,
+    val supersets: List<String>,
+    val subsets: List<String>,
+    val sigs: List<ContractSig>,
+    override val span: Span,
+) : SharedDecl
+
+/** 契约签名行:无体的函数形态;接收者 = 第一参数,类型位写 Self。 */
+data class ContractSig(
+    val name: String,
+    val params: List<Param>,
+    val returnType: TypeAst?,
+    override val span: Span,
+    /** Check 解析的签名(身份铸造用;首参数为 Self 占位)。 */
+    var semaParams: List<SemaType>? = null,
+    var semaRet: SemaType? = null,
+) : Node
+
 data class Param(
     val kind: BindKind,
     val name: String,

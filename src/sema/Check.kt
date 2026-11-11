@@ -25,6 +25,21 @@ class Check(internal val diagnostics: DiagnosticBag) {
     internal val marks = mutableMapOf<String, MarkSymbol>()
     internal val variants = mutableMapOf<String, VariantSymbol>()
     internal val functions = mutableMapOf<String, Symbol>()
+
+    // ---- 契约层(§15):身份集合的注册、类型能力集与实现名录 ----
+    /** 契约名 → 声明(v1 无命名空间;命名空间落地时键升为段列表路径)。 */
+    internal val contracts = mutableMapOf<String, ContractDecl>()
+    /** 契约名 → 集合计算后的身份全集(自身 ∪ 依赖;SC 别名等价自然收敛)。 */
+    internal val contractSets = mutableMapOf<String, Set<ContractIdentity>>()
+    /** 类型 → 能力集(该类型实现的身份;同名双身份可共存,方法式调用时点名)。 */
+    internal val capabilitySets = mutableMapOf<SemaType, MutableSet<ContractIdentity>>()
+    /** 身份 → (接收者类型 → 实现 FunSymbol)。限定式调用按首实参类型取实现。 */
+    internal val impls = mutableMapOf<ContractIdentity, MutableMap<SemaType, FunSymbol>>()
+    /** 契约签名解析中(Self 只在该上下文解析为占位类型)。 */
+    internal var resolvingContractSig = false
+
+    /** 全体能力函数名(方法式调用预过滤;registerImpl 维护)。 */
+    internal val capabilityNames = mutableSetOf<String>()
     internal val constants = mutableMapOf<String, ConstSymbol>()
     internal val scopes = ArrayDeque<MutableMap<String, Symbol>>()
     internal var currentColor = Color.Fun

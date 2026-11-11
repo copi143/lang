@@ -46,6 +46,9 @@ sealed interface SemaType {
     /** 泛型类型参数(泛型体的符号化检查里作为不透明类型流动;单态化时替换)。 */
     data class Var(val name: String) : SemaType
 
+    /** 契约签名里的接收者占位(实现处被具体类型替换;只存在于身份签名,不进用户程序)。 */
+    data object Self : SemaType
+
     /** 擦除体里 T 的定型:对象域统一表示(rt 统一头 + 8 字节引用槽)。 */
     data object AnyObj : SemaType
 

@@ -42,7 +42,8 @@ class AstBuilder {
             span(ctx.constDecl()),
         )
         ctx.funDecl() != null -> fn(
-            ctx.funDecl().NAME(),
+            ctx.funDecl().qualifiedName().text,
+            ctx.funDecl().qualifiedName().NAME(0).symbol,
             Color.Fun,
             ctx.funDecl().genericParams(),
             ctx.funDecl().paramList(),
@@ -51,8 +52,11 @@ class AstBuilder {
             annotations(ctx.funDecl().annotation()),
         )
 
+        ctx.contractDecl() != null -> contractDecl(ctx.contractDecl())
+
         ctx.actDecl() != null -> fn(
-            ctx.actDecl().NAME(),
+            ctx.actDecl().NAME().text,
+            ctx.actDecl().NAME().symbol,
             Color.Act,
             ctx.actDecl().genericParams(),
             ctx.actDecl().paramList(),
@@ -70,7 +74,8 @@ class AstBuilder {
 
     private fun defDecl(ctx: LumosParser.DefDeclContext): Decl = fn(
         // def 只剩函数形态;编译期常量用顶层 val(constDecl)。
-        ctx.NAME(),
+        ctx.NAME().text,
+        ctx.NAME().symbol,
         Color.Def,
         ctx.genericParams(),
         ctx.paramList(),
@@ -83,7 +88,8 @@ class AstBuilder {
         list.map { Modifier(it.NAME().text, span(it)) }
 
     private fun fn(
-        name: TerminalNode,
+        name: String,
+        nameTok: org.antlr.v4.runtime.Token,
         color: Color,
         generics: LumosParser.GenericParamsContext?,
         params: LumosParser.ParamListContext?,
@@ -92,17 +98,36 @@ class AstBuilder {
         annotations: List<Modifier> = emptyList(),
     ): Decl {
         if (generics != null && color == Color.Def) {
-            return UnsupportedDecl(name.text, "def 不支持泛型(def 是编译期求值函数)", span(name.symbol))
+            return UnsupportedDecl(name, "def 不支持泛型(def 是编译期求值函数)", span(nameTok))
         }
         return FunDecl(
             color = color,
-            name = name.text,
+            name = name,
             params = params?.param()?.map { param(it) } ?: emptyList(),
             returnType = ret?.let { type(it) },
             body = block(body),
-            span = span(name.symbol),
+            span = span(nameTok),
             annotations = annotations,
             genericParams = generics?.NAME()?.map { it.text } ?: emptyList(),
+        )
+    }
+
+    /** 契约声明:身份集合的命名视图;依赖双向写法原样保留(Check 归一为集合包含)。 */
+    private fun contractDecl(ctx: LumosParser.ContractDeclContext): Decl {
+        val dep = ctx.depClause()
+        return ContractDecl(
+            name = ctx.NAME().text,
+            supersets = if (dep?.SUPSET() != null) dep.qualifiedName().map { it.text } else emptyList(),
+            subsets = if (dep?.SUBSET() != null) dep.qualifiedName().map { it.text } else emptyList(),
+            sigs = ctx.contractSig().map { sig ->
+                ContractSig(
+                    sig.NAME().text,
+                    sig.paramList().param().map { param(it) },
+                    sig.type()?.let { type(it) },
+                    span(sig),
+                )
+            },
+            span = span(ctx),
         )
     }
 

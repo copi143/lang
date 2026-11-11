@@ -59,7 +59,10 @@ class Desugar(
             val frame = CoreFrame.Function(frameId)
             CoreFunction(
                 genericParams = decl.genericParams,
-                name = decl.name,
+                // 契约实现:表面名按接收者类型修饰(Check 的调用点重写同规则)。
+                name = if (decl.name.contains('.'))
+                    lumos.sema.implMangledName(decl.name, decl.semaParams?.firstOrNull() ?: SemaType.Unit)
+                else decl.name,
                 color = decl.color,
                 // mark 参数编译期擦除，不进 Core（Check 注入的 sema 签名按位对齐）。
                 params = decl.params.zip(decl.semaParams ?: List(decl.params.size) { SemaType.Unit })

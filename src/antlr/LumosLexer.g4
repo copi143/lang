@@ -16,6 +16,7 @@ lexer grammar LumosLexer;
 USE: 'use';
 DEF: 'def';
 FUN: 'fun';
+CONTRACT: 'contract';
 ACT: 'act';
 
 VAL: 'val';
@@ -62,6 +63,9 @@ AT: '@';
 // ---- 标点与运算符(多字符在前,同名不再依赖次序;最长匹配由 ANTLR 保证) ----
 
 DCOLON: '::';
+// 契约依赖方向:A :> B(A 是 B 的超集)/ A <: B(子集)。最长匹配优先于 : 与 <。
+SUPSET: ':>';
+SUBSET: '<:';
 MATCHARROW: '=>';
 EQ: '==';
 NE: '!=';

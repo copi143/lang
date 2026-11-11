@@ -1,0 +1,252 @@
+package lumos
+
+import kotlin.test.Test
+
+/**
+ * 契约层基座(§15.2-15.5):声明/身份铸造/集合代数/实现/双形态调用/歧义纪律。
+ * 泛型约束([T: C])与实现集 ⊇ 需求集判定随后(Round 2)。
+ */
+class ContractTest : LumosTest() {
+    @Test
+    fun implAndBothCallForms() {
+        // 方法式与限定式完全等价(§15.5);string 接收者同权。
+        runs(
+            """
+            contract Show {
+                show(a: Self) -> string
+            }
+            struct Point { x: i32 y: i32 }
+            fun Show.show(a: Point) -> string { return "pt" }
+            fun Show.show(a: string) -> string { return "str" }
+            act main -> i32 {
+                val p = Point#{ x: 1, y: 2 }
+                print(p.show())
+                print(Show.show(p))
+                print("hi".show())
+                print(Show.show("hi"))
+                return 0
+            }
+            """.trimIndent(),
+            "pt\npt\nstr\nstr\n",
+        )
+    }
+
+    @Test
+    fun scalarReceiverAndPseudoMaterialize() {
+        // 标量接收者;伪类型字面量接收者按梯子凝固后命中能力集(3.show() → i32)。
+        runs(
+            """
+            contract Num {
+                show(a: Self) -> string
+            }
+            fun Num.show(a: i32) -> string { return "int" }
+            act main -> i32 {
+                print(3.show())
+                print((21 * 2).show())
+                print(Num.show(7))
+                return 0
+            }
+            """.trimIndent(),
+            "int\nint\nint\n",
+        )
+    }
+
+    @Test
+    fun dependencyResolvesToMintingRoot() {
+        // Named :> Show:Named 集合含 Show:foo(继承身份不重算,保留铸造路径);
+        // 限定式沿集合解析回铸造根的实现。
+        runs(
+            """
+            contract Show {
+                show(a: Self) -> string
+            }
+            contract Named :> Show {
+                name(a: Self) -> string
+            }
+            struct P { x: i32 }
+            fun Show.show(a: P) -> string { return "P-show" }
+            fun Named.name(a: P) -> string { return "P-name" }
+            act main -> i32 {
+                val p = P#{ x: 1 }
+                print(Named.show(p))
+                print(Show.show(p))
+                print(p.name())
+                return 0
+            }
+            """.trimIndent(),
+            "P-show\nP-show\nP-name\n",
+        )
+    }
+
+    @Test
+    fun aliasCycleCondenses() {
+        // 互为超集 = 同一集合的多个名字(别名等价,合法);双向可调。
+        runs(
+            """
+            contract A :> B { foo(a: Self) -> i32 }
+            contract B :> A { bar(a: Self) -> i32 }
+            struct X { v: i32 }
+            fun A.foo(a: X) -> i32 { return 1 }
+            fun B.bar(a: X) -> i32 { return 2 }
+            act main -> i32 {
+                val x = X#{ v: 0 }
+                print(B.foo(x))
+                print(A.bar(x))
+                return 0
+            }
+            """.trimIndent(),
+            "1\n2\n",
+        )
+    }
+
+    @Test
+    fun subsetDirectionIsSetSemantics() {
+        // Small <: Big:Small 的集合不含 Big 的函数(调用按集合解析);
+        // 但 Big 的能力直接登记在类型上,x.bar() 方法式照常命中。
+        runs(
+            """
+            contract Big {
+                foo(a: Self) -> i32
+                bar(a: Self) -> i32
+            }
+            contract Small <: Big { }
+            struct X { v: i32 }
+            fun Big.foo(a: X) -> i32 { return 1 }
+            fun Big.bar(a: X) -> i32 { return 2 }
+            act main -> i32 {
+                val x = X#{ v: 0 }
+                print(x.bar())
+                print(Big.foo(x))
+                return 0
+            }
+            """.trimIndent(),
+            "2\n1\n",
+        )
+        assertDiagnostic(
+            "contract Big { foo(a: Self) -> i32 }\ncontract Small <: Big { }\n" +
+                "struct X { v: i32 }\nfun Big.foo(a: X) -> i32 { return 1 }\n" +
+                "act main -> i32 { val x = X#{ v: 0 } ; print(Small.foo(x)) ; return 0 }",
+            "契约 Small 的集合里没有函数 foo",
+        )
+    }
+
+    @Test
+    fun demandSetAmbiguityNamedAtDeclaration() {
+        // 需求集纪律:同名双身份在声明处报错(经依赖继承为同一身份则豁免)。
+        assertDiagnostic(
+            """
+            contract A { foo(a: Self) -> i32 }
+            contract B { foo(a: Self) -> i32 }
+            contract C :> A, B { bar(a: Self) -> i32 }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+            "契约 C 的需求集内 foo 有 2 个身份(A:foo(Self) -> i32, B:foo(Self) -> i32)",
+        )
+        // 同一身份经菱形继承豁免:A :> B, C :> B, D :> A, C —— B:foo 只有一个身份。
+        runs(
+            """
+            contract B { foo(a: Self) -> i32 }
+            contract A :> B { }
+            contract C :> B { }
+            contract D :> A, C { }
+            struct X { v: i32 }
+            fun B.foo(a: X) -> i32 { return 1 }
+            act main -> i32 { print(D.foo(X#{ v: 0 })) ; return 0 }
+            """.trimIndent(),
+            "1\n",
+        )
+    }
+
+    @Test
+    fun capabilityCollisionCoexistsButMethodCallNamed() {
+        // 能力集纪律:碰撞身份可共存(跨契约同名实现正当),方法式点名并指向限定式。
+        val src = """
+            contract A { foo(a: Self) -> i32 }
+            contract B { foo(a: Self) -> i32 }
+            struct X { v: i32 }
+            fun A.foo(a: X) -> i32 { return 1 }
+            fun B.foo(a: X) -> i32 { return 2 }
+            act main -> i32 {
+                val x = X#{ v: 1 }
+                print(A.foo(x))
+                print(B.foo(x))
+                return 0
+            }
+        """.trimIndent()
+        runs(src, "1\n2\n")
+        assertDiagnostic(
+            src.replace("print(A.foo(x))", "print(x.foo())"),
+            "能力集内 foo 有 2 个身份(A:foo(Self) -> i32, B:foo(Self) -> i32),方法式调用无法消歧,请用限定式",
+        )
+    }
+
+    @Test
+    fun implementationShapeErrors() {
+        assertDiagnostic(
+            "contract A { foo(a: Self, b: i32) -> i32 }\nstruct X { v: i32 }\n" +
+                "fun A.foo(a: X, b: i64) -> i32 { return 1 }\nact main -> i32 { return 0 }",
+            "实现签名与契约声明不一致",
+        )
+        assertDiagnostic(
+            "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
+                "fun A.foo(a: X) -> i32 { return 1 }\nfun A.foo(a: X) -> i32 { return 2 }\n" +
+                "act main -> i32 { return 0 }",
+            "已实现 A:foo(Self) -> i32(重复实现)",
+        )
+        assertDiagnostic(
+            "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
+                "fun A.bar(a: X) -> i32 { return 1 }\nact main -> i32 { return 0 }",
+            "契约 A 的集合里没有函数 bar",
+        )
+        assertDiagnostic(
+            "contract A { foo(a: i32) -> i32 }\nact main -> i32 { return 0 }",
+            "契约函数 foo 的第一参数必须是 Self 接收者",
+        )
+    }
+
+    @Test
+    fun qualifiedCallNeedsExistingImpl() {
+        assertDiagnostic(
+            "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
+                "act main -> i32 { print(A.foo(X#{ v: 0 })) ; return 0 }",
+            "X 未实现 A:foo(Self) -> i32(限定式调用需要既有实现)",
+        )
+    }
+
+    @Test
+    fun dependencyAndPathErrors() {
+        assertDiagnostic(
+            "contract A :> Missing { foo(a: Self) -> i32 }\nact main -> i32 { return 0 }",
+            "未定义的契约 Missing(依赖 :>)",
+        )
+        assertDiagnostic(
+            "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
+                "fun a.b.c(a: X) -> i32 { return 1 }\nact main -> i32 { return 0 }",
+            "限定实现第一版是 契约.函数 两段(更长路径预留给命名空间)",
+        )
+        assertDiagnostic(
+            "fun Unknown.foo(a: i32) -> i32 { return 1 }\nact main -> i32 { return 0 }",
+            "未定义的契约 Unknown",
+        )
+    }
+
+    @Test
+    fun plainUfcsCoexistsWithCapabilities() {
+        // 同名普通函数与能力集并行:无该能力的类型走普通 UFCS;有能力的方法式先命中契约。
+        runs(
+            """
+            contract C { tag(a: Self) -> string }
+            struct X { v: i32 }
+            fun C.tag(a: X) -> string { return "cap" }
+            fun tag(a: string) -> string { return "plain" }
+            act main -> i32 {
+                val x = X#{ v: 0 }
+                print(x.tag())
+                print("s".tag())
+                return 0
+            }
+            """.trimIndent(),
+            "cap\nplain\n",
+        )
+    }
+}

@@ -33,6 +33,15 @@ data class ParamSymbol(
     override var declFile: String? = null,
 ) : Symbol
 
+/** 契约符号:身份集合的命名视图。path 是段列表——命名空间预留(v1 单段)。 */
+data class ContractSymbol(
+    override val name: String,
+    val path: List<String>,
+    override val type: SemaType = SemaType.Unit,
+    override var declSpan: Span = NoDeclSpan,
+    override var declFile: String? = null,
+) : Symbol
+
 data class FunSymbol(
     override val name: String,
     override val type: SemaType.Fun,
@@ -123,4 +132,28 @@ data class VariantSymbol(
     override var declFile: String? = null,
 ) : Symbol {
     override val type: SemaType = SemaType.Variant(variantTypeName)
+}
+
+/** 契约函数身份:铸造契约路径 ⊕ 函数名 ⊕ 签名(参数与返回全类型;Self 为符号占位)。 */
+data class ContractIdentity(
+    val path: List<String>,
+    val funName: String,
+    val params: List<SemaType>,
+    val ret: SemaType,
+) {
+    /** 展示形:铸造路径:函数名(参数) -> 返回。 */
+    override fun toString(): String =
+        path.joinToString(".") + ":" + funName + "(" + params.joinToString(", ") { typeName(it) } + ") -> " + typeName(ret)
+
+    private fun typeName(t: SemaType): String = when (t) {
+        SemaType.Self -> "Self"
+        is SemaType.Bits -> (if (t.arith == lumos.ast.NumArith.Unsigned) "u" else "i") + t.width
+        SemaType.Str -> "string"
+        SemaType.Bool -> "bool"
+        SemaType.Char -> "char"
+        is SemaType.Struct -> t.name
+        is SemaType.Variant -> t.name
+        is SemaType.Array -> "[]" + typeName(t.elem)
+        else -> t.toString()
+    }
 }

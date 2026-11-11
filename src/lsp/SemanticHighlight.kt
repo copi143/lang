@@ -185,6 +185,7 @@ object SemanticHighlight {
         private fun symbolAt(sym: Symbol?, line: Int, col: Int) {
             val (ty, mods) = when (sym) {
                 is FunSymbol -> T_FUNCTION to 0
+                is ContractSymbol -> T_TYPE to 0
                 is BuiltinSymbol -> T_FUNCTION to M_BUILTIN
                 is ParamSymbol -> T_PARAMETER to 0
                 is LocalSymbol -> T_VARIABLE to 0

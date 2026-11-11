@@ -5,6 +5,7 @@ import lumos.ast.BindKind
 import lumos.ast.BuiltinSymbol
 import lumos.ast.Color
 import lumos.ast.ConstSymbol
+import lumos.ast.ContractSymbol
 import lumos.ast.FunSymbol
 import lumos.ast.LocalSymbol
 import lumos.ast.MarkSymbol
@@ -22,6 +23,7 @@ object TypeDisplay {
     fun type(t: SemaType): String = when (t) {
         is SemaType.PseudoInt -> (if (t.unsigned) "uint" else "int") + "(${t.value}, 待物化)"
         is SemaType.Var -> t.name
+        SemaType.Self -> "Self"
         SemaType.AnyObj -> "任意对象"
         is SemaType.Bits -> when (t.arith) {
             NumArith.Signed -> "i${t.width}"
@@ -64,6 +66,8 @@ object TypeDisplay {
             val f = sym.type
             "```lumos\n${colorLabel(sym.color)} ${sym.name}(${f.params.joinToString(", ") { type(it) }}) -> ${type(f.ret)}\n```"
         }
+
+        is ContractSymbol -> "```lumos\ncontract ${sym.name}\n```"
 
         is BuiltinSymbol -> {
             val f = sym.type

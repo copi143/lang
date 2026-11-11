@@ -672,6 +672,8 @@ class CoreToLow {
         is SemaType.PseudoInt -> error("CoreToLow: 伪类型 ${if (type.unsigned) "uint" else "int"}(${type.value}) 未物化")
         // Var/AnyObj 只存在于泛型模板;单态化通道保证不泄漏到这里(到达即 bug)。
         is SemaType.Var -> error("CoreToLow: 泛型参数 ${type.name} 未单态化")
+        // Self 只存在于契约身份签名;实现注册时已被具体类型替换(到达即 bug)。
+        SemaType.Self -> error("CoreToLow: 契约 Self 占位泄漏到下降层")
         SemaType.AnyObj -> LowType.Ptr(null)
         // Bits 统一映射:整数 Int(width)、浮点 Float(width);
         // 符号性/类别由 cast kind 显式携带(LowType 只描述存储形态)。

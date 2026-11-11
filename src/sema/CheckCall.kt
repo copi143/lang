@@ -46,6 +46,49 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
         }
     }
     if (direct is FieldExpr) {
+        // 契约限定式调用:A.foo(recv, …) —— A 是契约名且无值名遮蔽(§15.5 身份路径直取)。
+        if (contracts.isNotEmpty()) {
+            val recvName = direct.receiver as? NameExpr
+            if (recvName != null && lookupQuiet(recvName.name) == null) {
+                val cdecl = contracts[recvName.name]
+                if (cdecl != null) return qualifiedContractCall(cdecl, direct.field, expr, allowImmediate)
+            }
+        }
+        // 契约方法式调用:接收者能力集解析(§15.5:命中必须唯一;碰撞指向限定式)。
+        // 预过滤:字段名命中某能力名才走(无契约的程序零行为变化;miss 回落原 UFCS 路径,
+        // 接收者可能被求值两次——求值副作用幂等,重复安全)。
+        if (capabilitySets.isNotEmpty() && capabilityNames.contains(direct.field)) {
+            var recvTy = expr(direct.receiver)
+            // 伪类型接收者按值域梯子凝固后再查能力集(3.show() → i32 的能力)。
+            if (recvTy is SemaType.PseudoInt) {
+                val target = ladderOf(recvTy.value, recvTy.sign)
+                materializeExpr(direct.receiver, target)
+                recvTy = target
+            }
+            val hits = (capabilitySets[recvTy] ?: emptySet()).filter { it.funName == direct.field }
+            if (hits.isNotEmpty()) {
+                val distinct = hits.toSet()
+                if (distinct.size > 1) {
+                    diagnostics.error(
+                        Category.Name, expr.span,
+                        "能力集内 ${direct.field} 有 ${distinct.size} 个身份" +
+                            "(${distinct.joinToString(", ") { it.toString() }}),方法式调用无法消歧,请用限定式(契约.函数)",
+                    )
+                    expr.args.forEach { expr(it) }
+                    return SemaType.Error
+                }
+                val identity = distinct.single()
+                val impl = impls[identity]?.get(recvTy)
+                if (impl == null) {
+                    diagnostics.error(Category.Name, expr.span, "内部一致性:${TypeDisplay.type(recvTy)} 的能力身份缺实现")
+                    expr.args.forEach { expr(it) }
+                    return SemaType.Error
+                }
+                expr.callee = NameExpr(impl.name, expr.callee.span).also { it.symbol = impl }
+                expr.args = listOf(direct.receiver) + expr.args
+                return directCall(impl.name, impl, expr, expr.args, allowImmediate)
+            }
+        }
         // 成员调用仍是 UFCS 语法糖；函数值字段留待成员/字段调用规则明确。
         val g = genericFuns[direct.field]
         if (g != null) return genericCall(g, expr, listOf(direct.receiver) + expr.args, allowImmediate, expected)

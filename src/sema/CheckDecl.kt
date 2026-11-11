@@ -24,10 +24,13 @@ private fun Check.rejectBuiltinTypeName(name: String, span: Span) {
 }
 
 internal fun Check.registerDecls(program: Program) {
+    // 契约实现(限定名函数)延后注册:依赖集合计算完成(铸造路径沿集合解析)。
+    val implDecls = mutableListOf<FunDecl>()
     for (decl in program.decls) {
         diagnostics.pushFile(program.declFiles[decl])
         try {
             when (decl) {
+                is ContractDecl -> registerContract(decl, program)
                 is StructDecl -> if (decl.genericParams.isEmpty()) {
                     rejectBuiltinTypeName(decl.name, decl.span)
                     if (decl.name in structs || decl.name in marks || decl.name in genericStructs) {
@@ -62,7 +65,9 @@ internal fun Check.registerDecls(program: Program) {
                     genericStructs[decl.name] = decl
                 }
 
-                is FunDecl -> if (decl.genericParams.isEmpty()) {
+                is FunDecl -> if (decl.name.contains('.')) {
+                    implDecls += decl
+                } else if (decl.genericParams.isEmpty()) {
                     if (decl.name in functions || decl.name in genericFuns) {
                         diagnostics.error(Category.Name, decl.span, "重复的函数 ${decl.name}")
                     }
@@ -164,6 +169,17 @@ internal fun Check.registerDecls(program: Program) {
             diagnostics.popFile()
         }
     }
+    // 契约实现延后注册收尾:集合计算(身份铸造归一)完成后,实现按集合解析铸造根。
+    computeContractSets()
+    for (d in implDecls) {
+        diagnostics.pushFile(program.declFiles[d])
+        try {
+            registerImpl(d, program)
+        } finally {
+            diagnostics.popFile()
+        }
+    }
+
 }
 
 /** 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。 */
