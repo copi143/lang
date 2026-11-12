@@ -14,8 +14,8 @@ import lumos.ast.low.*
 
 /** 内建下降：按实参类型分派到运行时函数；`rt_*` 的声明由 LowToLlvm 负责。 */
 /**
- * 内建函数下降入口:纯分派表;各内建的实现是本文件的私有扩展
- * (lowerXxx 系列,与被取代前的内联分支一一对应)。
+ * 内建函数下降入口：纯分派表；各内建的实现是本文件的私有扩展
+ * (lowerXxx 系列，与被取代前的内联分支一一对应)。
  */
 internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<CoreExpr>, call: CoreCallExpr): LV =
     when (name) {

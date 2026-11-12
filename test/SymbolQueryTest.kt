@@ -38,7 +38,7 @@ class SymbolQueryTest {
 
     @Test
     fun hoversBuiltinType() {
-        // 内建类型名走 BuiltinTypes 名录进符号表:悬停给出定义文档。
+        // 内建类型名走 BuiltinTypes 名录进符号表：悬停给出定义文档。
         // 行 2(0 基)是 struct 字段 `x: i32`。
         val h = SymbolQuery.hover(src, "t.lm", 2, colOf(2, "i32"))
         assertNotNull(h)

@@ -114,7 +114,7 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
             result.span,
         )
 
-    /** 逐个原子化子表达式;前导语句按实参/元素序累积。 */
+    /** 逐个原子化子表达式；前导语句按实参/元素序累积。 */
     private fun atomicAll(exprs: List<CoreExpr>): Pair<List<CoreStmt>, List<CoreExpr>> {
         val pre = mutableListOf<CoreStmt>()
         val atoms = exprs.map { e ->
@@ -140,7 +140,7 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
 
         is CoreBinaryExpr -> {
             val (leftPre, left) = atomic(expr.left)
-            // && / || 的右侧必须短路:其前导语句包进惰性块(求值移入绑定右值),
+            // && / || 的右侧必须短路：其前导语句包进惰性块(求值移入绑定右值),
             // 不能提升到左侧求值之前;其余二元运算两侧急切求值,前导语句正常
             // 按序前移(注意 atomic 可返回"非空前导 + 原子结果",不可误包块)。
             val rightLowered: Pair<List<CoreStmt>, CoreExpr> =

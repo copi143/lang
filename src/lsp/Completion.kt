@@ -28,7 +28,7 @@ import org.eclipse.lsp4j.CompletionItemKind
  *
  * 1. lenient 解析(ANTLR 错误恢复产出残缺树,use 依赖照常展开);
  * 2. 尽力 Check(忽略失败——顺带回填 NameExpr.symbol 与 BuiltinRegistry);
- * 3. 候选来自三层:语法层作用域走(局部绑定)+ 尽力 Check 的符号定型
+ * 3. 候选来自三层：语法层作用域走(局部绑定)+ 尽力 Check 的符号定型
  *    (接收者字段/枚举列)+ 声明表(全局符号/关键字)。
  *
  * 三个上下文:
@@ -39,13 +39,13 @@ import org.eclipse.lsp4j.CompletionItemKind
  *
  * 局部绑定的可见性按"声明位置在光标之前"近似(无词法作用域区间信息,
  * 同名取声明最晚者≈内层遮蔽);光标在两个函数之间时会看到前一函数的
- * 尾部绑定——过度提供而非错提供,编辑器前缀过滤下代价可忽略。
+ * 尾部绑定——过度提供而非错提供，编辑器前缀过滤下代价可忽略。
  */
 object Completion {
 
     data class Item(val label: String, val kind: CompletionItemKind, val detail: String?)
 
-    /** 文法关键字(含 true/false 字面量;来自 LumosLexer.g4 的保留词表)。 */
+    /** 文法关键字(含 true/false 字面量；来自 LumosLexer.g4 的保留词表)。 */
     private val keywords = listOf(
         "act", "as", "bitcast", "break", "continue", "def", "else", "enum", "fail", "false",
         "contract", "for", "fun", "if", "in", "leave", "mark", "match", "mut", "or", "pin", "return",

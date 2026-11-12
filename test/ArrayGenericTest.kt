@@ -3,7 +3,7 @@ package lumos
 import kotlin.test.Test
 
 /**
- * []T 数组泛化(第一版:标量元素 i32/i64/u8/f64/bool/char):
+ * []T 数组泛化(第一版：标量元素 i32/i64/u8/f64/bool/char):
  * 声明/传参/返回、array(n) 期望推断、len、下标读写、for-in、==、struct 字段。
  */
 class ArrayGenericTest : LumosTest() {
@@ -382,7 +382,7 @@ class ArrayGenericTest : LumosTest() {
 
     @Test
     fun plainBraceStructLiteralIsRejected() {
-        // 旧形式已移除:NAME { 是语法错误,提示走 #。
+        // 旧形式已移除:NAME { 是语法错误，提示走 #。
         assertDiagnostic(
             """
             struct S { n: i32 }

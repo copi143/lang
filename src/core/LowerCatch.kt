@@ -110,8 +110,8 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
     }
 
     /**
-     * 失败臂:errBind(或裸 fail 的匿名绑定)绑定 err 载荷;裸 fail 直接重抛
-     * (借用的 errName 在 emitter 中会保留一份所有权,随后 CoreScopeStmt
+     * 失败臂:errBind(或裸 fail 的匿名绑定)绑定 err 载荷；裸 fail 直接重抛
+     * (借用的 errName 在 emitter 中会保留一份所有权，随后 CoreScopeStmt
      * 退出时释放左侧 Result),否则求值右侧并存入结果槽。
      */
     private fun errBlockOf(
@@ -165,7 +165,7 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
     }
 
     /**
-     * 成功臂:结果类型仍是 Result(`f() or g()` 保 Result)时原样保留左侧,
+     * 成功臂：结果类型仍是 Result(`f() or g()` 保 Result)时原样保留左侧,
      * 否则剥 ok 载荷存入结果槽;void 结果无臂体。
      */
     private fun okBlockOf(

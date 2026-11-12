@@ -7,8 +7,8 @@ import lumos.ast.core.ConversionKind
 import lumos.ast.ConversionClassify
 
 /**
- * 转换语义分类(六类体系,见 docs/conversions.md)的数值域矩阵:
- * 扩展(无符源/有符→有符)值保持;收缩与浮侧转换规范化;同宽异符号重解释;
+ * 转换语义分类(六类体系，见 docs/conversions.md)的数值域矩阵:
+ * 扩展(无符源/有符→有符)值保持；收缩与浮侧转换规范化；同宽异符号重解释;
  * 精确界限内整→浮值保持(i32→f64 是,i64→f64 不是)。
  */
 class ConversionKindTest : LumosTest() {
@@ -24,7 +24,7 @@ class ConversionKindTest : LumosTest() {
 
     @Test
     fun integerMatrix() {
-        // 扩展:值保持
+        // 扩展：值保持
         assertEquals(ConversionKind.ValuePreserving, ConversionClassify.classify(bits(8), bits(32)))
         assertEquals(ConversionKind.ValuePreserving, ConversionClassify.classify(bits(8, u = true), bits(16, u = true)))
         assertEquals(ConversionKind.ValuePreserving, ConversionClassify.classify(bits(8, u = true), bits(16)))

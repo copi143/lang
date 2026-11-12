@@ -20,7 +20,7 @@ class AstBuilder {
     fun build(ctx: LumosParser.ProgramContext): Program = Program(ctx.decl().map { decl(it) }, span(ctx))
 
     /**
-     * 声明级隔离:lenient 装载(LSP)下,错误恢复的树可能缺 token(如 `fun f( ->`
+     * 声明级隔离:lenient 装载(LSP)下，错误恢复的树可能缺 token(如 `fun f( ->`
      * 的 NAME 为 null),本构建器会在 .text 上抛空指针。单条声明构建失败只把
      * 该声明降级为 UnsupportedDecl,其余声明照常产出——sema 不再因一处语法
      * 错误整体缺阵。严格装载(CLI)在语法错误时于 AstBuilder 之前即中止,
@@ -37,7 +37,7 @@ class AstBuilder {
             val u = ctx.useDecl()
             val t = u.useTarget()
             when {
-                // 全局根导入:期 3,装载点名。
+                // 全局根导入：期 3,装载点名。
                 t.DCOLON() != null -> UseDecl(
                     "::" + t.qualifiedName().text,
                     span(u),

@@ -6,7 +6,7 @@ import org.eclipse.lsp4j.services.LanguageClient
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 
-/** LSP 测试共用腿:录制诊断的客户端、零防抖服务器与 uri/open/change 工具。 */
+/** LSP 测试共用腿：录制诊断的客户端、零防抖服务器与 uri/open/change 工具。 */
 internal class LspTestFixture(dirName: String) {
     private class RecordingClient : LanguageClient {
         val published = mutableListOf<PublishDiagnosticsParams>()

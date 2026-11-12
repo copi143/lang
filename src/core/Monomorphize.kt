@@ -61,10 +61,10 @@ import lumos.sema.substituteVars
  * Core 分析(LastUse/FailOrder/Uniq)之前运行。
  *
  * - 具体函数体里带 instantiation 标记的 CoreCallExpr → 按修饰名生成模板的
- *   深拷贝实例(Var → 具体标量 | AnyObj 域,符号与帧号全部换新,字面量
+ *   深拷贝实例(Var → 具体标量 | AnyObj 域，符号与帧号全部换新，字面量
  *   携 Var 类型的在此做值域检查——与符号化检查合起来等价于每实例化检查);
  * - 实例体内再出现的实例标记递归展开(工作列到不动点);
- * - 调用点改指修饰名;模板本体从最终程序中移除(CoreCheck 之后只见具体)。
+ * - 调用点改指修饰名；模板本体从最终程序中移除(CoreCheck 之后只见具体)。
  */
 class Monomorphize(
     private val program: CoreProgram,
@@ -78,7 +78,7 @@ class Monomorphize(
         program.functions.sumOf { countLambdaFrames(it.body) }
 
     fun lower(): CoreProgram {
-        // 展开:从具体函数出发,工作列到不动点。
+        // 展开：从具体函数出发，工作列到不动点。
         val queue = ArrayDeque<Pair<CoreFunction, Boolean>>()
         program.functions.filter { it.genericParams.isEmpty() }.forEach { queue.add(it to false) }
         while (queue.isNotEmpty()) {

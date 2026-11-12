@@ -44,7 +44,7 @@ class ContractLspTest {
 
     @Test
     fun contractReferenceSitesHover() {
-        // Self 占位:契约签名里的接收者(专用符号)。
+        // Self 占位：契约签名里的接收者(专用符号)。
         assertTrue(hover(1, "Self").contains("契约签名的接收者占位"), "Self 悬停")
         // 依赖位(:> 后的契约名)与约束位([T: Show])→ 契约符号。
         assertTrue(hover(3, "Show").contains("contract Show"), hover(3, "Show"))

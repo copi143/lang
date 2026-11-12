@@ -5,21 +5,21 @@ import java.math.BigInteger
 /**
  * 数字字面量的统一解析(表达式字面量与 match 模式共用)。
  *
- * 文法(LumosLexer.g4)以单条 NUM 规则吃满最长匹配,进入解析的文本形态:
- *   十进制   = 数字位串,可带一个点(点后必须数字)  如 1_000 / 1.5 / 1.5'f64
+ * 文法(LumosLexer.g4)以单条 NUM 规则吃满最长匹配，进入解析的文本形态:
+ *   十进制   = 数字位串，可带一个点(点后必须数字)  如 1_000 / 1.5 / 1.5'f64
  *   进制     = [bBoOhH]' + 位串                    如 b'1010 / h'deff_f32
  *   后缀     = 最后一个 ' 之后的类型名              如 123'i32 / 456'f32(无点浮点)
- *   分隔符   = 夹在位之间的 _(纯分组,解析时剥除)
+ *   分隔符   = 夹在位之间的 _(纯分组，解析时剥除)
  *
  * 职责边界:
  * - 后缀定界(')、分隔符校验、进制字符集、数值转换与溢出检查在此收口,
  *   错误返回 [NumLit.Bad],由调用方走 UnsupportedExpr 等既有通道点名报告
  *   (词法层永不撕裂,123'i32'a / 1_ / 1__0 / H'FF 都是一个 token 进来);
- * - 大写进制前缀整词识别并算出正常值,但按语言约定报错并建议小写写法;
- * - 后缀到 SemaType 的映射不属于解析职责,仍由 Check 的
+ * - 大写进制前缀整词识别并算出正常值，但按语言约定报错并建议小写写法;
+ * - 后缀到 SemaType 的映射不属于解析职责，仍由 Check 的
  *   intLitType / floatLitType 负责(未知后缀原样透传,Check 点名)。
  */
-/** 带失败通道的解析结果(字符字面量等仍用;数字字面量见 [NumLit])。 */
+/** 带失败通道的解析结果(字符字面量等仍用；数字字面量见 [NumLit])。 */
 sealed interface ParsedNumber<out T> {
     data class Ok<out T>(val value: T) : ParsedNumber<T>
     data class Invalid(val reason: String) : ParsedNumber<Nothing>
@@ -29,16 +29,16 @@ sealed interface NumLit {
     /** 十进制/进制整数;tag 为 ' 后缀(null = 未写);值任意精度。 */
     data class Int(val value: BigInteger, val tag: String?) : NumLit
 
-    /** 浮点(带点,或无点浮点后缀 456'f32 = 456.0)。 */
+    /** 浮点(带点，或无点浮点后缀 456'f32 = 456.0)。 */
     data class Flt(val value: Double, val tag: String?) : NumLit
 
-    /** 文本不合法或数值不可表示;reason 面向使用者,可直接进入诊断。 */
+    /** 文本不合法或数值不可表示;reason 面向使用者，可直接进入诊断。 */
     data class Bad(val reason: String) : NumLit
 }
 
 object NumberLiterals {
     fun parse(raw: String): NumLit {
-        // 进制前缀引号位(b'/o'/h' 的 '):后缀搜索必须跳过它,否则 h'deff_f32
+        // 进制前缀引号位(b'/o'/h' 的 '):后缀搜索必须跳过它，否则 h'deff_f32
         // 的前缀 ' 会被误认成后缀定界。
         val prefixQuote = if (raw.length >= 2 && raw[1] == '\'' && raw[0] in "bBfFoOhH") 1 else -1
 

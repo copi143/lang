@@ -15,7 +15,7 @@ import kotlin.collections.*
  *
  * [check] 分三个相位:[registerDecls] 声明注册(重复名、变体载荷域) →
  * [inferConstTypes] 顶层 val 类型推导 → [checkDecls] 声明体检查(struct 字段域、
- * 函数体、常量初值)。本类按层拆成同包扩展文件:声明 CheckDecl.kt、
+ * 函数体、常量初值)。本类按层拆成同包扩展文件：声明 CheckDecl.kt、
  * 语句 CheckStmt.kt、表达式 CheckExpr.kt、调用 CheckCall.kt、类型解析 CheckType.kt;
  * 状态字段、相位驱动与作用域/符号管道留在本文件。
  */

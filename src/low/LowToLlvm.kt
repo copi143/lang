@@ -26,7 +26,7 @@ class LowToLlvm(private val module: LowModule) {
     fun emit(): String = m.use { m ->
         emitGlobals()
         declareUserFunctions()
-        // 宽整数打印函数先于函数体生成并登记,调用点经 rtFns 复用(避免同名重复声明)。
+        // 宽整数打印函数先于函数体生成并登记，调用点经 rtFns 复用(避免同名重复声明)。
         generateBitsPrinters()
         for (fn in module.functions) emitFunction(fn)
         emitMainWrapper()

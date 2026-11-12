@@ -29,7 +29,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     }
 
     is NamedType -> {
-        // 泛型类型参数:符号化检查/推断期间解析为 Var(单态化时替换)。
+        // 泛型类型参数：符号化检查/推断期间解析为 Var(单态化时替换)。
         if (ast.args.isEmpty() && ast.name in genericTypeParams) return SemaType.Var(ast.name)
         // 契约签名里的接收者占位:只在签名解析上下文生效,不进用户程序类型位。
         if (ast.args.isEmpty() && resolvingContractSig && ast.name == "Self") return SemaType.Self

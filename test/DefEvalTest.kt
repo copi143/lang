@@ -5,15 +5,15 @@ import kotlin.test.assertTrue
 
 /**
  * def 的完整编译期求值(Core 层 CoreEval):
- * 常量表达式/常量链/def 函数(含递归与 if)在编译期解释执行,调用点与引用点
- * 替换为字面量;失败(除零/递归过深/非常量引用/宽度越界)转带位置的诊断;
+ * 常量表达式/常量链/def 函数(含递归与 if)在编译期解释执行，调用点与引用点
+ * 替换为字面量；失败(除零/递归过深/非常量引用/宽度越界)转带位置的诊断;
  * def 定义即求值(eager),未引用的 def 错误不被掩盖。
  */
 class DefEvalTest : LumosTest() {
 
     @Test
     fun unsignedWraparoundComparesLikeRuntime() {
-        // 回归:u64 回绕值以 Long 位模式承载,编译期比较必须按无符号序,
+        // 回归:u64 回绕值以 Long 位模式承载，编译期比较必须按无符号序,
         // 与运行时 Ugt 一致(否则 def 折叠出与运行时相反的 bool)。
         runs(
             """

@@ -17,14 +17,14 @@ import lumos.diag.Category
  * - 泛型函数签名在 registerDecls 做一次**符号化解析**(T → SemaType.Var),
  *   体在 checkDecls 做一次**符号化检查**(T 作为不透明类型流动——v1 无约束,
  *   除移动/存储/传递/返回外的操作点名拒绝);
- * - 调用点做**实参推断**(结构统一,伪类型作通配物化进推断结果),算出
+ * - 调用点做**实参推断**(结构统一，伪类型作通配物化进推断结果),算出
  *   实例化键(每类型参数 → 具体标量 | Obj 域),登记进 [Check.genericInstantiations];
  * - 实际体生成在 Core 的单态化通道(Monomorphize):按键深拷贝模板并替换
  *   Var,字面量的值域检查发生在替换时——符号化检查 + 替换期检查合起来
  *   等价于"每实例化检查"(对无约束 T 而言)。
  */
 
-/** 调用点推断:把形参类型(可含 Var)与实参类型结构统一,收集绑定。 */
+/** 调用点推断：把形参类型(可含 Var)与实参类型结构统一，收集绑定。 */
 internal fun Check.unifyGeneric(param: SemaType, arg: SemaType, bindings: MutableMap<String, SemaType>): Boolean {
     if (param is SemaType.Var) {
         val bound = bindings[param.name]
@@ -64,7 +64,7 @@ internal fun substituteVars(t: SemaType, bindings: Map<String, SemaType>): SemaT
     else -> t
 }
 
-/** 实例化域归约:对象域 → AnyObj(共享 Obj 体);标量保持原类型。 */
+/** 实例化域归约：对象域 → AnyObj(共享 Obj 体);标量保持原类型。 */
 internal fun instantiationDomain(t: SemaType): SemaType =
     if (t.isObjType && t != SemaType.AnyObj) SemaType.AnyObj else t
 
@@ -75,8 +75,8 @@ internal fun mangleGeneric(name: String, args: List<SemaType>): String =
     }
 
 /**
- * 泛型体的符号化检查:参数与体按 T = Var(T) 检查(不透明);
- * `val x: T = 5` 的伪值吸收进 Var(字面量携带 Var 类型,替换期做值域检查)。
+ * 泛型体的符号化检查：参数与体按 T = Var(T) 检查(不透明);
+ * `val x: T = 5` 的伪值吸收进 Var(字面量携带 Var 类型，替换期做值域检查)。
  */
 internal fun Check.checkGenericFun(decl: FunDecl) {
     val savedColor = currentColor
@@ -102,9 +102,9 @@ internal fun Check.checkGenericFun(decl: FunDecl) {
 }
 
 /**
- * 泛型调用:实参推断(两遍——具体实参先绑定,伪值实参后物化进绑定/梯子)、
+ * 泛型调用：实参推断(两遍——具体实参先绑定，伪值实参后物化进绑定/梯子)、
  * 实例化登记(全具体时)与返回类型替换。符号化上下文里(泛型体内部调用泛型)
- * 绑定可含 Var——那是模板层嵌套,不登记实例,由外层实例化时在 Core 展开。
+ * 绑定可含 Var——那是模板层嵌套，不登记实例，由外层实例化时在 Core 展开。
  */
 internal fun Check.genericCall(
     decl: FunDecl,
@@ -121,7 +121,7 @@ internal fun Check.genericCall(
     }
     if (decl.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act(${decl.name})")
 
-    // 第一遍:具体实参统一绑定;伪值实参暂缓。
+    // 第一遍：具体实参统一绑定；伪值实参暂缓。
     val argTys = args.map { expr(it) }.toMutableList()
     val bindings = mutableMapOf<String, SemaType>()
     val deferred = mutableListOf<Int>()

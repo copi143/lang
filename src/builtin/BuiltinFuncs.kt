@@ -13,13 +13,13 @@ import lumos.ast.SemaType
  * 边界(docs/name-system.md):本包只收**名录与事实数据**;
  * 调用检查/下降发射的行为留在 sema/low。
  *
- * 注:parse 的注册表签名(展示/预导入用)与检查语义(表驱动,返回
+ * 注:parse 的注册表签名(展示/预导入用)与检查语义(表驱动，返回
  * `i32 or ParseErr` 的 immediate 形态)历史上就不同——合并时保真分离,
  * 两份数据都在本名录里。
  */
 object BuiltinFuncs {
 
-    /** 表驱动检查规格:位置实参期望 + 返回 + 元数报错的角色提示。 */
+    /** 表驱动检查规格：位置实参期望 + 返回 + 元数报错的角色提示。 */
     data class SimpleSpec(val params: List<SemaType>, val ret: SemaType, val hint: String)
 
     data class Decl(
@@ -76,7 +76,7 @@ object BuiltinFuncs {
             SimpleSpec(listOf(SemaType.Char), SemaType.Bool, "")),
     )
 
-    /** Check 的符号物化(预导入别名;用户同名声明 shadow 之,真身经 %% 恒可达)。 */
+    /** Check 的符号物化(预导入别名；用户同名声明 shadow 之，真身经 %% 恒可达)。 */
     val symbols: Map<String, BuiltinSymbol> by lazy {
         all.associate { it.name to BuiltinSymbol(it.name, it.sig) }
     }
@@ -86,7 +86,7 @@ object BuiltinFuncs {
         all.associate { it.path to symbols.getValue(it.name) }
     }
 
-    /** builtinCall 的表驱动检查表(只收录类型完全固定的内建;其余单独分支)。 */
+    /** builtinCall 的表驱动检查表(只收录类型完全固定的内建；其余单独分支)。 */
     val simpleSigs: Map<String, SimpleSpec> by lazy {
         all.mapNotNull { d -> d.simple?.let { d.name to it } }.toMap()
     }

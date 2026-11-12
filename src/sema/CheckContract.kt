@@ -18,19 +18,19 @@ import lumos.diag.Category
 /**
  * 契约层检查(§15:身份集合的命名视图)。
  *
- * - 声明注册:签名 SemaType 化(首参数 Self)→ 身份铸造(铸造契约路径⊕函数名⊕签名);
- * - 集合计算:依赖归一(:> 直连 / <: 反向为边),不动点并集——环 = 别名等价,自然收敛;
+ * - 声明注册：签名 SemaType 化(首参数 Self)→ 身份铸造(铸造契约路径⊕函数名⊕签名);
+ * - 集合计算：依赖归一(:> 直连 / <: 反向为边),不动点并集——环 = 别名等价，自然收敛;
  *   需求集同名双身份在声明处点名(经依赖继承为同一身份豁免);
- * - 实现注册:`fun A.foo(...)`:路径沿集合解析回铸造根,签名与声明完全一致
+ * - 实现注册:`fun A.foo(...)`:路径沿集合解析回铸造根，签名与声明完全一致
  *   (Self ≔ 接收者类型),进类型能力集与实现名录;
- * - 调用分派:方法式(接收者能力集,命中必须唯一)与限定式(身份路径直取),
+ * - 调用分派：方法式(接收者能力集，命中必须唯一)与限定式(身份路径直取),
  *   见 [CheckCall] 的 FieldExpr 分支。
  *
  * 命名空间预留:ContractSymbol.path 与 ContractIdentity.path 都是段列表(v1 单段);
  * 实现限定名第一版恰好两段(契约.函数),更长路径预留给命名空间。
  */
 
-/** 注册契约声明:重复名/签名形态(首参 Self、参数全 val)/契约内重名。 */
+/** 注册契约声明：重复名/签名形态(首参 Self、参数全 val)/契约内重名。 */
 internal fun Check.registerContract(decl: ContractDecl, program: Program) {
     if (decl.name in contracts || decl.name in structs || decl.name in marks ||
         decl.name in variantTypes || decl.name in enumTables
@@ -48,7 +48,7 @@ internal fun Check.registerContract(decl: ContractDecl, program: Program) {
                 }
             }
             val params = sig.params.map { resolveType(it.type) }
-            // 验证:签名必须至少含一个 Self(参数任意位或返回位)——否则与实现
+            // 验证：签名必须至少含一个 Self(参数任意位或返回位)——否则与实现
             // 类型无关联,进契约无意义。Self 的位置决定调用定位:
             // 首参数 = 方法形态(方法式可用);其他参数位 = 限定式按该位实参定位;
             // 仅返回位 = 构造形态(限定式按期望类型定位)。

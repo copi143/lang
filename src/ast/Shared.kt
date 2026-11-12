@@ -1,14 +1,14 @@
 package lumos.ast
 
 /**
- * 前端语法中被 Core 及后端（emit / low）在去糖之后仍持有的词汇与声明,按类别分文件:
+ * 前端语法中被 Core 及后端（emit / low）在去糖之后仍持有的词汇与声明，按类别分文件:
  * 词汇枚举与本文件、类型语法(TypeAst.kt)、语义类型(SemaType.kt)、
  * 解析符号(Symbol.kt)、声明(SharedDecl.kt)、模式(Pattern.kt)。
  *
  * 这一层是受控的共享面:Core AST 引用其中的词汇(BindKind、Symbol 族、
  * SemaType)与声明(struct / variant / 表 enum / mark)。函数与字段的
  * Check 解析结果经注入字段(FunDecl.semaReturnType / semaParams、
- * FieldDecl.sema、TableColumnDecl.sema)带给后端,后端不再有第二份
+ * FieldDecl.sema、TableColumnDecl.sema)带给后端，后端不再有第二份
  * TypeAst -> SemaType 解析。纯前端节点留在 Ast.kt。
  */
 

@@ -5,7 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** 语义高亮:词法层(残缺代码可用)+ Check 成功时的语义覆盖(引用按 symbol 分类)。 */
+/** 语义高亮：词法层(残缺代码可用)+ Check 成功时的语义覆盖(引用按 symbol 分类)。 */
 class SemanticTokensTest {
     private data class Tok(val line: Int, val char: Int, val len: Int, val type: String, val mods: Int)
 

@@ -8,14 +8,14 @@ import java.util.*
 import kotlin.collections.*
 
 /**
- * 调用检查:分派([call])与直接调用/函数值调用/变体构造/内建调用;
+ * 调用检查：分派([call])与直接调用/函数值调用/变体构造/内建调用;
  * 简单内建的签名表([simpleBuiltinSigs])。类壳与相位驱动见 Check.kt。
  */
 
 internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaType? = null): SemaType {
     val direct = unwrapGroup(expr.callee)
     if (direct is BuiltinPathExpr) {
-        // 内建根路径调用:树解析回裸名,走既有内建管线(符号本体在函数名录)。
+        // 内建根路径调用：树解析回裸名，走既有内建管线(符号本体在函数名录)。
         // 树持符号本体:%% 路径恒指内建,不受用户 shadow 影响。
         val sym = BuiltinTree.funcs[direct.segments]
         if (sym == null) {

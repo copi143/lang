@@ -9,14 +9,14 @@ import org.antlr.v4.runtime.Token
 import org.antlr.v4.runtime.tree.TerminalNode
 
 /**
- * 布局与分隔规范化(文法保持换行不敏感,这里用 token 行号与结构裁决):
+ * 布局与分隔规范化(文法保持换行不敏感，这里用 token 行号与结构裁决):
  *
  * 1. 声明层逗号列表(variant 成员、enum 表头、enum 行):
- *    单行书写(区域与收括号同一行)禁止尾逗号;多行书写(区域出现任何换行,
+ *    单行书写(区域与收括号同一行)禁止尾逗号；多行书写(区域出现任何换行,
  *    包括只是开/收括号另起一行)必须以尾逗号结束。
  *
  * 2. 语句分隔(block 与 lambda 体):相邻语句之间必须有分隔符——';'(显式)
- *    或换行(隐式)。';' 必须有效:后面还有语句(lambda 尾表达式视同语句),
+ *    或换行(隐式)。';' 必须有效：后面还有语句(lambda 尾表达式视同语句),
  *    尾随/连续/打头的分号全部非法。
  */
 object LayoutCheck {
@@ -90,7 +90,7 @@ object LayoutCheck {
         }
     }
 
-    /** trailing-逗号语义:收括号前(跳过隐藏空白与 NL token)的最后一个显著 token 是否为 ','。 */
+    /** trailing-逗号语义：收括号前(跳过隐藏空白与 NL token)的最后一个显著 token 是否为 ','。 */
     private fun prevSignificant(tokens: CommonTokenStream, index: Int): Token? {
         var i = index - 1
         while (i >= 0) {
@@ -103,7 +103,7 @@ object LayoutCheck {
 
     /**
      * 区域 = [open, close](含界符)。单行 ⇔ open 与 close 同处一行——区域出现任何换行
-     * (包括只是开/收括号另起一行)都算多行。多行必须以尾逗号收束,单行禁止尾逗号。
+     * (包括只是开/收括号另起一行)都算多行。多行必须以尾逗号收束，单行禁止尾逗号。
      */
     private fun checkRegion(
         what: String,

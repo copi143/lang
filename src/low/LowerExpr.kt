@@ -14,7 +14,7 @@ import lumos.ast.standard.IntLit
 import lumos.sema.isObjType
 
 internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (expr) {
-    // ≤64 位:Long 位模式(负值补码/≥2^63 正值经包装,发射零扩展即正确模式);
+    // ≤64 位:Long 位模式(负值补码/≥2^63 正值经包装，发射零扩展即正确模式);
     // 更宽:LowConstWide(发射层按小端 limb 拼装)。
     is CoreIntLit -> LV(
         if (expr.value.bitLength() <= 64) LowConstInt(expr.value.toLong(), ctx.requireInt(expr.type))

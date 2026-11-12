@@ -13,11 +13,11 @@ import org.antlr.v4.runtime.Token
 /**
  * 语义高亮(textDocument/semanticTokens)。
  *
- * 两层合成,语义层覆盖词法层:
+ * 两层合成，语义层覆盖词法层:
  * 1. 词法层永远可用(残缺代码也能高亮):关键字/字符串/数字/注释直接按词法规则分类;
  *    NAME 按前驱 token 定位声明名(fun/struct/val/for 后)与字段访问(. 后)、限定名(:: 后)。
  * 2. 语义层在 Load+Check 成功时叠加:Check 填好的 NameExpr/NameLValue.symbol 精确分类
- *    引用(局部变量/参数/函数/变体,天然处理遮蔽),NamedType 覆盖类型位置,
+ *    引用(局部变量/参数/函数/变体，天然处理遮蔽),NamedType 覆盖类型位置,
  *    NewExpr/ResultExpr/Pattern.Name 覆盖构造点与 match 模式。
  *
  * ANTLR 行列(1 基行、码点列)与 token 文本长度统一换算成 LSP 的 UTF-16 码元。
@@ -42,7 +42,7 @@ object SemanticHighlight {
     private const val M_DECLARATION = 1
     private const val M_BUILTIN = 2
 
-    /** 一条高亮:行(0 基)、列(UTF-16 码元)、长度(UTF-16)、类型、修饰位。 */
+    /** 一条高亮：行(0 基)、列(UTF-16 码元)、长度(UTF-16)、类型、修饰位。 */
     private class Hit(val line: Int, val col: Int, val len: Int, val type: Int, val mods: Int)
 
     fun compute(text: String, fileName: String): List<Int> {

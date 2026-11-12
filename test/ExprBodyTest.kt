@@ -2,7 +2,7 @@ package lumos
 
 import kotlin.test.Test
 
-/** 函数表达式体:`= expr` 严格展开为 `{ return expr }`(AstBuilder 合成,下游零改动)。 */
+/** 函数表达式体:`= expr` 严格展开为 `{ return expr }`(AstBuilder 合成，下游零改动)。 */
 class ExprBodyTest : LumosTest() {
     @Test
     fun allColorsAndContractImpls() {

@@ -5,16 +5,16 @@ import lumos.ast.NumArith
 import lumos.ast.SemaType
 
 /**
- * 内建类型名录:声明式的单一事实源。
+ * 内建类型名录：声明式的单一事实源。
  *
- * 消费方(全部派生,不再各自维护清单):
+ * 消费方(全部派生，不再各自维护清单):
  * - [resolveType][lumos.sema.Check.resolveType] 的类型名解析(含数值后缀 'i64 的映射);
  * - Check 的符号表(typeSymbols/LSP 悬停/补全/语义高亮);
  * - registerDecls 的同名重复检查(内建名不可被用户类型遮蔽——旧实现里
- *   `struct i32` 合法但被静默遮蔽,现在统一按重复报错);
+ *   `struct i32` 合法但被静默遮蔽，现在统一按重复报错);
  * - Layout 的第一版标量白名单、Completion 的类型候选。
  *
- * 新增内建类型只改这一处。Result 是唯一带类型参数的内建,解析仍走
+ * 新增内建类型只改这一处。Result 是唯一带类型参数的内建，解析仍走
  * resolveType 的专用分支(按实参构造 Or)。
  */
 object BuiltinTypes {
@@ -52,7 +52,7 @@ object BuiltinTypes {
 
     /**
      * 名字 → 类型。固定家族查表;**任意宽度整数按名生成**(i2..∞/u2..∞,
-     * N 不许前导零)——表层不设上限,效率合法化(LLVM 任意位宽原生支持)
+     * N 不许前导零)——表层不设上限，效率合法化(LLVM 任意位宽原生支持)
      * 与打印(>64 位按需生成 __print_bits{N})全部下沉给后端。
      * i1 不开放(1 位是 bool 的命题域)。浮点仍限 {32,64}。
      */
@@ -84,7 +84,7 @@ object BuiltinTypes {
     /** 符号表条目(LSP 悬停/高亮;declSpan 为 none,跳转定义按无位置处理)。 */
     fun symbols(): Map<String, BuiltinTypeSymbol> = all.associate { it.name to BuiltinTypeSymbol(it.name, it.sema, it.doc) }
 
-    /** 布局层第一版标量白名单(派生;与旧硬编码名单逐一对应)。 */
+    /** 布局层第一版标量白名单(派生；与旧硬编码名单逐一对应)。 */
     val layoutScalars: Set<String> = all.filter { it.layoutScalar }.map { it.name }.toSet()
 
     /** 数值类型名(字面量后缀域:'i64 即类型 i64)。 */

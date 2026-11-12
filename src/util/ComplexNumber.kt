@@ -11,7 +11,7 @@ data class ComplexNumber(
 ) {
     val conjugate: ComplexNumber get() = ComplexNumber(re, -im)
 
-    /** 模的平方(有理数域内精确,模本身可能无理)。 */
+    /** 模的平方(有理数域内精确，模本身可能无理)。 */
     val absSquared: RationalNumber get() = re * re + im * im
 
     operator fun unaryMinus(): ComplexNumber = ComplexNumber(-re, -im)
@@ -23,7 +23,7 @@ data class ComplexNumber(
     operator fun times(other: ComplexNumber): ComplexNumber =
         ComplexNumber(re * other.re - im * other.im, re * other.im + im * other.re)
 
-    /** 除法:乘以分母的共轭再除以模的平方(有理数域内精确)。 */
+    /** 除法：乘以分母的共轭再除以模的平方(有理数域内精确)。 */
     operator fun div(other: ComplexNumber): ComplexNumber {
         val d = other.absSquared
         require(!d.isZero) { "complex division by zero" }

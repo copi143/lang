@@ -6,7 +6,7 @@ import lumos.ast.SemaType
 /**
  * 内建根的名称树(%% 前缀路径的解析目标;docs/name-system.md §4)。
  *
- * 树形归置:类型在 `%%types.*`(num/logic/text/name/err),原语函数在
+ * 树形归置：类型在 `%%types.*`(num/logic/text/name/err),原语函数在
  * `%%num`/`%%text`/`%%array`/`%%io`。函数树只登记**路径 → 裸名**,符号本体
  * 仍在 Check 的函数名录(单一注册源);类型树从 [BuiltinTypes] 派生,
  * `%%` 路径恒指向编译器内嵌物——不可替换、不可 shadow。
@@ -27,7 +27,7 @@ object BuiltinTree {
             }
             m[path] = sema
         }
-        // 错误变体(as?/parse 的内建错误类型;注入为普通 variant)。
+        // 错误变体(as?/parse 的内建错误类型；注入为普通 variant)。
         m[listOf("types", "err", "CastErr")] = SemaType.Variant("CastErr")
         m[listOf("types", "err", "ParseErr")] = SemaType.Variant("ParseErr")
         m

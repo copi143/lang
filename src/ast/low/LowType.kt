@@ -87,7 +87,7 @@ enum class LowCastKind {
     FpTrunc;
 
     companion object {
-        /** 整数加宽的扩展方式,按源符号性选(无符号零扩展,有符号符号扩展)。 */
+        /** 整数加宽的扩展方式，按源符号性选(无符号零扩展，有符号符号扩展)。 */
         fun ext(signedness: Signedness) = if (signedness == Signedness.Signed) SExt else ZExt
     }
 }

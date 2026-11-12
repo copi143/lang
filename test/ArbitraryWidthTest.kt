@@ -2,7 +2,7 @@ package lumos
 
 import kotlin.test.Test
 
-/** 任意宽度整数(i2..∞):表层不设上限,合法化与打印下沉 LLVM(rt 槽 2 的幂对齐)。 */
+/** 任意宽度整数(i2..∞):表层不设上限，合法化与打印下沉 LLVM(rt 槽 2 的幂对齐)。 */
 class ArbitraryWidthTest : LumosTest() {
     @Test
     fun subByteAndOddWidthArithmetic() {
@@ -24,7 +24,7 @@ class ArbitraryWidthTest : LumosTest() {
 
     @Test
     fun wideBeyondI64() {
-        // i72:超过 i64 的宽度,打印走按需生成的 __print_bits72。
+        // i72:超过 i64 的宽度，打印走按需生成的 __print_bits72。
         runs(
             "act main -> i32 { val wide: i72 = 5'i72 ; print(wide + 1'i72) ; return 0 }",
             "6\n",

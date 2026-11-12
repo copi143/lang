@@ -18,12 +18,12 @@ import java.nio.file.Path
  * 装载图从入口出发:use 递归、同一文件只装载一次(身份键 = 规范形绝对路径)、
  * **自环拒绝**(直接 use 自身)、深环静默跳过重入(环上折返名由 Check 的
  * 归属判定屏蔽)。非入口文件的**单段顶层名**改写为内部名 `mN$原名`
- * (N = 装载序号;入口不前缀——单文件程序零变化);含点名的声明
- * (契约实现 `fun A.foo`)不机械改写,由 Check 按文件语境解析。
+ * (N = 装载序号；入口不前缀——单文件程序零变化);含点名的声明
+ * (契约实现 `fun A.foo`)不机械改写，由 Check 按文件语境解析。
  * 非入口文件的 main 是普通私有函数(不删除)。
  */
 object Load {
-    /** overlay:编辑器(LSP)在内存中打开的文档优先于磁盘内容;磁盘行为不受影响。 */
+    /** overlay:编辑器(LSP)在内存中打开的文档优先于磁盘内容；磁盘行为不受影响。 */
     fun load(
         source: String,
         fileName: String,
@@ -52,7 +52,7 @@ object Load {
         val isEntry: Boolean,
         val decls: List<Decl>,
         val rawUses: List<UseDecl>,
-        /** pub 短名 → 内部名(pub 声明直系;转发随后并入)。 */
+        /** pub 短名 → 内部名(pub 声明直系；转发随后并入)。 */
         val ownExports: MutableMap<String, String>,
         val imports: MutableMap<String, String>,
         /** pub use 的(别名→目标键),exports 二遍计算用。 */

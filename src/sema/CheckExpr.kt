@@ -11,7 +11,7 @@ import java.util.*
 import kotlin.collections.*
 
 /**
- * 表达式层检查:表达式分派([expr])与各形态(名字/一元/转换/下标/二元/
+ * 表达式层检查：表达式分派([expr])与各形态(名字/一元/转换/下标/二元/
  * 字面量定型/lambda/match/catch/if/块值)。类壳与相位驱动见 Check.kt。
  */
 
@@ -24,7 +24,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is CharLit -> SemaType.Char
         is NameExpr -> nameExpr(expr)
         is BuiltinPathExpr -> {
-            // 调用位由 [call] 拦截重写;独立出现的 %% 路径不是值。
+            // 调用位由 [call] 拦截重写；独立出现的 %% 路径不是值。
             diagnostics.error(
                 Category.Name, expr.span,
                 "%% 路径只在类型位与调用位可用(内建函数不作值)",

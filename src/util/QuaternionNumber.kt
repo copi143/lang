@@ -41,7 +41,7 @@ data class QuaternionNumber(
 
         fun of(real: Long, imag: Long): QuaternionNumber = of(RationalNumber.of(real), RationalNumber.of(imag))
 
-        /** 单位四元数:实部 1 或指定单位分量。 */
+        /** 单位四元数：实部 1 或指定单位分量。 */
         fun unit(component: Char): QuaternionNumber = when (component) {
             'r' -> ONE_R
             'i' -> ONE_I

@@ -5,7 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** LSP 诊断服务:打开/修改/关闭的发布行为、UTF-16 位置换算、use 依赖的内存覆盖。 */
+/** LSP 诊断服务：打开/修改/关闭的发布行为、UTF-16 位置换算、use 依赖的内存覆盖。 */
 class LspTest {
     @Test
     fun syntaxErrorIsPublishedOnOpen() {

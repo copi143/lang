@@ -16,20 +16,20 @@ import lumos.diag.Span
  * - 声明 `struct Box[T] { item: T }` 注册为模板(字段符号化解析,T → Var);
  * - 类型位/构造位出现 `Box[i32]` 时**实例化**:字段 sema 按 (T→i32) 替换,
  *   以修饰名 `Box$i32` 生成的具体 StructDecl 注入 structs 表与最终
- *   program.decls——Layout/下降/rt 槽全部按既有具体 struct 通道工作,零改动;
+ *   program.decls——Layout/下降/rt 槽全部按既有具体 struct 通道工作，零改动;
  * - struct **全单态化**(不做对象域擦除):字段需要精确类型(Box[string].item
  *   就是 string);泛型函数才做域擦除(参数只是流过)。
  */
 
-/** struct 实例化修饰名:按具体类型文本(非域归约)。 */
+/** struct 实例化修饰名：按具体类型文本(非域归约)。 */
 internal fun mangleStruct(name: String, args: List<SemaType>): String =
     name + "$" + args.joinToString("$") { TypeDisplay.type(it) }
 
-/** 实例化泛型 struct:字段 sema 替换、具体声明入表;同一实参集只生成一次。 */
+/** 实例化泛型 struct:字段 sema 替换、具体声明入表；同一实参集只生成一次。 */
 internal fun Check.instantiateStruct(decl: StructDecl, args: List<SemaType>, span: Span): SemaType {
     val mangled = mangleStruct(decl.name, args)
     if (mangled !in structs) {
-        // 自足实例化:签名解析可能早于 checkDecls 的模板符号化——缺 sema 就地补
+        // 自足实例化：签名解析可能早于 checkDecls 的模板符号化——缺 sema 就地补
         // (T → Var),使实例化顺序无关。
         if (decl.fields.any { it.sema == null }) {
             val saved = genericTypeParams

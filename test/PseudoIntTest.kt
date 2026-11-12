@@ -3,7 +3,7 @@ package lumos
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
-/** int/uint 编译期伪类型:无后缀整数字面量延迟物化(值已知,宽度待定)。 */
+/** int/uint 编译期伪类型：无后缀整数字面量延迟物化(值已知，宽度待定)。 */
 class PseudoIntTest : LumosTest() {
     @Test
     fun userExampleMaterializesAcrossBindings() {

@@ -8,15 +8,15 @@ import lumos.ast.TypeAst
 /** 布局层第一版标量白名单(派生自 BuiltinTypes.layoutScalars)。 */
 internal val scalarTypeNames: Set<String> = BuiltinTypes.layoutScalars
 
-/** 数组第一版允许的标量元素:任意数值(Bits)与 bool/char;name 是静态指针、string/struct 是对象,均不在内。 */
+/** 数组第一版允许的标量元素：任意数值(Bits)与 bool/char;name 是静态指针、string/struct 是对象，均不在内。 */
 internal val SemaType.isArrayElemScalar: Boolean
     get() = this is SemaType.Bits || this == SemaType.Bool || this == SemaType.Char
 
-/** 数组允许的元素类型:数值标量/bool/char,或对象(string/嵌套数组/struct/variant/闭包)。 */
+/** 数组允许的元素类型：数值标量/bool/char,或对象(string/嵌套数组/struct/variant/闭包)。 */
 internal val SemaType.isArrayElemAllowed: Boolean
     get() = isArrayElemScalar || this == SemaType.Str || this is SemaType.Array ||
         this is SemaType.Struct || this is SemaType.Variant || this is SemaType.Fun ||
-        // 泛型域:元素是类型参数(符号化期)或擦除后的统一对象域。
+        // 泛型域：元素是类型参数(符号化期)或擦除后的统一对象域。
         this is SemaType.Var || this == SemaType.AnyObj
 
 /** 对象类型(堆槽、引用计数语义):string/数组/struct/variant/闭包。 */

@@ -6,7 +6,7 @@ import lumos.diag.Span
 
 /**
  * 前端 AST 遍历骨架:SymbolQuery(悬停/跳转)、SemanticHighlight(语义高亮)、
- * Completion(补全)三个查询共用。骨架负责分派与递归,子类按需覆写叶子钩子
+ * Completion(补全)三个查询共用。骨架负责分派与递归，子类按需覆写叶子钩子
  * (名字引用/构造点/类型名/绑定)或个别复合节点(如补全的 BindStmt 不走类型、
  * LambdaExpr 绑参数名)。
  *
@@ -75,7 +75,7 @@ internal abstract class StandardWalker {
         }
     }
 
-    /** 绑定语句:默认走声明类型与初值;补全覆写为收集绑定。 */
+    /** 绑定语句：默认走声明类型与初值；补全覆写为收集绑定。 */
     protected open fun bindStmt(s: BindStmt) {
         type(s.type); expr(s.value)
     }
@@ -165,17 +165,17 @@ internal abstract class StandardWalker {
     /** catch 的 err 绑定(在左右值之间求值);默认无动作。 */
     protected open fun onErrBind(e: CatchExpr) {}
 
-    /** lambda:默认走参数类型 + 体 + 尾表达式;补全覆写为绑参数名。 */
+    /** lambda:默认走参数类型 + 体 + 尾表达式；补全覆写为绑参数名。 */
     protected open fun lambdaExpr(e: LambdaExpr) {
         e.params.forEach { type(it.second) }
         block(e.body)
         e.tailExpr?.let(::expr)
     }
 
-    /** match 模式;默认无动作(高亮/补全各自覆写)。 */
+    /** match 模式；默认无动作(高亮/补全各自覆写)。 */
     protected open fun pattern(p: Pattern) {}
 
-    /** 顶层声明:函数签名类型/体,struct/variant/表 enum 列类型与行值。 */
+    /** 顶层声明：函数签名类型/体,struct/variant/表 enum 列类型与行值。 */
     fun decl(d: Decl) {
         when (d) {
             is FunDecl -> {

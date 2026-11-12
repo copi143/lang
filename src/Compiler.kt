@@ -49,7 +49,7 @@ class Compiler {
     fun lowerToCore(source: String, fileName: String = "<src>"): CoreProgram {
         val p = prepareCore(source, fileName)
         var core = Desugar(p.program, p.flat, p.flatVariants).lower()
-        // def 的编译期求值:调用点/常量引用替换为字面量;失败转诊断(带位置)。
+        // def 的编译期求值：调用点/常量引用替换为字面量；失败转诊断(带位置)。
         val (evaled, evalFailures) = CoreEval(core).evaluate()
         if (evalFailures.isNotEmpty()) {
             val diagnostics = DiagnosticBag()

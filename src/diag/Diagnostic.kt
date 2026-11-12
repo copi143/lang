@@ -64,7 +64,7 @@ class DiagnosticBag {
     val all: List<Diagnostic> field = mutableListOf<Diagnostic>()
     var hasErrors: Boolean = false; private set
 
-    /** 当前检查声明的来源文件栈(sema 错误归声明所在文件;空栈归入口)。 */
+    /** 当前检查声明的来源文件栈(sema 错误归声明所在文件；空栈归入口)。 */
     private val fileStack = ArrayDeque<String>()
 
     fun pushFile(fileName: String?) {

@@ -12,7 +12,7 @@ sealed interface StandardNode : Node
 data class Program(
     val decls: List<Decl>,
     override val span: Span = Span.none,
-    /** 声明 -> 来源文件(Load 装载时回填;身份语义,LSP 跳转与诊断归属用)。 */
+    /** 声明 -> 来源文件(Load 装载时回填；身份语义,LSP 跳转与诊断归属用)。 */
     val declFiles: MutableMap<Decl, String> = java.util.IdentityHashMap(),
     /** 类型名 -> 符号(Check 登记后填充;LSP 类型名悬停/跳转用)。 */
     val typeSymbols: MutableMap<String, Symbol> = mutableMapOf(),
@@ -153,9 +153,9 @@ data class FieldExpr(
     var receiver: StandardExpr,
     var field: String,
     override val span: Span,
-    /** 字段名自身的位置(调用点重写后 callee 的悬停/跳转位;缺省用整段)。 */
+    /** 字段名自身的位置(调用点重写后 callee 的悬停/跳转位；缺省用整段)。 */
     val fieldSpan: Span? = null,
-    /** Check 重写为名字引用(模块常量限定访问);Desugar 按名产出,不走字段。 */
+    /** Check 重写为名字引用(模块常量限定访问);Desugar 按名产出，不走字段。 */
     var asNameRef: Boolean = false,
 ) : StandardExpr()
 
@@ -166,7 +166,7 @@ data class CallExpr(
     var callee: StandardExpr,
     var args: List<StandardExpr>,
     override val span: Span,
-    /** 泛型调用点由 Check 回填的类型实参(单态化消费;非泛型调用为 null)。 */
+    /** 泛型调用点由 Check 回填的类型实参(单态化消费；非泛型调用为 null)。 */
     var instantiation: List<SemaType>? = null,
     /** 契约身份分派(泛型体内的能力调用;Desugar → CoreDispatchCall)。 */
     var dispatch: lumos.ast.ContractIdentity? = null,
@@ -190,7 +190,7 @@ data class ArrayLit(
 
 data class GroupExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
 
-/** 内建根路径表达式(%%text.len):只在类型位与调用位合法,树路径解析。 */
+/** 内建根路径表达式(%%text.len):只在类型位与调用位合法，树路径解析。 */
 data class BuiltinPathExpr(val segments: List<String>, override val span: Span) : StandardExpr()
 
 data class WrapExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
@@ -246,7 +246,7 @@ data class MatchArm(val pattern: Pattern, val result: StandardExpr, override val
 
 data class Capture(
     val name: String,
-    /** 捕获类型:整型伪值物化时回写(见 Check.materializeSymbol)。 */
+    /** 捕获类型：整型伪值物化时回写(见 Check.materializeSymbol)。 */
     var type: SemaType,
     val isMutable: Boolean,
     val symbol: Symbol? = null,

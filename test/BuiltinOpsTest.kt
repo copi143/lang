@@ -3,8 +3,8 @@ package lumos
 import kotlin.test.Test
 
 /**
- * 数值与集合内建:abs / min / max(同型数值,无符比较按无符语义)、
- * substr(越界 trap)、concat(标量与对象数组拼接,元素逐份引用)。
+ * 数值与集合内建:abs / min / max(同型数值，无符比较按无符语义)、
+ * substr(越界 trap)、concat(标量与对象数组拼接，元素逐份引用)。
  */
 class BuiltinOpsTest : LumosTest() {
 
@@ -144,7 +144,7 @@ class BuiltinOpsTest : LumosTest() {
 
     @Test
     fun ufcsWorksAcrossAllBuiltins() {
-        // 回归:下降层的 UFCS 名录曾停在最初 5 个内建,其余经 recv.f() 调用
+        // 回归：下降层的 UFCS 名录曾停在最初 5 个内建，其余经 recv.f() 调用
         // 直接内部崩溃;名录现由 Check 注册表派生(登记即生效)。
         runs(
             """

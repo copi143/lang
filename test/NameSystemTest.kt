@@ -5,12 +5,12 @@ import kotlin.test.assertTrue
 
 /**
  * 名字体系期 1:内建根(%%)与保留名制废除(docs/name-system.md)。
- * %% 路径恒指编译器内嵌物;内建裸名是预导入别名,用户同名声明 = shadow。
+ * %% 路径恒指编译器内嵌物；内建裸名是预导入别名，用户同名声明 = shadow。
  */
 class NameSystemTest : LumosTest() {
     @Test
     fun builtinPathsResolve() {
-        // 类型位与调用位全形态;任意宽度按名生成;错误变体类型可达。
+        // 类型位与调用位全形态；任意宽度按名生成；错误变体类型可达。
         runs(
             """
             act main() -> i32 {

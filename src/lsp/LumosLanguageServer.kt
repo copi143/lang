@@ -19,13 +19,13 @@ import java.util.concurrent.*
  * 诊断先行的 LSP 服务:
  * - 文档同步 TextDocumentSyncKind.Full(didChange 推送全文),变更防抖后全量 Load + Check;
  * - 打开的文档以内存文本参与 use 依赖装载(未保存的修改立即生效于依赖它的文件);
- * - 任一文档变化后重查全部打开文档(use 依赖图未建反向索引,文件数少,全量代价可忽略);
- * - 装载走 lenient 通道:语法错误按声明粒度隔离(AstBuilder 降级为 UnsupportedDecl),
+ * - 任一文档变化后重查全部打开文档(use 依赖图未建反向索引，文件数少，全量代价可忽略);
+ * - 装载走 lenient 通道：语法错误按声明粒度隔离(AstBuilder 降级为 UnsupportedDecl),
  *   其余声明照常 sema——依赖文件的语法错误不再让整条装载链缺阵;Check 中途抛出时
  *   已收集的诊断照常发布。CLI 编译主路径保持严格(语法错误即中止)。
  *
- * 文档以「规范 URI」(Path.toUri 百分号编码)为键做路径匹配,发布诊断时回显客户端发来的原始
- * URI——编辑器总是发送编码后的 URI,手写测试可能发裸路径,两者都要能工作。
+ * 文档以「规范 URI」(Path.toUri 百分号编码)为键做路径匹配，发布诊断时回显客户端发来的原始
+ * URI——编辑器总是发送编码后的 URI,手写测试可能发裸路径，两者都要能工作。
  */
 class LumosLanguageServer(
     private val debounceMs: Long = 250,
@@ -86,7 +86,7 @@ class LumosLanguageServer(
 
     private fun canonicalKey(uri: String): String = uriToPath(uri)?.toUri()?.toString() ?: uri
 
-    /** 打开文档的内存文本优先于磁盘;保存与否不影响依赖文件看到的版本。 */
+    /** 打开文档的内存文本优先于磁盘；保存与否不影响依赖文件看到的版本。 */
     private fun overlay(): (Path) -> String? = { path -> docs[path.toUri().toString()]?.text }
 
     private fun scheduleCheck() {
@@ -94,7 +94,7 @@ class LumosLanguageServer(
         pending = scheduler.schedule({ checkDirty() }, debounceMs, TimeUnit.MILLISECONDS)
     }
 
-    /** 测试用:与后台检查线程会合(防抖为 0 时,先入队的检查先于本栅栏执行)。 */
+    /** 测试用：与后台检查线程会合(防抖为 0 时，先入队的检查先于本栅栏执行)。 */
     internal fun awaitChecks() {
         scheduler.submit { }.get()
     }

@@ -8,16 +8,16 @@ import java.util.*
 import kotlin.collections.*
 
 /**
- * 声明层检查:注册([registerDecls] 重复名/变体载荷域)、顶层 val 类型推导、
+ * 声明层检查：注册([registerDecls] 重复名/变体载荷域)、顶层 val 类型推导、
  * 声明体检查(struct 字段域/函数体/常量初值)、非局部退出安全、注解校验
  * 与表 enum(列域/行唯一性)。类壳与相位驱动见 Check.kt。
  */
 
-/** 声明注册:struct/fun/常量/mark/variant/enum 登记进符号表;重复名与
- *  变体载荷域在此报错。省略类型的顶层 val 先按 Error 占位,类型推导
+/** 声明注册:struct/fun/常量/mark/variant/enum 登记进符号表；重复名与
+ *  变体载荷域在此报错。省略类型的顶层 val 先按 Error 占位，类型推导
  *  在 [inferConstTypes] 按声明序回填。 */
 internal fun Check.registerDecls(program: Program) {
-    // 契约实现(限定名函数)延后注册:依赖集合计算完成(铸造路径沿集合解析)。
+    // 契约实现(限定名函数)延后注册：依赖集合计算完成(铸造路径沿集合解析)。
     val implDecls = mutableListOf<FunDecl>()
     for (decl in program.decls) {
         diagnostics.pushFile(program.declFiles[decl])

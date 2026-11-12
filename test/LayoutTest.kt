@@ -5,7 +5,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import lumos.diag.CompileError
 
-/** 声明层逗号列表的布局规范化:单行禁尾逗号、多行(含收括号另起一行)必尾逗号。 */
+/** 声明层逗号列表的布局规范化：单行禁尾逗号、多行(含收括号另起一行)必尾逗号。 */
 class LayoutTest : LumosTest() {
     private val main = "act main -> i32 { return 0 }"
 
@@ -55,7 +55,7 @@ class LayoutTest : LumosTest() {
 
     @Test
     fun braceOnOwnLineCountsAsMultiline() {
-        // 元素全在一行、但收括号另起一行:仍属多行书写,必须尾逗号。
+        // 元素全在一行、但收括号另起一行：仍属多行书写，必须尾逗号。
         val d = assertDiagnostic(
             """
             variant Err { bad, timeout

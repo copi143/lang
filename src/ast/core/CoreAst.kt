@@ -36,9 +36,9 @@ data class CoreFunction(
     val frameId: Int,
     /** `@inline` 等来源的强制内联策略；默认 Normal。 */
     val inlinePolicy: InlinePolicy = InlinePolicy.Normal,
-    /** 泛型类型参数名;非空即模板(单态化通道深拷贝替换后按修饰名生成)。 */
+    /** 泛型类型参数名；非空即模板(单态化通道深拷贝替换后按修饰名生成)。 */
     val genericParams: List<String> = emptyList(),
-    /** 带契约约束的泛型参数名(域归约豁免:实例键保持具体类型——身份分派
+    /** 带契约约束的泛型参数名(域归约豁免：实例键保持具体类型——身份分派
      *  依赖定位实参的具体类型,AnyObj 共享体会丢失分派信息)。 */
     val genericConstraints: Set<String> = emptySet(),
     /** 由 CoreUniq 在 Core 上填充；默认空表示尚未分析或无优化点。 */
@@ -176,7 +176,7 @@ sealed class CoreExpr : CoreNode {
     abstract val type: SemaType
 }
 
-/** 契约身份分派调用(泛型体内符号化的能力调用;定位位由身份的 Self 位置决定,
+/** 契约身份分派调用(泛型体内符号化的能力调用；定位位由身份的 Self 位置决定,
  * 单态化时按定位实参的具体类型解析为具体实现调用)。 */
 data class CoreDispatchCall(
     val identity: lumos.ast.ContractIdentity,
@@ -266,19 +266,19 @@ data class CoreCastExpr(
     val inner: CoreExpr,
     /** 转换的语义分类(Desugar 时由 classifyConversion 判定,CoreCheck 校验一致)。 */
     val kind: ConversionKind,
-    /** 可失败维度(将来语法层 as?/to? 等的映射位;数值域现恒 false)。 */
+    /** 可失败维度(将来语法层 as?/to? 等的映射位；数值域现恒 false)。 */
     val fallible: Boolean = false,
     override val type: SemaType,
     override val span: Span,
 ) : CoreExpr()
 
 /**
- * 类型转换的语义分类(六类;属性矩阵见 docs/conversions.md):
- *  - [ValuePreserving] 值保持:抽象值不变,来回还原(如 i8→i32、i32→f64);
- *  - [Canonicalizing] 规范化:可能改变值,但来回转换稳定(如 i32→i8 截断、f64→f32 舍入);
- *  - [Reinterpretation] 重解释:底层表示不变,抽象值可能变(如同宽 u32→i32);
- *  - [View] 视图:新对象持源引用并提供不同视图(数值域无生产者,预留);
- *  - [Unrestricted] 无保证:其余转换(预留)。
+ * 类型转换的语义分类(六类；属性矩阵见 docs/conversions.md):
+ *  - [ValuePreserving] 值保持：抽象值不变，来回还原(如 i8→i32、i32→f64);
+ *  - [Canonicalizing] 规范化：可能改变值，但来回转换稳定(如 i32→i8 截断、f64→f32 舍入);
+ *  - [Reinterpretation] 重解释：底层表示不变，抽象值可能变(如同宽 u32→i32);
+ *  - [View] 视图：新对象持源引用并提供不同视图(数值域无生产者，预留);
+ *  - [Unrestricted] 无保证：其余转换(预留)。
  */
 enum class ConversionKind { ValuePreserving, Canonicalizing, Reinterpretation, View, Unrestricted }
 
@@ -301,7 +301,7 @@ data class CoreCallExpr(
     val args: List<CoreExpr>,
     override val type: SemaType,
     override val span: Span,
-    /** 泛型调用点的类型实参(Check 回填,Desugar 转录;单态化消费)。 */
+    /** 泛型调用点的类型实参(Check 回填,Desugar 转录；单态化消费)。 */
     val instantiation: List<SemaType>? = null,
 ) : CoreExpr()
 

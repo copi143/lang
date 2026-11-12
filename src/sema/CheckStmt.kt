@@ -8,7 +8,7 @@ import java.util.*
 import kotlin.collections.*
 
 /**
- * 语句层检查:语句分派([stmt])与各形态;赋值目标可写性与类型;
+ * 语句层检查：语句分派([stmt])与各形态；赋值目标可写性与类型;
  * lambda 退出的类型合并。类壳与相位驱动见 Check.kt。
  */
 
@@ -70,7 +70,7 @@ internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: Sema
     }
 }
 
-/** 绑定语句:声明/推断类型、mut/别名/mark 约束,定义符号并登记未处理 Result。 */
+/** 绑定语句：声明/推断类型、mut/别名/mark 约束，定义符号并登记未处理 Result。 */
 internal fun Check.bindStmt(stmt: BindStmt) {
     if (stmt.kind == BindKind.Mut) noteActEffect(stmt.span, "fun 里不能使用 mut")
     val declaredTy = stmt.type?.let { resolveType(it) }
@@ -84,7 +84,7 @@ internal fun Check.bindStmt(stmt: BindStmt) {
     checkAlias(stmt.kind, stmt.value, stmt.span)
     val symbol = LocalSymbol(stmt.name, ty, stmt.kind)
     define(symbol, stmt.span)
-    // 伪类型绑定登记待物化:后续接触具体类型时回写字面量与符号。
+    // 伪类型绑定登记待物化：后续接触具体类型时回写字面量与符号。
     if (ty is SemaType.PseudoInt) pendingInts[symbol] = stmt.value
     if (ty is SemaType.Or) unusedResults[symbol] = stmt.span
 }

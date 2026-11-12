@@ -9,7 +9,7 @@ import org.antlr.v4.runtime.*
 object Parse {
     /**
      * @param lenient 为 true 时不因诊断抛出:ANTLR 错误恢复仍产出(残缺)树,
-     * 供 LSP 补全等需要容错消费方的场景;编译主路径保持失败即中止。
+     * 供 LSP 补全等需要容错消费方的场景；编译主路径保持失败即中止。
      */
     fun parse(source: String, fileName: String, diagnostics: DiagnosticBag, lenient: Boolean = false): Program {
         val lexer = LumosLexer(CharStreams.fromString(source, fileName))

@@ -8,7 +8,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-/** 数字字面量统一解析:后缀 '定界、分隔符、进制、无点浮点,与三处消费点(表达式/浮点/match 模式)。 */
+/** 数字字面量统一解析：后缀 '定界、分隔符、进制、无点浮点，与三处消费点(表达式/浮点/match 模式)。 */
 class NumberLiteralTest : LumosTest() {
     // ----- NumberLiterals.parse:整数 -----
 

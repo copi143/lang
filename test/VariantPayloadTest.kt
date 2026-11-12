@@ -3,7 +3,7 @@ package lumos
 import kotlin.test.Test
 
 /**
- * 变体载荷扩展:MIXED 形态(类型级,载荷含非 i32/bool 时)——槽 0 tag,
+ * 变体载荷扩展:MIXED 形态(类型级，载荷含非 i32/bool 时)——槽 0 tag,
  * 槽 1 载荷 8 字节(窄标量低 4 位、宽标量全 8、对象为 Obj*)。
  * 释放/克隆/COW 走 MIXED 机制,== 走 rt_deep_eq(string 载荷逐字比较)。
  */
@@ -47,7 +47,7 @@ class VariantPayloadTest : LumosTest() {
 
     @Test
     fun mixedVariantAtCollidingTypeIdStaysConsistent() {
-        // 回归:struct/variant 与内建形态共享 type_id 数字空间,用户第 4 个
+        // 回归:struct/variant 与内建形态共享 type_id 数字空间，用户第 4 个
         // 声明(含注入的 CastErr/ParseErr)恰为 5;按 type_id 判定槽基址会
         // 把掩码当槽位写掉(泄漏/克隆漏 retain/深比较错)。
         runs(
