@@ -74,7 +74,7 @@ class NameSystemTest : LumosTest() {
     @Test
     fun preludeDefaultIsDocumentedForm() {
         // 默认预导入的文档化形态:每个裸名都能映射到 %% 路径(树与名录互洽)。
-        val prelude = lumos.sema.BuiltinTree.defaultPrelude
+        val prelude = lumos.builtin.BuiltinTree.defaultPrelude
         assertTrue(prelude.containsKey("i32") && prelude["i32"] == listOf("types", "num", "i32"), prelude.toString())
         assertTrue(prelude.containsKey("string") && prelude["string"] == listOf("types", "text", "string"))
         assertTrue(prelude.containsKey("len") && prelude["len"] == listOf("text", "len"))

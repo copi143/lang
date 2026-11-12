@@ -1,4 +1,4 @@
-package lumos.sema
+package lumos.builtin
 
 import lumos.ast.NumArith
 import lumos.ast.SemaType
@@ -42,17 +42,8 @@ object BuiltinTree {
             } else null
         }
 
-    /** 函数路径 → 符号本体(树是根:恒可达,不受用户 shadow 影响)。 */
-    val funcs: Map<List<String>, lumos.ast.BuiltinSymbol> = buildMap {
-        val byBare = builtinFuncSymbols
-        for (n in listOf("abs", "min", "max")) put(listOf("num", n), byBare.getValue(n))
-        for (n in listOf(
-            "len", "substr", "find", "contains", "starts_with", "ends_with",
-            "upper", "lower", "trim", "chr", "codepoint", "is_ascii", "str", "bytes", "parse",
-        )) put(listOf("text", n), byBare.getValue(n))
-        for (n in listOf("array", "push", "concat", "slice")) put(listOf("array", n), byBare.getValue(n))
-        put(listOf("io", "print"), byBare.getValue("print"))
-    }
+    /** 函数路径 → 符号本体(树是根:恒可达,不受用户 shadow 影响;派生自 BuiltinFuncs)。 */
+    val funcs: Map<List<String>, lumos.ast.BuiltinSymbol> get() = BuiltinFuncs.treeFuncs
 
     /** 默认预导入的文档化形态(裸名 → 内建路径;期 1 裸名行为等价于既有名录)。 */
     val defaultPrelude: Map<String, List<String>> by lazy {

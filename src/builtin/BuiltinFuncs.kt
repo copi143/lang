@@ -1,0 +1,92 @@
+package lumos.builtin
+
+import lumos.ast.BuiltinSymbol
+import lumos.ast.Color
+import lumos.ast.SemaType
+
+/**
+ * 内建函数名录——**单一事实源**(名字体系 %% 根的函数面):
+ * 一份声明(签名 + 树路径 + 表驱动检查规格)派生三张消费表——
+ * Check 的符号物化([symbols])、%% 树的路径表([treeFuncs])、
+ * builtinCall 的简单内建签名检查([simpleSigs])。
+ *
+ * 边界(docs/name-system.md):本包只收**名录与事实数据**;
+ * 调用检查/下降发射的行为留在 sema/low。
+ *
+ * 注:parse 的注册表签名(展示/预导入用)与检查语义(表驱动,返回
+ * `i32 or ParseErr` 的 immediate 形态)历史上就不同——合并时保真分离,
+ * 两份数据都在本名录里。
+ */
+object BuiltinFuncs {
+
+    /** 表驱动检查规格:位置实参期望 + 返回 + 元数报错的角色提示。 */
+    data class SimpleSpec(val params: List<SemaType>, val ret: SemaType, val hint: String)
+
+    data class Decl(
+        val name: String,
+        val sig: SemaType.Fun,
+        /** %% 树路径(如 [text, len])。 */
+        val path: List<String>,
+        val simple: SimpleSpec? = null,
+    )
+
+    private fun f(params: List<SemaType>, ret: SemaType, act: Boolean = false) =
+        SemaType.Fun(params, ret, if (act) Color.Act else Color.Fun)
+
+    private fun str() = SemaType.Str
+    private fun i32() = SemaType.I32
+
+    val all: List<Decl> = listOf(
+        Decl("print", f(listOf(i32()), SemaType.Unit, act = true), listOf("io", "print")),
+        Decl("array", f(listOf(i32()), SemaType.Array(i32())), listOf("array", "array")),
+        Decl("len", f(listOf(SemaType.Array(i32())), i32()), listOf("text", "len")),
+        Decl("codepoint", f(listOf(SemaType.Char), i32()), listOf("text", "codepoint"),
+            SimpleSpec(listOf(SemaType.Char), i32(), "")),
+        Decl("chr", f(listOf(i32()), SemaType.Char), listOf("text", "chr"),
+            SimpleSpec(listOf(i32()), SemaType.Char, "")),
+        Decl("abs", f(listOf(i32()), i32()), listOf("num", "abs")),
+        Decl("min", f(listOf(i32(), i32()), i32()), listOf("num", "min")),
+        Decl("max", f(listOf(i32(), i32()), i32()), listOf("num", "max")),
+        Decl("substr", f(listOf(str(), i32(), i32()), str()), listOf("text", "substr"),
+            SimpleSpec(listOf(str(), i32(), i32()), str(), "(string, start, len)")),
+        Decl("upper", f(listOf(str()), str()), listOf("text", "upper"),
+            SimpleSpec(listOf(str()), str(), "")),
+        Decl("lower", f(listOf(str()), str()), listOf("text", "lower"),
+            SimpleSpec(listOf(str()), str(), "")),
+        Decl("trim", f(listOf(str()), str()), listOf("text", "trim"),
+            SimpleSpec(listOf(str()), str(), "")),
+        Decl("starts_with", f(listOf(str(), str()), SemaType.Bool), listOf("text", "starts_with"),
+            SimpleSpec(listOf(str(), str()), SemaType.Bool, "(string, string)")),
+        Decl("ends_with", f(listOf(str(), str()), SemaType.Bool), listOf("text", "ends_with"),
+            SimpleSpec(listOf(str(), str()), SemaType.Bool, "(string, string)")),
+        Decl("push", f(listOf(SemaType.Array(i32()), i32()), SemaType.Array(i32())), listOf("array", "push")),
+        Decl("find", f(listOf(str(), str()), i32()), listOf("text", "find"),
+            SimpleSpec(listOf(str(), str()), i32(), "(string, string)")),
+        Decl("contains", f(listOf(str(), str()), SemaType.Bool), listOf("text", "contains"),
+            SimpleSpec(listOf(str(), str()), SemaType.Bool, "(string, string)")),
+        Decl("slice", f(listOf(SemaType.Array(i32()), i32(), i32()), SemaType.Array(i32())), listOf("array", "slice")),
+        Decl("parse", f(listOf(str()), i32()), listOf("text", "parse"),
+            SimpleSpec(listOf(str()), SemaType.Or(i32(), SemaType.Variant("ParseErr")), "")),
+        Decl("concat", f(listOf(SemaType.Array(i32()), SemaType.Array(i32())), SemaType.Array(i32())), listOf("array", "concat")),
+        Decl("bytes", f(listOf(str()), SemaType.Array(i32())), listOf("text", "bytes"),
+            SimpleSpec(listOf(str()), SemaType.Array(i32()), "")),
+        Decl("str", f(listOf(SemaType.Char), str()), listOf("text", "str")),
+        Decl("is_ascii", f(listOf(SemaType.Char), SemaType.Bool), listOf("text", "is_ascii"),
+            SimpleSpec(listOf(SemaType.Char), SemaType.Bool, "")),
+    )
+
+    /** Check 的符号物化(预导入别名;用户同名声明 shadow 之,真身经 %% 恒可达)。 */
+    val symbols: Map<String, BuiltinSymbol> by lazy {
+        all.associate { it.name to BuiltinSymbol(it.name, it.sig) }
+    }
+
+    /** %% 树的函数路径表(路径 → 符号本体)。 */
+    val treeFuncs: Map<List<String>, BuiltinSymbol> by lazy {
+        all.associate { it.path to symbols.getValue(it.name) }
+    }
+
+    /** builtinCall 的表驱动检查表(只收录类型完全固定的内建;其余单独分支)。 */
+    val simpleSigs: Map<String, SimpleSpec> by lazy {
+        all.mapNotNull { d -> d.simple?.let { d.name to it } }.toMap()
+    }
+}

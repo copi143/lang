@@ -1,6 +1,7 @@
 // 解析符号(Symbol 族)与内建名录:Check 符号表的条目形态。
 package lumos.ast
 
+import lumos.builtin.BuiltinTypes
 import lumos.diag.Span
 
 sealed interface Symbol {

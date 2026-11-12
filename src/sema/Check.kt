@@ -1,5 +1,7 @@
 package lumos.sema
 
+import lumos.builtin.BuiltinTree
+import lumos.builtin.BuiltinTypes
 import lumos.ast.*
 import lumos.ast.standard.*
 import lumos.diag.Category

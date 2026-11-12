@@ -1,5 +1,7 @@
 package lumos.sema
 
+import lumos.builtin.BuiltinTree
+import lumos.builtin.BuiltinTypes
 import java.math.BigInteger
 
 import lumos.ast.*

@@ -1,5 +1,6 @@
 package lumos.lsp
 
+import lumos.builtin.BuiltinTypes
 import lumos.ast.ContractDecl
 import lumos.ast.BuiltinRegistry
 import lumos.ast.DefConstDecl
@@ -14,7 +15,6 @@ import lumos.ast.standard.*
 import lumos.diag.DiagnosticBag
 import lumos.parse.Load
 import lumos.parse.LumosLexer
-import lumos.sema.BuiltinTypes
 import lumos.sema.Check
 import org.antlr.v4.runtime.CharStreams
 import org.antlr.v4.runtime.Token

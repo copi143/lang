@@ -1,5 +1,6 @@
 package lumos.parse
 
+import lumos.builtin.BuiltinTree
 import lumos.ast.Decl
 import lumos.ast.FunDecl
 import lumos.ast.SharedDecl
@@ -205,7 +206,7 @@ object Load {
                 decls = emptyList(), rawUses = emptyList(),
                 ownExports = mutableMapOf(), imports = mutableMapOf(), reExports = mutableMapOf(),
             )
-            val preludeNames = lumos.sema.BuiltinTree.defaultPrelude.keys
+            val preludeNames = lumos.builtin.BuiltinTree.defaultPrelude.keys
             for (m in members) {
                 val name = m.fileName.toString()
                 if (name.startsWith(".")) continue // 隐藏排除

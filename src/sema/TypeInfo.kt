@@ -1,5 +1,6 @@
 package lumos.sema
 
+import lumos.builtin.BuiltinTypes
 import lumos.ast.ParenType
 import lumos.ast.SemaType
 import lumos.ast.TypeAst

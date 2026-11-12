@@ -1,5 +1,6 @@
 package lumos.lsp
 
+import lumos.builtin.BuiltinTypes
 import lumos.ast.*
 import lumos.ast.standard.*
 import lumos.diag.DiagnosticBag
@@ -107,7 +108,7 @@ object SymbolQuery {
                     "Self", lumos.ast.SemaType.Self, "契约签名的接收者占位(实现处被具体类型替换)",
                 ) else null
                 ?: run {
-                val sema = lumos.sema.BuiltinTypes.byName[key] ?: return@run null
+                val sema = lumos.builtin.BuiltinTypes.byName[key] ?: return@run null
                 val bits = sema as? lumos.ast.SemaType.Bits ?: return@run null
                 val unsigned = bits.arith == lumos.ast.NumArith.Unsigned
                 lumos.ast.BuiltinTypeSymbol(key, sema, "${bits.width} 位${if (unsigned) "无" else ""}符号整数")

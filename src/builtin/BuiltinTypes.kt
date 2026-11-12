@@ -1,4 +1,4 @@
-package lumos.sema
+package lumos.builtin
 
 import lumos.ast.BuiltinTypeSymbol
 import lumos.ast.NumArith
