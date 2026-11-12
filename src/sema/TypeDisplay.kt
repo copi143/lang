@@ -48,15 +48,17 @@ object TypeDisplay {
             lumos("内建 ${sym.name}(${f.params.joinToString(", ") { type(it) }}) -> ${type(f.ret)}")
         }
 
-        is BuiltinTypeSymbol -> lumos("内建类型 ${sym.name}\n${sym.doc}")
-        is ConstSymbol -> lumos("val ${sym.name}: ${type(sym.type)}\n编译期常量(def 求值)")
-        is StructSymbol ->
-            lumos("struct ${sym.name}\n${sym.fields.joinToString(" · ") { "${it.name}: ${type(it.sema ?: SemaType.Unit)}" }}")
+        is BuiltinTypeSymbol -> lumos("内建类型 ${sym.name}", sym.doc)
+        is ConstSymbol -> lumos("val ${sym.name}: ${type(sym.type)}", "编译期常量(def 求值)")
+        is StructSymbol -> lumos(
+            "struct ${sym.name}",
+            sym.fields.joinToString(" · ") { "${it.name}: ${type(it.sema ?: SemaType.Unit)}" },
+        )
 
         is VariantTypeSymbol -> {
             val members =
                 sym.variants.joinToString(" · ") { v -> v.payload?.let { "${v.name}(${type(it)})" } ?: v.name }
-            lumos("variant ${sym.name}\n$members")
+            lumos("variant ${sym.name}", members)
         }
 
         is VariantSymbol -> {
@@ -64,8 +66,15 @@ object TypeDisplay {
             lumos("${sym.variantTypeName}::${sym.name}$payload")
         }
 
-        is MarkSymbol -> lumos("mark ${sym.name}\n编译期名义标记,运行时擦除")
+        is MarkSymbol -> lumos("mark ${sym.name}", "编译期名义标记,运行时擦除")
     }
 
-    private fun lumos(lumos: String): String = "```lumos\n${lumos.trimIndent()}\n```"
+    /**
+     * 悬停文本：声明放进 ```lumos 代码块，说明文字（`doc`）接在块外，
+     * 否则说明会被当代码渲染。
+     */
+    private fun lumos(decl: String, doc: String? = null): String {
+        val block = "```lumos\n${decl.trimIndent()}\n```"
+        return if (doc == null) block else "$block\n$doc"
+    }
 }

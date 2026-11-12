@@ -44,6 +44,8 @@ class SymbolQueryTest {
         assertNotNull(h)
         assertTrue(h.contains("内建类型 i32"), h)
         assertTrue(h.contains("32 位有符号整数"), h)
+        // 说明文字必须在 ```lumos 代码块之外，否则会被当代码渲染。
+        assertTrue(h.contains("```\n32 位有符号整数"), h)
     }
 
     @Test
