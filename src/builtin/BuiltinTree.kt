@@ -17,14 +17,14 @@ object BuiltinTree {
     val types: Map<List<String>, SemaType> by lazy {
         val m = mutableMapOf<List<String>, SemaType>()
         for ((name, sema) in BuiltinTypes.byName) {
-            val path = when {
-                sema is SemaType.Bits -> listOf("types", "num", name)
-                sema == SemaType.Bool -> listOf("types", "logic", "bool")
-                sema == SemaType.Char -> listOf("types", "text", "char")
-                sema == SemaType.Str -> listOf("types", "text", "string")
-                sema == SemaType.Name -> listOf("types", "name")
-                else -> null
-            } ?: continue
+            val path = when (sema) {
+                is SemaType.Bits -> listOf("types", "num", name)
+                SemaType.Bool -> listOf("types", "logic", "bool")
+                SemaType.Char -> listOf("types", "text", "char")
+                SemaType.Str -> listOf("types", "text", "string")
+                SemaType.Name -> listOf("types", "name")
+                else -> continue
+            }
             m[path] = sema
         }
         // 错误变体(as?/parse 的内建错误类型;注入为普通 variant)。

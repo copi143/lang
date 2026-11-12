@@ -23,55 +23,56 @@ object BuiltinFuncs {
     data class SimpleSpec(val params: List<SemaType>, val ret: SemaType, val hint: String)
 
     data class Decl(
-        val name: String,
         val sig: SemaType.Fun,
         /** %% 树路径(如 [text, len])。 */
         val path: List<String>,
         val simple: SimpleSpec? = null,
-    )
+    ) {
+        val name get() = path.last()
+    }
 
     private fun f(params: List<SemaType>, ret: SemaType, act: Boolean = false) =
         SemaType.Fun(params, ret, if (act) Color.Act else Color.Fun)
 
-    private fun str() = SemaType.Str
-    private fun i32() = SemaType.I32
+    private val str get() = SemaType.Str
+    private val i32 get() = SemaType.I32
 
     val all: List<Decl> = listOf(
-        Decl("print", f(listOf(i32()), SemaType.Unit, act = true), listOf("io", "print")),
-        Decl("array", f(listOf(i32()), SemaType.Array(i32())), listOf("array", "array")),
-        Decl("len", f(listOf(SemaType.Array(i32())), i32()), listOf("text", "len")),
-        Decl("codepoint", f(listOf(SemaType.Char), i32()), listOf("text", "codepoint"),
-            SimpleSpec(listOf(SemaType.Char), i32(), "")),
-        Decl("chr", f(listOf(i32()), SemaType.Char), listOf("text", "chr"),
-            SimpleSpec(listOf(i32()), SemaType.Char, "")),
-        Decl("abs", f(listOf(i32()), i32()), listOf("num", "abs")),
-        Decl("min", f(listOf(i32(), i32()), i32()), listOf("num", "min")),
-        Decl("max", f(listOf(i32(), i32()), i32()), listOf("num", "max")),
-        Decl("substr", f(listOf(str(), i32(), i32()), str()), listOf("text", "substr"),
-            SimpleSpec(listOf(str(), i32(), i32()), str(), "(string, start, len)")),
-        Decl("upper", f(listOf(str()), str()), listOf("text", "upper"),
-            SimpleSpec(listOf(str()), str(), "")),
-        Decl("lower", f(listOf(str()), str()), listOf("text", "lower"),
-            SimpleSpec(listOf(str()), str(), "")),
-        Decl("trim", f(listOf(str()), str()), listOf("text", "trim"),
-            SimpleSpec(listOf(str()), str(), "")),
-        Decl("starts_with", f(listOf(str(), str()), SemaType.Bool), listOf("text", "starts_with"),
-            SimpleSpec(listOf(str(), str()), SemaType.Bool, "(string, string)")),
-        Decl("ends_with", f(listOf(str(), str()), SemaType.Bool), listOf("text", "ends_with"),
-            SimpleSpec(listOf(str(), str()), SemaType.Bool, "(string, string)")),
-        Decl("push", f(listOf(SemaType.Array(i32()), i32()), SemaType.Array(i32())), listOf("array", "push")),
-        Decl("find", f(listOf(str(), str()), i32()), listOf("text", "find"),
-            SimpleSpec(listOf(str(), str()), i32(), "(string, string)")),
-        Decl("contains", f(listOf(str(), str()), SemaType.Bool), listOf("text", "contains"),
-            SimpleSpec(listOf(str(), str()), SemaType.Bool, "(string, string)")),
-        Decl("slice", f(listOf(SemaType.Array(i32()), i32(), i32()), SemaType.Array(i32())), listOf("array", "slice")),
-        Decl("parse", f(listOf(str()), i32()), listOf("text", "parse"),
-            SimpleSpec(listOf(str()), SemaType.Or(i32(), SemaType.Variant("ParseErr")), "")),
-        Decl("concat", f(listOf(SemaType.Array(i32()), SemaType.Array(i32())), SemaType.Array(i32())), listOf("array", "concat")),
-        Decl("bytes", f(listOf(str()), SemaType.Array(i32())), listOf("text", "bytes"),
-            SimpleSpec(listOf(str()), SemaType.Array(i32()), "")),
-        Decl("str", f(listOf(SemaType.Char), str()), listOf("text", "str")),
-        Decl("is_ascii", f(listOf(SemaType.Char), SemaType.Bool), listOf("text", "is_ascii"),
+        Decl(f(listOf(i32), SemaType.Unit, act = true), path("io.print")),
+        Decl(f(listOf(i32), SemaType.Array(i32)), path("array.array")),
+        Decl(f(listOf(SemaType.Array(i32)), i32), path("text.len")),
+        Decl(f(listOf(SemaType.Char), i32), path("text.codepoint"),
+            SimpleSpec(listOf(SemaType.Char), i32, "")),
+        Decl(f(listOf(i32), SemaType.Char), path("text.chr"),
+            SimpleSpec(listOf(i32), SemaType.Char, "")),
+        Decl(f(listOf(i32), i32), path("num.abs")),
+        Decl(f(listOf(i32, i32), i32), path("num.min")),
+        Decl(f(listOf(i32, i32), i32), path("num.max")),
+        Decl(f(listOf(str, i32, i32), str), path("text.substr"),
+            SimpleSpec(listOf(str, i32, i32), str, "(string, start, len)")),
+        Decl(f(listOf(str), str), path("text.upper"),
+            SimpleSpec(listOf(str), str, "")),
+        Decl(f(listOf(str), str), path("text.lower"),
+            SimpleSpec(listOf(str), str, "")),
+        Decl(f(listOf(str), str), path("text.trim"),
+            SimpleSpec(listOf(str), str, "")),
+        Decl(f(listOf(str, str), SemaType.Bool), path("text.starts_with"),
+            SimpleSpec(listOf(str, str), SemaType.Bool, "(string, string)")),
+        Decl(f(listOf(str, str), SemaType.Bool), path("text.ends_with"),
+            SimpleSpec(listOf(str, str), SemaType.Bool, "(string, string)")),
+        Decl(f(listOf(SemaType.Array(i32), i32), SemaType.Array(i32)), path("array.push")),
+        Decl(f(listOf(str, str), i32), path("text.find"),
+            SimpleSpec(listOf(str, str), i32, "(string, string)")),
+        Decl(f(listOf(str, str), SemaType.Bool), path("text.contains"),
+            SimpleSpec(listOf(str, str), SemaType.Bool, "(string, string)")),
+        Decl(f(listOf(SemaType.Array(i32), i32, i32), SemaType.Array(i32)), path("array.slice")),
+        Decl(f(listOf(str), i32), path("text.parse"),
+            SimpleSpec(listOf(str), SemaType.Or(i32, SemaType.Variant("ParseErr")), "")),
+        Decl(f(listOf(SemaType.Array(i32), SemaType.Array(i32)), SemaType.Array(i32)), path("array.concat")),
+        Decl(f(listOf(str), SemaType.Array(i32)), path("text.bytes"),
+            SimpleSpec(listOf(str), SemaType.Array(i32), "")),
+        Decl(f(listOf(SemaType.Char), str), path("text.str")),
+        Decl(f(listOf(SemaType.Char), SemaType.Bool), path("text.is_ascii"),
             SimpleSpec(listOf(SemaType.Char), SemaType.Bool, "")),
     )
 
@@ -89,4 +90,6 @@ object BuiltinFuncs {
     val simpleSigs: Map<String, SimpleSpec> by lazy {
         all.mapNotNull { d -> d.simple?.let { d.name to it } }.toMap()
     }
+
+    fun path(path: String): List<String> = path.split('.')
 }

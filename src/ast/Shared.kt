@@ -14,7 +14,18 @@ package lumos.ast
 
 enum class Signedness { Signed, Unsigned }
 
-enum class Color { Def, Fun, Act }
+enum class Color {
+    Def, Fun, Act;
+
+    companion object {
+        fun kwd(kwd: String): Color? = when (kwd) {
+            "def" -> Def
+            "fun" -> Fun
+            "act" -> Act
+            else -> null
+        }
+    }
+}
 
 enum class BindKind { Val, Var, Mut }
 
