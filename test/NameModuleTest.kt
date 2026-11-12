@@ -184,6 +184,66 @@ act main() -> i32 { print(Limit) ; return 0 }
     }
 
     @Test
+    fun directoryImportEndToEnd() {
+        val dir = Files.createTempDirectory("langdir")
+        val mod = dir.resolve("mymod").let { Files.createDirectories(it); it }
+        Files.createDirectories(mod.resolve("mydir"))
+        mod.resolve("a.lm").toFile().writeText(
+            """pub fun fa() -> i32 = 1
+pub fun usesB() -> i32 = b.fb()
+"""
+        )
+        mod.resolve("b.lm").toFile().writeText("pub fun fb() -> i32 = 2\n")
+        mod.resolve("mydir").resolve("c.lm").toFile().writeText("pub fun fc() -> i32 = 30\n")
+        val main = dir.resolve("main.lm")
+        main.toFile().writeText(
+            """use mymod = "mymod"
+act main() -> i32 {
+    print(mymod.fa())
+    print(mymod.fb())
+    print(mymod.usesB())
+    print(mymod.fc())
+    return 0
+}
+"""
+        )
+        // 虚拟模块 = 成员 pub 面并集;成员互见(a 里裸 b.fb);子目录递归并入。
+        assertEquals("1\n2\n2\n30\n", runProgram(main.toFile().readText(), main.toString()))
+        // 隐藏成员排除。
+        Files.createDirectories(mod.resolve(".hidden"))
+        mod.resolve(".hidden").resolve("x.lm").toFile().writeText("pub fun h() -> i32 = 9\n")
+        main.toFile().writeText(
+            """use mymod = "mymod"
+act main() -> i32 { print(mymod.h()) ; return 0 }
+"""
+        )
+        val err = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(main.toFile().readText(), main.toString())
+        }
+        assertTrue(err.diagnostics.any { it.message.contains("未导出") })
+    }
+
+    @Test
+    fun directoryScanDiscipline() {
+        // 预导入冲突点名;非法目录名点名。
+        val dir = Files.createTempDirectory("langdir2")
+        val mod = Files.createDirectories(dir.resolve("m1"))
+        mod.resolve("i32.lm").toFile().writeText("pub fun f() -> i32 = 1\n")
+        val main = dir.resolve("main.lm")
+        main.toFile().writeText("use m1 = \"m1\"\nact main() -> i32 { return 0 }\n")
+        val err = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(main.toFile().readText(), main.toString())
+        }
+        assertTrue(err.diagnostics.any { it.message.contains("与默认预导入同名") })
+        Files.createDirectories(dir.resolve("x.lm"))
+        main.toFile().writeText("use m2 = \"x.lm\"\nact main() -> i32 { return 0 }\n")
+        val err2 = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(main.toFile().readText(), main.toString())
+        }
+        assertTrue(err2.diagnostics.any { it.message.contains("目录名不能带后缀") })
+    }
+
+    @Test
     fun useMissingFile() {
         val src = """
             use "nope.lm"

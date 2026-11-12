@@ -44,7 +44,14 @@ data class FileModule(
 }
 
 /** use 路径的规范形校验与别名推导(§6 规则;返回 null = 合法)。 */
-internal fun validateUsePath(raw: String, span: Span, diagnostics: DiagnosticBag): String? {
+internal fun validateUsePath(raw: String, span: Span, diagnostics: DiagnosticBag): String? =
+    validatePath(raw, span, diagnostics, allowDir = false)
+
+/** 目录形态(无 .lm 尾):路径段规则同文件,末段 stem 也须标识符。 */
+internal fun validateDirPath(raw: String, span: Span, diagnostics: DiagnosticBag): String? =
+    validatePath(raw, span, diagnostics, allowDir = true)
+
+private fun validatePath(raw: String, span: Span, diagnostics: DiagnosticBag, allowDir: Boolean): String? {
     fun bad(msg: String): Nothing? {
         diagnostics.error(Category.Syntax, span, "use 路径非法:$msg")
         return null
@@ -60,9 +67,18 @@ internal fun validateUsePath(raw: String, span: Span, diagnostics: DiagnosticBag
     }
     val last = segs.last()
     val dot = last.lastIndexOf('.')
-    if (dot != last.length - 3 || last.substring(dot + 1) != "lm") {
-        return bad("后缀必须是 .lm(得到 $last;目录导入随后)")
+    val isLm = dot == last.length - 3 && last.substring(dot + 1) == "lm"
+    if (!isLm) {
+        if (allowDir) {
+            if (dot >= 0) return bad("目录名不能带后缀(得到 $last;文件后缀必须是 .lm)")
+            if (last.any { !it.isLetterOrDigit() && it != '_' && it != '-' } ||
+                last.startsWith("-") || last.endsWith("-") || last.isEmpty()
+            ) return bad("目录名必须是标识符形态(- 为例外):$last")
+            return last.replace('-', '_') // 目录形态:末段即 stem
+        }
+        return bad("后缀必须是 .lm(得到 $last;目录导入需标识符目录名)")
     }
+    if (allowDir) return bad("目录名不能带后缀(得到 $last)")
     val stem = last.substring(0, dot)
     if (stem.isEmpty() || stem.startsWith('-') || stem.endsWith('-')) {
         return bad("文件名 stem 必须是标识符形态(- 为例外)")
@@ -70,6 +86,11 @@ internal fun validateUsePath(raw: String, span: Span, diagnostics: DiagnosticBag
     if (stem.any { !it.isLetterOrDigit() && it != '_' && it != '-' }) {
         return bad("文件名 stem 必须是标识符字符(- 为例外):$stem")
     }
+    return stemOf(stem)
+}
+
+private fun stemOf(stem: String): String? {
+    if (stem.isEmpty() || stem.startsWith('-') || stem.endsWith('-')) return null
     return stem.replace('-', '_')
 }
 

@@ -108,12 +108,23 @@ object Load {
                             diagnostics.error(Category.Unimplemented, d.span, "全局根导入随后(期 3)")
                             continue
                         }
-                        // 通配形态:路径以 .* 结尾(目标可为文件;目录随后)。
+                        // 通配形态:路径以 .* 结尾;目标可为文件或目录。
                         val isGlob = d.path.endsWith(".*")
                         val rawPath = if (isGlob) d.path.dropLast(2) else d.path
-                        val stem = validateUsePath(rawPath, d.span, diagnostics) ?: continue
-                        val target = dir.resolve(rawPath).toAbsolutePath().normalize().toString()
-                        val dep = file(null, Path.of(target), d.span, isEntry = false, parentKey = key)
+                        val targetDirCandidate = dir.resolve(rawPath).toAbsolutePath().normalize()
+                        val isDirTarget = Files.isDirectory(targetDirCandidate) ||
+                            (Files.notExists(targetDirCandidate) && !rawPath.endsWith(".lm"))
+                        val stem = if (isDirTarget) {
+                            validateDirPath(rawPath, d.span, diagnostics) ?: continue
+                        } else {
+                            validateUsePath(rawPath, d.span, diagnostics) ?: continue
+                        }
+                        val target = targetDirCandidate.toString()
+                        val dep = if (isDirTarget) {
+                            directory(targetDirCandidate, d.span)
+                        } else {
+                            file(null, Path.of(target), d.span, isEntry = false, parentKey = key)
+                        }
                         if (isGlob) {
                             // 通导收集(finish 二遍展开,转发面先算完)。
                             val pattern = d.alias
@@ -171,6 +182,95 @@ object Load {
         }
 
         fun loaded(): Collection<ParsedFile> = done.values
+
+        /**
+         * 目录导入(§6.1):扫描生成虚拟模块——只含 use 的合成命名空间。
+         * 成员:直接 .lm 文件与子目录(递归同规则);名字排序装载(确定性);
+         * 非法名报错;点开头隐藏排除;文件与子目录同名报错;空目录 = 空间。
+         * 成员互见:每个成员自动 use 兄弟(私有,别名 = stem);互见名与默认
+         * 预导入冲突 = 编译错误(自动注入不容许悄悄遮蔽默认名)。
+         */
+        private fun directory(dirPath: Path, span: Span): ParsedFile? {
+            val key = dirPath.toString()
+            done[key]?.let { return it }
+            if (key in visiting) return null
+            visiting += key
+            val index = nextIndex++
+            val members = Files.list(dirPath).use { it.sorted().toList() }
+            val fileStems = mutableMapOf<String, Path>()
+            val dirStems = mutableMapOf<String, Path>()
+            val children = mutableListOf<Pair<String, String>>() // stem -> 成员键
+            val virtual = ParsedFile(
+                key, index, isEntry = false,
+                decls = emptyList(), rawUses = emptyList(),
+                ownExports = mutableMapOf(), imports = mutableMapOf(), reExports = mutableMapOf(),
+            )
+            val preludeNames = lumos.sema.BuiltinTree.defaultPrelude.keys
+            for (m in members) {
+                val name = m.fileName.toString()
+                if (name.startsWith(".")) continue // 隐藏排除
+                val stem: String
+                if (Files.isDirectory(m)) {
+                    if (name.any { !it.isLetterOrDigit() && it != '_' && it != '-' } ||
+                        name.startsWith("-") || name.endsWith("-")
+                    ) {
+                        diagnostics.error(Category.Name, span, "目录名必须是标识符形态(- 为例外):$name")
+                        continue
+                    }
+                    stem = name.replace('-', '_')
+                    if (stem in fileStems || stem in dirStems) {
+                        diagnostics.error(Category.Name, span, "目录成员同名冲突:$stem")
+                        continue
+                    }
+                    dirStems[stem] = m
+                } else {
+                    val dot = name.lastIndexOf('.')
+                    if (dot != name.length - 3 || name.substring(dot + 1) != "lm") {
+                        diagnostics.error(Category.Name, span, "目录成员后缀必须是 .lm:$name")
+                        continue
+                    }
+                    val rawStem = name.substring(0, dot)
+                    if (rawStem.isEmpty() || rawStem.any { !it.isLetterOrDigit() && it != '_' && it != '-' } ||
+                        rawStem.startsWith("-") || rawStem.endsWith("-")
+                    ) {
+                        diagnostics.error(Category.Name, span, "文件名 stem 必须是标识符形态(- 为例外):$rawStem")
+                        continue
+                    }
+                    stem = rawStem.replace('-', '_')
+                    if (stem in fileStems || stem in dirStems) {
+                        diagnostics.error(Category.Name, span, "目录成员同名冲突:$stem")
+                        continue
+                    }
+                    fileStems[stem] = m
+                }
+                if (stem in preludeNames) {
+                    diagnostics.error(
+                        Category.Name, span,
+                        "目录成员 $stem 与默认预导入同名(自动互见不容许遮蔽默认名,请改名)",
+                    )
+                }
+            }
+            // 成员装载(排序确定);互见注入(兄弟 stem → 键,幂等)。
+            val loadedMembers = mutableListOf<Pair<String, ParsedFile?>>()
+            for ((stem, p) in (fileStems.entries.sortedBy { it.key } + dirStems.entries.sortedBy { it.key })) {
+                val child = if (Files.isDirectory(p)) directory(p, span) else file(null, p, span, isEntry = false, parentKey = null)
+                loadedMembers += stem to child
+                if (child != null) children += stem to child.path
+            }
+            for ((stemA, a) in loadedMembers) {
+                for ((stemB, b) in loadedMembers) {
+                    if (stemA == stemB) continue
+                    if (b != null && a != null) b.imports.putIfAbsent(stemA, a.path)
+                }
+            }
+            // 虚拟模块导出面 = 各成员 pub 面并集(装载期即可定:成员已完成)。
+            for (member in loadedMembers) {
+                member.second?.let { virtual.ownExports.putAll(it.ownExports) }
+            }
+            visiting.remove(key)
+            done[key] = virtual
+            return virtual
+        }
 
         /** 全图装载完成后计算导出面(pub use 转发递归并入;转发环上不并入 = 屏蔽)。 */
         fun finish(): FileModules {
