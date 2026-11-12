@@ -195,7 +195,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
  * builtinCall 的检查签名:位置实参类型 + 返回类型 + 元数报错的角色提示。
  * 只收录类型完全固定的内建;元素类型随实参流动的(concat/push/slice)、
  * 期望驱动的(array)、同型数值约束的(abs/min/max)与域检查的(print/str/len)
- * 在 builtinCall 内单独分支。名字解析/LSP 展示用的注册表在 [check] 开头,
+ * 在 [builtinCheckHandlers] 表驱动分派。名字解析/LSP 展示用的注册表在 [check] 开头,
  * 两表按名字对齐。
  */
 private val simpleBuiltinSigs: Map<String, Triple<List<SemaType>, SemaType, String>> = mapOf(
@@ -214,6 +214,20 @@ private val simpleBuiltinSigs: Map<String, Triple<List<SemaType>, SemaType, Stri
     "parse" to Triple(listOf(SemaType.Str), SemaType.Or(SemaType.I32, SemaType.Variant("ParseErr")), ""),
 )
 
+/** 特判内建的检查处理器表:按函数名分派，消除 when(name) 字符串特判。 */
+private val builtinCheckHandlers: Map<String, (Check, CallExpr, List<StandardExpr>, SemaType?) -> SemaType> = mapOf(
+    "print" to { checker, expr, args, _ -> checker.printCall(expr, args) },
+    "array" to { checker, expr, args, expected -> checker.arrayCall(expr, args, expected) },
+    "abs" to { checker, expr, args, expected -> checker.absMinMaxCall("abs", expr, args, expected) },
+    "min" to { checker, expr, args, expected -> checker.absMinMaxCall("min", expr, args, expected) },
+    "max" to { checker, expr, args, expected -> checker.absMinMaxCall("max", expr, args, expected) },
+    "concat" to { checker, expr, args, _ -> checker.arrayOpCall("concat", expr, args) },
+    "push" to { checker, expr, args, _ -> checker.arrayOpCall("push", expr, args) },
+    "slice" to { checker, expr, args, _ -> checker.arrayOpCall("slice", expr, args) },
+    "str" to { checker, expr, args, _ -> checker.strCall(expr, args) },
+    "len" to { checker, expr, args, _ -> checker.lenCall(expr, args) },
+)
+
 internal fun Check.builtinCall(
     name: String,
     expr: CallExpr,
@@ -230,18 +244,13 @@ internal fun Check.builtinCall(
         args.zip(params).forEach { (a, p) -> expect(a.span, p, expr(a, expected = p)) }
         return ret
     }
-    return when (name) {
-        "print" -> printCall(expr, args)
-        "array" -> arrayCall(expr, args, expected)
-        "abs", "min", "max" -> absMinMaxCall(name, expr, args, expected)
-        "concat", "push", "slice" -> arrayOpCall(name, expr, args)
-        "str" -> strCall(expr, args)
-        "len" -> lenCall(expr, args)
-        else -> {
-            args.forEach { expr(it) }
-            SemaType.Error
-        }
+    // 特判内建:表驱动分派
+    builtinCheckHandlers[name]?.let { handler ->
+        return handler(this, expr, args, expected)
     }
+    // 未知内建
+    args.forEach { expr(it) }
+    return SemaType.Error
 }
 
 /** print 是 act:参数限数值(非仅按位)/string/char/name/bool。 */
