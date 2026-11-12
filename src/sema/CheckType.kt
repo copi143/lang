@@ -1,19 +1,15 @@
 package lumos.sema
 
-import lumos.builtin.BuiltinTree
-import lumos.builtin.BuiltinTypes
-import java.math.BigInteger
-
-import lumos.ast.*
-import lumos.ast.standard.*
-import lumos.diag.Category
-import java.util.*
-import kotlin.collections.*
-
 /**
  * 类型解析:TypeAst → SemaType([resolveType])与数值域助手
  * (宽度白名单/后缀表/值域/类型名)。类壳与相位驱动见 Check.kt。
  */
+
+import lumos.ast.*
+import lumos.builtin.BuiltinTree
+import lumos.builtin.BuiltinTypes
+import lumos.diag.Category
+import java.math.BigInteger
 
 internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): SemaType = when (ast) {
     is FunType -> {
@@ -64,25 +60,28 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         // 类型名统一从标识符解析。文件根(短名表)优先,内建(预导入别名)兜底;
         // 同名声明是 shadow,真内建经 %% 恒可达。
         val fm = currentFileKey?.let { fileModules[it] }
-        val resolvedName = fm?.shortNames?.get(effectiveName)
-            ?: fm?.globNames?.get(effectiveName).let { g ->
-                when {
-                    g == null -> null
-                    g == lumos.parse.FileModule.GLOB_CONFLICT -> {
-                        diagnostics.error(
-                            Category.Name, ast.span,
-                            "类型 $effectiveName 来自多个通配导入,请用限定式(别名.成员)",
-                        )
-                        return SemaType.Error
-                    }
-                    else -> g
+        val resolvedName = fm?.shortNames?.get(effectiveName) ?: fm?.globNames?.get(effectiveName).let { g ->
+            when {
+                g == null -> null
+                g == lumos.parse.FileModule.GLOB_CONFLICT -> {
+                    diagnostics.error(
+                        Category.Name, ast.span,
+                        "类型 $effectiveName 来自多个通配导入,请用限定式(别名.成员)",
+                    )
+                    return SemaType.Error
                 }
+
+                else -> g
             }
-            ?: effectiveName
+        } ?: effectiveName
         when {
             // 用户类型优先。
-            ast.args.isNotEmpty() && resolvedName in genericStructs ->
-                instantiateStructByAst(genericStructs.getValue(resolvedName), ast.args, ast.span)
+            ast.args.isNotEmpty() && resolvedName in genericStructs -> instantiateStructByAst(
+                genericStructs.getValue(
+                    resolvedName
+                ), ast.args, ast.span
+            )
+
             resolvedName in structs -> SemaType.Struct(resolvedName)
             resolvedName in variantTypes -> SemaType.Variant(resolvedName)
             resolvedName in enumTables -> SemaType.Variant(resolvedName)
@@ -123,15 +122,22 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         }
     }
 
-    is SliceType -> {
-        val inner = resolveType(ast.inner)
-        if (inner is SemaType.Bits && inner.width > 128) {
-            diagnostics.error(Category.Unimplemented, ast.span, "数组元素位宽 ${inner.width} 超过 rt 槽上限(128 位)")
+    is SliceType -> when (val inner = resolveType(ast.inner)) {
+        is SemaType.Bits if inner.width > 128 -> {
+            diagnostics.error(
+                Category.Unimplemented, ast.span, "数组元素位宽 ${inner.width} 超过 rt 槽上限(128 位)"
+            )
             SemaType.Error
-        } else if (inner !is SemaType.Error && !inner.isArrayElemAllowed) {
-            diagnostics.error(Category.Unimplemented, ast.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
+        }
+
+        !is SemaType.Error if !inner.isArrayElemAllowed -> {
+            diagnostics.error(
+                Category.Unimplemented, ast.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)"
+            )
             SemaType.Error
-        } else {
+        }
+
+        else -> {
             SemaType.Array(if (inner is SemaType.Error) SemaType.I32 else inner)
         }
     }
@@ -150,7 +156,9 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
             diagnostics.error(Category.Unimplemented, ast.span, "数组元素位宽 ${inner.width} 超过 rt 槽上限(128 位)")
             SemaType.Error
         } else if (inner !is SemaType.Error && !inner.isArrayElemAllowed) {
-            diagnostics.error(Category.Unimplemented, ast.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
+            diagnostics.error(
+                Category.Unimplemented, ast.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)"
+            )
             SemaType.Error
         } else {
             SemaType.Array(inner, n)
@@ -171,6 +179,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         )
         SemaType.Error
     }
+
     is OrType -> {
         if (!returnPosition) diagnostics.error(
             Category.Result, ast.span, "T or E 只能用于函数返回位置；存储结果请使用 Result[T, E]"
@@ -188,8 +197,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
 internal val intSuffixes: List<String> = BuiltinTypes.numericNames.filter { !it.startsWith("f") }
 
 /** 数值类型名 -> Bits(注册表派生;旧实现按名字形状算宽度,i032 会静默解析成 i32)。 */
-internal fun Check.bitsTypeOf(name: String): SemaType.Bits? =
-    BuiltinTypes.byName[name] as? SemaType.Bits
+internal fun Check.bitsTypeOf(name: String): SemaType.Bits? = BuiltinTypes.byName[name] as? SemaType.Bits
 
 internal fun Check.numericWidthError(name: String): String {
     val kind = when (name.firstOrNull()) {
@@ -215,5 +223,6 @@ internal fun fitsBigIntInBits(v: BigInteger, bits: SemaType.Bits): Boolean = whe
         val half = BigInteger.ONE.shiftLeft(bits.width - 1)
         v >= -half && v < half
     }
+
     else -> true
 }

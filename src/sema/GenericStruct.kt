@@ -1,15 +1,5 @@
 package lumos.sema
 
-import lumos.ast.FieldDecl
-import lumos.ast.NamedType
-import lumos.ast.SemaType
-import lumos.ast.StructDecl
-import lumos.ast.StructSymbol
-import lumos.ast.TypeAst
-import lumos.ast.NumArith
-import lumos.diag.Category
-import lumos.diag.Span
-
 /**
  * 泛型 struct(设计见 docs/core-revision.md §15.6 P2):
  *
@@ -20,6 +10,10 @@ import lumos.diag.Span
  * - struct **全单态化**(不做对象域擦除):字段需要精确类型(Box[string].item
  *   就是 string);泛型函数才做域擦除(参数只是流过)。
  */
+
+import lumos.ast.*
+import lumos.diag.Category
+import lumos.diag.Span
 
 /** struct 实例化修饰名：按具体类型文本(非域归约)。 */
 internal fun mangleStruct(name: String, args: List<SemaType>): String =
@@ -46,7 +40,7 @@ internal fun Check.instantiateStruct(decl: StructDecl, args: List<SemaType>, spa
             // 具体字段域校验(与普通 struct 同款):标量槽当前仅 i32/char/bool;
             // 模板符号化检查放过的 T=i64 在此点名,而不是下沉后炸内部错误。
             val scalarOk = sema == SemaType.Char || sema == SemaType.Bool ||
-                (sema is SemaType.Bits && sema.width == 32 && sema.arith != NumArith.Float)
+                    (sema is SemaType.Bits && sema.width == 32 && sema.arith != NumArith.Float)
             if (sema != SemaType.Error && !scalarOk && !sema.isObjType) {
                 diagnostics.error(
                     Category.Unimplemented, f.span,

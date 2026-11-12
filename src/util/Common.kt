@@ -1,7 +1,5 @@
 package lumos.util
 
-import java.math.BigInteger
-
 /**
  * 数字字面量的统一解析(表达式字面量与 match 模式共用)。
  *
@@ -19,6 +17,9 @@ import java.math.BigInteger
  * - 后缀到 SemaType 的映射不属于解析职责，仍由 Check 的
  *   intLitType / floatLitType 负责(未知后缀原样透传,Check 点名)。
  */
+
+import java.math.BigInteger
+
 /** 带失败通道的解析结果(字符字面量等仍用；数字字面量见 [NumLit])。 */
 sealed interface ParsedNumber<out T> {
     data class Ok<out T>(val value: T) : ParsedNumber<T>
@@ -62,8 +63,7 @@ object NumberLiterals {
             // (456'f32 / h'def'f32)互补——那两条路是数值转换,这条路是重解释。
             if (prefix == 'f' || prefix == 'F') {
                 if (tag != null) return bad(raw, "f' 形态不接受类型后缀(宽度由位数决定)")
-                val digits = stripSeparators(raw.substring(2))
-                    ?: return bad(raw, "'_' 分隔符必须夹在数字位之间")
+                val digits = stripSeparators(raw.substring(2)) ?: return bad(raw, "'_' 分隔符必须夹在数字位之间")
                 if (digits.isEmpty() || digits.any { Character.digit(it, 16) < 0 }) {
                     return bad(raw, "存在非法十六进制位")
                 }
@@ -85,14 +85,13 @@ object NumberLiterals {
                 else -> 16 to "十六进制"
             }
             val digitEnd = if (tag == null) raw.length else raw.length - tag.length - 1
-            val stripped = stripSeparators(raw.substring(2, digitEnd))
-                ?: return bad(raw, "'_' 分隔符必须夹在数字位之间")
+            val stripped =
+                stripSeparators(raw.substring(2, digitEnd)) ?: return bad(raw, "'_' 分隔符必须夹在数字位之间")
             if (stripped.isEmpty()) return bad(raw, "进制位部分为空")
             if (stripped.any { Character.digit(it, base) < 0 }) return bad(raw, "存在非法${label}位")
             // 任意精度直接构造;65536 位上限防御病态字面量
             // (LLVM 整型位宽上限 2^23,取安全下界)。
-            val value = bigIntOf(stripped, base)
-                ?: return bad(raw, "整数超出 65536 位表示上限")
+            val value = bigIntOf(stripped, base) ?: return bad(raw, "整数超出 65536 位表示上限")
             if (prefix.isUpperCase()) {
                 return bad(raw, "进制前缀请用小写 ${prefix.lowercaseChar()}'(已识别为 $value)")
             }
@@ -194,8 +193,7 @@ object CharLiterals {
 
     /** \'00 / \'1F600：十六进制码点书写；tag 恒为 null（char 无类型后缀）。 */
     fun parseCode(raw: String): ParsedNumber<Int> {
-        val value = raw.drop(2).toLongOrNull(16)
-            ?: return ParsedNumber.Invalid("码点书写不合法: $raw")
+        val value = raw.drop(2).toLongOrNull(16) ?: return ParsedNumber.Invalid("码点书写不合法: $raw")
         if (value > 0x10FFFFL) return ParsedNumber.Invalid("码点超出 Unicode 上限: $raw")
         if (value in 0xD800..0xDFFFL) return ParsedNumber.Invalid("码点位于代理区，不是标量值: $raw")
         return ParsedNumber.Ok(value.toInt())

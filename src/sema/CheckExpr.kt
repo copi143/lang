@@ -1,14 +1,11 @@
 package lumos.sema
 
-import java.math.BigInteger
-
 import lumos.ast.*
 import lumos.ast.core.ConversionKind
 import lumos.ast.standard.*
 import lumos.diag.Category
 import lumos.diag.Span
-import java.util.*
-import kotlin.collections.*
+import java.math.BigInteger
 
 /**
  * 表达式层检查：表达式分派([expr])与各形态(名字/一元/转换/下标/二元/
@@ -76,6 +73,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
                 }
             } else fieldType(expr(expr.receiver), expr.field, expr.span) ?: SemaType.Error
         }
+
         is IndexExpr -> indexExpr(expr)
 
         is CallExpr -> call(expr, allowImmediate, expected)
@@ -120,7 +118,7 @@ internal fun Check.materializeExpr(e: StandardExpr, target: SemaType.Bits) {
     if (p != null && target.arith != NumArith.Float) {
         val targetU = target.arith == NumArith.Unsigned
         val conflict = (p.sign == SemaType.PseudoSign.Signed && targetU) ||
-            (p.sign == SemaType.PseudoSign.Unsigned && !targetU)
+                (p.sign == SemaType.PseudoSign.Unsigned && !targetU)
         if (conflict) {
             val kind = if (p.sign == SemaType.PseudoSign.Signed) "有符号('i)" else "无符号('u)"
             diagnostics.error(
@@ -176,10 +174,22 @@ internal fun Check.materializeExpr(e: StandardExpr, target: SemaType.Bits) {
 internal fun Check.absorbPseudoIntoVar(e: StandardExpr, target: SemaType.Var) {
     when (e) {
         is IntLit -> e.type = target
-        is GroupExpr -> { absorbPseudoIntoVar(e.inner, target); e.type = target }
-        is BinaryExpr -> { absorbPseudoIntoVar(e.left, target); absorbPseudoIntoVar(e.right, target); e.type = target }
-        is UnaryMinus -> { absorbPseudoIntoVar(e.inner, target); e.type = target }
-        is BitNotExpr -> { absorbPseudoIntoVar(e.inner, target); e.type = target }
+        is GroupExpr -> {
+            absorbPseudoIntoVar(e.inner, target); e.type = target
+        }
+
+        is BinaryExpr -> {
+            absorbPseudoIntoVar(e.left, target); absorbPseudoIntoVar(e.right, target); e.type = target
+        }
+
+        is UnaryMinus -> {
+            absorbPseudoIntoVar(e.inner, target); e.type = target
+        }
+
+        is BitNotExpr -> {
+            absorbPseudoIntoVar(e.inner, target); e.type = target
+        }
+
         else -> diagnostics.error(
             Category.Type, e.span,
             "泛型参数 ${target.name} 位置只能吸收字面量值,请使用具体类型的中间绑定",
@@ -265,7 +275,7 @@ internal fun Check.foldPseudo(expr: BinaryExpr, l: SemaType.PseudoInt, r: SemaTy
     // 折叠结果的符号性:同显式取该符号;未定吸附对方的显式符号。
     // 'i 与 'u 同现是显式冲突:运算在此点名;比较在下方比较分支用自己的措辞。
     val conflict = (l.sign == SemaType.PseudoSign.Signed && r.sign == SemaType.PseudoSign.Unsigned) ||
-        (l.sign == SemaType.PseudoSign.Unsigned && r.sign == SemaType.PseudoSign.Signed)
+            (l.sign == SemaType.PseudoSign.Unsigned && r.sign == SemaType.PseudoSign.Signed)
     if (conflict && expr.op !in setOf(BinOp.Eq, BinOp.Ne, BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge)) {
         diagnostics.error(Category.Type, expr.span, "显式符号冲突:'i 与 'u 不能直接运算,请统一符号")
         return SemaType.Error
@@ -285,52 +295,52 @@ internal fun Check.foldPseudo(expr: BinaryExpr, l: SemaType.PseudoInt, r: SemaTy
 
     // 无界折叠(BigInteger):编译期没有溢出概念,物化时按目标域检查。
     return when (expr.op) {
-    BinOp.Add -> pseudo(l.value + r.value)
-    BinOp.Sub -> pseudo(l.value - r.value)
-    BinOp.Mul -> pseudo(l.value * r.value)
-    BinOp.Div -> if (r.value.signum() == 0) {
-        diagnostics.error(Category.Type, expr.span, "编译期除零")
-        SemaType.Error
-    } else pseudo(l.value / r.value)
-
-    BinOp.Mod -> if (r.value.signum() == 0) {
-        diagnostics.error(Category.Type, expr.span, "编译期取模零")
-        SemaType.Error
-    } else pseudo(l.value % r.value)
-
-    BinOp.BitAnd -> pseudo(l.value.and(r.value))
-    BinOp.BitOr -> pseudo(l.value.or(r.value))
-    BinOp.BitXor -> pseudo(l.value.xor(r.value))
-    BinOp.Eq, BinOp.Ne, BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> {
-        // 显式对显式('i vs 'u)与算术同样点名;未定侧吸附对侧的显式符号
-        // (100'u == 100 在无符号比较);同符号各自梯子。
-        if ((l.sign == SemaType.PseudoSign.Signed && r.sign == SemaType.PseudoSign.Unsigned) ||
-            (l.sign == SemaType.PseudoSign.Unsigned && r.sign == SemaType.PseudoSign.Signed)
-        ) {
-            diagnostics.error(Category.Type, expr.span, "显式符号冲突:'i 与 'u 不能直接比较,请统一符号")
-            return SemaType.Error
-        }
-        val lSign = if (l.sign == SemaType.PseudoSign.Undecided) r.sign else l.sign
-        val rSign = if (r.sign == SemaType.PseudoSign.Undecided) l.sign else r.sign
-        val tl = ladderOf(l.value, lSign)
-        val tr = ladderOf(r.value, rSign)
-        materializeExpr(expr.left, tl)
-        materializeExpr(expr.right, tr)
-        if (tl != tr) {
-            diagnostics.error(
-                Category.Type, expr.span,
-                "比较两侧整数值的默认宽度不一致(${typeNameOf(tl)} 与 ${typeNameOf(tr)}),请显式后缀",
-            )
+        BinOp.Add -> pseudo(l.value + r.value)
+        BinOp.Sub -> pseudo(l.value - r.value)
+        BinOp.Mul -> pseudo(l.value * r.value)
+        BinOp.Div -> if (r.value.signum() == 0) {
+            diagnostics.error(Category.Type, expr.span, "编译期除零")
             SemaType.Error
-        } else SemaType.Bool
-    }
+        } else pseudo(l.value / r.value)
 
-    BinOp.Shl, BinOp.Shr -> {
-        // 移位不折叠(无界语义未定):左按梯子物化,移位量已在上方定为 i32。
-        val tl = ladderOf(l.value, l.sign)
-        materializeExpr(expr.left, tl)
-        tl
-    }
+        BinOp.Mod -> if (r.value.signum() == 0) {
+            diagnostics.error(Category.Type, expr.span, "编译期取模零")
+            SemaType.Error
+        } else pseudo(l.value % r.value)
+
+        BinOp.BitAnd -> pseudo(l.value.and(r.value))
+        BinOp.BitOr -> pseudo(l.value.or(r.value))
+        BinOp.BitXor -> pseudo(l.value.xor(r.value))
+        BinOp.Eq, BinOp.Ne, BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> {
+            // 显式对显式('i vs 'u)与算术同样点名;未定侧吸附对侧的显式符号
+            // (100'u == 100 在无符号比较);同符号各自梯子。
+            if ((l.sign == SemaType.PseudoSign.Signed && r.sign == SemaType.PseudoSign.Unsigned) ||
+                (l.sign == SemaType.PseudoSign.Unsigned && r.sign == SemaType.PseudoSign.Signed)
+            ) {
+                diagnostics.error(Category.Type, expr.span, "显式符号冲突:'i 与 'u 不能直接比较,请统一符号")
+                return SemaType.Error
+            }
+            val lSign = if (l.sign == SemaType.PseudoSign.Undecided) r.sign else l.sign
+            val rSign = if (r.sign == SemaType.PseudoSign.Undecided) l.sign else r.sign
+            val tl = ladderOf(l.value, lSign)
+            val tr = ladderOf(r.value, rSign)
+            materializeExpr(expr.left, tl)
+            materializeExpr(expr.right, tr)
+            if (tl != tr) {
+                diagnostics.error(
+                    Category.Type, expr.span,
+                    "比较两侧整数值的默认宽度不一致(${typeNameOf(tl)} 与 ${typeNameOf(tr)}),请显式后缀",
+                )
+                SemaType.Error
+            } else SemaType.Bool
+        }
+
+        BinOp.Shl, BinOp.Shr -> {
+            // 移位不折叠(无界语义未定):左按梯子物化,移位量已在上方定为 i32。
+            val tl = ladderOf(l.value, l.sign)
+            materializeExpr(expr.left, tl)
+            tl
+        }
 
         else -> {
             diagnostics.error(Category.Type, expr.span, "该运算不接受未定宽整数值,请先物化(显式类型或后缀)")
@@ -432,7 +442,7 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
     // as 的目标作为期望穿给内侧:泛型调用据此绑定返回位的类型参数
     // (foo(x) as i32 即"约束 T 为 i32");非泛型内侧对期望不敏感。
     val innerIsGenericCall = when (val d = unwrapGroup(expr.inner)) {
-        is CallExpr -> (d.callee as? lumos.ast.standard.NameExpr)?.name in genericFuns
+        is CallExpr -> (d.callee as? NameExpr)?.name in genericFuns
         else -> false
     }
     lastGenericExpectBound = false
@@ -524,8 +534,8 @@ internal fun Check.adaptLiteral(e: StandardExpr, target: SemaType.Bits): SemaTyp
  *  加标量回退(数值对通常已走 promoteCompare,此处的标量是同型兜底)。 */
 internal fun Check.comparableByContent(t: SemaType): Boolean =
     t == SemaType.Bool || t == SemaType.Str || t is SemaType.Array ||
-        t is SemaType.Struct || t is SemaType.Variant ||
-        (t is SemaType.Bits && t.arith != NumArith.None) || t == SemaType.Char
+            t is SemaType.Struct || t is SemaType.Variant ||
+            (t is SemaType.Bits && t.arith != NumArith.None) || t == SemaType.Char
 
 internal fun Check.binary(expr: BinaryExpr): SemaType {
     val l0 = expr(expr.left)
@@ -582,9 +592,10 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
                 SemaType.Error
             } else t
         }
+
         BinOp.Eq, BinOp.Ne -> {
             val nameCompare = (l == SemaType.Name && r == SemaType.Name) ||
-                (l == SemaType.Name && r == SemaType.Str) || (l == SemaType.Str && r == SemaType.Name)
+                    (l == SemaType.Name && r == SemaType.Str) || (l == SemaType.Str && r == SemaType.Name)
             if (nameCompare) SemaType.Bool
             else if (promoteCompare(l, r) != null) SemaType.Bool
             else {
@@ -700,7 +711,11 @@ internal fun Check.newExpr(expr: NewExpr): SemaType {
 internal fun Check.arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
     val annotated = expr.elemTypeName?.let { resolveType(NamedType(it, emptyList(), expr.span)) }
     if (annotated != null && annotated !is SemaType.Error && !annotated.isArrayElemAllowed) {
-        diagnostics.error(Category.Unimplemented, expr.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
+        diagnostics.error(
+            Category.Unimplemented,
+            expr.span,
+            "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)"
+        )
         return SemaType.Error
     }
     val expectedArray = expected as? SemaType.Array
@@ -745,7 +760,11 @@ internal fun Check.arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
     // 首元素非伪但元素类型仍未定:按首元素定型(原推断路径)。
     val first0 = expr(expr.elements[0])
     if (first0 !is SemaType.Error && !first0.isArrayElemAllowed) {
-        diagnostics.error(Category.Unimplemented, expr.elements[0].span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)")
+        diagnostics.error(
+            Category.Unimplemented,
+            expr.elements[0].span,
+            "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)"
+        )
         return SemaType.Array(SemaType.Error)
     }
     return arrayLitElems(expr, first0)
@@ -981,10 +1000,11 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType) {
         is Pattern.Wildcard -> Unit
         is Pattern.Int -> {
             expect(pattern.span, SemaType.I32, scrut)
-            if (!fitsInt(pattern.value, SemaType.I32 as SemaType.Bits)) {
+            if (!fitsInt(pattern.value, SemaType.I32)) {
                 diagnostics.error(Category.Type, pattern.span, "模式字面量 ${pattern.value} 超出 i32 值域")
             }
         }
+
         is Pattern.Bool -> expect(pattern.span, SemaType.Bool, scrut)
         is Pattern.Char -> expect(pattern.span, SemaType.Char, scrut)
         is Pattern.Range -> {
@@ -992,9 +1012,13 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType) {
             if (pattern.lo >= pattern.hi) {
                 diagnostics.error(Category.Syntax, pattern.span, "范围模式上界必须大于下界(上界开区间)")
             }
-            val i32 = SemaType.I32 as SemaType.Bits
+            val i32 = SemaType.I32
             if (!fitsInt(pattern.lo, i32) || !fitsInt(pattern.hi, i32)) {
-                diagnostics.error(Category.Type, pattern.span, "模式范围端点超出 i32 值域(${pattern.lo}..${pattern.hi})")
+                diagnostics.error(
+                    Category.Type,
+                    pattern.span,
+                    "模式范围端点超出 i32 值域(${pattern.lo}..${pattern.hi})"
+                )
             }
         }
 
@@ -1009,6 +1033,7 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType) {
             }
             bindPattern(alt, scrut)
         }
+
         is Pattern.Name -> {
             val v = variants[pattern.name]
             if (v != null) {

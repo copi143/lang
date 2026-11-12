@@ -4,7 +4,6 @@ import lumos.ast.*
 import lumos.ast.standard.*
 import lumos.diag.Category
 import lumos.diag.Span
-import java.util.*
 import kotlin.collections.*
 
 /**

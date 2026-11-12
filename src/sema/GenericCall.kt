@@ -1,16 +1,5 @@
 package lumos.sema
 
-import lumos.ast.BindKind
-import lumos.ast.Color
-import lumos.ast.FunDecl
-import lumos.ast.LocalSymbol
-import lumos.ast.ParamSymbol
-import lumos.ast.SemaType
-import lumos.ast.Symbol
-import lumos.ast.standard.CallExpr
-import lumos.ast.standard.StandardExpr
-import lumos.diag.Category
-
 /**
  * 泛型调用与符号化体检查(设计见 docs/core-revision.md §15):
  *
@@ -24,6 +13,14 @@ import lumos.diag.Category
  *   等价于"每实例化检查"(对无约束 T 而言)。
  */
 
+import lumos.ast.Color
+import lumos.ast.FunDecl
+import lumos.ast.ParamSymbol
+import lumos.ast.SemaType
+import lumos.ast.standard.CallExpr
+import lumos.ast.standard.StandardExpr
+import lumos.diag.Category
+
 /** 调用点推断：把形参类型(可含 Var)与实参类型结构统一，收集绑定。 */
 internal fun Check.unifyGeneric(param: SemaType, arg: SemaType, bindings: MutableMap<String, SemaType>): Boolean {
     if (param is SemaType.Var) {
@@ -34,15 +31,23 @@ internal fun Check.unifyGeneric(param: SemaType, arg: SemaType, bindings: Mutabl
         }
         return bound == arg
     }
-    return when {
-        param is SemaType.Array && arg is SemaType.Array && param.size == arg.size ->
+    return when (param) {
+        is SemaType.Array if arg is SemaType.Array && param.size == arg.size -> {
             unifyGeneric(param.elem, arg.elem, bindings)
-        param is SemaType.Or && arg is SemaType.Or ->
+        }
+
+        is SemaType.Or if arg is SemaType.Or -> {
             unifyGeneric(param.ok, arg.ok, bindings) && unifyGeneric(param.err, arg.err, bindings)
-        param is SemaType.Fun && arg is SemaType.Fun -> {
-            if (param.params.size != arg.params.size) false
-            else param.params.zip(arg.params).all { (p, a) -> unifyGeneric(p, a, bindings) } &&
-                unifyGeneric(param.ret, arg.ret, bindings)
+        }
+
+        is SemaType.Fun if arg is SemaType.Fun -> {
+            if (param.params.size != arg.params.size) {
+                false
+            } else {
+                param.params.zip(arg.params).all { (p, a) ->
+                    unifyGeneric(p, a, bindings)
+                } && unifyGeneric(param.ret, arg.ret, bindings)
+            }
         }
 
         else -> param == arg
@@ -69,10 +74,9 @@ internal fun instantiationDomain(t: SemaType): SemaType =
     if (t.isObjType && t != SemaType.AnyObj) SemaType.AnyObj else t
 
 /** 修饰名:fun$T1$T2(对象域统一为 Obj)。 */
-internal fun mangleGeneric(name: String, args: List<SemaType>): String =
-    name + "$" + args.joinToString("$") {
-        if (it == SemaType.AnyObj) "Obj" else lumos.sema.TypeDisplay.type(it)
-    }
+internal fun mangleGeneric(name: String, args: List<SemaType>): String = "$name$" + args.joinToString("$") {
+    if (it == SemaType.AnyObj) "Obj" else TypeDisplay.type(it)
+}
 
 /**
  * 泛型体的符号化检查：参数与体按 T = Var(T) 检查(不透明);
@@ -139,8 +143,7 @@ internal fun Check.genericCall(
     }
     // 第二遍:伪值实参物化进(已绑定或梯子的)形参类型。
     for (i in deferred) {
-        val target = substituteVars(paramTys[i], bindings)
-        when (target) {
+        when (val target = substituteVars(paramTys[i], bindings)) {
             is SemaType.Bits -> {
                 materializeExpr(args[i], target)
                 argTys[i] = target
@@ -172,7 +175,7 @@ internal fun Check.genericCall(
 
             else -> {
                 val pv = argTys[i] as SemaType.PseudoInt
-                        val ladder = ladderOf(pv.value, pv.sign)
+                val ladder = ladderOf(pv.value, pv.sign)
                 materializeExpr(args[i], ladder)
                 argTys[i] = ladder
                 unifyGeneric(paramTys[i], ladder, bindings)
@@ -211,9 +214,9 @@ internal fun Check.genericCall(
         // 悬停/跳转:模板签名符号(泛型模板无普通 FunSymbol,在此按 sema 签名合成)。
         c.symbol = lumos.ast.FunSymbol(
             decl.name,
-            lumos.ast.SemaType.Fun(
+            SemaType.Fun(
                 decl.semaParams ?: emptyList(),
-                decl.semaReturnType ?: lumos.ast.SemaType.Unit,
+                decl.semaReturnType ?: SemaType.Unit,
                 decl.color,
             ),
             decl.color,
@@ -233,8 +236,7 @@ internal fun Check.genericCall(
             if (missing.isNotEmpty()) {
                 diagnostics.error(
                     Category.Type, expr.span,
-                    "类型 ${TypeDisplay.type(concrete)} 未实现 ${missing.joinToString(", ") { it.toString() }}" +
-                        "(约束 $param 的需求集未满足)",
+                    "类型 ${TypeDisplay.type(concrete)} 未实现 ${missing.joinToString(", ") { it.toString() }}" + "(约束 $param 的需求集未满足)",
                 )
             }
         }

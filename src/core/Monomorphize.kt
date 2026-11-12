@@ -1,56 +1,11 @@
 package lumos.core
 
-import lumos.ast.BindKind
 import lumos.ast.LocalSymbol
 import lumos.ast.ParamSymbol
 import lumos.ast.SemaType
-import lumos.ast.core.CoreAssignStmt
-import lumos.ast.core.CoreDispatchCall
-import lumos.ast.core.CoreBindStmt
-import lumos.ast.core.CoreBinaryExpr
-import lumos.ast.core.CoreArrayLit
-import lumos.ast.core.CoreBlock
-import lumos.ast.core.CoreBlockExpr
-import lumos.ast.core.CoreBoolLit
-import lumos.ast.core.CoreCallExpr
-import lumos.ast.core.CoreCastExpr
-import lumos.ast.core.CoreCatchExpr
-import lumos.ast.core.CoreCharLit
-import lumos.ast.core.CoreDerefLValue
-import lumos.ast.core.CoreExitStmt
-import lumos.ast.core.CoreExpr
-import lumos.ast.core.CoreExprStmt
-import lumos.ast.core.CoreFailExpr
-import lumos.ast.core.CoreFieldExpr
-import lumos.ast.core.CoreFieldLValue
-import lumos.ast.core.CoreFloatLit
-import lumos.ast.core.CoreFrame
-import lumos.ast.core.CoreFunction
-import lumos.ast.core.CoreIfExpr
-import lumos.ast.core.CoreIndexExpr
-import lumos.ast.core.CoreIndexLValue
-import lumos.ast.core.CoreIntLit
-import lumos.ast.core.CoreLambdaExpr
-import lumos.ast.core.CoreLValue
-import lumos.ast.core.CoreMatchArm
-import lumos.ast.core.CoreMatchExpr
-import lumos.ast.core.CoreMultiBranch
-import lumos.ast.core.CoreNameExpr
-import lumos.ast.core.CoreNameLValue
-import lumos.ast.core.CoreNewExpr
-import lumos.ast.core.CorePayloadExpr
-import lumos.ast.core.CoreProgram
-import lumos.ast.core.CoreResultExpr
-import lumos.ast.core.CoreScopeStmt
-import lumos.ast.core.CoreStmt
-import lumos.ast.core.CoreStringLit
-import lumos.ast.core.CoreTagExpr
-import lumos.ast.core.CoreUnaryMinus
-import lumos.ast.core.CoreWhileStmt
-import lumos.ast.core.CoreZeroExpr
+import lumos.ast.core.*
 import lumos.diag.Category
 import lumos.diag.CompileError
-import lumos.diag.Span
 import lumos.sema.TypeDisplay
 import lumos.sema.instantiationDomain
 import lumos.sema.mangleGeneric
@@ -75,7 +30,7 @@ class Monomorphize(
         .associateBy { it.name }
     private val generated = LinkedHashMap<String, CoreFunction>()
     private var nextFrameId = (program.functions.maxOfOrNull { it.frameId } ?: 0) + 1 +
-        program.functions.sumOf { countLambdaFrames(it.body) }
+            program.functions.sumOf { countLambdaFrames(it.body) }
 
     fun lower(): CoreProgram {
         // 展开：从具体函数出发，工作列到不动点。
@@ -117,7 +72,7 @@ class Monomorphize(
         // 模板自身的函数帧 → 实例的新帧(return/fail 的目标在体内以 frameId 引用)。
         ctx.seedFrame(template.frameId, frame.frameId)
         val params = template.params.map { p ->
-            lumos.ast.core.CoreParam(p.name, substituteVars(p.type, typeMap), p.kind)
+            CoreParam(p.name, substituteVars(p.type, typeMap), p.kind)
         }
         val fn = template.copy(
             name = mangled,
@@ -181,7 +136,7 @@ class Monomorphize(
             )
 
             is CoreMultiBranch -> CoreMultiBranch(
-                s.branches.map { lumos.ast.core.CoreBranch(expr(it.cond), block(it.block), it.span) },
+                s.branches.map { CoreBranch(expr(it.cond), block(it.block), it.span) },
                 s.elseBlock?.let(::block),
                 s.span,
             )
@@ -250,8 +205,10 @@ class Monomorphize(
                     ?: throw CompileError(
                         listOf(
                             lumos.diag.Diagnostic(
-                                e.span, "实例化失败:${ownerTy ?: "？"} 未实现 ${e.identity}(实现集 ⊇ 需求集 应已在 Check 判定)",
-                                lumos.diag.Severity.Error, lumos.diag.Category.Type,
+                                e.span,
+                                "实例化失败:${ownerTy ?: "？"} 未实现 ${e.identity}(实现集 ⊇ 需求集 应已在 Check 判定)",
+                                lumos.diag.Severity.Error,
+                                Category.Type,
                             ),
                         ),
                     )
@@ -263,6 +220,7 @@ class Monomorphize(
                     e.span,
                 )
             }
+
             is CoreCallExpr -> {
                 val calleeName = (e.callee as? CoreNameExpr)?.name
                 val template = templates[calleeName]
@@ -270,7 +228,7 @@ class Monomorphize(
                 // 实参类型此刻已完成替换,按位置推导 Var 形参的域。
                 val inst = e.instantiation
                     ?: template?.let { t ->
-                        val substArgs = e.args.map { a -> substituteVars(a.type, typeMap) ?: a.type }
+                        val substArgs = e.args.map { a -> substituteVars(a.type, typeMap) }
                         if (t.params.size == substArgs.size &&
                             t.params.zip(substArgs).all { (p, a) -> p.type is SemaType.Var || p.type == a }
                         ) {
@@ -294,12 +252,23 @@ class Monomorphize(
                         val orig = e.callee as CoreNameExpr
                         val sym = orig.symbol
                         val callSym = if (sym is lumos.ast.FunSymbol) {
-                            lumos.ast.FunSymbol(generated.name, sym.type, sym.color, sym.paramKinds, sym.declSpan, sym.declFile)
+                            lumos.ast.FunSymbol(
+                                generated.name,
+                                sym.type,
+                                sym.color,
+                                sym.paramKinds,
+                                sym.declSpan,
+                                sym.declFile
+                            )
                         } else {
                             // 符号缺失(泛型 callee 常态):以实参/返回构造函数符号。
                             lumos.ast.FunSymbol(
                                 generated.name,
-                                SemaType.Fun(e.args.map { subst(it.type) ?: it.type }, subst(e.type) ?: e.type, generated.color),
+                                SemaType.Fun(
+                                    e.args.map { subst(it.type) ?: it.type },
+                                    subst(e.type) ?: e.type,
+                                    generated.color
+                                ),
                                 generated.color,
                             )
                         }
@@ -318,7 +287,14 @@ class Monomorphize(
             )
 
             is CoreArrayLit -> CoreArrayLit(e.elements.map(::expr), subst(e.type) ?: e.type, e.span)
-            is CoreResultExpr -> CoreResultExpr(e.qualifier, e.variant, e.args.map(::expr), subst(e.type) ?: e.type, e.span)
+            is CoreResultExpr -> CoreResultExpr(
+                e.qualifier,
+                e.variant,
+                e.args.map(::expr),
+                subst(e.type) ?: e.type,
+                e.span
+            )
+
             is CoreMatchExpr -> CoreMatchExpr(
                 expr(e.scrutinee),
                 e.arms.map { CoreMatchArm(it.pattern, expr(it.result), it.span) },
@@ -327,7 +303,14 @@ class Monomorphize(
             )
 
             is CoreCatchExpr -> CoreCatchExpr(expr(e.left), expr(e.right), subst(e.type) ?: e.type, e.span, e.errBind)
-            is CoreIfExpr -> CoreIfExpr(expr(e.cond), block(e.thenBlock), e.elseBlock?.let(::block), subst(e.type) ?: e.type, e.span)
+            is CoreIfExpr -> CoreIfExpr(
+                expr(e.cond),
+                block(e.thenBlock),
+                e.elseBlock?.let(::block),
+                subst(e.type) ?: e.type,
+                e.span
+            )
+
             is CoreBlockExpr -> CoreBlockExpr(block(e.block), subst(e.type) ?: e.type, e.span)
             is CoreFailExpr -> CoreFailExpr(e.value?.let(::expr), e.target, subst(e.type) ?: e.type, e.span)
             is CoreLambdaExpr -> CoreLambdaExpr(
@@ -340,7 +323,7 @@ class Monomorphize(
                 subst(e.inferredRetType) ?: e.inferredRetType,
                 e.inferredColor,
                 (subst(e.inferredFunType) ?: e.inferredFunType) as SemaType.Fun?,
-                e.captures.map { lumos.ast.core.CoreCapture(it.name, subst(it.type) ?: it.type, it.mode, it.span) },
+                e.captures.map { CoreCapture(it.name, subst(it.type) ?: it.type, it.mode, it.span) },
                 e.exitTarget,
                 e.hasNonLocalExit,
                 e.inlinePolicy,

@@ -1,18 +1,10 @@
 package lumos.sema
 
-import lumos.ast.BuiltinTypeSymbol
-import lumos.ast.BindKind
-import lumos.ast.ContractDecl
-import lumos.ast.ContractIdentity
-import lumos.ast.ContractSig
-import lumos.ast.FunDecl
+import lumos.ast.*
+import lumos.ast.standard.CallExpr
+import lumos.ast.standard.NameExpr
 import lumos.ast.standard.Program
-import lumos.ast.ContractSymbol
-import lumos.ast.FunSymbol
-import lumos.ast.OrType
-import lumos.ast.SemaType
-import lumos.ast.StructDecl
-import lumos.ast.standard.*
+import lumos.ast.standard.StandardExpr
 import lumos.diag.Category
 
 /**
@@ -91,7 +83,7 @@ internal fun Check.computeContractSets() {
         }
         for (b in decl.subsets) {
             when {
-                b !in contracts -> diagnostics.error(Category.Name, decl.span, "未定义的契约 $b(依赖 <:)") 
+                b !in contracts -> diagnostics.error(Category.Name, decl.span, "未定义的契约 $b(依赖 <:)")
                 else -> deps.getOrPut(b) { mutableSetOf() }.add(name)
             }
         }
@@ -120,7 +112,7 @@ internal fun Check.computeContractSets() {
                 diagnostics.error(
                     Category.Name, decl.span,
                     "契约 $name 的需求集内 $fname 有 ${ids.toSet().size} 个身份" +
-                        "(${ids.toSet().joinToString(", ") { it.toString() }}),同名双身份必须在声明处消除",
+                            "(${ids.toSet().joinToString(", ") { it.toString() }}),同名双身份必须在声明处消除",
                 )
             }
         }
@@ -204,7 +196,11 @@ internal fun Check.registerImpl(decl: FunDecl, program: Program) {
         diagnostics.error(
             Category.Type, decl.span,
             "实现签名与契约声明不一致:期望 (${expectParams.joinToString(", ") { TypeDisplay.type(it) }}) -> " +
-                "${TypeDisplay.type(expectRet)},实际(${params.joinToString(", ") { TypeDisplay.type(it) }}) -> ${TypeDisplay.type(ret)}",
+                    "${TypeDisplay.type(expectRet)},实际(${params.joinToString(", ") { TypeDisplay.type(it) }}) -> ${
+                        TypeDisplay.type(
+                            ret
+                        )
+                    }",
         )
     }
     val byType = impls.getOrPut(identity) { mutableMapOf() }
@@ -234,8 +230,10 @@ private fun extractOwner(sig: SemaType, impl: SemaType): SemaType? = when {
     sig == SemaType.Self -> impl
     sig is SemaType.Or && impl is SemaType.Or ->
         extractOwner(sig.ok, impl.ok) ?: extractOwner(sig.err, impl.err)
+
     sig is SemaType.Array && impl is SemaType.Array && sig.size == impl.size ->
         extractOwner(sig.elem, impl.elem)
+
     else -> null
 }
 
@@ -287,17 +285,17 @@ internal fun Check.symbolicDispatchCall(
         diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 wrap")
     }
     val symFieldSpan = (unwrapGroup(expr.callee) as? lumos.ast.standard.FieldExpr)?.fieldSpan
-    expr.callee = lumos.ast.standard.NameExpr(
+    expr.callee = NameExpr(
         identity.path.joinToString(".") + "." + identity.funName,
         symFieldSpan ?: expr.callee.span,
     ).also { c ->
         // 悬停/跳转:合成"签名符号"(declSpan 指向契约声明里的签名行)。
         val mintDecl = contracts[identity.path.firstOrNull()]
         val sigSpan = mintDecl?.sigs?.firstOrNull { it.name == identity.funName }?.span
-        c.symbol = lumos.ast.FunSymbol(
+        c.symbol = FunSymbol(
             identity.path.joinToString(".") + "." + identity.funName,
-            lumos.ast.SemaType.Fun(expectParams, ret, lumos.ast.Color.Fun),
-            lumos.ast.Color.Fun,
+            SemaType.Fun(expectParams, ret, Color.Fun),
+            Color.Fun,
         ).also {
             it.declSpan = sigSpan ?: mintDecl?.span ?: lumos.diag.Span.none
         }
@@ -379,7 +377,7 @@ internal fun Check.qualifiedContractCall(
     // UFCS 通道只认裸字段名,必须在 Check 前置重写)。首实参已求值过一次;
     // 求值副作用幂等(reads/捕获均有去重),directCall 再查一遍安全。
     val fieldSpan = (unwrapGroup(expr.callee) as? lumos.ast.standard.FieldExpr)?.fieldSpan
-    expr.callee = lumos.ast.standard.NameExpr(impl.name, fieldSpan ?: expr.callee.span).also { it.symbol = impl }
+    expr.callee = NameExpr(impl.name, fieldSpan ?: expr.callee.span).also { it.symbol = impl }
     return directCall(impl.name, impl, expr, expr.args, allowImmediate)
 }
 
@@ -413,7 +411,7 @@ internal fun Check.resolveGenericConstraints(program: Program) {
                     diagnostics.error(
                         Category.Name, decl.span,
                         "$param 的约束需求集内 $fname 有 ${ids.toSet().size} 个身份" +
-                            "(${ids.toSet().joinToString(", ") { it.toString() }}),同名双身份必须在声明处消除",
+                                "(${ids.toSet().joinToString(", ") { it.toString() }}),同名双身份必须在声明处消除",
                     )
                 }
             }
@@ -459,13 +457,13 @@ internal fun Check.moduleQualifiedCall(
         return SemaType.Error
     }
     val sym = functions[internal]
-    if (sym !is lumos.ast.FunSymbol) {
+    if (sym !is FunSymbol) {
         diagnostics.error(Category.Name, expr.span, "$alias.$member 不是函数")
         expr.args.forEach { expr(it) }
         return SemaType.Error
     }
     val fieldSpan = (unwrapGroup(expr.callee) as? lumos.ast.standard.FieldExpr)?.fieldSpan
-    expr.callee = lumos.ast.standard.NameExpr(internal, fieldSpan ?: expr.callee.span).also {
+    expr.callee = NameExpr(internal, fieldSpan ?: expr.callee.span).also {
         it.symbol = sym
         it.type = sym.type
     }

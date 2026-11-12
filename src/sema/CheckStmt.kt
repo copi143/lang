@@ -1,16 +1,14 @@
 package lumos.sema
 
-import lumos.ast.*
-import lumos.ast.standard.*
-import lumos.diag.Category
-import lumos.diag.Span
-import java.util.*
-import kotlin.collections.*
-
 /**
  * 语句层检查：语句分派([stmt])与各形态；赋值目标可写性与类型;
  * lambda 退出的类型合并。类壳与相位驱动见 Check.kt。
  */
+
+import lumos.ast.*
+import lumos.ast.standard.*
+import lumos.diag.Category
+import lumos.diag.Span
 
 internal fun Check.enterLoop(span: Span, label: String?) {
     if (label != null && label in loopLabels) {
@@ -39,8 +37,8 @@ internal fun Check.checkJump(span: Span, keyword: String, label: String?) {
 internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: SemaType? = null) {
     when (stmt) {
         is BindStmt -> bindStmt(stmt)
-
         is AssignStmt -> assign(stmt)
+
         is IfStmt -> {
             expect(stmt.cond.span, SemaType.Bool, expr(stmt.cond))
             block(stmt.thenBlock)
@@ -55,17 +53,11 @@ internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: Sema
         }
 
         is ForStmt -> forStmt(stmt)
-
         is ReturnStmt -> returnStmt(stmt)
-
         is LeaveStmt -> leaveStmt(stmt)
-
         is BreakStmt -> checkJump(stmt.span, "break", stmt.label)
-
         is ContinueStmt -> checkJump(stmt.span, "continue", stmt.label)
-
         is ExprStmt -> exprStmt(stmt, resultValue, expected)
-
         is UnsupportedStmt -> diagnostics.error(Category.Unimplemented, stmt.span, stmt.reason)
     }
 }
@@ -262,19 +254,21 @@ internal fun Check.assign(stmt: AssignStmt) {
 
         is IndexLValue -> {
             val recv = lvalueType(t.receiver) ?: return
-            when {
-                recv == SemaType.Str -> {
+            when (recv) {
+                SemaType.Str -> {
                     expr(t.index)
                     expr(stmt.value, expected = SemaType.Char)
                     diagnostics.error(Category.Char, t.span, "string 不支持下标赋值；请用 bytes() 取副本修改")
                     return
                 }
 
-                recv !is SemaType.Array -> {
+                !is SemaType.Array -> {
                     expr(t.index)
                     diagnostics.error(Category.Type, t.span, "只能对数组下标赋值")
                     return
                 }
+
+                else -> {}
             }
             if (!writable(t.receiver)) diagnostics.error(Category.Alias, t.span, "只读副本不能写下标")
             expect(t.index.span, SemaType.I32, expr(t.index, expected = SemaType.I32))

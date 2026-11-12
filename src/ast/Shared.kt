@@ -14,11 +14,11 @@ package lumos.ast
 
 enum class Signedness { Signed, Unsigned }
 
-enum class Color {
-    Def, Fun, Act;
+enum class Color(val label: String) {
+    Def("def"), Fun("fun"), Act("act");
 
     companion object {
-        fun kwd(kwd: String): Color? = when (kwd) {
+        fun label(label: String): Color? = when (label) {
             "def" -> Def
             "fun" -> Fun
             "act" -> Act
@@ -27,7 +27,9 @@ enum class Color {
     }
 }
 
-enum class BindKind { Val, Var, Mut }
+enum class BindKind(val label: String) {
+    Val("val"), Var("var"), Mut("mut");
+}
 
 enum class BinOp { Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Mod, BitAnd, BitOr, BitXor, Shl, Shr }
 
