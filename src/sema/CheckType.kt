@@ -61,8 +61,22 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         } else ast.name
         // 类型名统一从标识符解析。文件根(短名表)优先,内建(预导入别名)兜底;
         // 同名声明是 shadow,真内建经 %% 恒可达。
-        val resolvedName = currentFileKey
-            ?.let { fileModules[it]?.shortNames?.get(effectiveName) } ?: effectiveName
+        val fm = currentFileKey?.let { fileModules[it] }
+        val resolvedName = fm?.shortNames?.get(effectiveName)
+            ?: fm?.globNames?.get(effectiveName).let { g ->
+                when {
+                    g == null -> null
+                    g == lumos.parse.FileModule.GLOB_CONFLICT -> {
+                        diagnostics.error(
+                            Category.Name, ast.span,
+                            "类型 $effectiveName 来自多个通配导入,请用限定式(别名.成员)",
+                        )
+                        return SemaType.Error
+                    }
+                    else -> g
+                }
+            }
+            ?: effectiveName
         when {
             // 用户类型优先。
             ast.args.isNotEmpty() && resolvedName in genericStructs ->

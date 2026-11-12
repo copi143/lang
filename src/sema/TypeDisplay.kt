@@ -68,6 +68,7 @@ object TypeDisplay {
         }
 
         is ContractSymbol -> "```lumos\ncontract ${sym.name}\n```"
+        lumos.ast.GlobConflictSymbol -> "<通配冲突>"
 
         is BuiltinSymbol -> {
             val f = sym.type

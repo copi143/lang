@@ -32,9 +32,13 @@ decl
 useDecl: PUB? USE useTarget;
 useTarget
     : NAME ASSIGN STRING
+    | usePattern ASSIGN STRING
     | STRING
     | NAME ASSIGN DCOLON qualifiedName
     ;
+
+// 通配改名的别名模式:恰一个 *,前缀/后缀/前后缀(My* / *Vec / My*Vec)。
+usePattern: NAME? STAR NAME?;
 
 markDecl: PUB? MARK NAME;
 

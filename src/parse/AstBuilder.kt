@@ -44,11 +44,11 @@ class AstBuilder {
                     alias = t.NAME()?.text,
                     pub = u.PUB() != null,
                 )
-                // 显式别名 / 省略别名(stem 由装载层格式化)。
+                // 模式别名(通导改名)/ 显式别名 / 省略别名(stem 由装载层格式化)。
                 else -> UseDecl(
                     unquote(t.STRING().text),
                     span(u),
-                    alias = t.NAME()?.text,
+                    alias = t.usePattern()?.text ?: t.NAME()?.text,
                     pub = u.PUB() != null,
                 )
             }

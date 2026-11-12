@@ -56,6 +56,8 @@ object Load {
         val imports: MutableMap<String, String>,
         /** pub use 的(别名→目标键),exports 二遍计算用。 */
         val reExports: MutableMap<String, String>,
+        /** 通导入声明(模式|null, 目标键);finish 二遍展开。 */
+        val globSpecs: MutableList<Pair<String?, String>> = mutableListOf(),
     ) {
         val shortNames = mutableMapOf<String, String>()
     }
@@ -95,6 +97,7 @@ object Load {
             val imports = mutableMapOf<String, String>()
             val reExports = mutableMapOf<String, String>()
             val ownExports = mutableMapOf<String, String>()
+            val localGlobSpecs = mutableListOf<Pair<String?, String>>()
             val rawUses = mutableListOf<UseDecl>()
             val renamed = mutableListOf<Decl>()
             for (d in parsed.decls) {
@@ -105,16 +108,32 @@ object Load {
                             diagnostics.error(Category.Unimplemented, d.span, "全局根导入随后(期 3)")
                             continue
                         }
-                        val stem = validateUsePath(d.path, d.span, diagnostics) ?: continue
+                        // 通配形态:路径以 .* 结尾(目标可为文件;目录随后)。
+                        val isGlob = d.path.endsWith(".*")
+                        val rawPath = if (isGlob) d.path.dropLast(2) else d.path
+                        val stem = validateUsePath(rawPath, d.span, diagnostics) ?: continue
+                        val target = dir.resolve(rawPath).toAbsolutePath().normalize().toString()
+                        val dep = file(null, Path.of(target), d.span, isEntry = false, parentKey = key)
+                        if (isGlob) {
+                            // 通导收集(finish 二遍展开,转发面先算完)。
+                            val pattern = d.alias
+                            if (pattern != null && pattern.count { it == '*' } != 1) {
+                                diagnostics.error(
+                                    Category.Name, d.span,
+                                    "通配改名的别名必须恰含一个 *:$pattern",
+                                )
+                                continue
+                            }
+                            localGlobSpecs += pattern to target
+                            continue
+                        }
                         val alias = d.alias ?: stem
                         if (alias in imports) {
                             diagnostics.error(Category.Name, d.span, "重复的别名 $alias")
                             continue
                         }
-                        val target = dir.resolve(d.path).toAbsolutePath().normalize().toString()
                         imports[alias] = target
                         if (d.pub) reExports[alias] = target
-                        file(null, Path.of(target), d.span, isEntry = false, parentKey = key)
                     }
 
                     else -> {
@@ -138,6 +157,7 @@ object Load {
             }
 
             val f = ParsedFile(key, index, isEntry, renamed, rawUses, ownExports, imports, reExports)
+            f.globSpecs += localGlobSpecs
             // 短名表:顶层名(含私有)→ 内部名;含点名(契约实现)不改不进短名表
             // (Check 按文件语境解析其段)。
             for (d in parsed.decls) {
@@ -169,6 +189,26 @@ object Load {
                 return f.ownExports
             }
             for (f in done.values) exportsOf(f, mutableSetOf())
+            // 通导展开(语义展开):目标面此时已完成(含转发);同名不同源 → 冲突标记。
+            val globMap = HashMap<String, HashMap<String, String>>()
+            for (f in done.values) {
+                val names = globMap.getOrPut(f.path) { HashMap() }
+                for ((pattern, targetKey) in f.globSpecs) {
+                    val target = done[targetKey] ?: continue
+                    val star = pattern?.indexOf('*')
+                    for ((short, internal) in target.ownExports) {
+                        val name = when {
+                            star == null -> short
+                            else -> pattern!!.substring(0, star) + short + pattern.substring(star + 1)
+                        }
+                        when (names[name]) {
+                            null -> names[name] = internal
+                            lumos.parse.FileModule.GLOB_CONFLICT -> {}
+                            else -> if (names[name] != internal) names[name] = lumos.parse.FileModule.GLOB_CONFLICT
+                        }
+                    }
+                }
+            }
             for (f in done.values) {
                 out.byPath[f.path] = FileModule(
                     path = f.path,
@@ -177,6 +217,7 @@ object Load {
                     exports = f.ownExports,
                     imports = f.imports,
                     isEntry = f.isEntry,
+                    globNames = globMap[f.path] ?: emptyMap(),
                 )
             }
             return out

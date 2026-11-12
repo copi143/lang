@@ -259,9 +259,17 @@ class Check(internal val diagnostics: DiagnosticBag) {
     internal var currentFileKey: String? = null
     internal var savedFileKey: String? = null
 
-    /** 裸名 → 当前文件的符号:短名表(本文件顶层,含私有)→ 内部名 → 平面表。 */
+    /** 裸名 → 当前文件的符号:显式短名表 → 通导层 → 内部名 → 平面表。 */
     internal fun fileSymbol(name: String): Symbol? {
-        val internal = currentFileKey?.let { fileModules[it]?.shortNames?.get(name) } ?: return null
+        val fm = currentFileKey?.let { fileModules[it] } ?: return null
+        val explicit = fm.shortNames[name]
+        val internal = explicit ?: fm.globNames[name].let { g ->
+            when (g) {
+                null -> null
+                lumos.parse.FileModule.GLOB_CONFLICT -> return lumos.ast.GlobConflictSymbol
+                else -> g
+            }
+        } ?: return null
         return functions[internal] ?: constants[internal] ?: variants[internal] ?: marks[internal]
         ?: structs[internal] ?: variantTypes[internal]
     }
@@ -286,8 +294,17 @@ class Check(internal val diagnostics: DiagnosticBag) {
         for (i in indices) {
             scopes[i][name]?.let { return it to i }
         }
-        // 文件根:本文件顶层(含私有),内部名化后查平面表。
-        fileSymbol(name)?.let { return it to -1 }
+        // 文件根:显式短名表(含私有)→ 通导层;通导冲突在使用点点名。
+        fileSymbol(name)?.let {
+            if (it === lumos.ast.GlobConflictSymbol) {
+                diagnostics.error(
+                    Category.Name, span,
+                    "名称 $name 来自多个通配导入,请用限定式(别名.成员)",
+                )
+                return null
+            }
+            return it to -1
+        }
         functions[name]?.let { return it to -1 }
         constants[name]?.let { return it to -1 }
         variants[name]?.let { return it to -1 }

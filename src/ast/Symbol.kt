@@ -157,3 +157,11 @@ data class ContractIdentity(
         else -> t.toString()
     }
 }
+
+/** 通配导入同名冲突哨兵:使用点(带 span)见到即点名,请用限定式。 */
+object GlobConflictSymbol : Symbol {
+    override val name: String = "<glob-conflict>"
+    override val type: SemaType = SemaType.Error
+    override var declSpan: Span = Span.none
+    override var declFile: String? = null
+}

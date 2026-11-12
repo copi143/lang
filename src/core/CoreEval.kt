@@ -109,7 +109,7 @@ class CoreEval(private val program: CoreProgram) {
                 )
             }
             if (e is CoreNameExpr && e.symbol is ConstSymbol) {
-                val fn = defFns["def.const.${e.name}"]
+                val fn = defFns["def.const." + (e.symbol as ConstSymbol).name]
                     ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
                 return emptyList<CoreStmt>() to literalOf(invoke(fn, emptyList(), e.span), e.type, e.span)
             }
@@ -309,7 +309,7 @@ class CoreEval(private val program: CoreProgram) {
         /** 名字求值:ConstSymbol 走其合成 def 函数,其余查词法作用域。 */
         private fun evalName(e: CoreNameExpr): CVal = when {
             e.symbol is ConstSymbol -> {
-                val fn = defFns["def.const.${e.name}"]
+                val fn = defFns["def.const." + (e.symbol as ConstSymbol).name]
                     ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
                 invoke(fn, emptyList(), e.span)
             }

@@ -39,6 +39,13 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
             return SemaType.Error
         }
         direct.symbol = sym
+        // 名字统一到符号名(内部名):glob/短名引用与符号名分派一致在 Check 消化。
+        if (sym is FunSymbol && direct.name != sym.name) {
+            expr.callee = NameExpr(sym.name, direct.span).also {
+                it.symbol = sym
+                it.type = sym.type
+            }
+        }
         return when (sym) {
             is BuiltinSymbol -> builtinCall(sym.name, expr, expr.args, expected)
             is VariantSymbol -> variantCall(sym, expr, expr.args)

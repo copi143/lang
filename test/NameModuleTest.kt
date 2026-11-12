@@ -139,6 +139,51 @@ act main() -> i32 { print(lib.secret) ; return 0 }
     }
 
     @Test
+    fun globImportAndPatternRename() {
+        val dir = Files.createTempDirectory("langglob")
+        dir.resolve("lib.lm").toFile().writeText(
+            """pub val Limit: i32 = 99
+pub fun double(x: i32) -> i32 = x * 2
+"""
+        )
+        val main = dir.resolve("main.lm")
+        // 裸通导:目标 pub 面展平进文件根。
+        main.toFile().writeText(
+            """use "lib.lm.*"
+act main() -> i32 { print(Limit) ; print(double(21)) ; return 0 }
+"""
+        )
+        assertEquals("99\n42\n", runProgram(main.toFile().readText(), main.toString()))
+        // 模式改名(前缀):每名 n → "L" + n。
+        main.toFile().writeText(
+            """use L* = "lib.lm.*"
+act main() -> i32 { print(LLimit) ; print(Ldouble(5)) ; return 0 }
+"""
+        )
+        assertEquals("99\n10\n", runProgram(main.toFile().readText(), main.toString()))
+        // 显式声明 shadow 通导(显式优先于 glob)。
+        main.toFile().writeText(
+            """use "lib.lm.*"
+pub val Limit: i32 = 77
+act main() -> i32 { print(Limit) ; return 0 }
+"""
+        )
+        assertEquals("77\n", runProgram(main.toFile().readText(), main.toString()))
+        // 通导同名冲突:使用点点名,指向限定式。
+        dir.resolve("lib3.lm").toFile().writeText("pub val Limit: i32 = 55\n")
+        main.toFile().writeText(
+            """use "lib.lm.*"
+use "lib3.lm.*"
+act main() -> i32 { print(Limit) ; return 0 }
+"""
+        )
+        val err = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(main.toFile().readText(), main.toString())
+        }
+        assertTrue(err.diagnostics.any { it.message.contains("来自多个通配导入") })
+    }
+
+    @Test
     fun useMissingFile() {
         val src = """
             use "nope.lm"

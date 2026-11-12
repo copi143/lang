@@ -196,6 +196,7 @@ object SemanticHighlight {
             val (ty, mods) = when (sym) {
                 is FunSymbol -> T_FUNCTION to 0
                 is ContractSymbol -> T_TYPE to 0
+                lumos.ast.GlobConflictSymbol -> return
                 is BuiltinSymbol -> T_FUNCTION to M_BUILTIN
                 is ParamSymbol -> T_PARAMETER to 0
                 is LocalSymbol -> T_VARIABLE to 0

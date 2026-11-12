@@ -29,8 +29,18 @@ data class FileModule(
     val imports: Map<String, String>,
     /** 是否入口文件。 */
     val isEntry: Boolean,
+    /**
+     * 通配导入的名字(use "lib.lm.*" / 模式改名):短名 → 内部名。
+     * 值为 [GLOB_CONFLICT] 表示多个通配源同名——使用点点名(库升级安全)。
+     * 优先级:显式声明(短名表)> 通配 > 预导入(通配可 shadow 内建名)。
+     */
+    val globNames: Map<String, String> = emptyMap(),
 ) {
     fun internal(name: String): String = if (isEntry) name else "m$index.$name"
+
+    companion object {
+        const val GLOB_CONFLICT = "<glob-conflict>"
+    }
 }
 
 /** use 路径的规范形校验与别名推导(§6 规则;返回 null = 合法)。 */
