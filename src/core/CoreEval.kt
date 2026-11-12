@@ -237,10 +237,6 @@ class CoreEval(private val program: CoreProgram) {
             is CoreMultiBranch -> execMulti(stmt)
 
             is CoreForStmt -> execFor(stmt)
-
-            else -> throw abort(
-                stmt.span, "def 求值暂支持语句：绑定/赋值/表达式/return/if/for（得到 ${stmt::class.simpleName}）"
-            )
         }
 
         private fun evalExpr(e: CoreExpr): CVal = when (e) {
@@ -827,7 +823,7 @@ class CoreEval(private val program: CoreProgram) {
             is CVal.I -> CoreIntLit(v.v, null, type, span)
             is CVal.F -> CoreFloatLit(v.v, null, type, span)
             is CVal.B -> CoreBoolLit(v.v, type, span)
-            is CVal.C -> CoreCharLit(v.v.toInt(), type, span)
+            is CVal.C -> CoreCharLit(v.v, type, span)
             is CVal.S -> CoreStringLit(v.v, type, span)
             is CVal.A -> CoreArrayLit(v.elems.map { literalOf(it, v.elemType, span) }, type, span)
             CVal.U -> throw abort(span, "def 求值结果为 Unit，没有可折叠的值")

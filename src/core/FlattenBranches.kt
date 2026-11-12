@@ -61,5 +61,4 @@ class FlattenBranches(program: CoreProgram) : CoreRewrite(program) {
 
         return CoreMultiBranch(branches, elseBlock, stmt.span)
     }
-
 }

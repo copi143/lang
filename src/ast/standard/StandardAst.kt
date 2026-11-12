@@ -1,11 +1,11 @@
 package lumos.ast.standard
 
+/** 纯前端语法节点：仅 parse 构造、Check / Desugar 消费（之后由 Core 接管）。 */
+
 import java.math.BigInteger
 
 import lumos.ast.*
 import lumos.diag.Span
-
-/** 纯前端语法节点：仅 parse 构造、Check / Desugar 消费（之后由 Core 接管）。 */
 
 sealed interface StandardNode : Node
 

@@ -1,5 +1,8 @@
-// 声明(SharedDecl 族):跨层持有的声明形态;Check 解析结果经注入字段带给后端。
 package lumos.ast
+
+/**
+ * 声明(SharedDecl 族):跨层持有的声明形态;Check 解析结果经注入字段带给后端。
+ */
 
 import lumos.ast.standard.Block
 import lumos.diag.Span

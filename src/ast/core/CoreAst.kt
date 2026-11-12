@@ -56,7 +56,9 @@ data class CoreFnAnalysis(
 
 sealed interface CoreNode : Node
 
-data class CoreBlock(val stmts: List<CoreStmt>, override val span: Span) : CoreNode
+data class CoreBlock(val stmts: List<CoreStmt>, override val span: Span) : CoreNode {
+    constructor(span: Span, builderAction: MutableList<CoreStmt>.() -> Unit) : this(buildList(builderAction), span)
+}
 
 sealed interface CoreStmt : CoreNode
 
@@ -113,7 +115,17 @@ sealed interface CoreFrame {
     data class Lambda(val frameId: Int) : CoreFrame
 }
 
-enum class ExitEffect { Success, Fail }
+enum class ExitEffect(val label: String) {
+    Success("success"), Fail("fail");
+
+    companion object {
+        fun label(label: String): ExitEffect? = when (label) {
+            "success" -> Success
+            "fail" -> Fail
+            else -> null
+        }
+    }
+}
 
 /** 显式捕捉绑定；Core 层不再依赖 surface 的 Symbol。 */
 enum class CaptureMode { Shared }
@@ -179,7 +191,7 @@ sealed class CoreExpr : CoreNode {
 /** 契约身份分派调用(泛型体内符号化的能力调用；定位位由身份的 Self 位置决定,
  * 单态化时按定位实参的具体类型解析为具体实现调用)。 */
 data class CoreDispatchCall(
-    val identity: lumos.ast.ContractIdentity,
+    val identity: ContractIdentity,
     val args: List<CoreExpr>,
     override val type: SemaType,
     override val span: Span,

@@ -1,17 +1,9 @@
 package lumos.core
 
-import java.math.BigInteger
-
-import lumos.ast.BinOp
-import lumos.ast.Color
-import lumos.ast.standard.CastOp
-import lumos.ast.DefConstDecl
-import lumos.ast.FunDecl
-import lumos.ast.SemaType
+import lumos.ast.*
 import lumos.ast.core.*
-import lumos.ast.ConversionClassify
-import lumos.ast.core.ConversionKind
 import lumos.ast.standard.*
+import java.math.BigInteger
 
 /**
  * Surface AST -> Core AST。
@@ -62,7 +54,10 @@ class Desugar(
                 genericConstraints = decl.genericParamConstraints.keys,
                 // 契约实现:表面名按接收者类型修饰(Check 的调用点重写同规则)。
                 name = if (decl.name.contains('.'))
-                    lumos.sema.implMangledName(decl.name, decl.implOwnerType ?: decl.semaParams?.firstOrNull() ?: SemaType.Unit)
+                    lumos.sema.implMangledName(
+                        decl.name,
+                        decl.implOwnerType ?: decl.semaParams?.firstOrNull() ?: SemaType.Unit
+                    )
                 else decl.name,
                 color = decl.color,
                 // mark 参数编译期擦除，不进 Core（Check 注入的 sema 签名按位对齐）。
@@ -195,7 +190,7 @@ class Desugar(
         is StringLit -> CoreStringLit(expr.value, expr.type, expr.span)
         is CharLit -> CoreCharLit(expr.value, expr.type, expr.span)
         is BoolLit -> CoreBoolLit(expr.value, expr.type, expr.span)
-        is lumos.ast.standard.BuiltinPathExpr ->
+        is BuiltinPathExpr ->
             error("Desugar: %% 路径表达式应已在 Check 调用位重写(到达即 bug)")
 
         is NameExpr -> CoreNameExpr(
@@ -235,6 +230,7 @@ class Desugar(
                 expr.span,
             )
         }
+
         is CastExpr -> {
             val inner = expr(expr.inner, functionFrame, lambdaFrame)
             // 转换语义分类(Check 已回填类型;as? 的类型是 Or,按剥壳后的 ok 分类)。
@@ -247,10 +243,12 @@ class Desugar(
                 CoreCastExpr(inner, kind, expr.op == CastOp.AsQ, expr.type, expr.span)
             }
         }
+
         is FieldExpr -> if (expr.asNameRef) {
             // Check 重写的模块常量引用:receiver 是内部名载体。
             expr(expr.receiver, functionFrame, lambdaFrame)
         } else CoreFieldExpr(expr(expr.receiver, functionFrame, lambdaFrame), expr.field, expr.type, expr.span)
+
         is IndexExpr -> CoreIndexExpr(
             expr(expr.receiver, functionFrame, lambdaFrame),
             expr(expr.index, functionFrame, lambdaFrame),

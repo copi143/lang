@@ -25,8 +25,7 @@ class CoreFailOrder(private val program: CoreProgram) {
     private val funDecls = program.functions.associateBy { it.name }
     private val markNames = program.decls.filterIsInstance<MarkDecl>().map { it.name }.toSet()
 
-    private fun isFlatSema(ty: SemaType): Boolean =
-        (ty as? SemaType.Struct)?.name in program.flat
+    private fun isFlatSema(ty: SemaType): Boolean = (ty as? SemaType.Struct)?.name in program.flat
 
     private var varObjParams = setOf<String>()
 
@@ -35,9 +34,9 @@ class CoreFailOrder(private val program: CoreProgram) {
         val plans = IdentityHashMap<CoreFunction, Boolean>()
         for (coreFun in program.functions) {
             if (coreFun.retType.resultParts == null) continue
-            varObjParams = coreFun.params
-                .filter { it.kind == BindKind.Var && it.type.isObjType && !isFlatSema(it.type) }
-                .map { it.name }.toSet()
+            varObjParams =
+                coreFun.params.filter { it.kind == BindKind.Var && it.type.isObjType && !isFlatSema(it.type) }
+                    .map { it.name }.toSet()
             if (varObjParams.isEmpty()) continue
             val acc = Acc()
             block(coreFun.body, acc)
@@ -57,93 +56,88 @@ class CoreFailOrder(private val program: CoreProgram) {
         for (stmt in block.stmts) stmt(stmt, acc)
     }
 
-    private fun stmt(stmt: CoreStmt, acc: Acc) {
-        when (stmt) {
-            is CoreBindStmt -> {
-                val e = Acc()
-                expr(stmt.value, e)
-                merge(acc, e, sequential = true)
-            }
+    private fun stmt(stmt: CoreStmt, acc: Acc): Unit = when (stmt) {
+        is CoreBindStmt -> {
+            val e = Acc()
+            expr(stmt.value, e)
+            merge(acc, e, sequential = true)
+        }
 
-            is CoreAssignStmt -> {
-                val e = Acc()
-                expr(stmt.value, e)
-                if (stmt.target is CoreIndexLValue) expr(stmt.target.index, e)
-                merge(acc, e, sequential = true)
-                if (writesVarObjParam(stmt.target)) acc.hasWrite = true
-            }
+        is CoreAssignStmt -> {
+            val e = Acc()
+            expr(stmt.value, e)
+            if (stmt.target is CoreIndexLValue) expr(stmt.target.index, e)
+            merge(acc, e, sequential = true)
+            if (writesVarObjParam(stmt.target)) acc.hasWrite = true else Unit
+        }
 
-            is CoreExprStmt -> {
-                val e = Acc()
-                expr(stmt.expr, e)
-                merge(acc, e, sequential = true)
-            }
+        is CoreExprStmt -> {
+            val e = Acc()
+            expr(stmt.expr, e)
+            merge(acc, e, sequential = true)
+        }
 
-            is CoreMultiBranch -> {
-                var anyFail = false
-                for (branch in stmt.branches) {
-                    val c = Acc()
-                    expr(branch.cond, c)
-                    merge(acc, c, sequential = true)
-                    val b = Acc()
-                    block(branch.block, b)
-                    if (b.hasFail) anyFail = true
-                    merge(acc, b, sequential = false)
-                }
-                val e = Acc()
-                stmt.elseBlock?.let { block(it, e) }
-                if (e.hasFail) anyFail = true
-                if (acc.hasWrite && anyFail) acc.violation = true
-                merge(acc, e, sequential = false)
-            }
-
-            is CoreWhileStmt -> {
+        is CoreMultiBranch -> {
+            var anyFail = false
+            for (branch in stmt.branches) {
                 val c = Acc()
-                expr(stmt.cond, c)
+                expr(branch.cond, c)
                 merge(acc, c, sequential = true)
                 val b = Acc()
-                block(stmt.body, b)
-                stmt.step?.let { block(it, b) }
-                if (b.hasWrite && (b.hasFail || c.hasFail)) b.violation = true
-                merge(acc, b, sequential = true)
+                block(branch.block, b)
+                if (b.hasFail) anyFail = true
+                merge(acc, b, sequential = false)
             }
-
-            is CoreForStmt -> {
-                val s = Acc()
-                expr(stmt.start, s)
-                stmt.end?.let { expr(it, s) }
-                merge(acc, s, sequential = true)
-                val b = Acc()
-                block(stmt.body, b)
-                if (b.hasWrite && b.hasFail) b.violation = true
-                merge(acc, b, sequential = true)
-            }
-
-            is CoreExitStmt -> {
-                val e = Acc()
-                stmt.value?.let {
-                    expr(it, e)
-                    if (it.type is SemaType.Or && stmt.target is CoreFrame.Function) e.hasFail = true
-                }
-                if (stmt.effect == ExitEffect.Fail) e.hasFail = true
-                merge(acc, e, sequential = true)
-            }
-
-            is CoreBreakStmt -> Unit
-            is CoreContinueStmt -> Unit
-            is CoreScopeStmt -> block(stmt.block, acc)
+            val e = Acc()
+            stmt.elseBlock?.let { block(it, e) }
+            if (e.hasFail) anyFail = true
+            if (acc.hasWrite && anyFail) acc.violation = true
+            merge(acc, e, sequential = false)
         }
+
+        is CoreWhileStmt -> {
+            val c = Acc()
+            expr(stmt.cond, c)
+            merge(acc, c, sequential = true)
+            val b = Acc()
+            block(stmt.body, b)
+            stmt.step?.let { block(it, b) }
+            if (b.hasWrite && (b.hasFail || c.hasFail)) b.violation = true
+            merge(acc, b, sequential = true)
+        }
+
+        is CoreForStmt -> {
+            val s = Acc()
+            expr(stmt.start, s)
+            stmt.end?.let { expr(it, s) }
+            merge(acc, s, sequential = true)
+            val b = Acc()
+            block(stmt.body, b)
+            if (b.hasWrite && b.hasFail) b.violation = true
+            merge(acc, b, sequential = true)
+        }
+
+        is CoreExitStmt -> {
+            val e = Acc()
+            stmt.value?.let {
+                expr(it, e)
+                if (it.type is SemaType.Or && stmt.target is CoreFrame.Function) e.hasFail = true
+            }
+            if (stmt.effect == ExitEffect.Fail) e.hasFail = true
+            merge(acc, e, sequential = true)
+        }
+
+        is CoreBreakStmt -> Unit
+        is CoreContinueStmt -> Unit
+        is CoreScopeStmt -> block(stmt.block, acc)
     }
 
-    private fun writesVarObjParam(target: CoreLValue): Boolean {
-        val root = when (target) {
-            is CoreNameLValue -> target
-            is CoreFieldLValue -> rootName(target)
-            is CoreIndexLValue -> rootName(target)
-            else -> null
-        } ?: return false
-        return root.name in varObjParams
-    }
+    private fun writesVarObjParam(target: CoreLValue): Boolean = when (target) {
+        is CoreNameLValue -> target
+        is CoreFieldLValue -> rootName(target)
+        is CoreIndexLValue -> rootName(target)
+        else -> null
+    }?.let { it.name in varObjParams } ?: false
 
     private fun rootName(lv: CoreLValue): CoreNameLValue? = when (lv) {
         is CoreNameLValue -> lv
@@ -157,54 +151,51 @@ class CoreFailOrder(private val program: CoreProgram) {
         else -> null
     }
 
-    private fun expr(e: CoreExpr, acc: Acc) {
-        when (e) {
-            is CoreFailExpr -> error("CoreFailOrder: CoreFailExpr 应已由 LowerCatch 下降")
+    private fun expr(e: CoreExpr, acc: Acc): Unit = when (e) {
+        is CoreFailExpr -> error("CoreFailOrder: CoreFailExpr 应已由 LowerCatch 下降")
 
-            is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit,
-            is CoreStringLit, is CoreNameExpr, is CoreZeroExpr -> Unit
+        is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit, is CoreNameExpr, is CoreZeroExpr -> Unit
 
-            is CoreDispatchCall -> e.args.forEach { expr(it, acc) }
+        is CoreDispatchCall -> e.args.forEach { expr(it, acc) }
 
-            is CoreTagExpr -> expr(e.value, acc)
-            is CorePayloadExpr -> expr(e.value, acc)
+        is CoreTagExpr -> expr(e.value, acc)
+        is CorePayloadExpr -> expr(e.value, acc)
 
-            is CoreResultExpr -> e.args.forEach { expr(it, acc) }
-            is CoreUnaryMinus -> expr(e.inner, acc)
-            is CoreCastExpr -> expr(e.inner, acc)
-            is CoreBinaryExpr -> {
-                expr(e.left, acc)
-                expr(e.right, acc)
-            }
-
-            is CoreFieldExpr -> expr(e.receiver, acc)
-            is CoreIndexExpr -> {
-                expr(e.receiver, acc)
-                expr(e.index, acc)
-            }
-
-            is CoreNewExpr -> e.fields.forEach { expr(it.second, acc) }
-            is CoreArrayLit -> e.elements.forEach { expr(it, acc) }
-            is CoreCallExpr -> call(e, acc)
-            is CoreIfExpr -> {
-                expr(e.cond, acc)
-                block(e.thenBlock, acc)
-                e.elseBlock?.let { block(it, acc) }
-            }
-
-            is CoreBlockExpr -> block(e.block, acc)
-            is CoreLambdaExpr -> {
-                e.body.stmts.forEach { stmt(it, acc) }
-                e.tailExpr?.let { expr(it, acc) }
-            }
-
-            is CoreMatchExpr -> {
-                expr(e.scrutinee, acc)
-                e.arms.forEach { expr(it.result, acc) }
-            }
-
-            is CoreCatchExpr -> error("CoreFailOrder: CoreCatchExpr 应已由 LowerCatch 下降")
+        is CoreResultExpr -> e.args.forEach { expr(it, acc) }
+        is CoreUnaryMinus -> expr(e.inner, acc)
+        is CoreCastExpr -> expr(e.inner, acc)
+        is CoreBinaryExpr -> {
+            expr(e.left, acc)
+            expr(e.right, acc)
         }
+
+        is CoreFieldExpr -> expr(e.receiver, acc)
+        is CoreIndexExpr -> {
+            expr(e.receiver, acc)
+            expr(e.index, acc)
+        }
+
+        is CoreNewExpr -> e.fields.forEach { expr(it.second, acc) }
+        is CoreArrayLit -> e.elements.forEach { expr(it, acc) }
+        is CoreCallExpr -> call(e, acc)
+        is CoreIfExpr -> {
+            expr(e.cond, acc)
+            block(e.thenBlock, acc)
+            e.elseBlock?.let { block(it, acc) } ?: Unit
+        }
+
+        is CoreBlockExpr -> block(e.block, acc)
+        is CoreLambdaExpr -> {
+            e.body.stmts.forEach { stmt(it, acc) }
+            e.tailExpr?.let { expr(it, acc) } ?: Unit
+        }
+
+        is CoreMatchExpr -> {
+            expr(e.scrutinee, acc)
+            e.arms.forEach { expr(it.result, acc) }
+        }
+
+        is CoreCatchExpr -> error("CoreFailOrder: CoreCatchExpr 应已由 LowerCatch 下降")
     }
 
     private fun call(e: CoreCallExpr, acc: Acc) {

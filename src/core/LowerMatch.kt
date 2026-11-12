@@ -1,11 +1,10 @@
 package lumos.core
 
-import java.math.BigInteger
-
 import lumos.ast.*
 import lumos.ast.core.*
-import lumos.sema.isObjType
 import lumos.diag.Span
+import lumos.sema.isObjType
+import java.math.BigInteger
 
 /**
  * 把 match 下降成 CoreMultiBranch：
@@ -68,6 +67,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
 
         is Pattern.Or -> pattern.alternatives.map { patternCond(it, tagName) }
             .reduce { a, b -> CoreBinaryExpr(BinOp.Or, a, b, SemaType.Bool, pattern.span) }
+
         is Pattern.Result -> tagEq(tagName!!, if (pattern.variant == "ok") 1 else 0, pattern.span)
         is Pattern.Name -> {
             val tag = variantTags[pattern.name]
@@ -178,7 +178,11 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
             } else {
                 listOf(CoreAssignStmt(nameLValue(resultName, resultType, arm.span), armExpr, arm.span))
             }
-            CoreBranch(cond, CoreBlock(bindings + armPre + tail, arm.span), arm.span)
+            CoreBranch(cond, CoreBlock(arm.span) {
+                addAll(bindings)
+                addAll(armPre)
+                addAll(tail)
+            }, arm.span)
         }
         val multi = CoreMultiBranch(branches, null, span)
         val scope = CoreScopeStmt(CoreBlock(listOfNotNull(bindScrut, bindTag, multi), span), span)

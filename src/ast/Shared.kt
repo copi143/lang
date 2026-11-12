@@ -29,6 +29,15 @@ enum class Color(val label: String) {
 
 enum class BindKind(val label: String) {
     Val("val"), Var("var"), Mut("mut");
+
+    companion object {
+        fun label(label: String): BindKind? = when (label) {
+            "val" -> Val
+            "var" -> Var
+            "mut" -> Mut
+            else -> null
+        }
+    }
 }
 
 enum class BinOp { Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Mod, BitAnd, BitOr, BitXor, Shl, Shr }

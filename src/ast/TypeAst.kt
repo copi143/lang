@@ -1,5 +1,8 @@
-// 类型语法(TypeAst 族):解析树上的类型位置节点,Check 经 resolveType 映射为 SemaType。
 package lumos.ast
+
+/**
+ * 类型语法(TypeAst 族):解析树上的类型位置节点,Check 经 resolveType 映射为 SemaType。
+ */
 
 import lumos.diag.Span
 
