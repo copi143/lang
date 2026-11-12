@@ -2,6 +2,7 @@ package lumos.sema
 
 import lumos.ast.*
 import lumos.ast.standard.*
+import lumos.builtin.BuiltinTypes
 
 // 表示决策：哪些 struct 是 flat（C 值语义结构体，无堆无 rc），哪些保持 boxed（Obj*）。
 // flat 条件：全标量字段、字段数不超预算、不被其它 struct 嵌套、不参与 mut 别名
@@ -70,7 +71,15 @@ class Layout(private val program: Program) {
         return n in flatVariants
     }
 
-    private fun isScalarAst(ast: TypeAst?): Boolean = (ast.unwrapped as? NamedType)?.name in scalarTypeNames
+    private fun isScalarAst(ast: TypeAst?): Boolean {
+        val name = (ast.unwrapped as? NamedType)?.name ?: return false
+        // 固定标量白名单；任意宽度整数(i2..∞/u2..∞)不在固定名录中，按名解析后同样视为标量。
+        return name in scalarTypeNames || isLayoutInt(name)
+    }
+
+    /** 任意宽度整数名(i2/i24/u256…)、f32/f64 等浮点不在此列。 */
+    private fun isLayoutInt(name: String): Boolean =
+        BuiltinTypes.parseWidth(name)?.let { (_, arith) -> arith != NumArith.Float } == true
 
     private fun walkBlock(block: Block, onBind: (BindStmt) -> Unit) {
         for (stmt in block.stmts) walkStmt(stmt, onBind)

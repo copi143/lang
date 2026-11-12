@@ -283,7 +283,7 @@ int32_t rt_deep_eq(Obj *a, Obj *b) {
     return memcmp(a->payload, b->payload, (size_t)a->payload_size) == 0;
 }
 
-double rt_fabs(double x) { return x < 0 ? -x : x; }
+/* rt_fabs: moved to LLVM IR (llvm.fabs.f64 intrinsic) */
 
 Obj *rt_new_str(const char *s, int32_t n);
 
@@ -652,6 +652,10 @@ Obj *rt_bytes(Obj *s) {
     return a;
 }
 
+Obj *rt_str_from_cstr(const char *s) {
+    return rt_new_str(s, (int32_t)strlen(s));
+}
+
 Obj *rt_str_cat(Obj *a, Obj *b) {
     if (!a || !b) die("null obj");
     int32_t n = a->payload_size + b->payload_size;
@@ -660,53 +664,6 @@ Obj *rt_str_cat(Obj *a, Obj *b) {
     memcpy(o->payload + a->payload_size, b->payload, (size_t)b->payload_size);
     return o;
 }
-
-void rt_print_char(uint32_t cp) {
-    if (!rt_is_scalar(cp)) die("invalid codepoint");
-    unsigned char buf[4];
-    int n = rt_utf8_encode(cp, buf);
-    fwrite(buf, 1, (size_t)n, stdout);
-    fputc('\n', stdout);
-}
-
-void rt_print_str(Obj *o) {
-    if (!o) die("null obj");
-    if (o->payload_size > 0) fwrite(o->payload, 1, (size_t)o->payload_size, stdout);
-    fputc('\n', stdout);
-}
-
-/*
- * name 值：NUL 结尾的静态字节（variant 名，保证不含 NUL），不进入对象世界。
- * 见 docs/enum-table.md。
- */
-int32_t rt_cstr_eq(const char *a, const char *b) {
-    return strcmp(a, b) == 0;
-}
-
-int32_t rt_cstr_eq_str(const char *s, Obj *o) {
-    if (!o) die("null obj");
-    size_t n = strlen(s);
-    if ((size_t)o->payload_size != n) return 0;
-    return memcmp(o->payload, s, n) == 0;
-}
-
-Obj *rt_str_from_cstr(const char *s) {
-    return rt_new_str(s, (int32_t)strlen(s));
-}
-
-void rt_print_cstr(const char *s) {
-    fputs(s, stdout);
-    fputc('\n', stdout);
-}
-
-/* 标量 print 包装：Low 层内建下降的目标，避免在 IR 层引入 printf 可变参数。 */
-void rt_print_i32(int32_t v) { printf("%d\n", v); }
-void rt_print_i64(int64_t v) { printf("%lld\n", (long long)v); }
-void rt_print_f64(double v) { printf("%g\n", v); }
-void rt_print_bool(int32_t v) { fputs(v ? "1\n" : "0\n", stdout); }
-
-/* 单字符输出原语：宽整数打印(__print_bits*)由编译器生成 IR，经此输出数字位与换行。 */
-void rt_put_ascii(int32_t c) { fputc((int)(unsigned char)c, stdout); }
 
 Obj *rt_new_closure(void (*fn)(void), void *env, void (*drop_env)(void *)) {
     Obj *o = rt_alloc(4, (int32_t)sizeof(Closure), RT_CLOSURE);

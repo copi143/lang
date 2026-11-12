@@ -239,4 +239,45 @@ class LayoutTest : LumosTest() {
             """.trimIndent(),
         )
     }
+
+    @Test
+    fun allFixedWidthIntsAreLayoutScalars() {
+        // 所有固定宽度整数(i8/i16/i32/i64/i128/u8/u16/u32/u64/u128)均可作为
+        // struct 标量字段，并通过完整编译流程(Check→Layout→Core→Low→LLVM IR)。
+        // 仅初始化字段而不调用 print(print 目前对窄整有通道适配,非本测试点)。
+        Compiler().emitLlvm(
+            """
+            struct AllInts {
+                a: i8
+                b: i16
+                c: i32
+                d: i64
+                e: i128
+                f: u8
+                g: u16
+                h: u32
+                i: u64
+                j: u128
+            }
+            act main -> i32 {
+                var s = AllInts#{ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10 }
+                return 0
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun arbitraryWidthIntsAreLayoutScalars() {
+        // 任意宽度整数(i24/u200…)同样可作为 struct 标量字段并通过完整编译流程。
+        Compiler().emitLlvm(
+            """
+            struct Wide { w: i24 x: u200 }
+            act main -> i32 {
+                var s = Wide#{ w: 100, x: 200 }
+                return 0
+            }
+            """.trimIndent(),
+        )
+    }
 }

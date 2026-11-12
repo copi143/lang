@@ -231,11 +231,10 @@ internal fun Check.checkDecls(program: Program) {
                                     "name 字段布局尚未实现；请先使用局部变量或参数保存 name"
                                 )
                             }
-                            // 标量字段域:record/MIXED 槽当前只支持 4 字节标量(i32/char/bool);
-                            // 其余宽度与浮点字段在下降层没有对应存储路径,在此点名拒绝,
-                            // 避免放过后以编译器内部错误(LowCheck)收场。
+                            // 标量字段域:所有整数(任意宽度)均可作 flat 标量字段;
+                            // 浮点与 name/对象字段另行处理(下层暂无对应存储路径,在此点名)。
                             val scalarFieldOk = t == SemaType.Char || t == SemaType.Bool ||
-                                (t is SemaType.Bits && t.width == 32 && t.arith != NumArith.Float)
+                                (t is SemaType.Bits && t.arith != NumArith.Float)
                             if (!scalarFieldOk && !t.isObjType && t !is SemaType.Error &&
                                 t !is SemaType.Or && t != SemaType.Name
                             ) {

@@ -98,6 +98,17 @@ internal fun CoreToLow.FunctionLowering.lowerNew(expr: CoreNewExpr): LV {
         val fs = fieldSema[f.name] ?: SemaType.Unit
         // bool 字段按 i32 槽存储(record 槽恒 4 字节)。
         if (fs == SemaType.Bool) v = widenBoolToI32(v)
+        // 标量字段值适配到 i32 record 槽：窄整零/符号扩展到 i32，宽整截断到 i32，
+        // 使 i8/i16/i64/i128/u200 等任意宽度整数均可作为 struct 标量字段。
+        if (fs is SemaType.Bits && fs.arith != NumArith.Float && fs.width != 32) {
+            val wide = builder.temp(LowI32)
+            val kind = when {
+                fs.width < 32 -> if (fs.arith == NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
+                else -> LowCastKind.Trunc
+            }
+            builder.emit(LowCast(wide, v, LowI32, kind))
+            v = wide
+        }
         if (isObj(fs)) {
             // set_slot_obj 内部 retain 新值即完成接管；
             // owned 临时（构造 / move）转移后归还多余的一份。

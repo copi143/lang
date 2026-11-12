@@ -31,16 +31,16 @@ object BuiltinTypes {
     private fun f(width: Int) = SemaType.Bits(width, bitwise = false, shift = false, arith = NumArith.Float)
 
     val all: List<Decl> = listOf(
-        Decl("i8", i(8), "8 位有符号整数"),
-        Decl("i16", i(16), "16 位有符号整数"),
+        Decl("i8", i(8), "8 位有符号整数", layoutScalar = true),
+        Decl("i16", i(16), "16 位有符号整数", layoutScalar = true),
         Decl("i32", i(32), "32 位有符号整数", layoutScalar = true),
         Decl("i64", i(64), "64 位有符号整数", layoutScalar = true),
-        Decl("i128", i(128), "128 位有符号整数"),
+        Decl("i128", i(128), "128 位有符号整数", layoutScalar = true),
         Decl("u8", u(8), "8 位无符号整数", layoutScalar = true),
-        Decl("u16", u(16), "16 位无符号整数"),
-        Decl("u32", u(32), "32 位无符号整数"),
-        Decl("u64", u(64), "64 位无符号整数"),
-        Decl("u128", u(128), "128 位无符号整数"),
+        Decl("u16", u(16), "16 位无符号整数", layoutScalar = true),
+        Decl("u32", u(32), "32 位无符号整数", layoutScalar = true),
+        Decl("u64", u(64), "64 位无符号整数", layoutScalar = true),
+        Decl("u128", u(128), "128 位无符号整数", layoutScalar = true),
         Decl("f32", f(32), "32 位浮点(IEEE 754)"),
         Decl("f64", f(64), "64 位浮点(IEEE 754)", layoutScalar = true),
         Decl("bool", SemaType.Bool, "命题类型(逻辑与判等,无数值语义)", layoutScalar = true),
