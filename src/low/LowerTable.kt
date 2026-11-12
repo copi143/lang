@@ -51,7 +51,6 @@ internal fun CoreToLow.FunctionLowering.lowerTableColumn(expr: CoreFieldExpr, ta
     return LV(t, sema == SemaType.Str)
 }
 
-
 /** 行的列值：标量为常量，name / string 列经字符串全局，string 列构造新值。 */
 internal fun CoreToLow.FunctionLowering.tableCellValue(
     table: EnumDecl,

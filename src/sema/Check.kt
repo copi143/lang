@@ -56,9 +56,7 @@ class Check(internal val diagnostics: DiagnosticBag) {
     internal val loopLabels = ArrayDeque<String?>()
     internal val unusedResults = IdentityHashMap<Symbol, Span>()
 
-
     internal val lambdaCtxs = ArrayDeque<LambdaCtx>()
-
 
     internal val argumentAccess = ArrayDeque<Access>()
 
@@ -87,7 +85,6 @@ class Check(internal val diagnostics: DiagnosticBag) {
 
     /** 最近一次泛型调用的期望通道是否绑定了此前未定的类型参数(同型 as 警告豁免依据)。 */
     internal var lastGenericExpectBound = false
-
 
     fun check(p: Program): Program {
         fileModules = @Suppress("UNCHECKED_CAST") (p.fileModules as? Map<String, lumos.parse.FileModule>)
@@ -316,7 +313,6 @@ class Check(internal val diagnostics: DiagnosticBag) {
     }
 
 }
-
 
 /** lambda 检查上下文(leave/return 的目标与退出类型合并现场)。 */
 internal class LambdaCtx(

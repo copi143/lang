@@ -305,7 +305,6 @@ act main -> i32 { return 0 }
         assertTrue(err.diagnostics.any { it.message.contains("自环") })
     }
 
-
     @Test
     fun duplicateStructIsRejected() {
         assertDiagnostic(

@@ -5,7 +5,6 @@ package lumos.low
  * 到 rt_* 运行时函数（签名表见 CoreToLow.rtSigs）。程序级状态经 `ctx` 访问。
  */
 
-
 import lumos.ast.NumArith
 import lumos.ast.signedness
 import lumos.ast.SemaType
@@ -316,7 +315,6 @@ private fun CoreToLow.FunctionLowering.lowerStrBuiltin(arg: CoreExpr): LV {
     return LV(result, true)
 }
 
-
 internal fun CoreToLow.FunctionLowering.printTarget(ty: SemaType): String = when {
     // 窄整已在实参侧提升;33..64 位有符号经 i64 通道;
     // u64 与 >64 位走编译器按需生成的 __print_bits 系列(u64 的 ≥2^63 值
@@ -381,7 +379,6 @@ internal fun CoreToLow.FunctionLowering.callPrint(v: LowValue, ty: SemaType) {
         callRt(null, target, listOf(v))
     }
 }
-
 
 internal fun CoreToLow.FunctionLowering.callRt(result: LowTemp?, name: String, args: List<LowValue>): LowValue {
     builder.emit(LowCall(result, LowFuncRef(name, ctx.rtSigs.getValue(name)), args))

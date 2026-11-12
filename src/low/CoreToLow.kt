@@ -335,7 +335,6 @@ class CoreToLow {
         return lowering.run(sig)
     }
 
-
     internal inner class FunctionLowering(
         internal val coreFun: CoreFunction?,
         internal val sigs: Map<String, Sig>,
@@ -550,7 +549,6 @@ class CoreToLow {
 
         internal val structMixedCache = mutableMapOf<String, Boolean>()
 
-
         /** 扩展文件里构造嵌套下降实例须经宿主接收者，统一走工厂。 */
         internal fun newLambdaLowering(coreFun: CoreFunction?, sigs: Map<String, Sig>, ctx: LambdaCtx) =
             FunctionLowering(coreFun, sigs, lambdaCtx = ctx)
@@ -561,7 +559,6 @@ class CoreToLow {
         /** 程序级上下文（类型表 / rt 签名 / 全局计数等）：扩展文件经此直访唯一真身。 */
         internal val ctx: CoreToLow get() = this@CoreToLow
     }
-
 
     internal inner class Builder(private val functionName: String) {
         internal val blocks = linkedMapOf<String, MutableBlock>()
@@ -692,7 +689,6 @@ class CoreToLow {
         is SemaType.Variant -> if (type.name in flatVariants) LowI32 else LowType.Ptr(null)
         is SemaType.Struct -> structTypes[type.name]?.let { LowType.Ptr(it) } ?: LowType.Ptr(null)
     }
-
 
 }
 

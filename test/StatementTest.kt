@@ -54,7 +54,6 @@ class StatementTest : LumosTest() {
         assertEquals("1\n3\n", runProgram(src))
     }
 
-
     @Test
     fun matchWithoutTagPatterns() {
         val src = """

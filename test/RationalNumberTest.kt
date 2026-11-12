@@ -206,7 +206,6 @@ class RationalNumberTest {
     }
 }
 
-
 class ComplexNumberTest {
     @Test
     fun arithmetic() {

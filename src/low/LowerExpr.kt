@@ -54,7 +54,6 @@ internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (ex
     else -> error("CoreToLow: 暂不支持表达式 ${expr::class.simpleName}")
 }
 
-
 /** 运行时对象的构造：`CoreNewExpr`（struct）。字段语义直接取字段表达式类型。 */
 internal fun CoreToLow.FunctionLowering.lowerNew(expr: CoreNewExpr): LV {
     val decl = ctx.structDecls.getValue(expr.typeName)
@@ -153,7 +152,6 @@ internal fun CoreToLow.FunctionLowering.lowerObjArrayLit(expr: CoreArrayLit, ele
     return LV(arr, true)
 }
 
-
 internal fun CoreToLow.FunctionLowering.lowerBlockValue(expr: CoreBlockExpr): LV {
     // 块值绑定（如短路右侧的 anf）只在求值路径执行，使用独立帧，
     // 避免把未初始化的登记留到外层帧尾释放。
@@ -185,7 +183,6 @@ internal fun CoreToLow.FunctionLowering.lowerBlockValue(expr: CoreBlockExpr): LV
     return result
 }
 
-
 internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
     val recvTy = expr.receiver.type
     if (recvTy is SemaType.Variant && recvTy.name in ctx.enumTables) {
@@ -210,7 +207,6 @@ internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
     borrowReceiver(recv, expr.receiver.type)
     return out
 }
-
 
 /**
  * 下标读取：数组走 rt_array_slot（边界检查）+ 类型化 load，string 走 rt_str_at（标量序）。
@@ -245,7 +241,6 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
     borrowReceiver(recv, recvTy)
     return LV(t, false)
 }
-
 
 internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
     val symbol: Symbol? = expr.symbol
@@ -296,7 +291,6 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
     return LV(result, false)
 }
 
-
 internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = when (expr.op) {
     BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div, BinOp.Mod,
     BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor, BinOp.Shl, BinOp.Shr,
@@ -306,7 +300,6 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
     BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> lowerRelational(expr)
     BinOp.And, BinOp.Or -> lowerShortCircuit(expr)
 }
-
 
 /** 数值操作数按比较提升类型对齐（共享的 promoteCompare 决定目标；u8 无符号 zext）。 */
 internal fun CoreToLow.FunctionLowering.convertNumeric(
@@ -539,7 +532,6 @@ internal fun CoreToLow.FunctionLowering.lowerShortCircuit(expr: CoreBinaryExpr):
     return LV(result, false)
 }
 
-
 internal fun CoreToLow.FunctionLowering.lowerCall(expr: CoreCallExpr): LV {
     val callee = expr.callee as? CoreNameExpr
     if (callee != null && callee.symbol is BuiltinSymbol) {
@@ -605,7 +597,6 @@ internal fun CoreToLow.FunctionLowering.lowerIndirectCall(expr: CoreCallExpr): L
     }
     return LV(result ?: LowUnitValue, result != null)
 }
-
 
 /**
  * 具名函数调用（含 UFCS）。inout 位传绑定槽地址（不求值）；普通位按 borrow ABI，
@@ -770,7 +761,6 @@ internal fun CoreToLow.FunctionLowering.lowerStringLit(expr: CoreStringLit): LV 
     return LV(result, true)
 }
 
-
 /** `Result::ok(v)` / `Result::err(e)` 构造；复用 fail 出口的 buildResult。 */
 internal fun CoreToLow.FunctionLowering.lowerResult(expr: CoreResultExpr): LV {
     if (expr.qualifier != "Result" || expr.args.size != 1) {
@@ -784,7 +774,6 @@ internal fun CoreToLow.FunctionLowering.lowerResult(expr: CoreResultExpr): LV {
     // 构造出的 Result 拥有载荷引用（转移或 retain 的一份），交给消费方。
     return LV(result, true)
 }
-
 
 /**
  * boxed variant 构造：`rt_new_record(id, n)` + 槽 0 写 tag、槽 1 写载荷

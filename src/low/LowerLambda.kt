@@ -6,7 +6,6 @@ package lumos.low
  * 的 runLambda（宿主文件）。程序级状态经 `ctx` 访问。
  */
 
-
 import lumos.ast.core.CoreFrame
 import lumos.ast.core.CoreLambdaExpr
 import lumos.ast.low.*
@@ -83,13 +82,11 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
     return LV(result, true)
 }
 
-
 /** drop(env)：释放 env 中对象捕获的引用（闭包释放时由运行时回调）。 */
 internal fun CoreToLow.FunctionLowering.dropFunctionFor(lamCtx: LambdaCtx): LowFunction {
     val lowering = newLambdaLowering(null, sigs, lamCtx)
     return lowering.runDrop()
 }
-
 
 internal fun CoreToLow.FunctionLowering.runDrop(): LowFunction {
     val lam = lambdaCtx!!
@@ -117,11 +114,9 @@ internal fun CoreToLow.FunctionLowering.runDrop(): LowFunction {
     )
 }
 
-
 /** 具名函数值：适配器闭包（env 为空，转发调用）；同一函数只生成一份。 */
 internal fun CoreToLow.FunctionLowering.adapterFor(fnName: String): LowFuncRef =
     adapterCache.getOrPut(fnName) { buildAdapter(fnName) }
-
 
 internal fun CoreToLow.FunctionLowering.buildAdapter(fnName: String): LowFuncRef {
     val coreFn = ctx.funByName[fnName] ?: error("CoreToLow: 未知函数 $fnName")
@@ -134,7 +129,6 @@ internal fun CoreToLow.FunctionLowering.buildAdapter(fnName: String): LowFuncRef
     ctx.extraFns += fn
     return LowFuncRef(name, LowType.Func(params.map { it.type }, sig.ret))
 }
-
 
 internal fun CoreToLow.FunctionLowering.runAdapter(name: String, params: List<LowParam>, sig: Sig): LowFunction {
     this.sig = sig

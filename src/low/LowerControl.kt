@@ -6,7 +6,6 @@ package lumos.low
  * LowerNonLocal.kt。程序级状态经 `ctx` 访问。
  */
 
-
 import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.ast.low.*
@@ -34,7 +33,6 @@ internal fun CoreToLow.FunctionLowering.lowerBlock(block: CoreBlock, scoped: Boo
         slots.putAll(savedSlots)
     }
 }
-
 
 internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
     when (stmt) {
@@ -185,7 +183,6 @@ internal fun CoreToLow.FunctionLowering.findLoop(label: String?): LoopFrame? {
     return null
 }
 
-
 internal fun CoreToLow.FunctionLowering.lowerWhile(stmt: CoreWhileStmt) {
     val condLabel = builder.newLabel("while.cond")
     val bodyLabel = builder.newLabel("while.body")
@@ -214,7 +211,6 @@ internal fun CoreToLow.FunctionLowering.lowerWhile(stmt: CoreWhileStmt) {
     builder.position(endLabel)
 }
 
-
 internal fun CoreToLow.FunctionLowering.lowerMulti(stmt: CoreMultiBranch) {
     val end = builder.newLabel("multi.end")
     var next = builder.currentLabel()
@@ -237,7 +233,6 @@ internal fun CoreToLow.FunctionLowering.lowerMulti(stmt: CoreMultiBranch) {
     builder.position(end)
 }
 
-
 internal fun CoreToLow.FunctionLowering.lowerFieldAddr(lvalue: CoreFieldLValue): LowValue {
     val base = lowerLValueValue(lvalue.receiver)
     val fieldType = fieldTypeOf(lvalue)
@@ -247,7 +242,6 @@ internal fun CoreToLow.FunctionLowering.lowerFieldAddr(lvalue: CoreFieldLValue):
     return ptr
 }
 
-
 internal fun CoreToLow.FunctionLowering.lowerIndexAddr(lvalue: CoreIndexLValue): LowValue {
     val base = lowerLValueValue(lvalue.receiver)
     val index = lowerExpr(lvalue.index).value
@@ -256,7 +250,6 @@ internal fun CoreToLow.FunctionLowering.lowerIndexAddr(lvalue: CoreIndexLValue):
     builder.emit(LowGep(ptr, base, listOf(index)))
     return ptr
 }
-
 
 internal fun CoreToLow.FunctionLowering.lowerLValueValue(lvalue: CoreLValue): LowValue = when (lvalue) {
     is CoreNameLValue -> {
@@ -281,14 +274,12 @@ internal fun CoreToLow.FunctionLowering.lowerLValueValue(lvalue: CoreLValue): Lo
     is CoreIndexLValue -> lowerIndexAddr(lvalue)
 }
 
-
 internal fun CoreToLow.FunctionLowering.lvalueType(lvalue: CoreLValue): LowType = when (lvalue) {
     is CoreNameLValue -> lvalue.symbol?.type?.let { ctx.lowTypeOf(it) } ?: LowType.Ptr(null)
     is CoreFieldLValue -> fieldTypeOf(lvalue)
     is CoreDerefLValue -> LowType.Ptr(null)
     is CoreIndexLValue -> elemTypeOf(lvalue.receiver)
 }
-
 
 internal fun CoreToLow.FunctionLowering.fieldTypeOf(lvalue: CoreFieldLValue): LowType {
     val structName = structNameOf(lvalue.receiver) ?: error("CoreToLow: 字段接收者不是 struct")
@@ -297,13 +288,11 @@ internal fun CoreToLow.FunctionLowering.fieldTypeOf(lvalue: CoreFieldLValue): Lo
     return ctx.structTypes.getValue(structName).fields[index]
 }
 
-
 internal fun CoreToLow.FunctionLowering.fieldIndexOf(receiver: CoreLValue, field: String): Int {
     val structName = structNameOf(receiver) ?: error("CoreToLow: 字段接收者不是 struct")
     return ctx.structFieldIndex[structName]?.get(field)
         ?: error("CoreToLow: struct $structName 没有字段 $field")
 }
-
 
 internal fun CoreToLow.FunctionLowering.structNameOf(lvalue: CoreLValue): String? = when (lvalue) {
     is CoreNameLValue -> (lvalue.symbol?.type as? SemaType.Struct)?.name
@@ -311,7 +300,6 @@ internal fun CoreToLow.FunctionLowering.structNameOf(lvalue: CoreLValue): String
     is CoreDerefLValue -> null
     is CoreIndexLValue -> null
 }
-
 
 internal fun CoreToLow.FunctionLowering.elemTypeOf(receiver: CoreLValue): LowType = when (receiver) {
     is CoreNameLValue -> {
@@ -330,7 +318,6 @@ internal fun CoreToLow.FunctionLowering.arrayElemSemaOf(receiver: CoreLValue): S
         is CoreFieldLValue -> fieldSemaOf(receiver.receiver, receiver.field) as? SemaType.Array
         else -> null
     }?.elem ?: error("CoreToLow: 下标接收者缺少数组类型（${receiver::class.simpleName}）")
-
 
 internal fun CoreToLow.FunctionLowering.lowerExit(stmt: CoreExitStmt) {
     val target = stmt.target

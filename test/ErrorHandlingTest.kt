@@ -118,7 +118,6 @@ class ErrorHandlingTest : LumosTest() {
         assertTrue(err.diagnostics.any { it.message.contains("裸 fail") })
     }
 
-
     @Test
     fun resultConstructorRequiresContext() {
         val d = assertDiagnostic("act main -> i32 { val r = Result::ok(1) }", "Result 构造需要")

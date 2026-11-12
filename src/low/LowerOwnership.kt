@@ -27,14 +27,11 @@ internal fun CoreToLow.FunctionLowering.isObj(type: SemaType): Boolean = when (t
     else -> false
 }
 
-
 internal val objPtr: LowType get() = LowType.Ptr(null)
-
 
 internal fun CoreToLow.FunctionLowering.retain(value: LowValue, type: LowType) {
     builder.emit(LowRetain(value, type))
 }
-
 
 internal fun CoreToLow.FunctionLowering.release(value: LowValue, type: LowType) {
     builder.emit(LowRelease(value, type))
@@ -128,7 +125,6 @@ internal fun CoreToLow.FunctionLowering.releaseResultByTag(
     builder.position(endBB)
 }
 
-
 /** Result 槽是否携带引用语义（对象或嵌套 Result）。 */
 internal fun CoreToLow.FunctionLowering.hasOwnedCell(sema: SemaType.Or): Boolean =
     isObj(sema.ok) || isObj(sema.err) || sema.ok is SemaType.Or || sema.err is SemaType.Or
@@ -164,7 +160,6 @@ internal fun CoreToLow.FunctionLowering.releaseCell(addr: LowValue, cellType: Lo
     builder.emit(LowLoad(v, ptr, cellType))
     release(v, cellType)
 }
-
 
 /** retain 一个 Result 槽：对象直接 retain；嵌套 Result 递归。 */
 internal fun CoreToLow.FunctionLowering.retainOwnedCell(
@@ -205,7 +200,6 @@ internal fun CoreToLow.FunctionLowering.retainResult(value: LowValue, type: LowT
     builder.position(endBB)
 }
 
-
 internal fun CoreToLow.FunctionLowering.loadCell(
     addr: LowValue, cellType: LowType, index: Long
 ): Pair<LowValue, LowValue> {
@@ -215,7 +209,6 @@ internal fun CoreToLow.FunctionLowering.loadCell(
     builder.emit(LowLoad(v, ptr, cellType))
     return ptr to v
 }
-
 
 /**
  * 退出路径（return / fail）释放全部活跃帧。
@@ -228,7 +221,6 @@ internal fun CoreToLow.FunctionLowering.releaseAllOwned() {
     ownedScopes.addAll(snapshot)
 }
 
-
 /** 非局部出口展开时的 inout 归还：只归还本地引用，不写回调用方（语义由目标帧决定）。 */
 internal fun CoreToLow.FunctionLowering.releaseInoutLocalRefs() {
     for (p in inoutParams) {
@@ -237,7 +229,6 @@ internal fun CoreToLow.FunctionLowering.releaseInoutLocalRefs() {
         if (p.sema != null && isObj(p.sema)) release(cur, p.ty)
     }
 }
-
 
 /**
  * var / mut 参数的提交：提交时释放调用方槽旧值并把本地当前值转移过去；
@@ -261,7 +252,6 @@ internal fun CoreToLow.FunctionLowering.commitInout(success: Boolean) {
         }
     }
 }
-
 
 /** 变异基址：按需 COW 并写回绑定槽；skip（唯一引用）直接用当前值。
  *  嵌套变异（struct 字段里的数组）走 rt_cow_slot：槽内对象按需复制并更新槽。 */
@@ -292,14 +282,12 @@ internal fun CoreToLow.FunctionLowering.mutationBase(recv: CoreLValue, assign: C
     return cowed
 }
 
-
 internal fun CoreToLow.FunctionLowering.skipCow(assign: CoreAssignStmt): Boolean {
     // 只信 normal 变体：unique.skip 仅在调用点走 unique 版本（实参引用转移）时成立，
     // Low 层是单一函数体，一律按保守版本判定；共享对象上的变异必须 COW。
     val fn = coreFun ?: return false
     return assign in fn.normal.skip
 }
-
 
 internal fun CoreToLow.FunctionLowering.fieldSemaOf(receiver: CoreLValue, field: String): SemaType {
     val structName = structNameOf(receiver) ?: error("CoreToLow: 字段接收者不是 struct")
@@ -308,12 +296,10 @@ internal fun CoreToLow.FunctionLowering.fieldSemaOf(receiver: CoreLValue, field:
         ?: error("CoreToLow: struct $structName 没有字段 $field 或字段未解析")
 }
 
-
 /** 接收者是 move 的 owned 引用时，读取用毕即释放（字段 / 下标都是借用语义）。 */
 internal fun CoreToLow.FunctionLowering.borrowReceiver(v: LV, sema: SemaType) {
     if (v.owned && isObj(sema)) release(v.value, ctx.lowTypeOf(sema))
 }
-
 
 /**
  * 聚合值的寻址：LowType.Result 是 first-class 值，取字段需要地址。
@@ -325,7 +311,6 @@ internal fun CoreToLow.FunctionLowering.addressOf(value: LowValue, type: LowType
     return slot
 }
 
-
 /** 零值：嵌套 Result 递归构造 err 零值；struct 在 Low 层是指针，零值为 null。 */
 internal fun CoreToLow.FunctionLowering.zeroValue(type: LowType): LowValue = when (type) {
     is LowType.Int -> LowConstInt(0L, type)
@@ -333,7 +318,6 @@ internal fun CoreToLow.FunctionLowering.zeroValue(type: LowType): LowValue = whe
     is LowType.Result -> buildResult(type, ok = false, payload = null, payloadSema = null)
     else -> LowConstNull(type)
 }
-
 
 /**
  * Result 构造。载荷按值语义接管（owned 转移 / borrow 的对象载荷 retain 一份）。

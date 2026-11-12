@@ -1,6 +1,5 @@
 package lumos
 
-
 import lumos.ast.low.*
 import lumos.low.CoreToLow
 import lumos.low.LowCheck

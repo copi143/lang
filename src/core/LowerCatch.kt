@@ -109,7 +109,6 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
         }
     }
 
-
     /**
      * 失败臂:errBind(或裸 fail 的匿名绑定)绑定 err 载荷;裸 fail 直接重抛
      * (借用的 errName 在 emitter 中会保留一份所有权,随后 CoreScopeStmt

@@ -141,7 +141,6 @@ internal fun CoreToLow.FunctionLowering.propagationCheck(pend: List<Pair<LowValu
     builder.position(cont)
 }
 
-
 /** 非局部出口正在展开当前帧：不提交 inout（归还引用）、释放本地与展开点实参、返回零值上抛。 */
 internal fun CoreToLow.FunctionLowering.propagateReturn(pend: List<Pair<LowValue, SemaType>> = emptyList()) {
     releaseInoutLocalRefs()
@@ -150,7 +149,6 @@ internal fun CoreToLow.FunctionLowering.propagateReturn(pend: List<Pair<LowValue
     val ret = currentRet
     builder.terminate(LowReturn(ret?.let { zeroValue(it) }))
 }
-
 
 /** 目标帧（具名函数 / lambda）的 NlRet 结构类型。 */
 internal fun CoreToLow.FunctionLowering.nlTypeForTarget(target: CoreFrame): LowType.Struct = when (target) {
@@ -162,7 +160,6 @@ internal fun CoreToLow.FunctionLowering.nlTypeForTarget(target: CoreFrame): LowT
 
     is CoreFrame.Lambda -> nlRetType(ctx.lambdaRetById[target.frameId])
 }
-
 
 /**
  * 非局部 return / fail / 跨 lambda leave：写目标帧的 NlRet（值 + pending），
