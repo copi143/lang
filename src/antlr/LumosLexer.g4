@@ -16,6 +16,7 @@ lexer grammar LumosLexer;
 USE: 'use';
 DEF: 'def';
 FUN: 'fun';
+FFI: 'ffi';
 CONTRACT: 'contract';
 PUB: 'pub';
 ACT: 'act';

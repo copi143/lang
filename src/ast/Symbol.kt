@@ -52,6 +52,8 @@ data class FunSymbol(
     val paramKinds: List<BindKind> = emptyList(),
     override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
+    /** ffi 外部函数:名字直译 LLVM,不加 `fn_` 前缀。 */
+    val isFfi: Boolean = false,
 ) : Symbol
 
 data class StructSymbol(

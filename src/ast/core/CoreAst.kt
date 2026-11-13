@@ -46,6 +46,8 @@ data class CoreFunction(
     val unique: CoreFnAnalysis? = null,
     /** CoreFailOrder 的 violation；null 表示没有该函数的回滚计划。 */
     val failPlanViolation: Boolean? = null,
+    /** ffi 外部函数:由后端生成 LLVM 外部声明,不加 `fn_` 前缀。 */
+    val isFfi: Boolean = false,
 )
 
 /** skip/uniqueCalls 使用 IdentityHashMap 语义的集合，节点身份必须来自同一棵 CoreBlock。 */

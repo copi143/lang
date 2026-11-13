@@ -20,6 +20,8 @@ class LowCheck(private val module: LowModule) {
     }
 
     private fun checkFunction(fn: LowFunction) {
+        // ffi 外部函数仅有签名声明，无函数体，跳过基本块检查。
+        if (fn.isFfi && fn.blocks.isEmpty()) return
         check(fn.blocks.isNotEmpty()) { "LowCheck: 函数 ${fn.name} 没有基本块" }
         val labels = mutableSetOf<String>()
         fn.blocks.forEach { b ->

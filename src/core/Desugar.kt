@@ -72,6 +72,7 @@ class Desugar(
                 } else {
                     InlinePolicy.Normal
                 },
+                isFfi = decl.isFfi,
             )
         }
         return CoreProgram(

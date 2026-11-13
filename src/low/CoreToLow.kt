@@ -309,8 +309,10 @@ class CoreToLow {
     internal fun signature(coreFun: CoreFunction): Sig = Sig(
         params = coreFun.params.map { param ->
             val ty = lowTypeOf(param.type)
-            // var / mut 参数传绑定槽地址（inout ABI：本地副本 + 条件回写）。
-            val effective = if (param.kind == BindKind.Var || param.kind == BindKind.Mut) LowType.Ptr(ty) else ty
+            // ffi 外部函数按值传递，不包装为指针；普通 fun/act 的 var/mut 参数传绑定槽地址。
+            // ffi 参数/返回按 C ABI 对齐宽度：i1~i7→i8, i9~i15→i16, i17~i31→i32, i33~i63→i64。
+            val abiTy = if (coreFun.isFfi && ty is LowType.Int) LowType.Int(abiIntWidth(ty.width)) else ty
+            val effective = if (coreFun.isFfi) abiTy else if (param.kind == BindKind.Var || param.kind == BindKind.Mut) LowType.Ptr(ty) else ty
             LowParam(
                 name = param.name,
                 type = effective,
@@ -319,8 +321,18 @@ class CoreToLow {
         },
         ret = coreFun.retType
             ?.takeUnless { it == SemaType.Unit }
-            ?.let(::lowTypeOf),
+            ?.let(::lowTypeOf)
+            ?.let { if (coreFun.isFfi && it is LowType.Int) LowType.Int(abiIntWidth(it.width)) else it },
     )
+
+    /** FFI ABI 对齐宽度：i1~i7→i8, i9~i15→i16, i17~i31→i32, i33~i63→i64。i8/i16/i32/i64 不变。 */
+    private fun abiIntWidth(width: Int): Int = when {
+        width <= 8 -> 8
+        width <= 16 -> 16
+        width <= 32 -> 32
+        width <= 64 -> 64
+        else -> error("CoreToLow: ffi 宽度 ${width} 超过 64 位")
+    }
 
     internal fun lowerFunction(coreFun: CoreFunction, sigs: Map<String, Sig>): LowFunction {
         val sig = sigs.getValue(coreFun.name)
@@ -381,6 +393,18 @@ class CoreToLow {
 
         fun run(sig: Sig): LowFunction {
             this.sig = sig
+            if (coreFun!!.isFfi) {
+                // ffi 外部函数:仅生成签名声明,无函数体,由后端生成 LLVM 外部声明。
+                return LowFunction(
+                    name = coreFun.name,
+                    params = sig.params,
+                    ret = sig.ret,
+                    frameId = coreFun.frameId,
+                    blocks = emptyList(),
+                    isClosureBody = false,
+                    isFfi = true,
+                )
+            }
             builder.position(builder.newLabel("entry"))
             coreFun!!.params.forEachIndexed(::prologueParam)
             maybeAllocNlFrame()

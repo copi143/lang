@@ -187,7 +187,9 @@ class LowToLlvm(private val module: LowModule) {
     private fun declareUserFunctions() {
         for (fn in module.functions) {
             val ty = m.typeFunction(fn.ret?.let { lowType(it) } ?: m.void, fn.params.map { lowType(it.type) })
-            llvmFns[fn.name] = m.addFunction("fn_${fn.name}", ty) to ty
+            // ffi 外部函数名字直译 LLVM，不加 `fn_` 前缀；普通函数加 `fn_` 前缀。
+            val llvmName = if (fn.isFfi) fn.name else "fn_${fn.name}"
+            llvmFns[fn.name] = m.addFunction(llvmName, ty) to ty
         }
     }
 
@@ -812,15 +814,21 @@ class LowToLlvm(private val module: LowModule) {
             else -> error("LowToLlvm: 被调者必须是函数引用")
         }
 
-        /** rt 调用的整型实参按签名宽度适配（i1 / i8 -> i32，i64 -> i32 截断）。 */
+        /** rt/ffi 调用的整型实参按签名宽度适配（扩展用 zext，截断用 trunc）。i1(bool) 统一 zext。 */
         private fun adaptArgs(sig: LowType.Func, args: List<LowValue>): List<Long> = args.mapIndexed { i, a ->
             val v = value(a)
             val paramTy = sig.params.getOrNull(i) ?: return@mapIndexed v
             val valTy = typeOf(a)
             when {
-                paramTy == LowI32 && valTy == LowI1 -> m.zext(v, m.i32, "arg")
-                paramTy == LowI32 && valTy == LowI8 -> m.zext(v, m.i32, "arg")
-                paramTy == LowI32 && valTy == LowI64 -> m.trunc(v, m.i32, "arg")
+                paramTy is LowType.Int && valTy is LowType.Int -> {
+                    val pw = paramTy.width
+                    val vw = valTy.width
+                    when {
+                        pw == vw -> v
+                        pw > vw -> m.zext(v, lowType(paramTy), "arg")
+                        else -> m.trunc(v, lowType(paramTy), "arg")
+                    }
+                }
                 else -> v
             }
         }
@@ -879,6 +887,22 @@ class LowToLlvm(private val module: LowModule) {
             }
         }
 
-        private fun adaptReturn(v: LowValue): Long = value(v)
+        private fun adaptReturn(v: LowValue): Long {
+            val result = value(v)
+            val retTy = fn.ret ?: return result
+            val valTy = typeOf(v)
+            return when {
+                retTy is LowType.Int && valTy is LowType.Int -> {
+                    val rw = retTy.width
+                    val vw = valTy.width
+                    when {
+                        rw == vw -> result
+                        rw > vw -> m.zext(result, lowType(retTy), "ret")
+                        else -> m.trunc(result, lowType(retTy), "ret")
+                    }
+                }
+                else -> result
+            }
+        }
     }
 }

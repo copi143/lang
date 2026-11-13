@@ -56,7 +56,35 @@ internal fun Check.registerDecls(program: Program) {
                     genericStructs[decl.name] = decl
                 }
 
-                is FunDecl -> if (decl.name.contains('.')) {
+                is FunDecl -> if (decl.isFfi) {
+                    // ffi 外部函数:拒绝泛型、契约实现位名;检查参数/返回类型;注册签名,不检查函数体。
+                    if (decl.name.contains('.')) {
+                        diagnostics.error(Category.Name, decl.span, "ffi 函数不支持契约实现位名: ${decl.name}")
+                    } else if (decl.genericParams.isNotEmpty()) {
+                        diagnostics.error(Category.Unimplemented, decl.span, "ffi 函数不支持泛型")
+                    } else {
+                        val existing = functions[decl.name]
+                        if (existing != null && existing !is BuiltinSymbol) {
+                            diagnostics.error(Category.Name, decl.span, "重复的函数 ${decl.name}")
+                        }
+                        val params = decl.params.mapIndexed { i, p ->
+                            val ty = resolveType(p.type)
+                            ffiTypeOk(ty, p.span)
+                            ty
+                        }
+                        val ret = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+                        ffiTypeOk(ret, decl.returnType?.let { it.span } ?: decl.span)
+                        decl.semaReturnType = ret
+                        decl.semaParams = params
+                        functions[decl.name] = FunSymbol(
+                            decl.name,
+                            SemaType.Fun(params, ret, decl.color, ret is SemaType.Or),
+                            decl.color,
+                            decl.params.map { it.kind },
+                            isFfi = true,
+                        ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
+                    }
+                } else if (decl.name.contains('.')) {
                     implDecls += decl
                 } else if (decl.genericParams.isEmpty()) {
                     // 预导入别名可被遮蔽:内建符号(BuiltinSymbol)允许用户同名覆盖,
@@ -255,7 +283,9 @@ internal fun Check.checkDecls(program: Program) {
                         }
                     }
                 }
-                is FunDecl -> if (decl.genericParams.isEmpty()) checkFun(decl) else checkGenericFun(decl)
+                is FunDecl -> if (decl.isFfi) {
+                    // ffi 外部函数:无函数体需检查
+                } else if (decl.genericParams.isEmpty()) checkFun(decl) else checkGenericFun(decl)
                 is DefConstDecl -> {
                     // lenient 装载下初值可能缺失/残缺:降级为诊断而非硬抛,
                     // 不拖垮其余声明的检查。
@@ -693,4 +723,18 @@ internal fun Check.literalKey(value: Expr): Any? = when (value) {
     is CharLit -> value.value
     is StringLit -> value.value
     else -> null
+}
+
+/** 检查类型是否可用于 FFI 参数/返回值：支持整数(i1~i64/u1~u64)、浮点(f32/f64)、bool、Unit(作为返回值)。 */
+internal fun Check.ffiTypeOk(ty: SemaType, span: Span): Boolean = when (ty) {
+    SemaType.Unit, SemaType.Error -> true
+    is SemaType.Bits -> if (ty.width <= 64) true else {
+        diagnostics.error(Category.Unimplemented, span, "ffi 不支持位宽超过 64 的整数类型：i${ty.width}/u${ty.width}")
+        false
+    }
+    SemaType.Bool -> true
+    else -> {
+        diagnostics.error(Category.Unimplemented, span, "ffi 暂不支持类型：$ty")
+        false
+    }
 }

@@ -87,6 +87,23 @@ class AstBuilder {
             annotations(ctx.actDecl().annotation()),
         )
 
+        ctx.ffiDecl() != null -> {
+            val fdc = ctx.ffiDecl()
+            val color = if (fdc.FUN() != null) Color.Fun else Color.Act
+            fn(
+                fdc.qualifiedName().text,
+                fdc.qualifiedName().NAME(0).symbol,
+                color,
+                fdc.PUB() != null,
+                fdc.genericParams(),
+                fdc.paramList(),
+                fdc.type(),
+                fdc.fnBody(), // ffi 体可选(外部声明),fnBody 处理缺失情况
+                annotations(fdc.annotation()),
+                isFfi = true,
+            )
+        }
+
         ctx.structDecl() != null -> struct(ctx.structDecl())
         ctx.variantTypeDecl() != null -> variantTypeDecl(ctx.variantTypeDecl())
         ctx.enumTableDecl() != null -> enumTableDecl(ctx.enumTableDecl())
@@ -118,19 +135,22 @@ class AstBuilder {
         generics: LumosParser.GenericParamsContext?,
         params: LumosParser.ParamListContext?,
         ret: LumosParser.TypeContext?,
-        body: LumosParser.FnBodyContext,
+        body: LumosParser.FnBodyContext?,
         annotations: List<Modifier> = emptyList(),
+        isFfi: Boolean = false,
     ): Decl {
         if (generics != null && color == Color.Def) {
             return UnsupportedDecl(name, "def 不支持泛型(def 是编译期求值函数)", span(nameTok))
         }
+        // ffi 声明体可选:外部声明无体时用空块
+        val actualBody = if (body != null) fnBody(body) else Block(emptyList(), span(nameTok))
         return FunDecl(
             pub = pub,
             color = color,
             name = name,
             params = params?.param()?.map { param(it) } ?: emptyList(),
             returnType = ret?.let { type(it) },
-            body = fnBody(body),
+            body = actualBody,
             span = span(nameTok),
             annotations = annotations,
             genericParams = generics?.genericParam()?.map { it.NAME().text } ?: emptyList(),
@@ -143,6 +163,7 @@ class AstBuilder {
                     NamedType(qn.text, emptyList(), span(qn))
                 }?.takeIf { it.isNotEmpty() }?.let { gp.NAME().text to it }
             }?.toMap() ?: emptyMap(),
+            isFfi = isFfi,
         )
     }
 

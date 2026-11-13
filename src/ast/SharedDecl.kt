@@ -41,6 +41,8 @@ data class FunDecl(
     val genericConstraintTypes: Map<String, List<NamedType>> = emptyMap(),
     /** pub 声明:进入文件导出面;默认私有(仅本文件可见)。 */
     val pub: Boolean = false,
+    /** ffi 声明:外部 C 函数,名字直译 LLVM,不加 `fn_` 前缀。体可为空(外部声明)。 */
+    val isFfi: Boolean = false,
     /** Check 解析的签名(去糖时注入 Core;mark 参数已滤)。 */
     var semaReturnType: SemaType? = null,
     var semaParams: List<SemaType>? = null,

@@ -20,6 +20,7 @@ decl
     | constDecl
     | funDecl
     | actDecl
+    | ffiDecl
     | structDecl
     | variantTypeDecl
     | enumTableDecl
@@ -62,6 +63,7 @@ qualifiedName: NAME (DOT NAME)*;
 
 funDecl: PUB? annotation* FUN qualifiedName genericParams? paramList? (ARROW type)? fnBody;
 actDecl: PUB? annotation* ACT NAME genericParams? paramList? (ARROW type)? fnBody;
+ffiDecl: PUB? annotation* FFI (FUN | ACT) qualifiedName genericParams? paramList? (ARROW type)? fnBody?;
 
 genericParams: LBRACK genericParam (COMMA genericParam)* RBRACK;
 

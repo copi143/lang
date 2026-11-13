@@ -2,6 +2,7 @@ package lumos
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** LLVM 后端的端到端语义覆盖。 */
 class LlvmSemanticsTest {
@@ -353,6 +354,34 @@ class LlvmSemanticsTest {
             """.trimIndent(),
             "7\n",
         )
+    }
+
+    @Test
+    fun ffiAbsCall() {
+        runs(
+            """
+            ffi fun abs(x: i32) -> i32
+
+            act main -> i32 {
+                print(abs(-42))
+                return 0
+            }
+            """.trimIndent(),
+            "42\n",
+        )
+    }
+
+    @Test
+    fun ffiWidthAlignment() {
+        // i9~i15 对齐到 i16，i17~i31 对齐到 i32；仅验证编译生成符合 C ABI 的 LLVM IR
+        val src = """
+            ffi fun narrow(x: i12) -> i12
+            ffi fun wide(x: i20) -> i20
+            act main -> i32 { return 0 }
+        """.trimIndent()
+        val ir = LlvmTestSupport.emit(src)
+        assertTrue(ir.contains("declare i16 @narrow(i16)"))
+        assertTrue(ir.contains("declare i32 @wide(i32)"))
     }
 
     @Test

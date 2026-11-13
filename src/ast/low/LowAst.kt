@@ -28,6 +28,8 @@ data class LowFunction(
     val frameId: Int?,
     val blocks: List<LowBlock>,
     val isClosureBody: Boolean,
+    /** ffi 外部函数:名字直译 LLVM,不加 `fn_` 前缀,无函数体则仅生成声明。 */
+    val isFfi: Boolean = false,
 )
 
 data class LowParam(
