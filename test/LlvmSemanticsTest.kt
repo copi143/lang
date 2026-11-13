@@ -2,7 +2,10 @@ package lumos
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import lumos.diag.Category
+import lumos.diag.CompileError
 
 /** LLVM 后端的端到端语义覆盖。 */
 class LlvmSemanticsTest {
@@ -382,6 +385,99 @@ class LlvmSemanticsTest {
         val ir = LlvmTestSupport.emit(src)
         assertTrue(ir.contains("declare i16 @narrow(i16)"))
         assertTrue(ir.contains("declare i32 @wide(i32)"))
+    }
+
+    @Test
+    fun ffiReturnPtrRejected() {
+        // ffi 返回不能是 [T]，只能是 Addr<T>
+        val err = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(
+                """
+                ffi fun bad() -> [i32] { return 0'i64 bitcast [i32] }
+                act main -> i32 { return 0 }
+                """.trimIndent(),
+                "test.lm",
+            )
+        }
+        val msgs = err.diagnostics.map { it.message }.joinToString("\n")
+        assertTrue(msgs.contains("ffi 返回不能是 [T]"), "消息: $msgs")
+    }
+
+    @Test
+    fun ffiReturnAddrOk() {
+        // ffi 返回 Addr<T> 应该成功
+        val src = """
+            ffi fun getAddr() -> Addr<i32>
+            act main -> i32 { return 0 }
+        """.trimIndent()
+        val ir = LlvmTestSupport.emit(src)
+        assertTrue(ir.contains("declare ptr @getAddr()"))
+    }
+
+    @Test
+    fun ptrAddrBitcast() {
+        // [T] <-> Addr<T> bitcast 允许
+        val src = """
+            act main -> i32 {
+                val a: Addr<i32> = 0'i64 bitcast Addr<i32>
+                val p: [i32] = a bitcast [i32]
+                return 0
+            }
+        """.trimIndent()
+        // 编译成功且无错误即通过
+        val ir = LlvmTestSupport.emit(src)
+        assertTrue(ir.isNotEmpty())
+    }
+
+    @Test
+    fun addrI64Bitcast() {
+        // Addr<T> <-> i64 bitcast 允许
+        val src = """
+            act main -> i32 {
+                val a: Addr<i32> = 0'i64 bitcast Addr<i32>
+                val v: i64 = a bitcast i64
+                return v to i32
+            }
+        """.trimIndent()
+        val ir = LlvmTestSupport.emit(src)
+        assertTrue(ir.contains("bitcast") || ir.contains("inttoptr") || ir.contains("ptrtoint"))
+    }
+
+    @Test
+    fun ptrI64BitcastRejected() {
+        // [T] <-> i64 禁止
+        val err = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(
+                """
+                act main -> i32 {
+                    val p: [i32] = 0'i64 bitcast [i32]
+                    val v: i64 = p bitcast i64
+                    return v to i32
+                }
+                """.trimIndent(),
+                "test.lm",
+            )
+        }
+        val msgs = err.diagnostics.map { it.message }.joinToString("\n")
+        assertTrue(msgs.contains("禁止的指针转换"), "消息: $msgs")
+    }
+
+    @Test
+    fun nestedPtrRejected() {
+        // 嵌套指针禁止
+        val err = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(
+                """
+                act main -> i32 {
+                    val a: Addr<[i32]> = 0'i64 bitcast Addr<[i32]>
+                    return 0
+                }
+                """.trimIndent(),
+                "test.lm",
+            )
+        }
+        val msgs = err.diagnostics.map { it.message }.joinToString("\n")
+        assertTrue(msgs.contains("禁止嵌套指针类型"), "消息: $msgs")
     }
 
     @Test

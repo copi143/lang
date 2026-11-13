@@ -657,6 +657,21 @@ internal fun CoreToLow.FunctionLowering.lowerCast(expr: CoreCastExpr): LV {
     if (expr.fallible) return lowerFallibleCast(expr)
     val inner = lowerExpr(expr.inner)
     val to = ctx.lowTypeOf(expr.type)
+    val fromSema = expr.inner.type
+    val toSema = expr.type
+    // 指针转换：都是 opaque pointer (64 位)
+    if (fromSema is SemaType.Ptr || fromSema is SemaType.Addr || toSema is SemaType.Ptr || toSema is SemaType.Addr) {
+        val result = builder.temp(to)
+        val kind = when {
+            (fromSema is SemaType.Ptr || fromSema is SemaType.Addr) && (to is LowType.Int && to.width == 64) ->
+                LowCastKind.PtrToInt
+            (ctx.lowTypeOf(fromSema) is LowType.Int && (ctx.lowTypeOf(fromSema) as LowType.Int).width == 64 && (toSema is SemaType.Ptr || toSema is SemaType.Addr)) ->
+                LowCastKind.IntToPtr
+            else -> LowCastKind.BitCast
+        }
+        builder.emit(LowCast(result, inner.value, to, kind))
+        return LV(result, false)
+    }
     val kind = when (val from = ctx.lowTypeOf(expr.inner.type)) {
         to -> return inner
 

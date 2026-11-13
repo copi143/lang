@@ -481,6 +481,12 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
             to
         }
 
+        // 指针转换：[T] <-> Addr<T> <-> i64/u64，由 castOpMatches 做严格规则检查
+        (from is SemaType.Ptr || from is SemaType.Addr || to is SemaType.Ptr || to is SemaType.Addr) -> {
+            castOpMatches(expr, from, to)
+            to
+        }
+
         !from.isNumeric || !to.isNumeric -> {
             diagnostics.error(
                 Category.Type, expr.span,
@@ -1228,6 +1234,55 @@ internal fun Check.castFallible(expr: CastExpr, from: SemaType, to: SemaType): S
 
 /** as/to/bitcast 与转换语义分类的一致性:分类见 [ConversionClassify] 与 docs/conversions.md。 */
 internal fun Check.castOpMatches(expr: CastExpr, from: SemaType, to: SemaType) {
+    // 指针转换严格规则：
+    // - [T] <-> Addr<U>：允许，必须用 bitcast
+    // - Addr<T> <-> i64/u64：允许，必须用 bitcast
+    // - [T] <-> i64/u64：禁止
+    // - 嵌套指针（如 Addr<[T]>）：禁止
+    if (from is SemaType.Ptr || from is SemaType.Addr || to is SemaType.Ptr || to is SemaType.Addr) {
+        val nested = when {
+            from is SemaType.Ptr && from.elem is SemaType.Ptr -> true
+            from is SemaType.Ptr && from.elem is SemaType.Addr -> true
+            from is SemaType.Addr && from.elem is SemaType.Ptr -> true
+            from is SemaType.Addr && from.elem is SemaType.Addr -> true
+            to is SemaType.Ptr && to.elem is SemaType.Ptr -> true
+            to is SemaType.Ptr && to.elem is SemaType.Addr -> true
+            to is SemaType.Addr && to.elem is SemaType.Ptr -> true
+            to is SemaType.Addr && to.elem is SemaType.Addr -> true
+            else -> false
+        }
+        if (nested) {
+            diagnostics.error(Category.Type, expr.span, "禁止嵌套指针类型：$from -> $to")
+            return
+        }
+        val is64Bits = { t: SemaType -> t is SemaType.Bits && t.width == 64 }
+        val allowed = when {
+            // Ptr <-> Addr
+            (from is SemaType.Ptr && to is SemaType.Addr) ||
+            (from is SemaType.Addr && to is SemaType.Ptr) -> true
+            // Addr <-> i64/u64
+            (from is SemaType.Addr && is64Bits(to)) ||
+            (is64Bits(from) && to is SemaType.Addr) -> true
+            else -> false
+        }
+        if (!allowed) {
+            diagnostics.error(Category.Type, expr.span, "禁止的指针转换：$from -> $to")
+            return
+        }
+        if (expr.op != CastOp.Bitcast) {
+            val right = when (expr.op) {
+                CastOp.As, CastOp.AsQ -> "as"
+                CastOp.To -> "to"
+                CastOp.Bitcast -> "bitcast"
+            }
+            diagnostics.error(
+                Category.Type, expr.span,
+                "指针转换只能用 bitcast；$from -> $to 请写 bitcast($from as $to) 的位重解释形式",
+            )
+            return
+        }
+        return
+    }
     val kind = ConversionClassify.classify(from, to) ?: return // 同型:无转换
     val expected = when (expr.op) {
         CastOp.As, CastOp.AsQ -> ConversionKind.ValuePreserving // AsQ 由 castFallible 处理,不到达

@@ -1,6 +1,7 @@
 package lumos.core
 
 import lumos.ast.ConversionClassify
+import lumos.ast.ConversionKind
 import lumos.ast.FunDecl
 import lumos.ast.LocalSymbol
 import lumos.ast.SemaType
@@ -66,10 +67,20 @@ class CoreCheck(private val program: CoreProgram) {
                 is CoreCastExpr -> {
                     // 转换分类与类型对必须一致(Desugar 判定漂移即内部错误);
                     // 可失败转换的类型是 Or,按剥壳后的 ok 校验。
+                    // 指针转换([T] <-> Addr<T> <-> i64/u64)只允许 bitcast,由 CheckExpr 严格校验,
+                    // 这里只确保 kind 为 bitcast。
                     val target = if (expr.fallible) (expr.type as? SemaType.Or)?.ok else expr.type
-                    val expect = ConversionClassify.classify(expr.inner.type, target ?: expr.type)
-                    check(expr.kind == expect) {
-                        "CoreCheck: 转换 ${expr.inner.type} -> ${expr.type} 的分类是 ${expr.kind},应为 $expect"
+                    val fromPtr = expr.inner.type is SemaType.Ptr || expr.inner.type is SemaType.Addr
+                    val toPtr = target is SemaType.Ptr || target is SemaType.Addr
+                    if (fromPtr || toPtr) {
+                        check(expr.kind == ConversionKind.Reinterpretation) {
+                            "CoreCheck: 指针转换 ${expr.inner.type} -> ${expr.type} 只能用 bitcast"
+                        }
+                    } else {
+                        val expect = ConversionClassify.classify(expr.inner.type, target ?: expr.type)
+                        check(expr.kind == expect) {
+                            "CoreCheck: 转换 ${expr.inner.type} -> ${expr.type} 的分类是 ${expr.kind},应为 $expect"
+                        }
                     }
                 }
 

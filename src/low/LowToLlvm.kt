@@ -735,6 +735,8 @@ class LowToLlvm(
                 LowCastKind.ZExt -> m.zext(from, to, "cast")
                 LowCastKind.SExt -> m.sext(from, to, "cast")
                 LowCastKind.BitCast -> m.bitcast(from, to, "cast")
+                LowCastKind.PtrToInt -> m.ptrToInt(from, to, "cast")
+                LowCastKind.IntToPtr -> m.intToPtr(from, to, "cast")
                 LowCastKind.SIToFP -> m.siToFp(from, to, "cast")
                 LowCastKind.UIToFP -> m.uiToFp(from, to, "cast")
                 LowCastKind.FPToSI -> m.fpToSi(from, to, "cast")

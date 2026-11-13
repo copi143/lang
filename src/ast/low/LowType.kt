@@ -79,6 +79,8 @@ enum class LowCastKind {
     /** 扩展到指定宽度，符号位扩展 */
     SExt,
     BitCast,
+    PtrToInt,
+    IntToPtr,
     SIToFP,
     UIToFP,
     FPToSI,

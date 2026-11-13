@@ -240,7 +240,13 @@ class Desugar(
             if (inner.type == target && expr.op != CastOp.AsQ) {
                 inner
             } else {
-                val kind = ConversionClassify.classify(inner.type, target) ?: ConversionKind.Unrestricted
+                val kind = ConversionClassify.classify(inner.type, target)
+                    ?: if (inner.type is SemaType.Ptr || inner.type is SemaType.Addr ||
+                        target is SemaType.Ptr || target is SemaType.Addr) {
+                        ConversionKind.Reinterpretation
+                    } else {
+                        ConversionKind.Unrestricted
+                    }
                 CoreCastExpr(inner, kind, expr.op == CastOp.AsQ, expr.type, expr.span)
             }
         }

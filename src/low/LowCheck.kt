@@ -205,7 +205,9 @@ class LowCheck(private val module: LowModule) {
             }
 
             is LowCast ->
-                check(isNumeric(inst.to)) { "LowCheck: $where 的 cast 目标必须是数值" }
+                check(isNumeric(inst.to) || inst.to is LowType.Ptr) {
+                    "LowCheck: $where 的 cast 目标必须是数值或指针"
+                }
 
             is LowSelect -> {
                 check(typeOf(inst.cond) == LowI1) {
