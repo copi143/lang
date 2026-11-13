@@ -551,4 +551,83 @@ class LlvmSemanticsTest {
             "-1\nold\n",
         )
     }
+
+    @Test
+    fun pinBasicRead() {
+        // pin 块内读取 pinned 变量
+        val src = """
+            act main -> i32 {
+                var x: i32 = 42
+                with pin x {
+                    val y: i32 = x
+                    print(y)
+                    return 0
+                }
+            }
+        """.trimIndent()
+        assertEquals("42\n", LlvmTestSupport.run(src))
+    }
+
+    @Test
+    fun pinNoMutAssign() {
+        // pin 块内禁止对 pinned 变量赋值
+        val err = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(
+                """
+                act main -> i32 {
+                    var x: i32 = 42
+                    with pin x {
+                        x = 99
+                        return 0
+                    }
+                }
+                """.trimIndent(),
+                "test.lm",
+            )
+        }
+        val msgs = err.diagnostics.map { it.message }.joinToString("\n")
+        assertTrue(msgs.contains("pin 作用域内禁止对"), "消息: $msgs")
+    }
+
+    @Test
+    fun pinNoPassToMutParam() {
+        // pin 块内禁止将 pinned 变量传给 mut 参数
+        val err = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(
+                """
+                fun setVar(var n: i32) { n = 99 }
+                act main -> i32 {
+                    var x: i32 = 42
+                    with pin x {
+                        setVar(x)
+                        return 0
+                    }
+                }
+                """.trimIndent(),
+                "test.lm",
+            )
+        }
+        val msgs = err.diagnostics.map { it.message }.joinToString("\n")
+        assertTrue(msgs.contains("pin 作用域内禁止将"), "消息: $msgs")
+    }
+
+    @Test
+    fun pinNoReturnPinned() {
+        // pin 块内禁止返回 pinned 变量
+        val err = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(
+                """
+                act main -> i32 {
+                    var x: i32 = 42
+                    with pin x {
+                        return x
+                    }
+                }
+                """.trimIndent(),
+                "test.lm",
+            )
+        }
+        val msgs = err.diagnostics.map { it.message }.joinToString("\n")
+        assertTrue(msgs.contains("pin 作用域内禁止返回"), "消息: $msgs")
+    }
 }

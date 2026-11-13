@@ -276,7 +276,18 @@ class AstBuilder {
             lvalue(ctx.assignStmt().lvalue()), expr(ctx.assignStmt().expr()), span(ctx)
         )
 
-        ctx.withStmt() != null -> UnsupportedStmt("pin/with 第一版未实现", span(ctx))
+        ctx.withStmt() != null -> {
+            val ws = ctx.withStmt()
+            if (ws.PIN() != null) {
+                // with pin x { ... }
+                val name = ws.NAME().text
+                val body = block(ws.block())
+                PinStmt(name, body, span(ws))
+            } else {
+                // with x = pin expr { ... } - 第一版暂不支持
+                UnsupportedStmt("with x = pin expr 第一版未实现", span(ws))
+            }
+        }
         ctx.ifStmt() != null -> ifStmt(ctx.ifStmt())
         ctx.forStmt() != null -> ForStmt(
             ctx.forStmt().NAME().text,

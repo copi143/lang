@@ -56,6 +56,9 @@ class Check(internal val diagnostics: DiagnosticBag) {
     internal val loopLabels = ArrayDeque<String?>()
     internal val unusedResults = IdentityHashMap<Symbol, Span>()
 
+    /** 当前处于 pin 作用域内的变量名集合：被 pin 的变量禁止 mut 赋值、移动、释放、传给 mut 函数、返回。 */
+    internal val pinned = mutableSetOf<String>()
+
     internal val lambdaCtxs = ArrayDeque<LambdaCtx>()
 
     internal val argumentAccess = ArrayDeque<Access>()

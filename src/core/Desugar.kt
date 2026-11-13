@@ -157,6 +157,14 @@ class Desugar(
         is BreakStmt -> CoreBreakStmt(stmt.span, label = stmt.label)
         is ContinueStmt -> CoreContinueStmt(stmt.span, label = stmt.label)
         is ExprStmt -> CoreExprStmt(expr(stmt.expr, functionFrame, lambdaFrame), stmt.span)
+        is PinStmt -> CoreExprStmt(
+            CoreBlockExpr(
+                CoreBlock(stmt.body.stmts.map { s -> stmt(s, functionFrame, lambdaFrame) }, stmt.span),
+                SemaType.Unit,
+                stmt.span,
+            ),
+            stmt.span,
+        )
         is UnsupportedStmt -> error("去糖遇到未实现语句: ${stmt.reason}")
     }
 

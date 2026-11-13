@@ -432,6 +432,13 @@ internal fun Check.directCall(
                 if (!writable) diagnostics.error(
                     Category.Alias, arg.span, "var/mut 实参必须是可写绑定，不能传入 val 或常量"
                 )
+                // pin 作用域内禁止将 pinned 变量传给 mut 参数
+                if (pinned.contains(name.name)) {
+                    diagnostics.error(
+                        Category.Alias, arg.span,
+                        "pin 作用域内禁止将 '${name.name}' 传给 mut 参数：地址必须保持稳定"
+                    )
+                }
                 if (symbol != null) {
                     access.writes.add(symbol)
                     argumentAccess.forEach { it.writes.add(symbol) }

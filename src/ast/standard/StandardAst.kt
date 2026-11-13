@@ -92,6 +92,14 @@ data class BreakStmt(val label: String?, override val span: Span) : Stmt
 
 data class ContinueStmt(val label: String?, override val span: Span) : Stmt
 
+/** `with pin x { ... }`：x 在块内冻结，禁止 mut 赋值/移动/释放/传给 mut 函数/返回。
+   `&x.field` 产生 `[U]`，仅在 pin 块内有效，不可逃逸。 */
+data class PinStmt(
+    val name: String,
+    val body: Block,
+    override val span: Span,
+) : Stmt
+
 data class ExprStmt(val expr: StandardExpr, override val span: Span) : Stmt
 
 data class UnsupportedStmt(val reason: String, override val span: Span) : Stmt

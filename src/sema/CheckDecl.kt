@@ -370,6 +370,7 @@ internal fun Check.validateStmt(stmt: Stmt, parentSafe: Boolean) {
         is ReturnStmt -> stmt.value?.let { validateExpr(it, parentSafe, safePosition = false) }
         is LeaveStmt -> stmt.value?.let { validateExpr(it, parentSafe, safePosition = false) }
         is ExprStmt -> validateExpr(stmt.expr, parentSafe, safePosition = false)
+        is PinStmt -> validateBlock(stmt.body, parentSafe)
         is BreakStmt, is ContinueStmt, is UnsupportedStmt -> Unit
     }
 }
@@ -531,6 +532,7 @@ private class EscapeScan(private val paramName: String) {
             }
 
             is ExprStmt -> scanExpr(stmt.expr)
+            is PinStmt -> scanBlock(stmt.body)
             is BreakStmt, is ContinueStmt, is UnsupportedStmt -> Unit
         }
     }

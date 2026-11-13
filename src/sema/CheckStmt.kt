@@ -58,6 +58,7 @@ internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: Sema
         is BreakStmt -> checkJump(stmt.span, "break", stmt.label)
         is ContinueStmt -> checkJump(stmt.span, "continue", stmt.label)
         is ExprStmt -> exprStmt(stmt, resultValue, expected)
+        is PinStmt -> pinStmt(stmt)
         is UnsupportedStmt -> diagnostics.error(Category.Unimplemented, stmt.span, stmt.reason)
     }
 }
@@ -109,6 +110,15 @@ internal fun Check.returnStmt(stmt: ReturnStmt) {
             Category.Syntax, stmt.span,
             "return@${stmt.label} 只能指向当前具名函数（跨具名函数暂不支持）",
         )
+    }
+    // pin 作用域内禁止返回 pinned 变量
+    stmt.value?.let { v ->
+        if (v is NameExpr && pinned.contains(v.name)) {
+            diagnostics.error(
+                Category.Alias, stmt.span,
+                "pin 作用域内禁止返回 '${v.name}'：地址必须保持稳定"
+            )
+        }
     }
     // Or 返回函数的 return x 即 Ok(x)。期望仍穿完整 Or(Result 构造需要上下文),
     // 整型伪值在此后置沉淀:按 ok 侧物化。
@@ -169,10 +179,26 @@ internal fun Check.exprStmt(stmt: ExprStmt, resultValue: Boolean, expected: Sema
             is BinaryExpr -> diagnostics.error(
                 Category.Effect, stmt.expr.span, "表达式结果未被使用：无副作用的操作不能作为语句"
             )
-
             else -> Unit
         }
     }
+}
+
+/** `with pin x { ... }`：x 在块内冻结，禁止 mut 赋值/移动/释放/传给 mut 函数/返回。 */
+internal fun Check.pinStmt(stmt: PinStmt) {
+    val sym = lookup(stmt.name, stmt.span) ?: return
+    // 检查 x 是否可被 pin：只允许 val/var 绑定的本地变量或参数
+    when (sym) {
+        is LocalSymbol, is ParamSymbol -> Unit
+        else -> {
+            diagnostics.error(Category.Type, stmt.span, "只能 pin 本地变量或参数，实际：$sym")
+            return
+        }
+    }
+    // 进入 pin 作用域：标记 x 为 pinned，检查块体
+    pinned += stmt.name
+    block(stmt.body)
+    pinned -= stmt.name
 }
 
 /** 纯调用作为语句:仅当是 act、ffi fun 或带非 val 参数( inout 有副作用)时放行。 */
@@ -209,6 +235,14 @@ internal fun Check.assign(stmt: AssignStmt) {
         is NameLValue -> {
             val sym = lookup(t.name, t.span) ?: return
             t.symbol = sym
+            // pin 作用域内禁止对 pinned 变量赋值
+            if (pinned.contains(t.name)) {
+                diagnostics.error(
+                    Category.Alias, t.span,
+                    "pin 作用域内禁止对 '${t.name}' 赋值：地址必须保持稳定"
+                )
+                return
+            }
             when (sym) {
                 is LocalSymbol -> if (sym.kind == BindKind.Val) {
                     diagnostics.error(
