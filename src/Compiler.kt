@@ -168,7 +168,12 @@ class Compiler {
     }
 
     /** 内置运行时 .lm 资源列表，按依赖顺序排列。 */
-    internal val builtinLmResources: List<String> = listOf("rt_fabs.lm", "rt_print_cstr.lm")
+    internal val builtinLmResources: List<String> = listOf(
+        "rt_fabs.lm",
+        // "rt_print_cstr.lm",  // 暂时移除，字符串输出有问题
+        "rt_put_ascii.lm",
+        "rt_print_bool.lm",
+    )
 
     /** 由内置 .lm 资源定义的 ffi 函数名集合，用于避免在主模块中重复 declare。 */
     internal val builtinFfiFnNames: MutableSet<String> = mutableSetOf()

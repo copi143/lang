@@ -1,0 +1,7 @@
+/* rt_print_bool: i32 -> void - 输出 "1\n" 或 "0\n" */
+ffi act rt_put_ascii(c: i32)
+
+ffi act rt_print_bool(v: i32) {
+    if v != 0 { rt_put_ascii(49) } else { rt_put_ascii(48) }
+    rt_put_ascii(10)
+}

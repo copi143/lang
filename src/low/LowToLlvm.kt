@@ -286,19 +286,16 @@ class LowToLlvm(
         // 3) rt_print_f64: void (double)
         generatePrintFloat("rt_print_f64", m.f64)
 
-        // 4) rt_print_bool: void (i32) - 0/1
-        generatePrintBool("rt_print_bool")
-
         // 5) rt_print_char: void (i32 codepoint) - UTF-8 编码后写入
         generatePrintChar("rt_print_char")
 
         // 6) rt_print_str: void (Obj*) - payload 直接 fwrite
         generatePrintStr("rt_print_str")
 
-        // 7) rt_print_cstr: void (i8*) - fputs - 已迁移到 resources/runtime/rt_print_cstr.lm
+        // 7) rt_print_cstr: void (i8*) - fputs
+        generatePrintCStr("rt_print_cstr")
 
-        // 8) rt_put_ascii: void (i32) - putchar
-        generatePutAscii("rt_put_ascii")
+        // 8) rt_put_ascii: void (i32) - putchar - 已迁移到 resources/runtime/rt_put_ascii.lm
 
         // 9) rt_fabs: double (double) - 已迁移到 resources/runtime/rt_fabs.lm
 
@@ -334,32 +331,6 @@ class LowToLlvm(
         val fmtGlobal = m.addCstringGlobal("%g\n", ".rt.fmt.f64")
         val (printf, printfTy) = libcFunction("printf")
         m.call(printfTy, printf, listOf(fmtGlobal, param))
-        m.retVoid()
-    }
-
-    /** rt_print_bool 生成。 */
-    private fun generatePrintBool(name: String) {
-        val fnTy = m.typeFunction(m.void, listOf(m.i32))
-        val fn = m.addFunction(name, fnTy)
-        rtFns[name] = fn to fnTy
-        val param = LLVMCore.LLVMGetFirstParam(fn)
-        val entry = m.appendBlock(fn, "entry")
-        val thenB = m.appendBlock(fn, "then")
-        val elseB = m.appendBlock(fn, "else")
-        val cont = m.appendBlock(fn, "cont")
-        m.positionAtEnd(entry)
-        val cond = m.icmp(LlvmPred.IntNe, param, m.constInt(m.i32, 0), "cond")
-        m.condBr(cond, thenB, elseB)
-        m.positionAtEnd(thenB)
-        val (puts, putsTy) = libcFunction("puts")
-        val trueStr = m.addCstringGlobal("1", ".rt.str.true")
-        m.call(putsTy, puts, listOf(trueStr))
-        m.br(cont)
-        m.positionAtEnd(elseB)
-        val falseStr = m.addCstringGlobal("0", ".rt.str.false")
-        m.call(putsTy, puts, listOf(falseStr))
-        m.br(cont)
-        m.positionAtEnd(cont)
         m.retVoid()
     }
 
@@ -490,19 +461,6 @@ class LowToLlvm(
         m.positionAtEnd(entry)
         val (fputs, fputsTy) = libcFunction("puts") // 用 puts 替代 fputs+putchar('\n')
         m.call(fputsTy, fputs, listOf(cstr))
-        m.retVoid()
-    }
-
-    /** rt_put_ascii: i32 -> putchar。 */
-    private fun generatePutAscii(name: String) {
-        val fnTy = m.typeFunction(m.void, listOf(m.i32))
-        val fn = m.addFunction(name, fnTy)
-        rtFns[name] = fn to fnTy
-        val param = LLVMCore.LLVMGetFirstParam(fn)
-        val entry = m.appendBlock(fn, "entry")
-        m.positionAtEnd(entry)
-        val (putchar, putcharTy) = libcFunction("putchar")
-        m.call(putcharTy, putchar, listOf(param))
         m.retVoid()
     }
 

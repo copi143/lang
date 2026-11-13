@@ -370,6 +370,9 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
             } else if (s.type.params.any { it is SemaType.Mark } || s.type.ret is SemaType.Mark) {
                 diagnostics.error(Category.Unimplemented, expr.span, "带 mark 的函数不能作为函数值")
                 SemaType.Error
+            } else if (s.name in genericFuns || s.type.params.any { it is SemaType.Var } || s.type.ret is SemaType.Var) {
+                diagnostics.error(Category.Unimplemented, expr.span, "泛型函数不能作为函数值(仅支持直接调用)")
+                SemaType.Error
             } else s.type
         }
 
@@ -383,6 +386,10 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
             // pin 作用域内，pinned 变量直接视为 [T]（指针），可作为稳定地址传给 FFI
             if (pinned.contains(expr.name) && s is LocalSymbol && s.type !is SemaType.Addr && s.type !is SemaType.Ptr) {
                 SemaType.Ptr(s.type)
+            } else if (expr.name in genericFuns) {
+                // 泛型函数不能作为函数值
+                diagnostics.error(Category.Unimplemented, expr.span, "泛型函数不能作为函数值(仅支持直接调用)")
+                SemaType.Error
             } else {
                 baseType
             }
@@ -1288,6 +1295,9 @@ internal fun Check.castOpMatches(expr: CastExpr, from: SemaType, to: SemaType) {
             // Ptr <-> Addr
             (from is SemaType.Ptr && to is SemaType.Addr) ||
             (from is SemaType.Addr && to is SemaType.Ptr) -> true
+            // Str <-> Addr[T]：字符串字面量可转为原始字节地址
+            (from is SemaType.Str && to is SemaType.Addr) ||
+            (from is SemaType.Addr && to is SemaType.Str) -> true
             // Addr <-> i64/u64
             (from is SemaType.Addr && is64Bits(to)) ||
             (is64Bits(from) && to is SemaType.Addr) -> true
