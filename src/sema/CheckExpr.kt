@@ -1,7 +1,6 @@
 package lumos.sema
 
 import lumos.ast.*
-import lumos.ast.core.ConversionKind
 import lumos.ast.standard.*
 import lumos.diag.Category
 import lumos.diag.Span
@@ -287,11 +286,10 @@ internal fun Check.foldPseudo(expr: BinaryExpr, l: SemaType.PseudoInt, r: SemaTy
         else -> l.sign // 仅比较分支到达(已在上方/分支内点名)
     }
     val u = sign == SemaType.PseudoSign.Unsigned
-    fun pseudo(v: BigInteger): SemaType =
-        if (u && v.signum() < 0) {
-            diagnostics.error(Category.Type, expr.span, "无符号整数值折叠出负数 $v,请改用有符号('i)")
-            SemaType.Error
-        } else SemaType.PseudoInt(v, sign)
+    fun pseudo(v: BigInteger): SemaType = if (u && v.signum() < 0) {
+        diagnostics.error(Category.Type, expr.span, "无符号整数值折叠出负数 $v,请改用有符号('i)")
+        SemaType.Error
+    } else SemaType.PseudoInt(v, sign)
 
     // 无界折叠(BigInteger):编译期没有溢出概念,物化时按目标域检查。
     return when (expr.op) {
@@ -513,14 +511,13 @@ internal fun Check.unsuffixedLiteral(e: StandardExpr): Boolean =
 
 /** 把无后缀字面量重解释到目标类型(值域检查后回填 type);不适用则返回 null。 */
 internal fun Check.adaptLiteral(e: StandardExpr, target: SemaType.Bits): SemaType? = when (e) {
-    is IntLit if e.tag == null && target.arith != NumArith.Float ->
-        if (fitsInt(e.value, target)) {
-            e.type = target
-            target
-        } else {
-            diagnostics.error(Category.Type, e.span, "字面量 ${e.value} 超出 ${typeNameOf(target)} 值域")
-            SemaType.Error
-        }
+    is IntLit if e.tag == null && target.arith != NumArith.Float -> if (fitsInt(e.value, target)) {
+        e.type = target
+        target
+    } else {
+        diagnostics.error(Category.Type, e.span, "字面量 ${e.value} 超出 ${typeNameOf(target)} 值域")
+        SemaType.Error
+    }
 
     is FloatLit if e.tag == null && target.arith == NumArith.Float -> {
         e.type = target
@@ -751,9 +748,7 @@ internal fun Check.arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
     }
     if (elem == null && expr.elements.isEmpty()) {
         diagnostics.error(
-            Category.Type,
-            expr.span,
-            "空数组字面量无法推断元素类型:请显式标注(如 i32#[])或提供期望类型"
+            Category.Type, expr.span, "空数组字面量无法推断元素类型:请显式标注(如 i32#[])或提供期望类型"
         )
         return SemaType.Array(SemaType.Error)
     }
@@ -951,8 +946,7 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
         val catchAll =
             patterns.any { it is Pattern.Wildcard || (it is Pattern.Name && it.inner == null && it.name !in variants) }
         val cases =
-            patterns.filterIsInstance<Pattern.Result>().filter { it.qualifier == "Result" }.map { it.variant }
-                .toSet()
+            patterns.filterIsInstance<Pattern.Result>().filter { it.qualifier == "Result" }.map { it.variant }.toSet()
         if (!catchAll && !cases.containsAll(listOf("ok", "err"))) {
             diagnostics.error(Category.Result, expr.span, "Result match 必须覆盖 ok 和 err")
         }
@@ -990,9 +984,7 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType) {
                 diagnostics.error(
                     Category.Result, pattern.span, "Result 模式必须是 Result::ok 或 Result::err，并匹配 Result"
                 )
-            } else if (pattern.inner !is Pattern.Wildcard &&
-                (pattern.inner !is Pattern.Name || pattern.inner.inner != null || pattern.inner.name in variants)
-            ) {
+            } else if (pattern.inner !is Pattern.Wildcard && (pattern.inner !is Pattern.Name || pattern.inner.inner != null || pattern.inner.name in variants)) {
                 diagnostics.error(Category.Unimplemented, pattern.span, "Result 载荷模式暂只支持变量名或 _")
             } else bindPattern(pattern.inner, if (pattern.variant == "ok") scrut.ok else scrut.err)
         }
@@ -1072,9 +1064,7 @@ internal fun Check.resultExpr(e: ResultExpr, expected: SemaType?): SemaType {
 }
 
 internal fun Check.checkAlias(dst: BindKind, value: Expr, span: Span) {
-    if (value.type !is SemaType.Struct && value.type !is SemaType.Variant &&
-        value.type !is SemaType.Array && value.type != SemaType.Str
-    ) return
+    if (value.type !is SemaType.Struct && value.type !is SemaType.Variant && value.type !is SemaType.Array && value.type != SemaType.Str) return
     val src = sourceKind(value) ?: return
     if (dst == BindKind.Mut && src != BindKind.Mut) {
         diagnostics.error(Category.Alias, span, "不能把 COW 引用变成 mut")
@@ -1258,7 +1248,7 @@ internal fun Check.castOpMatches(expr: CastExpr, from: SemaType, to: SemaType) {
         }
         diagnostics.error(
             Category.Type, expr.span,
-            "$noun;$from -> $to 是${ConversionClassify.labelOf(kind)},请写 $right",
+            "$noun;$from -> $to 是${kind.label},请写 $right",
         )
     }
 }

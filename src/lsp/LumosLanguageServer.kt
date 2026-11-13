@@ -30,10 +30,7 @@ import java.util.concurrent.*
 class LumosLanguageServer(
     private val debounceMs: Long = 250,
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(
-            r,
-            "lumos-lsp"
-        ).apply { isDaemon = true }
+        Thread(r, "lumos-lsp").apply { isDaemon = true }
     },
 ) : LanguageServer {
     private lateinit var client: LanguageClient

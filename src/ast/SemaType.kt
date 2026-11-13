@@ -1,5 +1,8 @@
-// 语义类型(SemaType 族):Check 之后的类型表示,Core 与后端只消费这一层。
 package lumos.ast
+
+/**
+ * 语义类型(SemaType 族):Check 之后的类型表示,Core 与后端只消费这一层。
+ */
 
 import java.math.BigInteger
 
@@ -78,8 +81,8 @@ sealed interface SemaType {
 
     companion object {
         val I32 = Bits(32, bitwise = true, shift = true, arith = NumArith.Signed)
-        val I64 = Bits(64, true, true, NumArith.Signed)
-        val U8 = Bits(8, true, true, NumArith.Unsigned)
+        val I64 = Bits(64, bitwise = true, shift = true, arith = NumArith.Signed)
+        val U8 = Bits(8, bitwise = true, shift = true, arith = NumArith.Unsigned)
         val F64 = Bits(64, bitwise = false, shift = false, arith = NumArith.Float)
     }
 }

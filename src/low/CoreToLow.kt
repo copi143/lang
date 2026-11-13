@@ -63,14 +63,8 @@ class CoreToLow {
         "rt_starts_with" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
         "rt_ends_with" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
         "rt_push_obj" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowType.Ptr(null)),
-        "rt_push_scalar" to LowType.Func(
-            listOf(LowType.Ptr(null), LowType.Ptr(null), LowI32),
-            LowType.Ptr(null)
-        ),
-        "rt_parse_i32_str" to LowType.Func(
-            listOf(LowType.Ptr(null), LowType.Ptr(LowI32)),
-            LowI32,
-        ),
+        "rt_push_scalar" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_parse_i32_str" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(LowI32)), LowI32),
         "rt_slice_arrays" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32, LowI32), LowType.Ptr(null)),
         "rt_slice_obj_arrays" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), LowType.Ptr(null)),
         "rt_obj_array_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
@@ -118,8 +112,7 @@ class CoreToLow {
      * （自身带非局部退出，或嵌套了这样的 lambda 而需沿 env 链传递）。
      */
     internal class NlScan(program: CoreProgram) : CoreWalk() {
-        var any = false
-            private set
+        var any = false; private set
 
         /** 被非局部 return/fail 指向的具名函数帧。 */
         val targets = mutableSetOf<Int>()

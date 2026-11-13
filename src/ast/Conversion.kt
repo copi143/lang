@@ -1,7 +1,5 @@
 package lumos.ast
 
-import lumos.ast.core.ConversionKind
-
 /**
  * 数值域转换的语义分类(属性矩阵见 docs/conversions.md)。
  *
@@ -78,14 +76,5 @@ object ConversionClassify {
 
         // 不可达(floatSide 只在浮侧调用);防御兜底。
         else -> ConversionKind.Unrestricted
-    }
-
-    /** 人读名(诊断与测试断言用)。 */
-    fun labelOf(kind: ConversionKind): String = when (kind) {
-        ConversionKind.ValuePreserving -> "值保持"
-        ConversionKind.Canonicalizing -> "规范化"
-        ConversionKind.Reinterpretation -> "重解释"
-        ConversionKind.View -> "视图"
-        ConversionKind.Unrestricted -> "无保证"
     }
 }

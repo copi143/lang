@@ -14,148 +14,155 @@ import lumos.diag.Span
  * ResultExpr、三者都不走 NewExpr 字段初值);合并后新节点只需在此补一处分派。
  */
 internal abstract class StandardWalker {
-    protected open fun type(t: TypeAst?) {
-        when (t) {
-            is NamedType -> {
-                onNamedType(t)
-                t.args.forEach(::type)
-            }
-
-            is ParenType -> type(t.inner)
-            is PtrType -> type(t.inner)
-            is SliceType -> type(t.inner)
-            is ArrayType -> type(t.inner)
-            is AddrType -> type(t.inner)
-            is OrType -> {
-                type(t.ok); type(t.err)
-            }
-
-            is FunType -> {
-                t.params.forEach(::type); type(t.ret)
-            }
-
-            is ActType -> {
-                t.params.forEach(::type); type(t.ret)
-            }
-
-            else -> {}
+    protected open fun type(t: TypeAst?): Unit = when (t) {
+        is NamedType -> {
+            onNamedType(t)
+            t.args.forEach(::type)
         }
+
+        is ParenType -> type(t.inner)
+        is PtrType -> type(t.inner)
+        is SliceType -> type(t.inner)
+        is ArrayType -> type(t.inner)
+        is AddrType -> type(t.inner)
+        is OrType -> {
+            type(t.ok)
+            type(t.err)
+        }
+
+        is FunType -> {
+            t.params.forEach(::type)
+            type(t.ret)
+        }
+
+        is ActType -> {
+            t.params.forEach(::type)
+            type(t.ret)
+        }
+
+        else -> {}
     }
 
     protected open fun onNamedType(t: NamedType) {}
 
     fun block(b: Block) = b.stmts.forEach(::stmt)
 
-    protected open fun stmt(s: Stmt) {
-        when (s) {
-            is BindStmt -> bindStmt(s)
+    protected open fun stmt(s: Stmt): Unit = when (s) {
+        is BindStmt -> bindStmt(s)
 
-            is AssignStmt -> {
-                lvalue(s.target); expr(s.value)
-            }
-
-            is IfStmt -> {
-                expr(s.cond); block(s.thenBlock); s.elseBlock?.let(::block)
-            }
-
-            is WhileStmt -> {
-                expr(s.cond); block(s.body)
-            }
-
-            is ForStmt -> {
-                expr(s.start); s.end?.let(::expr)
-                onForVar(s.name, s.span)
-                block(s.body)
-            }
-
-            is ReturnStmt -> s.value?.let(::expr)
-            is LeaveStmt -> s.value?.let(::expr)
-            is ExprStmt -> expr(s.expr)
-            else -> {}
+        is AssignStmt -> {
+            lvalue(s.target)
+            expr(s.value)
         }
+
+        is IfStmt -> {
+            expr(s.cond)
+            block(s.thenBlock)
+            s.elseBlock?.let(::block) ?: Unit
+        }
+
+        is WhileStmt -> {
+            expr(s.cond)
+            block(s.body)
+        }
+
+        is ForStmt -> {
+            expr(s.start)
+            s.end?.let(::expr) ?: Unit
+            onForVar(s.name, s.span)
+            block(s.body)
+        }
+
+        is ReturnStmt -> s.value?.let(::expr) ?: Unit
+        is LeaveStmt -> s.value?.let(::expr) ?: Unit
+        is ExprStmt -> expr(s.expr)
+
+        else -> {}
     }
 
     /** 绑定语句：默认走声明类型与初值；补全覆写为收集绑定。 */
     protected open fun bindStmt(s: BindStmt) {
-        type(s.type); expr(s.value)
+        type(s.type)
+        expr(s.value)
     }
 
     protected open fun onForVar(name: String, span: Span) {}
 
-    private fun lvalue(lv: LValue) {
-        when (lv) {
-            is NameLValue -> onNameLValue(lv)
-            is FieldLValue -> lvalue(lv.receiver)
-            is IndexLValue -> {
-                lvalue(lv.receiver); expr(lv.index)
-            }
-
-            is DerefLValue -> expr(lv.expr)
-            else -> {}
+    private fun lvalue(lv: LValue): Unit = when (lv) {
+        is NameLValue -> onNameLValue(lv)
+        is FieldLValue -> lvalue(lv.receiver)
+        is IndexLValue -> {
+            lvalue(lv.receiver)
+            expr(lv.index)
         }
+
+        is DerefLValue -> expr(lv.expr)
     }
 
     protected open fun onNameLValue(lv: NameLValue) {}
 
-    protected fun expr(e: Expr) {
-        val se = e as? StandardExpr ?: return
-        when (se) {
-            is NameExpr -> onNameExpr(se)
-            is BinaryExpr -> {
-                expr(se.left); expr(se.right)
-            }
-
-            is UnaryMinus -> expr(se.inner)
-            is BitNotExpr -> expr(se.inner)
-            is CastExpr -> {
-                expr(se.inner); type(se.target)
-            }
-
-            is FieldExpr -> expr(se.receiver)
-            is IndexExpr -> {
-                expr(se.receiver); expr(se.index)
-            }
-
-            is CallExpr -> {
-                expr(se.callee); se.args.forEach(::expr)
-            }
-
-            is NewExpr -> {
-                onNewExpr(se)
-                se.fields.forEach { expr(it.second) }
-            }
-
-            is ArrayLit -> se.elements.forEach(::expr)
-            is GroupExpr -> expr(se.inner)
-            is WrapExpr -> expr(se.inner)
-            is ResultExpr -> {
-                onResultExpr(se)
-                se.args.forEach(::expr)
-            }
-
-            is MatchExpr -> {
-                expr(se.scrutinee)
-                se.arms.forEach { arm ->
-                    pattern(arm.pattern)
-                    expr(arm.result)
-                }
-            }
-
-            is CatchExpr -> {
-                expr(se.left)
-                onErrBind(se)
-                expr(se.right)
-            }
-
-            is IfExpr -> {
-                expr(se.cond); block(se.thenBlock); se.elseBlock?.let(::block)
-            }
-
-            is BlockExpr -> block(se.block)
-            is FailExpr -> se.value?.let(::expr)
-            is LambdaExpr -> lambdaExpr(se)
-            else -> {}
+    protected fun expr(e: Expr): Unit = when (val se = e as? StandardExpr ?: return) {
+        is NameExpr -> onNameExpr(se)
+        is BinaryExpr -> {
+            expr(se.left)
+            expr(se.right)
         }
+
+        is UnaryMinus -> expr(se.inner)
+        is BitNotExpr -> expr(se.inner)
+        is CastExpr -> {
+            expr(se.inner)
+            type(se.target)
+        }
+
+        is FieldExpr -> expr(se.receiver)
+        is IndexExpr -> {
+            expr(se.receiver)
+            expr(se.index)
+        }
+
+        is CallExpr -> {
+            expr(se.callee)
+            se.args.forEach(::expr)
+        }
+
+        is NewExpr -> {
+            onNewExpr(se)
+            se.fields.forEach { expr(it.second) }
+        }
+
+        is ArrayLit -> se.elements.forEach(::expr)
+        is GroupExpr -> expr(se.inner)
+        is WrapExpr -> expr(se.inner)
+        is ResultExpr -> {
+            onResultExpr(se)
+            se.args.forEach(::expr)
+        }
+
+        is MatchExpr -> {
+            expr(se.scrutinee)
+            se.arms.forEach { arm ->
+                pattern(arm.pattern)
+                expr(arm.result)
+            }
+        }
+
+        is CatchExpr -> {
+            expr(se.left)
+            onErrBind(se)
+            expr(se.right)
+        }
+
+        is IfExpr -> {
+            expr(se.cond)
+            block(se.thenBlock)
+            se.elseBlock?.let(::block) ?: Unit
+        }
+
+        is BlockExpr -> block(se.block)
+        is FailExpr -> se.value?.let(::expr) ?: Unit
+        is LambdaExpr -> lambdaExpr(se)
+        else -> {}
     }
 
     protected open fun onNameExpr(e: NameExpr) {}

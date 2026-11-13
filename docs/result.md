@@ -90,6 +90,53 @@ act 已经产生的输出及 mut 对象修改不回滚。新增测试同时验�
 
 前面的实参、字段或字符串操作数已产生拥有型临时值时，后续表达式提前失败会释放这些临时值。同名变量遮蔽、循环迭代及提前返回的清理由各自绑定独立管理。
 
+## 失败回滚范围
+
+> 明确界定 `var` 参数的事务性保证边界，**仅回滚直接参数的浅层字段**。
+
+### 回滚覆盖
+
+- **直接 `var` 参数**的**浅层字段赋值**（即函数体内对 `x.f = ...`、`x[i] = ...` 的写入）
+- 参数绑定本身（失败时参数槽恢复为调用前的值）
+
+### 不回滚
+
+| 类别 | 说明 |
+|------|------|
+| 可达对象图 | `var` 参数嵌套的 struct/数组/variant/string 的**进一步修改** |
+| 嵌套 `mut` 别名 | 通过 `mut` 别名对同一对象的写入 |
+| 全局/静态状态 | 模块级常量、全局变量（当前无语法） |
+| I/O 与外部副作用 | `print`、文件操作、C FFI 调用等 |
+| 分配/释放 | 失败路径上已发生的 `retain`/`release`/`clone` |
+
+### 约束与契约
+
+- `fun` **禁止产生不可回滚的外部副作用**（编译器不强制检查，属于语义契约；违约导致未定义行为）
+- 调用可失败函数的 `fun`，其 `var` 参数必须满足：失败路径不修改可观察状态  
+  （当前由 `CoreFailOrder` 分析保证：失败前的写入标记为 conditional）
+- 回滚实现在 LLVM 后端：`CoreFailOrder` 产出的 `failPlanViolation` 传递到 `CoreToLow` 的 `InoutParam.alwaysCommit=false` 分支，失败块跳过写回
+
+### 示例
+
+```lumos
+struct Node { val: i32, next: Obj }
+
+fun mutate(var n: Node) -> i32 or Err {
+    n.val = 10           // 浅层字段：失败时回滚
+    n.next.val = 20      // 嵌套对象字段：失败时 NOT 回滚（n.next 是对象引用）
+    fail Err
+}
+
+act main() {
+    var node = Node#{ val: 1, next: Obj#{ val: 2 } }
+    mutate(node) or 0
+    // node.val == 1 (回滚)
+    // node.next.val == 20 (NOT 回滚 - 嵌套对象)
+}
+```
+
+---
+
 ## 当前边界与兼容性
 
 - Result 是内建的参数化结果类型，不代表用户定义泛型已实现。

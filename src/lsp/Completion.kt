@@ -1,21 +1,12 @@
 package lumos.lsp
 
-import lumos.builtin.BuiltinTypes
-import lumos.ast.ContractDecl
-import lumos.ast.BuiltinRegistry
-import lumos.ast.DefConstDecl
-import lumos.ast.EnumDecl
-import lumos.ast.FunDecl
-import lumos.ast.MarkDecl
-import lumos.ast.Pattern
-import lumos.ast.StructDecl
-import lumos.ast.TypeAst
-import lumos.ast.VariantTypeDecl
+import lumos.ast.*
 import lumos.ast.standard.*
+import lumos.builtin.BuiltinTypes
 import lumos.diag.DiagnosticBag
+import lumos.lsp.Completion.SENTINEL
 import lumos.parse.Load
 import lumos.parse.LumosLexer
-import lumos.sema.Check
 import org.antlr.v4.runtime.CharStreams
 import org.antlr.v4.runtime.Token
 import org.eclipse.lsp4j.CompletionItemKind
@@ -118,7 +109,7 @@ object Completion {
                 is FunDecl -> items += Item(
                     d.name, CompletionItemKind.Function,
                     "(" + d.params.joinToString { it.name + ": " + typeText(it.type) } + ")" +
-                        (d.returnType?.let { " -> " + typeText(it) } ?: ""),
+                            (d.returnType?.let { " -> " + typeText(it) } ?: ""),
                 )
 
                 is StructDecl -> items += Item(d.name, CompletionItemKind.Class, "struct")
@@ -163,9 +154,10 @@ object Completion {
         val locals = localsAt(program, line0, colU16)
         val sema = receiverSymbol(program, receiver, line0, colU16)?.type ?: locals[receiver]?.semaType
         val structName = when {
-            sema is lumos.ast.SemaType.Struct -> sema.name
+            sema is SemaType.Struct -> sema.name
             else -> locals[receiver]?.let { info ->
-                val annotated = info.typeText?.takeIf { program?.decls?.any { d -> d is StructDecl && d.name == it } == true }
+                val annotated =
+                    info.typeText?.takeIf { program?.decls?.any { d -> d is StructDecl && d.name == it } == true }
                 annotated ?: info.ctorStruct
             }
         }
@@ -174,7 +166,7 @@ object Completion {
                 ?.fields?.forEach { f -> items += Item(f.name, CompletionItemKind.Field, typeText(f.type)) }
         }
         // enum 表行值:列访问。
-        if (sema is lumos.ast.SemaType.Variant) {
+        if (sema is SemaType.Variant) {
             (program?.decls?.filterIsInstance<EnumDecl>()?.firstOrNull { it.name == sema.name })
                 ?.columns?.forEach { c -> items += Item(c.name, CompletionItemKind.Field, typeText(c.type)) }
         }
@@ -193,7 +185,7 @@ object Completion {
             items += Item(
                 d.name, CompletionItemKind.Function,
                 "(recv, " + d.params.joinToString { it.name + ": " + typeText(it.type) } + ")" +
-                    (d.returnType?.let { " -> " + typeText(it) } ?: ""),
+                        (d.returnType?.let { " -> " + typeText(it) } ?: ""),
             )
         }
         return items
@@ -211,7 +203,7 @@ object Completion {
 
     // ---------------------------------------------------------------- 局部作用域(语法层)
 
-    data class BindingInfo(val typeText: String?, val ctorStruct: String?, val semaType: lumos.ast.SemaType?)
+    data class BindingInfo(val typeText: String?, val ctorStruct: String?, val semaType: SemaType?)
 
     /**
      * 光标处可见的局部绑定:包住光标的函数(近似:声明起点在光标前的最后一个)
@@ -232,7 +224,7 @@ object Completion {
 
     private fun variantNames(program: Program): Set<String> =
         program.decls.filterIsInstance<VariantTypeDecl>().flatMap { d -> d.variants.map { it.name } }.toSet() +
-            program.decls.filterIsInstance<EnumDecl>().flatMap { t -> t.rows.map { it.name } }
+                program.decls.filterIsInstance<EnumDecl>().flatMap { t -> t.rows.map { it.name } }
 
     /**
      * 语法层作用域走(骨架见 [StandardWalker]):收集光标前可见的绑定——
@@ -250,7 +242,7 @@ object Completion {
             typeText: String?,
             ctorStruct: String?,
             span: lumos.diag.Span,
-            semaType: lumos.ast.SemaType? = null,
+            semaType: SemaType? = null,
         ) {
             if (name == "_" || name.isEmpty()) return
             val visible = span.line < cursor.line || (span.line == cursor.line && span.col <= cursor.col)
@@ -308,13 +300,13 @@ object Completion {
      * 限定在包住光标的函数:否则笔误的接收者名会从更早函数捡到同名绑定的
      * 符号,按错误类型提供字段(错提供比不提供更糟)。
      */
-    private fun receiverSymbol(program: Program?, name: String, line0: Int, colU16: Int): lumos.ast.Symbol? {
+    private fun receiverSymbol(program: Program?, name: String, line0: Int, colU16: Int): Symbol? {
         if (program == null) return null
         val cursor = Cursor(line0 + 1, colU16)
         // 与 localsAt 同启发:声明起点在光标前的最后一个函数(无区间信息)。
         val enclosing = program.decls.filterIsInstance<FunDecl>()
             .filter { it.span.line <= cursor.line }.lastOrNull() ?: return null
-        var best: lumos.ast.Symbol? = null
+        var best: Symbol? = null
         var bestSpan: lumos.diag.Span? = null
 
         fun visit(e: StandardExpr?) {
@@ -424,19 +416,19 @@ object Completion {
     /** 类型注记的文本形态(细节列展示用,非权威)。 */
     internal fun typeText(t: TypeAst?): String? = when (t) {
         null -> null
-        is lumos.ast.BuiltinPathType -> t.segments.joinToString(".")
-        is lumos.ast.NamedType ->
+        is BuiltinPathType -> t.segments.joinToString(".")
+        is NamedType ->
             if (t.args.isEmpty()) t.name
             else t.name + t.args.joinToString(", ", "<", ">") { typeText(it) ?: "?" }
 
-        is lumos.ast.ParenType -> "(" + (typeText(t.inner) ?: "?") + ")"
-        is lumos.ast.SliceType -> "[]" + (typeText(t.inner) ?: "?")
-        is lumos.ast.ArrayType -> "[" + t.size + "]" + (typeText(t.inner) ?: "?")
-        is lumos.ast.PtrType -> "[" + (typeText(t.inner) ?: "?") + "]"
-        is lumos.ast.AddrType -> "Addr<" + (typeText(t.inner) ?: "?") + ">"
-        is lumos.ast.OrType -> (typeText(t.ok) ?: "?") + " or " + (typeText(t.err) ?: "?")
-        is lumos.ast.FunType, is lumos.ast.ActType -> {
-            val f = t as lumos.ast.FunType
+        is ParenType -> "(" + (typeText(t.inner) ?: "?") + ")"
+        is SliceType -> "[]" + (typeText(t.inner) ?: "?")
+        is ArrayType -> "[" + t.size + "]" + (typeText(t.inner) ?: "?")
+        is PtrType -> "[" + (typeText(t.inner) ?: "?") + "]"
+        is AddrType -> "Addr<" + (typeText(t.inner) ?: "?") + ">"
+        is OrType -> (typeText(t.ok) ?: "?") + " or " + (typeText(t.err) ?: "?")
+        is FunType, is ActType -> {
+            val f = t as FunType
             "(" + f.params.joinToString { typeText(it) ?: "?" } + ") -> " + (f.ret?.let { typeText(it) } ?: "()")
         }
     }

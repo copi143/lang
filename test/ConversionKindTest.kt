@@ -1,10 +1,14 @@
 package lumos
 
+import lumos.ast.ConversionClassify
+import lumos.ast.ConversionKind
+import lumos.ast.NumArith
+import lumos.ast.SemaType
+import lumos.ast.core.CoreBindStmt
+import lumos.ast.core.CoreCastExpr
+import lumos.ast.core.CoreExpr
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import lumos.ast.SemaType
-import lumos.ast.core.ConversionKind
-import lumos.ast.ConversionClassify
 
 /**
  * 转换语义分类(六类体系，见 docs/conversions.md)的数值域矩阵:
@@ -15,9 +19,9 @@ class ConversionKindTest : LumosTest() {
 
     private fun bits(w: Int, u: Boolean = false, f: Boolean = false): SemaType.Bits {
         val arith = when {
-            f -> lumos.ast.NumArith.Float
-            u -> lumos.ast.NumArith.Unsigned
-            else -> lumos.ast.NumArith.Signed
+            f -> NumArith.Float
+            u -> NumArith.Unsigned
+            else -> NumArith.Signed
         }
         return SemaType.Bits(w, bitwise = !f, shift = !f, arith = arith)
     }
@@ -52,7 +56,10 @@ class ConversionKindTest : LumosTest() {
         // 浮→整与浮收缩:规范化;浮扩展:值保持
         assertEquals(ConversionKind.Canonicalizing, ConversionClassify.classify(bits(64, f = true), bits(32)))
         assertEquals(ConversionKind.Canonicalizing, ConversionClassify.classify(bits(64, f = true), bits(32, f = true)))
-        assertEquals(ConversionKind.ValuePreserving, ConversionClassify.classify(bits(32, f = true), bits(64, f = true)))
+        assertEquals(
+            ConversionKind.ValuePreserving,
+            ConversionClassify.classify(bits(32, f = true), bits(64, f = true))
+        )
     }
 
     @Test
@@ -146,12 +153,12 @@ class ConversionKindTest : LumosTest() {
             """.trimIndent(),
         )
         val kinds = mutableListOf<ConversionKind>()
-        fun walk(e: lumos.ast.core.CoreExpr) {
-            if (e is lumos.ast.core.CoreCastExpr) kinds += e.kind
+        fun walk(e: CoreExpr) {
+            if (e is CoreCastExpr) kinds += e.kind
             // 只需顶层链(b/c/d 均为初值表达式)
         }
         core.functions.single().body.stmts.forEach { st ->
-            if (st is lumos.ast.core.CoreBindStmt) walk(st.value)
+            if (st is CoreBindStmt) walk(st.value)
         }
         // Anf 保求值序:b/c/d 的转换在前,print 的 as 在后——断言前三。
         assertEquals(
