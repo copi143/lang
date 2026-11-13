@@ -305,6 +305,10 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
         error("CoreToLow: 未知绑定 ${expr.name}")
     }
     val type = ctx.lowTypeOf(expr.type)
+    // pin 块内，pinned 变量类型为 Addr[T] 或 [T]，直接返回槽地址（指针值），不加载
+    if (expr.type is SemaType.Addr || expr.type is SemaType.Ptr) {
+        return LV(slot, false)
+    }
     val result = builder.temp(type)
     builder.emit(LowLoad(result, slot, type))
     if (expr.move) {

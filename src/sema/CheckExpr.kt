@@ -378,10 +378,15 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
             SemaType.Error
         }
 
-        else -> if (s == null && expr.name in genericFuns) {
-            diagnostics.error(Category.Unimplemented, expr.span, "泛型函数不能作为函数值(仅支持直接调用)")
-            SemaType.Error
-        } else s?.type ?: SemaType.Error
+        else -> {
+            val baseType = s?.type ?: SemaType.Error
+            // pin 作用域内，pinned 变量直接视为 [T]（指针），可作为稳定地址传给 FFI
+            if (pinned.contains(expr.name) && s is LocalSymbol && s.type !is SemaType.Addr && s.type !is SemaType.Ptr) {
+                SemaType.Ptr(s.type)
+            } else {
+                baseType
+            }
+        }
     }
 }
 

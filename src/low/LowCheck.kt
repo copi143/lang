@@ -141,13 +141,13 @@ class LowCheck(private val module: LowModule) {
         LowUnitValue -> null
     }
 
-    /** `LowType.Ptr(null)` 是指针通配（与具体 pointee 兼容）。 */
+    /** `LowType.Ptr(null)` 是不透明指针（opaque pointer），与任意类型兼容。 */
     private fun compatible(expected: LowType?, actual: LowType?): Boolean = when {
         expected == null || actual == null -> true
         expected == actual -> true
-        expected is LowType.Ptr && actual is LowType.Ptr &&
-                (expected.pointee == null || actual.pointee == null) -> true
-
+        // 任意一边是 opaque 指针（pointee 为 null），与任何类型兼容
+        (expected is LowType.Ptr && expected.pointee == null) ||
+        (actual is LowType.Ptr && actual.pointee == null) -> true
         else -> false
     }
 

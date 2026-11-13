@@ -554,12 +554,12 @@ class LlvmSemanticsTest {
 
     @Test
     fun pinBasicRead() {
-        // pin 块内读取 pinned 变量
+        // pin 块内读取 pinned 变量的地址，再解引用
         val src = """
             act main -> i32 {
                 var x: i32 = 42
                 with pin x {
-                    val y: i32 = x
+                    val y: i32 = x[]
                     print(y)
                     return 0
                 }
