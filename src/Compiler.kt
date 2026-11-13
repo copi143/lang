@@ -100,12 +100,103 @@ class Compiler {
         return LowToLlvm(low).emit()
     }
 
+
+    /** 从 LLVM IR 中提取 .lm 运行时的内容，剥离模块头部、declare 声明与 @global 全局变量，
+     * 只保留 define 函数定义，避免与主模块的 declareLibcFunctions() 重复定义。 */
+    private fun extractLlvmDefinitions(ir: String): String {
+        val lines = ir.lines()
+        val result = mutableListOf<String>()
+        var inDefine = false
+        var braceDepth = 0
+        for (line in lines) {
+            val trimmed = line.trimStart()
+            if (!inDefine) {
+                // 跳过模块头部、declare 声明、@global 全局变量、空行、注释
+                if (trimmed.startsWith(";") || trimmed.isBlank() ||
+                    trimmed.startsWith("target ") || trimmed.startsWith("source_filename") ||
+                    trimmed.startsWith("declare") || trimmed.startsWith("@")) {
+                    continue
+                }
+                if (trimmed.startsWith("define")) {
+                    inDefine = true
+                    braceDepth = 0
+                } else {
+                    continue
+                }
+            }
+            result.add(line)
+            for (c in line) {
+                if (c == '{') braceDepth++
+                if (c == '}') braceDepth--
+            }
+            if (inDefine && braceDepth <= 0) {
+                inDefine = false
+                result.add("")
+            }
+        }
+        return result.joinToString("\n")
+    }
+
+    /** 带内置 .lm 运行时的发射：头部在最前面，随后是 .lm 定义和用户正文。 */
+    fun emitLlvmWithBuiltins(source: String, fileName: String = "<src>"): String {
+        val userIr = emitLlvmViaLow(source, fileName)
+        val builtinIr = builtinLmResources.map(::compileLmResource).joinToString("\n")
+        if (builtinIr.isBlank()) return userIr
+
+        // 从用户 IR 中移除已由 .lm 定义的函数的 declare 声明，避免与 .lm define 重复
+        val userIrWithoutDecl = builtinFfiFnNames.fold(userIr) { acc, fnName ->
+            acc.replace(Regex("""declare [^\n]*@$fnName\([^\n]*\n"""), "")
+        }
+
+        // 提取用户 IR 的模块头部（到 target triple 为止），其余作为正文
+        val userLines = userIrWithoutDecl.lines()
+        var headerEnd = 0
+        while (headerEnd < userLines.size) {
+            if (userLines[headerEnd].startsWith("target triple =")) {
+                headerEnd++
+                break
+            }
+            headerEnd++
+        }
+        while (headerEnd < userLines.size && userLines[headerEnd].isBlank()) headerEnd++
+        val userHeader = userLines.subList(0, headerEnd).joinToString("\n")
+        val userBody = userLines.subList(headerEnd, userLines.size).joinToString("\n")
+
+        // 头部在最前，然后 .lm 定义，再用户正文
+        return "$userHeader\n$builtinIr\n$userBody"
+    }
+
+    /** 内置运行时 .lm 资源列表，按依赖顺序排列。 */
+    internal val builtinLmResources: List<String> = listOf("rt_fabs.lm")
+
+    /** 由内置 .lm 资源定义的 ffi 函数名集合，用于避免在主模块中重复 declare。 */
+    internal val builtinFfiFnNames: MutableSet<String> = mutableSetOf()
+
+    /** 编译内嵌 .lm 运行时资源为 LLVM IR 文本，并记录其中定义的函数名。 */
+    internal fun compileLmResource(name: String): String {
+        val src = Compiler::class.java.getResource("/runtime/$name")!!.readText()
+        val low = CoreToLow().lower(lowerToCore(src, name))
+        LowCheck(low).check()
+        val ir = LowToLlvm(low, skipSimpleRuntime = true).emit()
+        // 记录 .lm 中定义的函数名（从 define 行提取）
+        for (line in ir.lines()) {
+            val trimmed = line.trimStart()
+            if (trimmed.startsWith("define ")) {
+                // define <ret> @<name>(...)
+                val nameMatch = trimmed.substringAfter("@").substringBefore("(").trim()
+                if (nameMatch.isNotEmpty()) builtinFfiFnNames += nameMatch
+            }
+        }
+        // 剥离模块头部、declare 声明与 @global 全局变量，只保留 define 函数定义
+        return extractLlvmDefinitions(ir)
+    }
+
     fun compileToBinary(
         sourceFile: Path,
         output: Path,
         keep: Path? = null,
     ) {
-        val ir = emitLlvm(sourceFile.readText(), sourceFile.toString())
+        val ir = emitLlvmWithBuiltins(sourceFile.readText(), sourceFile.toString())
         keep?.writeText(ir)
         val tmpDir = Files.createTempDirectory("lumos-llvm")
         try {

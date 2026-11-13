@@ -393,8 +393,8 @@ class CoreToLow {
 
         fun run(sig: Sig): LowFunction {
             this.sig = sig
-            if (coreFun!!.isFfi) {
-                // ffi 外部函数:仅生成签名声明,无函数体,由后端生成 LLVM 外部声明。
+            // ffi 外部函数:无体时仅生成签名声明;有体时正常编译函数体(用于 .lm 内嵌实现)。
+            if (coreFun!!.isFfi && coreFun.body.stmts.isEmpty()) {
                 return LowFunction(
                     name = coreFun.name,
                     params = sig.params,
@@ -422,6 +422,7 @@ class CoreToLow {
                 frameId = coreFun.frameId,
                 blocks = builder.build(),
                 isClosureBody = false,
+                isFfi = coreFun.isFfi,
             )
         }
 

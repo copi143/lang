@@ -24,7 +24,7 @@ abstract class LumosTest {
         val dir = Files.createTempDirectory("lumos")
         val bin = dir.resolve("out")
         val irFile = dir.resolve("out.ll")
-        irFile.toFile().writeText(Compiler().emitLlvm(src, fileName))
+        irFile.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, fileName))
         val rtFile = dir.resolve("rt.c")
         rtFile.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
         val clang = ProcessBuilder(

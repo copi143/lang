@@ -1,0 +1,4 @@
+/* rt_fabs: 浮点绝对值，纯 Lumos 实现，不涉及指针。 */
+ffi fun rt_fabs(x: f64) -> f64 {
+    return if x < 0.0'f64 { 0.0'f64 - x } else { x }
+}

@@ -15,7 +15,11 @@ import org.lwjgl.llvm.LLVMCore
  * - env 布局：每捕获槽 8 字节，`LowEnvLoad` / `LowEnvStore` 按字节偏移寻址；
  * - `LowGep` 的单索引即字段索引（作用于 `LowType.Result` 等聚合的地址）。
  */
-class LowToLlvm(private val module: LowModule) {
+class LowToLlvm(
+    private val module: LowModule,
+    private val skipSimpleRuntime: Boolean = false,
+    private val builtinFfiFnNames: Set<String> = emptySet(),
+) {
     private val m = LlvmModule("lang_low")
 
     /** 用户级函数：Low 名 -> (LLVM 函数, LLVM 类型)。 */
@@ -31,7 +35,8 @@ class LowToLlvm(private val module: LowModule) {
         declareLibcFunctions()
         declareUserFunctions()
         // 简易运行时：打印、浮点绝对值、C 字符串比较等，直接生成 IR 定义，不再依赖 rt.c。
-        generateSimpleRuntime()
+        // .lm 内嵌运行时编译时跳过，避免与 .lm 中已实现的函数重复定义。
+        if (!skipSimpleRuntime) generateSimpleRuntime()
         // 宽整数打印函数先于函数体生成并登记，调用点经 rtFns 复用(避免同名重复声明)。
         generateBitsPrinters()
         for (fn in module.functions) emitFunction(fn)
@@ -267,7 +272,7 @@ class LowToLlvm(private val module: LowModule) {
     /** 获取 libc 函数 (函数指针, 类型)。 */
     private fun libcFunction(name: String): Pair<Long, Long> = libcFns.getValue(name)
 
-    /** 生成简易运行时函数的 IR 定义：打印系列、fabs、C 字符串比较、put_ascii。 */
+    /** 生成简易运行时函数的 IR 定义：打印系列、C 字符串比较、put_ascii。 */
     private fun generateSimpleRuntime() {
         // 1) rt_print_i32: void (i32)
         generatePrintInt("rt_print_i32", m.i32, "%d\n")
@@ -293,8 +298,7 @@ class LowToLlvm(private val module: LowModule) {
         // 8) rt_put_ascii: void (i32) - putchar
         generatePutAscii("rt_put_ascii")
 
-        // 9) rt_fabs: double (double)
-        generateFabs("rt_fabs")
+        // 9) rt_fabs: double (double) - 已迁移到 resources/runtime/rt_fabs.lm
 
         // 10) rt_cstr_eq: i32 (i8*, i8*) - strcmp == 0
         generateCStrEq("rt_cstr_eq")

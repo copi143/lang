@@ -283,8 +283,8 @@ internal fun Check.checkDecls(program: Program) {
                         }
                     }
                 }
-                is FunDecl -> if (decl.isFfi) {
-                    // ffi 外部函数:无函数体需检查
+                is FunDecl -> if (decl.isFfi && decl.body.stmts.isEmpty()) {
+                    // ffi 外部声明:无函数体需检查
                 } else if (decl.genericParams.isEmpty()) checkFun(decl) else checkGenericFun(decl)
                 is DefConstDecl -> {
                     // lenient 装载下初值可能缺失/残缺:降级为诊断而非硬抛,
