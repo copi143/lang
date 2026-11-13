@@ -67,7 +67,7 @@ class CoreCheck(private val program: CoreProgram) {
                 is CoreCastExpr -> {
                     // 转换分类与类型对必须一致(Desugar 判定漂移即内部错误);
                     // 可失败转换的类型是 Or,按剥壳后的 ok 校验。
-                    // 指针转换([T] <-> Addr<T> <-> i64/u64)只允许 bitcast,由 CheckExpr 严格校验,
+                    // 指针转换([T] <-> Addr[T] <-> i64/u64)只允许 bitcast,由 CheckExpr 严格校验,
                     // 这里只确保 kind 为 bitcast。
                     val target = if (expr.fallible) (expr.type as? SemaType.Or)?.ok else expr.type
                     val fromPtr = expr.inner.type is SemaType.Ptr || expr.inner.type is SemaType.Addr

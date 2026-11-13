@@ -102,7 +102,7 @@ type: typePrimary (OR typePrimary)?;
 
 typePrimary
     : PP qualifiedName
-    | ADDR LT type GT
+    | ADDR LBRACK type RBRACK
     | LBRACK RBRACK type
     | LBRACK arraySize RBRACK type
     | LBRACK type RBRACK

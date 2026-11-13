@@ -725,7 +725,7 @@ internal fun Check.literalKey(value: Expr): Any? = when (value) {
     else -> null
 }
 
-/** 检查类型是否可用于 FFI 参数/返回值：支持整数(i1~i64/u1~u64)、浮点(f32/f64)、bool、Unit(作为返回值)、指针([T] 安全 / Addr<T> 原始)。ffi 返回不能是 [T]，只能是 Addr<T> 或标量。 */
+/** 检查类型是否可用于 FFI 参数/返回值：支持整数(i1~i64/u1~u64)、浮点(f32/f64)、bool、Unit(作为返回值)、指针([T] 安全 / Addr[T] 原始)。ffi 返回不能是 [T]，只能是 Addr[T] 或标量。 */
 internal fun Check.ffiTypeOk(ty: SemaType, span: Span, isReturn: Boolean = false): Boolean = when (ty) {
     SemaType.Unit, SemaType.Error -> true
     is SemaType.Bits -> if (ty.width <= 64) true else {
@@ -735,7 +735,7 @@ internal fun Check.ffiTypeOk(ty: SemaType, span: Span, isReturn: Boolean = false
     SemaType.Bool -> true
     is SemaType.Addr -> true
     is SemaType.Ptr -> if (isReturn) {
-        diagnostics.error(Category.Unimplemented, span, "ffi 返回不能是 [T]，请改用 Addr<T>")
+        diagnostics.error(Category.Unimplemented, span, "ffi 返回不能是 [T]，请改用 Addr[T]")
         false
     } else true
     else -> {

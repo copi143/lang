@@ -481,7 +481,7 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
             to
         }
 
-        // 指针转换：[T] <-> Addr<T> <-> i64/u64，由 castOpMatches 做严格规则检查
+        // 指针转换：[T] <-> Addr[T] <-> i64/u64，由 castOpMatches 做严格规则检查
         (from is SemaType.Ptr || from is SemaType.Addr || to is SemaType.Ptr || to is SemaType.Addr) -> {
             castOpMatches(expr, from, to)
             to
@@ -1235,10 +1235,10 @@ internal fun Check.castFallible(expr: CastExpr, from: SemaType, to: SemaType): S
 /** as/to/bitcast 与转换语义分类的一致性:分类见 [ConversionClassify] 与 docs/conversions.md。 */
 internal fun Check.castOpMatches(expr: CastExpr, from: SemaType, to: SemaType) {
     // 指针转换严格规则：
-    // - [T] <-> Addr<U>：允许，必须用 bitcast
-    // - Addr<T> <-> i64/u64：允许，必须用 bitcast
+    // - [T] <-> Addr[U]：允许，必须用 bitcast
+    // - Addr[T] <-> i64/u64：允许，必须用 bitcast
     // - [T] <-> i64/u64：禁止
-    // - 嵌套指针（如 Addr<[T]>）：禁止
+    // - 嵌套指针（如 Addr[[T]]）：禁止
     if (from is SemaType.Ptr || from is SemaType.Addr || to is SemaType.Ptr || to is SemaType.Addr) {
         val nested = when {
             from is SemaType.Ptr && from.elem is SemaType.Ptr -> true

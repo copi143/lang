@@ -389,7 +389,7 @@ class LlvmSemanticsTest {
 
     @Test
     fun ffiReturnPtrRejected() {
-        // ffi 返回不能是 [T]，只能是 Addr<T>
+        // ffi 返回不能是 [T]，只能是 Addr[T]
         val err = assertFailsWith<CompileError> {
             Compiler().emitLlvm(
                 """
@@ -405,9 +405,9 @@ class LlvmSemanticsTest {
 
     @Test
     fun ffiReturnAddrOk() {
-        // ffi 返回 Addr<T> 应该成功
+        // ffi 返回 Addr[T] 应该成功
         val src = """
-            ffi fun getAddr() -> Addr<i32>
+            ffi fun getAddr() -> Addr[i32]
             act main -> i32 { return 0 }
         """.trimIndent()
         val ir = LlvmTestSupport.emit(src)
@@ -416,10 +416,10 @@ class LlvmSemanticsTest {
 
     @Test
     fun ptrAddrBitcast() {
-        // [T] <-> Addr<T> bitcast 允许
+        // [T] <-> Addr[T] bitcast 允许
         val src = """
             act main -> i32 {
-                val a: Addr<i32> = 0'i64 bitcast Addr<i32>
+                val a: Addr[i32] = 0'i64 bitcast Addr[i32]
                 val p: [i32] = a bitcast [i32]
                 return 0
             }
@@ -431,10 +431,10 @@ class LlvmSemanticsTest {
 
     @Test
     fun addrI64Bitcast() {
-        // Addr<T> <-> i64 bitcast 允许
+        // Addr[T] <-> i64 bitcast 允许
         val src = """
             act main -> i32 {
-                val a: Addr<i32> = 0'i64 bitcast Addr<i32>
+                val a: Addr[i32] = 0'i64 bitcast Addr[i32]
                 val v: i64 = a bitcast i64
                 return v to i32
             }
@@ -469,7 +469,7 @@ class LlvmSemanticsTest {
             Compiler().emitLlvm(
                 """
                 act main -> i32 {
-                    val a: Addr<[i32]> = 0'i64 bitcast Addr<[i32]>
+                    val a: Addr[[i32]] = 0'i64 bitcast Addr[[i32]]
                     return 0
                 }
                 """.trimIndent(),

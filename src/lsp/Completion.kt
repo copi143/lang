@@ -425,7 +425,7 @@ object Completion {
         is SliceType -> "[]" + (typeText(t.inner) ?: "?")
         is ArrayType -> "[" + t.size + "]" + (typeText(t.inner) ?: "?")
         is PtrType -> "[" + (typeText(t.inner) ?: "?") + "]"
-        is AddrType -> "Addr<" + (typeText(t.inner) ?: "?") + ">"
+        is AddrType -> "Addr[" + (typeText(t.inner) ?: "?") + "]"
         is OrType -> (typeText(t.ok) ?: "?") + " or " + (typeText(t.err) ?: "?")
         is FunType, is ActType -> {
             val f = t as FunType
