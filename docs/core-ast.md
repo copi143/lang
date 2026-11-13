@@ -4,7 +4,7 @@
 
 在 surface AST 和后端之间增加一层独立的核心 AST，避免后端直接理解全部源语言语法，同时保持现有用户诊断不变。
 
-当前采用分阶段方案：先把函数体从 surface AST 中分离出来，去掉纯表达式包装，并让 LLVM 后端只消费由 Core 下降得到的 Low AST；`for`、`if` 表达式、`match`、`or` / `fail` 已经逐步下降，lambda 仍是 Core 中保留的高层节点，后续再下降。
+当前采用分阶段方案：先把函数体从 surface AST 中分离出来，去掉纯表达式包装，并让 LLVM 后端只消费由 Core 下降得到的 Low AST；`for`、`if` 表达式、`match`、`or` / `fail` 已经完成下降，lambda 仍是 Core 中保留的高层节点，下降阶段见 §未实施下降路径。
 
 ## 流程
 
@@ -33,9 +33,9 @@ Source
 
 ## 当前去糖边界
 
-`src/core/CoreEval.kt` 实现 def 的编译期求值：位置在 Desugar 之后、结构下降（LowerIf/LowerMatch 等）之前——糖已脱而 If/Match 等结构还在原位，是解释的最佳形态。解释器的值域是**任意宽度整数（BigInteger 承载）**、浮点、bool、char 加 string 与数组（只读值语义，无所有权）：def 的纯度（val 参数、只调 def 与内建纯函数、无 act 副作）由 Check 保证，所有权机制完全不参与。语句支持绑定/赋值/表达式/return/if（语句与表达式位）/while 与 for-in（含 break/continue 与 step，循环上限 10 万轮；for-in 覆盖 range 计数、数组元素序、string 标量序三种形态）；match 支持 int/bool/char 字面量、范围、or 与通配；表达式支持算术/位/移位/比较/逻辑/cast（按类型宽度回绕，与运行时一致）、字符串拼接/比较、数组构造/下标/len，以及一张**内建纯函数表**（len/abs/min/max、concat/slice、substr/find/contains/starts_with/ends_with/upper/lower/trim、chr/codepoint/is_ascii、str），逐个与 rt 语义对齐（字符串内建按字节级、find 返回码点序；越界/代理区/非法 UTF-8 等障碍在 def 域点名而非 trap）。lambda/fail/变体模式等报「暂不支持」。def 定义即求值（eager）：未被引用的 def 常量错误（如编译期除零）同样暴露。求值失败（除零、递归超 64 层、非常量名字、值域障碍）按 `行:列: 未实现: def 编译期求值失败: ...` 报告并中止——不做部分折叠。双模式：实参全为编译期常量的调用折叠为字面量；含运行时值的调用点保留，按引用闭包（含 def 调 def 链）保留的 def 照常发射，只被编译期消费的 def 从 functions 删除。
+`src/core/CoreEval.kt` 实现 def 的编译期求值：位置在 Desugar 之后、结构下降（LowerIf/LowerMatch 等）之前——糖已脱而 If/Match 等结构还在原位，是解释的最佳形态。解释器的值域是**任意宽度整数（BigInteger 承载）**、浮点、bool、char 加 string 与数组（只读值语义，无所有权）：def 的纯度（val 参数、只调 def 与内建纯函数、无 act 副作）由 Check 保证，所有权机制完全不参与。语句支持绑定/赋值/表达式/return/if（语句与表达式位）/while 与 for-in（含 break/continue 与 step，循环上限 10 万轮；for-in 覆盖 range 计数、数组元素序、string 标量序三种形态）；match 支持 int/bool/char 字面量、范围、or 与通配；表达式支持算术/位/移位/比较/逻辑/cast（按类型宽度回绕，与运行时一致）、字符串拼接/比较、数组构造/下标/len，以及一张**内建纯函数表**（len/abs/min/max、concat/slice、substr/find/contains/starts_with/ends_with/upper/lower/trim、chr/codepoint/is_ascii、str），逐个与 rt 语义对齐（字符串内建按字节级、find 返回码点序；越界/代理区/非法 UTF-8 等障碍在 def 域点名而非 trap）。lambda/fail/变体模式等不在 def 求值域，诊断消息为「暂不支持」。def 定义即求值（eager）：未被引用的 def 常量错误（如编译期除零）同样暴露。求值失败（除零、递归超 64 层、非常量名字、值域障碍）按 `行:列: 未实现: def 编译期求值失败: ...` 报告并中止——不做部分折叠。双模式：实参全为编译期常量的调用折叠为字面量；含运行时值的调用点保留，按引用闭包（含 def 调 def 链）保留的 def 照常发射，只被编译期消费的 def 从 functions 删除。
 
-`src/core/Monomorphize.kt` 在 LowerCatch 之后、Core 分析之前展开泛型：按调用点收集实例化键，深拷贝模板函数体并替换类型参数（对象域共享同一 `Obj` 特化体，标量域逐类型生成），解析契约身份分派，生成修饰名；模板本身从最终 program 删除。实例体随后和普通函数一样接受 LastUse / FailOrder / Uniq / CoreCheck 检查。
+`src/core/Monomorphize.kt` 在 LowerCatch 之后、Core 分析之前展开泛型：按调用点收集实例化键，深拷贝模板函数体并替换类型参数（对象域共享同一 `Obj` 特化体，标量域逐类型生成），解析契约身份分派，生成修饰名；模板本身从最终 program 删除。实例体同样接受 LastUse / FailOrder / Uniq / CoreCheck 检查。
 
 `src/core/Desugar.kt` 当前做以下转换：
 
@@ -83,7 +83,7 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 
 `src/core/CoreLastUse.kt` 执行末次使用分析，把 move 位点写到 `CoreNameExpr.move`。`src/core/CoreFailOrder.kt` 执行失败回滚分析，填充 `CoreFunction.failPlanViolation`。`src/core/CoreUniq.kt` 最后执行唯一性数据流分析，填充 `CoreFunction.normal` / `unique` 的 `skip` 和 `uniqueCalls`。
 
-`CoreBlockExpr` 仍然保留，因为它承载条件求值（`&&` / `||` 右侧、`while` 条件等）；lambda 仍是高层 Core 节点。后续 lambda 下降和 CFG 阶段会继续处理它们，并最终移除 `CoreBlockExpr`。
+`CoreBlockExpr` 由条件求值承载（`&&` / `||` 右侧、`while` 条件等）；lambda 是高层 Core 节点。lambda 下降与 CFG 阶段处理这两个节点，`CoreBlockExpr` 在该阶段结束时移除。
 
 ## CoreCheck
 
@@ -101,7 +101,7 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 
 名字、类型、错误处理和别名错误仍由 surface `Check` 报出；CoreCheck 失败表示编译器内部去糖或映射有 bug。
 
-## 后续下降路径
+## 未实施下降路径
 
 1. 把 lambda 下降成闭包转换、环境布局和非局部出口传播；捕获信息和目标帧已经在 Core 中显式化（当前闭包转换发生在 CoreToLow）。
 2. 引入 CFG，并移除条件上下文中的 `CoreBlockExpr`。

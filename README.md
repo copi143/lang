@@ -5,9 +5,9 @@ lambda 与非局部退出、显式所有权(`val` / `var` / `mut` inout 参数)�
 泛型与契约、`use` 文件模块(别名/`pub`/通配/目录导入)。
 编译到 LLVM IR,自带小型 C 运行时(引用计数)。
 
-> **开发阶段声明**:lumos 尚在开发阶段。语言语义、语法、诊断、ABI、运行时与工具链的
-> 所有约定均不稳定,随时可能更改,且**不保留兼容性**;一切以仓库当前实现、测试与
-> `LumosParser.g4`/`LumosLexer.g4` 为准,不做迁移承诺。
+> **事实源声明**:仓库当前实现、测试与 `LumosParser.g4`/`LumosLexer.g4` 是语言语义、
+> 语法、诊断、ABI、运行时与工具链的唯一事实源。版本之间保持最新实现的一致性,
+> 兼容性以当前实现为准。
 
 ```
 act main -> i32 {
@@ -51,7 +51,7 @@ build/install/lumos/bin/lumos examples/caesar.lm -o caesar
 | `lumos.core` | Core 上的 pass:去糖 / 规范化 / 求值 / 单态化 / 分析 | `Desugar.kt`, `CoreEval.kt`, `Monomorphize.kt`, `Anf.kt`, `CoreLastUse.kt`, `CoreWalk.kt`(遍历基类) |
 | `lumos.low` | Core→Low 下降与 Low→LLVM 翻译 | `CoreToLow.kt`(入口与骨架), `LowerExpr.kt` 等(按职责的扩展文件) |
 | `lumos.emit` | LLVM C API 封装(LowToLlvm 共用) | `LlvmSupport.kt` |
-| `resources/runtime` | C 运行时(引用计数 / 字符串 / 数组;简单包装已逐步下沉为生成的 LLVM IR) | `rt.c` |
+| `resources/runtime` | C 运行时(引用计数 / 字符串 / 数组;包装层按需下沉为生成的 LLVM IR) | `rt.c` |
 
 一段源码的旅程:`parse → Load(use 闭包) → Check → Layout → Desugar → CoreEval →
 LowerFor → Anf → LowerIf → FlattenBranches → LowerMatch → LowerCatch → Monomorphize →
@@ -71,6 +71,6 @@ LowerFor → Anf → LowerIf → FlattenBranches → LowerMatch → LowerCatch �
 - [docs/enum-table.md](docs/enum-table.md) — 数据表 enum
 - [docs/char-ops.md](docs/char-ops.md) — 字符与字符串操作
 - [docs/name-system.md](docs/name-system.md) — 名字体系(`%%`/`::`/文件根/预导入)
-- [docs/manifest.md](docs/manifest.md) — 项目清单规范(设计,未实施)
+- [docs/manifest.md](docs/manifest.md) — 项目清单规范(设计定稿,未实施)
 - [docs/core-revision.md](docs/core-revision.md) — 语法核心修订提案
 - [docs/lsp.md](docs/lsp.md) — LSP 服务(lumos-lsp,编辑器集成)

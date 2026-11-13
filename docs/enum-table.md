@@ -2,7 +2,7 @@
 
 enum 是静态关联数据表：每个 variant 关联一组**编译期已知**的列数据，第一列 `name` 是主键。它表达“状态码、错误码、配置项、维表”这类所有数据在编译期完全确定的场景；载荷在运行时产生、逐成员类型不同的和类型用 `variant` 关键字；`enum` 关键字专属表形态。两者正交，`Result` 与带载荷的选项类型永远属于 `variant`。
 
-语法、静态检查、行值、列访问与 `name` 类型均已实现；`by_code` 反查与 `def` 常量列值尚未实现。语法以 `LumosParser.g4`/`LumosLexer.g4` 为准。
+语法、静态检查、行值、列访问与 `name` 类型均已实现；`by_code` 反查与 `def` 常量列值属于范围之外的条目。语法以 `LumosParser.g4`/`LumosLexer.g4` 为准。
 
 ## 当前状态
 
@@ -11,10 +11,10 @@ enum 是静态关联数据表：每个 variant 关联一组**编译期已知**�
 - 声明语法：表头 `[name: enum, 列名: 类型 [标注], ...]` 与数据行；标注 `unique` / `repeatable` / `index` 以上下文关键字（NAME）承载，不占用全局关键字；行间逗号必需；尾逗号由布局规则裁决——单行书写禁止，多行书写必须(见下)。
 - 静态检查：表头第一列强制 `name: enum`；`name` 列名保留；列重名、行重名、类型重名；`index` 要求唯一；默认 unique 的列间查重（`repeatable` 豁免）；列数与表头一致；列值必须是匹配类型的编译期字面量。
 - 类型与值：表 enum 类型复用 `SemaType.Variant`；行注册为无载荷 `VariantSymbol`（tag 即行号），构造、传参、match 全链路复用 flat variant 通道（i32 表示），`LowerMatch` / `CoreLastUse` / `CoreUniq` / `Layout` 的变体收集已包含表行。
-- 列访问与 `name` 类型：`e.name` 返回 `name`（NUL 结尾的静态字节，零分配、无所有权，绑定/传参不产生 retain/release）；`e.列名` 按列类型读取（标量直接 load，bool 按位存 i32）；`string` 列存静态 C 串，访问时经 `rt_str_from_cstr` 构造新值；`str(name)` 显式转换分配一次；`name` 与 `name`/`string` 的 `==`/`!=` 逐字节比较；`print(name)` 直接输出。`name` 是标量类型，可作局部绑定、参数与返回值；struct 字段与 Result 载荷暂显式拒绝。
+- 列访问与 `name` 类型：`e.name` 返回 `name`（NUL 结尾的静态字节，零分配、无所有权，绑定/传参不产生 retain/release）；`e.列名` 按列类型读取（标量直接 load，bool 按位存 i32）；`string` 列存静态 C 串，访问时经 `rt_str_from_cstr` 构造新值；`str(name)` 显式转换分配一次；`name` 与 `name`/`string` 的 `==`/`!=` 逐字节比较；`print(name)` 直接输出。`name` 是标量类型，可作局部绑定、参数与返回值；struct 字段与 Result 载荷位置的 `name` 用法由诊断拒绝。
 - 静态布局：每个表生成只读全局常量行数组（`{ name, 列... }` 结构体），列访问为 GEP 常量偏移；示例 `examples/status.lm` 已纳入端到端与 ASan 验证。
 
-尚未实现：`index` 反查（`by_code`）、列值的 `def` 常量引用（暂只接受字面量）、`variant` 侧 `.name` 成员。
+范围之外：`index` 反查（`by_code`）、`def` 常量列值（列值限定为字面量）、`variant` 侧 `.name` 成员。路线见 §未选择方案。
 
 Low 层状态：表 enum 列访问已下降——列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽；name 列是静态字节全局（零分配），string 列在行块内经 `rt_str_from_cstr` 构造新值（owned）；`name` 与 `name`/`string` 的比较走 `rt_cstr_eq` / `rt_cstr_eq_str`。
 
@@ -48,10 +48,10 @@ act find(code: i32) -> Unit {
 ## 语法
 
 - 表头一行，声明所有列：`[name: enum, 列名: 类型 [标注], ...]`。第一列**强制**拼写为 `name: enum`，写其他名字报错；`name` 同时是保留列名，数据列不得使用。
-- 数据列默认 `unique`:列值在行间不得重复，编译期查重。`repeatable` 显式放弃唯一保证。
+- 数据列默认 `unique`:列值在行间不得重复，编译期查重。`repeatable` 显式声明无唯一保证。
 - `index` 标注声明反查能力（见下节),要求该列 unique;`unique` 不隐含 `index`,两者解耦。默认唯一的成本为零，只是编译期断言。
 - 数据行：`[variant 名, 列值, ...]`,行间逗号必需。**布局规则**(variant 成员、enum 表头、enum 行同规)：列表区域出现任何换行(包括只是开/收括号另起一行)即多行书写，**必须以尾逗号收束**；全部同一行则**禁止尾逗号**。文法保持换行不敏感，规则由解析后的布局检查(LayoutCheck)用 token 行号裁决。列对齐排版是纯视觉的，语法只认逗号。
-- 数据列类型第一版限 `i32`/`i64`/`u8`/`f64`/`bool`/`char`/`string`；列值必须是匹配类型的编译期字面量，`def` 常量尚未接受。
+- 数据列类型第一版限 `i32`/`i64`/`u8`/`f64`/`bool`/`char`/`string`；列值限定为匹配类型的编译期字面量。
 
 ## 成员访问与 name 类型
 
@@ -65,7 +65,7 @@ status.name == other.name // name 与 name 比较
 "code: " + str(status.name)  // 拼接要求先转 string
 ```
 
-设计上 `.name` 同样承诺给 `variant` 类型（调试与日志的一致需求，同样零成本),实现分批：表 enum 先行。`variant` 没有列概念，`.name` 是其唯一隐式成员。
+`.name` 的设计覆盖 `variant` 类型（调试与日志的一致需求，同样零成本）；实现状态：表 enum 已落地，`variant` 侧属于范围之外的条目（§未选择方案）。`variant` 没有列概念，`.name` 是其唯一隐式成员。
 
 其余数据列经 `e.列名` 读取：静态全局表加行索引寻址，不进入所有权系统，无可写形式。
 
@@ -77,7 +77,7 @@ status.name == other.name // name 与 name 比较
 HttpStatus.by_code(404)   // -> HttpStatus or NotFound
 ```
 
-命中返回对应 variant,未命中落入错误分支，复用 `T or E` 契约。第一版 index 列必须 unique;非唯一索引返回集合、组合索引不做（见“明确不做”）。
+命中返回对应 variant,未命中落入错误分支，复用 `T or E` 契约。第一版 index 列限定 unique;集合返回的非唯一索引与组合索引不在范围内（见 §范围边界）。
 
 ## 静态规则
 
@@ -87,7 +87,7 @@ HttpStatus.by_code(404)   // -> HttpStatus or NotFound
 - `index` 标注要求该列 unique,否则报错。
 - 表是封闭的：行只能在声明处给出，`use` 不追加行；enum 名查重沿用现有类型命名空间。
 - `match` 按 variant 匹配，列值不参与模式。
-- 列值必须是匹配类型的字面量；`def` 常量与运行时值暂不接受。
+- 列值限定为匹配类型的字面量;运行时值与 `def` 常量引用不在第一版范围。
 - 表 enum 的 variant 不带载荷；`variant` 声明的成员不携带列。两种声明形式不混用。
 
 ## 运行时行为
@@ -106,21 +106,21 @@ HttpStatus.by_code(404)   // -> HttpStatus or NotFound
 
 相比 boxed enum(运行时对象、经运行时函数读 tag/载荷),表 enum 全程无堆分配、无引用计数，ASan 天然干净。
 
-## 明确不做（第一版)
+## 范围边界（第一版）
 
-- 组合唯一、非唯一 index 及其集合返回。
-- 列值参与 match 模式。
-- 动态行、跨模块追加行、运行时查询语言。
-- 列类型的任意表达式求值（仅字面量；`def` 常量亦未实现）。
-- `variant` 与表列的混合声明。
+- 唯一性覆盖单列；组合唯一、集合返回的非唯一 index 不属于第一版。
+- match 模式覆盖行标识；列值不参与模式。
+- 表在编译期固定；动态行、跨模块追加行与运行时查询语言不在其内。
+- 列值形态是字面量；任意表达式求值与 `def` 常量引用不在其内。
+- `variant` 声明与表列声明相互独立；同一构造内不混合两种声明。
 
-## 待决问题
+## 未选择方案
 
-- 行数访问的写法：`len(HttpStatus)`、`HttpStatus.count` 或不提供。
-- 反查函数命名：`by_code` / `from_code` / 其他。
-- `name` 类型是否推广到其他静态名（函数名、字段名、模块名）。
-- 表 enum 与规划中 SDL 的统一：本表是否作为 SDL 的第一个内建特例。
-- 列类型是否允许嵌套表 enum(行号引用),以及 `name` 列之外的保留列名是否会出现。
+- 行数访问的写法。路线 A，`len(HttpStatus)`；路线 B，`HttpStatus.count`；路线 C，不提供行数访问。
+- 反查函数命名。路线 A，`by_code`；路线 B，`from_code`。
+- `name` 类型的推广范围。路线 A，推广到函数名、字段名与模块名；路线 B，限定为表 enum 的 `name` 列。
+- 表 enum 与规划中 SDL 的统一。路线 A，本表作为 SDL 的第一个内建特例；路线 B，表 enum 与 SDL 独立演进。
+- 列类型的嵌套能力。路线 A，允许嵌套表 enum 的行号引用；路线 B，列类型限定为标量列与 `string`。
 
 ## 验证计划
 

@@ -82,11 +82,11 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 - match 载荷等借用绑定不接管引用；闭包是 rt 堆对象（`rt_clone` 对闭包即 retain 共享）；
 - `Builder.finish`：Unit 返回的隐式 return 合法，非 Unit 的未终结块断言失败。
 
-## 已知边界
+## 当前边界
 
 - `CoreUniq` 的 uniqueCalls 调用特化未下降（skip 收敛后不再需要它维持正确性，属优化项）；
 - 非局部传播路径丢弃中间帧 var 写回（含 mut）；
-- 向量族节点已定义、暂无下降方；`InlineLambda` pass（强制内联与块复制重写）未实现。
+- 向量族节点已定义、下降方待接入；`InlineLambda` pass（强制内联与块复制重写）处于未实施状态。
 
 ## 目标
 
@@ -128,7 +128,7 @@ Low-level AST 负责：
 ## 节点清单
 
 节点定义在 `src/ast/low/` 的四个文件（`LowType.kt` / `LowValue.kt` / `LowAst.kt` / `LowTerminator.kt`；
-另有 `LowFuncRef` / `LowGlobalRef` / `LowConstString` 等；向量族已定义、暂无下降方）。
+另有 `LowFuncRef` / `LowGlobalRef` / `LowConstString` 等；向量族已定义、下降方待接入）。
 
 ### 类型
 
@@ -142,7 +142,7 @@ val LowI8 = LowInt(8)
 val LowI32 = LowInt(32)
 val LowI64 = LowInt(64)
 
-/** 浮点也保留宽度，方便以后 f16 / f32 / f64。 */
+/** 浮点也保留宽度，为 f16 / f32 / f64 的扩展保留空间。 */
 data class LowFloat(val width: Int) : LowType
 val LowF32 = LowFloat(32)
 val LowF64 = LowFloat(64)
@@ -332,7 +332,7 @@ data class LowVectorBin(
     val type: LowVector,
 ) : LowInst
 
-/** 逐元素比较，结果通常是 i1 向量掩码。 */
+/** 逐元素比较，结果类型是 i1 向量掩码。 */
 data class LowVectorCmp(
     val result: LowTemp,
     val pred: LowCmpPred,
@@ -441,15 +441,15 @@ data object LowUnreachable : LowTerminator
 - `iN*M` -> `LowVector(LowInt(N), M)`。
 - `f32*4` -> `LowVector(LowF32, 4)`。
 - 掩码 -> `LowVector(LowI1, M)`。
-- 指针向量先预留 `LowVector(LowPtr(...), M)`，对象向量的所有权规则以后单独定。
-- `scalable` 预留 LLVM 的 `<vscale x M x T>`，第一版固定 `lanes`。
+- 指针向量使用 `LowVector(LowPtr(...), M)`；对象向量的所有权规则见 §未选择方案。
+- `scalable` 预留给 LLVM 的 `<vscale x M x T>`，第一版固定 `lanes`。
 
-分工建议：
+分工：
 
 - Standard / Core 负责向量语义、逐元素规则、splat、掩码、归约和 shuffle 的表达。
-- Core -> Low 保留向量操作，不提前手工标量化。
+- Core -> Low 保留向量操作，不在下降阶段手工标量化。
 - LLVM 负责本机 SIMD 选择；对不支持或不友好的宽度 / lane 数，先让 LLVM legalize。
-- 如果以后需要控制本机宽度，再加一个 late `LegalizeVectors` pass，不要把它塞进类型系统。
+- 本机宽度控制由 late `LegalizeVectors` pass 承担；类型系统保持目标无关。
 
 ## 闭包转换方案
 
@@ -518,9 +518,9 @@ CoreExitStmt(target: CoreFrameRef, effect: ExitEffect, value)
 - 分配新的块标签；
 - 把 `leave` 的目标改成调用点的 continuation 块；
 - 把指向被内联帧的 `return` / `fail` 改成对目标 exit block 的 `LowBr`；
-- 如果目标帧没有被内联，仍然走非局部传播。
+- 目标帧未参与内联时，退出走非局部传播。
 
-`@inline` 会把函数 / lambda 记为 `InlinePolicy.ForceInline`。`InlineLambda` pass 尚未实现，Check 对 `@inline` 发警告（记为策略但本次未内联），`CoreToLow` 按普通调用 / 闭包下降。实现该 pass 后，`ForceInline` 才成为必须内联的硬约束。
+`@inline` 会把函数 / lambda 记为 `InlinePolicy.ForceInline`。`InlineLambda` pass 处于未实施状态；Check 对 `@inline` 发警告（记为策略但本次未内联），`CoreToLow` 按普通调用 / 闭包下降。该 pass 落地后，`ForceInline` 成为必须内联的硬约束。
 
 ## 所有权与清理
 
@@ -541,9 +541,9 @@ Core 的 `CoreLastUse` / `CoreUniq` / `CoreFailOrder` 已经把：
 
 这样 LLVM emitter 只需要按顺序翻译。
 
-## 待决问题
+## 未选择方案
 
-- 向量 legalize：完全交给 LLVM，还是增加 late `LegalizeVectors` pass 处理本机宽度 / lane 数。
-- 向量 ABI：参数按寄存器还是按内存传递；`align` 是显式还是推断。
-- 对象 / 指针向量：所有权和引用计数语义如何定义，还是第一版直接禁止。
-- `InlineLambda` 放在 CFG 之后是否足够处理跨多层退出，还是需要在 Core 层先做部分帧消除。
+- 向量 legalize 的归属。路线 A，完全交给 LLVM；路线 B，增加 late `LegalizeVectors` pass 处理本机宽度 / lane 数。
+- 向量 ABI。路线 A，参数按寄存器传递，`align` 显式声明；路线 B，参数按内存传递，`align` 由布局推断。
+- 对象 / 指针向量的所有权与引用计数语义。路线 A，第一版限定为标量向量，对象向量点名拒绝；路线 B，定义引用槽与 retain/release 规则后开放。
+- `InlineLambda` 的阶段位置。路线 A，放在 CFG 之后，跨多层退出经非局部传播；路线 B，在 Core 层先做部分帧消除，再在 CFG 层内联。

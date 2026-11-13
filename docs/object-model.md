@@ -124,10 +124,10 @@ MIXED 载荷槽的三形态（构造与读取对称）：
 upper/lower/trim、chr/codepoint/is_ascii、str），否则 def 内调用以
 「def 求值不支持内建 X」点名拒绝。
 
-## 已知边界（有意为之，改动需另行决策）
+## 范围边界（已定案，改动需另行决策）
 
 - 变体载荷宽度 >64 位：Check 拒绝。
-- `name`/`Result`/mark 字段与浮点 struct 字段：Check 点名拒绝（record/MIXED 槽只有 4 字节标量路径）；任意宽度整数可作为普通 struct 标量字段，但 >32 位的值在槽内被截断到低 32 位。泛型 struct 实例化当前仍只接受 i32/char/bool/对象字段。
+- `name`/`Result`/mark 字段与浮点 struct 字段：Check 点名拒绝（record/MIXED 槽只有 4 字节标量路径）；任意宽度整数可作为普通 struct 标量字段，但 >32 位的值在槽内被截断到低 32 位。泛型 struct 实例化当前接受 i32/char/bool/对象字段。
 - 移位量 ≥ 位宽为底层 poison；`u64` 打印已走按需生成的 `__print_bits64_u`，不再受 i63 精度限制。
 - 闭包与闭包载荷的 `==` 是身份比较。
 - `CoreEval`（def 求值）值域：**任意宽度整数（BigInteger）**、浮点、bool、char、string、

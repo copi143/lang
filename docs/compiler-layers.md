@@ -14,7 +14,7 @@ Full AST
   -> LLVM IR
 ```
 
-当前实现已落地 Standard AST(parse 直接产出的前端 AST,`lumos.ast.standard`)、Core AST 与 Low-level AST(LLVM 后端只消费 Low,经 `CoreToLow -> LowCheck -> LowToLlvm` 生成 IR);独立的 Full AST(宏/SDL 展开层)尚未开始。
+当前实现已落地 Standard AST(parse 直接产出的前端 AST,`lumos.ast.standard`)、Core AST 与 Low-level AST(LLVM 后端只消费 Low,经 `CoreToLow -> LowCheck -> LowToLlvm` 生成 IR);独立的 Full AST(宏/SDL 展开层)处于未实施状态。
 
 ## 包结构与分层约定
 
@@ -27,7 +27,7 @@ Full AST
 - 承载标准语法、宏、SDL 等扩展语法。
 - 宏展开、SDL 语法引入发生在这里或其后的展开阶段。
 - 允许出现未解析名字、未展开宏、平台扩展标记。
-- 必须保留源位置和宏展开来源信息，供后续诊断使用。
+- 保留源位置和宏展开来源信息，供下游诊断使用。
 
 ### Standard AST
 
@@ -35,16 +35,16 @@ Full AST
 - 只保留核心语法和显式语法糖，不再包含宏和 SDL 扩展。
 - 用户可见的名字、类型、效果、别名、逃逸等检查在这里完成。
 - 语法糖在进入 Core AST 前被去掉，例如 `for`、表达式形式的 `if`、`match`、`or`、`wrap`。
-- 不保证控制流已经完全显式化，但不再包含宏级或平台扩展级构造。
+- 控制流仍保留语言级结构；宏级或平台扩展级构造已在本层之前处理完毕。
 
 ### Core AST
 
 - 语言核心语义的最小集。
 - 没有语法糖、宏、SDL、平台细节。
 - 名字和类型已经确定；所有表达式都带最终 `SemaType`。
-- 控制流逐渐显式化：分支统一到 `CoreMultiBranch`，退出统一到 `CoreExitStmt`，后续再下降成 CFG。
+- 控制流按阶段显式化：分支统一到 `CoreMultiBranch`，退出统一到 `CoreExitStmt`，再下降成 CFG。
 - 只保留语言语义需要的信息，例如失败顺序、唯一性、所有权所需的结构。
-- 泛型函数模板在结构下降完成后由 `Monomorphize` 展开：深拷贝函数体并替换类型参数，按实例生成具体函数；泛型 struct 则更早在 Check 阶段完成实例化注入（生成字段已替换的具体声明），实例体随后同样接受 LastUse / FailOrder / Uniq / CoreCheck 的全套检查。
+- 泛型函数模板在结构下降完成后由 `Monomorphize` 展开：深拷贝函数体并替换类型参数，按实例生成具体函数；泛型 struct 则更早在 Check 阶段完成实例化注入（生成字段已替换的具体声明），实例体同样接受 LastUse / FailOrder / Uniq / CoreCheck 的全套检查。
 - `CoreCheck` 只验证内部不变量，不承担用户可见诊断。
 
 ### Low-level AST
@@ -53,7 +53,7 @@ Full AST
 对象布局（存储形态、槽定址、深比较、所有权约定）见 [运行时对象模型](object-model.md)。
 
 - 平台无关、接近 LLVM IR 的简化表示。
-- 任意宽度 `iN` / `uN` 以 `LowInt(width)` + 操作符号性表示；向量以 `LowVector(elem, lanes)` 作为一等类型预留。
+- 任意宽度 `iN` / `uN` 以 `LowInt(width)` + 操作符号性表示；向量以 `LowVector(elem, lanes)` 作为一等类型保留。
 - 控制流已经变成基本块、块参数和终结符；没有语言级分支、退出目标、语法糖。
 - 显式表达内存所有权、引用计数、COW、调用约定和布局结果。
 - 不包含宏、SDL、名字解析、类型推断等高层次信息。
@@ -66,7 +66,7 @@ Full AST
 
 ## Core AST 中的退出与帧
 
-为了以后支持类似 Kotlin 的 `return@label` 或跨多层退出，Core AST 不区分 `return` 和 `leave`，而是记录“退出到哪个帧”：
+Core AST 统一记录“退出到哪个帧”，`return@label` 与跨多层退出共用该表示：
 
 ```kotlin
 sealed interface CoreFrameRef
@@ -90,8 +90,8 @@ data class CoreExitStmt(
 - `fail` -> `FunctionFrame(当前词法具名函数)`，`Fail`
 - `return fail e` -> 在 LowerCatch 中转换为 `Fail`
 
-这样早期 pass 只处理一个 `CoreExitStmt`，不需要为某个“只在后期才出现的退出语句”补 `error(...)` 分支。
-以后增加多层退出时，只需要把标签解析成 `CoreFrame`，Core AST 结构不必再扩大。
+这样早期 pass 只处理一个 `CoreExitStmt`，无需为后期才出现的退出语句补 `error(...)` 分支。
+多层退出落地时，把标签解析成 `CoreFrame` 即可，Core AST 结构保持不变。
 
 ## Core AST 中的闭包
 
@@ -113,9 +113,9 @@ enum class InlinePolicy { Normal, ForceInline }
 - 每个 lambda 有稳定 `frameId`；具名函数也有 `CoreFunction.frameId`。
 - `CoreLambdaExpr.captures` 是显式的 `CoreCapture` 列表，不再复用 surface 的 `Capture` / `Symbol`。
 - `CoreLambdaExpr.exitTarget` 记录最近的词法具名函数帧，供内层 lambda 逐层传递非局部退出目标。
-- `CoreFunction.inlinePolicy` / `CoreLambdaExpr.inlinePolicy` 承载 `@inline` 来源的强制内联策略；默认 `Normal`。真正的内联（`InlineLambda`）尚未实现，Check 对 `@inline` 发警告，Core -> Low 仍按普通调用 / 闭包下降。
+- `CoreFunction.inlinePolicy` / `CoreLambdaExpr.inlinePolicy` 承载 `@inline` 来源的强制内联策略；默认 `Normal`。真正的内联（`InlineLambda`）处于未实施状态，Check 对 `@inline` 发警告，Core -> Low 按普通调用 / 闭包下降。
 
-闭包环境布局、调用 ABI、环境分配和跨帧传播仍然属于 Core -> Low-level 的职责，不放进 Core。
+闭包环境布局、调用 ABI、环境分配和跨帧传播属于 Core -> Low-level 的职责，不进入 Core。
 
 ## 降级边界
 
@@ -138,7 +138,7 @@ Standard-like surface AST
   -> CoreToLow -> LowToLlvm
 ```
 
-后续计划：
+未实施项与路线：
 
 1. lambda 下降：把 lambda 从 Core 的高层节点下降成显式闭包转换与目标帧（当前闭包转换发生在 CoreToLow）。
-2. Full AST：宏与 SDL 的展开、卫生作用域和诊断来源（Standard AST 已实现，Full AST 尚未开始）。
+2. Full AST：宏与 SDL 的展开、卫生作用域和诊断来源（Standard AST 已实现，Full AST 处于未实施状态）。
