@@ -38,7 +38,7 @@ stmt: ... | "return" [expr] | "leave" [expr] | ...
 非法/合法示例：
 
 ```text
-{ 1 }              // 这是块，不是 lambda
+{ 1 }              // 解析为块：缺少 ->
 { x -> x }         // 参数必须写类型
 { x: i32 -> }      // 全部出口皆 Unit，这个合法
 fun f() -> i32     // 函数声明返回类型的 ->，与 lambda 无关
@@ -83,7 +83,7 @@ variant Err { negative }
 fun find(xs: []i32, want: i32) -> i32 or Err {
     // forEach 是会完整内联的具名高阶函数
     forEach(xs, { n: i32 ->
-        if n == want { return n }   // 返回外层 find，不是退出 lambda
+        if n == want { return n }   // 返回目标是外层 find
     })
     fail negative                    // 全部元素未命中，继续走 fail 路径
 }
@@ -120,7 +120,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 
 - 构造或传递 `act` 函数值不等于执行 act。`fun` 里可以构造仅捕获普通值的 act lambda 并传递；调用它才需要 act 上下文。
 - lambda 的颜色由身体按具名函数同一套规则推出；结果是否含 `or` 不改变颜色。
-- 颜色属于函数类型：`fun(i32) -> i32` 与 `act(i32) -> i32` 不是同一类型；`fun` 值可提升到需要 `act` 的位置，反向不行；提升保留契约。
+- 颜色属于函数类型：`fun(i32) -> i32` 与 `act(i32) -> i32` 分属不同类型；`fun` 值可提升到需要 `act` 的位置，反向不行；提升保留契约。
 - `def` 第一版不接收 lambda。
 
 ## 捕获
@@ -136,7 +136,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 
 - lambda 值可以绑定 `val`、作为实参、作为返回值、存入 struct 字段，并可经变量或字段读取后调用；`{ x: i32 -> x + 1 }(5)` 字面量直接调用也支持（用后即释，`f(1)(2)` 链式同理）；带非局部 `return`/`fail` 的 lambda 仍只能直接传给不会保存回调的具名函数，不能字面量直接调用。
 - 具名函数引用为值（`val f = fnName`）与 lambda 同属函数值，遵守同一调用与颜色规则；带 `var`/`mut` 参数或带 `mark` 的函数不能作为值。
-- 没有成员方法。`obj.f(...)` 先按 UFCS/具名函数解析（全局函数优先）；`f` 不是全局函数而 receiver 有函数值字段时，按函数值调用（读取字段闭包后间接调用，COW 语义与普通字段一致）。
+- 没有成员方法。`obj.f(...)` 先按 UFCS/具名函数解析（全局函数优先）；全局函数缺席且 receiver 有函数值字段时，`f` 按函数值调用（读取字段闭包后间接调用，COW 语义与普通字段一致）。
 - `==` 不比较函数值。
 
 ## 与块的区分

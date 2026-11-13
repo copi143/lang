@@ -41,7 +41,7 @@ typedef struct Obj { int32_t rc, type_id, payload_size, flags; char payload[]; }
 ## 槽定址（易错点）
 
 `slot_ptr(o, i)`：REFS 基址 0（裸槽），其余基址 8（跳过 MIXED 掩码头）。
-**判断依据是 flags，不是 type_id**。所有 `rt_slot_*` / `rt_set_slot_*` 共用
+**判断依据是 flags**。所有 `rt_slot_*` / `rt_set_slot_*` 共用
 这一定址；新增持有槽的形态必须同时考虑两种基址。
 
 ## 变体的两种形态

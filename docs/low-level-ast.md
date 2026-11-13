@@ -75,7 +75,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 这些是下降必须维持的正确性规则（ASan/LSan 全量验证）：
 
 - 字段 / 下标 / tag / 载荷读取对 owned（move）接收者**先读取后释放**；
-- 调用点的 owned 临时释放是**调用点局部**登记；Result 走分支释放而非对聚合值直接 release；
+- 调用点的 owned 临时释放是**调用点局部**登记；Result 按有效分支释放；
 - UFCS 的 inout 首参**先判定再取槽地址**；
 - `Result::ok/err` 构造返回 owned；borrow 的 Result 出块前 `retainResult`；
 - 块值只有最后一条非 Unit 表达式语句是值，中间表达式值立即释放；
@@ -166,7 +166,7 @@ data class LowVector(
 
 `LowType.effectiveBits` 统计类型值本身所需的有效 bit 数，不含 ABI 对齐和填充：
 标量取声明宽度，指针按当前后端的 64 位目标计，struct / array / vector 递归累加字段与
-元素，`Result` 按 `{ i32 tag, ok, err }` 布局累加，函数类型不是可存储值计 0，
+元素，`Result` 按 `{ i32 tag, ok, err }` 布局累加，函数类型按不可存储值计 0，
 可伸缩向量按 vscale=1 计下界。
 
 说明：
