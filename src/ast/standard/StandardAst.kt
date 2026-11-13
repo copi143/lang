@@ -161,6 +161,9 @@ data class FieldExpr(
 
 data class IndexExpr(val receiver: StandardExpr, val index: StandardExpr, override val span: Span) : StandardExpr()
 
+/** 指针解引用 `ptr[]`：读取指针指向的值。仅 `[T]` 允许，`Addr[T]` 必须先 bitcast 转为 `[T]`。 */
+data class DerefExpr(val receiver: StandardExpr, override val span: Span) : StandardExpr()
+
 data class CallExpr(
     /** 泛型调用在 Check 重写为裸名字(单态化通道解析);UFCS 合并实参也在此写回。 */
     var callee: StandardExpr,

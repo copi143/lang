@@ -517,6 +517,7 @@ class AstBuilder {
                     },
                     span(op),
                 )
+                op.LBRACK() != null && op.RBRACK() != null && op.expr() == null -> DerefExpr(acc, span(op))
                 else -> acc
             }
         }

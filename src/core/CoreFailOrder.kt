@@ -175,6 +175,8 @@ class CoreFailOrder(private val program: CoreProgram) {
             expr(e.index, acc)
         }
 
+        is CoreDerefExpr -> expr(e.receiver, acc)
+
         is CoreNewExpr -> e.fields.forEach { expr(it.second, acc) }
         is CoreArrayLit -> e.elements.forEach { expr(it, acc) }
         is CoreCallExpr -> call(e, acc)

@@ -82,6 +82,8 @@ open class CoreWalk {
             walkExpr(expr.index)
         }
 
+        is CoreDerefExpr -> walkExpr(expr.receiver)
+
         is CoreCallExpr -> {
             walkExpr(expr.callee)
             expr.args.forEach(::walkExpr)

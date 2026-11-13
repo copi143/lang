@@ -121,6 +121,8 @@ internal abstract class StandardWalker {
             expr(se.index)
         }
 
+        is DerefExpr -> expr(se.receiver)
+
         is CallExpr -> {
             expr(se.callee)
             se.args.forEach(::expr)

@@ -379,6 +379,11 @@ class CoreUniq(private val program: CoreProgram) {
             emptySet()
         }
 
+        is CoreDerefExpr -> {
+            expr(e.receiver)
+            emptySet()
+        }
+
         is CoreNewExpr -> {
             for ((_, v) in e.fields) {
                 val prov = expr(v)

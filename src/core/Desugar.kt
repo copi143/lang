@@ -262,6 +262,11 @@ class Desugar(
             expr.type,
             expr.span,
         )
+        is DerefExpr -> CoreDerefExpr(
+            expr(expr.receiver, functionFrame, lambdaFrame),
+            expr.type,
+            expr.span,
+        )
 
         is CallExpr -> if (expr.dispatch != null) CoreDispatchCall(
             // 泛型体内的能力调用:符号化身份分派,单态化时按定位实参解析实现。

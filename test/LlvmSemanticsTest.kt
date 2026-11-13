@@ -481,6 +481,57 @@ class LlvmSemanticsTest {
     }
 
     @Test
+    fun ptrDerefRead() {
+        // [T] ptr[] 解引用读取：Addr[T] -> bitcast [T] -> ptr[]
+        val src = """
+            ffi fun getRawAddr() -> Addr[i32]
+            act main -> i32 {
+                val a: Addr[i32] = getRawAddr()
+                val p: [i32] = a bitcast [i32]
+                val x: i32 = p[]
+                return x
+            }
+        """.trimIndent()
+        val ir = LlvmTestSupport.emit(src)
+        assertTrue(ir.contains("load"), "IR 应该包含 load 指令: $ir")
+    }
+
+    @Test
+    fun addrCannotDerefDirectly() {
+        // Addr[T] 不能直接 ptr[] 解引用
+        val err = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(
+                """
+                act main -> i32 {
+                    val a: Addr[i32] = 0'i64 bitcast Addr[i32]
+                    val x: i32 = a[]
+                    return x
+                }
+                """.trimIndent(),
+                "test.lm",
+            )
+        }
+        val msgs = err.diagnostics.map { it.message }.joinToString("\n")
+        assertTrue(msgs.contains("Addr[T] 不能直接解引用"), "消息: $msgs")
+    }
+
+    @Test
+    fun addrThenDeref() {
+        // Addr[T] -> bitcast [T] -> ptr[] 解引用
+        val src = """
+            ffi fun getRawAddr() -> Addr[i32]
+            act main -> i32 {
+                val a: Addr[i32] = getRawAddr()
+                val p: [i32] = a bitcast [i32]
+                val x: i32 = p[]
+                return x
+            }
+        """.trimIndent()
+        val ir = LlvmTestSupport.emit(src)
+        assertTrue(ir.contains("bitcast") || ir.contains("load"), "IR 应该包含 bitcast 或 load: $ir")
+    }
+
+    @Test
     fun failableVarStringWritebackRollsBack() {
         runs(
             """

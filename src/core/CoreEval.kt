@@ -274,6 +274,8 @@ class CoreEval(private val program: CoreProgram) {
 
             is CoreIndexExpr -> evalIndex(e)
 
+            is CoreDerefExpr -> throw abort(e.span, "def 求值暂不支持指针解引用(ptr[])")
+
             is CoreMatchExpr -> {
                 val v = evalExpr(e.scrutinee)
                 var result: CVal? = null

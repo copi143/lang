@@ -40,6 +40,7 @@ internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (ex
     is CoreBinaryExpr -> lowerBinary(expr)
     is CoreBlockExpr -> lowerBlockValue(expr)
     is CoreFieldExpr -> lowerField(expr)
+    is CoreDerefExpr -> lowerDeref(expr)
     is CoreIndexExpr -> lowerIndex(expr)
     is CoreCallExpr -> lowerCall(expr)
     is CoreNewExpr -> lowerNew(expr)
@@ -250,6 +251,18 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
     val t = builder.temp(LowI32)
     callRt(t, "rt_str_at", listOf(recv.value, index))
     borrowReceiver(recv, recvTy)
+    return LV(t, false)
+}
+
+internal fun CoreToLow.FunctionLowering.lowerDeref(expr: CoreDerefExpr): LV {
+    val recvTy = expr.receiver.type
+    // 接收者必须是 [T] 或 Addr[T]，在 Check 阶段已确认
+    val ptrElemTy = if (recvTy is SemaType.Ptr) recvTy.elem else SemaType.Error
+    val elemTy = ctx.lowTypeOf(ptrElemTy)
+    val recv = lowerExpr(expr.receiver)
+    val ptr = recv.value
+    val t = builder.temp(elemTy)
+    builder.emit(LowLoad(t, ptr, elemTy))
     return LV(t, false)
 }
 

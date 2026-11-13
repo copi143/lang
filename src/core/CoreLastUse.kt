@@ -153,6 +153,8 @@ class CoreLastUse(private val program: CoreProgram) {
                 resolveExpr(e.index)
             }
 
+            is CoreDerefExpr -> resolveExpr(e.receiver)
+
             is CoreNewExpr -> e.fields.forEach { resolveExpr(it.second) }
             is CoreArrayLit -> e.elements.forEach { resolveExpr(it) }
             is CoreCallExpr -> {
@@ -386,6 +388,8 @@ class CoreLastUse(private val program: CoreProgram) {
                 exprB(e.receiver)
                 exprB(e.index)
             }
+
+            is CoreDerefExpr -> exprB(e.receiver)
 
             is CoreNewExpr -> e.fields.forEach {
                 moveCheck(it.second)

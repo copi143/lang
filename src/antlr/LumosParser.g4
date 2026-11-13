@@ -224,6 +224,7 @@ postfixExpr: primary postfixOp*;
 postfixOp
     : DOT NAME
     | LBRACK expr RBRACK
+    | LBRACK RBRACK
     | argList
     | AS type
     | ASQ type

@@ -74,6 +74,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         }
 
         is IndexExpr -> indexExpr(expr)
+        is DerefExpr -> derefExpr(expr)
 
         is CallExpr -> call(expr, allowImmediate, expected)
         is NewExpr -> newExpr(expr)
@@ -509,6 +510,28 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
         diagnostics.error(Category.Type, expr.span, "只能对数组或 string 取下标")
         SemaType.Error
     } else elemType(recv)
+}
+
+/** 解引用 `ptr[]`：仅 `[T]` 允许，`Addr[T]` 必须先 bitcast 转为 `[T]`。 */
+internal fun Check.derefExpr(expr: DerefExpr): SemaType {
+    val recv = expr(expr.receiver)
+    return when (recv) {
+        is SemaType.Ptr -> recv.elem
+        is SemaType.Addr -> {
+            diagnostics.error(
+                Category.Type, expr.span,
+                "Addr[T] 不能直接解引用：先 bitcast 转为 [T]，再用 ptr[] 读取",
+            )
+            SemaType.Error
+        }
+        else -> {
+            diagnostics.error(
+                Category.Type, expr.span,
+                "只能对指针类型 [T] 做 ptr[] 解引用，实际类型：$recv",
+            )
+            SemaType.Error
+        }
+    }
 }
 
 /** 无后缀数值字面量(协同判定用)。 */

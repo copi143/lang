@@ -195,6 +195,7 @@ class Monomorphize(
             is CoreCastExpr -> CoreCastExpr(expr(e.inner), e.kind, e.fallible, subst(e.type) ?: e.type, e.span)
             is CoreFieldExpr -> CoreFieldExpr(expr(e.receiver), e.field, subst(e.type) ?: e.type, e.span)
             is CoreIndexExpr -> CoreIndexExpr(expr(e.receiver), expr(e.index), subst(e.type) ?: e.type, e.span)
+            is CoreDerefExpr -> CoreDerefExpr(expr(e.receiver), subst(e.type) ?: e.type, e.span)
             is CoreDispatchCall -> {
                 // 身份分派 → 具体实现调用:定位位(首个 Self 参数;构造形态按返回)
                 // 实参此刻已替换为具体类型,查实现名录得修饰名函数。

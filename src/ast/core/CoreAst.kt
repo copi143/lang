@@ -300,6 +300,13 @@ data class CoreIndexExpr(
     override val span: Span,
 ) : CoreExpr()
 
+/** 指针解引用 `ptr[]`：读取指针指向的值。 */
+data class CoreDerefExpr(
+    val receiver: CoreExpr,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
 data class CoreCallExpr(
     val callee: CoreExpr,
     val args: List<CoreExpr>,
