@@ -725,7 +725,7 @@ internal fun Check.literalKey(value: Expr): Any? = when (value) {
     else -> null
 }
 
-/** 检查类型是否可用于 FFI 参数/返回值：支持整数(i1~i64/u1~u64)、浮点(f32/f64)、bool、Unit(作为返回值)。 */
+/** 检查类型是否可用于 FFI 参数/返回值：支持整数(i1~i64/u1~u64)、浮点(f32/f64)、bool、Unit(作为返回值)、指针([T] 安全 / Addr<T> 原始)。 */
 internal fun Check.ffiTypeOk(ty: SemaType, span: Span): Boolean = when (ty) {
     SemaType.Unit, SemaType.Error -> true
     is SemaType.Bits -> if (ty.width <= 64) true else {
@@ -733,6 +733,7 @@ internal fun Check.ffiTypeOk(ty: SemaType, span: Span): Boolean = when (ty) {
         false
     }
     SemaType.Bool -> true
+    is SemaType.Ptr, is SemaType.Addr -> true
     else -> {
         diagnostics.error(Category.Unimplemented, span, "ffi 暂不支持类型：$ty")
         false

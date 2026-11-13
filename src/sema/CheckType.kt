@@ -165,9 +165,14 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         }
     }
 
-    is PtrType, is AddrType -> {
-        diagnostics.error(Category.Unimplemented, ast.span, "指针/切片/Addr 第一版未实现")
-        SemaType.Error
+    is PtrType -> {
+        val inner = resolveType(ast.inner)
+        if (inner is SemaType.Error) SemaType.Error else SemaType.Ptr(inner)
+    }
+
+    is AddrType -> {
+        val inner = resolveType(ast.inner)
+        if (inner is SemaType.Error) SemaType.Error else SemaType.Addr(inner)
     }
 
     is ParenType -> resolveType(ast.inner, returnPosition)

@@ -700,6 +700,8 @@ class CoreToLow {
         SemaType.Unit -> LowI32
         SemaType.Str -> LowType.Ptr(null)
         SemaType.Name -> LowType.Ptr(null)
+        is SemaType.Ptr -> LowType.Ptr(null)
+        is SemaType.Addr -> LowType.Ptr(null)
         is SemaType.Array -> LowType.Ptr(lowTypeOf(type.elem))
         is SemaType.Or -> LowType.Result(lowTypeOf(type.ok), lowTypeOf(type.err))
         is SemaType.Fun, is SemaType.Mark, SemaType.Error -> LowType.Ptr(null)
