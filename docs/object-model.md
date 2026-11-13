@@ -30,8 +30,7 @@ typedef struct Obj { int32_t rc, type_id, payload_size, flags; char payload[]; }
 | MIXED | `RT_MIXED` 2 | 8 字节头（低 4 位掩码）+ N×8 字节槽 | 含对象字段的 struct；**MIXED variant** |
 | CLOSURE | `RT_CLOSURE` 3 | `fn`/`env`/`drop_env` | 闭包 |
 
-- record struct：全部字段为 i32/char/bool（bool 以 zext 后的 i32 入槽），
-  4 字节紧凑槽，读写走 `rt_i32_field` / `rt_set_i32_field`。
+- record struct：纯标量字段，槽恒 4 字节；字段可为任意宽度整数（窄整 zext/sext、宽整 trunc 入槽）、`char` 与 `bool`（bool 以 zext 后的 i32 入槽），读写走 `rt_i32_field` / `rt_set_i32_field`。浮点字段当前仍由 Check 拒绝。
 - MIXED struct：任一字段是对象（string/数组/struct/variant/闭包）即整体
   MIXED；掩码位 i = 槽 i 是 `Obj*`。对象字段读写走 `rt_slot_obj` /
   `rt_set_slot_obj`（内部 retain 新值、release 旧值），标量字段走
@@ -69,8 +68,9 @@ MIXED 载荷槽的三形态（构造与读取对称）：
 
 ## 数组元素的两类存储
 
-- 标量元素（数值/bool/char）：BLOB 平铺，元素尺寸 `arrayElemBytes`
-  （bool 收敛 1 字节，char 4 字节），定址 `rt_array_slot`（带边界检查）。
+- 标量元素（数值/bool/char）：BLOB 平铺，元素槽按**2 的幂字节**对齐
+  （`arrayElemBytes`：i24 → 4 字节、i12 → 2 字节；bool 1 字节、char 4 字节），
+  定址 `rt_array_slot`（带边界检查）。元素位宽 >128 由 Check 点名拒绝（rt 槽上限）。
 - 对象元素（string/嵌套数组/struct/variant/闭包）：REFS 裸槽数组，
   元素级引用追踪；下标读 `rt_slot_obj` + retain，写/构造 `rt_set_slot_obj`。
   判定入口 `isArrayElemAllowed`（sema 白名单，同时约束变体载荷域）与
@@ -104,27 +104,31 @@ MIXED 载荷槽的三形态（构造与读取对称）：
 - match 的对象载荷绑定 owned=true（接管读出的引用，出域释放）；标量载荷
   是拷贝、维持借用。
 
-## 内建管线：五处同步点
+## 内建管线：同步点
 
-新增/修改一个内建必须同步：
+新增/修改一个内建必须同步（名录已收拢到 `lumos.builtin.BuiltinFuncs`，不再有 Check 内的手工注册表）：
 
-1. `Check` 的内建注册（签名与效果色；注册完成即回填 `BuiltinRegistry` 名录，
-   UFCS 的 `recv.f()` 下降分派按名录自动生效，无手工名单）；
-2. `Check.builtinCall` 的检查分支（实参数/类型/期望类型透传；类型固定的内建
-   优先入 `simpleBuiltinSigs` 签名表）；
-3. `LowerBuiltin` 的下降分支（owned 语义、释放顺序）；
-4. `CoreToLow.rtSigs` 签名表（与 rt.c 定义对照）；
-5. `rt.c` 的实现（trap 语义、retain/release 平衡）。
+1. `lumos.builtin.BuiltinFuncs` 的一条 `Decl`（签名 + `%%` 树路径 + 可选的表驱动检查规格）——
+   它是**单一事实源**；Check 的预导入符号物化、`%%` 树路径表、`builtinCall` 的简单签名表
+   全部由它派生。调用检查/下降行为仍留在 sema/low。
+2. `Check.builtinCall` 中非表驱动的检查分支（实参数/类型/期望类型透传、域检查）；
+   类型完全固定的内建优先写进 `SimpleSpec`。
+3. `LowerBuiltin` 的下降分支（owned 语义、释放顺序）。
+4. `CoreToLow.rtSigs` 签名表（与 rt.c / 生成的运行时函数对照）；部分简单包装
+   （如 `rt_print_*`、`rt_fabs`、`rt_cstr_eq*`）已由 `LowToLlvm` 直接生成，不再在 `rt.c` 中定义。
+5. `rt.c` 的实现（trap 语义、retain/release 平衡）；若运行时函数已由 `LowToLlvm` 生成，
+   则改在那里维护。
 
-需要编译期可用的内建另要在 `CoreEval.builtinEval` 加白名单（当前仅 `len`），
-否则 def 内调用以「def 求值不支持内建 X」点名拒绝。
+需要编译期可用的内建另要在 `CoreEval` 的 `builtinEvalHandlers` 表加处理器
+（当前覆盖 len/abs/min/max、concat/slice/substr/find/contains、starts_with/ends_with、
+upper/lower/trim、chr/codepoint/is_ascii、str），否则 def 内调用以
+「def 求值不支持内建 X」点名拒绝。
 
 ## 已知边界（有意为之，改动需另行决策）
 
 - 变体载荷宽度 >64 位：Check 拒绝。
-- `name`/`Result`/mark 与 i32/char/bool 以外的标量 struct 字段：Check
-  点名拒绝（record/MIXED 槽只有 4 字节标量路径）。
-- u64 经 printf 打印超出 i63 精度；移位量 ≥ 位宽为底层 poison。
+- `name`/`Result`/mark 字段与浮点 struct 字段：Check 点名拒绝（record/MIXED 槽只有 4 字节标量路径）；任意宽度整数可作为普通 struct 标量字段，但 >32 位的值在槽内被截断到低 32 位。泛型 struct 实例化当前仍只接受 i32/char/bool/对象字段。
+- 移位量 ≥ 位宽为底层 poison；`u64` 打印已走按需生成的 `__print_bits64_u`，不再受 i63 精度限制。
 - 闭包与闭包载荷的 `==` 是身份比较。
-- `CoreEval`（def 求值）值域：整数 ≤64 位、浮点、bool、char、string、
+- `CoreEval`（def 求值）值域：**任意宽度整数（BigInteger）**、浮点、bool、char、string、
   数组；字符串 len/下标按码点序，与运行时一致。

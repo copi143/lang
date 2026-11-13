@@ -46,7 +46,8 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   （元素求值失败时数组尚未分配，失败路径零泄漏）；对象元素数组（string/struct/variant/嵌套数组,type 5,RT_REFS 引用槽）经
   `rt_new_obj_array`/`rt_slot_obj`/`rt_set_slot_obj`（retain 新值并释放旧值）,克隆与释放走
   RT_REFS 逐槽机制,`==` 走 `rt_obj_array_eq`/`rt_deep_eq` 通用深比较（REFS 递归、MIXED 按掩码、
-  BLOB memcmp、闭包按身份）;标量数组仍走 `rt_array_slot` 定址 + 类型化 load/store（元素 {1,2,4,8,16} 字节对齐）；边界检查内建；
+  BLOB memcmp、闭包按身份）;标量数组仍走 `rt_array_slot` 定址 + 类型化 load/store：元素槽字节数向上取整到
+  2 的幂(i24→4、i12→2,最大 16;>128 位在 Check 直接拒绝);边界检查内建；
   string 下标 `rt_str_at`、标量长度 `rt_str_len`。
 - **所有权**（详见下节不变量）：owned 按值语义接管、borrow 走 `LowRetain`、
   `CoreLastUse` move 位点直接转移；变异点按需 `LowCow`（`CoreUniq` skip 命中即免
@@ -65,9 +66,9 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 - **按位/移位**：`&`/`|`/`^`/`~` 直译 LowBinOp（`~` 在 Desugar 展开为 `xor -1`，零专属节点）；移位量恒
   i32，下降时按左操作数宽度 Trunc/ZExt/SExt 适配（LLVM 要求移位量与操作数同宽），`>>` 按符号性
   选 AShr/LShr。
-- **内建**：`print`（三分通道：≤32 位走 `rt_print_i32`、33..64 走 `rt_print_i64`、
-  >64 位按需生成 `__print_bits`）、`len` / `array` / `bytes` / `str` / `chr` /
-  `codepoint` / `is_ascii`；UFCS 调用（含 inout 首参）；def 整型常量折叠。
+- **内建**：`print`（≤32 位走 `rt_print_i32`、有符号 33..64 位走 `rt_print_i64`、
+  u64 与 >64 位按需生成 `__print_bits{N}_{s|u}`）、`len` / `array` / `bytes` / `str` / `chr` /
+  `codepoint` / `is_ascii`；UFCS 调用（含 inout 首参）；`def` 任意宽度整型常量折叠（BigInteger）。
 
 ## 所有权不变量
 
@@ -259,12 +260,12 @@ sealed interface LowValue
 data class LowTemp(val id: Int, val type: LowType) : LowValue
 data class LowParamRef(val index: Int, val type: LowType) : LowValue
 
-/** 第一版只覆盖 width <= 64。 */
-data class LowConstInt(val value: Long, val type: LowInt) : LowValue
-data class LowConstFloat(val value: Double, val type: LowFloat) : LowValue
+/** width <= 64 的整型常量。 */
+data class LowConstInt(val value: Long, val type: LowType.Int) : LowValue
+data class LowConstFloat(val value: Double, val type: LowType.Float) : LowValue
 
-/** width > 64 的常量预留；bits 低位在前。 */
-data class LowConstWide(val bits: List<Int>, val type: LowInt) : LowValue
+/** width > 64 的整型常量；任意精度整数。 */
+data class LowConstWide(val value: java.math.BigInteger, val type: LowType.Int) : LowValue
 
 data class LowConstNull(val type: LowType) : LowValue
 data object LowUnitValue : LowValue

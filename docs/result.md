@@ -1,6 +1,6 @@
 # or、Result 与 wrap：当前实现
 
-`T or E` 是函数返回契约：调用结果必须立即由 `or` 处理，或通过 `wrap` 转成普通 `Result<T,E>`。`Result<T,E>` 可以保存在局部变量中、作为参数传递、返回、复制、重新赋值或稍后处理。
+`T or E` 是函数返回契约：调用结果必须立即由 `or` 处理，或通过 `wrap` 转成普通 `Result[T,E]`。`Result[T,E]` 可以保存在局部变量中、作为参数传递、返回、复制、重新赋值或稍后处理。
 
 这一区别适用于 fun 和 act。act 可以返回上述两种结果，但 fun 仍不能调用 act。两种返回形式共用 C 结果结构；立即处理要求保存在函数类型的 `immediate` 标记中，由类型检查执行。
 
@@ -14,14 +14,14 @@ fun check(n: i32) -> i32 or Error {
     return n
 }
 
-fun check_result(n: i32) -> Result<i32, Error> {
+fun check_result(n: i32) -> Result[i32, Error] {
     return wrap check(n)
 }
 
 act main() -> i32 {
     print(check(3) or 0)
 
-    val saved: Result<i32, Error> = wrap check(-1)
+    val saved: Result[i32, Error] = wrap check(-1)
     print(saved or -7)
 
     val ordinary = check_result(4)
@@ -38,26 +38,26 @@ act main() -> i32 {
 ## 显式构造与上下文推导
 
 ```text
-val a: Result<i32, Error> = Result::ok(42)
-val b: Result<i32, Error> = Result::err(negative)
+val a: Result[i32, Error] = Result::ok(42)
+val b: Result[i32, Error] = Result::err(negative)
 
-fun make() -> Result<i32, Error> {
+fun make() -> Result[i32, Error] {
     return Result::ok(42)
 }
 
-fun take(r: Result<i32, Error>) -> i32 { return r or 0 }
+fun take(r: Result[i32, Error]) -> i32 { return r or 0 }
 // 在函数体中：
 print(take(Result::err(negative)))
 ```
 
-构造器从显式变量类型、赋值目标、函数参数或函数返回类型获得完整的 `Result<T,E>` 上下文；上下文会继续传入括号、块尾表达式、if/match 分支及嵌套构造器。不会跨语句猜测类型，也不会仅凭另一个分支自动补全未标注的结果类型。
+构造器从显式变量类型、赋值目标、函数参数或函数返回类型获得完整的 `Result[T,E]` 上下文；上下文会继续传入括号、块尾表达式、if/match 分支及嵌套构造器。不会跨语句猜测类型，也不会仅凭另一个分支自动补全未标注的结果类型。
 
 `val r = Result::ok(42)` 缺少错误类型，报错并提示补全上下文。载荷类型不匹配、未知构造器、零个或多个载荷参数也会报错。Unit 载荷显式使用 `()`：`Result::ok(())`。
 
 嵌套结果必须明确保留层次：
 
 ```text
-fun nested() -> Result<Result<i32, Error>, Error> {
+fun nested() -> Result[Result[i32, Error], Error] {
     return Result::ok(Result::err(negative))
 }
 ```
@@ -76,7 +76,7 @@ fun nested() -> Result<Result<i32, Error>, Error> {
 - `T or E` 仅允许在函数返回位置；局部变量、参数或嵌套类型需要写 Result。
 - `Result::ok(name)` / `Result::err(name)` 匹配可绑定载荷，也允许 `_`。必须覆盖两个分支，或提供兜底模式。载荷内部的递归模式暂未支持。
 - Result 表达式不能作为无用语句丢弃。局部 Result 完全未使用，或在使用前被覆盖，会产生诊断。这是基于绑定使用的检查，不是逐路径、线性的处理责任证明。
-- 函数值已实现：`T or E` 契约随函数类型保留，`fun(i32) -> i32 or E` 与 `fun(i32) -> Result<i32, E>` 是不同类型、不隐式互转，见 [Lambda 与函数值规定](lambda.md)。
+- 函数值已实现：`T or E` 契约随函数类型保留，`fun(i32) -> i32 or E` 与 `fun(i32) -> Result[i32, E]` 是不同类型、不隐式互转，见 [Lambda 与函数值规定](lambda.md)。
 
 ## 运行时与回滚
 
@@ -139,7 +139,7 @@ act main() {
 
 ## 当前边界与兼容性
 
-- Result 是内建的参数化结果类型，不代表用户定义泛型已实现。
+- Result 是编译器内建的参数化结果类型；用户定义泛型已另行实现（函数与 struct，语法为后缀方括号 `[T]`），但 Result 仍由编译器专门建模。
 - 支持局部 val/var Result、val/var Result 参数和返回值；Result struct 字段与 mut Result 会给出未实现/不支持诊断。
 - `Result::ok(...)` / `Result::err(...)` 支持显式构造与匹配；构造时需要完整上下文，暂不支持在构造器上单独指定泛型实参。
 - 通用容器仍需后续实现；函数类型语法、函数值与 lambda 已实现（见 [Lambda 与函数值规定](lambda.md)）。

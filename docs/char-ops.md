@@ -25,7 +25,7 @@ is_ascii(c: char) -> bool    // 标量值 <= 0x7F
 - `len` 接受任意数组 `[]T` 和 string：数组返回元素个数，string 返回标量个数，两种单位不共用一个名称下的多义性。
 - `as` 只发生在数值类型之间；char 到数值 `as` 等价于取标量值。数值到 char 一律拒绝，必须用 `chr()` 显式构造并接受运行时校验。
 - char 参与 `==` 与大小比较，按标量值的大小关系定义；char 不参与 `+`/`-` 等算术，也不与数值隐式混算。
-- 内建 `len`、`print`、`codepoint`、`chr`、`bytes`、`str`、`is_ascii`、`array` 为保留名：用户重名声明会得到重复定义诊断。
+- 内建 `len`、`print`、`codepoint`、`chr`、`bytes`、`str`、`is_ascii`、`array` 是预导入里的别名；用户同名声明合法并 shadow 预导入，真内建经 `%%` 全路径恒可达（保留名制已废除）。
 - `bytes(s)` 与 `str(...)` 的结果视为新值（不与实参建立别名关系），再绑定 `mut` 不会触发"不能把 COW 引用变成 mut"。
 
 ## 运行时行为

@@ -1,7 +1,7 @@
 # 类型转换体系
 
-转换在 Core 层按语义分为六类,由 `ConversionKind`(`src/ast/core/CoreAst.kt`)承载;
-数值域的判定规则在 `ConversionClassify`(`src/core/Conversion.kt`),Desugar 时对每个
+转换在 Core 层按语义分为六类,由 `ConversionKind`(`src/ast/ConversionKind.kt`)承载;
+数值域的判定规则在 `ConversionClassify`(`src/ast/Conversion.kt`),Desugar 时对每个
 `CoreCastExpr` 分类,CoreCheck 校验分类与类型对一致。
 
 语法层已按类别拆分：`as` / `as?` / `to` / `bitcast` 已落地（Check 校验
@@ -54,7 +54,9 @@
 ## 语法映射
 
 `as` / `to` / `bitcast` / `as?` 已实现，错用给出正确写法建议（如
-`300 as u8` 报「是规范化,请写 to」）。同型转换无操作，任意形态放行。
+`300 as u8` 报「是规范化,请写 to」）。同型 `as` 是合法恒等，Desugar 不产生转换；
+默认发警告「同型转换未承担约束或物化」，除非它确实承担了工作——物化无后缀字面量，
+或绑定泛型调用返回位的类型参数。
 
 | 语法 | 类别 | 可失败 | 状态 |
 |---|---|---|---|

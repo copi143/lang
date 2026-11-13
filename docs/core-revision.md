@@ -59,7 +59,7 @@
 ```text
 bool, i32, i64, u8, f64, char, string
 Unit, Never
-struct、enum、(T, U)、一般类型应用 Name<T, U>
+struct、enum、(T, U)、一般类型应用 Name[T, U]
 fun(T, var U) -> R
 act(T, var U) -> R
 ```
@@ -72,12 +72,12 @@ struct Point {
     y: i32
 }
 
-enum Option<T> { none, some(T) }
-enum Result<T, E> { ok(T), err(E) }
+enum Option[T] { none, some(T) }
+enum Result[T, E] { ok(T), err(E) }
 enum Shape { circle(f64), rectangle((f64, f64)) }
 ```
 
-建议变体使用限定名：`Option::some(3)`、`Shape::circle(2.0)`。未限定的模式名字只表示绑定，消除“新增一个 enum 变体改变既有模式含义”的风险。第一版不做隐式变体导入。
+建议变体使用限定名：`Option::some(3)`、`Shape::circle(2.0)`。未限定的模式名字只表示绑定，消除“新增一个 enum 变体改变既有模式含义”的风险。第一版不做隐式变体导入。这里的泛型 `variant` 仍是设计目标；当前实现只有泛型函数与泛型 struct（`fun f[T]` / `struct S[T]`），泛型 variant 尚未实现。
 
 `Unit` 只有值 `()`；`Never` 没有值，描述 return、fail、break 等不正常落到下一表达式的路径。它不等于 `Unit`。
 
@@ -115,7 +115,7 @@ increment(var n)
 
 调用的普通实参从左到右求值，每个一次；发现与已保留写回位置冲突的后续实参计算，报错。整个调用包含后续实参求值、函数执行及提交，分析不能只检查 callee 的函数体。运行时 COW 缓冲相同不等于源语言中同一写回位置。
 
-当返回契约为 `T or E` 或返回类型为 `Result<T,E>` 时，所有 `var` 参数在外层 `ok` 路径一起提交，在外层 `err` 路径全部不提交，包括嵌套普通值的修改。此保证统一适用于 `fun`/`act`，与 `mut` 或 I/O 已经发生的效果无关。嵌套 Result 不自动压平，内部错误不改变外层成功判定。这是本项目自己的事务式写回选择，不能归因于 Swift 或 Rust。
+当返回契约为 `T or E` 或返回类型为 `Result[T,E]` 时，所有 `var` 参数在外层 `ok` 路径一起提交，在外层 `err` 路径全部不提交，包括嵌套普通值的修改。此保证统一适用于 `fun`/`act`，与 `mut` 或 I/O 已经发生的效果无关。嵌套 Result 不自动压平，内部错误不改变外层成功判定。这是本项目自己的事务式写回选择，不能归因于 Swift 或 Rust。
 
 ### 4.4 效果与错误正交
 
@@ -132,9 +132,9 @@ increment(var n)
 
 ### 4.5 立即处理契约与普通 Result
 
-本节根据讨论修订：**`Result<T,E>` 是可存储的数据类型；返回位置的 `T or E` 是要求调用方立即处理的函数返回契约；`wrap` 将本次调用的结果显式转换成普通 Result。** 两者可以采用相同的运行时表示，但不是类型别名，不能在静态检查中无条件互换。
+本节根据讨论修订：**`Result[T,E]` 是可存储的数据类型；返回位置的 `T or E` 是要求调用方立即处理的函数返回契约；`wrap` 将本次调用的结果显式转换成普通 Result。** 两者可以采用相同的运行时表示，但不是类型别名，不能在静态检查中无条件互换。
 
-显式结果构造为 `Result::ok(v)` / `Result::err(e)`。根据再次讨论，成功返回保留**自动包装**，与现有实现一致：`return v` 中 v 已与整个返回结果类型相同时直接返回；只有它等于成功载荷类型时才自动包装一层 ok；两者都不匹配是类型错误，不做猜测。成功类型本身也是 Result 的嵌套歧义由"整类型精确匹配优先"消除：返回 `Result<T,E> or E2` 的函数对 `Result<T,E>` 值原样返回，想要嵌套包装才须显式构造。`Result::ok`/`Result::err` 是对普通 Result 的显式构造与匹配手段，不是成功返回的必经仪式。立即处理要求施加在调用表达式上，不禁止被调用函数在自身函数体中构造普通 Result。
+显式结果构造为 `Result::ok(v)` / `Result::err(e)`。根据再次讨论，成功返回保留**自动包装**，与现有实现一致：`return v` 中 v 已与整个返回结果类型相同时直接返回；只有它等于成功载荷类型时才自动包装一层 ok；两者都不匹配是类型错误，不做猜测。成功类型本身也是 Result 的嵌套歧义由"整类型精确匹配优先"消除：返回 `Result[T,E] or E2` 的函数对 `Result[T,E]` 值原样返回，想要嵌套包装才须显式构造。`Result::ok`/`Result::err` 是对普通 Result 的显式构造与匹配手段，不是成功返回的必经仪式。立即处理要求施加在调用表达式上，不禁止被调用函数在自身函数体中构造普通 Result。
 
 ```text
 enum ParseError { invalid, negative }
@@ -144,18 +144,18 @@ fun check(n: i32) -> i32 or ParseError {
     return n
 }
 
-fun check_result(n: i32) -> Result<i32, ParseError> {
+fun check_result(n: i32) -> Result[i32, ParseError] {
     return wrap check(n)
 }
 ```
 
-`check` 要求每个调用点作出处理决定；`check_result` 则把结果作为普通数据交给调用方。`fail e` 展开为返回 `Result::err(e)`，只能用于返回 `T or E` 或 `Result<T,E>` 的函数，错误类型须匹配；两种签名采用相同的写回成功/失败判定。
+`check` 要求每个调用点作出处理决定；`check_result` 则把结果作为普通数据交给调用方。`fail e` 展开为返回 `Result::err(e)`，只能用于返回 `T or E` 或 `Result[T,E]` 的函数，错误类型须匹配；两种签名采用相同的写回成功/失败判定。
 
 #### 4.5.1 调用方的使用规则
 
 “立即”是静态表达式约束，不是时间限制，也不要求写在同一物理行。返回 `T or E` 的调用必须先由 `or` 恢复/传播，或由 `wrap` 封装，才能进入普通值上下文。括号不改变要求。
 
-| 写法 | `f` 返回 `T or E` | `f` 返回 `Result<T,E>` |
+| 写法 | `f` 返回 `T or E` | `f` 返回 `Result[T,E]` |
 |---|---|---|
 | `val r = f()` | 非法 | 合法 |
 | `consume(f())` | 非法 | 参数类型匹配时合法 |
@@ -163,7 +163,7 @@ fun check_result(n: i32) -> Result<i32, ParseError> {
 | `match f() { ... }` | 非法，先写 `match (wrap f())` | 合法 |
 | `f() or fallback` | 合法，得到 T | 合法，得到 T |
 | `f() or fail` | 外层允许传播且错误类型匹配时合法 | 同左 |
-| `wrap f()` | 合法，得到 `Result<T,E>` | 非法，拒绝冗余 wrap |
+| `wrap f()` | 合法，得到 `Result[T,E]` | 非法，拒绝冗余 wrap |
 | 单独 `f()` | 非法 | 受普通 Result 未处理诊断约束 |
 
 合法的处理与嵌套组合：
@@ -178,7 +178,7 @@ print(check(3) or 0)
 queue.push(wrap check(3))
 ```
 
-`or` 同时接受立即处理型调用和普通 Result，含义统一为成功取值、失败执行右侧。左侧只求值一次；第一版右侧类型为成功类型 T 或 Never，不自动把 `T`、`Result<T,E>`、不同 E 混成一个推断规则。要返回替代 Result，先按需 wrap，再明确写 match。裸 `or fail` 传播原错误；`or fail e` 用新错误替换后传播，不进行隐式错误类型转换。
+`or` 同时接受立即处理型调用和普通 Result，含义统一为成功取值、失败执行右侧。左侧只求值一次；第一版右侧类型为成功类型 T 或 Never，不自动把 `T`、`Result[T,E]`、不同 E 混成一个推断规则。要返回替代 Result，先按需 wrap，再明确写 match。裸 `or fail` 传播原错误；`or fail e` 用新错误替换后传播，不进行隐式错误类型转换。
 
 #### 4.5.2 wrap 的语义
 
@@ -196,7 +196,7 @@ val task = { -> wrap check(3) } // 调用 task 时才执行 check
 
 ```text
 fun(string) -> i32 or ParseError
-fun(string) -> Result<i32, ParseError>
+fun(string) -> Result[i32, ParseError]
 ```
 
 这两个函数类型不同，不隐式互转。`val parser = parse` 后调用 `parser(text)` 仍须立即处理。泛型实例化、高阶参数和 lambda 类型推断必须保留此区别；改变 fun/act 颜色也不得丢失契约。需要转换时，用 `check_result` 那样的显式适配器。
@@ -206,7 +206,7 @@ fun(string) -> Result<i32, ParseError>
 ```text
 val parser: fun(string) -> i32 or ParseError = parse // 合法，保留 parse 的契约
 val r: i32 or ParseError                    // 非法，改用 Result
-Vec<i32 or ParseError>                      // 非法，改用 Vec<Result<...>>
+Vec[i32 or ParseError]                      // 非法，改用 Vec[Result[...]]
 ```
 
 返回带该契约的函数值是允许的；禁止的是把“尚未处理的一次调用结果”作为普通值保存。检查器可以内部表示待处理结果，但不将其暴露为任意可存储类型。语言表面的立即处理契约属于核心静态语义，不能在检查前当类型别名擦除。
@@ -221,7 +221,7 @@ Vec<i32 or ParseError>                      // 非法，改用 Vec<Result<...>>
 
 ### 4.6 Option 与空值
 
-普通 T 不含空值。缺失用 `Option<T>` 表示；没有默认 null、无检查取值或隐式真值转换。`if` 的条件必须是 bool。
+普通 T 不含空值。缺失用 `Option[T]` 表示；没有默认 null、无检查取值或隐式真值转换。`if` 的条件必须是 bool。
 
 先只使用 `Option::none`、`Option::some` 和 match；`T?`、`?.`、`??` 等简写延后。Option 表示缺失，Result 表示有原因的失败，暂不让 `or` 同时服务两者。
 
@@ -247,8 +247,8 @@ match 对 enum 必须穷尽；整数等开放值域必须有兜底分支。模�
 参数多态属于核心：
 
 ```text
-fun identity<T>(x: T) -> T { return x }
-fun map<T, U>(xs: Vec<T>, f: fun(T) -> U) -> Vec<U> { ... }
+fun identity[T](x: T) -> T { return x }
+fun map[T, U](xs: Vec[T], f: fun(T) -> U) -> Vec[U] { ... }
 ```
 
 泛型定义独立检查；不允许仅靠某个实例恰好有字段/运算符就通过。类型参数默认限于普通值；状态句柄、资源、借用视图需要后续独立约束，不能偷偷进入任意 T。
@@ -256,8 +256,8 @@ fun map<T, U>(xs: Vec<T>, f: fun(T) -> U) -> Vec<U> { ... }
 第一版约束使用显式能力字典，避免同时引入 trait、impl、隐式搜索和重载：
 
 ```text
-struct Eq<T> { equal: fun(T, T) -> bool }
-fun same<T>(a: T, b: T, eq: Eq<T>) -> bool {
+struct Eq[T] { equal: fun(T, T) -> bool }
+fun same[T](a: T, b: T, eq: Eq[T]) -> bool {
     return (eq.equal)(a, b)
 }
 ```
@@ -300,7 +300,7 @@ Swift/Rust 提供的启发是精确定义访问持续时间和冲突，不是要
 
 保留 def 常量和 def 函数，但将其与运行期 fun/act 效果轴分开。def 调用在编译期执行，实参须编译期已知；不能获得运行时状态或 I/O。运行期可读取已算好的常量。
 
-第一阶段 def 只调 def；未来可开放调用满足编译期约束的 fun。需要执行步数/递归/内存预算，超限是编译错误。不把优化器常量折叠当作 def 的实现契约，也不立即让普通类型成为任意编译期程序的返回值。
+第一阶段 def 可调用内建纯函数表（`CoreEval` 的 `builtinEvalHandlers` 处理器表：len/abs/min/max、字符串与数组操作等）；用户 `fun` 仍不开放，后续可加入满足编译期约束的 fun。需要执行步数/递归/内存预算，超限是编译错误。不把优化器常量折叠当作 def 的实现契约，也不立即让普通类型成为任意编译期程序的返回值。
 
 ### 6.2 资源清理是核心保证，便利语法可以是糖
 
@@ -322,9 +322,9 @@ pin 只保证地址稳定，不能单独证明对象存活、对齐、初始化�
 
 ### 7.1 容器与字符串
 
-建议使用 `Vec<T>` 表示拥有元素的动态值序列；借用视图另命名 `View<T>`，固定数组保留 `[N]T`。现有 `[]i32` 实际承担拥有型 COW 数组，而原注释称其为 `{pointer,len}` slice，两种语义不应继续混用。
+建议使用 `Vec[T]` 表示拥有元素的动态值序列；借用视图另命名 `View[T]`，固定数组保留 `[N]T`。现有 `[]i32` 实际承担拥有型 COW 数组，而原注释称其为 `{pointer,len}` slice，两种语义不应继续混用。
 
-迁移时可暂把 `[]T` 作为 Vec<T> 的兼容简写，并明确废弃日程；它不得同时表示无所有权视图。Map、Set、List 是库类型，不增加独立控制流。
+迁移时可暂把 `[]T` 作为 Vec[T] 的兼容简写，并明确废弃日程；它不得同时表示无所有权视图。Map、Set、List 是库类型，不增加独立控制流。
 
 `char` 表示 Unicode 标量值、`string` 表示合法 Unicode 文本的建议已定案并实现：字符串不提供可写整数下标，读下标与迭代以标量为单位，字节通过 `bytes()` 独立副本访问，`len(string)` 的单位固定为标量个数。构造入口全部校验 UTF-8，非法编码 trap。当前行为与测试清单见 [字符与字符串操作](char-ops.md)；字素簇库 API 仍未实现，需要单独设计。旧的下标写入模型已移除，相关示例（`caesar`、`infix`、`rpn` 等）已随本次迁移一并改写。
 
@@ -338,7 +338,7 @@ pin 只保证地址稳定，不能单独证明对象存活、对齐、初始化�
 
 ## 8. 模块与名字
 
-**本章已由 [名字体系](name-system.md) 接管(设计定稿,分期实施)**:四根模型
+**本章已由 [名字体系](name-system.md) 接管(设计定稿,期 1/2 已实施)**:四根模型
 (内建根 `%%`/全局根 `::`/文件根/预导入)、builtin 与 std 的分界(内建不可替换,
 标准是 `::std` 下的普通可替换依赖包,无 core/alloc 式分层)、依赖清单与别名纪律、
 保留名制废除。文件即模块、pub 可见性、循环导入拒绝、同一文件只装载一次、
@@ -426,7 +426,7 @@ pattern     = "_" | literal | NAME
 
 词法建议：保留换行边界；括号内或前一 token 明确要求后续操作数时可续行，行末 return/fail 不偷偷吞下一行表达式。裸 fail 仅作为 `or fail` 特例，普通 fail 必须带同一逻辑行的错误表达式。跨行链式调用以行尾操作符或括号明确连接；同一行多个简单语句用分号。
 
-表达式里的显式泛型实参使用 `f::<T>(x)`，类型位置使用 `Vec<T>`，避免把小于比较误当泛型。无参函数声明仍写 `()`。完整规范还需明确 `if Name { ... }` 与 struct 构造的歧义处理；建议条件位置的直接 struct 字面量必须加括号。
+泛型实参不在表达式位书写：类型由约束位绑定（实参、期望位、后置 `as`）；类型位置统一写后缀方括号 `Vec[i32]`，`<` 只剩比较用途。无参函数声明仍写 `()`。完整规范还需明确 `if Name { ... }` 与 struct 构造的歧义处理；建议条件位置的直接 struct 字面量必须加括号。
 
 mut、资源作用域、pin、unsafe、trait、并发不偷偷塞进这份最小语法骨架；它们在扩展各自定案后增加规则。
 
@@ -437,14 +437,14 @@ mut、资源作用域、pin、unsafe、trait、并发不偷偷塞进这份最小
 ```text
 enum Error { negative }
 
-fun append_checked(var xs: Vec<i32>, n: i32) -> Unit or Error {
+fun append_checked(var xs: Vec[i32], n: i32) -> Unit or Error {
     if n < 0 { fail Error::negative }
     push(var xs, n)
     return ()
 }
 
 act main() -> i32 {
-    var xs = vec_empty::<i32>()
+    var xs: Vec[i32] = vec_empty()
     append_checked(var xs, 3) or e => {
         print("append failed")
         return 1
@@ -460,7 +460,7 @@ act main() -> i32 {
 }
 ```
 
-`vec_empty::<i32>()` 是标准库函数调用；它与 struct 的具名字段构造使用不同名称，不引入构造器重载规则。
+`vec_empty()` 的类型由变量标注 `Vec[i32]` 的期望位绑定；它与 struct 的具名字段构造使用不同名称，不引入构造器重载规则。
 
 ## 12. 与现有方案的差异及迁移成本
 
@@ -473,10 +473,10 @@ act main() -> i32 {
 | 写回调用 | `f(x)` 由形参决定 | `f(var x)` | AST/调用解析/所有示例迁移 |
 | enum 名字 | 变体全局可见 | `Enum::case` | 名称解析与模式 AST 调整 |
 | 布局 | 文档给 flat 值特殊表述 | 全部普通值共享相同语义 | 优化保持，测试覆盖表示切换 |
-| 泛型 | 语法占位，实际能力有限 | 参数多态 + 显式字典 | 类型实例化、函数值、布局工作 |
+| 泛型 | 函数与 struct 泛型已实现（单态化 / 实例化注入），约束层 `[T: C]` 已实现 | 参数多态 + 约束 | 已落地；剩余泛型 variant、通用容器 |
 | mut | 对象别名已部分实现 | 状态扩展，限制存储/逃逸 | 现有状态用例需分类核对 |
-| use | 展平名字、丢弃依赖 main | 模块限定和 pub | Load/符号表重大调整 |
-| 容器 | []i32 的 COW 拥有行为 | Vec<T> 与 View<T> 分离 | 库/API/泛型支持 |
+| use | 文件根/`use`/`pub`/通配/目录导入已实现；`::` 全局根与清单未实施 | 模块限定和 pub | 期 3 仍需全局根/清单装载 |
+| 容器 | []i32 的 COW 拥有行为 | Vec[T] 与 View[T] 分离 | 库/API/泛型支持 |
 | 闭包 | 草案用是否能构造 act 限制外层 | 构造效果与调用效果分开 | 函数值检查及捕获规则 |
 | 字符串 | 已有读写和迭代 | 已定案并实现：标量单位、bytes() 字节副本、chr/str 显式构造，非法编码 trap；见 char-ops.md | 详细行为见 [字符与字符串操作](char-ops.md) |
 
@@ -524,9 +524,9 @@ act main() -> i32 {
 - [C1] C++ Core Guidelines，R.1 与资源管理：https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-raii
 - [E1] Koka Book，2.1–2.5（小核心、效果类型、Perceus）：https://koka-lang.github.io/koka/doc/book.html#why-mingen
 
-本地依据：`example.g4`、`src/main/antlr/Lang.g4`、`docs/language-design.md`、`docs/lambda.md`、`parse/Load.kt` 及此前审阅的 Check/Layout/运行时代码。
+本地依据：`src/antlr/LumosParser.g4`、`src/antlr/LumosLexer.g4`、`docs/language-design.md`、`docs/lambda.md`、`src/parse/Load.kt` 及此前审阅的 Check/Layout/运行时代码。
 
-## 15. 契约与泛型提案（设计定稿；契约基座与泛型基座均已实现）
+## 15. 契约与泛型提案（设计定稿；契约基座、泛型函数与泛型 struct 均已实现）
 
 状态：架构与语义已定稿（2026-11 讨论）。**契约基座已实现**（2026-11-11）：
 契约声明（`contract`，依赖 `:>`/`<:` 双向写法、SC 别名等价）、身份铸造
@@ -542,7 +542,7 @@ Self 定位泛化（首参数=方法形态；其他参数位=限定式按该位�
 判定 = 实现集 ⊇ 需求集（编译期，保证能力调用可用）。**分派方式是实现策略**——当前
 = 实例化时静态展开（CoreDispatchCall 符号化节点 → 单态化按定位实参的具体类型解析
 为具体实现调用；约束参数豁免对象域归约、逐类型实例化）；将来可为部分展开+部分动态
-分派（挂点就在 CoreDispatchCall，语义层零改动）。**泛型基座与泛型 struct 已实现**：泛型 fun/act 走混合单态化通道（符号化体检查 + 实参推断 + 实例化键域归约 + Core 深拷贝替换 + 修饰名生成）；泛型 struct 走实例化注入（模板符号化 → `Box[i32]` 在 Check 生成字段已替换的 `Box$i32` 具体声明并入 program.decls，下游 Layout/下降零改动；**全单态化不做域擦除**——字段需要精确类型）；语法统一为后缀方括号 `Name[...]`（声明位 `fun f[T]`、类型位 `Vec[i32]`，与前导的 `[]T`/`[3]T`/`[T]`指针 零重叠；尖括号只剩比较用途，`<<`/`>>` 拆分条款整体消失）。泛型体内以 Var 作 struct 实参（`Box[T]`）与契约层随后。
+分派（挂点就在 CoreDispatchCall，语义层零改动）。**泛型基座与泛型 struct 已实现**：泛型 fun/act 走混合单态化通道（符号化体检查 + 实参推断 + 实例化键域归约 + Core 深拷贝替换 + 修饰名生成）；泛型 struct 走实例化注入（模板符号化 → `Box[i32]` 在 Check 生成字段已替换的 `Box$i32` 具体声明并入 program.decls，下游 Layout/下降零改动；**全单态化不做域擦除**——字段需要精确类型）；语法统一为后缀方括号 `Name[...]`（声明位 `fun f[T]`、类型位 `Vec[i32]`，与前导的 `[]T`/`[3]T`/`[T]`指针 零重叠；尖括号只剩比较用途，`<<`/`>>` 拆分条款整体消失）。泛型体内以 Var 作 struct 实参（`Box[T]`）仍待后续。
 
 ### 15.1 定位
 
@@ -583,23 +583,28 @@ Self 定位泛化（首参数=方法形态；其他参数位=限定式按该位�
 同一条调用协议：方法式在接收者能力集中解析（命中必须唯一），限定式按身份路径
 直取，**永远无歧义**。
 
-### 15.6 泛型基座（已定架构，先行实现）
+### 15.6 泛型基座（已实现）
 
 - **混合单态化**：标量域（iN/uN/f32/f64/bool/char/name）按用到的具体类型逐实例
   生成；对象域（string/array/struct/variant/closure）擦除共享一个 `Obj` 特化体
   （rt 统一表示下与逐类型特化零差别；`[]T` 的标量内联/对象引用槽分叉即此策略的
   既有先例）。**实例化键 = 每类型参数 →（具体标量类型 | Obj 域标记）**。
-- **每实例化检查**：泛型体不预检，按实例的具体替换重查——iN/uN 泛型由此自然成立
-  （每宽度一体，字面量伪类型/符号性/值域全套逐实例照常），未调用的泛型不检查。
+- **符号化预检 + 实例替换期检查**：泛型体先以 `T` 为不透明类型做一次符号化检查
+  （移动/存储/传递/返回之外的操作点名拒绝），实例化后在 Core 深拷贝时按具体替换
+  再做字面量物化与值域检查——两者合起来等价于“每实例化检查”；iN/uN 泛型由此自然
+  成立（每宽度一体，字面量伪类型/符号性/值域全套逐实例照常），未调用的泛型不检查。
 - **约束式实例化（无表达式位实例化语法）**：类型实参只从**约束位**绑定——实参
   类型、期望位（`val` 标注/函数实参/return），以及**后置 `as`**：`foo(x) as i32`
   把 as 目标作为期望穿给调用，返回位的 T 据此绑定（与数字字面量的期望自适应
   同构）。同型 `as` 是合法恒等并**记警告**——除非它承担了实际工作（物化无后缀字面量、
 或绑定泛型返回位的类型参数），冗余的同型转换提示可省略；始终无约束则点名。
   **禁止未使用的泛型参数**（必须出现在参数或返回类型，否则任何约束位都够不着）。
-  由此表达式位不存在任何实例化语法——`::<>`/`f<T>(x)`/`f[T](x)` 之争整体消失。
+  由此表达式位不存在任何实例化语法（没有 `f<...>` / `f[...]` 调用形态），
+  类型实参只从约束位进入。
 - **范围**：v1 只类型参数（编译期值参数后置，供宽度感知体与定长数组泛型化）；
-  fun 先行，struct 泛型随后；`[]T` 保持编译器内建；def 不泛型。
+  泛型 fun/act 与泛型 struct 均已实现（struct 实例化当前只接受具体类型实参，
+  泛型体内写 `Box[T]` 仍未支持，且字段域限 i32/char/bool/对象）；泛型 variant 与
+  通用容器仍未实现；`[]T` 保持编译器内建；def 不泛型。
 - **提升钩子**：`@mono`（手动强制全单态化的性能 pragma）；约束参数在**当前实现**
   下豁免对象域归约（实例键保持具体类型——身份分派依赖定位实参的具体类型，
   AnyObj 共享体会丢失分派信息；这是实现策略，不是语义规则）。

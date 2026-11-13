@@ -14,11 +14,11 @@ Full AST
   -> LLVM IR
 ```
 
-当前实现已落地 Core AST 与 Low-level AST（LLVM 后端只消费 Low，经 `CoreToLow -> LowCheck -> LowToLlvm` 生成 IR）；Full / Standard AST 的拆分仍未开始。
+当前实现已落地 Standard AST(parse 直接产出的前端 AST,`lumos.ast.standard`)、Core AST 与 Low-level AST(LLVM 后端只消费 Low,经 `CoreToLow -> LowCheck -> LowToLlvm` 生成 IR);独立的 Full AST(宏/SDL 展开层)尚未开始。
 
 ## 包结构与分层约定
 
-数据与操作分离：三层 IR 的**节点定义**统一放在 `lumos.ast` 子树（`lumos.ast.standard` / `lumos.ast.core` / `lumos.ast.low`，目录 `src/ast/...`）；对 IR 的**变换与分析**放在顶层包（`lumos.core` 为 Core 上的 pass，`lumos.low` 为 Core→Low 下降与 Low 翻译，`lumos.emit` 仅剩 `LlvmSupport`（LLVM C API 封装，LowToLlvm 共用；直接消费 Core 的旧 emitter 已随 Low 路径切换退役））。跨层共享的词汇（`SemaType`、`TypeAst` 族、`Symbol` 族、声明族）在 `lumos.ast` 根部，按类别分文件（`Shared.kt` 词汇枚举 / `TypeAst.kt` / `SemaType.kt` / `Symbol.kt` / `SharedDecl.kt` / `Pattern.kt`）。
+数据与操作分离：三层 IR 的**节点定义**统一放在 `lumos.ast` 子树（`lumos.ast.standard` / `lumos.ast.core` / `lumos.ast.low`，目录 `src/ast/...`）；对 IR 的**变换与分析**放在顶层包（`lumos.core` 为 Core 上的 pass，`lumos.low` 为 Core→Low 下降与 Low 翻译，`lumos.emit` 仅剩 `LlvmSupport`（LLVM C API 封装，LowToLlvm 共用；直接消费 Core 的旧 emitter 已随 Low 路径切换退役））。跨层共享的词汇（`SemaType`、`TypeAst` 族、`Symbol` 族、声明族、转换分类）在 `lumos.ast` 根部，按类别分文件（`Shared.kt` 词汇枚举 / `TypeAst.kt` / `SemaType.kt` / `Symbol.kt` / `SharedDecl.kt` / `Pattern.kt` / `Conversion.kt` / `ConversionKind.kt`）。编译器内建的名录与 `%%` 树在 `lumos.builtin`（`BuiltinTypes` / `BuiltinFuncs` / `BuiltinTree`），sema/low/lsp 只消费它们；调用检查与下降行为仍留在 sema/low。
 
 ## 各层职责
 
@@ -31,6 +31,7 @@ Full AST
 
 ### Standard AST
 
+- 当前的前端 AST 就是 Standard AST（`lumos.ast.standard`，由 parse 直接构造）；它已去掉词法层细节，但仍保留核心语法糖。
 - 只保留核心语法和显式语法糖，不再包含宏和 SDL 扩展。
 - 用户可见的名字、类型、效果、别名、逃逸等检查在这里完成。
 - 语法糖在进入 Core AST 前被去掉，例如 `for`、表达式形式的 `if`、`match`、`or`、`wrap`。
@@ -43,6 +44,7 @@ Full AST
 - 名字和类型已经确定；所有表达式都带最终 `SemaType`。
 - 控制流逐渐显式化：分支统一到 `CoreMultiBranch`，退出统一到 `CoreExitStmt`，后续再下降成 CFG。
 - 只保留语言语义需要的信息，例如失败顺序、唯一性、所有权所需的结构。
+- 泛型函数模板在结构下降完成后由 `Monomorphize` 展开：深拷贝函数体并替换类型参数，按实例生成具体函数；泛型 struct 则更早在 Check 阶段完成实例化注入（生成字段已替换的具体声明），实例体随后同样接受 LastUse / FailOrder / Uniq / CoreCheck 的全套检查。
 - `CoreCheck` 只验证内部不变量，不承担用户可见诊断。
 
 ### Low-level AST
@@ -123,12 +125,14 @@ enum class InlinePolicy { Normal, ForceInline }
 Standard-like surface AST
   -> Check
   -> Desugar
+  -> CoreEval
   -> LowerFor
   -> Anf
   -> LowerIf
   -> FlattenBranches
   -> LowerMatch
   -> LowerCatch
+  -> Monomorphize
   -> CoreLastUse / CoreFailOrder / CoreUniq
   -> CoreCheck
   -> CoreToLow -> LowToLlvm
@@ -137,4 +141,4 @@ Standard-like surface AST
 后续计划：
 
 1. lambda 下降：把 lambda 从 Core 的高层节点下降成显式闭包转换与目标帧（当前闭包转换发生在 CoreToLow）。
-2. Full AST / Standard AST 拆分：宏与 SDL 的展开、卫生作用域和诊断来源。
+2. Full AST：宏与 SDL 的展开、卫生作用域和诊断来源（Standard AST 已实现，Full AST 尚未开始）。

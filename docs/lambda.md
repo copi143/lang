@@ -51,7 +51,7 @@ fun f() -> i32     // 函数声明返回类型的 ->，与 lambda 无关
 - 参数类型显式。
 - 返回类型不写，由**所有出口共同确定**：`return`/`leave` 带值的类型与尾表达式类型必须一致，全无值为 Unit。
 - 第一版有具体函数类型 `fun(T1, T2) -> R` / `act(T1, T2) -> R`，可写在参数与 `val` 类型上；lambda 对接受 `fun` 参数的位置固定为该具体类型。
-- `T or E` 契约随函数类型保留：`fun(string) -> i32 or E` 与 `fun(string) -> Result<i32, E>` 是不同类型，不隐式互转（core-revision §4.5.3）。若外层成功类型本身是函数类型，返回位置加括号区分。
+- `T or E` 契约随函数类型保留：`fun(string) -> i32 or E` 与 `fun(string) -> Result[i32, E]` 是不同类型，不隐式互转（core-revision §4.5.3）。若外层成功类型本身是函数类型，返回位置加括号区分。
 
 ## return 与 leave（核心规定）
 
@@ -169,7 +169,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 - `test/LambdaTest.kt` 覆盖语法、类型、捕获、颜色、存储、返回、`leave`、非局部 `return`/`fail` 与诊断拒绝；`test/LlvmNonLocalExitTest.kt` 覆盖 LLVM 后端的非局部出口清理、目标 `var` 参数提交/回滚，以及被展开的中间函数不提交 `var` 写回；`test/ResultTest.kt` 覆盖立即处理契约随函数值保留。
 - `test/LlvmEndToEndTest.kt` 使用固定期望输出运行全部示例；`test/LlvmIrTest.kt` 检查 Unit 返回、闭包 ABI、非局部传播和 flat struct 等 IR 结构；`test/LlvmSemanticsTest.kt` 补充 LLVM 端到端语义用例。
 - `test/LlvmSanitizerTest.kt` 用 LLVM ASan pass 插桩 IR，再链接 gcc 的 ASan 运行时，覆盖全部示例以及 COW、可失败 `var` 回滚、Result/`or`/`match`、闭包捕获和非局部出口；缺少 `opt`/clang/gcc ASan 工具链时跳过。`or` 的所选载荷所有权归属表达式结果，Obj/Res 结果会在使用点释放，避免成功值和 fallback 泄漏。
-- `test/CoreAstTest.kt` 检查 surface AST 到 Core AST 的去糖边界、lambda 元数据/捕获保留、声明与函数体分离、CoreLastUse 的 move 判定，以及 CoreCheck 对未解析名字的拒绝；`test/CoreLastUseTest.kt` / `test/CoreFailOrderTest.kt` / `test/CoreUniqTest.kt` 断言 Core 分析结果和唯一变体生成。LLVM 后端只消费 Core 并运行 CoreLastUse/CoreFailOrder/CoreUniq。整体流程见 [Core AST 与去糖](core-ast.md)。
+- `test/CoreAstTest.kt` 检查 surface AST 到 Core AST 的去糖边界、lambda 元数据/捕获保留、声明与函数体分离、CoreLastUse 的 move 判定，以及 CoreCheck 对未解析名字的拒绝；`test/CoreLastUseTest.kt` / `test/CoreFailOrderTest.kt` / `test/CoreUniqTest.kt` 断言 Core 分析结果和唯一变体生成。LLVM 后端只消费 Low（经 `CoreToLow`），CoreLastUse/CoreFailOrder/CoreUniq 在下降前运行。整体流程见 [Core AST 与去糖](core-ast.md)。
 
 ## 实现状态
 
