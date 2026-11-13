@@ -618,7 +618,7 @@ class LlvmSanitizerTest {
             val rtObjFile = dir.resolve("rt.o")
             val bin = dir.resolve("out")
 
-            irFile.toFile().writeText(Compiler().emitLlvm(src, fileName))
+            irFile.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, fileName))
             rtFile.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
 
             exec(

@@ -1,0 +1,7 @@
+/* rt_print_cstr: i8* -> fputs + putchar('\n')。
+   puts 自动加换行，所以只需调用 puts。 */
+ffi fun puts(s: Addr[i8]) -> i32
+
+ffi act rt_print_cstr(s: Addr[i8]) {
+    puts(s)
+}

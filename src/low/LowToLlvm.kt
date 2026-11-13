@@ -19,6 +19,7 @@ class LowToLlvm(
     private val module: LowModule,
     private val skipSimpleRuntime: Boolean = false,
     private val builtinFfiFnNames: Set<String> = emptySet(),
+    private val skipLibcDecl: Boolean = false,
 ) {
     private val m = LlvmModule("lang_low")
 
@@ -32,7 +33,9 @@ class LowToLlvm(
 
     fun emit(): String = m.use { m ->
         emitGlobals()
-        declareLibcFunctions()
+        // .lm 内嵌运行时编译时跳过 libc 声明，避免与主模块的 declareLibcFunctions() 重复。
+        // libc 函数由主模块统一提供。
+        if (!skipLibcDecl) declareLibcFunctions()
         declareUserFunctions()
         // 简易运行时：打印、浮点绝对值、C 字符串比较等，直接生成 IR 定义，不再依赖 rt.c。
         // .lm 内嵌运行时编译时跳过，避免与 .lm 中已实现的函数重复定义。
@@ -292,8 +295,7 @@ class LowToLlvm(
         // 6) rt_print_str: void (Obj*) - payload 直接 fwrite
         generatePrintStr("rt_print_str")
 
-        // 7) rt_print_cstr: void (i8*) - fputs
-        generatePrintCStr("rt_print_cstr")
+        // 7) rt_print_cstr: void (i8*) - fputs - 已迁移到 resources/runtime/rt_print_cstr.lm
 
         // 8) rt_put_ascii: void (i32) - putchar
         generatePutAscii("rt_put_ascii")

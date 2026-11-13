@@ -175,7 +175,7 @@ internal fun Check.exprStmt(stmt: ExprStmt, resultValue: Boolean, expected: Sema
     }
 }
 
-/** 纯调用作为语句:仅当是 act 或带非 val 参数( inout 有副作用)时放行。 */
+/** 纯调用作为语句:仅当是 act、ffi fun 或带非 val 参数( inout 有副作用)时放行。 */
 internal fun Check.checkUnusedCall(call: CallExpr) {
     val sym = when (val c = call.callee) {
         is NameExpr -> lookup(c.name, c.span)
@@ -183,7 +183,9 @@ internal fun Check.checkUnusedCall(call: CallExpr) {
     }
     when (sym) {
         is FunSymbol -> {
-            if (sym.type.color != Color.Act && sym.paramKinds.all { it == BindKind.Val }) {
+            // ffi 外部函数忽略返回值是合理的(C 语言惯例)
+            if (sym.isFfi) Unit
+            else if (sym.type.color != Color.Act && sym.paramKinds.all { it == BindKind.Val }) {
                 diagnostics.error(
                     Category.Effect, call.span, "函数调用结果未被使用：无副作用的操作不能作为语句"
                 )

@@ -102,7 +102,8 @@ class Compiler {
 
 
     /** 从 LLVM IR 中提取 .lm 运行时的内容，剥离模块头部、declare 声明与 @global 全局变量，
-     * 只保留 define 函数定义，避免与主模块的 declareLibcFunctions() 重复定义。 */
+     * 只保留 define 函数定义。.lm 中调用的 libc 函数（如 puts/printf）由主模块的
+     * declareLibcFunctions() 统一提供，不需要在 .lm 中重复声明。 */
     private fun extractLlvmDefinitions(ir: String): String {
         val lines = ir.lines()
         val result = mutableListOf<String>()
@@ -167,7 +168,7 @@ class Compiler {
     }
 
     /** 内置运行时 .lm 资源列表，按依赖顺序排列。 */
-    internal val builtinLmResources: List<String> = listOf("rt_fabs.lm")
+    internal val builtinLmResources: List<String> = listOf("rt_fabs.lm", "rt_print_cstr.lm")
 
     /** 由内置 .lm 资源定义的 ffi 函数名集合，用于避免在主模块中重复 declare。 */
     internal val builtinFfiFnNames: MutableSet<String> = mutableSetOf()
@@ -177,7 +178,9 @@ class Compiler {
         val src = Compiler::class.java.getResource("/runtime/$name")!!.readText()
         val low = CoreToLow().lower(lowerToCore(src, name))
         LowCheck(low).check()
-        val ir = LowToLlvm(low, skipSimpleRuntime = true).emit()
+        // skipLibcDecl = true：.lm 中不声明 libc 函数，避免与主模块重复。
+        // .lm 中调用的 libc 函数（如 puts）由主模块的 declareLibcFunctions() 统一提供。
+        val ir = LowToLlvm(low, skipSimpleRuntime = true, skipLibcDecl = true).emit()
         // 记录 .lm 中定义的函数名（从 define 行提取）
         for (line in ir.lines()) {
             val trimmed = line.trimStart()
