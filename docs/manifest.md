@@ -111,9 +111,14 @@ net = "netstack:3.0.1"
 out = "bin"            # 输出子目录(默认见 §6)
 opt = "debug"          # debug|release(v1 单模式,占位)
 
+[run]
+exit = "normal"        # full|normal|fast|abort;默认 normal
+
 [dev-dependencies]     # 测试期依赖(测试框架落地时生效)
 [workspace]            # 多包工作区(成员清单;单包阶段为空)
 ```
+
+`[run] exit` 的语义、四档模式与优先级见 [程序退出清理](exit-cleanup.md)。
 
 ## 9. 示例三则
 

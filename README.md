@@ -72,5 +72,6 @@ LowerFor → Anf → LowerIf → FlattenBranches → LowerMatch → LowerCatch �
 - [docs/char-ops.md](docs/char-ops.md) — 字符与字符串操作
 - [docs/name-system.md](docs/name-system.md) — 名字体系(`%%`/`::`/文件根/预导入)
 - [docs/manifest.md](docs/manifest.md) — 项目清单规范(设计定稿,未实施)
+- [docs/exit-cleanup.md](docs/exit-cleanup.md) — 程序退出清理模式(设计定稿,未实施)
 - [docs/core-revision.md](docs/core-revision.md) — 语法核心修订提案
 - [docs/lsp.md](docs/lsp.md) — LSP 服务(lumos-lsp,编辑器集成)
