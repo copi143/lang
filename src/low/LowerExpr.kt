@@ -99,14 +99,11 @@ internal fun CoreToLow.FunctionLowering.lowerNew(expr: CoreNewExpr): LV {
         val fs = fieldSema[f.name] ?: SemaType.Unit
         // bool 字段按 i32 槽存储(record 槽恒 4 字节)。
         if (fs == SemaType.Bool) v = widenBoolToI32(v)
-        // 标量字段值适配到 i32 record 槽：窄整零/符号扩展到 i32，宽整截断到 i32，
-        // 使 i8/i16/i64/i128/u200 等任意宽度整数均可作为 struct 标量字段。
-        if (fs is SemaType.Bits && fs.arith != NumArith.Float && fs.width != 32) {
+        // 窄整字段值适配到 i32 record 槽：零/符号扩展到 i32（读出时截回，往返无损）。
+        // >32 位整数在 sema 字段域已点名拒绝（4 字节槽存不下）。
+        if (fs is SemaType.Bits && fs.arith != NumArith.Float && fs.width < 32) {
             val wide = builder.temp(LowI32)
-            val kind = when {
-                fs.width < 32 -> if (fs.arith == NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
-                else -> LowCastKind.Trunc
-            }
+            val kind = if (fs.arith == NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
             builder.emit(LowCast(wide, v, LowI32, kind))
             v = wide
         }
@@ -213,8 +210,18 @@ internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
         val (get, _) = scalarSlotFns(structName)
         val raw = builder.temp(LowI32)
         callRt(raw, get, listOf(recv.value, LowConstInt(index.toLong(), LowI32)))
-        // bool 字段按 i32 槽存储,读出截到 i1。
-        if (expr.type == SemaType.Bool) LV(truncI32ToBool(raw), false) else LV(raw, false)
+        when {
+            // bool 字段按 i32 槽存储,读出截到 i1。
+            expr.type == SemaType.Bool -> LV(truncI32ToBool(raw), false)
+            // 窄整字段从 i32 槽读出后截回字段宽度：构造/写入时已扩展入槽，截断即还原。
+            expr.type is SemaType.Bits && expr.type.arith != NumArith.Float && expr.type.width < 32 -> {
+                val fieldTy = ctx.lowTypeOf(expr.type)
+                val narrow = builder.temp(fieldTy)
+                builder.emit(LowCast(narrow, raw, fieldTy, LowCastKind.Trunc))
+                LV(narrow, false)
+            }
+            else -> LV(raw, false)
+        }
     }
     borrowReceiver(recv, expr.receiver.type)
     return out
@@ -305,8 +312,13 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
         error("CoreToLow: 未知绑定 ${expr.name}")
     }
     val type = ctx.lowTypeOf(expr.type)
-    // pin 块内，pinned 变量类型为 Addr[T] 或 [T]，直接返回槽地址（指针值），不加载
-    if (expr.type is SemaType.Addr || expr.type is SemaType.Ptr) {
+    // pin 块内（Check 把 pinned 绑定的引用类型改写为 [T]），名字即绑定槽地址，不加载。
+    // 判据按声明类型：真正的指针绑定（声明即 [T]/Addr[T]）必须 load 出指针值，
+    // 否则指针的复制/传参/比较都会拿到槽地址而非指针值；
+    // 只有"声明不是指针、引用类型却是指针"的改写形态才返回槽地址。
+    val declared = symbol?.type
+    val declaredIsPtr = declared is SemaType.Addr || declared is SemaType.Ptr
+    if (symbol != null && !declaredIsPtr && (expr.type is SemaType.Addr || expr.type is SemaType.Ptr)) {
         return LV(slot, false)
     }
     val result = builder.temp(type)

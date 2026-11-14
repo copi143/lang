@@ -630,4 +630,121 @@ class LlvmSemanticsTest {
         val msgs = err.diagnostics.map { it.message }.joinToString("\n")
         assertTrue(msgs.contains("pin 作用域内禁止返回"), "消息: $msgs")
     }
+
+    @Test
+    fun narrowStructFieldRoundTrip() {
+        // 窄整字段(i8)构造、写入、读取三路径往返无损:
+        // 构造 -1 经 SExt 入 i32 槽,读出截回 i8 应仍为 -1;写入同理。
+        runs(
+            """
+            struct N { b: i8 }
+            act main -> i32 {
+                var s = N#{ b: -1 }
+                print(s.b)
+                s.b = -3
+                print(s.b)
+                return 0
+            }
+            """.trimIndent(),
+            "-1\n-3\n",
+        )
+    }
+
+    @Test
+    fun pointerValueFlowsThroughBinding() {
+        // 指针值经绑定与 ANF 物化后仍是指针值(而非绑定槽地址):
+        // null 地址往返 i64 必须是 0;经 ANF 临时中转同理。
+        runs(
+            """
+            act main -> i32 {
+                val p: Addr[i32] = 0'i64 bitcast Addr[i32]
+                val n = p bitcast i64
+                print(n to i32)
+                val q: Addr[i32] = p
+                print(q bitcast i64 to i32)
+                return 0
+            }
+            """.trimIndent(),
+            "0\n0\n",
+        )
+    }
+
+    @Test
+    fun pinAddressReachesFfi() {
+        // pin 的核心用例:pin 作用域内把本地变量的地址交给 FFI,写入对变量可见。
+        // memset 把 x 的 4 字节清零,读回应为 0(此前会双重取址,清的是 ANF 临时槽)。
+        runs(
+            """
+            ffi fun memset(s: Addr[i32], c: i32, n: i64) -> Addr[i8]
+            act main -> i32 {
+                var x: i32 = 42
+                with pin x {
+                    memset(x bitcast Addr[i32], 0, 4)
+                    print(x[])
+                    return 0
+                }
+            }
+            """.trimIndent(),
+            "0\n",
+        )
+    }
+
+    @Test
+    fun pinInnerShadowedBindingIsIndependent() {
+        // pin 按符号身份跟踪:内层同名新绑定不受外层 pin 影响。
+        runs(
+            """
+            act main -> i32 {
+                var x: i32 = 1
+                with pin x {
+                    val x: i32 = 2
+                    print(x)
+                    return 0
+                }
+            }
+            """.trimIndent(),
+            "2\n",
+        )
+    }
+
+    @Test
+    fun pinOnParamCanPassAddress() {
+        // pin 参数:val 参数同样有稳定槽地址,可交给 FFI。
+        runs(
+            """
+            ffi fun memset(s: Addr[i32], c: i32, n: i64) -> Addr[i8]
+            act main -> i32 {
+                print(clear(7))
+                return 0
+            }
+            fun clear(v: i32) -> i32 {
+                with pin v {
+                    memset(v bitcast Addr[i32], 0, 4)
+                    return v[]
+                }
+            }
+            """.trimIndent(),
+            "0\n",
+        )
+    }
+
+    @Test
+    fun strToAddrCastRejected() {
+        // Lumos string 是堆上 Obj(头部 + 非 NUL 结尾 payload),bitcast 成 Addr[T]
+        // 得到的是头部地址而非 C 字符串,语义不健全,点名拒绝。
+        val err = assertFailsWith<CompileError> {
+            Compiler().emitLlvmWithBuiltins(
+                """
+                act main -> i32 {
+                    val s = "hello"
+                    val p = s bitcast Addr[i8]
+                    return 0
+                }
+                """.trimIndent(),
+                "test.lm",
+            )
+        }
+        val msgs = err.diagnostics.map { it.message }.joinToString("\n")
+        assertTrue(msgs.contains("禁止的指针转换"), "消息: $msgs")
+    }
 }

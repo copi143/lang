@@ -275,15 +275,16 @@ class LowToLlvm(
     /** 获取 libc 函数 (函数指针, 类型)。 */
     private fun libcFunction(name: String): Pair<Long, Long> = libcFns.getValue(name)
 
-    /** 生成简易运行时函数的 IR 定义：打印系列、C 字符串比较、put_ascii。 */
+    /** 生成简易运行时函数的 IR 定义：打印系列、C 字符串比较。
+     * rt_put_ascii / rt_print_bool / rt_fabs 已迁移到 .lm，不在此处生成。 */
     private fun generateSimpleRuntime() {
-        // 1) rt_print_i32: void (i32)
+        // 1) rt_print_i32: void (i32) - printf("%d\n", v)
         generatePrintInt("rt_print_i32", m.i32, "%d\n")
 
-        // 2) rt_print_i64: void (i64)
+        // 2) rt_print_i64: void (i64) - printf("%lld\n", v)
         generatePrintInt("rt_print_i64", m.i64, "%lld\n")
 
-        // 3) rt_print_f64: void (double)
+        // 3) rt_print_f64: void (double) - printf("%g\n", v)
         generatePrintFloat("rt_print_f64", m.f64)
 
         // 5) rt_print_char: void (i32 codepoint) - UTF-8 编码后写入
@@ -294,10 +295,6 @@ class LowToLlvm(
 
         // 7) rt_print_cstr: void (i8*) - fputs
         generatePrintCStr("rt_print_cstr")
-
-        // 8) rt_put_ascii: void (i32) - putchar - 已迁移到 resources/runtime/rt_put_ascii.lm
-
-        // 9) rt_fabs: double (double) - 已迁移到 resources/runtime/rt_fabs.lm
 
         // 10) rt_cstr_eq: i32 (i8*, i8*) - strcmp == 0
         generateCStrEq("rt_cstr_eq")
@@ -451,7 +448,8 @@ class LowToLlvm(
         m.retVoid()
     }
 
-    /** rt_print_cstr: i8* -> fputs + putchar('\n')。 */
+    /** rt_print_cstr: Obj* -> puts(cstr) + '\n'。
+     *  调用者保证传入的指针已指向以 '\0' 结尾的 C 字符串数据。 */
     private fun generatePrintCStr(name: String) {
         val fnTy = m.typeFunction(m.void, listOf(m.ptr))
         val fn = m.addFunction(name, fnTy)
@@ -462,21 +460,6 @@ class LowToLlvm(
         val (fputs, fputsTy) = libcFunction("puts") // 用 puts 替代 fputs+putchar('\n')
         m.call(fputsTy, fputs, listOf(cstr))
         m.retVoid()
-    }
-
-    /** rt_fabs: double -> 手动实现 fabs (x < 0 ? -x : x)。 */
-    private fun generateFabs(name: String) {
-        val fnTy = m.typeFunction(m.f64, listOf(m.f64))
-        val fn = m.addFunction(name, fnTy)
-        rtFns[name] = fn to fnTy
-        val param = LLVMCore.LLVMGetFirstParam(fn)
-        val entry = m.appendBlock(fn, "entry")
-        m.positionAtEnd(entry)
-        val zero = m.constReal(m.f64, 0.0)
-        val cond = m.fcmp(LlvmPred.Folt, param, zero, "cond")
-        val neg = m.fSub(zero, param, "neg")
-        val result = m.select(cond, neg, param, "result")
-        m.ret(result)
     }
 
     /** rt_cstr_eq: i8*, i8* -> strcmp == 0 ? 1 : 0。 */

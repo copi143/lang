@@ -6,6 +6,7 @@ package lumos.low
  * LowerNonLocal.kt。程序级状态经 `ctx` 访问。
  */
 
+import lumos.ast.NumArith
 import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.ast.low.*
@@ -164,6 +165,13 @@ private fun CoreToLow.FunctionLowering.assignField(t: CoreFieldLValue, stmt: Cor
         var v = lowerExpr(stmt.value).value
         // bool 字段按 i32 槽存储,与构造路径对称。
         if (fieldSema == SemaType.Bool) v = widenBoolToI32(v)
+        // 窄整字段扩展到 i32 槽,与构造路径对称(读出时截回)。
+        if (fieldSema is SemaType.Bits && fieldSema.arith != NumArith.Float && fieldSema.width < 32) {
+            val wide = builder.temp(LowI32)
+            val kind = if (fieldSema.arith == NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
+            builder.emit(LowCast(wide, v, LowI32, kind))
+            v = wide
+        }
         val (_, set) = scalarSlotFns(structName)
         callRt(null, set, listOf(obj, LowConstInt(index.toLong(), LowI32), v))
     }

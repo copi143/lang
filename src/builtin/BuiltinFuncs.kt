@@ -92,4 +92,14 @@ object BuiltinFuncs {
     }
 
     fun path(path: String): List<String> = path.split('.')
+
+    /**
+     * libc 保留名：后端 LowToLlvm.declareLibcFunctions 固定声明的外部符号（含 stdout 全局）。
+     * ffi 声明与之重名时 LLVM 会把用户声明静默改名（如 puts -> puts.1），产生无法链接的声明，
+     * 因此在 sema 注册 ffi 时点名拒绝。本表是 declareLibcFunctions 的镜像，修改后者时须同步。
+     */
+    val ffiLibcReserved: Set<String> = setOf(
+        "printf", "puts", "fwrite", "putchar", "strcmp",
+        "memcmp", "strlen", "malloc", "free", "memcpy", "abort", "stdout",
+    )
 }

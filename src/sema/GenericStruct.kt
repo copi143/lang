@@ -37,14 +37,14 @@ internal fun Check.instantiateStruct(decl: StructDecl, args: List<SemaType>, spa
         val binding = decl.genericParams.zip(args).toMap()
         val fields = decl.fields.map { f ->
             val sema = f.sema?.let { substituteVars(it, binding) } ?: SemaType.Error
-            // 具体字段域校验(与普通 struct 同款):标量槽当前仅 i32/char/bool;
+            // 具体字段域校验(与普通 struct 同款):标量槽当前仅 ≤32 位整数/char/bool;
             // 模板符号化检查放过的 T=i64 在此点名,而不是下沉后炸内部错误。
             val scalarOk = sema == SemaType.Char || sema == SemaType.Bool ||
-                    (sema is SemaType.Bits && sema.width == 32 && sema.arith != NumArith.Float)
+                    (sema is SemaType.Bits && sema.width <= 32 && sema.arith != NumArith.Float)
             if (sema != SemaType.Error && !scalarOk && !sema.isObjType) {
                 diagnostics.error(
                     Category.Unimplemented, f.span,
-                    "泛型实例 $mangled 的字段 ${f.name} 类型(${TypeDisplay.type(sema)})超出当前字段域(i32/char/bool 或对象)",
+                    "泛型实例 $mangled 的字段 ${f.name} 类型(${TypeDisplay.type(sema)})超出当前字段域(≤32 位整数/char/bool 或对象)",
                 )
             }
             FieldDecl(f.name, f.type, f.span, sema)

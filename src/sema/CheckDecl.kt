@@ -2,6 +2,7 @@ package lumos.sema
 
 import lumos.ast.*
 import lumos.ast.standard.*
+import lumos.builtin.BuiltinFuncs
 import lumos.diag.Category
 import lumos.diag.Span
 import kotlin.collections.*
@@ -62,6 +63,15 @@ internal fun Check.registerDecls(program: Program) {
                         diagnostics.error(Category.Name, decl.span, "ffi 函数不支持契约实现位名: ${decl.name}")
                     } else if (decl.genericParams.isNotEmpty()) {
                         diagnostics.error(Category.Unimplemented, decl.span, "ffi 函数不支持泛型")
+                    } else if (decl.name in BuiltinFuncs.ffiLibcReserved &&
+                        !isBuiltinRuntimeSource(program.declFiles[decl])
+                    ) {
+                        // 与后端固定声明的 libc 符号重名会被 LLVM 静默改名(puts -> puts.1)，
+                        // 产生无法链接的声明，在此点名。
+                        diagnostics.error(
+                            Category.Name, decl.span,
+                            "ffi 函数名与 libc 保留符号冲突：${decl.name}，请换一个名字",
+                        )
                     } else {
                         val existing = functions[decl.name]
                         if (existing != null && existing !is BuiltinSymbol) {
@@ -259,16 +269,17 @@ internal fun Check.checkDecls(program: Program) {
                                     "name 字段布局尚未实现；请先使用局部变量或参数保存 name"
                                 )
                             }
-                            // 标量字段域:所有整数(任意宽度)均可作 flat 标量字段;
-                            // 浮点与 name/对象字段另行处理(下层暂无对应存储路径,在此点名)。
+                            // 标量字段域:≤32 位整数均可作 flat 标量字段(窄整经 zext/sext
+                            // 适配进 4 字节槽,读出截回,往返无损);
+                            // >32 位整数、浮点与 name/对象字段另行处理(下层暂无对应存储路径,在此点名)。
                             val scalarFieldOk = t == SemaType.Char || t == SemaType.Bool ||
-                                (t is SemaType.Bits && t.arith != NumArith.Float)
+                                (t is SemaType.Bits && t.width <= 32 && t.arith != NumArith.Float)
                             if (!scalarFieldOk && !t.isObjType && t !is SemaType.Error &&
                                 t !is SemaType.Or && t != SemaType.Name
                             ) {
                                 diagnostics.error(
                                     Category.Unimplemented, it.span,
-                                    "struct 标量字段当前仅支持 i32/char/bool（对象字段不受限）",
+                                    "struct 标量字段当前仅支持 ≤32 位整数/char/bool（对象字段不受限）",
                                 )
                             }
                         }
@@ -725,6 +736,14 @@ internal fun Check.literalKey(value: Expr): Any? = when (value) {
     is CharLit -> value.value
     is StringLit -> value.value
     else -> null
+}
+
+/** 内置运行时源文件(rt_*.lm)：它们声明 libc 符号(如 rt_put_ascii.lm 声明 putchar)是常态，
+ *  豁免 libc 保留名检查；用户源文件的同类声明仍被点名。declFiles 存绝对路径，取末段判断。 */
+internal fun isBuiltinRuntimeSource(file: String?): Boolean {
+    if (file == null) return false
+    val name = file.substringAfterLast('/')
+    return name.startsWith("rt_") && name.endsWith(".lm")
 }
 
 /** 检查类型是否可用于 FFI 参数/返回值：支持整数(i1~i64/u1~u64)、浮点(f32/f64)、bool、Unit(作为返回值)、指针([T] 安全 / Addr[T] 原始)。ffi 返回不能是 [T]，只能是 Addr[T] 或标量。 */

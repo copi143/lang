@@ -14,7 +14,9 @@ fun main(args: Array<String>) {
     try {
         val compiler = Compiler()
         if (opts.emitLlvm) {
-            val ir = compiler.emitLlvm(opts.input.toFile().readText(), opts.input.toString())
+            // 与 compileToBinary 同源：内置 .lm 运行时(rt_fabs/rt_print_bool/rt_put_ascii)
+            // 经 emitLlvmWithBuiltins 前置，否则 IR 只含对它们的调用而无定义。
+            val ir = compiler.emitLlvmWithBuiltins(opts.input.toFile().readText(), opts.input.toString())
             if (opts.output != null) opts.output.writeText(ir) else print(ir)
         } else {
             val out = opts.output ?: Path(opts.input.fileName.toString().removeSuffix(".lm"))

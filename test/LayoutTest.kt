@@ -241,26 +241,31 @@ class LayoutTest : LumosTest() {
     }
 
     @Test
-    fun allFixedWidthIntsAreLayoutScalars() {
-        // 所有固定宽度整数(i8/i16/i32/i64/i128/u8/u16/u32/u64/u128)均可作为
-        // struct 标量字段，并通过完整编译流程(Check→Layout→Core→Low→LLVM IR)。
-        // 仅初始化字段而不调用 print(print 目前对窄整有通道适配,非本测试点)。
+    fun scalarIntFieldsUpTo32BitsRoundTrip() {
+        // ≤32 位整数(i8/i16/i32/u8/u16/u32 及任意宽度 i24)均可作为 struct 标量字段：
+        // 构造、写入、读取走完整流程(Check→Layout→Core→Low,含 LowCheck)。
+        // 窄整经扩展入 i32 槽、读出截回，构造/写入/读取三路径都必须类型一致。
         Compiler().emitLlvm(
             """
-            struct AllInts {
+            struct AllNarrow {
                 a: i8
                 b: i16
                 c: i32
-                d: i64
-                e: i128
                 f: u8
                 g: u16
                 h: u32
-                i: u64
-                j: u128
+                w: i24
             }
             act main -> i32 {
-                var s = AllInts#{ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10 }
+                var s = AllNarrow#{ a: -1, b: 2, c: 3, f: 6, g: 7, h: 8, w: 100 }
+                s.b = 9
+                val r1 = s.a
+                val r2 = s.b
+                val r3 = s.c
+                val r4 = s.f
+                val r5 = s.g
+                val r6 = s.h
+                val r7 = s.w
                 return 0
             }
             """.trimIndent(),
@@ -268,16 +273,30 @@ class LayoutTest : LumosTest() {
     }
 
     @Test
-    fun arbitraryWidthIntsAreLayoutScalars() {
-        // 任意宽度整数(i24/u200…)同样可作为 struct 标量字段并通过完整编译流程。
-        Compiler().emitLlvm(
+    fun wideScalarFieldsRejected() {
+        // >32 位整数存不进 4 字节标量槽(截断会静默丢数据),在字段域点名拒绝。
+        val d = assertDiagnostic(
             """
-            struct Wide { w: i24 x: u200 }
+            struct Big { x: i64 }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+            "≤32 位整数",
+        )
+        assertTrue(d.message.contains("struct 标量字段"))
+    }
+
+    @Test
+    fun wideGenericInstanceFieldRejected() {
+        // 泛型实例 T=i64 同样被字段域拦截(与普通 struct 同款规则)。
+        assertDiagnostic(
+            """
+            struct Box[T] { item: T }
             act main -> i32 {
-                var s = Wide#{ w: 100, x: 200 }
+                val b = Box[i64]#{ item: 5 }
                 return 0
             }
             """.trimIndent(),
+            "超出当前字段域",
         )
     }
 }

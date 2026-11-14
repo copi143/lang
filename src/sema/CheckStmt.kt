@@ -112,14 +112,7 @@ internal fun Check.returnStmt(stmt: ReturnStmt) {
         )
     }
     // pin 作用域内禁止返回 pinned 变量
-    stmt.value?.let { v ->
-        if (v is NameExpr && pinned.contains(v.name)) {
-            diagnostics.error(
-                Category.Alias, stmt.span,
-                "pin 作用域内禁止返回 '${v.name}'：地址必须保持稳定"
-            )
-        }
-    }
+    rejectPinnedEscape(stmt.value, stmt.span, "返回 ")
     // Or 返回函数的 return x 即 Ok(x)。期望仍穿完整 Or(Result 构造需要上下文),
     // 整型伪值在此后置沉淀:按 ok 侧物化。
     var ty = stmt.value?.let { expr(it, expected = currentReturn) } ?: SemaType.Unit
@@ -150,6 +143,8 @@ internal fun Check.leaveStmt(stmt: LeaveStmt) {
         stmt.value?.let { expr(it) }
         return
     }
+    // pin 作用域内禁止经非局部退出把 pinned 变量带出作用域
+    rejectPinnedEscape(stmt.value, stmt.span, "经 leave 传出 ")
     if (ctx !== lambdaCtxs.last()) {
         // 跨 lambda 退出：当前 lambda 到目标 lambda（不含目标）之间的 lambda
         // 都会把控制流经目标帧带走，因此都不得逃逸（目标帧须存活）。
@@ -196,9 +191,26 @@ internal fun Check.pinStmt(stmt: PinStmt) {
         }
     }
     // 进入 pin 作用域：标记 x 为 pinned，检查块体
-    pinned += stmt.name
+    pinned += sym
     block(stmt.body)
-    pinned -= stmt.name
+    pinned -= sym
+}
+
+/**
+ * 值若是（剥括号后的）pinned 变量名则点名拒绝：pin 块内禁止把 pinned 变量
+ * 经 return/leave 传出作用域（地址必须保持稳定）。
+ */
+private fun Check.rejectPinnedEscape(value: StandardExpr?, span: Span, verb: String) {
+    var n = value ?: return
+    while (n is GroupExpr) n = n.inner
+    if (n !is NameExpr) return
+    val sym = lookupQuiet(n.name) ?: return
+    if (sym in pinned) {
+        diagnostics.error(
+            Category.Alias, span,
+            "pin 作用域内禁止${verb}'${n.name}'：地址必须保持稳定",
+        )
+    }
 }
 
 /** 纯调用作为语句:仅当是 act、ffi fun 或带非 val 参数( inout 有副作用)时放行。 */
@@ -236,7 +248,7 @@ internal fun Check.assign(stmt: AssignStmt) {
             val sym = lookup(t.name, t.span) ?: return
             t.symbol = sym
             // pin 作用域内禁止对 pinned 变量赋值
-            if (pinned.contains(t.name)) {
+            if (sym in pinned) {
                 diagnostics.error(
                     Category.Alias, t.span,
                     "pin 作用域内禁止对 '${t.name}' 赋值：地址必须保持稳定"
