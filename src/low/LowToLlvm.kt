@@ -197,7 +197,9 @@ class LowToLlvm(
             val ty = m.typeFunction(fn.ret?.let { lowType(it) } ?: m.void, fn.params.map { lowType(it.type) })
             // ffi 外部函数名字直译 LLVM，不加 `fn_` 前缀；普通函数加 `fn_` 前缀。
             val llvmName = if (fn.isFfi) fn.name else "fn_${fn.name}"
-            llvmFns[fn.name] = m.addFunction(llvmName, ty) to ty
+            val llvmFn = m.addFunction(llvmName, ty) to ty
+            llvmFns[fn.name] = llvmFn
+            if (fn.isFfi) applyFfiParamAttributes(llvmFn.first, fn)
         }
     }
 
@@ -205,6 +207,30 @@ class LowToLlvm(
     private fun rtFunction(name: String, type: LowType.Func): Pair<Long, Long> = rtFns.getOrPut(name) {
         val ty = lowType(type)
         m.addFunction(name, ty) to ty
+    }
+
+    /** ffi 函数声明的参数属性:byval(结构内存传参)/sret(隐藏返回指针),类型取 pointee。 */
+    private fun applyFfiParamAttributes(llvmFn: Long, lowFn: LowFunction) {
+        lowFn.params.forEachIndexed { i, p ->
+            val pointee = (p.type as? LowType.Ptr)?.pointee ?: return@forEachIndexed
+            if (!p.byval && !p.sret) return@forEachIndexed
+            val kindName = if (p.sret) "sret" else "byval"
+            val kind = LLVMCore.LLVMGetEnumAttributeKindForName(kindName)
+            val attr = LLVMCore.LLVMCreateTypeAttribute(m.context, kind, lowType(pointee))
+            LLVMCore.LLVMAddAttributeAtIndex(llvmFn, i + 1, attr)
+        }
+    }
+
+    /** ffi 调用点的同名参数属性(与声明一致,LLVM 按调用点属性降低)。 */
+    private fun applyFfiCallSiteAttributes(call: Long, lowFn: LowFunction) {
+        lowFn.params.forEachIndexed { i, p ->
+            val pointee = (p.type as? LowType.Ptr)?.pointee ?: return@forEachIndexed
+            if (!p.byval && !p.sret) return@forEachIndexed
+            val kindName = if (p.sret) "sret" else "byval"
+            val kind = LLVMCore.LLVMGetEnumAttributeKindForName(kindName)
+            val attr = LLVMCore.LLVMCreateTypeAttribute(m.context, kind, lowType(pointee))
+            LLVMCore.LLVMAddCallSiteAttribute(call, i + 1, attr)
+        }
     }
 
     private fun emitMainWrapper() {
@@ -590,9 +616,9 @@ class LowToLlvm(
             when (inst) {
                 is LowAlloca -> temps[inst.result.id] = m.alloca(lowType(inst.type), inst.name ?: "")
 
-                is LowLoad -> temps[inst.result.id] = m.load(lowType(inst.type), value(inst.ptr))
+                is LowLoad -> temps[inst.result.id] = m.load(lowType(inst.type), value(inst.ptr), align = inst.align)
 
-                is LowStore -> m.store(value(inst.value), value(inst.ptr))
+                is LowStore -> m.store(value(inst.value), value(inst.ptr), align = inst.align)
 
                 is LowGep -> emitGep(inst)
 
@@ -610,6 +636,9 @@ class LowToLlvm(
                     val lowSig = (inst.callee as LowFuncRef).type
                     val args = adaptArgs(lowSig, inst.args)
                     val result = m.call(fnTy, callee, args, "call")
+                    // ffi 函数的 byval/sret 需在调用点重复声明(与函数声明属性一致)。
+                    val calleeLow = module.functions.firstOrNull { it.name == inst.callee.name && it.isFfi }
+                    if (calleeLow != null) applyFfiCallSiteAttributes(result, calleeLow)
                     inst.result?.let { temps[it.id] = result }
                 }
 
@@ -657,8 +686,13 @@ class LowToLlvm(
         private fun emitGep(inst: LowGep) {
             val pointee =
                 (typeOf(inst.base) as? LowType.Ptr)?.pointee ?: error("LowToLlvm: gep 基址没有 pointee")
-            val index = (inst.indices.single() as LowConstInt).value
-            temps[inst.result.id] = m.structGep(lowType(pointee), value(inst.base), index.toInt())
+            temps[inst.result.id] = if (inst.byteIndexed) {
+                // 元素字节寻址(通用 GEP):索引按 pointee 元素大小缩放。
+                m.gep(lowType(pointee), value(inst.base), inst.indices.map { value(it) })
+            } else {
+                val index = (inst.indices.single() as LowConstInt).value
+                m.structGep(lowType(pointee), value(inst.base), index.toInt())
+            }
         }
 
         /** 浮点操作数走 fcmp,整数走 icmp(按 LowType 分派,句柄只作转换)。 */

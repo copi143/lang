@@ -17,15 +17,7 @@ import lumos.ast.core.CoreNameLValue
 import lumos.ast.low.*
 
 /** 托管对象类型：进入 rc 世界的值。struct 一律走运行时对象（flat 布局优化属后端）。 */
-internal fun CoreToLow.FunctionLowering.isObj(type: SemaType): Boolean = when (type) {
-    SemaType.Str, is SemaType.Array -> true
-    is SemaType.Struct -> true
-    is SemaType.Fun -> true // 闭包是 rt 堆对象（RT_CLOSURE 的 free 自带 env 回收）
-    is SemaType.Variant -> type.name !in ctx.flatVariants
-    SemaType.AnyObj -> true // 泛型擦除体里 T 的定型:统一 rt 对象表示
-    is SemaType.Or -> false
-    else -> false
-}
+internal fun CoreToLow.FunctionLowering.isObj(type: SemaType): Boolean = ctx.isObjSema(type)
 
 internal val objPtr: LowType get() = LowType.Ptr(null)
 
@@ -258,11 +250,13 @@ internal fun CoreToLow.FunctionLowering.commitInout(success: Boolean) {
 internal fun CoreToLow.FunctionLowering.mutationBase(recv: CoreLValue, assign: CoreAssignStmt): LowValue {
     if (recv is CoreFieldLValue) {
         val outer = mutationBase(recv.receiver, assign)
-        val index = fieldIndexOf(recv.receiver, recv.field)
+        // rt_cow_slot 按 8 字节槽序定址（被嵌套变异的字段必为对象槽）。
+        val structName = structNameOf(recv.receiver) ?: error("CoreToLow: 变异接收者不是 struct")
+        val unit = ctx.fieldUnitOf(structName, recv.field)
         val t = builder.temp(objPtr)
         callRt(
             t, "rt_cow_slot",
-            listOf(outer, LowConstInt(index.toLong(), LowI32)),
+            listOf(outer, LowConstInt(unit.toLong(), LowI32)),
         )
         return t
     }

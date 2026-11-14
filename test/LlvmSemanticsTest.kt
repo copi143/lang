@@ -633,8 +633,7 @@ class LlvmSemanticsTest {
 
     @Test
     fun narrowStructFieldRoundTrip() {
-        // 窄整字段(i8)构造、写入、读取三路径往返无损:
-        // 构造 -1 经 SExt 入 i32 槽,读出截回 i8 应仍为 -1;写入同理。
+        // 窄整字段(i8)构造、写入、读取三路径往返无损。
         runs(
             """
             struct N { b: i8 }
@@ -647,6 +646,89 @@ class LlvmSemanticsTest {
             }
             """.trimIndent(),
             "-1\n-3\n",
+        )
+    }
+
+    @Test
+    fun wideStructFieldValues() {
+        // 任意宽度字段值语义:i64/i72/i128/u256 字段构造→读取→写入→再读取,
+        // 值域不受 32/64 位槽影响(2..65536 位全部平等)。
+        runs(
+            """
+            struct Wide { a: i64 b: i72 c: i128 d: u256 }
+            act main -> i32 {
+                var s = Wide#{ a: -5000000000, b: 1000000000000, c: 12345678901234567890, d: 1 }
+                print(s.a)
+                print(s.b)
+                print(s.c)
+                s.b = 99999999999999999999
+                print(s.b)
+                print(s.d)
+                return 0
+            }
+            """.trimIndent(),
+            "-5000000000\n1000000000000\n12345678901234567890\n99999999999999999999\n1\n",
+        )
+    }
+
+    @Test
+    fun floatStructFields() {
+        // 浮点字段(f32/f64)与整型字段平等。
+        runs(
+            """
+            struct F { x: f32 y: f64 }
+            act main -> i32 {
+                var s = F#{ x: 1.5, y: 2.25 }
+                print(s.y)
+                s.x = 0.5'f32
+                print(s.x)
+                return 0
+            }
+            """.trimIndent(),
+            "2.25\n0.5\n",
+        )
+    }
+
+    @Test
+    fun wideArrayElements() {
+        // 宽元素数组(i72 → 16 字节槽、i256 → 32 字节槽),下标读写值语义正常。
+        runs(
+            """
+            act main -> i32 {
+                val a: [2]i72 = #[1000000000000, 2000000000000]
+                print(a[0])
+                print(a[1])
+                val b: [2]i256 = #[1, -1]
+                print(b[0])
+                print(b[1])
+                return 0
+            }
+            """.trimIndent(),
+            "1000000000000\n2000000000000\n1\n-1\n",
+        )
+    }
+
+    @Test
+    fun wideVariantPayload() {
+        // >64 位变体载荷:MIXED 多单元槽,构造→match→读取值语义正常。
+        runs(
+            """
+            variant V { Small(i8) Big(i72) }
+            act main -> i32 {
+                val a = Big(123456789012345)
+                match a {
+                    Big(v) => print(v)
+                    Small(v) => print(v)
+                }
+                val b = Small(-7)
+                match b {
+                    Big(v) => print(v)
+                    Small(v) => print(v)
+                }
+                return 0
+            }
+            """.trimIndent(),
+            "123456789012345\n-7\n",
         )
     }
 

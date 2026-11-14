@@ -125,9 +125,28 @@ class ArbitraryWidthTest : LumosTest() {
 
     @Test
     fun boundaries() {
-        // i1/u1 拒(bool 域);f31 拒(浮点仍限 32/64);数组元素 >128 位拒(rt 槽上限)。
-        assertDiagnostic("act main -> i32 { val x: i1 = 1 ; return 0 }", "宽度只支持")
-        assertDiagnostic("act main -> i32 { val x: f31 = 1.0 ; return 0 }", "第一版浮点宽度只支持 f32/f64")
-        assertDiagnostic("act main -> i32 { val a: [2]i200 = #[1, 2] ; return 0 }", "超过 rt 槽上限")
+        // i1/u1 拒(bool 域);f31 拒(浮点仍限 32/64);>65536 位拒(位宽域上限)。
+        assertDiagnostic("act main -> i32 { val x: i1 = 1 ; return 0 }", "宽度须在")
+        assertDiagnostic("act main -> i32 { val x: f31 = 1.0 ; return 0 }", "浮点宽度须在")
+        assertDiagnostic(
+            "act main -> i32 { val x: i65537 = 1 ; return 0 }",
+            "宽度须在",
+        )
+    }
+
+    @Test
+    fun wideArrayElementsBeyond128() {
+        // >128 位元素数组与其它宽度平等(i256 → 32 字节槽)。
+        runs(
+            """
+            act main -> i32 {
+                val a: [2]i200 = #[1, 2]
+                print(a[0] to i32)
+                print(a[1] to i32)
+                return 0
+            }
+            """.trimIndent(),
+            "1\n2\n",
+        )
     }
 }

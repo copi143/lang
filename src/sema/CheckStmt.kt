@@ -116,6 +116,13 @@ internal fun Check.returnStmt(stmt: ReturnStmt) {
     // Or 返回函数的 return x 即 Ok(x)。期望仍穿完整 Or(Result 构造需要上下文),
     // 整型伪值在此后置沉淀:按 ok 侧物化。
     var ty = stmt.value?.let { expr(it, expected = currentReturn) } ?: SemaType.Unit
+    if (ty is SemaType.FfiStruct) {
+        // ffi struct 值是帧内存指针,不能跨函数边界返回(v1);C 结构返回经 ffi fun 物化。
+        diagnostics.error(
+            Category.Unimplemented, stmt.span,
+            "ffi struct 值不能作为普通函数返回值（值是帧内存指针）；请经由 C 接口或 Addr/指针传递",
+        )
+    }
     ty = settlePseudo(ty) { t ->
         val ok = (currentReturn as? SemaType.Or)?.ok as? SemaType.Bits
         val target = ok ?: t

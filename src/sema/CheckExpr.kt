@@ -730,6 +730,21 @@ internal fun Check.newExpr(expr: NewExpr): SemaType {
         typeName = inst.name
     }
     val st = structs[typeName]
+    if (st == null && typeName in ffiStructs) {
+        // ffi struct 构造:字段域为 C 可表示类型,值为 C 布局裸内存。
+        val decl = ffiStructs.getValue(typeName)
+        val provided = expr.fields.map { it.first }.toSet()
+        val expected = decl.fields.map { it.name }.toSet()
+        if (provided != expected) {
+            diagnostics.error(Category.Type, expr.span, "ffi struct ${expr.typeName} 字段不匹配")
+        }
+        for ((name, value) in expr.fields) {
+            val field = decl.fields.find { it.name == name } ?: continue
+            val ty = field.sema ?: resolveType(field.type)
+            expect(value.span, ty, expr(value, expected = ty))
+        }
+        return SemaType.FfiStruct(typeName)
+    }
     if (st == null) {
         diagnostics.error(Category.Name, expr.span, "未知结构体 $typeName")
         return SemaType.Error
@@ -1158,13 +1173,21 @@ internal fun Check.fieldType(recv: SemaType, name: String, span: Span): SemaType
         return resolveType(col.type)
     }
     val st = recv as? SemaType.Struct
-    if (st == null) {
+    if (st == null && recv !is SemaType.FfiStruct) {
         diagnostics.error(Category.Type, span, "只能对结构体取字段")
         return null
     }
-    val field = structs[st.name]?.fields?.find { it.name == name }
+    if (recv is SemaType.FfiStruct) {
+        val field = ffiStructs[recv.name]?.fields?.find { it.name == name }
+        if (field == null) {
+            diagnostics.error(Category.Name, span, "ffi struct ${recv.name} 没有字段 $name")
+            return null
+        }
+        return field.sema ?: resolveType(field.type)
+    }
+    val field = structs[st?.name]?.fields?.find { it.name == name }
     if (field == null) {
-        diagnostics.error(Category.Name, span, "${st.name} 没有字段 $name")
+        diagnostics.error(Category.Name, span, "${st?.name} 没有字段 $name")
         return null
     }
     // 泛型实例化声明的字段 TypeAst 是模板原文(T),必须用 Check 回填的 sema。

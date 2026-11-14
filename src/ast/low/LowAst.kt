@@ -36,6 +36,10 @@ data class LowParam(
     val name: String,
     val type: LowType,
     val ownership: Ownership,
+    /** ffi byval 内存传递(LLVM byval 属性,类型取 type 的 pointee)。 */
+    val byval: Boolean = false,
+    /** ffi sret 隐藏返回指针(首参)。 */
+    val sret: Boolean = false,
 )
 
 enum class Ownership { Owned, Borrowed, Inout }
@@ -61,7 +65,13 @@ data class LowLoad(
 ) : LowInst
 
 data class LowStore(val ptr: LowValue, val value: LowValue, val align: Int? = null) : LowInst
-data class LowGep(val result: LowTemp, val base: LowValue, val indices: List<LowValue>) : LowInst
+/** 聚合寻址:byteIndexed=false 字段索引(structGep);true 按元素字节寻址(通用 GEP)。 */
+data class LowGep(
+    val result: LowTemp,
+    val base: LowValue,
+    val indices: List<LowValue>,
+    val byteIndexed: Boolean = false,
+) : LowInst
 
 data class LowBin(val result: LowTemp, val op: LowBinOp, val left: LowValue, val right: LowValue) : LowInst
 data class LowCmp(val result: LowTemp, val pred: LowCmpPred, val left: LowValue, val right: LowValue) : LowInst

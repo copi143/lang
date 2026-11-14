@@ -27,6 +27,7 @@ object TypeDisplay {
         is SemaType.Addr -> "addr[${type(t.elem)}]"
         is SemaType.Array -> if (t.size == null) "[${type(t.elem)}]" else "[${t.size}${type(t.elem)}]"
         is SemaType.Struct -> t.name
+        is SemaType.FfiStruct -> "ffi[${t.name}]"
         is SemaType.Variant -> t.name
         is SemaType.Mark -> t.name
         is SemaType.Or -> "${type(t.ok)} or ${type(t.err)}"
@@ -37,6 +38,7 @@ object TypeDisplay {
     fun symbol(sym: Symbol): String = when (sym) {
         GlobConflictSymbol -> "<通配冲突>"
 
+        is FfiStructSymbol -> lumos("ffi struct ${sym.name}")
         is LocalSymbol -> lumos("${sym.kind.label} ${sym.name}: ${type(sym.type)}")
         is ParamSymbol -> lumos("param ${sym.name}: ${type(sym.type)}")
         is FunSymbol -> sym.type.let {

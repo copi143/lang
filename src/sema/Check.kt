@@ -22,6 +22,11 @@ import kotlin.collections.*
 class Check(internal val diagnostics: DiagnosticBag) {
 
     internal val structs = mutableMapOf<String, StructSymbol>()
+    internal val ffiStructs = mutableMapOf<String, FfiStructDecl>()
+
+    /** 普通 struct 的隐式 ffi 视图可用性（checkDecls 字段解析后判定并缓存）。 */
+    internal val ffiViewCache = mutableMapOf<String, Boolean>()
+    internal val ffiViewInProgress = mutableSetOf<String>()
     internal val variantTypes = mutableMapOf<String, VariantTypeSymbol>()
     internal val enumTables = mutableMapOf<String, EnumDecl>()
     internal val marks = mutableMapOf<String, MarkSymbol>()
@@ -298,6 +303,12 @@ class Check(internal val diagnostics: DiagnosticBag) {
     internal fun noteCapture(sym: Symbol, scopeIndex: Int, span: Span) {
         if (sym !is LocalSymbol && sym !is ParamSymbol) return
         val innermost = lambdaCtxs.lastOrNull() ?: return
+        if (scopeIndex >= innermost.baseScopeDepth) return
+        if (sym.type is SemaType.FfiStruct) {
+            // ffi struct 值是帧内存指针,入闭包环境会随帧消亡(v1 点名拒绝)。
+            diagnostics.error(Category.Unimplemented, span, "lambda 暂不能捕获 ffi struct 值")
+            return
+        }
         if (scopeIndex >= innermost.baseScopeDepth) return
         val kind = if (sym is LocalSymbol) sym.kind else (sym as ParamSymbol).kind
         if (kind != BindKind.Val) {

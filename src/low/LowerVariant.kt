@@ -43,7 +43,14 @@ internal fun CoreToLow.FunctionLowering.lowerVariantConstruct(
             val w = builder.temp(LowI32)
             builder.emit(LowCast(w, pv, LowI32, kind))
             pv = w
+        } else if (argSema is SemaType.Bits && argSema.width in 33..64) {
+            // i64 槽通道：33..64 位标量按符号性扩展到 i64 入槽(读出截回)。
+            val kind = if (argSema.arith == lumos.ast.NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
+            val w = builder.temp(LowI64)
+            builder.emit(LowCast(w, pv, LowI64, kind))
+            pv = w
         }
+        // >64 位标量保持原宽,由 boxedVariant 经 rt_field_slot 类型化 store。
         if (arg.owned && argSema.isObjType) {
             // owned 临时转移进槽(set_slot_obj retain 一份),归还多余的一份。
             return LV(boxedVariant(sym.variantTypeName, sym.tag, pv, argSema).also { release(pv, objPtr) }, true)
@@ -142,6 +149,17 @@ internal fun CoreToLow.FunctionLowering.readMixedPayload(
         callRt(null, "rt_retain", listOf(loaded))
         borrowReceiver(v, scrutType)
         LV(loaded, true)
+    }
+
+    payloadType is SemaType.Bits && payloadType.width > 64 -> {
+        // 宽标量载荷(>64 位)：单元 1 起(槽 0 是 tag)，字段地址 + 类型化 load（真实宽度，无适配）。
+        val payloadTy = ctx.lowTypeOf(payloadType)
+        val addr = builder.temp(LowType.Ptr(payloadTy))
+        callRt(addr, "rt_field_slot", listOf(v.value, LowConstInt(16, LowI32)))
+        val r = builder.temp(payloadTy)
+        builder.emit(LowLoad(r, addr, payloadTy, align = 8))
+        borrowReceiver(v, scrutType)
+        LV(r, false)
     }
 
     payloadType is SemaType.Bits && payloadType.width > 32 -> {

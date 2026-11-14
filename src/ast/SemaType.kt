@@ -72,6 +72,8 @@ sealed interface SemaType {
     data object Name : SemaType
     data class Mark(val name: String) : SemaType
     data class Struct(val name: String) : SemaType
+    /** ffi struct:C 布局裸内存值(非托管),按值语义复制;可经隐式视图与同布局普通 struct 互转。 */
+    data class FfiStruct(val name: String) : SemaType
     data class Variant(val name: String) : SemaType
     data class Or(val ok: SemaType, val err: SemaType) : SemaType
     /** 安全指针 `[T]`：语言内向 FFI 传递，编译器保证非空、对齐。 */

@@ -51,9 +51,9 @@ object BuiltinTypes {
     )
 
     /**
-     * 名字 → 类型。固定家族查表;**任意宽度整数按名生成**(i2..∞/u2..∞,
-     * N 不许前导零)——表层不设上限，效率合法化(LLVM 任意位宽原生支持)
-     * 与打印(>64 位按需生成 __print_bits{N})全部下沉给后端。
+     * 名字 → 类型。固定家族查表;**任意宽度整数按名生成**(i2..u65536,
+     * N 不许前导零)——所有宽度平等(LLVM 任意位宽原生支持),
+     * 打印(>64 位按需生成 __print_bits{N})下沉给后端。
      * i1 不开放(1 位是 bool 的命题域)。浮点仍限 {32,64}。
      */
     val byName: Map<String, SemaType>
@@ -69,11 +69,15 @@ object BuiltinTypes {
             }
         }
 
-    /** iN/uN(N>=2,无前导零)的名字解析;i1 拒绝(bool 域)。 */
+    /** 数值类型位宽域:i/u 为 [2,65536],浮点为 {32,64}。 */
+    const val MAX_INT_WIDTH: Int = 65536
+
+    /** iN/uN(N∈[2,65536],无前导零)的名字解析;i1 拒绝(bool 域)。 */
     fun parseWidth(name: String): Pair<Int, NumArith>? {
         val m = Regex("^([iuf])([1-9][0-9]*)$").matchEntire(name) ?: return null
         val (k, digits) = m.destructured
         val w = digits.toIntOrNull() ?: return null
+        if (w > MAX_INT_WIDTH) return null
         return when (k) {
             "i" -> if (w < 2) null else w to NumArith.Signed
             "u" -> if (w < 2) null else w to NumArith.Unsigned

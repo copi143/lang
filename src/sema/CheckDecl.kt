@@ -57,6 +57,24 @@ internal fun Check.registerDecls(program: Program) {
                     genericStructs[decl.name] = decl
                 }
 
+                is FfiStructDecl -> {
+                    // ffi struct:C 布局,字段域限 C 可表示类型(8/16/32/64 位整数、f32/f64、
+                    // bool、嵌套 ffi struct、可生成隐式视图的普通 struct)。
+                    val existing = structs[decl.name] != null || ffiStructs.containsKey(decl.name) ||
+                        variantTypes.containsKey(decl.name)
+                    if (existing) {
+                        diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
+                    } else {
+                        for (f in decl.fields) {
+                            val t = resolveType(f.type)
+                            f.sema = t
+                            if (t is SemaType.Error) continue
+                            if (!ffiFieldOk(t, f.span)) continue
+                        }
+                        ffiStructs[decl.name] = decl
+                    }
+                }
+
                 is FunDecl -> if (decl.isFfi) {
                     // ffi 外部函数:拒绝泛型、契约实现位名;检查参数/返回类型;注册签名,不检查函数体。
                     if (decl.name.contains('.')) {
@@ -164,15 +182,12 @@ internal fun Check.registerDecls(program: Program) {
                     val vs = decl.variants.mapIndexed { i, v ->
                         if (v.name in variants) diagnostics.error(Category.Name, v.span, "重复的变体 ${v.name}")
                         val payload = v.payload?.let { resolveType(it) }
-                        // 载荷域:≤64 位数值标量/bool/char,或对象(string/数组/struct/variant/闭包)。
+                        // 载荷域:数值标量(任意宽度 2..65536)/bool/char,或对象(string/数组/struct/variant/闭包)。
                         if (payload != null && payload !is SemaType.Error && !payload.isArrayElemAllowed) {
                             diagnostics.error(
                                 Category.Unimplemented, v.span,
-                                "变体载荷只支持数值标量(≤64 位)/bool/char 或对象(string/数组/struct/variant/闭包)",
+                                "变体载荷只支持数值标量(任意宽度)/bool/char 或对象(string/数组/struct/variant/闭包)",
                             )
-                        }
-                        if (payload is SemaType.Bits && payload.width > 64) {
-                            diagnostics.error(Category.Unimplemented, v.span, "变体载荷第一版不支持超过 64 位的宽度")
                         }
                         v.semaPayload = payload
                         VariantSymbol(v.name, decl.name, i, payload).also {
@@ -251,6 +266,8 @@ internal fun Check.checkDecls(program: Program) {
             currentFileKey = program.declFiles[decl]
         try {
             when (decl) {
+                is FfiStructDecl -> validateFfiStructViews(decl)
+
                 is StructDecl -> {
                     if (decl.genericParams.isEmpty()) {
                         decl.fields.forEach {
@@ -269,17 +286,16 @@ internal fun Check.checkDecls(program: Program) {
                                     "name 字段布局尚未实现；请先使用局部变量或参数保存 name"
                                 )
                             }
-                            // 标量字段域:≤32 位整数均可作 flat 标量字段(窄整经 zext/sext
-                            // 适配进 4 字节槽,读出截回,往返无损);
-                            // >32 位整数、浮点与 name/对象字段另行处理(下层暂无对应存储路径,在此点名)。
+                            // 标量字段域:所有数值类型(i2..u65536 / f32/f64)、char/bool 与
+                            // ffi struct(内联 C 字节)平等合法;name 与对象字段另行处理。
                             val scalarFieldOk = t == SemaType.Char || t == SemaType.Bool ||
-                                (t is SemaType.Bits && t.width <= 32 && t.arith != NumArith.Float)
+                                t is SemaType.Bits || t is SemaType.FfiStruct
                             if (!scalarFieldOk && !t.isObjType && t !is SemaType.Error &&
                                 t !is SemaType.Or && t != SemaType.Name
                             ) {
                                 diagnostics.error(
                                     Category.Unimplemented, it.span,
-                                    "struct 标量字段当前仅支持 ≤32 位整数/char/bool（对象字段不受限）",
+                                    "struct 字段当前仅支持数值类型/char/bool 或对象（name 布局尚未实现）",
                                 )
                             }
                         }
@@ -295,7 +311,24 @@ internal fun Check.checkDecls(program: Program) {
                     }
                 }
                 is FunDecl -> if (decl.isFfi && decl.body.stmts.isEmpty()) {
-                    // ffi 外部声明:无函数体需检查
+                    // ffi 外部声明:无函数体需检查;聚合参数/返回在此校验隐式视图
+                    // (registerDecls 时 struct 字段尚未解析)。
+                    for (p in decl.params) {
+                        val t = p.type.let { resolveType(it) }
+                        if (t is SemaType.Struct && !ffiViewOk(t.name)) {
+                            diagnostics.error(
+                                Category.Unimplemented, p.span,
+                                "ffi 参数类型 struct ${t.name} 无法生成 C 视图：${ffiViewBlocker(t.name) ?: "字段不可用 C 表示"}",
+                            )
+                        }
+                    }
+                    val rt = decl.semaReturnType
+                    if (rt is SemaType.Struct && !ffiViewOk(rt.name)) {
+                        diagnostics.error(
+                            Category.Unimplemented, decl.span,
+                            "ffi 返回类型 struct ${rt.name} 无法生成 C 视图：${ffiViewBlocker(rt.name) ?: "字段不可用 C 表示"}",
+                        )
+                    }
                 } else if (decl.genericParams.isEmpty()) checkFun(decl) else checkGenericFun(decl)
                 is DefConstDecl -> {
                     // lenient 装载下初值可能缺失/残缺:降级为诊断而非硬抛,
@@ -746,6 +779,84 @@ internal fun isBuiltinRuntimeSource(file: String?): Boolean {
     return name.startsWith("rt_") && name.endsWith(".lm")
 }
 
+/** ffi struct 字段域：C 可表示类型——恰为 8/16/32/64 位的整数、f32/f64、bool(_Bool)、
+ *  嵌套 ffi struct、可生成隐式视图的普通 struct。char/string/name/数组/变体等托管或
+ *  无 C 对应的类型不可用。 */
+internal fun Check.ffiFieldOk(t: SemaType, span: Span): Boolean = when {
+    t is SemaType.Bits && t.arith != NumArith.Float && t.width in FFI_C_INT_WIDTHS -> true
+    t is SemaType.Bits && t.arith == NumArith.Float -> true // f32/f64
+    t == SemaType.Bool -> true
+    t is SemaType.FfiStruct -> true
+    t is SemaType.Struct && ffiViewOk(t.name) -> true
+    else -> {
+        diagnostics.error(
+            Category.Unimplemented, span,
+            "ffi struct 字段须为 C 可表示类型(8/16/32/64 位整数、f32/f64、bool、指针、嵌套 struct)：$t",
+        )
+        false
+    }
+}
+
+/** 普通 struct 的隐式 ffi 视图可用性：全部字段可 C 表示(递归)。无对象字段是前提
+ *  (对象字段进入 rc 世界,不可埋入 C 内存)。 */
+internal fun Check.ffiViewOk(name: String): Boolean {
+    ffiViewCache[name]?.let { return it }
+    if (name in ffiViewInProgress) return false
+    ffiViewInProgress += name
+    try {
+        val sym = structs[name] ?: return false.also { ffiViewCache[name] = false }
+        val ok = sym.fields.all { f ->
+            val t = f.sema ?: return@all false
+            when {
+                t is SemaType.Bits && t.arith != NumArith.Float && t.width in FFI_C_INT_WIDTHS -> true
+                t is SemaType.Bits -> true // f32/f64
+                t == SemaType.Bool -> true
+                t is SemaType.FfiStruct -> true
+                t is SemaType.Struct -> ffiViewOk(t.name)
+                else -> false
+            }
+        }
+        ffiViewCache[name] = ok
+        return ok
+    } finally {
+        ffiViewInProgress -= name
+    }
+}
+
+/** ffi struct 的嵌套普通 struct 字段视图校验（checkDecls 时所有 struct 字段已解析）。 */
+internal fun Check.validateFfiStructViews(decl: FfiStructDecl) {
+    for (f in decl.fields) {
+        val t = f.sema ?: continue
+        if (t is SemaType.Struct && !ffiViewOk(t.name)) {
+            diagnostics.error(
+                Category.Unimplemented, f.span,
+                "ffi struct ${decl.name} 字段 ${f.name} 引用的 struct ${t.name} 无法生成 C 视图：${ffiViewBlocker(t.name) ?: "字段不可用 C 表示"}",
+            )
+        }
+    }
+}
+
+/** 视图不可生成的首个阻塞字段（诊断定位用）。 */
+internal fun Check.ffiViewBlocker(name: String): String? {
+    val sym = structs[name] ?: return null
+    for (f in sym.fields) {
+        val t = f.sema ?: continue
+        val ok = when {
+            t is SemaType.Bits && t.arith != NumArith.Float && t.width in FFI_C_INT_WIDTHS -> true
+            t is SemaType.Bits -> true
+            t == SemaType.Bool -> true
+            t is SemaType.FfiStruct -> true
+            t is SemaType.Struct -> ffiViewOk(t.name)
+            else -> false
+        }
+        if (!ok) return "字段 ${f.name} 类型 $t 不可用 C 表示"
+    }
+    return null
+}
+
+/** C 标量宽度域。 */
+internal val FFI_C_INT_WIDTHS = setOf(8, 16, 32, 64)
+
 /** 检查类型是否可用于 FFI 参数/返回值：支持整数(i1~i64/u1~u64)、浮点(f32/f64)、bool、Unit(作为返回值)、指针([T] 安全 / Addr[T] 原始)。ffi 返回不能是 [T]，只能是 Addr[T] 或标量。 */
 internal fun Check.ffiTypeOk(ty: SemaType, span: Span, isReturn: Boolean = false): Boolean = when (ty) {
     SemaType.Unit, SemaType.Error -> true
@@ -754,6 +865,8 @@ internal fun Check.ffiTypeOk(ty: SemaType, span: Span, isReturn: Boolean = false
         false
     }
     SemaType.Bool -> true
+    is SemaType.FfiStruct -> true
+    is SemaType.Struct -> true // 隐式视图:checkDecls 字段解析后校验(此处字段可能未解析)
     is SemaType.Addr -> true
     is SemaType.Ptr -> if (isReturn) {
         diagnostics.error(Category.Unimplemented, span, "ffi 返回不能是 [T]，请改用 Addr[T]")

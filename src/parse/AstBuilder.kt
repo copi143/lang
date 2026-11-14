@@ -105,6 +105,7 @@ class AstBuilder {
         }
 
         ctx.structDecl() != null -> struct(ctx.structDecl())
+        ctx.ffiStructDecl() != null -> ffiStruct(ctx.ffiStructDecl())
         ctx.variantTypeDecl() != null -> variantTypeDecl(ctx.variantTypeDecl())
         ctx.enumTableDecl() != null -> enumTableDecl(ctx.enumTableDecl())
         ctx.markDecl() != null -> MarkDecl(ctx.markDecl().NAME().text, span(ctx.markDecl()), ctx.markDecl().PUB() != null)
@@ -205,6 +206,15 @@ class AstBuilder {
                 gp.constraint()?.qualifiedName()?.map { it.text }?.takeIf { it.isNotEmpty() }
                     ?.let { gp.NAME().text to it }
             }?.toMap() ?: emptyMap(),
+            name = ctx.NAME().text,
+            fields = ctx.field().map { FieldDecl(it.NAME().text, type(it.type()), span(it)) },
+            span = span(ctx),
+        )
+    }
+
+    private fun ffiStruct(ctx: LumosParser.FfiStructDeclContext): Decl {
+        return FfiStructDecl(
+            pub = ctx.PUB() != null,
             name = ctx.NAME().text,
             fields = ctx.field().map { FieldDecl(it.NAME().text, type(it.type()), span(it)) },
             span = span(ctx),

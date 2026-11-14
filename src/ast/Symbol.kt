@@ -65,6 +65,16 @@ data class StructSymbol(
     override val type: SemaType = SemaType.Struct(name)
 }
 
+/** ffi struct 符号:名字解析与 LSP 用;布局/域校验在 Check。 */
+data class FfiStructSymbol(
+    override val name: String,
+    val fields: List<FieldDecl>,
+    override var declSpan: Span = NoDeclSpan,
+    override var declFile: String? = null,
+) : Symbol {
+    override val type: SemaType = SemaType.FfiStruct(name)
+}
+
 data class ConstSymbol(
     override val name: String,
     override val type: SemaType,

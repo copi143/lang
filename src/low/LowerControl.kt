@@ -77,6 +77,23 @@ internal fun CoreToLow.FunctionLowering.lowerBindStmt(stmt: CoreBindStmt) {
     val v = lowerExpr(stmt.value)
     if (!ctx.isVoidType(stmt.value.type)) {
         val sema = stmt.value.type
+        if (sema is SemaType.FfiStruct) {
+            // ffi struct 值语义:槽存指针;借用源复制到新 alloca,owned 构造直接接管指针。
+            val ptrTy = ctx.lowTypeOf(sema)
+            val structTy = (ptrTy as LowType.Ptr).pointee as LowType.Struct
+            if (v.owned) {
+                val slot = builder.alloca(ptrTy, stmt.name)
+                slots[stmt.name] = slot
+                builder.emit(LowStore(slot, v.value))
+            } else {
+                val mem = builder.alloca(structTy, "${stmt.name}.mem")
+                copyFfiBytes(structTy, v.value, mem)
+                val slot = builder.alloca(ptrTy, stmt.name)
+                slots[stmt.name] = slot
+                builder.emit(LowStore(slot, mem))
+            }
+            return
+        }
         // 借用绑定（match 载荷等）不接管引用：直接存值，不参与释放。
         val value = if (stmt.owned) takeOwnership(v, sema) else v.value
         val slot = builder.alloca(ctx.lowTypeOf(sema), stmt.name)
@@ -104,6 +121,15 @@ private fun CoreToLow.FunctionLowering.assignName(t: CoreNameLValue, stmt: CoreA
         ?: error("CoreToLow: 未知赋值目标 ${t.name}")
     val v = lowerExpr(stmt.value)
     val sema = stmt.value.type
+    if (sema is SemaType.FfiStruct) {
+        // ffi struct 值语义:把新值字节复制进当前绑定指向的内存(槽存指针)。
+        val ptrTy = ctx.lowTypeOf(sema)
+        val structTy = (ptrTy as LowType.Ptr).pointee as LowType.Struct
+        val ptr = builder.temp(ptrTy)
+        builder.emit(LowLoad(ptr, slot, ptrTy))
+        copyFfiBytes(structTy, v.value, ptr)
+        return
+    }
     if (isObj(sema)) {
         // 值语义覆盖：先释放槽里的旧引用，再接管新值。
         val ty = ctx.lowTypeOf(sema)
@@ -146,34 +172,49 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
     }
 }
 
-/** struct 字段写:对象字段经 rt_set_slot_obj;标量字段按 i32 槽(bool 同构造路径加宽)。 */
+/** struct 字段写:ffi struct 接收者走 GEP(无 COW);托管 struct 的对象字段经
+ *  rt_set_slot_obj(8 字节槽序),ffi 字段逐字节复制,标量字段按布局偏移类型化 store。 */
 private fun CoreToLow.FunctionLowering.assignField(t: CoreFieldLValue, stmt: CoreAssignStmt) {
+    val recvSema = lvalueSemaType(t.receiver)
+    if (recvSema is SemaType.FfiStruct) {
+        val fieldSema = ctx.ffiStructDecls.getValue(recvSema.name).fields
+            .firstOrNull { it.name == t.field }?.sema ?: SemaType.Error
+        val structTy = ctx.ffiStructTypes.getValue(recvSema.name)
+        val index = ctx.ffiStructDecls.getValue(recvSema.name).fields.indexOfFirst { it.name == t.field }
+        val base = ffiReceiverAddr(t.receiver, structTy)
+        val v = lowerExpr(stmt.value)
+        storeFfiField(structTy, base, index, fieldSema, v.value)
+        return
+    }
     val fieldSema = fieldSemaOf(t.receiver, t.field)
     val structName = structNameOf(t.receiver)
         ?: error("CoreToLow: 字段接收者不是 struct")
     val obj = mutationBase(t.receiver, stmt)
-    val index = fieldIndexOf(t.receiver, t.field)
+    val slot = ctx.fieldSlot(structName, t.field)
+    if (fieldSema is SemaType.FfiStruct) {
+        // 内联 ffi 字段:字节复制进记录嵌入内存。
+        val v = lowerExpr(stmt.value)
+        val structTy = ctx.ffiStructTypes.getValue(fieldSema.name)
+        val dst = recordFieldAddrAs(obj, slot.offset, structTy)
+        copyFfiBytes(structTy, v.value, dst)
+        return
+    }
     if (isObj(fieldSema)) {
         val v = lowerExpr(stmt.value)
         callRt(
             null, "rt_set_slot_obj",
-            listOf(obj, LowConstInt(index.toLong(), LowI32), v.value),
+            listOf(obj, LowConstInt(slot.unit.toLong(), LowI32), v.value),
         )
         // set_slot_obj 内部 retain 即接管；owned 临时归还多余一份。
         if (v.owned) release(v.value, ctx.lowTypeOf(fieldSema))
     } else {
         var v = lowerExpr(stmt.value).value
-        // bool 字段按 i32 槽存储,与构造路径对称。
+        // bool 字段按 i32 槽存储,与构造路径对称(pointee 为 i32)。
         if (fieldSema == SemaType.Bool) v = widenBoolToI32(v)
-        // 窄整字段扩展到 i32 槽,与构造路径对称(读出时截回)。
-        if (fieldSema is SemaType.Bits && fieldSema.arith != NumArith.Float && fieldSema.width < 32) {
-            val wide = builder.temp(LowI32)
-            val kind = if (fieldSema.arith == NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
-            builder.emit(LowCast(wide, v, LowI32, kind))
-            v = wide
-        }
-        val (_, set) = scalarSlotFns(structName)
-        callRt(null, set, listOf(obj, LowConstInt(index.toLong(), LowI32), v))
+        val fieldTy = if (fieldSema == SemaType.Bool) LowI32 else ctx.lowTypeOf(fieldSema)
+        val addr = builder.temp(LowType.Ptr(fieldTy))
+        callRt(addr, "rt_field_slot", listOf(obj, LowConstInt(slot.offset.toLong(), LowI32)))
+        builder.emit(LowStore(addr, v, align = slot.align))
     }
 }
 

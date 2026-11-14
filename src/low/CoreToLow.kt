@@ -32,6 +32,24 @@ class CoreToLow {
     internal var structDecls: Map<String, StructDecl> = emptyMap()
     internal var structTypes: Map<String, LowType.Struct> = emptyMap()
     internal var structFieldIndex: Map<String, Map<String, Int>> = emptyMap()
+
+    /** ffi struct 声明与 C 布局：字段 (offset,size) 按声明序 + 自然对齐（C 规则）。 */
+    internal var ffiStructDecls: Map<String, FfiStructDecl> = emptyMap()
+    internal var ffiStructTypes: Map<String, LowType.Struct> = emptyMap()
+    internal var ffiFieldLayouts: Map<String, List<Pair<Int, Int>>> = emptyMap()
+    internal var ffiStructSizes: Map<String, Int> = emptyMap()
+    internal var ffiStructAligns: Map<String, Int> = emptyMap()
+
+    /** 普通 struct 视图布局缓存。 */
+    internal var ffiViewLayoutCache: MutableMap<String, FfiViewLayout> = mutableMapOf()
+
+    /** struct 字段槽布局（与 decl.fields 同序）：C 风格声明序 + 自然对齐。
+     *  offset 相对 payload；对象字段为 8 字节槽（unit = 槽序，掩码按单元标记），
+     *  标量字段为真实宽度（任意 2..65536 位），访问经 rt_field_slot 类型化读写。 */
+    internal var structFieldSlots: Map<String, List<FieldSlot>> = emptyMap()
+
+    /** rt_new_record / rt_new_mixed 的 payload_size（字节）。 */
+    internal var structPayloadSizes: Map<String, Int> = emptyMap()
     internal var flatVariants: Set<String> = emptySet()
     internal var flatStructs: Set<String> = emptySet()
     internal var structIds: Map<String, Int> = emptyMap()
@@ -81,6 +99,7 @@ class CoreToLow {
         "rt_slot_i32" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
         "rt_i32_field" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
         "rt_cow_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_field_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
         "rt_str_at" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
         "rt_cstr_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
         "rt_cstr_eq_str" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
@@ -289,6 +308,239 @@ class CoreToLow {
         structFieldIndex = structDecls.mapValues { (_, decl) ->
             decl.fields.mapIndexed { index, field -> field.name to index }.toMap()
         }
+        ffiStructDecls = program.decls.filterIsInstance<FfiStructDecl>().associateBy { it.name }
+        buildFfiStructLayouts()
+        buildStructLayouts()
+    }
+
+    /** ffi struct 的 C 布局：声明序 + 自然对齐；嵌套（ffi struct / 普通struct 视图）内联展开。
+     *  LLVM 非打包字面结构体与 C 规则一致，GEP 字段寻址即 C 字段寻址。 */
+    private fun buildFfiStructLayouts() {
+        val layouts = mutableMapOf<String, List<Pair<Int, Int>>>()
+        val sizes = mutableMapOf<String, Int>()
+        val aligns = mutableMapOf<String, Int>()
+        val types = mutableMapOf<String, LowType.Struct>()
+        fun build(name: String) {
+            if (name in layouts) return
+            // 防环占位（sema 已拒绝自嵌套，保险）。
+            layouts[name] = emptyList()
+            val decl = ffiStructDecls.getValue(name)
+            var cursor = 0
+            var maxAlign = 1
+            val slots = mutableListOf<Pair<Int, Int>>()
+            val lowFields = mutableListOf<LowType>()
+            for (f in decl.fields) {
+                val sema = f.sema ?: SemaType.Error
+                val (bytes, align, lowTy) = ffiFieldShape(sema)
+                cursor = (cursor + align - 1) / align * align
+                slots += cursor to bytes
+                lowFields += lowTy
+                cursor += bytes
+                if (align > maxAlign) maxAlign = align
+            }
+            val total = (cursor + maxAlign - 1) / maxAlign * maxAlign
+            layouts[name] = slots
+            sizes[name] = total
+            aligns[name] = maxAlign
+            types[name] = LowType.Struct(name, lowFields)
+        }
+        for (name in ffiStructDecls.keys) build(name)
+        ffiFieldLayouts = layouts
+        ffiStructSizes = sizes
+        ffiStructAligns = aligns
+        ffiStructTypes = types
+    }
+
+    /** ffi 字段的 (字节数, 对齐, Low 类型)。嵌套结构内联(递归取其布局聚合)。 */
+    private fun ffiFieldShape(sema: SemaType): Triple<Int, Int, LowType> = when {
+        sema == SemaType.Bool -> Triple(1, 1, LowI8)
+        sema is SemaType.Bits && sema.arith == NumArith.Float ->
+            Triple(sema.width / 8, sema.width / 8, LowType.Float(sema.width))
+        sema is SemaType.Bits -> Triple(sema.width / 8, sema.width / 8, LowType.Int(sema.width))
+        sema is SemaType.FfiStruct -> {
+            buildFfiStructLayouts()
+            Triple(ffiStructSizes.getValue(sema.name), ffiStructAligns.getValue(sema.name), ffiStructTypes.getValue(sema.name))
+        }
+        sema is SemaType.Struct -> {
+            // 普通 struct 的隐式视图：C 形态内联展开(bool=1 字节,整数=C 宽度)。
+            val flat = ffiViewFlatFields(sema.name)
+            var cursor = 0
+            var maxAlign = 1
+            val lowFields = mutableListOf<LowType>()
+            for ((bytes, align, lowTy) in flat) {
+                cursor = (cursor + align - 1) / align * align
+                lowFields += lowTy
+                cursor += bytes
+                if (align > maxAlign) maxAlign = align
+            }
+            val total = (cursor + maxAlign - 1) / maxAlign * maxAlign
+            Triple(total, maxAlign, LowType.Struct("${sema.name}.view", lowFields))
+        }
+        else -> error("CoreToLow: ffi 字段域外的类型 $sema")
+    }
+
+    /** 普通struct 视图的扁平 C 字段 (字节, 对齐, Low类型)——递归展开嵌套视图。 */
+    internal fun ffiViewFlatFields(name: String): List<Triple<Int, Int, LowType>> {
+        val decl = structDecls[name] ?: error("CoreToLow: 未知 struct $name(泛型实例暂不支持 ffi 视图)")
+        val out = mutableListOf<Triple<Int, Int, LowType>>()
+        for (f in decl.fields) {
+            val sema = f.sema ?: SemaType.Error
+            when {
+                sema is SemaType.Struct -> out += ffiViewFlatFields(sema.name)
+                else -> out += when {
+                    sema == SemaType.Bool -> Triple(1, 1, LowI8)
+                    sema is SemaType.Bits && sema.arith == NumArith.Float ->
+                        Triple(sema.width / 8, sema.width / 8, LowType.Float(sema.width))
+                    sema is SemaType.Bits -> Triple(sema.width / 8, sema.width / 8, LowType.Int(sema.width))
+                    sema is SemaType.FfiStruct -> {
+                        buildFfiStructLayouts()
+                        Triple(
+                            ffiStructSizes.getValue(sema.name), ffiStructAligns.getValue(sema.name),
+                            ffiStructTypes.getValue(sema.name),
+                        )
+                    }
+                    else -> error("CoreToLow: ffi 视图字段域外的类型 $sema")
+                }
+            }
+        }
+        return out
+    }
+
+    /** struct 字段槽布局：声明序 + 自然对齐（C 风格）。
+     *  - 对象字段：8 字节槽，槽序(unit)即掩码位序，槽内地址 payload+8+unit*8（MIXED 头 8 字节）;
+     *  - 标量字段：真实宽度（任意 2..65536 位整型、f32/f64、char、bool 按 i32 约定），
+     *    align = min(2 的幂对齐, 8)，访问经 rt_field_slot + 显式对齐的类型化 load/store;
+     *  - 含对象字段的 struct（MIXED）payload 以 8 字节头开始并按 8 字节取整（单元栅格），
+     *    纯标量 record 不留头、大小精确到字段排布（calloc 零填充保证 padding 确定性，
+     *    深比较 memcmp / 克隆 memcpy 均不感知布局）。 */
+    private fun buildStructLayouts() {
+        val slotsOf = mutableMapOf<String, List<FieldSlot>>()
+        val sizeOf = mutableMapOf<String, Int>()
+        for ((name, decl) in structDecls) {
+            val mixed = decl.fields.any { f -> f.sema?.let { isObjSema(it) } == true }
+            var cursor = if (mixed) 8 else 0
+            val slots = mutableListOf<FieldSlot>()
+            for (f in decl.fields) {
+                val sema = f.sema ?: SemaType.Error
+                if (isObjSema(sema)) {
+                    cursor = roundUp(cursor, 8)
+                    // rt.c 的槽定址是 payload + 8 + i*8：unit 为去头后的槽序号。
+                    slots += FieldSlot(offset = cursor, size = 8, align = 8, unit = (cursor - 8) / 8)
+                    cursor += 8
+                } else {
+                    val (bytes, align) = scalarSlotShape(sema)
+                    cursor = roundUp(cursor, align)
+                    slots += FieldSlot(offset = cursor, size = bytes, align = align, unit = -1)
+                    cursor += bytes
+                }
+            }
+            val total = if (mixed) roundUp(cursor, 8) else cursor
+            slotsOf[name] = slots
+            sizeOf[name] = total
+        }
+        structFieldSlots = slotsOf
+        structPayloadSizes = sizeOf
+    }
+
+    /** 标量字段的 (字节数, 对齐)。bool 沿用 i32 槽约定(4/4);ffi struct 内联 C 字节。 */
+    private fun scalarSlotShape(sema: SemaType): Pair<Int, Int> = when {
+        sema == SemaType.Bool || sema == SemaType.Char -> 4 to 4
+        sema is SemaType.Bits -> {
+            val bytes = (sema.width + 7) / 8
+            var pow2 = 1
+            while (pow2 < bytes && pow2 < 8) pow2 *= 2
+            bytes to pow2
+        }
+        sema is SemaType.FfiStruct -> {
+            buildFfiStructLayouts()
+            ffiStructSizes.getValue(sema.name) to maxOf(ffiStructAligns.getValue(sema.name), 1)
+        }
+        else -> error("CoreToLow: 非标量字段 $sema 不应有槽形")
+    }
+
+    private fun roundUp(v: Int, align: Int): Int = (v + align - 1) / align * align
+
+    /** 托管对象类型判定（CoreToLow 级；FunctionLowering.isObj 委托到此）。 */
+    internal fun isObjSema(type: SemaType): Boolean = when (type) {
+        SemaType.Str, is SemaType.Array -> true
+        is SemaType.Struct -> true
+        is SemaType.Fun -> true // 闭包是 rt 堆对象（RT_CLOSURE 的 free 自带 env 回收）
+        is SemaType.Variant -> type.name !in flatVariants
+        SemaType.AnyObj -> true // 泛型擦除体里 T 的定型:统一 rt 对象表示
+        is SemaType.Or -> false
+        else -> false
+    }
+
+    /** 字段槽（按字段名）。 */
+    internal fun fieldSlot(structName: String, field: String): FieldSlot =
+        structFieldSlots.getValue(structName)[structFieldIndex.getValue(structName).getValue(field)]
+
+    /** 对象字段在其 8 字节槽栅格中的槽序（掩码位序；rt_cow_slot / rt_slot_obj 用）。 */
+    internal fun fieldUnitOf(structName: String, field: String): Int =
+        fieldSlot(structName, field).unit
+
+    /** MIXED 变体载荷占用的 8 字节单元数：对象 1；≤64 位标量 1；>64 位标量按 8 字节栅格取整。 */
+    internal fun variantPayloadUnits(payloadType: SemaType?): Int = when {
+        payloadType == null -> 0
+        payloadType.isObjType -> 1
+        payloadType is SemaType.Bits && payloadType.width > 64 -> {
+            val bytes = (payloadType.width + 7) / 8
+            ((bytes + 7) / 8)
+        }
+        else -> 1
+    }
+
+    /** 普通 struct 隐式视图的直接字段 Low 类型(嵌套视图为聚合;LLVM 非打包布局与 C 一致)。 */
+    internal fun ffiViewStructType(name: String): LowType.Struct {
+        val decl = structDecls.getValue(name)
+        val fields = decl.fields.map { f ->
+            val sema = f.sema ?: SemaType.Error
+            when {
+                sema == SemaType.Bool -> LowI8
+                sema is SemaType.Bits && sema.arith == NumArith.Float -> LowType.Float(sema.width)
+                sema is SemaType.Bits -> LowType.Int(sema.width)
+                sema is SemaType.FfiStruct -> ffiStructTypes.getValue(sema.name)
+                sema is SemaType.Struct -> ffiViewStructType(sema.name)
+                else -> error("CoreToLow: ffi 视图字段域外的类型 $sema")
+            }
+        }
+        return LowType.Struct("$name.view", fields)
+    }
+
+    /** 视图/ffi struct 的字段级 (offset, size)（按声明序,C 自然对齐——与 LLVM 非打包布局一致）。 */
+    internal fun ffiViewFieldOffsets(name: String): List<Pair<Int, Int>> = ffiViewLayout(name).fields
+
+    /** 普通struct 视图布局：字段 (offset,size) + 总对齐 + 总大小(递归;嵌套视图内联展开)。 */
+    internal fun ffiViewLayout(name: String): FfiViewLayout {
+        ffiViewLayoutCache[name]?.let { return it }
+        val decl = structDecls.getValue(name)
+        var cursor = 0
+        var maxAlign = 1
+        val fields = mutableListOf<Pair<Int, Int>>()
+        for (f in decl.fields) {
+            val sema = f.sema ?: SemaType.Error
+            val (bytes, align) = when {
+                sema == SemaType.Bool -> 1 to 1
+                sema is SemaType.Bits -> sema.width / 8 to sema.width / 8
+                sema is SemaType.FfiStruct -> {
+                    buildFfiStructLayouts()
+                    ffiStructSizes.getValue(sema.name) to ffiStructAligns.getValue(sema.name)
+                }
+                sema is SemaType.Struct -> {
+                    val sub = ffiViewLayout(sema.name)
+                    sub.size to sub.align
+                }
+                else -> error("CoreToLow: ffi 视图字段域外的类型 $sema")
+            }
+            cursor = (cursor + align - 1) / align * align
+            fields += cursor to bytes
+            cursor += bytes
+            if (align > maxAlign) maxAlign = align
+        }
+        val total = (cursor + maxAlign - 1) / maxAlign * maxAlign
+        val layout = FfiViewLayout(fields, maxAlign, total)
+        ffiViewLayoutCache[name] = layout
+        return layout
     }
 
     /** lambda 帧 id -> 返回类型（跨 lambda leave 的目标帧布局与消费用）。 */
@@ -306,27 +558,90 @@ class CoreToLow {
         return lambdaRet
     }
 
-    internal fun signature(coreFun: CoreFunction): Sig = Sig(
-        params = coreFun.params.map { param ->
-            val ty = lowTypeOf(param.type)
-            // ffi 外部函数按值传递，不包装为指针；普通 fun/act 的 var/mut 参数传绑定槽地址。
-            // ffi 参数/返回按 C ABI 对齐宽度：i1~i7→i8, i9~i15→i16, i17~i31→i32, i33~i63→i64。
-            val abiTy = if (coreFun.isFfi && ty is LowType.Int) LowType.Int(abiIntWidth(ty.width)) else ty
-            val effective = if (coreFun.isFfi) abiTy else if (param.kind == BindKind.Var || param.kind == BindKind.Mut) LowType.Ptr(ty) else ty
-            LowParam(
-                name = param.name,
-                type = effective,
-                ownership = ownershipOf(param.kind),
+    internal fun signature(coreFun: CoreFunction): Sig {
+        if (coreFun.isFfi) return ffiSignature(coreFun)
+        return Sig(
+            params = coreFun.params.map { param ->
+                val ty = lowTypeOf(param.type)
+                // 普通 fun/act 的 var/mut 参数传绑定槽地址（inout ABI：本地副本 + 条件回写）。
+                val effective = if (param.kind == BindKind.Var || param.kind == BindKind.Mut) LowType.Ptr(ty) else ty
+                LowParam(
+                    name = param.name,
+                    type = effective,
+                    ownership = ownershipOf(param.kind),
+                )
+            },
+            ret = coreFun.retType
+                ?.takeUnless { it == SemaType.Unit }
+                ?.let(::lowTypeOf),
+        )
+    }
+
+    /** ffi 签名：标量按 C ABI 宽度对齐;聚合参数/返回按 SysV 展开成寄存器块或 byval/sret。 */
+    private fun ffiSignature(coreFun: CoreFunction): Sig {
+        val plan = ffiSigPlanOf(coreFun)
+        val params = mutableListOf<LowParam>()
+        val argPlans = mutableListOf<FfiArgPlan>()
+        if (plan.ret.sret) {
+            // sret:隐藏首参指向调用方结果内存(ffi struct 用其 C 类型;普通 struct 用视图)。
+            val retSema = coreFun.retType ?: SemaType.Unit
+            val retMemTy = when (retSema) {
+                is SemaType.FfiStruct -> ffiStructTypes.getValue(retSema.name)
+                else -> ffiViewLowType(retSema)
+            }
+            params += LowParam(
+                name = "${coreFun.name}.sret",
+                type = LowType.Ptr(retMemTy),
+                ownership = Ownership.Borrowed,
+                sret = true,
             )
-        },
-        ret = coreFun.retType
-            ?.takeUnless { it == SemaType.Unit }
-            ?.let(::lowTypeOf)
-            ?.let { if (coreFun.isFfi && it is LowType.Int) LowType.Int(abiIntWidth(it.width)) else it },
-    )
+        }
+        coreFun.params.forEachIndexed { i, param ->
+            val p = plan.args[i]
+            when {
+                !p.byval && p.chunks.isEmpty() -> {
+                    // 标量直传(按 C ABI 宽度对齐)。
+                    val ty = lowTypeOf(param.type)
+                    val abiTy = if (ty is LowType.Int) LowType.Int(abiIntWidth(ty.width)) else ty
+                    params += LowParam(param.name, abiTy, ownershipOf(param.kind))
+                    argPlans += p
+                }
+
+                p.byval -> {
+                    // 内存传递:指针参数 + byval 属性(实体为 C 视图/ffi struct 布局)。
+                    val ty = ffiViewLowType(param.type)
+                    params += LowParam(param.name, LowType.Ptr(ty), ownershipOf(param.kind), byval = true)
+                    argPlans += p
+                }
+
+                else -> {
+                    // 按块展开进寄存器。
+                    p.chunks.forEachIndexed { c, chunk ->
+                        params += LowParam("${param.name}.c$c", chunk.lowTy, Ownership.Borrowed)
+                    }
+                    argPlans += p
+                }
+            }
+        }
+        // sret 返回无 LLVM 返回值(结果经隐藏指针);标量返回保持 ABI 宽度;聚合块返回字面结构体。
+        val retLow: LowType? = when {
+            plan.ret.sret -> null
+            plan.ret.chunks.isEmpty() -> coreFun.retType
+                ?.takeUnless { it == SemaType.Unit }
+                ?.let(::lowTypeOf)
+                ?.let { if (it is LowType.Int) LowType.Int(abiIntWidth(it.width)) else it }
+            plan.ret.chunks.size == 1 -> plan.ret.chunks[0].lowTy
+            else -> LowType.Struct("ffi.ret", plan.ret.chunks.map { it.lowTy })
+        }
+        return Sig(
+            params = params,
+            ret = retLow,
+            ffiPlan = FfiSigPlan(args = argPlans, ret = plan.ret),
+        )
+    }
 
     /** FFI ABI 对齐宽度：i1~i7→i8, i9~i15→i16, i17~i31→i32, i33~i63→i64。i8/i16/i32/i64 不变。 */
-    private fun abiIntWidth(width: Int): Int = when {
+    internal fun abiIntWidth(width: Int): Int = when {
         width <= 8 -> 8
         width <= 16 -> 16
         width <= 32 -> 32
@@ -439,7 +754,15 @@ class CoreToLow {
             if (param.kind == BindKind.Val) {
                 val slot = builder.alloca(ty, param.name)
                 slots[param.name] = slot
-                builder.emit(LowStore(slot, LowParamRef(index, ty)))
+                if (param.type is SemaType.FfiStruct) {
+                    // ffi struct val 参数按值语义快照:复制到本帧 alloca。
+                    val structTy = (ty as LowType.Ptr).pointee as LowType.Struct
+                    val mem = builder.alloca(structTy, "${param.name}.mem")
+                    copyFfiBytes(structTy, LowParamRef(index, ty), mem)
+                    builder.emit(LowStore(slot, mem))
+                } else {
+                    builder.emit(LowStore(slot, LowParamRef(index, ty)))
+                }
                 return
             }
             // 可失败函数的 var 对象参数入口克隆（变异独立于调用方，失败即丢弃，
@@ -676,9 +999,12 @@ class CoreToLow {
     }
 
     private fun pow2SlotBytes(width: Int): Int {
+        if (width > 128) {
+            // 超大宽度(>128 位)：8 字节对齐栅格，访问带显式对齐（≤16，calloc 基址保证）。
+            return ((width + 7) / 8 + 7) / 8 * 8
+        }
         var b = 1
         while (b * 8 < width) b *= 2
-        check(b <= 16) { "CoreToLow: 数组元素位宽 $width 超过 rt 槽上限(128 位)" }
         return b
     }
 
@@ -708,13 +1034,27 @@ class CoreToLow {
         // flat variant（含表 enum）是行号；boxed 表示待定案。
         is SemaType.Variant -> if (type.name in flatVariants) LowI32 else LowType.Ptr(null)
         is SemaType.Struct -> structTypes[type.name]?.let { LowType.Ptr(it) } ?: LowType.Ptr(null)
+        is SemaType.FfiStruct -> ffiStructTypes[type.name]?.let { LowType.Ptr(it) } ?: LowType.Ptr(null)
     }
 
 }
 
+/** struct 单个字段的槽布局（相对 payload 的字节偏移/大小/对齐）。
+ *  对象字段 unit 为 8 字节槽序（掩码位序）；标量字段 unit 为 -1。 */
+internal data class FieldSlot(val offset: Int, val size: Int, val align: Int, val unit: Int)
+
+/** 普通 struct 的 C 视图布局。 */
+internal data class FfiViewLayout(
+    val fields: List<Pair<Int, Int>>,
+    val align: Int,
+    val size: Int,
+)
+
 internal data class Sig(
     val params: List<LowParam>,
     val ret: LowType?,
+    /** ffi 函数的 SysV 展开计划(非 ffi 函数为 null)。 */
+    val ffiPlan: FfiSigPlan? = null,
 )
 
 /** 表达式求值结果：owned 表示调用方拿到的是新引用（需要时可直接转移）。 */

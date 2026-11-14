@@ -22,6 +22,7 @@ decl
     | actDecl
     | ffiDecl
     | structDecl
+    | ffiStructDecl
     | variantTypeDecl
     | enumTableDecl
     | markDecl
@@ -80,6 +81,9 @@ param
     ;
 
 structDecl: PUB? STRUCT NAME genericParams? LBRACE (field | nl)* RBRACE;
+
+/** ffi struct:C 布局(声明序 + 自然对齐),字段域限 C 可表示类型;不可重排。 */
+ffiStructDecl: PUB? FFI STRUCT NAME LBRACE (field | nl)* RBRACE;
 field: NAME COLON type;
 
 // tagged union；源码关键字为 variant（原 enum），数据表形式的 enum 见 docs/enum-table.md。

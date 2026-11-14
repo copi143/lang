@@ -182,8 +182,10 @@ Obj *rt_cow_slot(Obj *o, int32_t i) {
     return rt_slot_obj(o, i);
 }
 
-Obj *rt_new_record(int32_t type_id, int32_t nfields) {
-    return rt_alloc(type_id, nfields * (int32_t)sizeof(int32_t), RT_BLOB);
+/* record 形式分配：payload_size 为字节数（布局由编译器计算——C 风格自然对齐，
+ * 任意宽度标量字段；record 形式变体的 tag/payload 仍为 i32 槽，由调用方按 4 字节计）。 */
+Obj *rt_new_record(int32_t type_id, int32_t payload_size) {
+    return rt_alloc(type_id, payload_size, RT_BLOB);
 }
 
 Obj *rt_new_mixed(int32_t type_id, int32_t nslots, int32_t mask) {
@@ -198,9 +200,10 @@ Obj *rt_new_mixed(int32_t type_id, int32_t nslots, int32_t mask) {
 
 Obj *rt_new_array(int32_t n, int32_t elem_size) {
     if (n < 0) die("negative array");
-    /* 1/2/4/8/16：元素偏移保持与尺寸同级的对齐（calloc 返回 >= 16 对齐，
-       i * size 的偏移对 size 对齐），LLVM load/store 可按默认对齐访问。 */
-    if (elem_size != 1 && elem_size != 2 && elem_size != 4 && elem_size != 8 && elem_size != 16) {
+    /* 1/2/4：元素偏移保持与尺寸同级的对齐；8 的倍数（含 8/16/24…，>128 位
+       的宽元素由编译器圆整到 8 字节栅格）从 >= 16 对齐的 payload 起 i * size
+       偏移保持 >= 8 对齐，宽访问由编译器附带显式对齐。 */
+    if ((elem_size != 1 && elem_size != 2 && elem_size != 4) && elem_size % 8 != 0) {
         die("bad elem size");
     }
     return rt_alloc(2, n * elem_size, RT_BLOB);
@@ -479,6 +482,13 @@ void rt_set_i32_field(Obj *o, int32_t i, int32_t v) {
     memcpy(o->payload + (size_t)i * sizeof(int32_t), &v, sizeof(int32_t));
 }
 
+/* 字段地址：布局（偏移/大小/对齐）由编译器计算，运行时不感知字段宽度。
+ * 值的类型化 load/store 由编译器在返回地址上生成（任意 2..65536 位标量）。 */
+void *rt_field_slot(Obj *o, int32_t byte_offset) {
+    if (!o) die("null obj");
+    return o->payload + byte_offset;
+}
+
 
 
 Obj *rt_new_str(const char *s, int32_t n) {
@@ -641,11 +651,11 @@ Obj *rt_str_from_bytes(Obj *a) {
     return o;
 }
 
-/* bytes(s)：独立副本，元素为各字节无符号值 */
+/* bytes(s)：独立副本，元素为各字节无符号值（i32 槽 × n） */
 Obj *rt_bytes(Obj *s) {
     if (!s) die("null obj");
     int32_t n = s->payload_size;
-    Obj *a = rt_new_record(2, n);
+    Obj *a = rt_new_record(2, n * 4);
     for (int32_t i = 0; i < n; i++) {
         rt_set_i32_field(a, i, (int32_t)(unsigned char)s->payload[i]);
     }

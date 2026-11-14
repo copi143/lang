@@ -93,9 +93,9 @@ class GenericStructTest : LumosTest() {
             """.trimIndent(),
             "4\nA\n",
         )
-        assertDiagnostic(
-            "struct Box[T] { item: T } act main -> i32 { val b = Box[i64]#{ item: 2 } ; return 0 }",
-            "超出当前字段域",
+        // 泛型实例与普通 struct 字段同规则:任意宽度数值类型平等合法。
+        Compiler().emitLlvm(
+            "struct Box[T] { item: T } act main -> i32 { val b = Box[i64]#{ item: 2 } ; val c = Box[i72]#{ item: 3 } ; val r = b.item ; val s = c.item ; return 0 }",
         )
     }
 

@@ -105,8 +105,8 @@ class LowAstTest {
         val low = lowerChecked(core)
         val get = low.functions.single { it.name == "get" }
         val getCalls = get.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
-        // 纯标量 record 的字段读取走 rt_i32_field。
-        assertTrue(getCalls.any { (it.callee as? LowFuncRef)?.name == "rt_i32_field" })
+        // 纯标量 record 的字段读取走布局偏移的 rt_field_slot + 类型化 load。
+        assertTrue(getCalls.any { (it.callee as? LowFuncRef)?.name == "rt_field_slot" })
 
         val first = low.functions.single { it.name == "first" }
         val firstCalls = first.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()

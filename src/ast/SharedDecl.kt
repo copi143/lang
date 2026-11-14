@@ -92,6 +92,15 @@ data class StructDecl(
     val pub: Boolean = false,
 ) : SharedDecl
 
+/** ffi struct:C 布局(声明序 + 自然对齐,顺序与布局有硬保证,不受运行时机制影响),
+ *  字段域限 C 可表示类型;值是裸 C 内存(非托管对象),按值语义复制。 */
+data class FfiStructDecl(
+    override val name: String,
+    val fields: List<FieldDecl>,
+    override val span: Span,
+    val pub: Boolean = false,
+) : SharedDecl
+
 data class FieldDecl(
     val name: String,
     val type: TypeAst,

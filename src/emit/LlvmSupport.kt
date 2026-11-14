@@ -56,7 +56,7 @@ class LlvmModule(moduleName: String) : AutoCloseable {
     }
 
     private var closed = false
-    private val context: Long = LLVMCore.LLVMContextCreate()
+    val context: Long = LLVMCore.LLVMContextCreate()
     private val module: Long = LLVMCore.LLVMModuleCreateWithNameInContext(moduleName, context)
     private val builder: Long = LLVMCore.LLVMCreateBuilderInContext(context)
     private val allocaBuilder: Long = LLVMCore.LLVMCreateBuilderInContext(context)
@@ -154,10 +154,19 @@ class LlvmModule(moduleName: String) : AutoCloseable {
 
     fun param(fn: Long, index: Int): Long = LLVMCore.LLVMGetParam(fn, index)
 
-    fun load(type: Long, pointer: Long, name: String = ""): Long =
-        LLVMCore.LLVMBuildLoad2(builder, type, pointer, name)
+    /** align 非空时显式设置访问对齐（覆盖类型 ABI 对齐）——用于布局引擎给出的
+     *  非 2 的幂宽度（i24/i72…）与超大宽度（>128 位）字段/元素访问。 */
+    fun load(type: Long, pointer: Long, name: String = "", align: Int? = null): Long {
+        val l = LLVMCore.LLVMBuildLoad2(builder, type, pointer, name)
+        if (align != null) LLVMCore.LLVMSetAlignment(l, align)
+        return l
+    }
 
-    fun store(value: Long, pointer: Long): Long = LLVMCore.LLVMBuildStore(builder, value, pointer)
+    fun store(value: Long, pointer: Long, align: Int? = null): Long {
+        val s = LLVMCore.LLVMBuildStore(builder, value, pointer)
+        if (align != null) LLVMCore.LLVMSetAlignment(s, align)
+        return s
+    }
 
     fun gep(type: Long, pointer: Long, indices: List<Long>, name: String = ""): Long =
         LLVMCore.LLVMBuildGEP2(builder, type, pointer, buffer(indices), name)
