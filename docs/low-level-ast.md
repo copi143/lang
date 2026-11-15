@@ -38,8 +38,8 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   （name 列是静态字节全局零分配，string 列在行块内构造新值，default 写零值防御块）。
 - **Result 与变体**：`LowResult(ok, err)` 结构化表示；`or` / `match` 产物经
   `CoreTagExpr` / `CorePayloadExpr` -> GEP + Load；`Result::ok/err` 复用 `buildResult`；
-  flat variant（含表 enum 行）的 tag 就是值本身；boxed variant 是 rt record 对象
-  （槽 0 = tag、槽 1 = 载荷），内容相等统一走 `rt_i32_array_eq`；struct 与 variant
+  flat variant（含表 enum 行）的 tag 就是值本身；boxed variant 分 record
+  （BLOB，槽 0 = tag、槽 1 = 载荷 i32）与 MIXED（槽 0 = tag、槽 1 起载荷，宽标量按 8 字节栅格占多单元）两形态，内容相等分别走 `rt_array_eq` / `rt_deep_eq`；struct 与 variant
   共享 rt 类型 id 空间。
 - **对象与数组**：`CoreNewExpr` -> `rt_new_record` / `rt_new_mixed` + 槽写入；`CoreArrayLit`
   （数组字面量 `#[...]`）先按书写顺序求值全部元素、后 `rt_new_array` 分配并逐槽写入
@@ -47,8 +47,17 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   `rt_new_obj_array`/`rt_slot_obj`/`rt_set_slot_obj`（retain 新值并释放旧值）,克隆与释放走
   RT_REFS 逐槽机制,`==` 走 `rt_obj_array_eq`/`rt_deep_eq` 通用深比较（REFS 递归、MIXED 按掩码、
   BLOB memcmp、闭包按身份）;标量数组仍走 `rt_array_slot` 定址 + 类型化 load/store：元素槽字节数向上取整到
-  2 的幂(i24→4、i12→2,最大 16;>128 位在 Check 直接拒绝);边界检查内建；
+  2 的幂(i24→4、i12→2,≤128 位最大 16 字节);>128 位按 8 字节栅格取整(如 i129→24 字节),访问带显式对齐;边界检查内建；
   string 下标 `rt_str_at`、标量长度 `rt_str_len`。
+- **struct 与 FFI**：普通 struct 的标量字段按声明序 + 自然对齐排布，槽为真实宽度
+  （任意 2..65536 位整型、`f32`/`f64`、`char`、`bool` 按 i32 约定、ffi struct 内联 C 字节），
+  经 `rt_field_slot` + 显式对齐的类型化 load/store 读写；含对象字段的 struct 走 MIXED 掩码槽。
+  `ffi struct` 按 C 布局生成 `LowStruct`，普通 struct 与同布局 ffi struct 之间经隐式视图传参/返回，
+  LLVM 侧以 byval/sret 属性传递；`ffi fun`/`ffi act` 名字直译（不加 `fn_` 前缀），
+  `ffi` 调用与普通调用的整型实参按签名宽度适配。
+- **指针与 pin**：`ptr[]` 下降为 `CoreDerefExpr` -> `LowLoad`（只接受 `[T]`，`Addr[T]` 须先显式转换）；
+  `with pin x` 内的 `x` 在 Check 改写引用类型为 `[T]`，下降时名字直接取绑定槽地址而不加载，
+  保证指针指向被钉对象的稳定存储。
 - **所有权**（详见下节不变量）：owned 按值语义接管、borrow 走 `LowRetain`、
   `CoreLastUse` move 位点直接转移；变异点按需 `LowCow`（`CoreUniq` skip 命中即免
   复制）；`var` / `mut` 参数 inout ABI 传绑定槽地址（`LowPtr(T)`），可失败 var 对象

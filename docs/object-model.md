@@ -30,35 +30,45 @@ typedef struct Obj { int32_t rc, type_id, payload_size, flags; char payload[]; }
 | MIXED | `RT_MIXED` 2 | 8 字节头（低 4 位掩码）+ N×8 字节槽 | 含对象字段的 struct；**MIXED variant** |
 | CLOSURE | `RT_CLOSURE` 3 | `fn`/`env`/`drop_env` | 闭包 |
 
-- record struct：纯标量字段，槽恒 4 字节；字段可为任意宽度整数（窄整 zext/sext、宽整 trunc 入槽）、`char` 与 `bool`（bool 以 zext 后的 i32 入槽），读写走 `rt_i32_field` / `rt_set_i32_field`。浮点字段当前仍由 Check 拒绝。
+- record struct：纯标量字段，字段按声明序 + 自然对齐排布，槽为字段真实宽度（任意 2..65536 位整型、`f32`/`f64`、`char`、`bool` 按 i32 槽约定、ffi struct 内联 C 字节），读写经 `rt_field_slot` + 显式对齐的类型化 load/store。纯标量 record 不留 MIXED 头，payload 大小精确到字段排布。
 - MIXED struct：任一字段是对象（string/数组/struct/variant/闭包）即整体
   MIXED；掩码位 i = 槽 i 是 `Obj*`。对象字段读写走 `rt_slot_obj` /
-  `rt_set_slot_obj`（内部 retain 新值、release 旧值），标量字段走
-  `rt_slot_i32` / `rt_set_slot_i32`（写低 4 字节）。
+  `rt_set_slot_obj`（内部 retain 新值、release 旧值），标量字段与 record
+  struct 同款，经 `rt_field_slot` + 类型化 load/store 访问真实宽度。
 - 释放/克隆/深比较都按 flags 分派：REFS 逐槽递归；MIXED 按**本对象**的掩码
   逐槽处理；CLOSURE 经 `drop_env` 清环境（克隆=共享 retain，绝不 memcpy）。
+
+## 非托管 ffi struct
+
+`ffi struct` 值不是 rt 对象：它在当前帧分配、按 C 布局（声明序 + 自然对齐）排布，
+没有 `Obj` 头与引用计数。绑定/赋值按值语义逐字节复制；可内联进托管 struct
+（纯 C 字节，克隆按整块复制）；不能从普通函数返回、不能被 lambda 捕获
+（帧内存指针不可逃逸，Check 点名拒绝），C 返回结构经 `ffi fun` 调用点物化。
+普通 struct 与同布局 ffi struct 之间按隐式视图逐字段转换；`==` 不开放。
 
 ## 槽定址（易错点）
 
 `slot_ptr(o, i)`：REFS 基址 0（裸槽），其余基址 8（跳过 MIXED 掩码头）。
 **判断依据是 flags**。所有 `rt_slot_*` / `rt_set_slot_*` 共用
-这一定址；新增持有槽的形态必须同时考虑两种基址。
+这一定址；新增持有槽的形态必须同时考虑两种基址。struct 标量字段改用
+`rt_field_slot(o, byte_offset)` 按布局偏移取地址，不经过槽序。
 
 ## 变体的两种形态
 
 类型级判定（`CoreToLow.variantMixed`）：全部载荷为 无/i32/bool → **record**
 （旧布局，BLOB，tag 在 4 字节槽 0、载荷在槽 1）；否则 → **MIXED**
-（2 槽：槽 0 tag、槽 1 载荷 8 字节）。判定看 AST 载荷书写形态（`ParenType`
+（槽 0 tag、槽 1 起为载荷；≤64 位载荷占 1 个 8 字节单元，>64 位标量按 8 字节栅格占多个单元）。判定看 AST 载荷书写形态（`ParenType`
 包裹的 `i32` 也判 MIXED，存储更宽但语义一致，非 bug）。同一变体类型的
 构造（`boxedVariant`）、tag 读（`lowerTag`）、载荷读（`lowerPayload`）、
 深比较全部按同一集合分派——**改判定必须四处同步**。
 
-MIXED 载荷槽的三形态（构造与读取对称）：
+MIXED 载荷槽的四种形态（构造与读取对称）：
 
 | 载荷 | 存放 | 构造 | 读取 |
 |---|---|---|---|
 | 对象（string/数组/struct/variant/闭包） | `Obj*` 全 8 字节 | `rt_set_slot_obj`（retain） | `rt_slot_obj` + `rt_retain`（读出即独立引用） |
-| 宽标量 i64/u64/f64 | 全 8 字节（f64 存位模式） | `rt_set_slot_i64` | `rt_slot_i64`（f64 BitCast 还原） |
+| 宽标量 i33..i64/u33..u64/f64 | 全 8 字节（f64 存位模式） | `rt_set_slot_i64` | `rt_slot_i64`（f64 BitCast 还原） |
+| >64 位标量 | 单元 1 起，按 8 字节栅格占 1..k 单元 | `rt_field_slot` + 类型化 store（align 8） | `rt_field_slot` + 类型化 load（align 8） |
 | 窄标量（≤32 位整）/bool/f32/char | 低 4 字节（f32 存位模式，高位恒 0） | `rt_set_slot_i32` | `rt_slot_i32`（按类型 Trunc/BitCast） |
 
 掩码按**本次构造的载荷是否为对象**置位（`boxedVariant`：对象载荷 mask=2，
@@ -70,7 +80,7 @@ MIXED 载荷槽的三形态（构造与读取对称）：
 
 - 标量元素（数值/bool/char）：BLOB 平铺，元素槽按**2 的幂字节**对齐
   （`arrayElemBytes`：i24 → 4 字节、i12 → 2 字节；bool 1 字节、char 4 字节），
-  定址 `rt_array_slot`（带边界检查）。元素位宽 >128 由 Check 点名拒绝（rt 槽上限）。
+  定址 `rt_array_slot`（带边界检查）。元素位宽 >128 位按 **8 字节栅格**取整存储（如 i129 → 24 字节槽），访问带显式对齐；rt 只接受 1/2/4 字节或 8 的倍数尺寸。
 - 对象元素（string/嵌套数组/struct/variant/闭包）：REFS 裸槽数组，
   元素级引用追踪；下标读 `rt_slot_obj` + retain，写/构造 `rt_set_slot_obj`。
   判定入口 `isArrayElemAllowed`（sema 白名单，同时约束变体载荷域）与
@@ -81,13 +91,14 @@ MIXED 载荷槽的三形态（构造与读取对称）：
 | 类型 | 语义 | 实现 |
 |---|---|---|
 | 标量 / flat variant / name | 值相等 | icmp / strcmp |
-| string / 标量数组 / record variant / 纯标量 record struct | 字节相等 | `rt_array_eq`（memcmp） |
-| MIXED variant / 对象数组 / MIXED struct | 内容递归相等 | `rt_deep_eq`（按 flags/掩码递归，标量槽全 8 字节比较） |
-| struct（任意） | 逐字段：对象槽 `rt_deep_eq`、标量槽 icmp | `structEq` |
+| string / 标量数组 / record variant | 字节相等 | `rt_array_eq`（memcmp） |
+| MIXED variant / 对象数组 / 擦除类型 `AnyObj` | 内容递归相等 | `rt_deep_eq`（按 flags/掩码递归） |
+| struct（任意，含纯标量 record struct） | 逐字段：对象槽递归 `rt_deep_eq`、标量槽按布局类型化 load 后 icmp | `structEq` |
 | 闭包 | 身份相等 | 指针比较 |
 
 含指针的形态**不可**用 memcmp（对象数组/嵌套对象字段会退化成指针比较）；
-标量槽必须比全 8 字节（i64 载荷只有高位不同时低 4 字节看不出）。
+MIXED 载荷的宽标量槽必须比全 8 字节（i64 载荷只有高位不同时低 4 字节看不出），
+struct 标量字段按真实宽度比较。
 
 ## 所有权约定（lowering 层）
 
@@ -126,8 +137,9 @@ upper/lower/trim、chr/codepoint/is_ascii、str），否则 def 内调用以
 
 ## 范围边界（已定案，改动需另行决策）
 
-- 变体载荷宽度 >64 位：Check 拒绝。
-- `name`/`Result`/mark 字段与浮点 struct 字段：Check 点名拒绝（record/MIXED 槽只有 4 字节标量路径）；任意宽度整数可作为普通 struct 标量字段，但 >32 位的值在槽内被截断到低 32 位。泛型 struct 实例化当前接受 i32/char/bool/对象字段。
+- 变体载荷：数值标量（任意宽度）、`bool`、`char` 与对象（string/数组/struct/variant/闭包）；ffi struct、`name`、`Result` 载荷点名拒绝。
+- `name`/`Result`/mark 字段：Check 点名拒绝（字段域尚未实现）。浮点、ffi struct 与任意宽度整数可作普通 struct 标量字段；泛型 struct 实例化接受数值类型、`char`、`bool` 与对象字段（ffi struct、`name`、`Result` 暂不接受）。
+- 数组元素域与变体载荷域同源（`isArrayElemAllowed`）：数值标量、`bool`、`char` 与对象；ffi struct 不作为元素。
 - 移位量 ≥ 位宽为底层 poison；`u64` 打印已走按需生成的 `__print_bits64_u`，不再受 i63 精度限制。
 - 闭包与闭包载荷的 `==` 是身份比较。
 - `CoreEval`（def 求值）值域：**任意宽度整数（BigInteger）**、浮点、bool、char、string、
