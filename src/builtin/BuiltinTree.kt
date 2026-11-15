@@ -1,5 +1,6 @@
 package lumos.builtin
 
+import lumos.ast.BuiltinSymbol
 import lumos.ast.NumArith
 import lumos.ast.SemaType
 
@@ -17,54 +18,61 @@ object BuiltinTree {
     val types: Map<List<String>, SemaType> by lazy {
         val m = mutableMapOf<List<String>, SemaType>()
         for ((name, sema) in BuiltinTypes.byName) {
-            val path = when (sema) {
-                is SemaType.Bits -> listOf("types", "num", name)
-                SemaType.Bool -> listOf("types", "logic", "bool")
-                SemaType.Char -> listOf("types", "text", "char")
-                SemaType.Str -> listOf("types", "text", "string")
-                SemaType.Name -> listOf("types", "name")
+            val segments = when (sema) {
+                is SemaType.Bits -> path("types.num.$name")
+                SemaType.Bool -> path("types.logic.bool")
+                SemaType.Char -> path("types.text.char")
+                SemaType.Str -> path("types.text.string")
+                SemaType.Name -> path("types.name")
                 else -> continue
             }
-            m[path] = sema
+            m[segments] = sema
         }
         // 错误变体(as?/parse 的内建错误类型；注入为普通 variant)。
-        m[listOf("types", "err", "CastErr")] = SemaType.Variant("CastErr")
-        m[listOf("types", "err", "ParseErr")] = SemaType.Variant("ParseErr")
+        m[path("types.err.CastErr")] = SemaType.Variant("CastErr")
+        m[path("types.err.ParseErr")] = SemaType.Variant("ParseErr")
         m
     }
 
     /** 类型路径解析(生成式:types.num.iN/uN 按名生成,与 BuiltinTypes.byName 同源)。 */
-    fun typeAt(segments: List<String>): SemaType? =
-        types[segments] ?: run {
-            // 任意宽度:%%types.num.i72 之类按名生成。
-            if (segments.size == 3 && segments[0] == "types" && segments[1] == "num") {
-                BuiltinTypes.byName[segments[2]]
-            } else null
-        }
+    fun typeAt(segments: List<String>): SemaType? = types[segments] ?: run {
+        // 任意宽度：%%types.num.i72 之类按名生成。仅接受数值族，避免
+        // %%types.num.bool / %%types.num.string 借道落到非数值类型（树的形状即语义）。
+        if (segments.size == 3 && segments[0] == "types" && segments[1] == "num") {
+            (BuiltinTypes.byName[segments[2]] as? SemaType.Bits)
+        } else null
+    }
 
     /** 函数路径 → 符号本体(树是根:恒可达,不受用户 shadow 影响;派生自 BuiltinFuncs)。 */
-    val funcs: Map<List<String>, lumos.ast.BuiltinSymbol> get() = BuiltinFuncs.treeFuncs
+    val funcs: Map<List<String>, BuiltinSymbol> get() = BuiltinFuncs.treeFuncs
 
     /** 默认预导入的文档化形态(裸名 → 内建路径;期 1 裸名行为等价于既有名录)。 */
     val defaultPrelude: Map<String, List<String>> by lazy {
         buildMap {
-            for ((path, sema) in types) {
+            val taken = mutableSetOf<String>()
+            fun alias(bare: String, target: List<String>) {
+                require(taken.add(bare)) { "默认预导入裸名冲突：$bare -> $target" }
+                put(bare, target)
+            }
+
+            for ((segments, sema) in types) {
                 when (sema) {
-                    SemaType.Bool -> put("bool", path)
-                    SemaType.Char -> put("char", path)
-                    SemaType.Str -> put("string", path)
-                    SemaType.Name -> put("name", path)
+                    SemaType.Bool -> alias("bool", segments)
+                    SemaType.Char -> alias("char", segments)
+                    SemaType.Str -> alias("string", segments)
+                    SemaType.Name -> alias("name", segments)
                     // 浮点的裸名是 fNN(尾段统一登记),不占 i/u 名位。
-                    is SemaType.Bits -> if (sema.arith != NumArith.Float) put(
+                    is SemaType.Bits -> if (sema.arith != NumArith.Float) alias(
                         (if (sema.arith == NumArith.Unsigned) "u" else "i") + sema.width,
-                        path,
+                        segments,
                     )
+
                     else -> {}
                 }
             }
-            put("f32", listOf("types", "num", "f32"))
-            put("f64", listOf("types", "num", "f64"))
-            funcs.forEach { (path, sym) -> put(sym.name, path) }
+            alias("f32", path("types.num.f32"))
+            alias("f64", path("types.num.f64"))
+            funcs.forEach { (segments, sym) -> alias(sym.name, segments) }
         }
     }
 }

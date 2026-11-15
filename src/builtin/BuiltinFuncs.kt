@@ -76,6 +76,15 @@ object BuiltinFuncs {
             SimpleSpec(listOf(SemaType.Char), SemaType.Bool, "")),
     )
 
+    // 三张派生表（name/path 为键）都要求名录内唯一：重复会在 associate/toMap
+    // 里静默覆盖，导致某个 %% 路径拿到另一条声明的签名。名录即事实源，在此兜底。
+    init {
+        val dupNames = all.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+        require(dupNames.isEmpty()) { "内建函数裸名重复：$dupNames" }
+        val dupPaths = all.groupingBy { it.path }.eachCount().filterValues { it > 1 }.keys
+        require(dupPaths.isEmpty()) { "内建函数路径重复：$dupPaths" }
+    }
+
     /** Check 的符号物化(预导入别名；用户同名声明 shadow 之，真身经 %% 恒可达)。 */
     val symbols: Map<String, BuiltinSymbol> by lazy {
         all.associate { it.name to BuiltinSymbol(it.name, it.sig) }
@@ -90,8 +99,6 @@ object BuiltinFuncs {
     val simpleSigs: Map<String, SimpleSpec> by lazy {
         all.mapNotNull { d -> d.simple?.let { d.name to it } }.toMap()
     }
-
-    fun path(path: String): List<String> = path.split('.')
 
     /**
      * libc 保留名：后端 LowToLlvm.declareLibcFunctions 固定声明的外部符号（含 stdout 全局）。

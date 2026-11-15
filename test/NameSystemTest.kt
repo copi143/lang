@@ -72,6 +72,19 @@ class NameSystemTest : LumosTest() {
     }
 
     @Test
+    fun numericNamespaceOnlyAcceptsNumericTypes() {
+        // 树的形状即语义：types.num 下只能解析数值族，非数值内建名不得借道落下。
+        assertDiagnostic(
+            "act main() -> i32 { val a: %%types.num.bool = true ; return 0 }",
+            "%% 路径不存在:types.num.bool",
+        )
+        assertDiagnostic(
+            "act main() -> i32 { val a: %%types.num.string = \"x\" ; return 0 }",
+            "%% 路径不存在:types.num.string",
+        )
+    }
+
+    @Test
     fun preludeDefaultIsDocumentedForm() {
         // 默认预导入的文档化形态:每个裸名都能映射到 %% 路径(树与名录互洽)。
         val prelude = lumos.builtin.BuiltinTree.defaultPrelude
@@ -80,5 +93,11 @@ class NameSystemTest : LumosTest() {
         assertTrue(prelude.containsKey("len") && prelude["len"] == listOf("text", "len"))
         assertTrue(prelude.containsKey("print") && prelude["print"] == listOf("io", "print"))
         assertTrue(prelude.containsKey("bool") && prelude["bool"] == listOf("types", "logic", "bool"))
+        // 全表不变式：裸名指向的目标必须在树里真实可达（防名录/树漂移）。
+        for ((bare, target) in prelude) {
+            val reachable = lumos.builtin.BuiltinTree.typeAt(target) != null ||
+                lumos.builtin.BuiltinTree.funcs.containsKey(target)
+            assertTrue(reachable, "预导入 $bare -> ${target.joinToString(".")} 在树中不可达")
+        }
     }
 }

@@ -50,24 +50,25 @@ object BuiltinTypes {
         Decl("Unit", SemaType.Unit, "无值"),
     )
 
+    private val fixed: Map<String, SemaType> = all.associate { it.name to it.sema }
+
     /**
      * 名字 → 类型。固定家族查表;**任意宽度整数按名生成**(i2..u65536,
      * N 不许前导零)——所有宽度平等(LLVM 任意位宽原生支持),
      * 打印(>64 位按需生成 __print_bits{N})下沉给后端。
      * i1 不开放(1 位是 bool 的命题域)。浮点仍限 {32,64}。
+     *
+     * 注意：`keys`/`entries` 只枚举固定名录；动态宽度名（i72 等）只能经
+     * [get]/[containsKey] 查询。需要枚举全集的地方（树/预导入）应使用 [all]。
      */
-    val byName: Map<String, SemaType>
-        get() {
-            val fixed = all.associate { it.name to it.sema }
-            return object : AbstractMap<String, SemaType>() {
-                override val entries: Set<Map.Entry<String, SemaType>> = fixed.entries
-                override fun containsKey(key: String): Boolean = fixed.containsKey(key) || parseWidth(key) != null
-                override fun get(key: String): SemaType? =
-                    fixed[key] ?: parseWidth(key)?.let { (w, arith) ->
-                        SemaType.Bits(w, bitwise = arith != NumArith.Float, shift = arith != NumArith.Float, arith = arith)
-                    }
+    val byName: Map<String, SemaType> = object : AbstractMap<String, SemaType>() {
+        override val entries: Set<Map.Entry<String, SemaType>> = fixed.entries
+        override fun containsKey(key: String): Boolean = fixed.containsKey(key) || parseWidth(key) != null
+        override fun get(key: String): SemaType? =
+            fixed[key] ?: parseWidth(key)?.let { (w, arith) ->
+                SemaType.Bits(w, bitwise = arith != NumArith.Float, shift = arith != NumArith.Float, arith = arith)
             }
-        }
+    }
 
     /** 数值类型位宽域:i/u 为 [2,65536],浮点为 {32,64}。 */
     const val MAX_INT_WIDTH: Int = 65536

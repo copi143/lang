@@ -103,15 +103,17 @@ object SymbolQuery {
         // 任意宽度(iN/uN 按名生成)不在静态符号表:悬停时按名即时造条目。
         val staticSymbols = checked.typeSymbols
         val symbols = object : Map<String, Symbol> by staticSymbols {
-            override fun get(key: String): Symbol? = staticSymbols[key]
-                ?: if (key == "Self") lumos.ast.BuiltinTypeSymbol(
-                    "Self", lumos.ast.SemaType.Self, "契约签名的接收者占位(实现处被具体类型替换)",
-                ) else null
-                ?: run {
-                val sema = lumos.builtin.BuiltinTypes.byName[key] ?: return@run null
-                val bits = sema as? lumos.ast.SemaType.Bits ?: return@run null
-                val unsigned = bits.arith == lumos.ast.NumArith.Unsigned
-                lumos.ast.BuiltinTypeSymbol(key, sema, "${bits.width} 位${if (unsigned) "无" else ""}符号整数")
+            override fun get(key: String): Symbol? {
+                staticSymbols[key]?.let { return it }
+                if (key == "Self") {
+                    return BuiltinTypeSymbol(
+                        "Self", SemaType.Self, "契约签名的接收者占位(实现处被具体类型替换)",
+                    )
+                }
+                val sema = BuiltinTypes.byName[key] ?: return null
+                val bits = sema as? SemaType.Bits ?: return null
+                val unsigned = bits.arith == NumArith.Unsigned
+                return BuiltinTypeSymbol(key, sema, "${bits.width} 位${if (unsigned) "无" else ""}符号整数")
             }
         }
         val w = Collector(::add, symbols)
