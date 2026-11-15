@@ -60,6 +60,7 @@ LowerFor → Anf → LowerIf → FlattenBranches → LowerMatch → LowerCatch �
 
 ## 文档
 
+- [docs/README.md](docs/README.md) — 文档规范（风格、术语、状态标注）
 - [docs/language-design.md](docs/language-design.md) — 语言语义总览
 - [docs/compiler-layers.md](docs/compiler-layers.md) — 分层设计与包结构约定
 - [docs/core-ast.md](docs/core-ast.md) — Core AST、去糖与 def 求值
