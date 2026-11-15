@@ -25,11 +25,10 @@ abstract class LumosTest {
         val bin = dir.resolve("out")
         val irFile = dir.resolve("out.ll")
         irFile.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, fileName))
-        val rtFile = dir.resolve("rt.c")
-        rtFile.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
+        // rt.o 由 LlvmTestSupport 预编译并跨测试复用,clang 只编译 IR + 链接
         val clang = ProcessBuilder(
             "clang", "-std=c11", "-O0", "-Wno-override-module",
-            "-o", bin.toString(), irFile.toString(), rtFile.toString(),
+            "-o", bin.toString(), irFile.toString(), LlvmTestSupport.rtObject.toString(),
         ).redirectErrorStream(true).start()
         val clangOut = clang.inputStream.readBytes().decodeToString()
         check(clang.waitFor() == 0) { "clang failed:\n$clangOut\n${irFile.toFile().readText()}" }

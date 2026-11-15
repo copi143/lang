@@ -86,6 +86,9 @@ tasks.named("compileJava") {
 
 tasks.test {
     useJUnitPlatform()
+    // 测试类分散到多个 fork JVM 并行执行(fork 内用例仍串行);
+    // 取一半核心数,给测试内部拉起的 clang 等子进程留出余量。
+    maxParallelForks = maxOf(1, Runtime.getRuntime().availableProcessors() / 2)
 }
 
 tasks.withType<Test>().configureEach {

@@ -141,11 +141,11 @@ class Compiler {
     /** 带内置 .lm 运行时的发射：头部在最前面，随后是 .lm 定义和用户正文。 */
     fun emitLlvmWithBuiltins(source: String, fileName: String = "<src>"): String {
         val userIr = emitLlvmViaLow(source, fileName)
-        val builtinIr = builtinLmResources.map(::compileLmResource).joinToString("\n")
-        if (builtinIr.isBlank()) return userIr
+        val builtin = builtinRuntime
+        if (builtin.ir.isBlank()) return userIr
 
         // 从用户 IR 中移除已由 .lm 定义的函数的 declare 声明，避免与 .lm define 重复
-        val userIrWithoutDecl = builtinFfiFnNames.fold(userIr) { acc, fnName ->
+        val userIrWithoutDecl = builtin.ffiFnNames.fold(userIr) { acc, fnName ->
             acc.replace(Regex("""declare [^\n]*@$fnName\([^\n]*\n"""), "")
         }
 
@@ -164,7 +164,7 @@ class Compiler {
         val userBody = userLines.subList(headerEnd, userLines.size).joinToString("\n")
 
         // 头部在最前，然后 .lm 定义，再用户正文
-        return "$userHeader\n$builtinIr\n$userBody"
+        return "$userHeader\n${builtin.ir}\n$userBody"
     }
 
     /** 内置运行时 .lm 资源列表，按依赖顺序排列。 */
@@ -221,6 +221,22 @@ class Compiler {
             if (code != 0) error("clang 失败 (exit $code)")
         } finally {
             tmpDir.toFile().deleteRecursively()
+        }
+    }
+
+    /** 内置 .lm 运行时编译产物：拼接后的 IR 文本与其定义的 ffi 函数名。 */
+    private class BuiltinRuntime(val ir: String, val ffiFnNames: Set<String>)
+
+    companion object {
+        /**
+         * 内置 .lm 运行时的编译结果：只取决于只读 classpath 资源，
+         * 进程内编译一次、所有 Compiler 实例共享。此前每次发射都重新
+         * 走完整管道编译三个 .lm 文件，是端到端测试的主要重复开销之一。
+         */
+        private val builtinRuntime: BuiltinRuntime by lazy {
+            val c = Compiler()
+            val ir = c.builtinLmResources.joinToString("\n") { c.compileLmResource(it) }
+            BuiltinRuntime(ir, c.builtinFfiFnNames.toSet())
         }
     }
 }
