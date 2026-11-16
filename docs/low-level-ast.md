@@ -1,6 +1,6 @@
 # Low-level AST
 
-Low-level AST 位于 Core AST 与 LLVM IR 之间，是后端的唯一发射路径：
+**当前状态：已实现。** Low-level AST 位于 Core AST 与 LLVM IR 之间，是后端的唯一发射路径：
 
 ```text
 Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
