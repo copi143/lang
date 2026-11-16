@@ -15,13 +15,13 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     is FunType -> {
         val params = ast.params.map { resolveType(it) }
         val ret = ast.ret?.let { resolveType(it) } ?: SemaType.Unit
-        SemaType.Fun(params, ret, Color.Fun, ret is SemaType.Or)
+        SemaType.Fun(params, ret, Color.Fun, immediate = ast.ret?.unwrapped is OrType)
     }
 
     is ActType -> {
         val params = ast.params.map { resolveType(it) }
         val ret = ast.ret?.let { resolveType(it) } ?: SemaType.Unit
-        SemaType.Fun(params, ret, Color.Act, ret is SemaType.Or)
+        SemaType.Fun(params, ret, Color.Act, immediate = ast.ret?.unwrapped is OrType)
     }
 
     is NamedType -> {

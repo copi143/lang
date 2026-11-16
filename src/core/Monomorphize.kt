@@ -1,5 +1,8 @@
 package lumos.core
 
+import lumos.ast.BindKind
+import lumos.ast.ContractIdentity
+import lumos.ast.FunSymbol
 import lumos.ast.LocalSymbol
 import lumos.ast.ParamSymbol
 import lumos.ast.SemaType
@@ -7,8 +10,11 @@ import lumos.ast.core.*
 import lumos.diag.Category
 import lumos.diag.CompileError
 import lumos.sema.TypeDisplay
-import lumos.sema.instantiationDomain
+import lumos.sema.containsVar
+import lumos.sema.genericConstraintDiagnosticMessage
+import lumos.sema.inferGenericDomains
 import lumos.sema.mangleGeneric
+import lumos.sema.missingGenericConstraintDemands
 import lumos.sema.substituteVars
 
 /**
@@ -24,13 +30,20 @@ import lumos.sema.substituteVars
 class Monomorphize(
     private val program: CoreProgram,
     /** 契约实现名录(身份 → 归属类型 → 实现函数);CoreDispatchCall 的解析表。 */
-    private val implTable: Map<lumos.ast.ContractIdentity, Map<SemaType, lumos.ast.FunSymbol>> = emptyMap(),
+    private val implTable: Map<ContractIdentity, Map<SemaType, FunSymbol>> = emptyMap(),
+    /** 泛型约束需求集(函数名 → 约束参数 → 契约身份需求)。 */
+    private val constraintDemands: Map<String, Map<String, Set<ContractIdentity>>> = emptyMap(),
+    /** 具体类型的能力集；具体化后重新校验泛型约束。 */
+    private val capabilitySets: Map<SemaType, Set<ContractIdentity>> = emptyMap(),
 ) {
     private val templates = program.functions.filter { it.genericParams.isNotEmpty() }
         .associateBy { it.name }
+    /** 含跨模板传递后的有效约束；键为模板名，值为约束参数到需求集。 */
+    private val effectiveConstraintDemands: Map<String, Map<String, Set<ContractIdentity>>> by lazy {
+        computeEffectiveConstraintDemands()
+    }
     private val generated = LinkedHashMap<String, CoreFunction>()
-    private var nextFrameId = (program.functions.maxOfOrNull { it.frameId } ?: 0) + 1 +
-            program.functions.sumOf { countLambdaFrames(it.body) }
+    private var nextFrameId = firstAvailableFrameId()
 
     fun lower(): CoreProgram {
         // 展开：从具体函数出发，工作列到不动点。
@@ -43,6 +56,145 @@ class Monomorphize(
         }
         val kept = originals.values.toList()
         return program.copy(functions = kept + generated.values.toList())
+    }
+
+    /**
+     * 计算每个泛型模板的有效约束需求。
+     *
+     * 直接声明的约束是起点；当模板把自身类型变量传给另一个受约束的泛型
+     * 参数时，目标模板的需求集也成为当前模板对应类型变量的需求。固定点
+     * 计算可覆盖跨多层模板的传递。
+     */
+    private fun computeEffectiveConstraintDemands(): Map<String, Map<String, Set<ContractIdentity>>> {
+        val effective = LinkedHashMap<String, MutableMap<String, MutableSet<ContractIdentity>>>()
+        for (template in templates.values) {
+            val declared = constraintDemands[template.name].orEmpty()
+            effective[template.name] = declared.mapValues { (_, demand) -> demand.toMutableSet() }.toMutableMap()
+        }
+
+        var changed = true
+        while (changed) {
+            changed = false
+            for (outer in templates.values) {
+                val outerVars = outer.genericParams.toSet()
+                val outerDemands = effective.getValue(outer.name)
+                for (call in genericCallsIn(outer)) {
+                    val targetName = (call.callee as? CoreNameExpr)?.name ?: continue
+                    val target = templates[targetName] ?: continue
+                    val targetDemands = effective[targetName].orEmpty()
+                    for ((targetParam, demand) in targetDemands.toList()) {
+                        val sources = mutableSetOf<String>()
+                        target.sourceParams.forEachIndexed { index, param ->
+                            val actual = call.args.getOrNull(index)?.type ?: return@forEachIndexed
+                            collectConstraintSources(
+                                param.type,
+                                actual,
+                                targetParam,
+                                outerVars,
+                                sources,
+                            )
+                        }
+                        collectConstraintSources(
+                            target.retType,
+                            call.type,
+                            targetParam,
+                            outerVars,
+                            sources,
+                        )
+                        for (source in sources) {
+                            val demands = outerDemands.getOrPut(source) { mutableSetOf() }
+                            if (demands.addAll(demand)) changed = true
+                        }
+                    }
+                }
+            }
+        }
+        return effective.mapValues { (_, demands) ->
+            demands.mapValues { (_, demand) -> demand.toSet() }
+        }
+    }
+
+    /** 模板体中指向其他泛型模板的调用。 */
+    private fun genericCallsIn(fn: CoreFunction): List<CoreCallExpr> {
+        val calls = mutableListOf<CoreCallExpr>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreCallExpr) {
+                    val name = (expr.callee as? CoreNameExpr)?.name
+                    if (name != null && name in templates) calls += expr
+                }
+                super.walkExpr(expr)
+            }
+        }.also { walker -> walker.walkBlock(fn.body) }
+        return calls
+    }
+
+    /**
+     * 收集目标泛型变量与当前模板类型变量之间的结构对应关系。
+     *
+     * 目标变量与当前变量使用独立名字空间；同名也不会混淆。
+     */
+    private fun collectConstraintSources(
+        targetType: SemaType?,
+        actualType: SemaType?,
+        targetVar: String,
+        outerVars: Set<String>,
+        out: MutableSet<String>,
+    ) {
+        if (targetType == null || actualType == null) return
+        when {
+            targetType is SemaType.Var && targetType.name == targetVar -> {
+                if (actualType is SemaType.Var && actualType.name in outerVars) out += actualType.name
+            }
+
+            targetType is SemaType.Array && actualType is SemaType.Array ->
+                collectConstraintSources(targetType.elem, actualType.elem, targetVar, outerVars, out)
+
+            targetType is SemaType.Or && actualType is SemaType.Or -> {
+                collectConstraintSources(targetType.ok, actualType.ok, targetVar, outerVars, out)
+                collectConstraintSources(targetType.err, actualType.err, targetVar, outerVars, out)
+            }
+
+            targetType is SemaType.Fun && actualType is SemaType.Fun -> {
+                targetType.params.zip(actualType.params).forEach { (target, actual) ->
+                    collectConstraintSources(target, actual, targetVar, outerVars, out)
+                }
+                collectConstraintSources(targetType.ret, actualType.ret, targetVar, outerVars, out)
+            }
+
+            targetType is SemaType.Ptr && actualType is SemaType.Ptr ->
+                collectConstraintSources(targetType.elem, actualType.elem, targetVar, outerVars, out)
+
+            targetType is SemaType.Addr && actualType is SemaType.Addr ->
+                collectConstraintSources(targetType.elem, actualType.elem, targetVar, outerVars, out)
+        }
+    }
+
+    /** 具体类型确定后重新校验模板的有效约束需求。 */
+    private fun validateTemplateConstraints(
+        template: CoreFunction,
+        domains: List<SemaType>,
+        span: lumos.diag.Span,
+    ) {
+        val demands = effectiveConstraintDemands[template.name].orEmpty()
+        for ((param, demand) in demands) {
+            val index = template.genericParams.indexOf(param)
+            val concrete = domains.getOrNull(index) ?: continue
+            if (containsVar(concrete)) continue
+            val capabilities = capabilitySets[concrete].orEmpty()
+            val missing = missingGenericConstraintDemands(demand, capabilities)
+            if (missing.isEmpty()) continue
+            throw CompileError(
+                listOf(
+                    lumos.diag.Diagnostic(
+                        span,
+                        genericConstraintDiagnosticMessage(concrete, param, missing),
+                        lumos.diag.Severity.Error,
+                        Category.Type,
+                    ),
+                ),
+            )
+        }
     }
 
     // ---------- 原函数替换 ----------
@@ -65,36 +217,106 @@ class Monomorphize(
     /** 实例化模板:typeMap = 参数名 → 域归约类型。 */
     private fun instantiate(template: CoreFunction, domains: List<SemaType>): CoreFunction {
         val mangled = mangleGeneric(template.name, domains)
-        if (mangled in generated) return generated.getValue(mangled)
+        generated[mangled]?.let { return it }
         val typeMap = template.genericParams.zip(domains).toMap()
         val frame = CoreFrame.Function(nextFrameId++)
         val ctx = Inst(typeMap, mangled)
         // 模板自身的函数帧 → 实例的新帧(return/fail 的目标在体内以 frameId 引用)。
         ctx.seedFrame(template.frameId, frame.frameId)
-        val params = template.params.map { p ->
+        val sourceParams = template.sourceParams.map { p ->
             CoreParam(p.name, substituteVars(p.type, typeMap), p.kind)
         }
-        val fn = template.copy(
+        val params = sourceParams.filterNot { it.type is SemaType.Mark }
+        // 先登记签名占位，再复制函数体：同键递归调用会命中占位而不是再次实例化。
+        val placeholder = template.copy(
             name = mangled,
             params = params,
+            sourceParams = sourceParams,
             retType = template.retType?.let { substituteVars(it, typeMap) },
-            body = ctx.block(template.body),
+            body = CoreBlock(emptyList(), template.body.span),
             frameId = frame.frameId,
             genericParams = emptyList(),
         )
-        generated[mangled] = fn
-        return fn
+        generated[mangled] = placeholder
+        val completed = placeholder.copy(body = ctx.block(template.body))
+        generated[mangled] = completed
+        return completed
     }
 
-    private fun countLambdaFrames(b: CoreBlock): Int {
-        var n = 0
+    private data class ConcreteCallSignature(
+        val type: SemaType.Fun,
+        val paramKinds: List<BindKind>,
+    )
+
+    /**
+     * 构造调用点的具体签名。
+     *
+     * Core 函数体只保留运行时参数；调用点仍保留 mark 参数及其实参，以便
+     * verifier 与后端按同一套擦除规则对齐。类型变量本身绑定为 mark 时，
+     * 该参数也按 mark 处理。
+     */
+    private fun concreteCallSignature(
+        template: CoreFunction,
+        instance: CoreFunction,
+        domains: List<SemaType>,
+        originalSymbol: lumos.ast.Symbol?,
+    ): ConcreteCallSignature {
+        val original = originalSymbol as? FunSymbol
+        val originalType = original?.type
+        val originalKinds = original?.paramKinds
+        val runtimeTypes = instance.params.map { it.type }
+        val runtimeKinds = instance.params.map { it.kind }
+        val typeMap = template.genericParams.zip(domains).toMap()
+
+        val sourceTypes = if (originalType != null && originalType.params.size == instance.sourceParams.size) {
+            originalType.params
+        } else {
+            instance.sourceParams.map { it.type }
+        }
+        val sourceKinds = if (originalKinds != null && originalKinds.size == sourceTypes.size) {
+            originalKinds
+        } else {
+            instance.sourceParams.map { it.kind }
+        }
+
+        val concreteTypes = mutableListOf<SemaType>()
+        val concreteKinds = mutableListOf<BindKind>()
+        var runtimeIndex = 0
+        sourceTypes.forEachIndexed { index, paramType ->
+            val concreteType = substituteVars(paramType, typeMap)
+            if (concreteType is SemaType.Mark) {
+                concreteTypes += concreteType
+                concreteKinds += sourceKinds.getOrNull(index) ?: BindKind.Val
+            } else {
+                concreteTypes += runtimeTypes.getOrNull(runtimeIndex) ?: concreteType
+                concreteKinds += runtimeKinds.getOrNull(runtimeIndex) ?: sourceKinds.getOrNull(index) ?: BindKind.Val
+                runtimeIndex++
+            }
+        }
+        return ConcreteCallSignature(
+            type = SemaType.Fun(
+                params = concreteTypes,
+                ret = instance.retType ?: SemaType.Unit,
+                color = instance.color,
+                immediate = instance.immediate,
+            ),
+            paramKinds = concreteKinds,
+        )
+    }
+
+    /** 函数帧与 lambda 帧都来自同一编号空间；实例化必须从所有现有帧之后取号。 */
+    private fun firstAvailableFrameId(): Int {
+        var max = -1
+        for (fn in program.functions) max = maxOf(max, fn.frameId)
         object : CoreWalk() {
             override fun walkExpr(e: CoreExpr) {
-                if (e is CoreLambdaExpr) n++
+                if (e is CoreLambdaExpr) max = maxOf(max, e.frameId)
                 super.walkExpr(e)
             }
-        }.walkBlock(b)
-        return n
+        }.also { walker ->
+            program.functions.forEach { walker.walkBlock(it.body) }
+        }
+        return max + 1
     }
 
     // ---------- 深拷贝 + 替换 ----------
@@ -104,14 +326,27 @@ class Monomorphize(
         private val selfName: String,
         private val remapFrames: Boolean = true,
     ) {
-        private val frameMap = HashMap<Int, Int>()
+        /** 函数帧与 lambda 帧是两个校验域，实例化时分别维护映射。 */
+        private val functionFrameMap = HashMap<Int, Int>()
+        private val lambdaFrameMap = HashMap<Int, Int>()
 
         fun seedFrame(old: Int, new: Int) {
-            frameMap[old] = new
+            functionFrameMap[old] = new
         }
 
         private fun newLambdaFrame(old: Int): Int =
-            if (remapFrames) frameMap.getOrPut(old) { nextFrameId++ } else old
+            if (remapFrames) lambdaFrameMap.getOrPut(old) { nextFrameId++ } else old
+
+        private fun mapFunctionFrame(old: Int): Int =
+            if (remapFrames) functionFrameMap.getOrPut(old) { nextFrameId++ } else old
+
+        private fun mapLambdaFrame(old: Int): Int =
+            if (remapFrames) lambdaFrameMap.getOrPut(old) { nextFrameId++ } else old
+
+        private fun mapFrame(frame: CoreFrame): CoreFrame = when (frame) {
+            is CoreFrame.Function -> CoreFrame.Function(mapFunctionFrame(frame.frameId))
+            is CoreFrame.Lambda -> CoreFrame.Lambda(mapLambdaFrame(frame.frameId))
+        }
 
         fun subst(t: SemaType?): SemaType? = t?.let { substituteVars(it, typeMap) }
 
@@ -124,12 +359,7 @@ class Monomorphize(
             is CoreScopeStmt -> CoreScopeStmt(block(s.block), s.span)
             is CoreWhileStmt -> CoreWhileStmt(expr(s.cond), block(s.body), s.span, s.step?.let(::block), s.label)
             is CoreExitStmt -> CoreExitStmt(
-                when (val t = s.target) {
-                    is CoreFrame.Function ->
-                        if (remapFrames) CoreFrame.Function(frameMap.getOrPut(t.frameId) { nextFrameId++ }) else t
-
-                    else -> t
-                },
+                mapFrame(s.target),
                 s.effect,
                 s.value?.let(::expr),
                 s.span,
@@ -223,59 +453,57 @@ class Monomorphize(
             }
 
             is CoreCallExpr -> {
-                val calleeName = (e.callee as? CoreNameExpr)?.name
-                val template = templates[calleeName]
-                // 具体调用带 instantiation 标记;模板体的嵌套调用没有标记——
-                // 实参类型此刻已完成替换,按位置推导 Var 形参的域。
-                val inst = e.instantiation
-                    ?: template?.let { t ->
-                        val substArgs = e.args.map { a -> substituteVars(a.type, typeMap) }
-                        if (t.params.size == substArgs.size &&
-                            t.params.zip(substArgs).all { (p, a) -> p.type is SemaType.Var || p.type == a }
-                        ) {
-                            // 约束参数豁免域归约(保持具体类型):身份分派在实例体内
-                            // 按定位实参解析实现,AnyObj 共享体会丢失分派信息。
-                            t.params.map { p ->
-                                val idx = t.params.indexOf(p)
-                                (p.type as? SemaType.Var)
-                                    ?.takeIf { it.name !in t.genericConstraints }
-                                    ?.let { instantiationDomain(substArgs[idx]) }
-                                    ?: (p.type as? SemaType.Var)?.let { substArgs[idx] }
-                                    ?: instantiationDomain(p.type)
-                            }
-                        } else null
+                val orig = e.callee as? CoreNameExpr
+                val template = templates[orig?.name]
+                // 具体调用与模板体嵌套调用都按目标模板的复合形参结构重新
+                // 推导；有效约束参与域归约，约束参数保留具体类型。
+                val domains = template?.let { t ->
+                    val targetType = (orig?.symbol as? FunSymbol)?.type
+                    val paramTypes = targetType?.params ?: t.sourceParams.map { it.type }
+                    val constrainedParams = effectiveConstraintDemands[t.name]?.keys ?: t.genericConstraints
+                    inferGenericDomains(
+                        // 目标模板的类型变量属于目标模板自身，不能套用外层
+                        // typeMap；外层变量只存在于实参与实际返回类型中。
+                        paramTypes = paramTypes,
+                        argTypes = e.args.map { substituteVars(it.type, typeMap) },
+                        genericParams = t.genericParams,
+                        constrainedParams = constrainedParams,
+                        returnType = t.retType,
+                        actualReturnType = subst(e.type),
+                    ) ?: e.instantiation
+                }
+                if (template != null && domains != null) {
+                    validateTemplateConstraints(template, domains, e.span)
+                    val instance = instantiate(template, domains)
+                    val signature = concreteCallSignature(template, instance, domains, orig?.symbol)
+                    val sym = orig?.symbol
+                    val callSym = if (sym is FunSymbol) {
+                        FunSymbol(
+                            instance.name,
+                            signature.type,
+                            instance.color,
+                            signature.paramKinds,
+                            sym.declSpan,
+                            sym.declFile,
+                        )
+                    } else {
+                        FunSymbol(
+                            instance.name,
+                            signature.type,
+                            instance.color,
+                            signature.paramKinds,
+                        )
                     }
-                if (inst != null && template != null) {
-                    run {
-                        val domains = inst
-                        val generated = instantiate(template, domains)
-                        // 指向实例体的函数引用:借用 FunSymbol 形态承载签名(CoreCheck 要求名字有符号)。
-                        val orig = e.callee as CoreNameExpr
-                        val sym = orig.symbol
-                        val callSym = if (sym is lumos.ast.FunSymbol) {
-                            lumos.ast.FunSymbol(
-                                generated.name,
-                                sym.type,
-                                sym.color,
-                                sym.paramKinds,
-                                sym.declSpan,
-                                sym.declFile
-                            )
-                        } else {
-                            // 符号缺失(泛型 callee 常态):以实参/返回构造函数符号。
-                            lumos.ast.FunSymbol(
-                                generated.name,
-                                SemaType.Fun(
-                                    e.args.map { subst(it.type) ?: it.type },
-                                    subst(e.type) ?: e.type,
-                                    generated.color
-                                ),
-                                generated.color,
-                            )
-                        }
-                        val callee = CoreNameExpr(generated.name, callSym, callSym.type, false, e.callee.span)
-                        return CoreCallExpr(callee, e.args.map(::expr), subst(e.type) ?: e.type, e.span)
-                    }
+                    val callee = CoreNameExpr(instance.name, callSym, callSym.type, false, e.callee.span)
+                    val callArgs = e.args.map(::expr)
+                    // 对象域实例的运行时返回类型是 AnyObj，但调用点仍保留具体
+                    // 类型；这正是泛型对象域在边界处的类型恢复。
+                    return CoreCallExpr(
+                        callee,
+                        callArgs,
+                        subst(e.type) ?: e.type,
+                        e.span,
+                    )
                 }
                 CoreCallExpr(expr(e.callee), e.args.map(::expr), subst(e.type) ?: e.type, e.span)
             }
@@ -313,23 +541,35 @@ class Monomorphize(
             )
 
             is CoreBlockExpr -> CoreBlockExpr(block(e.block), subst(e.type) ?: e.type, e.span)
-            is CoreFailExpr -> CoreFailExpr(e.value?.let(::expr), e.target, subst(e.type) ?: e.type, e.span)
-            is CoreLambdaExpr -> CoreLambdaExpr(
-                e.params.map { (n, t) -> n to (subst(t) ?: t) },
-                block(e.body),
-                e.tailExpr?.let(::expr),
+            is CoreFailExpr -> CoreFailExpr(
+                e.value?.let(::expr),
+                mapFrame(e.target),
                 subst(e.type) ?: e.type,
                 e.span,
-                newLambdaFrame(e.frameId),
-                subst(e.inferredRetType) ?: e.inferredRetType,
-                e.inferredColor,
-                (subst(e.inferredFunType) ?: e.inferredFunType) as SemaType.Fun?,
-                e.captures.map { CoreCapture(it.name, subst(it.type) ?: it.type, it.mode, it.span) },
-                e.exitTarget,
-                e.hasNonLocalExit,
-                e.inlinePolicy,
-                e.label,
             )
+            is CoreLambdaExpr -> {
+                // 先登记自身 lambda 帧，再下降其体；体中的 leave 目标才能命中同一映射。
+                val frameId = newLambdaFrame(e.frameId)
+                val body = block(e.body)
+                val tailExpr = e.tailExpr?.let(::expr)
+                val exitTarget = e.exitTarget?.let { CoreFrame.Function(mapFunctionFrame(it.frameId)) }
+                CoreLambdaExpr(
+                    e.params.map { (n, t) -> n to (subst(t) ?: t) },
+                    body,
+                    tailExpr,
+                    subst(e.type) ?: e.type,
+                    e.span,
+                    frameId,
+                    subst(e.inferredRetType) ?: e.inferredRetType,
+                    e.inferredColor,
+                    (subst(e.inferredFunType) ?: e.inferredFunType) as SemaType.Fun?,
+                    e.captures.map { CoreCapture(it.name, subst(it.type) ?: it.type, it.mode, it.span) },
+                    exitTarget,
+                    e.hasNonLocalExit,
+                    e.inlinePolicy,
+                    e.label,
+                )
+            }
 
             is CoreTagExpr -> CoreTagExpr(expr(e.value), subst(e.type) ?: e.type, e.span)
             is CorePayloadExpr -> CorePayloadExpr(expr(e.value), e.ok, subst(e.type) ?: e.type, e.span)

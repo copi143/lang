@@ -3,6 +3,7 @@ package lumos.core
 import lumos.ast.*
 import lumos.ast.core.*
 import lumos.ast.standard.*
+import lumos.sema.unwrapped
 import java.math.BigInteger
 
 /**
@@ -49,6 +50,9 @@ class Desugar(
         functions += program.decls.filterIsInstance<FunDecl>().map { decl ->
             val frameId = nextFrameId++
             val frame = CoreFrame.Function(frameId)
+            val sourceParams = decl.params
+                .zip(decl.semaParams ?: List(decl.params.size) { SemaType.Unit })
+                .map { (p, sema) -> CoreParam(p.name, sema, p.kind) }
             CoreFunction(
                 genericParams = decl.genericParams,
                 genericConstraints = decl.genericParamConstraints.keys,
@@ -61,10 +65,10 @@ class Desugar(
                 else decl.name,
                 color = decl.color,
                 // mark 参数编译期擦除，不进 Core（Check 注入的 sema 签名按位对齐）。
-                params = decl.params.zip(decl.semaParams ?: List(decl.params.size) { SemaType.Unit })
-                    .filterNot { (_, sema) -> sema is SemaType.Mark }
-                    .map { (p, sema) -> CoreParam(p.name, sema, p.kind) },
+                params = sourceParams.filterNot { it.type is SemaType.Mark },
+                sourceParams = sourceParams,
                 retType = decl.semaReturnType,
+                immediate = decl.returnType.unwrapped is OrType,
                 body = block(decl.body, frame, null),
                 frameId = frameId,
                 inlinePolicy = if (decl.annotations.any { it.name == "inline" }) {

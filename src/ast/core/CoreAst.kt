@@ -28,9 +28,17 @@ data class CoreParam(
 data class CoreFunction(
     val name: String,
     val color: Color,
+    /** 运行时形参；mark 参数已滤。 */
     val params: List<CoreParam>,
+    /**
+     * 源级形参；保留 mark 参数的位置，供调用实参投影到运行时形参。
+     * 默认与 [params] 相同（无擦除参数的普通函数）。
+     */
+    val sourceParams: List<CoreParam> = params,
     /** Check 解析的返回类型；null 表示 Unit。 */
     val retType: SemaType?,
+    /** `T or E` 的立即处理契约；与可存储的普通 Result 返回形态不同。 */
+    val immediate: Boolean = false,
     val body: CoreBlock,
     /** 稳定帧标识；用于 CoreExitStmt 的 CoreFrame.Function 目标。 */
     val frameId: Int,
@@ -41,13 +49,22 @@ data class CoreFunction(
     /** 带契约约束的泛型参数名(域归约豁免：实例键保持具体类型——身份分派
      *  依赖定位实参的具体类型,AnyObj 共享体会丢失分派信息)。 */
     val genericConstraints: Set<String> = emptySet(),
-    /** 由 CoreUniq 在 Core 上填充；默认空表示尚未分析或无优化点。 */
+    /** 由 CoreUniq 在 Core 上填充；默认空表示无优化点，是否已执行由 analysisState 判定。 */
     val normal: CoreFnAnalysis = CoreFnAnalysis(emptySet(), emptySet()),
     val unique: CoreFnAnalysis? = null,
-    /** CoreFailOrder 的 violation；null 表示没有该函数的回滚计划。 */
+    /** Core 分析 pass 的显式完成状态；空结果不能替代完成标记。 */
+    val analysisState: CoreAnalysisState = CoreAnalysisState(),
+    /** CoreFailOrder 的 violation；null 表示不适用，是否已分析由 analysisState 判定。 */
     val failPlanViolation: Boolean? = null,
     /** ffi 外部函数:由后端生成 LLVM 外部声明,不加 `fn_` 前缀。 */
     val isFfi: Boolean = false,
+)
+
+/** Core 分析 pass 的完成状态；每个标记只由对应 pass 写入。 */
+data class CoreAnalysisState(
+    val lastUseComplete: Boolean = false,
+    val failOrderComplete: Boolean = false,
+    val uniqComplete: Boolean = false,
 )
 
 /** skip/uniqueCalls 使用 IdentityHashMap 语义的集合，节点身份必须来自同一棵 CoreBlock。 */

@@ -38,5 +38,7 @@ internal fun containsVarNamed(t: SemaType, name: String): Boolean = when (t) {
     is SemaType.Array -> containsVarNamed(t.elem, name)
     is SemaType.Or -> containsVarNamed(t.ok, name) || containsVarNamed(t.err, name)
     is SemaType.Fun -> t.params.any { containsVarNamed(it, name) } || containsVarNamed(t.ret, name)
+    is SemaType.Ptr -> containsVarNamed(t.elem, name)
+    is SemaType.Addr -> containsVarNamed(t.elem, name)
     else -> false
 }

@@ -572,7 +572,7 @@ class CoreToLow {
                 )
             },
             ret = coreFun.retType
-                ?.takeUnless { it == SemaType.Unit }
+                ?.takeUnless { isVoidType(it) }
                 ?.let(::lowTypeOf),
         )
     }

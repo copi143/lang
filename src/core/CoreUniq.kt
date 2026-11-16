@@ -7,6 +7,29 @@ import lumos.sema.resultParts
 import java.util.Collections
 import java.util.IdentityHashMap
 
+/** flat struct 是纯值，无 rc，不属于对象世界。 */
+internal fun isCoreTrackableType(type: SemaType, flat: Set<String>): Boolean =
+    type.isObjType && (type as? SemaType.Struct)?.name !in flat
+
+/** 需要失败回滚计划：返回 Result 且接收可写对象参数。 */
+internal fun coreNeedsFailPlan(coreFun: CoreFunction, flat: Set<String>): Boolean =
+    coreFun.retType.resultParts != null && coreFun.params.any {
+        it.kind == BindKind.Var && isCoreTrackableType(it.type, flat)
+    }
+
+/**
+ * 是否需要唯一性变体。非 failable 的 var 对象函数总是需要；failable 时只有
+ * 已证明“写后不会失败”的函数才需要。
+ */
+internal fun coreNeedsUniqueVariant(coreFun: CoreFunction, flat: Set<String>): Boolean {
+    val hasVarObj = coreFun.params.any {
+        it.kind == BindKind.Var && isCoreTrackableType(it.type, flat)
+    }
+    if (!hasVarObj) return false
+    if (coreFun.retType.resultParts == null) return true
+    return coreFun.failPlanViolation == false
+}
+
 /**
  * Core AST 上的唯一性数据流分析。
  *
@@ -47,17 +70,12 @@ class CoreUniq(private val program: CoreProgram) {
     }
 
     // flat struct 是纯值，无 rc，不属于对象世界
-    private fun isTrackable(ty: SemaType): Boolean =
-        ty.isObjType && (ty as? SemaType.Struct)?.name !in program.flat
+    private fun isTrackable(ty: SemaType): Boolean = isCoreTrackableType(ty, program.flat)
 
     // 非 failable 收 var 对象参数的函数直接克隆；
     // failable 只有在「写之后不会失败」（无回滚压力）时才克隆唯一版本
-    private fun needsUniqueVariant(coreFun: CoreFunction): Boolean {
-        val hasVarObj = coreFun.params.any { it.kind == BindKind.Var && isTrackable(it.type) }
-        if (!hasVarObj) return false
-        if (coreFun.retType.resultParts == null) return true
-        return coreFun.failPlanViolation == false
-    }
+    private fun needsUniqueVariant(coreFun: CoreFunction): Boolean =
+        coreNeedsUniqueVariant(coreFun, program.flat)
 
     // 普通变体里 failable 的 var 对象参数：violation → 入口 rt_clone（天然唯一）；
     // 否则入口 rt_retain（共享计数以保失败时原对象不动）
@@ -492,7 +510,8 @@ class CoreUniq(private val program: CoreProgram) {
             args.forEach { expr(it) }
             return null
         }
-        val provs = args.map { expr(it) }
+        val runtimeArgs = projectRuntimeArguments(fn, args, "CoreUniq")
+        val provs = runtimeArgs.map { expr(it.expr) }
         // Result 可持有对象实参；即使返回值本身不是 Obj*，也会产生共享。
         val retObj = fn.retType?.isObjType == true || fn.retType.resultParts != null
         val hasVarMutObjParam = fn.params.any { it.kind != BindKind.Val && it.type.isObjType }
@@ -500,7 +519,7 @@ class CoreUniq(private val program: CoreProgram) {
         if (needsUniqueVariant(fn) && fn.params.withIndex().all { (i, p) ->
                 p.kind != BindKind.Var || !p.type.isObjType ||
                         unwrapCoreName(
-                            args.getOrNull(i) ?: return@all false
+                            runtimeArgs.getOrNull(i)?.expr ?: return@all false
                         )?.let { stateOf(it.name) == State.Uniq } == true
             }
         ) {
@@ -509,10 +528,11 @@ class CoreUniq(private val program: CoreProgram) {
         val result = mutableSetOf<String>()
         var unknown = false
         fn.params.forEachIndexed { i, p ->
-            if (i >= args.size || !p.type.isObjType) return@forEachIndexed
+            if (i >= runtimeArgs.size || !p.type.isObjType) return@forEachIndexed
+            val arg = runtimeArgs[i].expr
             when (p.kind) {
                 BindKind.Val -> {
-                    val mv = moved(args[i])
+                    val mv = moved(arg)
                     if (mv != null) {
                         // move 实参：所有权随调用转移，源死亡，不构成别名
                         delete(mv.name)
@@ -527,7 +547,7 @@ class CoreUniq(private val program: CoreProgram) {
 
                 else -> {
                     if (retObj) {
-                        val a = unwrapCoreName(args[i])
+                        val a = unwrapCoreName(arg)
                         if (a != null) {
                             result += a.name
                             markShared(a.name)

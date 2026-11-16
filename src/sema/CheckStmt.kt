@@ -223,7 +223,9 @@ private fun Check.rejectPinnedEscape(value: StandardExpr?, span: Span, verb: Str
 /** 纯调用作为语句:仅当是 act、ffi fun 或带非 val 参数( inout 有副作用)时放行。 */
 internal fun Check.checkUnusedCall(call: CallExpr) {
     val sym = when (val c = call.callee) {
-        is NameExpr -> lookup(c.name, c.span)
+        // 泛型调用会把 callee 改写为带合成 FunSymbol 的名字；优先复用该符号，
+        // 避免再次走普通函数名录查找而把合法泛型调用误报为未定义名字。
+        is NameExpr -> c.symbol ?: lookup(c.name, c.span)
         else -> null
     }
     when (sym) {

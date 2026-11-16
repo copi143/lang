@@ -39,13 +39,61 @@ Full AST
 
 ### Core AST
 
-- 语言核心语义的最小集。
-- 没有语法糖、宏、SDL、平台细节。
-- 名字和类型已经确定；所有表达式都带最终 `SemaType`。
+- 语言核心语义的最小集；节点集合在整个 Core 下降过程中保持稳定。
+- 进入 Core 时仍可能暂时保留 `for`、表达式 `if`、`match`、`or` / `fail` 等语言级结构；它们由 Core pass 逐步下降，最终形态不含这些结构。
+- 不包含宏、SDL、平台细节；名字和类型已经确定，所有表达式都带最终 `SemaType`。
 - 控制流按阶段显式化：分支统一到 `CoreMultiBranch`，退出统一到 `CoreExitStmt`，再下降成 CFG。
 - 只保留语言语义需要的信息，例如失败顺序、唯一性、所有权所需的结构。
-- 泛型函数模板在结构下降完成后由 `Monomorphize` 展开：深拷贝函数体并替换类型参数，按实例生成具体函数；泛型 struct 则更早在 Check 阶段完成实例化注入（生成字段已替换的具体声明），实例体同样接受 LastUse / FailOrder / Uniq / CoreCheck 的全套检查。
-- `CoreCheck` 只验证内部不变量，不承担用户可见诊断。
+- 泛型函数模板在结构下降完成后由 `Monomorphize` 展开：深拷贝函数体并替换类型参数、函数帧 / lambda 帧与退出目标，按实例生成具体函数；嵌套调用按目标模板的复合形参结构推导实例域，同键递归调用由预登记占位终止。泛型 struct 则更早在 Check 阶段完成实例化注入（生成字段已替换的具体声明）。`MONOMORPHIC` 契约检查可执行函数及其 Core 表达式；泛型 struct 模板仍可作为声明留在 `program.decls`，不属于执行体契约范围。
+- 最终 `Analyzed` 验证直接发生在 `CoreUniq` 的输出边界；`CoreCheck` 只是保留的兼容 API。具体约束由分阶段 `CoreVerifier` 统一实现，不承担用户可见诊断。
+
+### Core 层内形态与阶段契约
+
+Core 层不是一次性的“大爆炸”转换。`CoreForm` 在同一套 Core AST 节点上描述逐阶段收紧的结构约束：
+
+```text
+Surface -> ForLowered -> Anf -> IfLowered -> FlatBranches
+        -> MatchLowered -> Structured -> Monomorphic -> Analyzed
+```
+
+每个 pass 都声明输入形态和输出形态，由 `CorePassRunner` 在执行前后调用 `CoreVerifier`：
+
+| Pass | 输入形态 | 输出形态 |
+| --- | --- | --- |
+| `LowerFor` | `Surface` | `ForLowered` |
+| `Anf` | `ForLowered` | `Anf` |
+| `LowerIf` | `Anf` | `IfLowered` |
+| `FlattenBranches` | `IfLowered` | `FlatBranches` |
+| `LowerMatch` | `FlatBranches` | `MatchLowered` |
+| `LowerCatch` | `MatchLowered` | `Structured` |
+| `Monomorphize` | `Structured` | `Monomorphic` |
+| `CoreLastUse` / `CoreFailOrder` | `Monomorphic` | `Monomorphic` |
+| `CoreUniq` | `Monomorphic` | `Analyzed` |
+
+形态由两类约束组成：
+
+- `CoreFeature`：当前形态不得再出现的语言级节点，例如 `FOR`、`IF_EXPR`、`MATCH`、`CATCH`、`FAIL`。
+- `CoreProperty`：当前形态必须满足的结构性质，例如 `ANF`、`FLAT_BRANCHES`、`MONOMORPHIC`、`ANALYZED`。
+
+契约失败抛出 `InternalCompilerError`，并携带阶段名、稳定的不变量名、源码位置和详情。阶段名采用 `before <pass>` / `after <pass>`，因此 pass 顺序漂移会在紧邻边界处暴露，而不是拖到 LLVM emitter 才成为难以定位的 IR 错误。`CorePassRunner` 还会在执行前检查相邻 pass 的输出形态与下一 pass 的输入形态完全一致。用户程序错误仍由 surface `Check` 以普通诊断报告。
+
+`Analyzed` 不再通过“默认空结果”猜测分析是否执行。每个 `CoreFunction` 都携带 `CoreAnalysisState`，分别标记 LastUse / FailOrder / Uniq 已完成；FailOrder 的适用函数必须有回滚计划结果，Uniq 的普通 / 唯一变体结果也必须与适用条件一致。分析结果缺项统一转换为带稳定不变量名的 `InternalCompilerError`。
+
+两个阶段性例外是显式建模的：
+
+- `LowerMatch` 会生成范围、or 等模式条件，所以 `MatchLowered` 不再要求继承 `ANF` 的操作数原子约束。
+- `FlattenBranches` 遇到 else 前缀中的用户可见绑定时会保留嵌套 `CoreMultiBranch` 以维持作用域；该例外不会放宽其他分支条件与结构约束。
+
+### 泛型实例化边界
+
+泛型 lowering 同时维护源级调用签名与运行时实例签名，二者不能混为一层：
+
+- 调用点保留完整参数列表和 mark 实参；Core 实例体与 Low 调用按同一规则擦除 mark 参数。类型变量自身绑定为 mark 时，也使用这条擦除规则；mark 返回类型不生成运行时返回槽。
+- Core 函数同时保留源级形参与运行时形参；LastUse / FailOrder / Uniq 通过统一投影对齐实参与形参，mark 参数不会让后续参数错位。
+- 对象域实例的运行时参数和返回槽使用 `AnyObj`，但调用表达式的类型仍保留调用点的具体对象类型，因此不会把对象域降级泄漏到源级类型视图。
+- 实例化先登记同键占位，再复制模板体，保证递归泛型调用只产生一个实例。
+- 嵌套泛型调用以目标模板的形参结构为准；数组、`Result`、函数、指针等复合位置都参与统一，外层模板变量不会覆盖目标模板自己的类型变量。
+- 泛型约束的需求集保留到单态化阶段，具体类型确定后重新校验；需求还会沿嵌套泛型调用传递，不能通过未约束的外层模板绕过约束。
 
 ### Low-level AST
 
@@ -69,14 +117,15 @@ Full AST
 Core AST 统一记录“退出到哪个帧”，`return@label` 与跨多层退出共用该表示：
 
 ```kotlin
-sealed interface CoreFrameRef
-data class FunctionFrame(val frameId: Int) : CoreFrameRef
-data class LambdaFrame(val frameId: Int) : CoreFrameRef
+sealed interface CoreFrame {
+    data class Function(val frameId: Int) : CoreFrame
+    data class Lambda(val frameId: Int) : CoreFrame
+}
 
 enum class ExitEffect { Success, Fail }
 
 data class CoreExitStmt(
-    val target: CoreFrameRef,
+    val target: CoreFrame,
     val effect: ExitEffect,
     val value: CoreExpr?,
     override val span: Span,
@@ -85,12 +134,13 @@ data class CoreExitStmt(
 
 映射关系：
 
-- `leave` -> `LambdaFrame(当前 lambda)`，`Success`
-- `return` -> `FunctionFrame(当前词法具名函数)`，`Success`
-- `fail` -> `FunctionFrame(当前词法具名函数)`，`Fail`
+- `leave` -> `CoreFrame.Lambda(当前 lambda)`，`Success`
+- `return` -> `CoreFrame.Function(当前词法具名函数)`，`Success`
+- `fail` -> `CoreFrame.Function(当前词法具名函数)`，`Fail`
 - `return fail e` -> 在 LowerCatch 中转换为 `Fail`
 
 这样早期 pass 只处理一个 `CoreExitStmt`，无需为后期才出现的退出语句补 `error(...)` 分支。
+验证器除检查目标帧存在外，还检查其词法归属：函数帧必须属于当前具名函数，lambda 帧必须属于当前词法链中的外层 lambda。泛型实例化会分别重映射函数帧域与 lambda 帧域，并同步改写 `CoreLambdaExpr.exitTarget`，避免实例继续引用已删除的模板帧。
 多层退出落地时，把标签解析成 `CoreFrame` 即可，Core AST 结构保持不变。
 
 ## Core AST 中的闭包
@@ -126,15 +176,16 @@ Standard-like surface AST
   -> Check
   -> Desugar
   -> CoreEval
-  -> LowerFor
-  -> Anf
-  -> LowerIf
-  -> FlattenBranches
-  -> LowerMatch
-  -> LowerCatch
-  -> Monomorphize
-  -> CoreLastUse / CoreFailOrder / CoreUniq
-  -> CoreCheck
+  -> CorePipeline
+       -> LowerFor
+       -> Anf
+       -> LowerIf
+       -> FlattenBranches
+       -> LowerMatch
+       -> LowerCatch
+       -> Monomorphize
+       -> CoreLastUse / CoreFailOrder / CoreUniq
+           （CoreUniq 输出边界验证最终 Analyzed）
   -> CoreToLow -> LowToLlvm
 ```
 

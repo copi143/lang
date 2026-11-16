@@ -345,6 +345,35 @@ class ContractTest : LumosTest() {
     }
 
     @Test
+    fun nestedGenericConstraintIsRevalidatedAfterConcreteization() {
+        assertDiagnostic(
+            """
+            contract Show { show(a: Self) -> string }
+            struct Q { v: i32 }
+            fun requireShow[T: Show](v: T) -> i32 { return 1 }
+            fun outer[T](v: T) -> i32 { return requireShow(v) }
+            act main() -> i32 { print(outer(Q#{ v: 1 })) ; return 0 }
+            """.trimIndent(),
+            "类型 Q 未实现 Show:show(Self) -> string(约束 T 的需求集未满足)",
+        )
+    }
+
+    @Test
+    fun nestedInheritedConstraintAcceptsConcreteType() {
+        runs(
+            """
+            contract Show { show(a: Self) -> string }
+            struct Point { x: i32 }
+            fun Show.show(a: Point) -> string = "pt"
+            fun requireShow[T: Show](v: T) -> string = v.show()
+            fun outer[T](v: T) -> string = requireShow(v)
+            act main() -> i32 { print(outer(Point#{ x: 1 })) ; return 0 }
+            """.trimIndent(),
+            "pt\n",
+        )
+    }
+
+    @Test
     fun dependencyTransitiveDemand() {
         // T: Named 的需求集 = Named 集合(⊇ Show:show,铸造身份保留)——体内可调 show。
         runs(

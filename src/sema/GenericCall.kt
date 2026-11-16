@@ -14,7 +14,9 @@ package lumos.sema
  */
 
 import lumos.ast.Color
+import lumos.ast.ContractIdentity
 import lumos.ast.FunDecl
+import lumos.ast.OrType
 import lumos.ast.ParamSymbol
 import lumos.ast.SemaType
 import lumos.ast.standard.CallExpr
@@ -22,7 +24,11 @@ import lumos.ast.standard.StandardExpr
 import lumos.diag.Category
 
 /** 调用点推断：把形参类型(可含 Var)与实参类型结构统一，收集绑定。 */
-internal fun Check.unifyGeneric(param: SemaType, arg: SemaType, bindings: MutableMap<String, SemaType>): Boolean {
+internal fun unifyGeneric(
+    param: SemaType,
+    arg: SemaType,
+    bindings: MutableMap<String, SemaType>,
+): Boolean {
     if (param is SemaType.Var) {
         val bound = bindings[param.name]
         if (bound == null) {
@@ -41,15 +47,14 @@ internal fun Check.unifyGeneric(param: SemaType, arg: SemaType, bindings: Mutabl
         }
 
         is SemaType.Fun if arg is SemaType.Fun -> {
-            if (param.params.size != arg.params.size) {
-                false
-            } else {
+            param.immediate == arg.immediate && param.params.size == arg.params.size &&
                 param.params.zip(arg.params).all { (p, a) ->
                     unifyGeneric(p, a, bindings)
                 } && unifyGeneric(param.ret, arg.ret, bindings)
-            }
         }
 
+        is SemaType.Ptr if arg is SemaType.Ptr -> unifyGeneric(param.elem, arg.elem, bindings)
+        is SemaType.Addr if arg is SemaType.Addr -> unifyGeneric(param.elem, arg.elem, bindings)
         else -> param == arg
     }
 }
@@ -66,6 +71,8 @@ internal fun substituteVars(t: SemaType, bindings: Map<String, SemaType>): SemaT
         t.immediate,
     )
 
+    t is SemaType.Ptr -> SemaType.Ptr(substituteVars(t.elem, bindings))
+    t is SemaType.Addr -> SemaType.Addr(substituteVars(t.elem, bindings))
     else -> t
 }
 
@@ -73,10 +80,54 @@ internal fun substituteVars(t: SemaType, bindings: Map<String, SemaType>): SemaT
 internal fun instantiationDomain(t: SemaType): SemaType =
     if (t.isObjType && t != SemaType.AnyObj) SemaType.AnyObj else t
 
+/**
+ * 从泛型调用的参数与可选返回位推导实例域。
+ *
+ * 参数类型允许把类型变量嵌在数组、Result、函数、指针等复合结构中；约束参数
+ * 保留具体类型，其余参数按对象域归约到 [SemaType.AnyObj]。
+ */
+internal fun inferGenericDomains(
+    paramTypes: List<SemaType>,
+    argTypes: List<SemaType>,
+    genericParams: List<String>,
+    constrainedParams: Set<String>,
+    returnType: SemaType? = null,
+    actualReturnType: SemaType? = null,
+): List<SemaType>? {
+    if (paramTypes.size != argTypes.size) return null
+    val bindings = mutableMapOf<String, SemaType>()
+    if (!paramTypes.zip(argTypes).all { (param, arg) -> unifyGeneric(param, arg, bindings) }) {
+        return null
+    }
+    if (returnType != null && actualReturnType != null &&
+        !unifyGeneric(returnType, actualReturnType, bindings)
+    ) {
+        return null
+    }
+    return genericParams.map { name ->
+        val bound = bindings[name] ?: return null
+        if (name in constrainedParams) bound else instantiationDomain(bound)
+    }
+}
+
 /** 修饰名:fun$T1$T2(对象域统一为 Obj)。 */
 internal fun mangleGeneric(name: String, args: List<SemaType>): String = "$name$" + args.joinToString("$") {
     if (it == SemaType.AnyObj) "Obj" else TypeDisplay.type(it)
 }
+
+/** 具体类型未覆盖的泛型约束需求。 */
+internal fun missingGenericConstraintDemands(
+    demand: Set<ContractIdentity>,
+    capabilities: Set<ContractIdentity>,
+): Set<ContractIdentity> = demand.filterNot { it in capabilities }.toSet()
+
+/** 泛型约束未满足的统一诊断文本。 */
+internal fun genericConstraintDiagnosticMessage(
+    concrete: SemaType,
+    param: String,
+    missing: Set<ContractIdentity>,
+): String = "类型 ${TypeDisplay.type(concrete)} 未实现 ${missing.joinToString(", ") { it.toString() }}" +
+        "(约束 $param 的需求集未满足)"
 
 /**
  * 泛型体的符号化检查：参数与体按 T = Var(T) 检查(不透明);
@@ -124,6 +175,9 @@ internal fun Check.genericCall(
         return SemaType.Error
     }
     if (decl.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act(${decl.name})")
+    if (decl.returnType.unwrapped is OrType && !allowImmediate) {
+        diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 wrap")
+    }
 
     // 第一遍：具体实参统一绑定；伪值实参暂缓。
     val argTys = args.map { expr(it) }.toMutableList()
@@ -218,8 +272,10 @@ internal fun Check.genericCall(
                 decl.semaParams ?: emptyList(),
                 decl.semaReturnType ?: SemaType.Unit,
                 decl.color,
+                immediate = decl.returnType.unwrapped is OrType,
             ),
             decl.color,
+            decl.params.map { it.kind },
         ).also { it.declSpan = decl.span }
     }
     expr.args = args
@@ -232,11 +288,11 @@ internal fun Check.genericCall(
             val concrete = bindings.getValue(param)
             if (containsVar(concrete)) continue
             val caps = capabilitySets[concrete] ?: emptySet()
-            val missing = demand.filter { it !in caps }
+            val missing = missingGenericConstraintDemands(demand, caps)
             if (missing.isNotEmpty()) {
                 diagnostics.error(
                     Category.Type, expr.span,
-                    "类型 ${TypeDisplay.type(concrete)} 未实现 ${missing.joinToString(", ") { it.toString() }}" + "(约束 $param 的需求集未满足)",
+                    genericConstraintDiagnosticMessage(concrete, param, missing),
                 )
             }
         }
@@ -247,7 +303,7 @@ internal fun Check.genericCall(
         }
         val mangled = mangleGeneric(decl.name, domains)
         genericInstantiations.getOrPut(mangled) { decl to domains }
-        expr.instantiation = ordered
+        expr.instantiation = domains
     }
     return substituteVars(decl.semaReturnType ?: SemaType.Unit, bindings)
 }
@@ -257,5 +313,7 @@ internal fun containsVar(t: SemaType): Boolean = when (t) {
     is SemaType.Array -> containsVar(t.elem)
     is SemaType.Or -> containsVar(t.ok) || containsVar(t.err)
     is SemaType.Fun -> t.params.any(::containsVar) || containsVar(t.ret)
+    is SemaType.Ptr -> containsVar(t.elem)
+    is SemaType.Addr -> containsVar(t.elem)
     else -> false
 }

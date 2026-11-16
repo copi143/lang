@@ -467,10 +467,13 @@ class CoreLastUse(private val program: CoreProgram) {
             return
         }
         val fn = funDecls[name]
-        args.forEachIndexed { i, arg ->
-            val p = fn?.params?.getOrNull(i)
-            if (p != null && p.kind == BindKind.Val) moveCheck(arg)
-            exprB(arg)
+        if (fn == null) {
+            args.forEach { exprB(it) }
+            return
+        }
+        projectRuntimeArguments(fn, args, "CoreLastUse").forEach { runtimeArg ->
+            if (runtimeArg.param.kind == BindKind.Val) moveCheck(runtimeArg.expr)
+            exprB(runtimeArg.expr)
         }
     }
 }

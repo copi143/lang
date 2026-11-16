@@ -2,7 +2,7 @@
 
 转换在 Core 层按语义分为六类,由 `ConversionKind`(`src/ast/ConversionKind.kt`)承载;
 数值域的判定规则在 `ConversionClassify`(`src/ast/Conversion.kt`),Desugar 时对每个
-`CoreCastExpr` 分类,CoreCheck 校验分类与类型对一致。
+`CoreCastExpr` 分类,CoreVerifier 校验分类与类型对一致。
 
 语法层已按类别拆分：`as` / `as?` / `to` / `bitcast` 已落地（Check 校验
 语法形态与语义分类一致，错用给出正确写法提示）；`to?` / `view` / `view?` /
@@ -27,7 +27,7 @@
 | 无保证 | Unrestricted | 否 | 否 | 否 | 是 | 可选 |
 
 可失败维度(`fallible`,语法层的 `?` 后缀)与类别正交:可失败转换在成功时
-具备其类别的属性,失败时返回错误。数值域当前不可失败(`CoreCheck` 校验恒 false)。
+具备其类别的属性,失败时返回错误。数值域当前不可失败(`CoreVerifier` 校验恒 false)。
 
 ## 数值域规则(当前实现)
 

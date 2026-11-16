@@ -5,7 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /** 验证 CoreLastUse 在样本上的 move 数量。 */
-class CoreLastUseTest {
+class CoreLastUseTest : LumosTest() {
     private data class Sample(val source: String, val moves: Int)
 
     private val samples = listOf(
@@ -59,6 +59,46 @@ class CoreLastUseTest {
             1,
         ),
     )
+
+    @Test
+    fun erasedMarkArgumentDoesNotShiftRuntimeArgumentAnalysis() {
+        runs(
+            """
+            mark Read
+            fun id[T](r: T, xs: []i32) -> []i32 { return xs }
+            act main -> i32 {
+                var xs = array(1)
+                xs[0] = 1
+                var ys = id(Read, xs)
+                ys[0] = 9
+                print(xs[0])
+                print(ys[0])
+                return 0
+            }
+            """.trimIndent(),
+            "1\n9\n",
+        )
+    }
+
+    @Test
+    fun explicitMarkArgumentDoesNotShiftRuntimeArgumentAnalysis() {
+        runs(
+            """
+            mark Read
+            fun id(r: Read, xs: []i32) -> []i32 { return xs }
+            act main -> i32 {
+                var xs = array(1)
+                xs[0] = 1
+                var ys = id(Read, xs)
+                ys[0] = 9
+                print(xs[0])
+                print(ys[0])
+                return 0
+            }
+            """.trimIndent(),
+            "1\n9\n",
+        )
+    }
 
     @Test
     fun coreMoveCountsMatchExpected() {

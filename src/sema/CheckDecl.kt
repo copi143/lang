@@ -106,7 +106,7 @@ internal fun Check.registerDecls(program: Program) {
                         decl.semaParams = params
                         functions[decl.name] = FunSymbol(
                             decl.name,
-                            SemaType.Fun(params, ret, decl.color, ret is SemaType.Or),
+                            SemaType.Fun(params, ret, decl.color, decl.returnType.unwrapped is OrType),
                             decl.color,
                             decl.params.map { it.kind },
                             isFfi = true,

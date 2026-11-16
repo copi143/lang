@@ -944,7 +944,8 @@ internal fun Check.lambdaExpr(expr: LambdaExpr): SemaType {
     lambdaCtxs.removeLast()
 
     val ret = (ctx.retType as? SemaType.PseudoInt)?.let { ladderOf(it.value, it.sign) } ?: ctx.retType ?: SemaType.Unit
-    val funTy = SemaType.Fun(paramTypes, ret, ctx.color, immediate = ret is SemaType.Or)
+    // lambda 返回的是普通值；即使值本身是 Result，也不继承具名函数的立即处理契约。
+    val funTy = SemaType.Fun(paramTypes, ret, ctx.color, immediate = false)
     expr.inferredRetType = ret
     expr.inferredColor = ctx.color
     expr.inferredFunType = funTy

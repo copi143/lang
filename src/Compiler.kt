@@ -26,6 +26,10 @@ class Compiler {
         val flatVariants: Set<String>,
         /** 契约实现名录(身份 → 归属类型 → 实现);单态化的身份分派解析表。 */
         val impls: Map<lumos.ast.ContractIdentity, Map<lumos.ast.SemaType, lumos.ast.FunSymbol>>,
+        /** 泛型约束需求集(函数名 → 约束参数 → 契约身份需求)。 */
+        val genericConstraints: Map<String, Map<String, Set<lumos.ast.ContractIdentity>>>,
+        /** 具体类型的能力集；单态化后重新校验泛型约束。 */
+        val capabilitySets: Map<lumos.ast.SemaType, Set<lumos.ast.ContractIdentity>>,
     )
 
     /** 最近一次 prepareCore 收集到的警告（CLI 打印用；LSP 自行读取 DiagnosticBag）。 */
@@ -42,13 +46,23 @@ class Compiler {
         diagnostics.check()
         val layout = Layout(program)
         warnings = diagnostics.all.filter { it.severity == Severity.Warning }
-        return PreparedCore(program, layout.flat, layout.flatVariants, checker.impls)
+        return PreparedCore(
+            program = program,
+            flat = layout.flat,
+            flatVariants = layout.flatVariants,
+            impls = checker.impls,
+            genericConstraints = checker.genericFunConstraints.mapValues { (_, demands) ->
+                demands.mapValues { (_, identities) -> identities.toSet() }
+            },
+            capabilitySets = checker.capabilitySets.mapValues { (_, identities) -> identities.toSet() },
+        )
     }
 
     /** 去糖并检查 Core AST，供后端和 Core 结构测试使用。 */
     fun lowerToCore(source: String, fileName: String = "<src>"): CoreProgram {
         val p = prepareCore(source, fileName)
         var core = Desugar(p.program, p.flat, p.flatVariants).lower()
+        CoreVerifier(core).verify(CoreForm.Surface, "Desugar")
         // def 的编译期求值：调用点/常量引用替换为字面量；失败转诊断(带位置)。
         val (evaled, evalFailures) = CoreEval(core).evaluate()
         if (evalFailures.isNotEmpty()) {
@@ -59,32 +73,9 @@ class Compiler {
             diagnostics.check()
         }
         core = evaled
-        core = LowerFor(core).lower()
-        core = Anf(core).lower()
-        core = LowerIf(core).lower()
-        core = FlattenBranches(core).lower()
-        core = LowerMatch(core).lower()
-        core = LowerCatch(core).lower()
-        // 泛型单态化:结构下降完成后、Core 分析之前(实例体同样接受
-        // LastUse/FailOrder/Uniq/CoreCheck 的全套检查)。
-        core = Monomorphize(core, p.impls).lower()
-        CoreLastUse(core).analyze()
-        val violations = CoreFailOrder(core).analyze()
-        core = core.copy(
-            functions = core.functions.map { funDecl ->
-                funDecl.copy(failPlanViolation = violations[funDecl])
-            },
-        )
-        val uniq = CoreUniq(core).analyze()
-        core = core.copy(
-            functions = core.functions.map { funDecl ->
-                funDecl.copy(
-                    normal = uniq.normal.getValue(funDecl),
-                    unique = uniq.unique[funDecl],
-                )
-            },
-        )
-        CoreCheck(core).check()
+        CoreVerifier(core).verify(CoreForm.Surface, "CoreEval")
+        // 结构下降与分析由阶段契约驱动；每个 pass 前后都验证对应 CoreForm。
+        core = CorePipeline(p.impls, p.genericConstraints, p.capabilitySets).lower(core)
         return core
     }
 
