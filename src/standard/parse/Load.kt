@@ -32,17 +32,22 @@ object Load {
     ): Program {
         val entry = Path.of(fileName).toAbsolutePath().normalize()
         val ctx = Loader(diagnostics, overlay, lenient)
-        ctx.file(source, entry, Span.none, isEntry = true, parentKey = null)
-        val modules = ctx.finish()
-        val decls = mutableListOf<Decl>()
-        val declFiles = java.util.IdentityHashMap<Decl, String>()
-        for (f in ctx.loaded()) {
-            for (d in f.decls) {
-                decls += d
-                declFiles[d] = f.path
+        if (Files.isDirectory(entry)) {
+            // 清单 src=目录:入口文件 = 目录中的 main.lm(名字约定,缺失点名),
+            // 目录是它的互见环境;其余成员的 main 私有(不冲突)。
+            val mainLm = entry.resolve("main.lm")
+            if (!Files.isRegularFile(mainLm)) {
+                diagnostics.error(
+                    lumos.shared.diag.Category.Syntax, Span.none,
+                    "src 是目录但缺 main.lm(目录入口的执行入口约定):$entry",
+                )
+                return Program(emptyList())
             }
+            ctx.directory(entry, Span.none, entryStem = "main")
+        } else {
+            ctx.file(source, entry, Span.none, isEntry = true, parentKey = null)
         }
-        return Program(decls, declFiles = declFiles, fileModules = modules.byPath)
+        return ctx.finishProgram()
     }
 
     private class ParsedFile(
@@ -181,6 +186,19 @@ object Load {
             return f
         }
 
+        fun finishProgram(): Program {
+            val modules = finish()
+            val decls = mutableListOf<Decl>()
+            val declFiles = java.util.IdentityHashMap<Decl, String>()
+            for (f in loaded()) {
+                for (d in f.decls) {
+                    decls += d
+                    declFiles[d] = f.path
+                }
+            }
+            return Program(decls, declFiles = declFiles, fileModules = modules.byPath)
+        }
+
         fun loaded(): Collection<ParsedFile> = done.values
 
         /**
@@ -190,7 +208,7 @@ object Load {
          * 成员互见:每个成员自动 use 兄弟(私有,别名 = stem);互见名与默认
          * 预导入冲突 = 编译错误(自动注入不容许悄悄遮蔽默认名)。
          */
-        private fun directory(dirPath: Path, span: Span): ParsedFile? {
+        fun directory(dirPath: Path, span: Span, entryStem: String? = null): ParsedFile? {
             val key = dirPath.toString()
             done[key]?.let { return it }
             if (key in visiting) return null
@@ -253,7 +271,9 @@ object Load {
             // 成员装载(排序确定);互见注入(兄弟 stem → 键,幂等)。
             val loadedMembers = mutableListOf<Pair<String, ParsedFile?>>()
             for ((stem, p) in (fileStems.entries.sortedBy { it.key } + dirStems.entries.sortedBy { it.key })) {
-                val child = if (Files.isDirectory(p)) directory(p, span) else file(null, p, span, isEntry = false, parentKey = null)
+                // 入口目录:main.lm 约定的成员按入口装载(不前缀;其 main 即程序入口)。
+                val child = if (Files.isDirectory(p)) directory(p, span)
+                else file(null, p, span, isEntry = stem == entryStem, parentKey = null)
                 loadedMembers += stem to child
                 if (child != null) children += stem to child.path
             }

@@ -1,6 +1,7 @@
 package lumos
 
 import lumos.entry.Compiler
+import lumos.entry.Manifest
 import lumos.shared.diag.CompileError
 import java.nio.file.Path
 import kotlin.io.path.Path
@@ -8,6 +9,18 @@ import kotlin.io.path.writeText
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
+    // 清单模式:lumos(无参)/ lumos run / lumos build——发现清单并按 src 工作。
+    when (args.firstOrNull()) {
+        null, "run", "build" -> {
+            val manifestFile = Manifest.find(Path(".").toAbsolutePath().normalize())
+            if (manifestFile == null) {
+                System.err.println("找不到 ${Manifest.FILE_NAME}(自当前目录向上);直接编译请给 .lm 文件")
+                exitProcess(1)
+            }
+            runManifest(manifestFile, build = args.firstOrNull() == "build")
+            return
+        }
+    }
     val opts = Args.parse(args) ?: run {
         System.err.println("usage: lumos [--emit-llvm] [-o out] <file>")
         exitProcess(2)
@@ -24,6 +37,47 @@ fun main(args: Array<String>) {
             compiler.compileToBinary(opts.input, out)
         }
         for (w in compiler.warnings) System.err.println(w)
+    } catch (e: CompileError) {
+        System.err.println(e.message ?: "compile failed")
+        exitProcess(1)
+    }
+}
+
+/** 清单模式:发现 → 校验 → 编译到 build/bin/<name|src-stem>;run 直接执行。 */
+private fun runManifest(manifestFile: Path, build: Boolean) {
+    try {
+        val errs = mutableListOf<String>()
+        val manifest = Manifest.load(manifestFile) { errs += it }
+        if (manifest == null) {
+            errs.forEach(System.err::println)
+            exitProcess(1)
+        }
+        // lumos 版本门:检查语义自 0.1 起。本编译器是 0.1 前的开发版
+        // (完全不保证兼容),因此 >= 0.1 的声明一律拒绝;更低的忽略。
+        manifest.lumos?.let { v ->
+            val major = v.substringBefore('.').toIntOrNull() ?: 0
+            val minor = v.substringAfter('.', "").substringBefore('.').toIntOrNull() ?: 0
+            if (major > 0 || minor >= 1) {
+                System.err.println("本编译器早于 lumos 0.1(开发版),不满足清单声明 lumos = \"$v\"")
+                exitProcess(1)
+            }
+        }
+        val outDir = manifest.path.parent.resolve("build/bin")
+        java.nio.file.Files.createDirectories(outDir)
+        // 匿名项目:src 是文件 → 入口 stem;是目录 → 包根目录名。
+        val outName = manifest.name ?: if (manifest.src.fileName.toString().endsWith(".lm"))
+            manifest.src.fileName.toString().removeSuffix(".lm")
+        else manifest.path.parent.fileName.toString()
+        val out = outDir.resolve(outName)
+        val compiler = Compiler()
+        compiler.compileToBinary(manifest.src, out)
+        for (w in compiler.warnings) System.err.println(w)
+        if (build) {
+            println(out)
+        } else {
+            val code = ProcessBuilder(out.toString()).inheritIO().start().waitFor()
+            exitProcess(code)
+        }
     } catch (e: CompileError) {
         System.err.println(e.message ?: "compile failed")
         exitProcess(1)

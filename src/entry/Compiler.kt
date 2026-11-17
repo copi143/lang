@@ -199,7 +199,9 @@ class Compiler {
         output: Path,
         keep: Path? = null,
     ) {
-        val ir = emitLlvmWithBuiltins(sourceFile.readText(), sourceFile.toString())
+        // 清单 src 可以是目录(Load 的目录入口分支自行读取;文本参数不被消费)。
+        val source = if (Files.isDirectory(sourceFile)) "" else sourceFile.readText()
+        val ir = emitLlvmWithBuiltins(source, sourceFile.toString())
         keep?.writeText(ir)
         val tmpDir = Files.createTempDirectory("lumos-llvm")
         try {
