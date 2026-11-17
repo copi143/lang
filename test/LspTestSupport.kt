@@ -1,6 +1,6 @@
 package lumos
 
-import lumos.lsp.LumosLanguageServer
+import lumos.entry.lsp.LumosLanguageServer
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.services.LanguageClient
 import java.nio.file.Path

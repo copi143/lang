@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.entry.Compiler
 import java.nio.file.Files
 
 /** LLVM 后端测试的公共编译/运行辅助。 */

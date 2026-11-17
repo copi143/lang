@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.entry.lsp.SymbolQuery
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -339,7 +340,7 @@ class PseudoIntTest : LumosTest() {
         // 悬停走完整 Check(含兜底物化),显示的是凝固后的具体类型。
         val src = "act main -> i32 {\n    val a = 1\n    print(a)\n    return 0\n}"
         // 悬停引用处(声明名悬停本轮不支持,见 SymbolQueryTest 契约)。
-        val h = lumos.lsp.SymbolQuery.hover(src, "t.lm", 2, 10)
+        val h = SymbolQuery.hover(src, "t.lm", 2, 10)
         assertTrue(h != null && h.contains("val a: i32"), h ?: "")
     }
 }

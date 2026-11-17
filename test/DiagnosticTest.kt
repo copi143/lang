@@ -1,9 +1,10 @@
 package lumos
 
-import lumos.diag.Category
-import lumos.diag.CompileError
-import lumos.diag.Diagnostic
-import lumos.diag.Severity
+import lumos.entry.Compiler
+import lumos.shared.diag.Category
+import lumos.shared.diag.CompileError
+import lumos.shared.diag.Diagnostic
+import lumos.shared.diag.Severity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

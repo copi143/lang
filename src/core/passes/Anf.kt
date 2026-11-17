@@ -4,7 +4,7 @@ import lumos.ast.BinOp
 import lumos.ast.BindKind
 import lumos.ast.LocalSymbol
 import lumos.ast.core.*
-import lumos.diag.Span
+import lumos.shared.diag.Span
 
 /**
  * A-normal form / let 规范化。

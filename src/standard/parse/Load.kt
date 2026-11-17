@@ -1,14 +1,13 @@
 package lumos.standard.parse
 
-import lumos.builtin.BuiltinTree
 import lumos.ast.Decl
 import lumos.ast.FunDecl
 import lumos.ast.SharedDecl
 import lumos.standard.ast.Program
 import lumos.standard.ast.UseDecl
-import lumos.diag.Category
-import lumos.diag.DiagnosticBag
-import lumos.diag.Span
+import lumos.shared.diag.Category
+import lumos.shared.diag.DiagnosticBag
+import lumos.shared.diag.Span
 import java.nio.file.Files
 import java.nio.file.Path
 

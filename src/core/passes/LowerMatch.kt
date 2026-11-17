@@ -2,7 +2,7 @@ package lumos.core.passes
 
 import lumos.ast.*
 import lumos.ast.core.*
-import lumos.diag.Span
+import lumos.shared.diag.Span
 import lumos.sema.isObjType
 import java.math.BigInteger
 

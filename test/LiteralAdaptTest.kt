@@ -1,9 +1,10 @@
 package lumos
 
+import lumos.entry.Compiler
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
-import lumos.diag.CompileError
+import lumos.shared.diag.CompileError
 
 /**
  * 字面量期望自适应：无后缀整型/浮点字面量在期望位置(val 标注/函数实参/数组

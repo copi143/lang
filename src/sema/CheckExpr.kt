@@ -2,8 +2,8 @@ package lumos.sema
 
 import lumos.ast.*
 import lumos.standard.ast.*
-import lumos.diag.Category
-import lumos.diag.Span
+import lumos.shared.diag.Category
+import lumos.shared.diag.Span
 import java.math.BigInteger
 
 /**

@@ -12,8 +12,9 @@ import lumos.core.pipeline.CoreForm
 import lumos.core.pipeline.CorePassRunner
 import lumos.core.pipeline.CorePassStep
 import lumos.core.pipeline.CoreVerifier
-import lumos.diag.InternalCompilerError
-import lumos.diag.Span
+import lumos.entry.Compiler
+import lumos.shared.diag.InternalCompilerError
+import lumos.shared.diag.Span
 import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals

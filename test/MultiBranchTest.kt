@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.entry.Compiler
 import lumos.ast.core.CoreMultiBranch
 import kotlin.test.Test
 import kotlin.test.assertEquals

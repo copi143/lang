@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.entry.Compiler
 import kotlin.test.Test
 
 /** 未实现：核心子集的能力限制类报错（def 函数、变体载荷、Result 字段布局等）。 */

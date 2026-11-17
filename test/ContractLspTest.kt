@@ -1,6 +1,6 @@
 package lumos
 
-import lumos.lsp.SymbolQuery
+import lumos.entry.lsp.SymbolQuery
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull

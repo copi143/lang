@@ -1,8 +1,8 @@
-package lumos.lsp
+package lumos.entry.lsp
 
 import lumos.standard.ast.Program
-import lumos.diag.DiagnosticBag
-import lumos.diag.Severity
+import lumos.shared.diag.DiagnosticBag
+import lumos.shared.diag.Severity
 import lumos.standard.parse.Load
 import lumos.sema.Check
 import org.eclipse.lsp4j.*
@@ -12,8 +12,10 @@ import org.eclipse.lsp4j.services.LanguageServer
 import org.eclipse.lsp4j.services.TextDocumentService
 import org.eclipse.lsp4j.services.WorkspaceService
 import java.net.URI
+import java.net.URISyntaxException
 import java.nio.file.Path
 import java.util.concurrent.*
+import kotlin.collections.iterator
 
 /**
  * 诊断先行的 LSP 服务:
@@ -130,7 +132,7 @@ class LumosLanguageServer(
         }
 
         // 按来源文件归组;未打开的文件不发布(其自身被打开时会独立检查)。
-        val byClientUri = mutableMapOf<String, MutableList<lumos.diag.Diagnostic>>()
+        val byClientUri = mutableMapOf<String, MutableList<lumos.shared.diag.Diagnostic>>()
         for (d in bag.all) {
             val canonical = (d.fileName?.let(::pathOrNull) ?: entryPath).toUri().toString()
             docs[canonical]?.let { doc -> byClientUri.getOrPut(doc.clientUri) { mutableListOf() }.add(d) }
@@ -154,7 +156,7 @@ class LumosLanguageServer(
     } catch (_: IllegalArgumentException) {
         // 未百分号编码的 file URI(个别客户端/手写测试):按裸路径兜底。
         if (uri.startsWith("file://")) pathOrNull(uri.removePrefix("file://")) else null
-    } catch (_: java.net.URISyntaxException) {
+    } catch (_: URISyntaxException) {
         null
     }
 
@@ -168,7 +170,7 @@ class LumosLanguageServer(
      * Span(1 基行、0 基列,码点计) -> LSP 诊断(0 基,UTF-16 码元计)。
      * 范围从报错点延到词尾,便于编辑器渲染波浪线;空词则零宽。
      */
-    private fun lumos.diag.Diagnostic.toLsp(lines: List<String>): Diagnostic {
+    private fun lumos.shared.diag.Diagnostic.toLsp(lines: List<String>): Diagnostic {
         val lineIdx = (span.line - 1).coerceIn(0, (lines.size - 1).coerceAtLeast(0))
         val lineText = lines.getOrElse(lineIdx) { "" }
         val limit = lineText.codePointCount(0, lineText.length)

@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.entry.Compiler
 import lumos.ast.BindKind
 import lumos.ast.FunSymbol
 import lumos.ast.SemaType
@@ -8,6 +9,7 @@ import lumos.ast.core.CoreExpr
 import lumos.ast.core.CoreNameExpr
 import lumos.ast.core.CoreProgram
 import lumos.core.passes.CoreWalk
+import lumos.entry.lsp.SymbolQuery
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -495,7 +497,7 @@ class GenericTest : LumosTest() {
     fun hoverShowsSubstitutedReturnType() {
         val src = "fun id[T](x: T) -> T { return x }\nact main -> i32 {\n    val a = id(5)\n    print(a)\n    return 0\n}"
         // 悬停引用处(3 行 0 基的 print(a)):a 的类型是替换后的 i32。
-        val h = lumos.lsp.SymbolQuery.hover(src, "t.lm", 3, 10)
+        val h = SymbolQuery.hover(src, "t.lm", 3, 10)
         assertTrue(h != null && h.contains("val a: i32"), h ?: "")
     }
 

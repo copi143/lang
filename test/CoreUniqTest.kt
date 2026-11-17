@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.entry.Compiler
 import kotlin.test.*
 
 /** 验证 CoreUniq 在样本上的 skip/uniqueCalls 和唯一变体生成。 */

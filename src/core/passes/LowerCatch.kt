@@ -4,7 +4,7 @@ import lumos.ast.BinOp
 import lumos.ast.BindKind
 import lumos.ast.SemaType
 import lumos.ast.core.*
-import lumos.diag.Span
+import lumos.shared.diag.Span
 
 /**
  * 把 `or` / `fail` 下降成显式 Result 检查和失败出口：

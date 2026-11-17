@@ -1,8 +1,8 @@
 package lumos.low
 
 import lumos.ast.low.*
-import lumos.emit.LlvmModule
-import lumos.emit.LlvmPred
+import lumos.shared.emit.LlvmModule
+import lumos.shared.emit.LlvmPred
 import org.lwjgl.llvm.LLVMCore
 
 /**

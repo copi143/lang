@@ -1,11 +1,11 @@
-package lumos.util
+package lumos.shared
 
 /**
  * 数字字面量的统一解析(表达式字面量与 match 模式共用)。
  *
  * 文法(LumosLexer.g4)以单条 NUM 规则吃满最长匹配，进入解析的文本形态:
  *   十进制   = 数字位串，可带一个点(点后必须数字)  如 1_000 / 1.5 / 1.5'f64
- *   进制     = [bBoOhH]' + 位串                    如 b'1010 / h'deff_f32
+ *   进制     = \[bBoOhH]' + 位串                    如 b'1010 / h'deff_f32
  *   后缀     = 最后一个 ' 之后的类型名              如 123'i32 / 456'f32(无点浮点)
  *   分隔符   = 夹在位之间的 _(纯分组，解析时剥除)
  *
@@ -99,7 +99,7 @@ object NumberLiterals {
         }
 
         // ---- 十进制:至多一个点(词法已保证点后是数字);f 后缀/指数段 = 浮点 ----
-        var body = if (tag == null) raw else raw.substring(0, q)
+        val body = if (tag == null) raw else raw.substring(0, q)
         val dot = body.count { it == '.' }
         if (dot > 1) return bad(raw, "小数点至多一个")
         // 分隔符剥除只动 '_':点与指数符号必须保留给浮点值解析(1_000.5 → 1000.5)。
@@ -111,7 +111,7 @@ object NumberLiterals {
             val marker = sepBody[mIdx]
             val expDigits = sepBody.substring(mIdx + 1)
             if (expDigits.isEmpty() || expDigits.any { it !in '0'..'9' }) {
-                return bad(raw, "指数 ${marker} 之后必须是数字")
+                return bad(raw, "指数 $marker 之后必须是数字")
             }
             val mantissa = sepBody.substring(0, mIdx)
             if (mantissa.isEmpty() || mantissa.any { it !in '0'..'9' && it != '.' }) {
@@ -131,9 +131,11 @@ object NumberLiterals {
         if (strippedAll.any { it !in '0'..'9' }) {
             val c = strippedAll.first { it !in '0'..'9' }
             // 旧 _ 后缀写法的迁移提示:位串剥分隔符后形如 123i32
-            return if (c in "iuf") bad(raw, "类型后缀请用 ' 形态(如 123'$c 开头的后缀):旧 _ 后缀已废除")
-            else if (c == 'e' || c == 'E') bad(raw, "指数请用 p/n 形态(如 1.5p3 / 1.5n3)")
-            else bad(raw, "非法十进制位 '$c'(进制请用 b'/o'/h' 前缀)")
+            return when (c) {
+                in "iuf" -> bad(raw, "类型后缀请用 ' 形态(如 123'$c 开头的后缀):旧 _ 后缀已废除")
+                'e', 'E' -> bad(raw, "指数请用 p/n 形态(如 1.5p3 / 1.5n3)")
+                else -> bad(raw, "非法十进制位 '$c'(进制请用 b'/o'/h' 前缀)")
+            }
         }
         if (floatShape) {
             val v = sepBody.toDoubleOrNull() ?: return bad(raw, "浮点数不合法")

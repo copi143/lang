@@ -1,6 +1,7 @@
 package lumos
 
-import lumos.diag.CompileError
+import lumos.entry.Compiler
+import lumos.shared.diag.CompileError
 import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.io.path.writeText

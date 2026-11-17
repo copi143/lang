@@ -1,4 +1,4 @@
-package lumos
+package lumos.entry
 
 import lumos.ast.core.CoreProgram
 import lumos.standard.ast.Program
@@ -7,11 +7,10 @@ import lumos.standard.lowering.CoreEval
 import lumos.core.pipeline.CorePipeline
 import lumos.core.pipeline.CoreVerifier
 import lumos.core.pipeline.CoreForm
-import lumos.core.pipeline.CorePassStep
-import lumos.diag.Category
-import lumos.diag.Diagnostic
-import lumos.diag.DiagnosticBag
-import lumos.diag.Severity
+import lumos.shared.diag.Category
+import lumos.shared.diag.Diagnostic
+import lumos.shared.diag.DiagnosticBag
+import lumos.shared.diag.Severity
 import lumos.core.lowering.CoreToLow
 import lumos.low.LowCheck
 import lumos.low.LowToLlvm

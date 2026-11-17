@@ -1,6 +1,6 @@
 package lumos
 
-import lumos.lsp.SemanticHighlight
+import lumos.entry.lsp.SemanticHighlight
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

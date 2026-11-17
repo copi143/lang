@@ -1,8 +1,8 @@
-package lumos.lsp
+package lumos.entry.lsp
 
 import lumos.ast.*
 import lumos.standard.ast.*
-import lumos.diag.Span
+import lumos.shared.diag.Span
 
 /**
  * 前端 AST 遍历骨架:SymbolQuery(悬停/跳转)、SemanticHighlight(语义高亮)、

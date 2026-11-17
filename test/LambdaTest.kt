@@ -1,6 +1,6 @@
 package lumos
 
-import lumos.diag.Category
+import lumos.shared.diag.Category
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

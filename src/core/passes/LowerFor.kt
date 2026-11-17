@@ -4,7 +4,7 @@ import java.math.BigInteger
 
 import lumos.ast.*
 import lumos.ast.core.*
-import lumos.diag.Span
+import lumos.shared.diag.Span
 
 /**
  * 把 for 下降成显式 while：

@@ -3,8 +3,7 @@ package lumos.sema
 import lumos.builtin.BuiltinTree
 import lumos.ast.*
 import lumos.standard.ast.*
-import lumos.diag.Category
-import java.util.*
+import lumos.shared.diag.Category
 import kotlin.collections.*
 
 /**

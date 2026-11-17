@@ -4,11 +4,11 @@ import lumos.parse.LumosLexer
 import lumos.parse.LumosParser
 import lumos.ast.*
 import lumos.standard.ast.*
-import lumos.diag.Span
-import lumos.util.CharLiterals
-import lumos.util.NumberLiterals
-import lumos.util.NumLit
-import lumos.util.ParsedNumber
+import lumos.shared.diag.Span
+import lumos.shared.CharLiterals
+import lumos.shared.NumberLiterals
+import lumos.shared.NumLit
+import lumos.shared.ParsedNumber
 import org.antlr.v4.runtime.ParserRuleContext
 import org.antlr.v4.runtime.Token
 import org.antlr.v4.runtime.tree.TerminalNode

@@ -4,7 +4,7 @@ package lumos.ast
  * 解析符号(Symbol 族)与内建名录:Check 符号表的条目形态。
  */
 
-import lumos.diag.Span
+import lumos.shared.diag.Span
 
 sealed interface Symbol {
     val name: String

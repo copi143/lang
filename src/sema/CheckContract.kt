@@ -6,7 +6,8 @@ import lumos.standard.ast.FieldExpr
 import lumos.standard.ast.NameExpr
 import lumos.standard.ast.Program
 import lumos.standard.ast.StandardExpr
-import lumos.diag.Category
+import lumos.shared.diag.Category
+import lumos.shared.diag.Span
 
 /**
  * 契约层检查(§15:身份集合的命名视图)。
@@ -298,7 +299,7 @@ internal fun Check.symbolicDispatchCall(
             SemaType.Fun(expectParams, ret, Color.Fun),
             Color.Fun,
         ).also {
-            it.declSpan = sigSpan ?: mintDecl?.span ?: lumos.diag.Span.none
+            it.declSpan = sigSpan ?: mintDecl?.span ?: Span.none
         }
     }
     expr.args = args

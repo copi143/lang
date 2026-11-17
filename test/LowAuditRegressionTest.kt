@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.entry.Compiler
 import java.nio.file.Files
 import kotlin.test.Test
 

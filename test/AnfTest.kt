@@ -2,6 +2,7 @@ package lumos
 
 import lumos.ast.BinOp
 import lumos.ast.core.*
+import lumos.entry.Compiler
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs

@@ -1,9 +1,8 @@
 package lumos.standard.parse
 
-import lumos.ast.Decl
-import lumos.diag.Category
-import lumos.diag.DiagnosticBag
-import lumos.diag.Span
+import lumos.shared.diag.Category
+import lumos.shared.diag.DiagnosticBag
+import lumos.shared.diag.Span
 
 /**
  * 文件根装载的产物(docs/name-system.md §6/§8):每个文件一份模块信息。

@@ -1,6 +1,7 @@
 package lumos
 
 import lumos.ast.core.*
+import lumos.entry.Compiler
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

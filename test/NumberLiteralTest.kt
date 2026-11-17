@@ -1,8 +1,10 @@
 package lumos
 
-import lumos.diag.Category
-import lumos.util.NumLit
-import lumos.util.NumberLiterals
+import lumos.entry.Compiler
+import lumos.shared.diag.Category
+import lumos.shared.NumLit
+import lumos.shared.NumberLiterals
+import lumos.shared.diag.CompileError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -166,7 +168,7 @@ class NumberLiteralTest : LumosTest() {
     @Test
     fun suffixedPatternFailsFastWithClearMessage() {
         // 曾经是 AstBuilder 的 error() 崩溃;现在是携带原因的语法诊断(Invalid 模式)。
-        val e = assertFailsWith<lumos.diag.CompileError> {
+        val e = assertFailsWith<CompileError> {
             Compiler().emitLlvm("act main -> i32 { val x = match 1 { 1'i64 => 1 _ => 0 }; return x }")
         }
         assertTrue(e.message.orEmpty().contains("不支持类型后缀 'i64"))
@@ -174,7 +176,7 @@ class NumberLiteralTest : LumosTest() {
 
     @Test
     fun overflowedPatternFailsFastWithClearMessage() {
-        val e = assertFailsWith<lumos.diag.CompileError> {
+        val e = assertFailsWith<CompileError> {
             Compiler().emitLlvm(
                 "act main -> i32 { val x = match 1 { 99999999999999999999 => 1 _ => 0 }; return x }",
             )
@@ -253,12 +255,12 @@ class NumberLiteralTest : LumosTest() {
 
     @Test
     fun radixPatternRejectsSuffixAndIllegalDigit() {
-        val e1 = assertFailsWith<lumos.diag.CompileError> {
+        val e1 = assertFailsWith<CompileError> {
             Compiler().emitLlvm("act main -> i32 { val x = match 1 { h'FF'i64 => 1 _ => 0 }; return x }")
         }
         assertTrue(e1.message.orEmpty().contains("不支持类型后缀 'i64"))
 
-        val e2 = assertFailsWith<lumos.diag.CompileError> {
+        val e2 = assertFailsWith<CompileError> {
             Compiler().emitLlvm("act main -> i32 { val x = match 1 { b'102 => 1 _ => 0 }; return x }")
         }
         assertTrue(e2.message.orEmpty().contains("非法二进制位"))

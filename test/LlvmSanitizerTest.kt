@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.entry.Compiler
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.nio.file.Files
 import java.nio.file.Path

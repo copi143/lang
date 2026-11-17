@@ -1,11 +1,11 @@
-package lumos.lsp
+package lumos.entry.lsp
 
 import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.builtin.BuiltinTypes
-import lumos.diag.DiagnosticBag
-import lumos.diag.Span
-import lumos.lsp.Completion.SENTINEL
+import lumos.shared.diag.DiagnosticBag
+import lumos.shared.diag.Span
+import lumos.entry.lsp.Completion.SENTINEL
 import lumos.standard.parse.Load
 import lumos.parse.LumosLexer
 import lumos.sema.Check

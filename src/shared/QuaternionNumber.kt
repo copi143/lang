@@ -1,6 +1,4 @@
-package lumos.util
-
-import java.math.BigInteger
+package lumos.shared
 
 /**
  * 四元数(r + i + j + k,分量是精确有理数)。加減与数乘;

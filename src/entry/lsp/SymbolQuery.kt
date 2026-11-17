@@ -1,11 +1,11 @@
-package lumos.lsp
+package lumos.entry.lsp
 
 import lumos.builtin.BuiltinTypes
 import lumos.ast.*
 import lumos.standard.ast.*
-import lumos.diag.DiagnosticBag
-import lumos.diag.Severity
-import lumos.diag.Span
+import lumos.shared.diag.DiagnosticBag
+import lumos.shared.diag.Severity
+import lumos.shared.diag.Span
 import lumos.standard.parse.Load
 import lumos.sema.Check
 import lumos.sema.TypeDisplay

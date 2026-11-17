@@ -3,7 +3,7 @@ package lumos.ast.core
 import java.math.BigInteger
 
 import lumos.ast.*
-import lumos.diag.Span
+import lumos.shared.diag.Span
 
 /**
  * 去糖后的核心 AST。

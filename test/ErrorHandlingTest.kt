@@ -1,6 +1,8 @@
 package lumos
 
-import lumos.diag.CompileError
+import lumos.entry.Compiler
+import lumos.shared.diag.Category
+import lumos.shared.diag.CompileError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -121,6 +123,6 @@ class ErrorHandlingTest : LumosTest() {
     @Test
     fun resultConstructorRequiresContext() {
         val d = assertDiagnostic("act main -> i32 { val r = Result::ok(1) }", "Result 构造需要")
-        assertEquals(lumos.diag.Category.Result, d.category)
+        assertEquals(Category.Result, d.category)
     }
 }

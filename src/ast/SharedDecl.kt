@@ -5,7 +5,7 @@ package lumos.ast
  */
 
 import lumos.standard.ast.Block
-import lumos.diag.Span
+import lumos.shared.diag.Span
 
 sealed interface SharedDecl : SharedNode, Decl
 

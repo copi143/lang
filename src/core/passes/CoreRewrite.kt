@@ -7,7 +7,7 @@ import lumos.ast.BinOp
 import lumos.ast.LocalSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.*
-import lumos.diag.Span
+import lumos.shared.diag.Span
 
 /**
  * Core AST 的自底向上变换基类（[CoreWalk] 的对偶）：子节点先变换，再原样重建节点。

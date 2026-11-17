@@ -1,8 +1,10 @@
-package lumos.emit
+package lumos.shared.emit
 
 import org.lwjgl.PointerBuffer
 import org.lwjgl.llvm.*
+import org.lwjgl.system.MemoryStack
 import org.lwjgl.system.MemoryUtil
+import java.math.BigInteger
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -289,8 +291,8 @@ class LlvmModule(moduleName: String) : AutoCloseable {
     fun constInt(type: Long, value: Long): Long = LLVMCore.LLVMConstInt(type, value, false)
 
     /** 任意位宽整数常量:值须已是 [0, 2^w) 无符号位模式;小端 64 位 limb 经 ArbitraryPrecision 构造。 */
-    fun constIntBig(type: Long, pattern: java.math.BigInteger): Long =
-        org.lwjgl.system.MemoryStack.stackPush().use { st ->
+    fun constIntBig(type: Long, pattern: BigInteger): Long =
+        MemoryStack.stackPush().use { st ->
             val ba = pattern.toByteArray() // 大端
             val n = (ba.size + 7) / 8
             val words = st.callocLong(n)

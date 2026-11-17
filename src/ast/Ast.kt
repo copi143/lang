@@ -1,6 +1,6 @@
 package lumos.ast
 
-import lumos.diag.Span
+import lumos.shared.diag.Span
 
 interface Node {
     val span: Span

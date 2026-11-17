@@ -1,12 +1,11 @@
 package lumos.sema
 
-import lumos.builtin.BuiltinTree
 import lumos.builtin.BuiltinTypes
 import lumos.ast.*
 import lumos.standard.ast.*
-import lumos.diag.Category
-import lumos.diag.DiagnosticBag
-import lumos.diag.Span
+import lumos.shared.diag.Category
+import lumos.shared.diag.DiagnosticBag
+import lumos.shared.diag.Span
 import java.util.*
 import kotlin.collections.*
 

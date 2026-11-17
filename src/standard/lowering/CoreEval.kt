@@ -4,7 +4,7 @@ import lumos.ast.*
 import lumos.ast.core.*
 import lumos.core.passes.CoreRewrite
 import lumos.core.passes.CoreWalk
-import lumos.diag.Span
+import lumos.shared.diag.Span
 import java.math.BigInteger
 import kotlin.math.absoluteValue
 

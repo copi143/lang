@@ -23,7 +23,7 @@ import lumos.standard.ast.CallExpr
 import lumos.standard.ast.FieldExpr
 import lumos.standard.ast.NameExpr
 import lumos.standard.ast.StandardExpr
-import lumos.diag.Category
+import lumos.shared.diag.Category
 
 /** 调用点推断：把形参类型(可含 Var)与实参类型结构统一，收集绑定。 */
 internal fun unifyGeneric(

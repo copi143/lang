@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.entry.Compiler
 import lumos.ast.core.CoreProgram
 import lumos.ast.low.*
 import lumos.core.lowering.CoreToLow

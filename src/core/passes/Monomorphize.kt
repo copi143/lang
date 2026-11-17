@@ -2,11 +2,11 @@ package lumos.core.passes
 
 import lumos.ast.*
 import lumos.ast.core.*
-import lumos.diag.Category
-import lumos.diag.CompileError
-import lumos.diag.Diagnostic
-import lumos.diag.Severity
-import lumos.diag.Span
+import lumos.shared.diag.Category
+import lumos.shared.diag.CompileError
+import lumos.shared.diag.Diagnostic
+import lumos.shared.diag.Severity
+import lumos.shared.diag.Span
 import lumos.sema.*
 
 /**

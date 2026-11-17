@@ -7,7 +7,8 @@ import lumos.ast.core.*
 import lumos.standard.ast.Block
 import lumos.core.pipeline.CoreVerifier
 import lumos.core.pipeline.CoreForm
-import lumos.diag.Span
+import lumos.entry.Compiler
+import lumos.shared.diag.Span
 import kotlin.test.*
 
 class CoreAstTest {

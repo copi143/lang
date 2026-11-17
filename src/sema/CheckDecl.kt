@@ -3,8 +3,8 @@ package lumos.sema
 import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.builtin.BuiltinFuncs
-import lumos.diag.Category
-import lumos.diag.Span
+import lumos.shared.diag.Category
+import lumos.shared.diag.Span
 import kotlin.collections.*
 
 /**

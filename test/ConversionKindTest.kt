@@ -7,6 +7,7 @@ import lumos.ast.SemaType
 import lumos.ast.core.CoreBindStmt
 import lumos.ast.core.CoreCastExpr
 import lumos.ast.core.CoreExpr
+import lumos.entry.Compiler
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

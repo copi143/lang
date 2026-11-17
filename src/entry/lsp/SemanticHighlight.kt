@@ -1,12 +1,13 @@
-package lumos.lsp
+package lumos.entry.lsp
 
 import lumos.ast.*
 import lumos.standard.ast.*
-import lumos.diag.CompileError
-import lumos.diag.DiagnosticBag
+import lumos.shared.diag.CompileError
+import lumos.shared.diag.DiagnosticBag
 import lumos.standard.parse.Load
 import lumos.parse.LumosLexer
 import lumos.sema.Check
+import lumos.shared.diag.Span
 import org.antlr.v4.runtime.CharStreams
 import org.antlr.v4.runtime.Token
 
@@ -188,7 +189,7 @@ object SemanticHighlight {
             mark(t.span.line, t.span.col, T_TYPE)
         }
 
-        override fun onForVar(name: String, span: lumos.diag.Span) {
+        override fun onForVar(name: String, span: Span) {
             mark(span.line, span.col, T_VARIABLE, M_DECLARATION)
         }
 
@@ -197,7 +198,7 @@ object SemanticHighlight {
                 is FunSymbol -> T_FUNCTION to 0
                 is ContractSymbol -> T_TYPE to 0
                 is FfiStructSymbol -> T_TYPE to 0
-                lumos.ast.GlobConflictSymbol -> return
+                GlobConflictSymbol -> return
                 is BuiltinSymbol -> T_FUNCTION to M_BUILTIN
                 is ParamSymbol -> T_PARAMETER to 0
                 is LocalSymbol -> T_VARIABLE to 0

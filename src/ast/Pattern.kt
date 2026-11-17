@@ -6,7 +6,7 @@ package lumos.ast
 
 import java.math.BigInteger
 
-import lumos.diag.Span
+import lumos.shared.diag.Span
 
 sealed interface Pattern : SharedNode {
     /** 词法/域不合法的模式字面量(AstBuilder 降级产出;Check 报诊断)。 */

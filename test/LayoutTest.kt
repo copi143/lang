@@ -1,9 +1,10 @@
 package lumos
 
+import lumos.entry.Compiler
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
-import lumos.diag.CompileError
+import lumos.shared.diag.CompileError
 
 /** 声明层逗号列表的布局规范化：单行禁尾逗号、多行(含收括号另起一行)必尾逗号。 */
 class LayoutTest : LumosTest() {

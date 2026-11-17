@@ -1,6 +1,6 @@
 package lumos
 
-import lumos.emit.LlvmModule
+import lumos.shared.emit.LlvmModule
 import kotlin.test.Test
 import kotlin.test.assertNull
 import kotlin.test.assertTrue

@@ -12,8 +12,8 @@ import lumos.ast.core.*
 import lumos.core.passes.CoreWalk
 import lumos.core.passes.coreNeedsFailPlan
 import lumos.core.passes.coreNeedsUniqueVariant
-import lumos.diag.InternalCompilerError
-import lumos.diag.Span
+import lumos.shared.diag.InternalCompilerError
+import lumos.shared.diag.Span
 import lumos.sema.isObjType
 import java.util.Collections
 import java.util.IdentityHashMap

@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.entry.Compiler
 import lumos.ast.BinOp
 import lumos.ast.SemaType
 import lumos.ast.core.*

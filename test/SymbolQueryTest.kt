@@ -5,7 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import lumos.lsp.SymbolQuery
+import lumos.entry.lsp.SymbolQuery
 
 /**
  * 符号查询(hover/definition):光标处名字 -> Check 回填的符号(遮蔽天然正确),

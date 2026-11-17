@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.entry.Compiler
 import lumos.ast.BindKind
 import lumos.ast.core.*
 import kotlin.test.Test

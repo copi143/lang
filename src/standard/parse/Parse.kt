@@ -3,9 +3,9 @@ package lumos.standard.parse
 import lumos.parse.LumosLexer
 import lumos.parse.LumosParser
 import lumos.standard.ast.Program
-import lumos.diag.Category
-import lumos.diag.DiagnosticBag
-import lumos.diag.Span
+import lumos.shared.diag.Category
+import lumos.shared.diag.DiagnosticBag
+import lumos.shared.diag.Span
 import org.antlr.v4.runtime.*
 
 object Parse {

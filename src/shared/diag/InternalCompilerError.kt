@@ -1,4 +1,4 @@
-package lumos.diag
+package lumos.shared.diag
 
 /**
  * 编译器内部不变量被破坏时抛出的错误。
@@ -11,6 +11,4 @@ class InternalCompilerError(
     val invariant: String,
     val span: Span,
     val detail: String,
-) : IllegalStateException(
-    "内部编译错误 [$stage/$invariant] $span: $detail",
-)
+) : IllegalStateException("内部编译错误 [$stage/$invariant] $span: $detail")

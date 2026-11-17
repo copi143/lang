@@ -1,4 +1,4 @@
-package lumos.lsp
+package lumos.entry.lsp
 
 import org.eclipse.lsp4j.launch.LSPLauncher
 

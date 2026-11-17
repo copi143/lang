@@ -5,7 +5,6 @@ import lumos.ast.FunSymbol
 import lumos.ast.SemaType
 import lumos.core.passes.coreNeedsFailPlan
 import lumos.core.passes.coreNeedsUniqueVariant
-import lumos.core.passes.CoreWalk
 import lumos.core.passes.LowerFor
 import lumos.core.passes.Anf
 import lumos.core.passes.LowerIf
@@ -18,8 +17,8 @@ import lumos.core.passes.CoreFailOrder
 import lumos.core.passes.CoreUniq
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreProgram
-import lumos.diag.InternalCompilerError
-import lumos.diag.Span
+import lumos.shared.diag.InternalCompilerError
+import lumos.shared.diag.Span
 
 /**
  * 一次 Core pass 的阶段契约。

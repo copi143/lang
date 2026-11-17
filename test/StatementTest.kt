@@ -1,6 +1,7 @@
 package lumos
 
-import lumos.diag.CompileError
+import lumos.entry.Compiler
+import lumos.shared.diag.CompileError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

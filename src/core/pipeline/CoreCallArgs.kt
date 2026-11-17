@@ -4,7 +4,7 @@ import lumos.ast.SemaType
 import lumos.ast.core.CoreExpr
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreParam
-import lumos.diag.InternalCompilerError
+import lumos.shared.diag.InternalCompilerError
 
 /** 一个运行时形参与其实参的配对。 */
 internal data class CoreRuntimeArgument(

@@ -7,8 +7,8 @@ package lumos.sema
 
 import lumos.ast.*
 import lumos.standard.ast.*
-import lumos.diag.Category
-import lumos.diag.Span
+import lumos.shared.diag.Category
+import lumos.shared.diag.Span
 
 internal fun Check.enterLoop(span: Span, label: String?) {
     if (label != null && label in loopLabels) {

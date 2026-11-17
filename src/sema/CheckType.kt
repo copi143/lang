@@ -8,7 +8,7 @@ package lumos.sema
 import lumos.ast.*
 import lumos.builtin.BuiltinTree
 import lumos.builtin.BuiltinTypes
-import lumos.diag.Category
+import lumos.shared.diag.Category
 import java.math.BigInteger
 
 internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): SemaType = when (ast) {

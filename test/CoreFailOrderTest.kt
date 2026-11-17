@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.entry.Compiler
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

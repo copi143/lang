@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.entry.Compiler
 import lumos.ast.core.CoreBindStmt
 import lumos.ast.core.CoreScopeStmt
 import lumos.ast.core.CoreWhileStmt

@@ -12,8 +12,8 @@ package lumos.sema
  */
 
 import lumos.ast.*
-import lumos.diag.Category
-import lumos.diag.Span
+import lumos.shared.diag.Category
+import lumos.shared.diag.Span
 
 /** struct 实例化修饰名：按具体类型文本(非域归约)。 */
 internal fun mangleStruct(name: String, args: List<SemaType>): String =

@@ -1,11 +1,11 @@
 package lumos
 
+import lumos.entry.Compiler
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
-import lumos.diag.Category
-import lumos.diag.CompileError
+import lumos.shared.diag.CompileError
 
 /** LLVM 后端的端到端语义覆盖。 */
 class LlvmSemanticsTest {
