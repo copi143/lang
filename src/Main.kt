@@ -70,7 +70,7 @@ private fun runManifest(manifestFile: Path, build: Boolean) {
         else manifest.path.parent.fileName.toString()
         val out = outDir.resolve(outName)
         val compiler = Compiler()
-        compiler.compileToBinary(manifest.src, out)
+        compiler.compileToBinary(manifest.src, out, manifest = manifest)
         for (w in compiler.warnings) System.err.println(w)
         if (build) {
             println(out)

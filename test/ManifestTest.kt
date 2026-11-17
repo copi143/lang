@@ -118,6 +118,48 @@ class ManifestTest {
     }
 
     @Test
+    fun globalRootEndToEnd() {
+        // path 依赖 + :: 四形态(调用/常量/类型/构造)端到端。
+        val root = Files.createTempDirectory("lumos-global")
+        val lib = Files.createDirectories(root.resolve("lib"))
+        lib.resolve(Manifest.FILE_NAME).writeText("src = \"math.lm\"\n[package]\nname = \"mathlib\"\n")
+        lib.resolve("math.lm").writeText(
+            """pub val E: i32 = 2
+pub fun double(x: i32) -> i32 = x * 2
+pub struct P { v: i32 }
+"""
+        )
+        val app = Files.createDirectories(root.resolve("app"))
+        root.resolve(Manifest.FILE_NAME).writeText("src = \"app\"\n[deps]\nmathlib = { path = \"lib\" }\n")
+        app.resolve("main.lm").writeText(
+            """act main() -> i32 {
+    print(::mathlib.double(21))
+    print(::mathlib.E)
+    val p: ::mathlib.P = ::mathlib.P#{ v: 5 }
+    print(p.v)
+    return 0
+}
+"""
+        )
+        val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
+        val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+        assertTrue("define" in ir)
+        // 错误形态:别名/成员不可达点名。
+        app.resolve("main.lm").writeText("act main() -> i32 { print(::nolib.f()) ; return 0 }\n")
+        val err = assertFailsWith<lumos.shared.diag.CompileError> {
+            lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+        }
+        assertTrue(err.diagnostics.any { it.message.contains(":: 路径不可达:nolib.f") })
+        // registry 依赖点名「随后」。
+        root.resolve(Manifest.FILE_NAME).writeText("src = \"app\"\n[deps]\nrx = \"somelib:1.0\"\n")
+        val m2 = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
+        val err2 = assertFailsWith<lumos.shared.diag.CompileError> {
+            lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m2)
+        }
+        assertTrue(err2.diagnostics.any { it.message.contains("registry 依赖随后") })
+    }
+
+    @Test
     fun tomlSyntaxErrors() {
         loadErr("x = = 1\nsrc = \"a.lm\"", "不支持的值形态")
         loadErr("src = bare\n", "不支持的值形态")

@@ -367,6 +367,12 @@ class AstBuilder {
     }
 
     private fun typePrimary(ctx: LumosParser.TypePrimaryContext): TypeAst {
+        if (ctx.DCOLON() != null) {
+            return lumos.ast.GlobalPathType(
+                ctx.qualifiedName().NAME().map { it.text },
+                span(ctx.DCOLON().symbol),
+            )
+        }
         if (ctx.PP() != null) {
             return lumos.ast.BuiltinPathType(
                 ctx.qualifiedName().NAME().map { it.text },
@@ -548,6 +554,11 @@ class AstBuilder {
     }
 
     private fun primary(ctx: LumosParser.PrimaryContext): StandardExpr = when {
+        ctx.DCOLON() != null && ctx.LSHARPLBRACE() == null -> GlobalPathExpr(
+            ctx.qualifiedName().NAME().map { it.text },
+            span(ctx.DCOLON().symbol),
+        )
+
         ctx.PP() != null -> BuiltinPathExpr(
             ctx.qualifiedName().NAME().map { it.text },
             span(ctx.PP().symbol),
@@ -581,7 +592,7 @@ class AstBuilder {
             annotations(ctx.annotation()),
         )
         ctx.LSHARPLBRACE() != null -> NewExpr(
-            // 构造形态:NAME[...]#{...}(NAME 是构造备选的直接 token)。
+            // 构造形态:qualifiedName[...]#{...}(DCOLON 前缀的成员经点接名解析)。
             ctx.qualifiedName().text,
             ctx.fieldInit().map { it.NAME().text to expr(it.expr()) },
             span(ctx),

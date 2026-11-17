@@ -97,6 +97,8 @@ class Check(internal val diagnostics: DiagnosticBag) {
     fun check(p: Program): Program {
         fileModules = @Suppress("UNCHECKED_CAST") (p.fileModules as? Map<String, lumos.standard.parse.FileModule>)
             ?: emptyMap()
+        globalRoots = p.globalRoots
+        fileManifest = p.fileManifest
         // 注入 CastErr(as? 的错误类型;保留名,用户同名声明会被重复检查拦截)。
         val program = p.copy(
             decls = listOf<Decl>(
@@ -198,6 +200,29 @@ class Check(internal val diagnostics: DiagnosticBag) {
     // ---- 文件根语境(名字体系期 2:多文件装载的文件短名/别名/归属) ----
     internal var fileModules: Map<String, lumos.standard.parse.FileModule> = emptyMap()
     internal var currentFileKey: String? = null
+
+    // ---- 全局根语境(期 3a-2:清单依赖别名,按文件的清单归属分表) ----
+    internal var globalRoots: Map<String, Map<String, String>> = emptyMap()
+    internal var fileManifest: Map<String, String> = emptyMap()
+
+    /** 当前文件的清单 → 别名 → 模块。 */
+    internal fun currentRoot(): Map<String, String> =
+        currentFileKey?.let { fileManifest[it] }?.let { globalRoots[it] } ?: emptyMap()
+
+    /**
+     * 全局根路径解析(::alias.a.b):段[0] = 别名(当前清单),余段子模块导航,
+     * 末段查导出面;返回内部名(null = 不可达,诊断由调用侧带 span 报)。
+     */
+    internal fun globalResolve(path: List<String>): String? {
+        if (path.isEmpty()) return null
+        val moduleKey = currentRoot()[path[0]] ?: return null
+        var module = fileModules[moduleKey] ?: return null
+        for (i in 1 until path.size - 1) {
+            val nextKey = module.submodules[path[i]] ?: return null
+            module = fileModules[nextKey] ?: return null
+        }
+        return module.exports[path.last()]
+    }
     internal var savedFileKey: String? = null
 
     /** 裸名 → 当前文件的符号:显式短名表 → 通导层 → 内部名 → 平面表。 */

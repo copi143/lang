@@ -168,6 +168,30 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
 
     is ParenType -> resolveType(ast.inner, returnPosition)
 
+    is GlobalPathType -> {
+        val shown = ast.segments.joinToString(".")
+        val internal = globalResolve(ast.segments)
+        if (internal == null) {
+            if (currentRoot().isEmpty()) {
+                diagnostics.error(Category.Name, ast.span, ":: 路径需要清单依赖(当前文件无 [deps] 归属):$shown")
+            } else {
+                diagnostics.error(Category.Name, ast.span, ":: 路径不可达:$shown(别名/子模块/导出名不存在)")
+            }
+            return SemaType.Error
+        }
+        // 内部名直接查平面表(依赖模块的类型已内部名化)。
+        when {
+            internal in structs -> SemaType.Struct(internal)
+            internal in variantTypes -> SemaType.Variant(internal)
+            internal in enumTables -> SemaType.Variant(internal)
+            internal in marks -> SemaType.Mark(internal)
+            else -> {
+                diagnostics.error(Category.Name, ast.span, ":: 路径不是类型:$shown")
+                SemaType.Error
+            }
+        }
+    }
+
     is BuiltinPathType -> BuiltinTree.typeAt(ast.segments) ?: run {
         diagnostics.error(
             Category.Name, ast.span,

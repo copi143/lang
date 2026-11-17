@@ -50,7 +50,7 @@ object Load {
         return ctx.finishProgram()
     }
 
-    private class ParsedFile(
+    internal class ParsedFile(
         val path: String,
         val index: Int,
         val isEntry: Boolean,
@@ -63,11 +63,13 @@ object Load {
         val reExports: MutableMap<String, String>,
         /** 通导入声明(模式|null, 目标键);finish 二遍展开。 */
         val globSpecs: MutableList<Pair<String?, String>> = mutableListOf(),
+        /** 子模块导航(目录虚拟模块:stem → 成员键)。 */
+        var submodules: Map<String, String> = emptyMap(),
     ) {
         val shortNames = mutableMapOf<String, String>()
     }
 
-    private class Loader(
+    internal class Loader(
         private val diagnostics: DiagnosticBag,
         private val overlay: (Path) -> String?,
         private val lenient: Boolean,
@@ -201,6 +203,10 @@ object Load {
 
         fun loaded(): Collection<ParsedFile> = done.values
 
+        /** 文件作为库模块装载(pub 面即库面;[Load.Loader] 的公开封装)。 */
+        fun filePublic(path: Path, span: Span): ParsedFile? =
+            file(null, path.toAbsolutePath().normalize(), span, isEntry = false, parentKey = null)
+
         /**
          * 目录导入(§6.1):扫描生成虚拟模块——只含 use 的合成命名空间。
          * 成员:直接 .lm 文件与子目录(递归同规则);名字排序装载(确定性);
@@ -217,7 +223,9 @@ object Load {
             val members = Files.list(dirPath).use { it.sorted().toList() }
             val fileStems = mutableMapOf<String, Path>()
             val dirStems = mutableMapOf<String, Path>()
-            val children = mutableListOf<Pair<String, String>>() // stem -> 成员键
+            val children = mutableListOf<Pair<String, String>>() // stem -> 成员键(虚拟模块的子模块导航表)
+            val virtualChildKeys = mutableMapOf<String, String>()
+            for ((stem, key) in children) virtualChildKeys[stem] = key
             val virtual = ParsedFile(
                 key, index, isEntry = false,
                 decls = emptyList(), rawUses = emptyList(),
@@ -287,6 +295,7 @@ object Load {
             for (member in loadedMembers) {
                 member.second?.let { virtual.ownExports.putAll(it.ownExports) }
             }
+            virtual.submodules = virtualChildKeys
             visiting.remove(key)
             done[key] = virtual
             return virtual
@@ -311,6 +320,7 @@ object Load {
             for (f in done.values) exportsOf(f, mutableSetOf())
             // 通导展开(语义展开):目标面此时已完成(含转发);同名不同源 → 冲突标记。
             val globMap = HashMap<String, HashMap<String, String>>()
+            val submodulesOf = done.values.associate { it.path to it.submodules }
             for (f in done.values) {
                 val names = globMap.getOrPut(f.path) { HashMap() }
                 for ((pattern, targetKey) in f.globSpecs) {
@@ -338,6 +348,7 @@ object Load {
                     imports = f.imports,
                     isEntry = f.isEntry,
                     globNames = globMap[f.path] ?: emptyMap(),
+                    submodules = submodulesOf[f.path] ?: emptyMap(),
                 )
             }
             return out

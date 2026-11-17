@@ -24,7 +24,7 @@ import kotlin.io.path.writeText
 
 /** LLVM 是唯一的编译后端；源码先经过 Check、声明级 Layout，再进入 Core AST。 */
 class Compiler {
-    private class PreparedCore(
+    internal class PreparedCore(
         val program: Program,
         val flat: Set<String>,
         val flatVariants: Set<String>,
@@ -41,9 +41,79 @@ class Compiler {
         private set
 
     /** 布局只需要声明级信息；LastUse/Uniq/FailOrder 都在 Core 上分析。 */
+    /** 清单模式装载:依赖图 + 主 src;全局根与清单归属随 Program 传递。 */
+    internal fun loadManifestProgram(manifest: lumos.entry.Manifest): Program {
+        val diagnostics = DiagnosticBag()
+        val ctx = lumos.standard.parse.Load.Loader(diagnostics, { null }, false)
+        val roots = lumos.standard.parse.GlobalRootLoader.loadDeps(
+            manifest.path, { p ->
+                val errs = mutableListOf<String>()
+                lumos.entry.Manifest.load(p) { errs += it }.also {
+                    if (it == null) errs.forEach { e -> diagnostics.error(lumos.shared.diag.Category.Name, Span_none, e) }
+                }
+            }, ctx, diagnostics,
+        ).roots
+        val program = if (java.nio.file.Files.isDirectory(manifest.src)) {
+            ctx.directory(manifest.src, Span_none, entryStem = "main")
+            ctx.finishProgram()
+        } else {
+            ctx.finishProgram()
+        }
+        diagnostics.check()
+        // 清单归属:文件在哪个清单的 src 之下就归属哪个(路径前缀)。
+        val manifests = listOf(manifest) + collectDepManifests(manifest)
+        val fileManifest = HashMap<String, String>()
+        for (fm in program.fileModules.orEmpty().keys) {
+            val owner = manifests.lastOrNull { m ->
+                val s = m.src.toAbsolutePath().normalize().toString()
+                fm == s || fm.startsWith("$s/")
+            }
+            if (owner != null) fileManifest[fm] = owner.path.toAbsolutePath().normalize().toString()
+        }
+        return program.copy(globalRoots = roots, fileManifest = fileManifest)
+    }
+
+    private val Span_none: lumos.shared.diag.Span get() = lumos.shared.diag.Span.none
+
+    /** 递归收集 path 依赖的清单(归属计算用;环由装载期拒绝)。 */
+    private fun collectDepManifests(m: lumos.entry.Manifest): List<lumos.entry.Manifest> {
+        val out = mutableListOf<lumos.entry.Manifest>()
+        val seen = mutableSetOf(m.path.toAbsolutePath().normalize().toString())
+        fun walk(cur: lumos.entry.Manifest) {
+            for (dep in cur.deps.values) {
+                if (dep is lumos.entry.Manifest.Dep.Local) {
+                    val p = dep.dir.resolve(lumos.entry.Manifest.FILE_NAME)
+                    val key = p.toAbsolutePath().normalize().toString()
+                    if (key !in seen) {
+                        val sub = lumos.entry.Manifest.load(p) {}
+                        if (sub != null) {
+                            seen += key
+                            out += sub
+                            walk(sub)
+                        }
+                    }
+                }
+            }
+        }
+        walk(m)
+        return out
+    }
+
     private fun prepareCore(source: String, fileName: String): PreparedCore {
         val diagnostics = DiagnosticBag()
-        var program = Load.load(source, fileName, diagnostics)
+        val program = Load.load(source, fileName, diagnostics)
+        return prepareFromProgram(program, diagnostics)
+    }
+
+    /** 清单模式入口:装载(依赖图 + 主 src)后走同一检查管线。 */
+    internal fun prepareFromManifest(manifest: lumos.entry.Manifest): PreparedCore {
+        val diagnostics = DiagnosticBag()
+        val program = loadManifestProgram(manifest)
+        return prepareFromProgram(program, diagnostics)
+    }
+
+    private fun prepareFromProgram(program0: Program, diagnostics: DiagnosticBag): PreparedCore {
+        var program = program0
         diagnostics.check()
         val checker = Check(diagnostics)
         program = checker.check(program)
@@ -65,6 +135,14 @@ class Compiler {
     /** 去糖并检查 Core AST，供后端和 Core 结构测试使用。 */
     fun lowerToCore(source: String, fileName: String = "<src>"): CoreProgram {
         val p = prepareCore(source, fileName)
+        return finishLowering(p)
+    }
+
+    /** 清单模式:依赖图装载后下降(与 lowerToCore 同管线)。 */
+    fun lowerToCoreFromManifest(manifest: lumos.entry.Manifest): CoreProgram =
+        finishLowering(prepareFromManifest(manifest))
+
+    private fun finishLowering(p: PreparedCore, fileName: String = "<src>"): CoreProgram {
         var core = Desugar(p.program, p.flat, p.flatVariants).lower()
         CoreVerifier(core).verify(CoreForm.Surface, "Desugar")
         // def 的编译期求值：调用点/常量引用替换为字面量；失败转诊断(带位置)。
@@ -136,6 +214,18 @@ class Compiler {
     /** 带内置 .lm 运行时的发射：头部在最前面，随后是 .lm 定义和用户正文。 */
     fun emitLlvmWithBuiltins(source: String, fileName: String = "<src>"): String {
         val userIr = emitLlvmViaLow(source, fileName)
+        return prependBuiltinRuntime(userIr)
+    }
+
+    /** 清单模式的发射(依赖图装载;内建 .lm 运行时前置)。 */
+    fun emitLlvmWithBuiltinsFromManifest(manifest: lumos.entry.Manifest): String {
+        val core = lowerToCoreFromManifest(manifest)
+        val low = CoreToLow().lower(core)
+        LowCheck(low).check()
+        return prependBuiltinRuntime(LowToLlvm(low).emit())
+    }
+
+    private fun prependBuiltinRuntime(userIr: String): String {
         val builtin = builtinRuntime
         if (builtin.ir.isBlank()) return userIr
 
@@ -198,10 +288,17 @@ class Compiler {
         sourceFile: Path,
         output: Path,
         keep: Path? = null,
+        manifest: lumos.entry.Manifest? = null,
     ) {
+        val ir = if (manifest != null) {
+            emitLlvmWithBuiltinsFromManifest(manifest)
+        } else {
+            // 清单 src 可以是目录(Load 的目录入口分支自行读取;文本参数不被消费)。
+            val source = if (Files.isDirectory(sourceFile)) "" else sourceFile.readText()
+            emitLlvmWithBuiltins(source, sourceFile.toString())
+        }
         // 清单 src 可以是目录(Load 的目录入口分支自行读取;文本参数不被消费)。
         val source = if (Files.isDirectory(sourceFile)) "" else sourceFile.readText()
-        val ir = emitLlvmWithBuiltins(source, sourceFile.toString())
         keep?.writeText(ir)
         val tmpDir = Files.createTempDirectory("lumos-llvm")
         try {

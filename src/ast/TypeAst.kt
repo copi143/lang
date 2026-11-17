@@ -8,6 +8,9 @@ import lumos.shared.diag.Span
 
 sealed interface TypeAst : SharedNode
 
+/** 全局根路径类型(::lib.ns.f):段列表,Check 按清单语境解析到依赖模块。 */
+data class GlobalPathType(val segments: List<String>, override val span: Span) : TypeAst
+
 /** 内建根路径类型(%%types.num.i32):树路径,Check 解析到编译器内嵌名录。 */
 data class BuiltinPathType(val segments: List<String>, override val span: Span) : TypeAst
 

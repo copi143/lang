@@ -13,6 +13,30 @@ import kotlin.collections.*
 
 internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaType? = null): SemaType {
     val direct = unwrapGroup(expr.callee)
+    if (direct is GlobalPathExpr) {
+        val internal = globalResolve(direct.segments)
+        if (internal == null) {
+            val shown = direct.segments.joinToString(".")
+            diagnostics.error(
+                Category.Name, direct.span,
+                if (currentRoot().isEmpty()) ":: 路径需要清单依赖(当前文件无 [deps] 归属):$shown"
+                else ":: 路径不可达:$shown(别名/子模块/导出名不存在)",
+            )
+            expr.args.forEach { expr(it) }
+            return SemaType.Error
+        }
+        val sym = functions[internal]
+        if (sym !is FunSymbol) {
+            diagnostics.error(Category.Name, direct.span, ":: 路径不是函数:${direct.segments.joinToString(".")}")
+            expr.args.forEach { expr(it) }
+            return SemaType.Error
+        }
+        expr.callee = NameExpr(internal, direct.span).also {
+            it.symbol = sym
+            it.type = sym.type
+        }
+        return directCall(internal, sym, expr, expr.args, allowImmediate)
+    }
     if (direct is BuiltinPathExpr) {
         // 内建根路径调用：树解析回裸名，走既有内建管线(符号本体在函数名录)。
         // 树持符号本体:%% 路径恒指内建,不受用户 shadow 影响。

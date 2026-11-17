@@ -201,6 +201,8 @@ class Desugar(
         is StringLit -> CoreStringLit(expr.value, expr.type, expr.span)
         is CharLit -> CoreCharLit(expr.value, expr.type, expr.span)
         is BoolLit -> CoreBoolLit(expr.value, expr.type, expr.span)
+        is GlobalPathExpr -> expr.replacement?.let { expr(it, functionFrame, lambdaFrame) }
+            ?: error("Desugar: :: 路径表达式应已在 Check 重写(到达即 bug)")
         is BuiltinPathExpr -> error("Desugar: %% 路径表达式应已在 Check 调用位重写(到达即 bug)")
 
         is NameExpr -> CoreNameExpr(

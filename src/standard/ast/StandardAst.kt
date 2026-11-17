@@ -18,6 +18,10 @@ data class Program(
     val typeSymbols: MutableMap<String, Symbol> = mutableMapOf(),
     /** 文件根装载产物(文件键 → 模块信息;Check 的文件语境解析用)。多文件为非空。 */
     val fileModules: Map<String, lumos.standard.parse.FileModule>? = null,
+    /** 全局根(清单键 → 别名 → 模块键;`::` 前缀路径解析用;期 3a-2)。 */
+    val globalRoots: Map<String, Map<String, String>> = emptyMap(),
+    /** 文件的清单归属(文件键 → 清单键;库文件体内的 :: 按其清单解析)。 */
+    val fileManifest: Map<String, String> = emptyMap(),
 ) : StandardNode
 
 data class UseDecl(
@@ -200,6 +204,14 @@ data class ArrayLit(
 ) : StandardExpr()
 
 data class GroupExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
+
+/** 全局根路径表达式(::lib.f):类型/调用/常量位,按清单语境解析;常量位重写为名字引用。 */
+data class GlobalPathExpr(
+    val segments: List<String>,
+    override val span: Span,
+    /** Check 常量解析的重写产物;Desugar 按名产出。 */
+    var replacement: StandardExpr? = null,
+) : StandardExpr()
 
 /** 内建根路径表达式(%%text.len):只在类型位与调用位合法，树路径解析。 */
 data class BuiltinPathExpr(val segments: List<String>, override val span: Span) : StandardExpr()

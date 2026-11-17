@@ -19,6 +19,24 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is StringLit -> SemaType.Str
         is CharLit -> SemaType.Char
         is NameExpr -> nameExpr(expr)
+        is GlobalPathExpr -> {
+            // 表达式位的常量访问(::lib.E);函数/类型仍需调用位/类型位。
+            val internal = globalResolve(expr.segments)
+            val sym = internal?.let { constants[it] }
+            if (sym == null) {
+                diagnostics.error(
+                    Category.Name, expr.span,
+                    ":: 路径只在类型位/调用位可用,或作为常量访问:${expr.segments.joinToString(".")}",
+                )
+                SemaType.Error
+            } else {
+                expr.replacement = NameExpr(internal, expr.span).also {
+                    it.symbol = sym
+                    it.type = sym.type
+                }
+                sym.type
+            }
+        }
         is BuiltinPathExpr -> {
             // 调用位由 [call] 拦截重写；独立出现的 %% 路径不是值。
             diagnostics.error(
@@ -696,19 +714,30 @@ internal fun Check.newExpr(expr: NewExpr): SemaType {
     var typeName = expr.typeName
     if (typeName.contains('.')) {
         val dot = typeName.indexOf('.')
-        val target = fileImport(typeName.substring(0, dot))
+        val alias = typeName.substring(0, dot)
         val member = typeName.substring(dot + 1)
-        if (target == null) {
-            diagnostics.error(Category.Name, expr.span, "未定义的导入别名 ${typeName.substring(0, dot)}")
+        val target = fileImport(alias)
+        // 全局根路径(::lib.P#{...} 构造位剥前缀后的点接名):按清单语境解析。
+        if (target == null && currentRoot().containsKey(alias)) {
+            val internal = globalResolve(listOf(alias, member))
+            if (internal == null) {
+                diagnostics.error(Category.Name, expr.span, ":: 路径不可达:$alias.$member(别名/导出名不存在)")
+                return SemaType.Error
+            }
+            typeName = internal
+            expr.typeName = internal
+        } else if (target == null) {
+            diagnostics.error(Category.Name, expr.span, "未定义的导入别名 $alias")
             return SemaType.Error
+        } else {
+            val internal = target.exports[member]
+            if (internal == null) {
+                diagnostics.error(Category.Name, expr.span, "$alias 未导出结构体 $member")
+                return SemaType.Error
+            }
+            typeName = internal
+            expr.typeName = internal
         }
-        val internal = target.exports[member]
-        if (internal == null) {
-            diagnostics.error(Category.Name, expr.span, "${typeName.substring(0, dot)} 未导出结构体 $member")
-            return SemaType.Error
-        }
-        typeName = internal
-        expr.typeName = internal
     } else {
         val short = currentFileKey?.let { fileModules[it]?.shortNames?.get(typeName) }
         if (short != null && short in structs) {

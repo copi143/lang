@@ -417,6 +417,7 @@ object Completion {
     /** 类型注记的文本形态(细节列展示用,非权威)。 */
     internal fun typeText(t: TypeAst?): String? = when (t) {
         null -> null
+        is GlobalPathType -> "::" + t.segments.joinToString(".")
         is BuiltinPathType -> t.segments.joinToString(".")
         is NamedType ->
             if (t.args.isEmpty()) t.name

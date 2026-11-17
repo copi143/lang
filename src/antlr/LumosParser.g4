@@ -106,6 +106,7 @@ type: typePrimary (OR typePrimary)?;
 
 typePrimary
     : PP qualifiedName
+    | DCOLON qualifiedName
     | ADDR LBRACK type RBRACK
     | LBRACK RBRACK type
     | LBRACK arraySize RBRACK type
@@ -239,13 +240,14 @@ postfixOp
 primary
     : resultConstruct
     | PP qualifiedName
+    | DCOLON qualifiedName
     | NUM
     | STRING
     | CHAR
     | CHAR_CODE
     | TRUE
     | FALSE
-    | qualifiedName (LBRACK type (COMMA type)* RBRACK)? LSHARPLBRACE (fieldInit | COMMA | nl)* RBRACE
+    | (qualifiedName | DCOLON qualifiedName) (LBRACK type (COMMA type)* RBRACK)? LSHARPLBRACE (fieldInit | COMMA | nl)* RBRACE
     | arrayLit
     | qualifiedName
     | matchExpr

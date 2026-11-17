@@ -34,6 +34,8 @@ data class FileModule(
      * 优先级：显式声明(短名表)> 通配 > 预导入(通配可 shadow 内建名)。
      */
     val globNames: Map<String, String> = emptyMap(),
+    /** 子模块导航表(目录虚拟模块:成员 stem → 成员文件/目录键;::lib.sub 用)。 */
+    val submodules: Map<String, String> = emptyMap(),
 ) {
     fun internal(name: String): String = if (isEntry) name else "m$index.$name"
 
