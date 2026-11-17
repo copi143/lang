@@ -1,17 +1,21 @@
 package lumos
 
-import lumos.ast.core.CoreForm
 import lumos.ast.core.CoreProgram
-import lumos.ast.standard.Program
-import lumos.core.*
+import lumos.standard.ast.Program
+import lumos.standard.lowering.Desugar
+import lumos.standard.lowering.CoreEval
+import lumos.core.pipeline.CorePipeline
+import lumos.core.pipeline.CoreVerifier
+import lumos.core.pipeline.CoreForm
+import lumos.core.pipeline.CorePassStep
 import lumos.diag.Category
 import lumos.diag.Diagnostic
 import lumos.diag.DiagnosticBag
 import lumos.diag.Severity
-import lumos.low.CoreToLow
+import lumos.core.lowering.CoreToLow
 import lumos.low.LowCheck
 import lumos.low.LowToLlvm
-import lumos.parse.Load
+import lumos.standard.parse.Load
 import lumos.sema.Check
 import lumos.sema.Layout
 import java.nio.file.Files

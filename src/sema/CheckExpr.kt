@@ -1,7 +1,7 @@
 package lumos.sema
 
 import lumos.ast.*
-import lumos.ast.standard.*
+import lumos.standard.ast.*
 import lumos.diag.Category
 import lumos.diag.Span
 import java.math.BigInteger

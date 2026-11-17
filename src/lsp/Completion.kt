@@ -1,12 +1,12 @@
 package lumos.lsp
 
 import lumos.ast.*
-import lumos.ast.standard.*
+import lumos.standard.ast.*
 import lumos.builtin.BuiltinTypes
 import lumos.diag.DiagnosticBag
 import lumos.diag.Span
 import lumos.lsp.Completion.SENTINEL
-import lumos.parse.Load
+import lumos.standard.parse.Load
 import lumos.parse.LumosLexer
 import lumos.sema.Check
 import org.antlr.v4.runtime.CharStreams

@@ -1,0 +1,185 @@
+package lumos.core.pipeline
+
+import lumos.ast.ContractIdentity
+import lumos.ast.FunSymbol
+import lumos.ast.SemaType
+import lumos.core.passes.coreNeedsFailPlan
+import lumos.core.passes.coreNeedsUniqueVariant
+import lumos.core.passes.CoreWalk
+import lumos.core.passes.LowerFor
+import lumos.core.passes.Anf
+import lumos.core.passes.LowerIf
+import lumos.core.passes.FlattenBranches
+import lumos.core.passes.LowerMatch
+import lumos.core.passes.LowerCatch
+import lumos.core.passes.Monomorphize
+import lumos.core.passes.CoreLastUse
+import lumos.core.passes.CoreFailOrder
+import lumos.core.passes.CoreUniq
+import lumos.ast.core.CoreFunction
+import lumos.ast.core.CoreProgram
+import lumos.diag.InternalCompilerError
+import lumos.diag.Span
+
+/**
+ * 一次 Core pass 的阶段契约。
+ *
+ * [inputForm] / [outputForm] 分别描述 pass 执行前后的合法形态；统一执行器会在
+ * 两端调用 [CoreVerifier]。[run] 只负责变换，不负责自行判断阶段是否合法。
+ */
+data class CorePassStep(
+    val name: String,
+    val inputForm: CoreForm,
+    val outputForm: CoreForm,
+    val run: (CoreProgram) -> CoreProgram,
+)
+
+/**
+ * 按阶段契约执行 Core pass 序列。
+ *
+ * 该执行器是通用的，测试可以注入故意破坏不变量的 pass，验证错误会在对应
+ * 阶段被立即发现，而不是拖到最终 emitter 才暴露。
+ */
+class CorePassRunner(private val steps: List<CorePassStep>) {
+    fun lower(initial: CoreProgram): CoreProgram {
+        verifyFormContinuity()
+        var program = initial
+        for (step in steps) {
+            CoreVerifier(program).verify(step.inputForm, "before ${step.name}")
+            program = step.run(program)
+            CoreVerifier(program).verify(step.outputForm, "after ${step.name}")
+        }
+        return program
+    }
+
+    /** 相邻 pass 的输出形态必须就是下一 pass 的输入形态。 */
+    private fun verifyFormContinuity() {
+        for (index in 1 until steps.size) {
+            val previous = steps[index - 1]
+            val current = steps[index]
+            if (previous.outputForm != current.inputForm) {
+                throw InternalCompilerError(
+                    stage = "CorePipeline",
+                    invariant = "core-pass-form-continuity",
+                    span = Span.none,
+                    detail = "${previous.name} 输出 ${previous.outputForm.name}，但 ${current.name} 输入 ${current.inputForm.name}",
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Core 结构下降与分析流水线。
+ *
+ * 起点是 Desugar/CoreEval 后的 [CoreForm.Surface]；终点是
+ * [CoreForm.Analyzed]，可直接交给 CoreToLow。
+ */
+class CorePipeline(
+    private val impls: Map<ContractIdentity, Map<SemaType, FunSymbol>> = emptyMap(),
+    /** 泛型约束需求集(函数名 → 约束参数 → 契约身份需求)。 */
+    private val genericConstraints: Map<String, Map<String, Set<ContractIdentity>>> = emptyMap(),
+    /** 具体类型的能力集；单态化后重新校验泛型约束。 */
+    private val capabilitySets: Map<SemaType, Set<ContractIdentity>> = emptyMap(),
+) {
+    fun lower(program: CoreProgram): CoreProgram = CorePassRunner(steps()).lower(program)
+
+    private fun steps(): List<CorePassStep> = listOf(
+        CorePassStep("LowerFor", CoreForm.Surface, CoreForm.ForLowered) { p ->
+            LowerFor(p).lower()
+        },
+        CorePassStep("Anf", CoreForm.ForLowered, CoreForm.Anf) { p ->
+            Anf(p).lower()
+        },
+        CorePassStep("LowerIf", CoreForm.Anf, CoreForm.IfLowered) { p ->
+            LowerIf(p).lower()
+        },
+        CorePassStep("FlattenBranches", CoreForm.IfLowered, CoreForm.FlatBranches) { p ->
+            FlattenBranches(p).lower()
+        },
+        CorePassStep("LowerMatch", CoreForm.FlatBranches, CoreForm.MatchLowered) { p ->
+            LowerMatch(p).lower()
+        },
+        CorePassStep("LowerCatch", CoreForm.MatchLowered, CoreForm.Structured) { p ->
+            LowerCatch(p).lower()
+        },
+        CorePassStep("Monomorphize", CoreForm.Structured, CoreForm.Monomorphic) { p ->
+            Monomorphize(p, impls, genericConstraints, capabilitySets).lower()
+        },
+        CorePassStep("CoreLastUse", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            CoreLastUse(p).analyze()
+            p.copy(
+                functions = p.functions.map { fn ->
+                    fn.copy(analysisState = fn.analysisState.copy(lastUseComplete = true))
+                },
+            )
+        },
+        CorePassStep("CoreFailOrder", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            val violations = CoreFailOrder(p).analyze()
+            p.copy(
+                functions = p.functions.map { fn ->
+                    val needsPlan = coreNeedsFailPlan(fn, p.flat)
+                    val violation = if (needsPlan) {
+                        violations[fn] ?: missingAnalysisResult(
+                            "CoreFailOrder",
+                            fn,
+                            "缺少失败回滚计划结果",
+                        )
+                    } else {
+                        if (violations.containsKey(fn)) missingAnalysisResult(
+                            "CoreFailOrder",
+                            fn,
+                            "不需要失败回滚计划的函数却产生了结果",
+                        )
+                        null
+                    }
+                    fn.copy(
+                        failPlanViolation = violation,
+                        analysisState = fn.analysisState.copy(failOrderComplete = true),
+                    )
+                },
+            )
+        },
+        CorePassStep("CoreUniq", CoreForm.Monomorphic, CoreForm.Analyzed) { p ->
+            val uniq = CoreUniq(p).analyze()
+            p.copy(
+                functions = p.functions.map { fn ->
+                    val normal = uniq.normal[fn] ?: missingAnalysisResult(
+                        "CoreUniq",
+                        fn,
+                        "缺少普通变体分析结果",
+                    )
+                    val needsUnique = coreNeedsUniqueVariant(fn, p.flat)
+                    val unique = when {
+                        needsUnique && !uniq.unique.containsKey(fn) -> missingAnalysisResult(
+                            "CoreUniq",
+                            fn,
+                            "缺少唯一变体分析结果",
+                        )
+
+                        !needsUnique && uniq.unique.containsKey(fn) -> missingAnalysisResult(
+                            "CoreUniq",
+                            fn,
+                            "不需要唯一变体却产生了分析结果",
+                        )
+
+                        else -> uniq.unique[fn]
+                    }
+                    fn.copy(
+                        normal = normal,
+                        unique = unique,
+                        analysisState = fn.analysisState.copy(uniqComplete = true),
+                    )
+                },
+            )
+        },
+    )
+
+    private fun missingAnalysisResult(stage: String, fn: CoreFunction, detail: String): Nothing =
+        throw InternalCompilerError(
+            stage = stage,
+            invariant = "core-analysis-result",
+            span = fn.body.span,
+            detail = "函数 ${fn.name} 的 $detail",
+        )
+}

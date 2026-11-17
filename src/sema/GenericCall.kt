@@ -19,8 +19,10 @@ import lumos.ast.FunDecl
 import lumos.ast.OrType
 import lumos.ast.ParamSymbol
 import lumos.ast.SemaType
-import lumos.ast.standard.CallExpr
-import lumos.ast.standard.StandardExpr
+import lumos.standard.ast.CallExpr
+import lumos.standard.ast.FieldExpr
+import lumos.standard.ast.NameExpr
+import lumos.standard.ast.StandardExpr
 import lumos.diag.Category
 
 /** 调用点推断：把形参类型(可含 Var)与实参类型结构统一，收集绑定。 */
@@ -263,8 +265,8 @@ internal fun Check.genericCall(
     // callee 重写为裸名字(UFCS 的 FieldExpr 形态一并归一):统一由单态化
     // 通道解析——具体调用替换为修饰名;模板层的嵌套调用在实例化时按已
     // 替换的实参类型就地推导。
-    val gFieldSpan = (unwrapGroup(expr.callee) as? lumos.ast.standard.FieldExpr)?.fieldSpan
-    expr.callee = lumos.ast.standard.NameExpr(decl.name, gFieldSpan ?: expr.callee.span).also { c ->
+    val gFieldSpan = (unwrapGroup(expr.callee) as? FieldExpr)?.fieldSpan
+    expr.callee = NameExpr(decl.name, gFieldSpan ?: expr.callee.span).also { c ->
         // 悬停/跳转:模板签名符号(泛型模板无普通 FunSymbol,在此按 sema 签名合成)。
         c.symbol = lumos.ast.FunSymbol(
             decl.name,

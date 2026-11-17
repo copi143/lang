@@ -1,10 +1,11 @@
 package lumos.sema
 
 import lumos.ast.*
-import lumos.ast.standard.CallExpr
-import lumos.ast.standard.NameExpr
-import lumos.ast.standard.Program
-import lumos.ast.standard.StandardExpr
+import lumos.standard.ast.CallExpr
+import lumos.standard.ast.FieldExpr
+import lumos.standard.ast.NameExpr
+import lumos.standard.ast.Program
+import lumos.standard.ast.StandardExpr
 import lumos.diag.Category
 
 /**
@@ -284,7 +285,7 @@ internal fun Check.symbolicDispatchCall(
     if (ret is SemaType.Or && !allowImmediate) {
         diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 wrap")
     }
-    val symFieldSpan = (unwrapGroup(expr.callee) as? lumos.ast.standard.FieldExpr)?.fieldSpan
+    val symFieldSpan = (unwrapGroup(expr.callee) as? FieldExpr)?.fieldSpan
     expr.callee = NameExpr(
         identity.path.joinToString(".") + "." + identity.funName,
         symFieldSpan ?: expr.callee.span,
@@ -376,7 +377,7 @@ internal fun Check.qualifiedContractCall(
     // 重写 callee 为限定名(FieldExpr 的接收者是契约名,不是值;CoreToLow 的
     // UFCS 通道只认裸字段名,必须在 Check 前置重写)。首实参已求值过一次;
     // 求值副作用幂等(reads/捕获均有去重),directCall 再查一遍安全。
-    val fieldSpan = (unwrapGroup(expr.callee) as? lumos.ast.standard.FieldExpr)?.fieldSpan
+    val fieldSpan = (unwrapGroup(expr.callee) as? FieldExpr)?.fieldSpan
     expr.callee = NameExpr(impl.name, fieldSpan ?: expr.callee.span).also { it.symbol = impl }
     return directCall(impl.name, impl, expr, expr.args, allowImmediate)
 }
@@ -462,7 +463,7 @@ internal fun Check.moduleQualifiedCall(
         expr.args.forEach { expr(it) }
         return SemaType.Error
     }
-    val fieldSpan = (unwrapGroup(expr.callee) as? lumos.ast.standard.FieldExpr)?.fieldSpan
+    val fieldSpan = (unwrapGroup(expr.callee) as? FieldExpr)?.fieldSpan
     expr.callee = NameExpr(internal, fieldSpan ?: expr.callee.span).also {
         it.symbol = sym
         it.type = sym.type

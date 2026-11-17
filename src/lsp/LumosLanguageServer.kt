@@ -1,9 +1,9 @@
 package lumos.lsp
 
-import lumos.ast.standard.Program
+import lumos.standard.ast.Program
 import lumos.diag.DiagnosticBag
 import lumos.diag.Severity
-import lumos.parse.Load
+import lumos.standard.parse.Load
 import lumos.sema.Check
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.jsonrpc.messages.Either

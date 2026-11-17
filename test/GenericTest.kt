@@ -7,7 +7,7 @@ import lumos.ast.core.CoreCallExpr
 import lumos.ast.core.CoreExpr
 import lumos.ast.core.CoreNameExpr
 import lumos.ast.core.CoreProgram
-import lumos.core.CoreWalk
+import lumos.core.passes.CoreWalk
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

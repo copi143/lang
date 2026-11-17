@@ -63,7 +63,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         val resolvedName = fm?.shortNames?.get(effectiveName) ?: fm?.globNames?.get(effectiveName).let { g ->
             when {
                 g == null -> null
-                g == lumos.parse.FileModule.GLOB_CONFLICT -> {
+                g == lumos.standard.parse.FileModule.GLOB_CONFLICT -> {
                     diagnostics.error(
                         Category.Name, ast.span,
                         "类型 $effectiveName 来自多个通配导入,请用限定式(别名.成员)",

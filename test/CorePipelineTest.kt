@@ -8,9 +8,10 @@ import lumos.ast.FunSymbol
 import lumos.ast.LocalSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.*
-import lumos.core.CorePassRunner
-import lumos.core.CorePassStep
-import lumos.core.CoreVerifier
+import lumos.core.pipeline.CoreForm
+import lumos.core.pipeline.CorePassRunner
+import lumos.core.pipeline.CorePassStep
+import lumos.core.pipeline.CoreVerifier
 import lumos.diag.InternalCompilerError
 import lumos.diag.Span
 import java.math.BigInteger

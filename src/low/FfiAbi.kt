@@ -4,6 +4,7 @@ import lumos.ast.NumArith
 import lumos.ast.SemaType
 import lumos.ast.core.CoreFunction
 import lumos.ast.low.LowType
+import lumos.core.lowering.CoreToLow
 
 /**
  * ffi SysV ABI(x86-64 System V)分类与展开计划。
@@ -19,10 +20,10 @@ import lumos.ast.low.LowType
  */
 
 /** ffi 八字节分类块。loadAsInt:载荷按 i64 读入再 BitCast 到 lowTy(两 float 同块的 double 形态)。 */
-internal data class FfiChunk(val isInt: Boolean, val lowTy: LowType, val offset: Int, val loadAsInt: Boolean = false)
+data class FfiChunk(val isInt: Boolean, val lowTy: LowType, val offset: Int, val loadAsInt: Boolean = false)
 
 /** ffi 参数传递计划。viewOf 非空表示实参是普通 struct(托管 Obj*),需先物化 C 视图。 */
-internal data class FfiArgPlan(
+data class FfiArgPlan(
     val byval: Boolean,
     val chunks: List<FfiChunk>,
     val viewOf: String?,
@@ -34,7 +35,7 @@ internal data class FfiArgPlan(
 
 /** ffi 返回计划。materializeOf 非空表示结果需物化回普通 struct(托管记录);
  *  ffiOf 非空表示返回的是 ffi struct(块需落入 C 内存并重解释为其指针)。 */
-internal data class FfiRetPlan(
+data class FfiRetPlan(
     val sret: Boolean,
     val chunks: List<FfiChunk>,
     val materializeOf: String?,
@@ -42,16 +43,16 @@ internal data class FfiRetPlan(
 )
 
 /** ffi 函数完整签名计划(与 Core 参数同序)。 */
-internal data class FfiSigPlan(
+data class FfiSigPlan(
     val args: List<FfiArgPlan>,
     val ret: FfiRetPlan,
 )
 
 /** C 布局扁平标量叶子(SysV 分类输入)。 */
-private data class FfiLeaf(val offset: Int, val size: Int, val isFloat: Boolean)
+data class FfiLeaf(val offset: Int, val size: Int, val isFloat: Boolean)
 
 /** SysV 块化:≤16 字节结构 → 每块 (是否整型, 寄存器类型, 偏移);>16 字节 → null(MEMORY)。 */
-private fun CoreToLow.ffiClassifyChunks(size: Int, leaves: List<FfiLeaf>): List<FfiChunk>? {
+fun CoreToLow.ffiClassifyChunks(size: Int, leaves: List<FfiLeaf>): List<FfiChunk>? {
     if (size !in 1..16) return null
     val nChunks = (size + 7) / 8
     val chunks = mutableListOf<FfiChunk>()
@@ -82,7 +83,7 @@ private fun CoreToLow.ffiClassifyChunks(size: Int, leaves: List<FfiLeaf>): List<
 }
 
 /** 聚合类型的扁平叶子(递归展开嵌套)。 */
-private fun CoreToLow.ffiLeavesOf(sema: SemaType, base: Int, out: MutableList<FfiLeaf>): Unit = when (sema) {
+fun CoreToLow.ffiLeavesOf(sema: SemaType, base: Int, out: MutableList<FfiLeaf>): Unit = when (sema) {
     SemaType.Bool -> out += FfiLeaf(base, 1, false)
     is SemaType.Bits if sema.arith == NumArith.Float -> out += FfiLeaf(base, sema.width / 8, true)
     is SemaType.Bits -> out += FfiLeaf(base, sema.width / 8, false)
@@ -108,7 +109,7 @@ private fun CoreToLow.ffiLeavesOf(sema: SemaType, base: Int, out: MutableList<Ff
 }
 
 /** 聚合参数的 C 视图 Low 类型(物化 alloca 的类型)。 */
-internal fun CoreToLow.ffiViewLowType(sema: SemaType): LowType = when (sema) {
+fun CoreToLow.ffiViewLowType(sema: SemaType): LowType = when (sema) {
     is SemaType.FfiStruct -> ffiStructTypes.getValue(sema.name)
     is SemaType.Struct -> {
         val flat = ffiViewFlatFields(sema.name)
@@ -128,7 +129,7 @@ internal fun CoreToLow.ffiViewLowType(sema: SemaType): LowType = when (sema) {
 }
 
 /** 聚合类型的 C 尺寸。 */
-internal fun CoreToLow.ffiAggregateSize(sema: SemaType): Int = when (sema) {
+fun CoreToLow.ffiAggregateSize(sema: SemaType): Int = when (sema) {
     is SemaType.FfiStruct -> ffiStructSizes.getValue(sema.name)
     is SemaType.Struct -> {
         var cursor = 0
@@ -148,7 +149,7 @@ internal fun CoreToLow.ffiAggregateSize(sema: SemaType): Int = when (sema) {
  * 放不下的结构整体转 byval;返回 ≤16 字节按块,>16 字节 sret。
  * 非聚合参数保持直传(标量寄存器溢出由 LLVM 后端按 C ABI 落栈)。
  */
-internal fun CoreToLow.ffiSigPlanOf(coreFun: CoreFunction): FfiSigPlan {
+fun CoreToLow.ffiSigPlanOf(coreFun: CoreFunction): FfiSigPlan {
     var intRegs = 6
     var sseRegs = 8
 
@@ -201,13 +202,13 @@ internal fun CoreToLow.ffiSigPlanOf(coreFun: CoreFunction): FfiSigPlan {
     return FfiSigPlan(args, ret)
 }
 
-internal fun CoreToLow.isFfiAggregate(sema: SemaType): Boolean = sema is SemaType.FfiStruct || sema is SemaType.Struct
+fun CoreToLow.isFfiAggregate(sema: SemaType): Boolean = sema is SemaType.FfiStruct || sema is SemaType.Struct
 
 private fun viewNameOf(sema: SemaType): String? = (sema as? SemaType.Struct)?.name
 private fun materializeNameOf(sema: SemaType): String? = (sema as? SemaType.Struct)?.name
 
 /** 展开后的 Sig.ret:单块裸类型 / 多块字面结构体 / sret 时 null(结果经首个指针参数)。 */
-internal fun CoreToLow.ffiRetLowType(plan: FfiRetPlan, retSema: SemaType?): LowType? = when {
+fun CoreToLow.ffiRetLowType(plan: FfiRetPlan, retSema: SemaType?): LowType? = when {
     plan.sret -> null
     plan.chunks.isEmpty() -> retSema?.takeUnless { it == SemaType.Unit }?.let { lowTypeOf(it) }
         ?.let { if (it is LowType.Int) LowType.Int(abiIntWidth(it.width)) else it }

@@ -1,0 +1,1109 @@
+package lumos.core.lowering
+
+import lumos.ast.*
+import lumos.sema.isObjType
+import lumos.ast.core.CoreExitStmt
+import lumos.ast.core.CoreParam
+import lumos.ast.core.CoreExpr
+import lumos.ast.core.CoreFrame
+import lumos.ast.core.CoreFunction
+import lumos.ast.core.CoreLambdaExpr
+import lumos.ast.core.CoreProgram
+import lumos.ast.core.CoreStmt
+import lumos.ast.low.*
+import lumos.core.passes.CoreWalk
+import lumos.low.ffiSigPlanOf
+import lumos.low.FfiArgPlan
+import lumos.low.FfiRetPlan
+import lumos.low.FfiSigPlan
+import lumos.low.ffiViewLowType
+import lumos.low.ffiAggregateSize
+import lumos.low.ffiLeavesOf
+import lumos.low.ffiClassifyChunks
+import lumos.low.ffiSigPlanOf
+import lumos.low.isFfiAggregate
+import lumos.low.ffiRetLowType
+
+/**
+ * Core AST -> Low-level AST 的入口。
+ *
+ * 职责：程序级状态（类型表 / rt 签名表 / 变体形态判定 / 非局部扫描）、
+ * FunctionLowering 壳与工厂、Builder、类型工具。表达式/所有权/内建等下降
+ * 在 LowerExpr / LowerOwnership / LowerBuiltin 等扩展文件。
+ *
+ * 已覆盖：全部 Core 表达式与语句（含闭包、间接调用、`&&` / `||`、任意元素
+ * 数组的 load/store、boxed variant 的 tag 与载荷、MIXED 载荷三形态——对象 /
+ * 宽标量 / 窄标量）。运行时对象模型与槽布局见 docs/object-model.md；
+ * 文件职责划分见 docs/low-level-ast.md。
+ */
+class CoreToLow {
+    internal var tempId = 0
+    internal var labelId = 0
+
+    internal var structDecls: Map<String, StructDecl> = emptyMap()
+    internal var structTypes: Map<String, LowType.Struct> = emptyMap()
+    internal var structFieldIndex: Map<String, Map<String, Int>> = emptyMap()
+
+    /** ffi struct 声明与 C 布局：字段 (offset,size) 按声明序 + 自然对齐（C 规则）。 */
+    internal var ffiStructDecls: Map<String, FfiStructDecl> = emptyMap()
+    internal var ffiStructTypes: Map<String, LowType.Struct> = emptyMap()
+    internal var ffiFieldLayouts: Map<String, List<Pair<Int, Int>>> = emptyMap()
+    internal var ffiStructSizes: Map<String, Int> = emptyMap()
+    internal var ffiStructAligns: Map<String, Int> = emptyMap()
+
+    /** 普通 struct 视图布局缓存。 */
+    internal var ffiViewLayoutCache: MutableMap<String, FfiViewLayout> = mutableMapOf()
+
+    /** struct 字段槽布局（与 decl.fields 同序）：C 风格声明序 + 自然对齐。
+     *  offset 相对 payload；对象字段为 8 字节槽（unit = 槽序，掩码按单元标记），
+     *  标量字段为真实宽度（任意 2..65536 位），访问经 rt_field_slot 类型化读写。 */
+    internal var structFieldSlots: Map<String, List<FieldSlot>> = emptyMap()
+
+    /** rt_new_record / rt_new_mixed 的 payload_size（字节）。 */
+    internal var structPayloadSizes: Map<String, Int> = emptyMap()
+    internal var flatVariants: Set<String> = emptySet()
+    internal var flatStructs: Set<String> = emptySet()
+    internal var structIds: Map<String, Int> = emptyMap()
+    internal var variantDecls: Map<String, VariantTypeDecl> = emptyMap()
+
+    /** 表 enum 声明（列访问下降用）。 */
+    internal var enumTables: Map<String, EnumDecl> = emptyMap()
+
+    /** 常用常量与模块级全局引用（不可变 LowValue 可安全共享）。 */
+    internal val zeroI32: LowConstInt = LowConstInt(0L, LowI32)
+    internal val oneI32: LowConstInt = LowConstInt(1L, LowI32)
+    internal val nlPendingGlobal: LowGlobalRef = LowGlobalRef("rt_nl_pending", LowType.Ptr(LowI32))
+
+    /** rt 函数签名表：callRt 按名查表，签名集中一处维护（与 resources/runtime/rt.c 对照）。 */
+    internal val rtSigs: Map<String, LowType.Func> = mapOf(
+        "rt_new_record" to LowType.Func(listOf(LowI32, LowI32), LowType.Ptr(null)),
+        "rt_new_mixed" to LowType.Func(listOf(LowI32, LowI32, LowI32), LowType.Ptr(null)),
+        "rt_new_array" to LowType.Func(listOf(LowI32, LowI32), LowType.Ptr(null)),
+        "rt_new_obj_array" to LowType.Func(listOf(LowI32), LowType.Ptr(null)),
+        "rt_retain" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_fabs" to LowType.Func(listOf(LowF64), LowF64),
+        "rt_sub_str" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), LowType.Ptr(null)),
+        "rt_cat_arrays" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_cat_obj_arrays" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_find_str" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_upper_str" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_lower_str" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_trim_str" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_starts_with" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_ends_with" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_push_obj" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_push_scalar" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_parse_i32_str" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(LowI32)), LowI32),
+        "rt_slice_arrays" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32, LowI32), LowType.Ptr(null)),
+        "rt_slice_obj_arrays" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), LowType.Ptr(null)),
+        "rt_obj_array_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_slot_i64" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI64),
+        "rt_set_slot_i64" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI64), null),
+        "rt_deep_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_len_es" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
+        "rt_array_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), LowType.Ptr(null)),
+        "rt_array_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_set_slot_obj" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowType.Ptr(null)), null),
+        "rt_set_slot_i32" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), null),
+        "rt_set_i32_field" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), null),
+        "rt_slot_obj" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_slot_i32" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
+        "rt_i32_field" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
+        "rt_cow_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_field_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_str_at" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
+        "rt_cstr_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_cstr_eq_str" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_str_cat" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_str_from_cstr" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_str_from_char" to LowType.Func(listOf(LowI32), LowType.Ptr(null)),
+        "rt_str_from_bytes" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_str_len" to LowType.Func(listOf(LowType.Ptr(null)), LowI32),
+        "rt_closure_fn" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_closure_env" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_chr" to LowType.Func(listOf(LowI32), LowI32),
+        "rt_bytes" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_print_i32" to LowType.Func(listOf(LowI32), null),
+        "rt_print_i64" to LowType.Func(listOf(LowI64), null),
+        "rt_print_f64" to LowType.Func(listOf(LowF64), null),
+        "rt_print_bool" to LowType.Func(listOf(LowI32), null),
+        "rt_print_char" to LowType.Func(listOf(LowI32), null),
+        "rt_print_str" to LowType.Func(listOf(LowType.Ptr(null)), null),
+        "rt_print_cstr" to LowType.Func(listOf(LowType.Ptr(null)), null),
+    )
+
+    /** 非局部退出的程序级预计算（lower 入口一次扫描）。 */
+    internal lateinit var nlInfo: NlScan
+
+    /**
+     * 非局部退出的程序级预计算（单遍扫描，下降期只查表）：
+     * [any] 存在带非局部退出的 lambda（决定 pending 全局与调用点检查）；
+     * [targets] 被指向的目标函数帧；[needsSlot] 需要 env[0] 存 nl 指针的 lambda
+     * （自身带非局部退出，或嵌套了这样的 lambda 而需沿 env 链传递）。
+     */
+    internal class NlScan(program: CoreProgram) : CoreWalk() {
+        var any = false; private set
+
+        /** 被非局部 return/fail 指向的具名函数帧。 */
+        val targets = mutableSetOf<Int>()
+
+        /** 需要 env 槽存具名函数帧指针的 lambda（自身或子树带非局部 return/fail）。 */
+        val needsSlot = mutableSetOf<Int>()
+
+        /** 被 `leave@outer` 指向的 lambda 帧（跨 lambda 退出的目标）。 */
+        val lambdaTargets = mutableSetOf<Int>()
+
+        /** 需要 env 槽转发「目标 lambda 退出帧指针」的 lambda。 */
+        val lambdaNeedsSlot = mutableSetOf<Int>()
+
+        /** lambda 帧 -> 其子树需要转发的目标 lambda 帧 id 列表（有序；env 槽位即列表下标）。 */
+        val lambdaForward = mutableMapOf<Int, List<Int>>()
+
+        /** 当前 lambda 子树内（含更深层嵌套）是否存在需要 nl 槽的 lambda。 */
+        internal var subtreeNeeds = false
+
+        /** 词法嵌套的 lambda 帧栈，用于把 CoreExitStmt 归属到最内层 lambda。 */
+        private val lambdaStack = ArrayDeque<Int>()
+
+        /** 每个活动 lambda 的子树 lambda 目标集合。 */
+        private val targetSetStack = ArrayDeque<MutableSet<Int>>()
+
+        init {
+            program.functions.forEach { walkBlock(it.body) }
+        }
+
+        override fun walkStmt(stmt: CoreStmt) {
+            if (stmt is CoreExitStmt) {
+                val t = stmt.target
+                if (t is CoreFrame.Lambda) {
+                    any = true
+                    lambdaTargets += t.frameId
+                    // 归属到最内层 lambda；自身帧是本层退出，不算子树目标。
+                    if (lambdaStack.lastOrNull() != t.frameId && targetSetStack.isNotEmpty()) {
+                        targetSetStack.last().add(t.frameId)
+                    }
+                }
+            }
+            super.walkStmt(stmt)
+        }
+
+        override fun walkExpr(expr: CoreExpr) {
+            if (expr !is CoreLambdaExpr) {
+                super.walkExpr(expr)
+                return
+            }
+            if (expr.hasNonLocalExit) {
+                any = true
+                expr.exitTarget?.let { targets += it.frameId }
+            }
+            val saved = subtreeNeeds
+            subtreeNeeds = false
+            lambdaStack.addLast(expr.frameId)
+            val childTargets = LinkedHashSet<Int>()
+            targetSetStack.addLast(childTargets)
+            super.walkExpr(expr)
+            targetSetStack.removeLast()
+            lambdaStack.removeLast()
+            closeLambda(expr, childTargets, saved)
+        }
+
+        /**
+         * 离开一个 lambda 的收尾簿记：把子树里「属于外层 lambda」的退出目标
+         * 登记为转发（env 为每个目标留一槽，插入序即槽位序），并向父层上报。
+         * 上报父层的必须是过滤后的集合：本层自身是目标时不需要任何转发，
+         * 原样上传会让更外层误以为要转发该帧（而它不可达）。
+         */
+        private fun closeLambda(e: CoreLambdaExpr, childTargets: Set<Int>, savedSubtreeNeeds: Boolean) {
+            val forwarded = childTargets.filter { it != e.frameId }
+            if (forwarded.isNotEmpty()) {
+                lambdaNeedsSlot += e.frameId
+                lambdaForward[e.frameId] = forwarded
+            }
+            targetSetStack.lastOrNull()?.addAll(forwarded)
+
+            val needs = e.hasNonLocalExit || subtreeNeeds
+            if (needs) needsSlot += e.frameId
+            subtreeNeeds = savedSubtreeNeeds || needs
+        }
+    }
+
+    /** boxed variant 的 rt 槽位数：有载荷 2（tag + payload），无载荷 1。 */
+    internal var variantSlotCount: Map<String, Int> = emptyMap()
+
+    /** MIXED 存储形态的变体类型(载荷含非 i32/bool)。 */
+    internal var variantMixed: Set<String> = emptySet()
+
+    /** lambda / drop / adapter 等下降期生成的附属函数。 */
+    internal val extraFns = mutableListOf<LowFunction>()
+    internal var funByName: Map<String, CoreFunction> = emptyMap()
+
+    /** lambda 帧 id -> 返回类型（跨 lambda leave 的目标帧布局与消费用）。 */
+    internal var lambdaRetById: Map<Int, LowType?> = emptyMap()
+    internal var lambdaCounter = 0
+    internal var adapterCounter = 0
+
+    /** 字符串字节全局（值 -> 全局名）；`LowModule.globals` 的内容来源之一。 */
+    internal val stringGlobals = linkedMapOf<String, String>()
+    internal var stringCounter = 0
+
+    fun lower(program: CoreProgram): LowModule {
+        // def 函数:只被编译期消费的已被 CoreEval 删除;含运行时调用点的
+        // def(常量实参折叠、运行时实参照常调用)保留在此,与 fun/act 同路发射。
+        resetCounters()
+        funByName = program.functions.associateBy { it.name }
+        nlInfo = NlScan(program)
+        buildTypeTables(program)
+        lambdaRetById = collectLambdaReturns(program)
+        val sigs = program.functions.associate { it.name to signature(it) }
+        val functions = program.functions.map { lowerFunction(it, sigs) }
+        val globals = mutableListOf<LowGlobal>()
+        globals += stringGlobals.map { (value, name) ->
+            LowGlobal(name, LowType.Ptr(null), LowConstString(value))
+        }
+        if (nlInfo.any) {
+            globals += LowGlobal("rt_nl_pending", LowI32, zeroI32)
+        }
+        return LowModule(globals = globals, functions = functions + extraFns)
+    }
+
+    private fun resetCounters() {
+        tempId = 0
+        labelId = 0
+        stringCounter = 0
+        stringGlobals.clear()
+        lambdaCounter = 0
+        adapterCounter = 0
+        extraFns.clear()
+    }
+
+    /**
+     * 声明级类型表（形态判定规则见 docs/object-model.md「变体的两种形态」）：
+     * - 声明索引（struct/variant 共享 rt 类型 id 空间,按声明顺序编号）；
+     * - 变体存储形态：全部载荷为 null/i32/bool 走旧 record 布局(零改动),
+     *   否则统一 MIXED 两槽(槽 0 tag,槽 1 载荷 8 字节——窄标量低 4 位、
+     *   宽标量全 8、对象为 Obj*);判定看 AST 载荷书写形态(ParenType 包裹
+     *   也判 MIXED,存储更宽但语义一致);
+     * - record 形态槽位数(有载荷 2,无载荷 1)与 struct 的 Low 类型/字段下标。
+     */
+    private fun buildTypeTables(program: CoreProgram) {
+        flatVariants = program.flatVariants
+        flatStructs = program.flat
+        structDecls = program.decls.filterIsInstance<StructDecl>().filter { it.genericParams.isEmpty() }
+            .associateBy { it.name }
+        variantDecls = program.decls.filterIsInstance<VariantTypeDecl>().associateBy { it.name }
+        enumTables = program.decls.filterIsInstance<EnumDecl>().associateBy { it.name }
+        structIds = buildMap {
+            var id = 0
+            for (d in program.decls) {
+                when (d) {
+                    is StructDecl, is VariantTypeDecl -> put(d.name, id++)
+                    else -> Unit
+                }
+            }
+        }
+        variantMixed = variantDecls.filterValues { d ->
+            d.variants.any { v ->
+                val p = v.payload ?: return@any false
+                val n = (p as? lumos.ast.NamedType)?.name ?: return@any true
+                n != "i32" && n != "bool"
+            }
+        }.keys
+        variantSlotCount = variantDecls.mapValues { (_, d) ->
+            if (d.variants.any { it.payload != null }) 2 else 1
+        }
+        structTypes = structDecls.mapValues { (name, decl) ->
+            LowType.Struct(
+                name,
+                decl.fields.map { f -> lowTypeOf(f.sema ?: error("CoreToLow: struct $name 字段 ${f.name} 未解析")) })
+        }
+        structFieldIndex = structDecls.mapValues { (_, decl) ->
+            decl.fields.mapIndexed { index, field -> field.name to index }.toMap()
+        }
+        ffiStructDecls = program.decls.filterIsInstance<FfiStructDecl>().associateBy { it.name }
+        buildFfiStructLayouts()
+        buildStructLayouts()
+    }
+
+    /** ffi struct 的 C 布局：声明序 + 自然对齐；嵌套（ffi struct / 普通struct 视图）内联展开。
+     *  LLVM 非打包字面结构体与 C 规则一致，GEP 字段寻址即 C 字段寻址。 */
+    private fun buildFfiStructLayouts() {
+        val layouts = mutableMapOf<String, List<Pair<Int, Int>>>()
+        val sizes = mutableMapOf<String, Int>()
+        val aligns = mutableMapOf<String, Int>()
+        val types = mutableMapOf<String, LowType.Struct>()
+        fun build(name: String) {
+            if (name in layouts) return
+            // 防环占位（sema 已拒绝自嵌套，保险）。
+            layouts[name] = emptyList()
+            val decl = ffiStructDecls.getValue(name)
+            var cursor = 0
+            var maxAlign = 1
+            val slots = mutableListOf<Pair<Int, Int>>()
+            val lowFields = mutableListOf<LowType>()
+            for (f in decl.fields) {
+                val sema = f.sema ?: SemaType.Error
+                val (bytes, align, lowTy) = ffiFieldShape(sema)
+                cursor = (cursor + align - 1) / align * align
+                slots += cursor to bytes
+                lowFields += lowTy
+                cursor += bytes
+                if (align > maxAlign) maxAlign = align
+            }
+            val total = (cursor + maxAlign - 1) / maxAlign * maxAlign
+            layouts[name] = slots
+            sizes[name] = total
+            aligns[name] = maxAlign
+            types[name] = LowType.Struct(name, lowFields)
+        }
+        for (name in ffiStructDecls.keys) build(name)
+        ffiFieldLayouts = layouts
+        ffiStructSizes = sizes
+        ffiStructAligns = aligns
+        ffiStructTypes = types
+    }
+
+    /** ffi 字段的 (字节数, 对齐, Low 类型)。嵌套结构内联(递归取其布局聚合)。 */
+    private fun ffiFieldShape(sema: SemaType): Triple<Int, Int, LowType> = when {
+        sema == SemaType.Bool -> Triple(1, 1, LowI8)
+        sema is SemaType.Bits && sema.arith == NumArith.Float ->
+            Triple(sema.width / 8, sema.width / 8, LowType.Float(sema.width))
+        sema is SemaType.Bits -> Triple(sema.width / 8, sema.width / 8, LowType.Int(sema.width))
+        sema is SemaType.FfiStruct -> {
+            buildFfiStructLayouts()
+            Triple(ffiStructSizes.getValue(sema.name), ffiStructAligns.getValue(sema.name), ffiStructTypes.getValue(sema.name))
+        }
+        sema is SemaType.Struct -> {
+            // 普通 struct 的隐式视图：C 形态内联展开(bool=1 字节,整数=C 宽度)。
+            val flat = ffiViewFlatFields(sema.name)
+            var cursor = 0
+            var maxAlign = 1
+            val lowFields = mutableListOf<LowType>()
+            for ((bytes, align, lowTy) in flat) {
+                cursor = (cursor + align - 1) / align * align
+                lowFields += lowTy
+                cursor += bytes
+                if (align > maxAlign) maxAlign = align
+            }
+            val total = (cursor + maxAlign - 1) / maxAlign * maxAlign
+            Triple(total, maxAlign, LowType.Struct("${sema.name}.view", lowFields))
+        }
+        else -> error("CoreToLow: ffi 字段域外的类型 $sema")
+    }
+
+    /** 普通struct 视图的扁平 C 字段 (字节, 对齐, Low类型)——递归展开嵌套视图。 */
+    internal fun ffiViewFlatFields(name: String): List<Triple<Int, Int, LowType>> {
+        val decl = structDecls[name] ?: error("CoreToLow: 未知 struct $name(泛型实例暂不支持 ffi 视图)")
+        val out = mutableListOf<Triple<Int, Int, LowType>>()
+        for (f in decl.fields) {
+            val sema = f.sema ?: SemaType.Error
+            when {
+                sema is SemaType.Struct -> out += ffiViewFlatFields(sema.name)
+                else -> out += when {
+                    sema == SemaType.Bool -> Triple(1, 1, LowI8)
+                    sema is SemaType.Bits && sema.arith == NumArith.Float ->
+                        Triple(sema.width / 8, sema.width / 8, LowType.Float(sema.width))
+                    sema is SemaType.Bits -> Triple(sema.width / 8, sema.width / 8, LowType.Int(sema.width))
+                    sema is SemaType.FfiStruct -> {
+                        buildFfiStructLayouts()
+                        Triple(
+                            ffiStructSizes.getValue(sema.name), ffiStructAligns.getValue(sema.name),
+                            ffiStructTypes.getValue(sema.name),
+                        )
+                    }
+                    else -> error("CoreToLow: ffi 视图字段域外的类型 $sema")
+                }
+            }
+        }
+        return out
+    }
+
+    /** struct 字段槽布局：声明序 + 自然对齐（C 风格）。
+     *  - 对象字段：8 字节槽，槽序(unit)即掩码位序，槽内地址 payload+8+unit*8（MIXED 头 8 字节）;
+     *  - 标量字段：真实宽度（任意 2..65536 位整型、f32/f64、char、bool 按 i32 约定），
+     *    align = min(2 的幂对齐, 8)，访问经 rt_field_slot + 显式对齐的类型化 load/store;
+     *  - 含对象字段的 struct（MIXED）payload 以 8 字节头开始并按 8 字节取整（单元栅格），
+     *    纯标量 record 不留头、大小精确到字段排布（calloc 零填充保证 padding 确定性，
+     *    深比较 memcmp / 克隆 memcpy 均不感知布局）。 */
+    private fun buildStructLayouts() {
+        val slotsOf = mutableMapOf<String, List<FieldSlot>>()
+        val sizeOf = mutableMapOf<String, Int>()
+        for ((name, decl) in structDecls) {
+            val mixed = decl.fields.any { f -> f.sema?.let { isObjSema(it) } == true }
+            var cursor = if (mixed) 8 else 0
+            val slots = mutableListOf<FieldSlot>()
+            for (f in decl.fields) {
+                val sema = f.sema ?: SemaType.Error
+                if (isObjSema(sema)) {
+                    cursor = roundUp(cursor, 8)
+                    // rt.c 的槽定址是 payload + 8 + i*8：unit 为去头后的槽序号。
+                    slots += FieldSlot(offset = cursor, size = 8, align = 8, unit = (cursor - 8) / 8)
+                    cursor += 8
+                } else {
+                    val (bytes, align) = scalarSlotShape(sema)
+                    cursor = roundUp(cursor, align)
+                    slots += FieldSlot(offset = cursor, size = bytes, align = align, unit = -1)
+                    cursor += bytes
+                }
+            }
+            val total = if (mixed) roundUp(cursor, 8) else cursor
+            slotsOf[name] = slots
+            sizeOf[name] = total
+        }
+        structFieldSlots = slotsOf
+        structPayloadSizes = sizeOf
+    }
+
+    /** 标量字段的 (字节数, 对齐)。bool 沿用 i32 槽约定(4/4);ffi struct 内联 C 字节。 */
+    private fun scalarSlotShape(sema: SemaType): Pair<Int, Int> = when {
+        sema == SemaType.Bool || sema == SemaType.Char -> 4 to 4
+        sema is SemaType.Bits -> {
+            val bytes = (sema.width + 7) / 8
+            var pow2 = 1
+            while (pow2 < bytes && pow2 < 8) pow2 *= 2
+            bytes to pow2
+        }
+        sema is SemaType.FfiStruct -> {
+            buildFfiStructLayouts()
+            ffiStructSizes.getValue(sema.name) to maxOf(ffiStructAligns.getValue(sema.name), 1)
+        }
+        else -> error("CoreToLow: 非标量字段 $sema 不应有槽形")
+    }
+
+    private fun roundUp(v: Int, align: Int): Int = (v + align - 1) / align * align
+
+    /** 托管对象类型判定（CoreToLow 级；FunctionLowering.isObj 委托到此）。 */
+    internal fun isObjSema(type: SemaType): Boolean = when (type) {
+        SemaType.Str, is SemaType.Array -> true
+        is SemaType.Struct -> true
+        is SemaType.Fun -> true // 闭包是 rt 堆对象（RT_CLOSURE 的 free 自带 env 回收）
+        is SemaType.Variant -> type.name !in flatVariants
+        SemaType.AnyObj -> true // 泛型擦除体里 T 的定型:统一 rt 对象表示
+        is SemaType.Or -> false
+        else -> false
+    }
+
+    /** 字段槽（按字段名）。 */
+    internal fun fieldSlot(structName: String, field: String): FieldSlot =
+        structFieldSlots.getValue(structName)[structFieldIndex.getValue(structName).getValue(field)]
+
+    /** 对象字段在其 8 字节槽栅格中的槽序（掩码位序；rt_cow_slot / rt_slot_obj 用）。 */
+    internal fun fieldUnitOf(structName: String, field: String): Int =
+        fieldSlot(structName, field).unit
+
+    /** MIXED 变体载荷占用的 8 字节单元数：对象 1；≤64 位标量 1；>64 位标量按 8 字节栅格取整。 */
+    internal fun variantPayloadUnits(payloadType: SemaType?): Int = when {
+        payloadType == null -> 0
+        payloadType.isObjType -> 1
+        payloadType is SemaType.Bits && payloadType.width > 64 -> {
+            val bytes = (payloadType.width + 7) / 8
+            ((bytes + 7) / 8)
+        }
+        else -> 1
+    }
+
+    /** 普通 struct 隐式视图的直接字段 Low 类型(嵌套视图为聚合;LLVM 非打包布局与 C 一致)。 */
+    internal fun ffiViewStructType(name: String): LowType.Struct {
+        val decl = structDecls.getValue(name)
+        val fields = decl.fields.map { f ->
+            when (val sema = f.sema ?: SemaType.Error) {
+                SemaType.Bool -> LowI8
+                is SemaType.Bits if sema.arith == NumArith.Float -> LowType.Float(sema.width)
+                is SemaType.Bits -> LowType.Int(sema.width)
+                is SemaType.FfiStruct -> ffiStructTypes.getValue(sema.name)
+                is SemaType.Struct -> ffiViewStructType(sema.name)
+                else -> error("CoreToLow: ffi 视图字段域外的类型 $sema")
+            }
+        }
+        return LowType.Struct("$name.view", fields)
+    }
+
+    /** 视图/ffi struct 的字段级 (offset, size)（按声明序,C 自然对齐——与 LLVM 非打包布局一致）。 */
+    internal fun ffiViewFieldOffsets(name: String): List<Pair<Int, Int>> = ffiViewLayout(name).fields
+
+    /** 普通struct 视图布局：字段 (offset,size) + 总对齐 + 总大小(递归;嵌套视图内联展开)。 */
+    internal fun ffiViewLayout(name: String): FfiViewLayout {
+        ffiViewLayoutCache[name]?.let { return it }
+        val decl = structDecls.getValue(name)
+        var cursor = 0
+        var maxAlign = 1
+        val fields = mutableListOf<Pair<Int, Int>>()
+        for (f in decl.fields) {
+            val (bytes, align) = when (val sema = f.sema ?: SemaType.Error) {
+                SemaType.Bool -> 1 to 1
+                is SemaType.Bits -> sema.width / 8 to sema.width / 8
+                is SemaType.FfiStruct -> {
+                    buildFfiStructLayouts()
+                    ffiStructSizes.getValue(sema.name) to ffiStructAligns.getValue(sema.name)
+                }
+
+                is SemaType.Struct -> {
+                    val sub = ffiViewLayout(sema.name)
+                    sub.size to sub.align
+                }
+
+                else -> error("CoreToLow: ffi 视图字段域外的类型 $sema")
+            }
+            cursor = (cursor + align - 1) / align * align
+            fields += cursor to bytes
+            cursor += bytes
+            if (align > maxAlign) maxAlign = align
+        }
+        val total = (cursor + maxAlign - 1) / maxAlign * maxAlign
+        val layout = FfiViewLayout(fields, maxAlign, total)
+        ffiViewLayoutCache[name] = layout
+        return layout
+    }
+
+    /** lambda 帧 id -> 返回类型（跨 lambda leave 的目标帧布局与消费用）。 */
+    private fun collectLambdaReturns(program: CoreProgram): Map<Int, LowType?> {
+        val lambdaRet = HashMap<Int, LowType?>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreLambdaExpr) {
+                    lambdaRet[expr.frameId] =
+                        if (isVoidType(expr.inferredRetType)) null else lowTypeOf(expr.inferredRetType)
+                }
+                super.walkExpr(expr)
+            }
+        }.also { w -> program.functions.forEach { w.walkBlock(it.body) } }
+        return lambdaRet
+    }
+
+    internal fun signature(coreFun: CoreFunction): Sig {
+        if (coreFun.isFfi) return ffiSignature(coreFun)
+        return Sig(
+            params = coreFun.params.map { param ->
+                val ty = lowTypeOf(param.type)
+                // 普通 fun/act 的 var/mut 参数传绑定槽地址（inout ABI：本地副本 + 条件回写）。
+                val effective = if (param.kind == BindKind.Var || param.kind == BindKind.Mut) LowType.Ptr(ty) else ty
+                LowParam(
+                    name = param.name,
+                    type = effective,
+                    ownership = ownershipOf(param.kind),
+                )
+            },
+            ret = coreFun.retType
+                ?.takeUnless { isVoidType(it) }
+                ?.let(::lowTypeOf),
+        )
+    }
+
+    /** ffi 签名：标量按 C ABI 宽度对齐;聚合参数/返回按 SysV 展开成寄存器块或 byval/sret。 */
+    private fun ffiSignature(coreFun: CoreFunction): Sig {
+        val plan = ffiSigPlanOf(coreFun)
+        val params = mutableListOf<LowParam>()
+        val argPlans = mutableListOf<FfiArgPlan>()
+        if (plan.ret.sret) {
+            // sret:隐藏首参指向调用方结果内存(ffi struct 用其 C 类型;普通 struct 用视图)。
+            val retSema = coreFun.retType ?: SemaType.Unit
+            val retMemTy = when (retSema) {
+                is SemaType.FfiStruct -> ffiStructTypes.getValue(retSema.name)
+                else -> ffiViewLowType(retSema)
+            }
+            params += LowParam(
+                name = "${coreFun.name}.sret",
+                type = LowType.Ptr(retMemTy),
+                ownership = Ownership.Borrowed,
+                sret = true,
+            )
+        }
+        coreFun.params.forEachIndexed { i, param ->
+            val p = plan.args[i]
+            when {
+                !p.byval && p.chunks.isEmpty() -> {
+                    // 标量直传(按 C ABI 宽度对齐)。
+                    val ty = lowTypeOf(param.type)
+                    val abiTy = if (ty is LowType.Int) LowType.Int(abiIntWidth(ty.width)) else ty
+                    params += LowParam(param.name, abiTy, ownershipOf(param.kind))
+                    argPlans += p
+                }
+
+                p.byval -> {
+                    // 内存传递:指针参数 + byval 属性(实体为 C 视图/ffi struct 布局)。
+                    val ty = ffiViewLowType(param.type)
+                    params += LowParam(param.name, LowType.Ptr(ty), ownershipOf(param.kind), byval = true)
+                    argPlans += p
+                }
+
+                else -> {
+                    // 按块展开进寄存器。
+                    p.chunks.forEachIndexed { c, chunk ->
+                        params += LowParam("${param.name}.c$c", chunk.lowTy, Ownership.Borrowed)
+                    }
+                    argPlans += p
+                }
+            }
+        }
+        // sret 返回无 LLVM 返回值(结果经隐藏指针);标量返回保持 ABI 宽度;聚合块返回字面结构体。
+        val retLow: LowType? = when {
+            plan.ret.sret -> null
+            plan.ret.chunks.isEmpty() -> coreFun.retType
+                ?.takeUnless { it == SemaType.Unit }
+                ?.let(::lowTypeOf)
+                ?.let { if (it is LowType.Int) LowType.Int(abiIntWidth(it.width)) else it }
+            plan.ret.chunks.size == 1 -> plan.ret.chunks[0].lowTy
+            else -> LowType.Struct("ffi.ret", plan.ret.chunks.map { it.lowTy })
+        }
+        return Sig(
+            params = params,
+            ret = retLow,
+            ffiPlan = FfiSigPlan(args = argPlans, ret = plan.ret),
+        )
+    }
+
+    /** FFI ABI 对齐宽度：i1~i7→i8, i9~i15→i16, i17~i31→i32, i33~i63→i64。i8/i16/i32/i64 不变。 */
+    internal fun abiIntWidth(width: Int): Int = when {
+        width <= 8 -> 8
+        width <= 16 -> 16
+        width <= 32 -> 32
+        width <= 64 -> 64
+        else -> error("CoreToLow: ffi 宽度 ${width} 超过 64 位")
+    }
+
+    internal fun lowerFunction(coreFun: CoreFunction, sigs: Map<String, Sig>): LowFunction {
+        val sig = sigs.getValue(coreFun.name)
+        val lowering = FunctionLowering(coreFun, sigs)
+        return lowering.run(sig)
+    }
+
+    internal inner class FunctionLowering(
+        internal val coreFun: CoreFunction?,
+        internal val sigs: Map<String, Sig>,
+        internal val lambdaCtx: LambdaCtx? = null,
+    ) {
+
+        internal val slots = mutableMapOf<String, LowTemp>()
+
+        /** 活动循环栈（break / continue 跳转与循环体内的 owned 释放）。 */
+        internal val loopEnds = ArrayDeque<LoopFrame>()
+
+        internal val builder = Builder(coreFun?.name ?: lambdaCtx!!.name)
+        internal lateinit var sig: Sig
+
+        /** 当前函数的返回类型（具名函数或 lambda；lambda 的 Unit 返回就是 null）。 */
+        internal val currentRet: LowType?
+            get() = if (lambdaCtx != null) lambdaCtx.retType else sig.ret
+
+        /**
+         * owned 绑定的作用域栈（对象与带载荷的 Result）；帧内按绑定序逆序释放。
+         * 参数是借用（borrow ABI），不登记。
+         */
+        internal val ownedScopes = ArrayDeque<MutableList<Triple<String, LowType, SemaType>>>()
+
+        /** var / mut 参数的回写计划登记（见外层 InoutParam）。 */
+        internal val inoutParams = mutableListOf<InoutParam>()
+
+        /*
+         * 非局部退出通道的三组正交状态（谁写谁读见 LowerNonLocal.kt 头注）：
+         * 1. 具名函数作为 return/fail 目标:[currentNl]/[currentNlType] 是本帧
+         *    entry 分配的 NlRet({pending, value?});只可能出现在具名函数体
+         *    (coreFun != null)的下降里。
+         * 2. lambda 体内指向具名函数目标:[lambdaNl] 是 env 槽 0 读来的指针,
+         *    由外层逐层转发;只在 lambda 体(lambdaCtx != null)下降里非空。
+         * 3. 跨 lambda 的 leave@outer:[currentLambdaNl]/[currentLambdaNlType]
+         *    是本 lambda 自身作为目标时的退出帧;[lambdaTargetNls] 是从 env
+         *    转发槽读来的、指向更外层目标帧的指针列表(NlScan.lambdaForward
+         *    决定下标)。三组互不干扰,统一经 nlPtrFor(frame) 分派(LowerNonLocal)。
+         */
+        internal var currentNl: LowTemp? = null
+
+        internal var currentNlType: LowType.Struct? = null
+
+        internal var lambdaNl: LowValue? = null
+
+        internal var currentLambdaNl: LowTemp? = null
+
+        internal var currentLambdaNlType: LowType.Struct? = null
+
+        internal var lambdaTargetNls: List<LowValue> = emptyList()
+
+        fun run(sig: Sig): LowFunction {
+            this.sig = sig
+            // ffi 外部函数:无体时仅生成签名声明;有体时正常编译函数体(用于 .lm 内嵌实现)。
+            if (coreFun!!.isFfi && coreFun.body.stmts.isEmpty()) {
+                return LowFunction(
+                    name = coreFun.name,
+                    params = sig.params,
+                    ret = sig.ret,
+                    frameId = coreFun.frameId,
+                    blocks = emptyList(),
+                    isClosureBody = false,
+                    isFfi = true,
+                )
+            }
+            builder.position(builder.newLabel("entry"))
+            coreFun.params.forEachIndexed(::prologueParam)
+            maybeAllocNlFrame()
+            lowerBlock(coreFun.body)
+            if (!builder.terminated()) {
+                // 隐式返回：void 函数没有显式 CoreExitStmt，inout 提交与释放在此收尾。
+                commitInout(success = true)
+                releaseAllOwned()
+            }
+            builder.finish(sig.ret)
+            return LowFunction(
+                name = coreFun.name,
+                params = sig.params,
+                ret = sig.ret,
+                frameId = coreFun.frameId,
+                blocks = builder.build(),
+                isClosureBody = false,
+                isFfi = coreFun.isFfi,
+            )
+        }
+
+        /**
+         * 单个具名函数参数的入口序言：
+         * - `val` 参数按 borrow ABI 存入本地槽；
+         * - `var`/`mut` 参数是 inout——实参为调用方槽地址：本地槽装载后按
+         *   可失败 var 克隆 / 其余对象 retain 的规则接管，出口按失败/成功
+         *   策略写回（登记进 [inoutParams]）。
+         */
+        private fun prologueParam(index: Int, param: CoreParam) {
+            if (param.type == SemaType.Unit) return
+            val ty = lowTypeOf(param.type)
+            if (param.kind == BindKind.Val) {
+                val slot = builder.alloca(ty, param.name)
+                slots[param.name] = slot
+                if (param.type is SemaType.FfiStruct) {
+                    // ffi struct val 参数按值语义快照:复制到本帧 alloca。
+                    val structTy = (ty as LowType.Ptr).pointee as LowType.Struct
+                    val mem = builder.alloca(structTy, "${param.name}.mem")
+                    copyFfiBytes(structTy, LowParamRef(index, ty), mem)
+                    builder.emit(LowStore(slot, mem))
+                } else {
+                    builder.emit(LowStore(slot, LowParamRef(index, ty)))
+                }
+                return
+            }
+            // 可失败函数的 var 对象参数入口克隆（变异独立于调用方，失败即丢弃，
+            // 这是 skip 免 COW 的前提）；其余对象参数 retain 共享，mut 的修改对调用方可见。
+            val callerAddr = LowParamRef(index, LowType.Ptr(ty))
+            val local = builder.alloca(ty, param.name)
+            slots[param.name] = local
+            val loaded = builder.temp(ty)
+            builder.emit(LowLoad(loaded, callerAddr, ty))
+            var v: LowValue = loaded
+            if (isObj(param.type)) {
+                if (param.kind == BindKind.Var && sig.ret is LowType.Result) {
+                    val cloned = builder.temp(ty)
+                    builder.emit(LowClone(cloned, loaded, ty))
+                    v = cloned
+                } else {
+                    retain(loaded, ty)
+                }
+            }
+            builder.emit(LowStore(local, v))
+            inoutParams += InoutParam(
+                name = param.name,
+                localSlot = local,
+                callerAddr = callerAddr,
+                ty = ty,
+                sema = param.type,
+                alwaysCommit = param.kind == BindKind.Mut,
+            )
+        }
+
+        /**
+         * lambda 体下降：entry 依次装载退出帧引用与捕获快照（引用归 env，
+         * 不登记释放），参数从 1 号起（0 号是 env）。env 槽位约定见
+         * [LowerLambda] 的建 env 侧——槽 0 起先是 nl 指针（如有），随后是
+         * 转发的目标 lambda 退出帧，最后是捕获。
+         */
+        fun runLambda(): LowFunction {
+            val lam = lambdaCtx!!
+            val params = listOf(LowParam("env", LowType.Ptr(null), Ownership.Borrowed)) +
+                    lam.expr.params.map { (n, t) -> LowParam(n, lowTypeOf(t), Ownership.Borrowed) }
+            builder.position(builder.newLabel("entry"))
+            val env = LowParamRef(0, LowType.Ptr(null))
+            loadExitFrameRefs(lam, env)
+            val capBase = (if (lam.hasNl) 1 else 0) + lam.lambdaNlTypes.size
+            snapshotCaptures(lam, env, capBase)
+            lam.expr.params.forEachIndexed { i, (pname, pty) ->
+                val ty = lowTypeOf(pty)
+                val slot = builder.alloca(ty, pname)
+                slots[pname] = slot
+                builder.emit(LowStore(slot, LowParamRef(i + 1, ty)))
+            }
+            lowerBlock(lam.expr.body, scoped = false)
+            if (!builder.terminated()) terminateWithLambdaTail(lam)
+            builder.finish(lam.retType)
+            return LowFunction(
+                name = lam.name,
+                params = params,
+                ret = lam.retType,
+                frameId = lam.expr.frameId,
+                blocks = builder.build(),
+                isClosureBody = true,
+            )
+        }
+
+        /**
+         * 装载退出通道引用：非局部 return/fail 的目标具名函数帧（env 槽 0，
+         * 如有）、内层 `leave@outer` 经 env 转发的目标 lambda 帧（每目标一槽），
+         * 以及本 lambda 自身作为 leave 目标时的退出帧（entry 分配并清 pending）。
+         */
+        private fun loadExitFrameRefs(lam: LambdaCtx, env: LowValue) {
+            if (lam.hasNl && lam.nlType != null) {
+                val nlTy = LowType.Ptr(lam.nlType)
+                val nl = builder.temp(nlTy)
+                builder.emit(LowEnvLoad(nl, env, 0, nlTy))
+                lambdaNl = nl
+            }
+            lam.lambdaNlTypes.forEachIndexed { i, ty0 ->
+                val nlTy = LowType.Ptr(ty0)
+                val nl = builder.temp(nlTy)
+                builder.emit(LowEnvLoad(nl, env, (if (lam.hasNl) 1 else 0) + i, nlTy))
+                lambdaTargetNls += nl
+            }
+            if (lam.expr.frameId in ctx.nlInfo.lambdaTargets) {
+                val ty = nlRetType(lam.retType)
+                val frame = builder.alloca(ty, "leave.frame")
+                val pendingPtr = builder.temp(LowType.Ptr(LowI32))
+                builder.emit(LowGep(pendingPtr, frame, listOf(ctx.zeroI32)))
+                builder.emit(LowStore(pendingPtr, ctx.zeroI32))
+                currentLambdaNl = frame
+                currentLambdaNlType = ty
+            }
+        }
+
+        /** 捕获快照进本地槽（env 仍持有引用，这里不登记释放）。 */
+        private fun snapshotCaptures(lam: LambdaCtx, env: LowValue, capBase: Int) {
+            lam.expr.captures.forEachIndexed { i, cap ->
+                val ty = lowTypeOf(cap.type)
+                val local = builder.alloca(ty, cap.name)
+                slots[cap.name] = local
+                val v = builder.temp(ty)
+                builder.emit(LowEnvLoad(v, env, i + capBase, ty))
+                builder.emit(LowStore(local, v))
+            }
+        }
+
+        /** 无显式出口的 lambda 尾：尾表达式借用的值接管引用后随帧释放并返回。 */
+        private fun terminateWithLambdaTail(lam: LambdaCtx) {
+            val tail = lam.expr.tailExpr
+            var v: LV? = null
+            if (tail != null) {
+                v = lowerExpr(tail)
+                if (!v.owned) {
+                    if (tail.type is SemaType.Or && lowTypeOf(tail.type) is LowType.Result) {
+                        retainResult(v.value, lowTypeOf(tail.type) as LowType.Result, tail.type as SemaType.Or)
+                    } else if (isObj(tail.type)) {
+                        retain(v.value, lowTypeOf(tail.type))
+                    }
+                }
+            }
+            releaseAllOwned()
+            builder.terminate(LowReturn(v?.value))
+        }
+
+        internal val adapterCache = mutableMapOf<String, LowFuncRef>()
+
+        internal val structMixedCache = mutableMapOf<String, Boolean>()
+
+        /** 扩展文件里构造嵌套下降实例须经宿主接收者，统一走工厂。 */
+        internal fun newLambdaLowering(coreFun: CoreFunction?, sigs: Map<String, Sig>, ctx: LambdaCtx) =
+            FunctionLowering(coreFun, sigs, lambdaCtx = ctx)
+
+        internal fun newAdapterLowering(coreFun: CoreFunction, sigs: Map<String, Sig>) =
+            FunctionLowering(coreFun, sigs)
+
+        /** 程序级上下文（类型表 / rt 签名 / 全局计数等）：扩展文件经此直访唯一真身。 */
+        internal val ctx: CoreToLow get() = this@CoreToLow
+    }
+
+    internal inner class Builder(private val functionName: String) {
+        internal val blocks = linkedMapOf<String, MutableBlock>()
+        internal var current: MutableBlock? = null
+
+        internal inner class MutableBlock(val label: String) {
+            val instructions = mutableListOf<LowInst>()
+            var terminator: LowTerminator? = null
+        }
+
+        fun newLabel(prefix: String): String = "${functionName}.$prefix.${labelId++}"
+
+        fun position(label: String) {
+            current = blocks.getOrPut(label) { MutableBlock(label) }
+        }
+
+        fun currentLabel(): String = current?.label ?: error("Builder: 没有当前基本块")
+
+        fun terminated(): Boolean = current?.terminator != null
+
+        fun emit(inst: LowInst) {
+            val block = current ?: error("Builder: 没有当前基本块")
+            check(block.terminator == null) { "Builder: 终结符之后不能再插入指令" }
+            block.instructions += inst
+        }
+
+        fun terminate(term: LowTerminator) {
+            val block = current ?: error("Builder: 没有当前基本块")
+            check(block.terminator == null) { "Builder: 基本块已有终结符" }
+            block.terminator = term
+        }
+
+        fun temp(type: LowType): LowTemp = LowTemp(tempId++, type)
+
+        fun alloca(type: LowType, name: String?): LowTemp {
+            val slot = temp(LowType.Ptr(type))
+            emit(LowAlloca(slot, type, name))
+            return slot
+        }
+
+        fun finish(ret: LowType?) {
+            for (block in blocks.values) {
+                if (block.terminator == null) {
+                    // Unit 返回的函数体可自然结束（如 while 是尾语句），隐式补 return。
+                    // 非 Unit 返回的块未终结属 lowering bug（全量测试已验证不存在），
+                    // 直接断言失败而非静默补 unreachable。
+                    check(ret == null) {
+                        "CoreToLow: 函数 $functionName 的块 ${block.label} 未终结（非 Unit 返回应有显式出口）"
+                    }
+                    block.terminator = LowReturn(null)
+                }
+            }
+            if (blocks.isEmpty()) {
+                position(newLabel("entry"))
+                terminate(if (ret == null) LowReturn(null) else LowUnreachable)
+            }
+        }
+
+        fun build(): List<LowBlock> = blocks.values.map { block ->
+            LowBlock(
+                label = block.label,
+                params = emptyList(),
+                instructions = block.instructions.toList(),
+                terminator = block.terminator!!,
+            )
+        }
+    }
+
+    internal fun ownershipOf(kind: BindKind): Ownership = when (kind) {
+        BindKind.Val -> Ownership.Borrowed
+        BindKind.Var, BindKind.Mut -> Ownership.Inout
+    }
+
+    internal fun isVoidType(type: SemaType): Boolean =
+        type == SemaType.Unit || type is SemaType.Mark
+
+    internal fun requireInt(type: SemaType): LowType.Int =
+        lowTypeOf(type) as? LowType.Int
+            ?: error("CoreToLow: 期望整数类型，实际 $type")
+
+    internal fun requireFloat(type: SemaType): LowType.Float =
+        lowTypeOf(type) as? LowType.Float
+            ?: error("CoreToLow: 期望浮点类型，实际 $type")
+
+    /** 对象元素(string/struct/variant/闭包/嵌套数组)按 8 字节 Obj* 槽存储。 */
+    internal fun isObjElem(elem: SemaType): Boolean = elem.isObjType
+
+    /**
+     * 数组元素槽字节数:向上取整到 2 的幂(i24 → 4 字节槽,i12 → 2)——
+     * rt 的元素定址只收 1/2/4/8/16(偏移与尺寸同级对齐,LLVM 默认对齐访问);
+     * 高位 padding 由类型化 load/store 截断,值域不受影响。
+     */
+    internal fun arrayElemBytes(elem: SemaType): Int = when (val ty = lowTypeOf(elem)) {
+        is LowType.Int -> pow2SlotBytes(ty.width)
+        is LowType.Float -> ty.width / 8
+        else -> if (isObjElem(elem)) 8 else error("CoreToLow: 非标量元素 $elem")
+    }
+
+    private fun pow2SlotBytes(width: Int): Int {
+        if (width > 128) {
+            // 超大宽度(>128 位)：8 字节对齐栅格，访问带显式对齐（≤16，calloc 基址保证）。
+            return ((width + 7) / 8 + 7) / 8 * 8
+        }
+        var b = 1
+        while (b * 8 < width) b *= 2
+        return b
+    }
+
+    internal fun lowTypeOf(type: SemaType): LowType = when (type) {
+        // 伪类型只存在于 Check 层;物化扫描保证不泄漏到这里(到达即 bug)。
+        is SemaType.PseudoInt -> error("CoreToLow: 伪类型 ${if (type.unsigned) "uint" else "int"}(${type.value}) 未物化")
+        // Var/AnyObj 只存在于泛型模板;单态化通道保证不泄漏到这里(到达即 bug)。
+        is SemaType.Var -> error("CoreToLow: 泛型参数 ${type.name} 未单态化")
+        // Self 只存在于契约身份签名;实现注册时已被具体类型替换(到达即 bug)。
+        SemaType.Self -> error("CoreToLow: 契约 Self 占位泄漏到下降层")
+        SemaType.AnyObj -> LowType.Ptr(null)
+        // Bits 统一映射:整数 Int(width)、浮点 Float(width);
+        // 符号性/类别由 cast kind 显式携带(LowType 只描述存储形态)。
+        is SemaType.Bits ->
+            if (type.arith == NumArith.Float) LowType.Float(type.width) else LowType.Int(type.width)
+
+        SemaType.Bool -> LowI1
+        SemaType.Char -> LowI32
+        SemaType.Unit -> LowI32
+        SemaType.Str -> LowType.Ptr(null)
+        SemaType.Name -> LowType.Ptr(null)
+        is SemaType.Ptr -> LowType.Ptr(null)
+        is SemaType.Addr -> LowType.Ptr(null)
+        is SemaType.Array -> LowType.Ptr(lowTypeOf(type.elem))
+        is SemaType.Or -> LowType.Result(lowTypeOf(type.ok), lowTypeOf(type.err))
+        is SemaType.Fun, is SemaType.Mark, SemaType.Error -> LowType.Ptr(null)
+        // flat variant（含表 enum）是行号；boxed 表示待定案。
+        is SemaType.Variant -> if (type.name in flatVariants) LowI32 else LowType.Ptr(null)
+        is SemaType.Struct -> structTypes[type.name]?.let { LowType.Ptr(it) } ?: LowType.Ptr(null)
+        is SemaType.FfiStruct -> ffiStructTypes[type.name]?.let { LowType.Ptr(it) } ?: LowType.Ptr(null)
+    }
+
+}
+
+/** struct 单个字段的槽布局（相对 payload 的字节偏移/大小/对齐）。
+ *  对象字段 unit 为 8 字节槽序（掩码位序）；标量字段 unit 为 -1。 */
+internal data class FieldSlot(val offset: Int, val size: Int, val align: Int, val unit: Int)
+
+/** 普通 struct 的 C 视图布局。 */
+internal data class FfiViewLayout(
+    val fields: List<Pair<Int, Int>>,
+    val align: Int,
+    val size: Int,
+)
+
+internal data class Sig(
+    val params: List<LowParam>,
+    val ret: LowType?,
+    /** ffi 函数的 SysV 展开计划(非 ffi 函数为 null)。 */
+    val ffiPlan: FfiSigPlan? = null,
+)
+
+/** 表达式求值结果：owned 表示调用方拿到的是新引用（需要时可直接转移）。 */
+internal data class LV(val value: LowValue, val owned: Boolean)
+
+/**
+ * 活动循环的下降状态：`break` 跳 end，`continue` 跳 cont（有 step 则跳 step，否则 cond）；
+ * depth 是进入循环时的 owned 作用域深度，跳转时释放到该层。
+ */
+internal class LoopFrame(
+    val label: String?,
+    val end: String,
+    val cont: String,
+    val depth: Int,
+)
+
+/** var / mut 参数的回写计划：本地槽、调用方槽地址与提交策略。 */
+internal class InoutParam(
+    val name: String,
+    /** 登记时的本地槽（shadowed 绑定不得干扰写回）。 */
+    val localSlot: LowTemp,
+    val callerAddr: LowValue,
+    val ty: LowType,
+    val sema: SemaType?,
+    /** mut 的修改在失败路径也提交；var 失败不提交。 */
+    val alwaysCommit: Boolean,
+)
+
+/** lambda 下降上下文：名字、返回类型与捕获槽位。 */
+internal class LambdaCtx(
+    val expr: CoreLambdaExpr,
+    val name: String,
+    val retType: LowType?,
+    val captureIndex: Map<String, Int>,
+    /** 非局部 return/fail：env 槽存具名函数目标帧 NlRet 指针。 */
+    val hasNl: Boolean = false,
+    /** 目标具名函数的 NlRet 结构（GEP 寻址用）。 */
+    val nlType: LowType.Struct? = null,
+    /** 跨 lambda leave：env 槽存「目标 lambda 退出帧」指针（每个转发目标一槽，有序）。 */
+    val lambdaNlTypes: List<LowType.Struct> = emptyList(),
+)

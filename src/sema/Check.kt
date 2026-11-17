@@ -3,7 +3,7 @@ package lumos.sema
 import lumos.builtin.BuiltinTree
 import lumos.builtin.BuiltinTypes
 import lumos.ast.*
-import lumos.ast.standard.*
+import lumos.standard.ast.*
 import lumos.diag.Category
 import lumos.diag.DiagnosticBag
 import lumos.diag.Span
@@ -96,7 +96,7 @@ class Check(internal val diagnostics: DiagnosticBag) {
     internal var lastGenericExpectBound = false
 
     fun check(p: Program): Program {
-        fileModules = @Suppress("UNCHECKED_CAST") (p.fileModules as? Map<String, lumos.parse.FileModule>)
+        fileModules = @Suppress("UNCHECKED_CAST") (p.fileModules as? Map<String, lumos.standard.parse.FileModule>)
             ?: emptyMap()
         // 注入 CastErr(as? 的错误类型;保留名,用户同名声明会被重复检查拦截)。
         val program = p.copy(
@@ -197,7 +197,7 @@ class Check(internal val diagnostics: DiagnosticBag) {
     }
 
     // ---- 文件根语境(名字体系期 2:多文件装载的文件短名/别名/归属) ----
-    internal var fileModules: Map<String, lumos.parse.FileModule> = emptyMap()
+    internal var fileModules: Map<String, lumos.standard.parse.FileModule> = emptyMap()
     internal var currentFileKey: String? = null
     internal var savedFileKey: String? = null
 
@@ -208,7 +208,7 @@ class Check(internal val diagnostics: DiagnosticBag) {
         val internal = explicit ?: fm.globNames[name].let { g ->
             when (g) {
                 null -> null
-                lumos.parse.FileModule.GLOB_CONFLICT -> return lumos.ast.GlobConflictSymbol
+                lumos.standard.parse.FileModule.GLOB_CONFLICT -> return lumos.ast.GlobConflictSymbol
                 else -> g
             }
         } ?: return null
@@ -217,7 +217,7 @@ class Check(internal val diagnostics: DiagnosticBag) {
     }
 
     /** 当前文件的导入别名 → 目标模块;非别名返回 null。 */
-    internal fun fileImport(alias: String): lumos.parse.FileModule? =
+    internal fun fileImport(alias: String): lumos.standard.parse.FileModule? =
         currentFileKey?.let { k -> fileModules[k]?.imports?.get(alias)?.let { fileModules[it] } }
 
     /** 内部名的归属文件键(mN$x 按 N 找装载文件;入口名归入口)。 */

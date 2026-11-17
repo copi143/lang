@@ -1,7 +1,7 @@
 package lumos.lsp
 
 import lumos.ast.*
-import lumos.ast.standard.*
+import lumos.standard.ast.*
 import lumos.diag.Span
 
 /**

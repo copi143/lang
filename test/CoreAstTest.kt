@@ -4,8 +4,9 @@ import lumos.ast.Color
 import lumos.ast.FunDecl
 import lumos.ast.SemaType
 import lumos.ast.core.*
-import lumos.ast.standard.Block
-import lumos.core.CoreVerifier
+import lumos.standard.ast.Block
+import lumos.core.pipeline.CoreVerifier
+import lumos.core.pipeline.CoreForm
 import lumos.diag.Span
 import kotlin.test.*
 

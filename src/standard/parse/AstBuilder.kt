@@ -1,0 +1,711 @@
+package lumos.standard.parse
+
+import lumos.parse.LumosLexer
+import lumos.parse.LumosParser
+import lumos.ast.*
+import lumos.standard.ast.*
+import lumos.diag.Span
+import lumos.util.CharLiterals
+import lumos.util.NumberLiterals
+import lumos.util.NumLit
+import lumos.util.ParsedNumber
+import org.antlr.v4.runtime.ParserRuleContext
+import org.antlr.v4.runtime.Token
+import org.antlr.v4.runtime.tree.TerminalNode
+
+class AstBuilder {
+    private companion object {
+        /** 列标注的合法取值；默认 unique 不需要写出。 */
+        val TABLE_ATTRS = setOf("unique", "repeatable", "index")
+    }
+
+    fun build(ctx: LumosParser.ProgramContext): Program = Program(ctx.decl().map { decl(it) }, span(ctx))
+
+    /**
+     * 声明级隔离:lenient 装载(LSP)下，错误恢复的树可能缺 token(如 `fun f( ->`
+     * 的 NAME 为 null),本构建器会在 .text 上抛空指针。单条声明构建失败只把
+     * 该声明降级为 UnsupportedDecl,其余声明照常产出——sema 不再因一处语法
+     * 错误整体缺阵。严格装载(CLI)在语法错误时于 AstBuilder 之前即中止,
+     * 此兜底不会触发。
+     */
+    private fun decl(ctx: LumosParser.DeclContext): Decl = try {
+        declStrict(ctx)
+    } catch (_: RuntimeException) {
+        UnsupportedDecl("<语法错误>", "声明包含语法错误，已跳过该声明的检查", span(ctx))
+    }
+
+    private fun declStrict(ctx: LumosParser.DeclContext): Decl = when {
+        ctx.useDecl() != null -> {
+            val u = ctx.useDecl()
+            val t = u.useTarget()
+            when {
+                // 全局根导入：期 3,装载点名。
+                t.DCOLON() != null -> UseDecl(
+                    "::" + t.qualifiedName().text,
+                    span(u),
+                    alias = t.NAME()?.text,
+                    pub = u.PUB() != null,
+                )
+                // 模式别名(通导改名)/ 显式别名 / 省略别名(stem 由装载层格式化)。
+                else -> UseDecl(
+                    unquote(t.STRING().text),
+                    span(u),
+                    alias = t.usePattern()?.text ?: t.NAME()?.text,
+                    pub = u.PUB() != null,
+                )
+            }
+        }
+        ctx.defDecl() != null -> defDecl(ctx.defDecl())
+        ctx.constDecl() != null -> DefConstDecl(
+            ctx.constDecl().NAME().text,
+            ctx.constDecl().type()?.let { type(it) },
+            expr(ctx.constDecl().expr()),
+            span(ctx.constDecl()),
+            pub = ctx.constDecl().PUB() != null,
+        )
+        ctx.funDecl() != null -> fn(
+            ctx.funDecl().qualifiedName().text,
+            ctx.funDecl().qualifiedName().NAME(0).symbol,
+            Color.Fun,
+            ctx.funDecl().PUB() != null,
+            ctx.funDecl().genericParams(),
+            ctx.funDecl().paramList(),
+            ctx.funDecl().type(),
+            ctx.funDecl().fnBody(),
+            annotations(ctx.funDecl().annotation()),
+        )
+
+        ctx.contractDecl() != null -> contractDecl(ctx.contractDecl())
+
+        ctx.actDecl() != null -> fn(
+            ctx.actDecl().NAME().text,
+            ctx.actDecl().NAME().symbol,
+            Color.Act,
+            ctx.actDecl().PUB() != null,
+            ctx.actDecl().genericParams(),
+            ctx.actDecl().paramList(),
+            ctx.actDecl().type(),
+            ctx.actDecl().fnBody(),
+            annotations(ctx.actDecl().annotation()),
+        )
+
+        ctx.ffiDecl() != null -> {
+            val fdc = ctx.ffiDecl()
+            val color = if (fdc.FUN() != null) Color.Fun else Color.Act
+            fn(
+                fdc.qualifiedName().text,
+                fdc.qualifiedName().NAME(0).symbol,
+                color,
+                fdc.PUB() != null,
+                fdc.genericParams(),
+                fdc.paramList(),
+                fdc.type(),
+                fdc.fnBody(), // ffi 体可选(外部声明),fnBody 处理缺失情况
+                annotations(fdc.annotation()),
+                isFfi = true,
+            )
+        }
+
+        ctx.structDecl() != null -> struct(ctx.structDecl())
+        ctx.ffiStructDecl() != null -> ffiStruct(ctx.ffiStructDecl())
+        ctx.variantTypeDecl() != null -> variantTypeDecl(ctx.variantTypeDecl())
+        ctx.enumTableDecl() != null -> enumTableDecl(ctx.enumTableDecl())
+        ctx.markDecl() != null -> MarkDecl(ctx.markDecl().NAME().text, span(ctx.markDecl()), ctx.markDecl().PUB() != null)
+        else -> UnsupportedDecl("<unknown>", "未知声明", span(ctx))
+    }
+
+    private fun defDecl(ctx: LumosParser.DefDeclContext): Decl = fn(
+        // def 只剩函数形态;编译期常量用顶层 val(constDecl)。
+        ctx.NAME().text,
+        ctx.NAME().symbol,
+        Color.Def,
+        ctx.PUB() != null,
+        ctx.genericParams(),
+        ctx.paramList(),
+        ctx.type(),
+        ctx.fnBody(),
+        emptyList(),
+    )
+
+    private fun annotations(list: List<LumosParser.AnnotationContext>): List<Modifier> =
+        list.map { Modifier(it.NAME().text, span(it)) }
+
+    private fun fn(
+        name: String,
+        nameTok: org.antlr.v4.runtime.Token,
+        color: Color,
+        pub: Boolean = false,
+        generics: LumosParser.GenericParamsContext?,
+        params: LumosParser.ParamListContext?,
+        ret: LumosParser.TypeContext?,
+        body: LumosParser.FnBodyContext?,
+        annotations: List<Modifier> = emptyList(),
+        isFfi: Boolean = false,
+    ): Decl {
+        if (generics != null && color == Color.Def) {
+            return UnsupportedDecl(name, "def 不支持泛型(def 是编译期求值函数)", span(nameTok))
+        }
+        // ffi 声明体可选:外部声明无体时用空块
+        val actualBody = if (body != null) fnBody(body) else Block(emptyList(), span(nameTok))
+        return FunDecl(
+            pub = pub,
+            color = color,
+            name = name,
+            params = params?.param()?.map { param(it) } ?: emptyList(),
+            returnType = ret?.let { type(it) },
+            body = actualBody,
+            span = span(nameTok),
+            annotations = annotations,
+            genericParams = generics?.genericParam()?.map { it.NAME().text } ?: emptyList(),
+            genericParamConstraints = generics?.genericParam()?.mapNotNull { gp ->
+                gp.constraint()?.qualifiedName()?.map { it.text }?.takeIf { it.isNotEmpty() }
+                    ?.let { gp.NAME().text to it }
+            }?.toMap() ?: emptyMap(),
+            genericConstraintTypes = generics?.genericParam()?.mapNotNull { gp ->
+                gp.constraint()?.qualifiedName()?.map { qn ->
+                    NamedType(qn.text, emptyList(), span(qn))
+                }?.takeIf { it.isNotEmpty() }?.let { gp.NAME().text to it }
+            }?.toMap() ?: emptyMap(),
+            isFfi = isFfi,
+        )
+    }
+
+    /** 契约声明:身份集合的命名视图;依赖双向写法原样保留(Check 归一为集合包含)。 */
+    private fun contractDecl(ctx: LumosParser.ContractDeclContext): Decl {
+        val dep = ctx.depClause()
+        return ContractDecl(
+            pub = ctx.PUB() != null,
+            name = ctx.NAME().text,
+            supersets = if (dep?.SUPSET() != null) dep.qualifiedName().map { it.text } else emptyList(),
+            subsets = if (dep?.SUBSET() != null) dep.qualifiedName().map { it.text } else emptyList(),
+            depTypes = dep?.qualifiedName()?.map { qn -> NamedType(qn.text, emptyList(), span(qn)) } ?: emptyList(),
+            sigs = ctx.contractSig().map { sig ->
+                ContractSig(
+                    sig.NAME().text,
+                    sig.paramList().param().map { param(it) },
+                    sig.type()?.let { type(it) },
+                    span(sig),
+                )
+            },
+            span = span(ctx),
+        )
+    }
+
+    private fun param(ctx: LumosParser.ParamContext): Param {
+        val kind = when {
+            ctx.VAR() != null -> BindKind.Var
+            ctx.MUT() != null -> BindKind.Mut
+            else -> BindKind.Val
+        }
+        return Param(kind, ctx.NAME().text, type(ctx.type()), span(ctx))
+    }
+
+    private fun struct(ctx: LumosParser.StructDeclContext): Decl {
+        return StructDecl(
+            pub = ctx.PUB() != null,
+            genericParams = ctx.genericParams()?.genericParam()?.map { it.NAME().text } ?: emptyList(),
+            genericParamConstraints = ctx.genericParams()?.genericParam()?.mapNotNull { gp ->
+                gp.constraint()?.qualifiedName()?.map { it.text }?.takeIf { it.isNotEmpty() }
+                    ?.let { gp.NAME().text to it }
+            }?.toMap() ?: emptyMap(),
+            name = ctx.NAME().text,
+            fields = ctx.field().map { FieldDecl(it.NAME().text, type(it.type()), span(it)) },
+            span = span(ctx),
+        )
+    }
+
+    private fun ffiStruct(ctx: LumosParser.FfiStructDeclContext): Decl {
+        return FfiStructDecl(
+            pub = ctx.PUB() != null,
+            name = ctx.NAME().text,
+            fields = ctx.field().map { FieldDecl(it.NAME().text, type(it.type()), span(it)) },
+            span = span(ctx),
+        )
+    }
+
+    private fun variantTypeDecl(ctx: LumosParser.VariantTypeDeclContext): Decl {
+        if (ctx.genericParams() != null) {
+            return UnsupportedDecl(ctx.NAME().text, "泛型第一版未实现", span(ctx))
+        }
+        return VariantTypeDecl(
+            pub = ctx.PUB() != null,
+            name = ctx.NAME().text,
+            variants = ctx.variant().map {
+                VariantDecl(it.NAME().text, it.type()?.let { t -> type(t) }, span(it))
+            },
+            span = span(ctx),
+        )
+    }
+
+    private fun enumTableDecl(ctx: LumosParser.EnumTableDeclContext): Decl {
+        val header = ctx.tableHeader().firstOrNull() ?: run {
+            return UnsupportedDecl(ctx.NAME().text, "enum 缺少表头", span(ctx))
+        }
+        if (ctx.tableHeader().size > 1) {
+            return UnsupportedDecl(ctx.NAME().text, "enum 只能有一个表头", span(ctx.tableHeader()[1]))
+        }
+        if (header.nameHeaderCol().NAME().text != "name") {
+            return UnsupportedDecl(ctx.NAME().text, "表头第一列必须是 name: enum", span(ctx))
+        }
+        val badAttr = header.tableCol().flatMap { col -> col.tableAttr().map { col to it } }
+            .firstOrNull { it.second.NAME().text !in TABLE_ATTRS }
+        if (badAttr != null) {
+            return UnsupportedDecl(ctx.NAME().text, "未知列标注 ${badAttr.second.NAME().text}", span(badAttr.second))
+        }
+        return EnumDecl(
+            pub = ctx.PUB() != null,
+            name = ctx.NAME().text,
+            columns = header.tableCol().map { col ->
+                TableColumnDecl(
+                    name = col.NAME().text,
+                    type = NamedType(col.tableColType().NAME().text, emptyList(), span(col.tableColType().start)),
+                    repeatable = col.tableAttr().any { it.NAME().text == "repeatable" },
+                    index = col.tableAttr().any { it.NAME().text == "index" },
+                    span = span(col),
+                )
+            },
+            rows = ctx.tableRow().map { row ->
+                TableRowDecl(
+                    name = row.NAME().text,
+                    values = row.expr().map { expr(it) },
+                    span = span(row),
+                )
+            },
+            span = span(ctx),
+        )
+    }
+
+    private fun block(ctx: LumosParser.BlockContext): Block = Block(ctx.stmt().map { stmt(it) }, span(ctx))
+
+    /** 函数体:块原样;`= expr` 严格展开为 { return expr }(糖在此消化,下游零改动)。 */
+    private fun fnBody(ctx: LumosParser.FnBodyContext): Block =
+        if (ctx.block() != null) block(ctx.block())
+        else Block(listOf(ReturnStmt(expr(ctx.expr()), span(ctx))), span(ctx))
+
+    private fun stmt(ctx: LumosParser.StmtContext): Stmt = when {
+        ctx.bindStmt() != null -> bind(ctx.bindStmt())
+        ctx.assignStmt() != null -> AssignStmt(
+            lvalue(ctx.assignStmt().lvalue()), expr(ctx.assignStmt().expr()), span(ctx)
+        )
+
+        ctx.withStmt() != null -> {
+            val ws = ctx.withStmt()
+            if (ws.PIN() != null) {
+                // with pin x { ... }
+                val name = ws.NAME().text
+                val body = block(ws.block())
+                PinStmt(name, body, span(ws))
+            } else {
+                // with x = pin expr { ... } - 第一版暂不支持
+                UnsupportedStmt("with x = pin expr 第一版未实现", span(ws))
+            }
+        }
+        ctx.ifStmt() != null -> ifStmt(ctx.ifStmt())
+        ctx.forStmt() != null -> ForStmt(
+            ctx.forStmt().NAME().text,
+            expr(ctx.forStmt().expr(0)),
+            ctx.forStmt().expr().getOrNull(1)?.let { expr(it) },
+            block(ctx.forStmt().block()),
+            ctx.forStmt().label()?.NAME()?.text,
+            span(ctx),
+        )
+
+        ctx.whileStmt() != null -> WhileStmt(
+            expr(ctx.whileStmt().expr()),
+            block(ctx.whileStmt().block()),
+            ctx.whileStmt().label()?.NAME()?.text,
+            span(ctx),
+        )
+
+        ctx.returnStmt() != null -> ReturnStmt(
+            ctx.returnStmt().expr()?.let { expr(it) },
+            span(ctx),
+            ctx.returnStmt().NAME()?.text,
+        )
+
+        ctx.leaveStmt() != null -> LeaveStmt(
+            ctx.leaveStmt().expr()?.let { expr(it) },
+            span(ctx),
+            ctx.leaveStmt().NAME()?.text,
+        )
+        ctx.breakStmt() != null -> BreakStmt(ctx.breakStmt().NAME()?.text, span(ctx))
+        ctx.continueStmt() != null -> ContinueStmt(ctx.continueStmt().NAME()?.text, span(ctx))
+        ctx.expr() != null -> ExprStmt(expr(ctx.expr()), span(ctx))
+        else -> UnsupportedStmt("未知语句", span(ctx))
+    }
+
+    private fun bind(ctx: LumosParser.BindStmtContext): BindStmt {
+        val kind = when {
+            ctx.VAL() != null -> BindKind.Val
+            ctx.VAR() != null -> BindKind.Var
+            else -> BindKind.Mut
+        }
+        return BindStmt(kind, ctx.NAME().text, ctx.type()?.let { type(it) }, expr(ctx.expr()), span(ctx))
+    }
+
+    private fun ifStmt(ctx: LumosParser.IfStmtContext): IfStmt {
+        val elseBlock = when {
+            ctx.ifStmt() != null -> Block(listOf(ifStmt(ctx.ifStmt())), span(ctx.ifStmt()))
+            ctx.block().size > 1 -> block(ctx.block(1))
+            else -> null
+        }
+        return IfStmt(expr(ctx.expr()), block(ctx.block(0)), elseBlock, span(ctx))
+    }
+
+    private fun lvalue(ctx: LumosParser.LvalueContext): LValue = when {
+        ctx.NAME() != null && ctx.lvalue() == null -> NameLValue(ctx.NAME().text, span(ctx))
+        ctx.lvalue() != null && ctx.NAME() != null -> FieldLValue(lvalue(ctx.lvalue()), ctx.NAME().text, span(ctx))
+        ctx.lvalue() != null && ctx.expr() != null -> IndexLValue(lvalue(ctx.lvalue()), expr(ctx.expr()), span(ctx))
+        ctx.unaryExpr() != null -> DerefLValue(unary(ctx.unaryExpr()), span(ctx))
+        else -> NameLValue("<invalid>", span(ctx))
+    }
+
+    private fun type(ctx: LumosParser.TypeContext): TypeAst {
+        val left = typePrimary(ctx.typePrimary(0))
+        if (ctx.OR() != null) return OrType(left, typePrimary(ctx.typePrimary(1)), span(ctx))
+        return left
+    }
+
+    private fun typePrimary(ctx: LumosParser.TypePrimaryContext): TypeAst {
+        if (ctx.PP() != null) {
+            return lumos.ast.BuiltinPathType(
+                ctx.qualifiedName().NAME().map { it.text },
+                span(ctx.PP().symbol),
+            )
+        }
+        if (ctx.funType() != null) return funType(ctx.funType())
+        if (ctx.actType() != null) return actType(ctx.actType())
+        if (ctx.ADDR() != null) return AddrType(type(ctx.type(0)), span(ctx))
+        if (ctx.arraySize() != null) return ArrayType(ctx.arraySize().text, type(ctx.type(0)), span(ctx))
+        if (ctx.qualifiedName() != null) {
+            val args = ctx.type().map { type(it) }
+            // 点接名:alias.Point 的模块限定(单段名与既有行为一致)。
+            return NamedType(ctx.qualifiedName().text, args, span(ctx))
+        }
+        if (ctx.type() != null && ctx.type().size == 1 && ctx.getChild(0).text == "(") {
+            return ParenType(type(ctx.type(0)), span(ctx))
+        }
+        val inner = type(ctx.type(0))
+        return if (ctx.getChild(1).text == "]") SliceType(inner, span(ctx)) else PtrType(inner, span(ctx))
+    }
+
+    private fun funType(ctx: LumosParser.FunTypeContext): TypeAst {
+        val params = ctx.funParamList()?.funParam()?.map { type(it.type()) } ?: emptyList()
+        val ret = ctx.type()?.let { type(it) }
+        return FunType(params, ret, span(ctx))
+    }
+
+    private fun actType(ctx: LumosParser.ActTypeContext): TypeAst {
+        val params = ctx.funParamList()?.funParam()?.map { type(it.type()) } ?: emptyList()
+        val ret = ctx.type()?.let { type(it) }
+        return ActType(params, ret, span(ctx))
+    }
+
+    private fun funParam(ctx: LumosParser.FunParamContext): TypeAst {
+        return type(ctx.type())
+    }
+
+    /** expr 即最低优先级层(or-catch):左链折叠,`or e => rhs` 绑定 e。 */
+    private fun expr(ctx: LumosParser.ExprContext): StandardExpr {
+        var acc = or(ctx.orExpr())
+        ctx.catchRhs().forEachIndexed { i, rhs ->
+            val bind = if (rhs.NAME() != null) rhs.NAME().text else null
+            acc = CatchExpr(acc, expr(rhs.expr()), span(ctx.OR(i).symbol), bind)
+        }
+        return acc
+    }
+
+    private fun or(ctx: LumosParser.OrExprContext): StandardExpr =
+        fold(ctx.andExpr().map { and(it) }, ctx.OROR().map { it.symbol }, BinOp.Or)
+
+    private fun and(ctx: LumosParser.AndExprContext): StandardExpr =
+        fold(ctx.bitOrExpr().map { bitOr(it) }, ctx.AND().map { it.symbol }, BinOp.And)
+
+    private fun bitOr(ctx: LumosParser.BitOrExprContext): StandardExpr =
+        bitFold(ctx.bitXorExpr().map { bitXor(it) }, ctx, BinOp.BitOr)
+
+    private fun bitXor(ctx: LumosParser.BitXorExprContext): StandardExpr =
+        bitFold(ctx.bitAndExpr().map { bitAnd(it) }, ctx, BinOp.BitXor)
+
+    private fun bitAnd(ctx: LumosParser.BitAndExprContext): StandardExpr =
+        bitFold(ctx.eqExpr().map { eq(it) }, ctx, BinOp.BitAnd)
+
+    /** | ^ & 单符号链:操作符 token 在 2*i-1(与 eq 同布局)。 */
+    private fun bitFold(parts: List<StandardExpr>, ctx: ParserRuleContext, op: BinOp): StandardExpr {
+        if (parts.size == 1) return parts[0]
+        var acc = parts[0]
+        for (i in 1 until parts.size) {
+            acc = BinaryExpr(op, acc, parts[i], span((ctx.getChild(2 * i - 1) as TerminalNode).symbol))
+        }
+        return acc
+    }
+
+    private fun eq(ctx: LumosParser.EqExprContext): StandardExpr {
+        val parts = ctx.relExpr().map { rel(it) }
+        if (parts.size == 1) return parts[0]
+        var acc = parts[0]
+        for (i in 1 until parts.size) {
+            val opTok = ctx.getChild(2 * i - 1) as TerminalNode
+            val op = if (opTok.text == "==") BinOp.Eq else BinOp.Ne
+            acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
+        }
+        return acc
+    }
+
+    private fun rel(ctx: LumosParser.RelExprContext): StandardExpr {
+        val parts = ctx.shiftExpr().map { shift(it) }
+        if (parts.size == 1) return parts[0]
+        var acc = parts[0]
+        for (i in 1 until parts.size) {
+            val opTok = ctx.getChild(2 * i - 1) as TerminalNode
+            val op = when (opTok.text) {
+                "<" -> BinOp.Lt
+                "<=" -> BinOp.Le
+                ">" -> BinOp.Gt
+                else -> BinOp.Ge
+            }
+            acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
+        }
+        return acc
+    }
+
+    private fun shift(ctx: LumosParser.ShiftExprContext): StandardExpr {
+        val parts = ctx.addExpr().map { add(it) }
+        if (parts.size == 1) return parts[0]
+        var acc = parts[0]
+        for (i in 1 until parts.size) {
+            // 操作符是 '<' '<' / '>' '>' 两个 token(避免 '>>' 吞并嵌套泛型闭合);取首 token 定位。
+            val first = ctx.getChild(3 * i - 2) as TerminalNode
+            val op = if (first.text == "<") BinOp.Shl else BinOp.Shr
+            acc = BinaryExpr(op, acc, parts[i], span(first.symbol))
+        }
+        return acc
+    }
+
+    private fun add(ctx: LumosParser.AddExprContext): StandardExpr {
+        val parts = ctx.mulExpr().map { mul(it) }
+        if (parts.size == 1) return parts[0]
+        var acc = parts[0]
+        for (i in 1 until parts.size) {
+            val opTok = ctx.getChild(2 * i - 1) as TerminalNode
+            val op = if (opTok.text == "+") BinOp.Add else BinOp.Sub
+            acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
+        }
+        return acc
+    }
+
+    private fun mul(ctx: LumosParser.MulExprContext): StandardExpr {
+        val parts = ctx.unaryExpr().map { unary(it) }
+        if (parts.size == 1) return parts[0]
+        var acc = parts[0]
+        for (i in 1 until parts.size) {
+            val opTok = ctx.getChild(2 * i - 1) as TerminalNode
+            val op = when (opTok.text) {
+                "*" -> BinOp.Mul
+                "%" -> BinOp.Mod
+                else -> BinOp.Div
+            }
+            acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
+        }
+        return acc
+    }
+
+    private fun unary(ctx: LumosParser.UnaryExprContext): StandardExpr {
+        if (ctx.WRAP() != null) return WrapExpr(postfix(ctx.postfixExpr()), span(ctx))
+        if (ctx.postfixExpr() != null) return postfix(ctx.postfixExpr())
+        return when (ctx.getChild(0).text) {
+            "!" -> NotExpr(unary(ctx.unaryExpr()), span(ctx))
+            "&" -> UnsupportedExpr("& 取地址第一版未实现", span(ctx))
+            "*" -> UnsupportedExpr("解引用第一版未实现", span(ctx))
+            "~" -> BitNotExpr(unary(ctx.unaryExpr()), span(ctx))
+            else -> UnaryMinus(unary(ctx.unaryExpr()), span(ctx))
+        }
+    }
+
+    private fun postfix(ctx: LumosParser.PostfixExprContext): StandardExpr {
+        var acc = primary(ctx.primary())
+        for (op in ctx.postfixOp()) {
+            acc = when {
+                op.NAME() != null -> FieldExpr(acc, op.NAME().text, span(op), span(op.NAME().symbol))
+                op.argList() != null -> CallExpr(acc, op.argList().expr().map { expr(it) }, span(op))
+                op.expr() != null -> IndexExpr(acc, expr(op.expr()), span(op))
+                op.type() != null -> CastExpr(
+                    acc,
+                    type(op.type()),
+                    when (op.start.type) {
+                        LumosLexer.ASQ -> CastOp.AsQ
+                        LumosLexer.TO -> CastOp.To
+                        LumosLexer.BITCAST -> CastOp.Bitcast
+                        else -> CastOp.As
+                    },
+                    span(op),
+                )
+                op.LBRACK() != null && op.RBRACK() != null && op.expr() == null -> DerefExpr(acc, span(op))
+                else -> acc
+            }
+        }
+        return acc
+    }
+
+    private fun primary(ctx: LumosParser.PrimaryContext): StandardExpr = when {
+        ctx.PP() != null -> BuiltinPathExpr(
+            ctx.qualifiedName().NAME().map { it.text },
+            span(ctx.PP().symbol),
+        )
+
+        ctx.resultConstruct() != null -> ctx.resultConstruct().let {
+            ResultExpr(it.NAME(0).text, it.NAME(1).text, it.argList().expr().map(::expr), span(it))
+        }
+
+        ctx.NUM() != null -> numLit(ctx.NUM().text, span(ctx))
+        ctx.STRING() != null -> StringLit(unquote(ctx.STRING().text), span(ctx))
+        ctx.CHAR() != null -> CharLit(CharLiterals.parseDirect(ctx.CHAR().text), span(ctx))
+        ctx.CHAR_CODE() != null -> when (val c = CharLiterals.parseCode(ctx.CHAR_CODE().text)) {
+            is ParsedNumber.Ok -> CharLit(c.value, span(ctx))
+            is ParsedNumber.Invalid -> UnsupportedExpr(c.reason, span(ctx))
+        }
+
+        ctx.TRUE() != null -> BoolLit(true, span(ctx))
+        ctx.FALSE() != null -> BoolLit(false, span(ctx))
+        ctx.arrayLit() != null -> ArrayLit(
+            ctx.arrayLit().NAME()?.text,
+            ctx.arrayLit().expr().map { expr(it) },
+            span(ctx),
+        )
+        ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
+        ctx.ifExpr() != null -> ifExpr(ctx.ifExpr())
+        ctx.FAIL() != null -> FailExpr(ctx.expr()?.let { expr(it) }, span(ctx))
+        ctx.lambdaExpr() != null -> lambdaExpr(
+            ctx.lambdaExpr(),
+            ctx.label()?.NAME()?.text,
+            annotations(ctx.annotation()),
+        )
+        ctx.LSHARPLBRACE() != null -> NewExpr(
+            // 构造形态:NAME[...]#{...}(NAME 是构造备选的直接 token)。
+            ctx.qualifiedName().text,
+            ctx.fieldInit().map { it.NAME().text to expr(it.expr()) },
+            span(ctx),
+            typeArgs = ctx.type().map { type(it) },
+        )
+
+        ctx.expr() != null -> GroupExpr(expr(ctx.expr()), span(ctx))
+        ctx.block() != null -> BlockExpr(block(ctx.block()), span(ctx))
+        // 点接路径:单段 = 名字引用;多段折叠为字段链(alias.f 限定访问的载体)。
+        // 每段 fieldSpan = 段 token 自身位置(限定式重写后的悬停/跳转位)。
+        ctx.qualifiedName() != null -> {
+            val toks = ctx.qualifiedName().NAME()
+            toks.drop(1).fold(NameExpr(toks[0].text, span(toks[0].symbol)) as StandardExpr) { acc, t ->
+                FieldExpr(acc, t.text, span(ctx), span(t.symbol))
+            }
+        }
+        ctx.text == "()" -> BlockExpr(Block(emptyList(), span(ctx)), span(ctx))
+        else -> UnsupportedExpr("未知表达式", span(ctx))
+    }
+
+    private fun lambdaExpr(
+        ctx: LumosParser.LambdaExprContext,
+        label: String?,
+        annotations: List<Modifier> = emptyList(),
+    ): StandardExpr {
+        val params = ctx.lambdaParams()?.lambdaParam()?.map { lambdaParam(it) } ?: emptyList()
+        val parsedStmts = ctx.lambdaBody()?.stmt()?.map { stmt(it) } ?: emptyList()
+        // lambdaBody 的 stmt* 会贪婪吞掉末尾表达式；与块值语义一致，
+        // 把最后一个 ExprStmt 还原为尾表达式，否则 return 类型推断会丢值。
+        val tailExpr = ctx.lambdaBody()?.expr()?.let { expr(it) } ?: (parsedStmts.lastOrNull() as? ExprStmt)?.expr
+        val bodyStmts =
+            if (tailExpr != null && ctx.lambdaBody()?.expr() == null) parsedStmts.dropLast(1) else parsedStmts
+        return LambdaExpr(
+            params, Block(bodyStmts, span(ctx)), tailExpr, span(ctx),
+            label = label, annotations = annotations,
+        )
+    }
+
+    private fun lambdaParam(ctx: LumosParser.LambdaParamContext): Pair<String, TypeAst> {
+        return ctx.NAME().text to type(ctx.type())
+    }
+
+    private fun ifExpr(ctx: LumosParser.IfExprContext): IfExpr {
+        val elseBlock = when {
+            ctx.ifExpr() != null -> Block(
+                listOf(ExprStmt(ifExpr(ctx.ifExpr()), span(ctx.ifExpr()))), span(ctx.ifExpr())
+            )
+
+            ctx.block().size > 1 -> block(ctx.block(1))
+            else -> null
+        }
+        return IfExpr(expr(ctx.expr()), block(ctx.block(0)), elseBlock, span(ctx))
+    }
+
+    private fun matchExpr(ctx: LumosParser.MatchExprContext): StandardExpr = MatchExpr(
+        expr(ctx.expr()),
+        ctx.matchArm().map { arm ->
+            val alts = arm.pattern().map { pattern(it) }
+            val p = if (alts.size == 1) alts[0] else Pattern.Or(alts, span(arm))
+            MatchArm(p, expr(arm.expr()), span(arm))
+        },
+        span(ctx),
+    )
+
+    private fun pattern(ctx: LumosParser.PatternContext): Pattern = when {
+        ctx.resultPattern() != null -> ctx.resultPattern().let {
+            Pattern.Result(it.NAME(0).text, it.NAME(1).text, pattern(it.pattern()), span(it))
+        }
+
+        // 范围模式 lo..hi:两端都是无后缀整数(上界开区间,与 for 一致)。
+        ctx.NUM().size == 2 -> {
+            val lo = NumberLiterals.parse(ctx.NUM(0).text)
+            val hi = NumberLiterals.parse(ctx.NUM(1).text)
+            if (lo is NumLit.Int && lo.tag == null && hi is NumLit.Int && hi.tag == null) {
+                Pattern.Range(lo.value, hi.value, span(ctx))
+            } else {
+                Pattern.Invalid("范围模式两端必须是无后缀整数字面量", span(ctx))
+            }
+        }
+
+        ctx.NUM().size == 1 -> patternInt(NumberLiterals.parse(ctx.NUM(0).text), span(ctx))
+        ctx.TRUE() != null -> Pattern.Bool(true, span(ctx))
+        ctx.FALSE() != null -> Pattern.Bool(false, span(ctx))
+        ctx.CHAR() != null -> Pattern.Char(CharLiterals.parseDirect(ctx.CHAR().text), span(ctx))
+        ctx.CHAR_CODE() != null -> when (val c = CharLiterals.parseCode(ctx.CHAR_CODE().text)) {
+            is ParsedNumber.Ok -> Pattern.Char(c.value, span(ctx))
+            is ParsedNumber.Invalid -> Pattern.Invalid(c.reason, span(ctx))
+        }
+
+        ctx.NAME() != null && ctx.NAME().text == "_" && ctx.pattern() == null -> Pattern.Wildcard(span(ctx))
+        ctx.NAME() != null -> Pattern.Name(ctx.NAME().text, ctx.pattern()?.let { pattern(it) }, span(ctx))
+        else -> Pattern.Wildcard(span(ctx))
+    }
+
+    /** 模式整数字面量(十进制/进制共用):Pattern 无错误通道,带后缀或非法形态在此 fail-fast。 */
+    private fun patternInt(n: NumLit, span: Span): Pattern = when (n) {
+        is NumLit.Int if n.tag == null -> Pattern.Int(n.value, span)
+        // 与表达式侧 UnsupportedExpr 同款:降级为携带原因的节点,Check 报诊断
+        // (不再 error() 崩溃——lenient 装载下会拖垮其余声明的检查)。
+        is NumLit.Int -> Pattern.Invalid("match 模式字面量不支持类型后缀 '${n.tag}(第一版只支持无后缀的 i32)", span)
+        is NumLit.Flt -> Pattern.Invalid("match 模式字面量不支持浮点(${n.value})", span)
+        is NumLit.Bad -> Pattern.Invalid("match 模式字面量不合法：${n.reason}", span)
+    }
+
+    private fun fold(parts: List<StandardExpr>, ops: List<Token>, op: BinOp): StandardExpr {
+        if (parts.size == 1) return parts[0]
+        var acc = parts[0]
+        for (i in 1 until parts.size) {
+            acc = BinaryExpr(op, acc, parts[i], span(ops[i - 1]))
+        }
+        return acc
+    }
+
+    /** NUM 字面量:按解析结果分整/浮(456'f32 无点浮点在解析层已判浮)。 */
+    private fun numLit(raw: String, span: Span): StandardExpr =
+        when (val n = NumberLiterals.parse(raw)) {
+            is NumLit.Int -> IntLit(n.value, n.tag, span)
+            is NumLit.Flt -> FloatLit(n.value, n.tag, span)
+            is NumLit.Bad -> UnsupportedExpr(n.reason, span)
+        }
+
+    private fun unquote(raw: String): String =
+        raw.substring(1, raw.length - 1).replace("\\\"", "\"").replace("\\n", "\n")
+
+    private fun span(ctx: ParserRuleContext): Span = span(ctx.start)
+    private fun span(token: Token): Span = Span(token.line, token.charPositionInLine)
+}

@@ -2,7 +2,7 @@ package lumos.sema
 
 import lumos.builtin.BuiltinTree
 import lumos.ast.*
-import lumos.ast.standard.*
+import lumos.standard.ast.*
 import lumos.diag.Category
 import java.util.*
 import kotlin.collections.*

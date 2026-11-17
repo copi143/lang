@@ -1,0 +1,265 @@
+package lumos.standard.ast
+
+/** 纯前端语法节点：仅 parse 构造、Check / Desugar 消费（之后由 Core 接管）。 */
+
+import java.math.BigInteger
+
+import lumos.ast.*
+import lumos.diag.Span
+
+sealed interface StandardNode : Node
+
+data class Program(
+    val decls: List<Decl>,
+    override val span: Span = Span.none,
+    /** 声明 -> 来源文件(Load 装载时回填；身份语义,LSP 跳转与诊断归属用)。 */
+    val declFiles: MutableMap<Decl, String> = java.util.IdentityHashMap(),
+    /** 类型名 -> 符号(Check 登记后填充;LSP 类型名悬停/跳转用)。 */
+    val typeSymbols: MutableMap<String, Symbol> = mutableMapOf(),
+    /** 文件根装载产物(文件键 → 模块信息;Check 的文件语境解析用)。多文件为非空。 */
+    val fileModules: Map<String, lumos.standard.parse.FileModule>? = null,
+) : StandardNode
+
+data class UseDecl(
+    val path: String,
+    override val span: Span,
+    /** 左别名;null = 省略(文件 stem,- 格式化为 _)。 */
+    val alias: String? = null,
+    /** pub use:导入并转发(目标 pub 面并入本文件导出面)。 */
+    val pub: Boolean = false,
+) : Decl {
+    override val name: String get() = alias ?: path
+}
+
+data class UnsupportedDecl(
+    override val name: String,
+    val reason: String,
+    override val span: Span,
+) : Decl
+
+data class Block(val stmts: List<Stmt>, override val span: Span) : StandardNode
+
+sealed interface Stmt : StandardNode
+
+data class BindStmt(
+    val kind: BindKind,
+    val name: String,
+    val type: TypeAst?,
+    val value: StandardExpr,
+    override val span: Span,
+) : Stmt
+
+data class AssignStmt(val target: LValue, val value: StandardExpr, override val span: Span) : Stmt
+
+data class IfStmt(
+    val cond: StandardExpr,
+    val thenBlock: Block,
+    val elseBlock: Block?,
+    override val span: Span,
+) : Stmt
+
+data class WhileStmt(
+    val cond: StandardExpr,
+    val body: Block,
+    val label: String?,
+    override val span: Span,
+) : Stmt
+
+data class ForStmt(
+    val name: String,
+    val start: StandardExpr,
+    val end: StandardExpr?,
+    val body: Block,
+    val label: String?,
+    override val span: Span,
+) : Stmt
+
+data class ReturnStmt(
+    val value: StandardExpr?,
+    override val span: Span,
+    /** `return@name`：指定的具名函数（名字即标签）；null 表示最近的具名函数。 */
+    val label: String? = null,
+) : Stmt
+
+data class LeaveStmt(
+    val value: StandardExpr?,
+    override val span: Span,
+    /** `leave@name`：要退出的外层 lambda 标签；null 表示当前 lambda。 */
+    val label: String? = null,
+) : Stmt
+
+data class BreakStmt(val label: String?, override val span: Span) : Stmt
+
+data class ContinueStmt(val label: String?, override val span: Span) : Stmt
+
+/** `with pin x { ... }`：x 在块内冻结，禁止 mut 赋值/移动/释放/传给 mut 函数/返回。
+   `&x.field` 产生 `[U]`，仅在 pin 块内有效，不可逃逸。 */
+data class PinStmt(
+    val name: String,
+    val body: Block,
+    override val span: Span,
+) : Stmt
+
+data class ExprStmt(val expr: StandardExpr, override val span: Span) : Stmt
+
+data class UnsupportedStmt(val reason: String, override val span: Span) : Stmt
+
+sealed interface LValue : StandardNode
+
+data class NameLValue(val name: String, override val span: Span) : LValue {
+    var symbol: Symbol? = null
+}
+
+data class FieldLValue(val receiver: LValue, val field: String, override val span: Span) : LValue
+
+data class IndexLValue(val receiver: LValue, val index: StandardExpr, override val span: Span) : LValue
+
+data class DerefLValue(val expr: StandardExpr, override val span: Span) : LValue
+
+sealed class StandardExpr : StandardNode, Expr()
+
+data class IntLit(
+    val value: BigInteger,
+    val tag: String? = null,
+    override val span: Span,
+) : StandardExpr()
+
+data class FloatLit(val value: Double, val tag: String? = null, override val span: Span) : StandardExpr()
+
+data class StringLit(val value: String, override val span: Span) : StandardExpr()
+
+data class CharLit(val value: Int, override val span: Span) : StandardExpr()
+
+data class BoolLit(val value: Boolean, override val span: Span) : StandardExpr()
+
+data class NameExpr(val name: String, override val span: Span) : StandardExpr() {
+    var symbol: Symbol? = null
+}
+
+data class BinaryExpr(val op: BinOp, val left: StandardExpr, val right: StandardExpr, override val span: Span) :
+    StandardExpr()
+
+data class UnaryMinus(val inner: StandardExpr, override val span: Span) : StandardExpr()
+
+/** 逻辑非(!b):纯语法糖,Check 后去糖为 b == false。 */
+data class NotExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
+
+/** 按位非 `~x`;整数补码下等价于 xor 全 1,Desugar 按操作数类型展开。 */
+data class BitNotExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
+
+/** 转换运算的语法形态:as 只准值保持,to 是规范化,bitcast 是重解释(见 docs/conversions.md)。 */
+enum class CastOp { As, AsQ, To, Bitcast }
+
+data class CastExpr(
+    val inner: StandardExpr,
+    val target: TypeAst,
+    val op: CastOp = CastOp.As,
+    override val span: Span,
+) : StandardExpr()
+
+data class FieldExpr(
+    var receiver: StandardExpr,
+    var field: String,
+    override val span: Span,
+    /** 字段名自身的位置(调用点重写后 callee 的悬停/跳转位；缺省用整段)。 */
+    val fieldSpan: Span? = null,
+    /** Check 重写为名字引用(模块常量限定访问);Desugar 按名产出，不走字段。 */
+    var asNameRef: Boolean = false,
+) : StandardExpr()
+
+data class IndexExpr(val receiver: StandardExpr, val index: StandardExpr, override val span: Span) : StandardExpr()
+
+/** 指针解引用 `ptr[]`：读取指针指向的值。仅 `[T]` 允许，`Addr[T]` 必须先 bitcast 转为 `[T]`。 */
+data class DerefExpr(val receiver: StandardExpr, override val span: Span) : StandardExpr()
+
+data class CallExpr(
+    /** 泛型调用在 Check 重写为裸名字(单态化通道解析);UFCS 合并实参也在此写回。 */
+    var callee: StandardExpr,
+    var args: List<StandardExpr>,
+    override val span: Span,
+    /** 泛型调用点由 Check 回填的类型实参(单态化消费；非泛型调用为 null)。 */
+    var instantiation: List<SemaType>? = null,
+    /** 契约身份分派(泛型体内的能力调用;Desugar → CoreDispatchCall)。 */
+    var dispatch: lumos.ast.ContractIdentity? = null,
+) : StandardExpr()
+
+data class NewExpr(
+    /** 泛型构造时为模板名;Check 解析后回填为实例化修饰名(Box[i32]#{…} → Box$i32)。 */
+    var typeName: String,
+    val fields: List<Pair<String, StandardExpr>>,
+    override val span: Span,
+    /** 构造位书写的类型实参(Box[i32]#{…} 的 [i32]);Check 消费后清空。 */
+    var typeArgs: List<TypeAst> = emptyList(),
+) : StandardExpr()
+
+/** 数组字面量 `#[e, ...]`;elemTypeName 是可选的显式元素类型标注(`i32#[1, 2]`)。 */
+data class ArrayLit(
+    val elemTypeName: String?,
+    val elements: List<StandardExpr>,
+    override val span: Span,
+) : StandardExpr()
+
+data class GroupExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
+
+/** 内建根路径表达式(%%text.len):只在类型位与调用位合法，树路径解析。 */
+data class BuiltinPathExpr(val segments: List<String>, override val span: Span) : StandardExpr()
+
+data class WrapExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
+
+data class ResultExpr(
+    val qualifier: String, val variant: String, val args: List<StandardExpr>, override val span: Span,
+) : StandardExpr()
+
+data class MatchExpr(val scrutinee: StandardExpr, val arms: List<MatchArm>, override val span: Span) : StandardExpr()
+
+data class CatchExpr(
+    val left: StandardExpr,
+    val right: StandardExpr,
+    override val span: Span,
+    val errBind: String? = null,
+) : StandardExpr()
+
+data class IfExpr(
+    val cond: StandardExpr,
+    val thenBlock: Block,
+    val elseBlock: Block?,
+    override val span: Span,
+) : StandardExpr()
+
+data class BlockExpr(val block: Block, override val span: Span) : StandardExpr()
+
+data class FailExpr(val value: StandardExpr?, override val span: Span) : StandardExpr()
+
+data class LambdaExpr(
+    val params: List<Pair<String, TypeAst>>,
+    val body: Block,
+    val tailExpr: StandardExpr?,
+    override val span: Span,
+    var inferredRetType: SemaType = SemaType.Unit,
+    var inferredColor: Color = Color.Fun,
+    var inferredFunType: SemaType.Fun? = null,
+    val captures: MutableList<Capture> = mutableListOf(),
+    /** 词法外层具名函数；lambda 内的 return/fail 非局部跳转到它。 */
+    var returnTarget: FunDecl? = null,
+    /** lambda 内含 return 或 fail，需要非局部退出通道。 */
+    var hasNonLocalExit: Boolean = false,
+    /** lambda 子树内含跨 lambda 的 `leave@outer`：本 lambda 也不得逃逸。 */
+    var hasLambdaExit: Boolean = false,
+    /** lambda 标签（`name@{ ... }`）；`leave@name` 据此定位。 */
+    val label: String? = null,
+    /** lambda 前缀修饰，如 `@inline { -> ... }`。 */
+    val annotations: List<Modifier> = emptyList(),
+) : StandardExpr()
+
+data class UnsupportedExpr(val reason: String, override val span: Span) : StandardExpr()
+
+data class MatchArm(val pattern: Pattern, val result: StandardExpr, override val span: Span) : StandardNode
+
+data class Capture(
+    val name: String,
+    /** 捕获类型：整型伪值物化时回写(见 Check.materializeSymbol)。 */
+    var type: SemaType,
+    val isMutable: Boolean,
+    val symbol: Symbol? = null,
+    override val span: Span = Span.none,
+) : StandardNode

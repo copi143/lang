@@ -1,7 +1,7 @@
 package lumos.sema
 
 import lumos.ast.*
-import lumos.ast.standard.*
+import lumos.standard.ast.*
 import lumos.builtin.BuiltinTypes
 
 // 表示决策：哪些 struct 是 flat（C 值语义结构体，无堆无 rc），哪些保持 boxed（Obj*）。

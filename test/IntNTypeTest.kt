@@ -2,7 +2,7 @@ package lumos
 
 import lumos.ast.*
 import lumos.ast.low.LowType
-import lumos.low.CoreToLow
+import lumos.core.lowering.CoreToLow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
