@@ -29,13 +29,13 @@ internal fun CoreToLow.FunctionLowering.lowerVariantConstruct(
     val arg = lowerExpr(expr.args.single())
     var pv = arg.value
     if (sym.variantTypeName in ctx.variantMixed) {
-        if (argSema is SemaType.Bits && argSema.arith == lumos.ast.NumArith.Float) {
+        if (argSema is SemaType.Bits && argSema.arith == NumArith.Float) {
             val slotTy = if (argSema.width == 64) LowI64 else LowI32
             val bits = builder.temp(slotTy)
             builder.emit(LowCast(bits, pv, slotTy, LowCastKind.BitCast))
             pv = bits
         } else if ((argSema is SemaType.Bits && argSema.width <= 32) || argSema == SemaType.Bool) {
-            val kind = if (argSema == SemaType.Bool || (argSema as? SemaType.Bits)?.arith == lumos.ast.NumArith.Unsigned) {
+            val kind = if (argSema == SemaType.Bool || (argSema as? SemaType.Bits)?.arith == NumArith.Unsigned) {
                 LowCastKind.ZExt
             } else {
                 LowCastKind.SExt
@@ -45,7 +45,7 @@ internal fun CoreToLow.FunctionLowering.lowerVariantConstruct(
             pv = w
         } else if (argSema is SemaType.Bits && argSema.width in 33..64) {
             // i64 槽通道：33..64 位标量按符号性扩展到 i64 入槽(读出截回)。
-            val kind = if (argSema.arith == lumos.ast.NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
+            val kind = if (argSema.arith == NumArith.Unsigned) LowCastKind.ZExt else LowCastKind.SExt
             val w = builder.temp(LowI64)
             builder.emit(LowCast(w, pv, LowI64, kind))
             pv = w
@@ -167,12 +167,12 @@ internal fun CoreToLow.FunctionLowering.readMixedPayload(
         callRt(w, "rt_slot_i64", listOf(v.value, ctx.oneI32))
         borrowReceiver(v, scrutType)
         val r = builder.temp(ctx.lowTypeOf(payloadType))
-        val kind = if (payloadType.arith == lumos.ast.NumArith.Float) LowCastKind.BitCast else LowCastKind.Trunc
+        val kind = if (payloadType.arith == NumArith.Float) LowCastKind.BitCast else LowCastKind.Trunc
         builder.emit(LowCast(r, w, ctx.lowTypeOf(payloadType), kind))
         LV(r, false)
     }
 
-    payloadType is SemaType.Bits && payloadType.arith == lumos.ast.NumArith.Float -> {
+    payloadType is SemaType.Bits && payloadType.arith == NumArith.Float -> {
         // f32 载荷:位模式在槽低 4 字节,BitCast 还原。
         val raw = builder.temp(LowI32)
         callRt(raw, "rt_slot_i32", listOf(v.value, ctx.oneI32))
@@ -186,9 +186,9 @@ internal fun CoreToLow.FunctionLowering.readMixedPayload(
         val raw = builder.temp(LowI32)
         callRt(raw, "rt_slot_i32", listOf(v.value, ctx.oneI32))
         borrowReceiver(v, scrutType)
-        when {
-            payloadType == SemaType.Bool -> LV(truncI32ToBool(raw), false)
-            payloadType is SemaType.Bits && payloadType.width < 32 -> {
+        when (payloadType) {
+            SemaType.Bool -> LV(truncI32ToBool(raw), false)
+            is SemaType.Bits if payloadType.width < 32 -> {
                 val r = builder.temp(ctx.lowTypeOf(payloadType))
                 builder.emit(LowCast(r, raw, ctx.lowTypeOf(payloadType), LowCastKind.Trunc))
                 LV(r, false)

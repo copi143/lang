@@ -125,7 +125,11 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
         is CoreForStmt -> {
             val (startPre, start) = rewriteExpr(stmt.start)
             val (endPre, end) = stmt.end?.let(::rewriteExpr) ?: (emptyList<CoreStmt>() to null)
-            startPre + endPre + listOf(stmt.copy(start = start, end = end))
+            buildList {
+                addAll(startPre)
+                addAll(endPre)
+                addAll(listOf(stmt.copy(start = start, end = end)))
+            }
         }
 
         is CoreBreakStmt -> listOf(stmt)

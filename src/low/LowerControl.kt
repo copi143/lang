@@ -38,7 +38,6 @@ internal fun CoreToLow.FunctionLowering.lowerBlock(block: CoreBlock, scoped: Boo
 internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
     when (stmt) {
         is CoreBindStmt -> lowerBindStmt(stmt)
-
         is CoreAssignStmt -> lowerAssignStmt(stmt)
 
         is CoreExprStmt -> {
@@ -47,11 +46,8 @@ internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
         }
 
         is CoreMultiBranch -> lowerMulti(stmt)
-
         is CoreExitStmt -> lowerExit(stmt)
-
         is CoreScopeStmt -> lowerBlock(stmt.block)
-
         is CoreWhileStmt -> lowerWhile(stmt)
 
         is CoreBreakStmt -> {

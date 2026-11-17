@@ -5,7 +5,7 @@ import lumos.ast.FunDecl
 import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.ast.standard.Block
-import lumos.core.CoreCheck
+import lumos.core.CoreVerifier
 import lumos.diag.Span
 import kotlin.test.*
 
@@ -115,7 +115,7 @@ class CoreAstTest {
             ),
         )
 
-        val error = assertFailsWith<IllegalStateException> { CoreCheck(program).check() }
+        val error = assertFailsWith<IllegalStateException> { CoreVerifier(program).verify(CoreForm.Analyzed, "CoreCheck") }
         assertTrue(error.message!!.contains("missing"))
     }
 

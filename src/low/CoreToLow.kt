@@ -176,24 +176,24 @@ class CoreToLow {
             super.walkStmt(stmt)
         }
 
-        override fun walkExpr(e: CoreExpr) {
-            if (e !is CoreLambdaExpr) {
-                super.walkExpr(e)
+        override fun walkExpr(expr: CoreExpr) {
+            if (expr !is CoreLambdaExpr) {
+                super.walkExpr(expr)
                 return
             }
-            if (e.hasNonLocalExit) {
+            if (expr.hasNonLocalExit) {
                 any = true
-                e.exitTarget?.let { targets += it.frameId }
+                expr.exitTarget?.let { targets += it.frameId }
             }
             val saved = subtreeNeeds
             subtreeNeeds = false
-            lambdaStack.addLast(e.frameId)
+            lambdaStack.addLast(expr.frameId)
             val childTargets = LinkedHashSet<Int>()
             targetSetStack.addLast(childTargets)
-            super.walkExpr(e)
+            super.walkExpr(expr)
             targetSetStack.removeLast()
             lambdaStack.removeLast()
-            closeLambda(e, childTargets, saved)
+            closeLambda(expr, childTargets, saved)
         }
 
         /**
@@ -494,13 +494,12 @@ class CoreToLow {
     internal fun ffiViewStructType(name: String): LowType.Struct {
         val decl = structDecls.getValue(name)
         val fields = decl.fields.map { f ->
-            val sema = f.sema ?: SemaType.Error
-            when {
-                sema == SemaType.Bool -> LowI8
-                sema is SemaType.Bits && sema.arith == NumArith.Float -> LowType.Float(sema.width)
-                sema is SemaType.Bits -> LowType.Int(sema.width)
-                sema is SemaType.FfiStruct -> ffiStructTypes.getValue(sema.name)
-                sema is SemaType.Struct -> ffiViewStructType(sema.name)
+            when (val sema = f.sema ?: SemaType.Error) {
+                SemaType.Bool -> LowI8
+                is SemaType.Bits if sema.arith == NumArith.Float -> LowType.Float(sema.width)
+                is SemaType.Bits -> LowType.Int(sema.width)
+                is SemaType.FfiStruct -> ffiStructTypes.getValue(sema.name)
+                is SemaType.Struct -> ffiViewStructType(sema.name)
                 else -> error("CoreToLow: ffi 视图字段域外的类型 $sema")
             }
         }
@@ -518,18 +517,19 @@ class CoreToLow {
         var maxAlign = 1
         val fields = mutableListOf<Pair<Int, Int>>()
         for (f in decl.fields) {
-            val sema = f.sema ?: SemaType.Error
-            val (bytes, align) = when {
-                sema == SemaType.Bool -> 1 to 1
-                sema is SemaType.Bits -> sema.width / 8 to sema.width / 8
-                sema is SemaType.FfiStruct -> {
+            val (bytes, align) = when (val sema = f.sema ?: SemaType.Error) {
+                SemaType.Bool -> 1 to 1
+                is SemaType.Bits -> sema.width / 8 to sema.width / 8
+                is SemaType.FfiStruct -> {
                     buildFfiStructLayouts()
                     ffiStructSizes.getValue(sema.name) to ffiStructAligns.getValue(sema.name)
                 }
-                sema is SemaType.Struct -> {
+
+                is SemaType.Struct -> {
                     val sub = ffiViewLayout(sema.name)
                     sub.size to sub.align
                 }
+
                 else -> error("CoreToLow: ffi 视图字段域外的类型 $sema")
             }
             cursor = (cursor + align - 1) / align * align
@@ -721,7 +721,7 @@ class CoreToLow {
                 )
             }
             builder.position(builder.newLabel("entry"))
-            coreFun!!.params.forEachIndexed(::prologueParam)
+            coreFun.params.forEachIndexed(::prologueParam)
             maybeAllocNlFrame()
             lowerBlock(coreFun.body)
             if (!builder.terminated()) {

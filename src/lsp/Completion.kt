@@ -4,9 +4,11 @@ import lumos.ast.*
 import lumos.ast.standard.*
 import lumos.builtin.BuiltinTypes
 import lumos.diag.DiagnosticBag
+import lumos.diag.Span
 import lumos.lsp.Completion.SENTINEL
 import lumos.parse.Load
 import lumos.parse.LumosLexer
+import lumos.sema.Check
 import org.antlr.v4.runtime.CharStreams
 import org.antlr.v4.runtime.Token
 import org.eclipse.lsp4j.CompletionItemKind
@@ -69,10 +71,10 @@ object Completion {
             null
         }
         // 尽力 Check:失败不致命——登记过的内建名录与已回填的符号照常可用。
-        var checker: lumos.sema.Check? = null
+        var checker: Check? = null
         if (program != null) {
             try {
-                checker = lumos.sema.Check(DiagnosticBag()).also { it.check(program) }
+                checker = Check(DiagnosticBag()).also { it.check(program) }
             } catch (_: Exception) {
                 // 残缺代码常态;已回填的部分符号保留在 AST 上。
             }
@@ -142,7 +144,7 @@ object Completion {
 
     private fun dotCandidates(
         program: Program?,
-        checker: lumos.sema.Check?,
+        checker: Check?,
         receiver: String?,
         line0: Int,
         colU16: Int,
@@ -241,7 +243,7 @@ object Completion {
             name: String,
             typeText: String?,
             ctorStruct: String?,
-            span: lumos.diag.Span,
+            span: Span,
             semaType: SemaType? = null,
         ) {
             if (name == "_" || name.isEmpty()) return
@@ -261,7 +263,7 @@ object Completion {
             )
         }
 
-        override fun onForVar(name: String, span: lumos.diag.Span) {
+        override fun onForVar(name: String, span: Span) {
             bind(name, null, null, span)
         }
 
@@ -304,10 +306,9 @@ object Completion {
         if (program == null) return null
         val cursor = Cursor(line0 + 1, colU16)
         // 与 localsAt 同启发:声明起点在光标前的最后一个函数(无区间信息)。
-        val enclosing = program.decls.filterIsInstance<FunDecl>()
-            .filter { it.span.line <= cursor.line }.lastOrNull() ?: return null
+        val enclosing = program.decls.filterIsInstance<FunDecl>().lastOrNull { it.span.line <= cursor.line } ?: return null
         var best: Symbol? = null
-        var bestSpan: lumos.diag.Span? = null
+        var bestSpan: Span? = null
 
         fun visit(e: StandardExpr?) {
             when (e) {
@@ -357,7 +358,7 @@ object Completion {
         return best
     }
 
-    private fun later(a: lumos.diag.Span, b: lumos.diag.Span): Boolean =
+    private fun later(a: Span, b: Span): Boolean =
         a.line > b.line || (a.line == b.line && a.col > b.col)
 
     // ---------------------------------------------------------------- 工具

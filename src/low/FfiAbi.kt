@@ -1,6 +1,5 @@
 package lumos.low
 
-import lumos.ast.FfiStructDecl
 import lumos.ast.NumArith
 import lumos.ast.SemaType
 import lumos.ast.core.CoreFunction
@@ -53,7 +52,7 @@ private data class FfiLeaf(val offset: Int, val size: Int, val isFloat: Boolean)
 
 /** SysV 块化:≤16 字节结构 → 每块 (是否整型, 寄存器类型, 偏移);>16 字节 → null(MEMORY)。 */
 private fun CoreToLow.ffiClassifyChunks(size: Int, leaves: List<FfiLeaf>): List<FfiChunk>? {
-    if (size <= 0 || size > 16) return null
+    if (size !in 1..16) return null
     val nChunks = (size + 7) / 8
     val chunks = mutableListOf<FfiChunk>()
     for (c in 0 until nChunks) {
@@ -67,9 +66,9 @@ private fun CoreToLow.ffiClassifyChunks(size: Int, leaves: List<FfiLeaf>): List<
             LowType.Int(used * 8)
         } else {
             val floats = inChunk.filter { it.isFloat }
-            when {
-                floats.size == 1 && floats[0].size == 8 -> LowType.Float(64)
-                floats.size == 1 && lo + 4 >= size -> LowType.Float(32)
+            when (floats.size) {
+                1 if floats[0].size == 8 -> LowType.Float(64)
+                1 if lo + 4 >= size -> LowType.Float(32)
                 else -> {
                     // 两 float 同块:double 位等价于 <2 x float>(寄存器内容一致)。
                     loadAsInt = true
@@ -83,29 +82,29 @@ private fun CoreToLow.ffiClassifyChunks(size: Int, leaves: List<FfiLeaf>): List<
 }
 
 /** 聚合类型的扁平叶子(递归展开嵌套)。 */
-private fun CoreToLow.ffiLeavesOf(sema: SemaType, base: Int, out: MutableList<FfiLeaf>) {
-    when {
-        sema == SemaType.Bool -> out += FfiLeaf(base, 1, false)
-        sema is SemaType.Bits && sema.arith == NumArith.Float -> out += FfiLeaf(base, sema.width / 8, true)
-        sema is SemaType.Bits -> out += FfiLeaf(base, sema.width / 8, false)
-        sema is SemaType.FfiStruct -> {
-            val slots = ffiFieldLayouts.getValue(sema.name)
-            val decl = ffiStructDecls.getValue(sema.name)
-            decl.fields.forEachIndexed { i, f ->
-                ffiLeavesOf(f.sema ?: SemaType.Error, base + slots[i].first, out)
-            }
+private fun CoreToLow.ffiLeavesOf(sema: SemaType, base: Int, out: MutableList<FfiLeaf>): Unit = when (sema) {
+    SemaType.Bool -> out += FfiLeaf(base, 1, false)
+    is SemaType.Bits if sema.arith == NumArith.Float -> out += FfiLeaf(base, sema.width / 8, true)
+    is SemaType.Bits -> out += FfiLeaf(base, sema.width / 8, false)
+    is SemaType.FfiStruct -> {
+        val slots = ffiFieldLayouts.getValue(sema.name)
+        val decl = ffiStructDecls.getValue(sema.name)
+        decl.fields.forEachIndexed { i, f ->
+            ffiLeavesOf(f.sema ?: SemaType.Error, base + slots[i].first, out)
         }
-        sema is SemaType.Struct -> {
-            // 普通 struct 视图:扁平 C 字段按视图布局展开。
-            var off = base
-            for ((bytes, align, lowTy) in ffiViewFlatFields(sema.name)) {
-                off = (off + align - 1) / align * align
-                out += FfiLeaf(off, bytes, lowTy is LowType.Float)
-                off += bytes
-            }
-        }
-        else -> error("FfiAbi: 聚合参数域外的类型 $sema")
     }
+
+    is SemaType.Struct -> {
+        // 普通 struct 视图:扁平 C 字段按视图布局展开。
+        var off = base
+        for ((bytes, align, lowTy) in ffiViewFlatFields(sema.name)) {
+            off = (off + align - 1) / align * align
+            out += FfiLeaf(off, bytes, lowTy is LowType.Float)
+            off += bytes
+        }
+    }
+
+    else -> error("FfiAbi: 聚合参数域外的类型 $sema")
 }
 
 /** 聚合参数的 C 视图 Low 类型(物化 alloca 的类型)。 */
@@ -124,6 +123,7 @@ internal fun CoreToLow.ffiViewLowType(sema: SemaType): LowType = when (sema) {
         }
         LowType.Struct("${sema.name}.view", lowFields)
     }
+
     else -> error("FfiAbi: 聚合类型 $sema")
 }
 
@@ -139,6 +139,7 @@ internal fun CoreToLow.ffiAggregateSize(sema: SemaType): Int = when (sema) {
         }
         (cursor + maxAlign - 1) / maxAlign * maxAlign
     }
+
     else -> error("FfiAbi: 聚合类型 $sema")
 }
 
@@ -156,8 +157,11 @@ internal fun CoreToLow.ffiSigPlanOf(coreFun: CoreFunction): FfiSigPlan {
         if (!isFfiAggregate(sema)) return@map FfiArgPlan.SCALAR
         val size = ffiAggregateSize(sema)
         val leaves = buildList { ffiLeavesOf(sema, 0, this) }
-        val chunks = ffiClassifyChunks(size, leaves)
-        if (chunks == null) return@map FfiArgPlan(byval = true, chunks = emptyList(), viewOf = viewNameOf(sema))
+        val chunks = ffiClassifyChunks(size, leaves) ?: return@map FfiArgPlan(
+            byval = true,
+            chunks = emptyList(),
+            viewOf = viewNameOf(sema),
+        )
         val needInt = chunks.count { it.isInt }
         val needSse = chunks.count { !it.isInt }
         if (needInt > intRegs || needSse > sseRegs) {
@@ -170,8 +174,12 @@ internal fun CoreToLow.ffiSigPlanOf(coreFun: CoreFunction): FfiSigPlan {
 
     val retSema = coreFun.retType?.takeUnless { it == SemaType.Unit }
     val ret = when {
-        retSema == null || !isFfiAggregate(retSema) ->
-            FfiRetPlan(sret = false, chunks = emptyList(), materializeOf = null)
+        retSema == null || !isFfiAggregate(retSema) -> FfiRetPlan(
+            sret = false,
+            chunks = emptyList(),
+            materializeOf = null,
+        )
+
         else -> {
             val size = ffiAggregateSize(retSema)
             val leaves = buildList { ffiLeavesOf(retSema, 0, this) }
@@ -179,7 +187,13 @@ internal fun CoreToLow.ffiSigPlanOf(coreFun: CoreFunction): FfiSigPlan {
             val materializeOf = (retSema as? SemaType.Struct)?.name
             val ffiOf = (retSema as? SemaType.FfiStruct)?.name
             when {
-                chunks == null -> FfiRetPlan(sret = true, chunks = emptyList(), materializeOf = materializeOf, ffiOf = ffiOf)
+                chunks == null -> FfiRetPlan(
+                    sret = true,
+                    chunks = emptyList(),
+                    materializeOf = materializeOf,
+                    ffiOf = ffiOf,
+                )
+
                 else -> FfiRetPlan(sret = false, chunks = chunks, materializeOf = materializeOf, ffiOf = ffiOf)
             }
         }
@@ -187,8 +201,7 @@ internal fun CoreToLow.ffiSigPlanOf(coreFun: CoreFunction): FfiSigPlan {
     return FfiSigPlan(args, ret)
 }
 
-internal fun CoreToLow.isFfiAggregate(sema: SemaType): Boolean =
-    sema is SemaType.FfiStruct || sema is SemaType.Struct
+internal fun CoreToLow.isFfiAggregate(sema: SemaType): Boolean = sema is SemaType.FfiStruct || sema is SemaType.Struct
 
 private fun viewNameOf(sema: SemaType): String? = (sema as? SemaType.Struct)?.name
 private fun materializeNameOf(sema: SemaType): String? = (sema as? SemaType.Struct)?.name
@@ -196,10 +209,9 @@ private fun materializeNameOf(sema: SemaType): String? = (sema as? SemaType.Stru
 /** 展开后的 Sig.ret:单块裸类型 / 多块字面结构体 / sret 时 null(结果经首个指针参数)。 */
 internal fun CoreToLow.ffiRetLowType(plan: FfiRetPlan, retSema: SemaType?): LowType? = when {
     plan.sret -> null
-    plan.chunks.isEmpty() -> retSema
-        ?.takeUnless { it == SemaType.Unit }
-        ?.let { lowTypeOf(it) }
+    plan.chunks.isEmpty() -> retSema?.takeUnless { it == SemaType.Unit }?.let { lowTypeOf(it) }
         ?.let { if (it is LowType.Int) LowType.Int(abiIntWidth(it.width)) else it }
+
     plan.chunks.size == 1 -> plan.chunks[0].lowTy
     else -> LowType.Struct("ffi.ret", plan.chunks.map { it.lowTy })
 }

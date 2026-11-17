@@ -1,21 +1,13 @@
 package lumos.core
 
-import lumos.ast.BindKind
-import lumos.ast.ContractIdentity
-import lumos.ast.FunSymbol
-import lumos.ast.LocalSymbol
-import lumos.ast.ParamSymbol
-import lumos.ast.SemaType
+import lumos.ast.*
 import lumos.ast.core.*
 import lumos.diag.Category
 import lumos.diag.CompileError
-import lumos.sema.TypeDisplay
-import lumos.sema.containsVar
-import lumos.sema.genericConstraintDiagnosticMessage
-import lumos.sema.inferGenericDomains
-import lumos.sema.mangleGeneric
-import lumos.sema.missingGenericConstraintDemands
-import lumos.sema.substituteVars
+import lumos.diag.Diagnostic
+import lumos.diag.Severity
+import lumos.diag.Span
+import lumos.sema.*
 
 /**
  * 泛型单态化(设计见 docs/core-revision.md §15.6):结构下降完成后、
@@ -38,6 +30,7 @@ class Monomorphize(
 ) {
     private val templates = program.functions.filter { it.genericParams.isNotEmpty() }
         .associateBy { it.name }
+
     /** 含跨模板传递后的有效约束；键为模板名，值为约束参数到需求集。 */
     private val effectiveConstraintDemands: Map<String, Map<String, Set<ContractIdentity>>> by lazy {
         computeEffectiveConstraintDemands()
@@ -142,31 +135,33 @@ class Monomorphize(
         out: MutableSet<String>,
     ) {
         if (targetType == null || actualType == null) return
-        when {
-            targetType is SemaType.Var && targetType.name == targetVar -> {
+        when (targetType) {
+            is SemaType.Var if targetType.name == targetVar -> {
                 if (actualType is SemaType.Var && actualType.name in outerVars) out += actualType.name
             }
 
-            targetType is SemaType.Array && actualType is SemaType.Array ->
+            is SemaType.Array if actualType is SemaType.Array ->
                 collectConstraintSources(targetType.elem, actualType.elem, targetVar, outerVars, out)
 
-            targetType is SemaType.Or && actualType is SemaType.Or -> {
+            is SemaType.Or if actualType is SemaType.Or -> {
                 collectConstraintSources(targetType.ok, actualType.ok, targetVar, outerVars, out)
                 collectConstraintSources(targetType.err, actualType.err, targetVar, outerVars, out)
             }
 
-            targetType is SemaType.Fun && actualType is SemaType.Fun -> {
+            is SemaType.Fun if actualType is SemaType.Fun -> {
                 targetType.params.zip(actualType.params).forEach { (target, actual) ->
                     collectConstraintSources(target, actual, targetVar, outerVars, out)
                 }
                 collectConstraintSources(targetType.ret, actualType.ret, targetVar, outerVars, out)
             }
 
-            targetType is SemaType.Ptr && actualType is SemaType.Ptr ->
+            is SemaType.Ptr if actualType is SemaType.Ptr ->
                 collectConstraintSources(targetType.elem, actualType.elem, targetVar, outerVars, out)
 
-            targetType is SemaType.Addr && actualType is SemaType.Addr ->
+            is SemaType.Addr if actualType is SemaType.Addr ->
                 collectConstraintSources(targetType.elem, actualType.elem, targetVar, outerVars, out)
+
+            else -> Unit
         }
     }
 
@@ -174,7 +169,7 @@ class Monomorphize(
     private fun validateTemplateConstraints(
         template: CoreFunction,
         domains: List<SemaType>,
-        span: lumos.diag.Span,
+        span: Span,
     ) {
         val demands = effectiveConstraintDemands[template.name].orEmpty()
         for ((param, demand) in demands) {
@@ -186,10 +181,10 @@ class Monomorphize(
             if (missing.isEmpty()) continue
             throw CompileError(
                 listOf(
-                    lumos.diag.Diagnostic(
+                    Diagnostic(
                         span,
                         genericConstraintDiagnosticMessage(concrete, param, missing),
-                        lumos.diag.Severity.Error,
+                        Severity.Error,
                         Category.Type,
                     ),
                 ),
@@ -259,7 +254,7 @@ class Monomorphize(
         template: CoreFunction,
         instance: CoreFunction,
         domains: List<SemaType>,
-        originalSymbol: lumos.ast.Symbol?,
+        originalSymbol: Symbol?,
     ): ConcreteCallSignature {
         val original = originalSymbol as? FunSymbol
         val originalType = original?.type
@@ -309,9 +304,9 @@ class Monomorphize(
         var max = -1
         for (fn in program.functions) max = maxOf(max, fn.frameId)
         object : CoreWalk() {
-            override fun walkExpr(e: CoreExpr) {
-                if (e is CoreLambdaExpr) max = maxOf(max, e.frameId)
-                super.walkExpr(e)
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreLambdaExpr) max = maxOf(max, expr.frameId)
+                super.walkExpr(expr)
             }
         }.also { walker ->
             program.functions.forEach { walker.walkBlock(it.body) }
@@ -379,10 +374,9 @@ class Monomorphize(
             is CoreFieldLValue -> CoreFieldLValue(lvalue(lv.receiver), lv.field, lv.span)
             is CoreIndexLValue -> CoreIndexLValue(lvalue(lv.receiver), expr(lv.index), lv.span)
             is CoreDerefLValue -> CoreDerefLValue(expr(lv.expr), lv.span)
-            else -> lv
         }
 
-        private fun symbol(sym: lumos.ast.Symbol): lumos.ast.Symbol = when (sym) {
+        private fun symbol(sym: Symbol): Symbol = when (sym) {
             is LocalSymbol -> {
                 val t = subst(sym.type) ?: sym.type
                 if (t === sym.type) sym else LocalSymbol(sym.name, t, sym.kind, sym.declSpan, sym.declFile)
@@ -399,13 +393,13 @@ class Monomorphize(
         fun expr(e: CoreExpr): CoreExpr = when (e) {
             is CoreIntLit -> {
                 val t = subst(e.type)
-                if (t is SemaType.Bits && t.arith != lumos.ast.NumArith.Float) {
-                    if (!lumos.sema.fitsBigIntInBits(e.value, t)) throw CompileError(
+                if (t is SemaType.Bits && t.arith != NumArith.Float) {
+                    if (!fitsBigIntInBits(e.value, t)) throw CompileError(
                         listOf(
-                            lumos.diag.Diagnostic(
+                            Diagnostic(
                                 e.span,
                                 "实例化 ${selfName}:字面量 ${e.value} 超出 ${TypeDisplay.type(t)} 值域",
-                                lumos.diag.Severity.Error,
+                                Severity.Error,
                                 Category.Type,
                             )
                         )
@@ -435,10 +429,10 @@ class Monomorphize(
                 val impl = ownerTy?.let { implTable[e.identity]?.get(it) }
                     ?: throw CompileError(
                         listOf(
-                            lumos.diag.Diagnostic(
+                            Diagnostic(
                                 e.span,
                                 "实例化失败:${ownerTy ?: "？"} 未实现 ${e.identity}(实现集 ⊇ 需求集 应已在 Check 判定)",
-                                lumos.diag.Severity.Error,
+                                Severity.Error,
                                 Category.Type,
                             ),
                         ),
@@ -547,6 +541,7 @@ class Monomorphize(
                 subst(e.type) ?: e.type,
                 e.span,
             )
+
             is CoreLambdaExpr -> {
                 // 先登记自身 lambda 帧，再下降其体；体中的 leave 目标才能命中同一映射。
                 val frameId = newLambdaFrame(e.frameId)
@@ -573,7 +568,6 @@ class Monomorphize(
 
             is CoreTagExpr -> CoreTagExpr(expr(e.value), subst(e.type) ?: e.type, e.span)
             is CorePayloadExpr -> CorePayloadExpr(expr(e.value), e.ok, subst(e.type) ?: e.type, e.span)
-            else -> e
         }
     }
 }

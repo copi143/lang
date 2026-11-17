@@ -12,7 +12,17 @@ package lumos.ast
  * TypeAst -> SemaType 解析。纯前端节点留在 Ast.kt。
  */
 
-enum class Signedness { Signed, Unsigned }
+enum class Signedness(val label: String) {
+    Signed("signed"), Unsigned("unsigned");
+
+    companion object {
+        fun label(label: String): Signedness? = when (label) {
+            "signed" -> Signed
+            "unsigned" -> Unsigned
+            else -> null
+        }
+    }
+}
 
 enum class Color(val label: String) {
     Def("def"), Fun("fun"), Act("act");

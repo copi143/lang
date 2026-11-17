@@ -3,6 +3,7 @@ package lumos.core
 import lumos.ast.ContractIdentity
 import lumos.ast.FunSymbol
 import lumos.ast.SemaType
+import lumos.ast.core.CoreForm
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreProgram
 import lumos.diag.InternalCompilerError
@@ -107,19 +108,17 @@ class CorePipeline(
                 functions = p.functions.map { fn ->
                     val needsPlan = coreNeedsFailPlan(fn, p.flat)
                     val violation = if (needsPlan) {
-                        violations[fn] ?: throw missingAnalysisResult(
+                        violations[fn] ?: missingAnalysisResult(
                             "CoreFailOrder",
                             fn,
                             "缺少失败回滚计划结果",
                         )
                     } else {
-                        if (violations.containsKey(fn)) {
-                            throw missingAnalysisResult(
-                                "CoreFailOrder",
-                                fn,
-                                "不需要失败回滚计划的函数却产生了结果",
-                            )
-                        }
+                        if (violations.containsKey(fn)) missingAnalysisResult(
+                            "CoreFailOrder",
+                            fn,
+                            "不需要失败回滚计划的函数却产生了结果",
+                        )
                         null
                     }
                     fn.copy(
@@ -133,20 +132,20 @@ class CorePipeline(
             val uniq = CoreUniq(p).analyze()
             p.copy(
                 functions = p.functions.map { fn ->
-                    val normal = uniq.normal[fn] ?: throw missingAnalysisResult(
+                    val normal = uniq.normal[fn] ?: missingAnalysisResult(
                         "CoreUniq",
                         fn,
                         "缺少普通变体分析结果",
                     )
                     val needsUnique = coreNeedsUniqueVariant(fn, p.flat)
                     val unique = when {
-                        needsUnique && !uniq.unique.containsKey(fn) -> throw missingAnalysisResult(
+                        needsUnique && !uniq.unique.containsKey(fn) -> missingAnalysisResult(
                             "CoreUniq",
                             fn,
                             "缺少唯一变体分析结果",
                         )
 
-                        !needsUnique && uniq.unique.containsKey(fn) -> throw missingAnalysisResult(
+                        !needsUnique && uniq.unique.containsKey(fn) -> missingAnalysisResult(
                             "CoreUniq",
                             fn,
                             "不需要唯一变体却产生了分析结果",

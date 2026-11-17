@@ -1,5 +1,8 @@
-// 匹配模式(Pattern 族):match 臂的左值形态;Check 校验并绑定变量。
 package lumos.ast
+
+/**
+ * 匹配模式(Pattern 族):match 臂的左值形态;Check 校验并绑定变量。
+ */
 
 import java.math.BigInteger
 

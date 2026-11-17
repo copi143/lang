@@ -50,18 +50,15 @@ class Desugar(
         functions += program.decls.filterIsInstance<FunDecl>().map { decl ->
             val frameId = nextFrameId++
             val frame = CoreFrame.Function(frameId)
-            val sourceParams = decl.params
-                .zip(decl.semaParams ?: List(decl.params.size) { SemaType.Unit })
+            val sourceParams = decl.params.zip(decl.semaParams ?: List(decl.params.size) { SemaType.Unit })
                 .map { (p, sema) -> CoreParam(p.name, sema, p.kind) }
             CoreFunction(
                 genericParams = decl.genericParams,
                 genericConstraints = decl.genericParamConstraints.keys,
                 // 契约实现:表面名按接收者类型修饰(Check 的调用点重写同规则)。
-                name = if (decl.name.contains('.'))
-                    lumos.sema.implMangledName(
-                        decl.name,
-                        decl.implOwnerType ?: decl.semaParams?.firstOrNull() ?: SemaType.Unit
-                    )
+                name = if (decl.name.contains('.')) lumos.sema.implMangledName(
+                    decl.name, decl.implOwnerType ?: decl.semaParams?.firstOrNull() ?: SemaType.Unit
+                )
                 else decl.name,
                 color = decl.color,
                 // mark 参数编译期擦除，不进 Core（Check 注入的 sema 签名按位对齐）。
@@ -169,6 +166,7 @@ class Desugar(
             ),
             stmt.span,
         )
+
         is UnsupportedStmt -> error("去糖遇到未实现语句: ${stmt.reason}")
     }
 
@@ -203,8 +201,7 @@ class Desugar(
         is StringLit -> CoreStringLit(expr.value, expr.type, expr.span)
         is CharLit -> CoreCharLit(expr.value, expr.type, expr.span)
         is BoolLit -> CoreBoolLit(expr.value, expr.type, expr.span)
-        is BuiltinPathExpr ->
-            error("Desugar: %% 路径表达式应已在 Check 调用位重写(到达即 bug)")
+        is BuiltinPathExpr -> error("Desugar: %% 路径表达式应已在 Check 调用位重写(到达即 bug)")
 
         is NameExpr -> CoreNameExpr(
             expr.name,
@@ -253,8 +250,7 @@ class Desugar(
                 inner
             } else {
                 val kind = ConversionClassify.classify(inner.type, target)
-                    ?: if (inner.type is SemaType.Ptr || inner.type is SemaType.Addr ||
-                        target is SemaType.Ptr || target is SemaType.Addr) {
+                    ?: if (inner.type is SemaType.Ptr || inner.type is SemaType.Addr || target is SemaType.Ptr || target is SemaType.Addr) {
                         ConversionKind.Reinterpretation
                     } else {
                         ConversionKind.Unrestricted
@@ -266,7 +262,9 @@ class Desugar(
         is FieldExpr -> if (expr.asNameRef) {
             // Check 重写的模块常量引用:receiver 是内部名载体。
             expr(expr.receiver, functionFrame, lambdaFrame)
-        } else CoreFieldExpr(expr(expr.receiver, functionFrame, lambdaFrame), expr.field, expr.type, expr.span)
+        } else {
+            CoreFieldExpr(expr(expr.receiver, functionFrame, lambdaFrame), expr.field, expr.type, expr.span)
+        }
 
         is IndexExpr -> CoreIndexExpr(
             expr(expr.receiver, functionFrame, lambdaFrame),
@@ -274,6 +272,7 @@ class Desugar(
             expr.type,
             expr.span,
         )
+
         is DerefExpr -> CoreDerefExpr(
             expr(expr.receiver, functionFrame, lambdaFrame),
             expr.type,

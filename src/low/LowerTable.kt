@@ -31,7 +31,7 @@ internal fun CoreToLow.FunctionLowering.lowerTableColumn(expr: CoreFieldExpr, ta
     // default 块写零值：行号不匹配任何行（如空表 / 非法 tag）时不读未初始化槽。
     val fallback = builder.newLabel("col.default")
     // 先在当前块终结 switch，再生成各行块（顺序不可颠倒）。
-    val caseLabels = table.rows.mapIndexed { i, _ ->
+    val caseLabels = List(table.rows.size) { i ->
         i.toLong() to builder.newLabel("col.$i")
     }
     builder.terminate(LowSwitch(recv, caseLabels, fallback))

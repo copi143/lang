@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.ast.core.CoreForm
 import lumos.ast.core.CoreProgram
 import lumos.ast.standard.Program
 import lumos.core.*

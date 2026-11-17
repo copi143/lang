@@ -342,7 +342,6 @@ internal fun CoreToLow.FunctionLowering.widenedForPrint(v: LowValue, ty: SemaTyp
     // bool 不是 Bits:表示是 LowI1,入参前按 i32 加宽(与 struct 字段入槽同款)。
     if (ty == SemaType.Bool) return widenBoolToI32(v)
     val argTy = ty as? SemaType.Bits ?: return v
-    if (v !is LowValue) return v
     return when {
         argTy.arith != NumArith.Float && argTy.width < 32 -> {
             val wide = builder.temp(LowI32)

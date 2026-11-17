@@ -25,8 +25,8 @@ import java.util.IdentityHashMap
 class CoreVerifier(private val program: CoreProgram) {
     fun verify(form: CoreForm, stage: String) {
         verifyBase(form, stage)
-        if (CoreProperty.ANF in form.requiredProperties) verifyAnf(stage)
-        if (CoreProperty.MONOMORPHIC in form.requiredProperties) verifyMonomorphic(stage)
+        if (CoreProperty.Anf in form.requiredProperties) verifyAnf(stage)
+        if (CoreProperty.Monomorphic in form.requiredProperties) verifyMonomorphic(stage)
     }
 
     // ------------------------------------------------------------------ base
@@ -78,7 +78,7 @@ class CoreVerifier(private val program: CoreProgram) {
             val collector = Collector(form, stage, functionFrames, lambdaFrames, fn.frameId)
             collector.walkBlock(fn.body)
             collector.checkFunctionTypes(fn)
-            if (CoreProperty.ANALYZED in form.requiredProperties) {
+            if (CoreProperty.Analyzed in form.requiredProperties) {
                 checkAnalysisCompletion(fn, stage)
                 collector.checkAnalysis(fn, "normal", fn.normal)
                 fn.unique?.let { collector.checkAnalysis(fn, "unique", it) }
@@ -183,7 +183,7 @@ class CoreVerifier(private val program: CoreProgram) {
         override fun walkStmt(stmt: CoreStmt) {
             when (stmt) {
                 is CoreAssignStmt -> assigns += stmt
-                is CoreForStmt -> rejectFeature(CoreFeature.FOR, stmt, "CoreForStmt", form, stage)
+                is CoreForStmt -> rejectFeature(CoreFeature.For, stmt, "CoreForStmt", form, stage)
                 is CoreMultiBranch -> {
                     for (branch in stmt.branches) {
                         failIf(
@@ -194,7 +194,7 @@ class CoreVerifier(private val program: CoreProgram) {
                             "多分支条件类型为 ${branch.cond.type}，应为 bool",
                         )
                     }
-                    if (CoreProperty.FLAT_BRANCHES in form.requiredProperties) {
+                    if (CoreProperty.FlatBranches in form.requiredProperties) {
                         val nested = stmt.elseBlock?.stmts?.lastOrNull()
                         // 扁平化会把 else 前缀中的绑定缩进各条件块；若前缀含用户可见
                         // 绑定，FlattenBranches 会刻意保留嵌套结构以维持作用域。
@@ -262,11 +262,11 @@ class CoreVerifier(private val program: CoreProgram) {
 
                 is CoreCallExpr -> calls += expr
                 is CoreCastExpr -> checkCast(expr)
-                is CoreMatchExpr -> rejectFeature(CoreFeature.MATCH, expr, "CoreMatchExpr", form, stage)
-                is CoreCatchExpr -> rejectFeature(CoreFeature.CATCH, expr, "CoreCatchExpr", form, stage)
-                is CoreIfExpr -> rejectFeature(CoreFeature.IF_EXPR, expr, "CoreIfExpr", form, stage)
+                is CoreMatchExpr -> rejectFeature(CoreFeature.Match, expr, "CoreMatchExpr", form, stage)
+                is CoreCatchExpr -> rejectFeature(CoreFeature.Catch, expr, "CoreCatchExpr", form, stage)
+                is CoreIfExpr -> rejectFeature(CoreFeature.IfExpr, expr, "CoreIfExpr", form, stage)
                 is CoreFailExpr -> {
-                    rejectFeature(CoreFeature.FAIL, expr, "CoreFailExpr", form, stage)
+                    rejectFeature(CoreFeature.Fail, expr, "CoreFailExpr", form, stage)
                     checkFrame(expr.target, expr.span)
                 }
 

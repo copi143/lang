@@ -300,7 +300,7 @@ object Load {
                     for ((short, internal) in target.ownExports) {
                         val name = when {
                             star == null -> short
-                            else -> pattern!!.substring(0, star) + short + pattern.substring(star + 1)
+                            else -> pattern.substring(0, star) + short + pattern.substring(star + 1)
                         }
                         when (names[name]) {
                             null -> names[name] = internal

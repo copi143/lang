@@ -8,7 +8,6 @@ import lumos.ast.FunSymbol
 import lumos.ast.LocalSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.*
-import lumos.core.CoreForm
 import lumos.core.CorePassRunner
 import lumos.core.CorePassStep
 import lumos.core.CoreVerifier
