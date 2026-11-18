@@ -1,0 +1,27 @@
+// 错误处理:T or E、or(成功值/失败绑定分支/默认值)、fail、match Result。
+variant MathErr {
+    divZero,
+    negRoot,
+}
+
+fun recip(x: f64) -> f64 or MathErr {
+    if x == 0.0 {
+        fail divZero
+    }
+    return 1.0 / x
+}
+
+fun parseScore(s: string) -> i32 or ParseErr = parse(s)
+
+act main() -> i32 {
+    // or + 默认值:失败取右值。
+    print(recip(2.0) or 0.0)
+    print(recip(0.0) or -1.0)
+    // or + 绑定分支:错误值绑定 e,分支产出同成功型。
+    val saved = recip(0.0) or e => (if e == divZero { 100.0 } else { 200.0 })
+    print(saved)
+    // 内建 parse:严格十进制 → i32 or ParseErr。
+    print(parseScore("42") or -1)
+    print(parseScore("4x") or -1)
+    return 0
+}

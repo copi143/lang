@@ -739,7 +739,10 @@ internal fun Check.newExpr(expr: NewExpr): SemaType {
             expr.typeName = internal
         }
     } else {
-        val short = currentFileKey?.let { fileModules[it]?.shortNames?.get(typeName) }
+        // 裸名构造:显式短名 → use :: 注入 → (structs 命中才改写)。
+        val fm = currentFileKey?.let { fileModules[it] }
+        val short = fm?.shortNames?.get(typeName)
+            ?: fm?.globalUses?.get(typeName)?.let { globalResolve(it) }
         if (short != null && short in structs) {
             typeName = short
             expr.typeName = short

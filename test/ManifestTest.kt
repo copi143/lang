@@ -160,6 +160,35 @@ pub struct P { v: i32 }
     }
 
     @Test
+    fun useFromGlobalRoot() {
+        // use vec = ::lib.path 形态:名字注入文件根(函数/类型/构造三面)。
+        val root = Files.createTempDirectory("lumos-useg")
+        val lib = Files.createDirectories(root.resolve("lib"))
+        lib.resolve(Manifest.FILE_NAME).writeText("src = \"math.lm\"\n[package]\nname = \"mathlib\"\n")
+        lib.resolve("math.lm").writeText(
+            """pub fun double(x: i32) -> i32 = x * 2
+pub struct P { v: i32 }
+"""
+        )
+        val app = Files.createDirectories(root.resolve("app"))
+        root.resolve(Manifest.FILE_NAME).writeText("src = \"app\"\n[deps]\nmathlib = { path = \"lib\" }\n")
+        app.resolve("main.lm").writeText(
+            """use double = ::mathlib.double
+use P = ::mathlib.P
+act main() -> i32 {
+    print(double(21))
+    val p: P = P#{ v: 3 }
+    print(p.v)
+    return 0
+}
+"""
+        )
+        val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
+        val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+        assertTrue("define" in ir)
+    }
+
+    @Test
     fun tomlSyntaxErrors() {
         loadErr("x = = 1\nsrc = \"a.lm\"", "不支持的值形态")
         loadErr("src = bare\n", "不支持的值形态")

@@ -1,0 +1,15 @@
+// FFI:声明外部 C 函数(名字直接进 LLVM 符号,无前缀);窄宽度自动对齐
+// C ABI(i1~i7 → i8 等);libc 保留符号要避让(报错提示会点名)。
+// rt.c 已链接:fabs 在其中导出,可作无参数依赖的演示。
+ffi fun rt_fabs(x: f64) -> f64
+
+fun distance(a: f64, b: f64) -> f64 {
+    val d = a - b
+    return rt_fabs(d)
+}
+
+act main() -> i32 {
+    print(distance(3.0, 10.0))    // 7
+    print(rt_fabs(0.0 - 2.5))     // 2.5
+    return 0
+}

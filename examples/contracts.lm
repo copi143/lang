@@ -1,0 +1,38 @@
+// 契约:身份集合的命名视图;实现、双形态调用、泛型约束、表达式体。
+contract Show {
+    show(a: Self) -> string
+}
+contract Semigroup {
+    combine(a: Self, b: Self) -> Self
+}
+
+struct Vec2 {
+    x: i32
+    y: i32
+}
+
+// 限定名实现(接收者 = 第一参数,Self 位);函数体用表达式体(= 展开)。
+fun Show.show(a: Vec2) -> string = "vec"
+fun Semigroup.combine(a: Vec2, b: Vec2) -> Vec2 = Vec2#{ x: a.x + b.x, y: a.y + b.y }
+
+// 泛型约束:T 的能力集 = 需求集;分派在单态化时解析。
+fun announce[T: Show](v: T) -> string = v.show()
+fun twice[T: Semigroup](v: T) -> T = v.combine(v)
+
+// 构造形态:返回位 Self,按期望类型定位实现。
+contract Origin {
+    zero() -> Self
+}
+fun Origin.zero() -> Vec2 = Vec2#{ x: 0, y: 0 }
+
+act main() -> i32 {
+    val a = Vec2#{ x: 1, y: 2 }
+    val b = Vec2#{ x: 10, y: 20 }
+    print(a.show())            // 方法式
+    print(Show.show(b))        // 限定式(完全等价)
+    print(announce(a))         // 泛型体内经约束调能力
+    print(twice(a).y)          // 4
+    val o: Vec2 = Origin.zero()  // 构造形态:期望定位
+    print(o.x)
+    return 0
+}

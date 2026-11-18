@@ -6,6 +6,58 @@ import kotlin.test.assertEquals
 /** examples/ 下全部示例的端到端运行结果。 */
 class ExampleTest : LumosTest() {
     @Test
+    fun contractsExample() {
+        val out = runProgram(java.io.File("examples/contracts.lm").readText())
+        assertEquals("vec\nvec\nvec\n4\n0\n", out)
+    }
+
+    @Test
+    fun genericsExample() {
+        val out = runProgram(java.io.File("examples/generics.lm").readText())
+        assertEquals("5\n2\nhey\n7\n42\n9\n", out)
+    }
+
+    @Test
+    fun compiletimeExample() {
+        val out = runProgram(java.io.File("examples/compiletime.lm").readText())
+        assertEquals("100\nhello, world\n45\nHEY!\n3\n7\n", out)
+    }
+
+    @Test
+    fun bigintExample() {
+        val out = runProgram(java.io.File("examples/bigint.lm").readText())
+        assertEquals(
+            "1267650600228229401496703205376\n2535301200456458802993406410752\n" +
+                "9999999999\n1\n170141183460469231731687303715884105727\n",
+            out,
+        )
+    }
+
+    @Test
+    fun patternsExample() {
+        val out = runProgram(java.io.File("examples/patterns.lm").readText())
+        assertEquals("0\n10\n20\n30\nyes\nno\n7\n8\n9\n", out)
+    }
+
+    @Test
+    fun errorsExample() {
+        val out = runProgram(java.io.File("examples/errors.lm").readText())
+        assertEquals("0.5\n-1\n100\n42\n-1\n", out)
+    }
+
+    @Test
+    fun ffiExample() {
+        val out = runProgram(java.io.File("examples/ffi.lm").readText())
+        assertEquals("7\n2.5\n", out)
+    }
+
+    @Test
+    fun builtinRootExample() {
+        val out = runProgram(java.io.File("examples/builtinroot.lm").readText())
+        assertEquals("77\n3\n9\n5\n1000000000000000000000\n", out)
+    }
+
+    @Test
     fun fibForVariantMatchDefConst() {
         val out = runProgram(java.io.File("examples/rich.lm").readText())
         assertEquals("45\n55\n7\n0\n1\n", out)

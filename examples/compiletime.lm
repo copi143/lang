@@ -1,0 +1,23 @@
+// 编译期计算:def 域(解释执行)+ 顶层常量;for-in 与内建纯函数表。
+val Limit: i32 = 100
+val Greet = "hello" + ", " + "world"
+
+def sumRange(n: i32) -> i32 {
+    var s = 0
+    for i in 0..n { s = s + i }
+    return s
+}
+
+def shout(s: string) -> string = upper(s) + "!"
+
+def table() -> []i32 { return #[1 + 1, 2 * 3, 10 - 3] }
+
+act main() -> i32 {
+    print(Limit)
+    print(Greet)
+    print(sumRange(10))       // 55(编译期折叠)
+    print(shout("hey"))       // HEY!(upper 编译期求值)
+    print(len(table()))       // 3
+    print(table()[2])         // 7
+    return 0
+}

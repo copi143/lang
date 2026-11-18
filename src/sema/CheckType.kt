@@ -60,7 +60,9 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         // 类型名统一从标识符解析。文件根(短名表)优先,内建(预导入别名)兜底;
         // 同名声明是 shadow,真内建经 %% 恒可达。
         val fm = currentFileKey?.let { fileModules[it] }
-        val resolvedName = fm?.shortNames?.get(effectiveName) ?: fm?.globNames?.get(effectiveName).let { g ->
+        val resolvedName = fm?.shortNames?.get(effectiveName)
+            ?: fm?.globalUses?.get(effectiveName)?.let { globalResolve(it) }
+            ?: fm?.globNames?.get(effectiveName).let { g ->
             when {
                 g == null -> null
                 g == lumos.standard.parse.FileModule.GLOB_CONFLICT -> {

@@ -65,6 +65,8 @@ object Load {
         val globSpecs: MutableList<Pair<String?, String>> = mutableListOf(),
         /** 子模块导航(目录虚拟模块:stem → 成员键)。 */
         var submodules: Map<String, String> = emptyMap(),
+        /** use :: 导入(别名 → 段)。 */
+        var globalUses: Map<String, List<String>> = emptyMap(),
     ) {
         val shortNames = mutableMapOf<String, String>()
     }
@@ -105,6 +107,7 @@ object Load {
             val reExports = mutableMapOf<String, String>()
             val ownExports = mutableMapOf<String, String>()
             val localGlobSpecs = mutableListOf<Pair<String?, String>>()
+            val localGlobalUses = mutableMapOf<String, List<String>>()
             val rawUses = mutableListOf<UseDecl>()
             val renamed = mutableListOf<Decl>()
             for (d in parsed.decls) {
@@ -112,7 +115,17 @@ object Load {
                     is UseDecl -> {
                         rawUses += d
                         if (d.path.startsWith("::")) {
-                            diagnostics.error(Category.Unimplemented, d.span, "全局根导入随后(期 3)")
+                            // use vec = ::std.x.y:记录(别名 → 段),Check 按清单语境注入文件根。
+                            val segs = d.path.removePrefix("::").split('.')
+                            if (segs.any { it.isEmpty() }) {
+                                diagnostics.error(Category.Name, d.span, "use :: 路径非法:${d.path}")
+                                continue
+                            }
+                            val alias = d.alias ?: segs.last()
+                            if (alias in localGlobalUses) {
+                                diagnostics.error(Category.Name, d.span, "重复的别名 $alias")
+                            }
+                            localGlobalUses[alias] = segs
                             continue
                         }
                         // 通配形态:路径以 .* 结尾;目标可为文件或目录。
@@ -176,6 +189,7 @@ object Load {
 
             val f = ParsedFile(key, index, isEntry, renamed, rawUses, ownExports, imports, reExports)
             f.globSpecs += localGlobSpecs
+            f.globalUses = localGlobalUses
             // 短名表:顶层名(含私有)→ 内部名;含点名(契约实现)不改不进短名表
             // (Check 按文件语境解析其段)。
             for (d in parsed.decls) {
@@ -349,6 +363,7 @@ object Load {
                     isEntry = f.isEntry,
                     globNames = globMap[f.path] ?: emptyMap(),
                     submodules = submodulesOf[f.path] ?: emptyMap(),
+                    globalUses = f.globalUses,
                 )
             }
             return out

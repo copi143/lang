@@ -36,6 +36,8 @@ data class FileModule(
     val globNames: Map<String, String> = emptyMap(),
     /** 子模块导航表(目录虚拟模块:成员 stem → 成员文件/目录键;::lib.sub 用)。 */
     val submodules: Map<String, String> = emptyMap(),
+    /** use :: 导入(本地别名 → :: 路径段;Check 解析时按清单语境注入)。 */
+    val globalUses: Map<String, List<String>> = emptyMap(),
 ) {
     fun internal(name: String): String = if (isEntry) name else "m$index.$name"
 

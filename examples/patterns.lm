@@ -1,0 +1,31 @@
+// 模式匹配:字面量四族(int/bool/char/范围)、or、通配;上界开区间。
+def classify(n: i32) -> i32 = match n {
+    0 => 0
+    1 | 2 => 10
+    3..6 => 20
+    _ => 30
+}
+
+def flag(b: bool) -> string = match b {
+    true => "yes"
+    _ => "no"
+}
+
+def grade(c: char) -> i32 = match c {
+    'a => 7
+    'b | 'c => 8
+    _ => 9
+}
+
+act main() -> i32 {
+    print(classify(0))
+    print(classify(2))
+    print(classify(5))
+    print(classify(9))
+    print(flag(true))
+    print(flag(false))
+    print(grade('a))
+    print(grade('c))
+    print(grade('z))
+    return 0
+}

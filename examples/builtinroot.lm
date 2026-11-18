@@ -1,0 +1,14 @@
+// 名字体系:内建根(%%)与 shadow——裸名只是预导入别名,
+// 真身经 %% 路径恒可达;用户同名声明是 shadow 而非重复。
+fun len(x: i32) -> i32 = 77    // shadow 预导入的 len(裸名从此走本声明)
+
+act main() -> i32 {
+    print(len(7))                // 77(用户的 len)
+    print(%%text.len("abc"))     // 3(真内建恒可达)
+    print(%%num.max(3, 9))       // 9(%% 调用位)
+    val a: %%types.num.i32 = 5   // %% 类型位
+    print(a)
+    val wide: %%types.num.i72 = 1000000000000000000000
+    print(wide)
+    return 0
+}

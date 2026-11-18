@@ -228,7 +228,7 @@ class Check(internal val diagnostics: DiagnosticBag) {
     /** 裸名 → 当前文件的符号:显式短名表 → 通导层 → 内部名 → 平面表。 */
     internal fun fileSymbol(name: String): Symbol? {
         val fm = currentFileKey?.let { fileModules[it] } ?: return null
-        val explicit = fm.shortNames[name]
+        val explicit = fm.shortNames[name] ?: fm.globalUses[name]?.let { globalResolve(it) }
         val internal = explicit ?: fm.globNames[name].let { g ->
             when (g) {
                 null -> null

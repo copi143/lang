@@ -1,0 +1,19 @@
+// 泛型:混合单态化(标量逐实例,对象共享);约束式实例化(期望/实参位绑定)。
+// 泛型 struct 的构造位实例化:Pair[i32]#{...} 显式实参注入具体声明。
+fun id[T](x: T) -> T = x
+fun first[T](xs: []T) -> T = xs[0]
+struct Pair[K, V] {
+    key: K
+    value: V
+}
+
+act main() -> i32 {
+    print(id(5))                 // T = i32(字面量梯子)
+    print(id(2'i64))             // T = i64
+    print(id("hey"))             // T = string(对象域共享)
+    print(first(#[7, 8, 9]))     // 元素类型按首元素凝固
+    val p = Pair[i32, i32]#{ key: 1, value: 42 }
+    print(p.value)               // 泛型 struct(显式实参实例化)
+    print(id(id(9)))             // 嵌套推断
+    return 0
+}
