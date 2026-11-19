@@ -22,6 +22,10 @@ data class Program(
     val globalRoots: Map<String, Map<String, String>> = emptyMap(),
     /** 文件的清单归属(文件键 → 清单键;库文件体内的 :: 按其清单解析)。 */
     val fileManifest: Map<String, String> = emptyMap(),
+    /** per-manifest 预导入配置(清单键 → 配置;期 4)。Any = lumos.entry.Manifest.Prelude。 */
+    val manifestPreludes: Map<String, Any?> = emptyMap(),
+    /** per-manifest 错误规则(清单键 → 规则表;期 4)。Any = List<lumos.entry.Manifest.PreludeError>。 */
+    val manifestPreludeErrors: Map<String, Any?> = emptyMap(),
 ) : StandardNode
 
 data class UseDecl(

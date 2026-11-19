@@ -20,7 +20,21 @@ data class Manifest(
     /** 入口(文件或目录;绝对路径,相对清单目录解析)。 */
     val src: Path,
     val deps: Map<String, Dep>,
+    /** [prelude] 配置(期 4):收编(+)、删除(-)、别名注入(:: 路径)。 */
+    val prelude: Prelude = Prelude(),
+    /** [prelude.errors]:精确名或 /正则/(斜杠定界)→ 错误消息;声明序首中。 */
+    val preludeErrors: List<PreludeError> = emptyList(),
 ) {
+    data class Prelude(
+        val adopt: List<String> = emptyList(),
+        val removed: List<String> = emptyList(),
+        /** 别名注入:裸名 → :: 路径段。 */
+        val aliases: Map<String, List<String>> = emptyMap(),
+    )
+
+    data class PreludeError(val pattern: String, val regex: Regex?, val message: String) {
+        fun matches(name: String): Boolean = regex?.matches(name) ?: (pattern == name)
+    }
     sealed interface Dep {
         /** registry 引用(库名:精确版本;层 1 仅记录,装载点名"随后")。 */
         data class Registry(val lib: String, val version: String) : Dep
@@ -140,8 +154,62 @@ data class Manifest(
                 error("未知清单表:[$t](保留字段见 docs/manifest.md §8)"); ok = false
             }
             if (!ok) return null
-            // 期 4 字段([prelude]/[prelude.errors])与 [build]/[dev-dependencies]/[workspace]:
-            // 解析容忍,暂不生效。
+            // [prelude]/[prelude.errors](期 4):解析并生效。
+            var prelude = Prelude()
+            for ((k, v) in doc.tables["prelude"] ?: emptyMap()) {
+                when {
+                    k == "+" -> prelude = prelude.copy(
+                        adopt = prelude.adopt + when (v) {
+                            is MiniToml.Value.Str -> listOf(v.text)
+                            is MiniToml.Value.StrList -> v.items
+                            else -> {
+                                error("[prelude] + 必须是字符串或字符串数组"); ok = false; continue
+                            }
+                        },
+                    )
+
+                    k == "-" -> prelude = prelude.copy(
+                        removed = prelude.removed + when (v) {
+                            is MiniToml.Value.Str -> listOf(v.text)
+                            is MiniToml.Value.StrList -> v.items
+                            else -> {
+                                error("[prelude] - 必须是字符串或字符串数组"); ok = false; continue
+                            }
+                        },
+                    )
+
+                    else -> {
+                        val text = (v as? MiniToml.Value.Str)?.text
+                        if (text == null || !text.startsWith("::")) {
+                            error("[prelude] $k 的值必须是 \"::路径\""); ok = false; continue
+                        }
+                        val segs = text.removePrefix("::").split('.')
+                        if (segs.any { it.isEmpty() }) {
+                            error("[prelude] $k 路径非法:$text"); ok = false; continue
+                        }
+                        prelude = prelude.copy(aliases = prelude.aliases + (k to segs))
+                    }
+                }
+            }
+            val preludeErrors = mutableListOf<PreludeError>()
+            for ((k, v) in doc.tables["prelude.errors"] ?: emptyMap()) {
+                val msg = (v as? MiniToml.Value.Str)?.text
+                if (msg == null) {
+                    error("[prelude.errors] $k 的值必须是字符串"); ok = false; continue
+                }
+                if (k.startsWith("/") && k.endsWith("/") && k.length >= 2) {
+                    val body = k.substring(1, k.length - 1)
+                    val re = try {
+                        Regex(body)
+                    } catch (e: Exception) {
+                        error("[prelude.errors] 正则非法:$k(${e.message})"); ok = false; continue
+                    }
+                    preludeErrors += PreludeError(k, re, msg)
+                } else {
+                    preludeErrors += PreludeError(k, null, msg)
+                }
+            }
+            if (!ok) return null
             return Manifest(
                 path = file.toAbsolutePath().normalize(),
                 name = name,
@@ -149,6 +217,8 @@ data class Manifest(
                 lumos = lumos,
                 src = src,
                 deps = deps,
+                prelude = prelude,
+                preludeErrors = preludeErrors,
             )
         }
 

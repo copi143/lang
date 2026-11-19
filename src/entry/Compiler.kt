@@ -70,7 +70,20 @@ class Compiler {
             }
             if (owner != null) fileManifest[fm] = owner.path.toAbsolutePath().normalize().toString()
         }
-        return program.copy(globalRoots = roots, fileManifest = fileManifest)
+        // per-manifest prelude 配置(含依赖库各自的)。
+        val manifestPreludes = HashMap<String, Any?>()
+        val manifestPreludeErrors = HashMap<String, Any?>()
+        for (m in listOf(manifest) + collectDepManifests(manifest)) {
+            val key = m.path.toAbsolutePath().normalize().toString()
+            manifestPreludes[key] = m.prelude
+            manifestPreludeErrors[key] = m.preludeErrors
+        }
+        return program.copy(
+            globalRoots = roots,
+            fileManifest = fileManifest,
+            manifestPreludes = manifestPreludes,
+            manifestPreludeErrors = manifestPreludeErrors,
+        )
     }
 
     private val Span_none: lumos.shared.diag.Span get() = lumos.shared.diag.Span.none

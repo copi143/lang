@@ -28,6 +28,7 @@ object MiniToml {
     fun parse(text: String): Document {
         val tables = LinkedHashMap<String, MutableMap<String, Value>>()
         var current = tables.getOrPut("") { LinkedHashMap() }
+        var currentTable = ""
         var tableSeen = false
         text.lineSequence().forEachIndexed { idx, rawLine ->
             val line = stripComment(rawLine).trim()
@@ -37,11 +38,15 @@ object MiniToml {
                 line.startsWith("[") -> {
                     if (!line.endsWith("]")) throw TomlException(no, "表头未闭合")
                     val name = line.substring(1, line.length - 1).trim()
-                    if (name.isEmpty() || name.contains('.') || name.contains('[')) {
+                    if (name.isEmpty() || name.contains('[')) {
                         throw TomlException(no, "清单只支持一层表头:$name")
+                    }
+                    if (name.count { it == '.' } > 1) {
+                        throw TomlException(no, "表头最多一段点号(如 prelude.errors):$name")
                     }
                     if (tables.containsKey(name)) throw TomlException(no, "重复的表 [$name]")
                     current = tables.getOrPut(name) { LinkedHashMap() }
+                    currentTable = name
                     tableSeen = true
                 }
 
@@ -49,8 +54,12 @@ object MiniToml {
                     val eq = line.indexOf('=')
                     if (eq <= 0) throw TomlException(no, "期望 键 = 值")
                     val key = line.substring(0, eq).trim()
-                    if (key.isEmpty() || !key.all { it.isLetterOrDigit() || it == '_' || it == '-' }) {
-                        throw TomlException(no, "键必须是裸字:$key")
+                    // 键:裸字;[prelude.errors] 的正则键(/…/)为唯一例外。
+                    val isBare = key.all { it.isLetterOrDigit() || it == '_' || it == '-' }
+                    val isRegexKey = currentTable == "prelude.errors" &&
+                        key.startsWith("/") && key.endsWith("/") && key.length >= 2
+                    if (key.isEmpty() || (!isBare && !isRegexKey)) {
+                        throw TomlException(no, "键必须是裸字(或 [prelude.errors] 的 /正则/):$key")
                     }
                     if (key in current) throw TomlException(no, "重复的键 $key")
                     val valueText = line.substring(eq + 1).trim()

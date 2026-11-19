@@ -160,6 +160,55 @@ pub struct P { v: i32 }
     }
 
     @Test
+    fun preludeConfigEndToEnd() {
+        val root = Files.createTempDirectory("lumos-p4")
+        val lib = Files.createDirectories(root.resolve("lib"))
+        lib.resolve(Manifest.FILE_NAME).writeText("src = \"math.lm\"\n[package]\nname = \"mathlib\"\n")
+        lib.resolve("math.lm").writeText("pub fun double(x: i32) -> i32 = x * 2\n")
+        val app = Files.createDirectories(root.resolve("app"))
+        root.resolve(Manifest.FILE_NAME).writeText(
+            """
+            src = "app"
+            [deps]
+            mathlib = { path = "lib" }
+            [prelude]
+            dbl = "::mathlib.double"
+            - = ["print"]
+            [prelude.errors]
+            prnt = "拼错了?print 已被本项目 [prelude] 删除"
+            /^Old[A-Z].*/ = "v2 API 已迁移,见指南"
+            """.trimIndent(),
+        )
+        val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}
+        fun compile(src: String) {
+            app.resolve("main.lm").writeText(src)
+            lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m!!)
+        }
+        // 别名注入 + %% 恒可达。
+        compile("act main() -> i32 { %%io.print(dbl(21)) ; return 0 }\n")
+        // 默认名删除:裸名不可达。
+        val e1 = assertFailsWith<lumos.shared.diag.CompileError> {
+            compile("act main() -> i32 { print(1) ; return 0 }\n")
+        }
+        assertTrue(e1.diagnostics.any { it.message.contains("未定义的名字 print") }, e1.toString())
+        // 精确错误规则(prnt 是调用)。
+        val e2 = assertFailsWith<lumos.shared.diag.CompileError> {
+            compile("act main() -> i32 { %%io.print(prnt(1)) ; return 0 }\n")
+        }
+        assertTrue(e2.diagnostics.any { it.message.contains("拼错了?print 已被本项目") }, e2.toString())
+        // 正则规则。
+        val e3 = assertFailsWith<lumos.shared.diag.CompileError> {
+            compile("act main() -> i32 { %%io.print(OldThing(1)) ; return 0 }\n")
+        }
+        assertTrue(e3.diagnostics.any { it.message.contains("v2 API 已迁移") }, e3.toString())
+        // 编辑距离建议。
+        val e4 = assertFailsWith<lumos.shared.diag.CompileError> {
+            compile("act main() -> i32 { %%io.print(dblx(1)) ; return 0 }\n")
+        }
+        assertTrue(e4.diagnostics.any { it.message.contains("最接近:dbl") }, e4.toString())
+    }
+
+    @Test
     fun useFromGlobalRoot() {
         // use vec = ::lib.path 形态:名字注入文件根(函数/类型/构造三面)。
         val root = Files.createTempDirectory("lumos-useg")

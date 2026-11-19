@@ -99,6 +99,8 @@ class Check(internal val diagnostics: DiagnosticBag) {
             ?: emptyMap()
         globalRoots = p.globalRoots
         fileManifest = p.fileManifest
+        manifestPreludes = p.manifestPreludes
+        manifestPreludeErrors = p.manifestPreludeErrors
         // 注入 CastErr(as? 的错误类型;保留名,用户同名声明会被重复检查拦截)。
         val program = p.copy(
             decls = listOf<Decl>(
@@ -204,6 +206,74 @@ class Check(internal val diagnostics: DiagnosticBag) {
     // ---- 全局根语境(期 3a-2:清单依赖别名,按文件的清单归属分表) ----
     internal var globalRoots: Map<String, Map<String, String>> = emptyMap()
     internal var fileManifest: Map<String, String> = emptyMap()
+    internal var manifestPreludes: Map<String, Any?> = emptyMap()
+    internal var manifestPreludeErrors: Map<String, Any?> = emptyMap()
+
+    /** 当前文件的 [prelude] 配置(按清单归属;无清单 = 空)。 */
+    @Suppress("UNCHECKED_CAST")
+    internal fun currentPrelude(): lumos.entry.Manifest.Prelude? =
+        currentFileKey?.let { fileManifest[it] }?.let { manifestPreludes[it] as? lumos.entry.Manifest.Prelude }
+
+    /** 预导入别名注入(裸名 → :: 路径):清单配置的别名表。 */
+    internal fun preludeAlias(name: String): List<String>? =
+        currentPrelude()?.aliases?.get(name)
+
+    /** 名字是否被清单的 [prelude] - 删除(默认名不可达)。 */
+    internal fun preludeRemoved(name: String): Boolean =
+        currentPrelude()?.removed?.contains(name) == true
+
+    /**
+     * 预导入错误规则(两阶段查询的末端:名字已注定未定义,规则只为选择报什么)。
+     * 返回 null = 无规则命中(走通用未定义诊断+编辑距离建议)。
+     */
+    @Suppress("UNCHECKED_CAST")
+    internal fun preludeErrorFor(name: String): String? {
+        val rules = currentFileKey?.let { fileManifest[it] }
+            ?.let { manifestPreludeErrors[it] as? List<lumos.entry.Manifest.PreludeError> }
+            ?: return null
+        return rules.firstOrNull { it.matches(name) }?.message
+    }
+
+    /** 编辑距离(Levenshtein;建议"最接近"用)。 */
+    internal fun editDistance(a: String, b: String): Int {
+        val dp = Array(a.length + 1) { IntArray(b.length + 1) { it } }
+        for (i in 0..a.length) dp[i][0] = i
+        for (j in 0..b.length) dp[0][j] = j
+        for (i in 1..a.length) for (j in 1..b.length) {
+            dp[i][j] = minOf(
+                dp[i - 1][j] + 1,
+                dp[i][j - 1] + 1,
+                dp[i - 1][j - 1] + (if (a[i - 1] == b[j - 1]) 0 else 1),
+            )
+        }
+        return dp[a.length][b.length]
+    }
+
+    /** 当前文件可见名集合(建议候选池:本文件顶层+use注入+通导+预导入默认)。 */
+    internal fun visibleNames(): Set<String> {
+        val fm = currentFileKey?.let { fileModules[it] } ?: return emptySet()
+        val names = mutableSetOf<String>()
+        names += fm.shortNames.keys
+        names += fm.globalUses.keys
+        names += fm.globNames.keys
+        currentPrelude()?.aliases?.keys?.let { names += it }
+        lumos.builtin.BuiltinTree.defaultPrelude.keys.forEach {
+            if (!preludeRemoved(it)) names += it
+        }
+        return names
+    }
+
+    /** 未定义名字的完整诊断:错误规则优先,否则通用 + 编辑距离建议。 */
+    internal fun reportUndefined(span: lumos.shared.diag.Span, name: String, what: String) {
+        preludeErrorFor(name)?.let { msg ->
+            diagnostics.error(Category.Name, span, "$what $name:$msg(未定义)")
+            return
+        }
+        val candidates = visibleNames().filter { editDistance(name, it) <= 2 }
+            .sortedBy { editDistance(name, it) }.take(3)
+        val hint = if (candidates.isEmpty()) "" else "(最接近:${candidates.joinToString(", ")})"
+        diagnostics.error(Category.Name, span, "未定义的$what $name$hint")
+    }
 
     /** 当前文件的清单 → 别名 → 模块。 */
     internal fun currentRoot(): Map<String, String> =
@@ -228,7 +298,9 @@ class Check(internal val diagnostics: DiagnosticBag) {
     /** 裸名 → 当前文件的符号:显式短名表 → 通导层 → 内部名 → 平面表。 */
     internal fun fileSymbol(name: String): Symbol? {
         val fm = currentFileKey?.let { fileModules[it] } ?: return null
-        val explicit = fm.shortNames[name] ?: fm.globalUses[name]?.let { globalResolve(it) }
+        val explicit = fm.shortNames[name]
+            ?: fm.globalUses[name]?.let { globalResolve(it) }
+            ?: preludeAlias(name)?.let { globalResolve(it) }
         val internal = explicit ?: fm.globNames[name].let { g ->
             when (g) {
                 null -> null
@@ -236,6 +308,8 @@ class Check(internal val diagnostics: DiagnosticBag) {
                 else -> g
             }
         } ?: return null
+        // 清单 [prelude] - 删除的默认名:显式遮蔽(短名表)仍优先,此处只拦默认名。
+        if (explicit == null && preludeRemoved(name)) return null
         return functions[internal] ?: constants[internal] ?: variants[internal] ?: marks[internal]
         ?: structs[internal] ?: variantTypes[internal]
     }
@@ -260,6 +334,11 @@ class Check(internal val diagnostics: DiagnosticBag) {
         for (i in indices) {
             scopes[i][name]?.let { return it to i }
         }
+        // 清单 [prelude] - 删除的默认名:平面表的内建条目不可达(%% 恒可达)。
+        if (preludeRemoved(name) && functions[name] is BuiltinSymbol) {
+            reportUndefined(span, name, "名字")
+            return null
+        }
         // 文件根:显式短名表(含私有)→ 通导层;通导冲突在使用点点名。
         fileSymbol(name)?.let {
             if (it === lumos.ast.GlobConflictSymbol) {
@@ -277,7 +356,7 @@ class Check(internal val diagnostics: DiagnosticBag) {
         marks[name]?.let { return it to -1 }
         structs[name]?.let { return it to -1 }
         variantTypes[name]?.let { return it to -1 }
-        diagnostics.error(Category.Name, span, "未定义的名字 $name")
+        reportUndefined(span, name, "名字")
         return null
     }
 

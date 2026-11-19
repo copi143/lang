@@ -58,7 +58,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
         if (sym == null) {
             val g = genericFuns[direct.name]
             if (g != null) return genericCall(g, expr, expr.args, allowImmediate, expected)
-            diagnostics.error(Category.Name, direct.span, "未定义的名字 ${direct.name}")
+            reportUndefined(direct.span, direct.name, "名字")
             expr.args.forEach { expr(it) }
             return SemaType.Error
         }
