@@ -80,7 +80,7 @@ object MiniToml {
             if (!text.endsWith("]")) throw TomlException(line, "数组未闭合")
             val inner = text.substring(1, text.length - 1).trim()
             if (inner.isEmpty()) return Value.StrList(emptyList())
-            Value.StrList(inner.split(",").map { parseString(it.trim(), line) })
+            Value.StrList(splitTop(inner).map { parseString(it, line) })
         }
 
         text.startsWith("{") -> {
@@ -103,7 +103,7 @@ object MiniToml {
         else -> throw TomlException(line, "不支持的值形态(清单只支持字符串/字符串数组/内联表):$text")
     }
 
-    /** 顶层逗号分割(内联表层;当前值形态无嵌套,直接分割即可)。 */
+    /** 顶层逗号分割(数组与内联表共用;引号内的逗号不切;当前值形态无嵌套,无需递归)。 */
     private fun splitTop(text: String): List<String> {
         val out = mutableListOf<String>()
         val sb = StringBuilder()

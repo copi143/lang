@@ -12,6 +12,10 @@ fun main(args: Array<String>) {
     // 清单模式:lumos(无参)/ lumos run / lumos build——发现清单并按 src 工作。
     when (args.firstOrNull()) {
         null, "run", "build" -> {
+            if (args.size > 1) {
+                System.err.println("usage: lumos [run | build](清单模式不收参数)")
+                exitProcess(2)
+            }
             val manifestFile = Manifest.find(Path(".").toAbsolutePath().normalize())
             if (manifestFile == null) {
                 System.err.println("找不到 ${Manifest.FILE_NAME}(自当前目录向上);直接编译请给 .lm 文件")

@@ -717,11 +717,11 @@ internal fun Check.newExpr(expr: NewExpr): SemaType {
         val alias = typeName.substring(0, dot)
         val member = typeName.substring(dot + 1)
         val target = fileImport(alias)
-        // 全局根路径(::lib.P#{...} 构造位剥前缀后的点接名):按清单语境解析。
+        // 全局根路径(::lib.ns.P#{...} 构造位剥前缀后的点接名):按清单语境解析,全段导航。
         if (target == null && currentRoot().containsKey(alias)) {
-            val internal = globalResolve(listOf(alias, member))
+            val internal = globalResolve(typeName.split('.'))
             if (internal == null) {
-                diagnostics.error(Category.Name, expr.span, ":: 路径不可达:$alias.$member(别名/导出名不存在)")
+                diagnostics.error(Category.Name, expr.span, ":: 路径不可达:$typeName(别名/子模块/导出名不存在)")
                 return SemaType.Error
             }
             typeName = internal

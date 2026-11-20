@@ -76,6 +76,15 @@ class ManifestTest {
             """.trimIndent(),
         )
         assertTrue(m.src.fileName.toString().endsWith("main.lm"))
+        // 数组元素带引号内的逗号不切分。
+        val m2 = loadOk(
+            """
+            src = "main.lm"
+            [prelude]
+            - = ["pr,int", "println"]
+            """.trimIndent(),
+        )
+        assertEquals(listOf("pr,int", "println"), m2.prelude.removed)
     }
 
     @Test
@@ -96,6 +105,10 @@ class ManifestTest {
         loadErr("src = \"x.lm\"\n[deps]\nbad = \"abc\"", "版本非法")
         loadErr("src = \"x.lm\"\n[deps]\nbad = \"lib:abc\"", "版本引用非法")
         loadErr("src = \"x.lm\"\n[deps]\nbad = { ver = \"1\" }", "内联表只支持")
+        // [package] 校验是致命的(曾只报错不拦截)。
+        loadErr("src = \"x.lm\"\n[package]\nversion = \"abc\"", "version 必须是语义化版本")
+        loadErr("src = \"x.lm\"\n[package]\nlumos = \"abc\"", "lumos 字段必须是 X.Y 形态")
+        loadErr("src = \"x.lm\"\n[package]\nname = \"../escape\"", "name 必须是标识符形态")
         // src 文件必须存在;目录同理。
         val d = dir()
         d.resolve(Manifest.FILE_NAME).writeText("""src = "sub"""")
@@ -235,6 +248,86 @@ act main() -> i32 {
         val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
         val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
         assertTrue("define" in ir)
+    }
+
+    @Test
+    fun multiSegmentGlobalRoot() {
+        // 多段 :: 导航(目录库的子模块表):调用/类型/构造三面 + use :: 多段注入。
+        val root = Files.createTempDirectory("lumos-multi")
+        val libSrc = Files.createDirectories(root.resolve("lib/src/collections"))
+        root.resolve("lib").resolve(Manifest.FILE_NAME).writeText("src = \"src\"\n[package]\nname = \"mathlib\"\n")
+        libSrc.resolve("vec.lm").writeText(
+            """pub val E: i32 = 7
+pub fun answer() -> i32 = 42
+pub struct P { v: i32 }
+"""
+        )
+        val app = Files.createDirectories(root.resolve("app"))
+        root.resolve(Manifest.FILE_NAME).writeText("src = \"app\"\n[deps]\nmathlib = { path = \"lib\" }\n")
+        app.resolve("main.lm").writeText(
+            """use ans = ::mathlib.collections.vec.answer
+act main() -> i32 {
+    print(::mathlib.collections.vec.answer())
+    print(::mathlib.collections.vec.E)
+    val p: ::mathlib.collections.vec.P = ::mathlib.collections.vec.P#{ v: 5 }
+    print(p.v)
+    print(ans())
+    return 0
+}
+"""
+        )
+        val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
+        val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+        assertTrue("define" in ir)
+        // 不可达中段的点名。
+        app.resolve("main.lm").writeText("act main() -> i32 { print(::mathlib.nope.x.f()) ; return 0 }\n")
+        val err = assertFailsWith<lumos.shared.diag.CompileError> {
+            lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+        }
+        assertTrue(err.diagnostics.any { it.message.contains(":: 路径不可达:mathlib.nope.x.f") })
+    }
+
+    @Test
+    fun fileSrcManifestLoadsEntry() {
+        // src 是文件:入口必须真正装载(回归:文件 src 曾只装依赖,产物缺 main)。
+        val root = Files.createTempDirectory("lumos-filesrc")
+        root.resolve("main.lm").writeText("act main() -> i32 { return 0 }\n")
+        root.resolve(Manifest.FILE_NAME).writeText("src = \"main.lm\"\n")
+        val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
+        val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+        assertTrue(Regex("""define\s+[^@]*@main\(""").containsMatchIn(ir), "产物缺 @main 定义")
+    }
+
+    @Test
+    fun dotSrcSkipsManifestFile() {
+        // src = "." 布局:清单文件自身不是目录成员。
+        val root = Files.createTempDirectory("lumos-dotsrc")
+        root.resolve("main.lm").writeText("act main() -> i32 { return 0 }\n")
+        root.resolve(Manifest.FILE_NAME).writeText("src = \".\"\n")
+        val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
+        val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+        assertTrue("define" in ir)
+    }
+
+    @Test
+    fun suggestionDoesNotSelfSuggest() {
+        // use :: 指向不可达路径:该别名不进建议候选池,也不允许自荐。
+        val root = Files.createTempDirectory("lumos-sugg")
+        val lib = Files.createDirectories(root.resolve("lib"))
+        lib.resolve(Manifest.FILE_NAME).writeText("src = \"math.lm\"\n")
+        lib.resolve("math.lm").writeText("pub fun double(x: i32) -> i32 = x * 2\n")
+        val app = Files.createDirectories(root.resolve("app"))
+        root.resolve(Manifest.FILE_NAME).writeText("src = \"app\"\n[deps]\nmathlib = { path = \"lib\" }\n")
+        app.resolve("main.lm").writeText(
+            "use ans = ::mathlib.nope.deep.answer\nact main() -> i32 { print(ans()) ; return 0 }\n"
+        )
+        val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
+        val err = assertFailsWith<lumos.shared.diag.CompileError> {
+            lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+        }
+        val msg = err.diagnostics.map { it.message }.joinToString("\n")
+        assertTrue(msg.contains("未定义的名字 ans"), msg)
+        assertTrue(!msg.contains("最接近:ans"), msg)
     }
 
     @Test

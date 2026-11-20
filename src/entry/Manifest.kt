@@ -73,13 +73,24 @@ data class Manifest(
                 return null
             }
             val root = file.parent.toAbsolutePath().normalize()
+            var ok = true
             val pkg = doc.tables["package"] ?: emptyMap()
             val name = (pkg["name"] as? MiniToml.Value.Str)?.text
-            if (pkg.containsKey("name") && name == null) error("[package] name 必须是字符串")
+            if (pkg.containsKey("name") && name == null) {
+                error("[package] name 必须是字符串"); ok = false
+            }
+            // name 直接作产物文件名(build/bin/<name>):限标识符形态,防路径逃逸。
+            if (name != null && (name.isEmpty() || name.any { !it.isLetterOrDigit() && it != '_' && it != '-' })) {
+                error("[package] name 必须是标识符形态(字母/数字/_/-):$name"); ok = false
+            }
             val version = (pkg["version"] as? MiniToml.Value.Str)?.text
-            if (version != null && !VERSION.matches(version)) error("version 必须是语义化版本(得到 $version)")
+            if (version != null && !VERSION.matches(version)) {
+                error("version 必须是语义化版本(得到 $version)"); ok = false
+            }
             val lumos = (pkg["lumos"] as? MiniToml.Value.Str)?.text
-            if (lumos != null && !VERSION.matches(lumos)) error("lumos 字段必须是 X.Y 形态(得到 $lumos)")
+            if (lumos != null && !VERSION.matches(lumos)) {
+                error("lumos 字段必须是 X.Y 形态(得到 $lumos)"); ok = false
+            }
 
             val srcRaw = (doc.root["src"] as? MiniToml.Value.Str)?.text
             if (srcRaw == null) {
@@ -93,7 +104,6 @@ data class Manifest(
             }
 
             val deps = LinkedHashMap<String, Dep>()
-            var ok = true
             for ((alias, v) in doc.tables["deps"] ?: emptyMap()) {
                 when (v) {
                     is MiniToml.Value.Str -> {

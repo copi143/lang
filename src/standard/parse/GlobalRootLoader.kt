@@ -17,8 +17,8 @@ import java.nio.file.Path
  */
 object GlobalRootLoader {
 
-    /** manifestKey → (别名 → 模块键)。 */
-    data class Result(val roots: Map<String, Map<String, String>>)
+    /** manifestKey → (别名 → 模块键);[manifest] 是本节点解析出的清单(调用方复用,免二次解析)。 */
+    data class Result(val roots: Map<String, Map<String, String>>, val manifest: lumos.entry.Manifest?)
 
     /** 递归装载清单的依赖图(文件进 [ctx],与主装载共享 done 表 → 装载一次)。 */
     internal fun loadDeps(
@@ -32,44 +32,44 @@ object GlobalRootLoader {
         val key = manifestPath.toAbsolutePath().normalize().toString()
         if (key in visiting) {
             diagnostics.error(Category.Name, span, "清单依赖环:$key")
-            return Result(emptyMap())
+            return Result(emptyMap(), null)
         }
         visiting += key
-        val roots = LinkedHashMap<String, Map<String, String>>()
-        val manifest = manifestLoader(manifestPath)
-        if (manifest == null) {
-            diagnostics.error(Category.Name, span, "依赖清单不可解析:$key")
-            return Result(roots)
-        }
-        val aliases = LinkedHashMap<String, String>()
-        for ((alias, dep) in manifest.deps) {
-            when (dep) {
-                is lumos.entry.Manifest.Dep.Local -> {
-                    val depManifestPath = dep.dir.resolve(lumos.entry.Manifest.FILE_NAME)
-                    if (!Files.isRegularFile(depManifestPath)) {
-                        diagnostics.error(Category.Name, span, "path 依赖缺清单:$alias → ${dep.dir}")
-                        continue
+        try {
+            val roots = LinkedHashMap<String, Map<String, String>>()
+            val manifest = manifestLoader(manifestPath)
+                ?: return Result(roots, null) // 具体错误已由 manifestLoader 回灌
+            val aliases = LinkedHashMap<String, String>()
+            for ((alias, dep) in manifest.deps) {
+                when (dep) {
+                    is lumos.entry.Manifest.Dep.Local -> {
+                        val depManifestPath = dep.dir.resolve(lumos.entry.Manifest.FILE_NAME)
+                        if (!Files.isRegularFile(depManifestPath)) {
+                            diagnostics.error(Category.Name, span, "path 依赖缺清单:$alias → ${dep.dir}")
+                            continue
+                        }
+                        val sub = loadDeps(depManifestPath, manifestLoader, ctx, diagnostics, span, visiting)
+                        roots += sub.roots
+                        val libManifest = sub.manifest ?: continue
+                        val mod = if (Files.isDirectory(libManifest.src)) {
+                            ctx.directory(libManifest.src, span)
+                        } else {
+                            ctx.filePublic(libManifest.src, span)
+                        }
+                        if (mod != null) aliases[alias] = mod.path
                     }
-                    val sub = loadDeps(depManifestPath, manifestLoader, ctx, diagnostics, span, visiting)
-                    roots += sub.roots
-                    val libManifest = manifestLoader(depManifestPath) ?: continue
-                    val mod = if (Files.isDirectory(libManifest.src)) {
-                        ctx.directory(libManifest.src, span)
-                    } else {
-                        ctx.filePublic(libManifest.src, span)
-                    }
-                    if (mod != null) aliases[alias] = mod.path
-                }
 
-                is lumos.entry.Manifest.Dep.Registry ->
-                    diagnostics.error(
-                        Category.Unimplemented, span,
-                        "registry 依赖随后(层 1 只支持 path):$alias = ${dep.lib}:${dep.version}",
-                    )
+                    is lumos.entry.Manifest.Dep.Registry ->
+                        diagnostics.error(
+                            Category.Unimplemented, span,
+                            "registry 依赖随后(层 1 只支持 path):$alias = ${dep.lib}:${dep.version}",
+                        )
+                }
             }
+            roots[key] = aliases
+            return Result(roots, manifest)
+        } finally {
+            visiting.remove(key)
         }
-        roots[key] = aliases
-        visiting.remove(key)
-        return Result(roots)
     }
 }

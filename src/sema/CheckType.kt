@@ -60,14 +60,15 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         // 类型名统一从标识符解析。文件根(短名表)优先,内建(预导入别名)兜底;
         // 同名声明是 shadow,真内建经 %% 恒可达。
         val fm = currentFileKey?.let { fileModules[it] }
-        // 清单 [prelude] - 删除的默认名不可达(点名被删)。
-        if (fm != null && preludeRemoved(effectiveName)) {
+        val explicit = fm?.shortNames?.get(effectiveName)
+            ?: fm?.globalUses?.get(effectiveName)?.let { globalResolve(it) }
+            ?: preludeAlias(effectiveName)?.let { globalResolve(it) }
+        // 清单 [prelude] - 删除的默认名不可达(显式声明优先,与表达式位同语义)。
+        if (explicit == null && preludeRemoved(effectiveName)) {
             diagnostics.error(Category.Name, ast.span, "名称 $effectiveName 已被 [prelude] 删除(请用 %% 路径或恢复)")
             return SemaType.Error
         }
-        val resolvedName = fm?.shortNames?.get(effectiveName)
-            ?: fm?.globalUses?.get(effectiveName)?.let { globalResolve(it) }
-            ?: preludeAlias(effectiveName)?.let { globalResolve(it) }
+        val resolvedName = explicit
             ?: fm?.globNames?.get(effectiveName).let { g ->
             when {
                 g == null -> null

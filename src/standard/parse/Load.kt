@@ -238,8 +238,6 @@ object Load {
             val fileStems = mutableMapOf<String, Path>()
             val dirStems = mutableMapOf<String, Path>()
             val children = mutableListOf<Pair<String, String>>() // stem -> 成员键(虚拟模块的子模块导航表)
-            val virtualChildKeys = mutableMapOf<String, String>()
-            for ((stem, key) in children) virtualChildKeys[stem] = key
             val virtual = ParsedFile(
                 key, index, isEntry = false,
                 decls = emptyList(), rawUses = emptyList(),
@@ -249,6 +247,7 @@ object Load {
             for (m in members) {
                 val name = m.fileName.toString()
                 if (name.startsWith(".")) continue // 隐藏排除
+                if (name == lumos.entry.Manifest.FILE_NAME) continue // 清单文件不是目录成员(src = "." 布局)
                 val stem: String
                 if (Files.isDirectory(m)) {
                     if (name.any { !it.isLetterOrDigit() && it != '_' && it != '-' } ||
@@ -309,7 +308,7 @@ object Load {
             for (member in loadedMembers) {
                 member.second?.let { virtual.ownExports.putAll(it.ownExports) }
             }
-            virtual.submodules = virtualChildKeys
+            virtual.submodules = children.toMap()
             visiting.remove(key)
             done[key] = virtual
             return virtual

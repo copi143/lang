@@ -11,6 +11,7 @@ import lumos.shared.diag.Category
 import lumos.shared.diag.Diagnostic
 import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.Severity
+import lumos.shared.diag.Span
 import lumos.core.lowering.CoreToLow
 import lumos.low.LowCheck
 import lumos.low.LowToLlvm
@@ -40,25 +41,25 @@ class Compiler {
     var warnings: List<Diagnostic> = emptyList()
         private set
 
-    /** 布局只需要声明级信息；LastUse/Uniq/FailOrder 都在 Core 上分析。 */
     /** 清单模式装载:依赖图 + 主 src;全局根与清单归属随 Program 传递。 */
-    internal fun loadManifestProgram(manifest: lumos.entry.Manifest): Program {
+    internal fun loadManifestProgram(manifest: Manifest): Program {
         val diagnostics = DiagnosticBag()
-        val ctx = lumos.standard.parse.Load.Loader(diagnostics, { null }, false)
+        val ctx = Load.Loader(diagnostics, { null }, false)
         val roots = lumos.standard.parse.GlobalRootLoader.loadDeps(
             manifest.path, { p ->
                 val errs = mutableListOf<String>()
-                lumos.entry.Manifest.load(p) { errs += it }.also {
-                    if (it == null) errs.forEach { e -> diagnostics.error(lumos.shared.diag.Category.Name, Span_none, e) }
+                Manifest.load(p) { errs += it }.also {
+                    if (it == null) errs.forEach { e -> diagnostics.error(Category.Name, Span.none, e) }
                 }
             }, ctx, diagnostics,
         ).roots
-        val program = if (java.nio.file.Files.isDirectory(manifest.src)) {
-            ctx.directory(manifest.src, Span_none, entryStem = "main")
-            ctx.finishProgram()
+        if (Files.isDirectory(manifest.src)) {
+            ctx.directory(manifest.src, Span.none, entryStem = "main")
         } else {
-            ctx.finishProgram()
+            // src 是文件:按入口装载(不前缀;磁盘读取,与 Load.load 的单文件分支对齐)。
+            ctx.file(null, manifest.src, Span.none, isEntry = true, parentKey = null)
         }
+        val program = ctx.finishProgram()
         diagnostics.check()
         // 清单归属:文件在哪个清单的 src 之下就归属哪个(路径前缀)。
         val manifests = listOf(manifest) + collectDepManifests(manifest)
@@ -73,7 +74,7 @@ class Compiler {
         // per-manifest prelude 配置(含依赖库各自的)。
         val manifestPreludes = HashMap<String, Any?>()
         val manifestPreludeErrors = HashMap<String, Any?>()
-        for (m in listOf(manifest) + collectDepManifests(manifest)) {
+        for (m in manifests) {
             val key = m.path.toAbsolutePath().normalize().toString()
             manifestPreludes[key] = m.prelude
             manifestPreludeErrors[key] = m.preludeErrors
@@ -86,19 +87,17 @@ class Compiler {
         )
     }
 
-    private val Span_none: lumos.shared.diag.Span get() = lumos.shared.diag.Span.none
-
     /** 递归收集 path 依赖的清单(归属计算用;环由装载期拒绝)。 */
-    private fun collectDepManifests(m: lumos.entry.Manifest): List<lumos.entry.Manifest> {
-        val out = mutableListOf<lumos.entry.Manifest>()
+    private fun collectDepManifests(m: Manifest): List<Manifest> {
+        val out = mutableListOf<Manifest>()
         val seen = mutableSetOf(m.path.toAbsolutePath().normalize().toString())
-        fun walk(cur: lumos.entry.Manifest) {
+        fun walk(cur: Manifest) {
             for (dep in cur.deps.values) {
-                if (dep is lumos.entry.Manifest.Dep.Local) {
-                    val p = dep.dir.resolve(lumos.entry.Manifest.FILE_NAME)
+                if (dep is Manifest.Dep.Local) {
+                    val p = dep.dir.resolve(Manifest.FILE_NAME)
                     val key = p.toAbsolutePath().normalize().toString()
                     if (key !in seen) {
-                        val sub = lumos.entry.Manifest.load(p) {}
+                        val sub = Manifest.load(p) {}
                         if (sub != null) {
                             seen += key
                             out += sub
@@ -119,7 +118,7 @@ class Compiler {
     }
 
     /** 清单模式入口:装载(依赖图 + 主 src)后走同一检查管线。 */
-    internal fun prepareFromManifest(manifest: lumos.entry.Manifest): PreparedCore {
+    internal fun prepareFromManifest(manifest: Manifest): PreparedCore {
         val diagnostics = DiagnosticBag()
         val program = loadManifestProgram(manifest)
         return prepareFromProgram(program, diagnostics)
@@ -152,7 +151,7 @@ class Compiler {
     }
 
     /** 清单模式:依赖图装载后下降(与 lowerToCore 同管线)。 */
-    fun lowerToCoreFromManifest(manifest: lumos.entry.Manifest): CoreProgram =
+    fun lowerToCoreFromManifest(manifest: Manifest): CoreProgram =
         finishLowering(prepareFromManifest(manifest))
 
     private fun finishLowering(p: PreparedCore, fileName: String = "<src>"): CoreProgram {
@@ -231,7 +230,7 @@ class Compiler {
     }
 
     /** 清单模式的发射(依赖图装载;内建 .lm 运行时前置)。 */
-    fun emitLlvmWithBuiltinsFromManifest(manifest: lumos.entry.Manifest): String {
+    fun emitLlvmWithBuiltinsFromManifest(manifest: Manifest): String {
         val core = lowerToCoreFromManifest(manifest)
         val low = CoreToLow().lower(core)
         LowCheck(low).check()
@@ -301,17 +300,15 @@ class Compiler {
         sourceFile: Path,
         output: Path,
         keep: Path? = null,
-        manifest: lumos.entry.Manifest? = null,
+        manifest: Manifest? = null,
     ) {
         val ir = if (manifest != null) {
             emitLlvmWithBuiltinsFromManifest(manifest)
         } else {
-            // 清单 src 可以是目录(Load 的目录入口分支自行读取;文本参数不被消费)。
+            // sourceFile 可以是目录(Load 的目录入口分支自行读取;文本参数不被消费)。
             val source = if (Files.isDirectory(sourceFile)) "" else sourceFile.readText()
             emitLlvmWithBuiltins(source, sourceFile.toString())
         }
-        // 清单 src 可以是目录(Load 的目录入口分支自行读取;文本参数不被消费)。
-        val source = if (Files.isDirectory(sourceFile)) "" else sourceFile.readText()
         keep?.writeText(ir)
         val tmpDir = Files.createTempDirectory("lumos-llvm")
         try {
