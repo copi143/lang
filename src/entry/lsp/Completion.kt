@@ -419,6 +419,7 @@ object Completion {
         null -> null
         is GlobalPathType -> "::" + t.segments.joinToString(".")
         is BuiltinPathType -> t.segments.joinToString(".")
+        is MutType -> "mut(" + (typeText(t.inner) ?: "?") + ")"
         is NamedType ->
             if (t.args.isEmpty()) t.name
             else t.name + t.args.joinToString(", ", "<", ">") { typeText(it) ?: "?" }

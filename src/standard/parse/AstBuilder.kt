@@ -203,6 +203,7 @@ class AstBuilder {
     private fun struct(ctx: LumosParser.StructDeclContext): Decl {
         return StructDecl(
             pub = ctx.PUB() != null,
+            identity = ctx.IDENTITY() != null,
             genericParams = ctx.genericParams()?.genericParam()?.map { it.NAME().text } ?: emptyList(),
             genericParamConstraints = ctx.genericParams()?.genericParam()?.mapNotNull { gp ->
                 gp.constraint()?.qualifiedName()?.map { it.text }?.takeIf { it.isNotEmpty() }
@@ -356,8 +357,23 @@ class AstBuilder {
         ctx.NAME() != null && ctx.lvalue() == null -> NameLValue(ctx.NAME().text, span(ctx))
         ctx.lvalue() != null && ctx.NAME() != null -> FieldLValue(lvalue(ctx.lvalue()), ctx.NAME().text, span(ctx))
         ctx.lvalue() != null && ctx.expr() != null -> IndexLValue(lvalue(ctx.lvalue()), expr(ctx.expr()), span(ctx))
+        // x[] = e:身份盒写穿(接收者按名字/字段链接回表达式)。
+        ctx.lvalue() != null -> DerefLValue(lvalueExpr(ctx.lvalue()), span(ctx))
         ctx.unaryExpr() != null -> DerefLValue(unary(ctx.unaryExpr()), span(ctx))
         else -> NameLValue("<invalid>", span(ctx))
+    }
+
+    /** 写穿接收者的表达式回构:名字/字段链/解引用(n[][] 的内层 n[])。 */
+    private fun lvalueExpr(ctx: LumosParser.LvalueContext): StandardExpr = when {
+        ctx.NAME() != null && ctx.lvalue() == null -> NameExpr(ctx.NAME().text, span(ctx))
+        ctx.lvalue() != null && ctx.NAME() != null -> FieldExpr(
+            lvalueExpr(ctx.lvalue()),
+            ctx.NAME().text,
+            span(ctx),
+        )
+
+        ctx.lvalue() != null -> DerefExpr(lvalueExpr(ctx.lvalue()), span(ctx))
+        else -> UnsupportedExpr("该写穿接收者形态第一版未支持", span(ctx))
     }
 
     private fun type(ctx: LumosParser.TypeContext): TypeAst {
@@ -381,6 +397,7 @@ class AstBuilder {
         }
         if (ctx.funType() != null) return funType(ctx.funType())
         if (ctx.actType() != null) return actType(ctx.actType())
+        if (ctx.MUT() != null) return lumos.ast.MutType(type(ctx.type(0)), span(ctx))
         if (ctx.ADDR() != null) return AddrType(type(ctx.type(0)), span(ctx))
         if (ctx.arraySize() != null) return ArrayType(ctx.arraySize().text, type(ctx.type(0)), span(ctx))
         if (ctx.qualifiedName() != null) {
@@ -567,6 +584,8 @@ class AstBuilder {
         ctx.resultConstruct() != null -> ctx.resultConstruct().let {
             ResultExpr(it.NAME(0).text, it.NAME(1).text, it.argList().expr().map(::expr), span(it))
         }
+
+        ctx.MUT() != null -> MutNewExpr(expr(ctx.expr()), span(ctx))
 
         ctx.NUM() != null -> numLit(ctx.NUM().text, span(ctx))
         ctx.STRING() != null -> StringLit(unquote(ctx.STRING().text), span(ctx))

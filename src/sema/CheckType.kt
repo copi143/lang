@@ -12,6 +12,16 @@ import lumos.shared.diag.Category
 import java.math.BigInteger
 
 internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): SemaType = when (ast) {
+    is MutType -> {
+        val elem = resolveType(ast.inner)
+        if (elem is SemaType.Or) {
+            diagnostics.error(Category.Type, ast.span, "mut(T) 的元素暂不支持 T or E(结果值不是盒的适用域)")
+            SemaType.Error
+        } else {
+            SemaType.Mut(elem)
+        }
+    }
+
     is FunType -> {
         val params = ast.params.map { resolveType(it) }
         val ret = ast.ret?.let { resolveType(it) } ?: SemaType.Unit

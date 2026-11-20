@@ -64,6 +64,15 @@ class CoreToLow {
     internal var flatVariants: Set<String> = emptySet()
     internal var flatStructs: Set<String> = emptySet()
     internal var structIds: Map<String, Int> = emptyMap()
+    /** 身份 struct 名集:写入直改共享对象,不做 COW。 */
+    internal var structIdentity: Set<String> = emptySet()
+
+    /** 下降层的身份类型判定(mut(T) 盒或 identity struct)。 */
+    internal fun isIdentitySema(t: SemaType?): Boolean = when (t) {
+        is SemaType.Mut -> true
+        is SemaType.Struct -> t.name in structIdentity
+        else -> false
+    }
     internal var variantDecls: Map<String, VariantTypeDecl> = emptyMap()
 
     /** 表 enum 声明（列访问下降用）。 */
@@ -301,6 +310,9 @@ class CoreToLow {
                 }
             }
         }
+        // 身份 struct 集(mutationBase 跳过 COW 用);实例化的 mangled 声明同样携带 identity。
+        structIdentity = program.decls.filterIsInstance<StructDecl>().filter { it.identity }
+            .mapTo(mutableSetOf()) { it.name }
         variantMixed = variantDecls.filterValues { d ->
             d.variants.any { v ->
                 val p = v.payload ?: return@any false
@@ -473,7 +485,7 @@ class CoreToLow {
 
     /** 托管对象类型判定（CoreToLow 级；FunctionLowering.isObj 委托到此）。 */
     internal fun isObjSema(type: SemaType): Boolean = when (type) {
-        SemaType.Str, is SemaType.Array -> true
+        SemaType.Str, is SemaType.Array, is SemaType.Mut -> true
         is SemaType.Struct -> true
         is SemaType.Fun -> true // 闭包是 rt 堆对象（RT_CLOSURE 的 free 自带 env 回收）
         is SemaType.Variant -> type.name !in flatVariants
@@ -1027,6 +1039,8 @@ class CoreToLow {
         // Self 只存在于契约身份签名;实现注册时已被具体类型替换(到达即 bug)。
         SemaType.Self -> error("CoreToLow: 契约 Self 占位泄漏到下降层")
         SemaType.AnyObj -> LowType.Ptr(null)
+        // 身份盒 mut(T):运行时单槽对象,低层统一 obj 指针。
+        is SemaType.Mut -> LowType.Ptr(null)
         // Bits 统一映射:整数 Int(width)、浮点 Float(width);
         // 符号性/类别由 cast kind 显式携带(LowType 只描述存储形态)。
         is SemaType.Bits ->

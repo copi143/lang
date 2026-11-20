@@ -90,6 +90,8 @@ data class StructDecl(
     val genericParamConstraints: Map<String, List<String>> = emptyMap(),
     /** pub 声明:进入文件导出面;默认私有。 */
     val pub: Boolean = false,
+    /** 身份类型:传递即共享唯一对象,内部修改全局可见,永不拷贝。 */
+    val identity: Boolean = false,
 ) : SharedDecl
 
 /** ffi struct:C 布局(声明序 + 自然对齐,顺序与布局有硬保证,不受运行时机制影响),

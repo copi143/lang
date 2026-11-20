@@ -144,6 +144,7 @@ class CoreLastUseTest : LumosTest() {
         is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreZeroExpr -> 0
         is CoreTagExpr -> countExpr(expr.value)
         is CorePayloadExpr -> countExpr(expr.value)
+        is CoreMutNewExpr -> countExpr(expr.value)
 
         is CoreBinaryExpr -> countExpr(expr.left) + countExpr(expr.right)
         is CoreUnaryMinus -> countExpr(expr.inner)

@@ -160,6 +160,11 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
         is CoreZeroExpr, is CoreNameExpr, is CoreTagExpr, is CorePayloadExpr,
         -> emptyList<CoreStmt>() to expr
 
+        is CoreMutNewExpr -> {
+            val (pre, value) = rewriteExpr(expr.value)
+            pre to CoreMutNewExpr(value, expr.type, expr.span)
+        }
+
         is CoreLambdaExpr -> {
             val body = rewriteBlock(expr.body)
             val (tailPre, tail) = expr.tailExpr?.let(::rewriteExpr) ?: (emptyList<CoreStmt>() to null)

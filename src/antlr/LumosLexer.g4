@@ -24,6 +24,7 @@ ACT: 'act';
 VAL: 'val';
 VAR: 'var';
 MUT: 'mut';
+IDENTITY: 'identity';
 
 STRUCT: 'struct';
 VARIANT: 'variant';

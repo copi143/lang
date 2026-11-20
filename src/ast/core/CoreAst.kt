@@ -324,6 +324,13 @@ data class CoreDerefExpr(
     override val span: Span,
 ) : CoreExpr()
 
+/** 身份盒构造 mut(v)。 */
+data class CoreMutNewExpr(
+    val value: CoreExpr,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
 data class CoreCallExpr(
     val callee: CoreExpr,
     val args: List<CoreExpr>,

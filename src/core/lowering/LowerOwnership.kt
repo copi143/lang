@@ -254,10 +254,15 @@ internal fun CoreToLow.FunctionLowering.mutationBase(recv: CoreLValue, assign: C
         val structName = structNameOf(recv.receiver) ?: error("CoreToLow: 变异接收者不是 struct")
         val unit = ctx.fieldUnitOf(structName, recv.field)
         val t = builder.temp(objPtr)
-        callRt(
-            t, "rt_cow_slot",
-            listOf(outer, LowConstInt(unit.toLong(), LowI32)),
-        )
+        if (ctx.isIdentitySema(fieldSemaOf(recv.receiver, recv.field))) {
+            // 身份字段投影:恒共享,直取槽对象(不 COW)。
+            callRt(t, "rt_slot_obj", listOf(outer, LowConstInt(unit.toLong(), LowI32)))
+        } else {
+            callRt(
+                t, "rt_cow_slot",
+                listOf(outer, LowConstInt(unit.toLong(), LowI32)),
+            )
+        }
         return t
     }
     val nameLv = recv as? CoreNameLValue ?: error("CoreToLow: 变异接收者必须是绑定")
@@ -269,7 +274,10 @@ internal fun CoreToLow.FunctionLowering.mutationBase(recv: CoreLValue, assign: C
     builder.emit(LowLoad(cur, slot, ty))
     // mut 是别名语义：变异直接改共享对象；var 按需 COW。
     val kind = (nameLv.symbol as? LocalSymbol)?.kind
-    if (kind == BindKind.Mut || skipCow(assign)) return cur
+    // mut 是别名语义：变异直接改共享对象；var 按需 COW。
+    // 身份 struct 恒共享:直改(与 mut 同路径),永不 COW。
+    val rootIdentity = (nameLv.symbol?.type as? SemaType.Struct)?.name?.let { it in ctx.structIdentity } == true
+    if (kind == BindKind.Mut || rootIdentity || skipCow(assign)) return cur
     val cowed = builder.temp(ty)
     builder.emit(LowCow(cowed, cur, ty))
     builder.emit(LowStore(slot, cowed))

@@ -48,9 +48,9 @@ internal fun Check.instantiateStruct(decl: StructDecl, args: List<SemaType>, spa
             }
             FieldDecl(f.name, f.type, f.span, sema)
         }
-        val inst = StructDecl(mangled, fields, span)
+        val inst = StructDecl(mangled, fields, span, identity = decl.identity)
         structInstantiations[mangled] = inst
-        structs[mangled] = StructSymbol(mangled, fields).also { it.declSpan = decl.span }
+        structs[mangled] = StructSymbol(mangled, fields, identity = decl.identity).also { it.declSpan = decl.span }
     }
     return SemaType.Struct(mangled)
 }

@@ -18,6 +18,9 @@ data class NamedType(val name: String, val args: List<TypeAst> = emptyList(), ov
 
 data class PtrType(val inner: TypeAst, override val span: Span) : TypeAst
 
+/** 身份盒类型 mut(T)。 */
+data class MutType(val inner: TypeAst, override val span: Span) : TypeAst
+
 data class SliceType(val inner: TypeAst, override val span: Span) : TypeAst
 
 data class ArrayType(val size: String, val inner: TypeAst, override val span: Span) : TypeAst

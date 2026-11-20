@@ -69,6 +69,7 @@ open class CoreWalk {
 
         is CoreTagExpr -> walkExpr(expr.value)
         is CorePayloadExpr -> walkExpr(expr.value)
+        is CoreMutNewExpr -> walkExpr(expr.value)
         is CoreBinaryExpr -> {
             walkExpr(expr.left)
             walkExpr(expr.right)

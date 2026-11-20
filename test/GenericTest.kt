@@ -332,16 +332,16 @@ class GenericTest : LumosTest() {
     fun genericTypeVariableBoundToMarkIsErasedAtRuntimeBoundary() {
         val src = """
             mark Read
-            fun identity[T](x: T) -> T { return x }
+            fun ident[T](x: T) -> T { return x }
             act main -> i32 {
-                val ignored: Read = identity(Read)
+                val ignored: Read = ident(Read)
                 return 0
             }
         """.trimIndent()
         runs(src, "")
 
         val core = Compiler().lowerToCore(src)
-        val instance = core.functions.single { it.name == "identity\$Read" }
+        val instance = core.functions.single { it.name == "ident\$Read" }
         assertEquals(emptyList(), instance.params)
         assertEquals(SemaType.Mark("Read"), instance.retType)
         val call = findCall(core, instance.name)
@@ -378,9 +378,9 @@ class GenericTest : LumosTest() {
     fun genericCallAsStatementReportsUnusedResult() {
         assertDiagnostic(
             """
-            fun identity[T](x: T) -> T { return x }
+            fun ident[T](x: T) -> T { return x }
             act main -> i32 {
-                identity(1)
+                ident(1)
                 return 0
             }
             """.trimIndent(),

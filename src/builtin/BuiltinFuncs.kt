@@ -39,6 +39,8 @@ object BuiltinFuncs {
 
     val all: List<Decl> = listOf(
         Decl(f(listOf(i32), SemaType.Unit, act = true), path("io.print")),
+        // same(a, b):身份同一性(指针相等);实参限定身份类型——特判处理器检查。
+        Decl(f(listOf(SemaType.AnyObj, SemaType.AnyObj), SemaType.Bool), path("obj.same")),
         Decl(f(listOf(i32), SemaType.Array(i32)), path("array.array")),
         Decl(f(listOf(SemaType.Array(i32)), i32), path("text.len")),
         Decl(f(listOf(SemaType.Char), i32), path("text.codepoint"),

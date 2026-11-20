@@ -20,6 +20,7 @@ import lumos.ast.low.*
 internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<CoreExpr>, call: CoreCallExpr): LV =
     when (name) {
         "print" -> lowerPrint(args.single())
+        "same" -> lowerSame(args)
         "len" -> lowerLen(args.single())
         "array" -> lowerArrayNew(args.single(), call)
         "abs" -> lowerAbs(args.single())
@@ -40,6 +41,15 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
         "str" -> lowerStrBuiltin(args.single())
         else -> error("CoreToLow: 内建 $name 下降未实现")
     }
+
+/** same(a, b):身份同一性 = 指针相等;纯读,实参借用不消费。 */
+private fun CoreToLow.FunctionLowering.lowerSame(args: List<CoreExpr>): LV {
+    val a = lowerExpr(args[0])
+    val b = lowerExpr(args[1])
+    val result = builder.temp(LowI1)
+    builder.emit(LowCmp(result, LowCmpPred.Eq, a.value, b.value))
+    return LV(result, false)
+}
 
 /** print:按打印宽度族换算后走 rt;实参归自己所有,印完释放。 */
 private fun CoreToLow.FunctionLowering.lowerPrint(arg: CoreExpr): LV {

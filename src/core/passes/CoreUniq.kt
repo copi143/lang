@@ -342,6 +342,7 @@ class CoreUniq(private val program: CoreProgram) {
     // ----- 表达式（返回 prov） -----
 
     private fun expr(e: CoreExpr): Set<String>? = when (e) {
+        is CoreMutNewExpr -> expr(e.value)
         is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit -> emptySet()
         is CoreStringLit -> emptySet()
         is CoreZeroExpr -> emptySet()
@@ -498,7 +499,7 @@ class CoreUniq(private val program: CoreProgram) {
             }
         }
         when (name) {
-            "print", "len", "codepoint", "array" -> {
+            "print", "len", "codepoint", "array", "same" -> {
                 args.forEach { expr(it) }
                 return emptySet()
             }

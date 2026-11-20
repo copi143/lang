@@ -196,6 +196,7 @@ class Desugar(
         functionFrame: CoreFrame.Function,
         lambdaFrame: CoreFrame.Lambda?,
     ): CoreExpr = when (expr) {
+        is MutNewExpr -> CoreMutNewExpr(expr(expr.value, functionFrame, lambdaFrame), expr.type, expr.span)
         is IntLit -> CoreIntLit(expr.value, expr.tag, expr.type, expr.span)
         is FloatLit -> CoreFloatLit(expr.value, expr.tag, expr.type, expr.span)
         is StringLit -> CoreStringLit(expr.value, expr.type, expr.span)

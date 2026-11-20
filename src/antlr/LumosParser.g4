@@ -80,7 +80,7 @@ param
     | NAME COLON type
     ;
 
-structDecl: PUB? STRUCT NAME genericParams? LBRACE (field | nl)* RBRACE;
+structDecl: PUB? IDENTITY? STRUCT NAME genericParams? LBRACE (field | nl)* RBRACE;
 
 /** ffi struct:C 布局(声明序 + 自然对齐),字段域限 C 可表示类型;不可重排。 */
 ffiStructDecl: PUB? FFI STRUCT NAME LBRACE (field | nl)* RBRACE;
@@ -111,6 +111,7 @@ typePrimary
     | LBRACK RBRACK type
     | LBRACK arraySize RBRACK type
     | LBRACK type RBRACK
+    | MUT LPAREN type RPAREN
     | funType
     | actType
     | qualifiedName LBRACK type (COMMA type)* RBRACK
@@ -159,6 +160,7 @@ lvalue
     : NAME
     | lvalue DOT NAME
     | lvalue LBRACK expr RBRACK
+    | lvalue LBRACK RBRACK
     | STAR unaryExpr
     ;
 
@@ -241,6 +243,7 @@ primary
     : resultConstruct
     | PP qualifiedName
     | DCOLON qualifiedName
+    | MUT LPAREN expr RPAREN
     | NUM
     | STRING
     | CHAR

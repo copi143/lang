@@ -41,6 +41,7 @@ internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (ex
     is CoreBlockExpr -> lowerBlockValue(expr)
     is CoreFieldExpr -> lowerField(expr)
     is CoreDerefExpr -> lowerDeref(expr)
+    is CoreMutNewExpr -> lowerMutNew(expr)
     is CoreIndexExpr -> lowerIndex(expr)
     is CoreCallExpr -> lowerCall(expr)
     is CoreNewExpr -> lowerNew(expr)
@@ -287,6 +288,10 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
 
 internal fun CoreToLow.FunctionLowering.lowerDeref(expr: CoreDerefExpr): LV {
     val recvTy = expr.receiver.type
+    if (recvTy is SemaType.Mut) {
+        // 身份盒读穿:单槽借用(标量按偏移取槽,obj 槽经 rt_slot_obj)。
+        return boxSlotRead(lowerExpr(expr.receiver).value, recvTy.elem)
+    }
     // 接收者必须是 [T] 或 Addr[T]，在 Check 阶段已确认
     val ptrElemTy = if (recvTy is SemaType.Ptr) recvTy.elem else SemaType.Error
     val elemTy = ctx.lowTypeOf(ptrElemTy)
@@ -295,6 +300,52 @@ internal fun CoreToLow.FunctionLowering.lowerDeref(expr: CoreDerefExpr): LV {
     val t = builder.temp(elemTy)
     builder.emit(LowLoad(t, ptr, elemTy))
     return LV(t, false)
+}
+
+/** mut(v):新分配单槽身份盒并装值。obj 元素走 MIXED(释放/共享随头部掩码),
+ *  标量元素走 record(按元素尺寸对齐的 payload,偏移 0 定址)。 */
+internal fun CoreToLow.FunctionLowering.lowerMutNew(expr: CoreMutNewExpr): LV {
+    val elem = (expr.type as? SemaType.Mut)?.elem ?: SemaType.Error
+    val v = lowerExpr(expr.value)
+    if (ctx.isObjSema(elem)) {
+        val box = builder.temp(objPtr)
+        callRt(
+            box, "rt_new_mixed",
+            listOf(LowConstInt(MUT_BOX_TYPE_ID.toLong(), LowI32), LowConstInt(1L, LowI32), LowConstInt(1L, LowI32)),
+        )
+        callRt(null, "rt_set_slot_obj", listOf(box, ctx.zeroI32, v.value))
+        // set_slot_obj 内部 retain 即接管;owned 临时(构造/move)归还多余一份。
+        if (v.owned) release(v.value, ctx.lowTypeOf(elem))
+        return LV(box, true)
+    }
+    var value = v.value
+    if (elem == SemaType.Bool) value = widenBoolToI32(value)
+    val elemTy = if (elem == SemaType.Bool) LowI32 else ctx.lowTypeOf(elem)
+    val bytes = ((ctx.arrayElemBytes(elem) + 7) / 8) * 8
+    val box = builder.temp(objPtr)
+    callRt(box, "rt_new_record", listOf(LowConstInt(MUT_BOX_TYPE_ID.toLong(), LowI32), LowConstInt(bytes.toLong(), LowI32)))
+    val addr = builder.temp(LowType.Ptr(elemTy))
+    callRt(addr, "rt_field_slot", listOf(box, ctx.zeroI32))
+    builder.emit(LowStore(addr, value))
+    return LV(box, true)
+}
+
+/** 身份盒的保留 type_id:语义层拒绝 ==/深比较,rt 侧无消费者,仅作辨识。 */
+internal const val MUT_BOX_TYPE_ID: Int = 6
+
+/** mut(T) 盒单槽读:槽 0。obj 元素是借用(不拥有)。 */
+internal fun CoreToLow.FunctionLowering.boxSlotRead(box: LowValue, elem: SemaType): LV {
+    if (ctx.isObjSema(elem)) {
+        val t = builder.temp(objPtr)
+        callRt(t, "rt_slot_obj", listOf(box, ctx.zeroI32))
+        return LV(t, false)
+    }
+    val fieldTy = if (elem == SemaType.Bool) LowI32 else ctx.lowTypeOf(elem)
+    val addr = builder.temp(LowType.Ptr(fieldTy))
+    callRt(addr, "rt_field_slot", listOf(box, ctx.zeroI32))
+    val raw = builder.temp(fieldTy)
+    builder.emit(LowLoad(raw, addr, fieldTy))
+    return if (elem == SemaType.Bool) LV(truncI32ToBool(raw), false) else LV(raw, false)
 }
 
 internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {

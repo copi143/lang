@@ -301,6 +301,13 @@ internal fun Check.assign(stmt: AssignStmt) {
         is FieldLValue -> {
             val recv = lvalueType(t.receiver) ?: return
             val fieldTy = fieldType(recv, t.field, t.span) ?: return
+            if (identityType(recv)) {
+                // 身份 struct 的内部写入:绑定种类无关(val 只是冻结名字),
+                // 但写入是外部可见的副作用——act 门。
+                requireActForIdentityWrite(t.span, "${TypeDisplay.type(recv)}.${t.field}")
+                expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
+                return
+            }
             if (!writable(t.receiver)) diagnostics.error(Category.Alias, t.span, "只读副本不能写字段")
             expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
             if (fieldTy is SemaType.Array || fieldTy is SemaType.Struct || fieldTy == SemaType.Str) {
@@ -332,7 +339,16 @@ internal fun Check.assign(stmt: AssignStmt) {
             expect(stmt.value.span, elemType(recv), expr(stmt.value, expected = elemType(recv)))
         }
 
-        is DerefLValue -> diagnostics.error(Category.Unimplemented, t.span, "该左值第一版未实现")
+        is DerefLValue -> {
+            val recv = expr(t.expr)
+            if (recv is SemaType.Mut) {
+                // 身份盒写穿:x[] = e 改单槽,身份不变;act 门。
+                requireActForIdentityWrite(t.span, "mut(${TypeDisplay.type(recv.elem)})[]")
+                expect(stmt.value.span, recv.elem, expr(stmt.value, expected = recv.elem))
+            } else {
+                diagnostics.error(Category.Unimplemented, t.span, "指针解引用赋值第一版未实现(mut(T) 盒除外)")
+            }
+        }
     }
     fun root(lv: LValue): NameLValue? = when (lv) {
         is NameLValue -> lv

@@ -238,6 +238,29 @@ private val simpleBuiltinSigs: Map<String, Triple<List<SemaType>, SemaType, Stri
 )
 
 /** 特判内建的检查处理器表:按函数名分派，消除 when(name) 字符串特判。 */
+/** same(a, b):身份同一性。两实参须是同一身份类型(mut(T)/identity struct)。 */
+internal fun Check.sameCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
+    if (args.size != 2) {
+        diagnostics.error(Category.Type, expr.span, "same 期望 2 个参数(a, b)")
+        args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    val l = expr(args[0])
+    val r = expr(args[1])
+    if (!identityType(l)) {
+        diagnostics.error(
+            Category.Type, args[0].span,
+            "same 只比较身份类型(mut(T) 或 identity struct);值类型请用 ==",
+        )
+        return SemaType.Error
+    }
+    if (l != r) {
+        expect(args[1].span, l, r)
+        return SemaType.Error
+    }
+    return SemaType.Bool
+}
+
 private val builtinCheckHandlers: Map<String, (Check, CallExpr, List<StandardExpr>, SemaType?) -> SemaType> = mapOf(
     "print" to { checker, expr, args, _ -> checker.printCall(expr, args) },
     "array" to { checker, expr, args, expected -> checker.arrayCall(expr, args, expected) },
@@ -249,6 +272,7 @@ private val builtinCheckHandlers: Map<String, (Check, CallExpr, List<StandardExp
     "slice" to { checker, expr, args, _ -> checker.arrayOpCall("slice", expr, args) },
     "str" to { checker, expr, args, _ -> checker.strCall(expr, args) },
     "len" to { checker, expr, args, _ -> checker.lenCall(expr, args) },
+    "same" to { checker, expr, args, _ -> checker.sameCall(expr, args) },
 )
 
 internal fun Check.builtinCall(

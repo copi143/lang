@@ -61,6 +61,8 @@ data class StructSymbol(
     val fields: List<FieldDecl>,
     override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
+    /** 身份类型:共享语义(见 docs/language-design.md 身份类型节)。 */
+    val identity: Boolean = false,
 ) : Symbol {
     override val type: SemaType = SemaType.Struct(name)
 }

@@ -154,6 +154,16 @@ class Check(internal val diagnostics: DiagnosticBag) {
             if (p.kind == BindKind.Mut && pty is SemaType.Or) {
                 diagnostics.error(Category.Result, p.span, "Result 不支持 mut 别名")
             }
+            // 身份类型的参数边界:只收 val——传递即共享;
+            // var 的事务性回滚对共享对象不成立,mut 别名对恒共享对象无意义。
+            if (identityType(pty)) {
+                if (p.kind == BindKind.Var) {
+                    diagnostics.error(Category.Alias, p.span, "身份类型参数只收 val(var 的事务性回滚对共享对象不成立)")
+                }
+                if (p.kind == BindKind.Mut) {
+                    diagnostics.error(Category.Alias, p.span, "身份类型不走 mut 别名:传递即共享")
+                }
+            }
             requireMarkVal(p.kind, pty, p.span)
             define(ParamSymbol(p.name, pty, p.kind), p.span)
         }
@@ -232,6 +242,20 @@ class Check(internal val diagnostics: DiagnosticBag) {
             ?.let { manifestPreludeErrors[it] as? List<lumos.entry.Manifest.PreludeError> }
             ?: return null
         return rules.firstOrNull { it.matches(name) }?.message
+    }
+
+    /** 身份类型判定:mut(T) 盒或 identity struct(类型层的共享语义)。 */
+    internal fun identityType(t: SemaType?): Boolean = when (t) {
+        is SemaType.Mut -> true
+        is SemaType.Struct -> structs[t.name]?.identity == true
+        else -> false
+    }
+
+    /** 身份写入的效果门:fun/def 不能写身份对象(外部可见的副作用)。 */
+    internal fun requireActForIdentityWrite(span: lumos.shared.diag.Span, what: String) {
+        if (currentColor != Color.Act) {
+            diagnostics.error(Category.Effect, span, "fun 不能写身份对象($what):写入是外部可见的副作用")
+        }
     }
 
     /** 编辑距离(Levenshtein;建议"最接近"用)。 */

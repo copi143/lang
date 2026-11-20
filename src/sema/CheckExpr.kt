@@ -13,6 +13,21 @@ import java.math.BigInteger
 
 internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, expected: SemaType? = null): SemaType {
     val ty = when (expr) {
+        is MutNewExpr -> {
+            // 构造是纯分配:fun/act 均可(写入才是效果)。
+            // 盒边界是具体类型:无提示伪整型按值域梯子凝固。
+            var elem = expr(expr.value)
+            if (elem is SemaType.PseudoInt) {
+                elem = settlePseudo(elem) { t -> materializeExpr(expr.value, t) }
+            }
+            if (elem is SemaType.Or) {
+                diagnostics.error(Category.Type, expr.span, "mut(T) 的元素暂不支持 T or E")
+                SemaType.Error
+            } else {
+                SemaType.Mut(elem)
+            }
+        }
+
         is IntLit -> intLitType(expr, expected)
         is BoolLit -> SemaType.Bool
         is FloatLit -> floatLitType(expr, expected)
@@ -545,11 +560,12 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
     } else elemType(recv)
 }
 
-/** 解引用 `ptr[]`：仅 `[T]` 允许，`Addr[T]` 必须先 bitcast 转为 `[T]`。 */
+/** 解引用 `ptr[]`:`[T]` 指针与 `mut(T)` 身份盒(读穿单槽)。 */
 internal fun Check.derefExpr(expr: DerefExpr): SemaType {
     val recv = expr(expr.receiver)
     return when (recv) {
         is SemaType.Ptr -> recv.elem
+        is SemaType.Mut -> recv.elem
         is SemaType.Addr -> {
             diagnostics.error(
                 Category.Type, expr.span,
@@ -592,9 +608,15 @@ internal fun Check.adaptLiteral(e: StandardExpr, target: SemaType.Bits): SemaTyp
 /** `==`/`!=` 按内容比较的类型域:bool 与对象(string/数组/struct/variant)
  *  加标量回退(数值对通常已走 promoteCompare,此处的标量是同型兜底)。 */
 internal fun Check.comparableByContent(t: SemaType): Boolean =
-    t == SemaType.Bool || t == SemaType.Str || t is SemaType.Array ||
-            t is SemaType.Struct || t is SemaType.Variant ||
+    t == SemaType.Bool || t == SemaType.Str ||
+            (t is SemaType.Array && !identityType(t.elem) && comparableByContent(t.elem)) ||
+            (t is SemaType.Struct && !hasIdentityField(t) && !identityType(t)) ||
+            t is SemaType.Variant ||
             (t is SemaType.Bits && t.arith != NumArith.None) || t == SemaType.Char
+
+/** struct 的字段序列里是否有身份类型(mut(T)/identity struct)。 */
+internal fun Check.hasIdentityField(t: SemaType.Struct): Boolean =
+    structs[t.name]?.fields?.any { identityType(it.sema) } == true
 
 internal fun Check.binary(expr: BinaryExpr): SemaType {
     val l0 = expr(expr.left)
@@ -666,10 +688,20 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
                 // 数值/char 对在上方 promoteCompare 已走;此处是 bool 与
                 // 按内容比较的对象域(与 low 层 eq 分派对应,深比较矩阵见
                 // docs/object-model.md)。
-                if (comparableByContent(l)) SemaType.Bool
-                else {
-                    diagnostics.error(Category.Type, expr.span, "该类型不能用 == 比较内容")
-                    SemaType.Error
+                when {
+                    identityType(l) || identityType(r) -> {
+                        diagnostics.error(
+                            Category.Type, expr.span,
+                            "身份类型没有内容相等:用 same(a, b) 比较是否同一对象",
+                        )
+                        SemaType.Error
+                    }
+
+                    comparableByContent(l) -> SemaType.Bool
+                    else -> {
+                        diagnostics.error(Category.Type, expr.span, "该类型不能用 == 比较内容")
+                        SemaType.Error
+                    }
                 }
             }
         }

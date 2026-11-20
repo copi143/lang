@@ -137,6 +137,7 @@ class CoreLastUse(private val program: CoreProgram) {
 
             is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit,
             is CoreZeroExpr -> Unit
+            is CoreMutNewExpr -> exprB(e.value)
 
             is CoreTagExpr -> resolveExpr(e.value)
             is CorePayloadExpr -> resolveExpr(e.value)
@@ -372,6 +373,7 @@ class CoreLastUse(private val program: CoreProgram) {
 
             is CoreTagExpr -> exprB(e.value)
             is CorePayloadExpr -> exprB(e.value)
+            is CoreMutNewExpr -> exprB(e.value)
             is CoreResultExpr -> e.args.forEach {
                 moveCheck(it)
                 exprB(it)
@@ -455,6 +457,7 @@ class CoreLastUse(private val program: CoreProgram) {
             }
         }
         when (name) {
+            // same 是纯读借用:不 move(实参不消费),走下方的借用路径。
             "print", "len", "codepoint", "array" -> {
                 args.forEach {
                     moveCheck(it)

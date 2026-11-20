@@ -56,7 +56,7 @@ class Layout(private val program: Program) {
         flatVariants += program.decls.filterIsInstance<EnumDecl>().filter { it.name !in mutTouched }.map { it.name }
 
         val flatStructs = structs.filter { s ->
-            s.name !in nested && s.name !in mutTouched && s.fields.size in 1..MAX_FLAT_FIELDS && s.fields.all {
+            !s.identity && s.name !in nested && s.name !in mutTouched && s.fields.size in 1..MAX_FLAT_FIELDS && s.fields.all {
                 isScalarAst(
                     it.type
                 ) || isFlatVariantAst(it.type, flatVariants)

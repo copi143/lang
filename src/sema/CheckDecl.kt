@@ -29,7 +29,7 @@ internal fun Check.registerDecls(program: Program) {
                     if (decl.name in structs || decl.name in marks || decl.name in genericStructs) {
                         diagnostics.error(Category.Name, decl.span, "重复的结构体 ${decl.name}")
                     }
-                    structs[decl.name] = StructSymbol(decl.name, decl.fields).also {
+                    structs[decl.name] = StructSymbol(decl.name, decl.fields, identity = decl.identity).also {
                         it.declSpan = decl.span; it.declFile = program.declFiles[decl]
                     }
                 } else {
@@ -163,6 +163,13 @@ internal fun Check.registerDecls(program: Program) {
                     // 带类型:直接登记。省略类型(顶层 val):先占位,登记遍结束后
                     // 按声明序推导回填——常量之间的引用必须先声明。
                     val ty = decl.type?.let { resolveType(it) } ?: SemaType.Error
+                    // 顶层 val 是编译期常量:身份类型是运行时堆对象,装不进常量域。
+                    if (identityType(ty)) {
+                        diagnostics.error(
+                            Category.Name, decl.span,
+                            "顶层 val 是编译期常量,身份类型($ty)是运行时对象",
+                        )
+                    }
                     constants[decl.name] = ConstSymbol(decl.name, ty, decl.value).also {
                         it.declSpan = decl.span; it.declFile = program.declFiles[decl]
                     }

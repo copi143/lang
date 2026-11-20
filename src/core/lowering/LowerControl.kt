@@ -216,6 +216,25 @@ private fun CoreToLow.FunctionLowering.assignField(t: CoreFieldLValue, stmt: Cor
 
 /** 解引用写:地址即槽,直接 store(指针语义,无所有权动作)。 */
 private fun CoreToLow.FunctionLowering.assignDeref(t: CoreDerefLValue, stmt: CoreAssignStmt) {
+    val recvTy = t.expr.type
+    if (recvTy is SemaType.Mut) {
+        // 身份盒写穿:单槽覆盖(obj 元素经 set_slot_obj 释放旧值并接管新值)。
+        val box = lowerExpr(t.expr).value
+        val elem = recvTy.elem
+        if (ctx.isObjSema(elem)) {
+            val v = lowerExpr(stmt.value)
+            callRt(null, "rt_set_slot_obj", listOf(box, ctx.zeroI32, v.value))
+            if (v.owned) release(v.value, ctx.lowTypeOf(elem))
+        } else {
+            var v = lowerExpr(stmt.value).value
+            if (elem == SemaType.Bool) v = widenBoolToI32(v)
+            val elemTy = if (elem == SemaType.Bool) LowI32 else ctx.lowTypeOf(elem)
+            val addr = builder.temp(LowType.Ptr(elemTy))
+            callRt(addr, "rt_field_slot", listOf(box, ctx.zeroI32))
+            builder.emit(LowStore(addr, v))
+        }
+        return
+    }
     val address = lowerExpr(t.expr).value
     val v = lowerExpr(stmt.value)
     builder.emit(LowStore(address, v.value))
@@ -341,9 +360,8 @@ internal fun CoreToLow.FunctionLowering.fieldIndexOf(receiver: CoreLValue, field
 
 internal fun CoreToLow.FunctionLowering.structNameOf(lvalue: CoreLValue): String? = when (lvalue) {
     is CoreNameLValue -> (lvalue.symbol?.type as? SemaType.Struct)?.name
-    is CoreFieldLValue -> null
-    is CoreDerefLValue -> null
-    is CoreIndexLValue -> null
+    // 嵌套字段链(o.i.v = 50 的 o.i):经字段表逐层解析接收者类型。
+    else -> (lvalueSemaType(lvalue) as? SemaType.Struct)?.name
 }
 
 internal fun CoreToLow.FunctionLowering.elemTypeOf(receiver: CoreLValue): LowType = when (receiver) {

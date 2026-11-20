@@ -154,6 +154,7 @@ class CoreFailOrder(private val program: CoreProgram) {
         is CoreFailExpr -> error("CoreFailOrder: CoreFailExpr 应已由 LowerCatch 下降")
 
         is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit, is CoreNameExpr, is CoreZeroExpr -> Unit
+        is CoreMutNewExpr -> expr(e.value, acc)
 
         is CoreDispatchCall -> e.args.forEach { expr(it, acc) }
 
