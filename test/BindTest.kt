@@ -23,31 +23,12 @@ class BindTest : LumosTest() {
     }
 
     @Test
-    fun mutCannotAliasWithLet() {
-        val src = """
-            struct Point { x: i32 y: i32 }
-            act main() -> i32 {
-                mut a = Point#{ x: 1, y: 2 }
-                val b = a
-                return 0
-            }
-        """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
-        assertTrue(err.diagnostics.any { it.message.contains("mut 不能和 val/var 别名") })
-    }
-
-    @Test
-    fun cowCannotBecomeMut() {
-        val src = """
-            struct Point { x: i32 y: i32 }
-            act main() -> i32 {
-                val a = Point#{ x: 1, y: 2 }
-                mut b = a
-                return 0
-            }
-        """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
-        assertTrue(err.diagnostics.any { it.message.contains("不能把 COW 引用变成 mut") })
+    fun mutBindingIsRetired() {
+        // mut 绑定退役:mut 只剩 mut(T) 类型与 mut(v) 构造(要求括号)。
+        val err = assertFailsWith<CompileError> {
+            Compiler().emitLlvm("act main -> i32 { mut a = 1 ; return 0 }")
+        }
+        assertTrue(err.diagnostics.any { it.message.contains("missing '(' at 'a'") })
     }
 
     @Test
@@ -65,22 +46,6 @@ class BindTest : LumosTest() {
     }
 
     @Test
-    fun mutArrayAliases() {
-        val src = """
-            act main() -> i32 {
-                mut a = array(1)
-                a[0] = 1
-                mut b = a
-                b[0] = 5
-                print(a[0])
-                print(b[0])
-                return 0
-            }
-        """.trimIndent()
-        assertEquals("5\n5\n", runProgram(src))
-    }
-
-    @Test
     fun valCannotIndexAssign() {
         val src = """
             act main() -> i32 {
@@ -91,21 +56,6 @@ class BindTest : LumosTest() {
         """.trimIndent()
         val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
         assertTrue(err.diagnostics.any { it.message.contains("只读") })
-    }
-
-    @Test
-    fun mutCannotShareArgWithVal() {
-        val src = """
-            struct Point { x: i32 y: i32 }
-            act f(mut a: Point, b: Point) {}
-            act main -> i32 {
-                mut p = Point#{ x: 1, y: 2 }
-                f(p, p)
-                return 0
-            }
-        """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
-        assertTrue(err.diagnostics.any { it.message.contains("mut 不能和 val/var 别名") })
     }
 
     @Test

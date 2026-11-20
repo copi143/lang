@@ -106,7 +106,7 @@ struct 标量字段按真实宽度比较。
   retain 过的读出、move 出的槽值），用完负责 release；owned=false 是借用，
   生存期由持有者保证，不得 release。
 - 传参 borrow ABI：普通实参借用进被调方，owned 临时由**调用方**在调用后
-  release；var/mut 参数传绑定槽地址（inout），被调方入口克隆或 retain、
+  release；var 参数传绑定槽地址（inout），被调方入口克隆（可失败）或 retain、
   出口按失败/成功策略写回。
 - 规则化模式（内建下降反复出现）：`rt_*_obj` 系内部 retain 新值 →
   owned 临时入槽后把多余的一份 release；终结块（terminate）之前先完成

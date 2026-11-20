@@ -134,12 +134,19 @@ class LambdaTest : LumosTest() {
     }
 
     @Test
-    fun lambdaCannotCaptureMut() {
-        val d = assertDiagnostic(
-            "struct S { x: i32 }\nact main -> i32 { mut s = S#{ x: 1 }; val f = { -> s.x }; return 0 }",
-            "lambda 只能捕获 val 绑定",
+    fun lambdaCapturesIdentityBox() {
+        // 身份盒捕获:闭包写穿共享盒(mut 绑定退役后的招牌用例)。
+        runs(
+            "act main -> i32 {\n" +
+                    "    val n = mut(0)\n" +
+                    "    val inc = { -> n[] = n[] + 1 }\n" +
+                    "    inc()\n" +
+                    "    inc()\n" +
+                    "    print(n[])\n" +
+                    "    return 0\n" +
+                    "}",
+            "2\n",
         )
-        assertEquals(Category.Unimplemented, d.category)
     }
 
     @Test

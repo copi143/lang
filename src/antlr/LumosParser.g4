@@ -76,7 +76,6 @@ paramList: LPAREN (param (COMMA param)*)? RPAREN;
 
 param
     : VAR NAME COLON type
-    | MUT NAME COLON type
     | NAME COLON type
     ;
 
@@ -151,7 +150,6 @@ stmt
 bindStmt
     : VAL NAME (COLON type)? ASSIGN expr
     | VAR NAME (COLON type)? ASSIGN expr
-    | MUT NAME (COLON type)? ASSIGN expr
     ;
 
 assignStmt: lvalue ASSIGN expr;

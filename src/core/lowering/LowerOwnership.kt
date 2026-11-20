@@ -273,11 +273,9 @@ internal fun CoreToLow.FunctionLowering.mutationBase(recv: CoreLValue, assign: C
     val cur = builder.temp(ty)
     builder.emit(LowLoad(cur, slot, ty))
     // mut 是别名语义：变异直接改共享对象；var 按需 COW。
-    val kind = (nameLv.symbol as? LocalSymbol)?.kind
-    // mut 是别名语义：变异直接改共享对象；var 按需 COW。
-    // 身份 struct 恒共享:直改(与 mut 同路径),永不 COW。
+    // 身份 struct 恒共享:直改共享对象,永不 COW;值域 var 按需 COW。
     val rootIdentity = (nameLv.symbol?.type as? SemaType.Struct)?.name?.let { it in ctx.structIdentity } == true
-    if (kind == BindKind.Mut || rootIdentity || skipCow(assign)) return cur
+    if (rootIdentity || skipCow(assign)) return cur
     val cowed = builder.temp(ty)
     builder.emit(LowCow(cowed, cur, ty))
     builder.emit(LowStore(slot, cowed))

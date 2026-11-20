@@ -586,8 +586,8 @@ class CoreToLow {
         return Sig(
             params = coreFun.params.map { param ->
                 val ty = lowTypeOf(param.type)
-                // 普通 fun/act 的 var/mut 参数传绑定槽地址（inout ABI：本地副本 + 条件回写）。
-                val effective = if (param.kind == BindKind.Var || param.kind == BindKind.Mut) LowType.Ptr(ty) else ty
+                // 普通 fun/act 的 var 参数传绑定槽地址（inout ABI：本地副本 + 条件回写）。
+                val effective = if (param.kind == BindKind.Var) LowType.Ptr(ty) else ty
                 LowParam(
                     name = param.name,
                     type = effective,
@@ -702,7 +702,7 @@ class CoreToLow {
          */
         internal val ownedScopes = ArrayDeque<MutableList<Triple<String, LowType, SemaType>>>()
 
-        /** var / mut 参数的回写计划登记（见外层 InoutParam）。 */
+        /** var 参数的回写计划登记（见外层 InoutParam）。 */
         internal val inoutParams = mutableListOf<InoutParam>()
 
         /*
@@ -789,7 +789,7 @@ class CoreToLow {
                 return
             }
             // 可失败函数的 var 对象参数入口克隆（变异独立于调用方，失败即丢弃，
-            // 这是 skip 免 COW 的前提）；其余对象参数 retain 共享，mut 的修改对调用方可见。
+            // 这是 skip 免 COW 的前提）；其余对象参数 retain 共享（身份类型的写入经共享对象可见）。
             val callerAddr = LowParamRef(index, LowType.Ptr(ty))
             val local = builder.alloca(ty, param.name)
             slots[param.name] = local
@@ -812,7 +812,7 @@ class CoreToLow {
                 callerAddr = callerAddr,
                 ty = ty,
                 sema = param.type,
-                alwaysCommit = param.kind == BindKind.Mut,
+                alwaysCommit = false,
             )
         }
 
@@ -993,7 +993,7 @@ class CoreToLow {
 
     internal fun ownershipOf(kind: BindKind): Ownership = when (kind) {
         BindKind.Val -> Ownership.Borrowed
-        BindKind.Var, BindKind.Mut -> Ownership.Inout
+        BindKind.Var -> Ownership.Inout
     }
 
     internal fun isVoidType(type: SemaType): Boolean =
@@ -1096,7 +1096,7 @@ internal class LoopFrame(
     val depth: Int,
 )
 
-/** var / mut 参数的回写计划：本地槽、调用方槽地址与提交策略。 */
+/** var 参数的回写计划：本地槽、调用方槽地址与提交策略。 */
 internal class InoutParam(
     val name: String,
     /** 登记时的本地槽（shadowed 绑定不得干扰写回）。 */

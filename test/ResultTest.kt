@@ -227,24 +227,26 @@ class ResultTest : LumosTest() {
     }
 
     @Test
-    fun failedActPreservesMutEffectsButNotVarWrites() {
+    fun failedActPreservesIdentityWritesButNotVarWrites() {
+        // var 参数事务性回滚(失败回 1);身份写不回滚(共享对象已演化到 8)。
         checkResult(
             """
             variant Err { bad }
-            act update(var xs: []i32, mut state: []i32) -> i32 or Err {
+            identity struct St { xs: []i32 }
+            act update(var xs: []i32, st: St) -> i32 or Err {
                 xs[0] = 9
-                state[0] = 8
+                st.xs[0] = 8
                 print(77)
                 fail bad
             }
             act main() -> i32 {
                 var xs = array(1)
                 xs[0] = 1
-                mut state = array(1)
-                val r = wrap update(xs, state)
+                val st = St#{ xs: array(1) }
+                val r = wrap update(xs, st)
                 print(r or -7)
                 print(xs[0])
-                print(state[0])
+                print(st.xs[0])
                 return 0
             }
         """, "77\n-7\n1\n8\n"

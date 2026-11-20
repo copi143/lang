@@ -185,14 +185,6 @@ class IdentityTest : LumosTest() {
             """.trimIndent(),
             "身份类型参数只收 val",
         )
-        assertDiagnostic(
-            """
-            identity struct C { v: i32 }
-            act g(mut c: C) -> i32 { return 0 }
-            act main() -> i32 { return 0 }
-            """.trimIndent(),
-            "身份类型不走 mut 别名",
-        )
     }
 
     @Test

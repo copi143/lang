@@ -285,7 +285,7 @@ data object LowUnitValue : LowValue
 ```kotlin
 sealed interface LowInst
 
-/** 只在需要取地址、可变参数、var/mut 参数或环境字段时使用。 */
+/** 只在需要取地址、可变参数（var）、或环境字段时使用。 */
 data class LowAlloca(val result: LowTemp, val type: LowType, val name: String?) : LowInst
 data class LowLoad(val result: LowTemp, val ptr: LowValue, val type: LowType, val align: Int? = null) : LowInst
 data class LowStore(val ptr: LowValue, val value: LowValue, val align: Int? = null) : LowInst

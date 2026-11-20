@@ -127,7 +127,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 
 第一版**只捕获 `val`**，语义是快照：
 
-- 捕获对象限定为 `val`；`var`/`mut`/资源/借用的捕获形式属于范围之外，外层 `var` 先显式绑定为 `val` 再捕获。
+- 捕获对象限定为 `val`（含 `mut(T)` 身份盒——闭包写穿共享盒是招牌用例）；`var`/资源/借用的捕获形式属于范围之外，外层 `var` 先显式绑定为 `val` 或装盒再捕获。
 - 为支撑"快照"语义，被捕获绑定视为逃逸引用：进入 lambda 环境即禁止因"最后使用"而被 move，外层写入照常按复制语义分裂。
 - 捕获值在 lambda 内只读。
 - `mark` 可按 `val` 捕获（本身就是编译期标记，仅用 `val` 传递）。
@@ -135,7 +135,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 ## 值与调用
 
 - lambda 值可以绑定 `val`、作为实参、作为返回值、存入 struct 字段，并可经变量或字段读取后调用；`{ x: i32 -> x + 1 }(5)` 字面量直接调用也支持（用后即释，`f(1)(2)` 链式同理）；带非局部 `return`/`fail` 的 lambda 仍只能直接传给不会保存回调的具名函数，不能字面量直接调用。
-- 具名函数引用为值（`val f = fnName`）与 lambda 同属函数值，遵守同一调用与颜色规则；带 `var`/`mut` 参数或带 `mark` 的函数不能作为值。
+- 具名函数引用为值（`val f = fnName`）与 lambda 同属函数值，遵守同一调用与颜色规则；带 `var` 参数或带 `mark` 的函数不能作为值。
 - 没有成员方法。`obj.f(...)` 先按 UFCS/具名函数解析（全局函数优先）；全局函数缺席且 receiver 有函数值字段时，`f` 按函数值调用（读取字段闭包后间接调用，COW 语义与普通字段一致）。
 - `==` 不比较函数值。
 
@@ -164,7 +164,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 
 - 后端是 `CoreToLow -> LowToLlvm`。函数值表示为运行时 `RT_CLOSURE` 对象：统一 ABI 的函数指针、堆环境指针与 env 释放函数；每个 lambda 编译成一个独立函数。
 - 捕获按符号身份去重，环境持有所捕获 `val` 的引用计数；嵌套 lambda 的捕获沿外层 lambda 逐层传递。捕获在构造点按读取处理并禁止 move，`CoreUniq` 将捕获绑定标记为共享。
-- 具名函数值通过生成的适配器转换成同一 `(void* env, params...)` ABI。带 `var`/`mut` 参数或带 `mark` 的函数不能作为值。
+- 具名函数值通过生成的适配器转换成同一 `(void* env, params...)` ABI。带 `var` 参数或带 `mark` 的函数不能作为值。
 - LLVM 后端的非局部出口使用目标函数栈上的 `NlRet` 帧和模块内 pending 标记；调用点检查后沿调用链返回零值，目标帧消费真实结果并完成清理与写回。
 - `test/LambdaTest.kt` 覆盖语法、类型、捕获、颜色、存储、返回、`leave`、非局部 `return`/`fail` 与诊断拒绝；`test/LlvmNonLocalExitTest.kt` 覆盖 LLVM 后端的非局部出口清理、目标 `var` 参数提交/回滚，以及被展开的中间函数不提交 `var` 写回；`test/ResultTest.kt` 覆盖立即处理契约随函数值保留。
 - `test/LlvmEndToEndTest.kt` 使用固定期望输出运行全部示例；`test/LlvmIrTest.kt` 检查 Unit 返回、闭包 ABI、非局部传播和 flat struct 等 IR 结构；`test/LlvmSemanticsTest.kt` 补充 LLVM 端到端语义用例。

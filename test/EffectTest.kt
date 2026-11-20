@@ -22,19 +22,6 @@ class EffectTest : LumosTest() {
     }
 
     @Test
-    fun funCannotUseMut() {
-        val src = """
-            struct Point { x: i32 y: i32 }
-            fun f() -> i32 {
-                mut a = Point#{ x: 1, y: 2 }
-                return a.x
-            }
-        """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
-        assertTrue(err.diagnostics.any { it.message.contains("fun 里不能使用 mut") })
-    }
-
-    @Test
     fun actCallAsStatementIsAllowed() {
         val src = """
             act foo() -> i32 {

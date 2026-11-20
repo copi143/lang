@@ -192,11 +192,7 @@ class AstBuilder {
     }
 
     private fun param(ctx: LumosParser.ParamContext): Param {
-        val kind = when {
-            ctx.VAR() != null -> BindKind.Var
-            ctx.MUT() != null -> BindKind.Mut
-            else -> BindKind.Val
-        }
+        val kind = if (ctx.VAR() != null) BindKind.Var else BindKind.Val
         return Param(kind, ctx.NAME().text, type(ctx.type()), span(ctx))
     }
 
@@ -338,8 +334,7 @@ class AstBuilder {
     private fun bind(ctx: LumosParser.BindStmtContext): BindStmt {
         val kind = when {
             ctx.VAL() != null -> BindKind.Val
-            ctx.VAR() != null -> BindKind.Var
-            else -> BindKind.Mut
+            else -> BindKind.Var
         }
         return BindStmt(kind, ctx.NAME().text, ctx.type()?.let { type(it) }, expr(ctx.expr()), span(ctx))
     }

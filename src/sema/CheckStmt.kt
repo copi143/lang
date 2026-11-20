@@ -63,15 +63,11 @@ internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: Sema
     }
 }
 
-/** 绑定语句：声明/推断类型、mut/别名/mark 约束，定义符号并登记未处理 Result。 */
+/** 绑定语句：声明/推断类型、别名/mark 约束，定义符号并登记未处理 Result。 */
 internal fun Check.bindStmt(stmt: BindStmt) {
-    if (stmt.kind == BindKind.Mut) noteActEffect(stmt.span, "fun 里不能使用 mut")
     val declaredTy = stmt.type?.let { resolveType(it) }
     val valueTy = expr(stmt.value, expected = declaredTy)
     val ty = declaredTy ?: valueTy
-    if (stmt.kind == BindKind.Mut && ty is SemaType.Or) {
-        diagnostics.error(Category.Result, stmt.span, "Result 不支持 mut 别名")
-    }
     expect(stmt.value.span, ty, valueTy)
     requireMarkVal(stmt.kind, ty, stmt.span)
     checkAlias(stmt.kind, stmt.value, stmt.span)
@@ -334,7 +330,19 @@ internal fun Check.assign(stmt: AssignStmt) {
 
                 else -> {}
             }
-            if (!writable(t.receiver)) diagnostics.error(Category.Alias, t.span, "只读副本不能写下标")
+            if (t.receiver is DerefLValue) {
+                diagnostics.error(
+                    Category.Unimplemented, t.span,
+                    "盒内数组的元素写第一版未支持:请整槽替换(n[] = 新数组)",
+                )
+                return
+            }
+            if (writesThroughIdentity(t.receiver)) {
+                // 经身份对象的下标写:绑定种类无关,act 门。
+                requireActForIdentityWrite(t.span, "身份字段数组下标")
+            } else if (!writable(t.receiver)) {
+                diagnostics.error(Category.Alias, t.span, "只读副本不能写下标")
+            }
             expect(t.index.span, SemaType.I32, expr(t.index, expected = SemaType.I32))
             expect(stmt.value.span, elemType(recv), expr(stmt.value, expected = elemType(recv)))
         }
@@ -357,6 +365,14 @@ internal fun Check.assign(stmt: AssignStmt) {
         else -> null
     }
     root(stmt.target)?.symbol?.let { symbol -> argumentAccess.forEach { it.writes.add(symbol) } }
+}
+
+/** 经身份对象的写:根绑定是身份类型(mut(T)/identity struct),或经 mut(T) 写穿。 */
+internal fun Check.writesThroughIdentity(lv: LValue): Boolean = when (lv) {
+    is DerefLValue -> true
+    is IndexLValue -> writesThroughIdentity(lv.receiver)
+    is FieldLValue -> identityType(lvalueType(lv.receiver))
+    is NameLValue -> identityType(lv.symbol?.type)
 }
 
 internal fun Check.writable(lv: LValue): Boolean = when (lv) {

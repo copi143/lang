@@ -144,25 +144,14 @@ class Check(internal val diagnostics: DiagnosticBag) {
         currentReturn = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
         push()
         for (p in decl.params) {
-            if (decl.color == Color.Fun && p.kind == BindKind.Mut) {
-                diagnostics.error(Category.Effect, p.span, "fun 不能接收 mut")
-            }
             if (decl.color == Color.Def && p.kind != BindKind.Val) {
                 diagnostics.error(Category.Effect, p.span, "def 只接受 val 参数")
             }
             val pty = resolveType(p.type)
-            if (p.kind == BindKind.Mut && pty is SemaType.Or) {
-                diagnostics.error(Category.Result, p.span, "Result 不支持 mut 别名")
-            }
             // 身份类型的参数边界:只收 val——传递即共享;
-            // var 的事务性回滚对共享对象不成立,mut 别名对恒共享对象无意义。
-            if (identityType(pty)) {
-                if (p.kind == BindKind.Var) {
-                    diagnostics.error(Category.Alias, p.span, "身份类型参数只收 val(var 的事务性回滚对共享对象不成立)")
-                }
-                if (p.kind == BindKind.Mut) {
-                    diagnostics.error(Category.Alias, p.span, "身份类型不走 mut 别名:传递即共享")
-                }
+            // var 的事务性回滚对共享对象不成立。
+            if (identityType(pty) && p.kind == BindKind.Var) {
+                diagnostics.error(Category.Alias, p.span, "身份类型参数只收 val(var 的事务性回滚对共享对象不成立)")
             }
             requireMarkVal(p.kind, pty, p.span)
             define(ParamSymbol(p.name, pty, p.kind), p.span)

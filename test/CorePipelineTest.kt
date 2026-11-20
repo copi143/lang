@@ -288,7 +288,7 @@ class CorePipelineTest {
             name = "target",
             type = SemaType.Fun(listOf(SemaType.I32), SemaType.I32, Color.Fun),
             color = Color.Fun,
-            paramKinds = listOf(BindKind.Mut),
+            paramKinds = listOf(BindKind.Var),
         )
         val call = CoreCallExpr(
             callee = CoreNameExpr(

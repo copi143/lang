@@ -455,8 +455,6 @@ internal fun Check.directCall(
         diagnostics.error(Category.Type, expr.span, "$name 期望 ${fn.params.size} 个参数")
     }
     val kinds = sym.paramKinds
-    val mutNames = mutableSetOf<String>()
-    val cowNames = mutableSetOf<String>()
     val previous = Access()
     args.zip(fn.params.zip(kinds)).forEach { (arg, pk) ->
         val (paramTy, paramKind) = pk
@@ -468,7 +466,7 @@ internal fun Check.directCall(
         if (paramKind != BindKind.Val) {
             var name = arg
             while (name is GroupExpr) name = name.inner
-            if (name !is NameExpr) diagnostics.error(Category.Alias, arg.span, "var/mut 参数必须是变量名")
+            if (name !is NameExpr) diagnostics.error(Category.Alias, arg.span, "var 参数必须是变量名")
             else {
                 val symbol = name.symbol
                 val writable = when (symbol) {
@@ -477,13 +475,13 @@ internal fun Check.directCall(
                     else -> false
                 }
                 if (!writable) diagnostics.error(
-                    Category.Alias, arg.span, "var/mut 实参必须是可写绑定，不能传入 val 或常量"
+                    Category.Alias, arg.span, "var 实参必须是可写绑定，不能传入 val 或常量"
                 )
-                // pin 作用域内禁止将 pinned 变量传给 mut 参数
+                // pin 作用域内禁止将 pinned 变量传给 var 参数(写回要求地址稳定)。
                 if (symbol != null && symbol in pinned) {
                     diagnostics.error(
                         Category.Alias, arg.span,
-                        "pin 作用域内禁止将 '${name.name}' 传给 mut 参数：地址必须保持稳定"
+                        "pin 作用域内禁止将 '${name.name}' 传给 var 参数：地址必须保持稳定"
                     )
                 }
                 if (symbol != null) {
@@ -500,23 +498,7 @@ internal fun Check.directCall(
         previous.reads.addAll(access.reads)
         previous.writes.addAll(access.writes)
         val root = if (arg is GroupExpr) arg.inner else arg
-        if (root is NameExpr) {
-            when (paramKind) {
-                BindKind.Mut -> {
-                    if (root.name in cowNames) diagnostics.error(
-                        Category.Alias, arg.span, "mut 不能和 val/var 别名"
-                    )
-                    mutNames += root.name
-                }
-
-                BindKind.Val, BindKind.Var -> {
-                    if (root.name in mutNames) diagnostics.error(
-                        Category.Alias, arg.span, "mut 不能和 val/var 别名"
-                    )
-                    cowNames += root.name
-                }
-            }
-        }
+        root is NameExpr
     }
     return fn.ret
 }

@@ -398,7 +398,7 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
     return when (s) {
         is FunSymbol -> {
             if (s.paramKinds.any { it != BindKind.Val }) {
-                diagnostics.error(Category.Unimplemented, expr.span, "带 var/mut 参数的函数不能作为函数值")
+                diagnostics.error(Category.Unimplemented, expr.span, "带 var 参数的函数不能作为函数值")
                 SemaType.Error
             } else if (s.type.params.any { it is SemaType.Mark } || s.type.ret is SemaType.Mark) {
                 diagnostics.error(Category.Unimplemented, expr.span, "带 mark 的函数不能作为函数值")
@@ -1187,16 +1187,9 @@ internal fun Check.resultExpr(e: ResultExpr, expected: SemaType?): SemaType {
     return result ?: SemaType.Error
 }
 
-internal fun Check.checkAlias(dst: BindKind, value: Expr, span: Span) {
-    if (value.type !is SemaType.Struct && value.type !is SemaType.Variant && value.type !is SemaType.Array && value.type != SemaType.Str) return
-    val src = sourceKind(value) ?: return
-    if (dst == BindKind.Mut && src != BindKind.Mut) {
-        diagnostics.error(Category.Alias, span, "不能把 COW 引用变成 mut")
-    }
-    if (dst != BindKind.Mut && src == BindKind.Mut) {
-        diagnostics.error(Category.Alias, span, "mut 不能和 val/var 别名")
-    }
-}
+// mut 绑定退役后别名互斥律整体蒸发:值域靠 COW,身份域靠类型层共享。
+@Suppress("UNUSED_PARAMETER")
+internal fun Check.checkAlias(dst: BindKind, value: Expr, span: Span) {}
 
 internal fun Check.sourceKind(expr: Expr): BindKind? {
     val e = if (expr is GroupExpr) expr.inner else expr

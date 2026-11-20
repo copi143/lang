@@ -1,13 +1,9 @@
-struct Point {
-    x: i32
-    y: i32
-}
-
+// mut(T) 身份盒:传递即共享唯一对象,写入全局可见(永不拷贝)。
 act main() -> i32 {
-    mut a = Point #{ x: 1, y: 2 }
-    mut b = a
-    b.x = 10
-    print(a.x)
-    print(b.x)
+    val a = mut(0)
+    val b = a          // 共享(不是副本)
+    b[] = 10           // 写穿单槽
+    print(a[])         // 10 —— a 看到了
+    print(b[])         // 10
     return 0
 }
