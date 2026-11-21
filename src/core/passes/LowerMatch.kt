@@ -44,13 +44,14 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
 
     private fun patternUsesTag(pattern: Pattern): Boolean = when (pattern) {
         is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
-        is Pattern.Wildcard -> false
+        is Pattern.Wildcard, is Pattern.Struct -> false
         is Pattern.Int, is Pattern.Result, is Pattern.Bool, is Pattern.Char, is Pattern.Range -> true
         is Pattern.Or -> pattern.alternatives.any(::patternUsesTag)
         is Pattern.Name -> variantTags[pattern.name] != null
     }
 
-    private fun patternCond(pattern: Pattern, tagName: String?): CoreExpr = when (pattern) {
+    private fun patternCond(pattern: Pattern, tagName: String?, scrutRef: CoreExpr? = null): CoreExpr = when (pattern) {
+        is Pattern.Struct -> subPatternCond(pattern, scrutRef ?: name(tagName ?: "", SemaType.Error))
         is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
         is Pattern.Wildcard -> CoreBoolLit(true, SemaType.Bool, pattern.span)
         is Pattern.Int -> tagEq(tagName!!, pattern.value, pattern.span)  // BigInteger 重载
@@ -137,7 +138,136 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
                 }
             }
 
+            is Pattern.Struct -> out += subPatternBindings(
+                pattern,
+                name(scrutName, scrutType, BindKind.Val),
+                pattern.name,
+            )
+
             else -> Unit
+        }
+        return out
+    }
+
+    private fun structDeclOf(name: String): StructDecl? =
+        program.decls.filterIsInstance<StructDecl>().firstOrNull { it.name == name }
+
+    /** struct 模式与字段子模式的条件(字段值直比;不经过 tag 视图)。 */
+    private fun subPatternCond(pattern: Pattern, value: CoreExpr): CoreExpr = when (pattern) {
+        is Pattern.Struct -> {
+            val decl = structDeclOf(pattern.name)
+            pattern.fields.map { (fname, sub) ->
+                val fty = decl?.fields?.firstOrNull { it.name == fname }?.sema ?: SemaType.I32
+                val read = CoreFieldExpr(value, fname, fty, pattern.span)
+                subPatternCond(sub, read)
+            }.reduceOrNull { a, b -> CoreBinaryExpr(BinOp.And, a, b, SemaType.Bool, pattern.span) }
+                ?: CoreBoolLit(true, SemaType.Bool, pattern.span)
+        }
+
+        is Pattern.Wildcard -> CoreBoolLit(true, SemaType.Bool, pattern.span)
+        is Pattern.Int -> CoreBinaryExpr(BinOp.Eq, value, intLit(pattern.value, pattern.span), SemaType.Bool, pattern.span)
+        is Pattern.Bool -> CoreBinaryExpr(
+            BinOp.Eq, value, CoreBoolLit(pattern.value, SemaType.Bool, pattern.span), SemaType.Bool, pattern.span,
+        )
+
+        is Pattern.Char -> CoreBinaryExpr(
+            BinOp.Eq, value, intLit(pattern.value.toLong(), pattern.span), SemaType.Bool, pattern.span,
+        )
+
+        is Pattern.Range -> {
+            val ge = CoreBinaryExpr(BinOp.Ge, value, intLit(pattern.lo, pattern.span), SemaType.Bool, pattern.span)
+            val lt = CoreBinaryExpr(BinOp.Lt, value, intLit(pattern.hi, pattern.span), SemaType.Bool, pattern.span)
+            CoreBinaryExpr(BinOp.And, ge, lt, SemaType.Bool, pattern.span)
+        }
+
+        is Pattern.Or -> pattern.alternatives.map { subPatternCond(it, value) }
+            .reduce { a, b -> CoreBinaryExpr(BinOp.Or, a, b, SemaType.Bool, pattern.span) }
+
+        is Pattern.Name -> CoreBoolLit(true, SemaType.Bool, pattern.span)
+        is Pattern.Invalid, is Pattern.Result -> error("CoreToLow: 该子模式形态应已在 Check 拒绝")
+    }
+
+    /** struct 字段子模式绑定:名字绑到字段读;嵌套 struct 递归。 */
+    private fun subPatternBindings(pattern: Pattern, value: CoreExpr, structName: String): List<CoreStmt> {
+        val out = mutableListOf<CoreStmt>()
+        if (pattern is Pattern.Struct) {
+            val decl = structDeclOf(structName) ?: return out
+            for ((fname, sub) in pattern.fields) {
+                val fty = decl.fields.firstOrNull { it.name == fname }?.sema ?: continue
+                val fieldRead = CoreFieldExpr(value, fname, fty, pattern.span)
+                when (sub) {
+                    is Pattern.Name -> if (variantTags[sub.name] == null && sub.inner == null) {
+                        out += CoreBindStmt(BindKind.Val, sub.name, fieldRead, sub.span, owned = fty.isObjType)
+                    }
+
+                    is Pattern.Struct -> out += subPatternBindings(sub, fieldRead, fty.let {
+                        (it as? SemaType.Struct)?.name ?: structName
+                    })
+
+                    else -> Unit
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * 臂链下降:守卫臂的失败路径把余下臂折入本臂块内续试(嵌套展开)。
+     * 守卫先绑定到临时名(条件位原子),且在模式绑定之后求值(可用模式变量)。
+     */
+    private fun buildArmBranches(
+        arms: List<CoreMatchArm>,
+        from: Int,
+        tagName: String?,
+        scrutName: String,
+        scrutType: SemaType,
+        resultName: String?,
+        resultType: SemaType,
+        span: Span,
+    ): List<CoreBranch> {
+        val out = mutableListOf<CoreBranch>()
+        val scrutRef = name(scrutName, scrutType, BindKind.Val)
+        var i = from
+        while (i < arms.size) {
+            val arm = arms[i]
+            val cond = patternCond(arm.pattern, tagName, scrutRef)
+            val bindings = patternBindings(arm.pattern, scrutName, scrutType)
+            val (armPre, armExpr) = rewriteExpr(arm.result)
+            val tail = if (resultName == null) {
+                listOf(CoreExprStmt(armExpr, arm.span))
+            } else {
+                listOf(CoreAssignStmt(nameLValue(resultName, resultType, arm.span), armExpr, arm.span))
+            }
+            val guard = arm.guard
+            if (guard == null) {
+                out += CoreBranch(cond, CoreBlock(arm.span) {
+                    addAll(bindings)
+                    addAll(armPre)
+                    addAll(tail)
+                }, arm.span)
+                i++
+            } else {
+                // 守卫臂:模式未中(外层链续试)与守卫失败(块内续试)两条路径
+                // 都要余下臂——尾部双份。连续守卫指数膨胀,现实 1-3 个可接受。
+                val gName = freshName("__match_g")
+                val (gPre, gExpr) = rewriteExpr(guard)
+                val rest = buildArmBranches(arms, i + 1, tagName, scrutName, scrutType, resultName, resultType, span)
+                val inner = CoreMultiBranch(
+                    listOf(CoreBranch(name(gName, SemaType.Bool, BindKind.Val), CoreBlock(arm.span) {
+                        addAll(armPre)
+                        addAll(tail)
+                    }, arm.span)) + rest,
+                    null, arm.span,
+                )
+                out += CoreBranch(cond, CoreBlock(arm.span) {
+                    addAll(bindings)
+                    addAll(gPre)
+                    add(CoreBindStmt(BindKind.Val, gName, gExpr, arm.span))
+                    add(inner)
+                }, arm.span)
+                out += rest
+                return out
+            }
         }
         return out
     }
@@ -169,21 +299,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
             resultName = null
         }
 
-        val branches = expr.arms.map { arm ->
-            val cond = patternCond(arm.pattern, tagName)
-            val bindings = patternBindings(arm.pattern, scrutName, scrutType)
-            val (armPre, armExpr) = rewriteExpr(arm.result)
-            val tail = if (resultName == null) {
-                listOf(CoreExprStmt(armExpr, arm.span))
-            } else {
-                listOf(CoreAssignStmt(nameLValue(resultName, resultType, arm.span), armExpr, arm.span))
-            }
-            CoreBranch(cond, CoreBlock(arm.span) {
-                addAll(bindings)
-                addAll(armPre)
-                addAll(tail)
-            }, arm.span)
-        }
+        val branches = buildArmBranches(expr.arms, 0, tagName, scrutName, scrutType, resultName, resultType, span)
         val multi = CoreMultiBranch(branches, null, span)
         val scope = CoreScopeStmt(CoreBlock(listOfNotNull(bindScrut, bindTag, multi), span), span)
 

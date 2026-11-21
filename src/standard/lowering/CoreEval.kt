@@ -282,6 +282,8 @@ class CoreEval(private val program: CoreProgram) {
                 val v = evalExpr(e.scrutinee)
                 var result: CVal? = null
                 for (arm in e.arms) {
+                    // 守卫在 def 域未支持:静默忽略会是错求值,显式点名。
+                    arm.guard?.let { throw abort(it.span, "def 求值暂不支持 match 守卫") }
                     if (matchPattern(arm.pattern, v)) {
                         result = evalExpr(arm.result)
                         break
@@ -443,7 +445,7 @@ class CoreEval(private val program: CoreProgram) {
             return result
         }
 
-        /** def 域的 match:字面量四族(int/bool/char/范围)与 or/通配;变体/Result 载荷模式待变体值。 */
+        /** def 域的 match:字面量四族(int/bool/char/范围)与 or/通配;struct 模式待 struct 值。 */
         private fun matchPattern(p: Pattern, v: CVal): Boolean = when (p) {
             is Pattern.Invalid -> throw abort(p.span, "def 求值：不合法的模式字面量")
             is Pattern.Wildcard -> true
@@ -452,6 +454,7 @@ class CoreEval(private val program: CoreProgram) {
             is Pattern.Char -> v is CVal.C && v.v == p.value
             is Pattern.Range -> v is CVal.I && p.lo <= v.v && v.v < p.hi
             is Pattern.Or -> p.alternatives.any { matchPattern(it, v) }
+            is Pattern.Struct -> throw abort(p.span, "def 求值暂不支持 struct 模式（${p.name}）")
             is Pattern.Name -> throw abort(p.span, "def 求值暂不支持变体模式（${p.name}）")
 
             is Pattern.Result -> throw abort(p.span, "def 求值暂不支持 Result 模式")

@@ -311,7 +311,12 @@ class Desugar(
 
         is MatchExpr -> CoreMatchExpr(
             expr(expr.scrutinee, functionFrame, lambdaFrame),
-            expr.arms.map { CoreMatchArm(it.pattern, expr(it.result, functionFrame, lambdaFrame), it.span) },
+            expr.arms.map {
+                CoreMatchArm(
+                    it.pattern, expr(it.result, functionFrame, lambdaFrame), it.span,
+                    it.guard?.let { g -> expr(g, functionFrame, lambdaFrame) },
+                )
+            },
             expr.type,
             expr.span,
         )

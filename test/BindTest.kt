@@ -23,6 +23,71 @@ class BindTest : LumosTest() {
     }
 
     @Test
+    fun compoundAssignmentFamily() {
+        // 复合赋值全家:算术/位/移位 + 盒与数组的深层目标。
+        runs(
+            """
+            act main() -> i32 {
+                var n = 10
+                n += 5
+                n -= 3
+                n *= 2
+                n /= 4
+                n %= 5
+                print(n)
+                var b = h'0F
+                b &= h'03
+                b |= h'40
+                b ^= h'FF
+                print(b)
+                var s = 1
+                s <<= 4
+                s >>= 2
+                print(s)
+                val box = mut(41)
+                box[] += 1
+                print(box[])
+                var arr = array(3)
+                arr[1] += 7
+                print(arr[1])
+                var m = 2.5
+                m *= 2.0
+                print(m)
+                return 0
+            }
+            """.trimIndent(),
+            "1\n188\n4\n42\n7\n5\n",
+        )
+    }
+
+    @Test
+    fun compoundAssignmentGuards() {
+        // 下标含调用:防双求值拒绝;fun 里的盒复合写:效果门。
+        assertDiagnostic(
+            """
+            act idx() -> i32 { return 1 }
+            act main() -> i32 {
+                var arr = array(3)
+                arr[idx()] += 5
+                return 0
+            }
+            """.trimIndent(),
+            "复合赋值的下标含调用",
+        )
+        assertDiagnostic(
+            """
+            fun bad() -> i32 {
+                val n = mut(1)
+                n[] += 1
+                return n[]
+            }
+            act main() -> i32 { return 0 }
+            """.trimIndent(),
+            "fun 不能写身份对象",
+        )
+    }
+
+    @Test
     fun mutBindingIsRetired() {
         // mut 绑定退役:mut 只剩 mut(T) 类型与 mut(v) 构造(要求括号)。
         val err = assertFailsWith<CompileError> {

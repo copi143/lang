@@ -521,7 +521,7 @@ class Monomorphize(
 
             is CoreMatchExpr -> CoreMatchExpr(
                 expr(e.scrutinee),
-                e.arms.map { CoreMatchArm(it.pattern, expr(it.result), it.span) },
+                e.arms.map { CoreMatchArm(it.pattern, expr(it.result), it.span, it.guard?.let(::expr)) },
                 subst(e.type) ?: e.type,
                 e.span,
             )

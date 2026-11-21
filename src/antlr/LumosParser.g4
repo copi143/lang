@@ -152,7 +152,13 @@ bindStmt
     | VAR NAME (COLON type)? ASSIGN expr
     ;
 
-assignStmt: lvalue ASSIGN expr;
+// 复合赋值:目标 op= 值。AstBuilder 展开为读-改-写(Check 保证下标纯性)。
+assignStmt: lvalue assignOp expr;
+assignOp
+    : ASSIGN
+    | PLUSEQ | MINUSEQ | STAREQ | SLASHEQ | PERCENTEQ
+    | SHLEQ | SHREQ | AMPEQ | PIPEEQ | CARETEQ
+    ;
 
 lvalue
     : NAME
@@ -183,9 +189,11 @@ continueStmt: CONTINUE (AT NAME)?;
 
 matchExpr: MATCH expr LBRACE (matchArm | nl)* RBRACE;
 // or 模式:A | B => e;分支不得绑定(绑定存在性无法在各分支间对齐)。
-matchArm: pattern (PIPE pattern)* MATCHARROW expr;
+// 守卫在整个模式(含 or 分支)之后:绑定先于守卫可见。
+matchArm: pattern (PIPE pattern)* (IF expr)? MATCHARROW expr;
 pattern
     : resultPattern
+    | structPattern
     | NUM DOTDOT NUM
     | NUM
     | TRUE
@@ -196,6 +204,10 @@ pattern
     ;
 
 resultPattern: NAME DCOLON NAME LPAREN pattern RPAREN;
+
+// struct 模式 P#{ x: 子模式, y: _ }:未列字段忽略(通配)。
+structPattern: qualifiedName LSHARPLBRACE (fieldPattern | COMMA | nl)* RBRACE;
+fieldPattern: NAME COLON pattern (PIPE pattern)*;
 
 // 二元优先级(高到低):* /  →  + -  →  移位  →  关系  →  相等  →  &  →  ^  →  |  →  &&  →  ||  →  or-catch。
 // 移位写作 LT LT / GT GT 两个 token;泛型实参用后缀方括号 Name[...],与数组

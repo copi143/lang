@@ -36,7 +36,7 @@ class ExampleTest : LumosTest() {
     @Test
     fun patternsExample() {
         val out = runProgram(java.io.File("examples/patterns.lm").readText())
-        assertEquals("0\n10\n20\n30\nyes\nno\n7\n8\n9\n", out)
+        assertEquals("0\n10\n20\n30\nyes\nno\n7\n8\n9\npos-even\npos-odd\nnon-pos\nhead\nlong-head\nempty\nmid\n5\n", out)
     }
 
     @Test

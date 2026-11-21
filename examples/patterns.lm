@@ -1,4 +1,5 @@
-// 模式匹配:字面量四族(int/bool/char/范围)、or、通配;上界开区间。
+// 模式匹配:字面量四族(int/bool/char/范围)、or、通配;上界开区间;
+// 守卫(模式 if 条件)与 struct 模式(字段值直比 + 嵌套)。
 def classify(n: i32) -> i32 = match n {
     0 => 0
     1 | 2 => 10
@@ -17,6 +18,25 @@ def grade(c: char) -> i32 = match c {
     _ => 9
 }
 
+// 守卫:绑定先于守卫可见,失败续试余下臂。
+fun pick(n: i32) -> string = match n {
+    v if v > 0 && v % 2 == 0 => "pos-even"
+    v if v > 0 => "pos-odd"
+    _ => "non-pos"
+}
+
+// struct 模式:未列字段按通配;子模式可以是字面量/范围/or/名字绑定/嵌套。
+struct Span { lo: i32
+    hi: i32
+}
+
+fun describe(s: Span) -> string = match s {
+    Span#{ lo: 0, hi: h } if h < 10 => "head"
+    Span#{ lo: 0, hi: _ } => "long-head"
+    Span#{ lo: l, hi: h } if l == h => "empty"
+    _ => "mid"
+}
+
 act main() -> i32 {
     print(classify(0))
     print(classify(2))
@@ -27,5 +47,16 @@ act main() -> i32 {
     print(grade('a))
     print(grade('c))
     print(grade('z))
+    print(pick(4))
+    print(pick(7))
+    print(pick(0))
+    print(describe(Span#{ lo: 0, hi: 3 }))
+    print(describe(Span#{ lo: 0, hi: 30 }))
+    print(describe(Span#{ lo: 5, hi: 5 }))
+    print(describe(Span#{ lo: 2, hi: 9 }))
+    var n = 10
+    n += 5
+    n /= 3
+    print(n)
     return 0
 }

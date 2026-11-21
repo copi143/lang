@@ -189,6 +189,7 @@ class CoreLastUse(private val program: CoreProgram) {
                         define(pat.name)
                         (pat.inner as? Pattern.Name)?.let { define(it.name) }
                     }
+                    arm.guard?.let { resolveExpr(it) }
                     resolveExpr(arm.result)
                     scopes.removeLast()
                 }
@@ -428,6 +429,7 @@ class CoreLastUse(private val program: CoreProgram) {
                 for (arm in e.arms) {
                     live.clear()
                     live += after
+                    arm.guard?.let { exprB(it) }
                     exprB(arm.result)
                     acc += live
                 }

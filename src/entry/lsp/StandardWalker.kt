@@ -145,6 +145,7 @@ internal abstract class StandardWalker {
             expr(se.scrutinee)
             se.arms.forEach { arm ->
                 pattern(arm.pattern)
+                arm.guard?.let { expr(it) }
                 expr(arm.result)
             }
         }

@@ -282,7 +282,8 @@ class AstBuilder {
     private fun stmt(ctx: LumosParser.StmtContext): Stmt = when {
         ctx.bindStmt() != null -> bind(ctx.bindStmt())
         ctx.assignStmt() != null -> AssignStmt(
-            lvalue(ctx.assignStmt().lvalue()), expr(ctx.assignStmt().expr()), span(ctx)
+            lvalue(ctx.assignStmt().lvalue()), expr(ctx.assignStmt().expr()), span(ctx),
+            compoundOp(ctx.assignStmt().assignOp()),
         )
 
         ctx.withStmt() != null -> {
@@ -346,6 +347,22 @@ class AstBuilder {
             else -> null
         }
         return IfStmt(expr(ctx.expr()), block(ctx.block(0)), elseBlock, span(ctx))
+    }
+
+    /** 复合赋值 token → 二元算子(普通赋值为 null)。 */
+    private fun compoundOp(ctx: LumosParser.AssignOpContext?): BinOp? = when {
+        ctx == null || ctx.ASSIGN() != null -> null
+        ctx.PLUSEQ() != null -> BinOp.Add
+        ctx.MINUSEQ() != null -> BinOp.Sub
+        ctx.STAREQ() != null -> BinOp.Mul
+        ctx.SLASHEQ() != null -> BinOp.Div
+        ctx.PERCENTEQ() != null -> BinOp.Mod
+        ctx.SHLEQ() != null -> BinOp.Shl
+        ctx.SHREQ() != null -> BinOp.Shr
+        ctx.AMPEQ() != null -> BinOp.BitAnd
+        ctx.PIPEEQ() != null -> BinOp.BitOr
+        ctx.CARETEQ() != null -> BinOp.BitXor
+        else -> null
     }
 
     private fun lvalue(ctx: LumosParser.LvalueContext): LValue = when {
@@ -666,7 +683,9 @@ class AstBuilder {
         ctx.matchArm().map { arm ->
             val alts = arm.pattern().map { pattern(it) }
             val p = if (alts.size == 1) alts[0] else Pattern.Or(alts, span(arm))
-            MatchArm(p, expr(arm.expr()), span(arm))
+            // expr(0) = 守卫(若有 IF),末位 = 臂值。
+            val exprs = arm.expr()
+            MatchArm(p, expr(exprs.last()), span(arm), if (exprs.size > 1) expr(exprs.first()) else null)
         },
         span(ctx),
     )
@@ -674,6 +693,18 @@ class AstBuilder {
     private fun pattern(ctx: LumosParser.PatternContext): Pattern = when {
         ctx.resultPattern() != null -> ctx.resultPattern().let {
             Pattern.Result(it.NAME(0).text, it.NAME(1).text, pattern(it.pattern()), span(it))
+        }
+
+        ctx.structPattern() != null -> ctx.structPattern().let {
+            Pattern.Struct(
+                it.qualifiedName().text,
+                it.fieldPattern().map { fp ->
+                    val alts = fp.pattern().map { pattern(it) }
+                    val sub = if (alts.size == 1) alts[0] else Pattern.Or(alts, span(fp))
+                    fp.NAME().text to sub
+                },
+                span(it),
+            )
         }
 
         // 范围模式 lo..hi:两端都是无后缀整数(上界开区间,与 for 一致)。

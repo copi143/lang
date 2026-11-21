@@ -96,7 +96,10 @@ open class CoreWalk {
         is CoreArrayLit -> expr.elements.forEach { walkExpr(it) }
         is CoreMatchExpr -> {
             walkExpr(expr.scrutinee)
-            expr.arms.forEach { walkExpr(it.result) }
+            expr.arms.forEach {
+                it.guard?.let(::walkExpr)
+                walkExpr(it.result)
+            }
         }
 
         is CoreCatchExpr -> {

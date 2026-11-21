@@ -229,10 +229,13 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
 
         is CoreMatchExpr -> {
             val (scrutPre, scrutinee) = atomic(expr.scrutinee)
-            // 臂体只在被选中时求值,前导语句同样包惰性块。
+            // 臂体只在被选中时求值,前导语句同样包惰性块;守卫前导并入臂体块
+            // (守卫在 LowerMatch 的模式绑定之后求值)。
             val arms = expr.arms.map { arm ->
                 val (armPre, result) = rewriteExpr(arm.result)
-                CoreMatchArm(arm.pattern, lazyBlock(armPre, result), arm.span)
+                // 守卫原子化:前导语句包进块表达式(求值时先跑前导,块值为守卫)。
+                val (gPre, g) = arm.guard?.let { rewriteExpr(it) } ?: (emptyList<CoreStmt>() to null)
+                CoreMatchArm(arm.pattern, lazyBlock(armPre, result), arm.span, g?.let { lazyBlock(gPre, it) })
             }
             val (bindStmts, ref) = bind(expr.copy(scrutinee = scrutinee, arms = arms), expr.span)
             scrutPre + bindStmts to ref

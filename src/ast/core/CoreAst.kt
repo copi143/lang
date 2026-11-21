@@ -365,6 +365,8 @@ data class CoreMatchArm(
     val pattern: Pattern,
     val result: CoreExpr,
     override val span: Span,
+    /** 守卫:模式命中且为真才进臂;失败回退到后续臂(LowerMatch 嵌套展开)。 */
+    val guard: CoreExpr? = null,
 ) : CoreNode
 
 data class CoreCatchExpr(

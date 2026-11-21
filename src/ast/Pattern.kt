@@ -23,4 +23,11 @@ sealed interface Pattern : SharedNode {
     data class Or(val alternatives: List<Pattern>, override val span: Span) : Pattern
     data class Name(val name: String, val inner: Pattern?, override val span: Span) : Pattern
     data class Result(val qualifier: String, val variant: String, val inner: Pattern, override val span: Span) : Pattern
+
+    /** struct 模式 P#{ x: 子模式 }:未列字段按通配处理(忽略)。 */
+    data class Struct(
+        val name: String,
+        val fields: List<Pair<String, Pattern>>,
+        override val span: Span,
+    ) : Pattern
 }

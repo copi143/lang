@@ -480,6 +480,7 @@ class CoreUniq(private val program: CoreProgram) {
             if (scrutObj && pat is Pattern.Name && pat.inner == null && pat.name !in variantNames) {
                 scopes.last()[pat.name] = State.Shared
             }
+            arm.guard?.let { expr(it) }
             val p = expr(arm.result)
             scopes.removeLast()
             joined = join(joined, snapshot())

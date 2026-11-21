@@ -20,7 +20,7 @@ class LlvmEndToEndTest {
         "ffi.lm" to "7\n2.5\n",
         "generics.lm" to "5\n2\nhey\n7\n42\n9\n",
         "mut.lm" to "10\n10\n",
-        "patterns.lm" to "0\n10\n20\n30\nyes\nno\n7\n8\n9\n",
+        "patterns.lm" to "0\n10\n20\n30\nyes\nno\n7\n8\n9\npos-even\npos-odd\nnon-pos\nhead\nlong-head\nempty\nmid\n5\n",
         "pal.lm" to "1\n0\n1\n1\n0\n",
         "rich.lm" to "45\n55\n7\n0\n1\n",
         "rpn.lm" to "14\n18\n5\n6\n-1\n-1\n-1\n7\n",

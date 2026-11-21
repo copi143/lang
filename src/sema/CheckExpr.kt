@@ -1062,8 +1062,9 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
     var scrut = expr(expr.scrutinee)
     // 伪类型 scrutinee 按梯子凝固后再走模式检查。
     scrut = settlePseudo(scrut) { materializeExpr(expr.scrutinee, it) }
-    // or 模式的分支摊平后统一做覆盖性检查。
-    val patterns = expr.arms.flatMap { p ->
+    // or 模式的分支摊平后统一做覆盖性检查;穷尽性只计无守卫的兜底臂
+    // (守卫可能失败,不构成覆盖)。
+    val patterns = expr.arms.filter { it.guard == null }.flatMap { p ->
         if (p.pattern is Pattern.Or) p.pattern.alternatives else listOf(p.pattern)
     }
     if (scrut is SemaType.Or) {
@@ -1091,6 +1092,8 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
     for (arm in expr.arms) {
         push()
         bindPattern(arm.pattern, scrut)
+        // 守卫在绑定之后求值(可用模式变量),必须是 bool。
+        arm.guard?.let { g -> expect(g.span, SemaType.Bool, expr(g, expected = SemaType.Bool)) }
         var t = expr(arm.result, expected = expected)
         // 伪类型臂值按梯子即刻凝固(各臂不同值,不存在单一编译期值)。
         t = settlePseudo(t) { materializeExpr(arm.result, it) }
@@ -1111,6 +1114,37 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType) {
             } else if (pattern.inner !is Pattern.Wildcard && (pattern.inner !is Pattern.Name || pattern.inner.inner != null || pattern.inner.name in variants)) {
                 diagnostics.error(Category.Unimplemented, pattern.span, "Result 载荷模式暂只支持变量名或 _")
             } else bindPattern(pattern.inner, if (pattern.variant == "ok") scrut.ok else scrut.err)
+        }
+
+        is Pattern.Struct -> {
+            val sym = structs[pattern.name]
+            when {
+                sym == null -> diagnostics.error(
+                    Category.Name, pattern.span,
+                    "struct 模式的 ${pattern.name} 不是已知 struct",
+                )
+
+                scrut !is SemaType.Struct || scrut.name != pattern.name -> expect(
+                    pattern.span, SemaType.Struct(pattern.name), scrut,
+                )
+
+                else -> for ((fname, sub) in pattern.fields) {
+                    val fty = sym.fields.firstOrNull { it.name == fname }?.sema
+                    if (fty == null) {
+                        diagnostics.error(
+                            Category.Name, sub.span,
+                            "struct ${pattern.name} 没有字段 ${fname}",
+                        )
+                    } else if (sub is Pattern.Result) {
+                        diagnostics.error(
+                            Category.Unimplemented, sub.span,
+                            "struct 字段内的 Result 模式暂不支持",
+                        )
+                    } else {
+                        bindPattern(sub, fty)
+                    }
+                }
+            }
         }
 
         is Pattern.Wildcard -> Unit

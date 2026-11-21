@@ -247,6 +247,18 @@ internal fun Check.checkUnusedCall(call: CallExpr) {
 }
 
 internal fun Check.assign(stmt: AssignStmt) {
+    // 复合赋值 x op= e:就地展开为 x = x op e(读-改-写)。
+    // 下标位防双求值:目标链上的下标表达式必须是纯的(无调用)。
+    if (stmt.op != null) {
+        if (!compoundIndexesPure(stmt.target)) {
+            diagnostics.error(
+                Category.Alias, stmt.span,
+                "复合赋值的下标含调用(读与写各求值一次):请先把下标绑定到名字",
+            )
+        }
+        stmt.value = BinaryExpr(stmt.op!!, lvalueAsExpr(stmt.target), stmt.value, stmt.value.span)
+        stmt.op = null
+    }
     when (val t = stmt.target) {
         is NameLValue -> {
             val sym = lookup(t.name, t.span) ?: return
@@ -355,6 +367,36 @@ internal fun Check.writesThroughIdentity(lv: LValue): Boolean = when (lv) {
     is IndexLValue -> writesThroughIdentity(lv.receiver)
     is FieldLValue -> identityType(lvalueType(lv.receiver))
     is NameLValue -> identityType(lv.symbol?.type)
+}
+
+/** 复合赋值的读侧重构:左值链回构为表达式(名字/字段/下标/解引用)。 */
+internal fun lvalueAsExpr(lv: LValue): StandardExpr = when (lv) {
+    is NameLValue -> NameExpr(lv.name, lv.span).also { it.symbol = lv.symbol }
+    is FieldLValue -> FieldExpr(lvalueAsExpr(lv.receiver), lv.field, lv.span)
+    is IndexLValue -> IndexExpr(lvalueAsExpr(lv.receiver), lv.index, lv.span)
+    is DerefLValue -> DerefExpr(lv.expr, lv.span)
+}
+
+/** 目标链上的下标表达式全部纯(无调用):复合赋值读/写各求值一次的防双求值门。 */
+internal fun Check.compoundIndexesPure(lv: LValue): Boolean = when (lv) {
+    is NameLValue -> true
+    is FieldLValue -> compoundIndexesPure(lv.receiver)
+    is IndexLValue -> compoundIndexesPure(lv.receiver) && exprHasNoCall(lv.index)
+    is DerefLValue -> true
+}
+
+/** 表达式里不含任何调用(保守:fun 纯也不放行,教导先绑定下标)。 */
+internal fun exprHasNoCall(e: StandardExpr): Boolean = when (e) {
+    is NameExpr, is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit -> true
+    is GroupExpr -> exprHasNoCall(e.inner)
+    is BinaryExpr -> exprHasNoCall(e.left) && exprHasNoCall(e.right)
+    is UnaryMinus -> exprHasNoCall(e.inner)
+    is NotExpr -> exprHasNoCall(e.inner)
+    is FieldExpr -> exprHasNoCall(e.receiver)
+    is IndexExpr -> exprHasNoCall(e.receiver) && exprHasNoCall(e.index)
+    is DerefExpr -> exprHasNoCall(e.receiver)
+    is CallExpr -> false
+    else -> false
 }
 
 internal fun Check.writable(lv: LValue): Boolean = when (lv) {

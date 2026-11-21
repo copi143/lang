@@ -57,7 +57,13 @@ data class BindStmt(
     override val span: Span,
 ) : Stmt
 
-data class AssignStmt(val target: LValue, val value: StandardExpr, override val span: Span) : Stmt
+/** 赋值;[op] 非空为复合赋值(Check 就地展开为读-改-写后置空)。 */
+data class AssignStmt(
+    val target: LValue,
+    var value: StandardExpr,
+    override val span: Span,
+    var op: BinOp? = null,
+) : Stmt
 
 data class IfStmt(
     val cond: StandardExpr,
@@ -272,7 +278,13 @@ data class LambdaExpr(
 
 data class UnsupportedExpr(val reason: String, override val span: Span) : StandardExpr()
 
-data class MatchArm(val pattern: Pattern, val result: StandardExpr, override val span: Span) : StandardNode
+data class MatchArm(
+    val pattern: Pattern,
+    val result: StandardExpr,
+    override val span: Span,
+    /** 守卫:模式命中且守卫为真才进臂(绑定先于守卫可见)。 */
+    val guard: StandardExpr? = null,
+) : StandardNode
 
 data class Capture(
     val name: String,
