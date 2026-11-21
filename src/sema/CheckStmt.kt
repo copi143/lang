@@ -70,7 +70,6 @@ internal fun Check.bindStmt(stmt: BindStmt) {
     val ty = declaredTy ?: valueTy
     expect(stmt.value.span, ty, valueTy)
     requireMarkVal(stmt.kind, ty, stmt.span)
-    checkAlias(stmt.kind, stmt.value, stmt.span)
     val symbol = LocalSymbol(stmt.name, ty, stmt.kind)
     define(symbol, stmt.span)
     // 伪类型绑定登记待物化：后续接触具体类型时回写字面量与符号。
@@ -286,12 +285,6 @@ internal fun Check.assign(stmt: AssignStmt) {
                 unusedResults[sym] = stmt.span
             }
             expect(stmt.value.span, sym.type, valueTy)
-            val kind = when (sym) {
-                is LocalSymbol -> sym.kind
-                is ParamSymbol -> sym.kind
-                else -> BindKind.Val
-            }
-            checkAlias(kind, stmt.value, stmt.value.span)
         }
 
         is FieldLValue -> {
@@ -306,10 +299,6 @@ internal fun Check.assign(stmt: AssignStmt) {
             }
             if (!writable(t.receiver)) diagnostics.error(Category.Alias, t.span, "只读副本不能写字段")
             expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
-            if (fieldTy is SemaType.Array || fieldTy is SemaType.Struct || fieldTy == SemaType.Str) {
-                val kind = if (writable(t.receiver)) BindKind.Var else BindKind.Val
-                checkAlias(kind, stmt.value, stmt.value.span)
-            }
         }
 
         is IndexLValue -> {
@@ -330,16 +319,9 @@ internal fun Check.assign(stmt: AssignStmt) {
 
                 else -> {}
             }
-            if (t.receiver is DerefLValue) {
-                diagnostics.error(
-                    Category.Unimplemented, t.span,
-                    "盒内数组的元素写第一版未支持:请整槽替换(n[] = 新数组)",
-                )
-                return
-            }
             if (writesThroughIdentity(t.receiver)) {
                 // 经身份对象的下标写:绑定种类无关,act 门。
-                requireActForIdentityWrite(t.span, "身份字段数组下标")
+                requireActForIdentityWrite(t.span, "身份链数组下标")
             } else if (!writable(t.receiver)) {
                 diagnostics.error(Category.Alias, t.span, "只读副本不能写下标")
             }
@@ -409,6 +391,8 @@ internal fun Check.lvalueType(lv: LValue): SemaType? = when (lv) {
             elemType(recv)
         }
     }
+
+    is DerefLValue -> (expr(lv.expr) as? SemaType.Mut)?.elem
 
     else -> {
         diagnostics.error(Category.Unimplemented, lv.span, "该左值第一版未实现")

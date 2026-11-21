@@ -247,6 +247,49 @@ class IdentityTest : LumosTest() {
     }
 
     @Test
+    fun mutBoxDeepWrites() {
+        // 经盒的深层写:字段写穿(b[].v)与数组元素写穿(n[][0]);盒是身份,
+        // 槽内值元素写按 COW(先前取出的快照保持旧值)。
+        runs(
+            """
+            identity struct C { v: i32 }
+            act main() -> i32 {
+                val b = mut(C#{ v: 1 })
+                b[].v = 5
+                print(b[].v)
+                val n = mut(array(2))
+                n[][0] = 9
+                print(n[][0])
+                val m = n
+                m[][1] = 7
+                print(n[][1])
+                return 0
+            }
+            """.trimIndent(),
+            "5\n9\n7\n",
+        )
+    }
+
+    @Test
+    fun mutBoxValueSnapshotIsolation() {
+        // 值元素经盒写:COW 隔离——先前取出的句柄保持旧值,盒槽持有新值。
+        runs(
+            """
+            act main() -> i32 {
+                val n = mut(array(2))
+                n[][0] = 1
+                val snapshot = n[]
+                n[][0] = 99
+                print(snapshot[0])
+                print(n[][0])
+                return 0
+            }
+            """.trimIndent(),
+            "1\n99\n",
+        )
+    }
+
+    @Test
     fun mutBoxWriteRequiresAct() {
         assertDiagnostic(
             """

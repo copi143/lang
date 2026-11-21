@@ -462,7 +462,6 @@ internal fun Check.directCall(
         argumentAccess.addLast(access)
         expect(arg.span, paramTy, expr(arg, expected = paramTy))
         argumentAccess.removeLast()
-        checkAlias(paramKind, arg, arg.span)
         if (paramKind != BindKind.Val) {
             var name = arg
             while (name is GroupExpr) name = name.inner
@@ -497,8 +496,6 @@ internal fun Check.directCall(
         }
         previous.reads.addAll(access.reads)
         previous.writes.addAll(access.writes)
-        val root = if (arg is GroupExpr) arg.inner else arg
-        root is NameExpr
     }
     return fn.ret
 }
@@ -515,7 +512,6 @@ internal fun Check.functionValueCall(
     }
     args.zip(fn.params).forEach { (arg, paramTy) ->
         expect(arg.span, paramTy, expr(arg, expected = paramTy))
-        checkAlias(BindKind.Val, arg, arg.span)
     }
     return fn.ret
 }

@@ -379,6 +379,7 @@ internal fun CoreToLow.FunctionLowering.arrayElemSemaOf(receiver: CoreLValue): S
     when (receiver) {
         is CoreNameLValue -> receiver.symbol?.type as? SemaType.Array
         is CoreFieldLValue -> fieldSemaOf(receiver.receiver, receiver.field) as? SemaType.Array
+        is CoreDerefLValue -> (receiver.expr.type as? SemaType.Mut)?.elem as? SemaType.Array
         else -> null
     }?.elem ?: error("CoreToLow: 下标接收者缺少数组类型（${receiver::class.simpleName}）")
 

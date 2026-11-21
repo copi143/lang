@@ -1182,36 +1182,8 @@ internal fun Check.resultExpr(e: ResultExpr, expected: SemaType?): SemaType {
     for (arg in e.args) {
         val actual = expr(arg, expected = payload)
         if (payload != null) expect(arg.span, payload, actual)
-        checkAlias(BindKind.Val, arg, arg.span)
     }
     return result ?: SemaType.Error
-}
-
-// mut 绑定退役后别名互斥律整体蒸发:值域靠 COW,身份域靠类型层共享。
-@Suppress("UNUSED_PARAMETER")
-internal fun Check.checkAlias(dst: BindKind, value: Expr, span: Span) {}
-
-internal fun Check.sourceKind(expr: Expr): BindKind? {
-    val e = if (expr is GroupExpr) expr.inner else expr
-    return when (e) {
-        is NewExpr -> null
-        is StringLit -> null
-        is FieldExpr -> sourceKind(e.receiver)
-        is NameExpr -> when (val s = e.symbol) {
-            is LocalSymbol -> s.kind
-            is ParamSymbol -> s.kind
-            is VariantSymbol -> null
-            else -> BindKind.Val
-        }
-
-        is CallExpr -> when (val c = e.callee) {
-            is NameExpr if c.symbol is VariantSymbol -> null
-            is NameExpr if c.name in setOf("array", "bytes", "str") -> null
-            else -> BindKind.Val
-        }
-
-        else -> BindKind.Val
-    }
 }
 
 internal fun Check.requireMarkVal(kind: BindKind, ty: SemaType, span: Span) {

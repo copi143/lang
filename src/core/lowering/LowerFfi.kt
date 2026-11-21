@@ -211,7 +211,7 @@ internal fun CoreToLow.FunctionLowering.lvalueSemaType(lv: CoreLValue): SemaType
             else -> null
         }
     }
-    is CoreDerefLValue -> lv.expr.type
+    is CoreDerefLValue -> (lv.expr.type as? SemaType.Mut)?.elem
     is CoreIndexLValue -> null
 }
 
