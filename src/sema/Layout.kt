@@ -38,9 +38,11 @@ class Layout(private val program: Program) {
 
         val flatStructs = structs.filter { s ->
             !s.identity && s.name !in nested && s.fields.size in 1..MAX_FLAT_FIELDS && s.fields.all {
+                // 合成声明(元组)的 type 位是占位:按 Check 回填的 sema 判定标量。
                 isScalarAst(
                     it.type
-                ) || isFlatVariantAst(it.type, flatVariants)
+                ) || isFlatVariantAst(it.type, flatVariants) ||
+                        it.sema is SemaType.Bits || it.sema == SemaType.Bool || it.sema == SemaType.Char
             }
         }.mapTo(linkedSetOf()) { it.name }
 

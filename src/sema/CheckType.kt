@@ -12,6 +12,16 @@ import lumos.shared.diag.Category
 import java.math.BigInteger
 
 internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): SemaType = when (ast) {
+    is TupleType -> {
+        val elems = ast.args.map { resolveType(it) }
+        if (elems.any { it is SemaType.Or }) {
+            diagnostics.error(Category.Type, ast.span, "元组元素暂不支持 T or E")
+            SemaType.Error
+        } else {
+            SemaType.Struct(tupleStruct(elems, ast.span))
+        }
+    }
+
     is MutType -> {
         val elem = resolveType(ast.inner)
         if (elem is SemaType.Or) {

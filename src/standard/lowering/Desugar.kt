@@ -3,6 +3,7 @@ package lumos.standard.lowering
 import lumos.ast.*
 import lumos.ast.core.*
 import lumos.standard.ast.*
+import lumos.sema.isObjType
 import lumos.sema.unwrapped
 import java.math.BigInteger
 
@@ -85,27 +86,59 @@ class Desugar(
     }
 
     private fun block(block: Block, functionFrame: CoreFrame.Function, lambdaFrame: CoreFrame.Lambda?): CoreBlock =
-        CoreBlock(block.stmts.map { stmt(it, functionFrame, lambdaFrame) }, block.span)
+        CoreBlock(block.stmts.flatMap { stmt(it, functionFrame, lambdaFrame) }, block.span)
 
     private fun stmt(
         stmt: Stmt,
         functionFrame: CoreFrame.Function,
         lambdaFrame: CoreFrame.Lambda?,
-    ): CoreStmt = when (stmt) {
-        is BindStmt -> CoreBindStmt(
-            stmt.kind,
-            stmt.name,
-            expr(stmt.value, functionFrame, lambdaFrame),
-            stmt.span,
-        )
+    ): List<CoreStmt> = when (stmt) {
+        is BindStmt -> if (stmt.names != null) {
+            // 元组解构:绑定元组本体,再逐位字段读定义各名字("_" 跳过)。
+            val elems = stmt.tupleOf?.let { lumos.sema.Tuples.elements(it) } ?: emptyList()
+            val tupBind = CoreBindStmt(
+                BindKind.Val, stmt.name,
+                expr(stmt.value, functionFrame, lambdaFrame),
+                stmt.span,
+            )
+            val fieldBinds = stmt.names.mapIndexedNotNull { i, n ->
+                if (n == "_") null else CoreBindStmt(
+                    stmt.kind, n,
+                    CoreFieldExpr(
+                        CoreNameExpr(
+                            stmt.name,
+                            lumos.ast.LocalSymbol(stmt.name, SemaType.Struct(stmt.tupleOf!!), BindKind.Val),
+                            SemaType.Struct(stmt.tupleOf!!),
+                            false,
+                            stmt.span,
+                        ),
+                        "$i",
+                        elems.getOrElse(i) { SemaType.Error },
+                        stmt.span,
+                    ),
+                    stmt.span,
+                    owned = elems.getOrNull(i)?.isObjType == true,
+                )
+            }
+            listOf(tupBind) + fieldBinds
+        } else {
+            listOf(
+                CoreBindStmt(
+                    stmt.kind,
+                    stmt.name,
+                    expr(stmt.value, functionFrame, lambdaFrame),
+                    stmt.span,
+                )
+            )
+        }
 
-        is AssignStmt -> CoreAssignStmt(
+        is AssignStmt -> listOf(CoreAssignStmt(
             lvalue(stmt.target, functionFrame, lambdaFrame),
             expr(stmt.value, functionFrame, lambdaFrame),
             stmt.span,
-        )
+        ))
 
-        is IfStmt -> CoreMultiBranch(
+        is IfStmt -> listOf(CoreMultiBranch(
             listOf(
                 CoreBranch(
                     expr(stmt.cond, functionFrame, lambdaFrame),
@@ -115,30 +148,30 @@ class Desugar(
             ),
             stmt.elseBlock?.let { block(it, functionFrame, lambdaFrame) },
             stmt.span,
-        )
+        ))
 
-        is WhileStmt -> CoreWhileStmt(
+        is WhileStmt -> listOf(CoreWhileStmt(
             expr(stmt.cond, functionFrame, lambdaFrame),
             block(stmt.body, functionFrame, lambdaFrame),
             stmt.span,
             label = stmt.label,
-        )
+        ))
 
-        is ForStmt -> CoreForStmt(
+        is ForStmt -> listOf(CoreForStmt(
             stmt.name,
             expr(stmt.start, functionFrame, lambdaFrame),
             stmt.end?.let { expr(it, functionFrame, lambdaFrame) },
             block(stmt.body, functionFrame, lambdaFrame),
             stmt.span,
             label = stmt.label,
-        )
+        ))
 
-        is ReturnStmt -> CoreExitStmt(
+        is ReturnStmt -> listOf(CoreExitStmt(
             target = functionFrame,
             effect = ExitEffect.Success,
             value = stmt.value?.let { expr(it, functionFrame, lambdaFrame) },
             span = stmt.span,
-        )
+        ))
 
         is LeaveStmt -> {
             val target = if (stmt.label == null) {
@@ -147,25 +180,25 @@ class Desugar(
                 lambdaChain.lastOrNull { it.first == stmt.label }?.second
                     ?: error("Desugar: 未知 lambda 标签 ${stmt.label}")
             }
-            CoreExitStmt(
+            listOf(CoreExitStmt(
                 target = target,
                 effect = ExitEffect.Success,
                 value = stmt.value?.let { expr(it, functionFrame, lambdaFrame) },
                 span = stmt.span,
-            )
+            ))
         }
 
-        is BreakStmt -> CoreBreakStmt(stmt.span, label = stmt.label)
-        is ContinueStmt -> CoreContinueStmt(stmt.span, label = stmt.label)
-        is ExprStmt -> CoreExprStmt(expr(stmt.expr, functionFrame, lambdaFrame), stmt.span)
-        is PinStmt -> CoreExprStmt(
+        is BreakStmt -> listOf(CoreBreakStmt(stmt.span, label = stmt.label))
+        is ContinueStmt -> listOf(CoreContinueStmt(stmt.span, label = stmt.label))
+        is ExprStmt -> listOf(CoreExprStmt(expr(stmt.expr, functionFrame, lambdaFrame), stmt.span))
+        is PinStmt -> listOf(CoreExprStmt(
             CoreBlockExpr(
-                CoreBlock(stmt.body.stmts.map { s -> stmt(s, functionFrame, lambdaFrame) }, stmt.span),
+                CoreBlock(stmt.body.stmts.flatMap { s -> stmt(s, functionFrame, lambdaFrame) }, stmt.span),
                 SemaType.Unit,
                 stmt.span,
             ),
             stmt.span,
-        )
+        ))
 
         is UnsupportedStmt -> error("去糖遇到未实现语句: ${stmt.reason}")
     }
@@ -196,6 +229,13 @@ class Desugar(
         functionFrame: CoreFrame.Function,
         lambdaFrame: CoreFrame.Lambda?,
     ): CoreExpr = when (expr) {
+        is TupleExpr -> CoreNewExpr(
+            expr.typeName ?: error("Desugar: 元组构造缺少合成名"),
+            expr.elements.mapIndexed { i, e -> "$i" to expr(e, functionFrame, lambdaFrame) },
+            expr.type,
+            expr.span,
+        )
+
         is MutNewExpr -> CoreMutNewExpr(expr(expr.value, functionFrame, lambdaFrame), expr.type, expr.span)
         is IntLit -> CoreIntLit(expr.value, expr.tag, expr.type, expr.span)
         is FloatLit -> CoreFloatLit(expr.value, expr.tag, expr.type, expr.span)
@@ -213,15 +253,49 @@ class Desugar(
             span = expr.span,
         )
 
-        is BinaryExpr -> CoreBinaryExpr(
-            expr.op,
-            expr(expr.left, functionFrame, lambdaFrame),
-            expr(expr.right, functionFrame, lambdaFrame),
-            expr.type,
-            expr.span,
-        )
+        is BinaryExpr -> if (lumos.sema.Tuples.isTuple(expr.type)) {
+            // 元组逐元素提升:Check 已定型并校验(元数/广播/移位规则);此处按
+            // 结果元素型装配——元组侧逐位字段读,标量侧整用(广播)。
+            val elems = lumos.sema.Tuples.elements((expr.type as SemaType.Struct).name) ?: emptyList()
+            val name = (expr.type as SemaType.Struct).name
+            val lCore = expr(expr.left, functionFrame, lambdaFrame)
+            val rCore = expr(expr.right, functionFrame, lambdaFrame)
+            val lIsTup = lumos.sema.Tuples.isTuple(expr.left.type)
+            val rIsTup = lumos.sema.Tuples.isTuple(expr.right.type)
+            CoreNewExpr(
+                name,
+                elems.indices.map { i ->
+                    val li = if (lIsTup) CoreFieldExpr(lCore, "$i", elems[i], expr.span) else lCore
+                    val ri = if (rIsTup) CoreFieldExpr(rCore, "$i", elems[i], expr.span) else rCore
+                    "$i" to CoreBinaryExpr(expr.op, li, ri, elems[i], expr.span)
+                },
+                expr.type,
+                expr.span,
+            )
+        } else {
+            CoreBinaryExpr(
+                expr.op,
+                expr(expr.left, functionFrame, lambdaFrame),
+                expr(expr.right, functionFrame, lambdaFrame),
+                expr.type,
+                expr.span,
+            )
+        }
 
-        is UnaryMinus -> CoreUnaryMinus(expr(expr.inner, functionFrame, lambdaFrame), expr.type, expr.span)
+        is UnaryMinus -> if (lumos.sema.Tuples.isTuple(expr.type)) {
+            val elems = lumos.sema.Tuples.elements((expr.type as SemaType.Struct).name) ?: emptyList()
+            val inner = expr(expr.inner, functionFrame, lambdaFrame)
+            CoreNewExpr(
+                (expr.type as SemaType.Struct).name,
+                elems.indices.map { i ->
+                    "$i" to CoreUnaryMinus(CoreFieldExpr(inner, "$i", elems[i], expr.span), elems[i], expr.span)
+                },
+                expr.type,
+                expr.span,
+            )
+        } else {
+            CoreUnaryMinus(expr(expr.inner, functionFrame, lambdaFrame), expr.type, expr.span)
+        }
 
         // 逻辑非是纯糖:!b 即 b == false(CoreBoolLit),后续层零新增节点。
         is NotExpr -> CoreBinaryExpr(

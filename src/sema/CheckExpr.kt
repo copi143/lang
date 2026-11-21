@@ -13,6 +13,8 @@ import java.math.BigInteger
 
 internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, expected: SemaType? = null): SemaType {
     val ty = when (expr) {
+        is TupleExpr -> tupleExpr(expr, expected)
+
         is MutNewExpr -> {
             // 构造是纯分配:fun/act 均可(写入才是效果)。
             // 盒边界是具体类型:无提示伪整型按值域梯子凝固。
@@ -448,6 +450,16 @@ internal fun Check.unaryMinus(expr: UnaryMinus, expected: SemaType?): SemaType {
     // 期望透传给内侧无后缀字面量(or -1 的 -1 适配 ok 类型);
     // 无符期望下取负仍由能力检查拒绝。
     val t = expr(expr.inner, expected = expected?.takeIf { e -> e is SemaType.Bits })
+    // 元组逐元素取负。
+    if (Tuples.isTuple(t)) {
+        val elems = Tuples.elements((t as SemaType.Struct).name) ?: return SemaType.Error
+        val tup = TupleExpr(
+            null,
+            elems.indices.map { i -> UnaryMinus(FieldExpr(expr.inner, "$i", expr.span), expr.span) },
+            expr.span,
+        )
+        return expr(tup).also { expr.type = it }
+    }
     // 伪值折叠取负(值已知,继续以伪类型传播)。
     if (t is SemaType.PseudoInt) {
         expr.type = SemaType.PseudoInt(t.value.negate(), t.sign)
@@ -458,6 +470,77 @@ internal fun Check.unaryMinus(expr: UnaryMinus, expected: SemaType?): SemaType {
         diagnostics.error(Category.Type, expr.span, "该类型不能取负")
         SemaType.Error
     } else t
+}
+
+/** 元组构造 (e1, ..., eN):元素即字段边界(伪整型按梯子凝固),合成匿名 struct。 */
+internal fun Check.tupleExpr(expr: TupleExpr, expected: SemaType?): SemaType {
+    val elemTys = expr.elements.map { el ->
+        var t = expr(el)
+        if (t is SemaType.PseudoInt) {
+            t = settlePseudo(t) { target -> materializeExpr(el, target) }
+            el.type = t
+        }
+        t
+    }
+    if (elemTys.any { it is SemaType.Or }) {
+        diagnostics.error(Category.Type, expr.span, "元组元素暂不支持 T or E")
+        return SemaType.Error
+    }
+    expected?.let { e ->
+        if (e is SemaType.Struct && Tuples.isTupleName(e.name)) {
+            expect(expr.span, e, SemaType.Struct(tupleStruct(elemTys, expr.span)))
+        }
+    }
+    expr.typeName = tupleStruct(elemTys, expr.span)
+    return SemaType.Struct(expr.typeName!!)
+}
+
+/** 取得(必要时合成)元组 struct:登记符号与注入声明(与泛型实例化同通道)。 */
+internal fun Check.tupleStruct(elemTys: List<SemaType>, span: Span): String {
+    val mangled = Tuples.name(elemTys)
+    if (mangled !in structs) {
+        val decl = Tuples.decl(mangled, elemTys, span)
+        structInstantiations[mangled] = decl
+        structs[mangled] = lumos.ast.StructSymbol(mangled, decl.fields).also { it.declSpan = span }
+        Tuples.register(mangled, elemTys)
+    }
+    return mangled
+}
+
+/** 元组逐元素提升:算术/按位对称,移位只许元组左;标量广播。 */
+internal fun Check.liftTupleBinary(
+    expr: BinaryExpr,
+    l: StandardExpr,
+    r: StandardExpr,
+    lTy: SemaType?,
+    rTy: SemaType?,
+): SemaType {
+    val lt = Tuples.isTuple(lTy)
+    val rt = Tuples.isTuple(rTy)
+    val lElems = (lTy as? SemaType.Struct)?.name?.let { Tuples.elements(it) }
+    val rElems = (rTy as? SemaType.Struct)?.name?.let { Tuples.elements(it) }
+    val shift = expr.op == BinOp.Shl || expr.op == BinOp.Shr
+    if (!lt && rt && shift) {
+        diagnostics.error(Category.Type, expr.span, "移位量不能是元组(移位只支持元组左、标量右)")
+        return SemaType.Error
+    }
+    val n = lElems?.size ?: rElems?.size ?: 0
+    if (lt && rt && lElems!!.size != rElems!!.size) {
+        diagnostics.error(
+            Category.Type, expr.span,
+            "元组逐元素运算的元数不一致:${TypeDisplay.type(lTy)} 与 ${TypeDisplay.type(rTy)}",
+        )
+        return SemaType.Error
+    }
+    val elements = (0 until n).map { i ->
+        val li: StandardExpr = if (lt) FieldExpr(l, "$i", expr.span) else l
+        val ri: StandardExpr = if (rt) FieldExpr(r, "$i", expr.span) else r
+        BinaryExpr(expr.op, li, ri, expr.span)
+    }
+    val tup = TupleExpr(null, elements, expr.span)
+    val t = expr(tup)
+    expr.type = t
+    return t
 }
 
 /** 逻辑非:操作数必须是 bool。 */
@@ -652,6 +735,16 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
     }
     if (l is SemaType.PseudoInt && r is SemaType.PseudoInt) {
         return foldPseudo(expr, l, r)
+    }
+    // 元组逐元素提升:算术/按位/移位;比较不提升(==/!= 走内容相等,次序比较拒绝)。
+    if (Tuples.isTuple(l) || Tuples.isTuple(r)) {
+        if (expr.op in setOf(
+                BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div, BinOp.Mod,
+                BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor, BinOp.Shl, BinOp.Shr,
+            )
+        ) {
+            return liftTupleBinary(expr, expr.left, expr.right, l, r)
+        }
     }
     return when (expr.op) {
         BinOp.Add -> {

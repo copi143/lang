@@ -104,7 +104,8 @@ tableRow: LBRACK NAME (COMMA expr)* RBRACK;
 type: typePrimary (OR typePrimary)?;
 
 typePrimary
-    : PP qualifiedName
+    : tupleType
+    | PP qualifiedName
     | DCOLON qualifiedName
     | ADDR LBRACK type RBRACK
     | LBRACK RBRACK type
@@ -117,6 +118,9 @@ typePrimary
     | qualifiedName
     | LPAREN type RPAREN
     ;
+
+// 元组类型 (T1, T2, ...):arity >= 2;(T) 是 ParenType ≡ T,一元元组不存在。
+tupleType: LPAREN type (COMMA type)+ RPAREN;
 
 funType: FUN funParamList (ARROW type)?;
 actType: ACT funParamList (ARROW type)?;
@@ -150,7 +154,11 @@ stmt
 bindStmt
     : VAL NAME (COLON type)? ASSIGN expr
     | VAR NAME (COLON type)? ASSIGN expr
+    // 元组解构:val (a, _, b) = e(_ 通配);Check 定元素型,Desugar 展开字段读。
+    | (VAL | VAR) LPAREN tupleBindName (COMMA tupleBindName)+ RPAREN (COLON type)? ASSIGN expr
     ;
+
+tupleBindName: NAME;
 
 // 复合赋值:目标 op= 值。AstBuilder 展开为读-改-写(Check 保证下标纯性)。
 assignStmt: lvalue assignOp expr;
@@ -251,6 +259,7 @@ postfixOp
 
 primary
     : resultConstruct
+    | tupleExpr
     | PP qualifiedName
     | DCOLON qualifiedName
     | MUT LPAREN expr RPAREN
@@ -276,6 +285,9 @@ primary
 
 lambdaExpr: LBRACE lambdaParams? ARROW lambdaBody RBRACE
     ;
+
+// 元组表达式 (e1, e2, ...):arity >= 2;(e) 仍是括号分组。
+tupleExpr: LPAREN expr (COMMA expr)+ RPAREN;
 
 lambdaParams: (lambdaParam | COMMA | nl)*;
 lambdaParam: NAME COLON type;

@@ -55,6 +55,10 @@ data class BindStmt(
     val type: TypeAst?,
     val value: StandardExpr,
     override val span: Span,
+    /** 元组解构形(val (a, _, b) = e):各位置名字("_" = 跳过);null = 普通绑定。 */
+    val names: List<String>? = null,
+    /** Check 回填:解构目标的合成元组 struct 名。 */
+    var tupleOf: String? = null,
 ) : Stmt
 
 /** 赋值;[op] 非空为复合赋值(Check 就地展开为读-改-写后置空)。 */
@@ -188,6 +192,13 @@ data class DerefExpr(val receiver: StandardExpr, override val span: Span) : Stan
 
 /** 身份盒构造 mut(v):新分配一个 mut(T) 单槽盒并装入 v。 */
 data class MutNewExpr(val value: StandardExpr, override val span: Span) : StandardExpr()
+
+/** 元组构造 (e1, e2, ...):Check 回填合成 struct 名([typeName])。 */
+data class TupleExpr(
+    var typeName: String?,
+    val elements: List<StandardExpr>,
+    override val span: Span,
+) : StandardExpr()
 
 data class CallExpr(
     /** 泛型调用在 Check 重写为裸名字(单态化通道解析);UFCS 合并实参也在此写回。 */

@@ -337,6 +337,15 @@ class AstBuilder {
             ctx.VAL() != null -> BindKind.Val
             else -> BindKind.Var
         }
+        // 元组解构:名字位占位(内部名不可书写),元素名与通配走 names。
+        if (ctx.tupleBindName().isNotEmpty()) {
+            val sp = span(ctx)
+            return BindStmt(
+                kind, "<tup@${sp.line}:${sp.col}>",
+                ctx.type()?.let { type(it) }, expr(ctx.expr()), sp,
+                names = ctx.tupleBindName().map { it.NAME().text },
+            )
+        }
         return BindStmt(kind, ctx.NAME().text, ctx.type()?.let { type(it) }, expr(ctx.expr()), span(ctx))
     }
 
@@ -409,6 +418,7 @@ class AstBuilder {
         }
         if (ctx.funType() != null) return funType(ctx.funType())
         if (ctx.actType() != null) return actType(ctx.actType())
+        if (ctx.tupleType() != null) return lumos.ast.TupleType(ctx.tupleType().type().map { type(it) }, span(ctx))
         if (ctx.MUT() != null) return lumos.ast.MutType(type(ctx.type(0)), span(ctx))
         if (ctx.ADDR() != null) return AddrType(type(ctx.type(0)), span(ctx))
         if (ctx.arraySize() != null) return ArrayType(ctx.arraySize().text, type(ctx.type(0)), span(ctx))
@@ -596,6 +606,12 @@ class AstBuilder {
         ctx.resultConstruct() != null -> ctx.resultConstruct().let {
             ResultExpr(it.NAME(0).text, it.NAME(1).text, it.argList().expr().map(::expr), span(it))
         }
+
+        ctx.tupleExpr() != null -> TupleExpr(
+            null,
+            ctx.tupleExpr().expr().map { expr(it) },
+            span(ctx),
+        )
 
         ctx.MUT() != null -> MutNewExpr(expr(ctx.expr()), span(ctx))
 

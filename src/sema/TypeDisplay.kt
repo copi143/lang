@@ -27,7 +27,7 @@ object TypeDisplay {
         is SemaType.Ptr -> "ptr[${type(t.elem)}]"
         is SemaType.Addr -> "addr[${type(t.elem)}]"
         is SemaType.Array -> if (t.size == null) "[${type(t.elem)}]" else "[${t.size}${type(t.elem)}]"
-        is SemaType.Struct -> t.name
+        is SemaType.Struct -> Tuples.display(t.name) ?: t.name
         is SemaType.FfiStruct -> "ffi[${t.name}]"
         is SemaType.Variant -> t.name
         is SemaType.Mark -> t.name

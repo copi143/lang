@@ -65,6 +65,36 @@ internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: Sema
 
 /** 绑定语句：声明/推断类型、别名/mark 约束，定义符号并登记未处理 Result。 */
 internal fun Check.bindStmt(stmt: BindStmt) {
+    // 元组解构:目标必须是元组 struct,逐位定义元素符号("_" 跳过)。
+    if (stmt.names != null) {
+        val declaredTy = stmt.type?.let { resolveType(it) }
+        var valueTy = expr(stmt.value, expected = declaredTy)
+        val ty = declaredTy ?: valueTy
+        if (ty !is SemaType.Struct || !Tuples.isTupleName(ty.name)) {
+            diagnostics.error(
+                Category.Type, stmt.span,
+                "元组解构的目标必须是元组类型(得到 ${TypeDisplay.type(ty)})",
+            )
+            return
+        }
+        val elems = Tuples.elements(ty.name) ?: return
+        if (stmt.names.size != elems.size) {
+            diagnostics.error(
+                Category.Type, stmt.span,
+                "元组解构的位数(${stmt.names.size})与元组元数(${elems.size})不一致",
+            )
+            return
+        }
+        stmt.tupleOf = ty.name
+        stmt.names.forEachIndexed { i, n ->
+            if (n != "_") {
+                val sym = LocalSymbol(n, elems[i], stmt.kind)
+                requireMarkVal(stmt.kind, elems[i], stmt.span)
+                define(sym, stmt.span)
+            }
+        }
+        return
+    }
     val declaredTy = stmt.type?.let { resolveType(it) }
     val valueTy = expr(stmt.value, expected = declaredTy)
     val ty = declaredTy ?: valueTy

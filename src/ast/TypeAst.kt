@@ -21,6 +21,9 @@ data class PtrType(val inner: TypeAst, override val span: Span) : TypeAst
 /** 身份盒类型 mut(T)。 */
 data class MutType(val inner: TypeAst, override val span: Span) : TypeAst
 
+/** 元组类型 (T1, T2, ...):匿名位置 struct 的糖(arity >= 2)。 */
+data class TupleType(val args: List<TypeAst>, override val span: Span) : TypeAst
+
 data class SliceType(val inner: TypeAst, override val span: Span) : TypeAst
 
 data class ArrayType(val size: String, val inner: TypeAst, override val span: Span) : TypeAst
