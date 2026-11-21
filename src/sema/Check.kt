@@ -73,6 +73,9 @@ class Check(internal val diagnostics: DiagnosticBag) {
      *  值键会在改型后错位 miss。 */
     internal val pendingInts = IdentityHashMap<Symbol, StandardExpr>()
 
+    /** 已发警告的键(同位只报一次)。 */
+    internal val parenWarned = HashSet<String>()
+
     /** 符号 → 捕获它的 Capture 记录(伪值物化时同步回写捕获类型);身份键同理。 */
     internal val capturesOf = IdentityHashMap<Symbol, MutableList<Capture>>()
 

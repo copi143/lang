@@ -63,7 +63,10 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
             SemaType.Error
         }
 
-        is GroupExpr -> expr(expr.inner, allowImmediate, expected)
+        is GroupExpr -> {
+            warnRedundantParen(expr)
+            expr(expr.inner, allowImmediate, expected)
+        }
         is ResultExpr -> resultExpr(expr, expected)
         is WrapExpr -> wrapExpr(expr)
 
@@ -258,9 +261,11 @@ internal fun Check.materializePending() {
     val entries = pendingInts.entries.map { it.key to it.value }
     pendingInts.clear()
     for ((sym, e) in entries) {
-        val p = sym.type as? SemaType.PseudoInt ?: continue
-        val target = ladderOf(p.value, p.sign)
-        (sym as? LocalSymbol)?.type = target
+        // 已被其他条目的物化穿过(其符号先定格)不能跳过:登记的表达式节点
+        // (可能是 GroupExpr 包裹的字面量)仍需用最终类型回写,否则伪类型漏到 Core。
+        val target = (sym.type as? SemaType.PseudoInt)?.let { p ->
+            ladderOf(p.value, p.sign).also { (sym as? LocalSymbol)?.type = it }
+        } ?: (sym.type as? SemaType.Bits) ?: continue
         materializeExpr(e, target)
     }
 }
@@ -470,6 +475,34 @@ internal fun Check.unaryMinus(expr: UnaryMinus, expected: SemaType?): SemaType {
         diagnostics.error(Category.Type, expr.span, "该类型不能取负")
         SemaType.Error
     } else t
+}
+
+/** 冗余括号判定:包裹的是原子(或又一层括号)——去掉不改变任何结合。
+ *  复合表达式(二元/if/match/or 等)不在此列:`(a * b) + c` 这类未改变
+ *  运算顺序的书写性括号不算冗余,语法必需的包裹同样不警告。 */
+internal fun parenWrapIsRedundant(inner: StandardExpr): Boolean = when (inner) {
+    // BISECT-2b:仅字面量臂
+    is GroupExpr -> true
+    is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit -> true
+    else -> false
+}
+
+/** 警告去重:同一位置(双遍解析:声明注册 + 函数体检查)只报一次。 */
+internal fun Check.warnOnce(key: String, emit: () -> Unit) {
+    if (parenWarned.add(key)) emit()
+}
+
+internal fun Check.warnRedundantParen(expr: GroupExpr) {
+    val nested = expr.inner is GroupExpr
+    if (nested || parenWrapIsRedundant(expr.inner)) {
+        warnOnce(expr.span.toString() + (if (nested) "N" else "A")) {
+            diagnostics.warning(
+                Category.Syntax, expr.span,
+                if (nested) "括号嵌套冗余:多层括号可直接折叠"
+                else "冗余括号:括号内是原子,去掉不改变语义",
+            )
+        }
+    }
 }
 
 /** 元组构造 (e1, ..., eN):元素即字段边界(伪整型按梯子凝固),合成匿名 struct。 */

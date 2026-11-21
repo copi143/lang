@@ -11,6 +11,30 @@ import lumos.builtin.BuiltinTypes
 import lumos.shared.diag.Category
 import java.math.BigInteger
 
+/** 类型侧的冗余括号:包裹自界定形态(名/方括号族/元组/mut/fun/act/路径)或又一层括号。
+ *  OrType 除外:`A or (B or C)` 的右结合括号是语法必需。 */
+internal fun parenTypeWrapIsRedundant(inner: TypeAst): Boolean = when (inner) {
+    is ParenType -> true
+    is NamedType, is MutType, is TupleType -> true
+    is PtrType, is SliceType, is ArrayType, is AddrType -> true
+    is BuiltinPathType, is GlobalPathType -> true
+    is FunType, is ActType -> true
+    else -> false
+}
+
+internal fun Check.warnRedundantParenType(ast: ParenType) {
+    val nested = ast.inner is ParenType
+    if (nested || parenTypeWrapIsRedundant(ast.inner)) {
+        warnOnce(ast.span.toString() + (if (nested) "N" else "A")) {
+            diagnostics.warning(
+                Category.Syntax, ast.span,
+                if (nested) "括号嵌套冗余:多层括号可直接折叠"
+                else "冗余括号:类型括号内是自界定形态,去掉不改变语义",
+            )
+        }
+    }
+}
+
 internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): SemaType = when (ast) {
     is TupleType -> {
         val elems = ast.args.map { resolveType(it) }
@@ -195,7 +219,10 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         if (inner is SemaType.Error) SemaType.Error else SemaType.Addr(inner)
     }
 
-    is ParenType -> resolveType(ast.inner, returnPosition)
+    is ParenType -> {
+        warnRedundantParenType(ast)
+        resolveType(ast.inner, returnPosition)
+    }
 
     is GlobalPathType -> {
         val shown = ast.segments.joinToString(".")
