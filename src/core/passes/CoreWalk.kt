@@ -14,7 +14,8 @@ import lumos.ast.core.*
  *   （CoreCheck 断言），此处仍防御性访问其子节点，链序变动时不静默漏扫；
  *  - 表达式先访问自身语义再走子节点由 override 控制，默认只递归子节点；
  *  - 变换 pass（Anf / LowerIf / FlattenBranches 等重建节点）与顺序敏感的
- *    分析（CoreFailOrder 的顺序合并、CoreLastUse 的作用域解析）不适用本基类。
+ *    分析（CoreOwnership 的顺序合并与所有权格传播、CoreLastUse 的后向
+*    活性遍）不适用本基类。
  */
 open class CoreWalk {
     open fun walkBlock(block: CoreBlock): Unit = block.stmts.forEach(::walkStmt)

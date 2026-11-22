@@ -32,7 +32,7 @@ class CoreLastUse(private val program: CoreProgram) {
     private val lambdaUses = IdentityHashMap<CoreLambdaExpr, List<Int>>()
     private val lambdaUseStack = ArrayDeque<MutableList<Int>>()
 
-    private val scopes = ArrayDeque<MutableMap<String, Int>>()
+    private val scopes = CoreScopes<Int>()
     private var nextId = 0
 
     private val live = mutableSetOf<Int>()
@@ -51,22 +51,22 @@ class CoreLastUse(private val program: CoreProgram) {
 
     private fun define(name: String): Int {
         val id = nextId++
-        scopes.last()[name] = id
+        scopes.define(name, id)
         return id
     }
 
     private fun resolveFun(coreFun: CoreFunction) {
         scopes.clear()
-        scopes.addLast(mutableMapOf())
+        scopes.push()
         for (p in coreFun.params) define(p.name)
         resolveBlock(coreFun.body)
-        scopes.removeLast()
+        scopes.pop()
     }
 
     private fun resolveBlock(block: CoreBlock) {
-        scopes.addLast(mutableMapOf())
+        scopes.push()
         for (stmt in block.stmts) resolveStmt(stmt)
-        scopes.removeLast()
+        scopes.pop()
     }
 
     private fun resolveLValue(lv: CoreLValue) {
@@ -109,10 +109,10 @@ class CoreLastUse(private val program: CoreProgram) {
             is CoreForStmt -> {
                 resolveExpr(stmt.start)
                 stmt.end?.let { resolveExpr(it) }
-                scopes.addLast(mutableMapOf())
+                scopes.push()
                 forIds[stmt] = define(stmt.name)
                 resolveBlock(stmt.body)
-                scopes.removeLast()
+                scopes.pop()
             }
 
             is CoreExitStmt -> stmt.value?.let { resolveExpr(it) }
@@ -182,7 +182,7 @@ class CoreLastUse(private val program: CoreProgram) {
             is CoreMatchExpr -> {
                 resolveExpr(e.scrutinee)
                 for (arm in e.arms) {
-                    scopes.addLast(mutableMapOf())
+                    scopes.push()
                     val pat = arm.pattern
                     if (pat is Pattern.Result && pat.inner is Pattern.Name) define(pat.inner.name)
                     if (pat is Pattern.Name) {
@@ -191,7 +191,7 @@ class CoreLastUse(private val program: CoreProgram) {
                     }
                     arm.guard?.let { resolveExpr(it) }
                     resolveExpr(arm.result)
-                    scopes.removeLast()
+                    scopes.pop()
                 }
             }
 
@@ -200,21 +200,18 @@ class CoreLastUse(private val program: CoreProgram) {
             is CoreLambdaExpr -> {
                 val uses = mutableListOf<Int>()
                 lambdaUseStack.addLast(uses)
-                scopes.addLast(mutableMapOf())
+                scopes.push()
                 for ((name, _) in e.params) define(name)
                 resolveBlock(e.body)
                 e.tailExpr?.let { resolveExpr(it) }
-                scopes.removeLast()
+                scopes.pop()
                 lambdaUseStack.removeLast()
                 lambdaUses[e] = uses
             }
         }
     }
 
-    private fun lookup(name: String): Int? {
-        for (s in scopes.asReversed()) s[name]?.let { return it }
-        return null
-    }
+    private fun lookup(name: String): Int? = scopes.lookup(name)
 
     // ----- 第二遍：后向活性 -----
 

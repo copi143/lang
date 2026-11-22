@@ -50,7 +50,7 @@ class CoreUniq(private val program: CoreProgram) {
         .flatMap { it.variants.map { v -> v.name } } +
             program.decls.filterIsInstance<EnumDecl>().flatMap { it.rows.map { r -> r.name } }).toSet()
     private val markNames = program.decls.filterIsInstance<MarkDecl>().map { it.name }.toSet()
-    private val scopes = ArrayDeque<MutableMap<String, State>>()
+    private val scopes = CoreScopes<State>()
     private val breaks = ArrayDeque<MutableList<Map<String, State>>>()
     private val continues = ArrayDeque<MutableList<Map<String, State>>>()
     private val loopLabels = ArrayDeque<String?>()
@@ -93,13 +93,13 @@ class CoreUniq(private val program: CoreProgram) {
     private fun analyzeFun(coreFun: CoreFunction, varParamsUnique: Boolean) {
         val failable = coreFun.retType.resultParts != null
         scopes.clear()
-        scopes.addLast(mutableMapOf())
+        scopes.push()
         for (p in coreFun.params) {
             if (!isTrackable(p.type)) continue
             val st = if (p.kind == BindKind.Var &&
                 (varParamsUnique || (failable && cloneAtEntry(coreFun)))
             ) State.Uniq else State.Shared
-            scopes.last()[p.name] = st
+            scopes.define(p.name, st)
         }
         block(coreFun.body)
         scopes.clear()
@@ -114,35 +114,17 @@ class CoreUniq(private val program: CoreProgram) {
 
     private fun moved(e: CoreExpr): CoreNameExpr? = unwrapCoreName(e)?.takeIf { it.move }
 
-    private fun delete(name: String) {
-        for (s in scopes.asReversed()) {
-            if (s.remove(name) != null) return
-        }
-    }
+    private fun delete(name: String) = scopes.delete(name)
 
-    private fun stateOf(name: String): State? {
-        for (s in scopes.asReversed()) s[name]?.let { return it }
-        return null
-    }
+    private fun stateOf(name: String): State? = scopes.lookup(name)
 
     private fun markShared(name: String) {
-        for (s in scopes.asReversed()) {
-            if (name in s) {
-                s[name] = State.Shared
-                return
-            }
-        }
+        scopes.frameOf(name)?.set(name, State.Shared)
     }
 
-    private fun snapshot(): Map<String, State> {
-        val m = HashMap<String, State>()
-        for (s in scopes) m.putAll(s)
-        return m
-    }
+    private fun snapshot(): Map<String, State> = scopes.snapshot()
 
-    private fun restore(snap: Map<String, State>) {
-        for (s in scopes) for (k in s.keys) snap[k]?.let { s[k] = it }
-    }
+    private fun restore(snap: Map<String, State>) = scopes.restore(snap)
 
     private fun join(a: Map<String, State>, b: Map<String, State>): Map<String, State> {
         val m = a.toMutableMap()
@@ -168,9 +150,9 @@ class CoreUniq(private val program: CoreProgram) {
     // ----- 语句 -----
 
     private fun block(block: CoreBlock) {
-        scopes.addLast(mutableMapOf())
+        scopes.push()
         for (stmt in block.stmts) stmt(stmt)
-        scopes.removeLast()
+        scopes.pop()
     }
 
     private fun stmt(stmt: CoreStmt) {
@@ -181,10 +163,10 @@ class CoreUniq(private val program: CoreProgram) {
                     val mv = moved(stmt.value)
                     if (mv != null) {
                         // move：新绑定继承源的状态，源死亡
-                        scopes.last()[stmt.name] = stateOf(mv.name) ?: State.Uniq
+                        scopes.define(stmt.name, stateOf(mv.name) ?: State.Uniq)
                         delete(mv.name)
                     } else {
-                        scopes.last()[stmt.name] = stateFromProv(prov)
+                        scopes.define(stmt.name, stateFromProv(prov))
                     }
                 }
             }
@@ -309,12 +291,7 @@ class CoreUniq(private val program: CoreProgram) {
     }
 
     private fun setState(name: String, st: State) {
-        for (s in scopes.asReversed()) {
-            if (name in s) {
-                s[name] = st
-                return
-            }
-        }
+        scopes.frameOf(name)?.set(name, st)
     }
 
     private fun writePoint(stmt: CoreAssignStmt, target: CoreLValue) {
@@ -453,7 +430,7 @@ class CoreUniq(private val program: CoreProgram) {
     }
 
     private fun blockProv(block: CoreBlock): Set<String>? {
-        scopes.addLast(mutableMapOf())
+        scopes.push()
         val last = block.stmts.lastOrNull()
         for (stmt in block.stmts.dropLast(1)) stmt(stmt)
         val prov = when (last) {
@@ -464,7 +441,7 @@ class CoreUniq(private val program: CoreProgram) {
                 emptySet()
             }
         }
-        scopes.removeLast()
+        scopes.pop()
         return prov
     }
 
@@ -475,14 +452,14 @@ class CoreUniq(private val program: CoreProgram) {
         var prov: Set<String>? = emptySet()
         e.arms.forEachIndexed { i, arm ->
             if (i > 0) restore(joined)
-            scopes.addLast(mutableMapOf())
+            scopes.push()
             val pat = arm.pattern
             if (scrutObj && pat is Pattern.Name && pat.inner == null && pat.name !in variantNames) {
-                scopes.last()[pat.name] = State.Shared
+                scopes.define(pat.name, State.Shared)
             }
             arm.guard?.let { expr(it) }
             val p = expr(arm.result)
-            scopes.removeLast()
+            scopes.pop()
             joined = join(joined, snapshot())
             prov = if (prov == null || p == null) null else prov + p
         }

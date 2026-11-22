@@ -13,8 +13,7 @@ import lumos.core.passes.LowerMatch
 import lumos.core.passes.LowerCatch
 import lumos.core.passes.Monomorphize
 import lumos.core.passes.CoreLastUse
-import lumos.core.passes.CoreFailOrder
-import lumos.core.passes.CoreUniq
+import lumos.core.passes.CoreOwnership
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreProgram
 import lumos.shared.diag.InternalCompilerError
@@ -114,18 +113,19 @@ class CorePipeline(
             )
         },
         CorePassStep("CoreFailOrder", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
-            val violations = CoreFailOrder(p).analyze()
+            val own = CoreOwnership(p)
+            val failPlans = own.failPlansOf()
             p.copy(
                 functions = p.functions.map { fn ->
                     val needsPlan = coreNeedsFailPlan(fn, p.flat)
                     val violation = if (needsPlan) {
-                        violations[fn] ?: missingAnalysisResult(
+                        failPlans[fn] ?: missingAnalysisResult(
                             "CoreFailOrder",
                             fn,
                             "缺少失败回滚计划结果",
                         )
                     } else {
-                        if (violations.containsKey(fn)) missingAnalysisResult(
+                        if (failPlans.containsKey(fn)) missingAnalysisResult(
                             "CoreFailOrder",
                             fn,
                             "不需要失败回滚计划的函数却产生了结果",
@@ -140,7 +140,10 @@ class CorePipeline(
             )
         },
         CorePassStep("CoreUniq", CoreForm.Monomorphic, CoreForm.Analyzed) { p ->
-            val uniq = CoreUniq(p).analyze()
+            // 统一所有权分析（docs/ownership.md §9 期 2）：唯一性格与失败
+            // 回滚计划由同一次遍历产出；失败计划在上一步已写入 failPlanViolation。
+            val own = CoreOwnership(p)
+            val uniq = own.analyzeUniq()
             p.copy(
                 functions = p.functions.map { fn ->
                     val normal = uniq.normal[fn] ?: missingAnalysisResult(
