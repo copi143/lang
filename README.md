@@ -66,6 +66,7 @@ LowerFor → Anf → LowerIf → FlattenBranches → LowerMatch → LowerCatch �
 - [docs/core-ast.md](docs/core-ast.md) — Core AST、去糖与 def 求值
 - [docs/low-level-ast.md](docs/low-level-ast.md) — Low-level AST 设计与实现
 - [docs/object-model.md](docs/object-model.md) — 运行时对象模型与所有权
+- [docs/ownership.md](docs/ownership.md) — 所有权语义与求解器（部分实现）
 - [docs/conversions.md](docs/conversions.md) — 类型转换体系
 - [docs/lambda.md](docs/lambda.md) — 闭包与非局部退出
 - [docs/result.md](docs/result.md) — Result 与失败回滚

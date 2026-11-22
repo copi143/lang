@@ -60,7 +60,11 @@ internal fun CoreToLow.FunctionLowering.maybeAllocNlFrame() {
  * pending 未置则继续；本帧命中（NlRet.pending=1）则消费并返回真实结果；
  * 否则丢弃 var 写回、释放本地、返回零值继续上抛。
  */
-internal fun CoreToLow.FunctionLowering.propagationCheck(pend: List<Pair<LowValue, SemaType>> = emptyList()) {
+internal fun CoreToLow.FunctionLowering.propagationCheck(
+    pend: List<Pair<LowValue, SemaType>> = emptyList(),
+    /** 传播路径上被丢弃的调用结果（正常路径继续持有，不在此列释放）。 */
+    abandoned: List<Pair<LowValue, SemaType>> = emptyList(),
+) {
     if (!ctx.nlInfo.any || builder.terminated()) return
     val cont = builder.newLabel("nl.cont")
     val prop = builder.newLabel("nl.prop")
@@ -90,7 +94,7 @@ internal fun CoreToLow.FunctionLowering.propagationCheck(pend: List<Pair<LowValu
         // own 分支接管展开点实参的释放（正常返回后调用点的释放代码不可达）。
         builder.emit(LowStore(ctx.nlPendingGlobal, ctx.zeroI32))
         fun releasePend() {
-            for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
+            for ((v, sema) in pend + abandoned) dropOwnedTemp(LV(v, true), sema)
         }
 
         val ret = currentRet
@@ -134,18 +138,21 @@ internal fun CoreToLow.FunctionLowering.propagationCheck(pend: List<Pair<LowValu
         }
 
         builder.position(outerEnd)
-        propagateReturn(pend)
+        propagateReturn(pend, abandoned)
     } else {
-        propagateReturn(pend)
+        propagateReturn(pend, abandoned)
     }
     builder.position(cont)
 }
 
 /** 非局部出口正在展开当前帧：不提交 inout（归还引用）、释放本地与展开点实参、返回零值上抛。 */
-internal fun CoreToLow.FunctionLowering.propagateReturn(pend: List<Pair<LowValue, SemaType>> = emptyList()) {
+internal fun CoreToLow.FunctionLowering.propagateReturn(
+    pend: List<Pair<LowValue, SemaType>> = emptyList(),
+    abandoned: List<Pair<LowValue, SemaType>> = emptyList(),
+) {
     releaseInoutLocalRefs()
     releaseAllOwned()
-    for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
+    for ((v, sema) in pend + abandoned) dropOwnedTemp(LV(v, true), sema)
     val ret = currentRet
     builder.terminate(LowReturn(ret?.let { zeroValue(it) }))
 }

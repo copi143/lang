@@ -715,7 +715,14 @@ internal fun CoreToLow.FunctionLowering.lowerIndirectCall(expr: CoreCallExpr): L
     )
     val pend = argVs.zip(expr.args.map { it.type }).filter { it.first.owned && !ctx.isVoidType(it.second) }
         .map { it.first.value to it.second }
-    propagationCheck(pend)
+    // 传播路径上被丢弃的所有权临时：调用结果与 owned 闭包（正常路径
+    // 的释放在下方继续按原样执行）。
+    val abandoned = mutableListOf<Pair<LowValue, SemaType>>()
+    if (result != null && !ctx.isVoidType(fnSema.ret)) abandoned += result to fnSema.ret
+    if (closure.owned && isObj(expr.callee.type)) {
+        abandoned += closure.value to expr.callee.type
+    }
+    propagationCheck(pend, abandoned)
     for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
     if (closure.owned) {
         release(closure.value, LowType.Ptr(null))
@@ -770,7 +777,17 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
             args = expanded,
         ),
     )
-    propagationCheck(pend)
+    // 传播路径上被丢弃的调用结果（ffi 调用的结果为块内存/标量，不可能
+    // 触发非局部退出，也不持 rt 引用，不列入）。
+    val abandoned = if (result != null && sig.ffiPlan == null) {
+        ctx.funByName[fnName]?.retType
+            ?.takeIf { !ctx.isVoidType(it) }
+            ?.let { listOf(result to it) }
+            ?: emptyList()
+    } else {
+        emptyList()
+    }
+    propagationCheck(pend, abandoned)
     for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
     // ffi 聚合返回物化:块/内存 → 普通 struct 记录 或 ffi struct C 内存指针。
     val plan = sig.ffiPlan

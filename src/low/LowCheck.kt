@@ -8,11 +8,17 @@ import lumos.ast.low.*
  * 与 CoreCheck 同样定位：下降器产出的结构自洽性兜底，违反时以异常终止。
  * 当前覆盖：
  * - 每个函数有基本块，块标签唯一，终结符引用的块都存在，跳转参数个数匹配；
- * - SSA：每个 temp 恰好定义一次，每处 use 都有定义（支配性检查随后续阶段补充）；
+ * - SSA：每个 temp 恰好定义一次，每处 use 都有定义，且定义支配使用；
  * - 指令操作数类型一致（含 `LowType.Ptr(null)` 作为指针通配）；
- * - `LowReturn` 与函数签名一致。
+ * - `LowReturn` 与函数签名一致；
+ * - 所有权配对（retain/release 粗检）：release 只接受产出位或派生位的值，
+ *   同一值不允许在同一路径上释放两次；携带未结引用的产出位不允许未经
+ *   逃逸（存储、返回、传参、闭包捕获、环境写入）到达退出点。
  *
- * 所有权配对（retain/release）与支配树分析属 P2/P5，占位不查。
+ * 所有权检查按 may 语义（汇合取并集）在 CFG 上做不动点：分支互斥的
+ * 各自释放被判合法，合并后再次释放或退出时仍持引用被判违规。槽级
+ * 计数（alloca 槽被多次排空）与精确到路径的分析属后续阶段，当前
+ * 近似以牺牲部分检出率为代价保持零误报（docs/ownership.md §9 期 1）。
  */
 class LowCheck(private val module: LowModule) {
     fun check() {
@@ -54,6 +60,374 @@ class LowCheck(private val module: LowModule) {
                 }
             }
         }
+
+        checkDominance(fn, byLabel)
+        checkOwnership(fn)
+    }
+
+    // ------------------------------------------------------------ 支配检查
+
+    /** temp 定义位置：块内序号（块参数的引用形态见所有权边转移，不参与 temp 支配）。 */
+    private fun defSites(fn: LowFunction): Map<Int, Pair<String, Int>> {
+        val sites = HashMap<Int, Pair<String, Int>>()
+        for (b in fn.blocks) {
+            b.instructions.forEachIndexed { i, inst ->
+                defOf(inst)?.let { d -> sites[d.id] = b.label to i }
+            }
+        }
+        return sites
+    }
+
+    /**
+     * 支配检查：每处 temp 使用必须被其定义支配（同块内定义先于使用）。
+     * 入口块为首块；不可达块的支配集为自身，跨块使用自然被判违规。
+     */
+    private fun checkDominance(fn: LowFunction, byLabel: Map<String, LowBlock>) {
+        val reachable = reachableBlocks(fn)
+        val labels = fn.blocks.map { it.label }.filter { it in reachable }
+        if (labels.isEmpty()) return
+        val entry = labels.first()
+        val preds = HashMap<String, MutableSet<String>>()
+        labels.forEach { preds[it] = mutableSetOf() }
+        for (b in fn.blocks.filter { it.label in reachable }) {
+            for (s in succsOf(b.terminator).filter { it in reachable }) preds[s]?.add(b.label)
+        }
+        val all = labels.toSet()
+        val dom = HashMap<String, Set<String>>()
+        dom[entry] = setOf(entry)
+        labels.filter { it != entry }.forEach { dom[it] = all }
+        var changed = true
+        while (changed) {
+            changed = false
+            for (l in labels) {
+                if (l == entry) continue
+                val ps = preds[l] ?: emptySet()
+                val next = if (ps.isEmpty()) setOf(l) else {
+                    var acc: Set<String>? = null
+                    for (p in ps) {
+                        val dp = dom[p] ?: all
+                        acc = if (acc == null) dp else acc intersect dp
+                    }
+                    (acc ?: all) + l
+                }
+                if (next != dom[l]) {
+                    dom[l] = next
+                    changed = true
+                }
+            }
+        }
+        val sites = defSites(fn)
+        val violations = mutableListOf<String>()
+        for (b in fn.blocks) {
+            val domHere = dom[b.label] ?: all
+            val used = mutableListOf<Pair<LowValue, Int>>()
+            b.instructions.forEachIndexed { i, inst ->
+                usesOf(inst).forEach { used += it to i }
+            }
+            when (val t = b.terminator) {
+                is LowBr -> t.args.forEach { used += it to b.instructions.size }
+                is LowCondBr -> (t.thenArgs + t.elseArgs).forEach { used += it to b.instructions.size }
+                else -> {}
+            }
+            for ((v, idx) in used) {
+                if (v !is LowTemp) continue
+                val site = sites[v.id] ?: continue
+                val (defLabel, defIdx) = site
+                val ok = if (defLabel == b.label) defIdx < idx else defLabel in domHere
+                if (!ok) {
+                    violations += "LowCheck: ${fn.name}@${b.label} 在序号 $idx 使用 temp %${v.id} 先于其定义（定义位于 $defLabel，不支配使用点）"
+                }
+            }
+        }
+        check(violations.isEmpty()) { violations.joinToString("\n") }
+    }
+
+    private fun succsOf(t: LowTerminator): List<String> = when (t) {
+        is LowBr -> listOf(t.dest)
+        is LowCondBr -> listOf(t.thenBlock, t.elseBlock)
+        is LowSwitch -> t.cases.map { it.second } + t.default
+        is LowReturn, is LowUnreachable -> emptyList()
+    }
+
+    /** 入口可达块集合：不可达块（下降器残留的死块）的出边不参与支配与所有权。 */
+    private fun reachableBlocks(fn: LowFunction): Set<String> {
+        if (fn.blocks.isEmpty()) return emptySet()
+        val byLabel = fn.blocks.associateBy { it.label }
+        val entry = fn.blocks.first().label
+        val seen = mutableSetOf(entry)
+        val queue = ArrayDeque(listOf(entry))
+        while (queue.isNotEmpty()) {
+            val label = queue.removeFirst()
+            val block = byLabel[label] ?: continue
+            for (s in succsOf(block.terminator)) if (seen.add(s)) queue.addLast(s)
+        }
+        return seen
+    }
+
+    // ---------------------------------------------------- 所有权配对（P1）
+
+    /** 返回指针但不产出新引用的运行时函数（借用语义；ffi 函数同理）。 */
+    private val borrowPtrRt: Set<String> = setOf(
+        "rt_slot_obj", "rt_cow_slot", "rt_field_slot", "rt_closure_fn", "rt_closure_env", "rt_array_slot",
+    )
+
+    /** ffi 外部函数名集合（C 侧拥有返回指针，按借用处理）。 */
+    private val ffiNames: Set<String> by lazy {
+        module.functions.filter { it.isFfi }.map { it.name }.toSet()
+    }
+
+    /** may 语义所有权状态：汇合取并集。 */
+    private class OwnState {
+        /** 携带未结引用（rc 账目 +1 未 -1）的产出位；退出时未逃逸即泄漏。 */
+        val produced = HashSet<String>()
+        /** 本路径上已释放；再释放即双重释放。 */
+        val released = HashSet<String>()
+        /** 派生可释位：alloca/inout 槽 load、env load；引用账目在槽或环境侧。 */
+        val derived = HashSet<String>()
+        /** 已逃逸：存储、返回、传参、闭包捕获、环境写入。 */
+        val escaped = HashSet<String>()
+        fun mergeFrom(o: OwnState) {
+            produced += o.produced
+            released += o.released
+            derived += o.derived
+            escaped += o.escaped
+        }
+        fun kill(pos: String) {
+            produced -= pos
+            released -= pos
+            derived -= pos
+            escaped -= pos
+        }
+        fun sameAs(o: OwnState): Boolean =
+            produced == o.produced && released == o.released && derived == o.derived && escaped == o.escaped
+    }
+
+    private fun posOf(v: LowValue): String? = when (v) {
+        is LowTemp -> "t${v.id}"
+        is LowParamRef -> "p${v.index}"
+        else -> null
+    }
+
+    /** alloca 槽寻址根：gep/cast 链归约到 alloca 结果 temp；参数根与对象 payload 根区分。 */
+    private sealed interface SlotRoot {
+        data class Slot(val pos: String) : SlotRoot
+        data object Param : SlotRoot
+        data object None : SlotRoot
+    }
+
+    private fun slotRootOf(v: LowValue, defInst: Map<Int, LowInst>): SlotRoot = when (v) {
+        is LowTemp -> when (val d = defInst[v.id]) {
+            is LowAlloca -> SlotRoot.Slot("t${v.id}")
+            is LowGep -> slotRootOf(d.base, defInst)
+            is LowCast -> slotRootOf(d.value, defInst)
+            else -> SlotRoot.None
+        }
+        is LowParamRef -> SlotRoot.Param
+        else -> SlotRoot.None
+    }
+
+    /**
+     * 所有权配对粗检（docs/ownership.md §9 期 1）。
+     *
+     * 产出位：`LowRetain` 目标、`LowClone`/`LowCow` 结果、返回指针/Result 的
+     * 非借用调用（含间接调用）结果。派生位：alloca/inout 槽 load、env load、
+     * 函数参数。逃逸：store、env store、闭包捕获、br 实参、返回值。
+     *
+     * 违规：release 无产出（借用释放）、同一路径二次释放、退出时仍有未逃逸
+     * 产出位（泄漏）。槽级计数与支配树精确分析不在此范围。
+     */
+    private fun checkOwnership(fn: LowFunction) {
+        if (fn.blocks.isEmpty()) return
+        val reachable = reachableBlocks(fn)
+        val byLabel = fn.blocks.associateBy { it.label }
+        val defInst = HashMap<Int, LowInst>()
+        fn.blocks.forEach { b -> b.instructions.forEach { defOf(it)?.let { d -> defInst[d.id] = it } } }
+        val preds = HashMap<String, MutableSet<String>>()
+        fn.blocks.forEach { preds[it.label] = mutableSetOf() }
+        fn.blocks.forEach { b ->
+            if (b.label in reachable) succsOf(b.terminator).forEach { s -> preds[s]?.add(b.label) }
+        }
+
+        // 入口状态：函数参数为派生位（借用进本函数，禁止直接 release 的宽松
+        // 近似：此处仍放行，槽级与参数级账目在后续阶段收紧）。
+        val entryState = OwnState()
+        fn.params.indices.forEach { entryState.derived += "p$it" }
+
+        val inState = HashMap<String, OwnState>()
+        val outState = HashMap<String, OwnState>()
+        val work = ArrayDeque(reachable.filterNotNull())
+        inState[fn.blocks.first().label] = entryState
+        while (work.isNotEmpty()) {
+            val label = work.removeFirst()
+            val block = byLabel.getValue(label)
+            val merged = OwnState()
+            if (label == fn.blocks.first().label) merged.mergeFrom(entryState)
+            for (p in preds[label] ?: emptyList()) {
+                mergeEdge(outState[p], p, label, byLabel, merged)
+            }
+            if (inState[label]?.sameAs(merged) == true && outState.containsKey(label)) continue
+            inState[label] = merged
+            val out = transferBlock(fn, block, merged, defInst)
+            val changed = outState[label]?.sameAs(out) != true
+            outState[label] = out
+            if (changed) work.addAll(succsOf(block.terminator))
+        }
+
+        // 验证遍：在收敛后的入口状态上重放，收集违规（不可达块不参与）。
+        val violations = mutableListOf<String>()
+        for (b in fn.blocks) {
+            if (b.label !in reachable) continue
+            transferBlock(fn, b, inState.getValue(b.label), defInst, violations, verify = true)
+        }
+        check(violations.isEmpty()) { violations.joinToString("\n") }
+    }
+
+    /** 边转移：br/cbr 实参中的产出位移动到目标块参数位。 */
+    private fun mergeEdge(
+        out: OwnState?,
+        fromLabel: String,
+        toLabel: String,
+        byLabel: Map<String, LowBlock>,
+        target: OwnState,
+    ) {
+        if (out == null) return
+        val from = byLabel[fromLabel] ?: return
+        val dest = byLabel[toLabel] ?: return
+        fun pass(args: List<LowValue>, params: List<LowParam>) {
+            args.forEachIndexed { i, arg ->
+                val k = posOf(arg) ?: return@forEachIndexed
+                if (k in out.produced) {
+                    target.produced += "bp$toLabel:${params[i].name}"
+                    target.derived += "bp$toLabel:${params[i].name}"
+                }
+            }
+        }
+        when (val t = from.terminator) {
+            is LowBr -> if (t.dest == toLabel) pass(t.args, dest.params)
+            is LowCondBr -> {
+                if (t.thenBlock == toLabel) pass(t.thenArgs, dest.params)
+                if (t.elseBlock == toLabel) pass(t.elseArgs, dest.params)
+            }
+            else -> {}
+        }
+        target.mergeFrom(out)
+    }
+
+    /** 块内顺序转移；verify 时把违规写入 violations（退出点的泄漏检查也在此）。 */
+    private fun transferBlock(
+        fn: LowFunction,
+        block: LowBlock,
+        inState: OwnState,
+        defInst: Map<Int, LowInst>,
+        violations: MutableList<String>? = null,
+        verify: Boolean = false,
+    ): OwnState {
+        val s = OwnState().also { it.mergeFrom(inState) }
+        block.params.forEach { p -> s.kill("bp${block.label}:${p.name}"); s.derived += "bp${block.label}:${p.name}" }
+
+        fun escape(v: LowValue) {
+            posOf(v)?.let { k -> s.produced -= k; s.escaped += k }
+        }
+        fun produce(k: String) {
+            s.produced += k
+            s.derived += k
+            s.released -= k
+        }
+        fun blame(msg: String) {
+            if (verify) violations?.add("LowCheck: ${fn.name}@${block.label} $msg")
+        }
+
+        block.instructions.forEachIndexed { i, inst ->
+            val where = "${fn.name}@${block.label}[$i]"
+            defOf(inst)?.let { d -> s.kill("t${d.id}") }
+            when (inst) {
+                // retain 只让目标变为派生可释位：retain/release 的账目在对象级，
+                // 经 Result 浅拷贝与槽别名后由别的临时排空（releaseResult 的
+                // cell 释放、releaseBinding 的再次 load+release），temp 级
+                // 计不住这对 +1/-1；漏 retain 仍由 release 合法性检出。
+                is LowRetain -> posOf(inst.value)?.let { k -> s.produced -= k; s.derived += k }
+                is LowClone -> produce("t${inst.result.id}")
+                is LowCow -> produce("t${inst.result.id}")
+                is LowRelease -> {
+                    val k = posOf(inst.value)
+                    if (k == null) {
+                        blame("$where release 的目标不是位置值")
+                    } else when {
+                        k in s.produced -> {
+                            s.produced -= k
+                            s.released += k
+                        }
+                        k in s.released -> blame("$where 同一值 %$k 被释放两次")
+                        k in s.derived -> s.released += k
+                        else -> blame("$where release 的目标 %$k 没有对应的引用产出（借用释放）")
+                    }
+                }
+                is LowCall, is LowCallIndirect -> {
+                    val result = when (inst) {
+                        is LowCall -> inst.result
+                        is LowCallIndirect -> inst.result
+                        else -> null
+                    }
+                    val calleeName = (inst as? LowCall)?.callee as? LowFuncRef
+                    val ffi = calleeName != null && ffiNames.contains(calleeName.name)
+                    val borrow = calleeName != null && borrowPtrRt.contains(calleeName.name)
+                    if (calleeName != null && calleeName.name == "rt_retain") {
+                        // 调用形式的 retain（LowerExpr/LowerVariant 的读出接管）：
+                        // 与 LowRetain 同等对待——只放行释放，不计 temp 级账目。
+                        inst.args.firstOrNull()?.let { a -> posOf(a)?.let { p -> s.derived += p } }
+                    }
+                    if (result != null && !ffi && !borrow && calleeName?.name != "rt_retain") {
+                        // 只有指针型结果计产出（Result 聚合的载荷账目在 cell 级，
+                        // 由 releaseResult 的派生释放排空）。
+                        if (result.type is LowType.Ptr) produce("t${result.id}")
+                    }
+                }
+                is LowClosureCreate -> {
+                    produce("t${inst.result.id}")
+                    inst.captures.forEach { c -> posOf(c.value)?.let { k -> s.produced -= k; s.escaped += k } }
+                }
+                // env load 为派生位：捕获快照经 store 入本地槽（env 保留引用），
+                // drop 函数可直接释放 env load。见 snapshotCaptures / runDrop。
+                is LowEnvLoad -> s.derived += "t${inst.result.id}"
+                is LowEnvStore -> escape(inst.value)
+                is LowStore -> escape(inst.value)
+                is LowLoad -> when (slotRootOf(inst.ptr, defInst)) {
+                    is SlotRoot.Slot, is SlotRoot.Param -> s.derived += "t${inst.result.id}"
+                    SlotRoot.None -> {}
+                }
+                is LowCast -> {
+                    val kv = posOf(inst.value)
+                    val kr = "t${inst.result.id}"
+                    if (kv != null && kv in s.produced) {
+                        s.produced -= kv
+                        produce(kr)
+                    } else if (kv != null && kv in s.derived) {
+                        s.derived += kr
+                    }
+                }
+                is LowSelect -> {
+                    val arms = listOf(inst.thenValue, inst.elseValue).mapNotNull { posOf(it) }
+                    if (arms.any { it in s.produced }) produce("t${inst.result.id}")
+                    else if (arms.any { it in s.derived }) s.derived += "t${inst.result.id}"
+                }
+                else -> {}
+            }
+        }
+        when (val t = block.terminator) {
+            is LowReturn -> {
+                t.value?.let { escape(it) }
+                if (s.produced.isNotEmpty()) {
+                    blame("退出点仍有未释放的引用：" + s.produced.sorted().joinToString(", ") { "%$it" })
+                }
+            }
+            is LowUnreachable -> if (s.produced.isNotEmpty()) {
+                blame("终止点仍有未释放的引用：" + s.produced.sorted().joinToString(", ") { "%$it" })
+            }
+            is LowBr -> t.args.forEach { escape(it) }
+            is LowCondBr -> (t.thenArgs + t.elseArgs).forEach { escape(it) }
+            is LowSwitch -> {}
+        }
+        return s
     }
 
     // ------------------------------------------------------------- defs/uses
