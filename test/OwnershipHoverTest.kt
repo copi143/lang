@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import lumos.entry.lsp.Doc
 import lumos.entry.lsp.SymbolQuery
 
 /**
@@ -31,13 +32,18 @@ class OwnershipHoverTest : LumosTest() {
     @Test
     fun hoverShowsMoveDecision() {
         // s.b 的 s:末次使用位 → move 决策(consume(s) 在前,非末次)。
+        // 结构化断言:块形态 = 代码块(签名) + KV(所有权) + Bullet(决策)。
         val line = src.lines().indexOfFirst { it.contains("consume(s) + s.b") }
         val col = src.lines()[line].indexOf("s.b")
-        val hover = SymbolQuery.hover(src, "t.lm", line, col)
-        println("[HOVER] line=$line col=$col -> $hover")
-        assertNotNull(hover)
-        assertTrue(hover.contains("所有权"), "悬停应含所有权段:$hover")
-        assertTrue(hover.contains("move"), "悬停应含 move 决策:$hover")
+        val blocks = SymbolQuery.hoverDocs(src, "t.lm", line, col)
+        assertNotNull(blocks)
+        assertEquals(3, blocks.size, "块序列:签名/所有权标题/决策列表:${blocks.map { it::class.simpleName }}")
+        assertEquals("lumos", (blocks[0] as Doc.Code).language)
+        val bullet = blocks[2] as Doc.Bullet
+        assertTrue(bullet.items.any { it.contains("move") }, "决策列表应含 move:$bullet")
+        // 渲染等价:hover 字符串 = 块渲染。
+        val rendered = lumos.entry.lsp.render(blocks)
+        assertEquals(rendered, SymbolQuery.hover(src, "t.lm", line, col))
     }
 
     @Test

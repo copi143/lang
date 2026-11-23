@@ -37,6 +37,16 @@ class SymbolQueryTest {
     }
 
     @Test
+    fun hoverDocsStructuredBlocks() {
+        // 悬停的结构化形态:代码块(签名)先行,渲染与 hover 字符串一致。
+        val line = 2
+        val blocks = SymbolQuery.hoverDocs(src, "t.lm", line, colOf(line, "i32"))
+        assertNotNull(blocks)
+        assertTrue(blocks.first() is lumos.entry.lsp.Doc.Code, "首块应为代码块:${blocks.map { it::class.simpleName }}")
+        assertEquals(lumos.entry.lsp.render(blocks), SymbolQuery.hover(src, "t.lm", line, colOf(line, "i32")))
+    }
+
+    @Test
     fun hoversBuiltinType() {
         // 内建类型名走 BuiltinTypes 名录进符号表：悬停给出定义文档。
         // 行 2(0 基)是 struct 字段 `x: i32`。

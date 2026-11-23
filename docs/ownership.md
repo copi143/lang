@@ -158,9 +158,11 @@ ffi act c_unregister(cb: [U Callback]) end
 `analyzeLastUse()` + 独立的 `CoreUniq`——逃逸检查接入生产管线属于待接线项。
 
 LSP hover 已显示所有权决策（move@末次使用等,2026-11-24）：`CoreOwnership`
-采集决策链进 `CoreProgram.ownershipDecisions`,`SymbolQuery.hover` 对函数局部
-绑定追加决策段;`-Xdump-ownership` 同源数据（CLI dump 修复:决策现于
-`analyzeLastUse` 末尾统一输出,ANF 临时名沿别名链回写源名）。`escapeMarker` 语法/解析/语义/签名计划/校验全链路；`CoreOwnership` 中逃逸窗口配对与 `checkUnclosedEscapeWindows` 资源警告；`detectReferenceCycles` 环路径警告。`src/core/lowering/LowerFfi.kt`、`src/low/FfiAbi.kt` 中的 Low 层 FFI 指针传递仍按现有 borrow 语义处理，不受 Core 层 escape window 追踪影响。
+采集决策链进 `CoreProgram.ownershipDecisions`,`SymbolQuery.hoverDocs` 构建
+结构化悬停文档（`List<Doc>` 受限 markdown 子集:代码块/段落/列表/术语行,
+渲染边界出字符串,新增生产者零拼接）,函数局部绑定追加决策段;
+`-Xdump-ownership` 同源数据（CLI dump 修复:决策现于 `analyzeLastUse` 末尾
+统一输出,ANF 临时名沿别名链回写源名）。`escapeMarker` 语法/解析/语义/签名计划/校验全链路；`CoreOwnership` 中逃逸窗口配对与 `checkUnclosedEscapeWindows` 资源警告；`detectReferenceCycles` 环路径警告。`src/core/lowering/LowerFfi.kt`、`src/low/FfiAbi.kt` 中的 Low 层 FFI 指针传递仍按现有 borrow 语义处理，不受 Core 层 escape window 追踪影响。
 
 ## 8. 运行时契约的升格
 

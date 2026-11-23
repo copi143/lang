@@ -26,28 +26,34 @@ object SymbolQuery {
     /** 名字引用:1 基行、0 基码点列、文本与解析出的符号。 */
     data class NameRef(val line: Int, val col: Int, val text: String, val symbol: Symbol?)
 
-    fun hover(text: String, fileName: String, line: Int, colU16: Int): String? {
+    /** 悬停文档:结构化块序列(类型签名 + 所有权决策;块集见 [Doc])。 */
+    fun hoverDocs(text: String, fileName: String, line: Int, colU16: Int): List<Doc>? {
         val ref = refAt(text, fileName, line, colU16) ?: return null
         val sym = ref.symbol ?: return null
-        val base = TypeDisplay.symbol(sym)
+        val blocks = mutableListOf<Doc>(Doc.Code("lumos", TypeDisplay.symbol(sym)))
         // 函数局部绑定:追加所有权决策(move@末次使用 等;CoreOwnership 采集)。
-        val ownership = ownershipSection(text, fileName, sym) ?: return base
-        return "$base\n\n$ownership"
+        ownershipBlocks(text, fileName, sym)?.let { blocks += it }
+        return blocks
     }
 
-    /** 悬停名字的所有权决策段(仅函数局部绑定;核心管线失败或无记录时 null)。 */
-    private fun ownershipSection(text: String, fileName: String, sym: lumos.ast.Symbol): String? {
+    fun hover(text: String, fileName: String, line: Int, colU16: Int): String? =
+        hoverDocs(text, fileName, line, colU16)?.let(::render)
+
+    /** 所有权决策块(仅函数局部绑定;核心管线失败或无记录时 null)。 */
+    private fun ownershipBlocks(text: String, fileName: String, sym: lumos.ast.Symbol): List<Doc>? {
         if (sym !is lumos.ast.LocalSymbol && sym !is lumos.ast.ParamSymbol) return null
         val program = try {
             lumos.entry.Compiler().lowerToCore(text, fileName)
         } catch (_: Exception) {
             return null
         }
-        val lines = program.ownershipDecisions
+        val entries = program.ownershipDecisions
             .filter { it.name == (sym as? lumos.ast.LocalSymbol)?.name ?: (sym as? lumos.ast.ParamSymbol)?.name }
-            .map { "- **${it.kind}**:${it.reason}(${it.spanText})" }
-        if (lines.isEmpty()) return null
-        return "**所有权**\n" + lines.joinToString("\n")
+        if (entries.isEmpty()) return null
+        return listOf(
+            Doc.KV("所有权", "决策链如下"),
+            Doc.Bullet(entries.map { "**${it.kind}**: ${it.reason}(${it.spanText})" }),
+        )
     }
 
     /** 声明位置(声明文件路径 + 1 基 span);null = 光标不在名字上或符号无位置。 */
