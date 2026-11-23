@@ -111,6 +111,10 @@ tasks.test {
 
 tasks.withType<Test>().configureEach {
     outputs.upToDateWhen { false }
+    // 转发 fuzz 参数到测试 JVM:-Plumos.fuzz.seed=N 复现单种子,-Plumos.fuzz.count=N 跑大规模
+    listOf("lumos.fuzz.seed", "lumos.fuzz.count").forEach { key ->
+        providers.gradleProperty(key).orNull?.let { systemProperty(key, it) }
+    }
 }
 
 tasks.named<Jar>("jar") {
