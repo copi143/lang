@@ -34,6 +34,9 @@ object Parse {
                     } else if (msg.startsWith("token recognition error at: '#")) {
                         // #[/#{ 是单记号(数组/struct 构造符),与 :: => 一样不容内部空格。
                         "游离的 '#':构造标记 #[ (数组)与 #{ (struct)中间不能有空格"
+                    } else if (msg.startsWith("token recognition error at: '\$")) {
+                        // $ 只出现在引号名字 $"...":未闭合(断行/缺收引号)或游离的 $。
+                        "游离或未闭合的 '\$\"':引号名字写作 \$\"...\"(单行,收引号不可缺)"
                     } else {
                         msg
                     },
@@ -46,6 +49,7 @@ object Parse {
         lexer.addErrorListener(listener)
         parser.addErrorListener(listener)
         val tree = parser.program()
+        QuotedNameCheck.check(tokens, diagnostics)
         LayoutCheck.check(tree, tokens, diagnostics)
         if (!lenient) diagnostics.check()
         return AstBuilder().build(tree)

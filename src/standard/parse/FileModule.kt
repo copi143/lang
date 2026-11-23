@@ -7,7 +7,7 @@ import lumos.shared.diag.Span
 /**
  * 文件根装载的产物(docs/name-system.md §6/§8):每个文件一份模块信息。
  *
- * - 内部名：非入口文件的顶层声明在装载时改名 `mN.原名`(N = 装载序号;
+ * - 内部名：非入口文件的顶层声明在装载时改名 `mN$原名`(N = 装载序号;
  *   入口文件不前缀，单文件程序零变化)。内部名不面向用户，诊断显示路径/别名。
  * - 短名表([shortNames]):本文件全部顶层名(含私有)→ 内部名——文件内裸名
  *   引用零改写,Check 解析时按当前文件查此表。
@@ -39,7 +39,7 @@ data class FileModule(
     /** use :: 导入(本地别名 → :: 路径段;Check 解析时按清单语境注入)。 */
     val globalUses: Map<String, List<String>> = emptyMap(),
 ) {
-    fun internal(name: String): String = if (isEntry) name else "m$index.$name"
+    fun internal(name: String): String = if (isEntry) name else "m$index\$$name"
 
     companion object {
         const val GLOB_CONFLICT = "<glob-conflict>"

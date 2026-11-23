@@ -47,6 +47,11 @@ tasks.named<Sync>("installDist") {
 tasks.named<AntlrTask>("generateGrammarSource") {
     outputDirectory = layout.buildDirectory.dir("generated/sources/antlr/lumos/parse").get().asFile
     arguments = listOf("-visitor", "-no-listener")
+    // 拆分文法共用一张 token 编号表:词法增删 token 会移动其后全部编号,
+    // 而 ANTLR 插件的增量处理只重跑内容变化的 .g4——parser 不换却拿着旧编号表,
+    // 产物静默错位(曾表现为全部换行报"表达式在换行处被中断")。词法/语法
+    // 任一变动都必须双双重生成;生成耗时约一秒,直接禁增量保正确。
+    outputs.upToDateWhen { false }
     // 拆分文法的 tokenVocab:编辑器侧的 ANTLR 工具(vscode-antlr4 等)按默认
     // 查找路径在文法目录解析 LumosLexer.tokens,而生成产物在 build 目录。
     // 把 .tokens 复制一份回 src/antlr(gitignore;构建自身不消费这些副本,

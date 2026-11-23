@@ -15,9 +15,9 @@ import lumos.ast.*
 import lumos.shared.diag.Category
 import lumos.shared.diag.Span
 
-/** struct 实例化修饰名：按具体类型文本(非域归约)。 */
+/** struct 实例化修饰名：按具体类型键(非域归约;注入性编码见 mangleTypeKey)。 */
 internal fun mangleStruct(name: String, args: List<SemaType>): String =
-    name + "$" + args.joinToString("$") { TypeDisplay.type(it) }
+    name + "$" + args.joinToString("$") { mangleTypeKey(it) }
 
 /** 实例化泛型 struct:字段 sema 替换、具体声明入表；同一实参集只生成一次。 */
 internal fun Check.instantiateStruct(decl: StructDecl, args: List<SemaType>, span: Span): SemaType {
@@ -43,7 +43,7 @@ internal fun Check.instantiateStruct(decl: StructDecl, args: List<SemaType>, spa
             if (sema != SemaType.Error && !scalarOk && !sema.isObjType) {
                 diagnostics.error(
                     Category.Unimplemented, f.span,
-                    "泛型实例 $mangled 的字段 ${f.name} 类型(${TypeDisplay.type(sema)})超出当前字段域(数值类型/char/bool 或对象)",
+                    "泛型实例 ${decl.name}[${args.joinToString(", ") { TypeDisplay.type(it) }}] 的字段 ${f.name} 类型(${TypeDisplay.type(sema)})超出当前字段域(数值类型/char/bool 或对象)",
                 )
             }
             FieldDecl(f.name, f.type, f.span, sema)

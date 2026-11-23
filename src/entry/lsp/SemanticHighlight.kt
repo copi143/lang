@@ -7,6 +7,7 @@ import lumos.shared.diag.DiagnosticBag
 import lumos.standard.parse.Load
 import lumos.parse.LumosLexer
 import lumos.sema.Check
+import lumos.shared.QuotedNames
 import lumos.shared.diag.Span
 import org.antlr.v4.runtime.CharStreams
 import org.antlr.v4.runtime.Token
@@ -86,6 +87,8 @@ object SemanticHighlight {
     private fun lexPass(text: String, fileName: String, put: (Int, Int, Int, Int, Int) -> Unit): List<NameToken> {
         val lexer = LumosLexer(CharStreams.fromString(text, fileName))
         lexer.removeErrorListeners()
+        // 引号名字保留 QNAME 原貌:着色长度按原始文本(编译路径会在词法层改写为 NAME)。
+        lexer.unfoldQuotedNames = false
         // 全量收 token(单遍前瞻:fun Show.foo 的段色需要看下一个 token)。
         val toks = generateSequence { lexer.nextToken() }.takeWhile { it.type != Token.EOF }.toList()
         val names = mutableListOf<NameToken>()
@@ -111,11 +114,13 @@ object SemanticHighlight {
 
                 LumosLexer.AT -> {
                     // 循环标签:`name@for` 的声明名字紧跟 AT 之前;break@name 的引用在 AT 之后。
-                    if (prevType == LumosLexer.NAME) lastName?.let { (l, c, n) -> put(l, c, n, T_FUNCTION, 0) }
+                    if (prevType == LumosLexer.NAME || prevType == LumosLexer.QNAME) lastName?.let { (l, c, n) -> put(l, c, n, T_FUNCTION, 0) }
                     put(line, col, tokText.length, T_KEYWORD, 0)
                 }
 
-                LumosLexer.NAME -> {
+                // 引号名字与 NAME 同一套前驱分类;文本比较用解引内容,着色长度按原始文本。
+                LumosLexer.NAME, LumosLexer.QNAME -> {
+                    val content = if (type == LumosLexer.QNAME) QuotedNames.unfold(tokText) else tokText
                     names += NameToken(line, col, tokText)
                     lastName = Triple(line, col, tokText.length)
                     val (ty, mods) = when {
@@ -134,7 +139,7 @@ object SemanticHighlight {
                             prevType == LumosLexer.ENUM || prevType == LumosLexer.MARK
                         -> T_TYPE to M_DECLARATION
                         // Self:契约签名的接收者占位(保留名,词法级即可定色)。
-                        tokText == "Self" -> T_TYPE to 0
+                        content == "Self" -> T_TYPE to 0
 
                         prevType == LumosLexer.VAL || prevType == LumosLexer.VAR ||
                             prevType == LumosLexer.MUT || prevType == LumosLexer.FOR

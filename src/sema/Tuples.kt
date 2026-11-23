@@ -25,7 +25,7 @@ internal object Tuples {
     private val registry = ConcurrentHashMap<String, List<SemaType>>()
 
     fun name(elemTys: List<SemaType>): String =
-        "Tup${elemTys.size}$" + elemTys.joinToString("$") { lumos.sema.TypeDisplay.type(it) }
+        "Tup${elemTys.size}$" + elemTys.joinToString("$") { mangleTypeKey(it) }
 
     fun isTupleName(name: String): Boolean = regex.matches(name)
 

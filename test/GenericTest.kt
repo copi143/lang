@@ -341,7 +341,8 @@ class GenericTest : LumosTest() {
         runs(src, "")
 
         val core = Compiler().lowerToCore(src)
-        val instance = core.functions.single { it.name == "ident\$Read" }
+        // 修饰键是注入性编码(名字承载类型带种类字母+长度前缀,见 mangleTypeKey):mark Read → M4:Read。
+        val instance = core.functions.single { it.name == "ident\$M4:Read" }
         assertEquals(emptyList(), instance.params)
         assertEquals(SemaType.Mark("Read"), instance.retType)
         val call = findCall(core, instance.name)

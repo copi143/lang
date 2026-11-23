@@ -191,9 +191,10 @@ object Load {
             f.globSpecs += localGlobSpecs
             f.globalUses = localGlobalUses
             // 短名表:顶层名(含私有)→ 内部名;含点名(契约实现)不改不进短名表
-            // (Check 按文件语境解析其段)。
+            // (Check 按文件语境解析其段)。判定按点而非标识符字符:引号名字
+            // (可含空格等任意字符)也是单段名,必须进表并前缀化。
             for (d in parsed.decls) {
-                if (d is SharedDecl && d.name.all { it.isLetterOrDigit() || it == '_' }) {
+                if (d is SharedDecl && !d.name.contains('.')) {
                     f.shortNames[d.name] = prefix + d.name
                 }
             }
@@ -368,11 +369,12 @@ object Load {
             return out
         }
 
-        /** 单段顶层名前缀化;含点名(契约实现)与 UseDecl 原样。 */
+        /** 单段顶层名前缀化;含点名(契约实现)与 UseDecl 原样。
+         *  判定按点(引号名字的任意字符不影响其单段性)。 */
         private fun rename(d: Decl, prefix: String): Decl {
             if (prefix.isEmpty()) return d
             if (d !is SharedDecl) return d
-            if (!d.name.all { it.isLetterOrDigit() || it == '_' }) return d
+            if (d.name.contains('.')) return d
             return when (d) {
                 is FunDecl -> d.copy(name = prefix + d.name)
                 is lumos.ast.StructDecl -> d.copy(name = prefix + d.name)

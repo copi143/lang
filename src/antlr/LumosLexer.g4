@@ -9,6 +9,29 @@ lexer grammar LumosLexer;
     /** 括号深度:() 与 [] 内的换行不产生 NL token(表达式可任意换行);
      *  {} 不计入——词法无法区分 block 与 struct 字面量的花括号。 */
     private int bracketDepth = 0;
+
+    /** 引号名字展开开关:true(默认,编译路径)时 $"..." 直接改写为 NAME
+     *  (文本为解引内容),语法/构建层零改动,$"bool" 与 bool 因此是同一个名字;
+     *  false(LSP 高亮路径)保留 QNAME 原貌——着色长度需要原始文本。 */
+    public boolean unfoldQuotedNames = true;
+
+    /** $"..." → 内容解引:仅 \" 与 \\ 是转义,其余反斜杠序列原样保留。
+     *  与 Kotlin 侧 lumos.shared.QuotedNames.unfold 保持同一规则(两处都是唯一事实源的
+     *  双语文 mirror——ANTLR action 只能是 Java)。 */
+    private static String unfoldQuotedName(String raw) {
+        String body = raw.substring(2, raw.length() - 1);
+        if (body.indexOf('\\') < 0) return body;
+        StringBuilder sb = new StringBuilder(body.length());
+        for (int i = 0; i < body.length(); i++) {
+            char c = body.charAt(i);
+            if (c == '\\' && i + 1 < body.length()) {
+                char n = body.charAt(i + 1);
+                if (n == '"' || n == '\\') { sb.append(n); i++; continue; }
+            }
+            sb.append(c);
+        }
+        return sb.toString();
+    }
 }
 
 // ---- 关键字(类型位置的名字 bool/string/char 等是软关键字,由 NAME 承载) ----
@@ -124,6 +147,17 @@ RBRACK: ']' { if (bracketDepth > 0) bracketDepth--; };
 // ---- 标识符与字面量 ----
 
 NAME: (LETTER | '_') (LETTER | DIGIT | '_')*;
+
+// 引号名字:$"..." 的内容即名字本身——任意字符(Unicode/空格/运算符/关键字文本),
+// 转义仅 \" 与 \\;换行不可书写(断行即未闭合错误)。保留边界:$ . NUL
+// (内部修饰名分隔符/限定路径分隔符/C 字符串边界,见 QuotedNameCheck),内容含之由解析层点名。
+// 展开开关开启时(编译路径)此处直接改写成 NAME:下游一切位置等价。
+QNAME: '$"' (~["\\\r\n] | '\\' .)* '"' {
+    if (unfoldQuotedNames) {
+        setType(NAME);
+        setText(unfoldQuotedName(getText()));
+    }
+};
 
 // 数字字面量:单规则吃满最长匹配——十进制(可带一个点,点后必须是数字)、
 // 进制前缀(b'/o'/h' 小写正式,大写整词识别后由解析层点名)、分隔符 _、

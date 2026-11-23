@@ -9,6 +9,7 @@ import lumos.shared.diag.Span
 import lumos.standard.parse.Load
 import lumos.sema.Check
 import lumos.sema.TypeDisplay
+import lumos.shared.QuotedNames
 
 /**
  * 符号查询(textDocument/hover 与 textDocument/definition)。
@@ -89,6 +90,8 @@ object SymbolQuery {
             val limit = t.codePointCount(0, t.length)
             if (span.col >= limit) return null
             val start16 = t.offsetByCodePoints(0, span.col)
+            // 引号名字:整个 $"..." 区间即名字 token(命中区间含引号)。
+            QuotedNames.quotedSpanIn(t, start16)?.let { return t.substring(it) }
             var end16 = start16
             while (end16 < t.length && (t[end16].isLetterOrDigit() || t[end16] == '_')) end16++
             return if (end16 > start16) t.substring(start16, end16) else null

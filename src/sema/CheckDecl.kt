@@ -79,6 +79,12 @@ internal fun Check.registerDecls(program: Program) {
                     // ffi 外部函数:拒绝泛型、契约实现位名;检查参数/返回类型;注册签名,不检查函数体。
                     if (decl.name.contains('.')) {
                         diagnostics.error(Category.Name, decl.span, "ffi 函数不支持契约实现位名: ${decl.name}")
+                    } else if (!C_IDENT_REGEX.matches(decl.name)) {
+                        // 名字直译为 C 符号(链接期无转义通道),引号任意名在此收界。
+                        diagnostics.error(
+                            Category.Name, decl.span,
+                            "ffi 函数名直译为 C 符号,必须是合法 C 标识符: ${decl.name}",
+                        )
                     } else if (decl.genericParams.isNotEmpty()) {
                         diagnostics.error(Category.Unimplemented, decl.span, "ffi 函数不支持泛型")
                     } else if (decl.name in BuiltinFuncs.ffiLibcReserved &&
@@ -863,6 +869,9 @@ internal fun Check.ffiViewBlocker(name: String): String? {
 
 /** C 标量宽度域。 */
 internal val FFI_C_INT_WIDTHS = setOf(8, 16, 32, 64)
+
+/** ffi 函数名的 C 标识符域(名字直译为 C 符号,链接期不做任何转义)。 */
+private val C_IDENT_REGEX = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
 /** 检查类型是否可用于 FFI 参数/返回值：支持整数(i1~i64/u1~u64)、浮点(f32/f64)、bool、Unit(作为返回值)、指针([T] 安全 / Addr[T] 原始)。ffi 返回不能是 [T]，只能是 Addr[T] 或标量。 */
 internal fun Check.ffiTypeOk(ty: SemaType, span: Span, isReturn: Boolean = false): Boolean = when (ty) {

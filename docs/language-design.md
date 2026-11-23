@@ -213,9 +213,27 @@ act update(st: St) -> i32 or Err { st.xs[0] = 8 ; fail Err }
 
 进程正常终止时的清理策略见 [程序退出清理](exit-cleanup.md)：`full`/`normal`/`fast`/`abort` 四档模式、资源清理等级与选择优先级（设计定稿，未实施）。
 
+## 引号名字（任意字符名）
+
+`$"..."` 是引号名字：**内容即名字本身**，解引后与同名裸标识符完全等价——
+`$"bool"` 与 `bool` 是同一个类型名（软关键字本就由标识符承载），`$"if"` 令硬关键字
+可作名字，声明与引用两种写法可混写；`%%`/`::` 路径段、字段、变体、标签、循环标签等
+一切名字位同样适用。内容为任意字符（Unicode/空格/运算符皆可），单行书写，转义仅
+`\"` 与 `\\`；词法是单 token（`QNAME`），编译路径在词法层直接展开为 NAME——
+等价性由构造保证，语法与语义层零特判。
+
+保留边界（内容含之由解析层点名）：`$`（内部修饰名分隔符：元组 `TupN$…`、泛型实例、
+非入口文件内部化 `mN$` 前缀）、`.`（限定路径分隔符：契约实现/别名限定/全局路径按它
+切分）、NUL（C 字符串边界）。名字直译 C 符号的 `ffi fun`/`ffi act` 仍限合法 C 标识符。
+
+后端无需自造转义层：LLVM 名字一律经 C API 传递，打印 IR 时自动加引号转义
+（如 `@"fn_hello world"`）。泛型/元组的修饰键（`mangleGeneric`/`mangleStruct`/
+`Tuples.name`）是注入性编码（名字承载类型带种类字母 + 长度前缀原始名，见
+`mangleTypeKey`），与引号任意名不撞车。
+
 ## 当前实现范围
 
-当前编译器实现核心子集；完整设计以本文档与各专题文档的定义为准。已支持 `fun`/`act`、`val`/`var`/`mut` 的已落地规则、标量、数组、struct、variant、控制流、`T or E`、move/COW、唯一性和失败顺序分析、flat struct/variant、**名字体系期 1/2（`%%` 内建树/默认预导入、文件根与 `use`/`pub`/通配/目录导入）**、**泛型函数与泛型 struct（`fun f[T]` / `struct S[T]` / `Vec[i32]`；函数走单态化、struct 走实例化注入）与契约层（`contract` 声明/依赖/实现/双形态调用、泛型约束 `[T: C]`/`[T: C1 + C2]`，见 core-revision §15）**、函数表达式体（`= expr`）、def 编译期求值（for-in/内建纯函数表/任意精度整数）、FFI（`ffi fun`/`ffi act`/`ffi struct`）、`with pin` 作用域、`ptr[]` 解引用，以及 LLVM IR 后端。具体限制以编译器诊断、测试和 `LumosParser.g4`/`LumosLexer.g4` 为准。
+当前编译器实现核心子集；完整设计以本文档与各专题文档的定义为准。已支持 `fun`/`act`、`val`/`var`/`mut` 的已落地规则、标量、数组、struct、variant、控制流、`T or E`、move/COW、唯一性和失败顺序分析、flat struct/variant、引号名字（`$"..."` 任意字符名，见上节）、**名字体系期 1/2（`%%` 内建树/默认预导入、文件根与 `use`/`pub`/通配/目录导入）**、**泛型函数与泛型 struct（`fun f[T]` / `struct S[T]` / `Vec[i32]`；函数走单态化、struct 走实例化注入）与契约层（`contract` 声明/依赖/实现/双形态调用、泛型约束 `[T: C]`/`[T: C1 + C2]`，见 core-revision §15）**、函数表达式体（`= expr`）、def 编译期求值（for-in/内建纯函数表/任意精度整数）、FFI（`ffi fun`/`ffi act`/`ffi struct`）、`with pin` 作用域、`ptr[]` 解引用，以及 LLVM IR 后端。具体限制以编译器诊断、测试和 `LumosParser.g4`/`LumosLexer.g4` 为准。
 
 标量、数组、struct、variant、控制流、`T or E`、move/COW、唯一性和失败顺序分析、flat struct/variant、**泛型函数与泛型 struct（`fun f[T]` / `struct S[T]` / `Vec[i32]`，单态化通道）与契约层（`contract` 声明/依赖/实现/双形态调用、泛型约束 `[T: C]`/`[T: C1 + C2]`，见 core-revision §15）**、
 

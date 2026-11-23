@@ -112,9 +112,32 @@ internal fun inferGenericDomains(
     }
 }
 
-/** 修饰名:fun$T1$T2(对象域统一为 Obj)。 */
+/** 修饰名:fun$T1$T2(对象域统一为 Obj)。类型实参经 [mangleTypeKey] 渲染(注入性编码)。 */
 internal fun mangleGeneric(name: String, args: List<SemaType>): String = "$name$" + args.joinToString("$") {
-    if (it == SemaType.AnyObj) "Obj" else TypeDisplay.type(it)
+    if (it == SemaType.AnyObj) "Obj" else mangleTypeKey(it)
+}
+
+/**
+ * 修饰键的类型渲染(注入性编码,非人读——人读走 TypeDisplay):
+ * 名字承载类型(struct/variant/ffi struct/mark)取**长度前缀的原始内部名**。
+ * 引号任意名与元组显示形共处同一名字空间——`struct $"(i32, bool)"` 与元组
+ * (i32, bool) 的显示形相同,显示形渲染会撞修饰键;长度前缀令键可确定性切分
+ * (用户名字不含 $,见 QuotedNameCheck,`$` 在键中只作分隔符与元组内部名成分)。
+ */
+internal fun mangleTypeKey(t: SemaType): String = when (t) {
+    is SemaType.Struct -> "${t.name.length}:${t.name}"
+    is SemaType.Variant -> "V${t.name.length}:${t.name}"
+    is SemaType.FfiStruct -> "F${t.name.length}:${t.name}"
+    is SemaType.Mark -> "M${t.name.length}:${t.name}"
+    is SemaType.Array -> "[" + (t.size?.toString() ?: "") + "]" + mangleTypeKey(t.elem)
+    is SemaType.Or -> mangleTypeKey(t.ok) + " or " + mangleTypeKey(t.err)
+    is SemaType.Ptr -> "ptr[" + mangleTypeKey(t.elem) + "]"
+    is SemaType.Addr -> "addr[" + mangleTypeKey(t.elem) + "]"
+    is SemaType.Mut -> "mut(" + mangleTypeKey(t.elem) + ")"
+    is SemaType.Fun ->
+        "fun(" + t.params.joinToString(",") { mangleTypeKey(it) } + ")->" + mangleTypeKey(t.ret)
+
+    else -> TypeDisplay.type(t) // 标量与内建:固定名录词,无用户可写成分
 }
 
 /** 具体类型未覆盖的泛型约束需求。 */
