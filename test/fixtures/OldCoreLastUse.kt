@@ -18,7 +18,7 @@ import java.util.IdentityHashMap
  *
  * 限制：循环体内不产生 move；源必须是本地绑定。
  */
-class CoreLastUse(private val program: CoreProgram) {
+class OldCoreLastUse(private val program: CoreProgram) {
     private val funDecls = program.functions.associateBy { it.name }
     private val variantNames =
         (program.decls.filterIsInstance<VariantTypeDecl>().flatMap { it.variants.map { v -> v.name } } +

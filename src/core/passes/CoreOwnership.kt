@@ -11,14 +11,16 @@ import java.util.IdentityHashMap
 /**
  * Core AST 上的统一所有权数据流分析（docs/ownership.md §9 期 2）。
  *
- * 单次遍历产出两个投影：唯一性格（原 CoreUniq 规则，读取 CoreLastUse 写好
- * 的 move 位）与失败回滚偏序（原 CoreFailOrder 规则）。两者共用同一作用域
- * 骨架、funDecls / variantNames / markNames / 运行时函数表，替换原先各写
- * 一遍的两次独立遍历。
+ * 三个投影合入一个类：末次使用（原 CoreLastUse 的后向活性遍，产出 AST 上
+ * 的 move 位）、唯一性格（原 CoreUniq 规则，读取 move 位）、失败回滚偏序
+ * （原 CoreFailOrder 规则）。三者共用同一作用域骨架（CoreScopes）与
+ * funDecls / variantNames / markNames / 运行时函数表，替换原先各写一遍的
+ * 三次独立遍历；新增语法形态只需在一个类的三组遍历方法里同步。
  *
- * 调用时序：分析入口 [analyze] 先算失败计划（FailOrder 投影，供
- * coreNeedsUniqueVariant 判定），再算唯一性（Uniq 投影），与旧管线的
- * CoreFailOrder → CoreUniq 次序一致。
+ * 调用时序与旧管线一致：先 LastUse（move 位就位），再失败计划
+ * （failPlanViolation 写入函数节点，coreNeedsUniqueVariant 据此判定唯一
+ * 变体），最后唯一性。合并入口 [analyze] 按此次序一次执行；管线分步调用
+ * 以在步骤之间插入形态验证。
  */
 class CoreOwnership(private val program: CoreProgram) {
     /** 唯一性格：独占（引用计数为一）或共享。 */
@@ -31,7 +33,6 @@ class CoreOwnership(private val program: CoreProgram) {
         var violation = false
     }
 
-    /** 统一分析结果：唯一性格两变体 + 失败回滚计划（FailOrder 投影）。 */
     /** 统一分析结果：唯一性格两变体 + 失败回滚计划（FailOrder 投影）。 */
     class Result(
         val normal: Map<CoreFunction, CoreFnAnalysis>,
@@ -57,6 +58,22 @@ class CoreOwnership(private val program: CoreProgram) {
 
     private var skip = Collections.newSetFromMap(IdentityHashMap<CoreAssignStmt, Boolean>())
     private var uniqueCalls = Collections.newSetFromMap(IdentityHashMap<CoreCallExpr, Boolean>())
+
+    // ---------------------------------------- 末次使用投影（原 CoreLastUse）
+
+    private val useIds = IdentityHashMap<CoreNameExpr, Int>()
+    private val lvIds = IdentityHashMap<CoreNameLValue, Int>()
+    private val bindIds = IdentityHashMap<CoreBindStmt, Int>()
+    private val forIds = IdentityHashMap<CoreForStmt, Int>()
+    private val localIds = mutableSetOf<Int>()
+    private val lambdaUses = IdentityHashMap<CoreLambdaExpr, List<Int>>()
+    private val lambdaUseStack = ArrayDeque<MutableList<Int>>()
+    private val luScopes = CoreScopes<Int>()
+    private var nextId = 0
+    private val live = mutableSetOf<Int>()
+    /** 每个活动循环的 (标签, 循环之后的活跃集)；break@label 据此选目标。 */
+    private val loopExits = ArrayDeque<Pair<String?, Set<Int>>>()
+    private var loopDepth = 0
 
     /** 失败计划所需的 var 对象参数名集（逐函数切换，原 CoreFailOrder 的通道）。 */
     private var varObjParams = setOf<String>()
@@ -715,6 +732,7 @@ class CoreOwnership(private val program: CoreProgram) {
      * CoreFailOrder → CoreUniq 次序一致）。
      */
     fun analyze(): Result {
+        analyzeLastUse()
         val plans = failPlans()
         val normal = IdentityHashMap<CoreFunction, CoreFnAnalysis>()
         val unique = IdentityHashMap<CoreFunction, CoreFnAnalysis>()
@@ -755,6 +773,444 @@ class CoreOwnership(private val program: CoreProgram) {
     // 否则入口 rt_retain（共享计数以保失败时原对象不动）
     private fun cloneAtEntry(coreFun: CoreFunction): Boolean =
         coreFun.failPlanViolation != false
+
+    // ------------------------------------------------------ 末次使用（LastUse 投影）
+
+    fun analyzeLastUse() {
+        for (coreFun in program.functions) {
+            luResolveFun(coreFun)
+            luBackwardFun(coreFun)
+        }
+    }
+
+    // ----- 第一遍：前向解析名字到 id -----
+
+    private fun luDefine(name: String): Int {
+        val id = nextId++
+        luScopes.define(name, id)
+        return id
+    }
+
+    private fun luResolveFun(coreFun: CoreFunction) {
+        luScopes.clear()
+        luScopes.push()
+        for (p in coreFun.params) luDefine(p.name)
+        luResolveBlock(coreFun.body)
+        luScopes.pop()
+    }
+
+    private fun luResolveBlock(block: CoreBlock) {
+        luScopes.push()
+        for (stmt in block.stmts) luResolveStmt(stmt)
+        luScopes.pop()
+    }
+
+    private fun luResolveLValue(lv: CoreLValue) {
+        when (lv) {
+            is CoreNameLValue -> luLookup(lv.name)?.let { lvIds[lv] = it }
+            is CoreFieldLValue -> luResolveLValue(lv.receiver)
+            is CoreIndexLValue -> {
+                luResolveLValue(lv.receiver)
+                luResolveExpr(lv.index)
+            }
+
+            is CoreDerefLValue -> luResolveExpr(lv.expr)
+        }
+    }
+
+    private fun luResolveStmt(stmt: CoreStmt) {
+        when (stmt) {
+            is CoreBindStmt -> {
+                luResolveExpr(stmt.value)
+                bindIds[stmt] = luDefine(stmt.name).also { if (stmt.owned) localIds += it }
+            }
+
+            is CoreAssignStmt -> {
+                luResolveLValue(stmt.target)
+                luResolveExpr(stmt.value)
+            }
+
+            is CoreExprStmt -> luResolveExpr(stmt.expr)
+            is CoreMultiBranch -> {
+                stmt.branches.forEach { luResolveExpr(it.cond); luResolveBlock(it.block) }
+                stmt.elseBlock?.let { luResolveBlock(it) }
+            }
+
+            is CoreWhileStmt -> {
+                luResolveExpr(stmt.cond)
+                luResolveBlock(stmt.body)
+                stmt.step?.let { luResolveBlock(it) }
+            }
+
+            is CoreForStmt -> {
+                luResolveExpr(stmt.start)
+                stmt.end?.let { luResolveExpr(it) }
+                luScopes.push()
+                forIds[stmt] = luDefine(stmt.name)
+                luResolveBlock(stmt.body)
+                luScopes.pop()
+            }
+
+            is CoreExitStmt -> stmt.value?.let { luResolveExpr(it) }
+            is CoreBreakStmt -> Unit
+            is CoreContinueStmt -> Unit
+            is CoreScopeStmt -> luResolveBlock(stmt.block)
+        }
+    }
+
+    private fun luRecordUse(id: Int) {
+        for (list in lambdaUseStack) if (id !in list) list += id
+    }
+
+    private fun luResolveExpr(e: CoreExpr) {
+        when (e) {
+            is CoreNameExpr -> luLookup(e.name)?.let { id ->
+                useIds[e] = id
+                luRecordUse(id)
+            }
+
+            is CoreDispatchCall -> e.args.forEach(::luResolveExpr)
+
+            is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit,
+            is CoreZeroExpr -> Unit
+            is CoreMutNewExpr -> luExprB(e.value)
+
+            is CoreTagExpr -> luResolveExpr(e.value)
+            is CorePayloadExpr -> luResolveExpr(e.value)
+            is CoreResultExpr -> e.args.forEach(::luResolveExpr)
+            is CoreUnaryMinus -> luResolveExpr(e.inner)
+            is CoreCastExpr -> luResolveExpr(e.inner)
+            is CoreBinaryExpr -> {
+                luResolveExpr(e.left)
+                luResolveExpr(e.right)
+            }
+
+            is CoreFieldExpr -> luResolveExpr(e.receiver)
+            is CoreIndexExpr -> {
+                luResolveExpr(e.receiver)
+                luResolveExpr(e.index)
+            }
+
+            is CoreDerefExpr -> luResolveExpr(e.receiver)
+
+            is CoreNewExpr -> e.fields.forEach { luResolveExpr(it.second) }
+            is CoreArrayLit -> e.elements.forEach { luResolveExpr(it) }
+            is CoreCallExpr -> {
+                when (val c = e.callee) {
+                    is CoreNameExpr -> luLookup(c.name)?.let { id ->
+                        useIds[c] = id
+                        luRecordUse(id)
+                    }
+
+                    is CoreFieldExpr -> luResolveExpr(c.receiver)
+                    else -> luResolveExpr(c)
+                }
+                e.args.forEach(::luResolveExpr)
+            }
+
+            is CoreIfExpr -> {
+                luResolveExpr(e.cond)
+                luResolveBlock(e.thenBlock)
+                e.elseBlock?.let { luResolveBlock(it) }
+            }
+
+            is CoreBlockExpr -> luResolveBlock(e.block)
+            is CoreMatchExpr -> {
+                luResolveExpr(e.scrutinee)
+                for (arm in e.arms) {
+                    luScopes.push()
+                    val pat = arm.pattern
+                    if (pat is Pattern.Result && pat.inner is Pattern.Name) luDefine(pat.inner.name)
+                    if (pat is Pattern.Name) {
+                        luDefine(pat.name)
+                        (pat.inner as? Pattern.Name)?.let { luDefine(it.name) }
+                    }
+                    arm.guard?.let { luResolveExpr(it) }
+                    luResolveExpr(arm.result)
+                    luScopes.pop()
+                }
+            }
+
+            is CoreCatchExpr -> error("CoreLastUse: CoreCatchExpr 应已由 LowerCatch 下降")
+            is CoreFailExpr -> error("CoreLastUse: CoreFailExpr 应已由 LowerCatch 下降")
+            is CoreLambdaExpr -> {
+                val uses = mutableListOf<Int>()
+                lambdaUseStack.addLast(uses)
+                luScopes.push()
+                for ((name, _) in e.params) luDefine(name)
+                luResolveBlock(e.body)
+                e.tailExpr?.let { luResolveExpr(it) }
+                luScopes.pop()
+                lambdaUseStack.removeLast()
+                lambdaUses[e] = uses
+            }
+        }
+    }
+
+    private fun luLookup(name: String): Int? = luScopes.lookup(name)
+
+    // ----- 第二遍：后向活性 -----
+
+    private fun luBackwardFun(coreFun: CoreFunction) {
+        live.clear()
+        loopExits.clear()
+        loopDepth = 0
+        luStmts(coreFun.body.stmts)
+    }
+
+    private fun luStmts(list: List<CoreStmt>) {
+        for (stmt in list.asReversed()) luStmtB(stmt)
+    }
+
+
+    private fun luMoveCheck(e: CoreExpr) {
+        if (loopDepth > 0) return
+        val n = unwrapCoreName(e) ?: return
+        if (!n.type.isObjType) return
+        val id = useIds[n] ?: return
+        if (id !in localIds) return
+        if (id !in live) n.move = true
+    }
+
+    private fun luStmtB(stmt: CoreStmt) {
+        when (stmt) {
+            is CoreBindStmt -> {
+                if (stmt.owned) luMoveCheck(stmt.value)
+                luExprB(stmt.value)
+                bindIds[stmt]?.let { live -= it }
+            }
+
+            is CoreAssignStmt -> luAssignB(stmt)
+            is CoreExprStmt -> luExprB(stmt.expr)
+            is CoreMultiBranch -> {
+                val after = live.toSet()
+                val acc = after.toMutableSet()
+                stmt.elseBlock?.let {
+                    live.clear()
+                    live += after
+                    luStmts(it.stmts)
+                    acc += live
+                }
+                for (branch in stmt.branches.asReversed()) {
+                    live.clear()
+                    live += after
+                    luStmts(branch.block.stmts)
+                    acc += live
+                }
+                live.clear()
+                live += acc
+                for (branch in stmt.branches.asReversed()) luExprB(branch.cond)
+            }
+
+            is CoreWhileStmt -> {
+                val after = live.toSet()
+                loopExits.addLast(stmt.label to after)
+                loopDepth++
+                do {
+                    val prev = live.toSet()
+                    // 逆序：cond -> step -> body（源顺序 body -> step -> cond）。
+                    luExprB(stmt.cond)
+                    stmt.step?.let { luStmts(it.stmts) }
+                    luStmts(stmt.body.stmts)
+                } while (live.toSet() != prev)
+                loopDepth--
+                loopExits.removeLast()
+            }
+
+            is CoreForStmt -> {
+                val after = live.toSet()
+                loopExits.addLast(stmt.label to after)
+                loopDepth++
+                do {
+                    val prev = live.toSet()
+                    luStmts(stmt.body.stmts)
+                } while (live.toSet() != prev)
+                loopDepth--
+                loopExits.removeLast()
+                forIds[stmt]?.let { live -= it }
+                stmt.end?.let { luExprB(it) }
+                if (stmt.end == null) luMoveCheck(stmt.start)
+                luExprB(stmt.start)
+            }
+
+            is CoreExitStmt -> {
+                if (stmt.effect == ExitEffect.Success) stmt.value?.let { luMoveCheck(it) }
+                live.clear()
+                stmt.value?.let { luExprB(it) }
+            }
+
+            is CoreBreakStmt -> {
+                val target = if (stmt.label == null) loopExits.lastOrNull()
+                else loopExits.lastOrNull { it.first == stmt.label }
+                if (target != null) {
+                    live.clear()
+                    live += target.second
+                }
+            }
+
+            // continue 不退出循环：其活性就是循环头活性，而当前点已在循环内（活动集为循环头估计）。
+            is CoreContinueStmt -> Unit
+
+            is CoreScopeStmt -> luStmts(stmt.block.stmts)
+        }
+    }
+
+    private fun luAssignB(stmt: CoreAssignStmt) {
+        when (val t = stmt.target) {
+            is CoreNameLValue -> {
+                luMoveCheck(stmt.value)
+                luExprB(stmt.value)
+                lvIds[t]?.let { live -= it }
+            }
+
+            is CoreFieldLValue -> {
+                luMoveCheck(stmt.value)
+                luExprB(stmt.value)
+                luLvalueUseB(t.receiver)
+            }
+
+            is CoreIndexLValue -> {
+                luExprB(stmt.value)
+                luExprB(t.index)
+                luLvalueUseB(t.receiver)
+            }
+
+            is CoreDerefLValue -> {
+                luExprB(stmt.value)
+                luExprB(t.expr)
+            }
+        }
+    }
+
+    private fun luLvalueUseB(lv: CoreLValue) {
+        when (lv) {
+            is CoreNameLValue -> lvIds[lv]?.let { live += it }
+            is CoreFieldLValue -> luLvalueUseB(lv.receiver)
+            is CoreIndexLValue -> {
+                luExprB(lv.index)
+                luLvalueUseB(lv.receiver)
+            }
+
+            is CoreDerefLValue -> luExprB(lv.expr)
+        }
+    }
+
+    private fun luExprB(e: CoreExpr) {
+        when (e) {
+            is CoreNameExpr -> useIds[e]?.let { live += it }
+            is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit,
+            is CoreZeroExpr -> Unit
+
+            is CoreTagExpr -> luExprB(e.value)
+            is CorePayloadExpr -> luExprB(e.value)
+            is CoreMutNewExpr -> luExprB(e.value)
+            is CoreResultExpr -> e.args.forEach {
+                luMoveCheck(it)
+                luExprB(it)
+            }
+
+            is CoreUnaryMinus -> luExprB(e.inner)
+            is CoreCastExpr -> luExprB(e.inner)
+            is CoreBinaryExpr -> {
+                luExprB(e.left)
+                luExprB(e.right)
+            }
+
+            is CoreFieldExpr -> luExprB(e.receiver)
+            is CoreIndexExpr -> {
+                luExprB(e.receiver)
+                luExprB(e.index)
+            }
+
+            is CoreDerefExpr -> luExprB(e.receiver)
+
+            is CoreNewExpr -> e.fields.forEach {
+                luMoveCheck(it.second)
+                luExprB(it.second)
+            }
+
+            is CoreArrayLit -> e.elements.forEach {
+                luMoveCheck(it)
+                luExprB(it)
+            }
+
+            is CoreCallExpr -> luCallB(e)
+            is CoreDispatchCall -> e.args.forEach { luExprB(it) }
+            is CoreIfExpr -> {
+                val after = live.toSet()
+                luBlockB(e.thenBlock)
+                val thenLive = live.toSet()
+                live.clear()
+                live += after
+                if (e.elseBlock != null) luBlockB(e.elseBlock)
+                live += thenLive
+                luExprB(e.cond)
+            }
+
+            is CoreBlockExpr -> luBlockB(e.block)
+            is CoreLambdaExpr -> {
+                lambdaUses[e]?.let { live += it }
+            }
+
+            is CoreMatchExpr -> {
+                val after = live.toSet()
+                val acc = mutableSetOf<Int>()
+                for (arm in e.arms) {
+                    live.clear()
+                    live += after
+                    arm.guard?.let { luExprB(it) }
+                    luExprB(arm.result)
+                    acc += live
+                }
+                live.clear()
+                live += acc
+                luExprB(e.scrutinee)
+            }
+
+            is CoreCatchExpr -> error("CoreLastUse: CoreCatchExpr 应已由 LowerCatch 下降")
+            is CoreFailExpr -> error("CoreLastUse: CoreFailExpr 应已由 LowerCatch 下降")
+        }
+    }
+
+    private fun luBlockB(block: CoreBlock) = luStmts(block.stmts)
+
+    private fun luCallB(e: CoreCallExpr) {
+        val (name, args) = when (val c = e.callee) {
+            is CoreNameExpr -> {
+                useIds[c]?.let { live += it }
+                c.name to e.args
+            }
+
+            is CoreFieldExpr -> c.field to (listOf(c.receiver) + e.args)
+            else -> {
+                e.args.forEach { luExprB(it) }
+                return
+            }
+        }
+        when (name) {
+            // same 是纯读借用:不 move(实参不消费),走下方的借用路径。
+            "print", "len", "codepoint", "array" -> {
+                args.forEach {
+                    luMoveCheck(it)
+                    luExprB(it)
+                }
+                return
+            }
+        }
+        if (name in variantNames) {
+            args.forEach { luExprB(it) }
+            return
+        }
+        val fn = funDecls[name]
+        if (fn == null) {
+            args.forEach { luExprB(it) }
+            return
+        }
+        projectRuntimeArguments(fn, args, "CoreLastUse").forEach { runtimeArg ->
+            if (runtimeArg.param.kind == BindKind.Val) luMoveCheck(runtimeArg.expr)
+            luExprB(runtimeArg.expr)
+        }
+    }
 
     private fun analyzeVariant(coreFun: CoreFunction, varParamsUnique: Boolean): CoreFnAnalysis {
         skip = Collections.newSetFromMap(IdentityHashMap())

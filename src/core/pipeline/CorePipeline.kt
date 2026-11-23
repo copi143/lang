@@ -12,7 +12,6 @@ import lumos.core.passes.FlattenBranches
 import lumos.core.passes.LowerMatch
 import lumos.core.passes.LowerCatch
 import lumos.core.passes.Monomorphize
-import lumos.core.passes.CoreLastUse
 import lumos.core.passes.CoreOwnership
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreProgram
@@ -105,7 +104,7 @@ class CorePipeline(
             Monomorphize(p, impls, genericConstraints, capabilitySets).lower()
         },
         CorePassStep("CoreLastUse", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
-            CoreLastUse(p).analyze()
+            CoreOwnership(p).analyzeLastUse()
             p.copy(
                 functions = p.functions.map { fn ->
                     fn.copy(analysisState = fn.analysisState.copy(lastUseComplete = true))
