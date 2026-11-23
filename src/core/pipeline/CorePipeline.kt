@@ -106,11 +106,13 @@ class CorePipeline(
             Monomorphize(p, impls, genericConstraints, capabilitySets).lower()
         },
         CorePassStep("CoreLastUse", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
-            CoreOwnership(p).analyzeLastUse()
+            val ownership = CoreOwnership(p)
+            ownership.analyzeLastUse()
             p.copy(
                 functions = p.functions.map { fn ->
                     fn.copy(analysisState = fn.analysisState.copy(lastUseComplete = true))
                 },
+                ownershipDecisions = ownership.decisions,
             )
         },
         CorePassStep("CoreFailOrder", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->

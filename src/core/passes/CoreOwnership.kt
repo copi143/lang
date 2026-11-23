@@ -30,6 +30,12 @@ class CoreOwnership(private val program: CoreProgram) {
     /** 是否启用决策链转储（-Xdump-ownership）。 */
     private val dumpOwnership: Boolean = System.getProperty("lang.dump.ownership") == "true"
 
+    /** 当前函数的 ANF 别名表(临时名 → 源名)。 */
+    private var anfAliases: Map<String, String> = emptyMap()
+
+    /** 决策记录（LSP hover 与 -Xdump-ownership 的数据源）。 */
+    val decisions = mutableListOf<OwnershipDecision>()
+
     /** 决策记录条目，用于 -Xdump-ownership 输出。 */
     private data class Decision(
         val stage: String,          // 阶段：LastUse/FailOrder/Uniq
@@ -237,6 +243,7 @@ class CoreOwnership(private val program: CoreProgram) {
 
     /** 记录决策链，供 -Xdump-ownership 输出。 */
     private fun recordDecision(stage: String, kind: String, name: String, reason: String, span: String) {
+        decisions += OwnershipDecision(stage, kind, name, reason, span)
         if (dumpOwnership) {
             println("[OWNERSHIP] $stage | $kind | $name | $reason @ $span")
         }
@@ -1003,6 +1010,9 @@ class CoreOwnership(private val program: CoreProgram) {
             luResolveFun(coreFun)
             luBackwardFun(coreFun)
         }
+        if (dumpOwnership) {
+            for (d in decisions) println("[OWNERSHIP] ${d.stage} | ${d.kind} | ${d.name} | ${d.reason} @ ${d.spanText}")
+        }
     }
 
     // ----- 第一遍：前向解析名字到 id -----
@@ -1177,7 +1187,41 @@ class CoreOwnership(private val program: CoreProgram) {
         live.clear()
         loopExits.clear()
         loopDepth = 0
+        anfAliases = anfAliasMap(coreFun.body)
         luStmts(coreFun.body.stmts)
+        anfAliases = emptyMap()
+    }
+
+    /** ANF 前向别名表:值名 → 绑定名(s = __anf$1 ⇒ __anf$1 解析到 s;move 决策回写源名供 hover)。 */
+    private fun anfAliasMap(block: CoreBlock): Map<String, String> {
+        val out = mutableMapOf<String, String>()
+        fun walkStmts(list: List<CoreStmt>) {
+            for (stmt in list) when (stmt) {
+                is CoreBindStmt -> if (stmt.value is CoreNameExpr && stmt.name != (stmt.value as CoreNameExpr).name) {
+                    (stmt.value as CoreNameExpr).let { out[it.name] = stmt.name }
+                }
+
+                is CoreMultiBranch -> {
+                    stmt.branches.forEach { walkStmts(it.block.stmts) }
+                    stmt.elseBlock?.let { walkStmts(it.stmts) }
+                }
+
+                is CoreScopeStmt -> walkStmts(stmt.block.stmts)
+                is CoreWhileStmt -> walkStmts(stmt.body.stmts)
+                else -> Unit
+            }
+        }
+
+        walkStmts(block.stmts)
+        return out
+    }
+
+    /** 沿 ANF 别名链前向解析到用户可见的绑定名(临时链可多级)。 */
+    private fun sourceNameOf(name: String): String {
+        var cur = name
+        var guard = 0
+        while (cur in anfAliases && guard++ < 16) cur = anfAliases.getValue(cur)
+        return cur
     }
 
     private fun luStmts(list: List<CoreStmt>) {
@@ -1191,7 +1235,13 @@ class CoreOwnership(private val program: CoreProgram) {
         if (!n.type.isObjType) return
         val id = useIds[n] ?: return
         if (id !in localIds) return
-        if (id !in live) n.move = true
+        if (id !in live) {
+            n.move = true
+            // move 决策记录:hover 与 -Xdump-ownership 的数据源。
+            // ANF 临时沿别名链回写源名(用户可悬停的名字)。
+            val src = sourceNameOf(n.name)
+            decisions += OwnershipDecision("LastUse", "move", src, "末次使用,move 位", n.span.toString())
+        }
     }
 
     private fun luStmtB(stmt: CoreStmt) {

@@ -16,6 +16,17 @@ data class CoreProgram(
     val functions: List<CoreFunction>,
     val flat: Set<String> = emptySet(),
     val flatVariants: Set<String> = emptySet(),
+    /** 所有权决策(LSP hover/调试用;CoreOwnership 填充)。 */
+    val ownershipDecisions: List<OwnershipDecision> = emptyList(),
+)
+
+/** 所有权决策记录:hover 显示与 -Xdump-ownership 的数据源。 */
+data class OwnershipDecision(
+    val stage: String,
+    val kind: String,
+    val name: String,
+    val reason: String,
+    val spanText: String,
 )
 
 /** 去糖后的函数参数：类型已是 Check 解析的 SemaType（mark 参数已滤）。 */
