@@ -20,6 +20,18 @@ class FfiStructTest {
         int64_t triple_third(Triple s) { return s.c; }
         Triple triple_make(int64_t a, int64_t b, int64_t c) { Triple r = {a, b, c}; return r; }
         int32_t rec_sum(Pt p) { return p.x * 10 + p.y; }
+        typedef struct { float a; float b; } F2;
+        float f2_sum(F2 s) { return s.a + s.b; }
+        typedef struct { int64_t i; double d; } Mix;
+        double mix_d(Mix m) { return m.d; }
+        Mix mix_make(int64_t i, double d) { Mix r = {i, d}; return r; }
+        typedef struct { uint8_t f; int32_t n; } Bs;
+        int32_t bs_get(Bs b) { return b.f * 100 + b.n; }
+        typedef struct { int64_t a; int64_t b; } P2;
+        int64_t p2_sum4(P2 x, P2 y, P2 z, P2 w) { return x.a+x.b+y.a+y.b+z.a+z.b+w.a+w.b; }
+        typedef struct { int32_t x; } Inner;
+        typedef struct { int32_t a; Inner in; int32_t b; } Outer;
+        int32_t outer_sum(Outer o) { return o.a + o.in.x + o.b; }
     """.trimIndent()
 
     /** 编译 lumos IR + rt.c + C 辅助并运行。 */
@@ -144,5 +156,112 @@ class FfiStructTest {
             """.trimIndent(),
         )
         assertEquals("11\n42\n", out)
+    }
+
+    @Test
+    fun twoFloatChunksLoadAsInt() {
+        // 两个 f32 同处一个 8 字节块:SSE 块以 i64 位模式装载(loadAsInt 路径)。
+        val out = runWithHelper(
+            """
+            ffi struct F2 { a: f32 b: f32 }
+            ffi fun f2_sum(s: F2) -> f32
+            act main -> i32 {
+                print(f2_sum(F2#{ a: 1.5'f32, b: 2.25'f32 }))
+                print(f2_sum(F2#{ a: 0.0'f32, b: 0.0'f32 }))
+                return 0
+            }
+            """.trimIndent(),
+        )
+        assertEquals("3.75\n0\n", out)
+    }
+
+    @Test
+    fun mixedIntFloatChunksAndRegisterReturn() {
+        // {i64, f64}:INTEGER+SSE 双块;16 字节返回走双块寄存器返回(非 sret)。
+        val out = runWithHelper(
+            """
+            ffi struct Mix { i: i64 d: f64 }
+            ffi fun mix_d(m: Mix) -> f64
+            ffi fun mix_make(i: i64, d: f64) -> Mix
+            act main -> i32 {
+                print(mix_d(Mix#{ i: 7, d: 2.5 }))
+                val m = mix_make(41, 0.5)
+                print(m.i)
+                print(m.d)
+                return 0
+            }
+            """.trimIndent(),
+        )
+        assertEquals("2.5\n41\n0.5\n", out)
+    }
+
+    @Test
+    fun boolFieldInFfiStruct() {
+        // bool 叶子:1 字节 i8 截断装载;与后随 i32 的自然对齐 padding。
+        val out = runWithHelper(
+            """
+            ffi struct Bs { f: bool n: i32 }
+            ffi fun bs_get(b: Bs) -> i32
+            act main -> i32 {
+                print(bs_get(Bs#{ f: true, n: 7 }))
+                print(bs_get(Bs#{ f: false, n: 7 }))
+                return 0
+            }
+            """.trimIndent(),
+        )
+        assertEquals("107\n7\n", out)
+    }
+
+    @Test
+    fun registerExhaustionFallsBackToByval() {
+        // 4 个 16 字节结构 = 8 个 INTEGER 块 > 6 个整数寄存器:超出部分走 MEMORY。
+        val out = runWithHelper(
+            """
+            ffi struct P2 { a: i64 b: i64 }
+            ffi fun p2_sum4(x: P2, y: P2, z: P2, w: P2) -> i64
+            act main -> i32 {
+                print(p2_sum4(P2#{ a: 1, b: 2 }, P2#{ a: 4, b: 8 }, P2#{ a: 16, b: 32 }, P2#{ a: 64, b: 128 }))
+                return 0
+            }
+            """.trimIndent(),
+        )
+        assertEquals("255\n", out)
+    }
+
+    @Test
+    fun nestedFfiStructLeaves() {
+        // 嵌套 ffi struct:叶子递归展开;12 字节跨两个块的偏移。
+        val out = runWithHelper(
+            """
+            ffi struct Inner { x: i32 }
+            ffi struct Outer { a: i32 inner: Inner b: i32 }
+            ffi fun outer_sum(o: Outer) -> i32
+            act main -> i32 {
+                print(outer_sum(Outer#{ a: 1, inner: Inner#{ x: 10 }, b: 100 }))
+                return 0
+            }
+            """.trimIndent(),
+        )
+        assertEquals("111\n", out)
+    }
+
+    @Test
+    fun ffiStructFieldReadAndWriteThroughValue() {
+        // 物化值的字段读/写:lvalueSemaType 的 FfiStruct 分派。
+        val out = runWithHelper(
+            """
+            ffi struct Mix { i: i64 d: f64 }
+            ffi fun mix_make(i: i64, d: f64) -> Mix
+            act main -> i32 {
+                var m = mix_make(1, 1.5)
+                print(m.i)
+                m.i = 9
+                print(m.i)
+                print(m.d)
+                return 0
+            }
+            """.trimIndent(),
+        )
+        assertEquals("1\n9\n1.5\n", out)
     }
 }

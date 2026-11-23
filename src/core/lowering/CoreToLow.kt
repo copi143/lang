@@ -339,39 +339,44 @@ class CoreToLow {
     /** ffi struct 的 C 布局：声明序 + 自然对齐；嵌套（ffi struct / 普通struct 视图）内联展开。
      *  LLVM 非打包字面结构体与 C 规则一致，GEP 字段寻址即 C 字段寻址。 */
     private fun buildFfiStructLayouts() {
-        val layouts = mutableMapOf<String, List<Pair<Int, Int>>>()
-        val sizes = mutableMapOf<String, Int>()
-        val aligns = mutableMapOf<String, Int>()
-        val types = mutableMapOf<String, LowType.Struct>()
-        fun build(name: String) {
-            if (name in layouts) return
-            // 防环占位（sema 已拒绝自嵌套，保险）。
-            layouts[name] = emptyList()
-            val decl = ffiStructDecls.getValue(name)
-            var cursor = 0
-            var maxAlign = 1
-            val slots = mutableListOf<Pair<Int, Int>>()
-            val lowFields = mutableListOf<LowType>()
-            for (f in decl.fields) {
-                val sema = f.sema ?: SemaType.Error
-                val (bytes, align, lowTy) = ffiFieldShape(sema)
-                cursor = (cursor + align - 1) / align * align
-                slots += cursor to bytes
-                lowFields += lowTy
-                cursor += bytes
-                if (align > maxAlign) maxAlign = align
-            }
-            val total = (cursor + maxAlign - 1) / maxAlign * maxAlign
-            layouts[name] = slots
-            sizes[name] = total
-            aligns[name] = maxAlign
-            types[name] = LowType.Struct(name, lowFields)
+        for (name in ffiStructDecls.keys) buildFfiStructLayout(name)
+        ffiFieldLayouts = ffiLayoutsM
+        ffiStructSizes = ffiSizesM
+        ffiStructAligns = ffiAlignsM
+        ffiStructTypes = ffiTypesM
+    }
+
+    // 布局构建期的可变工作区:buildFfiStructLayout 与 ffiFieldShape/ffiViewFlatFields 共享,
+    // 嵌套 ffi struct 时按需递归构建单个结构,而非整批重建(相互递归会爆栈)。
+    private val ffiLayoutsM = mutableMapOf<String, List<Pair<Int, Int>>>()
+    private val ffiSizesM = mutableMapOf<String, Int>()
+    private val ffiAlignsM = mutableMapOf<String, Int>()
+    private val ffiTypesM = mutableMapOf<String, LowType.Struct>()
+
+    /** 按需构建单个 ffi struct 的 C 布局（幂等；嵌套字段经 ffiFieldShape 递归到此）。 */
+    private fun buildFfiStructLayout(name: String) {
+        if (name in ffiLayoutsM) return
+        // 防环占位（sema 已拒绝自嵌套，保险）。
+        ffiLayoutsM[name] = emptyList()
+        val decl = ffiStructDecls.getValue(name)
+        var cursor = 0
+        var maxAlign = 1
+        val slots = mutableListOf<Pair<Int, Int>>()
+        val lowFields = mutableListOf<LowType>()
+        for (f in decl.fields) {
+            val sema = f.sema ?: SemaType.Error
+            val (bytes, align, lowTy) = ffiFieldShape(sema)
+            cursor = (cursor + align - 1) / align * align
+            slots += cursor to bytes
+            lowFields += lowTy
+            cursor += bytes
+            if (align > maxAlign) maxAlign = align
         }
-        for (name in ffiStructDecls.keys) build(name)
-        ffiFieldLayouts = layouts
-        ffiStructSizes = sizes
-        ffiStructAligns = aligns
-        ffiStructTypes = types
+        val total = (cursor + maxAlign - 1) / maxAlign * maxAlign
+        ffiLayoutsM[name] = slots
+        ffiSizesM[name] = total
+        ffiAlignsM[name] = maxAlign
+        ffiTypesM[name] = LowType.Struct(name, lowFields)
     }
 
     /** ffi 字段的 (字节数, 对齐, Low 类型)。嵌套结构内联(递归取其布局聚合)。 */
@@ -381,8 +386,8 @@ class CoreToLow {
             Triple(sema.width / 8, sema.width / 8, LowType.Float(sema.width))
         sema is SemaType.Bits -> Triple(sema.width / 8, sema.width / 8, LowType.Int(sema.width))
         sema is SemaType.FfiStruct -> {
-            buildFfiStructLayouts()
-            Triple(ffiStructSizes.getValue(sema.name), ffiStructAligns.getValue(sema.name), ffiStructTypes.getValue(sema.name))
+            buildFfiStructLayout(sema.name)
+            Triple(ffiSizesM.getValue(sema.name), ffiAlignsM.getValue(sema.name), ffiTypesM.getValue(sema.name))
         }
         sema is SemaType.Struct -> {
             // 普通 struct 的隐式视图：C 形态内联展开(bool=1 字节,整数=C 宽度)。
@@ -416,10 +421,10 @@ class CoreToLow {
                         Triple(sema.width / 8, sema.width / 8, LowType.Float(sema.width))
                     sema is SemaType.Bits -> Triple(sema.width / 8, sema.width / 8, LowType.Int(sema.width))
                     sema is SemaType.FfiStruct -> {
-                        buildFfiStructLayouts()
+                        buildFfiStructLayout(sema.name)
                         Triple(
-                            ffiStructSizes.getValue(sema.name), ffiStructAligns.getValue(sema.name),
-                            ffiStructTypes.getValue(sema.name),
+                            ffiSizesM.getValue(sema.name), ffiAlignsM.getValue(sema.name),
+                            ffiTypesM.getValue(sema.name),
                         )
                     }
                     else -> error("CoreToLow: ffi 视图字段域外的类型 $sema")

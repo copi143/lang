@@ -448,4 +448,128 @@ class DefEvalTest : LumosTest() {
             "2535301200456458802993406410752\n",
         )
     }
+
+    // ----- def 域限制与运行期相关求值失败(显式点名而非静默错求值) -----
+
+    @Test
+    fun matchGuardInDefIsRejected() {
+        assertDiagnostic(
+            """
+            def pick(n: i32) -> i32 {
+                return match n {
+                    v if v > 0 => 1
+                    _ => 0
+                }
+            }
+            act main -> i32 { print(pick(5)) ; return 0 }
+            """.trimIndent(),
+            "def 求值暂不支持 match 守卫",
+        )
+    }
+
+    @Test
+    fun labeledControlFlowInDefIsRejected() {
+        // 带标签循环在循环入口即被拒绝(break@/continue@ 的标签目标必先是有标签循环)。
+        assertDiagnostic(
+            """
+            def f() -> i32 {
+                var i = 0
+                outer@while true {
+                    while true { break@outer }
+                    i = i + 1
+                }
+                return i
+            }
+            act main -> i32 { print(f()) ; return 0 }
+            """.trimIndent(),
+            "def 求值暂不支持带标签循环",
+        )
+        assertDiagnostic(
+            """
+            def f() -> i32 {
+                var i = 0
+                lp@for x in 0..5 {
+                    continue@lp
+                }
+                return i
+            }
+            act main -> i32 { print(f()) ; return 0 }
+            """.trimIndent(),
+            "def 求值暂不支持带标签循环",
+        )
+    }
+
+    @Test
+    fun failInDefIsRejected() {
+        assertDiagnostic(
+            """
+            variant E { bad }
+            def f() -> i32 or E {
+                fail bad
+            }
+            act main -> i32 { print(f() or 0) ; return 0 }
+            """.trimIndent(),
+            "def 求值暂不支持",
+        )
+    }
+
+    @Test
+    fun indexOutOfBoundsIsReported() {
+        assertDiagnostic(
+            "def f() -> i32 { return #[1, 2, 3][5] }\nact main -> i32 { print(f()) ; return 0 }",
+            "def 求值：下标越界 5",
+        )
+        assertDiagnostic(
+            "def f() -> i32 { return codepoint(\"abc\"[3]) }\nact main -> i32 { print(f()) ; return 0 }",
+            "def 求值：下标越界 3",
+        )
+    }
+
+    @Test
+    fun shiftOutOfRangeIsReported() {
+        assertDiagnostic(
+            "def f() -> i32 { return 1 << 32 }\nact main -> i32 { print(f()) ; return 0 }",
+            "def 求值：移位量 32 越界",
+        )
+    }
+
+    @Test
+    fun sliceAndSubstrBoundsAreReported() {
+        assertDiagnostic(
+            "def f() -> i32 { return len(slice(#[1, 2], 1, 5)) }\nact main -> i32 { print(f()) ; return 0 }",
+            "def 求值：slice 越界",
+        )
+        assertDiagnostic(
+            "def f() -> string { return substr(\"中\", 1, 1) }\nact main -> i32 { print(f()) ; return 0 }",
+            "def 求值：substr 切在了多字节码点中间",
+        )
+    }
+
+    @Test
+    fun chrRejectsInvalidScalar() {
+        assertDiagnostic(
+            "def f() -> char { return chr(55296) }\nact main -> i32 { print(codepoint(f())) ; return 0 }",
+            "def 求值：chr 的 55296 不是合法标量值",
+        )
+    }
+
+    @Test
+    fun strRejectsInvalidUtf8Bytes() {
+        assertDiagnostic(
+            "def f() -> string { return str(#[255, 254]) }\nact main -> i32 { print(f()) ; return 0 }",
+            "def 求值：str 的字节序列不是合法 UTF-8",
+        )
+        assertDiagnostic(
+            "def f() -> string { return str(#[256]) }\nact main -> i32 { print(f()) ; return 0 }",
+            "def 求值：str 的字节值必须在 0..255",
+        )
+    }
+
+    @Test
+    fun infiniteFloatToIntIsReported() {
+        assertDiagnostic(
+            "def f() -> i32 { return (1.0 / 0.0) to i32 }\nact main -> i32 { print(f()) ; return 0 }",
+            "def 求值：浮点转整数越界",
+        )
+    }
 }

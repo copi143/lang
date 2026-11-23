@@ -47,6 +47,12 @@ internal fun CoreToLow.FunctionLowering.lowerFfiNew(expr: CoreNewExpr): LV {
         when {
             // 字段为嵌套 ffi struct:值即指针,逐字节复制进内联槽。
             arg.type is SemaType.FfiStruct -> copyFfiBytes(structTy.fields[i] as LowType.Struct, v.value, fp)
+            // bool 字段按 i8 落槽(与字段写路径 storeFfiField 同款截断)。
+            arg.type == SemaType.Bool -> {
+                val b = builder.temp(LowI8)
+                builder.emit(LowCast(b, v.value, LowI8, LowCastKind.Trunc))
+                builder.emit(LowStore(fp, b))
+            }
             else -> builder.emit(LowStore(fp, v.value))
         }
         if (v.owned && isObj(arg.type)) release(v.value, ctx.lowTypeOf(arg.type))

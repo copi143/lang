@@ -2,6 +2,7 @@ import org.gradle.api.plugins.antlr.AntlrSourceDirectorySet
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kover)
     application
     antlr
 }
@@ -79,6 +80,18 @@ sourceSets.test {
     java.setSrcDirs(emptyList<String>())
     kotlin.setSrcDirs(listOf("test"))
     resources.setSrcDirs(emptyList<String>())
+}
+
+kover {
+    reports {
+        filters {
+            excludes {
+                // ANTLR 生成产物(build/generated/sources/antlr),非手写代码,
+                // 计入覆盖率只会稀释指标;其控制流由端到端测试间接覆盖。
+                packages("lumos.parse")
+            }
+        }
+    }
 }
 
 tasks.named("compileKotlin") {
