@@ -173,7 +173,7 @@ Low 层的 `retain`/`release` 配对检查（§9 期 1）是上述义务的下�
 | 1 | `LowCheck`（`src/low/LowCheck.kt`）补 `retain`/`release` 配对与支配粗检 | 注入漏释放的测试 pass 被配对检查捕获；全量测试三轮通过。状态：已实现（2026-11-22，测试 `test/LowOwnershipCheckTest.kt`） |
 | 2 | 三分析合并为统一数据流 | 三个投影与现有分析行为一致；examples 差分零变化。状态：已实现（2026-11-23）：`CoreOwnership` 合并 CoreLastUse/CoreUniq/CoreFailOrder 三投影，差分测试锁定一致；`CoreScopes` 共享作用域骨架 |
 | 3 | `已取址` 格与禁写规则；`-Xdump-ownership` | `pin` 违规由分析判定；借用期间禁 COW skip；decision log 输出。状态：已实现（2026-11-23）：`CoreOwnership` 引入 `State.Borrowed` 格，`pin`/`deref` 产生借用，`writePoint` 禁 COW skip，`-Xdump-ownership` 输出决策链 |
-| 4 | FFI 逃逸标记与窗口配对；环路径警告 | 未闭合窗口产生资源警告；环路径程序产生泄漏警告且编译运行通过 |
+| 4 | FFI 逃逸标记与窗口配对；环路径警告 | FFI escapeMarker(borrow/esc/own/end) 语法/类型/语义/签名计划/校验已实现；逃逸窗口配对与环路径警告已集成进 CoreOwnership。状态：已实现（2026-11-23） |
 | 5 | 显式 `move`/`borrow` 语法提案 | 提案文档（§10 未选择方案 1） |
 
 现有验证通道：examples 差分（`test/ExampleTest.kt`）、ASan/LSan（`test/LlvmSanitizerTest.kt`，工具链缺失时跳过）。
