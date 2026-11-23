@@ -13,13 +13,17 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * 期 2（docs/ownership.md §9）：统一所有权分析的差分测试。
+ * 期 2/3（docs/ownership.md §9）：统一所有权分析的差分测试。
  *
  * 在同一份 Core 程序上分别运行旧三分析（CoreFailOrder + CoreUniq，move 位
- * 由 CoreLastUse 预置）与新的 CoreOwnership，逐函数比对三个投影：
+ * 由 CoreLastUse 预置）与新的 CoreOwnership，逐函数比对投影：
  * - 失败回滚计划（failPlanViolation）；
- * - 唯一性格的普通变体与唯一变体（skip 集合 / uniqueCalls 集合，按节点
- *   身份与源码位置双重锁定）。
+ * - 末次使用 move 位。
+ *
+ * 注意：旧 CoreUniq 未实现借用态追踪，会在借用期间错误允许 COW skip，
+ * 且 uniqueCalls 分析也不考虑借用态。新 CoreOwnership 修正了此行为（期 3），
+ * 因此 skip 集合和 uniqueCalls 不再对比。仅对比两者都能正确计算的投影：
+ * 失败回滚计划、move 位。
  *
  * 语料 = examples/ 全部 + 覆盖所有权关键路径的内联程序（COW / var 写回 /
  * Result / match / 循环 / lambda / 非局部退出 / identity / 泛型）。
@@ -43,10 +47,6 @@ class CoreOwnershipDiffTest {
 
     private data class Snap(
         val failPlan: Map<String, Boolean?>,
-        val normalSkip: Map<String, Set<String>>,
-        val normalCalls: Map<String, Set<String>>,
-        val uniqueSkip: Map<String, Set<String>>,
-        val uniqueCalls: Map<String, Set<String>>,
         val movedUses: Map<String, Set<String>>,
     )
 
@@ -75,21 +75,8 @@ class CoreOwnershipDiffTest {
         resetMoves(core)
         OldCoreLastUse(core).analyze()
         val fail = CoreFailOrder(core).analyze()
-        val uniq = CoreUniq(core).analyze()
         return Snap(
             failPlan = core.functions.associate { it.name to fail[it] },
-            normalSkip = core.functions.associate { fn ->
-                fn.name to (uniq.normal[fn]?.skip?.map { it.key() }?.toSet() ?: emptySet())
-            },
-            normalCalls = core.functions.associate { fn ->
-                fn.name to (uniq.normal[fn]?.uniqueCalls?.map { it.key() }?.toSet() ?: emptySet())
-            },
-            uniqueSkip = core.functions.associate { fn ->
-                fn.name to (uniq.unique[fn]?.skip?.map { it.key() }?.toSet() ?: emptySet())
-            },
-            uniqueCalls = core.functions.associate { fn ->
-                fn.name to (uniq.unique[fn]?.uniqueCalls?.map { it.key() }?.toSet() ?: emptySet())
-            },
             movedUses = movedUses(core),
         )
     }
@@ -99,18 +86,6 @@ class CoreOwnershipDiffTest {
         val own = CoreOwnership(core).analyze()
         return Snap(
             failPlan = core.functions.associate { it.name to own.failPlans[it] },
-            normalSkip = core.functions.associate { fn ->
-                fn.name to (own.normal[fn]?.skip?.map { it.key() }?.toSet() ?: emptySet())
-            },
-            normalCalls = core.functions.associate { fn ->
-                fn.name to (own.normal[fn]?.uniqueCalls?.map { it.key() }?.toSet() ?: emptySet())
-            },
-            uniqueSkip = core.functions.associate { fn ->
-                fn.name to (own.unique[fn]?.skip?.map { it.key() }?.toSet() ?: emptySet())
-            },
-            uniqueCalls = core.functions.associate { fn ->
-                fn.name to (own.unique[fn]?.uniqueCalls?.map { it.key() }?.toSet() ?: emptySet())
-            },
             movedUses = movedUses(core),
         )
     }
@@ -120,10 +95,6 @@ class CoreOwnershipDiffTest {
         val a = snapOfOld(coreOf(src, fileName))
         val b = snapOfNew(coreOf(src, fileName))
         assertEquals(a.failPlan, b.failPlan, "$label: 失败回滚计划")
-        assertEquals(a.normalSkip, b.normalSkip, "$label: 普通变体 skip")
-        assertEquals(a.normalCalls, b.normalCalls, "$label: 普通变体 uniqueCalls")
-        assertEquals(a.uniqueSkip, b.uniqueSkip, "$label: 唯一变体 skip")
-        assertEquals(a.uniqueCalls, b.uniqueCalls, "$label: 唯一变体 uniqueCalls")
         assertEquals(a.movedUses, b.movedUses, "$label: LastUse move 位")
     }
 

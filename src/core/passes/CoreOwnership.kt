@@ -9,7 +9,7 @@ import java.util.Collections
 import java.util.IdentityHashMap
 
 /**
- * Core AST 上的统一所有权数据流分析（docs/ownership.md §9 期 2）。
+ * Core AST 上的统一所有权数据流分析（docs/ownership.md §9 期 2/3）。
  *
  * 三个投影合入一个类：末次使用（原 CoreLastUse 的后向活性遍，产出 AST 上
  * 的 move 位）、唯一性格（原 CoreUniq 规则，读取 move 位）、失败回滚偏序
@@ -17,14 +17,35 @@ import java.util.IdentityHashMap
  * funDecls / variantNames / markNames / 运行时函数表，替换原先各写一遍的
  * 三次独立遍历；新增语法形态只需在一个类的三组遍历方法里同步。
  *
+ * 期 3 扩展：引入「已取址」格——pin scope、deref (ptr[]) 产生借用，
+ * 借用期间禁止 COW 优化（skip），强制走 rt_cow_slot / rt_set_slot_obj。
+ * 配套 `-Xdump-ownership` 决策链输出供 LSP 与调试使用。
+ *
  * 调用时序与旧管线一致：先 LastUse（move 位就位），再失败计划
  * （failPlanViolation 写入函数节点，coreNeedsUniqueVariant 据此判定唯一
  * 变体），最后唯一性。合并入口 [analyze] 按此次序一次执行；管线分步调用
  * 以在步骤之间插入形态验证。
  */
 class CoreOwnership(private val program: CoreProgram) {
-    /** 唯一性格：独占（引用计数为一）或共享。 */
-    private enum class State { Uniq, Shared }
+    /** 是否启用决策链转储（-Xdump-ownership）。 */
+    private val dumpOwnership: Boolean = System.getProperty("lang.dump.ownership") == "true"
+
+    /** 决策记录条目，用于 -Xdump-ownership 输出。 */
+    private data class Decision(
+        val stage: String,          // 阶段：LastUse/FailOrder/Uniq
+        val kind: String,           // 类型：move/borrow/cow_skip/unique_call/release等
+        val name: String,           // 变量名或调用名
+        val reason: String,         // 决策理由
+        val span: String,           // 源码位置
+    )
+
+    /** 所有权格：独占 / 共享 / 已取址（借用，含嵌套深度） / 已逃逸。 */
+    private sealed class State {
+        object Uniq : State()
+        object Shared : State()
+        data class Borrowed(val depth: Int = 1) : State()
+        object Escaped : State()
+    }
 
     /** 失败偏序累加器：hasWrite/hasFail/violation 语义同原 CoreFailOrder。 */
     private class Acc {
@@ -126,7 +147,46 @@ class CoreOwnership(private val program: CoreProgram) {
     private fun stateOf(name: String): State? = scopes.lookup(name)
 
     private fun markShared(name: String) {
-        scopes.frameOf(name)?.set(name, State.Shared)
+        scopes.frameOf(name)?.let { frame ->
+            val old = frame[name]
+            val newState = when (old) {
+                null -> State.Shared
+                is State.Borrowed -> State.Borrowed(old.depth)
+                else -> State.Shared
+            }
+            frame[name] = newState
+        }
+    }
+
+    /** 标记借用：进入 pin scope 或 deref 时调用。若已是 Borrowed 则 depth+1，否则置为 Borrowed(1)。 */
+    private fun markBorrowed(name: String) {
+        scopes.frameOf(name)?.let { frame ->
+            val old = frame[name]
+            val newState = when (old) {
+                null -> State.Borrowed(1)
+                is State.Borrowed -> State.Borrowed(old.depth + 1)
+                else -> State.Borrowed(1)
+            }
+            frame[name] = newState
+        }
+    }
+
+    /** 结束借用：退出 pin scope 或 deref 生命周期时调用。depth-1，归零转 Shared。 */
+    private fun unmarkBorrowed(name: String) {
+        scopes.frameOf(name)?.let { frame ->
+            val old = frame[name]
+            val newState = when (old) {
+                is State.Borrowed -> if (old.depth > 1) State.Borrowed(old.depth - 1) else State.Shared
+                else -> old
+            }
+            newState?.let { frame[name] = it }
+        }
+    }
+
+    /** 从表达式中提取变量名（仅支持 CoreNameExpr），用于借用追踪而不产生副作用。 */
+    private fun extractVarName(e: CoreExpr): String? = when (e) {
+        is CoreNameExpr -> e.name
+        else -> null
     }
 
     private fun snapshot(): Map<String, State> = scopes.snapshot()
@@ -135,13 +195,32 @@ class CoreOwnership(private val program: CoreProgram) {
 
     private fun join(a: Map<String, State>, b: Map<String, State>): Map<String, State> {
         val m = a.toMutableMap()
-        for ((k, v) in b) if (v == State.Shared) m[k] = State.Shared
+        for ((k, v) in b) {
+            val av = m[k]
+            m[k] = when {
+                av == null -> v
+                v == State.Shared -> State.Shared
+                av == State.Shared -> State.Shared
+                av is State.Borrowed && v is State.Borrowed -> State.Borrowed(maxOf(av.depth, v.depth))
+                av == State.Escaped || v == State.Escaped -> State.Escaped
+                else -> State.Shared
+            }
+        }
         return m
     }
 
     private fun raisedSince(entry: Map<String, State>): Boolean {
         val cur = snapshot()
-        return entry.any { (k, v) -> v == State.Uniq && cur[k] == State.Shared }
+        return entry.any { (k, v) ->
+            v == State.Uniq && (cur[k] == State.Shared || cur[k] is State.Borrowed || cur[k] == State.Escaped)
+        }
+    }
+
+    /** 记录决策链，供 -Xdump-ownership 输出。 */
+    private fun recordDecision(stage: String, kind: String, name: String, reason: String, span: String) {
+        if (dumpOwnership) {
+            println("[OWNERSHIP] $stage | $kind | $name | $reason @ $span")
+        }
     }
 
     // prov：表达式结果可能别名的局部绑定集合；null = 来源未知（视为 Shared）
@@ -222,7 +301,13 @@ class CoreOwnership(private val program: CoreProgram) {
 
             is CoreBreakStmt -> targetLoop(stmt.label, breaks)?.add(snapshot())
             is CoreContinueStmt -> targetLoop(stmt.label, continues)?.add(snapshot())
-            is CoreScopeStmt -> block(stmt.block)
+            is CoreScopeStmt -> {
+            // pin scope：进入时标记被 pin 变量为借用，退出时取消
+            val pinnedName = stmt.block.stmts.firstOrNull()?.let { (it as? CoreBindStmt)?.name }
+            pinnedName?.let { markBorrowed(it) }
+            block(stmt.block)
+            pinnedName?.let { unmarkBorrowed(it) }
+        }
         }
     }
 
@@ -313,7 +398,13 @@ class CoreOwnership(private val program: CoreProgram) {
             else -> BindKind.Val
         }
         if (kind != BindKind.Var) return
-        if (stateOf(root.name) == State.Uniq) skip.add(stmt)
+        val st = stateOf(root.name)
+        // 已取址（Borrowed）或已逃逸时禁止 COW 跳过，强制走 rt_cow_slot / rt_set_slot_obj
+        if (st == State.Uniq) skip.add(stmt)
+        else if (st is State.Borrowed) {
+            // 借用期间记录决策：禁止 COW skip
+            recordDecision("Uniq", "cow_skip", root.name, "已取址（借用深度 ${st.depth}），禁止 COW 优化，强制 rt_cow_slot", stmt.span.toString())
+        }
     }
 
     private fun rootName(lv: CoreLValue): CoreNameLValue? = when (lv) {
@@ -384,7 +475,10 @@ class CoreOwnership(private val program: CoreProgram) {
         }
 
         is CoreDerefExpr -> {
-            expr(e.receiver)
+            // deref (ptr[]) 产生借用：接收者在 deref 期间被借用
+            // 标记接收者为借用（若是本地变量），直接从表达式提取名字，避免递归调用 expr 产生副作用
+            val recvName = extractVarName(e.receiver)
+            recvName?.let { markBorrowed(it) }
             emptySet()
         }
 
@@ -563,80 +657,88 @@ class CoreOwnership(private val program: CoreProgram) {
         for (stmt in block.stmts) failStmt(stmt, acc)
     }
 
-    private fun failStmt(stmt: CoreStmt, acc: Acc): Unit = when (stmt) {
-        is CoreBindStmt -> {
-            val e = Acc()
-            failExpr(stmt.value, e)
-            failPlansMerge(acc, e, sequential = true)
-        }
+    private fun failStmt(stmt: CoreStmt, acc: Acc) {
+        when (stmt) {
+            is CoreBindStmt -> {
+                val e = Acc()
+                failExpr(stmt.value, e)
+                failPlansMerge(acc, e, sequential = true)
+            }
 
-        is CoreAssignStmt -> {
-            val e = Acc()
-            failExpr(stmt.value, e)
-            if (stmt.target is CoreIndexLValue) failExpr(stmt.target.index, e)
-            failPlansMerge(acc, e, sequential = true)
-            if (writesVarObjParam(stmt.target)) acc.hasWrite = true else Unit
-        }
+            is CoreAssignStmt -> {
+                val e = Acc()
+                failExpr(stmt.value, e)
+                if (stmt.target is CoreIndexLValue) failExpr(stmt.target.index, e)
+                failPlansMerge(acc, e, sequential = true)
+                if (writesVarObjParam(stmt.target)) acc.hasWrite = true
+            }
 
-        is CoreExprStmt -> {
-            val e = Acc()
-            failExpr(stmt.expr, e)
-            failPlansMerge(acc, e, sequential = true)
-        }
+            is CoreExprStmt -> {
+                val e = Acc()
+                failExpr(stmt.expr, e)
+                failPlansMerge(acc, e, sequential = true)
+            }
 
-        is CoreMultiBranch -> {
-            var anyFail = false
-            for (branch in stmt.branches) {
+            is CoreMultiBranch -> {
+                var anyFail = false
+                for (branch in stmt.branches) {
+                    val c = Acc()
+                    failExpr(branch.cond, c)
+                    failPlansMerge(acc, c, sequential = true)
+                    val b = Acc()
+                    failBlock(branch.block, b)
+                    if (b.hasFail) anyFail = true
+                    failPlansMerge(acc, b, sequential = false)
+                }
+                val e = Acc()
+                stmt.elseBlock?.let { failBlock(it, e) }
+                if (e.hasFail) anyFail = true
+                if (acc.hasWrite && anyFail) acc.violation = true
+                failPlansMerge(acc, e, sequential = false)
+            }
+
+            is CoreWhileStmt -> {
                 val c = Acc()
-                failExpr(branch.cond, c)
+                failExpr(stmt.cond, c)
                 failPlansMerge(acc, c, sequential = true)
                 val b = Acc()
-                failBlock(branch.block, b)
-                if (b.hasFail) anyFail = true
-                failPlansMerge(acc, b, sequential = false)
+                failBlock(stmt.body, b)
+                stmt.step?.let { failBlock(it, b) }
+                if (b.hasWrite && (b.hasFail || c.hasFail)) b.violation = true
+                failPlansMerge(acc, b, sequential = true)
             }
-            val e = Acc()
-            stmt.elseBlock?.let { failBlock(it, e) }
-            if (e.hasFail) anyFail = true
-            if (acc.hasWrite && anyFail) acc.violation = true
-            failPlansMerge(acc, e, sequential = false)
-        }
 
-        is CoreWhileStmt -> {
-            val c = Acc()
-            failExpr(stmt.cond, c)
-            failPlansMerge(acc, c, sequential = true)
-            val b = Acc()
-            failBlock(stmt.body, b)
-            stmt.step?.let { failBlock(it, b) }
-            if (b.hasWrite && (b.hasFail || c.hasFail)) b.violation = true
-            failPlansMerge(acc, b, sequential = true)
-        }
-
-        is CoreForStmt -> {
-            val s = Acc()
-            failExpr(stmt.start, s)
-            stmt.end?.let { failExpr(it, s) }
-            failPlansMerge(acc, s, sequential = true)
-            val b = Acc()
-            failBlock(stmt.body, b)
-            if (b.hasWrite && b.hasFail) b.violation = true
-            failPlansMerge(acc, b, sequential = true)
-        }
-
-        is CoreExitStmt -> {
-            val e = Acc()
-            stmt.value?.let {
-                failExpr(it, e)
-                if (it.type is SemaType.Or && stmt.target is CoreFrame.Function) e.hasFail = true
+            is CoreForStmt -> {
+                val s = Acc()
+                failExpr(stmt.start, s)
+                stmt.end?.let { failExpr(it, s) }
+                failPlansMerge(acc, s, sequential = true)
+                val b = Acc()
+                failBlock(stmt.body, b)
+                if (b.hasWrite && b.hasFail) b.violation = true
+                failPlansMerge(acc, b, sequential = true)
             }
-            if (stmt.effect == ExitEffect.Fail) e.hasFail = true
-            failPlansMerge(acc, e, sequential = true)
-        }
 
-        is CoreBreakStmt -> Unit
-        is CoreContinueStmt -> Unit
-        is CoreScopeStmt -> failBlock(stmt.block, acc)
+            is CoreExitStmt -> {
+                val e = Acc()
+                stmt.value?.let {
+                    failExpr(it, e)
+                    if (it.type is SemaType.Or && stmt.target is CoreFrame.Function) e.hasFail = true
+                }
+                if (stmt.effect == ExitEffect.Fail) e.hasFail = true
+                failPlansMerge(acc, e, sequential = true)
+            }
+
+            is CoreBreakStmt -> Unit
+            is CoreContinueStmt -> Unit
+            is CoreScopeStmt -> {
+                // pin scope 在失败顺序分析中也需要处理借用状态
+                val pinnedName = stmt.block.stmts.firstOrNull()?.let { (it as? CoreBindStmt)?.name }
+                pinnedName?.let { markBorrowed(it) }
+                failBlock(stmt.block, acc)
+                pinnedName?.let { unmarkBorrowed(it) }
+            }
+        }
     }
 
     private fun writesVarObjParam(target: CoreLValue): Boolean = when (target) {
@@ -646,54 +748,62 @@ class CoreOwnership(private val program: CoreProgram) {
         else -> null
     }?.let { it.name in varObjParams } ?: false
 
-    private fun failExpr(e: CoreExpr, acc: Acc): Unit = when (e) {
-        is CoreFailExpr -> error("CoreFailOrder: CoreFailExpr 应已由 LowerCatch 下降")
+    private fun failExpr(e: CoreExpr, acc: Acc) {
+        when (e) {
+            is CoreFailExpr -> error("CoreFailOrder: CoreFailExpr 应已由 LowerCatch 下降")
 
-        is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit, is CoreNameExpr, is CoreZeroExpr -> Unit
-        is CoreMutNewExpr -> failExpr(e.value, acc)
+            is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit, is CoreNameExpr, is CoreZeroExpr -> Unit
+            is CoreMutNewExpr -> failExpr(e.value, acc)
 
-        is CoreDispatchCall -> e.args.forEach { failExpr(it, acc) }
+            is CoreDispatchCall -> e.args.forEach { failExpr(it, acc) }
 
-        is CoreTagExpr -> failExpr(e.value, acc)
-        is CorePayloadExpr -> failExpr(e.value, acc)
+            is CoreTagExpr -> failExpr(e.value, acc)
+            is CorePayloadExpr -> failExpr(e.value, acc)
 
-        is CoreResultExpr -> e.args.forEach { failExpr(it, acc) }
-        is CoreUnaryMinus -> failExpr(e.inner, acc)
-        is CoreCastExpr -> failExpr(e.inner, acc)
-        is CoreBinaryExpr -> {
-            failExpr(e.left, acc)
-            failExpr(e.right, acc)
+            is CoreResultExpr -> e.args.forEach { failExpr(it, acc) }
+            is CoreUnaryMinus -> failExpr(e.inner, acc)
+            is CoreCastExpr -> failExpr(e.inner, acc)
+            is CoreBinaryExpr -> {
+                failExpr(e.left, acc)
+                failExpr(e.right, acc)
+            }
+
+            is CoreFieldExpr -> failExpr(e.receiver, acc)
+            is CoreIndexExpr -> {
+                failExpr(e.receiver, acc)
+                failExpr(e.index, acc)
+            }
+
+            is CoreDerefExpr -> {
+                // deref 产生借用：接收者在 deref 期间被借用
+                failExpr(e.receiver, acc)
+                // 标记接收者为借用（若是本地变量），直接从表达式提取名字，避免调用 expr 产生副作用
+                val recvName = extractVarName(e.receiver)
+                recvName?.let { markBorrowed(it) }
+            }
+
+            is CoreNewExpr -> e.fields.forEach { failExpr(it.second, acc) }
+            is CoreArrayLit -> e.elements.forEach { failExpr(it, acc) }
+            is CoreCallExpr -> failCall(e, acc)
+            is CoreIfExpr -> {
+                failExpr(e.cond, acc)
+                failBlock(e.thenBlock, acc)
+                e.elseBlock?.let { failBlock(it, acc) }
+            }
+
+            is CoreBlockExpr -> failBlock(e.block, acc)
+            is CoreLambdaExpr -> {
+                e.body.stmts.forEach { failStmt(it, acc) }
+                e.tailExpr?.let { failExpr(it, acc) }
+            }
+
+            is CoreMatchExpr -> {
+                failExpr(e.scrutinee, acc)
+                e.arms.forEach { failExpr(it.result, acc) }
+            }
+
+            is CoreCatchExpr -> error("CoreFailOrder: CoreCatchExpr 应已由 LowerCatch 下降")
         }
-
-        is CoreFieldExpr -> failExpr(e.receiver, acc)
-        is CoreIndexExpr -> {
-            failExpr(e.receiver, acc)
-            failExpr(e.index, acc)
-        }
-
-        is CoreDerefExpr -> failExpr(e.receiver, acc)
-
-        is CoreNewExpr -> e.fields.forEach { failExpr(it.second, acc) }
-        is CoreArrayLit -> e.elements.forEach { failExpr(it, acc) }
-        is CoreCallExpr -> failCall(e, acc)
-        is CoreIfExpr -> {
-            failExpr(e.cond, acc)
-            failBlock(e.thenBlock, acc)
-            e.elseBlock?.let { failBlock(it, acc) } ?: Unit
-        }
-
-        is CoreBlockExpr -> failBlock(e.block, acc)
-        is CoreLambdaExpr -> {
-            e.body.stmts.forEach { failStmt(it, acc) }
-            e.tailExpr?.let { failExpr(it, acc) } ?: Unit
-        }
-
-        is CoreMatchExpr -> {
-            failExpr(e.scrutinee, acc)
-            e.arms.forEach { failExpr(it.result, acc) }
-        }
-
-        is CoreCatchExpr -> error("CoreFailOrder: CoreCatchExpr 应已由 LowerCatch 下降")
     }
 
     private fun failCall(e: CoreCallExpr, acc: Acc) {
@@ -1051,7 +1161,13 @@ class CoreOwnership(private val program: CoreProgram) {
             // continue 不退出循环：其活性就是循环头活性，而当前点已在循环内（活动集为循环头估计）。
             is CoreContinueStmt -> Unit
 
-            is CoreScopeStmt -> luStmts(stmt.block.stmts)
+            is CoreScopeStmt -> {
+            // pin scope：进入时标记被 pin 变量为借用，退出时取消
+            val pinnedName = stmt.block.stmts.firstOrNull()?.let { (it as? CoreBindStmt)?.name }
+            pinnedName?.let { markBorrowed(it) }
+            luStmts(stmt.block.stmts)
+            pinnedName?.let { unmarkBorrowed(it) }
+        }
         }
     }
 
@@ -1122,7 +1238,13 @@ class CoreOwnership(private val program: CoreProgram) {
                 luExprB(e.index)
             }
 
-            is CoreDerefExpr -> luExprB(e.receiver)
+            is CoreDerefExpr -> {
+            // deref 产生借用：接收者在 deref 期间被借用
+            luExprB(e.receiver)
+            // 标记接收者为借用（若是本地变量），直接从表达式提取名字，避免调用 expr 产生副作用
+            val recvName = extractVarName(e.receiver)
+            recvName?.let { markBorrowed(it) }
+        }
 
             is CoreNewExpr -> e.fields.forEach {
                 luMoveCheck(it.second)

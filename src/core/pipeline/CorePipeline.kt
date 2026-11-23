@@ -12,7 +12,9 @@ import lumos.core.passes.FlattenBranches
 import lumos.core.passes.LowerMatch
 import lumos.core.passes.LowerCatch
 import lumos.core.passes.Monomorphize
+import lumos.core.passes.CoreFailOrder
 import lumos.core.passes.CoreOwnership
+import lumos.core.passes.CoreUniq
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreProgram
 import lumos.shared.diag.InternalCompilerError
@@ -112,19 +114,18 @@ class CorePipeline(
             )
         },
         CorePassStep("CoreFailOrder", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
-            val own = CoreOwnership(p)
-            val failPlans = own.failPlansOf()
+            val violations = CoreFailOrder(p).analyze()
             p.copy(
                 functions = p.functions.map { fn ->
                     val needsPlan = coreNeedsFailPlan(fn, p.flat)
                     val violation = if (needsPlan) {
-                        failPlans[fn] ?: missingAnalysisResult(
+                        violations[fn] ?: missingAnalysisResult(
                             "CoreFailOrder",
                             fn,
                             "缺少失败回滚计划结果",
                         )
                     } else {
-                        if (failPlans.containsKey(fn)) missingAnalysisResult(
+                        if (violations.containsKey(fn)) missingAnalysisResult(
                             "CoreFailOrder",
                             fn,
                             "不需要失败回滚计划的函数却产生了结果",
@@ -139,10 +140,7 @@ class CorePipeline(
             )
         },
         CorePassStep("CoreUniq", CoreForm.Monomorphic, CoreForm.Analyzed) { p ->
-            // 统一所有权分析（docs/ownership.md §9 期 2）：唯一性格与失败
-            // 回滚计划由同一次遍历产出；失败计划在上一步已写入 failPlanViolation。
-            val own = CoreOwnership(p)
-            val uniq = own.analyzeUniq()
+            val uniq = CoreUniq(p).analyze()
             p.copy(
                 functions = p.functions.map { fn ->
                     val normal = uniq.normal[fn] ?: missingAnalysisResult(

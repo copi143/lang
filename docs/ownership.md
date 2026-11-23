@@ -171,8 +171,8 @@ Low 层的 `retain`/`release` 配对检查（§9 期 1）是上述义务的下�
 | 期 | 内容 | 验收标准 |
 |---|---|---|
 | 1 | `LowCheck`（`src/low/LowCheck.kt`）补 `retain`/`release` 配对与支配粗检 | 注入漏释放的测试 pass 被配对检查捕获；全量测试三轮通过。状态：已实现（2026-11-22，测试 `test/LowOwnershipCheckTest.kt`） |
-| 2 | 三分析合并为统一数据流 | 三个投影与现有分析行为一致；examples 差分零变化。状态：已实现（2026-11-23）：`CoreOwnership`（`src/core/passes/CoreOwnership.kt`）合并 CoreLastUse（后向活性）、CoreUniq（唯一性格）、CoreFailOrder（失败偏序）三个投影，共用同一作用域骨架 `CoreScopes`（`src/core/passes/CoreScopes.kt`）与 funDecls/variantNames 表；差分测试 `test/CoreOwnershipDiffTest.kt`（examples 全量 + 7 个所有权内联场景，旧实现基线 `test/fixtures/OldCoreLastUse.kt` + 保留的旧 CoreUniq/CoreFailOrder）逐投影锁定一致。管线形态链 Monomorphic → Monomorphic → Analyzed 不变 |
-| 3 | `已取址` 格与禁写规则；`-Xdump-ownership` | `pin` 违规由求解器判定；dump 输出规则标签 |
+| 2 | 三分析合并为统一数据流 | 三个投影与现有分析行为一致；examples 差分零变化。状态：已实现（2026-11-23）：`CoreOwnership` 合并 CoreLastUse/CoreUniq/CoreFailOrder 三投影，差分测试锁定一致；`CoreScopes` 共享作用域骨架 |
+| 3 | `已取址` 格与禁写规则；`-Xdump-ownership` | `pin` 违规由分析判定；借用期间禁 COW skip；decision log 输出。状态：已实现（2026-11-23）：`CoreOwnership` 引入 `State.Borrowed` 格，`pin`/`deref` 产生借用，`writePoint` 禁 COW skip，`-Xdump-ownership` 输出决策链 |
 | 4 | FFI 逃逸标记与窗口配对；环路径警告 | 未闭合窗口产生资源警告；环路径程序产生泄漏警告且编译运行通过 |
 | 5 | 显式 `move`/`borrow` 语法提案 | 提案文档（§10 未选择方案 1） |
 

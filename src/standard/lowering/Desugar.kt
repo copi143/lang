@@ -13,7 +13,7 @@ import java.math.BigInteger
  * 当前阶段的去糖边界：
  * - 去掉 GroupExpr / WrapExpr 等纯表达式包装；
  * - 把函数体从 surface AST 中分离出来并保留符号/类型/声明级信息；
- * - LastUse 由 CoreLastUse、Uniq/FailOrder 由 CoreOwnership 在 Core 上重新分析；
+ * - LastUse/Uniq/FailOrder 由 CoreLastUse、CoreUniq、CoreFailOrder 在 Core 上重新分析；
  * - for / if 表达式 / match / or / lambda 仍作为高层 Core 节点保留，
  *   后续可以继续下降为更小的控制流和错误传播形式；
  * - return / leave / fail 统一成带目标帧的 CoreExitStmt，但失败出口在 LowerCatch 后才最终成形。
