@@ -146,4 +146,31 @@ class VariantPayloadTest : LumosTest() {
             "6\n",
         )
     }
+
+    @Test
+    fun wideBitsPayloadRoundTrips() {
+        // >64 位载荷与其它数值宽度平等(MIXED 多单元槽):构造后 match 取回真值。
+        runs(
+            """
+            variant V {
+                huge(i128),
+                tiny(i72),
+            }
+            act main -> i32 {
+                val a = huge(5)
+                val b = tiny(6)
+                print(match a {
+                    huge(v) => v to i32
+                    tiny(v) => 0
+                })
+                print(match b {
+                    huge(v) => 0
+                    tiny(v) => v to i32
+                })
+                return 0
+            }
+            """.trimIndent(),
+            "5\n6\n",
+        )
+    }
 }

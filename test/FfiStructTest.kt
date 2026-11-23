@@ -32,6 +32,12 @@ class FfiStructTest {
         typedef struct { int32_t x; } Inner;
         typedef struct { int32_t a; Inner in; int32_t b; } Outer;
         int32_t outer_sum(Outer o) { return o.a + o.in.x + o.b; }
+        typedef struct { int8_t a; int8_t b; int8_t c; int64_t d; } Pad;
+        int64_t pad_get(Pad p) { return p.d * 1000 + p.a * 100 + p.b * 10 + p.c; }
+        typedef struct { int64_t v; } Q;
+        int64_t pad_then_q(Pad p, Q q) { return p.d * 10000 + q.v; }
+        typedef struct { int32_t i; float f; } IF;
+        int32_t if_get(IF s) { return s.i * 10 + (int)s.f; }
     """.trimIndent()
 
     /** 编译 lumos IR + rt.c + C 辅助并运行。 */
@@ -243,6 +249,59 @@ class FfiStructTest {
             """.trimIndent(),
         )
         assertEquals("111\n", out)
+    }
+
+    @Test
+    fun mixedIntFloatInSameChunkIsIntegerClass() {
+        // {i32, f32} 同处一个 8 字节块:SysV 规则混合块归 INTEGER 类(进通用寄存器);
+        // 误判为 SSE 会把值放进 XMM,C 从 GPR 读到垃圾。
+        val out = runWithHelper(
+            """
+            ffi struct IF { i: i32 f: f32 }
+            ffi fun if_get(s: IF) -> i32
+            act main -> i32 {
+                print(if_get(IF#{ i: 3, f: 2.5'f32 }))
+                print(if_get(IF#{ i: 0 - 1, f: 0.0'f32 }))
+                return 0
+            }
+            """.trimIndent(),
+        )
+        assertEquals("32\n-10\n", out)
+    }
+
+    @Test
+    fun paddingChangesChunkClassification() {
+        // {i8, i8, i8, i64}:C 布局 i64 落在偏移 8(填充 5 字节),结构 16 字节两块,
+        // i64 进第二个整数寄存器;丢失字段对齐会把整体压成 7 字节单块,d 读到错误寄存器。
+        val out = runWithHelper(
+            """
+            ffi struct Pad { a: i8 b: i8 c: i8 d: i64 }
+            ffi fun pad_get(p: Pad) -> i64
+            act main -> i32 {
+                print(pad_get(Pad#{ a: 1, b: 2, c: 3, d: 4 }))
+                return 0
+            }
+            """.trimIndent(),
+        )
+        assertEquals("4123\n", out)
+    }
+
+    @Test
+    fun paddedStructFollowedByAnotherArg() {
+        // 填充结构后还有聚合实参:宽度虚报会让 LLVM 合法化多占寄存器,
+        // 后续实参整体错位(回归:字段对齐丢失时 q 读到 Pad 的尾字节)。
+        val out = runWithHelper(
+            """
+            ffi struct Pad { a: i8 b: i8 c: i8 d: i64 }
+            ffi struct Q { v: i64 }
+            ffi fun pad_then_q(p: Pad, q: Q) -> i64
+            act main -> i32 {
+                print(pad_then_q(Pad#{ a: 1, b: 2, c: 3, d: 4 }, Q#{ v: 7 }))
+                return 0
+            }
+            """.trimIndent(),
+        )
+        assertEquals("40007\n", out)
     }
 
     @Test

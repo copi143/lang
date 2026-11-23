@@ -97,6 +97,8 @@ class DefDifferentialTest : LumosTest() {
             // 无符号序:回绕后的 u64 大值 > 小值(回归点,见 DefEvalTest)
             boolCase("ltU(5'u64 - 10'u64, 1'u64)", "ltU(id(5'u64) - id(10'u64), id(1'u64))", "0"),
             boolCase("ltS(0 - 1, 1)", "ltS(id(0) - id(1), id(1))", "1"),
+            // 相等边界:严格/非严格比较的分界点(曾变异体 Lt->c<=0 在此形态下可逃过)
+            boolCase("ltS(5, 5)", "ltS(id(5), id(5))", "0"),
             boolCase("geF(2.5, 2.5)", "geF(id(2.5), id(2.5))", "1"),
             boolCase("geF(1.5, 2.5)", "geF(id(1.5), id(2.5))", "0"),
             boolCase("eqC('中, '中)", "eqC(id('中), id('中))", "1"),

@@ -26,7 +26,10 @@ class LayoutTest : LumosTest() {
     }
 
     @Test
-    fun multilineVariantWithTrailingCommaCompiles() {
+    fun trailingCommaRulesAcceptValidForms() {
+        // 合法书写形态一次编译通过即满足(规则是书写层约束,无运行时行为)。
+        // 每段独立编译;失败时栈定位到对应调用行。
+        // 多行 variant + 尾逗号
         Compiler().emitLlvm(
             """
             variant Err {
@@ -36,6 +39,23 @@ class LayoutTest : LumosTest() {
             $main
             """.trimIndent(),
         )
+        // 单行 variant 无尾逗号
+        Compiler().emitLlvm("variant Err { bad, timeout } $main")
+        // 多行 enum 全尾逗号
+        Compiler().emitLlvm(
+            """
+            enum E {
+              [name: enum,
+               code: i32,],
+              [A, 1],
+            }
+            $main
+            """.trimIndent(),
+        )
+        // 单行 enum 无尾逗号
+        Compiler().emitLlvm("enum E { [name: enum, code: i32], [A, 1] } $main")
+        // 空列表豁免
+        Compiler().emitLlvm("variant Err { }\n$main")
     }
 
     @Test
@@ -47,11 +67,6 @@ class LayoutTest : LumosTest() {
             """.trimIndent(),
             "单行书写时不能有尾逗号",
         )
-    }
-
-    @Test
-    fun singleLineVariantWithoutTrailingCommaCompiles() {
-        Compiler().emitLlvm("variant Err { bad, timeout } $main")
     }
 
     @Test
@@ -124,32 +139,6 @@ class LayoutTest : LumosTest() {
             """.trimIndent(),
             "单行书写时不能有尾逗号",
         )
-    }
-
-    @Test
-    fun multilineEnumWithAllTrailingCommasCompiles() {
-        Compiler().emitLlvm(
-            """
-            enum E {
-              [name: enum,
-               code: i32,],
-              [A, 1],
-            }
-            $main
-            """.trimIndent(),
-        )
-    }
-
-    @Test
-    fun singleLineEnumWithoutTrailingCommasCompiles() {
-        Compiler().emitLlvm(
-            "enum E { [name: enum, code: i32], [A, 1] } $main",
-        )
-    }
-
-    @Test
-    fun emptyListsAreExempt() {
-        Compiler().emitLlvm("variant Err { }\n$main")
     }
 
     // ----- 表达式换行:括号外换行即中断,括号内任意换行 -----
