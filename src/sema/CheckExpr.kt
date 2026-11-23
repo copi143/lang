@@ -990,17 +990,20 @@ internal fun Check.arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
             return arrayLitElems(expr, target)
         }
     }
-    // 定长期望:结果类型携带长度(表示同构,长度是不变量)。
-    if (elem != null) {
-        val ty = arrayLitElems(expr, elem)
-        return if (wantSize != null && ty is SemaType.Array) SemaType.Array(ty.elem, wantSize) else ty
-    }
+    // 若无法推断元素类型（无显式标注亦无上下文期望），空数组需报错。
     if (elem == null && expr.elements.isEmpty()) {
         diagnostics.error(
             Category.Type, expr.span, "空数组字面量无法推断元素类型:请显式标注(如 i32#[])或提供期望类型"
         )
         return SemaType.Array(SemaType.Error)
     }
+
+    // 定长期望:结果类型携带长度(表示同构,长度是不变量)。
+    if (elem != null) {
+        val ty = arrayLitElems(expr, elem)
+        return if (wantSize != null && ty is SemaType.Array) SemaType.Array(ty.elem, wantSize) else ty
+    }
+
     // 首元素非伪但元素类型仍未定:按首元素定型(原推断路径)。
     val first0 = expr(expr.elements[0])
     if (first0 !is SemaType.Error && !first0.isArrayElemAllowed) {

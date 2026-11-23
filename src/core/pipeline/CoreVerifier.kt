@@ -669,13 +669,12 @@ class CoreVerifier(private val program: CoreProgram) {
         val runtimeIndices = fnType.params.indices.filter { fnType.params[it] !is SemaType.Mark }
         for (index in runtimeIndices) {
             val expected = fnType.params[index]
-            val callExpr = expr as CoreCallExpr
-            val actual: SemaType = callExpr.args[index].type
+            val actual: SemaType = expr.args[index].type
             failIf(
                 !typesCompatible(expected, actual),
                 stage,
                 "core-call-argument-type",
-                callExpr.args[index].span,
+                expr.args[index].span,
                 "函数 ${symbol.name} 的第 $index 个实参类型 $actual 与签名 $expected 不一致",
             )
         }

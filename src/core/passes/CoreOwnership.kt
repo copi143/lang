@@ -289,7 +289,7 @@ class CoreOwnership(private val program: CoreProgram) {
             if (decl.identity) {
                 // 检查字段是否包含自身类型（TypeAst 层面检查 NamedType）
                 for (field in decl.fields) {
-                    if (field.type is NamedType && (field.type as NamedType).name == decl.name) {
+                    if (field.type is NamedType && field.type.name == decl.name) {
                         recordDecision("Uniq", "ref_cycle", decl.name, "identity struct ${decl.name} 字段 ${field.name} 直接引用自身，必然泄漏", decl.span.toString())
                     }
                 }
