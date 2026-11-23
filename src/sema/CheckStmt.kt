@@ -86,13 +86,7 @@ internal fun Check.bindStmt(stmt: BindStmt) {
             return
         }
         stmt.tupleOf = ty.name
-        stmt.names.forEachIndexed { i, n ->
-            if (n != "_") {
-                val sym = LocalSymbol(n, elems[i], stmt.kind)
-                requireMarkVal(stmt.kind, elems[i], stmt.span)
-                define(sym, stmt.span)
-            }
-        }
+        stmt.names.forEachIndexed { i, pos -> bindPattern(pos, elems[i], stmt.kind) }
         return
     }
     val declaredTy = stmt.type?.let { resolveType(it) }
@@ -276,6 +270,57 @@ internal fun Check.checkUnusedCall(call: CallExpr) {
     }
 }
 
+/** 并行赋值的逐位目标校验:可写性/val 门/pin/元素型匹配(值不重查——RHS 只求值一次)。 */
+internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
+    when (target) {
+        is NameLValue -> {
+            val sym = lookup(target.name, target.span) ?: return
+            target.symbol = sym
+            when (sym) {
+                is LocalSymbol -> if (sym.kind == BindKind.Val) {
+                    diagnostics.error(Category.Alias, target.span, "val 绑定不可重绑定")
+                }
+
+                is ParamSymbol -> if (sym.kind == BindKind.Val) {
+                    diagnostics.error(Category.Alias, target.span, "val 参数不可重绑定")
+                }
+
+                else -> diagnostics.error(Category.Alias, target.span, "不能赋值给 ${target.name}")
+            }
+            if (sym in pinned) {
+                diagnostics.error(Category.Alias, target.span, "pin 作用域内禁止对 pinned 变量赋值")
+            }
+            expect(target.span, sym.type, elemTy)
+        }
+
+        is FieldLValue -> {
+            val recv = lvalueType(target.receiver) ?: return
+            val fieldTy = fieldType(recv, target.field, target.span) ?: return
+            if (!writable(target.receiver)) {
+                diagnostics.error(Category.Alias, target.span, "只读副本不能写字段")
+            }
+            expect(target.span, fieldTy, elemTy)
+        }
+
+        is IndexLValue -> {
+            val recv = lvalueType(target.receiver) ?: return
+            if (writesThroughIdentity(target.receiver)) {
+                requireActForIdentityWrite(target.span, "身份链数组下标")
+            } else if (!writable(target.receiver)) {
+                diagnostics.error(Category.Alias, target.span, "只读副本不能写下标")
+            }
+            expect(target.index.span, SemaType.I32, expr(target.index, expected = SemaType.I32))
+            expect(target.span, elemType(recv), elemTy)
+        }
+
+        is TupleLValue -> diagnostics.error(Category.Type, target.span, "并行赋值的目标位不能再是元组")
+
+        is DerefLValue -> diagnostics.error(
+            Category.Unimplemented, target.span, "指针解引用赋值第一版未实现(mut(T) 盒除外)",
+        )
+    }
+}
+
 internal fun Check.assign(stmt: AssignStmt) {
     // 复合赋值 x op= e:就地展开为 x = x op e(读-改-写)。
     // 下标位防双求值:目标链上的下标表达式必须是纯的(无调用)。
@@ -290,6 +335,31 @@ internal fun Check.assign(stmt: AssignStmt) {
         stmt.op = null
     }
     when (val t = stmt.target) {
+        is TupleLValue -> {
+            // 并行赋值:(t1, ..., tN) = e——RHS 求值一次(必须是元组),逐位写。
+            if (stmt.op != null) {
+                diagnostics.error(Category.Syntax, stmt.span, "并行赋值不支持复合形态")
+                return
+            }
+            val vt = expr(stmt.value)
+            val elems = (vt as? SemaType.Struct)?.name?.let { Tuples.elements(it) }
+            if (elems == null) {
+                diagnostics.error(
+                    Category.Type, stmt.span,
+                    "并行赋值的目标必须是元组(得到 ${TypeDisplay.type(vt)})",
+                )
+                return
+            }
+            if (t.targets.size != elems.size) {
+                diagnostics.error(
+                    Category.Type, stmt.span,
+                    "并行赋值的位数(${t.targets.size})与元组元数(${elems.size})不一致",
+                )
+                return
+            }
+            t.targets.forEachIndexed { i, target -> checkParallelTarget(target, elems[i]) }
+        }
+
         is NameLValue -> {
             val sym = lookup(t.name, t.span) ?: return
             t.symbol = sym
@@ -397,6 +467,7 @@ internal fun Check.writesThroughIdentity(lv: LValue): Boolean = when (lv) {
     is IndexLValue -> writesThroughIdentity(lv.receiver)
     is FieldLValue -> identityType(lvalueType(lv.receiver))
     is NameLValue -> identityType(lv.symbol?.type)
+    is TupleLValue -> lv.targets.any { writesThroughIdentity(it) }
 }
 
 /** 复合赋值的读侧重构:左值链回构为表达式(名字/字段/下标/解引用)。 */
@@ -405,6 +476,7 @@ internal fun lvalueAsExpr(lv: LValue): StandardExpr = when (lv) {
     is FieldLValue -> FieldExpr(lvalueAsExpr(lv.receiver), lv.field, lv.span)
     is IndexLValue -> IndexExpr(lvalueAsExpr(lv.receiver), lv.index, lv.span)
     is DerefLValue -> DerefExpr(lv.expr, lv.span)
+    is TupleLValue -> TupleExpr(null, lv.targets.map { lvalueAsExpr(it) }, lv.span)
 }
 
 /** 目标链上的下标表达式全部纯(无调用):复合赋值读/写各求值一次的防双求值门。 */
@@ -413,6 +485,7 @@ internal fun Check.compoundIndexesPure(lv: LValue): Boolean = when (lv) {
     is FieldLValue -> compoundIndexesPure(lv.receiver)
     is IndexLValue -> compoundIndexesPure(lv.receiver) && exprHasNoCall(lv.index)
     is DerefLValue -> true
+    is TupleLValue -> lv.targets.all { compoundIndexesPure(it) }
 }
 
 /** 表达式里不含任何调用(保守:fun 纯也不放行,教导先绑定下标)。 */

@@ -435,6 +435,7 @@ internal fun Check.validateStmt(stmt: Stmt, parentSafe: Boolean) {
 internal fun Check.validateLValue(lv: LValue, parentSafe: Boolean) {
     when (lv) {
         is NameLValue -> Unit
+        is TupleLValue -> lv.targets.forEach { validateLValue(it, parentSafe) }
         is FieldLValue -> validateLValue(lv.receiver, parentSafe)
         is IndexLValue -> {
             validateLValue(lv.receiver, parentSafe)
@@ -598,6 +599,7 @@ private class EscapeScan(private val paramName: String) {
         if (escaped) return
         when (lv) {
             is NameLValue -> Unit
+            is TupleLValue -> lv.targets.forEach(::scanLValue)
             is FieldLValue -> scanLValue(lv.receiver)
             is IndexLValue -> {
                 scanLValue(lv.receiver)

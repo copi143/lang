@@ -94,31 +94,22 @@ class Desugar(
         lambdaFrame: CoreFrame.Lambda?,
     ): List<CoreStmt> = when (stmt) {
         is BindStmt -> if (stmt.names != null) {
-            // 元组解构:绑定元组本体,再逐位字段读定义各名字("_" 跳过)。
+            // 元组解构:绑定元组本体,再按位模式递归展开(名字绑定/通配跳过/嵌套元组深入)。
             val elems = stmt.tupleOf?.let { lumos.sema.Tuples.elements(it) } ?: emptyList()
             val tupBind = CoreBindStmt(
                 BindKind.Val, stmt.name,
                 expr(stmt.value, functionFrame, lambdaFrame),
                 stmt.span,
             )
-            val fieldBinds = stmt.names.mapIndexedNotNull { i, n ->
-                if (n == "_") null else CoreBindStmt(
-                    stmt.kind, n,
-                    CoreFieldExpr(
-                        CoreNameExpr(
-                            stmt.name,
-                            lumos.ast.LocalSymbol(stmt.name, SemaType.Struct(stmt.tupleOf!!), BindKind.Val),
-                            SemaType.Struct(stmt.tupleOf!!),
-                            false,
-                            stmt.span,
-                        ),
-                        "$i",
-                        elems.getOrElse(i) { SemaType.Error },
-                        stmt.span,
-                    ),
-                    stmt.span,
-                    owned = elems.getOrNull(i)?.isObjType == true,
-                )
+            val tupRef = CoreNameExpr(
+                stmt.name,
+                lumos.ast.LocalSymbol(stmt.name, SemaType.Struct(stmt.tupleOf!!), BindKind.Val),
+                SemaType.Struct(stmt.tupleOf!!),
+                false,
+                stmt.span,
+            )
+            val fieldBinds = stmt.names.flatMapIndexed { i, pos ->
+                destructureBinds(pos, CoreFieldExpr(tupRef, "$i", elems.getOrElse(i) { SemaType.Error }, stmt.span), elems.getOrElse(i) { SemaType.Error })
             }
             listOf(tupBind) + fieldBinds
         } else {
@@ -132,11 +123,43 @@ class Desugar(
             )
         }
 
-        is AssignStmt -> listOf(CoreAssignStmt(
-            lvalue(stmt.target, functionFrame, lambdaFrame),
-            expr(stmt.value, functionFrame, lambdaFrame),
-            stmt.span,
-        ))
+        is AssignStmt -> if (stmt.target is TupleLValue) {
+            // 并行赋值:RHS 求值一次进临时元组,逐位从临时读出写目标(交换正确)。
+            val tup = stmt.target as TupleLValue
+            val vt = stmt.value.type as? SemaType.Struct
+            val elems = vt?.name?.let { lumos.sema.Tuples.elements(it) } ?: emptyList()
+            val tmpName = "<par@${stmt.span.line}:${stmt.span.col}>"
+            val tmpBind = CoreBindStmt(
+                BindKind.Val, tmpName,
+                expr(stmt.value, functionFrame, lambdaFrame),
+                stmt.span,
+            )
+            val writes = tup.targets.mapIndexed { i, t ->
+                CoreAssignStmt(
+                    lvalue(t, functionFrame, lambdaFrame),
+                    CoreFieldExpr(
+                        CoreNameExpr(
+                            tmpName,
+                            lumos.ast.LocalSymbol(tmpName, SemaType.Struct(vt!!.name), BindKind.Val),
+                            SemaType.Struct(vt.name),
+                            false,
+                            stmt.span,
+                        ),
+                        "$i",
+                        elems.getOrElse(i) { SemaType.Error },
+                        stmt.span,
+                    ),
+                    stmt.span,
+                )
+            }
+            listOf(tmpBind) + writes
+        } else {
+            listOf(CoreAssignStmt(
+                lvalue(stmt.target, functionFrame, lambdaFrame),
+                expr(stmt.value, functionFrame, lambdaFrame),
+                stmt.span,
+            ))
+        }
 
         is IfStmt -> listOf(CoreMultiBranch(
             listOf(
@@ -203,12 +226,30 @@ class Desugar(
         is UnsupportedStmt -> error("去糖遇到未实现语句: ${stmt.reason}")
     }
 
+    /** 解构位模式展开:名字绑定(owned 随元素型)、通配丢弃、嵌套元组递归深入。 */
+    private fun destructureBinds(pat: Pattern, value: CoreExpr, ty: SemaType): List<CoreStmt> = when (pat) {
+        is Pattern.Wildcard -> emptyList()
+        is Pattern.Name -> listOf(
+            CoreBindStmt(BindKind.Val, pat.name, value, pat.span, owned = ty.isObjType),
+        )
+
+        is Pattern.Tuple -> {
+            val elems = (ty as? SemaType.Struct)?.name?.let { lumos.sema.Tuples.elements(it) } ?: emptyList()
+            pat.elements.flatMapIndexed { i, sub ->
+                destructureBinds(sub, CoreFieldExpr(value, "$i", elems.getOrElse(i) { SemaType.Error }, sub.span), elems.getOrElse(i) { SemaType.Error })
+            }
+        }
+
+        else -> error("Desugar: 解构位不支持 ${pat::class.simpleName}")
+    }
+
     private fun lvalue(
         lvalue: LValue,
         functionFrame: CoreFrame.Function,
         lambdaFrame: CoreFrame.Lambda?,
     ): CoreLValue = when (lvalue) {
         is NameLValue -> CoreNameLValue(lvalue.name, lvalue.symbol, lvalue.span)
+        is TupleLValue -> error("Desugar: 并行赋值目标已在上方展开")
         is FieldLValue -> CoreFieldLValue(
             this.lvalue(lvalue.receiver, functionFrame, lambdaFrame),
             lvalue.field,

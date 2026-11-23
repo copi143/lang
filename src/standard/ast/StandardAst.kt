@@ -55,8 +55,8 @@ data class BindStmt(
     val type: TypeAst?,
     val value: StandardExpr,
     override val span: Span,
-    /** 元组解构形(val (a, _, b) = e):各位置名字("_" = 跳过);null = 普通绑定。 */
-    val names: List<String>? = null,
+    /** 元组解构形(val (a, _, (b, c)) = e):各位置模式(名字/通配/嵌套元组);null = 普通绑定。 */
+    val names: List<Pattern>? = null,
     /** Check 回填:解构目标的合成元组 struct 名。 */
     var tupleOf: String? = null,
 ) : Stmt
@@ -123,6 +123,9 @@ data class ExprStmt(val expr: StandardExpr, override val span: Span) : Stmt
 data class UnsupportedStmt(val reason: String, override val span: Span) : Stmt
 
 sealed interface LValue : StandardNode
+
+/** 并行赋值目标 (a, b) = e:RHS 求值一次后逐位写。 */
+data class TupleLValue(val targets: List<LValue>, override val span: Span) : LValue
 
 data class NameLValue(val name: String, override val span: Span) : LValue {
     var symbol: Symbol? = null

@@ -3,6 +3,7 @@ package lumos.core.passes
 import lumos.ast.*
 import lumos.ast.core.*
 import lumos.shared.diag.Span
+import lumos.sema.Tuples
 import lumos.sema.isObjType
 import java.math.BigInteger
 
@@ -44,14 +45,14 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
 
     private fun patternUsesTag(pattern: Pattern): Boolean = when (pattern) {
         is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
-        is Pattern.Wildcard, is Pattern.Struct -> false
+        is Pattern.Wildcard, is Pattern.Struct, is Pattern.Tuple -> false
         is Pattern.Int, is Pattern.Result, is Pattern.Bool, is Pattern.Char, is Pattern.Range -> true
         is Pattern.Or -> pattern.alternatives.any(::patternUsesTag)
         is Pattern.Name -> variantTags[pattern.name] != null
     }
 
     private fun patternCond(pattern: Pattern, tagName: String?, scrutRef: CoreExpr? = null): CoreExpr = when (pattern) {
-        is Pattern.Struct -> subPatternCond(pattern, scrutRef ?: name(tagName ?: "", SemaType.Error))
+        is Pattern.Struct, is Pattern.Tuple -> subPatternCond(pattern, scrutRef ?: name(tagName ?: "", SemaType.Error))
         is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
         is Pattern.Wildcard -> CoreBoolLit(true, SemaType.Bool, pattern.span)
         is Pattern.Int -> tagEq(tagName!!, pattern.value, pattern.span)  // BigInteger 重载
@@ -138,10 +139,10 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
                 }
             }
 
-            is Pattern.Struct -> out += subPatternBindings(
+            is Pattern.Struct, is Pattern.Tuple -> out += subPatternBindings(
                 pattern,
                 name(scrutName, scrutType, BindKind.Val),
-                pattern.name,
+                (scrutType as? SemaType.Struct)?.name ?: "",
             )
 
             else -> Unit
@@ -154,6 +155,14 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
 
     /** struct 模式与字段子模式的条件(字段值直比;不经过 tag 视图)。 */
     private fun subPatternCond(pattern: Pattern, value: CoreExpr): CoreExpr = when (pattern) {
+        is Pattern.Tuple -> {
+            val elems = (value.type as? SemaType.Struct)?.name?.let { Tuples.elements(it) } ?: emptyList()
+            pattern.elements.mapIndexed { i, sub ->
+                subPatternCond(sub, CoreFieldExpr(value, "$i", elems.getOrElse(i) { SemaType.Error }, pattern.span))
+            }.reduceOrNull { a, b -> CoreBinaryExpr(BinOp.And, a, b, SemaType.Bool, pattern.span) }
+                ?: CoreBoolLit(true, SemaType.Bool, pattern.span)
+        }
+
         is Pattern.Struct -> {
             val decl = structDeclOf(pattern.name)
             pattern.fields.map { (fname, sub) ->
@@ -190,6 +199,21 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
     /** struct 字段子模式绑定:名字绑到字段读;嵌套 struct 递归。 */
     private fun subPatternBindings(pattern: Pattern, value: CoreExpr, structName: String): List<CoreStmt> {
         val out = mutableListOf<CoreStmt>()
+        if (pattern is Pattern.Tuple) {
+            val elems = (value.type as? SemaType.Struct)?.name?.let { Tuples.elements(it) } ?: emptyList()
+            pattern.elements.forEachIndexed { i, sub ->
+                val read = CoreFieldExpr(value, "$i", elems.getOrElse(i) { SemaType.Error }, sub.span)
+                when (sub) {
+                    is Pattern.Name -> if (variantTags[sub.name] == null && sub.inner == null) {
+                        out += CoreBindStmt(BindKind.Val, sub.name, read, sub.span, owned = elems.getOrNull(i)?.isObjType == true)
+                    }
+
+                    is Pattern.Wildcard -> Unit
+                    is Pattern.Tuple -> out += subPatternBindings(sub, read, structName)
+                    else -> Unit
+                }
+            }
+        }
         if (pattern is Pattern.Struct) {
             val decl = structDeclOf(structName) ?: return out
             for ((fname, sub) in pattern.fields) {

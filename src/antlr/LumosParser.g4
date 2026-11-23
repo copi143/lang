@@ -161,14 +161,18 @@ stmt
 bindStmt
     : VAL NAME (COLON type)? ASSIGN expr
     | VAR NAME (COLON type)? ASSIGN expr
-    // 元组解构:val (a, _, b) = e(_ 通配);Check 定元素型,Desugar 展开字段读。
-    | (VAL | VAR) LPAREN tupleBindName (COMMA tupleBindName)+ RPAREN (COLON type)? ASSIGN expr
+    // 元组解构:val (a, _, (b, c)) = e(位 = 名字/通配/嵌套元组;Check 走 bindPattern)。
+    | (VAL | VAR) LPAREN tupleBindPattern (COMMA tupleBindPattern)+ RPAREN (COLON type)? ASSIGN expr
     ;
 
-tupleBindName: NAME;
+tupleBindPattern: NAME | LPAREN tupleBindPattern (COMMA tupleBindPattern)+ RPAREN;
 
 // 复合赋值:目标 op= 值。AstBuilder 展开为读-改-写(Check 保证下标纯性)。
-assignStmt: lvalue assignOp expr;
+// 并行赋值:(a, b) = e——RHS 求值一次后逐位写(交换 (a, b) = (b, a) 正确)。
+assignStmt
+    : lvalue assignOp expr
+    | LPAREN lvalue (COMMA lvalue)+ RPAREN ASSIGN expr
+    ;
 assignOp
     : ASSIGN
     | PLUSEQ | MINUSEQ | STAREQ | SLASHEQ | PERCENTEQ
@@ -209,6 +213,8 @@ matchArm: pattern (PIPE pattern)* (IF expr)? MATCHARROW expr;
 pattern
     : resultPattern
     | structPattern
+    | tuplePattern
+    | parenPattern
     | NUM DOTDOT NUM
     | NUM
     | TRUE
@@ -223,6 +229,10 @@ resultPattern: NAME DCOLON NAME LPAREN pattern RPAREN;
 // struct 模式 P#{ x: 子模式, y: _ }:未列字段忽略(通配)。
 structPattern: qualifiedName LSHARPLBRACE (fieldPattern | COMMA | nl)* RBRACE;
 fieldPattern: NAME COLON pattern (PIPE pattern)*;
+
+// 元组模式 (p1, p2)(arity >= 2);(p) 是分组 ≡ p,一元元组模式不存在。
+tuplePattern: LPAREN pattern (COMMA pattern)+ RPAREN;
+parenPattern: LPAREN pattern RPAREN;
 
 // 二元优先级(高到低):* /  →  + -  →  移位  →  关系  →  相等  →  &  →  ^  →  |  →  &&  →  ||  →  or-catch。
 // 移位写作 LT LT / GT GT 两个 token;泛型实参用后缀方括号 Name[...],与数组

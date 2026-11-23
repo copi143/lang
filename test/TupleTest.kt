@@ -120,6 +120,94 @@ class TupleTest : LumosTest() {
     }
 
     @Test
+    fun matchTuplePatterns() {
+        // 元组模式:字面量+绑定混合/双字面量/嵌套/嵌套+守卫。
+        runs(
+            """
+            fun divmod(a: i32, b: i32) -> (i32, i32) = (a / b, a % b)
+            act main() -> i32 {
+                print(match divmod(17, 5) {
+                    (3, r) => r * 10
+                    (q, _) => q
+                })
+                print(match divmod(7, 2) {
+                    (3, 1) => 100
+                    (q, r) => q * 10 + r
+                })
+                print(match ((1, 2), 3) {
+                    ((a, b), c) => a * 100 + b * 10 + c
+                    _ => 0
+                })
+                print(match ((1, 2), 3) {
+                    ((1, b), c) if b == 2 => b + c
+                    _ => 0
+                })
+                return 0
+            }
+            """.trimIndent(),
+            "20\n100\n123\n5\n",
+        )
+    }
+
+    @Test
+    fun nestedDestructure() {
+        runs(
+            """
+            fun pair3() -> ((i32, i32), i32) = ((1, 2), 3)
+            act main() -> i32 {
+                val ((a, b), c) = pair3()
+                print(a * 100 + b * 10 + c)
+                val (x, (_, y)) = (5, (7, 8))
+                print(x * 100 + y)
+                var (p, q) = (1, 2)
+                p += 10
+                q = q * q
+                print(p * 100 + q)
+                print(match pair3() {
+                    ((i, _), 3) => i + 40
+                    _ => 0
+                })
+                return 0
+            }
+            """.trimIndent(),
+            "123\n508\n1104\n41\n",
+        )
+    }
+
+    @Test
+    fun parallelAssignment() {
+        // 交换 / 元组值 / 混合位;val 门。
+        runs(
+            """
+            act main() -> i32 {
+                var a = 1
+                var b = 2
+                (a, b) = (b, a)
+                print(a * 10 + b)
+                (a, b) = (b + 100, a + 100)
+                print(a * 10 + b)
+                val t = (7, 8)
+                (a, b) = t
+                print(a * 10 + b)
+                var arr = array(2)
+                (a, arr[0]) = (50, 60)
+                print(a * 100 + arr[0])
+                return 0
+            }
+            """.trimIndent(),
+            "21\n1112\n78\n5060\n",
+        )
+        assertDiagnostic(
+            "act main() -> i32 {\n    val a = 1\n    (a, b) = (1, 2)\n    return 0\n}",
+            "val 绑定不可重绑定",
+        )
+        assertDiagnostic(
+            "act main() -> i32 {\n    (a, b) = 5\n    return 0\n}",
+            "并行赋值的目标必须是元组",
+        )
+    }
+
+    @Test
     fun defDomainNamedUnsupported() {
         assertDiagnostic(
             "def f() -> (i32, i32) = (1, 2)\nval K = f()\nact main() -> i32 { return 0 }",

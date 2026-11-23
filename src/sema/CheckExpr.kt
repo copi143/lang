@@ -1232,7 +1232,7 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
     return result ?: SemaType.Error
 }
 
-internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType) {
+internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType, kind: BindKind = BindKind.Val) {
     when (pattern) {
         is Pattern.Invalid -> diagnostics.error(Category.Syntax, pattern.span, pattern.reason)
         is Pattern.Result -> {
@@ -1243,6 +1243,25 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType) {
             } else if (pattern.inner !is Pattern.Wildcard && (pattern.inner !is Pattern.Name || pattern.inner.inner != null || pattern.inner.name in variants)) {
                 diagnostics.error(Category.Unimplemented, pattern.span, "Result 载荷模式暂只支持变量名或 _")
             } else bindPattern(pattern.inner, if (pattern.variant == "ok") scrut.ok else scrut.err)
+        }
+
+        is Pattern.Tuple -> {
+            if (!Tuples.isTuple(scrut)) {
+                diagnostics.error(
+                    Category.Type, pattern.span,
+                    "元组模式匹配元组类型(得到 ${TypeDisplay.type(scrut)})",
+                )
+                return
+            }
+            val elems = Tuples.elements((scrut as SemaType.Struct).name) ?: return
+            if (pattern.elements.size != elems.size) {
+                diagnostics.error(
+                    Category.Type, pattern.span,
+                    "元组模式的位数(${pattern.elements.size})与元组元数(${elems.size})不一致",
+                )
+                return
+            }
+            pattern.elements.forEachIndexed { i, sub -> bindPattern(sub, elems[i]) }
         }
 
         is Pattern.Struct -> {
@@ -1326,7 +1345,7 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType) {
             } else if (pattern.inner != null) {
                 diagnostics.error(Category.Name, pattern.span, "未知变体 ${pattern.name}")
             } else {
-                define(LocalSymbol(pattern.name, scrut, BindKind.Val), pattern.span)
+                define(LocalSymbol(pattern.name, scrut, kind), pattern.span)
             }
         }
     }

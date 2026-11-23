@@ -92,6 +92,7 @@ internal abstract class StandardWalker {
 
     private fun lvalue(lv: LValue): Unit = when (lv) {
         is NameLValue -> onNameLValue(lv)
+        is TupleLValue -> lv.targets.forEach(::lvalue)
         is FieldLValue -> lvalue(lv.receiver)
         is IndexLValue -> {
             lvalue(lv.receiver)

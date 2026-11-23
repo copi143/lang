@@ -281,10 +281,16 @@ class AstBuilder {
 
     private fun stmt(ctx: LumosParser.StmtContext): Stmt = when {
         ctx.bindStmt() != null -> bind(ctx.bindStmt())
-        ctx.assignStmt() != null -> AssignStmt(
-            lvalue(ctx.assignStmt().lvalue()), expr(ctx.assignStmt().expr()), span(ctx),
-            compoundOp(ctx.assignStmt().assignOp()),
-        )
+        ctx.assignStmt() != null -> {
+            val lvs = ctx.assignStmt().lvalue()
+            val value = expr(ctx.assignStmt().expr())
+            if (lvs.size > 1) {
+                // 并行赋值:(a, b) = e(无复合形态)。
+                AssignStmt(TupleLValue(lvs.map { lvalue(it) }, span(ctx)), value, span(ctx))
+            } else {
+                AssignStmt(lvalue(lvs[0]), value, span(ctx), compoundOp(ctx.assignStmt().assignOp()))
+            }
+        }
 
         ctx.withStmt() != null -> {
             val ws = ctx.withStmt()
@@ -337,16 +343,25 @@ class AstBuilder {
             ctx.VAL() != null -> BindKind.Val
             else -> BindKind.Var
         }
-        // 元组解构:名字位占位(内部名不可书写),元素名与通配走 names。
-        if (ctx.tupleBindName().isNotEmpty()) {
+        // 元组解构:名字位占位(内部名不可书写),位模式(名字/通配/嵌套)走 names。
+        if (ctx.tupleBindPattern().isNotEmpty()) {
             val sp = span(ctx)
             return BindStmt(
                 kind, "<tup@${sp.line}:${sp.col}>",
                 ctx.type()?.let { type(it) }, expr(ctx.expr()), sp,
-                names = ctx.tupleBindName().map { it.NAME().text },
+                names = ctx.tupleBindPattern().map { destructurePos(it) },
             )
         }
         return BindStmt(kind, ctx.NAME().text, ctx.type()?.let { type(it) }, expr(ctx.expr()), span(ctx))
+    }
+
+    /** 解构位 → 模式:名字("_" = 通配)或嵌套元组。 */
+    private fun destructurePos(ctx: LumosParser.TupleBindPatternContext): Pattern {
+        if (ctx.NAME() != null) {
+            val name = ctx.NAME().text
+            return if (name == "_") Pattern.Wildcard(span(ctx)) else Pattern.Name(name, null, span(ctx))
+        }
+        return Pattern.Tuple(ctx.tupleBindPattern().map { destructurePos(it) }, span(ctx))
     }
 
     private fun ifStmt(ctx: LumosParser.IfStmtContext): IfStmt {
@@ -715,6 +730,13 @@ class AstBuilder {
         ctx.resultPattern() != null -> ctx.resultPattern().let {
             Pattern.Result(it.NAME(0).text, it.NAME(1).text, pattern(it.pattern()), span(it))
         }
+
+        ctx.tuplePattern() != null -> Pattern.Tuple(
+            ctx.tuplePattern().pattern().map { pattern(it) },
+            span(ctx),
+        )
+
+        ctx.parenPattern() != null -> pattern(ctx.parenPattern().pattern())
 
         ctx.structPattern() != null -> ctx.structPattern().let {
             Pattern.Struct(

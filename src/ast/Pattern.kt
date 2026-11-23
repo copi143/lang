@@ -24,6 +24,9 @@ sealed interface Pattern : SharedNode {
     data class Name(val name: String, val inner: Pattern?, override val span: Span) : Pattern
     data class Result(val qualifier: String, val variant: String, val inner: Pattern, override val span: Span) : Pattern
 
+    /** 元组模式 (p1, p2):arity >= 2;(p) 分组归一为 p。 */
+    data class Tuple(val elements: List<Pattern>, override val span: Span) : Pattern
+
     /** struct 模式 P#{ x: 子模式 }:未列字段按通配处理(忽略)。 */
     data class Struct(
         val name: String,

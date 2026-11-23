@@ -455,6 +455,7 @@ class CoreEval(private val program: CoreProgram) {
             is Pattern.Range -> v is CVal.I && p.lo <= v.v && v.v < p.hi
             is Pattern.Or -> p.alternatives.any { matchPattern(it, v) }
             is Pattern.Struct -> throw abort(p.span, "def 求值暂不支持 struct 模式（${p.name}）")
+            is Pattern.Tuple -> throw abort(p.span, "def 求值暂不支持元组模式")
             is Pattern.Name -> throw abort(p.span, "def 求值暂不支持变体模式（${p.name}）")
 
             is Pattern.Result -> throw abort(p.span, "def 求值暂不支持 Result 模式")
