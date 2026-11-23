@@ -153,7 +153,7 @@ ffi act c_unregister(cb: [U Callback]) end
 3. `ffi struct` 属非托管值：帧内按值复制、逃逸动作（返回、lambda 捕获、`esc` 实参）被 Check 拒绝；C 返回结构经调用点物化。
 4. `with` 资源作用域自动插入结束调用属后续扩展条目（§10 未选择方案 4）；当前版本结束调用由程序显式书写。
 
-状态：未实施（期 4）。当前实现的全部指针参数按 `borrow` 处理（`src/core/lowering/LowerFfi.kt`、`src/low/FfiAbi.kt`）。
+状态：已实现（期 4，2026-11-23）。`escapeMarker` 语法/解析/语义/签名计划/校验全链路；`CoreOwnership` 中逃逸窗口配对与 `checkUnclosedEscapeWindows` 资源警告；`detectReferenceCycles` 环路径警告。`src/core/lowering/LowerFfi.kt`、`src/low/FfiAbi.kt` 中的 Low 层 FFI 指针传递仍按现有 borrow 语义处理，不受 Core 层 escape window 追踪影响。
 
 ## 8. 运行时契约的升格
 

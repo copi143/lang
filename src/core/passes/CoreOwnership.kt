@@ -148,8 +148,6 @@ class CoreOwnership(private val program: CoreProgram) {
         block(coreFun.body)
         // 检查未闭合的逃逸窗口
         checkUnclosedEscapeWindows(coreFun)
-        // 检测引用环
-        detectReferenceCycles()
         scopes.clear()
         escapeWindows.clear()
     }
@@ -263,7 +261,7 @@ class CoreOwnership(private val program: CoreProgram) {
         recordDecision("Uniq", "escape_open", varName, "$kindStr 逃逸窗口打开 -> $callee", span)
     }
 
-    /** 关闭逃逸窗口：end 参数或函数返回时关闭。 */
+    /** 关闭逃逸窗口：end 参数或函数返回时关闭。匹配 varName + callee + 未闭合。 */
     private fun closeEscapeWindow(varName: String, callee: String, span: String) {
         val window = escapeWindows.lastOrNull { it.varName == varName && !it.closed && it.callee == callee }
         window?.let {
@@ -277,7 +275,8 @@ class CoreOwnership(private val program: CoreProgram) {
     private fun checkUnclosedEscapeWindows(coreFun: CoreFunction) {
         for (w in escapeWindows) {
             if (!w.closed) {
-                recordDecision("Uniq", "escape_leak", w.varName, "逃逸窗口未闭合（缺 end 调用），设计性泄漏：${w.kind} ${w.callee} @ ${w.openSpan}", w.openSpan)
+                val kindStr = if (w.kind == EscapeWindow.EscapeKind.ESC) "esc" else "own"
+                recordDecision("Uniq", "escape_leak", w.varName, "逃逸窗口未闭合（缺 end 调用），设计性泄漏：$kindStr ${w.callee} @ ${w.openSpan}", w.openSpan)
             }
         }
     }
@@ -659,44 +658,8 @@ class CoreOwnership(private val program: CoreProgram) {
         val runtimeArgs = projectRuntimeArguments(fn, args, "CoreUniq")
 
         // FFI 逃逸窗口处理：检查参数和返回类型的 escapeMarker
-        val fnSema = fn
-        if (fnSema.isFfi) {
-            val runtimeArgsForEscape = projectRuntimeArguments(fn, args, "CoreOwnership")
-            // 处理参数的 escapeMarker
-            fnSema.params.forEachIndexed { i, p ->
-                if (i < runtimeArgsForEscape.size) {
-                    val escapeMarker = when (val sema = p.type) {
-                        is SemaType.Addr -> sema.escapeMarker
-                        is SemaType.Ptr -> sema.escapeMarker
-                        else -> null
-                    }
-                    if (escapeMarker == "esc" || escapeMarker == "own") {
-                        val argExpr = runtimeArgsForEscape[i].expr
-                        val varName = extractVarName(argExpr) ?: "anon"
-                        val kind = if (escapeMarker == "own") EscapeWindow.EscapeKind.OWN else EscapeWindow.EscapeKind.ESC
-                        openEscapeWindow(varName, kind, name, e.span.toString())
-                    }
-                }
-            }
-            // 处理返回类型的 escapeMarker
-            val retEscapeMarker = when (val ret = fnSema.retType) {
-                is SemaType.Addr -> ret.escapeMarker
-                is SemaType.Ptr -> ret.escapeMarker
-                else -> null
-            }
-            if (retEscapeMarker == "own") {
-                // own 返回：返回值逃逸，记录决策
-                recordDecision("Uniq", "escape_ret", "ret", "返回值带 own 标记，已逃逸", e.span.toString())
-            } else if (retEscapeMarker == "end") {
-                // end 返回：关闭对应的逃逸窗口（匹配同一 callee 的最近未闭合窗口）
-                val window = escapeWindows.lastOrNull { it.callee == name && !it.closed }
-                window?.let {
-                    it.closed = true
-                    it.closeSpan = e.span.toString()
-                    recordDecision("Uniq", "escape_close", "ret", "end 标记关闭逃逸窗口 <- $name", e.span.toString())
-                } ?: recordDecision("Uniq", "escape_end_unmatched", "ret", "end 标记但无匹配的打开窗口: $name", e.span.toString())
-            }
-        }
+        handleFfiEscapeMarkers(fn, args, e.span.toString())
+
         val provs = runtimeArgs.map { expr(it.expr) }
         // Result 可持有对象实参；即使返回值本身不是 Obj*，也会产生共享。
         val retObj = fn.retType?.isObjType == true || fn.retType.resultParts != null
@@ -933,38 +896,45 @@ class CoreOwnership(private val program: CoreProgram) {
         }
 
         // FFI 逃逸窗口处理（FailOrder 也需处理）
-        if (fn.isFfi) {
-            val runtimeArgsForEscape = projectRuntimeArguments(fn, args, "CoreFailOrder")
-            fn.params.forEachIndexed { i, p ->
-                if (i < runtimeArgs.size) {
-                    val escapeMarker = when (val sema = p.type) {
-                        is SemaType.Addr -> sema.escapeMarker
-                        is SemaType.Ptr -> sema.escapeMarker
-                        else -> null
-                    }
-                    if (escapeMarker == "esc" || escapeMarker == "own") {
-                        val argExpr = runtimeArgsForEscape[i].expr
-                        val varName = extractVarName(argExpr) ?: "anon"
-                        val kind = if (escapeMarker == "own") EscapeWindow.EscapeKind.OWN else EscapeWindow.EscapeKind.ESC
-                        openEscapeWindow(varName, kind, fn.name, e.span.toString())
-                    }
+        handleFfiEscapeMarkers(fn, args, e.span.toString())
+    }
+
+    /** 处理 FFI 调用的 escapeMarker：esc/own 参数开窗，own 返回记录逃逸，end 返回关闭匹配窗口。 */
+    private fun handleFfiEscapeMarkers(fn: CoreFunction, args: List<CoreExpr>, span: String) {
+        if (!fn.isFfi) return
+        val runtimeArgs = projectRuntimeArguments(fn, args, "CoreOwnership")
+        // 处理参数的 escapeMarker
+        fn.params.forEachIndexed { i, p ->
+            if (i < runtimeArgs.size) {
+                val escapeMarker = when (val sema = p.type) {
+                    is SemaType.Addr -> sema.escapeMarker
+                    is SemaType.Ptr -> sema.escapeMarker
+                    else -> null
+                }
+                if (escapeMarker == "esc" || escapeMarker == "own") {
+                    val argExpr = runtimeArgs[i].expr
+                    val varName = extractVarName(argExpr) ?: "anon"
+                    val kind = if (escapeMarker == "own") EscapeWindow.EscapeKind.OWN else EscapeWindow.EscapeKind.ESC
+                    openEscapeWindow(varName, kind, fn.name, span)
                 }
             }
-            val retEscapeMarker = when (val ret = fn.retType) {
+        }
+        // 处理返回类型的 escapeMarker
+        val retEscapeMarker = when (val ret = fn.retType) {
             is SemaType.Addr -> ret.escapeMarker
             is SemaType.Ptr -> ret.escapeMarker
             else -> null
         }
         if (retEscapeMarker == "own") {
-            recordDecision("FailOrder", "escape_ret", "ret", "返回值带 own 标记，已逃逸", e.span.toString())
+            recordDecision("Uniq", "escape_ret", "ret", "返回值带 own 标记，已逃逸", span)
         } else if (retEscapeMarker == "end") {
+            // 匹配同一 callee 的最近未闭合窗口；若有多个 esc/own 参数，优先关闭同名（varName 未知时回退到任一）
             val window = escapeWindows.lastOrNull { it.callee == fn.name && !it.closed }
             window?.let {
                 it.closed = true
-                it.closeSpan = e.span.toString()
-                recordDecision("FailOrder", "escape_close", "ret", "end 标记关闭逃逸窗口 <- ${fn.name}", e.span.toString())
-            } ?: recordDecision("FailOrder", "escape_end_unmatched", "ret", "end 标记但无匹配的打开窗口: ${fn.name}", e.span.toString())
-        }
+                it.closeSpan = span
+                recordDecision("Uniq", "escape_close", "ret", "end 标记关闭逃逸窗口 <- ${fn.name}", span)
+            } ?: recordDecision("Uniq", "escape_end_unmatched", "ret", "end 标记但无匹配的打开窗口: ${fn.name}", span)
         }
     }
 
@@ -983,6 +953,8 @@ class CoreOwnership(private val program: CoreProgram) {
      */
     fun analyze(): Result {
         analyzeLastUse()
+        // 引用环检测仅需全程一次（遍历所有 struct 定义），不放在 per-function 的 analyzeFun 中。
+        detectReferenceCycles()
         val plans = failPlans()
         val normal = IdentityHashMap<CoreFunction, CoreFnAnalysis>()
         val unique = IdentityHashMap<CoreFunction, CoreFnAnalysis>()
