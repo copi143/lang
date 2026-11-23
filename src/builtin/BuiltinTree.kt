@@ -56,13 +56,17 @@ object BuiltinTree {
             }
 
             for ((segments, sema) in types) {
-                when (sema) {
-                    SemaType.Bool -> alias("bool", segments)
-                    SemaType.Char -> alias("char", segments)
-                    SemaType.Str -> alias("string", segments)
-                    SemaType.Name -> alias("name", segments)
+                // 语义域类型(usize/isize)不占 i/u 名位:它们的裸名就是自己的名字
+                // (u64 与 usize 是 64 位无符号的两种语义位,数值梯子只认 uNN)。
+                val decl = BuiltinTypes.decls[segments.last()]
+                when {
+                    decl?.semanticDomain == true -> alias(decl.name, segments)
+                    sema is SemaType.Bool -> alias("bool", segments)
+                    sema is SemaType.Char -> alias("char", segments)
+                    sema is SemaType.Str -> alias("string", segments)
+                    sema is SemaType.Name -> alias("name", segments)
                     // 浮点的裸名是 fNN(尾段统一登记),不占 i/u 名位。
-                    is SemaType.Bits -> if (sema.arith != NumArith.Float) alias(
+                    sema is SemaType.Bits -> if (sema.arith != NumArith.Float) alias(
                         (if (sema.arith == NumArith.Unsigned) "u" else "i") + sema.width,
                         segments,
                     )

@@ -23,6 +23,8 @@ class NumberLiteralTest : LumosTest() {
     fun intWithSuffix() {
         assertEquals(NumLit.Int(java.math.BigInteger.valueOf(42L), "i64"), NumberLiterals.parse("42'i64"))
         assertEquals(NumLit.Int(java.math.BigInteger.valueOf(1L), "u8"), NumberLiterals.parse("1'u8"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(10L), "usize"), NumberLiterals.parse("10'usize"))
+        assertEquals(NumLit.Int(java.math.BigInteger.valueOf(5L), "isize"), NumberLiterals.parse("5'isize"))
     }
 
     @Test
@@ -137,6 +139,10 @@ class NumberLiteralTest : LumosTest() {
         // 后缀拆分回归:带后缀字面量正常通过全流程(emitLlvm 成功即止,不依赖 clang)。
         Compiler().emitLlvm(
             "fun f() -> i64 { return 42'i64 } act main -> i32 { val d = 1.5'f64; return 0 }",
+        )
+        // usize/isize 后缀:词法提取 tag,Check 经 byName 解析为 SemaType.USIZE/ISIZE。
+        Compiler().emitLlvm(
+            "fun f() -> usize { return 42'usize } act main -> i32 { val x = 100'usize; val y = 5'isize; return 0 }",
         )
     }
 

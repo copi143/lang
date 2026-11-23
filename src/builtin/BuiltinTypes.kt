@@ -24,11 +24,16 @@ object BuiltinTypes {
         val doc: String,
         /** 布局层第一版开放的标量域(flat 字段/表列白名单);非全量内建开放。 */
         val layoutScalar: Boolean = false,
+        /** 不参与 i/uNN 数值预导入派生(语义域类型:usize/isize 不与数值梯子同位)。 */
+        val semanticDomain: Boolean = false,
     )
 
     private fun i(width: Int) = SemaType.Bits(width, bitwise = true, shift = true, arith = NumArith.Signed)
     private fun u(width: Int) = SemaType.Bits(width, bitwise = true, shift = true, arith = NumArith.Unsigned)
     private fun f(width: Int) = SemaType.Bits(width, bitwise = false, shift = false, arith = NumArith.Float)
+
+    /** 名字 → Decl(树/预导入派生回查;含 semanticDomain 等元数据)。 */
+    val decls: Map<String, Decl> by lazy { all.associateBy { it.name } }
 
     val all: List<Decl> = listOf(
         Decl("i8", i(8), "8 位有符号整数", layoutScalar = true),
@@ -47,6 +52,8 @@ object BuiltinTypes {
         Decl("char", SemaType.Char, "Unicode 标量值", layoutScalar = true),
         Decl("name", SemaType.Name, "静态名称(NUL 结尾只读字节)", layoutScalar = true),
         Decl("string", SemaType.Str, "UTF-8 文本(引用计数对象)"),
+        Decl("usize", SemaType.USIZE, "机器字宽无符号整数(对象大小/长度/字节计数)", layoutScalar = true, semanticDomain = true),
+        Decl("isize", SemaType.ISIZE, "机器字宽有符号整数(指针偏移/索引差值)", layoutScalar = true, semanticDomain = true),
         Decl("Unit", SemaType.Unit, "无值"),
     )
 

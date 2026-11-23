@@ -93,6 +93,10 @@ sealed interface SemaType {
         val I64 = Bits(64, bitwise = true, shift = true, arith = NumArith.Signed)
         val U8 = Bits(8, bitwise = true, shift = true, arith = NumArith.Unsigned)
         val F64 = Bits(64, bitwise = false, shift = false, arith = NumArith.Float)
+        /** 对象大小/长度(无符号,固定 64 位);len、数组长度、字节大小等语义域。 */
+        val USIZE = Bits(64, bitwise = true, shift = true, arith = NumArith.Unsigned)
+        /** 指针偏移/索引差值(有符号,固定 64 位);ptr - ptr、负偏移等语义域。 */
+        val ISIZE = Bits(64, bitwise = true, shift = true, arith = NumArith.Signed)
     }
 }
 
