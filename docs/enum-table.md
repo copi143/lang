@@ -119,7 +119,7 @@ HttpStatus.by_code(404)   // -> HttpStatus or NotFound
 - 行数访问的写法。路线 A，`len(HttpStatus)`；路线 B，`HttpStatus.count`；路线 C，不提供行数访问。
 - 反查函数命名。路线 A，`by_code`；路线 B，`from_code`。
 - `name` 类型的推广范围。路线 A，推广到函数名、字段名与模块名；路线 B，限定为表 enum 的 `name` 列。
-- 表 enum 与规划中 SDL 的统一。路线 A，本表作为 SDL 的第一个内建特例；路线 B，表 enum 与 SDL 独立演进。
+- 表 enum 与规划中 DSL 的统一。路线 A，本表作为 DSL 的第一个内建特例；路线 B，表 enum 与 DSL 独立演进。
 - 列类型的嵌套能力。路线 A，允许嵌套表 enum 的行号引用；路线 B，列类型限定为标量列与 `string`。
 
 ## 验证计划
