@@ -107,16 +107,23 @@ typePrimary
     : tupleType
     | PP qualifiedName
     | DCOLON qualifiedName
-    | ADDR LBRACK type RBRACK
+    | ADDR LBRACK type RBRACK escapeMarker?
     | LBRACK RBRACK type
     | LBRACK arraySize RBRACK type
-    | LBRACK type RBRACK
+    | LBRACK type RBRACK escapeMarker?
     | MUT LPAREN type RPAREN
     | funType
     | actType
     | qualifiedName LBRACK type (COMMA type)* RBRACK
     | qualifiedName
     | LPAREN type RPAREN
+    ;
+
+escapeMarker
+    : ESC   // 'esc' - escapes beyond call
+    | OWN   // 'own' - C returns ownership (only on return)
+    | END   // 'end' - closes escape window
+    | BORROW // 'borrow' - explicit borrow (default, rarely needed)
     ;
 
 // 元组类型 (T1, T2, ...):arity >= 2;(T) 是 ParenType ≡ T,一元元组不存在。

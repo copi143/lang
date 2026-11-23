@@ -48,6 +48,11 @@ PIN: 'pin';
 TRUE: 'true';
 FALSE: 'false';
 ADDR: 'Addr';
+
+ESC: 'esc';
+OWN: 'own';
+END: 'end';
+BORROW: 'borrow';
 AS: 'as';
 ASQ: 'as?';
 TO: 'to';

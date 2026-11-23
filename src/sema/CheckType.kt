@@ -211,12 +211,12 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
 
     is PtrType -> {
         val inner = resolveType(ast.inner)
-        if (inner is SemaType.Error) SemaType.Error else SemaType.Ptr(inner)
+        if (inner is SemaType.Error) SemaType.Error else SemaType.Ptr(inner, ast.escapeMarker)
     }
 
     is AddrType -> {
         val inner = resolveType(ast.inner)
-        if (inner is SemaType.Error) SemaType.Error else SemaType.Addr(inner)
+        if (inner is SemaType.Error) SemaType.Error else SemaType.Addr(inner, ast.escapeMarker)
     }
 
     is ParenType -> {

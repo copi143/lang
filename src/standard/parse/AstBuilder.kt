@@ -420,7 +420,11 @@ class AstBuilder {
         if (ctx.actType() != null) return actType(ctx.actType())
         if (ctx.tupleType() != null) return lumos.ast.TupleType(ctx.tupleType().type().map { type(it) }, span(ctx))
         if (ctx.MUT() != null) return lumos.ast.MutType(type(ctx.type(0)), span(ctx))
-        if (ctx.ADDR() != null) return AddrType(type(ctx.type(0)), span(ctx))
+        if (ctx.ADDR() != null) {
+            val inner = type(ctx.type(0))
+            val escape = ctx.escapeMarker()?.getChild(0)?.text
+            return AddrType(type(ctx.type(0)), span(ctx), escapeMarker = escape)
+        }
         if (ctx.arraySize() != null) return ArrayType(ctx.arraySize().text, type(ctx.type(0)), span(ctx))
         if (ctx.qualifiedName() != null) {
             val args = ctx.type().map { type(it) }
@@ -431,7 +435,8 @@ class AstBuilder {
             return ParenType(type(ctx.type(0)), span(ctx))
         }
         val inner = type(ctx.type(0))
-        return if (ctx.getChild(1).text == "]") SliceType(inner, span(ctx)) else PtrType(inner, span(ctx))
+        val escape = ctx.escapeMarker()?.getChild(0)?.text
+        return if (ctx.getChild(1).text == "]") SliceType(inner, span(ctx)) else PtrType(inner, span(ctx), escapeMarker = escape)
     }
 
     private fun funType(ctx: LumosParser.FunTypeContext): TypeAst {

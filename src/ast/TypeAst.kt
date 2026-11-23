@@ -16,7 +16,8 @@ data class BuiltinPathType(val segments: List<String>, override val span: Span) 
 
 data class NamedType(val name: String, val args: List<TypeAst> = emptyList(), override val span: Span) : TypeAst
 
-data class PtrType(val inner: TypeAst, override val span: Span) : TypeAst
+/** 逃逸标记:borrow(默认,隐式)/esc/own/end。仅对 PtrType/AddrType 有意义。 */
+data class PtrType(val inner: TypeAst, override val span: Span, val escapeMarker: String? = null) : TypeAst
 
 /** 身份盒类型 mut(T)。 */
 data class MutType(val inner: TypeAst, override val span: Span) : TypeAst
@@ -28,7 +29,7 @@ data class SliceType(val inner: TypeAst, override val span: Span) : TypeAst
 
 data class ArrayType(val size: String, val inner: TypeAst, override val span: Span) : TypeAst
 
-data class AddrType(val inner: TypeAst, override val span: Span) : TypeAst
+data class AddrType(val inner: TypeAst, override val span: Span, val escapeMarker: String? = null) : TypeAst
 
 data class OrType(val ok: TypeAst, val err: TypeAst, override val span: Span) : TypeAst
 
