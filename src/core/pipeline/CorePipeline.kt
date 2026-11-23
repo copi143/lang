@@ -142,7 +142,12 @@ class CorePipeline(
             )
         },
         CorePassStep("CoreUniq", CoreForm.Monomorphic, CoreForm.Analyzed) { p ->
-            val uniq = CoreUniq(p).analyze()
+            // 期 4 接线:唯一性格与逃逸窗口检查统一走 CoreOwnership
+            // (diff 测试 CoreOwnershipDiffTest 锁定与 CoreUniq 的投影等价)。
+            val ownership = CoreOwnership(p)
+            ownership.detectReferenceCycles()
+            val uniq = ownership.analyzeUniq()
+            val ownershipDecisions = p.ownershipDecisions + ownership.decisions
             p.copy(
                 functions = p.functions.map { fn ->
                     val normal = uniq.normal[fn] ?: missingAnalysisResult(
@@ -172,6 +177,7 @@ class CorePipeline(
                         analysisState = fn.analysisState.copy(uniqComplete = true),
                     )
                 },
+                ownershipDecisions = ownershipDecisions,
             )
         },
     )

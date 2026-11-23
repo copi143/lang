@@ -153,9 +153,12 @@ ffi act c_unregister(cb: [U Callback]) end
 3. `ffi struct` 属非托管值：帧内按值复制、逃逸动作（返回、lambda 捕获、`esc` 实参）被 Check 拒绝；C 返回结构经调用点物化。
 4. `with` 资源作用域自动插入结束调用属后续扩展条目（§10 未选择方案 4）；当前版本结束调用由程序显式书写。
 
-状态：已实现（期 4，2026-11-23）。**注意**：逃逸窗口检查当前位于
-`CoreOwnership.analyze()`（含 `analyzeVariant` 全量路径），管线分步路径只调
-`analyzeLastUse()` + 独立的 `CoreUniq`——逃逸检查接入生产管线属于待接线项。
+状态：已实现（期 4，2026-11-23）并**已接入生产管线**（2026-11-24）：管线
+`CoreUniq` 步骤改走 `CoreOwnership.analyzeUniq()`（含逃逸窗口检查）+
+`detectReferenceCycles()`——与旧 `CoreUniq` 的投影等价由
+`CoreOwnershipDiffTest` 锁定。escape 决策进 `CoreProgram.ownershipDecisions`
+（CLI dump/LSP hover 同源）。已知边界:escape 决策的名字位是 ANF 临时
+（hover 按名字匹配暂不覆盖 escape,记录在案）。
 
 LSP hover 已显示所有权决策（move@末次使用等,2026-11-24）：`CoreOwnership`
 采集决策链进 `CoreProgram.ownershipDecisions`,`SymbolQuery.hoverDocs` 构建

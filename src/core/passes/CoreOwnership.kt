@@ -289,7 +289,7 @@ class CoreOwnership(private val program: CoreProgram) {
     }
 
     /** 检测引用环：identity 字段指回自身。 */
-    private fun detectReferenceCycles() {
+    fun detectReferenceCycles() {
         // 简化实现：检查 identity struct 字段是否直接或间接指向自身
         // 完整实现需要构建对象图并做环检测
         for (decl in program.decls.filterIsInstance<StructDecl>()) {
