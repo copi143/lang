@@ -1053,3 +1053,28 @@ static void map_release_entries(Obj *m) {
         }
     }
 }
+
+/* ---- FFI 指针域的括号律原语([[N]T] 数组视图 / [T] 单元素) ----
+ * x[] 取全体 / x[y] 选一;读上下文按值读出(边界拷贝),写上下文原位。
+ * 越界与数组下标同语义:die("index out of bounds")。
+ */
+
+/* 数组视图定址:base + i*elem_bytes,越界 trap。返回裸槽地址(非 Obj)。 */
+unsigned char *rt_ptr_slot(unsigned char *base, int32_t i, int32_t n, int32_t elem_bytes) {
+    if (i < 0 || i >= n) die("index out of bounds");
+    return base + (size_t)i * (size_t)elem_bytes;
+}
+
+/* 整数组读:从 FFI 内存构造平铺标量数组(n 个 elem_bytes 字节的槽)。 */
+Obj *rt_arr_from_mem(unsigned char *src, int32_t n, int32_t elem_bytes) {
+    if (!src) die("null ffi array view");
+    Obj *arr = rt_new_array(n, elem_bytes);
+    memcpy(arr->payload, src, (size_t)n * (size_t)elem_bytes);
+    return arr;
+}
+
+/* 整数组写:把 lumos 数组的 payload 拷进 FFI 内存(长度由视图类型保证匹配)。 */
+void rt_mem_from_arr(unsigned char *dst, Obj *arr) {
+    if (!dst || !arr) die("null ffi array view/store");
+    memcpy(dst, arr->payload, (size_t)arr->payload_size);
+}

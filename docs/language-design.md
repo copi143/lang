@@ -218,7 +218,21 @@ act update(st: St) -> i32 or Err { st.xs[0] = 8 ; fail Err }
 
 `[T]` 是指向一个有效元素的原始指针；所有权与可空性都不属于该类型。`Addr[T]` 是 native 地址，有效元素由调用方保证。`&x.field` 产生 `[U]`，与 `Addr[U]` 的转换需要显式操作。
 
-托管对象在 `with pin` 作用域内取得内部指针。pin 期间的操作集合限于不搬动、不替换被钉对象的操作；指针的作用范围限于该作用域。可写指针经可写绑定取得。栈值可直接取地址。`ptr[]` 读取 `[T]` 指向的元素；`Addr[T]` 需先显式转换为 `[T]`。作用域冻结、不可逃逸、`mut` 实参拒绝与 `leave`/返回逃逸检查已实现；对象稳定性、嵌套 pin 与 C ABI 交互的完整规则见 §实现边界。
+托管对象在 `with pin` 作用域内取得内部指针。pin 期间的操作集合限于不搬动、不替换被钉对象的操作；指针的作用范围限于该作用域。可写指针经可写绑定取得。栈值可直接取地址。作用域冻结、不可逃逸、`mut` 实参拒绝与 `leave`/返回逃逸检查已实现；对象稳定性、嵌套 pin 与 C ABI 交互的完整规则见 §实现边界。
+
+**括号律与 place（后缀括号的统一语义）**：后缀括号从**句柄**取元素——`x[]` 取全体，`x[y]` 按位选一。`x[]`/`x[y]` 求值得 **place**（临时引用），受两行律约束：出现在赋值/复合赋值左侧即**原位写**（store 到位置），出现在其他任何位置即**读出值**（按位置类型所属纪元的读取语义：FFI 指针域边界拷贝、身份域盒内容共享、值域既有读取）。**place 不能保存**——`val a = q[0]` 接住的是读出的值而非位置，任何接住它的语法都是读即拷贝；引用逃不出单个表达式，因此无需借用检查。这与 `T or E` 不同：or 是类型层存在、未消费由诊断管辖；place 是语法上就形成不了绑定。
+
+| `x` 的类型 | `x[]` | `x[y]` |
+|---|---|---|
+| `[T]`（单元素指针） | 取那一个元素 | `y=0`（常量）≡ `x[]`；其余拒绝 |
+| `[[N]T]`（定长数组视图） | 整数组读出（边界拷贝构造值）/整数组写（逐元素 store） | 选一（常量越界编译期拒绝，变量运行期 trap，与数组下标同语义） |
+| `Addr[T]` | ✗（先 `bitcast [T]` 降级——无保证类转换） | ✗ |
+| `mut(T)` 盒 | 取槽值/写槽（既有） | `T` 为数组时盒内容按位（读出共享，写原位、别名可见） |
+| 数组/`string`/`Map` 值 | ✗（值本身就是全体，直接使用） | 数组下标 / 标量访问 / 按键取值（既有） |
+
+门与边界：FFI 指针域与身份域的 place 写是共享可变写（外部可见副作用），`fun` 内拒绝（与身份写同律）；`mut` 别名排他性纪律不变。FFI 数组视图 `[[N]T]]` v1 限标量元素（对象元素的 retain/release 账目绕过风险，点名拒绝）；嵌套视图 `[[M][N]T]]` 的链式访问语义成立（外层读出边界拷贝）；`&place` 的取址升级通道留位未做。`[[N]T]` 与 C 的 `int (*)[N]` 同构——把"偏移访问"类型化为有界下标（界 N 编进类型），指针算术（`p + i`）不进语言：C 缓冲区遍历的偏移留在已审查的 FFI 包装，语言内用数组视图。
+
+**此 deref 非彼 deref**：lumos 的 `x[]` 不是 C 的单目 `*`（后者与 `p[i]` 共享指针算术语义），也不是 Rust 的 `*p`/Deref 强制转换（引用是可流转的类型，需要借用检查器管住寿命）。lumos 的 `[]` 是括号律的"取全体"实例、`[y]` 是"选一"——语言没有引用类型，`[]` 对 `mut(T)` 盒（单槽句柄）、`[T]`（单元素句柄）、`[[N]T]`（数组句柄）是同一条律；引用只作为 place 存在于单个表达式的求值中，由语法边界而非类型系统管束。
 
 ## 内存与优化边界
 
@@ -250,7 +264,7 @@ act update(st: St) -> i32 or Err { st.xs[0] = 8 ; fail Err }
 
 ## 当前实现范围
 
-当前编译器实现核心子集；完整设计以本文档与各专题文档的定义为准。已支持 `fun`/`act`、`val`/`var` 绑定（`mut` 绑定已退役——身份机制见 §身份类型）、标量（任意宽度整数/浮点/bool/char/name）、数组（动态与定长）、struct 与 **identity struct**、`mut(T)` 身份盒与元组（含逐元素提升与广播）、variant、**enum 数据表**、控制流（if/while/for-in/match,标签化跳转）、`T or E` 全家（or/fail/wrap/Result 构造与模式）、move/COW、唯一性和失败顺序分析、flat struct/variant、**名字体系全部四期**（`%%` 内建树与预导入、文件根与 `use`/`pub`/通配/目录导入、清单与全局根 `::`/`use ::`、`[prelude]`/`[prelude.errors]` 配置与编辑距离建议、**引号名字** `$"..."` 任意字符名）、**泛型函数与泛型 struct（单态化/实例化注入）与契约层（声明/依赖/实现/双形态调用/泛型约束）**、函数表达式体（`= expr`）、**复合赋值全家（`+=` 族）**、**match 守卫与 struct/元组模式**、**并行赋值**、**冗余括号警告**、def 编译期求值（for-in/内建纯函数表/任意精度整数）、FFI（`ffi fun`/`ffi act`/`ffi struct`）、`with pin` 作用域、`ptr[]` 解引用、**清单模式 CLI（run/build,build/bin 产物）**，以及 LLVM IR 后端。具体限制以编译器诊断、测试和 `LumosParser.g4`/`LumosLexer.g4` 为准。
+当前编译器实现核心子集；完整设计以本文档与各专题文档的定义为准。已支持 `fun`/`act`、`val`/`var` 绑定（`mut` 绑定已退役——身份机制见 §身份类型）、标量（任意宽度整数/浮点/bool/char/name）、数组（动态与定长）、struct 与 **identity struct**、`mut(T)` 身份盒与元组（含逐元素提升与广播）、variant、**enum 数据表**、控制流（if/while/for-in/match,标签化跳转）、`T or E` 全家（or/fail/wrap/Result 构造与模式）、move/COW、唯一性和失败顺序分析、flat struct/variant、**名字体系全部四期**（`%%` 内建树与预导入、文件根与 `use`/`pub`/通配/目录导入、清单与全局根 `::`/`use ::`、`[prelude]`/`[prelude.errors]` 配置与编辑距离建议、**引号名字** `$"..."` 任意字符名）、**泛型函数与泛型 struct（单态化/实例化注入）与契约层（声明/依赖/实现/双形态调用/泛型约束）**、函数表达式体（`= expr`）、**复合赋值全家（`+=` 族）**、**match 守卫与 struct/元组模式**、**并行赋值**、**冗余括号警告**、def 编译期求值（for-in/内建纯函数表/任意精度整数）、FFI（`ffi fun`/`ffi act`/`ffi struct`）、`with pin` 作用域、**括号律与 place**（`x[]` 取全体/`x[y]` 选一;`[T]`/`[[N]T]`/`mut(T)` 句柄统一;原位写 act 门;FFI 数组视图）、**清单模式 CLI（run/build,build/bin 产物）**，以及 LLVM IR 后端。具体限制以编译器诊断、测试和 `LumosParser.g4`/`LumosLexer.g4` 为准。
 
 中间层状态：函数体在 surface Check 和声明级布局之后进入独立的 Core AST（`src/ast/core/CoreAst.kt`），由 `Desugar` 去掉括号/`wrap` 等纯表达式包装，`CoreEval` 解释执行 def 的编译期调用点/常量引用，`LowerFor` 把 `for` 下降成带作用域的 `while`，`Anf` 做 let 规范化并显式化值流，`LowerIf` 把表达式形式的 `if` 下降成临时变量和 `CoreMultiBranch`，`FlattenBranches` 把嵌套的多分支链合并成扁平结构，`LowerMatch` 把 `match` 也下降成 `CoreMultiBranch`，`LowerCatch` 把 `or` / `fail` 下降成显式 tag 检查和失败出口，`Monomorphize` 展开泛型模板并解析契约身份分派，`CoreLastUse` / `CoreFailOrder` / `CoreUniq` 在 Core 上执行末次使用、失败回滚和唯一性分析，`CoreVerifier` 按阶段契约验证内部不变量，LLVM 后端只消费 Low（经 `CoreToLow -> LowCheck -> LowToLlvm`）。Core 在下降前仍保留 `for`、`if` 表达式、`match`、`or` / `fail` 和 lambda 等高层节点；最终 Core 中 `for` / `if` / `match` / `or` / `fail` 已被下降成 `while`、`CoreMultiBranch` 和 `CoreExitStmt`，lambda 的下降属于未实施项，详见 [Core AST 与去糖](core-ast.md) 与 [编译器分层](compiler-layers.md)。
 

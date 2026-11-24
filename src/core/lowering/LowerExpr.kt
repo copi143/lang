@@ -346,6 +346,58 @@ internal fun CoreToLow.FunctionLowering.lowerMapLit(expr: CoreMapLit): LV {
 
 internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
     val recvTy = expr.receiver.type
+    // 括号律选一:指针域与身份域句柄。
+    when (recvTy) {
+        is SemaType.Ptr -> {
+            val recv = lowerExpr(expr.receiver)
+            if (recvTy.elem is SemaType.Array) {
+                // [[N]T] 数组视图:rt_ptr_slot 定址(内含越界 trap),标量单元素读。
+                val arr = recvTy.elem as SemaType.Array
+                val n = arr.size ?: error("CoreToLow: 数组视图必须是定长")
+                val bytes = ctx.arrayElemBytes(arr.elem)
+                val idx = lowerExpr(expr.index).value
+                val slot = builder.temp(LowType.Ptr(null))
+                callRt(slot, "rt_ptr_slot", listOf(recv.value, idx, LowConstInt(n.toLong(), LowI32), LowConstInt(bytes.toLong(), LowI32)))
+                val elemTy = ctx.lowTypeOf(arr.elem)
+                val t = builder.temp(elemTy)
+                builder.emit(LowLoad(t, slot, elemTy))
+                borrowReceiver(recv, recvTy)
+                return LV(t, false)
+            }
+            // 单元素 [T]:p[0] ≡ p[](Check 已限定常量 0)。
+            val elemTy = ctx.lowTypeOf(recvTy.elem)
+            val t = builder.temp(elemTy)
+            builder.emit(LowLoad(t, recv.value, elemTy))
+            borrowReceiver(recv, recvTy)
+            return LV(t, false)
+        }
+
+        is SemaType.Mut -> if (recvTy.elem is SemaType.Array) {
+            // 盒内数组按位:读出盒槽的数组对象(借用),走数组元素读。
+            val arr = recvTy.elem as SemaType.Array
+            val recv = lowerExpr(expr.receiver)
+            val idx = lowerExpr(expr.index).value
+            val elemTy = ctx.lowTypeOf(arr.elem)
+            val arrObj = builder.temp(objPtr)
+            callRt(arrObj, "rt_slot_obj", listOf(recv.value, ctx.zeroI32))
+            if (ctx.isObjElem(arr.elem)) {
+                val loaded = builder.temp(objPtr)
+                callRt(loaded, "rt_slot_obj", listOf(arrObj, idx))
+                callRt(null, "rt_retain", listOf(loaded))
+                borrowReceiver(recv, recvTy)
+                return LV(loaded, true)
+            }
+            val bytes = ctx.arrayElemBytes(arr.elem)
+            val slot = builder.temp(LowType.Ptr(null))
+            callRt(slot, "rt_array_slot", listOf(arrObj, idx, LowConstInt(bytes.toLong(), LowI32)))
+            val t = builder.temp(elemTy)
+            builder.emit(LowLoad(t, slot, elemTy))
+            borrowReceiver(recv, recvTy)
+            return LV(t, false)
+        }
+
+        else -> {}
+    }
     if (recvTy is SemaType.Map) {
         // Map 读下标:rt_map_get 写 out 槽,分支构造 Or(parse 同款模式)。
         val map = lowerExpr(expr.receiver)
@@ -417,8 +469,19 @@ internal fun CoreToLow.FunctionLowering.lowerDeref(expr: CoreDerefExpr): LV {
         // 身份盒读穿:单槽借用(标量按偏移取槽,obj 槽经 rt_slot_obj)。
         return boxSlotRead(lowerExpr(expr.receiver).value, recvTy.elem)
     }
-    // 接收者必须是 [T] 或 Addr[T]，在 Check 阶段已确认
-    val ptrElemTy = if (recvTy is SemaType.Ptr) recvTy.elem else SemaType.Error
+    val ptrTy = recvTy as? SemaType.Ptr ?: error("CoreToLow: x[] 的接收者应已在 Check 限定为句柄")
+    // 括号律取全体:[[N]T] 整数组读 = 边界拷贝构造 lumos 数组(标量视图)。
+    if (ptrTy.elem is SemaType.Array) {
+        val arr = ptrTy.elem as SemaType.Array
+        val n = arr.size ?: error("CoreToLow: 数组视图必须是定长")
+        val recv = lowerExpr(expr.receiver)
+        val bytes = ctx.arrayElemBytes(arr.elem)
+        val t = builder.temp(objPtr)
+        callRt(t, "rt_arr_from_mem", listOf(recv.value, LowConstInt(n.toLong(), LowI32), LowConstInt(bytes.toLong(), LowI32)))
+        borrowReceiver(recv, recvTy)
+        return LV(t, true)
+    }
+    val ptrElemTy = ptrTy.elem
     val elemTy = ctx.lowTypeOf(ptrElemTy)
     val recv = lowerExpr(expr.receiver)
     val ptr = recv.value

@@ -248,6 +248,16 @@ class Check(internal val diagnostics: DiagnosticBag) {
     }
 
     /** 身份写入的效果门:fun/def 不能写身份对象(外部可见的副作用)。 */
+    /** FFI 指针域写门:原位写是外部可见副作用,与身份写同律(括号律 place 写位)。 */
+    internal fun requireActForPtrWrite(span: lumos.shared.diag.Span) {
+        if (currentColor != Color.Act) {
+            diagnostics.error(
+                Category.Effect, span,
+                "fun 不能写指针目标(p[]/q[y] 原位写):写入是外部可见的副作用",
+            )
+        }
+    }
+
     internal fun requireActForIdentityWrite(span: lumos.shared.diag.Span, what: String) {
         if (currentColor != Color.Act) {
             diagnostics.error(Category.Effect, span, "fun 不能写身份对象($what):写入是外部可见的副作用")

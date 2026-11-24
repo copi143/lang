@@ -416,6 +416,58 @@ internal fun Check.assign(stmt: AssignStmt) {
         is IndexLValue -> {
             val recv = lvalueType(t.receiver) ?: return
             when (recv) {
+                is SemaType.Ptr -> {
+                    // 括号律写位:[[N]T] 数组视图选一 / [T] 单元素 p[0] ≡ p[];FFI 域原位写。
+                    requireActForPtrWrite(t.span)
+                    if (recv.elem !is SemaType.Array) {
+                        val lit = (t.index as? IntLit)?.value?.toInt()
+                        if (lit != 0) {
+                            diagnostics.error(
+                                Category.Type, t.span,
+                                "单元素指针 [${TypeDisplay.type(recv.elem)}] 只接受 [0](≡ x[])",
+                            )
+                            return
+                        }
+                        expect(t.index.span, SemaType.I32, expr(t.index, expected = SemaType.I32))
+                        expect(stmt.value.span, recv.elem, expr(stmt.value, expected = recv.elem))
+                        return
+                    }
+                    val arr = recv.elem as SemaType.Array
+                    if (arr.size == null) {
+                        diagnostics.error(
+                            Category.Type, t.span,
+                            "指针下标赋值的目标必须是定长数组视图 [[N]T]",
+                        )
+                        return
+                    }
+                    if (arr.elem.isObjType) {
+                        diagnostics.error(
+                            Category.Type, t.span,
+                            "FFI 数组视图暂只支持标量元素(对象元素的视图待后续)",
+                        )
+                        return
+                    }
+                    expect(t.index.span, SemaType.I32, expr(t.index, expected = SemaType.I32))
+                    expect(stmt.value.span, arr.elem, expr(stmt.value, expected = arr.elem))
+                    return
+                }
+
+                is SemaType.Mut -> {
+                    // 盒内数组按位写:身份域原位,别名可见 → act 门。
+                    val arr = recv.elem as? SemaType.Array
+                    if (arr == null) {
+                        diagnostics.error(
+                            Category.Type, t.span,
+                            "mut(${TypeDisplay.type(recv.elem)}) 盒是单槽句柄,按位写需要盒内是数组(直接用 x[] = v)",
+                        )
+                        return
+                    }
+                    requireActForIdentityWrite(t.span, "身份链数组下标")
+                    expect(t.index.span, SemaType.I32, expr(t.index, expected = SemaType.I32))
+                    expect(stmt.value.span, arr.elem, expr(stmt.value, expected = arr.elem))
+                    return
+                }
+
                 is SemaType.Map -> {
                     // Map 写下标:插入或覆盖(COW)。v1 仅局部绑定根(嵌套容器暂不支持)。
                     if (t.receiver !is NameLValue) {
@@ -464,8 +516,25 @@ internal fun Check.assign(stmt: AssignStmt) {
                 // 身份盒写穿:x[] = e 改单槽,身份不变;act 门。
                 requireActForIdentityWrite(t.span, "mut(${TypeDisplay.type(recv.elem)})[]")
                 expect(stmt.value.span, recv.elem, expr(stmt.value, expected = recv.elem))
+            } else if (recv is SemaType.Ptr) {
+                // 括号律写位:FFI 指针域原位写,共享可变 → act 门。
+                requireActForPtrWrite(t.span)
+                if (recv.elem is SemaType.Array) {
+                    // [[N]T] 整数组写:值按边界拷贝出去;对象元素视图拒绝(与选一一致)。
+                    val arr = recv.elem as SemaType.Array
+                    if (arr.elem.isObjType) {
+                        diagnostics.error(
+                            Category.Type, t.span,
+                            "FFI 数组视图暂只支持标量元素(对象元素的视图待后续)",
+                        )
+                        return
+                    }
+                    expect(stmt.value.span, recv.elem, expr(stmt.value, expected = recv.elem))
+                } else {
+                    expect(stmt.value.span, recv.elem, expr(stmt.value, expected = recv.elem))
+                }
             } else {
-                diagnostics.error(Category.Unimplemented, t.span, "指针解引用赋值第一版未实现(mut(T) 盒除外)")
+                diagnostics.error(Category.Type, t.span, "x[] = v 的目标必须是指针 [T] 或 mut(T) 盒")
             }
         }
     }
@@ -539,15 +608,32 @@ internal fun Check.lvalueType(lv: LValue): SemaType? = when (lv) {
     is NameLValue -> {
         val sym = lookup(lv.name, lv.span)
         lv.symbol = sym
-        sym?.type
+        // pin 改写与 nameExpr 同律:pin 作用域内本地绑定视为 [T](稳定地址)。
+        if (sym != null && sym in pinned && (sym is LocalSymbol || sym is ParamSymbol) &&
+            sym.type !is SemaType.Addr && sym.type !is SemaType.Ptr
+        ) {
+            SemaType.Ptr(sym.type)
+        } else {
+            sym?.type
+        }
     }
 
     is FieldLValue -> lvalueType(lv.receiver)?.let { fieldType(it, lv.field, lv.span) }
     is IndexLValue -> {
         val recv = lvalueType(lv.receiver)
+        val ptrArr = (recv as? SemaType.Ptr)?.elem as? SemaType.Array
         if (recv is SemaType.Map) {
             expr(lv.index)
             recv.value
+        } else if ((recv as? SemaType.Mut)?.elem is SemaType.Array) {
+            expr(lv.index)
+            (recv.elem as SemaType.Array).elem
+        } else if (ptrArr != null) {
+            expr(lv.index)
+            ptrArr.elem
+        } else if (recv is SemaType.Ptr) {
+            expr(lv.index)
+            recv.elem
         } else if (recv !is SemaType.Array && recv != SemaType.Str) {
             diagnostics.error(Category.Type, lv.span, "只能对 []i32、string 或 Map 取下标")
             null

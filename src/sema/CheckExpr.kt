@@ -670,6 +670,70 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
 
 internal fun Check.indexExpr(expr: IndexExpr): SemaType {
     val recv = expr(expr.receiver)
+    // 括号律的 x[y]:指针域/身份域句柄上的选一。
+    when (recv) {
+        is SemaType.Ptr -> {
+            val lit = (expr.index as? IntLit)?.value?.toInt()
+            return when {
+                // 单元素视图:[T] 的 p[0] ≡ p[](仅常量 0;需要下标请用 [[N]T] 视图)。
+                recv.elem !is SemaType.Array && lit == 0 -> recv.elem
+                recv.elem !is SemaType.Array -> {
+                    diagnostics.error(
+                        Category.Type, expr.span,
+                        "单元素指针 [${TypeDisplay.type(recv.elem)}] 只接受 [0](≡ x[]);" +
+                            "按下标访问请 bitcast 为 [[N]T] 数组视图",
+                    )
+                    SemaType.Error
+                }
+
+                // 数组视图 [[N]T]:q[y] 选一;常量越界编译期拒绝,变量运行期 trap。
+                recv.elem is SemaType.Array -> {
+                    val arr = recv.elem as SemaType.Array
+                    val n = arr.size
+                        ?: run {
+                            diagnostics.error(
+                                Category.Type, expr.span,
+                                "数组视图必须是定长 [[N]T](动态数组的指针暂不支持选一)",
+                            )
+                            return SemaType.Error
+                        }
+                    if (lit != null && (lit < 0 || lit >= n)) {
+                        diagnostics.error(
+                            Category.Type, expr.span,
+                            "下标 $lit 越界:数组视图 [[${n}${TypeDisplay.type(arr.elem)}]]",
+                        )
+                        return SemaType.Error
+                    }
+                    if (arr.elem.isObjType) {
+                        diagnostics.error(
+                            Category.Type, expr.span,
+                            "FFI 数组视图暂只支持标量元素(对象元素的视图待后续)",
+                        )
+                        return SemaType.Error
+                    }
+                    expect(expr.index.span, SemaType.I32, expr(expr.index, expected = SemaType.I32))
+                    arr.elem
+                }
+
+                else -> SemaType.Error
+            }
+        }
+
+        is SemaType.Mut -> if (recv.elem is SemaType.Array) {
+            // 盒内数组按位选一(身份域:读出共享,写原位、别名可见)。
+            val arr = recv.elem as SemaType.Array
+            expect(expr.index.span, SemaType.I32, expr(expr.index, expected = SemaType.I32))
+            return arr.elem
+        } else {
+            diagnostics.error(
+                Category.Type, expr.span,
+                "mut(${TypeDisplay.type(recv.elem)}) 盒是单槽句柄,按位选一需要盒内是数组(直接用 x[])",
+            )
+            return SemaType.Error
+        }
+
+        else -> {}
+    }
     if (recv is SemaType.Map) {
         // Map 读下标:返回 V or MapErr(缺失经 or 机制处理;键型期望)。
         val key = expr(expr.index, expected = recv.key)
@@ -699,7 +763,8 @@ internal fun Check.derefExpr(expr: DerefExpr): SemaType {
         else -> {
             diagnostics.error(
                 Category.Type, expr.span,
-                "只能对指针类型 [T] 做 ptr[] 解引用，实际类型：$recv",
+                "x[] 取全体只定义于句柄([T] 指针或 mut(T) 盒),实际类型：$recv" +
+                    (if (recv is SemaType.Array || recv == SemaType.Str || recv is SemaType.Map) ";值本身就是全体,直接使用" else ""),
             )
             SemaType.Error
         }

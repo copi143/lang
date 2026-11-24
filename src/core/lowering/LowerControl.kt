@@ -152,6 +152,63 @@ private fun CoreToLow.FunctionLowering.assignName(t: CoreNameLValue, stmt: CoreA
  *  标量经 rt_array_slot 定址后类型化 store。 */
 private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: CoreAssignStmt) {
     val recvTy = lvalueSemaType(t.receiver)
+    // 括号律选一写位:FFI 数组视图与身份盒内数组。
+    if (recvTy is SemaType.Ptr && recvTy.elem !is SemaType.Array) {
+        // 单元素 [T] 的 p[0] ≡ p[](Check 已限定常量 0)。
+        val addr = lvaluePointerAddr(t.receiver)
+        val v = lowerExpr(stmt.value)
+        builder.emit(LowStore(addr, v.value))
+        return
+    }
+    // pin 改写的单元素写:x[0] = v(x 声明是值类型,Check 层引用已改写为 [T])。
+    // Core 层的 lvalueSemaType 取声明类型,此处按形态识别:绑定根 + 常量 0 下标
+    // + 声明不是容器/句柄(那种情形上面与旧路径已处理)。
+    val pinSingle = t.receiver is CoreNameLValue &&
+        (t.index as? CoreIntLit)?.value?.toInt() == 0 &&
+        t.receiver.let { r ->
+            val st = (r as CoreNameLValue).symbol?.type
+            st != null && st !is SemaType.Array && st !is SemaType.Map &&
+                st !is SemaType.Mut && st != SemaType.Str && st !is SemaType.Ptr
+        }
+    if (pinSingle) {
+        val addr = lvaluePointerAddr(t.receiver)
+        val v = lowerExpr(stmt.value)
+        builder.emit(LowStore(addr, v.value))
+        return
+    }
+    if (recvTy is SemaType.Ptr && recvTy.elem is SemaType.Array) {
+        val arr = recvTy.elem as SemaType.Array
+        val n = arr.size ?: error("CoreToLow: 数组视图必须是定长")
+        val bytes = ctx.arrayElemBytes(arr.elem)
+        val recv = lowerLValueValue(t.receiver)
+        val idx = lowerExpr(t.index).value
+        val v = lowerExpr(stmt.value)
+        val slot = builder.temp(LowType.Ptr(null))
+        callRt(slot, "rt_ptr_slot", listOf(recv, idx, LowConstInt(n.toLong(), LowI32), LowConstInt(bytes.toLong(), LowI32)))
+        builder.emit(LowStore(slot, v.value))
+        return
+    }
+    if (recvTy is SemaType.Mut && recvTy.elem is SemaType.Array) {
+        // 盒内数组按位写:身份域原位(别名可见)。
+        val arr = recvTy.elem as SemaType.Array
+        val recv = lowerLValueValue(t.receiver)
+        val idx = lowerExpr(t.index).value
+        val arrObj = builder.temp(objPtr)
+        callRt(arrObj, "rt_slot_obj", listOf(recv, ctx.zeroI32))
+        val v = lowerExpr(stmt.value)
+        if (ctx.isObjElem(arr.elem)) {
+            callRt(null, "rt_set_slot_obj", listOf(arrObj, idx, v.value))
+            if (v.owned) release(v.value, objPtr)
+        } else {
+            var stored = v.value
+            if (arr.elem == SemaType.Bool) stored = widenBoolToI32(stored)
+            val elemTy = if (arr.elem == SemaType.Bool) LowI32 else ctx.lowTypeOf(arr.elem)
+            val slot = builder.temp(LowType.Ptr(null))
+            callRt(slot, "rt_array_slot", listOf(arrObj, idx, LowConstInt(ctx.arrayElemBytes(arr.elem).toLong(), LowI32)))
+            builder.emit(LowStore(slot, stored))
+        }
+        return
+    }
     if (recvTy is SemaType.Map) {
         // Map 写下标:插入或覆盖。v1 仅局部绑定根(Check 已限制);嵌套容器点名。
         val nameLv = t.receiver as? CoreNameLValue
@@ -263,7 +320,30 @@ private fun CoreToLow.FunctionLowering.assignDeref(t: CoreDerefLValue, stmt: Cor
     }
     val address = lowerExpr(t.expr).value
     val v = lowerExpr(stmt.value)
+    if (recvTy is SemaType.Ptr && recvTy.elem is SemaType.Array) {
+        // 括号律取全体写位:[[N]T] 整数组写 = 数组 payload 边界拷贝进 FFI 内存。
+        callRt(null, "rt_mem_from_arr", listOf(address, v.value))
+        if (v.owned) release(v.value, objPtr)
+        return
+    }
     builder.emit(LowStore(address, v.value))
+}
+
+/** 单元素指针写的目标地址:声明即指针 → load 槽;pin 改写的值绑定 → 槽地址即指针。 */
+private fun CoreToLow.FunctionLowering.lvaluePointerAddr(lv: CoreLValue): LowValue = when (lv) {
+    is CoreNameLValue -> {
+        val slot = slots.getValue(lv.name)
+        val declared = lv.symbol?.type
+        if (declared is SemaType.Ptr || declared is SemaType.Addr) {
+            val t = builder.temp(objPtr)
+            builder.emit(LowLoad(t, slot, objPtr))
+            t
+        } else {
+            slot
+        }
+    }
+
+    else -> error("CoreToLow: 指针写目标 v1 仅支持绑定根")
 }
 
 /** 由内到外找目标循环：无标签取最内层，有标签取最近的同名循环。 */
