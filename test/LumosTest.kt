@@ -3,11 +3,12 @@ package lumos
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
 import lumos.shared.diag.Diagnostic
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.nio.file.Files
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
+import java.nio.file.Path
+import kotlin.test.*
 
 /**
  * 测试公共基类：编译运行、运行时 trap 断言与诊断断言。
@@ -20,18 +21,14 @@ import kotlin.test.assertTrue
 abstract class LumosTest {
     protected fun occurrences(s: String, sub: String): Int = s.split(sub).size - 1
 
-    protected fun runProgram(file: java.io.File): String = runProgram(file.readText(), file.path)
+    protected fun runProgram(file: File): String = runProgram(file.readText(), file.path)
 
     protected fun runProgram(src: String, fileName: String = "test.lm"): String {
         val dir = Files.createTempDirectory("lumos")
         val bin = dir.resolve("out")
         val irFile = dir.resolve("out.ll")
         irFile.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, fileName))
-        // rt.o 由 LlvmTestSupport 预编译并跨测试复用,clang 只编译 IR + 链接
-        val clang = ProcessBuilder(
-            "clang", "-std=c11", "-O0", "-Wno-override-module",
-            "-o", bin.toString(), irFile.toString(), LlvmTestSupport.rtObject.toString(),
-        ).redirectErrorStream(true).start()
+        val clang = clang(ir = irFile, bin = bin, obj = LlvmTestSupport.rtObject)
         val clangOut = clang.inputStream.readBytes().decodeToString()
         check(clang.waitFor() == 0) { "clang failed:\n$clangOut\n${irFile.toFile().readText()}" }
         val run = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
@@ -41,27 +38,78 @@ abstract class LumosTest {
         return out
     }
 
-    // 运行时 trap 断言：die() 输出 "rt: <msg>" 且进程非零退出
-    protected fun expectTrap(src: String, expected: String) {
-        val err = assertFailsWith<IllegalStateException> { runProgram(src) }
-        assertTrue(err.message.orEmpty().contains("rt: $expected"))
-    }
+    protected infix fun run(code: String): Result = lumos(code)
 
-    // 编译拒绝断言：触发包含片段的第一条诊断，供后续断言类别与级别
-    protected fun assertDiagnostic(src: String, contains: String, fileName: String = "test.lm"): Diagnostic {
-        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src, fileName) }
-        return err.diagnostics.first { it.message.contains(contains) }
-    }
+    protected sealed interface Result {
+        class Crash(val throwable: Throwable) : Result
+        class Error(val exception: Exception) : Result
+        class Compile(val exception: CompileError) : Result
+        class Link(val output: String, val ir: String) : Result
+        class Run(val code: Int, val output: String) : Result
 
-    // 编译+运行并断言 stdout:this run "源码" expect "输出"
-    protected infix fun run(code: String): RunResult {
-        return RunResult(runProgram(code.trimIndent()), null)
-    }
+        fun Throwable.printToString() = StringWriter().also {
+            this.printStackTrace(PrintWriter(it))
+        }.toString()
 
-    protected class RunResult(val result: String?, val exception: Exception?) {
-        infix fun expect(out: String) {
-            assertNotNull(result)
-            assertEquals(out, result)
+        fun String.indent(n: Int = 4) = " ".repeat(n).let { ident -> this.split('\n').joinToString("\n") { "$ident$it" } }
+
+        val msg
+            get() = when (this) {
+                is Crash -> "unknown crash:\n${throwable.printToString().indent(4)}"
+                is Error -> "unknown error:\n${exception.printToString().indent(4)}"
+                is Compile -> "compile error:\n${exception.printToString().indent(4)}"
+                is Link -> "link error:\nclang:\n${output.indent(4)}\nir:\n${ir.indent(4)}"
+                is Run -> "exit code: $code\noutput:\n${output.indent(4)}"
+            }
+
+        @OptIn(ExperimentalKotlinTestApi::class)
+        infix fun expect(expect: String) {
+            assertTrue(this is Run) { msg }
+            assertEquals(0, code) { msg }
+            assertEquals(expect, output) { msg }
         }
+
+        @OptIn(ExperimentalKotlinTestApi::class)
+        infix fun trap(trap: String) {
+            assertTrue(this is Run) { msg }
+            assertNotEquals(0, code) { msg }
+            assertTrue(output.contains("rt: $trap"))
+        }
+
+        // 编译拒绝断言:命中含 fragment 的第一条诊断并返回(可继续断言 category 等)
+        @OptIn(ExperimentalKotlinTestApi::class)
+        infix fun compile(fragment: String): Diagnostic {
+            assertTrue(this is Compile) { msg }
+            return exception.diagnostics.first { it.message.contains(fragment) }
+        }
+    }
+
+    companion object {
+        private fun lumos(src: String, fileName: String = "test.lm"): Result = runCatching {
+            val dir = Files.createTempDirectory("lumos")
+            val bin = dir.resolve("out")
+            val irFile = dir.resolve("out.ll").also {
+                it.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, fileName))
+            }
+            val clang = clang(ir = irFile, bin = bin, obj = LlvmTestSupport.rtObject)
+            val clangOut = clang.inputStream.readBytes().decodeToString()
+            if (clang.waitFor() != 0) {
+                return Result.Link(clangOut, irFile.toFile().readText())
+            }
+            val run = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
+            val out = run.inputStream.readBytes().decodeToString()
+            return Result.Run(run.waitFor(), out)
+        }.getOrElse {
+            when (it) {
+                is CompileError -> Result.Compile(it)
+                is Exception -> Result.Error(it)
+                else -> Result.Crash(it)
+            }
+        }
+
+        private fun clang(ir: Path, bin: Path, obj: Path): Process = ProcessBuilder(
+            "clang", "-std=c11", "-O0", "-Wno-override-module",
+            "-o", bin.toString(), ir.toString(), obj.toString(),
+        ).redirectErrorStream(true).start()
     }
 }

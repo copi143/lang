@@ -41,34 +41,19 @@ class FixedArrayTest : LumosTest() {
 
     @Test
     fun countMismatchIsNamed() {
-        assertDiagnostic(
-            "act main -> i32 { val a: [3]i32 = #[1, 2] ; return 0 }",
-            "定长数组期望 3 个元素,字面量提供了 2 个",
-        )
-        assertDiagnostic(
-            "act main -> i32 { val a: [2]i32 = #[1, 2, 3] ; return 0 }",
-            "定长数组期望 2 个元素,字面量提供了 3 个",
-        )
+        this run "act main -> i32 { val a: [3]i32 = #[1, 2] ; return 0 }" compile "定长数组期望 3 个元素,字面量提供了 2 个"
+        this run "act main -> i32 { val a: [2]i32 = #[1, 2, 3] ; return 0 }" compile "定长数组期望 2 个元素,字面量提供了 3 个"
     }
 
     @Test
     fun namedSizeAndNonPositiveRejected() {
-        assertDiagnostic(
-            "val N: i32 = 3\nact main -> i32 { val a: [N]i32 = #[1, 2, 3] ; return 0 }",
-            "定长数组的尺寸第一版仅支持整数字面量",
-        )
-        assertDiagnostic(
-            "act main -> i32 { val a: [0]i32 = #[] ; return 0 }",
-            "定长数组的尺寸必须为正",
-        )
+        this run "val N: i32 = 3\nact main -> i32 { val a: [N]i32 = #[1, 2, 3] ; return 0 }" compile "定长数组的尺寸第一版仅支持整数字面量"
+        this run "act main -> i32 { val a: [0]i32 = #[] ; return 0 }" compile "定长数组的尺寸必须为正"
     }
 
     @Test
     fun pushRejectedSliceConcatProduceDynamic() {
-        assertDiagnostic(
-            "act main -> i32 { var a: [3]i32 = #[1, 2, 3] ; val b = push(a, 4) ; return 0 }",
-            "定长数组(长度 3)不支持 push",
-        )
+        this run "act main -> i32 { var a: [3]i32 = #[1, 2, 3] ; val b = push(a, 4) ; return 0 }" compile "定长数组(长度 3)不支持 push"
         this run """
         act main -> i32 {
             val a: [3]i32 = #[1, 2, 3]

@@ -1,7 +1,6 @@
 package lumos
 
 import kotlin.test.Test
-import kotlin.test.assertTrue
 
 /**
  * 身份类型:类型层的共享语义。
@@ -59,68 +58,50 @@ class IdentityTest : LumosTest() {
     """ expect "1\n0\n1\n1\n"
 
     @Test
-    fun equalityRejectedOnIdentity() {
-        assertDiagnostic(
-            """
-            identity struct C { v: i32 }
-            act main() -> i32 {
-                val a = C#{ v: 1 }
-                val b = C#{ v: 1 }
-                print(if a == b { 1 } else { 0 })
-                return 0
-            }
-            """.trimIndent(),
-            "身份类型没有内容相等:用 same(a, b) 比较是否同一对象",
-        )
+    fun equalityRejectedOnIdentity() = this run """
+    identity struct C { v: i32 }
+    act main() -> i32 {
+        val a = C#{ v: 1 }
+        val b = C#{ v: 1 }
+        print(if a == b { 1 } else { 0 })
+        return 0
     }
+    """ compile "身份类型没有内容相等:用 same(a, b) 比较是否同一对象"
 
     @Test
     fun equalityRejectedOnStructContainingIdentity() {
         // 含身份字段的 struct:内容相等对身份字段无定义,整体拒绝。
-        assertDiagnostic(
-            """
-            identity struct Cell { v: i32 }
-            struct Wrap { c: Cell }
-            act main() -> i32 {
-                val w1 = Wrap#{ c: Cell#{ v: 1 } }
-                val w2 = Wrap#{ c: Cell#{ v: 1 } }
-                print(if w1 == w2 { 1 } else { 0 })
-                return 0
-            }
-            """.trimIndent(),
-            "该类型不能用 == 比较内容",
-        )
+        this run """
+        identity struct Cell { v: i32 }
+        struct Wrap { c: Cell }
+        act main() -> i32 {
+            val w1 = Wrap#{ c: Cell#{ v: 1 } }
+            val w2 = Wrap#{ c: Cell#{ v: 1 } }
+            print(if w1 == w2 { 1 } else { 0 })
+            return 0
+        }
+        """ compile "该类型不能用 == 比较内容"
     }
 
     @Test
-    fun sameRejectedOnValueTypes() {
-        assertDiagnostic(
-            """
-            struct P { x: i32 }
-            act main() -> i32 {
-                val a = P#{ x: 1 }
-                print(if same(a, a) { 1 } else { 0 })
-                return 0
-            }
-            """.trimIndent(),
-            "same 只比较身份类型(mut(T) 或 identity struct);值类型请用 ==",
-        )
+    fun sameRejectedOnValueTypes() = this run """
+    struct P { x: i32 }
+    act main() -> i32 {
+        val a = P#{ x: 1 }
+        print(if same(a, a) { 1 } else { 0 })
+        return 0
     }
+    """ compile "same 只比较身份类型(mut(T) 或 identity struct);值类型请用 =="
 
     @Test
-    fun funCannotWriteIdentity() {
-        assertDiagnostic(
-            """
-            identity struct C { v: i32 }
-            fun bad(c: C) -> i32 {
-                c.v = 5
-                return c.v
-            }
-            act main() -> i32 { return 0 }
-            """.trimIndent(),
-            "fun 不能写身份对象",
-        )
+    fun funCannotWriteIdentity() = this run """
+    identity struct C { v: i32 }
+    fun bad(c: C) -> i32 {
+        c.v = 5
+        return c.v
     }
+    act main() -> i32 { return 0 }
+    """ compile "fun 不能写身份对象"
 
     @Test
     fun funCanReadIdentityAndSame() {
@@ -158,28 +139,18 @@ class IdentityTest : LumosTest() {
     }
 
     @Test
-    fun varAndMutParamsRejectedForIdentity() {
-        assertDiagnostic(
-            """
-            identity struct C { v: i32 }
-            act f(var c: C) -> i32 { return 0 }
-            act main() -> i32 { return 0 }
-            """.trimIndent(),
-            "身份类型参数只收 val",
-        )
-    }
+    fun varAndMutParamsRejectedForIdentity() = this run """
+    identity struct C { v: i32 }
+    act f(var c: C) -> i32 { return 0 }
+    act main() -> i32 { return 0 }
+    """ compile "身份类型参数只收 val"
 
     @Test
-    fun topLevelValRejectsIdentity() {
-        assertDiagnostic(
-            """
-            identity struct C { v: i32 }
-            val K: C = C#{ v: 1 }
-            act main() -> i32 { return 0 }
-            """.trimIndent(),
-            "顶层 val 是编译期常量,身份类型",
-        )
-    }
+    fun topLevelValRejectsIdentity() = this run """
+    identity struct C { v: i32 }
+    val K: C = C#{ v: 1 }
+    act main() -> i32 { return 0 }
+    """ compile "顶层 val 是编译期常量,身份类型"
 
     @Test
     fun mutBoxCounter() = this run """
@@ -256,32 +227,24 @@ class IdentityTest : LumosTest() {
     }
 
     @Test
-    fun mutBoxWriteRequiresAct() {
-        assertDiagnostic(
-            """
-            fun bad(n: mut(i32)) -> i32 {
-                n[] = 5
-                return n[]
-            }
-            act main() -> i32 { return 0 }
-            """.trimIndent(),
-            "fun 不能写身份对象",
-        )
+    fun mutBoxWriteRequiresAct() = this run """
+    fun bad(n: mut(i32)) -> i32 {
+        n[] = 5
+        return n[]
     }
+    act main() -> i32 { return 0 }
+    """ compile "fun 不能写身份对象"
 
     @Test
     fun mutBoxRebindingIsTypeChecked() {
         // x = 2 对 mut(i32) 是类型错误:名字赋值恒为重绑,不写穿。
-        assertDiagnostic(
-            """
-            act main() -> i32 {
-                var x = mut(1)
-                x = 2
-                return 0
-            }
-            """.trimIndent(),
-            "类型不匹配",
-        )
+        this run """
+        act main() -> i32 {
+            var x = mut(1)
+            x = 2
+            return 0
+        }
+        """ compile "类型不匹配"
     }
 
     @Test

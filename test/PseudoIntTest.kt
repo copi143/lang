@@ -106,26 +106,18 @@ class PseudoIntTest : LumosTest() {
     @Test
     fun firstMaterializationWinsAndConflictsAreNamed() {
         // 首次物化即定格:先 i64 再当 i32 用 → 点名冲突。
-        assertDiagnostic(
-            """
-            act main -> i32 {
-                val a = 1
-                val x = a + 1'i64
-                val y: i32 = a
-                return 0
-            }
-            """.trimIndent(),
-            "类型不匹配",
-        )
+        this run """
+        act main -> i32 {
+            val a = 1
+            val x = a + 1'i64
+            val y: i32 = a
+            return 0
+        }
+        """ compile "类型不匹配"
     }
 
     @Test
-    fun divisionByZeroFoldsAtCheckTime() {
-        assertDiagnostic(
-            "act main -> i32 { val a = 1 ; val b = a / 0 ; return 0 }",
-            "编译期除零",
-        )
-    }
+    fun divisionByZeroFoldsAtCheckTime() = this run "act main -> i32 { val a = 1 ; val b = a / 0 ; return 0 }" compile "编译期除零"
 
     @Test
     fun shiftsMaterializeLeftByLadder() = this run """
@@ -159,10 +151,7 @@ class PseudoIntTest : LumosTest() {
     @Test
     fun concreteVariablesStillDoNotWiden() {
         // 契约边界:具体类型变量侧没有隐式提升。
-        assertDiagnostic(
-            "act main -> i32 { val a: i32 = 1 ; val x = a + 1'i64 ; return 0 }",
-            "运算两边必须是同一数值类型",
-        )
+        this run "act main -> i32 { val a: i32 = 1 ; val x = a + 1'i64 ; return 0 }" compile "运算两边必须是同一数值类型"
     }
 
     @Test
@@ -192,10 +181,7 @@ class PseudoIntTest : LumosTest() {
     @Test
     fun unsignedPseudoRejectsNegativeFoldAtMaterialization() {
         // 无符号伪值折叠出负数:折叠时点名(运行期回绕会静默得到巨数)。
-        assertDiagnostic(
-            "act main -> i32 { val a = 0'u - 1 ; print(a) ; return 0 }",
-            "无符号整数值折叠出负数 -1",
-        )
+        this run "act main -> i32 { val a = 0'u - 1 ; print(a) ; return 0 }" compile "无符号整数值折叠出负数 -1"
     }
 
     @Test
@@ -217,14 +203,14 @@ class PseudoIntTest : LumosTest() {
 
     @Test
     fun explicitSignDoesNotCross() {
-        assertDiagnostic("act main -> i32 { val x = 1'i32 + 1'u ; return 0 }", "已显式声明为无符号('u),不能物化为 i32")
-        assertDiagnostic("act main -> i32 { val x = 1'u32 + 1'i ; return 0 }", "已显式声明为有符号('i),不能物化为 u32")
+        this run "act main -> i32 { val x = 1'i32 + 1'u ; return 0 }" compile "已显式声明为无符号('u),不能物化为 i32"
+        this run "act main -> i32 { val x = 1'u32 + 1'i ; return 0 }" compile "已显式声明为有符号('i),不能物化为 u32"
     }
 
     @Test
     fun explicitSignConflictNamedAtFold() {
-        assertDiagnostic("act main -> i32 { val x = 1'i + 1'u ; return 0 }", "显式符号冲突:'i 与 'u 不能直接运算")
-        assertDiagnostic("act main -> i32 { val b = 1'i == 1'u ; return 0 }", "显式符号冲突:'i 与 'u 不能直接比较")
+        this run "act main -> i32 { val x = 1'i + 1'u ; return 0 }" compile "显式符号冲突:'i 与 'u 不能直接运算"
+        this run "act main -> i32 { val b = 1'i == 1'u ; return 0 }" compile "显式符号冲突:'i 与 'u 不能直接比较"
     }
 
     @Test
@@ -262,7 +248,7 @@ class PseudoIntTest : LumosTest() {
         }
         """ expect "1\n4\n"
         // 移位量仍恒 i32(不参与自适应的仅剩这一条)。
-        assertDiagnostic("act main -> i32 { val a = 1 ; print(a << 3'u8) ; return 0 }", "类型不匹配")
+        this run "act main -> i32 { val a = 1 ; print(a << 3'u8) ; return 0 }" compile "类型不匹配"
     }
 
     @Test

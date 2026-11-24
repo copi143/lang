@@ -1,7 +1,6 @@
 package lumos
 
 import kotlin.test.Test
-import kotlin.test.assertTrue
 
 /**
  * 语法扩充批次一:% 取模、! 逻辑非、科学计数法字面量,
@@ -24,9 +23,7 @@ class SyntaxExtTest : LumosTest() {
     }
 
     @Test
-    fun moduloRejectsFloat() {
-        assertDiagnostic("act main -> i32 { val x = 1.5 % 0.5 ; return 0 }", "取模(%)仅支持整数")
-    }
+    fun moduloRejectsFloat() = this run "act main -> i32 { val x = 1.5 % 0.5 ; return 0 }" compile "取模(%)仅支持整数"
 
     @Test
     fun moduloJoinsLiteralCooperation() {
@@ -48,9 +45,7 @@ class SyntaxExtTest : LumosTest() {
     """ expect "1\n2\n3\n"
 
     @Test
-    fun logicalNotRejectsNonBool() {
-        assertDiagnostic("act main -> i32 { val x = !1 ; return 0 }", "逻辑非(!)只能作用于 bool")
-    }
+    fun logicalNotRejectsNonBool() = this run "act main -> i32 { val x = !1 ; return 0 }" compile "逻辑非(!)只能作用于 bool"
 
     // ----- 科学计数法 -----
 
@@ -69,9 +64,9 @@ class SyntaxExtTest : LumosTest() {
     @Test
     fun scientificNotationShapesAreNamed() {
         // e 形态点名给迁移提示;大写整词识别后点名;指数缺数字点名。
-        assertDiagnostic("act main -> i32 { val x = 1e5 ; return 0 }", "指数请用 p/n 形态")
-        assertDiagnostic("act main -> i32 { val x = 1.5P3 ; return 0 }", "指数请用小写 p(已识别为 1500.0)")
-        assertDiagnostic("act main -> i32 { val x = 1.5p ; return 0 }", "指数 p 之后必须是数字")
+        this run "act main -> i32 { val x = 1e5 ; return 0 }" compile "指数请用 p/n 形态"
+        this run "act main -> i32 { val x = 1.5P3 ; return 0 }" compile "指数请用小写 p(已识别为 1500.0)"
+        this run "act main -> i32 { val x = 1.5p ; return 0 }" compile "指数 p 之后必须是数字"
     }
 
     // ----- 构造标记不可拆 -----
@@ -79,8 +74,8 @@ class SyntaxExtTest : LumosTest() {
     @Test
     fun sharpConstructorsAreSingleTokens() {
         // #[ 与 #{ 是单记号(与 :: => 一致),内部空格按游离 '#' 点名。
-        assertDiagnostic("act main -> i32 { val a = # [1, 2] ; return 0 }", "构造标记 #[ (数组)与 #{ (struct)中间不能有空格")
-        assertDiagnostic("act main -> i32 { val p = P # { x: 1 } ; return 0 }", "中间不能有空格")
+        this run "act main -> i32 { val a = # [1, 2] ; return 0 }" compile "构造标记 #[ (数组)与 #{ (struct)中间不能有空格"
+        this run "act main -> i32 { val p = P # { x: 1 } ; return 0 }" compile "中间不能有空格"
     }
 
     // ----- f' 位形态浮点 -----
@@ -103,9 +98,9 @@ class SyntaxExtTest : LumosTest() {
 
     @Test
     fun floatBitPatternShapesAreNamed() {
-        assertDiagnostic("act main -> i32 { val x = f'3F80 ; return 0 }", "f' 形态要求 8 位(f32)或 16 位(f64)")
-        assertDiagnostic("act main -> i32 { val x = f'3F800000'f32 ; return 0 }", "f' 形态不接受类型后缀")
-        assertDiagnostic("act main -> i32 { val x = F'3F800000 ; return 0 }", "前缀请用小写 f'(已识别为 1.0)")
+        this run "act main -> i32 { val x = f'3F80 ; return 0 }" compile "f' 形态要求 8 位(f32)或 16 位(f64)"
+        this run "act main -> i32 { val x = f'3F800000'f32 ; return 0 }" compile "f' 形态不接受类型后缀"
+        this run "act main -> i32 { val x = F'3F800000 ; return 0 }" compile "前缀请用小写 f'(已识别为 1.0)"
     }
 
     @Test
@@ -138,12 +133,7 @@ class SyntaxExtTest : LumosTest() {
     """ expect "20\n1\n7\n"
 
     @Test
-    fun boolMatchMustCoverBothArms() {
-        assertDiagnostic(
-            "act main -> i32 { val x = match true { true => 1 } ; return 0 }",
-            "bool match 必须覆盖 true 和 false",
-        )
-    }
+    fun boolMatchMustCoverBothArms() = this run "act main -> i32 { val x = match true { true => 1 } ; return 0 }" compile "bool match 必须覆盖 true 和 false"
 
     @Test
     fun rangePatternIsHalfOpen() {
@@ -159,12 +149,7 @@ class SyntaxExtTest : LumosTest() {
     }
 
     @Test
-    fun rangePatternRejectsInvertedBounds() {
-        assertDiagnostic(
-            "act main -> i32 { val x = match 3 { 5..1 => 1 _ => 0 } ; return 0 }",
-            "范围模式上界必须大于下界",
-        )
-    }
+    fun rangePatternRejectsInvertedBounds() = this run "act main -> i32 { val x = match 3 { 5..1 => 1 _ => 0 } ; return 0 }" compile "范围模式上界必须大于下界"
 
     @Test
     fun orPatternCoversAlternatives() = this run """
@@ -178,19 +163,11 @@ class SyntaxExtTest : LumosTest() {
     """ expect "300\n9\n"
 
     @Test
-    fun orPatternRejectsPayloadBinding() {
-        assertDiagnostic(
-            "variant Opt { some(i32) none } act main -> i32 { val x = match some(1) { some(n) | none => n _ => 0 } ; return 0 }",
-            "or 模式分支不能绑定载荷",
-        )
-    }
+    fun orPatternRejectsPayloadBinding() = this run "variant Opt { some(i32) none } act main -> i32 { val x = match some(1) { some(n) | none => n _ => 0 } ; return 0 }" compile "or 模式分支不能绑定载荷"
 
     @Test
     fun orPatternRejectsCapturingAlternative() {
         // 绑定的存在性无法在各分支间对齐,or 分支只允许条件形态。
-        assertDiagnostic(
-            "act main -> i32 { val x = match 3 { 1 | n => n _ => 0 } ; return 0 }",
-            "or 模式分支不能绑定变量",
-        )
+        this run "act main -> i32 { val x = match 3 { 1 | n => n _ => 0 } ; return 0 }" compile "or 模式分支不能绑定变量"
     }
 }

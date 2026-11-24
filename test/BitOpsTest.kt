@@ -79,18 +79,9 @@ class BitOpsTest : LumosTest() {
 
     @Test
     fun floatOperandsAreRejected() {
-        assertDiagnostic(
-            "act main -> i32 { val x = 1.5 & 1.0 ; return 0 }",
-            "按位运算两边必须是同一支持按位的整数类型",
-        )
-        assertDiagnostic(
-            "act main -> i32 { val x = 1.0 << 1 ; return 0 }",
-            "该类型不支持移位",
-        )
-        assertDiagnostic(
-            "act main -> i32 { val x = ~1.5 ; return 0 }",
-            "该类型不支持按位运算",
-        )
+        this run "act main -> i32 { val x = 1.5 & 1.0 ; return 0 }" compile "按位运算两边必须是同一支持按位的整数类型"
+        this run "act main -> i32 { val x = 1.0 << 1 ; return 0 }" compile "该类型不支持移位"
+        this run "act main -> i32 { val x = ~1.5 ; return 0 }" compile "该类型不支持按位运算"
     }
 
     @Test
@@ -100,13 +91,7 @@ class BitOpsTest : LumosTest() {
         // 待物化伪值现在参与物化(val a = 1 的 a 凝固为 i64);契约:
         // 具体类型的变量侧仍不提升。
         this run "act main -> i32 { val a = 1 ; val x = a & 2'i64 ; print(x) ; return 0 }" expect "0\n"
-        assertDiagnostic(
-            "act main -> i32 { val a: i32 = 1 ; val x = a & 2'i64 ; return 0 }",
-            "按位运算两边必须是同一支持按位的整数类型",
-        )
-        assertDiagnostic(
-            "act main -> i32 { val x = 1 << 2'i64 ; return 0 }",
-            "类型不匹配",
-        )
+        this run "act main -> i32 { val a: i32 = 1 ; val x = a & 2'i64 ; return 0 }" compile "按位运算两边必须是同一支持按位的整数类型"
+        this run "act main -> i32 { val x = 1 << 2'i64 ; return 0 }" compile "类型不匹配"
     }
 }

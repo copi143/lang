@@ -81,24 +81,13 @@ class BitsWidthTest : LumosTest() {
     @Test
     fun illegalWidthsAreRejectedByName() {
         // 浮点仍限 {32,64};整型域 i2..u65536 全部平等——LLVM 任意位宽原生支持。
-        assertDiagnostic(
-            "act main -> i32 { val x: f31 = 1.0_f31 ; return 0 }",
-            "浮点宽度须在 f32/f64 内：f31",
-        )
+        this run "act main -> i32 { val x: f31 = 1.0_f31 ; return 0 }" compile "浮点宽度须在 f32/f64 内：f31"
         // i1/u1 是 bool 的命题域,不开放。
-        assertDiagnostic(
-            "act main -> i32 { val x: i1 = 1 ; return 0 }",
-            "有符号整数宽度须在",
-        )
+        this run "act main -> i32 { val x: i1 = 1 ; return 0 }" compile "有符号整数宽度须在"
     }
 
     @Test
-    fun negativeOnUnsignedIsRejected() {
-        assertDiagnostic(
-            "act main -> i32 { val x: u16 = -1'u16 ; return 0 }",
-            "该类型不能取负",
-        )
-    }
+    fun negativeOnUnsignedIsRejected() = this run "act main -> i32 { val x: u16 = -1'u16 ; return 0 }" compile "该类型不能取负"
 
     // ----- i128/u128：>64 位走编译器生成的 __print_bits 系列（递归除 10） -----
 

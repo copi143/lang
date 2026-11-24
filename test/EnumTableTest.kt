@@ -2,8 +2,8 @@ package lumos
 
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
-import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.Test
 
 /** 表 enum：声明语法、静态检查（表头/标注/唯一性/列值）与值和 match 复用 flat variant 通道。 */
 class EnumTableTest : LumosTest() {
@@ -62,173 +62,118 @@ class EnumTableTest : LumosTest() {
     """ expect ""
 
     @Test
-    fun headerMustStartWithNameEnum() {
-        assertDiagnostic(
-            """
-            enum E {
-              [tag: enum, code: i32],
-              [A, 1],
-}
-
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "表头第一列必须是 name: enum",
-        )
+    fun headerMustStartWithNameEnum() = this run """
+                enum E {
+                  [tag: enum, code: i32],
+                  [A, 1],
     }
+
+                act main -> i32 { return 0 }
+    """ compile "表头第一列必须是 name: enum"
 
     @Test
-    fun nameColumnNameIsReserved() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum, name: i32],
-              [A, 1],
-}
-
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "name 列由 variant 名称保留",
-        )
+    fun nameColumnNameIsReserved() = this run """
+                enum E {
+                  [name: enum, name: i32],
+                  [A, 1],
     }
+
+                act main -> i32 { return 0 }
+    """ compile "name 列由 variant 名称保留"
 
     @Test
-    fun duplicateColumnIsRejected() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum, code: i32, code: i32],
-              [A, 1, 2],
-}
-
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "重复的列 code",
-        )
+    fun duplicateColumnIsRejected() = this run """
+                enum E {
+                  [name: enum, code: i32, code: i32],
+                  [A, 1, 2],
     }
+
+                act main -> i32 { return 0 }
+    """ compile "重复的列 code"
 
     @Test
-    fun indexColumnMustBeUnique() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum, code: i32 repeatable index],
-              [A, 1],
-}
-
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "index 列必须唯一",
-        )
+    fun indexColumnMustBeUnique() = this run """
+                enum E {
+                  [name: enum, code: i32 repeatable index],
+                  [A, 1],
     }
+
+                act main -> i32 { return 0 }
+    """ compile "index 列必须唯一"
 
     @Test
-    fun defaultUniqueRejectsDuplicateValues() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum, code: i32],
-              [A, 200],
-              [B, 200],
-}
-
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "列 code 默认唯一",
-        )
+    fun defaultUniqueRejectsDuplicateValues() = this run """
+                enum E {
+                  [name: enum, code: i32],
+                  [A, 200],
+                  [B, 200],
     }
+
+                act main -> i32 { return 0 }
+    """ compile "列 code 默认唯一"
 
     @Test
-    fun rowArityMismatchIsRejected() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum, code: i32, flag: bool],
-              [A, 1, true],
-              [B, 2],
-}
-
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "行 B 的列数与表头不一致",
-        )
+    fun rowArityMismatchIsRejected() = this run """
+                enum E {
+                  [name: enum, code: i32, flag: bool],
+                  [A, 1, true],
+                  [B, 2],
     }
+
+                act main -> i32 { return 0 }
+    """ compile "行 B 的列数与表头不一致"
 
     @Test
-    fun columnValueTypeMismatchIsRejected() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum, code: i32],
-              [A, "x"],
-}
-
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "列 code 的值必须是匹配类型的编译期字面量",
-        )
+    fun columnValueTypeMismatchIsRejected() = this run """
+                enum E {
+                  [name: enum, code: i32],
+                  [A, "x"],
     }
+
+                act main -> i32 { return 0 }
+    """ compile "列 code 的值必须是匹配类型的编译期字面量"
 
     @Test
-    fun nonLiteralColumnValueIsRejected() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum, code: i32],
-              [A, n],
-}
-
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "列 code 的值必须是匹配类型的编译期字面量",
-        )
+    fun nonLiteralColumnValueIsRejected() = this run """
+                enum E {
+                  [name: enum, code: i32],
+                  [A, n],
     }
+
+                act main -> i32 { return 0 }
+    """ compile "列 code 的值必须是匹配类型的编译期字面量"
 
     @Test
-    fun duplicateRowNameIsRejected() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum, code: i32],
-              [A, 1],
-              [A, 2],
-}
-
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "重复的变体 A",
-        )
+    fun duplicateRowNameIsRejected() = this run """
+                enum E {
+                  [name: enum, code: i32],
+                  [A, 1],
+                  [A, 2],
     }
+
+                act main -> i32 { return 0 }
+    """ compile "重复的变体 A"
 
     @Test
-    fun duplicateTypeNameIsRejected() {
-        assertDiagnostic(
-            """
-            variant E { a }
-            enum E {
-              [name: enum, code: i32],
-              [A, 1],
-}
-
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "重复的类型 E",
-        )
+    fun duplicateTypeNameIsRejected() = this run """
+                variant E { a }
+                enum E {
+                  [name: enum, code: i32],
+                  [A, 1],
     }
+
+                act main -> i32 { return 0 }
+    """ compile "重复的类型 E"
 
     @Test
-    fun unknownColumnAttributeIsRejected() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum, code: i32 sort],
-              [A, 1],
-}
-
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "未知列标注 sort",
-        )
+    fun unknownColumnAttributeIsRejected() = this run """
+                enum E {
+                  [name: enum, code: i32 sort],
+                  [A, 1],
     }
+
+                act main -> i32 { return 0 }
+    """ compile "未知列标注 sort"
 
     @Test
     fun columnAccessNameTypeAndStr() = this run """
@@ -257,63 +202,43 @@ class EnumTableTest : LumosTest() {
     """ expect "OK\nOK\n404\nOK\n1\n2\n3\n5\n6\n8\n"
 
     @Test
-    fun unknownColumnIsRejected() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum, code: i32],
-              [A, 1],
-}
-
-            act main -> i32 { print(A.tag) ; return 0 }
-            """.trimIndent(),
-            "E 没有列 tag",
-        )
+    fun unknownColumnIsRejected() = this run """
+                enum E {
+                  [name: enum, code: i32],
+                  [A, 1],
     }
+
+                act main -> i32 { print(A.tag) ; return 0 }
+    """ compile "E 没有列 tag"
 
     @Test
-    fun nameIsNotAssignableToString() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum, code: i32],
-              [A, 1],
-}
-
-            act main -> i32 { val s: string = A.name ; return 0 }
-            """.trimIndent(),
-            "类型不匹配",
-        )
+    fun nameIsNotAssignableToString() = this run """
+                enum E {
+                  [name: enum, code: i32],
+                  [A, 1],
     }
+
+                act main -> i32 { val s: string = A.name ; return 0 }
+    """ compile "类型不匹配"
 
     @Test
-    fun nameDoesNotConcatenate() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum, code: i32],
-              [A, 1],
-}
-
-            act main -> i32 { print("x" + A.name) ; return 0 }
-            """.trimIndent(),
-            "期望 Str，实际 Name",
-        )
+    fun nameDoesNotConcatenate() = this run """
+                enum E {
+                  [name: enum, code: i32],
+                  [A, 1],
     }
+
+                act main -> i32 { print("x" + A.name) ; return 0 }
+    """ compile "期望 Str，实际 Name"
 
     @Test
-    fun nameStructFieldIsRejected() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum, code: i32],
-              [A, 1],
-}
-
-            struct Box { n: name }
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "name 字段布局尚未实现",
-        )
+    fun nameStructFieldIsRejected() = this run """
+                enum E {
+                  [name: enum, code: i32],
+                  [A, 1],
     }
+
+                struct Box { n: name }
+                act main -> i32 { return 0 }
+    """ compile "name 字段布局尚未实现"
 }

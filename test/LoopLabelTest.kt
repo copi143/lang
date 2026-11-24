@@ -134,61 +134,44 @@ class LoopLabelTest : LumosTest() {
     """ expect "5\n"
 
     @Test
-    fun duplicateNestedLabelRejected() {
-        assertDiagnostic(
-            """
-            act main -> i32 {
-                outer@for i in 0..2 {
-                    outer@for j in 0..2 { }
-                }
-                return 0
-            }
-            """.trimIndent(),
-            "标签 outer 已在当前作用域内",
-        )
+    fun duplicateNestedLabelRejected() = this run """
+    act main -> i32 {
+        outer@for i in 0..2 {
+            outer@for j in 0..2 { }
+        }
+        return 0
     }
+    """ compile "标签 outer 已在当前作用域内"
 
     @Test
     fun unknownLabelRejected() {
-        assertDiagnostic(
-            "act main -> i32 { break@nope ; return 0 }",
-            "找不到可跳转的循环标签 nope",
-        )
-        assertDiagnostic(
-            "act main -> i32 { continue@nope ; return 0 }",
-            "找不到可跳转的循环标签 nope",
-        )
+        this run "act main -> i32 { break@nope ; return 0 }" compile "找不到可跳转的循环标签 nope"
+        this run "act main -> i32 { continue@nope ; return 0 }" compile "找不到可跳转的循环标签 nope"
     }
 
     @Test
     fun breakContinueOutsideLoopRejected() {
-        assertDiagnostic("act main -> i32 { break ; return 0 }", "break 只能用在循环里")
-        assertDiagnostic("act main -> i32 { continue ; return 0 }", "continue 只能用在循环里")
+        this run "act main -> i32 { break ; return 0 }" compile "break 只能用在循环里"
+        this run "act main -> i32 { continue ; return 0 }" compile "continue 只能用在循环里"
     }
 
     @Test
     fun jumpAcrossLambdaRejected() {
-        assertDiagnostic(
-            """
-            act main -> i32 {
-                while true {
-                    val f = { -> break }
-                    return 0
-                }
+        this run """
+        act main -> i32 {
+            while true {
+                val f = { -> break }
+                return 0
             }
-            """.trimIndent(),
-            "break 只能用在循环里",
-        )
-        assertDiagnostic(
-            """
-            act main -> i32 {
-                outer@while true {
-                    val f = { -> break@outer }
-                    return 0
-                }
+        }
+        """ compile "break 只能用在循环里"
+        this run """
+        act main -> i32 {
+            outer@while true {
+                val f = { -> break@outer }
+                return 0
             }
-            """.trimIndent(),
-            "找不到可跳转的循环标签 outer",
-        )
+        }
+        """ compile "找不到可跳转的循环标签 outer"
     }
 }

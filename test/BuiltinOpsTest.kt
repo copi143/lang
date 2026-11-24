@@ -33,10 +33,12 @@ class BuiltinOpsTest : LumosTest() {
             return 0
         }
         """ expect "world\n3\n\n"
-        expectTrap(
-            "act main -> i32 { print(substr(\"abc\", 2, 5)) ; return 0 }",
-            "substring bounds",
-        )
+        this run """
+        act main -> i32 {
+            print(substr("abc", 2, 5))
+            return 0
+        }
+        """ trap "substring bounds"
     }
 
     @Test
@@ -74,10 +76,13 @@ class BuiltinOpsTest : LumosTest() {
             return 0
         }
         """ expect "4\n-1\n1\n0\n2\n30\ncc\n42\n-7\n99\n77\n2147483647\n"
-        expectTrap(
-            "act main -> i32 { val xs = #[1] ; print(len(slice(xs, 1, 5))) ; return 0 }",
-            "slice bounds",
-        )
+        this run """
+        act main -> i32 {
+            val xs = #[1]
+            print(len(slice(xs, 1, 5)))
+            return 0
+        }
+        """ trap "slice bounds"
     }
 
     @Test
@@ -137,18 +142,9 @@ class BuiltinOpsTest : LumosTest() {
 
     @Test
     fun mixedTypesAreRejected() {
-        assertDiagnostic(
-            "act main -> i32 { val x = min(1, 2'i64) ; return 0 }",
-            "同一数值类型",
-        )
-        assertDiagnostic(
-            "act main -> i32 { val x = abs(\"s\") ; return 0 }",
-            "abs 只支持数值类型",
-        )
-        assertDiagnostic(
-            "act main -> i32 { val x = concat(#[1], #[\"a\"]) ; return 0 }",
-            "同一元素类型",
-        )
+        this run "act main -> i32 { val x = min(1, 2'i64) ; return 0 }" compile "同一数值类型"
+        this run "act main -> i32 { val x = abs(\"s\") ; return 0 }" compile "abs 只支持数值类型"
+        this run "act main -> i32 { val x = concat(#[1], #[\"a\"]) ; return 0 }" compile "同一元素类型"
     }
 
     // 回归(URem/UDiv):无符号 % / 必须走 LLVM URem/UDiv;

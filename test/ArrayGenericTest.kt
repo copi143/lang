@@ -243,18 +243,12 @@ class ArrayGenericTest : LumosTest() {
             return 0
         }
         """ expect "0\n"
-        assertDiagnostic(
-            "act main -> i32 { val a = #[] ; return 0 }",
-            "空数组字面量无法推断元素类型",
-        )
+        this run "act main -> i32 { val a = #[] ; return 0 }" compile "空数组字面量无法推断元素类型"
     }
 
     @Test
     fun arrayLitRejectsMismatchedElementsAndNonScalarAnnotation() {
-        assertDiagnostic(
-            "act main -> i32 { val a = #[1, 2'i64] ; return 0 }",
-            "类型不匹配",
-        )
+        this run "act main -> i32 { val a = #[1, 2'i64] ; return 0 }" compile "类型不匹配"
         this run "act main -> i32 { val a = string#[\"x\", \"yy\"] ; print(len(a)) ; print(a[1]) ; return 0 }" expect "2\nyy\n"
     }
 
@@ -303,12 +297,9 @@ class ArrayGenericTest : LumosTest() {
     @Test
     fun plainBraceStructLiteralIsRejected() {
         // 旧形式已移除:NAME { 是语法错误，提示走 #。
-        assertDiagnostic(
-            """
-            struct S { n: i32 }
-            act main -> i32 { val s = S { n: 1 } ; return 0 }
-            """.trimIndent(),
-            "mismatched",
-        )
+        this run """
+        struct S { n: i32 }
+        act main -> i32 { val s = S { n: 1 } ; return 0 }
+        """ compile "mismatched"
     }
 }

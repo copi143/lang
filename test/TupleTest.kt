@@ -68,47 +68,26 @@ class TupleTest : LumosTest() {
     @Test
     fun rejections() {
         // 元数不一致。
-        assertDiagnostic(
-            "act main() -> i32 {\n    val (e1, e2) = (1, 2) + (3, 4, 5)\n    return 0\n}",
-            "元组逐元素运算的元数不一致",
-        )
+        this run "act main() -> i32 {\n    val (e1, e2) = (1, 2) + (3, 4, 5)\n    return 0\n}" compile "元组逐元素运算的元数不一致"
         // 规则四:标量对元组不比较(不广播)。
-        assertDiagnostic(
-            "act main() -> i32 {\n    print(if 1 == (1, 1) { 1 } else { 0 })\n    return 0\n}",
-            "类型不匹配",
-        )
+        this run "act main() -> i32 {\n    print(if 1 == (1, 1) { 1 } else { 0 })\n    return 0\n}" compile "类型不匹配"
         // 移位只许元组左。
-        assertDiagnostic(
-            "act main() -> i32 {\n    val (a, b) = 2 << (1, 4)\n    return 0\n}",
-            "移位量不能是元组",
-        )
+        this run "act main() -> i32 {\n    val (a, b) = 2 << (1, 4)\n    return 0\n}" compile "移位量不能是元组"
         // 次序比较拒绝。
-        assertDiagnostic(
-            "act main() -> i32 {\n    print(if (1, 2) < (3, 4) { 1 } else { 0 })\n    return 0\n}",
-            "比较两边必须是可提升的数值类型",
-        )
+        this run "act main() -> i32 {\n    print(if (1, 2) < (3, 4) { 1 } else { 0 })\n    return 0\n}" compile "比较两边必须是可提升的数值类型"
         // 含身份元素:内容相等不适用。
-        assertDiagnostic(
-            """
-            identity struct C { v: i32 }
-            act main() -> i32 {
-                val t = (C#{ v: 1 }, 2)
-                print(if t == t { 1 } else { 0 })
-                return 0
-            }
-            """.trimIndent(),
-            "该类型不能用 == 比较内容",
-        )
+        this run """
+        identity struct C { v: i32 }
+        act main() -> i32 {
+            val t = (C#{ v: 1 }, 2)
+            print(if t == t { 1 } else { 0 })
+            return 0
+        }
+        """ compile "该类型不能用 == 比较内容"
         // 解构目标不是元组。
-        assertDiagnostic(
-            "act main() -> i32 {\n    val (a, b) = 5\n    return 0\n}",
-            "元组解构的目标必须是元组类型",
-        )
+        this run "act main() -> i32 {\n    val (a, b) = 5\n    return 0\n}" compile "元组解构的目标必须是元组类型"
         // 解构元数不匹配。
-        assertDiagnostic(
-            "act main() -> i32 {\n    val (a, b, c) = (1, 2)\n    return 0\n}",
-            "元组解构的位数(3)与元组元数(2)不一致",
-        )
+        this run "act main() -> i32 {\n    val (a, b, c) = (1, 2)\n    return 0\n}" compile "元组解构的位数(3)与元组元数(2)不一致"
     }
 
     @Test
@@ -178,23 +157,12 @@ class TupleTest : LumosTest() {
             return 0
         }
         """ expect "21\n1112\n78\n5060\n"
-        assertDiagnostic(
-            "act main() -> i32 {\n    val a = 1\n    (a, b) = (1, 2)\n    return 0\n}",
-            "val 绑定不可重绑定",
-        )
-        assertDiagnostic(
-            "act main() -> i32 {\n    (a, b) = 5\n    return 0\n}",
-            "并行赋值的目标必须是元组",
-        )
+        this run "act main() -> i32 {\n    val a = 1\n    (a, b) = (1, 2)\n    return 0\n}" compile "val 绑定不可重绑定"
+        this run "act main() -> i32 {\n    (a, b) = 5\n    return 0\n}" compile "并行赋值的目标必须是元组"
     }
 
     @Test
-    fun defDomainNamedUnsupported() {
-        assertDiagnostic(
-            "def f() -> (i32, i32) = (1, 2)\nval K = f()\nact main() -> i32 { return 0 }",
-            "def 求值暂不支持",
-        )
-    }
+    fun defDomainNamedUnsupported() = this run "def f() -> (i32, i32) = (1, 2)\nval K = f()\nact main() -> i32 { return 0 }" compile "def 求值暂不支持"
 
     @Test
     fun parenTypeCollapsesToInner() {

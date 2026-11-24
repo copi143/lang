@@ -63,19 +63,16 @@ class MatchGuardTest : LumosTest() {
     @Test
     fun guardedCatchAllDoesNotSatisfyExhaustiveness() {
         // 带守卫的兜底臂不构成覆盖:bool match 仍要求无守卫的 true/false 或 _。
-        assertDiagnostic(
-            """
-            act main() -> i32 {
-                val b = true
-                print(match b {
-                    true if b => 1
-                    false => 2
-                })
-                return 0
-            }
-            """.trimIndent(),
-            "bool match 必须覆盖 true 和 false",
-        )
+        this run """
+        act main() -> i32 {
+            val b = true
+            print(match b {
+                true if b => 1
+                false => 2
+            })
+            return 0
+        }
+        """ compile "bool match 必须覆盖 true 和 false"
     }
 
     @Test
@@ -156,33 +153,27 @@ class MatchGuardTest : LumosTest() {
 
     @Test
     fun structPatternRejections() {
-        assertDiagnostic(
-            """
-            struct P { x: i32 }
-            act main() -> i32 {
-                val p = P#{ x: 1 }
-                print(match p {
-                    P#{ z: _ } => 0
-                    _ => 1
-                })
-                return 0
-            }
-            """.trimIndent(),
-            "struct P 没有字段 z",
-        )
-        assertDiagnostic(
-            """
-            struct P { x: i32 }
-            act main() -> i32 {
-                val p = P#{ x: 1 }
-                print(match p {
-                    Q#{ x: _ } => 0
-                    _ => 1
-                })
-                return 0
-            }
-            """.trimIndent(),
-            "不是已知 struct",
-        )
+        this run """
+        struct P { x: i32 }
+        act main() -> i32 {
+            val p = P#{ x: 1 }
+            print(match p {
+                P#{ z: _ } => 0
+                _ => 1
+            })
+            return 0
+        }
+        """ compile "struct P 没有字段 z"
+        this run """
+        struct P { x: i32 }
+        act main() -> i32 {
+            val p = P#{ x: 1 }
+            print(match p {
+                Q#{ x: _ } => 0
+                _ => 1
+            })
+            return 0
+        }
+        """ compile "不是已知 struct"
     }
 }

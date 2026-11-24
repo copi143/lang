@@ -69,10 +69,7 @@ class ArbitraryWidthTest : LumosTest() {
     fun wideLiteralWithFiniteSuffixChecked() {
         // [2^63, 2^64) 的值带有限后缀:u64 放得下;i64 点名(位模式不得静默当负数)。
         this run "act main -> i32 { val x = 18446744073709551615'u64 ; print(x) ; return 0 }" expect "18446744073709551615\n"
-        assertDiagnostic(
-            "act main -> i32 { val x = 9223372036854775808'i64 ; return 0 }",
-            "字面量 9223372036854775808 超出 i64 值域",
-        )
+        this run "act main -> i32 { val x = 9223372036854775808'i64 ; return 0 }" compile "字面量 9223372036854775808 超出 i64 值域"
         // 契约翻转:1e20 > 2^64-1 现已合法(任意精度解析,梯子落 i128)。
         this run "act main -> i32 { val x = 99999999999999999999 ; print(x) ; return 0 }" expect "99999999999999999999\n"
     }
@@ -104,12 +101,9 @@ class ArbitraryWidthTest : LumosTest() {
     @Test
     fun boundaries() {
         // i1/u1 拒(bool 域);f31 拒(浮点仍限 32/64);>65536 位拒(位宽域上限)。
-        assertDiagnostic("act main -> i32 { val x: i1 = 1 ; return 0 }", "宽度须在")
-        assertDiagnostic("act main -> i32 { val x: f31 = 1.0 ; return 0 }", "浮点宽度须在")
-        assertDiagnostic(
-            "act main -> i32 { val x: i65537 = 1 ; return 0 }",
-            "宽度须在",
-        )
+        this run "act main -> i32 { val x: i1 = 1 ; return 0 }" compile "宽度须在"
+        this run "act main -> i32 { val x: f31 = 1.0 ; return 0 }" compile "浮点宽度须在"
+        this run "act main -> i32 { val x: i65537 = 1 ; return 0 }" compile "宽度须在"
     }
 
     @Test

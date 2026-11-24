@@ -2,9 +2,9 @@ package lumos
 
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
+import kotlin.test.assertFailsWith
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 绑定与别名：val/var/mut/COW 的语义运行结果与排他规则报错。 */
@@ -60,28 +60,22 @@ class BindTest : LumosTest() {
     @Test
     fun compoundAssignmentGuards() {
         // 下标含调用:防双求值拒绝;fun 里的盒复合写:效果门。
-        assertDiagnostic(
-            """
-            act idx() -> i32 { return 1 }
-            act main() -> i32 {
-                var arr = array(3)
-                arr[idx()] += 5
-                return 0
-            }
-            """.trimIndent(),
-            "复合赋值的下标含调用",
-        )
-        assertDiagnostic(
-            """
-            fun bad() -> i32 {
-                val n = mut(1)
-                n[] += 1
-                return n[]
-            }
-            act main() -> i32 { return 0 }
-            """.trimIndent(),
-            "fun 不能写身份对象",
-        )
+        this run """
+        act idx() -> i32 { return 1 }
+        act main() -> i32 {
+            var arr = array(3)
+            arr[idx()] += 5
+            return 0
+        }
+        """ compile "复合赋值的下标含调用"
+        this run """
+        fun bad() -> i32 {
+            val n = mut(1)
+            n[] += 1
+            return n[]
+        }
+        act main() -> i32 { return 0 }
+        """ compile "fun 不能写身份对象"
     }
 
     @Test

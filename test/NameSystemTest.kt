@@ -39,43 +39,25 @@ class NameSystemTest : LumosTest() {
         }
         """ expect "42\n3\n1\n"
         // 裸名走用户声明:用户 len 只吃 i32,实参 string 是类型错(shadow 后的裸名语义)。
-        assertDiagnostic(
-            """
-            fun len(x: i32) -> i32 = 42
-            act main() -> i32 { print(len("abc")) ; return 0 }
-            """.trimIndent(),
-            "类型不匹配",
-        )
+        this run """
+        fun len(x: i32) -> i32 = 42
+        act main() -> i32 { print(len("abc")) ; return 0 }
+        """ compile "类型不匹配"
     }
 
     @Test
     fun builtinPathErrors() {
-        assertDiagnostic(
-            "act main() -> i32 { val a: %%types.num.i032 = 1 ; return 0 }",
-            "%% 路径不存在:types.num.i032",
-        )
-        assertDiagnostic(
-            "act main() -> i32 { print(%%num.pow(2, 3)) ; return 0 }",
-            "%% 路径不存在:num.pow",
-        )
+        this run "act main() -> i32 { val a: %%types.num.i032 = 1 ; return 0 }" compile "%% 路径不存在:types.num.i032"
+        this run "act main() -> i32 { print(%%num.pow(2, 3)) ; return 0 }" compile "%% 路径不存在:num.pow"
         // %% 路径不作值:独立表达式位点名(内建函数不是值)。
-        assertDiagnostic(
-            "act main() -> i32 { val f = %%text.len ; return 0 }",
-            "%% 路径只在类型位与调用位可用",
-        )
+        this run "act main() -> i32 { val f = %%text.len ; return 0 }" compile "%% 路径只在类型位与调用位可用"
     }
 
     @Test
     fun numericNamespaceOnlyAcceptsNumericTypes() {
         // 树的形状即语义：types.num 下只能解析数值族，非数值内建名不得借道落下。
-        assertDiagnostic(
-            "act main() -> i32 { val a: %%types.num.bool = true ; return 0 }",
-            "%% 路径不存在:types.num.bool",
-        )
-        assertDiagnostic(
-            "act main() -> i32 { val a: %%types.num.string = \"x\" ; return 0 }",
-            "%% 路径不存在:types.num.string",
-        )
+        this run "act main() -> i32 { val a: %%types.num.bool = true ; return 0 }" compile "%% 路径不存在:types.num.bool"
+        this run "act main() -> i32 { val a: %%types.num.string = \"x\" ; return 0 }" compile "%% 路径不存在:types.num.string"
     }
 
     @Test

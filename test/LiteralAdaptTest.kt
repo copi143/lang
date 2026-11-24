@@ -1,8 +1,8 @@
 package lumos
 
 import lumos.entry.Compiler
-import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.Test
 import kotlin.test.assertTrue
 import lumos.shared.diag.CompileError
 
@@ -48,14 +48,8 @@ class LiteralAdaptTest : LumosTest() {
 
     @Test
     fun outOfRangeLiteralsAreNamed() {
-        assertDiagnostic(
-            "act main -> i32 { val x: u8 = 300 ; return 0 }",
-            "字面量 300 超出 u8 值域",
-        )
-        assertDiagnostic(
-            "act main -> i32 { val x: i8 = 200 ; return 0 }",
-            "字面量 200 超出 i8 值域",
-        )
+        this run "act main -> i32 { val x: u8 = 300 ; return 0 }" compile "字面量 300 超出 u8 值域"
+        this run "act main -> i32 { val x: i8 = 200 ; return 0 }" compile "字面量 200 超出 i8 值域"
     }
 
     @Test
@@ -70,14 +64,8 @@ class LiteralAdaptTest : LumosTest() {
     fun variablesDoNotWidenAndShiftAmountStaysI32() {
         // 待物化伪值按对侧凝固(a 成为 i64,特性行为);具体类型变量侧仍拒绝。
         this run "act main -> i32 { val a = 1 ; val x = a + 1'i64 ; print(x) ; return 0 }" expect "2\n"
-        assertDiagnostic(
-            "act main -> i32 { val a: i32 = 1 ; val x = a + 1'i64 ; return 0 }",
-            "运算两边必须是同一数值类型",
-        )
-        assertDiagnostic(
-            "act main -> i32 { val x = 1'i64 << 2'i64 ; return 0 }",
-            "类型不匹配",
-        )
+        this run "act main -> i32 { val a: i32 = 1 ; val x = a + 1'i64 ; return 0 }" compile "运算两边必须是同一数值类型"
+        this run "act main -> i32 { val x = 1'i64 << 2'i64 ; return 0 }" compile "类型不匹配"
     }
 
     @Test
@@ -85,9 +73,6 @@ class LiteralAdaptTest : LumosTest() {
         // 负号一元节点把期望透传给内侧无后缀字面量:i8 = -1 直接可用(or -1 同理);
         // 无符期望下取负仍被能力检查拒绝(-1 不是 u8 值)。
         this run "act main -> i32 { val x: i8 = -1 ; print(x as i32) ; return 0 }" expect "-1\n"
-        assertDiagnostic(
-            "act main -> i32 { val x: u8 = -1 ; return 0 }",
-            "该类型不能取负",
-        )
+        this run "act main -> i32 { val x: u8 = -1 ; return 0 }" compile "该类型不能取负"
     }
 }

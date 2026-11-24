@@ -2,8 +2,8 @@ package lumos
 
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
-import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /** 类型与标量：字面量后缀、as 转换、比较提升与运算规则。 */
@@ -102,19 +102,14 @@ class TypeTest : LumosTest() {
     }
 
     @Test
-    fun charNegationIsRejected() {
-        assertDiagnostic("act main -> i32 { print(-'a) }", "该类型不能取负")
-    }
+    fun charNegationIsRejected() = this run "act main -> i32 { print(-'a) }" compile "该类型不能取负"
 
     // ----- 类型名统一从标识符解析（词法不再有类型专词） -----
 
     @Test
     fun malformedNumericTypeNameIsNamedDiagnostic() {
         // 旧词法会把 i32x 撕成 INT_TYPE + NAME,产生意外的语法错误;现在点名诊断。
-        assertDiagnostic(
-            "act main -> i32 { val x: i32x = 1; return 0 }",
-            "i32x",
-        )
+        this run "act main -> i32 { val x: i32x = 1; return 0 }" compile "i32x"
     }
 
     @Test

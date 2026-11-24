@@ -53,10 +53,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun lambdaCannotBeStoredAsActWhenContextExpectsFun() {
-        val d = assertDiagnostic(
-            "fun higher(f: fun(i32) -> i32) -> i32 { return f(1) }\nact main -> i32 { val r = higher({ x: i32 -> print(x)\n x }); return 0 }",
-            "fun 不能调用 act",
-        )
+        val d = this run "fun higher(f: fun(i32) -> i32) -> i32 { return f(1) }\nact main -> i32 { val r = higher({ x: i32 -> print(x)\n x }); return 0 }" compile "fun 不能调用 act"
         assertEquals(Category.Effect, d.category)
     }
 
@@ -76,10 +73,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun lambdaCannotCaptureVar() {
-        val d = assertDiagnostic(
-            "act main -> i32 { var x = 10; val f = { y: i32 -> x + y }; val r = f(5); print(r); return 0 }",
-            "lambda 只能捕获 val 绑定",
-        )
+        val d = this run "act main -> i32 { var x = 10; val f = { y: i32 -> x + y }; val r = f(5); print(r); return 0 }" compile "lambda 只能捕获 val 绑定"
         assertEquals(Category.Unimplemented, d.category)
     }
 
@@ -214,10 +208,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun functionValuesCannotBeCompared() {
-        val d = assertDiagnostic(
-            "act main -> i32 { val f = { -> 1 }; val g = { -> 2 }; val b = f == g; return 0 }",
-            "该类型不能用 == 比较内容",
-        )
+        val d = this run "act main -> i32 { val f = { -> 1 }; val g = { -> 2 }; val b = f == g; return 0 }" compile "该类型不能用 == 比较内容"
         assertEquals(Category.Type, d.category)
     }
 
@@ -254,22 +245,14 @@ class LambdaTest : LumosTest() {
     """ expect "8\n15\n8\n15\n50\n"
 
     @Test
-    fun callingNonFunctionFieldIsRejected() {
-        assertDiagnostic(
-            """
-            struct Box { n: i32 }
-            act main -> i32 { val b = Box#{ n: 1 }; print(b.n(3)); return 0 }
-            """.trimIndent(),
-            "n 不是函数",
-        )
-    }
+    fun callingNonFunctionFieldIsRejected() = this run """
+    struct Box { n: i32 }
+    act main -> i32 { val b = Box#{ n: 1 }; print(b.n(3)); return 0 }
+    """ compile "n 不是函数"
 
     @Test
     fun nonLocalExitLambdaCannotBeCalledImmediately() {
-        val d = assertDiagnostic(
-            "act main -> i32 { { -> return 5 }(); return 0 }",
-            "带非局部 return/fail 的 lambda",
-        )
+        val d = this run "act main -> i32 { { -> return 5 }(); return 0 }" compile "带非局部 return/fail 的 lambda"
         assertEquals(Category.Unimplemented, d.category)
     }
 
@@ -286,10 +269,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun leaveOutsideLambdaRejected() {
-        val d = assertDiagnostic(
-            "act main -> i32 { leave 1 }",
-            "leave 只能用在 lambda 里",
-        )
+        val d = this run "act main -> i32 { leave 1 }" compile "leave 只能用在 lambda 里"
         assertEquals(Category.Syntax, d.category)
     }
 
@@ -360,25 +340,19 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun storedLambdaWithNonLocalReturnRejected() {
-        val d = assertDiagnostic(
-            "act main -> i32 { val f = { x: i32 -> return x }; return 0 }",
-            "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数",
-        )
+        val d = this run "act main -> i32 { val f = { x: i32 -> return x }; return 0 }" compile "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
         assertEquals(Category.Unimplemented, d.category)
     }
 
     @Test
     fun nonLocalReturnLambdaRejectedWhenCallbackEscapes() {
-        val d = assertDiagnostic(
-            "struct Holder { f: fun() -> i32 }\n" +
+        val d = this run "struct Holder { f: fun() -> i32 }\n" +
                     "fun store(h: Holder, f: fun() -> i32) -> Unit { h.f = f }\n" +
                     "act main -> i32 {\n" +
                     "    val h = Holder#{ f: { -> 0 } }\n" +
                     "    store(h, { -> return 1 })\n" +
                     "    return 0\n" +
-                    "}",
-            "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数",
-        )
+                    "}" compile "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
         assertEquals(Category.Unimplemented, d.category)
     }
 }

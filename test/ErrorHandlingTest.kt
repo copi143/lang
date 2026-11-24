@@ -3,9 +3,9 @@ package lumos
 import lumos.entry.Compiler
 import lumos.shared.diag.Category
 import lumos.shared.diag.CompileError
+import kotlin.test.assertFailsWith
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 错误处理：T or E 契约、or/fail 的运行结果与编译规则。 */
@@ -122,7 +122,7 @@ class ErrorHandlingTest : LumosTest() {
 
     @Test
     fun resultConstructorRequiresContext() {
-        val d = assertDiagnostic("act main -> i32 { val r = Result::ok(1) }", "Result 构造需要")
+        val d = this run "act main -> i32 { val r = Result::ok(1) }" compile "Result 构造需要"
         assertEquals(Category.Result, d.category)
     }
 }

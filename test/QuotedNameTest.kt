@@ -251,24 +251,16 @@ class QuotedNameTest : LumosTest() {
     // ----- 保留边界 -----
 
     @Test
-    fun dollarSignIsReserved() {
-        assertDiagnostic("act main -> i32 { val ${q("a${'$'}b")} = 1\n return 0 }", "保留字符")
-    }
+    fun dollarSignIsReserved() = this run "act main -> i32 { val ${q("a${'$'}b")} = 1\n return 0 }" compile "保留字符"
 
     @Test
-    fun dotIsReserved() {
-        assertDiagnostic("act main -> i32 { val ${q("a.b")} = 1\n return 0 }", "限定路径分隔符")
-    }
+    fun dotIsReserved() = this run "act main -> i32 { val ${q("a.b")} = 1\n return 0 }" compile "限定路径分隔符"
 
     @Test
-    fun unterminatedQuotedNameGetsFriendlyError() {
-        assertDiagnostic("act main -> i32 { val ${'$'}\"abc = 1\n return 0 }", "引号名字写作")
-    }
+    fun unterminatedQuotedNameGetsFriendlyError() = this run "act main -> i32 { val ${'$'}\"abc = 1\n return 0 }" compile "引号名字写作"
 
     @Test
-    fun ffiNameMustBeCIdentifier() {
-        assertDiagnostic("ffi fun ${q("not c")}(x: i32)", "C 标识符")
-    }
+    fun ffiNameMustBeCIdentifier() = this run "ffi fun ${q("not c")}(x: i32)" compile "C 标识符"
 
     // ----- LSP -----
 

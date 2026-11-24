@@ -1,8 +1,8 @@
 package lumos
 
 import lumos.entry.Compiler
-import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.Test
 import kotlin.test.assertTrue
 import lumos.shared.diag.CompileError
 
@@ -12,16 +12,13 @@ class LayoutTest : LumosTest() {
 
     @Test
     fun multilineVariantRequiresTrailingComma() {
-        val d = assertDiagnostic(
-            """
-            variant Err {
-                bad
-                timeout
-            }
-            $main
-            """.trimIndent(),
-            "多行书写时必须以尾逗号结束",
-        )
+        val d = this run """
+        variant Err {
+            bad
+            timeout
+        }
+        $main
+        """ compile "多行书写时必须以尾逗号结束"
         assertTrue(d.message.contains("variant 成员"))
     }
 
@@ -59,105 +56,78 @@ class LayoutTest : LumosTest() {
     }
 
     @Test
-    fun singleLineVariantRejectsTrailingComma() {
-        assertDiagnostic(
-            """
-            variant Err { bad, timeout, }
-            $main
-            """.trimIndent(),
-            "单行书写时不能有尾逗号",
-        )
-    }
+    fun singleLineVariantRejectsTrailingComma() = this run """
+    variant Err { bad, timeout, }
+    $main
+    """ compile "单行书写时不能有尾逗号"
 
     @Test
     fun braceOnOwnLineCountsAsMultiline() {
         // 元素全在一行、但收括号另起一行：仍属多行书写，必须尾逗号。
-        val d = assertDiagnostic(
-            """
-            variant Err { bad, timeout
-            }
-            $main
-            """.trimIndent(),
-            "必须以尾逗号结束",
-        )
+        val d = this run """
+        variant Err { bad, timeout
+        }
+        $main
+        """ compile "必须以尾逗号结束"
         assertTrue(d.message.contains("variant 成员"))
     }
 
     @Test
     fun openBraceOnOwnLineAlsoCountsAsMultiline() {
         // 开括号另起一行同样算多行书写——"区域出现任何换行"即多行。
-        assertDiagnostic(
-            """
-            variant Err {
-                bad }
-            $main
-            """.trimIndent(),
-            "多行书写时必须以尾逗号结束",
-        )
+        this run """
+        variant Err {
+            bad }
+        $main
+        """ compile "多行书写时必须以尾逗号结束"
     }
 
     @Test
     fun multilineEnumRowsRequireTrailingComma() {
-        val d = assertDiagnostic(
-            """
-            enum E {
-              [name: enum, code: i32],
-              [A, 1],
-              [B, 2]
-            }
-            $main
-            """.trimIndent(),
-            "必须以尾逗号结束",
-        )
+        val d = this run """
+        enum E {
+          [name: enum, code: i32],
+          [A, 1],
+          [B, 2]
+        }
+        $main
+        """ compile "必须以尾逗号结束"
         assertTrue(d.message.contains("enum 行"))
     }
 
     @Test
-    fun multilineEnumHeaderRequiresTrailingComma() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum,
-               code: i32],
-              [A, 1],
-            }
-            $main
-            """.trimIndent(),
-            "多行书写时必须以尾逗号结束",
-        )
+    fun multilineEnumHeaderRequiresTrailingComma() = this run """
+    enum E {
+      [name: enum,
+       code: i32],
+      [A, 1],
     }
+    $main
+    """ compile "多行书写时必须以尾逗号结束"
 
     @Test
-    fun singleLineEnumHeaderRejectsTrailingComma() {
-        assertDiagnostic(
-            """
-            enum E {
-              [name: enum, code: i32,],
-              [A, 1],
-            }
-            $main
-            """.trimIndent(),
-            "单行书写时不能有尾逗号",
-        )
+    fun singleLineEnumHeaderRejectsTrailingComma() = this run """
+    enum E {
+      [name: enum, code: i32,],
+      [A, 1],
     }
+    $main
+    """ compile "单行书写时不能有尾逗号"
 
     // ----- 表达式换行:括号外换行即中断,括号内任意换行 -----
 
     @Test
     fun expressionBreaksAtNewlineOutsideBrackets() {
         // val c = a + 后换行:读到 a + 即不完整,点名提示用括号包裹。
-        assertDiagnostic(
-            """
-            act main -> i32 {
-                val a = 1
-                val b = 2
-                val c = a +
-                        b
-                return 0
-            }
-            """.trimIndent(),
-            "表达式在换行处被中断",
-        )
+        this run """
+        act main -> i32 {
+            val a = 1
+            val b = 2
+            val c = a +
+                    b
+            return 0
+        }
+        """ compile "表达式在换行处被中断"
     }
 
     @Test

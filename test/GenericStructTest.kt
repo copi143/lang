@@ -83,28 +83,17 @@ class GenericStructTest : LumosTest() {
     }
 
     @Test
-    fun unusedTypeParamRejected() {
-        assertDiagnostic(
-            "struct S[T] { x: i32 } act main -> i32 { return 0 }",
-            "泛型参数 T 未使用(必须出现在字段类型,否则无法约束)",
-        )
-    }
+    fun unusedTypeParamRejected() = this run "struct S[T] { x: i32 } act main -> i32 { return 0 }" compile "泛型参数 T 未使用(必须出现在字段类型,否则无法约束)"
 
     @Test
     fun wrongArityAndGenericArgInGenericBodyRejected() {
-        assertDiagnostic(
-            "struct Box[T] { item: T } act main -> i32 { val b = Box[i32, i32]#{ item: 1 } ; return 0 }",
-            "Box 期望 1 个类型实参,得到 2",
-        )
+        this run "struct Box[T] { item: T } act main -> i32 { val b = Box[i32, i32]#{ item: 1 } ; return 0 }" compile "Box 期望 1 个类型实参,得到 2"
         // 泛型体内以 Var 作实参实例化(Box[T])第一版点名;具体实参(Box[i32])合法。
-        assertDiagnostic(
-            """
-            struct Box[T] { item: T }
-            fun f[T](x: T) -> i32 { val b = Box[T]#{ item: x } ; return b.item }
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "泛型 struct 的类型实参暂不能包含类型参数",
-        )
+        this run """
+        struct Box[T] { item: T }
+        fun f[T](x: T) -> i32 { val b = Box[T]#{ item: x } ; return b.item }
+        act main -> i32 { return 0 }
+        """ compile "泛型 struct 的类型实参暂不能包含类型参数"
     }
 
     @Test

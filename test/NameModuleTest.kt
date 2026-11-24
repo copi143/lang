@@ -3,9 +3,9 @@ package lumos
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
 import java.nio.file.Files
+import kotlin.test.assertFailsWith
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 名称与模块：UFCS、标记、use 装载与名称解析类报错。 */
@@ -307,43 +307,22 @@ act main -> i32 { return 0 }
     }
 
     @Test
-    fun duplicateStructIsRejected() {
-        assertDiagnostic(
-            "struct Point { x: i32 y: i32 }\nstruct Point { x: i32 }\nact main -> i32 { return 0 }",
-            "重复的结构体 Point",
-        )
-    }
+    fun duplicateStructIsRejected() = this run "struct Point { x: i32 y: i32 }\nstruct Point { x: i32 }\nact main -> i32 { return 0 }" compile "重复的结构体 Point"
 
     @Test
-    fun duplicateFunIsRejected() {
-        assertDiagnostic(
-            "fun f() -> i32 { return 1 }\nfun f() -> i32 { return 2 }\nact main -> i32 { print(f()) }",
-            "重复的函数 f",
-        )
-    }
+    fun duplicateFunIsRejected() = this run "fun f() -> i32 { return 1 }\nfun f() -> i32 { return 2 }\nact main -> i32 { print(f()) }" compile "重复的函数 f"
 
     @Test
-    fun duplicateLocalNameIsRejected() {
-        assertDiagnostic("act main -> i32 { val a = 1; val a = 2;  print(a) }", "重复的名字 a")
-    }
+    fun duplicateLocalNameIsRejected() = this run "act main -> i32 { val a = 1; val a = 2;  print(a) }" compile "重复的名字 a"
 
     @Test
-    fun unknownStructIsRejected() {
-        assertDiagnostic("act main -> i32 { val p = Nope#{ x: 1 } }", "未知结构体 Nope")
-    }
+    fun unknownStructIsRejected() = this run "act main -> i32 { val p = Nope#{ x: 1 } }" compile "未知结构体 Nope"
 
     @Test
-    fun structFieldNotFoundIsRejected() {
-        assertDiagnostic(
-            "struct Point { x: i32 y: i32 }\nact main -> i32 { val a = Point#{ x: 1, y: 2 } ; print(a.z) }",
-            "Point 没有字段 z",
-        )
-    }
+    fun structFieldNotFoundIsRejected() = this run "struct Point { x: i32 y: i32 }\nact main -> i32 { val a = Point#{ x: 1, y: 2 } ; print(a.z) }" compile "Point 没有字段 z"
 
     @Test
-    fun unknownVariantInMatchIsRejected() {
-        assertDiagnostic(
-            """variant Err { boom }
+    fun unknownVariantInMatchIsRejected() = this run """variant Err { boom }
             fun f(e: Err) -> i32 {
                 return match e {
                     boom => 1
@@ -352,15 +331,10 @@ act main -> i32 { return 0 }
                 }
             }
             act main -> i32 { }
-            """.trimIndent(),
-            "未知变体 nope",
-        )
-    }
+            """ compile "未知变体 nope"
 
     @Test
-    fun patternNeedsPayloadBinding() {
-        assertDiagnostic(
-            """variant Val { none, some(i32) }
+    fun patternNeedsPayloadBinding() = this run """variant Val { none, some(i32) }
             fun f(v: Val) -> i32 {
                 return match v {
                     none => 0
@@ -368,8 +342,5 @@ act main -> i32 { return 0 }
                 }
             }
             act main -> i32 { print(f(some(1))) }
-            """.trimIndent(),
-            "some 需要绑定载荷",
-        )
-    }
+            """ compile "some 需要绑定载荷"
 }

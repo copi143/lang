@@ -88,18 +88,9 @@ class ConversionKindTest : LumosTest() {
             return 0
         }
         """ expect "1\n44\n1\n"
-        assertDiagnostic(
-            "act main -> i32 { val x = 300 as u8 ; return 0 }",
-            "是规范化,请写 to",
-        )
-        assertDiagnostic(
-            "act main -> i32 { val x = 1'u32 as i32 ; return 0 }",
-            "是重解释,请写 bitcast",
-        )
-        assertDiagnostic(
-            "act main -> i32 { val x = 1'i8 to i64 ; return 0 }",
-            "to 是规范化转换(值可能改变,来回稳定);Bits(width=8",
-        )
+        this run "act main -> i32 { val x = 300 as u8 ; return 0 }" compile "是规范化,请写 to"
+        this run "act main -> i32 { val x = 1'u32 as i32 ; return 0 }" compile "是重解释,请写 bitcast"
+        this run "act main -> i32 { val x = 1'i8 to i64 ; return 0 }" compile "to 是规范化转换(值可能改变,来回稳定);Bits(width=8"
     }
 
     @Test
@@ -120,14 +111,8 @@ class ConversionKindTest : LumosTest() {
 
     @Test
     fun asQRejectsAlwaysSucceedingAndFloatDirections() {
-        assertDiagnostic(
-            "act main -> i32 { val x = 1'i8 as? i64 or 0 ; return 0 }",
-            "该转换总会成功,请直接写 as",
-        )
-        assertDiagnostic(
-            "act main -> i32 { val x = 1.5 as? i32 or 0 ; return 0 }",
-            "as? 第一版只支持整数之间的可失败值保持",
-        )
+        this run "act main -> i32 { val x = 1'i8 as? i64 or 0 ; return 0 }" compile "该转换总会成功,请直接写 as"
+        this run "act main -> i32 { val x = 1.5 as? i32 or 0 ; return 0 }" compile "as? 第一版只支持整数之间的可失败值保持"
     }
 
     @Test

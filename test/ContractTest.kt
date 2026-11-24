@@ -107,26 +107,20 @@ class ContractTest : LumosTest() {
             return 0
         }
         """ expect "2\n1\n"
-        assertDiagnostic(
-            "contract Big { foo(a: Self) -> i32 }\ncontract Small <: Big { }\n" +
+        this run "contract Big { foo(a: Self) -> i32 }\ncontract Small <: Big { }\n" +
                 "struct X { v: i32 }\nfun Big.foo(a: X) -> i32 { return 1 }\n" +
-                "act main -> i32 { val x = X#{ v: 0 } ; print(Small.foo(x)) ; return 0 }",
-            "契约 Small 的集合里没有函数 foo",
-        )
+                "act main -> i32 { val x = X#{ v: 0 } ; print(Small.foo(x)) ; return 0 }" compile "契约 Small 的集合里没有函数 foo"
     }
 
     @Test
     fun demandSetAmbiguityNamedAtDeclaration() {
         // 需求集纪律:同名双身份在声明处报错(经依赖继承为同一身份则豁免)。
-        assertDiagnostic(
-            """
-            contract A { foo(a: Self) -> i32 }
-            contract B { foo(a: Self) -> i32 }
-            contract C :> A, B { bar(a: Self) -> i32 }
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "契约 C 的需求集内 foo 有 2 个身份(A:foo(Self) -> i32, B:foo(Self) -> i32)",
-        )
+        this run """
+        contract A { foo(a: Self) -> i32 }
+        contract B { foo(a: Self) -> i32 }
+        contract C :> A, B { bar(a: Self) -> i32 }
+        act main -> i32 { return 0 }
+        """ compile "契约 C 的需求集内 foo 有 2 个身份(A:foo(Self) -> i32, B:foo(Self) -> i32)"
         // 同一身份经菱形继承豁免:A :> B, C :> B, D :> A, C —— B:foo 只有一个身份。
         this run """
         contract B { foo(a: Self) -> i32 }
@@ -156,60 +150,31 @@ class ContractTest : LumosTest() {
             }
         """.trimIndent()
         this run src expect "1\n2\n"
-        assertDiagnostic(
-            src.replace("print(A.foo(x))", "print(x.foo())"),
-            "能力集内 foo 有 2 个身份(A:foo(Self) -> i32, B:foo(Self) -> i32),方法式调用无法消歧,请用限定式",
-        )
+        this run src.replace("print(A.foo(x))", "print(x.foo())") compile "能力集内 foo 有 2 个身份(A:foo(Self) -> i32, B:foo(Self) -> i32),方法式调用无法消歧,请用限定式"
     }
 
     @Test
     fun implementationShapeErrors() {
-        assertDiagnostic(
-            "contract A { foo(a: Self, b: i32) -> i32 }\nstruct X { v: i32 }\n" +
-                "fun A.foo(a: X, b: i64) -> i32 { return 1 }\nact main -> i32 { return 0 }",
-            "实现签名与契约声明不一致",
-        )
-        assertDiagnostic(
-            "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
+        this run "contract A { foo(a: Self, b: i32) -> i32 }\nstruct X { v: i32 }\n" +
+                "fun A.foo(a: X, b: i64) -> i32 { return 1 }\nact main -> i32 { return 0 }" compile "实现签名与契约声明不一致"
+        this run "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
                 "fun A.foo(a: X) -> i32 { return 1 }\nfun A.foo(a: X) -> i32 { return 2 }\n" +
-                "act main -> i32 { return 0 }",
-            "已实现 A:foo(Self) -> i32(重复实现)",
-        )
-        assertDiagnostic(
-            "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
-                "fun A.bar(a: X) -> i32 { return 1 }\nact main -> i32 { return 0 }",
-            "契约 A 的集合里没有函数 bar",
-        )
-        assertDiagnostic(
-            "contract A { foo(a: i32) -> i32 }\nact main -> i32 { return 0 }",
-            "契约函数 foo 的签名不含 Self,与实现类型无关联(请用普通函数)",
-        )
+                "act main -> i32 { return 0 }" compile "已实现 A:foo(Self) -> i32(重复实现)"
+        this run "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
+                "fun A.bar(a: X) -> i32 { return 1 }\nact main -> i32 { return 0 }" compile "契约 A 的集合里没有函数 bar"
+        this run "contract A { foo(a: i32) -> i32 }\nact main -> i32 { return 0 }" compile "契约函数 foo 的签名不含 Self,与实现类型无关联(请用普通函数)"
     }
 
     @Test
-    fun qualifiedCallNeedsExistingImpl() {
-        assertDiagnostic(
-            "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
-                "act main -> i32 { print(A.foo(X#{ v: 0 })) ; return 0 }",
-            "X 未实现 A:foo(Self) -> i32(限定式调用需要既有实现)",
-        )
-    }
+    fun qualifiedCallNeedsExistingImpl() = this run "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
+                "act main -> i32 { print(A.foo(X#{ v: 0 })) ; return 0 }" compile "X 未实现 A:foo(Self) -> i32(限定式调用需要既有实现)"
 
     @Test
     fun dependencyAndPathErrors() {
-        assertDiagnostic(
-            "contract A :> Missing { foo(a: Self) -> i32 }\nact main -> i32 { return 0 }",
-            "未定义的契约 Missing(依赖 :>)",
-        )
-        assertDiagnostic(
-            "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
-                "fun a.b.c(a: X) -> i32 { return 1 }\nact main -> i32 { return 0 }",
-            "限定实现第一版是 契约.函数 两段(更长路径预留给命名空间)",
-        )
-        assertDiagnostic(
-            "fun Unknown.foo(a: i32) -> i32 { return 1 }\nact main -> i32 { return 0 }",
-            "未定义的契约 Unknown",
-        )
+        this run "contract A :> Missing { foo(a: Self) -> i32 }\nact main -> i32 { return 0 }" compile "未定义的契约 Missing(依赖 :>)"
+        this run "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
+                "fun a.b.c(a: X) -> i32 { return 1 }\nact main -> i32 { return 0 }" compile "限定实现第一版是 契约.函数 两段(更长路径预留给命名空间)"
+        this run "fun Unknown.foo(a: i32) -> i32 { return 1 }\nact main -> i32 { return 0 }" compile "未定义的契约 Unknown"
     }
 
     @Test
@@ -238,32 +203,23 @@ class ContractTest : LumosTest() {
     @Test
     fun selfPositioningErrors() {
         // 零 Self:与实现类型无关联;非首 Self 方法式点名;构造无期望点名。
-        assertDiagnostic(
-            "contract B { helper(x: i32) -> i32 }\nact main -> i32 { return 0 }",
-            "契约函数 helper 的签名不含 Self,与实现类型无关联(请用普通函数)",
-        )
-        assertDiagnostic(
-            """
-            contract Pick { pick(a: i32, b: Self) -> bool }
-            struct Point { x: i32 }
-            fun Pick.pick(a: i32, b: Point) -> bool = b.x > a
-            act main -> i32 {
-                val p = Point#{ x: 5 }
-                print(p.pick(3))
-                return 0
-            }
-            """.trimIndent(),
-            "能力集内 pick 的 Self 不在接收者位,方法式调用不可用,请用限定式",
-        )
-        assertDiagnostic(
-            """
-            contract Make { from_i32(x: i32) -> Self }
-            struct Point { x: i32 }
-            fun Make.from_i32(x: i32) -> Point = Point#{ x: x }
-            act main -> i32 { print(Make.from_i32(7).x) ; return 0 }
-            """.trimIndent(),
-            "构造形态(返回 Self),限定式调用需要期望类型定位实现",
-        )
+        this run "contract B { helper(x: i32) -> i32 }\nact main -> i32 { return 0 }" compile "契约函数 helper 的签名不含 Self,与实现类型无关联(请用普通函数)"
+        this run """
+        contract Pick { pick(a: i32, b: Self) -> bool }
+        struct Point { x: i32 }
+        fun Pick.pick(a: i32, b: Point) -> bool = b.x > a
+        act main -> i32 {
+            val p = Point#{ x: 5 }
+            print(p.pick(3))
+            return 0
+        }
+        """ compile "能力集内 pick 的 Self 不在接收者位,方法式调用不可用,请用限定式"
+        this run """
+        contract Make { from_i32(x: i32) -> Self }
+        struct Point { x: i32 }
+        fun Make.from_i32(x: i32) -> Point = Point#{ x: x }
+        act main -> i32 { print(Make.from_i32(7).x) ; return 0 }
+        """ compile "构造形态(返回 Self),限定式调用需要期望类型定位实现"
     }
 
     // ----- 泛型约束(§15.1 定位:约束 = 需求集;分派方式是实现策略) -----
@@ -305,31 +261,21 @@ class ContractTest : LumosTest() {
     }
 
     @Test
-    fun unsatisfiedConstraintNamed() {
-        assertDiagnostic(
-            """
-            contract Show { show(a: Self) -> string }
-            struct Q { v: i32 }
-            fun announce[T: Show](v: T) -> string = v.show()
-            act main() -> i32 { print(announce(Q#{ v: 1 })) ; return 0 }
-            """.trimIndent(),
-            "类型 Q 未实现 Show:show(Self) -> string(约束 T 的需求集未满足)",
-        )
-    }
+    fun unsatisfiedConstraintNamed() = this run """
+    contract Show { show(a: Self) -> string }
+    struct Q { v: i32 }
+    fun announce[T: Show](v: T) -> string = v.show()
+    act main() -> i32 { print(announce(Q#{ v: 1 })) ; return 0 }
+    """ compile "类型 Q 未实现 Show:show(Self) -> string(约束 T 的需求集未满足)"
 
     @Test
-    fun nestedGenericConstraintIsRevalidatedAfterConcreteization() {
-        assertDiagnostic(
-            """
-            contract Show { show(a: Self) -> string }
-            struct Q { v: i32 }
-            fun requireShow[T: Show](v: T) -> i32 { return 1 }
-            fun outer[T](v: T) -> i32 { return requireShow(v) }
-            act main() -> i32 { print(outer(Q#{ v: 1 })) ; return 0 }
-            """.trimIndent(),
-            "类型 Q 未实现 Show:show(Self) -> string(约束 T 的需求集未满足)",
-        )
-    }
+    fun nestedGenericConstraintIsRevalidatedAfterConcreteization() = this run """
+    contract Show { show(a: Self) -> string }
+    struct Q { v: i32 }
+    fun requireShow[T: Show](v: T) -> i32 { return 1 }
+    fun outer[T](v: T) -> i32 { return requireShow(v) }
+    act main() -> i32 { print(outer(Q#{ v: 1 })) ; return 0 }
+    """ compile "类型 Q 未实现 Show:show(Self) -> string(约束 T 的需求集未满足)"
 
     @Test
     fun nestedInheritedConstraintAcceptsConcreteType() = this run """

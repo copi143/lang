@@ -5,9 +5,9 @@ import lumos.shared.diag.Category
 import lumos.shared.NumLit
 import lumos.shared.NumberLiterals
 import lumos.shared.diag.CompileError
+import kotlin.test.assertFailsWith
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 数字字面量统一解析：后缀 '定界、分隔符、进制、无点浮点，与三处消费点(表达式/浮点/match 模式)。 */
@@ -34,10 +34,7 @@ class NumberLiteralTest : LumosTest() {
             NumLit.Int(java.math.BigInteger("99999999999999999999"), null),
             NumberLiterals.parse("99999999999999999999"),
         )
-        assertDiagnostic(
-            "act main -> i32 { val x = 9223372036854775808'i64 ; return 0 }",
-            "超出 i64 值域",
-        )
+        this run "act main -> i32 { val x = 9223372036854775808'i64 ; return 0 }" compile "超出 i64 值域"
     }
 
     @Test
@@ -103,27 +100,19 @@ class NumberLiteralTest : LumosTest() {
     @Test
     fun intOverflowIsDiagnostic() {
         // 1e20 装不进 i64:有限后缀按目标域点名(类型错误,不再是解析层的量级拒绝)。
-        val d = assertDiagnostic(
-            "act main -> i32 { val x = 99999999999999999999'i64; return 0 }",
-            "超出 i64 值域",
-        )
+        val d = this run "act main -> i32 { val x = 99999999999999999999'i64; return 0 }" compile "超出 i64 值域"
         assertEquals(Category.Type, d.category)
     }
 
     @Test
-    fun floatOverflowIsDiagnostic() {
-        assertDiagnostic(
-            "act main -> i32 { val x = " + "9".repeat(400) + ".0'f64 ; return 0 }",
-            "超出 f64",
-        )
-    }
+    fun floatOverflowIsDiagnostic() = this run "act main -> i32 { val x = " + "9".repeat(400) + ".0'f64 ; return 0 }" compile "超出 f64"
 
     @Test
     fun mismatchedSuffixesGetNamedDiagnosticsInsteadOfTearing() {
         // 未知后缀/错配后缀由 Check 点名,而不是撕成 字面量+NAME 的意外语法错误。
-        assertDiagnostic("act main -> i32 { val x = 123'x9 ; return 0 }", "整数字面量后缀第一版支持")
-        assertDiagnostic("act main -> i32 { val x = 1.5'i32 ; return 0 }", "浮点字面量后缀第一版支持")
-        assertDiagnostic("act main -> i32 { val x = 1.5_f32 ; return 0 }", "旧 _ 后缀已废除")
+        this run "act main -> i32 { val x = 123'x9 ; return 0 }" compile "整数字面量后缀第一版支持"
+        this run "act main -> i32 { val x = 1.5'i32 ; return 0 }" compile "浮点字面量后缀第一版支持"
+        this run "act main -> i32 { val x = 1.5_f32 ; return 0 }" compile "旧 _ 后缀已废除"
     }
 
     @Test
@@ -131,7 +120,7 @@ class NumberLiteralTest : LumosTest() {
         // 大写前缀整词识别(不撕裂)、按小写算出正常值,再点名要求小写写法。
         val n = NumberLiterals.parse("H'FF")
         assertTrue(n is NumLit.Bad && n.reason.contains("请用小写 h'") && n.reason.contains("255"))
-        assertDiagnostic("act main -> i32 { val x = H'FF; return 0 }", "进制前缀请用小写")
+        this run "act main -> i32 { val x = H'FF; return 0 }" compile "进制前缀请用小写"
     }
 
     @Test
@@ -229,8 +218,8 @@ class NumberLiteralTest : LumosTest() {
     @Test
     fun radixLiteralEndToEnd() {
         // 端到端:与十进制等值、类型后缀参与 Check、非法位得到诊断。
-        assertDiagnostic("act main -> i32 { val x = b'102; return 0 }", "非法二进制位")
-        assertDiagnostic("act main -> i32 { val x = h'1Z; return 0 }", "非法十六进制位")
+        this run "act main -> i32 { val x = b'102; return 0 }" compile "非法二进制位"
+        this run "act main -> i32 { val x = h'1Z; return 0 }" compile "非法十六进制位"
         Compiler().emitLlvm(
             "fun f() -> i64 { return h'FF'i64 } act main -> i32 { val m = b'1010; val p = o'644;  return 0 }",
         )

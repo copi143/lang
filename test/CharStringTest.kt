@@ -2,8 +2,8 @@ package lumos
 
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
-import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /** 字符与字符串：char 标量模型、UTF-8 不变量与运行时 trap。 */
@@ -117,29 +117,23 @@ class CharStringTest : LumosTest() {
     }
 
     @Test
-    fun chrTrapOnSurrogate() {
-        val src = """
-            act main -> i32 {
-                val c = chr(55296)
-                print(c)
-                return 0
-            }
-        """.trimIndent()
-        expectTrap(src, "invalid codepoint")
+    fun chrTrapOnSurrogate() = this run """
+    act main -> i32 {
+        val c = chr(55296)
+        print(c)
+        return 0
     }
+    """ trap "invalid codepoint"
 
     @Test
-    fun strFromBytesTrapOnInvalidUtf8() {
-        val src = """
-            act main -> i32 {
-                var bs = bytes("ab")
-                bs[1] = 128
-                print(str(bs))
-                return 0
-            }
-        """.trimIndent()
-        expectTrap(src, "invalid utf8")
+    fun strFromBytesTrapOnInvalidUtf8() = this run """
+    act main -> i32 {
+        var bs = bytes("ab")
+        bs[1] = 128
+        print(str(bs))
+        return 0
     }
+    """ trap "invalid utf8"
 
     @Test
     fun stringIndexWriteIsRejected() {
@@ -226,12 +220,12 @@ class CharStringTest : LumosTest() {
         val upper = """
             act main -> i32 { print(codepoint(\'110000)) ; return 0 }
         """.trimIndent()
-        assertDiagnostic(upper, "超出 Unicode 上限")
+        this run upper compile "超出 Unicode 上限"
 
         val surrogate = """
             act main -> i32 { print(codepoint(\'D800)) ; return 0 }
         """.trimIndent()
-        assertDiagnostic(surrogate, "代理区")
+        this run surrogate compile "代理区"
     }
 
     @Test

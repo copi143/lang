@@ -70,10 +70,5 @@ class InlineModifierTest : LumosTest() {
     }
 
     @Test
-    fun unknownModifierRejected() {
-        assertDiagnostic(
-            "@foo fun f() -> i32 { return 0 }\nact main -> i32 { return 0 }",
-            "未知的修饰 @foo",
-        )
-    }
+    fun unknownModifierRejected() = this run "@foo fun f() -> i32 { return 0 }\nact main -> i32 { return 0 }" compile "未知的修饰 @foo"
 }

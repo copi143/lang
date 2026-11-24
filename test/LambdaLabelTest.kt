@@ -54,51 +54,36 @@ class LambdaLabelTest : LumosTest() {
     """ expect "0\n3\n"
 
     @Test
-    fun duplicateNestedLambdaLabelRejected() {
-        assertDiagnostic(
-            """
-            act main -> i32 {
-                val f = A@{ ->
-                    val g = A@{ -> 1 }
-                    g()
-                }
-                print(f())
-                return 0
-            }
-            """.trimIndent(),
-            "标签 A 已在当前作用域内",
-        )
+    fun duplicateNestedLambdaLabelRejected() = this run """
+    act main -> i32 {
+        val f = A@{ ->
+            val g = A@{ -> 1 }
+            g()
+        }
+        print(f())
+        return 0
     }
+    """ compile "标签 A 已在当前作用域内"
 
     @Test
-    fun unknownLambdaLabelRejected() {
-        assertDiagnostic(
-            """
-            act main -> i32 {
-                val f = { -> leave@nope 1 }
-                print(f())
-                return 0
-            }
-            """.trimIndent(),
-            "找不到可跳转的 lambda 标签 nope",
-        )
+    fun unknownLambdaLabelRejected() = this run """
+    act main -> i32 {
+        val f = { -> leave@nope 1 }
+        print(f())
+        return 0
     }
+    """ compile "找不到可跳转的 lambda 标签 nope"
 
     @Test
-    fun labelDoesNotLeakToSiblingLambdaRejected() {
-        assertDiagnostic(
-            """
-            act main -> i32 {
-                val f = L@{ -> 1 }
-                val g = { -> leave@L 2 }
-                print(f())
-                print(g())
-                return 0
-            }
-            """.trimIndent(),
-            "找不到可跳转的 lambda 标签 L",
-        )
+    fun labelDoesNotLeakToSiblingLambdaRejected() = this run """
+    act main -> i32 {
+        val f = L@{ -> 1 }
+        val g = { -> leave@L 2 }
+        print(f())
+        print(g())
+        return 0
     }
+    """ compile "找不到可跳转的 lambda 标签 L"
 
     @Test
     fun crossLambdaLeaveWorks() = this run """
@@ -192,13 +177,8 @@ class LambdaLabelTest : LumosTest() {
     }
 
     @Test
-    fun returnToOtherFunctionRejected() {
-        assertDiagnostic(
-            """
-            fun f() -> i32 { return@g 1 }
-            act main -> i32 { print(f()) ; return 0 }
-            """.trimIndent(),
-            "return@g 只能指向当前具名函数",
-        )
-    }
+    fun returnToOtherFunctionRejected() = this run """
+    fun f() -> i32 { return@g 1 }
+    act main -> i32 { print(f()) ; return 0 }
+    """ compile "return@g 只能指向当前具名函数"
 }

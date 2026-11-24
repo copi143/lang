@@ -96,41 +96,24 @@ class GenericTest : LumosTest() {
 
     @Test
     fun inferenceConflictAndUninferrableAreNamed() {
-        assertDiagnostic(
-            "fun f[T](a: T, b: T) -> T { return a } act main -> i32 { print(f(1'i32, 2'i64)) ; return 0 }",
-            "类型实参推断冲突",
-        )
-        assertDiagnostic(
-            "fun f[T](a: bool) -> i32 { return 0 } act main -> i32 { print(f(true)) ; return 0 }",
-            "无法推断 T",
-        )
+        this run "fun f[T](a: T, b: T) -> T { return a } act main -> i32 { print(f(1'i32, 2'i64)) ; return 0 }" compile "类型实参推断冲突"
+        this run "fun f[T](a: bool) -> i32 { return 0 } act main -> i32 { print(f(true)) ; return 0 }" compile "无法推断 T"
     }
 
     @Test
     fun literalRangeCheckedAtInstantiation() {
         // 伪值吸收进 Var 后,替换期做值域检查:u8 实例装不下 300。
-        assertDiagnostic(
-            "fun g[T](x: T) -> T { val z: T = 300 ; return x } act main -> i32 { print(g(1'u8)) ; return 0 }",
-            "实例化 g" + "\$u8:字面量 300 超出 u8 值域",
-        )
+        this run "fun g[T](x: T) -> T { val z: T = 300 ; return x } act main -> i32 { print(g(1'u8)) ; return 0 }" compile "实例化 g" + "\$u8:字面量 300 超出 u8 值域"
     }
 
     @Test
-    fun unconstrainedOperationsOnTAreRejected() {
-        assertDiagnostic(
-            "fun bad[T](a: T, b: T) -> T { return a + b } act main -> i32 { print(bad(1, 2)) ; return 0 }",
-            "运算两边必须是同一数值类型",
-        )
-    }
+    fun unconstrainedOperationsOnTAreRejected() = this run "fun bad[T](a: T, b: T) -> T { return a + b } act main -> i32 { print(bad(1, 2)) ; return 0 }" compile "运算两边必须是同一数值类型"
 
     @Test
     fun genericFunctionValueAndStructAndDefRejected() {
-        assertDiagnostic(
-            "fun g[T](x: T) -> T { return x } act main -> i32 { val f = g ; return 0 }",
-            "泛型函数不能作为函数值",
-        )
-        assertDiagnostic("struct S[T] { x: i32 } act main -> i32 { return 0 }", "泛型参数 T 未使用")
-        assertDiagnostic("def d[T](x: T) -> T { return x } act main -> i32 { return 0 }", "def 不支持泛型")
+        this run "fun g[T](x: T) -> T { return x } act main -> i32 { val f = g ; return 0 }" compile "泛型函数不能作为函数值"
+        this run "struct S[T] { x: i32 } act main -> i32 { return 0 }" compile "泛型参数 T 未使用"
+        this run "def d[T](x: T) -> T { return x } act main -> i32 { return 0 }" compile "def 不支持泛型"
     }
 
     @Test
@@ -188,14 +171,8 @@ class GenericTest : LumosTest() {
 
     @Test
     fun unconstrainedAndUnusedGenericsAreNamed() {
-        assertDiagnostic(
-            "fun z[T]() -> T { return 0 } act main -> i32 { print(z()) ; return 0 }",
-            "无法推断 T(实参/期望位都未约束,可用 as 约束或标注期望)",
-        )
-        assertDiagnostic(
-            "fun f[T](x: i32) -> i32 { return x } act main -> i32 { return 0 }",
-            "泛型参数 T 未使用(必须出现在参数或返回类型,否则无法约束)",
-        )
+        this run "fun z[T]() -> T { return 0 } act main -> i32 { print(z()) ; return 0 }" compile "无法推断 T(实参/期望位都未约束,可用 as 约束或标注期望)"
+        this run "fun f[T](x: i32) -> i32 { return x } act main -> i32 { return 0 }" compile "泛型参数 T 未使用(必须出现在参数或返回类型,否则无法约束)"
     }
 
     @Test
@@ -332,18 +309,13 @@ class GenericTest : LumosTest() {
     }
 
     @Test
-    fun genericCallAsStatementReportsUnusedResult() {
-        assertDiagnostic(
-            """
-            fun ident[T](x: T) -> T { return x }
-            act main -> i32 {
-                ident(1)
-                return 0
-            }
-            """.trimIndent(),
-            "函数调用结果未被使用",
-        )
+    fun genericCallAsStatementReportsUnusedResult() = this run """
+    fun ident[T](x: T) -> T { return x }
+    act main -> i32 {
+        ident(1)
+        return 0
     }
+    """ compile "函数调用结果未被使用"
 
     @Test
     fun genericTemplateNestedCompositeCallInfersInstance() = this run """
@@ -409,19 +381,14 @@ class GenericTest : LumosTest() {
     }
 
     @Test
-    fun genericImmediateResultMustBeHandledAtCallSite() {
-        assertDiagnostic(
-            """
-            variant Err { bad }
-            fun f[T](x: T) -> T or Err { return x }
-            act main -> i32 {
-                val saved = f(1)
-                return 0
-            }
-            """.trimIndent(),
-            "返回 T or E 的调用必须立即使用 or 或 wrap",
-        )
+    fun genericImmediateResultMustBeHandledAtCallSite() = this run """
+    variant Err { bad }
+    fun f[T](x: T) -> T or Err { return x }
+    act main -> i32 {
+        val saved = f(1)
+        return 0
     }
+    """ compile "返回 T or E 的调用必须立即使用 or 或 wrap"
 
     @Test
     fun genericTemplateLambdaLeaveUsesInstanceFrame() = this run """

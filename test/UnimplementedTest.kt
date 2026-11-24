@@ -7,9 +7,6 @@ class UnimplementedTest : LumosTest() {
     @Test
     fun resultFieldLayoutIsRejected() {
         // 带附带的类型错误也会一起报告；这里只关心布局限制这条
-        assertDiagnostic(
-            "variant Err { boom }\nstruct Box { r: i32 or Err }\nact main -> i32 { return 0 }",
-            "Result 字段布局尚未实现",
-        )
+        this run "variant Err { boom }\nstruct Box { r: i32 or Err }\nact main -> i32 { return 0 }" compile "Result 字段布局尚未实现"
     }
 }

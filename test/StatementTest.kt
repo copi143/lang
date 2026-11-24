@@ -2,8 +2,8 @@ package lumos
 
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
-import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /** 语句与控制流：while/break/match 的行为与结构规则。 */
@@ -84,15 +84,8 @@ class StatementTest : LumosTest() {
     }
 
     @Test
-    fun ifExprRequiresElse() {
-        assertDiagnostic("act main -> i32 { val x = if true { 1 } }", "if 表达式需要 else")
-    }
+    fun ifExprRequiresElse() = this run "act main -> i32 { val x = if true { 1 } }" compile "if 表达式需要 else"
 
     @Test
-    fun matchNeedsAtLeastOneBranch() {
-        assertDiagnostic(
-            "fun f(n: i32) -> i32 { return match n { } }\nact main -> i32 { print(f(1)) }",
-            "match 至少需要一个分支",
-        )
-    }
+    fun matchNeedsAtLeastOneBranch() = this run "fun f(n: i32) -> i32 { return match n { } }\nact main -> i32 { print(f(1)) }" compile "match 至少需要一个分支"
 }
