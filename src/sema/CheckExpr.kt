@@ -1017,6 +1017,13 @@ internal fun Check.mapLit(expr: MapLit, expected: SemaType?): SemaType {
         )
         return SemaType.Error
     }
+    if (!isMapValueSema(vt)) {
+        diagnostics.error(
+            Category.Type, expr.span,
+            "Map 的值暂不支持 ${TypeDisplay.type(vt)}(≤64 位整型/string/对象;浮点与 i128 待 or 消费对齐)",
+        )
+        return SemaType.Error
+    }
     return SemaType.Map(kt, vt)
 }
 

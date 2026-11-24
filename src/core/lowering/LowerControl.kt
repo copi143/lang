@@ -165,15 +165,8 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
         val keyObj = boxKey(lowerExpr(t.index), recvTy.key)
         val vLV = lowerExpr(stmt.value)
         val valueIsObj = ctx.isObjSema(recvTy.value)
-        val cell = builder.alloca(LowI64, "map.v")
-        if (valueIsObj) {
-            builder.emit(LowStore(cell, vLV.value))
-        } else {
-            val cellTyped = builder.temp(LowType.Ptr(LowI64))
-            builder.emit(LowCast(cellTyped, cell, LowType.Ptr(LowI64), LowCastKind.BitCast))
-            val widened = widenScalarTo64(vLV, recvTy.value)
-            builder.emit(LowStore(cellTyped, widened))
-        }
+        val cell = builder.alloca(ctx.lowTypeOf(recvTy.value), "map.v")
+        builder.emit(LowStore(cell, vLV.value))
         val newMap = builder.temp(objPtr)
         callRt(newMap, "rt_map_slot", listOf(cowed, keyObj.value, cell))
         builder.emit(LowStore(slot, newMap))

@@ -331,15 +331,10 @@ internal fun CoreToLow.FunctionLowering.lowerMapLit(expr: CoreMapLit): LV {
     for ((k, v) in expr.entries) {
         val keyObj = boxKey(lowerExpr(k), mapTy.key)
         val vLV = lowerExpr(v)
-        val cell = builder.alloca(LowI64, "map.v")
-        if (valueIsObj) {
-            builder.emit(LowStore(cell, vLV.value))
-        } else {
-            val cellTyped = builder.temp(LowType.Ptr(LowI64))
-            builder.emit(LowCast(cellTyped, cell, LowType.Ptr(LowI64), LowCastKind.BitCast))
-            val widened = widenScalarTo64(vLV, mapTy.value)
-            builder.emit(LowStore(cellTyped, widened))
-        }
+        // 值槽按值型的低层表示分配(标量=标量宽;对象=指针槽);C 侧条目 16 字节,
+        // 只读/写前 value_bytes 字节(多余字节垃圾但 eq/get 按 value_bytes 取)。
+        val cell = builder.alloca(ctx.lowTypeOf(mapTy.value), "map.v")
+        builder.emit(LowStore(cell, vLV.value))
         val next = builder.temp(objPtr)
         callRt(next, "rt_map_slot", listOf(cur, keyObj.value, cell))
         cur = next
@@ -347,38 +342,6 @@ internal fun CoreToLow.FunctionLowering.lowerMapLit(expr: CoreMapLit): LV {
         if (vLV.owned && valueIsObj) release(vLV.value, ctx.lowTypeOf(mapTy.value))
     }
     return LV(cur, true)
-}
-
-/** 标量值加宽到 i64 位型(槽传递;符号性对槽位无碍)。 */
-internal fun CoreToLow.FunctionLowering.widenScalarTo64(v: LV, sema: SemaType): LowValue = when (sema) {
-    is SemaType.Bits -> when {
-        sema.width == 64 -> v.value
-        sema.arith == NumArith.Float -> {
-            val b = builder.temp(LowI64)
-            builder.emit(LowCast(b, v.value, LowI64, LowCastKind.BitCast))
-            b
-        }
-
-        sema.arith == NumArith.Unsigned -> {
-            val z = builder.temp(LowI64)
-            builder.emit(LowCast(z, v.value, LowI64, LowCastKind.ZExt))
-            z
-        }
-
-        else -> {
-            val sx = builder.temp(LowI64)
-            builder.emit(LowCast(sx, v.value, LowI64, LowCastKind.SExt))
-            sx
-        }
-    }
-
-    SemaType.Bool, SemaType.Char -> {
-        val z = builder.temp(LowI64)
-        builder.emit(LowCast(z, v.value, LowI64, LowCastKind.ZExt))
-        z
-    }
-
-    else -> v.value
 }
 
 internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {

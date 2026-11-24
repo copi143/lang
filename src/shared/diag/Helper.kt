@@ -8,6 +8,8 @@ data class Span(val line: Int, val col: Int) {
     override fun toString(): String = "$line:${col + 1}"
 }
 
+data class FileSpan(val file: String, val span: Span)
+
 /** 诊断严重级别。第一版只产生 Error；Warning 为后续引入 lint 预留的通道。 */
 enum class Severity(val label: String) { Error("错误"), Warning("警告") }
 
