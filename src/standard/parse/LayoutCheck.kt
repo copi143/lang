@@ -72,7 +72,7 @@ object LayoutCheck {
                 cur is TerminalNode -> if (!isStmtLike(prev) || !isStmtLike(next)) {
                     diagnostics.error(
                         Category.Syntax,
-                        Span(cur.symbol.line, cur.symbol.charPositionInLine),
+                        Span(cur.symbol.line, cur.symbol.charPositionInLine, cur.symbol.charPositionInLine),
                         "无效的分号:分号前后都必须有语句",
                     )
                 }
@@ -83,7 +83,7 @@ object LayoutCheck {
                     if (a.stop!!.line >= b.start!!.line) {
                         diagnostics.error(
                             Category.Syntax,
-                            Span(b.start!!.line, b.start!!.charPositionInLine),
+                            Span(b.start!!.line, b.start!!.charPositionInLine, b.start!!.charPositionInLine),
                             "同一行的语句之间必须有分号(或换行分隔)",
                         )
                     }
@@ -121,14 +121,14 @@ object LayoutCheck {
             if (prev.text == ",") {
                 diagnostics.error(
                     Category.Syntax,
-                    Span(prev.line, prev.charPositionInLine),
+                    Span(prev.line, prev.charPositionInLine, prev.charPositionInLine),
                     "$what 单行书写时不能有尾逗号(多行书写才必须以逗号结尾)",
                 )
             }
         } else if (prev.text != ",") {
             diagnostics.error(
                 Category.Syntax,
-                Span(close.line, close.charPositionInLine),
+                Span(close.line, close.charPositionInLine, close.charPositionInLine),
                 "$what 多行书写时必须以尾逗号结束",
             )
         }

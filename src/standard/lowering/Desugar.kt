@@ -125,10 +125,10 @@ class Desugar(
 
         is AssignStmt -> if (stmt.target is TupleLValue) {
             // 并行赋值:RHS 求值一次进临时元组,逐位从临时读出写目标(交换正确)。
-            val tup = stmt.target as TupleLValue
+            val tup = stmt.target
             val vt = stmt.value.type as? SemaType.Struct
             val elems = vt?.name?.let { lumos.sema.Tuples.elements(it) } ?: emptyList()
-            val tmpName = "<par@${stmt.span.line}:${stmt.span.col}>"
+            val tmpName = "<par@${stmt.span}>"
             val tmpBind = CoreBindStmt(
                 BindKind.Val, tmpName,
                 expr(stmt.value, functionFrame, lambdaFrame),

@@ -247,7 +247,7 @@ object Completion {
             semaType: SemaType? = null,
         ) {
             if (name == "_" || name.isEmpty()) return
-            val visible = span.line < cursor.line || (span.line == cursor.line && span.col <= cursor.col)
+            val visible = span.line < cursor.line || (span.line == cursor.line && span.left <= cursor.col)
             if (visible) out[name] = BindingInfo(typeText, ctorStruct, semaType)
         }
 
@@ -313,7 +313,7 @@ object Completion {
         fun visit(e: StandardExpr?) {
             when (e) {
                 is NameExpr -> if (e.name == name && e.symbol != null) {
-                    val before = e.span.line < cursor.line || (e.span.line == cursor.line && e.span.col <= cursor.col)
+                    val before = e.span.line < cursor.line || (e.span.line == cursor.line && e.span.left <= cursor.col)
                     if (before && (bestSpan == null || later(e.span, bestSpan!!))) {
                         best = e.symbol; bestSpan = e.span
                     }
@@ -359,7 +359,7 @@ object Completion {
     }
 
     private fun later(a: Span, b: Span): Boolean =
-        a.line > b.line || (a.line == b.line && a.col > b.col)
+        a.line > b.line || (a.line == b.line && a.left > b.left)
 
     // ---------------------------------------------------------------- 工具
 

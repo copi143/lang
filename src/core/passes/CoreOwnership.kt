@@ -1202,8 +1202,8 @@ class CoreOwnership(private val program: CoreProgram) {
         val out = mutableMapOf<String, String>()
         fun walkStmts(list: List<CoreStmt>) {
             for (stmt in list) when (stmt) {
-                is CoreBindStmt -> if (stmt.value is CoreNameExpr && stmt.name != (stmt.value as CoreNameExpr).name) {
-                    (stmt.value as CoreNameExpr).let { out[it.name] = stmt.name }
+                is CoreBindStmt -> if (stmt.value is CoreNameExpr && stmt.name != stmt.value.name) {
+                    stmt.value.let { out[it.name] = stmt.name }
                 }
 
                 is CoreMultiBranch -> {

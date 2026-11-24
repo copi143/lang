@@ -28,7 +28,7 @@ object Parse {
             ) {
                 diagnostics.error(
                     Category.Syntax,
-                    Span(line, charPositionInLine),
+                    Span(line, charPositionInLine, charPositionInLine),
                     if ((offendingSymbol as? Token)?.text?.contains('\n') == true) {
                         "表达式在换行处被中断:括号外的换行结束语句,跨行表达式请用小括号包裹"
                     } else if (msg.startsWith("token recognition error at: '#")) {

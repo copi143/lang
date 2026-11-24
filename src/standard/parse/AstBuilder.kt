@@ -347,7 +347,7 @@ class AstBuilder {
         if (ctx.tupleBindPattern().isNotEmpty()) {
             val sp = span(ctx)
             return BindStmt(
-                kind, "<tup@${sp.line}:${sp.col}>",
+                kind, "<tup@${sp}>",
                 ctx.type()?.let { type(it) }, expr(ctx.expr()), sp,
                 names = ctx.tupleBindPattern().map { destructurePos(it) },
             )
@@ -818,5 +818,6 @@ class AstBuilder {
         raw.substring(1, raw.length - 1).replace("\\\"", "\"").replace("\\n", "\n")
 
     private fun span(ctx: ParserRuleContext): Span = span(ctx.start)
-    private fun span(token: Token): Span = Span(token.line, token.charPositionInLine)
+    private fun span(token: Token): Span =
+        Span(token.line, token.charPositionInLine, token.charPositionInLine + (token.text?.length ?: 0))
 }

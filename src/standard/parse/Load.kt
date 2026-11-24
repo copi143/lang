@@ -1,8 +1,13 @@
 package lumos.standard.parse
 
+import lumos.ast.ContractDecl
 import lumos.ast.Decl
+import lumos.ast.DefConstDecl
+import lumos.ast.EnumDecl
 import lumos.ast.FunDecl
 import lumos.ast.SharedDecl
+import lumos.ast.StructDecl
+import lumos.ast.VariantTypeDecl
 import lumos.standard.ast.Program
 import lumos.standard.ast.UseDecl
 import lumos.shared.diag.Category
@@ -172,11 +177,11 @@ object Load {
                         renamed += r
                         val pub = when (d) {
                             is FunDecl -> d.pub
-                            is lumos.ast.StructDecl -> d.pub
-                            is lumos.ast.DefConstDecl -> d.pub
-                            is lumos.ast.ContractDecl -> d.pub
-                            is lumos.ast.VariantTypeDecl -> d.pub
-                            is lumos.ast.EnumDecl -> d.pub
+                            is StructDecl -> d.pub
+                            is DefConstDecl -> d.pub
+                            is ContractDecl -> d.pub
+                            is VariantTypeDecl -> d.pub
+                            is EnumDecl -> d.pub
                             is lumos.ast.MarkDecl -> d.pub
                             else -> false
                         }
@@ -377,12 +382,11 @@ object Load {
             if (d.name.contains('.')) return d
             return when (d) {
                 is FunDecl -> d.copy(name = prefix + d.name)
-                is lumos.ast.StructDecl -> d.copy(name = prefix + d.name)
-                is lumos.ast.DefConstDecl -> d.copy(name = prefix + d.name)
-                is lumos.ast.ContractDecl -> d.copy(name = prefix + d.name)
-                is lumos.ast.VariantTypeDecl -> d.copy(name = prefix + d.name)
-                is lumos.ast.EnumDecl -> d.copy(name = prefix + d.name)
-                is lumos.ast.MarkDecl -> d.copy(name = prefix + d.name)
+                is StructDecl -> d.copy(name = prefix + d.name)
+                is DefConstDecl -> d.copy(name = prefix + d.name)
+                is ContractDecl -> d.copy(name = prefix + d.name)
+                is VariantTypeDecl -> d.copy(name = prefix + d.name)
+                is EnumDecl -> d.copy(name = prefix + d.name)
                 else -> d
             }
         }

@@ -112,8 +112,8 @@ object SymbolQuery {
         fun nameOf(span: Span): String? {
             val t = lines.getOrNull(span.line - 1) ?: return null
             val limit = t.codePointCount(0, t.length)
-            if (span.col >= limit) return null
-            val start16 = t.offsetByCodePoints(0, span.col)
+            if (span.left >= limit) return null
+            val start16 = t.offsetByCodePoints(0, span.left)
             // 引号名字:整个 $"..." 区间即名字 token(命中区间含引号)。
             QuotedNames.quotedSpanIn(t, start16)?.let { return t.substring(it) }
             var end16 = start16
@@ -124,7 +124,7 @@ object SymbolQuery {
         fun add(span: Span, symbol: Symbol?) {
             if (symbol == null) return
             val name = nameOf(span) ?: return
-            out += NameRef(span.line, span.col, name, symbol)
+            out += NameRef(span.line, span.left, name, symbol)
         }
 
         // 任意宽度(iN/uN 按名生成)不在静态符号表:悬停时按名即时造条目。

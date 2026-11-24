@@ -98,8 +98,7 @@ class Check(internal val diagnostics: DiagnosticBag) {
     internal var lastGenericExpectBound = false
 
     fun check(p: Program): Program {
-        fileModules = @Suppress("UNCHECKED_CAST") (p.fileModules as? Map<String, lumos.standard.parse.FileModule>)
-            ?: emptyMap()
+        fileModules = p.fileModules ?: emptyMap()
         globalRoots = p.globalRoots
         fileManifest = p.fileManifest
         manifestPreludes = p.manifestPreludes

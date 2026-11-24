@@ -23,7 +23,7 @@ object QuotedNameCheck {
         for (t in tokens.tokens.orEmpty()) {
             if (t.type != LumosLexer.NAME) continue
             val text = t.text ?: continue
-            val span = Span(t.line, t.charPositionInLine)
+            val span = Span(t.line, t.charPositionInLine, t.charPositionInLine + (t.text?.length ?: 0))
             if ('$' in text) {
                 diagnostics.error(
                     Category.Syntax, span,

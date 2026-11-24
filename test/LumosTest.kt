@@ -3,12 +3,16 @@ package lumos
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
 import lumos.shared.diag.Diagnostic
+import lumos.shared.diag.InternalCompilerError
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.test.*
+import kotlin.test.ExperimentalKotlinTestApi
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 /**
  * 测试公共基类：编译运行、运行时 trap 断言与诊断断言。
@@ -43,6 +47,7 @@ abstract class LumosTest {
     protected sealed interface Result {
         class Crash(val throwable: Throwable) : Result
         class Error(val exception: Exception) : Result
+        class Internal(val exception: InternalCompilerError) : Result
         class Compile(val exception: CompileError) : Result
         class Link(val output: String, val ir: String) : Result
         class Run(val code: Int, val output: String) : Result
@@ -51,17 +56,21 @@ abstract class LumosTest {
             this.printStackTrace(PrintWriter(it))
         }.toString()
 
-        fun String.indent(n: Int = 4) = " ".repeat(n).let { ident -> this.split('\n').joinToString("\n") { "$ident$it" } }
+        fun String.indent(n: Int = 4) = " ".repeat(n).let { ident ->
+            this.split('\n').joinToString("\n") { "$ident$it" }
+        }
 
         val msg
             get() = when (this) {
                 is Crash -> "unknown crash:\n${throwable.printToString().indent(4)}"
                 is Error -> "unknown error:\n${exception.printToString().indent(4)}"
+                is Internal -> "internal error:\n${exception.printToString().indent(4)}"
                 is Compile -> "compile error:\n${exception.printToString().indent(4)}"
                 is Link -> "link error:\nclang:\n${output.indent(4)}\nir:\n${ir.indent(4)}"
                 is Run -> "exit code: $code\noutput:\n${output.indent(4)}"
             }
 
+        /** 断言代码运行结果为一个正常输出 */
         @OptIn(ExperimentalKotlinTestApi::class)
         infix fun expect(expect: String) {
             assertTrue(this is Run) { msg }
@@ -69,11 +78,19 @@ abstract class LumosTest {
             assertEquals(expect, output) { msg }
         }
 
+        /** 断言代码运行结果为一个运行时错误 */
         @OptIn(ExperimentalKotlinTestApi::class)
         infix fun trap(trap: String) {
             assertTrue(this is Run) { msg }
             assertNotEquals(0, code) { msg }
             assertTrue(output.contains("rt: $trap"))
+        }
+
+        /** 断言代码运行结果为一个编译器内部错误 */
+        @OptIn(ExperimentalKotlinTestApi::class)
+        infix fun internal(message: String) {
+            assertTrue(this is Internal) { msg }
+            assertTrue(exception.message?.contains(message) ?: false) { msg }
         }
 
         // 编译拒绝断言:命中含 fragment 的第一条诊断并返回(可继续断言 category 等)
@@ -101,6 +118,7 @@ abstract class LumosTest {
             return Result.Run(run.waitFor(), out)
         }.getOrElse {
             when (it) {
+                is InternalCompilerError -> Result.Internal(it)
                 is CompileError -> Result.Compile(it)
                 is Exception -> Result.Error(it)
                 else -> Result.Crash(it)

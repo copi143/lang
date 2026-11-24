@@ -174,7 +174,7 @@ class LumosLanguageServer(
         val lineIdx = (span.line - 1).coerceIn(0, (lines.size - 1).coerceAtLeast(0))
         val lineText = lines.getOrElse(lineIdx) { "" }
         val limit = lineText.codePointCount(0, lineText.length)
-        val col = span.col.coerceIn(0, limit)
+        val col = span.left.coerceIn(0, limit)
         var end = col
         while (end < limit && !Character.isWhitespace(lineText.codePointAt(lineText.offsetByCodePoints(0, end)))) end++
         return Diagnostic(
@@ -243,10 +243,10 @@ class LumosLanguageServer(
                         return t.offsetByCodePoints(0, colCp.coerceIn(0, limit))
                     }
 
-                    val endCol = col16(span.line, span.col) + 1
+                    val endCol = col16(span.line, span.left) + 1
                     Location(
                         Path.of(file).toUri().toString(),
-                        Range(Position(span.line - 1, col16(span.line, span.col)), Position(span.line - 1, endCol)),
+                        Range(Position(span.line - 1, col16(span.line, span.left)), Position(span.line - 1, endCol)),
                     )
                 }
             }

@@ -1,11 +1,34 @@
 package lumos.shared.diag
 
-data class Span(val line: Int, val col: Int) {
-    companion object {
-        val none: Span = Span(0, 0)
+/**
+ * 例如在首行的 `use` 被表示为 Span(1, 0, 3)，
+ * 列号从首个字符左侧开始从零递增 `<0> u <1> s <2> e <3>`，
+ * 使用 unicode 码点作为计数单位。
+ */
+data class Span(
+    /** 该 Span 开始的行号，首行为 1，对文件整体的诊断信息中使用 0 */
+    val line: Int,
+    /** 左侧的列号 */
+    val left: Int,
+    /** 右侧的列号 */
+    val right: Int,
+    /** 包含的行数 */
+    val height: Int,
+    /** 包含的字符数 */
+    val length: Int,
+) {
+    constructor(line: Int, left: Int, right: Int) : this(line, left, right, 1, right - left)
+
+    override fun toString(): String = when {
+        line == 0 -> if (height == 0) "none:none" else "all:any"
+        height == 1 -> if (left == right) "$line:$left" else "$line:$left-$right"
+        else -> "$line-${line + height - 1}:any"
     }
 
-    override fun toString(): String = "$line:${col + 1}"
+    companion object {
+        val none: Span = Span(0, 0, 0, 0, 0)
+        val all: Span = Span(0, 0, 0, -1, 0)
+    }
 }
 
 data class FileSpan(val file: String, val span: Span)

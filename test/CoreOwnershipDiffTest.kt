@@ -58,7 +58,7 @@ class CoreOwnershipDiffTest {
             object : lumos.core.passes.CoreWalk() {
                 override fun walkExpr(expr: CoreExpr) {
                     if (expr is CoreNameExpr && expr.move) {
-                        set += "${expr.name}@${expr.span.line}:${expr.span.col}"
+                        set += "${expr.name}@${expr.span}"
                     }
                     super.walkExpr(expr)
                 }
@@ -68,8 +68,8 @@ class CoreOwnershipDiffTest {
         return out
     }
 
-    private fun CoreAssignStmt.key(): String = "${target.javaClass.simpleName}@${span.line}:${span.col}"
-    private fun CoreCallExpr.key(): String = "${callee.javaClass.simpleName}@${span.line}:${span.col}"
+    private fun CoreAssignStmt.key(): String = "${target.javaClass.simpleName}@${span}"
+    private fun CoreCallExpr.key(): String = "${callee.javaClass.simpleName}@${span}"
 
     private fun snapOfOld(core: CoreProgram): Snap {
         resetMoves(core)

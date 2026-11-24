@@ -191,14 +191,14 @@ object SemanticHighlight {
         }
 
         override fun onNamedType(t: NamedType) {
-            mark(t.span.line, t.span.col, T_TYPE)
+            mark(t.span.line, t.span.left, T_TYPE)
         }
 
         override fun onForVar(name: String, span: Span) {
-            mark(span.line, span.col, T_VARIABLE, M_DECLARATION)
+            mark(span.line, span.left, T_VARIABLE, M_DECLARATION)
         }
 
-        private fun symbolAt(sym: Symbol?, line: Int, col: Int) {
+        private fun symbolAt(sym: Symbol?, line: Int, left: Int) {
             val (ty, mods) = when (sym) {
                 is FunSymbol -> T_FUNCTION to 0
                 is ContractSymbol -> T_TYPE to 0
@@ -212,28 +212,28 @@ object SemanticHighlight {
                 is ConstSymbol -> T_VARIABLE to 0
                 null -> return
             }
-            mark(line, col, ty, mods)
+            mark(line, left, ty, mods)
         }
 
         override fun onNameLValue(lv: NameLValue) {
-            symbolAt(lv.symbol, lv.span.line, lv.span.col)
+            symbolAt(lv.symbol, lv.span.line, lv.span.left)
         }
 
         override fun onNameExpr(e: NameExpr) {
-            symbolAt(e.symbol, e.span.line, e.span.col)
+            symbolAt(e.symbol, e.span.line, e.span.left)
         }
 
         override fun onNewExpr(e: NewExpr) {
-            mark(e.span.line, e.span.col, T_TYPE)
+            mark(e.span.line, e.span.left, T_TYPE)
         }
 
         override fun onResultExpr(e: ResultExpr) {
-            mark(e.span.line, e.span.col, T_TYPE)
+            mark(e.span.line, e.span.left, T_TYPE)
         }
 
         override fun pattern(p: Pattern) {
             when (p) {
-                is Pattern.Name -> if (p.name in variantNames) mark(p.span.line, p.span.col, T_ENUM_MEMBER)
+                is Pattern.Name -> if (p.name in variantNames) mark(p.span.line, p.span.left, T_ENUM_MEMBER)
                 is Pattern.Result -> pattern(p.inner)
                 else -> {}
             }
