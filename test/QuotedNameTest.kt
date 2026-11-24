@@ -23,45 +23,39 @@ class QuotedNameTest : LumosTest() {
     // ----- 等价性 -----
 
     @Test
-    fun quotedSoftKeywordIsSameName() {
-        // bool 是软关键字(NAME 承载):$"bool" 与 bool 是同一个类型名。
-        this run """
-        fun neg(x: ${q("bool")}) -> bool = !x
-        act main -> i32 {
-            val b: ${q("bool")} = true
-            print(if neg(b) { 1 } else { 0 })
-            val c: bool = false
-            print(if neg(c) { 1 } else { 0 })
-            return 0
-        }
-        """ expect "0\n1\n"
+    // bool 是软关键字(NAME 承载):$"bool" 与 bool 是同一个类型名。
+    fun quotedSoftKeywordIsSameName() = this run """
+    fun neg(x: ${q("bool")}) -> bool = !x
+    act main -> i32 {
+        val b: ${q("bool")} = true
+        print(if neg(b) { 1 } else { 0 })
+        val c: bool = false
+        print(if neg(c) { 1 } else { 0 })
+        return 0
     }
+    """ expect "0\n1\n"
 
     @Test
-    fun quotedAndBareSpellingsAreTheSameSymbol() {
-        // 声明裸写、引用引号(与反过来)指向同一个符号。
-        this run """
-        fun add(a: i32, b: i32) -> i32 = a + b
-        act main -> i32 {
-            val x = 1
-            val ${q("y")} = 2
-            print(${q("add")}(${q("x")}, y))
-            return 0
-        }
-        """ expect "3\n"
+    // 声明裸写、引用引号(与反过来)指向同一个符号。
+    fun quotedAndBareSpellingsAreTheSameSymbol() = this run """
+    fun add(a: i32, b: i32) -> i32 = a + b
+    act main -> i32 {
+        val x = 1
+        val ${q("y")} = 2
+        print(${q("add")}(${q("x")}, y))
+        return 0
     }
+    """ expect "3\n"
 
     @Test
-    fun quotedBuiltinRootPath() {
-        // %% 路径段同样是名字:引号写法直达内建根。
-        this run """
-        fun id(x: %%${q("types")}.${q("num")}.${q("i32")}) -> i32 = x
-        act main -> i32 {
-            print(id(9))
-            return 0
-        }
-        """ expect "9\n"
+    // %% 路径段同样是名字:引号写法直达内建根。
+    fun quotedBuiltinRootPath() = this run """
+    fun id(x: %%${q("types")}.${q("num")}.${q("i32")}) -> i32 = x
+    act main -> i32 {
+        print(id(9))
+        return 0
     }
+    """ expect "9\n"
 
     // ----- 任意字符 -----
 
@@ -76,29 +70,25 @@ class QuotedNameTest : LumosTest() {
     """ expect "42\n"
 
     @Test
-    fun hardKeywordAsName() {
-        // 硬关键字经引号可作名字($"if" 是名字 if,与 if 关键字 token 无关)。
-        this run """
-        act main -> i32 {
-            val ${q("if")} = 40
-            print(${q("if")} + 2)
-            return 0
-        }
-        """ expect "42\n"
+    // 硬关键字经引号可作名字($"if" 是名字 if,与 if 关键字 token 无关)。
+    fun hardKeywordAsName() = this run """
+    act main -> i32 {
+        val ${q("if")} = 40
+        print(${q("if")} + 2)
+        return 0
     }
+    """ expect "42\n"
 
     @Test
-    fun escapesInQuotedNames() {
-        // \" 与 \\ 是仅有的转义;内容分别是 a"b 与 a\b。
-        this run """
-        act main -> i32 {
-            val ${q("a\"b")} = 7
-            val ${q("a\\b")} = 8
-            print(${q("a\"b")} + ${q("a\\b")})
-            return 0
-        }
-        """ expect "15\n"
+    // \" 与 \\ 是仅有的转义;内容分别是 a"b 与 a\b。
+    fun escapesInQuotedNames() = this run """
+    act main -> i32 {
+        val ${q("a\"b")} = 7
+        val ${q("a\\b")} = 8
+        print(${q("a\"b")} + ${q("a\\b")})
+        return 0
     }
+    """ expect "15\n"
 
     @Test
     fun quotedStructAndFieldNames() = this run """
@@ -155,10 +145,8 @@ class QuotedNameTest : LumosTest() {
     """ expect "42\n21\n3\n"
 
     @Test
-    fun quotedMainIsEntry() {
-        // $"main" 就是 main:C 包装照常识别入口。
-        this run "act ${q("main")} -> i32 { print(7); return 0 }" expect "7\n"
-    }
+    // $"main" 就是 main:C 包装照常识别入口。
+    fun quotedMainIsEntry() = this run "act ${q("main")} -> i32 { print(7); return 0 }" expect "7\n"
 
     // ----- 多文件 -----
 
@@ -210,43 +198,39 @@ class QuotedNameTest : LumosTest() {
     // ----- 修饰键不撞车 -----
 
     @Test
-    fun quotedNamesDoNotCollideWithMangledKeys() {
-        // struct 名撞元组显示形 (i32, bool):修饰键走长度前缀原始名(mangleTypeKey),
-        // 两个 Box 实例必须是不同的具体 struct。
-        this run """
-        struct ${q("(i32, bool)")} {
-            x: i32
-        }
-        struct Box[T] {
-            item: T
-        }
-        act main -> i32 {
-            val a = Box[(i32, bool)]#{ item: (1, true) }
-            val b = Box[${q("(i32, bool)")}]#{ item: ${q("(i32, bool)")}#{ x: 2 } }
-            val (m, n) = a.item
-            print(m)
-            print(if n { 1 } else { 0 })
-            print(b.item.x)
-            return 0
-        }
-        """ expect "1\n1\n2\n"
+    // struct 名撞元组显示形 (i32, bool):修饰键走长度前缀原始名(mangleTypeKey),
+    // 两个 Box 实例必须是不同的具体 struct。
+    fun quotedNamesDoNotCollideWithMangledKeys() = this run """
+    struct ${q("(i32, bool)")} {
+        x: i32
     }
+    struct Box[T] {
+        item: T
+    }
+    act main -> i32 {
+        val a = Box[(i32, bool)]#{ item: (1, true) }
+        val b = Box[${q("(i32, bool)")}]#{ item: ${q("(i32, bool)")}#{ x: 2 } }
+        val (m, n) = a.item
+        print(m)
+        print(if n { 1 } else { 0 })
+        print(b.item.x)
+        return 0
+    }
+    """ expect "1\n1\n2\n"
 
     @Test
-    fun nestedTuplesStillWork() {
-        // 元组修饰名换成注入性编码后,嵌套元组照常(回归:旧键是可读显示形)。
-        this run """
-        act main -> i32 {
-            val t = ((1, true), 2)
-            val (ab, c) = t
-            val (a, b) = ab
-            print(a)
-            print(if b { 1 } else { 0 })
-            print(c)
-            return 0
-        }
-        """ expect "1\n1\n2\n"
+    // 元组修饰名换成注入性编码后,嵌套元组照常(回归:旧键是可读显示形)。
+    fun nestedTuplesStillWork() = this run """
+    act main -> i32 {
+        val t = ((1, true), 2)
+        val (ab, c) = t
+        val (a, b) = ab
+        print(a)
+        print(if b { 1 } else { 0 })
+        print(c)
+        return 0
     }
+    """ expect "1\n1\n2\n"
 
     // ----- 保留边界 -----
 

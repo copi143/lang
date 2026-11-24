@@ -9,19 +9,17 @@ import kotlin.test.assertTrue
  */
 class NameSystemTest : LumosTest() {
     @Test
-    fun builtinPathsResolve() {
-        // 类型位与调用位全形态；任意宽度按名生成；错误变体类型可达。
-        this run """
-        act main() -> i32 {
-            val a: %%types.num.i32 = 5
-            print(%%text.len("hello"))
-            val b: %%types.num.i72 = 1000000000000000000000
-            print(b)
-            print(%%num.max(3, 9))
-            return 0
-        }
-        """ expect "5\n1000000000000000000000\n9\n"
+    // 类型位与调用位全形态；任意宽度按名生成；错误变体类型可达。
+    fun builtinPathsResolve() = this run """
+    act main() -> i32 {
+        val a: %%types.num.i32 = 5
+        print(%%text.len("hello"))
+        val b: %%types.num.i72 = 1000000000000000000000
+        print(b)
+        print(%%num.max(3, 9))
+        return 0
     }
+    """ expect "5\n1000000000000000000000\n9\n"
 
     @Test
     fun shadowingBuiltinNamesIsLegal() {

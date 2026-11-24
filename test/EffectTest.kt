@@ -21,19 +21,16 @@ class EffectTest : LumosTest() {
     }
 
     @Test
-    fun actCallAsStatementIsAllowed() {
-        val src = """
-            act foo() -> i32 {
-                print(1)
-                return 1
-            }
-            act main() -> i32 {
-                foo()
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "1\n"
+    fun actCallAsStatementIsAllowed() = this run """
+    act foo() -> i32 {
+        print(1)
+        return 1
     }
+    act main() -> i32 {
+        foo()
+        return 0
+    }
+    """ expect "1\n"
 
     @Test
     fun funCallAsStatementIsRejected() {
@@ -67,19 +64,16 @@ class EffectTest : LumosTest() {
     }
 
     @Test
-    fun valAssignmentWithUnusedResultIsAllowed() {
-        val src = """
-            act foo() -> i32 {
-                print(1)
-                return 1
-            }
-            act main() -> i32 {
-                val xxx = foo() + 1
-                print(xxx)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "1\n2\n"
+    fun valAssignmentWithUnusedResultIsAllowed() = this run """
+    act foo() -> i32 {
+        print(1)
+        return 1
     }
+    act main() -> i32 {
+        val xxx = foo() + 1
+        print(xxx)
+        return 0
+    }
+    """ expect "1\n2\n"
 
 }

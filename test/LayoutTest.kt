@@ -73,14 +73,12 @@ class LayoutTest : LumosTest() {
     }
 
     @Test
-    fun openBraceOnOwnLineAlsoCountsAsMultiline() {
-        // 开括号另起一行同样算多行书写——"区域出现任何换行"即多行。
-        this run """
-        variant Err {
-            bad }
-        $main
-        """ compile "多行书写时必须以尾逗号结束"
-    }
+    // 开括号另起一行同样算多行书写——"区域出现任何换行"即多行。
+    fun openBraceOnOwnLineAlsoCountsAsMultiline() = this run """
+    variant Err {
+        bad }
+    $main
+    """ compile "多行书写时必须以尾逗号结束"
 
     @Test
     fun multilineEnumRowsRequireTrailingComma() {
@@ -117,18 +115,16 @@ class LayoutTest : LumosTest() {
     // ----- 表达式换行:括号外换行即中断,括号内任意换行 -----
 
     @Test
-    fun expressionBreaksAtNewlineOutsideBrackets() {
-        // val c = a + 后换行:读到 a + 即不完整,点名提示用括号包裹。
-        this run """
-        act main -> i32 {
-            val a = 1
-            val b = 2
-            val c = a +
-                    b
-            return 0
-        }
-        """ compile "表达式在换行处被中断"
+    // val c = a + 后换行:读到 a + 即不完整,点名提示用括号包裹。
+    fun expressionBreaksAtNewlineOutsideBrackets() = this run """
+    act main -> i32 {
+        val a = 1
+        val b = 2
+        val c = a +
+                b
+        return 0
     }
+    """ compile "表达式在换行处被中断"
 
     @Test
     fun leadingOperatorOnNextLineIsRejected() {

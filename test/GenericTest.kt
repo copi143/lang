@@ -83,16 +83,14 @@ class GenericTest : LumosTest() {
     """ expect "10\n-1\n"
 
     @Test
-    fun pseudoWildcardMaterializesIntoInference() {
-        // 无后缀字面量作通配:id(5) 的 5 物化进推断结果 i32。
-        this run """
-        fun add[T](a: T, b: T) -> T { val s: T = b ; return a }
-        act main -> i32 {
-            print(add(1, 2'i64))
-            return 0
-        }
-        """ expect "1\n"
+    // 无后缀字面量作通配:id(5) 的 5 物化进推断结果 i32。
+    fun pseudoWildcardMaterializesIntoInference() = this run """
+    fun add[T](a: T, b: T) -> T { val s: T = b ; return a }
+    act main -> i32 {
+        print(add(1, 2'i64))
+        return 0
     }
+    """ expect "1\n"
 
     @Test
     fun inferenceConflictAndUninferrableAreNamed() {
@@ -101,10 +99,8 @@ class GenericTest : LumosTest() {
     }
 
     @Test
-    fun literalRangeCheckedAtInstantiation() {
-        // 伪值吸收进 Var 后,替换期做值域检查:u8 实例装不下 300。
-        this run "fun g[T](x: T) -> T { val z: T = 300 ; return x } act main -> i32 { print(g(1'u8)) ; return 0 }" compile "实例化 g" + "\$u8:字面量 300 超出 u8 值域"
-    }
+    // 伪值吸收进 Var 后,替换期做值域检查:u8 实例装不下 300。
+    fun literalRangeCheckedAtInstantiation() = this run "fun g[T](x: T) -> T { val z: T = 300 ; return x } act main -> i32 { print(g(1'u8)) ; return 0 }" compile "实例化 g" + "\$u8:字面量 300 超出 u8 值域"
 
     @Test
     fun unconstrainedOperationsOnTAreRejected() = this run "fun bad[T](a: T, b: T) -> T { return a + b } act main -> i32 { print(bad(1, 2)) ; return 0 }" compile "运算两边必须是同一数值类型"
@@ -154,20 +150,18 @@ class GenericTest : LumosTest() {
     }
 
     @Test
-    fun postfixAsConstrainsReturnTypeGeneric() {
-        // 后置 as 约束:返回位 T 经 as 目标绑定(foo(x) as T 的机制——
-        // 与数字字面量的期望自适应同构)。
-        this run """
-        fun zero[T]() -> T { return 0 }
-        act main -> i32 {
-            val a = zero() as i32
-            val b: i64 = zero()
-            print(a + a)
-            print(b + 1)
-            return 0
-        }
-        """ expect "0\n1\n"
+    // 后置 as 约束:返回位 T 经 as 目标绑定(foo(x) as T 的机制——
+    // 与数字字面量的期望自适应同构)。
+    fun postfixAsConstrainsReturnTypeGeneric() = this run """
+    fun zero[T]() -> T { return 0 }
+    act main -> i32 {
+        val a = zero() as i32
+        val b: i64 = zero()
+        print(a + a)
+        print(b + 1)
+        return 0
     }
+    """ expect "0\n1\n"
 
     @Test
     fun unconstrainedAndUnusedGenericsAreNamed() {

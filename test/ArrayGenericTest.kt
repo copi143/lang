@@ -176,17 +176,15 @@ class ArrayGenericTest : LumosTest() {
     }
 
     @Test
-    fun i32ArrayRemainsDefaultWithoutExpectation() {
-        // 无期望时 array(n) 默认 []i32:既有代码(sieve 等)不受影响。
-        this run """
-        act main -> i32 {
-            var a = array(3)
-            a[0] = 7
-            print(a[0])
-            return 0
-        }
-        """ expect "7\n"
+    // 无期望时 array(n) 默认 []i32:既有代码(sieve 等)不受影响。
+    fun i32ArrayRemainsDefaultWithoutExpectation() = this run """
+    act main -> i32 {
+        var a = array(3)
+        a[0] = 7
+        print(a[0])
+        return 0
     }
+    """ expect "7\n"
 
     // ----- 数组字面量 #[...]:自动推断 > 上下文期望 > 显式标注 -----
 
@@ -295,11 +293,9 @@ class ArrayGenericTest : LumosTest() {
     """ expect "7\n200\n"
 
     @Test
-    fun plainBraceStructLiteralIsRejected() {
-        // 旧形式已移除:NAME { 是语法错误，提示走 #。
-        this run """
-        struct S { n: i32 }
-        act main -> i32 { val s = S { n: 1 } ; return 0 }
-        """ compile "mismatched"
-    }
+    // 旧形式已移除:NAME { 是语法错误，提示走 #。
+    fun plainBraceStructLiteralIsRejected() = this run """
+    struct S { n: i32 }
+    act main -> i32 { val s = S { n: 1 } ; return 0 }
+    """ compile "mismatched"
 }

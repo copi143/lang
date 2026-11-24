@@ -11,23 +11,20 @@ import kotlin.test.assertTrue
 /** 错误处理：T or E 契约、or/fail 的运行结果与编译规则。 */
 class ErrorHandlingTest : LumosTest() {
     @Test
-    fun errorOrCatch() {
-        val src = """
-            variant Err { boom }
-            fun f(n: i32) -> i32 or Err {
-                if n == 0 {
-                    fail boom
-                }
-                return n + 1
-            }
-            act main() -> i32 {
-                print(f(0) or -1)
-                print(f(2) or -1)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "-1\n3\n"
+    fun errorOrCatch() = this run """
+    variant Err { boom }
+    fun f(n: i32) -> i32 or Err {
+        if n == 0 {
+            fail boom
+        }
+        return n + 1
     }
+    act main() -> i32 {
+        print(f(0) or -1)
+        print(f(2) or -1)
+        return 0
+    }
+    """ expect "-1\n3\n"
 
     @Test
     fun actMustCatchError() {
@@ -56,58 +53,52 @@ class ErrorHandlingTest : LumosTest() {
     }
 
     @Test
-    fun orBindError() {
-        val src = """
-            variant Err { boom, other }
-            fun f(n: i32) -> i32 or Err {
-                if n == 0 { fail boom }
-                if n == 1 { fail other }
-                return n
-            }
-            fun code(e: Err) -> i32 {
-                return match e {
-                    boom => -1
-                    other => -2
-                }
-            }
-            act main -> i32 {
-                print(f(2) or e => code(e))
-                print(f(0) or e => code(e))
-                print(f(1) or e => code(e))
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "2\n-1\n-2\n"
+    fun orBindError() = this run """
+    variant Err { boom, other }
+    fun f(n: i32) -> i32 or Err {
+        if n == 0 { fail boom }
+        if n == 1 { fail other }
+        return n
     }
+    fun code(e: Err) -> i32 {
+        return match e {
+            boom => -1
+            other => -2
+        }
+    }
+    act main -> i32 {
+        print(f(2) or e => code(e))
+        print(f(0) or e => code(e))
+        print(f(1) or e => code(e))
+        return 0
+    }
+    """ expect "2\n-1\n-2\n"
 
     @Test
-    fun orFailPropagates() {
-        val src = """
-            variant Err { boom, other }
-            fun f(n: i32) -> i32 or Err {
-                if n == 0 { fail boom }
-                return n
-            }
-            fun g(n: i32) -> i32 or Err {
-                val x = f(n) or fail
-                return x + 1
-            }
-            fun rethrow(n: i32) -> i32 or Err {
-                val x = f(n) or fail other
-                return x
-            }
-            act main -> i32 {
-                print(g(2) or -1)
-                print(g(0) or -1)
-                print(f(2) or f(3) or -1)
-                print(f(0) or f(3) or -1)
-                print(f(0) or { -2 })
-                print(rethrow(0) or -1)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "3\n-1\n2\n3\n-2\n-1\n"
+    fun orFailPropagates() = this run """
+    variant Err { boom, other }
+    fun f(n: i32) -> i32 or Err {
+        if n == 0 { fail boom }
+        return n
     }
+    fun g(n: i32) -> i32 or Err {
+        val x = f(n) or fail
+        return x + 1
+    }
+    fun rethrow(n: i32) -> i32 or Err {
+        val x = f(n) or fail other
+        return x
+    }
+    act main -> i32 {
+        print(g(2) or -1)
+        print(g(0) or -1)
+        print(f(2) or f(3) or -1)
+        print(f(0) or f(3) or -1)
+        print(f(0) or { -2 })
+        print(rethrow(0) or -1)
+        return 0
+    }
+    """ expect "3\n-1\n2\n3\n-2\n-1\n"
 
     @Test
     fun bareFailMustFollowOr() {

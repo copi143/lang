@@ -5,248 +5,209 @@ import kotlin.test.Test
 /** 写回与失败：var 实参的写回语义（普通/可失败函数两套策略）。 */
 class WritebackTest : LumosTest() {
     @Test
-    fun funVarCopyFirstOnFail() {
-        val src = """
-            struct Point { x: i32 y: i32 }
-            variant Err { boom }
-            fun bump(var p: Point) -> i32 or Err {
-                p.x = p.x + 1
-                fail boom
-            }
-            act main() -> i32 {
-                var p = Point#{ x: 1, y: 2 }
-                val n = bump(p) or 0
-                print(p.x)
-                print(n)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "1\n0\n"
+    fun funVarCopyFirstOnFail() = this run """
+    struct Point { x: i32 y: i32 }
+    variant Err { boom }
+    fun bump(var p: Point) -> i32 or Err {
+        p.x = p.x + 1
+        fail boom
     }
+    act main() -> i32 {
+        var p = Point#{ x: 1, y: 2 }
+        val n = bump(p) or 0
+        print(p.x)
+        print(n)
+        return 0
+    }
+    """ expect "1\n0\n"
 
     @Test
-    fun funVarCopyFirstOnSuccess() {
-        val src = """
-            struct Point { x: i32 y: i32 }
-            variant Err { boom }
-            fun bump(var p: Point) -> i32 or Err {
-                p.x = p.x + 1
-                return p.x
-            }
-            act main() -> i32 {
-                var p = Point#{ x: 1, y: 2 }
-                val n = bump(p) or 0
-                print(p.x)
-                print(n)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "2\n2\n"
+    fun funVarCopyFirstOnSuccess() = this run """
+    struct Point { x: i32 y: i32 }
+    variant Err { boom }
+    fun bump(var p: Point) -> i32 or Err {
+        p.x = p.x + 1
+        return p.x
     }
+    act main() -> i32 {
+        var p = Point#{ x: 1, y: 2 }
+        val n = bump(p) or 0
+        print(p.x)
+        print(n)
+        return 0
+    }
+    """ expect "2\n2\n"
 
     @Test
-    fun varScalarWriteback() {
-        val src = """
-            fun bump(var n: i32) {
-                n = n + 1
-            }
-            act main -> i32 {
-                var x = 1
-                bump(x)
-                print(x)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "2\n"
+    fun varScalarWriteback() = this run """
+    fun bump(var n: i32) {
+        n = n + 1
     }
+    act main -> i32 {
+        var x = 1
+        bump(x)
+        print(x)
+        return 0
+    }
+    """ expect "2\n"
 
     @Test
-    fun failableFunVarParamSkipsCow() {
-        val src = """
-            struct Point { x: i32 y: i32 }
-            variant Err { boom }
-            fun bump(var p: Point) -> i32 or Err {
-                p.x = p.x + 1
-                p.y = p.y + 1
-                return p.x
-            }
-            act main() -> i32 {
-                var p = Point#{ x: 1, y: 2 }
-                print(bump(p) or 0)
-                print(p.y)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "2\n3\n"
+    fun failableFunVarParamSkipsCow() = this run """
+    struct Point { x: i32 y: i32 }
+    variant Err { boom }
+    fun bump(var p: Point) -> i32 or Err {
+        p.x = p.x + 1
+        p.y = p.y + 1
+        return p.x
     }
+    act main() -> i32 {
+        var p = Point#{ x: 1, y: 2 }
+        print(bump(p) or 0)
+        print(p.y)
+        return 0
+    }
+    """ expect "2\n3\n"
 
     @Test
-    fun failableFlatVarParamRollbackOnFail() {
-        val src = """
-            struct Point { x: i32 y: i32 }
-            variant Err { boom }
-            fun bump(var p: Point) -> i32 or Err {
-                p.x = p.x + 1
-                fail boom
-            }
-            act main() -> i32 {
-                var p = Point#{ x: 1, y: 2 }
-                print(bump(p) or 0)
-                print(p.x)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "0\n1\n"
+    fun failableFlatVarParamRollbackOnFail() = this run """
+    struct Point { x: i32 y: i32 }
+    variant Err { boom }
+    fun bump(var p: Point) -> i32 or Err {
+        p.x = p.x + 1
+        fail boom
     }
+    act main() -> i32 {
+        var p = Point#{ x: 1, y: 2 }
+        print(bump(p) or 0)
+        print(p.x)
+        return 0
+    }
+    """ expect "0\n1\n"
 
     @Test
-    fun failableWriteThenFailKeepsClone() {
-        val src = """
-            struct Point { x: i32 y: i32 s: string }
-            variant Err { boom }
-            fun bump(var p: Point) -> i32 or Err {
-                p.x = p.x + 1
-                fail boom
-            }
-            act main() -> i32 {
-                var p = Point#{ x: 1, y: 2, s: "a" }
-                print(bump(p) or 0)
-                print(p.x)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "0\n1\n"
+    fun failableWriteThenFailKeepsClone() = this run """
+    struct Point { x: i32 y: i32 s: string }
+    variant Err { boom }
+    fun bump(var p: Point) -> i32 or Err {
+        p.x = p.x + 1
+        fail boom
     }
+    act main() -> i32 {
+        var p = Point#{ x: 1, y: 2, s: "a" }
+        print(bump(p) or 0)
+        print(p.x)
+        return 0
+    }
+    """ expect "0\n1\n"
 
     @Test
-    fun failableFailBeforeWriteDropsClone() {
-        val src = """
-            struct Point { x: i32 y: i32 }
-            variant Err { boom }
-            fun bump(var p: Point, n: i32) -> i32 or Err {
-                if n == 0 { fail boom }
-                p.x = n
-                return p.x
-            }
-            act main() -> i32 {
-                var p = Point#{ x: 1, y: 2 }
-                print(bump(p, 0) or -1)
-                print(p.x)
-                print(bump(p, 7) or -1)
-                print(p.x)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "-1\n1\n7\n7\n"
+    fun failableFailBeforeWriteDropsClone() = this run """
+    struct Point { x: i32 y: i32 }
+    variant Err { boom }
+    fun bump(var p: Point, n: i32) -> i32 or Err {
+        if n == 0 { fail boom }
+        p.x = n
+        return p.x
     }
+    act main() -> i32 {
+        var p = Point#{ x: 1, y: 2 }
+        print(bump(p, 0) or -1)
+        print(p.x)
+        print(bump(p, 7) or -1)
+        print(p.x)
+        return 0
+    }
+    """ expect "-1\n1\n7\n7\n"
 
     @Test
-    fun failableNoWriteDropsClone() {
-        val src = """
-            struct Point { x: i32 y: i32 }
-            variant Err { boom }
-            fun readx(p: Point) -> i32 or Err {
-                if p.x < 0 { fail boom }
-                return p.x
-            }
-            act main() -> i32 {
-                var p = Point#{ x: 1, y: 2 }
-                print(readx(p) or -1)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "1\n"
+    fun failableNoWriteDropsClone() = this run """
+    struct Point { x: i32 y: i32 }
+    variant Err { boom }
+    fun readx(p: Point) -> i32 or Err {
+        if p.x < 0 { fail boom }
+        return p.x
     }
+    act main() -> i32 {
+        var p = Point#{ x: 1, y: 2 }
+        print(readx(p) or -1)
+        return 0
+    }
+    """ expect "1\n"
 
     @Test
-    fun nonFailableVarParamKeepsCow() {
-        val src = """
-            fun set0(var a: []i32) {
-                a[0] = 0
-            }
-            act main() -> i32 {
-                var a = array(1)
-                a[0] = 5
-                set0(a)
-                print(a[0])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "0\n"
+    fun nonFailableVarParamKeepsCow() = this run """
+    fun set0(var a: []i32) {
+        a[0] = 0
     }
+    act main() -> i32 {
+        var a = array(1)
+        a[0] = 5
+        set0(a)
+        print(a[0])
+        return 0
+    }
+    """ expect "0\n"
 
     @Test
-    fun writeInsideForInKeepsCow() {
-        val src = """
-            act main() -> i32 {
-                var a = array(2)
-                a[0] = 1
-                a[1] = 2
-                var s = 0
-                for x in a {
-                    a[0] = 9
-                    s = s + x
-                }
-                print(s)
-                print(a[0])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "3\n9\n"
+    fun writeInsideForInKeepsCow() = this run """
+    act main() -> i32 {
+        var a = array(2)
+        a[0] = 1
+        a[1] = 2
+        var s = 0
+        for x in a {
+            a[0] = 9
+            s = s + x
+        }
+        print(s)
+        print(a[0])
+        return 0
     }
+    """ expect "3\n9\n"
 
     @Test
-    fun escapedIntoStructKeepsCow() {
-        val src = """
-            struct Box { items: []i32 }
-            act main() -> i32 {
-                var a = array(1)
-                val box = Box#{ items: a }
-                a[0] = 7
-                print(box.items[0])
-                print(a[0])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "0\n7\n"
+    fun escapedIntoStructKeepsCow() = this run """
+    struct Box { items: []i32 }
+    act main() -> i32 {
+        var a = array(1)
+        val box = Box#{ items: a }
+        a[0] = 7
+        print(box.items[0])
+        print(a[0])
+        return 0
     }
+    """ expect "0\n7\n"
 
     @Test
-    fun sharedArgThroughVarParam() {
-        val src = """
-            fun set0(var a: []i32) {
-                a[0] = 0
-            }
-            act main() -> i32 {
-                var a = array(1)
-                a[0] = 1
-                var b = a
-                set0(b)
-                set0(a)
-                print(a[0])
-                print(b[0])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "0\n0\n"
+    fun sharedArgThroughVarParam() = this run """
+    fun set0(var a: []i32) {
+        a[0] = 0
     }
+    act main() -> i32 {
+        var a = array(1)
+        a[0] = 1
+        var b = a
+        set0(b)
+        set0(a)
+        print(a[0])
+        print(b[0])
+        return 0
+    }
+    """ expect "0\n0\n"
 
     @Test
-    fun rebindVarObjParam() {
-        val src = """
-            fun reset(var a: []i32) {
-                a = array(3)
-                a[0] = 7
-            }
-            act main() -> i32 {
-                var a = array(1)
-                reset(a)
-                print(len(a))
-                print(a[0])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "3\n7\n"
+    fun rebindVarObjParam() = this run """
+    fun reset(var a: []i32) {
+        a = array(3)
+        a[0] = 7
     }
+    act main() -> i32 {
+        var a = array(1)
+        reset(a)
+        print(len(a))
+        print(a[0])
+        return 0
+    }
+    """ expect "3\n7\n"
 
 }

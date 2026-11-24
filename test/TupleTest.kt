@@ -30,40 +30,38 @@ class TupleTest : LumosTest() {
     """ expect "3\n2\n3\n11\n1\n0\n"
 
     @Test
-    fun elementWiseLiftingAndBroadcast() {
-        // 逐元素 + 广播(对称)+ 一元负 + 移位(复合)+ 浮点 + 函数结果提升。
-        this run """
-        fun pair() -> (i32, i32) = (3, 4)
-        act main() -> i32 {
-            val a = (10, 20)
-            val b = (1, 2)
-            val (s1, s2) = a + b
-            print(s1 * 100 + s2)
-            val (d1, d2) = a - b
-            print(d1 * 100 + d2)
-            val (m1, m2) = a * b
-            print(m1 * 100 + m2)
-            val (x, y) = pair() * pair()
-            print(x * 100 + y)
-            val (p1, p2) = 5 * b
-            print(p1 * 100 + p2)
-            val (q1, q2) = b * 5
-            print(q1 * 100 + q2)
-            val (n1, n2) = -a
-            print(n1 * 100 + n2)
-            var sh = (1, 4)
-            sh <<= 3
-            val (h1, h2) = sh
-            print(h1 * 100 + h2)
-            val (f1, f2) = (1.5, 2.5) * 2.0
-            print(f1 + f2)
-            val mixed = (1, 2.5)
-            val (u, v) = mixed
-            print(v)
-            return 0
-        }
-        """ expect "1122\n918\n1040\n916\n510\n510\n-1020\n832\n8\n2.5\n"
+    // 逐元素 + 广播(对称)+ 一元负 + 移位(复合)+ 浮点 + 函数结果提升。
+    fun elementWiseLiftingAndBroadcast() = this run """
+    fun pair() -> (i32, i32) = (3, 4)
+    act main() -> i32 {
+        val a = (10, 20)
+        val b = (1, 2)
+        val (s1, s2) = a + b
+        print(s1 * 100 + s2)
+        val (d1, d2) = a - b
+        print(d1 * 100 + d2)
+        val (m1, m2) = a * b
+        print(m1 * 100 + m2)
+        val (x, y) = pair() * pair()
+        print(x * 100 + y)
+        val (p1, p2) = 5 * b
+        print(p1 * 100 + p2)
+        val (q1, q2) = b * 5
+        print(q1 * 100 + q2)
+        val (n1, n2) = -a
+        print(n1 * 100 + n2)
+        var sh = (1, 4)
+        sh <<= 3
+        val (h1, h2) = sh
+        print(h1 * 100 + h2)
+        val (f1, f2) = (1.5, 2.5) * 2.0
+        print(f1 + f2)
+        val mixed = (1, 2.5)
+        val (u, v) = mixed
+        print(v)
+        return 0
     }
+    """ expect "1122\n918\n1040\n916\n510\n510\n-1020\n832\n8\n2.5\n"
 
     @Test
     fun rejections() {
@@ -91,31 +89,29 @@ class TupleTest : LumosTest() {
     }
 
     @Test
-    fun matchTuplePatterns() {
-        // 元组模式:字面量+绑定混合/双字面量/嵌套/嵌套+守卫。
-        this run """
-        fun divmod(a: i32, b: i32) -> (i32, i32) = (a / b, a % b)
-        act main() -> i32 {
-            print(match divmod(17, 5) {
-                (3, r) => r * 10
-                (q, _) => q
-            })
-            print(match divmod(7, 2) {
-                (3, 1) => 100
-                (q, r) => q * 10 + r
-            })
-            print(match ((1, 2), 3) {
-                ((a, b), c) => a * 100 + b * 10 + c
-                _ => 0
-            })
-            print(match ((1, 2), 3) {
-                ((1, b), c) if b == 2 => b + c
-                _ => 0
-            })
-            return 0
-        }
-        """ expect "20\n100\n123\n5\n"
+    // 元组模式:字面量+绑定混合/双字面量/嵌套/嵌套+守卫。
+    fun matchTuplePatterns() = this run """
+    fun divmod(a: i32, b: i32) -> (i32, i32) = (a / b, a % b)
+    act main() -> i32 {
+        print(match divmod(17, 5) {
+            (3, r) => r * 10
+            (q, _) => q
+        })
+        print(match divmod(7, 2) {
+            (3, 1) => 100
+            (q, r) => q * 10 + r
+        })
+        print(match ((1, 2), 3) {
+            ((a, b), c) => a * 100 + b * 10 + c
+            _ => 0
+        })
+        print(match ((1, 2), 3) {
+            ((1, b), c) if b == 2 => b + c
+            _ => 0
+        })
+        return 0
     }
+    """ expect "20\n100\n123\n5\n"
 
     @Test
     fun nestedDestructure() = this run """
@@ -165,16 +161,14 @@ class TupleTest : LumosTest() {
     fun defDomainNamedUnsupported() = this run "def f() -> (i32, i32) = (1, 2)\nval K = f()\nact main() -> i32 { return 0 }" compile "def 求值暂不支持"
 
     @Test
-    fun parenTypeCollapsesToInner() {
-        // (T) ≡ T:一元元组不存在,括号即分组。
-        this run """
-        fun id2(a: (i32), b: ((i32))) -> (i32) = a + b
-        act main() -> i32 {
-            print(id2(1, 2))
-            val x = (5)
-            print(x)
-            return 0
-        }
-        """ expect "3\n5\n"
+    // (T) ≡ T:一元元组不存在,括号即分组。
+    fun parenTypeCollapsesToInner() = this run """
+    fun id2(a: (i32), b: ((i32))) -> (i32) = a + b
+    act main() -> i32 {
+        print(id2(1, 2))
+        val x = (5)
+        print(x)
+        return 0
     }
+    """ expect "3\n5\n"
 }

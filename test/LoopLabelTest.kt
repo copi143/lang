@@ -28,32 +28,28 @@ class LoopLabelTest : LumosTest() {
     """ expect "12\n" // 1 + 2 + 4 + 5
 
     @Test
-    fun continueInForDoesNotSkipStep() {
-        // 若 continue 跳到 cond 而跳过递增，这里会死循环/结果错误。
-        this run """
-        act main -> i32 {
-            for i in 0..4 {
-                if i == 1 { continue }
-                print(i)
-            }
-            return 0
+    // 若 continue 跳到 cond 而跳过递增，这里会死循环/结果错误。
+    fun continueInForDoesNotSkipStep() = this run """
+    act main -> i32 {
+        for i in 0..4 {
+            if i == 1 { continue }
+            print(i)
         }
-        """ expect "0\n2\n3\n"
+        return 0
     }
+    """ expect "0\n2\n3\n"
 
     @Test
-    fun continueInForInDoesNotSkipIndex() {
-        // for-in 的索引递增同样在 step：continue 后必须仍能前进。
-        this run """
-        act main -> i32 {
-            for ch in "abcd" {
-                if ch == 'b { continue }
-                print(ch)
-            }
-            return 0
+    // for-in 的索引递增同样在 step：continue 后必须仍能前进。
+    fun continueInForInDoesNotSkipIndex() = this run """
+    act main -> i32 {
+        for ch in "abcd" {
+            if ch == 'b { continue }
+            print(ch)
         }
-        """ expect "a\nc\nd\n"
+        return 0
     }
+    """ expect "a\nc\nd\n"
 
     @Test
     fun breakOutOfOuterFor() = this run """

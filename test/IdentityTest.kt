@@ -12,35 +12,31 @@ import kotlin.test.Test
  */
 class IdentityTest : LumosTest() {
     @Test
-    fun identityStructSharesOnPassing() {
-        // 核心演示:val 句柄冻结的是名字,不是内容;写入全局可见。
-        this run """
-        identity struct Cell { v: i32 }
-        act main() -> i32 {
-            val a = Cell#{ v: 1 }
-            val b = a
-            b.v = 99
-            print(a.v)
-            return 0
-        }
-        """ expect "99\n"
+    // 核心演示:val 句柄冻结的是名字,不是内容;写入全局可见。
+    fun identityStructSharesOnPassing() = this run """
+    identity struct Cell { v: i32 }
+    act main() -> i32 {
+        val a = Cell#{ v: 1 }
+        val b = a
+        b.v = 99
+        print(a.v)
+        return 0
     }
+    """ expect "99\n"
 
     @Test
-    fun identityVarRebindsHandle() {
-        // var 换的是名字指向,原对象不动。
-        this run """
-        identity struct Cell { v: i32 }
-        act main() -> i32 {
-            var c = Cell#{ v: 1 }
-            val old = c
-            c = Cell#{ v: 7 }
-            print(c.v)
-            print(old.v)
-            return 0
-        }
-        """ expect "7\n1\n"
+    // var 换的是名字指向,原对象不动。
+    fun identityVarRebindsHandle() = this run """
+    identity struct Cell { v: i32 }
+    act main() -> i32 {
+        var c = Cell#{ v: 1 }
+        val old = c
+        c = Cell#{ v: 7 }
+        print(c.v)
+        print(old.v)
+        return 0
     }
+    """ expect "7\n1\n"
 
     @Test
     fun sameComparesIdentityNotContent() = this run """
@@ -69,19 +65,17 @@ class IdentityTest : LumosTest() {
     """ compile "身份类型没有内容相等:用 same(a, b) 比较是否同一对象"
 
     @Test
-    fun equalityRejectedOnStructContainingIdentity() {
-        // 含身份字段的 struct:内容相等对身份字段无定义,整体拒绝。
-        this run """
-        identity struct Cell { v: i32 }
-        struct Wrap { c: Cell }
-        act main() -> i32 {
-            val w1 = Wrap#{ c: Cell#{ v: 1 } }
-            val w2 = Wrap#{ c: Cell#{ v: 1 } }
-            print(if w1 == w2 { 1 } else { 0 })
-            return 0
-        }
-        """ compile "该类型不能用 == 比较内容"
+    // 含身份字段的 struct:内容相等对身份字段无定义,整体拒绝。
+    fun equalityRejectedOnStructContainingIdentity() = this run """
+    identity struct Cell { v: i32 }
+    struct Wrap { c: Cell }
+    act main() -> i32 {
+        val w1 = Wrap#{ c: Cell#{ v: 1 } }
+        val w2 = Wrap#{ c: Cell#{ v: 1 } }
+        print(if w1 == w2 { 1 } else { 0 })
+        return 0
     }
+    """ compile "该类型不能用 == 比较内容"
 
     @Test
     fun sameRejectedOnValueTypes() = this run """
@@ -104,39 +98,35 @@ class IdentityTest : LumosTest() {
     """ compile "fun 不能写身份对象"
 
     @Test
-    fun funCanReadIdentityAndSame() {
-        // fun 只读:读字段、same 判同一,都是纯操作。
-        this run """
-        identity struct C { v: i32 }
-        fun rd(c: C) -> i32 = c.v
-        fun samePair(a: C, b: C) -> bool = same(a, b)
-        act main() -> i32 {
-            val a = C#{ v: 3 }
-            val b = a
-            print(rd(a))
-            print(if samePair(a, b) { 1 } else { 0 })
-            return 0
-        }
-        """ expect "3\n1\n"
+    // fun 只读:读字段、same 判同一,都是纯操作。
+    fun funCanReadIdentityAndSame() = this run """
+    identity struct C { v: i32 }
+    fun rd(c: C) -> i32 = c.v
+    fun samePair(a: C, b: C) -> bool = same(a, b)
+    act main() -> i32 {
+        val a = C#{ v: 3 }
+        val b = a
+        print(rd(a))
+        print(if samePair(a, b) { 1 } else { 0 })
+        return 0
     }
+    """ expect "3\n1\n"
 
     @Test
-    fun actParamWritesAreVisible() {
-        // val 参数共享:被调方(act)的写入对调用方可见。
-        this run """
-        identity struct Cell { v: i32 }
-        act bump(c: Cell) -> i32 {
-            c.v = c.v + 10
-            return c.v
-        }
-        act main() -> i32 {
-            val a = Cell#{ v: 1 }
-            print(bump(a))
-            print(a.v)
-            return 0
-        }
-        """ expect "11\n11\n"
+    // val 参数共享:被调方(act)的写入对调用方可见。
+    fun actParamWritesAreVisible() = this run """
+    identity struct Cell { v: i32 }
+    act bump(c: Cell) -> i32 {
+        c.v = c.v + 10
+        return c.v
     }
+    act main() -> i32 {
+        val a = Cell#{ v: 1 }
+        print(bump(a))
+        print(a.v)
+        return 0
+    }
+    """ expect "11\n11\n"
 
     @Test
     fun varAndMutParamsRejectedForIdentity() = this run """
@@ -190,41 +180,37 @@ class IdentityTest : LumosTest() {
     """ expect "abcd\n4\n5\n0\n"
 
     @Test
-    fun mutBoxDeepWrites() {
-        // 经盒的深层写:字段写穿(b[].v)与数组元素写穿(n[][0]);盒是身份,
-        // 槽内值元素写按 COW(先前取出的快照保持旧值)。
-        this run """
-        identity struct C { v: i32 }
-        act main() -> i32 {
-            val b = mut(C#{ v: 1 })
-            b[].v = 5
-            print(b[].v)
-            val n = mut(array(2))
-            n[][0] = 9
-            print(n[][0])
-            val m = n
-            m[][1] = 7
-            print(n[][1])
-            return 0
-        }
-        """ expect "5\n9\n7\n"
+    // 经盒的深层写:字段写穿(b[].v)与数组元素写穿(n[][0]);盒是身份,
+    // 槽内值元素写按 COW(先前取出的快照保持旧值)。
+    fun mutBoxDeepWrites() = this run """
+    identity struct C { v: i32 }
+    act main() -> i32 {
+        val b = mut(C#{ v: 1 })
+        b[].v = 5
+        print(b[].v)
+        val n = mut(array(2))
+        n[][0] = 9
+        print(n[][0])
+        val m = n
+        m[][1] = 7
+        print(n[][1])
+        return 0
     }
+    """ expect "5\n9\n7\n"
 
     @Test
-    fun mutBoxValueSnapshotIsolation() {
-        // 值元素经盒写:COW 隔离——先前取出的句柄保持旧值,盒槽持有新值。
-        this run """
-        act main() -> i32 {
-            val n = mut(array(2))
-            n[][0] = 1
-            val snapshot = n[]
-            n[][0] = 99
-            print(snapshot[0])
-            print(n[][0])
-            return 0
-        }
-        """ expect "1\n99\n"
+    // 值元素经盒写:COW 隔离——先前取出的句柄保持旧值,盒槽持有新值。
+    fun mutBoxValueSnapshotIsolation() = this run """
+    act main() -> i32 {
+        val n = mut(array(2))
+        n[][0] = 1
+        val snapshot = n[]
+        n[][0] = 99
+        print(snapshot[0])
+        print(n[][0])
+        return 0
     }
+    """ expect "1\n99\n"
 
     @Test
     fun mutBoxWriteRequiresAct() = this run """
@@ -236,32 +222,28 @@ class IdentityTest : LumosTest() {
     """ compile "fun 不能写身份对象"
 
     @Test
-    fun mutBoxRebindingIsTypeChecked() {
-        // x = 2 对 mut(i32) 是类型错误:名字赋值恒为重绑,不写穿。
-        this run """
-        act main() -> i32 {
-            var x = mut(1)
-            x = 2
-            return 0
-        }
-        """ compile "类型不匹配"
+    // x = 2 对 mut(i32) 是类型错误:名字赋值恒为重绑,不写穿。
+    fun mutBoxRebindingIsTypeChecked() = this run """
+    act main() -> i32 {
+        var x = mut(1)
+        x = 2
+        return 0
     }
+    """ compile "类型不匹配"
 
     @Test
-    fun valueStructCopySharesIdentityField() {
-        // 值 struct 含身份字段:外层拷贝浅拷引用,身份对象共享。
-        this run """
-        identity struct Cell { v: i32 }
-        struct Wrap { c: Cell }
-        act main() -> i32 {
-            val w1 = Wrap#{ c: Cell#{ v: 1 } }
-            var w2 = w1
-            w2.c.v = 50
-            print(w1.c.v)
-            return 0
-        }
-        """ expect "50\n"
+    // 值 struct 含身份字段:外层拷贝浅拷引用,身份对象共享。
+    fun valueStructCopySharesIdentityField() = this run """
+    identity struct Cell { v: i32 }
+    struct Wrap { c: Cell }
+    act main() -> i32 {
+        val w1 = Wrap#{ c: Cell#{ v: 1 } }
+        var w2 = w1
+        w2.c.v = 50
+        print(w1.c.v)
+        return 0
     }
+    """ expect "50\n"
 
     @Test
     fun genericIdentityStructInstantiates() = this run """
@@ -276,18 +258,16 @@ class IdentityTest : LumosTest() {
     """ expect "9\n"
 
     @Test
-    fun valueTypesUnchangedByIdentityWorld() {
-        // 塌缩定理的另一半:值类型世界的 COW 隔离不受影响。
-        this run """
-        struct P { x: i32 }
-        act main() -> i32 {
-            var a = P#{ x: 1 }
-            var b = a
-            b.x = 99
-            print(a.x)
-            print(if a == b { 0 } else { 1 })
-            return 0
-        }
-        """ expect "1\n1\n"
+    // 塌缩定理的另一半:值类型世界的 COW 隔离不受影响。
+    fun valueTypesUnchangedByIdentityWorld() = this run """
+    struct P { x: i32 }
+    act main() -> i32 {
+        var a = P#{ x: 1 }
+        var b = a
+        b.x = 99
+        print(a.x)
+        print(if a == b { 0 } else { 1 })
+        return 0
     }
+    """ expect "1\n1\n"
 }

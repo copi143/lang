@@ -33,20 +33,18 @@ class BitOpsTest : LumosTest() {
     """ expect "16\n-4\n60\n15\n"
 
     @Test
-    fun wideShiftsTruncateOrExtendAmount() {
-        // 移位量恒 i32,按左操作数宽度截断/扩展;i64 << 40 不丢高位。
-        this run """
-        act main -> i32 {
-            val big = 1'i64 << 40
-            print((big >> 40) to i32)
-            print(((1'i64 << 34) >> 33) to i32)
-            val b = 64'u8 << 1
-            print(b as i32)
-            print((128'u8 << 1) as i32)
-            return 0
-        }
-        """ expect "1\n2\n128\n0\n"
+    // 移位量恒 i32,按左操作数宽度截断/扩展;i64 << 40 不丢高位。
+    fun wideShiftsTruncateOrExtendAmount() = this run """
+    act main -> i32 {
+        val big = 1'i64 << 40
+        print((big >> 40) to i32)
+        print(((1'i64 << 34) >> 33) to i32)
+        val b = 64'u8 << 1
+        print(b as i32)
+        print((128'u8 << 1) as i32)
+        return 0
     }
+    """ expect "1\n2\n128\n0\n"
 
     @Test
     fun precedenceMatchesC() = this run // 移位低于加减;& > ^ > |;按位层在 == 与 && 之间。

@@ -18,26 +18,22 @@ class ArbitraryWidthTest : LumosTest() {
     """ expect "100007\n200000\n3\n"
 
     @Test
-    fun wideBeyondI64() {
-        // i72:超过 i64 的宽度，打印走按需生成的 __print_bits72。
-        this run "act main -> i32 { val wide: i72 = 5'i72 ; print(wide + 1'i72) ; return 0 }" expect "6\n"
-    }
+    // i72:超过 i64 的宽度，打印走按需生成的 __print_bits72。
+    fun wideBeyondI64() = this run "act main -> i32 { val wide: i72 = 5'i72 ; print(wide + 1'i72) ; return 0 }" expect "6\n"
 
     @Test
-    fun oddWidthArraysRoundSlotsUp() {
-        // i12 → 2 字节槽、i24 → 4 字节槽(2 的幂对齐);len/索引照常。
-        this run """
-        act main -> i32 {
-            val a: [3]i12 = #[1, 2, 3]
-            print(a[0] as i32)
-            print(a[2] as i32)
-            print(len(a))
-            val b: [3]i24 = #[10, 20, 30]
-            print(b[1] as i32)
-            return 0
-        }
-        """ expect "1\n3\n3\n20\n"
+    // i12 → 2 字节槽、i24 → 4 字节槽(2 的幂对齐);len/索引照常。
+    fun oddWidthArraysRoundSlotsUp() = this run """
+    act main -> i32 {
+        val a: [3]i12 = #[1, 2, 3]
+        print(a[0] as i32)
+        print(a[2] as i32)
+        print(len(a))
+        val b: [3]i24 = #[10, 20, 30]
+        print(b[1] as i32)
+        return 0
     }
+    """ expect "1\n3\n3\n20\n"
 
     @Test
     fun literalSuffixAdaptsToAnyWidth() = this run """
@@ -51,19 +47,17 @@ class ArbitraryWidthTest : LumosTest() {
     """ expect "5\n2000000000\n"
 
     @Test
-    fun doublingLadderAndWideLiterals() {
-        // 梯子自 32 翻倍:超 i63 的无后缀值 → i128;[2^63, 2^64) 的 u 后缀 → u64。
-        this run """
-        act main -> i32 {
-            print(9999999999999999999)
-            print(9223372036854775808)
-            print(18446744073709551615'u)
-            val x: u64 = 9223372036854775808
-            print(x)
-            return 0
-        }
-        """ expect "9999999999999999999\n9223372036854775808\n18446744073709551615\n9223372036854775808\n"
+    // 梯子自 32 翻倍:超 i63 的无后缀值 → i128;[2^63, 2^64) 的 u 后缀 → u64。
+    fun doublingLadderAndWideLiterals() = this run """
+    act main -> i32 {
+        print(9999999999999999999)
+        print(9223372036854775808)
+        print(18446744073709551615'u)
+        val x: u64 = 9223372036854775808
+        print(x)
+        return 0
     }
+    """ expect "9999999999999999999\n9223372036854775808\n18446744073709551615\n9223372036854775808\n"
 
     @Test
     fun wideLiteralWithFiniteSuffixChecked() {
@@ -107,15 +101,13 @@ class ArbitraryWidthTest : LumosTest() {
     }
 
     @Test
-    fun wideArrayElementsBeyond128() {
-        // >128 位元素数组与其它宽度平等(i256 → 32 字节槽)。
-        this run """
-        act main -> i32 {
-            val a: [2]i200 = #[1, 2]
-            print(a[0] to i32)
-            print(a[1] to i32)
-            return 0
-        }
-        """ expect "1\n2\n"
+    // >128 位元素数组与其它宽度平等(i256 → 32 字节槽)。
+    fun wideArrayElementsBeyond128() = this run """
+    act main -> i32 {
+        val a: [2]i200 = #[1, 2]
+        print(a[0] to i32)
+        print(a[1] to i32)
+        return 0
     }
+    """ expect "1\n2\n"
 }

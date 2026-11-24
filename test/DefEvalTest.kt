@@ -13,35 +13,31 @@ import kotlin.test.assertTrue
 class DefEvalTest : LumosTest() {
 
     @Test
-    fun unsignedWraparoundComparesLikeRuntime() {
-        // 回归:u64 回绕值以 Long 位模式承载，编译期比较必须按无符号序,
-        // 与运行时 Ugt 一致(否则 def 折叠出与运行时相反的 bool)。
-        this run """
-        def big() -> bool { return (5'u64 - 10'u64) > 1'u64 }
-        def small() -> bool { return 1'u64 < 5'u64 }
-        val X = big()
-        val Y = small()
-        act main -> i32 {
-            print(if X { 1 } else { 0 })
-            print(if Y { 1 } else { 0 })
-            return 0
-        }
-        """ expect "1\n1\n"
+    // 回归:u64 回绕值以 Long 位模式承载，编译期比较必须按无符号序,
+    // 与运行时 Ugt 一致(否则 def 折叠出与运行时相反的 bool)。
+    fun unsignedWraparoundComparesLikeRuntime() = this run """
+    def big() -> bool { return (5'u64 - 10'u64) > 1'u64 }
+    def small() -> bool { return 1'u64 < 5'u64 }
+    val X = big()
+    val Y = small()
+    act main -> i32 {
+        print(if X { 1 } else { 0 })
+        print(if Y { 1 } else { 0 })
+        return 0
     }
+    """ expect "1\n1\n"
 
     @Test
-    fun defStringLengthIsCodepointBased() {
-        // 编译期 len 与运行时 rt_str_len 同为码点计数(非 UTF-16 单位数)。
-        this run """
-        val N = len("😀中")
-        val M = len("abc")
-        act main -> i32 {
-            print(N)
-            print(M)
-            return 0
-        }
-        """ expect "2\n3\n"
+    // 编译期 len 与运行时 rt_str_len 同为码点计数(非 UTF-16 单位数)。
+    fun defStringLengthIsCodepointBased() = this run """
+    val N = len("😀中")
+    val M = len("abc")
+    act main -> i32 {
+        print(N)
+        print(M)
+        return 0
     }
+    """ expect "2\n3\n"
 
     @Test
     fun constExpressionsAndChainsFold() = this run """
@@ -182,32 +178,28 @@ class DefEvalTest : LumosTest() {
     """ compile "def 求值：match 无匹配分支"
 
     @Test
-    fun divisionByZeroIsReportedEvenWhenUnused() {
-        // def 定义即求值:未被引用的 def 常量错误同样暴露。
-        // 整型伪值在 Check 折叠层即报除零(早于 def 求值)。
-        this run "val X: i32 = 1 / 0\nact main -> i32 { return 0 }" compile "编译期除零"
-    }
+    // def 定义即求值:未被引用的 def 常量错误同样暴露。
+    // 整型伪值在 Check 折叠层即报除零(早于 def 求值)。
+    fun divisionByZeroIsReportedEvenWhenUnused() = this run "val X: i32 = 1 / 0\nact main -> i32 { return 0 }" compile "编译期除零"
 
     @Test
     fun excessiveRecursionIsBounded() = this run "def f(n: i32) -> i32 { return f(n) }\nact main -> i32 { print(f(1)) ; return 0 }" compile "def 求值递归过深"
 
     @Test
-    fun defCallsWithRuntimeArgumentsFallBackToRuntime() {
-        // 双模式:常量实参编译期折叠;含运行时值的调用(fun/lambda/体内)按普通
-        // 纯函数运行时调用——def 的纯度(只调 def、无副作用)由 Check 保证。
-        this run """
-        val base: i32 = 100
-        def scale(x: i32, k: i32) -> i32 { return x * k + base }
-        fun pure(n: i32) -> i32 { return scale(n, 3) }
-        act main -> i32 {
-            val f = { n: i32 -> scale(n, 5) }
-            print(pure(7))
-            print(f(7))
-            print(scale(2, 10))
-            return 0
-        }
-        """ expect "121\n135\n120\n"
+    // 双模式:常量实参编译期折叠;含运行时值的调用(fun/lambda/体内)按普通
+    // 纯函数运行时调用——def 的纯度(只调 def、无副作用)由 Check 保证。
+    fun defCallsWithRuntimeArgumentsFallBackToRuntime() = this run """
+    val base: i32 = 100
+    def scale(x: i32, k: i32) -> i32 { return x * k + base }
+    fun pure(n: i32) -> i32 { return scale(n, 3) }
+    act main -> i32 {
+        val f = { n: i32 -> scale(n, 5) }
+        print(pure(7))
+        print(f(7))
+        print(scale(2, 10))
+        return 0
     }
+    """ expect "121\n135\n120\n"
 
     @Test
     fun referencedDefsAreEmittedAndUnreferencedAreDropped() {
@@ -232,65 +224,59 @@ class DefEvalTest : LumosTest() {
     // ----- L1:for-in 与内建纯函数表(def 域与运行时逐对对照) -----
 
     @Test
-    fun forInAllThreeForms() {
-        // range 开区间计数 / 数组元素序 / string 标量序,def 折叠输出。
-        this run """
-        def sumRange(n: i32) -> i32 { var s = 0 ; for i in 0..n { s = s + i } ; return s }
-        def sumArr(xs: []i32) -> i32 { var s = 0 ; for x in xs { s = s + x } ; return s }
-        def countVowel(s: string) -> i32 {
-            var n = 0
-            for c in s { if c == 'a || c == 'e { n = n + 1 } }
-            return n
-        }
-        act main -> i32 {
-            print(sumRange(5))
-            print(sumArr(#[10, 20, 30]))
-            print(countVowel("héllo wörld"))
-            return 0
-        }
-        """ expect "10\n60\n0\n"
+    // range 开区间计数 / 数组元素序 / string 标量序,def 折叠输出。
+    fun forInAllThreeForms() = this run """
+    def sumRange(n: i32) -> i32 { var s = 0 ; for i in 0..n { s = s + i } ; return s }
+    def sumArr(xs: []i32) -> i32 { var s = 0 ; for x in xs { s = s + x } ; return s }
+    def countVowel(s: string) -> i32 {
+        var n = 0
+        for c in s { if c == 'a || c == 'e { n = n + 1 } }
+        return n
     }
+    act main -> i32 {
+        print(sumRange(5))
+        print(sumArr(#[10, 20, 30]))
+        print(countVowel("héllo wörld"))
+        return 0
+    }
+    """ expect "10\n60\n0\n"
 
     @Test
-    fun scalarBuiltinsDefMatchesRuntime() {
-        // abs/min/max:def 折叠值与运行时路径逐对相同(每行两遍)。
-        this run """
-        fun rtAbs(x: i32) -> i32 { return abs(x) }
-        fun rtAbsF(x: f64) -> f64 { return abs(x) }
-        fun rtMin(a: i32, b: i32) -> i32 { return min(a, b) }
-        fun rtMax(a: i32, b: i32) -> i32 { return max(a, b) }
-        def dAbs(x: i32) -> i32 { return abs(x) }
-        def dAbsF(x: f64) -> f64 { return abs(x) }
-        def dMin(a: i32, b: i32) -> i32 { return min(a, b) }
-        def dMax(a: i32, b: i32) -> i32 { return max(a, b) }
-        act main -> i32 {
-            print(dAbs(-42)) ; print(rtAbs(-42))
-            print(dMin(3, 7)) ; print(rtMin(3, 7))
-            print(dMax(-2, 9)) ; print(rtMax(-2, 9))
-            print(dAbsF(-5.5) == 5.5) ; print(rtAbsF(-5.5) == 5.5)
-            return 0
-        }
-        """ expect "42\n42\n3\n3\n9\n9\n1\n1\n"
+    // abs/min/max:def 折叠值与运行时路径逐对相同(每行两遍)。
+    fun scalarBuiltinsDefMatchesRuntime() = this run """
+    fun rtAbs(x: i32) -> i32 { return abs(x) }
+    fun rtAbsF(x: f64) -> f64 { return abs(x) }
+    fun rtMin(a: i32, b: i32) -> i32 { return min(a, b) }
+    fun rtMax(a: i32, b: i32) -> i32 { return max(a, b) }
+    def dAbs(x: i32) -> i32 { return abs(x) }
+    def dAbsF(x: f64) -> f64 { return abs(x) }
+    def dMin(a: i32, b: i32) -> i32 { return min(a, b) }
+    def dMax(a: i32, b: i32) -> i32 { return max(a, b) }
+    act main -> i32 {
+        print(dAbs(-42)) ; print(rtAbs(-42))
+        print(dMin(3, 7)) ; print(rtMin(3, 7))
+        print(dMax(-2, 9)) ; print(rtMax(-2, 9))
+        print(dAbsF(-5.5) == 5.5) ; print(rtAbsF(-5.5) == 5.5)
+        return 0
     }
+    """ expect "42\n42\n3\n3\n9\n9\n1\n1\n"
 
     @Test
-    fun stringBuiltinsDefMatchesRuntime() {
-        // find(码点序返回)/contains/starts_with/ends_with/upper/lower/trim/substr(字节偏移):
-        // def 与运行时同输入同输出;多字节串验证 find 的码点换算。
-        this run """
-        fun rt() -> i32 { return find("héllo world", "world") }
-        def df() -> i32 { return find("héllo world", "world") }
-        fun rtSub() -> string { return substr("hello world", 6, 5) }
-        def dSub() -> string { return substr("hello world", 6, 5) }
-        act main -> i32 {
-            print(df()) ; print(rt())
-            print(dSub()) ; print(rtSub())
-            print(upper("aéz")) ; print(lower("AéZ")) ; print(trim("  hi  "))
-            print(contains("abc", "bd")) ; print(starts_with("abc", "ab")) ; print(ends_with("abc", "bc"))
-            return 0
-        }
-        """ expect "6\n6\nworld\nworld\nAéZ\naéz\nhi\n0\n1\n1\n"
+    // find(码点序返回)/contains/starts_with/ends_with/upper/lower/trim/substr(字节偏移):
+    // def 与运行时同输入同输出;多字节串验证 find 的码点换算。
+    fun stringBuiltinsDefMatchesRuntime() = this run """
+    fun rt() -> i32 { return find("héllo world", "world") }
+    def df() -> i32 { return find("héllo world", "world") }
+    fun rtSub() -> string { return substr("hello world", 6, 5) }
+    def dSub() -> string { return substr("hello world", 6, 5) }
+    act main -> i32 {
+        print(df()) ; print(rt())
+        print(dSub()) ; print(rtSub())
+        print(upper("aéz")) ; print(lower("AéZ")) ; print(trim("  hi  "))
+        print(contains("abc", "bd")) ; print(starts_with("abc", "ab")) ; print(ends_with("abc", "bc"))
+        return 0
     }
+    """ expect "6\n6\nworld\nworld\nAéZ\naéz\nhi\n0\n1\n1\n"
 
     @Test
     fun arrayAndCharBuiltinsDefMatchesRuntime() = this run """
@@ -317,20 +303,18 @@ class DefEvalTest : LumosTest() {
     }
 
     @Test
-    fun matchLiteralPatternFamiliesInDef() {
-        // 四件套锁定:int/bool/char 字面量、范围(开区间)、or —— def 域 match 全部可折叠。
-        this run """
-        def cls(n: i32) -> i32 { return match n { 1 | 2 => 10  3..6 => 20  _ => 30 } }
-        def fb(b: bool) -> i32 { return match b { true => 1 _ => 0 } }
-        def cc(c: char) -> i32 { return match c { 'a => 7 'b | 'c => 8 _ => 9 } }
-        act main -> i32 {
-            print(cls(2)) ; print(cls(5)) ; print(cls(9))
-            print(fb(true)) ; print(fb(false))
-            print(cc('a)) ; print(cc('c)) ; print(cc('z))
-            return 0
-        }
-        """ expect "10\n20\n30\n1\n0\n7\n8\n9\n"
+    // 四件套锁定:int/bool/char 字面量、范围(开区间)、or —— def 域 match 全部可折叠。
+    fun matchLiteralPatternFamiliesInDef() = this run """
+    def cls(n: i32) -> i32 { return match n { 1 | 2 => 10  3..6 => 20  _ => 30 } }
+    def fb(b: bool) -> i32 { return match b { true => 1 _ => 0 } }
+    def cc(c: char) -> i32 { return match c { 'a => 7 'b | 'c => 8 _ => 9 } }
+    act main -> i32 {
+        print(cls(2)) ; print(cls(5)) ; print(cls(9))
+        print(fb(true)) ; print(fb(false))
+        print(cc('a)) ; print(cc('c)) ; print(cc('z))
+        return 0
     }
+    """ expect "10\n20\n30\n1\n0\n7\n8\n9\n"
 
     @Test
     fun wideIntegerDomainsFoldEndToEnd() {

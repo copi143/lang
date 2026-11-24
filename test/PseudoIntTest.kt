@@ -7,58 +7,50 @@ import kotlin.test.assertTrue
 /** int/uint 编译期伪类型：无后缀整数字面量延迟物化(值已知，宽度待定)。 */
 class PseudoIntTest : LumosTest() {
     @Test
-    fun userExampleMaterializesAcrossBindings() {
-        // 用户示例:a、b 相加后转换为 i64,再和 3'i64 相加。
-        this run """
-        act main -> i32 {
-            val a = 1
-            val b = 2
-            val c = a + b + 3'i64
-            print(c)
-            return 0
-        }
-        """ expect "6\n"
+    // 用户示例:a、b 相加后转换为 i64,再和 3'i64 相加。
+    fun userExampleMaterializesAcrossBindings() = this run """
+    act main -> i32 {
+        val a = 1
+        val b = 2
+        val c = a + b + 3'i64
+        print(c)
+        return 0
     }
+    """ expect "6\n"
 
     @Test
-    fun rangeLadderPromotesWhenUnconstrained() {
-        // 无约束时按值域选最窄:小值 i32,超 i32 的值 i64。
-        this run """
-        act main -> i32 {
-            val a = 1
-            val big = 9999999999
-            print(a); print(big)
-            return 0
-        }
-        """ expect "1\n9999999999\n"
+    // 无约束时按值域选最窄:小值 i32,超 i32 的值 i64。
+    fun rangeLadderPromotesWhenUnconstrained() = this run """
+    act main -> i32 {
+        val a = 1
+        val big = 9999999999
+        print(a); print(big)
+        return 0
     }
+    """ expect "1\n9999999999\n"
 
     @Test
-    fun pendingValueFoldsThroughArithmetic() {
-        // 双伪算术按无界值折叠继续传播;a * b - 10 = -8。
-        this run """
-        act main -> i32 {
-            val a = 1
-            val b = 2
-            val d = a * b - 10
-            print(d)
-            return 0
-        }
-        """ expect "-8\n"
+    // 双伪算术按无界值折叠继续传播;a * b - 10 = -8。
+    fun pendingValueFoldsThroughArithmetic() = this run """
+    act main -> i32 {
+        val a = 1
+        val b = 2
+        val d = a * b - 10
+        print(d)
+        return 0
     }
+    """ expect "-8\n"
 
     @Test
-    fun comparisonWithBothPendingFoldsAndMaterializes() {
-        // 双伪比较按值定型 Bool;两侧按各自梯子物化(宽度须一致)。
-        this run """
-        act main -> i32 {
-            val a = 1
-            val b = 2
-            print(if a > b { 1 } else { 0 })
-            return 0
-        }
-        """ expect "0\n"
+    // 双伪比较按值定型 Bool;两侧按各自梯子物化(宽度须一致)。
+    fun comparisonWithBothPendingFoldsAndMaterializes() = this run """
+    act main -> i32 {
+        val a = 1
+        val b = 2
+        print(if a > b { 1 } else { 0 })
+        return 0
     }
+    """ expect "0\n"
 
     @Test
     fun comparisonAlignsToConcreteSide() = this run """
@@ -71,17 +63,15 @@ class PseudoIntTest : LumosTest() {
     """ expect "0\n"
 
     @Test
-    fun captureMaterializesThroughLambda() {
-        // 捕获记录随物化回写:lambda 内接触具体类型,x 凝固为 i32。
-        this run """
-        act main -> i32 {
-            val x = 10
-            val f = { y: i32 -> x + y }
-            print(f(5))
-            return 0
-        }
-        """ expect "15\n"
+    // 捕获记录随物化回写:lambda 内接触具体类型,x 凝固为 i32。
+    fun captureMaterializesThroughLambda() = this run """
+    act main -> i32 {
+        val x = 10
+        val f = { y: i32 -> x + y }
+        print(f(5))
+        return 0
     }
+    """ expect "15\n"
 
     @Test
     fun annotationsAndArgumentsMaterialize() = this run """
@@ -104,17 +94,15 @@ class PseudoIntTest : LumosTest() {
     """ expect "3\n9999999999\n"
 
     @Test
-    fun firstMaterializationWinsAndConflictsAreNamed() {
-        // 首次物化即定格:先 i64 再当 i32 用 → 点名冲突。
-        this run """
-        act main -> i32 {
-            val a = 1
-            val x = a + 1'i64
-            val y: i32 = a
-            return 0
-        }
-        """ compile "类型不匹配"
+    // 首次物化即定格:先 i64 再当 i32 用 → 点名冲突。
+    fun firstMaterializationWinsAndConflictsAreNamed() = this run """
+    act main -> i32 {
+        val a = 1
+        val x = a + 1'i64
+        val y: i32 = a
+        return 0
     }
+    """ compile "类型不匹配"
 
     @Test
     fun divisionByZeroFoldsAtCheckTime() = this run "act main -> i32 { val a = 1 ; val b = a / 0 ; return 0 }" compile "编译期除零"
@@ -149,24 +137,20 @@ class PseudoIntTest : LumosTest() {
     """ expect "42\n"
 
     @Test
-    fun concreteVariablesStillDoNotWiden() {
-        // 契约边界:具体类型变量侧没有隐式提升。
-        this run "act main -> i32 { val a: i32 = 1 ; val x = a + 1'i64 ; return 0 }" compile "运算两边必须是同一数值类型"
-    }
+    // 契约边界:具体类型变量侧没有隐式提升。
+    fun concreteVariablesStillDoNotWiden() = this run "act main -> i32 { val a: i32 = 1 ; val x = a + 1'i64 ; return 0 }" compile "运算两边必须是同一数值类型"
 
     @Test
-    fun widthlessSuffixesIMatchesDefaultAndUProducesUint() {
-        // 'i 同无后缀(默认 int);'u 是 uint 的产生源,梯子 u32 → u64。
-        this run """
-        act main -> i32 {
-            val a = 123'i
-            val b = 123'u
-            val big = 9999999999'u
-            print(a); print(b); print(big)
-            return 0
-        }
-        """ expect "123\n123\n9999999999\n"
+    // 'i 同无后缀(默认 int);'u 是 uint 的产生源,梯子 u32 → u64。
+    fun widthlessSuffixesIMatchesDefaultAndUProducesUint() = this run """
+    act main -> i32 {
+        val a = 123'i
+        val b = 123'u
+        val big = 9999999999'u
+        print(a); print(b); print(big)
+        return 0
     }
+    """ expect "123\n123\n9999999999\n"
 
     @Test
     fun unsignedPseudoFoldsAndMixedCompareUsesSignedCommonLadder() = this run """
@@ -179,27 +163,23 @@ class PseudoIntTest : LumosTest() {
     """ expect "3\n1\n"
 
     @Test
-    fun unsignedPseudoRejectsNegativeFoldAtMaterialization() {
-        // 无符号伪值折叠出负数:折叠时点名(运行期回绕会静默得到巨数)。
-        this run "act main -> i32 { val a = 0'u - 1 ; print(a) ; return 0 }" compile "无符号整数值折叠出负数 -1"
-    }
+    // 无符号伪值折叠出负数:折叠时点名(运行期回绕会静默得到巨数)。
+    fun unsignedPseudoRejectsNegativeFoldAtMaterialization() = this run "act main -> i32 { val a = 0'u - 1 ; print(a) ; return 0 }" compile "无符号整数值折叠出负数 -1"
 
     @Test
     fun radixWidthlessSuffix() = this run "act main -> i32 { val h = h'FF'u ; print(h) ; return 0 }" expect "255\n"
 
     @Test
-    fun signThreeStateRules() {
-        // 未定(无后缀)吸附任意显式符号;显式 'i/'u 只配同符号。
-        this run """
-        act main -> i32 {
-            print(1'i32 + 1)
-            print(1'u32 + 1)
-            print(1'i32 + 1'i)
-            print(1'u32 + 1'u)
-            return 0
-        }
-        """ expect "2\n2\n2\n2\n"
+    // 未定(无后缀)吸附任意显式符号;显式 'i/'u 只配同符号。
+    fun signThreeStateRules() = this run """
+    act main -> i32 {
+        print(1'i32 + 1)
+        print(1'u32 + 1)
+        print(1'i32 + 1'i)
+        print(1'u32 + 1'u)
+        return 0
     }
+    """ expect "2\n2\n2\n2\n"
 
     @Test
     fun explicitSignDoesNotCross() {
@@ -214,16 +194,14 @@ class PseudoIntTest : LumosTest() {
     }
 
     @Test
-    fun undecidedSideAbsorbsExplicitSignInComparison() {
-        // 100'u == 100:未定侧吸附无符号,在无符号域比较。
-        this run """
-        act main -> i32 {
-            print(if 100'u == 100 { 1 } else { 0 })
-            print(if 100'i == 100 { 1 } else { 0 })
-            return 0
-        }
-        """ expect "1\n1\n"
+    // 100'u == 100:未定侧吸附无符号,在无符号域比较。
+    fun undecidedSideAbsorbsExplicitSignInComparison() = this run """
+    act main -> i32 {
+        print(if 100'u == 100 { 1 } else { 0 })
+        print(if 100'i == 100 { 1 } else { 0 })
+        return 0
     }
+    """ expect "1\n1\n"
 
     @Test
     fun foldIsUnboundedNeverOverflow() {

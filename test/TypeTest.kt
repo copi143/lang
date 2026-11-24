@@ -9,42 +9,34 @@ import kotlin.test.assertTrue
 /** 类型与标量：字面量后缀、as 转换、比较提升与运算规则。 */
 class TypeTest : LumosTest() {
     @Test
-    fun printBoolWidensToI32() {
-        // 回归:bool 不是 Bits,widenedForPrint 曾按原样透传 LowI1,
-        // LowCheck 崩溃(期望 i32 实参)。表示统一:存储 i1,打印按 i32 加宽。
-        this run "act main -> i32 { print(true); val z = false == true; print(z); print(true && false); return 0 }" expect "1\n0\n0\n"
-    }
+    // 回归:bool 不是 Bits,widenedForPrint 曾按原样透传 LowI1,
+    // LowCheck 崩溃(期望 i32 实参)。表示统一:存储 i1,打印按 i32 加宽。
+    fun printBoolWidensToI32() = this run "act main -> i32 { print(true); val z = false == true; print(z); print(true && false); return 0 }" expect "1\n0\n0\n"
 
     @Test
-    fun primitiveSuffixAndAs() {
-        val src = """
-            act main -> i32 {
-                print(1'i64)
-                print(1'i64 + 2'i64)
-                print(3 as i64)
-                print(1'u8)
-                print(2.5)
-                print(2.5'f64 + 0.5)
-                val x: i64 = 4'i64
-                print(x to i32)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "1\n3\n3\n1\n2.5\n3\n4\n"
+    fun primitiveSuffixAndAs() = this run """
+    act main -> i32 {
+        print(1'i64)
+        print(1'i64 + 2'i64)
+        print(3 as i64)
+        print(1'u8)
+        print(2.5)
+        print(2.5'f64 + 0.5)
+        val x: i64 = 4'i64
+        print(x to i32)
+        return 0
     }
+    """ expect "1\n3\n3\n1\n2.5\n3\n4\n"
 
     @Test
-    fun comparePromotesInts() {
-        val src = """
-            act main -> i32 {
-                print(if 1 == 1'i64 { 1 } else { 0 })
-                print(if 1'u8 < 2 { 1 } else { 0 })
-                print(if 1'i64 > 0 { 1 } else { 0 })
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "1\n1\n1\n"
+    fun comparePromotesInts() = this run """
+    act main -> i32 {
+        print(if 1 == 1'i64 { 1 } else { 0 })
+        print(if 1'u8 < 2 { 1 } else { 0 })
+        print(if 1'i64 > 0 { 1 } else { 0 })
+        return 0
     }
+    """ expect "1\n1\n1\n"
 
     @Test
     fun noImplicitWiden() {
@@ -71,35 +63,29 @@ class TypeTest : LumosTest() {
     }
 
     @Test
-    fun boolLogicAndIfExpr() {
-        val src = """
-            act main() -> i32 {
-                val x = if true && false { 1 } else { 0 }
-                val y = if true || false { 1 } else { 0 }
-                print(x)
-                print(y)
-                print(if 1 == 1 { 7 } else { 8 })
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "0\n1\n7\n"
+    fun boolLogicAndIfExpr() = this run """
+    act main() -> i32 {
+        val x = if true && false { 1 } else { 0 }
+        val y = if true || false { 1 } else { 0 }
+        print(x)
+        print(y)
+        print(if 1 == 1 { 7 } else { 8 })
+        return 0
     }
+    """ expect "0\n1\n7\n"
 
     @Test
-    fun structContentEq() {
-        val src = """
-            struct Point { x: i32 y: i32 }
-            act main() -> i32 {
-                val a = Point#{ x: 1, y: 2 }
-                val b = Point#{ x: 1, y: 2 }
-                val c = Point#{ x: 3, y: 2 }
-                print(if a == b { 1 } else { 0 })
-                print(if a == c { 1 } else { 0 })
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "1\n0\n"
+    fun structContentEq() = this run """
+    struct Point { x: i32 y: i32 }
+    act main() -> i32 {
+        val a = Point#{ x: 1, y: 2 }
+        val b = Point#{ x: 1, y: 2 }
+        val c = Point#{ x: 3, y: 2 }
+        print(if a == b { 1 } else { 0 })
+        print(if a == c { 1 } else { 0 })
+        return 0
     }
+    """ expect "1\n0\n"
 
     @Test
     fun charNegationIsRejected() = this run "act main -> i32 { print(-'a) }" compile "该类型不能取负"
@@ -107,10 +93,8 @@ class TypeTest : LumosTest() {
     // ----- 类型名统一从标识符解析（词法不再有类型专词） -----
 
     @Test
-    fun malformedNumericTypeNameIsNamedDiagnostic() {
-        // 旧词法会把 i32x 撕成 INT_TYPE + NAME,产生意外的语法错误;现在点名诊断。
-        this run "act main -> i32 { val x: i32x = 1; return 0 }" compile "i32x"
-    }
+    // 旧词法会把 i32x 撕成 INT_TYPE + NAME,产生意外的语法错误;现在点名诊断。
+    fun malformedNumericTypeNameIsNamedDiagnostic() = this run "act main -> i32 { val x: i32x = 1; return 0 }" compile "i32x"
 
     @Test
     fun builtinScalarTypeNamesResolveViaIdentifiers() = this run """
@@ -126,18 +110,16 @@ class TypeTest : LumosTest() {
     """ expect "1\nz\nok\n"
 
     @Test
-    fun builtinTypeNamesAreSoftKeywords() {
-        // bool/string/char 等不再是词法保留字,可作普通名字(类型位置仍解析为内建)。
-        this run """
-        act main -> i32 {
-            val string = "v"
-            print(string)
-            val bool = 2
-            print(bool)
-            return 0
-        }
-        """ expect "v\n2\n"
+    // bool/string/char 等不再是词法保留字,可作普通名字(类型位置仍解析为内建)。
+    fun builtinTypeNamesAreSoftKeywords() = this run """
+    act main -> i32 {
+        val string = "v"
+        print(string)
+        val bool = 2
+        print(bool)
+        return 0
     }
+    """ expect "v\n2\n"
 
     // ----- u8 无符号语义：比较谓词、除法、提升零扩展（intN/uintN 基建的行为锁定） -----
 

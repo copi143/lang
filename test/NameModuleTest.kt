@@ -11,30 +11,24 @@ import kotlin.test.assertTrue
 /** 名称与模块：UFCS、标记、use 装载与名称解析类报错。 */
 class NameModuleTest : LumosTest() {
     @Test
-    fun ufcsIsSugar() {
-        val src = """
-            fun twice(x: i32) -> i32 { return x + x }
-            act main -> i32 {
-                print(3.twice())
-                print(len("ab"))
-                print("ab".len())
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "6\n2\n2\n"
+    fun ufcsIsSugar() = this run """
+    fun twice(x: i32) -> i32 { return x + x }
+    act main -> i32 {
+        print(3.twice())
+        print(len("ab"))
+        print("ab".len())
+        return 0
     }
+    """ expect "6\n2\n2\n"
 
     @Test
-    fun omitEmptyParamList() {
-        val src = """
-            fun answer -> i32 { return 42 }
-            act main -> i32 {
-                print(answer())
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "42\n"
+    fun omitEmptyParamList() = this run """
+    fun answer -> i32 { return 42 }
+    act main -> i32 {
+        print(answer())
+        return 0
     }
+    """ expect "42\n"
 
     @Test
     fun markIsCompileTimeOnly() {
@@ -67,16 +61,13 @@ class NameModuleTest : LumosTest() {
     }
 
     @Test
-    fun underscoreIsAName() {
-        val src = """
-            fun f(_: i32) -> i32 { return 1 }
-            act main -> i32 {
-                print(f(0))
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "1\n"
+    fun underscoreIsAName() = this run """
+    fun f(_: i32) -> i32 { return 1 }
+    act main -> i32 {
+        print(f(0))
+        return 0
     }
+    """ expect "1\n"
 
     @Test
     fun useImportsDecls() {

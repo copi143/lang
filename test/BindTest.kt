@@ -23,39 +23,37 @@ class BindTest : LumosTest() {
     }
 
     @Test
-    fun compoundAssignmentFamily() {
-        // 复合赋值全家:算术/位/移位 + 盒与数组的深层目标。
-        this run """
-        act main() -> i32 {
-            var n = 10
-            n += 5
-            n -= 3
-            n *= 2
-            n /= 4
-            n %= 5
-            print(n)
-            var b = h'0F
-            b &= h'03
-            b |= h'40
-            b ^= h'FF
-            print(b)
-            var s = 1
-            s <<= 4
-            s >>= 2
-            print(s)
-            val box = mut(41)
-            box[] += 1
-            print(box[])
-            var arr = array(3)
-            arr[1] += 7
-            print(arr[1])
-            var m = 2.5
-            m *= 2.0
-            print(m)
-            return 0
-        }
-        """ expect "1\n188\n4\n42\n7\n5\n"
+    // 复合赋值全家:算术/位/移位 + 盒与数组的深层目标。
+    fun compoundAssignmentFamily() = this run """
+    act main() -> i32 {
+        var n = 10
+        n += 5
+        n -= 3
+        n *= 2
+        n /= 4
+        n %= 5
+        print(n)
+        var b = h'0F
+        b &= h'03
+        b |= h'40
+        b ^= h'FF
+        print(b)
+        var s = 1
+        s <<= 4
+        s >>= 2
+        print(s)
+        val box = mut(41)
+        box[] += 1
+        print(box[])
+        var arr = array(3)
+        arr[1] += 7
+        print(arr[1])
+        var m = 2.5
+        m *= 2.0
+        print(m)
+        return 0
     }
+    """ expect "1\n188\n4\n42\n7\n5\n"
 
     @Test
     fun compoundAssignmentGuards() {
@@ -115,37 +113,31 @@ class BindTest : LumosTest() {
     }
 
     @Test
-    fun arrayCowOnWrite() {
-        val src = """
-            act main() -> i32 {
-                var a = array(2)
-                a[0] = 1
-                a[1] = 2
-                var b = a
-                b[0] = 9
-                print(a[0])
-                print(b[0])
-                print(len(a))
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "1\n9\n2\n"
+    fun arrayCowOnWrite() = this run """
+    act main() -> i32 {
+        var a = array(2)
+        a[0] = 1
+        a[1] = 2
+        var b = a
+        b[0] = 9
+        print(a[0])
+        print(b[0])
+        print(len(a))
+        return 0
     }
+    """ expect "1\n9\n2\n"
 
     @Test
-    fun valAliasFlatCopies() {
-        val src = """
-            struct Point { x: i32 y: i32 }
-            act main() -> i32 {
-                var a = Point#{ x: 1, y: 2 }
-                val b = a
-                a.x = 3
-                print(b.x)
-                print(a.x)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "1\n3\n"
+    fun valAliasFlatCopies() = this run """
+    struct Point { x: i32 y: i32 }
+    act main() -> i32 {
+        var a = Point#{ x: 1, y: 2 }
+        val b = a
+        a.x = 3
+        print(b.x)
+        print(a.x)
+        return 0
     }
+    """ expect "1\n3\n"
 
 }

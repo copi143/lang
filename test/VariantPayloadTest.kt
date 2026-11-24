@@ -36,23 +36,21 @@ class VariantPayloadTest : LumosTest() {
     """ expect "0\n1\n"
 
     @Test
-    fun mixedVariantAtCollidingTypeIdStaysConsistent() {
-        // 回归:struct/variant 与内建形态共享 type_id 数字空间，用户第 4 个
-        // 声明(含注入的 CastErr/ParseErr)恰为 5;按 type_id 判定槽基址会
-        // 把掩码当槽位写掉(泄漏/克隆漏 retain/深比较错)。
-        this run """
-        variant A { a }
-        struct B2 { x: i32 }
-        variant C { c(i32) }
-        variant D { d(string) }
-        act main -> i32 {
-            print(match d("hi") { d(s) => s })
-            print(if d("hi") == d("hi") { 1 } else { 0 })
-            print(if d("a") == d("b") { 1 } else { 0 })
-            return 0
-        }
-        """ expect "hi\n1\n0\n"
+    // 回归:struct/variant 与内建形态共享 type_id 数字空间，用户第 4 个
+    // 声明(含注入的 CastErr/ParseErr)恰为 5;按 type_id 判定槽基址会
+    // 把掩码当槽位写掉(泄漏/克隆漏 retain/深比较错)。
+    fun mixedVariantAtCollidingTypeIdStaysConsistent() = this run """
+    variant A { a }
+    struct B2 { x: i32 }
+    variant C { c(i32) }
+    variant D { d(string) }
+    act main -> i32 {
+        print(match d("hi") { d(s) => s })
+        print(if d("hi") == d("hi") { 1 } else { 0 })
+        print(if d("a") == d("b") { 1 } else { 0 })
+        return 0
     }
+    """ expect "hi\n1\n0\n"
 
     @Test
     fun mixedPayloadKindsConstructAndDestructure() = this run """
@@ -120,26 +118,24 @@ class VariantPayloadTest : LumosTest() {
     """ expect "6\n"
 
     @Test
-    fun wideBitsPayloadRoundTrips() {
-        // >64 位载荷与其它数值宽度平等(MIXED 多单元槽):构造后 match 取回真值。
-        this run """
-        variant V {
-            huge(i128),
-            tiny(i72),
-        }
-        act main -> i32 {
-            val a = huge(5)
-            val b = tiny(6)
-            print(match a {
-                huge(v) => v to i32
-                tiny(v) => 0
-            })
-            print(match b {
-                huge(v) => 0
-                tiny(v) => v to i32
-            })
-            return 0
-        }
-        """ expect "5\n6\n"
+    // >64 位载荷与其它数值宽度平等(MIXED 多单元槽):构造后 match 取回真值。
+    fun wideBitsPayloadRoundTrips() = this run """
+    variant V {
+        huge(i128),
+        tiny(i72),
     }
+    act main -> i32 {
+        val a = huge(5)
+        val b = tiny(6)
+        print(match a {
+            huge(v) => v to i32
+            tiny(v) => 0
+        })
+        print(match b {
+            huge(v) => 0
+            tiny(v) => v to i32
+        })
+        return 0
+    }
+    """ expect "5\n6\n"
 }

@@ -34,54 +34,45 @@ class StatementTest : LumosTest() {
     }
 
     @Test
-    fun matchI32() {
-        val src = """
-            fun f(n: i32) -> i32 {
-                return match n {
-                    0 => 1
-                    _ => n
-                }
-            }
-            act main() -> i32 {
-                print(f(0))
-                print(f(3))
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "1\n3\n"
+    fun matchI32() = this run """
+    fun f(n: i32) -> i32 {
+        return match n {
+            0 => 1
+            _ => n
+        }
     }
+    act main() -> i32 {
+        print(f(0))
+        print(f(3))
+        return 0
+    }
+    """ expect "1\n3\n"
 
     @Test
-    fun matchWithoutTagPatterns() {
-        val src = """
-            struct Pair { first: i32 second: i32 }
-            act main -> i32 {
-                val p = Pair#{ first: 1, second: 2 }
-                val n = match p { q => q.first + q.second }
-                val s = match "hi" { x => x }
-                print(n)
-                print(s)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "3\nhi\n"
+    fun matchWithoutTagPatterns() = this run """
+    struct Pair { first: i32 second: i32 }
+    act main -> i32 {
+        val p = Pair#{ first: 1, second: 2 }
+        val n = match p { q => q.first + q.second }
+        val s = match "hi" { x => x }
+        print(n)
+        print(s)
+        return 0
     }
+    """ expect "3\nhi\n"
 
     @Test
-    fun loweredNamesDoNotShadowUserBindings() {
-        val src = """
-            act main -> i32 {
-                val __match_s0 = 42
-                val __lc_0 = 7
-                val x = match 0 { _ => __match_s0 }
-                val y = if true { __lc_0 } else { 0 }
-                print(x)
-                print(y)
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "42\n7\n"
+    fun loweredNamesDoNotShadowUserBindings() = this run """
+    act main -> i32 {
+        val __match_s0 = 42
+        val __lc_0 = 7
+        val x = match 0 { _ => __match_s0 }
+        val y = if true { __lc_0 } else { 0 }
+        print(x)
+        print(y)
+        return 0
     }
+    """ expect "42\n7\n"
 
     @Test
     fun ifExprRequiresElse() = this run "act main -> i32 { val x = if true { 1 } }" compile "if 表达式需要 else"

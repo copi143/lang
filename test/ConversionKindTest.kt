@@ -94,20 +94,18 @@ class ConversionKindTest : LumosTest() {
     }
 
     @Test
-    fun fallibleValuePreservingAsQ() {
-        // 可失败值保持:域内成功取值,溢出/负值走 CastErr::overflow 的 or fallback。
-        this run """
-        act main -> i32 {
-            val a = 300
-            print(a as? i8 or -1)
-            print((a - 200) as? i8 or -1)
-            print((-1'i8) as? u8 or 255)
-            print(1'i8 as? u8 or 255)
-            print(70000 as? u16 or 0)
-            return 0
-        }
-        """ expect "-1\n100\n255\n1\n0\n"
+    // 可失败值保持:域内成功取值,溢出/负值走 CastErr::overflow 的 or fallback。
+    fun fallibleValuePreservingAsQ() = this run """
+    act main -> i32 {
+        val a = 300
+        print(a as? i8 or -1)
+        print((a - 200) as? i8 or -1)
+        print((-1'i8) as? u8 or 255)
+        print(1'i8 as? u8 or 255)
+        print(70000 as? u16 or 0)
+        return 0
     }
+    """ expect "-1\n100\n255\n1\n0\n"
 
     @Test
     fun asQRejectsAlwaysSucceedingAndFloatDirections() {

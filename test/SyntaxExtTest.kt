@@ -10,26 +10,22 @@ class SyntaxExtTest : LumosTest() {
     // ----- % 取模 -----
 
     @Test
-    fun moduloSignedAndUnsigned() {
-        // 余数符号性跟随除法:无符号走 URem,有符号走 SRem。
-        this run """
-        act main -> i32 {
-            print(7 % 3); print(-7 % 3); print(7'u8 % 3'u8)
-            val a: i64 = 100
-            print(a % 7)
-            return 0
-        }
-        """ expect "1\n-1\n1\n2\n"
+    // 余数符号性跟随除法:无符号走 URem,有符号走 SRem。
+    fun moduloSignedAndUnsigned() = this run """
+    act main -> i32 {
+        print(7 % 3); print(-7 % 3); print(7'u8 % 3'u8)
+        val a: i64 = 100
+        print(a % 7)
+        return 0
     }
+    """ expect "1\n-1\n1\n2\n"
 
     @Test
     fun moduloRejectsFloat() = this run "act main -> i32 { val x = 1.5 % 0.5 ; return 0 }" compile "取模(%)仅支持整数"
 
     @Test
-    fun moduloJoinsLiteralCooperation() {
-        // 无后缀字面量按对侧类型协同:a_i64 % 2 的 2 是 i64。
-        this run "fun f(a: i64) -> i64 { return a % 2 } act main -> i32 { print(f(9)); return 0 }" expect "1\n"
-    }
+    // 无后缀字面量按对侧类型协同:a_i64 % 2 的 2 是 i64。
+    fun moduloJoinsLiteralCooperation() = this run "fun f(a: i64) -> i64 { return a % 2 } act main -> i32 { print(f(9)); return 0 }" expect "1\n"
 
     // ----- ! 逻辑非 -----
 
@@ -50,16 +46,14 @@ class SyntaxExtTest : LumosTest() {
     // ----- 科学计数法 -----
 
     @Test
-    fun scientificNotationLiterals() {
-        // p/n 即指数标记(正/负),+/- 在字面量内无特判恒为运算符。
-        this run """
-        act main -> i32 {
-            print(1.5p3); print(1.5n3); print(1p5); print(2.5p3'f32); print(2p0)
-            print(1 - 3)
-            return 0
-        }
-        """ expect "1500\n0.0015\n100000\n2500\n2\n-2\n"
+    // p/n 即指数标记(正/负),+/- 在字面量内无特判恒为运算符。
+    fun scientificNotationLiterals() = this run """
+    act main -> i32 {
+        print(1.5p3); print(1.5n3); print(1p5); print(2.5p3'f32); print(2p0)
+        print(1 - 3)
+        return 0
     }
+    """ expect "1500\n0.0015\n100000\n2500\n2\n-2\n"
 
     @Test
     fun scientificNotationShapesAreNamed() {
@@ -81,20 +75,18 @@ class SyntaxExtTest : LumosTest() {
     // ----- f' 位形态浮点 -----
 
     @Test
-    fun floatByBitPattern() {
-        // 位模式直译(与值语义的 456'f32 / h'def'f32 互补);宽度由位数决定。
-        this run """
-        act main -> i32 {
-            print(f'3F800000)
-            print(f'BFC00000)
-            print(f'3F80_0000)
-            print(f'4000000000000000)
-            val x: f64 = f'C000000000000000
-            print(x)
-            return 0
-        }
-        """ expect "1\n-1.5\n1\n2\n-2\n"
+    // 位模式直译(与值语义的 456'f32 / h'def'f32 互补);宽度由位数决定。
+    fun floatByBitPattern() = this run """
+    act main -> i32 {
+        print(f'3F800000)
+        print(f'BFC00000)
+        print(f'3F80_0000)
+        print(f'4000000000000000)
+        val x: f64 = f'C000000000000000
+        print(x)
+        return 0
     }
+    """ expect "1\n-1.5\n1\n2\n-2\n"
 
     @Test
     fun floatBitPatternShapesAreNamed() {
@@ -110,13 +102,11 @@ class SyntaxExtTest : LumosTest() {
     """ expect "1\n"
 
     @Test
-    fun scientificNotationInDefEval() {
-        // def 域编译期求值同样支持指数。
-        this run """
-        def half() -> f64 { return 5n1 }
-        act main -> i32 { print(half()); return 0 }
-        """ expect "0.5\n"
-    }
+    // def 域编译期求值同样支持指数。
+    fun scientificNotationInDefEval() = this run """
+    def half() -> f64 { return 5n1 }
+    act main -> i32 { print(half()); return 0 }
+    """ expect "0.5\n"
 
     // ----- match 模式扩充 -----
 
@@ -136,17 +126,15 @@ class SyntaxExtTest : LumosTest() {
     fun boolMatchMustCoverBothArms() = this run "act main -> i32 { val x = match true { true => 1 } ; return 0 }" compile "bool match 必须覆盖 true 和 false"
 
     @Test
-    fun rangePatternIsHalfOpen() {
-        // 上界开区间,与 for 的 start..end 一致:1..5 命中 1..4。
-        this run """
-        act main -> i32 {
-            val a = match 4 { 1..5 => 100 _ => 200 }
-            val b = match 5 { 1..5 => 100 _ => 200 }
-            print(a); print(b)
-            return 0
-        }
-        """ expect "100\n200\n"
+    // 上界开区间,与 for 的 start..end 一致:1..5 命中 1..4。
+    fun rangePatternIsHalfOpen() = this run """
+    act main -> i32 {
+        val a = match 4 { 1..5 => 100 _ => 200 }
+        val b = match 5 { 1..5 => 100 _ => 200 }
+        print(a); print(b)
+        return 0
     }
+    """ expect "100\n200\n"
 
     @Test
     fun rangePatternRejectsInvertedBounds() = this run "act main -> i32 { val x = match 3 { 5..1 => 1 _ => 0 } ; return 0 }" compile "范围模式上界必须大于下界"
@@ -166,8 +154,6 @@ class SyntaxExtTest : LumosTest() {
     fun orPatternRejectsPayloadBinding() = this run "variant Opt { some(i32) none } act main -> i32 { val x = match some(1) { some(n) | none => n _ => 0 } ; return 0 }" compile "or 模式分支不能绑定载荷"
 
     @Test
-    fun orPatternRejectsCapturingAlternative() {
-        // 绑定的存在性无法在各分支间对齐,or 分支只允许条件形态。
-        this run "act main -> i32 { val x = match 3 { 1 | n => n _ => 0 } ; return 0 }" compile "or 模式分支不能绑定变量"
-    }
+    // 绑定的存在性无法在各分支间对齐,or 分支只允许条件形态。
+    fun orPatternRejectsCapturingAlternative() = this run "act main -> i32 { val x = match 3 { 1 | n => n _ => 0 } ; return 0 }" compile "or 模式分支不能绑定变量"
 }

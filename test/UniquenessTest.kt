@@ -5,189 +5,156 @@ import kotlin.test.Test
 /** 唯一性与移动：独占判定引发的 COW 省略、move 与所有权的 LLVM IR 证据。 */
 class UniquenessTest : LumosTest() {
     @Test
-    fun uniqueWritesSkipCow() {
-        val src = """
-            act main() -> i32 {
-                var a = array(3)
-                a[0] = 1
-                a[1] = 2
-                a[2] = 3
-                print(a[0] + a[1] + a[2])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "6\n"
+    fun uniqueWritesSkipCow() = this run """
+    act main() -> i32 {
+        var a = array(3)
+        a[0] = 1
+        a[1] = 2
+        a[2] = 3
+        print(a[0] + a[1] + a[2])
+        return 0
     }
+    """ expect "6\n"
 
     @Test
-    fun sharedWritesKeepCow() {
-        val src = """
-            act main() -> i32 {
-                var a = array(2)
-                a[0] = 1
-                var b = a
-                b[0] = 9
-                b[1] = 8
-                print(a[0])
-                print(b[0])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "1\n9\n"
+    fun sharedWritesKeepCow() = this run """
+    act main() -> i32 {
+        var a = array(2)
+        a[0] = 1
+        var b = a
+        b[0] = 9
+        b[1] = 8
+        print(a[0])
+        print(b[0])
+        return 0
     }
+    """ expect "1\n9\n"
 
     @Test
-    fun lastUseBindMoves() {
-        val src = """
-            act main() -> i32 {
-                var a = array(2)
-                a[0] = 1
-                var b = a
-                b[1] = 5
-                print(b[0] + b[1])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "6\n"
+    fun lastUseBindMoves() = this run """
+    act main() -> i32 {
+        var a = array(2)
+        a[0] = 1
+        var b = a
+        b[1] = 5
+        print(b[0] + b[1])
+        return 0
     }
+    """ expect "6\n"
 
     @Test
-    fun nonLastUseKeepsRetain() {
-        val src = """
-            act main() -> i32 {
-                var a = array(1)
-                a[0] = 1
-                var b = a
-                b[0] = 9
-                print(a[0])
-                print(b[0])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "1\n9\n"
+    fun nonLastUseKeepsRetain() = this run """
+    act main() -> i32 {
+        var a = array(1)
+        a[0] = 1
+        var b = a
+        b[0] = 9
+        print(a[0])
+        print(b[0])
+        return 0
     }
+    """ expect "1\n9\n"
 
     @Test
-    fun returnMoves() {
-        val src = """
-            fun mk() -> []i32 {
-                var a = array(2)
-                a[0] = 7
-                return a
-            }
-            act main() -> i32 {
-                print(mk()[0])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "7\n"
+    fun returnMoves() = this run """
+    fun mk() -> []i32 {
+        var a = array(2)
+        a[0] = 7
+        return a
     }
+    act main() -> i32 {
+        print(mk()[0])
+        return 0
+    }
+    """ expect "7\n"
 
     @Test
-    fun movedValArgKeepsResultUnique() {
-        val src = """
-            fun take(xs: []i32) -> []i32 {
-                return xs
-            }
-            act main() -> i32 {
-                var b = array(1)
-                b[0] = 3
-                var c = take(b)
-                c[0] = 9
-                print(c[0])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "9\n"
+    fun movedValArgKeepsResultUnique() = this run """
+    fun take(xs: []i32) -> []i32 {
+        return xs
     }
+    act main() -> i32 {
+        var b = array(1)
+        b[0] = 3
+        var c = take(b)
+        c[0] = 9
+        print(c[0])
+        return 0
+    }
+    """ expect "9\n"
 
     @Test
-    fun loopBindNotMoved() {
-        val src = """
-            act main() -> i32 {
-                var xs = array(1)
-                xs[0] = 7
-                var i = 0
-                while i < 3 {
-                    var b = xs
-                    i = i + 1
-                }
-                print(xs[0])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "7\n"
+    fun loopBindNotMoved() = this run """
+    act main() -> i32 {
+        var xs = array(1)
+        xs[0] = 7
+        var i = 0
+        while i < 3 {
+            var b = xs
+            i = i + 1
+        }
+        print(xs[0])
+        return 0
     }
+    """ expect "7\n"
 
     @Test
-    fun paramNotMoved() {
-        val src = """
-            variant Err { boom }
-            fun f(var p: []i32) -> i32 or Err {
-                var b = p
-                b[0] = 1
-                return b[0]
-            }
-            act main() -> i32 {
-                var a = array(1)
-                a[0] = 5
-                print(f(a) or 0)
-                print(a[0])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "1\n5\n"
+    fun paramNotMoved() = this run """
+    variant Err { boom }
+    fun f(var p: []i32) -> i32 or Err {
+        var b = p
+        b[0] = 1
+        return b[0]
     }
+    act main() -> i32 {
+        var a = array(1)
+        a[0] = 5
+        print(f(a) or 0)
+        print(a[0])
+        return 0
+    }
+    """ expect "1\n5\n"
 
     @Test
-    fun movedIntoStructField() {
-        val src = """
-            struct Box { items: []i32 }
-            act main() -> i32 {
-                var a = array(1)
-                a[0] = 4
-                val box = Box#{ items: a }
-                print(box.items[0])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "4\n"
+    fun movedIntoStructField() = this run """
+    struct Box { items: []i32 }
+    act main() -> i32 {
+        var a = array(1)
+        a[0] = 4
+        val box = Box#{ items: a }
+        print(box.items[0])
+        return 0
     }
+    """ expect "4\n"
 
     @Test
-    fun uniqueVariantCalledWhenArgUnique() {
-        val src = """
-            fun set0(var a: []i32) {
-                a[0] = 0
-            }
-            act main() -> i32 {
-                var a = array(1)
-                a[0] = 5
-                set0(a)
-                print(a[0])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "0\n"
+    fun uniqueVariantCalledWhenArgUnique() = this run """
+    fun set0(var a: []i32) {
+        a[0] = 0
     }
+    act main() -> i32 {
+        var a = array(1)
+        a[0] = 5
+        set0(a)
+        print(a[0])
+        return 0
+    }
+    """ expect "0\n"
 
     @Test
-    fun normalVariantCalledWhenArgShared() {
-        val src = """
-            fun set0(var a: []i32) {
-                a[0] = 0
-            }
-            act main() -> i32 {
-                var a = array(1)
-                a[0] = 1
-                var b = a
-                set0(a)
-                print(a[0])
-                print(b[0])
-                return 0
-            }
-        """.trimIndent()
-        this run src expect "0\n1\n"
+    fun normalVariantCalledWhenArgShared() = this run """
+    fun set0(var a: []i32) {
+        a[0] = 0
     }
+    act main() -> i32 {
+        var a = array(1)
+        a[0] = 1
+        var b = a
+        set0(a)
+        print(a[0])
+        print(b[0])
+        return 0
+    }
+    """ expect "0\n1\n"
 
 }

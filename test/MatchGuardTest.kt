@@ -29,23 +29,21 @@ class MatchGuardTest : LumosTest() {
     """ expect "0\n1\n2\n3\n"
 
     @Test
-    fun guardFallsToWildcard() {
-        // 守卫失败且模式命中:续试余下臂。
-        this run """
-        act main() -> i32 {
-            val n = 5
-            print(match n {
-                5 if n > 100 => 1
-                _ => 2
-            })
-            print(match n {
-                5 if n > 3 => 1
-                _ => 2
-            })
-            return 0
-        }
-        """ expect "2\n1\n"
+    // 守卫失败且模式命中:续试余下臂。
+    fun guardFallsToWildcard() = this run """
+    act main() -> i32 {
+        val n = 5
+        print(match n {
+            5 if n > 100 => 1
+            _ => 2
+        })
+        print(match n {
+            5 if n > 3 => 1
+            _ => 2
+        })
+        return 0
     }
+    """ expect "2\n1\n"
 
     @Test
     fun guardSeesBindingsAndWorksAfterOrPattern() = this run """
@@ -61,19 +59,17 @@ class MatchGuardTest : LumosTest() {
     """ expect "20\n"
 
     @Test
-    fun guardedCatchAllDoesNotSatisfyExhaustiveness() {
-        // 带守卫的兜底臂不构成覆盖:bool match 仍要求无守卫的 true/false 或 _。
-        this run """
-        act main() -> i32 {
-            val b = true
-            print(match b {
-                true if b => 1
-                false => 2
-            })
-            return 0
-        }
-        """ compile "bool match 必须覆盖 true 和 false"
+    // 带守卫的兜底臂不构成覆盖:bool match 仍要求无守卫的 true/false 或 _。
+    fun guardedCatchAllDoesNotSatisfyExhaustiveness() = this run """
+    act main() -> i32 {
+        val b = true
+        print(match b {
+            true if b => 1
+            false => 2
+        })
+        return 0
     }
+    """ compile "bool match 必须覆盖 true 和 false"
 
     @Test
     fun structPatternLiteralDispatchAndBinding() = this run """
@@ -128,28 +124,26 @@ class MatchGuardTest : LumosTest() {
     """ expect "400\n1\n10\n"
 
     @Test
-    fun identityStructPatternMatchesCurrentState() {
-        // 身份 struct 的模式按当前内容判(共享对象演化后重判)。
-        this run """
-        identity struct Cell { v: i32
-        }
-        act main() -> i32 {
-            val c = Cell#{ v: 5 }
-            print(match c {
-                Cell#{ v: 9 } => 90
-                Cell#{ v: b } => b + 1
-                _ => 0
-            })
-            c.v = 8
-            print(match c {
-                Cell#{ v: 9 } => 90
-                Cell#{ v: b } => b + 1
-                _ => 0
-            })
-            return 0
-        }
-        """ expect "6\n9\n"
+    // 身份 struct 的模式按当前内容判(共享对象演化后重判)。
+    fun identityStructPatternMatchesCurrentState() = this run """
+    identity struct Cell { v: i32
     }
+    act main() -> i32 {
+        val c = Cell#{ v: 5 }
+        print(match c {
+            Cell#{ v: 9 } => 90
+            Cell#{ v: b } => b + 1
+            _ => 0
+        })
+        c.v = 8
+        print(match c {
+            Cell#{ v: 9 } => 90
+            Cell#{ v: b } => b + 1
+            _ => 0
+        })
+        return 0
+    }
+    """ expect "6\n9\n"
 
     @Test
     fun structPatternRejections() {
