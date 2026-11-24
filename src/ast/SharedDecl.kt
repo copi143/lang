@@ -30,6 +30,9 @@ data class FunDecl(
     val params: List<Param>,
     /** vararg 尾位(仅 ffi):null = 无;Some(type) = `...: T` 同型;Bare 裸 `...`。 */
     val variadic: VariadicSpec = VariadicSpec.None,
+    /** @runtime:运行时协议函数(编译器特殊处理:符号直译供 callRt 直呼;不导出)。
+     *  无体 = 协议声明;带体 = 协议实现;类型域为完整 lumos 域(内部 ABI 是 Obj*)。 */
+    val isRuntime: Boolean = false,
     val returnType: TypeAst?,
     val body: Block,
     override val span: Span,

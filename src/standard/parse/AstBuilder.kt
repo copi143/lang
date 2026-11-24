@@ -175,6 +175,7 @@ class AstBuilder {
                 }?.takeIf { it.isNotEmpty() }?.let { gp.NAME().text to it }
             }?.toMap() ?: emptyMap(),
             isFfi = isFfi,
+            isRuntime = !isFfi && annotations.any { it.name == "runtime" },
         )
     }
 

@@ -301,12 +301,34 @@ int32_t rt_deep_eq(Obj *a, Obj *b) {
 Obj *rt_new_str(const char *s, int32_t n);
 
 /* 子串:拷贝 start 起 len 个字节为合法新串;越界 trap。 */
+/* substr(s, start, len):start/len 按 Unicode 标量计数(与 s[i] 下标语义一致);
+ * 内部换算字节偏移——此前按字节截断,非 ASCII 下会切出半个码点(fuzzer 逮住)。 */
+static int32_t rt_utf8_step(const unsigned char *p, int32_t avail, uint32_t *out);
+
 Obj *rt_sub_str(Obj *s, int32_t start, int32_t len) {
     if (!s) die("null obj");
     if (start < 0 || len < 0) die("substring bounds");
+    const unsigned char *p = (const unsigned char *)s->payload;
     int32_t n = s->payload_size;
-    if (start > n || len > n - start) die("substring bounds");
-    Obj *o = rt_new_str(s->payload + start, len);
+    int32_t pos = 0, cp = 0;
+    while (pos < n && cp < start) {
+        uint32_t u;
+        int32_t step = rt_utf8_step(p + pos, n - pos, &u);
+        if (step < 0) die("invalid utf8");
+        pos += step;
+        cp++;
+    }
+    if (cp < start) die("substring bounds");
+    int32_t bytes = 0;
+    while (pos + bytes < n && cp < start + len) {
+        uint32_t u;
+        int32_t step = rt_utf8_step(p + pos + bytes, n - pos - bytes, &u);
+        if (step < 0) die("invalid utf8");
+        bytes += step;
+        cp++;
+    }
+    if (cp < start + len) die("substring bounds");
+    Obj *o = rt_new_str(s->payload + pos, bytes);
     return o;
 }
 
@@ -335,35 +357,8 @@ Obj *rt_cat_obj_arrays(Obj *a, Obj *b) {
 }
 
 /* ASCII 大小写与空白裁剪;非 ASCII 字节原样保留。 */
-Obj *rt_upper_str(Obj *s) {
-    if (!s) die("null obj");
-    Obj *o = rt_new_str(NULL, s->payload_size);
-    for (int32_t i = 0; i < s->payload_size; i++) {
-        char c = s->payload[i];
-        o->payload[i] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
-    }
-    return o;
-}
 
-Obj *rt_lower_str(Obj *s) {
-    if (!s) die("null obj");
-    Obj *o = rt_new_str(NULL, s->payload_size);
-    for (int32_t i = 0; i < s->payload_size; i++) {
-        char c = s->payload[i];
-        o->payload[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
-    }
-    return o;
-}
 
-Obj *rt_trim_str(Obj *s) {
-    if (!s) die("null obj");
-    int32_t b = 0, e = s->payload_size;
-    while (b < e && (s->payload[b] == ' ' || s->payload[b] == '\t' ||
-                     s->payload[b] == '\r' || s->payload[b] == '\n')) b++;
-    while (e > b && (s->payload[e - 1] == ' ' || s->payload[e - 1] == '\t' ||
-                     s->payload[e - 1] == '\r' || s->payload[e - 1] == '\n')) e--;
-    return rt_new_str(s->payload + b, e - b);
-}
 
 
 

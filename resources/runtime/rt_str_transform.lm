@@ -1,0 +1,56 @@
+/* rt_str_transform:字符串构造族(@runtime 域解锁返回 string)。
+   upper/lower 逐码点 ASCII 大小写转换(与原 rt.c 字节实现一致);
+   trim 去两端空白(空格/制表/回车/换行)。 */
+
+@runtime fun rt_upper_str(s: string) -> string {
+    val n = len(s)
+    var r = ""
+    var i: i32 = 0
+    while i < n {
+        val c = codepoint(s[i])
+        if c >= 97 && c <= 122 {
+            r = r + str(chr(c - 32))
+        } else {
+            r = r + str(s[i])
+        }
+        i += 1
+    }
+    return r
+}
+
+@runtime fun rt_lower_str(s: string) -> string {
+    val n = len(s)
+    var r = ""
+    var i: i32 = 0
+    while i < n {
+        val c = codepoint(s[i])
+        if c >= 65 && c <= 90 {
+            r = r + str(chr(c + 32))
+        } else {
+            r = r + str(s[i])
+        }
+        i += 1
+    }
+    return r
+}
+
+@runtime fun rt_trim_str(s: string) -> string {
+    val n = len(s)
+    var b: i32 = 0
+    while b < n {
+        val c = codepoint(s[b])
+        if c != 32 && !(c >= 9 && c <= 13) {
+            break
+        }
+        b += 1
+    }
+    var e: i32 = n
+    while e > b {
+        val c = codepoint(s[e - 1])
+        if c != 32 && !(c >= 9 && c <= 13) {
+            break
+        }
+        e -= 1
+    }
+    return substr(s, b, e - b)
+}

@@ -197,14 +197,13 @@ class Compiler {
         for (line in lines) {
             val trimmed = line.trimStart()
             if (!inDefine) {
-                // 跳过模块头部、@global 全局变量、空行、注释;declare 保留——
-                // .lm 实现可依赖 rt_* 运行时函数(libc 由主模块统一提供,skipLibcDecl)。
+                // 跳过模块头部与空行;declare/@global(字符串常量)保留——
+                // .lm 实现可依赖 rt_* 运行时函数与字面量常量。
                 if (trimmed.startsWith(";") || trimmed.isBlank() ||
-                    trimmed.startsWith("target ") || trimmed.startsWith("source_filename") ||
-                    trimmed.startsWith("@")) {
+                    trimmed.startsWith("target ") || trimmed.startsWith("source_filename")) {
                     continue
                 }
-                if (trimmed.startsWith("declare")) {
+                if (trimmed.startsWith("declare") || trimmed.startsWith("@")) {
                     result.add(line)
                     continue
                 }
@@ -265,8 +264,9 @@ class Compiler {
         val userHeader = userLines.subList(0, headerEnd).joinToString("\n")
         val userBody = userLines.subList(headerEnd, userLines.size).joinToString("\n")
 
-        // 头部在最前，然后 .lm 定义，再用户正文
-        return "$userHeader\n${builtin.ir}\n$userBody"
+        // 头部在最前，然后 .lm 定义，再用户正文;拼接后全文 declare 去重
+        // (.lm 段的 declare 与主模块 IR 生成的 define 也会互撞,方向对称)。
+        return dedupDeclares("$userHeader\n${builtin.ir}\n$userBody")
     }
 
     /** 内置运行时 .lm 资源列表，按依赖顺序排列。 */
@@ -276,13 +276,14 @@ class Compiler {
         "rt_put_ascii.lm",
         "rt_print_bool.lm",
         "rt_str_find.lm",
+        "rt_str_transform.lm",
     )
 
     /** 由内置 .lm 资源定义的 ffi 函数名集合，用于避免在主模块中重复 declare。 */
     internal val builtinFfiFnNames: MutableSet<String> = mutableSetOf()
 
     /** 编译内嵌 .lm 运行时资源为 LLVM IR 文本，并记录其中定义的函数名。 */
-    internal fun compileLmResource(name: String): String {
+    internal fun compileLmResource(name: String, lmResourceIndex: Int): String {
         val src = Compiler::class.java.getResource("/runtime/$name")!!.readText()
         val low = CoreToLow().lower(lowerToCore(src, name))
         LowCheck(low).check()
@@ -298,8 +299,10 @@ class Compiler {
                 if (nameMatch.isNotEmpty()) builtinFfiFnNames += nameMatch
             }
         }
-        // 剥离模块头部、declare 声明与 @global 全局变量，只保留 define 函数定义
-        return extractLlvmDefinitions(ir)
+        // 剥离模块头部,保留 define/declare/@global;字符串常量名按资源重命名
+        // (各资源独立编译都从 @.str.0 编号,拼接会撞名)。
+        val renamed = ir.replace("@.str.", "@lm$lmResourceIndex.str.")
+        return extractLlvmDefinitions(renamed)
     }
 
     fun compileToBinary(
@@ -374,21 +377,31 @@ class Compiler {
          * 进程内编译一次、所有 Compiler 实例共享。此前每次发射都重新
          * 走完整管道编译三个 .lm 文件，是端到端测试的主要重复开销之一。
          */
-        /** 拼接后的 .lm 段内去重:与 define 重名的 declare 移除(declare+define 重复是非法 IR)。 */
+        /** 拼接后的全文去重:与 define 重名的 declare 移除(declare+define 重复是非法 IR);
+         *  同名 declare 只留首个(LLVM 与 C 不同,重复 declare 也报 invalid redefinition)。 */
         private fun dedupDeclares(ir: String): String {
-            val defined = ir.lines().mapNotNull { line ->
+            val defined = mutableSetOf<String>()
+            val seenDeclares = mutableSetOf<String>()
+            return ir.lines().filter { line ->
                 val t = line.trimStart()
-                if (t.startsWith("define ")) t.substringAfter("@").substringBefore("(").trim() else null
-            }.toSet()
-            return ir.lines().filterNot { line ->
-                val t = line.trimStart()
-                t.startsWith("declare ") && t.substringAfter("@").substringBefore("(").trim() in defined
+                when {
+                    t.startsWith("define ") -> {
+                        defined += t.substringAfter("@").substringBefore("(").trim(); true
+                    }
+                    t.startsWith("declare ") -> {
+                        val name = t.substringAfter("@").substringBefore("(").trim()
+                        name !in defined && seenDeclares.add(name)
+                    }
+                    else -> true
+                }
             }.joinToString("\n")
         }
 
         private val builtinRuntime: BuiltinRuntime by lazy {
             val c = Compiler()
-            val ir = dedupDeclares(c.builtinLmResources.joinToString("\n") { c.compileLmResource(it) })
+            val ir = dedupDeclares(
+                c.builtinLmResources.mapIndexed { i, name -> c.compileLmResource(name, i) }.joinToString("\n")
+            )
             BuiltinRuntime(ir, c.builtinFfiFnNames.toSet())
         }
     }

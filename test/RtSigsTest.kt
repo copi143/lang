@@ -18,7 +18,10 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalKotlinTestApi::class)
 class RtSigsTest {
     /** 已由 .lm 内嵌运行时接管的函数(rt.c 已删,rtSigs 保留供 callRt 发 declare)。 */
-    private val lmOwned = setOf("rt_find_str", "rt_starts_with", "rt_ends_with", "rt_fabs")
+    private val lmOwned = setOf(
+        "rt_find_str", "rt_starts_with", "rt_ends_with", "rt_fabs",
+        "rt_upper_str", "rt_lower_str", "rt_trim_str",
+    )
 
     /** LowToLlvm.generateSimpleRuntime 的 IR 生成族(rt.c 无定义,
      *  定义由主模块 IR 生成;skipSimpleRuntime 时由 .lm 段提供同职责定义)。 */
@@ -116,7 +119,7 @@ class RtSigsTest {
             Compiler::class.java.getResource("/runtime/$name")!!.readText()
         }
         for (fn in lmOwned) {
-            assertTrue("ffi fun $fn" in allLm || "ffi act $fn" in allLm) {
+            assertTrue("@runtime fun $fn" in allLm || "@runtime act $fn" in allLm) {
                 "$fn 声称 .lm 接管但资源里没有定义"
             }
         }

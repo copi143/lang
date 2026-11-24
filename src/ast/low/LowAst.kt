@@ -32,6 +32,8 @@ data class LowFunction(
     val isFfi: Boolean = false,
     /** vararg(仅 ffi):declare 与调用点都按 vararg 函数类型发出。 */
     val isVariadic: Boolean = false,
+    /** @runtime 协议函数:符号直译(与 ffi 同名纪律,但非导出——模块内直呼)。 */
+    val isRuntime: Boolean = false,
 )
 
 data class LowParam(

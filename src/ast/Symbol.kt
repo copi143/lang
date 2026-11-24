@@ -57,6 +57,8 @@ data class FunSymbol(
     /** vararg 尾位(仅 ffi):同型 `...: T` 时为尾型;裸 `...` 时 isVariadic 且 tail=null。 */
     val isVariadic: Boolean = false,
     val variadicTail: SemaType? = null,
+    /** @runtime 协议函数:只能直呼(callRt 直译符号),不能作为函数值。 */
+    val isRuntime: Boolean = false,
 ) : Symbol
 
 data class StructSymbol(

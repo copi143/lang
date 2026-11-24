@@ -2,7 +2,7 @@
    自同步性与逐码点比较等价)。find 返回首个码点位置(未找到 -1);
    starts_with/ends_with 返回 0/1。 */
 
-ffi fun rt_find_str(s: string, sub: string) -> i32 {
+@runtime fun rt_find_str(s: string, sub: string) -> i32 {
     val n = len(s)
     val m = len(sub)
     if m == 0 {
@@ -30,7 +30,7 @@ ffi fun rt_find_str(s: string, sub: string) -> i32 {
     return -1
 }
 
-ffi fun rt_starts_with(s: string, sub: string) -> i32 {
+@runtime fun rt_starts_with(s: string, sub: string) -> i32 {
     val n = len(s)
     val m = len(sub)
     if m > n {
@@ -46,7 +46,7 @@ ffi fun rt_starts_with(s: string, sub: string) -> i32 {
     return 1
 }
 
-ffi fun rt_ends_with(s: string, sub: string) -> i32 {
+@runtime fun rt_ends_with(s: string, sub: string) -> i32 {
     val n = len(s)
     val m = len(sub)
     if m > n {

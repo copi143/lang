@@ -200,7 +200,8 @@ class LowToLlvm(
                 vararg = fn.isVariadic,
             )
             // ffi 外部函数名字直译 LLVM，不加 `fn_` 前缀；普通函数加 `fn_` 前缀。
-            val llvmName = if (fn.isFfi) fn.name else "fn_${fn.name}"
+            // @runtime 协议函数同直译(callRt 按名直呼;非导出,模块内符号)。
+            val llvmName = if (fn.isFfi || fn.isRuntime) fn.name else "fn_${fn.name}"
             val llvmFn = m.addFunction(llvmName, ty) to ty
             llvmFns[fn.name] = llvmFn
             if (fn.isFfi) applyFfiParamAttributes(llvmFn.first, fn)

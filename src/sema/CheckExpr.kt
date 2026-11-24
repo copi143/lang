@@ -405,7 +405,13 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
     }
     return when (s) {
         is FunSymbol -> {
-            if (s.isVariadic) {
+            if (s.isRuntime) {
+                diagnostics.error(
+                    Category.Unimplemented, expr.span,
+                    "@runtime 协议函数只能直接调用,不能作为函数值(符号直译不走适配器)",
+                )
+                SemaType.Error
+            } else if (s.isVariadic) {
                 diagnostics.error(
                     Category.Unimplemented, expr.span,
                     "vararg ffi 函数只能直接调用,不能作为函数值(适配器是固定元数)",

@@ -781,6 +781,7 @@ class CoreToLow {
                 blocks = builder.build(),
                 isClosureBody = false,
                 isFfi = coreFun.isFfi,
+                isRuntime = coreFun.isRuntime,
             )
         }
 

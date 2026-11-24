@@ -71,6 +71,8 @@ data class CoreFunction(
     val isFfi: Boolean = false,
     /** vararg 尾位(仅 ffi;Desugar 从 FunDecl 穿入,下降据此发 vararg 函数类型)。 */
     val isVariadic: Boolean = false,
+    /** @runtime 协议函数:符号直译(不加 fn_ 前缀),签名走普通 ABI。 */
+    val isRuntime: Boolean = false,
 )
 
 /** Core 分析 pass 的完成状态；每个标记只由对应 pass 写入。 */

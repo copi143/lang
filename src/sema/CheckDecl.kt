@@ -133,6 +133,40 @@ internal fun Check.registerDecls(program: Program) {
                         Category.Unimplemented, decl.span,
                         "vararg 尾位只在 ffi 声明中合法(语言内函数元数恒定;接收可变实参推迟)",
                     )
+                } else if (decl.isRuntime) {
+                    // @runtime 协议函数:符号直译纪律(与 ffi 同)但域是完整 lumos 域;
+                    // 无体 = 协议声明(注册签名),带体 = 协议实现(照常检查)。
+                    if (decl.name.contains('.')) {
+                        diagnostics.error(Category.Name, decl.span, "@runtime 函数不支持契约实现位名: ${decl.name}")
+                    } else if (!C_IDENT_REGEX.matches(decl.name)) {
+                        diagnostics.error(
+                            Category.Name, decl.span,
+                            "@runtime 函数符号直译,必须是合法 C 标识符: ${decl.name}",
+                        )
+                    } else if (decl.genericParams.isNotEmpty()) {
+                        diagnostics.error(Category.Unimplemented, decl.span, "@runtime 函数不支持泛型(单态化改名与符号直译冲突)")
+                    } else if (decl.name in BuiltinFuncs.ffiLibcReserved) {
+                        diagnostics.error(
+                            Category.Name, decl.span,
+                            "@runtime 函数名与 libc 保留符号冲突：${decl.name}，请换一个名字",
+                        )
+                    } else {
+                        val existing = functions[decl.name]
+                        if (existing != null && existing !is BuiltinSymbol) {
+                            diagnostics.error(Category.Name, decl.span, "重复的函数 ${decl.name}")
+                        }
+                        val params = decl.params.map { it.type }.map { resolveType(it) }
+                        val ret = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+                        decl.semaParams = params
+                        decl.semaReturnType = ret
+                        functions[decl.name] = FunSymbol(
+                            decl.name,
+                            SemaType.Fun(params, ret, decl.color, decl.returnType.unwrapped is OrType),
+                            decl.color,
+                            decl.params.map { it.kind },
+                            isRuntime = true,
+                        ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
+                    }
                 } else if (decl.name.contains('.')) {
                     implDecls += decl
                 } else if (decl.genericParams.isEmpty()) {
@@ -719,6 +753,7 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
                 "@inline 已记为强制内联策略；强制内联尚未实现，本次未内联",
             )
 
+            "runtime" -> {}
             else -> diagnostics.error(Category.Syntax, a.span, "未知的修饰 @${a.name}")
         }
     }
