@@ -20,50 +20,35 @@ import kotlin.test.assertTrue
 /** 泛型函数(fun/act,单态化通道):推断、实例化键、对象域共享、高阶与 UFCS。 */
 class GenericTest : LumosTest() {
     @Test
-    fun identityAcrossScalarWidths() {
-        runs(
-            """
-            fun id[T](x: T) -> T { return x }
-            act main -> i32 {
-                print(id(5))
-                print(id(2'i64))
-                print(id(7'u8))
-                return 0
-            }
-            """.trimIndent(),
-            "5\n2\n7\n",
-        )
+    fun identityAcrossScalarWidths() = this run """
+    fun id[T](x: T) -> T { return x }
+    act main -> i32 {
+        print(id(5))
+        print(id(2'i64))
+        print(id(7'u8))
+        return 0
     }
+    """ expect "5\n2\n7\n"
 
     @Test
-    fun conditionalPickInfersFromBranches() {
-        runs(
-            """
-            fun pick[T](c: bool, a: T, b: T) -> T { return if c { a } else { b } }
-            act main -> i32 {
-                print(pick(false, 10, 20))
-                print(pick(true, 1'i64, 2'i64))
-                return 0
-            }
-            """.trimIndent(),
-            "20\n1\n",
-        )
+    fun conditionalPickInfersFromBranches() = this run """
+    fun pick[T](c: bool, a: T, b: T) -> T { return if c { a } else { b } }
+    act main -> i32 {
+        print(pick(false, 10, 20))
+        print(pick(true, 1'i64, 2'i64))
+        return 0
     }
+    """ expect "20\n1\n"
 
     @Test
-    fun higherOrderGenericWithLambda() {
-        runs(
-            """
-            fun twice[T](x: T, f: fun(T) -> T) -> T { return f(f(x)) }
-            act main -> i32 {
-                val inc = { v: i32 -> v + 1 }
-                print(twice(5, inc))
-                return 0
-            }
-            """.trimIndent(),
-            "7\n",
-        )
+    fun higherOrderGenericWithLambda() = this run """
+    fun twice[T](x: T, f: fun(T) -> T) -> T { return f(f(x)) }
+    act main -> i32 {
+        val inc = { v: i32 -> v + 1 }
+        print(twice(5, inc))
+        return 0
     }
+    """ expect "7\n"
 
     @Test
     fun objectDomainSharesOneBody() {
@@ -78,7 +63,7 @@ class GenericTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        runs(src, "hey\n3\n")
+        this run src expect "hey\n3\n"
         val ir = Compiler().emitLlvm(src)
         val defines = ir.lines().count { it.startsWith("define") && it.contains("fn_id") && it.contains("Obj") }
         assertEquals(1, defines)
@@ -88,33 +73,25 @@ class GenericTest : LumosTest() {
     }
 
     @Test
-    fun arrayElementGeneric() {
-        runs(
-            """
-            fun first[T](a: []T, d: T) -> T { return if len(a) > 0 { a[0] } else { d } }
-            act main -> i32 {
-                print(first(#[10, 20], -1))
-                print(first(i32#[], -1))
-                return 0
-            }
-            """.trimIndent(),
-            "10\n-1\n",
-        )
+    fun arrayElementGeneric() = this run """
+    fun first[T](a: []T, d: T) -> T { return if len(a) > 0 { a[0] } else { d } }
+    act main -> i32 {
+        print(first(#[10, 20], -1))
+        print(first(i32#[], -1))
+        return 0
     }
+    """ expect "10\n-1\n"
 
     @Test
     fun pseudoWildcardMaterializesIntoInference() {
         // 无后缀字面量作通配:id(5) 的 5 物化进推断结果 i32。
-        runs(
-            """
-            fun add[T](a: T, b: T) -> T { val s: T = b ; return a }
-            act main -> i32 {
-                print(add(1, 2'i64))
-                return 0
-            }
-            """.trimIndent(),
-            "1\n",
-        )
+        this run """
+        fun add[T](a: T, b: T) -> T { val s: T = b ; return a }
+        act main -> i32 {
+            print(add(1, 2'i64))
+            return 0
+        }
+        """ expect "1\n"
     }
 
     @Test
@@ -157,50 +134,37 @@ class GenericTest : LumosTest() {
     }
 
     @Test
-    fun ufcsOnGenericFunction() {
-        runs(
-            """
-            fun sealed[T](v: T, salt: i32) -> i32 { return salt }
-            act main -> i32 {
-                print(5.sealed(9))
-                return 0
-            }
-            """.trimIndent(),
-            "9\n",
-        )
+    fun ufcsOnGenericFunction() = this run """
+    fun sealed[T](v: T, salt: i32) -> i32 { return salt }
+    act main -> i32 {
+        print(5.sealed(9))
+        return 0
     }
+    """ expect "9\n"
 
     @Test
-    fun nestedGenericCalls() {
-        runs(
-            """
-            fun id[T](x: T) -> T { return x }
-            act main -> i32 {
-                print(id(id(5)))
-                return 0
-            }
-            """.trimIndent(),
-            "5\n",
-        )
+    fun nestedGenericCalls() = this run """
+    fun id[T](x: T) -> T { return x }
+    act main -> i32 {
+        print(id(id(5)))
+        return 0
     }
+    """ expect "5\n"
 
     @Test
     fun castThenComparisonDoesNotAmbiguate() {
         // 裸 cast 目标后的 < 无闭合 > 自然回退为比较:x as i32 < y 即 (x as i32) < y。
         // (同型 cast 会被点名拒绝,用 i64 目标构造真实转换。)
-        runs(
-            """
-            act main -> i32 {
-                val a: i32 = 1
-                val b: i64 = 2
-                print(if a as i64 < b { 1 } else { 0 })
-                return 0
-            }
-            """.trimIndent(),
-            "1\n",
-        )
+        this run """
+        act main -> i32 {
+            val a: i32 = 1
+            val b: i64 = 2
+            print(if a as i64 < b { 1 } else { 0 })
+            return 0
+        }
+        """ expect "1\n"
         // 同型 as 合法但记警告——除非承担物化(无后缀字面量)或泛型绑定。
-        runs("act main -> i32 { print(5 as i32) ; return 0 }", "5\n")
+        this run "act main -> i32 { print(5 as i32) ; return 0 }" expect "5\n"
         val warn = Compiler()
         warn.emitLlvm("act main -> i32 { val a: i32 = 1 ; print(a as i32) ; return 0 }")
         assertTrue(warn.warnings.any { it.message.contains("同型转换未承担约束或物化") }, warn.warnings.toString())
@@ -210,19 +174,16 @@ class GenericTest : LumosTest() {
     fun postfixAsConstrainsReturnTypeGeneric() {
         // 后置 as 约束:返回位 T 经 as 目标绑定(foo(x) as T 的机制——
         // 与数字字面量的期望自适应同构)。
-        runs(
-            """
-            fun zero[T]() -> T { return 0 }
-            act main -> i32 {
-                val a = zero() as i32
-                val b: i64 = zero()
-                print(a + a)
-                print(b + 1)
-                return 0
-            }
-            """.trimIndent(),
-            "0\n1\n",
-        )
+        this run """
+        fun zero[T]() -> T { return 0 }
+        act main -> i32 {
+            val a = zero() as i32
+            val b: i64 = zero()
+            print(a + a)
+            print(b + 1)
+            return 0
+        }
+        """ expect "0\n1\n"
     }
 
     @Test
@@ -254,21 +215,16 @@ class GenericTest : LumosTest() {
     }
 
     @Test
-    fun genericTemplateDefiningLambdaUsesInstanceFrames() {
-        runs(
-            """
-            fun apply[T](x: T, f: fun(T) -> T) -> T {
-                val g = { y: T -> f(y) }
-                return g(x)
-            }
-            act main -> i32 {
-                print(apply(5, { v: i32 -> v + 1 }))
-                return 0
-            }
-            """.trimIndent(),
-            "6\n",
-        )
+    fun genericTemplateDefiningLambdaUsesInstanceFrames() = this run """
+    fun apply[T](x: T, f: fun(T) -> T) -> T {
+        val g = { y: T -> f(y) }
+        return g(x)
     }
+    act main -> i32 {
+        print(apply(5, { v: i32 -> v + 1 }))
+        return 0
+    }
+    """ expect "6\n"
 
     @Test
     fun genericResultInstanceKeepsImmediateAndParameterMetadata() {
@@ -316,7 +272,7 @@ class GenericTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        runs(src, "41\n")
+        this run src expect "41\n"
 
         val core = Compiler().lowerToCore(src)
         val instance = core.functions.single { it.name == "f\$i32" }
@@ -338,7 +294,7 @@ class GenericTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        runs(src, "")
+        this run src expect ""
 
         val core = Compiler().lowerToCore(src)
         // 修饰键是注入性编码(名字承载类型带种类字母+长度前缀,见 mangleTypeKey):mark Read → M4:Read。
@@ -390,43 +346,33 @@ class GenericTest : LumosTest() {
     }
 
     @Test
-    fun genericTemplateNestedCompositeCallInfersInstance() {
-        runs(
-            """
-            fun first[T](a: []T, d: T) -> T {
-                return if len(a) > 0 { a[0] } else { d }
-            }
-            fun outer[T](a: []T, d: T) -> T {
-                return first(a, d)
-            }
-            act main -> i32 {
-                print(outer(#[1], 2))
-                return 0
-            }
-            """.trimIndent(),
-            "1\n",
-        )
+    fun genericTemplateNestedCompositeCallInfersInstance() = this run """
+    fun first[T](a: []T, d: T) -> T {
+        return if len(a) > 0 { a[0] } else { d }
     }
+    fun outer[T](a: []T, d: T) -> T {
+        return first(a, d)
+    }
+    act main -> i32 {
+        print(outer(#[1], 2))
+        return 0
+    }
+    """ expect "1\n"
 
     @Test
-    fun genericTemplateNestedResultAndFunctionCallInfersInstance() {
-        runs(
-            """
-            variant Err { bad }
-            fun accept[T](r: Result[T, Err], f: fun(T) -> T) -> i32 { return 1 }
-            fun forward[T](r: Result[T, Err], f: fun(T) -> T) -> i32 {
-                return accept(r, f)
-            }
-            act main -> i32 {
-                val result: Result[i32, Err] = Result::ok(1)
-                val callback = { value: i32 -> value + 1 }
-                print(forward(result, callback))
-                return 0
-            }
-            """.trimIndent(),
-            "1\n",
-        )
+    fun genericTemplateNestedResultAndFunctionCallInfersInstance() = this run """
+    variant Err { bad }
+    fun accept[T](r: Result[T, Err], f: fun(T) -> T) -> i32 { return 1 }
+    fun forward[T](r: Result[T, Err], f: fun(T) -> T) -> i32 {
+        return accept(r, f)
     }
+    act main -> i32 {
+        val result: Result[i32, Err] = Result::ok(1)
+        val callback = { value: i32 -> value + 1 }
+        print(forward(result, callback))
+        return 0
+    }
+    """ expect "1\n"
 
     @Test
     fun recursiveGenericInstanceIsReservedBeforeBodyCopy() {
@@ -456,7 +402,7 @@ class GenericTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        runs(src, "1\n")
+        this run src expect "1\n"
 
         val core = Compiler().lowerToCore(src)
         assertFalse(core.functions.single { it.name == "make" }.immediate)
@@ -478,21 +424,16 @@ class GenericTest : LumosTest() {
     }
 
     @Test
-    fun genericTemplateLambdaLeaveUsesInstanceFrame() {
-        runs(
-            """
-            fun apply[T](x: T) -> T {
-                val g = L@{ y: T -> leave@L y }
-                return g(x)
-            }
-            act main -> i32 {
-                print(apply(5))
-                return 0
-            }
-            """.trimIndent(),
-            "5\n",
-        )
+    fun genericTemplateLambdaLeaveUsesInstanceFrame() = this run """
+    fun apply[T](x: T) -> T {
+        val g = L@{ y: T -> leave@L y }
+        return g(x)
     }
+    act main -> i32 {
+        print(apply(5))
+        return 0
+    }
+    """ expect "5\n"
 
     @Test
     fun hoverShowsSubstitutedReturnType() {

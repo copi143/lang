@@ -16,65 +16,50 @@ class EnumTableTest : LumosTest() {
     }
 
     @Test
-    fun tableRowsWorkAsVariantsAndMatch() {
-        runs(
-            """
-            enum HttpStatus {
-              [name: enum, code: i32, message: string],
-              [OK,         200, "OK"        ],
-              [NotFound,   404, "Not Found" ],
-            }
-
-            fun label(s: HttpStatus) -> i32 {
-                return match s {
-                    OK => 1
-                    NotFound => 2
-                }
-            }
-
-            act main -> i32 {
-                print(label(OK))
-                print(label(NotFound))
-                return 0
-            }
-            """.trimIndent(),
-            "1\n2\n",
-        )
+    fun tableRowsWorkAsVariantsAndMatch() = this run """
+    enum HttpStatus {
+      [name: enum, code: i32, message: string],
+      [OK,         200, "OK"        ],
+      [NotFound,   404, "Not Found" ],
     }
+
+    fun label(s: HttpStatus) -> i32 {
+        return match s {
+            OK => 1
+            NotFound => 2
+        }
+    }
+
+    act main -> i32 {
+        print(label(OK))
+        print(label(NotFound))
+        return 0
+    }
+    """ expect "1\n2\n"
 
     @Test
-    fun repeatableColumnAllowsDuplicateValues() {
-        runs(
-            """
-            enum E {
-              [name: enum, cat: i32 repeatable],
-              [A, 1],
-              [B, 1],
-            }
-
-            act main -> i32 {
-                print(match A { A => 10 B => 20 })
-                return 0
-            }
-            """.trimIndent(),
-            "10\n",
-        )
+    fun repeatableColumnAllowsDuplicateValues() = this run """
+    enum E {
+      [name: enum, cat: i32 repeatable],
+      [A, 1],
+      [B, 1],
     }
+
+    act main -> i32 {
+        print(match A { A => 10 B => 20 })
+        return 0
+    }
+    """ expect "10\n"
 
     @Test
-    fun explicitUniqueAttributeIsAccepted() {
-        runs(
-            """
-            enum E {
-              [name: enum, code: i32 unique],
-              [A, 1],
-}
-
-            act main -> i32 { return 0 }
-            """.trimIndent(),
-            "",
-        )
+    fun explicitUniqueAttributeIsAccepted() = this run """
+                enum E {
+                  [name: enum, code: i32 unique],
+                  [A, 1],
     }
+
+                act main -> i32 { return 0 }
+    """ expect ""
 
     @Test
     fun headerMustStartWithNameEnum() {
@@ -246,35 +231,30 @@ class EnumTableTest : LumosTest() {
     }
 
     @Test
-    fun columnAccessNameTypeAndStr() {
-        runs(
-            """
-            enum HttpStatus {
-              [name: enum, code: i32, message: string],
-              [OK,         200, "OK"        ],
-              [NotFound,   404, "Not Found" ],
-            }
-
-            fun pick(s: HttpStatus) -> i32 { return s.code }
-
-            act main -> i32 {
-                print(OK.name)
-                print(OK.message)
-                print(pick(NotFound))
-                print(str(OK.name))
-                if OK.name == "OK" { print(1) }
-                if OK.name == NotFound.name { print(0) } else { print(2) }
-                if OK.message == "OK" { print(3) }
-                if NotFound.name == OK.message { print(4) } else { print(5) }
-                val n: name = NotFound.name
-                if n == "NotFound" { print(6) } else { print(7) }
-                if OK.name != NotFound.name { print(8) }
-                return 0
-            }
-            """.trimIndent(),
-            "OK\nOK\n404\nOK\n1\n2\n3\n5\n6\n8\n",
-        )
+    fun columnAccessNameTypeAndStr() = this run """
+    enum HttpStatus {
+      [name: enum, code: i32, message: string],
+      [OK,         200, "OK"        ],
+      [NotFound,   404, "Not Found" ],
     }
+
+    fun pick(s: HttpStatus) -> i32 { return s.code }
+
+    act main -> i32 {
+        print(OK.name)
+        print(OK.message)
+        print(pick(NotFound))
+        print(str(OK.name))
+        if OK.name == "OK" { print(1) }
+        if OK.name == NotFound.name { print(0) } else { print(2) }
+        if OK.message == "OK" { print(3) }
+        if NotFound.name == OK.message { print(4) } else { print(5) }
+        val n: name = NotFound.name
+        if n == "NotFound" { print(6) } else { print(7) }
+        if OK.name != NotFound.name { print(8) }
+        return 0
+    }
+    """ expect "OK\nOK\n404\nOK\n1\n2\n3\n5\n6\n8\n"
 
     @Test
     fun unknownColumnIsRejected() {

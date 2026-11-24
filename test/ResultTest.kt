@@ -3,7 +3,6 @@ package lumos
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -706,6 +705,6 @@ class ResultTest : LumosTest() {
 
     // 存储 Result 引入分支载荷所有权；默认后端负责复制、覆盖和失败清理的端到端验证。
     private fun checkResult(source: String, expected: String) {
-        assertEquals(expected, runProgram(source.trimIndent()))
+        this run source expect expected
     }
 }

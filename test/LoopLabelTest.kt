@@ -13,161 +13,125 @@ import kotlin.test.Test
 class LoopLabelTest : LumosTest() {
 
     @Test
-    fun unlabeledContinueInWhile() {
-        runs(
-            """
-            act main -> i32 {
-                var i = 0
-                var s = 0
-                while i < 5 {
-                    i = i + 1
-                    if i == 3 { continue }
-                    s = s + i
-                }
-                print(s)
-                return 0
-            }
-            """.trimIndent(),
-            "12\n", // 1 + 2 + 4 + 5
-        )
+    fun unlabeledContinueInWhile() = this run """
+    act main -> i32 {
+        var i = 0
+        var s = 0
+        while i < 5 {
+            i = i + 1
+            if i == 3 { continue }
+            s = s + i
+        }
+        print(s)
+        return 0
     }
+    """ expect "12\n" // 1 + 2 + 4 + 5
 
     @Test
     fun continueInForDoesNotSkipStep() {
         // 若 continue 跳到 cond 而跳过递增，这里会死循环/结果错误。
-        runs(
-            """
-            act main -> i32 {
-                for i in 0..4 {
-                    if i == 1 { continue }
-                    print(i)
-                }
-                return 0
+        this run """
+        act main -> i32 {
+            for i in 0..4 {
+                if i == 1 { continue }
+                print(i)
             }
-            """.trimIndent(),
-            "0\n2\n3\n",
-        )
+            return 0
+        }
+        """ expect "0\n2\n3\n"
     }
 
     @Test
     fun continueInForInDoesNotSkipIndex() {
         // for-in 的索引递增同样在 step：continue 后必须仍能前进。
-        runs(
-            """
-            act main -> i32 {
-                for ch in "abcd" {
-                    if ch == 'b { continue }
-                    print(ch)
-                }
-                return 0
+        this run """
+        act main -> i32 {
+            for ch in "abcd" {
+                if ch == 'b { continue }
+                print(ch)
             }
-            """.trimIndent(),
-            "a\nc\nd\n",
-        )
+            return 0
+        }
+        """ expect "a\nc\nd\n"
     }
 
     @Test
-    fun breakOutOfOuterFor() {
-        runs(
-            """
-            act main -> i32 {
-                var found = -1
-                outer@for i in 0..5 {
-                    for j in 0..5 {
-                        if i * j == 6 {
-                            found = i * 10 + j
-                            break@outer
-                        }
-                    }
+    fun breakOutOfOuterFor() = this run """
+    act main -> i32 {
+        var found = -1
+        outer@for i in 0..5 {
+            for j in 0..5 {
+                if i * j == 6 {
+                    found = i * 10 + j
+                    break@outer
                 }
-                print(found)
-                return 0
             }
-            """.trimIndent(),
-            "23\n", // i=2, j=3
-        )
+        }
+        print(found)
+        return 0
     }
+    """ expect "23\n" // i=2, j=3
 
     @Test
-    fun continueOuterFor() {
-        runs(
-            """
-            act main -> i32 {
-                var s = 0
-                outer@for i in 0..4 {
-                    for j in 0..4 {
-                        if j == 2 { continue@outer }
-                        s = s + 1
-                    }
-                }
-                print(s)
-                return 0
+    fun continueOuterFor() = this run """
+    act main -> i32 {
+        var s = 0
+        outer@for i in 0..4 {
+            for j in 0..4 {
+                if j == 2 { continue@outer }
+                s = s + 1
             }
-            """.trimIndent(),
-            "8\n", // 每个 i 只有 j=0,1 计数
-        )
+        }
+        print(s)
+        return 0
     }
+    """ expect "8\n" // 每个 i 只有 j=0,1 计数
 
     @Test
-    fun breakOutOfOuterWhile() {
-        runs(
-            """
-            act main -> i32 {
-                var i = 0
-                var s = 0
-                outer@while i < 5 {
-                    var j = 0
-                    while j < 5 {
-                        if i + j == 4 { break@outer }
-                        s = s + 1
-                        j = j + 1
-                    }
-                    i = i + 1
-                }
-                print(i)
-                print(s)
-                return 0
+    fun breakOutOfOuterWhile() = this run """
+    act main -> i32 {
+        var i = 0
+        var s = 0
+        outer@while i < 5 {
+            var j = 0
+            while j < 5 {
+                if i + j == 4 { break@outer }
+                s = s + 1
+                j = j + 1
             }
-            """.trimIndent(),
-            "0\n4\n",
-        )
+            i = i + 1
+        }
+        print(i)
+        print(s)
+        return 0
     }
+    """ expect "0\n4\n"
 
     @Test
-    fun continueOuterWhile() {
-        runs(
-            """
-            act main -> i32 {
-                var i = 0
-                var s = 0
-                outer@while i < 4 {
-                    i = i + 1
-                    if i == 2 { continue@outer }
-                    s = s + i
-                }
-                print(s)
-                return 0
-            }
-            """.trimIndent(),
-            "8\n", // 1 + 3 + 4
-        )
+    fun continueOuterWhile() = this run """
+    act main -> i32 {
+        var i = 0
+        var s = 0
+        outer@while i < 4 {
+            i = i + 1
+            if i == 2 { continue@outer }
+            s = s + i
+        }
+        print(s)
+        return 0
     }
+    """ expect "8\n" // 1 + 3 + 4
 
     @Test
-    fun siblingLoopsMayReuseLabel() {
-        runs(
-            """
-            act main -> i32 {
-                var s = 0
-                a@for i in 0..2 { s = s + 1 }
-                a@for j in 0..3 { s = s + 1 }
-                print(s)
-                return 0
-            }
-            """.trimIndent(),
-            "5\n",
-        )
+    fun siblingLoopsMayReuseLabel() = this run """
+    act main -> i32 {
+        var s = 0
+        a@for i in 0..2 { s = s + 1 }
+        a@for j in 0..3 { s = s + 1 }
+        print(s)
+        return 0
     }
+    """ expect "5\n"
 
     @Test
     fun duplicateNestedLabelRejected() {

@@ -1,7 +1,6 @@
 package lumos
 
 import kotlin.test.Test
-import kotlin.test.assertEquals
 
 /** 写回与失败：var 实参的写回语义（普通/可失败函数两套策略）。 */
 class WritebackTest : LumosTest() {
@@ -22,7 +21,7 @@ class WritebackTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("1\n0\n", runProgram(src))
+        this run src expect "1\n0\n"
     }
 
     @Test
@@ -42,7 +41,7 @@ class WritebackTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("2\n2\n", runProgram(src))
+        this run src expect "2\n2\n"
     }
 
     @Test
@@ -58,7 +57,7 @@ class WritebackTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("2\n", runProgram(src))
+        this run src expect "2\n"
     }
 
     @Test
@@ -78,7 +77,7 @@ class WritebackTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("2\n3\n", runProgram(src))
+        this run src expect "2\n3\n"
     }
 
     @Test
@@ -97,7 +96,7 @@ class WritebackTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("0\n1\n", runProgram(src))
+        this run src expect "0\n1\n"
     }
 
     @Test
@@ -116,7 +115,7 @@ class WritebackTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("0\n1\n", runProgram(src))
+        this run src expect "0\n1\n"
     }
 
     @Test
@@ -138,7 +137,7 @@ class WritebackTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("-1\n1\n7\n7\n", runProgram(src))
+        this run src expect "-1\n1\n7\n7\n"
     }
 
     @Test
@@ -156,7 +155,7 @@ class WritebackTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("1\n", runProgram(src))
+        this run src expect "1\n"
     }
 
     @Test
@@ -173,7 +172,7 @@ class WritebackTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("0\n", runProgram(src))
+        this run src expect "0\n"
     }
 
     @Test
@@ -193,7 +192,7 @@ class WritebackTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("3\n9\n", runProgram(src))
+        this run src expect "3\n9\n"
     }
 
     @Test
@@ -209,7 +208,7 @@ class WritebackTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("0\n7\n", runProgram(src))
+        this run src expect "0\n7\n"
     }
 
     @Test
@@ -229,7 +228,7 @@ class WritebackTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("0\n0\n", runProgram(src))
+        this run src expect "0\n0\n"
     }
 
     @Test
@@ -247,7 +246,7 @@ class WritebackTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("3\n7\n", runProgram(src))
+        this run src expect "3\n7\n"
     }
 
 }

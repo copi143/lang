@@ -9,47 +9,37 @@ import kotlin.test.assertNotNull
 /** 连续 if / else if / else 合并成 CoreMultiBranch。 */
 class MultiBranchTest : LumosTest() {
     @Test
-    fun ifElseChainRuntime() {
-        runs(
-            """
-            act main -> i32 {
-                var i = 1
-                while i <= 4 {
-                    if i == 1 {
-                        print("one")
-                    } else if i == 2 {
-                        print("two")
-                    } else if i == 3 {
-                        print("three")
-                    } else {
-                        print("other")
-                    }
-                    i = i + 1
-                }
-                return 0
+    fun ifElseChainRuntime() = this run """
+    act main -> i32 {
+        var i = 1
+        while i <= 4 {
+            if i == 1 {
+                print("one")
+            } else if i == 2 {
+                print("two")
+            } else if i == 3 {
+                print("three")
+            } else {
+                print("other")
             }
-            """.trimIndent(),
-            "one\ntwo\nthree\nother\n",
-        )
+            i = i + 1
+        }
+        return 0
     }
+    """ expect "one\ntwo\nthree\nother\n"
 
     @Test
-    fun elseBlockBindingsStayVisibleToNestedIf() {
-        runs(
-            """
-            act main -> i32 {
-                if false {
-                    print(1)
-                } else {
-                    val x = 7
-                    if true { print(x) }
-                }
-                return 0
-            }
-            """.trimIndent(),
-            "7\n",
-        )
+    fun elseBlockBindingsStayVisibleToNestedIf() = this run """
+    act main -> i32 {
+        if false {
+            print(1)
+        } else {
+            val x = 7
+            if true { print(x) }
+        }
+        return 0
     }
+    """ expect "7\n"
 
     @Test
     fun ifElseChainBecomesMultiBranch() {

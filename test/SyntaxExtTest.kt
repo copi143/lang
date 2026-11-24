@@ -13,17 +13,14 @@ class SyntaxExtTest : LumosTest() {
     @Test
     fun moduloSignedAndUnsigned() {
         // 余数符号性跟随除法:无符号走 URem,有符号走 SRem。
-        runs(
-            """
-            act main -> i32 {
-                print(7 % 3); print(-7 % 3); print(7'u8 % 3'u8)
-                val a: i64 = 100
-                print(a % 7)
-                return 0
-            }
-            """.trimIndent(),
-            "1\n-1\n1\n2\n",
-        )
+        this run """
+        act main -> i32 {
+            print(7 % 3); print(-7 % 3); print(7'u8 % 3'u8)
+            val a: i64 = 100
+            print(a % 7)
+            return 0
+        }
+        """ expect "1\n-1\n1\n2\n"
     }
 
     @Test
@@ -34,29 +31,21 @@ class SyntaxExtTest : LumosTest() {
     @Test
     fun moduloJoinsLiteralCooperation() {
         // 无后缀字面量按对侧类型协同:a_i64 % 2 的 2 是 i64。
-        runs(
-            "fun f(a: i64) -> i64 { return a % 2 } act main -> i32 { print(f(9)); return 0 }",
-            "1\n",
-        )
+        this run "fun f(a: i64) -> i64 { return a % 2 } act main -> i32 { print(f(9)); return 0 }" expect "1\n"
     }
 
     // ----- ! 逻辑非 -----
 
     @Test
-    fun logicalNotOnBool() {
-        runs(
-            """
-            act main -> i32 {
-                val b = 1 == 2
-                print(if !b { 1 } else { 0 })
-                print(if !(1 == 1) && !false { 1 } else { 2 })
-                print(if !!true { 3 } else { 4 })
-                return 0
-            }
-            """.trimIndent(),
-            "1\n2\n3\n",
-        )
+    fun logicalNotOnBool() = this run """
+    act main -> i32 {
+        val b = 1 == 2
+        print(if !b { 1 } else { 0 })
+        print(if !(1 == 1) && !false { 1 } else { 2 })
+        print(if !!true { 3 } else { 4 })
+        return 0
     }
+    """ expect "1\n2\n3\n"
 
     @Test
     fun logicalNotRejectsNonBool() {
@@ -68,16 +57,13 @@ class SyntaxExtTest : LumosTest() {
     @Test
     fun scientificNotationLiterals() {
         // p/n 即指数标记(正/负),+/- 在字面量内无特判恒为运算符。
-        runs(
-            """
-            act main -> i32 {
-                print(1.5p3); print(1.5n3); print(1p5); print(2.5p3'f32); print(2p0)
-                print(1 - 3)
-                return 0
-            }
-            """.trimIndent(),
-            "1500\n0.0015\n100000\n2500\n2\n-2\n",
-        )
+        this run """
+        act main -> i32 {
+            print(1.5p3); print(1.5n3); print(1p5); print(2.5p3'f32); print(2p0)
+            print(1 - 3)
+            return 0
+        }
+        """ expect "1500\n0.0015\n100000\n2500\n2\n-2\n"
     }
 
     @Test
@@ -102,20 +88,17 @@ class SyntaxExtTest : LumosTest() {
     @Test
     fun floatByBitPattern() {
         // 位模式直译(与值语义的 456'f32 / h'def'f32 互补);宽度由位数决定。
-        runs(
-            """
-            act main -> i32 {
-                print(f'3F800000)
-                print(f'BFC00000)
-                print(f'3F80_0000)
-                print(f'4000000000000000)
-                val x: f64 = f'C000000000000000
-                print(x)
-                return 0
-            }
-            """.trimIndent(),
-            "1\n-1.5\n1\n2\n-2\n",
-        )
+        this run """
+        act main -> i32 {
+            print(f'3F800000)
+            print(f'BFC00000)
+            print(f'3F80_0000)
+            print(f'4000000000000000)
+            val x: f64 = f'C000000000000000
+            print(x)
+            return 0
+        }
+        """ expect "1\n-1.5\n1\n2\n-2\n"
     }
 
     @Test
@@ -126,46 +109,33 @@ class SyntaxExtTest : LumosTest() {
     }
 
     @Test
-    fun floatBitPatternInDefEval() {
-        runs(
-            """
-            def one() -> f32 { return f'3F800000 }
-            act main -> i32 { print(one()); return 0 }
-            """.trimIndent(),
-            "1\n",
-        )
-    }
+    fun floatBitPatternInDefEval() = this run """
+    def one() -> f32 { return f'3F800000 }
+    act main -> i32 { print(one()); return 0 }
+    """ expect "1\n"
 
     @Test
     fun scientificNotationInDefEval() {
         // def 域编译期求值同样支持指数。
-        runs(
-            """
-            def half() -> f64 { return 5n1 }
-            act main -> i32 { print(half()); return 0 }
-            """.trimIndent(),
-            "0.5\n",
-        )
+        this run """
+        def half() -> f64 { return 5n1 }
+        act main -> i32 { print(half()); return 0 }
+        """ expect "0.5\n"
     }
 
     // ----- match 模式扩充 -----
 
     @Test
-    fun boolAndCharLiteralPatterns() {
-        runs(
-            """
-            act main -> i32 {
-                val b = 1 == 2
-                val r = match b { true => 10 false => 20 }
-                val c = match 'A { 'A => 1 'B => 2 _ => 3 }
-                val k = match \'42 { \'42 => 7 _ => 8 }
-                print(r); print(c); print(k)
-                return 0
-            }
-            """.trimIndent(),
-            "20\n1\n7\n",
-        )
+    fun boolAndCharLiteralPatterns() = this run """
+    act main -> i32 {
+        val b = 1 == 2
+        val r = match b { true => 10 false => 20 }
+        val c = match 'A { 'A => 1 'B => 2 _ => 3 }
+        val k = match \'42 { \'42 => 7 _ => 8 }
+        print(r); print(c); print(k)
+        return 0
     }
+    """ expect "20\n1\n7\n"
 
     @Test
     fun boolMatchMustCoverBothArms() {
@@ -178,17 +148,14 @@ class SyntaxExtTest : LumosTest() {
     @Test
     fun rangePatternIsHalfOpen() {
         // 上界开区间,与 for 的 start..end 一致:1..5 命中 1..4。
-        runs(
-            """
-            act main -> i32 {
-                val a = match 4 { 1..5 => 100 _ => 200 }
-                val b = match 5 { 1..5 => 100 _ => 200 }
-                print(a); print(b)
-                return 0
-            }
-            """.trimIndent(),
-            "100\n200\n",
-        )
+        this run """
+        act main -> i32 {
+            val a = match 4 { 1..5 => 100 _ => 200 }
+            val b = match 5 { 1..5 => 100 _ => 200 }
+            print(a); print(b)
+            return 0
+        }
+        """ expect "100\n200\n"
     }
 
     @Test
@@ -200,20 +167,15 @@ class SyntaxExtTest : LumosTest() {
     }
 
     @Test
-    fun orPatternCoversAlternatives() {
-        runs(
-            """
-            variant Shape { circle(i32) none square(i32) }
-            act main -> i32 {
-                val h = match 7 { 1..5 | 7 => 300 _ => 400 }
-                val v = match square(3) { circle(_) | square(_) => 9 none => 0 }
-                print(h); print(v)
-                return 0
-            }
-            """.trimIndent(),
-            "300\n9\n",
-        )
+    fun orPatternCoversAlternatives() = this run """
+    variant Shape { circle(i32) none square(i32) }
+    act main -> i32 {
+        val h = match 7 { 1..5 | 7 => 300 _ => 400 }
+        val v = match square(3) { circle(_) | square(_) => 9 none => 0 }
+        print(h); print(v)
+        return 0
     }
+    """ expect "300\n9\n"
 
     @Test
     fun orPatternRejectsPayloadBinding() {

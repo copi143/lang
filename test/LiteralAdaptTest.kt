@@ -15,46 +15,36 @@ import lumos.shared.diag.CompileError
 class LiteralAdaptTest : LumosTest() {
 
     @Test
-    fun expectationPositionsAdapt() {
-        runs(
-            """
-            fun take(x: i64) -> i64 { return x }
-            def scale(x: i64, k: i64) -> i64 { return x * k }
-            fun f32ret() -> f32 { return 2.5 }
-            act main -> i32 {
-                val a: i64 = 10
-                val b: u8 = 200
-                val c: f32 = 1.5
-                val d = i64#[10, 20]
-                print((a + d[1]) to i32)
-                print(b as i32)
-                print(c to i32)
-                print((take(5) + 1) to i32)
-                print((scale(3, 4)) to i32)
-                print(f32ret() to i32)
-                return 0
-            }
-            """.trimIndent(),
-            "30\n200\n1\n6\n12\n2\n",
-        )
+    fun expectationPositionsAdapt() = this run """
+    fun take(x: i64) -> i64 { return x }
+    def scale(x: i64, k: i64) -> i64 { return x * k }
+    fun f32ret() -> f32 { return 2.5 }
+    act main -> i32 {
+        val a: i64 = 10
+        val b: u8 = 200
+        val c: f32 = 1.5
+        val d = i64#[10, 20]
+        print((a + d[1]) to i32)
+        print(b as i32)
+        print(c to i32)
+        print((take(5) + 1) to i32)
+        print((scale(3, 4)) to i32)
+        print(f32ret() to i32)
+        return 0
     }
+    """ expect "30\n200\n1\n6\n12\n2\n"
 
     @Test
-    fun binaryLiteralCoOpBothSides() {
-        runs(
-            """
-            act main -> i32 {
-                val big = 1'i64
-                print((big + 1) to i32)
-                print((1 + big) to i32)
-                print((1 & 3'i64) to i32)
-                print((big * 2) to i32)
-                return 0
-            }
-            """.trimIndent(),
-            "2\n2\n1\n2\n",
-        )
+    fun binaryLiteralCoOpBothSides() = this run """
+    act main -> i32 {
+        val big = 1'i64
+        print((big + 1) to i32)
+        print((1 + big) to i32)
+        print((1 & 3'i64) to i32)
+        print((big * 2) to i32)
+        return 0
     }
+    """ expect "2\n2\n1\n2\n"
 
     @Test
     fun outOfRangeLiteralsAreNamed() {
@@ -79,7 +69,7 @@ class LiteralAdaptTest : LumosTest() {
     @Test
     fun variablesDoNotWidenAndShiftAmountStaysI32() {
         // 待物化伪值按对侧凝固(a 成为 i64,特性行为);具体类型变量侧仍拒绝。
-        runs("act main -> i32 { val a = 1 ; val x = a + 1'i64 ; print(x) ; return 0 }", "2\n")
+        this run "act main -> i32 { val a = 1 ; val x = a + 1'i64 ; print(x) ; return 0 }" expect "2\n"
         assertDiagnostic(
             "act main -> i32 { val a: i32 = 1 ; val x = a + 1'i64 ; return 0 }",
             "运算两边必须是同一数值类型",
@@ -94,10 +84,7 @@ class LiteralAdaptTest : LumosTest() {
     fun negativeLiteralsFollowExpectation() {
         // 负号一元节点把期望透传给内侧无后缀字面量:i8 = -1 直接可用(or -1 同理);
         // 无符期望下取负仍被能力检查拒绝(-1 不是 u8 值)。
-        runs(
-            "act main -> i32 { val x: i8 = -1 ; print(x as i32) ; return 0 }",
-            "-1\n",
-        )
+        this run "act main -> i32 { val x: i8 = -1 ; print(x as i32) ; return 0 }" expect "-1\n"
         assertDiagnostic(
             "act main -> i32 { val x: u8 = -1 ; return 0 }",
             "该类型不能取负",

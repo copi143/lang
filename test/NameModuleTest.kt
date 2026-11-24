@@ -21,7 +21,7 @@ class NameModuleTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("6\n2\n2\n", runProgram(src))
+        this run src expect "6\n2\n2\n"
     }
 
     @Test
@@ -33,7 +33,7 @@ class NameModuleTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("42\n", runProgram(src))
+        this run src expect "42\n"
     }
 
     @Test
@@ -48,7 +48,7 @@ class NameModuleTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("42\n2\n", runProgram(src))
+        this run src expect "42\n2\n"
         val ir = Compiler().emitLlvm(src)
         assertTrue("Read" !in ir)
     }
@@ -75,7 +75,7 @@ class NameModuleTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("1\n", runProgram(src))
+        this run src expect "1\n"
     }
 
     @Test

@@ -76,21 +76,18 @@ class ConversionKindTest : LumosTest() {
     @Test
     fun castSyntaxSplitEnforcesMatching() {
         // as = 值保持,to = 规范化,bitcast = 重解释;错用给出正确写法建议。
-        runs(
-            """
-            act main -> i32 {
-                val a: i8 = 1
-                val b = a as i64
-                val c = 300 to u8
-                val d = 1'u32 bitcast i32
-                print(b to i32)
-                print(c as i32)
-                print(d)
-                return 0
-            }
-            """.trimIndent(),
-            "1\n44\n1\n",
-        )
+        this run """
+        act main -> i32 {
+            val a: i8 = 1
+            val b = a as i64
+            val c = 300 to u8
+            val d = 1'u32 bitcast i32
+            print(b to i32)
+            print(c as i32)
+            print(d)
+            return 0
+        }
+        """ expect "1\n44\n1\n"
         assertDiagnostic(
             "act main -> i32 { val x = 300 as u8 ; return 0 }",
             "是规范化,请写 to",
@@ -108,20 +105,17 @@ class ConversionKindTest : LumosTest() {
     @Test
     fun fallibleValuePreservingAsQ() {
         // 可失败值保持:域内成功取值,溢出/负值走 CastErr::overflow 的 or fallback。
-        runs(
-            """
-            act main -> i32 {
-                val a = 300
-                print(a as? i8 or -1)
-                print((a - 200) as? i8 or -1)
-                print((-1'i8) as? u8 or 255)
-                print(1'i8 as? u8 or 255)
-                print(70000 as? u16 or 0)
-                return 0
-            }
-            """.trimIndent(),
-            "-1\n100\n255\n1\n0\n",
-        )
+        this run """
+        act main -> i32 {
+            val a = 300
+            print(a as? i8 or -1)
+            print((a - 200) as? i8 or -1)
+            print((-1'i8) as? u8 or 255)
+            print(1'i8 as? u8 or 255)
+            print(70000 as? u16 or 0)
+            return 0
+        }
+        """ expect "-1\n100\n255\n1\n0\n"
     }
 
     @Test

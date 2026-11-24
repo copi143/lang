@@ -3,27 +3,23 @@ package lumos
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 语句与控制流：while/break/match 的行为与结构规则。 */
 class StatementTest : LumosTest() {
     @Test
-    fun breakInWhile() {
-        val src = """
-            act main -> i32 {
-                var i = 0
-                while i < 10 {
-                    if i == 3 { break }
-                    i = i + 1
-                }
-                print(i)
-                return 0
-            }
-        """.trimIndent()
-        assertEquals("3\n", runProgram(src))
+    fun breakInWhile() = this run """
+    act main -> i32 {
+        var i = 0
+        while i < 10 {
+            if i == 3 { break }
+            i = i + 1
+        }
+        print(i)
+        return 0
     }
+    """ expect "3\n"
 
     @Test
     fun breakOutsideLoop() {
@@ -52,7 +48,7 @@ class StatementTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("1\n3\n", runProgram(src))
+        this run src expect "1\n3\n"
     }
 
     @Test
@@ -68,7 +64,7 @@ class StatementTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("3\nhi\n", runProgram(src))
+        this run src expect "3\nhi\n"
     }
 
     @Test
@@ -84,7 +80,7 @@ class StatementTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("42\n7\n", runProgram(src))
+        this run src expect "42\n7\n"
     }
 
     @Test

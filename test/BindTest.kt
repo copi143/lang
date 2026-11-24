@@ -25,39 +25,36 @@ class BindTest : LumosTest() {
     @Test
     fun compoundAssignmentFamily() {
         // 复合赋值全家:算术/位/移位 + 盒与数组的深层目标。
-        runs(
-            """
-            act main() -> i32 {
-                var n = 10
-                n += 5
-                n -= 3
-                n *= 2
-                n /= 4
-                n %= 5
-                print(n)
-                var b = h'0F
-                b &= h'03
-                b |= h'40
-                b ^= h'FF
-                print(b)
-                var s = 1
-                s <<= 4
-                s >>= 2
-                print(s)
-                val box = mut(41)
-                box[] += 1
-                print(box[])
-                var arr = array(3)
-                arr[1] += 7
-                print(arr[1])
-                var m = 2.5
-                m *= 2.0
-                print(m)
-                return 0
-            }
-            """.trimIndent(),
-            "1\n188\n4\n42\n7\n5\n",
-        )
+        this run """
+        act main() -> i32 {
+            var n = 10
+            n += 5
+            n -= 3
+            n *= 2
+            n /= 4
+            n %= 5
+            print(n)
+            var b = h'0F
+            b &= h'03
+            b |= h'40
+            b ^= h'FF
+            print(b)
+            var s = 1
+            s <<= 4
+            s >>= 2
+            print(s)
+            val box = mut(41)
+            box[] += 1
+            print(box[])
+            var arr = array(3)
+            arr[1] += 7
+            print(arr[1])
+            var m = 2.5
+            m *= 2.0
+            print(m)
+            return 0
+        }
+        """ expect "1\n188\n4\n42\n7\n5\n"
     }
 
     @Test
@@ -138,7 +135,7 @@ class BindTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("1\n9\n2\n", runProgram(src))
+        this run src expect "1\n9\n2\n"
     }
 
     @Test
@@ -154,7 +151,7 @@ class BindTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("1\n3\n", runProgram(src))
+        this run src expect "1\n3\n"
     }
 
 }

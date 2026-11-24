@@ -3,7 +3,6 @@ package lumos
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -33,7 +32,7 @@ class EffectTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("1\n", runProgram(src))
+        this run src expect "1\n"
     }
 
     @Test
@@ -80,7 +79,7 @@ class EffectTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("1\n2\n", runProgram(src))
+        this run src expect "1\n2\n"
     }
 
 }

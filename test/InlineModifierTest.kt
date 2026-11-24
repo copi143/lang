@@ -44,20 +44,15 @@ class InlineModifierTest : LumosTest() {
     }
 
     @Test
-    fun inlineStillCompilesAndRuns() {
-        runs(
-            """
-            @inline fun add(a: i32, b: i32) -> i32 { return a + b }
-            @inline fun twice(a: i32) -> i32 { return add(a, a) }
-            act main -> i32 {
-                print(add(2, 3))
-                print(twice(4))
-                return 0
-            }
-            """.trimIndent(),
-            "5\n8\n",
-        )
+    fun inlineStillCompilesAndRuns() = this run """
+    @inline fun add(a: i32, b: i32) -> i32 { return a + b }
+    @inline fun twice(a: i32) -> i32 { return add(a, a) }
+    act main -> i32 {
+        print(add(2, 3))
+        print(twice(4))
+        return 0
     }
+    """ expect "5\n8\n"
 
     @Test
     fun inlineOnLambdaEmitsWarning() {

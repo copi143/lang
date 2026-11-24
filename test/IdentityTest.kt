@@ -1,7 +1,6 @@
 package lumos
 
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -16,59 +15,48 @@ class IdentityTest : LumosTest() {
     @Test
     fun identityStructSharesOnPassing() {
         // 核心演示:val 句柄冻结的是名字,不是内容;写入全局可见。
-        runs(
-            """
-            identity struct Cell { v: i32 }
-            act main() -> i32 {
-                val a = Cell#{ v: 1 }
-                val b = a
-                b.v = 99
-                print(a.v)
-                return 0
-            }
-            """.trimIndent(),
-            "99\n",
-        )
+        this run """
+        identity struct Cell { v: i32 }
+        act main() -> i32 {
+            val a = Cell#{ v: 1 }
+            val b = a
+            b.v = 99
+            print(a.v)
+            return 0
+        }
+        """ expect "99\n"
     }
 
     @Test
     fun identityVarRebindsHandle() {
         // var 换的是名字指向,原对象不动。
-        runs(
-            """
-            identity struct Cell { v: i32 }
-            act main() -> i32 {
-                var c = Cell#{ v: 1 }
-                val old = c
-                c = Cell#{ v: 7 }
-                print(c.v)
-                print(old.v)
-                return 0
-            }
-            """.trimIndent(),
-            "7\n1\n",
-        )
+        this run """
+        identity struct Cell { v: i32 }
+        act main() -> i32 {
+            var c = Cell#{ v: 1 }
+            val old = c
+            c = Cell#{ v: 7 }
+            print(c.v)
+            print(old.v)
+            return 0
+        }
+        """ expect "7\n1\n"
     }
 
     @Test
-    fun sameComparesIdentityNotContent() {
-        runs(
-            """
-            identity struct Cell { v: i32 }
-            act main() -> i32 {
-                val a = Cell#{ v: 1 }
-                val b = a
-                val c = Cell#{ v: 1 }
-                print(if same(a, b) { 1 } else { 0 })
-                print(if same(a, c) { 1 } else { 0 })
-                print(if same(a, a) { 1 } else { 0 })
-                print(if !same(a, c) { 1 } else { 0 })
-                return 0
-            }
-            """.trimIndent(),
-            "1\n0\n1\n1\n",
-        )
+    fun sameComparesIdentityNotContent() = this run """
+    identity struct Cell { v: i32 }
+    act main() -> i32 {
+        val a = Cell#{ v: 1 }
+        val b = a
+        val c = Cell#{ v: 1 }
+        print(if same(a, b) { 1 } else { 0 })
+        print(if same(a, c) { 1 } else { 0 })
+        print(if same(a, a) { 1 } else { 0 })
+        print(if !same(a, c) { 1 } else { 0 })
+        return 0
     }
+    """ expect "1\n0\n1\n1\n"
 
     @Test
     fun equalityRejectedOnIdentity() {
@@ -137,42 +125,36 @@ class IdentityTest : LumosTest() {
     @Test
     fun funCanReadIdentityAndSame() {
         // fun 只读:读字段、same 判同一,都是纯操作。
-        runs(
-            """
-            identity struct C { v: i32 }
-            fun rd(c: C) -> i32 = c.v
-            fun samePair(a: C, b: C) -> bool = same(a, b)
-            act main() -> i32 {
-                val a = C#{ v: 3 }
-                val b = a
-                print(rd(a))
-                print(if samePair(a, b) { 1 } else { 0 })
-                return 0
-            }
-            """.trimIndent(),
-            "3\n1\n",
-        )
+        this run """
+        identity struct C { v: i32 }
+        fun rd(c: C) -> i32 = c.v
+        fun samePair(a: C, b: C) -> bool = same(a, b)
+        act main() -> i32 {
+            val a = C#{ v: 3 }
+            val b = a
+            print(rd(a))
+            print(if samePair(a, b) { 1 } else { 0 })
+            return 0
+        }
+        """ expect "3\n1\n"
     }
 
     @Test
     fun actParamWritesAreVisible() {
         // val 参数共享:被调方(act)的写入对调用方可见。
-        runs(
-            """
-            identity struct Cell { v: i32 }
-            act bump(c: Cell) -> i32 {
-                c.v = c.v + 10
-                return c.v
-            }
-            act main() -> i32 {
-                val a = Cell#{ v: 1 }
-                print(bump(a))
-                print(a.v)
-                return 0
-            }
-            """.trimIndent(),
-            "11\n11\n",
-        )
+        this run """
+        identity struct Cell { v: i32 }
+        act bump(c: Cell) -> i32 {
+            c.v = c.v + 10
+            return c.v
+        }
+        act main() -> i32 {
+            val a = Cell#{ v: 1 }
+            print(bump(a))
+            print(a.v)
+            return 0
+        }
+        """ expect "11\n11\n"
     }
 
     @Test
@@ -200,93 +182,77 @@ class IdentityTest : LumosTest() {
     }
 
     @Test
-    fun mutBoxCounter() {
-        runs(
-            """
-            act main() -> i32 {
-                val n = mut(1)
-                n[] = n[] + 1
-                print(n[])
-                val m = n
-                m[] = 100
-                print(n[])
-                var k = n
-                k = mut(7)
-                print(k[])
-                print(if same(n, m) { 1 } else { 0 })
-                print(if same(n, k) { 1 } else { 0 })
-                return 0
-            }
-            """.trimIndent(),
-            "2\n100\n7\n1\n0\n",
-        )
+    fun mutBoxCounter() = this run """
+    act main() -> i32 {
+        val n = mut(1)
+        n[] = n[] + 1
+        print(n[])
+        val m = n
+        m[] = 100
+        print(n[])
+        var k = n
+        k = mut(7)
+        print(k[])
+        print(if same(n, m) { 1 } else { 0 })
+        print(if same(n, k) { 1 } else { 0 })
+        return 0
     }
+    """ expect "2\n100\n7\n1\n0\n"
 
     @Test
-    fun mutBoxHoldsObjectsAndNests() {
-        runs(
-            """
-            act main() -> i32 {
-                val s = mut("ab")
-                s[] = s[] + "cd"
-                print(s[])
-                val n = mut(mut(3))
-                n[][] = n[][] + 1
-                print(n[][] + 0)
-                val d = mut(2.5)
-                d[] = d[] * 2.0
-                print(d[])
-                val f = mut(true)
-                f[] = false
-                print(if f[] { 1 } else { 0 })
-                return 0
-            }
-            """.trimIndent(),
-            "abcd\n4\n5\n0\n",
-        )
+    fun mutBoxHoldsObjectsAndNests() = this run """
+    act main() -> i32 {
+        val s = mut("ab")
+        s[] = s[] + "cd"
+        print(s[])
+        val n = mut(mut(3))
+        n[][] = n[][] + 1
+        print(n[][] + 0)
+        val d = mut(2.5)
+        d[] = d[] * 2.0
+        print(d[])
+        val f = mut(true)
+        f[] = false
+        print(if f[] { 1 } else { 0 })
+        return 0
     }
+    """ expect "abcd\n4\n5\n0\n"
 
     @Test
     fun mutBoxDeepWrites() {
         // 经盒的深层写:字段写穿(b[].v)与数组元素写穿(n[][0]);盒是身份,
         // 槽内值元素写按 COW(先前取出的快照保持旧值)。
-        runs(
-            """
-            identity struct C { v: i32 }
-            act main() -> i32 {
-                val b = mut(C#{ v: 1 })
-                b[].v = 5
-                print(b[].v)
-                val n = mut(array(2))
-                n[][0] = 9
-                print(n[][0])
-                val m = n
-                m[][1] = 7
-                print(n[][1])
-                return 0
-            }
-            """.trimIndent(),
-            "5\n9\n7\n",
-        )
+        this run """
+        identity struct C { v: i32 }
+        act main() -> i32 {
+            val b = mut(C#{ v: 1 })
+            b[].v = 5
+            print(b[].v)
+            val n = mut(array(2))
+            n[][0] = 9
+            print(n[][0])
+            val m = n
+            m[][1] = 7
+            print(n[][1])
+            return 0
+        }
+        """ expect "5\n9\n7\n"
     }
 
     @Test
     fun mutBoxValueSnapshotIsolation() {
         // 值元素经盒写:COW 隔离——先前取出的句柄保持旧值,盒槽持有新值。
-        runs(
-            """
-            act main() -> i32 {
-                val n = mut(array(2))
-                n[][0] = 1
-                val snapshot = n[]
-                n[][0] = 99
-                print(snapshot[0])
-                print(n[][0])
-                return 0
-            }
-            """.trimIndent(),
-            "1\n99\n",
-        )
+        this run """
+        act main() -> i32 {
+            val n = mut(array(2))
+            n[][0] = 1
+            val snapshot = n[]
+            n[][0] = 99
+            print(snapshot[0])
+            print(n[][0])
+            return 0
+        }
+        """ expect "1\n99\n"
     }
 
     @Test
@@ -321,55 +287,44 @@ class IdentityTest : LumosTest() {
     @Test
     fun valueStructCopySharesIdentityField() {
         // 值 struct 含身份字段:外层拷贝浅拷引用,身份对象共享。
-        runs(
-            """
-            identity struct Cell { v: i32 }
-            struct Wrap { c: Cell }
-            act main() -> i32 {
-                val w1 = Wrap#{ c: Cell#{ v: 1 } }
-                var w2 = w1
-                w2.c.v = 50
-                print(w1.c.v)
-                return 0
-            }
-            """.trimIndent(),
-            "50\n",
-        )
+        this run """
+        identity struct Cell { v: i32 }
+        struct Wrap { c: Cell }
+        act main() -> i32 {
+            val w1 = Wrap#{ c: Cell#{ v: 1 } }
+            var w2 = w1
+            w2.c.v = 50
+            print(w1.c.v)
+            return 0
+        }
+        """ expect "50\n"
     }
 
     @Test
-    fun genericIdentityStructInstantiates() {
-        runs(
-            """
-            identity struct Box[T] { item: T }
-            act main() -> i32 {
-                val a = Box[i32]#{ item: 5 }
-                val b = a
-                b.item = 9
-                print(a.item)
-                return 0
-            }
-            """.trimIndent(),
-            "9\n",
-        )
+    fun genericIdentityStructInstantiates() = this run """
+    identity struct Box[T] { item: T }
+    act main() -> i32 {
+        val a = Box[i32]#{ item: 5 }
+        val b = a
+        b.item = 9
+        print(a.item)
+        return 0
     }
+    """ expect "9\n"
 
     @Test
     fun valueTypesUnchangedByIdentityWorld() {
         // 塌缩定理的另一半:值类型世界的 COW 隔离不受影响。
-        runs(
-            """
-            struct P { x: i32 }
-            act main() -> i32 {
-                var a = P#{ x: 1 }
-                var b = a
-                b.x = 99
-                print(a.x)
-                print(if a == b { 0 } else { 1 })
-                return 0
-            }
-            """.trimIndent(),
-            "1\n1\n",
-        )
+        this run """
+        struct P { x: i32 }
+        act main() -> i32 {
+            var a = P#{ x: 1 }
+            var b = a
+            b.x = 99
+            print(a.x)
+            print(if a == b { 0 } else { 1 })
+            return 0
+        }
+        """ expect "1\n1\n"
     }
 }

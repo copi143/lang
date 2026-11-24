@@ -6,6 +6,7 @@ import lumos.shared.diag.Diagnostic
 import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -52,9 +53,15 @@ abstract class LumosTest {
         return err.diagnostics.first { it.message.contains(contains) }
     }
 
-    // 编译+运行并断言 stdout
-    protected fun runs(src: String, expected: String) {
-        val out = runProgram(src)
-        assertEquals(expected, out)
+    // 编译+运行并断言 stdout:this run "源码" expect "输出"
+    protected infix fun run(code: String): RunResult {
+        return RunResult(runProgram(code.trimIndent()), null)
+    }
+
+    protected class RunResult(val result: String?, val exception: Exception?) {
+        infix fun expect(out: String) {
+            assertNotNull(result)
+            assertEquals(out, result)
+        }
     }
 }

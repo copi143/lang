@@ -7,56 +7,41 @@ import kotlin.test.assertTrue
 /** 泛型 struct(P2):模板注册、实例化注入、嵌套、构造位实参、未使用参数拒绝。 */
 class GenericStructTest : LumosTest() {
     @Test
-    fun scalarAndObjectInstantiations() {
-        runs(
-            """
-            struct Box[T] { item: T }
-            act main -> i32 {
-                val a = Box[i32]#{ item: 42 }
-                print(a.item)
-                val s = Box[string]#{ item: "hey" }
-                print(s.item)
-                print(len(s.item))
-                return 0
-            }
-            """.trimIndent(),
-            "42\nhey\n3\n",
-        )
+    fun scalarAndObjectInstantiations() = this run """
+    struct Box[T] { item: T }
+    act main -> i32 {
+        val a = Box[i32]#{ item: 42 }
+        print(a.item)
+        val s = Box[string]#{ item: "hey" }
+        print(s.item)
+        print(len(s.item))
+        return 0
     }
+    """ expect "42\nhey\n3\n"
 
     @Test
-    fun nestedGenericStruct() {
-        runs(
-            """
-            struct Box[T] { item: T }
-            act main -> i32 {
-                val a = Box[i32]#{ item: 42 }
-                val b2 = Box[Box[i32]]#{ item: a }
-                print(b2.item.item)
-                return 0
-            }
-            """.trimIndent(),
-            "42\n",
-        )
+    fun nestedGenericStruct() = this run """
+    struct Box[T] { item: T }
+    act main -> i32 {
+        val a = Box[i32]#{ item: 42 }
+        val b2 = Box[Box[i32]]#{ item: a }
+        print(b2.item.item)
+        return 0
     }
+    """ expect "42\n"
 
     @Test
-    fun functionOverInstantiatedStruct() {
-        runs(
-            """
-            struct Box[T] { item: T }
-            fun get(b: Box[i32]) -> i32 { return b.item }
-            act main -> i32 {
-                val a = Box[i32]#{ item: 42 }
-                print(get(a))
-                val n = Box[i32]#{ item: 7 }
-                print(a.item + n.item)
-                return 0
-            }
-            """.trimIndent(),
-            "42\n49\n",
-        )
+    fun functionOverInstantiatedStruct() = this run """
+    struct Box[T] { item: T }
+    fun get(b: Box[i32]) -> i32 { return b.item }
+    act main -> i32 {
+        val a = Box[i32]#{ item: 42 }
+        print(get(a))
+        val n = Box[i32]#{ item: 7 }
+        print(a.item + n.item)
+        return 0
     }
+    """ expect "42\n49\n"
 
     @Test
     fun sameArgsShareOneInstantiation() {
@@ -70,7 +55,7 @@ class GenericStructTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        runs(src, "84\n")
+        this run src expect "84\n"
         val ir = Compiler().emitLlvm(src)
         val defines = ir.lines().count { it.startsWith("define") && it.contains("Box") }
         // rt 系列函数可能带 Box 字样——只数用户实例体(fn_ 前缀)。
@@ -81,19 +66,16 @@ class GenericStructTest : LumosTest() {
     @Test
     fun distinctScalarWidthsGetDistinctBodies() {
         // i32 与 char 各自成体;超出字段域的宽度(i64)在实例化位点名。
-        runs(
-            """
-            struct Box[T] { item: T }
-            act main -> i32 {
-                val a = Box[i32]#{ item: 1 }
-                val c = Box[char]#{ item: 'A }
-                print(a.item + 3)
-                print(c.item)
-                return 0
-            }
-            """.trimIndent(),
-            "4\nA\n",
-        )
+        this run """
+        struct Box[T] { item: T }
+        act main -> i32 {
+            val a = Box[i32]#{ item: 1 }
+            val c = Box[char]#{ item: 'A }
+            print(a.item + 3)
+            print(c.item)
+            return 0
+        }
+        """ expect "4\nA\n"
         // 泛型实例与普通 struct 字段同规则:任意宽度数值类型平等合法。
         Compiler().emitLlvm(
             "struct Box[T] { item: T } act main -> i32 { val b = Box[i64]#{ item: 2 } ; val c = Box[i72]#{ item: 3 } ; val r = b.item ; val s = c.item ; return 0 }",
@@ -126,17 +108,12 @@ class GenericStructTest : LumosTest() {
     }
 
     @Test
-    fun ufcsFieldAndGenericStructCompose() {
-        runs(
-            """
-            struct Box[T] { item: T }
-            act main -> i32 {
-                val s = Box[string]#{ item: "abc" }
-                print(s.item.len())
-                return 0
-            }
-            """.trimIndent(),
-            "3\n",
-        )
+    fun ufcsFieldAndGenericStructCompose() = this run """
+    struct Box[T] { item: T }
+    act main -> i32 {
+        val s = Box[string]#{ item: "abc" }
+        print(s.item.len())
+        return 0
     }
+    """ expect "3\n"
 }

@@ -11,39 +11,33 @@ class NameSystemTest : LumosTest() {
     @Test
     fun builtinPathsResolve() {
         // 类型位与调用位全形态；任意宽度按名生成；错误变体类型可达。
-        runs(
-            """
-            act main() -> i32 {
-                val a: %%types.num.i32 = 5
-                print(%%text.len("hello"))
-                val b: %%types.num.i72 = 1000000000000000000000
-                print(b)
-                print(%%num.max(3, 9))
-                return 0
-            }
-            """.trimIndent(),
-            "5\n1000000000000000000000\n9\n",
-        )
+        this run """
+        act main() -> i32 {
+            val a: %%types.num.i32 = 5
+            print(%%text.len("hello"))
+            val b: %%types.num.i72 = 1000000000000000000000
+            print(b)
+            print(%%num.max(3, 9))
+            return 0
+        }
+        """ expect "5\n1000000000000000000000\n9\n"
     }
 
     @Test
     fun shadowingBuiltinNamesIsLegal() {
         // 保留名制废除:用户同名声明 shadow 预导入别名——裸名走用户声明,
         // 真内建经 %% 路径恒可达(曾经"重复的类型/函数(与内建同名)"点名)。
-        runs(
-            """
-            struct string { v: i32 }
-            fun len(x: i32) -> i32 = 42
-            act main() -> i32 {
-                print(len(7))
-                print(%%text.len("abc"))
-                val s: string = string#{ v: 1 }
-                print(s.v)
-                return 0
-            }
-            """.trimIndent(),
-            "42\n3\n1\n",
-        )
+        this run """
+        struct string { v: i32 }
+        fun len(x: i32) -> i32 = 42
+        act main() -> i32 {
+            print(len(7))
+            print(%%text.len("abc"))
+            val s: string = string#{ v: 1 }
+            print(s.v)
+            return 0
+        }
+        """ expect "42\n3\n1\n"
         // 裸名走用户声明:用户 len 只吃 i32,实参 string 是类型错(shadow 后的裸名语义)。
         assertDiagnostic(
             """

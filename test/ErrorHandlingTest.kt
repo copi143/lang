@@ -26,7 +26,7 @@ class ErrorHandlingTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("-1\n3\n", runProgram(src))
+        this run src expect "-1\n3\n"
     }
 
     @Test
@@ -77,7 +77,7 @@ class ErrorHandlingTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("2\n-1\n-2\n", runProgram(src))
+        this run src expect "2\n-1\n-2\n"
     }
 
     @Test
@@ -106,7 +106,7 @@ class ErrorHandlingTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("3\n-1\n2\n3\n-2\n-1\n", runProgram(src))
+        this run src expect "3\n-1\n2\n3\n-2\n-1\n"
     }
 
     @Test

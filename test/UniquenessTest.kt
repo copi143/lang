@@ -1,7 +1,6 @@
 package lumos
 
 import kotlin.test.Test
-import kotlin.test.assertEquals
 
 /** 唯一性与移动：独占判定引发的 COW 省略、move 与所有权的 LLVM IR 证据。 */
 class UniquenessTest : LumosTest() {
@@ -17,7 +16,7 @@ class UniquenessTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("6\n", runProgram(src))
+        this run src expect "6\n"
     }
 
     @Test
@@ -34,7 +33,7 @@ class UniquenessTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("1\n9\n", runProgram(src))
+        this run src expect "1\n9\n"
     }
 
     @Test
@@ -49,7 +48,7 @@ class UniquenessTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("6\n", runProgram(src))
+        this run src expect "6\n"
     }
 
     @Test
@@ -65,7 +64,7 @@ class UniquenessTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("1\n9\n", runProgram(src))
+        this run src expect "1\n9\n"
     }
 
     @Test
@@ -81,7 +80,7 @@ class UniquenessTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("7\n", runProgram(src))
+        this run src expect "7\n"
     }
 
     @Test
@@ -99,7 +98,7 @@ class UniquenessTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("9\n", runProgram(src))
+        this run src expect "9\n"
     }
 
     @Test
@@ -117,7 +116,7 @@ class UniquenessTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("7\n", runProgram(src))
+        this run src expect "7\n"
     }
 
     @Test
@@ -137,7 +136,7 @@ class UniquenessTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("1\n5\n", runProgram(src))
+        this run src expect "1\n5\n"
     }
 
     @Test
@@ -152,7 +151,7 @@ class UniquenessTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("4\n", runProgram(src))
+        this run src expect "4\n"
     }
 
     @Test
@@ -169,7 +168,7 @@ class UniquenessTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("0\n", runProgram(src))
+        this run src expect "0\n"
     }
 
     @Test
@@ -188,7 +187,7 @@ class UniquenessTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("0\n1\n", runProgram(src))
+        this run src expect "0\n1\n"
     }
 
 }

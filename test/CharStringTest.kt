@@ -3,7 +3,6 @@ package lumos
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -20,7 +19,7 @@ class CharStringTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("A\n65\n1\n", runProgram(src))
+        this run src expect "A\n65\n1\n"
     }
 
     @Test
@@ -36,7 +35,7 @@ class CharStringTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("hi\n2\n1\nhello\n98\n", runProgram(src))
+        this run src expect "hi\n2\n1\nhello\n98\n"
     }
 
     @Test
@@ -48,7 +47,7 @@ class CharStringTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("1\n1\n", runProgram(src))
+        this run src expect "1\n1\n"
     }
 
     @Test
@@ -65,7 +64,7 @@ class CharStringTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("xi\nhi\n2\n", runProgram(src))
+        this run src expect "xi\nhi\n2\n"
     }
 
     @Test
@@ -81,7 +80,7 @@ class CharStringTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("4\n97\n98\n233\n20013\n7\n", runProgram(src))
+        this run src expect "4\n97\n98\n233\n20013\n7\n"
     }
 
     @Test
@@ -99,7 +98,7 @@ class CharStringTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("7\n1\nAb中é\n4\n1\n", runProgram(src))
+        this run src expect "7\n1\nAb中é\n4\n1\n"
     }
 
     @Test
@@ -114,7 +113,7 @@ class CharStringTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("中\nA\n1\n0\n\u0000\n", runProgram(src))
+        this run src expect "中\nA\n1\n0\n\u0000\n"
     }
 
     @Test
@@ -194,7 +193,7 @@ class CharStringTest : LumosTest() {
             }
         """.trimIndent()
         // 'A=65  '中=20013  ''=撇号39  '\=反斜杠92  '😀=128512
-        assertEquals("65\n20013\n39\n92\n128512\n", runProgram(src))
+        this run src expect "65\n20013\n39\n92\n128512\n"
     }
 
     @Test
@@ -206,7 +205,7 @@ class CharStringTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("32\n", runProgram(src))
+        this run src expect "32\n"
     }
 
     @Test
@@ -219,7 +218,7 @@ class CharStringTest : LumosTest() {
                 return 0
             }
         """.trimIndent()
-        assertEquals("32\n9\n128512\n", runProgram(src))
+        this run src expect "32\n9\n128512\n"
     }
 
     @Test
@@ -239,49 +238,43 @@ class CharStringTest : LumosTest() {
     fun selfAssignWithAliasesKeepsValueAlive() {
         // 回归(LastUse):v0 = v0 的右值读是对旧值的使用;后向活性若先加读后杀死,
         // 读被写吞掉,val v2 = v0 被误判末次 move 清空槽位,后续 upper(v0) 撞 null。
-        runs(
-            """
-            fun id[T](x: T) -> T = x
-            def f(p0: i32) -> string {
-                var v0 = "ab"
-                var v1 = v0
-                val v2 = v0
-                v0 = v0
-                return upper(v0)
-            }
-            act main() -> i32 {
-                print(f(1'i32))
-                print(f(id(1'i32)))
-                return 0
-            }
-            """.trimIndent(),
-            "AB\nAB\n",
-        )
+        this run """
+        fun id[T](x: T) -> T = x
+        def f(p0: i32) -> string {
+            var v0 = "ab"
+            var v1 = v0
+            val v2 = v0
+            v0 = v0
+            return upper(v0)
+        }
+        act main() -> i32 {
+            print(f(1'i32))
+            print(f(id(1'i32)))
+            return 0
+        }
+        """ expect "AB\nAB\n"
     }
 
     @Test
     fun selfAssignInLoopWithAllocatingCondition() {
         // 回归(赋值下降):名字赋值必须先 retain 新值再 release 旧值;
         // 反序时自赋值 release 即释放,循环条件里的字符串分配复用该内存 → UAF 崩溃。
-        runs(
-            """
-            fun id[T](x: T) -> T = x
-            def f(p0: i32) -> string {
-                var v0 = "Hello"
-                for i1 in 0..8 {
-                    if starts_with("Hello", "He") {
-                        v0 = v0
-                    }
+        this run """
+        fun id[T](x: T) -> T = x
+        def f(p0: i32) -> string {
+            var v0 = "Hello"
+            for i1 in 0..8 {
+                if starts_with("Hello", "He") {
+                    v0 = v0
                 }
-                return v0
             }
-            act main() -> i32 {
-                print(f(4'i32))
-                print(f(id(4'i32)))
-                return 0
-            }
-            """.trimIndent(),
-            "Hello\nHello\n",
-        )
+            return v0
+        }
+        act main() -> i32 {
+            print(f(4'i32))
+            print(f(id(4'i32)))
+            return 0
+        }
+        """ expect "Hello\nHello\n"
     }
 }

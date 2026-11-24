@@ -147,22 +147,17 @@ class NumberLiteralTest : LumosTest() {
     }
 
     @Test
-    fun separatorsAndDotlessFloatRunEndToEnd() {
-        runs(
-            """
-            act main -> i32 {
-                val a: i64 = 1_000_000
-                val f = 456'f32
-                val h = h'deff_f32
-                val g = h'def'f32
-                val b = b'1010_1010
-                print(a); print(f); print(h); print(g); print(b)
-                return 0
-            }
-            """.trimIndent(),
-            "1000000\n456\n233832242\n3567\n170\n",
-        )
+    fun separatorsAndDotlessFloatRunEndToEnd() = this run """
+    act main -> i32 {
+        val a: i64 = 1_000_000
+        val f = 456'f32
+        val h = h'deff_f32
+        val g = h'def'f32
+        val b = b'1010_1010
+        print(a); print(f); print(h); print(g); print(b)
+        return 0
     }
+    """ expect "1000000\n456\n233832242\n3567\n170\n"
 
     // ----- 编译期行为:match 模式字面量 -----
 
@@ -244,20 +239,15 @@ class NumberLiteralTest : LumosTest() {
     // ----- 进制字面量在 match 模式位置 -----
 
     @Test
-    fun radixLiteralInMatchPattern() {
-        runs(
-            """
-            act main -> i32 {
-                val a = match 10 { h'0A => 1 _ => 0 }
-                val b = match 5 { b'101 => 1 _ => 0 }
-                val c = match 420 { o'644 => 1 _ => 0 }
-                print(a + b + c)
-                return 0
-            }
-            """.trimIndent(),
-            "3\n",
-        )
+    fun radixLiteralInMatchPattern() = this run """
+    act main -> i32 {
+        val a = match 10 { h'0A => 1 _ => 0 }
+        val b = match 5 { b'101 => 1 _ => 0 }
+        val c = match 420 { o'644 => 1 _ => 0 }
+        print(a + b + c)
+        return 0
     }
+    """ expect "3\n"
 
     @Test
     fun radixPatternRejectsSuffixAndIllegalDigit() {
