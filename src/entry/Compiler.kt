@@ -197,10 +197,15 @@ class Compiler {
         for (line in lines) {
             val trimmed = line.trimStart()
             if (!inDefine) {
-                // 跳过模块头部、declare 声明、@global 全局变量、空行、注释
+                // 跳过模块头部、@global 全局变量、空行、注释;declare 保留——
+                // .lm 实现可依赖 rt_* 运行时函数(libc 由主模块统一提供,skipLibcDecl)。
                 if (trimmed.startsWith(";") || trimmed.isBlank() ||
                     trimmed.startsWith("target ") || trimmed.startsWith("source_filename") ||
-                    trimmed.startsWith("declare") || trimmed.startsWith("@")) {
+                    trimmed.startsWith("@")) {
+                    continue
+                }
+                if (trimmed.startsWith("declare")) {
+                    result.add(line)
                     continue
                 }
                 if (trimmed.startsWith("define")) {
@@ -270,6 +275,7 @@ class Compiler {
         // "rt_print_cstr.lm",  // 暂时移除，字符串输出有问题
         "rt_put_ascii.lm",
         "rt_print_bool.lm",
+        "rt_str_find.lm",
     )
 
     /** 由内置 .lm 资源定义的 ffi 函数名集合，用于避免在主模块中重复 declare。 */
@@ -283,11 +289,11 @@ class Compiler {
         // skipLibcDecl = true：.lm 中不声明 libc 函数，避免与主模块重复。
         // .lm 中调用的 libc 函数（如 puts）由主模块的 declareLibcFunctions() 统一提供。
         val ir = LowToLlvm(low, skipSimpleRuntime = true, skipLibcDecl = true).emit()
-        // 记录 .lm 中定义的函数名（从 define 行提取）
+        // 记录 .lm 中定义的函数名(define)与依赖的声明名(declare)——
+        // 用户段同名 declare 会被移除:define 侧避免重复定义,declare 侧去重。
         for (line in ir.lines()) {
             val trimmed = line.trimStart()
-            if (trimmed.startsWith("define ")) {
-                // define <ret> @<name>(...)
+            if (trimmed.startsWith("define ") || trimmed.startsWith("declare ")) {
                 val nameMatch = trimmed.substringAfter("@").substringBefore("(").trim()
                 if (nameMatch.isNotEmpty()) builtinFfiFnNames += nameMatch
             }
@@ -314,15 +320,46 @@ class Compiler {
         try {
             val irFile = tmpDir.resolve("out.ll")
             irFile.writeText(ir)
-            val rtFile = tmpDir.resolve("rt.c")
-            val rt = Compiler::class.java.getResource("/runtime/rt.c")!!.readText()
-            rtFile.writeText(rt)
+            val rtObj = cachedRtObject()
             val proc = ProcessBuilder(
                 "clang", "-std=c11", "-O0", "-Wno-override-module",
-                "-o", output.toString(), irFile.toString(), rtFile.toString(),
+                "-o", output.toString(), irFile.toString(), rtObj.toString(),
             ).inheritIO().start()
             val code = proc.waitFor()
             if (code != 0) error("clang 失败 (exit $code)")
+        } finally {
+            tmpDir.toFile().deleteRecursively()
+        }
+    }
+
+    /** rt.o 内容寻址缓存:按 rt.c 的 SHA-256 缓存预编译对象,免每次全量重编。
+     *  缓存根取 XDG_CACHE_HOME(回退 ~/.cache/lumos);miss 时 clang -c 并原子落盘。 */
+    internal fun cachedRtObject(): Path {
+        val rt = Compiler::class.java.getResource("/runtime/rt.c")!!.readText()
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(rt.toByteArray()).joinToString("") { "%02x".format(it) }
+        val cacheRoot = run {
+            val xdg = System.getenv("XDG_CACHE_HOME")
+            if (xdg != null) Path.of(xdg, "lumos", "rt")
+            else Path.of(System.getProperty("user.home"), ".cache", "lumos", "rt")
+        }
+        Files.createDirectories(cacheRoot)
+        val obj = cacheRoot.resolve("$hash.o")
+        if (Files.exists(obj)) return obj
+        // miss:临时目录编译后原子移动(并发 miss 双写无害,内容寻址同名同物)。
+        val tmpDir = Files.createTempDirectory("lumos-rt")
+        try {
+            val rtFile = tmpDir.resolve("rt.c")
+            rtFile.writeText(rt)
+            val tmpObj = tmpDir.resolve("rt.o")
+            val proc = ProcessBuilder(
+                "clang", "-std=c11", "-O0", "-Wno-override-module",
+                "-c", "-o", tmpObj.toString(), rtFile.toString(),
+            ).redirectErrorStream(true).start()
+            val out = proc.inputStream.readBytes().decodeToString()
+            check(proc.waitFor() == 0) { "clang rt.c failed:\n$out" }
+            Files.move(tmpObj, obj, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            return obj
         } finally {
             tmpDir.toFile().deleteRecursively()
         }
@@ -337,9 +374,21 @@ class Compiler {
          * 进程内编译一次、所有 Compiler 实例共享。此前每次发射都重新
          * 走完整管道编译三个 .lm 文件，是端到端测试的主要重复开销之一。
          */
+        /** 拼接后的 .lm 段内去重:与 define 重名的 declare 移除(declare+define 重复是非法 IR)。 */
+        private fun dedupDeclares(ir: String): String {
+            val defined = ir.lines().mapNotNull { line ->
+                val t = line.trimStart()
+                if (t.startsWith("define ")) t.substringAfter("@").substringBefore("(").trim() else null
+            }.toSet()
+            return ir.lines().filterNot { line ->
+                val t = line.trimStart()
+                t.startsWith("declare ") && t.substringAfter("@").substringBefore("(").trim() in defined
+            }.joinToString("\n")
+        }
+
         private val builtinRuntime: BuiltinRuntime by lazy {
             val c = Compiler()
-            val ir = c.builtinLmResources.joinToString("\n") { c.compileLmResource(it) }
+            val ir = dedupDeclares(c.builtinLmResources.joinToString("\n") { c.compileLmResource(it) })
             BuiltinRuntime(ir, c.builtinFfiFnNames.toSet())
         }
     }

@@ -898,6 +898,9 @@ internal fun Check.ffiTypeOk(ty: SemaType, span: Span, isReturn: Boolean = false
         false
     }
     SemaType.Bool -> true
+    // string 参数/返回放开:ABI 即 Obj*(与 struct 视图同级的指针形态)——
+    // 接收方须是 rt 感知的(.lm 内嵌运行时或 rt.c),任意 libc 函数不认识它。
+    SemaType.Str -> true
     is SemaType.FfiStruct -> true
     is SemaType.Struct -> true // 隐式视图:checkDecls 字段解析后校验(此处字段可能未解析)
     is SemaType.Addr -> true

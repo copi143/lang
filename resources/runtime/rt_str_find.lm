@@ -1,0 +1,63 @@
+/* rt_str_find:子串搜索族(码点语义;原 rt.c 实现的字节匹配经 UTF-8
+   自同步性与逐码点比较等价)。find 返回首个码点位置(未找到 -1);
+   starts_with/ends_with 返回 0/1。 */
+
+ffi fun rt_find_str(s: string, sub: string) -> i32 {
+    val n = len(s)
+    val m = len(sub)
+    if m == 0 {
+        return 0
+    }
+    if m > n {
+        return -1
+    }
+    var i: i32 = 0
+    while i + m <= n {
+        var j: i32 = 0
+        var hit: bool = true
+        while j < m {
+            if s[i + j] != sub[j] {
+                hit = false
+                break
+            }
+            j += 1
+        }
+        if hit {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+ffi fun rt_starts_with(s: string, sub: string) -> i32 {
+    val n = len(s)
+    val m = len(sub)
+    if m > n {
+        return 0
+    }
+    var j: i32 = 0
+    while j < m {
+        if s[j] != sub[j] {
+            return 0
+        }
+        j += 1
+    }
+    return 1
+}
+
+ffi fun rt_ends_with(s: string, sub: string) -> i32 {
+    val n = len(s)
+    val m = len(sub)
+    if m > n {
+        return 0
+    }
+    var j: i32 = 0
+    while j < m {
+        if s[n - m + j] != sub[j] {
+            return 0
+        }
+        j += 1
+    }
+    return 1
+}

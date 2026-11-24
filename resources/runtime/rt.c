@@ -220,6 +220,11 @@ int32_t rt_len_es(Obj *o, int32_t elem_size) {
     return o->payload_size / elem_size;
 }
 
+int32_t rt_len(Obj *o) {
+    if (!o) die("null obj");
+    return o->payload_size / (int32_t)sizeof(int32_t);
+}
+
 /* 边界检查后返回第 i 个元素的地址；值的类型化 load/store 由编译器生成。 */
 void *rt_array_slot(Obj *o, int32_t i, int32_t elem_size) {
     if (!o) die("null obj");
@@ -360,19 +365,7 @@ Obj *rt_trim_str(Obj *s) {
     return rt_new_str(s->payload + b, e - b);
 }
 
-int32_t rt_starts_with(Obj *s, Obj *pre) {
-    if (!s || !pre) die("null obj");
-    int32_t m = pre->payload_size;
-    if (m > s->payload_size) return 0;
-    return memcmp(s->payload, pre->payload, (size_t)m) == 0;
-}
 
-int32_t rt_ends_with(Obj *s, Obj *suf) {
-    if (!s || !suf) die("null obj");
-    int32_t m = suf->payload_size;
-    if (m > s->payload_size) return 0;
-    return memcmp(s->payload + (s->payload_size - m), suf->payload, (size_t)m) == 0;
-}
 
 Obj *rt_push_scalar(Obj *a, const void *elem, int32_t elem_size) {
     if (!a) die("null obj");
@@ -393,26 +386,6 @@ Obj *rt_push_obj(Obj *a, Obj *v) {
     return o;
 }
 
-/* 子串查找:返回首次出现的字节偏移,未找到 -1。 */
-int32_t rt_find_str(Obj *s, Obj *sub) {
-    if (!s || !sub) die("null obj");
-    int32_t n = s->payload_size, m = sub->payload_size;
-    if (m == 0) return 0;
-    if (m > n) return -1;
-    for (int32_t i = 0; i + m <= n; i++) {
-        if (memcmp(s->payload + i, sub->payload, (size_t)m) == 0) {
-            /* 命中后把字节偏移换算成码点序(与下标语义一致)。 */
-            int32_t cp = 0;
-            for (int32_t j = 0; j < i;) {
-                unsigned char c = (unsigned char)s->payload[j];
-                j += (c < 0x80) ? 1 : ((c & 0xE0) == 0xC0 ? 2 : ((c & 0xF0) == 0xE0 ? 3 : 4));
-                cp++;
-            }
-            return cp;
-        }
-    }
-    return -1;
-}
 
 /* 严格十进制整数解析:整串必须是 [+-]?[0-9]+ 且落在 i32 域内。
  * 出参写值,返回 1 成功 / 0 失败。 */
@@ -470,10 +443,6 @@ int32_t rt_array_eq(Obj *a, Obj *b) {
     return memcmp(a->payload, b->payload, (size_t)a->payload_size) == 0;
 }
 
-int32_t rt_len(Obj *o) {
-    if (!o) die("null obj");
-    return o->payload_size / (int32_t)sizeof(int32_t);
-}
 
 int32_t rt_i32_field(Obj *o, int32_t i) {
     if (!o) die("null obj");
