@@ -1337,8 +1337,11 @@ class CoreOwnership(private val program: CoreProgram) {
         when (val t = stmt.target) {
             is CoreNameLValue -> {
                 luMoveCheck(stmt.value)
-                luExprB(stmt.value)
+                // 先杀死目标绑定再加入 RHS 的读:自赋值(v = v)的右值读是对
+                // 旧值的使用,必须先移除绑定 id 再加回,否则读被写吞掉,
+                // 更早的读会被误判为末次使用(move)而清空槽位。
                 lvIds[t]?.let { live -= it }
+                luExprB(stmt.value)
             }
 
             is CoreFieldLValue -> {

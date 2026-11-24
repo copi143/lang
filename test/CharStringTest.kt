@@ -234,4 +234,54 @@ class CharStringTest : LumosTest() {
         """.trimIndent()
         assertDiagnostic(surrogate, "代理区")
     }
+
+    @Test
+    fun selfAssignWithAliasesKeepsValueAlive() {
+        // 回归(LastUse):v0 = v0 的右值读是对旧值的使用;后向活性若先加读后杀死,
+        // 读被写吞掉,val v2 = v0 被误判末次 move 清空槽位,后续 upper(v0) 撞 null。
+        runs(
+            """
+            fun id[T](x: T) -> T = x
+            def f(p0: i32) -> string {
+                var v0 = "ab"
+                var v1 = v0
+                val v2 = v0
+                v0 = v0
+                return upper(v0)
+            }
+            act main() -> i32 {
+                print(f(1'i32))
+                print(f(id(1'i32)))
+                return 0
+            }
+            """.trimIndent(),
+            "AB\nAB\n",
+        )
+    }
+
+    @Test
+    fun selfAssignInLoopWithAllocatingCondition() {
+        // 回归(赋值下降):名字赋值必须先 retain 新值再 release 旧值;
+        // 反序时自赋值 release 即释放,循环条件里的字符串分配复用该内存 → UAF 崩溃。
+        runs(
+            """
+            fun id[T](x: T) -> T = x
+            def f(p0: i32) -> string {
+                var v0 = "Hello"
+                for i1 in 0..8 {
+                    if starts_with("Hello", "He") {
+                        v0 = v0
+                    }
+                }
+                return v0
+            }
+            act main() -> i32 {
+                print(f(4'i32))
+                print(f(id(4'i32)))
+                return 0
+            }
+            """.trimIndent(),
+            "Hello\nHello\n",
+        )
+    }
 }

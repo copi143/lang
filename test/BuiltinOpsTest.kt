@@ -181,4 +181,24 @@ class BuiltinOpsTest : LumosTest() {
             "同一元素类型",
         )
     }
+
+    @Test
+    fun unsignedModDivLowerToUnsignedOps() {
+        // 回归(URem/UDiv):无符号 % / 必须走 LLVM URem/UDiv;
+        // 历史上 URem 误接 SRem,4294967294'u32(补码 -2)% 7 运行时得 -2(编译期得 2)。
+        runs(
+            """
+            fun id[T](x: T) -> T = x
+            act main() -> i32 {
+                print(id(4294967294'u32) % id(7'u32))
+                print(id(4294967294'u32) / id(7'u32))
+                print(id(255'u8) % id(16'u8))
+                print(id(200'u8) % id(7'u8))
+                print(id(-9'i32) % id(4'i32))
+                return 0
+            }
+            """.trimIndent(),
+            "2\n613566756\n15\n4\n-1\n",
+        )
+    }
 }

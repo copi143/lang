@@ -34,7 +34,9 @@ class DefFuzzTest : LumosTest() {
             } catch (e: Throwable) {
                 fail("seed=$seed 程序编译/运行失败: ${e.message}\n$src")
             }
-            val lines = out.trimEnd('\n').split("\n")
+            check(out.endsWith("\n")) { "seed=$seed 输出无换行结尾\n$src" }
+            // 空字符串 print 只产换行;只去最后一个分隔符,不能用 trimEnd(会吃掉空行)
+            val lines = out.split("\n").dropLast(1)
             check(lines.size % 2 == 0) { "seed=$seed 输出行数非偶数\n$src" }
             for (i in lines.indices step 2) {
                 assertEquals(lines[i], lines[i + 1], "seed=$seed 差分分叉（第 ${i / 2 + 1} 对）\n$src")

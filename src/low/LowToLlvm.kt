@@ -758,7 +758,7 @@ class LowToLlvm(
                 LowBinOp.SDiv -> m.intDiv(l, r, "bin")
                 LowBinOp.UDiv -> m.intUDiv(l, r, "bin")
                 LowBinOp.SRem -> m.intRem(l, r, "bin")
-                LowBinOp.URem -> m.intRem(l, r, "bin") // 语言暂无取模;URem 语义待其加入时接 LLVMBuildURem
+                LowBinOp.URem -> m.intURem(l, r, "bin")
                 LowBinOp.Shl -> m.intShl(l, r, "bin")
                 LowBinOp.LShr -> m.intLShr(l, r, "bin")
                 LowBinOp.AShr -> m.intAShr(l, r, "bin")

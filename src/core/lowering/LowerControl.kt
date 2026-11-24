@@ -111,7 +111,7 @@ internal fun CoreToLow.FunctionLowering.lowerAssignStmt(stmt: CoreAssignStmt) {
     }
 }
 
-/** 名字赋值:对象是值语义覆盖(先释放旧引用再接管);Result 逐臂释放/保留。 */
+/** 名字赋值:对象是值语义覆盖(先 retain 新值再释放旧引用,自赋值安全);Result 逐臂释放/保留。 */
 private fun CoreToLow.FunctionLowering.assignName(t: CoreNameLValue, stmt: CoreAssignStmt) {
     val slot = slots[t.name]
         ?: error("CoreToLow: 未知赋值目标 ${t.name}")
@@ -127,18 +127,21 @@ private fun CoreToLow.FunctionLowering.assignName(t: CoreNameLValue, stmt: CoreA
         return
     }
     if (isObj(sema)) {
-        // 值语义覆盖：先释放槽里的旧引用，再接管新值。
+        // 值语义覆盖：先 retain 新值再释放槽里的旧引用——自赋值(v = v)下
+        // 新值与旧值同指针,先释放会 UAF(分配器复用后崩溃)。
         val ty = ctx.lowTypeOf(sema)
+        val newVal = takeOwnership(v, sema)
         val old = builder.temp(ty)
         builder.emit(LowLoad(old, slot, ty))
         release(old, ty)
-        builder.emit(LowStore(slot, takeOwnership(v, sema)))
+        builder.emit(LowStore(slot, newVal))
     } else if (sema is SemaType.Or && ctx.lowTypeOf(sema) is LowType.Result) {
+        // 同样先 retain 新值再释放旧值(自赋值 r = r 时 payload 同指针)
         val ty = ctx.lowTypeOf(sema) as LowType.Result
+        if (!v.owned) retainResult(v.value, ty, sema)
         val old = builder.temp(ty)
         builder.emit(LowLoad(old, slot, ty))
         releaseResult(old, ty, sema)
-        if (!v.owned) retainResult(v.value, ty, sema)
         builder.emit(LowStore(slot, v.value))
     } else {
         builder.emit(LowStore(slot, v.value))
