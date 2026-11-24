@@ -2,6 +2,7 @@ package lumos.standard.parse
 
 import lumos.parse.LumosLexer
 import lumos.parse.LumosParser
+import lumos.ast.VariadicSpec
 import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.Span
@@ -147,11 +148,18 @@ class AstBuilder {
         }
         // ffi 声明体可选:外部声明无体时用空块
         val actualBody = if (body != null) fnBody(body) else Block(emptyList(), span(nameTok))
+        // vararg 尾位:`...: T` 同型 / 裸 `...`(仅 ffi 合法,Check 拦截普通函数)。
+        val variadic = when {
+            params?.ELLIPSIS() == null -> VariadicSpec.None
+            params.type() != null -> VariadicSpec.Typed(type(params.type()))
+            else -> VariadicSpec.Bare
+        }
         return FunDecl(
             pub = pub,
             color = color,
             name = name,
             params = params?.param()?.map { param(it) } ?: emptyList(),
+            variadic = variadic,
             returnType = ret?.let { type(it) },
             body = actualBody,
             span = span(nameTok),

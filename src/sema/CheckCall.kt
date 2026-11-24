@@ -302,6 +302,28 @@ internal fun Check.builtinCall(
     return SemaType.Error
 }
 
+/** 裸 vararg 尾实参:必须是 C 提升后形态(i32/i64/u32/u64/f64/指针);字面量物化 i32。 */
+internal fun Check.checkBareVarargArg(arg: StandardExpr) {
+    val t = expr(arg, expected = SemaType.I32)
+    if (t is SemaType.PseudoInt) {
+        arg.type = settlePseudo(t) { ty -> materializeExpr(arg, ty) }
+        return
+    }
+    val ok = when (t) {
+        is SemaType.Bits -> t.width == 32 || t.width == 64 ||
+            (t.arith == NumArith.Float && t.width == 64)
+        is SemaType.Addr, is SemaType.Ptr -> true
+        else -> false
+    }
+    if (!ok) {
+        diagnostics.error(
+            Category.Type, arg.span,
+            "裸 vararg 尾实参须为 i32/u32/i64/u64/f64 或指针(已是 C 默认实参提升后形态);" +
+                "窄型请显式加宽,字符串/对象不可直传(实际 ${TypeDisplay.type(t)})",
+        )
+    }
+}
+
 /** print 是 act:参数限数值(非仅按位)/string/char/name/bool。 */
 internal fun Check.printCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
     noteActEffect(expr.span, "fun 不能调用 act（print）")
@@ -490,7 +512,19 @@ internal fun Check.directCall(
     if (fn.immediate && !allowImmediate) {
         diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 wrap")
     }
-    if (args.size != fn.params.size) {
+    if (sym.isVariadic) {
+        // vararg ffi:固定前缀逐个期望;尾实参按形态(同型 expect / 裸提升白域)。
+        if (args.size < fn.params.size) {
+            diagnostics.error(Category.Type, expr.span, "$name 期望至少 ${fn.params.size} 个参数")
+        }
+        val tail = args.drop(fn.params.size)
+        val tailTy = sym.variadicTail
+        if (tailTy != null) {
+            tail.forEach { expect(it.span, tailTy, expr(it, expected = tailTy)) }
+        } else {
+            tail.forEach { checkBareVarargArg(it) }
+        }
+    } else if (args.size != fn.params.size) {
         diagnostics.error(Category.Type, expr.span, "$name 期望 ${fn.params.size} 个参数")
     }
     val kinds = sym.paramKinds

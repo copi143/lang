@@ -610,11 +610,17 @@ class LowCheck(private val module: LowModule) {
                 val fn = typeOf(inst.callee) as? LowType.Func
                 check(fn != null) { "LowCheck: $where 的被调者必须是函数引用" }
                 if (fn != null) {
-                    check(fn.params.size == inst.args.size) {
-                        "LowCheck: $where 的调用实参数 ${inst.args.size} 与形参数 ${fn.params.size} 不一致"
+                    if (fn.vararg) {
+                        check(inst.args.size >= fn.params.size) {
+                            "LowCheck: $where 的 vararg 调用实参数 ${inst.args.size} 少于固定形参数 ${fn.params.size}"
+                        }
+                    } else {
+                        check(fn.params.size == inst.args.size) {
+                            "LowCheck: $where 的调用实参数 ${inst.args.size} 与形参数 ${fn.params.size} 不一致"
+                        }
                     }
                     inst.args.forEachIndexed { i, a ->
-                        checkOperand(a, fn.params[i], where, "第 $i 个实参")
+                        if (i < fn.params.size) checkOperand(a, fn.params[i], where, "第 $i 个实参")
                     }
                     inst.result?.let { r ->
                         check(compatible(fn.ret, r.type)) {

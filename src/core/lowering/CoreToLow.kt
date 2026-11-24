@@ -678,6 +678,7 @@ class CoreToLow {
             params = params,
             ret = retLow,
             ffiPlan = FfiSigPlan(args = argPlans, ret = plan.ret),
+            isVariadic = coreFun.isVariadic,
         )
     }
 
@@ -759,6 +760,7 @@ class CoreToLow {
                     blocks = emptyList(),
                     isClosureBody = false,
                     isFfi = true,
+                    isVariadic = coreFun.isVariadic,
                 )
             }
             builder.position(builder.newLabel("entry"))
@@ -1098,6 +1100,8 @@ internal data class Sig(
     val ret: LowType?,
     /** ffi 函数的 SysV 展开计划(非 ffi 函数为 null)。 */
     val ffiPlan: FfiSigPlan? = null,
+    /** vararg(仅 ffi):调用点的 callee 函数类型按 vararg 发出。 */
+    val isVariadic: Boolean = false,
 )
 
 /** 表达式求值结果：owned 表示调用方拿到的是新引用（需要时可直接转移）。 */

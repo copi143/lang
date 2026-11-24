@@ -139,6 +139,7 @@ SEMI: ';';
 // 括号对:() 与 [] 维护深度(括号内换行隐藏),#[ 同为开括号家族,#{ 不计。
 LPAREN: '(' { bracketDepth++; };
 RPAREN: ')' { if (bracketDepth > 0) bracketDepth--; };
+ELLIPSIS: '...';
 LSHARPBRACK: '#[' { bracketDepth++; };
 LSHARPLBRACE: '#{';
 LBRACK: '[' { bracketDepth++; };

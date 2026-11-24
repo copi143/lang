@@ -72,7 +72,9 @@ genericParams: LBRACK genericParam (COMMA genericParam)* RBRACK;
 genericParam: NAME (COLON constraint)?;
 constraint: qualifiedName (PLUS qualifiedName)*;
 
-paramList: LPAREN (param (COMMA param)*)? RPAREN;
+// vararg 尾位(仅 ffi 声明合法,Check 层拦截普通 fun/act):
+// `...: T` 同型尾参(逐个 expect T);裸 `...` 按 C 默认实参提升白域传递。
+paramList: LPAREN (param (COMMA param)*)? (COMMA ELLIPSIS (COLON type)?)? RPAREN;
 
 param
     : VAR NAME COLON type

@@ -30,6 +30,8 @@ data class LowFunction(
     val isClosureBody: Boolean,
     /** ffi 外部函数:名字直译 LLVM,不加 `fn_` 前缀,无函数体则仅生成声明。 */
     val isFfi: Boolean = false,
+    /** vararg(仅 ffi):declare 与调用点都按 vararg 函数类型发出。 */
+    val isVariadic: Boolean = false,
 )
 
 data class LowParam(

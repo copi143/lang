@@ -965,7 +965,7 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
     builder.emit(
         LowCall(
             result = result,
-            callee = LowFuncRef(fnName, LowType.Func(sig.params.map { it.type }, sig.ret)),
+            callee = LowFuncRef(fnName, LowType.Func(sig.params.map { it.type }, sig.ret, sig.isVariadic)),
             args = expanded,
         ),
     )

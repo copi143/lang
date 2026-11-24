@@ -5,6 +5,7 @@ import lumos.ast.core.CoreExpr
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreParam
 import lumos.shared.diag.InternalCompilerError
+import lumos.ast.BindKind
 
 /** 一个运行时形参与其实参的配对。 */
 internal data class CoreRuntimeArgument(
@@ -23,7 +24,10 @@ internal fun projectRuntimeArguments(
     sourceArgs: List<CoreExpr>,
     stage: String,
 ): List<CoreRuntimeArgument> {
-    if (sourceArgs.size != fn.sourceParams.size) {
+    // vararg ffi:固定前缀之外的可变尾实参照原样直传(无投影标记)。
+    if (sourceArgs.size < fn.sourceParams.size ||
+        (!fn.isVariadic && sourceArgs.size != fn.sourceParams.size)
+    ) {
         throw InternalCompilerError(
             stage = stage,
             invariant = "core-call-arg-projection",
@@ -31,7 +35,9 @@ internal fun projectRuntimeArguments(
             detail = "函数 ${fn.name} 有 ${fn.sourceParams.size} 个源级形参，但调用点给出 ${sourceArgs.size} 个实参",
         )
     }
-    val projected = fn.sourceParams.zip(sourceArgs).filterNot { (param, _) -> param.type is SemaType.Mark }
+    val fixed = sourceArgs.take(fn.sourceParams.size)
+    val tail = sourceArgs.drop(fn.sourceParams.size)
+    val projected = fn.sourceParams.zip(fixed).filterNot { (param, _) -> param.type is SemaType.Mark }
     val runtimeParams = fn.params
     val aligned = projected.size == runtimeParams.size && projected.zip(runtimeParams).all { (source, runtime) ->
         source.first.type == runtime.type && source.first.kind == runtime.kind
@@ -44,5 +50,14 @@ internal fun projectRuntimeArguments(
             detail = "函数 ${fn.name} 的源级形参投影与运行时形参不一致",
         )
     }
-    return projected.mapIndexed { index, (_, expr) -> CoreRuntimeArgument(runtimeParams[index], expr) }
+    val result = projected.mapIndexed { index, (_, expr) -> CoreRuntimeArgument(runtimeParams[index], expr) }
+        .toMutableList()
+    // vararg 尾实参:无对应形参声明,以哑运行时形参(Val 传递)挂尾部。
+    for (extra in tail) {
+        result += CoreRuntimeArgument(
+            CoreParam("__vararg", extra.type, BindKind.Val),
+            extra,
+        )
+    }
+    return result
 }

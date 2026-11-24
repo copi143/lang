@@ -69,6 +69,8 @@ data class CoreFunction(
     val failPlanViolation: Boolean? = null,
     /** ffi 外部函数:由后端生成 LLVM 外部声明,不加 `fn_` 前缀。 */
     val isFfi: Boolean = false,
+    /** vararg 尾位(仅 ffi;Desugar 从 FunDecl 穿入,下降据此发 vararg 函数类型)。 */
+    val isVariadic: Boolean = false,
 )
 
 /** Core 分析 pass 的完成状态；每个标记只由对应 pass 写入。 */

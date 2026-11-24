@@ -278,6 +278,10 @@ internal fun CoreToLow.FunctionLowering.expandFfiArgs(
             }
         }
     }
+    // vararg 尾实参:超出计划之外的实参照原样直传(Check 已物化为 C 提升后形态)。
+    for (i in plan.args.size until argValues.size) {
+        expanded += argValues[i]
+    }
     return expanded to sretBuf
 }
 

@@ -28,6 +28,8 @@ data class FunDecl(
     val color: Color,
     override val name: String,
     val params: List<Param>,
+    /** vararg 尾位(仅 ffi):null = 无;Some(type) = `...: T` 同型;Bare 裸 `...`。 */
+    val variadic: VariadicSpec = VariadicSpec.None,
     val returnType: TypeAst?,
     val body: Block,
     override val span: Span,
@@ -162,3 +164,12 @@ data class MarkDecl(
     override val span: Span,    /** pub 声明:进入文件导出面;默认私有。 */
     val pub: Boolean = false,
 ) :  Decl
+
+/** ffi vararg 尾位形态:无 / 同型 `...: T` / 裸 `...`(C 默认实参提升白域)。 */
+sealed interface VariadicSpec {
+    object None : VariadicSpec
+    /** 同型尾参:0..n 个,全部 T(字面量经期望物化)。 */
+    data class Typed(val type: TypeAst) : VariadicSpec
+    /** 裸尾参:实参须已是提升后形态(i32/i64/u32/u64/f64/指针;窄型与对象点名拒绝)。 */
+    object Bare : VariadicSpec
+}

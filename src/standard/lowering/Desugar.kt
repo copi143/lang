@@ -75,6 +75,7 @@ class Desugar(
                     InlinePolicy.Normal
                 },
                 isFfi = decl.isFfi,
+                isVariadic = decl.isFfi && decl.variadic != VariadicSpec.None,
             )
         }
         return CoreProgram(

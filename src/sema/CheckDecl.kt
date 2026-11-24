@@ -77,6 +77,13 @@ internal fun Check.registerDecls(program: Program) {
 
                 is FunDecl -> if (decl.isFfi) {
                     // ffi 外部函数:拒绝泛型、契约实现位名;检查参数/返回类型;注册签名,不检查函数体。
+                    if (decl.variadic != VariadicSpec.None) {
+                        val tailTy = (decl.variadic as? VariadicSpec.Typed)?.type
+                        if (tailTy != null) {
+                            val resolved = resolveType(tailTy)
+                            ffiTypeOk(resolved, tailTy.span)
+                        }
+                    }
                     if (decl.name.contains('.')) {
                         diagnostics.error(Category.Name, decl.span, "ffi 函数不支持契约实现位名: ${decl.name}")
                     } else if (!C_IDENT_REGEX.matches(decl.name)) {
@@ -116,8 +123,16 @@ internal fun Check.registerDecls(program: Program) {
                             decl.color,
                             decl.params.map { it.kind },
                             isFfi = true,
+                            isVariadic = decl.variadic != VariadicSpec.None,
+                            variadicTail = (decl.variadic as? VariadicSpec.Typed)
+                                ?.type?.let { resolveType(it) },
                         ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
                     }
+                } else if (decl.variadic != VariadicSpec.None) {
+                    diagnostics.error(
+                        Category.Unimplemented, decl.span,
+                        "vararg 尾位只在 ffi 声明中合法(语言内函数元数恒定;接收可变实参推迟)",
+                    )
                 } else if (decl.name.contains('.')) {
                     implDecls += decl
                 } else if (decl.genericParams.isEmpty()) {

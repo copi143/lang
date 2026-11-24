@@ -54,6 +54,9 @@ data class FunSymbol(
     override var declFile: String? = null,
     /** ffi 外部函数:名字直译 LLVM,不加 `fn_` 前缀。 */
     val isFfi: Boolean = false,
+    /** vararg 尾位(仅 ffi):同型 `...: T` 时为尾型;裸 `...` 时 isVariadic 且 tail=null。 */
+    val isVariadic: Boolean = false,
+    val variadicTail: SemaType? = null,
 ) : Symbol
 
 data class StructSymbol(

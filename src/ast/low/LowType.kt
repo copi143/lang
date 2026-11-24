@@ -33,7 +33,8 @@ sealed interface LowType {
 
     data class Struct(val name: String, val fields: List<LowType>) : LowType
     data class Array(val elem: LowType, val size: kotlin.Int) : LowType
-    data class Func(val params: List<LowType>, val ret: LowType?) : LowType
+    /** vararg 位(仅 ffi declare/调用;实参照常列出,ABI 归 LLVM)。 */
+    data class Func(val params: List<LowType>, val ret: LowType?, val vararg: Boolean = false) : LowType
 
     /** Result 的结构化表示：tag / ok / err 三个字段。 */
     data class Result(val ok: LowType, val err: LowType) : LowType

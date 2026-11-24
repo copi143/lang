@@ -658,7 +658,9 @@ class CoreVerifier(private val program: CoreProgram) {
         if (symbol is BuiltinSymbol) return
         val fnType = symbol.type as? SemaType.Fun ?: return
 
-        if (expr.args.size != fnType.params.size) {
+        // vararg ffi:实参不少于固定前缀(Check 已逐位检查尾实参)。
+        val variadic = (symbol as? FunSymbol)?.isVariadic == true
+        if (expr.args.size < fnType.params.size || (!variadic && expr.args.size != fnType.params.size)) {
             fail(
                 stage,
                 "core-call-arity",

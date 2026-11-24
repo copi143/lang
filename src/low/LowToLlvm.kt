@@ -163,7 +163,7 @@ class LowToLlvm(
 
         is LowType.Ptr -> m.ptr // opaque；pointee 仅用于校验
         is LowType.Result -> m.structType(listOf(m.i32, lowType(t.ok), lowType(t.err)))
-        is LowType.Func -> m.typeFunction(t.ret?.let { lowType(it) } ?: m.void, t.params.map { lowType(it) })
+        is LowType.Func -> m.typeFunction(t.ret?.let { lowType(it) } ?: m.void, t.params.map { lowType(it) }, vararg = t.vararg)
         is LowType.Struct -> m.structType(t.fields.map { lowType(it) }) // 仅作 pointee/校验用
         is LowType.Array -> m.arrayType(lowType(t.elem), t.size)
         is LowType.Vector -> error("LowToLlvm: 向量翻译未实现")
@@ -194,7 +194,11 @@ class LowToLlvm(
 
     private fun declareUserFunctions() {
         for (fn in module.functions) {
-            val ty = m.typeFunction(fn.ret?.let { lowType(it) } ?: m.void, fn.params.map { lowType(it.type) })
+            val ty = m.typeFunction(
+                fn.ret?.let { lowType(it) } ?: m.void,
+                fn.params.map { lowType(it.type) },
+                vararg = fn.isVariadic,
+            )
             // ffi 外部函数名字直译 LLVM，不加 `fn_` 前缀；普通函数加 `fn_` 前缀。
             val llvmName = if (fn.isFfi) fn.name else "fn_${fn.name}"
             val llvmFn = m.addFunction(llvmName, ty) to ty
