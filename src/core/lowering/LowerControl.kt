@@ -151,6 +151,36 @@ private fun CoreToLow.FunctionLowering.assignName(t: CoreNameLValue, stmt: CoreA
 /** 数组元素写:变异点,先按需 COW;对象元素经 rt_set_slot_obj(retain 新/释放旧),
  *  标量经 rt_array_slot 定址后类型化 store。 */
 private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: CoreAssignStmt) {
+    val recvTy = lvalueSemaType(t.receiver)
+    if (recvTy is SemaType.Map) {
+        // Map 写下标:插入或覆盖。v1 仅局部绑定根(Check 已限制);嵌套容器点名。
+        val nameLv = t.receiver as? CoreNameLValue
+            ?: error("CoreToLow: 容器下标写目标应已在 Check 限制为绑定")
+        val slot = slots.getValue(nameLv.name)
+        val curMap = builder.temp(objPtr)
+        builder.emit(LowLoad(curMap, slot, objPtr))
+        val cowed = builder.temp(objPtr)
+        callRt(cowed, "rt_map_cow", listOf(curMap))
+        builder.emit(LowStore(slot, cowed))
+        val keyObj = boxKey(lowerExpr(t.index), recvTy.key)
+        val vLV = lowerExpr(stmt.value)
+        val valueIsObj = ctx.isObjSema(recvTy.value)
+        val cell = builder.alloca(LowI64, "map.v")
+        if (valueIsObj) {
+            builder.emit(LowStore(cell, vLV.value))
+        } else {
+            val cellTyped = builder.temp(LowType.Ptr(LowI64))
+            builder.emit(LowCast(cellTyped, cell, LowType.Ptr(LowI64), LowCastKind.BitCast))
+            val widened = widenScalarTo64(vLV, recvTy.value)
+            builder.emit(LowStore(cellTyped, widened))
+        }
+        val newMap = builder.temp(objPtr)
+        callRt(newMap, "rt_map_slot", listOf(cowed, keyObj.value, cell))
+        builder.emit(LowStore(slot, newMap))
+        if (keyObj.owned) release(keyObj.value, objPtr)
+        if (vLV.owned && valueIsObj) release(vLV.value, ctx.lowTypeOf(recvTy.value))
+        return
+    }
     val arr = mutationBase(t.receiver, stmt)
     val idx = lowerExpr(t.index).value
     val elem = arrayElemSemaOf(t.receiver)

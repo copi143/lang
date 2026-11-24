@@ -196,6 +196,12 @@ data class DerefExpr(val receiver: StandardExpr, override val span: Span) : Stan
 /** 身份盒构造 mut(v):新分配一个 mut(T) 单槽盒并装入 v。 */
 data class MutNewExpr(val value: StandardExpr, override val span: Span) : StandardExpr()
 
+/** Map 字面量 #[k: v, ...]:值语义 COW 哈希表;Check 定键值型。 */
+data class MapLit(
+    val entries: List<Pair<StandardExpr, StandardExpr>>,
+    override val span: Span,
+) : StandardExpr()
+
 /** 元组构造 (e1, e2, ...):Check 回填合成 struct 名([typeName])。 */
 data class TupleExpr(
     var typeName: String?,

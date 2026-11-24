@@ -135,6 +135,7 @@ class CoreLastUseTest : LumosTest() {
         is CoreTagExpr -> countExpr(expr.value)
         is CorePayloadExpr -> countExpr(expr.value)
         is CoreMutNewExpr -> countExpr(expr.value)
+        is CoreMapLit -> expr.entries.sumOf { countExpr(it.first) + countExpr(it.second) }
 
         is CoreBinaryExpr -> countExpr(expr.left) + countExpr(expr.right)
         is CoreUnaryMinus -> countExpr(expr.inner)

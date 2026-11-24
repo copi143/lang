@@ -645,11 +645,23 @@ class AstBuilder {
 
         ctx.TRUE() != null -> BoolLit(true, span(ctx))
         ctx.FALSE() != null -> BoolLit(false, span(ctx))
-        ctx.arrayLit() != null -> ArrayLit(
-            ctx.arrayLit().NAME()?.text,
-            ctx.arrayLit().expr().map { expr(it) },
-            span(ctx),
-        )
+        ctx.arrayLit() != null -> {
+            val al = ctx.arrayLit()
+            when {
+                // 冒号形态 = Map 字面量(#[k: v] / #[:] 空表);否则数组。
+                al.mapEntry().isNotEmpty() -> MapLit(
+                    al.mapEntry().map { me -> expr(me.expr(0)) to expr(me.expr(1)) },
+                    span(ctx),
+                )
+
+                al.COLON() != null -> MapLit(emptyList(), span(ctx))
+                else -> ArrayLit(
+                    al.NAME()?.text,
+                    al.expr().map { expr(it) },
+                    span(ctx),
+                )
+            }
+        }
         ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
         ctx.ifExpr() != null -> ifExpr(ctx.ifExpr())
         ctx.FAIL() != null -> FailExpr(ctx.expr()?.let { expr(it) }, span(ctx))

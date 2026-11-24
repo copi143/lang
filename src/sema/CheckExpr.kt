@@ -117,6 +117,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is CallExpr -> call(expr, allowImmediate, expected)
         is NewExpr -> newExpr(expr)
         is ArrayLit -> arrayLit(expr, expected)
+        is MapLit -> mapLit(expr, expected)
         is MatchExpr -> matchExpr(expr, expected)
         is CatchExpr -> catchExpr(expr, expected)
         is IfExpr -> ifExpr(expr, expected)
@@ -669,9 +670,15 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
 
 internal fun Check.indexExpr(expr: IndexExpr): SemaType {
     val recv = expr(expr.receiver)
+    if (recv is SemaType.Map) {
+        // Map 读下标:返回 V or MapErr(缺失经 or 机制处理;键型期望)。
+        val key = expr(expr.index, expected = recv.key)
+        expect(expr.index.span, recv.key, key)
+        return SemaType.Or(recv.value, SemaType.Variant("MapErr"))
+    }
     expect(expr.index.span, SemaType.I32, expr(expr.index, expected = SemaType.I32))
     return if (recv !is SemaType.Array && recv != SemaType.Str) {
-        diagnostics.error(Category.Type, expr.span, "只能对数组或 string 取下标")
+        diagnostics.error(Category.Type, expr.span, "只能对数组、string 或 Map 取下标")
         SemaType.Error
     } else elemType(recv)
 }
@@ -724,6 +731,7 @@ internal fun Check.adaptLiteral(e: StandardExpr, target: SemaType.Bits): SemaTyp
 /** `==`/`!=` 按内容比较的类型域:bool 与对象(string/数组/struct/variant)
  *  加标量回退(数值对通常已走 promoteCompare,此处的标量是同型兜底)。 */
 internal fun Check.comparableByContent(t: SemaType): Boolean =
+    t is SemaType.Map ||
     t == SemaType.Bool || t == SemaType.Str ||
             (t is SemaType.Array && !identityType(t.elem) && comparableByContent(t.elem)) ||
             (t is SemaType.Struct && !hasIdentityField(t) && !identityType(t)) ||
@@ -954,6 +962,64 @@ internal fun Check.newExpr(expr: NewExpr): SemaType {
 }
 
 /** 数组字面量:元素类型按 显式标注 > 上下文期望 > 首元素 推断;空数组必须可推断。 */
+internal fun Check.mapLit(expr: MapLit, expected: SemaType?): SemaType {
+    val expectedMap = expected as? SemaType.Map
+    val pairs = expr.entries.map { (k, v) ->
+        // 期望传播仅取自标注的 Map 期望(键/值各自);字面量按期望协同。
+        val kt0 = expr(k, expected = expectedMap?.key)
+        val kt = if (kt0 is SemaType.PseudoInt) {
+            settlePseudo(kt0) { t -> materializeExpr(k, t) }.also { k.type = it }
+        } else kt0
+        val vt0 = expr(v, expected = expectedMap?.value)
+        val vt = if (vt0 is SemaType.PseudoInt) {
+            settlePseudo(vt0) { t -> materializeExpr(v, t) }.also { v.type = it }
+        } else vt0
+        kt to vt
+    }
+    if (pairs.isEmpty()) {
+        // 空表:有期望(标注/目标型)即按期望定型;无期望点名。
+        if (expectedMap == null) {
+            diagnostics.error(
+                Category.Type, expr.span,
+                "空 Map 字面量需要类型上下文(标注或期望)",
+            )
+            return SemaType.Error
+        }
+        return SemaType.Map(expectedMap.key, expectedMap.value)
+    }
+    val kt = pairs.first().first
+    val vt = pairs.first().second
+    // 同质约束:各键/值与首位一致(字面量已按首位协同,余者必须精确匹配)。
+    for (i in 1 until pairs.size) {
+        val kNode = expr.entries[i].first
+        val vNode = expr.entries[i].second
+        val kTy = pairs[i].first
+        val vTy = pairs[i].second
+        if (kTy != kt) {
+            diagnostics.error(
+                Category.Type, kNode.span,
+                "Map 字面量的键类型不一致:${TypeDisplay.type(kt)} 与 ${TypeDisplay.type(kTy)}",
+            )
+            return SemaType.Error
+        }
+        if (vTy != vt) {
+            diagnostics.error(
+                Category.Type, vNode.span,
+                "Map 字面量的值类型不一致:${TypeDisplay.type(vt)} 与 ${TypeDisplay.type(vTy)}",
+            )
+            return SemaType.Error
+        }
+    }
+    if (!isMapKeySema(kt)) {
+        diagnostics.error(
+            Category.Type, expr.span,
+            "Map 的键必须是标量或 string(得到 ${TypeDisplay.type(kt)};结构化键未支持)",
+        )
+        return SemaType.Error
+    }
+    return SemaType.Map(kt, vt)
+}
+
 internal fun Check.arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
     val annotated = expr.elemTypeName?.let { resolveType(NamedType(it, emptyList(), expr.span)) }
     if (annotated != null && annotated !is SemaType.Error && !annotated.isArrayElemAllowed) {

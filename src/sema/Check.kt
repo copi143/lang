@@ -117,6 +117,11 @@ class Check(internal val diagnostics: DiagnosticBag) {
                     listOf(VariantDecl("invalid", null, Span.none)),
                     Span.none
                 ),
+                VariantTypeDecl(
+                    "MapErr",
+                    listOf(VariantDecl("missing", null, Span.none)),
+                    Span.none
+                ),
             ) + p.decls
         )
         // 预导入物化:内建符号进函数名录(用户同名声明 = shadow 覆盖,

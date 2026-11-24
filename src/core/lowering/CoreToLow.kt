@@ -90,6 +90,16 @@ class CoreToLow {
         "rt_new_array" to LowType.Func(listOf(LowI32, LowI32), LowType.Ptr(null)),
         "rt_new_obj_array" to LowType.Func(listOf(LowI32), LowType.Ptr(null)),
         "rt_retain" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_map_new" to LowType.Func(listOf(LowI32, LowI32), LowType.Ptr(null)),
+        "rt_map_cow" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_map_slot" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null), LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_map_get" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null), LowType.Ptr(null), LowI32, LowI32), LowI32),
+        "rt_map_len" to LowType.Func(listOf(LowType.Ptr(null)), LowI32),
+        "rt_map_has" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_map_keys" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), LowType.Ptr(null)),
+        "rt_map_box_i" to LowType.Func(listOf(LowI32, LowI32, LowI64), LowType.Ptr(null)),
+        "rt_map_box_str" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_map_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
         "rt_fabs" to LowType.Func(listOf(LowF64), LowF64),
         "rt_sub_str" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), LowType.Ptr(null)),
         "rt_cat_arrays" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null), LowI32), LowType.Ptr(null)),
@@ -490,7 +500,7 @@ class CoreToLow {
 
     /** 托管对象类型判定（CoreToLow 级；FunctionLowering.isObj 委托到此）。 */
     internal fun isObjSema(type: SemaType): Boolean = when (type) {
-        SemaType.Str, is SemaType.Array, is SemaType.Mut -> true
+        SemaType.Str, is SemaType.Array, is SemaType.Mut, is SemaType.Map -> true
         is SemaType.Struct -> true
         is SemaType.Fun -> true // 闭包是 rt 堆对象（RT_CLOSURE 的 free 自带 env 回收）
         is SemaType.Variant -> type.name !in flatVariants
@@ -1044,8 +1054,8 @@ class CoreToLow {
         // Self 只存在于契约身份签名;实现注册时已被具体类型替换(到达即 bug)。
         SemaType.Self -> error("CoreToLow: 契约 Self 占位泄漏到下降层")
         SemaType.AnyObj -> LowType.Ptr(null)
-        // 身份盒 mut(T):运行时单槽对象,低层统一 obj 指针。
-        is SemaType.Mut -> LowType.Ptr(null)
+        // 身份盒 mut(T) / 元组容器 Map:运行时对象,低层统一 obj 指针。
+        is SemaType.Mut, is SemaType.Map -> LowType.Ptr(null)
         // Bits 统一映射:整数 Int(width)、浮点 Float(width);
         // 符号性/类别由 cast kind 显式携带(LowType 只描述存储形态)。
         is SemaType.Bits ->

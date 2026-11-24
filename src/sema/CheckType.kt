@@ -35,6 +35,21 @@ internal fun Check.warnRedundantParenType(ast: ParenType) {
     }
 }
 
+/** Map 键域(§7.2:相等与 hash 一致的不可变值;v1 = 非浮点标量与 string;
+ *  浮点键因位型相等歧义拒绝,结构化键待后续)。 */
+internal fun isMapKeySema(t: SemaType): Boolean = when (t) {
+    is SemaType.Bits -> t.arith != NumArith.Float
+    SemaType.Bool, SemaType.Char, SemaType.Str -> true
+    else -> false
+}
+
+/** Map 值域(v1 = ≤64 位整型标量/string/对象;浮点值与 i128 值待 or 消费对齐)。 */
+internal fun isMapValueSema(t: SemaType): Boolean = when (t) {
+    is SemaType.Bits -> t.arith != NumArith.Float && t.width <= 64
+    SemaType.Str -> true
+    else -> t.isObjType
+}
+
 internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): SemaType = when (ast) {
     is TupleType -> {
         val elems = ast.args.map { resolveType(it) }
@@ -142,6 +157,31 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
             resolvedName in marks -> SemaType.Mark(resolvedName)
 
             // 预导入别名兜底。
+            effectiveName == "Map" -> {
+                if (ast.args.size != 2) {
+                    diagnostics.error(Category.Type, ast.span, "Map 必须有两个类型参数 Map[K, V]")
+                    SemaType.Error
+                } else {
+                    val k = resolveType(ast.args[0])
+                    val v = resolveType(ast.args[1])
+                    if (!isMapKeySema(k)) {
+                        diagnostics.error(
+                            Category.Type, ast.span,
+                            "Map 的键必须是标量或 string(得到 ${TypeDisplay.type(k)};结构化键未支持)",
+                        )
+                        return SemaType.Error
+                    }
+                    if (!isMapValueSema(v)) {
+                        diagnostics.error(
+                            Category.Type, ast.span,
+                            "Map 的值暂不支持 ${TypeDisplay.type(v)}(≤64 位整型/string/对象;浮点与 i128 待 or 消费对齐)",
+                        )
+                        return SemaType.Error
+                    }
+                    SemaType.Map(k, v)
+                }
+            }
+
             effectiveName == "Result" -> {
                 if (ast.args.size != 2) {
                     diagnostics.error(Category.Result, ast.span, "Result 必须有两个类型参数 Result[T, E]")

@@ -22,7 +22,7 @@ internal val SemaType.isArrayElemAllowed: Boolean
 /** 对象类型(堆槽、引用计数语义):string/数组/struct/variant/闭包。 */
 internal val SemaType.isObjType: Boolean
     get() = this is SemaType.Struct || this is SemaType.Variant || this is SemaType.Fun ||
-        this is SemaType.Array || this == SemaType.Str || this == SemaType.AnyObj
+        this is SemaType.Array || this is SemaType.Map || this == SemaType.Str || this == SemaType.AnyObj
 
 /** 剥掉句法括号层(ParenType),得到承载实际类型的节点。 */
 internal val TypeAst?.unwrapped: TypeAst?

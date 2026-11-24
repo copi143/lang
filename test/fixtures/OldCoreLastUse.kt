@@ -134,10 +134,11 @@ class OldCoreLastUse(private val program: CoreProgram) {
             }
 
             is CoreDispatchCall -> e.args.forEach(::resolveExpr)
+            is CoreMapLit -> e.entries.forEach { resolveExpr(it.first); resolveExpr(it.second) }
 
             is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit,
             is CoreZeroExpr -> Unit
-            is CoreMutNewExpr -> exprB(e.value)
+            is CoreMutNewExpr -> resolveExpr(e.value)
 
             is CoreTagExpr -> resolveExpr(e.value)
             is CorePayloadExpr -> resolveExpr(e.value)
@@ -368,6 +369,7 @@ class OldCoreLastUse(private val program: CoreProgram) {
             is CoreNameExpr -> useIds[e]?.let { live += it }
             is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit,
             is CoreZeroExpr -> Unit
+            is CoreMapLit -> e.entries.forEach { exprB(it.first); exprB(it.second) }
 
             is CoreTagExpr -> exprB(e.value)
             is CorePayloadExpr -> exprB(e.value)

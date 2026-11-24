@@ -22,6 +22,8 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
         "print" -> lowerPrint(args.single())
         "same" -> lowerSame(args)
         "len" -> lowerLen(args.single())
+        "keys" -> lowerKeys(args.single())
+        "has" -> lowerHas(args)
         "array" -> lowerArrayNew(args.single(), call)
         "abs" -> lowerAbs(args.single())
         "min", "max" -> lowerMinMax(name, args)
@@ -41,6 +43,38 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
         "str" -> lowerStrBuiltin(args.single())
         else -> error("CoreToLow: 内建 $name 下降未实现")
     }
+
+/** keys(m):键数组。标量键 → 平铺数组(盒 payload 拷出);string 键 → RT_REFS。 */
+private fun CoreToLow.FunctionLowering.lowerKeys(arg: CoreExpr): LV {
+    val lowered = lowerExpr(arg)
+    val mapTy = arg.type as? SemaType.Map ?: error("CoreToLow: keys 的接收者不是 Map")
+    val elemIsObj = mapTy.key == SemaType.Str
+    val elemBytes = when (val k = mapTy.key) {
+        is SemaType.Bits -> if (k.width <= 64) 8 else error("CoreToLow: 键宽 ≤64 已在 Check 限制")
+        SemaType.Bool, SemaType.Char -> 4
+        else -> 8
+    }
+    val t = builder.temp(objPtr)
+    callRt(
+        t, "rt_map_keys",
+        listOf(lowered.value, LowConstInt(if (elemIsObj) 1L else 0L, LowI32), LowConstInt(elemBytes.toLong(), LowI32)),
+    )
+    if (lowered.owned) release(lowered.value, objPtr)
+    return LV(t, true)
+}
+
+/** has(m, k):成员判定。 */
+private fun CoreToLow.FunctionLowering.lowerHas(args: List<CoreExpr>): LV {
+    val m = lowerExpr(args[0])
+    val keyObj = boxKey(lowerExpr(args[1]), (args[0].type as? SemaType.Map ?: error("CoreToLow: has 接收者不是 Map")).key)
+    val result = builder.temp(LowI32)
+    callRt(result, "rt_map_has", listOf(m.value, keyObj.value))
+    if (m.owned) release(m.value, objPtr)
+    if (keyObj.owned) release(keyObj.value, objPtr)
+    val b = builder.temp(LowI1)
+    builder.emit(LowCmp(b, LowCmpPred.Ne, result, LowConstInt(0, LowI32)))
+    return LV(b, false)
+}
 
 /** same(a, b):身份同一性 = 指针相等;纯读,实参借用不消费。 */
 private fun CoreToLow.FunctionLowering.lowerSame(args: List<CoreExpr>): LV {
@@ -173,6 +207,11 @@ private fun CoreToLow.FunctionLowering.lowerLen(arg: CoreExpr): LV {
     }
     val lowered = lowerExpr(arg)
     val result = builder.temp(LowI32)
+    if (arg.type is SemaType.Map) {
+        callRt(result, "rt_map_len", listOf(lowered.value))
+        if (lowered.owned) release(lowered.value, objPtr)
+        return LV(result, false)
+    }
     if (arg.type == SemaType.Str) {
         builder.emit(
             LowCall(

@@ -320,6 +320,7 @@ class CoreUniq(private val program: CoreProgram) {
 
     private fun expr(e: CoreExpr): Set<String>? = when (e) {
         is CoreMutNewExpr -> expr(e.value)
+        is CoreMapLit -> e.entries.forEach { expr(it.first); expr(it.second) }.let { emptySet() }
         is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit -> emptySet()
         is CoreStringLit -> emptySet()
         is CoreZeroExpr -> emptySet()

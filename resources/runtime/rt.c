@@ -9,6 +9,7 @@
 #define RT_REFS 1
 #define RT_MIXED 2
 #define RT_CLOSURE 3
+#define RT_MAP 5
 
 typedef struct Closure Closure;
 
@@ -66,6 +67,8 @@ static int32_t mixed_nslots(Obj *o) {
 
 Obj *rt_slot_obj(Obj *o, int32_t i);
 
+static void map_release_entries(Obj *m);
+
 static void rt_free_obj(Obj *o) {
     if (o->flags == RT_REFS) {
         int n = o->payload_size / (int)sizeof(Obj *);
@@ -88,6 +91,8 @@ static void rt_free_obj(Obj *o) {
                 }
             }
         }
+    } else if (o->flags == RT_MAP) {
+        map_release_entries(o);
     } else if (o->flags == RT_CLOSURE) {
         Closure *c = (Closure *)o->payload;
         if (c->drop_env) c->drop_env(c->env);
@@ -694,4 +699,357 @@ void *rt_closure_env(Obj *o) {
     if (!o) die("null closure");
     Closure *c = (Closure *)o->payload;
     return c->env;
+}
+
+/* ---- Map[K, V]:值语义 COW 哈希表(开放寻址;键盒化;无删除) ----
+ * 键盒:{ int32 kind; int32 width; uint64 payload }(kind:0=bool/1=char/2=int/
+ * 3=uint/5=string);string 键的 payload 持字符串引用(等价经 rt_deep_eq)。
+ * 表对象:flags = RT_MAP;payload = { int32 value_is_obj; int32 count;
+ * int32 capacity; int32 pad; { Obj* key; uint64 v[2]; } entries[capacity] }。
+ * 值槽 16 字节(容纳 i128;对象值槽存 Obj*)。set 前必须 rt_map_cow。
+ */
+#define MAP_KIND_BOOL 0
+#define MAP_KIND_CHAR 1
+#define MAP_KIND_INT 2
+#define MAP_KIND_UINT 3
+#define MAP_KIND_STR 5
+#define MAP_ENTRY_BYTES 24
+#define MAP_HEADER_BYTES 16
+
+static uint64_t map_fnv(const void *bytes, size_t n, uint64_t seed) {
+    const unsigned char *p = (const unsigned char *)bytes;
+    uint64_t h = seed;
+    for (size_t i = 0; i < n; i++) {
+        h ^= (uint64_t)p[i];
+        h *= 0x100000001b3ULL;
+    }
+    return h;
+}
+
+static uint64_t map_hash_key(Obj *k) {
+    if (!k) die("null map key");
+    int32_t kind, width;
+    memcpy(&kind, k->payload, 4);
+    memcpy(&width, k->payload + 4, 4);
+    uint64_t seed = ((uint64_t)kind << 32) ^ (uint64_t)(uint32_t)width ^ 0xcbf29ce484222325ULL;
+    if (kind == MAP_KIND_STR) {
+        Obj *s;
+        memcpy(&s, k->payload + 8, sizeof(Obj *));
+        if (!s) die("null map key string");
+        return map_fnv(s->payload, (size_t)s->payload_size, seed);
+    }
+    return map_fnv(k->payload + 8, 16, seed);
+}
+
+static int32_t map_key_eq(Obj *a, Obj *b) {
+    if (a == b) return 1;
+    if (!a || !b) return 0;
+    int32_t ka, wa, kb, wb;
+    memcpy(&ka, a->payload, 4);
+    memcpy(&wa, a->payload + 4, 4);
+    memcpy(&kb, b->payload, 4);
+    memcpy(&wb, b->payload + 4, 4);
+    if (ka != kb || wa != wb) return 0;
+    if (ka == MAP_KIND_STR) {
+        Obj *sa, *sb;
+        memcpy(&sa, a->payload + 8, sizeof(Obj *));
+        memcpy(&sb, b->payload + 8, sizeof(Obj *));
+        return rt_deep_eq(sa, sb);
+    }
+    return memcmp(a->payload + 8, b->payload + 8, 16) == 0;
+}
+
+static int32_t map_cap(Obj *m) {
+    int32_t c;
+    memcpy(&c, m->payload + 8, 4);
+    return c;
+}
+
+static int32_t map_count(Obj *m) {
+    int32_t c;
+    memcpy(&c, m->payload + 4, 4);
+    return c;
+}
+
+static void map_set_count(Obj *m, int32_t n) {
+    memcpy(m->payload + 4, &n, 4);
+}
+
+static unsigned char *map_entry(Obj *m, int32_t i) {
+    return m->payload + MAP_HEADER_BYTES + (size_t)i * MAP_ENTRY_BYTES;
+}
+
+static Obj *map_entry_key(Obj *m, int32_t i) {
+    Obj *k;
+    memcpy(&k, map_entry(m, i), sizeof(Obj *));
+    return k;
+}
+
+static void map_entry_set_key(Obj *m, int32_t i, Obj *k) {
+    memcpy(map_entry(m, i), &k, sizeof(Obj *));
+}
+
+static unsigned char *map_entry_value(Obj *m, int32_t i) {
+    return map_entry(m, i) + 8;
+}
+
+static int32_t map_value_is_obj(Obj *m) {
+    int32_t v;
+    memcpy(&v, m->payload, 4);
+    return v;
+}
+
+static int32_t map_value_bytes(Obj *m) {
+    int32_t v;
+    memcpy(&v, m->payload + 12, 4);
+    return v;
+}
+
+static void map_copy_entries(Obj *dst, Obj *src, int32_t n) {
+    int32_t value_is_obj = map_value_is_obj(dst);
+    for (int32_t i = 0; i < n; i++) {
+        Obj *k = map_entry_key(src, i);
+        if (!k) continue;
+        k->rc++;
+        map_entry_set_key(dst, i, k);
+        memcpy(map_entry_value(dst, i), map_entry_value(src, i), 16);
+        if (value_is_obj) {
+            Obj *v;
+            memcpy(&v, map_entry_value(dst, i), sizeof(Obj *));
+            if (v) v->rc++;
+        }
+    }
+}
+
+Obj *rt_map_new(int32_t value_is_obj, int32_t value_bytes) {
+    int32_t cap = 8;
+    int32_t payload = MAP_HEADER_BYTES + cap * MAP_ENTRY_BYTES;
+    Obj *o = rt_alloc(8, payload, RT_MAP);
+    memcpy(o->payload, &value_is_obj, 4);
+    int32_t zero = 0;
+    memcpy(o->payload + 4, &zero, 4);
+    memcpy(o->payload + 8, &cap, 4);
+    memcpy(o->payload + 12, &value_bytes, 4);
+    for (int32_t i = 0; i < cap; i++) map_entry_set_key(o, i, 0);
+    return o;
+}
+
+Obj *rt_map_clone(Obj *m) {
+    if (!m) die("null map");
+    int32_t cap = map_cap(m);
+    Obj *n = rt_alloc(m->type_id, m->payload_size, RT_MAP);
+    memcpy(n->payload, m->payload, (size_t)m->payload_size);
+    for (int32_t i = 0; i < cap; i++) map_entry_set_key(n, i, 0);
+    map_copy_entries(n, m, cap);
+    return n;
+}
+
+Obj *rt_map_cow(Obj *m) {
+    if (!m) die("null map");
+    if (m->rc <= 1) return m;
+    Obj *n = rt_map_clone(m);
+    rt_release(m);
+    return n;
+}
+
+Obj *rt_map_box_i(int32_t kind, int32_t width, int64_t v) {
+    Obj *o = rt_alloc(7, 24, RT_BLOB);
+    memcpy(o->payload, &kind, 4);
+    memcpy(o->payload + 4, &width, 4);
+    memcpy(o->payload + 8, &v, 8);
+    memset(o->payload + 16, 0, 8);
+    return o;
+}
+
+Obj *rt_map_box_str(Obj *s) {
+    if (!s) die("null string key");
+    Obj *o = rt_alloc(7, 24, RT_BLOB);
+    int32_t kind = MAP_KIND_STR;
+    int32_t width = 0;
+    memcpy(o->payload, &kind, 4);
+    memcpy(o->payload + 4, &width, 4);
+    memcpy(o->payload + 8, &s, sizeof(Obj *));
+    memset(o->payload + 16, 0, 8);
+    s->rc++;
+    return o;
+}
+
+static int32_t map_probe(Obj *m, Obj *key, uint64_t h) {
+    int32_t cap = map_cap(m);
+    int32_t start = (int32_t)(h % (uint64_t)cap);
+    int32_t first_free = -1;
+    for (int32_t step = 0; step < cap; step++) {
+        int32_t i = (start + step) % cap;
+        Obj *k = map_entry_key(m, i);
+        if (!k) {
+            if (first_free < 0) first_free = i;
+            break;
+        }
+        if (map_key_eq(k, key)) return i;
+    }
+    return first_free >= 0 ? -1 - first_free : -1;
+}
+
+static Obj *map_grow(Obj *m) {
+    int32_t old_cap = map_cap(m);
+    int32_t new_cap = old_cap * 2;
+    Obj *n = rt_alloc(m->type_id, MAP_HEADER_BYTES + new_cap * MAP_ENTRY_BYTES, RT_MAP);
+    memcpy(n->payload, m->payload, 4);
+    int32_t zero = 0;
+    memcpy(n->payload + 4, &zero, 4);
+    memcpy(n->payload + 8, &new_cap, 4);
+    memset(n->payload + 12, 0, 4);
+    for (int32_t i = 0; i < new_cap; i++) map_entry_set_key(n, i, 0);
+    int32_t inserted = 0;
+    for (int32_t i = 0; i < old_cap; i++) {
+        Obj *k = map_entry_key(m, i);
+        if (!k) continue;
+        uint64_t h = map_hash_key(k);
+        int32_t j = (int32_t)(h % (uint64_t)new_cap);
+        while (map_entry_key(n, j)) j = (j + 1) % new_cap;
+        map_entry_set_key(n, j, k);
+        memcpy(map_entry_value(n, j), map_entry_value(m, i), 16);
+        inserted++;
+    }
+    map_set_count(n, inserted);
+    rt_release(m);
+    n->rc++;
+    return n;
+}
+
+Obj *rt_map_slot(Obj *m, Obj *key, void *value16) {
+    if (!m || !key) die("null map/key");
+    if (map_count(m) * 4 >= map_cap(m) * 3) m = map_grow(m);
+    uint64_t h = map_hash_key(key);
+    int32_t slot = map_probe(m, key, h);
+    int32_t value_is_obj = map_value_is_obj(m);
+    if (value_is_obj) {
+        /* 对象值:表持有一份(接管调用方传入的引用)。 */
+        Obj *v;
+        memcpy(&v, value16, sizeof(Obj *));
+        if (v) v->rc++;
+    }
+    if (slot >= 0) {
+        if (value_is_obj) {
+            Obj *old;
+            memcpy(&old, map_entry_value(m, slot), sizeof(Obj *));
+            if (old) {
+                old->rc--;
+                if (old->rc == 0) rt_free_obj(old);
+            }
+        }
+        memcpy(map_entry_value(m, slot), value16, 16);
+        return m;
+    }
+    int32_t free_slot = -1 - slot;
+    if (free_slot < 0) die("map probe full");
+    key->rc++;
+    map_entry_set_key(m, free_slot, key);
+    memcpy(map_entry_value(m, free_slot), value16, 16);
+    map_set_count(m, map_count(m) + 1);
+    return m;
+}
+
+int32_t rt_map_get(Obj *m, Obj *key, void *out_value, int32_t ok_bytes, int32_t ok_is_obj) {
+    if (!m || !key) die("null map/key");
+    uint64_t h = map_hash_key(key);
+    int32_t cap = map_cap(m);
+    int32_t start = (int32_t)(h % (uint64_t)cap);
+    for (int32_t step = 0; step < cap; step++) {
+        int32_t i = (start + step) % cap;
+        Obj *k = map_entry_key(m, i);
+        if (!k) break;
+        if (map_key_eq(k, key)) {
+            unsigned char *cell = map_entry_value(m, i);
+            if (ok_is_obj) {
+                Obj *v;
+                memcpy(&v, cell, sizeof(Obj *));
+                if (v) v->rc++;
+                memcpy(out_value, &v, sizeof(Obj *));
+            } else {
+                memcpy(out_value, cell, (size_t)ok_bytes);
+            }
+            return 1;
+        }
+    }
+    memset(out_value, 0, (size_t)ok_bytes);
+    return 0;
+}
+
+int32_t rt_map_len(Obj *m) {
+    if (!m) die("null map");
+    return map_count(m);
+}
+
+int32_t rt_map_has(Obj *m, Obj *key) {
+    if (!m || !key) die("null map/key");
+    uint64_t h = map_hash_key(key);
+    int32_t cap = map_cap(m);
+    int32_t start = (int32_t)(h % (uint64_t)cap);
+    for (int32_t step = 0; step < cap; step++) {
+        int32_t i = (start + step) % cap;
+        Obj *k = map_entry_key(m, i);
+        if (!k) break;
+        if (map_key_eq(k, key)) return 1;
+    }
+    return 0;
+}
+
+Obj *rt_map_keys(Obj *m, int32_t elem_is_obj, int32_t elem_bytes) {
+    if (!m) die("null map");
+    int32_t n = map_count(m);
+    /* 标量键:平铺数组(盒 payload 拷入槽);对象键(string):RT_REFS 持字符串。 */
+    Obj *arr = elem_is_obj ? rt_new_obj_array(n) : rt_new_array(n, elem_bytes);
+    int32_t cap = map_cap(m);
+    int32_t w = 0;
+    for (int32_t i = 0; i < cap && w < n; i++) {
+        Obj *k = map_entry_key(m, i);
+        if (!k) continue;
+        if (elem_is_obj) {
+            Obj *s;
+            memcpy(&s, k->payload + 8, sizeof(Obj *));
+            rt_set_slot_obj(arr, w, s);
+        } else {
+            unsigned char *slot = rt_array_slot(arr, w, elem_bytes);
+            memcpy(slot, k->payload + 8, (size_t)elem_bytes);
+        }
+        w++;
+    }
+    return arr;
+}
+
+int32_t rt_map_eq(Obj *a, Obj *b) {
+    if (a == b) return 1;
+    if (!a || !b) return 0;
+    if (map_count(a) != map_count(b)) return 0;
+    if (map_value_bytes(a) != map_value_bytes(b)) return 0;
+    int32_t vb = map_value_bytes(a);
+    int32_t cap = map_cap(a);
+    for (int32_t i = 0; i < cap; i++) {
+        Obj *k = map_entry_key(a, i);
+        if (!k) continue;
+        if (!rt_map_has(b, k)) return 0;
+        if (memcmp(map_entry_value(a, i), map_entry_value(b, i), (size_t)vb) != 0) return 0;
+    }
+    return 1;
+}
+
+static void map_release_entries(Obj *m) {
+    int32_t value_is_obj = map_value_is_obj(m);
+    int32_t cap = map_cap(m);
+    for (int32_t i = 0; i < cap; i++) {
+        Obj *k = map_entry_key(m, i);
+        if (k) {
+            k->rc--;
+            if (k->rc == 0) rt_free_obj(k);
+        }
+        if (value_is_obj) {
+            Obj *v;
+            memcpy(&v, map_entry_value(m, i), sizeof(Obj *));
+            if (v) {
+                v->rc--;
+                if (v->rc == 0) rt_free_obj(v);
+            }
+        }
+    }
 }

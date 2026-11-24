@@ -313,7 +313,15 @@ lambdaBody: (stmt | SEMI | nl)* expr? nl*;
 
 fieldInit: NAME COLON expr;
 // 数组字面量:#[1, 2, 3] 自动推断;i32#[1, 2, 3] 显式标注元素类型。
-arrayLit: NAME? LSHARPBRACK (expr (COMMA expr)*)? RBRACK;
+// 数组字面量:#[1, 2, 3] 自动推断;i32#[1, 2] 显式标注元素类型。
+// Map 字面量:#[k: v, ...](冒号形态);空表 #[:](类型经期望);与数组按冒号消歧。
+arrayLit
+    : NAME? LSHARPBRACK (expr (COMMA expr)*)? RBRACK
+    | LSHARPBRACK COLON RBRACK
+    | LSHARPBRACK mapEntry (COMMA mapEntry)* RBRACK
+    ;
+
+mapEntry: expr COLON expr;
 resultConstruct: NAME DCOLON NAME argList;
 argList: LPAREN (expr (COMMA expr)*)? RPAREN;
 

@@ -392,6 +392,11 @@ class Monomorphize(
 
         fun expr(e: CoreExpr): CoreExpr = when (e) {
             is CoreMutNewExpr -> CoreMutNewExpr(expr(e.value), e.type, e.span)
+            is CoreMapLit -> CoreMapLit(
+                e.entries.map { (k, v) -> expr(k) to expr(v) },
+                e.type,
+                e.span,
+            )
             is CoreIntLit -> {
                 val t = subst(e.type)
                 if (t is SemaType.Bits && t.arith != NumArith.Float) {

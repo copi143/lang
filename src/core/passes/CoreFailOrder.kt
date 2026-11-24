@@ -155,6 +155,7 @@ class CoreFailOrder(private val program: CoreProgram) {
 
         is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit, is CoreNameExpr, is CoreZeroExpr -> Unit
         is CoreMutNewExpr -> expr(e.value, acc)
+        is CoreMapLit -> e.entries.forEach { expr(it.first, acc); expr(it.second, acc) }
 
         is CoreDispatchCall -> e.args.forEach { expr(it, acc) }
 

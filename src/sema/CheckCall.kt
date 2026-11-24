@@ -272,6 +272,8 @@ private val builtinCheckHandlers: Map<String, (Check, CallExpr, List<StandardExp
     "slice" to { checker, expr, args, _ -> checker.arrayOpCall("slice", expr, args) },
     "str" to { checker, expr, args, _ -> checker.strCall(expr, args) },
     "len" to { checker, expr, args, _ -> checker.lenCall(expr, args) },
+    "keys" to { checker, expr, args, _ -> checker.keysCall(expr, args) },
+    "has" to { checker, expr, args, _ -> checker.hasCall(expr, args) },
     "same" to { checker, expr, args, _ -> checker.sameCall(expr, args) },
 )
 
@@ -412,11 +414,48 @@ internal fun Check.lenCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
     if (args.size != 1) diagnostics.error(Category.Type, expr.span, "len 期望 1 个参数")
     else {
         val t = expr(args[0])
-        if (t !is SemaType.Array && t != SemaType.Str && t != SemaType.Error) {
-            diagnostics.error(Category.Type, args[0].span, "len 只支持数组或 string")
+        if (t !is SemaType.Array && t != SemaType.Str && t != SemaType.Error && t !is SemaType.Map) {
+            diagnostics.error(Category.Type, args[0].span, "len 只支持数组、string 或 Map")
         }
     }
     return SemaType.I32
+}
+
+/** keys(m):元组容器的键数组([K];无序,文档化)。 */
+internal fun Check.keysCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
+    if (args.size != 1) {
+        diagnostics.error(Category.Type, expr.span, "keys 期望 1 个参数")
+        args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    val t = expr(args[0])
+    if (t !is SemaType.Map) {
+        diagnostics.error(
+            Category.Type, args[0].span,
+            "keys 只支持 Map(得到 ${TypeDisplay.type(t)})",
+        )
+        return SemaType.Error
+    }
+    return SemaType.Array(t.key)
+}
+
+/** has(m, k):成员判定(纯读)。 */
+internal fun Check.hasCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
+    if (args.size != 2) {
+        diagnostics.error(Category.Type, expr.span, "has 期望 2 个参数(m, k)")
+        args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    val m = expr(args[0])
+    if (m !is SemaType.Map) {
+        diagnostics.error(
+            Category.Type, args[0].span,
+            "has 只支持 Map(得到 ${TypeDisplay.type(m)})",
+        )
+        return SemaType.Error
+    }
+    expect(args[1].span, m.key, expr(args[1], expected = m.key))
+    return SemaType.Bool
 }
 
 internal fun Check.variantCall(sym: VariantSymbol, expr: CallExpr, args: List<StandardExpr>): SemaType {

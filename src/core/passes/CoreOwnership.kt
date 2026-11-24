@@ -489,6 +489,9 @@ class CoreOwnership(private val program: CoreProgram) {
 
     private fun expr(e: CoreExpr): Set<String>? = when (e) {
         is CoreMutNewExpr -> expr(e.value)
+        is CoreMapLit -> e.entries.flatMap { listOf(expr(it.first), expr(it.second)) }.reduceOrNull { a, b ->
+            if (a == null || b == null) null else a + b
+        } ?: emptySet()
         is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit -> emptySet()
         is CoreStringLit -> emptySet()
         is CoreZeroExpr -> emptySet()
@@ -828,6 +831,7 @@ class CoreOwnership(private val program: CoreProgram) {
             is CoreFailExpr -> error("CoreFailOrder: CoreFailExpr 应已由 LowerCatch 下降")
 
             is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit, is CoreNameExpr, is CoreZeroExpr -> Unit
+            is CoreMapLit -> e.entries.forEach { expr(it.first); expr(it.second) }
             is CoreMutNewExpr -> failExpr(e.value, acc)
 
             is CoreDispatchCall -> e.args.forEach { failExpr(it, acc) }
@@ -1096,6 +1100,7 @@ class CoreOwnership(private val program: CoreProgram) {
 
     private fun luResolveExpr(e: CoreExpr) {
         when (e) {
+            is CoreMapLit -> e.entries.forEach { luResolveExpr(it.first); luResolveExpr(it.second) }
             is CoreNameExpr -> luLookup(e.name)?.let { id ->
                 useIds[e] = id
                 luRecordUse(id)
@@ -1378,6 +1383,7 @@ class CoreOwnership(private val program: CoreProgram) {
 
     private fun luExprB(e: CoreExpr) {
         when (e) {
+            is CoreMapLit -> e.entries.forEach { luExprB(it.first); luExprB(it.second) }
             is CoreNameExpr -> useIds[e]?.let { live += it }
             is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit,
             is CoreZeroExpr -> Unit

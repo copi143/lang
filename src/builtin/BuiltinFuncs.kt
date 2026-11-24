@@ -41,6 +41,9 @@ object BuiltinFuncs {
         Decl(f(listOf(i32), SemaType.Unit, act = true), path("io.print")),
         // same(a, b):身份同一性(指针相等);实参限定身份类型——特判处理器检查。
         Decl(f(listOf(SemaType.AnyObj, SemaType.AnyObj), SemaType.Bool), path("obj.same")),
+        // keys(m):Map 键数组;has(m, k):成员判定——实参限定 Map(特判处理器)。
+        Decl(f(listOf(SemaType.AnyObj), SemaType.AnyObj), path("obj.keys")),
+        Decl(f(listOf(SemaType.AnyObj, SemaType.AnyObj), SemaType.Bool), path("obj.has")),
         Decl(f(listOf(i32), SemaType.Array(i32)), path("array.array")),
         Decl(f(listOf(SemaType.Array(i32)), i32), path("text.len")),
         Decl(f(listOf(SemaType.Char), i32), path("text.codepoint"),

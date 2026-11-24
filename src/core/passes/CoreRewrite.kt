@@ -165,6 +165,19 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
             pre to CoreMutNewExpr(value, expr.type, expr.span)
         }
 
+        is CoreMapLit -> {
+            val pre = mutableListOf<CoreStmt>()
+            val newEntries = mutableListOf<Pair<CoreExpr, CoreExpr>>()
+            for ((k, v) in expr.entries) {
+                val (kp, ke) = rewriteExpr(k)
+                pre += kp
+                val (vp, ve) = rewriteExpr(v)
+                pre += vp
+                newEntries += ke to ve
+            }
+            pre to CoreMapLit(newEntries, expr.type, expr.span)
+        }
+
         is CoreLambdaExpr -> {
             val body = rewriteBlock(expr.body)
             val (tailPre, tail) = expr.tailExpr?.let(::rewriteExpr) ?: (emptyList<CoreStmt>() to null)

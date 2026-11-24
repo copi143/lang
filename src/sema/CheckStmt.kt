@@ -416,6 +416,23 @@ internal fun Check.assign(stmt: AssignStmt) {
         is IndexLValue -> {
             val recv = lvalueType(t.receiver) ?: return
             when (recv) {
+                is SemaType.Map -> {
+                    // Map 写下标:插入或覆盖(COW)。v1 仅局部绑定根(嵌套容器暂不支持)。
+                    if (t.receiver !is NameLValue) {
+                        diagnostics.error(
+                            Category.Unimplemented, t.span,
+                            "容器下标赋值的目标必须是局部绑定(嵌套容器暂不支持)",
+                        )
+                        return
+                    }
+                    if (!writable(t.receiver)) {
+                        diagnostics.error(Category.Alias, t.span, "只读副本不能写下标")
+                    }
+                    expect(t.index.span, recv.key, expr(t.index, expected = recv.key))
+                    expect(stmt.value.span, recv.value, expr(stmt.value, expected = recv.value))
+                    return
+                }
+
                 SemaType.Str -> {
                     expr(t.index)
                     expr(stmt.value, expected = SemaType.Char)
@@ -425,7 +442,7 @@ internal fun Check.assign(stmt: AssignStmt) {
 
                 !is SemaType.Array -> {
                     expr(t.index)
-                    diagnostics.error(Category.Type, t.span, "只能对数组下标赋值")
+                    diagnostics.error(Category.Type, t.span, "只能对数组或 Map 下标赋值")
                     return
                 }
 
@@ -528,8 +545,11 @@ internal fun Check.lvalueType(lv: LValue): SemaType? = when (lv) {
     is FieldLValue -> lvalueType(lv.receiver)?.let { fieldType(it, lv.field, lv.span) }
     is IndexLValue -> {
         val recv = lvalueType(lv.receiver)
-        if (recv !is SemaType.Array && recv != SemaType.Str) {
-            diagnostics.error(Category.Type, lv.span, "只能对 []i32 或 string 取下标")
+        if (recv is SemaType.Map) {
+            expr(lv.index)
+            recv.value
+        } else if (recv !is SemaType.Array && recv != SemaType.Str) {
+            diagnostics.error(Category.Type, lv.span, "只能对 []i32、string 或 Map 取下标")
             null
         } else {
             expr(lv.index)

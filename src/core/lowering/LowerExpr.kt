@@ -42,6 +42,7 @@ internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (ex
     is CoreFieldExpr -> lowerField(expr)
     is CoreDerefExpr -> lowerDeref(expr)
     is CoreMutNewExpr -> lowerMutNew(expr)
+    is CoreMapLit -> lowerMapLit(expr)
     is CoreIndexExpr -> lowerIndex(expr)
     is CoreCallExpr -> lowerCall(expr)
     is CoreNewExpr -> lowerNew(expr)
@@ -255,8 +256,169 @@ internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
 /**
  * 下标读取：数组走 rt_array_slot（边界检查）+ 类型化 load，string 走 rt_str_at（标量序）。
  */
+/** 键盒化:标量按 kind/width 进盒(i64 位型传递);string 装引用。浮点键已在 Check 拒绝。 */
+internal fun CoreToLow.FunctionLowering.boxKey(lv: LV, keySema: SemaType): LV {
+    val owned = lv.owned
+    val box: LV = when (keySema) {
+        is SemaType.Bits -> {
+            val kind = if (keySema.arith == NumArith.Unsigned) 3 else 2
+            val w64 = when {
+                keySema.width == 64 -> lv.value
+                keySema.arith == NumArith.Unsigned -> {
+                    val z = builder.temp(LowI64)
+                    builder.emit(LowCast(z, lv.value, LowI64, LowCastKind.ZExt))
+                    z
+                }
+
+                else -> {
+                    val sx = builder.temp(LowI64)
+                    builder.emit(LowCast(sx, lv.value, LowI64, LowCastKind.SExt))
+                    sx
+                }
+            }
+            val t = builder.temp(objPtr)
+            callRt(t, "rt_map_box_i", listOf(LowConstInt(kind.toLong(), LowI32), LowConstInt(keySema.width.toLong(), LowI32), w64))
+            LV(t, true)
+        }
+
+        SemaType.Bool -> {
+            val b64 = builder.temp(LowI64)
+            builder.emit(LowCast(b64, lv.value, LowI64, LowCastKind.ZExt))
+            val t = builder.temp(objPtr)
+            callRt(t, "rt_map_box_i", listOf(LowConstInt(0L, LowI32), LowConstInt(8L, LowI32), b64))
+            LV(t, true)
+        }
+
+        SemaType.Char -> {
+            val c64 = builder.temp(LowI64)
+            builder.emit(LowCast(c64, lv.value, LowI64, LowCastKind.ZExt))
+            val t = builder.temp(objPtr)
+            callRt(t, "rt_map_box_i", listOf(LowConstInt(1L, LowI32), LowConstInt(32L, LowI32), c64))
+            LV(t, true)
+        }
+
+        SemaType.Str -> {
+            val t = builder.temp(objPtr)
+            callRt(t, "rt_map_box_str", listOf(lv.value))
+            LV(t, true)
+        }
+
+        else -> error("CoreToLow: 该键型应已在 Check 拒绝")
+    }
+    // 标量键:值经 i64 参数拷入盒(无引用);string 键:盒持引用——源引用转交(释放)。
+    when (keySema) {
+        SemaType.Str -> if (owned) release(lv.value, objPtr)
+        is SemaType.Bits, SemaType.Bool, SemaType.Char -> Unit
+        else -> if (owned) release(lv.value, ctx.lowTypeOf(keySema))
+    }
+    return box
+}
+
+/** Map 值字节宽(从低层表示推导:Bool=1/Char=4/Bits=width/8/对象=8)。 */
+internal fun CoreToLow.FunctionLowering.mapValueBytes(t: SemaType): Int = when (val lt = ctx.lowTypeOf(t)) {
+    is LowType.Int -> maxOf(1, lt.width / 8)
+    is LowType.Float -> lt.width / 8
+    else -> 8
+}
+
+/** Map 字面量:rt_map_new + 逐条 slot(值经 16 字节临时槽;增长返回新表即时写回)。 */
+internal fun CoreToLow.FunctionLowering.lowerMapLit(expr: CoreMapLit): LV {
+    val mapTy = expr.type as? SemaType.Map ?: error("CoreToLow: Map 字面量缺 Map 类型")
+    val valueIsObj = ctx.isObjSema(mapTy.value)
+    val valueBytes = mapValueBytes(mapTy.value)
+    var cur = builder.temp(objPtr)
+    callRt(cur, "rt_map_new", listOf(LowConstInt(if (valueIsObj) 1L else 0L, LowI32), LowConstInt(valueBytes.toLong(), LowI32)))
+    for ((k, v) in expr.entries) {
+        val keyObj = boxKey(lowerExpr(k), mapTy.key)
+        val vLV = lowerExpr(v)
+        val cell = builder.alloca(LowI64, "map.v")
+        if (valueIsObj) {
+            builder.emit(LowStore(cell, vLV.value))
+        } else {
+            val cellTyped = builder.temp(LowType.Ptr(LowI64))
+            builder.emit(LowCast(cellTyped, cell, LowType.Ptr(LowI64), LowCastKind.BitCast))
+            val widened = widenScalarTo64(vLV, mapTy.value)
+            builder.emit(LowStore(cellTyped, widened))
+        }
+        val next = builder.temp(objPtr)
+        callRt(next, "rt_map_slot", listOf(cur, keyObj.value, cell))
+        cur = next
+        if (keyObj.owned) release(keyObj.value, objPtr)
+        if (vLV.owned && valueIsObj) release(vLV.value, ctx.lowTypeOf(mapTy.value))
+    }
+    return LV(cur, true)
+}
+
+/** 标量值加宽到 i64 位型(槽传递;符号性对槽位无碍)。 */
+internal fun CoreToLow.FunctionLowering.widenScalarTo64(v: LV, sema: SemaType): LowValue = when (sema) {
+    is SemaType.Bits -> when {
+        sema.width == 64 -> v.value
+        sema.arith == NumArith.Float -> {
+            val b = builder.temp(LowI64)
+            builder.emit(LowCast(b, v.value, LowI64, LowCastKind.BitCast))
+            b
+        }
+
+        sema.arith == NumArith.Unsigned -> {
+            val z = builder.temp(LowI64)
+            builder.emit(LowCast(z, v.value, LowI64, LowCastKind.ZExt))
+            z
+        }
+
+        else -> {
+            val sx = builder.temp(LowI64)
+            builder.emit(LowCast(sx, v.value, LowI64, LowCastKind.SExt))
+            sx
+        }
+    }
+
+    SemaType.Bool, SemaType.Char -> {
+        val z = builder.temp(LowI64)
+        builder.emit(LowCast(z, v.value, LowI64, LowCastKind.ZExt))
+        z
+    }
+
+    else -> v.value
+}
+
 internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
     val recvTy = expr.receiver.type
+    if (recvTy is SemaType.Map) {
+        // Map 读下标:rt_map_get 写 out 槽,分支构造 Or(parse 同款模式)。
+        val map = lowerExpr(expr.receiver)
+        val keyLV = lowerExpr(expr.index)
+        val keyObj = boxKey(keyLV, recvTy.key)
+        val resultType = ctx.lowTypeOf(expr.type) as LowType.Result
+        val okTy = ctx.lowTypeOf(recvTy.value)
+        val okBytes = mapValueBytes(recvTy.value)
+        val okIsObj = if (ctx.isObjSema(recvTy.value)) 1 else 0
+        val outSlot = builder.alloca(okTy, "map.out")
+        val slot = builder.alloca(resultType, "map.result")
+        val okRaw = builder.temp(LowI32)
+        callRt(okRaw, "rt_map_get", listOf(map.value, keyObj.value, outSlot, LowConstInt(okBytes.toLong(), LowI32), LowConstInt(okIsObj.toLong(), LowI32)))
+        release(keyObj.value, objPtr)
+        borrowReceiver(map, recvTy)
+        val ok = builder.temp(LowI1)
+        builder.emit(LowCmp(ok, LowCmpPred.Ne, okRaw, LowConstInt(0, LowI32)))
+        val okBB = builder.newLabel("map.ok")
+        val errBB = builder.newLabel("map.err")
+        val endBB = builder.newLabel("map.end")
+        builder.terminate(LowCondBr(ok, okBB, emptyList(), errBB, emptyList()))
+        builder.position(okBB)
+        val v = builder.temp(okTy)
+        builder.emit(LowLoad(v, outSlot, okTy))
+        val okRes = buildResult(resultType, true, LV(v, false), recvTy.value)
+        builder.emit(LowStore(slot, okRes))
+        builder.terminate(LowBr(endBB, emptyList()))
+        builder.position(errBB)
+        val errRes = buildResult(resultType, false, LV(LowConstInt(0, LowI32), false), SemaType.Variant("MapErr"))
+        builder.emit(LowStore(slot, errRes))
+        builder.terminate(LowBr(endBB, emptyList()))
+        builder.position(endBB)
+        val result = builder.temp(resultType)
+        builder.emit(LowLoad(result, slot, resultType))
+        return LV(result, true)
+    }
     if (recvTy !is SemaType.Array && recvTy != SemaType.Str) {
         error("CoreToLow: 暂不支持该下标表达式")
     }
@@ -572,7 +734,7 @@ internal fun CoreToLow.FunctionLowering.lowerEquality(expr: CoreBinaryExpr): LV 
         (lt == SemaType.Name && rt == SemaType.Name) || (lt == SemaType.Name && rt == SemaType.Str) || (lt == SemaType.Str && rt == SemaType.Name)
     // 对象内容比较（string / 数组 / boxed variant）走运行时逐字节比较。
     val objCmp =
-        !nameCmp && (lt == SemaType.Str || lt is SemaType.Array || (lt is SemaType.Variant && lt.name !in ctx.flatVariants) || lt is SemaType.Struct)
+        !nameCmp && (lt == SemaType.Str || lt is SemaType.Array || (lt is SemaType.Variant && lt.name !in ctx.flatVariants) || lt is SemaType.Struct || lt is SemaType.Map)
     if (nameCmp || objCmp) {
         val a = lowerExpr(expr.left)
         val b = lowerExpr(expr.right)
@@ -586,6 +748,10 @@ internal fun CoreToLow.FunctionLowering.lowerEquality(expr: CoreBinaryExpr): LV 
             rt == SemaType.Name -> callRt(builder.temp(LowI32), "rt_cstr_eq_str", listOf(b.value, a.value))
 
             lt is SemaType.Struct -> structEq(a.value, b.value, lt.name)
+
+            lt is SemaType.Map -> callRt(
+                builder.temp(LowI32), "rt_map_eq", listOf(a.value, b.value)
+            )
 
             lt is SemaType.Array && ctx.isObjElem(lt.elem) -> callRt(
                 builder.temp(LowI32), "rt_obj_array_eq", listOf(a.value, b.value)

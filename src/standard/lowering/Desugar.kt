@@ -277,6 +277,14 @@ class Desugar(
             expr.span,
         )
 
+        is MapLit -> CoreMapLit(
+            expr.entries.map { (k, v) ->
+                expr(k, functionFrame, lambdaFrame) to expr(v, functionFrame, lambdaFrame)
+            },
+            expr.type,
+            expr.span,
+        )
+
         is MutNewExpr -> CoreMutNewExpr(expr(expr.value, functionFrame, lambdaFrame), expr.type, expr.span)
         is IntLit -> CoreIntLit(expr.value, expr.tag, expr.type, expr.span)
         is FloatLit -> CoreFloatLit(expr.value, expr.tag, expr.type, expr.span)

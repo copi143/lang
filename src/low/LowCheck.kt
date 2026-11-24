@@ -169,7 +169,11 @@ class LowCheck(private val module: LowModule) {
     /** 返回指针但不产出新引用的运行时函数（借用语义；ffi 函数同理）。 */
     private val borrowPtrRt: Set<String> = setOf(
         "rt_slot_obj", "rt_cow_slot", "rt_field_slot", "rt_closure_fn", "rt_closure_env", "rt_array_slot",
+        "rt_map_get",
     )
+
+    /** 接管指针参数的 rt 函数(C 侧取得调用方引用的所有权:增长释放旧表/转移新表)。 */
+    private val consumeArgsRt: Set<String> = setOf("rt_map_slot", "rt_map_cow")
 
     /** ffi 外部函数名集合（C 侧拥有返回指针，按借用处理）。 */
     private val ffiNames: Set<String> by lazy {
@@ -328,6 +332,10 @@ class LowCheck(private val module: LowModule) {
         fun escape(v: LowValue) {
             posOf(v)?.let { k -> s.produced -= k; s.escaped += k }
         }
+        fun escapePos(k: String) {
+            s.produced -= k
+            s.escaped += k
+        }
         fun produce(k: String) {
             s.produced += k
             s.derived += k
@@ -375,6 +383,11 @@ class LowCheck(private val module: LowModule) {
                         // 调用形式的 retain（LowerExpr/LowerVariant 的读出接管）：
                         // 与 LowRetain 同等对待——只放行释放，不计 temp 级账目。
                         inst.args.firstOrNull()?.let { a -> posOf(a)?.let { p -> s.derived += p } }
+                    }
+                    if (calleeName != null && calleeName.name in consumeArgsRt) {
+                        // C 侧接管参数引用:按已逃逸消费(增长释放旧表/转移新表,
+                        // 调用方不得再释放)。
+                        inst.args.forEach { a -> posOf(a)?.let { p -> escapePos(p) } }
                     }
                     if (result != null && !ffi && !borrow && calleeName?.name != "rt_retain") {
                         // 只有指针型结果计产出（Result 聚合的载荷账目在 cell 级，
