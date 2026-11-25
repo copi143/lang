@@ -13,6 +13,7 @@ import lumos.core.passes.LowerMatch
 import lumos.core.passes.LowerCatch
 import lumos.core.passes.Monomorphize
 import lumos.core.passes.Stackify
+import lumos.core.passes.BuildCallGraph
 import lumos.core.passes.CoreOwnership
 import lumos.core.passes.analyzeLastUse
 import lumos.ast.core.CoreFunction
@@ -111,6 +112,11 @@ class CorePipeline(
             // 栈化决策(P1a):标记型 pass 不改结构;-Xno-stackify 可跳过
             // (差分测试的对照开关)。逃逸白名单的契约检查在 CoreVerifier。
             if (!noStackify) Stackify(p).lower() else p
+        },
+        CorePassStep("CallGraph", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            // F2 IPO 基建:调用事实(调用点实参形态+参数使用归类)——纯分析,
+            // F3 版本化与 F4 代价模型的数据源。
+            p.copy(callFacts = BuildCallGraph(p).analyze())
         },
         CorePassStep("CoreLastUse", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             val ownership = CoreOwnership(p)

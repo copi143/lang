@@ -18,6 +18,8 @@ data class CoreProgram(
     val flatVariants: Set<String> = emptySet(),
     /** 所有权决策(LSP hover/调试用;CoreOwnership 填充)。 */
     val ownershipDecisions: List<OwnershipDecision> = emptyList(),
+    /** 程序级调用事实(F2 IPO 基建;BuildCallGraph pass 填充,F3/F4 消费)。 */
+    val callFacts: CallFacts? = null,
 )
 
 /** 所有权决策记录:hover 显示与 -Xdump-ownership 的数据源。 */
