@@ -26,6 +26,11 @@ import java.util.IdentityHashMap
  * 内部 lowering 产物是否自洽。
  */
 class CoreVerifier(private val program: CoreProgram) {
+    /** Stackify 判定集缓存(契约检查的单一事实源;无 stackSlot 标记时惰性不用)。 */
+    private val decideCache: Set<CoreBindStmt> by lazy {
+        lumos.core.passes.Stackify(program).decide()
+    }
+
     fun verify(form: CoreForm, stage: String) {
         verifyBase(form, stage)
         if (CoreProperty.Anf in form.requiredProperties) verifyAnf(stage)
@@ -78,6 +83,23 @@ class CoreVerifier(private val program: CoreProgram) {
         }
 
         for (fn in program.functions) {
+            // 栈化标记的契约(P1a):已标记的 stackSlot 绑定必须是 Stackify
+            // 判定集的成员(判定器是逃逸白名单的单一事实源;后续 pass 若引入
+            // 新的使用形态,违规在此点名,而不是拖到 LowCheck 的类型症状)。
+            object : CoreWalk() {
+                override fun walkStmt(stmt: CoreStmt) {
+                    if (stmt is CoreBindStmt && stmt.stackSlot) {
+                        failIf(
+                            stmt !in decideCache,
+                            stage,
+                            "core-stackslot-local",
+                            stmt.span,
+                            "栈化绑定 ${stmt.name} 的使用越出逃逸白名单(传参/存储/返回/捕获等位)",
+                        )
+                    }
+                    super.walkStmt(stmt)
+                }
+            }.walkBlock(fn.body)
             val collector = Collector(form, stage, functionFrames, lambdaFrames, fn.frameId)
             collector.walkBlock(fn.body)
             collector.checkFunctionTypes(fn)

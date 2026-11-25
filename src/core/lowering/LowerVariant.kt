@@ -78,13 +78,12 @@ internal fun CoreToLow.FunctionLowering.lowerTag(expr: CoreTagExpr): LV {
         return lowerExpr(expr.value)
     }
     if (scrutType is SemaType.Variant) {
-        // boxed variant:tag 在槽 0(MIXED 形态经 rt_slot_i32,record 形态 rt_i32_field)。
+        // boxed variant:tag 在槽 0(布局透明化——MIXED 头后栅格 / record 的 i32 槽)。
         val v = lowerExpr(expr.value)
-        val t = builder.temp(LowI32)
-        if (scrutType.name in ctx.variantMixed) {
-            callRt(t, "rt_slot_i32", listOf(v.value, ctx.zeroI32))
+        val t = if (scrutType.name in ctx.variantMixed) {
+            inlineI32Load(mixedSlotAddr(v.value, 0))
         } else {
-            callRt(t, "rt_i32_field", listOf(v.value, ctx.zeroI32))
+            inlineI32Load(recordI32Slot(v.value, 0))
         }
         borrowReceiver(v, scrutType)
         return LV(t, false)
@@ -120,9 +119,8 @@ internal fun CoreToLow.FunctionLowering.lowerPayload(expr: CorePayloadExpr): LV 
     if (scrutType is SemaType.Variant && expr.ok == null && scrutType.name !in ctx.flatVariants) {
         val v = lowerExpr(expr.value)
         if (scrutType.name in ctx.variantMixed) return readMixedPayload(v, scrutType, expr.type)
-        // record 形态：载荷在槽 1，按 i32 读，bool 载荷截到 i1。
-        val raw = builder.temp(LowI32)
-        callRt(raw, "rt_i32_field", listOf(v.value, ctx.oneI32))
+        // record 形态：载荷在 i32 槽 1(内联定址)，bool 载荷截到 i1。
+        val raw = inlineI32Load(recordI32Slot(v.value, 1))
         borrowReceiver(v, scrutType)
         if (expr.type == SemaType.Bool) return LV(truncI32ToBool(raw), false)
         return LV(raw, false)
@@ -150,10 +148,9 @@ internal fun CoreToLow.FunctionLowering.readMixedPayload(
     }
 
     payloadType is SemaType.Bits && payloadType.width > 64 -> {
-        // 宽标量载荷(>64 位)：单元 1 起(槽 0 是 tag)，字段地址 + 类型化 load（真实宽度，无适配）。
+        // 宽标量载荷(>64 位)：槽 1 起(槽 0 是 tag)，地址 + 类型化 load（真实宽度，无适配）。
         val payloadTy = ctx.lowTypeOf(payloadType)
-        val addr = builder.temp(LowType.Ptr(payloadTy))
-        callRt(addr, "rt_field_slot", listOf(v.value, LowConstInt(16, LowI32)))
+        val addr = mixedSlotAddr(v.value, 1)
         val r = builder.temp(payloadTy)
         builder.emit(LowLoad(r, addr, payloadTy, align = 8))
         borrowReceiver(v, scrutType)
@@ -161,8 +158,7 @@ internal fun CoreToLow.FunctionLowering.readMixedPayload(
     }
 
     payloadType is SemaType.Bits && payloadType.width > 32 -> {
-        val w = builder.temp(LowI64)
-        callRt(w, "rt_slot_i64", listOf(v.value, ctx.oneI32))
+        val w = inlineI64Load(mixedSlotAddr(v.value, 1))
         borrowReceiver(v, scrutType)
         val r = builder.temp(ctx.lowTypeOf(payloadType))
         val kind = if (payloadType.arith == NumArith.Float) LowCastKind.BitCast else LowCastKind.Trunc
@@ -172,8 +168,7 @@ internal fun CoreToLow.FunctionLowering.readMixedPayload(
 
     payloadType is SemaType.Bits && payloadType.arith == NumArith.Float -> {
         // f32 载荷:位模式在槽低 4 字节,BitCast 还原。
-        val raw = builder.temp(LowI32)
-        callRt(raw, "rt_slot_i32", listOf(v.value, ctx.oneI32))
+        val raw = inlineI32Load(mixedSlotAddr(v.value, 1))
         borrowReceiver(v, scrutType)
         val r = builder.temp(ctx.lowTypeOf(payloadType))
         builder.emit(LowCast(r, raw, ctx.lowTypeOf(payloadType), LowCastKind.BitCast))
@@ -181,8 +176,7 @@ internal fun CoreToLow.FunctionLowering.readMixedPayload(
     }
 
     else -> {
-        val raw = builder.temp(LowI32)
-        callRt(raw, "rt_slot_i32", listOf(v.value, ctx.oneI32))
+        val raw = inlineI32Load(mixedSlotAddr(v.value, 1))
         borrowReceiver(v, scrutType)
         when (payloadType) {
             SemaType.Bool -> LV(truncI32ToBool(raw), false)

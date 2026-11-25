@@ -1,0 +1,107 @@
+package lumos
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * 栈化 pass 的开关差分：同一程序在默认（Stackify 标记）与关闭
+ * （-Xno-stackify，全走 rt Obj 路径）两种配置下的可观察行为必须一致。
+ *
+ * 这是优化语义等价性的锁定——将来逃逸白名单的任何改动若引入错误，
+ * 此处对照失败（而不是等用户代码在某个形态下崩）。
+ */
+class StackifyDiffTest : LumosTest() {
+    private val cases = listOf(
+        // 本地构造→读→死亡(栈化主场景)。
+        "local-ctor-read" to """
+            struct Point { x: i32, y: i32 }
+            act main -> i32 {
+                val p = Point#{ x: 3, y: 4 }
+                print(p.x + p.y)
+                return 0
+            }
+        """,
+        // 构造→比较(structEq 字段直读)。
+        "local-ctor-eq" to """
+            struct Point { x: i32, y: i32 }
+            act main -> i32 {
+                val a = Point#{ x: 1, y: 2 }
+                val b = Point#{ x: 1, y: 2 }
+                val c = Point#{ x: 1, y: 3 }
+                print(if a == b { 1 } else { 0 })
+                print(if a == c { 1 } else { 0 })
+                return 0
+            }
+        """,
+        // match 构造即拆(record 变体)。
+        "match-ctor" to """
+            variant Opt { some(i32), none }
+            act main -> i32 {
+                print(match some(7) { some(v) => v none => 0 })
+                print(match none { some(v) => v none => 0 })
+                return 0
+            }
+        """,
+        // 逃逸传参(白名单外,两种配置都走 Obj 路径)。
+        "escape-param" to """
+            struct Point { x: i32, y: i32 }
+            fun getx(p: Point) -> i32 { return p.x }
+            act main -> i32 {
+                print(getx(Point#{ x: 9, y: 9 }))
+                return 0
+            }
+        """,
+        // 转名链(anf 双层绑定)。
+        "alias-chain" to """
+            struct Point { x: i32, y: i32 }
+            act main -> i32 {
+                val p = Point#{ x: 5, y: 6 }
+                val q = p
+                print(q.x)
+                print(p.y)
+                return 0
+            }
+        """,
+        // 值语义拷贝(var 绑定不栈化,COW 路径)。
+        "var-copy" to """
+            struct Point { x: i32, y: i32 }
+            act main -> i32 {
+                val a = Point#{ x: 1, y: 2 }
+                var b = a
+                b.x = 10
+                print(a.x)
+                print(b.x)
+                return 0
+            }
+        """,
+        // 混合场景:栈化与逃逸并存。
+        "mixed" to """
+            struct Point { x: i32, y: i32 }
+            variant Opt { some(i32), none }
+            fun sum(p: Point) -> i32 { return p.x + p.y }
+            act main -> i32 {
+                val p = Point#{ x: 2, y: 3 }
+                print(p.x * p.y)
+                print(sum(Point#{ x: 4, y: 5 }))
+                print(match some(p.x) { some(v) => v + 100 none => 0 })
+                val q = Point#{ x: 7, y: 8 }
+                print(if q == p { 1 } else { 0 })
+                return 0
+            }
+        """,
+    )
+
+    @Test
+    fun stackifyOnOffProduceSameBehavior() {
+        for ((label, src) in cases) {
+            val on = runProgram(src.trimIndent())
+            System.setProperty("lang.opt.stackify", "false")
+            val off = try {
+                runProgram(src.trimIndent())
+            } finally {
+                System.clearProperty("lang.opt.stackify")
+            }
+            assertEquals(on, off, "$label: 栈化开关两态的行为必须一致")
+        }
+    }
+}

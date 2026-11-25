@@ -1,6 +1,7 @@
 package lumos.core.lowering
 
 import lumos.ast.*
+import lumos.ast.core.CoreBindStmt
 import lumos.ast.core.CoreExitStmt
 import lumos.ast.core.CoreParam
 import lumos.ast.core.CoreExpr
@@ -714,6 +715,13 @@ class CoreToLow {
     ) {
 
         internal val slots = mutableMapOf<String, LowTemp>()
+
+        /**
+         * 栈化名集合（执行层的机械索引）：CoreBindStmt.stackSlot（Stackify
+         * pass 的决策标记）在下降时登记——bind 序先于使用，lowerName 查询。
+         * 决策在 Core 层（判定与契约见 Stackify/LocalUseRules），这里纯执行。
+         */
+        internal val stackSlots = mutableSetOf<String>()
 
         /** 活动循环栈（break / continue 跳转与循环体内的 owned 释放）。 */
         internal val loopEnds = ArrayDeque<LoopFrame>()

@@ -105,9 +105,13 @@ class LowAstTest {
 
         val low = lowerChecked(core)
         val get = low.functions.single { it.name == "get" }
-        val getCalls = get.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
-        // 纯标量 record 的字段读取走布局偏移的 rt_field_slot + 类型化 load。
-        assertTrue(getCalls.any { (it.callee as? LowFuncRef)?.name == "rt_field_slot" })
+        val getInsts = get.blocks.flatMap { it.instructions }
+        // 纯标量 record 的字段读取已布局透明化:Obj 头(16)+偏移的字节寻址 GEP +
+        // 类型化 load,无 rt 调用(rt_field_slot 内联消除)。
+        assertTrue(
+            getInsts.filterIsInstance<LowCall>().none { (it.callee as? LowFuncRef)?.name == "rt_field_slot" },
+        )
+        assertTrue(getInsts.filterIsInstance<LowGep>().any { it.byteIndexed })
 
         val first = low.functions.single { it.name == "first" }
         val firstCalls = first.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
@@ -373,16 +377,18 @@ class LowAstTest {
         val calls = main.blocks.flatMap { it.instructions }
             .filterIsInstance<LowCall>()
             .map { (it.callee as? LowFuncRef)?.name }
-        // 带载荷构造走 rt record + 槽写入；无载荷 boxed 同样是 rt 对象。
+        // 带载荷构造走 rt record；tag/payload 的 i32 槽写入已布局透明化
+        // (recordI32Slot 内联 GEP,rt_set_i32_field 消除)。
         assertTrue("rt_new_record" in calls)
-        assertTrue(calls.count { it == "rt_set_i32_field" } >= 3)
+        val writes = main.blocks.flatMap { it.instructions }
+            .filterIsInstance<LowStore>()
+        assertTrue(writes.size >= 3)
 
-        // match 的 tag 读取在槽 0。
+        // match 的 tag 读取在 i32 槽 0(布局透明化,rt_i32_field 消除)。
         val unwrap = low.functions.single { it.name == "unwrap" }
-        val unwrapCalls = unwrap.blocks.flatMap { it.instructions }
-            .filterIsInstance<LowCall>()
-            .map { (it.callee as? LowFuncRef)?.name }
-        assertTrue("rt_i32_field" in unwrapCalls)
+        val unwrapInsts = unwrap.blocks.flatMap { it.instructions }
+        assertTrue(unwrapInsts.filterIsInstance<LowCall>().none { (it.callee as? LowFuncRef)?.name == "rt_i32_field" })
+        assertTrue(unwrapInsts.filterIsInstance<LowGep>().any { it.byteIndexed })
 
         // 构造的 variant 对象由帧释放。
         assertTrue(

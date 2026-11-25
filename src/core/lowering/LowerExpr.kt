@@ -120,9 +120,8 @@ internal fun CoreToLow.FunctionLowering.lowerNew(expr: CoreNewExpr): LV {
                 copyFfiBytes(structTy, v, dst)
                 return@forEachIndexed
             }
-            val fieldTy = if (fs == SemaType.Bool) LowI32 else ctx.lowTypeOf(fs)
-            val addr = builder.temp(LowType.Ptr(fieldTy))
-            callRt(addr, "rt_field_slot", listOf(obj, LowConstInt(slot.offset.toLong(), LowI32)))
+            // 布局透明化:字段地址 = Obj 头 + 编译期 offset(替代 rt_field_slot)。
+            val addr = objFieldSlot(obj, slot.offset)
             builder.emit(LowStore(addr, v, align = slot.align))
         }
     }
@@ -237,10 +236,10 @@ internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
     } else {
         // 标量字段：按布局偏移取字段地址，类型化 load（真实宽度，无适配）。
         // bool 沿用 i32 槽约定：pointee 为 i32，读出截到 i1。
+        // 布局透明化:字段地址 = Obj 头 + 编译期 offset(替代 rt_field_slot)。
         val fieldTy = if (expr.type == SemaType.Bool) LowI32 else ctx.lowTypeOf(expr.type)
         val raw = builder.temp(fieldTy)
-        val addr = builder.temp(LowType.Ptr(fieldTy))
-        callRt(addr, "rt_field_slot", listOf(recv.value, LowConstInt(slot.offset.toLong(), LowI32)))
+        val addr = objFieldSlot(recv.value, slot.offset)
         builder.emit(LowLoad(raw, addr, fieldTy, align = slot.align))
         when {
             // bool 字段按 i32 槽存储,读出截到 i1。
@@ -498,12 +497,11 @@ internal fun CoreToLow.FunctionLowering.lowerMutNew(expr: CoreMutNewExpr): LV {
     }
     var value = v.value
     if (elem == SemaType.Bool) value = widenBoolToI32(value)
-    val elemTy = if (elem == SemaType.Bool) LowI32 else ctx.lowTypeOf(elem)
     val bytes = ((ctx.arrayElemBytes(elem) + 7) / 8) * 8
     val box = builder.temp(objPtr)
     callRt(box, "rt_new_record", listOf(LowConstInt(MUT_BOX_TYPE_ID.toLong(), LowI32), LowConstInt(bytes.toLong(), LowI32)))
-    val addr = builder.temp(LowType.Ptr(elemTy))
-    callRt(addr, "rt_field_slot", listOf(box, ctx.zeroI32))
+    // 盒单槽(BLOB record payload+0)内联定址。
+    val addr = objFieldSlot(box, 0)
     builder.emit(LowStore(addr, value))
     return LV(box, true)
 }
@@ -519,8 +517,8 @@ internal fun CoreToLow.FunctionLowering.boxSlotRead(box: LowValue, elem: SemaTyp
         return LV(t, false)
     }
     val fieldTy = if (elem == SemaType.Bool) LowI32 else ctx.lowTypeOf(elem)
-    val addr = builder.temp(LowType.Ptr(fieldTy))
-    callRt(addr, "rt_field_slot", listOf(box, ctx.zeroI32))
+    // 盒单槽(BLOB record payload+0)内联定址。
+    val addr = objFieldSlot(box, 0)
     val raw = builder.temp(fieldTy)
     builder.emit(LowLoad(raw, addr, fieldTy))
     return if (elem == SemaType.Bool) LV(truncI32ToBool(raw), false) else LV(raw, false)
@@ -564,6 +562,9 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
         if (ctx.isVoidType(expr.type)) return LV(LowUnitValue, false)
         error("CoreToLow: 未知绑定 ${expr.name}")
     }
+    // 栈化绑定(P1a,Stackify 标记):槽即对象本体([i128 伪头, 原布局] 的
+    // alloca),直接返回槽地址——不 load;owned=false,所有 rc 路径天然 no-op。
+    if (expr.name in stackSlots) return LV(slot, false)
     val type = ctx.lowTypeOf(expr.type)
     // pin 块内（Check 把 pinned 绑定的引用类型改写为 [T]），名字即绑定槽地址，不加载。
     // 判据按声明类型：真正的指针绑定（声明即 [T]/Addr[T]）必须 load 出指针值，
@@ -647,18 +648,16 @@ internal fun CoreToLow.FunctionLowering.structEq(
             callRt(eq, "rt_deep_eq", listOf(ls, rs))
             eq
         } else {
-            // bool 字段按 i32 槽约定。
+            // bool 字段按 i32 槽约定;布局透明化:两侧字段地址内联定址。
             val fieldTy = when {
                 fSema == SemaType.Bool -> LowI32
                 fSema != null -> ctx.lowTypeOf(fSema)
                 else -> LowI32
             }
-            val la = builder.temp(LowType.Ptr(fieldTy))
-            callRt(la, "rt_field_slot", listOf(l, LowConstInt(slot.offset.toLong(), LowI32)))
+            val la = objFieldSlot(l, slot.offset)
             val ls = builder.temp(fieldTy)
             builder.emit(LowLoad(ls, la, fieldTy, align = slot.align))
-            val ra = builder.temp(LowType.Ptr(fieldTy))
-            callRt(ra, "rt_field_slot", listOf(r, LowConstInt(slot.offset.toLong(), LowI32)))
+            val ra = objFieldSlot(r, slot.offset)
             val rs = builder.temp(fieldTy)
             builder.emit(LowLoad(rs, ra, fieldTy, align = slot.align))
             val b = builder.temp(LowI1)
@@ -1160,22 +1159,21 @@ internal fun CoreToLow.FunctionLowering.boxedVariant(
                 LowConstInt(if (hasObj) 2 else 0, LowI32),
             )
         )
-        callRt(null, "rt_set_slot_i32", listOf(obj, ctx.zeroI32, LowConstInt(tag.toLong(), LowI32)))
+        // 布局透明化:tag 写槽 0(MIXED 头后 8B 栅格)内联定址。
+        inlineI32Store(mixedSlotAddr(obj, 0), LowConstInt(tag.toLong(), LowI32))
         if (payload != null && payloadType != null) {
             when {
                 hasObj -> callRt(null, "rt_set_slot_obj", listOf(obj, ctx.oneI32, payload))
                 payloadType is SemaType.Bits && payloadType.width > 64 -> {
-                    // 宽标量载荷：单元 1 起(槽 0 是 tag)，字段地址 + 类型化 store（真实宽度，无适配）。
+                    // 宽标量载荷：槽 1 起(槽 0 是 tag)，地址 + 类型化 store（真实宽度，无适配）。
                     val payloadTy = ctx.lowTypeOf(payloadType)
-                    val addr = builder.temp(LowType.Ptr(payloadTy))
-                    callRt(addr, "rt_field_slot", listOf(obj, LowConstInt(16, LowI32)))
+                    val addr = mixedSlotAddr(obj, 1)
                     builder.emit(LowStore(addr, payload, align = 8))
                 }
-                payloadType is SemaType.Bits && payloadType.width > 32 -> callRt(
-                    null, "rt_set_slot_i64", listOf(obj, ctx.oneI32, payload)
-                )
+                payloadType is SemaType.Bits && payloadType.width > 32 ->
+                    inlineI64Store(mixedSlotAddr(obj, 1), payload)
 
-                else -> callRt(null, "rt_set_slot_i32", listOf(obj, ctx.oneI32, payload))
+                else -> inlineI32Store(mixedSlotAddr(obj, 1), payload)
             }
         }
         return obj
@@ -1187,15 +1185,10 @@ internal fun CoreToLow.FunctionLowering.boxedVariant(
         // record 形式变体:tag/payload 均为 i32 槽,字节数 = 槽数 * 4。
         listOf(LowConstInt(id.toLong(), LowI32), LowConstInt((slots * 4).toLong(), LowI32)),
     )
-    callRt(
-        null, "rt_set_i32_field",
-        listOf(obj, ctx.zeroI32, LowConstInt(tag.toLong(), LowI32)),
-    )
+    // 布局透明化:tag/payload 是 payload 内 i32 槽,内联定址。
+    inlineI32Store(recordI32Slot(obj, 0), LowConstInt(tag.toLong(), LowI32))
     if (payload != null) {
-        callRt(
-            null, "rt_set_i32_field",
-            listOf(obj, ctx.oneI32, payload),
-        )
+        inlineI32Store(recordI32Slot(obj, 1), payload)
     }
     return obj
 }

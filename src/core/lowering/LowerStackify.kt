@@ -1,0 +1,82 @@
+package lumos.core.lowering
+
+import lumos.ast.SemaType
+import lumos.ast.VariantSymbol
+import lumos.ast.core.*
+import lumos.ast.low.*
+
+/**
+ * 栈化执行（P1a，决策在 Core 层的 Stackify pass，标记为 CoreBindStmt.stackSlot）：
+ * 栈槽 = `[i128 伪头, 原布局]` 的 alloca——伪头 16 字节使 objFieldSlot/
+ * recordI32Slot 的"Obj 头 + 偏移"寻址原样命中；槽即对象本体（lowerName
+ * 对栈名直接返回槽地址，不 load）。
+ *
+ * rc 消除是结构性的：栈名 LV.owned 恒 false——borrowReceiver/dropOwnedTemp
+ * 的 owned 守卫天然 no-op；栈名不登记 ownedScopes（无帧释放）。逃逸白名单
+ * 由 Core 层判定（Stackify/LocalUseRules，CoreVerifier 契约验证），本文件
+ * 纯机械执行。栈化收益与保守边界见 Stackify.kt 头注。
+ */
+internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
+    stackSlots += stmt.name
+    when (val ctor = stmt.value) {
+        is CoreNewExpr -> {
+            val decl = ctx.structDecls.getValue(ctor.typeName)
+            val fieldSema = ctor.fields.associate { (name, e) -> name to e.type }
+            // 求值全部字段(候选保证全标量,无接管/复制语义)。
+            val values = LinkedHashMap<String, LowValue>()
+            for ((name, e) in ctor.fields) values[name] = lowerExpr(e).value
+            val slot = builder.alloca(stackStructSlotTy(ctor.typeName, decl.fields.map { it.sema ?: SemaType.Unit }), stmt.name)
+            slots[stmt.name] = slot
+            decl.fields.forEach { f ->
+                var v = values[f.name] ?: zeroValue(LowI32)
+                val fs = fieldSema[f.name] ?: SemaType.Unit
+                if (fs == SemaType.Bool) v = widenBoolToI32(v)
+                val s = ctx.fieldSlot(ctor.typeName, f.name)
+                builder.emit(LowStore(objFieldSlot(slot, s.offset), v, align = s.align))
+            }
+        }
+
+        is CoreCallExpr -> {
+            val sym = (ctor.callee as CoreNameExpr).symbol as VariantSymbol
+            // 载荷求值(候选保证标量)。
+            val payload = ctor.args.singleOrNull()?.let { lowerExpr(it).value }
+            val slotCount = ctx.variantSlotCount.getValue(sym.variantTypeName)
+            val slot = builder.alloca(stackVariantSlotTy(sym.variantTypeName, slotCount), stmt.name)
+            slots[stmt.name] = slot
+            // tag 在 i32 槽 0,载荷 i32 槽 1(record 变体的槽约定;bool 载荷加宽)。
+            inlineI32Store(recordI32Slot(slot, 0), LowConstInt(sym.tag.toLong(), LowI32))
+            if (payload != null) {
+                var p = payload
+                if (sym.payload == SemaType.Bool) p = widenBoolToI32(p)
+                inlineI32Store(recordI32Slot(slot, 1), p)
+            }
+        }
+
+        is CoreNameExpr -> {
+            val sym = ctor.symbol
+            if (sym is VariantSymbol) {
+                // 无载荷变体的引用:tag 槽即对象。
+                val slot = builder.alloca(stackVariantSlotTy(sym.variantTypeName, 1), stmt.name)
+                slots[stmt.name] = slot
+                inlineI32Store(recordI32Slot(slot, 0), LowConstInt(sym.tag.toLong(), LowI32))
+            } else {
+                // 转名 bind(bind(p, NameExpr(t))):槽直通——源名的 bind 在前,
+                // 槽已建;val 不可重绑,别名共享同一槽是安全的。
+                slots[stmt.name] = slots.getValue(ctor.name)
+            }
+        }
+
+        else -> error("CoreToLow: 栈化绑定形态不在候选集内(${stmt.name})")
+    }
+}
+
+/** 伪头 i128:16 字节,对齐 16——与 Obj 头同宽,字段偏移整体后移 16。 */
+private val STACK_HEADER = LowType.Int(128)
+
+/** struct 的栈槽类型:[伪头, 原字段布局](LLVM 自然对齐 = buildStructLayouts 的 offset 规则)。 */
+private fun CoreToLow.FunctionLowering.stackStructSlotTy(name: String, fieldSema: List<SemaType>): LowType.Struct =
+    LowType.Struct("$name\$stk", listOf(STACK_HEADER) + fieldSema.map { ctx.lowTypeOf(it) })
+
+/** record 变体的栈槽类型:[伪头, slotCount × i32](tag/payload 槽约定)。 */
+private fun CoreToLow.FunctionLowering.stackVariantSlotTy(name: String, slotCount: Int): LowType.Struct =
+    LowType.Struct("$name\$stk", listOf(STACK_HEADER) + List(slotCount) { LowI32 })

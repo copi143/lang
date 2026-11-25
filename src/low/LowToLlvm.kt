@@ -683,8 +683,10 @@ class LowToLlvm(
 
         /** 单索引 gep:字段索引;base 指向 LowType.Result 等聚合。 */
         private fun emitGep(inst: LowGep) {
-            val pointee =
-                (typeOf(inst.base) as? LowType.Ptr)?.pointee ?: error("LowToLlvm: gep 基址没有 pointee")
+            // opaque 指针在 byteIndexed 下按 i8 字节寻址(Obj payload 的布局透明化访问);
+            // 结构索引(structGep)必须有显式 pointee。
+            val pointee = (typeOf(inst.base) as? LowType.Ptr)?.pointee
+                ?: if (inst.byteIndexed) LowI8 else error("LowToLlvm: gep 基址没有 pointee")
             temps[inst.result.id] = if (inst.byteIndexed) {
                 // 元素字节寻址(通用 GEP):索引按 pointee 元素大小缩放。
                 m.gep(lowType(pointee), value(inst.base), inst.indices.map { value(it) })

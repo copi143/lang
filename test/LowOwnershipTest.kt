@@ -152,13 +152,14 @@ class LowOwnershipTest {
             """.trimIndent(),
         ).single { it.name == "get" }
 
-        val calls =
-            f.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>().map { (it.callee as LowFuncRef).name }
-        assertTrue("rt_new_record" in calls)
-        // 字段访问走布局偏移的 rt_field_slot + 类型化 load/store。
-        assertTrue("rt_field_slot" in calls)
-        // b.n 是末次使用：读取后立即释放 receiver，帧尾再释放（槽已空，安全）。
-        assertTrue(releases(f).isNotEmpty())
+        val insts = f.blocks.flatMap { it.instructions }
+        // P1a 栈化:本地构造(构造→读→死亡)不进 rt 世界——无 new_record、
+        // 无 release(rc 账目结构性消除);字段访问是编译期 offset 的 GEP。
+        val calls = insts.filterIsInstance<LowCall>().map { (it.callee as LowFuncRef).name }
+        assertTrue("rt_new_record" !in calls)
+        assertTrue("rt_field_slot" !in calls)
+        assertTrue(insts.filterIsInstance<LowGep>().any { it.byteIndexed })
+        assertTrue(insts.filterIsInstance<LowRelease>().isEmpty())
     }
 
     @Test

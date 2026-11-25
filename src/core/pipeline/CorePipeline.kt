@@ -12,6 +12,7 @@ import lumos.core.passes.FlattenBranches
 import lumos.core.passes.LowerMatch
 import lumos.core.passes.LowerCatch
 import lumos.core.passes.Monomorphize
+import lumos.core.passes.Stackify
 import lumos.core.passes.CoreOwnership
 import lumos.core.passes.analyzeLastUse
 import lumos.ast.core.CoreFunction
@@ -79,6 +80,8 @@ class CorePipeline(
     private val genericConstraints: Map<String, Map<String, Set<ContractIdentity>>> = emptyMap(),
     /** 具体类型的能力集；单态化后重新校验泛型约束。 */
     private val capabilitySets: Map<SemaType, Set<ContractIdentity>> = emptyMap(),
+    /** 栈化 pass 开关(-Xno-stackify;差分测试的对照)。 */
+    private val noStackify: Boolean = System.getProperty("lang.opt.stackify") == "false",
 ) {
     fun lower(program: CoreProgram): CoreProgram = CorePassRunner(steps()).lower(program)
 
@@ -103,6 +106,11 @@ class CorePipeline(
         },
         CorePassStep("Monomorphize", CoreForm.Structured, CoreForm.Monomorphic) { p ->
             Monomorphize(p, impls, genericConstraints, capabilitySets).lower()
+        },
+        CorePassStep("Stackify", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            // 栈化决策(P1a):标记型 pass 不改结构;-Xno-stackify 可跳过
+            // (差分测试的对照开关)。逃逸白名单的契约检查在 CoreVerifier。
+            if (!noStackify) Stackify(p).lower() else p
         },
         CorePassStep("CoreLastUse", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             val ownership = CoreOwnership(p)

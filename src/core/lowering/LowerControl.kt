@@ -69,6 +69,12 @@ internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
 
 /** 绑定语句:求值后按 owned/借用接管引用,槽存值;对象/Result 登记 releasing。 */
 internal fun CoreToLow.FunctionLowering.lowerBindStmt(stmt: CoreBindStmt) {
+    // 栈化绑定(P1a):Stackify pass 标记(决策在 Core 层)——alloca 伪头槽直存,
+    // 无 malloc/rc 账目;槽即对象本体(lowerName 直接返回槽地址)。
+    if (stmt.stackSlot) {
+        lowerStackBind(stmt)
+        return
+    }
     // void 值也必须求值（调用副作用）；只是不需要槽位。
     val v = lowerExpr(stmt.value)
     if (!ctx.isVoidType(stmt.value.type)) {
@@ -290,9 +296,8 @@ private fun CoreToLow.FunctionLowering.assignField(t: CoreFieldLValue, stmt: Cor
         var v = lowerExpr(stmt.value).value
         // bool 字段按 i32 槽存储,与构造路径对称(pointee 为 i32)。
         if (fieldSema == SemaType.Bool) v = widenBoolToI32(v)
-        val fieldTy = if (fieldSema == SemaType.Bool) LowI32 else ctx.lowTypeOf(fieldSema)
-        val addr = builder.temp(LowType.Ptr(fieldTy))
-        callRt(addr, "rt_field_slot", listOf(obj, LowConstInt(slot.offset.toLong(), LowI32)))
+        // 布局透明化:字段地址 = Obj 头 + 编译期 offset(替代 rt_field_slot)。
+        val addr = objFieldSlot(obj, slot.offset)
         builder.emit(LowStore(addr, v, align = slot.align))
     }
 }
@@ -311,9 +316,8 @@ private fun CoreToLow.FunctionLowering.assignDeref(t: CoreDerefLValue, stmt: Cor
         } else {
             var v = lowerExpr(stmt.value).value
             if (elem == SemaType.Bool) v = widenBoolToI32(v)
-            val elemTy = if (elem == SemaType.Bool) LowI32 else ctx.lowTypeOf(elem)
-            val addr = builder.temp(LowType.Ptr(elemTy))
-            callRt(addr, "rt_field_slot", listOf(box, ctx.zeroI32))
+            // 盒单槽(BLOB record payload+0)内联定址。
+            val addr = objFieldSlot(box, 0)
             builder.emit(LowStore(addr, v))
         }
         return

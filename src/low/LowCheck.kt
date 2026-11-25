@@ -411,7 +411,11 @@ class LowCheck(private val module: LowModule) {
                 is LowCast -> {
                     val kv = posOf(inst.value)
                     val kr = "t${inst.result.id}"
-                    if (kv != null && kv in s.produced) {
+                    if (typeOf(inst.result) == LowType.Ptr(null) && typeOf(inst.value) is LowType.Ptr) {
+                        // 引用句柄 → opaque 指针的地址派生(bitcast 视图):不是新引用
+                        // ——释放责任在原句柄的账目上(绑定的释放路径),
+                        // 不继承 produced(布局透明化的 objFieldSlot 寻址走此)。
+                    } else if (kv != null && kv in s.produced) {
                         s.produced -= kv
                         produce(kr)
                     } else if (kv != null && kv in s.derived) {

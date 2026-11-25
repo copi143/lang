@@ -103,7 +103,16 @@ data class CoreBindStmt(
     override val span: Span,
     /** false 表示绑定是借用的（例如 match 载荷），不参与释放。 */
     val owned: Boolean = true,
-) : CoreStmt
+) : CoreStmt {
+    /**
+     * Stackify pass(P1a,决策在 Core 层)的栈化标记:绑定的对象本体落在
+     * Low 层的 alloca 栈槽(执行见 CoreToLow.lowerStackBind)。标记语义
+     * 契约由 CoreVerifier 验证:该绑定名的全部使用都在逃逸白名单内
+     * (字段读/tag·payload 读/match scrutinee/struct 的 ==/纯丢弃/
+     * Val 转名)——白名单判定是 Stackify 与 Verifier 共享的同一实现。
+     */
+    var stackSlot: Boolean = false
+}
 
 data class CoreAssignStmt(
     val target: CoreLValue,
