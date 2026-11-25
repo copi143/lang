@@ -13,6 +13,7 @@ import lumos.core.passes.LowerMatch
 import lumos.core.passes.LowerCatch
 import lumos.core.passes.Monomorphize
 import lumos.core.passes.CoreOwnership
+import lumos.core.passes.analyzeLastUse
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreProgram
 import lumos.shared.diag.InternalCompilerError
