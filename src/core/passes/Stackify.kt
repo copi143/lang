@@ -68,7 +68,7 @@ class Stackify(private val program: CoreProgram) {
                         grew = true
                     }
                 }
-                if (LocalUseRules.usesAllLocal(fn.body, names, bind.value is CoreNewExpr)) {
+                if (LocalUseRules.usesAllLocal(fn.body, names, localUseKind(bind.value))) {
                     marked.add(bind)
                     // 转名成员单独入集(下降时槽直通)。
                     object : CoreWalk() {
@@ -126,7 +126,8 @@ class Stackify(private val program: CoreProgram) {
         return aliases
     }
 
-    /** 候选构造形态:全标量字段的非 identity struct,或 record 形态变体构造(含无载荷引用)。 */
+    /** 候选构造形态:全标量字段的非 identity struct、record 形态变体构造(含无载荷引用)、
+     *  或标量元素的 mut(T) 盒构造(单别名下盒是多余的可变单元)。 */
     private fun isStackableCtor(value: CoreExpr): Boolean = when (value) {
         is CoreNewExpr -> value.type !is SemaType.FfiStruct && value.typeName !in identityStructs &&
                 (program.decls.filterIsInstance<StructDecl>().firstOrNull { it.name == value.typeName }
@@ -148,18 +149,40 @@ class Stackify(private val program: CoreProgram) {
                     sym.variantTypeName !in variantMixedNames
         }
 
+        is CoreMutNewExpr -> {
+            // v1:标量元素(obj 元素的盒有 rc/别名语义,不栈化);嵌套 mut 盒
+            // 的元素本身是盒(别名语义,isObjType 粗口径不含 Mut,显式排除)。
+            val elem = (value.type as? SemaType.Mut)?.elem
+            elem != null && elem !is SemaType.Mut && !elem.isObjType && elem !is SemaType.FfiStruct
+        }
+
         else -> false
+    }
+
+    /** 候选的使用白名单形态。 */
+    private fun localUseKind(value: CoreExpr): LocalUseKind = when (value) {
+        is CoreNewExpr -> LocalUseKind.STRUCT
+        is CoreMutNewExpr -> LocalUseKind.MUT_BOX
+        else -> LocalUseKind.VARIANT
     }
 }
 
 /**
  * 栈化绑定的使用白名单——判定（Stackify）与契约验证（CoreVerifier）共享的
- * 同一实现。白名单外的使用形态（传参/二次绑定进 var/存储/返回/捕获/deref/
- * 下标/块尾值/变体的 ==）一律逃逸。
+ * 同一实现。白名单外的使用形态一律逃逸。
+ *
+ * 白名单按候选形态分派（LocalUseKind）：
+ * - STRUCT：字段读、struct 的 ==/!=（字段比较纯读）；
+ * - VARIANT：tag/payload 读、match scrutinee（== 走 rt 深比较,不在列）；
+ * - MUT_BOX：`x[]` 读（DerefExpr）与 `x[] = v` 写（DerefLValue）——单别名
+ *   的可变单元,身份语义在单别名下退化,盒可消除。
+ * 共通：纯丢弃、Val 转名。
  */
+internal enum class LocalUseKind { STRUCT, VARIANT, MUT_BOX }
+
 internal object LocalUseRules {
 
-    fun usesAllLocal(body: CoreBlock, names: Set<String>, isStruct: Boolean): Boolean {
+    fun usesAllLocal(body: CoreBlock, names: Set<String>, kind: LocalUseKind): Boolean {
         val uses = java.util.IdentityHashMap<CoreNameExpr, Boolean>()
         object : CoreWalk() {
             override fun walkExpr(expr: CoreExpr) {
@@ -171,12 +194,24 @@ internal object LocalUseRules {
 
         val exempted = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<CoreNameExpr, Boolean>())
         var ok = true
+        var lambdaDepth = 0
         object : CoreWalk() {
+            /** 豁免仅在构造点的栈帧内有效:lambda 体(捕获后延迟执行)内的
+             *  使用一律逃逸——白名单形态也不豁免(栈帧已离开构造点)。 */
             private fun exempt(e: CoreExpr) {
-                if (e is CoreNameExpr && uses.containsKey(e)) exempted.add(e)
+                if (lambdaDepth == 0 && e is CoreNameExpr && uses.containsKey(e)) exempted.add(e)
             }
 
             override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreLambdaExpr) {
+                    lambdaDepth++
+                    try {
+                        super.walkExpr(expr)
+                    } finally {
+                        lambdaDepth--
+                    }
+                    return
+                }
                 when (expr) {
                     is CoreBlockExpr -> {
                         // 块尾非 Unit 表达式语句是块值(转移出块)——其中的
@@ -188,27 +223,43 @@ internal object LocalUseRules {
                         }
                     }
 
-                    is CoreFieldExpr -> {
+                    is CoreFieldExpr -> if (kind == LocalUseKind.STRUCT) {
                         exempt(expr.receiver)
                         super.walkExpr(expr)
-                    }
-
-                    is CoreTagExpr -> {
-                        exempt(expr.value)
+                    } else {
                         super.walkExpr(expr)
                     }
 
-                    is CorePayloadExpr -> {
+                    is CoreTagExpr -> if (kind == LocalUseKind.VARIANT) {
                         exempt(expr.value)
+                        super.walkExpr(expr)
+                    } else {
                         super.walkExpr(expr)
                     }
 
-                    is CoreMatchExpr -> {
+                    is CorePayloadExpr -> if (kind == LocalUseKind.VARIANT) {
+                        exempt(expr.value)
+                        super.walkExpr(expr)
+                    } else {
+                        super.walkExpr(expr)
+                    }
+
+                    is CoreMatchExpr -> if (kind == LocalUseKind.VARIANT) {
                         exempt(expr.scrutinee)
                         super.walkExpr(expr)
+                    } else {
+                        super.walkExpr(expr)
                     }
 
-                    is CoreBinaryExpr -> if ((expr.op == BinOp.Eq || expr.op == BinOp.Ne) && isStruct) {
+                    // mut 盒的 `x[]` 读:单别名可变单元的读值。
+                    is CoreDerefExpr -> if (kind == LocalUseKind.MUT_BOX) {
+                        exempt(expr.receiver)
+                        super.walkExpr(expr)
+                    } else {
+                        super.walkExpr(expr)
+                    }
+
+                    is CoreBinaryExpr -> if ((expr.op == BinOp.Eq || expr.op == BinOp.Ne) && kind == LocalUseKind.STRUCT) {
                         // struct 的 ==/!= 是字段比较(纯读);变体的 == 走 rt 深比较,逃逸。
                         exempt(expr.left)
                         exempt(expr.right)
@@ -240,6 +291,14 @@ internal object LocalUseRules {
                     }
                 }
                 super.walkStmt(stmt)
+            }
+
+            override fun walkLValue(lv: CoreLValue) {
+                // mut 盒的 `x[] = v` 写(单别名可变单元的原位写)。
+                if (kind == LocalUseKind.MUT_BOX && lv is CoreDerefLValue) {
+                    exempt(lv.expr)
+                }
+                super.walkLValue(lv)
             }
         }.walkBlock(body)
         return ok

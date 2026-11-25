@@ -89,6 +89,30 @@ class StackifyDiffTest : LumosTest() {
                 return 0
             }
         """,
+        // mut 盒消除(单别名可变单元:读/写/读改写)。
+        "mut-box" to """
+            act main() -> i32 {
+                val n = mut(3)
+                n[] = n[] + 1
+                print(n[] * 10)
+                val d = mut(2.5)
+                d[] = d[] * 2.0
+                print(d[])
+                return 0
+            }
+        """,
+        // mut 盒逃逸场景(obj 元素/嵌套盒——白名单外,两态都走 Obj 路径)。
+        "mut-box-escape" to """
+            act main() -> i32 {
+                val s = mut("ab")
+                s[] = s[] + "cd"
+                print(s[])
+                val n = mut(mut(3))
+                n[][] = n[][] + 1
+                print(n[][] + 0)
+                return 0
+            }
+        """,
     )
 
     @Test

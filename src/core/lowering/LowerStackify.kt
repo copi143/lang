@@ -52,6 +52,18 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
             }
         }
 
+        is CoreMutNewExpr -> {
+            // mut 盒消除(单别名,Core 层判定):伪头槽 [I128, T] 直接装初值——
+            // boxSlotRead/assignDeref 的 objFieldSlot(槽, 0) 寻址原样命中
+            // (P2 寻址通用),读写路径零改动;无盒 Obj、无 rc 账目。
+            val elem = (ctor.type as? SemaType.Mut)?.elem ?: SemaType.Error
+            var v = lowerExpr(ctor.value).value
+            if (elem == SemaType.Bool) v = widenBoolToI32(v)
+            val slot = builder.alloca(stackMutSlotTy(elem), stmt.name)
+            slots[stmt.name] = slot
+            builder.emit(LowStore(objFieldSlot(slot, 0), v))
+        }
+
         is CoreNameExpr -> {
             val sym = ctor.symbol
             if (sym is VariantSymbol) {
@@ -80,3 +92,7 @@ private fun CoreToLow.FunctionLowering.stackStructSlotTy(name: String, fieldSema
 /** record 变体的栈槽类型:[伪头, slotCount × i32](tag/payload 槽约定)。 */
 private fun CoreToLow.FunctionLowering.stackVariantSlotTy(name: String, slotCount: Int): LowType.Struct =
     LowType.Struct("$name\$stk", listOf(STACK_HEADER) + List(slotCount) { LowI32 })
+
+/** mut 盒消除后的栈槽:[伪头, 元素](元素按 8 字节栅格对齐,与盒单槽约定一致)。 */
+private fun CoreToLow.FunctionLowering.stackMutSlotTy(elem: SemaType): LowType.Struct =
+    LowType.Struct("mut\$stk", listOf(STACK_HEADER, ctx.lowTypeOf(elem)))
