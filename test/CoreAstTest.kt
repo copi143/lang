@@ -76,7 +76,7 @@ class CoreAstTest {
     fun declarationsAndFunctionBodiesAreSeparated() {
         val core = Compiler().lowerToCore(
             """
-            struct Box { n: i32 }
+            struct Box {n: i32}
             fun get(b: Box) -> i32 { return b.n }
             act main -> i32 {
                 print(get(Box#{ n: 3 }))

@@ -14,7 +14,7 @@ class IdentityTest : LumosTest() {
     @Test
     // 核心演示:val 句柄冻结的是名字,不是内容;写入全局可见。
     fun identityStructSharesOnPassing() = this run """
-    identity struct Cell { v: i32 }
+    identity struct Cell {v: i32}
     act main() -> i32 {
         val a = Cell#{ v: 1 }
         val b = a
@@ -27,7 +27,7 @@ class IdentityTest : LumosTest() {
     @Test
     // var 换的是名字指向,原对象不动。
     fun identityVarRebindsHandle() = this run """
-    identity struct Cell { v: i32 }
+    identity struct Cell {v: i32}
     act main() -> i32 {
         var c = Cell#{ v: 1 }
         val old = c
@@ -40,7 +40,7 @@ class IdentityTest : LumosTest() {
 
     @Test
     fun sameComparesIdentityNotContent() = this run """
-    identity struct Cell { v: i32 }
+    identity struct Cell {v: i32}
     act main() -> i32 {
         val a = Cell#{ v: 1 }
         val b = a
@@ -55,7 +55,7 @@ class IdentityTest : LumosTest() {
 
     @Test
     fun equalityRejectedOnIdentity() = this run """
-    identity struct C { v: i32 }
+    identity struct C {v: i32}
     act main() -> i32 {
         val a = C#{ v: 1 }
         val b = C#{ v: 1 }
@@ -67,8 +67,8 @@ class IdentityTest : LumosTest() {
     @Test
     // 含身份字段的 struct:内容相等对身份字段无定义,整体拒绝。
     fun equalityRejectedOnStructContainingIdentity() = this run """
-    identity struct Cell { v: i32 }
-    struct Wrap { c: Cell }
+    identity struct Cell {v: i32}
+    struct Wrap {c: Cell}
     act main() -> i32 {
         val w1 = Wrap#{ c: Cell#{ v: 1 } }
         val w2 = Wrap#{ c: Cell#{ v: 1 } }
@@ -79,7 +79,7 @@ class IdentityTest : LumosTest() {
 
     @Test
     fun sameRejectedOnValueTypes() = this run """
-    struct P { x: i32 }
+    struct P {x: i32}
     act main() -> i32 {
         val a = P#{ x: 1 }
         print(if same(a, a) { 1 } else { 0 })
@@ -89,7 +89,7 @@ class IdentityTest : LumosTest() {
 
     @Test
     fun funCannotWriteIdentity() = this run """
-    identity struct C { v: i32 }
+    identity struct C {v: i32}
     fun bad(c: C) -> i32 {
         c.v = 5
         return c.v
@@ -100,7 +100,7 @@ class IdentityTest : LumosTest() {
     @Test
     // fun 只读:读字段、same 判同一,都是纯操作。
     fun funCanReadIdentityAndSame() = this run """
-    identity struct C { v: i32 }
+    identity struct C {v: i32}
     fun rd(c: C) -> i32 = c.v
     fun samePair(a: C, b: C) -> bool = same(a, b)
     act main() -> i32 {
@@ -115,7 +115,7 @@ class IdentityTest : LumosTest() {
     @Test
     // val 参数共享:被调方(act)的写入对调用方可见。
     fun actParamWritesAreVisible() = this run """
-    identity struct Cell { v: i32 }
+    identity struct Cell {v: i32}
     act bump(c: Cell) -> i32 {
         c.v = c.v + 10
         return c.v
@@ -130,14 +130,14 @@ class IdentityTest : LumosTest() {
 
     @Test
     fun varAndMutParamsRejectedForIdentity() = this run """
-    identity struct C { v: i32 }
+    identity struct C {v: i32}
     act f(var c: C) -> i32 { return 0 }
     act main() -> i32 { return 0 }
     """ compile "身份类型参数只收 val"
 
     @Test
     fun topLevelValRejectsIdentity() = this run """
-    identity struct C { v: i32 }
+    identity struct C {v: i32}
     val K: C = C#{ v: 1 }
     act main() -> i32 { return 0 }
     """ compile "顶层 val 是编译期常量,身份类型"
@@ -183,7 +183,7 @@ class IdentityTest : LumosTest() {
     // 经盒的深层写:字段写穿(b[].v)与数组元素写穿(n[][0]);盒是身份,
     // 槽内值元素写按 COW(先前取出的快照保持旧值)。
     fun mutBoxDeepWrites() = this run """
-    identity struct C { v: i32 }
+    identity struct C {v: i32}
     act main() -> i32 {
         val b = mut(C#{ v: 1 })
         b[].v = 5
@@ -234,8 +234,8 @@ class IdentityTest : LumosTest() {
     @Test
     // 值 struct 含身份字段:外层拷贝浅拷引用,身份对象共享。
     fun valueStructCopySharesIdentityField() = this run """
-    identity struct Cell { v: i32 }
-    struct Wrap { c: Cell }
+    identity struct Cell {v: i32}
+    struct Wrap {c: Cell}
     act main() -> i32 {
         val w1 = Wrap#{ c: Cell#{ v: 1 } }
         var w2 = w1
@@ -247,7 +247,7 @@ class IdentityTest : LumosTest() {
 
     @Test
     fun genericIdentityStructInstantiates() = this run """
-    identity struct Box[T] { item: T }
+    identity struct Box[T] {item: T}
     act main() -> i32 {
         val a = Box[i32]#{ item: 5 }
         val b = a
@@ -260,7 +260,7 @@ class IdentityTest : LumosTest() {
     @Test
     // 塌缩定理的另一半:值类型世界的 COW 隔离不受影响。
     fun valueTypesUnchangedByIdentityWorld() = this run """
-    struct P { x: i32 }
+    struct P {x: i32}
     act main() -> i32 {
         var a = P#{ x: 1 }
         var b = a

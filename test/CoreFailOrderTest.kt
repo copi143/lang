@@ -12,10 +12,10 @@ class CoreFailOrderTest {
         val core = Compiler().lowerToCore(
             """
             struct Cursor {
-                s: string
-                p: i32
+                s: string,
+                p: i32,
             }
-            variant Err { bad }
+            variant Err {bad}
             fun badWrite(var c: Cursor) -> i32 or Err {
                 c.p = 1
                 fail bad
@@ -32,10 +32,10 @@ class CoreFailOrderTest {
         val core = Compiler().lowerToCore(
             """
             struct Cursor {
-                s: string
-                p: i32
+                s: string,
+                p: i32,
             }
-            variant Err { bad }
+            variant Err {bad}
             fun ok(var c: Cursor) -> i32 or Err {
                 c.p = 1
                 return 0
@@ -56,10 +56,10 @@ class CoreFailOrderTest {
         val core = Compiler().lowerToCore(
             """
             struct Cursor {
-                s: string
-                p: i32
+                s: string,
+                p: i32,
             }
-            variant Err { bad }
+            variant Err {bad}
             fun inner(var c: Cursor) -> i32 or Err {
                 c.p = 1
                 return 0
@@ -81,10 +81,10 @@ class CoreFailOrderTest {
         val core = Compiler().lowerToCore(
             """
             struct Cursor {
-                s: string
-                p: i32
+                s: string,
+                p: i32,
             }
-            variant Err { bad }
+            variant Err {bad}
             fun noParam() -> i32 or Err {
                 fail bad
             }

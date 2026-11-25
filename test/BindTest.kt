@@ -88,7 +88,7 @@ class BindTest : LumosTest() {
     @Test
     fun valCannotWriteField() {
         val src = """
-            struct Point { x: i32 y: i32 }
+            struct Point {x: i32, y: i32}
             act main() -> i32 {
                 val a = Point#{ x: 1, y: 2 }
                 a.x = 3
@@ -129,7 +129,7 @@ class BindTest : LumosTest() {
 
     @Test
     fun valAliasFlatCopies() = this run """
-    struct Point { x: i32 y: i32 }
+    struct Point {x: i32, y: i32}
     act main() -> i32 {
         var a = Point#{ x: 1, y: 2 }
         val b = a

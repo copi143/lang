@@ -14,8 +14,8 @@ class LlvmNonLocalExitTest {
     @Test
     fun nonLocalReturnCommitsObjectVarWriteback() {
         val src = """
-            struct Point { x: i32 name: string }
-            variant Err { boom }
+            struct Point {x: i32, name: string}
+            variant Err {boom}
             act run(f: act() -> Unit) -> Unit { f() }
             act bump(var p: Point) -> i32 or Err {
                 p.x = p.x + 10
@@ -38,8 +38,8 @@ class LlvmNonLocalExitTest {
     @Test
     fun nonLocalFailRollsBackObjectVarWriteback() {
         val src = """
-            struct Point { x: i32 name: string }
-            variant Err { boom }
+            struct Point {x: i32, name: string}
+            variant Err {boom}
             act run(f: act() -> Unit) -> Unit { f() }
             act bump(var p: Point) -> i32 or Err {
                 val local = p.name
@@ -64,7 +64,7 @@ class LlvmNonLocalExitTest {
         // local 同时被 lambda 捕获（环境持有一份）和 keep 的局部绑定持有；
         // 非局部退出后两边都应各释放一次，b.text 的别名仍然有效。
         val src = """
-            struct Box { text: string }
+            struct Box {text: string}
             act run(f: act() -> Unit) -> Unit { f() }
             act keep(b: Box) -> i32 {
                 val local = b.text
@@ -89,7 +89,7 @@ class LlvmNonLocalExitTest {
     fun nonLocalExitDiscardsUnfinishedIntermediateVarWriteback() {
         // mid 被非局部退出展开，没有正常返回，因此它的 var 参数修改不提交。
         val src = """
-            struct P { x: i32 }
+            struct P {x: i32}
             act mid(var q: P, f: act() -> Unit) -> Unit {
                 q.x = 100
                 f()
@@ -111,7 +111,7 @@ class LlvmNonLocalExitTest {
     @Test
     fun nonLocalReturnCommitsScalarVarWriteback() {
         val src = """
-            variant Err { boom }
+            variant Err {boom}
             act run(f: act() -> Unit) -> Unit { f() }
             act bump(var n: i32) -> i32 or Err {
                 n = n + 10

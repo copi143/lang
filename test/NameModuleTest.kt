@@ -102,7 +102,7 @@ class NameModuleTest : LumosTest() {
         val dir = Files.createTempDirectory("langns")
         dir.resolve("lib.lm").toFile().writeText(
             """pub val Limit: i32 = 99
-pub struct Point { x: i32 }
+pub struct Point {x: i32}
 """
         )
         val main = dir.resolve("main.lm")
@@ -298,7 +298,7 @@ act main -> i32 { return 0 }
     }
 
     @Test
-    fun duplicateStructIsRejected() = this run "struct Point { x: i32 y: i32 }\nstruct Point { x: i32 }\nact main -> i32 { return 0 }" compile "重复的结构体 Point"
+    fun duplicateStructIsRejected() = this run "struct Point {x: i32, y: i32}\nstruct Point {x: i32}\nact main -> i32 { return 0 }" compile "重复的结构体 Point"
 
     @Test
     fun duplicateFunIsRejected() = this run "fun f() -> i32 { return 1 }\nfun f() -> i32 { return 2 }\nact main -> i32 { print(f()) }" compile "重复的函数 f"
@@ -310,10 +310,10 @@ act main -> i32 { return 0 }
     fun unknownStructIsRejected() = this run "act main -> i32 { val p = Nope#{ x: 1 } }" compile "未知结构体 Nope"
 
     @Test
-    fun structFieldNotFoundIsRejected() = this run "struct Point { x: i32 y: i32 }\nact main -> i32 { val a = Point#{ x: 1, y: 2 } ; print(a.z) }" compile "Point 没有字段 z"
+    fun structFieldNotFoundIsRejected() = this run "struct Point {x: i32, y: i32}\nact main -> i32 { val a = Point#{ x: 1, y: 2 } ; print(a.z) }" compile "Point 没有字段 z"
 
     @Test
-    fun unknownVariantInMatchIsRejected() = this run """variant Err { boom }
+    fun unknownVariantInMatchIsRejected() = this run """variant Err {boom}
             fun f(e: Err) -> i32 {
                 return match e {
                     boom => 1
@@ -325,7 +325,7 @@ act main -> i32 { return 0 }
             """ compile "未知变体 nope"
 
     @Test
-    fun patternNeedsPayloadBinding() = this run """variant Val { none, some(i32) }
+    fun patternNeedsPayloadBinding() = this run """variant Val {none, some(i32)}
             fun f(v: Val) -> i32 {
                 return match v {
                     none => 0

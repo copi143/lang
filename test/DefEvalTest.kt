@@ -366,7 +366,7 @@ class DefEvalTest : LumosTest() {
 
     @Test
     fun failInDefIsRejected() = this run """
-    variant E { bad }
+    variant E {bad}
     def f() -> i32 or E {
         fail bad
     }

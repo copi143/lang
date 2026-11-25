@@ -26,7 +26,7 @@ class NameSystemTest : LumosTest() {
         // 保留名制废除:用户同名声明 shadow 预导入别名——裸名走用户声明,
         // 真内建经 %% 路径恒可达(曾经"重复的类型/函数(与内建同名)"点名)。
         this run """
-        struct string { v: i32 }
+        struct string {v: i32}
         fun len(x: i32) -> i32 = 42
         act main() -> i32 {
             print(len(7))

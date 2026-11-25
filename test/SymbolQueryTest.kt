@@ -16,8 +16,8 @@ class SymbolQueryTest {
     private val src = """
         val Limit: i32 = 100
         struct Point {
-            x: i32
-            y: i32
+            x: i32,
+            y: i32,
         }
         fun add(a: i32, b: i32) -> i32 {
             return a + b

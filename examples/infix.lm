@@ -6,8 +6,8 @@ variant LexErr {
 }
 
 struct Cursor {
-    s: string
-    i: i32
+    s: string,
+    i: i32,
 }
 
 fun peek(c: Cursor) -> char {

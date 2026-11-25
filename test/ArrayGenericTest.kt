@@ -82,7 +82,7 @@ class ArrayGenericTest : LumosTest() {
 
     @Test
     fun arrayFieldInStruct() = this run """
-    struct Row { xs: []f64 n: i32 }
+    struct Row {xs: []f64, n: i32}
     fun total(r: Row) -> f64 {
         var t = 0.0
         var i = 0
@@ -144,7 +144,7 @@ class ArrayGenericTest : LumosTest() {
     fun objectElementsWorkWithAllocation() {
         this run """
         struct S {
-            n: i32
+            n: i32,
         }
         act main -> i32 {
             var a: []string = array(2)
@@ -277,8 +277,8 @@ class ArrayGenericTest : LumosTest() {
     @Test
     fun structLiteralUsesSharpBraceForm() = this run """
     struct Point {
-        x: i32
-        y: i32
+        x: i32,
+        y: i32,
     }
     act main -> i32 {
         val p = Point#{ x: 3, y: 4 }
@@ -295,7 +295,7 @@ class ArrayGenericTest : LumosTest() {
     @Test
     // 旧形式已移除:NAME { 是语法错误，提示走 #。
     fun plainBraceStructLiteralIsRejected() = this run """
-    struct S { n: i32 }
+    struct S {n: i32}
     act main -> i32 { val s = S { n: 1 } ; return 0 }
     """ compile "mismatched"
 }

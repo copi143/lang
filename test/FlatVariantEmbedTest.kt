@@ -18,8 +18,8 @@ class FlatVariantEmbedTest : LumosTest() {
             "100\n200\n1\n2\n",
             runProgram(
                 """
-                variant Color { red green blue }
-                variant Opt { some(Color) none }
+                variant Color {red, green, blue}
+                variant Opt {some(Color), none}
 
                 act main -> i32 {
                     val a = some(green)
@@ -45,8 +45,8 @@ class FlatVariantEmbedTest : LumosTest() {
             "1\nred\n0\n",
             runProgram(
                 """
-                variant Color { red green blue }
-                struct Pixel { c: Color n: i32 }
+                variant Color {red, green, blue}
+                struct Pixel {c: Color, n: i32}
 
                 act main -> i32 {
                     val p = Pixel#{ c: red, n: 1 }
@@ -67,7 +67,7 @@ class FlatVariantEmbedTest : LumosTest() {
             "2\nred\nblue\n3\n",
             runProgram(
                 """
-                variant Color { red green blue }
+                variant Color {red, green, blue}
 
                 act main -> i32 {
                     val a = #[red, green]
@@ -90,8 +90,8 @@ class FlatVariantEmbedTest : LumosTest() {
             "100\n7\n-1\n0\n",
             runProgram(
                 """
-                variant Color { red green blue }
-                variant Opt { some(Color) none }
+                variant Color {red, green, blue}
+                variant Opt {some(Color), none}
 
                 fun pick(o: Opt) -> i32 {
                     return match o {
@@ -127,8 +127,8 @@ class FlatVariantEmbedTest : LumosTest() {
             "0\n",
             runProgram(
                 """
-                variant Color { red green blue }
-                variant Opt { some(Color) none }
+                variant Color {red, green, blue}
+                variant Opt {some(Color), none}
 
                 act main -> i32 {
                     var i = 0

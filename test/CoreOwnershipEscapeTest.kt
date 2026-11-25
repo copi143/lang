@@ -139,7 +139,7 @@ class CoreOwnershipEscapeTest {
     fun identitySelfReferenceWarns() {
         val log = decisionsOf(
             """
-            identity struct Node { next: Node }
+            identity struct Node {next: Node}
             act main -> i32 { return 0 }
             """.trimIndent(),
         )

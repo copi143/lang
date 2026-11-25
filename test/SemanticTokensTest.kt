@@ -82,7 +82,7 @@ class SemanticTokensTest {
     @Test
     fun typeAnnotationsAndStructLiteralAreType() {
         val src = """
-            struct Point { x: i32
+            struct Point { x: i32,
                 name: string }
             act main -> i32 {
                 val p = Point#{ x: 1, name: "a" }
@@ -97,7 +97,7 @@ class SemanticTokensTest {
     @Test
     fun arrayLitAnnotationAndSharpBraceConstructsAreType() {
         val src = """
-            struct Box { n: i32 }
+            struct Box {n: i32}
             act main -> i32 {
                 val a = i32#[1, 2]
                 val b = Box#{ n: a[0] }
@@ -112,7 +112,7 @@ class SemanticTokensTest {
     @Test
     fun variantsAndMatchPatternsAreEnumMembers() {
         val src = """
-            variant Err { bad, timeout }
+            variant Err {bad, timeout}
             act main -> i32 {
                 val e = timeout
                 return match e {
@@ -138,7 +138,7 @@ class SemanticTokensTest {
 
     @Test
     fun deltaEncodingIsSortedAndWellFormed() {
-        val src = "struct P { x: i32 }\nfun f(a: P) -> P { return a }\n// c\n"
+        val src = "struct P {x: i32}\nfun f(a: P) -> P { return a }\n// c\n"
         val data = SemanticHighlight.compute(src, "test.lm")
         assertEquals(0, data.size % 5)
         var line = 0

@@ -12,7 +12,7 @@ class MatchLowerTest {
     fun flatVariantMatchBecomesMultiBranch() {
         val core = Compiler().lowerToCore(
             """
-            variant Op { add, sub }
+            variant Op {add, sub}
             act main -> i32 {
                 val x = match add {
                     add => 1

@@ -55,7 +55,7 @@ class GenericTest : LumosTest() {
         // string 与 struct 实例共享 id$Obj 体:IR 中该修饰名只出现一次。
         val src = """
             fun id[T](x: T) -> T { return x }
-            struct P { n: i32 }
+            struct P {n: i32}
             act main -> i32 {
                 print(id("hey"))
                 val p = id(P#{ n: 3 })
@@ -108,7 +108,7 @@ class GenericTest : LumosTest() {
     @Test
     fun genericFunctionValueAndStructAndDefRejected() {
         this run "fun g[T](x: T) -> T { return x } act main -> i32 { val f = g ; return 0 }" compile "泛型函数不能作为函数值"
-        this run "struct S[T] { x: i32 } act main -> i32 { return 0 }" compile "泛型参数 T 未使用"
+        this run "struct S[T] {x: i32} act main -> i32 { return 0 }" compile "泛型参数 T 未使用"
         this run "def d[T](x: T) -> T { return x } act main -> i32 { return 0 }" compile "def 不支持泛型"
     }
 
@@ -201,7 +201,7 @@ class GenericTest : LumosTest() {
     fun genericResultInstanceKeepsImmediateAndParameterMetadata() {
         val core = Compiler().lowerToCore(
             """
-            variant Err { bad }
+            variant Err {bad}
             fun choose[T](var x: T) -> T or Err { return x }
             act main -> i32 {
                 var value = 5
@@ -327,7 +327,7 @@ class GenericTest : LumosTest() {
 
     @Test
     fun genericTemplateNestedResultAndFunctionCallInfersInstance() = this run """
-    variant Err { bad }
+    variant Err {bad}
     fun accept[T](r: Result[T, Err], f: fun(T) -> T) -> i32 { return 1 }
     fun forward[T](r: Result[T, Err], f: fun(T) -> T) -> i32 {
         return accept(r, f)
@@ -359,7 +359,7 @@ class GenericTest : LumosTest() {
     @Test
     fun lambdaReturningStoredResultKeepsImmediateFalse() {
         val src = """
-            variant Err { bad }
+            variant Err {bad}
             fun make() -> Result[i32, Err] { return Result.ok(1) }
             fun take(r: Result[i32, Err]) -> i32 { return r or 0 }
             act main -> i32 {
@@ -376,7 +376,7 @@ class GenericTest : LumosTest() {
 
     @Test
     fun genericImmediateResultMustBeHandledAtCallSite() = this run """
-    variant Err { bad }
+    variant Err {bad}
     fun f[T](x: T) -> T or Err { return x }
     act main -> i32 {
         val saved = f(1)

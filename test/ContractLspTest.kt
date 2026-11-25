@@ -19,7 +19,7 @@ class ContractLspTest {
         contract Named :> Show {
             name(a: Self) -> string
         }
-        struct Point { x: i32 y: i32 }
+        struct Point {x: i32, y: i32}
         fun Show.show(a: Point) -> string = "pt"
         fun announce[T: Show](v: T) -> string = v.show()
         fun widen(z: i72) -> i72 = z

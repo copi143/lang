@@ -33,7 +33,7 @@ class CompletionTest {
             "main.lm",
             """
             struct S {
-                x: i32
+                x: i32,
             }
             fun locate(v: i32) -> i32 { return v }
             act main -> i32 {
@@ -76,8 +76,8 @@ class CompletionTest {
             "main.lm",
             """
             struct P {
-                x: i32
-                word: string
+                x: i32,
+                word: string,
             }
             fun twice(v: i32) -> i32 { return v * 2 }
             act main -> i32 {
@@ -139,7 +139,7 @@ class CompletionTest {
             "main.lm",
             """
             struct P {
-                x: i32
+                x: i32,
             }
             fun a() -> i32 {
                 val p = P#{ x: 1 }

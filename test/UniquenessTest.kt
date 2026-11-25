@@ -100,7 +100,7 @@ class UniquenessTest : LumosTest() {
 
     @Test
     fun paramNotMoved() = this run """
-    variant Err { boom }
+    variant Err {boom}
     fun f(var p: []i32) -> i32 or Err {
         var b = p
         b[0] = 1
@@ -117,7 +117,7 @@ class UniquenessTest : LumosTest() {
 
     @Test
     fun movedIntoStructField() = this run """
-    struct Box { items: []i32 }
+    struct Box {items: []i32}
     act main() -> i32 {
         var a = array(1)
         a[0] = 4

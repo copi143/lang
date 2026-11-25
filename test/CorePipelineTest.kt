@@ -213,7 +213,7 @@ class CorePipelineTest {
     fun verifierRejectsMissingFailPlanResult() {
         val core = Compiler().lowerToCore(
             """
-            variant Err { bad }
+            variant Err {bad}
             fun update(var xs: []i32) -> Result[i32, Err] {
                 return Result.ok(1)
             }

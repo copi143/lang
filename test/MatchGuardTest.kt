@@ -12,7 +12,7 @@ import kotlin.test.Test
 class MatchGuardTest : LumosTest() {
     @Test
     fun guardSequencesFallThrough() = this run """
-    variant Opt { none, some(i32) }
+    variant Opt {none, some(i32)}
     act classify(x: Opt) -> i32 = match x {
         none => 0
         some(v) if v > 10 => 1
@@ -73,8 +73,8 @@ class MatchGuardTest : LumosTest() {
 
     @Test
     fun structPatternLiteralDispatchAndBinding() = this run """
-    struct P { x: i32
-        y: i32
+    struct P { x: i32,
+        y: i32,
     }
     act main() -> i32 {
         val p = P#{ x: 1, y: 2 }
@@ -99,10 +99,10 @@ class MatchGuardTest : LumosTest() {
 
     @Test
     fun nestedStructRangeOrSubPatternsAndGuards() = this run """
-    struct Inner { v: i32
+    struct Inner { v: i32,
     }
-    struct Outer { i: Inner
-        tag: i32
+    struct Outer { i: Inner,
+        tag: i32,
     }
     act main() -> i32 {
         val o = Outer#{ i: Inner#{ v: 4 }, tag: 2 }
@@ -126,7 +126,7 @@ class MatchGuardTest : LumosTest() {
     @Test
     // 身份 struct 的模式按当前内容判(共享对象演化后重判)。
     fun identityStructPatternMatchesCurrentState() = this run """
-    identity struct Cell { v: i32
+    identity struct Cell { v: i32,
     }
     act main() -> i32 {
         val c = Cell#{ v: 5 }
@@ -148,7 +148,7 @@ class MatchGuardTest : LumosTest() {
     @Test
     fun structPatternRejections() {
         this run """
-        struct P { x: i32 }
+        struct P {x: i32}
         act main() -> i32 {
             val p = P#{ x: 1 }
             print(match p {
@@ -159,7 +159,7 @@ class MatchGuardTest : LumosTest() {
         }
         """ compile "struct P 没有字段 z"
         this run """
-        struct P { x: i32 }
+        struct P {x: i32}
         act main() -> i32 {
             val p = P#{ x: 1 }
             print(match p {

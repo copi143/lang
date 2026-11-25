@@ -143,7 +143,7 @@ class LowOwnershipTest {
     fun structConstructionLowersToRuntimeRecord() {
         val f = lower(
             """
-            struct Box { n: i32 }
+            struct Box {n: i32}
             fun get(n: i32) -> i32 {
                 val b = Box#{ n: n }
                 return b.n

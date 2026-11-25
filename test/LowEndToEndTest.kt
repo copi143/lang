@@ -65,7 +65,7 @@ class LowEndToEndTest : LumosTest() {
             "1\n1\n2\n",
             runViaLow(
                 """
-                struct Box { n: []i32
+                struct Box { n: []i32,
                     len: i32 }
                 fun put(var b: Box, x: i32) {
                     b.n[b.len] = x
@@ -94,7 +94,7 @@ class LowEndToEndTest : LumosTest() {
             "5\n5\n-1\n",
             runViaLow(
                 """
-                variant Err { bad }
+                variant Err {bad}
                 fun make() -> Result[i32, Err] {
                     return Result.ok(5)
                 }
@@ -161,7 +161,7 @@ class LowEndToEndTest : LumosTest() {
             "3\n42\n",
             runViaLow(
                 """
-                variant Err { boom }
+                variant Err {boom}
                 act each(f: fun(i32) -> Unit, n: i32) {
                     f(n)
                 }
@@ -189,9 +189,9 @@ class LowEndToEndTest : LumosTest() {
             "11\n11\nb\n",
             runViaLow(
                 """
-                struct Point { x: i32
+                struct Point { x: i32,
                     name: string }
-                variant Err { boom }
+                variant Err {boom}
                 act run(f: act() -> Unit) -> Unit { f() }
                 act bump(var p: Point) -> i32 or Err {
                     p.x = p.x + 10
@@ -258,9 +258,9 @@ class LowEndToEndTest : LumosTest() {
             "-1\n1\na\n",
             runViaLow(
                 """
-                struct Point { x: i32
+                struct Point { x: i32,
                     name: string }
-                variant Err { boom }
+                variant Err {boom}
                 act run(f: act() -> Unit) -> Unit { f() }
                 act bump(var p: Point) -> i32 or Err {
                     val local = p.name

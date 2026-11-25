@@ -60,7 +60,7 @@ class BitOpsTest : LumosTest() {
 
     @Test
     fun shiftsInsideSubscriptsAndGenericsUnharmed() = this run """
-    variant E { bad }
+    variant E {bad}
     fun inner() -> Result[i32, E] { return Result.ok(3) }
     fun outer() -> Result[Result[i32, E], E] { return Result.ok(inner()) }
     fun show(r: Result[Result[i32, E], E]) -> i32 or E {

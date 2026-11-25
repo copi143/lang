@@ -40,10 +40,10 @@ class VariantPayloadTest : LumosTest() {
     // 声明(含注入的 CastErr/ParseErr)恰为 5;按 type_id 判定槽基址会
     // 把掩码当槽位写掉(泄漏/克隆漏 retain/深比较错)。
     fun mixedVariantAtCollidingTypeIdStaysConsistent() = this run """
-    variant A { a }
-    struct B2 { x: i32 }
-    variant C { c(i32) }
-    variant D { d(string) }
+    variant A {a}
+    struct B2 {x: i32}
+    variant C {c(i32)}
+    variant D {d(string)}
     act main -> i32 {
         print(match d("hi") { d(s) => s })
         print(if d("hi") == d("hi") { 1 } else { 0 })

@@ -72,7 +72,7 @@ class FfiStructTest {
         // ≤16 字节结构:单 INTEGER 块按 C ABI 进寄存器;C 返回结构物化回 lumos 值。
         val out = runWithHelper(
             """
-            ffi struct Pt { x: i32 y: i32 }
+            ffi struct Pt {x: i32, y: i32}
             ffi fun pt_sum(p: Pt) -> i32
             ffi fun pt_swap(p: Pt) -> Pt
             act main -> i32 {
@@ -94,7 +94,7 @@ class FfiStructTest {
         // C 侧按 x*10+y 计算以验证字段顺序与值,变异后重调验证写回。
         val out = runWithHelper(
             """
-            struct Rec { x: i32 y: i32 }
+            struct Rec {x: i32, y: i32}
             ffi fun rec_sum(r: Rec) -> i32
             act main -> i32 {
                 var r = Rec#{ x: 3, y: 4 }
@@ -113,7 +113,7 @@ class FfiStructTest {
         // >16 字节结构走 byval 内存传递(SysV MEMORY 类)。
         val out = runWithHelper(
             """
-            ffi struct Triple { a: i64 b: i64 c: i64 }
+            ffi struct Triple {a: i64, b: i64, c: i64}
             ffi fun triple_third(s: Triple) -> i64
             act main -> i32 {
                 val t = Triple#{ a: 100, b: 200, c: 300 }
@@ -130,7 +130,7 @@ class FfiStructTest {
         // C 返回 >16 字节结构走 sret,物化回 lumos 值。
         val out = runWithHelper(
             """
-            ffi struct Triple { a: i64 b: i64 c: i64 }
+            ffi struct Triple {a: i64, b: i64, c: i64}
             ffi fun triple_make(a: i64, b: i64, c: i64) -> Triple
             act main -> i32 {
                 val t = triple_make(11, 22, 33)
@@ -149,9 +149,9 @@ class FfiStructTest {
         // ffi struct 内联进托管 struct:字段为纯 C 字节(克隆/比较/释放天然正确)。
         val out = runWithHelper(
             """
-            ffi struct Pt { x: i32 y: i32 }
+            ffi struct Pt {x: i32, y: i32}
             ffi fun pt_sum(p: Pt) -> i32
-            struct Holder { tag: i32 pt: Pt }
+            struct Holder {tag: i32, pt: Pt}
             act main -> i32 {
                 var h = Holder#{ tag: 1, pt: Pt#{ x: 5, y: 6 } }
                 print(pt_sum(h.pt))
@@ -169,7 +169,7 @@ class FfiStructTest {
         // 两个 f32 同处一个 8 字节块:SSE 块以 i64 位模式装载(loadAsInt 路径)。
         val out = runWithHelper(
             """
-            ffi struct F2 { a: f32 b: f32 }
+            ffi struct F2 {a: f32, b: f32}
             ffi fun f2_sum(s: F2) -> f32
             act main -> i32 {
                 print(f2_sum(F2#{ a: 1.5'f32, b: 2.25'f32 }))
@@ -186,7 +186,7 @@ class FfiStructTest {
         // {i64, f64}:INTEGER+SSE 双块;16 字节返回走双块寄存器返回(非 sret)。
         val out = runWithHelper(
             """
-            ffi struct Mix { i: i64 d: f64 }
+            ffi struct Mix {i: i64, d: f64}
             ffi fun mix_d(m: Mix) -> f64
             ffi fun mix_make(i: i64, d: f64) -> Mix
             act main -> i32 {
@@ -206,7 +206,7 @@ class FfiStructTest {
         // bool 叶子:1 字节 i8 截断装载;与后随 i32 的自然对齐 padding。
         val out = runWithHelper(
             """
-            ffi struct Bs { f: bool n: i32 }
+            ffi struct Bs {f: bool, n: i32}
             ffi fun bs_get(b: Bs) -> i32
             act main -> i32 {
                 print(bs_get(Bs#{ f: true, n: 7 }))
@@ -223,7 +223,7 @@ class FfiStructTest {
         // 4 个 16 字节结构 = 8 个 INTEGER 块 > 6 个整数寄存器:超出部分走 MEMORY。
         val out = runWithHelper(
             """
-            ffi struct P2 { a: i64 b: i64 }
+            ffi struct P2 {a: i64, b: i64}
             ffi fun p2_sum4(x: P2, y: P2, z: P2, w: P2) -> i64
             act main -> i32 {
                 print(p2_sum4(P2#{ a: 1, b: 2 }, P2#{ a: 4, b: 8 }, P2#{ a: 16, b: 32 }, P2#{ a: 64, b: 128 }))
@@ -239,8 +239,8 @@ class FfiStructTest {
         // 嵌套 ffi struct:叶子递归展开;12 字节跨两个块的偏移。
         val out = runWithHelper(
             """
-            ffi struct Inner { x: i32 }
-            ffi struct Outer { a: i32 inner: Inner b: i32 }
+            ffi struct Inner {x: i32}
+            ffi struct Outer {a: i32, inner: Inner, b: i32}
             ffi fun outer_sum(o: Outer) -> i32
             act main -> i32 {
                 print(outer_sum(Outer#{ a: 1, inner: Inner#{ x: 10 }, b: 100 }))
@@ -257,7 +257,7 @@ class FfiStructTest {
         // 误判为 SSE 会把值放进 XMM,C 从 GPR 读到垃圾。
         val out = runWithHelper(
             """
-            ffi struct IF { i: i32 f: f32 }
+            ffi struct IF {i: i32, f: f32}
             ffi fun if_get(s: IF) -> i32
             act main -> i32 {
                 print(if_get(IF#{ i: 3, f: 2.5'f32 }))
@@ -275,7 +275,7 @@ class FfiStructTest {
         // i64 进第二个整数寄存器;丢失字段对齐会把整体压成 7 字节单块,d 读到错误寄存器。
         val out = runWithHelper(
             """
-            ffi struct Pad { a: i8 b: i8 c: i8 d: i64 }
+            ffi struct Pad {a: i8, b: i8, c: i8, d: i64}
             ffi fun pad_get(p: Pad) -> i64
             act main -> i32 {
                 print(pad_get(Pad#{ a: 1, b: 2, c: 3, d: 4 }))
@@ -292,8 +292,8 @@ class FfiStructTest {
         // 后续实参整体错位(回归:字段对齐丢失时 q 读到 Pad 的尾字节)。
         val out = runWithHelper(
             """
-            ffi struct Pad { a: i8 b: i8 c: i8 d: i64 }
-            ffi struct Q { v: i64 }
+            ffi struct Pad {a: i8, b: i8, c: i8, d: i64}
+            ffi struct Q {v: i64}
             ffi fun pad_then_q(p: Pad, q: Q) -> i64
             act main -> i32 {
                 print(pad_then_q(Pad#{ a: 1, b: 2, c: 3, d: 4 }, Q#{ v: 7 }))
@@ -309,7 +309,7 @@ class FfiStructTest {
         // 物化值的字段读/写:lvalueSemaType 的 FfiStruct 分派。
         val out = runWithHelper(
             """
-            ffi struct Mix { i: i64 d: f64 }
+            ffi struct Mix {i: i64, d: f64}
             ffi fun mix_make(i: i64, d: f64) -> Mix
             act main -> i32 {
                 var m = mix_make(1, 1.5)

@@ -1,6 +1,6 @@
 pub struct ListI32 {
-    buf: []i32
-    len: i32
+    buf: []i32,
+    len: i32,
 }
 
 pub fun add(var xs: ListI32, x: i32) {

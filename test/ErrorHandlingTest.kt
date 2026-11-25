@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 class ErrorHandlingTest : LumosTest() {
     @Test
     fun errorOrCatch() = this run """
-    variant Err { boom }
+    variant Err {boom}
     fun f(n: i32) -> i32 or Err {
         if n == 0 {
             fail boom
@@ -29,7 +29,7 @@ class ErrorHandlingTest : LumosTest() {
     @Test
     fun actMustCatchError() {
         val src = """
-            variant Err { boom }
+            variant Err {boom}
             fun f() -> i32 or Err { fail boom }
             act main() -> i32 {
                 print(f())
@@ -54,7 +54,7 @@ class ErrorHandlingTest : LumosTest() {
 
     @Test
     fun orBindError() = this run """
-    variant Err { boom, other }
+    variant Err {boom, other}
     fun f(n: i32) -> i32 or Err {
         if n == 0 { fail boom }
         if n == 1 { fail other }
@@ -76,7 +76,7 @@ class ErrorHandlingTest : LumosTest() {
 
     @Test
     fun orFailPropagates() = this run """
-    variant Err { boom, other }
+    variant Err {boom, other}
     fun f(n: i32) -> i32 or Err {
         if n == 0 { fail boom }
         return n
@@ -103,7 +103,7 @@ class ErrorHandlingTest : LumosTest() {
     @Test
     fun bareFailMustFollowOr() {
         val src = """
-            variant Err { boom }
+            variant Err {boom}
             fun f() -> i32 or Err { fail }
             act main -> i32 { return 0 }
         """.trimIndent()

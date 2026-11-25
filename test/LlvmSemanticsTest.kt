@@ -35,20 +35,20 @@ class LlvmSemanticsTest {
         runs(
             """
             struct Inner {
-                tag: i32
-                name: string
+                tag: i32,
+                name: string,
             }
             struct Outer {
-                words: []string
-                inner: Inner
+                words: []string,
+                inner: Inner,
             }
             variant Opt {
                 some(string),
                 none,
             }
             struct Holder {
-                v: Opt
-                flag: bool
+                v: Opt,
+                flag: bool,
             }
             act main -> i32 {
                 val a = Outer#{ words: #["x", "y"], inner: Inner#{ tag: 1, name: "n" } }
@@ -76,12 +76,12 @@ class LlvmSemanticsTest {
         runs(
             """
             struct T {
-                b: bool
-                x: i32
+                b: bool,
+                x: i32,
             }
             struct M {
-                s: string
-                b: bool
+                s: string,
+                b: bool,
             }
             act main -> i32 {
                 val t = T#{ b: true, x: 7 }
@@ -124,7 +124,7 @@ class LlvmSemanticsTest {
     fun flatStructVarWriteback() {
         runs(
             """
-            struct Point { x: i32 y: i32 }
+            struct Point {x: i32, y: i32}
             fun add(var p: Point, n: i32) {
                 p.x = p.x + n
                 p.y = p.y + n
@@ -145,7 +145,7 @@ class LlvmSemanticsTest {
     fun mixedStructCopyOnWrite() {
         runs(
             """
-            struct Box { n: i32 s: string }
+            struct Box {n: i32, s: string}
             act main -> i32 {
                 var a = Box#{ n: 1, s: "a" }
                 var b = a
@@ -166,7 +166,7 @@ class LlvmSemanticsTest {
     fun payloadVariantMatch() {
         runs(
             """
-            variant Val { none, some(i32) }
+            variant Val {none, some(i32)}
             fun get(v: Val) -> i32 {
                 return match v {
                     none => 0
@@ -214,7 +214,7 @@ class LlvmSemanticsTest {
     fun resultWrapAndFail() {
         runs(
             """
-            variant Err { bad }
+            variant Err {bad}
             fun f(n: i32) -> i32 or Err {
                 if n < 0 { fail bad }
                 return n * 2
@@ -278,7 +278,7 @@ class LlvmSemanticsTest {
                     i = i + 1
                 }
             }
-            variant Err { bad }
+            variant Err {bad}
             act check(xs: []i32) -> i32 or Err {
                 forEach(xs, { n: i32 -> if n < 0 { fail bad } })
                 return 0
@@ -535,8 +535,8 @@ class LlvmSemanticsTest {
     fun failableVarStringWritebackRollsBack() {
         runs(
             """
-            struct Box { s: string }
-            variant Err { bad }
+            struct Box {s: string}
+            variant Err {bad}
             fun set(var b: Box) -> i32 or Err {
                 b.s = "new"
                 fail bad
@@ -636,7 +636,7 @@ class LlvmSemanticsTest {
         // 窄整字段(i8)构造、写入、读取三路径往返无损。
         runs(
             """
-            struct N { b: i8 }
+            struct N {b: i8}
             act main -> i32 {
                 var s = N#{ b: -1 }
                 print(s.b)
@@ -655,7 +655,7 @@ class LlvmSemanticsTest {
         // 值域不受 32/64 位槽影响(2..65536 位全部平等)。
         runs(
             """
-            struct Wide { a: i64 b: i72 c: i128 d: u256 }
+            struct Wide {a: i64, b: i72, c: i128, d: u256}
             act main -> i32 {
                 var s = Wide#{ a: -5000000000, b: 1000000000000, c: 12345678901234567890, d: 1 }
                 print(s.a)
@@ -676,7 +676,7 @@ class LlvmSemanticsTest {
         // 浮点字段(f32/f64)与整型字段平等。
         runs(
             """
-            struct F { x: f32 y: f64 }
+            struct F {x: f32, y: f64}
             act main -> i32 {
                 var s = F#{ x: 1.5, y: 2.25 }
                 print(s.y)
@@ -713,7 +713,7 @@ class LlvmSemanticsTest {
         // >64 位变体载荷:MIXED 多单元槽,构造→match→读取值语义正常。
         runs(
             """
-            variant V { Small(i8) Big(i72) }
+            variant V {Small(i8), Big(i72)}
             act main -> i32 {
                 val a = Big(123456789012345)
                 match a {

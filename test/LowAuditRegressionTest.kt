@@ -72,7 +72,7 @@ class LowAuditRegressionTest {
         println(
             "A3: " + tryLow(
                 """
-            struct Box { n: []i32
+            struct Box { n: []i32,
                 len: i32 }
             fun put(var b: Box, x: i32) {
                 b.n[b.len] = x

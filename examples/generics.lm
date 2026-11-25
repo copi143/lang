@@ -3,8 +3,8 @@
 fun id[T](x: T) -> T = x
 fun first[T](xs: []T) -> T = xs[0]
 struct Pair[K, V] {
-    key: K
-    value: V
+    key: K,
+    value: V,
 }
 
 act main() -> i32 {

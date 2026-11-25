@@ -50,7 +50,7 @@ class StatementTest : LumosTest() {
 
     @Test
     fun matchWithoutTagPatterns() = this run """
-    struct Pair { first: i32 second: i32 }
+    struct Pair {first: i32, second: i32}
     act main -> i32 {
         val p = Pair#{ first: 1, second: 2 }
         val n = match p { q => q.first + q.second }

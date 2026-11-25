@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
 
 class ResultTest : LumosTest() {
     private val header = """
-        variant Err { bad }
+        variant Err {bad}
         fun f(n: i32) -> i32 or Err {
             if n < 0 { fail bad }
             return n
@@ -59,7 +59,7 @@ class ResultTest : LumosTest() {
     fun orTypesOnlyAppearAtReturnPosition() {
         for (decl in listOf(
             "fun g(r: i32 or Err) {}",
-            "struct Box { r: i32 or Err }",
+            "struct Box {r: i32 or Err}",
             "fun g() -> Result[i32 or Err, Err] { return 1 }",
             "act main() -> i32 { val r: i32 or Err = f(1) as Result; return 0 }",
         )) rejects("$header $decl", "只能用于函数返回位置")
@@ -125,7 +125,7 @@ class ResultTest : LumosTest() {
     fun asResultExecutesOnceAndFallbackIsLazy() {
         checkResult(
             """
-            variant Err { bad }
+            variant Err {bad}
             act fetch(n: i32) -> i32 or Err {
                 print(n)
                 if n < 0 { fail bad }
@@ -176,7 +176,7 @@ class ResultTest : LumosTest() {
     fun resultPayloadDoesNotHideSharingFromCowAnalysis() {
         checkResult(
             """
-            variant Err { bad }
+            variant Err {bad}
             fun save(xs: []i32) -> Result[[]i32, Err] { return xs }
             act main() -> i32 {
                 var xs = array(1)
@@ -196,7 +196,7 @@ class ResultTest : LumosTest() {
     fun returningStoredErrorRollsBackAllVarParameters() {
         checkResult(
             """
-            variant Err { bad }
+            variant Err {bad}
             fun status(n: i32) -> i32 or Err {
                 if n < 0 { fail bad }
                 return n
@@ -230,8 +230,8 @@ class ResultTest : LumosTest() {
         // var 参数事务性回滚(失败回 1);身份写不回滚(共享对象已演化到 8)。
         checkResult(
             """
-            variant Err { bad }
-            identity struct St { xs: []i32 }
+            variant Err {bad}
+            identity struct St {xs: []i32}
             act update(var xs: []i32, st: St) -> i32 or Err {
                 xs[0] = 9
                 st.xs[0] = 8
@@ -256,7 +256,7 @@ class ResultTest : LumosTest() {
     fun returnFailDoesNotCommitVarParameters() {
         checkResult(
             """
-            variant Err { bad }
+            variant Err {bad}
             fun update(var xs: []i32, var n: i32, flag: i32) -> i32 or Err {
                 xs[0] = 9
                 n = 8
@@ -283,7 +283,7 @@ class ResultTest : LumosTest() {
     fun resultInoutCopiesAndRollbackManagePayloads() {
         checkResult(
             """
-            variant Err { bad }
+            variant Err {bad}
             fun value() -> Result[string, string] { return "before" }
             fun replacement() -> Result[string, string] { fail "after" }
             fun edit(var r: Result[string, string], flag: i32) -> i32 or Err {
@@ -324,8 +324,8 @@ class ResultTest : LumosTest() {
     fun flatAndUnitPayloadsWork() {
         checkResult(
             """
-            struct Point { x: i32 y: i32 }
-            variant Err { bad }
+            struct Point {x: i32, y: i32}
+            variant Err {bad}
             fun point() -> Point or Err { return Point#{ x: 3, y: 4 } }
             fun done() -> Unit or Err { return }
             act main() -> i32 {
@@ -354,7 +354,7 @@ class ResultTest : LumosTest() {
     fun constructorsInferFromBindingsAssignmentsReturnsAndArguments() {
         checkResult(
             """
-            variant Err { bad }
+            variant Err {bad}
             fun make(n: i32) -> i32 or Err {
                 if n < 0 { return Result.err(bad) }
                 return Result.ok(n)
@@ -379,7 +379,7 @@ class ResultTest : LumosTest() {
     fun constructorContextFlowsIntoGroupsBlocksAndBranches() {
         checkResult(
             """
-            variant Err { bad }
+            variant Err {bad}
             fun choose(n: i32) -> Result[i32, Err] {
                 return if n > 0 { (Result.ok(n)) } else { Result.err(bad) }
             }
@@ -404,7 +404,7 @@ class ResultTest : LumosTest() {
     fun nestedConstructorsAndUnitKeepTheirTags() {
         checkResult(
             """
-            variant Err { bad }
+            variant Err {bad}
             fun nested() -> Result[Result[string, Err], Err] {
                 return Result.ok(Result.err(bad))
             }
@@ -459,7 +459,7 @@ class ResultTest : LumosTest() {
     fun constructingResultPreservesCowCopies() {
         checkResult(
             """
-            variant Err { bad }
+            variant Err {bad}
             act main() -> i32 {
                 var xs = array(1)
                 xs[0] = 4
@@ -614,7 +614,7 @@ class ResultTest : LumosTest() {
     fun iterationAndExpressionTempsAreCleanedOnFailure() {
         checkResult(
             """
-            struct Pair { first: string second: string }
+            struct Pair {first: string, second: string}
             fun stop() -> string or string { fail "error" }
             fun construct() -> Result[Pair, string] {
                 return Result.ok(Pair#{ first: "owned", second: stop() or fail })

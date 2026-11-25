@@ -38,8 +38,8 @@ class LlvmSanitizerTest {
     fun cowAndFailableVarRollback() {
         runs(
             """
-            struct Box { s: string n: i32 }
-            variant Err { bad }
+            struct Box {s: string, n: i32}
+            variant Err {bad}
             fun set(var b: Box) -> i32 or Err {
                 b.s = "new"
                 fail bad
@@ -77,9 +77,9 @@ class LlvmSanitizerTest {
     fun flatVariantEmbedIsMemoryClean() {
         runs(
             """
-            variant Color { red green blue }
-            variant Opt { some(Color) none }
-            struct Pixel { c: Color n: i32 }
+            variant Color {red, green, blue}
+            variant Opt {some(Color), none}
+            struct Pixel {c: Color, n: i32}
 
             act main -> i32 {
                 var i = 0
@@ -105,8 +105,8 @@ class LlvmSanitizerTest {
     fun nonLocalReturnAndFailCleanup() {
         runs(
             """
-            struct Box { s: string }
-            variant Err { bad }
+            struct Box {s: string}
+            variant Err {bad}
             act run(f: act() -> Unit) -> Unit { f() }
             act keep(b: Box) -> i32 {
                 val local = b.s
@@ -138,7 +138,7 @@ class LlvmSanitizerTest {
         runs(
             """
             struct P {
-                x: i32
+                x: i32,
             }
             act main -> i32 {
                 val a = #["x", "yy"]
@@ -221,9 +221,9 @@ class LlvmSanitizerTest {
         runs(
             """
             struct P {
-                x: i32
+                x: i32,
             }
-            variant Err { bad }
+            variant Err {bad}
             fun pick(a: []P) -> i32 or Err {
                 return a[0].x
             }
@@ -374,7 +374,7 @@ class LlvmSanitizerTest {
     @Test
     fun matchPayloadOwnershipIsCleanUnderAsan() = runs(
         """
-        variant Opt { some(i32), none }
+        variant Opt {some(i32), none}
         fun f() -> string or string { return "hi" }
         fun g() -> i32 { return match some(2) { some(x) => x none => 0 } }
         fun h(r: Result[string, string]) -> string {
@@ -409,7 +409,7 @@ class LlvmSanitizerTest {
     fun closureOwnershipIsCleanUnderAsan() {
         runs(
             """
-            variant Err { bad }
+            variant Err {bad}
             fun pick(var g: fun (i32) -> i32, x: i32) -> i32 or Err {
                 if x < 0 { fail bad }
                 return g(x)
@@ -434,7 +434,7 @@ class LlvmSanitizerTest {
     @Test
     fun closureFieldStructCowAndDropIsCleanUnderAsan() = runs(
         """
-        struct Box { f: fun (i32) -> i32 n: i32 }
+        struct Box {f: fun (i32) -> i32, n: i32}
         act main -> i32 {
             val k = 5
             val g = { x: i32 -> x + k }
@@ -459,7 +459,7 @@ class LlvmSanitizerTest {
     @Test
     fun immediateLambdaCallAndFieldCallAreCleanUnderAsan() = runs(
         """
-        struct Box { f: fun (i32) -> i32 }
+        struct Box {f: fun (i32) -> i32}
         act main -> i32 {
             var i = 0
             while i < 4 {
@@ -479,7 +479,7 @@ class LlvmSanitizerTest {
     @Test
     fun genericArraysOfEveryElemSizeAreCleanUnderAsan() = runs(
         """
-        struct Row { xs: []f64 flags: []bool }
+        struct Row {xs: []f64, flags: []bool}
         fun make(n: i32) -> []f64 {
             var a: []f64 = array(n)
             var i = 0
@@ -550,7 +550,7 @@ class LlvmSanitizerTest {
     @Test
     fun continueReleasesLoopOwnedBindingsUnderAsan() = runs(
         """
-        struct Box { s: string n: i32 }
+        struct Box {s: string, n: i32}
         act main -> i32 {
             var i = 0
             while i < 5 {
@@ -581,7 +581,7 @@ class LlvmSanitizerTest {
     @Test
     fun breakInsideBranchReleasesLoopOwnedBindingsUnderAsan() = runs(
         """
-        struct Box { s: string n: i32 }
+        struct Box {s: string, n: i32}
         act main -> i32 {
             var i = 0
             while i < 5 {
@@ -601,7 +601,7 @@ class LlvmSanitizerTest {
     @Test
     fun crossLambdaLeaveReleasesUnderAsan() = runs(
         """
-        struct Box { s: string n: i32 }
+        struct Box {s: string, n: i32}
         act run(f: act() -> Unit) -> Unit { f() }
         act main -> i32 {
             val outer = L@{ ->

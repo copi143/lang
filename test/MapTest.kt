@@ -85,7 +85,7 @@ class MapTest : LumosTest() {
     @Test
     fun nestedWriteViaFieldNamed() {
         this run """
-            struct S { m: Map[string, i32] }
+            struct S {m: Map[string, i32]}
             act main() -> i32 {
                 val s = S#{ m: #["a": 1] }
                 s.m["b"] = 2
@@ -108,7 +108,7 @@ class MapTest : LumosTest() {
 
     @Test
     fun mapInStructField() = this run """
-        struct Env { vars: Map[string, i32] }
+        struct Env {vars: Map[string, i32]}
         act main() -> i32 {
             val e = Env#{ vars: #["x": 1] }
             print(e.vars["x"] or 0)

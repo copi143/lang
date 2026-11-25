@@ -139,7 +139,7 @@ class ManifestTest {
         lib.resolve("math.lm").writeText(
             """pub val E: i32 = 2
 pub fun double(x: i32) -> i32 = x * 2
-pub struct P { v: i32 }
+pub struct P {v: i32}
 """
         )
         val app = Files.createDirectories(root.resolve("app"))
@@ -229,7 +229,7 @@ pub struct P { v: i32 }
         lib.resolve(Manifest.FILE_NAME).writeText("src = \"math.lm\"\n[package]\nname = \"mathlib\"\n")
         lib.resolve("math.lm").writeText(
             """pub fun double(x: i32) -> i32 = x * 2
-pub struct P { v: i32 }
+pub struct P {v: i32}
 """
         )
         val app = Files.createDirectories(root.resolve("app"))
@@ -259,7 +259,7 @@ act main() -> i32 {
         libSrc.resolve("vec.lm").writeText(
             """pub val E: i32 = 7
 pub fun answer() -> i32 = 42
-pub struct P { v: i32 }
+pub struct P {v: i32}
 """
         )
         val app = Files.createDirectories(root.resolve("app"))

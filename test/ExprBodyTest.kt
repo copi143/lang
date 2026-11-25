@@ -10,7 +10,7 @@ class ExprBodyTest : LumosTest() {
     contract Show {
         show(a: Self) -> string
     }
-    struct Point { x: i32 y: i32 }
+    struct Point {x: i32, y: i32}
     fun Show.show(a: Point) -> string = "pt"
     fun add(a: i32, b: i32) -> i32 = a + b
     def double(x: i32) -> i32 = x * 2

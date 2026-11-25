@@ -141,7 +141,7 @@ class SyntaxExtTest : LumosTest() {
 
     @Test
     fun orPatternCoversAlternatives() = this run """
-    variant Shape { circle(i32) none square(i32) }
+    variant Shape {circle(i32), none, square(i32)}
     act main -> i32 {
         val h = match 7 { 1..5 | 7 => 300 _ => 400 }
         val v = match square(3) { circle(_) | square(_) => 9 none => 0 }
@@ -151,7 +151,7 @@ class SyntaxExtTest : LumosTest() {
     """ expect "300\n9\n"
 
     @Test
-    fun orPatternRejectsPayloadBinding() = this run "variant Opt { some(i32) none } act main -> i32 { val x = match some(1) { some(n) | none => n _ => 0 } ; return 0 }" compile "or 模式分支不能绑定载荷"
+    fun orPatternRejectsPayloadBinding() = this run "variant Opt {some(i32), none} act main -> i32 { val x = match some(1) { some(n) | none => n _ => 0 } ; return 0 }" compile "or 模式分支不能绑定载荷"
 
     @Test
     // 绑定的存在性无法在各分支间对齐,or 分支只允许条件形态。

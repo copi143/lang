@@ -93,7 +93,7 @@ class QuotedNameTest : LumosTest() {
     @Test
     fun quotedStructAndFieldNames() = this run """
     struct ${q("点 2D")} {
-        ${q("x 坐标")}: i32
+        ${q("x 坐标")}: i32,
     }
     act main -> i32 {
         val p = ${q("点 2D")}#{ ${q("x 坐标")}: 3 }
@@ -202,10 +202,10 @@ class QuotedNameTest : LumosTest() {
     // 两个 Box 实例必须是不同的具体 struct。
     fun quotedNamesDoNotCollideWithMangledKeys() = this run """
     struct ${q("(i32, bool)")} {
-        x: i32
+        x: i32,
     }
     struct Box[T] {
-        item: T
+        item: T,
     }
     act main -> i32 {
         val a = Box[(i32, bool)]#{ item: (1, true) }

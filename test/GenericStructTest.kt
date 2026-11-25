@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
 class GenericStructTest : LumosTest() {
     @Test
     fun scalarAndObjectInstantiations() = this run """
-    struct Box[T] { item: T }
+    struct Box[T] {item: T}
     act main -> i32 {
         val a = Box[i32]#{ item: 42 }
         print(a.item)
@@ -21,7 +21,7 @@ class GenericStructTest : LumosTest() {
 
     @Test
     fun nestedGenericStruct() = this run """
-    struct Box[T] { item: T }
+    struct Box[T] {item: T}
     act main -> i32 {
         val a = Box[i32]#{ item: 42 }
         val b2 = Box[Box[i32]]#{ item: a }
@@ -32,7 +32,7 @@ class GenericStructTest : LumosTest() {
 
     @Test
     fun functionOverInstantiatedStruct() = this run """
-    struct Box[T] { item: T }
+    struct Box[T] {item: T}
     fun get(b: Box[i32]) -> i32 { return b.item }
     act main -> i32 {
         val a = Box[i32]#{ item: 42 }
@@ -47,7 +47,7 @@ class GenericStructTest : LumosTest() {
     fun sameArgsShareOneInstantiation() {
         // 同实参集只生成一个实例体:IR 中 Box$i32 的 define 恰好一次。
         val src = """
-            struct Box[T] { item: T }
+            struct Box[T] {item: T}
             fun get(b: Box[i32]) -> i32 { return b.item }
             act main -> i32 {
                 val a = Box[i32]#{ item: 42 }
@@ -67,7 +67,7 @@ class GenericStructTest : LumosTest() {
     fun distinctScalarWidthsGetDistinctBodies() {
         // i32 与 char 各自成体;超出字段域的宽度(i64)在实例化位点名。
         this run """
-        struct Box[T] { item: T }
+        struct Box[T] {item: T}
         act main -> i32 {
             val a = Box[i32]#{ item: 1 }
             val c = Box[char]#{ item: 'A }
@@ -78,19 +78,19 @@ class GenericStructTest : LumosTest() {
         """ expect "4\nA\n"
         // 泛型实例与普通 struct 字段同规则:任意宽度数值类型平等合法。
         Compiler().emitLlvm(
-            "struct Box[T] { item: T } act main -> i32 { val b = Box[i64]#{ item: 2 } ; val c = Box[i72]#{ item: 3 } ; val r = b.item ; val s = c.item ; return 0 }",
+            "struct Box[T] {item: T} act main -> i32 { val b = Box[i64]#{ item: 2 } ; val c = Box[i72]#{ item: 3 } ; val r = b.item ; val s = c.item ; return 0 }",
         )
     }
 
     @Test
-    fun unusedTypeParamRejected() = this run "struct S[T] { x: i32 } act main -> i32 { return 0 }" compile "泛型参数 T 未使用(必须出现在字段类型,否则无法约束)"
+    fun unusedTypeParamRejected() = this run "struct S[T] {x: i32} act main -> i32 { return 0 }" compile "泛型参数 T 未使用(必须出现在字段类型,否则无法约束)"
 
     @Test
     fun wrongArityAndGenericArgInGenericBodyRejected() {
-        this run "struct Box[T] { item: T } act main -> i32 { val b = Box[i32, i32]#{ item: 1 } ; return 0 }" compile "Box 期望 1 个类型实参,得到 2"
+        this run "struct Box[T] {item: T} act main -> i32 { val b = Box[i32, i32]#{ item: 1 } ; return 0 }" compile "Box 期望 1 个类型实参,得到 2"
         // 泛型体内以 Var 作实参实例化(Box[T])第一版点名;具体实参(Box[i32])合法。
         this run """
-        struct Box[T] { item: T }
+        struct Box[T] {item: T}
         fun f[T](x: T) -> i32 { val b = Box[T]#{ item: x } ; return b.item }
         act main -> i32 { return 0 }
         """ compile "泛型 struct 的类型实参暂不能包含类型参数"
@@ -98,7 +98,7 @@ class GenericStructTest : LumosTest() {
 
     @Test
     fun ufcsFieldAndGenericStructCompose() = this run """
-    struct Box[T] { item: T }
+    struct Box[T] {item: T}
     act main -> i32 {
         val s = Box[string]#{ item: "abc" }
         print(s.item.len())

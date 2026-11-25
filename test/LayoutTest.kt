@@ -6,19 +6,20 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 import lumos.shared.diag.CompileError
 
-/** 声明层逗号列表的布局规范化：单行禁尾逗号、多行(含收括号另起一行)必尾逗号。 */
+/** 声明层逗号列表的布局规范化：成员间必须逗号；闭合括号与最后内容同行禁
+ *  尾逗号,闭合括号独立一行必须尾逗号。 */
 class LayoutTest : LumosTest() {
     private val main = "act main -> i32 { return 0 }"
 
     @Test
-    fun multilineVariantRequiresTrailingComma() {
+    fun closingBraceOnOwnLineRequiresTrailingComma() {
         val d = this run """
         variant Err {
-            bad
+            bad,
             timeout
         }
         $main
-        """ compile "多行书写时必须以尾逗号结束"
+        """ compile "闭合括号独立一行时,必须以尾逗号结束"
         assertTrue(d.message.contains("variant 成员"))
     }
 
@@ -26,7 +27,7 @@ class LayoutTest : LumosTest() {
     fun trailingCommaRulesAcceptValidForms() {
         // 合法书写形态一次编译通过即满足(规则是书写层约束,无运行时行为)。
         // 每段独立编译;失败时栈定位到对应调用行。
-        // 多行 variant + 尾逗号
+        // 多行 variant + 闭合独立 + 全尾逗号
         Compiler().emitLlvm(
             """
             variant Err {
@@ -37,13 +38,21 @@ class LayoutTest : LumosTest() {
             """.trimIndent(),
         )
         // 单行 variant 无尾逗号
-        Compiler().emitLlvm("variant Err { bad, timeout } $main")
-        // 多行 enum 全尾逗号
+        Compiler().emitLlvm("variant Err {bad, timeout} $main")
+        // 多行、闭合与最后内容同行:禁尾逗号
+        Compiler().emitLlvm(
+            """
+            variant Err { bad,
+                timeout }
+            $main
+            """.trimIndent(),
+        )
+        // 多行 enum:表头/行闭合独立 + 全尾逗号
         Compiler().emitLlvm(
             """
             enum E {
               [name: enum,
-               code: i32,],
+               code: i32],
               [A, 1],
             }
             $main
@@ -51,34 +60,37 @@ class LayoutTest : LumosTest() {
         )
         // 单行 enum 无尾逗号
         Compiler().emitLlvm("enum E { [name: enum, code: i32], [A, 1] } $main")
+        // 多行 struct:闭合独立 + 全尾逗号
+        Compiler().emitLlvm(
+            """
+            struct P {
+                x: i32,
+                y: i32,
+            }
+            $main
+            """.trimIndent(),
+        )
         // 空列表豁免
         Compiler().emitLlvm("variant Err { }\n$main")
     }
 
     @Test
-    fun singleLineVariantRejectsTrailingComma() = this run """
-    variant Err { bad, timeout, }
+    fun closingBraceOnContentLineRejectsTrailingComma() = this run """
+    variant Err {bad, timeout,}
     $main
-    """ compile "单行书写时不能有尾逗号"
+    """ compile "收括号与内容同行,不能有尾逗号"
 
     @Test
-    fun braceOnOwnLineCountsAsMultiline() {
-        // 元素全在一行、但收括号另起一行：仍属多行书写，必须尾逗号。
+    fun membersMustBeCommaSeparated() {
         val d = this run """
-        variant Err { bad, timeout
+        variant Err {
+            bad
+            timeout,
         }
         $main
-        """ compile "必须以尾逗号结束"
+        """ compile "之间必须用逗号分隔"
         assertTrue(d.message.contains("variant 成员"))
     }
-
-    @Test
-    // 开括号另起一行同样算多行书写——"区域出现任何换行"即多行。
-    fun openBraceOnOwnLineAlsoCountsAsMultiline() = this run """
-    variant Err {
-        bad }
-    $main
-    """ compile "多行书写时必须以尾逗号结束"
 
     @Test
     fun multilineEnumRowsRequireTrailingComma() {
@@ -94,23 +106,14 @@ class LayoutTest : LumosTest() {
     }
 
     @Test
-    fun multilineEnumHeaderRequiresTrailingComma() = this run """
+    fun multilineEnumHeaderCommaSeparatedInside() = this run """
     enum E {
-      [name: enum,
+      [name: enum
        code: i32],
       [A, 1],
     }
     $main
-    """ compile "多行书写时必须以尾逗号结束"
-
-    @Test
-    fun singleLineEnumHeaderRejectsTrailingComma() = this run """
-    enum E {
-      [name: enum, code: i32,],
-      [A, 1],
-    }
-    $main
-    """ compile "单行书写时不能有尾逗号"
+    """ compile "之间必须用逗号分隔"
 
     // ----- 表达式换行:括号外换行即中断,括号内任意换行 -----
 
@@ -182,7 +185,7 @@ class LayoutTest : LumosTest() {
     fun structLiteralFieldsSpanLines() {
         Compiler().emitLlvm(
             """
-            struct Point { x: i32
+            struct Point { x: i32,
                 y: i32 }
             act main -> i32 {
                 val p = Point#{
@@ -204,21 +207,21 @@ class LayoutTest : LumosTest() {
         Compiler().emitLlvm(
             """
             struct All {
-                a: i8
-                b: i16
-                c: i32
-                d: i64
-                e: i128
-                f: u8
-                g: u16
-                h: u32
-                i: u64
-                j: u128
-                w: i24
-                v: i72
-                x: u256
-                fa: f32
-                fb: f64
+                a: i8,
+                b: i16,
+                c: i32,
+                d: i64,
+                e: i128,
+                f: u8,
+                g: u16,
+                h: u32,
+                i: u64,
+                j: u128,
+                w: i24,
+                v: i72,
+                x: u256,
+                fa: f32,
+                fb: f64,
             }
             act main -> i32 {
                 var s = All#{ a: -1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10, w: 100, v: 200, x: 300, fa: 1.5'f32, fb: 2.5 }
@@ -250,7 +253,7 @@ class LayoutTest : LumosTest() {
         // 泛型实例 T=i64 / T=f64 / T=i72 与普通 struct 字段同规则。
         Compiler().emitLlvm(
             """
-            struct Box[T] { item: T }
+            struct Box[T] {item: T}
             act main -> i32 {
                 val b = Box[i64]#{ item: 5 }
                 val c = Box[f64]#{ item: 1.5 }

@@ -75,7 +75,7 @@ class TupleTest : LumosTest() {
         this run "act main() -> i32 {\n    print(if (1, 2) < (3, 4) { 1 } else { 0 })\n    return 0\n}" compile "比较两边必须是可提升的数值类型"
         // 含身份元素:内容相等不适用。
         this run """
-        identity struct C { v: i32 }
+        identity struct C {v: i32}
         act main() -> i32 {
             val t = (C#{ v: 1 }, 2)
             print(if t == t { 1 } else { 0 })

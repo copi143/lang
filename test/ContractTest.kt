@@ -13,7 +13,7 @@ class ContractTest : LumosTest() {
     contract Show {
         show(a: Self) -> string
     }
-    struct Point { x: i32 y: i32 }
+    struct Point {x: i32, y: i32}
     fun Show.show(a: Point) -> string { return "pt" }
     fun Show.show(a: string) -> string { return "str" }
     act main -> i32 {
@@ -51,7 +51,7 @@ class ContractTest : LumosTest() {
     contract Named :> Show {
         name(a: Self) -> string
     }
-    struct P { x: i32 }
+    struct P {x: i32}
     fun Show.show(a: P) -> string { return "P-show" }
     fun Named.name(a: P) -> string { return "P-name" }
     act main -> i32 {
@@ -68,7 +68,7 @@ class ContractTest : LumosTest() {
     fun aliasCycleCondenses() = this run """
     contract A :> B { foo(a: Self) -> i32 }
     contract B :> A { bar(a: Self) -> i32 }
-    struct X { v: i32 }
+    struct X {v: i32}
     fun A.foo(a: X) -> i32 { return 1 }
     fun B.bar(a: X) -> i32 { return 2 }
     act main -> i32 {
@@ -89,7 +89,7 @@ class ContractTest : LumosTest() {
             bar(a: Self) -> i32
         }
         contract Small <: Big { }
-        struct X { v: i32 }
+        struct X {v: i32}
         fun Big.foo(a: X) -> i32 { return 1 }
         fun Big.bar(a: X) -> i32 { return 2 }
         act main -> i32 {
@@ -100,7 +100,7 @@ class ContractTest : LumosTest() {
         }
         """ expect "2\n1\n"
         this run "contract Big { foo(a: Self) -> i32 }\ncontract Small <: Big { }\n" +
-                "struct X { v: i32 }\nfun Big.foo(a: X) -> i32 { return 1 }\n" +
+                "struct X {v: i32}\nfun Big.foo(a: X) -> i32 { return 1 }\n" +
                 "act main -> i32 { val x = X#{ v: 0 } ; print(Small.foo(x)) ; return 0 }" compile "契约 Small 的集合里没有函数 foo"
     }
 
@@ -119,7 +119,7 @@ class ContractTest : LumosTest() {
         contract A :> B { }
         contract C :> B { }
         contract D :> A, C { }
-        struct X { v: i32 }
+        struct X {v: i32}
         fun B.foo(a: X) -> i32 { return 1 }
         act main -> i32 { print(D.foo(X#{ v: 0 })) ; return 0 }
         """ expect "1\n"
@@ -131,7 +131,7 @@ class ContractTest : LumosTest() {
         val src = """
             contract A { foo(a: Self) -> i32 }
             contract B { foo(a: Self) -> i32 }
-            struct X { v: i32 }
+            struct X {v: i32}
             fun A.foo(a: X) -> i32 { return 1 }
             fun B.foo(a: X) -> i32 { return 2 }
             act main -> i32 {
@@ -147,24 +147,24 @@ class ContractTest : LumosTest() {
 
     @Test
     fun implementationShapeErrors() {
-        this run "contract A { foo(a: Self, b: i32) -> i32 }\nstruct X { v: i32 }\n" +
+        this run "contract A { foo(a: Self, b: i32) -> i32 }\nstruct X {v: i32}\n" +
                 "fun A.foo(a: X, b: i64) -> i32 { return 1 }\nact main -> i32 { return 0 }" compile "实现签名与契约声明不一致"
-        this run "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
+        this run "contract A { foo(a: Self) -> i32 }\nstruct X {v: i32}\n" +
                 "fun A.foo(a: X) -> i32 { return 1 }\nfun A.foo(a: X) -> i32 { return 2 }\n" +
                 "act main -> i32 { return 0 }" compile "已实现 A:foo(Self) -> i32(重复实现)"
-        this run "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
+        this run "contract A { foo(a: Self) -> i32 }\nstruct X {v: i32}\n" +
                 "fun A.bar(a: X) -> i32 { return 1 }\nact main -> i32 { return 0 }" compile "契约 A 的集合里没有函数 bar"
         this run "contract A { foo(a: i32) -> i32 }\nact main -> i32 { return 0 }" compile "契约函数 foo 的签名不含 Self,与实现类型无关联(请用普通函数)"
     }
 
     @Test
-    fun qualifiedCallNeedsExistingImpl() = this run "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
+    fun qualifiedCallNeedsExistingImpl() = this run "contract A { foo(a: Self) -> i32 }\nstruct X {v: i32}\n" +
                 "act main -> i32 { print(A.foo(X#{ v: 0 })) ; return 0 }" compile "X 未实现 A:foo(Self) -> i32(限定式调用需要既有实现)"
 
     @Test
     fun dependencyAndPathErrors() {
         this run "contract A :> Missing { foo(a: Self) -> i32 }\nact main -> i32 { return 0 }" compile "未定义的契约 Missing(依赖 :>)"
-        this run "contract A { foo(a: Self) -> i32 }\nstruct X { v: i32 }\n" +
+        this run "contract A { foo(a: Self) -> i32 }\nstruct X {v: i32}\n" +
                 "fun a.b.c(a: X) -> i32 { return 1 }\nact main -> i32 { return 0 }" compile "限定实现第一版是 契约.函数 两段(更长路径预留给命名空间)"
         this run "fun Unknown.foo(a: i32) -> i32 { return 1 }\nact main -> i32 { return 0 }" compile "未定义的契约 Unknown"
     }
@@ -175,7 +175,7 @@ class ContractTest : LumosTest() {
     contract Pick { pick(a: i32, b: Self) -> bool }
     contract Make { from_i32(x: i32) -> Self }
     contract Show { show(a: Self) -> string }
-    struct Point { x: i32 y: i32 }
+    struct Point {x: i32, y: i32}
     fun Pick.pick(a: i32, b: Point) -> bool = b.x > a
     fun Make.from_i32(x: i32) -> Point = Point#{ x: x, y: 0 }
     fun Show.show(a: Point) -> string = "pt"
@@ -196,7 +196,7 @@ class ContractTest : LumosTest() {
         this run "contract B { helper(x: i32) -> i32 }\nact main -> i32 { return 0 }" compile "契约函数 helper 的签名不含 Self,与实现类型无关联(请用普通函数)"
         this run """
         contract Pick { pick(a: i32, b: Self) -> bool }
-        struct Point { x: i32 }
+        struct Point {x: i32}
         fun Pick.pick(a: i32, b: Point) -> bool = b.x > a
         act main -> i32 {
             val p = Point#{ x: 5 }
@@ -206,7 +206,7 @@ class ContractTest : LumosTest() {
         """ compile "能力集内 pick 的 Self 不在接收者位,方法式调用不可用,请用限定式"
         this run """
         contract Make { from_i32(x: i32) -> Self }
-        struct Point { x: i32 }
+        struct Point {x: i32}
         fun Make.from_i32(x: i32) -> Point = Point#{ x: x }
         act main -> i32 { print(Make.from_i32(7).x) ; return 0 }
         """ compile "构造形态(返回 Self),限定式调用需要期望类型定位实现"
@@ -219,7 +219,7 @@ class ContractTest : LumosTest() {
     fun constrainedDispatchAllForms() = this run """
     contract Show { show(a: Self) -> string }
     contract Make { from_i32(x: i32) -> Self }
-    struct Point { x: i32 y: i32 }
+    struct Point {x: i32, y: i32}
     fun Show.show(a: Point) -> string = "pt"
     fun Show.show(a: string) -> string = "str"
     fun Make.from_i32(x: i32) -> Point = Point#{ x: x, y: 0 }
@@ -239,7 +239,7 @@ class ContractTest : LumosTest() {
     // 内层分派按具体类型解析(曾经的 AnyObj 归约丢失分派信息,已豁免)。
     fun nestedConstrainedDispatch() = this run """
     contract Show { show(a: Self) -> string }
-    struct Point { x: i32 }
+    struct Point {x: i32}
     fun Show.show(a: Point) -> string = "pt"
     fun announce[T: Show](v: T) -> string = v.show()
     fun outer[T: Show](v: T) -> string = announce(v)
@@ -249,7 +249,7 @@ class ContractTest : LumosTest() {
     @Test
     fun unsatisfiedConstraintNamed() = this run """
     contract Show { show(a: Self) -> string }
-    struct Q { v: i32 }
+    struct Q {v: i32}
     fun announce[T: Show](v: T) -> string = v.show()
     act main() -> i32 { print(announce(Q#{ v: 1 })) ; return 0 }
     """ compile "类型 Q 未实现 Show:show(Self) -> string(约束 T 的需求集未满足)"
@@ -257,7 +257,7 @@ class ContractTest : LumosTest() {
     @Test
     fun nestedGenericConstraintIsRevalidatedAfterConcreteization() = this run """
     contract Show { show(a: Self) -> string }
-    struct Q { v: i32 }
+    struct Q {v: i32}
     fun requireShow[T: Show](v: T) -> i32 { return 1 }
     fun outer[T](v: T) -> i32 { return requireShow(v) }
     act main() -> i32 { print(outer(Q#{ v: 1 })) ; return 0 }
@@ -266,7 +266,7 @@ class ContractTest : LumosTest() {
     @Test
     fun nestedInheritedConstraintAcceptsConcreteType() = this run """
     contract Show { show(a: Self) -> string }
-    struct Point { x: i32 }
+    struct Point {x: i32}
     fun Show.show(a: Point) -> string = "pt"
     fun requireShow[T: Show](v: T) -> string = v.show()
     fun outer[T](v: T) -> string = requireShow(v)
@@ -278,7 +278,7 @@ class ContractTest : LumosTest() {
     fun dependencyTransitiveDemand() = this run """
     contract Show { show(a: Self) -> string }
     contract Named :> Show { name(a: Self) -> string }
-    struct Point { x: i32 }
+    struct Point {x: i32}
     fun Show.show(a: Point) -> string = "pt"
     fun Named.name(a: Point) -> string = "pt-name"
     fun describe[T: Named](v: T) -> string = v.show() + "/" + v.name()
@@ -311,7 +311,7 @@ class ContractTest : LumosTest() {
     // 契约函数名撞内建(len):方法式走能力集、裸调走内建、UFCS 函数体内也走能力集。
     fun builtinNameConflictLayers() = this run """
     contract Len2 { len(a: Self) -> i32 }
-    struct W { v: i32 }
+    struct W {v: i32}
     fun Len2.len(a: W) -> i32 = 77
     fun get(a: W) -> i32 = a.len()
     act main() -> i32 {
@@ -328,7 +328,7 @@ class ContractTest : LumosTest() {
     // or 的期望透传(成功类型穿给左侧调用定位实现)。
     fun torEContractReturnAndOrExpectation() = this run """
     contract Make2 { make(s: string) -> Self or CastErr }
-    struct Q { v: i32 }
+    struct Q {v: i32}
     fun Make2.make(s: string) -> Q or CastErr = Q#{ v: 1 }
     act main() -> i32 {
         val q: Q = Make2.make("x") or Q#{ v: 0 }
@@ -341,7 +341,7 @@ class ContractTest : LumosTest() {
     // 同名普通函数与能力集并行:无该能力的类型走普通 UFCS;有能力的方法式先命中契约。
     fun plainUfcsCoexistsWithCapabilities() = this run """
     contract C { tag(a: Self) -> string }
-    struct X { v: i32 }
+    struct X {v: i32}
     fun C.tag(a: X) -> string { return "cap" }
     fun tag(a: string) -> string { return "plain" }
     act main -> i32 {

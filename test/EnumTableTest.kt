@@ -156,7 +156,7 @@ class EnumTableTest : LumosTest() {
 
     @Test
     fun duplicateTypeNameIsRejected() = this run """
-                variant E { a }
+                variant E {a}
                 enum E {
                   [name: enum, code: i32],
                   [A, 1],
@@ -238,7 +238,7 @@ class EnumTableTest : LumosTest() {
                   [A, 1],
     }
 
-                struct Box { n: name }
+                struct Box {n: name}
                 act main -> i32 { return 0 }
     """ compile "name 字段布局尚未实现"
 }

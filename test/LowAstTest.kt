@@ -96,7 +96,7 @@ class LowAstTest {
     fun fieldAndIndexLowerToRuntimeSlots() {
         val core = Compiler().lowerToCore(
             """
-            struct Box { n: i32 }
+            struct Box {n: i32}
             fun get(b: Box) -> i32 { return b.n }
             fun first(xs: []i32) -> i32 { return xs[0] }
             act main -> i32 { return 0 }
@@ -351,7 +351,7 @@ class LowAstTest {
     fun boxedVariantLowersToRuntimeRecord() {
         val core = Compiler().lowerToCore(
             """
-            variant Opt { none, some(i32) }
+            variant Opt {none, some(i32)}
 
             fun unwrap(x: Opt) -> i32 {
                 return match x {

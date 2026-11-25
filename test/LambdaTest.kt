@@ -93,7 +93,7 @@ class LambdaTest : LumosTest() {
     @Test
     fun lambdaCapturedValIsSnapshot() {
         // 捕获会让外层对象变为共享；对 var 别名写字段必须 COW，快照保持为 1。
-        this run "struct S { x: i32 }\n" +
+        this run "struct S {x: i32}\n" +
                     "act main -> i32 {\n" +
                     "    val s = S#{ x: 1 }\n" +
                     "    val f = { -> s.x }\n" +
@@ -136,7 +136,7 @@ class LambdaTest : LumosTest() {
     fun returnedLambdaKeepsCaptureAlive() = this run "fun maker(n: i32) -> fun(i32) -> i32 { return { x: i32 -> n + x } }\nact main -> i32 { val f = maker(5); val r = f(3); print(r); return 0 }" expect "8\n"
 
     @Test
-    fun lambdaCanBeStoredInStructField() = this run "struct Holder { f: fun(i32) -> i32 }\n" +
+    fun lambdaCanBeStoredInStructField() = this run "struct Holder {f: fun(i32) -> i32}\n" +
                     "act main -> i32 {\n" +
                     "    val h = Holder#{ f: { x: i32 -> x + 1 } }\n" +
                     "    val g = h.f\n" +
@@ -194,7 +194,7 @@ class LambdaTest : LumosTest() {
                     "}" expect "4\n"
 
     @Test
-    fun functionValueWithTOrEContract() = this run "variant Err { bad }\n" +
+    fun functionValueWithTOrEContract() = this run "variant Err {bad}\n" +
                     "fun safeDiv(x: i32, y: i32) -> i32 or Err {\n" +
                     "    if y == 0 { fail bad }\n" +
                     "    return x / y\n" +
@@ -228,7 +228,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun functionValueFieldCallSupportsRebindAndCow() = this run """
-    struct Box { f: fun (i32) -> i32 n: i32 }
+    struct Box {f: fun (i32) -> i32, n: i32}
     fun call(b: Box, x: i32) -> i32 { return b.f(x) }
     act main -> i32 {
         val k = 5
@@ -246,7 +246,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun callingNonFunctionFieldIsRejected() = this run """
-    struct Box { n: i32 }
+    struct Box {n: i32}
     act main -> i32 { val b = Box#{ n: 1 }; print(b.n(3)); return 0 }
     """ compile "n 不是函数"
 
@@ -281,7 +281,7 @@ class LambdaTest : LumosTest() {
                     "    val n = len(xs)\n" +
                     "    while i < n { f(xs[i])\n i = i + 1 }\n" +
                     "}\n" +
-                    "variant Err { not_found }\n" +
+                    "variant Err {not_found}\n" +
                     "act seek(xs: []i32, want: i32) -> i32 or Err {\n" +
                     "    forEach(xs, { n: i32 -> if n == want { return n } })\n" +
                     "    fail not_found\n" +
@@ -302,7 +302,7 @@ class LambdaTest : LumosTest() {
                     "    val n = len(xs)\n" +
                     "    while i < n { f(xs[i])\n i = i + 1 }\n" +
                     "}\n" +
-                    "variant Err { bad }\n" +
+                    "variant Err {bad}\n" +
                     "act check(xs: []i32) -> i32 or Err {\n" +
                     "    forEach(xs, { n: i32 -> if n < 0 { fail bad } })\n" +
                     "    return 0\n" +
@@ -323,7 +323,7 @@ class LambdaTest : LumosTest() {
                     "    while i < n { f(xs[i])\n i = i + 1 }\n" +
                     "}\n" +
                     "act once(f: act() -> Unit) -> Unit { f() }\n" +
-                    "variant Err { not_found }\n" +
+                    "variant Err {not_found}\n" +
                     "act seek(xs: []i32, want: i32) -> i32 or Err {\n" +
                     "    once({ -> forEach(xs, { n: i32 -> if n == want { return n } }) })\n" +
                     "    fail not_found\n" +
@@ -346,7 +346,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun nonLocalReturnLambdaRejectedWhenCallbackEscapes() {
-        val d = this run "struct Holder { f: fun() -> i32 }\n" +
+        val d = this run "struct Holder {f: fun() -> i32}\n" +
                     "fun store(h: Holder, f: fun() -> i32) -> Unit { h.f = f }\n" +
                     "act main -> i32 {\n" +
                     "    val h = Holder#{ f: { -> 0 } }\n" +

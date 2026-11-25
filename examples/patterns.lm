@@ -26,8 +26,8 @@ fun pick(n: i32) -> string = match n {
 }
 
 // struct 模式:未列字段按通配;子模式可以是字面量/范围/or/名字绑定/嵌套。
-struct Span { lo: i32
-    hi: i32
+struct Span { lo: i32,
+    hi: i32,
 }
 
 fun describe(s: Span) -> string = match s {

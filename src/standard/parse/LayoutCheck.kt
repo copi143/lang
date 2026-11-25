@@ -13,9 +13,9 @@ import org.antlr.v4.runtime.tree.TerminalNode
 /**
  * 布局与分隔规范化(文法保持换行不敏感，这里用 token 行号与结构裁决):
  *
- * 1. 声明层逗号列表(variant 成员、enum 表头、enum 行):
- *    单行书写(区域与收括号同一行)禁止尾逗号；多行书写(区域出现任何换行,
- *    包括只是开/收括号另起一行)必须以尾逗号结束。
+ * 1. 声明层逗号列表(struct 字段、variant 成员、enum 表头、enum 行):
+ *    成员之间必须用逗号分隔;闭合括号与最后内容同行(单行书写或收尾不换
+ *    行)禁止尾逗号,闭合括号独立一行则必须以尾逗号收束。
  *
  * 2. 语句分隔(block 与 lambda 体):相邻语句之间必须有分隔符——';'(显式)
  *    或换行(隐式)。';' 必须有效：后面还有语句(lambda 尾表达式视同语句),
@@ -29,11 +29,28 @@ object LayoutCheck {
 
     private fun walk(node: Any, tokens: CommonTokenStream, diagnostics: DiagnosticBag) {
         when (node) {
+            is LumosParser.StructDeclContext -> {
+                val open = node.children.filterIsInstance<TerminalNode>()
+                    .firstOrNull { it.symbol.text == "{" }?.symbol
+                if (node.field().isNotEmpty()) {
+                    checkRegion("struct 字段", open, node.stop, tokens, diagnostics)
+                    checkMemberSeparators("struct 字段", node.field(), tokens, diagnostics)
+                }
+            }
+            is LumosParser.FfiStructDeclContext -> {
+                val open = node.children.filterIsInstance<TerminalNode>()
+                    .firstOrNull { it.symbol.text == "{" }?.symbol
+                if (node.field().isNotEmpty()) {
+                    checkRegion("ffi struct 字段", open, node.stop, tokens, diagnostics)
+                    checkMemberSeparators("ffi struct 字段", node.field(), tokens, diagnostics)
+                }
+            }
             is LumosParser.VariantTypeDeclContext -> {
                 val open = node.children.filterIsInstance<TerminalNode>()
                     .firstOrNull { it.symbol.text == "{" }?.symbol
                 if (node.variant().isNotEmpty()) {
                     checkRegion("variant 成员", open, node.stop, tokens, diagnostics)
+                    checkMemberSeparators("variant 成员", node.variant(), tokens, diagnostics)
                 }
             }
             is LumosParser.EnumTableDeclContext -> {
@@ -43,6 +60,7 @@ object LayoutCheck {
                 }
                 if (node.tableRow().isNotEmpty()) {
                     checkRegion("enum 行", header?.stop, node.stop, tokens, diagnostics)
+                    checkMemberSeparators("enum 行", node.tableRow(), tokens, diagnostics)
                 }
             }
             is LumosParser.BlockContext -> checkStmtSeparators(node, diagnostics)
@@ -104,8 +122,37 @@ object LayoutCheck {
     }
 
     /**
-     * 区域 = [open, close](含界符)。单行 ⇔ open 与 close 同处一行——区域出现任何换行
-     * (包括只是开/收括号另起一行)都算多行。多行必须以尾逗号收束，单行禁止尾逗号。
+     * 逗号纪律(声明层逗号列表统一):相邻成员之间必须有逗号——分隔符只有
+     * 逗号一种,换行只是排版自由。
+     */
+    private fun checkMemberSeparators(
+        what: String,
+        members: List<ParserRuleContext>,
+        tokens: CommonTokenStream,
+        diagnostics: DiagnosticBag,
+    ) {
+        for (i in 1 until members.size) {
+            val a = members[i - 1]
+            val b = members[i]
+            val hasComma = sequence {
+                for (t in (a.stop!!.tokenIndex + 1) until b.start!!.tokenIndex) {
+                    yield(tokens.get(t))
+                }
+            }.any { it.type == LumosLexer.COMMA }
+            if (!hasComma) {
+                diagnostics.error(
+                    Category.Syntax,
+                    Span(b.start!!.line, b.start!!.charPositionInLine, b.start!!.charPositionInLine),
+                    "$what 之间必须用逗号分隔(换行不是分隔符)",
+                )
+            }
+        }
+    }
+
+    /**
+     * 尾逗号纪律(声明层逗号列表统一):闭合括号与最后内容同行(单行书写或
+     * 收尾不换行)禁止尾逗号;闭合括号独立一行则必须以尾逗号收束。
+     * 区域 = [open, close](含界符);prev 为收括号前最后一个显著 token。
      */
     private fun checkRegion(
         what: String,
@@ -117,19 +164,19 @@ object LayoutCheck {
         if (open == null || close == null) return
         val prev = prevSignificant(tokens, close.tokenIndex) ?: return
 
-        if (open.line == close.line) {
+        if (prev.line == close.line) {
             if (prev.text == ",") {
                 diagnostics.error(
                     Category.Syntax,
                     Span(prev.line, prev.charPositionInLine, prev.charPositionInLine),
-                    "$what 单行书写时不能有尾逗号(多行书写才必须以逗号结尾)",
+                    "$what 的收括号与内容同行,不能有尾逗号(闭合括号独立一行才必须以逗号结尾)",
                 )
             }
         } else if (prev.text != ",") {
             diagnostics.error(
                 Category.Syntax,
                 Span(close.line, close.charPositionInLine, close.charPositionInLine),
-                "$what 多行书写时必须以尾逗号结束",
+                "$what 的闭合括号独立一行时,必须以尾逗号结束",
             )
         }
     }

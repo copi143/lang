@@ -52,7 +52,7 @@ class DiagnosticTest : LumosTest() {
         )
         assertEquals(
             Category.Type,
-            diagOf("struct S[T] { x: i32 } act main -> i32 { return 0 }", "泛型参数 T 未使用").category,
+            diagOf("struct S[T] {x: i32} act main -> i32 { return 0 }", "泛型参数 T 未使用").category,
         )
         // 错误诊断的输出格式带类别标签
         val d = diagOf("act main -> i32 { var s = \"ab\" ; s[0] = 'c }", "string 不支持下标赋值")

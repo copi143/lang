@@ -7,8 +7,8 @@ contract Semigroup {
 }
 
 struct Vec2 {
-    x: i32
-    y: i32
+    x: i32,
+    y: i32,
 }
 
 // 限定名实现(接收者 = 第一参数,Self 位);函数体用表达式体(= 展开)。

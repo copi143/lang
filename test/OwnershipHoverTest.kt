@@ -17,8 +17,8 @@ import lumos.entry.lsp.SymbolQuery
 class OwnershipHoverTest : LumosTest() {
     private val src = """
         struct Big {
-            a: i32
-            b: i32
+            a: i32,
+            b: i32,
         }
         fun consume(b: Big) -> i32 = b.a
         act main -> i32 {
