@@ -212,12 +212,12 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
     }
 }
 
-/** wrap 只能包直接返回 T or E 的调用,防重复封装。 */
+/** as Result 只能包直接返回 T or E 的调用,防重复封装。 */
 internal fun Check.wrapExpr(expr: WrapExpr): SemaType {
     val innerTy = expr(expr.inner, allowImmediate = true)
     return if (!immediateCall(expr.inner)) {
         diagnostics.error(
-            Category.Result, expr.span, "wrap 只能用于返回 T or E 的调用，不能重复封装普通 Result"
+            Category.Result, expr.span, "as Result 只能用于返回 T or E 的调用，不能重复封装普通 Result"
         )
         SemaType.Error
     } else innerTy

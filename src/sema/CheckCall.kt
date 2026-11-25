@@ -510,7 +510,7 @@ internal fun Check.directCall(
         diagnostics.error(Category.Effect, expr.span, "def 只能调用 def 函数（$name 是 ${labelOf(fn.color)}）")
     }
     if (fn.immediate && !allowImmediate) {
-        diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 wrap")
+        diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 as Result")
     }
     if (sym.isVariadic) {
         // vararg ffi:固定前缀逐个期望;尾实参按形态(同型 expect / 裸提升白域)。
@@ -578,7 +578,7 @@ internal fun Check.functionValueCall(
 ): SemaType {
     if (fn.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act（函数值）")
     if (fn.immediate && !allowImmediate) {
-        diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 wrap")
+        diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 as Result")
     }
     if (args.size != fn.params.size) {
         diagnostics.error(Category.Type, expr.span, "函数值期望 ${fn.params.size} 个参数")
@@ -592,7 +592,7 @@ internal fun Check.functionValueCall(
 /** 剥掉括号层(GroupExpr),得到承载实际操作的节点。 */
 internal fun unwrapGroup(expr: StandardExpr): StandardExpr = if (expr is GroupExpr) unwrapGroup(expr.inner) else expr
 
-/** 仅供 wrap 判断操作数是否真的是立即处理型调用。 */
+/** 仅供 as Result 判断操作数是否真的是立即处理型调用。 */
 internal fun Check.immediateCall(expr: StandardExpr): Boolean {
     val call = unwrapGroup(expr) as? CallExpr ?: return false
     val fnTy = when (val callee = unwrapGroup(call.callee)) {

@@ -65,7 +65,6 @@ RETURN: 'return';
 BREAK: 'break';
 CONTINUE: 'continue';
 FAIL: 'fail';
-WRAP: 'wrap';
 WITH: 'with';
 PIN: 'pin';
 TRUE: 'true';

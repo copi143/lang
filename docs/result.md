@@ -1,6 +1,6 @@
-# or、Result 与 wrap：当前实现
+# or、Result 与 as Result：当前实现
 
-**当前状态：已实现。** `T or E` 是函数返回契约：调用结果必须立即由 `or` 处理，或通过 `wrap` 转成普通 `Result[T,E]`。`Result[T,E]` 可以保存在局部变量中、作为参数传递、返回、复制、重新赋值或稍后处理。
+**当前状态：已实现。** `T or E` 是函数返回契约：调用结果必须立即由 `or` 处理，或通过 `as Result` 转成普通 `Result[T,E]`。`Result[T,E]` 可以保存在局部变量中、作为参数传递、返回、复制、重新赋值或稍后处理。
 
 这一区别适用于 fun 和 act。act 可以返回上述两种结果，但 fun 仍不能调用 act。两种返回形式共用 C 结果结构；立即处理要求保存在函数类型的 `immediate` 标记中，由类型检查执行。
 
@@ -15,13 +15,13 @@ fun check(n: i32) -> i32 or Error {
 }
 
 fun check_result(n: i32) -> Result[i32, Error] {
-    return wrap check(n)
+    return check(n) as Result
 }
 
 act main() -> i32 {
     print(check(3) or 0)
 
-    val saved: Result[i32, Error] = wrap check(-1)
+    val saved: Result[i32, Error] = check(-1) as Result
     print(saved or -7)
 
     val ordinary = check_result(4)
@@ -64,14 +64,14 @@ fun nested() -> Result[Result[i32, Error], Error] {
 
 这里外层成功、内层失败，不会自动压平。`return value` 的自动包装规则是：若 value 已经与整个返回结果类型相同则直接返回，否则只有它等于成功载荷类型时才包装一层 ok；两者都不匹配报类型错误。显式构造器按上下文确定自己的整层 Result 类型，再检查其载荷。
 
-构造器不解除立即处理要求：`Result::ok(f())` 中若 f 返回 `T or E`，仍须先 `or` 或 `wrap`，并与当前载荷类型匹配。
+构造器不解除立即处理要求：`Result::ok(f())` 中若 f 返回 `T or E`，仍须先 `or` 或 `as Result`，并与当前载荷类型匹配。
 
 ## 静态规则
 
 - 返回 `T or E` 的调用不能直接绑定、作为普通实参、直接返回、直接 match 或丢弃；括号不消除限制。
-- 合法写法包括 `f() or fallback`、`f() or e => recover(e)`、`f() or fail`、`wrap f()`。
-- `wrap` 只接受立即处理型调用或其括号分组，拒绝普通 Result、普通值以及重复封装。调用立即执行一次；延迟执行由闭包显式表达。
-- `wrap f() or fallback` 等价于 `(wrap f()) or fallback`。
+- 合法写法包括 `f() or fallback`、`f() or e => recover(e)`、`f() or fail`、`f() as Result`。
+- `as Result` 只接受立即处理型调用或其括号分组，拒绝普通 Result、普通值以及重复封装。调用立即执行一次；延迟执行由闭包显式表达。
+- `f() as Result or fallback` 等价于 `(f() as Result) or fallback`。
 - 普通 Result 也能使用 `or`；成功时取值，失败时才求值右侧。`or fail` 需要外层函数的错误返回类型匹配。
 - `T or E` 仅允许在函数返回位置；局部变量、参数或嵌套类型需要写 Result。
 - `Result::ok(name)` / `Result::err(name)` 匹配可绑定载荷，也允许 `_`。必须覆盖两个分支，或提供兜底模式。载荷内部的递归模式属于未选择方案（见 [语法核心修订提案](core-revision.md) §15.8）。
@@ -82,7 +82,7 @@ fun nested() -> Result[Result[i32, Error], Error] {
 
 Result 的有效载荷类型覆盖标量、flat struct、托管对象与另一个 Result。复制时持有当前有效分支的对象引用，覆盖与离开作用域时释放该分支。恢复、返回与 match 解包保留正确的载荷所有权。
 
-两种返回形式都按最外层结果标签决定 `var` 参数写回：成功提交，失败不提交。`wrap` 不改变被调用函数的判定；返回已保存的错误 Result 同样不提交。嵌套 Result 不压平，外层成功可以包含一个内部失败结果。
+两种返回形式都按最外层结果标签决定 `var` 参数写回：成功提交，失败不提交。`as Result` 不改变被调用函数的判定；返回已保存的错误 Result 同样不提交。嵌套 Result 不压平，外层成功可以包含一个内部失败结果。
 
 act 已经产生的输出及身份写入不回滚。新增测试同时验证普通数组（var 参数）的写入被撤销、身份 struct 的数组字段写入保留。
 
@@ -143,6 +143,6 @@ act main() {
 - 支持局部 val/var Result、val/var Result 参数和返回值；Result struct 字段与 mut Result 按不支持诊断处理。
 - `Result::ok(...)` / `Result::err(...)` 支持显式构造与匹配；构造需要完整上下文，构造器上的独立泛型实参属于未选择方案。
 - 通用容器处于未实施状态；函数类型语法、函数值与 lambda 已实现（见 [Lambda 与函数值规定](lambda.md)）。
-- 失败传播是显式的：裸调用必须 `or fail` 或 `wrap`；`wrap` 是保留关键字。
+- 失败传播是显式的：裸调用必须 `or fail` 或 `as Result`；`as Result` 复用转换中缀 `as` 与内建类型名 `Result`，不是独立关键字。
 
 验证：`./gradlew --offline test`。新增 `ResultTest` 覆盖静态拒绝规则和运行行为；运行用例使用 GCC ASan/UBSan（包含泄漏检测），临时产物在 `.tmp` 中创建并清理。

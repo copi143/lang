@@ -222,7 +222,7 @@ class LlvmSemanticsTest {
             act main -> i32 {
                 print(f(4) or -1)
                 print(f(-1) or -1)
-                val r = wrap f(3)
+                val r = f(3) as Result
                 print(r or -1)
                 return 0
             }

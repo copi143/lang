@@ -20,7 +20,7 @@ class CoreAstTest {
                 return (n)
             }
             act main -> i32 {
-                print((wrap f(1)) or 0)
+                print((f(1) as Result) or 0)
                 return 0
             }
             """.trimIndent(),

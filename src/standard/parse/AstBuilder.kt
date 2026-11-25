@@ -585,7 +585,6 @@ class AstBuilder {
     }
 
     private fun unary(ctx: LumosParser.UnaryExprContext): StandardExpr {
-        if (ctx.WRAP() != null) return WrapExpr(postfix(ctx.postfixExpr()), span(ctx))
         if (ctx.postfixExpr() != null) return postfix(ctx.postfixExpr())
         return when (ctx.getChild(0).text) {
             "!" -> NotExpr(unary(ctx.unaryExpr()), span(ctx))
@@ -603,6 +602,11 @@ class AstBuilder {
                 op.NAME() != null -> FieldExpr(acc, op.NAME().text, span(op), span(op.NAME().symbol))
                 op.argList() != null -> CallExpr(acc, op.argList().expr().map { expr(it) }, span(op))
                 op.expr() != null -> IndexExpr(acc, expr(op.expr()), span(op))
+                // as Result:failable 调用结果提升为可存储的 Result 聚合
+                // (类型形态转换;与 wrap 旧关键字同语义,IR 层零操作)。
+                op.type() != null && op.start.type == LumosLexer.AS &&
+                        type(op.type()).let { it is NamedType && it.name == "Result" && it.args.isEmpty() } ->
+                    WrapExpr(acc, span(op))
                 op.type() != null -> CastExpr(
                     acc,
                     type(op.type()),

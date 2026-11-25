@@ -190,7 +190,7 @@ class LowAstTest {
                 return n
             }
             fun h(n: i32) -> Result[i32, i32] {
-                return wrap g(n)
+                return g(n) as Result
             }
             act main -> i32 { return 0 }
             """.trimIndent(),

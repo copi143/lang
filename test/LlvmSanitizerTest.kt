@@ -57,7 +57,7 @@ class LlvmSanitizerTest {
                     print(b.n)
                     print(set(b) or -1)
                     print(b.s)
-                    val r = wrap set(a)
+                    val r = set(a) as Result
                     print(r or -1)
                     print(a.s)
                     i = i + 1
@@ -234,7 +234,7 @@ class LlvmSanitizerTest {
                 var ys = #[P#{ x: 1 }, P#{ x: 2 }]
                 var zs = ys
                 zs[0] = P#{ x: 9 }
-                val r = wrap pick(ys)
+                val r = pick(ys) as Result
                 print(r or -1)
                 print(if ys == zs { 1 } else { 0 })
                 print(xs[0] + xs[1])
@@ -257,7 +257,7 @@ class LlvmSanitizerTest {
                 var i = 0
                 while i < 5 {
                     print(text(if i < 3 { i } else { -1 }) or "fallback")
-                    val w = wrap text(i)
+                    val w = text(i) as Result
                     print(w or "x")
                     print(match w {
                         Result::ok(s) => s
@@ -388,7 +388,7 @@ class LlvmSanitizerTest {
             return x or e => e
         }
         act main -> i32 {
-            val s = match (wrap f()) {
+            val s = match (f() as Result) {
                 Result::ok(x) => x
                 Result::err(e) => e
             }
@@ -396,8 +396,8 @@ class LlvmSanitizerTest {
             print(g())
             val t = match "yo" { x => x }
             print(t)
-            print(h(wrap f()))
-            print(h2(wrap f()))
+            print(h(f() as Result))
+            print(h2(f() as Result))
             return 0
         }
         """.trimIndent(),
@@ -421,7 +421,7 @@ class LlvmSanitizerTest {
                 h = { x: i32 -> x * k }
                 print(h(5))
                 print(pick(g, 3) or -1)
-                val r = wrap pick(g, -1)
+                val r = pick(g, -1) as Result
                 print(r or -2)
                 print(g(1))
                 return 0

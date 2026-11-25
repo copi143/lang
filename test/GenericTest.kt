@@ -382,7 +382,7 @@ class GenericTest : LumosTest() {
         val saved = f(1)
         return 0
     }
-    """ compile "返回 T or E 的调用必须立即使用 or 或 wrap"
+    """ compile "返回 T or E 的调用必须立即使用 or 或 as Result"
 
     @Test
     fun genericTemplateLambdaLeaveUsesInstanceFrame() = this run """

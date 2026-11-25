@@ -32,25 +32,25 @@ class ResultTest : LumosTest() {
                 $header
                 fun take(r: Result[i32, Err]) -> i32 { return r or 0 }
                 act main() -> i32 { $body; return 0 }
-                """ to "必须立即使用 or 或 wrap"
+                """ to "必须立即使用 or 或 as Result"
             )
         }
-        rejects("$header fun g() -> i32 or Err { return f(1) }", "必须立即使用 or 或 wrap")
+        rejects("$header fun g() -> i32 or Err { return f(1) }", "必须立即使用 or 或 as Result")
     }
 
     @Test
-    fun wrapOnlyAcceptsImmediateCalls() {
-        for (value in listOf("1", "r", "g(1)", "(wrap f(1))", "{ f(1) or 0 }")) {
+    fun asResultOnlyAcceptsImmediateCalls() {
+        for (value in listOf("1", "r", "g(1)", "(f(1) as Result)", "{ f(1) or 0 }")) {
             rejects(
                 """
                 $header
-                fun g(n: i32) -> Result[i32, Err] { return wrap f(n) }
+                fun g(n: i32) -> Result[i32, Err] { return f(n) as Result }
                 act main() -> i32 {
-                    val r = wrap f(1)
-                    val s = wrap $value
+                    val r = f(1) as Result
+                    val s = $value as Result
                     return 0
                 }
-            """, "wrap 只能用于"
+            """, "as Result 只能用于"
             )
         }
     }
@@ -61,7 +61,7 @@ class ResultTest : LumosTest() {
             "fun g(r: i32 or Err) {}",
             "struct Box { r: i32 or Err }",
             "fun g() -> Result[i32 or Err, Err] { return 1 }",
-            "act main() -> i32 { val r: i32 or Err = wrap f(1); return 0 }",
+            "act main() -> i32 { val r: i32 or Err = f(1) as Result; return 0 }",
         )) rejects("$header $decl", "只能用于函数返回位置")
         rejects("$header fun g(r: Result[i32]) {}", "必须有两个类型参数")
     }
@@ -70,7 +70,7 @@ class ResultTest : LumosTest() {
     fun functionValuesPreserveImmediateContract() {
         rejects(
             "$header act main() -> i32 { val p = f; val r = p(1); return 0 }",
-            "必须立即使用 or 或 wrap",
+            "必须立即使用 or 或 as Result",
         )
         checkResult(
             "$header act main() -> i32 { val p = f; print(p(1) or -1); print(p(-1) or -1); return 0 }",
@@ -80,14 +80,14 @@ class ResultTest : LumosTest() {
 
     @Test
     fun storedResultsAreNotSilentlyDiscarded() {
-        rejects("$header act main() -> i32 { val r = wrap f(1); return 0 }", "未使用的 Result")
-        rejects("$header act main() -> i32 { wrap f(1); return 0 }", "不能丢弃 Result")
+        rejects("$header act main() -> i32 { val r = f(1) as Result; return 0 }", "未使用的 Result")
+        rejects("$header act main() -> i32 { f(1) as Result; return 0 }", "不能丢弃 Result")
         rejects(
             """
             $header
             act main() -> i32 {
-                var r = wrap f(1)
-                r = wrap f(2)
+                var r = f(1) as Result
+                r = f(2) as Result
                 print(r or 0)
                 return 0
             }
@@ -96,7 +96,7 @@ class ResultTest : LumosTest() {
     }
 
     @Test
-    fun wrapStoresResultsAndOrWorksLater() {
+    fun asResultStoresResultsAndOrWorksLater() {
         checkResult(
             """
             $header
@@ -104,17 +104,17 @@ class ResultTest : LumosTest() {
                 if n < 0 { fail bad }
                 return n
             }
-            fun saved(n: i32) -> Result[i32, Err] { return wrap f(n) }
+            fun saved(n: i32) -> Result[i32, Err] { return f(n) as Result }
             fun take(r: Result[i32, Err]) -> i32 { return r or -7 }
             act main() -> i32 {
-                val a = wrap ((f(3)))
+                val a = ((f(3))) as Result
                 val b = saved(-1)
                 val c: Result[i32, Err] = direct(4)
                 print(a or 0)
                 print(a or 0)
                 print(take(b))
                 print(c or 0)
-                print(wrap f(5) or 0)
+                print(f(5) as Result or 0)
                 return 0
             }
         """, "3\n3\n-7\n4\n5\n"
@@ -122,7 +122,7 @@ class ResultTest : LumosTest() {
     }
 
     @Test
-    fun wrapExecutesOnceAndFallbackIsLazy() {
+    fun asResultExecutesOnceAndFallbackIsLazy() {
         checkResult(
             """
             variant Err { bad }
@@ -136,7 +136,7 @@ class ResultTest : LumosTest() {
                 return fetch(n) or fail
             }
             act main() -> i32 {
-                val a = wrap fetch(3)
+                val a = fetch(3) as Result
                 print(10)
                 print(a or fallback())
                 val b = forward(-1)
@@ -157,14 +157,14 @@ class ResultTest : LumosTest() {
             }
             fun copy(r: Result[string, string]) -> Result[string, string] { return r }
             act main() -> i32 {
-                var a = wrap text(1)
+                var a = text(1) as Result
                 val b = copy(a)
                 print(a or "fallback")
-                a = wrap text(-1)
+                a = text(-1) as Result
                 print(b or "fallback")
                 print(a or e => e)
                 print(a or "fallback")
-                val c = { val local = wrap text(1) ; local }
+                val c = { val local = text(1) as Result ; local }
                 print(c or "fallback")
                 return 0
             }
@@ -204,7 +204,7 @@ class ResultTest : LumosTest() {
             fun update(var xs: []i32, var n: i32, flag: i32) -> Result[i32, Err] {
                 xs[0] = 9
                 n = 8
-                val r = wrap status(flag)
+                val r = status(flag) as Result
                 return r
             }
             act main() -> i32 {
@@ -242,7 +242,7 @@ class ResultTest : LumosTest() {
                 var xs = array(1)
                 xs[0] = 1
                 val st = St#{ xs: array(1) }
-                val r = wrap update(xs, st)
+                val r = update(xs, st) as Result
                 print(r or -7)
                 print(xs[0])
                 print(st.xs[0])
@@ -329,10 +329,10 @@ class ResultTest : LumosTest() {
             fun point() -> Point or Err { return Point#{ x: 3, y: 4 } }
             fun done() -> Unit or Err { return }
             act main() -> i32 {
-                val r = wrap point()
+                val r = point() as Result
                 val p = r or Point#{ x: 0, y: 0 }
                 print(p.x)
-                val u = wrap done()
+                val u = done() as Result
                 u or { print(0) }
                 return 0
             }
@@ -451,7 +451,7 @@ class ResultTest : LumosTest() {
             """
             $header
             fun g() -> Result[i32, Err] { return Result::ok(f(1)) }
-        """, "必须立即使用 or 或 wrap"
+        """, "必须立即使用 or 或 as Result"
         )
     }
 
@@ -658,11 +658,11 @@ class ResultTest : LumosTest() {
                 }
             }
             act main() -> i32 {
-                val r = wrap text(-1)
+                val r = text(-1) as Result
                 print(handle(r))
                 print(propagate(r) or e => e)
-                print(handle(wrap text(1)))
-                print(match (wrap text(1)) {
+                print(handle(text(1) as Result))
+                print(match (text(1) as Result) {
                     Result::ok(value) => value
                     Result::err(_) => "unused"
                 })
@@ -674,7 +674,7 @@ class ResultTest : LumosTest() {
             """
             $header
             act main() -> i32 {
-                val r = wrap f(1)
+                val r = f(1) as Result
                 return match r { Result::ok(x) => x }
             }
         """, "必须覆盖 ok 和 err"

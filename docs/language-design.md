@@ -4,7 +4,7 @@
 
 本文区分三类内容：**语言语义**是程序必须遵守的可观察行为；**实现策略**可随编译器优化变化，不属于源码契约；**当前状态**标出已实现范围。`src/antlr/LumosParser.g4` 与 `src/antlr/LumosLexer.g4` 是语法的单一事实源，设计与实现的漂移以本文件与两份文法为准。
 
-`T or E` 是要求调用方立即 or/wrap 的返回契约，`Result[T,E]` 是可存储的结果类型，`wrap` 显式完成转换；两者是独立类型，静态检查按各自契约处理。错误的立即处理要求对 fun 与 act 一致适用，准确的当前行为见 [Result 使用说明](result.md)。跨语言资料对比与未实施的设计提案见 [语法核心修订提案](core-revision.md)。
+`T or E` 是要求调用方立即 or 或 as Result 的返回契约，`Result[T,E]` 是可存储的结果类型，`as Result` 显式完成转换；两者是独立类型，静态检查按各自契约处理。错误的立即处理要求对 fun 与 act 一致适用，准确的当前行为见 [Result 使用说明](result.md)。跨语言资料对比与未实施的设计提案见 [语法核心修订提案](core-revision.md)。
 
 ## 设计目标
 
@@ -173,7 +173,7 @@ act update(st: St) -> i32 or Err { st.xs[0] = 8 ; fail Err }
 
 `T or E` 表示成功值 `T` 或错误值 `E`，`fun` 与 `act` 都可返回。`fail e` 产生错误结果；`x or d` 在成功时取出 `T`，失败时求值 `d`；`x or fail` 传播原错误；`x or fail e` 用 `e` 替换错误后传播；`x or e => expr` 在错误分支绑定原错误。
 
-错误分支必须满足短路求值。返回 `T or E` 的调用在调用点必须立即处理错误（`or` / `wrap`）。`fun` 对 `var` 参数的失败保证覆盖直接参数的浅层字段写入：函数失败时这些写入不提交，成功时写回修改；可达对象图、嵌套 `mut`、I/O 与外部状态属于非事务性效果，见 [Result 使用说明](result.md)。
+错误分支必须满足短路求值。返回 `T or E` 的调用在调用点必须立即处理错误（`or` / `as Result`）。`fun` 对 `var` 参数的失败保证覆盖直接参数的浅层字段写入：函数失败时这些写入不提交，成功时写回修改；可达对象图、嵌套 `mut`、I/O 与外部状态属于非事务性效果，见 [Result 使用说明](result.md)。
 
 ## 类型与表达式
 
@@ -266,13 +266,13 @@ act update(st: St) -> i32 or Err { st.xs[0] = 8 ; fail Err }
 
 ## 当前实现范围
 
-当前编译器实现核心子集；完整设计以本文档与各专题文档的定义为准。已支持 `fun`/`act`、`val`/`var` 绑定（`mut` 绑定已退役——身份机制见 §身份类型）、标量（任意宽度整数/浮点/bool/char/name）、数组（动态与定长）、struct 与 **identity struct**、`mut(T)` 身份盒与元组（含逐元素提升与广播）、variant、**enum 数据表**、控制流（if/while/for-in/match,标签化跳转）、`T or E` 全家（or/fail/wrap/Result 构造与模式）、move/COW、唯一性和失败顺序分析、flat struct/variant、**名字体系全部四期**（`%%` 内建树与预导入、文件根与 `use`/`pub`/通配/目录导入、清单与全局根 `::`/`use ::`、`[prelude]`/`[prelude.errors]` 配置与编辑距离建议、**引号名字** `$"..."` 任意字符名）、**泛型函数与泛型 struct（单态化/实例化注入）与契约层（声明/依赖/实现/双形态调用/泛型约束）**、函数表达式体（`= expr`）、**复合赋值全家（`+=` 族）**、**match 守卫与 struct/元组模式**、**并行赋值**、**冗余括号警告**、def 编译期求值（for-in/内建纯函数表/任意精度整数）、FFI（`ffi fun`/`ffi act`/`ffi struct`/**vararg 尾位**（`...: T` 同型与裸 `...`））、`with pin` 作用域、**括号律与 place**（`x[]` 取全体/`x[y]` 选一;`[T]`/`[[N]T]`/`mut(T)` 句柄统一;原位写 act 门;FFI 数组视图）、**清单模式 CLI（run/build,build/bin 产物;rt.o 内容寻址缓存）**，以及 LLVM IR 后端。
+当前编译器实现核心子集；完整设计以本文档与各专题文档的定义为准。已支持 `fun`/`act`、`val`/`var` 绑定（`mut` 绑定已退役——身份机制见 §身份类型）、标量（任意宽度整数/浮点/bool/char/name）、数组（动态与定长）、struct 与 **identity struct**、`mut(T)` 身份盒与元组（含逐元素提升与广播）、variant、**enum 数据表**、控制流（if/while/for-in/match,标签化跳转）、`T or E` 全家（or/fail/as Result/Result 构造与模式）、move/COW、唯一性和失败顺序分析、flat struct/variant、**名字体系全部四期**（`%%` 内建树与预导入、文件根与 `use`/`pub`/通配/目录导入、清单与全局根 `::`/`use ::`、`[prelude]`/`[prelude.errors]` 配置与编辑距离建议、**引号名字** `$"..."` 任意字符名）、**泛型函数与泛型 struct（单态化/实例化注入）与契约层（声明/依赖/实现/双形态调用/泛型约束）**、函数表达式体（`= expr`）、**复合赋值全家（`+=` 族）**、**match 守卫与 struct/元组模式**、**并行赋值**、**冗余括号警告**、def 编译期求值（for-in/内建纯函数表/任意精度整数）、FFI（`ffi fun`/`ffi act`/`ffi struct`/**vararg 尾位**（`...: T` 同型与裸 `...`））、`with pin` 作用域、**括号律与 place**（`x[]` 取全体/`x[y]` 选一;`[T]`/`[[N]T]`/`mut(T)` 句柄统一;原位写 act 门;FFI 数组视图）、**清单模式 CLI（run/build,build/bin 产物;rt.o 内容寻址缓存）**，以及 LLVM IR 后端。
 
 **运行时驻留分层**：`resources/runtime` 的四象限——**`@runtime fun/act`**（运行时协议函数：符号直译供 callRt 直呼、类型域为完整 lumos 域（内部 ABI 是 `Obj*`）、不导出、不能作为函数值；无体=协议声明，带体=协议实现；rt_fabs/rt_print_bool/rt_str_find/rt_str_transform 族）；**runtime 目录无注解普通函数**（内部 helper，实现细节）；**`ffi` 无体**（导入：外部 C 函数声明）；**`ffi` 带体**（导出：lumos 实现按 C ABI 直译符号，留给其它语言调用 lumos）。装载层：IR 前置拼接，`@global` 字符串常量按资源重命名，declare 全文去重（LLVM 拒绝重复 declare，与 C 不同）。rt.c 的 C 永驻层收缩为对象模型账本（alloc/rc/COW/构造原语/deep_eq）；泛型容器库待 `::std` 装载接线。`.lm` 段与 rt.c 的同名接管由 rtSigs 对照测试锁定（双向完备，漂移即红）。具体限制以编译器诊断、测试和 `LumosParser.g4`/`LumosLexer.g4` 为准。
 
-中间层状态：函数体在 surface Check 和声明级布局之后进入独立的 Core AST（`src/ast/core/CoreAst.kt`），由 `Desugar` 去掉括号/`wrap` 等纯表达式包装，`CoreEval` 解释执行 def 的编译期调用点/常量引用，`LowerFor` 把 `for` 下降成带作用域的 `while`，`Anf` 做 let 规范化并显式化值流，`LowerIf` 把表达式形式的 `if` 下降成临时变量和 `CoreMultiBranch`，`FlattenBranches` 把嵌套的多分支链合并成扁平结构，`LowerMatch` 把 `match` 也下降成 `CoreMultiBranch`，`LowerCatch` 把 `or` / `fail` 下降成显式 tag 检查和失败出口，`Monomorphize` 展开泛型模板并解析契约身份分派，`CoreLastUse` / `CoreFailOrder` / `CoreUniq` 在 Core 上执行末次使用、失败回滚和唯一性分析，`CoreVerifier` 按阶段契约验证内部不变量，LLVM 后端只消费 Low（经 `CoreToLow -> LowCheck -> LowToLlvm`）。Core 在下降前仍保留 `for`、`if` 表达式、`match`、`or` / `fail` 和 lambda 等高层节点；最终 Core 中 `for` / `if` / `match` / `or` / `fail` 已被下降成 `while`、`CoreMultiBranch` 和 `CoreExitStmt`，lambda 的下降属于未实施项，详见 [Core AST 与去糖](core-ast.md) 与 [编译器分层](compiler-layers.md)。
+中间层状态：函数体在 surface Check 和声明级布局之后进入独立的 Core AST（`src/ast/core/CoreAst.kt`），由 `Desugar` 去掉括号/`as Result` 等纯表达式包装，`CoreEval` 解释执行 def 的编译期调用点/常量引用，`LowerFor` 把 `for` 下降成带作用域的 `while`，`Anf` 做 let 规范化并显式化值流，`LowerIf` 把表达式形式的 `if` 下降成临时变量和 `CoreMultiBranch`，`FlattenBranches` 把嵌套的多分支链合并成扁平结构，`LowerMatch` 把 `match` 也下降成 `CoreMultiBranch`，`LowerCatch` 把 `or` / `fail` 下降成显式 tag 检查和失败出口，`Monomorphize` 展开泛型模板并解析契约身份分派，`CoreLastUse` / `CoreFailOrder` / `CoreUniq` 在 Core 上执行末次使用、失败回滚和唯一性分析，`CoreVerifier` 按阶段契约验证内部不变量，LLVM 后端只消费 Low（经 `CoreToLow -> LowCheck -> LowToLlvm`）。Core 在下降前仍保留 `for`、`if` 表达式、`match`、`or` / `fail` 和 lambda 等高层节点；最终 Core 中 `for` / `if` / `match` / `or` / `fail` 已被下降成 `while`、`CoreMultiBranch` 和 `CoreExitStmt`，lambda 的下降属于未实施项，详见 [Core AST 与去糖](core-ast.md) 与 [编译器分层](compiler-layers.md)。
 
-编译诊断带类别与严重级别：输出格式为 `行:列: 类别: 消息`（警告为 `行:列: 警告(类别): 消息`），类别有语法、名称、类型、效果、错误处理（or/Result/fail/wrap）、别名（val/var/mut/COW/写回）、字符（char/string 标量模型）、未实现（核心子集限制）八种；`Warning` 级别已在同型 `as`（未承担约束或物化）与 `@inline`（本次未内联）上使用。
+编译诊断带类别与严重级别：输出格式为 `行:列: 类别: 消息`（警告为 `行:列: 警告(类别): 消息`），类别有语法、名称、类型、效果、错误处理（or/Result/fail/as Result）、别名（val/var/mut/COW/写回）、字符（char/string 标量模型）、未实现（核心子集限制）八种；`Warning` 级别已在同型 `as`（未承担约束或物化）与 `@inline`（本次未内联）上使用。
 
 已实现的 `use` 装载包括相对路径规范形、左别名/省略别名、`pub` 转发、通配与模式改名、目录导入生成的虚拟模块、同一文件只装载一次、环屏蔽与自环拒绝，以及非入口文件 `main` 保留为私有函数；字符/字符串已按标量语义定案并实现（`char` 为标量值，`string` 的 `len`/下标/迭代以标量为单位，字节访问经由 `bytes()` 副本，`chr`/`str`/`is_ascii` 显式构造与判断，非法编码一律 trap），相关测试见 [字符与字符串操作](char-ops.md)；mark 已有运行时擦除和只能 val 使用的测试。
 

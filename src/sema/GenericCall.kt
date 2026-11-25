@@ -201,7 +201,7 @@ internal fun Check.genericCall(
     }
     if (decl.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act(${decl.name})")
     if (decl.returnType.unwrapped is OrType && !allowImmediate) {
-        diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 wrap")
+        diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 as Result")
     }
 
     // 第一遍：具体实参统一绑定；伪值实参暂缓。

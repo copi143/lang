@@ -255,7 +255,6 @@ mulExpr: unaryExpr ((STAR | SLASH | PERCENT) unaryExpr)*;
 
 unaryExpr
     : EXCL unaryExpr
-    | WRAP postfixExpr
     | AMP unaryExpr
     | MINUS unaryExpr
     | STAR unaryExpr
