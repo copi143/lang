@@ -168,6 +168,22 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
     if (s is VariantSymbol && s.payload != null) {
         diagnostics.error(Category.Type, expr.span, "${s.name} 需要参数")
     }
+    if (s is VariantSymbol) {
+        if ((variants[s.name]?.size ?: 0) > 1) {
+            // 跨类型同名:裸名歧义,限定名是唯一消歧路径。
+            diagnostics.error(
+                Category.Name, expr.span,
+                "变体成员 ${s.name} 同名于多个类型,请用限定名:${s.variantTypeName}.${s.name}",
+            )
+            return SemaType.Error
+        }
+        // 裸名值引用:限定名(Type.member)是规范形态,裸名进入限制过渡期
+        // (match 模式位不警告——scrutinee 类型已约束,裸名天然无歧义)。
+        diagnostics.warning(
+            Category.Name, expr.span,
+            "变体成员的裸名引用计划受限,建议限定名:${s.variantTypeName}.${s.name}",
+        )
+    }
     return when (s) {
         is FunSymbol -> {
             if (s.isRuntime) {

@@ -69,10 +69,10 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType, kind: BindKind
                     diagnostics.error(Category.Unimplemented, pattern.span, "Result 载荷模式暂只支持变量名或 _")
                 } else bindPattern(pattern.inner, if (pattern.variant == "ok") scrut.ok else scrut.err)
             } else {
-                // 限定变体模式:Color.circle(子模式)。scrut 类型已约束,限定名用于消歧
-                // (变体成员全局唯一约束放松后同名成员靠它区分);载荷绑定与裸名模式同款。
-                val v = variants[pattern.variant]
-                if (v == null || v.variantTypeName != pattern.qualifier) {
+                // 限定变体模式:Color.circle(子模式)。限定名是跨类型同名成员的
+                // 消歧权威(符号回填给 LowerMatch);载荷绑定与裸名模式同款。
+                val v = variantOf(pattern.qualifier, pattern.variant)
+                if (v == null) {
                     diagnostics.error(
                         Category.Name, pattern.span, "变体 ${pattern.qualifier} 没有成员 ${pattern.variant}"
                     )
@@ -83,7 +83,9 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType, kind: BindKind
                         diagnostics.error(Category.Name, pattern.span, "${v.name} 没有载荷")
                     }
                     // 无载荷成员的限定模式(Opt.none,内层 Wildcard):等价裸名模式,直接命中。
+                    pattern.resolvedVariant = v
                 } else if (pattern.inner != null) {
+                    pattern.resolvedVariant = v
                     bindPattern(pattern.inner, v.payload)
                 } else {
                     diagnostics.error(Category.Type, pattern.span, "${v.name} 需要绑定载荷")
@@ -179,8 +181,13 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType, kind: BindKind
         }
 
         is Pattern.Name -> {
-            val v = variants[pattern.name]
+            // 裸名模式:scrutinee 类型已约束——优先按 scrut 类型解析(跨类型同名
+            // 成员在模式位天然无歧义),scrut 非 variant 时退全局唯一表;
+            // 解析结果回填符号(LowerMatch 的 tag/载荷权威)。
+            val v = (scrut as? SemaType.Variant)?.let { variantOf(it.name, pattern.name) }
+                ?: uniqueVariant(pattern.name)
             if (v != null) {
+                pattern.resolvedVariant = v
                 expect(pattern.span, SemaType.Variant(v.variantTypeName), scrut)
                 if (pattern.inner != null) {
                     if (v.payload == null) diagnostics.error(Category.Name, pattern.span, "${v.name} 没有载荷")
@@ -188,6 +195,12 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType, kind: BindKind
                 } else if (v.payload != null) {
                     diagnostics.error(Category.Type, pattern.span, "${v.name} 需要绑定载荷")
                 }
+            } else if (variants.containsKey(pattern.name)) {
+                // 多值(跨类型同名)且 scrut 类型未消歧:点名限定名。
+                diagnostics.error(
+                    Category.Name, pattern.span,
+                    "变体成员 ${pattern.name} 同名于多个类型,模式请用限定名:类型.${pattern.name}",
+                )
             } else if (pattern.inner != null) {
                 diagnostics.error(Category.Name, pattern.span, "未知变体 ${pattern.name}")
             } else {

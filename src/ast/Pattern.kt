@@ -21,8 +21,17 @@ sealed interface Pattern : SharedNode {
 
     /** or 模式:任一分支命中即中;分支不得绑定(Check 强制)。 */
     data class Or(val alternatives: List<Pattern>, override val span: Span) : Pattern
-    data class Name(val name: String, val inner: Pattern?, override val span: Span) : Pattern
-    data class Result(val qualifier: String, val variant: String, val inner: Pattern, override val span: Span) : Pattern
+    data class Name(val name: String, val inner: Pattern?, override val span: Span) : Pattern {
+        /** Check 回填:解析到的变体符号(裸名按 scrutinee 类型/限定名消歧后)。
+         *  LowerMatch 按符号取 tag/载荷——成员跨类型同名时按名查找会歧义,
+         *  符号是唯一权威。null = 非变体绑定(捕获名)。 */
+        var resolvedVariant: VariantSymbol? = null
+    }
+
+    data class Result(val qualifier: String, val variant: String, val inner: Pattern, override val span: Span) : Pattern {
+        /** Check 回填:限定变体模式解析到的成员符号(LowerMatch 归一化时带过去)。 */
+        var resolvedVariant: VariantSymbol? = null
+    }
 
     /** 元组模式 (p1, p2):arity >= 2;(p) 分组归一为 p。 */
     data class Tuple(val elements: List<Pattern>, override val span: Span) : Pattern

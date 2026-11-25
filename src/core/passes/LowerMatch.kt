@@ -53,7 +53,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         is Pattern.Wildcard, is Pattern.Struct, is Pattern.Tuple -> false
         is Pattern.Int, is Pattern.Result, is Pattern.Bool, is Pattern.Char, is Pattern.Range -> true
         is Pattern.Or -> pattern.alternatives.any(::patternUsesTag)
-        is Pattern.Name -> variantTags[pattern.name] != null
+        is Pattern.Name -> pattern.resolvedVariant != null || variantTags[pattern.name] != null
     }
 
     private fun patternCond(pattern: Pattern, tagName: String?, scrutRef: CoreExpr? = null): CoreExpr = when (pattern) {
@@ -78,11 +78,16 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         is Pattern.Result -> if (pattern.qualifier == "Result") {
             tagEq(tagName!!, if (pattern.variant == "ok") 1 else 0, pattern.span)
         } else {
-            // 限定变体模式:Check 已验证成员归属,归一化按裸名模式处理(成员 tag)。
-            patternCond(Pattern.Name(pattern.variant, pattern.inner, pattern.span), tagName)
+            // 限定变体模式:Check 已解析成员符号,归一化按裸名模式处理
+            // (符号随行——跨类型同名成员的 tag 权威)。
+            patternCond(
+                Pattern.Name(pattern.variant, pattern.inner, pattern.span)
+                    .also { it.resolvedVariant = pattern.resolvedVariant },
+                tagName,
+            )
         }
         is Pattern.Name -> {
-            val tag = variantTags[pattern.name]
+            val tag = pattern.resolvedVariant?.tag ?: variantTags[pattern.name]
             if (tag != null) tagEq(tagName!!, tag.toLong(), pattern.span) else CoreBoolLit(
                 true,
                 SemaType.Bool,
@@ -99,9 +104,10 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         val out = mutableListOf<CoreStmt>()
         when (pattern) {
             is Pattern.Result -> if (pattern.qualifier != "Result") {
-                // 限定变体模式:归一化按裸名模式处理(成员载荷绑定)。
+                // 限定变体模式:归一化按裸名模式处理(符号随行,载荷权威)。
                 out += patternBindings(
-                    Pattern.Name(pattern.variant, pattern.inner, pattern.span),
+                    Pattern.Name(pattern.variant, pattern.inner, pattern.span)
+                        .also { it.resolvedVariant = pattern.resolvedVariant },
                     scrutName, scrutType,
                 )
             } else {
@@ -125,10 +131,11 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
             }
 
             is Pattern.Name -> {
-                val tag = variantTags[pattern.name]
+                val sym = pattern.resolvedVariant
+                val tag = sym?.tag ?: variantTags[pattern.name]
                 val inner = pattern.inner as? Pattern.Name
                 if (tag != null && inner != null) {
-                    val payloadTy = variantPayloads[pattern.name] ?: SemaType.I32
+                    val payloadTy = sym?.payload ?: variantPayloads[pattern.name] ?: SemaType.I32
                     // 对象载荷:读取 retain 了一份,绑定接管(出域释放),借用会在
                     // 臂值逃逸时悬垂;标量/纯值载荷是拷贝,维持借用。
                     val payloadOwned = isRefType(payloadTy)

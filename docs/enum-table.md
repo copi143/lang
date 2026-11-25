@@ -82,7 +82,7 @@ HttpStatus.by_code(404)   // -> HttpStatus or NotFound
 ## 静态规则
 
 - 第一列必须是 `name: enum`;数据列重名或使用 `name` 报错。
-- variant 名唯一性沿用现有规则：跨 enum 全局唯一，重复报“重复的变体”。
+- variant 成员名唯一性：同类型（表）内唯一；跨类型同名合法（限定名 `Type.member` 消歧，表达式位裸名歧义时点名）。
 - 默认 unique:列值重复是编译错误；`repeatable` 列不受此检查。
 - `index` 标注要求该列 unique,否则报错。
 - 表是封闭的：行只能在声明处给出，`use` 不追加行；enum 名查重沿用现有类型命名空间。

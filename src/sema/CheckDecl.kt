@@ -242,8 +242,12 @@ internal fun Check.registerDecls(program: Program) {
                     if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
                         diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
                     }
+                    val localNames = mutableSetOf<String>()
                     val vs = decl.variants.mapIndexed { i, v ->
-                        if (v.name in variants) diagnostics.error(Category.Name, v.span, "重复的变体 ${v.name}")
+                        // 同类型内不可重名;跨类型同名合法(限定名消歧,裸名引用歧义时点名)。
+                        if (!localNames.add(v.name)) {
+                            diagnostics.error(Category.Name, v.span, "重复的变体 ${v.name}")
+                        }
                         val payload = v.payload?.let { resolveType(it) }
                         // 载荷域:数值标量(任意宽度 2..65536)/bool/char,或对象(string/数组/struct/variant/闭包)。
                         if (payload != null && payload !is SemaType.Error && !payload.isArrayElemAllowed) {
@@ -254,7 +258,8 @@ internal fun Check.registerDecls(program: Program) {
                         }
                         v.semaPayload = payload
                         VariantSymbol(v.name, decl.name, i, payload).also {
-                            it.declSpan = v.span; it.declFile = program.declFiles[decl]; variants[v.name] = it
+                            it.declSpan = v.span; it.declFile = program.declFiles[decl]
+                            variants.getOrPut(v.name) { mutableListOf() }.add(it)
                         }
                     }
                     variantTypes[decl.name] = VariantTypeSymbol(decl.name, vs).also {

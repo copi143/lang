@@ -29,8 +29,21 @@ class Check(internal val diagnostics: DiagnosticBag) {
     internal val variantTypes = mutableMapOf<String, VariantTypeSymbol>()
     internal val enumTables = mutableMapOf<String, EnumDecl>()
     internal val marks = mutableMapOf<String, MarkSymbol>()
-    internal val variants = mutableMapOf<String, VariantSymbol>()
+
+    /**
+     * 变体成员名 → 符号列表(跨类型同名多值;限定名消歧就位后全局唯一约束
+     * 已放松——同类型内不可重名,跨类型合法)。裸名引用在多值时要求限定名。
+     */
+    internal val variants = mutableMapOf<String, MutableList<VariantSymbol>>()
     internal val functions = mutableMapOf<String, Symbol>()
+
+    /** 按名取全局唯一的变体符号;跨类型同名(多值)返回 null——需限定名/按类型解析。 */
+    internal fun uniqueVariant(name: String): VariantSymbol? =
+        variants[name]?.takeIf { it.size == 1 }?.first()
+
+    /** 按类型名+成员名取符号(限定名解析;限定消歧的唯一权威路径)。 */
+    internal fun variantOf(typeName: String, member: String): VariantSymbol? =
+        variants[member]?.find { it.variantTypeName == typeName }
 
     // ---- 契约层(§15):身份集合的注册、类型能力集与实现名录 ----
     /** 契约名 → 声明(v1 无命名空间;命名空间落地时键升为段列表路径)。 */
@@ -201,7 +214,7 @@ class Check(internal val diagnostics: DiagnosticBag) {
 
     internal fun lookupQuiet(name: String): Symbol? {
         for (scope in scopes.asReversed()) scope[name]?.let { return it }
-        return fileSymbol(name) ?: functions[name] ?: constants[name] ?: variants[name]
+        return fileSymbol(name) ?: functions[name] ?: constants[name] ?: (variants[name]?.firstOrNull())
         ?: marks[name] ?: structs[name] ?: variantTypes[name]
     }
 
@@ -343,7 +356,7 @@ class Check(internal val diagnostics: DiagnosticBag) {
         } ?: return null
         // 清单 [prelude] - 删除的默认名:显式遮蔽(短名表)仍优先,此处只拦默认名。
         if (explicit == null && preludeRemoved(name)) return null
-        return functions[internal] ?: constants[internal] ?: variants[internal] ?: marks[internal]
+        return functions[internal] ?: constants[internal] ?: (variants[internal]?.firstOrNull()) ?: marks[internal]
         ?: structs[internal] ?: variantTypes[internal]
     }
 
@@ -385,7 +398,7 @@ class Check(internal val diagnostics: DiagnosticBag) {
         }
         functions[name]?.let { return it to -1 }
         constants[name]?.let { return it to -1 }
-        variants[name]?.let { return it to -1 }
+        variants[name]?.firstOrNull()?.let { return it to -1 }
         marks[name]?.let { return it to -1 }
         structs[name]?.let { return it to -1 }
         variantTypes[name]?.let { return it to -1 }

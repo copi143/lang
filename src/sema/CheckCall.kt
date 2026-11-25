@@ -63,6 +63,21 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
             return SemaType.Error
         }
         direct.symbol = sym
+        if (sym is VariantSymbol) {
+            if ((variants[sym.name]?.size ?: 0) > 1) {
+                // 跨类型同名:裸名歧义,限定名是唯一消歧路径。
+                diagnostics.error(
+                    Category.Name, expr.span,
+                    "变体成员 ${sym.name} 同名于多个类型,请用限定名:${sym.variantTypeName}.${sym.name}(载荷)",
+                )
+            } else {
+                // 裸名构造:限定名(Type.member)是规范形态,裸名进入限制过渡期。
+                diagnostics.warning(
+                    Category.Name, expr.span,
+                    "变体成员的裸名引用计划受限,建议限定名:${sym.variantTypeName}.${sym.name}(载荷)",
+                )
+            }
+        }
         // 名字统一到符号名(内部名):glob/短名引用与符号名分派一致在 Check 消化。
         if (sym is FunSymbol && direct.name != sym.name) {
             expr.callee = NameExpr(sym.name, direct.span).also {
@@ -636,8 +651,8 @@ internal fun Check.typeQualifiedCall(
         return resultExpr(ResultExpr("Result", member, call.args, call.span), expected)
     }
     variantTypes[typeName] ?: enumTables[typeName] ?: return null
-    val sym = variants[member]
-    if (sym == null || sym.variantTypeName != typeName) {
+    val sym = variantOf(typeName, member)
+    if (sym == null) {
         diagnostics.error(Category.Name, call.span, "变体 $typeName 没有成员 $member")
         call.args.forEach { expr(it) }
         return SemaType.Error
@@ -660,8 +675,8 @@ internal fun Check.typeMemberRef(expr: FieldExpr, typeName: String): SemaType? {
         return SemaType.Error
     }
     variantTypes[typeName] ?: enumTables[typeName] ?: return null
-    val sym = variants[expr.field]
-    if (sym == null || sym.variantTypeName != typeName) {
+    val sym = variantOf(typeName, expr.field)
+    if (sym == null) {
         diagnostics.error(Category.Name, expr.span, "$typeName 没有成员 ${expr.field}")
         return SemaType.Error
     }

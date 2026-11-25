@@ -36,9 +36,11 @@ internal fun Check.checkEnumTable(decl: EnumDecl) {
             diagnostics.error(Category.Unimplemented, col.span, "列类型第一版只支持标量和 string")
         }
     }
+    val rowNames = mutableSetOf<String>()
     decl.rows.forEachIndexed { i, row ->
-        if (row.name in variants) diagnostics.error(Category.Name, row.span, "重复的变体 ${row.name}")
-        variants[row.name] = VariantSymbol(row.name, decl.name, i, payload = null)
+        // 同表行名不可重复;跨类型同名合法(限定名消歧)。
+        if (!rowNames.add(row.name)) diagnostics.error(Category.Name, row.span, "重复的行 ${row.name}")
+        variants.getOrPut(row.name) { mutableListOf() }.add(VariantSymbol(row.name, decl.name, i, payload = null))
         if (row.values.size != decl.columns.size) {
             diagnostics.error(Category.Type, row.span, "行 ${row.name} 的列数与表头不一致")
             return@forEachIndexed
