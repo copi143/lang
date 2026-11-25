@@ -29,7 +29,7 @@ dependencies {
 /** 同一 jar 的第二个入口：bin/lumos-lsp(LSP 服务,stdio JSON-RPC)。 */
 val lspStartScripts = tasks.register<CreateStartScripts>("lspStartScripts") {
     applicationName = "lumos-lsp"
-    mainClass.set("lumos.lsp.LspMainKt")
+    mainClass.set("lumos.entry.lsp.LspMainKt")
     // 与 application 插件默认 startScripts 同款:jar + 运行时依赖,
     // 这样脚本里的 CLASSPATH 解析为 $APP_HOME/lib/lumos.jar 等安装布局内的路径。
     classpath = tasks.named<Jar>("jar").get().outputs.files + configurations.runtimeClasspath.get()
