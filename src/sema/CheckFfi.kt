@@ -1,0 +1,125 @@
+package lumos.sema
+
+import lumos.ast.*
+import lumos.standard.ast.*
+import lumos.shared.diag.Category
+import lumos.shared.diag.Span
+import kotlin.collections.*
+
+/**
+ * FFI 域检查（从 CheckDecl 迁出）：ffi struct 字段/视图的 C 可表示性、
+ * ffi 函数签名的参数/返回域、内置运行时源的豁免判定。
+ * 注册期的调用点见 CheckDecl.registerDecls / checkDecls。类壳见 Check.kt。
+ */
+/** 内置运行时源文件(rt_*.lm)：它们声明 libc 符号(如 rt_put_ascii.lm 声明 putchar)是常态，
+ *  豁免 libc 保留名检查；用户源文件的同类声明仍被点名。declFiles 存绝对路径，取末段判断。 */
+internal fun isBuiltinRuntimeSource(file: String?): Boolean {
+    if (file == null) return false
+    val name = file.substringAfterLast('/')
+    return name.startsWith("rt_") && name.endsWith(".lm")
+}
+
+/** ffi struct 字段域：C 可表示类型——恰为 8/16/32/64 位的整数、f32/f64、bool(_Bool)、
+ *  嵌套 ffi struct、可生成隐式视图的普通 struct。char/string/name/数组/变体等托管或
+ *  无 C 对应的类型不可用。 */
+internal fun Check.ffiFieldOk(t: SemaType, span: Span): Boolean = when {
+    t is SemaType.Bits && t.arith != NumArith.Float && t.width in FFI_C_INT_WIDTHS -> true
+    t is SemaType.Bits && t.arith == NumArith.Float -> true // f32/f64
+    t == SemaType.Bool -> true
+    t is SemaType.FfiStruct -> true
+    t is SemaType.Struct && ffiViewOk(t.name) -> true
+    else -> {
+        diagnostics.error(
+            Category.Unimplemented, span,
+            "ffi struct 字段须为 C 可表示类型(8/16/32/64 位整数、f32/f64、bool、指针、嵌套 struct)：$t",
+        )
+        false
+    }
+}
+
+/** 普通 struct 的隐式 ffi 视图可用性：全部字段可 C 表示(递归)。无对象字段是前提
+ *  (对象字段进入 rc 世界,不可埋入 C 内存)。 */
+internal fun Check.ffiViewOk(name: String): Boolean {
+    ffiViewCache[name]?.let { return it }
+    if (name in ffiViewInProgress) return false
+    ffiViewInProgress += name
+    try {
+        val sym = structs[name] ?: return false.also { ffiViewCache[name] = false }
+        val ok = sym.fields.all { f ->
+            val t = f.sema ?: return@all false
+            when {
+                t is SemaType.Bits && t.arith != NumArith.Float && t.width in FFI_C_INT_WIDTHS -> true
+                t is SemaType.Bits -> true // f32/f64
+                t == SemaType.Bool -> true
+                t is SemaType.FfiStruct -> true
+                t is SemaType.Struct -> ffiViewOk(t.name)
+                else -> false
+            }
+        }
+        ffiViewCache[name] = ok
+        return ok
+    } finally {
+        ffiViewInProgress -= name
+    }
+}
+
+/** ffi struct 的嵌套普通 struct 字段视图校验（checkDecls 时所有 struct 字段已解析）。 */
+internal fun Check.validateFfiStructViews(decl: FfiStructDecl) {
+    for (f in decl.fields) {
+        val t = f.sema ?: continue
+        if (t is SemaType.Struct && !ffiViewOk(t.name)) {
+            diagnostics.error(
+                Category.Unimplemented, f.span,
+                "ffi struct ${decl.name} 字段 ${f.name} 引用的 struct ${t.name} 无法生成 C 视图：${ffiViewBlocker(t.name) ?: "字段不可用 C 表示"}",
+            )
+        }
+    }
+}
+
+/** 视图不可生成的首个阻塞字段（诊断定位用）。 */
+internal fun Check.ffiViewBlocker(name: String): String? {
+    val sym = structs[name] ?: return null
+    for (f in sym.fields) {
+        val t = f.sema ?: continue
+        val ok = when {
+            t is SemaType.Bits && t.arith != NumArith.Float && t.width in FFI_C_INT_WIDTHS -> true
+            t is SemaType.Bits -> true
+            t == SemaType.Bool -> true
+            t is SemaType.FfiStruct -> true
+            t is SemaType.Struct -> ffiViewOk(t.name)
+            else -> false
+        }
+        if (!ok) return "字段 ${f.name} 类型 $t 不可用 C 表示"
+    }
+    return null
+}
+
+/** C 标量宽度域。 */
+internal val FFI_C_INT_WIDTHS = setOf(8, 16, 32, 64)
+
+/** ffi 函数名的 C 标识符域(名字直译为 C 符号,链接期不做任何转义)。 */
+internal val C_IDENT_REGEX = Regex("[A-Za-z_][A-Za-z0-9_]*")
+
+/** 检查类型是否可用于 FFI 参数/返回值：支持整数(i1~i64/u1~u64)、浮点(f32/f64)、bool、Unit(作为返回值)、指针([T] 安全 / Addr[T] 原始)。ffi 返回不能是 [T]，只能是 Addr[T] 或标量。 */
+internal fun Check.ffiTypeOk(ty: SemaType, span: Span, isReturn: Boolean = false): Boolean = when (ty) {
+    SemaType.Unit, SemaType.Error -> true
+    is SemaType.Bits -> if (ty.width <= 64) true else {
+        diagnostics.error(Category.Unimplemented, span, "ffi 不支持位宽超过 64 的整数类型：i${ty.width}/u${ty.width}")
+        false
+    }
+    SemaType.Bool -> true
+    // string 参数/返回放开:ABI 即 Obj*(与 struct 视图同级的指针形态)——
+    // 接收方须是 rt 感知的(.lm 内嵌运行时或 rt.c),任意 libc 函数不认识它。
+    SemaType.Str -> true
+    is SemaType.FfiStruct -> true
+    is SemaType.Struct -> true // 隐式视图:checkDecls 字段解析后校验(此处字段可能未解析)
+    is SemaType.Addr -> true
+    is SemaType.Ptr -> if (isReturn) {
+        diagnostics.error(Category.Unimplemented, span, "ffi 返回不能是 [T]，请改用 Addr[T]")
+        false
+    } else true
+    else -> {
+        diagnostics.error(Category.Unimplemented, span, "ffi 暂不支持类型：$ty")
+        false
+    }
+}
