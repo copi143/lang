@@ -110,6 +110,12 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
                         sym.type
                     }
                 }
+            } else if (recvName != null && isQualifiedTypeName(recvName, lookupQuiet(recvName))) {
+                // 类型成员限定值引用:Color.red(无载荷变体成员的 tag 值)。
+                // typeMemberRef 返回 null(receiver 非类型名)时落回字段访问路径。
+                typeMemberRef(expr, recvName)
+                    ?: fieldType(expr(expr.receiver), expr.field, expr.span)
+                    ?: SemaType.Error
             } else fieldType(expr(expr.receiver), expr.field, expr.span) ?: SemaType.Error
         }
 
@@ -1099,7 +1105,7 @@ internal fun Check.failExpr(expr: FailExpr): SemaType {
 internal fun Check.resultExpr(e: ResultExpr, expected: SemaType?): SemaType {
     val result = expected as? SemaType.Or
     if (e.qualifier != "Result" || e.variant !in setOf("ok", "err")) {
-        diagnostics.error(Category.Result, e.span, "结果构造器必须是 Result::ok 或 Result::err")
+        diagnostics.error(Category.Result, e.span, "结果构造器必须是 Result.ok 或 Result.err")
     }
     if (result == null) {
         diagnostics.error(Category.Result, e.span, "Result 构造需要 Result[T, E] 上下文，请标注变量、参数或返回类型")

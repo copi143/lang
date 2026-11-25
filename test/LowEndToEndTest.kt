@@ -96,10 +96,10 @@ class LowEndToEndTest : LumosTest() {
                 """
                 variant Err { bad }
                 fun make() -> Result[i32, Err] {
-                    return Result::ok(5)
+                    return Result.ok(5)
                 }
                 fun makeErr() -> Result[i32, Err] {
-                    return Result::err(bad)
+                    return Result.err(bad)
                 }
                 fun pass() -> Result[i32, Err] {
                     return make()

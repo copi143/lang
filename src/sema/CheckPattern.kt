@@ -60,13 +60,35 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType, kind: BindKind
     when (pattern) {
         is Pattern.Invalid -> diagnostics.error(Category.Syntax, pattern.span, pattern.reason)
         is Pattern.Result -> {
-            if (scrut !is SemaType.Or || pattern.qualifier != "Result" || pattern.variant !in setOf("ok", "err")) {
-                diagnostics.error(
-                    Category.Result, pattern.span, "Result 模式必须是 Result::ok 或 Result::err，并匹配 Result"
-                )
-            } else if (pattern.inner !is Pattern.Wildcard && (pattern.inner !is Pattern.Name || pattern.inner.inner != null || pattern.inner.name in variants)) {
-                diagnostics.error(Category.Unimplemented, pattern.span, "Result 载荷模式暂只支持变量名或 _")
-            } else bindPattern(pattern.inner, if (pattern.variant == "ok") scrut.ok else scrut.err)
+            if (pattern.qualifier == "Result") {
+                if (scrut !is SemaType.Or || pattern.variant !in setOf("ok", "err")) {
+                    diagnostics.error(
+                        Category.Result, pattern.span, "Result 模式必须是 Result.ok 或 Result.err，并匹配 Result"
+                    )
+                } else if (pattern.inner !is Pattern.Wildcard && (pattern.inner !is Pattern.Name || pattern.inner.inner != null || pattern.inner.name in variants)) {
+                    diagnostics.error(Category.Unimplemented, pattern.span, "Result 载荷模式暂只支持变量名或 _")
+                } else bindPattern(pattern.inner, if (pattern.variant == "ok") scrut.ok else scrut.err)
+            } else {
+                // 限定变体模式:Color.circle(子模式)。scrut 类型已约束,限定名用于消歧
+                // (变体成员全局唯一约束放松后同名成员靠它区分);载荷绑定与裸名模式同款。
+                val v = variants[pattern.variant]
+                if (v == null || v.variantTypeName != pattern.qualifier) {
+                    diagnostics.error(
+                        Category.Name, pattern.span, "变体 ${pattern.qualifier} 没有成员 ${pattern.variant}"
+                    )
+                } else if (scrut !is SemaType.Variant || scrut.name != pattern.qualifier) {
+                    expect(pattern.span, SemaType.Variant(pattern.qualifier), scrut)
+                } else if (v.payload == null) {
+                    if (pattern.inner !is Pattern.Wildcard) {
+                        diagnostics.error(Category.Name, pattern.span, "${v.name} 没有载荷")
+                    }
+                    // 无载荷成员的限定模式(Opt.none,内层 Wildcard):等价裸名模式,直接命中。
+                } else if (pattern.inner != null) {
+                    bindPattern(pattern.inner, v.payload)
+                } else {
+                    diagnostics.error(Category.Type, pattern.span, "${v.name} 需要绑定载荷")
+                }
+            }
         }
 
         is Pattern.Tuple -> {

@@ -27,8 +27,9 @@ import org.eclipse.lsp4j.CompletionItemKind
  * 三个上下文:
  * - **普通位置**:局部绑定 + 全局声明 + 保留类型名 + 内建 + 关键字;
  * - **`.` 之后**:接收者为 struct 时的字段、enum 表行值时的列、UFCS 的
- *   内建与全局函数(`recv.f()` 等价 `f(recv, ...)`,对任意接收者成立);
- * - **`::` 之后**:`Result::` 的 ok/err(文法里 `::` 仅此一处)。
+ *   内建与全局函数(`recv.f()` 等价 `f(recv, ...)`,对任意接收者成立)、
+ *   类型名接收者的变体成员/Result 构造器(`Color.red`/`Result.ok`);
+ * - **`::` 之后**:全局根路径段(`::` 前缀位是全局根,中缀限定已退役)。
  *
  * 局部绑定的可见性按"声明位置在光标之前"近似(无词法作用域区间信息,
  * 同名取声明最晚者≈内层遮蔽);光标在两个函数之间时会看到前一函数的
@@ -42,7 +43,7 @@ object Completion {
     private val keywords = listOf(
         "act", "as", "bitcast", "break", "continue", "def", "else", "enum", "fail", "false",
         "contract", "for", "fun", "if", "in", "leave", "mark", "match", "mut", "or", "pin", "return",
-        "struct", "to", "true", "use", "val", "var", "variant", "while", "with", "wrap",
+        "struct", "to", "true", "use", "val", "var", "variant", "while", "with",
     )
 
     /** 内建类型候选(派生自 BuiltinTypes 名录;Unit 不作补全候选,Result 另计入)。 */
@@ -140,9 +141,29 @@ object Completion {
     ): List<Item> {
         if (receiver == null) return emptyList()
         val items = mutableListOf<Item>()
+        val locals = localsAt(program, line0, colU16)
+
+        // 类型名限定成员:Type.member —— Result 构造器(builtin)与用户
+        // variant/enum 表类型的成员(限定名引用/构造)。接收者无局部绑定时按
+        // 类型名解析(与 Check 的 typeMemberRef/typeQualifiedCall 同一套词法)。
+        if (program != null && locals[receiver] == null) {
+            if (receiver == "Result") {
+                items += Item("ok", CompletionItemKind.EnumMember, "Result 构造:成功")
+                items += Item("err", CompletionItemKind.EnumMember, "Result 构造:错误")
+            } else {
+                (program.decls.filterIsInstance<VariantTypeDecl>().firstOrNull { it.name == receiver })
+                    ?.variants?.forEach { v ->
+                        items += Item(
+                            v.name, CompletionItemKind.EnumMember,
+                            v.payload?.let { typeText(it) } ?: "无载荷(tag 值)",
+                        )
+                    }
+                (program.decls.filterIsInstance<EnumDecl>().firstOrNull { it.name == receiver })
+                    ?.rows?.forEach { r -> items += Item(r.name, CompletionItemKind.EnumMember, "表行(行值)") }
+            }
+        }
 
         // 接收者定型三级:引用位符号扫描 → 声明位值符号 → 语法层注记/构造器。
-        val locals = localsAt(program, line0, colU16)
         val sema = receiverSymbol(program, receiver, line0, colU16)?.type ?: locals[receiver]?.semaType
         val structName = when {
             sema is SemaType.Struct -> sema.name

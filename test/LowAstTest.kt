@@ -165,7 +165,7 @@ class LowAstTest {
         val core = Compiler().lowerToCore(
             """
             act main -> i32 {
-                val r: Result[i32, i32] = Result::ok(42)
+                val r: Result[i32, i32] = Result.ok(42)
                 val y = r or -1
                 return y
             }

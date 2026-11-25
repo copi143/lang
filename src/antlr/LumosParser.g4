@@ -213,8 +213,7 @@ matchExpr: MATCH expr LBRACE (matchArm | nl)* RBRACE;
 // 守卫在整个模式(含 or 分支)之后:绑定先于守卫可见。
 matchArm: pattern (PIPE pattern)* (IF expr)? MATCHARROW expr;
 pattern
-    : resultPattern
-    | structPattern
+    : structPattern
     | tuplePattern
     | parenPattern
     | NUM DOTDOT NUM
@@ -224,9 +223,9 @@ pattern
     | CHAR
     | CHAR_CODE
     | NAME (LPAREN pattern RPAREN)?
+    | qualifiedName LPAREN pattern RPAREN
+    | qualifiedName
     ;
-
-resultPattern: NAME DCOLON NAME LPAREN pattern RPAREN;
 
 // struct 模式 P#{ x: 子模式, y: _ }:未列字段忽略(通配)。
 structPattern: qualifiedName LSHARPLBRACE (fieldPattern | COMMA | nl)* RBRACE;
@@ -276,8 +275,7 @@ postfixOp
     ;
 
 primary
-    : resultConstruct
-    | tupleExpr
+    : tupleExpr
     | PP qualifiedName
     | DCOLON qualifiedName
     | MUT LPAREN expr RPAREN
@@ -323,7 +321,6 @@ arrayLit
     ;
 
 mapEntry: expr COLON expr;
-resultConstruct: NAME DCOLON NAME argList;
 argList: LPAREN (expr (COMMA expr)*)? RPAREN;
 
 nl: NL+;

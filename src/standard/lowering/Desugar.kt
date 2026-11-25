@@ -407,7 +407,13 @@ class Desugar(
             expr.span,
         )
 
-        is CallExpr -> if (expr.dispatch != null) CoreDispatchCall(
+        is CallExpr -> if (expr.resultCtor != null) CoreResultExpr(
+            // Result.ok/.err 限定构造(Check 的类型成员限定式回填)。
+            "Result", expr.resultCtor!!,
+            expr.args.map { expr(it, functionFrame, lambdaFrame) },
+            expr.type,
+            expr.span,
+        ) else if (expr.dispatch != null) CoreDispatchCall(
             // 泛型体内的能力调用:符号化身份分派,单态化时按定位实参解析实现。
             expr.dispatch!!,
             expr.args.map { expr(it, functionFrame, lambdaFrame) },

@@ -1119,7 +1119,7 @@ internal fun CoreToLow.FunctionLowering.lowerStringLit(expr: CoreStringLit): LV 
     return LV(result, true)
 }
 
-/** `Result::ok(v)` / `Result::err(e)` 构造；复用 fail 出口的 buildResult。 */
+/** `Result.ok(v)` / `Result.err(e)` 构造；复用 fail 出口的 buildResult。 */
 internal fun CoreToLow.FunctionLowering.lowerResult(expr: CoreResultExpr): LV {
     if (expr.qualifier != "Result" || expr.args.size != 1) {
         error("CoreToLow: 暂不支持构造器 ${expr.qualifier}::${expr.variant}")

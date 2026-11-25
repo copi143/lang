@@ -218,6 +218,8 @@ data class CallExpr(
     var instantiation: List<SemaType>? = null,
     /** 契约身份分派(泛型体内的能力调用;Desugar → CoreDispatchCall)。 */
     var dispatch: lumos.ast.ContractIdentity? = null,
+    /** Result.ok/.err 限定构造(Check 的类型成员限定式回填;Desugar → CoreResultExpr)。 */
+    var resultCtor: String? = null,
 ) : StandardExpr()
 
 data class NewExpr(

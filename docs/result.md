@@ -26,8 +26,8 @@ act main() -> i32 {
 
     val ordinary = check_result(4)
     print(match ordinary {
-        Result::ok(value) => value
-        Result::err(_) => 0
+        Result.ok(value) => value
+        Result.err(_) => 0
     })
     return 0
 }
@@ -38,33 +38,33 @@ act main() -> i32 {
 ## 显式构造与上下文推导
 
 ```text
-val a: Result[i32, Error] = Result::ok(42)
-val b: Result[i32, Error] = Result::err(negative)
+val a: Result[i32, Error] = Result.ok(42)
+val b: Result[i32, Error] = Result.err(negative)
 
 fun make() -> Result[i32, Error] {
-    return Result::ok(42)
+    return Result.ok(42)
 }
 
 fun take(r: Result[i32, Error]) -> i32 { return r or 0 }
 // 在函数体中：
-print(take(Result::err(negative)))
+print(take(Result.err(negative)))
 ```
 
 构造器从显式变量类型、赋值目标、函数参数或函数返回类型获得完整的 `Result[T,E]` 上下文；上下文会继续传入括号、块尾表达式、if/match 分支及嵌套构造器。不会跨语句猜测类型，也不会仅凭另一个分支自动补全未标注的结果类型。
 
-`val r = Result::ok(42)` 缺少错误类型，报错并提示补全上下文。载荷类型不匹配、未知构造器、零个或多个载荷参数也会报错。Unit 载荷显式使用 `()`：`Result::ok(())`。
+`val r = Result.ok(42)` 缺少错误类型，报错并提示补全上下文。载荷类型不匹配、未知构造器、零个或多个载荷参数也会报错。Unit 载荷显式使用 `()`：`Result.ok(())`。
 
 嵌套结果必须明确保留层次：
 
 ```text
 fun nested() -> Result[Result[i32, Error], Error] {
-    return Result::ok(Result::err(negative))
+    return Result.ok(Result.err(negative))
 }
 ```
 
 这里外层成功、内层失败，不会自动压平。`return value` 的自动包装规则是：若 value 已经与整个返回结果类型相同则直接返回，否则只有它等于成功载荷类型时才包装一层 ok；两者都不匹配报类型错误。显式构造器按上下文确定自己的整层 Result 类型，再检查其载荷。
 
-构造器不解除立即处理要求：`Result::ok(f())` 中若 f 返回 `T or E`，仍须先 `or` 或 `as Result`，并与当前载荷类型匹配。
+构造器不解除立即处理要求：`Result.ok(f())` 中若 f 返回 `T or E`，仍须先 `or` 或 `as Result`，并与当前载荷类型匹配。
 
 ## 静态规则
 
@@ -74,7 +74,7 @@ fun nested() -> Result[Result[i32, Error], Error] {
 - `f() as Result or fallback` 等价于 `(f() as Result) or fallback`。
 - 普通 Result 也能使用 `or`；成功时取值，失败时才求值右侧。`or fail` 需要外层函数的错误返回类型匹配。
 - `T or E` 仅允许在函数返回位置；局部变量、参数或嵌套类型需要写 Result。
-- `Result::ok(name)` / `Result::err(name)` 匹配可绑定载荷，也允许 `_`。必须覆盖两个分支，或提供兜底模式。载荷内部的递归模式属于未选择方案（见 [语法核心修订提案](core-revision.md) §15.8）。
+- `Result.ok(name)` / `Result.err(name)` 匹配可绑定载荷，也允许 `_`。必须覆盖两个分支，或提供兜底模式。载荷内部的递归模式属于未选择方案（见 [语法核心修订提案](core-revision.md) §15.8）。
 - Result 表达式不能作为无用语句丢弃。局部 Result 完全未使用，或在使用前被覆盖，会产生诊断。该检查基于绑定的使用情况；逐路径的线性责任证明属于独立机制。
 - 函数值已实现：`T or E` 契约随函数类型保留，`fun(i32) -> i32 or E` 与 `fun(i32) -> Result[i32, E]` 是不同类型、不隐式互转，见 [Lambda 与函数值规定](lambda.md)。
 
@@ -141,7 +141,7 @@ act main() {
 
 - Result 是编译器内建的参数化结果类型；用户定义泛型已另行实现（函数与 struct，语法为后缀方括号 `[T]`），但 Result 仍由编译器专门建模。
 - 支持局部 val/var Result、val/var Result 参数和返回值；Result struct 字段与 mut Result 按不支持诊断处理。
-- `Result::ok(...)` / `Result::err(...)` 支持显式构造与匹配；构造需要完整上下文，构造器上的独立泛型实参属于未选择方案。
+- `Result.ok(...)` / `Result.err(...)` 支持显式构造与匹配；构造需要完整上下文，构造器上的独立泛型实参属于未选择方案。
 - 通用容器处于未实施状态；函数类型语法、函数值与 lambda 已实现（见 [Lambda 与函数值规定](lambda.md)）。
 - 失败传播是显式的：裸调用必须 `or fail` 或 `as Result`；`as Result` 复用转换中缀 `as` 与内建类型名 `Result`，不是独立关键字。
 

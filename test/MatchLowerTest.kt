@@ -39,8 +39,8 @@ class MatchLowerTest {
             fun f(n: i32) -> i32 or string { return n }
             act main -> i32 {
                 print(match (f(1) as Result) {
-                    Result::ok(x) => x
-                    Result::err(e) => 0
+                    Result.ok(x) => x
+                    Result.err(e) => 0
                 })
                 return 0
             }

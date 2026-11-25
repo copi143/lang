@@ -636,10 +636,6 @@ class AstBuilder {
             span(ctx.PP().symbol),
         )
 
-        ctx.resultConstruct() != null -> ctx.resultConstruct().let {
-            ResultExpr(it.NAME(0).text, it.NAME(1).text, it.argList().expr().map(::expr), span(it))
-        }
-
         ctx.tupleExpr() != null -> TupleExpr(
             null,
             ctx.tupleExpr().expr().map { expr(it) },
@@ -752,8 +748,16 @@ class AstBuilder {
     )
 
     private fun pattern(ctx: LumosParser.PatternContext): Pattern = when {
-        ctx.resultPattern() != null -> ctx.resultPattern().let {
-            Pattern.Result(it.NAME(0).text, it.NAME(1).text, pattern(it.pattern()), span(it))
+        // 限定名变体/Result 模式:Type.member(子模式) / Type.member(无载荷)。
+        // (单段裸名模式由下方 NAME 规则处理;两形态在文法层按段数分流。)
+        ctx.qualifiedName() != null -> ctx.qualifiedName().let {
+            val names = it.NAME().map { n -> n.text }
+            if (names.size != 2) {
+                Pattern.Invalid("限定变体模式暂只支持两段:类型名.成员(子模式)", span(it))
+            } else {
+                // 无括号形态(无载荷成员)以 Wildcard 兜底内层。
+                Pattern.Result(names[0], names[1], ctx.pattern()?.let(::pattern) ?: Pattern.Wildcard(span(it)), span(it))
+            }
         }
 
         ctx.tuplePattern() != null -> Pattern.Tuple(

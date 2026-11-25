@@ -134,7 +134,7 @@ increment(var n)
 
 本节根据讨论修订：**`Result[T,E]` 是可存储的数据类型；返回位置的 `T or E` 是要求调用方立即处理的函数返回契约；`wrap` 将本次调用的结果显式转换成普通 Result。** 两者可以采用相同的运行时表示，静态检查按各自的契约类型处理。
 
-显式结果构造为 `Result::ok(v)` / `Result::err(e)`。根据再次讨论，成功返回保留**自动包装**，与现有实现一致：`return v` 中 v 已与整个返回结果类型相同时直接返回；只有它等于成功载荷类型时才自动包装一层 ok；两者都不匹配是类型错误。成功类型本身也是 Result 的嵌套歧义由"整类型精确匹配优先"消除：返回 `Result[T,E] or E2` 的函数对 `Result[T,E]` 值原样返回，想要嵌套包装才须显式构造。`Result::ok`/`Result::err` 是对普通 Result 的显式构造与匹配手段，成功返回可以不经该构造。立即处理要求施加在调用表达式上，被调用函数可以在自身函数体中构造普通 Result。
+显式结果构造为 `Result.ok(v)` / `Result.err(e)`。根据再次讨论，成功返回保留**自动包装**，与现有实现一致：`return v` 中 v 已与整个返回结果类型相同时直接返回；只有它等于成功载荷类型时才自动包装一层 ok；两者都不匹配是类型错误。成功类型本身也是 Result 的嵌套歧义由"整类型精确匹配优先"消除：返回 `Result[T,E] or E2` 的函数对 `Result[T,E]` 值原样返回，想要嵌套包装才须显式构造。`Result.ok`/`Result.err` 是对普通 Result 的显式构造与匹配手段，成功返回可以不经该构造。立即处理要求施加在调用表达式上，被调用函数可以在自身函数体中构造普通 Result。
 
 ```text
 enum ParseError { invalid, negative }
@@ -149,7 +149,7 @@ fun check_result(n: i32) -> Result[i32, ParseError] {
 }
 ```
 
-`check` 要求每个调用点作出处理决定；`check_result` 则把结果作为普通数据交给调用方。`fail e` 展开为返回 `Result::err(e)`，只能用于返回 `T or E` 或 `Result[T,E]` 的函数，错误类型须匹配；两种签名采用相同的写回成功/失败判定。
+`check` 要求每个调用点作出处理决定；`check_result` 则把结果作为普通数据交给调用方。`fail e` 展开为返回 `Result.err(e)`，只能用于返回 `T or E` 或 `Result[T,E]` 的函数，错误类型须匹配；两种签名采用相同的写回成功/失败判定。
 
 #### 4.5.1 调用方的使用规则
 
@@ -364,7 +364,7 @@ pin 只保证地址稳定，不能单独证明对象存活、对齐、初始化�
 | `r or d` | match r 的 ok/err 分支 | r 一次，d 仅失败时计算 |
 | `r or e => d` | err 分支绑定 e 后执行 d | e 只在该分支可见 |
 | `r or fail` | err 分支返回原 Result 错误 | 错误类型保持原样 |
-| `fail e` | `return Result::err(e)` | 执行清理和不提交写回 |
+| `fail e` | `return Result.err(e)` | 执行清理和不提交写回 |
 | `a && b` / `a \|\| b` | 布尔分支 | 不能降成预先求值两参的普通调用 |
 | `for x in xs` | 创建迭代状态 + while/match | xs 一次；结束及 break 正确清理 |
 | `a += b` | 读取/计算/写回一个 place | 下标与接收者各一次，不能简单文本替换 |
@@ -379,8 +379,8 @@ val x = parse(text) or e => fallback(e)
 // 内部新鲜名字，不与用户绑定冲突
 val $r = parse(text)
 val x = match $r {
-    Result::ok(v) => v
-    Result::err(e) => fallback(e)
+    Result.ok(v) => v
+    Result.err(e) => fallback(e)
 }
 ```
 

@@ -333,7 +333,7 @@ class GenericTest : LumosTest() {
         return accept(r, f)
     }
     act main -> i32 {
-        val result: Result[i32, Err] = Result::ok(1)
+        val result: Result[i32, Err] = Result.ok(1)
         val callback = { value: i32 -> value + 1 }
         print(forward(result, callback))
         return 0
@@ -360,7 +360,7 @@ class GenericTest : LumosTest() {
     fun lambdaReturningStoredResultKeepsImmediateFalse() {
         val src = """
             variant Err { bad }
-            fun make() -> Result[i32, Err] { return Result::ok(1) }
+            fun make() -> Result[i32, Err] { return Result.ok(1) }
             fun take(r: Result[i32, Err]) -> i32 { return r or 0 }
             act main -> i32 {
                 val f: fun(Result[i32, Err]) -> Result[i32, Err] = ({ r: Result[i32, Err] -> r })

@@ -25,7 +25,7 @@ class DiagnosticTest : LumosTest() {
         )
         assertEquals(
             Category.Result,
-            diagOf("act main -> i32 { val r = Result::ok(1) }", "Result 构造需要").category,
+            diagOf("act main -> i32 { val r = Result.ok(1) }", "Result 构造需要").category,
         )
         assertEquals(
             Category.Effect,

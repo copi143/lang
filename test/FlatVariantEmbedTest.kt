@@ -83,6 +83,43 @@ class FlatVariantEmbedTest : LumosTest() {
         )
     }
 
+    /** 限定名三形态:值引用(Color.red)/构造(Opt.some(c))/模式(Color.circle(x) 与 Result.ok/err)。 */
+    @Test
+    fun qualifiedNameForms() {
+        assertEquals(
+            "100\n7\n-1\n0\n",
+            runProgram(
+                """
+                variant Color { red green blue }
+                variant Opt { some(Color) none }
+
+                fun pick(o: Opt) -> i32 {
+                    return match o {
+                        Opt.some(x) => if x == Color.green { 100 } else { 200 }
+                        Opt.none => 300
+                    }
+                }
+
+                fun fromResult(r: Result[i32, string]) -> i32 {
+                    return match r {
+                        Result.ok(n) => n
+                        Result.err(_) => -1
+                    }
+                }
+
+                act main() -> i32 {
+                    print(pick(Opt.some(Color.green)))
+                    print(fromResult(Result.ok(7)))
+                    print(fromResult(Result.err("x")))
+                    val c: Color = Color.red
+                    print(if c == red { 0 } else { 1 })
+                    return 0
+                }
+                """.trimIndent(),
+            ),
+        )
+    }
+
     /** 循环构造/丢弃:flat 载荷槽无 rc 动作,压力循环验证无泄漏/无双重释放(ASan 由 LlvmSanitizerTest 覆盖)。 */
     @Test
     fun flatVariantPayloadChurn() {

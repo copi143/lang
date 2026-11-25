@@ -113,7 +113,7 @@ class ErrorHandlingTest : LumosTest() {
 
     @Test
     fun resultConstructorRequiresContext() {
-        val d = this run "act main -> i32 { val r = Result::ok(1) }" compile "Result 构造需要"
+        val d = this run "act main -> i32 { val r = Result.ok(1) }" compile "Result 构造需要"
         assertEquals(Category.Result, d.category)
     }
 }

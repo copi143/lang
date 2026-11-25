@@ -116,18 +116,19 @@ class CompletionTest {
     }
 
     @Test
-    fun colonColonOffersResultConstructors() {
+    fun dotAfterResultOffersConstructors() {
         val labels = LspTestFixture("completion-test").completeAfter(
             "main.lm",
             """
             act main -> i32 {
-                val r = Result::
+                val r = Result.
                 return 0
             }
             """.trimIndent(),
-            "Result::",
+            "Result.",
         )
-        assertEquals(listOf("err", "ok"), labels)
+        // `.` 之后 = 类型名限定成员 + UFCS 全家;构造器必须在内。
+        assertTrue(labels.containsAll(listOf("err", "ok")), "候选应包含 err/ok,实际:$labels")
     }
 
     @Test

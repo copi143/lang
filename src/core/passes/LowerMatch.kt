@@ -75,7 +75,12 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         is Pattern.Or -> pattern.alternatives.map { patternCond(it, tagName) }
             .reduce { a, b -> CoreBinaryExpr(BinOp.Or, a, b, SemaType.Bool, pattern.span) }
 
-        is Pattern.Result -> tagEq(tagName!!, if (pattern.variant == "ok") 1 else 0, pattern.span)
+        is Pattern.Result -> if (pattern.qualifier == "Result") {
+            tagEq(tagName!!, if (pattern.variant == "ok") 1 else 0, pattern.span)
+        } else {
+            // 限定变体模式:Check 已验证成员归属,归一化按裸名模式处理(成员 tag)。
+            patternCond(Pattern.Name(pattern.variant, pattern.inner, pattern.span), tagName)
+        }
         is Pattern.Name -> {
             val tag = variantTags[pattern.name]
             if (tag != null) tagEq(tagName!!, tag.toLong(), pattern.span) else CoreBoolLit(
@@ -93,7 +98,13 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
     ): List<CoreStmt> {
         val out = mutableListOf<CoreStmt>()
         when (pattern) {
-            is Pattern.Result -> {
+            is Pattern.Result -> if (pattern.qualifier != "Result") {
+                // 限定变体模式:归一化按裸名模式处理(成员载荷绑定)。
+                out += patternBindings(
+                    Pattern.Name(pattern.variant, pattern.inner, pattern.span),
+                    scrutName, scrutType,
+                )
+            } else {
                 val inner = pattern.inner as? Pattern.Name
                 if (inner != null) {
                     val or = scrutType as SemaType.Or

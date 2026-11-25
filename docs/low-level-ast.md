@@ -37,7 +37,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   `&&` / `||` 短路块（结果经 alloca 槽跨块）；表 enum 列访问按行号 `LowSwitch` 分派
   （name 列是静态字节全局零分配，string 列在行块内构造新值，default 写零值防御块）。
 - **Result 与变体**：`LowResult(ok, err)` 结构化表示；`or` / `match` 产物经
-  `CoreTagExpr` / `CorePayloadExpr` -> GEP + Load；`Result::ok/err` 复用 `buildResult`；
+  `CoreTagExpr` / `CorePayloadExpr` -> GEP + Load；`Result.ok/err` 复用 `buildResult`；
   flat variant（含表 enum 行）的 tag 就是值本身；boxed variant 分 record
   （BLOB，槽 0 = tag、槽 1 = 载荷 i32）与 MIXED（槽 0 = tag、槽 1 起载荷，宽标量按 8 字节栅格占多单元）两形态，内容相等分别走 `rt_array_eq` / `rt_deep_eq`；struct 与 variant
   共享 rt 类型 id 空间。
@@ -86,7 +86,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 - 字段 / 下标 / tag / 载荷读取对 owned（move）接收者**先读取后释放**；
 - 调用点的 owned 临时释放是**调用点局部**登记；Result 按有效分支释放；
 - UFCS 的 inout 首参**先判定再取槽地址**；
-- `Result::ok/err` 构造返回 owned；borrow 的 Result 出块前 `retainResult`；
+- `Result.ok/err` 构造返回 owned；borrow 的 Result 出块前 `retainResult`；
 - 块值只有最后一条非 Unit 表达式语句是值，中间表达式值立即释放；
 - match 载荷等借用绑定不接管引用；闭包是 rt 堆对象（`rt_clone` 对闭包即 retain 共享）；
 - `Builder.finish`：Unit 返回的隐式 return 合法，非 Unit 的未终结块断言失败。
@@ -510,7 +510,7 @@ CoreExitStmt(target: CoreFrameRef, effect: ExitEffect, value)
 
 - 目标是当前具名函数：
   - `Success` -> `RETURN value` 或返回 Result；
-  - `Fail` -> 构造 `Result::err` 后 `RETURN`。
+  - `Fail` -> 构造 `Result.err` 后 `RETURN`。
 - 目标是最近具名函数，但当前在 lambda 内：
   - 写目标帧的 `pending` / `value` / `ok`；
   - `RETURN` 当前 lambda 的零值；

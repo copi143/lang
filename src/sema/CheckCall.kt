@@ -92,9 +92,15 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
         }
     }
     if (direct is FieldExpr) {
-        // 模块别名限定式:util.f(x) —— util 是当前文件的导入别名且无值名遮蔽。
+        // 类型成员限定式:Type.member(args) —— Result 构造器(builtin)与变体构造。
+        // receiver 是类型名(类型符号或 Result,无值/函数绑定遮蔽)时接管;
+        // 否则落回模块别名/契约/UFCS 路径。
         val recvName = (direct.receiver as? NameExpr)?.name
-        if (recvName != null && lookupQuiet(recvName) == null && fileImport(recvName) != null) {
+        if (recvName != null && isQualifiedTypeName(recvName, lookupQuiet(recvName))) {
+            typeQualifiedCall(recvName, direct.field, expr, expected)?.let { return it }
+        }
+        // 模块别名限定式:util.f(x) —— util 是当前文件的导入别名且无值名遮蔽。
+        if (recvName != null && fileImport(recvName) != null) {
             return moduleQualifiedCall(recvName, direct.field, expr, allowImmediate, expected)
         }
         // 契约限定式调用:A.foo(recv, …) —— A 是契约名且无值名遮蔽(§15.5 身份路径直取)。
@@ -591,6 +597,89 @@ internal fun Check.functionValueCall(
 
 /** 剥掉括号层(GroupExpr),得到承载实际操作的节点。 */
 internal fun unwrapGroup(expr: StandardExpr): StandardExpr = if (expr is GroupExpr) unwrapGroup(expr.inner) else expr
+
+/**
+ * receiver 名是否可作为限定名的类型段:变体/表类型(lookupQuiet 的兜底链
+ * 含类型表,类型名解析得到 VariantTypeSymbol),或未解析时的 Result(builtin
+ * 走 resolveType 专用分支,不在符号表)与表 enum 类型(enumTables 不在兜底链)。
+ * 值/函数绑定遮蔽时返回 false——限定名让位给普通字段/调用路径。
+ */
+internal fun Check.isQualifiedTypeName(name: String, sym: Symbol?): Boolean =
+    sym is VariantTypeSymbol || (sym == null && (name == "Result" || name in enumTables))
+
+/**
+ * 类型成员限定调用:Type.member(args)。
+ *
+ * - `Result`(builtin 树的参数化内建):ok/err 构造器走 [resultExpr]
+ *   (期望类型给构造上下文);
+ * - 用户 variant/enum 表类型:成员按全局变体表解析(限定消歧——成员的
+ *   variantTypeName 必须就是该类型),callee 重写为裸名+符号,复用
+ *   [variantCall] 路径;
+ * - 返回 null 表示 receiver 不是可限定的类型名(调用方落回模块别名/
+ *   契约/UFCS 路径)。receiver 无值绑定遮蔽由调用方保证(lookupQuiet 探查)。
+ */
+internal fun Check.typeQualifiedCall(
+    typeName: String,
+    member: String,
+    call: CallExpr,
+    expected: SemaType?,
+): SemaType? {
+    if (typeName == "Result") {
+        if (member !in setOf("ok", "err")) {
+            diagnostics.error(Category.Name, call.span, "Result 的构造器是 ok/err,没有 $member")
+            call.args.forEach { expr(it) }
+            return SemaType.Error
+        }
+        // callee 语义由 resultCtor 标记承载(Desugar → CoreResultExpr);
+        // 检查逻辑复用 resultExpr(临时节点仅为取其管线)。
+        call.resultCtor = member
+        return resultExpr(ResultExpr("Result", member, call.args, call.span), expected)
+    }
+    variantTypes[typeName] ?: enumTables[typeName] ?: return null
+    val sym = variants[member]
+    if (sym == null || sym.variantTypeName != typeName) {
+        diagnostics.error(Category.Name, call.span, "变体 $typeName 没有成员 $member")
+        call.args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    // callee 重写为成员裸名(携带符号):后续按既有符号分派处理(variantCall)。
+    call.callee = NameExpr(sym.name, call.span).also { it.symbol = sym }
+    return variantCall(sym, call, call.args)
+}
+
+/**
+ * 类型成员限定值引用:Type.member(非调用位)。
+ *
+ * 无载荷变体/表行成员 → 重写为名字引用(与模块常量 alias.E 同款的
+ * asNameRef 机制,Desugar 按名产出);有载荷成员与 Result 构造器点名
+ * "构造须调用"。返回 null 表示 receiver 不是类型名(落回字段访问路径)。
+ */
+internal fun Check.typeMemberRef(expr: FieldExpr, typeName: String): SemaType? {
+    if (typeName == "Result") {
+        diagnostics.error(Category.Name, expr.span, "Result.${expr.field} 是构造器,需要调用:Result.${expr.field}(载荷)")
+        return SemaType.Error
+    }
+    variantTypes[typeName] ?: enumTables[typeName] ?: return null
+    val sym = variants[expr.field]
+    if (sym == null || sym.variantTypeName != typeName) {
+        diagnostics.error(Category.Name, expr.span, "$typeName 没有成员 ${expr.field}")
+        return SemaType.Error
+    }
+    if (sym.payload != null) {
+        diagnostics.error(
+            Category.Name, expr.span,
+            "${typeName}.${sym.name} 带载荷,构造须调用:${typeName}.${sym.name}(载荷)",
+        )
+        return SemaType.Error
+    }
+    // 重写为名字引用:receiver 承载成员名与符号,fieldSpan 供悬停/跳转。
+    expr.receiver = NameExpr(sym.name, expr.fieldSpan ?: expr.span).also {
+        it.symbol = sym
+        it.type = sym.type
+    }
+    expr.asNameRef = true
+    return sym.type
+}
 
 /** 仅供 as Result 判断操作数是否真的是立即处理型调用。 */
 internal fun Check.immediateCall(expr: StandardExpr): Boolean {

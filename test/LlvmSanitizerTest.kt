@@ -260,8 +260,8 @@ class LlvmSanitizerTest {
                     val w = text(i) as Result
                     print(w or "x")
                     print(match w {
-                        Result::ok(s) => s
-                        Result::err(e) => e
+                        Result.ok(s) => s
+                        Result.err(e) => e
                     })
                     i = i + 1
                 }
@@ -379,8 +379,8 @@ class LlvmSanitizerTest {
         fun g() -> i32 { return match some(2) { some(x) => x none => 0 } }
         fun h(r: Result[string, string]) -> string {
             return match r {
-                Result::ok(x) => x
-                Result::err(e) => e
+                Result.ok(x) => x
+                Result.err(e) => e
             }
         }
         fun h2(r: Result[string, string]) -> string {
@@ -389,8 +389,8 @@ class LlvmSanitizerTest {
         }
         act main -> i32 {
             val s = match (f() as Result) {
-                Result::ok(x) => x
-                Result::err(e) => e
+                Result.ok(x) => x
+                Result.err(e) => e
             }
             print(s)
             print(g())

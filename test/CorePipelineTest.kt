@@ -215,7 +215,7 @@ class CorePipelineTest {
             """
             variant Err { bad }
             fun update(var xs: []i32) -> Result[i32, Err] {
-                return Result::ok(1)
+                return Result.ok(1)
             }
             act main -> i32 {
                 return 0
