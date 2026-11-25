@@ -28,7 +28,7 @@ import java.util.IdentityHashMap
 class CoreVerifier(private val program: CoreProgram) {
     /** Stackify 判定集缓存(契约检查的单一事实源;无 stackSlot 标记时惰性不用)。 */
     private val decideCache: Set<CoreBindStmt> by lazy {
-        lumos.core.passes.Stackify(program).decide()
+        lumos.core.passes.Stackify(program).decide().binds
     }
 
     fun verify(form: CoreForm, stage: String) {

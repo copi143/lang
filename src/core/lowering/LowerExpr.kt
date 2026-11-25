@@ -564,7 +564,13 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
     }
     // 栈化绑定(P1a,Stackify 标记):槽即对象本体([i128 伪头, 原布局] 的
     // alloca),直接返回槽地址——不 load;owned=false,所有 rc 路径天然 no-op。
-    if (expr.name in stackSlots) return LV(slot, false)
+    // 唯一逃逸位(F1b,escapeBox 标记):装箱成 rt 对象(字段拷贝;Val 不可变
+    // 保证栈原值与副本不分叉),消费方按 Obj 接管。
+    if (expr.name in stackSlots) {
+        val slot = slots.getValue(expr.name)
+        if (expr.escapeBox) return LV(boxStackSlot(slot, expr.type), true)
+        return LV(slot, false)
+    }
     val type = ctx.lowTypeOf(expr.type)
     // pin 块内（Check 把 pinned 绑定的引用类型改写为 [T]），名字即绑定槽地址，不加载。
     // 判据按声明类型：真正的指针绑定（声明即 [T]/Addr[T]）必须 load 出指针值，

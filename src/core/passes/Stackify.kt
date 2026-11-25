@@ -40,7 +40,9 @@ class Stackify(private val program: CoreProgram) {
         }.mapTo(mutableSetOf()) { it.name }
 
     fun lower(): CoreProgram {
-        decide().forEach { it.stackSlot = true }
+        val plan = decide()
+        plan.binds.forEach { it.stackSlot = true }
+        plan.escapes.forEach { it.escapeBox = true }
         return program
     }
 
@@ -48,8 +50,15 @@ class Stackify(private val program: CoreProgram) {
      * 栈化判定集（纯读，标记不落树）：Stackify 置标记，CoreVerifier 断言
      * 已标记 ⊆ 判定集——执行层的安全前提由判定器单一事实源保证。
      */
-    fun decide(): Set<CoreBindStmt> {
+    /** 栈化计划:标记的 bind 集 + 单逃逸装箱的逃点集(CoreVerifier 契约的判定源)。 */
+    data class StackPlan(
+        val binds: Set<CoreBindStmt>,
+        val escapes: Set<CoreNameExpr>,
+    )
+
+    fun decide(): StackPlan {
         val marked = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<CoreBindStmt, Boolean>())
+        val escapePoints = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<CoreNameExpr, Boolean>())
         program.functions.forEach { fn ->
             val candidates = collectCandidates(fn.body) ?: return@forEach
             val nameCount = collectBindNames(fn.body)
@@ -68,8 +77,18 @@ class Stackify(private val program: CoreProgram) {
                         grew = true
                     }
                 }
-                if (LocalUseRules.usesAllLocal(fn.body, names, localUseKind(bind.value))) {
+                val kind = localUseKind(bind.value)
+                val usage = LocalUseRules.analyze(fn.body, names, kind)
+                // v0 代价模型:全本地栈化;或唯一逃逸点为值拷贝语义(struct/
+                // variant,非 Addr/Ptr 改写位——mut 的别名语义不装箱)时,
+                // 栈化 + 逃点装箱(Val 不可变保证栈原值与装箱副本不分叉)。
+                val stackable = usage.allLocal || (
+                        usage.escapes.size == 1 && kind != LocalUseKind.MUT_BOX &&
+                                usage.escapes.single().let { it.type !is SemaType.Addr && it.type !is SemaType.Ptr }
+                        )
+                if (stackable) {
                     marked.add(bind)
+                    usage.escapes.forEach { escapePoints.add(it) }
                     // 转名成员单独入集(下降时槽直通)。
                     object : CoreWalk() {
                         override fun walkStmt(stmt: CoreStmt) {
@@ -80,7 +99,7 @@ class Stackify(private val program: CoreProgram) {
                 }
             }
         }
-        return marked
+        return StackPlan(marked, escapePoints)
     }
 
     // ----- 候选/名字/转名收集 -----
@@ -182,7 +201,13 @@ internal enum class LocalUseKind { STRUCT, VARIANT, MUT_BOX }
 
 internal object LocalUseRules {
 
-    fun usesAllLocal(body: CoreBlock, names: Set<String>, kind: LocalUseKind): Boolean {
+    /** 使用分析结果:是否全本地 + 逃逸点清单(白名单外/非豁免的名字到达点)。 */
+    data class Usage(val allLocal: Boolean, val escapes: List<CoreNameExpr>)
+
+    fun usesAllLocal(body: CoreBlock, names: Set<String>, kind: LocalUseKind): Boolean =
+        analyze(body, names, kind).allLocal
+
+    fun analyze(body: CoreBlock, names: Set<String>, kind: LocalUseKind): Usage {
         val uses = java.util.IdentityHashMap<CoreNameExpr, Boolean>()
         object : CoreWalk() {
             override fun walkExpr(expr: CoreExpr) {
@@ -190,11 +215,12 @@ internal object LocalUseRules {
                 super.walkExpr(expr)
             }
         }.walkBlock(body)
-        if (uses.isEmpty()) return false // 无使用:构造即弃,保留 Obj 路径(丢弃语义)。
+        if (uses.isEmpty()) return Usage(allLocal = false, escapes = emptyList()) // 无使用:构造即弃,保留 Obj 路径(丢弃语义)。
 
         val exempted = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<CoreNameExpr, Boolean>())
         var ok = true
         var lambdaDepth = 0
+        val escapes = mutableListOf<CoreNameExpr>()
         object : CoreWalk() {
             /** 豁免仅在构造点的栈帧内有效:lambda 体(捕获后延迟执行)内的
              *  使用一律逃逸——白名单形态也不豁免(栈帧已离开构造点)。 */
@@ -268,7 +294,10 @@ internal object LocalUseRules {
                         super.walkExpr(expr)
                     }
 
-                    is CoreNameExpr -> if (uses.containsKey(expr) && expr !in exempted) ok = false
+                    is CoreNameExpr -> if (uses.containsKey(expr) && expr !in exempted) {
+                        ok = false
+                        escapes += expr
+                    }
 
                     else -> super.walkExpr(expr)
                 }
@@ -301,6 +330,6 @@ internal object LocalUseRules {
                 super.walkLValue(lv)
             }
         }.walkBlock(body)
-        return ok
+        return Usage(allLocal = ok, escapes = escapes)
     }
 }

@@ -85,6 +85,44 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
 /** 伪头 i128:16 字节,对齐 16——与 Obj 头同宽,字段偏移整体后移 16。 */
 private val STACK_HEADER = LowType.Int(128)
 
+/**
+ * 单逃逸装箱(F1b):栈槽拷贝成 rt 对象——struct 逐字段(候选保证全标量)、
+ * record 变体的 tag/payload(recordI32Slot 双侧直拷)。产物 owned=true,
+ * 由逃逸位(传参/存储)的消费方接管。
+ */
+internal fun CoreToLow.FunctionLowering.boxStackSlot(slot: LowValue, sema: SemaType): LowValue = when (sema) {
+    is SemaType.Struct -> {
+        val id = ctx.structIds.getValue(sema.name)
+        val size = ctx.structPayloadSizes.getValue(sema.name)
+        val obj = builder.temp(objPtr)
+        callRt(obj, "rt_new_record", listOf(LowConstInt(id.toLong(), LowI32), LowConstInt(size.toLong(), LowI32)))
+        val decl = ctx.structDecls.getValue(sema.name)
+        val slots = ctx.structFieldSlots.getValue(sema.name)
+        decl.fields.forEachIndexed { i, f ->
+            val fs = f.sema ?: SemaType.Unit
+            val ty = ctx.lowTypeOf(fs)
+            val v = builder.temp(ty)
+            builder.emit(LowLoad(v, objFieldSlot(slot, slots[i].offset), ty, align = slots[i].align))
+            builder.emit(LowStore(objFieldSlot(obj, slots[i].offset), v, align = slots[i].align))
+        }
+        obj
+    }
+
+    is SemaType.Variant -> {
+        val slotCount = ctx.variantSlotCount.getValue(sema.name)
+        val id = ctx.structIds.getValue(sema.name)
+        val obj = builder.temp(objPtr)
+        callRt(obj, "rt_new_record", listOf(LowConstInt(id.toLong(), LowI32), LowConstInt((slotCount * 4).toLong(), LowI32)))
+        for (i in 0 until slotCount) {
+            val v = inlineI32Load(recordI32Slot(slot, i))
+            inlineI32Store(recordI32Slot(obj, i), v)
+        }
+        obj
+    }
+
+    else -> error("CoreToLow: 栈化逃逸装箱只支持 struct/variant(得到 $sema)")
+}
+
 /** struct 的栈槽类型:[伪头, 原字段布局](LLVM 自然对齐 = buildStructLayouts 的 offset 规则)。 */
 private fun CoreToLow.FunctionLowering.stackStructSlotTy(name: String, fieldSema: List<SemaType>): LowType.Struct =
     LowType.Struct("$name\$stk", listOf(STACK_HEADER) + fieldSema.map { ctx.lowTypeOf(it) })

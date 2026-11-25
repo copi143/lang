@@ -113,6 +113,32 @@ class StackifyDiffTest : LumosTest() {
                 return 0
             }
         """,
+        // 单逃逸装箱(F1b):构造即传参——栈化 + 逃位装箱。
+        "escape-box" to """
+            struct Point { x: i32, y: i32 }
+            variant Opt { some(i32), none }
+            fun getx(p: Point) -> i32 { return p.x }
+            fun area(o: Opt) -> i32 {
+                return match o { some(v) => v * v none => 0 }
+            }
+            act main -> i32 {
+                print(getx(Point#{ x: 3, y: 4 }))
+                print(area(some(7)))
+                return 0
+            }
+        """,
+        // 本地读 + 单次传参混合(栈化读收益 + 逃位装箱)。
+        "mixed-local-escape" to """
+            struct Point { x: i32, y: i32 }
+            fun getx(p: Point) -> i32 { return p.x }
+            act main -> i32 {
+                val p = Point#{ x: 3, y: 4 }
+                print(p.x + p.y)
+                print(getx(p))
+                print(p.y)
+                return 0
+            }
+        """,
     )
 
     @Test

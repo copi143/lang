@@ -301,7 +301,16 @@ data class CoreNameExpr(
     /** CoreLastUse 判定该使用点可以移走对象；只对 Obj 表示有意义。 */
     var move: Boolean = false,
     override val span: Span,
-) : CoreExpr()
+) : CoreExpr() {
+    /**
+     * 单逃逸装箱标记(F1b,Stackify pass 设置):本使用点是栈化绑定的唯一
+     * 逃逸位(值拷贝语义——传参/存储),lowerName 按此把栈槽装箱成 rt 对象
+     * (字段拷贝;Val 不可变保证两份不分叉)。Addr/Ptr 改写位(pin)不装箱
+     * ——地址语义直接给槽内元素地址。
+     */
+    var escapeBox: Boolean = false
+}
+
 
 data class CoreBinaryExpr(
     val op: BinOp,
