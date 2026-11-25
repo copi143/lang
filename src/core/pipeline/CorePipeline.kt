@@ -12,9 +12,7 @@ import lumos.core.passes.FlattenBranches
 import lumos.core.passes.LowerMatch
 import lumos.core.passes.LowerCatch
 import lumos.core.passes.Monomorphize
-import lumos.core.passes.CoreFailOrder
 import lumos.core.passes.CoreOwnership
-import lumos.core.passes.CoreUniq
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreProgram
 import lumos.shared.diag.InternalCompilerError
@@ -116,7 +114,7 @@ class CorePipeline(
             )
         },
         CorePassStep("CoreFailOrder", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
-            val violations = CoreFailOrder(p).analyze()
+            val violations = CoreOwnership(p).failPlansOf()
             p.copy(
                 functions = p.functions.map { fn ->
                     val needsPlan = coreNeedsFailPlan(fn, p.flat)
@@ -142,8 +140,8 @@ class CorePipeline(
             )
         },
         CorePassStep("CoreUniq", CoreForm.Monomorphic, CoreForm.Analyzed) { p ->
-            // 期 4 接线:唯一性格与逃逸窗口检查统一走 CoreOwnership
-            // (diff 测试 CoreOwnershipDiffTest 锁定与 CoreUniq 的投影等价)。
+            // 唯一性格与逃逸窗口检查统一走 CoreOwnership
+            // (CoreOwnershipDiffTest 锁定合并入口与管线分步调用的投影一致)。
             val ownership = CoreOwnership(p)
             ownership.detectReferenceCycles()
             val uniq = ownership.analyzeUniq()

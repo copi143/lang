@@ -94,17 +94,9 @@ object SymbolQuery {
     /** Check 失败返回 null;成功返回全部名字引用。 */
     internal fun collect(text: String, fileName: String): List<NameRef>? {
         val bag = DiagnosticBag()
-        val program = try {
-            Load.load(text, fileName, bag)
-        } catch (_: Exception) {
-            return null
-        }
-        if (bag.all.any { it.severity == Severity.Error }) return null
-        val checked = try {
-            Check(bag).check(program)
-        } catch (_: Exception) {
-            return null
-        }
+        val fe = tryFrontend(text, fileName, bag)
+        // 分析中途抛出或有语法/语义错误:不提供跳转(精确度优先于覆盖率)。
+        val checked = fe.checked ?: return null
         if (bag.all.any { it.severity == Severity.Error }) return null
 
         val out = mutableListOf<NameRef>()
@@ -113,7 +105,7 @@ object SymbolQuery {
             val t = lines.getOrNull(span.line - 1) ?: return null
             val limit = t.codePointCount(0, t.length)
             if (span.left >= limit) return null
-            val start16 = t.offsetByCodePoints(0, span.left)
+            val start16 = t.utf16OffsetOfCpCol(span.left)
             // 引号名字:整个 $"..." 区间即名字 token(命中区间含引号)。
             QuotedNames.quotedSpanIn(t, start16)?.let { return t.substring(it) }
             var end16 = start16

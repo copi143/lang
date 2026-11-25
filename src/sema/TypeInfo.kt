@@ -19,7 +19,14 @@ internal val SemaType.isArrayElemAllowed: Boolean
         // 泛型域：元素是类型参数(符号化期)或擦除后的统一对象域。
         this is SemaType.Var || this == SemaType.AnyObj
 
-/** 对象类型(堆槽、引用计数语义):string/数组/struct/variant/闭包。 */
+/**
+ * 对象类型(堆槽、引用计数语义):string/数组/struct/variant/闭包。
+ *
+ * 无程序上下文的粗判定:不含 Mut 身份盒(后端视为 rt 堆对象),flat variant
+ * 也算对象(flat 精化由使用方组合,如 core.passes 的 isCoreTrackableType
+ * 会额外排除 flat struct)。需要 flat 精化与 Mut 的精确判定用
+ * CoreToLow.isObjSema——两者在 flat variant 上结论相反,不可互换。
+ */
 internal val SemaType.isObjType: Boolean
     get() = this is SemaType.Struct || this is SemaType.Variant || this is SemaType.Fun ||
         this is SemaType.Array || this is SemaType.Map || this == SemaType.Str || this == SemaType.AnyObj

@@ -45,6 +45,22 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
     protected fun nameLValue(name: String, type: SemaType, span: Span): CoreNameLValue =
         CoreNameLValue(name, LocalSymbol(name, type, BindKind.Var), span)
 
+    /**
+     * 临时绑定组合件(Anf / LowerIf 等的 atomic 同款):freshName + 符号 +
+     * 绑定语句 + 名字引用。返回 (绑定语句, 引用),pre 的拼接由调用方自理。
+     */
+    protected fun bindTemp(
+        value: CoreExpr,
+        prefix: String,
+        span: Span = value.span,
+    ): Pair<CoreBindStmt, CoreNameExpr> {
+        val name = freshName(prefix)
+        val symbol = LocalSymbol(name, value.type, BindKind.Val)
+        val stmt = CoreBindStmt(BindKind.Val, name, value, span)
+        val ref = CoreNameExpr(name, symbol, value.type, move = false, span = span)
+        return stmt to ref
+    }
+
     protected fun intLit(value: Long, span: Span): CoreIntLit =
         intLit(BigInteger.valueOf(value), span)
 

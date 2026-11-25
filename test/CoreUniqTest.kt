@@ -3,7 +3,7 @@ package lumos
 import lumos.entry.Compiler
 import kotlin.test.*
 
-/** 验证 CoreUniq 在样本上的 skip/uniqueCalls 和唯一变体生成。 */
+/** 验证 CoreOwnership 唯一性投影在样本上的 skip/uniqueCalls 和唯一变体生成。 */
 class CoreUniqTest {
     @Test
     fun localVarArrayWriteSkipsCowInNormalVariant() {

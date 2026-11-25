@@ -92,11 +92,7 @@ internal fun CoreToLow.FunctionLowering.releaseScopesDownTo(depth: Int) {
 internal fun CoreToLow.FunctionLowering.releaseResult(value: LowValue, type: LowType.Result, sema: SemaType.Or) {
     if (!hasOwnedCell(sema)) return
     val addr = addressOf(value, type)
-    val tagPtr = builder.temp(LowType.Ptr(LowI32))
-    builder.emit(LowGep(tagPtr, addr, listOf(ctx.zeroI32)))
-    val tag = builder.temp(LowI32)
-    builder.emit(LowLoad(tag, tagPtr, LowI32))
-    releaseResultByTag(addr, type, sema, tag)
+    releaseResultByTag(addr, type, sema, tagOf(addr))
 }
 
 /** 按 tag 分支释放字段 1 / 2（三块）。 */
@@ -133,12 +129,12 @@ internal fun CoreToLow.FunctionLowering.releaseOwnedCell(
         releaseCell(addr, cellType, index)
     } else if (cellSema is SemaType.Or && cellType is LowType.Result) {
         val (ptr, v) = loadCell(addr, cellType, index)
-        releaseResultByTag(ptr, cellType, cellSema, tagOf(ptr, cellType))
+        releaseResultByTag(ptr, cellType, cellSema, tagOf(ptr))
     }
 }
 
-/** 读 Result 聚合地址的 tag。 */
-internal fun CoreToLow.FunctionLowering.tagOf(addr: LowValue, type: LowType.Result): LowValue {
+/** 读聚合(Result / boxed variant)地址 slot 0 的 tag；两者共用此布局约定。 */
+internal fun CoreToLow.FunctionLowering.tagOf(addr: LowValue): LowValue {
     val tagPtr = builder.temp(LowType.Ptr(LowI32))
     builder.emit(LowGep(tagPtr, addr, listOf(ctx.zeroI32)))
     val tag = builder.temp(LowI32)
@@ -174,10 +170,7 @@ internal fun CoreToLow.FunctionLowering.retainOwnedCell(
 internal fun CoreToLow.FunctionLowering.retainResult(value: LowValue, type: LowType.Result, sema: SemaType.Or) {
     if (!hasOwnedCell(sema)) return
     val addr = addressOf(value, type)
-    val tagPtr = builder.temp(LowType.Ptr(LowI32))
-    builder.emit(LowGep(tagPtr, addr, listOf(ctx.zeroI32)))
-    val tag = builder.temp(LowI32)
-    builder.emit(LowLoad(tag, tagPtr, LowI32))
+    val tag = tagOf(addr)
     val condT = builder.temp(LowI1)
     builder.emit(LowCmp(condT, LowCmpPred.Eq, tag, ctx.oneI32))
     val okBB = builder.newLabel("res.ret.ok")
@@ -374,5 +367,39 @@ internal fun CoreToLow.FunctionLowering.buildResult(
 
     val result = builder.temp(type)
     builder.emit(LowLoad(result, slot, type))
+    return result
+}
+
+/**
+ * 可失败操作的 Result 菱形:cond 为真以 [ok] 的载荷构造 ok 结果,否则以
+ * [err] 的载荷构造 err 结果,两支写入同一 [slot] 后在 end 块汇合装载。
+ *
+ * ok/err 槽模式(parse / map 读 / as? 同款):[slot] 由调用方 alloca——
+ * cond 求值期间的资源释放(release/borrow)必须先于分支 terminate;
+ * 载荷构造侧的 release 由 lambda 自理。返回 owned 的 Result 值。
+ */
+internal fun CoreToLow.FunctionLowering.buildResultDiamond(
+    slot: LowValue,
+    resultType: LowType.Result,
+    cond: LowValue,
+    label: String,
+    ok: () -> Pair<LV, SemaType>,
+    err: () -> Pair<LV, SemaType>,
+): LowValue {
+    val okBB = builder.newLabel("$label.ok")
+    val errBB = builder.newLabel("$label.err")
+    val endBB = builder.newLabel("$label.end")
+    builder.terminate(LowCondBr(cond, okBB, emptyList(), errBB, emptyList()))
+    builder.position(okBB)
+    val (okLV, okSema) = ok()
+    builder.emit(LowStore(slot, buildResult(resultType, true, okLV, okSema)))
+    builder.terminate(LowBr(endBB, emptyList()))
+    builder.position(errBB)
+    val (errLV, errSema) = err()
+    builder.emit(LowStore(slot, buildResult(resultType, false, errLV, errSema)))
+    builder.terminate(LowBr(endBB, emptyList()))
+    builder.position(endBB)
+    val result = builder.temp(resultType)
+    builder.emit(LowLoad(result, slot, resultType))
     return result
 }

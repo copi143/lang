@@ -501,7 +501,10 @@ class CoreToLow {
 
     private fun roundUp(v: Int, align: Int): Int = (v + align - 1) / align * align
 
-    /** 托管对象类型判定（CoreToLow 级；FunctionLowering.isObj 委托到此）。 */
+    /** 托管对象类型判定（CoreToLow 级；FunctionLowering.isObj 委托到此）。
+     *  与 sema 的 isObjType 分工:此处含 Mut 身份盒、按 flatVariants 排除
+     *  flat variant(flat 是纯值语义,tag 编码进值,无 rc)——两者在 flat
+     *  variant 上结论相反,不可互换。 */
     internal fun isObjSema(type: SemaType): Boolean = when (type) {
         SemaType.Str, is SemaType.Array, is SemaType.Mut, is SemaType.Map -> true
         is SemaType.Struct -> true

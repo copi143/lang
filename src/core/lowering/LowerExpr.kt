@@ -399,7 +399,7 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
         else -> {}
     }
     if (recvTy is SemaType.Map) {
-        // Map 读下标:rt_map_get 写 out 槽,分支构造 Or(parse 同款模式)。
+        // Map 读下标:rt_map_get 写 out 槽,Result 菱形构造 Or(parse 同款模式)。
         val map = lowerExpr(expr.receiver)
         val keyLV = lowerExpr(expr.index)
         val keyObj = boxKey(keyLV, recvTy.key)
@@ -415,23 +415,14 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
         borrowReceiver(map, recvTy)
         val ok = builder.temp(LowI1)
         builder.emit(LowCmp(ok, LowCmpPred.Ne, okRaw, LowConstInt(0, LowI32)))
-        val okBB = builder.newLabel("map.ok")
-        val errBB = builder.newLabel("map.err")
-        val endBB = builder.newLabel("map.end")
-        builder.terminate(LowCondBr(ok, okBB, emptyList(), errBB, emptyList()))
-        builder.position(okBB)
-        val v = builder.temp(okTy)
-        builder.emit(LowLoad(v, outSlot, okTy))
-        val okRes = buildResult(resultType, true, LV(v, false), recvTy.value)
-        builder.emit(LowStore(slot, okRes))
-        builder.terminate(LowBr(endBB, emptyList()))
-        builder.position(errBB)
-        val errRes = buildResult(resultType, false, LV(LowConstInt(0, LowI32), false), SemaType.Variant("MapErr"))
-        builder.emit(LowStore(slot, errRes))
-        builder.terminate(LowBr(endBB, emptyList()))
-        builder.position(endBB)
-        val result = builder.temp(resultType)
-        builder.emit(LowLoad(result, slot, resultType))
+        val result = buildResultDiamond(slot, resultType, ok, "map",
+            ok = {
+                val v = builder.temp(okTy)
+                builder.emit(LowLoad(v, outSlot, okTy))
+                LV(v, false) to recvTy.value
+            },
+            err = { LV(LowConstInt(0, LowI32), false) to SemaType.Variant("MapErr") },
+        )
         return LV(result, true)
     }
     if (recvTy !is SemaType.Array && recvTy != SemaType.Str) {
@@ -1094,27 +1085,15 @@ internal fun CoreToLow.FunctionLowering.lowerFallibleCast(expr: CoreCastExpr): L
     }
 
     val slot = builder.alloca(resultType, "asq.result")
-    val okBB = builder.newLabel("asq.ok")
-    val errBB = builder.newLabel("asq.err")
-    val endBB = builder.newLabel("asq.end")
-    builder.terminate(LowCondBr(inRange, okBB, emptyList(), errBB, emptyList()))
-
-    builder.position(okBB)
-    val conv = builder.temp(dstTy)
-    builder.emit(LowCast(conv, v, dstTy, plainCastKind(srcSema, dstSema)))
-    val okRes = buildResult(resultType, true, LV(conv, false), dstSema)
-    builder.emit(LowStore(slot, okRes))
-    builder.terminate(LowBr(endBB, emptyList()))
-
-    builder.position(errBB)
-    // CastErr 是 flat 单变体:错误载荷即行号常量 0(overflow)。
-    val errRes = buildResult(resultType, false, LV(LowConstInt(0, LowI32), false), SemaType.Variant("CastErr"))
-    builder.emit(LowStore(slot, errRes))
-    builder.terminate(LowBr(endBB, emptyList()))
-
-    builder.position(endBB)
-    val result = builder.temp(resultType)
-    builder.emit(LowLoad(result, slot, resultType))
+    val result = buildResultDiamond(slot, resultType, inRange, "asq",
+        ok = {
+            val conv = builder.temp(dstTy)
+            builder.emit(LowCast(conv, v, dstTy, plainCastKind(srcSema, dstSema)))
+            LV(conv, false) to dstSema
+        },
+        // CastErr 是 flat 单变体:错误载荷即行号常量 0(overflow)。
+        err = { LV(LowConstInt(0, LowI32), false) to SemaType.Variant("CastErr") },
+    )
     return LV(result, true)
 }
 

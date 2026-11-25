@@ -1,32 +1,23 @@
 package lumos
 
 import lumos.ast.core.*
-import lumos.core.passes.CoreFailOrder
 import lumos.core.passes.CoreOwnership
-import lumos.core.passes.CoreUniq
-import lumos.core.passes.OldCoreLastUse
-import lumos.core.pipeline.CoreForm
-import lumos.core.pipeline.CorePassRunner
-import lumos.core.pipeline.CorePassStep
-import lumos.core.pipeline.CoreVerifier
+import lumos.core.passes.CoreWalk
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * 期 2/3（docs/ownership.md §9）：统一所有权分析的差分测试。
+ * 统一所有权分析（CoreOwnership）的投影一致性测试。
  *
- * 在同一份 Core 程序上分别运行旧三分析（CoreFailOrder + CoreUniq，move 位
- * 由 CoreLastUse 预置）与新的 CoreOwnership，逐函数比对投影：
- * - 失败回滚计划（failPlanViolation）；
- * - 末次使用 move 位。
- *
- * 注意：旧 CoreUniq 未实现借用态追踪，会在借用期间错误允许 COW skip，
- * 且 uniqueCalls 分析也不考虑借用态。新 CoreOwnership 修正了此行为（期 3），
- * 因此 skip 集合和 uniqueCalls 不再对比。仅对比两者都能正确计算的投影：
- * 失败回滚计划、move 位。
+ * 在同一份 Core 程序上比对两条执行路径的投影：
+ * - 管线分步调用（CorePipeline 的 CoreLastUse / CoreFailOrder / CoreUniq 三步，
+ *   产物写在函数节点与 AST move 位上）；
+ * - 合并入口 CoreOwnership.analyze()（一次执行全部投影，测试与独立使用）。
+ * 两者必须给出相同的失败回滚计划与末次使用 move 位。
  *
  * 语料 = examples/ 全部 + 覆盖所有权关键路径的内联程序（COW / var 写回 /
  * Result / match / 循环 / lambda / 非局部退出 / identity / 泛型）。
+ * 内联用例的失败回滚计划另以写死期望值锁定（绝对快照）。
  */
 class CoreOwnershipDiffTest {
     private fun coreOf(src: String, fileName: String): CoreProgram {
@@ -35,16 +26,6 @@ class CoreOwnershipDiffTest {
     }
 
     /** 投影快照：可断言的可比较形态。 */
-    /** 清空全部 move 位：边效应只写不清，差分前必须重置，保证新旧各自净判定。 */
-    private fun resetMoves(core: CoreProgram) {
-        object : lumos.core.passes.CoreWalk() {
-            override fun walkExpr(expr: CoreExpr) {
-                if (expr is CoreNameExpr) expr.move = false
-                super.walkExpr(expr)
-            }
-        }.also { w -> core.functions.forEach { w.walkBlock(it.body) } }
-    }
-
     private data class Snap(
         val failPlan: Map<String, Boolean?>,
         val movedUses: Map<String, Set<String>>,
@@ -55,7 +36,7 @@ class CoreOwnershipDiffTest {
         val out = HashMap<String, Set<String>>()
         for (fn in core.functions) {
             val set = mutableSetOf<String>()
-            object : lumos.core.passes.CoreWalk() {
+            object : CoreWalk() {
                 override fun walkExpr(expr: CoreExpr) {
                     if (expr is CoreNameExpr && expr.move) {
                         set += "${expr.name}@${expr.span}"
@@ -68,20 +49,24 @@ class CoreOwnershipDiffTest {
         return out
     }
 
-    private fun CoreAssignStmt.key(): String = "${target.javaClass.simpleName}@${span}"
-    private fun CoreCallExpr.key(): String = "${callee.javaClass.simpleName}@${span}"
-
-    private fun snapOfOld(core: CoreProgram): Snap {
-        resetMoves(core)
-        OldCoreLastUse(core).analyze()
-        val fail = CoreFailOrder(core).analyze()
-        return Snap(
-            failPlan = core.functions.associate { it.name to fail[it] },
-            movedUses = movedUses(core),
-        )
+    /** 清空全部 move 位：边效应只写不清，重算前必须重置，保证净判定。 */
+    private fun resetMoves(core: CoreProgram) {
+        object : CoreWalk() {
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreNameExpr) expr.move = false
+                super.walkExpr(expr)
+            }
+        }.also { w -> core.functions.forEach { w.walkBlock(it.body) } }
     }
 
-    private fun snapOfNew(core: CoreProgram): Snap {
+    /** 管线分步调用路径的快照（生产路径，lowerToCore 已执行三步分析）。 */
+    private fun snapOfPipeline(core: CoreProgram): Snap = Snap(
+        failPlan = core.functions.associate { it.name to it.failPlanViolation },
+        movedUses = movedUses(core),
+    )
+
+    /** 合并入口路径的快照：重置边效应后由 analyze() 一次执行全部投影。 */
+    private fun snapOfMerged(core: CoreProgram): Snap {
         resetMoves(core)
         val own = CoreOwnership(core).analyze()
         return Snap(
@@ -92,8 +77,8 @@ class CoreOwnershipDiffTest {
 
     private fun assertSame(src: String, label: String, fileName: String = "<src>") {
         // 两份独立编译：move 位等边效应互不污染。
-        val a = snapOfOld(coreOf(src, fileName))
-        val b = snapOfNew(coreOf(src, fileName))
+        val a = snapOfPipeline(coreOf(src, fileName))
+        val b = snapOfMerged(coreOf(src, fileName))
         assertEquals(a.failPlan, b.failPlan, "$label: 失败回滚计划")
         assertEquals(a.movedUses, b.movedUses, "$label: LastUse move 位")
     }
@@ -184,5 +169,38 @@ class CoreOwnershipDiffTest {
             """.trimIndent(),
         )
         for ((label, src) in cases) assertSame(src, label)
+    }
+
+    /** 失败回滚计划的绝对快照：写死期望值，锁定语义不随实现漂移。 */
+    @Test
+    fun inlineFailPlanSnapshots() {
+        val failAfterWrite = """
+            struct Box { s: string n: i32 }
+            fun set(var b: Box) -> i32 or string { b.n = 5
+                fail "e" }
+            act main -> i32 { var b = Box#{ s: "a", n: 1 }
+                print(set(b) or -1)
+                return 0 }
+        """.trimIndent()
+        assertEquals(
+            mapOf("set" to true, "main" to null),
+            coreOf(failAfterWrite, "<src>").functions.associate { it.name to it.failPlanViolation },
+        )
+
+        val writeThenIndirectFail = """
+            struct Box { s: string n: i32 }
+            fun set(var b: Box) -> i32 or string { b.n = 5
+                val x = get() or -1
+                return x }
+            fun get() -> i32 or string { fail "boom" }
+            act main -> i32 { var b = Box#{ s: "a", n: 1 }
+                print(set(b) or -1)
+                return 0 }
+        """.trimIndent()
+        // get 的失败被 `or -1` 就地吞掉，set 无失败出口：写后不会失败，无 violation。
+        assertEquals(
+            mapOf("set" to false, "get" to null, "main" to null),
+            coreOf(writeThenIndirectFail, "<src>").functions.associate { it.name to it.failPlanViolation },
+        )
     }
 }

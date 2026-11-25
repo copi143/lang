@@ -515,18 +515,8 @@ class LowCheck(private val module: LowModule) {
 
     // ------------------------------------------------------------ type rules
 
-    private fun typeOf(v: LowValue): LowType? = when (v) {
-        is LowTemp -> v.type
-        is LowParamRef -> v.type
-        is LowConstInt -> v.type
-        is LowConstFloat -> v.type
-        is LowConstWide -> v.type
-        is LowConstNull -> v.type
-        is LowFuncRef -> v.type
-        is LowGlobalRef -> v.type
-        is LowConstString -> null
-        LowUnitValue -> null
-    }
+    /** 字符串与 unit 不自带类型(见 [selfType]):检查器语义为放行。 */
+    private fun typeOf(v: LowValue): LowType? = v.selfType
 
     /** `LowType.Ptr(null)` 是不透明指针（opaque pointer），与任意类型兼容。 */
     private fun compatible(expected: LowType?, actual: LowType?): Boolean = when {

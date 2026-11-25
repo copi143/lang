@@ -214,6 +214,34 @@ class CoreOwnership(private val program: CoreProgram) {
         else -> null
     }
 
+    /**
+     * pin scope 的首绑定（即被 pin 的变量）进入借用，块作用域结束后恢复。
+     * 三个投影的语句遍历共用此约定。
+     */
+    private inline fun <R> pinBorrowed(block: CoreBlock, body: () -> R): R {
+        val pinnedName = block.stmts.firstOrNull()?.let { (it as? CoreBindStmt)?.name }
+        pinnedName?.let { markBorrowed(it) }
+        try {
+            return body()
+        } finally {
+            pinnedName?.let { unmarkBorrowed(it) }
+        }
+    }
+
+    /** deref (ptr[]) 使接收者（本地变量时）进入借用；各投影遍历子节点后调用。 */
+    private fun markDerefBorrowed(receiver: CoreExpr) {
+        extractVarName(receiver)?.let { markBorrowed(it) }
+    }
+
+    /** 具名调用的目标与展开后的实参表（receiver 前置）；callee 非具名返回 null。 */
+    private data class CallTarget(val name: String, val args: List<CoreExpr>)
+
+    private fun callTargetOf(e: CoreCallExpr): CallTarget? = when (val c = e.callee) {
+        is CoreNameExpr -> CallTarget(c.name, e.args)
+        is CoreFieldExpr -> CallTarget(c.field, listOf(c.receiver) + e.args)
+        else -> null
+    }
+
     private fun snapshot(): Map<String, State> = scopes.snapshot()
 
     private fun restore(snap: Map<String, State>) = scopes.restore(snap)
@@ -372,13 +400,7 @@ class CoreOwnership(private val program: CoreProgram) {
 
             is CoreBreakStmt -> targetLoop(stmt.label, breaks)?.add(snapshot())
             is CoreContinueStmt -> targetLoop(stmt.label, continues)?.add(snapshot())
-            is CoreScopeStmt -> {
-            // pin scope：进入时标记被 pin 变量为借用，退出时取消
-            val pinnedName = stmt.block.stmts.firstOrNull()?.let { (it as? CoreBindStmt)?.name }
-            pinnedName?.let { markBorrowed(it) }
-            block(stmt.block)
-            pinnedName?.let { unmarkBorrowed(it) }
-        }
+            is CoreScopeStmt -> pinBorrowed(stmt.block) { block(stmt.block) }
         }
     }
 
@@ -549,10 +571,9 @@ class CoreOwnership(private val program: CoreProgram) {
         }
 
         is CoreDerefExpr -> {
-            // deref (ptr[]) 产生借用：接收者在 deref 期间被借用
-            // 标记接收者为借用（若是本地变量），直接从表达式提取名字，避免递归调用 expr 产生副作用
-            val recvName = extractVarName(e.receiver)
-            recvName?.let { markBorrowed(it) }
+            // deref (ptr[]) 产生借用；不递归 expr(receiver)——避免其副作用
+            // （共享/移动标记），借用语义由 [markDerefBorrowed] 统一给出。
+            markDerefBorrowed(e.receiver)
             emptySet()
         }
 
@@ -643,14 +664,12 @@ class CoreOwnership(private val program: CoreProgram) {
     }
 
     private fun call(e: CoreCallExpr): Set<String>? {
-        val (name, args) = when (val c = e.callee) {
-            is CoreNameExpr -> c.name to e.args
-            is CoreFieldExpr -> c.field to (listOf(c.receiver) + e.args)
-            else -> {
-                e.args.forEach { expr(it) }
-                return null
-            }
+        val (name, args) = callTargetOf(e) ?: run {
+            e.args.forEach { expr(it) }
+            return null
         }
+        // same 在 Uniq 投影按内建纯读处理(不参与共享计算);LastUse 后向遍
+        // (luCallB)刻意不含 same——它是纯读借用,实参不 move,走借用路径。
         when (name) {
             "print", "len", "codepoint", "array", "same" -> {
                 args.forEach { expr(it) }
@@ -809,13 +828,7 @@ class CoreOwnership(private val program: CoreProgram) {
 
             is CoreBreakStmt -> Unit
             is CoreContinueStmt -> Unit
-            is CoreScopeStmt -> {
-                // pin scope 在失败顺序分析中也需要处理借用状态
-                val pinnedName = stmt.block.stmts.firstOrNull()?.let { (it as? CoreBindStmt)?.name }
-                pinnedName?.let { markBorrowed(it) }
-                failBlock(stmt.block, acc)
-                pinnedName?.let { unmarkBorrowed(it) }
-            }
+            is CoreScopeStmt -> pinBorrowed(stmt.block) { failBlock(stmt.block, acc) }
         }
     }
 
@@ -831,7 +844,7 @@ class CoreOwnership(private val program: CoreProgram) {
             is CoreFailExpr -> error("CoreFailOrder: CoreFailExpr 应已由 LowerCatch 下降")
 
             is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit, is CoreNameExpr, is CoreZeroExpr -> Unit
-            is CoreMapLit -> e.entries.forEach { expr(it.first); expr(it.second) }
+            is CoreMapLit -> e.entries.forEach { failExpr(it.first, acc); failExpr(it.second, acc) }
             is CoreMutNewExpr -> failExpr(e.value, acc)
 
             is CoreDispatchCall -> e.args.forEach { failExpr(it, acc) }
@@ -856,9 +869,7 @@ class CoreOwnership(private val program: CoreProgram) {
             is CoreDerefExpr -> {
                 // deref 产生借用：接收者在 deref 期间被借用
                 failExpr(e.receiver, acc)
-                // 标记接收者为借用（若是本地变量），直接从表达式提取名字，避免调用 expr 产生副作用
-                val recvName = extractVarName(e.receiver)
-                recvName?.let { markBorrowed(it) }
+                markDerefBorrowed(e.receiver)
             }
 
             is CoreNewExpr -> e.fields.forEach { failExpr(it.second, acc) }
@@ -886,13 +897,9 @@ class CoreOwnership(private val program: CoreProgram) {
     }
 
     private fun failCall(e: CoreCallExpr, acc: Acc) {
-        val (name, args) = when (val c = e.callee) {
-            is CoreNameExpr -> c.name to e.args
-            is CoreFieldExpr -> c.field to (listOf(c.receiver) + e.args)
-            else -> {
-                e.args.forEach { failExpr(it, acc) }
-                return
-            }
+        val (name, args) = callTargetOf(e) ?: run {
+            e.args.forEach { failExpr(it, acc) }
+            return
         }
         args.forEach { failExpr(it, acc) }
         val fn = funDecls[name] ?: return
@@ -1328,13 +1335,7 @@ class CoreOwnership(private val program: CoreProgram) {
             // continue 不退出循环：其活性就是循环头活性，而当前点已在循环内（活动集为循环头估计）。
             is CoreContinueStmt -> Unit
 
-            is CoreScopeStmt -> {
-            // pin scope：进入时标记被 pin 变量为借用，退出时取消
-            val pinnedName = stmt.block.stmts.firstOrNull()?.let { (it as? CoreBindStmt)?.name }
-            pinnedName?.let { markBorrowed(it) }
-            luStmts(stmt.block.stmts)
-            pinnedName?.let { unmarkBorrowed(it) }
-        }
+            is CoreScopeStmt -> pinBorrowed(stmt.block) { luStmts(stmt.block.stmts) }
         }
     }
 
@@ -1410,12 +1411,10 @@ class CoreOwnership(private val program: CoreProgram) {
             }
 
             is CoreDerefExpr -> {
-            // deref 产生借用：接收者在 deref 期间被借用
-            luExprB(e.receiver)
-            // 标记接收者为借用（若是本地变量），直接从表达式提取名字，避免调用 expr 产生副作用
-            val recvName = extractVarName(e.receiver)
-            recvName?.let { markBorrowed(it) }
-        }
+                // deref 产生借用：接收者在 deref 期间被借用
+                luExprB(e.receiver)
+                markDerefBorrowed(e.receiver)
+            }
 
             is CoreNewExpr -> e.fields.forEach {
                 luMoveCheck(it.second)
@@ -1468,17 +1467,10 @@ class CoreOwnership(private val program: CoreProgram) {
     private fun luBlockB(block: CoreBlock) = luStmts(block.stmts)
 
     private fun luCallB(e: CoreCallExpr) {
-        val (name, args) = when (val c = e.callee) {
-            is CoreNameExpr -> {
-                useIds[c]?.let { live += it }
-                c.name to e.args
-            }
-
-            is CoreFieldExpr -> c.field to (listOf(c.receiver) + e.args)
-            else -> {
-                e.args.forEach { luExprB(it) }
-                return
-            }
+        (e.callee as? CoreNameExpr)?.let { n -> useIds[n]?.let { live += it } }
+        val (name, args) = callTargetOf(e) ?: run {
+            e.args.forEach { luExprB(it) }
+            return
         }
         when (name) {
             // same 是纯读借用:不 move(实参不消费),走下方的借用路径。

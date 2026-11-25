@@ -1,14 +1,20 @@
 package lumos.core.passes
 
+import lumos.ast.BindKind
+import lumos.ast.SemaType
+import lumos.ast.core.CoreFunction
+import lumos.sema.isObjType
+import lumos.sema.resultParts
+
 /**
  * Core 分析共用的词法作用域栈。
  *
- * `CoreLastUse` / `CoreUniq` 各自维护一套同名机制（块、for 体、match 臂、
- * lambda 体的进栈/出栈 + 由内向外查找），语义相同而实现各写一遍。本类把
- * 这套语义收拢到一处：查找由内向外、写入落在最内层包含该名的栈帧
- * （与两个分析原有的 delete / markShared 语义一致）。
+ * CoreOwnership 的各投影（LastUse / Uniq / FailOrder）原本各自维护一套同名
+ * 机制（块、for 体、match 臂、lambda 体的进栈/出栈 + 由内向外查找），语义
+ * 相同而实现各写一遍。本类把这套语义收拢到一处：查找由内向外、写入落在
+ * 最内层包含该名的栈帧。
  *
- * 值类型 [T] 由分析给出：`CoreLastUse` 用绑定 id，`CoreUniq` 用所有权格。
+ * 值类型 [T] 由分析给出：LastUse 投影用绑定 id，Uniq 投影用所有权格。
  * 快照/恢复（分支各自演化后按名恢复）供 forward 分析在条件分支上使用。
  */
 internal class CoreScopes<T> {
@@ -69,4 +75,27 @@ internal class CoreScopes<T> {
     fun restore(snap: Map<String, T>) {
         for (s in scopes) for (k in s.keys) snap[k]?.let { s[k] = it }
     }
+}
+
+/** flat struct 是纯值，无 rc，不属于对象世界。 */
+internal fun isCoreTrackableType(type: SemaType, flat: Set<String>): Boolean =
+    type.isObjType && (type as? SemaType.Struct)?.name !in flat
+
+/** 需要失败回滚计划：返回 Result 且接收可写对象参数。 */
+fun coreNeedsFailPlan(coreFun: CoreFunction, flat: Set<String>): Boolean =
+    coreFun.retType.resultParts != null && coreFun.params.any {
+        it.kind == BindKind.Var && isCoreTrackableType(it.type, flat)
+    }
+
+/**
+ * 是否需要唯一性变体。非 failable 的 var 对象函数总是需要；failable 时只有
+ * 已证明“写后不会失败”的函数才需要。
+ */
+fun coreNeedsUniqueVariant(coreFun: CoreFunction, flat: Set<String>): Boolean {
+    val hasVarObj = coreFun.params.any {
+        it.kind == BindKind.Var && isCoreTrackableType(it.type, flat)
+    }
+    if (!hasVarObj) return false
+    if (coreFun.retType.resultParts == null) return true
+    return coreFun.failPlanViolation == false
 }

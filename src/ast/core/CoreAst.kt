@@ -60,12 +60,12 @@ data class CoreFunction(
     /** 带契约约束的泛型参数名(域归约豁免：实例键保持具体类型——身份分派
      *  依赖定位实参的具体类型,AnyObj 共享体会丢失分派信息)。 */
     val genericConstraints: Set<String> = emptySet(),
-    /** 由 CoreUniq 在 Core 上填充；默认空表示无优化点，是否已执行由 analysisState 判定。 */
+    /** 由 CoreOwnership 的 Uniq 投影在 Core 上填充；默认空表示无优化点，是否已执行由 analysisState 判定。 */
     val normal: CoreFnAnalysis = CoreFnAnalysis(emptySet(), emptySet()),
     val unique: CoreFnAnalysis? = null,
     /** Core 分析 pass 的显式完成状态；空结果不能替代完成标记。 */
     val analysisState: CoreAnalysisState = CoreAnalysisState(),
-    /** CoreFailOrder 的 violation；null 表示不适用，是否已分析由 analysisState 判定。 */
+    /** CoreOwnership 失败回滚计划的 violation；null 表示不适用，是否已分析由 analysisState 判定。 */
     val failPlanViolation: Boolean? = null,
     /** ffi 外部函数:由后端生成 LLVM 外部声明,不加 `fn_` 前缀。 */
     val isFfi: Boolean = false,

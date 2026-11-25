@@ -512,10 +512,7 @@ internal fun CoreToLow.FunctionLowering.lowerExit(stmt: CoreExitStmt) {
                 return
             }
             val addr = addressOf(lv.value, resultType)
-            val tagPtr = builder.temp(LowType.Ptr(LowI32))
-            builder.emit(LowGep(tagPtr, addr, listOf(ctx.zeroI32)))
-            val tag = builder.temp(LowI32)
-            builder.emit(LowLoad(tag, tagPtr, LowI32))
+            val tag = tagOf(addr)
             val cond = builder.temp(LowI1)
             builder.emit(LowCmp(cond, LowCmpPred.Eq, tag, ctx.oneI32))
             val okBB = builder.newLabel("exit.res.ok")

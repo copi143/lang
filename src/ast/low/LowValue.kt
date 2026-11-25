@@ -24,3 +24,23 @@ data class LowGlobalRef(val name: String, val type: LowType) : LowValue
 data class LowConstString(val value: String) : LowValue
 
 data object LowUnitValue : LowValue
+
+/**
+ * 各值形态自带类型字段的单点读取；新增形态只改这里。
+ *
+ * [LowConstString] 与 [LowUnitValue] 不自带类型字段,返回 null——
+ * 具体类型由使用方按上下文补齐(检查器放行任意,发射器给 ABI 形态)。
+ */
+val LowValue.selfType: LowType?
+    get() = when (this) {
+        is LowTemp -> type
+        is LowParamRef -> type
+        is LowConstInt -> type
+        is LowConstFloat -> type
+        is LowConstWide -> type
+        is LowConstNull -> type
+        is LowFuncRef -> type
+        is LowGlobalRef -> type
+        is LowConstString -> null
+        LowUnitValue -> null
+    }

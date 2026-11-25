@@ -602,17 +602,11 @@ class LowToLlvm(
             is LowFuncRef -> llvmFns[v.name]?.first ?: rtFunction(v.name, v.type).first
         }
 
+        /** 字符串与 unit 不自带类型(见 [selfType]):发射器给出 ABI 形态。 */
         fun typeOf(v: LowValue): LowType = when (v) {
-            is LowTemp -> v.type
-            is LowParamRef -> v.type
-            is LowConstInt -> v.type
-            is LowConstFloat -> v.type
-            is LowConstNull -> v.type
-            is LowFuncRef -> v.type
-            is LowGlobalRef -> v.type
-            is LowConstWide -> v.type
             is LowConstString -> LowType.Ptr(null)
             LowUnitValue -> LowI32
+            else -> v.selfType!!
         }
 
         // --------------------------------------------------------------- 指令

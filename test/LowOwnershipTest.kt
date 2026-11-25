@@ -216,7 +216,7 @@ class LowOwnershipTest {
             """.trimIndent(),
         ).single { it.name == "f" }
 
-        // a 唯一引用：CoreUniq 的 skip 命中，变异点不产生 COW。
+        // a 唯一引用：唯一性分析的 skip 命中，变异点不产生 COW。
         assertTrue(f.blocks.flatMap { it.instructions }.none { it is LowCow })
     }
 

@@ -5,7 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-/** 验证 CoreFailOrder 在样本上的 violation。 */
+/** 验证 CoreOwnership 失败回滚投影在样本上的 violation。 */
 class CoreFailOrderTest {
     @Test
     fun writeThenFailIsViolation() {

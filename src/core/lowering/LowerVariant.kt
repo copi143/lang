@@ -70,10 +70,7 @@ internal fun CoreToLow.FunctionLowering.lowerTag(expr: CoreTagExpr): LV {
         val value = lowerExpr(expr.value)
         val resultType = ctx.lowTypeOf(scrutType)
         val addr = addressOf(value.value, resultType)
-        val tagPtr = builder.temp(LowType.Ptr(LowI32))
-        builder.emit(LowGep(tagPtr, addr, listOf(ctx.zeroI32)))
-        val tag = builder.temp(LowI32)
-        builder.emit(LowLoad(tag, tagPtr, LowI32))
+        val tag = tagOf(addr)
         if (value.owned) releaseResult(value.value, resultType as LowType.Result, scrutType)
         return LV(tag, false)
     }

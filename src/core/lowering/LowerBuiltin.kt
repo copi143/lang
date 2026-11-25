@@ -306,9 +306,8 @@ private fun CoreToLow.FunctionLowering.lowerSlice(args: List<CoreExpr>): LV {
 }
 
 /**
- * parse(s):严格十进制解析 → i32 or ParseErr。ok/err 槽模式(与 as? 同款):
- * alloca 前置、release 先于 terminate、i32 结果窄化为 i1 分支条件;
- * 失败构造 invalid(flat tag 0)。
+ * parse(s):严格十进制解析 → i32 or ParseErr;Result 菱形见
+ * [buildResultDiamond]。失败构造 invalid(flat tag 0)。
  */
 private fun CoreToLow.FunctionLowering.lowerParseBuiltin(arg: CoreExpr, call: CoreCallExpr): LV {
     val src = lowerExpr(arg)
@@ -320,25 +319,15 @@ private fun CoreToLow.FunctionLowering.lowerParseBuiltin(arg: CoreExpr, call: Co
     if (src.owned) release(src.value, objPtr)
     val ok = builder.temp(LowI1)
     builder.emit(LowCmp(ok, LowCmpPred.Ne, okRaw, LowConstInt(0, LowI32)))
-    val okBB = builder.newLabel("parse.ok")
-    val errBB = builder.newLabel("parse.err")
-    val endBB = builder.newLabel("parse.end")
-    builder.terminate(LowCondBr(ok, okBB, emptyList(), errBB, emptyList()))
-    builder.position(okBB)
-    val v = builder.temp(LowI32)
-    builder.emit(LowLoad(v, outSlot, LowI32))
-    val okRes = buildResult(resultType, true, LV(v, false), SemaType.I32)
-    builder.emit(LowStore(slot, okRes))
-    builder.terminate(LowBr(endBB, emptyList()))
-    builder.position(errBB)
-    val errRes = buildResult(
-        resultType, false, LV(LowConstInt(0, LowI32), false), SemaType.Variant("ParseErr")
+    val result = buildResultDiamond(slot, resultType, ok, "parse",
+        ok = {
+            val v = builder.temp(LowI32)
+            builder.emit(LowLoad(v, outSlot, LowI32))
+            LV(v, false) to SemaType.I32
+        },
+        // 失败构造 invalid(flat tag 0)。
+        err = { LV(LowConstInt(0, LowI32), false) to SemaType.Variant("ParseErr") },
     )
-    builder.emit(LowStore(slot, errRes))
-    builder.terminate(LowBr(endBB, emptyList()))
-    builder.position(endBB)
-    val result = builder.temp(resultType)
-    builder.emit(LowLoad(result, slot, resultType))
     return LV(result, true)
 }
 

@@ -17,16 +17,12 @@ import lumos.shared.diag.Span
  * 该 pass 不改变语义，只让求值顺序和值流显式化，为后续 SSA/CFG 做准备。
  */
 class Anf(program: CoreProgram) : CoreRewrite(program) {
-    private fun freshName(): String = freshName("__anf")
-
     private fun bind(value: CoreExpr, span: Span): Pair<List<CoreStmt>, CoreExpr> {
-        val name = freshName()
-        val symbol = LocalSymbol(name, value.type, BindKind.Val)
-        val stmt = CoreBindStmt(BindKind.Val, name, value, span)
-        val ref = CoreNameExpr(name, symbol, value.type, move = false, span = span)
+        val (stmt, ref) = bindTemp(value, "__anf", span)
         return listOf(stmt) to ref
     }
 
+    /** Anf 口径:tag/payload 读取也是原子(无需引入临时绑定)。 */
     private fun isAtomic(expr: CoreExpr): Boolean = when (expr) {
         is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
         is CoreZeroExpr, is CoreNameExpr, is CoreLambdaExpr, is CoreTagExpr, is CorePayloadExpr -> true

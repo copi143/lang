@@ -1346,20 +1346,20 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
     val patterns = expr.arms.filter { it.guard == null }.flatMap { p ->
         if (p.pattern is Pattern.Or) p.pattern.alternatives else listOf(p.pattern)
     }
+    // 兜底臂判定(Or/bool 覆盖检查共用):通配,或无绑定内容的非变体名。
+    val hasCatchAll = patterns.any {
+        it is Pattern.Wildcard || (it is Pattern.Name && it.inner == null && it.name !in variants)
+    }
     if (scrut is SemaType.Or) {
-        val catchAll =
-            patterns.any { it is Pattern.Wildcard || (it is Pattern.Name && it.inner == null && it.name !in variants) }
         val cases =
             patterns.filterIsInstance<Pattern.Result>().filter { it.qualifier == "Result" }.map { it.variant }.toSet()
-        if (!catchAll && !cases.containsAll(listOf("ok", "err"))) {
+        if (!hasCatchAll && !cases.containsAll(listOf("ok", "err"))) {
             diagnostics.error(Category.Result, expr.span, "Result match 必须覆盖 ok 和 err")
         }
     }
     if (scrut == SemaType.Bool) {
-        val catchAll =
-            patterns.any { it is Pattern.Wildcard || (it is Pattern.Name && it.inner == null && it.name !in variants) }
         val bools = patterns.filterIsInstance<Pattern.Bool>().map { it.value }.toSet()
-        if (!catchAll && !bools.containsAll(listOf(true, false))) {
+        if (!hasCatchAll && !bools.containsAll(listOf(true, false))) {
             diagnostics.error(Category.Type, expr.span, "bool match 必须覆盖 true 和 false(或用 _ 兜底)")
         }
     }

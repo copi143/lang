@@ -50,17 +50,10 @@ object SemanticHighlight {
     fun compute(text: String, fileName: String): List<Int> {
         val lines = text.split('\n')
 
-        /** ANTLR 码点列 -> LSP UTF-16 列。 */
-        fun col16(line1: Int, colCp: Int): Int {
-            val lineText = lines.getOrNull(line1 - 1) ?: return colCp
-            val limit = lineText.codePointCount(0, lineText.length)
-            return lineText.offsetByCodePoints(0, colCp.coerceIn(0, limit))
-        }
-
         val hits = LinkedHashMap<String, Hit>()
         fun put(line1: Int, colCp: Int, len16: Int, type: Int, mods: Int) {
             if (len16 <= 0 || type < 0) return
-            hits["$line1:$colCp"] = Hit(line1 - 1, col16(line1, colCp), len16, type, mods)
+            hits["$line1:$colCp"] = Hit(line1 - 1, lines.col16(line1, colCp), len16, type, mods)
         }
 
         val nameTokens = lexPass(text, fileName, ::put)
@@ -247,11 +240,10 @@ object SemanticHighlight {
         put: (Int, Int, Int, Int, Int) -> Unit,
     ) {
         val bag = DiagnosticBag()
-        val program = try {
-            Load.load(text, fileName, bag).also { Check(bag).check(it) }
-        } catch (_: CompileError) {
-            return // 语义层缺席,只保留词法高亮
-        }
+        // check 中途抛出也算语义层缺席:只保留词法高亮。
+        val fe = tryFrontend(text, fileName, bag)
+        val program = fe.program ?: return
+        if (fe.checked == null) return
         // 顶层名全局唯一;变体/表行名进全局集合(match 模式与裸变体引用按名命中)。
         val variantNames = mutableSetOf<String>()
         for (decl in program.decls) when (decl) {

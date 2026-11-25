@@ -64,21 +64,10 @@ object Completion {
             else -> Context.Plain
         }
 
-        val program = try {
-            val bag = DiagnosticBag()
-            Load.load(text, fileName, bag, lenient = true)
-        } catch (_: Exception) {
-            null
-        }
-        // 尽力 Check:失败不致命——登记过的内建名录与已回填的符号照常可用。
-        var checker: Check? = null
-        if (program != null) {
-            try {
-                checker = Check(DiagnosticBag()).also { it.check(program) }
-            } catch (_: Exception) {
-                // 残缺代码常态;已回填的部分符号保留在 AST 上。
-            }
-        }
+        // 尽力前端:失败不致命——登记过的内建名录与已回填的符号照常可用。
+        val fe = tryFrontend(text, fileName, DiagnosticBag(), lenient = true)
+        val program = fe.program
+        val checker = fe.checker
 
         val raw = when (context) {
             is Context.Plain -> plainCandidates(program, line0, colU16)

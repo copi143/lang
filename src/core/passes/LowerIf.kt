@@ -16,6 +16,8 @@ import lumos.ast.core.*
  * 后续 CFG 阶段再处理。
  */
 class LowerIf(program: CoreProgram) : CoreRewrite(program) {
+    /** LowerIf 口径:不含 tag/payload——本 pass 时序在 LowerMatch 之前,树中
+     *  尚无 Tag/Payload 表达式(与 Anf 口径的差异不可达,防御性分派)。 */
     private fun isAtomic(expr: CoreExpr): Boolean = when (expr) {
         is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
         is CoreZeroExpr, is CoreNameExpr, is CoreLambdaExpr -> true
@@ -26,10 +28,8 @@ class LowerIf(program: CoreProgram) : CoreRewrite(program) {
     private fun atomic(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> {
         val (pre, lowered) = rewriteExpr(expr)
         if (isAtomic(lowered)) return pre to lowered
-        val name = freshName("__lc")
-        val symbol = LocalSymbol(name, lowered.type, BindKind.Val)
-        val bind = CoreBindStmt(BindKind.Val, name, lowered, lowered.span)
-        return pre + bind to CoreNameExpr(name, symbol, lowered.type, move = false, span = lowered.span)
+        val (bind, ref) = bindTemp(lowered, "__lc")
+        return pre + bind to ref
     }
 
     private fun assignTail(block: CoreBlock, name: String, symbol: LocalSymbol): CoreBlock {

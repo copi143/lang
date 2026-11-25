@@ -112,24 +112,10 @@ class LumosLanguageServer(
         val entryPath = uriToPath(doc.clientUri) ?: return
         val entryLines = doc.text.split('\n')
 
+        // 尽力前端:lenient 装载(语法错误降级到声明粒度,依赖文件语法错误
+        // 不再让整条装载链缺阵)+ 类型检查;任一步中止照常发布已收集的诊断。
         val bag = DiagnosticBag()
-        var program: Program? = null
-        try {
-            // lenient:语法错误降级到声明粒度(单条声明变 UnsupportedDecl),
-            // 其余声明的 sema 照常——依赖文件语法错误不再让整条装载链缺阵。
-            program = Load.load(doc.text, entryPath.toString(), bag, overlay(), lenient = true)
-        } catch (t: Throwable) {
-            // 树残缺到无法装载(极端恢复):语法诊断已入 bag,跳过 sema。
-            System.err.println("lumos-lsp: lenient load failed for ${doc.clientUri}: $t")
-        }
-        if (program != null) {
-            try {
-                Check(bag).check(program)
-            } catch (t: Throwable) {
-                // Check 中途抛出(残缺代码的极端形态):已收集的诊断照常发布。
-                System.err.println("lumos-lsp: check aborted for ${doc.clientUri}: $t")
-            }
-        }
+        tryFrontend(doc.text, entryPath.toString(), bag, overlay(), lenient = true)
 
         // 按来源文件归组;未打开的文件不发布(其自身被打开时会独立检查)。
         val byClientUri = mutableMapOf<String, MutableList<lumos.shared.diag.Diagnostic>>()
@@ -179,8 +165,8 @@ class LumosLanguageServer(
         while (end < limit && !Character.isWhitespace(lineText.codePointAt(lineText.offsetByCodePoints(0, end)))) end++
         return Diagnostic(
             Range(
-                Position(lineIdx, lineText.offsetByCodePoints(0, col)),
-                Position(lineIdx, lineText.offsetByCodePoints(0, end)),
+                Position(lineIdx, lineText.utf16OffsetOfCpCol(col)),
+                Position(lineIdx, lineText.utf16OffsetOfCpCol(end)),
             ),
             message,
             if (severity == Severity.Error) DiagnosticSeverity.Error else DiagnosticSeverity.Warning,
@@ -236,17 +222,13 @@ class LumosLanguageServer(
             val result = CompletableFuture<Either<List<Location>, List<LocationLink>>>()
             val located = withDoc(params.textDocument.uri, params.position) { text, path, line, col ->
                 SymbolQuery.definition(text, path.toString(), line, col)?.let { (file, span) ->
-                    val lines = (if (file == path.toString()) text else null)?.split('\n')
-                    fun col16(line1: Int, colCp: Int): Int {
-                        val t = lines?.getOrNull(line1 - 1) ?: return colCp
-                        val limit = t.codePointCount(0, t.length)
-                        return t.offsetByCodePoints(0, colCp.coerceIn(0, limit))
-                    }
+                    // 非本文档(use 依赖)时无行文本:列不换算,原样返回码点列。
+                    val lines = (if (file == path.toString()) text else null)?.split('\n') ?: emptyList()
 
-                    val endCol = col16(span.line, span.left) + 1
+                    val endCol = lines.col16(span.line, span.left) + 1
                     Location(
                         Path.of(file).toUri().toString(),
-                        Range(Position(span.line - 1, col16(span.line, span.left)), Position(span.line - 1, endCol)),
+                        Range(Position(span.line - 1, lines.col16(span.line, span.left)), Position(span.line - 1, endCol)),
                     )
                 }
             }
