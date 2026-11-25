@@ -3,7 +3,6 @@ package lumos.core.lowering
 import lumos.ast.*
 import lumos.ast.core.*
 import lumos.ast.low.*
-import lumos.sema.isObjType
 
 /**
  * 变体相关下降（FunctionLowering 扩展）：带载荷构造、tag 与载荷读取、
@@ -51,7 +50,8 @@ internal fun CoreToLow.FunctionLowering.lowerVariantConstruct(
             pv = w
         }
         // >64 位标量保持原宽,由 boxedVariant 经 rt_field_slot 类型化 store。
-        if (arg.owned && argSema.isObjType) {
+        // flat variant 载荷是纯值:无引用可转移,不走 owned 归还。
+        if (arg.owned && ctx.isObjSema(argSema)) {
             // owned 临时转移进槽(set_slot_obj retain 一份),归还多余的一份。
             return LV(boxedVariant(sym.variantTypeName, sym.tag, pv, argSema).also { release(pv, objPtr) }, true)
         }
@@ -140,7 +140,8 @@ internal fun CoreToLow.FunctionLowering.readMixedPayload(
     scrutType: SemaType.Variant,
     payloadType: SemaType,
 ): LV = when {
-    payloadType.isObjType -> {
+    // 引用判定走 isObjSema:flat variant 载荷是纯值,按标量槽读(下方分支)。
+    ctx.isObjSema(payloadType) -> {
         val loaded = builder.temp(objPtr)
         callRt(loaded, "rt_slot_obj", listOf(v.value, ctx.oneI32))
         callRt(null, "rt_retain", listOf(loaded))

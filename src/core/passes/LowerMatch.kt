@@ -24,6 +24,11 @@ import java.math.BigInteger
  * 模式绑定使用 owned=false 的借用绑定；scrutinee 放在 CoreScopeStmt 中，退出时释放。
  */
 class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
+    /** 模式绑定的 owned 判定(引用语义才需要接管/释放):flat variant 是纯值,
+     *  排除在引用之外;flat struct 是 record 形态 rt 对象,仍是引用。 */
+    private fun isRefType(ty: SemaType?): Boolean =
+        ty != null && ty.isObjType && (ty as? SemaType.Variant)?.name !in program.flatVariants
+
     private val variantTags: Map<String, Int> =
         (program.decls.filterIsInstance<VariantTypeDecl>()
             .flatMap { it.variants.mapIndexed { index, variant -> variant.name to index } } +
@@ -114,8 +119,8 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
                 if (tag != null && inner != null) {
                     val payloadTy = variantPayloads[pattern.name] ?: SemaType.I32
                     // 对象载荷:读取 retain 了一份,绑定接管(出域释放),借用会在
-                    // 臂值逃逸时悬垂;标量载荷是拷贝,维持借用。
-                    val payloadOwned = payloadTy.isObjType
+                    // 臂值逃逸时悬垂;标量/纯值载荷是拷贝,维持借用。
+                    val payloadOwned = isRefType(payloadTy)
                     out += CoreBindStmt(
                         BindKind.Val,
                         inner.name,
@@ -205,7 +210,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
                 val read = CoreFieldExpr(value, "$i", elems.getOrElse(i) { SemaType.Error }, sub.span)
                 when (sub) {
                     is Pattern.Name -> if (variantTags[sub.name] == null && sub.inner == null) {
-                        out += CoreBindStmt(BindKind.Val, sub.name, read, sub.span, owned = elems.getOrNull(i)?.isObjType == true)
+                        out += CoreBindStmt(BindKind.Val, sub.name, read, sub.span, owned = isRefType(elems.getOrNull(i)))
                     }
 
                     is Pattern.Wildcard -> Unit
@@ -221,7 +226,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
                 val fieldRead = CoreFieldExpr(value, fname, fty, pattern.span)
                 when (sub) {
                     is Pattern.Name -> if (variantTags[sub.name] == null && sub.inner == null) {
-                        out += CoreBindStmt(BindKind.Val, sub.name, fieldRead, sub.span, owned = fty.isObjType)
+                        out += CoreBindStmt(BindKind.Val, sub.name, fieldRead, sub.span, owned = isRefType(fty))
                     }
 
                     is Pattern.Struct -> out += subPatternBindings(sub, fieldRead, fty.let {

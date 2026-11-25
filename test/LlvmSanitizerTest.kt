@@ -74,6 +74,34 @@ class LlvmSanitizerTest {
     }
 
     @Test
+    fun flatVariantEmbedIsMemoryClean() {
+        runs(
+            """
+            variant Color { red green blue }
+            variant Opt { some(Color) none }
+            struct Pixel { c: Color n: i32 }
+
+            act main -> i32 {
+                var i = 0
+                var total = 0
+                while i < 500 {
+                    val o = some(if i % 2 == 0 { red } else { green })
+                    total = total + match o { some(x) => if x == green { 1 } else { 0 } none => 0 }
+                    val p = Pixel#{ c: blue, n: i }
+                    total = total + p.n % 2
+                    val a = #[red, green, blue]
+                    total = total + if a[i % 3] == green { 1 } else { 0 }
+                    i = i + 1
+                }
+                print(if total >= 0 { total } else { -1 })
+                return 0
+            }
+            """.trimIndent(),
+            "${(0 until 500).sumOf { i -> (if (i % 2 != 0) 1 else 0) + (i % 2) + (if ((i % 3) == 1) 1 else 0) }}\n",
+        )
+    }
+
+    @Test
     fun nonLocalReturnAndFailCleanup() {
         runs(
             """

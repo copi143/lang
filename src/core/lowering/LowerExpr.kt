@@ -11,7 +11,6 @@ import lumos.ast.*
 import lumos.ast.core.*
 import lumos.ast.low.*
 import lumos.standard.ast.IntLit
-import lumos.sema.isObjType
 
 internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (expr) {
     // ≤64 位:Long 位模式(负值补码/≥2^63 正值经包装，发射零扩展即正确模式);
@@ -1146,9 +1145,10 @@ internal fun CoreToLow.FunctionLowering.boxedVariant(
 ): LowValue {
     val id = ctx.structIds[typeName] ?: error("CoreToLow: 未知 variant 类型 $typeName")
     // MIXED 形态:槽 0 tag、槽 1..k 载荷(对象/≤64 位标量占 1 单元,>64 位标量按 8 字节栅格多单元;
-    // 释放/克隆/深比较走 MIXED 机制)。
+    // 释放/克隆/深比较走 MIXED 机制)。引用判定走 isObjSema:flat variant 载荷是纯值
+    // (tag 即 i32),走标量槽,不进对象掩码。
     if (typeName in ctx.variantMixed) {
-        val hasObj = payloadType != null && payloadType.isObjType
+        val hasObj = payloadType != null && ctx.isObjSema(payloadType)
         val payloadUnits = ctx.variantPayloadUnits(payloadType)
         val obj = builder.temp(objPtr)
         callRt(

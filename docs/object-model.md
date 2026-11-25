@@ -38,6 +38,25 @@ typedef struct Obj { int32_t rc, type_id, payload_size, flags; char payload[]; }
 - 释放/克隆/深比较都按 flags 分派：REFS 逐槽递归；MIXED 按**本对象**的掩码
   逐槽处理；CLOSURE 经 `drop_env` 清环境（克隆=共享 retain，绝不 memcpy）。
 
+### flat variant 的纯值嵌入
+
+flat variant（无载荷，值即 i32 tag；含表 enum 行号）不是 rt 对象。它作为
+**变体载荷 / struct 字段 / 数组元素**嵌入时按标量处理：
+
+- 变体载荷 → record 形态（i32 槽），不进 MIXED 对象掩码；
+- struct 字段 → 按标量槽排布（flat struct 可含 flat variant 字段）；
+- 数组元素 → 标量数组（BLOB）。
+
+### 表示决策的代码落点
+
+「类型是否引用语义」（决定 rc / 对象掩码 / MIXED vs record）的唯一判定是
+`CoreToLow.isObjSema`（含 Mut、按 `flatVariants` 排除 flat variant）；
+sema 的 `isObjType` 是无上下文的粗判定（Check 期 Layout 未跑）。**将来
+的装箱清理 pass**（把无引用语义的装箱降级）应只改 `isObjSema` 及其输入
+（`flatVariants`/`variantMixed`/`structMixed` 的 derive），不必再扫散点——
+lowering 侧的 `isObjElem`、`boxedVariant` 的 `hasObj`、`readMixedPayload`、
+`scalarSlotShape` 等已全部收敛到该单点。
+
 ## 非托管 ffi struct
 
 `ffi struct` 值不是 rt 对象：它在当前帧分配、按 C 布局（声明序 + 自然对齐）排布，
@@ -137,9 +156,9 @@ upper/lower/trim、chr/codepoint/is_ascii、str），否则 def 内调用以
 
 ## 范围边界（已定案，改动需另行决策）
 
-- 变体载荷：数值标量（任意宽度）、`bool`、`char` 与对象（string/数组/struct/variant/闭包）；ffi struct、`name`、`Result` 载荷点名拒绝。
+- 变体载荷：数值标量（任意宽度）、`bool`、`char` 与对象（string/数组/struct/variant/闭包）；ffi struct、`name`、`Result` 载荷点名拒绝。**flat variant（无载荷纯值）作载荷/字段/数组元素时按标量嵌入**：值即 i32 tag，走 record i32 槽 / flat struct 标量槽 / 标量数组，不进 MIXED 对象掩码，无 rc 动作（深比较 memcmp 天然正确）。
 - `name`/`Result`/mark 字段：Check 点名拒绝（字段域尚未实现）。浮点、ffi struct 与任意宽度整数可作普通 struct 标量字段；泛型 struct 实例化接受数值类型、`char`、`bool` 与对象字段（ffi struct、`name`、`Result` 暂不接受）。
-- 数组元素域与变体载荷域同源（`isArrayElemAllowed`）：数值标量、`bool`、`char` 与对象；ffi struct 不作为元素。
+- 数组元素域与变体载荷域同源（`isArrayElemAllowed`）：数值标量、`bool`、`char` 与对象；ffi struct 不作为元素。flat variant 按标量元素处理。
 - 移位量 ≥ 位宽为底层 poison；`u64` 打印已走按需生成的 `__print_bits64_u`，不再受 i63 精度限制。
 - 闭包与闭包载荷的 `==` 是身份比较。
 - `CoreEval`（def 求值）值域：**任意宽度整数（BigInteger）**、浮点、bool、char、string、

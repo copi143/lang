@@ -1,7 +1,6 @@
 package lumos.core.lowering
 
 import lumos.ast.*
-import lumos.sema.isObjType
 import lumos.ast.core.CoreExitStmt
 import lumos.ast.core.CoreParam
 import lumos.ast.core.CoreExpr
@@ -330,7 +329,9 @@ class CoreToLow {
             d.variants.any { v ->
                 val p = v.payload ?: return@any false
                 val n = (p as? lumos.ast.NamedType)?.name ?: return@any true
-                n != "i32" && n != "bool"
+                // flat variant 载荷是纯值(i32 tag):record 形态的 i32 槽即可,
+                // 无需 MIXED 的引用槽机制。
+                n != "i32" && n != "bool" && n !in flatVariants
             }
         }.keys
         variantSlotCount = variantDecls.mapValues { (_, d) ->
@@ -483,9 +484,11 @@ class CoreToLow {
         structPayloadSizes = sizeOf
     }
 
-    /** 标量字段的 (字节数, 对齐)。bool 沿用 i32 槽约定(4/4);ffi struct 内联 C 字节。 */
+    /** 标量字段的 (字节数, 对齐)。bool 沿用 i32 槽约定(4/4);ffi struct 内联 C 字节;
+     *  flat variant 是纯值(tag 即 i32),字段按 i32 槽排布。 */
     private fun scalarSlotShape(sema: SemaType): Pair<Int, Int> = when {
         sema == SemaType.Bool || sema == SemaType.Char -> 4 to 4
+        sema is SemaType.Variant && sema.name in flatVariants -> 4 to 4
         sema is SemaType.Bits -> {
             val bytes = (sema.width + 7) / 8
             var pow2 = 1
@@ -504,7 +507,11 @@ class CoreToLow {
     /** 托管对象类型判定（CoreToLow 级；FunctionLowering.isObj 委托到此）。
      *  与 sema 的 isObjType 分工:此处含 Mut 身份盒、按 flatVariants 排除
      *  flat variant(flat 是纯值语义,tag 编码进值,无 rc)——两者在 flat
-     *  variant 上结论相反,不可互换。 */
+     *  variant 上结论相反,不可互换。
+     *  **表示决策的唯一入口**:类型→「引用 or 纯值」的判定都应走这里
+     *  (isObjElem/boxedVariant.hasObj/readMixedPayload/scalarSlotShape/
+     *  variantMixed/variantPayloadUnits 均由此分派)。将来的装箱清理 pass
+     *  (把无引用语义的聚合降级)只需改本判定及其 flat 输入。 */
     internal fun isObjSema(type: SemaType): Boolean = when (type) {
         SemaType.Str, is SemaType.Array, is SemaType.Mut, is SemaType.Map -> true
         is SemaType.Struct -> true
@@ -526,7 +533,7 @@ class CoreToLow {
     /** MIXED 变体载荷占用的 8 字节单元数：对象 1；≤64 位标量 1；>64 位标量按 8 字节栅格取整。 */
     internal fun variantPayloadUnits(payloadType: SemaType?): Int = when {
         payloadType == null -> 0
-        payloadType.isObjType -> 1
+        isObjSema(payloadType) -> 1
         payloadType is SemaType.Bits && payloadType.width > 64 -> {
             val bytes = (payloadType.width + 7) / 8
             ((bytes + 7) / 8)
@@ -1032,7 +1039,8 @@ class CoreToLow {
             ?: error("CoreToLow: 期望浮点类型，实际 $type")
 
     /** 对象元素(string/struct/variant/闭包/嵌套数组)按 8 字节 Obj* 槽存储。 */
-    internal fun isObjElem(elem: SemaType): Boolean = elem.isObjType
+    /** 数组元素是否引用语义(标量数组与对象数组的分派);flat variant 是纯值,走标量数组。 */
+    internal fun isObjElem(elem: SemaType): Boolean = isObjSema(elem)
 
     /**
      * 数组元素槽字节数:向上取整到 2 的幂(i24 → 4 字节槽,i12 → 2)——
