@@ -42,9 +42,25 @@ abstract class LumosTest {
         return out
     }
 
+//    protected infix fun compile(code: String): Result =
+
+    protected infix fun fileName(fileName: String): Config = Config.default.copy(fileName = fileName)
+
+    data class Config(
+        val fileName: String,
+    ) {
+        infix fun run(code: String): Result = lumos(code, fileName)
+
+        companion object {
+            val default = Config(
+                fileName = "test.lm",
+            )
+        }
+    }
+
     protected infix fun run(code: String): Result = lumos(code)
 
-    protected sealed interface Result {
+    sealed interface Result {
         class Crash(val throwable: Throwable) : Result
         class Error(val exception: Exception) : Result
         class Internal(val exception: InternalCompilerError) : Result

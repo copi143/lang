@@ -70,20 +70,16 @@ class NameModuleTest : LumosTest() {
     """ expect "1\n"
 
     @Test
-    fun useImportsDecls() {
-        // 文件根语义:use 经别名限定访问(pub 面);裸名不再平铺。
-        val src = """
-            use list = "list.lm"
-            act main -> i32 {
-                var xs = list.ListI32#{ buf: array(2), len: 0 }
-                list.add(xs, 7)
-                print(xs.len)
-                print(xs.buf[0])
-                return 0
-            }
-        """.trimIndent()
-        assertEquals("1\n7\n", runProgram(src, "examples/user.lm"))
+    fun useImportsDecls() = this fileName "examples/user.lm" run """
+    use list = "list.lm"
+    act main -> i32 {
+        var xs = list.ListI32#{ buf: array(2), len: 0 }
+        list.add(xs, 7)
+        print(xs.len)
+        print(xs.buf[0])
+        return 0
     }
+""" expect "1\n7\n"
 
     @Test
     fun privateNamesNotExported() {

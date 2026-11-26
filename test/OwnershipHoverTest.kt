@@ -46,12 +46,9 @@ class OwnershipHoverTest : LumosTest() {
         assertEquals(rendered, SymbolQuery.hover(src, "t.lm", line, col))
     }
 
+    // s.b 在 move 位之后仍合法(值语义:读取的是副本)——语言不变式锁定。
     @Test
-    fun valueSemanticsReadingAfterMoveIsLegal() {
-        // s.b 在 move 位之后仍合法(值语义:读取的是副本)——语言不变式锁定。
-        val out = runProgram(src)
-        assertEquals("3\n", out)
-    }
+    fun valueSemanticsReadingAfterMoveIsLegal() = this run src expect "3\n"
 
     @Test
     fun funNameAtCallSiteHasNoOwnershipSection() {
