@@ -34,7 +34,7 @@ class ContractTest : LumosTest() {
     }
     fun Num.show(a: i32) -> string { return "int" }
     act main -> i32 {
-        print(3.show())
+        print((3).show())
         print((21 * 2).show())
         print(Num.show(7))
         return 0

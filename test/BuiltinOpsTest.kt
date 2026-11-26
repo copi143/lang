@@ -134,7 +134,7 @@ class BuiltinOpsTest : LumosTest() {
         print("42".parse() or -1)
         print(#["a"].concat(#["b"])[1])
         print((-5).abs())
-        print(3.min(4))
+        print((3).min(4))
         print("hello"[1].codepoint())
         return 0
     }

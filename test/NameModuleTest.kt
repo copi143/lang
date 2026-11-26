@@ -14,7 +14,7 @@ class NameModuleTest : LumosTest() {
     fun ufcsIsSugar() = this run """
     fun twice(x: i32) -> i32 { return x + x }
     act main -> i32 {
-        print(3.twice())
+        print((3).twice())
         print(len("ab"))
         print("ab".len())
         return 0

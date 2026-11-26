@@ -3,6 +3,7 @@ package lumos.standard.lowering
 import lumos.ast.*
 import lumos.ast.core.*
 import lumos.core.passes.CoreRewrite
+import lumos.shared.RationalNumber
 import lumos.core.passes.CoreWalk
 import lumos.shared.diag.Span
 import java.math.BigInteger
@@ -243,7 +244,7 @@ class CoreEval(private val program: CoreProgram) {
 
         private fun evalExpr(e: CoreExpr): CVal = when (e) {
             is CoreIntLit -> CVal.I(e.value, e.type as? SemaType.Bits ?: bitsOf(e.type, e.span))
-            is CoreFloatLit -> CVal.F(e.value)
+            is CoreFloatLit -> CVal.F(e.value.toDouble())
             is CoreBoolLit -> CVal.B(e.value)
             is CoreCharLit -> CVal.C(e.value)
             is CoreZeroExpr -> CVal.I(BigInteger.ZERO, bitsOf(e.type, e.span))
@@ -829,7 +830,7 @@ class CoreEval(private val program: CoreProgram) {
 
         private fun literalOf(v: CVal, type: SemaType, span: Span): CoreExpr = when (v) {
             is CVal.I -> CoreIntLit(v.v, null, type, span)
-            is CVal.F -> CoreFloatLit(v.v, null, type, span)
+            is CVal.F -> CoreFloatLit(RationalNumber.fromDouble(v.v), null, type, span)
             is CVal.B -> CoreBoolLit(v.v, type, span)
             is CVal.C -> CoreCharLit(v.v, type, span)
             is CVal.S -> CoreStringLit(v.v, type, span)

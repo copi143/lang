@@ -811,6 +811,7 @@ class AstBuilder {
         // (不再 error() 崩溃——lenient 装载下会拖垮其余声明的检查)。
         is NumLit.Int -> Pattern.Invalid("match 模式字面量不支持类型后缀 '${n.tag}(第一版只支持无后缀的 i32)", span)
         is NumLit.Flt -> Pattern.Invalid("match 模式字面量不支持浮点(${n.value})", span)
+        is NumLit.Imaginary -> Pattern.Invalid("match 模式字面量不支持虚数/四元数 '${n.kind}'", span)
         is NumLit.Bad -> Pattern.Invalid("match 模式字面量不合法：${n.reason}", span)
     }
 
@@ -828,6 +829,7 @@ class AstBuilder {
         when (val n = NumberLiterals.parse(raw)) {
             is NumLit.Int -> IntLit(n.value, n.tag, span)
             is NumLit.Flt -> FloatLit(n.value, n.tag, span)
+            is NumLit.Imaginary -> UnsupportedExpr("暂不支持虚数/四元数字面量 '${n.kind}'：$raw", span)
             is NumLit.Bad -> UnsupportedExpr(n.reason, span)
         }
 

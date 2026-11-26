@@ -20,7 +20,7 @@ internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (ex
         else LowConstWide(expr.value, ctx.requireInt(expr.type)),
         false,
     )
-    is CoreFloatLit -> LV(LowConstFloat(expr.value, ctx.requireFloat(expr.type)), false)
+    is CoreFloatLit -> LV(LowConstFloat(expr.value.toDouble(), ctx.requireFloat(expr.type)), false)
     is CoreBoolLit -> LV(LowConstInt(if (expr.value) 1L else 0L, LowI1), false)
     is CoreCharLit -> LV(LowConstInt(expr.value.toLong(), ctx.requireInt(expr.type)), false)
 

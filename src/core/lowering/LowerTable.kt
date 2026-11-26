@@ -71,7 +71,7 @@ internal fun CoreToLow.FunctionLowering.tableCellValue(
         }
         is BoolLit -> LowConstInt(if (v.value) 1L else 0L, if (sema == SemaType.Bool) LowI1 else LowI32)
         is CharLit -> LowConstInt(v.value.toLong(), LowI32)
-        is FloatLit -> LowConstFloat(v.value, ctx.lowTypeOf(sema) as? LowType.Float ?: LowF64)
+        is FloatLit -> LowConstFloat(v.value.toDouble(), ctx.lowTypeOf(sema) as? LowType.Float ?: LowF64)
         is StringLit -> {
             val g = internString(v.value)
             val t = builder.temp(objPtr)

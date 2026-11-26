@@ -30,8 +30,11 @@ sealed interface NumLit {
     /** 十进制/进制整数;tag 为 ' 后缀(null = 未写);值任意精度。 */
     data class Int(val value: BigInteger, val tag: String?) : NumLit
 
-    /** 浮点(带点，或无点浮点后缀 456'f32 = 456.0)。 */
-    data class Flt(val value: Double, val tag: String?) : NumLit
+    /** 浮点(带点，或无点浮点后缀 456'f32 = 456.0)。编译期用 RationalNumber 精确存储，只在降级到 f32/f64 时舍入。 */
+    data class Flt(val value: RationalNumber, val tag: String?) : NumLit
+
+    /** 虚数/四元数字面量(仅解析，编译期拒绝):kind 为 i/j/k，value 精确为有理数。 */
+    data class Imaginary(val kind: Char, val value: RationalNumber, val tag: String?) : NumLit
 
     /** 文本不合法或数值不可表示;reason 面向使用者，可直接进入诊断。 */
     data class Bad(val reason: String) : NumLit
@@ -74,9 +77,9 @@ object NumberLiterals {
                 }
                 // 位模式按无符号解释(0xC000… 的高位符号位是数据,不是符号)。
                 val bits = digits.toULongOrNull(16)?.toLong() ?: return bad(raw, "位模式超出表示范围")
-                val v = if (width == 32) Float.fromBits(bits.toInt()).toDouble() else Double.fromBits(bits)
-                if (prefix == 'F') return bad(raw, "前缀请用小写 f'(已识别为 $v)")
-                return NumLit.Flt(v, if (width == 32) "f32" else "f64")
+                val rational = if (width == 32) RationalNumber.fromFloat(Float.fromBits(bits.toInt())) else RationalNumber.fromDouble(Double.fromBits(bits))
+                if (prefix == 'F') return bad(raw, "前缀请用小写 f'(已识别为 ${rational.toDouble()})")
+                return NumLit.Flt(rational, if (width == 32) "f32" else "f64")
             }
 
             val (base, label) = when (prefix.lowercaseChar()) {
@@ -88,7 +91,33 @@ object NumberLiterals {
             val stripped =
                 stripSeparators(raw.substring(2, digitEnd)) ?: return bad(raw, "'_' 分隔符必须夹在数字位之间")
             if (stripped.isEmpty()) return bad(raw, "进制位部分为空")
-            if (stripped.any { Character.digit(it, base) < 0 }) return bad(raw, "存在非法${label}位")
+
+            val dotIdx = stripped.indexOf('.')
+            if (dotIdx >= 0) {
+                // 进制小数（如 h'123.456'f32 / b'1.1'f64），精确化为 RationalNumber 后再舍入
+                if (stripped.indexOf('.', dotIdx + 1) >= 0) return bad(raw, "小数点至多一个：$raw")
+                if (dotIdx == 0) return bad(raw, "小数点前必须有数字（如 0.1）：$raw")
+                val intStr = stripped.substring(0, dotIdx)
+                val fracStr = stripped.substring(dotIdx + 1)
+                if (intStr.any { Character.digit(it, base) < 0 }) return bad(raw, "存在非法${label}位：$raw")
+                if (fracStr.any { Character.digit(it, base) < 0 }) return bad(raw, "存在非法${label}位：$raw")
+                if (intStr.isEmpty() && fracStr.isEmpty()) return bad(raw, "进制位部分为空：$raw")
+
+                val intValue = if (intStr.isEmpty()) BigInteger.ZERO else bigIntOf(intStr, base) ?: return bad(raw, "整数部分超出 65536 位表示上限：$raw")
+                val fracValue = if (fracStr.isEmpty()) BigInteger.ZERO else bigIntOf(fracStr, base) ?: return bad(raw, "小数部分超出 65536 位表示上限：$raw")
+
+                val scale = BigInteger.valueOf(base.toLong()).pow(fracStr.length)
+                val rational = RationalNumber.of(intValue * scale + fracValue, scale)
+                if (rational.toDouble().isInfinite()) return bad(raw, "浮点数超出 f64 表示范围：$raw")
+
+                if (prefix.isUpperCase()) {
+                    return bad(raw, "进制前缀请用小写 ${prefix.lowercaseChar()}'(已识别为 ${rational.toDouble()})")
+                }
+                return NumLit.Flt(rational, tag)
+            }
+
+            // 整数进制（原有逻辑）
+            if (stripped.any { Character.digit(it, base) < 0 }) return bad(raw, "存在非法${label}位：$raw")
             // 任意精度直接构造;65536 位上限防御病态字面量
             // (LLVM 整型位宽上限 2^23,取安全下界)。
             val value = bigIntOf(stripped, base) ?: return bad(raw, "整数超出 65536 位表示上限")
@@ -100,8 +129,65 @@ object NumberLiterals {
 
         // ---- 十进制:至多一个点(词法已保证点后是数字);f 后缀/指数段 = 浮点 ----
         val body = if (tag == null) raw else raw.substring(0, q)
+        if (body.startsWith('.')) return bad(raw, "小数点前必须有数字（如 0.1）：$raw")
+
+        // 虚数/四元数标记 i/j/k(十进制仅):1i / 1.5j / 2k / 1i'i32
+        val imagKind = body.lastOrNull()?.takeIf { it in setOf('i', 'j', 'k') }
+        if (imagKind != null) {
+            val numStr = body.dropLast(1)
+            if (numStr.isEmpty()) return bad(raw, "虚数字面量缺少数字部分：$raw")
+            val dotCount = numStr.count { it == '.' }
+            if (dotCount > 1) return bad(raw, "小数点至多一个：$raw")
+            val sepNum = stripSeparators(numStr) ?: return bad(raw, "'_' 分隔符必须夹在数字位之间：$raw")
+            val stripped = sepNum.replace(".", "")
+            if (stripped.any { it !in '0'..'9' }) {
+                val c = stripped.first { it !in '0'..'9' }
+                return bad(raw, "非法十进制位 '$c'(进制请用 b'/o'/h' 前缀)：$raw")
+            }
+            val rational = if (dotCount == 1) RationalNumber.parse(sepNum) else RationalNumber.of(BigInteger(stripped))
+            return NumLit.Imaginary(imagKind, rational, tag)
+        }
+
+        // 循环小数 r 标记（与 p/n 指数互斥）:0.1r6 → 1/6, 0.r3 → 1/3, 12.34r56 → 12+3422/9900
+        val rIdx = body.indexOfFirst { it == 'r' || it == 'R' }
+        if (rIdx >= 0) {
+            val marker = body[rIdx]
+            val beforeR = body.substring(0, rIdx)
+            val repeating = body.substring(rIdx + 1)
+            if (repeating.isEmpty() || repeating.any { it !in '0'..'9' }) {
+                return bad(raw, "循环节必须是非空数字：$raw")
+            }
+            val dotIdx = beforeR.indexOf('.')
+            if (dotIdx < 0) return bad(raw, "循环小数需要小数点（如 0.1r6）：$raw")
+            val intPartStr = beforeR.substring(0, dotIdx)
+            val fracNonRep = beforeR.substring(dotIdx + 1)
+            if (intPartStr.any { it !in '0'..'9' } || fracNonRep.any { it !in '0'..'9' }) {
+                return bad(raw, "小数部分含非法字符：$raw")
+            }
+            val m = fracNonRep.length
+            val n = repeating.length
+            val nr = if (fracNonRep.isEmpty()) "0" else fracNonRep
+            val nrr = fracNonRep + repeating
+            val numerator = BigInteger(nrr) - BigInteger(nr)
+            val denominator = BigInteger.TEN.pow(m + n) - BigInteger.TEN.pow(m)
+            val intPart = if (intPartStr.isEmpty()) BigInteger.ZERO else BigInteger(intPartStr)
+            val rational = RationalNumber.of(intPart * denominator + numerator, denominator)
+            if (marker == 'R') return bad(raw, "循环标记请用小写 r：$raw")
+            if (rational.toDouble().isInfinite()) return bad(raw, "浮点数超出 f64 表示范围：$raw")
+            return NumLit.Flt(rational, tag)
+        }
+
         val dot = body.count { it == '.' }
         if (dot > 1) return bad(raw, "小数点至多一个")
+        // 数字字面量不能直接接点运算符，如 3.twice 会被词法吞为一个 NUM token；
+        // 正确写法是 (3).twice，把数字括起来再取成员。
+        if (dot == 1) {
+            val dotIdx = body.indexOf('.')
+            val afterDot = body.substring(dotIdx + 1)
+            if (afterDot.isNotEmpty() && afterDot.first().isLetter()) {
+                return bad(raw, "数字字面量不能直接接点运算符，请写成 (3).twice 这种形式：$raw")
+            }
+        }
         // 分隔符剥除只动 '_':点与指数符号必须保留给浮点值解析(1_000.5 → 1000.5)。
         val sepBody = stripSeparators(body) ?: return bad(raw, "'_' 分隔符必须夹在数字位之间")
         // 指数:p(正)/n(负)即指数标记,其后全是数字;凡有指数即浮点。
@@ -117,14 +203,14 @@ object NumberLiterals {
             if (mantissa.isEmpty() || mantissa.any { it !in '0'..'9' && it != '.' }) {
                 return bad(raw, "指数前必须是(可带点的)数字尾数")
             }
-            // 值经 e 形态重建后交给 toDouble(10 的幂由标准库精确处理)。
+            // 值经 e 形态重建后交给 RationalNumber.parse(10 的幂由标准库精确处理)。
             val rebuilt = mantissa + "e" + (if (marker == 'n' || marker == 'N') "-" else "") + expDigits
-            val v = rebuilt.toDoubleOrNull() ?: return bad(raw, "浮点数不合法")
-            if (v.isInfinite()) return bad(raw, "浮点数超出 f64 表示范围")
+            val rational = RationalNumber.parseOrNull(rebuilt) ?: return bad(raw, "浮点数不合法")
+            if (rational.toDouble().isInfinite()) return bad(raw, "浮点数超出 f64 表示范围")
             if (marker == 'P' || marker == 'N') {
-                return bad(raw, "指数请用小写 ${marker.lowercaseChar()}(已识别为 $v)")
+                return bad(raw, "指数请用小写 ${marker.lowercaseChar()}(已识别为 ${rational.toDouble()})")
             }
-            return NumLit.Flt(v, tag)
+            return NumLit.Flt(rational, tag)
         }
         val floatShape = dot == 1 || (tag != null && tag.first() == 'f')
         val strippedAll = sepBody.replace(".", "")
@@ -138,9 +224,9 @@ object NumberLiterals {
             }
         }
         if (floatShape) {
-            val v = sepBody.toDoubleOrNull() ?: return bad(raw, "浮点数不合法")
-            if (v.isInfinite()) return bad(raw, "浮点数超出 f64 表示范围")
-            return NumLit.Flt(v, tag)
+            val rational = RationalNumber.parseOrNull(sepBody) ?: return bad(raw, "浮点数不合法")
+            if (rational.toDouble().isInfinite()) return bad(raw, "浮点数超出 f64 表示范围")
+            return NumLit.Flt(rational, tag)
         }
         return NumLit.Int(bigIntOf(strippedAll, 10) ?: return bad(raw, "整数超出 65536 位表示上限"), tag)
     }
@@ -176,7 +262,7 @@ object NumberLiterals {
 
     /** 整数值按后缀族分派:f 族 → 无点浮点(值转 Double);其余透传,Check 定型。 */
     private fun lit(value: BigInteger, tag: String?): NumLit =
-        if (tag != null && tag.first() == 'f') NumLit.Flt(value.toDouble(), tag) else NumLit.Int(value, tag)
+        if (tag != null && tag.first() == 'f') NumLit.Flt(RationalNumber.of(value), tag) else NumLit.Int(value, tag)
 }
 
 /**

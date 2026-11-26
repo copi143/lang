@@ -116,7 +116,7 @@ class GenericTest : LumosTest() {
     fun ufcsOnGenericFunction() = this run """
     fun sealed[T](v: T, salt: i32) -> i32 { return salt }
     act main -> i32 {
-        print(5.sealed(9))
+        print((5).sealed(9))
         return 0
     }
     """ expect "9\n"

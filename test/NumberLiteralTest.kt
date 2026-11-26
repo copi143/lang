@@ -4,6 +4,7 @@ import lumos.entry.Compiler
 import lumos.shared.diag.Category
 import lumos.shared.NumLit
 import lumos.shared.NumberLiterals
+import lumos.shared.RationalNumber
 import lumos.shared.diag.CompileError
 import kotlin.test.assertFailsWith
 import kotlin.test.Test
@@ -50,19 +51,19 @@ class NumberLiteralTest : LumosTest() {
 
     @Test
     fun floatWithoutSuffix() {
-        assertEquals(NumLit.Flt(1.5, null), NumberLiterals.parse("1.5"))
+        assertEquals(NumLit.Flt(RationalNumber.of(3, 2), null), NumberLiterals.parse("1.5"))
     }
 
     @Test
     fun floatWithSuffix() {
-        assertEquals(NumLit.Flt(2.0, "f64"), NumberLiterals.parse("2.0'f64"))
+        assertEquals(NumLit.Flt(RationalNumber.of(2), "f64"), NumberLiterals.parse("2.0'f64"))
     }
 
     @Test
     fun dotlessFloatLiterals() {
         // 无点浮点:f 后缀即浮点形态(456'f32 = 456.0f32),进制按值转(0xDEF = 3567.0)。
-        assertEquals(NumLit.Flt(456.0, "f32"), NumberLiterals.parse("456'f32"))
-        assertEquals(NumLit.Flt(3567.0, "f32"), NumberLiterals.parse("h'def'f32"))
+        assertEquals(NumLit.Flt(RationalNumber.of(456), "f32"), NumberLiterals.parse("456'f32"))
+        assertEquals(NumLit.Flt(RationalNumber.of(3567), "f32"), NumberLiterals.parse("h'def'f32"))
     }
 
     @Test
@@ -79,7 +80,7 @@ class NumberLiteralTest : LumosTest() {
         assertEquals(NumLit.Int(java.math.BigInteger.valueOf(1000000L), null), NumberLiterals.parse("1_000_000"))
         assertEquals(NumLit.Int(java.math.BigInteger.valueOf(170L), null), NumberLiterals.parse("b'1010_1010"))
         assertEquals(NumLit.Int(java.math.BigInteger.valueOf(233832242L), null), NumberLiterals.parse("h'deff_f32"))
-        assertEquals(NumLit.Flt(1000.5, "f64"), NumberLiterals.parse("1_000.5'f64"))
+        assertEquals(NumLit.Flt(RationalNumber.of(2001, 2), "f64"), NumberLiterals.parse("1_000.5'f64"))
     }
 
     @Test
@@ -194,7 +195,7 @@ class NumberLiteralTest : LumosTest() {
     fun radixSeparatorIsNotSuffix() {
         // 用户示例:h'def_f32(分隔符,0xDEFF32)与 h'def'f32(后缀,3567.0)是两个不同的值。
         assertEquals(NumLit.Int(java.math.BigInteger.valueOf(14614322L), null), NumberLiterals.parse("h'def_f32"))
-        assertEquals(NumLit.Flt(3567.0, "f32"), NumberLiterals.parse("h'def'f32"))
+        assertEquals(NumLit.Flt(RationalNumber.of(3567), "f32"), NumberLiterals.parse("h'def'f32"))
     }
 
     @Test
@@ -249,5 +250,107 @@ class NumberLiteralTest : LumosTest() {
             Compiler().emitLlvm("act main -> i32 { val x = match 1 { b'102 => 1 _ => 0 }; return x }")
         }
         assertTrue(e2.message.orEmpty().contains("非法二进制位"))
+    }
+
+    // ----- 虚数/四元数字面量:仅解析，编译拒绝 -----
+
+    @Test
+    fun imaginaryLiteralParses() {
+        assertEquals(NumLit.Imaginary('i', RationalNumber.ONE, null), NumberLiterals.parse("1i"))
+        assertEquals(NumLit.Imaginary('j', RationalNumber.of(3, 2), null), NumberLiterals.parse("1.5j"))
+        assertEquals(NumLit.Imaginary('k', RationalNumber.of(7), null), NumberLiterals.parse("7k"))
+    }
+
+    @Test
+    fun imaginaryLiteralWithSuffixParses() {
+        assertEquals(NumLit.Imaginary('i', RationalNumber.ONE, "i32"), NumberLiterals.parse("1i'i32"))
+        assertEquals(NumLit.Imaginary('j', RationalNumber.of(2), "f64"), NumberLiterals.parse("2j'f64"))
+        assertEquals(NumLit.Imaginary('k', RationalNumber.of(3), "u64"), NumberLiterals.parse("3k'u64"))
+    }
+
+    @Test
+    fun imaginaryLiteralRejectedInCompile() {
+        val e = assertFailsWith<CompileError> {
+            Compiler().emitLlvm("act main -> i32 { val x = 1i; return 0 }")
+        }
+        assertTrue(e.message.orEmpty().contains("暂不支持虚数/四元数字面量"))
+    }
+
+    @Test
+    fun imaginaryLiteralRejectedInPattern() {
+        val e = assertFailsWith<CompileError> {
+            Compiler().emitLlvm("act main -> i32 { val x = match 1 { 1i => 1 _ => 0 }; return x }")
+        }
+        assertTrue(e.message.orEmpty().contains("不支持虚数/四元数"))
+    }
+
+    // ----- 进制小数:h'123.456'f32 / b'1.1'f64 -----
+
+    @Test
+    fun radixFloatLiteralWithSuffix() {
+        // 0x123 = 291, 0x456 = 1110, scale = 16^3 = 4096 -> 291.27099609375
+        assertEquals(NumLit.Flt(RationalNumber.of(1193046, 4096), "f32"), NumberLiterals.parse("h'123.456'f32"))
+        assertEquals(NumLit.Flt(RationalNumber.of(3, 2), "f64"), NumberLiterals.parse("b'1.1'f64"))
+        assertEquals(NumLit.Flt(RationalNumber.of(1, 2), null), NumberLiterals.parse("h'0.8"))
+    }
+
+    @Test
+    fun radixFloatLiteralRejectsInvalid() {
+        assertTrue(NumberLiterals.parse("h'g.1'f32") is NumLit.Bad)
+        assertTrue(NumberLiterals.parse("h'1.2.3'f32") is NumLit.Bad)
+        assertTrue(NumberLiterals.parse("b'1.2'f64") is NumLit.Bad)
+        assertTrue(NumberLiterals.parse("h'.'f32") is NumLit.Bad)
+    }
+
+    @Test
+    fun radixFloatLiteralEndToEnd() {
+        // f32 会被舍入，不检查精确打印值，只保证编译通过
+        Compiler().emitLlvm("""
+        act main -> i32 {
+            val f = h'123.456'f32
+            val b = b'1.1'f64
+            print(f); print(b)
+            return 0
+        }
+        """)
+    }
+
+    // ----- 循环小数 r 标记:0.1r6 → 1/6 -----
+
+    @Test
+    fun repeatingDecimalParses() {
+        // 0.r3 = 3/9 = 1/3
+        assertEquals(NumLit.Flt(RationalNumber.of(1, 3), null), NumberLiterals.parse("0.r3"))
+        // 0.1r6 = (16-1)/(100-10) = 15/90 = 1/6
+        assertEquals(NumLit.Flt(RationalNumber.of(1, 6), null), NumberLiterals.parse("0.1r6"))
+        // 12.34r56 = 12 + (3456-34)/(10000-100) = 12 + 3422/9900
+        assertEquals(NumLit.Flt(RationalNumber.of(122222, 9900), null), NumberLiterals.parse("12.34r56"))
+    }
+
+    @Test
+    fun repeatingDecimalWithSuffix() {
+        assertEquals(NumLit.Flt(RationalNumber.of(1, 3), "f64"), NumberLiterals.parse("0.r3'f64"))
+        assertEquals(NumLit.Flt(RationalNumber.of(1, 6), "f32"), NumberLiterals.parse("0.1r6'f32"))
+    }
+
+    @Test
+    fun repeatingDecimalRejectsInvalid() {
+        assertTrue(NumberLiterals.parse("0.r") is NumLit.Bad)                              // 循环节为空
+        assertTrue(NumberLiterals.parse("0.1ra") is NumLit.Bad)                              // 循环节含非法字符
+        assertTrue(NumberLiterals.parse("b'1r1") is NumLit.Bad)                              // 进制下不支持循环小数
+        assertTrue(NumberLiterals.parse("0.1r6'f32'f64") is NumLit.Bad)                      // 双后缀
+    }
+
+    @Test
+    fun repeatingDecimalEndToEnd() {
+        // 只保证编译通过，浮点打印精度不做断言
+        Compiler().emitLlvm("""
+        act main -> i32 {
+            val x = 0.r3'f64
+            val y = 0.1r6'f64
+            print(x); print(y)
+            return 0
+        }
+        """)
     }
 }
