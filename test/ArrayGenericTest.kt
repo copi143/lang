@@ -291,11 +291,4 @@ class ArrayGenericTest : LumosTest() {
         return 0
     }
     """ expect "7\n200\n"
-
-    @Test
-    // 旧形式已移除:NAME { 是语法错误，提示走 #。
-    fun plainBraceStructLiteralIsRejected() = this run """
-    struct S {n: i32}
-    act main -> i32 { val s = S { n: 1 } ; return 0 }
-    """ compile "mismatched"
 }

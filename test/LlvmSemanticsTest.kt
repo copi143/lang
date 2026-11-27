@@ -124,7 +124,7 @@ class LlvmSemanticsTest {
     fun flatStructVarWriteback() {
         runs(
             """
-            struct Point {x: i32, y: i32}
+            struct Point { x: i32, y: i32 }
             fun add(var p: Point, n: i32) {
                 p.x = p.x + n
                 p.y = p.y + n

@@ -76,7 +76,7 @@ class TypeTest : LumosTest() {
 
     @Test
     fun structContentEq() = this run """
-    struct Point {x: i32, y: i32}
+    struct Point { x: i32, y: i32 }
     act main() -> i32 {
         val a = Point#{ x: 1, y: 2 }
         val b = Point#{ x: 1, y: 2 }

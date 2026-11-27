@@ -134,24 +134,22 @@ class EnumTableTest : LumosTest() {
 
     @Test
     fun duplicateRowNameIsRejected() = this run """
-                enum E {
-                  [name: enum, code: i32],
-                  [A, 1],
-                  [A, 2],
+    enum E {
+        [name: enum, code: i32],
+        [A, 1],
+        [A, 2],
     }
-
-                act main -> i32 { return 0 }
-    """ compile "重复的变体 A"
+    act main -> i32 { return 0 }
+    """ compile "重复的行 A"
 
     @Test
     fun duplicateTypeNameIsRejected() = this run """
-                variant E {a}
-                enum E {
-                  [name: enum, code: i32],
-                  [A, 1],
+    variant E {a}
+    enum E {
+        [name: enum, code: i32],
+        [A, 1],
     }
-
-                act main -> i32 { return 0 }
+    act main -> i32 { return 0 }
     """ compile "重复的类型 E"
 
     @Test

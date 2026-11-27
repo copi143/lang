@@ -57,6 +57,8 @@ object LayoutCheck {
                 val header = node.tableHeader().firstOrNull()
                 if (header != null) {
                     checkRegion("enum 表头", header.start, header.stop, tokens, diagnostics)
+                    // 表头内部也是声明层逗号列表:列与列之间必须用逗号分隔
+                    checkMemberSeparators("enum 表头", header.children.filterIsInstance<ParserRuleContext>(), tokens, diagnostics)
                 }
                 if (node.tableRow().isNotEmpty()) {
                     checkRegion("enum 行", header?.stop, node.stop, tokens, diagnostics)

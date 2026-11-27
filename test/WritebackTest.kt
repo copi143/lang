@@ -6,7 +6,7 @@ import kotlin.test.Test
 class WritebackTest : LumosTest() {
     @Test
     fun funVarCopyFirstOnFail() = this run """
-    struct Point {x: i32, y: i32}
+    struct Point { x: i32, y: i32 }
     variant Err {boom}
     fun bump(var p: Point) -> i32 or Err {
         p.x = p.x + 1
@@ -23,7 +23,7 @@ class WritebackTest : LumosTest() {
 
     @Test
     fun funVarCopyFirstOnSuccess() = this run """
-    struct Point {x: i32, y: i32}
+    struct Point { x: i32, y: i32 }
     variant Err {boom}
     fun bump(var p: Point) -> i32 or Err {
         p.x = p.x + 1
@@ -53,7 +53,7 @@ class WritebackTest : LumosTest() {
 
     @Test
     fun failableFunVarParamSkipsCow() = this run """
-    struct Point {x: i32, y: i32}
+    struct Point { x: i32, y: i32 }
     variant Err {boom}
     fun bump(var p: Point) -> i32 or Err {
         p.x = p.x + 1
@@ -70,7 +70,7 @@ class WritebackTest : LumosTest() {
 
     @Test
     fun failableFlatVarParamRollbackOnFail() = this run """
-    struct Point {x: i32, y: i32}
+    struct Point { x: i32, y: i32 }
     variant Err {boom}
     fun bump(var p: Point) -> i32 or Err {
         p.x = p.x + 1
@@ -102,7 +102,7 @@ class WritebackTest : LumosTest() {
 
     @Test
     fun failableFailBeforeWriteDropsClone() = this run """
-    struct Point {x: i32, y: i32}
+    struct Point { x: i32, y: i32 }
     variant Err {boom}
     fun bump(var p: Point, n: i32) -> i32 or Err {
         if n == 0 { fail boom }
@@ -121,7 +121,7 @@ class WritebackTest : LumosTest() {
 
     @Test
     fun failableNoWriteDropsClone() = this run """
-    struct Point {x: i32, y: i32}
+    struct Point { x: i32, y: i32 }
     variant Err {boom}
     fun readx(p: Point) -> i32 or Err {
         if p.x < 0 { fail boom }

@@ -1,6 +1,7 @@
 package lumos
 
 import lumos.entry.Compiler
+import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 
@@ -11,9 +12,8 @@ class LowAuditRegressionTest {
             val ir = Compiler().emitLlvmViaLow(src, "$name.lm")
             val dir = Files.createTempDirectory("audit")
             try {
-                java.io.File(dir.toFile(), "o.ll").writeText(ir)
-                java.io.File(dir.toFile(), "rt.c")
-                    .writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
+                File(dir.toFile(), "o.ll").writeText(ir)
+                File(dir.toFile(), "rt.c").writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
                 val p = ProcessBuilder(
                     "clang",
                     "-std=c11",

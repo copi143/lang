@@ -13,7 +13,7 @@ class ContractTest : LumosTest() {
     contract Show {
         show(a: Self) -> string
     }
-    struct Point {x: i32, y: i32}
+    struct Point { x: i32, y: i32 }
     fun Show.show(a: Point) -> string { return "pt" }
     fun Show.show(a: string) -> string { return "str" }
     act main -> i32 {
@@ -158,8 +158,13 @@ class ContractTest : LumosTest() {
     }
 
     @Test
-    fun qualifiedCallNeedsExistingImpl() = this run "contract A { foo(a: Self) -> i32 }\nstruct X {v: i32}\n" +
-                "act main -> i32 { print(A.foo(X#{ v: 0 })) ; return 0 }" compile "X 未实现 A:foo(Self) -> i32(限定式调用需要既有实现)"
+    fun qualifiedCallNeedsExistingImpl() {
+        this run """
+        contract A { foo(a: Self) -> i32 }
+        struct X {v: i32}
+        act main -> i32 { print(A.foo(X#{ v: 0 })) ; return 0 }
+        """ compile "X 未实现 A:foo(Self) -> i32(限定式调用需要既有实现)"
+    }
 
     @Test
     fun dependencyAndPathErrors() {
@@ -175,7 +180,7 @@ class ContractTest : LumosTest() {
     contract Pick { pick(a: i32, b: Self) -> bool }
     contract Make { from_i32(x: i32) -> Self }
     contract Show { show(a: Self) -> string }
-    struct Point {x: i32, y: i32}
+    struct Point { x: i32, y: i32 }
     fun Pick.pick(a: i32, b: Point) -> bool = b.x > a
     fun Make.from_i32(x: i32) -> Point = Point#{ x: x, y: 0 }
     fun Show.show(a: Point) -> string = "pt"
@@ -219,7 +224,7 @@ class ContractTest : LumosTest() {
     fun constrainedDispatchAllForms() = this run """
     contract Show { show(a: Self) -> string }
     contract Make { from_i32(x: i32) -> Self }
-    struct Point {x: i32, y: i32}
+    struct Point { x: i32, y: i32 }
     fun Show.show(a: Point) -> string = "pt"
     fun Show.show(a: string) -> string = "str"
     fun Make.from_i32(x: i32) -> Point = Point#{ x: x, y: 0 }

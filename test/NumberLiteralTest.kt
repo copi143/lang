@@ -101,7 +101,7 @@ class NumberLiteralTest : LumosTest() {
     @Test
     fun intOverflowIsDiagnostic() {
         // 1e20 装不进 i64:有限后缀按目标域点名(类型错误,不再是解析层的量级拒绝)。
-        val d = this run "act main -> i32 { val x = 99999999999999999999'i64; return 0 }" compile "超出 i64 值域"
+        val d = this run "act main -> i32 { val x = 99999999999999999999'i64; return 0 }" compileDiagnostic "超出 i64 值域"
         assertEquals(Category.Type, d.category)
     }
 

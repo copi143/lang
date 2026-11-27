@@ -2,9 +2,9 @@ package lumos
 
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
-import kotlin.test.assertFailsWith
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 绑定与别名：val/var/mut/COW 的语义运行结果与排他规则报错。 */
@@ -55,9 +55,9 @@ class BindTest : LumosTest() {
     }
     """ expect "1\n188\n4\n42\n7\n5\n"
 
+    // 下标含调用:防双求值拒绝;fun 里的盒复合写:效果门。
     @Test
     fun compoundAssignmentGuards() {
-        // 下标含调用:防双求值拒绝;fun 里的盒复合写:效果门。
         this run """
         act idx() -> i32 { return 1 }
         act main() -> i32 {
@@ -76,9 +76,9 @@ class BindTest : LumosTest() {
         """ compile "fun 不能写身份对象"
     }
 
+    // mut 绑定退役:mut 只剩 mut(T) 类型与 mut(v) 构造(要求括号)。
     @Test
     fun mutBindingIsRetired() {
-        // mut 绑定退役:mut 只剩 mut(T) 类型与 mut(v) 构造(要求括号)。
         val err = assertFailsWith<CompileError> {
             Compiler().emitLlvm("act main -> i32 { mut a = 1 ; return 0 }")
         }
@@ -88,7 +88,7 @@ class BindTest : LumosTest() {
     @Test
     fun valCannotWriteField() {
         val src = """
-            struct Point {x: i32, y: i32}
+            struct Point { x: i32, y: i32 }
             act main() -> i32 {
                 val a = Point#{ x: 1, y: 2 }
                 a.x = 3
@@ -129,7 +129,7 @@ class BindTest : LumosTest() {
 
     @Test
     fun valAliasFlatCopies() = this run """
-    struct Point {x: i32, y: i32}
+    struct Point { x: i32, y: i32 }
     act main() -> i32 {
         var a = Point#{ x: 1, y: 2 }
         val b = a

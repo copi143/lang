@@ -42,14 +42,12 @@ class ErrorHandlingTest : LumosTest() {
 
     @Test
     fun orOnBoolIsError() {
-        val src = """
-            act main() -> i32 {
-                val x = true or false
-                return 0
-            }
-        """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
-        assertTrue(err.diagnostics.any { it.message.contains("or 只能用于 T or E") })
+        this run """
+        act main() -> i32 {
+            val x = true or false
+            return 0
+        }
+        """ compile "or 只能用于 T or E"
     }
 
     @Test
@@ -113,7 +111,7 @@ class ErrorHandlingTest : LumosTest() {
 
     @Test
     fun resultConstructorRequiresContext() {
-        val d = this run "act main -> i32 { val r = Result.ok(1) }" compile "Result 构造需要"
+        val d = this run "act main -> i32 { val r = Result.ok(1) }" compileDiagnostic "Result 构造需要"
         assertEquals(Category.Result, d.category)
     }
 }

@@ -53,7 +53,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun lambdaCannotBeStoredAsActWhenContextExpectsFun() {
-        val d = this run "fun higher(f: fun(i32) -> i32) -> i32 { return f(1) }\nact main -> i32 { val r = higher({ x: i32 -> print(x)\n x }); return 0 }" compile "fun 不能调用 act"
+        val d = this run "fun higher(f: fun(i32) -> i32) -> i32 { return f(1) }\nact main -> i32 { val r = higher({ x: i32 -> print(x)\n x }); return 0 }" compileDiagnostic "fun 不能调用 act"
         assertEquals(Category.Effect, d.category)
     }
 
@@ -73,7 +73,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun lambdaCannotCaptureVar() {
-        val d = this run "act main -> i32 { var x = 10; val f = { y: i32 -> x + y }; val r = f(5); print(r); return 0 }" compile "lambda 只能捕获 val 绑定"
+        val d = this run "act main -> i32 { var x = 10; val f = { y: i32 -> x + y }; val r = f(5); print(r); return 0 }" compileDiagnostic "lambda 只能捕获 val 绑定"
         assertEquals(Category.Unimplemented, d.category)
     }
 
@@ -208,7 +208,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun functionValuesCannotBeCompared() {
-        val d = this run "act main -> i32 { val f = { -> 1 }; val g = { -> 2 }; val b = f == g; return 0 }" compile "该类型不能用 == 比较内容"
+        val d = this run "act main -> i32 { val f = { -> 1 }; val g = { -> 2 }; val b = f == g; return 0 }" compileDiagnostic "该类型不能用 == 比较内容"
         assertEquals(Category.Type, d.category)
     }
 
@@ -252,7 +252,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun nonLocalExitLambdaCannotBeCalledImmediately() {
-        val d = this run "act main -> i32 { { -> return 5 }(); return 0 }" compile "带非局部 return/fail 的 lambda"
+        val d = this run "act main -> i32 { { -> return 5 }(); return 0 }" compileDiagnostic "带非局部 return/fail 的 lambda"
         assertEquals(Category.Unimplemented, d.category)
     }
 
@@ -269,7 +269,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun leaveOutsideLambdaRejected() {
-        val d = this run "act main -> i32 { leave 1 }" compile "leave 只能用在 lambda 里"
+        val d = this run "act main -> i32 { leave 1 }" compileDiagnostic "leave 只能用在 lambda 里"
         assertEquals(Category.Syntax, d.category)
     }
 
@@ -340,7 +340,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun storedLambdaWithNonLocalReturnRejected() {
-        val d = this run "act main -> i32 { val f = { x: i32 -> return x }; return 0 }" compile "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
+        val d = this run "act main -> i32 { val f = { x: i32 -> return x }; return 0 }" compileDiagnostic "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
         assertEquals(Category.Unimplemented, d.category)
     }
 
@@ -352,7 +352,7 @@ class LambdaTest : LumosTest() {
                     "    val h = Holder#{ f: { -> 0 } }\n" +
                     "    store(h, { -> return 1 })\n" +
                     "    return 0\n" +
-                    "}" compile "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
+                    "}" compileDiagnostic "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
         assertEquals(Category.Unimplemented, d.category)
     }
 }

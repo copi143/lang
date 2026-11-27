@@ -94,7 +94,7 @@ variant: NAME (LPAREN type RPAREN)?;
 // 数据表 enum：静态关联数据表，行即 variant；见 docs/enum-table.md。
 // 尾逗号的取舍由布局规则裁决(单行禁/多行必,见 LayoutCheck)。
 enumTableDecl: PUB? ENUM NAME LBRACE (tableHeader | tableRow | COMMA | nl)* RBRACE;
-tableHeader: LBRACK nameHeaderCol (COMMA tableCol)* COMMA? RBRACK;
+tableHeader: LBRACK nameHeaderCol (tableCol | COMMA tableCol)* COMMA? RBRACK;
 nameHeaderCol: NAME COLON ENUM;
 tableCol: NAME COLON tableColType tableAttr*;
 tableColType: NAME;

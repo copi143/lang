@@ -324,7 +324,7 @@ class ResultTest : LumosTest() {
     fun flatAndUnitPayloadsWork() {
         checkResult(
             """
-            struct Point {x: i32, y: i32}
+            struct Point { x: i32, y: i32 }
             variant Err {bad}
             fun point() -> Point or Err { return Point#{ x: 3, y: 4 } }
             fun done() -> Unit or Err { return }

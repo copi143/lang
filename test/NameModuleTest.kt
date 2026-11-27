@@ -294,7 +294,7 @@ act main -> i32 { return 0 }
     }
 
     @Test
-    fun duplicateStructIsRejected() = this run "struct Point {x: i32, y: i32}\nstruct Point {x: i32}\nact main -> i32 { return 0 }" compile "重复的结构体 Point"
+    fun duplicateStructIsRejected() = this run "struct Point { x: i32, y: i32 }\nstruct Point {x: i32}\nact main -> i32 { return 0 }" compile "重复的结构体 Point"
 
     @Test
     fun duplicateFunIsRejected() = this run "fun f() -> i32 { return 1 }\nfun f() -> i32 { return 2 }\nact main -> i32 { print(f()) }" compile "重复的函数 f"
@@ -306,7 +306,7 @@ act main -> i32 { return 0 }
     fun unknownStructIsRejected() = this run "act main -> i32 { val p = Nope#{ x: 1 } }" compile "未知结构体 Nope"
 
     @Test
-    fun structFieldNotFoundIsRejected() = this run "struct Point {x: i32, y: i32}\nact main -> i32 { val a = Point#{ x: 1, y: 2 } ; print(a.z) }" compile "Point 没有字段 z"
+    fun structFieldNotFoundIsRejected() = this run "struct Point { x: i32, y: i32 }\nact main -> i32 { val a = Point#{ x: 1, y: 2 } ; print(a.z) }" compile "Point 没有字段 z"
 
     @Test
     fun unknownVariantInMatchIsRejected() = this run """variant Err {boom}

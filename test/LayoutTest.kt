@@ -1,10 +1,8 @@
 package lumos
 
 import lumos.entry.Compiler
-import kotlin.test.assertFailsWith
 import kotlin.test.Test
 import kotlin.test.assertTrue
-import lumos.shared.diag.CompileError
 
 /** 声明层逗号列表的布局规范化：成员间必须逗号；闭合括号与最后内容同行禁
  *  尾逗号,闭合括号独立一行必须尾逗号。 */
@@ -19,7 +17,7 @@ class LayoutTest : LumosTest() {
             timeout
         }
         $main
-        """ compile "闭合括号独立一行时,必须以尾逗号结束"
+        """ compileDiagnostic "闭合括号独立一行时,必须以尾逗号结束"
         assertTrue(d.message.contains("variant 成员"))
     }
 
@@ -88,7 +86,7 @@ class LayoutTest : LumosTest() {
             timeout,
         }
         $main
-        """ compile "之间必须用逗号分隔"
+        """ compileDiagnostic "之间必须用逗号分隔"
         assertTrue(d.message.contains("variant 成员"))
     }
 
@@ -96,21 +94,21 @@ class LayoutTest : LumosTest() {
     fun multilineEnumRowsRequireTrailingComma() {
         val d = this run """
         enum E {
-          [name: enum, code: i32],
-          [A, 1],
-          [B, 2]
+            [name: enum, code: i32],
+            [A, 1],
+            [B, 2]
         }
         $main
-        """ compile "必须以尾逗号结束"
+        """ compileDiagnostic "必须以尾逗号结束"
         assertTrue(d.message.contains("enum 行"))
     }
 
     @Test
     fun multilineEnumHeaderCommaSeparatedInside() = this run """
     enum E {
-      [name: enum
-       code: i32],
-      [A, 1],
+        [name: enum
+         code: i32],
+        [A, 1],
     }
     $main
     """ compile "之间必须用逗号分隔"
@@ -129,141 +127,115 @@ class LayoutTest : LumosTest() {
     }
     """ compile "表达式在换行处被中断"
 
+    // val c = a 读到 a 即完整;下一行 + b 不是合法语句。
     @Test
-    fun leadingOperatorOnNextLineIsRejected() {
-        // val c = a 读到 a 即完整;下一行 + b 不是合法语句。
-        assertFailsWith<CompileError> {
-            Compiler().emitLlvm(
-                """
-                act main -> i32 {
-                    val a = 1
-                    val b = 2
-                    val c = a
-                            + b
-                    return 0
-                }
-                """.trimIndent(),
-            )
+    fun leadingOperatorOnNextLineIsRejected() = this compile """
+    act main -> i32 {
+        val a = 1
+        val b = 2
+        val c = a
+                + b
+        return 0
+    }
+    """ compile null
+
+    @Test
+    fun parenthesizedExpressionSpansLinesFreely() = this compile """
+    act main -> i32 {
+        val a = 1
+        val b = 2
+        val c = (a
+                + b)
+        print(c)
+        return 0
+    }
+    """ expect null
+
+    @Test
+    fun callAndIndexArgumentsSpanLinesInsideBrackets() = this compile """
+    fun add(a: i32, b: i32) -> i32 { return a + b }
+    act main -> i32 {
+        var xs = array(2)
+        xs[0] = add(1,
+                    2)
+        xs[1 +
+             0] = 5
+        print(xs[0] + xs[1])
+        return 0
+    }
+    """ expect null
+
+    @Test
+    fun structLiteralFieldsSpanLines() = this compile """
+    struct Point { x: i32,
+        y: i32 }
+    act main -> i32 {
+        val p = Point#{
+            x: 1,
+            y: 2,
         }
+        print(p.x + p.y)
+        return 0
     }
+    """ expect null
 
+    // 所有数值类型(i2..u65536 / f32/f64)与 char/bool 平等合法作 struct 字段:
+    // 构造、写入、读取走完整流程(Check→Layout→Core→Low,含 LowCheck)。
+    // 字段按真实宽度自然对齐存储，任意宽度构造/写入/读取三路径类型一致。
     @Test
-    fun parenthesizedExpressionSpansLinesFreely() {
-        Compiler().emitLlvm(
-            """
-            act main -> i32 {
-                val a = 1
-                val b = 2
-                val c = (a
-                        + b)
-                print(c)
-                return 0
-            }
-            """.trimIndent(),
-        )
+    fun allNumericFieldsRoundTrip() = this compile """
+    struct All {
+        a: i8,
+        b: i16,
+        c: i32,
+        d: i64,
+        e: i128,
+        f: u8,
+        g: u16,
+        h: u32,
+        i: u64,
+        j: u128,
+        w: i24,
+        v: i72,
+        x: u256,
+        fa: f32,
+        fb: f64,
     }
+    act main -> i32 {
+        var s = All#{ a: -1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10, w: 100, v: 200, x: 300, fa: 1.5'f32, fb: 2.5 }
+        s.b = 9
+        s.d = 44
+        val r1 = s.a
+        val r2 = s.b
+        val r3 = s.c
+        val r4 = s.d
+        val r5 = s.e
+        val r6 = s.f
+        val r7 = s.g
+        val r8 = s.h
+        val r9 = s.i
+        val r10 = s.j
+        val r11 = s.w
+        val r12 = s.v
+        val r13 = s.x
+        val r14 = s.fa
+        val r15 = s.fb
+        return 0
+    }
+    """ expect null
 
+    // 泛型实例 T=i64 / T=f64 / T=i72 与普通 struct 字段同规则。
     @Test
-    fun callAndIndexArgumentsSpanLinesInsideBrackets() {
-        Compiler().emitLlvm(
-            """
-            fun add(a: i32, b: i32) -> i32 { return a + b }
-            act main -> i32 {
-                var xs = array(2)
-                xs[0] = add(1,
-                            2)
-                xs[1 +
-                     0] = 5
-                print(xs[0] + xs[1])
-                return 0
-            }
-            """.trimIndent(),
-        )
+    fun wideGenericInstanceField() = this compile """
+    struct Box[T] {item: T}
+    act main -> i32 {
+        val b = Box[i64]#{ item: 5 }
+        val c = Box[f64]#{ item: 1.5 }
+        val d = Box[i72]#{ item: 7 }
+        val r1 = b.item
+        val r2 = c.item
+        val r3 = d.item
+        return 0
     }
-
-    @Test
-    fun structLiteralFieldsSpanLines() {
-        Compiler().emitLlvm(
-            """
-            struct Point { x: i32,
-                y: i32 }
-            act main -> i32 {
-                val p = Point#{
-                    x: 1,
-                    y: 2,
-                }
-                print(p.x + p.y)
-                return 0
-            }
-            """.trimIndent(),
-        )
-    }
-
-    @Test
-    fun allNumericFieldsRoundTrip() {
-        // 所有数值类型(i2..u65536 / f32/f64)与 char/bool 平等合法作 struct 字段:
-        // 构造、写入、读取走完整流程(Check→Layout→Core→Low,含 LowCheck)。
-        // 字段按真实宽度自然对齐存储，任意宽度构造/写入/读取三路径类型一致。
-        Compiler().emitLlvm(
-            """
-            struct All {
-                a: i8,
-                b: i16,
-                c: i32,
-                d: i64,
-                e: i128,
-                f: u8,
-                g: u16,
-                h: u32,
-                i: u64,
-                j: u128,
-                w: i24,
-                v: i72,
-                x: u256,
-                fa: f32,
-                fb: f64,
-            }
-            act main -> i32 {
-                var s = All#{ a: -1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10, w: 100, v: 200, x: 300, fa: 1.5'f32, fb: 2.5 }
-                s.b = 9
-                s.d = 44
-                val r1 = s.a
-                val r2 = s.b
-                val r3 = s.c
-                val r4 = s.d
-                val r5 = s.e
-                val r6 = s.f
-                val r7 = s.g
-                val r8 = s.h
-                val r9 = s.i
-                val r10 = s.j
-                val r11 = s.w
-                val r12 = s.v
-                val r13 = s.x
-                val r14 = s.fa
-                val r15 = s.fb
-                return 0
-            }
-            """.trimIndent(),
-        )
-    }
-
-    @Test
-    fun wideGenericInstanceField() {
-        // 泛型实例 T=i64 / T=f64 / T=i72 与普通 struct 字段同规则。
-        Compiler().emitLlvm(
-            """
-            struct Box[T] {item: T}
-            act main -> i32 {
-                val b = Box[i64]#{ item: 5 }
-                val c = Box[f64]#{ item: 1.5 }
-                val d = Box[i72]#{ item: 7 }
-                val r1 = b.item
-                val r2 = c.item
-                val r3 = d.item
-                return 0
-            }
-            """.trimIndent(),
-        )
-    }
+    """ expect null
 }

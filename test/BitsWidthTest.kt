@@ -87,7 +87,9 @@ class BitsWidthTest : LumosTest() {
     }
 
     @Test
-    fun negativeOnUnsignedIsRejected() = this run "act main -> i32 { val x: u16 = -1'u16 ; return 0 }" compile "该类型不能取负"
+    fun negativeOnUnsignedIsRejected() {
+        this run "act main -> i32 { val x: u16 = -1'u16 ; return 0 }" compile "该类型不能取负"
+    }
 
     // ----- i128/u128：>64 位走编译器生成的 __print_bits 系列（递归除 10） -----
 

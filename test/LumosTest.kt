@@ -9,10 +9,7 @@ import java.io.PrintWriter
 import java.io.StringWriter
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.test.ExperimentalKotlinTestApi
-import kotlin.test.assertEquals
-import kotlin.test.assertNotEquals
-import kotlin.test.assertTrue
+import kotlin.test.*
 
 /**
  * 测试公共基类：编译运行、运行时 trap 断言与诊断断言。
@@ -42,8 +39,6 @@ abstract class LumosTest {
         return out
     }
 
-//    protected infix fun compile(code: String): Result =
-
     protected infix fun fileName(fileName: String): Config = Config.default.copy(fileName = fileName)
 
     data class Config(
@@ -58,7 +53,13 @@ abstract class LumosTest {
         }
     }
 
-    protected infix fun run(code: String): Result = lumos(code)
+    protected infix fun core(code: String): Result = lumos(code, pass = Pass.Core)
+    protected infix fun compile(code: String): Result = lumos(code, pass = Pass.Compile)
+    protected infix fun compileWithBuiltins(code: String): Result = lumos(code, pass = Pass.CompileWithBuiltins)
+    protected infix fun link(code: String): Result = lumos(code, pass = Pass.Link)
+    protected infix fun run(code: String): Result = lumos(code, pass = Pass.Run)
+
+    enum class Pass { Core, Compile, CompileWithBuiltins, Link, Run }
 
     sealed interface Result {
         class Crash(val throwable: Throwable) : Result
@@ -88,47 +89,67 @@ abstract class LumosTest {
 
         /** 断言代码运行结果为一个正常输出 */
         @OptIn(ExperimentalKotlinTestApi::class)
-        infix fun expect(expect: String) {
+        infix fun expect(expect: String?) {
             assertTrue(this is Run) { msg }
             assertEquals(0, code) { msg }
+            if (expect == null) return
             assertEquals(expect, output) { msg }
         }
 
         /** 断言代码运行结果为一个运行时错误 */
         @OptIn(ExperimentalKotlinTestApi::class)
-        infix fun trap(trap: String) {
+        infix fun trap(trap: String?) {
             assertTrue(this is Run) { msg }
             assertNotEquals(0, code) { msg }
+            if (trap == null) return
             assertTrue(output.contains("rt: $trap"))
         }
 
         /** 断言代码运行结果为一个编译器内部错误 */
         @OptIn(ExperimentalKotlinTestApi::class)
-        infix fun internal(message: String) {
+        infix fun internal(message: String?) {
             assertTrue(this is Internal) { msg }
+            if (message == null) return
             assertTrue(exception.message?.contains(message) ?: false) { msg }
         }
 
         // 编译拒绝断言:命中含 fragment 的第一条诊断并返回(可继续断言 category 等)
         @OptIn(ExperimentalKotlinTestApi::class)
-        infix fun compile(fragment: String): Diagnostic {
+        infix fun compile(fragment: String?) {
             assertTrue(this is Compile) { msg }
-            return exception.diagnostics.first { it.message.contains(fragment) }
+            if (fragment == null) return
+            assertTrue(exception.diagnostics.any { it.message.contains(fragment) }) { msg }
+        }
+
+        // 编译拒绝断言:命中含 fragment 的第一条诊断并返回(可继续断言 category 等)
+        @OptIn(ExperimentalKotlinTestApi::class)
+        infix fun compileDiagnostic(fragment: String): Diagnostic {
+            assertTrue(this is Compile) { msg }
+            val diagnostic = exception.diagnostics.firstOrNull { it.message.contains(fragment) }
+            assertNotNull(diagnostic) { msg }
+            return diagnostic
         }
     }
 
     companion object {
-        private fun lumos(src: String, fileName: String = "test.lm"): Result = runCatching {
+        private fun lumos(src: String, fileName: String = "test.lm", pass: Pass = Pass.Run): Result = runCatching {
+            when (pass) {
+                Pass.Core -> Compiler().lowerToCore(src, fileName)
+                Pass.Compile -> Compiler().emitLlvm(src, fileName)
+                else -> {}
+            }
             val dir = Files.createTempDirectory("lumos")
             val bin = dir.resolve("out")
             val irFile = dir.resolve("out.ll").also {
                 it.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, fileName))
             }
+            if (pass == Pass.CompileWithBuiltins) return Result.Run(0, "")
             val clang = clang(ir = irFile, bin = bin, obj = LlvmTestSupport.rtObject)
             val clangOut = clang.inputStream.readBytes().decodeToString()
             if (clang.waitFor() != 0) {
                 return Result.Link(clangOut, irFile.toFile().readText())
             }
+            if (pass == Pass.Link) return Result.Run(0, "")
             val run = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
             val out = run.inputStream.readBytes().decodeToString()
             return Result.Run(run.waitFor(), out)
