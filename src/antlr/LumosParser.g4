@@ -87,7 +87,6 @@ structDecl: PUB? IDENTITY? STRUCT NAME genericParams? LBRACE (field | COMMA | nl
 ffiStructDecl: PUB? FFI STRUCT NAME LBRACE (field | COMMA | nl)* RBRACE;
 field: NAME COLON type;
 
-// tagged union；源码关键字为 variant（原 enum），数据表形式的 enum 见 docs/enum-table.md。
 // 尾逗号的取舍由布局规则裁决(单行禁/多行必,见 LayoutCheck)。
 variantTypeDecl: PUB? VARIANT NAME genericParams? LBRACE (variant | COMMA | nl)* RBRACE;
 variant: NAME (LPAREN type RPAREN)?;
@@ -186,7 +185,6 @@ lvalue
     | lvalue DOT NAME
     | lvalue LBRACK expr RBRACK
     | lvalue LBRACK RBRACK
-    | STAR unaryExpr
     ;
 
 withStmt
@@ -236,7 +234,7 @@ tuplePattern: LPAREN pattern (COMMA pattern)+ RPAREN;
 parenPattern: LPAREN pattern RPAREN;
 
 // 二元优先级(高到低):* /  →  + -  →  移位  →  关系  →  相等  →  &  →  ^  →  |  →  &&  →  ||  →  or-catch。
-// 移位写作 LT LT / GT GT 两个 token;泛型实参用后缀方括号 Name[...],与数组
+// 移位是单 token '<<'/'>>';泛型实参用后缀方括号 Name[...],与数组
 // []T/定长 [3]T/指针 [T] 的前导形态零重叠——尖括号只剩比较用途。
 // expr 即最低优先级层(or-catch):透传包装层已裁掉,优先级链每层都是必要的。
 expr: orExpr (OR catchRhs)*;
@@ -248,7 +246,7 @@ bitXorExpr: bitAndExpr (CARET bitAndExpr)*;
 bitAndExpr: eqExpr (AMP eqExpr)*;
 eqExpr: relExpr ((EQ | NE) relExpr)*;
 relExpr: shiftExpr ((LT | GT | LE | GE) shiftExpr)*;
-shiftExpr: addExpr ((LT LT | GT GT) addExpr)*;
+shiftExpr: addExpr ((SHL | SHR) addExpr)*;
 addExpr: mulExpr ((PLUS | MINUS) mulExpr)*;
 mulExpr: unaryExpr ((STAR | SLASH | PERCENT) unaryExpr)*;
 
@@ -256,7 +254,6 @@ unaryExpr
     : EXCL unaryExpr
     | AMP unaryExpr
     | MINUS unaryExpr
-    | STAR unaryExpr
     | TILDE unaryExpr
     | postfixExpr
     ;

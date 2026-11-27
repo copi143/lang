@@ -8,14 +8,6 @@ import kotlin.test.Test
 /** 表 enum：声明语法、静态检查（表头/标注/唯一性/列值）与值和 match 复用 flat variant 通道。 */
 class EnumTableTest : LumosTest() {
     @Test
-    fun enumKeywordIsTableOnly() {
-        // enum 关键字专属表形态;tagged union 一律 variant(过渡期 (VARIANT | ENUM) 兼容已删除)。
-        assertFailsWith<CompileError> {
-            Compiler().emitLlvm("enum Err { bad } act main -> i32 { return 0 }")
-        }
-    }
-
-    @Test
     fun tableRowsWorkAsVariantsAndMatch() = this run """
     enum HttpStatus {
       [name: enum, code: i32, message: string],

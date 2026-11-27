@@ -404,7 +404,6 @@ class AstBuilder {
         ctx.lvalue() != null && ctx.expr() != null -> IndexLValue(lvalue(ctx.lvalue()), expr(ctx.expr()), span(ctx))
         // x[] = e:身份盒写穿(接收者按名字/字段链接回表达式)。
         ctx.lvalue() != null -> DerefLValue(lvalueExpr(ctx.lvalue()), span(ctx))
-        ctx.unaryExpr() != null -> DerefLValue(unary(ctx.unaryExpr()), span(ctx))
         else -> NameLValue("<invalid>", span(ctx))
     }
 
@@ -548,10 +547,9 @@ class AstBuilder {
         if (parts.size == 1) return parts[0]
         var acc = parts[0]
         for (i in 1 until parts.size) {
-            // 操作符是 '<' '<' / '>' '>' 两个 token(避免 '>>' 吞并嵌套泛型闭合);取首 token 定位。
-            val first = ctx.getChild(3 * i - 2) as TerminalNode
-            val op = if (first.text == "<") BinOp.Shl else BinOp.Shr
-            acc = BinaryExpr(op, acc, parts[i], span(first.symbol))
+            val opTok = ctx.getChild(2 * i - 1) as TerminalNode
+            val op = if (opTok.symbol.type == LumosLexer.SHL) BinOp.Shl else BinOp.Shr
+            acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
         }
         return acc
     }
@@ -589,7 +587,6 @@ class AstBuilder {
         return when (ctx.getChild(0).text) {
             "!" -> NotExpr(unary(ctx.unaryExpr()), span(ctx))
             "&" -> UnsupportedExpr("& 取地址第一版未实现", span(ctx))
-            "*" -> UnsupportedExpr("解引用第一版未实现", span(ctx))
             "~" -> BitNotExpr(unary(ctx.unaryExpr()), span(ctx))
             else -> UnaryMinus(unary(ctx.unaryExpr()), span(ctx))
         }
