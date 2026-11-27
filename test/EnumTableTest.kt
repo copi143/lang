@@ -1,9 +1,5 @@
 package lumos
 
-import lumos.entry.Compiler
-import lumos.shared.diag.CompileError
-import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 import kotlin.test.Test
 
 /** 表 enum：声明语法、静态检查（表头/标注/唯一性/列值）与值和 match 复用 flat variant 通道。 */
@@ -236,15 +232,11 @@ class EnumTableTest : LumosTest() {
     """ expect "A\n"
 
     @Test
-    fun nameAliasWarnsAndResolvesToString() {
-        // name 软淘汰:别名解析为 string 并给迁移警告。
-        val c = Compiler()
-        c.emitLlvm(
-            """
+    fun nameAliasRemovedAndUndefined() {
+        // name 别名已到期删除:类型位 name 不再解析为 string,按未定义点名。
+        this run """
             enum E { [name: enum, code: i32], [A, 1] }
             act main -> i32 { val n: name = A.name ; return 0 }
-            """.trimIndent(),
-        )
-        assertTrue(c.warnings.any { it.message.contains("name 类型已并入 string") }, "别名警告缺失: ${c.warnings}")
+        """ compile "未定义的类型 name"
     }
 }
