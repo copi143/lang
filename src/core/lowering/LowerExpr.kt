@@ -203,6 +203,10 @@ internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
     if (recvTy is SemaType.Variant && recvTy.name in ctx.enumTables) {
         return lowerTableColumn(expr, recvTy.name)
     }
+    if (recvTy is SemaType.Variant && expr.field == "name") {
+        // variant 的 .name:变体名静态后备(与表 enum 的 name 列同通道)。
+        return lowerVariantName(expr, recvTy.name)
+    }
     if (recvTy is SemaType.FfiStruct) {
         // ffi struct 字段:GEP 寻址;嵌套 ffi struct 返回内联地址(借用)。
         // 接收者是解引用(Addr[ffi])时直接在指针上寻址,不物化聚合。

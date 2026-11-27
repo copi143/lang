@@ -11,7 +11,7 @@
 - 声明语法：表头 `[name: enum, 列名: 类型 [标注], ...]` 与数据行；标注 `unique` / `repeatable` / `index` 以上下文关键字（NAME）承载，不占用全局关键字；行间逗号必需；尾逗号由布局规则裁决——单行书写禁止，多行书写必须(见下)。
 - 静态检查：表头第一列强制 `name: enum`；`name` 列名保留；列重名、行重名、类型重名；`index` 要求唯一；默认 unique 的列间查重（`repeatable` 豁免）；列数与表头一致；列值必须是匹配类型的编译期字面量。
 - 类型与值：表 enum 类型复用 `SemaType.Variant`；行注册为无载荷 `VariantSymbol`（tag 即行号），构造、传参、match 全链路复用 flat variant 通道（i32 表示），`LowerMatch` / `CoreLastUse` / `CoreUniq` / `Layout` 的变体收集已包含表行。
-- 列访问：`e.name` 返回 `string`（静态字符串 Obj 后备，零分配共享——与字符串字面量同一通道，见 docs/object-model.md 静态对象哨兵）；`e.列名` 按列类型读取（标量直接 load，bool 按位存 i32）；`string` 列存静态 C 串，访问时经 `rt_str_from_cstr` 构造新值；`str(string)` 恒等直通。曾经的独立 `name` 类型已退役并入 `string`（别名已到期删除，类型位 `name` 按未定义点名）——表示黑盒化后零分配由静态后备规则承担，不再需要一个暴露存储机制的类型。
+- 列访问：`e.name` 返回 `string`（静态字符串 Obj 后备，零分配共享——与字符串字面量同一通道，见 docs/object-model.md 静态对象哨兵）；普通 variant 同样支持 `.name`（变体名，同一静态后备通道：flat 值本身即 tag，boxed 读槽 0 tag 后按 LowSwitch 分派）；`e.列名` 按列类型读取（标量直接 load，bool 按位存 i32）；`string` 列存静态 C 串，访问时经 `rt_str_from_cstr` 构造新值；`str(string)` 恒等直通。曾经的独立 `name` 类型已退役并入 `string`（别名已到期删除，类型位 `name` 按未定义点名）——表示黑盒化后零分配由静态后备规则承担，不再需要一个暴露存储机制的类型。
 - 静态布局：每个表生成只读全局常量行数组（`{ name, 列... }` 结构体），列访问为 GEP 常量偏移；示例 `examples/status.lm` 已纳入端到端与 ASan 验证。
 
 范围之外：`index` 反查（`by_code`）、`def` 常量列值（列值限定为字面量）、`variant` 侧 `.name` 成员。路线见 §未选择方案。

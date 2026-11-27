@@ -1211,6 +1211,8 @@ internal fun Check.fieldType(recv: SemaType, name: String, span: Span): SemaType
         }
         return resolveType(col.type)
     }
+    // variant 的 .name:变体名的静态后备 string(与表 enum 的 name 列同通道)。
+    if (recv is SemaType.Variant && name == "name") return SemaType.Str
     val st = recv as? SemaType.Struct
     if (st == null && recv !is SemaType.FfiStruct) {
         diagnostics.error(Category.Type, span, "只能对结构体取字段")

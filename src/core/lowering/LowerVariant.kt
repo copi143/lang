@@ -63,8 +63,43 @@ internal fun CoreToLow.FunctionLowering.lowerVariantConstruct(
     return LV(boxedVariant(sym.variantTypeName, sym.tag, pv), true)
 }
 
-/** tag 读取：Result 读结构体字段 0；flat variant（含表 enum）的值本身就是 tag，直接透传。 */
-internal fun CoreToLow.FunctionLowering.lowerTag(expr: CoreTagExpr): LV {
+/**
+ * variant 的 `.name`：变体名是静态字符串 Obj（零分配共享，与表 enum 的
+ * name 列/字符串字面量同一通道）。tag 取值：flat 值本身，boxed 槽 0
+ * （MIXED 头后栅格 / record 的 i32 槽），按 LowSwitch 分派到变体名。
+ */
+internal fun CoreToLow.FunctionLowering.lowerVariantName(expr: CoreFieldExpr, variantName: String): LV {
+    val decl = ctx.variantDecls.getValue(variantName)
+    val recv = lowerExpr(expr.receiver)
+    val tag = when {
+        variantName in ctx.flatVariants -> recv.value
+        variantName in ctx.variantMixed -> inlineI32Load(mixedSlotAddr(recv.value, 0))
+        else -> inlineI32Load(recordI32Slot(recv.value, 0))
+    }
+    borrowReceiver(recv, expr.receiver.type)
+    val slot = builder.alloca(objPtr, "vname")
+    val end = builder.newLabel("vname.end")
+    // default 块写零值：非法 tag（如空 variant）不读未初始化槽。
+    val fallback = builder.newLabel("vname.default")
+    val caseLabels = decl.variants.mapIndexed { i, _ -> i.toLong() to builder.newLabel("vname.$i") }
+    builder.terminate(LowSwitch(tag, caseLabels, fallback))
+    builder.position(fallback)
+    builder.emit(LowStore(slot, zeroValue(objPtr)))
+    builder.terminate(LowBr(end, emptyList()))
+    decl.variants.forEachIndexed { i, v ->
+        builder.position(caseLabels[i].second)
+        // 变体名：静态字符串 Obj（rc 哨兵），与字符串字面量同一通道。
+        val g = ctx.stringObjGlobals.getOrPut(v.name) { ".str.obj.${ctx.stringCounter++}" }
+        builder.emit(LowStore(slot, LowGlobalRef(g, LowType.Ptr(null))))
+        builder.terminate(LowBr(end, emptyList()))
+    }
+    builder.position(end)
+    val t = builder.temp(objPtr)
+    builder.emit(LowLoad(t, slot, objPtr))
+    return LV(t, true)
+}
+
+/** tag 读取：Result 读结构体字段 0；flat variant（含表 enum）的值本身就是 tag，直接透传。 */internal fun CoreToLow.FunctionLowering.lowerTag(expr: CoreTagExpr): LV {
     val scrutType = expr.value.type
     if (scrutType is SemaType.Or) {
         val value = lowerExpr(expr.value)

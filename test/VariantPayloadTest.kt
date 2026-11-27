@@ -138,4 +138,37 @@ class VariantPayloadTest : LumosTest() {
         return 0
     }
     """ expect "5\n6\n"
+
+    @Test
+    fun variantNameFlatRecordAndMixed() = this run """
+    variant Color { red, green, blue }
+    variant Opt { some(i32), none }
+    variant Val { num(i32), text(string) }
+    act main -> i32 {
+        // flat:值本身即 tag
+        val c: Color = Color.green
+        print(c.name)
+        // record:标量载荷,槽 0 tag
+        val o: Opt = Opt.some(3)
+        print(o.name)
+        val n: Opt = Opt.none
+        print(n.name)
+        // MIXED:对象载荷,槽 0 tag
+        val v: Val = Val.text("hi")
+        print(v.name)
+        val w: Val = Val.num(7)
+        print(w.name)
+        return 0
+    }
+    """ expect "green\nsome\nnone\ntext\nnum\n"
+
+    @Test
+    fun variantNameTracksRuntimeTag() = this run """
+    variant Opt { some(i32), none }
+    act main -> i32 {
+        val x: Opt = if 1 > 0 { Opt.some(1) } else { Opt.none }
+        print(x.name)
+        return 0
+    }
+    """ expect "some\n"
 }
