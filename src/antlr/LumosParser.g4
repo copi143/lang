@@ -60,7 +60,9 @@ defDecl
 constDecl: PUB? VAL NAME (COLON type)? ASSIGN expr;
 
 // 声明修饰:`@inline fun foo(...)`。注解名用 NAME 承载,避免成为全局关键字。
-annotation: AT NAME;
+// `@env(t: T, ...)` 携带 env 绑定参数(隐式可变参数声明);其余注解带参由 Check 点名。
+annotation: AT NAME (LPAREN envBind (COMMA envBind)* RPAREN)?;
+envBind: NAME COLON type;
 // 契约:身份集合的命名视图;签名以 Self 接收者(第一参数)标记实现位。
 // 依赖双向可写:A :> B(A 为 B 超集)/ A <: B(子集),推理归一为集合包含。
 contractDecl: PUB? CONTRACT NAME depClause? LBRACE (contractSig | nl)* RBRACE;
@@ -70,9 +72,9 @@ contractSig: NAME paramList (ARROW type)?;
 // 限定名:实现位(fun A.foo)与依赖位的路径;更长路径预留给命名空间。
 qualifiedName: NAME (DOT NAME)*;
 
-funDecl: PUB? annotation* FUN qualifiedName genericParams? paramList? (ARROW type)? fnBody;
-actDecl: PUB? annotation* ACT NAME genericParams? paramList? (ARROW type)? fnBody;
-ffiDecl: PUB? annotation* FFI (FUN | ACT) qualifiedName genericParams? paramList? (ARROW type)? fnBody?;
+funDecl: PUB? (annotation nl?)* FUN qualifiedName genericParams? paramList? (ARROW type)? fnBody;
+actDecl: PUB? (annotation nl?)* ACT NAME genericParams? paramList? (ARROW type)? fnBody;
+ffiDecl: PUB? (annotation nl?)* FFI (FUN | ACT) qualifiedName genericParams? paramList? (ARROW type)? fnBody?;
 
 genericParams: LBRACK genericParam (COMMA genericParam)* RBRACK;
 
@@ -198,7 +200,12 @@ lvalue
 withStmt
     : WITH PIN NAME block
     | WITH NAME ASSIGN PIN expr block
+    // env 遮蔽:`with XxxEnv(seed = 42) { ... }`——块内该类型的 env 条目取新值,
+    // 更新不外泄(遮蔽点即测试的种子注入点)。
+    | WITH NAME LPAREN (envFieldInit (COMMA envFieldInit)*)? RPAREN block
     ;
+
+envFieldInit: NAME ASSIGN expr;
 
 // 两规则除递归目标外必须保持一致(语句位与表达式位各自命名,树形分开);
 // 改动其一必须同步另一,否则语法在两个位置接受不同的东西。

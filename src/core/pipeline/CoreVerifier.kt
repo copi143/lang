@@ -1,6 +1,7 @@
 package lumos.core.pipeline
 
 import lumos.ast.BuiltinSymbol
+import lumos.ast.BindKind
 import lumos.ast.ConversionClassify
 import lumos.ast.ConversionKind
 import lumos.ast.DynBound
@@ -683,7 +684,11 @@ class CoreVerifier(private val program: CoreProgram) {
 
         // vararg ffi:实参不少于固定前缀(Check 已逐位检查尾实参)。
         val variadic = (symbol as? FunSymbol)?.isVariadic == true
-        if (expr.args.size < fnType.params.size || (!variadic && expr.args.size != fnType.params.size)) {
+        // env 线程化:调用点尾部追加的隐式实参(提供方槽)与 FunSymbol.envDeps 对齐;
+        // Fun 类型只载源级签名,arity 放行尾部 env 实参并逐位校验类型。
+        val envDeps = (symbol as? FunSymbol)?.envDeps ?: emptyList()
+        val expectedArity = fnType.params.size + envDeps.size
+        if (expr.args.size < fnType.params.size || (!variadic && expr.args.size != expectedArity)) {
             fail(
                 stage,
                 "core-call-arity",
@@ -701,6 +706,18 @@ class CoreVerifier(private val program: CoreProgram) {
                 "core-call-argument-type",
                 expr.args[index].span,
                 "函数 ${symbol.name} 的第 $index 个实参类型 $actual 与签名 $expected 不一致",
+            )
+        }
+        // env 尾部实参逐位校验(与 envDeps 序对齐)。
+        envDeps.forEachIndexed { i, dep ->
+            val arg = expr.args.getOrNull(fnType.params.size + i) ?: return@forEachIndexed
+            val depTy = dep.sema ?: SemaType.Struct(dep.typeName)
+            failIf(
+                !typesCompatible(depTy, arg.type),
+                stage,
+                "core-call-env-arg-type",
+                arg.span,
+                "函数 ${symbol.name} 的 env 实参 ${dep.typeName} 类型 ${arg.type} 与依赖 $depTy 不一致",
             )
         }
         failIf(
@@ -729,7 +746,11 @@ class CoreVerifier(private val program: CoreProgram) {
                 "函数符号 ${symbol.name} 没有对应的可执行 Core 函数",
             )
         }
-        val expectedType = runtimeFunctionType(functionSignature(target))
+        // env 线程化:实例签名尾部追加隐式 var 参数(envDeps);符号签名只载源级
+        // 参数,比对前剥掉实例的 env 尾部。
+        val envCount = symbol.envDeps.size
+        val targetStripped = target.copy(params = target.params.dropLast(envCount))
+        val expectedType = runtimeFunctionType(functionSignature(targetStripped))
         failIf(
             runtimeFunctionType(fnType) != expectedType,
             stage,
@@ -746,11 +767,19 @@ class CoreVerifier(private val program: CoreProgram) {
         )
         val runtimeKinds = symbol.paramKinds.filterIndexed { index, _ -> fnType.params[index] !is SemaType.Mark }
         failIf(
-            runtimeKinds != target.params.map { it.kind },
+            runtimeKinds != targetStripped.params.map { it.kind },
             stage,
             "core-call-param-kinds",
             symbol.declSpan,
-            "函数符号 ${symbol.name} 的参数种类 $runtimeKinds 与实例 ${target.params.map { it.kind }} 不一致",
+            "函数符号 ${symbol.name} 的参数种类 $runtimeKinds 与实例 ${targetStripped.params.map { it.kind }} 不一致",
+        )
+        // env 隐式参数一律是 var(inout)。
+        failIf(
+            target.params.takeLast(envCount).any { it.kind != BindKind.Var },
+            stage,
+            "core-call-env-kinds",
+            symbol.declSpan,
+            "函数 ${symbol.name} 的 env 隐式参数必须是 var(inout)",
         )
         failIf(
             symbol.color != target.color || symbol.isFfi != target.isFfi,

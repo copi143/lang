@@ -59,6 +59,7 @@ internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: Sema
         is ContinueStmt -> checkJump(stmt.span, "continue", stmt.label)
         is ExprStmt -> exprStmt(stmt, resultValue, expected)
         is PinStmt -> pinStmt(stmt)
+        is WithEnvStmt -> withEnvStmt(stmt)
         is UnsupportedStmt -> diagnostics.error(Category.Unimplemented, stmt.span, stmt.reason)
     }
 }

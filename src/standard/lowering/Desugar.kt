@@ -66,6 +66,13 @@ class Desugar(
             val frame = CoreFrame.Function(frameId)
             val sourceParams = decl.params.zip(decl.semaParams ?: List(decl.params.size) { SemaType.Unit })
                 .map { (p, sema) -> CoreParam(p.name, sema, p.kind) }
+            // env 依赖追加为隐式 var 参数(inout ABI:调用方传槽地址,返回时提交——
+            // 嵌套调用的更新经逐级提交对调用方后续代码可见)。sourceParams 同步
+            // 追加,保 projectRuntimeArguments 的三方对齐;调用点的隐式实参由
+            // Check 回填在 CallExpr.envArgs。
+            val envParams = decl.envDeps.map {
+                CoreParam(it.slotName, it.sema ?: SemaType.Struct(it.typeName), BindKind.Var)
+            }
             CoreFunction(
                 genericParams = decl.genericParams,
                 genericConstraints = decl.genericParamConstraints.keys,
@@ -76,8 +83,8 @@ class Desugar(
                 else decl.name,
                 color = decl.color,
                 // mark 参数编译期擦除，不进 Core（Check 注入的 sema 签名按位对齐）。
-                params = sourceParams.filterNot { it.type is SemaType.Mark },
-                sourceParams = sourceParams,
+                params = sourceParams.filterNot { it.type is SemaType.Mark } + envParams,
+                sourceParams = sourceParams + envParams,
                 retType = decl.semaReturnType,
                 immediate = decl.returnType.unwrapped is OrType,
                 body = block(decl.body, frame, null),
@@ -237,6 +244,23 @@ class Desugar(
             ),
             stmt.span,
         ))
+
+        is WithEnvStmt -> {
+            // env 遮蔽:块级新局部槽(更新不外泄),字段按声明序——显式初值或零值。
+            val sd = program.decls.filterIsInstance<StructDecl>().first { it.name == stmt.typeName }
+            val slot = stmt.slotName ?: error("Desugar: with env 遮蔽槽名缺失(Check 未回填)")
+            val fields = sd.fields.map { f ->
+                val init = stmt.inits.firstOrNull { it.name == f.name }
+                f.name to (init?.let { expr(it.expr, functionFrame, lambdaFrame) }
+                    ?: CoreZeroExpr(f.sema ?: SemaType.Error, stmt.span))
+            }
+            val bind = CoreBindStmt(
+                BindKind.Var, slot,
+                CoreNewExpr(stmt.typeName, fields, SemaType.Struct(stmt.typeName), stmt.span),
+                stmt.span,
+            )
+            listOf(bind) + stmt.body.stmts.flatMap { s -> stmt(s, functionFrame, lambdaFrame) }
+        }
 
         is UnsupportedStmt -> error("去糖遇到未实现语句: ${stmt.reason}")
     }
@@ -440,7 +464,12 @@ class Desugar(
             expr.span,
         ) else CoreCallExpr(
             expr(expr.callee, functionFrame, lambdaFrame),
-            expr.args.map { expr(it, functionFrame, lambdaFrame) },
+            // env 隐式实参(Check 推导 pass 回填):提供方槽按被调方 envDeps 序追加尾部,
+            // 与被调方签名追加的隐式 var 参数对齐。
+            expr.args.map { expr(it, functionFrame, lambdaFrame) } +
+                (expr.envArgs?.map { (slot, ty) ->
+                    CoreNameExpr(slot, LocalSymbol(slot, ty, BindKind.Var), ty, false, expr.span)
+                } ?: emptyList()),
             expr.type,
             expr.span,
             instantiation = expr.instantiation,

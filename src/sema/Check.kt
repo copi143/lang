@@ -75,6 +75,18 @@ class Check(internal val diagnostics: DiagnosticBag) {
 
     /** 当前上下文的 @rawmem 授予（函数注解；lambda 在其上并集继承）。 */
     internal var activeRawmem = false
+
+    /** env 遮蔽栈：(类型名, 槽名),内层在后(解析时反向找最近遮蔽)。 */
+    internal val envWithStack = ArrayDeque<Pair<String, String>>()
+
+    /** with 遮蔽槽的帧内唯一名计数。 */
+    internal var envSlotCounter = 0
+
+    /** 体检查期间记录的直接调用边(env 推导与提供方解析的现场)。 */
+    internal val pendingEnvCalls = mutableListOf<PendingEnvCall>()
+
+    /** 函数值位的 FunSymbol 引用(env 依赖在推导收敛后点名——声明位与推断位全覆盖)。 */
+    internal val pendingEnvFunValues = mutableListOf<Pair<FunSymbol, Span>>()
     internal var currentReturn: SemaType = SemaType.Unit
     internal var loopDepth = 0
 
@@ -155,6 +167,10 @@ class Check(internal val diagnostics: DiagnosticBag) {
         registerDecls(program)
         inferConstTypes(program)
         checkDecls(program)
+        // env 依赖推导(传递闭包 fixpoint)与调用点提供方解析:
+        // 依赖全部体检查记录的直接调用边,被调方后检查也能拿到最终依赖集。
+        inferEnvDeps(program)
+        resolveEnvCalls()
         validateNonLocalReturns(program)
         // 类型表暴露给消费方(LSP 类型名悬停/跳转)。
         program.typeSymbols.putAll(BuiltinTypes.symbols())
@@ -193,6 +209,12 @@ class Check(internal val diagnostics: DiagnosticBag) {
             }
             requireMarkVal(p.kind, pty, p.span)
             define(ParamSymbol(p.name, pty, p.kind), p.span)
+        }
+        // env 声明位(@env):隐式可变参数——体内可指名读写(t.seed = ...),
+        // 更新经 inout ABI 在返回时提交给调用方槽;推断位匿名号源不可指名。
+        for (dep in decl.envDeps) {
+            val bindName = dep.bindName ?: continue
+            define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
         }
         block(decl.body)
         // 函数体末尾兜底:未接触具体类型的整型伪值按值域梯子凝固

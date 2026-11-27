@@ -119,6 +119,20 @@ data class PinStmt(
     override val span: Span,
 ) : Stmt
 
+/** `with XxxEnv(seed = 42) { ... }`：env 遮蔽——块内 XxxEnv 类型的 env 条目
+ *  取新值(未列字段零值),更新不外泄;遮蔽点即测试的种子注入点。 */
+data class WithEnvStmt(
+    val typeName: String,
+    val inits: List<EnvFieldInit>,
+    val body: Block,
+    override val span: Span,
+    /** Check 回填的遮蔽槽名(帧内唯一,Desugar 据此发绑定)。 */
+    var slotName: String? = null,
+) : Stmt
+
+/** `with XxxEnv(seed = 42)` 的字段初值项。 */
+data class EnvFieldInit(val name: String, val expr: StandardExpr, override val span: Span) : Node
+
 data class ExprStmt(val expr: StandardExpr, override val span: Span) : Stmt
 
 data class UnsupportedStmt(val reason: String, override val span: Span) : Stmt
@@ -221,6 +235,9 @@ data class CallExpr(
     var dispatch: lumos.ast.ContractIdentity? = null,
     /** Result.ok/.err 限定构造(Check 的类型成员限定式回填;Desugar → CoreResultExpr)。 */
     var resultCtor: String? = null,
+    /** env 线程化实参(Check 推导 pass 后回填:(提供方槽名, 类型),按被调方
+     *  envDeps 序;Desugar 追加进 CoreCallExpr 尾部)。 */
+    var envArgs: List<Pair<String, SemaType>>? = null,
 ) : StandardExpr()
 
 data class NewExpr(

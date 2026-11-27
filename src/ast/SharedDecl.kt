@@ -21,8 +21,30 @@ data class DefConstDecl(
     val pub: Boolean = false,
 ) : SharedDecl
 
-/** 声明/lambda 修饰(注解)。名字用普通标识符承载,取值在 Check 校验。 */
-data class Modifier(val name: String, override val span: Span) : Node
+/** 声明修饰(注解)。名字用普通标识符承载,取值在 Check 校验。
+ *  `@env(t: T, ...)` 携带 env 绑定参数(其余注解带参由 Check 点名)。 */
+data class Modifier(
+    val name: String,
+    /** `@env` 的绑定参数;其余注解恒空。 */
+    val args: List<EnvBind> = emptyList(),
+    override val span: Span,
+) : Node
+
+/** `@env(t: T)` 的绑定:t 是隐式可变参数名,T 必须是 struct(env 类型→值注册表)。 */
+data class EnvBind(val name: String, val type: TypeAst, override val span: Span) : Node
+
+/**
+ * env 依赖条目：类型→值注册表的一行。bindName 为 null 表示推导所得
+ * （源码不可指名，隐式参数名取 `$env$类型名`）；sema 由 Check 解析回填。
+ */
+data class EnvDep(
+    val typeName: String,
+    val bindName: String?,
+    var sema: SemaType? = null,
+) {
+    /** 隐式参数/槽名:声明位用绑定名,推断位用修饰名。 */
+    val slotName: String get() = bindName ?: "\$env\$$typeName"
+}
 
 data class FunDecl(
     val color: Color,
@@ -53,6 +75,9 @@ data class FunDecl(
     var semaParams: List<SemaType>? = null,
     /** 契约实现的归属类型(Check 按身份的 Self 定位推导;Desugar 修饰名共用)。 */
     var implOwnerType: SemaType? = null,
+    /** env 依赖集(Check 回填):声明位(@env)在先,推断位(传递闭包)在后按类型名排序。
+     *  隐式 var 参数按此序追加进 Core 签名;空 = 零成本(与无 env 完全一致)。 */
+    var envDeps: List<EnvDep> = emptyList(),
 ) : SharedDecl
 
 /** 契约声明:身份集合的命名视图(§15)。依赖双向写法::>(本契约是超集)/ <:(本契约是子集)。 */

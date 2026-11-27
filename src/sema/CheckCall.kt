@@ -531,6 +531,8 @@ internal fun Check.directCall(
     if (currentColor == Color.Def && fn.color != Color.Def) {
         diagnostics.error(Category.Effect, expr.span, "def 只能调用 def 函数（$name 是 ${labelOf(fn.color)}）")
     }
+    // env 调用边记录:依赖推导与提供方解析在全部体检查后(inferEnvDeps/resolveEnvCalls)。
+    pendingEnvCalls += PendingEnvCall(expr, sym, currentFun, envWithStack.toList(), lambdaCtxs.isNotEmpty(), expr.span)
     // 能力域直呼门禁:ffi 声明看声明域(@rawmem),lumos 函数看签名类型通道(含 Addr)。
     if (calleeRequiresRawmem(sym)) {
         requireRawmem(expr.span, "调用 ${if (sym.isFfi) "@rawmem 声明" else "签名含 Addr 的函数"} $name")

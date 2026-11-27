@@ -76,7 +76,10 @@ internal fun Check.registerDecls(program: Program) {
                     }
                 }
 
-                is FunDecl -> if (decl.isFfi) {
+                is FunDecl -> {
+                    // env 声明位解析(位置合法性/struct/重名);推断位由 inferEnvDeps 追加。
+                    decl.envDeps = parseEnvAnnotation(decl)
+                    if (decl.isFfi) {
                     // ffi 外部函数:拒绝泛型、契约实现位名;检查参数/返回类型;注册签名,不检查函数体。
                     if (decl.variadic != VariadicSpec.None) {
                         val tailTy = (decl.variadic as? VariadicSpec.Typed)?.type
@@ -229,6 +232,7 @@ internal fun Check.registerDecls(program: Program) {
                         }
                     }
                     genericFuns[decl.name] = decl
+                    }
                 }
 
                 is DefConstDecl -> {
@@ -474,7 +478,12 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
             "runtime" -> {}
             // 能力域注解:语义校验在 validateFfiDomain/validateFunDomain。
             in capabilityDomains -> {}
+            // env 注解:带参合法;语义校验在 parseEnvAnnotation。
+            "env" -> {}
             else -> diagnostics.error(Category.Syntax, a.span, "未知的修饰 @${a.name}")
+        }
+        if (a.name != "env" && a.args.isNotEmpty()) {
+            diagnostics.error(Category.Syntax, a.span, "注解 @${a.name} 不接受参数（只有 @env 带绑定参数）")
         }
     }
 }

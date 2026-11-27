@@ -153,7 +153,13 @@ class AstBuilder {
     )
 
     private fun annotations(list: List<LumosParser.AnnotationContext>): List<Modifier> =
-        list.map { Modifier(it.NAME().text, span(it)) }
+        list.map { a ->
+            Modifier(
+                a.NAME().text,
+                a.envBind().map { EnvBind(it.NAME().text, type(it.type()), span(it)) },
+                span(a),
+            )
+        }
 
     private fun fn(
         name: String,
@@ -327,14 +333,23 @@ class AstBuilder {
 
         ctx.withStmt() != null -> {
             val ws = ctx.withStmt()
-            if (ws.PIN() != null) {
-                // with pin x { ... }
-                val name = ws.NAME().text
-                val body = block(ws.block())
-                PinStmt(name, body, span(ws))
-            } else {
-                // with x = pin expr { ... } - 第一版暂不支持
-                UnsupportedStmt("with x = pin expr 第一版未实现", span(ws))
+            when {
+                ws.PIN() != null -> {
+                    // with pin x { ... }
+                    val name = ws.NAME().text
+                    val body = block(ws.block())
+                    PinStmt(name, body, span(ws))
+                }
+                ws.LPAREN() != null -> {
+                    // with XxxEnv(seed = 42) { ... } —— env 遮蔽
+                    WithEnvStmt(
+                        ws.NAME().text,
+                        ws.envFieldInit().map { EnvFieldInit(it.NAME().text, expr(it.expr()), span(it)) },
+                        block(ws.block()),
+                        span(ws),
+                    )
+                }
+                else -> UnsupportedStmt("with x = pin expr 第一版未实现", span(ws))
             }
         }
         ctx.ifStmt() != null -> ifStmt(ctx.ifStmt())

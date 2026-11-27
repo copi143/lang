@@ -62,6 +62,8 @@ data class FunSymbol(
     /** 能力域注解(@normal/@rawmem):ffi 声明=通道归类(强制表态),
      *  lumos 函数=能力授予。见 docs/language-design.md 能力域节。 */
     val domains: Set<String> = emptySet(),
+    /** env 依赖集(注册位填声明的 @env,推导 pass 后填全量;见 EnvDep)。 */
+    var envDeps: List<EnvDep> = emptyList(),
 ) : Symbol
 
 data class StructSymbol(

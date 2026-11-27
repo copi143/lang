@@ -186,6 +186,8 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
     }
     return when (s) {
         is FunSymbol -> {
+            // env 依赖的函数值位引用记录(依赖含推断位,post-pass 判定)。
+            pendingEnvFunValues += s to expr.span
             if (s.isRuntime) {
                 diagnostics.error(
                     Category.Unimplemented, expr.span,
@@ -1096,6 +1098,10 @@ internal fun Check.blockValue(block: Block, expected: SemaType? = null): SemaTyp
 
 internal fun Check.lambdaExpr(expr: LambdaExpr): SemaType {
     validateAnnotations(expr.annotations)
+    // lambda 不能声明 env 依赖(捕获是值快照,线程化无从附着;v1 点名)。
+    expr.annotations.firstOrNull { it.name == "env" }?.let {
+        diagnostics.error(Category.Unimplemented, it.span, "lambda 暂不支持 @env（捕获是值快照）")
+    }
     // 能力继承:lambda 默认持有外层函数的授予;自身可再加 @rawmem(并集)。
     val savedRawmem = activeRawmem
     if (expr.annotations.any { it.name == "rawmem" }) activeRawmem = true
