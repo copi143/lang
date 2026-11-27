@@ -12,6 +12,10 @@ typedef struct Obj { int32_t rc, type_id, payload_size, flags; char payload[]; }
 ```
 
 - `rc` 引用计数，`rt_retain`/`rt_release` 增减，归零经 `rt_free_obj` 递归释放。
+  **静态对象哨兵**：`rc == INT32_MAX`（`RT_RC_STATIC`）的对象是编译期常量，
+  驻留只读全局区，生存期与进程等同；`rt_retain`/`rt_release` 对其一律
+  no-op，永不进入释放路径。当前唯一的静态对象是**字符串字面量**——字面量
+  求值不分配，直接引用全局 Obj（所有权层照旧按 owned 记账，哨兵兜底）。
 - `type_id`：**struct/variant 声明共享 0..N 顺序编号**（含编译器注入的
   `CastErr`/`ParseErr`，恒为 0/1）；数组=2、字符串=3、闭包=4、对象数组=5。
   注意用户声明与内建形态**共享同一数字空间**——编号撞上 2..5 的用户类型

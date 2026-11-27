@@ -7,13 +7,13 @@ import lumos.ast.low.*
 
 /**
  * 表 enum 列访问的下降（FunctionLowering 扩展）：列值编译期已知，
- *  按行号 `LowSwitch` 分派到行块写入结果槽；name 列是静态字节（零分配），
- *  string 列在行块内构造新值（owned）。
+ *  按行号 `LowSwitch` 分派到行块写入结果槽；name 列是静态字符串 Obj
+ * （零分配共享），string 列在行块内构造新值（owned）。
  */
 
 /**
  * 表 enum 列访问：列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽。
- * name 列是静态字节（零分配）；string 列在行块内构造新值（owned）。
+ * name 列是静态字符串 Obj（零分配共享）；string 列在行块内构造新值（owned）。
  */
 internal fun CoreToLow.FunctionLowering.lowerTableColumn(expr: CoreFieldExpr, tableName: String): LV {
     val table = ctx.enumTables.getValue(tableName)
@@ -22,7 +22,7 @@ internal fun CoreToLow.FunctionLowering.lowerTableColumn(expr: CoreFieldExpr, ta
     if (!isName && colIndex < 0) {
         error("CoreToLow: 表 $tableName 没有列 ${expr.field}")
     }
-    val sema: SemaType = if (isName) SemaType.Name
+    val sema: SemaType = if (isName) SemaType.Str
     else table.columns[colIndex].sema ?: SemaType.I32
     val colTy = ctx.lowTypeOf(sema)
     val recv = lowerExpr(expr.receiver).value
@@ -51,7 +51,8 @@ internal fun CoreToLow.FunctionLowering.lowerTableColumn(expr: CoreFieldExpr, ta
     return LV(t, sema == SemaType.Str)
 }
 
-/** 行的列值：标量为常量，name / string 列经字符串全局，string 列构造新值。 */
+/** 行的列值：标量为常量，name 列是静态字符串 Obj（零分配共享），
+ *  string 列经字符串全局构造新值。 */
 internal fun CoreToLow.FunctionLowering.tableCellValue(
     table: EnumDecl,
     row: TableRowDecl,
@@ -63,7 +64,11 @@ internal fun CoreToLow.FunctionLowering.tableCellValue(
         val g = ctx.stringGlobals.getOrPut(value) { ".str.${ctx.stringCounter++}" }
         return LowGlobalRef(g, LowType.Ptr(null))
     }
-    if (field == "name") return internString(row.name)
+    if (field == "name") {
+        // 行名:静态字符串 Obj(rc 哨兵),与字符串字面量同一通道。
+        val g = ctx.stringObjGlobals.getOrPut(row.name) { ".str.obj.${ctx.stringCounter++}" }
+        return LowGlobalRef(g, LowType.Ptr(null))
+    }
     return when (val v = row.values[colIndex]) {
         is IntLit -> {
             val t = ctx.lowTypeOf(sema) as? LowType.Int ?: LowI32

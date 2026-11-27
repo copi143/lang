@@ -26,16 +26,16 @@ class RtSigsTest {
     /** LowToLlvm.generateSimpleRuntime 的 IR 生成族(rt.c 无定义,
      *  定义由主模块 IR 生成;skipSimpleRuntime 时由 .lm 段提供同职责定义)。 */
     private val irGenerated = setOf(
-        "rt_cstr_eq", "rt_cstr_eq_str", "rt_print_char", "rt_print_f64",
-        "rt_print_i32", "rt_print_i64", "rt_print_str", "rt_print_cstr",
+        "rt_print_char", "rt_print_f64",
+        "rt_print_i32", "rt_print_i64", "rt_print_str",
         "rt_print_bool", "rt_closure_fn",
     )
 
     /** rt.c 有定义但无 callRt(rtSigs)调用,各走旁路:
-     *  - rt.c 内部自用:rt_alloc/rt_free_obj/rt_map_clone/rt_len(rt_str_from_bytes)
+     *  - rt.c 内部自用:rt_alloc/rt_free_obj/rt_map_clone/rt_len/rt_new_str(子串/拼接内部构造)
      *  - LowToLlvm 指令族内联签名(LowRelease/LowClone/LowCow 走 rtFunction 字面量):
      *    rt_release/rt_clone/rt_cow
-     *  - 下降层内联 LowFuncRef 字面量:rt_new_str(LowerExpr)/rt_new_closure(LowerLambda)。 */
+     *  - 下降层内联 LowFuncRef 字面量:rt_new_closure(LowerLambda)。 */
     private val exempt = setOf(
         "rt_alloc", "rt_free_obj", "rt_map_clone", "rt_len",
         "rt_release", "rt_clone", "rt_cow",

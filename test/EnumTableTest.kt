@@ -3,6 +3,7 @@ package lumos
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import kotlin.test.Test
 
 /** 表 enum：声明语法、静态检查（表头/标注/唯一性/列值）与值和 match 复用 flat variant 通道。 */
@@ -186,7 +187,7 @@ class EnumTableTest : LumosTest() {
         if OK.name == NotFound.name { print(0) } else { print(2) }
         if OK.message == "OK" { print(3) }
         if NotFound.name == OK.message { print(4) } else { print(5) }
-        val n: name = NotFound.name
+        val n: string = NotFound.name
         if n == "NotFound" { print(6) } else { print(7) }
         if OK.name != NotFound.name { print(8) }
         return 0
@@ -204,33 +205,46 @@ class EnumTableTest : LumosTest() {
     """ compile "E 没有列 tag"
 
     @Test
-    fun nameIsNotAssignableToString() = this run """
+    fun nameAssignsToString() = this run """
                 enum E {
                   [name: enum, code: i32],
                   [A, 1],
     }
 
-                act main -> i32 { val s: string = A.name ; return 0 }
-    """ compile "类型不匹配"
+                act main -> i32 { val s: string = A.name ; print(s) ; return 0 }
+    """ expect "A\n"
 
     @Test
-    fun nameDoesNotConcatenate() = this run """
+    fun nameConcatenates() = this run """
                 enum E {
                   [name: enum, code: i32],
                   [A, 1],
     }
 
                 act main -> i32 { print("x" + A.name) ; return 0 }
-    """ compile "期望 Str，实际 Name"
+    """ expect "xA\n"
 
     @Test
-    fun nameStructFieldIsRejected() = this run """
+    fun nameStructFieldWorks() = this run """
                 enum E {
                   [name: enum, code: i32],
                   [A, 1],
     }
 
-                struct Box {n: name}
-                act main -> i32 { return 0 }
-    """ compile "name 字段布局尚未实现"
+                struct Box {n: string}
+                act main -> i32 { print(Box#{n: A.name}.n) ; return 0 }
+    """ expect "A\n"
+
+    @Test
+    fun nameAliasWarnsAndResolvesToString() {
+        // name 软淘汰:别名解析为 string 并给迁移警告。
+        val c = Compiler()
+        c.emitLlvm(
+            """
+            enum E { [name: enum, code: i32], [A, 1] }
+            act main -> i32 { val n: name = A.name ; return 0 }
+            """.trimIndent(),
+        )
+        assertTrue(c.warnings.any { it.message.contains("name 类型已并入 string") }, "别名警告缺失: ${c.warnings}")
+    }
 }

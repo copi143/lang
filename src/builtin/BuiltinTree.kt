@@ -23,7 +23,6 @@ object BuiltinTree {
                 SemaType.Bool -> path("types.logic.bool")
                 SemaType.Char -> path("types.text.char")
                 SemaType.Str -> path("types.text.string")
-                SemaType.Name -> path("types.name")
                 else -> continue
             }
             m[segments] = sema
@@ -64,7 +63,6 @@ object BuiltinTree {
                     sema is SemaType.Bool -> alias("bool", segments)
                     sema is SemaType.Char -> alias("char", segments)
                     sema is SemaType.Str -> alias("string", segments)
-                    sema is SemaType.Name -> alias("name", segments)
                     // 浮点的裸名是 fNN(尾段统一登记),不占 i/u 名位。
                     sema is SemaType.Bits -> if (sema.arith != NumArith.Float) alias(
                         (if (sema.arith == NumArith.Unsigned) "u" else "i") + sema.width,

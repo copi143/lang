@@ -134,8 +134,6 @@ class CoreToLow {
         "rt_cow_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
         "rt_field_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
         "rt_str_at" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
-        "rt_cstr_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
-        "rt_cstr_eq_str" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
         "rt_str_cat" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowType.Ptr(null)),
         "rt_str_from_cstr" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
         "rt_str_from_char" to LowType.Func(listOf(LowI32), LowType.Ptr(null)),
@@ -151,7 +149,6 @@ class CoreToLow {
         "rt_print_bool" to LowType.Func(listOf(LowI32), null),
         "rt_print_char" to LowType.Func(listOf(LowI32), null),
         "rt_print_str" to LowType.Func(listOf(LowType.Ptr(null)), null),
-        "rt_print_cstr" to LowType.Func(listOf(LowType.Ptr(null)), null),
     )
 
     /** 非局部退出的程序级预计算（lower 入口一次扫描）。 */
@@ -266,6 +263,9 @@ class CoreToLow {
 
     /** 字符串字节全局（值 -> 全局名）；`LowModule.globals` 的内容来源之一。 */
     internal val stringGlobals = linkedMapOf<String, String>()
+
+    /** 静态字符串 Obj 全局（值 -> 全局名）：字面量零分配共享(rc 哨兵)。 */
+    internal val stringObjGlobals = linkedMapOf<String, String>()
     internal var stringCounter = 0
 
     fun lower(program: CoreProgram): LowModule {
@@ -282,6 +282,9 @@ class CoreToLow {
         globals += stringGlobals.map { (value, name) ->
             LowGlobal(name, LowType.Ptr(null), LowConstString(value))
         }
+        globals += stringObjGlobals.map { (value, name) ->
+            LowGlobal(name, LowType.Ptr(null), LowConstStrObj(value))
+        }
         if (nlInfo.any) {
             globals += LowGlobal("rt_nl_pending", LowI32, zeroI32)
         }
@@ -293,6 +296,7 @@ class CoreToLow {
         labelId = 0
         stringCounter = 0
         stringGlobals.clear()
+        stringObjGlobals.clear()
         lambdaCounter = 0
         adapterCounter = 0
         extraFns.clear()
@@ -1090,7 +1094,6 @@ class CoreToLow {
         SemaType.Char -> LowI32
         SemaType.Unit -> LowI32
         SemaType.Str -> LowType.Ptr(null)
-        SemaType.Name -> LowType.Ptr(null)
         is SemaType.Ptr -> LowType.Ptr(null)
         is SemaType.Addr -> LowType.Ptr(null)
         is SemaType.Array -> LowType.Ptr(lowTypeOf(type.elem))

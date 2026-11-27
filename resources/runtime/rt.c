@@ -21,6 +21,10 @@ typedef struct Obj {
     char payload[];
 } Obj;
 
+/* 静态对象（字符串字面量）的 rc 哨兵：编译期常量 Obj 驻留只读全局，
+   生存期与进程等同，retain/release 一律跳过（no-op），永不进入释放路径。 */
+#define RT_RC_STATIC INT32_MAX
+
 struct Closure {
     void (*fn)(void);
     void *env;
@@ -51,7 +55,7 @@ Obj *rt_alloc(int32_t type_id, int32_t payload_size, int32_t flags) {
 }
 
 Obj *rt_retain(Obj *o) {
-    if (o) o->rc++;
+    if (o && o->rc != RT_RC_STATIC) o->rc++;
     return o;
 }
 
@@ -66,6 +70,7 @@ static int32_t mixed_nslots(Obj *o) {
 }
 
 Obj *rt_slot_obj(Obj *o, int32_t i);
+void rt_release(Obj *o);
 
 static void map_release_entries(Obj *m);
 
@@ -74,10 +79,7 @@ static void rt_free_obj(Obj *o) {
         int n = o->payload_size / (int)sizeof(Obj *);
         Obj **fields = (Obj **)o->payload;
         for (int i = 0; i < n; i++) {
-            if (fields[i]) {
-                fields[i]->rc--;
-                if (fields[i]->rc == 0) rt_free_obj(fields[i]);
-            }
+            if (fields[i]) rt_release(fields[i]);
         }
     } else if (o->flags == RT_MIXED) {
         int32_t mask = mixed_mask(o);
@@ -85,10 +87,7 @@ static void rt_free_obj(Obj *o) {
         for (int i = 0; i < n; i++) {
             if (mask & (1 << i)) {
                 Obj *f = rt_slot_obj(o, i);
-                if (f) {
-                    f->rc--;
-                    if (f->rc == 0) rt_free_obj(f);
-                }
+                if (f) rt_release(f);
             }
         }
     } else if (o->flags == RT_MAP) {
@@ -102,7 +101,7 @@ static void rt_free_obj(Obj *o) {
 }
 
 void rt_release(Obj *o) {
-    if (!o) return;
+    if (!o || o->rc == RT_RC_STATIC) return;
     o->rc--;
     if (o->rc == 0) rt_free_obj(o);
 }
@@ -128,7 +127,7 @@ void rt_set_slot_i64(Obj *o, int32_t i, int64_t v) {
 
 void rt_set_slot_obj(Obj *o, int32_t i, Obj *v) {
     Obj *old = rt_slot_obj(o, i);
-    if (v) v->rc++;
+    rt_retain(v);
     memcpy(slot_ptr(o, i), &v, sizeof(Obj *));
     rt_release(old);
 }
@@ -150,7 +149,7 @@ Obj *rt_clone(Obj *o) {
        memcpy 克隆会让两个闭包共享裸 env 指针，任一 free 都连带 free env，
        造成 double-free。 */
     if (o->flags == RT_CLOSURE) {
-        o->rc++;
+        rt_retain(o);
         return o;
     }
     Obj *n = rt_alloc(o->type_id, o->payload_size, o->flags);
@@ -774,13 +773,13 @@ static void map_copy_entries(Obj *dst, Obj *src, int32_t n) {
     for (int32_t i = 0; i < n; i++) {
         Obj *k = map_entry_key(src, i);
         if (!k) continue;
-        k->rc++;
+        rt_retain(k);
         map_entry_set_key(dst, i, k);
         memcpy(map_entry_value(dst, i), map_entry_value(src, i), 16);
         if (value_is_obj) {
             Obj *v;
             memcpy(&v, map_entry_value(dst, i), sizeof(Obj *));
-            if (v) v->rc++;
+            rt_retain(v);
         }
     }
 }
@@ -834,7 +833,7 @@ Obj *rt_map_box_str(Obj *s) {
     memcpy(o->payload + 4, &width, 4);
     memcpy(o->payload + 8, &s, sizeof(Obj *));
     memset(o->payload + 16, 0, 8);
-    s->rc++;
+    rt_retain(s);
     return o;
 }
 
@@ -877,7 +876,7 @@ static Obj *map_grow(Obj *m) {
     }
     map_set_count(n, inserted);
     rt_release(m);
-    n->rc++;
+    rt_retain(n);
     return n;
 }
 
@@ -891,23 +890,20 @@ Obj *rt_map_slot(Obj *m, Obj *key, void *value16) {
         /* 对象值:表持有一份(接管调用方传入的引用)。 */
         Obj *v;
         memcpy(&v, value16, sizeof(Obj *));
-        if (v) v->rc++;
+        rt_retain(v);
     }
     if (slot >= 0) {
         if (value_is_obj) {
             Obj *old;
             memcpy(&old, map_entry_value(m, slot), sizeof(Obj *));
-            if (old) {
-                old->rc--;
-                if (old->rc == 0) rt_free_obj(old);
-            }
+            rt_release(old);
         }
         memcpy(map_entry_value(m, slot), value16, 16);
         return m;
     }
     int32_t free_slot = -1 - slot;
     if (free_slot < 0) die("map probe full");
-    key->rc++;
+    rt_retain(key);
     map_entry_set_key(m, free_slot, key);
     memcpy(map_entry_value(m, free_slot), value16, 16);
     map_set_count(m, map_count(m) + 1);
@@ -928,7 +924,7 @@ int32_t rt_map_get(Obj *m, Obj *key, void *out_value, int32_t ok_bytes, int32_t 
             if (ok_is_obj) {
                 Obj *v;
                 memcpy(&v, cell, sizeof(Obj *));
-                if (v) v->rc++;
+                rt_retain(v);
                 memcpy(out_value, &v, sizeof(Obj *));
             } else {
                 memcpy(out_value, cell, (size_t)ok_bytes);
@@ -1003,17 +999,11 @@ static void map_release_entries(Obj *m) {
     int32_t cap = map_cap(m);
     for (int32_t i = 0; i < cap; i++) {
         Obj *k = map_entry_key(m, i);
-        if (k) {
-            k->rc--;
-            if (k->rc == 0) rt_free_obj(k);
-        }
+        if (k) rt_release(k);
         if (value_is_obj) {
             Obj *v;
             memcpy(&v, map_entry_value(m, i), sizeof(Obj *));
-            if (v) {
-                v->rc--;
-                if (v->rc == 0) rt_free_obj(v);
-            }
+            if (v) rt_release(v);
         }
     }
 }

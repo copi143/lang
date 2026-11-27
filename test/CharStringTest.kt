@@ -136,7 +136,7 @@ class CharStringTest : LumosTest() {
             }
         """.trimIndent()
         val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src) }
-        assertTrue(err.diagnostics.any { it.message.contains("str 只接受 char、[]i32 或 name") })
+        assertTrue(err.diagnostics.any { it.message.contains("str 只接受 char、[]i32 或 string") })
     }
 
     @Test

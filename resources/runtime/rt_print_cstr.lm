@@ -1,7 +1,0 @@
-/* rt_print_cstr: i8* -> fputs + putchar('\n')。
-   puts 自动加换行，所以只需调用 puts。(输出副作用,act 色) */
-ffi act puts(s: Addr[i8]) -> i32
-
-ffi act rt_print_cstr(s: Addr[i8]) {
-    puts(s)
-}

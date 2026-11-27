@@ -667,10 +667,7 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
         }
 
         BinOp.Eq, BinOp.Ne -> {
-            val nameCompare = (l == SemaType.Name && r == SemaType.Name) ||
-                    (l == SemaType.Name && r == SemaType.Str) || (l == SemaType.Str && r == SemaType.Name)
-            if (nameCompare) SemaType.Bool
-            else if (promoteCompare(l, r) != null) SemaType.Bool
+            if (promoteCompare(l, r) != null) SemaType.Bool
             else {
                 // 数组的内容比较按运行时长度与元素(定长×动态字面量可比较;
                 // 长度差异由 rt 深比较得出 false,不是类型错误)。
@@ -1143,7 +1140,8 @@ internal fun Check.requireMarkVal(kind: BindKind, ty: SemaType, span: Span) {
 
 internal fun Check.fieldType(recv: SemaType, name: String, span: Span): SemaType? {
     if (recv is SemaType.Variant && recv.name in enumTables) {
-        if (name == "name") return SemaType.Name
+        // .name 行成员名:静态后备的 string(零分配共享,见 docs/enum-table.md)。
+        if (name == "name") return SemaType.Str
         val col = enumTables.getValue(recv.name).columns.find { it.name == name }
         if (col == null) {
             diagnostics.error(Category.Name, span, "${recv.name} 没有列 $name")

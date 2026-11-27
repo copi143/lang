@@ -236,15 +236,39 @@ class LowAstTest {
         val low = lowerChecked(core)
         val main = low.functions.single { it.name == "main" }
         val calls = main.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
-        // print(i32) -> rt_print_i32；array -> rt_new_array；len -> rt_len_es；字符串 -> rt_new_str + rt_print_str。
+        // print(i32) -> rt_print_i32；array -> rt_new_array；len -> rt_len_es；字符串 -> 静态 Obj + rt_print_str。
         assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_print_i32" })
         assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_new_array" })
         assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_len_es" })
-        assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_new_str" })
+        assertTrue(calls.none { (it.callee as? LowFuncRef)?.name == "rt_new_str" })
         assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_print_str" })
-        // 字符串字节进全局。
+        // 字符串字面量进静态 Obj 全局(rc 哨兵,零分配)。
         assertEquals(1, low.globals.size)
-        assertIs<LowConstString>(low.globals.single().init)
+        assertIs<LowConstStrObj>(low.globals.single().init)
+    }
+
+    @Test
+    fun staticStringLiteralDedupsAndAvoidsAllocation() {
+        val core = Compiler().lowerToCore(
+            """
+            act main -> i32 {
+                print("dup")
+                print("dup")
+                val s = "other"
+                print(s)
+                return 0
+            }
+            """.trimIndent(),
+        )
+
+        val low = lowerChecked(core)
+        val main = low.functions.single { it.name == "main" }
+        val calls = main.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
+        // 字面量静态化:零分配,无 rt_new_str 调用。
+        assertTrue(calls.none { (it.callee as? LowFuncRef)?.name == "rt_new_str" })
+        // 同值字面量去重:"dup" 一处、"other" 一处。
+        val strObjGlobals = low.globals.filter { it.init is LowConstStrObj }
+        assertEquals(2, strObjGlobals.size)
     }
 
     @Test
@@ -343,11 +367,11 @@ class LowAstTest {
         // 列访问按行号 switch 分派。
         assertTrue(f.blocks.any { it.terminator is LowSwitch })
         val main = low.functions.single { it.name == "main" }
-        // name 与 string 的比较走 rt_cstr_eq_str；name 列来自字符串全局。
+        // name 列是静态 string Obj;与字面量的比较走 rt 内容比较(rt_array_eq)。
         val calls = main.blocks.flatMap { it.instructions }
             .filterIsInstance<LowCall>()
             .map { (it.callee as? LowFuncRef)?.name }
-        assertTrue("rt_cstr_eq_str" in calls)
+        assertTrue("rt_array_eq" in calls)
         assertTrue(low.globals.isNotEmpty())
     }
 

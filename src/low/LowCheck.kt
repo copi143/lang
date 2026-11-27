@@ -357,6 +357,10 @@ class LowCheck(private val module: LowModule) {
                 is LowClone -> produce("t${inst.result.id}")
                 is LowCow -> produce("t${inst.result.id}")
                 is LowRelease -> {
+                    if (inst.value is LowGlobalRef) {
+                        // 静态全局常量(字符串字面量的静态 Obj):生命周期与进程等同,
+                        // release 在运行时是哨兵 no-op,所有权账目透明(不计产出/派生)。
+                    } else {
                     val k = posOf(inst.value)
                     if (k == null) {
                         blame("$where release 的目标不是位置值")
@@ -368,6 +372,7 @@ class LowCheck(private val module: LowModule) {
                         k in s.released -> blame("$where 同一值 %$k 被释放两次")
                         k in s.derived -> s.released += k
                         else -> blame("$where release 的目标 %$k 没有对应的引用产出（借用释放）")
+                    }
                     }
                 }
                 is LowCall, is LowCallIndirect -> {

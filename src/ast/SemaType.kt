@@ -70,9 +70,6 @@ sealed interface SemaType {
     /** 元组容器 Map[K, V]:值语义 COW 哈希表;读下标返回 V or MapErr。 */
     data class Map(val key: SemaType, val value: SemaType) : SemaType
     data object Str : SemaType
-
-    /** 静态字符串：NUL 结尾的只读字节，零分配、无所有权；见 docs/enum-table.md。 */
-    data object Name : SemaType
     data class Mark(val name: String) : SemaType
     data class Struct(val name: String) : SemaType
     /** ffi struct:C 布局裸内存值(非托管),按值语义复制;可经隐式视图与同布局普通 struct 互转。 */

@@ -744,30 +744,19 @@ internal fun CoreToLow.FunctionLowering.lowerArithBitShift(expr: CoreBinaryExpr)
 }
 
 /**
- * `==` / `!=`:name 与静态字节比较;对象类型(string/数组/boxed variant/
- * struct)按内容分派到 rt 比较(深比较矩阵见 docs/object-model.md);其余数值
- * 走比较提升后 icmp。
+ * `==` / `!=`:对象类型(string/数组/boxed variant/struct)按内容分派到 rt
+ * 比较(深比较矩阵见 docs/object-model.md);其余数值走比较提升后 icmp。
  */
 internal fun CoreToLow.FunctionLowering.lowerEquality(expr: CoreBinaryExpr): LV {
     val lt = expr.left.type
     val rt = expr.right.type
-    val nameCmp =
-        (lt == SemaType.Name && rt == SemaType.Name) || (lt == SemaType.Name && rt == SemaType.Str) || (lt == SemaType.Str && rt == SemaType.Name)
     // 对象内容比较（string / 数组 / boxed variant）走运行时逐字节比较。
     val objCmp =
-        !nameCmp && (lt == SemaType.Str || lt is SemaType.Array || (lt is SemaType.Variant && lt.name !in ctx.flatVariants) || lt is SemaType.Struct || lt is SemaType.Map)
-    if (nameCmp || objCmp) {
+        lt == SemaType.Str || lt is SemaType.Array || (lt is SemaType.Variant && lt.name !in ctx.flatVariants) || lt is SemaType.Struct || lt is SemaType.Map
+    if (objCmp) {
         val a = lowerExpr(expr.left)
         val b = lowerExpr(expr.right)
         val eq: LowValue = when {
-            lt == SemaType.Name && rt == SemaType.Name -> callRt(
-                builder.temp(LowI32), "rt_cstr_eq", listOf(a.value, b.value)
-            )
-
-            lt == SemaType.Name -> callRt(builder.temp(LowI32), "rt_cstr_eq_str", listOf(a.value, b.value))
-
-            rt == SemaType.Name -> callRt(builder.temp(LowI32), "rt_cstr_eq_str", listOf(b.value, a.value))
-
             lt is SemaType.Struct -> structEq(a.value, b.value, lt.name)
 
             lt is SemaType.Map -> callRt(
@@ -1109,19 +1098,11 @@ internal fun plainCastKind(src: SemaType.Bits, dst: SemaType.Bits): LowCastKind 
     else -> LowCastKind.BitCast
 }
 
-/** 字符串字面量：字节进只读全局，求值时经 rt_new_str 构造托管对象。 */
+/** 字符串字面量：静态 Obj 全局（rc 哨兵）直接引用——零分配共享,
+ *  生命周期与进程等同;所有权层照旧按 owned 处理,retain/release 经哨兵 no-op。 */
 internal fun CoreToLow.FunctionLowering.lowerStringLit(expr: CoreStringLit): LV {
-    val globalName = ctx.stringGlobals.getOrPut(expr.value) { ".str.${ctx.stringCounter++}" }
-    val byteLen = expr.value.encodeToByteArray().size
-    val result = builder.temp(LowType.Ptr(null))
-    builder.emit(
-        LowCall(
-            result,
-            LowFuncRef("rt_new_str", LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null))),
-            listOf(LowGlobalRef(globalName, LowType.Ptr(null)), LowConstInt(byteLen.toLong(), LowI32)),
-        ),
-    )
-    return LV(result, true)
+    val globalName = ctx.stringObjGlobals.getOrPut(expr.value) { ".str.obj.${ctx.stringCounter++}" }
+    return LV(LowGlobalRef(globalName, LowType.Ptr(null)), true)
 }
 
 /** `Result.ok(v)` / `Result.err(e)` 构造；复用 fail 出口的 buildResult。 */

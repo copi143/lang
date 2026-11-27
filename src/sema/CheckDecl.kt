@@ -348,22 +348,16 @@ internal fun Check.checkDecls(program: Program) {
                                     "Result 字段布局尚未实现；请先使用局部变量或参数保存 Result"
                                 )
                             }
-                            if (t == SemaType.Name) {
-                                diagnostics.error(
-                                    Category.Unimplemented, it.span,
-                                    "name 字段布局尚未实现；请先使用局部变量或参数保存 name"
-                                )
-                            }
                             // 标量字段域:所有数值类型(i2..u65536 / f32/f64)、char/bool 与
-                            // ffi struct(内联 C 字节)平等合法;name 与对象字段另行处理。
+                            // ffi struct(内联 C 字节)平等合法;对象字段另行处理。
                             val scalarFieldOk = t == SemaType.Char || t == SemaType.Bool ||
                                 t is SemaType.Bits || t is SemaType.FfiStruct
                             if (!scalarFieldOk && !t.isObjType && t !is SemaType.Error &&
-                                t !is SemaType.Or && t != SemaType.Name
+                                t !is SemaType.Or
                             ) {
                                 diagnostics.error(
                                     Category.Unimplemented, it.span,
-                                    "struct 字段当前仅支持数值类型/char/bool 或对象（name 布局尚未实现）",
+                                    "struct 字段当前仅支持数值类型/char/bool 或对象",
                                 )
                             }
                         }

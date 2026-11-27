@@ -331,7 +331,7 @@ private fun CoreToLow.FunctionLowering.lowerParseBuiltin(arg: CoreExpr, call: Co
     return LV(result, true)
 }
 
-/** str(char) / str([]i32) / str(name)。 */
+/** str(char) / str([]i32);string 恒等直通(else 分支)。 */
 private fun CoreToLow.FunctionLowering.lowerStrBuiltin(arg: CoreExpr): LV {
     val a = lowerExpr(arg)
     val t = arg.type
@@ -340,12 +340,6 @@ private fun CoreToLow.FunctionLowering.lowerStrBuiltin(arg: CoreExpr): LV {
         SemaType.Char -> callRt(result, "rt_str_from_char", listOf(a.value))
 
         SemaType.Array(SemaType.I32) -> callRt(result, "rt_str_from_bytes", listOf(a.value))
-
-        SemaType.Name -> {
-            val bytes = builder.temp(objPtr)
-            callRt(bytes, "rt_str_from_cstr", listOf(a.value))
-            return LV(bytes, true)
-        }
 
         else -> return lowerExpr(arg)
     }
@@ -364,7 +358,6 @@ internal fun CoreToLow.FunctionLowering.printTarget(ty: SemaType): String = when
     ty == SemaType.Bool -> "rt_print_bool"
     ty == SemaType.Char -> "rt_print_char"
     ty == SemaType.Str -> "rt_print_str"
-    ty == SemaType.Name -> "rt_print_cstr"
     else -> error("CoreToLow: print 不支持 $ty")
 }
 

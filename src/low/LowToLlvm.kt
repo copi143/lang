@@ -176,6 +176,8 @@ class LowToLlvm(
             when (val init = g.init) {
                 is LowConstString -> globalValues[g.name] = m.addCstringGlobal(init.value, g.name)
 
+                is LowConstStrObj -> globalValues[g.name] = m.addStaticStrObjGlobal(init.value, g.name)
+
                 is LowConstInt -> {
                     val ty = lowType(g.type)
                     globalValues[g.name] = m.addGlobal(g.name, ty, m.constInt(ty, init.value))
@@ -306,7 +308,7 @@ class LowToLlvm(
     /** 获取 libc 函数 (函数指针, 类型)。 */
     private fun libcFunction(name: String): Pair<Long, Long> = libcFns.getValue(name)
 
-    /** 生成简易运行时函数的 IR 定义：打印系列、C 字符串比较。
+    /** 生成简易运行时函数的 IR 定义：打印系列。
      * rt_put_ascii / rt_print_bool / rt_fabs 已迁移到 .lm，不在此处生成。 */
     private fun generateSimpleRuntime() {
         // 1) rt_print_i32: void (i32) - printf("%d\n", v)
@@ -323,15 +325,6 @@ class LowToLlvm(
 
         // 6) rt_print_str: void (Obj*) - payload 直接 fwrite
         generatePrintStr("rt_print_str")
-
-        // 7) rt_print_cstr: void (i8*) - fputs
-        generatePrintCStr("rt_print_cstr")
-
-        // 10) rt_cstr_eq: i32 (i8*, i8*) - strcmp == 0
-        generateCStrEq("rt_cstr_eq")
-
-        // 11) rt_cstr_eq_str: i32 (i8*, Obj*) - strlen + memcmp
-        generateCStrEqStr("rt_cstr_eq_str")
     }
 
     /** rt_print_i32 / rt_print_i64 通用生成。 */
@@ -479,81 +472,6 @@ class LowToLlvm(
         m.retVoid()
     }
 
-    /** rt_print_cstr: Obj* -> puts(cstr) + '\n'。
-     *  调用者保证传入的指针已指向以 '\0' 结尾的 C 字符串数据。 */
-    private fun generatePrintCStr(name: String) {
-        val fnTy = m.typeFunction(m.void, listOf(m.ptr))
-        val fn = m.addFunction(name, fnTy)
-        rtFns[name] = fn to fnTy
-        val cstr = LLVMCore.LLVMGetFirstParam(fn)
-        val entry = m.appendBlock(fn, "entry")
-        m.positionAtEnd(entry)
-        val (fputs, fputsTy) = libcFunction("puts") // 用 puts 替代 fputs+putchar('\n')
-        m.call(fputsTy, fputs, listOf(cstr))
-        m.retVoid()
-    }
-
-    /** rt_cstr_eq: i8*, i8* -> strcmp == 0 ? 1 : 0。 */
-    private fun generateCStrEq(name: String) {
-        val fnTy = m.typeFunction(m.i32, listOf(m.ptr, m.ptr))
-        val fn = m.addFunction(name, fnTy)
-        rtFns[name] = fn to fnTy
-        val a = LLVMCore.LLVMGetFirstParam(fn)
-        val b = LLVMCore.LLVMGetParam(fn, 1)
-        val entry = m.appendBlock(fn, "entry")
-        m.positionAtEnd(entry)
-        val (strcmp, strcmpTy) = libcFunction("strcmp")
-        val cmp = m.call(strcmpTy, strcmp, listOf(a, b), "cmp")
-        val isEq = m.icmp(LlvmPred.IntEq, cmp, m.constInt(m.i32, 0), "iseq")
-        val one = m.constInt(m.i32, 1)
-        val zero = m.constInt(m.i32, 0)
-        val result = m.select(isEq, one, zero, "result")
-        m.ret(result)
-    }
-
-    /** rt_cstr_eq_str: i8*, Obj* -> strlen(a) == payload_size && memcmp == 0。 */
-    private fun generateCStrEqStr(name: String) {
-        val fnTy = m.typeFunction(m.i32, listOf(m.ptr, m.ptr))
-        val fn = m.addFunction(name, fnTy)
-        rtFns[name] = fn to fnTy
-        val cstr = LLVMCore.LLVMGetFirstParam(fn)
-        val obj = LLVMCore.LLVMGetParam(fn, 1)
-        val entry = m.appendBlock(fn, "entry")
-        val cmpLen = m.appendBlock(fn, "cmplen")
-        val cmpMem = m.appendBlock(fn, "cmpmem")
-        val retTrue = m.appendBlock(fn, "rettrue")
-        val retFalse = m.appendBlock(fn, "retfalse")
-        m.positionAtEnd(entry)
-        // null check
-        val objPtrTy = m.ptr
-        val objNull = m.icmp(LlvmPred.IntEq, obj, m.constNull(objPtrTy), "objnull")
-        m.condBr(objNull, retFalse, cmpLen)
-
-        m.positionAtEnd(cmpLen)
-        // strlen(cstr)
-        val (strlen, strlenTy) = libcFunction("strlen")
-        val cstrLen = m.call(strlenTy, strlen, listOf(cstr), "cstrlen")
-        // obj payload_size - 字节偏移 8
-        val payloadSizePtr = m.gep(m.i8, obj, listOf(m.constInt(m.i64, 8)), "payload_size_ptr")
-        val payloadSize = m.load(m.i32, payloadSizePtr, "payload_size")
-        val payloadSize64 = m.zext(payloadSize, m.i64, "sz64")
-        val lenEq = m.icmp(LlvmPred.IntEq, cstrLen, payloadSize64, "leneq")
-        m.condBr(lenEq, cmpMem, retFalse)
-
-        m.positionAtEnd(cmpMem)
-        // payload - 字节偏移 16
-        val payloadPtr = m.gep(m.i8, obj, listOf(m.constInt(m.i64, 16)), "payload_ptr")
-        val (memcmp, memcmpTy) = libcFunction("memcmp")
-        val cmp = m.call(memcmpTy, memcmp, listOf(cstr, payloadPtr, payloadSize64), "cmp")
-        val memEq = m.icmp(LlvmPred.IntEq, cmp, m.constInt(m.i32, 0), "memeq")
-        m.condBr(memEq, retTrue, retFalse)
-
-        m.positionAtEnd(retTrue)
-        m.ret(m.constInt(m.i32, 1))
-        m.positionAtEnd(retFalse)
-        m.ret(m.constInt(m.i32, 0))
-    }
-
     // -------------------------------------------------------------- functions
 
     private fun emitFunction(fn: LowFunction) {
@@ -591,6 +509,7 @@ class LowToLlvm(
 
             is LowConstNull -> m.constNull(lowType(v.type))
             is LowConstString -> error("LowToLlvm: 字符串常量只出现在全局初始化")
+            is LowConstStrObj -> error("LowToLlvm: 字符串常量只出现在全局初始化")
             is LowGlobalRef -> globalValues[v.name] ?: error("LowToLlvm: 未知全局 ${v.name}")
             is LowConstWide -> {
                 // 负值先化为 2^w 无符号位模式,再按小端 64 位 limb 拼装常量。
@@ -605,6 +524,7 @@ class LowToLlvm(
         /** 字符串与 unit 不自带类型(见 [selfType]):发射器给出 ABI 形态。 */
         fun typeOf(v: LowValue): LowType = when (v) {
             is LowConstString -> LowType.Ptr(null)
+            is LowConstStrObj -> LowType.Ptr(null)
             LowUnitValue -> LowI32
             else -> v.selfType!!
         }

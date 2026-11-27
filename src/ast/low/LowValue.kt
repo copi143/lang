@@ -23,12 +23,15 @@ data class LowGlobalRef(val name: String, val type: LowType) : LowValue
 /** 全局字符串字节；仅用作 LowGlobal.init。 */
 data class LowConstString(val value: String) : LowValue
 
+/** 静态字符串 Obj(rc 哨兵的编译期常量对象);仅用作 LowGlobal.init。 */
+data class LowConstStrObj(val value: String) : LowValue
+
 data object LowUnitValue : LowValue
 
 /**
  * 各值形态自带类型字段的单点读取；新增形态只改这里。
  *
- * [LowConstString] 与 [LowUnitValue] 不自带类型字段,返回 null——
+ * [LowConstString]、[LowConstStrObj] 与 [LowUnitValue] 不自带类型字段,返回 null——
  * 具体类型由使用方按上下文补齐(检查器放行任意,发射器给 ABI 形态)。
  */
 val LowValue.selfType: LowType?
@@ -42,5 +45,6 @@ val LowValue.selfType: LowType?
         is LowFuncRef -> type
         is LowGlobalRef -> type
         is LowConstString -> null
+        is LowConstStrObj -> null
         LowUnitValue -> null
     }

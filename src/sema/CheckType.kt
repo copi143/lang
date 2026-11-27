@@ -196,6 +196,16 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
                 }
             }
 
+            // name 软淘汰:并入 string(字面量静态后备后零分配语义由 string 承担),
+            // 别名保留一个版本,过期删除。
+            effectiveName == "name" && ast.args.isEmpty() -> {
+                diagnostics.warning(
+                    Category.Type, ast.span,
+                    "name 类型已并入 string；请直接写 string（name 别名将在后续版本删除）",
+                )
+                SemaType.Str
+            }
+
             // 内建兜底(预导入别名;任意宽度按名生成)。
             BuiltinTypes.byName.containsKey(effectiveName) -> BuiltinTypes.byName.getValue(effectiveName)
 

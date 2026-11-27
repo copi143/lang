@@ -272,7 +272,6 @@ class Compiler {
     /** 内置运行时 .lm 资源列表，按依赖顺序排列。 */
     internal val builtinLmResources: List<String> = listOf(
         "rt_fabs.lm",
-        // "rt_print_cstr.lm",  // 暂时移除，字符串输出有问题
         "rt_put_ascii.lm",
         "rt_print_bool.lm",
         "rt_str_find.lm",

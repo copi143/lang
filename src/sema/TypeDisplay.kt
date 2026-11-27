@@ -21,7 +21,7 @@ object TypeDisplay {
         SemaType.Bool -> "bool"
         SemaType.Char -> "char"
         SemaType.Str -> "string"
-        SemaType.Name -> "name"
+
         SemaType.Unit -> "Unit"
         SemaType.Error -> "<error>"
         is SemaType.Ptr -> "ptr[${type(t.elem)}]"

@@ -362,8 +362,8 @@ internal fun Check.printCall(expr: CallExpr, args: List<StandardExpr>): SemaType
             is SemaType.Bits if t.arith == NumArith.None ->
                 diagnostics.error(Category.Type, args[0].span, "仅按位类型没有值语义,不能 print")
 
-            // 允许域:数值(非 None)/string/char/name/bool;Error 是上游已报的透传。
-            is SemaType.Bits, SemaType.Str, SemaType.Char, SemaType.Name, SemaType.Error, SemaType.Bool -> {}
+            // 允许域:数值(非 None)/string/char/bool;Error 是上游已报的透传。
+            is SemaType.Bits, SemaType.Str, SemaType.Char, SemaType.Error, SemaType.Bool -> {}
 
             else -> diagnostics.error(Category.Type, expr.args[0].span, "print 不支持该类型")
         }
@@ -439,14 +439,14 @@ internal fun Check.arrayOpCall(name: String, expr: CallExpr, args: List<Standard
     return SemaType.Array(l.elem)
 }
 
-/** str:char/[]i32/name 到 string 的格式化。 */
+/** str:char/[]i32 到 string 的构造;string 恒等直通。 */
 internal fun Check.strCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
     if (args.size != 1) {
         diagnostics.error(Category.Type, expr.span, "str 期望 1 个参数")
     } else {
         val t = expr(args[0])
-        if (t != SemaType.Char && t != SemaType.Array(SemaType.I32) && t != SemaType.Name && t != SemaType.Error) {
-            diagnostics.error(Category.Type, args[0].span, "str 只接受 char、[]i32 或 name")
+        if (t != SemaType.Char && t != SemaType.Array(SemaType.I32) && t != SemaType.Str && t != SemaType.Error) {
+            diagnostics.error(Category.Type, args[0].span, "str 只接受 char、[]i32 或 string")
         }
     }
     return SemaType.Str

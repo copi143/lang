@@ -137,7 +137,7 @@ Low-level AST 负责：
 ## 节点清单
 
 节点定义在 `src/ast/low/` 的四个文件（`LowType.kt` / `LowValue.kt` / `LowAst.kt` / `LowTerminator.kt`；
-另有 `LowFuncRef` / `LowGlobalRef` / `LowConstString` 等；向量族已定义、下降方待接入）。
+另有 `LowFuncRef` / `LowGlobalRef` / `LowConstString` / `LowConstStrObj` 等；向量族已定义、下降方待接入）。
 
 ### 类型
 
