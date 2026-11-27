@@ -192,6 +192,13 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
                     "@runtime 协议函数只能直接调用,不能作为函数值(符号直译不走适配器)",
                 )
                 SemaType.Error
+            } else if ("rawmem" in s.domains) {
+                // 能力沿值逃逸则不可追踪(与 @runtime 同纪律)。
+                diagnostics.error(
+                    Category.Unimplemented, expr.span,
+                    "@rawmem 能力域函数只能直接调用,不能作为函数值",
+                )
+                SemaType.Error
             } else if (s.isVariadic) {
                 diagnostics.error(
                     Category.Unimplemented, expr.span,
@@ -1089,6 +1096,9 @@ internal fun Check.blockValue(block: Block, expected: SemaType? = null): SemaTyp
 
 internal fun Check.lambdaExpr(expr: LambdaExpr): SemaType {
     validateAnnotations(expr.annotations)
+    // 能力继承:lambda 默认持有外层函数的授予;自身可再加 @rawmem(并集)。
+    val savedRawmem = activeRawmem
+    if (expr.annotations.any { it.name == "rawmem" }) activeRawmem = true
     val parent = lambdaCtxs.lastOrNull()
     if (expr.label != null && lambdaCtxs.any { it.label == expr.label }) {
         diagnostics.error(Category.Syntax, expr.span, "标签 ${expr.label} 已在当前作用域内")
@@ -1125,6 +1135,7 @@ internal fun Check.lambdaExpr(expr: LambdaExpr): SemaType {
     loopLabels.clear()
     loopLabels.addAll(savedLoopLabels)
     lambdaCtxs.removeLast()
+    activeRawmem = savedRawmem
 
     val ret = (ctx.retType as? SemaType.PseudoInt)?.let { ladderOf(it.value, it.sign) } ?: ctx.retType ?: SemaType.Unit
     // lambda 返回的是普通值；即使值本身是 Result，也不继承具名函数的立即处理契约。
@@ -1343,7 +1354,9 @@ internal fun Check.castOpMatches(expr: CastExpr, from: SemaType, to: SemaType) {
     // - Addr[T] <-> i64/u64：允许，必须用 bitcast
     // - [T] <-> i64/u64：禁止
     // - 嵌套指针（如 Addr[[T]]）：禁止
+    // 一切指针通道转换都是 @rawmem 能力域操作（视图构造/担保降级/绝对地址）。
     if (from is SemaType.Ptr || from is SemaType.Addr || to is SemaType.Ptr || to is SemaType.Addr) {
+        requireRawmem(expr.span, "指针通道转换($from -> $to)")
         val nested = when {
             from is SemaType.Ptr && from.elem is SemaType.Ptr -> true
             from is SemaType.Ptr && from.elem is SemaType.Addr -> true

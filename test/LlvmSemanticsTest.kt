@@ -363,7 +363,7 @@ class LlvmSemanticsTest {
     fun ffiAbsCall() {
         runs(
             """
-            ffi fun abs(x: i32) -> i32
+            @normal ffi fun abs(x: i32) -> i32
 
             act main -> i32 {
                 print(abs(-42))
@@ -378,8 +378,8 @@ class LlvmSemanticsTest {
     fun ffiWidthAlignment() {
         // i9~i15 对齐到 i16，i17~i31 对齐到 i32；仅验证编译生成符合 C ABI 的 LLVM IR
         val src = """
-            ffi fun narrow(x: i12) -> i12
-            ffi fun wide(x: i20) -> i20
+            @normal ffi fun narrow(x: i12) -> i12
+            @normal ffi fun wide(x: i20) -> i20
             act main -> i32 { return 0 }
         """.trimIndent()
         val ir = LlvmTestSupport.emit(src)
@@ -393,7 +393,7 @@ class LlvmSemanticsTest {
         val err = assertFailsWith<CompileError> {
             Compiler().emitLlvm(
                 """
-                ffi fun bad() -> [i32] { return 0'i64 bitcast [i32] }
+                @rawmem ffi fun bad() -> [i32] { return 0'i64 bitcast [i32] }
                 act main -> i32 { return 0 }
                 """.trimIndent(),
                 "test.lm",
@@ -407,7 +407,7 @@ class LlvmSemanticsTest {
     fun ffiReturnAddrOk() {
         // ffi 返回 Addr[T] 应该成功
         val src = """
-            ffi fun getAddr() -> Addr[i32]
+            @rawmem ffi fun getAddr() -> Addr[i32]
             act main -> i32 { return 0 }
         """.trimIndent()
         val ir = LlvmTestSupport.emit(src)
@@ -418,7 +418,7 @@ class LlvmSemanticsTest {
     fun ptrAddrBitcast() {
         // [T] <-> Addr[T] bitcast 允许
         val src = """
-            act main -> i32 {
+            @rawmem act main -> i32 {
                 val a: Addr[i32] = 0'i64 bitcast Addr[i32]
                 val p: [i32] = a bitcast [i32]
                 return 0
@@ -433,7 +433,7 @@ class LlvmSemanticsTest {
     fun addrI64Bitcast() {
         // Addr[T] <-> i64 bitcast 允许
         val src = """
-            act main -> i32 {
+            @rawmem act main -> i32 {
                 val a: Addr[i32] = 0'i64 bitcast Addr[i32]
                 val v: i64 = a bitcast i64
                 return v to i32
@@ -449,7 +449,7 @@ class LlvmSemanticsTest {
         val err = assertFailsWith<CompileError> {
             Compiler().emitLlvm(
                 """
-                act main -> i32 {
+                @rawmem act main -> i32 {
                     val p: [i32] = 0'i64 bitcast [i32]
                     val v: i64 = p bitcast i64
                     return v to i32
@@ -468,7 +468,7 @@ class LlvmSemanticsTest {
         val err = assertFailsWith<CompileError> {
             Compiler().emitLlvm(
                 """
-                act main -> i32 {
+                @rawmem act main -> i32 {
                     val a: Addr[[i32]] = 0'i64 bitcast Addr[[i32]]
                     return 0
                 }
@@ -484,8 +484,8 @@ class LlvmSemanticsTest {
     fun ptrDerefRead() {
         // [T] ptr[] 解引用读取：Addr[T] -> bitcast [T] -> ptr[]
         val src = """
-            ffi fun getRawAddr() -> Addr[i32]
-            act main -> i32 {
+            @rawmem ffi fun getRawAddr() -> Addr[i32]
+            @rawmem act main -> i32 {
                 val a: Addr[i32] = getRawAddr()
                 val p: [i32] = a bitcast [i32]
                 val x: i32 = p[]
@@ -502,7 +502,7 @@ class LlvmSemanticsTest {
         val err = assertFailsWith<CompileError> {
             Compiler().emitLlvm(
                 """
-                act main -> i32 {
+                @rawmem act main -> i32 {
                     val a: Addr[i32] = 0'i64 bitcast Addr[i32]
                     val x: i32 = a[]
                     return x
@@ -519,8 +519,8 @@ class LlvmSemanticsTest {
     fun addrThenDeref() {
         // Addr[T] -> bitcast [T] -> ptr[] 解引用
         val src = """
-            ffi fun getRawAddr() -> Addr[i32]
-            act main -> i32 {
+            @rawmem ffi fun getRawAddr() -> Addr[i32]
+            @rawmem act main -> i32 {
                 val a: Addr[i32] = getRawAddr()
                 val p: [i32] = a bitcast [i32]
                 val x: i32 = p[]
@@ -738,7 +738,7 @@ class LlvmSemanticsTest {
         // null 地址往返 i64 必须是 0;经 ANF 临时中转同理。
         runs(
             """
-            act main -> i32 {
+            @rawmem act main -> i32 {
                 val p: Addr[i32] = 0'i64 bitcast Addr[i32]
                 val n = p bitcast i64
                 print(n to i32)
@@ -757,8 +757,8 @@ class LlvmSemanticsTest {
         // memset 把 x 的 4 字节清零,读回应为 0(此前会双重取址,清的是 ANF 临时槽)。
         runs(
             """
-            ffi fun memset(s: Addr[i32], c: i32, n: i64) -> Addr[i8]
-            act main -> i32 {
+            @rawmem ffi fun memset(s: Addr[i32], c: i32, n: i64) -> Addr[i8]
+            @rawmem act main -> i32 {
                 var x: i32 = 42
                 with pin x {
                     memset(x bitcast Addr[i32], 0, 4)
@@ -794,12 +794,12 @@ class LlvmSemanticsTest {
         // pin 参数:val 参数同样有稳定槽地址,可交给 FFI。
         runs(
             """
-            ffi fun memset(s: Addr[i32], c: i32, n: i64) -> Addr[i8]
+            @rawmem ffi fun memset(s: Addr[i32], c: i32, n: i64) -> Addr[i8]
             act main -> i32 {
                 print(clear(7))
                 return 0
             }
-            fun clear(v: i32) -> i32 {
+            @rawmem fun clear(v: i32) -> i32 {
                 with pin v {
                     memset(v bitcast Addr[i32], 0, 4)
                     return v[]
@@ -817,7 +817,7 @@ class LlvmSemanticsTest {
         val err = assertFailsWith<CompileError> {
             Compiler().emitLlvmWithBuiltins(
                 """
-                act main -> i32 {
+                @rawmem act main -> i32 {
                     val s = "hello"
                     val p = s bitcast Addr[i8]
                     return 0

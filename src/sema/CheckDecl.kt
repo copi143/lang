@@ -128,6 +128,8 @@ internal fun Check.registerDecls(program: Program) {
                             validateDynViewLinkage(params[i], params, p.span)
                         }
                         validateDynViewLinkage(ret, params, decl.returnType?.span ?: decl.span)
+                        // 能力域强制表态:恰好一个域;@normal 签名禁含 Addr(防撒谎)。
+                        val domains = validateFfiDomain(decl, params, ret)
                         decl.semaReturnType = ret
                         decl.semaParams = params
                         functions[decl.name] = FunSymbol(
@@ -139,6 +141,7 @@ internal fun Check.registerDecls(program: Program) {
                             isVariadic = decl.variadic != VariadicSpec.None,
                             variadicTail = (decl.variadic as? VariadicSpec.Typed)
                                 ?.type?.let { resolveType(it) },
+                            domains = domains,
                         ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
                     }
                 } else if (decl.variadic != VariadicSpec.None) {
@@ -198,6 +201,7 @@ internal fun Check.registerDecls(program: Program) {
                         SemaType.Fun(params, ret, decl.color, decl.returnType.unwrapped is OrType),
                         decl.color,
                         decl.params.map { it.kind },
+                        domains = domainsOf(decl),
                     ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
                 } else {
                     // 泛型函数:签名符号化解析(T → Var),进独立名录;
@@ -468,6 +472,8 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
             )
 
             "runtime" -> {}
+            // 能力域注解:语义校验在 validateFfiDomain/validateFunDomain。
+            in capabilityDomains -> {}
             else -> diagnostics.error(Category.Syntax, a.span, "未知的修饰 @${a.name}")
         }
     }

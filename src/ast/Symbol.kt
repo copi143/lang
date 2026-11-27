@@ -59,6 +59,9 @@ data class FunSymbol(
     val variadicTail: SemaType? = null,
     /** @runtime 协议函数:只能直呼(callRt 直译符号),不能作为函数值。 */
     val isRuntime: Boolean = false,
+    /** 能力域注解(@normal/@rawmem):ffi 声明=通道归类(强制表态),
+     *  lumos 函数=能力授予。见 docs/language-design.md 能力域节。 */
+    val domains: Set<String> = emptySet(),
 ) : Symbol
 
 data class StructSymbol(

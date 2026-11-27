@@ -89,8 +89,8 @@ class PlaceTest : LumosTest() {
     fun arrayViewSelectAllAndByIndex() {
         val out = runWithHelper(
             """
-            ffi fun test_buf() -> Addr[i32]
-            act main() -> i32 {
+            @rawmem ffi fun test_buf() -> Addr[i32]
+            @rawmem act main() -> i32 {
                 val q: [[4]i32] = test_buf() bitcast [[4]i32]
                 q[0] = 10
                 q[1] = 20
@@ -111,8 +111,8 @@ class PlaceTest : LumosTest() {
 
     @Test
     fun arrayViewConstOutOfBoundsRejected() = this run """
-        ffi fun test_buf() -> Addr[i32]
-        act main() -> i32 {
+        @rawmem ffi fun test_buf() -> Addr[i32]
+        @rawmem act main() -> i32 {
             val q: [[4]i32] = test_buf() bitcast [[4]i32]
             print(q[4])
             return 0
@@ -128,8 +128,8 @@ class PlaceTest : LumosTest() {
             irFile.toFile().writeText(
                 Compiler().emitLlvmWithBuiltins(
                     """
-                    ffi fun test_buf() -> Addr[i32]
-                    act main() -> i32 {
+                    @rawmem ffi fun test_buf() -> Addr[i32]
+                    @rawmem act main() -> i32 {
                         val q: [[4]i32] = test_buf() bitcast [[4]i32]
                         val i: i32 = 7
                         print(q[i])
@@ -182,12 +182,12 @@ class PlaceTest : LumosTest() {
 
     @Test
     fun funCannotWritePointerTarget() = this run """
-        ffi fun test_buf() -> Addr[i32]
+        @rawmem ffi fun test_buf() -> Addr[i32]
         fun pure(q: [[4]i32]) -> i32 {
             q[0] = 9
             return 0
         }
-        act main() -> i32 { return 0 }
+        @rawmem act main() -> i32 { return 0 }
     """ compile "fun 不能写指针目标"
 
     @Test
@@ -201,7 +201,7 @@ class PlaceTest : LumosTest() {
 
     @Test
     fun addrCannotDerefDirectly() = this run """
-        act main() -> i32 {
+        @rawmem act main() -> i32 {
             val a: Addr[i32] = 0'i64 bitcast Addr[i32]
             val x: i32 = a[]
             return x

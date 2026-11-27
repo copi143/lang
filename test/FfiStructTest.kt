@@ -73,8 +73,8 @@ class FfiStructTest {
         val out = runWithHelper(
             """
             ffi struct Pt {x: i32, y: i32}
-            ffi fun pt_sum(p: Pt) -> i32
-            ffi fun pt_swap(p: Pt) -> Pt
+            @normal ffi fun pt_sum(p: Pt) -> i32
+            @normal ffi fun pt_swap(p: Pt) -> Pt
             act main -> i32 {
                 val p = Pt#{ x: 10, y: 32 }
                 print(pt_sum(p))
@@ -95,7 +95,7 @@ class FfiStructTest {
         val out = runWithHelper(
             """
             struct Rec {x: i32, y: i32}
-            ffi fun rec_sum(r: Rec) -> i32
+            @normal ffi fun rec_sum(r: Rec) -> i32
             act main -> i32 {
                 var r = Rec#{ x: 3, y: 4 }
                 print(rec_sum(r))
@@ -114,7 +114,7 @@ class FfiStructTest {
         val out = runWithHelper(
             """
             ffi struct Triple {a: i64, b: i64, c: i64}
-            ffi fun triple_third(s: Triple) -> i64
+            @normal ffi fun triple_third(s: Triple) -> i64
             act main -> i32 {
                 val t = Triple#{ a: 100, b: 200, c: 300 }
                 print(triple_third(t))
@@ -131,7 +131,7 @@ class FfiStructTest {
         val out = runWithHelper(
             """
             ffi struct Triple {a: i64, b: i64, c: i64}
-            ffi fun triple_make(a: i64, b: i64, c: i64) -> Triple
+            @normal ffi fun triple_make(a: i64, b: i64, c: i64) -> Triple
             act main -> i32 {
                 val t = triple_make(11, 22, 33)
                 print(t.a)
@@ -150,7 +150,7 @@ class FfiStructTest {
         val out = runWithHelper(
             """
             ffi struct Pt {x: i32, y: i32}
-            ffi fun pt_sum(p: Pt) -> i32
+            @normal ffi fun pt_sum(p: Pt) -> i32
             struct Holder {tag: i32, pt: Pt}
             act main -> i32 {
                 var h = Holder#{ tag: 1, pt: Pt#{ x: 5, y: 6 } }
@@ -170,7 +170,7 @@ class FfiStructTest {
         val out = runWithHelper(
             """
             ffi struct F2 {a: f32, b: f32}
-            ffi fun f2_sum(s: F2) -> f32
+            @normal ffi fun f2_sum(s: F2) -> f32
             act main -> i32 {
                 print(f2_sum(F2#{ a: 1.5'f32, b: 2.25'f32 }))
                 print(f2_sum(F2#{ a: 0.0'f32, b: 0.0'f32 }))
@@ -187,8 +187,8 @@ class FfiStructTest {
         val out = runWithHelper(
             """
             ffi struct Mix {i: i64, d: f64}
-            ffi fun mix_d(m: Mix) -> f64
-            ffi fun mix_make(i: i64, d: f64) -> Mix
+            @normal ffi fun mix_d(m: Mix) -> f64
+            @normal ffi fun mix_make(i: i64, d: f64) -> Mix
             act main -> i32 {
                 print(mix_d(Mix#{ i: 7, d: 2.5 }))
                 val m = mix_make(41, 0.5)
@@ -207,7 +207,7 @@ class FfiStructTest {
         val out = runWithHelper(
             """
             ffi struct Bs {f: bool, n: i32}
-            ffi fun bs_get(b: Bs) -> i32
+            @normal ffi fun bs_get(b: Bs) -> i32
             act main -> i32 {
                 print(bs_get(Bs#{ f: true, n: 7 }))
                 print(bs_get(Bs#{ f: false, n: 7 }))
@@ -224,7 +224,7 @@ class FfiStructTest {
         val out = runWithHelper(
             """
             ffi struct P2 {a: i64, b: i64}
-            ffi fun p2_sum4(x: P2, y: P2, z: P2, w: P2) -> i64
+            @normal ffi fun p2_sum4(x: P2, y: P2, z: P2, w: P2) -> i64
             act main -> i32 {
                 print(p2_sum4(P2#{ a: 1, b: 2 }, P2#{ a: 4, b: 8 }, P2#{ a: 16, b: 32 }, P2#{ a: 64, b: 128 }))
                 return 0
@@ -241,7 +241,7 @@ class FfiStructTest {
             """
             ffi struct Inner {x: i32}
             ffi struct Outer {a: i32, inner: Inner, b: i32}
-            ffi fun outer_sum(o: Outer) -> i32
+            @normal ffi fun outer_sum(o: Outer) -> i32
             act main -> i32 {
                 print(outer_sum(Outer#{ a: 1, inner: Inner#{ x: 10 }, b: 100 }))
                 return 0
@@ -258,7 +258,7 @@ class FfiStructTest {
         val out = runWithHelper(
             """
             ffi struct IF {i: i32, f: f32}
-            ffi fun if_get(s: IF) -> i32
+            @normal ffi fun if_get(s: IF) -> i32
             act main -> i32 {
                 print(if_get(IF#{ i: 3, f: 2.5'f32 }))
                 print(if_get(IF#{ i: 0 - 1, f: 0.0'f32 }))
@@ -276,7 +276,7 @@ class FfiStructTest {
         val out = runWithHelper(
             """
             ffi struct Pad {a: i8, b: i8, c: i8, d: i64}
-            ffi fun pad_get(p: Pad) -> i64
+            @normal ffi fun pad_get(p: Pad) -> i64
             act main -> i32 {
                 print(pad_get(Pad#{ a: 1, b: 2, c: 3, d: 4 }))
                 return 0
@@ -294,7 +294,7 @@ class FfiStructTest {
             """
             ffi struct Pad {a: i8, b: i8, c: i8, d: i64}
             ffi struct Q {v: i64}
-            ffi fun pad_then_q(p: Pad, q: Q) -> i64
+            @normal ffi fun pad_then_q(p: Pad, q: Q) -> i64
             act main -> i32 {
                 print(pad_then_q(Pad#{ a: 1, b: 2, c: 3, d: 4 }, Q#{ v: 7 }))
                 return 0
@@ -310,7 +310,7 @@ class FfiStructTest {
         val out = runWithHelper(
             """
             ffi struct Mix {i: i64, d: f64}
-            ffi fun mix_make(i: i64, d: f64) -> Mix
+            @normal ffi fun mix_make(i: i64, d: f64) -> Mix
             act main -> i32 {
                 var m = mix_make(1, 1.5)
                 print(m.i)

@@ -62,7 +62,7 @@ class VarargTest : LumosTest() {
     fun typedTailSums() {
         val out = runWithHelper(
             """
-            ffi act sum_i64(count: i32, ...: i64) -> i64
+            @normal ffi act sum_i64(count: i32, ...: i64) -> i64
             act main() -> i32 {
                 print(sum_i64(3, 10'i64, 20'i64, 30'i64))
                 print(sum_i64(0))
@@ -79,7 +79,7 @@ class VarargTest : LumosTest() {
         // 裸 vararg:异构实参(字面量物化 i32;浮点字面量即 f64)。
         val out = runWithHelper(
             """
-            ffi act mixed(flag: i32, ...) -> i32
+            @normal ffi act mixed(flag: i32, ...) -> i32
             act main() -> i32 {
                 print(mixed(0, 5, 2.5))
                 print(mixed(0, 100, -50.75))
@@ -92,7 +92,7 @@ class VarargTest : LumosTest() {
 
     @Test
     fun typedTailRejectsMismatch() = this run """
-        ffi act sum_i64(count: i32, ...: i64) -> i64
+        @normal ffi act sum_i64(count: i32, ...: i64) -> i64
         act main() -> i32 {
             val n: i8 = 3
             print(sum_i64(1, n))
@@ -103,7 +103,7 @@ class VarargTest : LumosTest() {
     @Test
     fun bareTailRejectsNarrowAndObjects() {
         this run """
-            ffi act mixed(flag: i32, ...) -> i32
+            @normal ffi act mixed(flag: i32, ...) -> i32
             act main() -> i32 {
                 val n: i8 = 3
                 print(mixed(0, n))
@@ -111,7 +111,7 @@ class VarargTest : LumosTest() {
             }
         """ compile "裸 vararg 尾实参须为"
         this run """
-            ffi act mixed(flag: i32, ...) -> i32
+            @normal ffi act mixed(flag: i32, ...) -> i32
             act main() -> i32 {
                 print(mixed(0, "str"))
                 return 0
@@ -127,7 +127,7 @@ class VarargTest : LumosTest() {
 
     @Test
     fun tooFewArgsRejected() = this run """
-        ffi act sum_i64(count: i32, ...: i64) -> i64
+        @normal ffi act sum_i64(count: i32, ...: i64) -> i64
         act main() -> i32 {
             print(sum_i64())
             return 0

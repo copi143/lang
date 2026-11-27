@@ -69,8 +69,8 @@ class DynViewTest : LumosTest() {
     fun dynViewReadWriteInBounds() {
         val out = runWithHelper(
             """
-            ffi fun test_buf() -> Addr[i32]
-            act main -> i32 {
+            @rawmem ffi fun test_buf() -> Addr[i32]
+            @rawmem act main -> i32 {
                 val size: i32 = 4
                 val q = test_buf() bitcast [[size]i32]
                 q[0] = 10
@@ -88,8 +88,8 @@ class DynViewTest : LumosTest() {
 
     @Test
     fun dynViewProvableOobRejected() = this run """
-        ffi fun test_buf() -> Addr[i32]
-        act main -> i32 {
+        @rawmem ffi fun test_buf() -> Addr[i32]
+        @rawmem act main -> i32 {
             val size: i32 = 4
             val q = test_buf() bitcast [[size]i32]
             print(q[size])
@@ -99,8 +99,8 @@ class DynViewTest : LumosTest() {
 
     @Test
     fun dynViewProvableOobRejectedWrite() = this run """
-        ffi fun test_buf() -> Addr[i32]
-        act main -> i32 {
+        @rawmem ffi fun test_buf() -> Addr[i32]
+        @rawmem act main -> i32 {
             val size: i32 = 4
             val q = test_buf() bitcast [[size]i32]
             q[size] = 1
@@ -112,8 +112,8 @@ class DynViewTest : LumosTest() {
     fun dynViewRuntimeOobTraps() {
         val out = runWithHelper(
             """
-            ffi fun test_buf() -> Addr[i32]
-            act main -> i32 {
+            @rawmem ffi fun test_buf() -> Addr[i32]
+            @rawmem act main -> i32 {
                 val size: i32 = 4
                 val q = test_buf() bitcast [[size]i32]
                 val i: i32 = 7
@@ -130,8 +130,8 @@ class DynViewTest : LumosTest() {
     fun dynViewNegativeBoundTraps() {
         val out = runWithHelper(
             """
-            ffi fun test_buf() -> Addr[i32]
-            act main -> i32 {
+            @rawmem ffi fun test_buf() -> Addr[i32]
+            @rawmem act main -> i32 {
                 val size: i32 = -1
                 val q = test_buf() bitcast [[size]i32]
                 return 0
@@ -144,8 +144,8 @@ class DynViewTest : LumosTest() {
 
     @Test
     fun dynViewWholeReadRejected() = this run """
-        ffi fun test_buf() -> Addr[i32]
-        act main -> i32 {
+        @rawmem ffi fun test_buf() -> Addr[i32]
+        @rawmem act main -> i32 {
             val size: i32 = 4
             val q = test_buf() bitcast [[size]i32]
             val whole = q[]
@@ -155,8 +155,8 @@ class DynViewTest : LumosTest() {
 
     @Test
     fun dynViewBoundMustBeI32() = this run """
-        ffi fun test_buf() -> Addr[i32]
-        act main -> i32 {
+        @rawmem ffi fun test_buf() -> Addr[i32]
+        @rawmem act main -> i32 {
             val size: i64 = 4
             val q = test_buf() bitcast [[size]i32]
             return 0
@@ -165,8 +165,8 @@ class DynViewTest : LumosTest() {
 
     @Test
     fun dynViewBareArrayRejected() = this run """
-        ffi fun test_buf() -> Addr[i32]
-        act main -> i32 {
+        @rawmem ffi fun test_buf() -> Addr[i32]
+        @rawmem act main -> i32 {
             val size: i32 = 4
             val a = test_buf() bitcast [size]i32
             return 0
@@ -179,8 +179,8 @@ class DynViewTest : LumosTest() {
         val out = runWithHelper(
             """
             val N: i32 = 4
-            ffi fun test_buf() -> Addr[i32]
-            act main -> i32 {
+            @rawmem ffi fun test_buf() -> Addr[i32]
+            @rawmem act main -> i32 {
                 val q = test_buf() bitcast [[N]i32]
                 q[0] = 5
                 print(q[0])
@@ -197,9 +197,9 @@ class DynViewTest : LumosTest() {
     fun ffiDynViewParamFits() {
         val out = runWithHelper(
             """
-            ffi fun test_buf() -> Addr[i32]
-            ffi act fill_buf(buf: [[n]i32], n: i32, v: i32)
-            act main -> i32 {
+            @rawmem ffi fun test_buf() -> Addr[i32]
+            @normal ffi act fill_buf(buf: [[n]i32], n: i32, v: i32)
+            @rawmem act main -> i32 {
                 val q = test_buf() bitcast [[4]i32]
                 fill_buf(q, 3, 7)
                 print(q[0])
@@ -213,9 +213,9 @@ class DynViewTest : LumosTest() {
 
     @Test
     fun ffiDynViewParamProvableViolationRejected() = this run """
-        ffi fun test_buf() -> Addr[i32]
-        ffi act fill_buf(buf: [[n]i32], n: i32, v: i32)
-        act main -> i32 {
+        @rawmem ffi fun test_buf() -> Addr[i32]
+        @normal ffi act fill_buf(buf: [[n]i32], n: i32, v: i32)
+        @rawmem act main -> i32 {
             val q = test_buf() bitcast [[4]i32]
             fill_buf(q, 5, 7)
             return 0
@@ -226,9 +226,9 @@ class DynViewTest : LumosTest() {
     fun ffiDynViewParamRuntimeViolationTraps() {
         val out = runWithHelper(
             """
-            ffi fun test_buf() -> Addr[i32]
-            ffi act fill_buf(buf: [[n]i32], n: i32, v: i32)
-            act main -> i32 {
+            @rawmem ffi fun test_buf() -> Addr[i32]
+            @normal ffi act fill_buf(buf: [[n]i32], n: i32, v: i32)
+            @rawmem act main -> i32 {
                 val q = test_buf() bitcast [[4]i32]
                 val n: i32 = 5
                 fill_buf(q, n, 7)
@@ -244,7 +244,7 @@ class DynViewTest : LumosTest() {
     fun ffiDynViewReturnConstructs() {
         val out = runWithHelper(
             """
-            ffi act take_buf(n: i32) -> [[n]i32]
+            @normal ffi act take_buf(n: i32) -> [[n]i32]
             act main -> i32 {
                 val v = take_buf(4)
                 print(v[0])
@@ -260,7 +260,7 @@ class DynViewTest : LumosTest() {
     fun ffiDynViewReturnNegativeTraps() {
         val out = runWithHelper(
             """
-            ffi act take_buf(n: i32) -> [[n]i32]
+            @normal ffi act take_buf(n: i32) -> [[n]i32]
             act main -> i32 {
                 val n: i32 = -2
                 val v = take_buf(n)
@@ -274,7 +274,7 @@ class DynViewTest : LumosTest() {
 
     @Test
     fun ffiDynViewLengthParamMustBeI32() = this run """
-        ffi act fill_buf(buf: [[n]i32], n: i64, v: i32)
+        @normal ffi act fill_buf(buf: [[n]i32], n: i64, v: i32)
         act main -> i32 { return 0 }
     """ compile "必须是 i32"
 
@@ -283,9 +283,9 @@ class DynViewTest : LumosTest() {
     fun addrDynViewLifecycle() {
         val out = runWithHelper(
             """
-            ffi fun my_alloc(size: i32) -> Addr[[size]u8]
-            ffi act my_free(p: Addr[[n]u8], n: i32)
-            act main -> i32 {
+            @rawmem ffi fun my_alloc(size: i32) -> Addr[[size]u8]
+            @rawmem ffi act my_free(p: Addr[[n]u8], n: i32)
+            @rawmem act main -> i32 {
                 val size: i32 = 4
                 val p = my_alloc(size)
                 val q = p bitcast [[size]u8]
@@ -306,9 +306,9 @@ class DynViewTest : LumosTest() {
     fun addrDynViewDowngradeToBareAddr() {
         val out = runWithHelper(
             """
-            ffi fun my_alloc(size: i32) -> Addr[[size]u8]
-            ffi act my_free_bare(p: Addr[u8])
-            act main -> i32 {
+            @rawmem ffi fun my_alloc(size: i32) -> Addr[[size]u8]
+            @rawmem ffi act my_free_bare(p: Addr[u8])
+            @rawmem act main -> i32 {
                 val size: i32 = 2
                 val p = my_alloc(size)
                 val q = p bitcast [[size]u8]
@@ -327,10 +327,10 @@ class DynViewTest : LumosTest() {
     fun addrDynViewParamAbi() {
         val out = runWithHelper(
             """
-            ffi fun my_alloc(size: i32) -> Addr[[size]u8]
-            ffi act sum_buf(buf: Addr[[n]u8], n: i32) -> i32
-            ffi act my_free(p: Addr[[n]u8], n: i32)
-            act main -> i32 {
+            @rawmem ffi fun my_alloc(size: i32) -> Addr[[size]u8]
+            @rawmem ffi act sum_buf(buf: Addr[[n]u8], n: i32) -> i32
+            @rawmem ffi act my_free(p: Addr[[n]u8], n: i32)
+            @rawmem act main -> i32 {
                 val size: i32 = 4
                 val p = my_alloc(size)
                 val q = p bitcast [[size]u8]
@@ -352,8 +352,8 @@ class DynViewTest : LumosTest() {
     fun addrDynViewStaticBound() {
         val out = runWithHelper(
             """
-            ffi fun bytes_buf() -> Addr[u8]
-            act main -> i32 {
+            @rawmem ffi fun bytes_buf() -> Addr[u8]
+            @rawmem act main -> i32 {
                 val p = bytes_buf() bitcast Addr[[4]u8]
                 val q = p bitcast [[4]u8]
                 print(q[0])
@@ -367,9 +367,9 @@ class DynViewTest : LumosTest() {
 
     @Test
     fun addrDynViewProvableViolationRejected() = this run """
-        ffi fun bytes_buf() -> Addr[u8]
-        ffi act sum_buf(buf: Addr[[n]u8], n: i32) -> i32
-        act main -> i32 {
+        @rawmem ffi fun bytes_buf() -> Addr[u8]
+        @rawmem ffi act sum_buf(buf: Addr[[n]u8], n: i32) -> i32
+        @rawmem act main -> i32 {
             val p = bytes_buf() bitcast Addr[[4]u8]
             print(sum_buf(p, 5))
             return 0
@@ -380,8 +380,8 @@ class DynViewTest : LumosTest() {
     fun addrDynViewNegativeBoundTraps() {
         val out = runWithHelper(
             """
-            ffi fun bytes_buf() -> Addr[u8]
-            act main -> i32 {
+            @rawmem ffi fun bytes_buf() -> Addr[u8]
+            @rawmem act main -> i32 {
                 val size: i32 = -1
                 val p = bytes_buf() bitcast Addr[[size]u8]
                 return 0
@@ -394,8 +394,8 @@ class DynViewTest : LumosTest() {
 
     @Test
     fun addrDynViewMisplacedRejected() = this run """
-        ffi fun bytes_buf() -> Addr[u8]
-        act main -> i32 {
+        @rawmem ffi fun bytes_buf() -> Addr[u8]
+        @rawmem act main -> i32 {
             val size: i32 = 4
             val a = bytes_buf() bitcast [size]u8
             return 0
@@ -404,9 +404,9 @@ class DynViewTest : LumosTest() {
 
     @Test
     fun addrDynViewLaneMismatchRejected() = this run """
-        ffi fun bytes_buf() -> Addr[u8]
-        ffi act sum_buf(buf: Addr[[n]u8], n: i32) -> i32
-        act main -> i32 {
+        @rawmem ffi fun bytes_buf() -> Addr[u8]
+        @rawmem ffi act sum_buf(buf: Addr[[n]u8], n: i32) -> i32
+        @rawmem act main -> i32 {
             val size: i32 = 4
             val q = bytes_buf() bitcast [[size]u8]
             print(sum_buf(q, 2))

@@ -169,6 +169,7 @@ internal fun Check.registerImpl(decl: FunDecl, program: Program) {
             SemaType.Fun(params, ret, decl.color, decl.returnType?.unwrapped is OrType),
             decl.color,
             decl.params.map { it.kind },
+            domains = domainsOf(decl),
         ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
         return
     }
@@ -190,6 +191,7 @@ internal fun Check.registerImpl(decl: FunDecl, program: Program) {
         SemaType.Fun(params, ret, decl.color, decl.returnType?.unwrapped is OrType),
         decl.color,
         decl.params.map { it.kind },
+        domains = domainsOf(decl),
     ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
     functions[sym.name] = sym
     val expectParams = identity.params.map { substSelf(it, recvTy) }

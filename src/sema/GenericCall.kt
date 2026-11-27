@@ -163,10 +163,13 @@ internal fun Check.checkGenericFun(decl: FunDecl) {
     val savedFun = currentFun
     val savedRet = currentReturn
     val savedGenerics = genericTypeParams
+    val savedRawmem = activeRawmem
     currentColor = decl.color
     currentFun = decl
     genericTypeParams = decl.genericParams.toSet()
     currentReturn = decl.semaReturnType ?: SemaType.Unit
+    activeRawmem = "rawmem" in domainsOf(decl)
+    validateFunDomain(decl, decl.semaParams ?: emptyList(), currentReturn)
     push()
     decl.params.forEach { p ->
         val pty = decl.semaParams?.getOrNull(decl.params.indexOf(p)) ?: SemaType.Error
@@ -179,6 +182,7 @@ internal fun Check.checkGenericFun(decl: FunDecl) {
     currentFun = savedFun
     currentReturn = savedRet
     genericTypeParams = savedGenerics
+    activeRawmem = savedRawmem
 }
 
 /**
@@ -284,6 +288,13 @@ internal fun Check.genericCall(
             "无法推断 ${missing.joinToString("、") { it }}(实参/期望位都未约束,可用 as 约束或标注期望)",
         )
         return SemaType.Error
+    }
+    // 能力门禁按实例化后的签名判定(危险是类型的属性:T 绑定为 Addr 时
+    // 本次调用落入受限通道,模板签名不含 Addr 也不能豁免)。
+    val instParams = paramTys.map { substituteVars(it, bindings) }
+    val instRet = substituteVars(decl.semaReturnType ?: SemaType.Unit, bindings)
+    if (sigContainsAddr(instParams, instRet)) {
+        requireRawmem(expr.span, "调用签名含 Addr 的函数 ${decl.name}")
     }
     // callee 重写为裸名字(UFCS 的 FieldExpr 形态一并归一):统一由单态化
     // 通道解析——具体调用替换为修饰名;模板层的嵌套调用在实例化时按已

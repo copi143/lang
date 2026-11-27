@@ -72,6 +72,9 @@ class Check(internal val diagnostics: DiagnosticBag) {
     internal val scopes = ArrayDeque<MutableMap<String, Symbol>>()
     internal var currentColor = Color.Fun
     internal var currentFun: FunDecl? = null
+
+    /** 当前上下文的 @rawmem 授予（函数注解；lambda 在其上并集继承）。 */
+    internal var activeRawmem = false
     internal var currentReturn: SemaType = SemaType.Unit
     internal var loopDepth = 0
 
@@ -168,6 +171,15 @@ class Check(internal val diagnostics: DiagnosticBag) {
         currentColor = decl.color
         currentFun = decl
         currentReturn = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+        val savedRawmem = activeRawmem
+        // 能力授予:@rawmem 覆盖函数体全部通道操作(声明级与块级注解读并集,构建器已并入)。
+        activeRawmem = "rawmem" in domainsOf(decl)
+        // 域校验:ffi 的强制表态/一致性在符号注册时已完成;这里校验 lumos 侧
+        // (@normal 误用、Addr 签名必须 @rawmem)。签名取已解析位,避免重复解析。
+        if (!decl.isFfi) {
+            val params = decl.semaParams ?: decl.params.map { resolveType(it.type) }
+            validateFunDomain(decl, params, currentReturn)
+        }
         push()
         for (p in decl.params) {
             if (decl.color == Color.Def && p.kind != BindKind.Val) {
@@ -188,6 +200,7 @@ class Check(internal val diagnostics: DiagnosticBag) {
         materializePending()
         pop()
         currentFun = null
+        activeRawmem = savedRawmem
     }
 
     internal fun block(block: Block) {

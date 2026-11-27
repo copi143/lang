@@ -20,7 +20,31 @@ class AstBuilder {
         val TABLE_ATTRS = setOf("unique", "repeatable", "index")
     }
 
-    fun build(ctx: LumosParser.ProgramContext): Program = Program(ctx.decl().map { decl(it) }, span(ctx))
+    fun build(ctx: LumosParser.ProgramContext): Program =
+        Program(ctx.decl().flatMap { topDecls(it) }, span(ctx))
+
+    /** 顶层声明:能力域块展开为块内声明序列(块注解并入各声明),其余单条。 */
+    private fun topDecls(ctx: LumosParser.DeclContext): List<Decl> {
+        val blk = ctx.declBlock() ?: return listOf(decl(ctx))
+        val blockAnns = annotations(blk.annotation())
+        return blk.decl().map { inner ->
+            when {
+                // v1 块不可嵌套。
+                inner.declBlock() != null ->
+                    UnsupportedDecl("<能力域块>", "能力域块不可嵌套(v1)", span(inner))
+                else -> when (val d = decl(inner)) {
+                    // 块注解与声明级注解取并集(块注解开前,span 指向块头)。
+                    is FunDecl -> d.copy(annotations = blockAnns + d.annotations)
+                    is UnsupportedDecl -> d
+                    else -> UnsupportedDecl(
+                        "<能力域块>",
+                        "@${blockAnns.first().name} 块内只支持 fun/act/ffi 声明",
+                        span(inner),
+                    )
+                }
+            }
+        }
+    }
 
     /**
      * 声明级隔离:lenient 装载(LSP)下，错误恢复的树可能缺 token(如 `fun f( ->`

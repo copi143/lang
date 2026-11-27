@@ -27,7 +27,12 @@ decl
     | enumTableDecl
     | markDecl
     | contractDecl
+    | declBlock
     ;
+
+// 能力域块:`@rawmem { ... }` / `@normal { ... }`——块内全部声明获得该域
+// (ffi 声明=通道归类,lumos 函数=能力授予);声明级注解与块取并集。
+// v1 块不可嵌套,块内只收函数类声明(构建器点名)。
 
 // use:左别名 = 文件路径(规范形);省略别名 = 文件 stem(- 格式化为 _);
 // pub use = 导入并转发(聚合入口文件的写法)。全局根导入(::)期 3。
@@ -43,6 +48,9 @@ useTarget
 usePattern: NAME? STAR NAME?;
 
 markDecl: PUB? MARK NAME;
+
+// 能力域块:注解 + 声明块;域语义与校验在 Check(见 docs/language-design.md 能力域节)。
+declBlock: annotation+ LBRACE (decl | nl)* RBRACE;
 
 defDecl
     : PUB? DEF NAME genericParams? paramList (ARROW type)? fnBody
