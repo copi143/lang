@@ -38,7 +38,7 @@ internal fun Check.parseEnvAnnotation(decl: FunDecl): List<EnvDep> {
         decl.isFfi -> diagnostics.error(Category.Type, at, "ffi 声明不能带 @env（ABI 固定）")
         decl.color == Color.Act -> diagnostics.error(
             Category.Type, at,
-            "act 不能带 @env（env 初值由 act 经 `with XxxEnv(...) { }` 提供）",
+            "act 不能带 @env（env 初值由 act 经 `with XxxEnv#{...} { }` 提供）",
         )
 
         decl.color == Color.Def -> diagnostics.error(Category.Type, at, "def 不支持 @env（编译期求值无运行期环境）")
@@ -152,7 +152,7 @@ internal fun Check.resolveEnvCalls() {
                         diagnostics.error(Category.Type, p.span, "$what：def/编译期求值不支持 env 依赖")
                     p.caller.color == Color.Act -> diagnostics.error(
                         Category.Type, p.span,
-                        "$what：act 入口必须经 `with ${dep.typeName}(...) { }` 提供初值",
+                        "$what：act 入口必须经 `with ${dep.typeName}#{...} { }` 提供初值",
                     )
                     else -> diagnostics.error(
                         Category.Type, p.span,
@@ -177,47 +177,26 @@ internal fun Check.resolveEnvCalls() {
     }
 }
 
-/** `with XxxEnv(seed = 42) { ... }` 检查：struct 类型、字段存在且类型匹配、
- *  生成帧内唯一遮蔽槽名,压栈后查体(更新不外泄——槽是块内新局部)。 */
+/** `with RngEnv#{seed = 42} { ... }` 检查：值在外层语境求值,类型必须是 struct
+ *  (决定遮蔽的 env 槽);生成帧内唯一遮蔽槽名,压栈后查体(更新不外泄——槽是
+ *  块内新局部)。 */
 internal fun Check.withEnvStmt(stmt: WithEnvStmt) {
-    val struct = structs[stmt.typeName]
+    val ty = expr(stmt.value)
+    val struct = ty as? SemaType.Struct
     if (struct == null) {
-        diagnostics.error(Category.Name, stmt.span, "env 遮蔽目标必须是已声明的 struct：${stmt.typeName}")
+        if (ty !is SemaType.Error) {
+            diagnostics.error(Category.Type, stmt.span, "with 遮蔽值必须是 struct（env 类型→值注册表），得到 $ty")
+        }
         return
     }
-    if (stmt.typeName in genericStructs) {
+    if (struct.name in genericStructs) {
         diagnostics.error(Category.Unimplemented, stmt.span, "env 类型暂不支持泛型 struct")
         return
     }
-    val fields = struct.fields
-    for (init in stmt.inits) {
-        val f = fields.firstOrNull { it.name == init.name }
-        if (f == null) {
-            diagnostics.error(Category.Name, init.span, "${stmt.typeName} 没有字段 ${init.name}")
-            continue
-        }
-        if (stmt.inits.count { it.name == init.name } > 1) {
-            diagnostics.error(Category.Syntax, init.span, "字段 ${init.name} 重复初始化")
-            continue
-        }
-        val actual = expr(init.expr, expected = f.sema)
-        expect(init.expr.span, f.sema ?: SemaType.Error, actual)
-    }
-    // 未初始化字段的零值填充目前只支持标量(对象字段零值语义未定)。
-    for (f in fields) {
-        if (stmt.inits.none { it.name == f.name }) {
-            val t = f.sema
-            if (t !is SemaType.Bits && t != SemaType.Bool && t != SemaType.Char) {
-                diagnostics.error(
-                    Category.Unimplemented, stmt.span,
-                    "env 遮蔽的未初始化字段只支持标量零值：${f.name} 需要显式初值",
-                )
-            }
-        }
-    }
-    val slot = "\$env\$${stmt.typeName}\$${envSlotCounter++}"
+    stmt.typeName = struct.name
+    val slot = "\$env\$${struct.name}\$${envSlotCounter++}"
     stmt.slotName = slot
-    envWithStack.addLast(stmt.typeName to slot)
+    envWithStack.addLast(struct.name to slot)
     block(stmt.body)
     envWithStack.removeLast()
 }

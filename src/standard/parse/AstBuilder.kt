@@ -340,16 +340,13 @@ class AstBuilder {
                     val body = block(ws.block())
                     PinStmt(name, body, span(ws))
                 }
-                ws.LPAREN() != null -> {
-                    // with XxxEnv(seed = 42) { ... } —— env 遮蔽
-                    WithEnvStmt(
-                        ws.NAME().text,
-                        ws.envFieldInit().map { EnvFieldInit(it.NAME().text, expr(it.expr()), span(it)) },
-                        block(ws.block()),
-                        span(ws),
-                    )
+                ws.ASSIGN() != null ->
+                    // with x = pin expr { ... } - 第一版暂不支持
+                    UnsupportedStmt("with x = pin expr 第一版未实现", span(ws))
+                else -> {
+                    // with RngEnv#{seed = 42} { ... } —— env 遮蔽
+                    WithEnvStmt(expr(ws.expr()), block(ws.block()), span(ws))
                 }
-                else -> UnsupportedStmt("with x = pin expr 第一版未实现", span(ws))
             }
         }
         ctx.ifStmt() != null -> ifStmt(ctx.ifStmt())

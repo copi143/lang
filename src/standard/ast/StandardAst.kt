@@ -119,19 +119,17 @@ data class PinStmt(
     override val span: Span,
 ) : Stmt
 
-/** `with XxxEnv(seed = 42) { ... }`：env 遮蔽——块内 XxxEnv 类型的 env 条目
- *  取新值(未列字段零值),更新不外泄;遮蔽点即测试的种子注入点。 */
+/** `with RngEnv#{seed: 42} { ... }`：env 遮蔽——value 的 struct 类型决定遮蔽的
+ *  env 槽,值在外层语境求值;槽是块级新局部,块内更新不外泄;遮蔽点即测试的种子注入点。 */
 data class WithEnvStmt(
-    val typeName: String,
-    val inits: List<EnvFieldInit>,
+    val value: StandardExpr,
     val body: Block,
     override val span: Span,
+    /** Check 回填的 env 类型名(遮蔽哪条注册表槽位)。 */
+    var typeName: String? = null,
     /** Check 回填的遮蔽槽名(帧内唯一,Desugar 据此发绑定)。 */
     var slotName: String? = null,
 ) : Stmt
-
-/** `with XxxEnv(seed = 42)` 的字段初值项。 */
-data class EnvFieldInit(val name: String, val expr: StandardExpr, override val span: Span) : Node
 
 data class ExprStmt(val expr: StandardExpr, override val span: Span) : Stmt
 

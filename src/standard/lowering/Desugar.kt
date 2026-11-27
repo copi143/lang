@@ -246,17 +246,11 @@ class Desugar(
         ))
 
         is WithEnvStmt -> {
-            // env 遮蔽:块级新局部槽(更新不外泄),字段按声明序——显式初值或零值。
-            val sd = program.decls.filterIsInstance<StructDecl>().first { it.name == stmt.typeName }
+            // env 遮蔽:值在外层语境求值,块级新局部槽(更新不外泄)。
             val slot = stmt.slotName ?: error("Desugar: with env 遮蔽槽名缺失(Check 未回填)")
-            val fields = sd.fields.map { f ->
-                val init = stmt.inits.firstOrNull { it.name == f.name }
-                f.name to (init?.let { expr(it.expr, functionFrame, lambdaFrame) }
-                    ?: CoreZeroExpr(f.sema ?: SemaType.Error, stmt.span))
-            }
             val bind = CoreBindStmt(
                 BindKind.Var, slot,
-                CoreNewExpr(stmt.typeName, fields, SemaType.Struct(stmt.typeName), stmt.span),
+                expr(stmt.value, functionFrame, lambdaFrame),
                 stmt.span,
             )
             listOf(bind) + stmt.body.stmts.flatMap { s -> stmt(s, functionFrame, lambdaFrame) }

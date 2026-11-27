@@ -200,12 +200,10 @@ lvalue
 withStmt
     : WITH PIN NAME block
     | WITH NAME ASSIGN PIN expr block
-    // env 遮蔽:`with XxxEnv(seed = 42) { ... }`——块内该类型的 env 条目取新值,
-    // 更新不外泄(遮蔽点即测试的种子注入点)。
-    | WITH NAME LPAREN (envFieldInit (COMMA envFieldInit)*)? RPAREN block
+    // env 遮蔽:`with RngEnv#{seed: 42} { ... }`——表达式(外层语境求值)的 struct
+    // 类型决定遮蔽的 env 槽,更新不外泄(遮蔽点即测试的种子注入点)。
+    | WITH expr block
     ;
-
-envFieldInit: NAME ASSIGN expr;
 
 // 两规则除递归目标外必须保持一致(语句位与表达式位各自命名,树形分开);
 // 改动其一必须同步另一,否则语法在两个位置接受不同的东西。

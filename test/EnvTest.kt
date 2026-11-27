@@ -26,7 +26,7 @@ class EnvTest : LumosTest() {
     fun deterministicSequenceFromSeed() = this run """
         $prng
         act main -> i32 {
-            with RngEnv(seed = 42) {
+            with RngEnv#{seed: 42} {
                 print(rand())
                 print(rand())
                 print(rand())
@@ -42,7 +42,7 @@ class EnvTest : LumosTest() {
             return rand() * 10000 + rand()
         }
         act main -> i32 {
-            with RngEnv(seed = 7) {
+            with RngEnv#{seed: 7} {
                 print(next2())
             }
             return 0
@@ -55,7 +55,7 @@ class EnvTest : LumosTest() {
         @env(q: RngEnv)
         fun current() -> i32 { return q.seed }
         act main -> i32 {
-            with RngEnv(seed = 42) {
+            with RngEnv#{seed: 42} {
                 print(rand())
                 print(current())
             }
@@ -67,9 +67,9 @@ class EnvTest : LumosTest() {
     fun withShadowingDoesNotEscape() = this run """
         $prng
         act main -> i32 {
-            with RngEnv(seed = 42) {
+            with RngEnv#{seed: 42} {
                 print(rand())
-                with RngEnv(seed = 1) {
+                with RngEnv#{seed: 1} {
                     print(rand())
                 }
                 print(rand())
@@ -85,7 +85,7 @@ class EnvTest : LumosTest() {
             print(rand())
             return 0
         }
-    """ compile "act 入口必须经 `with RngEnv(...) { }` 提供初值"
+    """ compile "act 入口必须经 `with RngEnv#{...} { }` 提供初值"
 
     // ---- 声明位校验 ----
 
@@ -157,7 +157,7 @@ class EnvTest : LumosTest() {
     fun lambdaEnvDependencyRejected() = this run """
         $prng
         act main -> i32 {
-            with RngEnv(seed = 42) {
+            with RngEnv#{seed: 42} {
                 val f = { -> rand() }
                 print(f())
             }
@@ -191,7 +191,7 @@ class EnvTest : LumosTest() {
             return if n <= 0 { rand() } else { even(n - 1) }
         }
         act main -> i32 {
-            with RngEnv(seed = 3) {
+            with RngEnv#{seed: 3} {
                 print(even(3))
             }
             return 0
@@ -237,11 +237,11 @@ class EnvTest : LumosTest() {
         fun level() -> i32 { return l.level }
         fun both() -> i32 { return rand() * 10 + level() }
         act main -> i32 {
-            with RngEnv(seed = 42) {
-                with LogEnv(level = 7) {
+            with RngEnv#{seed: 42} {
+                with LogEnv#{level: 7} {
                     print(both())
                 }
-                with LogEnv(level = 9) {
+                with LogEnv#{level: 9} {
                     print(both())
                 }
             }

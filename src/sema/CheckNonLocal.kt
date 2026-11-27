@@ -69,7 +69,7 @@ internal fun Check.validateStmt(stmt: Stmt, parentSafe: Boolean) {
         is ExprStmt -> validateExpr(stmt.expr, parentSafe, safePosition = false)
         is PinStmt -> validateBlock(stmt.body, parentSafe)
         is WithEnvStmt -> {
-            stmt.inits.forEach { validateExpr(it.expr, parentSafe, safePosition = false) }
+            validateExpr(stmt.value, parentSafe, safePosition = false)
             validateBlock(stmt.body, parentSafe)
         }
         is BreakStmt, is ContinueStmt, is UnsupportedStmt -> Unit
@@ -236,7 +236,7 @@ private class EscapeScan(private val paramName: String) {
             is ExprStmt -> scanExpr(stmt.expr)
             is PinStmt -> scanBlock(stmt.body)
             is WithEnvStmt -> {
-                stmt.inits.forEach { scanExpr(it.expr) }
+                scanExpr(stmt.value)
                 scanBlock(stmt.body)
             }
             is BreakStmt, is ContinueStmt, is UnsupportedStmt -> Unit
