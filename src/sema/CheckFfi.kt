@@ -114,10 +114,16 @@ internal fun Check.ffiTypeOk(ty: SemaType, span: Span, isReturn: Boolean = false
     is SemaType.FfiStruct -> true
     is SemaType.Struct -> true // 隐式视图:checkDecls 字段解析后校验(此处字段可能未解析)
     is SemaType.Addr -> true
-    is SemaType.Ptr -> if (isReturn) {
-        diagnostics.error(Category.Unimplemented, span, "ffi 返回不能是 [T]，请改用 Addr[T]")
-        false
-    } else true
+    is SemaType.Ptr -> when {
+        // 动态界视图 [[n]T]:界由签名内长度参数承载,ABI 是瘦指针,返回位合法。
+        ty.elem is SemaType.Array && (ty.elem as SemaType.Array).dynBound != null -> true
+        isReturn -> {
+            diagnostics.error(Category.Unimplemented, span, "ffi 返回不能是 [T]，请改用 Addr[T] 或动态界视图 [[n]T]")
+            false
+        }
+
+        else -> true
+    }
     else -> {
         diagnostics.error(Category.Unimplemented, span, "ffi 暂不支持类型：$ty")
         false

@@ -141,7 +141,10 @@ internal fun CoreOwnership.failExpr(e: CoreExpr, acc: Acc) {
 
         is CoreResultExpr -> e.args.forEach { failExpr(it, acc) }
         is CoreUnaryMinus -> failExpr(e.inner, acc)
-        is CoreCastExpr -> failExpr(e.inner, acc)
+        is CoreCastExpr -> {
+            failExpr(e.inner, acc)
+            e.dynBound?.let { failExpr(it, acc) }
+        }
         is CoreBinaryExpr -> {
             failExpr(e.left, acc)
             failExpr(e.right, acc)

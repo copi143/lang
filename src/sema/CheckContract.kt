@@ -243,7 +243,7 @@ private fun extractOwner(sig: SemaType, impl: SemaType): SemaType? = when {
 internal fun substSelf(t: SemaType, owner: SemaType): SemaType = when {
     t == SemaType.Self -> owner
     t is SemaType.Or -> SemaType.Or(substSelf(t.ok, owner), substSelf(t.err, owner))
-    t is SemaType.Array -> SemaType.Array(substSelf(t.elem, owner), t.size)
+    t is SemaType.Array -> SemaType.Array(substSelf(t.elem, owner), t.size, t.dynBound)
     else -> t
 }
 

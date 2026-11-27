@@ -350,12 +350,19 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
             val recv = lowerExpr(expr.receiver)
             if (recvTy.elem is SemaType.Array) {
                 // [[N]T] 数组视图:rt_ptr_slot 定址(内含越界 trap),标量单元素读。
+                // 动态界视图的界取胖值分量(运行期),静态界编译期常量。
                 val arr = recvTy.elem as SemaType.Array
-                val n = arr.size ?: error("CoreToLow: 数组视图必须是定长")
                 val bytes = ctx.arrayElemBytes(arr.elem)
                 val idx = lowerExpr(expr.index).value
+                val (addr, len) = if (arr.dynBound != null) {
+                    dynViewParts(recv.value)
+                } else {
+                    recv.value to LowConstInt(
+                        (arr.size ?: error("CoreToLow: 数组视图必须是定长或动态界")).toLong(), LowI32
+                    )
+                }
                 val slot = builder.temp(LowType.Ptr(null))
-                callRt(slot, "rt_ptr_slot", listOf(recv.value, idx, LowConstInt(n.toLong(), LowI32), LowConstInt(bytes.toLong(), LowI32)))
+                callRt(slot, "rt_ptr_slot", listOf(addr, idx, len, LowConstInt(bytes.toLong(), LowI32)))
                 val elemTy = ctx.lowTypeOf(arr.elem)
                 val t = builder.temp(elemTy)
                 builder.emit(LowLoad(t, slot, elemTy))
@@ -937,12 +944,36 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
         }
     }
     val result = sig.ret?.let { builder.temp(it) }
+    // ffi 动态界视图参数 [[n]T]:ABI 是瘦指针——从实参胖视图取地址分量;
+    // 实参视图的界与长度参数(n 号参数)的适配在边界发运行期 trap
+    // (两端编译期可证的违约已由 Check 点名)。
+    val abiValues = if (sig.ffiPlan == null) {
+        argValues
+    } else {
+        argValues.mapIndexed { i, v ->
+            val boundIdx = sig.ffiPlan.args.getOrNull(i)?.dynViewBound ?: return@mapIndexed v
+            val argArr = ((args[i].type as? SemaType.Ptr)?.elem as? SemaType.Array)
+                ?: error("CoreToLow: ffi 动态界视图实参错位")
+            val (addr, bound) = if (argArr.dynBound != null) {
+                dynViewParts(v)
+            } else {
+                v to LowConstInt(
+                    (argArr.size ?: error("CoreToLow: ffi 动态界视图实参必须是定长或动态界视图")).toLong(), LowI32
+                )
+            }
+            val nValue = argValues[boundIdx]
+            if (bound !is LowConstInt || nValue !is LowConstInt) {
+                callRt(null, "rt_view_fit_check", listOf(bound, nValue))
+            }
+            addr
+        }
+    }
     val expanded: List<LowValue>
     var sretBuf: LowValue? = null
     if (sig.ffiPlan == null) {
-        expanded = argValues
+        expanded = abiValues
     } else {
-        val (args2, buf) = expandFfiArgs(sig.ffiPlan, argValues)
+        val (args2, buf) = expandFfiArgs(sig.ffiPlan, abiValues)
         expanded = args2
         sretBuf = buf
     }
@@ -965,6 +996,14 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
     }
     propagationCheck(pend, abandoned)
     for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
+    // ffi 动态界视图返回 [[n]T]:ABI 返回瘦指针,界取 n 号实参在边界构造
+    // 胖视图(负界 trap);之后访问按视图的运行期边界检查保护。
+    val retDynIdx = sig.ffiPlan?.ret?.dynViewBound
+    if (retDynIdx != null) {
+        val len = argValues[retDynIdx]
+        val addr = result ?: error("CoreToLow: ffi 动态界视图返回缺值")
+        return LV(dynViewBuild(addr, len), false)
+    }
     // ffi 聚合返回物化:块/内存 → 普通 struct 记录 或 ffi struct C 内存指针。
     val plan = sig.ffiPlan
     if (plan != null && (plan.ret.materializeOf != null || plan.ret.ffiOf != null)) {
@@ -997,6 +1036,12 @@ internal fun CoreToLow.FunctionLowering.lowerCast(expr: CoreCastExpr): LV {
     val to = ctx.lowTypeOf(expr.type)
     val fromSema = expr.inner.type
     val toSema = expr.type
+    // Addr → 动态界视图 [[N]T] 构造:界值按值冻结进胖视图(构造门禁:负界 trap)。
+    if (((toSema as? SemaType.Ptr)?.elem as? SemaType.Array)?.dynBound != null) {
+        val bound = expr.dynBound ?: error("CoreToLow: 动态界视图构造缺界表达式")
+        val len = lowerExpr(bound).value
+        return LV(dynViewBuild(inner.value, len), false)
+    }
     // 指针转换：都是 opaque pointer (64 位)
     if (fromSema is SemaType.Ptr || fromSema is SemaType.Addr || toSema is SemaType.Ptr || toSema is SemaType.Addr) {
         val result = builder.temp(to)

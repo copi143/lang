@@ -25,6 +25,15 @@ class Desugar(
 ) {
     private var nextFrameId = 0
 
+    /** 从 cast 目标类型取 Check 注入的 [[N]T] 界符号(剥冗余括号后 Ptr 包 Array)。 */
+    private fun dynBoundSymbolOf(target: TypeAst): Symbol? {
+        var t: TypeAst = target
+        while (t is ParenType) t = t.inner
+        var arr: TypeAst? = (t as? PtrType)?.inner
+        while (arr is ParenType) arr = arr.inner
+        return (arr as? ArrayType)?.dynBoundSymbol
+    }
+
     /** 当前函数体内嵌套 lambda 的 (标签, 帧) 链，供 leave@label 解析外层目标。 */
     private val lambdaChain = ArrayDeque<Pair<String?, CoreFrame.Lambda>>()
 
@@ -383,7 +392,14 @@ class Desugar(
                     } else {
                         ConversionKind.Unrestricted
                     }
-                CoreCastExpr(inner, kind, expr.op == CastOp.AsQ, expr.type, expr.span)
+                // 动态界视图构造(Addr → [[N]T]):界绑定按值捕获进 Core 节点,
+                // 符号由 Check 注入在 target 的 ArrayType 节点上(剥括号取)。
+                val dynBound = (((target as? SemaType.Ptr)?.elem as? SemaType.Array)
+                    ?.dynBound as? DynBound.Local)
+                    ?.let {
+                        CoreNameExpr(it.name, dynBoundSymbolOf(expr.target), SemaType.I32, false, expr.span)
+                    }
+                CoreCastExpr(inner, kind, expr.op == CastOp.AsQ, expr.type, expr.span, dynBound)
             }
         }
 

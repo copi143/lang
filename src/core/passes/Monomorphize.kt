@@ -422,7 +422,7 @@ class Monomorphize(
             is CoreNameExpr -> CoreNameExpr(e.name, e.symbol?.let(::symbol), subst(e.type) ?: e.type, e.move, e.span)
             is CoreUnaryMinus -> CoreUnaryMinus(expr(e.inner), subst(e.type) ?: e.type, e.span)
             is CoreBinaryExpr -> CoreBinaryExpr(e.op, expr(e.left), expr(e.right), subst(e.type) ?: e.type, e.span)
-            is CoreCastExpr -> CoreCastExpr(expr(e.inner), e.kind, e.fallible, subst(e.type) ?: e.type, e.span)
+            is CoreCastExpr -> CoreCastExpr(expr(e.inner), e.kind, e.fallible, subst(e.type) ?: e.type, e.span, e.dynBound?.let(::expr))
             is CoreFieldExpr -> CoreFieldExpr(expr(e.receiver), e.field, subst(e.type) ?: e.type, e.span)
             is CoreIndexExpr -> CoreIndexExpr(expr(e.receiver), expr(e.index), subst(e.type) ?: e.type, e.span)
             is CoreDerefExpr -> CoreDerefExpr(expr(e.receiver), subst(e.type) ?: e.type, e.span)

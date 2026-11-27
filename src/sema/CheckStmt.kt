@@ -433,7 +433,10 @@ internal fun Check.assign(stmt: AssignStmt) {
                         return
                     }
                     val arr = recv.elem as SemaType.Array
-                    if (arr.size == null) {
+                    if (arr.dynBound != null) {
+                        // 动态界视图写位:可证明越界编译期点名,其余运行期 trap。
+                        checkDynViewIndex(arr, t.index, t.span)
+                    } else if (arr.size == null) {
                         diagnostics.error(
                             Category.Type, t.span,
                             "指针下标赋值的目标必须是定长数组视图 [[N]T]",

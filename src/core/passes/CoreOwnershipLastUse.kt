@@ -122,7 +122,10 @@ internal fun CoreOwnership.luResolveExpr(e: CoreExpr) {
         is CorePayloadExpr -> luResolveExpr(e.value)
         is CoreResultExpr -> e.args.forEach(::luResolveExpr)
         is CoreUnaryMinus -> luResolveExpr(e.inner)
-        is CoreCastExpr -> luResolveExpr(e.inner)
+        is CoreCastExpr -> {
+            luResolveExpr(e.inner)
+            e.dynBound?.let(::luResolveExpr)
+        }
         is CoreBinaryExpr -> {
             luResolveExpr(e.left)
             luResolveExpr(e.right)
@@ -397,7 +400,10 @@ internal fun CoreOwnership.luExprB(e: CoreExpr) {
         }
 
         is CoreUnaryMinus -> luExprB(e.inner)
-        is CoreCastExpr -> luExprB(e.inner)
+        is CoreCastExpr -> {
+            luExprB(e.inner)
+            e.dynBound?.let(::luExprB)
+        }
         is CoreBinaryExpr -> {
             luExprB(e.left)
             luExprB(e.right)

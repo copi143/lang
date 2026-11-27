@@ -252,6 +252,7 @@ internal fun CoreOwnership.expr(e: CoreExpr): Set<String>? = when (e) {
 
     is CoreCastExpr -> {
         expr(e.inner)
+        e.dynBound?.let(::expr)
         emptySet()
     }
 

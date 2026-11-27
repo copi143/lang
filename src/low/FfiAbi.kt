@@ -1,5 +1,6 @@
 package lumos.low
 
+import lumos.ast.DynBound
 import lumos.ast.NumArith
 import lumos.ast.SemaType
 import lumos.ast.core.CoreFunction
@@ -22,11 +23,14 @@ import lumos.core.lowering.CoreToLow
 /** ffi 八字节分类块。loadAsInt:载荷按 i64 读入再 BitCast 到 lowTy(两 float 同块的 double 形态)。 */
 data class FfiChunk(val isInt: Boolean, val lowTy: LowType, val offset: Int, val loadAsInt: Boolean = false)
 
-/** ffi 参数传递计划。viewOf 非空表示实参是普通 struct(托管 Obj*),需先物化 C 视图。 */
+/** ffi 参数传递计划。viewOf 非空表示实参是普通 struct(托管 Obj*),需先物化 C 视图。
+ *  dynViewBound 非空表示参数是动态界视图 [[n]T]:ABI 是瘦指针,实参取视图地址分量,
+ *  界(值=n 号参数)与视图实际界的适配检查在调用边界发运行期 trap。 */
 data class FfiArgPlan(
     val byval: Boolean,
     val chunks: List<FfiChunk>,
     val viewOf: String?,
+    val dynViewBound: Int? = null,
 ) {
     internal companion object {
         val SCALAR = FfiArgPlan(byval = false, chunks = emptyList(), viewOf = null)
@@ -34,12 +38,15 @@ data class FfiArgPlan(
 }
 
 /** ffi 返回计划。materializeOf 非空表示结果需物化回普通 struct(托管记录);
- *  ffiOf 非空表示返回的是 ffi struct(块需落入 C 内存并重解释为其指针)。 */
+ *  ffiOf 非空表示返回的是 ffi struct(块需落入 C 内存并重解释为其指针);
+ *  dynViewBound 非空表示返回动态界视图:ABI 返回瘦指针,界取 n 号参数在
+ *  调用边界构造胖视图。 */
 data class FfiRetPlan(
     val sret: Boolean,
     val chunks: List<FfiChunk>,
     val materializeOf: String?,
     val ffiOf: String? = null,
+    val dynViewBound: Int? = null,
 )
 
 /** ffi 函数完整签名计划(与 Core 参数同序)。 */
@@ -155,26 +162,40 @@ fun CoreToLow.ffiSigPlanOf(coreFun: CoreFunction): FfiSigPlan {
 
     val args = coreFun.params.map { param ->
         val sema = param.type
-        if (!isFfiAggregate(sema)) return@map FfiArgPlan.SCALAR
-        val size = ffiAggregateSize(sema)
-        val leaves = buildList { ffiLeavesOf(sema, 0, this) }
-        val chunks = ffiClassifyChunks(size, leaves) ?: return@map FfiArgPlan(
-            byval = true,
-            chunks = emptyList(),
-            viewOf = viewNameOf(sema),
-        )
-        val needInt = chunks.count { it.isInt }
-        val needSse = chunks.count { !it.isInt }
-        if (needInt > intRegs || needSse > sseRegs) {
-            return@map FfiArgPlan(byval = true, chunks = emptyList(), viewOf = viewNameOf(sema))
+        val dynView = ((sema as? SemaType.Ptr)?.elem as? SemaType.Array)?.dynBound as? DynBound.Ffi
+        when {
+            dynView != null -> FfiArgPlan.SCALAR.copy(dynViewBound = dynView.index)
+            !isFfiAggregate(sema) -> FfiArgPlan.SCALAR
+            else -> {
+                val size = ffiAggregateSize(sema)
+                val leaves = buildList { ffiLeavesOf(sema, 0, this) }
+                val chunks = ffiClassifyChunks(size, leaves) ?: return@map FfiArgPlan(
+                    byval = true,
+                    chunks = emptyList(),
+                    viewOf = viewNameOf(sema),
+                )
+                val needInt = chunks.count { it.isInt }
+                val needSse = chunks.count { !it.isInt }
+                if (needInt > intRegs || needSse > sseRegs) {
+                    return@map FfiArgPlan(byval = true, chunks = emptyList(), viewOf = viewNameOf(sema))
+                }
+                intRegs -= needInt
+                sseRegs -= needSse
+                FfiArgPlan(byval = false, chunks = chunks, viewOf = viewNameOf(sema))
+            }
         }
-        intRegs -= needInt
-        sseRegs -= needSse
-        FfiArgPlan(byval = false, chunks = chunks, viewOf = viewNameOf(sema))
     }
 
     val retSema = coreFun.retType?.takeUnless { it == SemaType.Unit }
+    val retDynView = ((retSema as? SemaType.Ptr)?.elem as? SemaType.Array)?.dynBound as? DynBound.Ffi
     val ret = when {
+        retDynView != null -> FfiRetPlan(
+            sret = false,
+            chunks = emptyList(),
+            materializeOf = null,
+            dynViewBound = retDynView.index,
+        )
+
         retSema == null || !isFfiAggregate(retSema) -> FfiRetPlan(
             sret = false,
             chunks = emptyList(),
@@ -210,6 +231,8 @@ private fun materializeNameOf(sema: SemaType): String? = (sema as? SemaType.Stru
 /** 展开后的 Sig.ret:单块裸类型 / 多块字面结构体 / sret 时 null(结果经首个指针参数)。 */
 fun CoreToLow.ffiRetLowType(plan: FfiRetPlan, retSema: SemaType?): LowType? = when {
     plan.sret -> null
+    // 动态界视图:ABI 返回瘦指针(界由签名内长度参数承载,边界构造胖视图)。
+    plan.dynViewBound != null -> LowType.Ptr(null)
     plan.chunks.isEmpty() -> retSema?.takeUnless { it == SemaType.Unit }?.let { lowTypeOf(it) }
         ?.let { if (it is LowType.Int) LowType.Int(abiIntWidth(it.width)) else it }
 

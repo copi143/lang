@@ -1019,6 +1019,16 @@ unsigned char *rt_ptr_slot(unsigned char *base, int32_t i, int32_t n, int32_t el
     return base + (size_t)i * (size_t)elem_bytes;
 }
 
+/* 动态界视图构造门禁:界是运行期值(局部绑定捕获或 ffi 长度参数),负界 trap。 */
+void rt_view_len_check(int32_t len) {
+    if (len < 0) die("negative view bound");
+}
+
+/* ffi [[n]T] 参数契约:实参视图的界须覆盖长度参数(界 < 长度或负长度即违约)。 */
+void rt_view_fit_check(int32_t bound, int32_t n) {
+    if (n < 0 || bound < n) die("ffi view bound shorter than length parameter");
+}
+
 /* 整数组读:从 FFI 内存构造平铺标量数组(n 个 elem_bytes 字节的槽)。 */
 Obj *rt_arr_from_mem(unsigned char *src, int32_t n, int32_t elem_bytes) {
     if (!src) die("null ffi array view");

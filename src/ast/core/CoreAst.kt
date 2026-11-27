@@ -337,6 +337,8 @@ data class CoreCastExpr(
     val fallible: Boolean = false,
     override val type: SemaType,
     override val span: Span,
+    /** 动态界视图的界值(仅 Addr → [[N]T] 构造位):构造一刻按值冻结进胖视图。 */
+    val dynBound: CoreExpr? = null,
 ) : CoreExpr()
 
 data class CoreFieldExpr(

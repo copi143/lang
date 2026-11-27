@@ -3,6 +3,7 @@ package lumos.core.pipeline
 import lumos.ast.BuiltinSymbol
 import lumos.ast.ConversionClassify
 import lumos.ast.ConversionKind
+import lumos.ast.DynBound
 import lumos.ast.FunDecl
 import lumos.ast.FunSymbol
 import lumos.ast.LocalSymbol
@@ -850,7 +851,14 @@ class CoreVerifier(private val program: CoreProgram) {
         expected == actual -> true
         expected == SemaType.AnyObj && actual.isObjType -> true
         expected is SemaType.Array && actual is SemaType.Array ->
-            expected.size == actual.size && typesCompatible(expected.elem, actual.elem)
+            if (expected.dynBound is DynBound.Ffi) {
+                // ffi [[n]T] 参数位:实参是同元素的任意界视图(界与长度参数的
+                // 适配由 Check 编译期点名 + 下降层边界 trap 分担)。
+                typesCompatible(expected.elem, actual.elem)
+            } else {
+                expected.size == actual.size && expected.dynBound == actual.dynBound &&
+                    typesCompatible(expected.elem, actual.elem)
+            }
 
         expected is SemaType.Or && actual is SemaType.Or ->
             typesCompatible(expected.ok, actual.ok) && typesCompatible(expected.err, actual.err)

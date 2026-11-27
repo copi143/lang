@@ -6,9 +6,11 @@ package lumos.sema
  */
 
 import lumos.ast.*
+import lumos.standard.ast.IntLit
 import lumos.builtin.BuiltinTree
 import lumos.builtin.BuiltinTypes
 import lumos.shared.diag.Category
+import lumos.shared.diag.Span
 import java.math.BigInteger
 
 /** 类型侧的冗余括号:包裹自界定形态(名/方括号族/元组/mut/fun/act/路径)或又一层括号。
@@ -240,22 +242,73 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     }
 
     is ArrayType -> {
-        // 定长数组 [n]T:命名尺寸第一版不支持(需要常量折叠通道,后置)。
+        // 定长数组 [n]T 与 [[N]T] 指针视图的界。N 静态=编译期常量(NUM 或
+        // def 整数常量);N 动态=局部绑定捕获(仅 bitcast 构造位)或 ffi 参数
+        // 链接(仅 ffi 签名)——动态界只合法于 Ptr 包裹下(调用方校验,见
+        // [dynArrayMisplaced])。
         val inner = resolveType(ast.inner)
         val n = ast.size.toIntOrNull()
-        if (n == null) {
-            diagnostics.error(Category.Unimplemented, ast.span, "定长数组的尺寸第一版仅支持整数字面量(命名常量后置)")
-            SemaType.Error
-        } else if (n <= 0) {
-            diagnostics.error(Category.Type, ast.span, "定长数组的尺寸必须为正(得到 $n)")
-            SemaType.Error
-        } else if (inner !is SemaType.Error && !inner.isArrayElemAllowed) {
-            diagnostics.error(
-                Category.Unimplemented, ast.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)"
-            )
-            SemaType.Error
-        } else {
-            SemaType.Array(inner, n)
+        val constN = if (n == null) {
+            (constants[ast.size]?.value as? IntLit)?.value?.let { v ->
+                if (v.bitLength() <= 31) v.toInt() else null
+            }
+        } else null
+        when {
+            inner !is SemaType.Error && !inner.isArrayElemAllowed -> {
+                diagnostics.error(
+                    Category.Unimplemented, ast.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)"
+                )
+                SemaType.Error
+            }
+
+            n != null && n <= 0 -> {
+                diagnostics.error(Category.Type, ast.span, "定长数组的尺寸必须为正(得到 $n)")
+                SemaType.Error
+            }
+
+            n != null -> SemaType.Array(inner, n)
+
+            // def 整数常量:静态界(与字面量同通道,瘦指针)。
+            constN != null && constN <= 0 -> {
+                diagnostics.error(Category.Type, ast.span, "定长数组的尺寸必须为正(常量 ${ast.size} = $constN)")
+                SemaType.Error
+            }
+
+            constN != null -> SemaType.Array(inner, constN)
+
+            // ffi 签名链接:界与长度参数同值([[n]T] 经独立参数传长度)。
+            dynBoundParamScope?.contains(ast.size) == true ->
+                SemaType.Array(inner, null, DynBound.Ffi(ast.size, dynBoundParamScope!!.getValue(ast.size)))
+
+            // 构造位捕获:界是 i32 局部绑定在构造位点的当前值(冻结)。
+            dynBoundValueScope -> {
+                val sym = lookupQuiet(ast.size)
+                if ((sym is LocalSymbol || sym is ParamSymbol) && sym.type == SemaType.I32) {
+                    // 符号注入 TypeAst:Desugar 按此产出已解析的 CoreNameExpr。
+                    ast.dynBoundSymbol = sym
+                    SemaType.Array(inner, null, DynBound.Local(ast.size))
+                } else if (sym is LocalSymbol || sym is ParamSymbol) {
+                    diagnostics.error(
+                        Category.Type, ast.span,
+                        "视图的界绑定 ${ast.size} 必须是 i32(得到 ${TypeDisplay.type(sym.type)})",
+                    )
+                    SemaType.Error
+                } else {
+                    diagnostics.error(
+                        Category.Name, ast.span,
+                        "尺寸名 ${ast.size} 未定义(需要 def 整数常量、i32 局部绑定或 ffi 长度参数)",
+                    )
+                    SemaType.Error
+                }
+            }
+
+            else -> {
+                diagnostics.error(
+                    Category.Unimplemented, ast.span,
+                    "命名尺寸 ${ast.size} 需要 def 整数常量;动态界只在 bitcast 构造位与 ffi 签名可用",
+                )
+                SemaType.Error
+            }
         }
     }
 
@@ -339,6 +392,30 @@ internal fun Check.numericWidthError(name: String): String {
 
 internal fun Check.typeNameOf(bits: SemaType.Bits): String =
     (if (bits.arith == NumArith.Unsigned) "u" else "i") + bits.width
+
+/**
+ * 动态界 Array 错位扫描:[[N]T] 视图的界来源(Array.dynBound)只允许直接被
+ * Ptr 包裹;托管位(裸 Array、嵌套进元组/mut/函数签名等)一律拒绝。
+ */
+internal fun Check.dynArrayMisplaced(ty: SemaType, underPtr: Boolean = false): Boolean = when (ty) {
+    is SemaType.Array -> (ty.dynBound != null && !underPtr) || dynArrayMisplaced(ty.elem, false)
+    is SemaType.Ptr -> dynArrayMisplaced(ty.elem, true)
+    is SemaType.Addr -> dynArrayMisplaced(ty.elem, false)
+    is SemaType.Mut -> dynArrayMisplaced(ty.elem, false)
+    is SemaType.Fun -> ty.params.any { dynArrayMisplaced(it, false) } || dynArrayMisplaced(ty.ret, false)
+    is SemaType.Or -> dynArrayMisplaced(ty.ok, false) || dynArrayMisplaced(ty.err, false)
+    else -> false
+}
+
+/** 错位时报诊断并返回是否已拒绝(调用方据此提前返回 Error)。 */
+internal fun Check.rejectMisplacedDynArray(ty: SemaType, span: Span): Boolean {
+    if (!dynArrayMisplaced(ty)) return false
+    diagnostics.error(
+        Category.Type, span,
+        "动态界只合法于 [[N]T] 指针视图(外层需 [ ] 包裹);托管数组的尺寸必须编译期已知",
+    )
+    return true
+}
 
 internal fun Check.fitsInt(v: BigInteger, bits: SemaType.Bits): Boolean = fitsBigIntInBits(v, bits)
 

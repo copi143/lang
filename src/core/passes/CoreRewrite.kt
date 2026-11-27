@@ -223,7 +223,8 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
 
         is CoreCastExpr -> {
             val (pre, inner) = rewriteExpr(expr.inner)
-            pre to expr.copy(inner = inner)
+            val (boundPre, bound) = expr.dynBound?.let { rewriteExpr(it) } ?: (emptyList<CoreStmt>() to null)
+            (pre + boundPre) to expr.copy(inner = inner, dynBound = bound)
         }
 
         is CoreFieldExpr -> {

@@ -26,7 +26,18 @@ object TypeDisplay {
         SemaType.Error -> "<error>"
         is SemaType.Ptr -> "ptr[${type(t.elem)}]"
         is SemaType.Addr -> "addr[${type(t.elem)}]"
-        is SemaType.Array -> if (t.size == null) "[${type(t.elem)}]" else "[${t.size}${type(t.elem)}]"
+        is SemaType.Array -> when {
+            t.dynBound != null -> {
+                val n = when (val b = t.dynBound!!) {
+                    is DynBound.Local -> b.name
+                    is DynBound.Ffi -> b.name
+                }
+                "[${n}]${type(t.elem)}"
+            }
+
+            t.size == null -> "[${type(t.elem)}]"
+            else -> "[${t.size}${type(t.elem)}]"
+        }
         is SemaType.Map -> "Map[${type(t.key)}, ${type(t.value)}]"
         is SemaType.Struct -> Tuples.display(t.name) ?: t.name
         is SemaType.FfiStruct -> "ffi[${t.name}]"

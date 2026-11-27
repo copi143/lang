@@ -1,0 +1,269 @@
+package lumos
+
+import lumos.entry.Compiler
+import java.nio.file.Files
+import kotlin.test.Test
+
+/**
+ * `[[N]T]` 视图的动态界:N 是运行期值(构造位捕获/ffi 长度参数链接),
+ * 构造一刻按值冻结——类型永远静态,界是运行期元数据,瘦/胖指针是实现选择。
+ *
+ * 规则:
+ * - 构造门禁:`addr bitcast [[size]T]` 捕获 i32 绑定当前值,负界运行期 trap;
+ * - 越界分担:可证明越界(下标与界同源且不可变)编译期点名,其余 rt_ptr_slot 运行期 trap;
+ * - ffi 链接:`[[n]T]` 的界与签名内 i32 长度参数同值,ABI 是瘦指针加独立参数;
+ *   实参界 < 长度参数即违约(编译期可证点名,否则边界 trap);
+ * - 动态界视图是值语义的非拥有句柄:不取全体 x[](界不是托管数组长度)。
+ */
+class DynViewTest : LumosTest() {
+    /** C 辅助:静态缓冲区与 ffi 双侧契约函数。 */
+    private val helperC = """
+        #include <stdint.h>
+        int32_t g_buf[4] = {0, 0, 0, 0};
+        int32_t* test_buf(void) { return g_buf; }
+        int32_t g_seq[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+        int32_t* take_buf(int32_t n) { return g_seq; }
+        void fill_buf(int32_t* buf, int32_t n, int32_t v) {
+            for (int32_t i = 0; i < n; i++) buf[i] = v;
+        }
+    """.trimIndent()
+
+    /** 编译 + clang 链接 + 运行(helper.c 提供 C 侧),返回 stdout(失败则 check)。 */
+    private fun runWithHelper(src: String, expectFail: Boolean = false): String {
+        val dir = Files.createTempDirectory("lumos-dynview-test")
+        try {
+            val irFile = dir.resolve("out.ll")
+            val bin = dir.resolve("out")
+            irFile.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, "test.lm"))
+            val rt = dir.resolve("rt.c")
+            rt.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
+            val helper = dir.resolve("helper.c")
+            helper.toFile().writeText(helperC)
+            val clang = ProcessBuilder(
+                "clang", "-std=c11", "-O0", "-Wno-override-module",
+                "-o", bin.toString(), irFile.toString(), rt.toString(), helper.toString(),
+            ).redirectErrorStream(true).start()
+            val clangOut = clang.inputStream.readBytes().decodeToString()
+            check(clang.waitFor() == 0) { "clang failed:\n$clangOut\n${irFile.toFile().readText()}" }
+            val process = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
+            val out = process.inputStream.readBytes().decodeToString()
+            if (!expectFail) check(process.waitFor() == 0) { "run failed:\n$out" }
+            return out
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun dynViewReadWriteInBounds() {
+        val out = runWithHelper(
+            """
+            ffi fun test_buf() -> Addr[i32]
+            act main -> i32 {
+                val size: i32 = 4
+                val q = test_buf() bitcast [[size]i32]
+                q[0] = 10
+                q[1] = 20
+                q[2] = q[0] + q[1]
+                print(q[2])
+                q[3] += 5
+                print(q[3])
+                return 0
+            }
+            """.trimIndent(),
+        )
+        kotlin.test.assertEquals("30\n5\n", out)
+    }
+
+    @Test
+    fun dynViewProvableOobRejected() = this run """
+        ffi fun test_buf() -> Addr[i32]
+        act main -> i32 {
+            val size: i32 = 4
+            val q = test_buf() bitcast [[size]i32]
+            print(q[size])
+            return 0
+        }
+    """ compile "必然越界"
+
+    @Test
+    fun dynViewProvableOobRejectedWrite() = this run """
+        ffi fun test_buf() -> Addr[i32]
+        act main -> i32 {
+            val size: i32 = 4
+            val q = test_buf() bitcast [[size]i32]
+            q[size] = 1
+            return 0
+        }
+    """ compile "必然越界"
+
+    @Test
+    fun dynViewRuntimeOobTraps() {
+        val out = runWithHelper(
+            """
+            ffi fun test_buf() -> Addr[i32]
+            act main -> i32 {
+                val size: i32 = 4
+                val q = test_buf() bitcast [[size]i32]
+                val i: i32 = 7
+                print(q[i])
+                return 0
+            }
+            """.trimIndent(),
+            expectFail = true,
+        )
+        kotlin.test.assertTrue(out.contains("rt: index out of bounds"), out)
+    }
+
+    @Test
+    fun dynViewNegativeBoundTraps() {
+        val out = runWithHelper(
+            """
+            ffi fun test_buf() -> Addr[i32]
+            act main -> i32 {
+                val size: i32 = -1
+                val q = test_buf() bitcast [[size]i32]
+                return 0
+            }
+            """.trimIndent(),
+            expectFail = true,
+        )
+        kotlin.test.assertTrue(out.contains("rt: negative view bound"), out)
+    }
+
+    @Test
+    fun dynViewWholeReadRejected() = this run """
+        ffi fun test_buf() -> Addr[i32]
+        act main -> i32 {
+            val size: i32 = 4
+            val q = test_buf() bitcast [[size]i32]
+            val whole = q[]
+            return 0
+        }
+    """ compile "暂不支持取全体"
+
+    @Test
+    fun dynViewBoundMustBeI32() = this run """
+        ffi fun test_buf() -> Addr[i32]
+        act main -> i32 {
+            val size: i64 = 4
+            val q = test_buf() bitcast [[size]i32]
+            return 0
+        }
+    """ compile "必须是 i32"
+
+    @Test
+    fun dynViewBareArrayRejected() = this run """
+        ffi fun test_buf() -> Addr[i32]
+        act main -> i32 {
+            val size: i32 = 4
+            val a = test_buf() bitcast [size]i32
+            return 0
+        }
+    """ compile "动态界只合法于"
+
+    @Test
+    fun dynViewDefConstIsStaticBound() {
+        // 顶层 val 整数常量作静态界:与字面量同通道(编译期常量折叠)。
+        val out = runWithHelper(
+            """
+            val N: i32 = 4
+            ffi fun test_buf() -> Addr[i32]
+            act main -> i32 {
+                val q = test_buf() bitcast [[N]i32]
+                q[0] = 5
+                print(q[0])
+                val whole: [4]i32 = q[]
+                print(len(whole))
+                return 0
+            }
+            """.trimIndent(),
+        )
+        kotlin.test.assertEquals("5\n4\n", out)
+    }
+
+    @Test
+    fun ffiDynViewParamFits() {
+        val out = runWithHelper(
+            """
+            ffi fun test_buf() -> Addr[i32]
+            ffi act fill_buf(buf: [[n]i32], n: i32, v: i32)
+            act main -> i32 {
+                val q = test_buf() bitcast [[4]i32]
+                fill_buf(q, 3, 7)
+                print(q[0])
+                print(q[2])
+                return 0
+            }
+            """.trimIndent(),
+        )
+        kotlin.test.assertEquals("7\n7\n", out)
+    }
+
+    @Test
+    fun ffiDynViewParamProvableViolationRejected() = this run """
+        ffi fun test_buf() -> Addr[i32]
+        ffi act fill_buf(buf: [[n]i32], n: i32, v: i32)
+        act main -> i32 {
+            val q = test_buf() bitcast [[4]i32]
+            fill_buf(q, 5, 7)
+            return 0
+        }
+    """ compile "界 4 小于长度参数"
+
+    @Test
+    fun ffiDynViewParamRuntimeViolationTraps() {
+        val out = runWithHelper(
+            """
+            ffi fun test_buf() -> Addr[i32]
+            ffi act fill_buf(buf: [[n]i32], n: i32, v: i32)
+            act main -> i32 {
+                val q = test_buf() bitcast [[4]i32]
+                val n: i32 = 5
+                fill_buf(q, n, 7)
+                return 0
+            }
+            """.trimIndent(),
+            expectFail = true,
+        )
+        kotlin.test.assertTrue(out.contains("rt: ffi view bound shorter than length parameter"), out)
+    }
+
+    @Test
+    fun ffiDynViewReturnConstructs() {
+        val out = runWithHelper(
+            """
+            ffi act take_buf(n: i32) -> [[n]i32]
+            act main -> i32 {
+                val v = take_buf(4)
+                print(v[0])
+                print(v[3])
+                return 0
+            }
+            """.trimIndent(),
+        )
+        kotlin.test.assertEquals("1\n4\n", out)
+    }
+
+    @Test
+    fun ffiDynViewReturnNegativeTraps() {
+        val out = runWithHelper(
+            """
+            ffi act take_buf(n: i32) -> [[n]i32]
+            act main -> i32 {
+                val n: i32 = -2
+                val v = take_buf(n)
+                return 0
+            }
+            """.trimIndent(),
+            expectFail = true,
+        )
+        kotlin.test.assertTrue(out.contains("rt: negative view bound"), out)
+    }
+
+    @Test
+    fun ffiDynViewLengthParamMustBeI32() = this run """
+        ffi act fill_buf(buf: [[n]i32], n: i64, v: i32)
+        act main -> i32 { return 0 }
+    """ compile "必须是 i32"
+}

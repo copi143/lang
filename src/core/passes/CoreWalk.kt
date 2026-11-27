@@ -77,7 +77,10 @@ open class CoreWalk {
         }
 
         is CoreUnaryMinus -> walkExpr(expr.inner)
-        is CoreCastExpr -> walkExpr(expr.inner)
+        is CoreCastExpr -> {
+            walkExpr(expr.inner)
+            expr.dynBound?.let(::walkExpr) ?: Unit
+        }
         is CoreFieldExpr -> walkExpr(expr.receiver)
         is CoreIndexExpr -> {
             walkExpr(expr.receiver)

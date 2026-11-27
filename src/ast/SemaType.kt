@@ -64,8 +64,10 @@ sealed interface SemaType {
      * 托管数组（rt type_id 2，RT_BLOB）。size = null 为动态数组 `[]T`;
      * size = n 为定长 `[n]T`——表示与动态完全同构(rt 对象 + COW 值语义),
      * 长度是编译期不变量:构造位点名校验元素数,len 折叠常量,push 拒绝。
+     * dynBound 非空时不是托管数组,而是 `[[N]T]` 指针视图的界来源
+     * （只合法于 Ptr 包裹下;见 docs/language-design.md FFI 指针域）。
      */
-    data class Array(val elem: SemaType, val size: Int? = null) : SemaType
+    data class Array(val elem: SemaType, val size: Int? = null, val dynBound: DynBound? = null) : SemaType
 
     /** 元组容器 Map[K, V]:值语义 COW 哈希表;读下标返回 V or MapErr。 */
     data class Map(val key: SemaType, val value: SemaType) : SemaType
@@ -98,6 +100,18 @@ sealed interface SemaType {
         /** 指针偏移/索引差值(有符号,固定 64 位);ptr - ptr、负偏移等语义域。 */
         val ISIZE = Bits(64, bitwise = true, shift = true, arith = NumArith.Signed)
     }
+}
+
+/**
+ * `[[N]T]` 视图的动态界来源（构造时捕获、按值冻结;类型永远是静态的,
+ * 界是运行期元数据——瘦/胖指针是编译器的实现选择,无稳定 ABI 约束）。
+ */
+sealed interface DynBound {
+    /** 构造位捕获:界是局部绑定(val/var)在构造位点的当前值。 */
+    data class Local(val name: String) : DynBound
+
+    /** ffi 签名链接:界与第 index 个参数(名 name)同值;ABI 上是瘦指针加独立长度参数。 */
+    data class Ffi(val name: String, val index: Int) : DynBound
 }
 
 /** 数值运算能力类别；None 为"仅按位/仅移位/仅判等"的将来类型预留。 */

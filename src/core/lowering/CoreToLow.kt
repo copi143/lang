@@ -101,6 +101,8 @@ class CoreToLow {
         "rt_map_box_str" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
         "rt_map_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
         "rt_ptr_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32, LowI32), LowType.Ptr(null)),
+        "rt_view_len_check" to LowType.Func(listOf(LowI32), null),
+        "rt_view_fit_check" to LowType.Func(listOf(LowI32, LowI32), null),
         "rt_arr_from_mem" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), LowType.Ptr(null)),
         "rt_mem_from_arr" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), null),
         "rt_fabs" to LowType.Func(listOf(LowF64), LowF64),
@@ -656,8 +658,8 @@ class CoreToLow {
             val p = plan.args[i]
             when {
                 !p.byval && p.chunks.isEmpty() -> {
-                    // 标量直传(按 C ABI 宽度对齐)。
-                    val ty = lowTypeOf(param.type)
+                    // 标量直传(按 C ABI 宽度对齐);动态界视图是瘦指针(界走独立参数)。
+                    val ty = if (p.dynViewBound != null) LowType.Ptr(null) else lowTypeOf(param.type)
                     val abiTy = if (ty is LowType.Int) LowType.Int(abiIntWidth(ty.width)) else ty
                     params += LowParam(param.name, abiTy, ownershipOf(param.kind))
                     argPlans += p
@@ -679,9 +681,11 @@ class CoreToLow {
                 }
             }
         }
-        // sret 返回无 LLVM 返回值(结果经隐藏指针);标量返回保持 ABI 宽度;聚合块返回字面结构体。
+        // sret 返回无 LLVM 返回值(结果经隐藏指针);动态界视图 ABI 是瘦指针;
+        // 标量返回保持 ABI 宽度;聚合块返回字面结构体。
         val retLow: LowType? = when {
             plan.ret.sret -> null
+            plan.ret.dynViewBound != null -> LowType.Ptr(null)
             plan.ret.chunks.isEmpty() -> coreFun.retType
                 ?.takeUnless { it == SemaType.Unit }
                 ?.let(::lowTypeOf)
@@ -787,6 +791,8 @@ class CoreToLow {
             }
             builder.position(builder.newLabel("entry"))
             coreFun.params.forEachIndexed(::prologueParam)
+            // 推迟的 ffi 动态界视图参数:瘦指针参数包装成胖视图(界取链接参数槽)。
+            deferredDynViewParams.forEach { (index, param) -> wrapDynViewParam(index, param) }
             maybeAllocNlFrame()
             lowerBlock(coreFun.body)
             if (!builder.terminated()) {
@@ -808,14 +814,40 @@ class CoreToLow {
         }
 
         /**
+         * ffi 带体函数的动态界视图参数序言:ABI 瘦指针 LowParamRef 与链接的
+         * 长度参数(已从槽读出)包装成胖视图存入本地槽,函数体按下标语义使用。
+         */
+        private fun wrapDynViewParam(index: Int, param: CoreParam) {
+            val arr = ((param.type as SemaType.Ptr).elem as SemaType.Array)
+            val bound = arr.dynBound as DynBound.Ffi
+            val slot = builder.alloca(lowTypeOf(param.type), param.name)
+            slots[param.name] = slot
+            val lenSlot = slots[bound.name] ?: error("CoreToLow: ffi 长度参数槽缺失 ${bound.name}")
+            val len = builder.temp(LowI32)
+            builder.emit(LowLoad(len, lenSlot, LowI32))
+            val agg = dynViewBuild(LowParamRef(index, LowType.Ptr(null)), len)
+            builder.emit(LowStore(slot, agg))
+        }
+
+        /**
          * 单个具名函数参数的入口序言：
          * - `val` 参数按 borrow ABI 存入本地槽；
          * - `var`/`mut` 参数是 inout——实参为调用方槽地址：本地槽装载后按
          *   可失败 var 克隆 / 其余对象 retain 的规则接管，出口按失败/成功
          *   策略写回（登记进 [inoutParams]）。
+         * - ffi 带体(.lm 内嵌实现)的动态界视图参数 [[n]T] 推迟登记:ABI 瘦
+         *   指针须在全体参数落槽后包装成胖视图(界取链接的长度参数槽)。
          */
+        private val deferredDynViewParams = mutableListOf<Pair<Int, CoreParam>>()
+
         private fun prologueParam(index: Int, param: CoreParam) {
             if (param.type == SemaType.Unit) return
+            val isDynViewParam = coreFun?.isFfi == true &&
+                ((param.type as? SemaType.Ptr)?.elem as? SemaType.Array)?.dynBound != null
+            if (isDynViewParam) {
+                deferredDynViewParams += index to param
+                return
+            }
             val ty = lowTypeOf(param.type)
             if (param.kind == BindKind.Val) {
                 val slot = builder.alloca(ty, param.name)
@@ -1094,9 +1126,16 @@ class CoreToLow {
         SemaType.Char -> LowI32
         SemaType.Unit -> LowI32
         SemaType.Str -> LowType.Ptr(null)
+        // 动态界视图 [[N]T]:胖指针 {addr, len}(界是运行期元数据;无稳定 ABI,
+        // 静态界保持瘦指针,编译器对可折叠界可自由瘦身)。
+        is SemaType.Ptr if (type.elem as? SemaType.Array)?.dynBound != null ->
+            LowType.Struct("dynview", listOf(LowType.Ptr(null), LowI32))
         is SemaType.Ptr -> LowType.Ptr(null)
         is SemaType.Addr -> LowType.Ptr(null)
-        is SemaType.Array -> LowType.Ptr(lowTypeOf(type.elem))
+        is SemaType.Array -> {
+            check(type.dynBound == null) { "CoreToLow: 动态界只合法于 [[N]T] 指针视图(裸 Array 错位)" }
+            LowType.Ptr(lowTypeOf(type.elem))
+        }
         is SemaType.Or -> LowType.Result(lowTypeOf(type.ok), lowTypeOf(type.err))
         is SemaType.Fun, is SemaType.Mark, SemaType.Error -> LowType.Ptr(null)
         // flat variant（含表 enum）是行号；boxed 表示待定案。

@@ -184,13 +184,20 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
     }
     if (recvTy is SemaType.Ptr && recvTy.elem is SemaType.Array) {
         val arr = recvTy.elem as SemaType.Array
-        val n = arr.size ?: error("CoreToLow: 数组视图必须是定长")
         val bytes = ctx.arrayElemBytes(arr.elem)
         val recv = lowerLValueValue(t.receiver)
         val idx = lowerExpr(t.index).value
         val v = lowerExpr(stmt.value)
+        val (addr, len) = if (arr.dynBound != null) {
+            // 动态界视图:界取胖值分量(运行期),rt_ptr_slot 内含越界 trap。
+            dynViewParts(recv)
+        } else {
+            recv to LowConstInt(
+                (arr.size ?: error("CoreToLow: 数组视图必须是定长或动态界")).toLong(), LowI32
+            )
+        }
         val slot = builder.temp(LowType.Ptr(null))
-        callRt(slot, "rt_ptr_slot", listOf(recv, idx, LowConstInt(n.toLong(), LowI32), LowConstInt(bytes.toLong(), LowI32)))
+        callRt(slot, "rt_ptr_slot", listOf(addr, idx, len, LowConstInt(bytes.toLong(), LowI32)))
         builder.emit(LowStore(slot, v.value))
         return
     }

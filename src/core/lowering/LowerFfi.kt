@@ -286,8 +286,47 @@ internal fun CoreToLow.FunctionLowering.expandFfiArgs(
 }
 
 /** 从聚合内存按 SysV 块装载寄存器值。 */
-internal fun CoreToLow.FunctionLowering.loadFfiChunk(aggPtr: LowValue, chunk: FfiChunk): LowValue {
-    return if (chunk.loadAsInt) {
+/**
+ * 动态界视图 [[N]T] 的 Low 表示:{addr, len} 胖值(界是运行期元数据;
+ * 静态界保持瘦指针,无稳定 ABI,编译器对可折叠界可自由瘦身)。
+ * 内存往返模式与 Result 聚合相同:alloca 存聚合,字段按 GEP 读写。
+ */
+internal fun CoreToLow.FunctionLowering.dynViewType(): LowType.Struct =
+    LowType.Struct("dynview", listOf(LowType.Ptr(null), LowI32))
+
+/** 从胖视图解出地址与界分量(第二个分量即 [[N]T] 的 N)。 */
+internal fun CoreToLow.FunctionLowering.dynViewParts(view: LowValue): Pair<LowValue, LowValue> {
+    val ty = dynViewType()
+    val mem = builder.alloca(ty, "dynview.mem")
+    builder.emit(LowStore(mem, view))
+    val addrPtr = builder.temp(LowType.Ptr(null))
+    builder.emit(LowGep(addrPtr, mem, listOf(ctx.zeroI32)))
+    val addr = builder.temp(LowType.Ptr(null))
+    builder.emit(LowLoad(addr, addrPtr, LowType.Ptr(null)))
+    val lenPtr = builder.temp(LowType.Ptr(null))
+    builder.emit(LowGep(lenPtr, mem, listOf(ctx.oneI32)))
+    val len = builder.temp(LowI32)
+    builder.emit(LowLoad(len, lenPtr, LowI32))
+    return addr to len
+}
+
+/** 由地址与界构造胖视图;构造门禁:负界 trap。 */
+internal fun CoreToLow.FunctionLowering.dynViewBuild(addr: LowValue, len: LowValue): LowValue {
+    callRt(null, "rt_view_len_check", listOf(len))
+    val ty = dynViewType()
+    val mem = builder.alloca(ty, "dynview.mk")
+    val addrPtr = builder.temp(LowType.Ptr(null))
+    builder.emit(LowGep(addrPtr, mem, listOf(ctx.zeroI32)))
+    builder.emit(LowStore(addrPtr, addr))
+    val lenPtr = builder.temp(LowType.Ptr(null))
+    builder.emit(LowGep(lenPtr, mem, listOf(ctx.oneI32)))
+    builder.emit(LowStore(lenPtr, len))
+    val agg = builder.temp(ty)
+    builder.emit(LowLoad(agg, mem, ty))
+    return agg
+}
+
+internal fun CoreToLow.FunctionLowering.loadFfiChunk(aggPtr: LowValue, chunk: FfiChunk): LowValue {    return if (chunk.loadAsInt) {
         // 两 float 同块:按 i64 读入后位重解释为 double(寄存器内容与 C ABI 一致)。
         val ip = builder.temp(LowType.Ptr(LowI64))
         builder.emit(LowCast(ip, aggPtr, LowType.Ptr(LowI64), LowCastKind.BitCast))

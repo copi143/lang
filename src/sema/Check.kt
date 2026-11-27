@@ -57,6 +57,12 @@ class Check(internal val diagnostics: DiagnosticBag) {
     /** 契约签名解析中(Self 只在该上下文解析为占位类型)。 */
     internal var resolvingContractSig = false
 
+    /** `[[N]T]` 动态界解析语境:bitcast 构造位(cast 目标类型)内允许局部绑定捕获。 */
+    internal var dynBoundValueScope = false
+
+    /** ffi 签名解析语境:参数名 → 序号(`[[n]T]` 的界链接到长度参数)。 */
+    internal var dynBoundParamScope: Map<String, Int>? = null
+
     /** 全体能力函数名(方法式调用预过滤;registerImpl 维护)。 */
     internal val capabilityNames = mutableSetOf<String>()
 

@@ -109,13 +109,25 @@ internal fun Check.registerDecls(program: Program) {
                         if (existing != null && existing !is BuiltinSymbol) {
                             diagnostics.error(Category.Name, decl.span, "重复的函数 ${decl.name}")
                         }
-                        val params = decl.params.mapIndexed { i, p ->
-                            val ty = resolveType(p.type)
-                            ffiTypeOk(ty, p.span, isReturn = false)
-                            ty
+                        // ffi 签名链接语境:[[n]T] 的界链接到同签名的长度参数
+                        // (顺序无关,整表先注册再解析)。
+                        dynBoundParamScope = decl.params.mapIndexed { i, p -> p.name to i }.toMap()
+                        val (params, ret) = try {
+                            val ps = decl.params.mapIndexed { i, p ->
+                                val ty = resolveType(p.type)
+                                ffiTypeOk(ty, p.span, isReturn = false)
+                                ty
+                            }
+                            val rt = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+                            ps to rt
+                        } finally {
+                            dynBoundParamScope = null
                         }
-                        val ret = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
                         ffiTypeOk(ret, decl.returnType?.let { it.span } ?: decl.span, isReturn = true)
+                        decl.params.forEachIndexed { i, p ->
+                            validateDynViewLinkage(params[i], params, p.span)
+                        }
+                        validateDynViewLinkage(ret, params, decl.returnType?.span ?: decl.span)
                         decl.semaReturnType = ret
                         decl.semaParams = params
                         functions[decl.name] = FunSymbol(
@@ -374,9 +386,10 @@ internal fun Check.checkDecls(program: Program) {
                 }
                 is FunDecl -> if (decl.isFfi && decl.body.stmts.isEmpty()) {
                     // ffi 外部声明:无函数体需检查;聚合参数/返回在此校验隐式视图
-                    // (registerDecls 时 struct 字段尚未解析)。
-                    for (p in decl.params) {
-                        val t = p.type.let { resolveType(it) }
+                    // (registerDecls 时 struct 字段尚未解析)。类型取已解析的
+                    // semaParams——重新解析会丢掉 [[n]T] 的签名链接语境。
+                    decl.params.forEachIndexed { i, p ->
+                        val t = decl.semaParams?.getOrNull(i) ?: SemaType.Error
                         if (t is SemaType.Struct && !ffiViewOk(t.name)) {
                             diagnostics.error(
                                 Category.Unimplemented, p.span,
@@ -423,6 +436,27 @@ internal fun Check.checkDecls(program: Program) {
     }
 }
 
+
+/**
+ * ffi 视图的界链接校验:[[n]T] 引用的长度参数 n 必须存在且为 i32;
+ * 动态界不得落在托管位(裸数组/嵌套结构)。
+ */
+internal fun Check.validateDynViewLinkage(ty: SemaType, paramTypes: List<SemaType>, span: Span) {
+    rejectMisplacedDynArray(ty, span)
+    fun checkBound(t: SemaType) {
+        val arr = (t as? SemaType.Ptr)?.elem as? SemaType.Array ?: return
+        val bound = arr.dynBound as? DynBound.Ffi ?: return
+        val nTy = paramTypes.getOrNull(bound.index)
+        if (nTy != SemaType.I32) {
+            diagnostics.error(
+                Category.Type, span,
+                "视图 [[${bound.name}]${TypeDisplay.type(arr.elem)}] 的长度参数 ${bound.name} 必须是 i32" +
+                    (if (nTy != null) "(得到 ${TypeDisplay.type(nTy)})" else ""),
+            )
+        }
+    }
+    checkBound(ty)
+}
 
 /** 校验声明 / lambda 的前缀修饰：未知报错，`inline` 记录策略但暂未实现，给出警告。 */
 internal fun Check.validateAnnotations(annotations: List<Modifier>) {

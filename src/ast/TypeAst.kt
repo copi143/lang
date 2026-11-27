@@ -27,7 +27,10 @@ data class TupleType(val args: List<TypeAst>, override val span: Span) : TypeAst
 
 data class SliceType(val inner: TypeAst, override val span: Span) : TypeAst
 
-data class ArrayType(val size: String, val inner: TypeAst, override val span: Span) : TypeAst
+data class ArrayType(val size: String, val inner: TypeAst, override val span: Span) : TypeAst {
+    /** Check 注入:动态界 `[[N]T]` 捕获的局部绑定符号(仅 bitcast 构造位;Desugar 据此产出 CoreNameExpr)。 */
+    var dynBoundSymbol: Symbol? = null
+}
 
 data class AddrType(val inner: TypeAst, override val span: Span, val escapeMarker: String? = null) : TypeAst
 

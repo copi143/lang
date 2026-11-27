@@ -4,6 +4,7 @@ import lumos.builtin.BuiltinTree
 import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
+import lumos.shared.diag.Span
 import kotlin.collections.*
 
 /**
@@ -554,7 +555,20 @@ internal fun Check.directCall(
         val (paramTy, paramKind) = pk
         val access = Access()
         argumentAccess.addLast(access)
-        expect(arg.span, paramTy, expr(arg, expected = paramTy))
+        val dynViewArr = (paramTy as? SemaType.Ptr)?.elem as? SemaType.Array
+        if (sym.isFfi && dynViewArr?.dynBound != null) {
+            // ffi 动态界视图参数:接受同元素的任意界视图(静态界/动态界),
+            // 界与长度参数的适配由编译期可证点名 + 运行期 trap 分担。
+            val argTy = expr(arg)
+            val argArr = (argTy as? SemaType.Ptr)?.elem as? SemaType.Array
+            if (argArr == null || argArr.elem != dynViewArr.elem) {
+                expect(arg.span, paramTy, argTy)
+            } else {
+                checkDynViewFit(dynViewArr, argArr, args, arg.span)
+            }
+        } else {
+            expect(arg.span, paramTy, expr(arg, expected = paramTy))
+        }
         argumentAccess.removeLast()
         if (paramKind != BindKind.Val) {
             var name = arg
@@ -592,6 +606,33 @@ internal fun Check.directCall(
         previous.writes.addAll(access.writes)
     }
     return fn.ret
+}
+
+/**
+ * ffi `[[n]T]` 实参的编译期适配分析:实参视图的界(静态界可知)与长度参数
+ * 的实参值(字面量可知)都可证明时,违约(界 < 长度或负长度)编译期点名;
+ * 否则交给下降层在调用边界发运行期 trap。
+ */
+private fun Check.checkDynViewFit(
+    paramArr: SemaType.Array,
+    argArr: SemaType.Array,
+    args: List<StandardExpr>,
+    span: Span,
+) {
+    val bound = paramArr.dynBound as? DynBound.Ffi ?: return
+    val nLit = (args.getOrNull(bound.index) as? IntLit)?.value?.toInt() ?: return
+    if (nLit < 0) {
+        diagnostics.error(Category.Type, span, "长度参数 ${bound.name} 不能为负(得到 $nLit)")
+        return
+    }
+    val k = argArr.size ?: return
+    if (k < nLit) {
+        diagnostics.error(
+            Category.Type, span,
+            "实参视图的界 $k 小于长度参数 ${bound.name} = $nLit" +
+                "(ffi 契约要求视图至少 ${bound.name} 个元素)",
+        )
+    }
 }
 
 internal fun Check.functionValueCall(

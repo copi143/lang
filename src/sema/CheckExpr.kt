@@ -403,9 +403,9 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
         else -> false
     }
     lastGenericExpectBound = false
-    val from0 = if (innerIsGenericCall) expr(expr.inner, expected = resolveType(expr.target)) else expr(expr.inner)
+    val from0 = if (innerIsGenericCall) expr(expr.inner, expected = resolveCastTarget(expr.target)) else expr(expr.inner)
     var from = from0
-    val to = resolveType(expr.target)
+    val to = resolveCastTarget(expr.target)
     // 同型 as 是合法恒等;记警告——除非它承担了实际工作:
     // 物化无后缀字面量(内侧原本是伪类型),或绑定了泛型返回位的类型参数。
     if (from == to && from != SemaType.Error) {
@@ -461,6 +461,52 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
     }
 }
 
+/** cast 目标类型解析:开启动态界捕获语境(`addr bitcast [[size]u8]`),
+ *  并在解析后校验动态界不落在托管位。 */
+internal fun Check.resolveCastTarget(target: TypeAst): SemaType {
+    dynBoundValueScope = true
+    val ty = try {
+        resolveType(target)
+    } finally {
+        dynBoundValueScope = false
+    }
+    rejectMisplacedDynArray(ty, target.span)
+    return ty
+}
+
+/**
+ * 动态界视图的下标校验(读/写共用):负常量下标点编译期拒绝;下标表达式与
+ * 界绑定同名且该绑定不可变(val)时必越界——界按值冻结于构造位点,同源
+ * 不可变值恒等于界,合法区间是 0..N-1。
+ */
+internal fun Check.checkDynViewIndex(arr: SemaType.Array, index: StandardExpr, span: Span) {
+    val lit = (index as? IntLit)?.value?.toInt()
+    if (lit != null && lit < 0) {
+        diagnostics.error(Category.Type, span, "负下标 $lit 越界:数组视图 [[动态${TypeDisplay.type(arr.elem)}]]")
+        return
+    }
+    val bound = arr.dynBound ?: return
+    val boundName = when (bound) {
+        is DynBound.Local -> bound.name
+        is DynBound.Ffi -> bound.name
+    }
+    val idxName = (index as? NameExpr)?.name ?: return
+    if (idxName != boundName) return
+    val sym = lookupQuiet(boundName)
+    val immutable = when (sym) {
+        is LocalSymbol -> sym.kind == BindKind.Val
+        is ParamSymbol -> sym.kind == BindKind.Val
+        else -> false
+    }
+    if (immutable) {
+        diagnostics.error(
+            Category.Type, span,
+            "下标 $idxName 与视图的界同值,必然越界(合法区间 0..$idxName-1;" +
+                "界在构造位点冻结,请用界减一或先收缩界)",
+        )
+    }
+}
+
 internal fun Check.indexExpr(expr: IndexExpr): SemaType {
     val recv = expr(expr.receiver)
     // 括号律的 x[y]:指针域/身份域句柄上的选一。
@@ -482,20 +528,26 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
                 // 数组视图 [[N]T]:q[y] 选一;常量越界编译期拒绝,变量运行期 trap。
                 recv.elem is SemaType.Array -> {
                     val arr = recv.elem as SemaType.Array
-                    val n = arr.size
-                        ?: run {
+                    if (arr.dynBound != null) {
+                        // 动态界视图:可证明越界(下标与界同源且不可变)编译期点名;
+                        // 其余运行期 trap(rt_ptr_slot 带界检查)。
+                        checkDynViewIndex(arr, expr.index, expr.span)
+                    } else {
+                        val n = arr.size
+                            ?: run {
+                                diagnostics.error(
+                                    Category.Type, expr.span,
+                                    "数组视图必须是定长 [[N]T](动态数组的指针暂不支持选一)",
+                                )
+                                return SemaType.Error
+                            }
+                        if (lit != null && (lit < 0 || lit >= n)) {
                             diagnostics.error(
                                 Category.Type, expr.span,
-                                "数组视图必须是定长 [[N]T](动态数组的指针暂不支持选一)",
+                                "下标 $lit 越界:数组视图 [[${n}${TypeDisplay.type(arr.elem)}]]",
                             )
                             return SemaType.Error
                         }
-                    if (lit != null && (lit < 0 || lit >= n)) {
-                        diagnostics.error(
-                            Category.Type, expr.span,
-                            "下标 $lit 越界:数组视图 [[${n}${TypeDisplay.type(arr.elem)}]]",
-                        )
-                        return SemaType.Error
                     }
                     if (arr.elem.isObjType) {
                         diagnostics.error(
@@ -544,7 +596,17 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
 internal fun Check.derefExpr(expr: DerefExpr): SemaType {
     val recv = expr(expr.receiver)
     return when (recv) {
-        is SemaType.Ptr -> recv.elem
+        is SemaType.Ptr -> {
+            // 动态界视图不能取全体:Array(界冻结于运行期)不是合法的托管值。
+            if (recv.elem is SemaType.Array && (recv.elem as SemaType.Array).dynBound != null) {
+                diagnostics.error(
+                    Category.Unimplemented, expr.span,
+                    "动态界视图暂不支持取全体 x[];请按下标访问,或 bitcast 定长视图",
+                )
+                SemaType.Error
+            } else recv.elem
+        }
+
         is SemaType.Mut -> recv.elem
         is SemaType.Addr -> {
             diagnostics.error(

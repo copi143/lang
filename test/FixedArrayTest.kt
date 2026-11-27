@@ -46,9 +46,12 @@ class FixedArrayTest : LumosTest() {
     }
 
     @Test
-    fun namedSizeAndNonPositiveRejected() {
-        this run "val N: i32 = 3\nact main -> i32 { val a: [N]i32 = #[1, 2, 3] ; return 0 }" compile "定长数组的尺寸第一版仅支持整数字面量"
+    fun namedSizeAndNonPositive() {
+        // def/顶层 val 整数常量作静态界:与字面量同通道(编译期常量折叠)。
+        this run "val N: i32 = 3\nact main -> i32 { val a: [N]i32 = #[1, 2, 3] ; print(a[2]) ; return 0 }" expect "3\n"
         this run "act main -> i32 { val a: [0]i32 = #[] ; return 0 }" compile "定长数组的尺寸必须为正"
+        // 非常量绑定不是编译期界(托管位没有动态界;动态界只在 bitcast/ffi 语境)。
+        this run "act main -> i32 { val n: i32 = 3 ; val a: [n]i32 = #[1, 2, 3] ; return 0 }" compile "动态界只在 bitcast 构造位与 ffi 签名可用"
     }
 
     @Test
