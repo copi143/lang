@@ -268,6 +268,14 @@ class CoreToLow {
 
     /** 静态字符串 Obj 全局（值 -> 全局名）：字面量零分配共享(rc 哨兵)。 */
     internal val stringObjGlobals = linkedMapOf<String, String>()
+
+    /**
+     * 已知静态 Obj 全局(字符串 Obj 后备,rc 哨兵 RT_RC_STATIC——生存期与进程
+     * 等同,retain/release 在 C 侧是 no-op):编译期直接消除发射。判定保守,
+     * 只有 LowGlobalRef 直指字符串 Obj 全局才成立(temp/槽值不追)。
+     */
+    internal fun isStaticObjGlobal(value: LowValue): Boolean =
+        value is LowGlobalRef && value.name in stringObjGlobals.values
     internal var stringCounter = 0
 
     fun lower(program: CoreProgram): LowModule {

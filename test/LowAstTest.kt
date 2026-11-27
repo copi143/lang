@@ -272,6 +272,33 @@ class LowAstTest {
     }
 
     @Test
+    fun staticStringRetainReleaseEliminated() {
+        val core = Compiler().lowerToCore(
+            """
+            act main -> i32 {
+                print("static")
+                val s = "bound"
+                print(s)
+                return 0
+            }
+            """.trimIndent(),
+        )
+
+        val low = lowerChecked(core)
+        val main = low.functions.single { it.name == "main" }
+        val insts = main.blocks.flatMap { it.instructions }
+        // 静态 Obj(rc 哨兵)的 retain/release 编译期消除:
+        // 不存在以静态字符串全局为值的 LowRetain/LowRelease。
+        val staticNames = low.globals.filter { it.init is LowConstStrObj }.map { it.name }.toSet()
+        assertTrue(staticNames.isNotEmpty())
+        val bad = insts.filter {
+            (it as? LowRetain)?.value?.let { v -> (v as? LowGlobalRef)?.name in staticNames } == true ||
+                (it as? LowRelease)?.value?.let { v -> (v as? LowGlobalRef)?.name in staticNames } == true
+        }
+        assertEquals(emptyList(), bad)
+    }
+
+    @Test
     fun shortCircuitLowerToBlocks() {
         val core = Compiler().lowerToCore(
             """

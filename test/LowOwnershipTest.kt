@@ -106,10 +106,12 @@ class LowOwnershipTest {
 
     @Test
     fun ownedTempArgumentIsReleasedAfterCall() {
+        // 动态字符串(+ 拼接堆分配):静态 Obj 的 release 已编译期消除,
+        // owned 生命周期规则用动态值验证。
         val main = lower(
             """
             act main -> i32 {
-                print("hi")
+                print("a" + "b")
                 return 0
             }
             """.trimIndent(),
