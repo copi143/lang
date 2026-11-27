@@ -394,13 +394,14 @@ internal fun Check.typeNameOf(bits: SemaType.Bits): String =
     (if (bits.arith == NumArith.Unsigned) "u" else "i") + bits.width
 
 /**
- * 动态界 Array 错位扫描:[[N]T] 视图的界来源(Array.dynBound)只允许直接被
- * Ptr 包裹;托管位(裸 Array、嵌套进元组/mut/函数签名等)一律拒绝。
+ * 动态界 Array 错位扫描:界来源(Array.dynBound)只允许直接被 Ptr(`[[n]T]`
+ * 有担保视图)或 Addr(`Addr[[n]T]` 程序员管理地址)包裹;托管位(裸 Array、
+ * 嵌套进元组/mut/函数签名等)一律拒绝。
  */
 internal fun Check.dynArrayMisplaced(ty: SemaType, underPtr: Boolean = false): Boolean = when (ty) {
     is SemaType.Array -> (ty.dynBound != null && !underPtr) || dynArrayMisplaced(ty.elem, false)
     is SemaType.Ptr -> dynArrayMisplaced(ty.elem, true)
-    is SemaType.Addr -> dynArrayMisplaced(ty.elem, false)
+    is SemaType.Addr -> dynArrayMisplaced(ty.elem, true)
     is SemaType.Mut -> dynArrayMisplaced(ty.elem, false)
     is SemaType.Fun -> ty.params.any { dynArrayMisplaced(it, false) } || dynArrayMisplaced(ty.ret, false)
     is SemaType.Or -> dynArrayMisplaced(ty.ok, false) || dynArrayMisplaced(ty.err, false)
@@ -412,7 +413,8 @@ internal fun Check.rejectMisplacedDynArray(ty: SemaType, span: Span): Boolean {
     if (!dynArrayMisplaced(ty)) return false
     diagnostics.error(
         Category.Type, span,
-        "动态界只合法于 [[N]T] 指针视图(外层需 [ ] 包裹);托管数组的尺寸必须编译期已知",
+        "动态界只合法于 [[N]T] 视图或 Addr[[N]T] 程序员管理地址(外层需 [ ] 或 Addr[ ] 包裹);" +
+            "托管数组的尺寸必须编译期已知",
     )
     return true
 }

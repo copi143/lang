@@ -555,13 +555,16 @@ internal fun Check.directCall(
         val (paramTy, paramKind) = pk
         val access = Access()
         argumentAccess.addLast(access)
-        val dynViewArr = (paramTy as? SemaType.Ptr)?.elem as? SemaType.Array
+        val dynViewArr = paramTy.viewArray
         if (sym.isFfi && dynViewArr?.dynBound != null) {
-            // ffi 动态界视图参数:接受同元素的任意界视图(静态界/动态界),
+            // ffi 动态界参数:接受同通道([[n]T]↔[[n]T] / Addr[[n]T]↔Addr[[n]T])
+            // 同元素的任意界实参;担保降级([[n]T]→Addr[[n]T])必须显式 bitcast。
             // 界与长度参数的适配由编译期可证点名 + 运行期 trap 分担。
             val argTy = expr(arg)
-            val argArr = (argTy as? SemaType.Ptr)?.elem as? SemaType.Array
-            if (argArr == null || argArr.elem != dynViewArr.elem) {
+            val argArr = argTy.viewArray
+            val sameLane = (paramTy is SemaType.Ptr && argTy is SemaType.Ptr) ||
+                (paramTy is SemaType.Addr && argTy is SemaType.Addr)
+            if (argArr == null || argArr.elem != dynViewArr.elem || !sameLane) {
                 expect(arg.span, paramTy, argTy)
             } else {
                 checkDynViewFit(dynViewArr, argArr, args, arg.span)

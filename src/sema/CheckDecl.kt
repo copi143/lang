@@ -444,13 +444,13 @@ internal fun Check.checkDecls(program: Program) {
 internal fun Check.validateDynViewLinkage(ty: SemaType, paramTypes: List<SemaType>, span: Span) {
     rejectMisplacedDynArray(ty, span)
     fun checkBound(t: SemaType) {
-        val arr = (t as? SemaType.Ptr)?.elem as? SemaType.Array ?: return
+        val arr = t.viewArray ?: return
         val bound = arr.dynBound as? DynBound.Ffi ?: return
         val nTy = paramTypes.getOrNull(bound.index)
         if (nTy != SemaType.I32) {
             diagnostics.error(
                 Category.Type, span,
-                "视图 [[${bound.name}]${TypeDisplay.type(arr.elem)}] 的长度参数 ${bound.name} 必须是 i32" +
+                "视图 ${TypeDisplay.type(t)} 的长度参数 ${bound.name} 必须是 i32" +
                     (if (nTy != null) "(得到 ${TypeDisplay.type(nTy)})" else ""),
             )
         }

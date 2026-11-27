@@ -25,11 +25,15 @@ class Desugar(
 ) {
     private var nextFrameId = 0
 
-    /** 从 cast 目标类型取 Check 注入的 [[N]T] 界符号(剥冗余括号后 Ptr 包 Array)。 */
+    /** 从 cast 目标类型取 Check 注入的 [[N]T] 界符号(剥冗余括号后 Ptr/Addr 包 Array)。 */
     private fun dynBoundSymbolOf(target: TypeAst): Symbol? {
         var t: TypeAst = target
         while (t is ParenType) t = t.inner
-        var arr: TypeAst? = (t as? PtrType)?.inner
+        var arr: TypeAst? = when (t) {
+            is PtrType -> t.inner
+            is AddrType -> t.inner
+            else -> null
+        }
         while (arr is ParenType) arr = arr.inner
         return (arr as? ArrayType)?.dynBoundSymbol
     }
@@ -392,10 +396,9 @@ class Desugar(
                     } else {
                         ConversionKind.Unrestricted
                     }
-                // 动态界视图构造(Addr → [[N]T]):界绑定按值捕获进 Core 节点,
+                // 动态界构造(瘦→胖):界绑定按值捕获进 Core 节点,
                 // 符号由 Check 注入在 target 的 ArrayType 节点上(剥括号取)。
-                val dynBound = (((target as? SemaType.Ptr)?.elem as? SemaType.Array)
-                    ?.dynBound as? DynBound.Local)
+                val dynBound = (target.viewArray?.dynBound as? DynBound.Local)
                     ?.let {
                         CoreNameExpr(it.name, dynBoundSymbolOf(expr.target), SemaType.I32, false, expr.span)
                     }

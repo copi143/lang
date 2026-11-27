@@ -114,6 +114,18 @@ sealed interface DynBound {
     data class Ffi(val name: String, val index: Int) : DynBound
 }
 
+/**
+ * 胖视图通道的数组元素:Ptr/Addr 直接包裹的 Array(动态界通道专用)。
+ * `[[n]T]` 是有担保视图极,`Addr[[n]T]` 是程序员管理地址极——同一胖表示,
+ * 互转 bitcast 是语义升降级(见 docs/language-design.md 承诺光谱)。
+ */
+val SemaType.viewArray: SemaType.Array?
+    get() = when (this) {
+        is SemaType.Ptr -> elem as? SemaType.Array
+        is SemaType.Addr -> elem as? SemaType.Array
+        else -> null
+    }
+
 /** 数值运算能力类别；None 为"仅按位/仅移位/仅判等"的将来类型预留。 */
 enum class NumArith { None, Signed, Unsigned, Float }
 

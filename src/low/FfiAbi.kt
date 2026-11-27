@@ -3,6 +3,7 @@ package lumos.low
 import lumos.ast.DynBound
 import lumos.ast.NumArith
 import lumos.ast.SemaType
+import lumos.ast.viewArray
 import lumos.ast.core.CoreFunction
 import lumos.ast.low.LowType
 import lumos.core.lowering.CoreToLow
@@ -162,7 +163,7 @@ fun CoreToLow.ffiSigPlanOf(coreFun: CoreFunction): FfiSigPlan {
 
     val args = coreFun.params.map { param ->
         val sema = param.type
-        val dynView = ((sema as? SemaType.Ptr)?.elem as? SemaType.Array)?.dynBound as? DynBound.Ffi
+        val dynView = sema.viewArray?.dynBound as? DynBound.Ffi
         when {
             dynView != null -> FfiArgPlan.SCALAR.copy(dynViewBound = dynView.index)
             !isFfiAggregate(sema) -> FfiArgPlan.SCALAR
@@ -187,7 +188,7 @@ fun CoreToLow.ffiSigPlanOf(coreFun: CoreFunction): FfiSigPlan {
     }
 
     val retSema = coreFun.retType?.takeUnless { it == SemaType.Unit }
-    val retDynView = ((retSema as? SemaType.Ptr)?.elem as? SemaType.Array)?.dynBound as? DynBound.Ffi
+    val retDynView = retSema?.viewArray?.dynBound as? DynBound.Ffi
     val ret = when {
         retDynView != null -> FfiRetPlan(
             sret = false,

@@ -19,12 +19,23 @@ class DynViewTest : LumosTest() {
     /** C 辅助:静态缓冲区与 ffi 双侧契约函数。 */
     private val helperC = """
         #include <stdint.h>
+        #include <stdlib.h>
         int32_t g_buf[4] = {0, 0, 0, 0};
         int32_t* test_buf(void) { return g_buf; }
         int32_t g_seq[8] = {1, 2, 3, 4, 5, 6, 7, 8};
         int32_t* take_buf(int32_t n) { return g_seq; }
         void fill_buf(int32_t* buf, int32_t n, int32_t v) {
             for (int32_t i = 0; i < n; i++) buf[i] = v;
+        }
+        unsigned char g_bytes[4] = {10, 20, 30, 40};
+        unsigned char* bytes_buf(void) { return g_bytes; }
+        void* my_alloc(int32_t size) { return malloc((size_t)size); }
+        void my_free(void* p, int32_t n) { (void)n; free(p); }
+        void my_free_bare(void* p) { free(p); }
+        int32_t sum_buf(unsigned char* buf, int32_t n) {
+            int32_t s = 0;
+            for (int32_t i = 0; i < n; i++) s += buf[i];
+            return s;
         }
     """.trimIndent()
 
@@ -266,4 +277,140 @@ class DynViewTest : LumosTest() {
         ffi act fill_buf(buf: [[n]i32], n: i64, v: i32)
         act main -> i32 { return 0 }
     """ compile "必须是 i32"
+
+    /** `Addr[[n]T]` 程序员管理地址(承诺光谱的无担保极):与视图同一胖表示。 */
+    @Test
+    fun addrDynViewLifecycle() {
+        val out = runWithHelper(
+            """
+            ffi fun my_alloc(size: i32) -> Addr[[size]u8]
+            ffi act my_free(p: Addr[[n]u8], n: i32)
+            act main -> i32 {
+                val size: i32 = 4
+                val p = my_alloc(size)
+                val q = p bitcast [[size]u8]
+                q[0] = 65'u8
+                q[1] = 66'u8
+                print(q[0])
+                print(q[1])
+                val back = q bitcast Addr[[size]u8]
+                my_free(back, size)
+                return 0
+            }
+            """.trimIndent(),
+        )
+        kotlin.test.assertEquals("65\n66\n", out)
+    }
+
+    @Test
+    fun addrDynViewDowngradeToBareAddr() {
+        val out = runWithHelper(
+            """
+            ffi fun my_alloc(size: i32) -> Addr[[size]u8]
+            ffi act my_free_bare(p: Addr[u8])
+            act main -> i32 {
+                val size: i32 = 2
+                val p = my_alloc(size)
+                val q = p bitcast [[size]u8]
+                q[0] = 7'u8
+                print(q[0])
+                val bare = q bitcast Addr[u8]
+                my_free_bare(bare)
+                return 0
+            }
+            """.trimIndent(),
+        )
+        kotlin.test.assertEquals("7\n", out)
+    }
+
+    @Test
+    fun addrDynViewParamAbi() {
+        val out = runWithHelper(
+            """
+            ffi fun my_alloc(size: i32) -> Addr[[size]u8]
+            ffi act sum_buf(buf: Addr[[n]u8], n: i32) -> i32
+            ffi act my_free(p: Addr[[n]u8], n: i32)
+            act main -> i32 {
+                val size: i32 = 4
+                val p = my_alloc(size)
+                val q = p bitcast [[size]u8]
+                q[0] = 1'u8
+                q[1] = 2'u8
+                q[2] = 3'u8
+                q[3] = 4'u8
+                val back = q bitcast Addr[[size]u8]
+                print(sum_buf(back, 3))
+                my_free(back, size)
+                return 0
+            }
+            """.trimIndent(),
+        )
+        kotlin.test.assertEquals("6\n", out)
+    }
+
+    @Test
+    fun addrDynViewStaticBound() {
+        val out = runWithHelper(
+            """
+            ffi fun bytes_buf() -> Addr[u8]
+            act main -> i32 {
+                val p = bytes_buf() bitcast Addr[[4]u8]
+                val q = p bitcast [[4]u8]
+                print(q[0])
+                print(q[3])
+                return 0
+            }
+            """.trimIndent(),
+        )
+        kotlin.test.assertEquals("10\n40\n", out)
+    }
+
+    @Test
+    fun addrDynViewProvableViolationRejected() = this run """
+        ffi fun bytes_buf() -> Addr[u8]
+        ffi act sum_buf(buf: Addr[[n]u8], n: i32) -> i32
+        act main -> i32 {
+            val p = bytes_buf() bitcast Addr[[4]u8]
+            print(sum_buf(p, 5))
+            return 0
+        }
+    """ compile "界 4 小于长度参数"
+
+    @Test
+    fun addrDynViewNegativeBoundTraps() {
+        val out = runWithHelper(
+            """
+            ffi fun bytes_buf() -> Addr[u8]
+            act main -> i32 {
+                val size: i32 = -1
+                val p = bytes_buf() bitcast Addr[[size]u8]
+                return 0
+            }
+            """.trimIndent(),
+            expectFail = true,
+        )
+        kotlin.test.assertTrue(out.contains("rt: negative view bound"), out)
+    }
+
+    @Test
+    fun addrDynViewMisplacedRejected() = this run """
+        ffi fun bytes_buf() -> Addr[u8]
+        act main -> i32 {
+            val size: i32 = 4
+            val a = bytes_buf() bitcast [size]u8
+            return 0
+        }
+    """ compile "动态界只合法于"
+
+    @Test
+    fun addrDynViewLaneMismatchRejected() = this run """
+        ffi fun bytes_buf() -> Addr[u8]
+        ffi act sum_buf(buf: Addr[[n]u8], n: i32) -> i32
+        act main -> i32 {
+            val size: i32 = 4
+            val q = bytes_buf() bitcast [[size]u8]
+            print(sum_buf(q, 2))
+            return 0
+        }
+    """ compile "类型不匹配"
 }

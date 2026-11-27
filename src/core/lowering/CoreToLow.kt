@@ -816,9 +816,10 @@ class CoreToLow {
         /**
          * ffi 带体函数的动态界视图参数序言:ABI 瘦指针 LowParamRef 与链接的
          * 长度参数(已从槽读出)包装成胖视图存入本地槽,函数体按下标语义使用。
+         * Ptr([[n]T] 有担保视图)与 Addr(Addr[[n]T] 程序员管理地址)同一通道。
          */
         private fun wrapDynViewParam(index: Int, param: CoreParam) {
-            val arr = ((param.type as SemaType.Ptr).elem as SemaType.Array)
+            val arr = param.type.viewArray ?: error("CoreToLow: 动态界视图参数错位")
             val bound = arr.dynBound as DynBound.Ffi
             val slot = builder.alloca(lowTypeOf(param.type), param.name)
             slots[param.name] = slot
@@ -843,7 +844,7 @@ class CoreToLow {
         private fun prologueParam(index: Int, param: CoreParam) {
             if (param.type == SemaType.Unit) return
             val isDynViewParam = coreFun?.isFfi == true &&
-                ((param.type as? SemaType.Ptr)?.elem as? SemaType.Array)?.dynBound != null
+                param.type.viewArray?.dynBound != null
             if (isDynViewParam) {
                 deferredDynViewParams += index to param
                 return
@@ -1131,6 +1132,9 @@ class CoreToLow {
         is SemaType.Ptr if (type.elem as? SemaType.Array)?.dynBound != null ->
             LowType.Struct("dynview", listOf(LowType.Ptr(null), LowI32))
         is SemaType.Ptr -> LowType.Ptr(null)
+        // Addr[[N]T] 程序员管理地址:与视图同一胖表示(承诺光谱的无担保极)。
+        is SemaType.Addr if (type.elem as? SemaType.Array)?.dynBound != null ->
+            LowType.Struct("dynview", listOf(LowType.Ptr(null), LowI32))
         is SemaType.Addr -> LowType.Ptr(null)
         is SemaType.Array -> {
             check(type.dynBound == null) { "CoreToLow: 动态界只合法于 [[N]T] 指针视图(裸 Array 错位)" }

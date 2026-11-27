@@ -1336,6 +1336,8 @@ internal fun Check.castFallible(expr: CastExpr, from: SemaType, to: SemaType): S
 internal fun Check.castOpMatches(expr: CastExpr, from: SemaType, to: SemaType) {
     // 指针转换严格规则：
     // - [T] <-> Addr[U]：允许，必须用 bitcast
+    // - Addr[T] <-> Addr[U]：允许，必须用 bitcast（同通道元素形状标注，
+    //   如 Addr[u8] → Addr[[4]u8]，承诺光谱内不重担保）
     // - Addr[T] <-> i64/u64：允许，必须用 bitcast
     // - [T] <-> i64/u64：禁止
     // - 嵌套指针（如 Addr[[T]]）：禁止
@@ -1360,6 +1362,8 @@ internal fun Check.castOpMatches(expr: CastExpr, from: SemaType, to: SemaType) {
             // Ptr <-> Addr
             (from is SemaType.Ptr && to is SemaType.Addr) ||
             (from is SemaType.Addr && to is SemaType.Ptr) -> true
+            // Addr <-> Addr
+            from is SemaType.Addr && to is SemaType.Addr -> true
             // Addr <-> i64/u64
             (from is SemaType.Addr && is64Bits(to)) ||
             (is64Bits(from) && to is SemaType.Addr) -> true

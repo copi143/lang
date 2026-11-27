@@ -944,15 +944,15 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
         }
     }
     val result = sig.ret?.let { builder.temp(it) }
-    // ffi 动态界视图参数 [[n]T]:ABI 是瘦指针——从实参胖视图取地址分量;
-    // 实参视图的界与长度参数(n 号参数)的适配在边界发运行期 trap
+    // ffi 动态界参数([[n]T] / Addr[[n]T]):ABI 是瘦指针——从实参胖视图取地址
+    // 分量;实参界与长度参数(n 号参数)的适配在边界发运行期 trap
     // (两端编译期可证的违约已由 Check 点名)。
     val abiValues = if (sig.ffiPlan == null) {
         argValues
     } else {
         argValues.mapIndexed { i, v ->
             val boundIdx = sig.ffiPlan.args.getOrNull(i)?.dynViewBound ?: return@mapIndexed v
-            val argArr = ((args[i].type as? SemaType.Ptr)?.elem as? SemaType.Array)
+            val argArr = args[i].type.viewArray
                 ?: error("CoreToLow: ffi 动态界视图实参错位")
             val (addr, bound) = if (argArr.dynBound != null) {
                 dynViewParts(v)
@@ -1036,11 +1036,21 @@ internal fun CoreToLow.FunctionLowering.lowerCast(expr: CoreCastExpr): LV {
     val to = ctx.lowTypeOf(expr.type)
     val fromSema = expr.inner.type
     val toSema = expr.type
-    // Addr → 动态界视图 [[N]T] 构造:界值按值冻结进胖视图(构造门禁:负界 trap)。
-    if (((toSema as? SemaType.Ptr)?.elem as? SemaType.Array)?.dynBound != null) {
-        val bound = expr.dynBound ?: error("CoreToLow: 动态界视图构造缺界表达式")
-        val len = lowerExpr(bound).value
-        return LV(dynViewBuild(inner.value, len), false)
+    // 动态界通道:胖视图值(Ptr/Addr 包裹 dynBound Array)的构造与升降级。
+    val toArr = toSema.viewArray
+    val fromArr = fromSema.viewArray
+    if (fromArr?.dynBound != null || toArr?.dynBound != null) {
+        return when {
+            // 胖↔胖([[n]T] ↔ Addr[[n]T]):同一表示,语义升降级 no-op。
+            fromArr?.dynBound != null && toArr?.dynBound != null -> LV(inner.value, false)
+            // 胖→瘦([[n]T] → [T]/Addr[T]):降级取地址分量。
+            fromArr?.dynBound != null -> LV(dynViewParts(inner.value).first, false)
+            // 瘦→胖(构造位):界值按值冻结进胖视图(构造门禁:负界 trap)。
+            else -> {
+                val bound = expr.dynBound ?: error("CoreToLow: 动态界视图构造缺界表达式")
+                LV(dynViewBuild(inner.value, lowerExpr(bound).value), false)
+            }
+        }
     }
     // 指针转换：都是 opaque pointer (64 位)
     if (fromSema is SemaType.Ptr || fromSema is SemaType.Addr || toSema is SemaType.Ptr || toSema is SemaType.Addr) {
