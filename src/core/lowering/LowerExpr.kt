@@ -311,7 +311,6 @@ internal fun CoreToLow.FunctionLowering.boxKey(lv: LV, keySema: SemaType): LV {
     when (keySema) {
         SemaType.Str -> if (owned) release(lv.value, objPtr)
         is SemaType.Bits, SemaType.Bool, SemaType.Char -> Unit
-        else -> if (owned) release(lv.value, ctx.lowTypeOf(keySema))
     }
     return box
 }

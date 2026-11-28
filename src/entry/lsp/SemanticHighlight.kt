@@ -4,6 +4,8 @@ import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.CompileError
 import lumos.shared.diag.DiagnosticBag
+import lumos.shared.fs.FileSystem
+import lumos.shared.fs.InMemoryFileSystem
 import lumos.standard.parse.Load
 import lumos.parse.LumosLexer
 import lumos.sema.Check
@@ -47,7 +49,7 @@ object SemanticHighlight {
     /** 一条高亮：行(0 基)、列(UTF-16 码元)、长度(UTF-16)、类型、修饰位。 */
     private class Hit(val line: Int, val col: Int, val len: Int, val type: Int, val mods: Int)
 
-    fun compute(text: String, fileName: String): List<Int> {
+    fun compute(text: String, fileName: String, fs: FileSystem = InMemoryFileSystem()): List<Int> {
         val lines = text.split('\n')
 
         val hits = LinkedHashMap<String, Hit>()
@@ -57,7 +59,7 @@ object SemanticHighlight {
         }
 
         val nameTokens = lexPass(text, fileName, ::put)
-        semanticPass(text, fileName, nameTokens, ::put)
+        semanticPass(text, fileName, nameTokens, ::put, fs)
 
         val sorted = hits.values.sortedWith(compareBy({ it.line }, { it.col }))
         val out = mutableListOf<Int>()
@@ -238,10 +240,11 @@ object SemanticHighlight {
         fileName: String,
         nameTokens: List<NameToken>,
         put: (Int, Int, Int, Int, Int) -> Unit,
+        fs: FileSystem,
     ) {
         val bag = DiagnosticBag()
         // check 中途抛出也算语义层缺席:只保留词法高亮。
-        val fe = tryFrontend(text, fileName, bag)
+        val fe = tryFrontend(text, fileName, bag, fs = fs)
         val program = fe.program ?: return
         if (fe.checked == null) return
         // 顶层名全局唯一;变体/表行名进全局集合(match 模式与裸变体引用按名命中)。

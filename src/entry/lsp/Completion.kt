@@ -5,6 +5,8 @@ import lumos.standard.ast.*
 import lumos.builtin.BuiltinTypes
 import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.Span
+import lumos.shared.fs.FileSystem
+import lumos.shared.fs.InMemoryFileSystem
 import lumos.entry.lsp.Completion.SENTINEL
 import lumos.standard.parse.Load
 import lumos.parse.LumosLexer
@@ -50,7 +52,7 @@ object Completion {
     private val typeNames: List<String> =
         (BuiltinTypes.all.map { it.name }.filter { it != "Unit" }) + "Result"
 
-    fun complete(text: String, fileName: String, line0: Int, colU16: Int): List<Item> {
+    fun complete(text: String, fileName: String, line0: Int, colU16: Int, fs: FileSystem = InMemoryFileSystem()): List<Item> {
         val offset = offsetOf(text, line0, colU16) ?: return emptyList()
         if (inLiteralOrComment(text, offset)) return emptyList()
 
@@ -66,7 +68,7 @@ object Completion {
         }
 
         // 尽力前端:失败不致命——登记过的内建名录与已回填的符号照常可用。
-        val fe = tryFrontend(text, fileName, DiagnosticBag(), lenient = true)
+        val fe = tryFrontend(text, fileName, DiagnosticBag(), lenient = true, fs = fs)
         val program = fe.program
         val checker = fe.checker
 

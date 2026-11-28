@@ -6,7 +6,6 @@ package lumos.core.lowering
  * LowerNonLocal.kt。程序级状态经 `ctx` 访问。
  */
 
-import lumos.ast.NumArith
 import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.ast.low.*
@@ -170,12 +169,12 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
     // Core 层的 lvalueSemaType 取声明类型,此处按形态识别:绑定根 + 常量 0 下标
     // + 声明不是容器/句柄(那种情形上面与旧路径已处理)。
     val pinSingle = t.receiver is CoreNameLValue &&
-        (t.index as? CoreIntLit)?.value?.toInt() == 0 &&
-        t.receiver.let { r ->
-            val st = (r as CoreNameLValue).symbol?.type
-            st != null && st !is SemaType.Array && st !is SemaType.Map &&
-                st !is SemaType.Mut && st != SemaType.Str && st !is SemaType.Ptr
-        }
+            (t.index as? CoreIntLit)?.value?.toInt() == 0 &&
+            t.receiver.let { r ->
+                val st = r.symbol?.type
+                st != null && st !is SemaType.Array && st !is SemaType.Map &&
+                        st !is SemaType.Mut && st != SemaType.Str && st !is SemaType.Ptr
+            }
     if (pinSingle) {
         val addr = lvaluePointerAddr(t.receiver)
         val v = lowerExpr(stmt.value)
@@ -203,7 +202,7 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
     }
     if (recvTy is SemaType.Mut && recvTy.elem is SemaType.Array) {
         // 盒内数组按位写:身份域原位(别名可见)。
-        val arr = recvTy.elem as SemaType.Array
+        val arr = recvTy.elem
         val recv = lowerLValueValue(t.receiver)
         val idx = lowerExpr(t.index).value
         val arrObj = builder.temp(objPtr)
@@ -217,7 +216,11 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
             if (arr.elem == SemaType.Bool) stored = widenBoolToI32(stored)
             val elemTy = if (arr.elem == SemaType.Bool) LowI32 else ctx.lowTypeOf(arr.elem)
             val slot = builder.temp(LowType.Ptr(null))
-            callRt(slot, "rt_array_slot", listOf(arrObj, idx, LowConstInt(ctx.arrayElemBytes(arr.elem).toLong(), LowI32)))
+            callRt(
+                slot,
+                "rt_array_slot",
+                listOf(arrObj, idx, LowConstInt(ctx.arrayElemBytes(arr.elem).toLong(), LowI32))
+            )
             builder.emit(LowStore(slot, stored))
         }
         return

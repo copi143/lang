@@ -25,7 +25,7 @@ class ManifestTest {
         val f = d.resolve(Manifest.FILE_NAME)
         f.writeText(text)
         val errs = mutableListOf<String>()
-        val m = Manifest.load(f) { errs += it }
+        val m = Manifest.load(f, error = { errs += it })
         assertTrue(errs.isEmpty(), errs.joinToString("\n"))
         return assertNotNull(m)
     }
@@ -36,7 +36,7 @@ class ManifestTest {
         val f = d.resolve(Manifest.FILE_NAME)
         f.writeText(text)
         val errs = mutableListOf<String>()
-        val m = Manifest.load(f) { errs += it }
+        val m = Manifest.load(f, error = { errs += it })
         assertNull(m)
         assertTrue(errs.any { it.contains(expect) }, errs.joinToString("\n"))
     }
@@ -117,7 +117,7 @@ class ManifestTest {
 
     private fun loadErrOn(d: java.nio.file.Path, expect: String) {
         val errs = mutableListOf<String>()
-        val m = Manifest.load(d.resolve(Manifest.FILE_NAME)) { errs += it }
+        val m = Manifest.load(d.resolve(Manifest.FILE_NAME), error = { errs += it })
         assertNull(m)
         assertTrue(errs.any { it.contains(expect) }, errs.joinToString("\n"))
     }
@@ -154,7 +154,7 @@ pub struct P {v: i32}
 }
 """
         )
-        val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
+        val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
         val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
         assertTrue("define" in ir)
         // 错误形态:别名/成员不可达点名。
@@ -165,7 +165,7 @@ pub struct P {v: i32}
         assertTrue(err.diagnostics.any { it.message.contains(":: 路径不可达:nolib.f") })
         // registry 依赖点名「随后」。
         root.resolve(Manifest.FILE_NAME).writeText("src = \"app\"\n[deps]\nrx = \"somelib:1.0\"\n")
-        val m2 = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
+        val m2 = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
         val err2 = assertFailsWith<lumos.shared.diag.CompileError> {
             lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m2)
         }
@@ -192,7 +192,7 @@ pub struct P {v: i32}
             /^Old[A-Z].*/ = "v2 API 已迁移,见指南"
             """.trimIndent(),
         )
-        val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}
+        val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })
         fun compile(src: String) {
             app.resolve("main.lm").writeText(src)
             lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m!!)
@@ -245,7 +245,7 @@ act main() -> i32 {
 }
 """
         )
-        val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
+        val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
         val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
         assertTrue("define" in ir)
     }
@@ -276,7 +276,7 @@ act main() -> i32 {
 }
 """
         )
-        val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
+        val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
         val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
         assertTrue("define" in ir)
         // 不可达中段的点名。
@@ -293,7 +293,7 @@ act main() -> i32 {
         val root = Files.createTempDirectory("lumos-filesrc")
         root.resolve("main.lm").writeText("act main() -> i32 { return 0 }\n")
         root.resolve(Manifest.FILE_NAME).writeText("src = \"main.lm\"\n")
-        val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
+        val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
         val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
         assertTrue(Regex("""define\s+[^@]*@main\(""").containsMatchIn(ir), "产物缺 @main 定义")
     }
@@ -304,7 +304,7 @@ act main() -> i32 {
         val root = Files.createTempDirectory("lumos-dotsrc")
         root.resolve("main.lm").writeText("act main() -> i32 { return 0 }\n")
         root.resolve(Manifest.FILE_NAME).writeText("src = \".\"\n")
-        val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
+        val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
         val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
         assertTrue("define" in ir)
     }
@@ -321,7 +321,7 @@ act main() -> i32 {
         app.resolve("main.lm").writeText(
             "use ans = ::mathlib.nope.deep.answer\nact main() -> i32 { print(ans()) ; return 0 }\n"
         )
-        val m = Manifest.load(root.resolve(Manifest.FILE_NAME)) {}!!
+        val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
         val err = assertFailsWith<lumos.shared.diag.CompileError> {
             lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
         }

@@ -1,7 +1,8 @@
 package lumos.entry
 
+import lumos.shared.fs.FileSystem
+import lumos.shared.fs.RealFileSystem
 import lumos.shared.parse.MiniToml
-import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -35,9 +36,11 @@ data class Manifest(
     data class PreludeError(val pattern: String, val regex: Regex?, val message: String) {
         fun matches(name: String): Boolean = regex?.matches(name) ?: (pattern == name)
     }
+
     sealed interface Dep {
         /** registry 引用(库名:精确版本;层 1 仅记录,装载点名"随后")。 */
         data class Registry(val lib: String, val version: String) : Dep
+
         /** 本地路径依赖(相对清单目录)。 */
         data class Local(val dir: Path) : Dep
     }
@@ -46,12 +49,12 @@ data class Manifest(
         const val FILE_NAME = "lumos.toml"
 
         /** 自 startDir 向上查找最近的清单;无则 null。 */
-        fun find(startDir: Path): Path? {
-            var dir = startDir.toAbsolutePath().normalize()
+        fun find(startDir: Path, fs: FileSystem = RealFileSystem()): Path? {
+            var dir = fs.toAbsoluteNormalized(startDir)
             while (true) {
-                val candidate = dir.resolve(FILE_NAME)
-                if (Files.isRegularFile(candidate)) return candidate
-                dir = dir.parent ?: return null
+                val candidate = fs.resolve(dir, FILE_NAME)
+                if (fs.open(candidate)?.isFile ?: false) return candidate
+                dir = fs.open(dir)?.parent ?: return null
             }
         }
 
@@ -59,12 +62,11 @@ data class Manifest(
         fun load(
             file: Path,
             error: (String) -> Unit,
+            fs: FileSystem = RealFileSystem(),
         ): Manifest? {
-            val text = try {
-                Files.readString(file)
-            } catch (_: Exception) {
-                error("清单不可读:${file.toAbsolutePath().normalize()}")
-                return null
+            val text = fs.open(file)?.asFile?.readText() ?: run {
+                error("清单不可读:${fs.toAbsoluteNormalized(file)}")
+                return@load null
             }
             val doc = try {
                 MiniToml.parse(text)
@@ -72,7 +74,7 @@ data class Manifest(
                 error("清单语法错误(第 ${e.line} 行):${e.message?.substringAfter(": ")}")
                 return null
             }
-            val root = file.parent.toAbsolutePath().normalize()
+            val root = fs.open(file)?.parent ?: Path.of(".")
             var ok = true
             val pkg = doc.tables["package"] ?: emptyMap()
             val name = (pkg["name"] as? MiniToml.Value.Str)?.text
@@ -97,8 +99,8 @@ data class Manifest(
                 error("清单缺 src 字段(文件或目录)")
                 return null
             }
-            val src = root.resolve(srcRaw).normalize()
-            if (!Files.exists(src)) {
+            val src = fs.resolve(root, srcRaw)
+            if (!fs.exists(src)) {
                 error("src 不存在:$srcRaw(相对 ${root})")
                 return null
             }
@@ -153,7 +155,8 @@ data class Manifest(
             // 未知字段点名(拼写错误静默忽略是清单的常见坑)。
             val knownRoot = setOf("src")
             val knownPkg = setOf("name", "version", "lumos")
-            val knownTables = setOf("", "package", "deps", "prelude", "prelude.errors", "build", "dev-dependencies", "workspace")
+            val knownTables =
+                setOf("", "package", "deps", "prelude", "prelude.errors", "build", "dev-dependencies", "workspace")
             for (k in doc.root.keys) if (k !in knownRoot) {
                 error("未知清单字段:$k(顶层只有 src)"); ok = false
             }
@@ -193,9 +196,10 @@ data class Manifest(
                         if (text == null || !text.startsWith("::")) {
                             error("[prelude] $k 的值必须是 \"::路径\""); ok = false; continue
                         }
-                        val segs = text.removePrefix("::").split('.')
+                        val nonNullText = text
+                        val segs = nonNullText.removePrefix("::").split('.')
                         if (segs.any { it.isEmpty() }) {
-                            error("[prelude] $k 路径非法:$text"); ok = false; continue
+                            error("[prelude] $k 路径非法:$nonNullText"); ok = false; continue
                         }
                         prelude = prelude.copy(aliases = prelude.aliases + (k to segs))
                     }
@@ -207,6 +211,7 @@ data class Manifest(
                 if (msg == null) {
                     error("[prelude.errors] $k 的值必须是字符串"); ok = false; continue
                 }
+                val nonNullMsg = msg
                 if (k.startsWith("/") && k.endsWith("/") && k.length >= 2) {
                     val body = k.substring(1, k.length - 1)
                     val re = try {
@@ -214,9 +219,9 @@ data class Manifest(
                     } catch (e: Exception) {
                         error("[prelude.errors] 正则非法:$k(${e.message})"); ok = false; continue
                     }
-                    preludeErrors += PreludeError(k, re, msg)
+                    preludeErrors += PreludeError(k, re, nonNullMsg)
                 } else {
-                    preludeErrors += PreludeError(k, null, msg)
+                    preludeErrors += PreludeError(k, null, nonNullMsg)
                 }
             }
             if (!ok) return null

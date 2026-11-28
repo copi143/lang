@@ -2,6 +2,8 @@ package lumos.entry.lsp
 
 import lumos.sema.Check
 import lumos.shared.diag.DiagnosticBag
+import lumos.shared.fs.FileSystem
+import lumos.shared.fs.InMemoryFileSystem
 import lumos.standard.ast.Program
 import lumos.standard.parse.Load
 import java.nio.file.Path
@@ -33,9 +35,10 @@ internal fun tryFrontend(
     bag: DiagnosticBag,
     overlay: (Path) -> String? = { null },
     lenient: Boolean = false,
+    fs: FileSystem = InMemoryFileSystem(), // LSP 默认用内存 FS，overlay 作为内容源
 ): FrontendOutcome {
     val program = try {
-        Load.load(text, fileName, bag, overlay, lenient)
+        Load.load(text, fileName, bag, overlay, lenient, fs)
     } catch (t: Exception) {
         System.err.println("lumos-lsp: load failed for $fileName: $t")
         null

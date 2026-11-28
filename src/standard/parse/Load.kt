@@ -1,19 +1,13 @@
 package lumos.standard.parse
 
-import lumos.ast.ContractDecl
-import lumos.ast.Decl
-import lumos.ast.DefConstDecl
-import lumos.ast.EnumDecl
-import lumos.ast.FunDecl
-import lumos.ast.SharedDecl
-import lumos.ast.StructDecl
-import lumos.ast.VariantTypeDecl
-import lumos.standard.ast.Program
-import lumos.standard.ast.UseDecl
+import lumos.ast.*
 import lumos.shared.diag.Category
 import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.Span
-import java.nio.file.Files
+import lumos.shared.fs.FileSystem
+import lumos.shared.fs.RealFileSystem
+import lumos.standard.ast.Program
+import lumos.standard.ast.UseDecl
 import java.nio.file.Path
 
 /**
@@ -34,16 +28,17 @@ object Load {
         diagnostics: DiagnosticBag,
         overlay: (Path) -> String? = { null },
         lenient: Boolean = false,
+        fs: FileSystem = RealFileSystem(),
     ): Program {
         val entry = Path.of(fileName).toAbsolutePath().normalize()
-        val ctx = Loader(diagnostics, overlay, lenient)
-        if (Files.isDirectory(entry)) {
+        val ctx = Loader(diagnostics, overlay, lenient, fs)
+        if (fs.open(entry)?.isDir ?: false) {
             // 清单 src=目录:入口文件 = 目录中的 main.lm(名字约定,缺失点名),
             // 目录是它的互见环境;其余成员的 main 私有(不冲突)。
-            val mainLm = entry.resolve("main.lm")
-            if (!Files.isRegularFile(mainLm)) {
+            val mainLm = fs.resolve(entry, "main.lm")
+            if (!(fs.open(mainLm)?.isFile ?: false)) {
                 diagnostics.error(
-                    lumos.shared.diag.Category.Syntax, Span.none,
+                    Category.Syntax, Span.none,
                     "src 是目录但缺 main.lm(目录入口的执行入口约定):$entry",
                 )
                 return Program(emptyList())
@@ -80,13 +75,14 @@ object Load {
         private val diagnostics: DiagnosticBag,
         private val overlay: (Path) -> String?,
         private val lenient: Boolean,
+        private val fs: FileSystem = RealFileSystem(), // 默认真实文件系统，测试可注入
     ) {
         private val done = LinkedHashMap<String, ParsedFile>()
         private val visiting = mutableSetOf<String>()
         private var nextIndex = 1 // 入口 0 不占号
 
         fun file(source: String?, path: Path, span: Span, isEntry: Boolean, parentKey: String?): ParsedFile? {
-            val key = path.toString()
+            val key = fs.toAbsoluteNormalized(path).toString()
             done[key]?.let { return it }
             // 自环(直接引用自身)先于环判定:拒绝。
             if (parentKey != null && key == parentKey) {
@@ -95,17 +91,28 @@ object Load {
             }
             if (key in visiting) return null // 深环:静默跳过(装载由外层完成;折返名 Check 屏蔽)
             visiting += key
-            val text = source ?: overlay(path) ?: if (!Files.isRegularFile(path)) {
-                diagnostics.error(Category.Syntax, span, "找不到文件 $path")
-                visiting.remove(key)
-                return null
+            val text: String
+            if (source != null) {
+                text = source
+            } else if (overlay(path) != null) {
+                text = overlay(path)!!
             } else {
-                Files.readString(path)
+                val file = fs.open(path)?.asFile ?: run {
+                    diagnostics.error(Category.Syntax, span, "找不到文件 $path")
+                    visiting.remove(key)
+                    return null
+                }
+                text = file.readText() ?: run {
+                    diagnostics.error(Category.Syntax, span, "读取文件失败 $path")
+                    visiting.remove(key)
+                    return null
+                }
             }
             val parsed = Parse.parse(text, key, diagnostics, lenient)
             val index = if (isEntry) 0 else nextIndex++
             val prefix = if (isEntry) "" else "m$index$"
-            val dir = path.parent ?: Path.of(".").toAbsolutePath()
+            // 依赖相对路径以入口所在目录为基准;入口可只存在于内存/overlay(不要求磁盘存在)。
+            val dir = fs.toAbsoluteNormalized(path).parent ?: Path.of(".").toAbsolutePath()
 
             // 先装载依赖(use 递归),再定型本文件名表。
             val imports = mutableMapOf<String, String>()
@@ -136,9 +143,11 @@ object Load {
                         // 通配形态:路径以 .* 结尾;目标可为文件或目录。
                         val isGlob = d.path.endsWith(".*")
                         val rawPath = if (isGlob) d.path.dropLast(2) else d.path
-                        val targetDirCandidate = dir.resolve(rawPath).toAbsolutePath().normalize()
-                        val isDirTarget = Files.isDirectory(targetDirCandidate) ||
-                            (Files.notExists(targetDirCandidate) && !rawPath.endsWith(".lm"))
+                        val targetDirCandidate = fs.resolve(dir, rawPath)
+                        val isDirTarget =
+                            fs.open(targetDirCandidate)?.isDir ?: false || (!fs.exists(targetDirCandidate) && !rawPath.endsWith(
+                                ".lm"
+                            ))
                         val stem = if (isDirTarget) {
                             validateDirPath(rawPath, d.span, diagnostics) ?: continue
                         } else {
@@ -182,7 +191,7 @@ object Load {
                             is ContractDecl -> d.pub
                             is VariantTypeDecl -> d.pub
                             is EnumDecl -> d.pub
-                            is lumos.ast.MarkDecl -> d.pub
+                            is MarkDecl -> d.pub
                             else -> false
                         }
                         if (pub && d is SharedDecl && r is SharedDecl) {
@@ -235,12 +244,16 @@ object Load {
          * 预导入冲突 = 编译错误(自动注入不容许悄悄遮蔽默认名)。
          */
         fun directory(dirPath: Path, span: Span, entryStem: String? = null): ParsedFile? {
-            val key = dirPath.toString()
+            val normalizedDir = fs.toAbsoluteNormalized(dirPath)
+            val key = normalizedDir.toString()
             done[key]?.let { return it }
             if (key in visiting) return null
             visiting += key
             val index = nextIndex++
-            val members = Files.list(dirPath).use { it.sorted().toList() }
+            val members = fs.open(normalizedDir)?.asDir?.list() ?: run {
+                diagnostics.error(Category.Syntax, span, "列出目录失败 $dirPath")
+                emptyList()
+            }
             val fileStems = mutableMapOf<String, Path>()
             val dirStems = mutableMapOf<String, Path>()
             val children = mutableListOf<Pair<String, String>>() // stem -> 成员键(虚拟模块的子模块导航表)
@@ -255,10 +268,10 @@ object Load {
                 if (name.startsWith(".")) continue // 隐藏排除
                 if (name == lumos.entry.Manifest.FILE_NAME) continue // 清单文件不是目录成员(src = "." 布局)
                 val stem: String
-                if (Files.isDirectory(m)) {
-                    if (name.any { !it.isLetterOrDigit() && it != '_' && it != '-' } ||
-                        name.startsWith("-") || name.endsWith("-")
-                    ) {
+                if (fs.open(m)?.isDir ?: false) {
+                    if (name.any { !it.isLetterOrDigit() && it != '_' && it != '-' } || name.startsWith("-") || name.endsWith(
+                            "-"
+                        )) {
                         diagnostics.error(Category.Name, span, "目录名必须是标识符形态(- 为例外):$name")
                         continue
                     }
@@ -275,9 +288,9 @@ object Load {
                         continue
                     }
                     val rawStem = name.substring(0, dot)
-                    if (rawStem.isEmpty() || rawStem.any { !it.isLetterOrDigit() && it != '_' && it != '-' } ||
-                        rawStem.startsWith("-") || rawStem.endsWith("-")
-                    ) {
+                    if (rawStem.isEmpty() || rawStem.any { !it.isLetterOrDigit() && it != '_' && it != '-' } || rawStem.startsWith(
+                            "-"
+                        ) || rawStem.endsWith("-")) {
                         diagnostics.error(Category.Name, span, "文件名 stem 必须是标识符形态(- 为例外):$rawStem")
                         continue
                     }
@@ -299,7 +312,7 @@ object Load {
             val loadedMembers = mutableListOf<Pair<String, ParsedFile?>>()
             for ((stem, p) in (fileStems.entries.sortedBy { it.key } + dirStems.entries.sortedBy { it.key })) {
                 // 入口目录:main.lm 约定的成员按入口装载(不前缀;其 main 即程序入口)。
-                val child = if (Files.isDirectory(p)) directory(p, span)
+                val child = if (fs.open(p)?.isDir ?: false) directory(p, span)
                 else file(null, p, span, isEntry = stem == entryStem, parentKey = null)
                 loadedMembers += stem to child
                 if (child != null) children += stem to child.path
@@ -352,8 +365,8 @@ object Load {
                         }
                         when (names[name]) {
                             null -> names[name] = internal
-                            lumos.standard.parse.FileModule.GLOB_CONFLICT -> {}
-                            else -> if (names[name] != internal) names[name] = lumos.standard.parse.FileModule.GLOB_CONFLICT
+                            FileModule.GLOB_CONFLICT -> {}
+                            else -> if (names[name] != internal) names[name] = FileModule.GLOB_CONFLICT
                         }
                     }
                 }

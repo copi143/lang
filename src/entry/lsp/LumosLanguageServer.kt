@@ -1,21 +1,19 @@
 package lumos.entry.lsp
 
-import lumos.standard.ast.Program
 import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.Severity
-import lumos.standard.parse.Load
-import lumos.sema.Check
+import lumos.shared.fs.InMemoryFileSystem
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.services.LanguageClient
 import org.eclipse.lsp4j.services.LanguageServer
 import org.eclipse.lsp4j.services.TextDocumentService
 import org.eclipse.lsp4j.services.WorkspaceService
+import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.Path
 import java.util.concurrent.*
-import kotlin.collections.iterator
 
 /**
  * 诊断先行的 LSP 服务:
@@ -43,6 +41,14 @@ class LumosLanguageServer(
 
     /** 规范 uri -> 打开文档。 */
     private val docs = ConcurrentHashMap<String, OpenDoc>()
+
+    /** 基于打开文档构建的内存文件系统（每次检查前刷新）。 */
+    private fun memoryFs(): InMemoryFileSystem = InMemoryFileSystem().apply {
+        for (doc in docs.values) {
+            val path = uriToPath(doc.clientUri) ?: continue
+            openOrCreateFile(path, recursive = true)?.writeText(doc.text) ?: throw IOException()
+        }
+    }
 
     private var shutdownRequested = false
     private var pending: ScheduledFuture<*>? = null
@@ -115,7 +121,7 @@ class LumosLanguageServer(
         // 尽力前端:lenient 装载(语法错误降级到声明粒度,依赖文件语法错误
         // 不再让整条装载链缺阵)+ 类型检查;任一步中止照常发布已收集的诊断。
         val bag = DiagnosticBag()
-        tryFrontend(doc.text, entryPath.toString(), bag, overlay(), lenient = true)
+        tryFrontend(doc.text, entryPath.toString(), bag, lenient = true, fs = memoryFs())
 
         // 按来源文件归组;未打开的文件不发布(其自身被打开时会独立检查)。
         val byClientUri = mutableMapOf<String, MutableList<lumos.shared.diag.Diagnostic>>()
@@ -206,8 +212,9 @@ class LumosLanguageServer(
         /** 悬停:光标处名字的符号信息(类型/签名/说明);Check 失败时无结果。 */
         override fun hover(params: HoverParams): CompletableFuture<Hover> {
             val result = CompletableFuture<Hover>()
+            val fs = memoryFs()
             val contents: String? = withDoc(params.textDocument.uri, params.position) { text, path, line, col ->
-                SymbolQuery.hover(text, path.toString(), line, col)
+                SymbolQuery.hover(text, path.toString(), line, col, fs)
             }
             if (contents != null) {
                 result.complete(Hover(MarkupContent("markdown", contents)))
@@ -220,15 +227,19 @@ class LumosLanguageServer(
         /** 跳转定义:名字引用 -> 声明位置(use 依赖跳到其自身文件)。 */
         override fun definition(params: DefinitionParams): CompletableFuture<Either<List<Location>, List<LocationLink>>> {
             val result = CompletableFuture<Either<List<Location>, List<LocationLink>>>()
+            val fs = memoryFs()
             val located = withDoc(params.textDocument.uri, params.position) { text, path, line, col ->
-                SymbolQuery.definition(text, path.toString(), line, col)?.let { (file, span) ->
+                SymbolQuery.definition(text, path.toString(), line, col, fs)?.let { (file, span) ->
                     // 非本文档(use 依赖)时无行文本:列不换算,原样返回码点列。
                     val lines = (if (file == path.toString()) text else null)?.split('\n') ?: emptyList()
 
                     val endCol = lines.col16(span.line, span.left) + 1
                     Location(
                         Path.of(file).toUri().toString(),
-                        Range(Position(span.line - 1, lines.col16(span.line, span.left)), Position(span.line - 1, endCol)),
+                        Range(
+                            Position(span.line - 1, lines.col16(span.line, span.left)),
+                            Position(span.line - 1, endCol)
+                        ),
                     )
                 }
             }
@@ -249,8 +260,9 @@ class LumosLanguageServer(
         /** 补全:残缺代码是常态,候选来自语法层作用域 + 尽力 Check 的符号定型(见 Completion)。 */
         override fun completion(params: CompletionParams): CompletableFuture<Either<List<CompletionItem>, CompletionList>> {
             val result = CompletableFuture<Either<List<CompletionItem>, CompletionList>>()
+            val fs = memoryFs()
             val items = withDoc(params.textDocument.uri, params.position) { text, path, line, col ->
-                Completion.complete(text, path.toString(), line, col)
+                Completion.complete(text, path.toString(), line, col, fs)
             }.orEmpty().map { it.toLsp() }
             result.complete(Either.forLeft(items))
             return result
@@ -267,11 +279,12 @@ class LumosLanguageServer(
             val uri = params.textDocument.uri
             val path = uriToPath(uri)
             val result = CompletableFuture<SemanticTokens>()
+            val fs = memoryFs()
             scheduler.execute {
                 val text = docs[canonicalKey(uri)]?.text
                 result.complete(
                     if (text != null && path != null) {
-                        SemanticTokens(SemanticHighlight.compute(text, path.toString()))
+                        SemanticTokens(SemanticHighlight.compute(text, path.toString(), fs))
                     } else {
                         SemanticTokens(emptyList())
                     },

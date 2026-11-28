@@ -79,7 +79,7 @@ class NameModuleTest : LumosTest() {
         print(xs.buf[0])
         return 0
     }
-""" expect "1\n7\n"
+    """ expect "1\n7\n"
 
     @Test
     fun privateNamesNotExported() {

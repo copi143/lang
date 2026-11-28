@@ -1,10 +1,7 @@
 package lumos.core.passes
 
-import lumos.ast.BindKind
 import lumos.ast.FunSymbol
-import lumos.ast.VariantSymbol
 import lumos.ast.core.*
-import lumos.shared.diag.Span
 
 /**
  * 调用事实分析（F2：IPO 决策基建，纯分析无行为变化）。
@@ -61,6 +58,7 @@ class BuildCallGraph(private val program: CoreProgram) {
         arg is CoreNameExpr && arg.name in stackNames -> ArgForm.STACKED
         arg is CoreIntLit || arg is CoreFloatLit || arg is CoreBoolLit ||
                 arg is CoreCharLit || arg is CoreStringLit || arg is CoreZeroExpr -> ArgForm.CONST
+
         else -> ArgForm.OBJ
     }
 
@@ -104,7 +102,7 @@ class BuildCallGraph(private val program: CoreProgram) {
                             hit(ParamUseForm.DROPPED)
 
                         stmt is CoreExitStmt && stmt.value is CoreNameExpr &&
-                                (stmt.value as CoreNameExpr).name == p.name -> hit(ParamUseForm.RETURNED)
+                                stmt.value.name == p.name -> hit(ParamUseForm.RETURNED)
                     }
                     super.walkStmt(stmt)
                 }
@@ -112,22 +110,22 @@ class BuildCallGraph(private val program: CoreProgram) {
                 override fun walkExpr(expr: CoreExpr) {
                     when {
                         expr is CoreFieldExpr && expr.receiver is CoreNameExpr &&
-                                (expr.receiver as CoreNameExpr).name == p.name -> hit(ParamUseForm.FIELD_READ)
+                                expr.receiver.name == p.name -> hit(ParamUseForm.FIELD_READ)
 
-                        (expr is CoreTagExpr && expr.value is CoreNameExpr && (expr.value as CoreNameExpr).name == p.name) ||
-                                (expr is CorePayloadExpr && expr.value is CoreNameExpr && (expr.value as CoreNameExpr).name == p.name) ->
+                        (expr is CoreTagExpr && expr.value is CoreNameExpr && expr.value.name == p.name) ||
+                                (expr is CorePayloadExpr && expr.value is CoreNameExpr && expr.value.name == p.name) ->
                             hit(ParamUseForm.TAG_READ)
 
                         expr is CoreDerefExpr && expr.receiver is CoreNameExpr &&
-                                (expr.receiver as CoreNameExpr).name == p.name -> hit(ParamUseForm.DEREF_READ)
+                                expr.receiver.name == p.name -> hit(ParamUseForm.DEREF_READ)
 
                         expr is CoreCallExpr && expr.args.any { it is CoreNameExpr && it.name == p.name } ->
                             hit(ParamUseForm.FORWARDED)
 
                         // 算术/比较等二元操作数:非拆解语义(OTHER)。
                         expr is CoreBinaryExpr && (
-                                (expr.left is CoreNameExpr && (expr.left as CoreNameExpr).name == p.name) ||
-                                        (expr.right is CoreNameExpr && (expr.right as CoreNameExpr).name == p.name)
+                                (expr.left is CoreNameExpr && expr.left.name == p.name) ||
+                                        (expr.right is CoreNameExpr && expr.right.name == p.name)
                                 ) -> hit(ParamUseForm.OTHER)
 
                         (expr is CoreNewExpr && expr.fields.any { (it.second as? CoreNameExpr)?.name == p.name }) ||

@@ -51,7 +51,7 @@ fun main(args: Array<String>) {
 private fun runManifest(manifestFile: Path, build: Boolean) {
     try {
         val errs = mutableListOf<String>()
-        val manifest = Manifest.load(manifestFile) { errs += it }
+        val manifest = Manifest.load(manifestFile, { errs += it })
         if (manifest == null) {
             errs.forEach(System.err::println)
             exitProcess(1)

@@ -1,26 +1,26 @@
 package lumos.entry
 
 import lumos.ast.core.CoreProgram
-import lumos.standard.ast.Program
-import lumos.standard.lowering.Desugar
-import lumos.standard.lowering.CoreEval
+import lumos.core.lowering.CoreToLow
+import lumos.core.pipeline.CoreForm
 import lumos.core.pipeline.CorePipeline
 import lumos.core.pipeline.CoreVerifier
-import lumos.core.pipeline.CoreForm
-import lumos.shared.diag.Category
-import lumos.shared.diag.Diagnostic
-import lumos.shared.diag.DiagnosticBag
-import lumos.shared.diag.Severity
-import lumos.shared.diag.Span
-import lumos.core.lowering.CoreToLow
 import lumos.low.LowCheck
 import lumos.low.LowToLlvm
-import lumos.standard.parse.Load
 import lumos.sema.Check
 import lumos.sema.Layout
+import lumos.shared.diag.*
+import lumos.shared.fs.FileSystem
+import lumos.shared.fs.RealFileSystem
+import lumos.standard.ast.Program
+import lumos.standard.lowering.CoreEval
+import lumos.standard.lowering.Desugar
+import lumos.standard.parse.GlobalRootLoader
+import lumos.standard.parse.Load
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.io.path.readText
+import java.security.MessageDigest
 import kotlin.io.path.writeText
 
 /** LLVM 是唯一的编译后端；源码先经过 Check、声明级 Layout，再进入 Core AST。 */
@@ -42,18 +42,18 @@ class Compiler {
         private set
 
     /** 清单模式装载:依赖图 + 主 src;全局根与清单归属随 Program 传递。 */
-    internal fun loadManifestProgram(manifest: Manifest): Program {
+    internal fun loadManifestProgram(manifest: Manifest, fs: FileSystem = RealFileSystem()): Program {
         val diagnostics = DiagnosticBag()
-        val ctx = Load.Loader(diagnostics, { null }, false)
-        val roots = lumos.standard.parse.GlobalRootLoader.loadDeps(
+        val ctx = Load.Loader(diagnostics, { null }, false, fs)
+        val roots = GlobalRootLoader.loadDeps(
             manifest.path, { p ->
                 val errs = mutableListOf<String>()
-                Manifest.load(p) { errs += it }.also {
-                    if (it == null) errs.forEach { e -> diagnostics.error(Category.Name, Span.none, e) }
-                }
-            }, ctx, diagnostics,
+                val loaded = Manifest.load(p, { errs += it }, fs)
+                if (loaded == null) errs.forEach { e -> diagnostics.error(Category.Name, Span.none, e) }
+                loaded
+            }, ctx, diagnostics, fs = fs
         ).roots
-        if (Files.isDirectory(manifest.src)) {
+        if (fs.open(manifest.src)?.isDir ?: false) {
             ctx.directory(manifest.src, Span.none, entryStem = "main")
         } else {
             // src 是文件:按入口装载(不前缀;磁盘读取,与 Load.load 的单文件分支对齐)。
@@ -62,20 +62,20 @@ class Compiler {
         val program = ctx.finishProgram()
         diagnostics.check()
         // 清单归属:文件在哪个清单的 src 之下就归属哪个(路径前缀)。
-        val manifests = listOf(manifest) + collectDepManifests(manifest)
+        val manifests = listOf(manifest) + collectDepManifests(manifest, fs)
         val fileManifest = HashMap<String, String>()
         for (fm in program.fileModules.orEmpty().keys) {
             val owner = manifests.lastOrNull { m ->
-                val s = m.src.toAbsolutePath().normalize().toString()
+                val s = fs.toAbsoluteNormalized(m.src).toString()
                 fm == s || fm.startsWith("$s/")
             }
-            if (owner != null) fileManifest[fm] = owner.path.toAbsolutePath().normalize().toString()
+            if (owner != null) fileManifest[fm] = fs.toAbsoluteNormalized(owner.path).toString()
         }
         // per-manifest prelude 配置(含依赖库各自的)。
         val manifestPreludes = HashMap<String, Any?>()
         val manifestPreludeErrors = HashMap<String, Any?>()
         for (m in manifests) {
-            val key = m.path.toAbsolutePath().normalize().toString()
+            val key = fs.toAbsoluteNormalized(m.path).toString()
             manifestPreludes[key] = m.prelude
             manifestPreludeErrors[key] = m.preludeErrors
         }
@@ -88,16 +88,16 @@ class Compiler {
     }
 
     /** 递归收集 path 依赖的清单(归属计算用;环由装载期拒绝)。 */
-    private fun collectDepManifests(m: Manifest): List<Manifest> {
+    private fun collectDepManifests(m: Manifest, fs: FileSystem = RealFileSystem()): List<Manifest> {
         val out = mutableListOf<Manifest>()
-        val seen = mutableSetOf(m.path.toAbsolutePath().normalize().toString())
+        val seen = mutableSetOf(fs.toAbsoluteNormalized(m.path).toString())
         fun walk(cur: Manifest) {
             for (dep in cur.deps.values) {
                 if (dep is Manifest.Dep.Local) {
-                    val p = dep.dir.resolve(Manifest.FILE_NAME)
-                    val key = p.toAbsolutePath().normalize().toString()
+                    val p = fs.resolve(dep.dir, Manifest.FILE_NAME)
+                    val key = fs.toAbsoluteNormalized(p).toString()
                     if (key !in seen) {
-                        val sub = Manifest.load(p) {}
+                        val sub = Manifest.load(p, { }, fs)
                         if (sub != null) {
                             seen += key
                             out += sub
@@ -111,16 +111,16 @@ class Compiler {
         return out
     }
 
-    private fun prepareCore(source: String, fileName: String): PreparedCore {
+    private fun prepareCore(source: String, fileName: String, fs: FileSystem = RealFileSystem()): PreparedCore {
         val diagnostics = DiagnosticBag()
-        val program = Load.load(source, fileName, diagnostics)
+        val program = Load.load(source, fileName, diagnostics, fs = fs)
         return prepareFromProgram(program, diagnostics)
     }
 
     /** 清单模式入口:装载(依赖图 + 主 src)后走同一检查管线。 */
-    internal fun prepareFromManifest(manifest: Manifest): PreparedCore {
+    internal fun prepareFromManifest(manifest: Manifest, fs: FileSystem = RealFileSystem()): PreparedCore {
         val diagnostics = DiagnosticBag()
-        val program = loadManifestProgram(manifest)
+        val program = loadManifestProgram(manifest, fs)
         return prepareFromProgram(program, diagnostics)
     }
 
@@ -145,14 +145,14 @@ class Compiler {
     }
 
     /** 去糖并检查 Core AST，供后端和 Core 结构测试使用。 */
-    fun lowerToCore(source: String, fileName: String = "<src>"): CoreProgram {
-        val p = prepareCore(source, fileName)
+    fun lowerToCore(source: String, fileName: String = "<src>", fs: FileSystem = RealFileSystem()): CoreProgram {
+        val p = prepareCore(source, fileName, fs)
         return finishLowering(p)
     }
 
     /** 清单模式:依赖图装载后下降(与 lowerToCore 同管线)。 */
-    fun lowerToCoreFromManifest(manifest: Manifest): CoreProgram =
-        finishLowering(prepareFromManifest(manifest))
+    fun lowerToCoreFromManifest(manifest: Manifest, fs: FileSystem = RealFileSystem()): CoreProgram =
+        finishLowering(prepareFromManifest(manifest, fs))
 
     private fun finishLowering(p: PreparedCore, fileName: String = "<src>"): CoreProgram {
         var core = Desugar(p.program, p.flat, p.flatVariants).lower()
@@ -174,13 +174,13 @@ class Compiler {
     }
 
     /** 默认发射路径：Core -> Low（LowCheck 校验）-> LowToLlvm。 */
-    fun emitLlvm(source: String, fileName: String = "<src>"): String {
-        return emitLlvmViaLow(source, fileName)
+    fun emitLlvm(source: String, fileName: String = "<src>", fs: FileSystem = RealFileSystem()): String {
+        return emitLlvmViaLow(source, fileName, fs)
     }
 
     /** 经 Low-level AST 的发射路径：下降 -> LowCheck -> LowToLlvm。 */
-    fun emitLlvmViaLow(source: String, fileName: String = "<src>"): String {
-        val low = CoreToLow().lower(lowerToCore(source, fileName))
+    fun emitLlvmViaLow(source: String, fileName: String = "<src>", fs: FileSystem = RealFileSystem()): String {
+        val low = CoreToLow().lower(lowerToCore(source, fileName, fs))
         LowCheck(low).check()
         return LowToLlvm(low).emit()
     }
@@ -199,8 +199,10 @@ class Compiler {
             if (!inDefine) {
                 // 跳过模块头部与空行;declare/@global(字符串常量)保留——
                 // .lm 实现可依赖 rt_* 运行时函数与字面量常量。
-                if (trimmed.startsWith(";") || trimmed.isBlank() ||
-                    trimmed.startsWith("target ") || trimmed.startsWith("source_filename")) {
+                if (trimmed.startsWith(";") || trimmed.isBlank() || trimmed.startsWith("target ") || trimmed.startsWith(
+                        "source_filename"
+                    )
+                ) {
                     continue
                 }
                 if (trimmed.startsWith("declare") || trimmed.startsWith("@")) {
@@ -228,14 +230,14 @@ class Compiler {
     }
 
     /** 带内置 .lm 运行时的发射：头部在最前面，随后是 .lm 定义和用户正文。 */
-    fun emitLlvmWithBuiltins(source: String, fileName: String = "<src>"): String {
-        val userIr = emitLlvmViaLow(source, fileName)
+    fun emitLlvmWithBuiltins(source: String, fileName: String = "<src>", fs: FileSystem = RealFileSystem()): String {
+        val userIr = emitLlvmViaLow(source, fileName, fs)
         return prependBuiltinRuntime(userIr)
     }
 
     /** 清单模式的发射(依赖图装载;内建 .lm 运行时前置)。 */
-    fun emitLlvmWithBuiltinsFromManifest(manifest: Manifest): String {
-        val core = lowerToCoreFromManifest(manifest)
+    fun emitLlvmWithBuiltinsFromManifest(manifest: Manifest, fs: FileSystem = RealFileSystem()): String {
+        val core = lowerToCoreFromManifest(manifest, fs)
         val low = CoreToLow().lower(core)
         LowCheck(low).check()
         return prependBuiltinRuntime(LowToLlvm(low).emit())
@@ -309,19 +311,24 @@ class Compiler {
         output: Path,
         keep: Path? = null,
         manifest: Manifest? = null,
+        fs: FileSystem = RealFileSystem(),
     ) {
         val ir = if (manifest != null) {
-            emitLlvmWithBuiltinsFromManifest(manifest)
+            emitLlvmWithBuiltinsFromManifest(manifest, fs)
         } else {
             // sourceFile 可以是目录(Load 的目录入口分支自行读取;文本参数不被消费)。
-            val source = if (Files.isDirectory(sourceFile)) "" else sourceFile.readText()
-            emitLlvmWithBuiltins(source, sourceFile.toString())
+            val source = if (fs.open(sourceFile)?.isDir ?: false) {
+                ""
+            } else {
+                fs.open(sourceFile)?.asFile?.readText() ?: throw IOException("无法读取 $sourceFile")
+            }
+            emitLlvmWithBuiltins(source, sourceFile.toString(), fs)
         }
-        keep?.writeText(ir)
-        val tmpDir = Files.createTempDirectory("lumos-llvm")
+        keep?.let { fs.openOrCreateFile(it)?.asFile?.writeText(ir) ?: throw IOException("无法写入 $it") }
+        val tmpDir = Files.createTempDirectory("lumos-llvm") // 临时目录仍用真实 FS
         try {
             val irFile = tmpDir.resolve("out.ll")
-            irFile.writeText(ir)
+            Files.writeString(irFile, ir)
             val rtObj = cachedRtObject()
             val proc = ProcessBuilder(
                 "clang", "-std=c11", "-O0", "-Wno-override-module",
@@ -338,8 +345,7 @@ class Compiler {
      *  缓存根取 XDG_CACHE_HOME(回退 ~/.cache/lumos);miss 时 clang -c 并原子落盘。 */
     internal fun cachedRtObject(): Path {
         val rt = Compiler::class.java.getResource("/runtime/rt.c")!!.readText()
-        val hash = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(rt.toByteArray()).joinToString("") { "%02x".format(it) }
+        val hash = MessageDigest.getInstance("SHA-256").digest(rt.toByteArray()).joinToString("") { "%02x".format(it) }
         val cacheRoot = run {
             val xdg = System.getenv("XDG_CACHE_HOME")
             if (xdg != null) Path.of(xdg, "lumos", "rt")
@@ -387,10 +393,12 @@ class Compiler {
                     t.startsWith("define ") -> {
                         defined += t.substringAfter("@").substringBefore("(").trim(); true
                     }
+
                     t.startsWith("declare ") -> {
                         val name = t.substringAfter("@").substringBefore("(").trim()
                         name !in defined && seenDeclares.add(name)
                     }
+
                     else -> true
                 }
             }.joinToString("\n")

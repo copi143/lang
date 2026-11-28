@@ -3,7 +3,8 @@ package lumos.standard.parse
 import lumos.shared.diag.Category
 import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.Span
-import java.nio.file.Files
+import lumos.shared.fs.FileSystem
+import lumos.shared.fs.RealFileSystem
 import java.nio.file.Path
 
 /**
@@ -28,8 +29,9 @@ object GlobalRootLoader {
         diagnostics: DiagnosticBag,
         span: Span = Span.none,
         visiting: MutableSet<String> = mutableSetOf(),
+        fs: FileSystem = RealFileSystem(),
     ): Result {
-        val key = manifestPath.toAbsolutePath().normalize().toString()
+        val key = fs.toAbsoluteNormalized(manifestPath).toString()
         if (key in visiting) {
             diagnostics.error(Category.Name, span, "清单依赖环:$key")
             return Result(emptyMap(), null)
@@ -37,21 +39,20 @@ object GlobalRootLoader {
         visiting += key
         try {
             val roots = LinkedHashMap<String, Map<String, String>>()
-            val manifest = manifestLoader(manifestPath)
-                ?: return Result(roots, null) // 具体错误已由 manifestLoader 回灌
+            val manifest = manifestLoader(manifestPath) ?: return Result(roots, null) // 具体错误已由 manifestLoader 回灌
             val aliases = LinkedHashMap<String, String>()
             for ((alias, dep) in manifest.deps) {
                 when (dep) {
                     is lumos.entry.Manifest.Dep.Local -> {
-                        val depManifestPath = dep.dir.resolve(lumos.entry.Manifest.FILE_NAME)
-                        if (!Files.isRegularFile(depManifestPath)) {
+                        val depManifestPath = fs.resolve(dep.dir, lumos.entry.Manifest.FILE_NAME)
+                        if (!(fs.open(depManifestPath)?.isFile ?: false)) {
                             diagnostics.error(Category.Name, span, "path 依赖缺清单:$alias → ${dep.dir}")
                             continue
                         }
-                        val sub = loadDeps(depManifestPath, manifestLoader, ctx, diagnostics, span, visiting)
+                        val sub = loadDeps(depManifestPath, manifestLoader, ctx, diagnostics, span, visiting, fs)
                         roots += sub.roots
                         val libManifest = sub.manifest ?: continue
-                        val mod = if (Files.isDirectory(libManifest.src)) {
+                        val mod = if (fs.open(libManifest.src)?.isDir ?: false) {
                             ctx.directory(libManifest.src, span)
                         } else {
                             ctx.filePublic(libManifest.src, span)
@@ -59,11 +60,10 @@ object GlobalRootLoader {
                         if (mod != null) aliases[alias] = mod.path
                     }
 
-                    is lumos.entry.Manifest.Dep.Registry ->
-                        diagnostics.error(
-                            Category.Unimplemented, span,
-                            "registry 依赖随后(层 1 只支持 path):$alias = ${dep.lib}:${dep.version}",
-                        )
+                    is lumos.entry.Manifest.Dep.Registry -> diagnostics.error(
+                        Category.Unimplemented, span,
+                        "registry 依赖随后(层 1 只支持 path):$alias = ${dep.lib}:${dep.version}",
+                    )
                 }
             }
             roots[key] = aliases
