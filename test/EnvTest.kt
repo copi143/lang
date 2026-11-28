@@ -6,9 +6,10 @@ import kotlin.test.assertTrue
 
 /**
  * env 隐式环境:`@env(t: T)` 声明直接依赖(struct 类型→值注册表,绑定名是
- * 隐式可变参数),间接依赖由推导 pass 求传递闭包;`with XxxEnv(f = v) { }`
- * 遮蔽(更新不外泄);act 入口无提供即编译错误。穿参复用 var 参数的
- * inout ABI(Desugar 追加隐式参数与隐式实参),无依赖函数零成本。
+ * 隐式可变参数),间接依赖由推导 pass 求传递闭包(with 遮蔽位吸收不外传);
+ * `with RngEnv#{seed: 42} { }` 遮蔽(更新不外泄);act 入口无提供即编译错误;
+ * 泛型模板参与推导(env 类型一律具体 struct,实例继承模板依赖集)。
+ * 穿参复用 var 参数的 inout ABI(Desugar 追加隐式参数与隐式实参),无依赖函数零成本。
  */
 class EnvTest : LumosTest() {
 
@@ -104,13 +105,89 @@ class EnvTest : LumosTest() {
         act main -> i32 { return 0 }
     """ compile "act 不能带 @env"
 
+    // ---- 泛型 env(env 类型一律具体 struct,实例原样继承模板依赖集) ----
+
     @Test
-    fun envOnGenericRejected() = this run """
+    fun genericFunWithEnv() = this run """
+        $prng
+        @env(r: RngEnv)
+        fun pick[T](x: T, y: T) -> T {
+            return if rand() % 2 == 0 { x } else { y }
+        }
+        act main -> i32 {
+            with RngEnv#{seed: 42} {
+                print(pick(10, 20))
+                print(pick("x", "y"))
+            }
+            return 0
+        }
+    """ expect "20\nx\n"
+
+    @Test
+    fun genericInferredEnvDep() = this run """
+        $prng
+        fun twice[T](x: T) -> i32 {
+            return rand() + rand()
+        }
+        act main -> i32 {
+            with RngEnv#{seed: 7} {
+                print(twice(1))
+                print(twice("a"))
+            }
+            return 0
+        }
+    """ expect "1585\n465\n"
+
+    @Test
+    fun nestedGenericEnvCalls() = this run """
+        $prng
+        fun inner[T](x: T) -> i32 { return rand() }
+        fun outer[T](x: T) -> i32 { return inner(x) * 10 + rand() }
+        act main -> i32 {
+            with RngEnv#{seed: 3} {
+                print(outer(0))
+            }
+            return 0
+        }
+    """ expect "4595\n"
+
+    @Test
+    fun genericEnvMissingProviderRejected() = this run """
         struct RngEnv { seed: i32 }
         @env(r: RngEnv)
-        fun id[T](x: T) -> T { return x }
+        fun rand[T](x: T) -> i32 {
+            r.seed = (r.seed * 11035 + 12345) % 1000
+            return r.seed
+        }
+        act main -> i32 {
+            print(rand(1))
+            return 0
+        }
+    """ compile "act 入口必须经 `with RngEnv#{...} { }` 提供初值"
+
+    // with 遮蔽位吸收依赖:函数内部自给自足,不强迫调用方携带。
+    @Test
+    fun withAbsorbsDependency() = this run """
+        $prng
+        fun seeded[T](x: T) -> i32 {
+            with RngEnv#{seed: 1} {
+                return rand()
+            }
+        }
+        act main -> i32 {
+            print(seeded(0))
+            print(seeded("b"))
+            return 0
+        }
+    """ expect "380\n380\n"
+
+    // env 类型不能是类型参数(注册位解析,类型参数名不在作用域)。
+    @Test
+    fun genericEnvTypeParamRejected() = this run """
+        @env(t: T)
+        fun f[T](x: T) -> T { return x }
         act main -> i32 { return 0 }
-    """ compile "泛型函数暂不支持 @env"
+    """ compile "未定义"
 
     @Test
     fun envTypeMustBeStruct() = this run """
@@ -199,6 +276,34 @@ class EnvTest : LumosTest() {
     """ expect "450\n"
 
     // ---- 零成本 ----
+
+    @Test
+    fun genericEnvInstanceAbi() {
+        val ir = Compiler().emitLlvm(
+            """
+            struct RngEnv { seed: i32 }
+            @env(r: RngEnv)
+            fun grand[T](x: T) -> i32 {
+                r.seed = (r.seed * 11035 + 12345) % 1000
+                return r.seed
+            }
+            fun gid[T](x: T) -> T { return x }
+            act main -> i32 {
+                with RngEnv#{seed: 1} {
+                    print(grand(0))
+                }
+                print(gid(1))
+                return 0
+            }
+            """.trimIndent(),
+            "test.lm",
+        )
+        // 带 env 的实例签名携带 inout 槽;无 env 的实例签名不变。
+        val grandLine = ir.lines().first { it.contains("define") && it.contains("fn_grand") }
+        assertTrue(grandLine.contains("ptr"), "env 实例签名携带 inout 槽: $grandLine")
+        val gidLine = ir.lines().first { it.contains("define") && it.contains("fn_gid") }
+        assertTrue(!gidLine.contains("ptr"), "无 env 实例签名不变: $gidLine")
+    }
 
     @Test
     fun envFreeFunctionAbiUnchanged() {

@@ -97,6 +97,7 @@ class Desugar(
                 isFfi = decl.isFfi,
                 isVariadic = decl.isFfi && decl.variadic != VariadicSpec.None,
                 isRuntime = decl.isRuntime,
+                envDeps = decl.envDeps,
             )
         }
         return CoreProgram(

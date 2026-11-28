@@ -259,19 +259,23 @@ class Monomorphize(
         val original = originalSymbol as? FunSymbol
         val originalType = original?.type
         val originalKinds = original?.paramKinds
-        val runtimeTypes = instance.params.map { it.type }
-        val runtimeKinds = instance.params.map { it.kind }
+        // env 尾参不进调用点 Fun 类型(源级签名由符号的 envDeps 单列,
+        // 与具体函数同一约定——CoreVerifier 按 fnType.params + envDeps 对齐)。
+        val envCount = instance.envDeps.size
+        val runtimeTypes = instance.params.dropLast(envCount).map { it.type }
+        val runtimeKinds = instance.params.dropLast(envCount).map { it.kind }
+        val instSourceParams = instance.sourceParams.dropLast(envCount)
         val typeMap = template.genericParams.zip(domains).toMap()
 
-        val sourceTypes = if (originalType != null && originalType.params.size == instance.sourceParams.size) {
+        val sourceTypes = if (originalType != null && originalType.params.size == instSourceParams.size) {
             originalType.params
         } else {
-            instance.sourceParams.map { it.type }
+            instSourceParams.map { it.type }
         }
         val sourceKinds = if (originalKinds != null && originalKinds.size == sourceTypes.size) {
             originalKinds
         } else {
-            instance.sourceParams.map { it.kind }
+            instSourceParams.map { it.kind }
         }
 
         val concreteTypes = mutableListOf<SemaType>()
@@ -459,13 +463,15 @@ class Monomorphize(
                 // 推导；有效约束参与域归约，约束参数保留具体类型。
                 val domains = template?.let { t ->
                     val targetType = (orig?.symbol as? FunSymbol)?.type
-                    val paramTypes = targetType?.params ?: t.sourceParams.map { it.type }
+                    val paramTypes = targetType?.params
+                        ?: t.sourceParams.dropLast(t.envDeps.size).map { it.type }
                     val constrainedParams = effectiveConstraintDemands[t.name]?.keys ?: t.genericConstraints
                     inferGenericDomains(
                         // 目标模板的类型变量属于目标模板自身，不能套用外层
                         // typeMap；外层变量只存在于实参与实际返回类型中。
+                        // env 尾参不参与域推断(env 类型一律具体,先剥除对齐)。
                         paramTypes = paramTypes,
-                        argTypes = e.args.map { substituteVars(it.type, typeMap) },
+                        argTypes = e.args.dropLast(t.envDeps.size).map { substituteVars(it.type, typeMap) },
                         genericParams = t.genericParams,
                         constrainedParams = constrainedParams,
                         returnType = t.retType,
@@ -485,6 +491,7 @@ class Monomorphize(
                             signature.paramKinds,
                             sym.declSpan,
                             sym.declFile,
+                            envDeps = instance.envDeps,
                         )
                     } else {
                         FunSymbol(
@@ -492,6 +499,7 @@ class Monomorphize(
                             signature.type,
                             instance.color,
                             signature.paramKinds,
+                            envDeps = instance.envDeps,
                         )
                     }
                     val callee = CoreNameExpr(instance.name, callSym, callSym.type, false, e.callee.span)

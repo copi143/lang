@@ -13,9 +13,11 @@ package lumos.sema
  *   等价于"每实例化检查"(对无约束 T 而言)。
  */
 
+import lumos.ast.BindKind
 import lumos.ast.Color
 import lumos.ast.ContractIdentity
 import lumos.ast.FunDecl
+import lumos.ast.FunSymbol
 import lumos.ast.OrType
 import lumos.ast.ParamSymbol
 import lumos.ast.SemaType
@@ -175,6 +177,11 @@ internal fun Check.checkGenericFun(decl: FunDecl) {
         val pty = decl.semaParams?.getOrNull(decl.params.indexOf(p)) ?: SemaType.Error
         define(ParamSymbol(p.name, pty, p.kind), p.span)
     }
+    // env 声明位(@env):隐式可变参数,与具体函数同规则(checkFun 对称)。
+    for (dep in decl.envDeps) {
+        val bindName = dep.bindName ?: continue
+        define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
+    }
     block(decl.body)
     materializePending()
     pop()
@@ -315,6 +322,16 @@ internal fun Check.genericCall(
         ).also { it.declSpan = decl.span }
     }
     expr.args = args
+    // env 调用边记录(泛型通道):依赖推导与提供方解析在全部体检查后
+    // (inferEnvDeps/resolveEnvCalls);合成符号不载 envDeps,依赖集从模板 decl 取。
+    (expr.callee as? NameExpr)?.symbol?.let { sym ->
+        if (sym is FunSymbol) {
+            pendingEnvCalls += PendingEnvCall(
+                expr, sym, currentFun, envWithStack.toList(), lambdaCtxs.isNotEmpty(), expr.span,
+                genericCallee = decl,
+            )
+        }
+    }
     val ordered = decl.genericParams.map { bindings.getValue(it) }
 
     // 全具体才登记实例(模板层嵌套调用由外层实例化在 Core 展开)。

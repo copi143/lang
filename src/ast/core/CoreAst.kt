@@ -76,6 +76,9 @@ data class CoreFunction(
     val isVariadic: Boolean = false,
     /** @runtime 协议函数:符号直译(不加 fn_ 前缀),签名走普通 ABI。 */
     val isRuntime: Boolean = false,
+    /** env 依赖集(Desugar 从 FunDecl 穿入;参数已含 env 尾参,本字段供
+     *  单态化给实例调用符号回填 envDeps、调用点域推断剥 env 尾参)。 */
+    val envDeps: List<lumos.ast.EnvDep> = emptyList(),
 )
 
 /** Core 分析 pass 的完成状态；每个标记只由对应 pass 写入。 */

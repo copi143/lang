@@ -27,6 +27,8 @@ internal class PendingEnvCall(
     val withStack: List<Pair<String, String>>,
     val inLambda: Boolean,
     val span: Span,
+    /** 泛型调用:目标模板 decl(合成符号不载 envDeps,依赖集从模板取)。 */
+    val genericCallee: FunDecl? = null,
 )
 
 /** 注册位解析 `@env`：位置合法性、struct 类型、类型唯一、名碰撞。返回声明位依赖。 */
@@ -42,8 +44,6 @@ internal fun Check.parseEnvAnnotation(decl: FunDecl): List<EnvDep> {
         )
 
         decl.color == Color.Def -> diagnostics.error(Category.Type, at, "def 不支持 @env（编译期求值无运行期环境）")
-        decl.genericParams.isNotEmpty() ->
-            diagnostics.error(Category.Unimplemented, at, "泛型函数暂不支持 @env")
     }
     val deps = mutableListOf<EnvDep>()
     for (bind in env.flatMap { it.args }) {
@@ -77,14 +77,19 @@ internal fun Check.parseEnvAnnotation(decl: FunDecl): List<EnvDep> {
 internal fun Check.inferEnvDeps(program: Program) {
     // 只有 fun 接收依赖(act 不能携带隐式参数——入口 ABI 固定,初值必须经
     //  with 提供,这正是 act 入口纪律;ffi/def 在 parseEnvAnnotation 已拒)。
+    //  泛型模板参与推导:env 类型一律具体,实例原样继承模板依赖集。
     val decls = program.decls.filterIsInstance<FunDecl>()
-        .filter { it.genericParams.isEmpty() && !it.isFfi && it.color == Color.Fun }
+        .filter { !it.isFfi && it.color == Color.Fun }
     val byName = decls.associateBy { it.name }
     // 调用边:体检查记录的直接调用(名字 → FunSymbol 名;只关心落在普通函数表里的)。
-    val edges = mutableMapOf<String, MutableSet<String>>()
+    //  边携带调用点的 with 遮蔽类型集——被遮蔽的依赖由遮蔽槽吸收,不向调用方传播
+    //  (否则"函数内部自己 with 供初值"会无谓强迫其调用方携带依赖)。
+    val edges = mutableMapOf<String, MutableList<Pair<String, Set<String>>>>()
     for (p in pendingEnvCalls) {
         val caller = p.caller?.name ?: continue
-        edges.getOrPut(caller) { mutableSetOf() }.add(p.callee.name)
+        val shadowed = p.withStack.mapTo(HashSet()) { it.first }
+        edges.getOrPut(caller) { mutableListOf() }
+            .add((p.genericCallee?.name ?: p.callee.name) to shadowed)
     }
     val result = decls.associate { it.name to it.envDeps.associateBy { d -> d.typeName }.toMutableMap() }
     var changed = true
@@ -92,9 +97,10 @@ internal fun Check.inferEnvDeps(program: Program) {
         changed = false
         for (d in decls) {
             val cur = result.getValue(d.name)
-            for (calleeName in edges[d.name].orEmpty()) {
+            for ((calleeName, shadowed) in edges[d.name].orEmpty()) {
                 val calleeDecl = byName[calleeName] ?: continue
                 for (dep in result[calleeName]?.values ?: calleeDecl.envDeps) {
+                    if (dep.typeName in shadowed) continue
                     if (dep.typeName !in cur) {
                         cur[dep.typeName] = EnvDep(dep.typeName, null, dep.sema)
                         changed = true
@@ -132,11 +138,12 @@ internal fun Check.envProviderSlot(
 
 /**
  * 提供方解析的 post-pass（全部体检查完毕、推导收敛后）：为每个记录的
- * env 调用点回填隐式实参；无提供方按语境点名（act 入口/def/lambda/泛型）。
+ * env 调用点回填隐式实参；无提供方按语境点名（act 入口/def/lambda）。
  */
 internal fun Check.resolveEnvCalls() {
     for (p in pendingEnvCalls) {
-        val deps = p.callee.envDeps
+        // 泛型调用的合成符号不载 envDeps:依赖集从模板 decl 取(推导已写回)。
+        val deps = p.genericCallee?.envDeps ?: p.callee.envDeps
         if (deps.isEmpty()) continue
         if (p.inLambda) {
             diagnostics.error(Category.Unimplemented, p.span, "lambda 暂不支持 env 依赖（捕获是值快照）")
@@ -156,7 +163,7 @@ internal fun Check.resolveEnvCalls() {
                     )
                     else -> diagnostics.error(
                         Category.Type, p.span,
-                        "$what：请为 ${p.caller.name} 标 @env 或经 with 提供（泛型函数暂不支持 env 依赖）",
+                        "$what：请为 ${p.caller.name} 标 @env 或经 with 提供",
                     )
                 }
             } else {
@@ -164,6 +171,11 @@ internal fun Check.resolveEnvCalls() {
             }
         }
         p.expr.envArgs = args
+        // 泛型调用点:合成符号回填依赖集——CoreVerifier 按符号 envDeps 对齐
+        // env 尾参(模板调用在单态化前也要过 arity/类型校验)。
+        if (p.genericCallee != null) {
+            ((p.expr.callee as? NameExpr)?.symbol as? FunSymbol)?.envDeps = deps
+        }
     }
     // 函数值位:带 env 依赖的函数不能作为函数值(线程化无法沿值逃逸;
     // 依赖集含推断位,须在推导收敛后判定)。
