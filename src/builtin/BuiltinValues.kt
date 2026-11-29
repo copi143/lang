@@ -26,6 +26,15 @@ object BuiltinValues {
 
     val names: Set<String> = all.map { it.name }.toSet()
 
+    /**
+     * %% 树的值路径表(logic.true/false → 字面量):表达式位 `%%logic.*` 的
+     * 解析目标(值随符号携带,引用点直译字面量——与裸名 true/false 的
+     * ConstSymbol 引用同构;值不进 %% 调用位的律精确化为"内建函数不作值")。
+     */
+    val byPath: Map<List<String>, BoolLit> by lazy {
+        all.associate { it.path to BoolLit(it.value, NoDeclSpan) }
+    }
+
     /** Check 的常量名录物化(用户同名顶层声明在 registerDecls 覆盖 = shadow)。 */
     val symbols: Map<String, ConstSymbol> = all.associate {
         it.name to ConstSymbol(it.name, SemaType.Bool, BoolLit(it.value, NoDeclSpan))

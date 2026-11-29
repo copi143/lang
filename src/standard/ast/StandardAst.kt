@@ -264,8 +264,17 @@ data class GlobalPathExpr(
     var replacement: StandardExpr? = null,
 ) : StandardExpr()
 
-/** 内建根路径表达式(%%text.len):只在类型位与调用位合法，树路径解析。 */
-data class BuiltinPathExpr(val segments: List<String>, override val span: Span) : StandardExpr()
+/**
+ * 内建根路径表达式(%%text.len/%%logic.true):类型位/调用位/值位(常量直译)。
+ * 值路径的解析目标是内建常量名录(%%logic.*):Check 填 [replacement](字面量
+ * 直译体,同 [GlobalPathExpr] 机制);内建函数不作值(需运行时实体),Check 点名。
+ */
+data class BuiltinPathExpr(
+    val segments: List<String>,
+    override val span: Span,
+    /** Check 填的直译体(值路径:内建常量 → 字面量;Desugar 展开)。 */
+    var replacement: StandardExpr? = null,
+) : StandardExpr()
 
 data class WrapExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
 

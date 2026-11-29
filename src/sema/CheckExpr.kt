@@ -1,6 +1,7 @@
 package lumos.sema
 
 import lumos.ast.*
+import lumos.builtin.BuiltinTree
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
 import lumos.shared.diag.Diag
@@ -59,10 +60,24 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
             }
         }
         is BuiltinPathExpr -> {
-            // 调用位由 [call] 拦截重写；独立出现的 %% 路径不是值。
+            // 调用位由 [call] 拦截重写;值位分派:内建常量(%%logic.*)直译
+            // 字面量(与裸名 true/false 的 ConstSymbol 引用同构,shadow 后
+            // 路径恒指真身);内建函数不作值(需运行时实体);其余点名不存在。
+            val lit = lumos.builtin.BuiltinValues.byPath[expr.segments]
+            if (lit != null) {
+                expr.replacement = lit.copy(span = expr.span)
+                return expr(expr.replacement!!, allowImmediate, expected)
+            }
+            if (BuiltinTree.funcs.containsKey(expr.segments)) {
+                diagnostics.error(
+                    Category.Name, expr.span,
+                    "%% 路径只在类型位与调用位可用(内建函数不作值)",
+                )
+                return SemaType.Error
+            }
             diagnostics.error(
                 Category.Name, expr.span,
-                "%% 路径只在类型位与调用位可用(内建函数不作值)",
+                "%% 路径不存在:${expr.segments.joinToString(".")}(内建树见 docs/name-system.md)",
             )
             SemaType.Error
         }

@@ -71,11 +71,42 @@ class BuiltinValuesTest : LumosTest() {
     """ expect "5\n3\n"
 
     @Test
-    // 值不进 %% 调用位(与内建函数同律):%%logic.true 不是表达式。
-    fun builtinPathNotValue() = this compile """
+    // 值路径放开:%%logic.* 表达式位可用,直译字面量(与裸名 true/false 同构)。
+    fun builtinValuePathWorks() = this run """
     act main() -> i32 {
         val a = %%logic.true
+        val b = %%logic.false
+        print(if a { 1 } else { 0 })
+        print(if b { 1 } else { 0 })
         return 0
     }
-    """ compile "%% 路径只在类型位与调用位可用"
+    """ expect "1\n0\n"
+
+    @Test
+    // shadow 语义:用户同名声明覆盖裸名,%% 路径恒指真身(与类型/函数一致)。
+    fun builtinValuePathIgnoresShadow() = this run """
+    def true() -> i32 = 7
+    act main() -> i32 {
+        print(true())
+        print(if %%logic.true { 1 } else { 0 })
+        return 0
+    }
+    """ expect "7\n1\n"
+
+    @Test
+    // 内建函数不作值(需运行时实体);不存在路径点名。
+    fun builtinFuncPathStillNotValue() {
+        this compile """
+        act main() -> i32 {
+            val f = %%text.len
+            return 0
+        }
+        """ compile "%% 路径只在类型位与调用位可用"
+        this compile """
+        act main() -> i32 {
+            val a = %%logic.truthy
+            return 0
+        }
+        """ compile "%% 路径不存在:logic.truthy"
+    }
 }
