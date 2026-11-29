@@ -276,7 +276,7 @@ class LambdaTest : LumosTest() {
     // ========== 非局部 return / fail ==========
 
     @Test
-    fun returnInLambdaTargetsEnclosingFunction() = this run "act forEach(xs: []i32, f: act(i32) -> Unit) -> Unit {\n" +
+    fun returnInLambdaTargetsEnclosingFunction() = this run "act forEach(xs: []i32, f: act(i32) -> unit) -> unit {\n" +
                     "    var i = 0\n" +
                     "    val n = len(xs)\n" +
                     "    while i < n { f(xs[i])\n i = i + 1 }\n" +
@@ -297,7 +297,7 @@ class LambdaTest : LumosTest() {
                     "}" expect "2\n-1\n"
 
     @Test
-    fun failInLambdaTargetsEnclosingFunction() = this run "act forEach(xs: []i32, f: act(i32) -> Unit) -> Unit {\n" +
+    fun failInLambdaTargetsEnclosingFunction() = this run "act forEach(xs: []i32, f: act(i32) -> unit) -> unit {\n" +
                     "    var i = 0\n" +
                     "    val n = len(xs)\n" +
                     "    while i < n { f(xs[i])\n i = i + 1 }\n" +
@@ -317,12 +317,12 @@ class LambdaTest : LumosTest() {
                     "}" expect "-1\n"
 
     @Test
-    fun nonLocalReturnPropagatesThroughNestedLambdas() = this run "act forEach(xs: []i32, f: act(i32) -> Unit) -> Unit {\n" +
+    fun nonLocalReturnPropagatesThroughNestedLambdas() = this run "act forEach(xs: []i32, f: act(i32) -> unit) -> unit {\n" +
                     "    var i = 0\n" +
                     "    val n = len(xs)\n" +
                     "    while i < n { f(xs[i])\n i = i + 1 }\n" +
                     "}\n" +
-                    "act once(f: act() -> Unit) -> Unit { f() }\n" +
+                    "act once(f: act() -> unit) -> unit { f() }\n" +
                     "variant Err {not_found}\n" +
                     "act seek(xs: []i32, want: i32) -> i32 or Err {\n" +
                     "    once({ -> forEach(xs, { n: i32 -> if n == want { return n } }) })\n" +
@@ -347,7 +347,7 @@ class LambdaTest : LumosTest() {
     @Test
     fun nonLocalReturnLambdaRejectedWhenCallbackEscapes() {
         val d = this run "struct Holder {f: fun() -> i32}\n" +
-                    "fun store(h: Holder, f: fun() -> i32) -> Unit { h.f = f }\n" +
+                    "fun store(h: Holder, f: fun() -> i32) -> unit { h.f = f }\n" +
                     "act main -> i32 {\n" +
                     "    val h = Holder#{ f: { -> 0 } }\n" +
                     "    store(h, { -> return 1 })\n" +

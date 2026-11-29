@@ -151,13 +151,15 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
         } else {
             val (rightPre, right) = rewriteExpr(expr.right)
             block += rightPre
-            if (resultName != null) {
+            if (resultName != null && right.type != SemaType.Never) {
                 block += CoreAssignStmt(
                     nameLValue(resultName, resultType, span),
                     right,
                     span,
                 )
             } else {
+                // 无结果槽(语句位),或发散臂(类型 never:该路径必然已离开,
+                // 结果槽不写——块内出口语句已终结,写入在终结符之后)。
                 block += CoreExprStmt(right, span)
             }
         }

@@ -58,6 +58,9 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         if (elems.any { it is SemaType.Or }) {
             diagnostics.error(Category.Type, ast.span, "元组元素暂不支持 T or E")
             SemaType.Error
+        } else if (elems.any { it == SemaType.Unit || it == SemaType.Never }) {
+            diagnostics.error(Category.Type, ast.span, "元组元素不能是 unit/never(零大小槽位 v1 未开放)")
+            SemaType.Error
         } else {
             SemaType.Struct(tupleStruct(elems, ast.span))
         }
@@ -67,6 +70,9 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         val elem = resolveType(ast.inner)
         if (elem is SemaType.Or) {
             diagnostics.error(Category.Type, ast.span, "mut(T) 的元素暂不支持 T or E(结果值不是盒的适用域)")
+            SemaType.Error
+        } else if (elem == SemaType.Unit || elem == SemaType.Never) {
+            diagnostics.error(Category.Type, ast.span, "mut(T) 的元素不能是 unit/never(零大小槽位 v1 未开放)")
             SemaType.Error
         } else {
             SemaType.Mut(elem)
@@ -86,6 +92,14 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     }
 
     is NamedType -> {
+        // 逃逸标记只随指针族(Addr[...] 与 [T])有意义;其余具名类型带标记点名。
+        if (ast.escapeMarker != null) {
+            diagnostics.error(
+                Category.Type, ast.span,
+                "逃逸标记只对 Addr[...] 与 [T] 形态有意义(esc/own/end/borrow)",
+            )
+            return SemaType.Error
+        }
         // 泛型类型参数：符号化检查/推断期间解析为 Var(单态化时替换)。
         if (ast.args.isEmpty() && ast.name in genericTypeParams) return SemaType.Var(ast.name)
         // 契约签名里的接收者占位:只在签名解析上下文生效,不进用户程序类型位。
@@ -194,8 +208,22 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
                     if (ok is SemaType.Mark || err is SemaType.Mark) {
                         diagnostics.error(Category.Result, ast.span, "标记不能出现在 Result 里")
                         SemaType.Error
+                    } else if (ok == SemaType.Never || err == SemaType.Never) {
+                        diagnostics.error(
+                            Category.Result, ast.span,
+                            "never 不进 Result(v1):无值的错误/成功载荷无意义",
+                        )
+                        SemaType.Error
                     } else SemaType.Or(ok, err)
                 }
+            }
+
+            // Addr:与 Result 同为带类型参数的内建(ADDR 专词退役后由 NAME
+            // 承载;用户同名声明经上方用户类型分支 shadow)。恰一实参的形态
+            // 已在构建器特判为 AddrType,到达此处的都是 arity 错误形态。
+            effectiveName == "Addr" -> {
+                diagnostics.error(Category.Type, ast.span, "Addr 必须有且只有一个类型参数 Addr[T]")
+                SemaType.Error
             }
 
             // 内建兜底(预导入别名;任意宽度按名生成)。
@@ -304,10 +332,30 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
 
     is PtrType -> {
         val inner = resolveType(ast.inner)
-        if (inner is SemaType.Error) SemaType.Error else SemaType.Ptr(inner, ast.escapeMarker)
+        when {
+            inner is SemaType.Error -> SemaType.Error
+            // [T] 承诺"存在一个有效元素";unit/never 是零大小/无值,元素无意义。
+            // 裸地址(无内容主张)用 Addr[never](承诺光谱最底极)。
+            inner == SemaType.Unit || inner == SemaType.Never -> {
+                diagnostics.error(
+                    Category.Type, ast.span,
+                    "指针元素不能是 unit/never(零大小;不透明裸地址用 Addr[never])",
+                )
+                SemaType.Error
+            }
+            else -> SemaType.Ptr(inner, ast.escapeMarker)
+        }
     }
 
     is AddrType -> {
+        // Addr 软关键字化(ADDR 专词退役):用户同名声明 shadow 内建(与
+        // bool/i32 同纪律)——恰一实参的形态在构建器仍产 AddrType,此处
+        // 先查用户遮蔽再走内建通道;逃逸标记仅内建通道保留。
+        val shadowed = "Addr" in structs || "Addr" in genericStructs || "Addr" in ffiStructs ||
+            "Addr" in variantTypes || "Addr" in enumTables || "Addr" in marks
+        if (shadowed) {
+            return resolveType(NamedType("Addr", listOf(ast.inner), ast.span), returnPosition)
+        }
         val inner = resolveType(ast.inner)
         if (inner is SemaType.Error) SemaType.Error else SemaType.Addr(inner, ast.escapeMarker)
     }
@@ -357,6 +405,12 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         val err = resolveType(ast.err)
         if (ok is SemaType.Mark || err is SemaType.Mark) {
             diagnostics.error(Category.Result, ast.span, "标记不能出现在 T or E 里")
+            SemaType.Error
+        } else if (ok == SemaType.Never || err == SemaType.Never) {
+            diagnostics.error(
+                Category.Result, ast.span,
+                "never 不进 T or E(v1):不可失败的返回直接写普通类型,失败路径用 fail",
+            )
             SemaType.Error
         } else SemaType.Or(ok, err)
     }

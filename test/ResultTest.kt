@@ -327,7 +327,7 @@ class ResultTest : LumosTest() {
             struct Point { x: i32, y: i32 }
             variant Err {bad}
             fun point() -> Point or Err { return Point#{ x: 3, y: 4 } }
-            fun done() -> Unit or Err { return }
+            fun done() -> unit or Err { return }
             act main() -> i32 {
                 val r = point() as Result
                 val p = r or Point#{ x: 0, y: 0 }
@@ -408,7 +408,7 @@ class ResultTest : LumosTest() {
             fun nested() -> Result[Result[string, Err], Err] {
                 return Result.ok(Result.err(bad))
             }
-            fun done() -> Unit or Err { return Result.ok(()) }
+            fun done() -> unit or Err { return Result.ok(()) }
             act main() -> i32 {
                 val r = nested()
                 val inner = r or Result.ok("fallback")

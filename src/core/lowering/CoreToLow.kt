@@ -1134,6 +1134,9 @@ class CoreToLow {
         SemaType.Bool -> LowI1
         SemaType.Char -> LowI32
         SemaType.Unit -> LowI32
+        // never(⊥)无值:发散表达式的产出路径必然已终止,到达这里的只是
+        // zero-init 的临时占位(与 Unit 同一 i32 表示),值永不具名地流动。
+        SemaType.Never -> LowI32
         SemaType.Str -> LowType.Ptr(null)
         // 动态界视图 [[N]T]:胖指针 {addr, len}(界是运行期元数据;无稳定 ABI,
         // 静态界保持瘦指针,编译器对可折叠界可自由瘦身)。

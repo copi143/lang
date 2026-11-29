@@ -100,7 +100,6 @@ object SemanticHighlight {
                 LumosLexer.LINE_COMMENT, LumosLexer.BLOCK_COMMENT -> put(line, col, tokText.length, T_COMMENT, 0)
                 LumosLexer.STRING, LumosLexer.CHAR, LumosLexer.CHAR_CODE -> put(line, col, tokText.length, T_STRING, 0)
                 LumosLexer.NUM -> put(line, col, tokText.length, T_NUMBER, 0)
-                LumosLexer.ADDR -> put(line, col, tokText.length, T_TYPE, 0)
                 LumosLexer.LSHARPBRACK, LumosLexer.LSHARPLBRACE -> {
                     // 构造标记;紧邻其前的 NAME 是类型名(i32#[…] / S#{…}),补标类型色。
                     lastName?.let { (l, c, n) -> put(l, c, n, T_TYPE, 0) }
@@ -135,6 +134,10 @@ object SemanticHighlight {
                         -> T_TYPE to M_DECLARATION
                         // Self:契约签名的接收者占位(保留名,词法级即可定色)。
                         content == "Self" -> T_TYPE to 0
+                        // Addr[...]:软关键字的类型位形态(词法级启发,与 Self 同级;
+                        // 语义层按解析结果覆盖,用户同名变量不受影响——变量后随
+                        // 下标的场景由语义层修正)。
+                        content == "Addr" && nextText == "[" -> T_TYPE to 0
 
                         prevType == LumosLexer.VAL || prevType == LumosLexer.VAR ||
                             prevType == LumosLexer.MUT || prevType == LumosLexer.FOR

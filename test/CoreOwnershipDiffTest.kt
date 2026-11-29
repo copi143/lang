@@ -135,7 +135,7 @@ class CoreOwnershipDiffTest {
                     return 0 }
             """.trimIndent(),
             "lambda-and-nonlocal" to """
-                act each(xs: []i32, f: fun(i32) -> Unit) {
+                act each(xs: []i32, f: fun(i32) -> unit) {
                     var i = 0
                     while i < len(xs) { f(xs[i])
                         i = i + 1 } }

@@ -107,7 +107,7 @@ class LlvmSanitizerTest {
             """
             struct Box {s: string}
             variant Err {bad}
-            act run(f: act() -> Unit) -> Unit { f() }
+            act run(f: act() -> unit) -> unit { f() }
             act keep(b: Box) -> i32 {
                 val local = b.s
                 run({ -> if len(local) > 0 { return len(local) } })
@@ -335,7 +335,7 @@ class LlvmSanitizerTest {
             if n < 0 { fail "bad" }
             return "ok"
         }
-        act run(f: act() -> Unit) -> Unit { f() }
+        act run(f: act() -> unit) -> unit { f() }
         act viaLambdaFail() -> string or string {
             run({ -> if true { fail "lambda-bad" } })
             return "ok"
@@ -602,7 +602,7 @@ class LlvmSanitizerTest {
     fun crossLambdaLeaveReleasesUnderAsan() = runs(
         """
         struct Box {s: string, n: i32}
-        act run(f: act() -> Unit) -> Unit { f() }
+        act run(f: act() -> unit) -> unit { f() }
         act main -> i32 {
             val outer = L@{ ->
                 var local = Box#{ s: "inner", n: 1 }

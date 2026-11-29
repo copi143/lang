@@ -661,7 +661,7 @@ internal fun Check.adaptLiteral(e: StandardExpr, target: SemaType.Bits): SemaTyp
  *  加标量回退(数值对通常已走 promoteCompare,此处的标量是同型兜底)。 */
 internal fun Check.comparableByContent(t: SemaType): Boolean =
     t is SemaType.Map ||
-    t == SemaType.Bool || t == SemaType.Str ||
+    t == SemaType.Bool || t == SemaType.Str || t == SemaType.Unit ||
             (t is SemaType.Array && !identityType(t.elem) && comparableByContent(t.elem)) ||
             (t is SemaType.Struct && !hasIdentityField(t) && !identityType(t)) ||
             t is SemaType.Variant ||
@@ -1071,7 +1071,8 @@ internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {
     expect(expr.cond.span, SemaType.Bool, expr(expr.cond))
     var thenTy = blockValue(expr.thenBlock, expected)
     if (expr.elseBlock == null) {
-        if (thenTy != SemaType.Unit && thenTy != SemaType.Error) {
+        // 无 else 仅当 then 分支产出 Unit 或发散(return/fail/... → never)。
+        if (thenTy != SemaType.Unit && thenTy != SemaType.Error && thenTy != SemaType.Never) {
             diagnostics.error(Category.Syntax, expr.span, "if 表达式需要 else")
         }
         return SemaType.Unit
@@ -1080,6 +1081,9 @@ internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {
     // 伪类型分支按值域梯子即刻凝固(分支各自物化;宽度不一由下方 expect 点名)。
     thenTy = settlePseudo(thenTy) { materializeBlockValue(expr.thenBlock, it) }
     elseTy = settlePseudo(elseTy) { materializeBlockValue(expr.elseBlock, it) }
+    // 发散分支(never)不参与统一:if 的类型取另一分支(⊥ ∪ T = T)。
+    if (thenTy == SemaType.Never) return elseTy
+    if (elseTy == SemaType.Never) return thenTy
     expect(expr.span, thenTy, elseTy)
     return thenTy
 }
@@ -1091,7 +1095,14 @@ internal fun Check.blockValue(block: Block, expected: SemaType? = null): SemaTyp
         stmt(s, resultValue = last, expected = if (last) expected else null)
     }
     val last = block.stmts.lastOrNull()
-    val ty = if (last is ExprStmt) last.expr.type else SemaType.Unit
+    // 以发散语句结尾的块定型为 never(⊥):该路径不产出值,分支统一/调用实参
+    // 等 expect 位由 Never 兼容规则吸收。此前折算 Unit,导致表达式位 if 的
+    // 发散分支与另一分支统一失败。
+    val ty = when {
+        last is ExprStmt -> last.expr.type
+        last is ReturnStmt || last is LeaveStmt || last is BreakStmt || last is ContinueStmt -> SemaType.Never
+        else -> SemaType.Unit
+    }
     pop()
     return ty
 }
@@ -1191,7 +1202,10 @@ internal fun Check.failExpr(expr: FailExpr): SemaType {
         ctx.hasFail = true
         ctx.expr.returnTarget = currentFun
     }
-    return ret.ok
+    // fail 的表达式类型是 never(⊥):所在路径必然已离开,值位与任何期望兼容
+    // (expect 对 Never 全兼容);此前定型为 ret.ok 是有界的假底类型,只在
+    // 期望恰为当前函数成功类型时成立。
+    return SemaType.Never
 }
 
 internal fun Check.resultExpr(e: ResultExpr, expected: SemaType?): SemaType {

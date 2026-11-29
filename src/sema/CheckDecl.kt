@@ -176,6 +176,7 @@ internal fun Check.registerDecls(program: Program) {
                         }
                         val params = decl.params.map { it.type }.map { resolveType(it) }
                         val ret = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+                        rejectNeverReturn(ret, decl.returnType, decl.span)
                         decl.semaParams = params
                         decl.semaReturnType = ret
                         functions[decl.name] = FunSymbol(
@@ -197,6 +198,7 @@ internal fun Check.registerDecls(program: Program) {
                     }
                     val params = decl.params.map { resolveType(it.type) }
                     val ret = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+                    rejectNeverReturn(ret, decl.returnType, decl.span)
                     decl.semaReturnType = ret
                     decl.semaParams = params
                     functions[decl.name] = FunSymbol(
@@ -217,6 +219,7 @@ internal fun Check.registerDecls(program: Program) {
                     try {
                         decl.semaParams = decl.params.map { resolveType(it.type) }
                         decl.semaReturnType = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+                        rejectNeverReturn(decl.semaReturnType ?: SemaType.Unit, decl.returnType, decl.span)
                     } finally {
                         genericTypeParams = saved
                     }
@@ -464,6 +467,18 @@ internal fun Check.validateDynViewLinkage(ty: SemaType, paramTypes: List<SemaTyp
         }
     }
     checkBound(ty)
+}
+
+/** 声明返回位的 never(v1 点名拒绝):never 无值,语言内函数体无法构造
+ *  (fail 只在 T or E 契约内合法);发散语义由 T or E 的 fail 表达承担。
+ *  类型位与 lambda 推断不在此列(fun() -> never 函数值类型合法)。 */
+internal fun Check.rejectNeverReturn(ret: SemaType, ast: TypeAst?, span: Span) {
+    if (ret == SemaType.Never) {
+        diagnostics.error(
+            Category.Unimplemented, ast?.span ?: span,
+            "返回类型 never v1 不开放(never 无值,函数体无法构造;发散用 T or E 的 fail)",
+        )
+    }
 }
 
 /** 校验声明 / lambda 的前缀修饰：未知报错，`inline` 记录策略但暂未实现，给出警告。 */

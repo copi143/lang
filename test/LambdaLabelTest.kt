@@ -29,7 +29,7 @@ class LambdaLabelTest : LumosTest() {
 
     @Test
     fun returnByNameFromInsideLambda() = this run """
-    act run(f: act() -> Unit) -> Unit { f() }
+    act run(f: act() -> unit) -> unit { f() }
     act f() -> i32 {
         run({ -> return@f 7 })
         return 9
@@ -87,7 +87,7 @@ class LambdaLabelTest : LumosTest() {
 
     @Test
     fun crossLambdaLeaveWorks() = this run """
-    act run(f: act() -> Unit) -> Unit { f() }
+    act run(f: act() -> unit) -> unit { f() }
     act main -> i32 {
         val outer = outer@{ ->
             run({ -> leave@outer 7 })
@@ -101,7 +101,7 @@ class LambdaLabelTest : LumosTest() {
 
     @Test
     fun crossLambdaLeaveCarriesValue() = this run """
-    act run(f: act(i32) -> Unit) -> Unit { f(5) }
+    act run(f: act(i32) -> unit) -> unit { f(5) }
     act main -> i32 {
         val outer = L@{ x: i32 ->
             run({ n: i32 -> if n > 3 { leave@L (n + 1) } })
@@ -115,7 +115,7 @@ class LambdaLabelTest : LumosTest() {
     @Test
     // 目标帧指针要经中间 lambda 的 env 逐层转发。
     fun crossLambdaLeaveThroughIntermediateLambda() = this run """
-    act run(f: act() -> Unit) -> Unit { f() }
+    act run(f: act() -> unit) -> unit { f() }
     act main -> i32 {
         val outer = L@{ ->
             run({ ->

@@ -463,6 +463,11 @@ class AstBuilder {
     }
 
     private fun typePrimary(ctx: LumosParser.TypePrimaryContext): TypeAst {
+        // 类型位 ():unit 类型的对称拼写(值位 () 即唯一值;0 元组)。
+        // 与 ParenType(LPAREN type RPAREN)按 type 数量区分,零歧义。
+        if (ctx.LPAREN() != null && ctx.type().isEmpty()) {
+            return NamedType("unit", emptyList(), span(ctx))
+        }
         if (ctx.DCOLON() != null) {
             return lumos.ast.GlobalPathType(
                 ctx.qualifiedName().NAME().map { it.text },
@@ -479,17 +484,20 @@ class AstBuilder {
         if (ctx.actType() != null) return actType(ctx.actType())
         if (ctx.tupleType() != null) return lumos.ast.TupleType(ctx.tupleType().type().map { type(it) }, span(ctx))
         if (ctx.MUT() != null) return lumos.ast.MutType(type(ctx.type(0)), span(ctx))
-        if (ctx.ADDR() != null) {
-            val inner = type(ctx.type(0))
-            val escape = ctx.escapeMarker()?.getChild(0)?.text
-            return AddrType(type(ctx.type(0)), span(ctx), escapeMarker = escape)
-        }
-        if (ctx.arraySize() != null) return ArrayType(ctx.arraySize().text, type(ctx.type(0)), span(ctx))
         if (ctx.qualifiedName() != null) {
             val args = ctx.type().map { type(it) }
+            val escape = ctx.escapeMarker()?.getChild(0)?.text
+            // Addr 软关键字化(ADDR 专词退役,保留名制废除):Addr[...] 形态构造
+            // AddrType(逃逸标记 esc/own/end/borrow 随形态保留);单段名且恰一
+            // 实参才走内建通道,其余(用户遮蔽/arity 错误/点接名)走 NamedType,
+            // 带标记的具名类型由 resolveType 点名。
+            if (ctx.qualifiedName().text == "Addr" && args.size == 1) {
+                return AddrType(args[0], span(ctx), escapeMarker = escape)
+            }
             // 点接名:alias.Point 的模块限定(单段名与既有行为一致)。
-            return NamedType(ctx.qualifiedName().text, args, span(ctx))
+            return NamedType(ctx.qualifiedName().text, args, span(ctx), escapeMarker = escape)
         }
+        if (ctx.arraySize() != null) return ArrayType(ctx.arraySize().text, type(ctx.type(0)), span(ctx))
         if (ctx.type() != null && ctx.type().size == 1 && ctx.getChild(0).text == "(") {
             return ParenType(type(ctx.type(0)), span(ctx))
         }

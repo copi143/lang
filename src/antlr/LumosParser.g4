@@ -116,16 +116,19 @@ type: typePrimary (OR typePrimary)?;
 
 typePrimary
     : tupleType
+    | LPAREN RPAREN   // unit 类型:() 即唯一值(与值位的 () 对称;0 元组)
     | PP qualifiedName
     | DCOLON qualifiedName
-    | ADDR LBRACK type RBRACK escapeMarker?
     | LBRACK RBRACK type
     | LBRACK arraySize RBRACK type
     | LBRACK type RBRACK escapeMarker?
     | MUT LPAREN type RPAREN
     | funType
     | actType
-    | qualifiedName LBRACK type (COMMA type)* RBRACK
+    // Addr 软关键字化(ADDR 专词退役):Addr[...] 走具名类型路径,逃逸标记
+    // 随形态保留(构建器把"Addr + 恰一实参"特判为 AddrType;其余具名类型
+    // 带标记由 resolveType 点名)。
+    | qualifiedName LBRACK type (COMMA type)* RBRACK escapeMarker?
     | qualifiedName
     | LPAREN type RPAREN
     ;

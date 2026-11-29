@@ -33,7 +33,7 @@ lexer grammar LumosLexer;
     }
 }
 
-// ---- 关键字(类型位置的名字 bool/string/char 等是软关键字,由 NAME 承载) ----
+// ---- 关键字(类型位置的名字 bool/string/char/Addr 等是软关键字,由 NAME 承载) ----
 
 USE: 'use';
 DEF: 'def';
@@ -67,7 +67,6 @@ WITH: 'with';
 PIN: 'pin';
 TRUE: 'true';
 FALSE: 'false';
-ADDR: 'Addr';
 
 ESC: 'esc';
 OWN: 'own';

@@ -58,6 +58,7 @@ core-revision §8（模块与名字）由本文档接管，language-design 的�
 %%types.num.i32      %%types.num.u8      %%types.num.f64    …(任意宽度按名生成)
 %%types.logic.bool
 %%types.text.char    %%types.text.string
+%%types.unit         %%types.never
 %%types.err.CastErr  %%types.err.ParseErr
 %%num.abs  %%num.min  %%num.max
 %%text.len %%text.substr %%text.find %%text.contains %%text.starts_with %%text.ends_with
@@ -68,7 +69,10 @@ core-revision §8（模块与名字）由本文档接管，language-design 的�
 ```
 
 树是编译期生成的静态名录（与现有注册表同源）；`%%` 引用在 Check 层直接解析，
-零运行时语义。**代码组织**（`package lumos.builtin`）：类型名录、%% 树/预导入默认、
+零运行时语义。带类型参数的内建（`Addr[T]`、`Result[T,E]`）不在树形名录——与
+单态内建不同，它们由 resolveType 的专用分支按实参构造（`ADDR` 专词退役后
+`Addr` 由 NAME 承载，`Addr[...]` 形态与逃逸标记经构建器特判保留）。**代码组织**
+（`package lumos.builtin`）：类型名录、%% 树/预导入默认、
 函数名录（签名+路径+检查规格的单一事实源，派生 Check 符号物化/树路径表/表驱动
 检查表）、UFCS 下降名录、错误变体合成都在本包；调用检查与下降发射的行为留在
 sema/low。

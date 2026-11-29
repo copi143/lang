@@ -80,6 +80,10 @@ enum Shape { circle(f64), rectangle((f64, f64)) }
 变体使用限定名：`Option::some(3)`、`Shape::circle(2.0)`。未限定的模式名字只表示绑定，从而消除“新增一个 enum 变体改变既有模式含义”的风险。第一版只提供显式变体导入。这里的泛型 `variant` 属于设计目标；当前实现包含泛型函数与泛型 struct（`fun f[T]` / `struct S[T]`），泛型 variant 的状态见 §15.8。
 
 `Unit` 只有值 `()`；`Never` 没有值，描述 return、fail、break 等不正常落到下一表达式的路径。它不等于 `Unit`。
+**状态更新（2026-11-29）**：两者已以小写内建名 `unit` / `never` 落地为结构化类型——
+unit 是 0 元组（类型位 `()` 与 `unit` 双拼写）、never 是发散定型（发散块/`fail` 表达式
+定型为它，分支统一 ⊥ ∪ T = T，空 match 平凡穷尽，`Addr[never]` 为承诺光谱最底极）；
+定型规则与 v1 边界见 [语言设计](language-design.md) §单位类型与空类型。
 
 普通值可递归包含其他普通值，构成有限树或共享 DAG；递归类型的后端可插入间接表示，日常源码无需 `Box`。安全值域的操作保持引用图无环；循环状态图由共享状态扩展承载，见 §15.8。
 
@@ -178,7 +182,7 @@ print(check(3) or 0)
 queue.push(wrap check(3))
 ```
 
-`or` 同时接受立即处理型调用和普通 Result，含义统一为成功取值、失败执行右侧。左侧只求值一次；第一版右侧类型为成功类型 T 或 Never，不自动把 `T`、`Result[T,E]`、不同 E 混成一个推断规则。要返回替代 Result，先按需 wrap，再明确写 match。裸 `or fail` 传播原错误；`or fail e` 用新错误替换后传播，不进行隐式错误类型转换。
+`or` 同时接受立即处理型调用和普通 Result，含义统一为成功取值、失败执行右侧。左侧只求值一次；第一版右侧类型为成功类型 T 或发散（现行为实类型 never——`or fail` 与以 `return`/`fail` 结尾的臂定型为 ⊥，expect 位与成功类型兼容），不自动把 `T`、`Result[T,E]`、不同 E 混成一个推断规则。要返回替代 Result，先按需 wrap，再明确写 match。裸 `or fail` 传播原错误；`or fail e` 用新错误替换后传播，不进行隐式错误类型转换。
 
 #### 4.5.2 wrap 的语义
 

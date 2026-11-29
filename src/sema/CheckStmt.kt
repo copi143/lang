@@ -656,7 +656,9 @@ internal fun Check.lvalueType(lv: LValue): SemaType? = when (lv) {
 }
 
 internal fun Check.mergeLambdaExit(ctx: LambdaCtx, span: Span, ty: SemaType) {
-    if (ty == SemaType.Error) return
+    // never 出口(return/fail 等发散尾)不进返回类型合并;全部出口皆发散时
+    // retType 保持 null,按 Unit 出口补齐的路径由 lambdaAlwaysExits 排除。
+    if (ty == SemaType.Error || ty == SemaType.Never) return
     val old = ctx.retType
     if (old == null || old == SemaType.Error) {
         ctx.retType = ty

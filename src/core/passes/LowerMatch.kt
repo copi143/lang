@@ -280,7 +280,8 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
             val cond = patternCond(arm.pattern, tagName, scrutRef)
             val bindings = patternBindings(arm.pattern, scrutName, scrutType)
             val (armPre, armExpr) = rewriteExpr(arm.result)
-            val tail = if (resultName == null) {
+            // 发散臂(类型 never:出口语句已终结,结果槽不写)与无结果槽同路。
+            val tail = if (resultName == null || armExpr.type == SemaType.Never) {
                 listOf(CoreExprStmt(armExpr, arm.span))
             } else {
                 listOf(CoreAssignStmt(nameLValue(resultName, resultType, arm.span), armExpr, arm.span))

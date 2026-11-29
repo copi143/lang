@@ -22,7 +22,8 @@ object TypeDisplay {
         SemaType.Char -> "char"
         SemaType.Str -> "string"
 
-        SemaType.Unit -> "Unit"
+        SemaType.Unit -> "unit"
+        SemaType.Never -> "never"
         SemaType.Error -> "<error>"
         is SemaType.Ptr -> "ptr[${type(t.elem)}]"
         is SemaType.Addr -> "addr[${type(t.elem)}]"

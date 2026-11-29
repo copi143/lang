@@ -57,7 +57,12 @@ sealed interface SemaType {
 
     data object Bool : SemaType
     data object Char : SemaType
+    /** 单值类型(⊤):唯一值 ()。0 元组——元组谱系的 arity 0 端;零大小。 */
     data object Unit : SemaType
+    /** 空类型(⊥):无值。return/fail/break/continue/leave 等发散路径定型为它;
+     *  expect 位与任何期望类型兼容(定型规则,非子类型——类型构造器不协变:
+     *  Addr[never] 不得隐式变成 Addr[T])。 */
+    data object Never : SemaType
     data object Error : SemaType
 
     /**

@@ -50,7 +50,7 @@ object Completion {
 
     /** 内建类型候选(派生自 BuiltinTypes 名录;Unit 不作补全候选,Result 另计入)。 */
     private val typeNames: List<String> =
-        (BuiltinTypes.all.map { it.name }.filter { it != "Unit" }) + "Result"
+        (BuiltinTypes.all.map { it.name }.filter { it != "unit" && it != "never" }) + listOf("Result", "Addr")
 
     fun complete(text: String, fileName: String, line0: Int, colU16: Int, fs: FileSystem = InMemoryFileSystem()): List<Item> {
         val offset = offsetOf(text, line0, colU16) ?: return emptyList()

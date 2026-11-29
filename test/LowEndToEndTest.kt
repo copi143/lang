@@ -123,7 +123,7 @@ class LowEndToEndTest : LumosTest() {
             "7\n-1\n",
             runViaLow(
                 """
-                act each(xs: []i32, f: fun(i32) -> Unit) {
+                act each(xs: []i32, f: fun(i32) -> unit) {
                     var i = 0
                     while i < len(xs) {
                         f(xs[i])
@@ -162,7 +162,7 @@ class LowEndToEndTest : LumosTest() {
             runViaLow(
                 """
                 variant Err {boom}
-                act each(f: fun(i32) -> Unit, n: i32) {
+                act each(f: fun(i32) -> unit, n: i32) {
                     f(n)
                 }
                 act guard(n: i32) -> i32 or Err {
@@ -192,7 +192,7 @@ class LowEndToEndTest : LumosTest() {
                 struct Point { x: i32,
                     name: string }
                 variant Err {boom}
-                act run(f: act() -> Unit) -> Unit { f() }
+                act run(f: act() -> unit) -> unit { f() }
                 act bump(var p: Point) -> i32 or Err {
                     p.x = p.x + 10
                     p.name = "b"
@@ -220,7 +220,7 @@ class LowEndToEndTest : LumosTest() {
             "found\nnone\n",
             runViaLow(
                 """
-                act each(xs: []i32, f: fun(i32) -> Unit) {
+                act each(xs: []i32, f: fun(i32) -> unit) {
                     var i = 0
                     while i < len(xs) {
                         f(xs[i])
@@ -261,7 +261,7 @@ class LowEndToEndTest : LumosTest() {
                 struct Point { x: i32,
                     name: string }
                 variant Err {boom}
-                act run(f: act() -> Unit) -> Unit { f() }
+                act run(f: act() -> unit) -> unit { f() }
                 act bump(var p: Point) -> i32 or Err {
                     val local = p.name
                     p.x = p.x + 10

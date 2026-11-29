@@ -38,6 +38,8 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
         }
     }
     if (expr.arms.isEmpty()) {
+        // 空 match 仅对 never(⊥)合法:无值类型平凡穷尽,任何臂集都覆盖。
+        if (scrut == SemaType.Never) return SemaType.Never
         diagnostics.error(Category.Syntax, expr.span, "match 至少需要一个分支")
         return SemaType.Error
     }
@@ -50,7 +52,10 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
         var t = expr(arm.result, expected = expected)
         // 伪类型臂值按梯子即刻凝固(各臂不同值,不存在单一编译期值)。
         t = settlePseudo(t) { materializeExpr(arm.result, it) }
-        if (result == null) result = t else expect(arm.span, result, t)
+        // 发散臂(never)不参与统一:match 的类型取其余臂(⊥ ∪ T = T)。
+        if (result == null) result = t
+        else if (result == SemaType.Never) result = t
+        else if (t != SemaType.Never) expect(arm.span, result, t)
         pop()
     }
     return result ?: SemaType.Error

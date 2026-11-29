@@ -53,7 +53,8 @@ object BuiltinTypes {
         Decl("string", SemaType.Str, "UTF-8 文本(引用计数对象;字面量静态后备零分配)"),
         Decl("usize", SemaType.USIZE, "机器字宽无符号整数(对象大小/长度/字节计数)", layoutScalar = true, semanticDomain = true),
         Decl("isize", SemaType.ISIZE, "机器字宽有符号整数(指针偏移/索引差值)", layoutScalar = true, semanticDomain = true),
-        Decl("Unit", SemaType.Unit, "无值"),
+        Decl("unit", SemaType.Unit, "单值类型(⊤):唯一值 ();0 元组,零大小"),
+        Decl("never", SemaType.Never, "空类型(⊥):无值;发散路径(return/fail/break/continue/leave)定型为它"),
     )
 
     private val fixed: Map<String, SemaType> = all.associate { it.name to it.sema }

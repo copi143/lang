@@ -23,7 +23,7 @@ class CallGraphTest {
             struct Point { x: i32, y: i32 }
             fun getx(p: Point) -> i32 { return p.x }
             fun store(p: Point) -> Point { return Point#{ x: p.x, y: p.y } }
-            act drop(p: Point) -> Unit { }
+            act drop(p: Point) -> unit { }
             act main -> i32 {
                 val a = Point#{ x: 1, y: 2 }
                 print(getx(a))

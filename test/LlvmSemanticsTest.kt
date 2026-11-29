@@ -270,7 +270,7 @@ class LlvmSemanticsTest {
     fun nonLocalFailThroughForEach() {
         runs(
             """
-            act forEach(xs: []i32, f: act(i32) -> Unit) -> Unit {
+            act forEach(xs: []i32, f: act(i32) -> unit) -> unit {
                 var i = 0
                 val n = len(xs)
                 while i < n {
@@ -320,7 +320,7 @@ class LlvmSemanticsTest {
     fun unitEarlyReturnStopsLoop() {
         runs(
             """
-            act stopAt(n: i32) -> Unit {
+            act stopAt(n: i32) -> unit {
                 var i = 0
                 while true {
                     if i == n { return }
@@ -341,7 +341,7 @@ class LlvmSemanticsTest {
     fun shadowedVarParameterStillWritesBackParameter() {
         runs(
             """
-            act set(var n: i32) -> Unit {
+            act set(var n: i32) -> unit {
                 n = 7
                 if true {
                     val n = 99

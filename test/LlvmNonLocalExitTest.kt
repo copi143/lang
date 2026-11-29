@@ -16,7 +16,7 @@ class LlvmNonLocalExitTest {
         val src = """
             struct Point {x: i32, name: string}
             variant Err {boom}
-            act run(f: act() -> Unit) -> Unit { f() }
+            act run(f: act() -> unit) -> unit { f() }
             act bump(var p: Point) -> i32 or Err {
                 p.x = p.x + 10
                 p.name = "b"
@@ -40,7 +40,7 @@ class LlvmNonLocalExitTest {
         val src = """
             struct Point {x: i32, name: string}
             variant Err {boom}
-            act run(f: act() -> Unit) -> Unit { f() }
+            act run(f: act() -> unit) -> unit { f() }
             act bump(var p: Point) -> i32 or Err {
                 val local = p.name
                 p.x = p.x + 10
@@ -65,7 +65,7 @@ class LlvmNonLocalExitTest {
         // 非局部退出后两边都应各释放一次，b.text 的别名仍然有效。
         val src = """
             struct Box {text: string}
-            act run(f: act() -> Unit) -> Unit { f() }
+            act run(f: act() -> unit) -> unit { f() }
             act keep(b: Box) -> i32 {
                 val local = b.text
                 run({ -> return len(local) })
@@ -90,7 +90,7 @@ class LlvmNonLocalExitTest {
         // mid 被非局部退出展开，没有正常返回，因此它的 var 参数修改不提交。
         val src = """
             struct P {x: i32}
-            act mid(var q: P, f: act() -> Unit) -> Unit {
+            act mid(var q: P, f: act() -> unit) -> unit {
                 q.x = 100
                 f()
             }
@@ -112,7 +112,7 @@ class LlvmNonLocalExitTest {
     fun nonLocalReturnCommitsScalarVarWriteback() {
         val src = """
             variant Err {boom}
-            act run(f: act() -> Unit) -> Unit { f() }
+            act run(f: act() -> unit) -> unit { f() }
             act bump(var n: i32) -> i32 or Err {
                 n = n + 10
                 val v = n
@@ -132,8 +132,8 @@ class LlvmNonLocalExitTest {
     @Test
     fun nonLocalUnitReturnCommitsVarWriteback() {
         val src = """
-            act run(f: act() -> Unit) -> Unit { f() }
-            act bump(var n: i32) -> Unit {
+            act run(f: act() -> unit) -> unit { f() }
+            act bump(var n: i32) -> unit {
                 n = n + 10
                 run({ -> return })
             }
