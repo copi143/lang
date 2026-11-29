@@ -47,10 +47,86 @@ class CompletionTest {
         assertTrue("n" in labels)          // 局部绑定
         assertTrue("p" in labels)          // 局部绑定(构造器初始化)
         assertTrue("locate" in labels)     // 全局函数
-        assertTrue("S" in labels)          // struct 名
+        assertTrue("S" in labels)          // struct 名(构造器身份,表达式位照旧)
         assertTrue("print" in labels)      // 内建(BuiltinRegistry)
         assertTrue("val" in labels)        // 关键字
-        assertTrue("i32" in labels)        // 内建类型名
+        assertTrue("i32" !in labels)       // 表达式位不弹内建类型(类型位专属)
+    }
+
+    @Test
+    // 类型位收窄:注解位弹类型候选;数值族开放族只认精确档名(输入 i 不出现 i32/i64)。
+    fun typeContextOffersTypesAndNumericExactNamesOnly() {
+        val src = """
+            struct Pair {
+                a: i32,
+            }
+            fun pick(m: i32) -> i32 { return m }
+            act main -> i32 {
+                val a: i32
+                val b = i
+                val c: i32
+                return 0
+            }
+        """.trimIndent()
+        // 空前缀类型位(`val c: `):类型候选 + mut + 函数照旧;关键字收窄(不出 act 等)。
+        val atEmpty = LspTestFixture("completion-test").completeAfter("main.lm", src, "val c: ")
+        assertTrue("i32" in atEmpty, "类型位弹内建类型:$atEmpty")
+        assertTrue("Pair" in atEmpty, "用户类型在类型位弹:$atEmpty")
+        assertTrue("mut" in atEmpty, "类型位关键字 mut:$atEmpty")
+        assertTrue("act" !in atEmpty, "类型位关键字收窄(不出 act/break 等):$atEmpty")
+        assertTrue("pick" in atEmpty, "函数/绑定候选照旧(收窄只针对类型组):$atEmpty")
+
+        // 开放族前缀(`val a: i`):多档歧义不弹固定档;封闭集照常前缀匹配。
+        val atAnnot = LspTestFixture("completion-test").completeAfter("main.lm", src, "val a: i")
+        assertTrue("i32" !in atAnnot, "开放族前缀 i 不得弹固定档:$atAnnot")
+        assertTrue("isize" in atAnnot, "封闭集照常前缀匹配:$atAnnot")
+        assertTrue("is_ascii" in atAnnot, "非类型候选照旧:$atAnnot")
+
+        // 精确档名确认(`val a: i32`):弹 i32。
+        val atExact = LspTestFixture("completion-test").completeAfter("main.lm", src, "val a: i32")
+        assertTrue("i32" in atExact, "精确档名弹(确认):$atExact")
+
+        // 表达式位(`val b = i`):不弹任何内建类型。
+        val atExpr = LspTestFixture("completion-test").completeAfter("main.lm", src, "val b = i")
+        assertTrue("i32" !in atExpr, "表达式位不弹数值族:$atExpr")
+        assertTrue("isize" !in atExpr, "封闭集同样只在类型位:$atExpr")
+        assertTrue("is_ascii" in atExpr, "表达式位函数照旧:$atExpr")
+    }
+
+    @Test
+    // 类型位信号的覆盖面:as 转换位、fun 返回位、Addr[ 泛型实参位;lambda 体不判。
+    fun typeContextSignals() {
+        val withAddr = """
+            fun go(v: i32) -> i32 { return v }
+            act main -> i32 {
+                val a = 1 as i32
+                val p: Addr[i32]
+                return 0
+            }
+        """.trimIndent()
+        // as 位(`1 as i32`,前缀 i32):类型位——精确档名弹出(表达式位时类型组整体被剔)。
+        val atAs = LspTestFixture("completion-test").completeAfter("main.lm", withAddr, "1 as i32")
+        assertTrue("i32" in atAs, "as 位是类型位:$atAs")
+
+        // Addr[ 实参位(`Addr[i32`,前缀 i32):类型位。
+        val atAddr = LspTestFixture("completion-test").completeAfter("main.lm", withAddr, "Addr[i32")
+        assertTrue("i32" in atAddr, "Addr[ 泛型实参位是类型位:$atAddr")
+
+        // fun 返回位(`-> i32`,前缀 i32;箭头前是 `)`)是类型位。
+        val atRet = LspTestFixture("completion-test").completeAfter(
+            "main.lm",
+            "fun f() -> i32 \nact main -> i32 { return 0 }",
+            "-> i32",
+        )
+        assertTrue("i32" in atRet, "fun 返回位是类型位:$atRet")
+
+        // lambda 体(`{ x -> i`,前缀 i)不是类型位。
+        val atLambda = LspTestFixture("completion-test").completeAfter(
+            "main.lm",
+            "act main -> i32 { val f = { x -> i } ; return 0 }",
+            "{ x -> i",
+        )
+        assertTrue("isize" !in atLambda, "lambda 体是表达式位:$atLambda")
     }
 
     @Test

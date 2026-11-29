@@ -72,13 +72,32 @@ object Completion {
         val program = fe.program
         val checker = fe.checker
 
+        // 类型位判定(Plain 上下文):内建类型组候选只在类型上下文出现;
+        // 用户类型名兼构造器身份(表达式位 Name#{}/Name.variant),照旧两处弹。
+        val userTypeNames = userTypeNames(program)
+        val typeCtx = context is Context.Plain &&
+            isTypeContext(before, typeNames.toSet() + userTypeNames)
+
         val raw = when (context) {
-            is Context.Plain -> plainCandidates(program, line0, colU16)
+            is Context.Plain -> plainCandidates(program, line0, colU16).let { items ->
+                if (typeCtx) {
+                    // 类型位:关键字收窄到类型位词(mut;Addr 属类型候选组)。
+                    items.filter { it.kind != CompletionItemKind.Keyword || it.label == "mut" }
+                } else {
+                    // 表达式位:内建类型组不弹(输入 i 不出现 i32/i64/…)。
+                    items.filter { it.label !in typeNames }
+                }
+            }
+
             is Context.Dot -> dotCandidates(program, checker, context.receiver, line0, colU16)
             is Context.ColonColon -> colonColonCandidates(context.qualifier)
         }
         return raw
-            .filter { prefix.isEmpty() || it.label.startsWith(prefix) }
+            .filter { item ->
+                // 开放族(iN/uN/fN)只在精确等于档名时保留;封闭集照常前缀匹配。
+                prefix.isEmpty() ||
+                    item.label.startsWith(prefix) && (!isOpenNumeric(item.label) || item.label == prefix)
+            }
             .distinctBy { it.label }
             .sortedBy { it.label }
     }
@@ -214,6 +233,75 @@ object Completion {
         } else {
             emptyList()
         }
+
+    // ---------------------------------------------------------------- 类型位与候选分派
+
+    /** 用户类型名(类型位候选 + `[` 泛型实参消歧;与 plainCandidates 的类型声明收集同源)。 */
+    private fun userTypeNames(program: Program?): Set<String> =
+        program?.decls?.mapNotNull { d ->
+            when (d) {
+                is StructDecl -> d.name
+                is VariantTypeDecl -> d.name
+                is EnumDecl -> d.name
+                is ContractDecl -> d.name
+                is MarkDecl -> d.name
+                else -> null
+            }
+        }?.toSet() ?: emptySet()
+
+    /**
+     * 开放族(iN/uN/fN 数值梯子)候选:非空前缀只在**精确等于档名**时保留——
+     * 任意宽度下任何前缀枚举都是误导性采样(`i3` 之外 i320 同样合法,
+     * 弹 i32 暗示了不存在的东西);封闭集(bool/string/用户类型…)枚举即
+     * 全集,照常前缀匹配。`isize` 以 i 开头但非数值形态,属封闭集。
+     */
+    private fun isOpenNumeric(label: String): Boolean =
+        label.length >= 2 && label[0] in "iuf" && label.substring(1).all { it.isDigit() } &&
+            BuiltinTypes.parseWidth(label) != null
+
+    /**
+     * 光标前文本是否处于"类型位"(类型候选只在类型上下文出现)。
+     * 词法回扫,残缺安全;信号集第一版(宁漏勿错):
+     * - `:`(非 `::`):val/var/参数/struct 字段/enum 列注解位;
+     * - `as`/`as?`:转换目标位;
+     * - `->`(且紧前是 `)`):fun/act/def 声明返回位与 funType——lambda 体
+     *   同用 ARROW 但其前不是 `)`,被排除(match 箭头是独立 token `=>`);
+     * - `]`:`[N]T` 定长尺寸位之后(下标后不会跟名字输入,误给代价可忽略);
+     * - `[`:类型位链——紧前标识符是类型名 → 泛型实参位(`Addr[T]`/`Name[T]`),
+     *   是变量(下标)或 `=`/操作符(数组字面量)则非类型位;无标识符则递归
+     *   链判(`: [`、`[[]` 嵌套)。
+     *
+     * 已知边界(保守不判,后续期望驱动收窄):`or` 右侧(`T or E` 的 err 位
+     * ——or 也是值操作符,`x or 兜底值` 右侧是表达式)、`mut(`(类型与
+     * mut 表达式同形)、`(` 内 funType 参数位(与调用实参同形)。
+     */
+    private fun isTypeContext(before: String, typeNames: Set<String>): Boolean {
+        var i = before.length
+        while (i > 0 && before[i - 1].isWhitespace()) i--
+        if (i == 0) return false
+        val head = before.substring(0, i)
+        return when (val c = head.last()) {
+            ':' -> !(head.length >= 2 && head[head.length - 2] == ':')
+            ']' -> true
+            '?' -> head.dropLast(1).trimEnd().endsWith("as")
+            // `->` 返回位(尾字符是 >;比较 `a > ` 不以 -> 结尾被排除)。
+            '>' -> head.endsWith("->") && head.dropLast(2).trimEnd().endsWith(")")
+            '[' -> {
+                val prev = head.dropLast(1).trimEnd()
+                val ident = identBefore(prev)
+                when {
+                    ident != null -> ident in typeNames // Name[ :类型名 → 实参位;变量 → 下标
+                    prev.isEmpty() -> false
+                    else -> isTypeContext(prev, typeNames) // 链式起点递归(`: [`/`[[]`)
+                }
+            }
+
+            else -> {
+                val ident = identBefore(head) ?: return c == '['
+                ident == "as"
+            }
+        }
+    }
 
     // ---------------------------------------------------------------- 局部作用域(语法层)
 
