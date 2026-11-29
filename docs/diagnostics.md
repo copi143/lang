@@ -32,6 +32,9 @@
 
 | 编号 | slug | 默认 | 说明 |
 |---|---|---|---|
+| SYN-001 | layout-separator | Error | 语句分隔纪律:分号前后都必须有语句,同行语句之间必须有分号或换行 |
+| SYN-002 | layout-member-separator | Error | 声明层列表的成员之间必须用逗号分隔(换行不是分隔符) |
+| SYN-003 | layout-trailing-comma | Error | 尾逗号纪律:单行书写禁尾逗号,闭合括号独立一行必须以尾逗号收束 |
 | EFF-001 | short-circuit-effect | Error | `&&`/`\|\|` 的右操作数含副作用,可能被短路跳过;条件副作用应写成 if 形态 |
 | EFF-002 | sibling-effect | Warning | 同一值运算并列组合了多个副作用;建议一行一个,先 val 绑定各效果再组合 |
 

@@ -3,6 +3,7 @@ package lumos.standard.parse
 import lumos.ast.*
 import lumos.shared.diag.Category
 import lumos.shared.diag.DiagnosticBag
+import lumos.shared.diag.LintSettings
 import lumos.shared.diag.Span
 import lumos.shared.fs.FileSystem
 import lumos.shared.fs.RealFileSystem
@@ -28,9 +29,10 @@ object Load {
         diagnostics: DiagnosticBag,
         lenient: Boolean = false,
         fs: FileSystem = RealFileSystem(),
+        lint: LintSettings = LintSettings(),
     ): Program {
         val entry = Path.of(fileName).toAbsolutePath().normalize()
-        val ctx = Loader(diagnostics, lenient, fs)
+        val ctx = Loader(diagnostics, lenient, fs, lint)
         if (fs.open(entry)?.isDir ?: false) {
             // 清单 src=目录:入口文件 = 目录中的 main.lm(名字约定,缺失点名),
             // 目录是它的互见环境;其余成员的 main 私有(不冲突)。
@@ -74,6 +76,7 @@ object Load {
         private val diagnostics: DiagnosticBag,
         private val lenient: Boolean,
         private val fs: FileSystem = RealFileSystem(), // 默认真实文件系统，测试可注入
+        private val lint: LintSettings = LintSettings(),
     ) {
         private val done = LinkedHashMap<String, ParsedFile>()
         private val visiting = mutableSetOf<String>()
@@ -104,7 +107,7 @@ object Load {
                     return null
                 }
             }
-            val parsed = Parse.parse(text, key, diagnostics, lenient)
+            val parsed = Parse.parse(text, key, diagnostics, lenient, lint)
             val index = if (isEntry) 0 else nextIndex++
             val prefix = if (isEntry) "" else "m$index$"
             // 依赖相对路径以入口所在目录为基准;入口可只存在于内存/overlay(不要求磁盘存在)。

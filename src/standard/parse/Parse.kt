@@ -5,6 +5,7 @@ import lumos.parse.LumosParser
 import lumos.standard.ast.Program
 import lumos.shared.diag.Category
 import lumos.shared.diag.DiagnosticBag
+import lumos.shared.diag.LintSettings
 import lumos.shared.diag.Span
 import org.antlr.v4.runtime.*
 
@@ -13,7 +14,13 @@ object Parse {
      * @param lenient 为 true 时不因诊断抛出:ANTLR 错误恢复仍产出(残缺)树,
      * 供 LSP 补全等需要容错消费方的场景；编译主路径保持失败即中止。
      */
-    fun parse(source: String, fileName: String, diagnostics: DiagnosticBag, lenient: Boolean = false): Program {
+    fun parse(
+        source: String,
+        fileName: String,
+        diagnostics: DiagnosticBag,
+        lenient: Boolean = false,
+        lint: LintSettings = LintSettings(),
+    ): Program {
         val lexer = LumosLexer(CharStreams.fromString(source, fileName))
         val tokens = CommonTokenStream(lexer)
         val parser = LumosParser(tokens)
@@ -50,7 +57,7 @@ object Parse {
         parser.addErrorListener(listener)
         val tree = parser.program()
         QuotedNameCheck.check(tokens, diagnostics)
-        LayoutCheck.check(tree, tokens, diagnostics)
+        LayoutCheck.check(tree, tokens, diagnostics, lint)
         if (!lenient) diagnostics.check()
         return AstBuilder().build(tree)
     }

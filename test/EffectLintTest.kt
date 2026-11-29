@@ -291,10 +291,69 @@ class EffectLintTest {
     fun diagCodes() {
         assertEquals("EFF-001", Diag.ShortCircuitEffect.code)
         assertEquals("EFF-002", Diag.SiblingEffect.code)
+        assertEquals("SYN-003", Diag.LayoutTrailingComma.code)
         assertEquals(Diag.ShortCircuitEffect.slug, Diag.bySlug("short-circuit-effect")?.slug)
         val ds = diagnosticsOf(siblingSrc)
         val sib = ds.first { it.message.contains("建议一行一个") }
         assertEquals("EFF-002", sib.code)
         assertTrue(sib.toString().contains("[EFF-002]"), sib.toString())
+    }
+
+    // ---- 布局与分隔(格式强制可调,默认 Error;SYN-001~003) ----
+
+    private val layoutSrc = """
+        variant Err {
+            bad,
+            timeout
+        }
+        act main -> i32 { return 0 }
+    """
+
+    @Test
+    fun layoutTrailingCommaDefaultError() {
+        val ds = diagnosticsOf(layoutSrc)
+        val lay = ds.filter { it.code == "SYN-003" }
+        assertEquals(1, lay.size, ds.joinToString("\n") { it.toString() })
+        assertEquals(Severity.Error, lay[0].severity)
+        assertTrue(lay[0].message.contains("尾逗号"))
+    }
+
+    @Test
+    fun layoutTrailingCommaWarningLevel() {
+        val ds = diagnosticsOf(
+            layoutSrc,
+            LintSettings().with("layout-trailing-comma", LintLevel.Warning)!!,
+        )
+        val lay = ds.filter { it.code == "SYN-003" }
+        assertEquals(1, lay.size)
+        assertEquals(Severity.Warning, lay[0].severity)
+    }
+
+    @Test
+    fun layoutTrailingCommaIgnore() {
+        // Ignore:布局诊断不报告,AST 合法,编译照常产出。
+        val ds = diagnosticsOf(
+            layoutSrc,
+            LintSettings().with("layout-trailing-comma", LintLevel.Ignore)!!,
+        )
+        assertTrue(ds.none { it.code == "SYN-003" }, ds.joinToString("\n") { it.toString() })
+    }
+
+    @Test
+    // 规则独立开关:关掉尾逗号不影响分隔纪律的默认报错。
+    fun layoutRulesIndependent() {
+        val ds = diagnosticsOf(
+            """
+            variant Err {
+                bad
+                timeout
+            }
+            act main -> i32 { return 0 }
+            """,
+            LintSettings().with("layout-trailing-comma", LintLevel.Ignore)!!,
+        )
+        // 成员间无逗号 → layout-member-separator(SYN-002)仍报错
+        assertTrue(ds.any { it.code == "SYN-002" && it.message.contains("必须用逗号分隔") }, ds.joinToString("\n") { it.toString() })
+        assertTrue(ds.none { it.code == "SYN-003" })
     }
 }

@@ -113,7 +113,7 @@ class Compiler(val lint: LintSettings = LintSettings()) {
 
     private fun prepareCore(source: String, fileName: String, fs: FileSystem = RealFileSystem()): PreparedCore {
         val diagnostics = DiagnosticBag()
-        val program = Load.load(source, fileName, diagnostics, fs = fs)
+        val program = Load.load(source, fileName, diagnostics, fs = fs, lint = lint)
         return prepareFromProgram(program, diagnostics)
     }
 

@@ -28,6 +28,19 @@ enum class Diag(
         Category.Effect, 2, "sibling-effect", LintLevel.Warning,
         "同一值运算并列组合了多个副作用;建议一行一个,先 val 绑定各效果再组合",
     ),
+    // ---- 语法(SYN):布局与分隔(LayoutCheck;格式强制可调,默认 Error) ----
+    LayoutStmtSeparator(
+        Category.Syntax, 1, "layout-separator", LintLevel.Error,
+        "语句分隔纪律:分号前后都必须有语句,同行语句之间必须有分号或换行",
+    ),
+    LayoutMemberSeparator(
+        Category.Syntax, 2, "layout-member-separator", LintLevel.Error,
+        "声明层列表的成员之间必须用逗号分隔(换行不是分隔符)",
+    ),
+    LayoutTrailingComma(
+        Category.Syntax, 3, "layout-trailing-comma", LintLevel.Error,
+        "尾逗号纪律:单行书写禁尾逗号,闭合括号独立一行必须以尾逗号收束",
+    ),
     ;
 
     /** 显示编号:大类助记-三位序号(严重度中性——可调整诊断的级别随 --lint 走)。 */
@@ -36,5 +49,20 @@ enum class Diag(
     companion object {
         /** slug → 条目(--lint 开关名与注册表的对照点)。 */
         fun bySlug(slug: String): Diag? = entries.firstOrNull { it.slug == slug }
+    }
+}
+
+/** 诊断规则发射:按 --lint 覆盖解析生效级别(Ignore 不发射),编号随诊断透传。 */
+fun DiagnosticBag.report(diag: Diag, span: Span, message: String, lint: LintSettings): Boolean {
+    val level = lint.levelOf(diag)
+    return when (level) {
+        LintLevel.Ignore -> false
+        LintLevel.Warning -> {
+            warning(diag.category, span, message, code = diag.code); true
+        }
+
+        LintLevel.Error -> {
+            error(diag.category, span, message, code = diag.code); true
+        }
     }
 }
