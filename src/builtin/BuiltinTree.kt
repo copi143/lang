@@ -29,9 +29,8 @@ object BuiltinTree {
             }
             m[segments] = sema
         }
-        // 错误变体(as?/parse 的内建错误类型；注入为普通 variant)。
-        m[path("types.err.CastErr")] = SemaType.Variant("CastErr")
-        m[path("types.err.ParseErr")] = SemaType.Variant("ParseErr")
+        // 错误 variant(名录派生:%%types.err.* 全员可达,含 MapErr)。
+        for (e in BuiltinErrors.all) m[path("types.err.${e.name}")] = SemaType.Variant(e.name)
         m
     }
 

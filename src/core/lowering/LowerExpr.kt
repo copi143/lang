@@ -430,7 +430,7 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
                 builder.emit(LowLoad(v, outSlot, okTy))
                 LV(v, false) to recvTy.value
             },
-            err = { LV(LowConstInt(0, LowI32), false) to SemaType.Variant("MapErr") },
+            err = { LV(LowConstInt(0, LowI32), false) to SemaType.Variant(lumos.builtin.BuiltinErrors.MAP) },
         )
         return LV(result, true)
     }
@@ -1148,7 +1148,7 @@ internal fun CoreToLow.FunctionLowering.lowerFallibleCast(expr: CoreCastExpr): L
             LV(conv, false) to dstSema
         },
         // CastErr 是 flat 单变体:错误载荷即行号常量 0(overflow)。
-        err = { LV(LowConstInt(0, LowI32), false) to SemaType.Variant("CastErr") },
+        err = { LV(LowConstInt(0, LowI32), false) to SemaType.Variant(lumos.builtin.BuiltinErrors.CAST) },
     )
     return LV(result, true)
 }

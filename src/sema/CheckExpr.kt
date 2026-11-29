@@ -594,7 +594,7 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
         // Map 读下标:返回 V or MapErr(缺失经 or 机制处理;键型期望)。
         val key = expr(expr.index, expected = recv.key)
         expect(expr.index.span, recv.key, key)
-        return SemaType.Or(recv.value, SemaType.Variant("MapErr"))
+        return SemaType.Or(recv.value, SemaType.Variant(lumos.builtin.BuiltinErrors.MAP))
     }
     expect(expr.index.span, SemaType.I32, expr(expr.index, expected = SemaType.I32))
     return if (recv !is SemaType.Array && recv != SemaType.Str) {
@@ -1394,7 +1394,7 @@ internal fun Check.castFallible(expr: CastExpr, from: SemaType, to: SemaType): S
         )
         return to
     }
-    return SemaType.Or(to, SemaType.Variant("CastErr"))
+    return SemaType.Or(to, SemaType.Variant(lumos.builtin.BuiltinErrors.CAST))
 }
 
 /** as/to/bitcast 与转换语义分类的一致性:分类见 [ConversionClassify] 与 docs/conversions.md。 */

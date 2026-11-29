@@ -140,25 +140,15 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
         fileManifest = p.fileManifest
         manifestPreludes = p.manifestPreludes
         manifestPreludeErrors = p.manifestPreludeErrors
-        // 注入 CastErr(as? 的错误类型;保留名,用户同名声明会被重复检查拦截)。
+        // 注入内建错误 variant(名录派生;保留名,用户同名声明会被重复检查拦截)。
         val program = p.copy(
-            decls = listOf<Decl>(
+            decls = lumos.builtin.BuiltinErrors.all.map<lumos.builtin.BuiltinErrors.Decl, Decl> {
                 VariantTypeDecl(
-                    "CastErr",
-                    listOf(VariantDecl("overflow", null, Span.none)),
+                    it.name,
+                    listOf(VariantDecl(it.variant, null, Span.none)),
                     Span.none
-                ),
-                VariantTypeDecl(
-                    "ParseErr",
-                    listOf(VariantDecl("invalid", null, Span.none)),
-                    Span.none
-                ),
-                VariantTypeDecl(
-                    "MapErr",
-                    listOf(VariantDecl("missing", null, Span.none)),
-                    Span.none
-                ),
-            ) + p.decls
+                )
+            } + p.decls
         )
         // 预导入物化:内建符号进函数名录(用户同名声明 = shadow 覆盖,
         // 真内建经 %% 路径恒可达——符号本体在 BuiltinFuncs/BuiltinTree)。

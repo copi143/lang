@@ -274,7 +274,7 @@ private val simpleBuiltinSigs: Map<String, Triple<List<SemaType>, SemaType, Stri
     "ends_with" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, "（string, string）"),
     "find" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.I32, "（string, string）"),
     "contains" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, "（string, string）"),
-    "parse" to Triple(listOf(SemaType.Str), SemaType.Or(SemaType.I32, SemaType.Variant("ParseErr")), ""),
+    "parse" to Triple(listOf(SemaType.Str), SemaType.Or(SemaType.I32, SemaType.Variant(lumos.builtin.BuiltinErrors.PARSE)), ""),
 )
 
 /** 特判内建的检查处理器表:按函数名分派，消除 when(name) 字符串特判。 */

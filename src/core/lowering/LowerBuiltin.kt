@@ -326,7 +326,7 @@ private fun CoreToLow.FunctionLowering.lowerParseBuiltin(arg: CoreExpr, call: Co
             LV(v, false) to SemaType.I32
         },
         // 失败构造 invalid(flat tag 0)。
-        err = { LV(LowConstInt(0, LowI32), false) to SemaType.Variant("ParseErr") },
+        err = { LV(LowConstInt(0, LowI32), false) to SemaType.Variant(lumos.builtin.BuiltinErrors.PARSE) },
     )
     return LV(result, true)
 }

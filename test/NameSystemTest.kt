@@ -44,6 +44,18 @@ class NameSystemTest : LumosTest() {
     }
 
     @Test
+    // 错误 variant 路径全员可达(名录派生;MapErr 曾经缺席树)。
+    fun builtinErrorPathsResolve() = this run """
+    act main() -> i32 {
+        val c: %%types.err.CastErr = CastErr.overflow
+        val p: %%types.err.ParseErr = ParseErr.invalid
+        val m: %%types.err.MapErr = MapErr.missing
+        print(0)
+        return 0
+    }
+    """ expect "0\n"
+
+    @Test
     fun builtinPathErrors() {
         this run "act main() -> i32 { val a: %%types.num.i032 = 1 ; return 0 }" compile "%% 路径不存在:types.num.i032"
         this run "act main() -> i32 { print(%%num.pow(2, 3)) ; return 0 }" compile "%% 路径不存在:num.pow"

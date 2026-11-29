@@ -72,7 +72,7 @@ object BuiltinFuncs {
             SimpleSpec(listOf(str, str), SemaType.Bool, "(string, string)")),
         Decl(f(listOf(SemaType.Array(i32), i32, i32), SemaType.Array(i32)), path("array.slice")),
         Decl(f(listOf(str), i32), path("text.parse"),
-            SimpleSpec(listOf(str), SemaType.Or(i32, SemaType.Variant("ParseErr")), "")),
+            SimpleSpec(listOf(str), SemaType.Or(i32, SemaType.Variant(BuiltinErrors.PARSE)), "")),
         Decl(f(listOf(SemaType.Array(i32), SemaType.Array(i32)), SemaType.Array(i32)), path("array.concat")),
         Decl(f(listOf(str), SemaType.Array(i32)), path("text.bytes"),
             SimpleSpec(listOf(str), SemaType.Array(i32), "")),
