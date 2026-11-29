@@ -17,13 +17,13 @@ class DiagnosticBag {
 
     private fun resolveFile(fileName: String?): String? = fileName ?: fileStack.lastOrNull()
 
-    fun error(category: Category, span: Span, message: String, fileName: String? = null) {
-        all += Diagnostic(span, message, Severity.Error, category, resolveFile(fileName))
+    fun error(category: Category, span: Span, message: String, fileName: String? = null, code: String? = null) {
+        all += Diagnostic(span, message, Severity.Error, category, resolveFile(fileName), code)
         hasErrors = true
     }
 
-    fun warning(category: Category, span: Span, message: String, fileName: String? = null) {
-        all += Diagnostic(span, message, Severity.Warning, category, resolveFile(fileName))
+    fun warning(category: Category, span: Span, message: String, fileName: String? = null, code: String? = null) {
+        all += Diagnostic(span, message, Severity.Warning, category, resolveFile(fileName), code)
     }
 
     fun check() {

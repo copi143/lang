@@ -4,6 +4,7 @@ import lumos.builtin.BuiltinTypes
 import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
+import lumos.shared.diag.Diag
 import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.LintSettings
 import lumos.shared.diag.LintLevel
@@ -513,15 +514,18 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
         return r to c
     }
 
-    /** 效果规则诊断:按开关级别发射(Ignore 不发射);返回是否已发射。 */
-    internal fun reportEffectLint(level: LintLevel, span: Span, message: String): Boolean = when (level) {
-        LintLevel.Ignore -> false
-        LintLevel.Warning -> {
-            diagnostics.warning(Category.Effect, span, message); true
-        }
+    /** 诊断规则发射:按 --lint 覆盖解析生效级别(Ignore 不发射),编号随诊断透传。 */
+    internal fun reportDiag(diag: Diag, span: Span, message: String): Boolean {
+        val level = lint.levelOf(diag)
+        return when (level) {
+            LintLevel.Ignore -> false
+            LintLevel.Warning -> {
+                diagnostics.warning(diag.category, span, message, code = diag.code); true
+            }
 
-        LintLevel.Error -> {
-            diagnostics.error(Category.Effect, span, message); true
+            LintLevel.Error -> {
+                diagnostics.error(diag.category, span, message, code = diag.code); true
+            }
         }
     }
 

@@ -4,25 +4,18 @@ package lumos.shared.diag
 enum class LintLevel { Error, Warning, Ignore }
 
 /**
- * 效果风格的可开关诊断(--lint <rule>=<level>,级别 error|warning|ignore):
- *
- * - shortCircuitEffect(默认 Error):`&&`/`||` 的右操作数含副作用——条件副作用
- *   可能被短路跳过,语义意外类;必须写成 if 形态(条件副作用显式化)。
- * - siblingEffect(默认 Warning):同一值运算里并列组合多个副作用(二元运算
- *   两侧/调用实参并列)——可读性类;建议一行一个效果,先 val 绑定再组合。
- *
- * 豁免(两规则都不覆盖):管道嵌套(print(do_a())——数据流即嵌套)、每路径
- * 单效果(if 分支互斥)、or 链(错误路径的条件性是契约中心)、纯调用组合。
+ * 可调整诊断的开关集合(--lint <slug>=<level>):slug 对应注册表 [Diag] 条目,
+ * 未覆盖的 slug 用注册表默认级别。大多数诊断可调整;Ignore = 不报告且不阻断
+ * 编译(Error 级被下调时,被污染的类型经既有恢复通道继续)。
  */
-data class LintSettings(
-    val shortCircuitEffect: LintLevel = LintLevel.Error,
-    val siblingEffect: LintLevel = LintLevel.Warning,
-) {
-    /** --lint 规则名 → 字段;未知规则返回 null(调用方报用法错误)。 */
-    fun with(rule: String, level: LintLevel): LintSettings? = when (rule) {
-        "short-circuit-effects" -> copy(shortCircuitEffect = level)
-        "sibling-effects" -> copy(siblingEffect = level)
-        else -> null
+data class LintSettings(val levels: Map<String, LintLevel> = emptyMap()) {
+    /** 生效级别:显式覆盖优先,否则注册表默认。 */
+    fun levelOf(diag: Diag): LintLevel = levels[diag.slug] ?: diag.default
+
+    /** --lint <slug>=<level>:未知 slug/级别返回 null(调用方报用法错误)。 */
+    fun with(slug: String, level: LintLevel): LintSettings? {
+        if (Diag.bySlug(slug) == null) return null
+        return copy(levels = levels + (slug to level))
     }
 
     companion object {

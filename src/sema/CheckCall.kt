@@ -4,6 +4,7 @@ import lumos.builtin.BuiltinTree
 import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
+import lumos.shared.diag.Diag
 import lumos.shared.diag.LintLevel
 import lumos.shared.diag.Span
 import kotlin.collections.*
@@ -17,11 +18,11 @@ import kotlin.collections.*
  *  (一行一个效果:先 val 绑定各效果再传参;单效果实参/管道嵌套不点名)。 */
 internal fun Check.evalCallArgs(args: List<StandardExpr>, span: Span) {
     val counts = args.map { arg -> probeEffects { expr(arg) }.second }
-    if (counts.count { it >= 1 } >= 2 && actEffectsLegal && lint.siblingEffect != LintLevel.Ignore) {
+    if (counts.count { it >= 1 } >= 2 && actEffectsLegal) {
         val key = "${currentFileKey ?: ""}:${span.line}"
         if (siblingWarned.add(key)) {
-            reportEffectLint(
-                lint.siblingEffect, span,
+            reportDiag(
+                Diag.SiblingEffect, span,
                 "同一调用并列了 ${counts.sum()} 个副作用实参,建议一行一个:先 val 绑定各效果再传参",
             )
         }
@@ -637,11 +638,11 @@ internal fun Check.directCall(
         previous.writes.addAll(access.writes)
     }
     // 实参兄弟效果:≥2 个含副作用的实参并列 → 建议一行一个(先 val 绑定再传参)。
-    if (argEffectCounts.count { it >= 1 } >= 2 && actEffectsLegal && lint.siblingEffect != LintLevel.Ignore) {
+    if (argEffectCounts.count { it >= 1 } >= 2 && actEffectsLegal) {
         val key = "${currentFileKey ?: ""}:${expr.span.line}"
         if (siblingWarned.add(key)) {
-            reportEffectLint(
-                lint.siblingEffect, expr.span,
+            reportDiag(
+                Diag.SiblingEffect, expr.span,
                 "同一调用并列了 ${argEffectCounts.sum()} 个副作用实参,建议一行一个:先 val 绑定各效果再传参",
             )
         }

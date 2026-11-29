@@ -27,9 +27,9 @@ fun main(args: Array<String>) {
         }
     }
     val opts = Args.parse(args) ?: run {
-        System.err.println("usage: lumos [--emit-llvm] [--lint <rule>=<level>] [-o out] <file>")
-        System.err.println("  --lint short-circuit-effects=error|warning|ignore  (默认 error)")
-        System.err.println("  --lint sibling-effects=error|warning|ignore        (默认 warning)")
+        System.err.println("usage: lumos [--emit-llvm] [--lint <slug>=<level>] [-o out] <file>")
+        System.err.println("  --lint short-circuit-effect=error|warning|ignore  (默认 error)")
+        System.err.println("  --lint sibling-effect=error|warning|ignore        (默认 warning)")
         exitProcess(2)
     }
     try {

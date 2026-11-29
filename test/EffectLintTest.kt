@@ -3,6 +3,7 @@ package lumos
 import lumos.entry.Compiler
 import lumos.shared.diag.Category
 import lumos.shared.diag.CompileError
+import lumos.shared.diag.Diag
 import lumos.shared.diag.Diagnostic
 import lumos.shared.diag.LintLevel
 import lumos.shared.diag.LintSettings
@@ -69,7 +70,7 @@ class EffectLintTest {
     fun shortCircuitGateWarningLevel() {
         val ds = diagnosticsOf(
             gateSrc,
-            LintSettings(shortCircuitEffect = LintLevel.Warning),
+            LintSettings().with("short-circuit-effect", LintLevel.Warning)!!,
         )
         val gate = ds.filter { it.message.contains("短路跳过") }
         assertEquals(1, gate.size)
@@ -80,7 +81,7 @@ class EffectLintTest {
     fun shortCircuitGateIgnore() {
         val ds = diagnosticsOf(
             gateSrc,
-            LintSettings(shortCircuitEffect = LintLevel.Ignore),
+            LintSettings().with("short-circuit-effect", LintLevel.Ignore)!!,
         )
         assertTrue(ds.none { it.message.contains("短路跳过") }, ds.joinToString("\n") { it.toString() })
     }
@@ -148,7 +149,7 @@ class EffectLintTest {
     fun siblingErrorLevel() {
         val ds = diagnosticsOf(
             siblingSrc,
-            LintSettings(siblingEffect = LintLevel.Error),
+            LintSettings().with("sibling-effect", LintLevel.Error)!!,
         )
         val sib = ds.filter { it.message.contains("建议一行一个") }
         assertEquals(1, sib.size)
@@ -159,7 +160,7 @@ class EffectLintTest {
     fun siblingIgnore() {
         val ds = diagnosticsOf(
             siblingSrc,
-            LintSettings(siblingEffect = LintLevel.Ignore),
+            LintSettings().with("sibling-effect", LintLevel.Ignore)!!,
         )
         assertTrue(ds.none { it.message.contains("建议一行一个") })
     }
@@ -270,7 +271,7 @@ class EffectLintTest {
         assertTrue(ds.none { it.category == Category.Effect }, ds.joinToString("\n") { it.toString() })
     }
 
-    // ---- 开关解析 ----
+    // ---- 开关解析与编号 ----
 
     @Test
     fun lintSettingsParsing() {
@@ -278,9 +279,22 @@ class EffectLintTest {
         assertEquals(LintLevel.Warning, LintSettings.parseLevel("warning"))
         assertEquals(LintLevel.Ignore, LintSettings.parseLevel("ignore"))
         assertEquals(null, LintSettings.parseLevel("off"))
-        val s = LintSettings().with("sibling-effects", LintLevel.Error)
-        assertEquals(LintLevel.Error, s?.siblingEffect)
-        assertEquals(LintLevel.Error, s?.shortCircuitEffect)
+        val s = LintSettings().with("sibling-effect", LintLevel.Error)
+        assertEquals(LintLevel.Error, s?.levelOf(Diag.SiblingEffect))
+        // 未覆盖的 slug 用注册表默认
+        assertEquals(LintLevel.Error, s?.levelOf(Diag.ShortCircuitEffect))
         assertEquals(null, LintSettings().with("unknown-rule", LintLevel.Error))
+    }
+
+    @Test
+    // 编号注册表:严重度中性的 大类助记-序号 形态;诊断透传编号。
+    fun diagCodes() {
+        assertEquals("EFF-001", Diag.ShortCircuitEffect.code)
+        assertEquals("EFF-002", Diag.SiblingEffect.code)
+        assertEquals(Diag.ShortCircuitEffect.slug, Diag.bySlug("short-circuit-effect")?.slug)
+        val ds = diagnosticsOf(siblingSrc)
+        val sib = ds.first { it.message.contains("建议一行一个") }
+        assertEquals("EFF-002", sib.code)
+        assertTrue(sib.toString().contains("[EFF-002]"), sib.toString())
     }
 }

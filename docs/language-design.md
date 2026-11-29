@@ -425,7 +425,7 @@ lumos 拒绝 Rust 式单一 `unsafe` 关键字——模糊 unsafe 下审计不�
 
 中间层状态：函数体在 surface Check 和声明级布局之后进入独立的 Core AST（`src/ast/core/CoreAst.kt`），由 `Desugar` 去掉括号/`as Result` 等纯表达式包装，`CoreEval` 解释执行 def 的编译期调用点/常量引用，`LowerFor` 把 `for` 下降成带作用域的 `while`，`Anf` 做 let 规范化并显式化值流，`LowerIf` 把表达式形式的 `if` 下降成临时变量和 `CoreMultiBranch`，`FlattenBranches` 把嵌套的多分支链合并成扁平结构，`LowerMatch` 把 `match` 也下降成 `CoreMultiBranch`，`LowerCatch` 把 `or` / `fail` 下降成显式 tag 检查和失败出口，`Monomorphize` 展开泛型模板并解析契约身份分派，`Stackify` 做栈化决策（不逃逸的纯标量聚合打 `stackSlot` 标记，`-Xno-stackify` 可关；逃逸白名单由 CoreVerifier 契约验证，栈化开关两态的差分锁定行为等价），`CoreOwnership` 在 Core 上统一执行末次使用、失败回滚与唯一性分析（三投影共享宿主状态），`CoreVerifier` 按阶段契约验证内部不变量，LLVM 后端只消费 Low（经 `CoreToLow -> LowCheck -> LowToLlvm`；栈化执行与字段访问的布局透明化内联都在 CoreToLow）。Core 在下降前仍保留 `for`、`if` 表达式、`match`、`or` / `fail` 和 lambda 等高层节点；最终 Core 中 `for` / `if` / `match` / `or` / `fail` 已被下降成 `while`、`CoreMultiBranch` 和 `CoreExitStmt`，lambda 的下降属于未实施项，详见 [Core AST 与去糖](core-ast.md) 与 [编译器分层](compiler-layers.md)。
 
-编译诊断带类别与严重级别：输出格式为 `行:列: 类别: 消息`（警告为 `行:列: 警告(类别): 消息`），类别有语法、名称、类型、效果、错误处理（or/Result/fail/as Result）、别名（val/var/mut/COW/写回）、字符（char/string 标量模型）、未实现（核心子集限制）八种；`Warning` 级别已在同型 `as`（未承担约束或物化）与 `@inline`（本次未内联）上使用。
+编译诊断带类别与严重级别，并按[诊断编号索引](diagnostics.md)细分编号(大类助记-序号,严重度中性,--lint 按 slug 可调):输出格式为 `行:列: 类别: 消息`（警告为 `行:列: 警告(类别): 消息`），类别有语法、名称、类型、效果、错误处理（or/Result/fail/as Result）、别名（val/var/mut/COW/写回）、字符（char/string 标量模型）、未实现（核心子集限制）八种；`Warning` 级别已在同型 `as`（未承担约束或物化）与 `@inline`（本次未内联）上使用。
 
 已实现的 `use` 装载包括相对路径规范形、左别名/省略别名、`pub` 转发、通配与模式改名、目录导入生成的虚拟模块、同一文件只装载一次、环屏蔽与自环拒绝，以及非入口文件 `main` 保留为私有函数；字符/字符串已按标量语义定案并实现（`char` 为标量值，`string` 的 `len`/下标/迭代以标量为单位，字节访问经由 `bytes()` 副本，`chr`/`str`/`is_ascii` 显式构造与判断，非法编码一律 trap），相关测试见 [字符与字符串操作](char-ops.md)；mark 已有运行时擦除和只能 val 使用的测试。
 

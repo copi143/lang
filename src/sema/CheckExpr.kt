@@ -3,6 +3,7 @@ package lumos.sema
 import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
+import lumos.shared.diag.Diag
 import lumos.shared.diag.LintLevel
 import lumos.shared.diag.Span
 import java.math.BigInteger
@@ -687,13 +688,11 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
     // 兄弟效果(可读性):值运算的两侧并列组合副作用 → 建议一行一个,先 val
     // 绑定各效果再组合。&&/|| 不在此列(右侧条件性由短路门按语义意外点名);
     // 每行至多一条(嵌套组合不重复点名),fun/def 语境的 act 效果已被硬错覆盖。
-    if (expr.op !in setOf(BinOp.And, BinOp.Or) && lEffects >= 1 && rEffects >= 1 &&
-        actEffectsLegal && lint.siblingEffect != LintLevel.Ignore
-    ) {
+    if (expr.op !in setOf(BinOp.And, BinOp.Or) && lEffects >= 1 && rEffects >= 1 && actEffectsLegal) {
         val key = "${currentFileKey ?: ""}:${expr.span.line}"
         if (siblingWarned.add(key)) {
-            reportEffectLint(
-                lint.siblingEffect, expr.span,
+            reportDiag(
+                Diag.SiblingEffect, expr.span,
                 "同一表达式组合了 ${lEffects + rEffects} 个副作用,建议一行一个:先 val 绑定各效果再组合",
             )
         }
@@ -795,9 +794,9 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
             // 短路门:右操作数含副作用可能被短路跳过(act 语境;fun/def 语境的
             // act 效果已被"fun 不能调用 act"硬错覆盖,不重复点名)。条件副作用
             // 显式化为 if 形态;已点名的效果不再向上传播(每效果至多诊断一次)。
-            if (rEffects > 0 && actEffectsLegal && lint.shortCircuitEffect != LintLevel.Ignore) {
-                val fired = reportEffectLint(
-                    lint.shortCircuitEffect, expr.right.span,
+            if (rEffects > 0 && actEffectsLegal) {
+                val fired = reportDiag(
+                    Diag.ShortCircuitEffect, expr.right.span,
                     "&&/|| 的右操作数含副作用,可能被短路跳过;条件副作用请写成 if 形态(如 val x = if (c) b() else false)",
                 )
                 if (fired && effectProbe.isNotEmpty()) effectProbe[effectProbe.size - 1] -= rEffects

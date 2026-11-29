@@ -40,28 +40,28 @@ enum class Severity(val label: String) { Error("错误"), Warning("警告") }
  * 诊断类别。类别是面向使用者的稳定归类，不等于内部检查阶段；
  * 同一文件、同一阶段可能报告多种类别。
  */
-enum class Category(val label: String) {
+enum class Category(val label: String, val prefix: String) {
     /** 语句与表达式的结构规则、模块装载与语法错误。 */
-    Syntax("语法"),
+    Syntax("语法", "SYN"),
 
     /** 名字的定义、解析与可见性。 */
-    Name("名称"),
+    Name("名称", "NAM"),
 
     /** 类型不匹配、运算与转换的合法性、内建调用签名。 */
-    Type("类型"),
+    Type("类型", "TYP"),
 
-    /** fun/act 颜色与副作用约束。 */
-    Effect("效果"),
+    /** fun/act 颜色与副作用约束(含能力域/env/效果风格开关)。 */
+    Effect("效果", "EFF"),
 
     /** T or E 返回契约、Result、or/fail/wrap/match。 */
-    Result("错误处理"),
+    Result("错误处理", "RES"),
 
     /** val/var/mut 绑定种类、别名排他与 COW、标记、写回实参。 */
-    Alias("别名"),
+    Alias("别名", "ALI"),
 
     /** char/string 的标量模型与构造校验。 */
-    Char("字符"),
+    Char("字符", "CHR"),
 
     /** 核心子集尚未覆盖的能力限制。 */
-    Unimplemented("未实现"),
+    Unimplemented("未实现", "LIM"),
 }
