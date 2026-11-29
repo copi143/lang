@@ -17,8 +17,8 @@ import java.nio.file.Path
  * (协议走 stdout,stderr 不干扰)。
  *
  * 装载策略由调用方传参:[lenient] 把语法错误降级到声明粒度(其余声明的
- * sema 照常,依赖文件语法错误不再让整条装载链缺阵);[overlay] 提供编辑器
- * 打开文档的内容覆盖,磁盘行为不受影响。
+ * sema 照常,依赖文件语法错误不再让整条装载链缺阵);[fs] 决定内容来源
+ * (LSP 传分层文件系统:打开文档在内存层、未打开的依赖回落磁盘)。
  */
 internal class FrontendOutcome(
     /** 装载产物;null 表示树残缺到无法装载。 */
@@ -33,12 +33,11 @@ internal fun tryFrontend(
     text: String,
     fileName: String,
     bag: DiagnosticBag,
-    overlay: (Path) -> String? = { null },
     lenient: Boolean = false,
-    fs: FileSystem = InMemoryFileSystem(), // LSP 默认用内存 FS，overlay 作为内容源
+    fs: FileSystem = InMemoryFileSystem(), // 默认纯内存(无磁盘回落);LSP 显式传分层 FS
 ): FrontendOutcome {
     val program = try {
-        Load.load(text, fileName, bag, overlay, lenient, fs)
+        Load.load(text, fileName, bag, lenient, fs)
     } catch (t: Exception) {
         System.err.println("lumos-lsp: load failed for $fileName: $t")
         null

@@ -141,4 +141,42 @@ class LspTest {
         val main = f.lastFor(f.uri("main.lm"))!!
         assertTrue(main.diagnostics.isNotEmpty())
     }
+
+    @Test
+    fun closedDepOnDiskIsReadable() {
+        val f = LspTestFixture("lsp-closed-dep")
+        // 依赖只存在于磁盘、未在编辑器打开:分层 FS 应回落读盘,不报"找不到文件"。
+        f.dir.resolve("dep.lm").toFile().apply {
+            parentFile.mkdirs()
+            writeText("pub fun helper() -> i32 { return 1 }")
+        }
+        f.open(
+            "main.lm",
+            """
+            use dep = "dep.lm"
+            act main -> i32 {
+                print(dep.helper())
+                return 0
+            }
+            """.trimIndent(),
+        )
+        f.flush()
+        // 全部无误时不发布(服务端语义),null 视为干净。
+        assertTrue(f.lastFor(f.uri("main.lm"))?.diagnostics?.isEmpty() ?: true)
+        // 主文件改成错误调用:应报签名不符(依赖确实从磁盘装载),而非"找不到文件"。
+        f.change(
+            "main.lm",
+            """
+            use dep = "dep.lm"
+            act main -> i32 {
+                print(dep.helper(1))
+                return 0
+            }
+            """.trimIndent(),
+        )
+        f.flush()
+        val diags = f.lastFor(f.uri("main.lm"))!!.diagnostics
+        assertTrue(diags.isNotEmpty())
+        assertTrue(diags.none { "找不到文件" in it.message.left })
+    }
 }

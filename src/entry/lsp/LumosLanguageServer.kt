@@ -2,7 +2,10 @@ package lumos.entry.lsp
 
 import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.Severity
+import lumos.shared.fs.FileSystem
 import lumos.shared.fs.InMemoryFileSystem
+import lumos.shared.fs.OverlayFileSystem
+import lumos.shared.fs.RealFileSystem
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.services.LanguageClient
@@ -18,7 +21,7 @@ import java.util.concurrent.*
 /**
  * 诊断先行的 LSP 服务:
  * - 文档同步 TextDocumentSyncKind.Full(didChange 推送全文),变更防抖后全量 Load + Check;
- * - 打开的文档以内存文本参与 use 依赖装载(未保存的修改立即生效于依赖它的文件);
+ * - 打开的文档进内存层参与 use 依赖装载(未保存的修改立即生效),未打开的依赖回落磁盘;
  * - 任一文档变化后重查全部打开文档(use 依赖图未建反向索引，文件数少，全量代价可忽略);
  * - 装载走 lenient 通道：语法错误按声明粒度隔离(AstBuilder 降级为 UnsupportedDecl),
  *   其余声明照常 sema——依赖文件的语法错误不再让整条装载链缺阵;Check 中途抛出时
@@ -42,12 +45,17 @@ class LumosLanguageServer(
     /** 规范 uri -> 打开文档。 */
     private val docs = ConcurrentHashMap<String, OpenDoc>()
 
-    /** 基于打开文档构建的内存文件系统（每次检查前刷新）。 */
-    private fun memoryFs(): InMemoryFileSystem = InMemoryFileSystem().apply {
+    /**
+     * 基于打开文档的分层文件系统(每次检查前重建):
+     * 打开的文档进内存层(未保存内容即时生效),未打开的依赖回落磁盘。
+     */
+    private fun memoryFs(): FileSystem {
+        val top = InMemoryFileSystem()
         for (doc in docs.values) {
             val path = uriToPath(doc.clientUri) ?: continue
-            openOrCreateFile(path, recursive = true)?.writeText(doc.text) ?: throw IOException()
+            top.openOrCreateFile(path, recursive = true)?.writeText(doc.text) ?: throw IOException()
         }
+        return OverlayFileSystem(top, RealFileSystem())
     }
 
     private var shutdownRequested = false
@@ -90,9 +98,6 @@ class LumosLanguageServer(
     }
 
     private fun canonicalKey(uri: String): String = uriToPath(uri)?.toUri()?.toString() ?: uri
-
-    /** 打开文档的内存文本优先于磁盘；保存与否不影响依赖文件看到的版本。 */
-    private fun overlay(): (Path) -> String? = { path -> docs[path.toUri().toString()]?.text }
 
     private fun scheduleCheck() {
         pending?.cancel(false)

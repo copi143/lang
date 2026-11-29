@@ -44,7 +44,7 @@ class Compiler {
     /** 清单模式装载:依赖图 + 主 src;全局根与清单归属随 Program 传递。 */
     internal fun loadManifestProgram(manifest: Manifest, fs: FileSystem = RealFileSystem()): Program {
         val diagnostics = DiagnosticBag()
-        val ctx = Load.Loader(diagnostics, { null }, false, fs)
+        val ctx = Load.Loader(diagnostics, false, fs)
         val roots = GlobalRootLoader.loadDeps(
             manifest.path, { p ->
                 val errs = mutableListOf<String>()

@@ -21,17 +21,16 @@ import java.nio.file.Path
  * 非入口文件的 main 是普通私有函数(不删除)。
  */
 object Load {
-    /** overlay:编辑器(LSP)在内存中打开的文档优先于磁盘内容；磁盘行为不受影响。 */
+    /** 内容来源由 [fs] 决定;LSP 传分层文件系统(打开文档在内存层、其余回落磁盘)。 */
     fun load(
         source: String,
         fileName: String,
         diagnostics: DiagnosticBag,
-        overlay: (Path) -> String? = { null },
         lenient: Boolean = false,
         fs: FileSystem = RealFileSystem(),
     ): Program {
         val entry = Path.of(fileName).toAbsolutePath().normalize()
-        val ctx = Loader(diagnostics, overlay, lenient, fs)
+        val ctx = Loader(diagnostics, lenient, fs)
         if (fs.open(entry)?.isDir ?: false) {
             // 清单 src=目录:入口文件 = 目录中的 main.lm(名字约定,缺失点名),
             // 目录是它的互见环境;其余成员的 main 私有(不冲突)。
@@ -73,7 +72,6 @@ object Load {
 
     internal class Loader(
         private val diagnostics: DiagnosticBag,
-        private val overlay: (Path) -> String?,
         private val lenient: Boolean,
         private val fs: FileSystem = RealFileSystem(), // 默认真实文件系统，测试可注入
     ) {
@@ -94,8 +92,6 @@ object Load {
             val text: String
             if (source != null) {
                 text = source
-            } else if (overlay(path) != null) {
-                text = overlay(path)!!
             } else {
                 val file = fs.open(path)?.asFile ?: run {
                     diagnostics.error(Category.Syntax, span, "找不到文件 $path")
