@@ -232,8 +232,6 @@ pattern
     | parenPattern
     | NUM DOTDOT NUM
     | NUM
-    | TRUE
-    | FALSE
     | CHAR
     | CHAR_CODE
     | NAME (LPAREN pattern RPAREN)?
@@ -296,8 +294,6 @@ primary
     | STRING
     | CHAR
     | CHAR_CODE
-    | TRUE
-    | FALSE
     | (qualifiedName | DCOLON qualifiedName) (LBRACK type (COMMA type)* RBRACK)? LSHARPLBRACE (fieldInit | COMMA | nl)* RBRACE
     | arrayLit
     | qualifiedName

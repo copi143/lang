@@ -164,7 +164,7 @@ object SemanticHighlight {
         LumosLexer.IF, LumosLexer.ELSE, LumosLexer.FOR, LumosLexer.WHILE, LumosLexer.IN,
         LumosLexer.MATCH, LumosLexer.RETURN, LumosLexer.BREAK, LumosLexer.CONTINUE, LumosLexer.FAIL,
         LumosLexer.WITH, LumosLexer.PIN, LumosLexer.LEAVE,
-        LumosLexer.TRUE, LumosLexer.FALSE, LumosLexer.AS, LumosLexer.TO,
+        LumosLexer.AS, LumosLexer.TO,
         LumosLexer.BITCAST, LumosLexer.OR,
         LumosLexer.CONTRACT, LumosLexer.SUPSET, LumosLexer.SUBSET,
     )

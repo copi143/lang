@@ -59,6 +59,7 @@ core-revision §8（模块与名字）由本文档接管，language-design 的�
 %%types.logic.bool
 %%types.text.char    %%types.text.string
 %%types.unit         %%types.never
+%%logic.true         %%logic.false       (内建值:TRUE/FALSE 专词退役后由 NAME 承载)
 %%types.err.CastErr  %%types.err.ParseErr
 %%num.abs  %%num.min  %%num.max
 %%text.len %%text.substr %%text.find %%text.contains %%text.starts_with %%text.ends_with

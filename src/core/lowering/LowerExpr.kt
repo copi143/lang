@@ -10,6 +10,7 @@ package lumos.core.lowering
 import lumos.ast.*
 import lumos.ast.core.*
 import lumos.ast.low.*
+import lumos.standard.ast.BoolLit
 import lumos.standard.ast.IntLit
 
 internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (expr) {
@@ -554,7 +555,8 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
         return LV(boxedVariant(symbol.variantTypeName, symbol.tag, payload = null), true)
     }
     if (symbol is ConstSymbol) {
-        // def 常量：只支持整型字面量值，直接折叠。
+        // def 常量：整型字面量直接折叠;bool 字面量(内建 true/false,以及值恰为
+        // bool 字面量的常量)按 i1 常量折叠。
         val v = symbol.value
         if (v is IntLit) {
             val t = ctx.lowTypeOf(symbol.type) as? LowType.Int ?: LowI32
@@ -564,7 +566,10 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
                 false,
             )
         }
-        error("CoreToLow: def 常量 ${expr.name} 的值暂只支持整型字面量")
+        if (v is BoolLit) {
+            return LV(LowConstInt(if (v.value) 1L else 0L, LowI1), false)
+        }
+        error("CoreToLow: def 常量 ${expr.name} 的值暂只支持整型/bool 字面量")
     }
     val slot = slots[expr.name]
     if (slot == null) {

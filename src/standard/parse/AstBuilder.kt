@@ -693,8 +693,8 @@ class AstBuilder {
             is ParsedNumber.Invalid -> UnsupportedExpr(c.reason, span(ctx))
         }
 
-        ctx.TRUE() != null -> BoolLit(true, span(ctx))
-        ctx.FALSE() != null -> BoolLit(false, span(ctx))
+        // true/false 软关键字化(TRUE/FALSE 专词退役):表达式位走名字解析
+        // (内建常量,预导入别名 true/false = %%logic.true/false,用户可 shadow)。
         ctx.arrayLit() != null -> {
             val al = ctx.arrayLit()
             when {
@@ -832,8 +832,6 @@ class AstBuilder {
         }
 
         ctx.NUM().size == 1 -> patternInt(NumberLiterals.parse(ctx.NUM(0).text), span(ctx))
-        ctx.TRUE() != null -> Pattern.Bool(true, span(ctx))
-        ctx.FALSE() != null -> Pattern.Bool(false, span(ctx))
         ctx.CHAR() != null -> Pattern.Char(CharLiterals.parseDirect(ctx.CHAR().text), span(ctx))
         ctx.CHAR_CODE() != null -> when (val c = CharLiterals.parseCode(ctx.CHAR_CODE().text)) {
             is ParsedNumber.Ok -> Pattern.Char(c.value, span(ctx))
@@ -841,6 +839,10 @@ class AstBuilder {
         }
 
         ctx.NAME() != null && ctx.NAME().text == "_" && ctx.pattern() == null -> Pattern.Wildcard(span(ctx))
+        // 模式位的 true/false 恒为 bool 字面量(与 3 是整数字面量拼写同理;
+        // 模式语法只有字面量/变体名/绑定,值引用不进入模式;绑定同名用引号名)。
+        ctx.NAME() != null && ctx.pattern() == null && ctx.NAME().text in setOf("true", "false")
+        -> Pattern.Bool(ctx.NAME().text == "true", span(ctx))
         ctx.NAME() != null -> Pattern.Name(ctx.NAME().text, ctx.pattern()?.let { pattern(it) }, span(ctx))
         else -> Pattern.Wildcard(span(ctx))
     }

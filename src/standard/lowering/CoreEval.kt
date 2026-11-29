@@ -6,6 +6,7 @@ import lumos.core.passes.CoreRewrite
 import lumos.shared.RationalNumber
 import lumos.core.passes.CoreWalk
 import lumos.shared.diag.Span
+import lumos.standard.ast.BoolLit
 import java.math.BigInteger
 import kotlin.math.absoluteValue
 
@@ -106,6 +107,12 @@ class CoreEval(private val program: CoreProgram) {
                 )
             }
             if (e is CoreNameExpr && e.symbol is ConstSymbol) {
+                // 值即 BoolLit 的常量(内建 true/false,以及值恰为字面量的用户
+                // 常量)直接直译——与 def.const 合成体求值结果等价,无合成体的
+                // 内建值由此通道覆盖。
+                (e.symbol.value as? BoolLit)?.let {
+                    return emptyList<CoreStmt>() to literalOf(CVal.B(it.value), e.type, e.span)
+                }
                 val fn =
                     defFns["def.const." + e.symbol.name] ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
                 return emptyList<CoreStmt>() to literalOf(invoke(fn, emptyList(), e.span), e.type, e.span)
@@ -302,9 +309,11 @@ class CoreEval(private val program: CoreProgram) {
             else -> throw abort(e.span, "def 求值暂不支持表达式 ${e::class.simpleName}")
         }
 
-        /** 名字求值:ConstSymbol 走其合成 def 函数,其余查词法作用域。 */
+        /** 名字求值:ConstSymbol 走其合成 def 函数(值即 BoolLit 的常量直译,
+         *  覆盖内建 true/false),其余查词法作用域。 */
         private fun evalName(e: CoreNameExpr): CVal = when {
             e.symbol is ConstSymbol -> {
+                (e.symbol.value as? BoolLit)?.let { return CVal.B(it.value) }
                 val fn =
                     defFns["def.const." + e.symbol.name] ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
                 invoke(fn, emptyList(), e.span)

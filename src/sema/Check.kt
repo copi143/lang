@@ -160,6 +160,8 @@ class Check(internal val diagnostics: DiagnosticBag) {
         // 预导入物化:内建符号进函数名录(用户同名声明 = shadow 覆盖,
         // 真内建经 %% 路径恒可达——符号本体在 BuiltinFuncs/BuiltinTree)。
         functions.putAll(lumos.builtin.BuiltinFuncs.symbols)
+        // 内建值(true/false)进常量名录(同样可 shadow;引用点 CoreEval 直译)。
+        constants.putAll(lumos.builtin.BuiltinValues.symbols)
         // 名录派生回填:UFCS 下降分派的单一名录(见 BuiltinRegistry)。
         BuiltinRegistry.reset(functions.filterValues { it is BuiltinSymbol }.keys)
         // as? 的内建错误类型(保留名):注入为普通 variant,走全部既有管道
@@ -433,7 +435,7 @@ class Check(internal val diagnostics: DiagnosticBag) {
             return it to -1
         }
         // 清单 [prelude] - 删除的默认名:平面表的内建条目不可达(显式声明优先,%% 恒可达)。
-        if (preludeRemoved(name) && functions[name] is BuiltinSymbol) {
+        if (preludeRemoved(name) && (functions[name] is BuiltinSymbol || name in lumos.builtin.BuiltinValues.names)) {
             reportUndefined(span, name, "名字")
             return null
         }
