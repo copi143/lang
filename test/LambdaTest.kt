@@ -27,21 +27,25 @@ class LambdaTest : LumosTest() {
     fun lambdaReturnTypeInferredFromTailExpr() = this run "act main -> i32 { val f = { x: i32 -> x + 1 }; val r = f(5); print(r); return 0 }" expect "6\n"
 
     @Test
-    fun lambdaReturnTypeInferredFromLeave() = this run "act main -> i32 {\n    val f = { x: i32 -> if x > 0 { leave x }; leave 0 }\n" +
-                    "    print(f(5))\n" +
-                    "    print(f(0))\n" +
-                    "    return 0\n" +
-                    "}" expect "5\n0\n"
+    fun lambdaReturnTypeInferredFromLeave() = this run """
+    act main -> i32 {
+        val f = { x: i32 -> if x > 0 { leave x }; leave 0 }
+        print(f(5))
+        print(f(0))
+        return 0
+    }""" expect "5\n0\n"
 
     @Test
     fun lambdaReturnTypeUnitWhenNoValue() = this run "act main -> i32 { val f = { x: i32 -> print(x) }; f(1); return 0 }" expect "1\n"
 
     @Test
-    fun leaveWithoutValueOnlyForUnit() = this run "act main -> i32 {\n    val f = { x: i32 -> if x > 0 { leave }; print(x) }\n" +
-                    "    f(1)\n" +
-                    "    f(0)\n" +
-                    "    return 0\n" +
-                    "}" expect "0\n"
+    fun leaveWithoutValueOnlyForUnit() = this run """
+    act main -> i32 {
+        val f = { x: i32 -> if x > 0 { leave }; print(x) }
+        f(1)
+        f(0)
+        return 0
+    }""" expect "0\n"
 
     // ========== 颜色 ==========
 
@@ -58,13 +62,14 @@ class LambdaTest : LumosTest() {
     }
 
     @Test
-    fun funValueCanBePromotedToActPosition() = this run "act take(f: act(i32) -> i32) -> i32 { return f(1) }\n" +
-                    "act main -> i32 {\n" +
-                    "    val f: fun(i32) -> i32 = { x: i32 -> x + 1 }\n" +
-                    "    val r = take(f)\n" +
-                    "    print(r)\n" +
-                    "    return 0\n" +
-                    "}" expect "2\n"
+    fun funValueCanBePromotedToActPosition() = this run """
+    act take(f: act(i32) -> i32) -> i32 { return f(1) }
+    act main -> i32 {
+        val f: fun(i32) -> i32 = { x: i32 -> x + 1 }
+        val r = take(f)
+        print(r)
+        return 0
+    }""" expect "2\n"
 
     // ========== 捕获规则 ==========
 
@@ -80,46 +85,50 @@ class LambdaTest : LumosTest() {
     @Test
     fun lambdaCapturesIdentityBox() {
         // 身份盒捕获:闭包写穿共享盒(mut 绑定退役后的招牌用例)。
-        this run "act main -> i32 {\n" +
-                    "    val n = mut(0)\n" +
-                    "    val inc = { -> n[] = n[] + 1 }\n" +
-                    "    inc()\n" +
-                    "    inc()\n" +
-                    "    print(n[])\n" +
-                    "    return 0\n" +
-                    "}" expect "2\n"
+        this run """
+        act main -> i32 {
+            val n = mut(0)
+            val inc = { -> n[] = n[] + 1 }
+            inc()
+            inc()
+            print(n[])
+            return 0
+        }""" expect "2\n"
     }
 
     @Test
     fun lambdaCapturedValIsSnapshot() {
         // 捕获会让外层对象变为共享；对 var 别名写字段必须 COW，快照保持为 1。
-        this run "struct S {x: i32}\n" +
-                    "act main -> i32 {\n" +
-                    "    val s = S#{ x: 1 }\n" +
-                    "    val f = { -> s.x }\n" +
-                    "    var t = s\n" +
-                    "    t.x = 2\n" +
-                    "    print(f())\n" +
-                    "    return 0\n" +
-                    "}" expect "1\n"
+        this run """
+        struct S {x: i32}
+        act main -> i32 {
+            val s = S#{ x: 1 }
+            val f = { -> s.x }
+            var t = s
+            t.x = 2
+            print(f())
+            return 0
+        }""" expect "1\n"
     }
 
     @Test
-    fun nestedLambdaCapturesAcrossFrames() = this run "act main -> i32 {\n" +
-                    "    val x = 10\n" +
-                    "    val f = { y: i32 -> val g = { z: i32 -> x + y + z }; g(1) }\n" +
-                    "    print(f(2))\n" +
-                    "    return 0\n" +
-                    "}" expect "13\n"
+    fun nestedLambdaCapturesAcrossFrames() = this run """
+    act main -> i32 {
+        val x = 10
+        val f = { y: i32 -> val g = { z: i32 -> x + y + z }; g(1) }
+        print(f(2))
+        return 0
+    }""" expect "13\n"
 
     @Test
-    fun lambdaCanCaptureFunctionValue() = this run "fun add1(x: i32) -> i32 { return x + 1 }\n" +
-                    "act main -> i32 {\n" +
-                    "    val g = add1\n" +
-                    "    val f = { x: i32 -> g(x) + 1 }\n" +
-                    "    print(f(1))\n" +
-                    "    return 0\n" +
-                    "}" expect "3\n"
+    fun lambdaCanCaptureFunctionValue() = this run """
+    fun add1(x: i32) -> i32 { return x + 1 }
+    act main -> i32 {
+        val g = add1
+        val f = { x: i32 -> g(x) + 1 }
+        print(f(1))
+        return 0
+    }""" expect "3\n"
 
     // ========== 函数值使用 ==========
 
@@ -136,75 +145,82 @@ class LambdaTest : LumosTest() {
     fun returnedLambdaKeepsCaptureAlive() = this run "fun maker(n: i32) -> fun(i32) -> i32 { return { x: i32 -> n + x } }\nact main -> i32 { val f = maker(5); val r = f(3); print(r); return 0 }" expect "8\n"
 
     @Test
-    fun lambdaCanBeStoredInStructField() = this run "struct Holder {f: fun(i32) -> i32}\n" +
-                    "act main -> i32 {\n" +
-                    "    val h = Holder#{ f: { x: i32 -> x + 1 } }\n" +
-                    "    val g = h.f\n" +
-                    "    print(g(4))\n" +
-                    "    return 0\n" +
-                    "}" expect "5\n"
+    fun lambdaCanBeStoredInStructField() = this run """
+    struct Holder {f: fun(i32) -> i32}
+    act main -> i32 {
+        val h = Holder#{ f: { x: i32 -> x + 1 } }
+        val g = h.f
+        print(g(4))
+        return 0
+    }""" expect "5\n"
 
     @Test
-    fun namedFunctionCanBeUsedAsFunctionValue() = this run "fun add1(x: i32) -> i32 { return x + 1 }\n" +
-                    "fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }\n" +
-                    "act main -> i32 {\n" +
-                    "    val r = apply(add1, 5)\n" +
-                    "    print(r)\n" +
-                    "    return 0\n" +
-                    "}" expect "6\n"
+    fun namedFunctionCanBeUsedAsFunctionValue() = this run """
+    fun add1(x: i32) -> i32 { return x + 1 }
+    fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
+    act main -> i32 {
+        val r = apply(add1, 5)
+        print(r)
+        return 0
+    }""" expect "6\n"
 
     @Test
-    fun namedFunctionValueCanBeStoredAndCalled() = this run "fun add1(x: i32) -> i32 { return x + 1 }\n" +
-                    "act main -> i32 {\n" +
-                    "    val f = add1\n" +
-                    "    val r = f(10)\n" +
-                    "    print(r)\n" +
-                    "    return 0\n" +
-                    "}" expect "11\n"
+    fun namedFunctionValueCanBeStoredAndCalled() = this run """
+    fun add1(x: i32) -> i32 { return x + 1 }
+    act main -> i32 {
+        val f = add1
+        val r = f(10)
+        print(r)
+        return 0
+    }""" expect "11\n"
 
     @Test
-    fun namedFunctionValueInsideLoweredBranches() = this run "fun add1(x: i32) -> i32 { return x + 1 }\n" +
-                    "fun add2(x: i32) -> i32 { return x + 2 }\n" +
-                    "act main -> i32 {\n" +
-                    "    val f = if true { add1 } else { add2 }\n" +
-                    "    val g = match 0 { _ => add2 }\n" +
-                    "    print(f(4))\n" +
-                    "    print(g(4))\n" +
-                    "    return 0\n" +
-                    "}" expect "5\n6\n"
+    fun namedFunctionValueInsideLoweredBranches() = this run """
+    fun add1(x: i32) -> i32 { return x + 1 }
+    fun add2(x: i32) -> i32 { return x + 2 }
+    act main -> i32 {
+        val f = if true { add1 } else { add2 }
+        val g = match 0 { _ => add2 }
+        print(f(4))
+        print(g(4))
+        return 0
+    }""" expect "5\n6\n"
 
     @Test
-    fun multipleNamedFunctionValues() = this run "fun add1(x: i32) -> i32 { return x + 1 }\n" +
-                    "fun mul2(x: i32) -> i32 { return x * 2 }\n" +
-                    "fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }\n" +
-                    "act main -> i32 {\n" +
-                    "    val r1 = apply(add1, 5)\n" +
-                    "    val r2 = apply(mul2, 5)\n" +
-                    "    print(r1)\n" +
-                    "    print(r2)\n" +
-                    "    return 0\n" +
-                    "}" expect "6\n10\n"
+    fun multipleNamedFunctionValues() = this run """
+    fun add1(x: i32) -> i32 { return x + 1 }
+    fun mul2(x: i32) -> i32 { return x * 2 }
+    fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
+    act main -> i32 {
+        val r1 = apply(add1, 5)
+        val r2 = apply(mul2, 5)
+        print(r1)
+        print(r2)
+        return 0
+    }""" expect "6\n10\n"
 
     @Test
-    fun functionTypeSyntaxInValDeclaration() = this run "act main -> i32 {\n" +
-                    "    val f: fun(i32) -> i32 = { x: i32 -> x + 1 }\n" +
-                    "    val r = f(3)\n" +
-                    "    print(r)\n" +
-                    "    return 0\n" +
-                    "}" expect "4\n"
+    fun functionTypeSyntaxInValDeclaration() = this run """
+    act main -> i32 {
+        val f: fun(i32) -> i32 = { x: i32 -> x + 1 }
+        val r = f(3)
+        print(r)
+        return 0
+    }""" expect "4\n"
 
     @Test
-    fun functionValueWithTOrEContract() = this run "variant Err {bad}\n" +
-                    "fun safeDiv(x: i32, y: i32) -> i32 or Err {\n" +
-                    "    if y == 0 { fail bad }\n" +
-                    "    return x / y\n" +
-                    "}\n" +
-                    "act main -> i32 {\n" +
-                    "    val f = safeDiv\n" +
-                    "    val r = f(10, 2) or 0\n" +
-                    "    print(r)\n" +
-                    "    return 0\n" +
-                    "}" expect "5\n"
+    fun functionValueWithTOrEContract() = this run """
+    variant Err {bad}
+    fun safeDiv(x: i32, y: i32) -> i32 or Err {
+        if y == 0 { fail bad }
+        return x / y
+    }
+    act main -> i32 {
+        val f = safeDiv
+        val r = f(10, 2) or 0
+        print(r)
+        return 0
+    }""" expect "5\n"
 
     @Test
     fun functionValuesCannotBeCompared() {
@@ -259,13 +275,14 @@ class LambdaTest : LumosTest() {
     // ========== leave ==========
 
     @Test
-    fun leaveOnlyExitsLambda() = this run "fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }\n" +
-                    "act main -> i32 {\n" +
-                    "    val f = { x: i32 -> if x > 0 { leave x }; 0 }\n" +
-                    "    print(apply(f, 7))\n" +
-                    "    print(f(0))\n" +
-                    "    return 0\n" +
-                    "}" expect "7\n0\n"
+    fun leaveOnlyExitsLambda() = this run """
+    fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
+    act main -> i32 {
+        val f = { x: i32 -> if x > 0 { leave x }; 0 }
+        print(apply(f, 7))
+        print(f(0))
+        return 0
+    }""" expect "7\n0\n"
 
     @Test
     fun leaveOutsideLambdaRejected() {
@@ -276,67 +293,73 @@ class LambdaTest : LumosTest() {
     // ========== 非局部 return / fail ==========
 
     @Test
-    fun returnInLambdaTargetsEnclosingFunction() = this run "act forEach(xs: []i32, f: act(i32) -> unit) -> unit {\n" +
-                    "    var i = 0\n" +
-                    "    val n = len(xs)\n" +
-                    "    while i < n { f(xs[i])\n i = i + 1 }\n" +
-                    "}\n" +
-                    "variant Err {not_found}\n" +
-                    "act seek(xs: []i32, want: i32) -> i32 or Err {\n" +
-                    "    forEach(xs, { n: i32 -> if n == want { return n } })\n" +
-                    "    fail not_found\n" +
-                    "}\n" +
-                    "act main -> i32 {\n" +
-                    "    var xs = array(3)\n" +
-                    "    xs[0] = 1\n" +
-                    "    xs[1] = 2\n" +
-                    "    xs[2] = 3\n" +
-                    "    print(seek(xs, 2) or -1)\n" +
-                    "    print(seek(xs, 9) or -1)\n" +
-                    "    return 0\n" +
-                    "}" expect "2\n-1\n"
+    fun returnInLambdaTargetsEnclosingFunction() = this run """
+    act forEach(xs: []i32, f: act(i32) -> unit) -> unit {
+        var i = 0
+        val n = len(xs)
+        while i < n { f(xs[i])
+     i = i + 1 }
+    }
+    variant Err {not_found}
+    act seek(xs: []i32, want: i32) -> i32 or Err {
+        forEach(xs, { n: i32 -> if n == want { return n } })
+        fail not_found
+    }
+    act main -> i32 {
+        var xs = array(3)
+        xs[0] = 1
+        xs[1] = 2
+        xs[2] = 3
+        print(seek(xs, 2) or -1)
+        print(seek(xs, 9) or -1)
+        return 0
+    }""" expect "2\n-1\n"
 
     @Test
-    fun failInLambdaTargetsEnclosingFunction() = this run "act forEach(xs: []i32, f: act(i32) -> unit) -> unit {\n" +
-                    "    var i = 0\n" +
-                    "    val n = len(xs)\n" +
-                    "    while i < n { f(xs[i])\n i = i + 1 }\n" +
-                    "}\n" +
-                    "variant Err {bad}\n" +
-                    "act check(xs: []i32) -> i32 or Err {\n" +
-                    "    forEach(xs, { n: i32 -> if n < 0 { fail bad } })\n" +
-                    "    return 0\n" +
-                    "}\n" +
-                    "act main -> i32 {\n" +
-                    "    var xs = array(3)\n" +
-                    "    xs[0] = -1\n" +
-                    "    xs[1] = 2\n" +
-                    "    xs[2] = 3\n" +
-                    "    print(check(xs) or -1)\n" +
-                    "    return 0\n" +
-                    "}" expect "-1\n"
+    fun failInLambdaTargetsEnclosingFunction() = this run """
+    act forEach(xs: []i32, f: act(i32) -> unit) -> unit {
+        var i = 0
+        val n = len(xs)
+        while i < n { f(xs[i])
+     i = i + 1 }
+    }
+    variant Err {bad}
+    act check(xs: []i32) -> i32 or Err {
+        forEach(xs, { n: i32 -> if n < 0 { fail bad } })
+        return 0
+    }
+    act main -> i32 {
+        var xs = array(3)
+        xs[0] = -1
+        xs[1] = 2
+        xs[2] = 3
+        print(check(xs) or -1)
+        return 0
+    }""" expect "-1\n"
 
     @Test
-    fun nonLocalReturnPropagatesThroughNestedLambdas() = this run "act forEach(xs: []i32, f: act(i32) -> unit) -> unit {\n" +
-                    "    var i = 0\n" +
-                    "    val n = len(xs)\n" +
-                    "    while i < n { f(xs[i])\n i = i + 1 }\n" +
-                    "}\n" +
-                    "act once(f: act() -> unit) -> unit { f() }\n" +
-                    "variant Err {not_found}\n" +
-                    "act seek(xs: []i32, want: i32) -> i32 or Err {\n" +
-                    "    once({ -> forEach(xs, { n: i32 -> if n == want { return n } }) })\n" +
-                    "    fail not_found\n" +
-                    "}\n" +
-                    "act main -> i32 {\n" +
-                    "    var xs = array(3)\n" +
-                    "    xs[0] = 1\n" +
-                    "    xs[1] = 2\n" +
-                    "    xs[2] = 3\n" +
-                    "    print(seek(xs, 2) or -1)\n" +
-                    "    print(seek(xs, 9) or -1)\n" +
-                    "    return 0\n" +
-                    "}" expect "2\n-1\n"
+    fun nonLocalReturnPropagatesThroughNestedLambdas() = this run """
+    act forEach(xs: []i32, f: act(i32) -> unit) -> unit {
+        var i = 0
+        val n = len(xs)
+        while i < n { f(xs[i])
+     i = i + 1 }
+    }
+    act once(f: act() -> unit) -> unit { f() }
+    variant Err {not_found}
+    act seek(xs: []i32, want: i32) -> i32 or Err {
+        once({ -> forEach(xs, { n: i32 -> if n == want { return n } }) })
+        fail not_found
+    }
+    act main -> i32 {
+        var xs = array(3)
+        xs[0] = 1
+        xs[1] = 2
+        xs[2] = 3
+        print(seek(xs, 2) or -1)
+        print(seek(xs, 9) or -1)
+        return 0
+    }""" expect "2\n-1\n"
 
     @Test
     fun storedLambdaWithNonLocalReturnRejected() {
@@ -346,13 +369,14 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun nonLocalReturnLambdaRejectedWhenCallbackEscapes() {
-        val d = this run "struct Holder {f: fun() -> i32}\n" +
-                    "fun store(h: Holder, f: fun() -> i32) -> unit { h.f = f }\n" +
-                    "act main -> i32 {\n" +
-                    "    val h = Holder#{ f: { -> 0 } }\n" +
-                    "    store(h, { -> return 1 })\n" +
-                    "    return 0\n" +
-                    "}" compileDiagnostic "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
+        val d = this run """
+        struct Holder {f: fun() -> i32}
+        fun store(h: Holder, f: fun() -> i32) -> unit { h.f = f }
+        act main -> i32 {
+            val h = Holder#{ f: { -> 0 } }
+            store(h, { -> return 1 })
+            return 0
+        }""" compileDiagnostic "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
         assertEquals(Category.Unimplemented, d.category)
     }
 }

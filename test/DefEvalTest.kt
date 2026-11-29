@@ -321,8 +321,9 @@ class DefEvalTest : LumosTest() {
         // 契约翻转:>64 位 def 域求值已支持(CVal BigInteger 化)。
         this run "val X: i128 = (5 as i128) * 2'i128\nact main -> i32 { print(X to i32) ; return 0 }" expect "10\n"
         // 2^100 在 def 域折叠并打印(生成打印机与 def 折叠一致)。
-        this run "def big() -> i128 { return 1267650600228229401496703205376 * 2 }\n" +
-                "act main -> i32 { print(big()) ; return 0 }" expect "2535301200456458802993406410752\n"
+        this run """
+        def big() -> i128 { return 1267650600228229401496703205376 * 2 }
+        act main -> i32 { print(big()) ; return 0 }""" expect "2535301200456458802993406410752\n"
     }
 
     // ----- def 域限制与运行期相关求值失败(显式点名而非静默错求值) -----

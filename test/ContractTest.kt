@@ -99,9 +99,12 @@ class ContractTest : LumosTest() {
             return 0
         }
         """ expect "2\n1\n"
-        this run "contract Big { foo(a: Self) -> i32 }\ncontract Small <: Big { }\n" +
-                "struct X {v: i32}\nfun Big.foo(a: X) -> i32 { return 1 }\n" +
-                "act main -> i32 { val x = X#{ v: 0 } ; print(Small.foo(x)) ; return 0 }" compile "契约 Small 的集合里没有函数 foo"
+        this run """
+        contract Big { foo(a: Self) -> i32 }
+        contract Small <: Big { }
+        struct X {v: i32}
+        fun Big.foo(a: X) -> i32 { return 1 }
+        act main -> i32 { val x = X#{ v: 0 } ; print(Small.foo(x)) ; return 0 }""" compile "契约 Small 的集合里没有函数 foo"
     }
 
     @Test
@@ -147,13 +150,22 @@ class ContractTest : LumosTest() {
 
     @Test
     fun implementationShapeErrors() {
-        this run "contract A { foo(a: Self, b: i32) -> i32 }\nstruct X {v: i32}\n" +
-                "fun A.foo(a: X, b: i64) -> i32 { return 1 }\nact main -> i32 { return 0 }" compile "实现签名与契约声明不一致"
-        this run "contract A { foo(a: Self) -> i32 }\nstruct X {v: i32}\n" +
-                "fun A.foo(a: X) -> i32 { return 1 }\nfun A.foo(a: X) -> i32 { return 2 }\n" +
-                "act main -> i32 { return 0 }" compile "已实现 A:foo(Self) -> i32(重复实现)"
-        this run "contract A { foo(a: Self) -> i32 }\nstruct X {v: i32}\n" +
-                "fun A.bar(a: X) -> i32 { return 1 }\nact main -> i32 { return 0 }" compile "契约 A 的集合里没有函数 bar"
+        this run """
+        contract A { foo(a: Self, b: i32) -> i32 }
+        struct X {v: i32}
+        fun A.foo(a: X, b: i64) -> i32 { return 1 }
+        act main -> i32 { return 0 }""" compile "实现签名与契约声明不一致"
+        this run """
+        contract A { foo(a: Self) -> i32 }
+        struct X {v: i32}
+        fun A.foo(a: X) -> i32 { return 1 }
+        fun A.foo(a: X) -> i32 { return 2 }
+        act main -> i32 { return 0 }""" compile "已实现 A:foo(Self) -> i32(重复实现)"
+        this run """
+        contract A { foo(a: Self) -> i32 }
+        struct X {v: i32}
+        fun A.bar(a: X) -> i32 { return 1 }
+        act main -> i32 { return 0 }""" compile "契约 A 的集合里没有函数 bar"
         this run "contract A { foo(a: i32) -> i32 }\nact main -> i32 { return 0 }" compile "契约函数 foo 的签名不含 Self,与实现类型无关联(请用普通函数)"
     }
 
@@ -169,8 +181,11 @@ class ContractTest : LumosTest() {
     @Test
     fun dependencyAndPathErrors() {
         this run "contract A :> Missing { foo(a: Self) -> i32 }\nact main -> i32 { return 0 }" compile "未定义的契约 Missing(依赖 :>)"
-        this run "contract A { foo(a: Self) -> i32 }\nstruct X {v: i32}\n" +
-                "fun a.b.c(a: X) -> i32 { return 1 }\nact main -> i32 { return 0 }" compile "限定实现第一版是 契约.函数 两段(更长路径预留给命名空间)"
+        this run """
+        contract A { foo(a: Self) -> i32 }
+        struct X {v: i32}
+        fun a.b.c(a: X) -> i32 { return 1 }
+        act main -> i32 { return 0 }""" compile "限定实现第一版是 契约.函数 两段(更长路径预留给命名空间)"
         this run "fun Unknown.foo(a: i32) -> i32 { return 1 }\nact main -> i32 { return 0 }" compile "未定义的契约 Unknown"
     }
 
