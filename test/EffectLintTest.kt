@@ -1,0 +1,286 @@
+package lumos
+
+import lumos.entry.Compiler
+import lumos.shared.diag.Category
+import lumos.shared.diag.CompileError
+import lumos.shared.diag.Diagnostic
+import lumos.shared.diag.LintLevel
+import lumos.shared.diag.LintSettings
+import lumos.shared.diag.Severity
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * 效果风格的可开关诊断(--lint <rule>=<level>,级别 error|warning|ignore):
+ *
+ * - short-circuit-effects(默认 Error):&&/|| 右操作数含副作用——条件副作用
+ *   可能被短路跳过,语义意外类;必须写成 if 形态。
+ * - sibling-effects(默认 Warning):同一值运算里并列组合多个副作用——可读性
+ *   类;建议一行一个效果,先 val 绑定再组合。
+ *
+ * 豁免:管道嵌套(print(do_a()))、每路径单效果(if 分支互斥)、or 链(错误
+ * 路径的条件性是契约中心)、纯调用组合、LHS 单独出现(fun/def 语境的 act
+ * 效果已被"fun 不能调用 act"硬错覆盖,不重复点名)。
+ */
+class EffectLintTest {
+    private fun diagnosticsOf(src: String, lint: LintSettings = LintSettings()): List<Diagnostic> {
+        val c = Compiler(lint)
+        return try {
+            c.emitLlvmWithBuiltins(src.trimIndent(), "test.lm")
+            // 警告不抛错:从 Compiler 收集(错误经 CompileError.diagnostics)。
+            c.warnings
+        } catch (e: CompileError) {
+            e.diagnostics
+        }
+    }
+
+    private val gateSrc = """
+        act side() -> bool { return true }
+        act main() -> i32 {
+            val ok = side() && side()
+            print(ok)
+            return 0
+        }
+    """
+
+    private val siblingSrc = """
+        act read_a() -> i32 { return 1 }
+        act read_b() -> i32 { return 2 }
+        act main() -> i32 {
+            val x = read_a() + read_b()
+            print(x)
+            return 0
+        }
+    """
+
+    // ---- 短路门(默认 Error) ----
+
+    @Test
+    fun shortCircuitGateDefaultError() {
+        val ds = diagnosticsOf(gateSrc)
+        val gate = ds.filter { it.message.contains("短路跳过") }
+        assertEquals(1, gate.size, ds.joinToString("\n") { it.toString() })
+        assertEquals(Severity.Error, gate[0].severity)
+        assertEquals(Category.Effect, gate[0].category)
+    }
+
+    @Test
+    fun shortCircuitGateWarningLevel() {
+        val ds = diagnosticsOf(
+            gateSrc,
+            LintSettings(shortCircuitEffect = LintLevel.Warning),
+        )
+        val gate = ds.filter { it.message.contains("短路跳过") }
+        assertEquals(1, gate.size)
+        assertEquals(Severity.Warning, gate[0].severity)
+    }
+
+    @Test
+    fun shortCircuitGateIgnore() {
+        val ds = diagnosticsOf(
+            gateSrc,
+            LintSettings(shortCircuitEffect = LintLevel.Ignore),
+        )
+        assertTrue(ds.none { it.message.contains("短路跳过") }, ds.joinToString("\n") { it.toString() })
+    }
+
+    @Test
+    // 嵌套 &&:内层门已点名的效果不再触发外层门(每效果至多诊断一次)。
+    fun nestedShortCircuitReportsOnce() {
+        val ds = diagnosticsOf(
+            """
+            act side() -> bool { return true }
+            fun pure_a() -> bool { return true }
+            fun pure_b() -> bool { return false }
+            act main() -> i32 {
+                val ok = pure_a() && (pure_b() && side())
+                print(ok)
+                return 0
+            }
+            """,
+        )
+        assertEquals(1, ds.count { it.message.contains("短路跳过") }, ds.joinToString("\n") { it.toString() })
+    }
+
+    @Test
+    fun lhsActAloneNotFlagged() {
+        val ds = diagnosticsOf(
+            """
+            act side() -> bool { return true }
+            fun pure() -> bool { return false }
+            act main() -> i32 {
+                val ok = side() && pure()
+                print(ok)
+                return 0
+            }
+            """,
+        )
+        assertTrue(ds.none { it.category == Category.Effect }, ds.joinToString("\n") { it.toString() })
+    }
+
+    @Test
+    // fun 语境:act 效果已被"fun 不能调用 act"硬错覆盖,短路门不重复点名。
+    fun funContextNoDuplicateGate() {
+        val ds = diagnosticsOf(
+            """
+            act side() -> bool { return true }
+            fun probe() -> bool { return side() && side() }
+            act main() -> i32 { return 0 }
+            """,
+        )
+        assertTrue(ds.any { it.message.contains("fun 不能调用 act") }, ds.joinToString("\n") { it.toString() })
+        assertTrue(ds.none { it.message.contains("短路跳过") }, ds.joinToString("\n") { it.toString() })
+    }
+
+    // ---- 兄弟效果(默认 Warning) ----
+
+    @Test
+    fun siblingDefaultWarning() {
+        val ds = diagnosticsOf(siblingSrc)
+        val sib = ds.filter { it.message.contains("建议一行一个") }
+        assertEquals(1, sib.size, ds.joinToString("\n") { it.toString() })
+        assertEquals(Severity.Warning, sib[0].severity)
+        assertEquals(Category.Effect, sib[0].category)
+    }
+
+    @Test
+    fun siblingErrorLevel() {
+        val ds = diagnosticsOf(
+            siblingSrc,
+            LintSettings(siblingEffect = LintLevel.Error),
+        )
+        val sib = ds.filter { it.message.contains("建议一行一个") }
+        assertEquals(1, sib.size)
+        assertEquals(Severity.Error, sib[0].severity)
+    }
+
+    @Test
+    fun siblingIgnore() {
+        val ds = diagnosticsOf(
+            siblingSrc,
+            LintSettings(siblingEffect = LintLevel.Ignore),
+        )
+        assertTrue(ds.none { it.message.contains("建议一行一个") })
+    }
+
+    @Test
+    // 每行至多一条:四效果链只点名一次(行级去重)。
+    fun siblingDedupPerLine() {
+        val ds = diagnosticsOf(
+            """
+            act r1() -> i32 { return 1 }
+            act r2() -> i32 { return 2 }
+            act r3() -> i32 { return 3 }
+            act r4() -> i32 { return 4 }
+            act main() -> i32 {
+                val x = r1() + r2() + r3() + r4()
+                print(x)
+                return 0
+            }
+            """,
+        )
+        assertEquals(1, ds.count { it.message.contains("建议一行一个") }, ds.joinToString("\n") { it.toString() })
+    }
+
+    @Test
+    // 调用实参并列:两个副作用实参 → 兄弟效果警告。
+    fun siblingCallArgs() {
+        val ds = diagnosticsOf(
+            """
+            act read_a() -> i32 { return 1 }
+            act read_b() -> i32 { return 2 }
+            act transfer(a: i32, b: i32) -> i32 { return a + b }
+            act main() -> i32 {
+                val x = transfer(read_a(), read_b())
+                print(x)
+                return 0
+            }
+            """,
+        )
+        assertEquals(1, ds.count { it.message.contains("并列了 2 个副作用实参") }, ds.joinToString("\n") { it.toString() })
+    }
+
+    // ---- 豁免形态(默认设置下全部干净) ----
+
+    @Test
+    fun pipelineNotFlagged() {
+        val ds = diagnosticsOf(
+            """
+            act read_line() -> string { return "hi" }
+            act main() -> i32 {
+                print(read_line())
+                return 0
+            }
+            """,
+        )
+        assertTrue(ds.none { it.category == Category.Effect }, ds.joinToString("\n") { it.toString() })
+    }
+
+    @Test
+    fun orFallbackNotFlagged() {
+        val ds = diagnosticsOf(
+            """
+            variant E { neg }
+            act log(e: E) { print("failed") }
+            fun might_fail(n: i32) -> i32 or E {
+                if n < 0 { fail E.neg }
+                return n
+            }
+            act main() -> i32 {
+                val v = might_fail(-1) or e => { log(e); 0 }
+                print(v)
+                return 0
+            }
+            """,
+        )
+        assertTrue(ds.none { it.category == Category.Effect }, ds.joinToString("\n") { it.toString() })
+    }
+
+    @Test
+    fun ifBranchesNotFlagged() {
+        val ds = diagnosticsOf(
+            """
+            act branch_a() -> i32 { return 1 }
+            act branch_b() -> i32 { return 2 }
+            act main() -> i32 {
+                val c = true
+                val x = if c { branch_a() } else { branch_b() }
+                print(x)
+                return 0
+            }
+            """,
+        )
+        assertTrue(ds.none { it.category == Category.Effect }, ds.joinToString("\n") { it.toString() })
+    }
+
+    @Test
+    fun pureCompositionNotFlagged() {
+        val ds = diagnosticsOf(
+            """
+            fun len_a() -> i32 { return 3 }
+            fun len_b() -> i32 { return 4 }
+            act main() -> i32 {
+                val x = len_a() + len_b()
+                print(x)
+                return 0
+            }
+            """,
+        )
+        assertTrue(ds.none { it.category == Category.Effect }, ds.joinToString("\n") { it.toString() })
+    }
+
+    // ---- 开关解析 ----
+
+    @Test
+    fun lintSettingsParsing() {
+        assertEquals(LintLevel.Error, LintSettings.parseLevel("error"))
+        assertEquals(LintLevel.Warning, LintSettings.parseLevel("warning"))
+        assertEquals(LintLevel.Ignore, LintSettings.parseLevel("ignore"))
+        assertEquals(null, LintSettings.parseLevel("off"))
+        val s = LintSettings().with("sibling-effects", LintLevel.Error)
+        assertEquals(LintLevel.Error, s?.siblingEffect)
+        assertEquals(LintLevel.Error, s?.shortCircuitEffect)
+        assertEquals(null, LintSettings().with("unknown-rule", LintLevel.Error))
+    }
+}

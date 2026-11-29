@@ -4,6 +4,7 @@ import lumos.builtin.BuiltinTree
 import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
+import lumos.shared.diag.LintLevel
 import lumos.shared.diag.Span
 import kotlin.collections.*
 
@@ -11,6 +12,22 @@ import kotlin.collections.*
  * 调用检查：分派([call])与直接调用/函数值调用/变体构造/内建调用;
  * 简单内建的签名表([simpleBuiltinSigs])。类壳与相位驱动见 Check.kt。
  */
+
+/** 调用实参求值:逐实参分层效果计数;≥2 个含副作用的实参并列 → 兄弟效果警告
+ *  (一行一个效果:先 val 绑定各效果再传参;单效果实参/管道嵌套不点名)。 */
+internal fun Check.evalCallArgs(args: List<StandardExpr>, span: Span) {
+    val counts = args.map { arg -> probeEffects { expr(arg) }.second }
+    if (counts.count { it >= 1 } >= 2 && actEffectsLegal && lint.siblingEffect != LintLevel.Ignore) {
+        val key = "${currentFileKey ?: ""}:${span.line}"
+        if (siblingWarned.add(key)) {
+            reportEffectLint(
+                lint.siblingEffect, span,
+                "同一调用并列了 ${counts.sum()} 个副作用实参,建议一行一个:先 val 绑定各效果再传参",
+            )
+        }
+    }
+    args.forEach { expr(it) }
+}
 
 internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaType? = null): SemaType {
     val direct = unwrapGroup(expr.callee)
@@ -23,13 +40,13 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
                 if (currentRoot().isEmpty()) ":: 路径需要清单依赖(当前文件无 [deps] 归属):$shown"
                 else ":: 路径不可达:$shown(别名/子模块/导出名不存在)",
             )
-            expr.args.forEach { expr(it) }
+            evalCallArgs(expr.args, expr.span)
             return SemaType.Error
         }
         val sym = functions[internal]
         if (sym !is FunSymbol) {
             diagnostics.error(Category.Name, direct.span, ":: 路径不是函数:${direct.segments.joinToString(".")}")
-            expr.args.forEach { expr(it) }
+            evalCallArgs(expr.args, expr.span)
             return SemaType.Error
         }
         expr.callee = NameExpr(internal, direct.span).also {
@@ -47,7 +64,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
                 Category.Name, direct.span,
                 "%% 路径不存在:${direct.segments.joinToString(".")}(内建树见 docs/name-system.md)",
             )
-            expr.args.forEach { expr(it) }
+            evalCallArgs(expr.args, expr.span)
             return SemaType.Error
         }
         expr.callee = NameExpr(sym.name, direct.span).also { it.symbol = sym }
@@ -60,7 +77,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
             val g = genericFuns[direct.name]
             if (g != null) return genericCall(g, expr, expr.args, allowImmediate, expected)
             reportUndefined(direct.span, direct.name, "名字")
-            expr.args.forEach { expr(it) }
+            evalCallArgs(expr.args, expr.span)
             return SemaType.Error
         }
         direct.symbol = sym
@@ -95,14 +112,14 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
                 if (ty is SemaType.Fun) functionValueCall(expr, ty, expr.args, allowImmediate)
                 else {
                     diagnostics.error(Category.Name, expr.span, "${sym.name} 不是函数")
-                    expr.args.forEach { expr(it) }
+                    evalCallArgs(expr.args, expr.span)
                     SemaType.Error
                 }
             }
 
             else -> {
                 diagnostics.error(Category.Name, expr.span, "${direct.name} 不是函数")
-                expr.args.forEach { expr(it) }
+                evalCallArgs(expr.args, expr.span)
                 SemaType.Error
             }
         }
@@ -145,7 +162,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
                                 Category.Name, expr.span,
                                 "能力集内 ${direct.field} 的 Self 不在接收者位,方法式调用不可用,请用限定式(契约.函数)",
                             )
-                            expr.args.forEach { expr(it) }
+                            evalCallArgs(expr.args, expr.span)
                             return SemaType.Error
                         }
                         return symbolicDispatchCall(
@@ -169,7 +186,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
                     Category.Name, expr.span,
                     "能力集内 ${direct.field} 的 Self 不在接收者位,方法式调用不可用,请用限定式(契约.函数)",
                 )
-                expr.args.forEach { expr(it) }
+                evalCallArgs(expr.args, expr.span)
                 return SemaType.Error
             }
             if (hits.isNotEmpty()) {
@@ -180,14 +197,14 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
                         "能力集内 ${direct.field} 有 ${distinct.size} 个身份" +
                             "(${distinct.joinToString(", ") { it.toString() }}),方法式调用无法消歧,请用限定式(契约.函数)",
                     )
-                    expr.args.forEach { expr(it) }
+                    evalCallArgs(expr.args, expr.span)
                     return SemaType.Error
                 }
                 val identity = distinct.single()
                 val impl = impls[identity]?.get(recvTy)
                 if (impl == null) {
                     diagnostics.error(Category.Name, expr.span, "内部一致性:${TypeDisplay.type(recvTy)} 的能力身份缺实现")
-                    expr.args.forEach { expr(it) }
+                    evalCallArgs(expr.args, expr.span)
                     return SemaType.Error
                 }
                 expr.callee = NameExpr(impl.name, direct.fieldSpan ?: expr.callee.span).also { it.symbol = impl }
@@ -214,13 +231,13 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
         if (sym != null) {
             diagnostics.error(Category.Name, expr.span, "${direct.field} 不是函数")
             expr(direct.receiver)
-            expr.args.forEach { expr(it) }
+            evalCallArgs(expr.args, expr.span)
             return SemaType.Error
         }
         // f 不是全局名字：receiver.f(…) 的 f 可能是函数值字段（闭包），
         // 按函数值调用；否则维持“未定义的名字”。
         val calleeTy = expr(direct)
-        expr.args.forEach { expr(it) }
+        evalCallArgs(expr.args, expr.span)
         if (calleeTy is SemaType.Fun) {
             return functionValueCall(expr, calleeTy, expr.args, allowImmediate)
         }
@@ -232,7 +249,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
     val calleeTy = expr(expr.callee)
     if (calleeTy is SemaType.Fun) return functionValueCall(expr, calleeTy, expr.args, allowImmediate)
     diagnostics.error(Category.Syntax, expr.span, "只能调用函数、函数值或 receiver.f(…)")
-    expr.args.forEach { expr(it) }
+    evalCallArgs(expr.args, expr.span)
     return SemaType.Error
 }
 
@@ -557,6 +574,8 @@ internal fun Check.directCall(
     }
     val kinds = sym.paramKinds
     val previous = Access()
+    // 实参兄弟效果计数(与 zip 对齐;循环后统一做并列检测)。
+    val argEffectCounts = mutableListOf<Int>()
     args.zip(fn.params.zip(kinds)).forEach { (arg, pk) ->
         val (paramTy, paramKind) = pk
         val access = Access()
@@ -566,7 +585,8 @@ internal fun Check.directCall(
             // ffi 动态界参数:接受同通道([[n]T]↔[[n]T] / Addr[[n]T]↔Addr[[n]T])
             // 同元素的任意界实参;担保降级([[n]T]→Addr[[n]T])必须显式 bitcast。
             // 界与长度参数的适配由编译期可证点名 + 运行期 trap 分担。
-            val argTy = expr(arg)
+            val (argTy, eff) = probeEffects { expr(arg) }
+            argEffectCounts += eff
             val argArr = argTy.viewArray
             val sameLane = (paramTy is SemaType.Ptr && argTy is SemaType.Ptr) ||
                 (paramTy is SemaType.Addr && argTy is SemaType.Addr)
@@ -576,7 +596,9 @@ internal fun Check.directCall(
                 checkDynViewFit(dynViewArr, argArr, args, arg.span)
             }
         } else {
-            expect(arg.span, paramTy, expr(arg, expected = paramTy))
+            val (argTy, eff) = probeEffects { expr(arg, expected = paramTy) }
+            argEffectCounts += eff
+            expect(arg.span, paramTy, argTy)
         }
         argumentAccess.removeLast()
         if (paramKind != BindKind.Val) {
@@ -613,6 +635,16 @@ internal fun Check.directCall(
         }
         previous.reads.addAll(access.reads)
         previous.writes.addAll(access.writes)
+    }
+    // 实参兄弟效果:≥2 个含副作用的实参并列 → 建议一行一个(先 val 绑定再传参)。
+    if (argEffectCounts.count { it >= 1 } >= 2 && actEffectsLegal && lint.siblingEffect != LintLevel.Ignore) {
+        val key = "${currentFileKey ?: ""}:${expr.span.line}"
+        if (siblingWarned.add(key)) {
+            reportEffectLint(
+                lint.siblingEffect, expr.span,
+                "同一调用并列了 ${argEffectCounts.sum()} 个副作用实参,建议一行一个:先 val 绑定各效果再传参",
+            )
+        }
     }
     return fn.ret
 }

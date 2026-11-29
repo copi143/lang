@@ -5,6 +5,8 @@ import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
 import lumos.shared.diag.DiagnosticBag
+import lumos.shared.diag.LintSettings
+import lumos.shared.diag.LintLevel
 import lumos.shared.diag.Span
 import java.util.*
 import kotlin.collections.*
@@ -18,7 +20,7 @@ import kotlin.collections.*
  * 语句 CheckStmt.kt、表达式 CheckExpr.kt、调用 CheckCall.kt、类型解析 CheckType.kt;
  * 状态字段、相位驱动与作用域/符号管道留在本文件。
  */
-class Check(internal val diagnostics: DiagnosticBag) {
+class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSettings = LintSettings()) {
 
     internal val structs = mutableMapOf<String, StructSymbol>()
     internal val ffiStructs = mutableMapOf<String, FfiStructDecl>()
@@ -485,9 +487,42 @@ class Check(internal val diagnostics: DiagnosticBag) {
      * 在具名 fun 体内仍按颜色规则报错。
      */
     internal fun noteActEffect(span: Span, message: String) {
+        // 效果探针:分层计数栈的栈顶累加(二元运算/调用实参各自统计子树效果数)。
+        if (effectProbe.isNotEmpty()) effectProbe[effectProbe.size - 1] += 1
         val ctx = lambdaCtxs.lastOrNull()
         if (ctx != null) ctx.color = Color.Act
         else if (currentColor != Color.Act) diagnostics.error(Category.Effect, span, message)
+    }
+
+    /** 效果探针计数栈(noteActEffect 累加栈顶;probeEffects 压/弹并向上累加)。 */
+    internal val effectProbe = mutableListOf<Int>()
+
+    /** 兄弟效果警告的行级去重键(双遍解析与嵌套组合不重复点名)。 */
+    internal val siblingWarned = mutableSetOf<String>()
+
+    /** 当前语境下 act 效果是否合法(fun/def 语境的 act 效果已被硬错覆盖,不重复点名)。 */
+    internal val actEffectsLegal: Boolean
+        get() = lambdaCtxs.isNotEmpty() || currentColor == Color.Act
+
+    /** 分层效果计数:块内的 act 效果数(弹出后向上累加,父级看到子树总量)。 */
+    internal fun <T> probeEffects(block: () -> T): Pair<T, Int> {
+        effectProbe.add(0)
+        val r = block()
+        val c = effectProbe.removeAt(effectProbe.size - 1)
+        if (effectProbe.isNotEmpty()) effectProbe[effectProbe.size - 1] += c
+        return r to c
+    }
+
+    /** 效果规则诊断:按开关级别发射(Ignore 不发射);返回是否已发射。 */
+    internal fun reportEffectLint(level: LintLevel, span: Span, message: String): Boolean = when (level) {
+        LintLevel.Ignore -> false
+        LintLevel.Warning -> {
+            diagnostics.warning(Category.Effect, span, message); true
+        }
+
+        LintLevel.Error -> {
+            diagnostics.error(Category.Effect, span, message); true
+        }
     }
 
     internal fun labelOf(color: Color): String = when (color) {

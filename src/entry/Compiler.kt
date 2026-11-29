@@ -24,7 +24,7 @@ import java.security.MessageDigest
 import kotlin.io.path.writeText
 
 /** LLVM 是唯一的编译后端；源码先经过 Check、声明级 Layout，再进入 Core AST。 */
-class Compiler {
+class Compiler(val lint: LintSettings = LintSettings()) {
     internal class PreparedCore(
         val program: Program,
         val flat: Set<String>,
@@ -127,7 +127,7 @@ class Compiler {
     private fun prepareFromProgram(program0: Program, diagnostics: DiagnosticBag): PreparedCore {
         var program = program0
         diagnostics.check()
-        val checker = Check(diagnostics)
+        val checker = Check(diagnostics, lint)
         program = checker.check(program)
         diagnostics.check()
         val layout = Layout(program)

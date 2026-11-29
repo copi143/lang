@@ -3,6 +3,7 @@ package lumos
 import lumos.entry.Compiler
 import lumos.entry.Manifest
 import lumos.shared.diag.CompileError
+import lumos.shared.diag.LintSettings
 import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.io.path.writeText
@@ -26,11 +27,13 @@ fun main(args: Array<String>) {
         }
     }
     val opts = Args.parse(args) ?: run {
-        System.err.println("usage: lumos [--emit-llvm] [-o out] <file>")
+        System.err.println("usage: lumos [--emit-llvm] [--lint <rule>=<level>] [-o out] <file>")
+        System.err.println("  --lint short-circuit-effects=error|warning|ignore  (默认 error)")
+        System.err.println("  --lint sibling-effects=error|warning|ignore        (默认 warning)")
         exitProcess(2)
     }
     try {
-        val compiler = Compiler()
+        val compiler = Compiler(opts.lint)
         if (opts.emitLlvm) {
             // 与 compileToBinary 同源：内置 .lm 运行时(rt_fabs/rt_print_bool/rt_put_ascii)
             // 经 emitLlvmWithBuiltins 前置，否则 IR 只含对它们的调用而无定义。
@@ -92,11 +95,13 @@ private data class Args(
     val input: Path,
     val output: Path?,
     val emitLlvm: Boolean,
+    val lint: LintSettings = LintSettings(),
 ) {
     companion object {
         fun parse(args: Array<String>): Args? {
             var emitLlvm = false
             var output: Path? = null
+            var lint = LintSettings()
             val rest = mutableListOf<String>()
             var i = 0
             while (i < args.size) {
@@ -106,13 +111,24 @@ private data class Args(
                         if (i + 1 >= args.size) return null
                         output = Path(args[++i])
                     }
+                    "--lint" -> {
+                        // --lint <rule>=<level>:rule ∈ short-circuit-effects|sibling-effects,
+                        // level ∈ error|warning|ignore;可重复。
+                        if (i + 1 >= args.size) return null
+                        val spec = args[++i]
+                        val rule = spec.substringBefore('=')
+                        val levelText = spec.substringAfter('=', "")
+                        val level = LintSettings.parseLevel(levelText)
+                        if (levelText.isEmpty() || level == null) return null
+                        lint = lint.with(rule, level) ?: return null
+                    }
 
                     else -> rest += args[i]
                 }
                 i++
             }
             if (rest.size != 1) return null
-            return Args(Path(rest[0]), output, emitLlvm)
+            return Args(Path(rest[0]), output, emitLlvm, lint)
         }
     }
 }

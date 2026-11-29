@@ -33,7 +33,9 @@ build/install/lumos/bin/lumos examples/caesar.lm -o caesar
 ./caesar
 ```
 
-`lumos [--emit-llvm] [-o out] <file>`:默认编译到二进制,`--emit-llvm` 输出 LLVM IR 文本。
+`lumos [--emit-llvm] [--lint <rule>=<level>] [-o out] <file>`:默认编译到二进制,`--emit-llvm` 输出 LLVM IR 文本;
+`--lint short-circuit-effects=error|warning|ignore`(默认 error)与 `--lint sibling-effects=...`(默认 warning)
+控制效果风格诊断,规则见语言设计"表达式与效果风格"节。
 
 ## 编译器怎么读(目录地图)
 
