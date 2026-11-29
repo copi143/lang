@@ -492,11 +492,6 @@ class AstBuilder {
     }
 
     private fun typePrimary(ctx: LumosParser.TypePrimaryContext): TypeAst {
-        // 类型位 ():unit 类型的对称拼写(值位 () 即唯一值;0 元组)。
-        // 与 ParenType(LPAREN type RPAREN)按 type 数量区分,零歧义。
-        if (ctx.LPAREN() != null && ctx.type().isEmpty()) {
-            return NamedType("unit", emptyList(), span(ctx))
-        }
         if (ctx.DCOLON() != null) {
             return lumos.ast.GlobalPathType(
                 ctx.qualifiedName().NAME().map { it.text },

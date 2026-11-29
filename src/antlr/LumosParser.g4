@@ -118,7 +118,6 @@ type: typePrimary (OR typePrimary)?;
 
 typePrimary
     : tupleType
-    | LPAREN RPAREN   // unit 类型:() 即唯一值(与值位的 () 对称;0 元组)
     | PP qualifiedName
     | DCOLON qualifiedName
     | LBRACK RBRACK type

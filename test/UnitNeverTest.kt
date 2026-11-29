@@ -16,18 +16,29 @@ import kotlin.test.assertTrue
  */
 class UnitNeverTest : LumosTest() {
     @Test
-    // unit 值位/类型位/相等:() 与 unit 双拼写等价,== 恒真。
+    // unit 值位/类型位/相等:值字面量 (),类型拼写只有 unit,== 恒真。
     fun unitValueAndEquality() = this run """
     act main() -> i32 {
         val a = ()
         val b: unit = ()
-        val c: () = ()
         print(a == b)
-        print(b == c)
+        print(b == ())
         print(a == ())
         return 0
     }
     """ expect "1\n1\n1\n"
+
+    @Test
+    // 类型位 () 禁止:类型必须写 unit,() 只作值字面量。
+    fun unitTypeParenSpellingRejected() {
+        val d = this run """
+        act main() -> i32 {
+            val u: () = ()
+            return 0
+        }
+        """ compileDiagnostic "no viable alternative"
+        assertEquals(lumos.shared.diag.Category.Syntax, d.category)
+    }
 
     @Test
     // unit 作返回类型与函数值类型;%% 全路径恒可达。
