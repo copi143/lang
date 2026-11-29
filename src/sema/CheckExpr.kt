@@ -1333,11 +1333,12 @@ internal fun Check.intLitType(lit: IntLit, expected: SemaType? = null): SemaType
     if (t == "i") return SemaType.PseudoInt(lit.value, SemaType.PseudoSign.Signed)
     if (t == "u") return SemaType.PseudoInt(lit.value, SemaType.PseudoSign.Unsigned)
     val bits = bitsTypeOf(t)
-    if (bits == null || bits.arith == NumArith.Float) {
-        diagnostics.error(
-            Category.Unimplemented, lit.span,
-            "整数字面量后缀第一版支持 ${intSuffixes.joinToString("/")}",
-        )
+    if (bits == null) {
+        diagnostics.error(Category.Type, lit.span, numericWidthError(t))
+        return SemaType.Error
+    }
+    if (bits.arith == NumArith.Float) {
+        diagnostics.error(Category.Type, lit.span, "整数字面量的后缀须是整数类型(i/u 梯),$t 是浮点后缀")
         return SemaType.Error
     }
     return bits
@@ -1352,11 +1353,17 @@ internal fun Check.floatLitType(lit: FloatLit, expected: SemaType? = null): Sema
     }
     val t = lit.tag
     val bits = bitsTypeOf(t)
-    return if (bits != null && bits.arith == NumArith.Float) {
-        bits
-    } else {
-        diagnostics.error(Category.Unimplemented, lit.span, "浮点字面量后缀第一版支持 f64/f32")
-        SemaType.Error
+    return when {
+        bits != null && bits.arith == NumArith.Float -> bits
+        bits != null -> {
+            diagnostics.error(Category.Type, lit.span, "浮点字面量的后缀须是浮点类型(f 梯),$t 是整数后缀")
+            SemaType.Error
+        }
+
+        else -> {
+            diagnostics.error(Category.Type, lit.span, numericWidthError(t))
+            SemaType.Error
+        }
     }
 }
 

@@ -156,9 +156,11 @@ class LowToLlvm(
         }
 
         is LowType.Float -> when (t.width) {
+            16 -> m.f16
             32 -> m.f32
             64 -> m.f64
-            else -> error("LowToLlvm: 不支持的浮点宽度 ${t.width}")
+            128 -> m.f128
+            else -> error("LowToLlvm: 不支持的浮点宽度 ${t.width}(浮点梯为 16/32/64/128)")
         }
 
         is LowType.Ptr -> m.ptr // opaque；pointee 仅用于校验

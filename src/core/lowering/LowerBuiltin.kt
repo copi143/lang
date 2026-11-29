@@ -388,9 +388,12 @@ internal fun CoreToLow.FunctionLowering.widenedForPrint(v: LowValue, ty: SemaTyp
             wide
         }
 
-        argTy.arith == NumArith.Float && argTy.width == 32 -> {
+        // 浮点打印统一 f64 通道:f16/f32 扩展、f128 截断(打印按 f64 精度,
+        // printf 无 half/fp128 格式支持)。
+        argTy.arith == NumArith.Float && argTy.width != 64 -> {
             val wide = builder.temp(LowF64)
-            builder.emit(LowCast(wide, v, LowF64, LowCastKind.FpExt))
+            val kind = if (argTy.width < 64) LowCastKind.FpExt else LowCastKind.FpTrunc
+            builder.emit(LowCast(wide, v, LowF64, kind))
             wide
         }
 

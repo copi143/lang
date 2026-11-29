@@ -409,7 +409,6 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
 }
 
 /** 数值后缀域(派生自 BuiltinTypes;'i64 的 i64 即类型名)。 */
-internal val intSuffixes: List<String> = BuiltinTypes.numericNames.filter { !it.startsWith("f") }
 
 /** 数值类型名 -> Bits(注册表派生;旧实现按名字形状算宽度,i032 会静默解析成 i32)。 */
 internal fun Check.bitsTypeOf(name: String): SemaType.Bits? = BuiltinTypes.byName[name] as? SemaType.Bits
@@ -421,8 +420,8 @@ internal fun Check.numericWidthError(name: String): String {
         'u' -> "无符号整数"
         else -> "数值类型"
     }
-    // 整型域 i2..u65536 平等合法;此处实际只覆盖越界、浮点非白名单与前导零等形态。
-    val legal = if (name.firstOrNull() == 'f') "f32/f64" else "i2..i65536 / u2..u65536(无前导零)"
+    // 整型域 i2..u65536 平等合法;此处实际只覆盖越界、浮点非梯内与前导零等形态。
+    val legal = if (name.firstOrNull() == 'f') "f16/f32/f64/f128" else "i2..i65536 / u2..u65536(无前导零)"
     return "${kind}宽度须在 ${legal} 内：$name"
 }
 

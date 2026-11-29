@@ -95,8 +95,10 @@ class LlvmModule(moduleName: String) : AutoCloseable {
     val i16: Long = LLVMCore.LLVMInt16TypeInContext(context)
     val i32: Long = LLVMCore.LLVMInt32TypeInContext(context)
     val i64: Long = LLVMCore.LLVMInt64TypeInContext(context)
+    val f16: Long = LLVMCore.LLVMHalfTypeInContext(context)
     val f32: Long = LLVMCore.LLVMFloatTypeInContext(context)
     val f64: Long = LLVMCore.LLVMDoubleTypeInContext(context)
+    val f128: Long = LLVMCore.LLVMFP128TypeInContext(context)
     val ptr: Long = LLVMCore.LLVMPointerTypeInContext(context, 0)
     val void: Long = LLVMCore.LLVMVoidTypeInContext(context)
 
