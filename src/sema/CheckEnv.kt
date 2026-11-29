@@ -37,13 +37,22 @@ internal fun Check.parseEnvAnnotation(decl: FunDecl): List<EnvDep> {
     if (env.isEmpty()) return emptyList()
     val at = env.first().span
     when {
-        decl.isFfi -> diagnostics.error(Category.Type, at, "ffi 声明不能带 @env（ABI 固定）")
-        decl.color == Color.Act -> diagnostics.error(
-            Category.Type, at,
-            "act 不能带 @env（env 初值由 act 经 `with XxxEnv#{...} { }` 提供）",
-        )
+        decl.isFfi -> {
+            diagnostics.error(Category.Type, at, "ffi 声明不能带 @env（ABI 固定）")
+            return emptyList()
+        }
+        decl.color == Color.Act -> {
+            diagnostics.error(
+                Category.Type, at,
+                "act 不能带 @env（env 初值由 act 经 `with XxxEnv#{...} { }` 提供）",
+            )
+            return emptyList()
+        }
 
-        decl.color == Color.Def -> diagnostics.error(Category.Type, at, "def 不支持 @env（编译期求值无运行期环境）")
+        decl.color == Color.Def -> {
+            diagnostics.error(Category.Type, at, "def 不支持 @env（编译期求值无运行期环境）")
+            return emptyList()
+        }
     }
     val deps = mutableListOf<EnvDep>()
     for (bind in env.flatMap { it.args }) {
@@ -98,8 +107,8 @@ internal fun Check.inferEnvDeps(program: Program) {
         for (d in decls) {
             val cur = result.getValue(d.name)
             for ((calleeName, shadowed) in edges[d.name].orEmpty()) {
-                val calleeDecl = byName[calleeName] ?: continue
-                for (dep in result[calleeName]?.values ?: calleeDecl.envDeps) {
+                byName[calleeName] ?: continue
+                for (dep in result.getValue(calleeName).values) {
                     if (dep.typeName in shadowed) continue
                     if (dep.typeName !in cur) {
                         cur[dep.typeName] = EnvDep(dep.typeName, null, dep.sema)
