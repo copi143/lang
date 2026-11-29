@@ -84,12 +84,12 @@ sealed interface SemaType {
     data class Variant(val name: String) : SemaType
     data class Or(val ok: SemaType, val err: SemaType) : SemaType
     /** 安全指针 `[T]`：语言内向 FFI 传递，编译器保证非空、对齐。 */
-    data class Ptr(val elem: SemaType, val escapeMarker: String? = null) : SemaType
+    data class Ptr(val elem: SemaType) : SemaType
 
     /** 身份盒 mut(T):受管理的单槽引用,传递即共享,写入全局可见。 */
     data class Mut(val elem: SemaType) : SemaType
     /** 原始地址 `Addr[T]`：FFI 中不一定安全的指针，直接暴露给 C。 */
-    data class Addr(val elem: SemaType, val escapeMarker: String? = null) : SemaType
+    data class Addr(val elem: SemaType) : SemaType
     data class Fun(
         val params: List<SemaType>, val ret: SemaType, val color: Color,
         val immediate: Boolean = false,

@@ -118,33 +118,41 @@
 
 ### 7.1 指针参数的逃逸标记
 
-`ffi` 声明的指针参数与返回值携带逃逸标记，标记挂在 `[U ...]` 与 `Addr[...]` 指针类型上：
+`ffi` 声明的指针参数与返回值以**签名注解**携带逃逸标记（`@esc`/`@own`/`@end`/`@borrow`,
+参数位/返回位;Swift `@escaping` 同位）——标记是调用边界契约,不进类型
+（`SemaType.Ptr/Addr` 不携带标记,类型同一性纯净）。当前实现的标记语义:
 
-| 标记 | 位置 | 语义 |
+| 注解 | 位置 | 语义 |
 |---|---|---|
-| `borrow` | 参数（默认，书写省略） | 实参内容在本次调用期间有效；C 侧留存被拒绝 |
-| `esc` | 参数 | 实参所有权越过本次调用；调用方该位置的格进入 `已逃逸` |
-| `own` | 返回值 | C 侧交出所有权；调用方获得一个 `已逃逸` 位置的资源 |
-| `borrow(src)` | 返回值 | 返回指针指向 `src` 参数的内存；源参数唯一时 `src` 省略 |
+| `@borrow` | 参数/返回位（默认,书写省略） | 实参内容在本次调用期间有效;C 侧留存被拒绝 |
+| `@esc` | 参数 | 实参所有权越过本次调用;调用方该位置的格进入 `已逃逸` |
+| `@own` | 参数/返回位 | 参数位:实参所有权转移（开 OWN 窗）;返回位:C 侧交出所有权,调用方获得一个 `已逃逸` 位置的资源 |
+| `@end` | 返回位 | 结束调用:关闭同 callee 最近未闭合的逃逸窗口 |
+
+位置规则与类型通道限定由 Check 点名（参数位拒绝 `@end`、返回位拒绝 `@esc`、
+标记只对指针通道 `[T]`/`Addr[...]` 有意义、每槽至多一个）。返回借用指定源参数
+的 `borrow(src)` 形态属未实现设计。
 
 ### 7.2 逃逸窗口与结束调用
 
-1. 逃逸窗口由开窗动作（`esc` 传参或 `own` 返回）与关窗动作（结束调用）括成。
-2. 结束调用是标记 `end` 的 `ffi` 声明：其指针参数对应的开窗位置的格从 `已逃逸` 进入 `已释放`，编译器在该点配对所持引用的释放。
+1. 逃逸窗口由开窗动作（`@esc` 传参或 `@own` 传参）与关窗动作（结束调用）括成。
+2. 结束调用是返回位标 `@end` 的 `ffi` 声明：其指针对应的开窗位置的格从 `已逃逸` 进入 `已释放`，编译器在该点配对所持引用的释放（配对规则:关闭「同一 callee」最近未闭合的窗口）。
 3. 窗口未闭合时，编译器对该引用的释放计划等级为 none（设计性泄漏），并发出一条资源警告。
 4. 关窗后的位置被使用产生使用已释放资源的诊断。
 
 ### 7.3 示例
 
 ```lumos
-ffi act c_fopen(path: [U i8]) -> [U FILE] own
-ffi act c_fgets(buf: [U i8], n: usize, f: [U FILE]) -> [U i8] borrow(buf)
-ffi act c_fclose(f: [U FILE]) end
-ffi act c_register(cb: [U Callback] esc)
-ffi act c_unregister(cb: [U Callback]) end
+ffi act c_fopen(path: [i8]) -> @own [FILE]
+ffi act c_fgets(buf: [i8], n: usize, f: [FILE]) -> [i8]
+ffi act c_fclose(@esc f: [FILE]) -> @end [FILE]
+ffi act c_register(@esc cb: [Callback])
+ffi act c_unregister(@esc cb: [Callback]) -> @end [Callback]
 ```
 
-`c_fopen` 的返回打开逃逸窗口；`c_fgets` 的返回借用 `buf`（源参数唯一，`src` 省略）；`c_fclose` 关闭窗口；`c_register` 的实参逃逸（C 侧长期留存，位置进入 `已逃逸`），`c_unregister` 关闭窗口。
+`c_fopen` 的返回交出所有权（已逃逸资源）;`c_fgets` 的返回默认借用;`c_fclose`
+以 `@esc` 接管 f 并以 `@end` 返回关闭窗口;`c_register` 的实参逃逸（C 侧长期
+留存,位置进入 `已逃逸`）,`c_unregister` 关闭窗口。
 
 ### 7.4 与 pin 及非托管值的关系
 

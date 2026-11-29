@@ -67,10 +67,6 @@ FAIL: 'fail';
 WITH: 'with';
 PIN: 'pin';
 
-ESC: 'esc';
-OWN: 'own';
-END: 'end';
-BORROW: 'borrow';
 AS: 'as';
 ASQ: 'as?';
 TO: 'to';

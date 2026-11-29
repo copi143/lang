@@ -92,14 +92,6 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     }
 
     is NamedType -> {
-        // 逃逸标记只随指针族(Addr[...] 与 [T])有意义;其余具名类型带标记点名。
-        if (ast.escapeMarker != null) {
-            diagnostics.error(
-                Category.Type, ast.span,
-                "逃逸标记只对 Addr[...] 与 [T] 形态有意义(esc/own/end/borrow)",
-            )
-            return SemaType.Error
-        }
         // 泛型类型参数：符号化检查/推断期间解析为 Var(单态化时替换)。
         if (ast.args.isEmpty() && ast.name in genericTypeParams) return SemaType.Var(ast.name)
         // 契约签名里的接收者占位:只在签名解析上下文生效,不进用户程序类型位。
@@ -343,7 +335,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
                 )
                 SemaType.Error
             }
-            else -> SemaType.Ptr(inner, ast.escapeMarker)
+            else -> SemaType.Ptr(inner)
         }
     }
 
@@ -357,7 +349,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
             return resolveType(NamedType("Addr", listOf(ast.inner), ast.span), returnPosition)
         }
         val inner = resolveType(ast.inner)
-        if (inner is SemaType.Error) SemaType.Error else SemaType.Addr(inner, ast.escapeMarker)
+        if (inner is SemaType.Error) SemaType.Error else SemaType.Addr(inner)
     }
 
     is ParenType -> {

@@ -7,6 +7,9 @@ import lumos.sema.isObjType
 import lumos.sema.unwrapped
 import java.math.BigInteger
 
+/** 逃逸标记注解名(ffi 签名的参数/返回位;语义见 docs/ownership.md §7)。 */
+private val ESCAPE_MARKERS = setOf("esc", "own", "end", "borrow")
+
 /**
  * Surface AST -> Core AST。
  *
@@ -66,6 +69,11 @@ class Desugar(
             val frame = CoreFrame.Function(frameId)
             val sourceParams = decl.params.zip(decl.semaParams ?: List(decl.params.size) { SemaType.Unit })
                 .map { (p, sema) -> CoreParam(p.name, sema, p.kind) }
+            // 参数逃逸标记(ffi 签名注解):与 sourceParams 对齐,mark 擦除后
+            // 随 params 过滤(与 params 的 filterNot 同谓词)。
+            val paramEscapes = decl.params.map { p ->
+                p.annotations.firstOrNull { it.name in ESCAPE_MARKERS }?.name
+            }
             // env 依赖追加为隐式 var 参数(inout ABI:调用方传槽地址,返回时提交——
             // 嵌套调用的更新经逐级提交对调用方后续代码可见)。sourceParams 同步
             // 追加,保 projectRuntimeArguments 的三方对齐;调用点的隐式实参由
@@ -95,6 +103,8 @@ class Desugar(
                     InlinePolicy.Normal
                 },
                 isFfi = decl.isFfi,
+                paramEscapes = paramEscapes.filterIndexed { i, _ -> sourceParams[i].type !is SemaType.Mark },
+                retEscape = decl.retAnnotations.firstOrNull { it.name in ESCAPE_MARKERS }?.name,
                 isVariadic = decl.isFfi && decl.variadic != VariadicSpec.None,
                 isRuntime = decl.isRuntime,
                 envDeps = decl.envDeps,

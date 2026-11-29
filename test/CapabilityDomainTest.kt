@@ -240,4 +240,49 @@ class CapabilityDomainTest : LumosTest() {
         }
         act main -> i32 { return 0 }
     """ compile "只支持 fun/act/ffi 声明"
+
+    // ---- 逃逸标记注解(参数/返回位;语义见 docs/ownership.md §7) ----
+
+    @Test
+    fun escapeAnnotationsOnFfiSignatureOk() = compileOk(
+        """
+        @rawmem {
+            ffi act c_take(@esc p: Addr[i8], q: Addr[i8])
+            ffi act c_own() -> @own Addr[i8]
+            ffi act c_io(@esc p: Addr[i8]) -> @end Addr[i8]
+            ffi act c_borrow(@borrow p: Addr[i8])
+        }
+        act main -> i32 { return 0 }
+        """,
+    )
+
+    @Test
+    fun escapeAnnotationOutsideFfiRejected() = this run """
+        fun take(@esc p: Addr[i32]) -> i32 { return 0 }
+        act main -> i32 { return 0 }
+    """ compile "只对 ffi 签名有意义"
+
+    @Test
+    fun escapeAnnotationReturnPositionRules() = this run """
+        @rawmem ffi act c_src() -> @esc Addr[i8]
+        act main -> i32 { return 0 }
+    """ compile "逃逸标记 @esc 不能用于返回位"
+
+    @Test
+    fun escapeAnnotationParamEndRejected() = this run """
+        @rawmem ffi act c_take(@end p: Addr[i8])
+        act main -> i32 { return 0 }
+    """ compile "逃逸标记 @end 不能用于参数位"
+
+    @Test
+    fun escapeAnnotationRequiresPointerChannel() = this run """
+        @rawmem ffi act c_take(@esc n: i32)
+        act main -> i32 { return 0 }
+    """ compile "逃逸标记只对指针通道"
+
+    @Test
+    fun escapeAnnotationDuplicateRejected() = this run """
+        @rawmem ffi act c_take(@esc @own p: Addr[i8])
+        act main -> i32 { return 0 }
+    """ compile "只能有一个逃逸标记"
 }

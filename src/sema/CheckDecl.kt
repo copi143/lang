@@ -77,6 +77,16 @@ internal fun Check.registerDecls(program: Program) {
                 }
 
                 is FunDecl -> {
+                    // 参数/返回位注解(逃逸标记):非 ffi 一律点名——逃逸是 ffi
+                    // 边界契约,语言内签名无此概念。
+                    if (!decl.isFfi &&
+                        (decl.params.any { it.annotations.isNotEmpty() } || decl.retAnnotations.isNotEmpty())
+                    ) {
+                        diagnostics.error(
+                            Category.Type, decl.span,
+                            "参数/返回位注解(逃逸标记)只对 ffi 签名有意义",
+                        )
+                    }
                     // env 声明位解析(位置合法性/struct/重名);推断位由 inferEnvDeps 追加。
                     decl.envDeps = parseEnvAnnotation(decl)
                     if (decl.isFfi) {
@@ -131,6 +141,8 @@ internal fun Check.registerDecls(program: Program) {
                             validateDynViewLinkage(params[i], params, p.span)
                         }
                         validateDynViewLinkage(ret, params, decl.returnType?.span ?: decl.span)
+                        // 逃逸标记注解:位置规则与指针通道限定(语义见 ownership.md §7)。
+                        validateFfiEscapeMarkers(decl, params, ret)
                         // 能力域强制表态:恰好一个域;@normal 签名禁含 Addr(防撒谎)。
                         val domains = validateFfiDomain(decl, params, ret)
                         decl.semaReturnType = ret
@@ -479,6 +491,61 @@ internal fun Check.rejectNeverReturn(ret: SemaType, ast: TypeAst?, span: Span) {
             "返回类型 never v1 不开放(never 无值,函数体无法构造;发散用 T or E 的 fail)",
         )
     }
+}
+
+/** 逃逸标记注解名校验表(ffi 签名的参数/返回位;语义见 docs/ownership.md §7)。 */
+private val ESCAPE_ANNOTATIONS = setOf("esc", "own", "end", "borrow")
+
+/**
+ * ffi 签名的逃逸标记校验(原类型携带形态的注解化):
+ * - 参数位:esc(开 ESC 窗)/own(开 OWN 窗)/borrow(显式默认);end 只属返回位;
+ * - 返回位:own(记录已逃逸)/end(关窗)/borrow(显式默认);esc 只属参数位;
+ * - 每槽至多一个标记;标记只对指针通道([T]/Addr[...])有意义。
+ */
+internal fun Check.validateFfiEscapeMarkers(decl: FunDecl, params: List<SemaType>, ret: SemaType) {
+    fun validate(
+        modifiers: List<Modifier>,
+        position: String,
+        slot: String,
+        typeName: SemaType,
+        allowed: Set<String>,
+        typeSpan: Span,
+    ) {
+        val markers = modifiers.filter { it.name in ESCAPE_ANNOTATIONS }
+        modifiers.filter { it.name !in ESCAPE_ANNOTATIONS }.forEach {
+            diagnostics.error(Category.Syntax, it.span, "未知的逃逸标记注解 @${it.name}(只有 esc/own/end/borrow)")
+        }
+        if (markers.size > 1) {
+            diagnostics.error(
+                Category.Type, markers[1].span,
+                "$slot 只能有一个逃逸标记(得到 ${markers.joinToString("/")})",
+            )
+        }
+        markers.firstOrNull()?.let { m ->
+            if (m.args.isNotEmpty()) {
+                diagnostics.error(Category.Syntax, m.span, "逃逸标记 @${m.name} 不接受参数")
+            }
+            if (m.name !in allowed) {
+                diagnostics.error(
+                    Category.Type, m.span,
+                    "逃逸标记 @${m.name} 不能用于$position($position 只支持 ${allowed.joinToString("/")})",
+                )
+            }
+            if (typeName !is SemaType.Ptr && typeName !is SemaType.Addr && typeName !is SemaType.Error) {
+                diagnostics.error(
+                    Category.Type, typeSpan,
+                    "逃逸标记只对指针通道([T]/Addr[...])有意义:$slot 的类型是 ${TypeDisplay.type(typeName)}",
+                )
+            }
+        }
+    }
+    decl.params.forEachIndexed { i, p ->
+        validate(p.annotations, "参数位", "参数 ${p.name}", params[i], setOf("esc", "own", "borrow"), p.type.span)
+    }
+    validate(
+        decl.retAnnotations, "返回位", "返回值", ret,
+        setOf("own", "end", "borrow"), decl.returnType?.span ?: decl.span,
+    )
 }
 
 /** 校验声明 / lambda 的前缀修饰：未知报错，`inline` 记录策略但暂未实现，给出警告。 */

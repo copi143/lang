@@ -53,7 +53,7 @@ markDecl: PUB? MARK NAME;
 declBlock: annotation+ LBRACE (decl | nl)* RBRACE;
 
 defDecl
-    : PUB? DEF NAME genericParams? paramList (ARROW type)? fnBody
+    : PUB? DEF NAME genericParams? paramList (ARROW annotation* type)? fnBody
     ;
 
 // 顶层 val 是编译期常量(与函数内 val 的运行时绑定不同;顶层 var/mut 不支持)。
@@ -72,9 +72,10 @@ contractSig: NAME paramList (ARROW type)?;
 // 限定名:实现位(fun A.foo)与依赖位的路径;更长路径预留给命名空间。
 qualifiedName: NAME (DOT NAME)*;
 
-funDecl: PUB? (annotation nl?)* FUN qualifiedName genericParams? paramList? (ARROW type)? fnBody;
-actDecl: PUB? (annotation nl?)* ACT NAME genericParams? paramList? (ARROW type)? fnBody;
-ffiDecl: PUB? (annotation nl?)* FFI (FUN | ACT) qualifiedName genericParams? paramList? (ARROW type)? fnBody?;
+// 返回位注解(逃逸标记 @own/@end/@borrow):仅 ffi 签名有意义,Check 点名。
+funDecl: PUB? (annotation nl?)* FUN qualifiedName genericParams? paramList? (ARROW annotation* type)? fnBody;
+actDecl: PUB? (annotation nl?)* ACT NAME genericParams? paramList? (ARROW annotation* type)? fnBody;
+ffiDecl: PUB? (annotation nl?)* FFI (FUN | ACT) qualifiedName genericParams? paramList? (ARROW annotation* type)? fnBody?;
 
 genericParams: LBRACK genericParam (COMMA genericParam)* RBRACK;
 
@@ -86,9 +87,10 @@ constraint: qualifiedName (PLUS qualifiedName)*;
 // `...: T` 同型尾参(逐个 expect T);裸 `...` 按 C 默认实参提升白域传递。
 paramList: LPAREN (param (COMMA param)*)? (COMMA ELLIPSIS (COLON type)?)? RPAREN;
 
+// 参数注解(逃逸标记 @esc/@own/@borrow):仅 ffi 签名有意义,Check 点名。
 param
-    : VAR NAME COLON type
-    | NAME COLON type
+    : annotation* VAR NAME COLON type
+    | annotation* NAME COLON type
     ;
 
 structDecl: PUB? IDENTITY? STRUCT NAME genericParams? LBRACE (field | COMMA | nl)* RBRACE;
@@ -121,23 +123,15 @@ typePrimary
     | DCOLON qualifiedName
     | LBRACK RBRACK type
     | LBRACK arraySize RBRACK type
-    | LBRACK type RBRACK escapeMarker?
+    | LBRACK type RBRACK
     | MUT LPAREN type RPAREN
     | funType
     | actType
-    // Addr 软关键字化(ADDR 专词退役):Addr[...] 走具名类型路径,逃逸标记
-    // 随形态保留(构建器把"Addr + 恰一实参"特判为 AddrType;其余具名类型
-    // 带标记由 resolveType 点名)。
-    | qualifiedName LBRACK type (COMMA type)* RBRACK escapeMarker?
+    // Addr 软关键字化(ADDR 专词退役):Addr[...] 走具名类型路径
+    // (构建器把"Addr + 恰一实参"特判为 AddrType)。
+    | qualifiedName LBRACK type (COMMA type)* RBRACK
     | qualifiedName
     | LPAREN type RPAREN
-    ;
-
-escapeMarker
-    : ESC   // 'esc' - escapes beyond call
-    | OWN   // 'own' - C returns ownership (only on return)
-    | END   // 'end' - closes escape window
-    | BORROW // 'borrow' - explicit borrow (default, rarely needed)
     ;
 
 // 元组类型 (T1, T2, ...):arity >= 2;(T) 是 ParenType ≡ T,一元元组不存在。

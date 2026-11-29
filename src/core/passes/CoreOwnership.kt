@@ -305,18 +305,14 @@ class CoreOwnership(internal val program: CoreProgram) {
         }
     }
 
-    /** 处理 FFI 调用的 escapeMarker：esc/own 参数开窗，own 返回记录逃逸，end 返回关闭匹配窗口。 */
+    /** 处理 FFI 调用的逃逸标记注解：esc/own 参数开窗，own 返回记录逃逸，end 返回关闭匹配窗口。 */
     internal fun handleFfiEscapeMarkers(fn: CoreFunction, args: List<CoreExpr>, span: String) {
         if (!fn.isFfi) return
         val runtimeArgs = projectRuntimeArguments(fn, args, "CoreOwnership")
-        // 处理参数的 escapeMarker
+        // 处理参数的逃逸标记(签名元数据:FunDecl 参数注解穿入 CoreFunction)
         fn.params.forEachIndexed { i, p ->
             if (i < runtimeArgs.size) {
-                val escapeMarker = when (val sema = p.type) {
-                    is SemaType.Addr -> sema.escapeMarker
-                    is SemaType.Ptr -> sema.escapeMarker
-                    else -> null
-                }
+                val escapeMarker = fn.paramEscapes.getOrNull(i)
                 if (escapeMarker == "esc" || escapeMarker == "own") {
                     val argExpr = runtimeArgs[i].expr
                     val varName = extractVarName(argExpr) ?: "anon"
@@ -325,12 +321,8 @@ class CoreOwnership(internal val program: CoreProgram) {
                 }
             }
         }
-        // 处理返回类型的 escapeMarker
-        val retEscapeMarker = when (val ret = fn.retType) {
-            is SemaType.Addr -> ret.escapeMarker
-            is SemaType.Ptr -> ret.escapeMarker
-            else -> null
-        }
+        // 处理返回位的逃逸标记
+        val retEscapeMarker = fn.retEscape
         if (retEscapeMarker == "own") {
             recordDecision("Uniq", "escape_ret", "ret", "返回值带 own 标记，已逃逸", span)
         } else if (retEscapeMarker == "end") {

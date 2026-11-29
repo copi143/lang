@@ -75,6 +75,8 @@ data class FunDecl(
     var semaParams: List<SemaType>? = null,
     /** 契约实现的归属类型(Check 按身份的 Self 定位推导;Desugar 修饰名共用)。 */
     var implOwnerType: SemaType? = null,
+    /** 返回位注解(逃逸标记 @own/@end/@borrow):仅 ffi 签名有意义,Check 点名。 */
+    val retAnnotations: List<Modifier> = emptyList(),
     /** env 依赖集(Check 回填):声明位(@env)在先,推断位(传递闭包)在后按类型名排序。
      *  隐式 var 参数按此序追加进 Core 签名;空 = 零成本(与无 env 完全一致)。 */
     var envDeps: List<EnvDep> = emptyList(),
@@ -108,6 +110,8 @@ data class Param(
     val name: String,
     val type: TypeAst,
     override val span: Span,
+    /** 参数位注解(逃逸标记 @esc/@own/@borrow):仅 ffi 签名有意义,Check 点名。 */
+    val annotations: List<Modifier> = emptyList(),
 ) : Node
 
 data class StructDecl(

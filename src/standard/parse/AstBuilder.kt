@@ -88,35 +88,44 @@ class AstBuilder {
             span(ctx.constDecl()),
             pub = ctx.constDecl().PUB() != null,
         )
-        ctx.funDecl() != null -> fn(
-            ctx.funDecl().qualifiedName().text,
-            ctx.funDecl().qualifiedName().NAME(0).symbol,
-            Color.Fun,
-            ctx.funDecl().PUB() != null,
-            ctx.funDecl().genericParams(),
-            ctx.funDecl().paramList(),
-            ctx.funDecl().type(),
-            ctx.funDecl().fnBody(),
-            annotations(ctx.funDecl().annotation()),
-        )
+        ctx.funDecl() != null -> {
+            val (prefix, retAnn) = splitAnnotations(ctx.funDecl().annotation(), ctx.funDecl().ARROW()?.symbol)
+            fn(
+                ctx.funDecl().qualifiedName().text,
+                ctx.funDecl().qualifiedName().NAME(0).symbol,
+                Color.Fun,
+                ctx.funDecl().PUB() != null,
+                ctx.funDecl().genericParams(),
+                ctx.funDecl().paramList(),
+                ctx.funDecl().type(),
+                ctx.funDecl().fnBody(),
+                prefix,
+                retAnnotations = retAnn,
+            )
+        }
 
         ctx.contractDecl() != null -> contractDecl(ctx.contractDecl())
 
-        ctx.actDecl() != null -> fn(
-            ctx.actDecl().NAME().text,
-            ctx.actDecl().NAME().symbol,
-            Color.Act,
-            ctx.actDecl().PUB() != null,
-            ctx.actDecl().genericParams(),
-            ctx.actDecl().paramList(),
-            ctx.actDecl().type(),
-            ctx.actDecl().fnBody(),
-            annotations(ctx.actDecl().annotation()),
-        )
+        ctx.actDecl() != null -> {
+            val (prefix, retAnn) = splitAnnotations(ctx.actDecl().annotation(), ctx.actDecl().ARROW()?.symbol)
+            fn(
+                ctx.actDecl().NAME().text,
+                ctx.actDecl().NAME().symbol,
+                Color.Act,
+                ctx.actDecl().PUB() != null,
+                ctx.actDecl().genericParams(),
+                ctx.actDecl().paramList(),
+                ctx.actDecl().type(),
+                ctx.actDecl().fnBody(),
+                prefix,
+                retAnnotations = retAnn,
+            )
+        }
 
         ctx.ffiDecl() != null -> {
             val fdc = ctx.ffiDecl()
             val color = if (fdc.FUN() != null) Color.Fun else Color.Act
+            val (prefix, retAnn) = splitAnnotations(fdc.annotation(), fdc.ARROW()?.symbol)
             fn(
                 fdc.qualifiedName().text,
                 fdc.qualifiedName().NAME(0).symbol,
@@ -126,7 +135,8 @@ class AstBuilder {
                 fdc.paramList(),
                 fdc.type(),
                 fdc.fnBody(), // ffi 体可选(外部声明),fnBody 处理缺失情况
-                annotations(fdc.annotation()),
+                prefix,
+                retAnnotations = retAnn,
                 isFfi = true,
             )
         }
@@ -139,18 +149,32 @@ class AstBuilder {
         else -> UnsupportedDecl("<unknown>", "未知声明", span(ctx))
     }
 
-    private fun defDecl(ctx: LumosParser.DefDeclContext): Decl = fn(
-        // def 只剩函数形态;编译期常量用顶层 val(constDecl)。
-        ctx.NAME().text,
-        ctx.NAME().symbol,
-        Color.Def,
-        ctx.PUB() != null,
-        ctx.genericParams(),
-        ctx.paramList(),
-        ctx.type(),
-        ctx.fnBody(),
-        emptyList(),
-    )
+    private fun defDecl(ctx: LumosParser.DefDeclContext): Decl {
+        val (prefix, retAnn) = splitAnnotations(ctx.annotation(), ctx.ARROW()?.symbol)
+        return fn(
+            // def 只剩函数形态;编译期常量用顶层 val(constDecl)。
+            ctx.NAME().text,
+            ctx.NAME().symbol,
+            Color.Def,
+            ctx.PUB() != null,
+            ctx.genericParams(),
+            ctx.paramList(),
+            ctx.type(),
+            ctx.fnBody(),
+            prefix,
+            retAnnotations = retAnn,
+        )
+    }
+
+    /** 声明注解按 ARROW 分流:箭头前是声明前缀修饰,箭头后是返回位注解(逃逸标记)。 */
+    private fun splitAnnotations(
+        list: List<LumosParser.AnnotationContext>,
+        arrow: org.antlr.v4.runtime.Token?,
+    ): Pair<List<Modifier>, List<Modifier>> {
+        if (arrow == null) return annotations(list) to emptyList()
+        val (before, after) = list.partition { it.start.tokenIndex < arrow.tokenIndex }
+        return annotations(before) to annotations(after)
+    }
 
     private fun annotations(list: List<LumosParser.AnnotationContext>): List<Modifier> =
         list.map { a ->
@@ -171,6 +195,7 @@ class AstBuilder {
         ret: LumosParser.TypeContext?,
         body: LumosParser.FnBodyContext?,
         annotations: List<Modifier> = emptyList(),
+        retAnnotations: List<Modifier> = emptyList(),
         isFfi: Boolean = false,
     ): Decl {
         if (generics != null && color == Color.Def) {
@@ -194,6 +219,7 @@ class AstBuilder {
             body = actualBody,
             span = span(nameTok),
             annotations = annotations,
+            retAnnotations = retAnnotations,
             genericParams = generics?.genericParam()?.map { it.NAME().text } ?: emptyList(),
             genericParamConstraints = generics?.genericParam()?.mapNotNull { gp ->
                 gp.constraint()?.qualifiedName()?.map { it.text }?.takeIf { it.isNotEmpty() }
@@ -232,7 +258,10 @@ class AstBuilder {
 
     private fun param(ctx: LumosParser.ParamContext): Param {
         val kind = if (ctx.VAR() != null) BindKind.Var else BindKind.Val
-        return Param(kind, ctx.NAME().text, type(ctx.type()), span(ctx))
+        return Param(
+            kind, ctx.NAME().text, type(ctx.type()), span(ctx),
+            annotations = annotations(ctx.annotation()),
+        )
     }
 
     private fun struct(ctx: LumosParser.StructDeclContext): Decl {
@@ -486,24 +515,21 @@ class AstBuilder {
         if (ctx.MUT() != null) return lumos.ast.MutType(type(ctx.type(0)), span(ctx))
         if (ctx.qualifiedName() != null) {
             val args = ctx.type().map { type(it) }
-            val escape = ctx.escapeMarker()?.getChild(0)?.text
             // Addr 软关键字化(ADDR 专词退役,保留名制废除):Addr[...] 形态构造
-            // AddrType(逃逸标记 esc/own/end/borrow 随形态保留);单段名且恰一
-            // 实参才走内建通道,其余(用户遮蔽/arity 错误/点接名)走 NamedType,
-            // 带标记的具名类型由 resolveType 点名。
+            // AddrType;单段名且恰一实参才走内建通道,其余(用户遮蔽/arity
+            // 错误/点接名)走 NamedType。
             if (ctx.qualifiedName().text == "Addr" && args.size == 1) {
-                return AddrType(args[0], span(ctx), escapeMarker = escape)
+                return AddrType(args[0], span(ctx))
             }
             // 点接名:alias.Point 的模块限定(单段名与既有行为一致)。
-            return NamedType(ctx.qualifiedName().text, args, span(ctx), escapeMarker = escape)
+            return NamedType(ctx.qualifiedName().text, args, span(ctx))
         }
         if (ctx.arraySize() != null) return ArrayType(ctx.arraySize().text, type(ctx.type(0)), span(ctx))
         if (ctx.type() != null && ctx.type().size == 1 && ctx.getChild(0).text == "(") {
             return ParenType(type(ctx.type(0)), span(ctx))
         }
         val inner = type(ctx.type(0))
-        val escape = ctx.escapeMarker()?.getChild(0)?.text
-        return if (ctx.getChild(1).text == "]") SliceType(inner, span(ctx)) else PtrType(inner, span(ctx), escapeMarker = escape)
+        return if (ctx.getChild(1).text == "]") SliceType(inner, span(ctx)) else PtrType(inner, span(ctx))
     }
 
     private fun funType(ctx: LumosParser.FunTypeContext): TypeAst {
