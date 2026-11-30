@@ -150,4 +150,62 @@ class BoundsCheckTest : LumosTest() {
         return 0
     }
     """ expect "abc\n"
+
+    @Test
+    // P2:手写 while i < len(xs) 与 for i in 0..len(xs) 的归纳证明,行为不变。
+    fun inductionLoopsStillWork() = this run """
+    act main() -> i32 {
+        val xs = #[10, 20, 30, 40]
+        var t = 0
+        var i = 0
+        while i < len(xs) {
+            t = t + xs[i]
+            i = i + 1
+        }
+        print(t)
+        var u = 0
+        for j in 0..len(xs) {
+            u = u + xs[j]
+        }
+        print(u)
+        var ss: []string = #["a", "bb", "ccc"]
+        var n = 0
+        var k = 0
+        while k < len(ss) {
+            n = n + len(ss[k])
+            k = k + 1
+        }
+        print(n)
+        return 0
+    }
+    """ expect "100\n100\n6\n"
+
+    @Test
+    // P2:归纳循环内写路径(COW)行为不变。
+    fun inductionWriteStillWorks() = this run """
+    act main() -> i32 {
+        var xs = #[0, 0, 0]
+        var i = 0
+        while i < len(xs) {
+            xs[i] = i + 1
+            i = i + 1
+        }
+        print(xs[0] + xs[1] + xs[2])
+        return 0
+    }
+    """ expect "6\n"
+
+    @Test
+    // P2:归纳证明不影响越界语义——循环外越界访问仍 trap。
+    fun outOfBoundsAfterInductionStillTraps() = this run """
+    act main() -> i32 {
+        val xs = #[1, 2, 3]
+        var i = 0
+        while i < len(xs) {
+            i = i + 1
+        }
+        print(xs[i])
+        return 0
+    }
+    """ trap "index out of bounds"
 }

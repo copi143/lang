@@ -168,6 +168,139 @@ class LowAstTest {
     }
 
     @Test
+    // P2 归纳证明:手写 while i < len(xs)(尾部自增)与 for i in 0..len(xs) 命中。
+    fun boundsProveInductionSkipsBoundsCheck() {
+        val core = Compiler().lowerToCore(
+            """
+            fun sumWhile(xs: []i32) -> i32 {
+                var t = 0
+                var i = 0
+                while i < len(xs) {
+                    t = t + xs[i]
+                    i = i + 1
+                }
+                return t
+            }
+            fun sumRange(xs: []i32) -> i32 {
+                var t = 0
+                for i in 0..len(xs) {
+                    t = t + xs[i]
+                }
+                return t
+            }
+            fun sumWhileObj(ss: []string) -> i32 {
+                var n = 0
+                var i = 0
+                while i < len(ss) {
+                    n = n + len(ss[i])
+                    i = i + 1
+                }
+                return n
+            }
+            fun writeWhile() -> i32 {
+                // array(n) 内建构造(rt 内部初始化),避开字面量填充的 rt_array_slot。
+                var xs: []i32 = array(4)
+                var i = 0
+                while i < len(xs) {
+                    xs[i] = i
+                    i = i + 1
+                }
+                return len(xs)
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+
+        val low = lowerChecked(core)
+        fun callNames(fn: String) = low.functions.single { it.name == fn }
+            .blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
+            .mapNotNull { (it.callee as? LowFuncRef)?.name }
+
+        // 手写 while i < len(xs):读路径检查消除。
+        assertTrue("rt_array_slot" !in callNames("sumWhile"))
+        // for i in 0..len(xs):LowerFor 产物同构,归纳证明命中。
+        assertTrue("rt_array_slot" !in callNames("sumRange"))
+        // 对象元素版:无 rt_obj_array_get。
+        assertTrue("rt_obj_array_get" !in callNames("sumWhileObj"))
+        // 写路径(xs[i] = i,COW 不改长度):无 rt_array_slot。
+        assertTrue("rt_array_slot" !in callNames("writeWhile"))
+    }
+
+    @Test
+    // P2 保守纪律:证明要素任一不命中即保持运行期检查。
+    fun boundsProveNegativeCasesKeepChecks() {
+        val core = Compiler().lowerToCore(
+            """
+            fun sideWrite(xs: []i32) -> i32 {
+                var t = 0
+                var i = 0
+                while i < len(xs) {
+                    t = t + xs[i]
+                    i = 0
+                    i = i + 1
+                }
+                return t
+            }
+            fun leBound(xs: []i32) -> i32 {
+                var t = 0
+                var i = 0
+                while i <= len(xs) {
+                    t = t + xs[i]
+                    i = i + 1
+                }
+                return t
+            }
+            fun rebindXs(xs: []i32) -> i32 {
+                var ys = xs
+                var t = 0
+                var i = 0
+                while i < len(ys) {
+                    t = t + ys[i]
+                    ys = xs
+                    i = i + 1
+                }
+                return t
+            }
+            fun dynConstBound(xs: []i32) -> i32 {
+                var t = 0
+                var i = 0
+                while i < 3 {
+                    t = t + xs[i]
+                    i = i + 1
+                }
+                return t
+            }
+            fun fixedConstBound(a: [4]i32) -> i32 {
+                var t = 0
+                var i = 0
+                while i < 3 {
+                    t = t + a[i]
+                    i = i + 1
+                }
+                return t
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+
+        val low = lowerChecked(core)
+        fun callNames(fn: String) = low.functions.single { it.name == fn }
+            .blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
+            .mapNotNull { (it.callee as? LowFuncRef)?.name }
+
+        // body 内对 i 的旁写(两次写入,唯一写入不在尾部):不证明。
+        assertTrue("rt_array_slot" in callNames("sideWrite"))
+        // Le 上界不在第一批:不证明。
+        assertTrue("rt_array_slot" in callNames("leBound"))
+        // var xs 在循环域内被重绑,len 快照失真:不证明。
+        assertTrue("rt_array_slot" in callNames("rebindXs"))
+        // 常量上界 + 动态数组接收者(长度编译期未知):不证明。
+        assertTrue("rt_array_slot" in callNames("dynConstBound"))
+        // 常量上界 + 定长接收者且 n >= k:证明命中。
+        assertTrue("rt_array_slot" !in callNames("fixedConstBound"))
+    }
+
+    @Test
     fun failExitBuildsErrResult() {
         val core = Compiler().lowerToCore(
             """

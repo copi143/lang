@@ -236,8 +236,9 @@ data class CoreIndexLValue(
     val index: CoreExpr,
     override val span: Span,
     /** 边界已在 Core 层证明(0 <= index < len),lowering 跳过检查直接定址。
-     *  信任标记:只对结构性安全位打标(for 下降),打错即编译器 bug。 */
-    val boundsProven: Boolean = false,
+     *  信任标记:由 LowerFor(for-in 结构性下标)与 BoundsProve(归纳变量)
+     *  置位;打错即编译器 bug,未打标位保持 rt 检查(语义不变)。 */
+    var boundsProven: Boolean = false,
 ) : CoreLValue
 
 data class CoreDerefLValue(val expr: CoreExpr, override val span: Span) : CoreLValue
@@ -366,8 +367,9 @@ data class CoreIndexExpr(
     override val type: SemaType,
     override val span: Span,
     /** 边界已在 Core 层证明(0 <= index < len),lowering 跳过检查直接定址。
-     *  信任标记:只对结构性安全位打标(for-in 下降的 xs'[i]),打错即编译器 bug。 */
-    val boundsProven: Boolean = false,
+     *  信任标记:由 LowerFor(for-in 结构性下标)与 BoundsProve(归纳变量)
+     *  置位;打错即编译器 bug,未打标位保持 rt 检查(语义不变)。 */
+    var boundsProven: Boolean = false,
 ) : CoreExpr()
 
 /** 指针解引用 `ptr[]`：读取指针指向的值。 */

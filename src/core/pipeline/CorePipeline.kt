@@ -6,6 +6,7 @@ import lumos.ast.SemaType
 import lumos.core.passes.coreNeedsFailPlan
 import lumos.core.passes.coreNeedsUniqueVariant
 import lumos.core.passes.LowerFor
+import lumos.core.passes.BoundsProve
 import lumos.core.passes.Anf
 import lumos.core.passes.LowerIf
 import lumos.core.passes.FlattenBranches
@@ -89,6 +90,12 @@ class CorePipeline(
     private fun steps(): List<CorePassStep> = listOf(
         CorePassStep("LowerFor", CoreForm.Surface, CoreForm.ForLowered) { p ->
             LowerFor(p).lower()
+        },
+        CorePassStep("BoundsProve", CoreForm.ForLowered, CoreForm.ForLowered) { p ->
+            // 边界证明(P2):归纳循环的 len/常量事实追踪,给可证在界的下标
+            // 就地置 boundsProven。必须在 Anf 之前(cond 仍是源表达式树);
+            // 标记型 pass,不改结构。
+            BoundsProve(p).lower()
         },
         CorePassStep("Anf", CoreForm.ForLowered, CoreForm.Anf) { p ->
             Anf(p).lower()

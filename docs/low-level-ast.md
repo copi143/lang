@@ -53,10 +53,15 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   BLOB memcmp、闭包按身份）;标量数组仍走 `rt_array_slot` 定址 + 类型化 load/store：元素槽字节数向上取整到
   2 的幂(i24→4、i12→2,≤128 位最大 16 字节);>128 位按 8 字节栅格取整(如 i129→24 字节),访问带显式对齐;边界检查内建;
   **P1 消除**:已证明在界的下标跳过检查直接定址(标量经 `arraySlotUnchecked` 字节 GEP,
-  对象元素退回 `rt_slot_obj`/`rt_set_slot_obj`)——证明来源二:for-in 下降给
+  对象元素退回 `rt_slot_obj`/`rt_set_slot_obj`)——证明来源:for-in 下降给
   `xs'[i]` 打 `CoreIndexExpr.boundsProven`(i < len(xs') 由循环结构保证,
   freshName 与用户名字空间隔离),定长数组 `[n]T` 的界内常量下标由 lowering
-  就地判定(`constIndexProven`);越界语义不变,未证明位保持 rt 检查;
+  就地判定(`constIndexProven`);
+  **P2 归纳证明**(`BoundsProve` pass,LowerFor 与 Anf 之间):追踪 len/常量事实
+  与 val 链,识别 `var i = init; while i < bound { ...; i = i + 1 }` 归纳循环
+  (init >= 0 且 bound 追到 len(xs) 或常量 k、xs 循环域内无重绑、i 无旁写),
+  给 body 内证明生效前缀中的 `xs[i]` 读/写就地置位;`for i in 0..len(xs)` 经
+  LowerFor 下降后同构命中;越界语义不变,未证明位保持 rt 检查;
   string 下标 `rt_str_at`、标量长度 `rt_str_len`。
 - **struct 与 FFI**：普通 struct 的标量字段按声明序 + 自然对齐排布，槽为真实宽度
   （任意 2..65536 位整型、`f32`/`f64`、`char`、`bool` 按 i32 约定、ffi struct 内联 C 字节），
