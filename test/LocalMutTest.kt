@@ -81,7 +81,10 @@ class LocalMutTest : LumosTest() {
     """ compile "lambda 不能捕获局部 mut 盒"
 
     @Test
-    // 身份字段是嵌套容器(v1 点名)——盒存进 identity struct 即逃逸,既有拦截。
+    // 盒存 identity struct 字段:声明期字段域限制先拦(Mut 不在字段类型集),
+    // 读出盒值返回仍触发逃逸门(返回通道;局部衍生的盒带 local 标记)——
+    // 断言语义锁逃逸消息本身(曾用 compile "" 空断言:字段域消息即满足,
+    // 逃逸门被删也照绿)。字段存储通道由声明期拒绝覆盖,逃逸门在此不可达。
     fun escapingIntoContainerIsRejected() = this compile """
     identity struct Holder { m: mut(i32) }
     fun stash() -> i32 {
@@ -89,7 +92,7 @@ class LocalMutTest : LumosTest() {
         return h.m[]
     }
     act main() -> i32 { return 0 }
-    """ compile ""
+    """ compileDiagnostic "局部 mut 盒不可逃逸"
 
     // ---- act 兼容:现有共享语义不变 ----
 

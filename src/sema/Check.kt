@@ -33,16 +33,27 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
          * prelude 源是编译器资源——出错即编译器事故(发布前测试兜底),
          * 诊断不进用户输出。
          */
+        /** prelude 装载锁:LSP 补全线程与后台诊断线程可能并发首次装载。 */
+        private val preludeLock = Any()
+
         /** 装载进行中(防递归:ensurePrelude 内部的 Check 会再触发 check() 开头的本函数)。 */
+        @Volatile
         private var loading = false
 
         private fun ensurePrelude() {
-            if (lumos.builtin.BuiltinPrelude.loaded || loading) return
-            loading = true
-            try {
-                ensurePreludeInner()
-            } finally {
-                loading = false
+            if (lumos.builtin.BuiltinPrelude.loaded) return
+            // 双检锁:并发首次装载只有一个线程执行,另一个等锁后见 loaded 即返
+            // 回——否则 pathFuns 的读-改-写(CheckDecl 注册)非原子,decls 与
+            // pathFuns 可能来自两次不同装载尝试(符号两套、与 Core 物化错位)。
+            // loading 标志同时挡住装载内部 Check 的递归触发(同线程重入无死锁)。
+            synchronized(preludeLock) {
+                if (lumos.builtin.BuiltinPrelude.loaded || loading) return
+                loading = true
+                try {
+                    ensurePreludeInner()
+                } finally {
+                    loading = false
+                }
             }
         }
 
@@ -65,6 +76,11 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
             // (prelude 会被 Check 两次——本处注册与用户 program 并入,符号一致)。
             for (d in program.decls) program.declFiles[d] = "runtime://prelude_text.lm"
             Check(bag).check(program)
+            // prelude 自身的 sema 错误此前从不检查——失败也照样 loaded=true,
+            // 装载退化为半初始化(pathFuns 空而 loaded 置位,永不再试)。
+            if (bag.hasErrors) {
+                error("内建 prelude 检查失败(编译器事故): ${bag.all.first().message}")
+            }
             // 槽赋值在 Check 之后:check() 的 copy 会并入 BuiltinPrelude.decls,
             // 先赋值会让 prelude 声明在同一 program 里出现两份(重复注册)。
             lumos.builtin.BuiltinPrelude.decls = program.decls
