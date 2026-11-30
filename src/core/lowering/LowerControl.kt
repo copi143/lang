@@ -154,7 +154,9 @@ private fun CoreToLow.FunctionLowering.assignName(t: CoreNameLValue, stmt: CoreA
 }
 
 /** 数组元素写:变异点,先按需 COW;对象元素经 rt_obj_array_set(带越界检查,retain 新/释放旧),
- *  标量经 rt_array_slot 定址后类型化 store。 */
+ *  标量经 rt_array_slot 定址后类型化 store;已证明在界的下标(boundsProven /
+ *  定长常量下标)跳过检查——对象元素退回 rt_set_slot_obj,标量经
+ *  arraySlotUnchecked 直接定址(P1/P2)。 */
 private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: CoreAssignStmt) {
     val recvTy = lvalueSemaType(t.receiver)
     // 括号律选一写位:FFI 数组视图与身份盒内数组。

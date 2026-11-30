@@ -383,27 +383,21 @@ class BoundsProve(private val program: CoreProgram) {
 
         // ---------------------------------------------------------------- 扫描
 
-        /** 语句(全域,含嵌套块/分支/循环体与 step/lambda 体)内被整体重绑的
-         *  名字(target 为裸名字);下标/字段写不改长度,不算重绑。 */
-        private fun collectRebinds(s: CoreStmt): Set<String> {
+        /** 节点(语句/块)全域(含嵌套块/分支/循环体与 step/lambda 体)内被整体
+         *  重绑的名字(target 为裸名字);下标/字段写不改长度,不算重绑。 */
+        private fun collectRebinds(node: CoreNode): Set<String> {
             val out = mutableSetOf<String>()
-            object : CoreWalk() {
+            val w = object : CoreWalk() {
                 override fun walkStmt(stmt: CoreStmt) {
                     (stmt as? CoreAssignStmt)?.let { (it.target as? CoreNameLValue)?.let { t -> out += t.name } }
                     super.walkStmt(stmt)
                 }
-            }.walkStmt(s)
-            return out
-        }
-
-        private fun collectRebinds(b: CoreBlock): Set<String> {
-            val out = mutableSetOf<String>()
-            object : CoreWalk() {
-                override fun walkStmt(stmt: CoreStmt) {
-                    (stmt as? CoreAssignStmt)?.let { (it.target as? CoreNameLValue)?.let { t -> out += t.name } }
-                    super.walkStmt(stmt)
-                }
-            }.walkBlock(b)
+            }
+            when (node) {
+                is CoreStmt -> w.walkStmt(node)
+                is CoreBlock -> w.walkBlock(node)
+                else -> {}
+            }
             return out
         }
     }
