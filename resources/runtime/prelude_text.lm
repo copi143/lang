@@ -1,0 +1,122 @@
+/* prelude 直连内建:@runtime(%%path) 路径绑定——签名+实现+路径绑定的单一事实源。
+   函数本体是完全普通的 Lumos 函数(普通调用/可作函数值/可被用户同名 shadow);
+   %% 路径恒指此真身。只收固定签名的纯组合函数:分配/布局/编码原语
+   (len/substr/concat/chr/codepoint/…)仍是编译器内建。 */
+
+/* ---- 子串搜索族(码点语义;UTF-8 自同步性使逐码点比较等价字节匹配) ---- */
+
+@runtime(%%text.find) fun find(s: string, sub: string) -> i32 {
+    val n = len(s)
+    val m = len(sub)
+    if m == 0 {
+        return 0
+    }
+    if m > n {
+        return -1
+    }
+    var i: i32 = 0
+    while i + m <= n {
+        var j: i32 = 0
+        var hit: bool = true
+        while j < m {
+            if s[i + j] != sub[j] {
+                hit = false
+                break
+            }
+            j += 1
+        }
+        if hit {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+@runtime(%%text.starts_with) fun starts_with(s: string, sub: string) -> bool {
+    val m = len(sub)
+    if m > len(s) {
+        return false
+    }
+    var j: i32 = 0
+    while j < m {
+        if s[j] != sub[j] {
+            return false
+        }
+        j += 1
+    }
+    return true
+}
+
+@runtime(%%text.ends_with) fun ends_with(s: string, sub: string) -> bool {
+    val n = len(s)
+    val m = len(sub)
+    if m > n {
+        return false
+    }
+    var j: i32 = 0
+    while j < m {
+        if s[n - m + j] != sub[j] {
+            return false
+        }
+        j += 1
+    }
+    return true
+}
+
+@runtime(%%text.contains) fun contains(s: string, sub: string) -> bool = find(s, sub) >= 0
+
+/* ---- 字符串构造族(逐码点 ASCII 转换;与原字节实现一致) ---- */
+
+@runtime(%%text.upper) fun upper(s: string) -> string {
+    val n = len(s)
+    var r = ""
+    var i: i32 = 0
+    while i < n {
+        val c = codepoint(s[i])
+        if c >= 97 && c <= 122 {
+            r = r + str(chr(c - 32))
+        } else {
+            r = r + str(s[i])
+        }
+        i += 1
+    }
+    return r
+}
+
+@runtime(%%text.lower) fun lower(s: string) -> string {
+    val n = len(s)
+    var r = ""
+    var i: i32 = 0
+    while i < n {
+        val c = codepoint(s[i])
+        if c >= 65 && c <= 90 {
+            r = r + str(chr(c + 32))
+        } else {
+            r = r + str(s[i])
+        }
+        i += 1
+    }
+    return r
+}
+
+@runtime(%%text.trim) fun trim(s: string) -> string {
+    val n = len(s)
+    var b: i32 = 0
+    while b < n {
+        val c = codepoint(s[b])
+        if c != 32 && !(c >= 9 && c <= 13) {
+            break
+        }
+        b += 1
+    }
+    var e: i32 = n
+    while e > b {
+        val c = codepoint(s[e - 1])
+        if c != 32 && !(c >= 9 && c <= 13) {
+            break
+        }
+        e -= 1
+    }
+    return substr(s, b, e - b)
+}

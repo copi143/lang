@@ -52,6 +52,12 @@ data class FunSymbol(
     val paramKinds: List<BindKind> = emptyList(),
     override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
+    /**
+     * Core/Low 层的内部名(prelude 直连函数用):与源名分裂——用户同名声明
+     * (act find vs prelude fun find)在 Core 函数表里不撞名,调用点在 Check
+     * 重写为内部名(与契约实现的 mangled 同款机制)。null = 与 [name] 一致。
+     */
+    val coreName: String? = null,
     /** ffi 外部函数:名字直译 LLVM,不加 `fn_` 前缀。 */
     val isFfi: Boolean = false,
     /** vararg 尾位(仅 ffi):同型 `...: T` 时为尾型;裸 `...` 时 isVariadic 且 tail=null。 */

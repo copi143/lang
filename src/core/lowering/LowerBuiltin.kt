@@ -29,10 +29,7 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
         "min", "max" -> lowerMinMax(name, args)
         "substr" -> lowerSubstr(args)
         "concat" -> lowerConcat(args)
-        "upper", "lower", "trim" -> lowerStrTransform(name, args.single())
-        "starts_with", "ends_with" -> lowerStrPredicate(name, args)
         "push" -> lowerPush(args)
-        "find", "contains" -> lowerFindContains(name, args)
         "slice" -> lowerSlice(args)
         "parse" -> lowerParseBuiltin(args.single(), call)
         // char 就是标量值;codepoint 直接透传,chr 经运行时校验构造。
@@ -135,42 +132,6 @@ private fun CoreToLow.FunctionLowering.lowerSubstr(args: List<CoreExpr>): LV {
     callRt(r, "rt_sub_str", listOf(s.value, start, len))
     if (s.owned) release(s.value, objPtr)
     return LV(r, true)
-}
-
-/** upper/lower/trim:同族 rt 变换(upper_str/lower_str/trim_str),产新串。 */
-private fun CoreToLow.FunctionLowering.lowerStrTransform(name: String, arg: CoreExpr): LV {
-    val src = lowerExpr(arg)
-    val r = builder.temp(objPtr)
-    callRt(r, "rt_${name}_str", listOf(src.value))
-    if (src.owned) release(src.value, objPtr)
-    return LV(r, true)
-}
-
-/** starts_with/ends_with:rt 返回 i32 判定,转 bool。 */
-private fun CoreToLow.FunctionLowering.lowerStrPredicate(name: String, args: List<CoreExpr>): LV {
-    val a = lowerExpr(args[0])
-    val b = lowerExpr(args[1])
-    val raw = builder.temp(LowI32)
-    callRt(raw, "rt_$name", listOf(a.value, b.value))
-    if (a.owned) release(a.value, objPtr)
-    if (b.owned) release(b.value, objPtr)
-    val r = builder.temp(LowI1)
-    builder.emit(LowCmp(r, LowCmpPred.Ne, raw, LowConstInt(0, LowI32)))
-    return LV(r, false)
-}
-
-/** find/contains:rt_find_str 返回首个码点位置(未找到 -1);contains 即 pos >= 0。 */
-private fun CoreToLow.FunctionLowering.lowerFindContains(name: String, args: List<CoreExpr>): LV {
-    val a = lowerExpr(args[0])
-    val b = lowerExpr(args[1])
-    val pos = builder.temp(LowI32)
-    callRt(pos, "rt_find_str", listOf(a.value, b.value))
-    if (a.owned) release(a.value, objPtr)
-    if (b.owned) release(b.value, objPtr)
-    if (name == "find") return LV(pos, false)
-    val r = builder.temp(LowI1)
-    builder.emit(LowCmp(r, LowCmpPred.Sge, pos, LowConstInt(0, LowI32)))
-    return LV(r, false)
 }
 
 /** chr:经运行时校验码点合法性后构造 char 标量值。 */

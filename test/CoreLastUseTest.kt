@@ -102,7 +102,8 @@ class CoreLastUseTest : LumosTest() {
         }
     }
 
-    private fun coreMoveCount(program: CoreProgram): Int = program.functions.sumOf { countBlock(it.body) }
+    private fun coreMoveCount(program: CoreProgram): Int =
+        program.functions.filter { it.name !in lumos.builtin.BuiltinPrelude.coreNames }.sumOf { countBlock(it.body) }
 
     private fun countBlock(block: CoreBlock): Int = block.stmts.sumOf(::countStmt)
 

@@ -202,10 +202,25 @@ internal fun Check.registerDecls(program: Program) {
                 } else if (decl.name.contains('.')) {
                     implDecls += decl
                 } else if (decl.genericParams.isEmpty()) {
+                    // @runtime(%%path) 路径绑定约束:末段须与函数名一致(裸名与 %% 同指);
+                    // 本体是完全普通函数——普通注册 + 内建树注册(符号面派生)。
+                    decl.runtimePath?.let { path ->
+                        if (path.last() != decl.name || decl.name.contains('.')) {
+                            diagnostics.error(
+                                Category.Name, decl.span,
+                                "@runtime(%%${path.joinToString(".")}) 的路径末段须与函数名一致(得到 ${decl.name})",
+                            )
+                        }
+                        if (decl.genericParams.isNotEmpty()) {
+                            diagnostics.error(Category.Unimplemented, decl.span, "@runtime(%%path) 直连函数暂不支持泛型")
+                        }
+                    }
                     // 预导入别名可被遮蔽:内建符号(BuiltinSymbol)允许用户同名覆盖,
                     // 真内建经 %% 路径恒可达(名字体系期 1:保留名制废除)。
+                    // prelude 直连符号(普通 FunSymbol,runtime:// 来源)同款可 shadow。
                     val existing = functions[decl.name]
-                    if ((existing != null && existing !is BuiltinSymbol) || decl.name in genericFuns) {
+                    val shadowable = existing is BuiltinSymbol || existing?.declFile?.startsWith("runtime://") == true
+                    if ((existing != null && !shadowable) || decl.name in genericFuns) {
                         diagnostics.error(Category.Name, decl.span, "重复的函数 ${decl.name}")
                     }
                     val params = decl.params.map { resolveType(it.type) }
@@ -219,7 +234,17 @@ internal fun Check.registerDecls(program: Program) {
                         decl.color,
                         decl.params.map { it.kind },
                         domains = domainsOf(decl),
-                    ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
+                        // 路径绑定函数的 Core/Low 内部名(与用户同名声明不撞 Core 名)。
+                        coreName = decl.runtimePath?.let { lumos.builtin.BuiltinPrelude.coreFunName(decl.name) },
+                    ).also { sym ->
+                        sym.declSpan = decl.span; sym.declFile = program.declFiles[decl]
+                        // 路径绑定:%%path 注册进内建树的 runtime 函数面
+                        // (路径恒指真身,不受用户 shadow 影响)。
+                        decl.runtimePath?.let { path ->
+                            lumos.builtin.BuiltinPrelude.pathFuns =
+                                lumos.builtin.BuiltinPrelude.pathFuns + (path to sym)
+                        }
+                    }
                 } else {
                     // 泛型函数:签名符号化解析(T → Var),进独立名录;
                     // 调用点走推断通道,体在 checkDecls 做一次符号化检查。

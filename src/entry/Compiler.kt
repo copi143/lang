@@ -111,10 +111,15 @@ class Compiler(val lint: LintSettings = LintSettings()) {
         return out
     }
 
-    private fun prepareCore(source: String, fileName: String, fs: FileSystem = RealFileSystem()): PreparedCore {
+    private fun prepareCore(
+        source: String,
+        fileName: String,
+        fs: FileSystem = RealFileSystem(),
+        mergePrelude: Boolean = true,
+    ): PreparedCore {
         val diagnostics = DiagnosticBag()
         val program = Load.load(source, fileName, diagnostics, fs = fs, lint = lint)
-        return prepareFromProgram(program, diagnostics)
+        return prepareFromProgram(program, diagnostics, mergePrelude)
     }
 
     /** 清单模式入口:装载(依赖图 + 主 src)后走同一检查管线。 */
@@ -124,11 +129,42 @@ class Compiler(val lint: LintSettings = LintSettings()) {
         return prepareFromProgram(program, diagnostics)
     }
 
-    private fun prepareFromProgram(program0: Program, diagnostics: DiagnosticBag): PreparedCore {
+    private fun prepareFromProgram(
+        program0: Program,
+        diagnostics: DiagnosticBag,
+        mergePrelude: Boolean = true,
+    ): PreparedCore {
         var program = program0
         diagnostics.check()
         val checker = Check(diagnostics, lint)
         program = checker.check(program)
+        // prelude 直连声明并入:Core 生成需携带函数体(物化符号 ↔ Core 函数对应)。
+        // 只在生成最终 IR 的入口并入(用户 shadow 的同名声明剔除——裸名走用户
+        // 声明,%% 路径仍指真身);其余 Check 通道(rt_*.lm 编译/def 求值)不并入,
+        // 否则 fn_find 在拼接 IR 里重复 define。
+        if (!mergePrelude) {
+            diagnostics.check()
+            val layout0 = Layout(program)
+            warnings = diagnostics.all.filter { it.severity == Severity.Warning }
+            return PreparedCore(
+                program = program,
+                flat = layout0.flat,
+                flatVariants = layout0.flatVariants,
+                impls = checker.impls,
+                genericConstraints = checker.genericFunConstraints.mapValues { (_, demands) ->
+                    demands.mapValues { (_, identities) -> identities.toSet() }
+                },
+                capabilitySets = checker.capabilitySets.mapValues { (_, identities) -> identities.toSet() },
+            )
+        }
+        // prelude 直连声明全量并入:Core/Low 内部名(prelude_*)与用户同名声明
+        // 不撞名(同名即用户 shadow 裸名,%% 路径与 prelude 内部互调仍恒指真身)。
+        // 只在 mergePrelude 的入口并入(其余通道 false),避免重复 define。
+        val preludeDecls = lumos.builtin.BuiltinPrelude.decls
+        if (preludeDecls.isNotEmpty()) {
+            for (d in preludeDecls) program.declFiles[d] = "runtime://prelude_text.lm"
+            program = program.copy(decls = program.decls + preludeDecls)
+        }
         diagnostics.check()
         val layout = Layout(program)
         warnings = diagnostics.all.filter { it.severity == Severity.Warning }
@@ -145,8 +181,13 @@ class Compiler(val lint: LintSettings = LintSettings()) {
     }
 
     /** 去糖并检查 Core AST，供后端和 Core 结构测试使用。 */
-    fun lowerToCore(source: String, fileName: String = "<src>", fs: FileSystem = RealFileSystem()): CoreProgram {
-        val p = prepareCore(source, fileName, fs)
+    fun lowerToCore(
+        source: String,
+        fileName: String = "<src>",
+        fs: FileSystem = RealFileSystem(),
+        mergePrelude: Boolean = true,
+    ): CoreProgram {
+        val p = prepareCore(source, fileName, fs, mergePrelude)
         return finishLowering(p)
     }
 
@@ -271,13 +312,11 @@ class Compiler(val lint: LintSettings = LintSettings()) {
         return dedupDeclares("$userHeader\n${builtin.ir}\n$userBody")
     }
 
-    /** 内置运行时 .lm 资源列表，按依赖顺序排列。 */
+    /** 内置运行时 .lm 资源列表，按依赖顺序排列(prelude 直连内建走主管线,不在此列)。 */
     internal val builtinLmResources: List<String> = listOf(
         "rt_fabs.lm",
         "rt_put_ascii.lm",
         "rt_print_bool.lm",
-        "rt_str_find.lm",
-        "rt_str_transform.lm",
     )
 
     /** 由内置 .lm 资源定义的 ffi 函数名集合，用于避免在主模块中重复 declare。 */
@@ -286,7 +325,8 @@ class Compiler(val lint: LintSettings = LintSettings()) {
     /** 编译内嵌 .lm 运行时资源为 LLVM IR 文本，并记录其中定义的函数名。 */
     internal fun compileLmResource(name: String, lmResourceIndex: Int): String {
         val src = Compiler::class.java.getResource("/runtime/$name")!!.readText()
-        val low = CoreToLow().lower(lowerToCore(src, name))
+        // mergePrelude = false:资源编译不并入 prelude 直连声明(否则 fn_* 双重 define)。
+        val low = CoreToLow().lower(lowerToCore(src, name, mergePrelude = false))
         LowCheck(low).check()
         // skipLibcDecl = true：.lm 中不声明 libc 函数，避免与主模块重复。
         // .lm 中调用的 libc 函数（如 puts）由主模块的 declareLibcFunctions() 统一提供。

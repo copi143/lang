@@ -5,6 +5,7 @@ import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
 import lumos.shared.diag.Diag
+import lumos.shared.diag.CompileError
 import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.LintSettings
 import lumos.shared.diag.LintLevel
@@ -24,6 +25,39 @@ import kotlin.collections.*
 class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSettings = LintSettings()) {
 
     internal val structs = mutableMapOf<String, StructSymbol>()
+
+    companion object {
+        /**
+         * prelude 直连内建的惰性装载(幂等):parse + Check 一次,
+         * `@runtime(%%path)` 的路径绑定注册进 [lumos.builtin.BuiltinPrelude.pathFuns]。
+         * prelude 源是编译器资源——出错即编译器事故(发布前测试兜底),
+         * 诊断不进用户输出。
+         */
+        private fun ensurePrelude() {
+            if (lumos.builtin.BuiltinPrelude.loaded) return
+            lumos.builtin.BuiltinPrelude.loaded = true
+            val src = Check::class.java.getResourceAsStream("/runtime/prelude_text.lm")
+                ?.readBytes()?.toString(Charsets.UTF_8)
+                ?: error("内建 prelude 资源缺失: /runtime/prelude_text.lm")
+            val bag = DiagnosticBag()
+            val program = try {
+                lumos.standard.parse.Parse.parse(src, "runtime://prelude_text.lm", bag)
+            } catch (e: CompileError) {
+                error("内建 prelude 编译失败(编译器事故): ${e.message}")
+            }
+            if (bag.hasErrors) {
+                error("内建 prelude 编译失败(编译器事故): ${bag.all.first().message}")
+            }
+            // declFile 标 runtime:// 来源:shadow 豁免与诊断归属依赖它
+            // (prelude 会被 Check 两次——本处注册与用户 program 并入,符号一致)。
+            for (d in program.decls) program.declFiles[d] = "runtime://prelude_text.lm"
+            Check(bag).check(program)
+            // 槽赋值在 Check 之后:check() 的 copy 会并入 BuiltinPrelude.decls,
+            // 先赋值会让 prelude 声明在同一 program 里出现两份(重复注册)。
+            lumos.builtin.BuiltinPrelude.decls = program.decls
+        }
+    }
+
     internal val ffiStructs = mutableMapOf<String, FfiStructDecl>()
 
     /** 普通 struct 的隐式 ffi 视图可用性（checkDecls 字段解析后判定并缓存）。 */
@@ -153,10 +187,14 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
         // 预导入物化:内建符号进函数名录(用户同名声明 = shadow 覆盖,
         // 真内建经 %% 路径恒可达——符号本体在 BuiltinFuncs/BuiltinTree)。
         functions.putAll(lumos.builtin.BuiltinFuncs.symbols)
+        // prelude 直连内建(@runtime(%%path)):惰性装载一次,路径绑定注册进
+        // BuiltinPrelude;裸名符号进名录(普通 FunSymbol——可 shadow/可作值)。
+        ensurePrelude()
+        functions.putAll(lumos.builtin.BuiltinPrelude.bareFuns)
         // 内建值(true/false)进常量名录(同样可 shadow;引用点 CoreEval 直译)。
         constants.putAll(lumos.builtin.BuiltinValues.symbols)
         // 名录派生回填:UFCS 下降分派的单一名录(见 BuiltinRegistry)。
-        BuiltinRegistry.reset(functions.filterValues { it is BuiltinSymbol }.keys)
+        BuiltinRegistry.reset(functions.filterValues { it is BuiltinSymbol }.keys + lumos.builtin.BuiltinPrelude.names)
         // as? 的内建错误类型(保留名):注入为普通 variant,走全部既有管道
         // (flat 判定、or/fail/match、Result 下降)。
         registerDecls(program)
@@ -339,6 +377,7 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
         lumos.builtin.BuiltinTree.defaultPrelude.keys.forEach {
             if (!preludeRemoved(it)) names += it
         }
+        names += lumos.builtin.BuiltinPrelude.names
         return names
     }
 

@@ -135,7 +135,7 @@ class ConversionKindTest : LumosTest() {
             if (e is CoreCastExpr) kinds += e.kind
             // 只需顶层链(b/c/d 均为初值表达式)
         }
-        core.functions.single().body.stmts.forEach { st ->
+        core.functions.single { it.name == "main" }.body.stmts.forEach { st ->
             if (st is CoreBindStmt) walk(st.value)
         }
         // Anf 保求值序:b/c/d 的转换在前,print 的 as 在后——断言前三。

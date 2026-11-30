@@ -34,7 +34,7 @@ class CoreOwnershipDiffTest {
     /** 后向活性遍的 move 位投影：按函数收集 move=true 使用点（名字@位置）。 */
     private fun movedUses(core: CoreProgram): Map<String, Set<String>> {
         val out = HashMap<String, Set<String>>()
-        for (fn in core.functions) {
+        for (fn in core.functions.filter { it.name !in lumos.builtin.BuiltinPrelude.coreNames }) {
             val set = mutableSetOf<String>()
             object : CoreWalk() {
                 override fun walkExpr(expr: CoreExpr) {
@@ -61,7 +61,8 @@ class CoreOwnershipDiffTest {
 
     /** 管线分步调用路径的快照（生产路径，lowerToCore 已执行三步分析）。 */
     private fun snapOfPipeline(core: CoreProgram): Snap = Snap(
-        failPlan = core.functions.associate { it.name to it.failPlanViolation },
+        failPlan = core.functions.filter { it.name !in lumos.builtin.BuiltinPrelude.coreNames }
+            .associate { it.name to it.failPlanViolation },
         movedUses = movedUses(core),
     )
 
@@ -70,7 +71,9 @@ class CoreOwnershipDiffTest {
         resetMoves(core)
         val own = CoreOwnership(core).analyze()
         return Snap(
-            failPlan = core.functions.associate { it.name to own.failPlans[it] },
+            failPlan = core.functions
+                .filter { it.name !in lumos.builtin.BuiltinPrelude.coreNames }
+                .associate { it.name to own.failPlans[it] },
             movedUses = movedUses(core),
         )
     }
@@ -184,7 +187,9 @@ class CoreOwnershipDiffTest {
         """.trimIndent()
         assertEquals(
             mapOf("set" to true, "main" to null),
-            coreOf(failAfterWrite, "<src>").functions.associate { it.name to it.failPlanViolation },
+            coreOf(failAfterWrite, "<src>").functions
+                .filter { it.name !in lumos.builtin.BuiltinPrelude.coreNames }
+                .associate { it.name to it.failPlanViolation },
         )
 
         val writeThenIndirectFail = """
@@ -200,7 +205,9 @@ class CoreOwnershipDiffTest {
         // get 的失败被 `or -1` 就地吞掉，set 无失败出口：写后不会失败，无 violation。
         assertEquals(
             mapOf("set" to false, "get" to null, "main" to null),
-            coreOf(writeThenIndirectFail, "<src>").functions.associate { it.name to it.failPlanViolation },
+            coreOf(writeThenIndirectFail, "<src>").functions
+                .filter { it.name !in lumos.builtin.BuiltinPrelude.coreNames }
+                .associate { it.name to it.failPlanViolation },
         )
     }
 }

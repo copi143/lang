@@ -643,8 +643,9 @@ class CoreVerifier(private val program: CoreProgram) {
             "名字 ${expr.name} 的符号仍含泛型/契约占位类型 ${symbol.type}",
         )
         if (symbol is FunSymbol) {
+            // prelude 直连函数的 Core/Low 内部名与源名分裂(用户同名声明不撞名)。
             failIf(
-                expr.name != symbol.name,
+                expr.name != (symbol.coreName ?: symbol.name),
                 stage,
                 "core-call-callee-name",
                 expr.span,
@@ -735,9 +736,9 @@ class CoreVerifier(private val program: CoreProgram) {
         symbol: FunSymbol,
         fnType: SemaType.Fun,
         functionsByName: Map<String, CoreFunction>,
-        stage: String,
+        stage: String
     ) {
-        val target = functionsByName[symbol.name]
+        val target = functionsByName[symbol.coreName ?: symbol.name]
         if (target == null) {
             fail(
                 stage,

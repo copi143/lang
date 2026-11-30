@@ -41,6 +41,13 @@ core-revision §8（模块与名字）由本文档接管，language-design 的�
 - **builtin（内建，`%%`）**：「可以内建到编译器的内容」全部走 `%%` 内嵌——数值/文本/数组
   的原语操作、类型名录、错误变体。**不可替换**：`%%` 路径恒指向编译器内嵌物，
   用户不能在 `%%` 下挂任何名字（装载层拒绝），清单也不能把任何别名映射进 `%%`。
+  内建函数分两层——**编译器原语**（分配/布局/编码：len/substr/concat/chr/codepoint/
+  print/parse/keys/has/same 等，检查与下降在编译器内）与 **prelude 直连内建**
+  （`@runtime(%%path) fun`：签名+实现+路径绑定的单一事实源，用 Lumos 自身写在
+  `resources/runtime/prelude_text.lm`——find/contains/starts_with/ends_with/upper/
+  lower/trim；纯组合函数随原语可扩展）。直连函数是普通函数：可调用、可作函数值、
+  def 域可调（求值失败回退运行时）；用户同名声明 shadow 裸名，`%%` 路径与 prelude
+  内部互调恒指真身（Core/Low 内部名 `prelude_*` 与源名分裂）。
 - **std（标准库，`::std`）**：编译器**之外**的标准内容一律放在 `::std` 下。std 是一个
   **普通依赖包**——可以不依赖（没有隐式预链接，空清单 = 无 std），也可以映射自定义实现：
   ```toml

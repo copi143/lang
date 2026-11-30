@@ -85,10 +85,15 @@ class Desugar(
                 genericParams = decl.genericParams,
                 genericConstraints = decl.genericParamConstraints.keys,
                 // 契约实现:表面名按接收者类型修饰(Check 的调用点重写同规则)。
-                name = if (decl.name.contains('.')) lumos.sema.implMangledName(
-                    decl.name, decl.implOwnerType ?: decl.semaParams?.firstOrNull() ?: SemaType.Unit
-                )
-                else decl.name,
+                // prelude 直连函数:Core/Low 内部名与源名分裂(用户同名声明不撞名)。
+                name = when {
+                    decl.runtimePath != null -> lumos.builtin.BuiltinPrelude.coreFunName(decl.name)
+                    decl.name.contains('.') -> lumos.sema.implMangledName(
+                        decl.name, decl.implOwnerType ?: decl.semaParams?.firstOrNull() ?: SemaType.Unit
+                    )
+
+                    else -> decl.name
+                },
                 color = decl.color,
                 // mark 参数编译期擦除，不进 Core（Check 注入的 sema 签名按位对齐）。
                 params = sourceParams.filterNot { it.type is SemaType.Mark } + envParams,

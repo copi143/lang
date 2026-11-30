@@ -27,6 +27,8 @@ data class Modifier(
     val name: String,
     /** `@env` 的绑定参数;其余注解恒空。 */
     val args: List<EnvBind> = emptyList(),
+    /** `@runtime(%%path)` 的路径绑定参数;其余注解恒 null。 */
+    val runtimePath: List<String>? = null,
     override val span: Span,
 ) : Node
 
@@ -55,6 +57,13 @@ data class FunDecl(
     /** @runtime:运行时协议函数(编译器特殊处理:符号直译供 callRt 直呼;不导出)。
      *  无体 = 协议声明;带体 = 协议实现;类型域为完整 lumos 域(内部 ABI 是 Obj*)。 */
     val isRuntime: Boolean = false,
+    /**
+     * `@runtime(%%path)`:内建路径绑定的普通函数——签名+实现+路径绑定的
+     * 单一事实源(runtime/prelude 直连内建)。本体是完全普通的 Lumos 函数
+     * (普通调用/可作值/可被用户同名 shadow);注解只承载符号面:
+     * %%path 注册进内建树,预导入别名按路径末段派生。
+     */
+    val runtimePath: List<String>? = null,
     val returnType: TypeAst?,
     val body: Block,
     override val span: Span,

@@ -58,8 +58,10 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
     }
     if (direct is BuiltinPathExpr) {
         // 内建根路径调用：树解析回裸名，走既有内建管线(符号本体在函数名录)。
-        // 树持符号本体:%% 路径恒指内建,不受用户 shadow 影响。
-        val sym = BuiltinTree.funcs[direct.segments]
+        // 树持符号本体:%% 路径恒指内建,不受用户 shadow 影响——名录物化面与
+        // prelude 直连面(@runtime(%%path) 的普通函数)合并查询。
+        val sym: Symbol? = BuiltinTree.funcs[direct.segments]
+            ?: lumos.builtin.BuiltinPrelude.pathFuns[direct.segments]
         if (sym == null) {
             diagnostics.error(
                 Category.Name, direct.span,
@@ -68,8 +70,18 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
             evalCallArgs(expr.args, expr.span)
             return SemaType.Error
         }
-        expr.callee = NameExpr(sym.name, direct.span).also { it.symbol = sym }
-        return builtinCall(sym.name, expr, expr.args, expected)
+        expr.callee = NameExpr((sym as? FunSymbol)?.coreName ?: sym.name, direct.span).also {
+            it.symbol = sym
+            it.type = sym.type
+        }
+        return when (sym) {
+            is BuiltinSymbol -> builtinCall(sym.name, expr, expr.args, expected)
+            is FunSymbol -> directCall(sym.name, sym, expr, expr.args, allowImmediate)
+            else -> {
+                evalCallArgs(expr.args, expr.span)
+                SemaType.Error
+            }
+        }
     }
     if (direct is NameExpr) {
         // 静默探查先行:lookup 内部会报"未定义",泛型路由要先于它。
@@ -267,13 +279,6 @@ private val simpleBuiltinSigs: Map<String, Triple<List<SemaType>, SemaType, Stri
     "is_ascii" to Triple(listOf(SemaType.Char), SemaType.Bool, ""),
     "bytes" to Triple(listOf(SemaType.Str), SemaType.Array(SemaType.I32), ""),
     "substr" to Triple(listOf(SemaType.Str, SemaType.I32, SemaType.I32), SemaType.Str, "（string, start, len）"),
-    "upper" to Triple(listOf(SemaType.Str), SemaType.Str, ""),
-    "lower" to Triple(listOf(SemaType.Str), SemaType.Str, ""),
-    "trim" to Triple(listOf(SemaType.Str), SemaType.Str, ""),
-    "starts_with" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, "（string, string）"),
-    "ends_with" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, "（string, string）"),
-    "find" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.I32, "（string, string）"),
-    "contains" to Triple(listOf(SemaType.Str, SemaType.Str), SemaType.Bool, "（string, string）"),
     "parse" to Triple(listOf(SemaType.Str), SemaType.Or(SemaType.I32, SemaType.Variant(lumos.builtin.BuiltinErrors.PARSE)), ""),
 )
 
@@ -545,8 +550,18 @@ internal fun Check.directCall(
     allowImmediate: Boolean,
 ): SemaType {
     val fn = sym.type
+    // prelude 直连函数:调用点重写为 Core/Low 内部名(与契约实现的 mangled 同款)。
+    sym.coreName?.let { cn ->
+        val calleeName = (expr.callee as? NameExpr)?.name
+        if (calleeName != null && calleeName != cn) {
+            expr.callee = NameExpr(cn, expr.callee.span).also { it.symbol = sym; it.type = sym.type }
+        }
+    }
     if (fn.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act（$name）")
-    if (currentColor == Color.Def && fn.color != Color.Def) {
+    // prelude 直连函数(@runtime(%%path),纯 Lumos 实现)视同 def 域可调——
+    // 无 act 副作用,def 求值器可解释执行其函数体(编译期求值能力与内建时代一致)。
+    val preludeDirect = sym.declFile?.startsWith("runtime://") == true
+    if (currentColor == Color.Def && fn.color != Color.Def && !preludeDirect) {
         diagnostics.error(Category.Effect, expr.span, "def 只能调用 def 函数（$name 是 ${labelOf(fn.color)}）")
     }
     // env 调用边记录:依赖推导与提供方解析在全部体检查后(inferEnvDeps/resolveEnvCalls)。

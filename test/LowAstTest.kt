@@ -31,7 +31,10 @@ class LowAstTest {
         )
 
         val low = lowerChecked(core)
-        assertEquals(listOf("add", "main"), low.functions.map { it.name })
+        assertEquals(
+            listOf("add", "main"),
+            low.functions.filter { it.name !in lumos.builtin.BuiltinPrelude.coreNames }.map { it.name },
+        )
 
         val add = low.functions.single { it.name == "add" }
         assertEquals(listOf(LowI32, LowI32), add.params.map { it.type })
@@ -45,7 +48,9 @@ class LowAstTest {
         assertTrue(entry.instructions.any { it is LowBin })
         assertIs<LowReturn>(entry.terminator)
 
-        val frameIds = low.functions.mapNotNull { it.frameId }
+        val frameIds = low.functions
+            .filter { it.name !in lumos.builtin.BuiltinPrelude.coreNames }
+            .mapNotNull { it.frameId }
         assertEquals(2, frameIds.distinct().size)
     }
 
@@ -242,9 +247,10 @@ class LowAstTest {
         assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_len_es" })
         assertTrue(calls.none { (it.callee as? LowFuncRef)?.name == "rt_new_str" })
         assertTrue(calls.any { (it.callee as? LowFuncRef)?.name == "rt_print_str" })
-        // 字符串字面量进静态 Obj 全局(rc 哨兵,零分配)。
-        assertEquals(1, low.globals.size)
-        assertIs<LowConstStrObj>(low.globals.single().init)
+        // 字符串字面量进静态 Obj 全局(rc 哨兵,零分配);prelude 直连函数并入
+        // 后其字面量(upper/lower 的初始 "")也进全局——不锁总数(随调用面浮动),
+        // 只锁用户字面量的静态化形态。
+        assertIs<LowConstStrObj>(low.globals.first { it.init is LowConstStrObj }.init)
     }
 
     @Test
@@ -266,9 +272,12 @@ class LowAstTest {
         val calls = main.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
         // 字面量静态化:零分配,无 rt_new_str 调用。
         assertTrue(calls.none { (it.callee as? LowFuncRef)?.name == "rt_new_str" })
-        // 同值字面量去重:"dup" 一处、"other" 一处。
+        // 同值字面量去重:"dup" 一处、"other" 一处(prelude 的字面量全局一并计入,
+        // 用户面断言只锁 用户字面量齐全 + 同值去重)。
         val strObjGlobals = low.globals.filter { it.init is LowConstStrObj }
-        assertEquals(2, strObjGlobals.size)
+        val values = strObjGlobals.map { (it.init as LowConstStrObj).value }
+        assertTrue(values.toSet().containsAll(setOf("dup", "other")))
+        assertEquals(1, values.count { it == "dup" })
     }
 
     @Test

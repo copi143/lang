@@ -86,7 +86,10 @@ class CoreAstTest {
         )
 
         assertTrue(core.decls.none { it is FunDecl })
-        assertEquals(listOf("get", "main"), core.functions.map { it.name })
+        assertEquals(
+            listOf("get", "main"),
+            core.functions.filter { it.name !in lumos.builtin.BuiltinPrelude.coreNames }.map { it.name },
+        )
     }
 
     @Test

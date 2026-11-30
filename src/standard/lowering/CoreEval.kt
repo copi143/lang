@@ -30,7 +30,11 @@ class CoreEval(private val program: CoreProgram) {
 
     fun evaluate(): Pair<CoreProgram, List<EvalFailure>> {
         val failures = linkedSetOf<EvalFailure>()
-        val defFns = program.functions.filter { it.color == Color.Def }.associateBy { it.name }
+        // prelude 直连函数(@runtime(%%path) 的纯 Lumos 实现)视同 def 域可求值——
+        // Check 的效果豁免与之配对;用户 shadow 的同名函数被 Check 拦,不会到达这里。
+        val defFns = program.functions
+            .filter { it.color == Color.Def || it.name in lumos.builtin.BuiltinPrelude.coreNames }
+            .associateBy { it.name }
         val interpreter = Interpreter(program, defFns, failures)
         // def 是「编译期计算」:定义即求值(eager)。未被引用的 def 常量也求值,
         // 死代码里的编译期错误(除零/递归等)不被掩盖;失败收集后照常中止。
@@ -42,10 +46,16 @@ class CoreEval(private val program: CoreProgram) {
             }
         }
         val rewritten = program.functions.map { f ->
-            try {
-                f.copy(body = interpreter.rewriteBlock(f.body))
-            } catch (a: Abort) {
+            // prelude 直连函数:体是运行时实现,不做编译期折叠尝试
+            // (体内的非常量内建调用会在折叠路径炸出无谓失败)。
+            if (f.color != Color.Def && f.name in lumos.builtin.BuiltinPrelude.coreNames) {
                 f
+            } else {
+                try {
+                    f.copy(body = interpreter.rewriteBlock(f.body))
+                } catch (a: Abort) {
+                    f
+                }
             }
         }
         // 引用闭包:被运行时调用点(直接或经 def 调 def 链)引用的 def 保留并照常发射;
@@ -100,6 +110,9 @@ class CoreEval(private val program: CoreProgram) {
                 // def 按普通纯函数运行时调用(纯度由 Check 保证)。
                 val args = e.args.map { tryEval(it) }
                 if (args.any { it == null }) return pre to e
+                // prelude 直连函数:不编译期折叠——调用点保留走运行时
+                // (体是运行时实现;解释执行由 def 通道的通用解释器覆盖)。
+                if (defFns.getValue(name).color != Color.Def) return pre to e
                 return emptyList<CoreStmt>() to literalOf(
                     invoke(defFns.getValue(name), args.filterNotNull(), e.span),
                     e.type,
@@ -152,10 +165,30 @@ class CoreEval(private val program: CoreProgram) {
         private class ReturnSignal(val value: CVal) : RuntimeException(null, null, false, false)
 
         private fun directDefName(callee: CoreExpr): String? =
-            (callee as? CoreNameExpr)?.takeIf { it.symbol is FunSymbol }?.let { defFns[it.name]?.name }
+            (callee as? CoreNameExpr)?.takeIf {
+                val sym = it.symbol
+                // 名字一致性之外还须函数身份一致:用户同名声明(act find vs prelude
+                // fun find)不得借道名字错配到 defFns 的另一个函数。
+                sym is FunSymbol &&
+                    ((it.symbol as FunSymbol).color == Color.Def ||
+                        (it.symbol as FunSymbol).declFile?.startsWith("runtime://") == true)
+            }?.let { defFns[it.name]?.name }
 
         private fun evalCall(name: String, args: List<CoreExpr>, at: CoreExpr): CVal {
             val fn = defFns[name] ?: throw abort(at.span, "def 调用目标 $name 不可求值")
+            // prelude 直连函数:解释执行其函数体(通用解释器;码点语义与运行时
+            // 一致)——求值失败(输入依赖的边界)回退调用点走运行时。
+            if (fn.color != Color.Def) {
+                val beforeSize = failures.size
+                try {
+                    return invoke(fn, args.map { evalExpr(it) }, at.span)
+                } catch (a: Abort) {
+                    val tail = failures.toList()
+                    failures.clear()
+                    failures.addAll(tail.take(beforeSize))
+                    throw Abort(EvalFailure(at.span, "prelude 直连函数调用不折叠"))
+                }
+            }
             return invoke(fn, args.map { evalExpr(it) }, at.span)
         }
 
@@ -163,7 +196,9 @@ class CoreEval(private val program: CoreProgram) {
 
         private fun invoke(fn: CoreFunction, args: List<CVal>, span: Span): CVal {
             if (depth.size >= 64) throw abort(span, "def 求值递归过深（上限 64 层）")
-            if (fn.color != Color.Def) throw abort(span, "def 只能调用 def 函数（${fn.name}）")
+            if (fn.color != Color.Def && fn.name !in lumos.builtin.BuiltinPrelude.coreNames) {
+                throw abort(span, "def 只能调用 def 函数（${fn.name}）")
+            }
             if (args.size != fn.params.size) throw abort(span, "${fn.name} 期望 ${fn.params.size} 个参数")
             depth.addLast(fn.frameId)
             val saved = scopeStack

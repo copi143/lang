@@ -17,11 +17,10 @@ import kotlin.test.assertEquals
  */
 @OptIn(ExperimentalKotlinTestApi::class)
 class RtSigsTest {
-    /** 已由 .lm 内嵌运行时接管的函数(rt.c 已删,rtSigs 保留供 callRt 发 declare)。 */
-    private val lmOwned = setOf(
-        "rt_find_str", "rt_starts_with", "rt_ends_with", "rt_fabs",
-        "rt_upper_str", "rt_lower_str", "rt_trim_str",
-    )
+    /** 已由 .lm 内嵌运行时接管的函数(rt.c 已删,rtSigs 保留供 callRt 发 declare)。
+     *  rt_str_find/rt_str_transform 族已迁为 prelude 直连内建(@runtime(%%path)),
+     *  名字与签名随 fun 声明走——不再在此列。 */
+    private val lmOwned = setOf("rt_fabs")
 
     /** LowToLlvm.generateSimpleRuntime 的 IR 生成族(rt.c 无定义,
      *  定义由主模块 IR 生成;skipSimpleRuntime 时由 .lm 段提供同职责定义)。 */

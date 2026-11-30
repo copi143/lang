@@ -61,7 +61,9 @@ constDecl: PUB? VAL NAME (COLON type)? ASSIGN expr;
 
 // 声明修饰:`@inline fun foo(...)`。注解名用 NAME 承载,避免成为全局关键字。
 // `@env(t: T, ...)` 携带 env 绑定参数(隐式可变参数声明);其余注解带参由 Check 点名。
-annotation: AT NAME (LPAREN envBind (COMMA envBind)* RPAREN)?;
+annotation: AT NAME (LPAREN annotationArg (COMMA annotationArg)* RPAREN)?;
+// @env 的绑定参数(name: Type)与 @runtime 的路径绑定参数(%%path)。
+annotationArg: envBind | PP qualifiedName;
 envBind: NAME COLON type;
 // 契约:身份集合的命名视图;签名以 Self 接收者(第一参数)标记实现位。
 // 依赖双向可写:A :> B(A 为 B 超集)/ A <: B(子集),推理归一为集合包含。
