@@ -516,7 +516,10 @@ class CoreEval(private val program: CoreProgram) {
             )
         }
 
-        /** 内建求值处理器表:按函数名分派，消除 when(callee.name) 字符串特判。 */
+        /** 内建求值处理器表:按函数名分派，消除 when(callee.name) 字符串特判。
+    字符串搜索/转换族(find/contains/starts_with/ends_with/upper/lower/trim)
+    自 34edea5 起是 prelude 直连内建(普通函数、def 域由函数体解释执行)——
+    不再是 BuiltinSymbol,本表不再收录(旧条目双门不通已成死代码)。 */
         private val builtinEvalHandlers: Map<String, (CoreCallExpr) -> CVal> = mapOf(
             "len" to ::evalLen,
             "abs" to ::evalAbs,
@@ -525,13 +528,6 @@ class CoreEval(private val program: CoreProgram) {
             "concat" to ::evalConcat,
             "slice" to ::evalSlice,
             "substr" to ::evalSubstr,
-            "find" to { e -> evalFind(e, false) },
-            "contains" to { e -> evalFind(e, true) },
-            "starts_with" to { e -> evalStartsEndsWith(e, true) },
-            "ends_with" to { e -> evalStartsEndsWith(e, false) },
-            "upper" to { e -> evalUpperLower(e, true) },
-            "lower" to { e -> evalUpperLower(e, false) },
-            "trim" to ::evalTrim,
             "codepoint" to ::evalCodepoint,
             "chr" to ::evalChr,
             "is_ascii" to ::evalIsAscii,
@@ -586,59 +582,6 @@ class CoreEval(private val program: CoreProgram) {
         private fun evalSubstr(e: CoreCallExpr): CVal {
             val span = e.span
             return cut(e.span, strArg(e, 0), intArg(e, 1, "substr"), intArg(e, 2, "substr"), "substr")
-        }
-
-        private fun evalFind(e: CoreCallExpr, isContains: Boolean): CVal {
-            val span = e.span
-            val s = strArg(e, 0)
-            val pos = findByte(s, strArg(e, 1))
-            return if (isContains) CVal.B(pos >= 0)
-            else CVal.I(
-                BigInteger.valueOf((if (pos < 0) -1 else cpPrefix(s, pos)).toLong()),
-                SemaType.I32,
-            )
-        }
-
-        private fun evalStartsEndsWith(e: CoreCallExpr, isStarts: Boolean): CVal {
-            val span = e.span
-            val s = strArg(e, 0)
-            val t = strArg(e, 1)
-            return CVal.B(
-                if (isStarts) {
-                    s.size >= t.size && s.copyOfRange(0, t.size).contentEquals(t)
-                } else {
-                    s.size >= t.size && s.copyOfRange(s.size - t.size, s.size).contentEquals(t)
-                },
-            )
-        }
-
-        private fun evalUpperLower(e: CoreCallExpr, isUpper: Boolean): CVal {
-            val span = e.span
-            return CVal.S(
-                String(
-                    strArg(e, 0).map { b ->
-                        when {
-                            isUpper && b.toInt() in 97..122 -> (b - 32).toByte() // 'a'..'z'
-                            !isUpper && b.toInt() in 65..90 -> (b + 32).toByte() // 'A'..'Z'
-                            else -> b
-                        }
-                    }.toByteArray(),
-                    Charsets.UTF_8,
-                ),
-            )
-        }
-
-        private fun evalTrim(e: CoreCallExpr): CVal {
-            val span = e.span
-            val bs = strArg(e, 0)
-            fun ws(x: Byte) =
-                x == ' '.code.toByte() || x == '\t'.code.toByte() || x == '\r'.code.toByte() || x == '\n'.code.toByte()
-
-            var b = 0
-            var eIdx = bs.size
-            while (b < eIdx && ws(bs[b])) b++
-            while (eIdx > b && ws(bs[eIdx - 1])) eIdx--
-            return CVal.S(String(bs, b, eIdx - b, Charsets.UTF_8))
         }
 
         private fun evalCodepoint(e: CoreCallExpr): CVal {
@@ -700,29 +643,6 @@ class CoreEval(private val program: CoreProgram) {
         /** 第 i 个实参求值为 Int。 */
         private fun intArg(e: CoreCallExpr, i: Int, fnName: String): Int =
             intOf(evalExpr(e.args[i]), e.span, fnName).toInt()
-
-        // 首现字节偏移(空 sub = 0);未找到 -1 —— rt_find_str 同款朴素搜索。
-        private fun findByte(s: ByteArray, sub: ByteArray): Int {
-            if (sub.isEmpty()) return 0
-            if (sub.size > s.size) return -1
-            outer@ for (i in 0..s.size - sub.size) {
-                for (j in sub.indices) if (s[i + j] != sub[j]) continue@outer
-                return i
-            }
-            return -1
-        }
-
-        // 前 upto 字节里的码点数(rt 同款步进:非续字节即码点首字节)。
-        private fun cpPrefix(bytes: ByteArray, upto: Int): Int {
-            var j = 0
-            var cp = 0
-            while (j < upto) {
-                val c = bytes[j].toInt() and 0xFF
-                j += if (c < 0x80) 1 else if (c and 0xE0 == 0xC0) 2 else if (c and 0xF0 == 0xE0) 3 else 4
-                cp++
-            }
-            return cp
-        }
 
         // 字节段裁剪:先查界,再要求切在码点边界(def 比 rt 严:rt 静默产非法串,这里点名)。
         private fun cut(span: Span, bytes: ByteArray, start: Int, len: Int, what: String): CVal.S {
