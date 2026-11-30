@@ -161,14 +161,14 @@ ffi act c_unregister(@esc cb: [Callback]) -> @end [Callback]
 3. `ffi struct` 属非托管值：帧内按值复制、逃逸动作（返回、lambda 捕获、`esc` 实参）被 Check 拒绝；C 返回结构经调用点物化。
 4. `with` 资源作用域自动插入结束调用属后续扩展条目（§10 未选择方案 4）；当前版本结束调用由程序显式书写。
 
-状态：已实现（期 4，2026-11-23）并**已接入生产管线**（2026-11-24）：管线
+状态：已实现（期 4）：管线
 `CoreUniq` 步骤改走 `CoreOwnership.analyzeUniq()`（含逃逸窗口检查）+
 `detectReferenceCycles()`——与旧 `CoreUniq` 的投影等价由
 `CoreOwnershipDiffTest` 锁定。escape 决策进 `CoreProgram.ownershipDecisions`
 （CLI dump/LSP hover 同源）。已知边界:escape 决策的名字位是 ANF 临时
 （hover 按名字匹配暂不覆盖 escape,记录在案）。
 
-LSP hover 已显示所有权决策（move@末次使用等,2026-11-24）：`CoreOwnership`
+LSP hover 已显示所有权决策（move@末次使用等）：`CoreOwnership`
 采集决策链进 `CoreProgram.ownershipDecisions`,`SymbolQuery.hoverDocs` 构建
 结构化悬停文档（`List<Doc>` 受限 markdown 子集:代码块/段落/列表/术语行,
 渲染边界出字符串,新增生产者零拼接）,函数局部绑定追加决策段;
@@ -190,19 +190,18 @@ Low 层的 `retain`/`release` 配对检查（§9 期 1）是上述义务的下�
 
 | 期 | 内容 | 验收标准 |
 |---|---|---|
-| 1 | `LowCheck`（`src/low/LowCheck.kt`）补 `retain`/`release` 配对与支配粗检 | 注入漏释放的测试 pass 被配对检查捕获；全量测试三轮通过。状态：已实现（2026-11-22，测试 `test/LowOwnershipCheckTest.kt`） |
-| 2 | 三分析合并为统一数据流 | 三个投影与现有分析行为一致；examples 差分零变化。状态：已实现（2026-11-23）：`CoreOwnership` 合并 CoreLastUse/CoreUniq/CoreFailOrder 三投影，差分测试锁定一致；`CoreScopes` 共享作用域骨架 |
-| 3 | `已取址` 格与禁写规则；`-Xdump-ownership` | `pin` 违规由分析判定；借用期间禁 COW skip；decision log 输出。状态：已实现（2026-11-23）：`CoreOwnership` 引入 `State.Borrowed` 格，`pin`/`deref` 产生借用，`writePoint` 禁 COW skip，`-Xdump-ownership` 输出决策链 |
-| 4 | FFI 逃逸标记与窗口配对；环路径警告 | FFI escapeMarker(borrow/esc/own/end) 语法/类型/语义/签名计划/校验已实现；逃逸窗口配对与环路径警告已集成进 CoreOwnership。状态：已实现（2026-11-23） |
-| 5 | 显式 `move`/`borrow` 语法提案 | 提案文档（§10 未选择方案 1） |
+| 1 | `LowCheck`（`src/low/LowCheck.kt`）补 `retain`/`release` 配对与支配粗检 | 注入漏释放的测试 pass 被配对检查捕获；全量测试三轮通过。状态：已实现（测试 `test/LowOwnershipCheckTest.kt`） |
+| 2 | 三分析合并为统一数据流 | 三个投影与现有分析行为一致；examples 差分零变化。状态：已实现：`CoreOwnership` 合并 CoreLastUse/CoreUniq/CoreFailOrder 三投影，差分测试锁定一致；`CoreScopes` 共享作用域骨架 |
+| 3 | `已取址` 格与禁写规则；`-Xdump-ownership` | `pin` 违规由分析判定；借用期间禁 COW skip；decision log 输出。状态：已实现：`CoreOwnership` 引入 `State.Borrowed` 格，`pin`/`deref` 产生借用，`writePoint` 禁 COW skip，`-Xdump-ownership` 输出决策链 |
+| 4 | FFI 逃逸标记与窗口配对；环路径警告 | FFI escapeMarker(borrow/esc/own/end) 语法/类型/语义/签名计划/校验已实现；逃逸窗口配对与环路径警告已集成进 CoreOwnership。状态：已实现 |
+| 5 | 显式 `move`/`borrow` 语法提案 | 已裁决：不引入，详见 docs/move-borrow-syntax.md |
 
 现有验证通道：examples 差分（`test/ExampleTest.kt`）、ASan/LSan（`test/LlvmSanitizerTest.kt`，工具链缺失时跳过）。
 
-期 1 落地时捕获并修复一个真实缺口：非局部退出传播路径（`nl.own` / `nl.outer`）原先只释放展开点实参，调用结果临时被直接丢弃。当前 lowering 的 pending 协议使该路径动态不可达，属于防御性缺口；修复见 `src/core/lowering/LowerNonLocal.kt` 的 `abandoned` 清单（正常路径的释放行为不变）。
 
 ## 10. 未选择方案
 
-1. **显式 `move`/`borrow` 语法。** 详见 [显式 `move`/`borrow` 语法提案](move-borrow-syntax.md)。路线 A（推荐）：前置关键字 `move x`/`borrow x` + 表达式形式 `move(x)`/`borrow(x)`，作为推断结果的糖化/约束，零破坏兼容；路线 B：永久保持零语法，所有权形态只经 `-Xdump-ownership` 与 LSP 提示可见。取舍：路线 A 增加语法面积与既有程序迁移成本，但能压缩推断失败面、提升可读性、辅助教学；路线 B 的推断失败只能靠保守放行消化。
+1. **显式 `move`/`borrow` 语法。** 已裁决：不引入，详见 docs/move-borrow-syntax.md。
 2. **GC/RC/Region 自动选择。** 路线 A：消费分配点四元元数据（§6.2），在下降期为每个分配点选择回收策略。路线 B：固定引用计数，只用唯一性证明做删除与函数特化。取舍：路线 A 的收益依赖四元元数据精度；路线 B 的实现面小，与当前运行时一致。
 3. **弱引用。** 路线 A：随 GC 策略引入弱引用打破环。路线 B：以显式结束调用（§7.2）表达环的打破，不引入新引用种类。取舍：路线 A 增加对象头与下降复杂度；路线 B 把责任交给程序，泄漏风险留在用户侧。
 4. **`with` 资源作用域。** 路线 A：真实需求出现后引入作用域糖，离开作用域自动插入结束调用。路线 B：维持后续扩展条目定位，结束调用永久显式。取舍：路线 A 的糖语义依赖结束调用的失败处理；路线 B 的签名面最小。

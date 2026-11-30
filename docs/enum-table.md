@@ -11,7 +11,7 @@
 - 声明语法：表头 `[name: enum, 列名: 类型 [标注], ...]` 与数据行；标注 `unique` / `repeatable` / `index` 以上下文关键字（NAME）承载，不占用全局关键字；行间逗号必需；尾逗号由布局规则裁决——单行书写禁止，多行书写必须(见下)。
 - 静态检查：表头第一列强制 `name: enum`；`name` 列名保留；列重名、行重名、类型重名；`index` 要求唯一；默认 unique 的列间查重（`repeatable` 豁免）；列数与表头一致；列值必须是匹配类型的编译期字面量。
 - 类型与值：表 enum 类型复用 `SemaType.Variant`；行注册为无载荷 `VariantSymbol`（tag 即行号），构造、传参、match 全链路复用 flat variant 通道（i32 表示），`LowerMatch` / `CoreLastUse` / `CoreUniq` / `Layout` 的变体收集已包含表行。
-- 列访问：`e.name` 返回 `string`（静态字符串 Obj 后备，零分配共享——与字符串字面量同一通道，见 docs/object-model.md 静态对象哨兵）；普通 variant 同样支持 `.name`（变体名，同一静态后备通道：flat 值本身即 tag，boxed 读槽 0 tag 后按 LowSwitch 分派）；`e.列名` 按列类型读取（标量直接 load，bool 按位存 i32）；`string` 列存静态 C 串，访问时经 `rt_str_from_cstr` 构造新值；`str(string)` 恒等直通。曾经的独立 `name` 类型已退役并入 `string`（别名已到期删除，类型位 `name` 按未定义点名）——表示黑盒化后零分配由静态后备规则承担，不再需要一个暴露存储机制的类型。
+- 列访问：`e.name` 返回 `string`（静态字符串 Obj 后备，零分配共享——与字符串字面量同一通道，见 docs/object-model.md 静态对象哨兵）；普通 variant 同样支持 `.name`（变体名，同一静态后备通道：flat 值本身即 tag，boxed 读槽 0 tag 后按 LowSwitch 分派）；`e.列名` 按列类型读取（标量直接 load，bool 按位存 i32）；`string` 列存静态 C 串，访问时经 `rt_str_from_cstr` 构造新值；`str(string)` 恒等直通。
 - 静态布局：每个表生成只读全局常量行数组（`{ name, 列... }` 结构体），列访问为 GEP 常量偏移；示例 `examples/status.lm` 已纳入端到端与 ASan 验证。
 
 范围之外：`index` 反查（`by_code`）、`def` 常量列值（列值限定为字面量）、`variant` 侧 `.name` 成员。路线见 §未选择方案。
@@ -118,7 +118,7 @@ HttpStatus.by_code(404)   // -> HttpStatus or NotFound
 
 - 行数访问的写法。路线 A，`len(HttpStatus)`；路线 B，`HttpStatus.count`；路线 C，不提供行数访问。
 - 反查函数命名。路线 A，`by_code`；路线 B，`from_code`。
-- `name` 类型的推广范围。~~路线 A，推广到函数名、字段名与模块名；路线 B，限定为表 enum 的 `name` 列。~~（已随 string 表示黑盒化作废：`name` 类型并入 `string`，零分配由静态后备承担；迁移别名已到期删除，类型位 `name` 按未定义点名。）
+- `name` 类型的推广范围。
 - 表 enum 与规划中 DSL 的统一。路线 A，本表作为 DSL 的第一个内建特例；路线 B，表 enum 与 DSL 独立演进。
 - 列类型的嵌套能力。路线 A，允许嵌套表 enum 的行号引用；路线 B，列类型限定为标量列与 `string`。
 
@@ -129,4 +129,4 @@ HttpStatus.by_code(404)   // -> HttpStatus or NotFound
 - 语义：`e.name` 静态后备零分配、`str` 恒等直通、`by_code` 命中/未命中与 `or` 衔接、match 按 variant。
 - 后端：静态区无写路径（ASan/全局只读段）、列访问 IR 为常量偏移 GEP。
 
-与现有文档的关系：分层位置见 [编译器分层](compiler-layers.md);char/string 模型见 [字符与字符串操作](char-ops.md);`T or E` 契约见 [Result 使用说明](result.md);`variant` 迁移需同步 [语言设计](language-design.md) 与 [语法核心修订提案](core-revision.md）。
+与现有文档的关系：分层位置见 [编译器分层](compiler-layers.md);char/string 模型见 [字符与字符串操作](char-ops.md);`T or E` 契约见 [Result 使用说明](result.md)。

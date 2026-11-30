@@ -19,10 +19,6 @@ typedef struct Obj { int32_t rc, type_id, payload_size, flags; char payload[]; }
 - `type_id`：**struct/variant 声明共享 0..N 顺序编号**（含编译器注入的
   `CastErr`/`ParseErr`，恒为 0/1）；数组=2、字符串=3、闭包=4、对象数组=5。
   注意用户声明与内建形态**共享同一数字空间**——编号撞上 2..5 的用户类型
-  只要不引入新的按数字分派就无害。历史上 `slot_ptr` 曾按 `type_id==5`
-  判槽基址，id 恰为 5 的 MIXED 对象被错位定址（掩码被当槽位写掉，2026-11
-  审计修复）；现槽定址一律按 `flags`，`rt_deep_eq` 里残留的 `type_id==5`
-  短路在「REFS ⇒ 对象数组」下恒真、无害。
 - `flags` 决定 payload 的解释方式，是槽定址与深比较的唯一依据。
 
 ## 四种存储形态
