@@ -64,6 +64,30 @@ class NameSystemTest : LumosTest() {
     }
 
     @Test
+    fun preludeDirectPathsUsableAsFunctionValues() {
+        // prelude 直连函数(@runtime(%%path))是普通 Lumos 函数:值位可作
+        // 函数值(与内建树函数的"不作值"纪律相对;34edea5 的契约——
+        // CheckExpr 值位分支曾漏查 pathFuns,把 %%text.upper 误报路径不存在)。
+        this run """
+            fun twice(f: fun(string) -> string, s: string) -> string = f(f(s))
+
+            fun upper(s: string) -> string = "MINE"
+
+            act main() -> i32 {
+                print(upper("ab"))
+                print(%%text.upper("ab"))
+                print(twice(%%text.upper, "ab"))
+                print(%%text.trim("  x  "))
+                return 0
+            }
+        """ expect "MINE\nAB\nAB\nx\n"
+        // 对照:内建树函数(%%text.len)仍不作值——既有纪律不被 prelude 面破坏。
+        this run "act main() -> i32 { val f = %%text.len ; return 0 }" compile "%% 路径只在类型位与调用位可用"
+        // 不存在的 prelude 路径仍点名不存在(错误文案不退化)。
+        this run "act main() -> i32 { val f = %%text.nope ; return 0 }" compile "%% 路径不存在:text.nope"
+    }
+
+    @Test
     fun numericNamespaceOnlyAcceptsNumericTypes() {
         // 树的形状即语义：types.num 下只能解析数值族，非数值内建名不得借道落下。
         this run "act main() -> i32 { val a: %%types.num.bool = true ; return 0 }" compile "%% 路径不存在:types.num.bool"

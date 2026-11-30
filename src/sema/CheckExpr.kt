@@ -67,11 +67,21 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is BuiltinPathExpr -> {
             // 调用位由 [call] 拦截重写;值位分派:内建常量(%%logic.*)直译
             // 字面量(与裸名 true/false 的 ConstSymbol 引用同构,shadow 后
-            // 路径恒指真身);内建函数不作值(需运行时实体);其余点名不存在。
+            // 路径恒指真身);prelude 直连函数(@runtime(%%path))是普通 Lumos
+            // 函数、可作函数值——先查 pathFuns;内建树函数不作值(需运行时
+            // 实体);其余点名不存在。
             val lit = lumos.builtin.BuiltinValues.byPath[expr.segments]
             if (lit != null) {
                 expr.replacement = lit.copy(span = expr.span)
                 return expr(expr.replacement!!, allowImmediate, expected)
+            }
+            val preludeSym = lumos.builtin.BuiltinPrelude.pathFuns[expr.segments]
+            if (preludeSym != null) {
+                expr.replacement = NameExpr(preludeSym.coreName ?: preludeSym.name, expr.span).also {
+                    it.symbol = preludeSym
+                    it.type = preludeSym.type
+                }
+                return preludeSym.type
             }
             if (BuiltinTree.funcs.containsKey(expr.segments)) {
                 diagnostics.error(
