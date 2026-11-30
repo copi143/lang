@@ -109,6 +109,10 @@ tasks.test {
     maxParallelForks = maxOf(1, Runtime.getRuntime().availableProcessors() / 2)
 }
 
+// gradle run 与测试同款栈深:用户侧深嵌套程序(ANTLR Parse + Check 递归
+// 下降)在默认 ~1MB 栈上会在 CLI 崩而测试过(-Xss16m 兜底)。
+tasks.named<JavaExec>("run") { jvmArgs("-Xss16m") }
+
 tasks.withType<Test>().configureEach {
     outputs.upToDateWhen { false }
     maxHeapSize = "2g"
