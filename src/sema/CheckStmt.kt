@@ -517,8 +517,12 @@ internal fun Check.assign(stmt: AssignStmt) {
         is DerefLValue -> {
             val recv = expr(t.expr)
             if (recv is SemaType.Mut) {
-                // 身份盒写穿:x[] = e 改单槽,身份不变;act 门。
-                requireActForIdentityWrite(t.span, "mut(${TypeDisplay.type(recv.elem)})[]")
+                // 身份盒写穿:x[] = e 改单槽,身份不变;局部盒放行(不逃逸即纯),
+                // 共享盒 act 门。
+                requireActForIdentityWrite(
+                    t.span, "mut(${TypeDisplay.type(recv.elem)})[]",
+                    localBox = recv.local,
+                )
                 expect(stmt.value.span, recv.elem, expr(stmt.value, expected = recv.elem))
             } else if (recv is SemaType.Ptr) {
                 // 括号律写位:FFI 指针域原位写,共享可变 → act 门。

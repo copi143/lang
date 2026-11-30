@@ -66,15 +66,20 @@ class BindTest : LumosTest() {
             return 0
         }
         """ compile "复合赋值的下标含调用"
-        this run """
-        fun bad() -> i32 {
-            val n = mut(1)
-            n[] += 1
-            return n[]
-        }
-        act main() -> i32 { return 0 }
-        """ compile "fun 不能写身份对象"
     }
+
+    @Test
+    // 不逃逸 mut:fun 内创建的局部盒可读/写/复合赋值(写入对外不可见,纯度保持);
+    // 盒值经返回携带——不能逃逸的类型拦截见 TypeMismatch 的 local 点名。
+    fun localMutBoxInFun() = this run """
+    fun counter() -> i32 {
+        val n = mut(1)
+        n[] += 1
+        n[] = n[] + 10
+        return n[]
+    }
+    act main() -> i32 { print(counter()) ; return 0 }
+    """ expect "12\n"
 
     // mut 绑定退役:mut 只剩 mut(T) 类型与 mut(v) 构造(要求括号)。
     @Test

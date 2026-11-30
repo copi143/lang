@@ -32,7 +32,7 @@ class DefFuzzTest : LumosTest() {
             val out = try {
                 runProgram(src, "fuzz$seed.lm")
             } catch (e: Throwable) {
-                fail("seed=$seed 程序编译/运行失败: ${e.message}\n$src")
+                fail("seed=$seed 程序编译/运行失败: ${e::class.simpleName}: ${e.message}\n$src")
             }
             check(out.endsWith("\n")) { "seed=$seed 输出无换行结尾\n$src" }
             // 空字符串 print 只产换行;只去最后一个分隔符,不能用 trimEnd(会吃掉空行)

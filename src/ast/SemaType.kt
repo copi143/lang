@@ -87,7 +87,13 @@ sealed interface SemaType {
     data class Ptr(val elem: SemaType) : SemaType
 
     /** 身份盒 mut(T):受管理的单槽引用,传递即共享,写入全局可见。 */
-    data class Mut(val elem: SemaType) : SemaType
+    /**
+     * 身份盒 mut(T)。local=true = 函数内创建的局部盒(fun/def 域):写入无外部
+     * 可见副作用(不逃逸由类型系统拦截——返回/参数/字段的声明类型恒 non-local,
+     * local 盒在逃逸通道上类型不匹配);act 创建的盒恒 non-local(共享语义)。
+     * local 不参与显示(TypeDisplay 仍为 mut(T)),参与相等(逃逸通道即类型错)。
+     */
+    data class Mut(val elem: SemaType, val local: Boolean = false) : SemaType
     /** 原始地址 `Addr[T]`：FFI 中不一定安全的指针，直接暴露给 C。 */
     data class Addr(val elem: SemaType) : SemaType
     data class Fun(

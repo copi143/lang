@@ -22,6 +22,10 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
 
         is MutNewExpr -> {
             // 构造是纯分配:fun/act 均可(写入才是效果)。
+            // def 是编译期函数——盒是运行时堆对象,编译期求值无堆,点名。
+            if (currentColor == Color.Def) {
+                diagnostics.error(Category.Unimplemented, expr.span, "def 求值暂不支持 mut 盒（编译期无堆对象）")
+            }
             // 盒边界是具体类型:无提示伪整型按值域梯子凝固。
             var elem = expr(expr.value)
             if (elem is SemaType.PseudoInt) {
@@ -31,7 +35,8 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
                 diagnostics.error(Category.Type, expr.span, "mut(T) 的元素暂不支持 T or E")
                 SemaType.Error
             } else {
-                SemaType.Mut(elem)
+                // fun/def 创建的盒是局部盒(不逃逸,函数内可写);act 的盒共享语义。
+                SemaType.Mut(elem, local = currentColor != Color.Act)
             }
         }
 

@@ -1,0 +1,137 @@
+package lumos
+
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+/**
+ * 不逃逸 mut:fun/def 内创建的局部 mut(T) 盒可读/写(写入对外不可见,纯度保持);
+ * 逃逸通道(return/传参/lambda 捕获)由类型层拦截——盒的声明类型恒 non-local,
+ * local 盒在逃逸通道上类型不匹配,点名"局部 mut 盒不可逃逸"。
+ */
+class LocalMutTest : LumosTest() {
+    // ---- 合法面:fun 内的局部盒读写 ----
+
+    @Test
+    fun localBoxReadWriteInFun() = this run """
+    fun counter() -> i32 {
+        val n = mut(1)
+        n[] += 1
+        n[] = n[] + 10
+        return n[]
+    }
+    act main() -> i32 { print(counter()) ; return 0 }
+    """ expect "12\n"
+
+    @Test
+    // 别名共享:同一函数内的两个绑定是同一身份(写穿互见)——盒的内部语义不变。
+    fun localBoxAliasSharesIdentity() = this run """
+    fun run() -> i32 {
+        val a = mut(5)
+        val b = a
+        b[] = 7
+        return a[]
+    }
+    act main() -> i32 { print(run()) ; return 0 }
+    """ expect "7\n"
+
+    @Test
+    // 循环累加器:不逃逸 mut 的典型场景(替代闭包捕获可变状态)。
+    fun localBoxAccumulatorLoop() = this run """
+    fun sum(n: i32) -> i32 {
+        val acc = mut(0)
+        var i = 0
+        while i < n {
+            acc[] += i
+            i = i + 1
+        }
+        return acc[]
+    }
+    act main() -> i32 { print(sum(5)) ; return 0 }
+    """ expect "10\n"
+
+    // ---- 非法面:逃逸通道逐一拦截 ----
+
+    @Test
+    fun escapingViaReturnIsRejected() = this compile """
+    fun leak() -> mut(i32) {
+        val n = mut(1)
+        return n
+    }
+    act main() -> i32 { return 0 }
+    """ compile "局部 mut 盒不可逃逸"
+
+    @Test
+    fun escapingViaCallArgumentIsRejected() = this compile """
+    act take(n: mut(i32)) -> i32 { return n[] }
+    fun leak(n: mut(i32)) -> i32 {
+        val m = mut(7)
+        return take(m)
+    }
+    act main() -> i32 { return 0 }
+    """ compile "局部 mut 盒不可逃逸"
+
+    @Test
+    fun escapingViaLambdaCaptureIsRejected() = this compile """
+    fun cap() -> i32 {
+        val n = mut(1)
+        val f = { -> n[] }
+        return f()
+    }
+    act main() -> i32 { return 0 }
+    """ compile "lambda 不能捕获局部 mut 盒"
+
+    @Test
+    // 身份字段是嵌套容器(v1 点名)——盒存进 identity struct 即逃逸,既有拦截。
+    fun escapingIntoContainerIsRejected() = this compile """
+    identity struct Holder { m: mut(i32) }
+    fun stash() -> i32 {
+        val h = Holder#{ m: mut(0) }
+        return h.m[]
+    }
+    act main() -> i32 { return 0 }
+    """ compile ""
+
+    // ---- act 兼容:现有共享语义不变 ----
+
+    @Test
+    // act 创建的盒是共享语义(non-local):返回、传参、写入照常。
+    fun actBoxSemanticsUnchanged() = this run """
+    act make() -> mut(i32) {
+        val n = mut(41)
+        n[] += 1
+        return n
+    }
+    act main() -> i32 {
+        val box = make()
+        print(box[])
+        box[] = 99
+        print(box[])
+        return 0
+    }
+    """ expect "42\n99\n"
+
+    @Test
+    // def 域:mut 盒是运行时堆对象,编译期无堆——构造位直接点名。
+    fun defMutIsRejected() = this compile """
+    def d() -> i32 {
+        val n = mut(1)
+        return n[]
+    }
+    act main() -> i32 { return 0 }
+    """ compile "def 求值暂不支持 mut 盒"
+
+    @Test
+    // act 写共享盒:fun 调不了 act,转交链封死;act 域内的写入照常。
+    fun actWritesSharedBox() = this run """
+    act bump(n: mut(i32)) -> i32 {
+        n[] += 5
+        return n[]
+    }
+    act main() -> i32 {
+        val box = mut(10)
+        print(bump(box))
+        print(box[])
+        return 0
+    }
+    """ expect "15\n15\n"
+}

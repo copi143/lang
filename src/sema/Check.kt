@@ -33,9 +33,22 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
          * prelude 源是编译器资源——出错即编译器事故(发布前测试兜底),
          * 诊断不进用户输出。
          */
+        /** 装载进行中(防递归:ensurePrelude 内部的 Check 会再触发 check() 开头的本函数)。 */
+        private var loading = false
+
         private fun ensurePrelude() {
-            if (lumos.builtin.BuiltinPrelude.loaded) return
-            lumos.builtin.BuiltinPrelude.loaded = true
+            if (lumos.builtin.BuiltinPrelude.loaded || loading) return
+            loading = true
+            try {
+                ensurePreludeInner()
+            } finally {
+                loading = false
+            }
+        }
+
+        private fun ensurePreludeInner() {
+            // loaded 置位在全部成功之后:资源/parse/检查的中途异常允许下次重试
+            // (loading 挡住装载内部 Check 的递归触发)。
             val src = Check::class.java.getResourceAsStream("/runtime/prelude_text.lm")
                 ?.readBytes()?.toString(Charsets.UTF_8)
                 ?: error("内建 prelude 资源缺失: /runtime/prelude_text.lm")
@@ -51,10 +64,23 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
             // declFile 标 runtime:// 来源:shadow 豁免与诊断归属依赖它
             // (prelude 会被 Check 两次——本处注册与用户 program 并入,符号一致)。
             for (d in program.decls) program.declFiles[d] = "runtime://prelude_text.lm"
-            Check(bag).check(program)
+            // Parse(ANTLR 递归)与 Check 在本调用链(Check 已深)内会栈溢出——
+            // 装载挪到专用大栈线程,结果经闭包取回。
+            var loadError: Throwable? = null
+            val loader = Thread(null, {
+                try {
+                    Check(bag).check(program)
+                } catch (t: Throwable) {
+                    loadError = t
+                }
+            }, "prelude-load", 64L * 1024 * 1024)
+            loader.start()
+            loader.join()
+            loadError?.let { throw it }
             // 槽赋值在 Check 之后:check() 的 copy 会并入 BuiltinPrelude.decls,
             // 先赋值会让 prelude 声明在同一 program 里出现两份(重复注册)。
             lumos.builtin.BuiltinPrelude.decls = program.decls
+            lumos.builtin.BuiltinPrelude.loaded = true
         }
     }
 
@@ -345,8 +371,14 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
         }
     }
 
-    internal fun requireActForIdentityWrite(span: lumos.shared.diag.Span, what: String) {
-        if (currentColor != Color.Act) {
+    internal fun requireActForIdentityWrite(
+        span: lumos.shared.diag.Span,
+        what: String,
+        localBox: Boolean = false,
+    ) {
+        // 局部盒(fun/def 内创建)的写入对外不可见——不逃逸即纯,放行;
+        // 共享身份对象(参数/act 来源)的写入是外部可见副作用,act 门。
+        if (currentColor != Color.Act && !localBox) {
             diagnostics.error(Category.Effect, span, "fun 不能写身份对象($what):写入是外部可见的副作用")
         }
     }
@@ -503,6 +535,15 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
             diagnostics.error(Category.Type, span, "函数类型不匹配：期望 $expected，实际 $actual")
             return
         }
+        // 局部盒逃逸通道:fun/def 的 local 盒在返回/参数/字段等声明(non-local
+        // mut(T))处类型不匹配——给一句比"类型不匹配"更可读的点名。
+        if (expected is SemaType.Mut && !expected.local && actual is SemaType.Mut && actual.local) {
+            diagnostics.error(
+                Category.Type, span,
+                "局部 mut 盒不可逃逸:返回/传参/存储需要共享身份对象(act 域)",
+            )
+            return
+        }
         diagnostics.error(Category.Type, span, "类型不匹配：期望 $expected，实际 $actual")
     }
 
@@ -571,6 +612,15 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
         if (sym.type is SemaType.FfiStruct) {
             // ffi struct 值是帧内存指针,入闭包环境会随帧消亡(v1 点名拒绝)。
             diagnostics.error(Category.Unimplemented, span, "lambda 暂不能捕获 ffi struct 值")
+            return
+        }
+        if (sym.type is SemaType.Mut && (sym.type as SemaType.Mut).local) {
+            // 捕获是值快照(句柄快照):局部盒被 lambda 捕获后,lambda 的逃逸
+            // (函数值)会把盒带出函数——写入即可见,与不逃逸冲突,点名拒绝。
+            diagnostics.error(
+                Category.Effect, span,
+                "lambda 不能捕获局部 mut 盒（快照即逃逸；共享盒的写入需 act 域）",
+            )
             return
         }
         if (scopeIndex >= innermost.baseScopeDepth) return

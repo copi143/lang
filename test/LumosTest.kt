@@ -26,17 +26,31 @@ abstract class LumosTest {
 
     protected fun runProgram(src: String, fileName: String = "test.lm"): String {
         val dir = Files.createTempDirectory("lumos")
-        val bin = dir.resolve("out")
-        val irFile = dir.resolve("out.ll")
-        irFile.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, fileName))
-        val clang = clang(ir = irFile, bin = bin, obj = LlvmTestSupport.rtObject)
-        val clangOut = clang.inputStream.readBytes().decodeToString()
-        check(clang.waitFor() == 0) { "clang failed:\n$clangOut\n${irFile.toFile().readText()}" }
-        val run = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
-        val out = run.inputStream.readBytes().decodeToString()
-        val code = run.waitFor()
-        check(code == 0) { "program failed (exit $code):\n$out" }
-        return out
+        // 超时与清理:fuzz 生成的随机程序可能运行时死循环——无超时的 waitFor
+        // 会卡住整个测试 JVM;临时目录随 finally 删除(曾累积 19 万个)。
+        try {
+            val bin = dir.resolve("out")
+            val irFile = dir.resolve("out.ll")
+            irFile.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, fileName))
+            val clang = clang(ir = irFile, bin = bin, obj = LlvmTestSupport.rtObject)
+            val clangOut = clang.inputStream.readBytes().decodeToString()
+            check(clang.waitFor(120, java.util.concurrent.TimeUnit.SECONDS)) {
+                clang.destroyForcibly()
+                "clang 超时:\n$clangOut"
+            }
+            check(clang.exitValue() == 0) { "clang failed:\n$clangOut\n${irFile.toFile().readText()}" }
+            val run = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
+            val out = run.inputStream.readBytes().decodeToString()
+            val finished = run.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)
+            if (!finished) {
+                run.destroyForcibly()
+                error("program 超时（30s——运行时死循环?）:\n$out")
+            }
+            check(run.exitValue() == 0) { "program failed (exit ${run.exitValue()}):\n$out" }
+            return out
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
     }
 
     protected infix fun fileName(fileName: String): Config = Config.default.copy(fileName = fileName)

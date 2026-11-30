@@ -247,7 +247,7 @@ class CompletionTest {
             """.trimIndent(),
             "uppe",
         )
-        assertTrue("upper" in labels)
+        assertTrue("upper" in labels, "labels=$labels registered=${lumos.ast.BuiltinRegistry.registered.size} preludeLoaded=${lumos.builtin.BuiltinPrelude.loaded} preludeCount=${lumos.builtin.BuiltinPrelude.pathFuns.size}")
     }
 
     @Test
