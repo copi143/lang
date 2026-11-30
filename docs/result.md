@@ -1,6 +1,8 @@
 # or、Result 与 as Result：当前实现
 
-**当前状态：已实现。** `T or E` 是函数返回契约：调用结果必须立即由 `or` 处理，或通过 `as Result` 转成普通 `Result[T,E]`。`Result[T,E]` 可以保存在局部变量中、作为参数传递、返回、复制、重新赋值或稍后处理。
+**当前状态：已实现。
+** `T or E` 是函数返回契约：调用结果必须立即由 `or` 处理，或通过 `as Result` 转成普通 `Result[T,E]`。
+`Result[T,E]` 可以保存在局部变量中、作为参数传递、返回、复制、重新赋值或稍后处理。
 
 这一区别适用于 fun 和 act。act 可以返回上述两种结果，但 fun 仍不能调用 act。两种返回形式共用 C 结果结构；立即处理要求保存在函数类型的 `immediate` 标记中，由类型检查执行。
 
@@ -62,7 +64,10 @@ fun nested() -> Result[Result[i32, Error], Error] {
 }
 ```
 
-这里外层成功、内层失败，不会自动压平。`return value` 的自动包装规则是：若 value 已经与整个返回结果类型相同则直接返回，否则只有它等于成功载荷类型时才包装一层 ok；两者都不匹配报类型错误。显式构造器按上下文确定自己的整层 Result 类型，再检查其载荷。
+这里外层成功、内层失败，不会自动压平。
+`return value` 的自动包装规则是：若 value 已经与整个返回结果类型相同则直接返回，否则只有它等于成功载荷类型时才包装一层 ok；
+两者都不匹配报类型错误。
+显式构造器按上下文确定自己的整层 Result 类型，再检查其载荷。
 
 构造器不解除立即处理要求：`Result.ok(f())` 中若 f 返回 `T or E`，仍须先 `or` 或 `as Result`，并与当前载荷类型匹配。
 
@@ -74,9 +79,12 @@ fun nested() -> Result[Result[i32, Error], Error] {
 - `f() as Result or fallback` 等价于 `(f() as Result) or fallback`。
 - 普通 Result 也能使用 `or`；成功时取值，失败时才求值右侧。`or fail` 需要外层函数的错误返回类型匹配。
 - `T or E` 仅允许在函数返回位置；局部变量、参数或嵌套类型需要写 Result。
-- `Result.ok(name)` / `Result.err(name)` 匹配可绑定载荷，也允许 `_`。必须覆盖两个分支，或提供兜底模式。载荷内部的递归模式属于未选择方案（见 [语法核心修订提案](core-revision.md) §15.8）。
+- `Result.ok(name)` / `Result.err(name)` 匹配可绑定载荷，也允许 `_`。
+- 必须覆盖两个分支，或提供兜底模式。
+- 载荷内部的递归模式属于未选择方案（见 [语法核心修订提案](core-revision.md) §15.8）。
 - Result 表达式不能作为无用语句丢弃。局部 Result 完全未使用，或在使用前被覆盖，会产生诊断。该检查基于绑定的使用情况；逐路径的线性责任证明属于独立机制。
-- 函数值已实现：`T or E` 契约随函数类型保留，`fun(i32) -> i32 or E` 与 `fun(i32) -> Result[i32, E]` 是不同类型、不隐式互转，见 [Lambda 与函数值规定](lambda.md)。
+- 函数值已实现：`T or E` 契约随函数类型保留，`fun(i32) -> i32 or E` 与 `fun(i32) -> Result[i32, E]` 是不同类型、不隐式互转，
+- 见 [Lambda 与函数值规定](lambda.md)。
 
 ## 运行时与回滚
 

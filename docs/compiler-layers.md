@@ -14,11 +14,30 @@ Full AST
   -> LLVM IR
 ```
 
-当前实现已落地 Standard AST(parse 直接产出的前端 AST,`lumos.ast.standard`)、Core AST 与 Low-level AST(LLVM 后端只消费 Low,经 `CoreToLow -> LowCheck -> LowToLlvm` 生成 IR);独立的 Full AST(宏/DSL 展开层)处于未实施状态。
+当前实现已落地 Standard AST（parse 直接产出的前端 AST,`lumos.ast.standard`）、Core AST 与 Low-level AST；
+LLVM 后端只消费 Low，经 `CoreToLow -> LowCheck -> LowToLlvm` 生成 IR；
+独立的 Full AST（宏/DSL 展开层）处于未实施状态。
 
 ## 包结构与分层约定
 
-数据与操作分离：三层 IR 的**节点定义**统一放在 `lumos.ast` 子树（`lumos.ast.standard` / `lumos.ast.core` / `lumos.ast.low`，目录 `src/ast/...`）；对 IR 的**变换与分析**放在顶层包（`lumos.core` 为 Core 上的 pass，`lumos.low` 为 Core→Low 下降与 Low 翻译，`lumos.emit` 仅剩 `LlvmSupport`（LLVM C API 封装，LowToLlvm 共用)}）。跨层共享的词汇（`SemaType`、`TypeAst` 族、`Symbol` 族、声明族、转换分类）在 `lumos.ast` 根部，按类别分文件（`Shared.kt` 词汇枚举 / `TypeAst.kt` / `SemaType.kt` / `Symbol.kt` / `SharedDecl.kt` / `Pattern.kt` / `Conversion.kt` / `ConversionKind.kt`）。编译器内建的名录与 `%%` 树在 `lumos.builtin`（`BuiltinTypes` / `BuiltinFuncs` / `BuiltinTree`），sema/low/lsp 只消费它们；调用检查与下降行为仍留在 sema/low。
+数据与操作分离：
+
+- 三层 IR 的**节点定义**统一放在 `lumos.ast` 子树（`lumos.ast.standard` / `lumos.ast.core` / `lumos.ast.low`，目录 `src/ast/...`）。
+- 对 IR 的**变换与分析**放在顶层包。
+- `lumos.core` 为 Core 上的 pass；`lumos.low` 为 Core→Low 下降与 Low 翻译；
+- `lumos.emit` 仅剩 `LlvmSupport`（LLVM C API 封装，LowToLlvm 共用）。
+- 跨层共享的词汇（`SemaType`、`TypeAst` 族、`Symbol` 族、声明族、转换分类）在 `lumos.ast` 根部。
+- 按类别分文件：
+  - `Shared.kt` 词汇枚举。
+  - `TypeAst.kt`。
+  - `SemaType.kt`。
+  - `Symbol.kt`。
+  - `SharedDecl.kt`。
+  - `Pattern.kt`。
+  - `Conversion.kt`。
+  - `ConversionKind.kt`。
+- 编译器内建的名录与 `%%` 树在 `lumos.builtin`（`BuiltinTypes` / `BuiltinFuncs` / `BuiltinTree`），sema/low/lsp 只消费它们。
+- 调用检查与下降行为仍留在 sema/low。
 
 ## 各层职责
 
@@ -44,7 +63,9 @@ Full AST
 - 不包含宏、DSL、平台细节；名字和类型已经确定，所有表达式都带最终 `SemaType`。
 - 控制流按阶段显式化：分支统一到 `CoreMultiBranch`，退出统一到 `CoreExitStmt`，再下降成 CFG。
 - 只保留语言语义需要的信息，例如失败顺序、唯一性、所有权所需的结构。
-- 泛型函数模板在结构下降完成后由 `Monomorphize` 展开：深拷贝函数体并替换类型参数、函数帧 / lambda 帧与退出目标，按实例生成具体函数；嵌套调用按目标模板的复合形参结构推导实例域，同键递归调用由预登记占位终止。泛型 struct 则更早在 Check 阶段完成实例化注入（生成字段已替换的具体声明）。`MONOMORPHIC` 契约检查可执行函数及其 Core 表达式；泛型 struct 模板仍可作为声明留在 `program.decls`，不属于执行体契约范围。
+- 泛型函数模板在结构下降完成后由 `Monomorphize` 展开：深拷贝函数体并替换类型参数、函数帧 / lambda 帧与退出目标，按实例生成具体函数；嵌套调用按目标模板的复合形参结构推导实例域，同键递归调用由预登记占位终止。
+- 泛型 struct 则更早在 Check 阶段完成实例化注入（生成字段已替换的具体声明）。
+- `MONOMORPHIC` 契约检查可执行函数及其 Core 表达式；泛型 struct 模板仍可作为声明留在 `program.decls`，不属于执行体契约范围。
 - 最终 `Analyzed` 验证直接发生在 `CoreUniq` 的输出边界；`CoreCheck` 只是保留的兼容 API。具体约束由分阶段 `CoreVerifier` 统一实现，不承担用户可见诊断。
 
 ### Core 层内形态与阶段契约
@@ -75,9 +96,15 @@ Surface -> ForLowered -> Anf -> IfLowered -> FlatBranches
 - `CoreFeature`：当前形态不得再出现的语言级节点，例如 `FOR`、`IF_EXPR`、`MATCH`、`CATCH`、`FAIL`。
 - `CoreProperty`：当前形态必须满足的结构性质，例如 `ANF`、`FLAT_BRANCHES`、`MONOMORPHIC`、`ANALYZED`。
 
-契约失败抛出 `InternalCompilerError`，并携带阶段名、稳定的不变量名、源码位置和详情。阶段名采用 `before <pass>` / `after <pass>`，因此 pass 顺序漂移会在紧邻边界处暴露，而不是拖到 LLVM emitter 才成为难以定位的 IR 错误。`CorePassRunner` 还会在执行前检查相邻 pass 的输出形态与下一 pass 的输入形态完全一致。用户程序错误仍由 surface `Check` 以普通诊断报告。
+契约失败抛出 `InternalCompilerError`，并携带阶段名、稳定的不变量名、源码位置和详情。
+阶段名采用 `before <pass>` / `after <pass>`。
+因此 pass 顺序漂移会在紧邻边界处暴露，而不是拖到 LLVM emitter 才成为难以定位的 IR 错误。
+`CorePassRunner` 还会在执行前检查相邻 pass 的输出形态与下一 pass 的输入形态完全一致。
+用户程序错误仍由 surface `Check` 以普通诊断报告。
 
-`Analyzed` 不再通过“默认空结果”猜测分析是否执行。每个 `CoreFunction` 都携带 `CoreAnalysisState`，分别标记 LastUse / FailOrder / Uniq 已完成；FailOrder 的适用函数必须有回滚计划结果，Uniq 的普通 / 唯一变体结果也必须与适用条件一致。分析结果缺项统一转换为带稳定不变量名的 `InternalCompilerError`。
+`Analyzed` 不再通过“默认空结果”猜测分析是否执行。每个 `CoreFunction` 都携带 `CoreAnalysisState`，分别标记 LastUse / FailOrder / Uniq 已完成。
+FailOrder 的适用函数必须有回滚计划结果，Uniq 的普通 / 唯一变体结果也必须与适用条件一致。
+分析结果缺项统一转换为带稳定不变量名的 `InternalCompilerError`。
 
 两个阶段性例外是显式建模的：
 
@@ -140,7 +167,8 @@ data class CoreExitStmt(
 - `return fail e` -> 在 LowerCatch 中转换为 `Fail`
 
 这样早期 pass 只处理一个 `CoreExitStmt`，无需为后期才出现的退出语句补 `error(...)` 分支。
-验证器除检查目标帧存在外，还检查其词法归属：函数帧必须属于当前具名函数，lambda 帧必须属于当前词法链中的外层 lambda。泛型实例化会分别重映射函数帧域与 lambda 帧域，并同步改写 `CoreLambdaExpr.exitTarget`，避免实例继续引用已删除的模板帧。
+验证器除检查目标帧存在外，还检查其词法归属：函数帧必须属于当前具名函数，lambda 帧必须属于当前词法链中的外层 lambda。
+泛型实例化会分别重映射函数帧域与 lambda 帧域，并同步改写 `CoreLambdaExpr.exitTarget`，避免实例继续引用已删除的模板帧。
 多层退出落地时，把标签解析成 `CoreFrame` 即可，Core AST 结构保持不变。
 
 ## Core AST 中的闭包
@@ -163,7 +191,8 @@ enum class InlinePolicy { Normal, ForceInline }
 - 每个 lambda 有稳定 `frameId`；具名函数也有 `CoreFunction.frameId`。
 - `CoreLambdaExpr.captures` 是显式的 `CoreCapture` 列表，不再复用 surface 的 `Capture` / `Symbol`。
 - `CoreLambdaExpr.exitTarget` 记录最近的词法具名函数帧，供内层 lambda 逐层传递非局部退出目标。
-- `CoreFunction.inlinePolicy` / `CoreLambdaExpr.inlinePolicy` 承载 `@inline` 来源的强制内联策略；默认 `Normal`。真正的内联（`InlineLambda`）处于未实施状态，Check 对 `@inline` 发警告，Core -> Low 按普通调用 / 闭包下降。
+- `CoreFunction.inlinePolicy` / `CoreLambdaExpr.inlinePolicy` 承载 `@inline` 来源的强制内联策略；默认 `Normal`。
+- 真正的内联（`InlineLambda`）处于未实施状态，Check 对 `@inline` 发警告，Core -> Low 按普通调用 / 闭包下降。
 
 闭包环境布局、调用 ABI、环境分配和跨帧传播属于 Core -> Low-level 的职责，不进入 Core。
 

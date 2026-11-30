@@ -4,7 +4,8 @@
 
 在 surface AST 和后端之间增加一层独立的核心 AST，避免后端直接理解全部源语言语法，同时保持现有用户诊断不变。
 
-当前采用分阶段方案：先把函数体从 surface AST 中分离出来，去掉纯表达式包装，并让 LLVM 后端只消费由 Core 下降得到的 Low AST；`for`、`if` 表达式、`match`、`or` / `fail` 已经完成下降，lambda 仍是 Core 中保留的高层节点，下降阶段见 §未实施下降路径。
+当前采用分阶段方案：先把函数体从 surface AST 中分离出来，去掉纯表达式包装，并让 LLVM 后端只消费由 Core 下降得到的 Low AST。
+`for`、`if` 表达式、`match`、`or` / `fail` 已经完成下降，lambda 仍是 Core 中保留的高层节点，下降阶段见 §未实施下降路径。
 
 ## 流程
 
@@ -30,20 +31,52 @@ Source
   -> CoreToLow -> LowToLlvm（LLVM IR）
 ```
 
-从 `LowerFor` 到 `CoreUniq` 的步骤由 `CorePipeline` 统一驱动。每个 pass 声明输入/输出 `CoreForm`，`CorePassRunner` 在 pass 前后运行 `CoreVerifier`，并检查相邻 pass 的输出形态与下一 pass 的输入形态完全一致；因此“某 pass 之后允许出现什么节点”现在是可执行契约，而不是只存在于注释中的顺序约定。
+从 `LowerFor` 到 `CoreUniq` 的步骤由 `CorePipeline` 统一驱动。
+每个 pass 声明输入/输出 `CoreForm`，`CorePassRunner` 在 pass 前后运行 `CoreVerifier`，并检查相邻 pass 的输出形态与下一 pass 的输入形态完全一致。
+因此“某 pass 之后允许出现什么节点”现在是可执行契约，而不是只存在于注释中的顺序约定。
 
 ## 当前去糖边界
 
-`src/core/CoreEval.kt` 实现 def 的编译期求值：位置在 Desugar 之后、结构下降（LowerIf/LowerMatch 等）之前——糖已脱而 If/Match 等结构还在原位，是解释的最佳形态。解释器的值域是**任意宽度整数（BigInteger 承载）**、浮点、bool、char 加 string 与数组（只读值语义，无所有权）：def 的纯度（val 参数、只调 def 与内建纯函数、无 act 副作）由 Check 保证，所有权机制完全不参与。语句支持绑定/赋值/表达式/return/if（语句与表达式位）/while 与 for-in（含 break/continue 与 step，循环上限 10 万轮；for-in 覆盖 range 计数、数组元素序、string 标量序三种形态）；match 支持 int/bool/char 字面量、范围、or 与通配；表达式支持算术/位/移位/比较/逻辑/cast（按类型宽度回绕，与运行时一致）、字符串拼接/比较、数组构造/下标/len，以及一张**内建纯函数表**（len/abs/min/max、concat/slice、substr/find/contains/starts_with/ends_with/upper/lower/trim、chr/codepoint/is_ascii、str），逐个与 rt 语义对齐（字符串内建按字节级、find 返回码点序；越界/代理区/非法 UTF-8 等障碍在 def 域点名而非 trap）。lambda/fail/变体模式等不在 def 求值域，诊断消息为「暂不支持」。def 定义即求值（eager）：未被引用的 def 常量错误（如编译期除零）同样暴露。求值失败（除零、递归超 64 层、非常量名字、值域障碍）按 `行:列: 未实现: def 编译期求值失败: ...` 报告并中止——不做部分折叠。双模式：实参全为编译期常量的调用折叠为字面量；含运行时值的调用点保留，按引用闭包（含 def 调 def 链）保留的 def 照常发射，只被编译期消费的 def 从 functions 删除。
+`src/core/CoreEval.kt` 实现 def 的编译期求值。
 
-`src/core/Monomorphize.kt` 在 LowerCatch 之后、Core 分析之前展开泛型：按调用点收集实例化键，深拷贝模板函数体并替换类型参数（对象域共享同一 `Obj` 特化体，标量域逐类型生成），分别重映射函数帧与 lambda 帧、同步改写 lambda 的词法退出目标，解析契约身份分派并生成修饰名；模板本身从最终 program 删除。
+位置在 Desugar 之后、结构下降（LowerIf/LowerMatch 等）之前——糖已脱而 If/Match 等结构还在原位，是解释的最佳形态。
+
+解释器的值域是**任意宽度整数（BigInteger 承载）**、浮点、bool、char 加 string 与数组（只读值语义，无所有权）。
+
+def 的纯度（val 参数、只调 def 与内建纯函数、无 act 副作）由 Check 保证，所有权机制完全不参与。
+
+语句支持绑定/赋值/表达式/return/if（语句与表达式位）/while 与 for-in（含 break/continue 与 step，循环上限 10 万轮）。
+for-in 覆盖 range 计数、数组元素序、string 标量序三种形态。
+
+match 支持 int/bool/char 字面量、范围、or 与通配。
+
+表达式支持算术/位/移位/比较/逻辑/cast（按类型宽度回绕，与运行时一致）、字符串拼接/比较、数组构造/下标/len。
+以及一张**内建纯函数表**：
+len/abs/min/max、concat/slice、substr/find/contains/starts_with/ends_with/upper/lower/trim、chr/codepoint/is_ascii、str。
+逐个与 rt 语义对齐（字符串内建按字节级、find 返回码点序；越界/代理区/非法 UTF-8 等障碍在 def 域点名而非 trap）。
+
+lambda/fail/变体模式等不在 def 求值域，诊断消息为「暂不支持」。
+
+def 定义即求值（eager）：未被引用的 def 常量错误（如编译期除零）同样暴露。
+
+求值失败（除零、递归超 64 层、非常量名字、值域障碍）按 `行:列: 未实现: def 编译期求值失败: ...` 报告并中止——不做部分折叠。
+
+双模式：实参全为编译期常量的调用折叠为字面量；含运行时值的调用点保留，按引用闭包（含 def 调 def 链）保留的 def 照常发射，只被编译期消费的 def 从 functions 删除。
+
+`src/core/Monomorphize.kt` 在 LowerCatch 之后、Core 分析之前展开泛型：按调用点收集实例化键，深拷贝模板函数体并替换类型参数（对象域共享同一 `Obj` 特化体，标量域逐类型生成）。
+分别重映射函数帧与 lambda 帧、同步改写 lambda 的词法退出目标，解析契约身份分派并生成修饰名。
+模板本身从最终 program 删除。
 
 泛型实例化遵循以下边界规则：
 
 - 模板体中的嵌套调用按目标模板的形参结构推导类型变量；类型变量可以嵌在数组、`Result`、函数、指针等复合类型中。外层模板的变量只替换实参和实际返回类型，不会误套到目标模板自己的同名变量上。
 - 实例化先登记同键签名占位，再复制函数体；递归泛型调用会命中占位，不会再次实例化同一键而无限展开。
-- 调用点保留完整的源级签名与实参，包括 mark 参数；Core 实例体和 Low 调用按同一规则擦除运行时 mark 参数。类型变量本身绑定为 mark 时，也会在实例边界被擦除；若实例返回类型本身也是 mark，则同样不生成运行时返回槽。
-- `CoreFunction.sourceParams` 保留源级形参位置，`params` 只保存运行时形参；LastUse / FailOrder / Uniq 必须先经统一投影把源级实参对齐到运行时形参，不能直接复用同一数组下标。投影漂移由 verifier 以 `core-call-arg-projection` 不变量拒绝。
+- 调用点保留完整的源级签名与实参，包括 mark 参数。
+- Core 实例体和 Low 调用按同一规则擦除运行时 mark 参数。
+- 类型变量本身绑定为 mark 时，也会在实例边界被擦除；若实例返回类型本身也是 mark，则同样不生成运行时返回槽。
+- `CoreFunction.sourceParams` 保留源级形参位置，`params` 只保存运行时形参。
+- LastUse / FailOrder / Uniq 必须先经统一投影把源级实参对齐到运行时形参，不能直接复用同一数组下标。
+- 投影漂移由 verifier 以 `core-call-arg-projection` 不变量拒绝。
 - 泛型约束的需求集元数据保留到单态化阶段；模板层绑定仍含 `Var` 时不提前判定，具体类型确定后重新校验实现集是否覆盖需求集。若当前模板把类型变量传给受约束的泛型参数，需求会沿模板调用传递，避免经外层泛型包装绕过约束。
 - 未受约束的对象域实例在运行时使用 `AnyObj`，但调用表达式的结果类型仍恢复为调用点的具体对象类型；实例符号的运行时签名与调用点类型视图各自明确。
 
@@ -65,18 +98,22 @@ Source
 - for-in：求值一次迭代对象和长度，用下标读取元素。
 - 循环变量和临时值放在 `CoreScopeStmt` 中，不会泄漏到外层作用域。
 
-`src/core/Anf.kt` 做 A-normal form / let 规范化：把函数调用实参、二元/一元运算数、字段/下标基址都拆成显式临时绑定，让求值顺序和值流可见。`&&` / `||` 的右侧保持条件求值，`while` 条件每轮重新求值，不会被错误地提升到循环外。
+`src/core/Anf.kt` 做 A-normal form / let 规范化：把函数调用实参、二元/一元运算数、字段/下标基址都拆成显式临时绑定，让求值顺序和值流可见。
+`&&` / `||` 的右侧保持条件求值，`while` 条件每轮重新求值，不会被错误地提升到循环外。
 
-`src/core/LowerIf.kt` 把表达式形式的 `if` 下降成 `CoreZeroExpr` 初始化 + `CoreMultiBranch`，并在分支尾部写入临时变量；最终 `Analyzed` 契约会拒绝残留的 `CoreIfExpr`。
+`src/core/LowerIf.kt` 把表达式形式的 `if` 下降成 `CoreZeroExpr` 初始化 + `CoreMultiBranch`，并在分支尾部写入临时变量。
+最终 `Analyzed` 契约会拒绝残留的 `CoreIfExpr`。
 
-`src/core/Desugar.kt` / `src/core/LowerIf.kt` 直接生成 `CoreMultiBranch`；`src/core/FlattenBranches.kt` 只负责把嵌套的多分支链合并成扁平的 `CoreMultiBranch`：
+`src/core/Desugar.kt` / `src/core/LowerIf.kt` 直接生成 `CoreMultiBranch`。
+`src/core/FlattenBranches.kt` 只负责把嵌套的多分支链合并成扁平的 `CoreMultiBranch`：
 
 ```kotlin
 data class CoreBranch(val cond: CoreExpr, val block: CoreBlock, val span: Span)
 data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBlock?, val span: Span)
 ```
 
-`match` 也下降成同一个节点；`CoreToLow` 按分支顺序生成 `LowCondBr` 链（表 enum 列访问已用 `LowSwitch`，match 的 tag 链仍是 `br` 链）。Core 中不再有独立的 `CoreIfStmt` 节点。
+`match` 也下降成同一个节点；`CoreToLow` 按分支顺序生成 `LowCondBr` 链（表 enum 列访问已用 `LowSwitch`，match 的 tag 链仍是 `br` 链）。
+Core 中不再有独立的 `CoreIfStmt` 节点。
 
 `src/core/LowerMatch.kt` 把 `match` 下降成 `CoreMultiBranch`：
 
@@ -91,12 +128,25 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 - `left or right` 先生成带作用域的 scrutinee 临时变量，再用 `CoreTagExpr` 判断 err tag，err 分支执行右侧或失败，ok 分支把成功载荷写入结果临时变量。
 - `or e => right` 的 `e` 是 `owned=false` 的借用绑定；`or fail` 直接把左侧错误载荷交给 `CoreExitStmt(Fail)`，失败出口在 emitter 中统一处理局部返回和非局部帧。
 - `f() or g()` 的结果仍是 Result：ok 分支保留左侧 Result 的完整所有权，不拆出成功载荷。
-- `fail` 从表达式下降成带目标帧的 `CoreExitStmt(Fail)`；普通 `fail e`、ANF 产生的失败临时绑定以及 `return fail e` 都会在最终 Core 中变成失败出口。最终 `Analyzed` 契约会拒绝残留的 `CoreCatchExpr` / `CoreFailExpr`。
-- `return` / `leave` / `fail` 已统一为带 `CoreFrame` 的 `CoreExitStmt`，退出目标由符号帧标识，`Return` / `Leave` 的区分已并入该表示；更完整的分层说明见 [编译器分层](compiler-layers.md)。
+- `fail` 从表达式下降成带目标帧的 `CoreExitStmt(Fail)`；普通 `fail e`、ANF 产生的失败临时绑定以及 `return fail e` 都会在最终 Core 中变成失败出口。
+- 最终 `Analyzed` 契约会拒绝残留的 `CoreCatchExpr` / `CoreFailExpr`。
+- `return` / `leave` / `fail` 已统一为带 `CoreFrame` 的 `CoreExitStmt`，退出目标由符号帧标识。
+- `Return` / `Leave` 的区分已并入该表示；更完整的分层说明见 [编译器分层](compiler-layers.md)。
 
-`src/core/CoreLastUse.kt` 执行末次使用分析，把 move 位点写到 `CoreNameExpr.move`。`src/core/CoreFailOrder.kt` 执行失败回滚分析，填充 `CoreFunction.failPlanViolation`。`src/core/CoreUniq.kt` 最后执行唯一性数据流分析，填充 `CoreFunction.normal` / `unique` 的 `skip` 和 `uniqueCalls`。三个分析统一使用“源级实参 → 运行时形参”的投影，mark 实参不会造成后续形参错位。每个函数另带 `CoreAnalysisState`，显式记录 LastUse / FailOrder / Uniq 是否完成；默认空分析集只表示“没有优化点”，不再兼作“尚未执行”。FailOrder / Uniq 的结果缺项或多余项都会转换为稳定不变量名的 `InternalCompilerError`。
+`src/core/CoreLastUse.kt` 执行末次使用分析，把 move 位点写到 `CoreNameExpr.move`。
 
-`CoreBlockExpr` 由条件求值承载（`&&` / `||` 右侧、`while` 条件等）；lambda 是高层 Core 节点。lambda 下降与 CFG 阶段处理这两个节点，`CoreBlockExpr` 在该阶段结束时移除。
+`src/core/CoreFailOrder.kt` 执行失败回滚分析，填充 `CoreFunction.failPlanViolation`。
+
+`src/core/CoreUniq.kt` 最后执行唯一性数据流分析，填充 `CoreFunction.normal` / `unique` 的 `skip` 和 `uniqueCalls`。
+
+三个分析统一使用“源级实参 → 运行时形参”的投影，mark 实参不会造成后续形参错位。
+
+每个函数另带 `CoreAnalysisState`，显式记录 LastUse / FailOrder / Uniq 是否完成；默认空分析集只表示“没有优化点”，不再兼作“尚未执行”。
+
+FailOrder / Uniq 的结果缺项或多余项都会转换为稳定不变量名的 `InternalCompilerError`。
+
+`CoreBlockExpr` 由条件求值承载（`&&` / `||` 右侧、`while` 条件等）；lambda 是高层 Core 节点。
+lambda 下降与 CFG 阶段处理这两个节点，`CoreBlockExpr` 在该阶段结束时移除。
 
 ## Core 形态契约与 verifier
 
@@ -125,12 +175,18 @@ Surface -> ForLowered -> Anf -> IfLowered -> FlatBranches
 
 性质检查按形态启用：
 
-- `ANF` 检查运算、调用、构造、字段、下标、解引用等操作的原子操作数（包括 `CoreDerefExpr.receiver`、`CoreIndexLValue.index`、`CoreDerefLValue.expr`），而不是笼统禁止所有复合表达式；高层控制结构在对应 pass 下降前仍合法。
+- `ANF` 检查运算、调用、构造、字段、下标、解引用等操作的原子操作数。
+- 包括 `CoreDerefExpr.receiver`、`CoreIndexLValue.index`、`CoreDerefLValue.expr`。
+- 而不是笼统禁止所有复合表达式；高层控制结构在对应 pass 下降前仍合法。
+- 高层控制结构在对应 pass 下降前仍合法。
 - `FLAT_BRANCHES` 检查可安全扁平化的 else 尾部多分支。若 else 前缀包含用户可见绑定，`FlattenBranches` 会为维持作用域而保留嵌套结构，验证器显式允许这一例外。
-- `MONOMORPHIC` 检查可执行函数及其 Core 表达式的签名、符号和 lambda 元数据中不再存在 `Var`、`Self` 等占位类型，不残留 `CoreDispatchCall`，并核对具体调用签名、参数种类、实参类型与返回类型。泛型 struct 模板仍可留在声明区，不属于该执行体契约。
+- `MONOMORPHIC` 检查可执行函数及其 Core 表达式的签名、符号和 lambda 元数据中不再存在 `Var`、`Self` 等占位类型，不残留 `CoreDispatchCall`。
+- 并核对具体调用签名、参数种类、实参类型与返回类型。
+- 泛型 struct 模板仍可留在声明区，不属于该执行体契约。
 - `ANALYZED` 检查三个分析 pass 都有显式完成状态，FailOrder / Uniq 结果与适用条件一致，且分析节点身份仍对应当前函数体。
 
-`LowerMatch` 生成的模式条件可能包含范围或 or 运算，并不保持 ANF 的操作数原子保证，因此 `MatchLowered` 显式移除该性质，后续 `Structured` / `Monomorphic` / `Analyzed` 也不重新引入它。
+`LowerMatch` 生成的模式条件可能包含范围或 or 运算，并不保持 ANF 的操作数原子保证。
+因此 `MatchLowered` 显式移除该性质，后续 `Structured` / `Monomorphic` / `Analyzed` 也不重新引入它。
 
 `src/core/CorePipeline.kt` 把 pass、输入形态和输出形态组合为 `CorePassStep`。`CorePassRunner` 对每一步执行：
 
@@ -158,8 +214,13 @@ verify(outputForm, "after <pass>")
 - `test/MultiBranchTest.kt`：验证连续 `if / else if / else` 合并成 `CoreMultiBranch`。
 - `test/MatchLowerTest.kt`：验证 `match` 下降成 `CoreMultiBranch`，并生成 tag 和借用载荷绑定。
 - `test/LowerCatchTest.kt`：验证 `or` 下降成 err tag 检查、`or fail` 重抛错误载荷，以及 `fail` 变成 `CoreExitStmt(Fail)`。
-- `test/CoreLastUseTest.kt` / `test/CoreFailOrderTest.kt` / `test/CoreUniqTest.kt`：在样本上断言 move 数量、violation、`skip` / `uniqueCalls` 和唯一变体生成；显式 mark 与 `T = mark` 的擦除不会造成运行时实参错位。
-- `test/CorePipelineTest.kt`：验证 pass 输出违反形态契约、相邻形态不连续、三个分析完成标记分别缺失、FailOrder / Uniq 结果缺项或多余、非法帧词法归属、损坏的具体调用签名、残留身份分派与 ANF 复合操作数时，verifier 会以稳定不变量名拒绝。
-- `test/GenericTest.kt`：验证泛型实例的数组、`Result`、函数与指针复合形参推导、同键递归占位、显式 mark 与 `T = mark` 的边界擦除、对象域共享体及调用点具体类型恢复，以及泛型模板内 lambda 帧和词法退出目标的重映射。
+- `test/CoreLastUseTest.kt`、`test/CoreFailOrderTest.kt`、`test/CoreUniqTest.kt`：
+  在样本上断言 move 数量、violation、`skip` / `uniqueCalls`。
+- 和唯一变体生成。
+- 显式 mark 与 `T = mark` 的擦除不会造成运行时实参错位。
+- `test/CorePipelineTest.kt`：验证 pass 输出违反形态契约、相邻形态不连续、三个分析完成标记分别缺失、FailOrder / Uniq 结果缺项或多余。
+- 非法帧词法归属、损坏的具体调用签名、残留身份分派与 ANF 复合操作数时，verifier 会以稳定不变量名拒绝。
+- `test/GenericTest.kt`：验证泛型实例的数组、`Result`、函数与指针复合形参推导、同键递归占位。
+- 显式 mark 与 `T = mark` 的边界擦除、对象域共享体及调用点具体类型恢复，以及泛型模板内 lambda 帧和词法退出目标的重映射。
 - `test/ContractTest.kt`：验证嵌套泛型调用在具体化后重新校验约束需求，且需求可沿未约束的外层模板传递，不能绕过契约能力检查。
 - 现有 LLVM 语义、IR、非局部出口、示例和 ASan 测试覆盖 Core -> LLVM 的端到端行为。

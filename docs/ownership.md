@@ -1,10 +1,18 @@
 # 所有权语义与求解器（部分实现）
 
-**当前状态：部分实现。** 本文规定语言级所有权契约与所有权求解器规格：所有权身份、所有权格、传递规则、求解器接口、诊断分层与 FFI 逃逸签名属设计定稿；`CoreLastUse`/`CoreUniq`/`CoreFailOrder` 三分析（`src/core/passes/`）与 Low 层 `LV(value, owned)` 契约（`src/core/lowering/`）属已实现部分；所有权求解器、Low 层配对检查与 FFI 逃逸标记属未实施部分。当前实现的引用计数、存储形态与所有权约定见 [运行时对象模型与所有权](object-model.md)；语言对内存机制的独立性承诺见 [语言设计](language-design.md)「内存与优化边界」。
+**当前状态：部分实现。
+** 本文规定语言级所有权契约与所有权求解器规格：所有权身份、所有权格、传递规则、求解器接口、诊断分层与 FFI 逃逸签名属设计定稿；
+`CoreLastUse`/`CoreUniq`/`CoreFailOrder` 三分析（`src/core/passes/`）与 Low 层 `LV(value, owned)` 契约（`src/core/lowering/`）属已实现部分；
+所有权求解器、Low 层配对检查与 FFI 逃逸标记属未实施部分。
+当前实现的引用计数、存储形态与所有权约定见 [运行时对象模型与所有权](object-model.md)；
+语言对内存机制的独立性承诺见 [语言设计](language-design.md)「内存与优化边界」。
 
 ## 1. 范围
 
-本文定义值的所有权身份、所有权格、传递规则、求解器规格、FFI 逃逸签名与验证分期。本文规定编译器的义务与程序的可观察行为；`retain`/`release` 指令的生成时机与删除属实现策略，替换实现策略后程序行为保持一致。宏展开层与多线程模型不在本文范围，进入方式见 §10。
+本文定义值的所有权身份、所有权格、传递规则、求解器规格、FFI 逃逸签名与验证分期。
+本文规定编译器的义务与程序的可观察行为；
+`retain`/`release` 指令的生成时机与删除属实现策略，替换实现策略后程序行为保持一致。
+宏展开层与多线程模型不在本文范围，进入方式见 §10。
 
 ## 2. 总原则
 
@@ -83,7 +91,8 @@
 
 ### 6.1 位置与接口
 
-求解器是 `lumos.core.passes` 的一个 analysis step，运行在 `Monomorphize` 之后。求解器不改变 `CoreForm`（纯附加信息），`CorePassRunner` 的形态连续性（`src/core/pipeline/CorePipeline.kt`）不受影响。
+求解器是 `lumos.core.passes` 的一个 analysis step，运行在 `Monomorphize` 之后。
+求解器不改变 `CoreForm`（纯附加信息），`CorePassRunner` 的形态连续性（`src/core/pipeline/CorePipeline.kt`）不受影响。
 
 ### 6.2 数据流框架
 
@@ -99,7 +108,9 @@
 
 ### 6.3 决策记录
 
-每次 `retain`/`release`/原地写/克隆后写的决策带一条规则标签：构造产新引用、末次使用移动、共享传参、借用、取址禁写、FFI 逃逸。`-Xdump-ownership` 打印每个位置的终态格与决策链；LSP 层的信息展示属后续扩展条目。
+每次 `retain`/`release`/原地写/克隆后写的决策带一条规则标签：构造产新引用、末次使用移动、共享传参、借用、取址禁写、FFI 逃逸。
+`-Xdump-ownership` 打印每个位置的终态格与决策链；
+LSP 层的信息展示属后续扩展条目。
 
 ### 6.4 诊断分层
 
@@ -173,7 +184,11 @@ LSP hover 已显示所有权决策（move@末次使用等）：`CoreOwnership`
 结构化悬停文档（`List<Doc>` 受限 markdown 子集:代码块/段落/列表/术语行,
 渲染边界出字符串,新增生产者零拼接）,函数局部绑定追加决策段;
 `-Xdump-ownership` 同源数据（CLI dump 修复:决策现于 `analyzeLastUse` 末尾
-统一输出,ANF 临时名沿别名链回写源名）。`escapeMarker` 语法/解析/语义/签名计划/校验全链路；`CoreOwnership` 中逃逸窗口配对与 `checkUnclosedEscapeWindows` 资源警告；`detectReferenceCycles` 环路径警告。`src/core/lowering/LowerFfi.kt`、`src/low/FfiAbi.kt` 中的 Low 层 FFI 指针传递仍按现有 borrow 语义处理，不受 Core 层 escape window 追踪影响。
+统一输出,ANF 临时名沿别名链回写源名）。
+`escapeMarker` 语法/解析/语义/签名计划/校验全链路；
+`CoreOwnership` 中逃逸窗口配对与 `checkUnclosedEscapeWindows` 资源警告；
+`detectReferenceCycles` 环路径警告。
+`src/core/lowering/LowerFfi.kt`、`src/low/FfiAbi.kt` 中的 Low 层 FFI 指针传递仍按现有 borrow 语义处理，不受 Core 层 escape window 追踪影响。
 
 ## 8. 运行时契约的升格
 
@@ -202,7 +217,11 @@ Low 层的 `retain`/`release` 配对检查（§9 期 1）是上述义务的下�
 ## 10. 未选择方案
 
 1. **显式 `move`/`borrow` 语法。** 已裁决：不引入，详见 docs/move-borrow-syntax.md。
-2. **GC/RC/Region 自动选择。** 路线 A：消费分配点四元元数据（§6.2），在下降期为每个分配点选择回收策略。路线 B：固定引用计数，只用唯一性证明做删除与函数特化。取舍：路线 A 的收益依赖四元元数据精度；路线 B 的实现面小，与当前运行时一致。
+2. **GC/RC/Region 自动选择。
+** 路线 A：消费分配点四元元数据（§6.2），在下降期为每个分配点选择回收策略。
+路线 B：固定引用计数，只用唯一性证明做删除与函数特化。
+取舍：路线 A 的收益依赖四元元数据精度；
+路线 B 的实现面小，与当前运行时一致。
 3. **弱引用。** 路线 A：随 GC 策略引入弱引用打破环。路线 B：以显式结束调用（§7.2）表达环的打破，不引入新引用种类。取舍：路线 A 增加对象头与下降复杂度；路线 B 把责任交给程序，泄漏风险留在用户侧。
 4. **`with` 资源作用域。** 路线 A：真实需求出现后引入作用域糖，离开作用域自动插入结束调用。路线 B：维持后续扩展条目定位，结束调用永久显式。取舍：路线 A 的糖语义依赖结束调用的失败处理；路线 B 的签名面最小。
 5. **并发能力。** 路线 A：经 `act` 效果行建模线程与任务边界，身份写增加同步义务。路线 B：维持后续扩展条目定位，单线程内全局可见为最终语义。取舍：路线 A 与现有效果系统对齐但改动面大；路线 B 保持当前所有权模型不变。

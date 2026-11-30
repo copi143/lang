@@ -1,6 +1,9 @@
 # Lambda 与函数值规定（已实现）
 
-lambda 与函数值为核心修订（core-revision §4.8、§4.5.3）的一部分；本文是按该修订整理后的现行规定。当前实现已覆盖函数类型语法、具名函数值、lambda、捕获、`leave`、颜色推断以及非局部 `return`/`fail`；具体实现策略与已知限制见文末「实现备注」。
+lambda 与函数值为核心修订（core-revision §4.8、§4.5.3）的一部分；
+本文是按该修订整理后的现行规定。
+当前实现已覆盖函数类型语法、具名函数值、lambda、捕获、`leave`、颜色推断以及非局部 `return`/`fail`；
+具体实现策略与已知限制见文末「实现备注」。
 
 ## 动机与基本形状
 
@@ -51,7 +54,8 @@ fun f() -> i32     // 函数声明返回类型的 ->，与 lambda 无关
 - 参数类型显式。
 - 返回类型不写，由**所有出口共同确定**：`return`/`leave` 带值的类型与尾表达式类型必须一致，全无值为 Unit。
 - 第一版有具体函数类型 `fun(T1, T2) -> R` / `act(T1, T2) -> R`，可写在参数与 `val` 类型上；lambda 对接受 `fun` 参数的位置固定为该具体类型。
-- `T or E` 契约随函数类型保留：`fun(string) -> i32 or E` 与 `fun(string) -> Result[i32, E]` 是不同类型，不隐式互转（core-revision §4.5.3）。若外层成功类型本身是函数类型，返回位置加括号区分。
+- `T or E` 契约随函数类型保留：`fun(string) -> i32 or E` 与 `fun(string) -> Result[i32, E]` 是不同类型，不隐式互转（core-revision §4.5.3）。
+- 若外层成功类型本身是函数类型，返回位置加括号区分。
 
 ## return 与 leave（核心规定）
 
@@ -75,7 +79,10 @@ fun f() -> i32     // 函数声明返回类型的 ->，与 lambda 无关
 - 嵌套出现同名 lambda 标签直接报错；标签不跨 sibling lambda 泄漏。
 - lambda 可带 `@inline` 前缀（`@inline { -> ... }`）：记录为 `InlinePolicy.ForceInline`；强制内联处于未实施状态（Check 警告），下降按普通闭包处理。
 
-> 跨 lambda 退出（`leave@outer`）已实现：目标 lambda 在入口分配自己的退出帧（`{pending, value?}`），内层 lambda 的环境额外携带该帧指针并逐层转发；内层 lambda 写入值、置模块 pending 后按零值返回，沿调用点传播到目标 lambda，目标 lambda 消费并作为自己的结果返回。带跨 lambda leave 的 lambda 与带非局部 `return` 的 lambda 受同一逃逸限制：必须直接传给不会保存该回调的具名函数。同一 lambda 子树出现多个不同的 leave 目标时，闭包环境为每个转发目标各留一个槽（有序列表，按下标对齐）。
+> 跨 lambda 退出（`leave@outer`）已实现：目标 lambda 在入口分配自己的退出帧（`{pending, value?}`），内层 lambda 的环境额外携带该帧指针并逐层转发；
+内层 lambda 写入值、置模块 pending 后按零值返回，沿调用点传播到目标 lambda，目标 lambda 消费并作为自己的结果返回。
+带跨 lambda leave 的 lambda 与带非局部 `return` 的 lambda 受同一逃逸限制：必须直接传给不会保存该回调的具名函数。
+同一 lambda 子树出现多个不同的 leave 目标时，闭包环境为每个转发目标各留一个槽（有序列表，按下标对齐）。
 
 ```text
 variant Err { negative }
@@ -103,9 +110,13 @@ fun badge(n: i32) -> i32 {
 
 lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时其目标帧一定存活。当前实现用**静态逃逸检查 + 显式结果传播**保证这一点：
 
-- 带非局部 `return`/`fail` 的 lambda 只允许**直接作为具名高阶函数的实参**出现；接受它的形参在函数体内必须只被同步调用，不能绑定、返回、存入 struct、被另一个 lambda 捕获或传给未知函数。编译器对此做保守的逃逸扫描，不满足即报错。
+- 带非局部 `return`/`fail` 的 lambda 只允许**直接作为具名高阶函数的实参**出现；
+- 接受它的形参在函数体内必须只被同步调用，不能绑定、返回、存入 struct、被另一个 lambda 捕获或传给未知函数。
+- 编译器对此做保守的逃逸扫描，不满足即报错。
 - 满足上述位置要求后，目标具名函数在栈上分配非局部出口帧 `NlRet`，闭包环境保存该帧指针。`return`/`fail` 写入目标帧并设置模块内 pending 标记，然后按普通返回值返回到调用点。
-- 每个调用点检查 pending：未到达目标帧时，当前帧丢弃未完成调用的 `var` 参数写回、释放已进入作用域的局部值，并返回零值继续向上传播；到达目标帧时，由目标帧完成清理、按成功/失败写回自己的 `var` 参数，并返回真实结果。可观察语义与“return 直接从外层具名函数返回”一致。
+- 每个调用点检查 pending：未到达目标帧时，当前帧丢弃未完成调用的 `var` 参数写回、释放已进入作用域的局部值，并返回零值继续向上传播；
+- 到达目标帧时，由目标帧完成清理、按成功/失败写回自己的 `var` 参数，并返回真实结果。
+- 可观察语义与“return 直接从外层具名函数返回”一致。
 - lambda 一旦可以**被存储**（绑定到 `val`、存入 struct 字段、作为返回值等），它允许在目标帧失效后被调用；此时退出形式限定为 `leave`，写 `return`/`fail` 编译报错。
 
 > `NlRet` 帧与显式结果传播属于后端实现策略，源码契约由本节规定的可观察语义构成。完整内联是同等可接受的实现路径，替换实现后上述可观察语义保持不变。
@@ -134,7 +145,9 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 
 ## 值与调用
 
-- lambda 值可以绑定 `val`、作为实参、作为返回值、存入 struct 字段，并可经变量或字段读取后调用；`{ x: i32 -> x + 1 }(5)` 字面量直接调用也支持（用后即释，`f(1)(2)` 链式同理）；带非局部 `return`/`fail` 的 lambda 仍只能直接传给不会保存回调的具名函数，不能字面量直接调用。
+- lambda 值可以绑定 `val`、作为实参、作为返回值、存入 struct 字段，并可经变量或字段读取后调用；
+- `{ x: i32 -> x + 1 }(5)` 字面量直接调用也支持（用后即释，`f(1)(2)` 链式同理）；
+- 带非局部 `return`/`fail` 的 lambda 仍只能直接传给不会保存回调的具名函数，不能字面量直接调用。
 - 具名函数引用为值（`val f = fnName`）与 lambda 同属函数值，遵守同一调用与颜色规则；带 `var` 参数或带 `mark` 的函数不能作为值。
 - 没有成员方法。`obj.f(...)` 先按 UFCS/具名函数解析（全局函数优先）；全局函数缺席且 receiver 有函数值字段时，`f` 按函数值调用（读取字段闭包后间接调用，COW 语义与普通字段一致）。
 - `==` 不比较函数值。
@@ -166,13 +179,26 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 - 捕获按符号身份去重，环境持有所捕获 `val` 的引用计数；嵌套 lambda 的捕获沿外层 lambda 逐层传递。捕获在构造点按读取处理并禁止 move，`CoreUniq` 将捕获绑定标记为共享。
 - 具名函数值通过生成的适配器转换成同一 `(void* env, params...)` ABI。带 `var` 参数或带 `mark` 的函数不能作为值。
 - LLVM 后端的非局部出口使用目标函数栈上的 `NlRet` 帧和模块内 pending 标记；调用点检查后沿调用链返回零值，目标帧消费真实结果并完成清理与写回。
-- `test/LambdaTest.kt` 覆盖语法、类型、捕获、颜色、存储、返回、`leave`、非局部 `return`/`fail` 与诊断拒绝；`test/LlvmNonLocalExitTest.kt` 覆盖 LLVM 后端的非局部出口清理、目标 `var` 参数提交/回滚，以及被展开的中间函数不提交 `var` 写回；`test/ResultTest.kt` 覆盖立即处理契约随函数值保留。
-- `test/LlvmEndToEndTest.kt` 使用固定期望输出运行全部示例；`test/LlvmIrTest.kt` 检查 Unit 返回、闭包 ABI、非局部传播和 flat struct 等 IR 结构；`test/LlvmSemanticsTest.kt` 补充 LLVM 端到端语义用例。
-- `test/LlvmSanitizerTest.kt` 用 LLVM ASan pass 插桩 IR，再链接 gcc 的 ASan 运行时，覆盖全部示例以及 COW、可失败 `var` 回滚、Result/`or`/`match`、闭包捕获和非局部出口；缺少 `opt`/clang/gcc ASan 工具链时跳过。`or` 的所选载荷所有权归属表达式结果，Obj/Res 结果会在使用点释放，避免成功值和 fallback 泄漏。
-- `test/CoreAstTest.kt` 检查 surface AST 到 Core AST 的去糖边界、lambda 元数据/捕获保留、声明与函数体分离、CoreLastUse 的 move 判定，以及 CoreVerifier 对未解析名字的拒绝；`test/CoreLastUseTest.kt` / `test/CoreFailOrderTest.kt` / `test/CoreUniqTest.kt` 断言 Core 分析结果和唯一变体生成。LLVM 后端只消费 Low（经 `CoreToLow`），CoreLastUse/CoreFailOrder/CoreUniq 在下降前运行。整体流程见 [Core AST 与去糖](core-ast.md)。
+- `test/LambdaTest.kt` 覆盖语法、类型、捕获、颜色、存储、返回、`leave`、非局部 `return`/`fail` 与诊断拒绝；
+- `test/LlvmNonLocalExitTest.kt` 覆盖 LLVM 后端的非局部出口清理、目标 `var` 参数提交/回滚，以及被展开的中间函数不提交 `var` 写回；
+- `test/ResultTest.kt` 覆盖立即处理契约随函数值保留。
+- `test/LlvmEndToEndTest.kt` 使用固定期望输出运行全部示例；
+- `test/LlvmIrTest.kt` 检查 Unit 返回、闭包 ABI、非局部传播和 flat struct 等 IR 结构；
+- `test/LlvmSemanticsTest.kt` 补充 LLVM 端到端语义用例。
+- `test/LlvmSanitizerTest.kt` 用 LLVM ASan pass 插桩 IR，再链接 gcc 的 ASan 运行时，覆盖全部示例以及 COW、可失败 `var` 回滚
+- Result/`or`/`match`、闭包捕获和非局部出口；
+- 缺少 `opt`/clang/gcc ASan 工具链时跳过。
+- `or` 的所选载荷所有权归属表达式结果，Obj/Res 结果会在使用点释放，避免成功值和 fallback 泄漏。
+- `test/CoreAstTest.kt` 检查 surface AST 到 Core AST 的去糖边界、lambda 元数据/捕获保留、声明与函数体分离、CoreLastUse 的 move 判定
+- 以及 CoreVerifier 对未解析名字的拒绝；
+- `test/CoreLastUseTest.kt` / `test/CoreFailOrderTest.kt` / `test/CoreUniqTest.kt` 断言 Core 分析结果和唯一变体生成。
+- LLVM 后端只消费 Low（经 `CoreToLow`），CoreLastUse/CoreFailOrder/CoreUniq 在下降前运行。
+- 整体流程见 [Core AST 与去糖](core-ast.md)。
 
 ## 实现状态
 
-已实现：函数类型语法、具名函数值、lambda 解析、捕获快照、颜色推断与 `fun`→`act` 提升、`leave`、函数值存储/传参/返回/调用、非局部 `return`/`fail` 的静态位置检查与运行行为、lambda 标签与 `return@name` / `leave@name`（含跨 lambda 退出的运行时）；默认 LLVM 后端在非局部出口路径上完成局部清理和目标函数 `var` 参数写回。
+已实现：函数类型语法、具名函数值、lambda 解析、捕获快照、颜色推断与 `fun`→`act` 提升、`leave`、函数值存储/传参/返回/调用
+- 非局部 `return`/`fail` 的静态位置检查与运行行为、lambda 标签与 `return@name` / `leave@name`（含跨 lambda 退出的运行时）；
+默认 LLVM 后端在非局部出口路径上完成局部清理和目标函数 `var` 参数写回。
 
 当前边界：lambda 体内不参与外层唯一性分析（保守按需 COW，语义不变）；非局部出口用显式结果传播实现，完整内联处于未实施状态。完整内联落地时保持本文规定的可观察语义。

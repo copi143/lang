@@ -1,6 +1,9 @@
 # 文档规范
 
-**当前状态：生效。** 本文件规定 `docs/` 下文档的结构、状态标注、句式、术语与格式。根 `README.md` 的项目概览、目录地图与文档索引适用同一规范。规范与实现冲突时，以当前实现、测试与 `LumosParser.g4`/`LumosLexer.g4` 为事实源。
+**当前状态：生效。
+** 本文件规定 `docs/` 下文档的结构、状态标注、句式、术语与格式。
+根 `README.md` 的项目概览、目录地图与文档索引适用同一规范。
+规范与实现冲突时，以当前实现、测试与 `LumosParser.g4`/`LumosLexer.g4` 为事实源。
 
 ## 1. 适用范围
 
@@ -185,5 +188,6 @@
 ## 8. 落地状态
 
 - 本规范适用于新增文档与修改段落；未修改段落保留原标点，在各自下次编辑时迁移。
-- 现有文档的正文标点存在半角用法，涉及 `manifest.md`、`name-system.md`、`lsp.md`、`README.md`、`conversions.md`、`core-revision.md`、`language-design.md`、`enum-table.md`、`low-level-ast.md`、`compiler-layers.md`。
+- 现有文档的正文标点存在半角用法，涉及 `manifest.md`、`name-system.md`、`lsp.md`、`README.md`、
+- `conversions.md`、`core-revision.md`、`language-design.md`、`enum-table.md`、`low-level-ast.md`、`compiler-layers.md`。
 - 术语旧写法 `调用者`、`下沉`、`堆对象` 的现存出现位置在对应文档下次编辑时统一。

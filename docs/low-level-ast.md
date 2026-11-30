@@ -33,13 +33,15 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 
 ## 下降能力
 
-- **控制流**：`CoreMultiBranch` -> 基本块 + `LowCondBr`；`while` 循环、`break` / `continue` -> `LowBr`（`continue` 跳 step 或 cond，跳转前按作用域释放循环体内 owned 绑定，但不弹栈，避免其它路径漏释放）；
+- **控制流**：`CoreMultiBranch` -> 基本块 + `LowCondBr`；
+- `while` 循环、`break` / `continue` -> `LowBr`（`continue` 跳 step 或 cond，跳转前按作用域释放循环体内 owned 绑定，但不弹栈，避免其它路径漏释放）；
   `&&` / `||` 短路块（结果经 alloca 槽跨块）；表 enum 列访问按行号 `LowSwitch` 分派
   （name 列是静态字节全局零分配，string 列在行块内构造新值，default 写零值防御块）。
 - **Result 与变体**：`LowResult(ok, err)` 结构化表示；`or` / `match` 产物经
   `CoreTagExpr` / `CorePayloadExpr` -> GEP + Load；`Result.ok/err` 复用 `buildResult`；
   flat variant（含表 enum 行）的 tag 就是值本身；boxed variant 分 record
-  （BLOB，槽 0 = tag、槽 1 = 载荷 i32）与 MIXED（槽 0 = tag、槽 1 起载荷，宽标量按 8 字节栅格占多单元）两形态，内容相等分别走 `rt_array_eq` / `rt_deep_eq`；struct 与 variant
+  （BLOB，槽 0 = tag、槽 1 = 载荷 i32）与 MIXED（槽 0 = tag、槽 1 起载荷，宽标量按 8 字节栅格占多单元）两形态，内容相等分别走 `rt_array_eq` / `rt_deep_eq`；
+  struct 与 variant
   共享 rt 类型 id 空间。
 - **对象与数组**：`CoreNewExpr` -> `rt_new_record` / `rt_new_mixed` + 槽写入；`CoreArrayLit`
   （数组字面量 `#[...]`）先按书写顺序求值全部元素、后 `rt_new_array` 分配并逐槽写入
@@ -529,7 +531,10 @@ CoreExitStmt(target: CoreFrameRef, effect: ExitEffect, value)
 - 把指向被内联帧的 `return` / `fail` 改成对目标 exit block 的 `LowBr`；
 - 目标帧未参与内联时，退出走非局部传播。
 
-`@inline` 会把函数 / lambda 记为 `InlinePolicy.ForceInline`。`InlineLambda` pass 处于未实施状态；Check 对 `@inline` 发警告（记为策略但本次未内联），`CoreToLow` 按普通调用 / 闭包下降。该 pass 落地后，`ForceInline` 成为必须内联的硬约束。
+`@inline` 会把函数 / lambda 记为 `InlinePolicy.ForceInline`。
+`InlineLambda` pass 处于未实施状态；
+Check 对 `@inline` 发警告（记为策略但本次未内联），`CoreToLow` 按普通调用 / 闭包下降。
+该 pass 落地后，`ForceInline` 成为必须内联的硬约束。
 
 ## 所有权与清理
 
