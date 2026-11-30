@@ -64,19 +64,7 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
             // declFile 标 runtime:// 来源:shadow 豁免与诊断归属依赖它
             // (prelude 会被 Check 两次——本处注册与用户 program 并入,符号一致)。
             for (d in program.decls) program.declFiles[d] = "runtime://prelude_text.lm"
-            // Parse(ANTLR 递归)与 Check 在本调用链(Check 已深)内会栈溢出——
-            // 装载挪到专用大栈线程,结果经闭包取回。
-            var loadError: Throwable? = null
-            val loader = Thread(null, {
-                try {
-                    Check(bag).check(program)
-                } catch (t: Throwable) {
-                    loadError = t
-                }
-            }, "prelude-load", 64L * 1024 * 1024)
-            loader.start()
-            loader.join()
-            loadError?.let { throw it }
+            Check(bag).check(program)
             // 槽赋值在 Check 之后:check() 的 copy 会并入 BuiltinPrelude.decls,
             // 先赋值会让 prelude 声明在同一 program 里出现两份(重复注册)。
             lumos.builtin.BuiltinPrelude.decls = program.decls

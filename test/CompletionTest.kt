@@ -3,6 +3,7 @@ package lumos
 import org.eclipse.lsp4j.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import org.junit.jupiter.api.BeforeAll
 import kotlin.test.assertTrue
 
 /**
@@ -10,6 +11,34 @@ import kotlin.test.assertTrue
  * 语法层作用域 + 尽力 Check 的符号定型(见 Completion.kt 头注)。
  */
 class CompletionTest {
+    companion object {
+        // 预热 prelude 装载:registered 的补全面(含 prelude 直连函数)在装载后
+        // 稳定——否则类内首个测试可能读到装载窗口中的空状态。
+        @BeforeAll
+        @JvmStatic
+        fun warmPrelude() {
+            val bag = lumos.shared.diag.DiagnosticBag()
+            val program = lumos.standard.parse.Parse.parse("act main -> i32 { return 0 }", "warmup.lm", bag)
+            lumos.sema.Check(bag).check(program)
+        }
+    }
+
+    @Test
+    // prelude 直连内建(find 等 @runtime(%%path) 函数)进裸名补全面。
+    fun preludeDirectFunctionsOfferCompletion() {
+        val labels = LspTestFixture("completion-test").completeAfter(
+            "main.lm",
+            """
+            act main -> i32 {
+                val x = fin
+                return 0
+            }
+            """.trimIndent(),
+            "= fin",
+        )
+        assertTrue("find" in labels, "labels=$labels")
+    }
+
     /** marker(唯一子串)结束后一处的补全标签列表。 */
     private fun LspTestFixture.completeAfter(name: String, text: String, marker: String): List<String> {
         open(name, text)
@@ -247,7 +276,7 @@ class CompletionTest {
             """.trimIndent(),
             "uppe",
         )
-        assertTrue("upper" in labels, "labels=$labels registered=${lumos.ast.BuiltinRegistry.registered.size} preludeLoaded=${lumos.builtin.BuiltinPrelude.loaded} preludeCount=${lumos.builtin.BuiltinPrelude.pathFuns.size}")
+        assertTrue("upper" in labels, "labels=$labels")
     }
 
     @Test
