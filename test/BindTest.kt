@@ -81,7 +81,7 @@ class BindTest : LumosTest() {
     act main() -> i32 { print(counter()) ; return 0 }
     """ expect "12\n"
 
-    // mut 绑定退役:mut 只剩 mut(T) 类型与 mut(v) 构造(要求括号)。
+    // mut 绑定退役:mut 只剩 mut[T] 类型与 mut(v) 构造(要求括号)。
     @Test
     fun mutBindingIsRetired() {
         val err = assertFailsWith<CompileError> {

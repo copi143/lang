@@ -69,10 +69,10 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     is MutType -> {
         val elem = resolveType(ast.inner)
         if (elem is SemaType.Or) {
-            diagnostics.error(Category.Type, ast.span, "mut(T) 的元素暂不支持 T or E(结果值不是盒的适用域)")
+            diagnostics.error(Category.Type, ast.span, "mut[T] 的元素暂不支持 T or E(结果值不是盒的适用域)")
             SemaType.Error
         } else if (elem == SemaType.Unit || elem == SemaType.Never) {
-            diagnostics.error(Category.Type, ast.span, "mut(T) 的元素不能是 unit/never(零大小槽位 v1 未开放)")
+            diagnostics.error(Category.Type, ast.span, "mut[T] 的元素不能是 unit/never(零大小槽位 v1 未开放)")
             SemaType.Error
         } else {
             SemaType.Mut(elem)

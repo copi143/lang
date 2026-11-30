@@ -4,7 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * 不逃逸 mut:fun/def 内创建的局部 mut(T) 盒可读/写(写入对外不可见,纯度保持);
+ * 不逃逸 mut:fun/def 内创建的局部 mut[T] 盒可读/写(写入对外不可见,纯度保持);
  * 逃逸通道(return/传参/lambda 捕获)由类型层拦截——盒的声明类型恒 non-local,
  * local 盒在逃逸通道上类型不匹配,点名"局部 mut 盒不可逃逸"。
  */
@@ -53,7 +53,7 @@ class LocalMutTest : LumosTest() {
 
     @Test
     fun escapingViaReturnIsRejected() = this compile """
-    fun leak() -> mut(i32) {
+    fun leak() -> mut[i32] {
         val n = mut(1)
         return n
     }
@@ -62,8 +62,8 @@ class LocalMutTest : LumosTest() {
 
     @Test
     fun escapingViaCallArgumentIsRejected() = this compile """
-    act take(n: mut(i32)) -> i32 { return n[] }
-    fun leak(n: mut(i32)) -> i32 {
+    act take(n: mut[i32]) -> i32 { return n[] }
+    fun leak(n: mut[i32]) -> i32 {
         val m = mut(7)
         return take(m)
     }
@@ -86,7 +86,7 @@ class LocalMutTest : LumosTest() {
     // 断言语义锁逃逸消息本身(曾用 compile "" 空断言:字段域消息即满足,
     // 逃逸门被删也照绿)。字段存储通道由声明期拒绝覆盖,逃逸门在此不可达。
     fun escapingIntoContainerIsRejected() = this compile """
-    identity struct Holder { m: mut(i32) }
+    identity struct Holder { m: mut[i32] }
     fun stash() -> i32 {
         val h = Holder#{ m: mut(0) }
         return h.m[]
@@ -99,7 +99,7 @@ class LocalMutTest : LumosTest() {
     @Test
     // act 创建的盒是共享语义(non-local):返回、传参、写入照常。
     fun actBoxSemanticsUnchanged() = this run """
-    act make() -> mut(i32) {
+    act make() -> mut[i32] {
         val n = mut(41)
         n[] += 1
         return n
@@ -126,7 +126,7 @@ class LocalMutTest : LumosTest() {
     @Test
     // act 写共享盒:fun 调不了 act,转交链封死;act 域内的写入照常。
     fun actWritesSharedBox() = this run """
-    act bump(n: mut(i32)) -> i32 {
+    act bump(n: mut[i32]) -> i32 {
         n[] += 5
         return n[]
     }

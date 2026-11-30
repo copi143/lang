@@ -8,7 +8,7 @@ object TypeDisplay {
     fun type(t: SemaType): String = when (t) {
         is SemaType.PseudoInt -> (if (t.unsigned) "uint" else "int") + "(${t.value}, 待物化)"
         is SemaType.Var -> t.name
-        is SemaType.Mut -> "身份盒 mut(" + type(t.elem) + ")"
+        is SemaType.Mut -> "身份盒 mut[" + type(t.elem) + "]"
         SemaType.Self -> "Self"
         SemaType.AnyObj -> "任意对象"
         is SemaType.Bits -> when (t.arith) {

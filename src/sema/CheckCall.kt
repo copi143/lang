@@ -283,7 +283,7 @@ private val simpleBuiltinSigs: Map<String, Triple<List<SemaType>, SemaType, Stri
 )
 
 /** 特判内建的检查处理器表:按函数名分派，消除 when(name) 字符串特判。 */
-/** same(a, b):身份同一性。两实参须是同一身份类型(mut(T)/identity struct)。 */
+/** same(a, b):身份同一性。两实参须是同一身份类型(mut[T]/identity struct)。 */
 internal fun Check.sameCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
     if (args.size != 2) {
         diagnostics.error(Category.Type, expr.span, "same 期望 2 个参数(a, b)")
@@ -295,7 +295,7 @@ internal fun Check.sameCall(expr: CallExpr, args: List<StandardExpr>): SemaType 
     if (!identityType(l)) {
         diagnostics.error(
             Category.Type, args[0].span,
-            "same 只比较身份类型(mut(T) 或 identity struct);值类型请用 ==",
+            "same 只比较身份类型(mut[T] 或 identity struct);值类型请用 ==",
         )
         return SemaType.Error
     }

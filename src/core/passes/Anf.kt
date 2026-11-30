@@ -135,7 +135,7 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
         }
 
         is CoreDerefExpr -> {
-            // ptr[] / mut(T)[] 读穿:接收者原子化(嵌套解引用 n[][] 的内层进临时)。
+            // ptr[] / mut[T][] 读穿:接收者原子化(嵌套解引用 n[][] 的内层进临时)。
             val (pre, recv) = atomic(expr.receiver)
             val (bindStmts, ref) = bind(CoreDerefExpr(recv, expr.type, expr.span), expr.span)
             pre + bindStmts to ref

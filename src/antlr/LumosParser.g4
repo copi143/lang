@@ -125,7 +125,7 @@ typePrimary
     | LBRACK RBRACK type
     | LBRACK arraySize RBRACK type
     | LBRACK type RBRACK
-    | MUT LPAREN type RPAREN
+    | MUT LBRACK type RBRACK
     | funType
     | actType
     // Addr 软关键字化(ADDR 专词退役):Addr[...] 走具名类型路径

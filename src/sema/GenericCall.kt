@@ -135,7 +135,7 @@ internal fun mangleTypeKey(t: SemaType): String = when (t) {
     is SemaType.Or -> mangleTypeKey(t.ok) + " or " + mangleTypeKey(t.err)
     is SemaType.Ptr -> "ptr[" + mangleTypeKey(t.elem) + "]"
     is SemaType.Addr -> "addr[" + mangleTypeKey(t.elem) + "]"
-    is SemaType.Mut -> "mut(" + mangleTypeKey(t.elem) + ")"
+    is SemaType.Mut -> "mut[" + mangleTypeKey(t.elem) + "]"
     is SemaType.Fun ->
         "fun(" + t.params.joinToString(",") { mangleTypeKey(it) } + ")->" + mangleTypeKey(t.ret)
 

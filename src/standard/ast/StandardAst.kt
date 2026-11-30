@@ -206,7 +206,7 @@ data class IndexExpr(val receiver: StandardExpr, val index: StandardExpr, overri
 /** 指针解引用 `ptr[]`：读取指针指向的值。仅 `[T]` 允许，`Addr[T]` 必须先 bitcast 转为 `[T]`。 */
 data class DerefExpr(val receiver: StandardExpr, override val span: Span) : StandardExpr()
 
-/** 身份盒构造 mut(v):新分配一个 mut(T) 单槽盒并装入 v。 */
+/** 身份盒构造 mut(v):新分配一个 mut[T] 单槽盒并装入 v。 */
 data class MutNewExpr(val value: StandardExpr, override val span: Span) : StandardExpr()
 
 /** Map 字面量 #[k: v, ...]:值语义 COW 哈希表;Check 定键值型。 */

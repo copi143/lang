@@ -264,10 +264,10 @@ internal fun CoreToLow.FunctionLowering.mutationBase(recv: CoreLValue, assign: C
         return t
     }
     if (recv is CoreDerefLValue) {
-        // 经 mut(T) 盒的深层写(b[].v / n[][0]):盒本身不被替换。
+        // 经 mut[T] 盒的深层写(b[].v / n[][0]):盒本身不被替换。
         // 身份元素直取槽对象;值元素槽内 COW(此前取出的句柄保持旧值)。
         val mutTy = recv.expr.type as? SemaType.Mut
-            ?: error("CoreToLow: 变异接收者的解引用不是 mut(T)")
+            ?: error("CoreToLow: 变异接收者的解引用不是 mut[T]")
         val box = lowerExpr(recv.expr).value
         val t = builder.temp(objPtr)
         if (ctx.isIdentitySema(mutTy.elem)) {

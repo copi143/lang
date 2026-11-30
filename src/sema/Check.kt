@@ -401,7 +401,7 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
         return rules.firstOrNull { it.matches(name) }?.message
     }
 
-    /** 身份类型判定:mut(T) 盒或 identity struct(类型层的共享语义)。 */
+    /** 身份类型判定:mut[T] 盒或 identity struct(类型层的共享语义)。 */
     internal fun identityType(t: SemaType?): Boolean = when (t) {
         is SemaType.Mut -> true
         is SemaType.Struct -> structs[t.name]?.identity == true
@@ -584,7 +584,7 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
             return
         }
         // 局部盒逃逸通道:fun/def 的 local 盒在返回/参数/字段等声明(non-local
-        // mut(T))处类型不匹配——给一句比"类型不匹配"更可读的点名。
+        // mut[T])处类型不匹配——给一句比"类型不匹配"更可读的点名。
         if (expected is SemaType.Mut && !expected.local && actual is SemaType.Mut && actual.local) {
             diagnostics.error(
                 Category.Type, span,

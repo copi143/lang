@@ -320,7 +320,7 @@ internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
         is TupleLValue -> diagnostics.error(Category.Type, target.span, "并行赋值的目标位不能再是元组")
 
         is DerefLValue -> diagnostics.error(
-            Category.Unimplemented, target.span, "指针解引用赋值第一版未实现(mut(T) 盒除外)",
+            Category.Unimplemented, target.span, "指针解引用赋值第一版未实现(mut[T] 盒除外)",
         )
     }
 }
@@ -467,7 +467,7 @@ internal fun Check.assign(stmt: AssignStmt) {
                     if (arr == null) {
                         diagnostics.error(
                             Category.Type, t.span,
-                            "mut(${TypeDisplay.type(recv.elem)}) 盒是单槽句柄,按位写需要盒内是数组(直接用 x[] = v)",
+                            "mut[${TypeDisplay.type(recv.elem)}] 盒是单槽句柄,按位写需要盒内是数组(直接用 x[] = v)",
                         )
                         return
                     }
@@ -525,7 +525,7 @@ internal fun Check.assign(stmt: AssignStmt) {
                 // 身份盒写穿:x[] = e 改单槽,身份不变;局部盒放行(不逃逸即纯),
                 // 共享盒 act 门。
                 requireActForIdentityWrite(
-                    t.span, "mut(${TypeDisplay.type(recv.elem)})[]",
+                    t.span, "mut[${TypeDisplay.type(recv.elem)}][]",
                     localBox = recv.local,
                 )
                 expect(stmt.value.span, recv.elem, expr(stmt.value, expected = recv.elem))
@@ -547,7 +547,7 @@ internal fun Check.assign(stmt: AssignStmt) {
                     expect(stmt.value.span, recv.elem, expr(stmt.value, expected = recv.elem))
                 }
             } else {
-                diagnostics.error(Category.Type, t.span, "x[] = v 的目标必须是指针 [T] 或 mut(T) 盒")
+                diagnostics.error(Category.Type, t.span, "x[] = v 的目标必须是指针 [T] 或 mut[T] 盒")
             }
         }
     }
@@ -560,7 +560,7 @@ internal fun Check.assign(stmt: AssignStmt) {
     root(stmt.target)?.symbol?.let { symbol -> argumentAccess.forEach { it.writes.add(symbol) } }
 }
 
-/** 经身份对象的写:根绑定是身份类型(mut(T)/identity struct),或经 mut(T) 写穿。 */
+/** 经身份对象的写:根绑定是身份类型(mut[T]/identity struct),或经 mut[T] 写穿。 */
 internal fun Check.writesThroughIdentity(lv: LValue): Boolean = when (lv) {
     is DerefLValue -> true
     is IndexLValue -> writesThroughIdentity(lv.receiver)

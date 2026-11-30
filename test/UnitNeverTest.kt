@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
  *   expect 位与任何期望兼容(定型规则,非子类型);分支统一 ⊥ ∪ T = T;
  *   空 match 对 never 平凡穷尽;Addr[never] 是承诺光谱最底极。
  * 各项 v1 点名拒绝:-> never 声明、[never]/[unit] 指针元素、or/Result 载荷、
- * 数组元素、mut(T) 元素、元组元素、struct 字段。
+ * 数组元素、mut[T] 元素、元组元素、struct 字段。
  */
 class UnitNeverTest : LumosTest() {
     @Test

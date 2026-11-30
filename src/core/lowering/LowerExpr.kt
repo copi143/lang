@@ -545,7 +545,7 @@ internal fun CoreToLow.FunctionLowering.lowerMutNew(expr: CoreMutNewExpr): LV {
 /** 身份盒的保留 type_id:语义层拒绝 ==/深比较,rt 侧无消费者,仅作辨识。 */
 internal const val MUT_BOX_TYPE_ID: Int = 6
 
-/** mut(T) 盒单槽读:槽 0。obj 元素是借用(不拥有)。 */
+/** mut[T] 盒单槽读:槽 0。obj 元素是借用(不拥有)。 */
 internal fun CoreToLow.FunctionLowering.boxSlotRead(box: LowValue, elem: SemaType): LV {
     if (ctx.isObjSema(elem)) {
         val t = builder.temp(objPtr)

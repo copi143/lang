@@ -5,7 +5,7 @@ import kotlin.test.Test
 /**
  * 身份类型:类型层的共享语义。
  * - `identity struct`:传递即共享唯一对象,内部修改全局可见,永不拷贝
- * - `mut(T)`:内建身份盒,单槽,`x[]` 读穿/写穿
+ * - `mut[T]`:内建身份盒,单槽,`x[]` 读穿/写穿
  * - `same(a, b)`:身份同一性(指针相等),仅身份类型
  * - 效果纪律:身份写入必须 act 位(fun 只读)
  * - 塌缩定理的边界:值类型的 val/var 语义不受影响
@@ -85,7 +85,7 @@ class IdentityTest : LumosTest() {
         print(if same(a, a) { 1 } else { 0 })
         return 0
     }
-    """ compile "same 只比较身份类型(mut(T) 或 identity struct);值类型请用 =="
+    """ compile "same 只比较身份类型(mut[T] 或 identity struct);值类型请用 =="
 
     @Test
     fun funCannotWriteIdentity() = this run """
@@ -214,7 +214,7 @@ class IdentityTest : LumosTest() {
 
     @Test
     fun mutBoxWriteRequiresAct() = this run """
-    fun bad(n: mut(i32)) -> i32 {
+    fun bad(n: mut[i32]) -> i32 {
         n[] = 5
         return n[]
     }
@@ -222,7 +222,7 @@ class IdentityTest : LumosTest() {
     """ compile "fun 不能写身份对象"
 
     @Test
-    // x = 2 对 mut(i32) 是类型错误:名字赋值恒为重绑,不写穿。
+    // x = 2 对 mut[i32] 是类型错误:名字赋值恒为重绑,不写穿。
     fun mutBoxRebindingIsTypeChecked() = this run """
     act main() -> i32 {
         var x = mut(1)

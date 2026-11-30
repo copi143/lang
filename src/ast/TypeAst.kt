@@ -23,7 +23,7 @@ data class NamedType(
 
 data class PtrType(val inner: TypeAst, override val span: Span) : TypeAst
 
-/** 身份盒类型 mut(T)。 */
+/** 身份盒类型 mut[T]。 */
 data class MutType(val inner: TypeAst, override val span: Span) : TypeAst
 
 /** 元组类型 (T1, T2, ...):匿名位置 struct 的糖(arity >= 2)。 */

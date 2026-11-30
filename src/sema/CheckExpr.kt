@@ -32,7 +32,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
                 elem = settlePseudo(elem) { t -> materializeExpr(expr.value, t) }
             }
             if (elem is SemaType.Or) {
-                diagnostics.error(Category.Type, expr.span, "mut(T) 的元素暂不支持 T or E")
+                diagnostics.error(Category.Type, expr.span, "mut[T] 的元素暂不支持 T or E")
                 SemaType.Error
             } else {
                 // fun/def 创建的盒是局部盒(不逃逸,函数内可写);act 的盒共享语义。
@@ -613,7 +613,7 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
         } else {
             diagnostics.error(
                 Category.Type, expr.span,
-                "mut(${TypeDisplay.type(recv.elem)}) 盒是单槽句柄,按位选一需要盒内是数组(直接用 x[])",
+                "mut[${TypeDisplay.type(recv.elem)}] 盒是单槽句柄,按位选一需要盒内是数组(直接用 x[])",
             )
             return SemaType.Error
         }
@@ -633,7 +633,7 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
     } else elemType(recv)
 }
 
-/** 解引用 `ptr[]`:`[T]` 指针与 `mut(T)` 身份盒(读穿单槽)。 */
+/** 解引用 `ptr[]`:`[T]` 指针与 `mut[T]` 身份盒(读穿单槽)。 */
 internal fun Check.derefExpr(expr: DerefExpr): SemaType {
     val recv = expr(expr.receiver)
     return when (recv) {
@@ -659,7 +659,7 @@ internal fun Check.derefExpr(expr: DerefExpr): SemaType {
         else -> {
             diagnostics.error(
                 Category.Type, expr.span,
-                "x[] 取全体只定义于句柄([T] 指针或 mut(T) 盒),实际类型：$recv" +
+                "x[] 取全体只定义于句柄([T] 指针或 mut[T] 盒),实际类型：$recv" +
                     (if (recv is SemaType.Array || recv == SemaType.Str || recv is SemaType.Map) ";值本身就是全体,直接使用" else ""),
             )
             SemaType.Error
@@ -699,7 +699,7 @@ internal fun Check.comparableByContent(t: SemaType): Boolean =
             t is SemaType.Variant ||
             (t is SemaType.Bits && t.arith != NumArith.None) || t == SemaType.Char
 
-/** struct 的字段序列里是否有身份类型(mut(T)/identity struct)。 */
+/** struct 的字段序列里是否有身份类型(mut[T]/identity struct)。 */
 internal fun Check.hasIdentityField(t: SemaType.Struct): Boolean =
     structs[t.name]?.fields?.any { identityType(it.sema) } == true
 

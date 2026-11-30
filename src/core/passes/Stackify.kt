@@ -146,7 +146,7 @@ class Stackify(private val program: CoreProgram) {
     }
 
     /** 候选构造形态:全标量字段的非 identity struct、record 形态变体构造(含无载荷引用)、
-     *  或标量元素的 mut(T) 盒构造(单别名下盒是多余的可变单元)。 */
+     *  或标量元素的 mut[T] 盒构造(单别名下盒是多余的可变单元)。 */
     private fun isStackableCtor(value: CoreExpr): Boolean = when (value) {
         is CoreNewExpr -> value.type !is SemaType.FfiStruct && value.typeName !in identityStructs &&
                 (program.decls.filterIsInstance<StructDecl>().firstOrNull { it.name == value.typeName }

@@ -67,7 +67,7 @@ class CoreToLow {
     /** 身份 struct 名集:写入直改共享对象,不做 COW。 */
     internal var structIdentity: Set<String> = emptySet()
 
-    /** 下降层的身份类型判定(mut(T) 盒或 identity struct)。 */
+    /** 下降层的身份类型判定(mut[T] 盒或 identity struct)。 */
     internal fun isIdentitySema(t: SemaType?): Boolean = when (t) {
         is SemaType.Mut -> true
         is SemaType.Struct -> t.name in structIdentity
@@ -1120,7 +1120,7 @@ class CoreToLow {
         // Self 只存在于契约身份签名;实现注册时已被具体类型替换(到达即 bug)。
         SemaType.Self -> error("CoreToLow: 契约 Self 占位泄漏到下降层")
         SemaType.AnyObj -> LowType.Ptr(null)
-        // 身份盒 mut(T) / 元组容器 Map:运行时对象,低层统一 obj 指针。
+        // 身份盒 mut[T] / 元组容器 Map:运行时对象,低层统一 obj 指针。
         is SemaType.Mut, is SemaType.Map -> LowType.Ptr(null)
         // Bits 统一映射:整数 Int(width)、浮点 Float(width);
         // 符号性/类别由 cast kind 显式携带(LowType 只描述存储形态)。
