@@ -162,7 +162,7 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
         is CoreIndexLValue -> {
             val (receiverPre, receiver) = rewriteLValue(lvalue.receiver)
             val (indexPre, index) = rewriteExpr(lvalue.index)
-            receiverPre + indexPre to CoreIndexLValue(receiver, index, lvalue.span)
+            receiverPre + indexPre to lvalue.copy(receiver = receiver, index = index)
         }
 
         is CoreDerefLValue -> {

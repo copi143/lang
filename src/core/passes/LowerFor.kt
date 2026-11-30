@@ -67,7 +67,15 @@ class LowerFor(program: CoreProgram) : CoreRewrite(program) {
             CoreBindStmt(BindKind.Val, n, lenCall(name(xs, xsType, BindKind.Val, span), xsType, span), span)
         val bindIdx = CoreBindStmt(BindKind.Var, idx, CoreIntLit(BigInteger.ZERO, "i32", i32, span), span)
         val bindElemVar = CoreBindStmt(BindKind.Var, stmt.name, CoreZeroExpr(elemTy, span), span)
-        val elem = CoreIndexExpr(name(xs, xsType, BindKind.Val, span), name(idx, i32), elemTy, span)
+        // for-in 的元素下标结构性安全:i 自 0 起、step +1,body 执行时循环条件
+        // i < n 已成立,且 n = len(xs')、xs' 与 n 都是 val;freshName 含 '$'
+        // (用户标识符不可书写),body 无法改写 i;对 xs' 的下标写是 COW,
+        // 不改变长度。打 boundsProven,lowering 跳过冗余的边界检查(P1)。
+        // string 迭代同形,Str 分支不消费该标记(rt_str_at 按码点序,保持原样)。
+        val elem = CoreIndexExpr(
+            name(xs, xsType, BindKind.Val, span), name(idx, i32), elemTy, span,
+            boundsProven = xsType is SemaType.Array,
+        )
         val bindElem = CoreAssignStmt(nameLValue(stmt.name, elemTy, span), elem, span)
         val inc = CoreAssignStmt(
             nameLValue(idx, i32, span),

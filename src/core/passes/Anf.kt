@@ -90,7 +90,7 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
         is CoreIndexLValue -> {
             val (receiverPre, receiver) = rewriteLValue(lvalue.receiver)
             val (indexPre, index) = atomic(lvalue.index)
-            receiverPre + indexPre to CoreIndexLValue(receiver, index, lvalue.span)
+            receiverPre + indexPre to lvalue.copy(receiver = receiver, index = index)
         }
 
         is CoreDerefLValue -> {

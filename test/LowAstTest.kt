@@ -98,8 +98,7 @@ class LowAstTest {
     }
 
     @Test
-    fun fieldAndIndexLowerToRuntimeSlots() {
-        val core = Compiler().lowerToCore(
+    fun fieldAndIndexLowerToRuntimeSlots() {        val core = Compiler().lowerToCore(
             """
             struct Box {n: i32}
             fun get(b: Box) -> i32 { return b.n }
@@ -122,6 +121,50 @@ class LowAstTest {
         val firstCalls = first.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
         // 数组下标读取走带边界检查的 rt_array_slot + 类型化 load。
         assertTrue(firstCalls.any { (it.callee as? LowFuncRef)?.name == "rt_array_slot" })
+    }
+
+    @Test
+    // P1 边界检查消除:结构性安全的下标跳过 rt 检查调用,未证明位保持检查。
+    fun provenIndexSkipsBoundsCheck() {
+        val core = Compiler().lowerToCore(
+            """
+            fun sum(xs: []i32) -> i32 {
+                var t = 0
+                for x in xs {
+                    t = t + x
+                }
+                return t
+            }
+            fun sumStr(ss: []string) -> i32 {
+                var n = 0
+                for s in ss {
+                    n = n + len(s)
+                }
+                return n
+            }
+            fun third(a: [3]i32) -> i32 { return a[2] }
+            fun dyn(xs: []i32, i: i32) -> i32 { return xs[i] }
+            fun dynObj(xs: []string, i: i32) -> string { return xs[i] }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+
+        val low = lowerChecked(core)
+        fun callNames(fn: String) = low.functions.single { it.name == fn }
+            .blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
+            .mapNotNull { (it.callee as? LowFuncRef)?.name }
+
+        // for-in 的元素读结构性安全(i < len(xs') 由循环结构保证):标量无 rt_array_slot。
+        assertTrue("rt_array_slot" !in callNames("sum"))
+        // for-in 对象元素:无 rt_obj_array_get(退回无检查的 rt_slot_obj + retain)。
+        val sumStr = callNames("sumStr")
+        assertTrue("rt_obj_array_get" !in sumStr)
+        assertTrue("rt_slot_obj" in sumStr)
+        // 定长数组的界内常量下标:编译期长度 × 常量即证明,检查消除。
+        assertTrue("rt_array_slot" !in callNames("third"))
+        // 未证明的动态下标保持检查(P0 基线不回归)。
+        assertTrue("rt_array_slot" in callNames("dyn"))
+        assertTrue("rt_obj_array_get" in callNames("dynObj"))
     }
 
     @Test

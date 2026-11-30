@@ -387,19 +387,30 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
             val recv = lowerExpr(expr.receiver)
             val idx = lowerExpr(expr.index).value
             val elemTy = ctx.lowTypeOf(arr.elem)
+            // 已证明在界(for-in 结构性标记 / 定长常量下标)时跳过检查直接定址。
+            val proven = expr.boundsProven || constIndexProven(arr, expr.index)
             val arrObj = builder.temp(objPtr)
             callRt(arrObj, "rt_slot_obj", listOf(recv.value, ctx.zeroI32))
             if (ctx.isObjElem(arr.elem)) {
                 val loaded = builder.temp(objPtr)
-                // 对象数组动态下标:rt_obj_array_get 带越界检查(P0 安全基线)。
-                callRt(loaded, "rt_obj_array_get", listOf(arrObj, idx))
+                if (proven) {
+                    callRt(loaded, "rt_slot_obj", listOf(arrObj, idx))
+                } else {
+                    // 对象数组动态下标:rt_obj_array_get 带越界检查(P0 安全基线)。
+                    callRt(loaded, "rt_obj_array_get", listOf(arrObj, idx))
+                }
                 callRt(null, "rt_retain", listOf(loaded))
                 borrowReceiver(recv, recvTy)
                 return LV(loaded, true)
             }
             val bytes = ctx.arrayElemBytes(arr.elem)
-            val slot = builder.temp(LowType.Ptr(null))
-            callRt(slot, "rt_array_slot", listOf(arrObj, idx, LowConstInt(bytes.toLong(), LowI32)))
+            val slot = if (proven) {
+                arraySlotUnchecked(arrObj, idx, bytes)
+            } else {
+                builder.temp(LowType.Ptr(null)).also { s ->
+                    callRt(s, "rt_array_slot", listOf(arrObj, idx, LowConstInt(bytes.toLong(), LowI32)))
+                }
+            }
             val t = builder.temp(elemTy)
             builder.emit(LowLoad(t, slot, elemTy))
             borrowReceiver(recv, recvTy)
@@ -443,17 +454,29 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
     if (recvTy is SemaType.Array) {
         val elem = recvTy.elem
         val elemTy = ctx.lowTypeOf(elem)
+        // 已证明在界(for-in 结构性标记 / 定长常量下标)时跳过检查直接定址(P1)。
+        val proven = expr.boundsProven || constIndexProven(recvTy, expr.index)
         // 对象元素:槽读出 Obj*,retain 一份作为独立引用(数组仍持有)。
-        // 动态下标走 rt_obj_array_get(带越界检查,P0 安全基线)。
+        // 未证明的动态下标走 rt_obj_array_get(带越界检查,P0 安全基线)。
         if (ctx.isObjElem(elem)) {
             val loaded = builder.temp(LowType.Ptr(null))
-            callRt(loaded, "rt_obj_array_get", listOf(recv.value, index))
+            if (proven) {
+                callRt(loaded, "rt_slot_obj", listOf(recv.value, index))
+            } else {
+                callRt(loaded, "rt_obj_array_get", listOf(recv.value, index))
+            }
             callRt(null, "rt_retain", listOf(loaded))
             borrowReceiver(recv, recvTy)
             return LV(loaded, true)
         }
-        val slot = builder.temp(LowType.Ptr(elemTy))
-        callRt(slot, "rt_array_slot", listOf(recv.value, index, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
+        val bytes = ctx.arrayElemBytes(elem)
+        val slot = if (proven) {
+            arraySlotUnchecked(recv.value, index, bytes)
+        } else {
+            builder.temp(LowType.Ptr(elemTy)).also { s ->
+                callRt(s, "rt_array_slot", listOf(recv.value, index, LowConstInt(bytes.toLong(), LowI32)))
+            }
+        }
         val t = builder.temp(elemTy)
         builder.emit(LowLoad(t, slot, elemTy))
         borrowReceiver(recv, recvTy)

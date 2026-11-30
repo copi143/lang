@@ -1,5 +1,8 @@
 package lumos.core.lowering
 
+import lumos.ast.SemaType
+import lumos.ast.core.CoreExpr
+import lumos.ast.core.CoreIntLit
 import lumos.ast.low.*
 
 /**
@@ -38,6 +41,36 @@ internal fun CoreToLow.FunctionLowering.objFieldSlot(obj: LowValue, byteOffset: 
 /** MIXED 槽地址（payload+8 头起，8B 栅格；tag 在槽 0）。 */
 internal fun CoreToLow.FunctionLowering.mixedSlotAddr(obj: LowValue, slot: Int): LowValue =
     objFieldSlot(obj, 8 + slot * 8)
+
+/** 定长数组的界内常量下标判定(P1):长度是编译期不变量(构造位点名校验元素数),
+ *  常量比较即证明,越界常量保持运行期 trap 语义不变(不打标、照常检查)。 */
+internal fun constIndexProven(arr: SemaType.Array, index: CoreExpr): Boolean {
+    val n = arr.size ?: return false
+    val k = (index as? CoreIntLit)?.value ?: return false
+    return k.signum() >= 0 && k < java.math.BigInteger.valueOf(n.toLong())
+}
+
+/** 已证明在界(0 <= idx < len)的数组元素定址:payload 基址 + idx * elemBytes,
+ *  无边界检查(P1 消除:仅 boundsProven 位与定长常量下标使用)。idx 恒 i32
+ *  (Check 的下标约定);积 < payload_size ≤ 2^31,i32 乘法不溢出。
+ *  注意 byteIndexed GEP 的 pointee 是 i8(非聚合),只能带单索引——
+ *  头偏移与元素偏移先按 i32 加总再一次 GEP。 */
+internal fun CoreToLow.FunctionLowering.arraySlotUnchecked(obj: LowValue, idx: LowValue, elemBytes: Int): LowValue {
+    val scaled = if (elemBytes == 1) {
+        idx
+    } else {
+        val t = builder.temp(LowI32)
+        builder.emit(LowBin(t, LowBinOp.Mul, idx, LowConstInt(elemBytes.toLong(), LowI32)))
+        t
+    }
+    val total = builder.temp(LowI32)
+    builder.emit(LowBin(total, LowBinOp.Add, scaled, LowConstInt(OBJ_HEADER_BYTES.toLong(), LowI32)))
+    val opaque = builder.temp(LowType.Ptr(null))
+    builder.emit(LowCast(opaque, obj, LowType.Ptr(null), LowCastKind.BitCast))
+    val p = builder.temp(LowType.Ptr(null))
+    builder.emit(LowGep(p, opaque, listOf(total), byteIndexed = true))
+    return p
+}
 
 /** record 变体的 i32 槽地址（payload 内 4i；tag 在槽 0，载荷槽 1）。 */
 internal fun CoreToLow.FunctionLowering.recordI32Slot(obj: LowValue, index: Int): LowValue =

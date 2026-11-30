@@ -208,20 +208,27 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
         val arrObj = builder.temp(objPtr)
         callRt(arrObj, "rt_slot_obj", listOf(recv, ctx.zeroI32))
         val v = lowerExpr(stmt.value)
+        // 已证明在界(结构性标记 / 定长常量下标)时跳过检查直接定址(P1)。
+        val proven = t.boundsProven || constIndexProven(arr, t.index)
         if (ctx.isObjElem(arr.elem)) {
-            // 对象数组动态下标写:rt_obj_array_set 带越界检查(P0 安全基线)。
-            callRt(null, "rt_obj_array_set", listOf(arrObj, idx, v.value))
+            // 对象数组动态下标写:未证明位走 rt_obj_array_set(带越界检查,P0 基线)。
+            callRt(null, if (proven) "rt_set_slot_obj" else "rt_obj_array_set", listOf(arrObj, idx, v.value))
             if (v.owned) release(v.value, objPtr)
         } else {
             var stored = v.value
             if (arr.elem == SemaType.Bool) stored = widenBoolToI32(stored)
             val elemTy = if (arr.elem == SemaType.Bool) LowI32 else ctx.lowTypeOf(arr.elem)
-            val slot = builder.temp(LowType.Ptr(null))
-            callRt(
-                slot,
-                "rt_array_slot",
-                listOf(arrObj, idx, LowConstInt(ctx.arrayElemBytes(arr.elem).toLong(), LowI32))
-            )
+            val slot = if (proven) {
+                arraySlotUnchecked(arrObj, idx, ctx.arrayElemBytes(arr.elem))
+            } else {
+                builder.temp(LowType.Ptr(null)).also { s ->
+                    callRt(
+                        s,
+                        "rt_array_slot",
+                        listOf(arrObj, idx, LowConstInt(ctx.arrayElemBytes(arr.elem).toLong(), LowI32))
+                    )
+                }
+            }
             builder.emit(LowStore(slot, stored))
         }
         return
@@ -251,19 +258,27 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
     val arr = mutationBase(t.receiver, stmt)
     val idx = lowerExpr(t.index).value
     val elem = arrayElemSemaOf(t.receiver)
+    // 已证明在界(结构性标记 / 定长常量下标)时跳过检查直接定址(P1)。
+    val recvArr = lvalueSemaType(t.receiver) as? SemaType.Array
+    val proven = t.boundsProven || (recvArr != null && constIndexProven(recvArr, t.index))
     if (ctx.isObjElem(elem)) {
         val v = lowerExpr(stmt.value)
-        // 对象数组动态下标写:rt_obj_array_set 带越界检查(P0 安全基线)。
-        callRt(null, "rt_obj_array_set", listOf(arr, idx, v.value))
+        // 对象数组动态下标写:未证明位走 rt_obj_array_set(带越界检查,P0 基线)。
+        callRt(null, if (proven) "rt_set_slot_obj" else "rt_obj_array_set", listOf(arr, idx, v.value))
         if (v.owned) release(v.value, objPtr)
     } else {
         val elemTy = ctx.lowTypeOf(elem)
-        val slot = builder.temp(LowType.Ptr(elemTy))
-        callRt(
-            slot,
-            "rt_array_slot",
-            listOf(arr, idx, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
-        )
+        val slot = if (proven) {
+            arraySlotUnchecked(arr, idx, ctx.arrayElemBytes(elem))
+        } else {
+            builder.temp(LowType.Ptr(elemTy)).also { s ->
+                callRt(
+                    s,
+                    "rt_array_slot",
+                    listOf(arr, idx, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
+                )
+            }
+        }
         val v = lowerExpr(stmt.value).value
         builder.emit(LowStore(slot, v))
     }

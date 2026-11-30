@@ -109,4 +109,45 @@ class BoundsCheckTest : LumosTest() {
         return 0
     }
     """ trap "index out of bounds"
+
+    @Test
+    // P1:定长数组界内常量下标的检查消除后行为不变(读/写/for-in 全走过消除路径)。
+    fun fixedArrayConstIndexStillWorks() = this run """
+    act main() -> i32 {
+        var a: [3]i32 = #[1, 2, 3]
+        a[2] = a[0] + a[1]
+        print(a[2])
+        var t = 0
+        for x in a {
+            t = t + x
+        }
+        print(t)
+        val names: [2]string = #["ab", "cd"]
+        print(names[1])
+        return 0
+    }
+    """ expect "3\n6\ncd\n"
+
+    @Test
+    // P1:界外常量下标不打标,运行期 trap 语义不变。
+    fun fixedArrayConstIndexOutOfBoundsStillTraps() = this run """
+    act main() -> i32 {
+        var a: [3]i32 = #[1, 2, 3]
+        print(a[3])
+        return 0
+    }
+    """ trap "index out of bounds"
+
+    @Test
+    // P1:for-in 遍历对象数组走消除路径(rt_slot_obj),行为不变。
+    fun forInOverObjArrayStillWorks() = this run """
+    act main() -> i32 {
+        var t = ""
+        for s in #["a", "b", "c"] {
+            t = t + s
+        }
+        print(t)
+        return 0
+    }
+    """ expect "abc\n"
 }

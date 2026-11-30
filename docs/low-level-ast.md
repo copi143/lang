@@ -51,7 +51,12 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   批量拷贝的常量下标仍走 `rt_slot_obj`/`rt_set_slot_obj`;克隆与释放走
   RT_REFS 逐槽机制,`==` 走 `rt_obj_array_eq`/`rt_deep_eq` 通用深比较（REFS 递归、MIXED 按掩码、
   BLOB memcmp、闭包按身份）;标量数组仍走 `rt_array_slot` 定址 + 类型化 load/store：元素槽字节数向上取整到
-  2 的幂(i24→4、i12→2,≤128 位最大 16 字节);>128 位按 8 字节栅格取整(如 i129→24 字节),访问带显式对齐;边界检查内建；
+  2 的幂(i24→4、i12→2,≤128 位最大 16 字节);>128 位按 8 字节栅格取整(如 i129→24 字节),访问带显式对齐;边界检查内建;
+  **P1 消除**:已证明在界的下标跳过检查直接定址(标量经 `arraySlotUnchecked` 字节 GEP,
+  对象元素退回 `rt_slot_obj`/`rt_set_slot_obj`)——证明来源二:for-in 下降给
+  `xs'[i]` 打 `CoreIndexExpr.boundsProven`(i < len(xs') 由循环结构保证,
+  freshName 与用户名字空间隔离),定长数组 `[n]T` 的界内常量下标由 lowering
+  就地判定(`constIndexProven`);越界语义不变,未证明位保持 rt 检查;
   string 下标 `rt_str_at`、标量长度 `rt_str_len`。
 - **struct 与 FFI**：普通 struct 的标量字段按声明序 + 自然对齐排布，槽为真实宽度
   （任意 2..65536 位整型、`f32`/`f64`、`char`、`bool` 按 i32 约定、ffi struct 内联 C 字节），
