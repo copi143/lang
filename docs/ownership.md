@@ -2,7 +2,8 @@
 
 **当前状态：部分实现。
 ** 本文规定语言级所有权契约与所有权求解器规格：所有权身份、所有权格、传递规则、求解器接口、诊断分层与 FFI 逃逸签名属设计定稿；
-`CoreLastUse`/`CoreUniq`/`CoreFailOrder` 三分析（`src/core/passes/`）与 Low 层 `LV(value, owned)` 契约（`src/core/lowering/`）属已实现部分；
+`CoreLastUse`/`CoreUniq`/`CoreFailOrder` 三分析（`src/core/passes/`）与 Low 层 `LV(value, owned)`
+契约（`src/core/lowering/`）属已实现部分；
 所有权求解器、Low 层配对检查与 FFI 逃逸标记属未实施部分。
 当前实现的引用计数、存储形态与所有权约定见 [运行时对象模型与所有权](object-model.md)；
 语言对内存机制的独立性承诺见 [语言设计](language-design.md)「内存与优化边界」。

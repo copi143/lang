@@ -42,7 +42,8 @@ build/install/lumos/bin/lumos examples/caesar.lm -o caesar
 ./caesar
 ```
 
-CLI 用法：`lumos [--emit-llvm] [--lint <rule>=<level>] [-o out] <file>`。默认编译到二进制，`--emit-llvm` 输出 LLVM IR 文本；`--lint short-circuit-effects=error|warning|ignore`（默认 error）与 `--lint sibling-effects=...`（默认 warning）控制效果风格诊断。
+CLI 用法：`lumos [--emit-llvm] [--lint <rule>=<level>] [-o out] <file>`。默认编译到二进制，`--emit-llvm` 输出 LLVM IR 文本。
+`--lint short-circuit-effects=error|warning|ignore`（默认 error）与 `--lint sibling-effects=...`（默认 warning）控制效果风格诊断。
 
 示例源码：
 
@@ -53,7 +54,8 @@ act main -> i32 {
 }
 ```
 
-更多示例在 `examples/` 目录：`caesar.lm`、`chars.lm`、`generics.lm`、`mut.lm`、`patterns.lm`、`rpn.lm`、`sieve.lm`、`sort.lm`、`walk.lm` 等。
+更多示例在 `examples/` 目录：`caesar.lm`、`chars.lm`、`generics.lm`、`mut.lm`、`patterns.lm`
+、`rpn.lm`、`sieve.lm`、`sort.lm`、`walk.lm` 等。
 
 ## 项目结构
 

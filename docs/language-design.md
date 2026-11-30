@@ -420,7 +420,8 @@ struct 字段的 unit/never 元素（**零大小槽位未实施**——布局层
   默认预导入的内建别名（可被用户同名声明 shadow；
   真身经 `%%` 恒可达）：
   函数 `print`/`array`/`len`/`bytes`/`str`/`chr`/`codepoint`/`is_ascii`/`abs`/
-  `min`/`max`/`substr`/`concat`/`find`/`contains`/`slice`/`parse`/`upper`/`lower`/`trim`/`starts_with`/`ends_with`/`push`；
+  `min`/`max`/`substr`/`concat`/`find`/`contains`/`slice`/`parse`/`upper`/`lower`/`trim`/`starts_with`/`ends_with`
+  /`push`；
   `CastErr`/`ParseErr` 是编译器注入的错误 variant（保留名，`as?`/`parse` 使用）。
   `find` 返回码点序偏移（与下标语义一致）。
 - `struct` 是具名字段组合（字段以逗号分隔，布局律见下——与构造字面量 `Name#{ 字段: 值, ... }` 对称），构造写法是 `Name#{ 字段: 值, ... }`；
