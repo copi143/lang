@@ -41,6 +41,11 @@ enum class Diag(
         Category.Syntax, 3, "layout-trailing-comma", LintLevel.Error,
         "尾逗号纪律:单行书写禁尾逗号,闭合括号独立一行必须以尾逗号收束",
     ),
+    // ---- 别名(ALI):val/var/COW 写回 ----
+    VarNeverWritten(
+        Category.Alias, 1, "var-never-written", LintLevel.Warning,
+        "var 绑定在其作用域内从未被写入(赋值/inout 实参/pin);如无写回需要,声明为 val 即可",
+    ),
     ;
 
     /** 显示编号:大类助记-三位序号(严重度中性——可调整诊断的级别随 --lint 走)。 */

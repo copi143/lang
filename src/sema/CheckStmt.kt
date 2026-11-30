@@ -97,6 +97,7 @@ internal fun Check.bindStmt(stmt: BindStmt) {
     requireMarkVal(stmt.kind, ty, stmt.span)
     val symbol = LocalSymbol(stmt.name, ty, stmt.kind)
     define(symbol, stmt.span)
+    registerVarBinding(symbol)
     // 伪类型绑定登记待物化：后续接触具体类型时回写字面量与符号。
     if (ty is SemaType.PseudoInt) pendingInts[symbol] = stmt.value
     if (ty is SemaType.Or) unusedResults[symbol] = stmt.span
@@ -219,6 +220,8 @@ internal fun Check.pinStmt(stmt: PinStmt) {
     }
     // 进入 pin 作用域：标记 x 为 pinned，检查块体
     pinned += sym
+    // pin 即取址(&x.field 可经指针写):保守记为"被写",豁免 var-never-written 误报
+    writtenSymbols += sym
     block(stmt.body)
     pinned -= sym
 }
@@ -323,6 +326,8 @@ internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
 }
 
 internal fun Check.assign(stmt: AssignStmt) {
+    // 赋值目标根绑定记为"被写"(var-never-written 警告的豁免依据;复合赋值改写前标记)。
+    markLValueWritten(stmt.target)
     // 复合赋值 x op= e:就地展开为 x = x op e(读-改-写)。
     // 下标位防双求值:目标链上的下标表达式必须是纯的(无调用)。
     if (stmt.op != null) {
@@ -562,6 +567,27 @@ internal fun Check.writesThroughIdentity(lv: LValue): Boolean = when (lv) {
     is FieldLValue -> identityType(lvalueType(lv.receiver))
     is NameLValue -> identityType(lv.symbol?.type)
     is TupleLValue -> lv.targets.any { writesThroughIdentity(it) }
+}
+
+/**
+ * 标记左值根绑定为"被写":var 绑定只要有任一写路径(整体赋值/字段/下标/解引用写回)
+ * 即豁免 var-never-written 警告。按身份记录,shadow 同名互不影响。
+ */
+internal fun Check.markLValueWritten(lv: LValue) {
+    when (lv) {
+        is NameLValue -> (lv.symbol ?: lookup(lv.name, lv.span))?.let { writtenSymbols += it }
+        is FieldLValue -> markLValueWritten(lv.receiver)
+        is IndexLValue -> markLValueWritten(lv.receiver)
+        is TupleLValue -> lv.targets.forEach { markLValueWritten(it) }
+        is DerefLValue -> markExprRootWritten(lv.expr)
+    }
+}
+
+/** 解引用写目标的根名(剥括号后是名字则记写)。 */
+private fun Check.markExprRootWritten(e: StandardExpr) {
+    var n = e
+    while (n is GroupExpr) n = n.inner
+    if (n is NameExpr) (n.symbol ?: lookup(n.name, n.span))?.let { writtenSymbols += it }
 }
 
 /** 复合赋值的读侧重构:左值链回构为表达式(名字/字段/下标/解引用)。 */

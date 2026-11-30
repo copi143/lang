@@ -1189,6 +1189,7 @@ internal fun Check.lambdaExpr(expr: LambdaExpr): SemaType {
         paramTy
     }
 
+    val savedVarBinds = enterBodyVarScope()
     for (stmt in expr.body.stmts) stmt(stmt, expected = null)
     expr.tailExpr?.let { tail ->
         var t = expr(tail)
@@ -1203,6 +1204,7 @@ internal fun Check.lambdaExpr(expr: LambdaExpr): SemaType {
     }
 
     pop()
+    exitBodyVarScope(savedVarBinds)
     loopDepth = savedLoopDepth
     loopLabels.clear()
     loopLabels.addAll(savedLoopLabels)

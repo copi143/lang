@@ -209,7 +209,9 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType, kind: BindKind
             } else if (pattern.inner != null) {
                 diagnostics.error(Category.Name, pattern.span, "未知变体 ${pattern.name}")
             } else {
-                define(LocalSymbol(pattern.name, scrut, kind), pattern.span)
+                val sym = LocalSymbol(pattern.name, scrut, kind)
+                define(sym, pattern.span)
+                registerVarBinding(sym)
             }
         }
     }

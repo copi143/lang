@@ -177,6 +177,48 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
     /** 已发警告的键(同位只报一次)。 */
     internal val parenWarned = HashSet<String>()
 
+    /**
+     * 当前函数/lambda 体内声明的 var 局部绑定(体检查收尾时检查是否从未被写——
+     * [VarNeverWritten]/ALI-001)。按体分层保存恢复:lambda 体结束先于外层函数体结束。
+     */
+    internal val varBindsToCheck = ArrayList<LocalSymbol>()
+
+    /** 本编译单元内被写过的绑定(身份集;写路径:赋值目标根、inout 实参、pin 取址)。 */
+    internal val writtenSymbols: MutableSet<Symbol> = Collections.newSetFromMap(IdentityHashMap())
+
+    /** var 未写警告的去重键(泛型多次实例化/双遍检查不重复点名)。 */
+    internal val varNeverWrittenWarned = HashSet<String>()
+
+    /** 登记一条待检查的 var 局部绑定(for 循环变量/参数/env 不经此登记)。 */
+    internal fun registerVarBinding(symbol: LocalSymbol) {
+        if (symbol.kind == BindKind.Var) varBindsToCheck += symbol
+    }
+
+    /** 进入一个函数/lambda 体:挂起外层的待检列表。 */
+    internal fun enterBodyVarScope(): List<LocalSymbol> {
+        val saved = varBindsToCheck.toList()
+        varBindsToCheck.clear()
+        return saved
+    }
+
+    /** 离开一个函数/lambda 体:对本体声明的 var 绑定发"从未被写"诊断(可 --lint 调整)。 */
+    internal fun exitBodyVarScope(saved: List<LocalSymbol>) {
+        for (sym in varBindsToCheck) {
+            if (sym in writtenSymbols) continue
+            val sp = sym.declSpan
+            if (sp.line == 0) continue // 无位置信息(Span.none)不点名
+            val key = "${currentFileKey ?: ""}:${sp.line}:${sp.left}:${sym.name}"
+            if (varNeverWrittenWarned.add(key)) {
+                reportDiag(
+                    Diag.VarNeverWritten, sp,
+                    "var 绑定 '${sym.name}' 在作用域内从未被修改,可声明为 val",
+                )
+            }
+        }
+        varBindsToCheck.clear()
+        varBindsToCheck.addAll(saved)
+    }
+
     /** 符号 → 捕获它的 Capture 记录(伪值物化时同步回写捕获类型);身份键同理。 */
     internal val capturesOf = IdentityHashMap<Symbol, MutableList<Capture>>()
 
@@ -279,11 +321,13 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
             val bindName = dep.bindName ?: continue
             define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
         }
+        val savedVarBinds = enterBodyVarScope()
         block(decl.body)
         // 函数体末尾兜底:未接触具体类型的整型伪值按值域梯子凝固
         // (Core/Low 永远见不到伪类型)。
         materializePending()
         pop()
+        exitBodyVarScope(savedVarBinds)
         currentFun = null
         activeRawmem = savedRawmem
     }

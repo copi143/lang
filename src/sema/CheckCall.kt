@@ -641,6 +641,8 @@ internal fun Check.directCall(
                 if (symbol != null) {
                     access.writes.add(symbol)
                     argumentAccess.forEach { it.writes.add(symbol) }
+                    // inout 写回路径:var 绑定经此被写,豁免 var-never-written 警告
+                    writtenSymbols += symbol
                 }
             }
         }

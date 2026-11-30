@@ -30,6 +30,7 @@ fun main(args: Array<String>) {
         System.err.println("usage: lumos [--emit-llvm] [--lint <slug>=<level>] [-o out] <file>")
         System.err.println("  --lint short-circuit-effect=error|warning|ignore  (默认 error)")
         System.err.println("  --lint sibling-effect=error|warning|ignore        (默认 warning)")
+        System.err.println("  --lint var-never-written=error|warning|ignore     (默认 warning)")
         exitProcess(2)
     }
     try {
@@ -112,7 +113,7 @@ private data class Args(
                         output = Path(args[++i])
                     }
                     "--lint" -> {
-                        // --lint <rule>=<level>:rule ∈ short-circuit-effects|sibling-effects,
+                        // --lint <rule>=<level>:rule ∈ short-circuit-effect|sibling-effect|var-never-written,
                         // level ∈ error|warning|ignore;可重复。
                         if (i + 1 >= args.size) return null
                         val spec = args[++i]
