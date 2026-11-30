@@ -28,24 +28,31 @@ abstract class LumosTest {
         val dir = Files.createTempDirectory("lumos")
         // 超时与清理:fuzz 生成的随机程序可能运行时死循环——无超时的 waitFor
         // 会卡住整个测试 JVM;临时目录随 finally 删除(曾累积 19 万个)。
+        // 子进程输出一律 redirectOutput 到文件:管道读(readBytes)若先于
+        // waitFor 执行,进程写满 64KB 管道缓冲后两边互锁,超时永远不可达
+        // (625366e 的 30s/120s 曾因此空转)。
         try {
             val bin = dir.resolve("out")
             val irFile = dir.resolve("out.ll")
             irFile.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, fileName))
-            val clang = clang(ir = irFile, bin = bin, obj = LlvmTestSupport.rtObject)
-            val clangOut = clang.inputStream.readBytes().decodeToString()
-            check(clang.waitFor(120, java.util.concurrent.TimeUnit.SECONDS)) {
+            val clangLog = dir.resolve("clang.log")
+            val clang = clang(ir = irFile, bin = bin, obj = LlvmTestSupport.rtObject, log = clangLog)
+            val clangFinished = clang.waitFor(CLANG_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+            if (!clangFinished) {
                 clang.destroyForcibly()
-                "clang 超时:\n$clangOut"
+                error("clang 超时(${CLANG_TIMEOUT_SECONDS}s):\n${readLog(clangLog)}")
             }
+            val clangOut = readLog(clangLog)
             check(clang.exitValue() == 0) { "clang failed:\n$clangOut\n${irFile.toFile().readText()}" }
-            val run = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
-            val out = run.inputStream.readBytes().decodeToString()
-            val finished = run.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)
+            val runLog = dir.resolve("run.log")
+            val run = ProcessBuilder(bin.toString()).redirectErrorStream(true)
+                .redirectOutput(runLog.toFile()).start()
+            val finished = run.waitFor(RUN_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
             if (!finished) {
                 run.destroyForcibly()
-                error("program 超时（30s——运行时死循环?）:\n$out")
+                error("program 超时（${RUN_TIMEOUT_SECONDS}s——运行时死循环?）:\n${readLog(runLog)}")
             }
+            val out = readLog(runLog)
             check(run.exitValue() == 0) { "program failed (exit ${run.exitValue()}):\n$out" }
             return out
         } finally {
@@ -146,27 +153,53 @@ abstract class LumosTest {
     }
 
     companion object {
-        private fun lumos(src: String, fileName: String = "test.lm", pass: Pass = Pass.Run): Result = runCatching {
+        /** clang/运行期程序的看门狗秒数:fuzz 随机程序死循环或 clang 挂起时强制红,不卡 JVM。 */
+        private const val CLANG_TIMEOUT_SECONDS = 120L
+        private const val RUN_TIMEOUT_SECONDS = 30L
+
+        private fun lumos(src: String, fileName: String = "test.lm", pass: Pass = Pass.Run): Result {
+            // 主 DSL 路径(this run/compile/fuzz…)与 runProgram 同纪律:
+            // 临时目录 finally 删除 + clang/程序双超时 + 输出走文件重定向。
+            // (早期只修了 runProgram,/tmp/lumos* 仍以每测试一个的速度累积。)
+            val dir = Files.createTempDirectory("lumos")
+            try {
+                return lumosIn(src, fileName, pass, dir)
+            } finally {
+                dir.toFile().deleteRecursively()
+            }
+        }
+
+        private fun lumosIn(src: String, fileName: String, pass: Pass, dir: Path): Result = runCatching {
             when (pass) {
                 Pass.Core -> Compiler().lowerToCore(src, fileName)
                 Pass.Compile -> Compiler().emitLlvm(src, fileName)
                 else -> {}
             }
-            val dir = Files.createTempDirectory("lumos")
             val bin = dir.resolve("out")
             val irFile = dir.resolve("out.ll").also {
                 it.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, fileName))
             }
-            if (pass == Pass.CompileWithBuiltins) return Result.Run(0, "")
-            val clang = clang(ir = irFile, bin = bin, obj = LlvmTestSupport.rtObject)
-            val clangOut = clang.inputStream.readBytes().decodeToString()
-            if (clang.waitFor() != 0) {
-                return Result.Link(clangOut, irFile.toFile().readText())
+            if (pass == Pass.CompileWithBuiltins) return@runCatching Result.Run(0, "")
+            val clangLog = dir.resolve("clang.log")
+            val clang = clang(ir = irFile, bin = bin, obj = LlvmTestSupport.rtObject, log = clangLog)
+            if (!clang.waitFor(CLANG_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)) {
+                clang.destroyForcibly()
+                return@runCatching Result.Link("clang 超时(${CLANG_TIMEOUT_SECONDS}s)", readLog(clangLog))
             }
-            if (pass == Pass.Link) return Result.Run(0, "")
-            val run = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
-            val out = run.inputStream.readBytes().decodeToString()
-            return Result.Run(run.waitFor(), out)
+            val clangOut = readLog(clangLog)
+            if (clang.exitValue() != 0) {
+                return@runCatching Result.Link(clangOut, irFile.toFile().readText())
+            }
+            if (pass == Pass.Link) return@runCatching Result.Run(0, "")
+            val runLog = dir.resolve("run.log")
+            val run = ProcessBuilder(bin.toString()).redirectErrorStream(true)
+                .redirectOutput(runLog.toFile()).start()
+            if (!run.waitFor(RUN_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)) {
+                run.destroyForcibly()
+                // 超时归为运行失败:expect(0)/trap 断言会带上这段输出红掉。
+                return@runCatching Result.Run(-1, "program 超时（${RUN_TIMEOUT_SECONDS}s——运行时死循环?）:\n${readLog(runLog)}")
+            }
+            return@runCatching Result.Run(run.exitValue(), readLog(runLog))
         }.getOrElse {
             when (it) {
                 is InternalCompilerError -> Result.Internal(it)
@@ -176,9 +209,12 @@ abstract class LumosTest {
             }
         }
 
-        private fun clang(ir: Path, bin: Path, obj: Path): Process = ProcessBuilder(
+        /** 日志读不出(被强杀进程写一半)时给占位文本,不抛二次异常。 */
+        private fun readLog(file: Path): String = runCatching { file.toFile().readText() }.getOrElse { "<日志不可读>" }
+
+        private fun clang(ir: Path, bin: Path, obj: Path, log: Path): Process = ProcessBuilder(
             "clang", "-std=c11", "-O0", "-Wno-override-module",
             "-o", bin.toString(), ir.toString(), obj.toString(),
-        ).redirectErrorStream(true).start()
+        ).redirectErrorStream(true).redirectOutput(log.toFile()).start()
     }
 }
