@@ -104,7 +104,9 @@ MIXED 载荷槽的四种形态（构造与读取对称）：
   （`arrayElemBytes`：i24 → 4 字节、i12 → 2 字节；bool 1 字节、char 4 字节），
   定址 `rt_array_slot`（带边界检查）。元素位宽 >128 位按 **8 字节栅格**取整存储（如 i129 → 24 字节槽），访问带显式对齐；rt 只接受 1/2/4 字节或 8 的倍数尺寸。
 - 对象元素（string/嵌套数组/struct/variant/闭包）：REFS 裸槽数组，
-  元素级引用追踪；下标读 `rt_slot_obj` + retain，写/构造 `rt_set_slot_obj`。
+  元素级引用追踪；源程序的动态下标读走 `rt_obj_array_get` + retain、写走
+  `rt_obj_array_set`（两者带按数组长度的越界检查，与标量数组同语义），
+  构造与运行时内部批量拷贝的常量下标走 `rt_slot_obj`/`rt_set_slot_obj`。
   判定入口 `isArrayElemAllowed`（sema 白名单，同时约束变体载荷域）与
   `ctx.isObjElem`（low 层）必须保持同一集合。
 

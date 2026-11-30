@@ -233,10 +233,36 @@ void *rt_array_slot(Obj *o, int32_t i, int32_t elem_size) {
 }
 
 /* 对象元素数组：n 个 Obj* 槽,RT_REFS 追踪(释放逐槽减引用,克隆逐槽 retain)。
-   type_id 5;元素定址与读改走 rt_slot_obj/rt_set_slot_obj(8 字节槽)。 */
+   type_id 5;构造与内部批量拷贝的常量下标走 rt_set_slot_obj(8 字节槽),
+   源程序的动态下标读写走 rt_obj_array_get/rt_obj_array_set(带越界检查)。 */
 Obj *rt_new_obj_array(int32_t n) {
     if (n < 0) die("negative array");
     return rt_alloc(5, n * (int32_t)sizeof(Obj *), RT_REFS);
+}
+
+/* 对象数组的动态下标访问:与标量数组同一越界语义。RT_REFS 是无头裸槽,
+   不走 slot_ptr 的 MIXED 基址;构造/内部批量拷贝的常量下标仍可用 rt_set_slot_obj。 */
+Obj *rt_obj_array_get(Obj *o, int32_t i) {
+    if (!o) die("null obj");
+    if (o->flags != RT_REFS) die("bad obj array");
+    int32_t n = o->payload_size / (int32_t)sizeof(Obj *);
+    if (i < 0 || i >= n) die("index out of bounds");
+    Obj *v;
+    memcpy(&v, o->payload + (size_t)i * sizeof(Obj *), sizeof(Obj *));
+    return v;
+}
+
+void rt_obj_array_set(Obj *o, int32_t i, Obj *v) {
+    if (!o) die("null obj");
+    if (o->flags != RT_REFS) die("bad obj array");
+    int32_t n = o->payload_size / (int32_t)sizeof(Obj *);
+    if (i < 0 || i >= n) die("index out of bounds");
+    Obj **slot = (Obj **)(o->payload + (size_t)i * sizeof(Obj *));
+    Obj *old;
+    memcpy(&old, slot, sizeof(Obj *));
+    rt_retain(v);
+    memcpy(slot, &v, sizeof(Obj *));
+    rt_release(old);
 }
 
 int32_t rt_deep_eq(Obj *a, Obj *b);

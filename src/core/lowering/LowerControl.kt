@@ -153,7 +153,7 @@ private fun CoreToLow.FunctionLowering.assignName(t: CoreNameLValue, stmt: CoreA
     }
 }
 
-/** 数组元素写:变异点,先按需 COW;对象元素经 rt_set_slot_obj(retain 新/释放旧),
+/** 数组元素写:变异点,先按需 COW;对象元素经 rt_obj_array_set(带越界检查,retain 新/释放旧),
  *  标量经 rt_array_slot 定址后类型化 store。 */
 private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: CoreAssignStmt) {
     val recvTy = lvalueSemaType(t.receiver)
@@ -209,7 +209,8 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
         callRt(arrObj, "rt_slot_obj", listOf(recv, ctx.zeroI32))
         val v = lowerExpr(stmt.value)
         if (ctx.isObjElem(arr.elem)) {
-            callRt(null, "rt_set_slot_obj", listOf(arrObj, idx, v.value))
+            // 对象数组动态下标写:rt_obj_array_set 带越界检查(P0 安全基线)。
+            callRt(null, "rt_obj_array_set", listOf(arrObj, idx, v.value))
             if (v.owned) release(v.value, objPtr)
         } else {
             var stored = v.value
@@ -252,7 +253,8 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
     val elem = arrayElemSemaOf(t.receiver)
     if (ctx.isObjElem(elem)) {
         val v = lowerExpr(stmt.value)
-        callRt(null, "rt_set_slot_obj", listOf(arr, idx, v.value))
+        // 对象数组动态下标写:rt_obj_array_set 带越界检查(P0 安全基线)。
+        callRt(null, "rt_obj_array_set", listOf(arr, idx, v.value))
         if (v.owned) release(v.value, objPtr)
     } else {
         val elemTy = ctx.lowTypeOf(elem)

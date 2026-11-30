@@ -115,6 +115,8 @@ class CoreToLow {
         "rt_slice_arrays" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32, LowI32), LowType.Ptr(null)),
         "rt_slice_obj_arrays" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), LowType.Ptr(null)),
         "rt_obj_array_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),
+        "rt_obj_array_get" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_obj_array_set" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowType.Ptr(null)), null),
         "rt_slot_i64" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI64),
         "rt_set_slot_i64" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI64), null),
         "rt_deep_eq" to LowType.Func(listOf(LowType.Ptr(null), LowType.Ptr(null)), LowI32),

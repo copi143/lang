@@ -391,7 +391,8 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
             callRt(arrObj, "rt_slot_obj", listOf(recv.value, ctx.zeroI32))
             if (ctx.isObjElem(arr.elem)) {
                 val loaded = builder.temp(objPtr)
-                callRt(loaded, "rt_slot_obj", listOf(arrObj, idx))
+                // 对象数组动态下标:rt_obj_array_get 带越界检查(P0 安全基线)。
+                callRt(loaded, "rt_obj_array_get", listOf(arrObj, idx))
                 callRt(null, "rt_retain", listOf(loaded))
                 borrowReceiver(recv, recvTy)
                 return LV(loaded, true)
@@ -443,9 +444,10 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
         val elem = recvTy.elem
         val elemTy = ctx.lowTypeOf(elem)
         // 对象元素:槽读出 Obj*,retain 一份作为独立引用(数组仍持有)。
+        // 动态下标走 rt_obj_array_get(带越界检查,P0 安全基线)。
         if (ctx.isObjElem(elem)) {
             val loaded = builder.temp(LowType.Ptr(null))
-            callRt(loaded, "rt_slot_obj", listOf(recv.value, index))
+            callRt(loaded, "rt_obj_array_get", listOf(recv.value, index))
             callRt(null, "rt_retain", listOf(loaded))
             borrowReceiver(recv, recvTy)
             return LV(loaded, true)
