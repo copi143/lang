@@ -62,30 +62,21 @@ class CoreEval(private val program: CoreProgram) {
         // 其余 def(只被编译期消费)删除——IR 里没有只折叠不调用的 def 函数体。
         val kept = mutableSetOf<String>()
         val queue = ArrayDeque<String>()
-        object : CoreWalk() {
-            override fun walkExpr(e: CoreExpr) {
-                val callee = (e as? CoreCallExpr)?.callee as? CoreNameExpr
-                if (callee != null && callee.name in defFns && callee.symbol is FunSymbol) {
-                    if (kept.add(callee.name)) queue.addLast(callee.name)
+        fun collectRefs(block: CoreBlock) {
+            object : CoreWalk() {
+                override fun walkExpr(e: CoreExpr) {
+                    val callee = (e as? CoreCallExpr)?.callee as? CoreNameExpr
+                    if (callee != null && callee.name in defFns && callee.symbol is FunSymbol) {
+                        if (kept.add(callee.name)) queue.addLast(callee.name)
+                    }
+                    super.walkExpr(e)
                 }
-                super.walkExpr(e)
-            }
-        }.also { w ->
-            rewritten.filter { it.color != Color.Def }.forEach { w.walkBlock(it.body) }
+            }.walkBlock(block)
         }
+        rewritten.filter { it.color != Color.Def }.forEach { collectRefs(it.body) }
         while (queue.isNotEmpty()) {
             val name = queue.removeFirst()
-            rewritten.firstOrNull { it.name == name }?.let { fn ->
-                object : CoreWalk() {
-                    override fun walkExpr(e: CoreExpr) {
-                        val callee = (e as? CoreCallExpr)?.callee as? CoreNameExpr
-                        if (callee != null && callee.name in defFns && callee.symbol is FunSymbol) {
-                            if (kept.add(callee.name)) queue.addLast(callee.name)
-                        }
-                        super.walkExpr(e)
-                    }
-                }.also { it.walkBlock(fn.body) }
-            }
+            rewritten.firstOrNull { it.name == name }?.let { fn -> collectRefs(fn.body) }
         }
         val functions = rewritten.filter { it.color != Color.Def || it.name in kept }
         return program.copy(functions = functions) to failures.toList()
@@ -104,8 +95,8 @@ class CoreEval(private val program: CoreProgram) {
 
         override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> {
             val (pre, e) = super.rewriteExpr(expr)
-            if (e is CoreCallExpr && directDefName(e.callee) != null) {
-                val name = directDefName(e.callee)!!
+            val name = (e as? CoreCallExpr)?.let { directDefName(it.callee) }
+            if (e is CoreCallExpr && name != null) {
                 // 实参全部是编译期常量才折叠;含运行时值则保留调用点,
                 // def 按普通纯函数运行时调用(纯度由 Check 保证)。
                 val args = e.args.map { tryEval(it) }

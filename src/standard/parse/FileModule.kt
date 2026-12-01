@@ -54,6 +54,14 @@ internal fun validateUsePath(raw: String, span: Span, diagnostics: DiagnosticBag
 internal fun validateDirPath(raw: String, span: Span, diagnostics: DiagnosticBag): String? =
     validatePath(raw, span, diagnostics, allowDir = true)
 
+/** 标识符形态校验(目录名/文件 stem/use 路径段共用):字母数字+_+-,首末不许 -;
+ *  合法返回规范化 stem(- 转 _),非法返回 null。 */
+internal fun validateStem(raw: String): String? {
+    if (raw.isEmpty() || raw.startsWith('-') || raw.endsWith('-')) return null
+    if (raw.any { !it.isLetterOrDigit() && it != '_' && it != '-' }) return null
+    return raw.replace('-', '_')
+}
+
 private fun validatePath(raw: String, span: Span, diagnostics: DiagnosticBag, allowDir: Boolean): String? {
     fun bad(msg: String): Nothing? {
         diagnostics.error(Category.Syntax, span, "use 路径非法:$msg")
@@ -74,27 +82,13 @@ private fun validatePath(raw: String, span: Span, diagnostics: DiagnosticBag, al
     if (!isLm) {
         if (allowDir) {
             if (dot >= 0) return bad("目录名不能带后缀(得到 $last;文件后缀必须是 .lm)")
-            if (last.any { !it.isLetterOrDigit() && it != '_' && it != '-' } ||
-                last.startsWith("-") || last.endsWith("-") || last.isEmpty()
-            ) return bad("目录名必须是标识符形态(- 为例外):$last")
-            return last.replace('-', '_') // 目录形态:末段即 stem
+            return validateStem(last) ?: return bad("目录名必须是标识符形态(- 为例外):$last")
         }
         return bad("后缀必须是 .lm(得到 $last;目录导入需标识符目录名)")
     }
     if (allowDir) return bad("目录名不能带后缀(得到 $last)")
-    val stem = last.substring(0, dot)
-    if (stem.isEmpty() || stem.startsWith('-') || stem.endsWith('-')) {
-        return bad("文件名 stem 必须是标识符形态(- 为例外)")
-    }
-    if (stem.any { !it.isLetterOrDigit() && it != '_' && it != '-' }) {
-        return bad("文件名 stem 必须是标识符字符(- 为例外):$stem")
-    }
-    return stemOf(stem)
-}
-
-private fun stemOf(stem: String): String? {
-    if (stem.isEmpty() || stem.startsWith('-') || stem.endsWith('-')) return null
-    return stem.replace('-', '_')
+    return validateStem(last.substring(0, dot))
+        ?: return bad("文件名 stem 必须是标识符形态(- 为例外):${last.substring(0, dot)}")
 }
 
 /** 装载产物:文件键 → 模块信息;供 Check 的文件语境解析。 */

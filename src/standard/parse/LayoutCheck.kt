@@ -36,30 +36,16 @@ object LayoutCheck {
 
     private fun walk(node: Any, tokens: CommonTokenStream, diagnostics: DiagnosticBag, lint: LintSettings) {
         when (node) {
-            is LumosParser.StructDeclContext -> {
-                val open = node.children.filterIsInstance<TerminalNode>()
-                    .firstOrNull { it.symbol.text == "{" }?.symbol
-                if (node.field().isNotEmpty()) {
-                    checkRegion("struct 字段", open, node.stop, tokens, diagnostics, lint)
-                    checkMemberSeparators("struct 字段", node.field(), tokens, diagnostics, lint)
-                }
-            }
-            is LumosParser.FfiStructDeclContext -> {
-                val open = node.children.filterIsInstance<TerminalNode>()
-                    .firstOrNull { it.symbol.text == "{" }?.symbol
-                if (node.field().isNotEmpty()) {
-                    checkRegion("ffi struct 字段", open, node.stop, tokens, diagnostics, lint)
-                    checkMemberSeparators("ffi struct 字段", node.field(), tokens, diagnostics, lint)
-                }
-            }
-            is LumosParser.VariantTypeDeclContext -> {
-                val open = node.children.filterIsInstance<TerminalNode>()
-                    .firstOrNull { it.symbol.text == "{" }?.symbol
-                if (node.variant().isNotEmpty()) {
-                    checkRegion("variant 成员", open, node.stop, tokens, diagnostics, lint)
-                    checkMemberSeparators("variant 成员", node.variant(), tokens, diagnostics, lint)
-                }
-            }
+            // struct/ffi struct/variant 的声明层逗号列表同规则,仅称谓与成员表不同。
+            is LumosParser.StructDeclContext ->
+                checkDeclRegion("struct 字段", node, node.field(), tokens, diagnostics, lint)
+
+            is LumosParser.FfiStructDeclContext ->
+                checkDeclRegion("ffi struct 字段", node, node.field(), tokens, diagnostics, lint)
+
+            is LumosParser.VariantTypeDeclContext ->
+                checkDeclRegion("variant 成员", node, node.variant(), tokens, diagnostics, lint)
+
             is LumosParser.EnumTableDeclContext -> {
                 val header = node.tableHeader().firstOrNull()
                 if (header != null) {
@@ -164,6 +150,22 @@ object LayoutCheck {
      * 收尾不换行)禁止尾逗号;闭合括号独立一行则必须以尾逗号收束。
      * 区域 = [open, close](含界符);prev 为收括号前最后一个显著 token。
      */
+    /** struct/ffi struct/variant 的声明层逗号列表检查(三者同规则):region + 成员分隔。 */
+    private fun checkDeclRegion(
+        what: String,
+        node: ParserRuleContext,
+        members: List<out ParserRuleContext>,
+        tokens: CommonTokenStream,
+        diagnostics: DiagnosticBag,
+        lint: LintSettings,
+    ) {
+        if (members.isEmpty()) return
+        val open = node.children.filterIsInstance<TerminalNode>()
+            .firstOrNull { it.symbol.text == "{" }?.symbol
+        checkRegion(what, open, node.stop, tokens, diagnostics, lint)
+        checkMemberSeparators(what, members, tokens, diagnostics, lint)
+    }
+
     private fun checkRegion(
         what: String,
         open: Token?,

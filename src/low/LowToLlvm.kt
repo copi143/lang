@@ -218,28 +218,25 @@ class LowToLlvm(
         m.addFunction(name, ty) to ty
     }
 
-    /** ffi 函数声明的参数属性:byval(结构内存传参)/sret(隐藏返回指针),类型取 pointee。 */
-    private fun applyFfiParamAttributes(llvmFn: Long, lowFn: LowFunction) {
-        lowFn.params.forEachIndexed { i, p ->
-            val pointee = (p.type as? LowType.Ptr)?.pointee ?: return@forEachIndexed
-            if (!p.byval && !p.sret) return@forEachIndexed
+    /** ffi 参数属性表:byval(结构内存传参)/sret(隐藏返回指针)参数的 (参数下标, 属性)
+     *  列表,类型取 pointee;声明位与调用点共用(LLVM 按调用点属性降低,两处必须一致)。 */
+    private fun ffiParamAttrs(lowFn: LowFunction): List<Pair<Int, Long>> =
+        lowFn.params.mapIndexedNotNull { i, p ->
+            val pointee = (p.type as? LowType.Ptr)?.pointee ?: return@mapIndexedNotNull null
+            if (!p.byval && !p.sret) return@mapIndexedNotNull null
             val kindName = if (p.sret) "sret" else "byval"
             val kind = LLVMCore.LLVMGetEnumAttributeKindForName(kindName)
-            val attr = LLVMCore.LLVMCreateTypeAttribute(m.context, kind, lowType(pointee))
-            LLVMCore.LLVMAddAttributeAtIndex(llvmFn, i + 1, attr)
+            i + 1 to LLVMCore.LLVMCreateTypeAttribute(m.context, kind, lowType(pointee))
         }
+
+    /** ffi 函数声明的参数属性。 */
+    private fun applyFfiParamAttributes(llvmFn: Long, lowFn: LowFunction) {
+        for ((i, attr) in ffiParamAttrs(lowFn)) LLVMCore.LLVMAddAttributeAtIndex(llvmFn, i, attr)
     }
 
-    /** ffi 调用点的同名参数属性(与声明一致,LLVM 按调用点属性降低)。 */
+    /** ffi 调用点的同名参数属性(与声明一致)。 */
     private fun applyFfiCallSiteAttributes(call: Long, lowFn: LowFunction) {
-        lowFn.params.forEachIndexed { i, p ->
-            val pointee = (p.type as? LowType.Ptr)?.pointee ?: return@forEachIndexed
-            if (!p.byval && !p.sret) return@forEachIndexed
-            val kindName = if (p.sret) "sret" else "byval"
-            val kind = LLVMCore.LLVMGetEnumAttributeKindForName(kindName)
-            val attr = LLVMCore.LLVMCreateTypeAttribute(m.context, kind, lowType(pointee))
-            LLVMCore.LLVMAddCallSiteAttribute(call, i + 1, attr)
-        }
+        for ((i, attr) in ffiParamAttrs(lowFn)) LLVMCore.LLVMAddCallSiteAttribute(call, i, attr)
     }
 
     private fun emitMainWrapper() {
@@ -314,13 +311,13 @@ class LowToLlvm(
      * rt_put_ascii / rt_print_bool / rt_fabs 已迁移到 .lm，不在此处生成。 */
     private fun generateSimpleRuntime() {
         // 1) rt_print_i32: void (i32) - printf("%d\n", v)
-        generatePrintInt("rt_print_i32", m.i32, "%d\n")
+        generatePrintViaPrintf("rt_print_i32", m.i32, "%d\n")
 
         // 2) rt_print_i64: void (i64) - printf("%lld\n", v)
-        generatePrintInt("rt_print_i64", m.i64, "%lld\n")
+        generatePrintViaPrintf("rt_print_i64", m.i64, "%lld\n")
 
         // 3) rt_print_f64: void (double) - printf("%g\n", v)
-        generatePrintFloat("rt_print_f64", m.f64)
+        generatePrintViaPrintf("rt_print_f64", m.f64, "%g\n", fmtGlobalName = ".rt.fmt.f64")
 
         // 5) rt_print_char: void (i32 codepoint) - UTF-8 编码后写入
         generatePrintChar("rt_print_char")
@@ -329,29 +326,16 @@ class LowToLlvm(
         generatePrintStr("rt_print_str")
     }
 
-    /** rt_print_i32 / rt_print_i64 通用生成。 */
-    private fun generatePrintInt(name: String, intTy: Long, fmt: String) {
-        val fnTy = m.typeFunction(m.void, listOf(intTy))
+    /** rt_print_* 的 printf 通道生成:整型/浮点仅参数类型与格式串不同。
+     *  fmtGlobalName 保持历史命名(.rt.fmt.f64 等),避免无谓的 IR 文本漂移。 */
+    private fun generatePrintViaPrintf(name: String, argTy: Long, fmt: String, fmtGlobalName: String = ".rt.fmt.$name") {
+        val fnTy = m.typeFunction(m.void, listOf(argTy))
         val fn = m.addFunction(name, fnTy)
         rtFns[name] = fn to fnTy
         val param = LLVMCore.LLVMGetFirstParam(fn)
         val entry = m.appendBlock(fn, "entry")
         m.positionAtEnd(entry)
-        val fmtGlobal = m.addCstringGlobal(fmt, ".rt.fmt.${name}")
-        val (printf, printfTy) = libcFunction("printf")
-        m.call(printfTy, printf, listOf(fmtGlobal, param))
-        m.retVoid()
-    }
-
-    /** rt_print_f64 生成。 */
-    private fun generatePrintFloat(name: String, floatTy: Long) {
-        val fnTy = m.typeFunction(m.void, listOf(floatTy))
-        val fn = m.addFunction(name, fnTy)
-        rtFns[name] = fn to fnTy
-        val param = LLVMCore.LLVMGetFirstParam(fn)
-        val entry = m.appendBlock(fn, "entry")
-        m.positionAtEnd(entry)
-        val fmtGlobal = m.addCstringGlobal("%g\n", ".rt.fmt.f64")
+        val fmtGlobal = m.addCstringGlobal(fmt, fmtGlobalName)
         val (printf, printfTy) = libcFunction("printf")
         m.call(printfTy, printf, listOf(fmtGlobal, param))
         m.retVoid()
@@ -720,23 +704,20 @@ class LowToLlvm(
             else -> error("LowToLlvm: 被调者必须是函数引用")
         }
 
-        /** rt/ffi 调用的整型实参按签名宽度适配（扩展用 zext，截断用 trunc）。i1(bool) 统一 zext。 */
-        private fun adaptArgs(sig: LowType.Func, args: List<LowValue>): List<Long> = args.mapIndexed { i, a ->
-            val v = value(a)
-            val paramTy = sig.params.getOrNull(i) ?: return@mapIndexed v
-            val valTy = typeOf(a)
-            when {
-                paramTy is LowType.Int && valTy is LowType.Int -> {
-                    val pw = paramTy.width
-                    val vw = valTy.width
-                    when {
-                        pw == vw -> v
-                        pw > vw -> m.zext(v, lowType(paramTy), "arg")
-                        else -> m.trunc(v, lowType(paramTy), "arg")
-                    }
-                }
-                else -> v
+        /** 整型值按目标宽度适配(扩展 zext / 截断 trunc;非整型或同宽透传)。i1(bool) 统一 zext。 */
+        private fun adaptIntWidth(v: Long, valTy: LowType, targetTy: LowType, name: String): Long {
+            if (targetTy !is LowType.Int || valTy !is LowType.Int) return v
+            return when {
+                targetTy.width == valTy.width -> v
+                targetTy.width > valTy.width -> m.zext(v, lowType(targetTy), name)
+                else -> m.trunc(v, lowType(targetTy), name)
             }
+        }
+
+        /** rt/ffi 调用的整型实参按签名宽度适配。 */
+        private fun adaptArgs(sig: LowType.Func, args: List<LowValue>): List<Long> = args.mapIndexed { i, a ->
+            val paramTy = sig.params.getOrNull(i) ?: return@mapIndexed value(a)
+            adaptIntWidth(value(a), typeOf(a), paramTy, "arg")
         }
 
         /** env 捕获槽：8 字节/槽，按字节偏移寻址。 */
@@ -794,21 +775,8 @@ class LowToLlvm(
         }
 
         private fun adaptReturn(v: LowValue): Long {
-            val result = value(v)
-            val retTy = fn.ret ?: return result
-            val valTy = typeOf(v)
-            return when {
-                retTy is LowType.Int && valTy is LowType.Int -> {
-                    val rw = retTy.width
-                    val vw = valTy.width
-                    when {
-                        rw == vw -> result
-                        rw > vw -> m.zext(result, lowType(retTy), "ret")
-                        else -> m.trunc(result, lowType(retTy), "ret")
-                    }
-                }
-                else -> result
-            }
+            val retTy = fn.ret ?: return value(v)
+            return adaptIntWidth(value(v), typeOf(v), retTy, "ret")
         }
     }
 }

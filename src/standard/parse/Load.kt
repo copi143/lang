@@ -268,13 +268,12 @@ object Load {
                 if (name == lumos.entry.Manifest.FILE_NAME) continue // 清单文件不是目录成员(src = "." 布局)
                 val stem: String
                 if (fs.open(m)?.isDir ?: false) {
-                    if (name.any { !it.isLetterOrDigit() && it != '_' && it != '-' } || name.startsWith("-") || name.endsWith(
-                            "-"
-                        )) {
+                    val s = validateStem(name)
+                    if (s == null) {
                         diagnostics.error(Category.Name, span, "目录名必须是标识符形态(- 为例外):$name")
                         continue
                     }
-                    stem = name.replace('-', '_')
+                    stem = s
                     if (stem in fileStems || stem in dirStems) {
                         diagnostics.error(Category.Name, span, "目录成员同名冲突:$stem")
                         continue
@@ -287,13 +286,12 @@ object Load {
                         continue
                     }
                     val rawStem = name.substring(0, dot)
-                    if (rawStem.isEmpty() || rawStem.any { !it.isLetterOrDigit() && it != '_' && it != '-' } || rawStem.startsWith(
-                            "-"
-                        ) || rawStem.endsWith("-")) {
+                    val s = validateStem(rawStem)
+                    if (s == null) {
                         diagnostics.error(Category.Name, span, "文件名 stem 必须是标识符形态(- 为例外):$rawStem")
                         continue
                     }
-                    stem = rawStem.replace('-', '_')
+                    stem = s
                     if (stem in fileStems || stem in dirStems) {
                         diagnostics.error(Category.Name, span, "目录成员同名冲突:$stem")
                         continue

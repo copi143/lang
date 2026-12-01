@@ -569,92 +569,52 @@ class AstBuilder {
         fold(ctx.bitOrExpr().map { bitOr(it) }, ctx.AND().map { it.symbol }, BinOp.And)
 
     private fun bitOr(ctx: LumosParser.BitOrExprContext): StandardExpr =
-        bitFold(ctx.bitXorExpr().map { bitXor(it) }, ctx, BinOp.BitOr)
+        binFold(ctx.bitXorExpr().map { bitXor(it) }, ctx) { BinOp.BitOr }
 
     private fun bitXor(ctx: LumosParser.BitXorExprContext): StandardExpr =
-        bitFold(ctx.bitAndExpr().map { bitAnd(it) }, ctx, BinOp.BitXor)
+        binFold(ctx.bitAndExpr().map { bitAnd(it) }, ctx) { BinOp.BitXor }
 
     private fun bitAnd(ctx: LumosParser.BitAndExprContext): StandardExpr =
-        bitFold(ctx.eqExpr().map { eq(it) }, ctx, BinOp.BitAnd)
+        binFold(ctx.eqExpr().map { eq(it) }, ctx) { BinOp.BitAnd }
 
-    /** | ^ & 单符号链:操作符 token 在 2*i-1(与 eq 同布局)。 */
-    private fun bitFold(parts: List<StandardExpr>, ctx: ParserRuleContext, op: BinOp): StandardExpr {
-        if (parts.size == 1) return parts[0]
-        var acc = parts[0]
-        for (i in 1 until parts.size) {
-            acc = BinaryExpr(op, acc, parts[i], span((ctx.getChild(2 * i - 1) as TerminalNode).symbol))
-        }
-        return acc
-    }
-
-    private fun eq(ctx: LumosParser.EqExprContext): StandardExpr {
-        val parts = ctx.relExpr().map { rel(it) }
+    /** 左折叠二元链:操作符 token 在 2*i-1(eq/rel/shift/add/mul 与位运算同布局)。 */
+    private fun binFold(parts: List<StandardExpr>, ctx: ParserRuleContext, opOf: (TerminalNode) -> BinOp): StandardExpr {
         if (parts.size == 1) return parts[0]
         var acc = parts[0]
         for (i in 1 until parts.size) {
             val opTok = ctx.getChild(2 * i - 1) as TerminalNode
-            val op = if (opTok.text == "==") BinOp.Eq else BinOp.Ne
-            acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
+            acc = BinaryExpr(opOf(opTok), acc, parts[i], span(opTok.symbol))
         }
         return acc
     }
 
-    private fun rel(ctx: LumosParser.RelExprContext): StandardExpr {
-        val parts = ctx.shiftExpr().map { shift(it) }
-        if (parts.size == 1) return parts[0]
-        var acc = parts[0]
-        for (i in 1 until parts.size) {
-            val opTok = ctx.getChild(2 * i - 1) as TerminalNode
-            val op = when (opTok.text) {
+    private fun eq(ctx: LumosParser.EqExprContext): StandardExpr =
+        binFold(ctx.relExpr().map { rel(it) }, ctx) { if (it.text == "==") BinOp.Eq else BinOp.Ne }
+
+    private fun rel(ctx: LumosParser.RelExprContext): StandardExpr =
+        binFold(ctx.shiftExpr().map { shift(it) }, ctx) {
+            when (it.text) {
                 "<" -> BinOp.Lt
                 "<=" -> BinOp.Le
                 ">" -> BinOp.Gt
                 else -> BinOp.Ge
             }
-            acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
         }
-        return acc
-    }
 
-    private fun shift(ctx: LumosParser.ShiftExprContext): StandardExpr {
-        val parts = ctx.addExpr().map { add(it) }
-        if (parts.size == 1) return parts[0]
-        var acc = parts[0]
-        for (i in 1 until parts.size) {
-            val opTok = ctx.getChild(2 * i - 1) as TerminalNode
-            val op = if (opTok.symbol.type == LumosLexer.SHL) BinOp.Shl else BinOp.Shr
-            acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
-        }
-        return acc
-    }
+    private fun shift(ctx: LumosParser.ShiftExprContext): StandardExpr =
+        binFold(ctx.addExpr().map { add(it) }, ctx) { if (it.symbol.type == LumosLexer.SHL) BinOp.Shl else BinOp.Shr }
 
-    private fun add(ctx: LumosParser.AddExprContext): StandardExpr {
-        val parts = ctx.mulExpr().map { mul(it) }
-        if (parts.size == 1) return parts[0]
-        var acc = parts[0]
-        for (i in 1 until parts.size) {
-            val opTok = ctx.getChild(2 * i - 1) as TerminalNode
-            val op = if (opTok.text == "+") BinOp.Add else BinOp.Sub
-            acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
-        }
-        return acc
-    }
+    private fun add(ctx: LumosParser.AddExprContext): StandardExpr =
+        binFold(ctx.mulExpr().map { mul(it) }, ctx) { if (it.text == "+") BinOp.Add else BinOp.Sub }
 
-    private fun mul(ctx: LumosParser.MulExprContext): StandardExpr {
-        val parts = ctx.unaryExpr().map { unary(it) }
-        if (parts.size == 1) return parts[0]
-        var acc = parts[0]
-        for (i in 1 until parts.size) {
-            val opTok = ctx.getChild(2 * i - 1) as TerminalNode
-            val op = when (opTok.text) {
+    private fun mul(ctx: LumosParser.MulExprContext): StandardExpr =
+        binFold(ctx.unaryExpr().map { unary(it) }, ctx) {
+            when (it.text) {
                 "*" -> BinOp.Mul
                 "%" -> BinOp.Mod
                 else -> BinOp.Div
             }
-            acc = BinaryExpr(op, acc, parts[i], span(opTok.symbol))
         }
-        return acc
-    }
 
     private fun unary(ctx: LumosParser.UnaryExprContext): StandardExpr {
         if (ctx.postfixExpr() != null) return postfix(ctx.postfixExpr())

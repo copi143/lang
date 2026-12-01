@@ -142,30 +142,21 @@ class Compiler(val lint: LintSettings = LintSettings()) {
         // 只在生成最终 IR 的入口并入(用户 shadow 的同名声明剔除——裸名走用户
         // 声明,%% 路径仍指真身);其余 Check 通道(rt_*.lm 编译/def 求值)不并入,
         // 否则 fn_find 在拼接 IR 里重复 define。
-        if (!mergePrelude) {
-            diagnostics.check()
-            val layout0 = Layout(program)
-            warnings = diagnostics.all.filter { it.severity == Severity.Warning }
-            return PreparedCore(
-                program = program,
-                flat = layout0.flat,
-                flatVariants = layout0.flatVariants,
-                impls = checker.impls,
-                genericConstraints = checker.genericFunConstraints.mapValues { (_, demands) ->
-                    demands.mapValues { (_, identities) -> identities.toSet() }
-                },
-                capabilitySets = checker.capabilitySets.mapValues { (_, identities) -> identities.toSet() },
-            )
-        }
         // prelude 直连声明全量并入:Core/Low 内部名(prelude_*)与用户同名声明
         // 不撞名(同名即用户 shadow 裸名,%% 路径与 prelude 内部互调仍恒指真身)。
-        // 只在 mergePrelude 的入口并入(其余通道 false),避免重复 define。
-        val preludeDecls = lumos.builtin.BuiltinPrelude.decls
-        if (preludeDecls.isNotEmpty()) {
-            for (d in preludeDecls) program.declFiles[d] = "runtime://prelude_text.lm"
-            program = program.copy(decls = program.decls + preludeDecls)
+        if (mergePrelude) {
+            val preludeDecls = lumos.builtin.BuiltinPrelude.decls
+            if (preludeDecls.isNotEmpty()) {
+                for (d in preludeDecls) program.declFiles[d] = "runtime://prelude_text.lm"
+                program = program.copy(decls = program.decls + preludeDecls)
+            }
         }
         diagnostics.check()
+        return finishPrepared(program, checker, diagnostics)
+    }
+
+    /** PreparedCore 的公共收尾:布局计算 + 警告收集 + 名录快照。 */
+    private fun finishPrepared(program: Program, checker: Check, diagnostics: DiagnosticBag): PreparedCore {
         val layout = Layout(program)
         warnings = diagnostics.all.filter { it.severity == Severity.Warning }
         return PreparedCore(
