@@ -66,8 +66,8 @@ class Versionize(private val program: CoreProgram) {
         return program.copy(flatFuns = flatFuns)
     }
 
-    /** v1 候选条件;不满足返回 null。 */
-    private fun flatCandidate(fn: CoreFunction, facts: CallFacts): Int? {
+    /** v1 候选条件;不满足返回 null。Versionize 与 NoHeap(约束驱动 flat)共用。 */
+    internal fun flatCandidate(fn: CoreFunction, facts: CallFacts): Int? {
         if (fn.isFfi || '$' in fn.name) return null
         // lambda 体(NL/捕获)v1 排除。
         var hasLambda = false

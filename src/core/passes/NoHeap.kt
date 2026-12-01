@@ -1,0 +1,251 @@
+package lumos.core.passes
+
+import lumos.ast.BindKind
+import lumos.ast.BuiltinSymbol
+import lumos.ast.FunSymbol
+import lumos.ast.SemaType
+import lumos.ast.VariantSymbol
+import lumos.ast.core.*
+import lumos.shared.diag.Category
+import lumos.shared.diag.CompileError
+import lumos.shared.diag.Diagnostic
+import lumos.shared.diag.InternalCompilerError
+import lumos.shared.diag.Severity
+import lumos.shared.diag.Span
+
+/**
+ * `@mem(local)`（L2 内存契约）的编译期验证：**借入产栈**——参数可借堆上
+ * 对象，函数内新产生的一切在栈上。
+ *
+ * 两条机制：
+ * 1. **约束驱动版本化**：local 函数内"栈化实参的调用点"强制要求被调存在
+ *    flat 版（与 Versionize 的收益驱动互补）——被调满足 [Versionize.flatCandidate]
+ *    条件则并入 flatFuns 并标记调用点（装箱点变分派点）；不满足则违规
+ *    （"无法改写为无堆分配版本"）。
+ * 2. **分配可达性验证**（递归、带 visited）：local 函数体内每个分配形态
+ *    逐一裁决——栈化构造✓、字符串字面量✓（静态 Obj 零分配）、flat 分派✓
+ *    （递归验证被调体内）、escapeBox 装箱被 flat 消解✓/未消解✗、未栈化
+ *    构造✗、数组/Map 字面量✗、分配类内建✗、闭包✗、var 对象参数（入口
+ *    clone）✗。违规收集后一次抛出（CoreEval 的 bag 模式）。
+ *
+ * v1 裁决边界（保守）：local 函数对被调的普通（非 flat）调用要求被调自身
+ * 也标注 @mem(local)——"未标注但整函数无堆"的静默证明通道留给后续
+ * （需要无诊断的纯验证模式）。
+ */
+class NoHeap(private val program: CoreProgram) {
+
+    fun lower(): CoreProgram {
+        val locals = program.functions.filter { it.memLocal }
+        if (locals.isEmpty()) return program
+        val facts = program.callFacts
+            ?: throw InternalCompilerError(
+                stage = "NoHeap", invariant = "call-facts-present",
+                span = Span.none,
+                detail = "@mem(local) 需要 CallGraph 先行(管线顺序:CallGraph → Versionize → NoHeap)",
+            )
+
+        val violations = mutableListOf<Pair<Span, String>>()
+        fun fail(span: Span, msg: String) {
+            violations += span to msg
+        }
+
+        val flatFuns = program.flatFuns.toMutableMap()
+
+        // 1. 约束驱动 flat:local 函数的栈化实参调用点。
+        for (fn in locals) {
+            val stackNames = stackNamesOf(fn)
+            object : CoreWalk() {
+                override fun walkExpr(expr: CoreExpr) {
+                    if (expr is CoreCallExpr) {
+                        val callee = (expr.callee as? CoreNameExpr)?.symbol
+                        if (callee is FunSymbol && flatArgIndex(callee.name, expr, stackNames) != null) {
+                            if (callee.name in flatFuns) {
+                                // 已在计划中:本调用点同样走 flat(装箱消解)。
+                                expr.flatCallee = true
+                            } else {
+                                val candidate = program.functions
+                                    .firstOrNull { it.name == callee.name }
+                                    ?.let { Versionize(program).flatCandidate(it, facts) }
+                                if (candidate != null) {
+                                    flatFuns[callee.name] = candidate
+                                    expr.flatCallee = true
+                                } else {
+                                    fail(
+                                        expr.span,
+                                        "@mem(local):被调 ${callee.name} 无法改写为无堆分配版本" +
+                                                "(struct 参数含存储/转发/值语义使用,或含 lambda/多 struct 参数)",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    super.walkExpr(expr)
+                }
+            }.walkBlock(fn.body)
+        }
+
+        // 2. 分配可达性验证(递归)。
+        val visited = mutableSetOf<String>()
+        for (fn in locals) verifyNoHeap(fn, flatFuns, visited) { span, msg -> fail(span, msg) }
+
+        if (violations.isNotEmpty()) {
+            throw CompileError(
+                violations.map { (span, msg) ->
+                    Diagnostic(span, msg, lumos.shared.diag.Severity.Error, Category.Alias)
+                }
+            )
+        }
+
+        return if (flatFuns.size != program.flatFuns.size) program.copy(flatFuns = flatFuns) else program
+    }
+
+    // ----- 约束驱动 flat 的辅助 -----
+
+    /** 调用点的 struct 实参位(实参是栈化名)——flat 的分派前提。 */
+    private fun flatArgIndex(calleeName: String, expr: CoreCallExpr, stackNames: Set<String>): Int? {
+        val callee = program.functions.firstOrNull { it.name == calleeName } ?: return null
+        callee.params.forEachIndexed { i, p ->
+            if (p.type is SemaType.Struct &&
+                expr.args.getOrNull(i)?.let { it is CoreNameExpr && it.name in stackNames } == true
+            ) return i
+        }
+        return null
+    }
+
+    private fun stackNamesOf(fn: CoreFunction): Set<String> {
+        val names = mutableSetOf<String>()
+        object : CoreWalk() {
+            override fun walkStmt(stmt: CoreStmt) {
+                if (stmt is CoreBindStmt && stmt.stackSlot) names += stmt.name
+                super.walkStmt(stmt)
+            }
+        }.walkBlock(fn.body)
+        return names
+    }
+
+    // ----- 分配可达性验证 -----
+
+    private fun verifyNoHeap(
+        fn: CoreFunction,
+        flatFuns: Map<String, Int>,
+        visited: MutableSet<String>,
+        fail: (Span, String) -> Unit,
+    ) {
+        if (!visited.add(fn.name)) return
+        val at = if (fn.memLocal) "@mem(local):契约函数 ${fn.name} 内" else "@mem(local):被调 ${fn.name} 内"
+
+        // 本函数内被 flat 分派消解的装箱名(flatCallee 调用的栈化名实参)。
+        val resolvedBoxes = mutableSetOf<String>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreCallExpr && expr.flatCallee) {
+                    expr.args.forEach { if (it is CoreNameExpr && it.escapeBox) resolvedBoxes += it.name }
+                }
+                super.walkExpr(expr)
+            }
+        }.walkBlock(fn.body)
+
+        // v1 契约形态边界:var 对象参数的入口 clone 是堆分配。
+        fn.params.forEach { p ->
+            if (p.kind != BindKind.Val && p.type.isObjTypeish) {
+                fail(fn.body.span, "$at var/mut 对象参数 ${p.name}(入口克隆分配)")
+            }
+        }
+
+        object : CoreWalk() {
+            private fun isAllocatingCtor(value: CoreExpr): Boolean = when (value) {
+                is CoreNewExpr -> value.type !is SemaType.FfiStruct
+                is CoreCallExpr -> (value.callee as? CoreNameExpr)?.symbol is VariantSymbol
+                is CoreNameExpr -> (value.symbol as? VariantSymbol)?.let {
+                    it.variantTypeName !in program.flatVariants
+                } ?: false
+                else -> false
+            }
+
+            override fun walkStmt(stmt: CoreStmt) {
+                when {
+                    stmt is CoreBindStmt -> {
+                        // 栈化✓;未栈化的构造形态 = 分配(逃逸走 Obj 路径)。
+                        if (!stmt.stackSlot && isAllocatingCtor(stmt.value)) {
+                            fail(stmt.span, "$at 构造无法栈化(存在逃逸使用)")
+                        }
+                    }
+
+                    stmt is CoreAssignStmt -> {
+                        when (val v = stmt.value) {
+                            is CoreArrayLit -> fail(v.span, "$at 数组字面量分配")
+                            is CoreMapLit -> fail(v.span, "$at map 字面量分配")
+                            else -> Unit
+                        }
+                    }
+                }
+                super.walkStmt(stmt)
+            }
+
+            override fun walkExpr(expr: CoreExpr) {
+                when {
+                    expr is CoreLambdaExpr -> fail(expr.span, "$at 闭包创建")
+
+                    expr is CoreArrayLit -> fail(expr.span, "$at 数组字面量分配")
+
+                    expr is CoreMapLit -> fail(expr.span, "$at map 字面量分配")
+
+                    // 装箱分配位:escapeBox 的名字使用——被 flat 分派消解✓,
+                    // 否则装箱执行(分配)✗。
+                    expr is CoreNameExpr && expr.escapeBox && expr.name !in resolvedBoxes ->
+                        fail(expr.span, "$at 逃逸装箱(构造转移上堆,未被 flat 分派消解)")
+
+                    expr is CoreCallExpr -> {
+                        val sym = (expr.callee as? CoreNameExpr)?.symbol
+                        val name = (expr.callee as? CoreNameExpr)?.name
+                        when {
+                            sym is FunSymbol -> {
+                                val target = program.functions.firstOrNull { it.name == sym.name }
+                                when {
+                                    expr.flatCallee && sym.name in flatFuns ->
+                                        // flat 分派:递归验证被调体内。
+                                        target?.let { verifyNoHeap(it, flatFuns, visited, fail) }
+
+                                    target != null && target.memLocal ->
+                                        // 被调同契约:递归验证。
+                                        verifyNoHeap(target, flatFuns, visited, fail)
+
+                                    target != null ->
+                                        // v1 保守:普通调用要求被调同契约或 flat。
+                                        fail(expr.span, "$at 调用 ${sym.name}(未标注 @mem(local),无法证明无堆)")
+
+                                    else -> if (name != null && name in ALLOCATING_BUILTINS) {
+                                        fail(expr.span, "$at 内建 $name 产生堆分配")
+                                    }
+                                }
+                            }
+
+                            sym is BuiltinSymbol && name != null && name in ALLOCATING_BUILTINS ->
+                                fail(expr.span, "$at 内建 $name 产生堆分配")
+
+                            else -> Unit
+                        }
+                    }
+                }
+                super.walkExpr(expr)
+            }
+        }.walkBlock(fn.body)
+    }
+
+    /** 标量判定(obj/ffi/mut 之外——含 Mut 盒/数组/Map 等;与 Versionize 同口径)。 */
+    private val SemaType.isObjTypeish: Boolean
+        get() = when (this) {
+            is SemaType.Struct, is SemaType.Variant, is SemaType.Array, is SemaType.Map,
+            is SemaType.Mut, is SemaType.Fun, SemaType.Str, SemaType.AnyObj,
+            is SemaType.FfiStruct -> true
+            else -> false
+        }
+
+    private companion object {
+        /** 产生堆分配的内建名单(rt_new_* 族)。 */
+        val ALLOCATING_BUILTINS = setOf(
+            "array", "str", "concat", "slice", "substr", "upper", "lower", "trim",
+            "push", "keys", "bytes",
+        )
+    }
+}

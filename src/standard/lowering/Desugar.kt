@@ -113,6 +113,7 @@ class Desugar(
                 retEscape = decl.retAnnotations.firstOrNull { it.name in ESCAPE_MARKERS }?.name,
                 isVariadic = decl.isFfi && decl.variadic != VariadicSpec.None,
                 isRuntime = decl.isRuntime,
+                memLocal = decl.memLocal,
                 envDeps = decl.envDeps,
             )
         }

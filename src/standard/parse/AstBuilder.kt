@@ -182,12 +182,15 @@ class AstBuilder {
 
     private fun annotations(list: List<LumosParser.AnnotationContext>): List<Modifier> =
         list.map { a ->
-            // 注解参数两形:@env 的绑定(name: Type)与 @runtime 的路径绑定(%%path)。
+            // 注解参数三形:@env 的绑定(name: Type)、@runtime 的路径绑定(%%path)、
+            // @mem 的级别名(裸名)。
             val pathArg = a.annotationArg().firstOrNull { it.PP() != null }?.qualifiedName()?.NAME()?.map { it.text }
+            val memArg = a.annotationArg().firstOrNull { it.PP() == null && it.envBind() == null }?.NAME()?.text
             Modifier(
                 a.NAME().text,
                 a.annotationArg().mapNotNull { it.envBind() }.map { EnvBind(it.NAME().text, type(it.type()), span(it)) },
                 pathArg,
+                memArg,
                 span(a),
             )
         }
@@ -241,6 +244,7 @@ class AstBuilder {
             // @runtime 无参 = 协议函数(直译纪律);带 %%path = 路径绑定的普通函数。
             isRuntime = !isFfi && annotations.any { it.name == "runtime" && it.runtimePath == null },
             runtimePath = if (isFfi) null else annotations.firstOrNull { it.name == "runtime" }?.runtimePath,
+            memLocal = !isFfi && annotations.any { it.name == "mem" && it.memMode == "local" },
         )
     }
 

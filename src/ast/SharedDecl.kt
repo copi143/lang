@@ -29,6 +29,8 @@ data class Modifier(
     val args: List<EnvBind> = emptyList(),
     /** `@runtime(%%path)` 的路径绑定参数;其余注解恒 null。 */
     val runtimePath: List<String>? = null,
+    /** `@mem(local)` 的级别名(裸名参数);其余注解恒 null。 */
+    val memMode: String? = null,
     override val span: Span,
 ) : Node
 
@@ -64,6 +66,9 @@ data class FunDecl(
      * %%path 注册进内建树,预导入别名按路径末段派生。
      */
     val runtimePath: List<String>? = null,
+    /** `@mem(local)`:L2 内存契约——参数可借堆上对象,函数内新产生的一切
+     *  在栈上(分配可达性由 NoHeap pass 编译期验证;违反形态点名)。 */
+    val memLocal: Boolean = false,
     val returnType: TypeAst?,
     val body: Block,
     override val span: Span,

@@ -587,6 +587,31 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
             in capabilityDomains -> {}
             // env 注解:带参合法;语义校验在 parseEnvAnnotation。
             "env" -> {}
+            // @mem(级别):内存契约注解。目前实现 local(L2:借入产栈);
+            // 更高级别(stack/region/scoped)是设计定稿未实施项。
+            "mem" -> when (a.memMode) {
+                "local" -> {}
+                null -> diagnostics.error(
+                    Category.Syntax, a.span,
+                    "@mem 需要级别参数:@mem(local)",
+                )
+                "stack" -> diagnostics.error(
+                    Category.Unimplemented, a.span,
+                    "@mem(stack)(L1:纯栈值函数)尚未实施",
+                )
+                "region" -> diagnostics.error(
+                    Category.Unimplemented, a.span,
+                    "@mem(region)(L3:函数域替代栈)尚未实施",
+                )
+                "scoped" -> diagnostics.error(
+                    Category.Unimplemented, a.span,
+                    "@mem(scoped)(L4:词法所有权域)尚未实施",
+                )
+                else -> diagnostics.error(
+                    Category.Syntax, a.span,
+                    "未知的 @mem 级别 ${a.memMode}(现有:local;规划:stack/region/scoped)",
+                )
+            }
             else -> diagnostics.error(Category.Syntax, a.span, "未知的修饰 @${a.name}")
         }
         if (a.name != "env" && a.args.isNotEmpty()) {

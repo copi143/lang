@@ -16,6 +16,7 @@ import lumos.core.passes.Monomorphize
 import lumos.core.passes.Stackify
 import lumos.core.passes.BuildCallGraph
 import lumos.core.passes.Versionize
+import lumos.core.passes.NoHeap
 import lumos.core.passes.CoreOwnership
 import lumos.core.passes.analyzeLastUse
 import lumos.ast.core.CoreFunction
@@ -133,6 +134,11 @@ class CorePipeline(
             // F3 版本化决策(flat 版本计划 + 调用点绑定);-Xno-stackify 时
             // 栈化名集合为空,决策自然落空(与开关自洽)。
             Versionize(p).lower()
+        },
+        CorePassStep("NoHeap", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            // @mem(local) 的 L2 契约验证:约束驱动 flat + 分配可达性
+            // (违规抛 CompileError,CoreEval 的 bag 模式)。
+            NoHeap(p).lower()
         },
         CorePassStep("CoreLastUse", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             val ownership = CoreOwnership(p)
