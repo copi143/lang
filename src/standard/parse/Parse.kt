@@ -8,6 +8,8 @@ import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.LintSettings
 import lumos.shared.diag.Span
 import org.antlr.v4.runtime.*
+import org.antlr.v4.runtime.atn.PredictionMode
+import org.antlr.v4.runtime.misc.ParseCancellationException
 
 object Parse {
     /**
@@ -52,10 +54,23 @@ object Parse {
             }
         }
         lexer.removeErrorListeners()
-        parser.removeErrorListeners()
         lexer.addErrorListener(listener)
-        parser.addErrorListener(listener)
-        val tree = parser.program()
+        // 两段式解析:第一遍 SLL + Bail(快路径,语法正确时零错误处理开销,
+        // 也不产生诊断);失败则倒带重跑 LL + 默认错误恢复——SLL 在歧义处
+        // 可能误报,完整 LL 保证诊断与树形态和单遍解析一致。
+        parser.removeErrorListeners()
+        parser.interpreter.predictionMode = PredictionMode.SLL
+        parser.errorHandler = BailErrorStrategy()
+        val tree = try {
+            parser.program()
+        } catch (e: ParseCancellationException) {
+            // parser.reset() 自带 input.seek(0),token 流倒带重放。
+            parser.reset()
+            parser.interpreter.predictionMode = PredictionMode.LL
+            parser.errorHandler = DefaultErrorStrategy()
+            parser.addErrorListener(listener)
+            parser.program()
+        }
         QuotedNameCheck.check(tokens, diagnostics)
         LayoutCheck.check(tree, tokens, diagnostics, lint)
         if (!lenient) diagnostics.check()
