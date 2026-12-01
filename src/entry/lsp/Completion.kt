@@ -8,7 +8,6 @@ import lumos.shared.diag.Span
 import lumos.shared.fs.FileSystem
 import lumos.shared.fs.InMemoryFileSystem
 import lumos.entry.lsp.Completion.SENTINEL
-import lumos.standard.parse.Load
 import lumos.parse.LumosLexer
 import lumos.sema.Check
 import org.antlr.v4.runtime.CharStreams

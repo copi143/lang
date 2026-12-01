@@ -6,7 +6,6 @@ import lumos.shared.fs.FileSystem
 import lumos.shared.fs.InMemoryFileSystem
 import lumos.standard.ast.Program
 import lumos.standard.parse.Load
-import java.nio.file.Path
 
 /**
  * LSP 尽力前端:装载 + 类型检查,残缺代码不致命。

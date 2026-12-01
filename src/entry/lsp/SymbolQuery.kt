@@ -8,8 +8,6 @@ import lumos.shared.diag.Severity
 import lumos.shared.diag.Span
 import lumos.shared.fs.FileSystem
 import lumos.shared.fs.InMemoryFileSystem
-import lumos.standard.parse.Load
-import lumos.sema.Check
 import lumos.sema.TypeDisplay
 import lumos.shared.QuotedNames
 import lumos.entry.Compiler

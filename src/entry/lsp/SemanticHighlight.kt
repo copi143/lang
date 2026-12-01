@@ -2,13 +2,10 @@ package lumos.entry.lsp
 
 import lumos.ast.*
 import lumos.standard.ast.*
-import lumos.shared.diag.CompileError
 import lumos.shared.diag.DiagnosticBag
 import lumos.shared.fs.FileSystem
 import lumos.shared.fs.InMemoryFileSystem
-import lumos.standard.parse.Load
 import lumos.parse.LumosLexer
-import lumos.sema.Check
 import lumos.shared.QuotedNames
 import lumos.shared.diag.Span
 import org.antlr.v4.runtime.CharStreams
