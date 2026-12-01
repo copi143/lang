@@ -1,11 +1,13 @@
 package lumos
 
 import lumos.entry.Compiler
+import lumos.shared.fs.TempDirs
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import org.junit.jupiter.api.Tag
 
 /**
  * 用 AddressSanitizer 检查 LLVM 后端生成代码的内存安全。
@@ -17,6 +19,7 @@ import kotlin.test.assertEquals
  *
  * 缺少 opt/clang/gcc 或 gcc ASan 运行时则跳过，避免把可选工具链缺失当成代码失败。
  */
+@Tag("heavy") // 重型:默认 test 排除,由 heavyTest 目标执行
 class LlvmSanitizerTest {
     private fun runs(src: String, expected: String) {
         assertEquals(expected, runUnderAsan(src))
@@ -638,7 +641,7 @@ class LlvmSanitizerTest {
 
     private fun runUnderAsan(src: String, fileName: String = "test.lm"): String {
         requireSanitizerToolchain()
-        val dir = Files.createTempDirectory("lumos-llvm-asan")
+        val dir = TempDirs.create("lumos-llvm-asan")
         try {
             val irFile = dir.resolve("out.ll")
             val asanIrFile = dir.resolve("out.asan.ll")

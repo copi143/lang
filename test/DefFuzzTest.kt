@@ -3,6 +3,7 @@ package lumos
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.fail
+import org.junit.jupiter.api.Tag
 
 /**
  * def 双路径 fuzz：类型感知生成器产出合法程序,每个 def 的常量调用
@@ -17,6 +18,7 @@ import kotlin.test.fail
  * 默认跑种子 1..64（套件内烟测）;`-Plumos.fuzz.seed=N` 复现单个种子,
  * `-Plumos.fuzz.count=N` 跑 1..N 的大规模活动（手动）。
  */
+@Tag("heavy") // 重型:默认 test 排除,由 heavyTest 目标执行
 class DefFuzzTest : LumosTest() {
 
     private fun seeds(): List<Long> {

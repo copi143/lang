@@ -1,7 +1,7 @@
 package lumos
 
 import lumos.entry.Compiler
-import java.nio.file.Files
+import lumos.shared.fs.TempDirs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -42,7 +42,7 @@ class FfiStructTest {
 
     /** 编译 lumos IR + rt.c + C 辅助并运行。 */
     private fun runWithHelper(src: String): String {
-        val dir = Files.createTempDirectory("lumos-ffi-test")
+        val dir = TempDirs.create("lumos-ffi-test")
         try {
             val irFile = dir.resolve("out.ll")
             val bin = dir.resolve("out")

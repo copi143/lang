@@ -4,10 +4,10 @@ import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
 import lumos.shared.diag.Diagnostic
 import lumos.shared.diag.InternalCompilerError
+import lumos.shared.fs.TempDirs
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
 
@@ -25,7 +25,7 @@ abstract class LumosTest {
     protected fun runProgram(file: File): String = runProgram(file.readText(), file.path)
 
     protected fun runProgram(src: String, fileName: String = "test.lm"): String {
-        val dir = Files.createTempDirectory("lumos")
+        val dir = TempDirs.create("case-")
         // 超时与清理:fuzz 生成的随机程序可能运行时死循环——无超时的 waitFor
         // 会卡住整个测试 JVM;临时目录随 finally 删除(曾累积 19 万个)。
         // 子进程输出一律 redirectOutput 到文件:管道读(readBytes)若先于
@@ -160,8 +160,8 @@ abstract class LumosTest {
         private fun lumos(src: String, fileName: String = "test.lm", pass: Pass = Pass.Run): Result {
             // 主 DSL 路径(this run/compile/fuzz…)与 runProgram 同纪律:
             // 临时目录 finally 删除 + clang/程序双超时 + 输出走文件重定向。
-            // (早期只修了 runProgram,/tmp/lumos* 仍以每测试一个的速度累积。)
-            val dir = Files.createTempDirectory("lumos")
+            // (早期只修了 runProgram,/tmp 下仍以每测试一个的速度累积(现统一收在 TempDirs.root 下)。)
+            val dir = TempDirs.create("case-")
             try {
                 return lumosIn(src, fileName, pass, dir)
             } finally {

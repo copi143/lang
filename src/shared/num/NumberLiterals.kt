@@ -146,7 +146,7 @@ object NumberLiterals {
             }
             val m = fracNonRep.length
             val n = repeating.length
-            val nr = if (fracNonRep.isEmpty()) "0" else fracNonRep
+            val nr = fracNonRep.ifEmpty { "0" }
             val nrr = fracNonRep + repeating
             val numerator = BigInteger(nrr) - BigInteger(nr)
             val denominator = BigInteger.TEN.pow(m + n) - BigInteger.TEN.pow(m)

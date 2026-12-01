@@ -6,6 +6,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import lumos.entry.lsp.SemanticHighlight
 import lumos.entry.lsp.SymbolQuery
+import lumos.shared.fs.TempDirs
 
 /**
  * 引号名字(`$"..."`,词法见 LumosLexer.g4 QNAME):内容即名字本身,解引后与同名
@@ -154,7 +155,7 @@ class QuotedNameTest : LumosTest() {
     fun quotedNameAcrossFiles() {
         // 被导入文件的引号成员名:装载期照常前缀化(mN$ 判定按点分段,引号名的
         // 任意字符不影响其单段性),别名限定访问与定义文件内互引都工作。
-        val dir = java.nio.file.Files.createTempDirectory("lumos-qn")
+        val dir = TempDirs.create("lumos-qn")
         dir.resolve("util.lm").toFile().writeText(
             """
             pub fun ${q("工具 函数")}(x: i32) -> i32 = x * 2
@@ -178,7 +179,7 @@ class QuotedNameTest : LumosTest() {
     @Test
     fun quotedNameViaGlobImport() {
         // 通配导入面同样由导出面承载:引号名经 use "util.lm.*" 可见。
-        val dir = java.nio.file.Files.createTempDirectory("lumos-qn")
+        val dir = TempDirs.create("lumos-qn")
         dir.resolve("util.lm").toFile().writeText(
             "pub fun ${q("工具 函数")}(x: i32) -> i32 = x * 2\n",
         )

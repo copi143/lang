@@ -12,6 +12,7 @@ import lumos.sema.Layout
 import lumos.shared.diag.*
 import lumos.shared.fs.FileSystem
 import lumos.shared.fs.RealFileSystem
+import lumos.shared.fs.TempDirs
 import lumos.standard.ast.Program
 import lumos.standard.lowering.CoreEval
 import lumos.standard.lowering.Desugar
@@ -356,7 +357,7 @@ class Compiler(val lint: LintSettings = LintSettings()) {
             emitLlvmWithBuiltins(source, sourceFile.toString(), fs)
         }
         keep?.let { fs.openOrCreateFile(it)?.asFile?.writeText(ir) ?: throw IOException("无法写入 $it") }
-        val tmpDir = Files.createTempDirectory("lumos-llvm") // 临时目录仍用真实 FS
+        val tmpDir = TempDirs.create("llvm-")
         try {
             val irFile = tmpDir.resolve("out.ll")
             Files.writeString(irFile, ir)
@@ -385,8 +386,10 @@ class Compiler(val lint: LintSettings = LintSettings()) {
         Files.createDirectories(cacheRoot)
         val obj = cacheRoot.resolve("$hash.o")
         if (Files.exists(obj)) return obj
-        // miss:临时目录编译后原子移动(并发 miss 双写无害,内容寻址同名同物)。
-        val tmpDir = Files.createTempDirectory("lumos-rt")
+        // miss:同目录暂存后原子 rename(同文件系统才成立;并发 miss 双写无害,
+        // 内容寻址同名同物)。暂存区放 cacheRoot 而非系统 tmp——跨文件系统的
+        // move 退化为复制,部分写入对并发读者可见。
+        val tmpDir = Files.createTempDirectory(cacheRoot, "staging-")
         try {
             val rtFile = tmpDir.resolve("rt.c")
             rtFile.writeText(rt)
@@ -397,7 +400,11 @@ class Compiler(val lint: LintSettings = LintSettings()) {
             ).redirectErrorStream(true).start()
             val out = proc.inputStream.readBytes().decodeToString()
             check(proc.waitFor() == 0) { "clang rt.c failed:\n$out" }
-            Files.move(tmpObj, obj, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            Files.move(
+                tmpObj, obj,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
             return obj
         } finally {
             tmpDir.toFile().deleteRecursively()

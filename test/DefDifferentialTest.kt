@@ -2,6 +2,7 @@ package lumos
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import org.junit.jupiter.api.Tag
 
 /**
  * def 双路径差分测试：同一 def 函数、同一输入——
@@ -10,6 +11,7 @@ import kotlin.test.assertEquals
  * 两条路径的输出必须逐对相等：解释器与代码生成任一边算错都会暴露。
  * 给定期望值的用例同时锚定「一致且正确」，防止两边同错。
  */
+@Tag("heavy") // 重型:默认 test 排除,由 heavyTest 目标执行
 class DefDifferentialTest : LumosTest() {
 
     /** (常量调用, 运行时调用, 可选期望值)。 */

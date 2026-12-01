@@ -1,7 +1,7 @@
 package lumos
 
 import lumos.entry.Compiler
-import java.nio.file.Files
+import lumos.shared.fs.TempDirs
 import kotlin.test.Test
 
 /**
@@ -41,7 +41,7 @@ class DynViewTest : LumosTest() {
 
     /** 编译 + clang 链接 + 运行(helper.c 提供 C 侧),返回 stdout(失败则 check)。 */
     private fun runWithHelper(src: String, expectFail: Boolean = false): String {
-        val dir = Files.createTempDirectory("lumos-dynview-test")
+        val dir = TempDirs.create("lumos-dynview-test")
         try {
             val irFile = dir.resolve("out.ll")
             val bin = dir.resolve("out")

@@ -2,6 +2,7 @@ package lumos
 
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
+import lumos.shared.fs.TempDirs
 import java.nio.file.Files
 import kotlin.test.assertFailsWith
 import kotlin.test.Test
@@ -95,7 +96,7 @@ class NameModuleTest : LumosTest() {
     @Test
     fun moduleConstAndTypeQualifiedAccess() {
         // pub val 常量与类型位的限定访问(lib.Limit / lib.Point 标注与构造)。
-        val dir = Files.createTempDirectory("langns")
+        val dir = TempDirs.create("langns")
         dir.resolve("lib.lm").toFile().writeText(
             """pub val Limit: i32 = 99
 pub struct Point {x: i32}
@@ -128,7 +129,7 @@ act main() -> i32 { print(lib.secret) ; return 0 }
 
     @Test
     fun globImportAndPatternRename() {
-        val dir = Files.createTempDirectory("langglob")
+        val dir = TempDirs.create("langglob")
         dir.resolve("lib.lm").toFile().writeText(
             """pub val Limit: i32 = 99
 pub fun double(x: i32) -> i32 = x * 2
@@ -173,7 +174,7 @@ act main() -> i32 { print(Limit) ; return 0 }
 
     @Test
     fun directoryImportEndToEnd() {
-        val dir = Files.createTempDirectory("langdir")
+        val dir = TempDirs.create("langdir")
         val mod = dir.resolve("mymod").let { Files.createDirectories(it); it }
         Files.createDirectories(mod.resolve("mydir"))
         mod.resolve("a.lm").toFile().writeText(
@@ -214,7 +215,7 @@ act main() -> i32 { print(mymod.h()) ; return 0 }
     @Test
     fun directoryScanDiscipline() {
         // 预导入冲突点名;非法目录名点名。
-        val dir = Files.createTempDirectory("langdir2")
+        val dir = TempDirs.create("langdir2")
         val mod = Files.createDirectories(dir.resolve("m1"))
         mod.resolve("i32.lm").toFile().writeText("pub fun f() -> i32 = 1\n")
         val main = dir.resolve("main.lm")
@@ -244,7 +245,7 @@ act main() -> i32 { print(mymod.h()) ; return 0 }
     @Test
     fun useCycleShieldsNotRejects() {
         // 契约翻转:深环静默装载(折返名由屏蔽规则处理),编译通过。
-        val dir = Files.createTempDirectory("languse")
+        val dir = TempDirs.create("languse")
         dir.resolve("a.lm").toFile().writeText(
             """pub fun fa() -> i32 = 1
 use b = "b.lm"
@@ -263,7 +264,7 @@ pub fun fb() -> i32 = 2
     @Test
     fun ringNamesAreShielded() {
         // a→b→a:在 a 中经 b 访问折返名 b.fa 报"被屏蔽"。
-        val dir = Files.createTempDirectory("languse")
+        val dir = TempDirs.create("languse")
         dir.resolve("a.lm").toFile().writeText(
             """pub fun fa() -> i32 = 1
 use b = "b.lm"
@@ -282,7 +283,7 @@ pub fun fb() -> i32 = a.fa()
 
     @Test
     fun useSelfCycleRejected() {
-        val dir = Files.createTempDirectory("languse")
+        val dir = TempDirs.create("languse")
         dir.resolve("a.lm").toFile().writeText(
             """use a = "a.lm"
 act main -> i32 { return 0 }

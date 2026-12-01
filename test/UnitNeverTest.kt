@@ -135,7 +135,7 @@ class UnitNeverTest : LumosTest() {
     fun absorb(n: never) -> i32 = match n {
     }
     act main() -> i32 { return 0 }
-    """
+    """ expect null
 
     @Test
     // 非 never 的空 match 仍拒绝。
@@ -155,7 +155,7 @@ class UnitNeverTest : LumosTest() {
     @rawmem
     ffi fun pass_through(h: Addr[never]) -> Addr[never]
     act main() -> i32 { return 0 }
-    """
+    """ expect null
 
     @Test
     // -> never 声明位 v1 点名拒绝(fun/act 同;函数值类型不受限)。

@@ -1,13 +1,13 @@
 package lumos
 
 import lumos.entry.Compiler
-import java.nio.file.Files
+import lumos.shared.fs.TempDirs
 
 /** LLVM 后端测试的公共编译/运行辅助。 */
 internal object LlvmTestSupport {
     /** 预编译的 rt 运行时目标文件:rt.c 内容固定,每个测试 JVM 只 clang 一次,之后仅参与链接。 */
     internal val rtObject: java.nio.file.Path by lazy {
-        val dir = Files.createTempDirectory("lumos-rt")
+        val dir = TempDirs.create("lumos-rt")
         val rtC = dir.resolve("rt.c")
         rtC.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
         val obj = dir.resolve("rt.o")
@@ -22,7 +22,7 @@ internal object LlvmTestSupport {
     fun emit(src: String, fileName: String = "test.lm"): String = Compiler().emitLlvmWithBuiltins(src, fileName)
 
     fun run(src: String, fileName: String = "test.lm"): String {
-        val dir = Files.createTempDirectory("lumos-llvm-test")
+        val dir = TempDirs.create("lumos-llvm-test")
         try {
             val irFile = dir.resolve("out.ll")
             val bin = dir.resolve("out")

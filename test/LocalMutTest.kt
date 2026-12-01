@@ -92,7 +92,7 @@ class LocalMutTest : LumosTest() {
         return h.m[]
     }
     act main() -> i32 { return 0 }
-    """ compileDiagnostic "局部 mut 盒不可逃逸"
+    """ compile "局部 mut 盒不可逃逸"
 
     // ---- act 兼容:现有共享语义不变 ----
 

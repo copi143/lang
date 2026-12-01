@@ -1,8 +1,8 @@
 package lumos
 
 import lumos.entry.Compiler
+import lumos.shared.fs.TempDirs
 import java.io.File
-import java.nio.file.Files
 import kotlin.test.Test
 
 /** 审查修复的回归：owned 接收者读取、嵌套调用、UFCS inout 接收者、Result 实参。 */
@@ -10,7 +10,7 @@ class LowAuditRegressionTest {
     private fun tryLow(src: String, name: String): String {
         return try {
             val ir = Compiler().emitLlvmViaLow(src, "$name.lm")
-            val dir = Files.createTempDirectory("audit")
+            val dir = TempDirs.create("audit")
             try {
                 File(dir.toFile(), "o.ll").writeText(ir)
                 File(dir.toFile(), "rt.c").writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())

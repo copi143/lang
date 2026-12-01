@@ -1,6 +1,7 @@
 package lumos
 
 import kotlin.test.Test
+import org.junit.jupiter.api.Tag
 
 /**
  * 看门狗回归:死循环程序必须被运行期超时强制判红(约 35s 内结束),
@@ -11,6 +12,7 @@ import kotlin.test.Test
  * 双方互锁、waitFor 永不可达。现为 redirectOutput 到文件 + waitFor 超时
  * + destroyForcibly(见 [LumosTest.runProgram]/lumos DSL 路径)。
  */
+@Tag("heavy") // 重型:默认 test 排除,由 heavyTest 目标执行
 class LumosTimeoutTest : LumosTest() {
     @Test
     fun runawayProgramIsKilledByTimeout() {

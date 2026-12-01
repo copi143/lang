@@ -1,7 +1,7 @@
 package lumos
 
 import lumos.entry.Compiler
-import java.nio.file.Files
+import lumos.shared.fs.TempDirs
 import kotlin.test.Test
 
 /**
@@ -24,7 +24,7 @@ class PlaceTest : LumosTest() {
     """.trimIndent()
 
     private fun runWithHelper(src: String): String {
-        val dir = Files.createTempDirectory("lumos-place-test")
+        val dir = TempDirs.create("lumos-place-test")
         try {
             val irFile = dir.resolve("out.ll")
             val bin = dir.resolve("out")
@@ -121,7 +121,7 @@ class PlaceTest : LumosTest() {
 
     @Test
     fun arrayViewRuntimeOutOfBoundsTraps() {
-        val dir = Files.createTempDirectory("lumos-place-trap")
+        val dir = TempDirs.create("lumos-place-trap")
         try {
             val irFile = dir.resolve("out.ll")
             val bin = dir.resolve("out")

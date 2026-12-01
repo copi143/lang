@@ -1,7 +1,7 @@
 package lumos
 
 import lumos.entry.Compiler
-import java.nio.file.Files
+import lumos.shared.fs.TempDirs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 class LowEndToEndTest : LumosTest() {
     private fun runViaLow(src: String, fileName: String): String {
         val ir = Compiler().emitLlvmViaLow(src, fileName)
-        val dir = Files.createTempDirectory("low-e2e")
+        val dir = TempDirs.create("low-e2e")
         try {
             val irFile = dir.resolve("out.ll")
             irFile.toFile().writeText(ir)

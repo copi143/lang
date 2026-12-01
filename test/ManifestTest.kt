@@ -1,6 +1,7 @@
 package lumos
 
 import lumos.entry.Manifest
+import lumos.shared.fs.TempDirs
 import java.nio.file.Files
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -15,7 +16,7 @@ import kotlin.test.assertTrue
  * 全量端到端(run/build 的产物路径与执行)由 CLI 承载,此处锁解析与校验语义。
  */
 class ManifestTest {
-    private fun dir(): java.nio.file.Path = Files.createTempDirectory("lumos-manifest")
+    private fun dir(): java.nio.file.Path = TempDirs.create("lumos-manifest")
 
     private fun loadOk(text: String): Manifest {
         val d = dir()
@@ -93,7 +94,7 @@ class ManifestTest {
         val sub = Files.createDirectories(d.resolve("a/b"))
         d.resolve(Manifest.FILE_NAME).writeText("src = \"x.lm\"")
         assertEquals(d.resolve(Manifest.FILE_NAME), Manifest.find(sub))
-        assertNull(Manifest.find(Files.createTempDirectory("lumos-none")))
+        assertNull(Manifest.find(TempDirs.create("lumos-none")))
     }
 
     @Test
@@ -133,7 +134,7 @@ class ManifestTest {
     @Test
     fun globalRootEndToEnd() {
         // path 依赖 + :: 四形态(调用/常量/类型/构造)端到端。
-        val root = Files.createTempDirectory("lumos-global")
+        val root = TempDirs.create("lumos-global")
         val lib = Files.createDirectories(root.resolve("lib"))
         lib.resolve(Manifest.FILE_NAME).writeText("src = \"math.lm\"\n[package]\nname = \"mathlib\"\n")
         lib.resolve("math.lm").writeText(
@@ -174,7 +175,7 @@ pub struct P {v: i32}
 
     @Test
     fun preludeConfigEndToEnd() {
-        val root = Files.createTempDirectory("lumos-p4")
+        val root = TempDirs.create("lumos-p4")
         val lib = Files.createDirectories(root.resolve("lib"))
         lib.resolve(Manifest.FILE_NAME).writeText("src = \"math.lm\"\n[package]\nname = \"mathlib\"\n")
         lib.resolve("math.lm").writeText("pub fun double(x: i32) -> i32 = x * 2\n")
@@ -224,7 +225,7 @@ pub struct P {v: i32}
     @Test
     fun useFromGlobalRoot() {
         // use vec = ::lib.path 形态:名字注入文件根(函数/类型/构造三面)。
-        val root = Files.createTempDirectory("lumos-useg")
+        val root = TempDirs.create("lumos-useg")
         val lib = Files.createDirectories(root.resolve("lib"))
         lib.resolve(Manifest.FILE_NAME).writeText("src = \"math.lm\"\n[package]\nname = \"mathlib\"\n")
         lib.resolve("math.lm").writeText(
@@ -253,7 +254,7 @@ act main() -> i32 {
     @Test
     fun multiSegmentGlobalRoot() {
         // 多段 :: 导航(目录库的子模块表):调用/类型/构造三面 + use :: 多段注入。
-        val root = Files.createTempDirectory("lumos-multi")
+        val root = TempDirs.create("lumos-multi")
         val libSrc = Files.createDirectories(root.resolve("lib/src/collections"))
         root.resolve("lib").resolve(Manifest.FILE_NAME).writeText("src = \"src\"\n[package]\nname = \"mathlib\"\n")
         libSrc.resolve("vec.lm").writeText(
@@ -290,7 +291,7 @@ act main() -> i32 {
     @Test
     fun fileSrcManifestLoadsEntry() {
         // src 是文件:入口必须真正装载(回归:文件 src 曾只装依赖,产物缺 main)。
-        val root = Files.createTempDirectory("lumos-filesrc")
+        val root = TempDirs.create("lumos-filesrc")
         root.resolve("main.lm").writeText("act main() -> i32 { return 0 }\n")
         root.resolve(Manifest.FILE_NAME).writeText("src = \"main.lm\"\n")
         val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
@@ -301,7 +302,7 @@ act main() -> i32 {
     @Test
     fun dotSrcSkipsManifestFile() {
         // src = "." 布局:清单文件自身不是目录成员。
-        val root = Files.createTempDirectory("lumos-dotsrc")
+        val root = TempDirs.create("lumos-dotsrc")
         root.resolve("main.lm").writeText("act main() -> i32 { return 0 }\n")
         root.resolve(Manifest.FILE_NAME).writeText("src = \".\"\n")
         val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
@@ -312,7 +313,7 @@ act main() -> i32 {
     @Test
     fun suggestionDoesNotSelfSuggest() {
         // use :: 指向不可达路径:该别名不进建议候选池,也不允许自荐。
-        val root = Files.createTempDirectory("lumos-sugg")
+        val root = TempDirs.create("lumos-sugg")
         val lib = Files.createDirectories(root.resolve("lib"))
         lib.resolve(Manifest.FILE_NAME).writeText("src = \"math.lm\"\n")
         lib.resolve("math.lm").writeText("pub fun double(x: i32) -> i32 = x * 2\n")

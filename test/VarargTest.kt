@@ -1,7 +1,7 @@
 package lumos
 
 import lumos.entry.Compiler
-import java.nio.file.Files
+import lumos.shared.fs.TempDirs
 import kotlin.test.Test
 
 /**
@@ -34,7 +34,7 @@ class VarargTest : LumosTest() {
     """.trimIndent()
 
     private fun runWithHelper(src: String): String {
-        val dir = Files.createTempDirectory("lumos-va-test")
+        val dir = TempDirs.create("lumos-va-test")
         try {
             val irFile = dir.resolve("out.ll")
             val bin = dir.resolve("out")

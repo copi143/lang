@@ -3,6 +3,7 @@ package lumos
 import lumos.shared.fs.InMemoryFileSystem
 import lumos.shared.fs.OverlayFileSystem
 import lumos.shared.fs.RealFileSystem
+import lumos.shared.fs.TempDirs
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
@@ -98,7 +99,7 @@ class FileSystemTest {
 
     @Test
     fun overlayFallsThroughToBackingAndShadows() {
-        val dir = Files.createTempDirectory("langov")
+        val dir = TempDirs.create("langov")
         val dep = dir.resolve("dep.lm")
         dep.toFile().writeText("disk")
         val top = InMemoryFileSystem()
@@ -115,7 +116,7 @@ class FileSystemTest {
 
     @Test
     fun overlayDeleteBlocksFallThroughUntilRecreated() {
-        val dir = Files.createTempDirectory("langov2")
+        val dir = TempDirs.create("langov2")
         val p = dir.resolve("f.lm")
         p.toFile().writeText("disk")
         val top = InMemoryFileSystem()
@@ -133,7 +134,7 @@ class FileSystemTest {
 
     @Test
     fun overlayListsDirectoriesFromBacking() {
-        val dir = Files.createTempDirectory("langov3")
+        val dir = TempDirs.create("langov3")
         dir.resolve("a.lm").toFile().writeText("A")
         val fs = OverlayFileSystem(InMemoryFileSystem(), RealFileSystem())
         assertEquals(listOf("a.lm"), fs.open(dir)!!.asDir!!.listNames())
@@ -143,7 +144,7 @@ class FileSystemTest {
 
     @Test
     fun realFileSizeIsLive() {
-        val dir = Files.createTempDirectory("langfs")
+        val dir = TempDirs.create("langfs")
         val p = dir.resolve("f.txt")
         p.toFile().writeText("12345")
         val file = RealFileSystem().open(p)!!.asFile!!
@@ -154,7 +155,7 @@ class FileSystemTest {
 
     @Test
     fun realFileDelete() {
-        val dir = Files.createTempDirectory("langfs2")
+        val dir = TempDirs.create("langfs2")
         val p = dir.resolve("f.txt")
         p.toFile().writeText("x")
         val file = RealFileSystem().open(p)!!.asFile!!
