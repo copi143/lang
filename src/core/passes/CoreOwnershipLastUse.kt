@@ -116,7 +116,7 @@ internal fun CoreOwnership.luResolveExpr(e: CoreExpr) {
 
         is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit,
         is CoreZeroExpr -> Unit
-        is CoreMutNewExpr -> luExprB(e.value)
+        is CoreMutNewExpr -> luResolveExpr(e.value)
 
         is CoreTagExpr -> luResolveExpr(e.value)
         is CorePayloadExpr -> luResolveExpr(e.value)
@@ -337,7 +337,8 @@ internal fun CoreOwnership.luStmtB(stmt: CoreStmt) {
         // continue 不退出循环：其活性就是循环头活性，而当前点已在循环内（活动集为循环头估计）。
         is CoreContinueStmt -> Unit
 
-        is CoreScopeStmt -> pinBorrowed(stmt.block) { luStmts(stmt.block.stmts) }
+        // 借用(Borrowed 格)只是 Uniq 投影的概念,本投影不维护 scopes(pinBorrowed 不适用)。
+        is CoreScopeStmt -> luStmts(stmt.block.stmts)
     }
 }
 
@@ -416,9 +417,8 @@ internal fun CoreOwnership.luExprB(e: CoreExpr) {
         }
 
         is CoreDerefExpr -> {
-            // deref 产生借用：接收者在 deref 期间被借用
+            // 借用只是 Uniq 投影的概念,本投影不维护 scopes(markDerefBorrowed 不适用)。
             luExprB(e.receiver)
-            markDerefBorrowed(e.receiver)
         }
 
         is CoreNewExpr -> e.fields.forEach {

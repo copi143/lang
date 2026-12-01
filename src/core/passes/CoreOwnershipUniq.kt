@@ -67,7 +67,6 @@ internal fun CoreOwnership.stmt(stmt: CoreStmt) {
                 restore(base)
                 expr(branch.cond)
                 val afterCond = snapshot()
-                restore(afterCond)
                 block(branch.block)
                 val branchState = snapshot()
                 joined = if (joined == null) branchState else join(joined, branchState)

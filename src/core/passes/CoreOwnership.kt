@@ -189,7 +189,7 @@ class CoreOwnership(internal val program: CoreProgram) {
 
     /**
      * pin scope 的首绑定（即被 pin 的变量）进入借用，块作用域结束后恢复。
-     * 三个投影的语句遍历共用此约定。
+     * 借用是 Uniq 投影专有的概念（操作 scopes），只有 Uniq 投影调用本函数。
      */
     internal inline fun <R> pinBorrowed(block: CoreBlock, body: () -> R): R {
         val pinnedName = block.stmts.firstOrNull()?.let { (it as? CoreBindStmt)?.name }
@@ -201,7 +201,7 @@ class CoreOwnership(internal val program: CoreProgram) {
         }
     }
 
-    /** deref (ptr[]) 使接收者（本地变量时）进入借用；各投影遍历子节点后调用。 */
+    /** deref (ptr[]) 使接收者（本地变量时）进入借用；仅 Uniq 投影在遍历子节点后调用。 */
     internal fun markDerefBorrowed(receiver: CoreExpr) {
         extractVarName(receiver)?.let { markBorrowed(it) }
     }

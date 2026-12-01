@@ -115,7 +115,8 @@ internal fun CoreOwnership.failStmt(stmt: CoreStmt, acc: Acc) {
 
         is CoreBreakStmt -> Unit
         is CoreContinueStmt -> Unit
-        is CoreScopeStmt -> pinBorrowed(stmt.block) { failBlock(stmt.block, acc) }
+        // 借用(Borrowed 格)只是 Uniq 投影的概念,本投影不维护 scopes(pinBorrowed 不适用)。
+        is CoreScopeStmt -> failBlock(stmt.block, acc)
     }
 }
 
@@ -157,9 +158,8 @@ internal fun CoreOwnership.failExpr(e: CoreExpr, acc: Acc) {
         }
 
         is CoreDerefExpr -> {
-            // deref 产生借用：接收者在 deref 期间被借用
+            // 借用只是 Uniq 投影的概念,本投影不维护 scopes(markDerefBorrowed 不适用)。
             failExpr(e.receiver, acc)
-            markDerefBorrowed(e.receiver)
         }
 
         is CoreNewExpr -> e.fields.forEach { failExpr(it.second, acc) }

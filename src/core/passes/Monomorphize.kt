@@ -5,6 +5,7 @@ import lumos.ast.core.*
 import lumos.shared.diag.Category
 import lumos.shared.diag.CompileError
 import lumos.shared.diag.Diagnostic
+import lumos.shared.diag.InternalCompilerError
 import lumos.shared.diag.Severity
 import lumos.shared.diag.Span
 import lumos.sema.*
@@ -39,13 +40,10 @@ class Monomorphize(
     private var nextFrameId = firstAvailableFrameId()
 
     fun lower(): CoreProgram {
-        // 展开：从具体函数出发，工作列到不动点。
-        val queue = ArrayDeque<Pair<CoreFunction, Boolean>>()
-        program.functions.filter { it.genericParams.isEmpty() }.forEach { queue.add(it to false) }
-        while (queue.isNotEmpty()) {
-            val (fn, isCopy) = queue.removeFirst()
-            val rewritten = rewriteFun(fn, queue)
-            if (isCopy) generated[rewritten.name] = rewritten else replaceOriginal(rewritten)
+        // 展开:具体函数的调用点重指(rewriteFun)会在发现泛型调用时经
+        // instantiate() 占位符登记 + 递归实例化,新实例体内的实例标记同样递归展开。
+        for (fn in program.functions) {
+            if (fn.genericParams.isEmpty()) replaceOriginal(rewriteFun(fn))
         }
         val kept = originals.values.toList()
         return program.copy(functions = kept + generated.values.toList())
@@ -202,7 +200,7 @@ class Monomorphize(
 
     // ---------- 函数体改写(调用点重指 + 发现新实例) ----------
 
-    private fun rewriteFun(fn: CoreFunction, queue: ArrayDeque<Pair<CoreFunction, Boolean>>): CoreFunction {
+    private fun rewriteFun(fn: CoreFunction): CoreFunction {
         // 具体函数只改写调用点;帧号恒等(模板帧号才需要换新)。
         val ctx = Inst(mutableMapOf(), fn.name, remapFrames = false)
         val body = ctx.block(fn.body)
@@ -339,12 +337,9 @@ class Monomorphize(
         private fun mapFunctionFrame(old: Int): Int =
             if (remapFrames) functionFrameMap.getOrPut(old) { nextFrameId++ } else old
 
-        private fun mapLambdaFrame(old: Int): Int =
-            if (remapFrames) lambdaFrameMap.getOrPut(old) { nextFrameId++ } else old
-
         private fun mapFrame(frame: CoreFrame): CoreFrame = when (frame) {
             is CoreFrame.Function -> CoreFrame.Function(mapFunctionFrame(frame.frameId))
-            is CoreFrame.Lambda -> CoreFrame.Lambda(mapLambdaFrame(frame.frameId))
+            is CoreFrame.Lambda -> CoreFrame.Lambda(newLambdaFrame(frame.frameId))
         }
 
         fun subst(t: SemaType?): SemaType? = t?.let { substituteVars(it, typeMap) }
@@ -562,6 +557,14 @@ class Monomorphize(
                 val body = block(e.body)
                 val tailExpr = e.tailExpr?.let(::expr)
                 val exitTarget = e.exitTarget?.let { CoreFrame.Function(mapFunctionFrame(it.frameId)) }
+                val inferredFun = subst(e.inferredFunType) ?: e.inferredFunType
+                // 类型变量被替成非函数类型属于内部错误;裸 as 会丢上下文的 CCE。
+                if (inferredFun != null && inferredFun !is SemaType.Fun) {
+                    throw InternalCompilerError(
+                        "Monomorphize", "lambda-fun-type", e.span,
+                        "实例化 $selfName:lambda 的函数类型被替换为非函数类型 $inferredFun",
+                    )
+                }
                 CoreLambdaExpr(
                     e.params.map { (n, t) -> n to (subst(t) ?: t) },
                     body,
@@ -571,7 +574,7 @@ class Monomorphize(
                     frameId,
                     subst(e.inferredRetType) ?: e.inferredRetType,
                     e.inferredColor,
-                    (subst(e.inferredFunType) ?: e.inferredFunType) as SemaType.Fun?,
+                    inferredFun as? SemaType.Fun,
                     e.captures.map { CoreCapture(it.name, subst(it.type) ?: it.type, it.mode, it.span) },
                     exitTarget,
                     e.hasNonLocalExit,

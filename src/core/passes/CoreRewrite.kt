@@ -144,7 +144,9 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
             buildList {
                 addAll(startPre)
                 addAll(endPre)
-                addAll(listOf(stmt.copy(start = start, end = end)))
+                // body 也须重写:契约是「已降级节点防御性递归」,跳体会让 LowerFor
+                // 之前运行的子类静默漏掉 for 体内的节点。
+                add(stmt.copy(start = start, end = end, body = rewriteBlock(stmt.body)))
             }
         }
 
