@@ -20,14 +20,8 @@ internal fun Check.evalCallArgs(args: List<StandardExpr>, span: Span) {
     // probeEffects 内已完成完整检查(诊断/类型回填随此行发生),不得再跑第二遍——
     // 否则实参内的错误会重复上报、pendingEnvCalls 等副作用通道双写。
     val counts = args.map { arg -> probeEffects { expr(arg) }.second }
-    if (counts.count { it >= 1 } >= 2 && actEffectsLegal) {
-        val key = "${currentFileKey ?: ""}:${span.line}"
-        if (siblingWarned.add(key)) {
-            reportDiag(
-                Diag.SiblingEffect, span,
-                "同一调用并列了 ${counts.sum()} 个副作用实参,建议一行一个:先 val 绑定各效果再传参",
-            )
-        }
+    if (counts.count { it >= 1 } >= 2) {
+        warnSiblingEffects(span, "同一调用并列了 ${counts.sum()} 个副作用实参,建议一行一个:先 val 绑定各效果再传参")
     }
 }
 
@@ -571,9 +565,7 @@ internal fun Check.directCall(
     if (calleeRequiresRawmem(sym)) {
         requireRawmem(expr.span, "调用 ${if (sym.isFfi) "@rawmem 声明" else "签名含 Addr 的函数"} $name")
     }
-    if (fn.immediate && !allowImmediate) {
-        diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 as Result")
-    }
+    requireImmediateUse(fn.immediate, allowImmediate, expr.span)
     if (sym.isVariadic) {
         // vararg ffi:固定前缀逐个期望;尾实参按形态(同型 expect / 裸提升白域)。
         if (args.size < fn.params.size) {
@@ -656,14 +648,8 @@ internal fun Check.directCall(
         previous.writes.addAll(access.writes)
     }
     // 实参兄弟效果:≥2 个含副作用的实参并列 → 建议一行一个(先 val 绑定再传参)。
-    if (argEffectCounts.count { it >= 1 } >= 2 && actEffectsLegal) {
-        val key = "${currentFileKey ?: ""}:${expr.span.line}"
-        if (siblingWarned.add(key)) {
-            reportDiag(
-                Diag.SiblingEffect, expr.span,
-                "同一调用并列了 ${argEffectCounts.sum()} 个副作用实参,建议一行一个:先 val 绑定各效果再传参",
-            )
-        }
+    if (argEffectCounts.count { it >= 1 } >= 2) {
+        warnSiblingEffects(expr.span, "同一调用并列了 ${argEffectCounts.sum()} 个副作用实参,建议一行一个:先 val 绑定各效果再传参")
     }
     return fn.ret
 }
@@ -699,9 +685,7 @@ internal fun Check.functionValueCall(
     expr: CallExpr, fn: SemaType.Fun, args: List<StandardExpr>, allowImmediate: Boolean
 ): SemaType {
     if (fn.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act（函数值）")
-    if (fn.immediate && !allowImmediate) {
-        diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 as Result")
-    }
+    requireImmediateUse(fn.immediate, allowImmediate, expr.span)
     if (args.size != fn.params.size) {
         diagnostics.error(Category.Type, expr.span, "函数值期望 ${fn.params.size} 个参数")
     }

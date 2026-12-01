@@ -211,9 +211,7 @@ internal fun Check.genericCall(
         return SemaType.Error
     }
     if (decl.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act(${decl.name})")
-    if (decl.returnType.unwrapped is OrType && !allowImmediate) {
-        diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 as Result")
-    }
+    requireImmediateUse(decl.returnType.unwrapped is OrType, allowImmediate, expr.span)
 
     // 第一遍：具体实参统一绑定；伪值实参暂缓。
     val argTys = args.map { expr(it) }.toMutableList()

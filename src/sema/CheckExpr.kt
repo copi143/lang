@@ -16,6 +16,15 @@ import java.math.BigInteger
  * 类壳与相位驱动见 Check.kt。
  */
 
+/** 二元运算的运算子分组(每次检查共享,不再随调用重建)。 */
+private val ARITH_BIT_OPS = setOf(
+    BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div, BinOp.Mod,
+    BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor,
+)
+private val TUPLE_LIFT_OPS = ARITH_BIT_OPS + setOf(BinOp.Shl, BinOp.Shr)
+private val COMPARE_OPS = setOf(BinOp.Eq, BinOp.Ne, BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge)
+private val LOGIC_OPS = setOf(BinOp.And, BinOp.Or)
+
 internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, expected: SemaType? = null): SemaType {
     val ty = when (expr) {
         is TupleExpr -> tupleExpr(expr, expected)
@@ -703,14 +712,20 @@ internal fun Check.comparableByContent(t: SemaType): Boolean =
 internal fun Check.hasIdentityField(t: SemaType.Struct): Boolean =
     structs[t.name]?.fields?.any { identityType(it.sema) } == true
 
+/** 伪类型(int)归一的一侧:对侧是具体非浮点 Bits 时物化——比较走值域梯子
+ *  (+promoteCompare 提升),其余运算物化到对侧;不适用返回 null。 */
+private fun Check.materializePseudoSide(pseudo: SemaType.PseudoInt, side: StandardExpr, other: SemaType, isCompare: Boolean): SemaType? {
+    if (other !is SemaType.Bits || other.arith == NumArith.Float) return null
+    val target = if (isCompare) ladderOf(pseudo.value, pseudo.sign) else other
+    materializeExpr(side, target)
+    return target
+}
+
 internal fun Check.binary(expr: BinaryExpr): SemaType {
     val (l0, lEffects) = probeEffects { expr(expr.left) }
     // 双侧字面量协同:无后缀字面量按对侧数值类型适配(a + 1、1 + a_i64 同样工作)。
     // 仅算术与按位——移位量恒 i32、比较走自身的提升规则、逻辑是 bool,都不参与。
-    val literalCoOp = expr.op in setOf(
-        BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div, BinOp.Mod,
-        BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor,
-    )
+    val literalCoOp = expr.op in ARITH_BIT_OPS
     val rHint = (l0 as? SemaType.Bits)?.takeIf { literalCoOp && unsuffixedLiteral(expr.right) }
     val (rChecked, rEffects) = probeEffects { expr(expr.right, expected = rHint) }
     var r = rChecked
@@ -718,14 +733,8 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
     // 兄弟效果(可读性):值运算的两侧并列组合副作用 → 建议一行一个,先 val
     // 绑定各效果再组合。&&/|| 不在此列(右侧条件性由短路门按语义意外点名);
     // 每行至多一条(嵌套组合不重复点名),fun/def 语境的 act 效果已被硬错覆盖。
-    if (expr.op !in setOf(BinOp.And, BinOp.Or) && lEffects >= 1 && rEffects >= 1 && actEffectsLegal) {
-        val key = "${currentFileKey ?: ""}:${expr.span.line}"
-        if (siblingWarned.add(key)) {
-            reportDiag(
-                Diag.SiblingEffect, expr.span,
-                "同一表达式组合了 ${lEffects + rEffects} 个副作用,建议一行一个:先 val 绑定各效果再组合",
-            )
-        }
+    if (expr.op !in LOGIC_OPS && lEffects >= 1 && rEffects >= 1) {
+        warnSiblingEffects(expr.span, "同一表达式组合了 ${lEffects + rEffects} 个副作用,建议一行一个:先 val 绑定各效果再组合")
     }
     if (literalCoOp && l0 != r && unsuffixedLiteral(expr.left) && r is SemaType.Bits) {
         adaptLiteral(expr.left, r)?.let { l = it }
@@ -736,28 +745,19 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
         materializeExpr(expr.right, SemaType.I32)
         r = SemaType.I32
     }
-    val isCompare = expr.op in setOf(BinOp.Eq, BinOp.Ne, BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge)
-    if (l is SemaType.PseudoInt && r is SemaType.Bits && r.arith != NumArith.Float) {
-        // 比较走梯子+promoteCompare 提升;其余运算物化到对侧。
-        val target = if (isCompare) ladderOf(l.value, l.sign) else r
-        materializeExpr(expr.left, target)
-        l = target
+    val isCompare = expr.op in COMPARE_OPS
+    (l as? SemaType.PseudoInt)?.let { p ->
+        materializePseudoSide(p, expr.left, r, isCompare)?.let { l = it }
     }
-    if (r is SemaType.PseudoInt && l is SemaType.Bits && l.arith != NumArith.Float) {
-        val target = if (isCompare) ladderOf(r.value, r.sign) else l
-        materializeExpr(expr.right, target)
-        r = target
+    (r as? SemaType.PseudoInt)?.let { p ->
+        materializePseudoSide(p, expr.right, l, isCompare)?.let { r = it }
     }
     if (l is SemaType.PseudoInt && r is SemaType.PseudoInt) {
         return foldPseudo(expr, l, r)
     }
     // 元组逐元素提升:算术/按位/移位;比较不提升(==/!= 走内容相等,次序比较拒绝)。
     if (Tuples.isTuple(l) || Tuples.isTuple(r)) {
-        if (expr.op in setOf(
-                BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div, BinOp.Mod,
-                BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor, BinOp.Shl, BinOp.Shr,
-            )
-        ) {
+        if (expr.op in TUPLE_LIFT_OPS) {
             return liftTupleBinary(expr, expr.left, expr.right, l, r)
         }
     }

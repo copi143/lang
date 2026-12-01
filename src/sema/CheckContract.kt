@@ -292,9 +292,7 @@ internal fun Check.symbolicDispatchCall(
     }
     args.zip(expectParams).forEach { (a, p) -> expect(a.span, p, expr(a, expected = p)) }
     val ret = substSelf(identity.ret, tyVar)
-    if (ret is SemaType.Or && !allowImmediate) {
-        diagnostics.error(Category.Result, expr.span, "返回 T or E 的调用必须立即使用 or 或 as Result")
-    }
+    requireImmediateUse(ret is SemaType.Or, allowImmediate, expr.span)
     val symFieldSpan = (unwrapGroup(expr.callee) as? FieldExpr)?.fieldSpan
     expr.callee = NameExpr(
         identity.path.joinToString(".") + "." + identity.funName,

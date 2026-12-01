@@ -370,10 +370,15 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
         return found.first
     }
 
+    /** 平面符号表的统一兜底查找链(functions → constants → variants → marks →
+     *  structs → variantTypes);新增符号表只需改这一处。 */
+    internal fun flatTableSymbol(name: String): Symbol? =
+        functions[name] ?: constants[name] ?: variants[name]?.firstOrNull()
+        ?: marks[name] ?: structs[name] ?: variantTypes[name]
+
     internal fun lookupQuiet(name: String): Symbol? {
         for (scope in scopes.asReversed()) scope[name]?.let { return it }
-        return fileSymbol(name) ?: functions[name] ?: constants[name] ?: (variants[name]?.firstOrNull())
-        ?: marks[name] ?: structs[name] ?: variantTypes[name]
+        return fileSymbol(name) ?: flatTableSymbol(name)
     }
 
     // ---- 文件根语境(名字体系期 2:多文件装载的文件短名/别名/归属) ----
@@ -524,8 +529,7 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
         } ?: return null
         // 清单 [prelude] - 删除的默认名:显式遮蔽(短名表)仍优先,此处只拦默认名。
         if (explicit == null && preludeRemoved(name)) return null
-        return functions[internal] ?: constants[internal] ?: (variants[internal]?.firstOrNull()) ?: marks[internal]
-        ?: structs[internal] ?: variantTypes[internal]
+        return flatTableSymbol(internal)
     }
 
     /** 当前文件的导入别名 → 目标模块;非别名返回 null。 */
@@ -564,12 +568,7 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
             reportUndefined(span, name, "名字")
             return null
         }
-        functions[name]?.let { return it to -1 }
-        constants[name]?.let { return it to -1 }
-        variants[name]?.firstOrNull()?.let { return it to -1 }
-        marks[name]?.let { return it to -1 }
-        structs[name]?.let { return it to -1 }
-        variantTypes[name]?.let { return it to -1 }
+        flatTableSymbol(name)?.let { return it to -1 }
         reportUndefined(span, name, "名字")
         return null
     }
@@ -632,6 +631,16 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
     /** 兄弟效果警告的行级去重键(双遍解析与嵌套组合不重复点名)。 */
     internal val siblingWarned = mutableSetOf<String>()
 
+    /** 兄弟效果警告的公共发射:act 合法性门 + 行级去重 + 按 lint 级别上报。
+     *  (三处调用:call 实参 / 值运算两侧 / directCall 实参。) */
+    internal fun warnSiblingEffects(span: Span, message: String) {
+        if (!actEffectsLegal) return
+        val key = "${currentFileKey ?: ""}:${span.line}"
+        if (siblingWarned.add(key)) {
+            reportDiag(Diag.SiblingEffect, span, message)
+        }
+    }
+
     /** 当前语境下 act 效果是否合法(fun/def 语境的 act 效果已被硬错覆盖,不重复点名)。 */
     internal val actEffectsLegal: Boolean
         get() = lambdaCtxs.isNotEmpty() || currentColor == Color.Act
@@ -645,8 +654,15 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
         return r to c
     }
 
-    /** 诊断规则发射:按 --lint 覆盖解析生效级别(Ignore 不发射),编号随诊断透传。 */
-    internal fun reportDiag(diag: Diag, span: Span, message: String): Boolean {
+    /** immediate(返回 T or E)调用的使用位门:必须立即经 or/as Result 消费。
+     *  (四处调用:具名/函数值调用、契约分派、泛型调用——条件来源不同,判定一致。) */
+    internal fun requireImmediateUse(immediate: Boolean, allowImmediate: Boolean, span: Span) {
+        if (immediate && !allowImmediate) {
+            diagnostics.error(Category.Result, span, "返回 T or E 的调用必须立即使用 or 或 as Result")
+        }
+    }
+
+    /** 诊断规则发射:按 --lint 覆盖解析生效级别(Ignore 不发射),编号随诊断透传。 */    internal fun reportDiag(diag: Diag, span: Span, message: String): Boolean {
         val level = lint.levelOf(diag)
         return when (level) {
             LintLevel.Ignore -> false
