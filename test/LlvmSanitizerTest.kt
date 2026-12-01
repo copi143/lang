@@ -650,7 +650,7 @@ class LlvmSanitizerTest {
             val rtObjFile = dir.resolve("rt.o")
             val bin = dir.resolve("out")
 
-            irFile.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, fileName))
+            irFile.toFile().writeText(Compiler().emitLlvm(src, fileName))
             rtFile.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
 
             exec(
@@ -664,8 +664,11 @@ class LlvmSanitizerTest {
                 "gcc", "-std=c11", "-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=address",
                 "-c", rtFile.toString(), "-o", rtObjFile.toString(),
             )
+            // .lm 内置运行时以对象级链接(未插桩;其函数只做简单转发)。
             exec(
-                "gcc", "-fsanitize=address", "-o", bin.toString(), objFile.toString(), rtObjFile.toString(),
+                listOf("gcc", "-fsanitize=address", "-o", bin.toString()) +
+                    listOf(objFile.toString(), rtObjFile.toString()) +
+                    Compiler().cachedBuiltinObjects().map { it.toString() },
             )
 
             val builder = ProcessBuilder(bin.toString()).redirectErrorStream(true)
@@ -685,6 +688,12 @@ class LlvmSanitizerTest {
 
     private fun exec(vararg cmd: String) {
         val process = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+        val out = process.inputStream.readBytes().decodeToString()
+        check(process.waitFor() == 0) { "${cmd.joinToString(" ")} failed:\n$out" }
+    }
+
+    private fun exec(cmd: List<String>) {
+        val process = ProcessBuilder(cmd).redirectErrorStream(true).start()
         val out = process.inputStream.readBytes().decodeToString()
         check(process.waitFor() == 0) { "${cmd.joinToString(" ")} failed:\n$out" }
     }

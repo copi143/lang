@@ -156,19 +156,19 @@ pub struct P {v: i32}
 """
         )
         val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
-        val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+        val ir = lumos.entry.Compiler().emitLlvmFromManifest(m)
         assertTrue("define" in ir)
         // 错误形态:别名/成员不可达点名。
         app.resolve("main.lm").writeText("act main() -> i32 { print(::nolib.f()) ; return 0 }\n")
         val err = assertFailsWith<lumos.shared.diag.CompileError> {
-            lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+            lumos.entry.Compiler().emitLlvmFromManifest(m)
         }
         assertTrue(err.diagnostics.any { it.message.contains(":: 路径不可达:nolib.f") })
         // registry 依赖点名「随后」。
         root.resolve(Manifest.FILE_NAME).writeText("src = \"app\"\n[deps]\nrx = \"somelib:1.0\"\n")
         val m2 = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
         val err2 = assertFailsWith<lumos.shared.diag.CompileError> {
-            lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m2)
+            lumos.entry.Compiler().emitLlvmFromManifest(m2)
         }
         assertTrue(err2.diagnostics.any { it.message.contains("registry 依赖随后") })
     }
@@ -196,7 +196,7 @@ pub struct P {v: i32}
         val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })
         fun compile(src: String) {
             app.resolve("main.lm").writeText(src)
-            lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m!!)
+            lumos.entry.Compiler().emitLlvmFromManifest(m!!)
         }
         // 别名注入 + %% 恒可达。
         compile("act main() -> i32 { %%io.print(dbl(21)) ; return 0 }\n")
@@ -247,7 +247,7 @@ act main() -> i32 {
 """
         )
         val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
-        val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+        val ir = lumos.entry.Compiler().emitLlvmFromManifest(m)
         assertTrue("define" in ir)
     }
 
@@ -278,12 +278,12 @@ act main() -> i32 {
 """
         )
         val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
-        val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+        val ir = lumos.entry.Compiler().emitLlvmFromManifest(m)
         assertTrue("define" in ir)
         // 不可达中段的点名。
         app.resolve("main.lm").writeText("act main() -> i32 { print(::mathlib.nope.x.f()) ; return 0 }\n")
         val err = assertFailsWith<lumos.shared.diag.CompileError> {
-            lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+            lumos.entry.Compiler().emitLlvmFromManifest(m)
         }
         assertTrue(err.diagnostics.any { it.message.contains(":: 路径不可达:mathlib.nope.x.f") })
     }
@@ -295,7 +295,7 @@ act main() -> i32 {
         root.resolve("main.lm").writeText("act main() -> i32 { return 0 }\n")
         root.resolve(Manifest.FILE_NAME).writeText("src = \"main.lm\"\n")
         val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
-        val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+        val ir = lumos.entry.Compiler().emitLlvmFromManifest(m)
         assertTrue(Regex("""define\s+[^@]*@main\(""").containsMatchIn(ir), "产物缺 @main 定义")
     }
 
@@ -306,7 +306,7 @@ act main() -> i32 {
         root.resolve("main.lm").writeText("act main() -> i32 { return 0 }\n")
         root.resolve(Manifest.FILE_NAME).writeText("src = \".\"\n")
         val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
-        val ir = lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+        val ir = lumos.entry.Compiler().emitLlvmFromManifest(m)
         assertTrue("define" in ir)
     }
 
@@ -324,7 +324,7 @@ act main() -> i32 {
         )
         val m = Manifest.load(root.resolve(Manifest.FILE_NAME), error = { })!!
         val err = assertFailsWith<lumos.shared.diag.CompileError> {
-            lumos.entry.Compiler().emitLlvmWithBuiltinsFromManifest(m)
+            lumos.entry.Compiler().emitLlvmFromManifest(m)
         }
         val msg = err.diagnostics.map { it.message }.joinToString("\n")
         assertTrue(msg.contains("未定义的名字 ans"), msg)

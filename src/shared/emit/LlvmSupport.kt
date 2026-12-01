@@ -353,6 +353,60 @@ class LlvmModule(moduleName: String) : AutoCloseable {
 
     fun text(): String = LLVMCore.LLVMPrintModuleToString(module)
 
+    /** 模块的 target triple(对象发射时建 TargetMachine 用)。 */
+    private val triple: String = LLVMCore.LLVMGetTarget(module)
+
+    /**
+     * 进程内直接发射对象文件:optLevel ≥ 1 时先用新 PM 执行 default<O级别>
+     * 模块优化管线(mem2reg 等关键收益;legacy PassManagerBuilder 的 C API
+     * 在 LLVM 19 中已删除),再用 TargetMachine 做代码生成。optLevel = 0
+     * 不跑 IR pass,等价此前的 clang -O0 文本路径。
+     */
+    fun emitObject(path: Path, optLevel: Int) {
+        val targetOut = PointerBuffer.allocateDirect(1)
+        val errorOut = PointerBuffer.allocateDirect(1)
+        if (LLVMTargetMachine.LLVMGetTargetFromTriple(triple, targetOut, errorOut)) {
+            val msg = errorOut.get(0).let { p -> if (p == 0L) "unknown target" else MemoryUtil.memUTF8(p) }
+            throw IllegalStateException("LLVM 目标不可用: $msg")
+        }
+        val level = when (optLevel) {
+            0 -> LLVMTargetMachine.LLVMCodeGenLevelNone
+            1 -> LLVMTargetMachine.LLVMCodeGenLevelLess
+            2 -> LLVMTargetMachine.LLVMCodeGenLevelDefault
+            else -> LLVMTargetMachine.LLVMCodeGenLevelAggressive
+        }
+        val machine = LLVMTargetMachine.LLVMCreateTargetMachine(
+            // PIC 重定位:链接器默认产 PIE 可执行文件(rt.c 也是 -fPIE 编译),
+            // static 模型会在引用 stdout 等全局符号时 R_X86_64_32S 冲突。
+            targetOut.get(0), triple, "", "", level,
+            LLVMTargetMachine.LLVMRelocPIC, LLVMTargetMachine.LLVMCodeModelDefault,
+        )
+        try {
+            if (optLevel >= 1) {
+                val opts = LLVMTransforms.LLVMCreatePassBuilderOptions()
+                val err = try {
+                    LLVMTransforms.LLVMRunPasses(module, "default<O$optLevel>", machine, opts)
+                } finally {
+                    LLVMTransforms.LLVMDisposePassBuilderOptions(opts)
+                }
+                if (err != 0L) {
+                    val msg = MemoryUtil.memUTF8(LLVMError.nLLVMGetErrorMessage(err))
+                    LLVMError.nLLVMDisposeErrorMessage(err)
+                    error("LowToLlvm: 模块优化(default<O$optLevel>)失败: $msg")
+                }
+            }
+            val failed = LLVMTargetMachine.LLVMTargetMachineEmitToFile(
+                machine, module, path.toString(), LLVMTargetMachine.LLVMObjectFile, errorOut,
+            )
+            if (failed) {
+                val msg = errorOut.get(0).let { p -> if (p == 0L) "unknown error" else MemoryUtil.memUTF8(p) }
+                error("LowToLlvm: 对象发射失败: $msg")
+            }
+        } finally {
+            LLVMTargetMachine.LLVMDisposeTargetMachine(machine)
+        }
+    }
+
     fun setValueName(value: Long, name: String) {
         if (name.isNotEmpty()) LLVMCore.LLVMSetValueName2(value, name)
     }

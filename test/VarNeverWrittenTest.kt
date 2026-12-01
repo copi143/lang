@@ -21,7 +21,7 @@ class VarNeverWrittenTest {
     private fun diagnosticsOf(src: String, lint: LintSettings = LintSettings()): List<Diagnostic> {
         val c = Compiler(lint)
         return try {
-            c.emitLlvmWithBuiltins(src.trimIndent(), "test.lm")
+            c.emitLlvm(src.trimIndent(), "test.lm")
             // 警告不抛错:从 Compiler 收集(错误经 CompileError.diagnostics)。
             c.warnings
         } catch (e: CompileError) {

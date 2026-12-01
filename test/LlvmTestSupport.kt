@@ -2,35 +2,34 @@ package lumos
 
 import lumos.entry.Compiler
 import lumos.shared.fs.TempDirs
+import java.nio.file.Path
 
 /** LLVM 后端测试的公共编译/运行辅助。 */
 internal object LlvmTestSupport {
-    /** 预编译的 rt 运行时目标文件:rt.c 内容固定,每个测试 JVM 只 clang 一次,之后仅参与链接。 */
-    internal val rtObject: java.nio.file.Path by lazy {
-        val dir = TempDirs.create("lumos-rt")
-        val rtC = dir.resolve("rt.c")
-        rtC.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
-        val obj = dir.resolve("rt.o")
-        val clang = ProcessBuilder(
-            "clang", "-std=c11", "-O0", "-c", "-o", obj.toString(), rtC.toString(),
-        ).redirectErrorStream(true).start()
-        val clangOut = clang.inputStream.readBytes().decodeToString()
-        check(clang.waitFor() == 0) { "clang rt.c failed:\n$clangOut" }
-        obj
-    }
+    /** .lm 内置运行时对象(不含 rt.o;自带 rt.c 源码编译的测试链路用)。 */
+    val builtinObjects: List<Path>
+        get() = Compiler().cachedBuiltinObjects()
 
-    fun emit(src: String, fileName: String = "test.lm"): String = Compiler().emitLlvmWithBuiltins(src, fileName)
+    /** 链接一个用户模块(.o/.ll)所需的全部运行时对象:.lm 内置运行时 .o + rt.o
+     *  (均为内容寻址缓存;.lm 内置运行时在对象级链接,IR 文本侧只见 declare)。 */
+    val linkObjects: List<Path>
+        // 注意 listOf 包装:java.nio.file.Path 实现 Iterable<Path>,
+        // List<Path> + Path 会选中 plus(elements: Iterable) 重载,把路径按目录段展开。
+        get() = builtinObjects + listOf(Compiler().cachedRtObject())
+
+    /** 发射用户模块的 IR 文本(IR 断言用;.lm 内置运行时在对象级链接,文本侧只见 declare)。 */
+    fun emit(src: String, fileName: String = "test.lm"): String = Compiler().emitLlvm(src, fileName)
 
     fun run(src: String, fileName: String = "test.lm"): String {
-        val dir = TempDirs.create("lumos-llvm-test")
+        val dir = TempDirs.create("llvm-test-")
         try {
             val irFile = dir.resolve("out.ll")
             val bin = dir.resolve("out")
             irFile.toFile().writeText(emit(src, fileName))
-            val clang = ProcessBuilder(
-                "clang", "-std=c11", "-O0", "-Wno-override-module",
-                "-o", bin.toString(), irFile.toString(), rtObject.toString(),
-            ).redirectErrorStream(true).start()
+            // clang 驱动接受混合输入:编译 .ll 并与对象级运行时(.lm 内置 .o + rt.o)链接。
+            val cmd = listOf("clang", "-std=c11", "-O0", "-Wno-override-module", "-o", bin.toString(),
+                irFile.toString()) + linkObjects.map(Path::toString)
+            val clang = ProcessBuilder(cmd).redirectErrorStream(true).start()
             val clangOut = clang.inputStream.readBytes().decodeToString()
             check(clang.waitFor() == 0) { "clang failed:\n$clangOut\n${irFile.toFile().readText()}" }
             val process = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()

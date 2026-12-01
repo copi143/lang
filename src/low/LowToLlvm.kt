@@ -4,6 +4,7 @@ import lumos.ast.low.*
 import lumos.shared.emit.LlvmModule
 import lumos.shared.emit.LlvmPred
 import org.lwjgl.llvm.LLVMCore
+import java.nio.file.Path
 
 /**
  * Low-level AST -> LLVM IR 的机械翻译。
@@ -18,7 +19,6 @@ import org.lwjgl.llvm.LLVMCore
 class LowToLlvm(
     private val module: LowModule,
     private val skipSimpleRuntime: Boolean = false,
-    private val builtinFfiFnNames: Set<String> = emptySet(),
     private val skipLibcDecl: Boolean = false,
 ) {
     private val m = LlvmModule("lang_low")
@@ -31,9 +31,10 @@ class LowToLlvm(
     /** libc 函数声明缓存：名 -> (LLVM 函数, LLVM 类型)。 */
     private val libcFns = mutableMapOf<String, Pair<Long, Long>>()
 
-    fun emit(): String = m.use { m ->
+    /** 构建模块并在其生命周期内导出:文本(IR 检查/测试/--emit-llvm)或对象文件(生产链接)。 */
+    private fun <T> buildAndExport(export: (LlvmModule) -> T): T = m.use { m ->
         emitGlobals()
-        // .lm 内嵌运行时编译时跳过 libc 声明，避免与主模块的 declareLibcFunctions() 重复。
+        // .lm 内嵌运行时编译时跳过 libc 声明,避免与主模块的 declareLibcFunctions() 重复。
         // libc 函数由主模块统一提供。
         if (!skipLibcDecl) declareLibcFunctions()
         declareUserFunctions()
@@ -46,6 +47,15 @@ class LowToLlvm(
         emitMainWrapper()
         val err = m.verify()
         if (err != null) error("LowToLlvm: LLVM IR 校验失败:\n$err\n\n${m.text()}")
+        export(m)
+    }
+
+    /** 导出为 LLVM IR 文本。 */
+    fun emit(): String = buildAndExport { it.text() }
+
+    /** 进程内直接发射对象文件;返回模块文本(keep/调试用)。 */
+    fun emitObject(path: Path, optLevel: Int): String = buildAndExport { m ->
+        m.emitObject(path, optLevel)
         m.text()
     }
 

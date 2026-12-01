@@ -815,7 +815,7 @@ class LlvmSemanticsTest {
         // Lumos string 是堆上 Obj(头部 + 非 NUL 结尾 payload),bitcast 成 Addr[T]
         // 得到的是头部地址而非 C 字符串,语义不健全,点名拒绝。
         val err = assertFailsWith<CompileError> {
-            Compiler().emitLlvmWithBuiltins(
+            Compiler().emitLlvm(
                 """
                 @rawmem act main -> i32 {
                     val s = "hello"

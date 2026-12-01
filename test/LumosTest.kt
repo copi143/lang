@@ -34,9 +34,9 @@ abstract class LumosTest {
         try {
             val bin = dir.resolve("out")
             val irFile = dir.resolve("out.ll")
-            irFile.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, fileName))
+            irFile.toFile().writeText(Compiler().emitLlvm(src, fileName))
             val clangLog = dir.resolve("clang.log")
-            val clang = clang(ir = irFile, bin = bin, obj = LlvmTestSupport.rtObject, log = clangLog)
+            val clang = clang(ir = irFile, bin = bin, objs = LlvmTestSupport.linkObjects, log = clangLog)
             val clangFinished = clang.waitFor(CLANG_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
             if (!clangFinished) {
                 clang.destroyForcibly()
@@ -177,11 +177,11 @@ abstract class LumosTest {
             }
             val bin = dir.resolve("out")
             val irFile = dir.resolve("out.ll").also {
-                it.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, fileName))
+                it.toFile().writeText(Compiler().emitLlvm(src, fileName))
             }
             if (pass == Pass.CompileWithBuiltins) return@runCatching Result.Run(0, "")
             val clangLog = dir.resolve("clang.log")
-            val clang = clang(ir = irFile, bin = bin, obj = LlvmTestSupport.rtObject, log = clangLog)
+            val clang = clang(ir = irFile, bin = bin, objs = LlvmTestSupport.linkObjects, log = clangLog)
             if (!clang.waitFor(CLANG_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)) {
                 clang.destroyForcibly()
                 return@runCatching Result.Link("clang 超时(${CLANG_TIMEOUT_SECONDS}s)", readLog(clangLog))
@@ -212,9 +212,10 @@ abstract class LumosTest {
         /** 日志读不出(被强杀进程写一半)时给占位文本,不抛二次异常。 */
         private fun readLog(file: Path): String = runCatching { file.toFile().readText() }.getOrElse { "<日志不可读>" }
 
-        private fun clang(ir: Path, bin: Path, obj: Path, log: Path): Process = ProcessBuilder(
-            "clang", "-std=c11", "-O0", "-Wno-override-module",
-            "-o", bin.toString(), ir.toString(), obj.toString(),
+        private fun clang(ir: Path, bin: Path, objs: List<Path>, log: Path): Process = ProcessBuilder(
+            // clang 驱动接受混合输入:编译 .ll 并与对象级运行时(.lm 内置 .o + rt.o)链接。
+            listOf("clang", "-std=c11", "-O0", "-Wno-override-module",
+                "-o", bin.toString(), ir.toString()) + objs.map(Path::toString),
         ).redirectErrorStream(true).redirectOutput(log.toFile()).start()
     }
 }

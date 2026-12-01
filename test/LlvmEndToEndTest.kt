@@ -65,4 +65,32 @@ class LlvmEndToEndTest {
             ),
         )
     }
+
+    /** 生产二进制路径(compileToBinary):进程内 TargetMachine 对象发射 +
+     *  对象级链接(.lm 内置运行时 .o + rt.o)。此前测试全走文本路径,该链路是盲区;
+     *  覆盖 O0 与 O2(后者经 PassManagerBuilder 模块优化管线)。 */
+    @Test
+    fun compileToBinaryProducesWorkingExecutables() {
+        val src = """
+            act main() -> i32 {
+                print(1267650600228229401496703205376)
+                print("ok")
+                return 0
+            }
+            """.trimIndent()
+        for (opt in listOf(0, 2)) {
+            val dir = lumos.shared.fs.TempDirs.create("e2e-bin-")
+            try {
+                val srcFile = dir.resolve("main.lm").also { it.toFile().writeText(src) }
+                val bin = dir.resolve("out")
+                lumos.entry.Compiler(optLevel = opt).compileToBinary(srcFile, bin)
+                val process = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
+                val out = process.inputStream.readBytes().decodeToString()
+                check(process.waitFor() == 0) { "-O$opt 产物运行失败:\n$out" }
+                assertEquals("1267650600228229401496703205376\nok\n", out, "-O$opt 输出")
+            } finally {
+                dir.toFile().deleteRecursively()
+            }
+        }
+    }
 }

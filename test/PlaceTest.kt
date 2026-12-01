@@ -28,14 +28,16 @@ class PlaceTest : LumosTest() {
         try {
             val irFile = dir.resolve("out.ll")
             val bin = dir.resolve("out")
-            irFile.toFile().writeText(Compiler().emitLlvmWithBuiltins(src, "test.lm"))
+            irFile.toFile().writeText(Compiler().emitLlvm(src, "test.lm"))
             val rt = dir.resolve("rt.c")
             rt.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
             val helper = dir.resolve("helper.c")
             helper.toFile().writeText(helperC)
             val clang = ProcessBuilder(
-                "clang", "-std=c11", "-O0", "-Wno-override-module",
-                "-o", bin.toString(), irFile.toString(), rt.toString(), helper.toString(),
+                // clang 驱动接受混合输入:编译 .ll/rt.c/helper.c 并链接对象级 .lm 内置运行时。
+                listOf("clang", "-std=c11", "-O0", "-Wno-override-module",
+                    "-o", bin.toString(), irFile.toString(), rt.toString(), helper.toString()) +
+                    LlvmTestSupport.builtinObjects.map { it.toString() },
             ).redirectErrorStream(true).start()
             val clangOut = clang.inputStream.readBytes().decodeToString()
             check(clang.waitFor() == 0) { "clang failed:\n$clangOut\n${irFile.toFile().readText()}" }
@@ -126,7 +128,7 @@ class PlaceTest : LumosTest() {
             val irFile = dir.resolve("out.ll")
             val bin = dir.resolve("out")
             irFile.toFile().writeText(
-                Compiler().emitLlvmWithBuiltins(
+                Compiler().emitLlvm(
                     """
                     @rawmem ffi fun test_buf() -> Addr[i32]
                     @rawmem act main() -> i32 {
@@ -144,8 +146,10 @@ class PlaceTest : LumosTest() {
             val helper = dir.resolve("helper.c")
             helper.toFile().writeText(helperC)
             val clang = ProcessBuilder(
-                "clang", "-std=c11", "-O0", "-Wno-override-module",
-                "-o", bin.toString(), irFile.toString(), rt.toString(), helper.toString(),
+                // clang 驱动接受混合输入:编译 .ll/rt.c/helper.c 并链接对象级 .lm 内置运行时。
+                listOf("clang", "-std=c11", "-O0", "-Wno-override-module",
+                    "-o", bin.toString(), irFile.toString(), rt.toString(), helper.toString()) +
+                    LlvmTestSupport.builtinObjects.map { it.toString() },
             ).redirectErrorStream(true).start()
             check(clang.waitFor() == 0) { clang.inputStream.readBytes().decodeToString() }
             val process = ProcessBuilder(bin.toString()).redirectErrorStream(true).start()
