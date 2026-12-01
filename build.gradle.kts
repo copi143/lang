@@ -103,9 +103,24 @@ tasks.named("compileJava") {
 }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        // 重型测试(超时看门狗/fuzz/差分/ASan)打 "heavy" 标签,默认排除;
+        // 由 heavyTest 目标单独执行(如 ./gradlew heavyTest,fuzz 规模经
+        // -Plumos.fuzz.count=N 控制)。
+        excludeTags("heavy")
+    }
     // 测试类分散到多个 fork JVM 并行执行(fork 内用例仍串行);
     // 取一半核心数,给测试内部拉起的 clang 等子进程留出余量。
+    maxParallelForks = maxOf(1, Runtime.getRuntime().availableProcessors() / 2)
+}
+
+/** 重型测试目标:tag=heavy 的类(超时看门狗/fuzz/差分/ASan),默认 test 不含。 */
+tasks.register<Test>("heavyTest") {
+    group = "verification"
+    description = "重型测试(timeout/fuzz/差分/ASan;默认 test 排除,此目标单独执行)"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("heavy") }
     maxParallelForks = maxOf(1, Runtime.getRuntime().availableProcessors() / 2)
 }
 
