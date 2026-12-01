@@ -79,6 +79,13 @@ internal abstract class StandardWalker {
         is LeaveStmt -> s.value?.let(::expr) ?: Unit
         is ExprStmt -> expr(s.expr)
 
+        // pin / with-env 的块体必须遍历(悬停/跳转/高亮/补全在块内生效)。
+        is PinStmt -> block(s.body)
+        is WithEnvStmt -> {
+            expr(s.value)
+            block(s.body)
+        }
+
         else -> {}
     }
 

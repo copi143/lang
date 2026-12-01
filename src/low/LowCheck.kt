@@ -676,8 +676,8 @@ class LowCheck(private val module: LowModule) {
                             "LowCheck: $where 的 void 函数不能返回值"
                         }
 
-                    v == null ->
-                        check(fn.ret == null) { "LowCheck: $where 缺少返回值" }
+                    // fn.ret 非 null(上一分支已消化 null):无值 return 恒违约,直接点名。
+                    v == null -> error("LowCheck: $where 缺少返回值")
 
                     else -> checkOperand(v, fn.ret, where, "返回值")
                 }

@@ -10,9 +10,11 @@ import lumos.builtin.BuiltinTypes
 // 需要后置 Check（依赖表达式的类型标注）。
 class Layout(private val program: Program) {
 
-    val flat: Set<String> = compute().first
+    private val computed: Pair<Set<String>, Set<String>> = compute()
 
-    val flatVariants: Set<String> = compute().second
+    val flat: Set<String> = computed.first
+
+    val flatVariants: Set<String> = computed.second
 
     private fun compute(): Pair<Set<String>, Set<String>> {
         val structs = program.decls.filterIsInstance<StructDecl>()

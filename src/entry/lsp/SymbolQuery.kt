@@ -70,8 +70,8 @@ object SymbolQuery {
 
     // ---------- 命中查找 ----------
 
-    internal fun refAt(text: String, fileName: String, line0: Int, colU16: Int): NameRef? {
-        val refs = collect(text, fileName) ?: return null
+    internal fun refAt(text: String, fileName: String, line0: Int, colU16: Int, fs: FileSystem = InMemoryFileSystem()): NameRef? {
+        val refs = collect(text, fileName, fs) ?: return null
         val lines = text.split('\n')
         val lineText = lines.getOrNull(line0) ?: return null
         val line1 = line0 + 1
@@ -92,18 +92,6 @@ object SymbolQuery {
             cp++
         }
         return cp
-    }
-
-    internal fun refAt(text: String, fileName: String, line0: Int, colU16: Int, fs: FileSystem = InMemoryFileSystem()): NameRef? {
-        val refs = collect(text, fileName, fs) ?: return null
-        val lines = text.split('\n')
-        val lineText = lines.getOrNull(line0) ?: return null
-        val line1 = line0 + 1
-        // LSP UTF-16 列 -> 码点列(与 Span.col 同基)。
-        val cp = utf16ToCodepoint(lineText, colU16)
-        // 名字 token 的码点起点 ≤ 光标 < 起点+长度;按最长命中取(引用重叠时优先)。
-        return refs.filter { it.line == line1 && it.col <= cp && cp < it.col + it.text.length }
-            .maxByOrNull { it.text.length }
     }
 
     /** Check 失败返回 null;成功返回全部名字引用。 */

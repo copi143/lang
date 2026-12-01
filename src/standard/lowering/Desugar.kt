@@ -5,6 +5,7 @@ import lumos.ast.core.*
 import lumos.standard.ast.*
 import lumos.sema.isObjType
 import lumos.sema.unwrapped
+import lumos.shared.diag.InternalCompilerError
 import java.math.BigInteger
 
 /** 逃逸标记注解名(ffi 签名的参数/返回位;语义见 docs/ownership.md §7)。 */
@@ -133,7 +134,10 @@ class Desugar(
     ): List<CoreStmt> = when (stmt) {
         is BindStmt -> if (stmt.names != null) {
             // 元组解构:绑定元组本体,再按位模式递归展开(名字绑定/通配跳过/嵌套元组深入)。
-            val elems = stmt.tupleOf?.let { lumos.sema.Tuples.elements(it) } ?: emptyList()
+            // tupleOf 由 Check 回填;缺失是内部不变量破坏,点名而非裸 NPE。
+            val tupName = stmt.tupleOf
+                ?: throw InternalCompilerError("Desugar", "tuple-type-backfill", stmt.span, "元组解构缺少元组类型(Check 未回填)")
+            val elems = lumos.sema.Tuples.elements(tupName) ?: emptyList()
             val tupBind = CoreBindStmt(
                 BindKind.Val, stmt.name,
                 expr(stmt.value, functionFrame, lambdaFrame),
@@ -141,8 +145,8 @@ class Desugar(
             )
             val tupRef = CoreNameExpr(
                 stmt.name,
-                lumos.ast.LocalSymbol(stmt.name, SemaType.Struct(stmt.tupleOf!!), BindKind.Val),
-                SemaType.Struct(stmt.tupleOf!!),
+                lumos.ast.LocalSymbol(stmt.name, SemaType.Struct(tupName), BindKind.Val),
+                SemaType.Struct(tupName),
                 false,
                 stmt.span,
             )
@@ -165,7 +169,8 @@ class Desugar(
             // 并行赋值:RHS 求值一次进临时元组,逐位从临时读出写目标(交换正确)。
             val tup = stmt.target
             val vt = stmt.value.type as? SemaType.Struct
-            val elems = vt?.name?.let { lumos.sema.Tuples.elements(it) } ?: emptyList()
+                ?: throw InternalCompilerError("Desugar", "tuple-type-backfill", stmt.span, "并行赋值的 RHS 类型不是元组 struct(Check 未回填)")
+            val elems = lumos.sema.Tuples.elements(vt.name) ?: emptyList()
             val tmpName = "<par@${stmt.span}>"
             val tmpBind = CoreBindStmt(
                 BindKind.Val, tmpName,
@@ -178,7 +183,7 @@ class Desugar(
                     CoreFieldExpr(
                         CoreNameExpr(
                             tmpName,
-                            lumos.ast.LocalSymbol(tmpName, SemaType.Struct(vt!!.name), BindKind.Val),
+                            lumos.ast.LocalSymbol(tmpName, SemaType.Struct(vt.name), BindKind.Val),
                             SemaType.Struct(vt.name),
                             false,
                             stmt.span,

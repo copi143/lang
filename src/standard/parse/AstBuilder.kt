@@ -72,12 +72,16 @@ class AstBuilder {
                     pub = u.PUB() != null,
                 )
                 // 模式别名(通导改名)/ 显式别名 / 省略别名(stem 由装载层格式化)。
-                else -> UseDecl(
-                    unquote(t.STRING().text),
-                    span(u),
-                    alias = t.usePattern()?.text ?: t.NAME()?.text,
-                    pub = u.PUB() != null,
-                )
+                else -> {
+                    val path = unquote(t.STRING().text)
+                        ?: return UnsupportedDecl("<use>", "use 路径含未知转义(支持 \\n \\t \\r \\0 \\' \\\" \\\\)：${t.STRING().text}", span(u))
+                    UseDecl(
+                        path,
+                        span(u),
+                        alias = t.usePattern()?.text ?: t.NAME()?.text,
+                        pub = u.PUB() != null,
+                    )
+                }
             }
         }
         ctx.defDecl() != null -> defDecl(ctx.defDecl())
@@ -712,7 +716,7 @@ class AstBuilder {
         ctx.MUT() != null -> MutNewExpr(expr(ctx.expr()), span(ctx))
 
         ctx.NUM() != null -> numLit(ctx.NUM().text, span(ctx))
-        ctx.STRING() != null -> StringLit(unquote(ctx.STRING().text), span(ctx))
+        ctx.STRING() != null -> stringLit(ctx.STRING().text, span(ctx))
         ctx.CHAR() != null -> CharLit(CharLiterals.parseDirect(ctx.CHAR().text), span(ctx))
         ctx.CHAR_CODE() != null -> when (val c = CharLiterals.parseCode(ctx.CHAR_CODE().text)) {
             is ParsedNumber.Ok -> CharLit(c.value, span(ctx))
@@ -902,8 +906,45 @@ class AstBuilder {
             is NumLit.Bad -> UnsupportedExpr(n.reason, span)
         }
 
-    private fun unquote(raw: String): String =
-        raw.substring(1, raw.length - 1).replace("\\\"", "\"").replace("\\n", "\n")
+    /**
+     * 字符串字面量解引 + 转义展开。词法接受任意 `\x`(`'\\' .`),此处按
+     * 字符字面量同款转义集(\n \t \r \0 \' \" \\)展开;未知转义返回 null,
+     * 由调用方落 UnsupportedExpr 点名(项目约定:无静默兜底)。
+     */
+    private fun unquote(raw: String): String? {
+        val body = raw.substring(1, raw.length - 1)
+        if ('\\' !in body) return body
+        val out = StringBuilder(body.length)
+        var i = 0
+        while (i < body.length) {
+            val c = body[i]
+            if (c != '\\') {
+                out.append(c)
+                i++
+                continue
+            }
+            val esc = body.getOrNull(i + 1) ?: return null
+            out.append(
+                when (esc) {
+                    'n' -> '\n'
+                    't' -> '\t'
+                    'r' -> '\r'
+                    '0' -> '\u0000'
+                    '\'' -> '\''
+                    '"' -> '"'
+                    '\\' -> '\\'
+                    else -> return null
+                }
+            )
+            i += 2
+        }
+        return out.toString()
+    }
+
+    /** 字符串字面量:解引失败(未知转义)落 UnsupportedExpr 点名。 */
+    private fun stringLit(raw: String, span: Span): StandardExpr =
+        unquote(raw)?.let { StringLit(it, span) }
+            ?: UnsupportedExpr("字符串含未知转义(支持 \\n \\t \\r \\0 \\' \\\" \\\\)：$raw", span)
 
     private fun span(ctx: ParserRuleContext): Span = span(ctx.start)
     private fun span(token: Token): Span =
