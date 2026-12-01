@@ -41,14 +41,14 @@ data class CorePassStep(
  * 该执行器是通用的，测试可以注入故意破坏不变量的 pass，验证错误会在对应
  * 阶段被立即发现，而不是拖到最终 emitter 才暴露。
  */
-class CorePassRunner(private val steps: List<CorePassStep>) {
+class CorePassRunner(private val steps: List<CorePassStep>, private val verify: Boolean = true) {
     fun lower(initial: CoreProgram): CoreProgram {
         verifyFormContinuity()
         var program = initial
         for (step in steps) {
-            CoreVerifier(program).verify(step.inputForm, "before ${step.name}")
+            if (verify) CoreVerifier(program).verify(step.inputForm, "before ${step.name}")
             program = step.run(program)
-            CoreVerifier(program).verify(step.outputForm, "after ${step.name}")
+            if (verify) CoreVerifier(program).verify(step.outputForm, "after ${step.name}")
         }
         return program
     }
@@ -84,8 +84,11 @@ class CorePipeline(
     private val capabilitySets: Map<SemaType, Set<ContractIdentity>> = emptyMap(),
     /** 栈化 pass 开关(-Xno-stackify;差分测试的对照)。 */
     private val noStackify: Boolean = System.getProperty("lang.opt.stackify") == "false",
+    /** pass 前后形态验证开关(-Xno-verify;默认开——验证是 pass 契约的防线,
+     *  关闭后破坏不变量会拖到 emitter 才暴露,仅在大项目求编译速度时关)。 */
+    private val verify: Boolean = true,
 ) {
-    fun lower(program: CoreProgram): CoreProgram = CorePassRunner(steps()).lower(program)
+    fun lower(program: CoreProgram): CoreProgram = CorePassRunner(steps(), verify).lower(program)
 
     private fun steps(): List<CorePassStep> = listOf(
         CorePassStep("LowerFor", CoreForm.Surface, CoreForm.ForLowered) { p ->

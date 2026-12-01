@@ -27,14 +27,14 @@ fun main(args: Array<String>) {
         }
     }
     val opts = Args.parse(args) ?: run {
-        System.err.println("usage: lumos [--emit-llvm] [--lint <slug>=<level>] [-o out] <file>")
+        System.err.println("usage: lumos [--emit-llvm] [-Xno-verify] [-O0..-O3] [--lint <slug>=<level>] [-o out] <file>")
         System.err.println("  --lint short-circuit-effect=error|warning|ignore  (默认 error)")
         System.err.println("  --lint sibling-effect=error|warning|ignore        (默认 warning)")
         System.err.println("  --lint var-never-written=error|warning|ignore     (默认 warning)")
         exitProcess(2)
     }
     try {
-        val compiler = Compiler(opts.lint)
+        val compiler = Compiler(opts.lint, verify = opts.verify, optLevel = opts.optLevel)
         if (opts.emitLlvm) {
             // 与 compileToBinary 同源：内置 .lm 运行时(rt_fabs/rt_print_bool/rt_put_ascii)
             // 经 emitLlvmWithBuiltins 前置，否则 IR 只含对它们的调用而无定义。
@@ -97,22 +97,31 @@ private data class Args(
     val output: Path?,
     val emitLlvm: Boolean,
     val lint: LintSettings = LintSettings(),
+    val verify: Boolean = true,
+    val optLevel: Int = 0,
 ) {
     companion object {
         fun parse(args: Array<String>): Args? {
             var emitLlvm = false
             var output: Path? = null
             var lint = LintSettings()
+            var verify = true
+            var optLevel = 0
             val rest = mutableListOf<String>()
             var i = 0
             while (i < args.size) {
-                when (args[i]) {
-                    "--emit-llvm" -> emitLlvm = true
-                    "-o" -> {
+                when {
+                    args[i] == "--emit-llvm" -> emitLlvm = true
+                    args[i] == "-o" -> {
                         if (i + 1 >= args.size) return null
                         output = Path(args[++i])
                     }
-                    "--lint" -> {
+                    // -Xno-verify:关闭 Core 形态逐 pass 验证(省约 1/3 前端时间;
+                    // 破坏不变量会拖到 emitter 才暴露,调编译器自身时别开)。
+                    args[i] == "-Xno-verify" -> verify = false
+                    // -O0..-O3:clang 优化级别(同时作用于 rt.o 缓存键)。
+                    args[i].matches(Regex("-O[0-3]")) -> optLevel = args[i][2] - '0'
+                    args[i] == "--lint" -> {
                         // --lint <rule>=<level>:rule ∈ short-circuit-effect|sibling-effect|var-never-written,
                         // level ∈ error|warning|ignore;可重复。
                         if (i + 1 >= args.size) return null
@@ -129,7 +138,7 @@ private data class Args(
                 i++
             }
             if (rest.size != 1) return null
-            return Args(Path(rest[0]), output, emitLlvm, lint)
+            return Args(Path(rest[0]), output, emitLlvm, lint, verify, optLevel)
         }
     }
 }

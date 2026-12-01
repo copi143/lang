@@ -25,7 +25,13 @@ import java.security.MessageDigest
 import kotlin.io.path.writeText
 
 /** LLVM 是唯一的编译后端；源码先经过 Check、声明级 Layout，再进入 Core AST。 */
-class Compiler(val lint: LintSettings = LintSettings()) {
+class Compiler(
+    val lint: LintSettings = LintSettings(),
+    /** Core 形态验证开关(-Xno-verify;默认开,见 CorePipeline 同名参数)。 */
+    val verify: Boolean = true,
+    /** clang 优化级别(-O0..-O3;默认 0,作用于用户 IR 与 rt.o 缓存键)。 */
+    val optLevel: Int = 0,
+) {
     internal class PreparedCore(
         val program: Program,
         val flat: Set<String>,
@@ -189,7 +195,7 @@ class Compiler(val lint: LintSettings = LintSettings()) {
 
     private fun finishLowering(p: PreparedCore, fileName: String = "<src>"): CoreProgram {
         var core = Desugar(p.program, p.flat, p.flatVariants).lower()
-        CoreVerifier(core).verify(CoreForm.Surface, "Desugar")
+        if (verify) CoreVerifier(core).verify(CoreForm.Surface, "Desugar")
         // def 的编译期求值：调用点/常量引用替换为字面量；失败转诊断(带位置)。
         val (evaled, evalFailures) = CoreEval(core).evaluate()
         if (evalFailures.isNotEmpty()) {
@@ -200,9 +206,9 @@ class Compiler(val lint: LintSettings = LintSettings()) {
             diagnostics.check()
         }
         core = evaled
-        CoreVerifier(core).verify(CoreForm.Surface, "CoreEval")
+        if (verify) CoreVerifier(core).verify(CoreForm.Surface, "CoreEval")
         // 结构下降与分析由阶段契约驱动；每个 pass 前后都验证对应 CoreForm。
-        core = CorePipeline(p.impls, p.genericConstraints, p.capabilitySets).lower(core)
+        core = CorePipeline(p.impls, p.genericConstraints, p.capabilitySets, verify = verify).lower(core)
         return core
     }
 
@@ -363,7 +369,7 @@ class Compiler(val lint: LintSettings = LintSettings()) {
             Files.writeString(irFile, ir)
             val rtObj = cachedRtObject()
             val proc = ProcessBuilder(
-                "clang", "-std=c11", "-O0", "-Wno-override-module",
+                "clang", "-std=c11", "-O$optLevel", "-Wno-override-module",
                 "-o", output.toString(), irFile.toString(), rtObj.toString(),
             ).inheritIO().start()
             val code = proc.waitFor()
@@ -373,11 +379,12 @@ class Compiler(val lint: LintSettings = LintSettings()) {
         }
     }
 
-    /** rt.o 内容寻址缓存:按 rt.c 的 SHA-256 缓存预编译对象,免每次全量重编。
+    /** rt.o 内容寻址缓存:按 rt.c 内容 + 优化级别缓存预编译对象,免每次全量重编。
      *  缓存根取 XDG_CACHE_HOME(回退 ~/.cache/lumos);miss 时 clang -c 并原子落盘。 */
     internal fun cachedRtObject(): Path {
         val rt = Compiler::class.java.getResource("/runtime/rt.c")!!.readText()
-        val hash = MessageDigest.getInstance("SHA-256").digest(rt.toByteArray()).joinToString("") { "%02x".format(it) }
+        val hashInput = "$rt\u0000-O$optLevel"
+        val hash = MessageDigest.getInstance("SHA-256").digest(hashInput.toByteArray()).joinToString("") { "%02x".format(it) }
         val cacheRoot = run {
             val xdg = System.getenv("XDG_CACHE_HOME")
             if (xdg != null) Path.of(xdg, "lumos", "rt")
@@ -395,7 +402,7 @@ class Compiler(val lint: LintSettings = LintSettings()) {
             rtFile.writeText(rt)
             val tmpObj = tmpDir.resolve("rt.o")
             val proc = ProcessBuilder(
-                "clang", "-std=c11", "-O0", "-Wno-override-module",
+                "clang", "-std=c11", "-O$optLevel", "-Wno-override-module",
                 "-c", "-o", tmpObj.toString(), rtFile.toString(),
             ).redirectErrorStream(true).start()
             val out = proc.inputStream.readBytes().decodeToString()
