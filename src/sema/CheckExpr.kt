@@ -577,7 +577,9 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
                 }
 
                 // 数组视图 [[N]T]:q[y] 选一;常量越界编译期拒绝,变量运行期 trap。
+                // 物理层操作 → @rawmem 能力域门禁(array-semantics.md §2)。
                 recv.elem is SemaType.Array -> {
+                    requireRawmem(expr.span, "数组视图下标(物理连续契约的指针算术)")
                     val arr = recv.elem as SemaType.Array
                     if (arr.dynBound != null) {
                         // 动态界视图:可证明越界(下标与界同源且不可变)编译期点名;

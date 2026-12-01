@@ -509,6 +509,8 @@ internal fun Check.viewCall(expr: CallExpr, args: List<StandardExpr>): SemaType 
         args.forEach { expr(it) }
         return SemaType.Error
     }
+    // 物化是物理层操作 → @rawmem 能力域门禁(array-semantics.md §2)。
+    requireRawmem(expr.span, "view 物化(进入物理连续契约)")
     val src = expr(args[0])
     if (src !is SemaType.Array || src.dynBound != null) {
         diagnostics.error(

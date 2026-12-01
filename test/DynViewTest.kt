@@ -247,7 +247,7 @@ class DynViewTest : LumosTest() {
         val out = runWithHelper(
             """
             @normal ffi act take_buf(n: i32) -> [[n]i32]
-            act main -> i32 {
+            @rawmem act main -> i32 {
                 val v = take_buf(4)
                 print(v[0])
                 print(v[3])

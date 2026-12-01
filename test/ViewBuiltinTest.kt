@@ -22,10 +22,10 @@ class ViewBuiltinTest : LumosTest() {
 
     @Test
     fun viewMaterializesToPhysicalView() {
-        // 物化后可指针算术(视图下标)——零分配路径的元素可读。
+        // 物化后可指针算术(视图下标)——物理层操作需要 @rawmem 域。
         val out = runProgram(
             """
-            act main -> i32 {
+            @rawmem act main -> i32 {
                 var xs = array(4)
                 xs[0] = 10
                 xs[1] = 20
@@ -46,7 +46,7 @@ class ViewBuiltinTest : LumosTest() {
     fun viewBoundLongerThanSourceFails() {
         // 界超过源长度 → rt_view_of_arr 的运行期 trap;编译层通过(运行值由 LlvmEndToEnd 族)。
         val src = """
-            act main -> i32 {
+            @rawmem act main -> i32 {
                 val xs = array(2)
                 val v = view(xs, 5)
                 print(v[0])
@@ -80,6 +80,36 @@ class ViewBuiltinTest : LumosTest() {
             act main -> i32 { return 0 }
             """,
             "不得直接跨 FFI",
+        )
+    }
+
+    @Test
+    fun viewRequiresRawmemDomain() {
+        // 物化是物理层操作——@rawmem 能力域门禁(array-semantics.md §2)。
+        rejects(
+            """
+            act main -> i32 {
+                val xs = array(4)
+                val v = view(xs, 4)
+                return 0
+            }
+            """,
+            "view 物化(进入物理连续契约) 属于 @rawmem 能力域",
+        )
+    }
+
+    @Test
+    fun viewSubscriptRequiresRawmemDomain() {
+        // 视图下标是指针算术(物理连续契约)——@rawmem 域门禁。
+        rejects(
+            """
+            act main -> i32 {
+                val xs = array(4)
+                val v = view(xs, 4)
+                return v[0]
+            }
+            """,
+            "数组视图下标(物理连续契约的指针算术) 属于 @rawmem 能力域",
         )
     }
 
