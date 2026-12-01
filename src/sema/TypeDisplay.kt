@@ -32,6 +32,7 @@ object TypeDisplay {
                 val n = when (val b = t.dynBound!!) {
                     is DynBound.Local -> b.name
                     is DynBound.Ffi -> b.name
+                    DynBound.View -> "n"
                 }
                 "[${n}]${type(t.elem)}"
             }

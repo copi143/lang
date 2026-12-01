@@ -1068,3 +1068,16 @@ void rt_mem_from_arr(unsigned char *dst, Obj *arr) {
     if (!dst || !arr) die("null ffi array view/store");
     memcpy(dst, arr->payload, (size_t)arr->payload_size);
 }
+
+/* 物化:为逻辑数组分配连续物理缓冲(n * elem_bytes 字节)并整体拷出。
+ * view(xs, n) 的实现通道——类型语义的显式逻辑→物理转换(array-semantics.md)。 */
+unsigned char *rt_view_of_arr(Obj *arr, int32_t n, int32_t elem_bytes) {
+    if (!arr) die("null obj");
+    if (n < 0) die("negative view bound");
+    int32_t len = rt_len(arr);
+    if (len < n) die("view bound longer than source array");
+    unsigned char *buf = calloc((size_t)n ? (size_t)n : 1, (size_t)elem_bytes);
+    if (!buf) die("oom");
+    memcpy(buf, arr->payload, (size_t)n * (size_t)elem_bytes);
+    return buf;
+}

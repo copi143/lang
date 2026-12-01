@@ -21,6 +21,7 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
     when (name) {
         "print" -> lowerPrint(args.single())
         "same" -> lowerSame(args)
+        "view" -> lowerView(args)
         "len" -> lowerLen(args.single())
         "keys" -> lowerKeys(args.single())
         "has" -> lowerHas(args)
@@ -203,6 +204,33 @@ private fun CoreToLow.FunctionLowering.lowerArrayNew(arg: CoreExpr, call: CoreCa
     }
     if (lowered.owned) release(lowered.value, ctx.lowTypeOf(arg.type))
     return LV(result, true)
+}
+
+/**
+ * view(xs, n):逻辑→物理的显式物化(array-semantics.md 的唯一通道)。
+ * 标量元素:连续缓冲分配 + payload 整体拷出(rtm(rt_view_of_arr)),
+ * 界按实参 n 冻结;动态数组产动态界胖视图,定长产静态界瘦指针。
+ * 对象元素数组:物化通道 v1 点名(对象槽的连续拷贝涉及 retain 账目)。
+ */
+private fun CoreToLow.FunctionLowering.lowerView(args: List<CoreExpr>): LV {
+    val srcTy = args[0].type as? SemaType.Array
+        ?: error("CoreToLow: view 的接收者不是数组")
+    if (ctx.isObjElem(srcTy.elem)) {
+        error("CoreToLow: view 暂只支持标量元素数组(对象元素的物化涉及 retain 账目,v1 点名)")
+    }
+    val src = lowerExpr(args[0])
+    val n = lowerExpr(args[1])
+    val bytes = ctx.arrayElemBytes(srcTy.elem)
+    val buf = builder.temp(LowType.Ptr(null))
+    callRt(buf, "rt_view_of_arr", listOf(src.value, n.value, LowConstInt(bytes.toLong(), LowI32)))
+    dropOwnedTemp(src, args[0].type)
+    return if (srcTy.size != null) {
+        // 定长:静态界瘦指针。
+        LV(buf, true)
+    } else {
+        // 动态:界冻结进胖视图(构造门禁:负界 trap)。
+        LV(dynViewBuild(buf, n.value), true)
+    }
 }
 
 /** concat(a, b):对象元素逐槽 retain,标量平铺拼接。 */

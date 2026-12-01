@@ -1041,26 +1041,30 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
         }
     }
     val result = sig.ret?.let { builder.temp(it) }
-    // ffi 动态界参数([[n]T] / Addr[[n]T]):ABI 是瘦指针——从实参胖视图取地址
-    // 分量;实参界与长度参数(n 号参数)的适配在边界发运行期 trap
-    // (两端编译期可证的违约已由 Check 点名)。
+    // ffi 视图参数([[n]T]/[[N]T]/Addr[...]):ABI 是瘦指针——实参是胖视图
+    // (动态界/view 物化产物)时取地址分量;静态界实参已是瘦指针直通。
+    // 动态界参数另做界与长度参数的适配(边界运行期 trap;两端编译期
+    // 可证的违约已由 Check 点名)。
     val abiValues = if (sig.ffiPlan == null) {
         argValues
     } else {
         argValues.mapIndexed { i, v ->
-            val boundIdx = sig.ffiPlan.args.getOrNull(i)?.dynViewBound ?: return@mapIndexed v
-            val argArr = args[i].type.viewArray
-                ?: error("CoreToLow: ffi 动态界视图实参错位")
+            val boundIdx = sig.ffiPlan.args.getOrNull(i)?.dynViewBound
+            val argArr = args.getOrNull(i)?.type?.viewArray
+            if (argArr == null) return@mapIndexed v
             val (addr, bound) = if (argArr.dynBound != null) {
+                // 胖视图(动态界/view):取地址分量。
                 dynViewParts(v)
             } else {
                 v to LowConstInt(
-                    (argArr.size ?: error("CoreToLow: ffi 动态界视图实参必须是定长或动态界视图")).toLong(), LowI32
+                    (argArr.size ?: error("CoreToLow: ffi 视图实参必须是定长或动态界视图")).toLong(), LowI32
                 )
             }
-            val nValue = argValues[boundIdx]
-            if (bound !is LowConstInt || nValue !is LowConstInt) {
-                callRt(null, "rt_view_fit_check", listOf(bound, nValue))
+            if (boundIdx != null) {
+                val nValue = argValues[boundIdx]
+                if (bound !is LowConstInt || nValue !is LowConstInt) {
+                    callRt(null, "rt_view_fit_check", listOf(bound, nValue))
+                }
             }
             addr
         }

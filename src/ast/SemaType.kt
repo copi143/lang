@@ -123,6 +123,9 @@ sealed interface DynBound {
 
     /** ffi 签名链接:界与第 index 个参数(名 name)同值;ABI 上是瘦指针加独立长度参数。 */
     data class Ffi(val name: String, val index: Int) : DynBound
+
+    /** view(xs, n) 物化:界是构造位实参 n 的求值值(array-semantics.md 的逻辑→物理通道)。 */
+    object View : DynBound
 }
 
 /**

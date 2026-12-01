@@ -91,6 +91,7 @@ class CoreToLow {
         "rt_new_mixed" to LowType.Func(listOf(LowI32, LowI32, LowI32), LowType.Ptr(null)),
         "rt_new_array" to LowType.Func(listOf(LowI32, LowI32), LowType.Ptr(null)),
         "rt_new_obj_array" to LowType.Func(listOf(LowI32), LowType.Ptr(null)),
+        "rt_view_of_arr" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), LowType.Ptr(null)),
         "rt_retain" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
         "rt_map_new" to LowType.Func(listOf(LowI32, LowI32), LowType.Ptr(null)),
         "rt_map_cow" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),

@@ -539,6 +539,7 @@ internal fun Check.checkDynViewIndex(arr: SemaType.Array, index: StandardExpr, s
     val boundName = when (bound) {
         is DynBound.Local -> bound.name
         is DynBound.Ffi -> bound.name
+        DynBound.View -> "view 界"
     }
     val idxName = (index as? NameExpr)?.name ?: return
     if (idxName != boundName) return

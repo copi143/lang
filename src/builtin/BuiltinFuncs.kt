@@ -65,6 +65,9 @@ object BuiltinFuncs {
         Decl(f(listOf(SemaType.Char), str), path("text.str")),
         Decl(f(listOf(SemaType.Char), SemaType.Bool), path("text.is_ascii"),
             SimpleSpec(listOf(SemaType.Char), SemaType.Bool, "")),
+        // view(xs, n):逻辑→物理的显式物化(array-semantics.md 的唯一通道);
+        // 元素类型随实参流动——特判处理器检查。AnyObj 参数是壳(Check 分派)。
+        Decl(f(listOf(SemaType.AnyObj, i32), SemaType.AnyObj), path("array.view")),
     )
 
     // 三张派生表（name/path 为键）都要求名录内唯一：重复会在 associate/toMap

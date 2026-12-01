@@ -315,6 +315,7 @@ private val builtinCheckHandlers: Map<String, (Check, CallExpr, List<StandardExp
     "keys" to { checker, expr, args, _ -> checker.keysCall(expr, args) },
     "has" to { checker, expr, args, _ -> checker.hasCall(expr, args) },
     "same" to { checker, expr, args, _ -> checker.sameCall(expr, args) },
+    "view" to { checker, expr, args, _ -> checker.viewCall(expr, args) },
 )
 
 internal fun Check.builtinCall(
@@ -502,6 +503,36 @@ internal fun Check.keysCall(expr: CallExpr, args: List<StandardExpr>): SemaType 
 }
 
 /** has(m, k):成员判定(纯读)。 */
+internal fun Check.viewCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
+    if (args.size != 2) {
+        diagnostics.error(Category.Type, expr.span, "view 期望 2 个参数(xs, n)")
+        args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    val src = expr(args[0])
+    if (src !is SemaType.Array || src.dynBound != null) {
+        diagnostics.error(
+            Category.Type, args[0].span,
+            "view 只接受托管数组(逻辑序列;得到 ${TypeDisplay.type(src)})",
+        )
+        return SemaType.Error
+    }
+    // 定长数组:界编译期已知——静态界视图(瘦指针)。
+    // 动态数组:界取实参 n 的运行期值(动态界胖视图)。
+    val n = expr(args[1], expected = SemaType.I32)
+    if (n != SemaType.I32 && n != SemaType.Error) {
+        expect(args[1].span, SemaType.I32, n)
+        return SemaType.Error
+    }
+    val boundTy: SemaType.Array = if (src.size != null) {
+        // 定长数组:静态界视图(瘦指针,无运行期元数据)。
+        SemaType.Array(src.elem, src.size)
+    } else {
+        // 动态数组:物化时界取实参 n 的求值值冻结(DynBound.View)。
+        SemaType.Array(src.elem, null, DynBound.View)
+    }
+    return SemaType.Ptr(boundTy)
+}
 internal fun Check.hasCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
     if (args.size != 2) {
         diagnostics.error(Category.Type, expr.span, "has 期望 2 个参数(m, k)")
@@ -590,19 +621,29 @@ internal fun Check.directCall(
         val access = Access()
         argumentAccess.addLast(access)
         val dynViewArr = paramTy.viewArray
-        if (sym.isFfi && dynViewArr?.dynBound != null) {
-            // ffi 动态界参数:接受同通道([[n]T]↔[[n]T] / Addr[[n]T]↔Addr[[n]T])
-            // 同元素的任意界实参;担保降级([[n]T]→Addr[[n]T])必须显式 bitcast。
-            // 界与长度参数的适配由编译期可证点名 + 运行期 trap 分担。
+        val paramIsView = dynViewArr != null && (paramTy is SemaType.Ptr || paramTy is SemaType.Addr)
+        if (sym.isFfi && paramIsView) {
+            // ffi 视图参数(静态界/动态界):接受同通道([[n]T]↔[[n]T] / Addr↔Addr)
+            // 同元素的任意界实参(动态界/静态界互认);担保降级([[n]T]→Addr[[n]T])
+            // 必须显式 bitcast;界与长度参数的适配由编译期可证点名 + 运行期 trap 分担。
             val (argTy, eff) = probeEffects { expr(arg) }
             argEffectCounts += eff
-            val argArr = argTy.viewArray
-            val sameLane = (paramTy is SemaType.Ptr && argTy is SemaType.Ptr) ||
-                (paramTy is SemaType.Addr && argTy is SemaType.Addr)
-            if (argArr == null || argArr.elem != dynViewArr.elem || !sameLane) {
-                expect(arg.span, paramTy, argTy)
+            // 存储中立纪律:裸托管数组(非视图)不得跨 FFI——点名物化。
+            if (argTy is SemaType.Array && argTy.dynBound == null) {
+                diagnostics.error(
+                    Category.Type, arg.span,
+                    "托管数组(${TypeDisplay.type(argTy)})不得直接跨 FFI(逻辑层不承诺物理连续):" +
+                            "先 view(数组, n) 物化成 [[n]${TypeDisplay.type(argTy.elem)}] 视图再传",
+                )
             } else {
-                checkDynViewFit(dynViewArr, argArr, args, arg.span)
+                val argArr = argTy.viewArray
+                val sameLane = (paramTy is SemaType.Ptr && argTy is SemaType.Ptr) ||
+                    (paramTy is SemaType.Addr && argTy is SemaType.Addr)
+                if (argArr == null || argArr.elem != dynViewArr!!.elem || !sameLane) {
+                    expect(arg.span, paramTy, argTy)
+                } else {
+                    checkDynViewFit(dynViewArr, argArr, args, arg.span)
+                }
             }
         } else {
             val (argTy, eff) = probeEffects { expr(arg, expected = paramTy) }
