@@ -103,6 +103,8 @@ act main -> i32 {
 | [docs/lsp.md](docs/lsp.md) | LSP 服务（lumos-lsp） | 已实现 |
 | [docs/low-level-ast.md](docs/low-level-ast.md) | Low-level AST 设计与实现 | 已实现 |
 | [docs/object-model.md](docs/object-model.md) | 运行时对象模型与所有权 | 已实现 |
+| [docs/mem.md](docs/mem.md) | 内存契约与 @mem 分级 | 部分实现 |
+| [docs/array-semantics.md](docs/array-semantics.md) | 数组语义与存储中立 | 开发阶段 |
 | [docs/result.md](docs/result.md) | or、Result 与 as Result：当前实现 | 已实现 |
 
 ### 开发阶段
