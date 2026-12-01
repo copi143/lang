@@ -201,15 +201,11 @@ internal fun CoreToLow.FunctionLowering.loadCell(
 }
 
 /**
- * 退出路径（return / fail）释放全部活跃帧。
- * 词法帧随后恢复：fallthrough 路径的绑定仍由各块结束负责释放，
- * 两条路径各释放一次，引用计数保持平衡。
+ * 退出路径（return / fail）释放全部活跃帧（等价于 releaseScopesDownTo(0):
+ * 只发释放指令不弹栈——词法帧随后由 fallthrough 路径的各块尾负责释放,
+ * 两条路径各释放一次,引用计数保持平衡）。
  */
-internal fun CoreToLow.FunctionLowering.releaseAllOwned() {
-    val snapshot = ownedScopes.toList()
-    while (ownedScopes.isNotEmpty()) releaseFrame()
-    ownedScopes.addAll(snapshot)
-}
+internal fun CoreToLow.FunctionLowering.releaseAllOwned() = releaseScopesDownTo(0)
 
 /** 非局部出口展开时的 inout 归还：只归还本地引用，不写回调用方（语义由目标帧决定）。 */
 internal fun CoreToLow.FunctionLowering.releaseInoutLocalRefs() {

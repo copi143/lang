@@ -208,7 +208,7 @@ internal fun CoreToLow.FunctionLowering.lowerNonLocalExit(stmt: CoreExitStmt, ta
     val pendingPtr = builder.temp(LowType.Ptr(LowI32))
     builder.emit(LowGep(pendingPtr, nl, listOf(ctx.zeroI32)))
     builder.emit(LowStore(pendingPtr, ctx.oneI32))
-    builder.emit(LowStore(LowGlobalRef("rt_nl_pending", LowType.Ptr(LowI32)), ctx.oneI32))
+    builder.emit(LowStore(ctx.nlPendingGlobal, ctx.oneI32))
     // 本地不提交 inout，归还引用后按零值返回。
     releaseInoutLocalRefs()
     releaseAllOwned()

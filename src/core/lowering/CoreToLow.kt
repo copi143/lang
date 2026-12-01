@@ -20,7 +20,6 @@ import lumos.low.ffiViewLowType
 import lumos.low.ffiAggregateSize
 import lumos.low.ffiLeavesOf
 import lumos.low.ffiClassifyChunks
-import lumos.low.ffiSigPlanOf
 import lumos.low.isFfiAggregate
 import lumos.low.ffiRetLowType
 
@@ -36,6 +35,9 @@ import lumos.low.ffiRetLowType
  * 宽标量 / 窄标量）。运行时对象模型与槽布局见 docs/object-model.md；
  * 文件职责划分见 docs/low-level-ast.md。
  */
+/** 非局部退出的模块级 pending 标志全局名(声明位与所有引用位的单一事实源)。 */
+internal const val NL_PENDING_NAME = "rt_nl_pending"
+
 class CoreToLow {
     internal var tempId = 0
     internal var labelId = 0
@@ -81,7 +83,7 @@ class CoreToLow {
     /** 常用常量与模块级全局引用（不可变 LowValue 可安全共享）。 */
     internal val zeroI32: LowConstInt = LowConstInt(0L, LowI32)
     internal val oneI32: LowConstInt = LowConstInt(1L, LowI32)
-    internal val nlPendingGlobal: LowGlobalRef = LowGlobalRef("rt_nl_pending", LowType.Ptr(LowI32))
+    internal val nlPendingGlobal: LowGlobalRef = LowGlobalRef(NL_PENDING_NAME, LowType.Ptr(LowI32))
 
     /** rt 函数签名表：callRt 按名查表，签名集中一处维护（与 resources/runtime/rt.c 对照）。 */
     internal val rtSigs: Map<String, LowType.Func> = mapOf(
@@ -292,7 +294,7 @@ class CoreToLow {
             LowGlobal(name, LowType.Ptr(null), LowConstStrObj(value))
         }
         if (nlInfo.any) {
-            globals += LowGlobal("rt_nl_pending", LowI32, zeroI32)
+            globals += LowGlobal(NL_PENDING_NAME, LowI32, zeroI32)
         }
         return LowModule(globals = globals, functions = functions + extraFns)
     }
@@ -306,6 +308,13 @@ class CoreToLow {
         lambdaCounter = 0
         adapterCounter = 0
         extraFns.clear()
+        // ffi 布局缓存同属程序级状态:不清则同一实例二次 lower() 会把上一程序的
+        // 布局(按名命中)带给同名不同字段的 ffi struct,静默生成错误布局。
+        ffiLayoutsM.clear()
+        ffiSizesM.clear()
+        ffiAlignsM.clear()
+        ffiTypesM.clear()
+        ffiViewLayoutCache.clear()
     }
 
     /**

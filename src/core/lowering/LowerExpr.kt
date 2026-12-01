@@ -897,17 +897,20 @@ internal fun CoreToLow.FunctionLowering.lowerCall(expr: CoreCallExpr): LV {
     return lowerIndirectCall(expr)
 }
 
-/** UFCS 具名调用：inout 首参直接取绑定槽地址，绝不求值接收者（move 会清空槽）。 */
+/** UFCS 具名调用：inout 首参直接取绑定槽地址，绝不求值接收者（move 会清空槽）。
+ *  值语义的接收者只求值一次,完整 LV(含 owned)交给 lowerNamedCall 做 pend 登记——
+ *  历史上这里先求值取 .value、lowerNamedCall 内又二次求值同一表达式:
+ *  副作用双执行,且第一次求值的 owned 临时丢失(泄漏)。 */
 internal fun CoreToLow.FunctionLowering.lowerUfcsCall(fnName: String, expr: CoreCallExpr): LV {
     val field = expr.callee as CoreFieldExpr
     val first = sigs.getValue(fnName).params.firstOrNull()
-    val recvValue = if (first != null && first.ownership == Ownership.Inout) {
+    val recv = if (first != null && first.ownership == Ownership.Inout) {
         val name = (field.receiver as? CoreNameExpr)?.name ?: error("CoreToLow: inout 接收者必须是绑定")
-        slots.getValue(name)
+        LV(slots.getValue(name), false)
     } else {
-        lowerExpr(field.receiver).value
+        lowerExpr(field.receiver)
     }
-    return lowerNamedCall(fnName, listOf(field.receiver) + expr.args, recvValue)
+    return lowerNamedCall(fnName, listOf(field.receiver) + expr.args, recv)
 }
 
 /** 函数值调用：闭包对象经运行时拆出 fn / env 后间接调用。 */
@@ -948,22 +951,22 @@ internal fun CoreToLow.FunctionLowering.lowerIndirectCall(expr: CoreCallExpr): L
 
 /**
  * 具名函数调用（含 UFCS）。inout 位传绑定槽地址（不求值）；普通位按 borrow ABI，
- * owned 临时在调用完成后释放（Result 走分支释放）。`recvValue` 为 UFCS 预求值的接收者。
+ * owned 临时在调用完成后释放（Result 走分支释放）。`recv` 为 UFCS 预求值的接收者
+ * （完整 LV,pend 登记以它为准,不再二次求值实参表达式）。
  */
 internal fun CoreToLow.FunctionLowering.lowerNamedCall(
     fnName: String,
     args: List<CoreExpr>,
-    recvValue: LowValue? = null,
+    recv: LV? = null,
 ): LV {
     val sig = sigs.getValue(fnName)
     val pend = mutableListOf<Pair<LowValue, SemaType>>()
     // mark 实参编译期擦除（签名已滤，实参同步滤）。
     val args = args.filterNot { it.type is SemaType.Mark }
     val argValues = args.mapIndexed { i, arg ->
-        if (i == 0 && recvValue != null) {
-            val recv = lowerExpr(arg)
+        if (i == 0 && recv != null) {
             if (recv.owned && !ctx.isVoidType(arg.type)) pend += recv.value to arg.type
-            recvValue
+            recv.value
         } else {
             val p = sig.params.getOrNull(i)
             if (p != null && p.ownership == Ownership.Inout) {
