@@ -326,7 +326,8 @@ internal fun CoreToLow.FunctionLowering.dynViewBuild(addr: LowValue, len: LowVal
     return agg
 }
 
-internal fun CoreToLow.FunctionLowering.loadFfiChunk(aggPtr: LowValue, chunk: FfiChunk): LowValue {    return if (chunk.loadAsInt) {
+internal fun CoreToLow.FunctionLowering.loadFfiChunk(aggPtr: LowValue, chunk: FfiChunk): LowValue {
+    return if (chunk.loadAsInt) {
         // 两 float 同块:按 i64 读入后位重解释为 double(寄存器内容与 C ABI 一致)。
         val ip = builder.temp(LowType.Ptr(LowI64))
         builder.emit(LowCast(ip, aggPtr, LowType.Ptr(LowI64), LowCastKind.BitCast))

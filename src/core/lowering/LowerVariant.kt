@@ -99,7 +99,8 @@ internal fun CoreToLow.FunctionLowering.lowerVariantName(expr: CoreFieldExpr, va
     return LV(t, true)
 }
 
-/** tag 读取：Result 读结构体字段 0；flat variant（含表 enum）的值本身就是 tag，直接透传。 */internal fun CoreToLow.FunctionLowering.lowerTag(expr: CoreTagExpr): LV {
+/** tag 读取：Result 读结构体字段 0；flat variant（含表 enum）的值本身就是 tag，直接透传。 */
+internal fun CoreToLow.FunctionLowering.lowerTag(expr: CoreTagExpr): LV {
     val scrutType = expr.value.type
     if (scrutType is SemaType.Or) {
         val value = lowerExpr(expr.value)

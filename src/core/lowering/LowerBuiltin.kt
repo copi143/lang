@@ -174,13 +174,7 @@ private fun CoreToLow.FunctionLowering.lowerLen(arg: CoreExpr): LV {
         return LV(result, false)
     }
     if (arg.type == SemaType.Str) {
-        builder.emit(
-            LowCall(
-                result,
-                LowFuncRef("rt_str_len", LowType.Func(listOf(LowType.Ptr(null)), LowI32)),
-                listOf(lowered.value)
-            ),
-        )
+        callRt(result, "rt_str_len", listOf(lowered.value))
     } else {
         callRt(
             result,

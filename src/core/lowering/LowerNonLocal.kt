@@ -187,7 +187,8 @@ internal fun CoreToLow.FunctionLowering.lowerNonLocalExit(stmt: CoreExitStmt, ta
     if (targetRet != null) {
         val lv = if (value == null || ctx.isVoidType(value.type)) null else lowerExpr(value)
         val stored: LowValue = if (targetRet is LowType.Result) {
-            if (ok && lv != null && ctx.lowTypeOf(value!!.type) == targetRet) {
+            // (lv != null 蕴含 value != null,显式判空只为智能转换生效。)
+            if (ok && lv != null && value != null && ctx.lowTypeOf(value.type) == targetRet) {
                 // 嵌套 Result 透传：borrow 来源槽随后会被释放，NlRet 侧须持一份。
                 if (!lv.owned) retainResult(lv.value, targetRet, value.type as SemaType.Or)
                 lv.value

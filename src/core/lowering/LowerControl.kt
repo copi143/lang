@@ -533,7 +533,8 @@ internal fun CoreToLow.FunctionLowering.lowerExit(stmt: CoreExitStmt) {
         val lv = if (value == null || ctx.isVoidType(value.type)) null else lowerExpr(value)
         // `return g()` 且 g 也返回同类型 Result 时，直接返回已有 Result；
         // 此时 var 写回按 Result 实际 tag 决定（err 回滚），不是按语句效果。
-        if (stmt.effect == ExitEffect.Success && lv != null && ctx.lowTypeOf(value!!.type) == resultType) {
+        // (lv != null 蕴含 value != null,显式判空只为智能转换生效。)
+        if (stmt.effect == ExitEffect.Success && lv != null && value != null && ctx.lowTypeOf(value.type) == resultType) {
             val orTy = value.type as? SemaType.Or
             if (!lv.owned && orTy != null) retainResult(lv.value, resultType, orTy)
             // 无 inout 参数时写回是空操作：保持直接返回（无 tag 拆装的透传形态）。

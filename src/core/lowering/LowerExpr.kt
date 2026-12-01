@@ -256,15 +256,18 @@ internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
     return out
 }
 
-/**
- * 下标读取：数组走 rt_array_slot（边界检查）+ 类型化 load，string 走 rt_str_at（标量序）。
- */
+/** 键盒 kind 编码:与 resources/runtime/rt.c 的 rt_map_box_i 协议一一对应。 */
+private const val BOX_KIND_BOOL = 0L
+private const val BOX_KIND_CHAR = 1L
+private const val BOX_KIND_INT = 2L
+private const val BOX_KIND_UINT = 3L
+
 /** 键盒化:标量按 kind/width 进盒(i64 位型传递);string 装引用。浮点键已在 Check 拒绝。 */
 internal fun CoreToLow.FunctionLowering.boxKey(lv: LV, keySema: SemaType): LV {
     val owned = lv.owned
     val box: LV = when (keySema) {
         is SemaType.Bits -> {
-            val kind = if (keySema.arith == NumArith.Unsigned) 3 else 2
+            val kind = if (keySema.arith == NumArith.Unsigned) BOX_KIND_UINT else BOX_KIND_INT
             val w64 = when {
                 keySema.width == 64 -> lv.value
                 keySema.arith == NumArith.Unsigned -> {
@@ -280,7 +283,7 @@ internal fun CoreToLow.FunctionLowering.boxKey(lv: LV, keySema: SemaType): LV {
                 }
             }
             val t = builder.temp(objPtr)
-            callRt(t, "rt_map_box_i", listOf(LowConstInt(kind.toLong(), LowI32), LowConstInt(keySema.width.toLong(), LowI32), w64))
+            callRt(t, "rt_map_box_i", listOf(LowConstInt(kind, LowI32), LowConstInt(keySema.width.toLong(), LowI32), w64))
             LV(t, true)
         }
 
@@ -288,7 +291,7 @@ internal fun CoreToLow.FunctionLowering.boxKey(lv: LV, keySema: SemaType): LV {
             val b64 = builder.temp(LowI64)
             builder.emit(LowCast(b64, lv.value, LowI64, LowCastKind.ZExt))
             val t = builder.temp(objPtr)
-            callRt(t, "rt_map_box_i", listOf(LowConstInt(0L, LowI32), LowConstInt(8L, LowI32), b64))
+            callRt(t, "rt_map_box_i", listOf(LowConstInt(BOX_KIND_BOOL, LowI32), LowConstInt(8L, LowI32), b64))
             LV(t, true)
         }
 
@@ -296,7 +299,7 @@ internal fun CoreToLow.FunctionLowering.boxKey(lv: LV, keySema: SemaType): LV {
             val c64 = builder.temp(LowI64)
             builder.emit(LowCast(c64, lv.value, LowI64, LowCastKind.ZExt))
             val t = builder.temp(objPtr)
-            callRt(t, "rt_map_box_i", listOf(LowConstInt(1L, LowI32), LowConstInt(32L, LowI32), c64))
+            callRt(t, "rt_map_box_i", listOf(LowConstInt(BOX_KIND_CHAR, LowI32), LowConstInt(32L, LowI32), c64))
             LV(t, true)
         }
 
@@ -346,6 +349,7 @@ internal fun CoreToLow.FunctionLowering.lowerMapLit(expr: CoreMapLit): LV {
     return LV(cur, true)
 }
 
+/** 下标读取：数组走 rt_array_slot（边界检查）+ 类型化 load，string 走 rt_str_at（标量序）。 */
 internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
     val recvTy = expr.receiver.type
     // 括号律选一:指针域与身份域句柄。
@@ -641,6 +645,28 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
     BinOp.And, BinOp.Or -> lowerShortCircuit(expr)
 }
 
+/**
+ * 数值低层表示间的 cast 指令选择(唯一真源):Int↔Int 按宽度扩/截,
+ * Int↔Float 按源/目标符号性选 S/U,Float↔Float 按宽度扩/舍。
+ * 同型(含同宽整数——LowType 不带符号)不在此分派,调用方须先判 fromTy == toTy;
+ * 同宽异符号整数的位模式直译见 [plainCastKind](as? 通道)。
+ */
+internal fun numericCastKind(fromSema: SemaType, toSema: SemaType, fromTy: LowType, toTy: LowType): LowCastKind? = when {
+    fromTy is LowType.Int && toTy is LowType.Int ->
+        if (fromTy.width < toTy.width) LowCastKind.ext(fromSema.signedness) else LowCastKind.Trunc
+
+    fromTy is LowType.Int && toTy is LowType.Float ->
+        if (fromSema.isUnsignedInt) LowCastKind.UIToFP else LowCastKind.SIToFP
+
+    fromTy is LowType.Float && toTy is LowType.Int ->
+        if (toSema.isUnsignedInt) LowCastKind.FPToUI else LowCastKind.FPToSI
+
+    fromTy is LowType.Float && toTy is LowType.Float ->
+        if (fromTy.width < toTy.width) LowCastKind.FpExt else LowCastKind.FpTrunc
+
+    else -> null
+}
+
 /** 数值操作数按比较提升类型对齐（共享的 promoteCompare 决定目标；u8 无符号 zext）。 */
 internal fun CoreToLow.FunctionLowering.convertNumeric(
     v: LowValue,
@@ -649,19 +675,10 @@ internal fun CoreToLow.FunctionLowering.convertNumeric(
 ): LowValue {
     if (from == to) return v
     val toTy = ctx.lowTypeOf(to)
-    val kind = when (val fromTy = ctx.lowTypeOf(from)) {
-        toTy -> return v
-
-        is LowType.Int if toTy is LowType.Int -> if (fromTy.width < toTy.width) {
-            LowCastKind.ext(from.signedness)
-        } else {
-            LowCastKind.Trunc
-        }
-
-        is LowType.Int if toTy is LowType.Float -> if (from.isUnsignedInt) LowCastKind.UIToFP else LowCastKind.SIToFP
-        is LowType.Float if toTy is LowType.Float -> if (fromTy.width < toTy.width) LowCastKind.FpExt else LowCastKind.FpTrunc
-        else -> error("CoreToLow: 不支持的比较提升 $from -> $to")
-    }
+    val fromTy = ctx.lowTypeOf(from)
+    if (fromTy == toTy) return v
+    val kind = numericCastKind(from, to, fromTy, toTy)
+        ?: error("CoreToLow: 不支持的比较提升 $from -> $to")
     val result = builder.temp(toTy)
     builder.emit(LowCast(result, v, toTy, kind))
     return result
@@ -1091,30 +1108,21 @@ internal fun CoreToLow.FunctionLowering.lowerCast(expr: CoreCastExpr): LV {
     // 指针转换：都是 opaque pointer (64 位)
     if (fromSema is SemaType.Ptr || fromSema is SemaType.Addr || toSema is SemaType.Ptr || toSema is SemaType.Addr) {
         val result = builder.temp(to)
+        val fromIsPtr = fromSema is SemaType.Ptr || fromSema is SemaType.Addr
+        val toIsPtr = toSema is SemaType.Ptr || toSema is SemaType.Addr
+        val fromIsI64 = (ctx.lowTypeOf(fromSema) as? LowType.Int)?.width == 64
         val kind = when {
-            (fromSema is SemaType.Ptr || fromSema is SemaType.Addr) && (to is LowType.Int && to.width == 64) ->
-                LowCastKind.PtrToInt
-            (ctx.lowTypeOf(fromSema) is LowType.Int && (ctx.lowTypeOf(fromSema) as LowType.Int).width == 64 && (toSema is SemaType.Ptr || toSema is SemaType.Addr)) ->
-                LowCastKind.IntToPtr
+            fromIsPtr && (to as? LowType.Int)?.width == 64 -> LowCastKind.PtrToInt
+            fromIsI64 && toIsPtr -> LowCastKind.IntToPtr
             else -> LowCastKind.BitCast
         }
         builder.emit(LowCast(result, inner.value, to, kind))
         return LV(result, false)
     }
-    val kind = when (val from = ctx.lowTypeOf(expr.inner.type)) {
-        to -> return inner
-
-        is LowType.Int if to is LowType.Int -> if (from.width < to.width) {
-            LowCastKind.ext(expr.inner.type.signedness)
-        } else {
-            LowCastKind.Trunc
-        }
-
-        is LowType.Int if to is LowType.Float -> if (expr.inner.type.isUnsignedInt) LowCastKind.UIToFP else LowCastKind.SIToFP
-        is LowType.Float if to is LowType.Int -> if (expr.type.isUnsignedInt) LowCastKind.FPToUI else LowCastKind.FPToSI
-        is LowType.Float if to is LowType.Float -> if (from.width < to.width) LowCastKind.FpExt else LowCastKind.FpTrunc
-        else -> error("CoreToLow: 不支持的转换 ${expr.inner.type} -> ${expr.type}")
-    }
+    val from = ctx.lowTypeOf(fromSema)
+    if (from == to) return inner
+    val kind = numericCastKind(fromSema, toSema, from, to)
+        ?: error("CoreToLow: 不支持的转换 $fromSema -> $toSema")
     val result = builder.temp(to)
     builder.emit(LowCast(result, inner.value, to, kind))
     return LV(result, false)
@@ -1181,7 +1189,8 @@ internal fun CoreToLow.FunctionLowering.lowerFallibleCast(expr: CoreCastExpr): L
     return LV(result, true)
 }
 
-/** 不可失败转换的指令选择(宽度与符号;与 lowerCast 的类型对规则一致)。 */
+/** 不可失败转换的指令选择(宽度与符号;同宽整数位模式直译 BitCast。
+ *  与 [numericCastKind] 的差异仅在同宽分支——那里见不到同宽(LowType 相等即早退)。 */
 internal fun plainCastKind(src: SemaType.Bits, dst: SemaType.Bits): LowCastKind = when {
     src.width < dst.width -> LowCastKind.ext(src.signedness)
 
