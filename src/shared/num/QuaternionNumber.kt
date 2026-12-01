@@ -1,4 +1,4 @@
-package lumos.shared
+package lumos.shared.num
 
 /**
  * 四元数(r + i + j + k,分量是精确有理数)。加減与数乘;

@@ -7,8 +7,8 @@ import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.Span
 import lumos.shared.CharLiterals
-import lumos.shared.NumberLiterals
-import lumos.shared.NumLit
+import lumos.shared.num.NumberLiterals
+import lumos.shared.num.NumLit
 import lumos.shared.ParsedNumber
 import org.antlr.v4.runtime.ParserRuleContext
 import org.antlr.v4.runtime.Token

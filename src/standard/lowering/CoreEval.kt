@@ -3,7 +3,7 @@ package lumos.standard.lowering
 import lumos.ast.*
 import lumos.ast.core.*
 import lumos.core.passes.CoreRewrite
-import lumos.shared.RationalNumber
+import lumos.shared.num.RationalNumber
 import lumos.core.passes.CoreWalk
 import lumos.shared.diag.Span
 import lumos.standard.ast.BoolLit

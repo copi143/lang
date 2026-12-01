@@ -5,7 +5,7 @@ package lumos.standard.ast
 import java.math.BigInteger
 
 import lumos.ast.*
-import lumos.shared.RationalNumber
+import lumos.shared.num.RationalNumber
 import lumos.shared.diag.Span
 
 sealed interface StandardNode : Node

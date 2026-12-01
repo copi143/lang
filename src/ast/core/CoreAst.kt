@@ -3,7 +3,7 @@ package lumos.ast.core
 import java.math.BigInteger
 
 import lumos.ast.*
-import lumos.shared.RationalNumber
+import lumos.shared.num.RationalNumber
 import lumos.shared.diag.Span
 
 /**

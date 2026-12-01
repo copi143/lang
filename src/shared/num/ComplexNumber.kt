@@ -1,4 +1,4 @@
-package lumos.shared
+package lumos.shared.num
 
 /**
  * 复数(a + bi,分量是精确有理数):加减乘除、共轭与模的平方。

@@ -1,8 +1,8 @@
 package lumos
 
-import lumos.shared.ComplexNumber
-import lumos.shared.QuaternionNumber
-import lumos.shared.RationalNumber
+import lumos.shared.num.ComplexNumber
+import lumos.shared.num.QuaternionNumber
+import lumos.shared.num.RationalNumber
 import java.math.BigInteger
 import kotlin.test.*
 

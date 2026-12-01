@@ -1,4 +1,4 @@
-package lumos.shared
+package lumos.shared.num
 
 import java.math.BigDecimal
 import java.math.BigInteger
