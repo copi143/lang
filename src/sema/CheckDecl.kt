@@ -595,10 +595,9 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
                     Category.Syntax, a.span,
                     "@mem 需要级别参数:@mem(local)",
                 )
-                "stack" -> diagnostics.error(
-                    Category.Unimplemented, a.span,
-                    "@mem(stack)(L1:纯栈值函数)尚未实施",
-                )
+                "stack" -> {
+                    // L1:纯栈值函数,已实施(签名强制 flat,体内零堆)。
+                }
                 "region" -> diagnostics.error(
                     Category.Unimplemented, a.span,
                     "@mem(region)(L3:函数域替代栈)尚未实施",

@@ -936,36 +936,34 @@ internal fun CoreToLow.FunctionLowering.lowerUfcsCall(fnName: String, expr: Core
 }
 
 /**
- * flat 版本调用(F3):struct 实参(Versionize 判定的栈化名)从其栈槽逐字段
- * load 直传 f$flat——零分配零装箱;其余标量实参照常求值。防御:struct 实参
- * 形态不符(非栈名)时回退原版调用(语义等价路径)。
+ * flat 版本调用(F3):struct 实参(栈化名或任意堆/表达式形态——L1 的
+ * 任意上下文调用)从值/对象统一经 objFieldSlot 拆字段直传 f$flat——零
+ * 分配零装箱;其余标量实参照常求值。堆实参按读字段传值(borrow,读后
+ * dropOwnedTemp 归还 owned 临时)。
  */
 internal fun CoreToLow.FunctionLowering.lowerFlatCall(fnName: String, expr: CoreCallExpr): LV {
-    val flatIdx = ctx.flatFuns.getValue(fnName)
+    val flatIdxs = ctx.flatFuns.getValue(fnName).toSet()
     val coreFun = ctx.funByName.getValue(fnName)
     val flatSig = ctx.flatSigs.getValue(fnName)
     val args = expr.args.filterNot { it.type is SemaType.Mark }
-    val structArg = args.getOrNull(flatIdx)
-    val structSlot = (structArg as? CoreNameExpr)?.name?.let { slots[it] }
-    if (structSlot == null || (structArg as CoreNameExpr).name !in stackSlots) {
-        // 防御回退:形态不符走原版(装箱/Obj 路径)。
-        return lowerNamedCall(fnName, args)
-    }
-    val decl = ctx.structDecls.getValue((coreFun.params[flatIdx].type as SemaType.Struct).name)
-    val fieldSlots = ctx.structFieldSlots.getValue((coreFun.params[flatIdx].type as SemaType.Struct).name)
 
     val argValues = mutableListOf<LowValue>()
-    var flatIdxSeen = false
     args.forEachIndexed { i, arg ->
-        if (i == flatIdx) {
-            // struct 位:栈槽逐字段 load(零装箱)。
+        if (i in flatIdxs) {
+            // struct 位(可能多个):统一经 lowerExpr(栈名→栈槽/堆句柄/表达式)
+            // 拆字段传值。
+            val structSema = coreFun.params[i].type as SemaType.Struct
+            val decl = ctx.structDecls.getValue(structSema.name)
+            val fieldSlots = ctx.structFieldSlots.getValue(structSema.name)
+            val v = lowerExpr(arg)
             decl.fields.forEachIndexed { fi, f ->
                 val ty = ctx.lowTypeOf(f.sema ?: SemaType.Unit)
-                val v = builder.temp(ty)
-                builder.emit(LowLoad(v, objFieldSlot(structSlot, fieldSlots[fi].offset), ty, align = fieldSlots[fi].align))
-                argValues += v
+                val fv = builder.temp(ty)
+                builder.emit(LowLoad(fv, objFieldSlot(v.value, fieldSlots[fi].offset), ty, align = fieldSlots[fi].align))
+                argValues += fv
             }
-            flatIdxSeen = true
+            // 堆实参(borrow 读字段)的 owned 临时归还;栈名 owned=false 无动作。
+            dropOwnedTemp(v, arg.type)
         } else {
             argValues += lowerExpr(arg).value
         }

@@ -22,12 +22,12 @@ data class CoreProgram(
     /** 程序级调用事实(F2 IPO 基建;BuildCallGraph pass 填充,F3/F4 消费)。 */
     val callFacts: CallFacts? = null,
     /**
-     * flat 版本计划(F3,Versionize pass 填充):函数名 → struct 参数的下标。
-     * CoreToLow 为这些函数额外产生 f$flat 版本(该参数拆字段传递);
-     * flatCallee 标记的调用点分派到 flat 版。v1:恰一个可拆 struct 参数、
-     * 其余全标量、使用画像全 FIELD_READ/DROPPED。
+     * flat 版本计划(F3,Versionize pass 填充):函数名 → struct 参数下标集
+     * (收益驱动恒单元素;@mem(stack) 的 L1 语义允许多聚合全拆)。CoreToLow
+     * 为这些函数额外产生 f$flat 版本(聚合参数拆字段传递);
+     * flatCallee 标记的调用点分派到 flat 版。
      */
-    val flatFuns: Map<String, Int> = emptyMap(),
+    val flatFuns: Map<String, List<Int>> = emptyMap(),
 )
 
 /** 所有权决策记录:hover 显示与 -Xdump-ownership 的数据源。 */
@@ -91,6 +91,9 @@ data class CoreFunction(
     val isRuntime: Boolean = false,
     /** @mem(local) 的 L2 内存契约(Desugar 从 FunDecl 穿入;NoHeap pass 验证)。 */
     val memLocal: Boolean = false,
+    /** @mem(stack) 的 L1 内存契约(Desugar 从 FunDecl 穿入;签名强制 flat,
+     *  无 Obj 版;NoHeap pass 验证签名与体内)。 */
+    val memStack: Boolean = false,
     /** env 依赖集(Desugar 从 FunDecl 穿入;参数已含 env 尾参,本字段供
      *  单态化给实例调用符号回填 envDeps、调用点域推断剥 env 尾参)。 */
     val envDeps: List<lumos.ast.EnvDep> = emptyList(),

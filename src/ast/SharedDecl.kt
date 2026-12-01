@@ -69,6 +69,10 @@ data class FunDecl(
     /** `@mem(local)`:L2 内存契约——参数可借堆上对象,函数内新产生的一切
      *  在栈上(分配可达性由 NoHeap pass 编译期验证;违反形态点名)。 */
     val memLocal: Boolean = false,
+    /** `@mem(stack)`:L1 内存契约——纯栈值函数。参数按值(聚合强制 flat
+     *  ABI,堆引用类型参数点名拒绝),返回限标量,函数体内零堆访问零分配
+     *  ——flat 版是唯一产物(不产 Obj 版,函数值语境点名拒绝)。 */
+    val memStack: Boolean = false,
     val returnType: TypeAst?,
     val body: Block,
     override val span: Span,

@@ -114,6 +114,7 @@ class Desugar(
                 isVariadic = decl.isFfi && decl.variadic != VariadicSpec.None,
                 isRuntime = decl.isRuntime,
                 memLocal = decl.memLocal,
+                memStack = decl.memStack,
                 envDeps = decl.envDeps,
             )
         }

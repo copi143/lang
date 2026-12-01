@@ -257,7 +257,7 @@ class CoreToLow {
     internal var funByName: Map<String, CoreFunction> = emptyMap()
 
     /** F3 flat 版本计划(函数名 → struct 参数下标;Versionize 决策,lower() 接收)。 */
-    internal var flatFuns: Map<String, Int> = emptyMap()
+    internal var flatFuns: Map<String, List<Int>> = emptyMap()
 
     /** flat 版本的 Low 签名(函数名 → Sig;lower() 按 flatSignature 构建)。 */
     internal val flatSigs = mutableMapOf<String, Sig>()
@@ -298,8 +298,11 @@ class CoreToLow {
         program.flatFuns.keys.forEach { name ->
             flatSigs[name] = flatSignature(funByName.getValue(name), program.flatFuns.getValue(name))
         }
-        val functions = program.functions.map { lowerFunction(it, sigs) } +
-                program.flatFuns.keys.map { name ->
+        val functions = program.functions.mapNotNull { fn ->
+            // @mem(stack)(L1):flat 是唯一 ABI 形态——不产 Obj 版
+            // (签名与体内零堆已由 NoHeap 验证;函数值语境被点名拒绝)。
+            if (fn.memStack) null else lowerFunction(fn, sigs)
+        } + program.flatFuns.keys.map { name ->
                     lowerFunctionFlat(funByName.getValue(name), sigs)
                 }
         val globals = mutableListOf<LowGlobal>()
@@ -746,10 +749,10 @@ class CoreToLow {
     }
 
     /** flat 签名:struct 参数(index)展开为字段标量参数,其余照常。 */
-    private fun flatSignature(coreFun: CoreFunction, structIdx: Int): Sig {
+    private fun flatSignature(coreFun: CoreFunction, structIdxs: List<Int>): Sig {
         val params = mutableListOf<LowParam>()
         coreFun.params.forEachIndexed { i, param ->
-            if (i == structIdx) {
+            if (i in structIdxs) {
                 val decl = structDecls.getValue((param.type as SemaType.Struct).name)
                 decl.fields.forEachIndexed { fi, f ->
                     params += LowParam(
@@ -777,12 +780,13 @@ class CoreToLow {
      * **栈化栈槽**([i128 伪头, 原布局]——P1a/P2 机制整体复用:体内的 p.x 读
      * 走 lowerName 栈分支 + GEP),其余参数常规 alloca。函数体下降与原版
      * 完全一致(零体改写)——flat 版与原版的语义等价性由此构造(字段值拷贝)。
+     * 多聚合参数(@mem(stack) 的 L1 语义)全拆。
      */
     private fun lowerFunctionFlat(coreFun: CoreFunction, sigs: Map<String, Sig>): LowFunction {
-        val structIdx = flatFuns.getValue(coreFun.name)
+        val structIdxs = flatFuns.getValue(coreFun.name)
         val sig = flatSigs.getValue(coreFun.name)
         val lowering = FunctionLowering(coreFun, sigs)
-        return lowering.runFlat(sig, structIdx)
+        return lowering.runFlat(sig, structIdxs)
     }
 
     internal inner class FunctionLowering(
@@ -847,14 +851,15 @@ class CoreToLow {
          * flat 版本的 run(f$flat):prologue 用栈槽组装(struct 参数从展开的
          * 字段参数直存伪头槽,进 stackSlots——体内字段读写复用 P1a/P2 机制),
          * 其余参数常规 alloca(Low 层索引按展开偏移)。体下降/收尾与 run 一致。
+         * structIdxs 多聚合全拆(@mem(stack) 的 L1 语义)。
          */
-        fun runFlat(sig: Sig, structIdx: Int): LowFunction {
+        fun runFlat(sig: Sig, structIdxs: List<Int>): LowFunction {
             this.sig = sig
             val flatName = "${coreFun!!.name}\$flat"
             builder.position(builder.newLabel("entry"))
             var lowIdx = 0
             coreFun.params.forEachIndexed { coreIdx, param ->
-                if (coreIdx == structIdx) {
+                if (coreIdx in structIdxs) {
                     // 栈槽组装:flat 字段参数 → [i128 伪头, 原布局] 直存。
                     val structSema = param.type as SemaType.Struct
                     val decl = ctx.structDecls.getValue(structSema.name)

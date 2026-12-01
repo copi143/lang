@@ -35,18 +35,59 @@ import lumos.shared.diag.Span
 class NoHeap(private val program: CoreProgram) {
 
     fun lower(): CoreProgram {
-        val locals = program.functions.filter { it.memLocal }
+        val locals = program.functions.filter { it.memLocal || it.memStack }
         if (locals.isEmpty()) return program
         val facts = program.callFacts
             ?: throw InternalCompilerError(
                 stage = "NoHeap", invariant = "call-facts-present",
                 span = Span.none,
-                detail = "@mem(local) 需要 CallGraph 先行(管线顺序:CallGraph → Versionize → NoHeap)",
+                detail = "@mem 契约需要 CallGraph 先行(管线顺序:CallGraph → Versionize → NoHeap)",
             )
 
         val violations = mutableListOf<Pair<Span, String>>()
         fun fail(span: Span, msg: String) {
             violations += span to msg
+        }
+
+        // @mem(stack)(L1)的签名契约:参数全标量或可拆聚合(多聚合全拆),
+        // 返回限标量——flat ABI 是唯一产物,函数体内不知道堆。
+        for (fn in locals.filter { it.memStack }) {
+            val flatIdxs = program.flatFuns[fn.name] ?: emptyList()
+            fn.params.forEachIndexed { i, p ->
+                if (p.type.isObjTypeish && p.type !is SemaType.Struct) {
+                    fail(fn.body.span, "@mem(stack):函数 ${fn.name} 的参数 ${p.name} 是堆上引用类型(L1 参数必须按值)")
+                }
+                if (p.type is SemaType.Struct && i !in flatIdxs) {
+                    fail(fn.body.span, "@mem(stack):函数 ${fn.name} 的聚合参数 ${p.name} 无法拆值传递(含对象字段/含 lambda/写回参数)")
+                }
+            }
+            val ret = fn.retType
+            if (ret != null && ret.isObjTypeish) {
+                fail(fn.body.span, "@mem(stack):函数 ${fn.name} 的返回类型必须标量(聚合返回的按值 ABI 未实施)")
+            }
+            // L1 函数不能作为函数值(flat 是唯一产物,无 Obj 版)。
+            // 值位使用(非 callee 位)的 memStack 函数名点名。
+            val calleeUses = mutableSetOf<CoreNameExpr>()
+            for (caller in program.functions) {
+                object : CoreWalk() {
+                    override fun walkExpr(expr: CoreExpr) {
+                        if (expr is CoreCallExpr && expr.callee is CoreNameExpr) {
+                            calleeUses.add(expr.callee as CoreNameExpr)
+                        }
+                        super.walkExpr(expr)
+                    }
+                }.walkBlock(caller.body)
+            }
+            for (caller in program.functions) {
+                object : CoreWalk() {
+                    override fun walkExpr(expr: CoreExpr) {
+                        if (expr is CoreNameExpr && expr.name == fn.name && expr !in calleeUses) {
+                            fail(expr.span, "@mem(stack):函数 ${fn.name} 不能作为函数值(flat 是唯一 ABI 形态)")
+                        }
+                        super.walkExpr(expr)
+                    }
+                }.walkBlock(caller.body)
+            }
         }
 
         val flatFuns = program.flatFuns.toMutableMap()
@@ -67,7 +108,7 @@ class NoHeap(private val program: CoreProgram) {
                                     .firstOrNull { it.name == callee.name }
                                     ?.let { Versionize(program).flatCandidate(it, facts) }
                                 if (candidate != null) {
-                                    flatFuns[callee.name] = candidate
+                                    flatFuns[callee.name] = listOf(candidate)
                                     expr.flatCallee = true
                                 } else {
                                     fail(
@@ -127,7 +168,7 @@ class NoHeap(private val program: CoreProgram) {
 
     private fun verifyNoHeap(
         fn: CoreFunction,
-        flatFuns: Map<String, Int>,
+        flatFuns: Map<String, List<Int>>,
         visited: MutableSet<String>,
         fail: (Span, String) -> Unit,
     ) {

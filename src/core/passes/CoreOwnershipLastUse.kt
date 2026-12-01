@@ -496,7 +496,9 @@ internal fun CoreOwnership.luCallB(e: CoreCallExpr) {
         args.forEach { luExprB(it) }
         return
     }
-    projectRuntimeArguments(fn, args, "CoreLastUse").forEach { runtimeArg ->
+    projectRuntimeArguments(fn, args, "CoreLastUse").asReversed().forEach { runtimeArg ->
+        // 后向活性:实参逆序处理——后面的实参先把活性加进 live,前面的
+        // 同名实参才不会被误判为末次使用而 move(dot(s, s) 的第一个 s)。
         if (runtimeArg.param.kind == BindKind.Val) luMoveCheck(runtimeArg.expr)
         luExprB(runtimeArg.expr)
     }

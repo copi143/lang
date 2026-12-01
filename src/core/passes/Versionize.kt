@@ -32,13 +32,34 @@ class Versionize(private val program: CoreProgram) {
 
     fun lower(): CoreProgram {
         val facts = program.callFacts ?: return program
-        val flatFuns = linkedMapOf<String, Int>()
+        val flatFuns = linkedMapOf<String, List<Int>>()
         val flatCalls = java.util.Collections.newSetFromMap(
             java.util.IdentityHashMap<CoreCallExpr, Boolean>()
         )
 
         for (fn in program.functions) {
-            val structIdx = flatCandidate(fn, facts) ?: continue
+            val idxs = flatCandidateIdxs(fn, facts)
+            // @mem(stack)(L1):签名强制 flat——无条件进计划(多聚合全拆),
+            // 所有调用点(任意实参形态)走 flat;堆实参由调用侧拆字段传值。
+            if (fn.memStack && idxs.isNotEmpty()) {
+                flatFuns[fn.name] = idxs
+                for (caller in program.functions) {
+                    object : CoreWalk() {
+                        override fun walkExpr(expr: CoreExpr) {
+                            if (expr is CoreCallExpr) {
+                                val callee = (expr.callee as? CoreNameExpr)?.symbol
+                                if (callee is FunSymbol && callee.name == fn.name) {
+                                    flatCalls.add(expr)
+                                }
+                            }
+                            super.walkExpr(expr)
+                        }
+                    }.walkBlock(caller.body)
+                }
+                continue
+            }
+            // 收益驱动 v1:恰一个可拆聚合(签名膨胀控制)。
+            val structIdx = idxs.singleOrNull() ?: continue
             // 扫描全部函数体内的调用点:该函数该参数位的实参是栈化名 → flat。
             var anyFlat = false
             for (caller in program.functions) {
@@ -58,7 +79,7 @@ class Versionize(private val program: CoreProgram) {
                     }
                 }.walkBlock(caller.body)
             }
-            if (anyFlat) flatFuns[fn.name] = structIdx
+            if (anyFlat) flatFuns[fn.name] = listOf(structIdx)
         }
 
         flatCalls.forEach { it.flatCallee = true }
@@ -66,9 +87,16 @@ class Versionize(private val program: CoreProgram) {
         return program.copy(flatFuns = flatFuns)
     }
 
-    /** v1 候选条件;不满足返回 null。Versionize 与 NoHeap(约束驱动 flat)共用。 */
-    internal fun flatCandidate(fn: CoreFunction, facts: CallFacts): Int? {
-        if (fn.isFfi || '$' in fn.name) return null
+    /** 收益驱动 v1 候选(恰一个可拆聚合);NoHeap(约束驱动)共用。 */
+    internal fun flatCandidate(fn: CoreFunction, facts: CallFacts): Int? =
+        flatCandidateIdxs(fn, facts).singleOrNull()
+
+    /** 可拆聚合参数下标集:收益驱动限单聚合;@mem(stack) 允许多聚合全拆。
+     *  条件(每个聚合):全标量字段、非 identity、非 ffi、≤4 字段、
+     *  使用画像 ⊆ {FIELD_READ, DROPPED}。函数级:全 Val 参数、
+     *  非聚合参数全标量、无 lambda、非 ffi、非编译器生成名。 */
+    internal fun flatCandidateIdxs(fn: CoreFunction, facts: CallFacts): List<Int> {
+        if (fn.isFfi || '$' in fn.name) return emptyList()
         // lambda 体(NL/捕获)v1 排除。
         var hasLambda = false
         object : CoreWalk() {
@@ -77,33 +105,35 @@ class Versionize(private val program: CoreProgram) {
                 super.walkExpr(expr)
             }
         }.walkBlock(fn.body)
-        if (hasLambda) return null
-
-        val structIdxs = fn.params.filter { it.type is SemaType.Struct }
-        if (structIdxs.size != 1) return null
-        val idx = fn.params.indexOfFirst { it.type is SemaType.Struct }
-        val structParam = fn.params[idx]
+        if (hasLambda) return emptyList()
 
         // 全 Val(拆字段后无写回通道)。
-        if (fn.params.any { it.kind != BindKind.Val }) return null
-        // 其余参数全标量。
-        if (fn.params.withIndex().any { (i, p) -> i != idx && p.type.isObjTypeish }) return null
+        if (fn.params.any { it.kind != BindKind.Val }) return emptyList()
+        // 聚合参数与标量参数的分界。
+        val idxs = mutableListOf<Int>()
+        fn.params.forEachIndexed { i, p ->
+            if (p.type is SemaType.Struct) idxs += i
+            else if (p.type.isObjTypeish) return emptyList()
+        }
+        if (idxs.isEmpty()) return emptyList()
 
-        // struct 可拆:全标量字段、非 identity、非 ffi。
-        val decl = program.decls.filterIsInstance<StructDecl>().firstOrNull { it.name == (structParam.type as SemaType.Struct).name }
-            ?: return null
-        if (decl.fields.isEmpty() || decl.fields.any { f ->
-                val s = f.sema ?: SemaType.Unit
-                s.isObjTypeish || s is SemaType.FfiStruct
-            }) return null
-        // v1 flat 版字段数上限(签名膨胀控制)。
-        if (decl.fields.size > 4) return null
-
-        // 使用画像:全 FIELD_READ/DROPPED。
-        val uses = facts.paramUses[fn.name]?.getOrNull(idx) ?: return null
-        if (uses.forms.any { it != ParamUseForm.FIELD_READ && it != ParamUseForm.DROPPED }) return null
-
-        return idx
+        for (idx in idxs) {
+            val structParam = fn.params[idx]
+            // struct 可拆:全标量字段、非 identity、非 ffi。
+            val decl = program.decls.filterIsInstance<StructDecl>()
+                .firstOrNull { it.name == (structParam.type as SemaType.Struct).name }
+                ?: return emptyList()
+            if (decl.fields.isEmpty() || decl.fields.any { f ->
+                    val s = f.sema ?: SemaType.Unit
+                    s.isObjTypeish || s is SemaType.FfiStruct
+                }) return emptyList()
+            // v1 flat 版字段数上限(签名膨胀控制)。
+            if (decl.fields.size > 4) return emptyList()
+            // 使用画像:全 FIELD_READ/DROPPED。
+            val uses = facts.paramUses[fn.name]?.getOrNull(idx) ?: return emptyList()
+            if (uses.forms.any { it != ParamUseForm.FIELD_READ && it != ParamUseForm.DROPPED }) return emptyList()
+        }
+        return idxs
     }
 
     /** 标量判定(obj/ffi/mut 之外——含 Mut 盒/数组/Map 等)。 */

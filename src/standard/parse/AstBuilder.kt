@@ -245,6 +245,7 @@ class AstBuilder {
             isRuntime = !isFfi && annotations.any { it.name == "runtime" && it.runtimePath == null },
             runtimePath = if (isFfi) null else annotations.firstOrNull { it.name == "runtime" }?.runtimePath,
             memLocal = !isFfi && annotations.any { it.name == "mem" && it.memMode == "local" },
+            memStack = !isFfi && annotations.any { it.name == "mem" && it.memMode == "stack" },
         )
     }
 
