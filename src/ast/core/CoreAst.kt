@@ -487,3 +487,20 @@ data class CoreResultExpr(
     override val type: SemaType,
     override val span: Span,
 ) : CoreExpr()
+
+/**
+ * ANF 原子表达式谓词(唯一真源,Anf / LowerIf / CoreVerifier 共用):
+ * 字面量 / 名字 / lambda 恒为原子;tag/payload 读取在 LowerMatch 之后才可能
+ * 出现——时序早于 LowerMatch 的 pass(如 LowerIf)传 [includeTagPayload] = false
+ * 做防御性分派;验证器与 Anf 用全量口径。
+ */
+fun CoreExpr.isAtomicAnf(includeTagPayload: Boolean = true): Boolean = when (this) {
+    is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
+    is CoreZeroExpr, is CoreNameExpr, is CoreLambdaExpr -> true
+
+    is CoreTagExpr, is CorePayloadExpr -> includeTagPayload
+    else -> false
+}
+
+/** 编译器生成的绑定名含 '$'(源码标识符不允许),用户可见性判定共用此谓词。 */
+fun isCompilerGeneratedName(name: String): Boolean = '$' in name

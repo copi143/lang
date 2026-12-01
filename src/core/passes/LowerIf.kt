@@ -18,12 +18,7 @@ import lumos.ast.core.*
 class LowerIf(program: CoreProgram) : CoreRewrite(program) {
     /** LowerIf 口径:不含 tag/payload——本 pass 时序在 LowerMatch 之前,树中
      *  尚无 Tag/Payload 表达式(与 Anf 口径的差异不可达,防御性分派)。 */
-    private fun isAtomic(expr: CoreExpr): Boolean = when (expr) {
-        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
-        is CoreZeroExpr, is CoreNameExpr, is CoreLambdaExpr -> true
-
-        else -> false
-    }
+    private fun isAtomic(expr: CoreExpr): Boolean = expr.isAtomicAnf(includeTagPayload = false)
 
     private fun atomic(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> {
         val (pre, lowered) = rewriteExpr(expr)

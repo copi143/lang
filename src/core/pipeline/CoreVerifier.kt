@@ -226,7 +226,7 @@ class CoreVerifier(private val program: CoreProgram) {
                         // 扁平化会把 else 前缀中的绑定缩进各条件块；若前缀含用户可见
                         // 绑定，FlattenBranches 会刻意保留嵌套结构以维持作用域。
                         val userBindingInPrefix = stmt.elseBlock?.stmts?.dropLast(1)?.any { prefixStmt ->
-                            prefixStmt is CoreBindStmt && '$' !in prefixStmt.name
+                            prefixStmt is CoreBindStmt && !isCompilerGeneratedName(prefixStmt.name)
                         } == true
                         failIf(
                             nested is CoreMultiBranch && !userBindingInPrefix,
@@ -530,21 +530,7 @@ class CoreVerifier(private val program: CoreProgram) {
         allowDeferred: Boolean = false,
         allowFail: Boolean = false,
     ) {
-        val atomic = when (expr) {
-            is CoreIntLit,
-            is CoreFloatLit,
-            is CoreStringLit,
-            is CoreCharLit,
-            is CoreBoolLit,
-            is CoreZeroExpr,
-            is CoreNameExpr,
-            is CoreLambdaExpr,
-            is CoreTagExpr,
-            is CorePayloadExpr,
-            -> true
-
-            else -> false
-        }
+        val atomic = expr.isAtomicAnf()
         val deferred = allowDeferred && expr is CoreBlockExpr
         val failControl = allowFail && expr is CoreFailExpr
         failIf(

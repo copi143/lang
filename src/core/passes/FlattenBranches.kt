@@ -36,7 +36,7 @@ class FlattenBranches(program: CoreProgram) : CoreRewrite(program) {
             val prefix = current.stmts.dropLast(1)
             // 如果前缀声明了用户可见的绑定，扁平化会把它的作用域缩进条件块，
             // 导致后续分支无法引用；此时保留嵌套结构。生成名含 '$'，源码标识符不允许。
-            if (prefix.any { it is CoreBindStmt && '$' !in it.name }) break
+            if (prefix.any { it is CoreBindStmt && !isCompilerGeneratedName(it.name) }) break
 
             var first = true
             for (branch in nested.branches) {

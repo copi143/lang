@@ -23,12 +23,7 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
     }
 
     /** Anf 口径:tag/payload 读取也是原子(无需引入临时绑定)。 */
-    private fun isAtomic(expr: CoreExpr): Boolean = when (expr) {
-        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
-        is CoreZeroExpr, is CoreNameExpr, is CoreLambdaExpr, is CoreTagExpr, is CorePayloadExpr -> true
-
-        else -> false
-    }
+    private fun isAtomic(expr: CoreExpr): Boolean = expr.isAtomicAnf()
 
     /** 把表达式降到原子形式；如果本身不是原子，就引入临时绑定。 */
     private fun atomic(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> {
