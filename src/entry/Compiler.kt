@@ -232,6 +232,29 @@ class Compiler(
         return LowToLlvm(low).emit()
     }
 
+    /** 发射原始 LLVM module(MCJIT 用;所有权移交调用方,见 LowToLlvm.emitRawModule)。 */
+    internal fun emitRawModule(
+        source: String,
+        fileName: String = "<src>",
+        fs: FileSystem = RealFileSystem(),
+        jitContext: Long = 0L,
+    ): Long {
+        val low = CoreToLow().lower(lowerToCore(source, fileName, fs))
+        LowCheck(low).check()
+        return LowToLlvm(low, jitContext = jitContext).emitRawModule()
+    }
+
+    /** 编译一个内置 .lm 资源为原始 module(JIT 链接用;克隆原型后 LLVMLinkModules2 链入)。 */
+    internal fun compileLmModule(name: String, jitContext: Long = 0L): Long {
+        val src = Compiler::class.java.getResource("/runtime/$name")!!.readText()
+        // mergePrelude = false:资源编译不并入 prelude 直连声明(否则 fn_* 双重 define)。
+        val low = CoreToLow().lower(lowerToCore(src, name, mergePrelude = false))
+        LowCheck(low).check()
+        // skipLibcDecl:.lm 不声明 libc(MCJIT 从宿主进程解析);skipSimpleRuntime:
+        // 简易运行时由用户模块提供,避免重复定义。
+        return LowToLlvm(low, skipSimpleRuntime = true, skipLibcDecl = true, jitContext = jitContext).emitRawModule()
+    }
+
     /** 内置运行时 .lm 资源列表，按依赖顺序排列(prelude 直连内建走主管线,不在此列)。 */
     internal val builtinLmResources: List<String> = listOf(
         "rt_fabs.lm",

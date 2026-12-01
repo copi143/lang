@@ -10,7 +10,7 @@ import lumos.shared.diag.CompileError
 /** LLVM 后端的端到端语义覆盖。 */
 class LlvmSemanticsTest {
     private fun runs(src: String, expected: String) {
-        assertEquals(expected, LlvmTestSupport.run(src))
+        assertEquals(expected, LlvmTestSupport.jitRun(src))
     }
 
     @Test
@@ -565,7 +565,7 @@ class LlvmSemanticsTest {
                 }
             }
         """.trimIndent()
-        assertEquals("42\n", LlvmTestSupport.run(src))
+        assertEquals("42\n", LlvmTestSupport.jitRun(src))
     }
 
     @Test

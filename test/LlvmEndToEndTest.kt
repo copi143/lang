@@ -45,7 +45,7 @@ class LlvmEndToEndTest {
             val expected = exampleOutputs.getValue(file.fileName.toString())
             assertEquals(
                 expected,
-                LlvmTestSupport.run(file.toFile().readText(), file.toString()),
+                LlvmTestSupport.jitRun(file.toFile().readText(), file.toString()),
                 "example ${file.fileName}"
             )
         }
@@ -55,7 +55,7 @@ class LlvmEndToEndTest {
     fun printsAndReturns() {
         assertEquals(
             "1\n",
-            LlvmTestSupport.run(
+            LlvmTestSupport.jitRun(
                 """
                 act main() -> i32 {
                     print(1)

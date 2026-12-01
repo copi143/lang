@@ -25,7 +25,7 @@ class BuiltinOpsTest : LumosTest() {
 
     @Test
     fun substringWorksAndTrapsOutOfBounds() {
-        this run """
+        this runProc """
         act main -> i32 {
             print(substr("hello, world", 7, 5))
             print(len(substr("abc", 0, 3)))
@@ -33,7 +33,7 @@ class BuiltinOpsTest : LumosTest() {
             return 0
         }
         """ expect "world\n3\n\n"
-        this run """
+        this runProc """
         act main -> i32 {
             print(substr("abc", 2, 5))
             return 0
@@ -57,7 +57,7 @@ class BuiltinOpsTest : LumosTest() {
 
     @Test
     fun findContainsSliceAndParse() {
-        this run """
+        this runProc """
         act main -> i32 {
             print(find("hello, world", "o, w"))
             print(find("hello", "zz"))
@@ -76,7 +76,7 @@ class BuiltinOpsTest : LumosTest() {
             return 0
         }
         """ expect "4\n-1\n1\n0\n2\n30\ncc\n42\n-7\n99\n77\n2147483647\n"
-        this run """
+        this runProc """
         act main -> i32 {
             val xs = #[1]
             print(len(slice(xs, 1, 5)))

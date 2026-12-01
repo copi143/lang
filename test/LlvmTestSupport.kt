@@ -1,7 +1,10 @@
 package lumos
 
 import lumos.entry.Compiler
+import lumos.shared.emit.LlvmJit
 import lumos.shared.fs.TempDirs
+import org.lwjgl.llvm.LLVMCore
+import org.lwjgl.llvm.LLVMLinker
 import java.nio.file.Path
 
 /** LLVM 后端测试的公共编译/运行辅助。 */
@@ -40,5 +43,33 @@ internal object LlvmTestSupport {
         } finally {
             dir.toFile().deleteRecursively()
         }
+    }
+
+    /** 内置 .lm 运行时的 module 原型缓存(JIT 通道;LLVMLinkModules2 消耗源模块,克隆隔离)。
+     *  与用户模块同驻 [LlvmJit.sharedContext](链接前提),进程级持有不销毁。 */
+    private val builtinModulePrototypes: List<Long> by lazy {
+        Compiler().builtinLmResources.map { Compiler().compileLmModule(it, LlvmJit.sharedContext) }
+    }
+
+    /**
+     * MCJIT 进程内执行(快速通道):克隆内置运行时原型链入用户模块后直接调用 main。
+     * 免 clang 编译与二进制进程往返。仅适用正常退出(main return 任意 exit code
+     * 均可捕获,与进程路径的 waitFor 语义一致);rt 的 die() 走 abort,会杀死
+     * 宿主 JVM——崩溃断言(trap)用例必须走 [run] 进程路径。
+     */
+    fun jitOutcome(src: String, fileName: String = "test.lm"): LlvmJit.Outcome {
+        val user = Compiler().emitRawModule(src, fileName, jitContext = LlvmJit.sharedContext)
+        for (proto in builtinModulePrototypes) {
+            val clone = LLVMCore.LLVMCloneModule(proto)
+            check(!LLVMLinker.LLVMLinkModules2(user, clone)) { "LlvmJit: 内置运行时链接失败" }
+        }
+        return LlvmJit.runMain(user)
+    }
+
+    /** [jitOutcome] 的便利封装:断言 exit 0 并返回输出。 */
+    fun jitRun(src: String, fileName: String = "test.lm"): String {
+        val outcome = jitOutcome(src, fileName)
+        check(outcome.code == 0) { "program failed (exit ${outcome.code}):\n${outcome.output}" }
+        return outcome.output
     }
 }

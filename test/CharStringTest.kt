@@ -96,7 +96,7 @@ class CharStringTest : LumosTest() {
     """ expect "中\nA\n1\n0\n\u0000\n"
 
     @Test
-    fun chrTrapOnSurrogate() = this run """
+    fun chrTrapOnSurrogate() = this runProc """
     act main -> i32 {
         val c = chr(55296)
         print(c)
@@ -105,7 +105,7 @@ class CharStringTest : LumosTest() {
     """ trap "invalid codepoint"
 
     @Test
-    fun strFromBytesTrapOnInvalidUtf8() = this run """
+    fun strFromBytesTrapOnInvalidUtf8() = this runProc """
     act main -> i32 {
         var bs = bytes("ab")
         bs[1] = 128

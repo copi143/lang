@@ -52,14 +52,17 @@ object LlvmSupport {
     }
 }
 
-class LlvmModule(moduleName: String) : AutoCloseable {
+class LlvmModule(moduleName: String, externalContext: Long = 0L) : AutoCloseable {
     init {
         LlvmSupport.ensureLoaded()
     }
 
     private var closed = false
-    val context: Long = LLVMCore.LLVMContextCreate()
-    private val module: Long = LLVMCore.LLVMModuleCreateWithNameInContext(moduleName, context)
+    /** JIT 共享 context(externalContext != 0)时不归本实例销毁;共享 context 由 LlvmJit 持有,
+     *  使克隆的内置运行时模块与用户模块同 context(LLVMLinkModules2 的前提)。 */
+    private val ownsContext = externalContext == 0L
+    val context: Long = if (externalContext != 0L) externalContext else LLVMCore.LLVMContextCreate()
+    private var module: Long = LLVMCore.LLVMModuleCreateWithNameInContext(moduleName, context)
     private val builder: Long = LLVMCore.LLVMCreateBuilderInContext(context)
     private val allocaBuilder: Long = LLVMCore.LLVMCreateBuilderInContext(context)
     private val targetData: Long = run {
@@ -417,8 +420,19 @@ class LlvmModule(moduleName: String) : AutoCloseable {
         LLVMCore.LLVMDisposeBuilder(builder)
         LLVMCore.LLVMDisposeBuilder(allocaBuilder)
         LLVMTarget.LLVMDisposeTargetData(targetData)
-        LLVMCore.LLVMDisposeModule(module)
-        LLVMCore.LLVMContextDispose(context)
+        if (module != 0L) LLVMCore.LLVMDisposeModule(module)
+        if (ownsContext) LLVMCore.LLVMContextDispose(context)
+    }
+
+    /**
+     * 分离 module 所有权:返回原始句柄,close() 不再释放它(builder/targetData 照常释放;
+     * context 是否释放取决于 ownsContext)。用于把模块移交给 MCJIT
+     * (ExecutionEngine 销毁时连带释放 module)或 LLVMLinkModules2。
+     */
+    fun detachModule(): Long {
+        val h = module
+        module = 0L
+        return h
     }
 
     private fun buffer(values: List<Long>): PointerBuffer {

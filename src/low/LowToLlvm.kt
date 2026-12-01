@@ -20,8 +20,9 @@ class LowToLlvm(
     private val module: LowModule,
     private val skipSimpleRuntime: Boolean = false,
     private val skipLibcDecl: Boolean = false,
+    jitContext: Long = 0L,
 ) {
-    private val m = LlvmModule("lang_low")
+    private val m = LlvmModule("lang_low", jitContext)
 
     /** 用户级函数：Low 名 -> (LLVM 函数, LLVM 类型)。 */
     private val llvmFns = mutableMapOf<String, Pair<Long, Long>>()
@@ -52,6 +53,12 @@ class LowToLlvm(
 
     /** 导出为 LLVM IR 文本。 */
     fun emit(): String = buildAndExport { it.text() }
+
+    /**
+     * 分离原始 module 句柄返回(MCJIT/LLVMLinkModules2 用;所有权移交调用方——
+     * 其余 builder/targetData/context 句柄已随 buildAndExport 的 use{} 释放)。
+     */
+    fun emitRawModule(): Long = buildAndExport { it.detachModule() }
 
     /** 进程内直接发射对象文件;返回模块文本(keep/调试用)。 */
     fun emitObject(path: Path, optLevel: Int): String = buildAndExport { m ->

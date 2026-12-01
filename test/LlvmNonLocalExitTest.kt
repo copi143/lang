@@ -9,7 +9,7 @@ import kotlin.test.assertEquals
  * 这些用例只验证 LLVM 后端的显式传播实现。
  */
 class LlvmNonLocalExitTest {
-    private fun runLlvm(src: String): String = LlvmTestSupport.run(src)
+    private fun runLlvm(src: String): String = LlvmTestSupport.jitRun(src)
 
     @Test
     fun nonLocalReturnCommitsObjectVarWriteback() {

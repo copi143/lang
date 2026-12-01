@@ -17,7 +17,9 @@ class LumosTimeoutTest : LumosTest() {
     @Test
     fun runawayProgramIsKilledByTimeout() {
         val t0 = System.currentTimeMillis()
-        val r = this run "act main() -> i32 {\n    while true {\n    }\n    return 0\n}"
+        // runProc 进程路径:死循环程序必须经外部进程超时看门狗杀死;
+        // JIT 路径是进程内同步执行,死循环会卡住整个测试 JVM(无看门狗可达)。
+        val r = this runProc "act main() -> i32 {\n    while true {\n    }\n    return 0\n}"
         val elapsed = System.currentTimeMillis() - t0
         val run = r as? LumosTest.Result.Run
         check(run != null) { "超时未归为运行失败: $r" }
