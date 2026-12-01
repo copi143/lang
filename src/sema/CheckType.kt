@@ -108,14 +108,10 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
             }
             val internal = target.exports[member]
             if (internal == null) {
-                if (ownerFileOf(internal ?: "") == currentFileKey) {
-                    diagnostics.error(Category.Name, ast.span, "名称 $member 被屏蔽(循环导入)")
-                } else {
-                    diagnostics.error(
-                        Category.Name, ast.span,
-                        "$alias 未导出类型 $member(非 pub 或不存在)",
-                    )
-                }
+                diagnostics.error(
+                    Category.Name, ast.span,
+                    "$alias 未导出类型 $member(非 pub 或不存在)",
+                )
                 return SemaType.Error
             }
             if (ownerFileOf(internal) == currentFileKey) {

@@ -20,16 +20,16 @@ import kotlin.collections.*
 // 直接作为具名高阶函数实参，且该形参在函数体内只被同步调用（不存储、不返回、不逃逸）。
 // 其余位置一律拒绝，避免 lambda 被保存后跳到已失效的外层帧。
 
-private lateinit var funDeclsByName: Map<String, FunDecl>
-
 internal fun Check.validateNonLocalReturns(program: Program) {
     funDeclsByName = program.decls.filterIsInstance<FunDecl>().associateBy { it.name }
     for (decl in program.decls) {
         diagnostics.pushFile(program.declFiles[decl])
-            currentFileKey = program.declFiles[decl]
+        val savedFileKey = currentFileKey
+        currentFileKey = program.declFiles[decl]
         try {
             if (decl is FunDecl) validateBlock(decl.body, parentSafe = true)
         } finally {
+            currentFileKey = savedFileKey
             diagnostics.popFile()
         }
     }

@@ -17,6 +17,8 @@ import kotlin.collections.*
 /** 调用实参求值:逐实参分层效果计数;≥2 个含副作用的实参并列 → 兄弟效果警告
  *  (一行一个效果:先 val 绑定各效果再传参;单效果实参/管道嵌套不点名)。 */
 internal fun Check.evalCallArgs(args: List<StandardExpr>, span: Span) {
+    // probeEffects 内已完成完整检查(诊断/类型回填随此行发生),不得再跑第二遍——
+    // 否则实参内的错误会重复上报、pendingEnvCalls 等副作用通道双写。
     val counts = args.map { arg -> probeEffects { expr(arg) }.second }
     if (counts.count { it >= 1 } >= 2 && actEffectsLegal) {
         val key = "${currentFileKey ?: ""}:${span.line}"
@@ -27,7 +29,6 @@ internal fun Check.evalCallArgs(args: List<StandardExpr>, span: Span) {
             )
         }
     }
-    args.forEach { expr(it) }
 }
 
 internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaType? = null): SemaType {

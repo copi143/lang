@@ -289,47 +289,57 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
 
     internal fun checkFun(decl: FunDecl) {
         validateAnnotations(decl.annotations)
+        // 上下文保存/恢复与 checkGenericFun 对称:currentColor/currentReturn 也须恢复,
+        // 否则函数之后检查的 def 常量(fail/catch 判定)会读到上一个函数的返回类型。
+        val savedColor = currentColor
+        val savedFun = currentFun
+        val savedRet = currentReturn
+        val savedRawmem = activeRawmem
         currentColor = decl.color
         currentFun = decl
         currentReturn = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
-        val savedRawmem = activeRawmem
         // 能力授予:@rawmem 覆盖函数体全部通道操作(声明级与块级注解读并集,构建器已并入)。
         activeRawmem = "rawmem" in domainsOf(decl)
-        // 域校验:ffi 的强制表态/一致性在符号注册时已完成;这里校验 lumos 侧
-        // (@normal 误用、Addr 签名必须 @rawmem)。签名取已解析位,避免重复解析。
-        if (!decl.isFfi) {
-            val params = decl.semaParams ?: decl.params.map { resolveType(it.type) }
-            validateFunDomain(decl, params, currentReturn)
-        }
-        push()
-        for (p in decl.params) {
-            if (decl.color == Color.Def && p.kind != BindKind.Val) {
-                diagnostics.error(Category.Effect, p.span, "def 只接受 val 参数")
+        try {
+            // 域校验:ffi 的强制表态/一致性在符号注册时已完成;这里校验 lumos 侧
+            // (@normal 误用、Addr 签名必须 @rawmem)。签名取已解析位,避免重复解析。
+            if (!decl.isFfi) {
+                val params = decl.semaParams ?: decl.params.map { resolveType(it.type) }
+                validateFunDomain(decl, params, currentReturn)
             }
-            val pty = resolveType(p.type)
-            // 身份类型的参数边界:只收 val——传递即共享;
-            // var 的事务性回滚对共享对象不成立。
-            if (identityType(pty) && p.kind == BindKind.Var) {
-                diagnostics.error(Category.Alias, p.span, "身份类型参数只收 val(var 的事务性回滚对共享对象不成立)")
+            push()
+            for (p in decl.params) {
+                if (decl.color == Color.Def && p.kind != BindKind.Val) {
+                    diagnostics.error(Category.Effect, p.span, "def 只接受 val 参数")
+                }
+                val pty = resolveType(p.type)
+                // 身份类型的参数边界:只收 val——传递即共享;
+                // var 的事务性回滚对共享对象不成立。
+                if (identityType(pty) && p.kind == BindKind.Var) {
+                    diagnostics.error(Category.Alias, p.span, "身份类型参数只收 val(var 的事务性回滚对共享对象不成立)")
+                }
+                requireMarkVal(p.kind, pty, p.span)
+                define(ParamSymbol(p.name, pty, p.kind), p.span)
             }
-            requireMarkVal(p.kind, pty, p.span)
-            define(ParamSymbol(p.name, pty, p.kind), p.span)
+            // env 声明位(@env):隐式可变参数——体内可指名读写(t.seed = ...),
+            // 更新经 inout ABI 在返回时提交给调用方槽;推断位匿名号源不可指名。
+            for (dep in decl.envDeps) {
+                val bindName = dep.bindName ?: continue
+                define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
+            }
+            val savedVarBinds = enterBodyVarScope()
+            block(decl.body)
+            // 函数体末尾兜底:未接触具体类型的整型伪值按值域梯子凝固
+            // (Core/Low 永远见不到伪类型)。
+            materializePending()
+            pop()
+            exitBodyVarScope(savedVarBinds)
+        } finally {
+            currentColor = savedColor
+            currentFun = savedFun
+            currentReturn = savedRet
+            activeRawmem = savedRawmem
         }
-        // env 声明位(@env):隐式可变参数——体内可指名读写(t.seed = ...),
-        // 更新经 inout ABI 在返回时提交给调用方槽;推断位匿名号源不可指名。
-        for (dep in decl.envDeps) {
-            val bindName = dep.bindName ?: continue
-            define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
-        }
-        val savedVarBinds = enterBodyVarScope()
-        block(decl.body)
-        // 函数体末尾兜底:未接触具体类型的整型伪值按值域梯子凝固
-        // (Core/Low 永远见不到伪类型)。
-        materializePending()
-        pop()
-        exitBodyVarScope(savedVarBinds)
-        currentFun = null
-        activeRawmem = savedRawmem
     }
 
     internal fun block(block: Block) {
@@ -369,6 +379,10 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
     // ---- 文件根语境(名字体系期 2:多文件装载的文件短名/别名/归属) ----
     internal var fileModules: Map<String, lumos.standard.parse.FileModule> = emptyMap()
     internal var currentFileKey: String? = null
+
+    /** 非局部 return/fail 位置检查的声明索引(validateNonLocalReturns 入口填充;
+     *  实例字段而非文件级单例——LSP 并发编译各自持有 Check 实例)。 */
+    internal var funDeclsByName: Map<String, FunDecl> = emptyMap()
 
     // ---- 全局根语境(期 3a-2:清单依赖别名,按文件的清单归属分表) ----
     internal var globalRoots: Map<String, Map<String, String>> = emptyMap()
@@ -494,7 +508,6 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
         }
         return module.exports[path.last()]
     }
-    internal var savedFileKey: String? = null
 
     /** 裸名 → 当前文件的符号:显式短名表 → 通导层 → 内部名 → 平面表。 */
     internal fun fileSymbol(name: String): Symbol? {

@@ -137,14 +137,23 @@ internal fun Check.registerImpl(decl: FunDecl, program: Program) {
         return
     }
     val (rawCname, fname) = segs.takeLast(2)
-    // 契约名按实现归属文件的短名表解析(模块内契约的内部名)。
-    savedFileKey = currentFileKey
+    // 契约名按实现归属文件的短名表解析(模块内契约的内部名);
+    // try/finally 保证所有早退路径都恢复文件语境(此前三条 return 泄漏,后续声明解析错位)。
+    val savedFileKey = currentFileKey
     currentFileKey = program.declFiles[decl]
+    try {
+        registerImplInFileContext(decl, program, rawCname, fname)
+    } finally {
+        currentFileKey = savedFileKey
+    }
+}
+
+/** [registerImpl] 的主体:在实现归属文件语境下完成契约对照与名录注册。 */
+private fun Check.registerImplInFileContext(decl: FunDecl, program: Program, rawCname: String, fname: String) {
     val cname = currentFileKey?.let { fileModules[it]?.shortNames?.get(rawCname) } ?: rawCname
     val cdecl = contracts[cname]
     if (cdecl == null) {
         diagnostics.error(Category.Name, decl.span, "未定义的契约 $rawCname")
-        currentFileKey = savedFileKey
         return
     }
     if (decl.genericParams.isNotEmpty()) {
@@ -162,7 +171,6 @@ internal fun Check.registerImpl(decl: FunDecl, program: Program) {
     val identity = (contractSets[cname] ?: emptySet()).filter { it.funName == fname }.toSet().singleOrNull()
     if (identity == null) {
         diagnostics.error(Category.Name, decl.span, "契约 $rawCname 的集合里没有函数 $fname")
-        currentFileKey = savedFileKey
         // 体照常检查:按表面名注册为普通函数(无调用点会引用它)。
         functions[decl.name] = FunSymbol(
             decl.name,
@@ -215,7 +223,6 @@ internal fun Check.registerImpl(decl: FunDecl, program: Program) {
         capabilitySets.getOrPut(recvTy) { mutableSetOf() }.add(identity)
         capabilityNames.add(identity.funName)
     }
-    currentFileKey = savedFileKey
 }
 
 /** Self 深检测:参数/返回的任意嵌套位(Or/Array 内)出现即视为关联实现类型。 */
@@ -278,7 +285,7 @@ internal fun Check.symbolicDispatchCall(
     if (args.size != expectParams.size) {
         diagnostics.error(
             Category.Type, expr.span,
-            "${identity.path.joinToString(".")}.$.${identity.funName} 期望 ${expectParams.size} 个实参",
+            "${identity.path.joinToString(".")}.${identity.funName} 期望 ${expectParams.size} 个实参",
         )
         args.forEach { expr(it) }
         return SemaType.Error
