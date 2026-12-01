@@ -21,6 +21,13 @@ data class CoreProgram(
     val ownershipDecisions: List<OwnershipDecision> = emptyList(),
     /** 程序级调用事实(F2 IPO 基建;BuildCallGraph pass 填充,F3/F4 消费)。 */
     val callFacts: CallFacts? = null,
+    /**
+     * flat 版本计划(F3,Versionize pass 填充):函数名 → struct 参数的下标。
+     * CoreToLow 为这些函数额外产生 f$flat 版本(该参数拆字段传递);
+     * flatCallee 标记的调用点分派到 flat 版。v1:恰一个可拆 struct 参数、
+     * 其余全标量、使用画像全 FIELD_READ/DROPPED。
+     */
+    val flatFuns: Map<String, Int> = emptyMap(),
 )
 
 /** 所有权决策记录:hover 显示与 -Xdump-ownership 的数据源。 */
@@ -393,7 +400,14 @@ data class CoreCallExpr(
     override val span: Span,
     /** 泛型调用点的类型实参(Check 回填,Desugar 转录；单态化消费)。 */
     val instantiation: List<SemaType>? = null,
-) : CoreExpr()
+) : CoreExpr() {
+    /**
+     * flat 版本绑定(F3,Versionize pass 设置):本调用点调被调函数的
+     * f$flat 版本(struct 实参拆字段传递,零装箱)。Versionize 只对
+     * "实参是栈化名"的调用点设置;lowerCall 分派优先于 escapeBox 装箱。
+     */
+    var flatCallee: Boolean = false
+}
 
 data class CoreNewExpr(
     val typeName: String,

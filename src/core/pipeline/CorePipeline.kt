@@ -15,6 +15,7 @@ import lumos.core.passes.LowerCatch
 import lumos.core.passes.Monomorphize
 import lumos.core.passes.Stackify
 import lumos.core.passes.BuildCallGraph
+import lumos.core.passes.Versionize
 import lumos.core.passes.CoreOwnership
 import lumos.core.passes.analyzeLastUse
 import lumos.ast.core.CoreFunction
@@ -127,6 +128,11 @@ class CorePipeline(
             // F2 IPO 基建:调用事实(调用点实参形态+参数使用归类)——纯分析,
             // F3 版本化与 F4 代价模型的数据源。
             p.copy(callFacts = BuildCallGraph(p).analyze())
+        },
+        CorePassStep("Versionize", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            // F3 版本化决策(flat 版本计划 + 调用点绑定);-Xno-stackify 时
+            // 栈化名集合为空,决策自然落空(与开关自洽)。
+            Versionize(p).lower()
         },
         CorePassStep("CoreLastUse", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             val ownership = CoreOwnership(p)

@@ -1,6 +1,7 @@
 package lumos.core.passes
 
 import lumos.ast.FunSymbol
+import lumos.ast.SemaType
 import lumos.ast.core.*
 
 /**
@@ -103,6 +104,14 @@ class BuildCallGraph(private val program: CoreProgram) {
 
                         stmt is CoreExitStmt && stmt.value is CoreNameExpr &&
                                 stmt.value.name == p.name -> hit(ParamUseForm.RETURNED)
+
+                        // 赋值 RHS:值转移位,非字段读(flat 不可用)。
+                        stmt is CoreAssignStmt && stmt.value is CoreNameExpr &&
+                                stmt.value.name == p.name -> hit(ParamUseForm.OTHER)
+
+                        // bind 的 value 位(anf 转名/构造):值转移,非字段读。
+                        stmt is CoreBindStmt && stmt.value is CoreNameExpr &&
+                                stmt.value.name == p.name -> hit(ParamUseForm.OTHER)
                     }
                     super.walkStmt(stmt)
                 }
@@ -121,6 +130,21 @@ class BuildCallGraph(private val program: CoreProgram) {
 
                         expr is CoreCallExpr && expr.args.any { it is CoreNameExpr && it.name == p.name } ->
                             hit(ParamUseForm.FORWARDED)
+
+                        // match scrutinee:值语义位(scrut 槽存句柄,栈对象不可
+                        // 进入)——flat 不可用,归 OTHER(保守)。
+                        expr is CoreMatchExpr && expr.scrutinee is CoreNameExpr &&
+                                expr.scrutinee.name == p.name -> hit(ParamUseForm.OTHER)
+
+                        // 其余值位:下标接收者/一元/转换/块尾值——非字段读。
+                        (expr is CoreIndexExpr && expr.receiver is CoreNameExpr &&
+                                expr.receiver.name == p.name) ||
+                                (expr is CoreUnaryMinus && expr.inner is CoreNameExpr && expr.inner.name == p.name) ||
+                                (expr is CoreCastExpr && expr.inner is CoreNameExpr && expr.inner.name == p.name) ||
+                                (expr is CoreBlockExpr && expr.block.stmts.lastOrNull() is CoreExprStmt &&
+                                        ((expr.block.stmts.last() as CoreExprStmt).expr as? CoreNameExpr)?.name == p.name &&
+                                        (expr.block.stmts.last() as CoreExprStmt).expr.type != SemaType.Unit) ->
+                            hit(ParamUseForm.OTHER)
 
                         // 算术/比较等二元操作数:非拆解语义(OTHER)。
                         expr is CoreBinaryExpr && (

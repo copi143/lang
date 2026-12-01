@@ -124,7 +124,7 @@ internal fun CoreToLow.FunctionLowering.boxStackSlot(slot: LowValue, sema: SemaT
 }
 
 /** struct 的栈槽类型:[伪头, 原字段布局](LLVM 自然对齐 = buildStructLayouts 的 offset 规则)。 */
-private fun CoreToLow.FunctionLowering.stackStructSlotTy(name: String, fieldSema: List<SemaType>): LowType.Struct =
+internal fun CoreToLow.FunctionLowering.stackStructSlotTy(name: String, fieldSema: List<SemaType>): LowType.Struct =
     LowType.Struct("$name\$stk", listOf(STACK_HEADER) + fieldSema.map { ctx.lowTypeOf(it) })
 
 /** record 变体的栈槽类型:[伪头, slotCount × i32](tag/payload 槽约定)。 */

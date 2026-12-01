@@ -898,6 +898,11 @@ internal fun CoreToLow.FunctionLowering.lowerCall(expr: CoreCallExpr): LV {
     if (callee != null && callee.symbol is VariantSymbol) {
         return lowerVariantConstruct(callee.symbol, expr)
     }
+    // F3 flat 版本分派:栈化实参的调用点走 f$flat(struct 参数拆字段直传,
+    // 零装箱——分派优先于实参的 escapeBox 装箱,装箱点即版本分派点)。
+    if (callee != null && expr.flatCallee && callee.name in ctx.flatFuns) {
+        return lowerFlatCall(callee.name, expr)
+    }
     // UFCS：recv.f(a) = f(recv, a)，callee 是字段表达式且字段名命中具名函数或内建。
     if (expr.callee is CoreFieldExpr) {
         val field = expr.callee
@@ -928,6 +933,47 @@ internal fun CoreToLow.FunctionLowering.lowerUfcsCall(fnName: String, expr: Core
         lowerExpr(field.receiver)
     }
     return lowerNamedCall(fnName, listOf(field.receiver) + expr.args, recv)
+}
+
+/**
+ * flat 版本调用(F3):struct 实参(Versionize 判定的栈化名)从其栈槽逐字段
+ * load 直传 f$flat——零分配零装箱;其余标量实参照常求值。防御:struct 实参
+ * 形态不符(非栈名)时回退原版调用(语义等价路径)。
+ */
+internal fun CoreToLow.FunctionLowering.lowerFlatCall(fnName: String, expr: CoreCallExpr): LV {
+    val flatIdx = ctx.flatFuns.getValue(fnName)
+    val coreFun = ctx.funByName.getValue(fnName)
+    val flatSig = ctx.flatSigs.getValue(fnName)
+    val args = expr.args.filterNot { it.type is SemaType.Mark }
+    val structArg = args.getOrNull(flatIdx)
+    val structSlot = (structArg as? CoreNameExpr)?.name?.let { slots[it] }
+    if (structSlot == null || (structArg as CoreNameExpr).name !in stackSlots) {
+        // 防御回退:形态不符走原版(装箱/Obj 路径)。
+        return lowerNamedCall(fnName, args)
+    }
+    val decl = ctx.structDecls.getValue((coreFun.params[flatIdx].type as SemaType.Struct).name)
+    val fieldSlots = ctx.structFieldSlots.getValue((coreFun.params[flatIdx].type as SemaType.Struct).name)
+
+    val argValues = mutableListOf<LowValue>()
+    var flatIdxSeen = false
+    args.forEachIndexed { i, arg ->
+        if (i == flatIdx) {
+            // struct 位:栈槽逐字段 load(零装箱)。
+            decl.fields.forEachIndexed { fi, f ->
+                val ty = ctx.lowTypeOf(f.sema ?: SemaType.Unit)
+                val v = builder.temp(ty)
+                builder.emit(LowLoad(v, objFieldSlot(structSlot, fieldSlots[fi].offset), ty, align = fieldSlots[fi].align))
+                argValues += v
+            }
+            flatIdxSeen = true
+        } else {
+            argValues += lowerExpr(arg).value
+        }
+    }
+    val result = flatSig.ret?.let { builder.temp(it) }
+    val fnTy = LowType.Func(flatSig.params.map { it.type }, flatSig.ret)
+    builder.emit(LowCall(result, LowFuncRef("$fnName\$flat", fnTy), argValues))
+    return result?.let { LV(it, false) } ?: LV(LowUnitValue, false)
 }
 
 /** 函数值调用：闭包对象经运行时拆出 fn / env 后间接调用。 */

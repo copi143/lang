@@ -139,6 +139,35 @@ class StackifyDiffTest : LumosTest() {
                 return 0
             }
         """,
+        // F3 flat 版本:构造即传参(拆字段直传 f$flat,零装箱)、
+        // 多逃逸名走原版 Obj ABI(混合分派)。
+        "flat-version" to """
+            struct Point { x: i32, y: i32 }
+            fun getx(p: Point) -> i32 { return p.x }
+            fun gety(p: Point) -> i32 { return p.y }
+            act main -> i32 {
+                print(getx(Point#{ x: 3, y: 4 }))
+                print(gety(Point#{ x: 3, y: 4 }))
+                val a = Point#{ x: 10, y: 20 }
+                print(getx(a) + gety(a))
+                return 0
+            }
+        """,
+        // 画像非 FIELD_READ 的函数(match scrut)不产生 flat 版(保守边界)。
+        "flat-not-field-read" to """
+            struct Span { lo: i32, hi: i32 }
+            fun describe(s: Span) -> string {
+                return match s {
+                    Span#{ lo: 0, hi: h } if h < 10 => "head"
+                    _ => "other"
+                }
+            }
+            act main -> i32 {
+                print(describe(Span#{ lo: 0, hi: 5 }))
+                print(describe(Span#{ lo: 2, hi: 30 }))
+                return 0
+            }
+        """,
     )
 
     @Test
