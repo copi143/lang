@@ -43,7 +43,11 @@ class CoreLastUseTest : LumosTest() {
                 return 0
             }
             """.trimIndent(),
-            0,
+            // 循环内**每迭代临时**(a 在循环体内绑定、唯一使用即 b = a、
+            // 其后无活性):不动点收敛后 move 成立——S4 的接管 retain 与
+            // 临时死后 release 冗余对由此可消(两遍法的记录遍见
+            // CoreOwnershipLastUse 循环处理器的注释)。
+            1,
         ),
         Sample(
             """

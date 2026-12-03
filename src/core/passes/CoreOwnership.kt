@@ -118,6 +118,13 @@ class CoreOwnership(internal val program: CoreProgram) {
     internal val luScopes = CoreScopes<Int>()
     internal var nextId = 0
     internal val live = mutableSetOf<Int>()
+
+    /**
+     * move 位记录开关(LastUse 两遍法的第二遍才开):不动点的早期迭代
+     * 活性尚不全,只写不清的 move 位若在此时落钉就永久错——第一遍
+     * 只推进活性到不动点,第二遍用收敛后的稳定集落位。
+     */
+    internal var luRecording = false
     /** 每个活动循环的 (标签, 循环之后的活跃集)；break@label 据此选目标。 */
     internal val loopExits = ArrayDeque<Pair<String?, Set<Int>>>()
     internal var loopDepth = 0

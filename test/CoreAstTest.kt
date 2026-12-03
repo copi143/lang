@@ -4,6 +4,7 @@ import lumos.ast.Color
 import lumos.ast.FunDecl
 import lumos.ast.SemaType
 import lumos.ast.core.*
+import lumos.core.passes.CoreWalk
 import lumos.standard.ast.Block
 import lumos.core.pipeline.CoreVerifier
 import lumos.core.pipeline.CoreForm
@@ -145,7 +146,7 @@ class CoreAstTest {
     }
 
     @Test
-    fun coreLastUseDoesNotMarkMovesInsideLoops() {
+    fun coreLastUseMarksPerIterationTempsInsideLoops() {
         val core = Compiler().lowerToCore(
             """
             act main -> i32 {
@@ -160,12 +161,45 @@ class CoreAstTest {
             """.trimIndent(),
         )
 
+        // 新契约(取代"循环内一律不 move"的过度保守):a 是循环体内
+        // 绑定的每迭代临时,唯一使用点即 b = a 且其后无活性——不动点
+        // 收敛后该使用点是末次使用,move 成立(接管 retain/release 冗余
+        // 对可消)。循环携带值(在循环外绑定、跨迭代存活)仍不 move。
         val main = core.functions.single { it.name == "main" }
         val loop = main.body.stmts.filterIsInstance<CoreWhileStmt>().single()
         val b = findBind(loop.body, "b")
         val moved = assertIs<CoreNameExpr>(b.value)
         assertEquals("a", moved.name)
-        assertFalse(moved.move)
+        assertTrue(moved.move)
+    }
+
+    @Test
+    fun coreLastUseDoesNotMarkLoopCarriedValues() {
+        // 反向对照:n 在循环外绑定、循环内每轮都读——循环携带,活性穿越
+        // 回边,move 不得置位(置位即清空槽,下一轮读 null)。
+        val core = Compiler().lowerToCore(
+            """
+            act main -> i32 {
+                val n = array(1)
+                var i = 0
+                while (i < 2) {
+                    print(n[0])
+                    i = i + 1
+                }
+                return 0
+            }
+            """.trimIndent(),
+        )
+        val main = core.functions.single { it.name == "main" }
+        val loop = main.body.stmts.filterIsInstance<CoreWhileStmt>().single()
+        var moves = 0
+        object : CoreWalk() {
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreNameExpr && expr.move) moves++
+                super.walkExpr(expr)
+            }
+        }.walkBlock(loop.body)
+        assertEquals(0, moves, "循环携带值不得 move")
     }
 
     private fun findBind(block: CoreBlock, name: String): CoreBindStmt =

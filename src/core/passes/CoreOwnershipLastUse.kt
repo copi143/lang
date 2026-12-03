@@ -198,6 +198,7 @@ internal fun CoreOwnership.luLookup(name: String): Int? = luScopes.lookup(name)
 // ----- 第二遍：后向活性 -----
 
 internal fun CoreOwnership.luBackwardFun(coreFun: CoreFunction) {
+    luRecording = true
     live.clear()
     loopExits.clear()
     loopDepth = 0
@@ -244,7 +245,8 @@ internal fun CoreOwnership.luStmts(list: List<CoreStmt>) {
 
 
 internal fun CoreOwnership.luMoveCheck(e: CoreExpr) {
-    if (loopDepth > 0) return
+    // 第一遍(活性推进)不落位——见 luBackwardFun 的两遍法注释。
+    if (!luRecording) return
     val n = unwrapCoreName(e) ?: return
     if (!n.type.isObjType) return
     val id = useIds[n] ?: return
@@ -292,6 +294,8 @@ internal fun CoreOwnership.luStmtB(stmt: CoreStmt) {
             val after = live.toSet()
             loopExits.addLast(stmt.label to after)
             loopDepth++
+            val savedRecording = luRecording
+            luRecording = false
             do {
                 val prev = live.toSet()
                 // 逆序：cond -> step -> body（源顺序 body -> step -> cond）。
@@ -299,6 +303,15 @@ internal fun CoreOwnership.luStmtB(stmt: CoreStmt) {
                 stmt.step?.let { luStmts(it.stmts) }
                 luStmts(stmt.body.stmts)
             } while (live.toSet() != prev)
+            // 收敛后记录一遍:同一条遍历确定性复现(入口状态即上一迭代
+            // 的起点),此时每个使用点看到的活性都是收敛值——move 位只在
+            // 这里落钉。取代"循环内一律不 move"(活性的不动点早期迭代尚
+            // 不全,只写不清的位不能在那时落钉;但收敛后循环内每迭代临时
+            // 值的接管 retain/release 冗余对可以消,S4)。
+            luRecording = savedRecording
+            luExprB(stmt.cond)
+            stmt.step?.let { luStmts(it.stmts) }
+            luStmts(stmt.body.stmts)
             loopDepth--
             loopExits.removeLast()
         }
@@ -307,10 +320,14 @@ internal fun CoreOwnership.luStmtB(stmt: CoreStmt) {
             val after = live.toSet()
             loopExits.addLast(stmt.label to after)
             loopDepth++
+            val savedRecording = luRecording
+            luRecording = false
             do {
                 val prev = live.toSet()
                 luStmts(stmt.body.stmts)
             } while (live.toSet() != prev)
+            luRecording = savedRecording
+            luStmts(stmt.body.stmts)
             loopDepth--
             loopExits.removeLast()
             forIds[stmt]?.let { live -= it }

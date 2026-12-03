@@ -278,8 +278,13 @@ internal fun Check.checkUnusedCall(call: CallExpr) {
 internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
     when (target) {
         is NameLValue -> {
-            val sym = lookup(target.name, target.span) ?: return
+            val found = lookupScoped(target.name, target.span) ?: return
+            val sym = found.first
             target.symbol = sym
+            // 赋值目标位与读取位同律登记 lambda 捕获:lambda 内对外层
+            // 绑定赋值(含穿透写)必须走捕获通道——var 绑定由 noteCapture
+            // 点名拒绝(干净诊断),否则 CoreToLow 的"未知赋值目标"会 ICE。
+            noteCapture(sym, found.second, target.span)
             when (sym) {
                 is LocalSymbol -> if (sym.kind == BindKind.Val) {
                     diagnostics.error(Category.Alias, target.span, "val 绑定不可重绑定")
@@ -367,8 +372,13 @@ internal fun Check.assign(stmt: AssignStmt) {
         }
 
         is NameLValue -> {
-            val sym = lookup(t.name, t.span) ?: return
+            val found = lookupScoped(t.name, t.span) ?: return
+            val sym = found.first
             t.symbol = sym
+            // 赋值目标位与读取位同律登记 lambda 捕获:lambda 内对外层
+            // 绑定赋值必须走捕获通道——var 绑定由 noteCapture 点名拒绝
+            // (干净诊断),否则 CoreToLow 的"未知赋值目标"会 ICE。
+            noteCapture(sym, found.second, t.span)
             // pin 作用域内禁止对 pinned 变量赋值
             if (sym in pinned) {
                 diagnostics.error(
@@ -640,7 +650,11 @@ internal fun Check.writable(lv: LValue): Boolean = when (lv) {
 
 internal fun Check.lvalueType(lv: LValue): SemaType? = when (lv) {
     is NameLValue -> {
-        val sym = lookup(lv.name, lv.span)
+        // 同 assign 的 NameLValue:写位(下标/字段接收者)也登记捕获,
+        // lambda 内对外层绑定的穿透写走同一拒绝通道。
+        val found = lookupScoped(lv.name, lv.span)
+        val sym = found?.first
+        if (found != null) noteCapture(sym!!, found.second, lv.span)
         lv.symbol = sym
         // pin 改写与 nameExpr 同律:pin 作用域内本地绑定视为 [T](稳定地址)。
         if (sym != null && sym in pinned && (sym is LocalSymbol || sym is ParamSymbol) &&

@@ -23,14 +23,17 @@ internal fun CoreToLow.FunctionLowering.isObj(type: SemaType): Boolean = ctx.isO
 internal val objPtr: LowType get() = LowType.Ptr(null)
 
 internal fun CoreToLow.FunctionLowering.retain(value: LowValue, type: LowType) {
-    // 静态 Obj(rc 哨兵)的 retain 是 no-op,编译期消除。
+    // 静态 Obj(rc 哨兵)与零值槽(ZeroExpr → null,rt 侧 no-op)的 retain
+    // 均在编译期消除——空指针 rc 调用是不透明屏障,LLVM 折不掉。
     if (ctx.isStaticObjGlobal(value)) return
+    if (value is LowConstNull) return
     builder.emit(LowRetain(value, type))
 }
 
 internal fun CoreToLow.FunctionLowering.release(value: LowValue, type: LowType) {
-    // 静态 Obj(rc 哨兵)的 release 是 no-op,编译期消除。
+    // 静态 Obj(rc 哨兵)与零值槽的 release 同上(rt_release(null) no-op)。
     if (ctx.isStaticObjGlobal(value)) return
+    if (value is LowConstNull) return
     builder.emit(LowRelease(value, type))
 }
 

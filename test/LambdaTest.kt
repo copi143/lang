@@ -83,6 +83,20 @@ class LambdaTest : LumosTest() {
     }
 
     @Test
+    fun lambdaCannotAssignOuterVar() {
+        // 赋值目标位曾绕开捕获登记(lookup 不过 scopeIndex)→ CoreToLow
+        // "未知赋值目标"ICE。现与读取位同律走 noteCapture,干净点名。
+        val d = this run "act main -> i32 { var x = 10; val f = { -> x = 20 }; f(); return 0 }" compileDiagnostic "lambda 只能捕获 val 绑定"
+        assertEquals(Category.Unimplemented, d.category)
+    }
+
+    @Test
+    fun lambdaCannotWriteThroughOuterArray() {
+        // 下标/字段接收者位同理(lvalueType 的 NameLValue 也登记捕获)。
+        this run "act main -> i32 { var xs = array(2); val f = { -> xs[0] = 9 }; f(); print(xs[0]); return 0 }" compileDiagnostic "lambda 只能捕获 val 绑定"
+    }
+
+    @Test
     fun lambdaCapturesIdentityBox() {
         // 身份盒捕获:闭包写穿共享盒(mut 绑定退役后的招牌用例)。
         this run """
