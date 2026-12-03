@@ -66,7 +66,7 @@ class RtSigsTest {
     fun rtSigsMatchRtC() {
         val rtC = Compiler::class.java.getResource("/runtime/rt.c")!!.readText()
         val funcRegex = Regex(
-            """^(?:Obj|int32_t|uint32_t|int64_t|void|unsigned char)\s+\*?(rt_[a-z_0-9]+)\(([^)]*)\)""",
+            """^(?:Obj|int32_t|uint32_t|int64_t|void|unsigned char|Region)\s+\*?(rt_[a-z_0-9]+)\(([^)]*)\)""",
             RegexOption.MULTILINE,
         )
         val rtFuncs = funcRegex.findAll(rtC).associate { m ->

@@ -147,6 +147,10 @@ class CoreToLow {
         "rt_str_len" to LowType.Func(listOf(LowType.Ptr(null)), LowI32),
         "rt_closure_fn" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
         "rt_closure_env" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_region_new" to LowType.Func(emptyList(), LowType.Ptr(null)),
+        "rt_region_push" to LowType.Func(listOf(LowType.Ptr(null)), null),
+        "rt_region_pop" to LowType.Func(listOf(LowType.Ptr(null)), null),
+        "rt_region_free" to LowType.Func(listOf(LowType.Ptr(null)), null),
         "rt_chr" to LowType.Func(listOf(LowI32), LowI32),
         "rt_bytes" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
         "rt_print_i32" to LowType.Func(listOf(LowI32), null),
@@ -888,6 +892,14 @@ class CoreToLow {
 
         internal var currentLambdaNlType: LowType.Struct? = null
 
+        /**
+         * @mem(region)(L3)的当前 region 句柄:prologue 装配(rt_region_new
+         * + push),所有退出路径的收尾拆解(pop + free,与 releaseAllOwned
+         * 同覆盖)。非 null 时 rt_alloc 族的堆分配自动走 bump 区(rt 层
+         * current region 分派)——递归每层一个 region(每层各自装配)。
+         */
+        internal var currentRegion: LowTemp? = null
+
         internal var lambdaTargetNls: List<LowValue> = emptyList()
 
         /**
@@ -1026,6 +1038,7 @@ class CoreToLow {
             // 推迟的 ffi 动态界视图参数:瘦指针参数包装成胖视图(界取链接参数槽)。
             deferredDynViewParams.forEach { (index, param) -> wrapDynViewParam(index, param) }
             maybeAllocNlFrame()
+            maybeRegionSetup()
             lowerBlock(coreFun.body)
             if (!builder.terminated()) {
                 // 隐式返回：void 函数没有显式 CoreExitStmt，inout 提交与释放在此收尾。

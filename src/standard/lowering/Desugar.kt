@@ -115,6 +115,7 @@ class Desugar(
                 isRuntime = decl.isRuntime,
                 memLocal = decl.memLocal,
                 memStack = decl.memStack,
+                memRegion = decl.memRegion,
                 envDeps = decl.envDeps,
             )
         }

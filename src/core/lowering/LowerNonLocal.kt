@@ -56,6 +56,33 @@ internal fun CoreToLow.FunctionLowering.maybeAllocNlFrame() {
 }
 
 /**
+ * @mem(region)(L3)的 region 装配:entry 分配 bump 区并 push 为 current
+ * ——体内一切 rt_alloc 族的堆分配自动进 region(rt 层 current region
+ * 分派,含 rt 内部构造 str_cat/push 等);递归每层一个 region(每层的
+ * prologue 各自 new/push,退出 pop/free 配对)。非 region 函数 no-op。
+ */
+internal fun CoreToLow.FunctionLowering.maybeRegionSetup() {
+    if (coreFun == null || !coreFun.memRegion) return
+    val r = builder.temp(LowType.Ptr(null))
+    callRt(r, "rt_region_new", emptyList())
+    callRt(null, "rt_region_push", listOf(r))
+    currentRegion = r
+}
+
+/**
+ * @mem(region)(L3)的 region 拆解:pop current(恢复外层)+ free 整块
+ * ——挂在 releaseAllOwned 的同级位置,return/fail/NL 上抛的每条退出
+ * 路径各发一次(与 owned 释放同覆盖;各退出块互斥,运行时各执行一次)。
+ * 不清 currentRegion——提前返回路径先拆解时若清状态,后续生成顺序上
+ * 更晚的退出路径(汇合块 return)会漏发 pop/free。非 region 函数 no-op。
+ */
+internal fun CoreToLow.FunctionLowering.regionTeardown() {
+    val r = currentRegion ?: return
+    callRt(null, "rt_region_pop", listOf(r))
+    callRt(null, "rt_region_free", listOf(r))
+}
+
+/**
  * 调用点传播检查（程序含非局部 lambda 时在每个直接 / 间接调用后）：
  * pending 未置则继续；本帧命中（NlRet.pending=1）则消费并返回真实结果；
  * 否则丢弃 var 写回、释放本地、返回零值继续上抛。

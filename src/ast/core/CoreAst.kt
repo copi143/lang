@@ -112,6 +112,10 @@ data class CoreFunction(
     /** @mem(stack) 的 L1 内存契约(Desugar 从 FunDecl 穿入;签名强制 flat,
      *  无 Obj 版;NoHeap pass 验证签名与体内)。 */
     val memStack: Boolean = false,
+    /** @mem(region) 的 L3 内存契约(Desugar 从 FunDecl 穿入;进入时 bump
+     *  region、退出整体释放——CoreToLow 注入 prologue/收尾,rt_alloc 见
+     *  current region 走 region 分配;NoHeap pass 验证构造不逃逸)。 */
+    val memRegion: Boolean = false,
     /** env 依赖集(Desugar 从 FunDecl 穿入;参数已含 env 尾参,本字段供
      *  单态化给实例调用符号回填 envDeps、调用点域推断剥 env 尾参)。 */
     val envDeps: List<lumos.ast.EnvDep> = emptyList(),

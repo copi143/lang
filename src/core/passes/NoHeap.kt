@@ -1,5 +1,6 @@
 package lumos.core.passes
 
+import lumos.ast.BinOp
 import lumos.ast.BindKind
 import lumos.ast.BuiltinSymbol
 import lumos.ast.FunSymbol
@@ -36,7 +37,9 @@ class NoHeap(private val program: CoreProgram) {
 
     fun lower(): CoreProgram {
         val locals = program.functions.filter { it.memLocal || it.memStack }
-        if (locals.isEmpty()) return program
+        // 注意:不可在此提前返回——@mem(region)(L3)的验证段在下方,
+        // 只含 region 函数的程序也要走到它。
+        if (locals.isEmpty() && program.functions.none { it.memRegion }) return program
         val facts = program.callFacts
             ?: throw InternalCompilerError(
                 stage = "NoHeap", invariant = "call-facts-present",
@@ -129,6 +132,15 @@ class NoHeap(private val program: CoreProgram) {
         val visited = mutableSetOf<String>()
         for (fn in locals) verifyNoHeap(fn, flatFuns, visited) { span, msg -> fail(span, msg) }
 
+        // 3. @mem(region)(L3)的验证:体内分配走 region(编译器装配,rt 层
+        //    current region 分派),无需可达性验证;要拦的是**逃逸悬垂**——
+        //    region 对象的 rc 是哨兵(release no-op),逃逸出函数后 region
+        //    整体释放即悬垂。v1:返回限标量 + 体内分配类构造走
+        //    LocalUseRules 白名单(逃逸物化是定稿语义,未实施)。
+        for (fn in program.functions.filter { it.memRegion }) {
+            verifyRegion(fn) { span, msg -> fail(span, msg) }
+        }
+
         if (violations.isNotEmpty()) {
             throw CompileError(
                 violations.map { (span, msg) ->
@@ -138,6 +150,149 @@ class NoHeap(private val program: CoreProgram) {
         }
 
         return if (flatFuns.size != program.flatFuns.size) program.copy(flatFuns = flatFuns) else program
+    }
+
+    // ----- @mem(region) 的 L3 验证 -----
+
+    /**
+     * region 函数的逃逸验证(v1):region 对象的生存期 = 函数域,逃逸位
+     * (返回/存储/转发)即悬垂——v1 无物化(定稿的"逃逸位物化成 heap"未
+     * 实施),逃逸形态直接点名。
+     *
+     * 白名单(region 专属,不复用 LocalUseRules——数组/内建是 region 的
+     * 主体形态):字段读、下标读、内建调用实参位(rt 层纯操作,push 到
+     * 外部数组的悬垂是已知边界)、`==`/`!=` 深比较、纯丢弃、Val 转名。
+     * 其余使用点(返回位/语言函数实参位/赋值 RHS/闭包捕获)点名。
+     */
+    private fun verifyRegion(fn: CoreFunction, fail: (Span, String) -> Unit) {
+        val ret = fn.retType
+        if (ret != null && ret.isObjTypeish) {
+            fail(fn.body.span, "@mem(region):函数 ${fn.name} 的返回类型必须标量(region 对象不可逃逸,物化未实施)")
+        }
+        // 返回位的表达式构造(非 bind 形态:内建 array/数组字面量直返)同受
+        // 逃逸约束——返回即把 region 对象带出函数域。
+        object : CoreWalk() {
+            override fun walkStmt(stmt: CoreStmt) {
+                if (stmt is CoreExitStmt && stmt.value != null && isAllocatingCtor(stmt.value!!)) {
+                    fail(stmt.span, "@mem(region):构造值经返回逃逸出函数域(悬垂风险;物化未实施,v1 不可逃逸)")
+                }
+                super.walkStmt(stmt)
+            }
+        }.walkBlock(fn.body)
+        // 体内分配类构造的 bind:收集名字(转名传递——bind x = 别名 时
+        // x 是同一构造的别名,anf bind 序保证单趟传递)→ 白名单判定。
+        val ctorNames = mutableSetOf<String>()
+        object : CoreWalk() {
+            override fun walkStmt(stmt: CoreStmt) {
+                if (stmt is CoreBindStmt) {
+                    if (isAllocatingCtor(stmt.value)) ctorNames += stmt.name
+                    else if (stmt.value is CoreNameExpr && stmt.value.name in ctorNames) {
+                        ctorNames += stmt.name
+                    }
+                }
+                super.walkStmt(stmt)
+            }
+        }.walkBlock(fn.body)
+        if (ctorNames.isEmpty()) return
+
+        // 豁免集(IdentityHashMap 语义):白名单位的使用点先登记,名字使用
+        // 点最后查集裁决(豁免分支的 super 递归会再次到达同一使用点)。
+        val exempted = java.util.Collections.newSetFromMap(
+            java.util.IdentityHashMap<CoreNameExpr, Boolean>()
+        )
+        fun exempt(e: CoreExpr?) {
+            if (e is CoreNameExpr && e.name in ctorNames) exempted += e
+        }
+        val escapes = mutableListOf<CoreNameExpr>()
+        object : CoreWalk() {
+            override fun walkStmt(stmt: CoreStmt) {
+                when {
+                    // 纯丢弃(表达式语句):构造值读完即弃,region 释放安全;
+                    // 非名字表达式(调用等)照常递归——实参位的逃逸要走到。
+                    stmt is CoreExprStmt -> {
+                        if (stmt.expr is CoreNameExpr && stmt.expr.name in ctorNames) {
+                            exempt(stmt.expr)
+                        } else {
+                            super.walkStmt(stmt)
+                        }
+                    }
+
+                    // 转名 bind(Val/var 皆可):句柄存本地槽——本地槽与
+                    // region 同生命周期,别名不越出函数域;非转名 bind
+                    // (构造/调用)照常递归——value 内的实参逃逸要走到。
+                    stmt is CoreBindStmt -> {
+                        if (stmt.value is CoreNameExpr && stmt.value.name in ctorNames) {
+                            exempt(stmt.value)
+                        } else {
+                            super.walkStmt(stmt)
+                        }
+                    }
+
+                    // 赋值 RHS:构造值写进赋值目标(可能外部容器)——逃逸。
+                    stmt is CoreAssignStmt && stmt.value is CoreNameExpr &&
+                            stmt.value.name in ctorNames -> escapes += stmt.value
+
+                    else -> super.walkStmt(stmt)
+                }
+            }
+
+            override fun walkExpr(expr: CoreExpr) {
+                when {
+                    expr is CoreFieldExpr -> {
+                        exempt(expr.receiver)
+                        super.walkExpr(expr)
+                    }
+
+                    expr is CoreIndexExpr -> {
+                        exempt(expr.receiver)
+                        super.walkExpr(expr)
+                    }
+
+                    expr is CoreDerefExpr -> {
+                        exempt(expr.receiver)
+                        super.walkExpr(expr)
+                    }
+
+                    // 内建调用的实参位:rt 层纯操作(push 到外部数组的悬垂
+                    // 是 v1 已知边界——目标数组的存储类别追踪留待物化)。
+                    expr is CoreCallExpr && (expr.callee as? CoreNameExpr)?.symbol is BuiltinSymbol -> {
+                        expr.args.forEach { exempt(it) }
+                        super.walkExpr(expr)
+                    }
+
+                    expr is CoreBinaryExpr -> {
+                        exempt(expr.left)
+                        exempt(expr.right)
+                        super.walkExpr(expr)
+                    }
+
+                    expr is CoreNameExpr && expr.name in ctorNames && expr !in exempted -> {
+                        escapes += expr
+                    }
+
+                    else -> super.walkExpr(expr)
+                }
+            }
+        }.walkBlock(fn.body)
+        for (e in escapes.distinctBy { it.name }) {
+            fail(e.span, "@mem(region):构造 ${e.name} 逃逸出函数域(悬垂风险;物化未实施,v1 不可逃逸)")
+        }
+    }
+
+    /** 分配类构造:堆对象产物(record/变体/数组字面量/分配类内建调用)。 */
+    private fun isAllocatingCtor(value: CoreExpr): Boolean = when (value) {
+        is CoreNewExpr -> value.type !is SemaType.FfiStruct
+        is CoreArrayLit -> true
+        is CoreMapLit -> true
+        is CoreCallExpr -> {
+            val sym = (value.callee as? CoreNameExpr)?.symbol
+            sym is VariantSymbol ||
+                    (sym is BuiltinSymbol && (value.callee as? CoreNameExpr)?.name in ALLOCATING_BUILTINS)
+        }
+        is CoreNameExpr -> (value.symbol as? VariantSymbol)?.let {
+            it.variantTypeName !in program.flatVariants
+        } ?: false
+        else -> false
     }
 
     // ----- 约束驱动 flat 的辅助 -----

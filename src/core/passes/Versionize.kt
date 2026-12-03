@@ -127,7 +127,7 @@ class Versionize(private val program: CoreProgram) {
         val callVersions = java.util.IdentityHashMap<CoreCallExpr, Int>()
 
         for (fn in program.functions) {
-            if (fn.isFfi || fn.memStack || fn.memLocal || '$' in fn.name) continue
+            if (fn.isFfi || fn.memStack || fn.memLocal || fn.memRegion || '$' in fn.name) continue
             if (fn.name in flatNames) continue
             // 全 Val(常量位 beta 归约的前提;var 位有回写/克隆语义不参与)。
             if (fn.params.any { it.kind != BindKind.Val }) continue
@@ -212,6 +212,8 @@ class Versionize(private val program: CoreProgram) {
      *  非聚合参数全标量、无 lambda、非 ffi、非编译器生成名。 */
     internal fun flatCandidateIdxs(fn: CoreFunction, facts: CallFacts): List<Int> {
         if (fn.isFfi || '$' in fn.name) return emptyList()
+        // @mem(region)(L3):体内分配走 region,版本化 v1 不叠加(与 memStack 同理)。
+        if (fn.memRegion) return emptyList()
         // lambda 体(NL/捕获)v1 排除。
         var hasLambda = false
         object : CoreWalk() {

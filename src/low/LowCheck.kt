@@ -172,8 +172,10 @@ class LowCheck(private val module: LowModule) {
         "rt_obj_array_get", "rt_map_get", "rt_ptr_slot",
     )
 
-    /** 接管指针参数的 rt 函数(C 侧取得调用方引用的所有权:增长释放旧表/转移新表)。 */
-    private val consumeArgsRt: Set<String> = setOf("rt_map_slot", "rt_map_cow")
+    /** 接管指针参数的 rt 函数(C 侧取得调用方引用的所有权:增长释放旧表/转移新表)。
+     *  rt_region_free 同类:接管 region 句柄并整块释放(bump 区,rt_region_new
+     *  的产出由此排空——pop/free 配对,free 是句柄的唯一消费点)。 */
+    private val consumeArgsRt: Set<String> = setOf("rt_map_slot", "rt_map_cow", "rt_region_free")
 
     /** ffi 外部函数名集合（C 侧拥有返回指针，按借用处理）。 */
     private val ffiNames: Set<String> by lazy {

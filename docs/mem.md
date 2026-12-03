@@ -28,7 +28,7 @@ flat 版本化的实现见 `src/core/passes/Stackify.kt` 与
 |---|---|---|---|
 | L1 | `@mem(stack)` | 纯栈值函数：参数按值、体内零堆访问零分配 | 已实现 |
 | L2 | `@mem(local)` | 借入产栈：参数可借堆上对象，新产生的内容不上堆 | 已实现 |
-| L3 | `@mem(region)` | 函数域替代栈：大块进入时分配（bump），退出释放 | 设计定稿 |
+| L3 | `@mem(region)` | 函数域替代栈：大块进入时分配（bump），退出释放 | 部分实现 |
 | L4 | `@mem(scoped)` | 词法所有权域：内部可分配可局部逃逸，禁 RC/GC | 设计定稿 |
 | L5 | 不标注 | 无限制 | 现状 |
 
@@ -100,7 +100,7 @@ L_n 函数调用任何函数 g 时，**g 必须存在满足 L_n 约束的版本*
 （array/str/concat/push 等）、闭包创建、未标注被调的普通调用、
 var 对象参数——全部✗点名。
 
-## 5. L3：`@mem(region)`——函数域替代栈（设计定稿，未实施）
+## 5. L3：`@mem(region)`——函数域替代栈（部分实现）
 
 ### 语义
 
@@ -118,6 +118,23 @@ var 对象参数——全部✗点名。
 
 - rt 层的 region allocator（bump 分配 + 函数绑定）；
 - 逃逸物化点（region 形态 → heap 形态的拷贝）——与 F4 代价模型联合。
+
+### 已实现语义的边界（v1）
+
+- **装配/拆解**：`rt_region_new`/`rt_region_push`（prologue）与
+  `rt_region_pop`/`rt_region_free`（挂在 `releaseAllOwned` 的同级位置
+  ——return/fail/NL 上抛的每条退出路径同覆盖）；递归每层一个 region；
+- **分配路由在 rt 层**：`rt_alloc` 见 current region 走 bump 分配
+  （chunk 链，旧指针恒有效）——编译器零分配点路由，rt 内部构造
+  （str_cat/push 等）同通道；
+- **rc 哨兵**：region 对象的 rc 是 `RT_RC_REGION`（retain/release
+  no-op，与 `RT_RC_STATIC` 同款机制）——释放只由 region 整体决定；
+- **逃逸验证（NoHeap）**：返回限标量；体内分配类构造的 bind 走
+  region 专属白名单（字段读/下标读/内建实参/深比较/纯丢弃/转名），
+  逃逸形态直接点名——**物化未实施，v1 不可逃逸**；
+- **已知边界**：`push` 到参数传入的外部数组不点名（目标数组的存储
+  类别追踪留待物化实施）；表达式位置的内建构造（不 bind）的流向
+  不追踪。
 
 ## 6. L4：`@mem(scoped)`——词法所有权域（设计定稿，未实施）
 

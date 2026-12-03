@@ -203,9 +203,13 @@ internal fun CoreToLow.FunctionLowering.loadCell(
 /**
  * 退出路径（return / fail）释放全部活跃帧（等价于 releaseScopesDownTo(0):
  * 只发释放指令不弹栈——词法帧随后由 fallthrough 路径的各块尾负责释放,
- * 两条路径各释放一次,引用计数保持平衡）。
+ * 两条路径各释放一次,引用计数保持平衡）。@mem(region) 函数在此同步拆解
+ * region(pop + free——与 owned 释放同覆盖每条退出路径;非 region no-op)。
  */
-internal fun CoreToLow.FunctionLowering.releaseAllOwned() = releaseScopesDownTo(0)
+internal fun CoreToLow.FunctionLowering.releaseAllOwned() {
+    releaseScopesDownTo(0)
+    regionTeardown()
+}
 
 /** 非局部出口展开时的 inout 归还：只归还本地引用，不写回调用方（语义由目标帧决定）。 */
 internal fun CoreToLow.FunctionLowering.releaseInoutLocalRefs() {

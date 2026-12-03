@@ -25,6 +25,12 @@ typedef struct Obj {
    生存期与进程等同，retain/release 一律跳过（no-op），永不进入释放路径。 */
 #define RT_RC_STATIC INT32_MAX
 
+/* region 对象的 rc 哨兵：对象驻留 @mem(region) 函数的 bump 区，生存期
+   由 region 整体释放决定（词法确定的函数退出点），retain/release 一律
+   no-op——逃逸即悬垂，由编译器侧的逃逸验证拦截（region 物化前的 v1
+   保守边界）。 */
+#define RT_RC_REGION (INT32_MAX - 1)
+
 struct Closure {
     void (*fn)(void);
     void *env;
@@ -36,6 +42,64 @@ static void die(const char *msg) {
     abort();
 }
 
+/* bump 区（region）：chunk 链式分配——已发出的对象指针被外部字段/槽位
+   持有，realloc 会悬挂它们，不够时新开 chunk 挂链（旧指针恒有效）；
+   free 沿链整放。递归每层一个 region（编译器 prologue push，退出 pop）。
+   rt_alloc 见 rt_current_region 走 region 分配——rt 内部构造（str_cat/
+   push 等）同通道，@mem(region) 函数域内零 heap 分配由此构造。 */
+typedef struct RegionChunk {
+    struct RegionChunk *next;
+    size_t used, cap;
+    char base[];
+} RegionChunk;
+
+typedef struct Region { RegionChunk *head; } Region;
+
+#define RT_REGION_CHUNK (1 << 16)
+
+static Region *rt_current_region = NULL;
+
+static Obj *rt_region_obj_alloc(Region *r, int32_t type_id, int32_t payload_size, int32_t flags) {
+    size_t need = sizeof(Obj) + (size_t)payload_size;
+    need = (need + 7) & ~(size_t)7; /* 槽位 8 字节对齐 */
+    RegionChunk *c = r->head;
+    if (c->used + need > c->cap) {
+        size_t cap = need > RT_REGION_CHUNK ? need : RT_REGION_CHUNK;
+        RegionChunk *nc = malloc(sizeof(RegionChunk) + cap);
+        if (!nc) die("oom");
+        nc->next = c; nc->used = 0; nc->cap = cap;
+        r->head = nc; c = nc;
+    }
+    Obj *o = (Obj *)(c->base + c->used);
+    c->used += need;
+    o->rc = RT_RC_REGION;
+    o->type_id = type_id;
+    o->payload_size = payload_size;
+    o->flags = flags;
+    return o;
+}
+
+Region *rt_region_new(void) {
+    Region *r = malloc(sizeof(Region));
+    if (!r) die("oom");
+    r->head = malloc(sizeof(RegionChunk) + RT_REGION_CHUNK);
+    if (!r->head) die("oom");
+    r->head->next = NULL; r->head->used = 0; r->head->cap = RT_REGION_CHUNK;
+    return r;
+}
+
+void rt_region_push(Region *r) { rt_current_region = r; }
+
+void rt_region_pop(Region *r) {
+    if (rt_current_region == r) rt_current_region = NULL;
+}
+
+void rt_region_free(Region *r) {
+    RegionChunk *c = r->head;
+    while (c) { RegionChunk *n = c->next; free(c); c = n; }
+    free(r);
+}
+
 static char *slot_ptr(Obj *o, int32_t i) {
     /* 裸 Obj* 槽(对象数组,RT_REFS)无 MIXED 的 8 字节掩码头。
        不能按 type_id==5 判定:struct/variant 与数组共享 id 空间,
@@ -45,6 +109,7 @@ static char *slot_ptr(Obj *o, int32_t i) {
 }
 
 Obj *rt_alloc(int32_t type_id, int32_t payload_size, int32_t flags) {
+    if (rt_current_region) return rt_region_obj_alloc(rt_current_region, type_id, payload_size, flags);
     Obj *o = calloc(1, sizeof(Obj) + (size_t)payload_size);
     if (!o) die("oom");
     o->rc = 1;
@@ -55,7 +120,7 @@ Obj *rt_alloc(int32_t type_id, int32_t payload_size, int32_t flags) {
 }
 
 Obj *rt_retain(Obj *o) {
-    if (o && o->rc != RT_RC_STATIC) o->rc++;
+    if (o && o->rc != RT_RC_STATIC && o->rc != RT_RC_REGION) o->rc++;
     return o;
 }
 
@@ -101,7 +166,7 @@ static void rt_free_obj(Obj *o) {
 }
 
 void rt_release(Obj *o) {
-    if (!o || o->rc == RT_RC_STATIC) return;
+    if (!o || o->rc == RT_RC_STATIC || o->rc == RT_RC_REGION) return;
     o->rc--;
     if (o->rc == 0) rt_free_obj(o);
 }

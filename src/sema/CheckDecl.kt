@@ -587,8 +587,8 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
             in capabilityDomains -> {}
             // env 注解:带参合法;语义校验在 parseEnvAnnotation。
             "env" -> {}
-            // @mem(级别):内存契约注解。目前实现 local(L2:借入产栈);
-            // 更高级别(stack/region/scoped)是设计定稿未实施项。
+            // @mem(级别):内存契约注解。local(L2)/stack(L1)/region(L3)已实施;
+            // scoped(L4)是设计定稿未实施项。
             "mem" -> when (a.memMode) {
                 "local" -> {}
                 null -> diagnostics.error(
@@ -598,10 +598,9 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
                 "stack" -> {
                     // L1:纯栈值函数,已实施(签名强制 flat,体内零堆)。
                 }
-                "region" -> diagnostics.error(
-                    Category.Unimplemented, a.span,
-                    "@mem(region)(L3:函数域替代栈)尚未实施",
-                )
+                "region" -> {
+                    // L3:函数域替代栈,已实施(bump region,构造不逃逸)。
+                }
                 "scoped" -> diagnostics.error(
                     Category.Unimplemented, a.span,
                     "@mem(scoped)(L4:词法所有权域)尚未实施",

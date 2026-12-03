@@ -73,6 +73,10 @@ data class FunDecl(
      *  ABI,堆引用类型参数点名拒绝),返回限标量,函数体内零堆访问零分配
      *  ——flat 版是唯一产物(不产 Obj 版,函数值语境点名拒绝)。 */
     val memStack: Boolean = false,
+    /** `@mem(region)`:L3 内存契约——函数域替代栈。进入时 bump region、
+     *  退出整体释放(释放位置词法确定);体内分配(rt_alloc 族)自动进
+     *  region;构造不得逃逸出函数(逃逸即悬垂——NoHeap 编译期验证)。 */
+    val memRegion: Boolean = false,
     val returnType: TypeAst?,
     val body: Block,
     override val span: Span,
