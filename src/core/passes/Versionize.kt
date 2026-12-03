@@ -154,6 +154,10 @@ class Versionize(private val program: CoreProgram) {
      * **在函数体副本上**跑 BoundsProve.proveWith(带入 param→k 的长度事实,
      * 副本的 Index 节点就地打标),该参数全部下标可证 → 版本(副本保留,
      * 已带 boundsProven);按 k 去重、预算上限同常量版本。
+     *
+     * 调用方长度事实走 [LenFlow](结构化的前向数据流:分支合流取交集、
+     * 循环回边不动点、inout 重绑失效、影子绑定不出作用域)——顺序遍历
+     * 快照会在合流点保留后遍历分支的值/忽略回边,误证 → 免检越界。
      */
     internal fun decideTrusted(excluded: Set<String>): TrustedPlan {
         val funs = linkedMapOf<String, List<TrustedVersion>>()
@@ -165,46 +169,9 @@ class Versionize(private val program: CoreProgram) {
             // 参数位 → 该位的 LEN_CONST 实参(值 k 去重、预算上限)。
             val lenConstCalls = mutableListOf<Triple<CoreCallExpr, Int, BigInteger>>()
             for (caller in program.functions) {
-                // 调用方顺序流追踪名字的当前长度事实:bind/assign 到
-                // array(k) → k;转名 → 源名的事实;其余(含不可证)→ null
-                // ——实参经 ANF 转名后是名字,array(k) 构造在 bind 位。
-                val lenOf = mutableMapOf<String, BigInteger?>()
-                val w = object : CoreWalk() {
-                    override fun walkStmt(stmt: CoreStmt) {
-                        when (stmt) {
-                            is CoreBindStmt ->
-                                lenOf[stmt.name] = arrayConstLen(stmt.value)
-                                    ?: (stmt.value as? CoreNameExpr)?.let { lenOf[it.name] }
-
-                            is CoreAssignStmt ->
-                                (stmt.target as? CoreNameLValue)?.name?.let {
-                                    lenOf[it] = arrayConstLen(stmt.value)
-                                }
-
-                            else -> Unit
-                        }
-                        super.walkStmt(stmt)
-                    }
-
-                    override fun walkExpr(expr: CoreExpr) {
-                        if (expr is CoreCallExpr) {
-                            val callee = (expr.callee as? CoreNameExpr)?.symbol
-                            if (callee is FunSymbol && callee.name == fn.name) {
-                                expr.args.forEachIndexed { i, arg ->
-                                    if (i >= fn.params.size) return@forEachIndexed
-                                    if (fn.params[i].type !is SemaType.Array) return@forEachIndexed
-                                    val k = when (arg) {
-                                        is CoreNameExpr -> lenOf[arg.name]
-                                        else -> arrayConstLen(arg)
-                                    }
-                                    if (k != null) lenConstCalls += Triple(expr, i, k)
-                                }
-                            }
-                        }
-                        super.walkExpr(expr)
-                    }
-                }
-                w.walkBlock(caller.body)
+                LenFlow(program, fn) { call, i, k ->
+                    lenConstCalls += Triple(call, i, k)
+                }.scan(caller.body)
             }
             if (lenConstCalls.isEmpty()) continue
 
@@ -236,14 +203,6 @@ class Versionize(private val program: CoreProgram) {
             if (versions.isNotEmpty()) funs[fn.name] = versions
         }
         return TrustedPlan(funs, callVersions)
-    }
-
-    /** array(k) 构造的字面量长度(k);非 array 构造为 null。 */
-    private fun arrayConstLen(arg: CoreExpr): BigInteger? {
-        val call = arg as? CoreCallExpr ?: return null
-        val callee = call.callee as? CoreNameExpr ?: return null
-        if (callee.name != "array" || callee.symbol !is lumos.ast.BuiltinSymbol) return null
-        return call.args.singleOrNull()?.let { (it as? CoreIntLit)?.value }
     }
 
     /** 函数体的结构拷贝(F3-D 的判定/落地载体):CoreRewrite 的默认重建 +
@@ -461,3 +420,302 @@ class Versionize(private val program: CoreProgram) {
 
 /** 调用点来源(span 供诊断/审计)。 */
 private fun Span.human(): String = "$line:$left"
+
+// ----- F3-D 调用方长度事实流 -----
+
+/** 长度事实:名字 → 该名字**当前**的数组长度。只收"到达调用点的全部
+ *  执行路径上都成立"的事实——合并取交集,不可证即无事实(不生成 =
+ *  安全)。 */
+private typealias LenFacts = Map<String, BigInteger>
+
+/** 前向数据流的合并(交集):同名同值才保留,不同值即失效。 */
+private fun meet(a: LenFacts?, b: LenFacts): LenFacts =
+    if (a == null) b else a.filter { (n, k) -> b[n] == k }
+
+/** array(k) 构造的字面量长度(k);非 array 构造为 null。 */
+private fun arrayConstLen(arg: CoreExpr): BigInteger? {
+    val call = arg as? CoreCallExpr ?: return null
+    val callee = call.callee as? CoreNameExpr ?: return null
+    if (callee.name != "array" || callee.symbol !is BuiltinSymbol) return null
+    return call.args.singleOrNull()?.let { (it as? CoreIntLit)?.value }
+}
+
+/** 绑定/赋值目标名的长度事实来源:array(k) 构造取 k;名字转名取源名的
+ *  事实(源无事实 → null)。 */
+private fun bindLen(value: CoreExpr, facts: LenFacts): BigInteger? =
+    arrayConstLen(value) ?: (value as? CoreNameExpr)?.let { facts[it.name] }
+
+/**
+ * 调用方长度事实流(F3-D 判定侧的流安全):结构化的前向数据流,取代早期的
+ * 顺序遍历快照(合流点保留后遍历分支的值、循环回边被忽略——两者都误证,
+ * 生成免检版本 → 运行期越界无人拦)。Core 是结构化控制流,不需要 CFG:
+ *
+ * - **事实来源**:bind/assign 到 array(k) 构造;名字转名(源名带事实)。
+ *   下标/字段写不动长度(数组长度不可变);
+ * - **合并(交集)**:if/else-if 链、match 臂、作用域/块出口——同名同值
+ *   才保留。两分支 4/2 → 失效;影子绑定(var 内层)不出作用域(出口与
+ *   入口取交集,外层绑定的事实不被内层覆盖泄漏);
+ * - **循环**:头状态取 entry∩体出∩步进 的**不动点**(回边合并);调用点
+ *   记录用收敛后的状态(不动点轮次静默记录,防未收敛状态误证)。体内有
+ *   break/continue 时退出状态整体失效——break/continue 的中间态无法
+ *   静态合并,v1 保守(循环内调用仍正常记录);
+ * - **调用副作用**:实参名位于被调 **var(inout)形参**位 → 该名字事实
+ *   失效(被调可能重绑——实测 rebind 传播到调用方);未解析到本 program
+ *   的被调(跨模块)与分发调用 → 全部名字实参失效;内置调用(print/len/
+ *   array…)全 Val,无重绑通道,不失效;
+ * - **lambda 体是独立根**(空事实进场):捕获只读(lambda 只能捕获 val
+ *   绑定,对捕获 var 的赋值被 CoreToLow 拒绝),外层事实在闭包调用时
+ *   未必成立,不继承;
+ * - **for 循环变量**在体内遮蔽同名外层绑定(体内该名字无事实)。
+ */
+private class LenFlow(
+    private val program: CoreProgram,
+    private val target: CoreFunction,
+    private val recorder: (CoreCallExpr, Int, BigInteger) -> Unit,
+) {
+    /** >0 时调用点不记录(不动点未收敛的状态可能误证)。 */
+    private var silent = 0
+
+    /** 不动点轮数上限(事实只减,尽快收敛;常数防御病态体)。 */
+    private val maxRounds = 8
+
+    /** 扫描入口:记录 target 的全部 LEN_CONST 调用点(带合流后的事实)。 */
+    fun scan(body: CoreBlock) {
+        flowBlock(body, emptyMap())
+    }
+
+    private fun flowBlock(block: CoreBlock, facts: LenFacts): LenFacts {
+        var f = facts
+        for (stmt in block.stmts) f = flowStmt(stmt, f)
+        return f
+    }
+
+    private fun flowStmt(stmt: CoreStmt, f: LenFacts): LenFacts = when (stmt) {
+        is CoreBindStmt -> {
+            val vf = flowExpr(stmt.value, f)
+            val len = bindLen(stmt.value, vf)
+            if (len != null) vf + (stmt.name to len) else vf - stmt.name
+        }
+
+        is CoreAssignStmt -> {
+            val lf = flowLValue(stmt.target, f)
+            val vf = flowExpr(stmt.value, lf)
+            val name = (stmt.target as? CoreNameLValue)?.name
+            if (name == null) vf
+            else {
+                val len = bindLen(stmt.value, vf)
+                if (len != null) vf + (name to len) else vf - name
+            }
+        }
+
+        is CoreMultiBranch -> {
+            var acc: LenFacts? = null
+            for (b in stmt.branches) {
+                val cf = flowExpr(b.cond, f)
+                acc = meet(acc, flowBlock(b.block, cf))
+            }
+            val ef = stmt.elseBlock?.let { flowBlock(it, f) } ?: f
+            meet(acc, ef)
+        }
+
+        is CoreWhileStmt -> flowLoop(f, stmt.cond, stmt.body, stmt.step)
+
+        is CoreForStmt -> {
+            val sf = flowExpr(stmt.start, f)
+            if (stmt.end != null) flowExpr(stmt.end, sf)
+            // 循环变量遮蔽同名外层绑定(体内该名字不是数组)。
+            flowLoop(sf - stmt.name, null, stmt.body, null)
+        }
+
+        is CoreScopeStmt -> {
+            val bf = flowBlock(stmt.block, f)
+            // 作用域出口:新鲜绑定消亡、影子绑定回归——与入口取交集。
+            meet(bf, f)
+        }
+
+        is CoreExprStmt -> flowExpr(stmt.expr, f)
+
+        is CoreExitStmt ->
+            if (stmt.value != null) flowExpr(stmt.value, f) else f
+
+        is CoreBreakStmt, is CoreContinueStmt -> f
+    }
+
+    /** 循环:不动点(回边合并)+ 收敛后记录一遍。 */
+    private fun flowLoop(entry: LenFacts, cond: CoreExpr?, body: CoreBlock, step: CoreBlock?): LenFacts {
+        var header = entry
+        val outerSilent = silent
+        silent++
+        try {
+            var round = 0
+            while (round < maxRounds) {
+                val bodyOut = flowBlock(body, header)
+                val stepOut = step?.let { flowBlock(it, bodyOut) } ?: bodyOut
+                val next = meet(meet(entry, bodyOut), stepOut)
+                val converged = next == header
+                header = next
+                round++
+                if (converged) break
+            }
+        } finally {
+            silent = outerSilent
+        }
+        // 收敛后正式记录一遍(cond/body/step 内的调用点)。
+        if (cond != null) flowExpr(cond, header)
+        val bodyOut = flowBlock(body, header)
+        val stepOut = step?.let { flowBlock(it, bodyOut) } ?: bodyOut
+        val exit = meet(header, stepOut)
+        // break/continue 的中间态无法并入退出状态——保守整体失效。
+        return if (hasBreakOrContinue(body)) emptyMap() else exit
+    }
+
+    private fun flowExpr(expr: CoreExpr, f: LenFacts): LenFacts = when (expr) {
+        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
+        is CoreZeroExpr, is CoreNameExpr -> f
+
+        is CoreTagExpr -> flowExpr(expr.value, f)
+        is CorePayloadExpr -> flowExpr(expr.value, f)
+        is CoreMutNewExpr -> flowExpr(expr.value, f)
+
+        is CoreMapLit -> {
+            var s = f
+            for ((k, v) in expr.entries) {
+                s = flowExpr(k, s)
+                s = flowExpr(v, s)
+            }
+            s
+        }
+
+        is CoreBinaryExpr -> flowExpr(expr.right, flowExpr(expr.left, f))
+        is CoreUnaryMinus -> flowExpr(expr.inner, f)
+        is CoreCastExpr ->
+            if (expr.dynBound != null) flowExpr(expr.dynBound, flowExpr(expr.inner, f))
+            else flowExpr(expr.inner, f)
+
+        is CoreFieldExpr -> flowExpr(expr.receiver, f)
+        is CoreIndexExpr -> flowExpr(expr.index, flowExpr(expr.receiver, f))
+        is CoreDerefExpr -> flowExpr(expr.receiver, f)
+
+        is CoreCallExpr -> {
+            var s = flowExpr(expr.callee, f)
+            for (a in expr.args) s = flowExpr(a, s)
+            flowCallEffects(expr, s)
+        }
+
+        // 分发调用的实现形参种类未知——保守失效全部名字实参。
+        is CoreDispatchCall -> {
+            var s = f
+            for (a in expr.args) s = flowExpr(a, s)
+            killNames(expr.args, s)
+        }
+
+        is CoreNewExpr -> {
+            var s = f
+            for ((_, v) in expr.fields) s = flowExpr(v, s)
+            s
+        }
+
+        is CoreArrayLit -> {
+            var s = f
+            for (e in expr.elements) s = flowExpr(e, s)
+            s
+        }
+
+        is CoreMatchExpr -> {
+            var s = flowExpr(expr.scrutinee, f)
+            for (arm in expr.arms) {
+                val gf = arm.guard?.let { flowExpr(it, s) } ?: s
+                s = meet(s, flowExpr(arm.result, gf))
+            }
+            s
+        }
+
+        is CoreCatchExpr -> flowExpr(expr.right, flowExpr(expr.left, f))
+
+        is CoreIfExpr -> {
+            val cf = flowExpr(expr.cond, f)
+            val tf = flowBlock(expr.thenBlock, cf)
+            val ef = if (expr.elseBlock != null) flowBlock(expr.elseBlock, cf) else cf
+            meet(tf, ef)
+        }
+
+        is CoreBlockExpr -> {
+            val bf = flowBlock(expr.block, f)
+            meet(bf, f)
+        }
+
+        is CoreFailExpr ->
+            if (expr.value != null) flowExpr(expr.value, f) else f
+
+        is CoreResultExpr -> {
+            var s = f
+            for (a in expr.args) s = flowExpr(a, s)
+            s
+        }
+
+        is CoreLambdaExpr -> {
+            // 独立根:外层事实不继承(lambda 只能捕获 val 绑定,无重绑
+            // 通道);体/尾表达式内的调用按体内事实记录。
+            val bf = flowBlock(expr.body, emptyMap())
+            if (expr.tailExpr != null) flowExpr(expr.tailExpr, bf)
+            f
+        }
+    }
+
+    private fun flowLValue(lv: CoreLValue, f: LenFacts): LenFacts = when (lv) {
+        is CoreNameLValue -> f
+        is CoreFieldLValue -> flowLValue(lv.receiver, f)
+        is CoreIndexLValue -> flowExpr(lv.index, flowLValue(lv.receiver, f))
+        is CoreDerefLValue -> flowExpr(lv.expr, f)
+    }
+
+    /** 调用的版本化副作用:LEN_CONST 实参记录 + inout 位失效。 */
+    private fun flowCallEffects(call: CoreCallExpr, f: LenFacts): LenFacts {
+        val sym = (call.callee as? CoreNameExpr)?.symbol
+        // 1) 目标被调:数组参数位的名字事实/直接 array(k) 构造 → 记录。
+        if (sym is FunSymbol && sym.name == target.name && silent == 0) {
+            call.args.forEachIndexed { i, arg ->
+                if (i >= target.params.size) return@forEachIndexed
+                if (target.params[i].type !is SemaType.Array) return@forEachIndexed
+                val k = when (arg) {
+                    is CoreNameExpr -> f[arg.name]
+                    else -> arrayConstLen(arg)
+                }
+                if (k != null) recorder(call, i, k)
+            }
+        }
+        // 2) inout 实参位 → 名字事实失效(被调可能重绑;实测传播)。
+        val calleeFn = (sym as? FunSymbol)
+            ?.let { s -> program.functions.firstOrNull { it.name == s.name } }
+        // 内置调用(print/len/array…)全 Val,无重绑通道。
+        if (calleeFn == null && sym is BuiltinSymbol) return f
+        var out = f
+        call.args.forEachIndexed { i, arg ->
+            val name = (arg as? CoreNameExpr)?.name ?: return@forEachIndexed
+            // 未解析被调(跨模块)→ 该位一律按 inout 处理(保守)。
+            val inout = calleeFn == null || calleeFn.params.getOrNull(i)?.kind == BindKind.Var
+            if (inout) out = out - name
+        }
+        return out
+    }
+
+    private fun killNames(args: List<CoreExpr>, f: LenFacts): LenFacts {
+        var out = f
+        for (a in args) {
+            val name = (a as? CoreNameExpr)?.name ?: continue
+            out = out - name
+        }
+        return out
+    }
+
+    private fun hasBreakOrContinue(block: CoreBlock): Boolean {
+        var found = false
+        object : CoreWalk() {
+            override fun walkStmt(stmt: CoreStmt) {
+                if (stmt is CoreBreakStmt || stmt is CoreContinueStmt) found = true
+                super.walkStmt(stmt)
+            }
+        }.walkBlock(block)
+        return found
+    }
+}
