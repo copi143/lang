@@ -281,6 +281,55 @@ class MemRegionTest : LumosTest() {
     }
 
     @Test
+    fun regionConcatStringStoredExternallyIsRejected() {
+        // P1-L3 逃逸缺口(实测静默损坏):region 内拼接的字符串(rt 层
+        // str_cat 的新鲜 region 对象)经 var 形参元素写存进调用方数组——
+        // isAllocatingCtor 原本不认 Str 的 + 运算符( CoreBinaryExpr
+        // 形态,非 concat 内建调用节点),构造名漏网 → region 释放后
+        // chunk 复用,外部引用看到被覆写的值(第二次调用后 out[0] 从
+        // "XfirstY" 变 "XsecondY")。修复:Str Add 计入分配类构造 +
+        // 赋值逃逸判定区分本地重绑/外部容器。
+        rejects(
+            """
+            @mem(region)
+            fun leakStr(var out: []string, tag: string) -> i32 {
+                var s = "X" + tag + "Y"
+                out[0] = s
+                return 1
+            }
+            act main -> i32 {
+                var out: []string = array(1)
+                leakStr(out, "first")
+                print(out[0])
+                return 0
+            }
+            """,
+            "逃逸出函数域",
+        )
+    }
+
+    @Test
+    fun regionLocalRebindOfConcatIsNotEscape() {
+        // 反向对照:本地重绑(s = s + name,ANF 临时经赋值写回本地槽)是
+        // 帧内行为——传递构造性而非逃逸,不得误伤。
+        run(
+            """
+            @mem(region)
+            fun concatTag(name: string, n: i32) -> i32 {
+                var s = ""
+                var i = 0
+                while i < n { s = s + name ; i = i + 1 }
+                return len(s)
+            }
+            act main -> i32 {
+                print(concatTag("ab", 5))
+                return 0
+            }
+            """
+        ) expect "10\n"
+    }
+
+    @Test
     fun regionOnOffSameBehavior() {
         // 差分:@mem(region) 标注 vs 同逻辑无标注——可观察行为一致。
         val src = { anno: String ->

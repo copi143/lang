@@ -195,6 +195,26 @@ class NoHeap(private val program: CoreProgram) {
         }.walkBlock(fn.body)
         if (ctorNames.isEmpty()) return
 
+        // 本地绑定名(非参数)——赋值目标根是本地名 = 帧内重绑(不逃逸);
+        // 参数/全局/不可解析根 = 外部容器(逃逸)。参数即便与本地同名
+        // (遮蔽)也按外部处理(保守)。
+        val paramNames = fn.params.map { it.name }.toSet()
+        val localNames = mutableSetOf<String>()
+        object : CoreWalk() {
+            override fun walkStmt(stmt: CoreStmt) {
+                if (stmt is CoreBindStmt && stmt.name !in paramNames) localNames += stmt.name
+                super.walkStmt(stmt)
+            }
+        }.walkBlock(fn.body)
+
+        /** 赋值目标链的根名字(字段/下标接收者一路往下);解引用无根。 */
+        fun rootName(lv: CoreLValue): String? = when (lv) {
+            is CoreNameLValue -> lv.name
+            is CoreFieldLValue -> rootName(lv.receiver)
+            is CoreIndexLValue -> rootName(lv.receiver)
+            is CoreDerefLValue -> null
+        }
+
         // 豁免集(IdentityHashMap 语义):白名单位的使用点先登记,名字使用
         // 点最后查集裁决(豁免分支的 super 递归会再次到达同一使用点)。
         val exempted = java.util.Collections.newSetFromMap(
@@ -228,9 +248,15 @@ class NoHeap(private val program: CoreProgram) {
                         }
                     }
 
-                    // 赋值 RHS:构造值写进赋值目标(可能外部容器)——逃逸。
+                    // 赋值 RHS 是构造名:目标是**本地绑定**(帧内重绑,如 s = s + name
+                    // 的 ANF 临时)——传递构造性(该名后续使用仍按白名单
+                    // 裁决);目标是参数/全局/外部容器的字段或下标——逃逸。
                     stmt is CoreAssignStmt && stmt.value is CoreNameExpr &&
-                            stmt.value.name in ctorNames -> escapes += stmt.value
+                            stmt.value.name in ctorNames -> {
+                        val root = rootName(stmt.target)
+                        if (root != null && root in localNames) ctorNames += root
+                        else escapes += stmt.value
+                    }
 
                     else -> super.walkStmt(stmt)
                 }
@@ -279,11 +305,15 @@ class NoHeap(private val program: CoreProgram) {
         }
     }
 
-    /** 分配类构造:堆对象产物(record/变体/数组字面量/分配类内建调用)。 */
+    /** 分配类构造:堆对象产物(record/变体/数组字面量/分配类内建调用)。
+     *  字符串 + 运算符(Str 操作数的 Add)同属分配类——rt 层 str_cat 的
+     *  新鲜堆对象(与 concat 内建同性质;运算符形态不走内建调用节点,
+     *  曾因漏识别让 region 字符串经赋值逃逸而未被点名)。 */
     private fun isAllocatingCtor(value: CoreExpr): Boolean = when (value) {
         is CoreNewExpr -> value.type !is SemaType.FfiStruct
         is CoreArrayLit -> true
         is CoreMapLit -> true
+        is CoreBinaryExpr -> value.op == BinOp.Add && value.type is SemaType.Str
         is CoreCallExpr -> {
             val sym = (value.callee as? CoreNameExpr)?.symbol
             sym is VariantSymbol ||
