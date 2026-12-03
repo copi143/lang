@@ -111,4 +111,45 @@ class RcDumbCodeTest : LumosTest() {
         // runProc:回归形态是 abort(rt: null obj),JIT 路径会杀宿主 JVM。
         this runProc src expect "zzzzz\n"
     }
+
+    @Test
+    fun movedSlotReleaseIsSkippedInSameBlock() {
+        // S4 收尾:move 清空的槽,同块内的 scope-end release 是 no-op
+        // (rt_release(null) 不透明,-O2 删不掉)——块内位置即支配,发射侧
+        // 跳;跨块不跳(汇合路径留着值,跳过会泄漏)。
+        val text = ir(loopTakeoverCase)
+        val main = text.substringAfter("define i32 @fn_main").substringBefore("\ndefine ")
+        val bodyRe = Regex("""(?m)^main\.while\.body\.\d+:.*\n([\s\S]*?)(?:^main\.[a-z.]+\d+:|^\})""")
+        val body = bodyRe.find(main)?.groupValues?.get(1) ?: error("未找到循环体")
+        assertTrue("store ptr null" in body, "move 应清空临时槽:$body")
+        val rcCalls = Regex("""rt_(retain|release)""").findAll(body).count()
+        assertEquals(2, rcCalls, "循环体应只剩 2 次合法 rc(t 旧值 + getName 临时):$body")
+    }
+
+    @Test
+    fun movedSlotReleaseKeptAcrossBlocks() {
+        // 反向安全锁:move 在分支块内、scope-end release 在汇合/出口块——
+        // 未走分支的路径槽里仍有值,跳过即泄漏。跨块不跳。
+        val src = """
+            fun pick(c: bool) -> string {
+                val s = "ab" + "cd"
+                var r = ""
+                if c { r = s } else { r = "z" }
+                return r + r
+            }
+            act main -> i32 {
+                print(pick(true))
+                return 0
+            }
+        """.trimIndent()
+        val text = ir(src)
+        val fn = text.substringAfter("@fn_pick(").substringBefore("\ndefine ")
+        // 精确锁:s 在分支块内被 move 清空(store null, ptr %s),其
+        // scope-end release 在汇合块——必须保留(load %s → release)。
+        assertTrue(
+            Regex("""load ptr, ptr %s, align 8\n\s*call void @rt_release""").containsMatchIn(fn),
+            "汇合后对 s 的 release 必须保留(else 路径留着值,名字制跳过会泄漏):$fn",
+        )
+        run(src) expect "abcdabcd\n"
+    }
 }

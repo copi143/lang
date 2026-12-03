@@ -84,13 +84,13 @@ internal fun CoreToLow.FunctionLowering.lowerBindStmt(stmt: CoreBindStmt) {
             val structTy = (ptrTy as LowType.Ptr).pointee as LowType.Struct
             if (v.owned) {
                 val slot = builder.alloca(ptrTy, stmt.name)
-                slots[stmt.name] = slot
+                defineSlot(stmt.name, slot)
                 builder.emit(LowStore(slot, v.value))
             } else {
                 val mem = builder.alloca(structTy, "${stmt.name}.mem")
                 copyFfiBytes(structTy, v.value, mem)
                 val slot = builder.alloca(ptrTy, stmt.name)
-                slots[stmt.name] = slot
+                defineSlot(stmt.name, slot)
                 builder.emit(LowStore(slot, mem))
             }
             return
@@ -98,7 +98,7 @@ internal fun CoreToLow.FunctionLowering.lowerBindStmt(stmt: CoreBindStmt) {
         // 借用绑定（match 载荷等）不接管引用：直接存值，不参与释放。
         val value = if (stmt.owned) takeOwnership(v, sema) else v.value
         val slot = builder.alloca(ctx.lowTypeOf(sema), stmt.name)
-        slots[stmt.name] = slot
+        defineSlot(stmt.name, slot)
         if (stmt.owned && (isObj(sema) || sema is SemaType.Or)) {
             ownedScopes.last() += Triple(stmt.name, ctx.lowTypeOf(sema), sema)
         }
@@ -114,6 +114,9 @@ internal fun CoreToLow.FunctionLowering.lowerAssignStmt(stmt: CoreAssignStmt) {
         is CoreFieldLValue -> assignField(t, stmt)
         is CoreDerefLValue -> assignDeref(t, stmt)
     }
+    // 赋值重写了目标槽(可能恰好是刚被 move 清空的同名槽)——清 null
+    // 事实,后续 release 照常(值语义覆盖后槽里确有值)。
+    (stmt.target as? CoreNameLValue)?.let { movedSlots.remove(it.name) }
 }
 
 /** 名字赋值:对象是值语义覆盖(先 retain 新值再释放旧引用,自赋值安全);Result 逐臂释放/保留。 */
