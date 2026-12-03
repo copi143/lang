@@ -997,6 +997,7 @@ static Obj *map_grow(Obj *m) {
     memcpy(n->payload + 8, &new_cap, 4);
     memset(n->payload + 12, 0, 4);
     for (int32_t i = 0; i < new_cap; i++) map_entry_set_key(n, i, 0);
+    int32_t value_is_obj = map_value_is_obj(m);
     int32_t inserted = 0;
     for (int32_t i = 0; i < old_cap; i++) {
         Obj *k = map_entry_key(m, i);
@@ -1004,8 +1005,18 @@ static Obj *map_grow(Obj *m) {
         uint64_t h = map_hash_key(k);
         int32_t j = (int32_t)(h % (uint64_t)new_cap);
         while (map_entry_key(n, j)) j = (j + 1) % new_cap;
+        // 转交必须 retain:下面的 rt_release(m) 会走 map_release_entries
+        // 释放旧表持有的键/对象值引用——不 retain 就是同一份引用被新旧
+        // 两表各释放一次(rc 下溢 → 键盒提前 free → 堆损坏;扩容阈值的
+        // 循环写触发,小写数次不扩容因而不现)。
+        rt_retain(k);
         map_entry_set_key(n, j, k);
         memcpy(map_entry_value(n, j), map_entry_value(m, i), 16);
+        if (value_is_obj) {
+            Obj *v;
+            memcpy(&v, map_entry_value(n, j), sizeof(Obj *));
+            if (v) rt_retain(v);
+        }
         inserted++;
     }
     map_set_count(n, inserted);

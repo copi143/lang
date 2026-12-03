@@ -5,6 +5,7 @@ import lumos.shared.fs.TempDirs
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * 优化收益基准（F4 代价模型的数据地基）。
@@ -217,6 +218,81 @@ class BenchmarkTest : LumosTest() {
             }
             """.trimIndent(),
             "lang.opt.constver",
+        )
+    }
+
+    /** B6 工作负载基准(非开关对,绝对计时):字符串 concat 接管(S4 热点
+     *  形状)、Map 读写(COW 路径)、变体构造+match——S2/S4/S6 收益的
+     *  载体与 F4 静态代价估计的校准数据。无开关可变,只打印 ms。 */
+    @Test
+    fun benchWorkloadShapes() {
+        // 字符串:每轮一次新鲜 concat + 接管/释放;LCG 链防折叠。
+        val (outStr, msStr) = benchVariant(
+            "string-concat",
+            """
+            act main -> i32 {
+                val strs = #["ab", "cd", "ef"]
+                var s: i64 = 0
+                var i = 0
+                while i < 1000000 {
+                    val t = "v" + strs[i % 3]
+                    s = s * -1103515245'i64 + len(t) as i64 + 12345'i64
+                    i = i + 1
+                }
+                print(s)
+                return 0
+            }
+            """.trimIndent(),
+        )
+        // Map:LCG 键的写入(COW)+ 读回;键空间有界(97)防无限增长。
+        val (outMap, msMap) = benchVariant(
+            "map-ops",
+            """
+            act main -> i32 {
+                var s: i64 = 0
+                var m = #[1'i64: 1'i64]
+                var i = 0
+                while i < 300000 {
+                    val k = (i as i64) * 2654435761'i64 % 97'i64
+                    m[k] = i as i64
+                    s = s * -1103515245'i64 + (m[k] or 0'i64) + 12345'i64
+                    i = i + 1
+                }
+                print(s)
+                return 0
+            }
+            """.trimIndent(),
+        )
+        // 变体:运行期二选一构造 + match 解包(boxed 载荷路径)。
+        val (outVar, msVar) = benchVariant(
+            "variant-match",
+            """
+            variant Boxed { Wrap(string), Empty }
+            fun unwrap(b: Boxed) -> i32 {
+                return match b {
+                    Wrap(s) => len(s)
+                    Empty => -1
+                }
+            }
+            act main -> i32 {
+                var s: i64 = 0
+                var i = 0
+                while i < 1000000 {
+                    val b = if i % 2 == 0 { Wrap("ab") } else { Empty }
+                    s = s * -1103515245'i64 + unwrap(b) as i64 + 12345'i64
+                    i = i + 1
+                }
+                print(s)
+                return 0
+            }
+            """.trimIndent(),
+        )
+        println("[bench] workload/string-concat: %.3fms (out=%s)".format(msStr, outStr.trim()))
+        println("[bench] workload/map-ops: %.3fms (out=%s)".format(msMap, outMap.trim()))
+        println("[bench] workload/variant-match: %.3fms (out=%s)".format(msVar, outVar.trim()))
+        assertTrue(
+            outStr.isNotBlank() && outMap.isNotBlank() && outVar.isNotBlank(),
+            "三个工作负载都必须正常退出",
         )
     }
 }
