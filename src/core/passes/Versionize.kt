@@ -100,7 +100,15 @@ class Versionize(private val program: CoreProgram) {
             if (anyFlat) flatFuns[fn.name] = structIdxs
         }
 
-        flatCalls.forEach { it.flatCallee = true }
+        flatCalls.forEach {
+            it.flatCallee = true
+            // 装箱点变分派点的完整实现:flat 分派零装箱——栈化名实参的
+            // escapeBox 移除(lowerName 返回栈槽地址,lowerFlatCall 经
+            // objFieldSlot 直接从栈槽拆字段;不移除则装箱成堆对象再拆
+            // 字段,rt_new_record 白做——benchmark 的 flat-dispatch 场景
+            // 实测每轮仍有 rt_new_record 的根因)。
+            it.args.forEach { a -> if (a is CoreNameExpr) a.escapeBox = false }
+        }
 
         // F3-A 常量版本化:与 flat 互斥(已在 flat 计划的函数不再产生常量版本)。
         val constPlan = decideConst(flatFuns.keys)

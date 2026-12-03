@@ -60,6 +60,10 @@ class BoundsProve(private val program: CoreProgram) {
         val type: SemaType,
         /** 绑定值的事实;var 随后续重绑失效(顺序流即时改写为 Unknown)。 */
         val initFact: ValueFact,
+        /** array(k) 构造的长度事实(bind init 是 array 内建调用时为 k):
+         *  bound 常量打标的依据之一(xs = array(1000) 的长度恰是 1000,
+         *  非定长 []T 也能证 bound <= len)。 */
+        val arrayLen: BigInteger? = null,
     )
 
     /** 循环证明结果:生效证明 + body 内证明生效的前缀语句数。 */
@@ -104,15 +108,39 @@ class BoundsProve(private val program: CoreProgram) {
             when (s) {
                 is CoreBindStmt -> {
                     expr(s.value)
-                    scopes.last()[s.name] = Binding(s.kind, s.value.type, factOf(s.value))
+                    scopes.last()[s.name] = Binding(s.kind, s.value.type, factOf(s.value), arrayLenOf(s.value))
                 }
 
                 is CoreAssignStmt -> {
                     lvalue(s.target)
                     expr(s.value)
-                    // 裸名字赋值是重绑:事实与 LenOf 来源失效。
+                    // 裸名字赋值是重绑:RHS 事实可证则更新(如循环计数重置
+                    // i = 0——读循环的归纳变量初值由此可证),不可证才失效。
                     // 下标/字段写不改长度,不算重绑。
-                    (s.target as? CoreNameLValue)?.let { invalidate(it.name) }
+                    (s.target as? CoreNameLValue)?.let { t ->
+                        val fact = factOf(s.value)
+                        val len = arrayLenOf(s.value)
+                        val cur = lookup(t.name)
+                        when {
+                            fact != ValueFact.Unknown ->
+                                scopes.last()[t.name] = Binding(
+                                    cur?.kind ?: BindKind.Var,
+                                    cur?.type ?: s.value.type,
+                                    fact,
+                                    len,
+                                )
+                            // array(k) 赋值:factOf 不认构造调用(值事实
+                            // Unknown),但长度事实可证——保留长度、失效值。
+                            len != null ->
+                                scopes.last()[t.name] = Binding(
+                                    cur?.kind ?: BindKind.Var,
+                                    cur?.type ?: s.value.type,
+                                    ValueFact.Unknown,
+                                    len,
+                                )
+                            else -> invalidate(t.name)
+                        }
+                    }
                 }
 
                 is CoreWhileStmt -> whileStmt(s)
@@ -175,7 +203,9 @@ class BoundsProve(private val program: CoreProgram) {
          *  (数组换对象后,旧 len 快照不再描述现值)。 */
         private fun invalidate(name: String) {
             for (s in scopes) {
-                s[name]?.let { s[name] = it.copy(initFact = ValueFact.Unknown) }
+                // arrayLen 一并失效:重绑后数组的长度事实不随 copy 泄漏
+                // (xs = array(500) 后 bound=1000 的循环若沿用旧 1000 即误证)。
+                s[name]?.let { s[name] = it.copy(initFact = ValueFact.Unknown, arrayLen = null) }
                 for ((n, b) in s) {
                     if ((b.initFact as? ValueFact.LenOf)?.array == name) {
                         s[n] = b.copy(initFact = ValueFact.Unknown)
@@ -196,7 +226,7 @@ class BoundsProve(private val program: CoreProgram) {
                     expr(e.index)
                     val xs = (e.receiver as? CoreNameExpr)?.name
                     val i = (e.index as? CoreNameExpr)?.name
-                    if (xs != null && i != null && matchProof(xs, i, e.receiver.type)) {
+                    if (xs != null && i != null && matchProof(xs, i, lookup(xs))) {
                         e.boundsProven = true
                     }
                 }
@@ -263,7 +293,7 @@ class BoundsProve(private val program: CoreProgram) {
                     // 第一批只证裸名接收者(字段链 xs.buf[i] 的 len 归属另行分析)。
                     val xs = (lv.receiver as? CoreNameLValue)?.name
                     val i = (lv.index as? CoreNameExpr)?.name
-                    if (xs != null && i != null && matchProof(xs, i, lookup(xs)?.type)) {
+                    if (xs != null && i != null && matchProof(xs, i, lookup(xs))) {
                         lv.boundsProven = true
                     }
                 }
@@ -274,14 +304,23 @@ class BoundsProve(private val program: CoreProgram) {
 
         // ---------------------------------------------------------------- 证明
 
-        /** 证明命中判定:下标变量匹配,且按上界来源核对数组(名 / 定长容量)。 */
-        private fun matchProof(xs: String, i: String, recvType: SemaType?): Boolean = proofs.any { p ->
+        /** 证明命中判定:下标变量匹配,且按上界来源核对数组(名 / 定长容量 /
+         *  array(k) 构造的长度事实)。 */
+        private fun matchProof(xs: String, i: String, bind: Binding?): Boolean = proofs.any { p ->
             when (p) {
                 is Proof.UpToLen -> p.idx == i && p.array == xs
                 is Proof.UpToConst -> {
-                    val size = (recvType as? SemaType.Array)?.size
-                    p.idx == i && size != null && p.bound.signum() >= 0 &&
-                        p.bound <= BigInteger.valueOf(size.toLong())
+                    p.idx == i && p.bound.signum() >= 0 && when {
+                        // 定长 [n]T:容量 >= bound。
+                        (bind?.type as? SemaType.Array)?.size != null -> {
+                            val size = (bind.type as SemaType.Array).size!!
+                            BigInteger.valueOf(size.toLong()) >= p.bound
+                        }
+                        // array(k) 构造:长度事实 >= bound(xs = array(1000) 的
+                        // 长度恰是 1000,非定长 []T 同样可证)。
+                        bind?.arrayLen != null -> bind.arrayLen >= p.bound
+                        else -> false
+                    }
                 }
             }
         }
@@ -357,6 +396,15 @@ class BoundsProve(private val program: CoreProgram) {
             is ValueFact.Const -> fact.v.signum() >= 0
             is ValueFact.LenOf -> true
             ValueFact.Unknown -> false
+        }
+
+        /** array(k) 内建构造的长度事实:k(数组的元素个数在构造点即知)。 */
+        private fun arrayLenOf(e: CoreExpr): BigInteger? {
+            val call = e as? CoreCallExpr ?: return null
+            val callee = call.callee as? CoreNameExpr ?: return null
+            if (callee.name != "array" || callee.symbol !is BuiltinSymbol) return null
+            val n = (call.args.singleOrNull() as? CoreIntLit)?.value ?: return null
+            return n
         }
 
         /** 表达式的事实:常量 / val 名链(递归解析) / len(xs) 调用。 */
