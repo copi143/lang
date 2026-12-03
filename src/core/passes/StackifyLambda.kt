@@ -17,6 +17,11 @@ import lumos.sema.isObjType
  *   名字集合传递，别名实参的使用点递归同白名单）；
  * - 作为实参传给直接具名函数，且被调该参数位的使用画像 ⊆ {CALL, DROPPED}
  *   （[CallFacts]——被调在帧内同步调用，不存储/不转发/不逃逸）。
+ *   **lambda 捕获参数必须命中 STORED**（BuildCallGraph 显式检查
+ *   CoreLambdaExpr.captures）——被调把回调装进自己创建的闭包时，回调
+ *   经 env 逃出当前帧，捕获本身不产生任何使用点形态；漏了这个通道，
+ *   "更长生命周期"会被误判成同帧 CALL，栈闭包帧返回后悬垂（实测段
+ *   错误，`test/StackLambdaTest.kt` 锁定）。
  *
  * 候选（构造侧）：全标量捕获（对象捕获的 rc/drop 语义复杂）、无非局部
  * 退出（自身与嵌套 lambda——env 的 nl/转发槽布局不进栈闭包 v1）。

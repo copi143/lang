@@ -138,6 +138,14 @@ class BuildCallGraph(private val program: CoreProgram) {
                         expr is CoreCallExpr && expr.args.any { it is CoreNameExpr && it.name == p.name } ->
                             hit(ParamUseForm.FORWARDED)
 
+                        // lambda 捕获该参数:回调经闭包 env 逃逸(被调把参数
+                        // 装进自己创建的闭包——返回/存储后仍可能在别处被
+                        // 调用),捕获本身不产生任何使用点形态——不命中就会
+                        // 把"更长生命周期"误判成同帧 CALL(lambda 栈化白名单
+                        // 的漏报口子,栈闭包帧返回后悬垂)。
+                        expr is CoreLambdaExpr && expr.captures.any { it.name == p.name } ->
+                            hit(ParamUseForm.STORED)
+
                         // 间接调用的 callee 位(参数名调用 p(args))——函数值
                         // 参数的"同帧回调"形态(lambda 栈化的白名单依据)。
                         // 间接调用的实参形态不进调用点清单(v1 边界不变)。

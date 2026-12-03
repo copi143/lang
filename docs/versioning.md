@@ -58,6 +58,12 @@ struct 参数按字段拆标量传递——**装箱点变分派点**。
 
 与 flat/常量版本同属“一函数一套版本机制”，三者互斥（v1 不叠加）。
 
+**候选排除：函数体含 lambda 不生成 trusted 版本**——判定载体是函数体
+副本（`TrustedCopy` 逐节点拷贝），lambda 的 frameId（NL 帧标识、CoreVerifier
+的 `core-unique-lambda-frame` 不变量）原样保留会撞帧 id 重复（ICE）；remap
+牵连 NL 连线（`nlInfo`/`lambdaForward` 均按 frameId 索引），v1 排除（与
+flat 的“函数体无 lambda”同纪律）。
+
 ### 3.1 长度事实流：合流不误证（流安全）
 
 顺序遍历快照会误证（早期实现的真实漏洞，全部以"免检越界"收尾，

@@ -128,4 +128,91 @@ class StackLambdaTest : LumosTest() {
             """
         ) expect "16\n"
     }
+
+    @Test
+    fun callbackCapturedByCalleeClosureMustNotDangle() {
+        // P0-4 漏报形态(实测段错误锁定):被调 wrap 把回调参数 h **捕获进
+        // 自己返回的闭包**(回调经 env 逃出 install 帧)——wrap 体内只有
+        // lambda 里的间接调用 h(x)(画像 CALL),捕获通道原本无任何形态
+        // 命中 → cb 被误判"同帧回调"而栈化 → install 返回后栈闭包悬垂,
+        // store[0](21) 段错误(exit 139)。修复:BuildCallGraph 对 lambda
+        // 捕获参数命中 STORED(非白名单)→ 走堆闭包。注:lambda 须先 bind
+        // 再传参——直接作实参是 ANF 原子,不进栈化判定的名字集合。
+        val src = """
+            fun wrap(h: fun(i32) -> i32) -> fun(i32) -> i32 {
+                return { x: i32 -> h(x) }
+            }
+            fun install(var store: []fun(i32) -> i32) {
+                val cb = { n: i32 -> n * 2 }
+                store[0] = wrap(cb)
+            }
+            act main -> i32 {
+                var store: []fun(i32) -> i32 = array(1)
+                install(store)
+                print(store[0](21))
+                return 0
+            }
+        """.trimIndent()
+        this runProc src expect "42\n"
+        val on = runProgram(src)
+        System.setProperty("lang.opt.stackify", "false")
+        val off = try {
+            runProgram(src)
+        } finally {
+            System.clearProperty("lang.opt.stackify")
+        }
+        assertEquals(on, off, "回调经被调闭包逃逸时,栈化开关两态行为必须一致")
+    }
+
+    @Test
+    fun callbackForwardedTwoLevelsStaysSafe() {
+        // P0-4 对照:h 被原样转发给 wrap(画像 FORWARDED,非白名单)——
+        // 不栈化,行为与差分两态一致。
+        val src = """
+            fun wrap(h: fun(i32) -> i32) -> fun(i32) -> i32 {
+                return { x: i32 -> h(x) }
+            }
+            fun via(h: fun(i32) -> i32) -> fun(i32) -> i32 { return wrap(h) }
+            fun install(var store: []fun(i32) -> i32) {
+                val cb = { n: i32 -> n * 2 }
+                store[0] = via(cb)
+            }
+            act main -> i32 {
+                var store: []fun(i32) -> i32 = array(1)
+                install(store)
+                print(store[0](21))
+                return 0
+            }
+        """.trimIndent()
+        this runProc src expect "42\n"
+        val on = runProgram(src)
+        System.setProperty("lang.opt.stackify", "false")
+        val off = try {
+            runProgram(src)
+        } finally {
+            System.clearProperty("lang.opt.stackify")
+        }
+        assertEquals(on, off, "两层转发回调,栈化开关两态行为必须一致")
+    }
+
+    @Test
+    fun trustedVersionSkipsFunctionsWithLambdas() {
+        // P0-4 伴生 ICE(同批发现):被调有数组参数 + array(k) 实参 + 体内
+        // 有 lambda 时,trusted 判定会拷贝函数体——lambda 的 frameId 原样
+        // 保留 → 副本并入后帧 id 重复(core-unique-lambda-frame ICE)。
+        // 修复:decideTrusted 排除含 lambda 的函数(与 flat 同纪律);
+        // 行为不变、无 ICE。
+        val src = """
+            fun install(var store: []fun(i32) -> i32) {
+                store[0] = { n: i32 -> n * 2 }
+            }
+            act main -> i32 {
+                var store: []fun(i32) -> i32 = array(1)
+                install(store)
+                print(store[0](21))
+                return 0
+            }
+        """.trimIndent()
+        this runProc src expect "42\n"
+    }
 }
