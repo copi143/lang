@@ -39,12 +39,22 @@ class LowClosureTest {
             lambda.blocks.single().instructions.any { it is LowEnvLoad },
             "lambda 体内应经 EnvLoad 读取捕获",
         )
-        // 创建点：闭包捕获一个值，标量捕获不需要 drop。
+        // 创建点：本帧调用的 lambda 走栈闭包（F1c）——[i128 伪头, fn, env,
+        // drop] 的 alloca + 字段直存，零 LowClosureCreate（堆闭包零分配）；
+        // 标量捕获不需要 drop。
         val main = fns.single { it.name == "main" }
-        val create = main.blocks.flatMap { it.instructions }
-            .filterIsInstance<LowClosureCreate>().single()
-        assertEquals(1, create.captures.size)
-        assertEquals(null, create.dropFn)
+        val mainInsts = main.blocks.flatMap { it.instructions }
+        assertTrue(
+            mainInsts.none { it is LowClosureCreate },
+            "本帧调用的 lambda 不应创建堆闭包",
+        )
+        assertTrue(
+            mainInsts.any {
+                it is LowAlloca && it.type is LowType.Struct &&
+                        (it.type as LowType.Struct).name.startsWith("closure\$stk")
+            },
+            "栈化 lambda 应有栈闭包块",
+        )
     }
 
     @Test

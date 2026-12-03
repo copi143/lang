@@ -341,6 +341,20 @@ class NoHeap(private val program: CoreProgram) {
             }
         }.walkBlock(fn.body)
 
+        // 已栈化的 lambda bind(F1c):创建走栈闭包(零堆)——"闭包创建"
+        // 的违规裁决放行这批节点(其余 lambda 仍点名)。
+        val stackLambdas = java.util.Collections.newSetFromMap(
+            java.util.IdentityHashMap<CoreLambdaExpr, Boolean>()
+        )
+        object : CoreWalk() {
+            override fun walkStmt(stmt: CoreStmt) {
+                if (stmt is CoreBindStmt && stmt.stackSlot && stmt.value is CoreLambdaExpr) {
+                    stackLambdas += stmt.value as CoreLambdaExpr
+                }
+                super.walkStmt(stmt)
+            }
+        }.walkBlock(fn.body)
+
         // v1 契约形态边界:var 对象参数的入口 clone 是堆分配。
         fn.params.forEach { p ->
             if (p.kind != BindKind.Val && p.type.isObjTypeish) {
@@ -380,7 +394,10 @@ class NoHeap(private val program: CoreProgram) {
 
             override fun walkExpr(expr: CoreExpr) {
                 when {
-                    expr is CoreLambdaExpr -> fail(expr.span, "$at 闭包创建")
+                    // 闭包创建:已栈化的 lambda(F1c)走栈闭包零堆,放行;
+                    // 其余(逃逸 lambda 的堆闭包)点名。
+                    expr is CoreLambdaExpr && expr !in stackLambdas ->
+                        fail(expr.span, "$at 闭包创建")
 
                     expr is CoreArrayLit -> fail(expr.span, "$at 数组字面量分配")
 

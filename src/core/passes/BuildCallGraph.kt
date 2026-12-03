@@ -131,6 +131,13 @@ class BuildCallGraph(private val program: CoreProgram) {
                         expr is CoreCallExpr && expr.args.any { it is CoreNameExpr && it.name == p.name } ->
                             hit(ParamUseForm.FORWARDED)
 
+                        // 间接调用的 callee 位(参数名调用 p(args))——函数值
+                        // 参数的"同帧回调"形态(lambda 栈化的白名单依据)。
+                        // 间接调用的实参形态不进调用点清单(v1 边界不变)。
+                        expr is CoreCallExpr && expr.callee is CoreNameExpr &&
+                                expr.callee.name == p.name &&
+                                expr.callee.symbol !is FunSymbol -> hit(ParamUseForm.CALL)
+
                         // match scrutinee:值语义位(scrut 槽存句柄,栈对象不可
                         // 进入)——flat 不可用,归 OTHER(保守)。
                         expr is CoreMatchExpr && expr.scrutinee is CoreNameExpr &&

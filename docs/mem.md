@@ -96,9 +96,15 @@ L_n 函数调用任何函数 g 时，**g 必须存在满足 L_n 约束的版本*
 
 分配可达性分析（递归、带 visited）：栈化构造✓、字符串字面量✓
 （静态 Obj 零分配）、flat 分派✓（递归验证被调体内）、escapeBox 装箱
-被 flat 消解✓；未栈化构造、数组/Map 字面量、分配类内建
-（array/str/concat/push 等）、闭包创建、未标注被调的普通调用、
-var 对象参数——全部✗点名。
+被 flat 消解✓、**栈化 lambda**✓（F1c——本帧 callee 位调用或实参传给
+CALL 位被调的 lambda 走栈闭包，创建零堆）；未栈化构造、数组/Map 字面
+量、分配类内建（array/str/concat/push 等）、**逃逸 lambda**（白名单外
+的堆闭包）、未标注被调的普通调用、var 对象参数——全部✗点名。
+
+lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白名单
+（本帧 callee 位 / CALL 位实参 / 纯丢弃 / 转名）见
+`src/core/passes/StackifyLambda.kt`；栈闭包 `[i128 伪头, fn, env, drop]`
+与堆闭包同布局——间接调用零改动，v1 边界：全标量捕获、无非局部退出。
 
 ## 5. L3：`@mem(region)`——函数域替代栈（部分实现）
 

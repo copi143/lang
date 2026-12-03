@@ -14,6 +14,7 @@ import lumos.core.passes.LowerMatch
 import lumos.core.passes.LowerCatch
 import lumos.core.passes.Monomorphize
 import lumos.core.passes.Stackify
+import lumos.core.passes.StackifyLambda
 import lumos.core.passes.BuildCallGraph
 import lumos.core.passes.Versionize
 import lumos.core.passes.NoHeap
@@ -131,6 +132,12 @@ class CorePipeline(
             // F2 IPO 基建:调用事实(调用点实参形态+参数使用归类)——纯分析,
             // F3 版本化与 F4 代价模型的数据源。
             p.copy(callFacts = BuildCallGraph(p).analyze())
+        },
+        CorePassStep("StackifyLambda", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            // F1c lambda 栈化判定(标记型):构造即传给 CALL 位被调的 lambda
+            // 置 stackSlot(栈闭包 [i128,fn,env,drop],与堆闭包同布局——
+            // 间接调用零改动);-Xno-stackify 时跳过(差分对照)。
+            if (!noStackify) StackifyLambda(p).lower() else p
         },
         CorePassStep("Versionize", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // F3 版本化决策(flat 版本计划 + 调用点绑定);-Xno-stackify 时

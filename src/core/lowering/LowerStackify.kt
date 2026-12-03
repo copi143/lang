@@ -64,6 +64,67 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
             builder.emit(LowStore(objFieldSlot(slot, 0), v))
         }
 
+        is CoreLambdaExpr -> {
+            // lambda 栈化(F1c,StackifyLambda 判定):{fn, env, drop} 三字段
+            // 值放栈槽(零堆零 rc)——[i128 伪头, fn, env, drop] 与堆闭包
+            // Obj+payload 同布局,间接调用(rt_closure_fn/env)与 lambda 体
+            // 调用对栈闭包指针原样工作。v1 候选保证全标量捕获(env = 捕获
+            // 槽数组,无 drop 函数)且无非局部退出(env 无 nl/转发槽——
+            // 布局与 runLambda 的 capBase=0 对齐)。
+            val lam = ctor
+            val retType = if (ctx.isVoidType(lam.inferredRetType)) null else ctx.lowTypeOf(lam.inferredRetType)
+            val lamName = "lambda.${ctx.lambdaCounter++}"
+            val lamCtx = LambdaCtx(
+                lam, lamName, retType,
+                lam.captures.mapIndexed { i, c -> c.name to i }.toMap(),
+                hasNl = false,
+                nlType = null,
+                lambdaNlTypes = emptyList(),
+            )
+            val body = newLambdaLowering(null, sigs, lamCtx).runLambda()
+            ctx.extraFns += body
+
+            // 栈闭包块:[i128 伪头, fn, env, drop](与 rt_new_closure 的
+            // Obj 头 16B + {fn, env, drop} payload 同布局)。
+            val block = builder.alloca(
+                LowType.Struct(
+                    "closure\$stk",
+                    listOf(STACK_HEADER, LowType.Ptr(null), LowType.Ptr(null), LowType.Ptr(null)),
+                ),
+                stmt.name,
+            )
+            // fn 指针字段(payload+0)。
+            builder.emit(LowStore(objFieldSlot(block, 0), LowFuncRef(lamName, LowType.Func(
+                listOf(LowType.Ptr(null)) + lam.params.map { ctx.lowTypeOf(it.second) },
+                retType,
+            ))))
+            // env 块:标量捕获直存栈上的 env 槽(捕获源 load;无 retain——
+            // 源与 lambda 同帧,标量无 rc;每槽 8 字节栅格,与 LowEnvLoad 的
+            // 读法对称)。
+            val envBlock = builder.alloca(
+                LowType.Struct("env\$stk", lam.captures.map { ctx.lowTypeOf(it.type) }), "env.stk"
+            )
+            lam.captures.forEachIndexed { ci, cap ->
+                val ty = ctx.lowTypeOf(cap.type)
+                val srcSlot = slots[cap.name] ?: error("CoreToLow: 未知捕获源 ${cap.name}")
+                val v = builder.temp(ty)
+                builder.emit(LowLoad(v, srcSlot, ty))
+                val capAddr = builder.temp(LowType.Ptr(ty))
+                builder.emit(
+                    LowGep(capAddr, envBlock, listOf(LowConstInt(ci.toLong(), LowI32)), byteIndexed = true)
+                )
+                builder.emit(LowStore(capAddr, v))
+            }
+            // env/drop 字段(payload+8/+16;标量捕获无 drop,写 null)。
+            builder.emit(LowStore(objFieldSlot(block, 8), envBlock))
+            builder.emit(LowStore(objFieldSlot(block, 16), LowConstNull(LowType.Ptr(null))))
+            // 登记用 opaque 句柄(与堆闭包同型 Ptr(null);同地址——间接调用
+            // 侧的 rt_closure_fn/env 读字段原样工作)。
+            val opaque = builder.temp(LowType.Ptr(null))
+            builder.emit(LowCast(opaque, block, LowType.Ptr(null), LowCastKind.BitCast))
+            slots[stmt.name] = opaque
+        }
+
         is CoreNameExpr -> {
             val sym = ctor.symbol
             if (sym is VariantSymbol) {

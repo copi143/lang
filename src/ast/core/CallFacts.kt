@@ -46,6 +46,10 @@ enum class ParamUseForm {
     /** 纯丢弃（表达式语句）。 */
     DROPPED,
 
+    /** 被间接调用（p(args) 的 callee 位）——函数值参数的"同帧回调"形态,
+     *  lambda 栈化的白名单依据:被调在当前帧存活期内同步调用,不存储。 */
+    CALL,
+
     /** 其它形态（比较/运算/下标/赋值 RHS/lambda 捕获…）。 */
     OTHER,
 }

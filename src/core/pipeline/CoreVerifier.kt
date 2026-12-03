@@ -38,6 +38,11 @@ class CoreVerifier(private val program: CoreProgram) {
         lumos.core.passes.Versionize(program).decideConst()
     }
 
+    /** lambda 栈化判定缓存(F1c 契约的判定源之一;与 Stackify 判定集合并覆盖 stackSlot 标记)。 */
+    private val lambdaDecideCache: Set<CoreBindStmt> by lazy {
+        lumos.core.passes.StackifyLambda(program).decide()
+    }
+
     fun verify(form: CoreForm, stage: String) {
         verifyBase(form, stage)
         if (CoreProperty.Anf in form.requiredProperties) verifyAnf(stage)
@@ -96,8 +101,10 @@ class CoreVerifier(private val program: CoreProgram) {
             object : CoreWalk() {
                 override fun walkStmt(stmt: CoreStmt) {
                     if (stmt is CoreBindStmt && stmt.stackSlot) {
+                        // 双判定源:Stackify(struct/variant/mut 构造)+
+                        // StackifyLambda(lambda 的 CALL 位白名单,F1c)。
                         failIf(
-                            stmt !in decideCache,
+                            stmt !in decideCache && stmt !in lambdaDecideCache,
                             stage,
                             "core-stackslot-local",
                             stmt.span,

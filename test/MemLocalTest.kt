@@ -119,12 +119,13 @@ class MemLocalTest : LumosTest() {
 
     @Test
     fun closureRejected() {
+        // 逃逸 lambda(返回位——白名单外)走堆闭包,创建上堆点名。
+        // 本帧调用的 lambda 已由 F1c 栈化(零堆),L2 放行(见 StackLambdaTest)。
         rejects(
             """
             @mem(local)
-            fun f(n: i32) -> i32 {
-                val g = { x: i32 -> x + n }
-                return g(1)
+            fun f(n: i32) -> fun(i32) -> i32 {
+                return { x: i32 -> x + n }
             }
             act main -> i32 { return 0 }
             """,
