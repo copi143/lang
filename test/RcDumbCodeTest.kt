@@ -152,4 +152,64 @@ class RcDumbCodeTest : LumosTest() {
         )
         run(src) expect "abcdabcd\n"
     }
+
+    // ----- S6 COW:唯一引用跳过(已生效) / 共享写按需 COW(语义必需) -----
+
+    @Test
+    fun uniqueLocalWriteSkipsCow() {
+        // uniq 投影已生效:局部 var 绑定的唯一引用写不发 rt_cow。
+        val src = """
+            act main -> i32 {
+                var xs = array(4)
+                xs[0] = 1
+                xs[1] = 2
+                print(xs[0] + xs[1])
+                return 0
+            }
+        """.trimIndent()
+        val text = ir(src)
+        assertEquals(0, Regex("rt_cow").findAll(text).count(), "唯一引用的局部写应跳过 COW:$text")
+        run(src) expect "3\n"
+    }
+
+    @Test
+    fun sharedWriteCowsWithValueSemantics() {
+        // 共享写(别名存在)按需 COW——别名看旧值、写方看新值(var 值域语义)。
+        val src = """
+            act main -> i32 {
+                var xs = array(4)
+                xs[0] = 1
+                val ys = xs
+                xs[0] = 2
+                print(ys[0])
+                print(xs[0])
+                return 0
+            }
+        """.trimIndent()
+        val text = ir(src)
+        assertTrue("rt_cow" in text, "共享写必须保留 COW:$text")
+        run(src) expect "1\n2\n"
+    }
+
+    @Test
+    fun inoutParamWriteCowsAndBehaves() {
+        // S6 现状(记录在案的边界):var 形参穿的写在被调内发 rt_cow——
+        // 唯一时 rt 内部直通(仅调用开销),共享时是值域语义的必需物。
+        // 彻底消除需要跨函数唯一性证明(unique 版本家族,F3-E 路线图项),
+        // 本测试锁当前语义:高频调用行为正确。
+        val src = """
+            fun setFirst(var xs: []i32, v: i32) { xs[0] = v }
+            act main -> i32 {
+                var q = array(2)
+                q[0] = 9
+                var r = 0
+                while r < 3 { setFirst(q, 5) ; r = r + 1 }
+                print(q[0])
+                return 0
+            }
+        """.trimIndent()
+        val text = ir(src)
+        assertTrue("rt_cow" in text, "被调内应有 COW(跨函数唯一性未证):$text")
+        run(src) expect "5\n"
+    }
 }

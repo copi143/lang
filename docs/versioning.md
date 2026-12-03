@@ -2,7 +2,12 @@
 
 **当前状态：部分实现。** flat 版本、常量版本与边界可信版本已实现（`Versionize` 决策 +
 `CoreToLow` 执行，契约由 `CoreVerifier` 验证）；uniq 并轨与代价模型驱动
-的版本预算调度未实施。`@mem` 契约对版本化的约束（L1 强制 flat、L2 约束
+的版本预算调度未实施。**unique 版本家族（第四类，未实施）**：var(inout)
+形参穿的写在被调内按值域语义发 `rt_cow`——调用方唯一时 rt 内部直通
+（仅不透明调用开销），共享时是语义必需物；彻底消除需要把调用点的唯一性
+证明传进被调（unique 版本 + 实参引用转移），与 flat/const/trusted 并列
+的候选（`test/RcDumbCodeTest.kt` 锁现状语义：局部唯一写已跳过、共享写
+保留、var 穿写行为正确）。`@mem` 契约对版本化的约束（L1 强制 flat、L2 约束
 驱动 flat）见 [mem.md](mem.md)；栈化（版本的实参侧前提）见
 `src/core/passes/Stackify.kt`。
 
