@@ -144,6 +144,26 @@ class MemRegionTest : LumosTest() {
     }
 
     @Test
+    fun regionArrayZeroInitialized() {
+        // region 分配必须与堆路径的 calloc 同语义(零初始化):部分写/读
+        // 未写槽——脏内存曾因用例全写满被掩盖(benchmark 驱动的发现)。
+        run(
+            """
+            @mem(region)
+            fun peek(n: i32) -> i32 {
+                var a: []i32 = array(4)
+                a[0] = 7
+                return a[1] + a[2] + a[3]
+            }
+            act main -> i32 {
+                print(peek(4))
+                return 0
+            }
+            """
+        ) expect "0\n"
+    }
+
+    @Test
     fun regionOnOffSameBehavior() {
         // 差分:@mem(region) 标注 vs 同逻辑无标注——可观察行为一致。
         val src = { anno: String ->

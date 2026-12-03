@@ -59,6 +59,12 @@ typedef struct Region { RegionChunk *head; } Region;
 
 static Region *rt_current_region = NULL;
 
+/* 标准块池:region 释放时 64KB 标准块入池复用(短命 region 高频创建/
+   释放的 malloc/free 被 chunk 复用摊销;benchmark 的 region-alloc 用例
+   驱动的优化——首版每次 region_new 都 malloc 64KB,chunk 分配主导了
+   region 的成本)。超大块(扩容产生)直接 free。单线程运行时,池无锁。 */
+static RegionChunk *rt_chunk_pool = NULL;
+
 static Obj *rt_region_obj_alloc(Region *r, int32_t type_id, int32_t payload_size, int32_t flags) {
     size_t need = sizeof(Obj) + (size_t)payload_size;
     need = (need + 7) & ~(size_t)7; /* 槽位 8 字节对齐 */
@@ -72,6 +78,10 @@ static Obj *rt_region_obj_alloc(Region *r, int32_t type_id, int32_t payload_size
     }
     Obj *o = (Obj *)(c->base + c->used);
     c->used += need;
+    /* 与堆路径的 calloc 同语义:region 复用池化 chunk 的脏内存,对象
+       必须 zero-init(数组零初始化语义;脏内存曾在 benchmark 用例中
+       被全写满掩盖)。 */
+    memset(o, 0, need);
     o->rc = RT_RC_REGION;
     o->type_id = type_id;
     o->payload_size = payload_size;
@@ -82,9 +92,16 @@ static Obj *rt_region_obj_alloc(Region *r, int32_t type_id, int32_t payload_size
 Region *rt_region_new(void) {
     Region *r = malloc(sizeof(Region));
     if (!r) die("oom");
-    r->head = malloc(sizeof(RegionChunk) + RT_REGION_CHUNK);
-    if (!r->head) die("oom");
-    r->head->next = NULL; r->head->used = 0; r->head->cap = RT_REGION_CHUNK;
+    if (rt_chunk_pool) {
+        r->head = rt_chunk_pool;
+        rt_chunk_pool = r->head->next;
+        r->head->used = 0;
+        r->head->next = NULL;
+    } else {
+        r->head = malloc(sizeof(RegionChunk) + RT_REGION_CHUNK);
+        if (!r->head) die("oom");
+        r->head->used = 0; r->head->cap = RT_REGION_CHUNK; r->head->next = NULL;
+    }
     return r;
 }
 
@@ -96,7 +113,16 @@ void rt_region_pop(Region *r) {
 
 void rt_region_free(Region *r) {
     RegionChunk *c = r->head;
-    while (c) { RegionChunk *n = c->next; free(c); c = n; }
+    while (c) {
+        RegionChunk *n = c->next;
+        if (c->cap == RT_REGION_CHUNK) {
+            c->next = rt_chunk_pool;
+            rt_chunk_pool = c;
+        } else {
+            free(c);
+        }
+        c = n;
+    }
     free(r);
 }
 
