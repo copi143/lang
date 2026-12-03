@@ -2,6 +2,7 @@ package lumos.core.lowering
 
 import lumos.ast.*
 import lumos.ast.core.ConstVersion
+import lumos.ast.core.TrustedVersion
 import lumos.ast.core.CoreBindStmt
 import lumos.ast.core.CoreBoolLit
 import lumos.ast.core.CoreCharLit
@@ -275,6 +276,10 @@ class CoreToLow {
     /** F3-A 常量版本计划(函数名 → 版本列表;Versionize 决策,lower() 接收)。 */
     internal var constFuns: Map<String, List<ConstVersion>> = emptyMap()
 
+    /** F3-D 边界可信版本计划(函数名 → 版本列表;版本函数体已并入
+     *  program.functions(同 ABI),本字段供 lowerTrustedCall 的分派查询)。 */
+    internal var trustedFuns: Map<String, List<TrustedVersion>> = emptyMap()
+
     /** 常量版本的 Low 签名(版本名 → Sig;原签名删常量参数位)。 */
     internal val constSigs = mutableMapOf<String, Sig>()
 
@@ -325,6 +330,7 @@ class CoreToLow {
         // F3-A 常量版本:每个 ConstVersion 产生 f$const<k>(签名删常量参数
         // 位;版本签名并入 sigs——lowerNamedCall 对版本名照常查签名)。
         constFuns = program.constFuns
+        trustedFuns = program.trustedFuns
         constSigs.clear()
         program.constFuns.forEach { (name, versions) ->
             val base = baseSigs.getValue(name)

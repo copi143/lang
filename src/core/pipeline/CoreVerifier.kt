@@ -43,6 +43,13 @@ class CoreVerifier(private val program: CoreProgram) {
         lumos.core.passes.StackifyLambda(program).decide()
     }
 
+    /** 边界可信版本判定缓存(F3-D 契约的单一事实源;无 trustedCallee 标记时惰性不用)。 */
+    private val trustedDecideCache: Map<CoreCallExpr, Int> by lazy {
+        lumos.core.passes.Versionize(program).decideTrusted(
+            program.flatFuns.keys + program.constFuns.keys
+        ).callVersions
+    }
+
     fun verify(form: CoreForm, stage: String) {
         verifyBase(form, stage)
         if (CoreProperty.Anf in form.requiredProperties) verifyAnf(stage)
@@ -128,6 +135,26 @@ class CoreVerifier(private val program: CoreProgram) {
                             "core-const-callee-local",
                             expr.span,
                             "常量版本调用点 $name#${expr.constCallee} 不在 Versionize 判定集内(实参形态/版本预算已变)",
+                        )
+                    }
+                    super.walkExpr(expr)
+                }
+            }.walkBlock(fn.body)
+            // 常量版本绑定(F3-D):trustedCallee >= 0 的调用点必须带
+            // LEN_CONST 实参(array(k))且被调该参数位下标全部可证,序号
+            // 与 decideTrusted 判定集一致(判定在函数体副本上跑,
+            // BoundsProve.proveWith 是证明的单一事实源)。
+            object : CoreWalk() {
+                override fun walkExpr(expr: CoreExpr) {
+                    if (expr is CoreCallExpr && expr.trustedCallee >= 0) {
+                        val name = (expr.callee as? CoreNameExpr)?.name
+                        val expected = name?.let { trustedDecideCache[expr] }
+                        failIf(
+                            expected == null || expected != expr.trustedCallee,
+                            stage,
+                            "core-trusted-callee-local",
+                            expr.span,
+                            "边界可信调用点 $name#${expr.trustedCallee} 不在 Versionize 判定集内(实参非 array(k) 或下标不可证)",
                         )
                     }
                     super.walkExpr(expr)

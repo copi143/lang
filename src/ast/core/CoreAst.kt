@@ -35,6 +35,16 @@ data class CoreProgram(
      * SROA);constCallee 标记的调用点跳过常量实参分派到对应版本。
      */
     val constFuns: Map<String, List<ConstVersion>> = emptyMap(),
+    /**
+     * 边界可信版本计划(F3-D,Versionize pass 填充):函数名 → 版本列表。
+     * 每个版本是**被调函数体的副本**(idx 参数位带调用方带入的长度事实
+     * k——BoundsProve 在副本上把该参数的全部下标打 boundsProven,原版
+     * 树不动),同 ABI 签名(flatFuns/constFuns 之外的第三类版本,不叠加);
+     * CoreToLow 对副本照常产生 f$trusted(下标免检查——内联 GEP);
+     * trustedCallee 标记的调用点(实参是 array(k) 构造且该位下标全可证)
+     * 分派到版本。
+     */
+    val trustedFuns: Map<String, List<TrustedVersion>> = emptyMap(),
 )
 
 /**
@@ -46,6 +56,23 @@ data class ConstVersion(
     val idx: Int,
     val value: CoreExpr,
     val name: String,
+)
+
+/**
+ * 一个边界可信版本(F3-D):被调函数的第 [idx] 个(数组)参数在调用点带入
+ * 长度事实 [len](实参是 array(k) 构造),[source] 是被调函数的原节点,
+ * [body] 是**函数体副本**(该参数下标已全部打 boundsProven——
+ * BoundsProve.proveWith 在副本上判定+打标,原版树不动;[param] 是参数
+ * 名)——版本函数名 [name](fn$trusted)。等价性由构造保证:下标在编译期
+ * 已证 < len,运行期检查是同一命题的重言式。
+ */
+data class TrustedVersion(
+    val idx: Int,
+    val param: String,
+    val len: BigInteger,
+    val name: String,
+    val source: CoreFunction,
+    val body: CoreBlock,
 )
 
 /** 所有权决策记录:hover 显示与 -Xdump-ownership 的数据源。 */
@@ -444,6 +471,15 @@ data class CoreCallExpr(
      * 则不做常量版本)。
      */
     var constCallee: Int = -1
+
+    /**
+     * 边界可信版本绑定(F3-D,Versionize pass 设置):本调用点调被调函数的
+     * f$trusted 版本(版本序号;trustedFuns[name] 的下标)——实参是
+     * array(k) 构造,被调该参数位的下标全部可证 < k,免运行期检查。
+     * -1 = 非可信分派。与 flatCallee/constCallee 互斥(决策时一函数
+     * 一套版本机制)。
+     */
+    var trustedCallee: Int = -1
 }
 
 data class CoreNewExpr(

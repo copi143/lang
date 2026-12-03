@@ -48,6 +48,35 @@ class BoundsProve(private val program: CoreProgram) {
         return program
     }
 
+    /**
+     * 边界可信判定(F3-D,Versionize 的决策源):把参数的长度事实带入后对
+     * [fn] 重跑一遍边界证明,**在树上打标**,返回该参数的全部下标节点
+     * (`CoreIndexExpr` / `CoreIndexLValue`)集合——调用方据"是否全部
+     * boundsProven"决定是否生成免检查版本。数组参数名 → 长度 k 的映射
+     * [arrayLens];调用方必须传 fn 的**副本**(判定同时在副本上打标,
+     * 原版树不受影响——原版的证明已由 lower() 完成,这里是叠加判定)。
+     */
+    fun proveWith(fn: CoreFunction, arrayLens: Map<String, BigInteger>): Set<Any> {
+        if (arrayLens.isEmpty()) return emptySet()
+        val nodes = mutableSetOf<Any>()
+        val param = arrayLens.keys.singleOrNull() ?: error("BoundsProve: 边界可信一次只带一个参数的长度事实")
+        val k = arrayLens.getValue(param)
+        val prove = FnProve(param, k)
+        prove.run(fn)
+        object : CoreWalk() {
+            override fun walkExpr(e: CoreExpr) {
+                if (e is CoreIndexExpr && (e.receiver as? CoreNameExpr)?.name == param) nodes += e
+                super.walkExpr(e)
+            }
+
+            override fun walkLValue(lv: CoreLValue) {
+                if (lv is CoreIndexLValue && (lv.receiver as? CoreNameLValue)?.name == param) nodes += lv
+                super.walkLValue(lv)
+            }
+        }.walkBlock(fn.body)
+        return nodes
+    }
+
     /** 绑定的值事实(仅 val 绑定与 init 时刻的 var 有意义)。 */
     private sealed interface ValueFact {
         data class Const(val v: BigInteger) : ValueFact
@@ -78,7 +107,7 @@ class BoundsProve(private val program: CoreProgram) {
         data class UpToConst(val idx: String, val bound: BigInteger) : Proof
     }
 
-    private inner class FnProve {
+    private inner class FnProve(private val trustedParam: String? = null, private val trustedLen: BigInteger? = null) {
         private val scopes = ArrayDeque<MutableMap<String, Binding>>()
         private val proofs = ArrayDeque<Proof>()
 
@@ -86,7 +115,10 @@ class BoundsProve(private val program: CoreProgram) {
             scopes.addLast(mutableMapOf())
             // 参数是绑定:val 参数不可重绑(可作 LenOf 目标),inout(var)按可写处理。
             for (p in fn.params) {
-                scopes.last()[p.name] = Binding(p.kind, p.type, ValueFact.Unknown)
+                // 边界可信判定(F3-D):调用方带入的长度事实——该数组参数的
+                // arrayLen 就是 k,常量下标/UpToConst 循环由此可证。
+                val len = if (p.name == trustedParam) trustedLen else null
+                scopes.last()[p.name] = Binding(p.kind, p.type, ValueFact.Unknown, len)
             }
             block(fn.body, scoped = false)
         }
@@ -229,6 +261,9 @@ class BoundsProve(private val program: CoreProgram) {
                     if (xs != null && i != null && matchProof(xs, i, lookup(xs))) {
                         e.boundsProven = true
                     }
+                    // 常量下标(array(k) 构造的长度事实:k < len 即免检查——
+                    // 无循环形态,不进 matchProof 的循环证明)。
+                    if (xs != null && provesConstIndex(xs, e.index)) e.boundsProven = true
                 }
 
                 is CoreTagExpr -> expr(e.value)
@@ -296,6 +331,8 @@ class BoundsProve(private val program: CoreProgram) {
                     if (xs != null && i != null && matchProof(xs, i, lookup(xs))) {
                         lv.boundsProven = true
                     }
+                    // 常量下标(array(k) 长度事实,无循环形态)。
+                    if (xs != null && provesConstIndex(xs, lv.index)) lv.boundsProven = true
                 }
 
                 is CoreDerefLValue -> expr(lv.expr)
@@ -303,6 +340,14 @@ class BoundsProve(private val program: CoreProgram) {
         }
 
         // ---------------------------------------------------------------- 证明
+
+        /** 常量下标可证:xs[k](k 是字面量且 0<=k<arrayLen(xs))。 */
+        private fun provesConstIndex(xs: String, index: CoreExpr): Boolean {
+            val k = (index as? CoreIntLit)?.value ?: return false
+            if (k.signum() < 0) return false
+            val len = lookup(xs)?.arrayLen ?: return false
+            return k < len
+        }
 
         /** 证明命中判定:下标变量匹配,且按上界来源核对数组(名 / 定长容量 /
          *  array(k) 构造的长度事实)。 */

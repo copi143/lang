@@ -1,6 +1,9 @@
 package lumos.core.passes
 
+import java.math.BigInteger
+
 import lumos.ast.BindKind
+import lumos.ast.BuiltinSymbol
 import lumos.ast.FunSymbol
 import lumos.ast.SemaType
 import lumos.ast.StructDecl
@@ -113,8 +116,179 @@ class Versionize(private val program: CoreProgram) {
         // F3-A 常量版本化:与 flat 互斥(已在 flat 计划的函数不再产生常量版本)。
         val constPlan = decideConst(flatFuns.keys)
         constPlan.callVersions.forEach { (call, version) -> call.constCallee = version }
-        if (flatFuns.isEmpty() && constPlan.funs.isEmpty()) return program
-        return program.copy(flatFuns = flatFuns, constFuns = constPlan.funs)
+
+        // F3-D 边界可信版本化:与 flat/const 互斥的第三类版本(一函数一套)。
+        val trustedPlan = decideTrusted(flatFuns.keys + constPlan.funs.keys)
+        trustedPlan.callVersions.forEach { (call, version) -> call.trustedCallee = version }
+        if (flatFuns.isEmpty() && constPlan.funs.isEmpty() && trustedPlan.funs.isEmpty()) return program
+        var result = program.copy(flatFuns = flatFuns, constFuns = constPlan.funs, trustedFuns = trustedPlan.funs)
+        if (trustedPlan.funs.isNotEmpty()) {
+            // 版本函数(副本)并入 functions——同 ABI 签名,CoreToLow 照常
+            // 降级(下标免检查——判定副本的 boundsProven 标记经 TrustedCopy
+            // 搬运;frameId 取新值 + return/fail 退出目标同步改指)。
+            val maxFrame = (result.functions.mapNotNull { it.frameId }.maxOrNull() ?: 0) + 1
+            var fid = maxFrame
+            val extraFns = trustedPlan.funs.values.flatMap { versions ->
+                versions.map { v ->
+                    val fresh = fid++
+                    val body = TrustedCopy(program, fresh, v.source.frameId).rewriteBlock(v.body)
+                    v.source.copy(name = v.name, body = body, frameId = fresh)
+                }
+            }
+            result = result.copy(functions = result.functions + extraFns)
+        }
+        return result
+    }
+
+    // ----- F3-D 边界可信版本化 -----
+
+    /** 边界可信计划(纯读):funs + 逐调用点的版本序号。 */
+    data class TrustedPlan(
+        val funs: Map<String, List<TrustedVersion>>,
+        val callVersions: Map<CoreCallExpr, Int>,
+    )
+
+    /**
+     * 边界可信判定(纯读;excluded 是已进 flat/常量计划的函数名——互斥):
+     * 对每个候选被调,扫描调用点的 LEN_CONST 实参(array(k))于数组参数位;
+     * **在函数体副本上**跑 BoundsProve.proveWith(带入 param→k 的长度事实,
+     * 副本的 Index 节点就地打标),该参数全部下标可证 → 版本(副本保留,
+     * 已带 boundsProven);按 k 去重、预算上限同常量版本。
+     */
+    internal fun decideTrusted(excluded: Set<String>): TrustedPlan {
+        val funs = linkedMapOf<String, List<TrustedVersion>>()
+        val callVersions = java.util.IdentityHashMap<CoreCallExpr, Int>()
+
+        for (fn in program.functions) {
+            if (fn.isFfi || fn.memStack || fn.memLocal || fn.memRegion || '$' in fn.name) continue
+            if (fn.name in excluded) continue
+            // 参数位 → 该位的 LEN_CONST 实参(值 k 去重、预算上限)。
+            val lenConstCalls = mutableListOf<Triple<CoreCallExpr, Int, BigInteger>>()
+            for (caller in program.functions) {
+                // 调用方顺序流追踪名字的当前长度事实:bind/assign 到
+                // array(k) → k;转名 → 源名的事实;其余(含不可证)→ null
+                // ——实参经 ANF 转名后是名字,array(k) 构造在 bind 位。
+                val lenOf = mutableMapOf<String, BigInteger?>()
+                val w = object : CoreWalk() {
+                    override fun walkStmt(stmt: CoreStmt) {
+                        when (stmt) {
+                            is CoreBindStmt ->
+                                lenOf[stmt.name] = arrayConstLen(stmt.value)
+                                    ?: (stmt.value as? CoreNameExpr)?.let { lenOf[it.name] }
+
+                            is CoreAssignStmt ->
+                                (stmt.target as? CoreNameLValue)?.name?.let {
+                                    lenOf[it] = arrayConstLen(stmt.value)
+                                }
+
+                            else -> Unit
+                        }
+                        super.walkStmt(stmt)
+                    }
+
+                    override fun walkExpr(expr: CoreExpr) {
+                        if (expr is CoreCallExpr) {
+                            val callee = (expr.callee as? CoreNameExpr)?.symbol
+                            if (callee is FunSymbol && callee.name == fn.name) {
+                                expr.args.forEachIndexed { i, arg ->
+                                    if (i >= fn.params.size) return@forEachIndexed
+                                    if (fn.params[i].type !is SemaType.Array) return@forEachIndexed
+                                    val k = when (arg) {
+                                        is CoreNameExpr -> lenOf[arg.name]
+                                        else -> arrayConstLen(arg)
+                                    }
+                                    if (k != null) lenConstCalls += Triple(expr, i, k)
+                                }
+                            }
+                        }
+                        super.walkExpr(expr)
+                    }
+                }
+                w.walkBlock(caller.body)
+            }
+            if (lenConstCalls.isEmpty()) continue
+
+            // 按 (参数位, k) 聚合:每个组合生成一个版本(预算 2)。
+            val byParam = lenConstCalls.groupBy { it.second }
+                .mapValues { (_, calls) -> calls.groupBy { it.third }.toList() }
+            val versions = mutableListOf<TrustedVersion>()
+            for ((idx, byK) in byParam) {
+                for ((k, calls) in byK) {
+                    if (versions.size >= CONST_VERSION_BUDGET) break
+                    val paramName = fn.params[idx].name
+                    // 判定副本(结构拷贝;exit 目标保持原帧——不进树,自洽
+                    // 无虑)——proveWith 在副本上打 boundsProven,原版树不动。
+                    val judgeBody = TrustedCopy(program, null, null).rewriteBlock(fn.body)
+                    val nodes = BoundsProve(program).proveWith(
+                        fn.copy(body = judgeBody), mapOf(paramName to k)
+                    )
+                    if (nodes.isEmpty()) continue
+                    if (!nodes.all { n ->
+                            (n as? CoreIndexExpr)?.boundsProven == true ||
+                                    (n as? CoreIndexLValue)?.boundsProven == true
+                        }
+                    ) continue
+                    val v = TrustedVersion(idx, paramName, k, "${fn.name}\$trusted${versions.size}", fn, judgeBody)
+                    versions += v
+                    for (call in calls) callVersions[call.first] = versions.size - 1
+                }
+            }
+            if (versions.isNotEmpty()) funs[fn.name] = versions
+        }
+        return TrustedPlan(funs, callVersions)
+    }
+
+    /** array(k) 构造的字面量长度(k);非 array 构造为 null。 */
+    private fun arrayConstLen(arg: CoreExpr): BigInteger? {
+        val call = arg as? CoreCallExpr ?: return null
+        val callee = call.callee as? CoreNameExpr ?: return null
+        if (callee.name != "array" || callee.symbol !is lumos.ast.BuiltinSymbol) return null
+        return call.args.singleOrNull()?.let { (it as? CoreIntLit)?.value }
+    }
+
+    /** 函数体的结构拷贝(F3-D 的判定/落地载体):CoreRewrite 的默认重建 +
+     *  两个定制——[newFrameId] 非空时把 return/fail 的退出目标帧改指
+     *  它(落地副本获得 fresh frameId,与自身自洽;判定时传 null 保持原帧),
+     *  且拷贝**保留 Index 节点的 boundsProven 标记**(proveWith 判定副本
+     *  的打标经此传到落地副本;var 标记不在构造器,须显式搬运)。 */
+    private class TrustedCopy(
+        program: CoreProgram,
+        private val newFrameId: Int?,
+        private val oldFrameId: Int?,
+    ) : CoreRewrite(program) {
+        override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> {
+            val result = super.rewriteExpr(expr)
+            val e = result.second
+            return if (expr is CoreIndexExpr && e is CoreIndexExpr) {
+                val c = e.copy()
+                c.boundsProven = expr.boundsProven
+                result.first to c
+            } else {
+                result
+            }
+        }
+
+        override fun rewriteLValue(lvalue: CoreLValue): Pair<List<CoreStmt>, CoreLValue> {
+            val result = super.rewriteLValue(lvalue)
+            val lv = result.second
+            return if (lvalue is CoreIndexLValue && lv is CoreIndexLValue) {
+                val c = lv.copy()
+                c.boundsProven = lvalue.boundsProven
+                result.first to c
+            } else {
+                result
+            }
+        }
+
+        override fun rewriteStmt(stmt: CoreStmt): List<CoreStmt> = super.rewriteStmt(stmt).map { s ->
+            if (newFrameId != null && s is CoreExitStmt &&
+                s.target is CoreFrame.Function && s.target.frameId == oldFrameId
+            ) {
+                s.copy(target = CoreFrame.Function(newFrameId))
+            } else {
+                s
+            }
+        }
     }
 
     // ----- F3-A 常量版本化 -----

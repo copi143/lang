@@ -1,6 +1,6 @@
 # 函数版本化与上下文敏感 ABI
 
-**当前状态：部分实现。** flat 版本与常量版本已实现（`Versionize` 决策 +
+**当前状态：部分实现。** flat 版本、常量版本与边界可信版本已实现（`Versionize` 决策 +
 `CoreToLow` 执行，契约由 `CoreVerifier` 验证）；uniq 并轨与代价模型驱动
 的版本预算调度未实施。`@mem` 契约对版本化的约束（L1 强制 flat、L2 约束
 驱动 flat）见 [mem.md](mem.md)；栈化（版本的实参侧前提）见
@@ -36,7 +36,28 @@ struct 参数按字段拆标量传递——**装箱点变分派点**。
 - `@mem(stack)`（L1）：签名强制 flat 是唯一 ABI 形态，多聚合参数全拆，
   所有调用点（任意实参形态）分派（见 mem.md §3）。
 
-## 3. 常量版本（已实现）
+## 3. 边界可信版本（已实现）
+
+调用方长度事实的被调免检查版本：实参是 `array(k)` 构造且被调该
+（数组）参数位的**下标全部可证 < k** 时，生成 `f$trusted` 版本——
+消除跨函数的冗余边界检查（调用方知道长度、被调却每次带检查）。
+
+- 候选（决策侧，纯读）：被调有数组参数位；调用方顺序流可把实参名追
+ 到 `array(k)` 构造（bind/assign/转名链；不可证 → 无事实）；
+  **在函数体副本上**跑 `BoundsProve.proveWith`（带入 `参数名 → k`
+  的长度事实——常量下标、UpToConst 循环由此可证），该参数全部下标
+  proven 才生成；
+- 执行（同 ABI 签名）：版本函数体是副本（Index 节点的 boundsProven
+  已置位，`TrustedCopy` 搬运标记并改指 fresh frameId——退出目标
+  同步重写）；调用点实参照常传，分派到 `f$trusted` 后下标免检查
+  （内联 GEP）；
+- 等价性由构造保证：下标在编译期已证 < k，运行期检查是同一命题的
+  重言式；不可证（如 `xs[5]` 配 `array(2)`）不生成版本，运行期
+  检查照常 trap——安全边界由“全部可证”判据守住。
+
+与 flat/常量版本同属“一函数一套版本机制”，三者互斥（v1 不叠加）。
+
+## 4. 常量版本（已实现）
 
 调用点实参是标量字面量（`CallFacts.ArgForm.CONST`）→ 按值生成
 `f$const<k>` 版本——**实参位从 ABI 中删除，常量固化进被调 prologue**。
@@ -53,14 +74,14 @@ struct 参数按字段拆标量传递——**装箱点变分派点**。
 - 递归边：版本体内的自调用照常匹配版本（实参恒为常量时整条递归链
   走版本；否则走原版）。
 
-## 4. 版本预算（F4 代价模型第一块）
+## 5. 版本预算（F4 代价模型第一块）
 
 每函数的常量版本数有硬上限（`CONST_VERSION_BUDGET = 2`）：同参数位
 值种类超限截断，超出预算的调用点走原版。这是版本爆炸的防线，也是
 F4 代价模型的第一块——后续把硬上限换成热度驱动的调度（调用点计数、
 循环深度加权）时，预算语义保持"截断保序"不变。
 
-## 5. 契约与验证
+## 6. 契约与验证
 
 `CoreVerifier` 对版本标记执行单一事实源断言（判定器纯读，标记是判定
 集的落地副本）：
@@ -69,12 +90,14 @@ F4 代价模型的第一块——后续把硬上限换成热度驱动的调度�
 |---|---|---|
 | `stackSlot` 标记越出逃逸白名单 | `core-stackslot-local` | 栈化绑定的使用越出逃逸白名单 |
 | `constCallee` 标记不在判定集/版本序号漂移 | `core-const-callee-local` | 常量版本调用点不在 Versionize 判定集内 |
+| `trustedCallee` 标记不在判定集内 | `core-trusted-callee-local` | 边界可信调用点不在 Versionize 判定集内（实参非 array(k) 或下标不可证） |
 
 差分测试（开关两态行为一致）锁定等价性：栈化用
 `lang.opt.stackify=false`（`test/StackifyDiffTest.kt`），常量版本用
-`lang.opt.constver=false`（`test/ConstVersionTest.kt` 的差分组）。
+`lang.opt.constver=false`（关整个 Versionize——flat/常量/可信三家族，
+`test/ConstVersionTest.kt` 与 `test/TrustedVersionTest.kt` 的差分组）。
 
-## 6. 未选择方案
+## 7. 未选择方案
 
 1. **常量参数保留在版本签名中**（传值但被调忽略）：拒绝了——ABI
    不收缩，传参成本照付，版本只剩体内折叠收益；删除参数位才是

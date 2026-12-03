@@ -1,5 +1,6 @@
 package lumos.core.passes
 
+import lumos.ast.BuiltinSymbol
 import lumos.ast.FunSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.*
@@ -59,6 +60,12 @@ class BuildCallGraph(private val program: CoreProgram) {
         arg is CoreNameExpr && arg.name in stackNames -> ArgForm.STACKED
         arg is CoreIntLit || arg is CoreFloatLit || arg is CoreBoolLit ||
                 arg is CoreCharLit || arg is CoreStringLit || arg is CoreZeroExpr -> ArgForm.CONST
+
+        // array(k) 构造(k 字面量):数组长度编译期可知(F3-D 边界可信版本化的
+        // 触发形态;k 随 value 保留在 CallSite 无关,判定侧重读实参树)。
+        arg is CoreCallExpr && (arg.callee as? CoreNameExpr)?.name == "array" &&
+                (arg.callee as? CoreNameExpr)?.symbol is BuiltinSymbol &&
+                arg.args.singleOrNull() is CoreIntLit -> ArgForm.LEN_CONST
 
         else -> ArgForm.OBJ
     }

@@ -909,6 +909,12 @@ internal fun CoreToLow.FunctionLowering.lowerCall(expr: CoreCallExpr): LV {
     if (callee != null && expr.constCallee >= 0 && callee.name in ctx.constFuns) {
         return lowerConstCall(callee.name, expr, expr.constCallee)
     }
+    // F3-D 边界可信版本分派:实参是 array(k) 构造且被调该参数位下标全部
+    // 可证 < k 的调用点走 f$trusted(同 ABI 签名——实参照常传,被调体内
+    // 该参数的下标免检查)。
+    if (callee != null && expr.trustedCallee >= 0 && callee.name in ctx.trustedFuns) {
+        return lowerTrustedCall(callee.name, expr, expr.trustedCallee)
+    }
     // UFCS：recv.f(a) = f(recv, a)，callee 是字段表达式且字段名命中具名函数或内建。
     if (expr.callee is CoreFieldExpr) {
         val field = expr.callee
@@ -990,6 +996,17 @@ internal fun CoreToLow.FunctionLowering.lowerConstCall(fnName: String, expr: Cor
     val v = plan[version]
     val args = expr.args.filterIndexed { i, _ -> i != v.idx }
     return lowerNamedCall(v.name, args)
+}
+
+/**
+ * 边界可信版本调用(F3-D):版本与原版同 ABI 签名(实参形态不变),实参照常
+ * 求值后按版本名调用(被调体内该参数的下标免检查——Core 层在副本上打
+ * boundsProven,本层机械执行;等价性由编译期证明保证)。
+ */
+internal fun CoreToLow.FunctionLowering.lowerTrustedCall(fnName: String, expr: CoreCallExpr, version: Int): LV {
+    val plan = ctx.trustedFuns.getValue(fnName)
+    val v = plan[version]
+    return lowerNamedCall(v.name, expr.args)
 }
 
 /** 函数值调用：闭包对象经运行时拆出 fn / env 后间接调用。 */

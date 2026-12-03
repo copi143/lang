@@ -278,8 +278,10 @@ class LowOwnershipTest {
             """.trimIndent(),
         ).single { it.name == "main" }
 
+        // F3-D:调用点实参 array(2) + 被调 a[0](0 < 2 可证)——分派到
+        // 边界可信版本 setv$trusted(同一调用点的 inout 语义不变)。
         val call = main.blocks.flatMap { it.instructions }.filterIsInstance<LowCall>()
-            .single { (it.callee as? LowFuncRef)?.name == "setv" }
+            .single { ((it.callee as? LowFuncRef)?.name ?: "").startsWith("setv") }
         // inout 实参是绑定槽地址（alloca 结果），不是 load 出的数组指针。
         val arrArg = call.args[1]
         val slotTemps = main.blocks.flatMap { it.instructions }.filterIsInstance<LowAlloca>().map { it.result }
