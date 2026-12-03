@@ -1,8 +1,13 @@
 package lumos.core.lowering
 
 import lumos.ast.*
+import lumos.ast.core.ConstVersion
 import lumos.ast.core.CoreBindStmt
+import lumos.ast.core.CoreBoolLit
+import lumos.ast.core.CoreCharLit
 import lumos.ast.core.CoreExitStmt
+import lumos.ast.core.CoreFloatLit
+import lumos.ast.core.CoreIntLit
 import lumos.ast.core.CoreParam
 import lumos.ast.core.CoreExpr
 import lumos.ast.core.CoreFrame
@@ -263,6 +268,12 @@ class CoreToLow {
     /** flat 版本的 Low 签名(函数名 → Sig;lower() 按 flatSignature 构建)。 */
     internal val flatSigs = mutableMapOf<String, Sig>()
 
+    /** F3-A 常量版本计划(函数名 → 版本列表;Versionize 决策,lower() 接收)。 */
+    internal var constFuns: Map<String, List<ConstVersion>> = emptyMap()
+
+    /** 常量版本的 Low 签名(版本名 → Sig;原签名删常量参数位)。 */
+    internal val constSigs = mutableMapOf<String, Sig>()
+
     /** lambda 帧 id -> 返回类型（跨 lambda leave 的目标帧布局与消费用）。 */
     internal var lambdaRetById: Map<Int, LowType?> = emptyMap()
     internal var lambdaCounter = 0
@@ -287,11 +298,19 @@ class CoreToLow {
         // def 函数:只被编译期消费的已被 CoreEval 删除;含运行时调用点的
         // def(常量实参折叠、运行时实参照常调用)保留在此,与 fun/act 同路发射。
         resetCounters()
-        funByName = program.functions.associateBy { it.name }
+        val baseFuns = program.functions.associateBy { it.name }
+        funByName = baseFuns +
+                // F3-A 常量版本名映射到被调本体(lowerNamedCall 的 abandoned
+                // 判定按 funByName 查 retType——版本名缺席会让 NL 上抛路径
+                // 漏释放调用结果;其余用途按原名查/frameId 遍历,不受影响)。
+                program.constFuns.flatMap { (name, versions) ->
+                    val core = baseFuns.getValue(name)
+                    versions.map { v -> v.name to core }
+                }.toMap()
         nlInfo = NlScan(program)
         buildTypeTables(program)
         lambdaRetById = collectLambdaReturns(program)
-        val sigs = program.functions.associate { it.name to signature(it) }
+        val baseSigs = program.functions.associate { it.name to signature(it) }
         // F3 flat 版本:Versionize 计划的函数额外产生 f$flat(签名与 prologue
         // 在 lowerFunctionFlat;调用点由 lowerCall 的 flatCallee 分派)。
         flatFuns = program.flatFuns
@@ -299,13 +318,24 @@ class CoreToLow {
         program.flatFuns.keys.forEach { name ->
             flatSigs[name] = flatSignature(funByName.getValue(name), program.flatFuns.getValue(name))
         }
+        // F3-A 常量版本:每个 ConstVersion 产生 f$const<k>(签名删常量参数
+        // 位;版本签名并入 sigs——lowerNamedCall 对版本名照常查签名)。
+        constFuns = program.constFuns
+        constSigs.clear()
+        program.constFuns.forEach { (name, versions) ->
+            val base = baseSigs.getValue(name)
+            versions.forEach { v -> constSigs[v.name] = constSignature(base, v.idx) }
+        }
+        val sigs = baseSigs + constSigs
         val functions = program.functions.mapNotNull { fn ->
             // @mem(stack)(L1):flat 是唯一 ABI 形态——不产 Obj 版
             // (签名与体内零堆已由 NoHeap 验证;函数值语境被点名拒绝)。
             if (fn.memStack) null else lowerFunction(fn, sigs)
         } + program.flatFuns.keys.map { name ->
                     lowerFunctionFlat(funByName.getValue(name), sigs)
-                }
+                } + program.constFuns.flatMap { (name, versions) ->
+            versions.map { v -> lowerFunctionConst(funByName.getValue(name), sigs, v) }
+        }
         val globals = mutableListOf<LowGlobal>()
         globals += stringGlobals.map { (value, name) ->
             LowGlobal(name, LowType.Ptr(null), LowConstString(value))
@@ -749,6 +779,18 @@ class CoreToLow {
         return lowering.run(sig)
     }
 
+    /** 常量版本签名:原签名删常量参数位(调用点跳过该实参——省 ABI)。 */
+    private fun constSignature(base: Sig, idx: Int): Sig = Sig(
+        params = base.params.filterIndexed { i, _ -> i != idx },
+        ret = base.ret,
+    )
+
+    /** 常量版本的下降(f$const<k>;Versionize 决策,lower() 装配)。 */
+    private fun lowerFunctionConst(coreFun: CoreFunction, sigs: Map<String, Sig>, version: ConstVersion): LowFunction {
+        val lowering = FunctionLowering(coreFun, sigs)
+        return lowering.runConst(constSigs.getValue(version.name), version)
+    }
+
     /** flat 签名:struct 参数(index)展开为字段标量参数,其余照常。 */
     private fun flatSignature(coreFun: CoreFunction, structIdxs: List<Int>): Sig {
         val params = mutableListOf<LowParam>()
@@ -901,6 +943,67 @@ class CoreToLow {
                 isFfi = false,
                 isRuntime = false,
             )
+        }
+
+        /**
+         * 常量版本的 run(f$const<k>,F3-A):prologue 把常量**直存参数槽**
+         * (alloca 原参数类型 + store 字面量——体内对参数的引用照常 load 槽,
+         * 零体改写;常量折叠由 SROA 在 LLVM 层传播),其余参数照常规 alloca。
+         * 语义等价性由构造保证:常量进参数槽 = 实参进参数槽(beta 归约)。
+         * LowParamRef 序号 = 删常量位后的版本签名序(调用点跳过该实参)。
+         */
+        fun runConst(sig: Sig, version: ConstVersion): LowFunction {
+            this.sig = sig
+            builder.position(builder.newLabel("entry"))
+            var lowIdx = 0
+            coreFun!!.params.forEachIndexed { coreIdx, param ->
+                if (coreIdx == version.idx) {
+                    // 常量参数:常量直存参数槽(体内引用零改写)。
+                    val ty = lowTypeOf(param.type)
+                    val slot = builder.alloca(ty, param.name)
+                    slots[param.name] = slot
+                    builder.emit(LowStore(slot, constLowValue(version.value, param.type)))
+                    return@forEachIndexed
+                }
+                if (param.type == SemaType.Unit) {
+                    // 与 prologueParam 对齐:Unit 无槽,但占签名序(signature 全量映射)。
+                    lowIdx++
+                    return@forEachIndexed
+                }
+                val ty = lowTypeOf(param.type)
+                val slot = builder.alloca(ty, param.name)
+                slots[param.name] = slot
+                builder.emit(LowStore(slot, LowParamRef(lowIdx, ty)))
+                lowIdx++
+            }
+            maybeAllocNlFrame()
+            lowerBlock(coreFun.body)
+            if (!builder.terminated()) {
+                commitInout(success = true)
+                releaseAllOwned()
+            }
+            builder.finish(sig.ret)
+            return LowFunction(
+                name = version.name,
+                params = sig.params,
+                ret = sig.ret,
+                frameId = coreFun.frameId,
+                blocks = builder.build(),
+                isClosureBody = false,
+                isFfi = false,
+                isRuntime = false,
+            )
+        }
+
+        /** 标量字面量 → LowValue(与 lowerExpr 字面量分支同逻辑;参数类型定宽)。 */
+        private fun constLowValue(lit: CoreExpr, sema: SemaType): LowValue = when (lit) {
+            is CoreIntLit ->
+                if (lit.value.bitLength() <= 64) LowConstInt(lit.value.toLong(), requireInt(sema))
+                else LowConstWide(lit.value, requireInt(sema))
+            is CoreFloatLit -> LowConstFloat(lit.value.toDouble(), requireFloat(sema))
+            is CoreBoolLit -> LowConstInt(if (lit.value) 1L else 0L, LowI1)
+            is CoreCharLit -> LowConstInt(lit.value.toLong(), requireInt(sema))
+            else -> error("CoreToLow: 常量版本参数必须是标量字面量,实为 ${lit::class.simpleName}")
         }
 
         fun run(sig: Sig): LowFunction {

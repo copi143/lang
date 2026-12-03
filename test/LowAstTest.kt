@@ -31,8 +31,9 @@ class LowAstTest {
         )
 
         val low = lowerChecked(core)
+        // F3-A:add(1, 2) 的常量调用点额外产生 add$const0 版本(签名删常量位)。
         assertEquals(
-            listOf("add", "main"),
+            listOf("add", "main", "add\$const0"),
             low.functions.filter { it.name !in lumos.builtin.BuiltinPrelude.coreNames }.map { it.name },
         )
 

@@ -4,7 +4,8 @@
 由编译期验证（`NoHeap` pass）；`@mem(region)`（L3）与 `@mem(scoped)`（L4）
 为设计定稿未实施。分级体系、验证语义与未实施级别的精确语义由本文定义；
 堆分配/引用计数的运行时形态见 [object-model.md](object-model.md)，
-栈化与 flat 版本化的实现见 `src/core/passes/Stackify.kt` 与
+版本化的种类、触发与契约见 [versioning.md](versioning.md)，栈化与
+flat 版本化的实现见 `src/core/passes/Stackify.kt` 与
 `src/core/passes/Versionize.kt`。
 
 ## 1. 范围

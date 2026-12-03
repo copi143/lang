@@ -25,10 +25,22 @@ import lumos.shared.diag.Span
  * - 调用点 CoreCallExpr.flatCallee = true（lowerCall 分派到 f$flat，
  *   优先于实参的 escapeBox 装箱——装箱点变分派点）。
  *
+ * F3-A 常量版本化（同 pass 的第二类版本决策）：调用点实参是标量字面量
+ * （CallFacts.ArgForm.CONST 的原料）→ 按值生成 f$const<k> 版本（签名删
+ * 常量参数位，常量在版本 prologue 直存参数槽——体零改写，折叠交给 SROA）。
+ * 每函数只挑一个参数位（不同值种类数最少——同值合并收益最大），版本数
+ * 有预算（[CONST_VERSION_BUDGET]，F4 代价模型的第一块）；与 flat 计划
+ * 互斥（一个函数一套版本机制，v1 不叠加）。判定纯读（[decideConst]，
+ * CoreVerifier 契约的单一事实源），lower 只落地标记。
+ *
  * 边界不变量（与设计定稿一致）：原版 f 保留（OBJ 调用点/递归边走原版）；
- * flat 版与原版语义等价——参数栈槽组装是字段值拷贝，Val 借用无写回。
+ * flat 版与原版语义等价——参数栈槽组装是字段值拷贝，Val 借用无写回；
+ * const 版与原版语义等价——常量进参数槽 = 实参进参数槽（beta 归约）。
  */
 class Versionize(private val program: CoreProgram) {
+
+    /** 每函数的常量版本数预算(F4 代价模型第一块:版本爆炸的硬上限)。 */
+    internal val CONST_VERSION_BUDGET = 2
 
     fun lower(): CoreProgram {
         val facts = program.callFacts ?: return program
@@ -83,8 +95,109 @@ class Versionize(private val program: CoreProgram) {
         }
 
         flatCalls.forEach { it.flatCallee = true }
-        if (flatFuns.isEmpty()) return program
-        return program.copy(flatFuns = flatFuns)
+
+        // F3-A 常量版本化:与 flat 互斥(已在 flat 计划的函数不再产生常量版本)。
+        val constPlan = decideConst(flatFuns.keys)
+        constPlan.callVersions.forEach { (call, version) -> call.constCallee = version }
+        if (flatFuns.isEmpty() && constPlan.funs.isEmpty()) return program
+        return program.copy(flatFuns = flatFuns, constFuns = constPlan.funs)
+    }
+
+    // ----- F3-A 常量版本化 -----
+
+    /** 常量版本计划(纯读,funs + 逐调用点的版本序号)。 */
+    data class ConstPlan(
+        val funs: Map<String, List<ConstVersion>>,
+        val callVersions: Map<CoreCallExpr, Int>,
+    )
+
+    /**
+     * 常量版本判定(纯读):对每个候选函数挑一个常量实参位(不同值种类数
+     * 最少),按值生成版本(预算上限),匹配的调用点绑定版本序号。
+     * flatNames:互斥集(已进 flat 计划的函数跳过)。
+     */
+    internal fun decideConst(flatNames: Set<String> = program.flatFuns.keys): ConstPlan {
+        val funs = linkedMapOf<String, List<ConstVersion>>()
+        val callVersions = java.util.IdentityHashMap<CoreCallExpr, Int>()
+
+        for (fn in program.functions) {
+            if (fn.isFfi || fn.memStack || fn.memLocal || '$' in fn.name) continue
+            if (fn.name in flatNames) continue
+            // 全 Val(常量位 beta 归约的前提;var 位有回写/克隆语义不参与)。
+            if (fn.params.any { it.kind != BindKind.Val }) continue
+
+            // 收集该函数全部调用点的常量实参(参数位 → 字面量列表)。
+            val constArgs = linkedMapOf<Int, MutableList<CoreExpr>>()
+            for (caller in program.functions) {
+                object : CoreWalk() {
+                    override fun walkExpr(expr: CoreExpr) {
+                        if (expr is CoreCallExpr) {
+                            val callee = (expr.callee as? CoreNameExpr)?.symbol
+                            if (callee is FunSymbol && callee.name == fn.name) {
+                                expr.args.forEachIndexed { i, arg ->
+                                    if (i >= fn.params.size) return@forEachIndexed
+                                    if (constKey(arg) != null && !fn.params[i].type.isObjTypeish &&
+                                        fn.params[i].type != SemaType.Unit
+                                    ) {
+                                        constArgs.getOrPut(i) { mutableListOf() } += arg
+                                    }
+                                }
+                            }
+                        }
+                        super.walkExpr(expr)
+                    }
+                }.walkBlock(caller.body)
+            }
+            if (constArgs.isEmpty()) continue
+
+            // 挑一个参数位:不同值种类数最少(同值合并收益最大);平局取序前。
+            val (idx, values) = constArgs.entries
+                .map { it.key to it.value.distinctBy(::constKey) }
+                .minWithOrNull(compareBy({ it.second.size }, { it.first })) ?: continue
+
+            // 版本预算:值种类超限截断(超出预算的调用点走原版)。
+            val budgeted = values.take(CONST_VERSION_BUDGET)
+            val versions = budgeted.mapIndexed { k, v ->
+                ConstVersion(idx, v, "${fn.name}\$const$k")
+            }
+            funs[fn.name] = versions
+
+            // 匹配调用点 → 版本序号。
+            for (caller in program.functions) {
+                object : CoreWalk() {
+                    override fun walkExpr(expr: CoreExpr) {
+                        if (expr is CoreCallExpr) {
+                            val callee = (expr.callee as? CoreNameExpr)?.symbol
+                            if (callee is FunSymbol && callee.name == fn.name) {
+                                val arg = expr.args.getOrNull(idx)
+                                if (arg != null) {
+                                    versions.forEachIndexed { k, ver ->
+                                        if (constKey(arg) == constKey(ver.value)) {
+                                            callVersions[expr] = k
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        super.walkExpr(expr)
+                    }
+                }.walkBlock(caller.body)
+            }
+        }
+        return ConstPlan(funs, callVersions)
+    }
+
+    /**
+     * 标量字面量的值键(版本去重与调用点匹配;忽略 span——同值不同位置
+     * 是同一版本)。字符串字面量排除(rc/静态 Obj 语义,标量 beta 归约
+     * 不覆盖);ZeroExpr 排除(未初始化语义)。
+     */
+    private fun constKey(e: CoreExpr): Any? = when (e) {
+        is CoreIntLit -> "i" to (e.value to e.tag)
+        is CoreFloatLit -> "f" to e.value
+        is CoreBoolLit -> "b" to e.value
+        is CoreCharLit -> "c" to e.value
+        else -> null
     }
 
     /** 收益驱动 v1 候选(恰一个可拆聚合);NoHeap(约束驱动)共用。 */

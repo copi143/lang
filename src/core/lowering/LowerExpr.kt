@@ -903,6 +903,12 @@ internal fun CoreToLow.FunctionLowering.lowerCall(expr: CoreCallExpr): LV {
     if (callee != null && expr.flatCallee && callee.name in ctx.flatFuns) {
         return lowerFlatCall(callee.name, expr)
     }
+    // F3-A 常量版本分派:常量实参的调用点走 f$const<k>(实参位跳过不传,
+    // 版本签名已删该位;常量固化进版本 prologue——分派在 flat 之后、
+    // lowerNamedCall 之前,决策已保证与 flatCallee 互斥)。
+    if (callee != null && expr.constCallee >= 0 && callee.name in ctx.constFuns) {
+        return lowerConstCall(callee.name, expr, expr.constCallee)
+    }
     // UFCS：recv.f(a) = f(recv, a)，callee 是字段表达式且字段名命中具名函数或内建。
     if (expr.callee is CoreFieldExpr) {
         val field = expr.callee
@@ -972,6 +978,18 @@ internal fun CoreToLow.FunctionLowering.lowerFlatCall(fnName: String, expr: Core
     val fnTy = LowType.Func(flatSig.params.map { it.type }, flatSig.ret)
     builder.emit(LowCall(result, LowFuncRef("$fnName\$flat", fnTy), argValues))
     return result?.let { LV(it, false) } ?: LV(LowUnitValue, false)
+}
+
+/**
+ * 常量版本调用(F3-A):常量实参位跳过(不传——版本签名已删该位,常量
+ * 固化在被调 prologue 的参数槽里),其余实参照常求值,按版本名直接调用。
+ * 版本签名已并入 sigs(lower() 装配),lowerNamedCall 对版本名照常查表。
+ */
+internal fun CoreToLow.FunctionLowering.lowerConstCall(fnName: String, expr: CoreCallExpr, version: Int): LV {
+    val plan = ctx.constFuns.getValue(fnName)
+    val v = plan[version]
+    val args = expr.args.filterIndexed { i, _ -> i != v.idx }
+    return lowerNamedCall(v.name, args)
 }
 
 /** 函数值调用：闭包对象经运行时拆出 fn / env 后间接调用。 */

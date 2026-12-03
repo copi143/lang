@@ -86,6 +86,8 @@ class CorePipeline(
     private val capabilitySets: Map<SemaType, Set<ContractIdentity>> = emptyMap(),
     /** 栈化 pass 开关(-Xno-stackify;差分测试的对照)。 */
     private val noStackify: Boolean = System.getProperty("lang.opt.stackify") == "false",
+    /** 常量版本化开关(lang.opt.constver=false;差分测试的对照)。 */
+    private val noConstVersion: Boolean = System.getProperty("lang.opt.constver") == "false",
     /** pass 前后形态验证开关(-Xno-verify;默认开——验证是 pass 契约的防线,
      *  关闭后破坏不变量会拖到 emitter 才暴露,仅在大项目求编译速度时关)。 */
     private val verify: Boolean = true,
@@ -132,8 +134,9 @@ class CorePipeline(
         },
         CorePassStep("Versionize", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // F3 版本化决策(flat 版本计划 + 调用点绑定);-Xno-stackify 时
-            // 栈化名集合为空,决策自然落空(与开关自洽)。
-            Versionize(p).lower()
+            // 栈化名集合为空,决策自然落空(与开关自洽)。常量版本化
+            // (F3-A)有独立开关 lang.opt.constver(差分测试的对照)。
+            if (!noConstVersion) Versionize(p).lower() else p
         },
         CorePassStep("NoHeap", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // @mem(local) 的 L2 契约验证:约束驱动 flat + 分配可达性

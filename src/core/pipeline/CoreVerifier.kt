@@ -33,6 +33,11 @@ class CoreVerifier(private val program: CoreProgram) {
         lumos.core.passes.Stackify(program).decide().binds
     }
 
+    /** Versionize 常量版本判定缓存(F3-A 契约的单一事实源;无 constCallee 标记时惰性不用)。 */
+    private val constDecideCache: lumos.core.passes.Versionize.ConstPlan by lazy {
+        lumos.core.passes.Versionize(program).decideConst()
+    }
+
     fun verify(form: CoreForm, stage: String) {
         verifyBase(form, stage)
         if (CoreProperty.Anf in form.requiredProperties) verifyAnf(stage)
@@ -100,6 +105,25 @@ class CoreVerifier(private val program: CoreProgram) {
                         )
                     }
                     super.walkStmt(stmt)
+                }
+            }.walkBlock(fn.body)
+            // 常量版本标记的契约(F3-A):constCallee >= 0 的调用点必须是
+            // Versionize.decideConst 判定集的成员且版本序号一致(判定器是
+            // 常量分派的单一事实源;决策条件随后续 pass 变化时违规在此点名)。
+            object : CoreWalk() {
+                override fun walkExpr(expr: CoreExpr) {
+                    if (expr is CoreCallExpr && expr.constCallee >= 0) {
+                        val name = (expr.callee as? CoreNameExpr)?.name
+                        val expected = name?.let { constDecideCache.callVersions[expr] }
+                        failIf(
+                            expected == null || expected != expr.constCallee,
+                            stage,
+                            "core-const-callee-local",
+                            expr.span,
+                            "常量版本调用点 $name#${expr.constCallee} 不在 Versionize 判定集内(实参形态/版本预算已变)",
+                        )
+                    }
+                    super.walkExpr(expr)
                 }
             }.walkBlock(fn.body)
             val collector = Collector(form, stage, functionFrames, lambdaFrames, fn.frameId)

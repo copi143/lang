@@ -28,6 +28,24 @@ data class CoreProgram(
      * flatCallee 标记的调用点分派到 flat 版。
      */
     val flatFuns: Map<String, List<Int>> = emptyMap(),
+    /**
+     * 常量版本计划(F3-A,Versionize pass 填充):函数名 → 版本列表(按值去重,
+     * 每函数有版本预算)。CoreToLow 为每个版本产生 f$const<k> 版本(签名删
+     * 常量参数位,常量在版本 prologue 直存参数槽——体零改写,常量折叠交给
+     * SROA);constCallee 标记的调用点跳过常量实参分派到对应版本。
+     */
+    val constFuns: Map<String, List<ConstVersion>> = emptyMap(),
+)
+
+/**
+ * 一个常量版本(F3-A):被调函数的第 [idx] 个参数在本版本中固化为字面量
+ * [value](标量字面量,值键去重)——版本函数名 [name](fn$const<k>)。
+ * 语义等价性由构造保证:常量进参数槽 = 实参进参数槽(beta 归约的降层形态)。
+ */
+data class ConstVersion(
+    val idx: Int,
+    val value: CoreExpr,
+    val name: String,
 )
 
 /** 所有权决策记录:hover 显示与 -Xdump-ownership 的数据源。 */
@@ -412,6 +430,16 @@ data class CoreCallExpr(
      * "实参是栈化名"的调用点设置;lowerCall 分派优先于 escapeBox 装箱。
      */
     var flatCallee: Boolean = false
+
+    /**
+     * 常量版本绑定(F3-A,Versionize pass 设置):本调用点调被调函数的
+     * f$const<k> 版本(版本序号;constFuns[name] 的下标)——实参位 const
+     * 参数被跳过(不传,版本签名已删该位;常量固化进版本 prologue)。
+     * -1 = 非常量分派。Versionize 只对"该位实参是标量字面量且值匹配某
+     * 版本"的调用点设置;与 flatCallee 互斥(决策时被调已在 flat 计划
+     * 则不做常量版本)。
+     */
+    var constCallee: Int = -1
 }
 
 data class CoreNewExpr(
