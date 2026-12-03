@@ -62,8 +62,14 @@ static Region *rt_current_region = NULL;
 /* 标准块池:region 释放时 64KB 标准块入池复用(短命 region 高频创建/
    释放的 malloc/free 被 chunk 复用摊销;benchmark 的 region-alloc 用例
    驱动的优化——首版每次 region_new 都 malloc 64KB,chunk 分配主导了
-   region 的成本)。超大块(扩容产生)直接 free。单线程运行时,池无锁。 */
+   region 的成本)。超大块(扩容产生)直接 free。单线程运行时,池无锁。
+   池有上限:一条 region 链内的标准块**全部**还池,而 region_new 每次
+   只取一块——不封顶则池随"链内标准块数 - 1"每次调用净增(实测:大数组
+   开超大块之后的小分配再开标准块,每次调用漏 64KB 直到 OOM)。峰值
+   并发之外的块直接 free,摊销收益不变。 */
+#define RT_REGION_POOL_MAX 16
 static RegionChunk *rt_chunk_pool = NULL;
+static int rt_chunk_pool_len = 0;
 
 static Obj *rt_region_obj_alloc(Region *r, int32_t type_id, int32_t payload_size, int32_t flags) {
     size_t need = sizeof(Obj) + (size_t)payload_size;
@@ -95,6 +101,7 @@ Region *rt_region_new(void) {
     if (rt_chunk_pool) {
         r->head = rt_chunk_pool;
         rt_chunk_pool = r->head->next;
+        rt_chunk_pool_len--;
         r->head->used = 0;
         r->head->next = NULL;
     } else {
@@ -115,9 +122,10 @@ void rt_region_free(Region *r) {
     RegionChunk *c = r->head;
     while (c) {
         RegionChunk *n = c->next;
-        if (c->cap == RT_REGION_CHUNK) {
+        if (c->cap == RT_REGION_CHUNK && rt_chunk_pool_len < RT_REGION_POOL_MAX) {
             c->next = rt_chunk_pool;
             rt_chunk_pool = c;
+            rt_chunk_pool_len++;
         } else {
             free(c);
         }
@@ -761,7 +769,16 @@ Obj *rt_str_cat(Obj *a, Obj *b) {
 }
 
 Obj *rt_new_closure(void (*fn)(void), void *env, void (*drop_env)(void *)) {
-    Obj *o = rt_alloc(4, (int32_t)sizeof(Closure), RT_CLOSURE);
+    /* 闭包对象恒走堆(绕开 rt_alloc 的 region 分派):闭包是 rc 对象,
+       释放路径要跑 drop_env 并 free env——RT_RC_REGION 哨兵让
+       rt_release 变 no-op,env(独立 calloc)与捕获的 rc 账目都会漏。
+       (region 内创建的闭包若逃逸验证放行,对象本身随帧存活。) */
+    Obj *o = calloc(1, sizeof(Obj) + sizeof(Closure));
+    if (!o) die("oom");
+    o->rc = 1;
+    o->type_id = 4; /* RT_CLOSURE */
+    o->payload_size = (int32_t)sizeof(Closure);
+    o->flags = RT_CLOSURE;
     Closure *c = (Closure *)o->payload;
     c->fn = fn;
     c->env = env;

@@ -2,6 +2,7 @@ package lumos
 
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
+import lumos.shared.fs.TempDirs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -161,6 +162,122 @@ class MemRegionTest : LumosTest() {
             }
             """
         ) expect "0\n"
+    }
+
+    @Test
+    fun regionLambdaNlTeardownBehaves() {
+        // P0-3:region 函数内 lambda 非局部 return(NL 上抛)——传播检查
+        // 的 own 分支接管退出,必须照常拆解 region(pop+free);重复调用
+        // 观测+泄漏回归见 regionLambdaNlTeardownDoesNotLeak。
+        run(
+            """
+            fun each(xs: []i32, f: fun(i32) -> i32) -> i32 {
+                var s = 0
+                var i = 0
+                while i < len(xs) { s = s + f(xs[i]) ; i = i + 1 }
+                return s
+            }
+            @mem(region)
+            fun firstBig(xs: []i32, k: i32) -> i32 {
+                return each(xs, { n: i32 -> if n > k { return n } ; 0 })
+            }
+            act main -> i32 {
+                var a = array(4)
+                a[0] = 3 ; a[1] = 9 ; a[2] = 5 ; a[3] = 11
+                print(firstBig(a, 4))
+                print(firstBig(a, 4))
+                return 0
+            }
+            """
+        ) expect "9\n9\n"
+    }
+
+    @Test
+    fun regionLambdaNlTeardownOnEveryExitPath() {
+        // 结构锁:own(NL 命中)/outer(NL 上抛)/正常三条退出路径都发
+        // pop+free——漏一条,该路径的区域对象就悬空或泄漏。
+        val ir = ir(
+            """
+            fun each(xs: []i32, f: fun(i32) -> i32) -> i32 {
+                var s = 0
+                var i = 0
+                while i < len(xs) { s = s + f(xs[i]) ; i = i + 1 }
+                return s
+            }
+            @mem(region)
+            fun firstBig(xs: []i32, k: i32) -> i32 {
+                return each(xs, { n: i32 -> if n > k { return n } ; 0 })
+            }
+            act main -> i32 {
+                var a = array(4)
+                a[0] = 3 ; a[1] = 9 ; a[2] = 5 ; a[3] = 11
+                print(firstBig(a, 4))
+                return 0
+            }
+            """
+        )
+        val body = ir.substringAfter("fn_firstBig").substringBefore("\n}")
+        val pops = Regex("@rt_region_pop").findAll(body).count()
+        assertTrue(pops >= 3, "own/outer/正常退出路径都应拆解 region,实际 $pops 处:$body")
+    }
+
+    @Test
+    fun regionLambdaNlTeardownDoesNotLeak() {
+        // P0-3 泄漏回归(rt 侧):region 链内的标准块**全部**还池,而
+        // region_new 每次只取一块——池不封顶时,链内"非首块"的标准块
+        // (本例:超大数组之后的闭包分配新开一块)每次调用净增 64KB,
+        // 2 万次即 1.3GB。RT_REGION_POOL_MAX 封顶修复;地址空间封顶
+        // 300MB 让泄漏现形(修复前必 OOM abort)。闭包对象改走堆
+        // (rt_new_closure 绕开 region)——env 的 calloc 与 rc 账目
+        // 回归正常释放路径。
+        val src = """
+            fun each(xs: []i32, f: fun(i32) -> i32) -> i32 {
+                var s = 0
+                var i = 0
+                while i < len(xs) { s = s + f(xs[i]) ; i = i + 1 }
+                return s
+            }
+            @mem(region)
+            fun firstBig(xs: []i32, k: i32) -> i32 {
+                var big = array(20000)
+                big[0] = xs[0]
+                return each(xs, { n: i32 -> if n > k { return n } ; 0 }) + big[0]
+            }
+            act main -> i32 {
+                var a = array(4)
+                a[0] = 3 ; a[1] = 9 ; a[2] = 5 ; a[3] = 11
+                var i = 0
+                var s = 0
+                while i < 20000 { s = s + firstBig(a, 4) ; i = i + 1 }
+                print(s)
+                return 0
+            }
+        """.trimIndent()
+        val dir = TempDirs.create("region-leak-")
+        try {
+            val irFile = dir.resolve("out.ll")
+            irFile.toFile().writeText(Compiler().emitLlvm(src, "test.lm"))
+            val bin = dir.resolve("out")
+            val clangLog = dir.resolve("clang.log")
+            val clang = ProcessBuilder(
+                listOf("clang", "-std=c11", "-O0", "-Wno-override-module",
+                    "-o", bin.toString(), irFile.toString()) +
+                    LlvmTestSupport.linkObjects.map { it.toString() },
+            ).redirectErrorStream(true).redirectOutput(clangLog.toFile()).start()
+            check(clang.waitFor(120, java.util.concurrent.TimeUnit.SECONDS)) { "clang 超时" }
+            check(clang.exitValue() == 0) { "clang failed:\n${clangLog.toFile().readText()}" }
+            val runLog = dir.resolve("run.log")
+            // bash -c 'ulimit -v …; exec "$0"' bin:$0 = 二进制路径。
+            val run = ProcessBuilder(
+                listOf("bash", "-c", "ulimit -v 300000; exec \"$0\"", bin.toString()),
+            ).redirectErrorStream(true).redirectOutput(runLog.toFile()).start()
+            check(run.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)) { "程序超时(死循环?)" }
+            val out = runLog.toFile().readText()
+            check(run.exitValue() == 0) { "region 对象/块泄漏?(exit ${run.exitValue()}):\n$out" }
+            assertEquals("180000\n", out)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
     }
 
     @Test

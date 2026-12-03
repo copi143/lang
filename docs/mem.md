@@ -135,6 +135,15 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
   （str_cat/push 等）同通道；
 - **rc 哨兵**：region 对象的 rc 是 `RT_RC_REGION`（retain/release
   no-op，与 `RT_RC_STATIC` 同款机制）——释放只由 region 整体决定；
+- **chunk 池有上限**（`RT_REGION_POOL_MAX`）：region 链内的标准块
+  全部还池、`rt_region_new` 每次只取一块——不封顶时"链内非首块"
+  的标准块每次调用净增 64KB（分配超一个 chunk 的 region 函数即泄漏）；
+  峰值并发之外的块直接 free（`test/MemRegionTest.kt` 的 ulimit
+  回归锁定）；
+- **闭包对象恒走堆**（`rt_new_closure` 绕开 region 分派）：闭包是
+  rc 对象，释放要跑 `drop_env` 并 `free(env)`——`RT_RC_REGION` 让
+  release 变 no-op 时 env 与捕获的 rc 账目都会漏（region × lambda
+  NL 组合曾每次调用漏一块 chunk + env）。
 - **逃逸验证（NoHeap）**：返回限标量；体内分配类构造的 bind 走
   region 专属白名单（字段读/下标读/内建实参/深比较/纯丢弃/转名），
   逃逸形态直接点名——**物化未实施，v1 不可逃逸**；
