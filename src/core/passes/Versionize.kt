@@ -11,8 +11,9 @@ import lumos.shared.diag.Span
  * 函数版本化决策（F3 v1：flat 版本——同签名函数按调用上下文分裂 ABI）。
  *
  * 对满足条件的函数产生 f$flat 版本（struct 参数拆字段传递）：
- * - 恰一个可拆 struct 参数（全标量字段、非 identity/ffi——栈化候选同款），
- *   其余参数全标量、全 Val（inout 不拆）；
+ * - 可拆 struct 参数（全标量字段、非 identity/ffi——栈化候选同款），
+ *   多聚合全拆（F3-B；签名膨胀由每聚合 ≤4 字段控制），其余参数
+ *   全标量、全 Val（inout 不拆）；
  * - 该参数的使用画像 ⊆ {FIELD_READ, DROPPED}（CallFacts——体内只字段读/
  *   丢弃，无存储/转发/逃逸形态）；
  * - 存在至少一个调用点的该实参位是栈化名（Versionize 树判——实参是
@@ -70,9 +71,12 @@ class Versionize(private val program: CoreProgram) {
                 }
                 continue
             }
-            // 收益驱动 v1:恰一个可拆聚合(签名膨胀控制)。
-            val structIdx = idxs.singleOrNull() ?: continue
-            // 扫描全部函数体内的调用点:该函数该参数位的实参是栈化名 → flat。
+            // 收益驱动:多聚合全拆(F3-B 放宽——每聚合位独立满足候选条件,
+            // 签名膨胀由每聚合 ≤4 字段控制)。分派条件:任一可拆位实参是
+            // 栈化名——消除该位的 escapeBox 装箱是硬收益;其余位的"读字段
+            // 传值"与原版"传句柄+被调内读字段"成本持平。
+            val structIdxs = idxs
+            // 扫描全部函数体内的调用点:任一可拆位的实参是栈化名 → flat。
             var anyFlat = false
             for (caller in program.functions) {
                 val stackNames = stackNamesOf(caller)
@@ -81,7 +85,9 @@ class Versionize(private val program: CoreProgram) {
                         if (expr is CoreCallExpr) {
                             val callee = (expr.callee as? CoreNameExpr)?.symbol
                             if (callee is FunSymbol && callee.name == fn.name &&
-                                expr.args.getOrNull(structIdx)?.let { isStackedName(it, stackNames) } == true
+                                structIdxs.any { i ->
+                                    expr.args.getOrNull(i)?.let { isStackedName(it, stackNames) } == true
+                                }
                             ) {
                                 flatCalls.add(expr)
                                 anyFlat = true
@@ -91,7 +97,7 @@ class Versionize(private val program: CoreProgram) {
                     }
                 }.walkBlock(caller.body)
             }
-            if (anyFlat) flatFuns[fn.name] = listOf(structIdx)
+            if (anyFlat) flatFuns[fn.name] = structIdxs
         }
 
         flatCalls.forEach { it.flatCallee = true }
@@ -200,11 +206,7 @@ class Versionize(private val program: CoreProgram) {
         else -> null
     }
 
-    /** 收益驱动 v1 候选(恰一个可拆聚合);NoHeap(约束驱动)共用。 */
-    internal fun flatCandidate(fn: CoreFunction, facts: CallFacts): Int? =
-        flatCandidateIdxs(fn, facts).singleOrNull()
-
-    /** 可拆聚合参数下标集:收益驱动限单聚合;@mem(stack) 允许多聚合全拆。
+    /** 可拆聚合参数下标集(多聚合全拆——收益驱动与 @mem(stack)/NoHeap 约束驱动共用)。
      *  条件(每个聚合):全标量字段、非 identity、非 ffi、≤4 字段、
      *  使用画像 ⊆ {FIELD_READ, DROPPED}。函数级:全 Val 参数、
      *  非聚合参数全标量、无 lambda、非 ffi、非编译器生成名。 */

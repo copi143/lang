@@ -51,6 +51,19 @@ class StackifyDiffTest : LumosTest() {
                 return 0
             }
         """,
+        // 多聚合 flat(F3-B):dot(a, b) 两聚合实参都是栈化名——全拆分派
+        // (原版保留,非常量/非常量位调用点走 Obj 装箱路径)。
+        "multi-agg-flat" to """
+            struct Point { x: i32, y: i32 }
+            fun dot(a: Point, b: Point) -> i32 { return a.x * b.x + a.y * b.y }
+            act main -> i32 {
+                val p = Point#{ x: 3, y: 4 }
+                val q = Point#{ x: 1, y: 2 }
+                print(dot(p, q))
+                print(dot(p, p))
+                return 0
+            }
+        """,
         // 转名链(anf 双层绑定)。
         "alias-chain" to """
             struct Point { x: i32, y: i32 }

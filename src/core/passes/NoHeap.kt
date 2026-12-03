@@ -19,9 +19,9 @@ import lumos.shared.diag.Span
  *
  * 两条机制：
  * 1. **约束驱动版本化**：local 函数内"栈化实参的调用点"强制要求被调存在
- *    flat 版（与 Versionize 的收益驱动互补）——被调满足 [Versionize.flatCandidate]
- *    条件则并入 flatFuns 并标记调用点（装箱点变分派点）；不满足则违规
- *    （"无法改写为无堆分配版本"）。
+ *    flat 版（与 Versionize 的收益驱动互补）——被调满足
+ *    [Versionize.flatCandidateIdxs]（多聚合全拆）则并入 flatFuns 并标记
+ *    调用点（装箱点变分派点）；不满足则违规（"无法改写为无堆分配版本"）。
  * 2. **分配可达性验证**（递归、带 visited）：local 函数体内每个分配形态
  *    逐一裁决——栈化构造✓、字符串字面量✓（静态 Obj 零分配）、flat 分派✓
  *    （递归验证被调体内）、escapeBox 装箱被 flat 消解✓/未消解✗、未栈化
@@ -104,17 +104,17 @@ class NoHeap(private val program: CoreProgram) {
                                 // 已在计划中:本调用点同样走 flat(装箱消解)。
                                 expr.flatCallee = true
                             } else {
-                                val candidate = program.functions
+                                val candidates = program.functions
                                     .firstOrNull { it.name == callee.name }
-                                    ?.let { Versionize(program).flatCandidate(it, facts) }
-                                if (candidate != null) {
-                                    flatFuns[callee.name] = listOf(candidate)
+                                    ?.let { Versionize(program).flatCandidateIdxs(it, facts) }
+                                if (candidates != null && candidates.isNotEmpty()) {
+                                    flatFuns[callee.name] = candidates
                                     expr.flatCallee = true
                                 } else {
                                     fail(
                                         expr.span,
                                         "@mem(local):被调 ${callee.name} 无法改写为无堆分配版本" +
-                                                "(struct 参数含存储/转发/值语义使用,或含 lambda/多 struct 参数)",
+                                                "(struct 参数含存储/转发/值语义使用,或含 lambda)",
                                     )
                                 }
                             }

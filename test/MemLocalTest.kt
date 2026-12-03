@@ -3,6 +3,7 @@ package lumos
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertContains
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -49,6 +50,38 @@ class MemLocalTest : LumosTest() {
         assertTrue(
             listOf("rt_new_record", "rt_new_mixed", "rt_new_array", "rt_new_str").none { it in body },
             "compute 的函数体不应含堆分配:$body",
+        )
+    }
+
+    @Test
+    fun multiAggregateCalleeRewrittenToFlat() {
+        // F3-B 多聚合全拆:被调 dot(a, b) 两聚合参数都满足可拆条件——
+        // 约束驱动改写进 flat 计划(全拆),local 函数内的栈化实参调用点
+        // 分派 f$flat(零装箱);f$flat 签名 = 4 个 i32(两聚合字段展开)。
+        val ir = ir(
+            """
+            struct Point { x: i32, y: i32 }
+            fun dot(a: Point, b: Point) -> i32 { return a.x * b.x + a.y * b.y }
+            @mem(local)
+            fun norm(p: Point) -> i32 {
+                val s = Point#{ x: p.x * 2, y: p.y * 2 }
+                return dot(p, s)
+            }
+            act main -> i32 {
+                print(norm(Point#{ x: 3, y: 4 }))
+                return 0
+            }
+            """
+        )
+        val flatDefine = ir.lines().firstOrNull { "\$flat" in it && it.startsWith("define") }
+        assertTrue(flatDefine != null, "IR 应含 f\$flat 版本:$ir")
+        val params = flatDefine!!.substringAfter('(').substringBefore(')')
+        assertEquals(4, occurrences(params, "i32"), "f\$flat 签名应为两聚合全拆的 4 个 i32:$flatDefine")
+        // local 函数体内(含其 flat 链)零堆。
+        val body = ir.substringAfter("define i32 @\"fn_norm\"").substringBefore("\n}")
+        assertTrue(
+            listOf("rt_new_record", "rt_new_mixed", "rt_new_array", "rt_new_str").none { it in body },
+            "norm 的函数体不应含堆分配:$body",
         )
     }
 
