@@ -267,15 +267,82 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
  * 期望驱动的(array)、同型数值约束的(abs/min/max)与域检查的(print/str/len)
  * 在 [builtinCheckHandlers] 表驱动分派。名字解析/LSP 展示用的注册表在 [check] 开头,
  * 两表按名字对齐。
+ *
+ * 签名用 DSL 字符串声明并解析（格式：`name(param1, param2, ...) -> ret [// hint]`，
+ * 类型：char/i32/bool/str/array(T)/or(A,B)/variant(Name)）。
  */
-private val simpleBuiltinSigs: Map<String, Triple<List<SemaType>, SemaType, String>> = mapOf(
-    "codepoint" to Triple(listOf(SemaType.Char), SemaType.I32, ""),
-    "chr" to Triple(listOf(SemaType.I32), SemaType.Char, ""),
-    "is_ascii" to Triple(listOf(SemaType.Char), SemaType.Bool, ""),
-    "bytes" to Triple(listOf(SemaType.Str), SemaType.Array(SemaType.I32), ""),
-    "substr" to Triple(listOf(SemaType.Str, SemaType.I32, SemaType.I32), SemaType.Str, "（string, start, len）"),
-    "parse" to Triple(listOf(SemaType.Str), SemaType.Or(SemaType.I32, SemaType.Variant(lumos.builtin.BuiltinErrors.PARSE)), ""),
-)
+private val BUILTIN_SIGS_DSL = """
+    |codepoint(char) -> i32
+    |chr(i32) -> char
+    |is_ascii(char) -> bool
+    |bytes(str) -> array(i32)
+    |substr(str, i32, i32) -> str // （string, start, len）
+    |parse(str) -> or(i32, variant(ParseErr))
+""".trimMargin()
+
+/** 将 DSL 字符串解析为内建签名表。 */
+private fun parseBuiltinSigs(dsl: String): Map<String, Triple<List<SemaType>, SemaType, String>> =
+    dsl.lines()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("//") }
+        .associate { line ->
+            // 分离 hint（// 后面的内容，用于元数不匹配时的提示）
+            val (sigPart, hint) = line.split("//", limit = 2).let { parts ->
+                parts[0].trim() to if (parts.size > 1) parts[1].trim() else ""
+            }
+            // name(params) -> ret
+            val (lhs, rhs) = sigPart.split("->", limit = 2)
+            val name = lhs.substringBefore('(').trim()
+            val paramsDecl = lhs.substringAfter('(').substringBeforeLast(')').trim()
+            val retType = semaTypeOf(rhs.trim())
+            val params = if (paramsDecl.isEmpty()) emptyList() else splitTopLevel(paramsDecl, ',').map { semaTypeOf(it.trim()) }
+            name to Triple(params, retType, hint)
+        }
+
+/** 按顶层逗号分割（忽略括号内的逗号，如 or(i32, variant(ParseErr))）。 */
+private fun splitTopLevel(s: String, delim: Char): List<String> {
+    val parts = mutableListOf<String>()
+    var depth = 0
+    var last = 0
+    for (i in s.indices) {
+        when (s[i]) {
+            '(' -> depth++
+            ')' -> depth--
+            delim -> if (depth == 0) { parts.add(s.substring(last, i).trim()); last = i + 1 }
+        }
+    }
+    parts.add(s.substring(last).trim())
+    return parts
+}
+
+/** 类型字符串 → SemaType：char/i32/bool/str/array(T)/or(A,B)/variant(Name)。 */
+private fun semaTypeOf(t: String): SemaType {
+    val trimmed = t.trim()
+    return when {
+        trimmed == "char" -> SemaType.Char
+        trimmed == "i32" -> SemaType.I32
+        trimmed == "bool" -> SemaType.Bool
+        trimmed == "str" -> SemaType.Str
+        trimmed.startsWith("array(") && trimmed.endsWith(")") -> {
+            val inner = trimmed.substringAfter('(').substringBeforeLast(')')
+            SemaType.Array(semaTypeOf(inner))
+        }
+        trimmed.startsWith("or(") && trimmed.endsWith(")") -> {
+            val inner = trimmed.substringAfter('(').substringBeforeLast(')')
+            val parts = splitTopLevel(inner, ',')
+            if (parts.size != 2) error("BuiltinSigs DSL: or 需要 2 个类型参数: $trimmed")
+            SemaType.Or(semaTypeOf(parts[0]), semaTypeOf(parts[1]))
+        }
+        trimmed.startsWith("variant(") && trimmed.endsWith(")") -> {
+            val name = trimmed.substringAfter('(').substringBeforeLast(')').trim()
+            SemaType.Variant(name)
+        }
+        else -> error("BuiltinSigs DSL: 未知类型 $trimmed")
+    }
+}
+
+/** 内建函数签名表：由 DSL 字符串解析生成。 */
+private val simpleBuiltinSigs: Map<String, Triple<List<SemaType>, SemaType, String>> = parseBuiltinSigs(BUILTIN_SIGS_DSL)
 
 /** 特判内建的检查处理器表:按函数名分派，消除 when(name) 字符串特判。 */
 /** same(a, b):身份同一性。两实参须是同一身份类型(mut[T]/identity struct)。 */

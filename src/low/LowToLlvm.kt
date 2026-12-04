@@ -1,6 +1,7 @@
 package lumos.low
 
 import lumos.ast.low.*
+import lumos.builtin.BuiltinFuncs
 import lumos.shared.emit.LlvmModule
 import lumos.shared.emit.LlvmPred
 import org.lwjgl.llvm.LLVMCore
@@ -268,57 +269,29 @@ class LowToLlvm(
         m.ret(r)
     }
 
-    /** 声明 libc 函数：printf/puts/fwrite/putchar/strcmp/memcmp/strlen/malloc/free/memcpy/abort。 */
+    /** 声明 libc 函数：由 BuiltinFuncs.libcDecls DSL 统一驱动，与 ffiLibcReserved 共享同一事实源。 */
     private fun declareLibcFunctions() {
-        // printf: i32 (i8*, ...) - 可变参数
-        val printfTy = m.typeFunction(m.i32, listOf(m.ptr), vararg = true)
-        libcFns["printf"] = m.addFunction("printf", printfTy) to printfTy
-
-        // puts: i32 (i8*)
-        val putsTy = m.typeFunction(m.i32, listOf(m.ptr))
-        libcFns["puts"] = m.addFunction("puts", putsTy) to putsTy
-
-        // fwrite: size_t (i8*, size_t, size_t, FILE*)
-        val fwriteTy = m.typeFunction(m.i64, listOf(m.ptr, m.i64, m.i64, m.ptr))
-        libcFns["fwrite"] = m.addFunction("fwrite", fwriteTy) to fwriteTy
-
-        // putchar: i32 (i32)
-        val putcharTy = m.typeFunction(m.i32, listOf(m.i32))
-        libcFns["putchar"] = m.addFunction("putchar", putcharTy) to putcharTy
-
-        // strcmp: i32 (i8*, i8*)
-        val strcmpTy = m.typeFunction(m.i32, listOf(m.ptr, m.ptr))
-        libcFns["strcmp"] = m.addFunction("strcmp", strcmpTy) to strcmpTy
-
-        // memcmp: i32 (i8*, i8*, size_t)
-        val memcmpTy = m.typeFunction(m.i32, listOf(m.ptr, m.ptr, m.i64))
-        libcFns["memcmp"] = m.addFunction("memcmp", memcmpTy) to memcmpTy
-
-        // strlen: size_t (i8*)
-        val strlenTy = m.typeFunction(m.i64, listOf(m.ptr))
-        libcFns["strlen"] = m.addFunction("strlen", strlenTy) to strlenTy
-
-        // malloc: i8* (size_t)
-        val mallocTy = m.typeFunction(m.ptr, listOf(m.i64))
-        libcFns["malloc"] = m.addFunction("malloc", mallocTy) to mallocTy
-
-        // free: void (i8*)
-        val freeTy = m.typeFunction(m.void, listOf(m.ptr))
-        libcFns["free"] = m.addFunction("free", freeTy) to freeTy
-
-        // memcpy: i8* (i8*, i8*, size_t)
-        val memcpyTy = m.typeFunction(m.ptr, listOf(m.ptr, m.ptr, m.i64))
-        libcFns["memcpy"] = m.addFunction("memcpy", memcpyTy) to memcpyTy
-
-        // abort: void ()
-        val abortTy = m.typeFunction(m.void, emptyList())
-        libcFns["abort"] = m.addFunction("abort", abortTy) to abortTy
+        for (decl in BuiltinFuncs.libcDecls) {
+            val retTy = libcTypeOf(decl.retType)
+            val paramTys = decl.paramTypes.map { libcTypeOf(it) }
+            val fnTy = m.typeFunction(retTy, paramTys, vararg = decl.vararg)
+            libcFns[decl.name] = m.addFunction(decl.name, fnTy) to fnTy
+        }
 
         // stdout: FILE* - 外部全局变量（来自 libc）
         val stdoutTy = m.ptr
         val stdout = m.addGlobal("stdout", stdoutTy, null) // external global, no initializer
         LLVMCore.LLVMSetLinkage(stdout, LLVMCore.LLVMExternalLinkage)
         globalValues["stdout"] = stdout
+    }
+
+    /** libc DSL 类型字符串 → LLVM 类型句柄：i32/i64/ptr(void*=i8*)/void。 */
+    private fun libcTypeOf(type: String): Long = when (type) {
+        "i32" -> m.i32
+        "i64" -> m.i64
+        "ptr", "i8ptr" -> m.ptr
+        "void" -> m.void
+        else -> error("LowToLlvm: 未知 libc 类型 $type")
     }
 
     /** 获取 libc 函数 (函数指针, 类型)。 */

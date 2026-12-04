@@ -94,13 +94,65 @@ object BuiltinFuncs {
         all.mapNotNull { d -> d.simple?.let { d.name to it } }.toMap()
     }
 
+    /** libc 声明 DSL：每行 `name(param1, param2, ...) -> ret`，`...` 表示可变参数。
+     *  类型：i32/i64/ptr/void，ptr 即 i8*（opaque pointer）。stdout 作为外部全局变量单独处理。 */
+    private val LIBC_DECLS_DSL = """
+        |printf(i8ptr, ...) -> i32
+        |puts(i8ptr) -> i32
+        |fwrite(i8ptr, i64, i64, i8ptr) -> i64
+        |putchar(i32) -> i32
+        |strcmp(i8ptr, i8ptr) -> i32
+        |memcmp(i8ptr, i8ptr, i64) -> i32
+        |strlen(i8ptr) -> i64
+        |malloc(i64) -> i8ptr
+        |free(i8ptr) -> void
+        |memcpy(i8ptr, i8ptr, i64) -> i8ptr
+        |abort() -> void
+    """.trimMargin()
+
+    /** libc 声明条目：名、返回类型、参数类型、是否可变参数。 */
+    data class LibcDecl(val name: String, val retType: String, val paramTypes: List<String>, val vararg: Boolean = false)
+
+    /** libc 声明列表：由 DSL 字符串解析生成，供 ffiLibcReserved 与 LowToLlvm.declareLibcFunctions 共享。 */
+    val libcDecls: List<LibcDecl> = parseLibcDecls(LIBC_DECLS_DSL)
+
     /**
      * libc 保留名：后端 LowToLlvm.declareLibcFunctions 固定声明的外部符号（含 stdout 全局）。
      * ffi 声明与之重名时 LLVM 会把用户声明静默改名（如 puts -> puts.1），产生无法链接的声明，
-     * 因此在 sema 注册 ffi 时点名拒绝。本表是 declareLibcFunctions 的镜像，修改后者时须同步。
+     * 因此在 sema 注册 ffi 时点名拒绝。本表与 declareLibcFunctions 共享同一份 libc 声明 DSL，
+     * 消除镜像漂移风险。
      */
-    val ffiLibcReserved: Set<String> = setOf(
-        "printf", "puts", "fwrite", "putchar", "strcmp",
-        "memcmp", "strlen", "malloc", "free", "memcpy", "abort", "stdout",
-    )
+    val ffiLibcReserved: Set<String> = libcDecls.map { it.name }.toSet() + "stdout"
+
+    /** 将 libc 声明 DSL 解析为 LibcDecl 列表。 */
+    private fun parseLibcDecls(dsl: String): List<LibcDecl> =
+        dsl.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("//") }
+            .map { line ->
+                val (lhs, retType) = line.split("->", limit = 2)
+                val name = lhs.substringBefore('(').trim()
+                val paramsDecl = lhs.substringAfter('(').substringBeforeLast(')').trim()
+                val vararg = paramsDecl.contains("...")
+                // 去掉尾部 "..." 及其前面的逗号/空格："i8ptr, ..." -> "i8ptr"
+                val cleanParams = paramsDecl.removeSuffix("...").trim().removeSuffix(",").trim()
+                val paramTypes = if (cleanParams.isEmpty()) emptyList() else splitTopLevel(cleanParams, ',')
+                LibcDecl(name, retType.trim(), paramTypes, vararg)
+            }
+
+    /** 按顶层逗号分割（忽略括号内的逗号）。 */
+    private fun splitTopLevel(s: String, delim: Char): List<String> {
+        val parts = mutableListOf<String>()
+        var depth = 0
+        var last = 0
+        for (i in s.indices) {
+            when (s[i]) {
+                '(' -> depth++
+                ')' -> depth--
+                delim -> if (depth == 0) { parts.add(s.substring(last, i).trim()); last = i + 1 }
+            }
+        }
+        parts.add(s.substring(last).trim())
+        return parts
+    }
 }
