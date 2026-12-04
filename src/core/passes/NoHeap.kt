@@ -169,141 +169,468 @@ class NoHeap(private val program: CoreProgram) {
         if (ret != null && ret.isObjTypeish) {
             fail(fn.body.span, "@mem(region):函数 ${fn.name} 的返回类型必须标量(region 对象不可逃逸,物化未实施)")
         }
-        // 返回位的表达式构造(非 bind 形态:内建 array/数组字面量直返)同受
-        // 逃逸约束——返回即把 region 对象带出函数域。
-        object : CoreWalk() {
-            override fun walkStmt(stmt: CoreStmt) {
-                if (stmt is CoreExitStmt && stmt.value != null && isAllocatingCtor(stmt.value!!)) {
-                    fail(stmt.span, "@mem(region):构造值经返回逃逸出函数域(悬垂风险;物化未实施,v1 不可逃逸)")
-                }
-                super.walkStmt(stmt)
-            }
-        }.walkBlock(fn.body)
-        // 体内分配类构造的 bind:收集名字(转名传递——bind x = 别名 时
-        // x 是同一构造的别名,anf bind 序保证单趟传递)→ 白名单判定。
-        val ctorNames = mutableSetOf<String>()
-        object : CoreWalk() {
-            override fun walkStmt(stmt: CoreStmt) {
-                if (stmt is CoreBindStmt) {
-                    if (isAllocatingCtor(stmt.value)) ctorNames += stmt.name
-                    else if (stmt.value is CoreNameExpr && stmt.value.name in ctorNames) {
-                        ctorNames += stmt.name
-                    }
-                }
-                super.walkStmt(stmt)
-            }
-        }.walkBlock(fn.body)
-        if (ctorNames.isEmpty()) return
+        // 逃逸判定走 may-region 前向数据流(RegionEscapeFlow):名字 → (值本身
+        // 可能是 region 对象 / 可能持有 region 指针),合流并集、循环回边不动点,
+        // 逃逸位查到 may-region 值即点名。
+        RegionEscapeFlow(program, fn, ::isAllocatingCtor) { span, msg -> fail(span, msg) }.scan(fn.body)
+    }
 
-        // 本地绑定名(非参数)——赋值目标根是本地名 = 帧内重绑(不逃逸);
-        // 参数/全局/不可解析根 = 外部容器(逃逸)。参数即便与本地同名
-        // (遮蔽)也按外部处理(保守)。
-        val paramNames = fn.params.map { it.name }.toSet()
-        val localNames = mutableSetOf<String>()
+/**
+ * region 逃逸验证的 may-region 前向数据流(v1 无物化,逃逸即悬垂):
+ *
+ * 事实按**名字**流(值槽层面):
+ * - be:该名当前值可能是指向 region 对象的指针;
+ * - hold:该名当前值可能是持有 region 指针的容器。
+ *
+ * 事实来源:构造绑定/赋值(取自值表达式的事实)、元素/字段写穿透(taint
+ * hold——只增不清,写入对绑定真实发生);绑定/赋值为非 region 值 → 同名
+ * 事实清空(重新武装)。
+ *
+ * 合并纪律(危险是 may 语义,保守方向为**并集**):
+ * - 分支/matched 臂合流:并集(任一路径可能 → 逃逸位要拦);
+ * - 循环:头状态不动点(回边合并),逃逸判定在收敛后的记录遍落诊断
+ *   (不动点轮次静默——未收敛状态可能漏,与 LenFlow 同纪律);体内有
+ *   break/continue 时退出态并入"体内曾构"名字集(break 的中间态无法
+ *   静态合并,v1 保守);
+ * - 作用域/块出口:be 与入口取交集(影子重绑不外泄),hold 取并集(穿透
+ *   污染不可随出口擦除)。
+ *
+ * 白名单使用位(只读不死,不涉案):容器字段/下标/解引用的**接收者**读、
+ * 内建调用实参位(rt 纯操作,push 到外部数组的悬垂是 v1 已知边界)、二元
+ * 运算操作数、纯丢弃、构造器组件位(region 容器装 region 值,同生共死)。
+ * 逃逸位:返回/失败值、语言函数(含未解析/分发)实参、赋值 RHS 写入外部
+ * 容器根(参数/全局/解引用根)、闭包捕获。
+ *
+ * 与早期实现(顺序遍历 + 增量 ctorNames + 名字制分析)的差别正是两批实测
+ * 静默损坏的根因:循环回边上使用点先于重绑被访问 → 漏检(chunk 复用覆写);
+ * 数组元素/字段读出不是名字 → 整个值家族够不着(同样的覆写)。
+ */
+private class RegionEscapeFlow(
+    private val program: CoreProgram,
+    private val fn: CoreFunction,
+    private val isCtor: (CoreExpr) -> Boolean,
+    private val fail: (Span, String) -> Unit,
+) {
+    /**
+     * 名字的三事实:
+     * - be:值可能是指向 region 对象的指针;
+     * - holdBind:值可能是持有 region 指针的容器(**绑定/赋值**来源);
+     * - holdTaint:值可能持有 region 指针(**元素/字段写穿透**来源)。
+     *
+     * 出口时 holdBind 与 be 同律回归(块内 BindStmt 是新槽,同名即影子——
+     * 影子事实不外泄);holdTaint 是穿透写,对已存在槽真实发生,不可擦。
+     */
+    private data class Facts(val be: Set<String>, val holdBind: Set<String>, val holdTaint: Set<String>)
+
+    /** 分支合流/循环回边:并集(may 语义,漏 = 悬垂)。 */
+    private fun join(a: Facts, b: Facts) =
+        Facts(a.be + b.be, a.holdBind + b.holdBind, a.holdTaint + b.holdTaint)
+
+    /** 块出口:块内绑定(BindStmt——新槽,同名即影子)的事实回归入口态。 */
+    private fun exitBlock(out: Facts, entry: Facts, bound: Set<String>) = Facts(
+        (out.be - bound) + (entry.be intersect bound),
+        (out.holdBind - bound) + (entry.holdBind intersect bound),
+        out.holdTaint,
+    )
+
+    /** >0 时逃逸位不落诊断(不动点未收敛的状态可能漏——与 LenFlow 同纪律)。 */
+    private var silent = 0
+
+    /** 不动点轮数上限(事实只增,尽快收敛;常数防御病态体)。 */
+    private val maxRounds = 16
+
+    /** 体内 break/continue 的"曾构"名字累积栈(每层循环一份,退出态保守并入)。 */
+    private val everBe = ArrayDeque<MutableSet<String>>()
+    private val everHold = ArrayDeque<MutableSet<String>>()
+
+    /** 本地绑定名(非参数)——赋值目标根是本地名 = 帧内重绑/存储(不逃逸)。 */
+    private val localNames: Set<String> = run {
+        val params = fn.params.map { it.name }.toSet()
+        val locals = mutableSetOf<String>()
         object : CoreWalk() {
             override fun walkStmt(stmt: CoreStmt) {
-                if (stmt is CoreBindStmt && stmt.name !in paramNames) localNames += stmt.name
+                if (stmt is CoreBindStmt && stmt.name !in params) locals += stmt.name
                 super.walkStmt(stmt)
             }
         }.walkBlock(fn.body)
+        locals
+    }
 
-        /** 赋值目标链的根名字(字段/下标接收者一路往下);解引用无根。 */
-        fun rootName(lv: CoreLValue): String? = when (lv) {
-            is CoreNameLValue -> lv.name
-            is CoreFieldLValue -> rootName(lv.receiver)
-            is CoreIndexLValue -> rootName(lv.receiver)
-            is CoreDerefLValue -> null
+    fun scan(body: CoreBlock) {
+        flowBlock(body, Facts(emptySet(), emptySet(), emptySet()))
+    }
+
+    private fun flowBlock(block: CoreBlock, f: Facts): Facts {
+        var cur = f
+        val bound = mutableSetOf<String>()
+        for (stmt in block.stmts) {
+            if (stmt is CoreBindStmt) bound += stmt.name
+            cur = flowStmt(stmt, cur)
+        }
+        // 块出口:块内 BindStmt 的槽随块消亡,同名外层绑定的入口态回归
+        // (影子不外泄——分支内 var xs = array(9) 不污染外层 xs)。
+        return exitBlock(cur, f, bound)
+    }
+
+    private fun flowStmt(stmt: CoreStmt, f: Facts): Facts = when (stmt) {
+        is CoreBindStmt -> {
+            val vf = flowExpr(stmt.value, f)
+            rebind(stmt.name, stmt.value, vf)
         }
 
-        // 豁免集(IdentityHashMap 语义):白名单位的使用点先登记,名字使用
-        // 点最后查集裁决(豁免分支的 super 递归会再次到达同一使用点)。
-        val exempted = java.util.Collections.newSetFromMap(
-            java.util.IdentityHashMap<CoreNameExpr, Boolean>()
-        )
-        fun exempt(e: CoreExpr?) {
-            if (e is CoreNameExpr && e.name in ctorNames) exempted += e
+        is CoreAssignStmt -> {
+            val lf = flowLValue(stmt.target, f)
+            val vf = flowExpr(stmt.value, lf)
+            val vb = mayBe(stmt.value, vf)
+            val vh = mayHold(stmt.value, vf)
+            if (vb || vh) {
+                val root = rootName(stmt.target)
+                // 目标是本地绑定 = 帧内重绑/帧内容器存储(不逃逸);参数/全局/
+                // 解引用根 = 外部容器(逃逸)。
+                if (root == null || root !in localNames) escapeAt(stmt.value, descOf(stmt.value))
+            }
+            val target = stmt.target
+            when {
+                target is CoreNameLValue -> rebind(target.name, stmt.value, vf)
+                rootName(target) != null && (vb || vh) -> taint(rootName(target)!!, vf)
+                else -> vf
+            }
         }
-        val escapes = mutableListOf<CoreNameExpr>()
-        object : CoreWalk() {
-            override fun walkStmt(stmt: CoreStmt) {
-                when {
-                    // 纯丢弃(表达式语句):构造值读完即弃,region 释放安全;
-                    // 非名字表达式(调用等)照常递归——实参位的逃逸要走到。
-                    stmt is CoreExprStmt -> {
-                        if (stmt.expr is CoreNameExpr && stmt.expr.name in ctorNames) {
-                            exempt(stmt.expr)
-                        } else {
-                            super.walkStmt(stmt)
-                        }
-                    }
 
-                    // 转名 bind(Val/var 皆可):句柄存本地槽——本地槽与
-                    // region 同生命周期,别名不越出函数域;非转名 bind
-                    // (构造/调用)照常递归——value 内的实参逃逸要走到。
-                    stmt is CoreBindStmt -> {
-                        if (stmt.value is CoreNameExpr && stmt.value.name in ctorNames) {
-                            exempt(stmt.value)
-                        } else {
-                            super.walkStmt(stmt)
-                        }
-                    }
-
-                    // 赋值 RHS 是构造名:目标是**本地绑定**(帧内重绑,如 s = s + name
-                    // 的 ANF 临时)——传递构造性(该名后续使用仍按白名单
-                    // 裁决);目标是参数/全局/外部容器的字段或下标——逃逸。
-                    stmt is CoreAssignStmt && stmt.value is CoreNameExpr &&
-                            stmt.value.name in ctorNames -> {
-                        val root = rootName(stmt.target)
-                        if (root != null && root in localNames) ctorNames += root
-                        else escapes += stmt.value
-                    }
-
-                    else -> super.walkStmt(stmt)
-                }
+        is CoreMultiBranch -> {
+            var acc: Facts? = null
+            for (b in stmt.branches) {
+                val cf = flowExpr(b.cond, f)
+                val out = flowBlock(b.block, cf)
+                acc = if (acc == null) out else join(acc, out)
             }
+            val ef = stmt.elseBlock?.let { flowBlock(it, f) } ?: f
+            if (acc == null) ef else join(acc, ef)
+        }
 
-            override fun walkExpr(expr: CoreExpr) {
-                when {
-                    expr is CoreFieldExpr -> {
-                        exempt(expr.receiver)
-                        super.walkExpr(expr)
-                    }
+        is CoreWhileStmt -> flowLoop(f, stmt.cond, stmt.body, stmt.step)
 
-                    expr is CoreIndexExpr -> {
-                        exempt(expr.receiver)
-                        super.walkExpr(expr)
-                    }
+        is CoreForStmt -> {
+            val sf = flowExpr(stmt.start, f)
+            if (stmt.end != null) flowExpr(stmt.end, sf)
+            // 循环变量遮蔽同名外层绑定(体内该名字是 i32,不是容器)。
+            flowLoop(
+                Facts(sf.be - stmt.name, sf.holdBind - stmt.name, sf.holdTaint - stmt.name),
+                null,
+                stmt.body,
+                null,
+            )
+        }
 
-                    expr is CoreDerefExpr -> {
-                        exempt(expr.receiver)
-                        super.walkExpr(expr)
-                    }
+        is CoreScopeStmt -> flowBlock(stmt.block, f)
 
-                    // 内建调用的实参位:rt 层纯操作(push 到外部数组的悬垂
-                    // 是 v1 已知边界——目标数组的存储类别追踪留待物化)。
-                    expr is CoreCallExpr && (expr.callee as? CoreNameExpr)?.symbol is BuiltinSymbol -> {
-                        expr.args.forEach { exempt(it) }
-                        super.walkExpr(expr)
-                    }
+        is CoreExprStmt -> flowExpr(stmt.expr, f)
 
-                    expr is CoreBinaryExpr -> {
-                        exempt(expr.left)
-                        exempt(expr.right)
-                        super.walkExpr(expr)
-                    }
-
-                    expr is CoreNameExpr && expr.name in ctorNames && expr !in exempted -> {
-                        escapes += expr
-                    }
-
-                    else -> super.walkExpr(expr)
+        is CoreExitStmt -> {
+            if (stmt.value != null) {
+                val vf = flowExpr(stmt.value, f)
+                if (mayBe(stmt.value, vf) || mayHold(stmt.value, vf)) {
+                    escape(
+                        stmt.value,
+                        "@mem(region):构造值经返回逃逸出函数域(悬垂风险;物化未实施,v1 不可逃逸)",
+                    )
                 }
+                vf
+            } else f
+        }
+
+        is CoreBreakStmt, is CoreContinueStmt -> f
+    }
+
+    /** 循环:不动点(回边合并)+ 收敛后记录一遍。 */
+    private fun flowLoop(entry: Facts, cond: CoreExpr?, body: CoreBlock, step: CoreBlock?): Facts {
+        var header = entry
+        val outerSilent = silent
+        val loopEverBe = mutableSetOf<String>()
+        val loopEverHold = mutableSetOf<String>()
+        everBe.addLast(loopEverBe)
+        everHold.addLast(loopEverHold)
+        silent++
+        try {
+            var round = 0
+            while (round < maxRounds) {
+                val bodyOut = flowBlock(body, header)
+                val stepOut = step?.let { flowBlock(it, bodyOut) } ?: bodyOut
+                val next = join(join(entry, bodyOut), stepOut)
+                val converged = next == header
+                header = next
+                round++
+                if (converged) break
             }
-        }.walkBlock(fn.body)
-        for (e in escapes.distinctBy { it.name }) {
-            fail(e.span, "@mem(region):构造 ${e.name} 逃逸出函数域(悬垂风险;物化未实施,v1 不可逃逸)")
+        } finally {
+            silent = outerSilent
+            everBe.removeLast()
+            everHold.removeLast()
+        }
+        // 收敛后正式判定一遍(cond/body/step 内的逃逸位)。
+        if (cond != null) flowExpr(cond, header)
+        val bodyOut = flowBlock(body, header)
+        val stepOut = step?.let { flowBlock(it, bodyOut) } ?: bodyOut
+        val exit = join(join(header, bodyOut), stepOut)
+        // break/continue 的中间态无法并入退出状态——体内曾构的名字保守保留。
+        return if (hasBreakOrContinue(body)) {
+            Facts(exit.be + loopEverBe, exit.holdBind, exit.holdTaint + loopEverHold)
+        } else {
+            exit
         }
     }
+
+    private fun flowExpr(expr: CoreExpr, f: Facts): Facts = when (expr) {
+        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
+        is CoreZeroExpr, is CoreNameExpr, is CoreTagExpr -> f
+
+        is CorePayloadExpr -> flowExpr(expr.value, f)
+        is CoreUnaryMinus -> flowExpr(expr.inner, f)
+        is CoreCastExpr ->
+            if (expr.dynBound != null) flowExpr(expr.dynBound, flowExpr(expr.inner, f))
+            else flowExpr(expr.inner, f)
+
+        is CoreMapLit -> {
+            var s = f
+            for ((k, v) in expr.entries) {
+                s = flowExpr(k, s)
+                s = flowExpr(v, s)
+            }
+            s
+        }
+
+        is CoreBinaryExpr -> flowExpr(expr.right, flowExpr(expr.left, f))
+
+        is CoreMutNewExpr -> flowExpr(expr.value, f)
+
+        is CoreIndexExpr -> flowExpr(expr.index, flowExpr(expr.receiver, f))
+        is CoreFieldExpr -> flowExpr(expr.receiver, f)
+        is CoreDerefExpr -> flowExpr(expr.receiver, f)
+
+        is CoreCallExpr -> {
+            val builtin = (expr.callee as? CoreNameExpr)?.symbol is BuiltinSymbol
+            var s = flowExpr(expr.callee, f)
+            for (a in expr.args) {
+                // 语言函数(及未解析)实参位 = 逃逸位;内建实参位是白名单(纯操作)。
+                if (!builtin && (mayBe(a, s) || mayHold(a, s))) escapeAt(a, descOf(a))
+                s = flowExpr(a, s)
+            }
+            s
+        }
+
+        // 分发调用的实现形参种类未知——实参位一律按逃逸位(保守)。
+        is CoreDispatchCall -> {
+            var s = f
+            for (a in expr.args) {
+                if (mayBe(a, s) || mayHold(a, s)) escapeAt(a, descOf(a))
+                s = flowExpr(a, s)
+            }
+            s
+        }
+
+        is CoreNewExpr -> {
+            var s = f
+            for ((_, v) in expr.fields) s = flowExpr(v, s)
+            s
+        }
+
+        is CoreArrayLit -> {
+            var s = f
+            for (e in expr.elements) s = flowExpr(e, s)
+            s
+        }
+
+        is CoreResultExpr -> {
+            var s = f
+            for (a in expr.args) s = flowExpr(a, s)
+            s
+        }
+
+        is CoreCatchExpr -> flowExpr(expr.right, flowExpr(expr.left, f))
+
+        is CoreFailExpr -> {
+            if (expr.value != null) {
+                val vf = flowExpr(expr.value, f)
+                if (mayBe(expr.value, vf) || mayHold(expr.value, vf)) {
+                    escape(
+                        expr.value,
+                        "@mem(region):构造值经失败逃逸出函数域(悬垂风险;物化未实施,v1 不可逃逸)",
+                    )
+                }
+                vf
+            } else f
+        }
+
+        is CoreIfExpr -> {
+            val cf = flowExpr(expr.cond, f)
+            val tf = flowBlock(expr.thenBlock, cf)
+            val ef = if (expr.elseBlock != null) flowBlock(expr.elseBlock, cf) else cf
+            join(tf, ef)
+        }
+
+        is CoreMatchExpr -> {
+            var s = flowExpr(expr.scrutinee, f)
+            var acc: Facts? = null
+            for (arm in expr.arms) {
+                val gf = arm.guard?.let { flowExpr(it, s) } ?: s
+                val out = flowExpr(arm.result, gf)
+                acc = if (acc == null) out else join(acc, out)
+            }
+            if (acc == null) s else join(s, acc)
+        }
+
+        is CoreBlockExpr -> flowBlock(expr.block, f)
+
+        is CoreLambdaExpr -> {
+            // 捕获位是逃逸位:env 的生命周期超过 region 帧(闭包值可被继续
+            // 传递/存储——RT_CLOSURE 恒走堆,不受 region 生存期约束)。
+            for (cap in expr.captures) {
+                if (cap.name in f.be || holdsRegion(f, cap.name)) {
+                    escape(
+                        expr,
+                        "@mem(region):闭包捕获 ${cap.name} 逃逸出函数域(env 超过 region 帧," +
+                            "物化未实施,v1 不可逃逸)",
+                    )
+                }
+            }
+            // 体独立根:形参无事实;捕获名的可见性 = 捕获时的事实(只读快照)。
+            val capNames = expr.captures.map { it.name }.toSet()
+            val bodyFacts = Facts(
+                f.be intersect capNames,
+                f.holdBind intersect capNames,
+                f.holdTaint intersect capNames,
+            )
+            val bf = flowBlock(expr.body, bodyFacts)
+            if (expr.tailExpr != null) flowExpr(expr.tailExpr, bf)
+            // lambda 值是堆闭包,不是 region 对象——外层事实不变。
+            f
+        }
+    }
+
+    private fun flowLValue(lv: CoreLValue, f: Facts): Facts = when (lv) {
+        is CoreNameLValue -> f
+        is CoreFieldLValue -> flowLValue(lv.receiver, f)
+        is CoreIndexLValue -> flowExpr(lv.index, flowLValue(lv.receiver, f))
+        is CoreDerefLValue -> flowExpr(lv.expr, f)
+    }
+
+    /** 绑定/赋值整槽替换:事实取自新值(非 region 值即清空——重新武装)。 */
+    private fun rebind(name: String, value: CoreExpr, f: Facts): Facts {
+        val be = if (mayBe(value, f)) f.be + name else f.be - name
+        val hold = if (mayHold(value, f)) f.holdBind + name else f.holdBind - name
+        everBe.forEach { if (name in be) it.add(name) }
+        everHold.forEach { if (name in be || name in hold) it.add(name) }
+        return Facts(be, f.holdBind, hold)
+    }
+
+    /** 元素/字段写穿透:目标容器污染(不可擦除——写入对绑定真实发生)。 */
+    private fun taint(root: String, f: Facts): Facts {
+        everHold.forEach { it.add(root) }
+        return Facts(f.be, f.holdBind, f.holdTaint + root)
+    }
+
+    private fun escape(e: CoreExpr, msg: String) {
+        if (silent == 0) fail(e.span, msg)
+    }
+
+    /** 逃逸位诊断的统一文案(名字/元素读出的 desc 走 descOf)。 */
+    private fun escapeAt(e: CoreExpr, desc: String) {
+        escape(e, "@mem(region):$desc 逃逸出函数域(悬垂风险;物化未实施,v1 不可逃逸)")
+    }
+
+    private fun rootName(lv: CoreLValue): String? = when (lv) {
+        is CoreNameLValue -> lv.name
+        is CoreFieldLValue -> rootName(lv.receiver)
+        is CoreIndexLValue -> rootName(lv.receiver)
+        is CoreDerefLValue -> null
+    }
+
+    private fun descOf(e: CoreExpr): String = when (e) {
+        is CoreNameExpr -> "构造 ${e.name}"
+        is CoreIndexExpr -> "构造(数组元素读出)"
+        is CoreFieldExpr -> "构造(字段 ${e.field} 读出)"
+        is CoreDerefExpr -> "构造(解引用读出)"
+        is CorePayloadExpr -> "构造(载荷读出)"
+        is CoreCastExpr -> "构造(转型值)"
+        else -> "构造值"
+    }
+
+    /** 接收者(容器本体)可能承载 region 值——元素/字段读出的前提。 */
+    private fun receiverMay(e: CoreExpr, f: Facts) = mayBe(e, f) || mayHold(e, f)
+
+    /** 名字是否可能持有 region 指针(绑定来源 ∪ 穿透写来源)。 */
+    private fun holdsRegion(f: Facts, name: String) = name in f.holdBind || name in f.holdTaint
+
+    /** 表达式的值可能是指向 region 对象的指针。 */
+    private fun mayBe(e: CoreExpr, f: Facts): Boolean = when (e) {
+        is CoreNameExpr -> e.name in f.be
+        is CoreIndexExpr -> receiverMay(e.receiver, f) && isObjVal(e.type)
+        is CoreFieldExpr -> receiverMay(e.receiver, f) && isObjVal(e.type)
+        is CoreDerefExpr -> receiverMay(e.receiver, f) && isObjVal(e.type)
+        is CoreMutNewExpr -> true
+        is CoreBinaryExpr -> e.op == BinOp.Add && e.type is SemaType.Str
+        is CorePayloadExpr -> mayBe(e.value, f) && isObjVal(e.type)
+        is CoreCastExpr -> mayBe(e.inner, f) && isObjVal(e.type)
+        is CoreResultExpr -> e.args.any { mayBe(it, f) }
+        is CoreArrayLit, is CoreMapLit, is CoreNewExpr -> isCtor(e)
+        is CoreCallExpr -> isCtor(e)
+        else -> false
+    }
+
+    /** 表达式的值可能是持有 region 指针的容器。 */
+    private fun mayHold(e: CoreExpr, f: Facts): Boolean = when (e) {
+        is CoreNameExpr -> holdsRegion(f, e.name)
+        is CoreArrayLit, is CoreMapLit, is CoreNewExpr -> holdsObjPtr(e.type)
+        is CoreCallExpr -> isCtor(e) && holdsObjPtr(e.type)
+        is CoreMutNewExpr -> holdsObjPtr(e.type)
+        is CoreIndexExpr -> receiverMay(e.receiver, f) && holdsObjPtr(e.type)
+        is CoreFieldExpr -> receiverMay(e.receiver, f) && holdsObjPtr(e.type)
+        is CoreDerefExpr -> receiverMay(e.receiver, f) && holdsObjPtr(e.type)
+        is CorePayloadExpr -> mayHold(e.value, f) && holdsObjPtr(e.type)
+        is CoreCastExpr -> mayHold(e.inner, f) && holdsObjPtr(e.type)
+        is CoreResultExpr -> e.args.any { mayHold(it, f) }
+        else -> false
+    }
+
+    /** 对象值(指针)判定;flat 变体是内联值,不是 region 对象。 */
+    private fun isObjVal(type: SemaType): Boolean = when (type) {
+        is SemaType.Str, is SemaType.Array, is SemaType.Map, is SemaType.Struct,
+        is SemaType.Mut, is SemaType.Fun -> true
+        is SemaType.Variant -> type.name !in program.flatVariants
+        SemaType.AnyObj -> true
+        else -> false
+    }
+
+    /** 容器类型可能持有对象指针(浅层递归,深层保守为是)。 */
+    private fun holdsObjPtr(type: SemaType, depth: Int = 0): Boolean {
+        if (depth > 2) return true
+        return when (type) {
+            is SemaType.Array -> isObjVal(type.elem) || holdsObjPtr(type.elem, depth + 1)
+            is SemaType.Map ->
+                isObjVal(type.key) || holdsObjPtr(type.key, depth + 1) ||
+                    isObjVal(type.value) || holdsObjPtr(type.value, depth + 1)
+            // Struct/Variant 只带名字(SemaType 无字段信息)——保守为是:
+            // region 内构造的它们本就是 region 对象(逃逸位已由 be 拦),
+            // 这里的 hold 只服务"外部容器被写入 region 值后外传"的污染。
+            is SemaType.Struct, is SemaType.Variant -> true
+            is SemaType.Mut -> isObjVal(type.elem) || holdsObjPtr(type.elem, depth + 1)
+            is SemaType.Fun -> true // 闭包 env 持捕获值——保守
+            else -> false
+        }
+    }
+
+    private fun hasBreakOrContinue(block: CoreBlock): Boolean {
+        var found = false
+        object : CoreWalk() {
+            override fun walkStmt(stmt: CoreStmt) {
+                if (stmt is CoreBreakStmt || stmt is CoreContinueStmt) found = true
+                super.walkStmt(stmt)
+            }
+        }.walkBlock(block)
+        return found
+    }
+}
+
 
     /** 分配类构造:堆对象产物(record/变体/数组字面量/分配类内建调用)。
      *  字符串 + 运算符(Str 操作数的 Add)同属分配类——rt 层 str_cat 的

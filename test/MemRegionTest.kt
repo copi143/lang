@@ -356,4 +356,148 @@ class MemRegionTest : LumosTest() {
             "region 标注与无标注的可观察行为必须一致",
         )
     }
+
+    @Test
+    fun regionLoopCarriedRebindStoredExternallyIsRejected() {
+        // P2-L3 逃逸缺口(实测静默损坏):本地 var 在循环内重绑为 region 字符
+        // 串、逃逸位在循环顶(文本上先于重绑)——早期实现的逃逸遍历是单趟
+        // 顺序访问,使用点看到的 ctorNames 还没有该名字 → 漏检。第二次调用
+        // 后 out[0] 从 "XfirstY" 变 "XsecondY"(region 释放 → chunk 入池
+        // → 复用覆写,与 leakStr 同形态的 use-after-free-by-pool)。修复:
+        // may-region 前向数据流(循环头不动点)让重绑事实在回边上闭合。
+        rejects(
+            """
+            @mem(region)
+            fun fill(var out: []string, tag: string) -> i32 {
+                var s = ""
+                var i = 0
+                while i < 2 {
+                    out[0] = s
+                    s = "X" + tag + "Y"
+                    i = i + 1
+                }
+                return 0
+            }
+            act main -> i32 {
+                var out: []string = array(1)
+                print(fill(out, "first"))
+                print(out[0])
+                print(fill(out, "second"))
+                print(out[0])
+                return 0
+            }
+            """,
+            "逃逸出函数域",
+        )
+    }
+
+    @Test
+    fun regionArrayElementReadStoredExternallyIsRejected() {
+        // P2-L3 逃逸缺口(实测静默损坏,同族):从 region 数组**读出元素**再
+        // 存进外部容器——旧分析只跟踪名字(ctorNames),元素读出的值不是
+        // 名字,整个够不着(out[0] 读到覆写值)。修复:may-region 是值层面
+        // 的谓词,下标/字段/解引用读出按接收者的事实 + 结果类型定型。
+        rejects(
+            """
+            @mem(region)
+            fun leakElem(var out: []string, tag: string) -> i32 {
+                var xs: []string = array(2)
+                xs[0] = "X" + tag + "Y"
+                out[0] = xs[0]
+                return 1
+            }
+            act main -> i32 {
+                var out: []string = array(1)
+                print(leakElem(out, "first"))
+                print(out[0])
+                return 0
+            }
+            """,
+            "逃逸出函数域",
+        )
+    }
+
+    @Test
+    fun regionArrayElementReadPassedToFunIsRejected() {
+        // 同族第三形态:region 数组元素读出后作为语言函数实参——被调可能
+        // 存储(v1 无法证明只读),旧分析对非名字值同样够不着。
+        rejects(
+            """
+            fun helper(s: string) -> i32 { return len(s) }
+            @mem(region)
+            fun leakArg(tag: string) -> i32 {
+                var xs: []string = array(2)
+                xs[0] = "X" + tag + "Y"
+                return helper(xs[0])
+            }
+            act main -> i32 {
+                print(leakArg("first"))
+                return 0
+            }
+            """,
+            "逃逸出函数域",
+        )
+    }
+
+    @Test
+    fun regionTaintedContainerPassedToFunIsRejected() {
+        // 容器污染穿透:region 值写入本地容器(元素写 hold 污染),容器再传给
+        // 语言函数——被调留存即悬垂。污名随 may-flow 传播。
+        rejects(
+            """
+            fun takeArr(a: []string) -> i32 { return len(a) }
+            @mem(region)
+            fun f(tag: string) -> i32 {
+                var v: []string = array(1)
+                v[0] = "X" + tag + "Y"
+                return takeArr(v)
+            }
+            act main -> i32 { print(f("ab")) ; return 0 }
+            """,
+            "逃逸出函数域",
+        )
+    }
+
+    @Test
+    fun regionShadowedLocalBindDoesNotTaintOuterName() {
+        // 反向锁(不误伤):分支内 var 影子绑定是**新槽**,外层同名绑定的
+        // 入口态必须在块出口回归——否则外层(形参副本,非 region)被误判
+        // 逃逸。早期的 LenFlow 用同法治长度事实;may-flow 的块出口恢复
+        // 管 be/holdBind,taint(穿透写)不可擦。
+        this run """
+            @mem(region)
+            fun f(tag: string, var out: []string) -> i32 {
+                var s = tag
+                if tag == "a" { var s = "A" + tag }
+                out[0] = s
+                return 1
+            }
+            act main -> i32 {
+                var out: []string = array(1)
+                print(f("a", out))
+                print(out[0])
+                return 0
+            }
+        """ expect "1\na\n"
+    }
+
+    @Test
+    fun regionLoopConditionalRebindWithWhitelistedUseIsNotEscape() {
+        // 反向锁(不误伤):循环内条件重绑 region 字符串、使用位全在白名单
+        // (二元运算读 + len)——构造性传递而非逃逸,不得误伤(与
+        // regionLocalRebindOfConcatIsNotEscape 同向,补条件重绑形状)。
+        this run """
+            @mem(region)
+            fun f(tag: string) -> i32 {
+                var s = ""
+                var i = 0
+                while i < 3 {
+                    if i == 2 { s = "Z" + tag }
+                    i = i + 1
+                }
+                return len(s)
+            }
+            act main -> i32 { print(f("ab")) ; return 0 }
+        """ expect "3\n"
+    }
 }

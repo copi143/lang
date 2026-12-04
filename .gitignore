@@ -8,4 +8,5 @@ src/antlr/*.tokens
 src/gen/
 .kotlin/
 .tmp/
+probe_*
 hs_err_pid*.log
