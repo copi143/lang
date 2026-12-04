@@ -68,8 +68,9 @@ internal fun CoreToLow.FunctionLowering.takeOwnership(v: LV, sema: SemaType): Lo
 internal fun CoreToLow.FunctionLowering.releaseBinding(slotId: Int, type: LowType, sema: SemaType) {
     val slot = slots[slotId] ?: return
     // 本块内已被 move 清空(槽恒 null,位置即支配):release 是 no-op——
-    // rt_release(null) 是不透明调用,LLVM 删不掉,发射侧消除。
-    if (movedSlots[slotId] == builder.currentLabel()) return
+    // rt_release(null) 是不透明调用,LLVM 删不掉,发射侧消除。记录按**槽**
+    // 键:转名别名与源绑定同槽,共享同一条 move 事实。
+    if (movedSlots[slot] == builder.currentLabel()) return
     val v = builder.temp(type)
     builder.emit(LowLoad(v, slot, type))
     if (type is LowType.Result && sema is SemaType.Or) {

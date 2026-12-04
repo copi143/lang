@@ -872,12 +872,18 @@ class CoreToLow {
          * （汇合路径可能留着值，跳过会泄漏）。bind/assign 重写槽时清除
          * （重新武装）。
          */
-        internal val movedSlots = mutableMapOf<Int, String>()
+        /**
+         * move 清槽记录:**按发射槽**(LowTemp 身份)键,不是按绑定身份——
+         * 转名别名(`val u = t`)与源绑定共享同一个 alloca,按绑定键时源的
+         * move 记录管不到别名的 release(别名照发 rt_release(null) 的 no-op;
+         * 不泄漏,但是不透明调用)。按槽键后别名与源共享同一条 move 事实。
+         */
+        internal val movedSlots = mutableMapOf<LowTemp, String>()
 
         /** 定义/重定义绑定的槽（同时清除 move 清空记录——新槽无 null 事实）。 */
         internal fun defineSlot(slotId: Int, slot: LowTemp) {
             slots[slotId] = slot
-            movedSlots.remove(slotId)
+            movedSlots.remove(slot)
         }
 
         /**

@@ -116,7 +116,10 @@ internal fun CoreToLow.FunctionLowering.lowerAssignStmt(stmt: CoreAssignStmt) {
     }
     // 赋值重写了目标槽(可能恰好是刚被 move 清空的同名槽)——清 null
     // 事实,后续 release 照常(值语义覆盖后槽里确有值)。
-    (stmt.target as? CoreNameLValue)?.let { movedSlots.remove(it.bindingSlot()) }
+    (stmt.target as? CoreNameLValue)?.let { t ->
+        // 赋值重写目标槽:清掉该槽的 move 记录(按槽键——别名同槽同清)。
+        slots[t.bindingSlot()]?.let { movedSlots.remove(it) }
+    }
 }
 
 /** 名字赋值:对象是值语义覆盖(先 retain 新值再释放旧引用,自赋值安全);Result 逐臂释放/保留。 */

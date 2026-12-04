@@ -634,7 +634,7 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
         builder.emit(LowStore(slot, LowConstNull(type)))
         // 登记"本块内该名字的槽恒 null"——releaseBinding 同块即跳过
         // (块内位置即支配;跨块不跳,汇合路径可能留着值)。
-        movedSlots[expr.bindingSlot()] = builder.currentLabel()
+        movedSlots[slot] = builder.currentLabel()
         return LV(result, true)
     }
     return LV(result, false)
