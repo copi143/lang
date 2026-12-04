@@ -166,6 +166,10 @@ Surface -> ForLowered -> Anf -> IfLowered -> FlatBranches
 
 - 顶层声明中不再包含 surface `FunDecl`，函数名与帧 id 不重复；
 - `CoreNameExpr` / `CoreNameLValue` 都已完成符号解析，move 位点只引用本地绑定；
+- `slotsResolved` 后（SlotResolve 已跑）：`core-slot-resolution`——每个值
+  绑定有函数内唯一 slotId，Local/Param 使用点解析到已定义绑定（mark 参数
+  与非值名字为 null；LowerCatch 丢掉发散 bind 后的不可达使用点为负数幻影
+  id）；lambda 形参 id 数与形参个数一致，捕获解析到本函数已定义的绑定；
 - 表达式、参数、返回类型和 lambda 元数据不残留 `SemaType.Error` / `SemaType.PseudoInt`；
 - `CoreMultiBranch` / `CoreWhileStmt` 的条件类型为 `bool`；
 - 源级形参滤除 mark 后与运行时形参逐项一致，调用实参投影不会漂移；

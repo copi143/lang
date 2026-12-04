@@ -770,7 +770,7 @@ rt.c 的 C 永驻层收缩为对象模型账本（alloc/rc/COW/构造原语/deep
 `LowerIf` 把表达式形式的 `if` 下降成临时变量和 `CoreMultiBranch`，`FlattenBranches` 把嵌套的多分支链合并成扁平结构，
 `LowerMatch` 把 `match` 也下降成 `CoreMultiBranch`，`LowerCatch` 把 `or` / `fail` 下降成显式 tag 检查和失败出口，
 `Monomorphize` 展开泛型模板并解析契约身份分派，`Stackify` 做栈化决策（不逃逸的纯标量聚合打 `stackSlot` 标记，`-Xno-stackify` 可关；
-逃逸白名单由 CoreVerifier 契约验证，栈化开关两态的差分锁定行为等价），`CoreOwnership` 在 Core 上统一执行末次使用、失败回滚与唯一性分析（三投影共享宿主状态），
+逃逸白名单由 CoreVerifier 契约验证，栈化开关两态的差分锁定行为等价），`SlotResolve` 给每个值绑定发函数内唯一的绑定身份（slotId）并把名字使用点解析到绑定——全管线的分析表与发射槽表都按身份键而非名字键（影子绑定同名不同槽，按名字键会混用内外层）；`CoreOwnership` 在 Core 上统一执行末次使用、失败回滚与唯一性分析（三投影共享宿主状态，解析复用 SlotResolve 的身份），
 `CoreVerifier` 按阶段契约验证内部不变量，LLVM 后端只消费 Low（经 `CoreToLow -> LowCheck -> LowToLlvm`；
 栈化执行与字段访问的布局透明化内联都在 CoreToLow）。
 Core 在下降前仍保留 `for`、`if` 表达式、`match`、`or` / `fail` 和 lambda 等高层节点；
