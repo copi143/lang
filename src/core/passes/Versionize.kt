@@ -159,6 +159,17 @@ class Versionize(private val program: CoreProgram) {
      * 循环回边不动点、inout 重绑失效、影子绑定不出作用域)——顺序遍历
      * 快照会在合流点保留后遍历分支的值/忽略回边,误证 → 免检越界。
      */
+    /**
+     * 测试入口:LenFlow 在 [caller] 体上逐语句的事实快照(事实层单测——
+     * 分支合流取交集/循环回边不动点/inout 失效各自可断言,与
+     * NoHeap.regionFacts 同款)。
+     */
+    internal fun lenFactsOf(caller: CoreFunction, target: CoreFunction): Map<kotlin.Any, Map<String, BigInteger>> {
+        val snapshots = mutableMapOf<kotlin.Any, LenFacts>()
+        LenFlow(program, target, snapshots, { _: CoreCallExpr, _: Int, _: BigInteger -> }).scan(caller.body)
+        return snapshots
+    }
+
     internal fun decideTrusted(excluded: Set<String>): TrustedPlan {
         val funs = linkedMapOf<String, List<TrustedVersion>>()
         val callVersions = java.util.IdentityHashMap<CoreCallExpr, Int>()
@@ -470,6 +481,10 @@ private fun bindLen(value: CoreExpr, facts: LenFacts): BigInteger? =
 private class LenFlow(
     private val program: CoreProgram,
     private val target: CoreFunction,
+    /** 事实快照表(测试入口才传):逐语句记录入口事实——合并规则错了在
+     *  这里现形,不必构造"免检越界"的运行期形态。放在 recorder 之前,
+     *  保持调用点的尾 lambda 语法(尾 lambda 绑定最后一个参数)。 */
+    private val snapshots: MutableMap<kotlin.Any, LenFacts>? = null,
     private val recorder: (CoreCallExpr, Int, BigInteger) -> Unit,
 ) : StructuredFlow<LenFacts>(maxRounds = 8) {
     /** 扫描入口:记录 target 的全部 LEN_CONST 调用点(带合流后的事实)。 */
@@ -479,7 +494,10 @@ private class LenFlow(
 
     override fun flowBlock(block: CoreBlock, facts: LenFacts): LenFacts {
         var f = facts
-        for (stmt in block.stmts) f = flowStmt(stmt, f)
+        for (stmt in block.stmts) {
+            if (snapshots != null && recording) snapshots[stmt] = f
+            f = flowStmt(stmt, f)
+        }
         return f
     }
 
