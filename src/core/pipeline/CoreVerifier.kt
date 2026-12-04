@@ -99,10 +99,27 @@ class CoreVerifier(private val program: CoreProgram) {
                 override fun walkExpr(expr: CoreExpr) {
                     // 表达式内联的绑定位(lambda 形参/catch 错误绑定)也进 defined。
                     when (expr) {
-                        is CoreLambdaExpr ->
+                        is CoreLambdaExpr -> {
+                            // 形参 id 数与 params 一一对应(并行表错位 = 身份与
+                            // 形参对不上,体内引用会落到错的 id)。
+                            failIf(
+                                expr.lambdaParamSlotIds?.size != expr.params.size,
+                                stage, "core-slot-resolution", expr.span,
+                                "lambda 形参身份数与形参个数不一致(${expr.lambdaParamSlotIds?.size} vs ${expr.params.size})",
+                            )
                             expr.lambdaParamSlotIds?.forEach { id ->
                                 failIf(!defined.add(id), stage, "core-slot-resolution", expr.span, "lambda 形参 id $id 缺失或重复")
                             }
+                            // 捕获解析到**外层**绑定:其 id 必须是本函数已定义
+                            // 的绑定(指向野 id = 捕获通道解析错位)。
+                            for (cap in expr.captures) {
+                                failIf(
+                                    cap.slotId == null || cap.slotId !! !in defined,
+                                    stage, "core-slot-resolution", cap.span,
+                                    "lambda 捕获 ${cap.name} 未解析或指向未定义绑定",
+                                )
+                            }
+                        }
 
                         is CoreCatchExpr ->
                             expr.errBindSlotId?.let { id ->
