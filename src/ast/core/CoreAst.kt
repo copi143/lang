@@ -35,6 +35,8 @@ data class CoreProgram(
      * SROA);constCallee 标记的调用点跳过常量实参分派到对应版本。
      */
     val constFuns: Map<String, List<ConstVersion>> = emptyMap(),
+    /** SlotResolve 已跑:全部值名字绑定/使用点已带 slotId(CoreVerifier 契约)。 */
+    val slotsResolved: Boolean = false,
     /**
      * 边界可信版本计划(F3-D,Versionize pass 填充):函数名 → 版本列表。
      * 每个版本是**被调函数体的副本**(idx 参数位带调用方带入的长度事实
@@ -89,7 +91,10 @@ data class CoreParam(
     val name: String,
     val type: SemaType,
     val kind: BindKind,
-)
+) {
+    /** SlotResolve 分配的参数绑定身份(与 CoreBindStmt.slotId 同一命名空间)。 */
+    var slotId: Int? = null
+}
 
 data class CoreFunction(
     val name: String,
@@ -185,6 +190,14 @@ data class CoreBindStmt(
      * Val 转名)——白名单判定是 Stackify 与 Verifier 共享的同一实现。
      */
     var stackSlot: Boolean = false
+
+    /**
+     * SlotResolve 分配的绑定身份(函数内唯一)。事实/表按它键——名字会被
+     * 影子绑定复用(同名不同槽),按名字键的分析(旧 RegionEscapeFlow/
+     * CoreToLow 的 slots 表)因此分不清内外层绑定,要靠块出口恢复等补丁;
+     * 槽身份让影子绑定天然分离。
+     */
+    var slotId: Int? = null
 }
 
 data class CoreAssignStmt(
@@ -223,7 +236,13 @@ data class CoreForStmt(
     val body: CoreBlock,
     override val span: Span,
     val label: String? = null,
-) : CoreStmt
+) : CoreStmt {
+    /**
+     * SlotResolve 分配的循环变量绑定位(LowerFor 通常已把 for 消解成 while +
+     * bind,此为防御性分配;LowerFor 未消解的形态靠它保持身份唯一)。
+     */
+    var loopVarSlotId: Int? = null
+}
 
 /** 退出目标帧：具名函数和 lambda 都用稳定 frameId。 */
 sealed interface CoreFrame {
@@ -251,7 +270,14 @@ data class CoreCapture(
     val type: SemaType,
     val mode: CaptureMode = CaptureMode.Shared,
     val span: Span = Span.none,
-)
+) {
+    /**
+     * SlotResolve 解析到的**外层**绑定身份(捕获是外层绑定的只读快照)。
+     * lambda 体内对捕获名的引用经词法作用域解析到同一 id——事实继承与
+     * 捕获位逃逸查问都用它。
+     */
+    var slotId: Int? = null
+}
 
 /** lambda 内联策略；surface 语法之后接入。 */
 enum class InlinePolicy { Normal, ForceInline }
@@ -284,6 +310,8 @@ data class CoreNameLValue(
     val name: String,
     val symbol: Symbol?,
     override val span: Span,
+    /** SlotResolve 解析到的写入目标绑定身份(与 CoreNameExpr.slotId 同源)。 */
+    var slotId: Int? = null,
 ) : CoreLValue
 
 data class CoreFieldLValue(
@@ -378,6 +406,8 @@ data class CoreNameExpr(
     /** CoreLastUse 判定该使用点可以移走对象；只对 Obj 表示有意义。 */
     var move: Boolean = false,
     override val span: Span,
+    /** SlotResolve 解析到的绑定身份(null = 非值名字:函数/内建/常量/变体)。 */
+    var slotId: Int? = null,
 ) : CoreExpr() {
     /**
      * 单逃逸装箱标记(F1b,Stackify pass 设置):本使用点是栈化绑定的唯一
@@ -524,7 +554,10 @@ data class CoreCatchExpr(
     override val type: SemaType,
     override val span: Span,
     val errBind: String? = null,
-) : CoreExpr()
+) : CoreExpr() {
+    /** SlotResolve 分配的错误绑定位(errBind 非空时)。 */
+    var errBindSlotId: Int? = null
+}
 
 data class CoreIfExpr(
     val cond: CoreExpr,
@@ -565,7 +598,13 @@ data class CoreLambdaExpr(
     val inlinePolicy: InlinePolicy = InlinePolicy.Normal,
     /** lambda 标签（`name@{ ... }`）；`leave@name` 的目标解析依据。 */
     val label: String? = null,
-) : CoreExpr()
+) : CoreExpr() {
+    /**
+     * SlotResolve 分配的形参绑定身份,与 [params] 按下标一一对应(形参是
+     * Pair 类型没处放 id;并行表由解析 pass 填、CoreToLow/分析侧消费)。
+     */
+    var lambdaParamSlotIds: List<Int>? = null
+}
 
 data class CoreResultExpr(
     val qualifier: String,

@@ -18,6 +18,7 @@ import lumos.core.passes.StackifyLambda
 import lumos.core.passes.BuildCallGraph
 import lumos.core.passes.Versionize
 import lumos.core.passes.NoHeap
+import lumos.core.passes.SlotResolve
 import lumos.core.passes.CoreOwnership
 import lumos.core.passes.analyzeLastUse
 import lumos.ast.core.CoreFunction
@@ -144,6 +145,12 @@ class CorePipeline(
             // 栈化名集合为空,决策自然落空(与开关自洽)。常量版本化
             // (F3-A)有独立开关 lang.opt.constver(差分测试的对照)。
             if (!noConstVersion) Versionize(p).lower() else p
+        },
+        CorePassStep("SlotResolve", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            // 绑定身份解析:名字键事实 → 槽身份键事实(影子绑定天然分离)。
+            // 位在 Versionize 之后(trusted 副本的 bind 一并解析)、
+            // CoreLastUse 之前(LastUse 复用本解析)。
+            SlotResolve(p).lower()
         },
         CorePassStep("NoHeap", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // @mem(local) 的 L2 契约验证:约束驱动 flat + 分配可达性

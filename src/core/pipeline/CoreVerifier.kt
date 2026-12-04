@@ -10,6 +10,7 @@ import lumos.ast.FunSymbol
 import lumos.ast.LocalSymbol
 import lumos.ast.ParamSymbol
 import lumos.ast.SemaType
+import lumos.ast.Symbol
 import lumos.ast.core.*
 import lumos.core.passes.CoreWalk
 import lumos.core.passes.coreNeedsFailPlan
@@ -57,6 +58,83 @@ class CoreVerifier(private val program: CoreProgram) {
     }
 
     // ------------------------------------------------------------------ base
+
+    /**
+     * `core-slot-resolution`(SlotResolve 契约,slotsResolved 后全程生效):
+     * 每个值绑定有非空 slotId 且函数内唯一;每个 Local/Param 符号的使用点
+     * 解析到非空 id;该 id 必须是本函数定义过的绑定(指向已定义实体)。
+     * 违规在此点名,而不是让分析侧拿着 null/野 id 静默漏判。
+     */
+    private fun verifySlotResolution(stage: String) {
+        for (fn in program.functions) {
+            val defined = mutableSetOf<Int>()
+            fn.params.forEach { p ->
+                failIf(p.slotId == null || !defined.add(p.slotId!!), stage, "core-slot-resolution", fn.body.span, "参数 ${p.name} 的 slotId 缺失或重复")
+            }
+            object : CoreWalk() {
+                override fun walkStmt(stmt: CoreStmt) {
+                    if (stmt is CoreBindStmt) {
+                        failIf(stmt.slotId == null || !defined.add(stmt.slotId!!), stage, "core-slot-resolution", stmt.span, "绑定 ${stmt.name} 的 slotId 缺失或重复")
+                    }
+                    // LowerFor 未消解的 for 循环变量(SlotResolve 防御性分配身份)。
+                    if (stmt is CoreForStmt) {
+                        failIf(stmt.loopVarSlotId == null || !defined.add(stmt.loopVarSlotId!!), stage, "core-slot-resolution", stmt.span, "for 循环变量的 slotId 缺失或重复")
+                    }
+                    super.walkStmt(stmt)
+                }
+
+                override fun walkLValue(lv: CoreLValue) {
+                    // 写入目标的名字解析与读位同律(CoreAssignStmt 的 target)。
+                    if (lv is CoreNameLValue && isRuntimeValueSymbol(lv.symbol)) {
+                        val lid = lv.slotId
+                        failIf(
+                            lid == null || (lid >= 0 && lid !in defined),
+                            stage, "core-slot-resolution", lv.span,
+                            "写入目标 ${lv.name} 未解析或指向未定义绑定",
+                        )
+                    }
+                    super.walkLValue(lv)
+                }
+
+                override fun walkExpr(expr: CoreExpr) {
+                    // 表达式内联的绑定位(lambda 形参/catch 错误绑定)也进 defined。
+                    when (expr) {
+                        is CoreLambdaExpr ->
+                            expr.lambdaParamSlotIds?.forEach { id ->
+                                failIf(!defined.add(id), stage, "core-slot-resolution", expr.span, "lambda 形参 id $id 缺失或重复")
+                            }
+
+                        is CoreCatchExpr ->
+                            expr.errBindSlotId?.let { id ->
+                                failIf(!defined.add(id), stage, "core-slot-resolution", expr.span, "catch 错误绑定的 id 缺失或重复")
+                            }
+
+                        else -> Unit
+                    }
+                    when (expr) {
+                        is CoreNameExpr ->
+                            if (isRuntimeValueSymbol(expr.symbol)) {
+                                val id = expr.slotId
+                                // 负数 = SlotResolve 的幻影 id(不可达使用点,
+                                // LowerCatch 丢掉发散 bind 后的形状)——放行;
+                                // 非负 id 必须指向本函数已定义的绑定。
+                                failIf(id == null || (id >= 0 && id !in defined), stage, "core-slot-resolution", expr.span, "名字 ${expr.name} 未解析或指向未定义绑定")
+                            }
+
+                        else -> Unit
+                    }
+                    super.walkExpr(expr)
+                }
+            }.walkBlock(fn.body)
+        }
+    }
+
+    /** 运行时值名字(local/参数,mark 参数除外——能力参数已被擦除,无槽)。 */
+    private fun isRuntimeValueSymbol(sym: Symbol?): Boolean = when (sym) {
+        is LocalSymbol -> true
+        is ParamSymbol -> sym.type !is SemaType.Mark
+        else -> false
+    }
 
     private fun verifyBase(form: CoreForm, stage: String) {
         failIf(
@@ -482,6 +560,11 @@ class CoreVerifier(private val program: CoreProgram) {
 
             else -> Unit
         }
+
+        // 绑定身份解析契约放最后:形态类违规(如 core-forbidden-feature)更
+        // 粗粒度、更可操作,优先报;真实管线的 SlotResolve 输出必然满足
+        // 本检查,顺序不影响生产路径。
+        if (program.slotsResolved) verifySlotResolution(stage)
     }
 
     // ------------------------------------------------------------------- ANF
