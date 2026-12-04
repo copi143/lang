@@ -17,8 +17,10 @@ import lumos.ast.core.*
  * - **break/continue 的中间态**无法静态并入退出状态——出口处置由调用方
  *   的 [loopExit] 按自己的保守方向表达（LenFlow 整体失效；may 语义并入
  *   "体内曾构"名字集）；
- * - [maxRounds] 是防御病态体的常数；调用方应在 loopExit 里对未收敛
- *   fail-closed，不把未收敛态当事实用。
+ * - [maxRounds] 是防御病态体的常数：**命中即 ICE**（不静默降级）——
+ *   事实格有限且合并单调，正常函数体一二轮即收敛；走不完只有病态体
+ *   （如十余层嵌套循环各带回边重绑），此时"用未收敛态当事实"两种方向
+ *   都错（must 侧误证/may 侧漏检），宁肯拒绝编译并上报。
  *
  * 迁移等价由既有锁保证：TrustedFlowSafetyTest（LenFlow 十用例）与
  * MemRegionTest（RegionEscapeFlow 六例）在迁移前后必须全绿。
@@ -54,14 +56,20 @@ abstract class StructuredFlow<F>(private val maxRounds: Int = 16) {
         silent++
         try {
             var round = 0
-            while (round < maxRounds) {
+            while (true) {
                 val bodyOut = flowBlock(body, header)
                 val stepOut = step?.let { flowBlock(it, bodyOut) } ?: bodyOut
                 val next = merge(merge(entry, bodyOut), stepOut)
                 val converged = next == header
                 header = next
-                round++
                 if (converged) break
+                round++
+                if (round > maxRounds) {
+                    error(
+                        "StructuredFlow: 不动点 $maxRounds 轮未收敛(事实格有限且合并单调," +
+                            "正常函数体一二轮收敛;超限即病态体)——fail-closed 拒绝编译,请上报该形状",
+                    )
+                }
             }
         } finally {
             silent--

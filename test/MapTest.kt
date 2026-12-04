@@ -231,4 +231,13 @@ class MapTest : LumosTest() {
             dir.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun testCaseCountGuard() {
+        // 用例数核对(见 LumosTest.assertTestCaseCount):本类新增测试必须同步
+        // +1——被误嵌进上一个方法体的局部函数不会被 JUnit 发现(曾让两个
+        // map_grow 回归"绿"而从未执行,BUILD SUCCESSFUL 是假象)。
+        assertTestCaseCount(14)
+    }
 }
+

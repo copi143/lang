@@ -22,6 +22,23 @@ import kotlin.test.*
 abstract class LumosTest {
     protected fun occurrences(s: String, sub: String): Int = s.split(sub).size - 1
 
+    /**
+     * 用例数核对:防"新测试被误嵌进上一个方法体"——那样的方法不是顶层
+     * @Test(是局部函数),JUnit 不发现,BUILD SUCCESSFUL 但测试根本没跑
+     * (MapTest 真实中招:两个 map_grow 回归"绿"是假象,实际从未执行)。
+     * 新增测试必须同步 +1;若新方法不是顶层方法,计数不符在此现形。
+     */
+    protected fun assertTestCaseCount(expected: Int) {
+        val actual = javaClass.declaredMethods.count { m ->
+            m.annotations.any { it.annotationClass.simpleName == "Test" }
+        }
+        kotlin.test.assertEquals(
+            expected, actual,
+            "${javaClass.simpleName} 的 @Test 用例数应为 $expected(实际 $actual)——" +
+                "新测试若不是顶层方法(JUnit 不可见)会在此现形",
+        )
+    }
+
     protected fun runProgram(file: File): String = runProgram(file.readText(), file.path)
 
     protected fun runProgram(src: String, fileName: String = "test.lm"): String {

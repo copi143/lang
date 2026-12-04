@@ -40,8 +40,7 @@ class RcDumbCodeTest : LumosTest() {
         // 零初始化槽的 retain(null) 是不透明 no-op——发射侧消除(生产路径
         // -O2 也消不掉:rt 声明无 readnone 属性,LLVM 无权删)。
         val text = ir(ifExprCase)
-        val nullRetains = Regex("""rt_retain\(ptr null\)""").findAll(text).count()
-        assertEquals(0, nullRetains, "零值槽不应发 retain(null):$text")
+        assertEquals(0, occurrences(text, "rt_retain(ptr null)"), "零值槽不应发 retain(null):$text")
         run(ifExprCase.trimIndent()) expect "yyx\n"
     }
 
@@ -50,7 +49,7 @@ class RcDumbCodeTest : LumosTest() {
         // -O2 生产路径:零值链路(store null → load → release)整条无 null
         // rc 调用——retain 侧发射消除 + release 侧的常量前推。
         val text = Compiler(optLevel = 2).emitLlvm(ifExprCase.trimIndent(), "test.lm")
-        val nullRc = Regex("""rt_(retain|release)\(ptr null\)""").findAll(text).count()
+        val nullRc = occurrences(text, "rt_retain(ptr null)") + occurrences(text, "rt_release(ptr null)")
         assertEquals(0, nullRc, "-O2 IR 不应有空指针 rc 调用:$text")
     }
 
@@ -77,13 +76,10 @@ class RcDumbCodeTest : LumosTest() {
         // 与临时死后 release 的冗余对中 retain 侧消除(槽清空 + owned
         // 转移)。锁 IR:循环体(标签行到回边)无 retain、行为不变。
         val text = ir(loopTakeoverCase)
-        val main = text.substringAfter("define i32 @fn_main").substringBefore("\ndefine ")
-        // 按标签行定位循环体:第一个 while.body 字样出现在 cond 块的 br
-        // 里(旧实现据此截取会 vacuously 通过);标签行带尾随注释,
-        // 终止于下一标签行或函数尾括号。
-        val bodyRe = Regex("""(?m)^main\.while\.body\.\d+:.*\n([\s\S]*?)(?:^main\.[a-z.]+\d+:|^\})""")
-        val body = bodyRe.find(main)?.groupValues?.get(1)
-            ?: error("未找到 main 的循环体:$main")
+        // LlvmText:函数按 define 行取、循环体按标签行锚定(标签行是唯一
+        // 可靠边界——首个 while.body 字样在 cond 块的 br 里,substringAfter
+        // 会截空,vacuously 通过)。
+        val body = LlvmText.block(LlvmText.function(text, "fn_main"), "main.while.body")
         assertTrue(
             "rt_retain" !in body,
             "循环体内的接管 retain 应被 move 消除:$body",
@@ -118,11 +114,9 @@ class RcDumbCodeTest : LumosTest() {
         // (rt_release(null) 不透明,-O2 删不掉)——块内位置即支配,发射侧
         // 跳;跨块不跳(汇合路径留着值,跳过会泄漏)。
         val text = ir(loopTakeoverCase)
-        val main = text.substringAfter("define i32 @fn_main").substringBefore("\ndefine ")
-        val bodyRe = Regex("""(?m)^main\.while\.body\.\d+:.*\n([\s\S]*?)(?:^main\.[a-z.]+\d+:|^\})""")
-        val body = bodyRe.find(main)?.groupValues?.get(1) ?: error("未找到循环体")
+        val body = LlvmText.block(LlvmText.function(text, "fn_main"), "main.while.body")
         assertTrue("store ptr null" in body, "move 应清空临时槽:$body")
-        val rcCalls = Regex("""rt_(retain|release)""").findAll(body).count()
+        val rcCalls = LlvmText.rcPairs(body)
         assertEquals(2, rcCalls, "循环体应只剩 2 次合法 rc(t 旧值 + getName 临时):$body")
     }
 
@@ -143,7 +137,7 @@ class RcDumbCodeTest : LumosTest() {
             }
         """.trimIndent()
         val text = ir(src)
-        val fn = text.substringAfter("@fn_pick(").substringBefore("\ndefine ")
+        val fn = LlvmText.function(text, "fn_pick")
         // 精确锁:s 在分支块内被 move 清空(store null, ptr %s),其
         // scope-end release 在汇合块——必须保留(load %s → release)。
         assertTrue(
