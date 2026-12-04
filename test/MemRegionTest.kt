@@ -500,4 +500,49 @@ class MemRegionTest : LumosTest() {
             act main -> i32 { print(f("ab")) ; return 0 }
         """ expect "3\n"
     }
+
+    @Test
+    fun regionFactsCloseLoopCarriedRebindBeforeEscapeCheck() {
+        // 事实层单测(#2 拆分的直接收益):may-region 事实表必须在回边不动点
+        // 后,把循环内重绑的名字放进**循环体首语句**的入口事实——当年
+        // "循环携带逃逸"漏检正是这一格为空(使用点先于重绑被访问)。此断言
+        // 不依赖任何可观察损坏,直接在事实层抓合并规则。
+        // 无 @mem(region)——lowerToCore 跑全管道(含 NoHeap 验证会先抛诊断);
+        // 事实层测试要的是 escape check 之前的树(NoHeap 只验证不改结构)。
+        val src = """
+            fun fill(var out: []string, tag: string) -> i32 {
+                var s = ""
+                var i = 0
+                while i < 2 {
+                    out[0] = s
+                    s = "X" + tag + "Y"
+                    i = i + 1
+                }
+                return 0
+            }
+        """.trimIndent()
+        val program = lumos.entry.Compiler().lowerToCore(src)
+        val fn = program.functions.first { it.name.contains("fill") }
+        val table = lumos.core.passes.NoHeap(program).regionFacts(program, fn)
+        // 循环体首语句 = out[0] = s(赋值);事实表按节点身份键。
+        val loop = collectWhile(fn.body)
+        val firstStmt = loop.body.stmts.first()
+        val facts = table[firstStmt] ?: error("事实表缺少循环体首语句")
+        assertTrue("s" in facts.be, "回边不动点后循环首句应见 s 是 region 值:$facts")
+        assertTrue("s" !in facts.holdTaint, "s 是直接重绑而非穿透写:$facts")
+        // 反向:i 从未是 region 值。
+        assertTrue("i" !in facts.be, "i 不应有 region 事实:$facts")
+    }
+
+    /** 取函数体内第一个 while 语句(测试辅助)。 */
+    private fun collectWhile(block: lumos.ast.core.CoreBlock): lumos.ast.core.CoreWhileStmt {
+        var found: lumos.ast.core.CoreWhileStmt? = null
+        object : lumos.core.passes.CoreWalk() {
+            override fun walkStmt(stmt: lumos.ast.core.CoreStmt) {
+                if (stmt is lumos.ast.core.CoreWhileStmt && found == null) found = stmt
+                super.walkStmt(stmt)
+            }
+        }.walkBlock(block)
+        return found ?: error("未找到 while 语句")
+    }
 }
