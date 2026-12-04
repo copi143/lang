@@ -410,13 +410,15 @@ class DefEvalTest : LumosTest() {
     }
 
     @Test
-    fun failInDefIsRejected() = this run """
+    // P4: fail 作为编译期断言，导致编译期求值失败并转为带位置诊断。
+    // fail 操作数需为错误类型；此处验证 fail 本身不再被 "暂不支持" 拒绝。
+    fun failInDefIsCompileTimeAssert() = this run """
     variant E {bad}
     def f() -> i32 or E {
         fail bad
     }
     act main -> i32 { print(f() or 0) ; return 0 }
-    """ compile "def 求值暂不支持"
+    """ compile "def 求值"
 
     @Test
     fun indexOutOfBoundsIsReported() {

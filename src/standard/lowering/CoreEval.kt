@@ -147,14 +147,30 @@ class CoreEval(private val program: CoreProgram) {
             Abort(EvalFailure(span, message)).also { if (!silent) failures += it.failure }
 
         private sealed class CVal {
-            data class I(val v: BigInteger, val bits: SemaType.Bits) : CVal()
-            data class F(val v: Double) : CVal()
-            data class B(val v: Boolean) : CVal()
-            data class C(val v: Int) : CVal()
-            data class S(val v: String) : CVal()
-            data class A(val elems: List<CVal>, val elemType: SemaType) : CVal()
-            data class Struct(val fields: Map<String, Pair<CVal, SemaType>>) : CVal()
-            object U : CVal()
+            data class I(val v: BigInteger, val bits: SemaType.Bits) : CVal() {
+                override fun toString() = v.toString()
+            }
+            data class F(val v: Double) : CVal() {
+                override fun toString() = v.toString()
+            }
+            data class B(val v: Boolean) : CVal() {
+                override fun toString() = v.toString()
+            }
+            data class C(val v: Int) : CVal() {
+                override fun toString() = "'${Character.toChars(v).joinToString("")}'"
+            }
+            data class S(val v: String) : CVal() {
+                override fun toString() = "\"$v\""
+            }
+            data class A(val elems: List<CVal>, val elemType: SemaType) : CVal() {
+                override fun toString() = elems.joinToString(", ", "[", "]")
+            }
+            data class Struct(val fields: Map<String, Pair<CVal, SemaType>>) : CVal() {
+                override fun toString() = fields.map { (k, v) -> "$k=${v.first}" }.joinToString(", ", "{", "}")
+            }
+            object U : CVal() {
+                override fun toString() = "unit"
+            }
         }
 
         private class BreakSignal : RuntimeException(null, null, false, false)
@@ -260,7 +276,12 @@ class CoreEval(private val program: CoreProgram) {
             is CoreExprStmt -> evalExpr(stmt.expr)
 
             is CoreExitStmt -> {
-                if (stmt.effect == ExitEffect.Fail) throw abort(stmt.span, "def 求值暂不支持 fail")
+                if (stmt.effect == ExitEffect.Fail) {
+                    val errMsg = stmt.value?.let { v ->
+                        "def 求值：fail ${evalExpr(v)}"
+                    } ?: "def 求值：fail"
+                    throw abort(stmt.span, errMsg)
+                }
                 throw ReturnSignal(stmt.value?.let { evalExpr(it) } ?: CVal.U)
             }
 
