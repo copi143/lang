@@ -524,14 +524,62 @@ class MemRegionTest : LumosTest() {
         val program = lumos.entry.Compiler().lowerToCore(src)
         val fn = program.functions.first { it.name.contains("fill") }
         val table = lumos.core.passes.NoHeap(program).regionFacts(program, fn)
-        // 循环体首语句 = out[0] = s(赋值);事实表按节点身份键。
+        // 循环体首语句 = out[0] = s(赋值);事实表按节点身份键,按 slotId 键。
         val loop = collectWhile(fn.body)
         val firstStmt = loop.body.stmts.first()
         val facts = table[firstStmt] ?: error("事实表缺少循环体首语句")
-        assertTrue("s" in facts.be, "回边不动点后循环首句应见 s 是 region 值:$facts")
-        assertTrue("s" !in facts.holdTaint, "s 是直接重绑而非穿透写:$facts")
-        // 反向:i 从未是 region 值。
-        assertTrue("i" !in facts.be, "i 不应有 region 事实:$facts")
+        // s 的绑定在循环体内(s = "X" + tag + "Y")——回边不动点后其 slot
+        // 必须是 be;直接重绑而非穿透写(holdTaint 不入)。
+        val sBind = collectWhile(fn.body).body.stmts
+            .filterIsInstance<lumos.ast.core.CoreBindStmt>()
+            .firstOrNull()
+        val iBind = fn.body.stmts.filterIsInstance<lumos.ast.core.CoreBindStmt>()
+            .firstOrNull { it.name == "i" }
+        check(sBind != null && iBind != null) { "未找到 s/i 绑定" }
+        assertTrue(sBind.slotId!! in facts.be, "回边不动点后循环首句应见 s 的 slot 是 region 值:$facts")
+        assertTrue(sBind.slotId!! !in facts.holdTaint, "s 是直接重绑而非穿透写:$facts")
+        assertTrue(iBind.slotId!! !in facts.be, "i 不应有 region 事实:$facts")
+    }
+
+    @Test
+    fun regionFactsTaintLandsOnTheSlotThatWasWritten() {
+        // 穿透写污染按 slot 归属:分支内影子绑定被元素写污染,**不得**波及
+        // 外层同名绑定——名字键事实正是分不清这个(旧实现的误报源)。槽身份
+        // 让内层 bind 是独立实体,污染落在被写的那个 slot 上。
+        val src = """
+            fun f(tag: string) -> i32 {
+                var s: []string = array(1)
+                if tag == "a" { var s: []string = array(1)
+                    s[0] = "X" + tag }
+                return len(s[0])
+            }
+        """.trimIndent()
+        val program = lumos.entry.Compiler().lowerToCore(src)
+        val fn = program.functions.single { it.name == "f" }
+        val table = lumos.core.passes.NoHeap(program).regionFacts(program, fn)
+        val binds = collectBinds(fn.body).filter { it.name == "s" }
+        assertEquals(2, binds.size, "外层 s 与分支内影子 s 各一个绑定")
+        // 文档序:先出现的是外层绑定,分支内的是影子(span 行号不可靠——
+        // 源码串的前导换行会让行号平移,曾据此选错绑定)。
+        val outer = binds.first()
+        val inner = binds.last()
+        // 任一语句入口事实里:内层 slot 应带 holdTaint(被元素写污染),
+        // 外层 slot 不得带(它的元素从未被写 region 值)。
+        val anyTainted = table.values.any { inner.slotId!! in it.holdTaint }
+        val outerTainted = table.values.any { outer.slotId!! in it.holdTaint }
+        assertTrue(anyTainted, "影子绑定的元素写必须污染它自己的 slot")
+        assertTrue(!outerTainted, "外层绑定不得被影子绑定的写入污染(名字键实现的旧误报)")
+    }
+
+    private fun collectBinds(block: lumos.ast.core.CoreBlock): List<lumos.ast.core.CoreBindStmt> {
+        val out = mutableListOf<lumos.ast.core.CoreBindStmt>()
+        object : lumos.core.passes.CoreWalk() {
+            override fun walkStmt(stmt: lumos.ast.core.CoreStmt) {
+                if (stmt is lumos.ast.core.CoreBindStmt) out += stmt
+                super.walkStmt(stmt)
+            }
+        }.walkBlock(block)
+        return out
     }
 
     /** 取函数体内第一个 while 语句(测试辅助)。 */
@@ -551,7 +599,8 @@ class MemRegionTest : LumosTest() {
         // 用例数核对(见 LumosTest.assertTestCaseCount):本类新增测试必须同步
         // +1——被误嵌进上一个方法体的局部函数不会被 JUnit 发现(曾让两个
         // map_grow 回归"绿"而从未执行,BUILD SUCCESSFUL 是假象)。
-        assertTestCaseCount(20)
+        assertTestCaseCount(21)
     }
 }
+
 

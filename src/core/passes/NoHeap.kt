@@ -227,6 +227,20 @@ class NoHeap(private val program: CoreProgram) {
  * 静默损坏的根因:循环回边上使用点先于重绑被访问 → 漏检(chunk 复用
  * 覆写);数组元素/字段读出不是名字 → 整个值家族够不着(同样的覆写)。
  */
+/**
+ * region 逃逸验证的模型(事实谓词 + 结构谓词 + 诊断出口)——事实计算
+ * ([RegionFactsFlow])与逃逸判定([RegionEscapeCheck])共享,两侧都不持有
+ * 对方的逻辑:合并规则错了只暴露在事实表,逃逸位漏了只暴露在诊断。
+ *
+ * may-region 前向数据流(v1 无物化,逃逸即悬垂)的设计见各子类 KDoc;与
+ * 早期实现(顺序遍历 + 增量 ctorNames + 名字制分析)的差别正是两批实测
+ * 静默损坏的根因:循环回边上使用点先于重绑被访问 → 漏检(chunk 复用
+ * 覆写);数组元素/字段读出不是名字 → 整个值家族够不着(同样的覆写)。
+ *
+ * 事实按 **slotId**(SlotResolve 的绑定身份)键——不是名字:影子绑定
+ * (同名不同槽)因此天然分离,不再需要块出口恢复补丁,穿透写污染也不会
+ * 漏进同块内的影子绑定。
+ */
 internal class RegionModel(
     private val program: CoreProgram,
     private val fn: CoreFunction,
@@ -234,27 +248,26 @@ internal class RegionModel(
     val fail: (Span, String) -> Unit,
 ) {
     /**
-     * 名字的三事实:
+     * 绑定的三事实(按 slotId 键):
      * - be:值可能是指向 region 对象的指针;
      * - holdBind:值可能是持有 region 指针的容器(**绑定/赋值**来源);
      * - holdTaint:值可能持有 region 指针(**元素/字段写穿透**来源)。
-     *
-     * 出口时 holdBind 与 be 同律回归(块内 BindStmt 是新槽,同名即影子——
-     * 影子事实不外泄);holdTaint 是穿透写,对已存在槽真实发生,不可擦。
      */
-    data class Facts(val be: Set<String>, val holdBind: Set<String>, val holdTaint: Set<String>) {
+    data class Facts(val be: Set<Int>, val holdBind: Set<Int>, val holdTaint: Set<Int>) {
         companion object {
             val EMPTY = Facts(emptySet(), emptySet(), emptySet())
         }
     }
 
-    /** 本地绑定名(非参数)——赋值目标根是本地名 = 帧内重绑/存储(不逃逸)。 */
-    val localNames: Set<String> = run {
-        val params = fn.params.map { it.name }.toSet()
-        val locals = mutableSetOf<String>()
+    /** 本地绑定(非参数)的 slotId 集——赋值目标根落在其中 = 帧内重绑/存储。 */
+    val localSlots: Set<Int> = run {
+        val params = fn.params.mapNotNull { it.slotId }.toSet()
+        val locals = mutableSetOf<Int>()
         object : CoreWalk() {
             override fun walkStmt(stmt: CoreStmt) {
-                if (stmt is CoreBindStmt && stmt.name !in params) locals += stmt.name
+                if (stmt is CoreBindStmt && stmt.slotId != null && stmt.slotId !in params) {
+                    locals += stmt.slotId!!
+                }
                 super.walkStmt(stmt)
             }
         }.walkBlock(fn.body)
@@ -267,22 +280,16 @@ internal class RegionModel(
     fun join(a: Facts, b: Facts) =
         Facts(a.be + b.be, a.holdBind + b.holdBind, a.holdTaint + b.holdTaint)
 
-    /** 块出口:块内绑定(BindStmt——新槽,同名即影子)的事实回归入口态。 */
-    fun exitBlock(out: Facts, entry: Facts, bound: Set<String>) = Facts(
-        (out.be - bound) + (entry.be intersect bound),
-        (out.holdBind - bound) + (entry.holdBind intersect bound),
-        out.holdTaint,
-    )
-
-    /** 名字是否可能持有 region 指针(绑定来源 ∪ 穿透写来源)。 */
-    fun holdsRegion(f: Facts, name: String) = name in f.holdBind || name in f.holdTaint
+    /** 名字使用点是否可能持有 region 指针(绑定来源 ∪ 穿透写来源)。 */
+    fun holdsRegion(f: Facts, slot: Int) = slot in f.holdBind || slot in f.holdTaint
 
     /** 接收者(容器本体)可能承载 region 值——元素/字段读出的前提。 */
     fun receiverMay(e: CoreExpr, f: Facts) = mayBe(e, f) || mayHold(e, f)
 
     /** 表达式的值可能是指向 region 对象的指针。 */
     fun mayBe(e: CoreExpr, f: Facts): Boolean = when (e) {
-        is CoreNameExpr -> e.name in f.be
+        // 非值名字(函数/内建/常量/变体/mark 参数)slotId 为 null → 无事实。
+        is CoreNameExpr -> e.slotId != null && e.slotId in f.be
         is CoreIndexExpr -> receiverMay(e.receiver, f) && isObjVal(e.type)
         is CoreFieldExpr -> receiverMay(e.receiver, f) && isObjVal(e.type)
         is CoreDerefExpr -> receiverMay(e.receiver, f) && isObjVal(e.type)
@@ -298,7 +305,7 @@ internal class RegionModel(
 
     /** 表达式的值可能是持有 region 指针的容器。 */
     fun mayHold(e: CoreExpr, f: Facts): Boolean = when (e) {
-        is CoreNameExpr -> holdsRegion(f, e.name)
+        is CoreNameExpr -> e.slotId != null && holdsRegion(f, e.slotId!!)
         is CoreArrayLit, is CoreMapLit, is CoreNewExpr -> holdsObjPtr(e.type)
         is CoreCallExpr -> isCtor(e) && holdsObjPtr(e.type)
         is CoreMutNewExpr -> holdsObjPtr(e.type)
@@ -340,11 +347,14 @@ internal class RegionModel(
 
     // ---- 结构谓词 ----
 
-    /** 赋值目标链的根名字(字段/下标接收者一路往下);解引用无根。 */
-    fun rootName(lv: CoreLValue): String? = when (lv) {
-        is CoreNameLValue -> lv.name
-        is CoreFieldLValue -> rootName(lv.receiver)
-        is CoreIndexLValue -> rootName(lv.receiver)
+    /**
+     * 赋值目标链根绑定的 slotId(字段/下标接收者一路往下);解引用无根
+     * (外部容器语义),mark 参数等非值名字也无根。
+     */
+    fun rootSlot(lv: CoreLValue): Int? = when (lv) {
+        is CoreNameLValue -> lv.slotId
+        is CoreFieldLValue -> rootSlot(lv.receiver)
+        is CoreIndexLValue -> rootSlot(lv.receiver)
         is CoreDerefLValue -> null
     }
 
@@ -381,9 +391,9 @@ internal class RegionFactsFlow(private val model: RegionModel) :
     /** 节点(语句/表达式) → 入口事实。 */
     private val table = java.util.IdentityHashMap<kotlin.Any, RegionModel.Facts>()
 
-    /** 体内 break/continue 的"曾构"名字累积栈(每层循环一份,退出态保守并入)。 */
-    private val everBe = ArrayDeque<MutableSet<String>>()
-    private val everHold = ArrayDeque<MutableSet<String>>()
+    /** 体内 break/continue 的"曾构"slot 累积栈(每层循环一份,退出态保守并入)。 */
+    private val everBe = ArrayDeque<MutableSet<Int>>()
+    private val everHold = ArrayDeque<MutableSet<Int>>()
 
     fun compute(body: CoreBlock): Map<kotlin.Any, RegionModel.Facts> {
         flowBlock(body, RegionModel.Facts.EMPTY)
@@ -396,28 +406,24 @@ internal class RegionFactsFlow(private val model: RegionModel) :
 
     override fun flowBlock(block: CoreBlock, f: RegionModel.Facts): RegionModel.Facts {
         var cur = f
-        val bound = mutableSetOf<String>()
         for (stmt in block.stmts) {
-            if (stmt is CoreBindStmt) bound += stmt.name
             snap(stmt, cur)
             cur = flowStmt(stmt, cur)
         }
-        // 块出口:块内 BindStmt 的槽随块消亡,同名外层绑定的入口态回归
-        // (影子不外泄——分支内 var xs = array(9) 不污染外层 xs)。
-        return model.exitBlock(cur, f, bound)
+        return cur
     }
 
     private fun flowStmt(stmt: CoreStmt, f: RegionModel.Facts): RegionModel.Facts = when (stmt) {
         is CoreBindStmt ->
-            rebind(stmt.name, stmt.value, flowExpr(stmt.value, f))
+            rebind(stmt.slotId, stmt.value, flowExpr(stmt.value, f))
 
         is CoreAssignStmt -> {
             val lf = flowLValue(stmt.target, f)
             val vf = flowExpr(stmt.value, lf)
-            val root = model.rootName(stmt.target)
             val target = stmt.target
+            val root = model.rootSlot(target)
             when {
-                target is CoreNameLValue -> rebind(target.name, stmt.value, vf)
+                target is CoreNameLValue -> rebind(target.slotId, stmt.value, vf)
                 root != null && (model.mayBe(stmt.value, vf) || model.mayHold(stmt.value, vf)) ->
                     taint(root, vf)
                 else -> vf
@@ -440,13 +446,19 @@ internal class RegionFactsFlow(private val model: RegionModel) :
         is CoreForStmt -> {
             val sf = flowExpr(stmt.start, f)
             if (stmt.end != null) flowExpr(stmt.end, sf)
-            // 循环变量遮蔽同名外层绑定(体内该名字是 i32,不是容器)。
+            // 循环变量遮蔽同名外层绑定(体内该名字是 i32,不是容器)——按
+            // slotId 移除(影子绑定天然分离,不需要出口恢复)。
+            val varSlot = stmt.loopVarSlotId
             flowLoop(
-                RegionModel.Facts(
-                    sf.be - stmt.name,
-                    sf.holdBind - stmt.name,
-                    sf.holdTaint - stmt.name,
-                ),
+                if (varSlot != null) {
+                    RegionModel.Facts(
+                        sf.be - varSlot,
+                        sf.holdBind - varSlot,
+                        sf.holdTaint - varSlot,
+                    )
+                } else {
+                    sf
+                },
                 null,
                 stmt.body,
                 null,
@@ -465,7 +477,7 @@ internal class RegionFactsFlow(private val model: RegionModel) :
 
     /**
      * 循环:驱动器见 [StructuredFlow.flowLoop]。本 wrapper 只做 may 语义
-     * 特有的事:ever 名字栈的入/出(break/continue 的中间态保守并入)、
+     * 特有的事:ever slot 栈的入/出(break/continue 的中间态保守并入)、
      * 并集合并(危险是 may 语义,漏 = 悬垂)。
      */
     private fun flowLoop(
@@ -474,13 +486,13 @@ internal class RegionFactsFlow(private val model: RegionModel) :
         body: CoreBlock,
         step: CoreBlock?,
     ): RegionModel.Facts {
-        val loopEverBe = mutableSetOf<String>()
-        val loopEverHold = mutableSetOf<String>()
+        val loopEverBe = mutableSetOf<Int>()
+        val loopEverHold = mutableSetOf<Int>()
         everBe.addLast(loopEverBe)
         everHold.addLast(loopEverHold)
         val exit = super.flowLoop(entry, cond, body, step, model::join) { header, bodyOut, stepOut ->
             val joined = model.join(model.join(header, bodyOut), stepOut)
-            // break/continue 的中间态无法并入退出状态——体内曾构的名字保守保留。
+            // break/continue 的中间态无法并入退出状态——体内曾构的 slot 保守保留。
             if (hasBreakOrContinue(body)) {
                 RegionModel.Facts(joined.be + loopEverBe, joined.holdBind, joined.holdTaint + loopEverHold)
             } else {
@@ -577,12 +589,13 @@ internal class RegionFactsFlow(private val model: RegionModel) :
             is CoreBlockExpr -> flowBlock(expr.block, f)
 
             is CoreLambdaExpr -> {
-                // 体独立根:形参无事实;捕获名的可见性 = 捕获时的事实(只读快照)。
-                val capNames = expr.captures.map { it.name }.toSet()
+                // 体独立根:形参无事实;捕获名经词法作用域解析到外层 id,事实随
+                // 外层绑定(只读快照)——不需要额外的"∩ 捕获名"集合。
+                val capIds = expr.captures.mapNotNull { it.slotId }.toSet()
                 val bodyFacts = RegionModel.Facts(
-                    f.be intersect capNames,
-                    f.holdBind intersect capNames,
-                    f.holdTaint intersect capNames,
+                    f.be intersect capIds,
+                    f.holdBind intersect capIds,
+                    f.holdTaint intersect capIds,
                 )
                 val bf = flowBlock(expr.body, bodyFacts)
                 if (expr.tailExpr != null) flowExpr(expr.tailExpr, bf)
@@ -600,25 +613,27 @@ internal class RegionFactsFlow(private val model: RegionModel) :
     }
 
     /** 绑定/赋值整槽替换:事实取自新值(非 region 值即清空——重新武装)。 */
-    private fun rebind(name: String, value: CoreExpr, f: RegionModel.Facts): RegionModel.Facts {
-        val be = if (model.mayBe(value, f)) f.be + name else f.be - name
-        val hold = if (model.mayHold(value, f)) f.holdBind + name else f.holdBind - name
-        everBe.forEach { if (name in be) it.add(name) }
-        everHold.forEach { if (name in be || name in hold) it.add(name) }
-        return RegionModel.Facts(be, f.holdBind, hold)
+    private fun rebind(slot: Int?, value: CoreExpr, f: RegionModel.Facts): RegionModel.Facts {
+        if (slot == null) return f
+        val be = if (model.mayBe(value, f)) f.be + slot else f.be - slot
+        val hold = if (model.mayHold(value, f)) f.holdBind + slot else f.holdBind - slot
+        everBe.forEach { if (slot in be) it.add(slot) }
+        everHold.forEach { if (slot in be || slot in hold) it.add(slot) }
+        // 注意参数序:hold 是**新的 holdBind**,holdTaint(穿透写)原样保留。
+        return RegionModel.Facts(be, hold, f.holdTaint)
     }
 
     /** 元素/字段写穿透:目标容器污染(不可擦除——写入对绑定真实发生)。 */
-    private fun taint(root: String, f: RegionModel.Facts): RegionModel.Facts {
-        everHold.forEach { it.add(root) }
-        return RegionModel.Facts(f.be, f.holdBind, f.holdTaint + root)
+    private fun taint(slot: Int, f: RegionModel.Facts): RegionModel.Facts {
+        everHold.forEach { it.add(slot) }
+        return RegionModel.Facts(f.be, f.holdBind, f.holdTaint + slot)
     }
 }
 
 /**
  * 逃逸判定(纯读):查 [RegionFactsFlow] 的事实表,按位置分类在逃逸位
- * 点名——**不含任何流逻辑**(合并/不动点/出口回归都在事实计算侧),位置
- * 分类与旧实现逐条对齐:
+ * 点名——**不含任何流逻辑**(合并/不动点都在事实计算侧),位置分类与旧
+ * 实现逐条对齐:
  *
  * 逃逸位:返回/失败值、语言函数(含未解析/分发)实参、赋值 RHS 写入外部
  * 容器根(参数/全局/解引用根——本地绑定根是帧内重绑/存储,不逃逸)、
@@ -646,10 +661,10 @@ private class RegionEscapeCheck(
             is CoreAssignStmt -> {
                 val value = stmt.value
                 if (model.mayBe(value, f) || model.mayHold(value, f)) {
-                    val root = model.rootName(stmt.target)
+                    val root = model.rootSlot(stmt.target)
                     // 目标是本地绑定 = 帧内重绑/帧内容器存储(不逃逸);参数/全局/
                     // 解引用根 = 外部容器(逃逸)。
-                    if (root == null || root !in model.localNames) model.failAt(value, model.descOf(value))
+                    if (root == null || root !in model.localSlots) model.failAt(value, model.descOf(value))
                 }
                 checkLValue(stmt.target, f)
                 checkExpr(value, f)
@@ -799,7 +814,8 @@ private class RegionEscapeCheck(
                 // 捕获位是逃逸位:env 的生命周期超过 region 帧(闭包值可被继续
                 // 传递/存储——RT_CLOSURE 恒走堆,不受 region 生存期约束)。
                 for (cap in expr.captures) {
-                    if (cap.name in f.be || model.holdsRegion(f, cap.name)) {
+                    val slot = cap.slotId
+                    if (slot != null && (slot in f.be || model.holdsRegion(f, slot))) {
                         model.fail(
                             expr.span,
                             "@mem(region):闭包捕获 ${cap.name} 逃逸出函数域(env 超过 region 帧," +
@@ -813,6 +829,8 @@ private class RegionEscapeCheck(
         }
     }
 }
+
+
 
 
 

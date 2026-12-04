@@ -167,8 +167,10 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
 - **白名单使用位**：容器接收者读、内建实参（rt 纯操作）、二元运算
   操作数、纯丢弃、构造器组件位（region 容器装 region 值，同生共死）；
 - **已知边界**：`push` 到参数传入的外部数组不点名（目标数组的存储
-  类别追踪留待物化实施）；穿透写后同块内同名影子绑定再污染外层名
-  （名字制事实的固有混淆，v1 保守接受）。
+  类别追踪留待物化实施）。（名字制事实的影子混淆已随 SlotResolve 消除：
+  事实按 slotId 键，块内 BindStmt 是新实体，污染/回归天然隔离——
+  `test/MemRegionTest.kt` 的 regionFactsTaintLandsOnTheSlotThatWasWritten
+  锁这一点。）
 
 ## 6. L4：`@mem(scoped)`——词法所有权域（设计定稿，未实施）
 
