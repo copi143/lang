@@ -210,7 +210,7 @@ private class RegionEscapeFlow(
     private val fn: CoreFunction,
     private val isCtor: (CoreExpr) -> Boolean,
     private val fail: (Span, String) -> Unit,
-) {
+) : StructuredFlow<RegionEscapeFlow.Facts>(maxRounds = 16) {
     /**
      * 名字的三事实:
      * - be:值可能是指向 region 对象的指针;
@@ -233,12 +233,6 @@ private class RegionEscapeFlow(
         out.holdTaint,
     )
 
-    /** >0 时逃逸位不落诊断(不动点未收敛的状态可能漏——与 LenFlow 同纪律)。 */
-    private var silent = 0
-
-    /** 不动点轮数上限(事实只增,尽快收敛;常数防御病态体)。 */
-    private val maxRounds = 16
-
     /** 体内 break/continue 的"曾构"名字累积栈(每层循环一份,退出态保守并入)。 */
     private val everBe = ArrayDeque<MutableSet<String>>()
     private val everHold = ArrayDeque<MutableSet<String>>()
@@ -260,7 +254,7 @@ private class RegionEscapeFlow(
         flowBlock(body, Facts(emptySet(), emptySet(), emptySet()))
     }
 
-    private fun flowBlock(block: CoreBlock, f: Facts): Facts {
+    override fun flowBlock(block: CoreBlock, f: Facts): Facts {
         var cur = f
         val bound = mutableSetOf<String>()
         for (stmt in block.stmts) {
@@ -342,45 +336,31 @@ private class RegionEscapeFlow(
         is CoreBreakStmt, is CoreContinueStmt -> f
     }
 
-    /** 循环:不动点(回边合并)+ 收敛后记录一遍。 */
+    /**
+     * 循环:驱动器见 [StructuredFlow.flowLoop]。本 wrapper 只做两件 may 语义
+     * 特有的事:ever 名字栈的入/出(break/continue 的中间态保守并入)、并集
+     * 合并(危险是 may 语义,漏 = 悬垂)。
+     */
     private fun flowLoop(entry: Facts, cond: CoreExpr?, body: CoreBlock, step: CoreBlock?): Facts {
-        var header = entry
-        val outerSilent = silent
         val loopEverBe = mutableSetOf<String>()
         val loopEverHold = mutableSetOf<String>()
         everBe.addLast(loopEverBe)
         everHold.addLast(loopEverHold)
-        silent++
-        try {
-            var round = 0
-            while (round < maxRounds) {
-                val bodyOut = flowBlock(body, header)
-                val stepOut = step?.let { flowBlock(it, bodyOut) } ?: bodyOut
-                val next = join(join(entry, bodyOut), stepOut)
-                val converged = next == header
-                header = next
-                round++
-                if (converged) break
+        val exit = super.flowLoop(entry, cond, body, step, ::join) { header, bodyOut, stepOut ->
+            val joined = join(join(header, bodyOut), stepOut)
+            // break/continue 的中间态无法并入退出状态——体内曾构的名字保守保留。
+            if (hasBreakOrContinue(body)) {
+                Facts(joined.be + loopEverBe, joined.holdBind, joined.holdTaint + loopEverHold)
+            } else {
+                joined
             }
-        } finally {
-            silent = outerSilent
-            everBe.removeLast()
-            everHold.removeLast()
         }
-        // 收敛后正式判定一遍(cond/body/step 内的逃逸位)。
-        if (cond != null) flowExpr(cond, header)
-        val bodyOut = flowBlock(body, header)
-        val stepOut = step?.let { flowBlock(it, bodyOut) } ?: bodyOut
-        val exit = join(join(header, bodyOut), stepOut)
-        // break/continue 的中间态无法并入退出状态——体内曾构的名字保守保留。
-        return if (hasBreakOrContinue(body)) {
-            Facts(exit.be + loopEverBe, exit.holdBind, exit.holdTaint + loopEverHold)
-        } else {
-            exit
-        }
+        everBe.removeLast()
+        everHold.removeLast()
+        return exit
     }
 
-    private fun flowExpr(expr: CoreExpr, f: Facts): Facts = when (expr) {
+    override fun flowExpr(expr: CoreExpr, f: Facts): Facts = when (expr) {
         is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
         is CoreZeroExpr, is CoreNameExpr, is CoreTagExpr -> f
 
@@ -530,7 +510,7 @@ private class RegionEscapeFlow(
     }
 
     private fun escape(e: CoreExpr, msg: String) {
-        if (silent == 0) fail(e.span, msg)
+        if (recording) fail(e.span, msg)
     }
 
     /** 逃逸位诊断的统一文案(名字/元素读出的 desc 走 descOf)。 */
@@ -619,16 +599,6 @@ private class RegionEscapeFlow(
         }
     }
 
-    private fun hasBreakOrContinue(block: CoreBlock): Boolean {
-        var found = false
-        object : CoreWalk() {
-            override fun walkStmt(stmt: CoreStmt) {
-                if (stmt is CoreBreakStmt || stmt is CoreContinueStmt) found = true
-                super.walkStmt(stmt)
-            }
-        }.walkBlock(block)
-        return found
-    }
 }
 
 

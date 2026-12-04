@@ -485,19 +485,13 @@ private class LenFlow(
     private val program: CoreProgram,
     private val target: CoreFunction,
     private val recorder: (CoreCallExpr, Int, BigInteger) -> Unit,
-) {
-    /** >0 时调用点不记录(不动点未收敛的状态可能误证)。 */
-    private var silent = 0
-
-    /** 不动点轮数上限(事实只减,尽快收敛;常数防御病态体)。 */
-    private val maxRounds = 8
-
+) : StructuredFlow<LenFacts>(maxRounds = 8) {
     /** 扫描入口:记录 target 的全部 LEN_CONST 调用点(带合流后的事实)。 */
     fun scan(body: CoreBlock) {
         flowBlock(body, emptyMap())
     }
 
-    private fun flowBlock(block: CoreBlock, facts: LenFacts): LenFacts {
+    override fun flowBlock(block: CoreBlock, facts: LenFacts): LenFacts {
         var f = facts
         for (stmt in block.stmts) f = flowStmt(stmt, f)
         return f
@@ -554,35 +548,14 @@ private class LenFlow(
         is CoreBreakStmt, is CoreContinueStmt -> f
     }
 
-    /** 循环:不动点(回边合并)+ 收敛后记录一遍。 */
-    private fun flowLoop(entry: LenFacts, cond: CoreExpr?, body: CoreBlock, step: CoreBlock?): LenFacts {
-        var header = entry
-        val outerSilent = silent
-        silent++
-        try {
-            var round = 0
-            while (round < maxRounds) {
-                val bodyOut = flowBlock(body, header)
-                val stepOut = step?.let { flowBlock(it, bodyOut) } ?: bodyOut
-                val next = meet(meet(entry, bodyOut), stepOut)
-                val converged = next == header
-                header = next
-                round++
-                if (converged) break
-            }
-        } finally {
-            silent = outerSilent
+    /** 循环:驱动器见 [StructuredFlow.flowLoop];must 事实取交集,break 整体失效。 */
+    private fun flowLoop(entry: LenFacts, cond: CoreExpr?, body: CoreBlock, step: CoreBlock?): LenFacts =
+        super.flowLoop(entry, cond, body, step, { a, b -> meet(a, b) }) { header, bodyOut, stepOut ->
+            // break/continue 的中间态无法并入退出状态——保守整体失效。
+            if (hasBreakOrContinue(body)) emptyMap() else meet(header, stepOut)
         }
-        // 收敛后正式记录一遍(cond/body/step 内的调用点)。
-        if (cond != null) flowExpr(cond, header)
-        val bodyOut = flowBlock(body, header)
-        val stepOut = step?.let { flowBlock(it, bodyOut) } ?: bodyOut
-        val exit = meet(header, stepOut)
-        // break/continue 的中间态无法并入退出状态——保守整体失效。
-        return if (hasBreakOrContinue(body)) emptyMap() else exit
-    }
 
-    private fun flowExpr(expr: CoreExpr, f: LenFacts): LenFacts = when (expr) {
+    override fun flowExpr(expr: CoreExpr, f: LenFacts): LenFacts = when (expr) {
         is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
         is CoreZeroExpr, is CoreNameExpr -> f
 
@@ -686,7 +659,7 @@ private class LenFlow(
     private fun flowCallEffects(call: CoreCallExpr, f: LenFacts): LenFacts {
         val sym = (call.callee as? CoreNameExpr)?.symbol
         // 1) 目标被调:数组参数位的名字事实/直接 array(k) 构造 → 记录。
-        if (sym is FunSymbol && sym.name == target.name && silent == 0) {
+        if (sym is FunSymbol && sym.name == target.name && recording) {
             call.args.forEachIndexed { i, arg ->
                 if (i >= target.params.size) return@forEachIndexed
                 if (target.params[i].type !is SemaType.Array) return@forEachIndexed
@@ -721,14 +694,4 @@ private class LenFlow(
         return out
     }
 
-    private fun hasBreakOrContinue(block: CoreBlock): Boolean {
-        var found = false
-        object : CoreWalk() {
-            override fun walkStmt(stmt: CoreStmt) {
-                if (stmt is CoreBreakStmt || stmt is CoreContinueStmt) found = true
-                super.walkStmt(stmt)
-            }
-        }.walkBlock(block)
-        return found
-    }
 }
