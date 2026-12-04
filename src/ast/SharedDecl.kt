@@ -136,6 +136,8 @@ data class Param(
     val annotations: List<Modifier> = emptyList(),
     /** 显式书写了 val 前缀(默认即 val,冗余),Check 阶段输出冗余警告。 */
     val explicitVal: Boolean = false,
+    /** 参数可变性前缀文本("rw"/"var"/"val"/"ro"/"wo"),用于 Check 阶段报错。 */
+    val paramPrefix: String? = null,
 ) : Node
 
 data class StructDecl(

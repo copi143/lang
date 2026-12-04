@@ -321,6 +321,13 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
                         "身份类型参数只收 val(${p.kind.label} 的副本语义对共享对象不成立)"
                     )
                 }
+                // ro/wo 保留语法位置但 v1 未实现
+                if (p.paramPrefix == "ro" || p.paramPrefix == "wo") {
+                    diagnostics.error(
+                        Category.Effect, p.span,
+                        "参数前缀 '${p.paramPrefix}' 在 v1 中未实现"
+                    )
+                }
                 requireMarkVal(p.kind, pty, p.span)
                 if (p.explicitVal) {
                     diagnostics.warning(
