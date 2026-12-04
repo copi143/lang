@@ -316,11 +316,22 @@ class CoreEval(private val program: CoreProgram) {
                 val v = evalExpr(e.scrutinee)
                 var result: CVal? = null
                 for (arm in e.arms) {
-                    // 守卫在 def 域未支持:静默忽略会是错求值,显式点名。
-                    arm.guard?.let { throw abort(it.span, "def 求值暂不支持 match 守卫") }
                     if (matchPattern(arm.pattern, v)) {
-                        result = evalExpr(arm.result)
-                        break
+                        // 将单标识符模式绑定的值入栈，供守卫与结果表达式引用
+                        val bound = mutableMapOf<String, CVal>()
+                        collectBindings(arm.pattern, v, bound)
+                        push()
+                        topScope().putAll(bound)
+                        try {
+                            arm.guard?.let { g ->
+                                val c = evalExpr(g) as? CVal.B ?: throw abort(g.span, "def 求值：match 守卫条件不是 bool")
+                                if (!c.v) continue
+                            }
+                            result = evalExpr(arm.result)
+                            break
+                        } finally {
+                            pop()
+                        }
                     }
                 }
                 result ?: throw abort(e.span, "def 求值：match 无匹配分支")
@@ -492,9 +503,19 @@ class CoreEval(private val program: CoreProgram) {
             is Pattern.Or -> p.alternatives.any { matchPattern(it, v) }
             is Pattern.Struct -> throw abort(p.span, "def 求值暂不支持 struct 模式（${p.name}）")
             is Pattern.Tuple -> throw abort(p.span, "def 求值暂不支持元组模式")
-            is Pattern.Name -> throw abort(p.span, "def 求值暂不支持变体模式（${p.name}）")
+            is Pattern.Name -> true // 单标识符模式匹配任意值（绑定在 def 域求值中由调用方建立）
 
             is Pattern.Result -> throw abort(p.span, "def 求值暂不支持 Result 模式")
+        }
+
+        /** 将模式绑定的变量名→值写入 out（def 域中仅 Name 模式绑定整个值）。 */
+        private fun collectBindings(p: Pattern, v: CVal, out: MutableMap<String, CVal>) {
+            when (p) {
+                is Pattern.Name -> out[p.name] = v
+                is Pattern.Wildcard -> Unit
+                is Pattern.Or -> p.alternatives.forEach { collectBindings(it, v, out) }
+                else -> Unit // 字面量/范围/结构等不绑定变量
+            }
         }
 
         /** def 域内建纯函数表:逐个与 rt 语义对齐(字符串内建是字节级的,find 返回码点序)。 */

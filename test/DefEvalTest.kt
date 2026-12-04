@@ -329,15 +329,33 @@ class DefEvalTest : LumosTest() {
     // ----- def 域限制与运行期相关求值失败(显式点名而非静默错求值) -----
 
     @Test
-    fun matchGuardInDefIsRejected() = this run """
-    def pick(n: i32) -> i32 {
+    // P0: match 守卫——命中守卫进入臂，守卫为假则继续下一臂。
+    fun matchGuardInDefWorks() = this run """
+    def classify(n: i32) -> string {
         return match n {
-            v if v > 0 => 1
-            _ => 0
+            x if x < 0 => "neg"
+            x if x == 0 => "zero"
+            _ => "pos"
         }
     }
-    act main -> i32 { print(pick(5)) ; return 0 }
-    """ compile "def 求值暂不支持 match 守卫"
+    def grade(score: i32) -> string {
+        return match score {
+            s if s >= 90 => "A"
+            s if s >= 80 => "B"
+            s if s >= 70 => "C"
+            _ => "D"
+        }
+    }
+    act main -> i32 {
+        print(classify(-5))
+        print(classify(0))
+        print(classify(7))
+        print(grade(95))
+        print(grade(82))
+        print(grade(65))
+        return 0
+    }
+    """ expect "neg\nzero\npos\nA\nB\nD\n"
 
     @Test
     fun labeledControlFlowInDefIsRejected() {
