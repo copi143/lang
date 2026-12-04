@@ -165,6 +165,32 @@ class DefEvalTest : LumosTest() {
     """ expect "3\n7\n8\nhello, world\n12\n"
 
     @Test
+    // P1: def 域结构体字段访问。
+    fun structFieldAccessInDef() = this run """
+    struct Rect { w: i32, h: i32 }
+    def area(r: Rect) -> i32 { return r.w * r.h }
+    def peri(r: Rect) -> i32 { return 2 * (r.w + r.h) }
+    act main -> i32 {
+        print(area(Rect#{ w: 3, h: 4 }))
+        print(peri(Rect#{ w: 3, h: 4 }))
+        return 0
+    }
+    """ expect "12\n14\n"
+
+    @Test
+    // P2: def 域结构体构造与嵌套字段访问。
+    fun structConstructionInDef() = this run """
+    struct Pt { x: i32, y: i32 }
+    def origin() -> Pt { return Pt#{ x: 0, y: 0 } }
+    def dist2(p: Pt) -> i32 { return p.x * p.x + p.y * p.y }
+    act main -> i32 {
+        print(dist2(origin()))
+        print(dist2(Pt#{ x: 3, y: 4 }))
+        return 0
+    }
+    """ expect "0\n25\n"
+
+    @Test
     fun runawayWhileIsBounded() = this run "def spin() -> i32 {\n    var i = 0\n    while true { i = i + 1 }\n    return i\n}\nact main -> i32 { print(spin()) ; return 0 }" compile "def 求值循环超过"
 
     @Test

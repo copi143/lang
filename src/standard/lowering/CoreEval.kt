@@ -92,6 +92,13 @@ class CoreEval(private val program: CoreProgram) {
         private val defFns: Map<String, CoreFunction>,
         private val failures: MutableCollection<EvalFailure>,
     ) : CoreRewrite(prog) {
+        /** struct 名 → 字段名 → 字段类型，用于 CoreNewExpr 构造与 CoreFieldExpr 查找。 */
+        private val structDecls: Map<String, Map<String, SemaType>> =
+            prog.decls
+                .filterIsInstance<lumos.ast.StructDecl>()
+                .associate { sd ->
+                    sd.name to sd.fields.associate { fd -> fd.name to (fd.sema ?: SemaType.Error) }
+                }
 
         override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> {
             val (pre, e) = super.rewriteExpr(expr)
@@ -146,6 +153,7 @@ class CoreEval(private val program: CoreProgram) {
             data class C(val v: Int) : CVal()
             data class S(val v: String) : CVal()
             data class A(val elems: List<CVal>, val elemType: SemaType) : CVal()
+            data class Struct(val fields: Map<String, Pair<CVal, SemaType>>) : CVal()
             object U : CVal()
         }
 
@@ -341,6 +349,31 @@ class CoreEval(private val program: CoreProgram) {
                 val name = directDefName(e.callee)
                 if (name != null) evalCall(name, e.args, e)
                 else builtinEval(e) ?: throw abort(e.span, "def 求值暂只支持直接调用 def 函数或 len")
+            }
+
+            is CoreFieldExpr -> {
+                val recv = evalExpr(e.receiver)
+                when (val r = recv) {
+                    is CVal.Struct -> r.fields[e.field]?.first
+                        ?: throw abort(e.span, "def 求值：结构体没有字段 ${e.field}")
+                    else -> throw abort(e.span, "def 求值：字段访问接收者不是结构体")
+                }
+            }
+
+            is CoreNewExpr -> {
+                if (e.typeName.startsWith("Tup")) {
+                    throw abort(e.span, "def 求值暂不支持元组构造")
+                }
+                val fieldTypes = structDecls[e.typeName]
+                    ?: throw abort(e.span, "def 求值：未知结构体 ${e.typeName}")
+                val fieldExprs = e.fields.toMap()
+                val fields = mutableMapOf<String, Pair<CVal, SemaType>>()
+                for (fn in fieldTypes.keys) {
+                    val fe = fieldExprs[fn]
+                        ?: throw abort(e.span, "def 求值：结构体 ${e.typeName} 缺少字段 $fn")
+                    fields[fn] = evalExpr(fe) to fieldTypes[fn]!!
+                }
+                CVal.Struct(fields.toMap())
             }
 
             else -> throw abort(e.span, "def 求值暂不支持表达式 ${e::class.simpleName}")
@@ -811,6 +844,20 @@ class CoreEval(private val program: CoreProgram) {
             is CVal.C -> CoreCharLit(v.v, type, span)
             is CVal.S -> CoreStringLit(v.v, type, span)
             is CVal.A -> CoreArrayLit(v.elems.map { literalOf(it, v.elemType, span) }, type, span)
+            is CVal.Struct -> {
+                val structName = (type as? SemaType.Struct)?.name
+                    ?: throw abort(span, "def 求值：结构体字面量类型不是 struct")
+                CoreNewExpr(
+                    structName,
+                    v.fields.map { entry ->
+                        val (fn, cvft) = entry
+                        val (cv, ft) = cvft
+                        fn to literalOf(cv, ft, span)
+                    },
+                    type,
+                    span,
+                )
+            }
             CVal.U -> throw abort(span, "def 求值结果为 Unit，没有可折叠的值")
         }
     }
