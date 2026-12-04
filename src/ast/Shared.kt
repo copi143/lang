@@ -38,12 +38,13 @@ enum class Color(val label: String) {
 }
 
 enum class BindKind(val label: String) {
-    Val("val"), Var("var");
+    Val("val"), Var("var"), Inout("inout");
 
     companion object {
         fun label(label: String): BindKind? = when (label) {
             "val" -> Val
             "var" -> Var
+            "inout" -> Inout
             else -> null
         }
     }

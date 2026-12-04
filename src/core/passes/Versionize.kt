@@ -683,7 +683,7 @@ private class LenFlow(
         call.args.forEachIndexed { i, arg ->
             val name = (arg as? CoreNameExpr)?.name ?: return@forEachIndexed
             // 未解析被调(跨模块)→ 该位一律按 inout 处理(保守)。
-            val inout = calleeFn == null || calleeFn.params.getOrNull(i)?.kind == BindKind.Var
+            val inout = calleeFn == null || (calleeFn.params.getOrNull(i)?.kind == BindKind.Var || calleeFn.params.getOrNull(i)?.kind == BindKind.Inout)
             if (inout) out = out - name
         }
         return out

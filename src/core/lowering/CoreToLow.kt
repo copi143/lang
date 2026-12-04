@@ -742,7 +742,7 @@ class CoreToLow {
             params = coreFun.params.map { param ->
                 val ty = lowTypeOf(param.type)
                 // 普通 fun/act 的 var 参数传绑定槽地址（inout ABI：本地副本 + 条件回写）。
-                val effective = if (param.kind == BindKind.Var) LowType.Ptr(ty) else ty
+                val effective = if (param.kind == BindKind.Var || param.kind == BindKind.Inout) LowType.Ptr(ty) else ty
                 LowParam(
                     name = param.name,
                     type = effective,
@@ -1201,7 +1201,7 @@ class CoreToLow {
             builder.emit(LowLoad(loaded, callerAddr, ty))
             var v: LowValue = loaded
             if (isObj(param.type)) {
-                if (param.kind == BindKind.Var && sig.ret is LowType.Result) {
+                if ((param.kind == BindKind.Var || param.kind == BindKind.Inout) && sig.ret is LowType.Result) {
                     val cloned = builder.temp(ty)
                     builder.emit(LowClone(cloned, loaded, ty))
                     v = cloned
@@ -1404,7 +1404,7 @@ class CoreToLow {
 
     internal fun ownershipOf(kind: BindKind): Ownership = when (kind) {
         BindKind.Val -> Ownership.Borrowed
-        BindKind.Var -> Ownership.Inout
+        BindKind.Var, BindKind.Inout -> Ownership.Inout
     }
 
     internal fun isVoidType(type: SemaType): Boolean = type == SemaType.Unit || type is SemaType.Mark

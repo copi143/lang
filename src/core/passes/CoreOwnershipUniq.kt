@@ -23,7 +23,7 @@ internal fun CoreOwnership.analyzeFun(coreFun: CoreFunction, varParamsUnique: Bo
     scopes.push()
     for (p in coreFun.params) {
         if (!isTrackable(p.type)) continue
-        val st = if (p.kind == BindKind.Var &&
+        val st = if ((p.kind == BindKind.Var || p.kind == BindKind.Inout) &&
             (varParamsUnique || (failable && cloneAtEntry(coreFun)))
         ) State.Uniq else State.Shared
         scopes.define(p.name, st)
@@ -191,7 +191,7 @@ internal fun CoreOwnership.writePoint(stmt: CoreAssignStmt, target: CoreLValue) 
         is ParamSymbol -> s.kind
         else -> BindKind.Val
     }
-    if (kind != BindKind.Var) return
+    if (kind != BindKind.Var && kind != BindKind.Inout) return
     val st = stateOf(root.name)
     // 已取址（Borrowed）或已逃逸时禁止 COW 跳过，强制走 rt_cow_slot / rt_set_slot_obj
     if (st == State.Uniq) skip.add(stmt)

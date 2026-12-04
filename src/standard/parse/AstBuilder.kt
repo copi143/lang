@@ -278,14 +278,17 @@ class AstBuilder {
         } else {
             null to names[0].text
         }
-        val kind = when (prefixName) {
-            "rw" -> BindKind.Var
+        val (kind, explicitVal) = when (prefixName) {
+            "rw" -> BindKind.Inout to false
+            "var" -> BindKind.Var to false
+            "val" -> BindKind.Val to true
             "ro", "wo" -> error("参数前缀 '$prefixName' 在 v1 中未实现")
-            else -> BindKind.Val
+            else -> BindKind.Val to false
         }
         return Param(
             kind, paramName, type(ctx.type()), span(ctx),
             annotations = annotations(ctx.annotation()),
+            explicitVal = explicitVal,
         )
     }
 

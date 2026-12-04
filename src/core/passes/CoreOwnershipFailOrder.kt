@@ -20,7 +20,7 @@ internal fun CoreOwnership.failPlans(): Map<CoreFunction, Boolean> {
     for (coreFun in program.functions) {
         if (!coreNeedsFailPlan(coreFun, program.flat)) continue
         varObjParams =
-            coreFun.params.filter { it.kind == BindKind.Var && it.type.isObjType && !isFlatSema(it.type) }
+            coreFun.params.filter { (it.kind == BindKind.Var || it.kind == BindKind.Inout) && it.type.isObjType && !isFlatSema(it.type) }
                 .map { it.name }.toSet()
         val acc = Acc()
         failBlock(coreFun.body, acc)

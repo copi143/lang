@@ -84,16 +84,16 @@ internal fun isCoreTrackableType(type: SemaType, flat: Set<String>): Boolean =
 /** 需要失败回滚计划：返回 Result 且接收可写对象参数。 */
 fun coreNeedsFailPlan(coreFun: CoreFunction, flat: Set<String>): Boolean =
     coreFun.retType.resultParts != null && coreFun.params.any {
-        it.kind == BindKind.Var && isCoreTrackableType(it.type, flat)
+        (it.kind == BindKind.Var || it.kind == BindKind.Inout) && isCoreTrackableType(it.type, flat)
     }
 
 /**
  * 是否需要唯一性变体。非 failable 的 var 对象函数总是需要；failable 时只有
- * 已证明“写后不会失败”的函数才需要。
+ * 已证明"写后不会失败"的函数才需要。
  */
 fun coreNeedsUniqueVariant(coreFun: CoreFunction, flat: Set<String>): Boolean {
     val hasVarObj = coreFun.params.any {
-        it.kind == BindKind.Var && isCoreTrackableType(it.type, flat)
+        (it.kind == BindKind.Var || it.kind == BindKind.Inout) && isCoreTrackableType(it.type, flat)
     }
     if (!hasVarObj) return false
     if (coreFun.retType.resultParts == null) return true

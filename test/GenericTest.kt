@@ -214,7 +214,7 @@ class GenericTest : LumosTest() {
         val instance = core.functions.single { it.name == "choose\$i32" }
         assertTrue(instance.immediate)
         assertEquals(listOf(SemaType.I32), instance.params.map { it.type })
-        assertEquals(listOf(BindKind.Var), instance.params.map { it.kind })
+        assertEquals(listOf(BindKind.Inout), instance.params.map { it.kind })
 
         var call: CoreCallExpr? = null
         object : CoreWalk() {

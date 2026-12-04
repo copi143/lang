@@ -134,6 +134,8 @@ data class Param(
     override val span: Span,
     /** 参数位注解(逃逸标记 @esc/@own/@borrow):仅 ffi 签名有意义,Check 点名。 */
     val annotations: List<Modifier> = emptyList(),
+    /** 显式书写了 val 前缀(默认即 val,冗余),Check 阶段输出冗余警告。 */
+    val explicitVal: Boolean = false,
 ) : Node
 
 data class StructDecl(

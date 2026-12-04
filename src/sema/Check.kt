@@ -314,11 +314,20 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
                 }
                 val pty = resolveType(p.type)
                 // 身份类型的参数边界:只收 val——传递即共享;
-                // var 的事务性回滚对共享对象不成立。
-                if (identityType(pty) && p.kind == BindKind.Var) {
-                    diagnostics.error(Category.Alias, p.span, "身份类型参数只收 val(var 的事务性回滚对共享对象不成立)")
+                // var 的事务性回滚对共享对象不成立;rw 的写回对共享对象也不成立。
+                if (identityType(pty) && p.kind != BindKind.Val) {
+                    diagnostics.error(
+                        Category.Alias, p.span,
+                        "身份类型参数只收 val(${p.kind.label} 的副本语义对共享对象不成立)"
+                    )
                 }
                 requireMarkVal(p.kind, pty, p.span)
+                if (p.explicitVal) {
+                    diagnostics.warning(
+                        Category.Syntax, p.span,
+                        "val 前缀冗余,参数默认即 val"
+                    )
+                }
                 define(ParamSymbol(p.name, pty, p.kind), p.span)
             }
             // env 声明位(@env):隐式可变参数——体内可指名读写(t.seed = ...),
