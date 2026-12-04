@@ -30,6 +30,7 @@ class LlvmEndToEndTest {
         "stack.lm" to "3\n2\n1\n1\n",
         "stats.lm" to "2.5\n1\na\nc\n",
         "status.lm" to "OK\n200\n404\nNot Found\nError\n1\n",
+        "tour.lm" to "100\nhello, world\n120\n1\n-1\n-1\none-or-two\nthree-to-six\nother\n3\n4\nwide\nsquare\nempty\nrect\nrect\n42\nhey\n1\n12\n2\n15\n10\n50\n3\n3\ndone\n",
         "vm.lm" to "14\n7\n-1\n-1\n",
         "walk.lm" to "10\n20\n30\n60\na\nb\n",
     )

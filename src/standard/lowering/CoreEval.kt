@@ -277,10 +277,7 @@ class CoreEval(private val program: CoreProgram) {
 
             is CoreExitStmt -> {
                 if (stmt.effect == ExitEffect.Fail) {
-                    val errMsg = stmt.value?.let { v ->
-                        "def 求值：fail ${evalExpr(v)}"
-                    } ?: "def 求值：fail"
-                    throw abort(stmt.span, errMsg)
+                    throw abort(stmt.span, "def 求值：fail")
                 }
                 throw ReturnSignal(stmt.value?.let { evalExpr(it) } ?: CVal.U)
             }
@@ -395,6 +392,10 @@ class CoreEval(private val program: CoreProgram) {
                     fields[fn] = evalExpr(fe) to fieldTypes[fn]!!
                 }
                 CVal.Struct(fields.toMap())
+            }
+
+            is CoreFailExpr -> {
+                throw abort(e.span, "def 求值：fail")
             }
 
             else -> throw abort(e.span, "def 求值暂不支持表达式 ${e::class.simpleName}")
