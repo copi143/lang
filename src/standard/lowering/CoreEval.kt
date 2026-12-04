@@ -555,7 +555,14 @@ class CoreEval(private val program: CoreProgram) {
             is Pattern.Char -> v is CVal.C && v.v == p.value
             is Pattern.Range -> v is CVal.I && p.lo <= v.v && v.v < p.hi
             is Pattern.Or -> p.alternatives.any { matchPattern(it, v) }
-            is Pattern.Struct -> throw abort(p.span, "def 求值暂不支持 struct 模式（${p.name}）")
+            is Pattern.Struct -> {
+                when (val r = v) {
+                    is CVal.Struct -> p.fields.all { (fname, fp) ->
+                        r.fields[fname]?.let { (cv, _) -> matchPattern(fp, cv) } ?: false
+                    }
+                    else -> false
+                }
+            }
             is Pattern.Tuple -> throw abort(p.span, "def 求值暂不支持元组模式")
             is Pattern.Name -> true // 单标识符模式匹配任意值（绑定在 def 域求值中由调用方建立）
 
@@ -568,7 +575,13 @@ class CoreEval(private val program: CoreProgram) {
                 is Pattern.Name -> out[p.name] = v
                 is Pattern.Wildcard -> Unit
                 is Pattern.Or -> p.alternatives.forEach { collectBindings(it, v, out) }
-                else -> Unit // 字面量/范围/结构等不绑定变量
+                is Pattern.Struct -> when (val r = v) {
+                    is CVal.Struct -> p.fields.forEach { (fname, fp) ->
+                        r.fields[fname]?.let { (cv, _) -> collectBindings(fp, cv, out) }
+                    }
+                    else -> Unit
+                }
+                else -> Unit // 字面量/范围/元组等不绑定变量
             }
         }
 

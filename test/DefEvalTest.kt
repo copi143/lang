@@ -343,6 +343,25 @@ class DefEvalTest : LumosTest() {
     """ expect "10\n20\n30\n1\n0\n7\n8\n9\n"
 
     @Test
+    // P4: def 域 struct 模式匹配。
+    fun matchStructPatternInDef() = this run """
+    struct Rect { w: i32, h: i32 }
+    def classify(r: Rect) -> string {
+        return match r {
+            Rect#{ w: 0, h: 0 } => "zero"
+            Rect#{ w: w, h: h } if w == h => "square5"
+            _ => "rect"
+        }
+    }
+    act main -> i32 {
+        print(classify(Rect#{ w: 0, h: 0 }))
+        print(classify(Rect#{ w: 5, h: 5 }))
+        print(classify(Rect#{ w: 3, h: 4 }))
+        return 0
+    }
+    """ expect "zero\nsquare5\nrect\n"
+
+    @Test
     fun wideIntegerDomainsFoldEndToEnd() {
         // 契约翻转:>64 位 def 域求值已支持(CVal BigInteger 化)。
         this run "val X: i128 = (5 as i128) * 2'i128\nact main -> i32 { print(X to i32) ; return 0 }" expect "10\n"
