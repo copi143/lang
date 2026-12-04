@@ -1,3 +1,4 @@
+#include <stddef.h> /* offsetof */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -20,6 +21,23 @@ typedef struct Obj {
     int32_t flags;
     char payload[];
 } Obj;
+
+/* Obj 头四字段的偏移断言:手工置位头的构造器(rt_new_closure 走 calloc 直配,
+   绕开 rt_alloc)与按字节偏移访问 payload 的代码(map 表头 +0/+4/+8/+12)都
+    依赖这个布局——重排字段即在此现形,而不是运行期堆损坏。 */
+_Static_assert(offsetof(Obj, type_id) == 4, "Obj 头布局漂移:type_id 应在 4");
+_Static_assert(offsetof(Obj, payload_size) == 8, "Obj 头布局漂移:payload_size 应在 8");
+_Static_assert(offsetof(Obj, flags) == 12, "Obj 头布局漂移:flags 应在 12");
+_Static_assert(offsetof(Obj, payload) == 16, "Obj 头布局漂移:payload 应在 16");
+
+/* 绕开 rt_alloc 的构造器(calloc 直配)用:显式置位头四字段——漏一个就是
+   rc=0 的幽灵对象(release 计入负值 → glibc tcache 崩塌,5555377 的教训)。 */
+static inline void rt_obj_init(Obj *o, int32_t type_id, int32_t payload_size, int32_t flags) {
+    o->rc = 1;
+    o->type_id = type_id;
+    o->payload_size = payload_size;
+    o->flags = flags;
+}
 
 /* 静态对象（字符串字面量）的 rc 哨兵：编译期常量 Obj 驻留只读全局，
    生存期与进程等同，retain/release 一律跳过（no-op），永不进入释放路径。 */
@@ -775,10 +793,8 @@ Obj *rt_new_closure(void (*fn)(void), void *env, void (*drop_env)(void *)) {
        (region 内创建的闭包若逃逸验证放行,对象本身随帧存活。) */
     Obj *o = calloc(1, sizeof(Obj) + sizeof(Closure));
     if (!o) die("oom");
-    o->rc = 1;
-    o->type_id = 4; /* RT_CLOSURE */
-    o->payload_size = (int32_t)sizeof(Closure);
-    o->flags = RT_CLOSURE;
+    /* 头四字段经 rt_obj_init 显式置位(见其注释:calloc 全零 = rc 0 幽灵)。 */
+    rt_obj_init(o, 4 /* RT_CLOSURE 的 type_id 常量 */, (int32_t)sizeof(Closure), RT_CLOSURE);
     Closure *c = (Closure *)o->payload;
     c->fn = fn;
     c->env = env;
@@ -814,6 +830,14 @@ void *rt_closure_env(Obj *o) {
 #define MAP_KIND_STR 5
 #define MAP_ENTRY_BYTES 24
 #define MAP_HEADER_BYTES 16
+_Static_assert(MAP_HEADER_BYTES == 16, "Map 表头固定 16 字节(+12 是 value_bytes,不是 pad)");
+
+/* Map 表头四字段的字节偏移(命名化:+12 曾因注释写成 pad、实现是
+   value_bytes 而漂移出一次静默错答案——扩容清零让 == 空比较)。 */
+#define MAP_OFF_VALUE_IS_OBJ 0
+#define MAP_OFF_COUNT 4
+#define MAP_OFF_CAP 8
+#define MAP_OFF_VALUE_BYTES 12
 
 static uint64_t map_fnv(const void *bytes, size_t n, uint64_t seed) {
     const unsigned char *p = (const unsigned char *)bytes;
@@ -860,18 +884,18 @@ static int32_t map_key_eq(Obj *a, Obj *b) {
 
 static int32_t map_cap(Obj *m) {
     int32_t c;
-    memcpy(&c, m->payload + 8, 4);
+    memcpy(&c, m->payload + MAP_OFF_CAP, 4);
     return c;
 }
 
 static int32_t map_count(Obj *m) {
     int32_t c;
-    memcpy(&c, m->payload + 4, 4);
+    memcpy(&c, m->payload + MAP_OFF_COUNT, 4);
     return c;
 }
 
 static void map_set_count(Obj *m, int32_t n) {
-    memcpy(m->payload + 4, &n, 4);
+    memcpy(m->payload + MAP_OFF_COUNT, &n, 4);
 }
 
 static unsigned char *map_entry(Obj *m, int32_t i) {
@@ -894,13 +918,13 @@ static unsigned char *map_entry_value(Obj *m, int32_t i) {
 
 static int32_t map_value_is_obj(Obj *m) {
     int32_t v;
-    memcpy(&v, m->payload, 4);
+    memcpy(&v, m->payload + MAP_OFF_VALUE_IS_OBJ, 4);
     return v;
 }
 
 static int32_t map_value_bytes(Obj *m) {
     int32_t v;
-    memcpy(&v, m->payload + 12, 4);
+    memcpy(&v, m->payload + MAP_OFF_VALUE_BYTES, 4);
     return v;
 }
 
@@ -924,11 +948,11 @@ Obj *rt_map_new(int32_t value_is_obj, int32_t value_bytes) {
     int32_t cap = 8;
     int32_t payload = MAP_HEADER_BYTES + cap * MAP_ENTRY_BYTES;
     Obj *o = rt_alloc(8, payload, RT_MAP);
-    memcpy(o->payload, &value_is_obj, 4);
+    memcpy(o->payload + MAP_OFF_VALUE_IS_OBJ, &value_is_obj, 4);
     int32_t zero = 0;
-    memcpy(o->payload + 4, &zero, 4);
-    memcpy(o->payload + 8, &cap, 4);
-    memcpy(o->payload + 12, &value_bytes, 4);
+    memcpy(o->payload + MAP_OFF_COUNT, &zero, 4);
+    memcpy(o->payload + MAP_OFF_CAP, &cap, 4);
+    memcpy(o->payload + MAP_OFF_VALUE_BYTES, &value_bytes, 4);
     for (int32_t i = 0; i < cap; i++) map_entry_set_key(o, i, 0);
     return o;
 }
@@ -993,13 +1017,13 @@ static Obj *map_grow(Obj *m) {
     int32_t old_cap = map_cap(m);
     int32_t new_cap = old_cap * 2;
     Obj *n = rt_alloc(m->type_id, MAP_HEADER_BYTES + new_cap * MAP_ENTRY_BYTES, RT_MAP);
-    memcpy(n->payload, m->payload, 4);
+    memcpy(n->payload + MAP_OFF_VALUE_IS_OBJ, m->payload + MAP_OFF_VALUE_IS_OBJ, 4);
     int32_t zero = 0;
-    memcpy(n->payload + 4, &zero, 4);
-    memcpy(n->payload + 8, &new_cap, 4);
+    memcpy(n->payload + MAP_OFF_COUNT, &zero, 4);
+    memcpy(n->payload + MAP_OFF_CAP, &new_cap, 4);
     // value_bytes 原样搬运(清零 → rt_map_eq  memcmp 0 字节 → 同 count
     // 的异值表被判相等;实测 7 键 map 扩容后 == 返回 1)。
-    memcpy(n->payload + 12, m->payload + 12, 4);
+    memcpy(n->payload + MAP_OFF_VALUE_BYTES, m->payload + MAP_OFF_VALUE_BYTES, 4);
     for (int32_t i = 0; i < new_cap; i++) map_entry_set_key(n, i, 0);
     int32_t value_is_obj = map_value_is_obj(m);
     int32_t inserted = 0;
