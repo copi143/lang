@@ -65,11 +65,11 @@ internal fun CoreToLow.FunctionLowering.takeOwnership(v: LV, sema: SemaType): Lo
     return v.value
 }
 
-internal fun CoreToLow.FunctionLowering.releaseBinding(name: String, type: LowType, sema: SemaType) {
-    val slot = slots[name] ?: return
+internal fun CoreToLow.FunctionLowering.releaseBinding(slotId: Int, type: LowType, sema: SemaType) {
+    val slot = slots[slotId] ?: return
     // 本块内已被 move 清空(槽恒 null,位置即支配):release 是 no-op——
     // rt_release(null) 是不透明调用,LLVM 删不掉,发射侧消除。
-    if (movedSlots[name] == builder.currentLabel()) return
+    if (movedSlots[slotId] == builder.currentLabel()) return
     val v = builder.temp(type)
     builder.emit(LowLoad(v, slot, type))
     if (type is LowType.Result && sema is SemaType.Or) {
@@ -82,7 +82,7 @@ internal fun CoreToLow.FunctionLowering.releaseBinding(name: String, type: LowTy
 /** 弹出并逆序释放当前帧的 owned 绑定。 */
 internal fun CoreToLow.FunctionLowering.releaseFrame() {
     val frame = ownedScopes.removeLast()
-    for ((name, ty, sema) in frame.asReversed()) releaseBinding(name, ty, sema)
+    for ((slotId, ty, sema) in frame.asReversed()) releaseBinding(slotId, ty, sema)
 }
 
 /**
@@ -94,7 +94,7 @@ internal fun CoreToLow.FunctionLowering.releaseFrame() {
  */
 internal fun CoreToLow.FunctionLowering.releaseScopesDownTo(depth: Int) {
     for (i in ownedScopes.size - 1 downTo depth) {
-        for ((name, ty, sema) in ownedScopes[i].asReversed()) releaseBinding(name, ty, sema)
+        for ((slotId, ty, sema) in ownedScopes[i].asReversed()) releaseBinding(slotId, ty, sema)
     }
 }
 
@@ -287,7 +287,7 @@ internal fun CoreToLow.FunctionLowering.mutationBase(recv: CoreLValue, assign: C
     val sema = nameLv.symbol?.type ?: error("CoreToLow: 变异接收者缺少符号")
     if (!isObj(sema)) error("CoreToLow: 只对托管对象做 COW 变异")
     val ty = ctx.lowTypeOf(sema)
-    val slot = slots.getValue(nameLv.name)
+    val slot = slots.getValue(nameLv.bindingSlot())
     val cur = builder.temp(ty)
     builder.emit(LowLoad(cur, slot, ty))
     // mut 是别名语义：变异直接改共享对象；var 按需 COW。

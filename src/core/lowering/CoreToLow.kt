@@ -2,6 +2,8 @@ package lumos.core.lowering
 
 import lumos.ast.*
 import lumos.ast.core.ConstVersion
+import lumos.ast.core.CoreNameExpr
+import lumos.ast.core.CoreNameLValue
 import lumos.ast.core.TrustedVersion
 import lumos.ast.core.CoreBindStmt
 import lumos.ast.core.CoreBoolLit
@@ -43,6 +45,14 @@ import lumos.low.ffiRetLowType
  */
 /** 非局部退出的模块级 pending 标志全局名(声明位与所有引用位的单一事实源)。 */
 internal const val NL_PENDING_NAME = "rt_nl_pending"
+
+/** 名字读位的绑定身份(未解析 = SlotResolve 漏岗,编译期违宪而非静默丢槽)。 */
+internal fun CoreNameExpr.bindingSlot(): Int =
+    slotId ?: error("CoreToLow: 读位 $name 未解析绑定身份(SlotResolve 应已跑)")
+
+/** 名字写位的绑定身份(与读位同源)。 */
+internal fun CoreNameLValue.bindingSlot(): Int =
+    slotId ?: error("CoreToLow: 写位 $name 未解析绑定身份(SlotResolve 应已跑)")
 
 class CoreToLow {
     internal var tempId = 0
@@ -848,7 +858,12 @@ class CoreToLow {
         internal val lambdaCtx: LambdaCtx? = null,
     ) {
 
-        internal val slots = mutableMapOf<String, LowTemp>()
+        /**
+         * 绑定身份 → 发射槽(SlotResolve 的 slotId 键,不是名字——影子绑定
+         * 同名不同槽,按名字键会把内外层混成一张槽)。块级词法作用域由
+         * lowerBlock 的 savedSlots 快照/恢复保证(与旧名字键的块语义一致)。
+         */
+        internal val slots = mutableMapOf<Int, LowTemp>()
 
         /**
          * move 清空过的名字 → 发生 move 的块标签（LastUse 的 move 位在
@@ -857,12 +872,12 @@ class CoreToLow {
          * （汇合路径可能留着值，跳过会泄漏）。bind/assign 重写槽时清除
          * （重新武装）。
          */
-        internal val movedSlots = mutableMapOf<String, String>()
+        internal val movedSlots = mutableMapOf<Int, String>()
 
-        /** 定义/重定义名字的槽（同时清除 move 清空记录——新槽无 null 事实）。 */
-        internal fun defineSlot(name: String, slot: LowTemp) {
-            slots[name] = slot
-            movedSlots.remove(name)
+        /** 定义/重定义绑定的槽（同时清除 move 清空记录——新槽无 null 事实）。 */
+        internal fun defineSlot(slotId: Int, slot: LowTemp) {
+            slots[slotId] = slot
+            movedSlots.remove(slotId)
         }
 
         /**
@@ -870,9 +885,14 @@ class CoreToLow {
          * pass 的决策标记）在下降时登记——bind 序先于使用，lowerName 查询。
          * 决策在 Core 层（判定与契约见 Stackify/LocalUseRules），这里纯执行。
          */
-        internal val stackSlots = mutableSetOf<String>()
+        internal val stackSlots = mutableSetOf<Int>()
 
         /** 活动循环栈（break / continue 跳转与循环体内的 owned 释放）。 */
+        /** ffi 动态界长度参数的绑定身份(形参按名字找,槽按身份取)。 */
+        private fun ffiLenParamSlot(name: String): Int =
+            coreFun?.params?.firstOrNull { it.name == name }?.slotId
+                ?: error("CoreToLow: ffi 长度参数 $name 无绑定身份")
+
         internal val loopEnds = ArrayDeque<LoopFrame>()
 
         internal val builder = Builder(coreFun?.name ?: lambdaCtx!!.name)
@@ -886,7 +906,7 @@ class CoreToLow {
          * owned 绑定的作用域栈（对象与带载荷的 Result）；帧内按绑定序逆序释放。
          * 参数是借用（borrow ABI），不登记。
          */
-        internal val ownedScopes = ArrayDeque<MutableList<Triple<String, LowType, SemaType>>>()
+        internal val ownedScopes = ArrayDeque<MutableList<Triple<Int, LowType, SemaType>>>()
 
         /** var 参数的回写计划登记（见外层 InoutParam）。 */
         internal val inoutParams = mutableListOf<InoutParam>()
@@ -943,8 +963,8 @@ class CoreToLow {
                         stackStructSlotTy(structSema.name, decl.fields.map { it.sema ?: SemaType.Unit }),
                         param.name,
                     )
-                    defineSlot(param.name, slot)
-                    stackSlots += param.name
+                    defineSlot(param.slotId!!, slot)
+                    stackSlots += param.slotId!!
                     val fieldSlots = ctx.structFieldSlots.getValue(structSema.name)
                     decl.fields.forEachIndexed { fi, f ->
                         val ty = ctx.lowTypeOf(f.sema ?: SemaType.Unit)
@@ -955,7 +975,7 @@ class CoreToLow {
                 } else {
                     val ty = ctx.lowTypeOf(param.type)
                     val slot = builder.alloca(ty, param.name)
-                    defineSlot(param.name, slot)
+                    defineSlot(param.slotId!!, slot)
                     builder.emit(LowStore(slot, LowParamRef(lowIdx, ty)))
                     lowIdx++
                 }
@@ -994,7 +1014,7 @@ class CoreToLow {
                     // 常量参数:常量直存参数槽(体内引用零改写)。
                     val ty = lowTypeOf(param.type)
                     val slot = builder.alloca(ty, param.name)
-                    defineSlot(param.name, slot)
+                    defineSlot(param.slotId!!, slot)
                     builder.emit(LowStore(slot, constLowValue(version.value, param.type)))
                     return@forEachIndexed
                 }
@@ -1005,7 +1025,7 @@ class CoreToLow {
                 }
                 val ty = lowTypeOf(param.type)
                 val slot = builder.alloca(ty, param.name)
-                defineSlot(param.name, slot)
+                defineSlot(param.slotId!!, slot)
                 builder.emit(LowStore(slot, LowParamRef(lowIdx, ty)))
                 lowIdx++
             }
@@ -1088,8 +1108,9 @@ class CoreToLow {
             val arr = param.type.viewArray ?: error("CoreToLow: 动态界视图参数错位")
             val bound = arr.dynBound as DynBound.Ffi
             val slot = builder.alloca(lowTypeOf(param.type), param.name)
-            defineSlot(param.name, slot)
-            val lenSlot = slots[bound.name] ?: error("CoreToLow: ffi 长度参数槽缺失 ${bound.name}")
+            defineSlot(param.slotId!!, slot)
+            val lenSlot = slots[ffiLenParamSlot(bound.name)]
+                ?: error("CoreToLow: ffi 长度参数槽缺失 ${bound.name}")
             val len = builder.temp(LowI32)
             builder.emit(LowLoad(len, lenSlot, LowI32))
             val agg = dynViewBuild(LowParamRef(index, LowType.Ptr(null)), len)
@@ -1118,7 +1139,7 @@ class CoreToLow {
             val ty = lowTypeOf(param.type)
             if (param.kind == BindKind.Val) {
                 val slot = builder.alloca(ty, param.name)
-                defineSlot(param.name, slot)
+                defineSlot(param.slotId!!, slot)
                 if (param.type is SemaType.FfiStruct) {
                     // ffi struct val 参数按值语义快照:复制到本帧 alloca。
                     val structTy = (ty as LowType.Ptr).pointee as LowType.Struct
@@ -1134,7 +1155,7 @@ class CoreToLow {
             // 这是 skip 免 COW 的前提）；其余对象参数 retain 共享（身份类型的写入经共享对象可见）。
             val callerAddr = LowParamRef(index, LowType.Ptr(ty))
             val local = builder.alloca(ty, param.name)
-            defineSlot(param.name, local)
+            defineSlot(param.slotId!!, local)
             val loaded = builder.temp(ty)
             builder.emit(LowLoad(loaded, callerAddr, ty))
             var v: LowValue = loaded
@@ -1176,7 +1197,8 @@ class CoreToLow {
             lam.expr.params.forEachIndexed { i, (pname, pty) ->
                 val ty = lowTypeOf(pty)
                 val slot = builder.alloca(ty, pname)
-                defineSlot(pname, slot)
+                // 形参身份在 SlotResolve 分配的并行表里(Pair 无处放 id)。
+                defineSlot(lam.expr.lambdaParamSlotIds!![i], slot)
                 builder.emit(LowStore(slot, LowParamRef(i + 1, ty)))
             }
             lowerBlock(lam.expr.body, scoped = false)
@@ -1226,7 +1248,9 @@ class CoreToLow {
             lam.expr.captures.forEachIndexed { i, cap ->
                 val ty = lowTypeOf(cap.type)
                 val local = builder.alloca(ty, cap.name)
-                defineSlot(cap.name, local)
+                // 键是**外层**绑定身份(SlotResolve 的捕获解析):体内引用经
+                // 词法作用域落到同一 id,块出口的 savedSlots 恢复外层槽。
+                defineSlot(cap.slotId ?: error("CoreToLow: 捕获 ${cap.name} 未解析外层绑定"), local)
                 val v = builder.temp(ty)
                 builder.emit(LowEnvLoad(v, env, i + capBase, ty))
                 builder.emit(LowStore(local, v))

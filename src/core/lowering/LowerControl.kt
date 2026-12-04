@@ -84,13 +84,13 @@ internal fun CoreToLow.FunctionLowering.lowerBindStmt(stmt: CoreBindStmt) {
             val structTy = (ptrTy as LowType.Ptr).pointee as LowType.Struct
             if (v.owned) {
                 val slot = builder.alloca(ptrTy, stmt.name)
-                defineSlot(stmt.name, slot)
+                defineSlot(stmt.slotId!!, slot)
                 builder.emit(LowStore(slot, v.value))
             } else {
                 val mem = builder.alloca(structTy, "${stmt.name}.mem")
                 copyFfiBytes(structTy, v.value, mem)
                 val slot = builder.alloca(ptrTy, stmt.name)
-                defineSlot(stmt.name, slot)
+                defineSlot(stmt.slotId!!, slot)
                 builder.emit(LowStore(slot, mem))
             }
             return
@@ -98,9 +98,9 @@ internal fun CoreToLow.FunctionLowering.lowerBindStmt(stmt: CoreBindStmt) {
         // 借用绑定（match 载荷等）不接管引用：直接存值，不参与释放。
         val value = if (stmt.owned) takeOwnership(v, sema) else v.value
         val slot = builder.alloca(ctx.lowTypeOf(sema), stmt.name)
-        defineSlot(stmt.name, slot)
+        defineSlot(stmt.slotId!!, slot)
         if (stmt.owned && (isObj(sema) || sema is SemaType.Or)) {
-            ownedScopes.last() += Triple(stmt.name, ctx.lowTypeOf(sema), sema)
+            ownedScopes.last() += Triple(stmt.slotId!!, ctx.lowTypeOf(sema), sema)
         }
         builder.emit(LowStore(slot, value))
     }
@@ -116,12 +116,12 @@ internal fun CoreToLow.FunctionLowering.lowerAssignStmt(stmt: CoreAssignStmt) {
     }
     // 赋值重写了目标槽(可能恰好是刚被 move 清空的同名槽)——清 null
     // 事实,后续 release 照常(值语义覆盖后槽里确有值)。
-    (stmt.target as? CoreNameLValue)?.let { movedSlots.remove(it.name) }
+    (stmt.target as? CoreNameLValue)?.let { movedSlots.remove(it.bindingSlot()) }
 }
 
 /** 名字赋值:对象是值语义覆盖(先 retain 新值再释放旧引用,自赋值安全);Result 逐臂释放/保留。 */
 private fun CoreToLow.FunctionLowering.assignName(t: CoreNameLValue, stmt: CoreAssignStmt) {
-    val slot = slots[t.name]
+    val slot = slots[t.bindingSlot()]
         ?: error("CoreToLow: 未知赋值目标 ${t.name}")
     val v = lowerExpr(stmt.value)
     val sema = stmt.value.type
@@ -242,7 +242,7 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
         // Map 写下标:插入或覆盖。v1 仅局部绑定根(Check 已限制);嵌套容器点名。
         val nameLv = t.receiver as? CoreNameLValue
             ?: error("CoreToLow: 容器下标写目标应已在 Check 限制为绑定")
-        val slot = slots.getValue(nameLv.name)
+        val slot = slots.getValue(nameLv.bindingSlot())
         val curMap = builder.temp(objPtr)
         builder.emit(LowLoad(curMap, slot, objPtr))
         val cowed = builder.temp(objPtr)
@@ -368,7 +368,7 @@ private fun CoreToLow.FunctionLowering.assignDeref(t: CoreDerefLValue, stmt: Cor
 /** 单元素指针写的目标地址:声明即指针 → load 槽;pin 改写的值绑定 → 槽地址即指针。 */
 private fun CoreToLow.FunctionLowering.lvaluePointerAddr(lv: CoreLValue): LowValue = when (lv) {
     is CoreNameLValue -> {
-        val slot = slots.getValue(lv.name)
+        val slot = slots.getValue(lv.bindingSlot())
         val declared = lv.symbol?.type
         if (declared is SemaType.Ptr || declared is SemaType.Addr) {
             val t = builder.temp(objPtr)
@@ -459,7 +459,7 @@ internal fun CoreToLow.FunctionLowering.lowerIndexAddr(lvalue: CoreIndexLValue):
 
 internal fun CoreToLow.FunctionLowering.lowerLValueValue(lvalue: CoreLValue): LowValue = when (lvalue) {
     is CoreNameLValue -> {
-        val slot = slots[lvalue.name]
+        val slot = slots[lvalue.bindingSlot()]
             ?: error("CoreToLow: 未知绑定 ${lvalue.name}")
         val type = lvalueType(lvalue)
         val loaded = builder.temp(type)

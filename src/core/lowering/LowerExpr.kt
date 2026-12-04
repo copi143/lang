@@ -600,7 +600,9 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
         }
         error("CoreToLow: def 常量 ${expr.name} 的值暂只支持整型/bool 字面量")
     }
-    val slot = slots[expr.name]
+    // 非值名字(mark/函数名等)没有绑定身份(slotId 为 null)——与旧名字键
+    // 实现的"查不到槽"同路:void 类型走 Unit 值,其余才是未知绑定违宪。
+    val slot = expr.slotId?.let { slots[it] }
     if (slot == null) {
         // void 绑定不建槽；引用它的表达式类型也是 Unit（CoreCheck 已保证自洽）。
         if (ctx.isVoidType(expr.type)) return LV(LowUnitValue, false)
@@ -610,8 +612,8 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
     // alloca),直接返回槽地址——不 load;owned=false,所有 rc 路径天然 no-op。
     // 唯一逃逸位(F1b,escapeBox 标记):装箱成 rt 对象(字段拷贝;Val 不可变
     // 保证栈原值与副本不分叉),消费方按 Obj 接管。
-    if (expr.name in stackSlots) {
-        val slot = slots.getValue(expr.name)
+    if (expr.slotId != null && expr.slotId in stackSlots) {
+        val slot = slots.getValue(expr.bindingSlot())
         if (expr.escapeBox) return LV(boxStackSlot(slot, expr.type), true)
         return LV(slot, false)
     }
@@ -632,7 +634,7 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
         builder.emit(LowStore(slot, LowConstNull(type)))
         // 登记"本块内该名字的槽恒 null"——releaseBinding 同块即跳过
         // (块内位置即支配;跨块不跳,汇合路径可能留着值)。
-        movedSlots[expr.name] = builder.currentLabel()
+        movedSlots[expr.bindingSlot()] = builder.currentLabel()
         return LV(result, true)
     }
     return LV(result, false)
@@ -942,8 +944,8 @@ internal fun CoreToLow.FunctionLowering.lowerUfcsCall(fnName: String, expr: Core
     val field = expr.callee as CoreFieldExpr
     val first = sigs.getValue(fnName).params.firstOrNull()
     val recv = if (first != null && first.ownership == Ownership.Inout) {
-        val name = (field.receiver as? CoreNameExpr)?.name ?: error("CoreToLow: inout 接收者必须是绑定")
-        LV(slots.getValue(name), false)
+        val recv = field.receiver as? CoreNameExpr ?: error("CoreToLow: inout 接收者必须是绑定")
+        LV(slots.getValue(recv.bindingSlot()), false)
     } else {
         lowerExpr(field.receiver)
     }
@@ -1070,7 +1072,7 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
             val p = sig.params.getOrNull(i)
             if (p != null && p.ownership == Ownership.Inout) {
                 val nameExpr = arg as? CoreNameExpr ?: error("CoreToLow: var/mut 实参必须是绑定")
-                slots[nameExpr.name] ?: error("CoreToLow: 未知绑定 ${nameExpr.name}")
+                slots[nameExpr.bindingSlot()] ?: error("CoreToLow: 未知绑定 ${nameExpr.name}")
             } else {
                 val v = lowerExpr(arg)
                 if (v.owned && !ctx.isVoidType(arg.type)) pend += v.value to arg.type

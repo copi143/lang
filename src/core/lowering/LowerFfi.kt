@@ -242,7 +242,7 @@ internal fun CoreToLow.FunctionLowering.ffiReceiverAddr(lv: CoreLValue, structTy
         fp
     }
     is CoreNameLValue -> {
-        val slot = slots.getValue(lv.name)
+        val slot = slots.getValue(lv.bindingSlot())
         val ptr = builder.temp(LowType.Ptr(structTy))
         builder.emit(LowLoad(ptr, slot, LowType.Ptr(structTy)))
         ptr

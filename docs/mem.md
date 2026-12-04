@@ -147,7 +147,7 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
 - **逃逸验证（NoHeap）**：返回限标量；逃逸判定走 **may-region 前向
   数据流**（`RegionEscapeFlow`，与 LenFlow 同纪律的结构化数据流），
   逃逸形态直接点名——**物化未实施，v1 不可逃逸**；
-- **事实与合并**：按名字流三事实——`be`（值本身可能是 region 对象）、
+- **事实与合并**：按**绑定身份（slotId）**流三事实——`be`（值本身可能是 region 对象）、
   `holdBind`（值可能是持有 region 指针的容器，绑定/赋值来源）、
   `holdTaint`（同上，元素/字段写穿透来源）。分支合流/循环回边取
   **并集**（危险是 may 语义，漏 = 悬垂）；循环头不动点，逃逸诊断只在

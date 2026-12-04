@@ -59,7 +59,8 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
     stores.addAll(expr.captures.map { cap ->
         val sema = cap.type
         val ty = ctx.lowTypeOf(sema)
-        val slot = slots[cap.name]
+        // 捕获槽按**外层**绑定身份取(SlotResolve 解析目标)。
+        val slot = slots[cap.slotId ?: error("CoreToLow: 捕获 ${cap.name} 未解析外层绑定")]
             ?: error("CoreToLow: 未知捕获源 ${cap.name}")
         val v = builder.temp(ty)
         builder.emit(LowLoad(v, slot, ty))

@@ -17,7 +17,7 @@ import lumos.ast.low.*
  * 纯机械执行。栈化收益与保守边界见 Stackify.kt 头注。
  */
 internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
-    stackSlots += stmt.name
+    stackSlots += stmt.slotId!!
     when (val ctor = stmt.value) {
         is CoreNewExpr -> {
             val decl = ctx.structDecls.getValue(ctor.typeName)
@@ -26,7 +26,7 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
             val values = LinkedHashMap<String, LowValue>()
             for ((name, e) in ctor.fields) values[name] = lowerExpr(e).value
             val slot = builder.alloca(stackStructSlotTy(ctor.typeName, decl.fields.map { it.sema ?: SemaType.Unit }), stmt.name)
-            defineSlot(stmt.name, slot)
+            defineSlot(stmt.slotId!!, slot)
             decl.fields.forEach { f ->
                 var v = values[f.name] ?: zeroValue(LowI32)
                 val fs = fieldSema[f.name] ?: SemaType.Unit
@@ -42,7 +42,7 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
             val payload = ctor.args.singleOrNull()?.let { lowerExpr(it).value }
             val slotCount = ctx.variantSlotCount.getValue(sym.variantTypeName)
             val slot = builder.alloca(stackVariantSlotTy(sym.variantTypeName, slotCount), stmt.name)
-            defineSlot(stmt.name, slot)
+            defineSlot(stmt.slotId!!, slot)
             // tag 在 i32 槽 0,载荷 i32 槽 1(record 变体的槽约定;bool 载荷加宽)。
             inlineI32Store(recordI32Slot(slot, 0), LowConstInt(sym.tag.toLong(), LowI32))
             if (payload != null) {
@@ -60,7 +60,7 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
             var v = lowerExpr(ctor.value).value
             if (elem == SemaType.Bool) v = widenBoolToI32(v)
             val slot = builder.alloca(stackMutSlotTy(elem), stmt.name)
-            defineSlot(stmt.name, slot)
+            defineSlot(stmt.slotId!!, slot)
             builder.emit(LowStore(objFieldSlot(slot, 0), v))
         }
 
@@ -106,7 +106,9 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
             )
             lam.captures.forEachIndexed { ci, cap ->
                 val ty = ctx.lowTypeOf(cap.type)
-                val srcSlot = slots[cap.name] ?: error("CoreToLow: 未知捕获源 ${cap.name}")
+                // 捕获的槽按**外层**绑定身份取(SlotResolve 解析目标)。
+                val srcSlot = slots[cap.slotId ?: error("CoreToLow: 捕获 ${cap.name} 未解析外层绑定")]
+                    ?: error("CoreToLow: 未知捕获源 ${cap.name}")
                 val v = builder.temp(ty)
                 builder.emit(LowLoad(v, srcSlot, ty))
                 val capAddr = builder.temp(LowType.Ptr(ty))
@@ -122,7 +124,7 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
             // 侧的 rt_closure_fn/env 读字段原样工作)。
             val opaque = builder.temp(LowType.Ptr(null))
             builder.emit(LowCast(opaque, block, LowType.Ptr(null), LowCastKind.BitCast))
-            defineSlot(stmt.name, opaque)
+            defineSlot(stmt.slotId!!, opaque)
         }
 
         is CoreNameExpr -> {
@@ -130,12 +132,12 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
             if (sym is VariantSymbol) {
                 // 无载荷变体的引用:tag 槽即对象。
                 val slot = builder.alloca(stackVariantSlotTy(sym.variantTypeName, 1), stmt.name)
-                defineSlot(stmt.name, slot)
+                defineSlot(stmt.slotId!!, slot)
                 inlineI32Store(recordI32Slot(slot, 0), LowConstInt(sym.tag.toLong(), LowI32))
             } else {
                 // 转名 bind(bind(p, NameExpr(t))):槽直通——源名的 bind 在前,
                 // 槽已建;val 不可重绑,别名共享同一槽是安全的。
-                defineSlot(stmt.name, slots.getValue(ctor.name))
+                defineSlot(stmt.slotId!!, slots.getValue(ctor.bindingSlot()))
             }
         }
 
