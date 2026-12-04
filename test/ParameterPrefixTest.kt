@@ -180,4 +180,14 @@ class ParameterPrefixTest : LumosTest() {
         return 0
     }
     """ expect "2\n"
+
+    // ---------- 无效前缀：当作 val 但报错 ----------
+
+    @Test
+    fun unknownPrefixWarns() {
+        this run """
+        fun bump(foo n: i32) -> i32 { return n }
+        act main -> i32 { return 0 }
+        """ compile "未知参数前缀 'foo'"
+    }
 }

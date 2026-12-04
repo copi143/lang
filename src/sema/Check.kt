@@ -328,6 +328,13 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
                         "参数前缀 '${p.paramPrefix}' 在 v1 中未实现"
                     )
                 }
+                // 未知前缀：当作 val 处理但报错（防止用户误写 rw/var/val）
+                if (p.paramPrefix != null && p.paramPrefix !in setOf("rw", "var", "val", "ro", "wo")) {
+                    diagnostics.error(
+                        Category.Syntax, p.span,
+                        "未知参数前缀 '${p.paramPrefix}'"
+                    )
+                }
                 requireMarkVal(p.kind, pty, p.span)
                 if (p.explicitVal) {
                     diagnostics.warning(

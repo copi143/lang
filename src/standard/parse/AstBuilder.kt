@@ -285,7 +285,7 @@ class AstBuilder {
             "var" -> BindKind.Var to false
             "val" -> BindKind.Val to true
             "ro", "wo" -> BindKind.Val to false
-            else -> BindKind.Val to false
+            else -> BindKind.Val to false // 未知前缀：当作 val，Check 阶段报错
         }
         return Param(
             kind, paramName, type(ctx.type()), span(ctx),

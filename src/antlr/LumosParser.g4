@@ -8,7 +8,7 @@ options { tokenVocab = LumosLexer; }
 @header { package lumos.parse; }
 
 /*
- * 第一版编译器实现子集：fun/act、val/var/mut、struct/variant、表 enum、数组、
+ * 第一版编译器实现子集：fun/act、val/var/rw、struct/variant、表 enum、数组、
  * lambda 与函数值、if/for/while/match、leave、T or E、宽整数(i8..i128/u8..u128/f32/f64)。
  */
 
@@ -93,6 +93,7 @@ paramList: LPAREN (param (COMMA param)*)? (COMMA ELLIPSIS (COLON type)?)? RPAREN
 // 参数可变性前缀(软关键字):rw=读写副本(成功写回/失败回滚),ro/wo 保留语法位置但 v1 拒绝。
 // rw/ro/wo 作为 NAME 普通标识符,仅在参数位置由 AstBuilder 按文本匹配,不设为硬关键字。
 // val/var 是 Lexer 中的硬关键字(VAL/VAR),也可出现在参数前缀位置。
+// 未知前缀当作 val 处理,但 Check 阶段报错。
 param
     : annotation* (VAL | VAR | NAME)? NAME COLON type
     ;
