@@ -1,6 +1,6 @@
 use list = "list.lm"
 
-fun pop(var xs: list.ListI32) -> i32 {
+fun pop(rw xs: list.ListI32) -> i32 {
     xs.len = xs.len - 1
     return xs.buf[xs.len]
 }

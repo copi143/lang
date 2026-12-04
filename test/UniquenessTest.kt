@@ -101,7 +101,7 @@ class UniquenessTest : LumosTest() {
     @Test
     fun paramNotMoved() = this run """
     variant Err {boom}
-    fun f(var p: []i32) -> i32 or Err {
+    fun f(rw p: []i32) -> i32 or Err {
         var b = p
         b[0] = 1
         return b[0]
@@ -129,7 +129,7 @@ class UniquenessTest : LumosTest() {
 
     @Test
     fun uniqueVariantCalledWhenArgUnique() = this run """
-    fun set0(var a: []i32) {
+    fun set0(rw a: []i32) {
         a[0] = 0
     }
     act main() -> i32 {
@@ -143,7 +143,7 @@ class UniquenessTest : LumosTest() {
 
     @Test
     fun normalVariantCalledWhenArgShared() = this run """
-    fun set0(var a: []i32) {
+    fun set0(rw a: []i32) {
         a[0] = 0
     }
     act main() -> i32 {

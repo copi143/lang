@@ -201,7 +201,7 @@ class ResultTest : LumosTest() {
                 if n < 0 { fail bad }
                 return n
             }
-            fun update(var xs: []i32, var n: i32, flag: i32) -> Result[i32, Err] {
+            fun update(rw xs: []i32, rw n: i32, flag: i32) -> Result[i32, Err] {
                 xs[0] = 9
                 n = 8
                 val r = status(flag) as Result
@@ -232,7 +232,7 @@ class ResultTest : LumosTest() {
             """
             variant Err {bad}
             identity struct St {xs: []i32}
-            act update(var xs: []i32, st: St) -> i32 or Err {
+            act update(rw xs: []i32, st: St) -> i32 or Err {
                 xs[0] = 9
                 st.xs[0] = 8
                 print(77)
@@ -257,7 +257,7 @@ class ResultTest : LumosTest() {
         checkResult(
             """
             variant Err {bad}
-            fun update(var xs: []i32, var n: i32, flag: i32) -> i32 or Err {
+            fun update(rw xs: []i32, rw n: i32, flag: i32) -> i32 or Err {
                 xs[0] = 9
                 n = 8
                 if flag < 0 { return fail bad }
@@ -286,7 +286,7 @@ class ResultTest : LumosTest() {
             variant Err {bad}
             fun value() -> Result[string, string] { return "before" }
             fun replacement() -> Result[string, string] { fail "after" }
-            fun edit(var r: Result[string, string], flag: i32) -> i32 or Err {
+            fun edit(rw r: Result[string, string], flag: i32) -> i32 or Err {
                 r = replacement()
                 if flag < 0 { fail bad }
                 return 1
@@ -501,17 +501,17 @@ class ResultTest : LumosTest() {
         for (call in listOf("both(x, x)", "read_write(x, x)", "write_read(x, x)", "read_write(x, bump(x))")) {
             rejects(
                 """
-                fun both(var a: i32, var b: i32) {}
-                fun read_write(a: i32, var b: i32) {}
-                fun write_read(var a: i32, b: i32) {}
-                fun bump(var a: i32) -> i32 { a = a + 1; return a }
+                fun both(rw a: i32, rw b: i32) {}
+                fun read_write(a: i32, rw b: i32) {}
+                fun write_read(rw a: i32, b: i32) {}
+                fun bump(rw a: i32) -> i32 { a = a + 1; return a }
                 act main() -> i32 { var x = 0; $call; return 0 }
             """, "重叠读写"
             )
         }
         rejects(
             """
-            fun bump(var x: i32) { x = 1 }
+            fun bump(rw x: i32) { x = 1 }
             act main() -> i32 { val x = 0 ; bump(x) ; return 0 }
         """, "实参必须是可写绑定"
         )
@@ -561,7 +561,7 @@ class ResultTest : LumosTest() {
     fun explicitErrorRollsBackMultipleOutputsAndShadowedParameter() {
         checkResult(
             """
-            fun change(var xs: []i32, var n: i32) -> Result[i32, string] {
+            fun change(rw xs: []i32, rw n: i32) -> Result[i32, string] {
                 xs[0] = 9
                 n = 8
                 if true {
@@ -570,7 +570,7 @@ class ResultTest : LumosTest() {
                 }
                 return Result.ok(n)
             }
-            fun success(var n: i32) -> Result[i32, string] {
+            fun success(rw n: i32) -> Result[i32, string] {
                 n = 7
                 if true { val n = 99 ; return Result.ok(n) }
                 return Result.ok(n)
@@ -594,7 +594,7 @@ class ResultTest : LumosTest() {
     fun independentCopiesCanBeReadAndWrittenInOneCall() {
         checkResult(
             """
-            fun change(old: []i32, var target: []i32) -> i32 {
+            fun change(old: []i32, rw target: []i32) -> i32 {
                 target[0] = 9
                 return old[0]
             }

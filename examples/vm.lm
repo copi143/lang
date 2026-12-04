@@ -7,7 +7,7 @@ variant VmErr {
     NoHalt,
 }
 
-fun pop(var xs: list.ListI32) -> i32 or VmErr {
+fun pop(rw xs: list.ListI32) -> i32 or VmErr {
     if xs.len == 0 {
         fail Empty
     }

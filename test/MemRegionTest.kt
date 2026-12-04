@@ -292,7 +292,7 @@ class MemRegionTest : LumosTest() {
         rejects(
             """
             @mem(region)
-            fun leakStr(var out: []string, tag: string) -> i32 {
+            fun leakStr(rw out: []string, tag: string) -> i32 {
                 var s = "X" + tag + "Y"
                 out[0] = s
                 return 1
@@ -368,7 +368,7 @@ class MemRegionTest : LumosTest() {
         rejects(
             """
             @mem(region)
-            fun fill(var out: []string, tag: string) -> i32 {
+            fun fill(rw out: []string, tag: string) -> i32 {
                 var s = ""
                 var i = 0
                 while i < 2 {
@@ -400,7 +400,7 @@ class MemRegionTest : LumosTest() {
         rejects(
             """
             @mem(region)
-            fun leakElem(var out: []string, tag: string) -> i32 {
+            fun leakElem(rw out: []string, tag: string) -> i32 {
                 var xs: []string = array(2)
                 xs[0] = "X" + tag + "Y"
                 out[0] = xs[0]
@@ -466,7 +466,7 @@ class MemRegionTest : LumosTest() {
         // 管 be/holdBind,taint(穿透写)不可擦。
         this run """
             @mem(region)
-            fun f(tag: string, var out: []string) -> i32 {
+            fun f(tag: string, rw out: []string) -> i32 {
                 var s = tag
                 if tag == "a" { var s = "A" + tag }
                 out[0] = s
@@ -510,7 +510,7 @@ class MemRegionTest : LumosTest() {
         // 无 @mem(region)——lowerToCore 跑全管道(含 NoHeap 验证会先抛诊断);
         // 事实层测试要的是 escape check 之前的树(NoHeap 只验证不改结构)。
         val src = """
-            fun fill(var out: []string, tag: string) -> i32 {
+            fun fill(rw out: []string, tag: string) -> i32 {
                 var s = ""
                 var i = 0
                 while i < 2 {

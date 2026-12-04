@@ -142,7 +142,7 @@ class StackLambdaTest : LumosTest() {
             fun wrap(h: fun(i32) -> i32) -> fun(i32) -> i32 {
                 return { x: i32 -> h(x) }
             }
-            fun install(var store: []fun(i32) -> i32) {
+            fun install(rw store: []fun(i32) -> i32) {
                 val cb = { n: i32 -> n * 2 }
                 store[0] = wrap(cb)
             }
@@ -173,7 +173,7 @@ class StackLambdaTest : LumosTest() {
                 return { x: i32 -> h(x) }
             }
             fun via(h: fun(i32) -> i32) -> fun(i32) -> i32 { return wrap(h) }
-            fun install(var store: []fun(i32) -> i32) {
+            fun install(rw store: []fun(i32) -> i32) {
                 val cb = { n: i32 -> n * 2 }
                 store[0] = via(cb)
             }
@@ -203,7 +203,7 @@ class StackLambdaTest : LumosTest() {
         // 修复:decideTrusted 排除含 lambda 的函数(与 flat 同纪律);
         // 行为不变、无 ICE。
         val src = """
-            fun install(var store: []fun(i32) -> i32) {
+            fun install(rw store: []fun(i32) -> i32) {
                 store[0] = { n: i32 -> n * 2 }
             }
             act main -> i32 {

@@ -90,9 +90,10 @@ constraint: qualifiedName (PLUS qualifiedName)*;
 paramList: LPAREN (param (COMMA param)*)? (COMMA ELLIPSIS (COLON type)?)? RPAREN;
 
 // 参数注解(逃逸标记 @esc/@own/@borrow):仅 ffi 签名有意义,Check 点名。
+// 参数可变性前缀(软关键字):rw=读写副本(成功写回/失败回滚),ro/wo 保留语法位置但 v1 拒绝。
+// rw/ro/wo 作为 NAME 普通标识符,仅在参数位置由 AstBuilder 按文本匹配,不设为硬关键字。
 param
-    : annotation* VAR NAME COLON type
-    | annotation* NAME COLON type
+    : annotation* (NAME)? NAME COLON type
     ;
 
 structDecl: PUB? IDENTITY? STRUCT NAME genericParams? LBRACE (field | COMMA | nl)* RBRACE;

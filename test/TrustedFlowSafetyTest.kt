@@ -150,7 +150,7 @@ class TrustedFlowSafetyTest : LumosTest() {
      * 失效(被调可能重绑,不做跨函数分析)。
      */
     private val inoutRebindCase = """
-        fun rebind(var xs: []i32) { xs = array(2) }
+        fun rebind(rw xs: []i32) { xs = array(2) }
         $nthDecl
         act main -> i32 {
             var xs = array(4)

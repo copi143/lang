@@ -3,7 +3,7 @@ pub struct ListI32 {
     len: i32,
 }
 
-pub fun add(var xs: ListI32, x: i32) {
+pub fun add(rw xs: ListI32, x: i32) {
     val cap = len(xs.buf)
     if xs.len >= cap {
         val n = if cap == 0 { 4 } else { cap * 2 }

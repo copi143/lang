@@ -131,7 +131,7 @@ class IdentityTest : LumosTest() {
     @Test
     fun varAndMutParamsRejectedForIdentity() = this run """
     identity struct C {v: i32}
-    act f(var c: C) -> i32 { return 0 }
+    act f(rw c: C) -> i32 { return 0 }
     act main() -> i32 { return 0 }
     """ compile "身份类型参数只收 val"
 

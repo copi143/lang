@@ -16,7 +16,7 @@ class CoreFailOrderTest {
                 p: i32,
             }
             variant Err {bad}
-            fun badWrite(var c: Cursor) -> i32 or Err {
+            fun badWrite(rw c: Cursor) -> i32 or Err {
                 c.p = 1
                 fail bad
             }
@@ -36,11 +36,11 @@ class CoreFailOrderTest {
                 p: i32,
             }
             variant Err {bad}
-            fun ok(var c: Cursor) -> i32 or Err {
+            fun ok(rw c: Cursor) -> i32 or Err {
                 c.p = 1
                 return 0
             }
-            fun none(var c: Cursor) -> i32 or Err {
+            fun none(rw c: Cursor) -> i32 or Err {
                 return 0
             }
             act main -> i32 { return 0 }
@@ -60,11 +60,11 @@ class CoreFailOrderTest {
                 p: i32,
             }
             variant Err {bad}
-            fun inner(var c: Cursor) -> i32 or Err {
+            fun inner(rw c: Cursor) -> i32 or Err {
                 c.p = 1
                 return 0
             }
-            fun outer(var c: Cursor) -> i32 or Err {
+            fun outer(rw c: Cursor) -> i32 or Err {
                 inner(c) or 0
                 fail bad
             }

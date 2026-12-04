@@ -192,7 +192,7 @@ class RcDumbCodeTest : LumosTest() {
         // 彻底消除需要跨函数唯一性证明(unique 版本家族,F3-E 路线图项),
         // 本测试锁当前语义:高频调用行为正确。
         val src = """
-            fun setFirst(var xs: []i32, v: i32) { xs[0] = v }
+            fun setFirst(rw xs: []i32, v: i32) { xs[0] = v }
             act main -> i32 {
                 var q = array(2)
                 q[0] = 9

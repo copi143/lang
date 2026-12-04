@@ -272,9 +272,19 @@ class AstBuilder {
     }
 
     private fun param(ctx: LumosParser.ParamContext): Param {
-        val kind = if (ctx.VAR() != null) BindKind.Var else BindKind.Val
+        val names = ctx.NAME()
+        val (prefixName, paramName) = if (names.size == 2) {
+            names[0].text to names[1].text
+        } else {
+            null to names[0].text
+        }
+        val kind = when (prefixName) {
+            "rw" -> BindKind.Var
+            "ro", "wo" -> error("参数前缀 '$prefixName' 在 v1 中未实现")
+            else -> BindKind.Val
+        }
         return Param(
-            kind, ctx.NAME().text, type(ctx.type()), span(ctx),
+            kind, paramName, type(ctx.type()), span(ctx),
             annotations = annotations(ctx.annotation()),
         )
     }

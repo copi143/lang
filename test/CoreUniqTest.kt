@@ -28,7 +28,7 @@ class CoreUniqTest {
     fun varObjectParamGetsUniqueVariantAndUniqueCall() {
         val core = Compiler().lowerToCore(
             """
-            fun fill(var a: []i32) {
+            fun fill(rw a: []i32) {
                 a[0] = 1
             }
             act main -> i32 {

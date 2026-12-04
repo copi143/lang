@@ -67,7 +67,7 @@ act increment(c: mut[i32]) {
 }
 
 // ---------- 并行赋值与复合赋值 ----------
-fun swapAndScale(var a: i32, var b: i32) -> (i32, i32) {
+fun swapAndScale(rw a: i32, rw b: i32) -> (i32, i32) {
     (a, b) = (b, a)     // 并行赋值：交换，无需临时变量
     a += 10             // 复合赋值
     b *= 2

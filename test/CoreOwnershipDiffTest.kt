@@ -99,7 +99,7 @@ class CoreOwnershipDiffTest {
         val cases = listOf(
             "cow-writeback" to """
                 struct Box {s: string, n: i32}
-                fun set(var b: Box) -> i32 { b.n = 5
+                fun set(rw b: Box) -> i32 { b.n = 5
                     return b.n }
                 act main -> i32 { var b = Box#{ s: "a", n: 1 }
                     print(set(b))
@@ -107,7 +107,7 @@ class CoreOwnershipDiffTest {
             """.trimIndent(),
             "fail-rollback" to """
                 struct Box {s: string, n: i32}
-                fun set(var b: Box) -> i32 or string { b.n = 5
+                fun set(rw b: Box) -> i32 or string { b.n = 5
                     fail "e" }
                 act main -> i32 { var b = Box#{ s: "a", n: 1 }
                     print(set(b) or -1)
@@ -115,7 +115,7 @@ class CoreOwnershipDiffTest {
             """.trimIndent(),
             "fail-after-write" to """
                 struct Box {s: string, n: i32}
-                fun set(var b: Box) -> i32 or string { b.n = 5
+                fun set(rw b: Box) -> i32 or string { b.n = 5
                     val x = get() or -1
                     return x }
                 fun get() -> i32 or string { fail "boom" }
@@ -154,7 +154,7 @@ class CoreOwnershipDiffTest {
             "identity-and-cow" to """
                 identity struct Ref {v: i32}
                 struct Plain {r: Ref, n: i32}
-                fun bump(var p: Plain) -> i32 { p.n = p.n + 1
+                fun bump(rw p: Plain) -> i32 { p.n = p.n + 1
                     return p.n }
                 act main -> i32 { var p = Plain#{ r: Ref#{ v: 1 }, n: 0 }
                     print(bump(p))
@@ -163,7 +163,7 @@ class CoreOwnershipDiffTest {
                     return 0 }
             """.trimIndent(),
             "generic-and-unique-call" to """
-                fun twice(var acc: []i32, v: i32) -> i32 { acc[0] = v
+                fun twice(rw acc: []i32, v: i32) -> i32 { acc[0] = v
                     return acc[0] }
                 act main -> i32 { var a = array(1)
                     print(twice(a, 9))
@@ -179,7 +179,7 @@ class CoreOwnershipDiffTest {
     fun inlineFailPlanSnapshots() {
         val failAfterWrite = """
             struct Box {s: string, n: i32}
-            fun set(var b: Box) -> i32 or string { b.n = 5
+            fun set(rw b: Box) -> i32 or string { b.n = 5
                 fail "e" }
             act main -> i32 { var b = Box#{ s: "a", n: 1 }
                 print(set(b) or -1)
@@ -194,7 +194,7 @@ class CoreOwnershipDiffTest {
 
         val writeThenIndirectFail = """
             struct Box {s: string, n: i32}
-            fun set(var b: Box) -> i32 or string { b.n = 5
+            fun set(rw b: Box) -> i32 or string { b.n = 5
                 val x = get() or -1
                 return x }
             fun get() -> i32 or string { fail "boom" }

@@ -193,7 +193,7 @@ class MemLocalTest : LumosTest() {
             """
             struct Box { n: i32 }
             @mem(local)
-            fun bump(var b: Box) -> i32 { return b.n }
+            fun bump(rw b: Box) -> i32 { return b.n }
             act main -> i32 { return 0 }
             """,
             "var/mut 对象参数 b(入口克隆分配)",

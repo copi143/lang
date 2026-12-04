@@ -227,7 +227,7 @@ class LowOwnershipTest {
     fun failableVarParamClonesAtEntryAndCommitsOnSuccess() {
         val f = lower(
             """
-            fun setv(n: i32, var a: []i32) -> i32 or i32 {
+            fun setv(n: i32, rw a: []i32) -> i32 or i32 {
                 a[0] = n
                 if n < 0 { fail 1 }
                 return n
@@ -266,7 +266,7 @@ class LowOwnershipTest {
     fun inoutCallPassesSlotAddress() {
         val main = lower(
             """
-            fun setv(n: i32, var a: []i32) -> i32 {
+            fun setv(n: i32, rw a: []i32) -> i32 {
                 a[0] = n
                 return n
             }

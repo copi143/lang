@@ -8,7 +8,7 @@ class WritebackTest : LumosTest() {
     fun funVarCopyFirstOnFail() = this run """
     struct Point { x: i32, y: i32 }
     variant Err {boom}
-    fun bump(var p: Point) -> i32 or Err {
+    fun bump(rw p: Point) -> i32 or Err {
         p.x = p.x + 1
         fail boom
     }
@@ -25,7 +25,7 @@ class WritebackTest : LumosTest() {
     fun funVarCopyFirstOnSuccess() = this run """
     struct Point { x: i32, y: i32 }
     variant Err {boom}
-    fun bump(var p: Point) -> i32 or Err {
+    fun bump(rw p: Point) -> i32 or Err {
         p.x = p.x + 1
         return p.x
     }
@@ -40,7 +40,7 @@ class WritebackTest : LumosTest() {
 
     @Test
     fun varScalarWriteback() = this run """
-    fun bump(var n: i32) {
+    fun bump(rw n: i32) {
         n = n + 1
     }
     act main -> i32 {
@@ -55,7 +55,7 @@ class WritebackTest : LumosTest() {
     fun failableFunVarParamSkipsCow() = this run """
     struct Point { x: i32, y: i32 }
     variant Err {boom}
-    fun bump(var p: Point) -> i32 or Err {
+    fun bump(rw p: Point) -> i32 or Err {
         p.x = p.x + 1
         p.y = p.y + 1
         return p.x
@@ -72,7 +72,7 @@ class WritebackTest : LumosTest() {
     fun failableFlatVarParamRollbackOnFail() = this run """
     struct Point { x: i32, y: i32 }
     variant Err {boom}
-    fun bump(var p: Point) -> i32 or Err {
+    fun bump(rw p: Point) -> i32 or Err {
         p.x = p.x + 1
         fail boom
     }
@@ -88,7 +88,7 @@ class WritebackTest : LumosTest() {
     fun failableWriteThenFailKeepsClone() = this run """
     struct Point {x: i32, y: i32, s: string}
     variant Err {boom}
-    fun bump(var p: Point) -> i32 or Err {
+    fun bump(rw p: Point) -> i32 or Err {
         p.x = p.x + 1
         fail boom
     }
@@ -104,7 +104,7 @@ class WritebackTest : LumosTest() {
     fun failableFailBeforeWriteDropsClone() = this run """
     struct Point { x: i32, y: i32 }
     variant Err {boom}
-    fun bump(var p: Point, n: i32) -> i32 or Err {
+    fun bump(rw p: Point, n: i32) -> i32 or Err {
         if n == 0 { fail boom }
         p.x = n
         return p.x
@@ -136,7 +136,7 @@ class WritebackTest : LumosTest() {
 
     @Test
     fun nonFailableVarParamKeepsCow() = this run """
-    fun set0(var a: []i32) {
+    fun set0(rw a: []i32) {
         a[0] = 0
     }
     act main() -> i32 {
@@ -180,7 +180,7 @@ class WritebackTest : LumosTest() {
 
     @Test
     fun sharedArgThroughVarParam() = this run """
-    fun set0(var a: []i32) {
+    fun set0(rw a: []i32) {
         a[0] = 0
     }
     act main() -> i32 {
@@ -197,7 +197,7 @@ class WritebackTest : LumosTest() {
 
     @Test
     fun rebindVarObjParam() = this run """
-    fun reset(var a: []i32) {
+    fun reset(rw a: []i32) {
         a = array(3)
         a[0] = 7
     }

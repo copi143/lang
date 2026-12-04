@@ -17,7 +17,7 @@ class LlvmNonLocalExitTest {
             struct Point {x: i32, name: string}
             variant Err {boom}
             act run(f: act() -> unit) -> unit { f() }
-            act bump(var p: Point) -> i32 or Err {
+            act bump(rw p: Point) -> i32 or Err {
                 p.x = p.x + 10
                 p.name = "b"
                 val n = p.x
@@ -41,7 +41,7 @@ class LlvmNonLocalExitTest {
             struct Point {x: i32, name: string}
             variant Err {boom}
             act run(f: act() -> unit) -> unit { f() }
-            act bump(var p: Point) -> i32 or Err {
+            act bump(rw p: Point) -> i32 or Err {
                 val local = p.name
                 p.x = p.x + 10
                 p.name = "b"
@@ -90,11 +90,11 @@ class LlvmNonLocalExitTest {
         // mid 被非局部退出展开，没有正常返回，因此它的 var 参数修改不提交。
         val src = """
             struct P {x: i32}
-            act mid(var q: P, f: act() -> unit) -> unit {
+            act mid(rw q: P, f: act() -> unit) -> unit {
                 q.x = 100
                 f()
             }
-            act outer(var p: P) -> i32 {
+            act outer(rw p: P) -> i32 {
                 mid(p, { -> return 5 })
                 return 0
             }
@@ -113,7 +113,7 @@ class LlvmNonLocalExitTest {
         val src = """
             variant Err {boom}
             act run(f: act() -> unit) -> unit { f() }
-            act bump(var n: i32) -> i32 or Err {
+            act bump(rw n: i32) -> i32 or Err {
                 n = n + 10
                 val v = n
                 run({ -> return v })
@@ -133,7 +133,7 @@ class LlvmNonLocalExitTest {
     fun nonLocalUnitReturnCommitsVarWriteback() {
         val src = """
             act run(f: act() -> unit) -> unit { f() }
-            act bump(var n: i32) -> unit {
+            act bump(rw n: i32) -> unit {
                 n = n + 10
                 run({ -> return })
             }

@@ -17,13 +17,13 @@ fun peek(c: Cursor) -> char {
     return c.s[c.i]
 }
 
-fun skip(var c: Cursor) {
+fun skip(rw c: Cursor) {
     while c.i < len(c.s) && c.s[c.i] == \'20 {
         c.i = c.i + 1
     }
 }
 
-fun num(var c: Cursor) -> i32 or LexErr {
+fun num(rw c: Cursor) -> i32 or LexErr {
     skip(c)
     if peek(c) < '0 || peek(c) > '9 {
         fail BadNum
@@ -36,7 +36,7 @@ fun num(var c: Cursor) -> i32 or LexErr {
     return n
 }
 
-fun factor(var c: Cursor) -> i32 or LexErr {
+fun factor(rw c: Cursor) -> i32 or LexErr {
     skip(c)
     if peek(c) == '- {
         c.i = c.i + 1
@@ -56,7 +56,7 @@ fun factor(var c: Cursor) -> i32 or LexErr {
     return num(c) or fail
 }
 
-fun term(var c: Cursor) -> i32 or LexErr {
+fun term(rw c: Cursor) -> i32 or LexErr {
     var v = factor(c) or fail
     while true {
         skip(c)
@@ -79,7 +79,7 @@ fun term(var c: Cursor) -> i32 or LexErr {
     return v
 }
 
-fun expr(var c: Cursor) -> i32 or LexErr {
+fun expr(rw c: Cursor) -> i32 or LexErr {
     var v = term(c) or fail
     while true {
         skip(c)

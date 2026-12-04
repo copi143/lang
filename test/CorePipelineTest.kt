@@ -214,7 +214,7 @@ class CorePipelineTest {
         val core = Compiler().lowerToCore(
             """
             variant Err {bad}
-            fun update(var xs: []i32) -> Result[i32, Err] {
+            fun update(rw xs: []i32) -> Result[i32, Err] {
                 return Result.ok(1)
             }
             act main -> i32 {

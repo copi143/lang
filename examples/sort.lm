@@ -1,4 +1,4 @@
-fun sort(var xs: []i32) {
+fun sort(rw xs: []i32) {
     val n = len(xs)
     for i in 0..n {
         for j in 0..(n - 1) {

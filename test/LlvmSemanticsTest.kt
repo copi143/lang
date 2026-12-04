@@ -125,7 +125,7 @@ class LlvmSemanticsTest {
         runs(
             """
             struct Point { x: i32, y: i32 }
-            fun add(var p: Point, n: i32) {
+            fun add(rw p: Point, n: i32) {
                 p.x = p.x + n
                 p.y = p.y + n
             }
@@ -341,7 +341,7 @@ class LlvmSemanticsTest {
     fun shadowedVarParameterStillWritesBackParameter() {
         runs(
             """
-            act set(var n: i32) -> unit {
+            act set(rw n: i32) -> unit {
                 n = 7
                 if true {
                     val n = 99
@@ -537,7 +537,7 @@ class LlvmSemanticsTest {
             """
             struct Box {s: string}
             variant Err {bad}
-            fun set(var b: Box) -> i32 or Err {
+            fun set(rw b: Box) -> i32 or Err {
                 b.s = "new"
                 fail bad
             }
@@ -595,7 +595,7 @@ class LlvmSemanticsTest {
         val err = assertFailsWith<CompileError> {
             Compiler().emitLlvm(
                 """
-                fun setVar(var n: i32) { n = 99 }
+                fun setVar(rw n: i32) { n = 99 }
                 act main -> i32 {
                     var x: i32 = 42
                     with pin x {

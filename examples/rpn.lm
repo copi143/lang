@@ -7,7 +7,7 @@ variant CalcErr {
     BadExpr,
 }
 
-fun pop(var xs: list.ListI32) -> i32 or CalcErr {
+fun pop(rw xs: list.ListI32) -> i32 or CalcErr {
     if xs.len == 0 {
         fail Empty
     }

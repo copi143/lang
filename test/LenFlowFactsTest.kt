@@ -60,7 +60,7 @@ class LenFlowFactsTest : LumosTest() {
         // (循环体内)看不到首轮迭代的 array(4) 事实——否则第二轮 xs[3] 越界。
         val src = """
             fun nth(xs: []i32) -> i32 { return xs[0] + xs[3] }
-            fun rebind(var xs: []i32, k: i32) -> i32 {
+            fun rebind(rw xs: []i32, k: i32) -> i32 {
                 xs = array(2)
                 return k
             }
@@ -90,7 +90,7 @@ class LenFlowFactsTest : LumosTest() {
         // 实测传播到调用方)——调用后 lenOf[xs] 必须失效。
         val src = """
             fun nth(xs: []i32) -> i32 { return xs[0] + xs[3] }
-            fun rebind(var xs: []i32, k: i32) -> i32 {
+            fun rebind(rw xs: []i32, k: i32) -> i32 {
                 xs = array(2)
                 return k
             }

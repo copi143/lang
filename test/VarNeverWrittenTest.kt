@@ -33,7 +33,7 @@ class VarNeverWrittenTest {
 
     /** 用户场景:var x = foo();var y = x;y.bar() —— x 从未被写,y 经 inout 实参被写。 */
     private val aliasSrc = """
-        fun bump(var n: i32) { n = n + 1 }
+        fun bump(rw n: i32) { n = n + 1 }
         act main() -> i32 {
             var x = 1
             var y = x
@@ -101,7 +101,7 @@ class VarNeverWrittenTest {
     fun inoutArgCountsAsWrite() {
         val ds = diagnosticsOf(
             """
-            fun bump(var n: i32) { n = n + 1 }
+            fun bump(rw n: i32) { n = n + 1 }
             act main() -> i32 {
                 var y = 1
                 bump(y)
