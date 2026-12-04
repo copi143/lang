@@ -802,7 +802,9 @@ void *rt_closure_env(Obj *o) {
  * 键盒:{ int32 kind; int32 width; uint64 payload }(kind:0=bool/1=char/2=int/
  * 3=uint/5=string);string 键的 payload 持字符串引用(等价经 rt_deep_eq)。
  * 表对象:flags = RT_MAP;payload = { int32 value_is_obj; int32 count;
- * int32 capacity; int32 pad; { Obj* key; uint64 v[2]; } entries[capacity] }。
+ * int32 capacity; int32 value_bytes; { Obj* key; uint64 v[2]; } entries[capacity] }。
+ * (扩容必须原样搬 value_bytes——清零会让 rt_map_eq 的 memcmp 长度变 0,
+ *  同 count 的异值表被判相等。)
  * 值槽 16 字节(容纳 i128;对象值槽存 Obj*)。set 前必须 rt_map_cow。
  */
 #define MAP_KIND_BOOL 0
@@ -995,7 +997,9 @@ static Obj *map_grow(Obj *m) {
     int32_t zero = 0;
     memcpy(n->payload + 4, &zero, 4);
     memcpy(n->payload + 8, &new_cap, 4);
-    memset(n->payload + 12, 0, 4);
+    // value_bytes 原样搬运(清零 → rt_map_eq  memcmp 0 字节 → 同 count
+    // 的异值表被判相等;实测 7 键 map 扩容后 == 返回 1)。
+    memcpy(n->payload + 12, m->payload + 12, 4);
     for (int32_t i = 0; i < new_cap; i++) map_entry_set_key(n, i, 0);
     int32_t value_is_obj = map_value_is_obj(m);
     int32_t inserted = 0;
@@ -1020,8 +1024,11 @@ static Obj *map_grow(Obj *m) {
         inserted++;
     }
     map_set_count(n, inserted);
+    // 旧表释放(其键/对象值引用在上面已 retain);rt_alloc 的 rc 已是 1,
+    // 调用方(slot)恰好接管这一份引用——不再 retain(多 retain 一个都
+    // 没有对应 release,每次扩容净漏一张表;实测 40 键循环写 alloc 7 /
+    // free 4,三次扩容各漏一张)。
     rt_release(m);
-    rt_retain(n);
     return n;
 }
 

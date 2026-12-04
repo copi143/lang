@@ -1,6 +1,9 @@
 package lumos
 
+import lumos.entry.Compiler
+import lumos.shared.fs.TempDirs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
  * Map[K, V]:值语义 COW 哈希表。
@@ -152,5 +155,80 @@ class MapTest : LumosTest() {
             return 0
         }
     """ expect "1560\n"
-}
+    }
+
+    @Test
+    fun mapGrowthKeepsValueBytesForEquality() {
+        // 扩容路径的 value_bytes 回归(静默错答案):map_grow 曾把 payload+12
+        // (value_bytes) memset 成 0,rt_map_eq 的 memcmp 长度随之变 0——
+        // 同 count 的异值表被判相等(实测 7 键两图 a == b 返回 1;不扩容
+        // 的 2 键对照正确返回 0)。修复:扩容原样搬运 value_bytes。
+        this run """
+            act main -> i32 {
+                var a = #[1: 1]
+                a[2] = 2
+                a[3] = 3
+                a[4] = 4
+                a[5] = 5
+                a[6] = 6
+                a[7] = 7
+                var c = #[1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7]
+                var b = #[1: 111, 2: 222, 3: 333, 4: 444, 5: 555, 6: 666, 7: 777]
+                print(if a == b { 1 } else { 0 })
+                print(if a == c { 1 } else { 0 })
+                print(if a == a { 1 } else { 0 })
+                return 0
+            }
+        """ expect "0\n1\n1\n"
+    }
+
+    @Test
+    fun mapGrowthDoesNotLeakTables() {
+        // 扩容路径的 rc 回归(每次扩容净漏一张表):map_grow 尾部在 rt_alloc
+        // (rc 已为 1)之后又 rt_retain(n)——调用方(slot)只接管一份引用,
+        // 多出的 retain 永无对应 release,表卡在 rc=1 泄漏(实测 40 键循环
+        // 写 alloc 7 / free 4,三次扩容各漏一张)。修复:删掉重复 retain。
+        // ulimit -v 锁总量:25 万轮 × 每轮 3 次扩容 ≈ 6.9 亿吨级字节,
+        // 修复前必 OOM(abort),修复后平坦。崩显著 abort,runProc 而非 JIT。
+        val src = """
+            act main -> i32 {
+                var acc = 0
+                var round = 0
+                while round < 250000 {
+                    var m = #[0: 0]
+                    var i = 1
+                    while i < 40 { m[i] = i ; i = i + 1 }
+                    acc = acc + (m[39] or 0)
+                    round = round + 1
+                }
+                print(acc)
+                return 0
+            }
+        """.trimIndent()
+        val dir = TempDirs.create("map-leak-")
+        try {
+            val irFile = dir.resolve("out.ll")
+            irFile.toFile().writeText(Compiler().emitLlvm(src, "test.lm"))
+            val bin = dir.resolve("out")
+            val clangLog = dir.resolve("clang.log")
+            val clang = ProcessBuilder(
+                listOf("clang", "-std=c11", "-O0", "-Wno-override-module",
+                    "-o", bin.toString(), irFile.toString()) +
+                    LlvmTestSupport.linkObjects.map { it.toString() },
+            ).redirectErrorStream(true).redirectOutput(clangLog.toFile()).start()
+            check(clang.waitFor(120, java.util.concurrent.TimeUnit.SECONDS)) { "clang 超时" }
+            check(clang.exitValue() == 0) { "clang failed:\n${clangLog.toFile().readText()}" }
+            val runLog = dir.resolve("run.log")
+            // bash -c 'ulimit -v …; exec "$0"' bin:$0 = 二进制路径。
+            val run = ProcessBuilder(
+                listOf("bash", "-c", "ulimit -v 300000; exec \"$0\"", bin.toString()),
+            ).redirectErrorStream(true).redirectOutput(runLog.toFile()).start()
+            check(run.waitFor(120, java.util.concurrent.TimeUnit.SECONDS)) { "程序超时(死循环?)" }
+            val out = runLog.toFile().readText()
+            check(run.exitValue() == 0) { "map 扩容表泄漏?(exit ${run.exitValue()}):\n$out" }
+            assertEquals("9750000\n", out)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
 }
