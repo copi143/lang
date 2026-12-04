@@ -27,29 +27,25 @@ internal fun CoreOwnership.analyzeLastUse() {
 
 // ----- 第一遍：前向解析名字到 id -----
 
-internal fun CoreOwnership.luDefine(name: String): Int {
-    val id = nextId++
-    luScopes.define(name, id)
-    return id
-}
-
 internal fun CoreOwnership.luResolveFun(coreFun: CoreFunction) {
-    luScopes.clear()
-    luScopes.push()
-    for (p in coreFun.params) luDefine(p.name)
+    // id 来自 SlotResolve(管线位:Versionize 之后、本 pass 之前):本遍只把
+    // 身份收进 LastUse 的侧表,不再自建作用域栈——同一套词法解析只写一份
+    // (旧实现与 SlotResolve 各写一遍,影子绑定/捕获/mark 的规则各自演化)。
+    // 注意:SlotResolve 的 id 是**每函数**从 0 分配(旧实现的计数器跨函数
+    // 递增,全局唯一)——值键状态(localIds)因此必须按函数重置,否则函数 A
+    // 的 bind id 0 会撞上函数 B 的 param id 0(param 使用点被误判本地绑定
+    // → move 位 → core-local-move 违宪)。
+    localIds.clear()
     luResolveBlock(coreFun.body)
-    luScopes.pop()
 }
 
 internal fun CoreOwnership.luResolveBlock(block: CoreBlock) {
-    luScopes.push()
     for (stmt in block.stmts) luResolveStmt(stmt)
-    luScopes.pop()
 }
 
 internal fun CoreOwnership.luResolveLValue(lv: CoreLValue) {
     when (lv) {
-        is CoreNameLValue -> luLookup(lv.name)?.let { lvIds[lv] = it }
+        is CoreNameLValue -> lv.slotId?.let { lvIds[lv] = it }
         is CoreFieldLValue -> luResolveLValue(lv.receiver)
         is CoreIndexLValue -> {
             luResolveLValue(lv.receiver)
@@ -64,7 +60,11 @@ internal fun CoreOwnership.luResolveStmt(stmt: CoreStmt) {
     when (stmt) {
         is CoreBindStmt -> {
             luResolveExpr(stmt.value)
-            bindIds[stmt] = luDefine(stmt.name).also { if (stmt.owned) localIds += it }
+            // SlotResolve 的身份;borrowed(match 载荷)绑定不参与释放。
+            stmt.slotId?.let { id ->
+                bindIds[stmt] = id
+                if (stmt.owned) localIds += id
+            }
         }
 
         is CoreAssignStmt -> {
@@ -87,10 +87,8 @@ internal fun CoreOwnership.luResolveStmt(stmt: CoreStmt) {
         is CoreForStmt -> {
             luResolveExpr(stmt.start)
             stmt.end?.let { luResolveExpr(it) }
-            luScopes.push()
-            forIds[stmt] = luDefine(stmt.name)
+            forIds[stmt] = stmt.loopVarSlotId
             luResolveBlock(stmt.body)
-            luScopes.pop()
         }
 
         is CoreExitStmt -> stmt.value?.let { luResolveExpr(it) }
@@ -107,7 +105,7 @@ internal fun CoreOwnership.luRecordUse(id: Int) {
 internal fun CoreOwnership.luResolveExpr(e: CoreExpr) {
     when (e) {
         is CoreMapLit -> e.entries.forEach { luResolveExpr(it.first); luResolveExpr(it.second) }
-        is CoreNameExpr -> luLookup(e.name)?.let { id ->
+        is CoreNameExpr -> e.slotId?.let { id ->
             useIds[e] = id
             luRecordUse(id)
         }
@@ -143,7 +141,7 @@ internal fun CoreOwnership.luResolveExpr(e: CoreExpr) {
         is CoreArrayLit -> e.elements.forEach { luResolveExpr(it) }
         is CoreCallExpr -> {
             when (val c = e.callee) {
-                is CoreNameExpr -> luLookup(c.name)?.let { id ->
+                is CoreNameExpr -> c.slotId?.let { id ->
                     useIds[c] = id
                     luRecordUse(id)
                 }
@@ -162,38 +160,31 @@ internal fun CoreOwnership.luResolveExpr(e: CoreExpr) {
 
         is CoreBlockExpr -> luResolveBlock(e.block)
         is CoreMatchExpr -> {
+            // LowerMatch 之后不该有 match;防御性分支保持形态可解(模式名由
+            // SlotResolve 分配身份,见其 resolveExpr 的 match 处理)。
             luResolveExpr(e.scrutinee)
             for (arm in e.arms) {
-                luScopes.push()
-                val pat = arm.pattern
-                if (pat is Pattern.Result && pat.inner is Pattern.Name) luDefine(pat.inner.name)
-                if (pat is Pattern.Name) {
-                    luDefine(pat.name)
-                    (pat.inner as? Pattern.Name)?.let { luDefine(it.name) }
-                }
                 arm.guard?.let { luResolveExpr(it) }
                 luResolveExpr(arm.result)
-                luScopes.pop()
             }
         }
 
         is CoreCatchExpr -> error("CoreOwnership LastUse: CoreCatchExpr 应已由 LowerCatch 下降")
         is CoreFailExpr -> error("CoreOwnership LastUse: CoreFailExpr 应已由 LowerCatch 下降")
         is CoreLambdaExpr -> {
+            // 形参/捕获身份由 SlotResolve 解析(lambdaParamSlotIds/CoreCapture
+            // .slotId——捕获解析到**外层**绑定,体内引用同 id)。使用点记录
+            // 发生在 luResolveExpr 的名字分支(与旧实现的词法查找同效),
+            // 不在此处全量预登记(预登记会把未引用的形参/捕获也算成使用)。
             val uses = mutableListOf<Int>()
             lambdaUseStack.addLast(uses)
-            luScopes.push()
-            for ((name, _) in e.params) luDefine(name)
             luResolveBlock(e.body)
             e.tailExpr?.let { luResolveExpr(it) }
-            luScopes.pop()
             lambdaUseStack.removeLast()
             lambdaUses[e] = uses
         }
     }
 }
-
-internal fun CoreOwnership.luLookup(name: String): Int? = luScopes.lookup(name)
 
 // ----- 第二遍：后向活性 -----
 

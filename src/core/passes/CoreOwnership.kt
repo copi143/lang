@@ -115,8 +115,6 @@ class CoreOwnership(internal val program: CoreProgram) {
     internal val localIds = mutableSetOf<Int>()
     internal val lambdaUses = IdentityHashMap<CoreLambdaExpr, List<Int>>()
     internal val lambdaUseStack = ArrayDeque<MutableList<Int>>()
-    internal val luScopes = CoreScopes<Int>()
-    internal var nextId = 0
     internal val live = mutableSetOf<Int>()
 
     /**
