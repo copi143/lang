@@ -817,10 +817,13 @@ private class RegionEscapeCheck(
 
 
 
-    /** 分配类构造:堆对象产物(record/变体/数组字面量/分配类内建调用)。
-     *  字符串 + 运算符(Str 操作数的 Add)同属分配类——rt 层 str_cat 的
-     *  新鲜堆对象(与 concat 内建同性质;运算符形态不走内建调用节点,
-     *  曾因漏识别让 region 字符串经赋值逃逸而未被点名)。 */
+    /** 分配类构造(L3 region 逃逸判定口径):**全部**堆对象产物(record/数组
+     *  字面量/Map 字面量/变体/分配类内建调用)。字符串 `+` 运算符(Str 操作数
+     *  的 Add)同属分配类——rt 层 str_cat 的新鲜堆对象(与 concat 内建同性
+     *  质;运算符形态不走内建调用节点,曾因漏识别让 region 字符串经赋值逃逸
+     *  而被未点名)。与 L2 的 isAllocatingCtor(verifyNoHeap 内,**故意**只认
+     *  结构/变体构造——数组/字符串另有栈化通道)范围不同,合并前先读两边
+     *  的口径注释,别"去重"成错的。 */
     private fun isAllocatingCtor(value: CoreExpr): Boolean = when (value) {
         is CoreNewExpr -> value.type !is SemaType.FfiStruct
         is CoreArrayLit -> true
@@ -905,6 +908,9 @@ private class RegionEscapeCheck(
         }
 
         object : CoreWalk() {
+            // L2 口径(与 RegionModel 的 L3 全量分配类判定**故意**不同):
+            // 只有结构/变体构造进"无法栈化"——数组/字符串有栈化通道,其余
+            // 分配类(数组字面量/Map/str_cat 族)不在此判定内。
             private fun isAllocatingCtor(value: CoreExpr): Boolean = when (value) {
                 is CoreNewExpr -> value.type !is SemaType.FfiStruct
                 is CoreCallExpr -> (value.callee as? CoreNameExpr)?.symbol is VariantSymbol

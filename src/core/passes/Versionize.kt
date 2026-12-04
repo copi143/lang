@@ -171,14 +171,7 @@ class Versionize(private val program: CoreProgram) {
             // 原样保留 → 副本并入 program 后帧 id 重复(ICE);NL 连线也按
             // frameId 索引,remap 牵连大——v1 排除(与 flat 的"函数体无
             // lambda"同纪律,常量版本不拷体不受影响)。
-            var hasLambda = false
-            object : CoreWalk() {
-                override fun walkExpr(expr: CoreExpr) {
-                    if (expr is CoreLambdaExpr) hasLambda = true
-                    super.walkExpr(expr)
-                }
-            }.walkBlock(fn.body)
-            if (hasLambda) continue
+            if (fn.containsLambda()) continue
             // 参数位 → 该位的 LEN_CONST 实参(值 k 去重、预算上限)。
             val lenConstCalls = mutableListOf<Triple<CoreCallExpr, Int, BigInteger>>()
             for (caller in program.functions) {
@@ -369,14 +362,7 @@ class Versionize(private val program: CoreProgram) {
         // @mem(region)(L3):体内分配走 region,版本化 v1 不叠加(与 memStack 同理)。
         if (fn.memRegion) return emptyList()
         // lambda 体(NL/捕获)v1 排除。
-        var hasLambda = false
-        object : CoreWalk() {
-            override fun walkExpr(expr: CoreExpr) {
-                if (expr is CoreLambdaExpr) hasLambda = true
-                super.walkExpr(expr)
-            }
-        }.walkBlock(fn.body)
-        if (hasLambda) return emptyList()
+        if (fn.containsLambda()) return emptyList()
 
         // 全 Val(拆字段后无写回通道)。
         if (fn.params.any { it.kind != BindKind.Val }) return emptyList()
