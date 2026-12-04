@@ -26,8 +26,20 @@ data class PtrType(val inner: TypeAst, override val span: Span) : TypeAst
 /** 身份盒类型 mut[T]。 */
 data class MutType(val inner: TypeAst, override val span: Span) : TypeAst
 
-/** 元组类型 (T1, T2, ...):匿名位置 struct 的糖(arity >= 2)。 */
-data class TupleType(val args: List<TypeAst>, override val span: Span) : TypeAst
+/** 元组类型字段:label 为 null 表示匿名位置,非 null 表示命名字段。 */
+data class TupleTypeField(val label: String?, val type: TypeAst)
+
+/** 元组类型 (T1, T2, ...) / (x: T1, y: T2, ...):匿名位置 struct 的糖(arity >= 2)。 */
+data class TupleType(
+    val fields: List<TupleTypeField>,
+    override val span: Span,
+) : TypeAst
+
+/** 位置类型列表(向后兼容,匿名元组用)。 */
+internal fun TupleType.args(): List<TypeAst> = fields.map { it.type }
+
+/** 字段列表(label + 类型)。 */
+internal fun TupleType.fieldList(): List<TupleTypeField> = fields
 
 data class SliceType(val inner: TypeAst, override val span: Span) : TypeAst
 

@@ -606,7 +606,7 @@ internal fun lvalueAsExpr(lv: LValue): StandardExpr = when (lv) {
     is FieldLValue -> FieldExpr(lvalueAsExpr(lv.receiver), lv.field, lv.span)
     is IndexLValue -> IndexExpr(lvalueAsExpr(lv.receiver), lv.index, lv.span)
     is DerefLValue -> DerefExpr(lv.expr, lv.span)
-    is TupleLValue -> TupleExpr(null, lv.targets.map { lvalueAsExpr(it) }, lv.span)
+    is TupleLValue -> TupleExpr(null, lv.targets.map { TupleFieldExpr(null, lvalueAsExpr(it)) }, lv.span)
 }
 
 /** 目标链上的下标表达式全部纯(无调用):复合赋值读/写各求值一次的防双求值门。 */

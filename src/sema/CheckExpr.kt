@@ -304,7 +304,7 @@ internal fun Check.unaryMinus(expr: UnaryMinus, expected: SemaType?): SemaType {
         val elems = Tuples.elements((t as SemaType.Struct).name) ?: return SemaType.Error
         val tup = TupleExpr(
             null,
-            elems.indices.map { i -> UnaryMinus(FieldExpr(expr.inner, "$i", expr.span), expr.span) },
+            elems.indices.map { i -> TupleFieldExpr(null, UnaryMinus(FieldExpr(expr.inner, "v$i", expr.span), expr.span)) },
             expr.span,
         )
         return expr(tup).also { expr.type = it }
@@ -349,37 +349,37 @@ internal fun Check.warnRedundantParen(expr: GroupExpr) {
     }
 }
 
-/** 元组构造 (e1, ..., eN):元素即字段边界(伪整型按梯子凝固),合成匿名 struct。 */
+/** 元组构造 (e1, ..., eN) / (x: e1, y: e2, ...):元素即字段边界(伪整型按梯子凝固),合成匿名/命名 struct。 */
 internal fun Check.tupleExpr(expr: TupleExpr, expected: SemaType?): SemaType {
-    val elemTys = expr.elements.map { el ->
-        var t = expr(el)
+    val fields = expr.elements.map { fe ->
+        var t = expr(fe.expr)
         if (t is SemaType.PseudoInt) {
-            t = settlePseudo(t) { target -> materializeExpr(el, target) }
-            el.type = t
+            t = settlePseudo(t) { target -> materializeExpr(fe.expr, target) }
+            fe.expr.type = t
         }
-        t
+        Tuples.TupleField(fe.label, t)
     }
-    if (elemTys.any { it is SemaType.Or }) {
+    if (fields.any { it.type is SemaType.Or }) {
         diagnostics.error(Category.Type, expr.span, "元组元素暂不支持 T or E")
         return SemaType.Error
     }
     expected?.let { e ->
         if (e is SemaType.Struct && Tuples.isTupleName(e.name)) {
-            expect(expr.span, e, SemaType.Struct(tupleStruct(elemTys, expr.span)))
+            expect(expr.span, e, SemaType.Struct(tupleStruct(fields, expr.span)))
         }
     }
-    expr.typeName = tupleStruct(elemTys, expr.span)
+    expr.typeName = tupleStruct(fields, expr.span)
     return SemaType.Struct(expr.typeName!!)
 }
 
 /** 取得(必要时合成)元组 struct:登记符号与注入声明(与泛型实例化同通道)。 */
-internal fun Check.tupleStruct(elemTys: List<SemaType>, span: Span): String {
-    val mangled = Tuples.name(elemTys)
+internal fun Check.tupleStruct(fields: List<Tuples.TupleField>, span: Span): String {
+    val mangled = Tuples.name(fields)
     if (mangled !in structs) {
-        val decl = Tuples.decl(mangled, elemTys, span)
+        val decl = Tuples.decl(mangled, fields, span)
         structInstantiations[mangled] = decl
         structs[mangled] = lumos.ast.StructSymbol(mangled, decl.fields).also { it.declSpan = span }
-        Tuples.register(mangled, elemTys)
+        Tuples.register(mangled, fields)
     }
     return mangled
 }
@@ -410,9 +410,10 @@ internal fun Check.liftTupleBinary(
         return SemaType.Error
     }
     val elements = (0 until n).map { i ->
-        val li: StandardExpr = if (lt) FieldExpr(l, "$i", expr.span) else l
-        val ri: StandardExpr = if (rt) FieldExpr(r, "$i", expr.span) else r
-        BinaryExpr(expr.op, li, ri, expr.span)
+        val li: StandardExpr = if (lt) FieldExpr(l, "v$i", expr.span) else l
+        val ri: StandardExpr = if (rt) FieldExpr(r, "v$i", expr.span) else r
+        val be = BinaryExpr(expr.op, li, ri, expr.span)
+        TupleFieldExpr(null, be)
     }
     val tup = TupleExpr(null, elements, expr.span)
     val t = expr(tup)

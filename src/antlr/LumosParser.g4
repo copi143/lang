@@ -135,8 +135,9 @@ typePrimary
     | LPAREN type RPAREN
     ;
 
-// 元组类型 (T1, T2, ...):arity >= 2;(T) 是 ParenType ≡ T,一元元组不存在。
-tupleType: LPAREN type (COMMA type)+ RPAREN;
+// 元组类型 (T1, T2, ...) / (x: T1, y: T2, ...):arity >= 2;(T) 是 ParenType ≡ T,一元元组不存在。
+// 混合写法(部分匿名部分命名)由构建器点名拒绝。
+tupleType: LPAREN (NAME COLON)? type (COMMA (NAME COLON)? type)+ RPAREN;
 
 funType: FUN funParamList (ARROW type)?;
 actType: ACT funParamList (ARROW type)?;
@@ -307,7 +308,7 @@ lambdaExpr: LBRACE lambdaParams? ARROW lambdaBody RBRACE
     ;
 
 // 元组表达式 (e1, e2, ...):arity >= 2;(e) 仍是括号分组。
-tupleExpr: LPAREN expr (COMMA expr)+ RPAREN;
+tupleExpr: LPAREN (NAME COLON)? expr (COMMA (NAME COLON)? expr)+ RPAREN;
 
 lambdaParams: (lambdaParam | COMMA | nl)*;
 lambdaParam: NAME COLON type;

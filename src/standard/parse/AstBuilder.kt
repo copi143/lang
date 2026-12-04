@@ -521,7 +521,20 @@ class AstBuilder {
         }
         if (ctx.funType() != null) return funType(ctx.funType())
         if (ctx.actType() != null) return actType(ctx.actType())
-        if (ctx.tupleType() != null) return lumos.ast.TupleType(ctx.tupleType().type().map { type(it) }, span(ctx))
+        if (ctx.tupleType() != null) {
+            val ttc = ctx.tupleType()
+            val types = ttc.type().map { type(it) }
+            val names = ttc.NAME().map { it.text }
+            // 拒绝混合写法(部分匿名部分命名)
+            if (names.size != 0 && names.size != types.size) {
+                throw IllegalArgumentException("元组类型不能混合匿名与命名字段:请统一使用 (T1, T2, ...) 或 (x: T1, y: T2, ...)")
+            }
+            val fields = types.mapIndexed { i, t ->
+                val label = if (i < names.size) names[i] else null
+                lumos.ast.TupleTypeField(label, t)
+            }
+            return lumos.ast.TupleType(fields, span(ctx))
+        }
         if (ctx.MUT() != null) return lumos.ast.MutType(type(ctx.type(0)), span(ctx))
         if (ctx.qualifiedName() != null) {
             val args = ctx.type().map { type(it) }
@@ -673,11 +686,20 @@ class AstBuilder {
             span(ctx.PP().symbol),
         )
 
-        ctx.tupleExpr() != null -> TupleExpr(
-            null,
-            ctx.tupleExpr().expr().map { expr(it) },
-            span(ctx),
-        )
+        ctx.tupleExpr() != null -> {
+            val tec = ctx.tupleExpr()
+            val exprs = tec.expr().map { expr(it) }
+            val names = tec.NAME().map { it.text }
+            // 拒绝混合写法(部分匿名部分命名)
+            if (names.size != 0 && names.size != exprs.size) {
+                return UnsupportedExpr("元组构造不能混合匿名与命名字段:请统一使用 (e1, e2, ...) 或 (x: e1, y: e2, ...)", span(ctx))
+            }
+            val fields = exprs.mapIndexed { i, e ->
+                val label = if (i < names.size) names[i] else null
+                lumos.standard.ast.TupleFieldExpr(label, e)
+            }
+            TupleExpr(null, fields, span(ctx))
+        }
 
         ctx.MUT() != null -> MutNewExpr(expr(ctx.expr()), span(ctx))
 

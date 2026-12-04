@@ -171,4 +171,66 @@ class TupleTest : LumosTest() {
         return 0
     }
     """ expect "3\n5\n"
+
+    @Test
+    // 匿名元组可用 v$i 点号访问(无需词法改动)。
+    fun anonTupleVFieldAccess() = this run """
+    act main() -> i32 {
+        val t = (10, 20)
+        print(t.v0 * 100 + t.v1)
+        var u = (3, 4)
+        u.v0 = 100
+        print(u.v0 * 100 + u.v1)
+        return 0
+    }
+    """ expect "1020\n10004\n"
+
+    @Test
+    // 命名元组构造与点号访问。
+    fun namedTupleFieldAccess() = this run """
+    act main() -> i32 {
+        val p = (x: 10, y: 20)
+        print(p.x * 100 + p.y)
+        var q = (a: 1, b: 2)
+        q.a = 100
+        print(q.a * 100 + q.b)
+        return 0
+    }
+    """ expect "1020\n10002\n"
+
+    @Test
+    // 命名元组顺序无关:(x:i32, y:i32) 与 (y:i32, x:i32) 同一类型,直接兼容。
+    fun namedTupleOrderIndependent() = this run """
+    fun takeXY(p: (x: i32, y: i32)) -> i32 = p.x + p.y
+    fun takeYX(p: (y: i32, x: i32)) -> i32 = p.x + p.y
+    act main() -> i32 {
+        val a = (x: 1, y: 2)
+        val b = (y: 3, x: 4)
+        print(takeXY(a))
+        print(takeYX(b))
+        // 顺序调换的命名元组可直接互相赋值。
+        val c: (y: i32, x: i32) = a
+        print(c.x + c.y)
+        return 0
+    }
+    """ expect "3\n7\n3\n"
+
+    @Test
+    // 命名元组解构(位置解构,与匿名元组一致)。
+    fun namedTupleDestructure() = this run """
+    act main() -> i32 {
+        val (a, b) = (x: 10, y: 20)
+        print(a * 100 + b)
+        val (c, d) = (x: 30, y: 40)
+        print(c * 100 + d)
+        return 0
+    }
+    """ expect "1020\n3040\n"
+
+    @Test
+    // 混合写法(部分匿名部分命名)被拒绝。
+    fun mixedTupleRejected() {
+        this run "act main() -> i32 {\n    val t = (i32, x: i32)\n    return 0\n}" compile "不能混合匿名与命名字段"
+        this run "act main() -> i32 {\n    val t = (x: i32, i32)\n    return 0\n}" compile "不能混合匿名与命名字段"
+    }
 }

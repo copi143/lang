@@ -54,15 +54,18 @@ internal fun isMapValueSema(t: SemaType): Boolean = when (t) {
 
 internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): SemaType = when (ast) {
     is TupleType -> {
-        val elems = ast.args.map { resolveType(it) }
-        if (elems.any { it is SemaType.Or }) {
+        val fields = ast.fields.map { f ->
+            val t = resolveType(f.type)
+            Tuples.TupleField(f.label, t)
+        }
+        if (fields.any { it.type is SemaType.Or }) {
             diagnostics.error(Category.Type, ast.span, "元组元素暂不支持 T or E")
             SemaType.Error
-        } else if (elems.any { it == SemaType.Unit || it == SemaType.Never }) {
+        } else if (fields.any { it.type == SemaType.Unit || it.type == SemaType.Never }) {
             diagnostics.error(Category.Type, ast.span, "元组元素不能是 unit/never(零大小槽位 v1 未开放)")
             SemaType.Error
         } else {
-            SemaType.Struct(tupleStruct(elems, ast.span))
+            SemaType.Struct(tupleStruct(fields, ast.span))
         }
     }
 

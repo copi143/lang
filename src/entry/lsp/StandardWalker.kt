@@ -40,7 +40,7 @@ internal abstract class StandardWalker {
             type(t.ret)
         }
 
-        is lumos.ast.TupleType -> t.args.forEach(::type)
+        is lumos.ast.TupleType -> t.fields.map { it.type }.forEach(::type)
         is lumos.ast.MutType -> type(t.inner)
         else -> {}
     }
@@ -133,7 +133,7 @@ internal abstract class StandardWalker {
 
         is DerefExpr -> expr(se.receiver)
 
-        is TupleExpr -> se.elements.forEach(::expr)
+        is TupleExpr -> se.elements.map { it.expr }.forEach(::expr)
 
         is CallExpr -> {
             expr(se.callee)

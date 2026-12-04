@@ -154,7 +154,8 @@ class Desugar(
                 stmt.span,
             )
             val fieldBinds = stmt.names.flatMapIndexed { i, pos ->
-                destructureBinds(pos, CoreFieldExpr(tupRef, "$i", elems.getOrElse(i) { SemaType.Error }, stmt.span), elems.getOrElse(i) { SemaType.Error })
+                val fieldName = lumos.sema.Tuples.fields(tupName)?.getOrElse(i) { null }?.label ?: "v$i"
+                destructureBinds(pos, CoreFieldExpr(tupRef, fieldName, elems.getOrElse(i) { SemaType.Error }, stmt.span), elems.getOrElse(i) { SemaType.Error })
             }
             listOf(tupBind) + fieldBinds
         } else {
@@ -181,6 +182,7 @@ class Desugar(
                 stmt.span,
             )
             val writes = tup.targets.mapIndexed { i, t ->
+                val fieldName = lumos.sema.Tuples.fields(vt.name)?.getOrElse(i) { null }?.label ?: "v$i"
                 CoreAssignStmt(
                     lvalue(t, functionFrame, lambdaFrame),
                     CoreFieldExpr(
@@ -191,7 +193,7 @@ class Desugar(
                             false,
                             stmt.span,
                         ),
-                        "$i",
+                        fieldName,
                         elems.getOrElse(i) { SemaType.Error },
                         stmt.span,
                     ),
@@ -293,7 +295,7 @@ class Desugar(
         is Pattern.Tuple -> {
             val elems = (ty as? SemaType.Struct)?.name?.let { lumos.sema.Tuples.elements(it) } ?: emptyList()
             pat.elements.flatMapIndexed { i, sub ->
-                destructureBinds(sub, CoreFieldExpr(value, "$i", elems.getOrElse(i) { SemaType.Error }, sub.span), elems.getOrElse(i) { SemaType.Error })
+                destructureBinds(sub, CoreFieldExpr(value, "v$i", elems.getOrElse(i) { SemaType.Error }, sub.span), elems.getOrElse(i) { SemaType.Error })
             }
         }
 
@@ -329,7 +331,7 @@ class Desugar(
     ): CoreExpr = when (expr) {
         is TupleExpr -> CoreNewExpr(
             expr.typeName ?: error("Desugar: 元组构造缺少合成名"),
-            expr.elements.mapIndexed { i, e -> "$i" to expr(e, functionFrame, lambdaFrame) },
+            expr.elements.mapIndexed { i, e -> (e.label ?: "v$i") to expr(e.expr, functionFrame, lambdaFrame) },
             expr.type,
             expr.span,
         )
@@ -372,9 +374,9 @@ class Desugar(
             CoreNewExpr(
                 name,
                 elems.indices.map { i ->
-                    val li = if (lIsTup) CoreFieldExpr(lCore, "$i", elems[i], expr.span) else lCore
-                    val ri = if (rIsTup) CoreFieldExpr(rCore, "$i", elems[i], expr.span) else rCore
-                    "$i" to CoreBinaryExpr(expr.op, li, ri, elems[i], expr.span)
+                    val li = if (lIsTup) CoreFieldExpr(lCore, "v$i", elems[i], expr.span) else lCore
+                    val ri = if (rIsTup) CoreFieldExpr(rCore, "v$i", elems[i], expr.span) else rCore
+                    "v$i" to CoreBinaryExpr(expr.op, li, ri, elems[i], expr.span)
                 },
                 expr.type,
                 expr.span,
@@ -395,7 +397,7 @@ class Desugar(
             CoreNewExpr(
                 (expr.type as SemaType.Struct).name,
                 elems.indices.map { i ->
-                    "$i" to CoreUnaryMinus(CoreFieldExpr(inner, "$i", elems[i], expr.span), elems[i], expr.span)
+                    "v$i" to CoreUnaryMinus(CoreFieldExpr(inner, "v$i", elems[i], expr.span), elems[i], expr.span)
                 },
                 expr.type,
                 expr.span,

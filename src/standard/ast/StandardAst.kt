@@ -215,12 +215,21 @@ data class MapLit(
     override val span: Span,
 ) : StandardExpr()
 
-/** 元组构造 (e1, e2, ...):Check 回填合成 struct 名([typeName])。 */
+/** 元组构造字段:label 为 null 表示匿名位置,非 null 表示命名字段。 */
+data class TupleFieldExpr(val label: String?, val expr: StandardExpr)
+
+/** 元组构造 (e1, e2, ...) / (x: e1, y: e2, ...):Check 回填合成 struct 名([typeName])。 */
 data class TupleExpr(
     var typeName: String?,
-    val elements: List<StandardExpr>,
+    val elements: List<TupleFieldExpr>,
     override val span: Span,
 ) : StandardExpr()
+
+/** 位置表达式列表(向后兼容,匿名元组用)。 */
+internal fun TupleExpr.args(): List<StandardExpr> = elements.map { it.expr }
+
+/** 带标签的字段列表。 */
+internal fun TupleExpr.fieldList(): List<TupleFieldExpr> = elements
 
 data class CallExpr(
     /** 泛型调用在 Check 重写为裸名字(单态化通道解析);UFCS 合并实参也在此写回。 */
