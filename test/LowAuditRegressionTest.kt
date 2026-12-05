@@ -13,7 +13,7 @@ class LowAuditRegressionTest {
             val dir = TempDirs.create("audit")
             try {
                 File(dir.toFile(), "o.ll").writeText(ir)
-                File(dir.toFile(), "rt.c").writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
+                val rtSrcs = LlvmTestSupport.writeRtSources(dir)
                 val p = ProcessBuilder(
                     "clang",
                     "-std=c11",
@@ -22,7 +22,7 @@ class LowAuditRegressionTest {
                     "-o",
                     "${dir.toFile().absolutePath}/o",
                     "${dir.toFile().absolutePath}/o.ll",
-                    "${dir.toFile().absolutePath}/rt.c",
+                    *rtSrcs.map { it.toString() }.toTypedArray(),
                 ).redirectErrorStream(true).start()
                 check(p.waitFor() == 0) { "clang: ${p.inputStream.readBytes().decodeToString().take(200)}" }
                 val pb = ProcessBuilder("${dir.toFile().absolutePath}/o").redirectErrorStream(true)

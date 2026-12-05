@@ -1,6 +1,7 @@
 #include <stddef.h> /* offsetof */
 #include <stdio.h>
-#include <stdlib.h>
+#include <stdlib.h> /* abort(die);步 3 随 lm_panic 移除 */
+#include "lm_alloc.h"
 #include <stdint.h>
 #include <string.h>
 #include <errno.h>
@@ -95,7 +96,7 @@ static Obj *rt_region_obj_alloc(Region *r, int32_t type_id, int32_t payload_size
     RegionChunk *c = r->head;
     if (c->used + need > c->cap) {
         size_t cap = need > RT_REGION_CHUNK ? need : RT_REGION_CHUNK;
-        RegionChunk *nc = malloc(sizeof(RegionChunk) + cap);
+        RegionChunk *nc = lm_alloc(sizeof(RegionChunk) + cap);
         if (!nc) die("oom");
         nc->next = c; nc->used = 0; nc->cap = cap;
         r->head = nc; c = nc;
@@ -114,7 +115,7 @@ static Obj *rt_region_obj_alloc(Region *r, int32_t type_id, int32_t payload_size
 }
 
 Region *rt_region_new(void) {
-    Region *r = malloc(sizeof(Region));
+    Region *r = lm_alloc(sizeof(Region));
     if (!r) die("oom");
     if (rt_chunk_pool) {
         r->head = rt_chunk_pool;
@@ -123,7 +124,7 @@ Region *rt_region_new(void) {
         r->head->used = 0;
         r->head->next = NULL;
     } else {
-        r->head = malloc(sizeof(RegionChunk) + RT_REGION_CHUNK);
+        r->head = lm_alloc(sizeof(RegionChunk) + RT_REGION_CHUNK);
         if (!r->head) die("oom");
         r->head->used = 0; r->head->cap = RT_REGION_CHUNK; r->head->next = NULL;
     }
@@ -145,11 +146,11 @@ void rt_region_free(Region *r) {
             rt_chunk_pool = c;
             rt_chunk_pool_len++;
         } else {
-            free(c);
+            lm_free(c);
         }
         c = n;
     }
-    free(r);
+    lm_free(r);
 }
 
 static char *slot_ptr(Obj *o, int32_t i) {
@@ -162,7 +163,7 @@ static char *slot_ptr(Obj *o, int32_t i) {
 
 Obj *rt_alloc(int32_t type_id, int32_t payload_size, int32_t flags) {
     if (rt_current_region) return rt_region_obj_alloc(rt_current_region, type_id, payload_size, flags);
-    Obj *o = calloc(1, sizeof(Obj) + (size_t)payload_size);
+    Obj *o = lm_calloc(1, sizeof(Obj) + (size_t)payload_size);
     if (!o) die("oom");
     o->rc = 1;
     o->type_id = type_id;
@@ -212,9 +213,9 @@ static void rt_free_obj(Obj *o) {
     } else if (o->flags == RT_CLOSURE) {
         Closure *c = (Closure *)o->payload;
         if (c->drop_env) c->drop_env(c->env);
-        free(c->env);
+        lm_free(c->env);
     }
-    free(o);
+    lm_free(o);
 }
 
 void rt_release(Obj *o) {
@@ -742,23 +743,23 @@ Obj *rt_str_from_bytes(Obj *a) {
     if (!a) die("null obj");
     int32_t n = rt_len(a);
     if (n <= 0) return rt_new_str("", 0);
-    unsigned char *buf = calloc((size_t)n, 1);
+    unsigned char *buf = lm_calloc((size_t)n, 1);
     if (!buf) die("oom");
     for (int32_t i = 0; i < n; i++) {
         int32_t v = rt_i32_field(a, i);
         if (v < 0 || v > 255) {
-            free(buf);
+            lm_free(buf);
             die("invalid utf8");
         }
         buf[i] = (unsigned char)v;
     }
     if (!rt_utf8_valid(buf, n)) {
-        free(buf);
+        lm_free(buf);
         die("invalid utf8");
     }
     Obj *o = rt_alloc(3, n, RT_BLOB);
     memcpy(o->payload, buf, (size_t)n);
-    free(buf);
+    lm_free(buf);
     return o;
 }
 
@@ -791,7 +792,7 @@ Obj *rt_new_closure(void (*fn)(void), void *env, void (*drop_env)(void *)) {
        释放路径要跑 drop_env 并 free env——RT_RC_REGION 哨兵让
        rt_release 变 no-op,env(独立 calloc)与捕获的 rc 账目都会漏。
        (region 内创建的闭包若逃逸验证放行,对象本身随帧存活。) */
-    Obj *o = calloc(1, sizeof(Obj) + sizeof(Closure));
+    Obj *o = lm_calloc(1, sizeof(Obj) + sizeof(Closure));
     if (!o) die("oom");
     /* 头四字段经 rt_obj_init 显式置位(见其注释:calloc 全零 = rc 0 幽灵)。 */
     rt_obj_init(o, 4 /* RT_CLOSURE 的 type_id 常量 */, (int32_t)sizeof(Closure), RT_CLOSURE);
@@ -1226,7 +1227,7 @@ unsigned char *rt_view_of_arr(Obj *arr, int32_t n, int32_t elem_bytes) {
     if (n < 0) die("negative view bound");
     int32_t len = rt_len(arr);
     if (len < n) die("view bound longer than source array");
-    unsigned char *buf = calloc((size_t)n ? (size_t)n : 1, (size_t)elem_bytes);
+    unsigned char *buf = lm_calloc((size_t)n ? (size_t)n : 1, (size_t)elem_bytes);
     if (!buf) die("oom");
     memcpy(buf, arr->payload, (size_t)n * (size_t)elem_bytes);
     return buf;

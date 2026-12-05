@@ -16,12 +16,13 @@ class LowEndToEndTest : LumosTest() {
         try {
             val irFile = dir.resolve("out.ll")
             irFile.toFile().writeText(ir)
-            val rt = dir.resolve("rt.c")
-            rt.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
+            val rt = LlvmTestSupport.writeRtSources(dir)
             val bin = dir.resolve("out")
             val clang = ProcessBuilder(
-                "clang", "-std=c11", "-O0", "-Wno-override-module",
-                "-o", bin.toString(), irFile.toString(), rt.toString(),
+                listOf(
+                    "clang", "-std=c11", "-O0", "-Wno-override-module",
+                    "-o", bin.toString(), irFile.toString(),
+                ) + rt.map { it.toString() },
             ).redirectErrorStream(true).start()
             val out = clang.inputStream.readBytes().decodeToString()
             check(clang.waitFor() == 0) { "clang failed:\n$out\n$ir" }

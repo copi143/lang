@@ -47,14 +47,13 @@ class FfiStructTest {
             val irFile = dir.resolve("out.ll")
             val bin = dir.resolve("out")
             irFile.toFile().writeText(Compiler().emitLlvm(src, "test.lm"))
-            val rt = dir.resolve("rt.c")
-            rt.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
+            val rt = LlvmTestSupport.writeRtSources(dir)
             val helper = dir.resolve("helper.c")
             helper.toFile().writeText(helperC)
             val clang = ProcessBuilder(
                 // clang 驱动接受混合输入:编译 .ll/rt.c/helper.c 并链接对象级 .lm 内置运行时。
                 listOf("clang", "-std=c11", "-O0", "-Wno-override-module",
-                    "-o", bin.toString(), irFile.toString(), rt.toString(), helper.toString()) +
+                    "-o", bin.toString(), irFile.toString(), helper.toString()) + rt.map { it.toString() } +
                     LlvmTestSupport.builtinObjects.map { it.toString() },
             ).redirectErrorStream(true).start()
             val clangOut = clang.inputStream.readBytes().decodeToString()

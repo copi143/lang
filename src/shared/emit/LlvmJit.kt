@@ -62,10 +62,11 @@ object LlvmJit {
         runtimeReady = true
     }
 
-    /** rt.c 的共享库(内容寻址缓存;MCJIT 符号解析用,与对象级链接的 rt.o 并存)。 */
+    /** rt 运行时(全部 C TU,与对象级链接同一源清单 [RtSources])的共享库
+     *  (内容寻址缓存;MCJIT 符号解析用,与对象级链接的 rt 对象组并存)。 */
     private fun rtSharedLibrary(): Path {
-        val rt = LlvmJit::class.java.getResource("/runtime/rt.c")!!.readText()
-        val hash = MessageDigest.getInstance("SHA-256").digest("$rt\u0000jit".toByteArray())
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest("${RtSources.contentMaterial()}\u0000jit".toByteArray())
             .joinToString("") { "%02x".format(it) }
         val xdg = System.getenv("XDG_CACHE_HOME")
         val cacheRoot = if (xdg != null) Path.of(xdg, "lumos", "rt")
@@ -73,14 +74,16 @@ object LlvmJit {
         Files.createDirectories(cacheRoot)
         val so = cacheRoot.resolve("$hash.so")
         if (Files.exists(so)) return so
-        // 同目录暂存 + 原子 rename(与 cachedRtObject 同纪律)。
+        // 同目录暂存 + 原子 rename(与 cachedRtObjects 同纪律)。
         val tmpDir = Files.createTempDirectory(cacheRoot, "staging-")
         try {
-            val rtFile = tmpDir.resolve("rt.c")
-            Files.writeString(rtFile, rt)
+            for (name in RtSources.cSources + RtSources.cHeaders) {
+                Files.writeString(tmpDir.resolve(name), RtSources.read(name))
+            }
             val tmpSo = tmpDir.resolve("rt.so")
             val proc = ProcessBuilder(
-                "clang", "-std=c11", "-O0", "-fPIC", "-shared", "-o", tmpSo.toString(), rtFile.toString(),
+                listOf("clang", "-std=c11", "-O0", "-fPIC", "-shared", "-o", tmpSo.toString()) +
+                    RtSources.cSources.map { tmpDir.resolve(it).toString() },
             ).redirectErrorStream(true).start()
             val out = proc.inputStream.readBytes().decodeToString()
             check(proc.waitFor() == 0) { "clang rt.so failed:\n$out" }

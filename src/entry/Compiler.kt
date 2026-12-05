@@ -355,7 +355,7 @@ class Compiler(
             keep?.let { fs.openOrCreateFile(it)?.asFile?.writeText(irText) ?: throw IOException("无法写入 $it") }
             val objs = listOf(userObj.toString()) +
                 cachedBuiltinObjects().map { it.toString() } +
-                cachedRtObject().toString()
+                cachedRtObjects().map { it.toString() }
             val proc = ProcessBuilder(
                 listOf("clang", "-O$optLevel") + clangTargetArgs + listOf("-o", output.toString()) + objs,
             )
@@ -367,34 +367,35 @@ class Compiler(
         }
     }
 
-    /** rt.o 内容寻址缓存:按 rt.c 内容 + 优化级别缓存预编译对象,免每次全量重编。
-     *  缓存根取 XDG_CACHE_HOME(回退 ~/.cache/lumos);miss 时 clang -c 并原子落盘。 */
-    internal fun cachedRtObject(): Path {
-        val rt = Compiler::class.java.getResource("/runtime/rt.c")!!.readText()
-        val hash = sha256("$rt\u0000-O$optLevel$cacheTargetTag")
+
+    /** rt 对象组内容寻址缓存:按全部 C 源与头内容 + 优化级别 + 目标缓存预编译对象。
+     *  缓存根取 XDG_CACHE_HOME(回退 ~/.cache/lumos);miss 时逐 TU clang -c,
+     *  暂存目录整体原子 rename 落盘(并发 miss 双写无害,内容寻址同名同物)。
+     *  源清单与 MCJIT 共享库通道共用([lumos.shared.emit.RtSources])。 */
+    internal fun cachedRtObjects(): List<Path> {
+        val rt = lumos.shared.emit.RtSources
+        val hash = sha256("${rt.contentMaterial()}\u0000-O$optLevel$cacheTargetTag")
         val cacheRoot = cacheDir("rt")
-        val obj = cacheRoot.resolve("$hash.o")
-        if (Files.exists(obj)) return obj
-        // miss:同目录暂存后原子 rename(同文件系统才成立;并发 miss 双写无害,
-        // 内容寻址同名同物)。暂存区放 cacheRoot 而非系统 tmp——跨文件系统的
-        // move 退化为复制,部分写入对并发读者可见。
+        val objNames = rt.cSources.map { it.removeSuffix(".c") + ".o" }
+        val dir = cacheRoot.resolve(hash)
+        if (objNames.all { Files.exists(dir.resolve(it)) }) return objNames.map { dir.resolve(it) }
         val tmpDir = Files.createTempDirectory(cacheRoot, "staging-")
         try {
-            val rtFile = tmpDir.resolve("rt.c")
-            rtFile.writeText(rt)
-            val tmpObj = tmpDir.resolve("rt.o")
-            val proc = ProcessBuilder(
-                listOf("clang", "-std=c11", "-O$optLevel", "-Wno-override-module") + clangTargetArgs +
-                    listOf("-c", "-o", tmpObj.toString(), rtFile.toString()),
-            ).redirectErrorStream(true).start()
-            val out = proc.inputStream.readBytes().decodeToString()
-            check(proc.waitFor() == 0) { "clang rt.c failed:\n$out" }
-            Files.move(
-                tmpObj, obj,
-                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-            )
-            return obj
+            for (name in rt.cSources + rt.cHeaders) tmpDir.resolve(name).writeText(rt.read(name))
+            for ((i, name) in rt.cSources.withIndex()) {
+                val proc = ProcessBuilder(
+                    listOf("clang", "-std=c11", "-O$optLevel", "-Wno-override-module") + clangTargetArgs +
+                        listOf("-c", "-o", tmpDir.resolve(objNames[i]).toString(), tmpDir.resolve(name).toString()),
+                ).redirectErrorStream(true).start()
+                val out = proc.inputStream.readBytes().decodeToString()
+                check(proc.waitFor() == 0) { "clang $name failed:\n$out" }
+            }
+            try {
+                Files.move(tmpDir, dir)
+            } catch (_: java.nio.file.FileAlreadyExistsException) {
+                // 并发 miss 的输家:赢家的目录完整可用(rename 原子)。
+            }
+            return objNames.map { dir.resolve(it) }
         } finally {
             tmpDir.toFile().deleteRecursively()
         }

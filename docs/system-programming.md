@@ -92,11 +92,17 @@ env 轴未实施）：
 | memcpy / memset / memmove / memcmp | 编译器自身生成的内存调用 | libc | 编译器内建通用实现或用户提供 |
 
 **`lm_alloc` 的编译器内建通用实现选型定稿：TLSF**（BSD-3 许可证，
-池式两级隔离匹配，分配/释放 O(1) 有界，核心约 500 行）。分配器管理
-调用方喂入的内存池，池来源按 env 分派：`linux+syscall` 用裸 `mmap`
-拉页做池增长，`kernel`/`none` 喂 kmalloc 区或链接脚本划定的静态区，
-分配器代码在三个 env 下零改动。选型理由与落选方案见 §8。**当前
-状态：设计定稿，未实施。**
+池式两级隔离匹配，分配/释放 O(1) 有界）。分配器管理调用方喂入的
+内存池，池来源按 env 分派：`linux+syscall` 用裸 `mmap` 拉页做池
+增长，`kernel`/`none` 喂 kmalloc 区或链接脚本划定的静态区，分配器
+代码在三个 env 下零改动。选型理由与落选方案见 §8。**当前状态：
+已实现。** vendor sysprog21/tlsf-bsd（`resources/runtime/tlsf.c`，
+登记见 `VENDORED.md`）；`linux+syscall` 的池实现是多区结构（独立
+TLSF 实例，1 MiB 起 ×4 几何增长，裸 `mmap`/`munmap` 经
+`lm_platform.h` 的 x86_64/aarch64 包装）——地址空间零预留，
+`ulimit -v` 受限环境兼容；`lm_free` 按区间归属路由。生成代码的
+闭包 env 分配（`lm_calloc`）与 rt.c 的释放同属本分配面，跨分配器
+指针对是 UB。
 
 ### 3.2 引用机制
 

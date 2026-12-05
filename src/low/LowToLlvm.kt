@@ -809,8 +809,10 @@ class LowToLlvm(
 
         private fun emitClosureCreate(inst: LowClosureCreate): Long {
             val size = m.constInt(m.i64, inst.captures.size * 8L)
+            // env 分配与 rt.c 的释放(lm_free(c->env))同属 lm 分配面——
+            // 跨分配器指针对(MPI 两边各管各的堆)是 UB。
             val calloc = rtFunction(
-                "calloc",
+                "lm_calloc",
                 LowType.Func(listOf(LowI64, LowI64), LowType.Ptr(null)),
             )
             val env = m.call(calloc.second, calloc.first, listOf(m.constInt(m.i64, 1), size), "env")

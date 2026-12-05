@@ -201,6 +201,43 @@ class CrossArchTest : LumosTest() {
     }
 
     @Test
+    fun arm64AllocatorViaQemu() {
+        // lm_alloc(TLSF 池 + aarch64 裸 mmap/svc #0 包装)的运行期行为:
+        // 分配密集的字符串/数组/闭包环境在 aarch64 上照常工作。
+        assumeTrue(LlvmTestSupport.qemuFor(Arch.Arm64) != null, "需要 qemu-aarch64 用户态模拟")
+        val out = LlvmTestSupport.crossRun(
+            """
+            act each(xs: []i32, f: fun(i32) -> unit) {
+                var i = 0
+                while i < len(xs) {
+                    f(xs[i])
+                    i = i + 1
+                }
+            }
+            act main -> i32 {
+                var s = ""
+                for i in 0..200 {
+                    s = s + "abcdefgh"
+                }
+                print(len(s))
+                val a = array(100000)
+                var acc = 0
+                var i = 0
+                while i < len(a) {
+                    acc = acc + a[i]
+                    i = i + 1
+                }
+                print(len(a) + acc)
+                return 0
+            }
+            """.trimIndent(),
+            arm64,
+        )
+        assumeTrue(out != null, "需要 qemu-aarch64 用户态模拟")
+        assertEquals("1600\n100000\n", out)
+    }
+
+    @Test
     fun arm64VectorsViaQemu() {
         // 架构无关面(中断表/&f/链接期常量)在 aarch64 上的运行期行为。
         assumeTrue(LlvmTestSupport.qemuFor(Arch.Arm64) != null, "需要 qemu-aarch64 用户态模拟")

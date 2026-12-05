@@ -646,12 +646,10 @@ class LlvmSanitizerTest {
             val irFile = dir.resolve("out.ll")
             val asanIrFile = dir.resolve("out.asan.ll")
             val objFile = dir.resolve("out.o")
-            val rtFile = dir.resolve("rt.c")
-            val rtObjFile = dir.resolve("rt.o")
+            val rtSrcs = LlvmTestSupport.writeRtSources(dir)
             val bin = dir.resolve("out")
 
             irFile.toFile().writeText(Compiler().emitLlvm(src, fileName))
-            rtFile.toFile().writeText(Compiler::class.java.getResource("/runtime/rt.c")!!.readText())
 
             exec(
                 "opt", "-passes=asan", "-S", irFile.toString(), "-o", asanIrFile.toString(),
@@ -660,14 +658,19 @@ class LlvmSanitizerTest {
                 "clang", "-std=c11", "-O0", "-g", "-Wno-override-module",
                 "-c", asanIrFile.toString(), "-o", objFile.toString(),
             )
-            exec(
-                "gcc", "-std=c11", "-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=address",
-                "-c", rtFile.toString(), "-o", rtObjFile.toString(),
-            )
+            // rt 运行时逐 TU 编译(全部插桩;RtSources 与对象级链接同一清单)。
+            val rtObjs = rtSrcs.map { c ->
+                val o = c.resolveSibling(c.fileName.toString().removeSuffix(".c") + ".o")
+                exec(
+                    "gcc", "-std=c11", "-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=address",
+                    "-c", c.toString(), "-o", o.toString(),
+                )
+                o
+            }
             // .lm 内置运行时以对象级链接(未插桩;其函数只做简单转发)。
             exec(
                 listOf("gcc", "-fsanitize=address", "-o", bin.toString()) +
-                    listOf(objFile.toString(), rtObjFile.toString()) +
+                    listOf(objFile.toString()) + rtObjs.map { it.toString() } +
                     Compiler().cachedBuiltinObjects().map { it.toString() },
             )
 

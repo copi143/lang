@@ -113,7 +113,7 @@ act main -> i32 {
 | 文档 | 主题 | 状态 |
 |---|---|---|
 | [docs/language-design.md](docs/language-design.md) | 语言设计 | 开发阶段 |
-| [docs/system-programming.md](docs/system-programming.md) | 系统级编程：目标环境与编译断言 | 开发阶段（arch、ffi val/@section、@symbol、syscall、&f 已实现） |
+| [docs/system-programming.md](docs/system-programming.md) | 系统级编程：目标环境与编译断言 | 开发阶段（arch、ffi val/@section、@symbol、syscall、&f、lm_alloc/TLSF 已实现） |
 
 ### 部分实现
 

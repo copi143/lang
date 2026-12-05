@@ -13,15 +13,28 @@ internal object LlvmTestSupport {
     val builtinObjects: List<Path>
         get() = Compiler().cachedBuiltinObjects()
 
-    /** 链接一个用户模块(.o/.ll)所需的全部运行时对象:.lm 内置运行时 .o + rt.o
+    /** 链接一个用户模块(.o/.ll)所需的全部运行时对象:.lm 内置运行时 .o + rt 对象组
      *  (均为内容寻址缓存;.lm 内置运行时在对象级链接,IR 文本侧只见 declare)。 */
     val linkObjects: List<Path>
         // 注意 listOf 包装:java.nio.file.Path 实现 Iterable<Path>,
         // List<Path> + Path 会选中 plus(elements: Iterable) 重载,把路径按目录段展开。
-        get() = builtinObjects + listOf(Compiler().cachedRtObject())
+        get() = builtinObjects + Compiler().cachedRtObjects()
 
     /** 发射用户模块的 IR 文本(IR 断言用;.lm 内置运行时在对象级链接,文本侧只见 declare)。 */
     fun emit(src: String, fileName: String = "test.lm"): String = Compiler().emitLlvm(src, fileName)
+
+    /**
+     * 把 rt 运行时的全部 C 资源([lumos.shared.emit.RtSources])写入 [dir]
+     * 并返回 .c 路径列表——混合输入 clang 命令(.ll + rt.c + helper.c)直接
+     * 展开;头文件同目录就位。
+     */
+    fun writeRtSources(dir: Path): List<Path> {
+        val rt = lumos.shared.emit.RtSources
+        for (name in rt.cSources + rt.cHeaders) {
+            dir.resolve(name).toFile().writeText(rt.read(name))
+        }
+        return rt.cSources.map { dir.resolve(it) }
+    }
 
     fun run(src: String, fileName: String = "test.lm"): String {
         val dir = TempDirs.create("llvm-test-")
