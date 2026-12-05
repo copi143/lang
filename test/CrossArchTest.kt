@@ -153,14 +153,15 @@ class CrossArchTest : LumosTest() {
     }
 
     @Test
-    fun manifestEnvKeyRejected() {
-        loadManifestErr(
+    fun manifestEnvKeyAcceptedAsReference() {
+        // env 键受理为参照:解析存储,不诊断、不改变产物(env 轴未实施)。
+        val m = loadManifest(
             """
             src = "main.lm"
-            env = "linux+glibc"
+            env = "linux+syscall"
             """,
-            "env 键未实施",
         )
+        assertEquals("linux+syscall", m.env)
     }
 
     // ---- 跨架构二进制(交叉链接 + qemu 运行) ----

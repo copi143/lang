@@ -47,6 +47,9 @@ object BuiltinFuncs {
         Decl(f(listOf(SemaType.AnyObj, SemaType.AnyObj), SemaType.Bool), path("obj.has")),
         Decl(f(listOf(i32), SemaType.Array(i32)), path("array.array")),
         Decl(f(listOf(SemaType.Array(i32)), i32), path("text.len")),
+        // [std-migrate] 以下 text/num/array 纯库函数属 §6 出库面(std.text/
+        // std.num/std.array),std 包落地时迁出内建名录;def 纯函数表与
+        // CoreEval 的对齐关系随迁迁移。
         Decl(f(listOf(SemaType.Char), i32), path("text.codepoint"),
             SimpleSpec(listOf(SemaType.Char), i32, "")),
         Decl(f(listOf(i32), SemaType.Char), path("text.chr"),

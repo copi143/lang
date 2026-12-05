@@ -125,13 +125,14 @@ exit = "normal"        # full|normal|fast|abort;默认 normal
 [workspace]            # 多包工作区(成员清单;单包阶段为空)
 
 arch = "amd64"         # 硬件架构(已实现:登记 amd64/arm64,装载期校验)
-env = "linux+glibc"    # 软件环境(未实施,书写即点名)
+env = "linux+glibc"    # 软件环境(受理为参照:解析存储,不诊断、不改变产物)
 [assert]               # 编译结果断言段(alloc/dbgmsg 等)
 ```
 
 `arch`、`env` 与 `[assert]` 段的语义、取值与审计规则定稿于
 [系统级编程](system-programming.md) §2 与 §5;`arch` 已按该节首批
-子集落地(清单键与 CLI `--arch` 同源),`env` 与 `[assert]` 留位。
+子集落地(清单键与 CLI `--arch` 同源),`env` 受理为参照(登记表
+校验随 env 轴落地),`[assert]` 留位。
 
 `[run] exit` 的语义、四档模式与优先级见 [程序退出清理](exit-cleanup.md)。
 

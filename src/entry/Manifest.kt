@@ -24,6 +24,9 @@ data class Manifest(
     val src: Path,
     /** 目标架构键(docs/system-programming.md §2;缺省宿主,装载期登记校验)。 */
     val arch: String? = null,
+    /** 软件环境键(docs/system-programming.md §2):受理为参照——解析存储,
+     *  不诊断、不改变产物;登记表校验随 env 轴落地。 */
+    val env: String? = null,
     val deps: Map<String, Dep>,
     /** [prelude] 配置(期 4):收编(+)、删除(-)、别名注入(:: 路径)。 */
     val prelude: Prelude = Prelude(),
@@ -120,12 +123,9 @@ data class Manifest(
                     ok = false
                 }
             }
-            // env 键与 arch 同属 §2 设计,env 侧(os/runtime 组合)未实施——
-            // 静默忽略会让声明与产物错位,点名拒绝。
-            if (doc.root.containsKey("env")) {
-                error("清单 env 键未实施(当前只支持 arch;见 docs/system-programming.md §2)")
-                ok = false
-            }
+            // env 键(docs/system-programming.md §2):受理为参照——解析存储,
+            // 不诊断、不改变产物(env 轴未实施;登记表校验随落地开启)。
+            val env = (doc.root["env"] as? MiniToml.Value.Str)?.text
 
             val deps = LinkedHashMap<String, Dep>()
             for ((alias, v) in doc.tables["deps"] ?: emptyMap()) {
@@ -254,6 +254,7 @@ data class Manifest(
                 lumos = lumos,
                 src = src,
                 arch = arch,
+                env = env,
                 deps = deps,
                 prelude = prelude,
                 preludeErrors = preludeErrors,
