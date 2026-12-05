@@ -278,7 +278,7 @@ class Compiler(
     internal fun cachedBuiltinObjects(): List<Path> = builtinObjects
 
     private fun cacheBuiltinObject(name: String, src: String): Path {
-        val hash = sha256("$src\u0000-O$optLevel")
+        val hash = sha256("$src\u0000-O$optLevel$cacheTargetTag")
         val cacheRoot = cacheDir("builtins")
         val obj = cacheRoot.resolve("$hash.o")
         if (Files.exists(obj)) return obj
@@ -314,6 +314,14 @@ class Compiler(
     private fun sha256(text: String): String =
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
+    /** 显式目标时的 clang 参数(规范三元组);宿主缺省为空,与历史调用一致。 */
+    private val clangTargetArgs: List<String>
+        get() = target.tripleOverride?.let { listOf("--target=$it") } ?: emptyList()
+
+    /** 对象缓存键的目标段:显式目标按 arch 分槽,宿主缺省与既有缓存同键。 */
+    private val cacheTargetTag: String
+        get() = target.tripleOverride?.let { "\u0000${target.arch.key}" } ?: ""
+
     fun compileToBinary(
         sourceFile: Path,
         output: Path,
@@ -321,16 +329,9 @@ class Compiler(
         manifest: Manifest? = null,
         fs: FileSystem = RealFileSystem(),
     ) {
-        // 跨架构只到 IR/对象:二进制链接依赖宿主工具链(rt.o 按宿主预编译、
-        // 链接 libc),交叉链接随 env 落地开放。
-        if (!target.isHost) {
-            val diagnostics = DiagnosticBag()
-            diagnostics.error(
-                Category.Unimplemented, Span.none,
-                "跨架构目标(${target.arch.key})只支持 --emit-llvm;二进制产物需要交叉工具链(env 未实施)",
-            )
-            diagnostics.check()
-        }
+        // 跨架构:rt.o/builtin 对象按目标交叉编译(clang --target),链接同样
+        // --target;交叉工具链缺席时 clang 的错误原样上抛。运行侧靠 qemu
+        // 用户态模拟(测试基建 crossRun;模拟器缺席即跳过)。
         val core = if (manifest != null) {
             lowerToCoreFromManifest(manifest, fs)
         } else {
@@ -355,7 +356,9 @@ class Compiler(
             val objs = listOf(userObj.toString()) +
                 cachedBuiltinObjects().map { it.toString() } +
                 cachedRtObject().toString()
-            val proc = ProcessBuilder(listOf("clang", "-O$optLevel", "-o", output.toString()) + objs)
+            val proc = ProcessBuilder(
+                listOf("clang", "-O$optLevel") + clangTargetArgs + listOf("-o", output.toString()) + objs,
+            )
                 .inheritIO().start()
             val code = proc.waitFor()
             if (code != 0) error("clang 链接失败 (exit $code)")
@@ -368,7 +371,7 @@ class Compiler(
      *  缓存根取 XDG_CACHE_HOME(回退 ~/.cache/lumos);miss 时 clang -c 并原子落盘。 */
     internal fun cachedRtObject(): Path {
         val rt = Compiler::class.java.getResource("/runtime/rt.c")!!.readText()
-        val hash = sha256("$rt\u0000-O$optLevel")
+        val hash = sha256("$rt\u0000-O$optLevel$cacheTargetTag")
         val cacheRoot = cacheDir("rt")
         val obj = cacheRoot.resolve("$hash.o")
         if (Files.exists(obj)) return obj
@@ -381,8 +384,8 @@ class Compiler(
             rtFile.writeText(rt)
             val tmpObj = tmpDir.resolve("rt.o")
             val proc = ProcessBuilder(
-                "clang", "-std=c11", "-O$optLevel", "-Wno-override-module",
-                "-c", "-o", tmpObj.toString(), rtFile.toString(),
+                listOf("clang", "-std=c11", "-O$optLevel", "-Wno-override-module") + clangTargetArgs +
+                    listOf("-c", "-o", tmpObj.toString(), rtFile.toString()),
             ).redirectErrorStream(true).start()
             val out = proc.inputStream.readBytes().decodeToString()
             check(proc.waitFor() == 0) { "clang rt.c failed:\n$out" }

@@ -28,7 +28,7 @@ fun main(args: Array<String>) {
     }
     val opts = Args.parse(args) ?: run {
         System.err.println("usage: lumos [--emit-llvm] [--arch amd64|arm64] [-Xno-verify] [-O0..-O3] [--lint <slug>=<level>] [-o out] <file>")
-        System.err.println("  --arch <amd64|arm64>  编译目标(默认宿主;跨架构只支持 --emit-llvm)")
+        System.err.println("  --arch <amd64|arm64>  编译目标(默认宿主;跨架构经交叉工具链链接,qemu 运行)")
         System.err.println("  --lint short-circuit-effect=error|warning|ignore  (默认 error)")
         System.err.println("  --lint sibling-effect=error|warning|ignore        (默认 warning)")
         System.err.println("  --lint var-never-written=error|warning|ignore     (默认 warning)")

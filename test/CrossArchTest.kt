@@ -9,6 +9,7 @@ import lumos.shared.diag.CompileError
 import lumos.shared.fs.TempDirs
 import lumos.shared.target.Arch
 import lumos.shared.target.Target
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.nio.file.Files
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -23,7 +24,8 @@ import kotlin.test.assertTrue
  * - `arch` 声明(清单键 / `--arch` / Compiler target)决定模块三元组与 datalayout;
  * - 架构无关的 IR 发射(ffi、@section、&f、中断表)随目标走;
  * - 架构相关内建(syscall)按目标点名拒绝,其他架构变体留扩展位;
- * - 跨架构只到 IR/对象,二进制链接依赖宿主工具链,点名拒绝。
+ * - 跨架构二进制经交叉工具链(clang --target + 目标 sysroot)链接,
+ *   运行经 qemu 用户态模拟(缺席即跳过)。
  */
 class CrossArchTest : LumosTest() {
     private val arm64 = Target.byKey("arm64")!!
@@ -161,20 +163,61 @@ class CrossArchTest : LumosTest() {
         )
     }
 
-    // ---- 跨架构二进制拒绝 ----
+    // ---- 跨架构二进制(交叉链接 + qemu 运行) ----
 
     @Test
-    fun crossBinaryRejected() {
-        val e = assertFailsWith<CompileError> {
-            Compiler(target = arm64).compileToBinary(
-                java.nio.file.Path.of("dummy.lm"),
-                java.nio.file.Path.of("dummy-out"),
-            )
-        }
-        assertTrue(
-            e.diagnostics.any { "--emit-llvm" in it.message && "arm64" in it.message },
-            "诊断应点名目标与出路,实际:${e.diagnostics.map { it.message }}",
+    fun crossBinaryProducesAarch64Elf() {
+        // 交叉链接依赖目标 sysroot(Debian 交叉包布局);缺席即跳过。
+        assumeTrue(Files.isDirectory(java.nio.file.Path.of("/usr/aarch64-linux-gnu")), "需要 aarch64 交叉工具链")
+        val d = TempDirs.create("lumos-cross-arch")
+        val src = d.resolve("main.lm")
+        src.writeText("act main() -> i32 { return 0 }")
+        val bin = d.resolve("out")
+        Compiler(target = arm64).compileToBinary(src, bin)
+        val bytes = Files.readAllBytes(bin)
+        // ELF magic + e_machine(偏移 18,小端 u16):0xB7 = AArch64。
+        assertEquals(0x7f, bytes[0].toInt() and 0xFF)
+        assertEquals('E'.code, bytes[1].toInt())
+        assertEquals(0xB7, bytes[18].toInt() and 0xFF, "e_machine 应为 AArch64(0xB7)")
+        assertEquals(0x00, bytes[19].toInt() and 0xFF)
+    }
+
+    @Test
+    fun arm64EndToEndViaQemu() {
+        assumeTrue(LlvmTestSupport.qemuFor(Arch.Arm64) != null, "需要 qemu-aarch64 用户态模拟")
+        val out = LlvmTestSupport.crossRun(
+            """
+            act main -> i32 {
+                print(40 + 2)
+                print("arm64")
+                return 0
+            }
+            """.trimIndent(),
+            arm64,
         )
+        assumeTrue(out != null, "需要 qemu-aarch64 用户态模拟")
+        assertEquals("42\narm64\n", out)
+    }
+
+    @Test
+    fun arm64VectorsViaQemu() {
+        // 架构无关面(中断表/&f/链接期常量)在 aarch64 上的运行期行为。
+        assumeTrue(LlvmTestSupport.qemuFor(Arch.Arm64) != null, "需要 qemu-aarch64 用户态模拟")
+        val out = LlvmTestSupport.crossRun(
+            """
+            @normal ffi act h0() { return }
+            @normal ffi act h1() { return }
+            ffi val T: [2]Addr[act()] = #[&h0, &h1]
+            @rawmem act main -> i32 {
+                print(T[0] bitcast u64 != 0)
+                print(T[0] bitcast u64 != T[1] bitcast u64)
+                return 0
+            }
+            """.trimIndent(),
+            arm64,
+        )
+        assumeTrue(out != null, "需要 qemu-aarch64 用户态模拟")
+        assertEquals("1\n1\n", out)
     }
 
     // ---- 清单 harness(与 ManifestTest 同形) ----

@@ -72,4 +72,54 @@ internal object LlvmTestSupport {
         check(outcome.code == 0) { "program failed (exit ${outcome.code}):\n${outcome.output}" }
         return outcome.output
     }
+
+    // ---- 跨架构(qemu 用户态模拟) ----
+
+    private fun commandExists(name: String): Boolean = runCatching {
+        ProcessBuilder("which", name).redirectErrorStream(true).start().waitFor() == 0
+    }.getOrDefault(false)
+
+    /** 目标架构的 qemu 用户态模拟器名;缺席返回 null(调用方 assumeTrue 跳过)。 */
+    fun qemuFor(arch: lumos.shared.target.Arch): String? {
+        val name = when (arch) {
+            lumos.shared.target.Arch.Amd64 -> "qemu-x86_64"
+            lumos.shared.target.Arch.Arm64 -> "qemu-aarch64"
+        }
+        return if (commandExists(name)) name else null
+    }
+
+    /** 动态链接的 aarch64 装载器/sysroot(Debian 交叉包布局;-L 前缀)。 */
+    private fun qemuSysroot(arch: lumos.shared.target.Arch): String = when (arch) {
+        lumos.shared.target.Arch.Arm64 -> "/usr/aarch64-linux-gnu"
+        lumos.shared.target.Arch.Amd64 -> "/usr/x86_64-linux-gnu"
+    }
+
+    /**
+     * 跨架构端到端:按目标编译二进制,经 qemu 用户态模拟执行并返回输出。
+     * 宿主目标直接执行(不需要模拟器);非宿主目标在 qemu 缺席时返回 null,
+     * 调用方用 assumeTrue(out != null) 跳过。交叉工具链(clang --target +
+     * 目标 sysroot)是编译前提,缺席时 clang 错误经 check 上抛。
+     */
+    fun crossRun(src: String, target: lumos.shared.target.Target, fileName: String = "test.lm"): String? {
+        val dir = TempDirs.create("cross-test-")
+        try {
+            val srcFile = dir.resolve("main.lm")
+            srcFile.toFile().writeText(src)
+            val bin = dir.resolve("out")
+            Compiler(target = target).compileToBinary(srcFile, bin)
+            val cmd = if (target.isHost) {
+                listOf(bin.toString())
+            } else {
+                val qemu = qemuFor(target.arch) ?: return null
+                listOf(qemu, "-L", qemuSysroot(target.arch), bin.toString())
+            }
+            val process = ProcessBuilder(cmd).redirectErrorStream(true).start()
+            val out = process.inputStream.readBytes().decodeToString()
+            val code = process.waitFor()
+            check(code == 0) { "program failed (exit $code,cmd: ${cmd.joinToString(" ")}):\n$out" }
+            return out
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
 }

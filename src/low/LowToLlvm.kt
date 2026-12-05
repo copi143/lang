@@ -346,10 +346,14 @@ class LowToLlvm(
             libcFns[decl.name] = m.addFunction(decl.name, fnTy) to fnTy
         }
 
-        // stdout: FILE* - 外部全局变量（来自 libc）
+        // stdout: FILE* - 外部全局变量（来自 libc）。
+        // external_weak:ELF 上强 external 声明被静态推断为 dso_local(复制重定位
+        // ABI 假设),直接寻址在 x86_64 PIE 靠 ld 复制重定位兜住,aarch64 PIE 没有
+        // 该兜底(R_AARCH64_ADR_PREL_PG_HI21 不可解析)——weak 声明强制 GOT
+        // 间接访问,两个架构同形(LWJGL 未绑定 LLVMSetDSOLocal,weak 是可达通道)。
         val stdoutTy = m.ptr
         val stdout = m.addGlobal("stdout", stdoutTy, null) // external global, no initializer
-        LLVMCore.LLVMSetLinkage(stdout, LLVMCore.LLVMExternalLinkage)
+        LLVMCore.LLVMSetLinkage(stdout, LLVMCore.LLVMExternalWeakLinkage)
         globalValues["stdout"] = stdout
     }
 
