@@ -125,6 +125,7 @@ act main -> i32 {
 | 文档 | 主题 | 状态 |
 |---|---|---|
 | [docs/exit-cleanup.md](docs/exit-cleanup.md) | 程序退出清理模式 | 设计定稿，未实施 |
+| [docs/system-programming.md](docs/system-programming.md) | 系统级编程：目标环境与编译断言 | 设计定稿，未实施 |
 | [docs/manifest.md](docs/manifest.md) | 项目清单规范 | 设计定稿，期1-3已实施 |
 | [docs/name-system.md](docs/name-system.md) | 名字体系 | 设计定稿，期 1/2 已实施 |
 

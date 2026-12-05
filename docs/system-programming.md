@@ -1,0 +1,214 @@
+# 系统级编程：目标环境与编译断言
+
+**当前状态：设计定稿，未实施。**
+本文定义 lumos 支持固件、内核、驱动等系统级编程的目标声明（`arch`/`env`）、
+编译结果断言（`[assert]`）、环境原语契约、分配器推导与内建/标准库边界。
+清单文件的总体规范见 [项目清单规范](manifest.md)；`@mem` 分级与 NoHeap 验证
+见 [内存契约](mem.md)；依赖别名与全局根见 [名字体系](name-system.md)。
+
+## 1. 设计原则
+
+| 原则 | 说明 |
+|---|---|
+| 断言而非开关 | `[assert]` 段的声明永远是「编译结果未使用某能力」的验收；编译器按推导结果编译，断言在链接前核对，违反即报错 |
+| std 是普通库 | 标准库经 `[deps]` 声明依赖，无隐式链接、无特权机制；声明依赖而非声明不依赖 |
+| 内建最小化 | 编译器必须亲自生成代码、或 lumos 语言表达能力之外的设施留在内建；其余设施出库 |
+| 推导优于声明 | 分配器依赖等属性由编译器从入口点推导；清单声明承担断言与归因，不承担开启或裁剪 |
+| 环境即符号清单 | 目标环境的差异收敛为一组 `lm_*` 原语符号的提供方；库代码经既有 `ffi` 机制引用这些符号 |
+
+## 2. 目标声明：arch 与 env
+
+清单顶层两个键声明目标，合起来决定 LLVM target triple：
+
+```toml
+arch = "amd64"          # 硬件架构
+env  = "linux+glibc"    # 软件环境
+```
+
+- `arch` 决定指针宽度、字节序、`@repr` 布局规则、`usize` 宽度与原子操作宽度。
+  取值集合：`amd64`、`arm64`、`arm32`、`riscv64`、`riscv32`。
+- `env` 形如 `<os>+<runtime>`，`os` 取值 `linux`、`windows`、`none`；
+  `runtime` 取值 `glibc`、`musl`、`ucrt`、`syscall`、`kernel`、`bare`。
+- 编译器在清单解析阶段拒绝未登记的组合，诊断点名该组合与已登记组合表。
+- 缺省：`arch` 与 `env` 缺省取宿主机，产物与今天的默认行为一致。
+
+已登记组合与 triple 对照（首批）：
+
+| arch | env | target triple | `lm_*` 提供方 |
+|---|---|---|---|
+| amd64 | linux+glibc | x86_64-unknown-linux-gnu | libc |
+| arm64 | linux+glibc | aarch64-unknown-linux-gnu | libc |
+| amd64 | linux+musl | x86_64-unknown-linux-musl | musl |
+| amd64 | linux+syscall | x86_64-unknown-linux-gnu，`-nostdlib` | 用户提供 |
+| amd64 | linux+kernel | x86_64-unknown-none | 用户提供（kmalloc 等） |
+| arm64 | linux+kernel | aarch64-unknown-none | 用户提供 |
+| amd64 | windows+ucrt | x86_64-pc-windows-msvc | ucrt |
+| arm32 | none+bare | thumbv7em-none-eabihf | 用户提供 |
+
+## 3. 环境原语契约
+
+### 3.1 原语清单
+
+编译器与运行时需要的全部外部设施收敛为一份符号清单；每个 `env` 定义每个
+符号的提供方（系统库、用户提供、编译器内建通用实现三者之一）：
+
+| 原语 | 语义 | libc 系 env | syscall / kernel / bare |
+|---|---|---|---|
+| `lm_alloc` / `lm_free` | 堆分配与释放 | malloc/free | 用户提供 |
+| `lm_panic` | `fail` 兜底与运行时内部错误，noreturn | stderr + abort | 用户提供 |
+| `lm_write` | 标准输出终点 | fwrite(stdout) | 用户提供 |
+| `lm_dbgmsg` | 调试输出通道 | stderr | 用户提供（串口、日志缓冲） |
+| memcpy / memset / memmove / memcmp | 编译器自身生成的内存调用 | libc | 编译器内建通用实现或用户提供 |
+
+### 3.2 引用机制
+
+- 库代码经既有 `ffi` 声明引用原语符号，无新增机制：
+
+```lumos
+@normal ffi act lm_write(ptr: Addr[[1]u8], len: u64)
+```
+
+- 「用户提供」的符号由用户在任意编译单元用 `@export` 定义；链接前审计核对
+  符号清单完备性，缺失时点名缺失符号与该 env 的提供方约定。
+- 入口约定：libc 系 env 由 crt0 进入 `main`；`syscall`、`kernel`、`bare`
+  环境的入口由用户以 `@export("_start")` 等形式定义，编译器按 env 约定
+  省略 `main` 包装。
+
+## 4. 分配器推导
+
+分配器依赖是推导结果；推导规则：
+
+```text
+needs_alloc(program) = ∃ entry ∈ entries：
+    entry 的调用闭包包含不满足 @mem(local) 的函数
+entries = { main } ∪ { @export 符号 } ∪ { env 约定的入口 }
+```
+
+- 闭包内全部函数满足 `@mem(local)` 或更严级别时，该入口贡献零分配需求。
+- `needs_alloc = false` 时，RC 运行时与 `lm_alloc` 均不进入链接；`@mem`
+  检查已保证该闭包内构造不出托管对象。
+- `needs_alloc = true` 时，`lm_alloc` 按 §3 的 env 提供方解析。
+- 函数值与间接调用按其可达目标集合的并集取最宽级别，保守纳入推导。
+- 编译器在审计阶段输出每个入口点的推导结论（`main: no-alloc`），
+  供诊断与归因使用。
+
+## 5. [assert] 断言段
+
+### 5.1 语法
+
+```toml
+arch = "arm64"
+env  = "linux+kernel"
+
+[assert]
+alloc  = "none"     # 断言编译结果未使用分配函数
+dbgmsg = "none"     # 断言编译结果未使用调试输出函数
+```
+
+- 键与内建原语组一一对应；值为 `"default"`（不断言）或 `"none"`
+  （断言零使用）。值域只含断言含义。
+- 每个键缺省为 `"default"`；省略整个 `[assert]` 段等价于全部缺省。
+- 值永远承担验收职责；能力的可用性由 env 与内建名录决定，断言段
+  在编译过程中对行为的影响为零。
+
+### 5.2 审计语义
+
+- 审计 pass 位于 Core→Low 之后、链接之前；RC 引用与分配调用在下降
+  完成后完全确定。
+- 对每个值为 `"none"` 的键，审计检查产物对对应原语符号组（含编译器
+  生成路径，如 RC 运行时对 `lm_alloc` 的引用）的引用为零。
+- 违反断言产生 error，诊断给出从入口点到引用点的调用路径归因：
+
+```text
+error: 断言 alloc = "none" 失败
+  --> lumos.toml: [assert] alloc
+  = 入口 main 经 parse_args -> split 引入 lm_alloc 引用（src/args.lm:17）
+```
+
+- 断言成立时审计静默通过；`dbgmsg = "none"` 的归因路径同样点名到
+  调用 `lm_dbgmsg` 的源码位置（例如 std 日志模块的调用方）。
+
+### 5.3 后续扩展条目
+
+以下断言键遵循同一模式（一组符号 + 一个键 + 审计 pass 一条检查），
+当前版本明确排除、尚未排期：
+
+- `float = "none"`：内核态浮点禁令，审计产物中的浮点指令与软浮点运行时引用
+- `atomic = "none"`：单核目标的原子原语零使用断言
+- `thread = "none"`、`net = "none"`：对应 std 能力面的原语引用断言
+
+## 6. 内建与标准库的边界
+
+### 6.1 划分规则
+
+留在内建的设施满足两个条件之一：编译器必须亲自生成其代码；lumos 语言
+表达能力覆盖不了它。其余设施一律出库。
+
+| 留在内建 | 出库到 std 或普通库 |
+|---|---|
+| RC 运行时（编译器生成其调用） | `print`、`format`（经 `ffi` 调 `lm_write`） |
+| `Addr[T]`、volatile 读写、`@mem`/`@rawmem` 检查 | 字符串格式化、IO 包装 |
+| `Result`/`or`/`fail`/`check` 机制 | 集合、算法 |
+| 算术、比较、内存原语调用 | 日志（经 `ffi` 调 `lm_dbgmsg`） |
+| `ffi` 机制本身 | 文件、线程、网络（libc 系 env 专属） |
+
+### 6.2 std 的分发与声明
+
+- std 是普通依赖，经 `[deps]` 声明（语法见 [项目清单规范](manifest.md) §4）：
+
+```toml
+[deps]
+std = "default"          # 随编译器分发的版本
+# std = "0.4"            # 指定版本（随 registry 落地）
+# std = { path = "../std" }  # 本地目录
+```
+
+- `"default"` 解析到编译器安装目录下的 `lib/std`，版本与编译器锁定。
+- 程序不声明 std 即零 std；无 std 的程序照常使用内建与 `@mem` 分级。
+- 依赖引用审计：声明的依赖在装载闭包中零符号引用时，审计报 warning
+  并点名清单位置；解析到未声明依赖的全局根前缀时，诊断提示在
+  `[deps]` 中补充对应条目。
+
+### 6.3 std 的库内分层
+
+std 按原语依赖分三层组织；分层是库代码的约定，编译器无感知：
+
+```text
+std/
+├── core/    # 仅依赖 lm_alloc：string 操作、集合、算法、format
+├── io/      # 依赖 lm_write：print 等
+└── os/      # 文件、线程、网络；ffi 到 OS 服务
+```
+
+内核态程序引用 `std.os` 时，链接前审计点名 `lm_open` 等符号不在该 env
+契约中；环境适合性由符号清单推导得出，std 源码不含条件编译设施。
+
+## 7. 内核态专属内建
+
+以下内建仅在 `runtime` 为 `kernel`、`bare` 的 env 下进入内建名录；
+在其他 env 下使用产生点名诊断。语义细节各自成文，本节登记清单：
+
+| 设施 | 一句话语义 | 状态 |
+|---|---|---|
+| `@repr(C)` / `@repr(packed)` / `@align` | 确定的字段布局 | 未实施 |
+| `@addr` 全局映射 | 编译期固定地址的 MMIO 视图 | 未实施 |
+| volatile 读写 | Low→LLVM 翻译生成 `load/store volatile` | 未实施 |
+| 内联 asm | LLVM inline asm 透传 | 未实施 |
+| `@naked` | 无 prologue/epilogue 的函数体 | 未实施 |
+| `@interrupt` | interrupt 调用约定 | 未实施 |
+| `@section` | section 放置 | 未实施 |
+| 原子操作与 fence | LLVM atomic 指令与 ordering 参数 | 未实施 |
+
+## 8. 未选择方案
+
+- **prelude 形态**。路线 A：无隐式 prelude，`use std.io` 显式导入，规则与
+  普通库完全统一；路线 B：通用 prelude 机制，库清单声明 `prelude` 字段，
+  编译器对声明了该依赖的模块自动引入，机制不专属 std。
+- **`@export` 入口的托管对象边界**。`@export` 函数签名含托管对象类型时，
+  入口边界的 RC 析构责任归属：路线 A：编译器生成入口包装，按调用约定
+  接管或拒绝；路线 B：点名拒绝，`@export` 签名限定 `@repr(C)` 数据。
+- **env 组合的开放度**。路线 A：编译器内置已登记组合表，未登记组合报错
+  （本文 §2 的定稿写法）；路线 B：开放 `env = { os = "…", runtime = "…" }`
+  自定义组合，契约清单由用户文件提供，编译器只做符号核对。
+- **std 版本解析与 registry**。与 [项目清单规范](manifest.md) §10 的
+  registry 条目合并裁决。

@@ -123,7 +123,14 @@ exit = "normal"        # full|normal|fast|abort;默认 normal
 
 [dev-dependencies]     # 测试期依赖(测试框架落地时生效)
 [workspace]            # 多包工作区(成员清单;单包阶段为空)
+
+arch = "amd64"         # 硬件架构
+env = "linux+glibc"    # 软件环境
+[assert]               # 编译结果断言段(alloc/dbgmsg 等)
 ```
+
+`arch`、`env` 与 `[assert]` 段的语义、取值与审计规则定稿于
+[系统级编程](system-programming.md) §2 与 §5。
 
 `[run] exit` 的语义、四档模式与优先级见 [程序退出清理](exit-cleanup.md)。
 
