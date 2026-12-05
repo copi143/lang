@@ -214,25 +214,29 @@ std/
 内核态程序引用 `std.os` 时，链接前审计点名 `lm_open` 等符号不在该 env
 契约中；环境适合性由符号清单推导得出，std 源码不含条件编译设施。
 
-## 7. 内核态专属内建
+## 7. 底层设施
 
-以下内建仅在 `runtime` 为 `kernel` 的 env 与 `none` 下进入内建名录；
-在其他 env 下使用产生点名诊断。语义细节各自成文，本节登记清单：
+本节登记与目标平台直接互动的设施。适用范围逐行标注：**全 env**
+的设施在所有环境可用——用户态程序与库同样有合理需求（链接器
+集合、段内数据面、符号别名、回调注册等），语法本身难以误用，
+滥用代价由程序员承担；**kernel·none** 的设施语义由特权态定义
+（物理地址、CPU 中断门），仅在 `runtime` 为 `kernel` 的 env 与
+`none` 下进入内建名录，其他 env 下使用产生点名诊断。
 
-| 设施 | 一句话语义 | 状态 |
-|---|---|---|
-| `@repr(C)` / `@repr(packed)` / `@align` | 确定的字段布局 | 未实施 |
-| `@addr` 全局映射 | 编译期固定地址的 MMIO 视图 | 未实施 |
-| volatile 读写 | Low→LLVM 翻译生成 `load/store volatile` | 未实施 |
-| 内联 asm | LLVM inline asm 透传 | 未实施 |
-| `@naked` | 无 prologue/epilogue 的函数体 | 未实施 |
-| `@interrupt` | interrupt 调用约定 | 未实施 |
-| `@section` | 段放置（纯放置修饰，ffi val/函数用） | 部分实现（§7.1） |
-| `arch` | 目标架构声明（清单键 / `--arch`） | 已实现，amd64/arm64（§2） |
-| `@symbol` | ffi 外部符号名覆盖；带体 ffi 保留 | 已实现（§7.2） |
-| `syscall` | 裸系统调用（`@syscall` 能力授予） | 已实现，x86_64（§7.3） |
-| `&f` | 函数地址、链接期常量（中断表） | 已实现（§7.4） |
-| 原子操作与 fence | LLVM atomic 指令与 ordering 参数 | 未实施 |
+| 设施 | 一句话语义 | 适用范围 | 状态 |
+|---|---|---|---|
+| `@repr(C)` / `@repr(packed)` / `@align` | 确定的字段布局 | 全 env | 未实施 |
+| `@addr` 全局映射 | 编译期固定地址的 MMIO 视图 | kernel·none | 未实施 |
+| volatile 读写 | Low→LLVM 翻译生成 `load/store volatile` | 全 env | 未实施 |
+| 内联 asm | LLVM inline asm 透传 | 全 env | 未实施 |
+| `@naked` | 无 prologue/epilogue 的函数体 | kernel·none | 未实施 |
+| `@interrupt` | interrupt 调用约定 | kernel·none | 未实施 |
+| `@section` | 段放置（纯放置修饰，ffi val/函数用） | 全 env | 部分实现（§7.1） |
+| `arch` | 目标架构声明（清单键 / `--arch`） | 全 env | 已实现，amd64/arm64（§2） |
+| `@symbol` | ffi 外部符号名覆盖；带体 ffi 保留 | 全 env | 已实现（§7.2） |
+| `syscall` | 裸系统调用（`@syscall` 能力授予） | 全 env，arch 门另计 | 已实现，x86_64（§7.3） |
+| `&f` | 函数地址、链接期常量（中断表） | 全 env | 已实现（§7.4） |
+| 原子操作与 fence | LLVM atomic 指令与 ordering 参数 | 全 env | 未实施 |
 
 ### 7.1 `ffi val` 导出常量与 `@section` 段放置
 
