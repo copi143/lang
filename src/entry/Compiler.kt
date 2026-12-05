@@ -252,9 +252,8 @@ class Compiler(
         // mergePrelude = false:资源编译不并入 prelude 直连声明(否则 fn_* 双重 define)。
         val low = CoreToLow().lower(lowerToCore(src, name, mergePrelude = false))
         LowCheck(low).check()
-        // skipLibcDecl:.lm 不声明 libc(MCJIT 从宿主进程解析);skipSimpleRuntime:
-        // 简易运行时由用户模块提供,避免重复定义。
-        return LowToLlvm(low, skipSimpleRuntime = true, skipLibcDecl = true, jitContext = jitContext, target = target)
+        // skipSimpleRuntime:简易运行时由用户模块提供,避免重复定义。
+        return LowToLlvm(low, skipSimpleRuntime = true, jitContext = jitContext, target = target)
             .emitRawModule()
     }
 
@@ -285,12 +284,11 @@ class Compiler(
         // mergePrelude = false:资源编译不并入 prelude 直连声明(否则 fn_* 双重 define)。
         val low = CoreToLow().lower(lowerToCore(src, name, mergePrelude = false))
         LowCheck(low).check()
-        // skipLibcDecl = true:.lm 不声明 libc 函数,由最终链接(libc)解析。
         // skipSimpleRuntime = true:.lm 不生成简易运行时(由用户模块提供),避免重复定义。
         val tmpDir = Files.createTempDirectory(cacheRoot, "staging-")
         try {
             val tmpObj = tmpDir.resolve("$name.o")
-            LowToLlvm(low, skipSimpleRuntime = true, skipLibcDecl = true, target = target).emitObject(tmpObj, optLevel)
+            LowToLlvm(low, skipSimpleRuntime = true, target = target).emitObject(tmpObj, optLevel)
             Files.move(
                 tmpObj, obj,
                 java.nio.file.StandardCopyOption.ATOMIC_MOVE,
@@ -376,15 +374,19 @@ class Compiler(
         val rt = lumos.shared.emit.RtSources
         val hash = sha256("${rt.contentMaterial()}\u0000-O$optLevel$cacheTargetTag")
         val cacheRoot = cacheDir("rt")
-        val objNames = rt.cSources.map { it.removeSuffix(".c") + ".o" }
+        val objNames = rt.objNames
         val dir = cacheRoot.resolve(hash)
         if (objNames.all { Files.exists(dir.resolve(it)) }) return objNames.map { dir.resolve(it) }
         val tmpDir = Files.createTempDirectory(cacheRoot, "staging-")
         try {
-            for (name in rt.cSources + rt.cHeaders) tmpDir.resolve(name).writeText(rt.read(name))
+            rt.writeTo(tmpDir)
             for ((i, name) in rt.cSources.withIndex()) {
+                // -DNDEBUG:vendored TU 的 assert 退出依赖面(__assert_fail 属 libc)。
                 val proc = ProcessBuilder(
-                    listOf("clang", "-std=c11", "-O$optLevel", "-Wno-override-module") + clangTargetArgs +
+                    listOf(
+                        "clang", "-std=c11", "-O$optLevel", "-Wno-override-module", "-DNDEBUG",
+                        "-I", tmpDir.toString(),
+                    ) + clangTargetArgs + rt.extraFlags(name) +
                         listOf("-c", "-o", tmpDir.resolve(objNames[i]).toString(), tmpDir.resolve(name).toString()),
                 ).redirectErrorStream(true).start()
                 val out = proc.inputStream.readBytes().decodeToString()

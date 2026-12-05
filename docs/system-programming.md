@@ -72,10 +72,15 @@ env 轴未实施）：
 
 ### 3.1 原语清单
 
-**当前状态：部分实现。** 运行时（rt.c 与内建 .lm）当前按
-`env = "linux+syscall"` 的依赖面实现：分配经 `lm_alloc`/`lm_free`
-（TLSF，§3.1 选型），syscall 经裸指令包装（x86_64/aarch64）；产物
-链接面仍带 libc（crt0 进入），随 `_start` 与 `-nostdlib` 落地脱离。
+**当前状态：builtin 依赖面已收敛（步 3/4 完成）。** 运行时（rt.c 与内建
+.lm）按 `env = "linux+syscall"` 的依赖面实现：分配经 `lm_alloc`/`lm_free`
+（TLSF），输出/终止经 `lm_write`/`lm_panic`（裸 write + exit_group(134)），
+内存调用 memcpy/memmove/memset/memcmp/strlen 由 `lm_string.c` 自备标准名符号，
+f64 打印经 `lm_fmt_f64`（vendor Ryu `d2exp`，与 glibc `%g` 默认精度逐字节一致，
+20 万随机对拍零误配）；syscall 经裸指令包装（x86_64/aarch64）。rt 运行时对象的
+未定义符号仅剩 TU 间互引（lm_*/tlsf_*/d2exp_buffered_n）与步 5 由
+`-Wl,--gc-sections` 裁掉的 Ryu 包装函数 malloc 引用。产物链接面仍带
+libc（crt0 进入），随 `_start` 与 `-nostdlib` 落地脱离。
 清单 `env` 键受理为参照：解析存储，不诊断、不改变产物，登记表校验
 随 env 轴落地。分层约定：**builtin 依赖面**（rt.c/builtin 调什么）
 先行收敛到本节原语清单，**产物链接面**（链接器链什么）随后跟进。
@@ -86,10 +91,10 @@ env 轴未实施）：
 | 原语 | 语义 | libc 系 env | syscall / kernel / none |
 |---|---|---|---|
 | `lm_alloc` / `lm_free` | 堆分配与释放 | malloc/free | 用户提供或编译器内建通用实现 |
-| `lm_panic` | `fail` 兜底与运行时内部错误，noreturn | stderr + abort | 用户提供 |
-| `lm_write` | 标准输出终点 | fwrite(stdout) | 用户提供 |
+| `lm_panic` | `fail` 兜底与运行时内部错误，noreturn | 已由运行时自备：stderr 写 `rt: <msg>` + exit_group(134)（128+SIGABRT 同数值，无 core dump） | 用户提供 |
+| `lm_write` | 标准输出终点 | 已由运行时自备：裸 write 全量循环（短写/EINTR 重试） | 用户提供 |
 | `lm_dbgmsg` | 调试输出通道 | stderr | 用户提供（串口、日志缓冲） |
-| memcpy / memset / memmove / memcmp | 编译器自身生成的内存调用 | libc | 编译器内建通用实现或用户提供 |
+| memcpy / memset / memmove / memcmp / strlen | 编译器自身生成的内存调用（LLVM 合成按标准名引用） | 已由 `lm_string.c` 自备标准名符号（朴素字节循环，`no_builtin` + `-fno-builtin` 防自递归） | 编译器内建通用实现或用户提供 |
 
 **`lm_alloc` 的编译器内建通用实现选型定稿：TLSF**（BSD-3 许可证，
 池式两级隔离匹配，分配/释放 O(1) 有界）。分配器管理调用方喂入的

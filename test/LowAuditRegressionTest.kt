@@ -19,6 +19,8 @@ class LowAuditRegressionTest {
                     "-std=c11",
                     "-O0",
                     "-Wno-override-module",
+                    "-I",
+                    dir.toFile().absolutePath,
                     "-o",
                     "${dir.toFile().absolutePath}/o",
                     "${dir.toFile().absolutePath}/o.ll",

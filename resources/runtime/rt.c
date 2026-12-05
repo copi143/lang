@@ -1,11 +1,8 @@
 #include <stddef.h> /* offsetof */
-#include <stdio.h>
-#include <stdlib.h> /* abort(die);步 3 随 lm_panic 移除 */
+#include <stdint.h>
 #include "lm_alloc.h"
-#include <stdint.h>
-#include <string.h>
-#include <errno.h>
-#include <stdint.h>
+#include "lm_io.h"     /* lm_panic(die) */
+#include "lm_string.h" /* memcpy 系标准名符号的自备原型 */
 
 #define RT_BLOB 0
 #define RT_REFS 1
@@ -57,8 +54,9 @@ struct Closure {
 };
 
 static void die(const char *msg) {
-    fprintf(stderr, "rt: %s\n", msg);
-    abort();
+    /* "rt: <msg>\n" → stderr + exit_group(134)（128+SIGABRT，与历史
+       abort() 的 shell 退出码同数值;无 core dump）。 */
+    lm_panic(msg);
 }
 
 /* bump 区（region）：chunk 链式分配——已发出的对象指针被外部字段/槽位

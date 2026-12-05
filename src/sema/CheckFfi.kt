@@ -11,8 +11,8 @@ import kotlin.collections.*
  * ffi 函数签名的参数/返回域、内置运行时源的豁免判定。
  * 注册期的调用点见 CheckDecl.registerDecls / checkDecls。类壳见 Check.kt。
  */
-/** 内置运行时源文件(rt_*.lm)：它们声明 libc 符号(如 rt_put_ascii.lm 声明 putchar)是常态，
- *  豁免 libc 保留名检查；用户源文件的同类声明仍被点名。declFiles 存绝对路径，取末段判断。 */
+/** 内置运行时源文件(rt_*.lm)：它们声明运行时外部符号(如 rt_put_ascii.lm 声明 lm_putc)
+ *  是常态，豁免保留名检查；用户源文件的同类声明仍被点名。declFiles 存绝对路径，取末段判断。 */
 internal fun isBuiltinRuntimeSource(file: String?): Boolean {
     if (file == null) return false
     val name = file.substringAfterLast('/')

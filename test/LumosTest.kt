@@ -96,7 +96,7 @@ abstract class LumosTest {
     protected infix fun compileWithBuiltins(code: String): Result = lumos(code, pass = Pass.CompileWithBuiltins)
     protected infix fun link(code: String): Result = lumos(code, pass = Pass.Link)
     protected infix fun run(code: String): Result = lumos(code, pass = Pass.Run)
-    /** 进程路径执行:rt 的 die() 走 abort,JIT 里会杀死宿主 JVM——trap 断言用例必须走本入口。 */
+    /** 进程路径执行:rt 的 die() 走 lm_panic(exit_group),JIT 里仍会杀死宿主 JVM——trap 断言用例必须走本入口。 */
     protected infix fun runProc(code: String): Result = lumos(code, pass = Pass.RunProc)
 
     enum class Pass { Core, Compile, CompileWithBuiltins, Link, Run, RunProc }
@@ -195,7 +195,7 @@ abstract class LumosTest {
                 else -> {}
             }
             // JIT 快速通道:正常退出的程序(exit code 任意)在进程内 MCJIT 执行,
-            // 免 clang 编译与二进制进程往返。die()/abort 的 trap 用例走 RunProc 进程路径。
+            // 免 clang 编译与二进制进程往返。die()/lm_panic 的 trap 用例走 RunProc 进程路径。
             if (pass == Pass.Run) {
                 val outcome = LlvmTestSupport.jitOutcome(src, fileName)
                 return@runCatching Result.Run(outcome.code, outcome.output)

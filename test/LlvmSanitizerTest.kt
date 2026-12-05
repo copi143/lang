@@ -663,7 +663,7 @@ class LlvmSanitizerTest {
                 val o = c.resolveSibling(c.fileName.toString().removeSuffix(".c") + ".o")
                 exec(
                     "gcc", "-std=c11", "-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=address",
-                    "-c", c.toString(), "-o", o.toString(),
+                    "-I", dir.toString(), "-c", c.toString(), "-o", o.toString(),
                 )
                 o
             }

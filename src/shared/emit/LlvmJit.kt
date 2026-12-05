@@ -25,7 +25,7 @@ import java.security.MessageDigest
  * 两种形态缓存;内置 .lm 运行时不经本类——调用方以 LLVMCloneModule 克隆原型
  * 后 LLVMLinkModules2 链入用户模块。
  *
- * 边界:JIT 内 abort/trap 会连带杀死宿主 JVM,会崩溃的程序必须走进程路径。
+ * 边界:JIT 内 lm_panic/trap(exit_group)会连带杀死宿主 JVM,会崩溃的程序必须走进程路径。
  */
 object LlvmJit {
 
@@ -77,13 +77,15 @@ object LlvmJit {
         // 同目录暂存 + 原子 rename(与 cachedRtObjects 同纪律)。
         val tmpDir = Files.createTempDirectory(cacheRoot, "staging-")
         try {
-            for (name in RtSources.cSources + RtSources.cHeaders) {
-                Files.writeString(tmpDir.resolve(name), RtSources.read(name))
-            }
+            RtSources.writeTo(tmpDir)
             val tmpSo = tmpDir.resolve("rt.so")
+            // 单命令多 TU 无法逐文件追加 extraFlags,统一 -fno-builtin
+            // (JIT 通道,rt.c 的 memcpy 内联损失可接受);-DNDEBUG 同对象通道。
             val proc = ProcessBuilder(
-                listOf("clang", "-std=c11", "-O0", "-fPIC", "-shared", "-o", tmpSo.toString()) +
-                    RtSources.cSources.map { tmpDir.resolve(it).toString() },
+                listOf(
+                    "clang", "-std=c11", "-O0", "-fPIC", "-shared", "-DNDEBUG", "-fno-builtin",
+                    "-I", tmpDir.toString(), "-o", tmpSo.toString(),
+                ) + RtSources.cSources.map { tmpDir.resolve(it).toString() },
             ).redirectErrorStream(true).start()
             val out = proc.inputStream.readBytes().decodeToString()
             check(proc.waitFor() == 0) { "clang rt.so failed:\n$out" }
@@ -131,7 +133,7 @@ object LlvmJit {
     }
 
     /**
-     * stdout/stderr 捕获:JIT 代码经 libc printf 直写宿主 fd,无法 Java 层拦截;
+     * stdout/stderr 捕获:JIT 代码经 lm_write 直写宿主 fd,无法 Java 层拦截;
      * POSIX fd 层重定向(FFM downcall dup/dup2/creat/fflush)把执行窗口的
      * fd1/fd2 切到临时文件,结束后恢复。fflush(NULL) 冲刷全部 FILE 缓冲,
      * 保证捕获边界干净。测试 fork JVM 内用例串行,无并发竞态。

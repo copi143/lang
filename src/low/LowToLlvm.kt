@@ -20,7 +20,6 @@ import java.nio.file.Path
 class LowToLlvm(
     private val module: LowModule,
     private val skipSimpleRuntime: Boolean = false,
-    private val skipLibcDecl: Boolean = false,
     jitContext: Long = 0L,
     /** 编译目标(默认宿主);决定模块三元组与 datalayout,架构相关发射读它。 */
     private val target: lumos.shared.target.Target = lumos.shared.target.Target.host(),
@@ -32,17 +31,12 @@ class LowToLlvm(
     private val rtFns = mutableMapOf<String, Pair<Long, Long>>()
     private val globalValues = mutableMapOf<String, Long>()
 
-    /** libc 函数声明缓存：名 -> (LLVM 函数, LLVM 类型)。 */
-    private val libcFns = mutableMapOf<String, Pair<Long, Long>>()
 
     /** 构建模块并在其生命周期内导出:文本(IR 检查/测试/--emit-llvm)或对象文件(生产链接)。 */
     private fun <T> buildAndExport(export: (LlvmModule) -> T): T = m.use { m ->
         // 函数声明先于全局:链接期常量(&f)的初始化式经 llvmFns 解析函数符号。
         declareUserFunctions()
         emitGlobals()
-        // .lm 内嵌运行时编译时跳过 libc 声明,避免与主模块的 declareLibcFunctions() 重复。
-        // libc 函数由主模块统一提供。
-        if (!skipLibcDecl) declareLibcFunctions()
         // 简易运行时：打印、浮点绝对值、C 字符串比较等，直接生成 IR 定义，不再依赖 rt.c。
         // .lm 内嵌运行时编译时跳过，避免与 .lm 中已实现的函数重复定义。
         if (!skipSimpleRuntime) generateSimpleRuntime()
@@ -337,73 +331,43 @@ class LowToLlvm(
         m.ret(r)
     }
 
-    /** 声明 libc 函数：由 BuiltinFuncs.libcDecls DSL 统一驱动，与 ffiLibcReserved 共享同一事实源。 */
-    private fun declareLibcFunctions() {
-        for (decl in BuiltinFuncs.libcDecls) {
-            val retTy = libcTypeOf(decl.retType)
-            val paramTys = decl.paramTypes.map { libcTypeOf(it) }
-            val fnTy = m.typeFunction(retTy, paramTys, vararg = decl.vararg)
-            libcFns[decl.name] = m.addFunction(decl.name, fnTy) to fnTy
-        }
-
-        // stdout: FILE* - 外部全局变量（来自 libc）。
-        // external_weak:ELF 上强 external 声明被静态推断为 dso_local(复制重定位
-        // ABI 假设),直接寻址在 x86_64 PIE 靠 ld 复制重定位兜住,aarch64 PIE 没有
-        // 该兜底(R_AARCH64_ADR_PREL_PG_HI21 不可解析)——weak 声明强制 GOT
-        // 间接访问,两个架构同形(LWJGL 未绑定 LLVMSetDSOLocal,weak 是可达通道)。
-        val stdoutTy = m.ptr
-        val stdout = m.addGlobal("stdout", stdoutTy, null) // external global, no initializer
-        LLVMCore.LLVMSetLinkage(stdout, LLVMCore.LLVMExternalWeakLinkage)
-        globalValues["stdout"] = stdout
-    }
-
-    /** libc DSL 类型字符串 → LLVM 类型句柄：i32/i64/ptr(void*=i8*)/void。 */
-    private fun libcTypeOf(type: String): Long = when (type) {
-        "i32" -> m.i32
-        "i64" -> m.i64
-        "ptr", "i8ptr" -> m.ptr
-        "void" -> m.void
-        else -> error("LowToLlvm: 未知 libc 类型 $type")
-    }
-
-    /** 获取 libc 函数 (函数指针, 类型)。 */
-    private fun libcFunction(name: String): Pair<Long, Long> = libcFns.getValue(name)
-
     /** 生成简易运行时函数的 IR 定义：打印系列。
      * rt_put_ascii / rt_print_bool / rt_fabs 已迁移到 .lm，不在此处生成。 */
     private fun generateSimpleRuntime() {
-        // 1) rt_print_i32: void (i32) - printf("%d\n", v)
-        generatePrintViaPrintf("rt_print_i32", m.i32, "%d\n")
+        // 1) rt_print_i32: void (i32) - sext 后 lm_print_i64
+        generatePrintViaLm("rt_print_i32", m.i32, "lm_print_i64")
 
-        // 2) rt_print_i64: void (i64) - printf("%lld\n", v)
-        generatePrintViaPrintf("rt_print_i64", m.i64, "%lld\n")
+        // 2) rt_print_i64: void (i64) - lm_print_i64
+        generatePrintViaLm("rt_print_i64", m.i64, "lm_print_i64")
 
-        // 3) rt_print_f64: void (double) - printf("%g\n", v)
-        generatePrintViaPrintf("rt_print_f64", m.f64, "%g\n", fmtGlobalName = ".rt.fmt.f64")
+        // 3) rt_print_f64: void (double) - lm_print_f64(%g 兼容,默认精度 6)
+        generatePrintViaLm("rt_print_f64", m.f64, "lm_print_f64")
 
         // 5) rt_print_char: void (i32 codepoint) - UTF-8 编码后写入
         generatePrintChar("rt_print_char")
 
-        // 6) rt_print_str: void (Obj*) - payload 直接 fwrite
+        // 6) rt_print_str: void (Obj*) - lm_write(1, payload, size) + lm_putc('\n')
         generatePrintStr("rt_print_str")
     }
 
-    /** rt_print_* 的 printf 通道生成:整型/浮点仅参数类型与格式串不同。
-     *  fmtGlobalName 保持历史命名(.rt.fmt.f64 等),避免无谓的 IR 文本漂移。 */
-    private fun generatePrintViaPrintf(name: String, argTy: Long, fmt: String, fmtGlobalName: String = ".rt.fmt.$name") {
+    /** rt_print_i32/i64/f64:参数(i32 先 sext)转发 lm_print_* 原语(rt 运行时 C 侧,
+     *  linux+syscall 裸 write,无 stdio 中介);声明经 rtFns 复用。 */
+    private fun generatePrintViaLm(name: String, argTy: Long, callee: String) {
         val fnTy = m.typeFunction(m.void, listOf(argTy))
         val fn = m.addFunction(name, fnTy)
         rtFns[name] = fn to fnTy
         val param = LLVMCore.LLVMGetFirstParam(fn)
         val entry = m.appendBlock(fn, "entry")
         m.positionAtEnd(entry)
-        val fmtGlobal = m.addCstringGlobal(fmt, fmtGlobalName)
-        val (printf, printfTy) = libcFunction("printf")
-        m.call(printfTy, printf, listOf(fmtGlobal, param))
+        val calleeArgTy = if (callee == "lm_print_f64") m.f64 else m.i64
+        val calleeTy = m.typeFunction(m.void, listOf(calleeArgTy))
+        val calleeFn = rtFns.getOrPut(callee) { m.addFunction(callee, calleeTy) to calleeTy }
+        val arg = if (argTy == m.i32) m.sext(param, m.i64, "widen") else param
+        m.call(calleeTy, calleeFn.first, listOf(arg))
         m.retVoid()
     }
 
-    /** rt_print_char: codepoint -> UTF-8 编码 -> putchar 序列 + putchar('\n')。 */
+    /** rt_print_char: codepoint -> UTF-8 编码 -> lm_putc 序列 + lm_putc('\n')。 */
     private fun generatePrintChar(name: String) {
         val fnTy = m.typeFunction(m.void, listOf(m.i32))
         val fn = m.addFunction(name, fnTy)
@@ -412,7 +376,8 @@ class LowToLlvm(
         val entry = m.appendBlock(fn, "entry")
         m.positionAtEnd(entry)
 
-        val (putchar, putcharTy) = libcFunction("putchar")
+        val putcTy = m.typeFunction(m.void, listOf(m.i32))
+        val putc = rtFns.getOrPut("lm_putc") { m.addFunction("lm_putc", putcTy) to putcTy }.first
         val cp = param
 
         // UTF-8 编码逻辑：
@@ -436,10 +401,10 @@ class LowToLlvm(
         // cp < 128 -> 1 字节
         m.condBr(lt128, enc1, check2)
 
-        // 1 字节: putchar(cp); putchar('\n')
+        // 1 字节: lm_putc(cp); lm_putc('\n')
         m.positionAtEnd(enc1)
-        m.call(putcharTy, putchar, listOf(cp))
-        m.call(putcharTy, putchar, listOf(m.constInt(m.i32, 10)))
+        m.call(putcTy, putc, listOf(cp))
+        m.call(putcTy, putc, listOf(m.constInt(m.i32, 10)))
         m.br(cont)
 
         // cp < 0x800 -> 2 字节
@@ -450,9 +415,9 @@ class LowToLlvm(
         m.positionAtEnd(enc2)
         val b1_2 = m.intOr(m.constInt(m.i32, 0xC0), m.intLShr(cp, m.constInt(m.i32, 6)), "b1_2")
         val b2_2 = m.intOr(m.constInt(m.i32, 0x80), m.intAnd(cp, m.constInt(m.i32, 0x3F)), "b2_2")
-        m.call(putcharTy, putchar, listOf(b1_2))
-        m.call(putcharTy, putchar, listOf(b2_2))
-        m.call(putcharTy, putchar, listOf(m.constInt(m.i32, 10)))
+        m.call(putcTy, putc, listOf(b1_2))
+        m.call(putcTy, putc, listOf(b2_2))
+        m.call(putcTy, putc, listOf(m.constInt(m.i32, 10)))
         m.br(cont)
 
         // cp < 0x10000 -> 3 字节
@@ -464,10 +429,10 @@ class LowToLlvm(
         val b1_3 = m.intOr(m.constInt(m.i32, 0xE0), m.intLShr(cp, m.constInt(m.i32, 12)), "b1_3")
         val b2_3 = m.intOr(m.constInt(m.i32, 0x80), m.intAnd(m.intLShr(cp, m.constInt(m.i32, 6)), m.constInt(m.i32, 0x3F)), "b2_3")
         val b3_3 = m.intOr(m.constInt(m.i32, 0x80), m.intAnd(cp, m.constInt(m.i32, 0x3F)), "b3_3")
-        m.call(putcharTy, putchar, listOf(b1_3))
-        m.call(putcharTy, putchar, listOf(b2_3))
-        m.call(putcharTy, putchar, listOf(b3_3))
-        m.call(putcharTy, putchar, listOf(m.constInt(m.i32, 10)))
+        m.call(putcTy, putc, listOf(b1_3))
+        m.call(putcTy, putc, listOf(b2_3))
+        m.call(putcTy, putc, listOf(b3_3))
+        m.call(putcTy, putc, listOf(m.constInt(m.i32, 10)))
         m.br(cont)
 
         // 4 字节: 0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3F), 0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F)
@@ -476,18 +441,18 @@ class LowToLlvm(
         val b2_4 = m.intOr(m.constInt(m.i32, 0x80), m.intAnd(m.intLShr(cp, m.constInt(m.i32, 12)), m.constInt(m.i32, 0x3F)), "b2_4")
         val b3_4 = m.intOr(m.constInt(m.i32, 0x80), m.intAnd(m.intLShr(cp, m.constInt(m.i32, 6)), m.constInt(m.i32, 0x3F)), "b3_4")
         val b4_4 = m.intOr(m.constInt(m.i32, 0x80), m.intAnd(cp, m.constInt(m.i32, 0x3F)), "b4_4")
-        m.call(putcharTy, putchar, listOf(b1_4))
-        m.call(putcharTy, putchar, listOf(b2_4))
-        m.call(putcharTy, putchar, listOf(b3_4))
-        m.call(putcharTy, putchar, listOf(b4_4))
-        m.call(putcharTy, putchar, listOf(m.constInt(m.i32, 10)))
+        m.call(putcTy, putc, listOf(b1_4))
+        m.call(putcTy, putc, listOf(b2_4))
+        m.call(putcTy, putc, listOf(b3_4))
+        m.call(putcTy, putc, listOf(b4_4))
+        m.call(putcTy, putc, listOf(m.constInt(m.i32, 10)))
         m.br(cont)
 
         m.positionAtEnd(cont)
         m.retVoid()
     }
 
-    /** rt_print_str: Obj* -> fwrite(payload, 1, size, stdout) + putchar('\n')。 */
+    /** rt_print_str: Obj* -> lm_write(1, payload, size) + lm_putc('\n')。 */
     private fun generatePrintStr(name: String) {
         val objPtr = m.ptr
         val fnTy = m.typeFunction(m.void, listOf(objPtr))
@@ -507,13 +472,12 @@ class LowToLlvm(
         val payloadSize = m.load(m.i32, payloadSizePtr, "payload_size")
         val payloadSize64 = m.zext(payloadSize, m.i64, "sz64")
         val payloadPtr = m.gep(m.i8, obj, listOf(m.constInt(m.i64, 16)), "payload_ptr")
-        val (fwrite, fwriteTy) = libcFunction("fwrite")
-        // stdout 是外部全局变量，需先 load 获取 FILE*
-        val stdoutGlobal = globalValues.getValue("stdout")
-        val stdout = m.load(m.ptr, stdoutGlobal, "stdout")
-        m.call(fwriteTy, fwrite, listOf(payloadPtr, m.constInt(m.i64, 1), payloadSize64, stdout))
-        val (putchar, putcharTy) = libcFunction("putchar")
-        m.call(putcharTy, putchar, listOf(m.constInt(m.i32, 10)))
+        val writeTy = m.typeFunction(m.i64, listOf(m.i32, m.ptr, m.i64))
+        val write = rtFns.getOrPut("lm_write") { m.addFunction("lm_write", writeTy) to writeTy }.first
+        m.call(writeTy, write, listOf(m.constInt(m.i32, 1), payloadPtr, payloadSize64))
+        val putcTy = m.typeFunction(m.void, listOf(m.i32))
+        val putc = rtFns.getOrPut("lm_putc") { m.addFunction("lm_putc", putcTy) to putcTy }.first
+        m.call(putcTy, putc, listOf(m.constInt(m.i32, 10)))
         m.br(cont)
 
         m.positionAtEnd(cont)

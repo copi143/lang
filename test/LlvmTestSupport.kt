@@ -30,9 +30,7 @@ internal object LlvmTestSupport {
      */
     fun writeRtSources(dir: Path): List<Path> {
         val rt = lumos.shared.emit.RtSources
-        for (name in rt.cSources + rt.cHeaders) {
-            dir.resolve(name).toFile().writeText(rt.read(name))
-        }
+        rt.writeTo(dir)
         return rt.cSources.map { dir.resolve(it) }
     }
 
@@ -67,7 +65,7 @@ internal object LlvmTestSupport {
     /**
      * MCJIT 进程内执行(快速通道):克隆内置运行时原型链入用户模块后直接调用 main。
      * 免 clang 编译与二进制进程往返。仅适用正常退出(main return 任意 exit code
-     * 均可捕获,与进程路径的 waitFor 语义一致);rt 的 die() 走 abort,会杀死
+     * 均可捕获,与进程路径的 waitFor 语义一致);rt 的 die() 走 lm_panic(exit_group 134),会杀死
      * 宿主 JVM——崩溃断言(trap)用例必须走 [run] 进程路径。
      */
     fun jitOutcome(src: String, fileName: String = "test.lm"): LlvmJit.Outcome {

@@ -21,7 +21,7 @@ class LowEndToEndTest : LumosTest() {
             val clang = ProcessBuilder(
                 listOf(
                     "clang", "-std=c11", "-O0", "-Wno-override-module",
-                    "-o", bin.toString(), irFile.toString(),
+                    "-I", dir.toString(), "-o", bin.toString(), irFile.toString(),
                 ) + rt.map { it.toString() },
             ).redirectErrorStream(true).start()
             val out = clang.inputStream.readBytes().decodeToString()

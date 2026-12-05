@@ -1,6 +1,6 @@
-/* rt_put_ascii: i32 -> void - putchar(有输出副作用,act 色) */
-@normal ffi act putchar(c: i32) -> i32
+/* rt_put_ascii: i32 -> void - lm_putc(有输出副作用,act 色;rt 运行时裸 write) */
+@normal ffi act lm_putc(c: i32)
 
 @runtime act rt_put_ascii(c: i32) {
-    putchar(c)
+    lm_putc(c)
 }

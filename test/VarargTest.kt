@@ -45,7 +45,7 @@ class VarargTest : LumosTest() {
             val clang = ProcessBuilder(
                 // clang 驱动接受混合输入:编译 .ll/rt.c/helper.c 并链接对象级 .lm 内置运行时。
                 listOf("clang", "-std=c11", "-O0", "-Wno-override-module",
-                    "-o", bin.toString(), irFile.toString(), helper.toString()) + rt.map { it.toString() } +
+                    "-I", dir.toString(), "-o", bin.toString(), irFile.toString(), helper.toString()) + rt.map { it.toString() } +
                     LlvmTestSupport.builtinObjects.map { it.toString() },
             ).redirectErrorStream(true).start()
             val clangOut = clang.inputStream.readBytes().decodeToString()
