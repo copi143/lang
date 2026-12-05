@@ -390,7 +390,35 @@ class CoreToLow {
         if (nlInfo.any) {
             globals += LowGlobal(NL_PENDING_NAME, LowI32, zeroI32)
         }
+        // @section 常量实体:放置到指定段并强制保留(LowToLlvm 登记
+        // llvm.compiler.used);引用点仍是编译期内联,全局是产物的数据面。
+        program.sectionedConsts.mapTo(globals) { sectionedConstGlobal(it) }
         return LowModule(globals = globals, functions = functions + extraFns)
+    }
+
+    /** `@section` 常量实体 → LowGlobal(init 是 CoreEval 求值回填的字面量)。 */
+    private fun sectionedConstGlobal(sc: SectionedConst): LowGlobal {
+        val init = sc.init ?: error("CoreToLow: @section 常量 ${sc.name} 未经 CoreEval 求值(CoreEval 应先跑)")
+        val name = "const.${sc.name}"
+        return when (init) {
+            is CoreIntLit -> {
+                val t = lowTypeOf(sc.type) as? LowType.Int ?: LowI32
+                val v = if (init.value.bitLength() <= 64) LowConstInt(init.value.toLong(), t) else LowConstWide(init.value, t)
+                LowGlobal(name, t, v, section = sc.section)
+            }
+            is CoreFloatLit -> {
+                val t = lowTypeOf(sc.type)
+                check(t is LowType.Float) { "CoreToLow: @section 浮点常量 ${sc.name} 的低层类型不是 Float: $t" }
+                LowGlobal(name, t, LowConstFloat(init.value.toDouble(), t), section = sc.section)
+            }
+            is CoreBoolLit ->
+                LowGlobal(name, LowI1, LowConstInt(if (init.value) 1L else 0L, LowI1), section = sc.section)
+            is CoreCharLit ->
+                LowGlobal(name, LowI32, LowConstInt(init.value.toLong(), LowI32), section = sc.section)
+            is CoreStringLit ->
+                LowGlobal(name, LowType.Ptr(null), LowConstStrObj(init.value), section = sc.section)
+            else -> error("CoreToLow: @section 常量 ${sc.name} 的初始化式不是字面量: ${init::class.simpleName}")
+        }
     }
 
     private fun resetCounters() {

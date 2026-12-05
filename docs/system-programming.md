@@ -1,6 +1,6 @@
 # 系统级编程：目标环境与编译断言
 
-**当前状态：设计定稿，未实施。**
+**当前状态：开发阶段。** `@section` 常量放置已实现（§7.1）；其余为设计定稿，未实施。
 本文定义 lumos 支持固件、内核、驱动等系统级编程的目标声明（`arch`/`env`）、
 编译结果断言（`[assert]`）、环境原语契约、分配器推导与内建/标准库边界。
 清单文件的总体规范见 [项目清单规范](manifest.md)；`@mem` 分级与 NoHeap 验证
@@ -196,8 +196,39 @@ std/
 | 内联 asm | LLVM inline asm 透传 | 未实施 |
 | `@naked` | 无 prologue/epilogue 的函数体 | 未实施 |
 | `@interrupt` | interrupt 调用约定 | 未实施 |
-| `@section` | section 放置 | 未实施 |
+| `@section` | section 放置（蕴含强制保留） | 部分实现（§7.1） |
 | 原子操作与 fence | LLVM atomic 指令与 ordering 参数 | 未实施 |
+
+### 7.1 `@section`：常量放置
+
+**当前状态：部分实现。** 顶层 `val`（编译期常量）的段放置已实现；
+函数与可变全局的段放置未实施。
+
+```lumos
+@section(".boot") val BootMagic: u32 = h'12345678
+```
+
+语义：
+
+- `@section` 只接受一个字符串段名参数；段名匹配 `[A-Za-z0-9._-]+`，
+  其余字符在 Check 点名拒绝；同一常量至多一个 `@section`。
+- 常量实体化为指定段的 LLVM 全局（符号名 `const.<名>`，`constant`
+  只读），初始化式是 CoreEval 求值结果的字面量。
+- **放置蕴含保留**：带段全局登记进 `llvm.compiler.used`，编译器
+  （GlobalDCE/LTO）删除路径被阻断；链接器 `--gc-sections` 由用户的
+  链接脚本 `KEEP()` 承担。语言不设独立的「保留」注解——保留永远依附于
+  既有注解（`@export` = 可链接 + 保留，`@section` = 放置 + 保留）。
+- 引用点仍是编译期内联，与无注解常量同语义；段里的全局是产物的
+  数据面，供链接脚本、加载器与调试器消费。
+- 支持的类型：整型（任意宽度）、浮点、`bool`、`char`、`string`
+  （string 落静态 Obj 全局）；聚合（数组、struct）的常量初始化通道
+  未实施，Check 点名拒绝。
+
+实现通路：`constDecl` 注解（`LumosParser.g4`）→ `DefConstDecl.modifiers`
+→ `ConstSymbol.section`（`src/ast/Symbol.kt`）→ `CoreProgram.sectionedConsts`
+（Desugar 登记、CoreEval 回填字面量）→ `LowGlobal.section`（CoreToLow 实体化）
+→ `LlvmModule.setSection` / `addCompilerUsed`（LowToLlvm）。
+覆盖测试：`test/SectionTest.kt`、`examples/section.lm`。
 
 ## 8. 未选择方案
 

@@ -131,6 +131,26 @@ class LlvmModule(moduleName: String, externalContext: Long = 0L) : AutoCloseable
         return g
     }
 
+    /** 全局/函数的输出段放置(`@section`)。 */
+    fun setSection(global: Long, section: String) {
+        LLVMCore.LLVMSetSection(global, section)
+    }
+
+    /**
+     * 登记 llvm.compiler.used:appending 数组引用给定全局,阻止编译器
+     * (GlobalDCE/LTO)删除它们——`@section` 的放置语义蕴含保留。
+     * 链接器 --gc-sections 不在此列,由用户的链接脚本 KEEP() 承担。
+     */
+    fun addCompilerUsed(globals: List<Long>) {
+        if (globals.isEmpty()) return
+        val arrTy = LLVMCore.LLVMArrayType2(ptr, globals.size.toLong())
+        val init = LLVMCore.LLVMConstArray2(ptr, buffer(globals))
+        val g = LLVMCore.LLVMAddGlobal(module, arrTy, "llvm.compiler.used")
+        LLVMCore.LLVMSetLinkage(g, LLVMCore.LLVMAppendingLinkage)
+        LLVMCore.LLVMSetSection(g, "llvm.metadata")
+        LLVMCore.LLVMSetInitializer(g, init)
+    }
+
     fun appendBlock(fn: Long, name: String): Long =
         LLVMCore.LLVMAppendBasicBlockInContext(context, fn, name)
 

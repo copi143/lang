@@ -18,6 +18,9 @@ data class LowGlobal(
     val name: String,
     val type: LowType,
     val init: LowValue?,
+    /** 输出段名(`@section`):非 null 时全局放置到该段并登记进
+     *  llvm.compiler.used(放置蕴含保留,见 docs/system-programming.md)。 */
+    val section: String? = null,
 )
 
 data class LowFunction(

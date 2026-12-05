@@ -57,13 +57,15 @@ defDecl
     ;
 
 // 顶层 val 是编译期常量(与函数内 val 的运行时绑定不同;顶层 var/mut 不支持)。
-constDecl: PUB? VAL NAME (COLON type)? ASSIGN expr;
+// @section(".seg") 把常量实体放置到指定输出段并强制保留(见 docs/system-programming.md)。
+constDecl: PUB? (annotation nl?)* VAL NAME (COLON type)? ASSIGN expr;
 
 // 声明修饰:`@inline fun foo(...)`。注解名用 NAME 承载,避免成为全局关键字。
 // `@env(t: T, ...)` 携带 env 绑定参数(隐式可变参数声明);其余注解带参由 Check 点名。
 annotation: AT NAME (LPAREN annotationArg (COMMA annotationArg)* RPAREN)?;
-// @env 的绑定参数(name: Type)、@runtime 的路径绑定参数(%%path)、@mem 的级别名(裸名)。
-annotationArg: envBind | PP qualifiedName | NAME;
+// @env 的绑定参数(name: Type)、@runtime 的路径绑定参数(%%path)、@mem 的级别名(裸名)、
+// @section 的段名(字符串字面量)。
+annotationArg: envBind | PP qualifiedName | STRING | NAME;
 envBind: NAME COLON type;
 // 契约:身份集合的命名视图;签名以 Self 接收者(第一参数)标记实现位。
 // 依赖双向可写:A :> B(A 为 B 超集)/ A <: B(子集),推理归一为集合包含。

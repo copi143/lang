@@ -97,6 +97,8 @@ data class ConstSymbol(
     override val name: String,
     override val type: SemaType,
     val value: Expr,
+    /** `@section` 的段名:常量实体放置到该输出段并强制保留;null = 纯编译期内联。 */
+    val section: String? = null,
     override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
 ) : Symbol

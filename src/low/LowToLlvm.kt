@@ -192,26 +192,47 @@ class LowToLlvm(
     // --------------------------------------------------------------- preamble
 
     private fun emitGlobals() {
+        // 带段放置的全局同时登记进 llvm.compiler.used(放置蕴含保留——
+        // 防 GlobalDCE/LTO 删除;链接侧 --gc-sections 由用户 KEEP() 兜底)。
+        val retained = mutableListOf<Long>()
         for (g in module.globals) {
-            when (val init = g.init) {
-                is LowConstString -> globalValues[g.name] = m.addCstringGlobal(init.value, g.name)
+            val llvmGlobal = when (val init = g.init) {
+                is LowConstString -> m.addCstringGlobal(init.value, g.name)
 
-                is LowConstStrObj -> globalValues[g.name] = m.addStaticStrObjGlobal(init.value, g.name)
+                is LowConstStrObj -> m.addStaticStrObjGlobal(init.value, g.name)
 
                 is LowConstInt -> {
                     val ty = lowType(g.type)
-                    globalValues[g.name] = m.addGlobal(g.name, ty, m.constInt(ty, init.value))
+                    m.addGlobal(g.name, ty, m.constInt(ty, init.value))
+                }
+
+                is LowConstWide -> {
+                    val ty = lowType(g.type)
+                    m.addGlobal(g.name, ty, m.constIntBig(ty, init.value))
+                }
+
+                is LowConstFloat -> {
+                    val ty = lowType(g.type)
+                    m.addGlobal(g.name, ty, m.constReal(ty, init.value))
                 }
 
                 null -> {
                     // 零初始化全局（如非局部退出的 pending 标记）。
                     val ty = lowType(g.type)
-                    globalValues[g.name] = m.addGlobal(g.name, ty, m.constInt(ty, 0))
+                    m.addGlobal(g.name, ty, m.constInt(ty, 0))
                 }
 
                 else -> error("LowToLlvm: 不支持的全局初始化 ${init::class.simpleName}")
             }
+            globalValues[g.name] = llvmGlobal
+            if (g.section != null) {
+                // 带段放置的全局来自编译期常量(@section val):标记只读。
+                m.setSection(llvmGlobal, g.section)
+                m.setGlobalConstant(llvmGlobal)
+                retained += llvmGlobal
+            }
         }
+        if (retained.isNotEmpty()) m.addCompilerUsed(retained)
     }
 
     private fun declareUserFunctions() {

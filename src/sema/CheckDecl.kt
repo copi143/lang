@@ -286,7 +286,8 @@ internal fun Check.registerDecls(program: Program) {
                             "顶层 val 是编译期常量,身份类型($ty)是运行时对象",
                         )
                     }
-                    constants[decl.name] = ConstSymbol(decl.name, ty, decl.value).also {
+                    validateConstModifiers(decl)
+                    constants[decl.name] = ConstSymbol(decl.name, ty, decl.value, section = decl.section).also {
                         it.declSpan = decl.span; it.declFile = program.declFiles[decl]
                     }
                 }
@@ -375,7 +376,7 @@ internal fun Check.inferConstTypes(program: Program) {
                     inferred = target
                 }
                 decl.semaType = inferred
-                constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value).also {
+                constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value, section = decl.section).also {
                     it.declSpan = decl.span; it.declFile = program.declFiles[decl]
                 }
             } else {
@@ -473,6 +474,18 @@ internal fun Check.checkDecls(program: Program) {
                         }
                         decl.semaType = constTy
                         expect(decl.value.span, constTy, ty)
+                        // @section 常量要落成 LLVM 全局的常量初始化式,当前支持
+                        // 整/浮/bool/char/string 标量;聚合(数组/struct)的
+                        // 常量初始化通道尚未实施。
+                        if (decl.section != null && constTy !is SemaType.Bits &&
+                            constTy !is SemaType.Bool && constTy !is SemaType.Char &&
+                            constTy !is SemaType.Str && constTy !is SemaType.Error
+                        ) {
+                            diagnostics.error(
+                                Category.Unimplemented, decl.span,
+                                "@section 常量暂只支持标量类型(整/浮/bool/char/string):${decl.name} 是 ${TypeDisplay.type(constTy)}",
+                            )
+                        }
                     }
                 }
 
@@ -571,6 +584,34 @@ internal fun Check.validateFfiEscapeMarkers(decl: FunDecl, params: List<SemaType
         decl.retAnnotations, "返回位", "返回值", ret,
         setOf("own", "end", "borrow"), decl.returnType?.span ?: decl.span,
     )
+}
+
+/**
+ * 校验顶层 val(编译期常量)的前缀修饰:只接受 `@section(".seg")`。
+ * 段名形态 `[A-Za-z0-9._-]+`(覆盖 ELF 常规段名;其余字符拒绝)。
+ */
+internal fun Check.validateConstModifiers(decl: DefConstDecl) {
+    val sections = decl.modifiers.filter { it.name == "section" }
+    decl.modifiers.filter { it.name != "section" }.forEach {
+        diagnostics.error(Category.Syntax, it.span, "未知的常量修饰 @${it.name}(顶层 val 只支持 @section)")
+    }
+    if (sections.size > 1) {
+        diagnostics.error(Category.Syntax, sections[1].span, "常量 ${decl.name} 只能有一个 @section")
+    }
+    sections.firstOrNull()?.let { m ->
+        if (m.args.isNotEmpty() || m.runtimePath != null || m.memMode != null) {
+            diagnostics.error(Category.Syntax, m.span, "@section 的参数是字符串段名:@section(\".boot\")")
+        }
+        val name = m.stringArg
+        if (name == null) {
+            diagnostics.error(Category.Syntax, m.span, "@section 需要段名字符串参数:@section(\".boot\")")
+        } else if (!name.matches(Regex("[A-Za-z0-9._-]+"))) {
+            diagnostics.error(
+                Category.Syntax, m.span,
+                "@section 段名含非法字符(允许字母/数字/._-):\"$name\"",
+            )
+        }
+    }
 }
 
 /** 校验声明 / lambda 的前缀修饰：未知报错，`inline` 记录策略但暂未实现，给出警告。 */

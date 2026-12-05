@@ -91,6 +91,7 @@ class AstBuilder {
             expr(ctx.constDecl().expr()),
             span(ctx.constDecl()),
             pub = ctx.constDecl().PUB() != null,
+            modifiers = annotations(ctx.constDecl().annotation()),
         )
         ctx.funDecl() != null -> {
             val (prefix, retAnn) = splitAnnotations(ctx.funDecl().annotation(), ctx.funDecl().ARROW()?.symbol)
@@ -182,15 +183,18 @@ class AstBuilder {
 
     private fun annotations(list: List<LumosParser.AnnotationContext>): List<Modifier> =
         list.map { a ->
-            // 注解参数三形:@env 的绑定(name: Type)、@runtime 的路径绑定(%%path)、
-            // @mem 的级别名(裸名)。
+            // 注解参数四形:@env 的绑定(name: Type)、@runtime 的路径绑定(%%path)、
+            // @mem 的级别名(裸名)、@section 的段名(字符串字面量)。
             val pathArg = a.annotationArg().firstOrNull { it.PP() != null }?.qualifiedName()?.NAME()?.map { it.text }
-            val memArg = a.annotationArg().firstOrNull { it.PP() == null && it.envBind() == null }?.NAME()?.text
+            val memArg = a.annotationArg().firstOrNull { it.PP() == null && it.envBind() == null && it.STRING() == null }?.NAME()?.text
+            // 字符串参数的解引/转义失败(未知转义)按 null 落位,Check 点名段名缺失。
+            val strArg = a.annotationArg().firstOrNull { it.STRING() != null }?.let { unquote(it.STRING().text) }
             Modifier(
                 a.NAME().text,
                 a.annotationArg().mapNotNull { it.envBind() }.map { EnvBind(it.NAME().text, type(it.type()), span(it)) },
                 pathArg,
                 memArg,
+                strArg,
                 span(a),
             )
         }

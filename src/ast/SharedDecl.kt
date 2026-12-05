@@ -19,7 +19,12 @@ data class DefConstDecl(
     var semaType: SemaType? = null,
     /** pub 声明:进入文件导出面;默认私有。 */
     val pub: Boolean = false,
-) : SharedDecl
+    /** 声明前缀修饰;`@section(".seg")` 要求常量实体放置到指定输出段并保留。 */
+    val modifiers: List<Modifier> = emptyList(),
+) : SharedDecl {
+    /** `@section` 的段名;Check 校验唯一性与参数形态后此处恒可读。 */
+    val section: String? get() = modifiers.firstOrNull { it.name == "section" }?.stringArg
+}
 
 /** 声明修饰(注解)。名字用普通标识符承载,取值在 Check 校验。
  *  `@env(t: T, ...)` 携带 env 绑定参数(其余注解带参由 Check 点名)。 */
@@ -31,6 +36,8 @@ data class Modifier(
     val runtimePath: List<String>? = null,
     /** `@mem(local)` 的级别名(裸名参数);其余注解恒 null。 */
     val memMode: String? = null,
+    /** `@section(".seg")` 的字符串参数(已去引号);其余注解恒 null。 */
+    val stringArg: String? = null,
     override val span: Span,
 ) : Node
 

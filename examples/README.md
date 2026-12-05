@@ -33,6 +33,7 @@
 |------|------|
 | `cow.lm` | Copy-on-Write（值语义、共享引用原地写/深拷贝） |
 | `ffi.lm` | C 函数声明（`ffi fun`/`ffi act`）、FFI struct |
+| `section.lm` | `@section` 常量段放置与强制保留 |
 | `walk.lm` | 指针、内存遍历 |
 
 ### 算法与数据结构
