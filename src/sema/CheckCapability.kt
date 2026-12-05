@@ -12,8 +12,10 @@ import lumos.shared.diag.Span
  * ffi 声明看声明域，lumos 函数看签名是否含 Addr。
  */
 
-/** 能力域注解名（`runtime` 是运行时协议族，独立通道，不在此列）。 */
-internal val capabilityDomains = setOf("normal", "rawmem")
+/** 能力域注解名（`runtime` 是运行时协议族，独立通道，不在此列）。
+ *  `syscall` 只对 lumos 函数/lambda 有意义（裸系统调用的授予），
+ *  ffi 声明的域表态仍限 `@normal`/`@rawmem`（见 [validateFfiDomain]）。 */
+internal val capabilityDomains = setOf("normal", "rawmem", "syscall")
 
 /** 签名类型通道扫描：是否含 Addr（无担保地址，受限极）。 */
 internal fun containsAddr(t: SemaType): Boolean = when (t) {
@@ -39,7 +41,13 @@ internal fun domainsOf(decl: FunDecl): Set<String> =
  * `@normal` 签名禁含 Addr（开放通道的类型通道校验，防撒谎）。
  */
 internal fun Check.validateFfiDomain(decl: FunDecl, params: List<SemaType>, ret: SemaType): Set<String> {
-    val domains = domainsOf(decl)
+    if ("syscall" in domainsOf(decl)) {
+        diagnostics.error(
+            Category.Type, decl.span,
+            "@syscall 只对 lumos 函数有意义（ffi 声明的域表态是 @normal/@rawmem）",
+        )
+    }
+    val domains = domainsOf(decl) - "syscall"
     when (domains.size) {
         0 -> diagnostics.error(
             Category.Type, decl.span,
@@ -84,6 +92,16 @@ internal fun Check.requireRawmem(span: Span, what: String) {
         diagnostics.error(
             Category.Type, span,
             "$what 属于 @rawmem 能力域：请在所在函数（或 lambda）上标注 @rawmem",
+        )
+    }
+}
+
+/** 直呼门禁：当前上下文没有 @syscall 授予时点名。 */
+internal fun Check.requireSyscall(span: Span, what: String) {
+    if (!activeSyscall) {
+        diagnostics.error(
+            Category.Type, span,
+            "$what 属于 @syscall 能力域：请在所在函数（或 lambda）上标注 @syscall",
         )
     }
 }

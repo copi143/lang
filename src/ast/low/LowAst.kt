@@ -107,6 +107,10 @@ data class LowCallIndirect(
     val args: List<LowValue>,
 ) : LowInst
 
+/** 裸系统调用:args[0] 是调用号,其余是寄存器实参(≤6 个,均 64 位);
+ *  架构相关发射(inline asm)在 LowToLlvm,当前只支持 x86_64。 */
+data class LowSyscall(val result: LowTemp, val args: List<LowValue>) : LowInst
+
 /** 闭包创建：分配环境、保存捕获、写入函数指针和 drop 函数。 */
 data class LowClosureCreate(
     val result: LowTemp,

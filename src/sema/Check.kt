@@ -145,6 +145,8 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
 
     /** 当前上下文的 @rawmem 授予（函数注解；lambda 在其上并集继承）。 */
     internal var activeRawmem = false
+    /** 当前上下文是否持有 @syscall 授予(裸系统调用内建的门禁读数)。 */
+    internal var activeSyscall = false
 
     /** env 遮蔽栈：(类型名, 槽名),内层在后(解析时反向找最近遮蔽)。 */
     internal val envWithStack = ArrayDeque<Pair<String, String>>()
@@ -300,11 +302,13 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
         val savedFun = currentFun
         val savedRet = currentReturn
         val savedRawmem = activeRawmem
+        val savedSyscall = activeSyscall
         currentColor = decl.color
         currentFun = decl
         currentReturn = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
         // 能力授予:@rawmem 覆盖函数体全部通道操作(声明级与块级注解读并集,构建器已并入)。
         activeRawmem = "rawmem" in domainsOf(decl)
+        activeSyscall = "syscall" in domainsOf(decl)
         try {
             // 域校验:ffi 的强制表态/一致性在符号注册时已完成;这里校验 lumos 侧
             // (@normal 误用、Addr 签名必须 @rawmem)。签名取已解析位,避免重复解析。
@@ -367,6 +371,7 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
             currentFun = savedFun
             currentReturn = savedRet
             activeRawmem = savedRawmem
+            activeSyscall = savedSyscall
         }
     }
 

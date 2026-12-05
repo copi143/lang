@@ -483,6 +483,7 @@ class LowCheck(private val module: LowModule) {
         is LowVectorShuffle -> inst.result
         is LowVectorReduce -> inst.result
         is LowVectorCast -> inst.result
+        is LowSyscall -> inst.result
         // 无结果指令。
         is LowStore, is LowEnvStore, is LowRetain, is LowRelease -> null
     }
@@ -514,6 +515,7 @@ class LowCheck(private val module: LowModule) {
         is LowVectorShuffle -> listOf(inst.left, inst.right)
         is LowVectorReduce -> listOf(inst.vector)
         is LowVectorCast -> listOf(inst.value)
+        is LowSyscall -> inst.args
     }
 
     private fun usesOfTerminator(t: LowTerminator): List<LowValue> = when (t) {
@@ -629,6 +631,15 @@ class LowCheck(private val module: LowModule) {
                         }
                     }
                 }
+            }
+
+            is LowSyscall -> {
+                // args[0] 是调用号,全部实参 64 位整型(Check 已收敛 u64)。
+                check(inst.args.size in 1..7) { "LowCheck: $where 的 syscall 实参数 ${inst.args.size} 越界(1~7)" }
+                inst.args.forEach { a ->
+                    check(typeOf(a) == LowI64) { "LowCheck: $where 的 syscall 实参类型 ${typeOf(a)} 不是 i64" }
+                }
+                check(inst.result.type == LowI64) { "LowCheck: $where 的 syscall 结果必须是 i64" }
             }
 
             // 以下指令尚未由 CoreToLow 生成；规则随下降实现补充，这里只保证类型可查。

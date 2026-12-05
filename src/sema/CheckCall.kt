@@ -383,7 +383,24 @@ private val builtinCheckHandlers: Map<String, (Check, CallExpr, List<StandardExp
     "has" to { checker, expr, args, _ -> checker.hasCall(expr, args) },
     "same" to { checker, expr, args, _ -> checker.sameCall(expr, args) },
     "view" to { checker, expr, args, _ -> checker.viewCall(expr, args) },
+    "syscall" to { checker, expr, args, _ -> checker.syscallCall(expr, args) },
 )
+
+/**
+ * syscall(n, a0..a5):裸系统调用。1~7 个 u64 实参(号 + ≤6 个寄存器实参),
+ * 返回原始 rax(u64;负区间即 -errno,翻译留给用户)。@syscall 能力授予门禁。
+ */
+internal fun Check.syscallCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
+    requireSyscall(expr.span, "syscall 内建")
+    val u64 = SemaType.Bits(64, bitwise = true, shift = true, arith = NumArith.Unsigned)
+    if (args.isEmpty() || args.size > 7) {
+        diagnostics.error(Category.Type, expr.span, "syscall 期望 1~7 个参数(调用号 + 0~6 个实参)")
+        args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    args.forEach { a -> expect(a.span, u64, expr(a, expected = u64)) }
+    return u64
+}
 
 internal fun Check.builtinCall(
     name: String,

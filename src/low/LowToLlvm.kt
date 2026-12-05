@@ -588,6 +588,8 @@ class LowToLlvm(
 
                 is LowCallIndirect -> emitCallIndirect(inst)
 
+                is LowSyscall -> temps[inst.result.id] = emitSyscall(inst)
+
                 is LowClosureCreate -> temps[inst.result.id] = emitClosureCreate(inst)
 
                 is LowEnvLoad -> {
@@ -681,6 +683,23 @@ class LowToLlvm(
                 "icall",
             )
             inst.result?.let { temps[it.id] = result }
+        }
+
+        /**
+         * 裸系统调用的架构相关发射。x86_64 linux:号码在 rax,实参依序
+         * rdi/rsi/rdx/r10/r8/r9;syscall 指令破坏 rcx/r11,内存效果保守声明。
+         */
+        private fun emitSyscall(inst: LowSyscall): Long {
+            check(m.triple.startsWith("x86_64")) {
+                "syscall 内建当前只支持 x86_64 目标(本模块目标: ${m.triple})"
+            }
+            val argRegs = listOf("{rdi}", "{rsi}", "{rdx}", "{r10}", "{r8}", "{r9}")
+            val inputs = argRegs.take(inst.args.size - 1)
+            val constraints = (listOf("={rax}", "{rax}") + inputs + listOf("~{rcx}", "~{r11}", "~{memory}"))
+                .joinToString(",")
+            val fnTy = m.typeFunction(m.i64, List(inst.args.size) { m.i64 })
+            val asm = m.inlineAsm(fnTy, "syscall", constraints)
+            return m.call(fnTy, asm, inst.args.map { value(it) }, "syscall")
         }
 
         private fun intBin(inst: LowBin): Long {

@@ -36,6 +36,7 @@ object BuiltinFuncs {
 
     private val str get() = SemaType.Str
     private val i32 get() = SemaType.I32
+    private val u64 get() = SemaType.Bits(64, bitwise = true, shift = true, arith = lumos.ast.NumArith.Unsigned)
 
     val all: List<Decl> = listOf(
         Decl(f(listOf(i32), SemaType.Unit, act = true), path("io.print")),
@@ -68,6 +69,9 @@ object BuiltinFuncs {
         // view(xs, n):逻辑→物理的显式物化(array-semantics.md 的唯一通道);
         // 元素类型随实参流动——特判处理器检查。AnyObj 参数是壳(Check 分派)。
         Decl(f(listOf(SemaType.AnyObj, i32), SemaType.AnyObj), path("array.view")),
+        // syscall(n, a0..a5):裸系统调用(x86_64 linux;@syscall 能力授予,
+        // 1~7 个 u64 实参,返回原始 rax)——变长,特判处理器检查。
+        Decl(f(listOf(u64), u64, act = true), path("sys.syscall")),
     )
 
     // 三张派生表（name/path 为键）都要求名录内唯一：重复会在 associate/toMap

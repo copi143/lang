@@ -166,11 +166,13 @@ internal fun Check.checkGenericFun(decl: FunDecl) {
     val savedRet = currentReturn
     val savedGenerics = genericTypeParams
     val savedRawmem = activeRawmem
+    val savedSyscall = activeSyscall
     currentColor = decl.color
     currentFun = decl
     genericTypeParams = decl.genericParams.toSet()
     currentReturn = decl.semaReturnType ?: SemaType.Unit
     activeRawmem = "rawmem" in domainsOf(decl)
+    activeSyscall = "syscall" in domainsOf(decl)
     validateFunDomain(decl, decl.semaParams ?: emptyList(), currentReturn)
     push()
     decl.params.forEach { p ->
@@ -190,6 +192,7 @@ internal fun Check.checkGenericFun(decl: FunDecl) {
     currentReturn = savedRet
     genericTypeParams = savedGenerics
     activeRawmem = savedRawmem
+    activeSyscall = savedSyscall
 }
 
 /**

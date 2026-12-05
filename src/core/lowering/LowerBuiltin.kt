@@ -39,8 +39,17 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
         "is_ascii" -> lowerIsAscii(args.single())
         "bytes" -> lowerBytes(args.single())
         "str" -> lowerStrBuiltin(args.single())
+        "syscall" -> lowerSyscall(args)
         else -> error("CoreToLow: 内建 $name 下降未实现")
     }
+
+/** syscall(n, a0..a5):实参全部是 u64(Check 已收敛),直降为 LowSyscall。 */
+private fun CoreToLow.FunctionLowering.lowerSyscall(args: List<CoreExpr>): LV {
+    val operands = args.map { lowerExpr(it).value }
+    val r = builder.temp(LowI64)
+    builder.emit(LowSyscall(r, operands))
+    return LV(r, false)
+}
 
 /** keys(m):键数组。标量键 → 平铺数组(盒 payload 拷出);string 键 → RT_REFS。 */
 private fun CoreToLow.FunctionLowering.lowerKeys(arg: CoreExpr): LV {

@@ -1,7 +1,8 @@
 # 系统级编程：目标环境与编译断言
 
-**当前状态：开发阶段。** `@section` 常量放置（§7.1）与 `@symbol`/带体 ffi
-保留（§7.2）已实现；其余为设计定稿，未实施。
+**当前状态：开发阶段。** `ffi val` 导出常量与 `@section` 段放置（§7.1）、
+`@symbol`/带体 ffi 保留（§7.2）、`syscall` 裸系统调用（§7.3，x86_64）
+已实现；其余为设计定稿，未实施。
 本文定义 lumos 支持固件、内核、驱动等系统级编程的目标声明（`arch`/`env`）、
 编译结果断言（`[assert]`）、环境原语契约、分配器推导与内建/标准库边界。
 清单文件的总体规范见 [项目清单规范](manifest.md)；`@mem` 分级与 NoHeap 验证
@@ -200,6 +201,7 @@ std/
 | `@interrupt` | interrupt 调用约定 | 未实施 |
 | `@section` | 段放置（纯放置修饰，ffi val/函数用） | 部分实现（§7.1） |
 | `@symbol` | ffi 外部符号名覆盖；带体 ffi 保留 | 已实现（§7.2） |
+| `syscall` | 裸系统调用（`@syscall` 能力授予） | 已实现，x86_64（§7.3） |
 | 原子操作与 fence | LLVM atomic 指令与 ordering 参数 | 未实施 |
 
 ### 7.1 `ffi val` 导出常量与 `@section` 段放置
@@ -289,6 +291,44 @@ sealed 语义：
 → `CoreFunction.externName` → `LowFunction.externName` →
 LowToLlvm 命名覆盖与 `LlvmModule.addUsed`。
 覆盖测试：`test/FfiSymbolTest.kt`。
+
+### 7.3 `syscall`：裸系统调用
+
+**当前状态：已实现（x86_64）。**
+
+```lumos
+@syscall act lm_write(fd: u64, buf: u64, len: u64) -> u64 {
+    return syscall(1, fd, buf, len)
+}
+```
+
+语义：
+
+- `syscall(n, a0, …, a5)` 是变长内建：1~7 个 `u64` 实参（调用号 +
+  ≤6 个寄存器实参），返回原始 `rax`（`u64`）。错误在内核 ABI 的
+  负区间（`-4095..-1` 即 `-errno`），翻译为用户级错误类型由包装者
+  承担——裸原语不解释返回值。
+- **`@syscall` 能力授予**：调用点所在函数（或 lambda）必须标
+  `@syscall`，与 `@rawmem` 同一授予/门禁通道（函数、lambda 继承与
+  自授予、块形式）。签名全是 `u64`，「危险是类型的属性」覆盖不了
+  特权指令，故独立开域；`@syscall` 只对 lumos 函数有意义，ffi
+  声明的域表态仍是 `@normal`/`@rawmem`。
+- 颜色轴正交：`syscall` 是 act 内建（效果经由内核发生），包装函数
+  按自身效果选 `fun`/`act`——上例 `lm_write` 标 act。
+- 发射为 x86_64 inline asm：号在 `rax`，实参依序
+  `rdi/rsi/rdx/r10/r8/r9`，破坏 `rcx`/`r11` 并保守声明内存效果。
+  目标非 x86_64 时点名拒绝；`arch` 配置键落地后按目标架构分发
+  （aarch64 的 `svc #0`/`x8`/`x0-x5` 留扩展位）。
+- 该内建是 §3.2 中 `linux+syscall`、`kernel`、`bare` 环境的用户
+  提供方实现 `lm_write`/`lm_alloc`/`lm_panic` 的手段；def 编译期
+  语境不可求值，照常中止。
+
+实现通路：内建名录 `sys.syscall`（`src/builtin/BuiltinFuncs.kt`）→
+`syscallCall` 特判检查 + `activeSyscall` 授予（`src/sema/CheckCall.kt`、
+`src/sema/CheckCapability.kt`）→ `LowSyscall`（`src/ast/low/LowAst.kt`）→
+LowToLlvm `emitSyscall` 经 `LlvmModule.inlineAsm` 发 `LLVMGetInlineAsm`
+（X86 AsmParser 随目标初始化登记）。
+覆盖测试：`test/SyscallTest.kt`。
 
 ## 8. 未选择方案
 

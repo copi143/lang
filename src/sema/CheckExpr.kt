@@ -1172,9 +1172,11 @@ internal fun Check.lambdaExpr(expr: LambdaExpr): SemaType {
     expr.annotations.firstOrNull { it.name == "env" }?.let {
         diagnostics.error(Category.Unimplemented, it.span, "lambda 暂不支持 @env（捕获是值快照）")
     }
-    // 能力继承:lambda 默认持有外层函数的授予;自身可再加 @rawmem(并集)。
+    // 能力继承:lambda 默认持有外层函数的授予;自身可再加 @rawmem/@syscall(并集)。
     val savedRawmem = activeRawmem
+    val savedSyscall = activeSyscall
     if (expr.annotations.any { it.name == "rawmem" }) activeRawmem = true
+    if (expr.annotations.any { it.name == "syscall" }) activeSyscall = true
     val parent = lambdaCtxs.lastOrNull()
     if (expr.label != null && lambdaCtxs.any { it.label == expr.label }) {
         diagnostics.error(Category.Syntax, expr.span, "标签 ${expr.label} 已在当前作用域内")
@@ -1214,6 +1216,7 @@ internal fun Check.lambdaExpr(expr: LambdaExpr): SemaType {
     loopLabels.addAll(savedLoopLabels)
     lambdaCtxs.removeLast()
     activeRawmem = savedRawmem
+    activeSyscall = savedSyscall
 
     val ret = (ctx.retType as? SemaType.PseudoInt)?.let { ladderOf(it.value, it.sign) } ?: ctx.retType ?: SemaType.Unit
     // lambda 返回的是普通值；即使值本身是 Result，也不继承具名函数的立即处理契约。

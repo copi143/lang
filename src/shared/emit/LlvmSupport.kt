@@ -40,6 +40,8 @@ object LlvmSupport {
             LLVMTargetX86.LLVMInitializeX86Target()
             LLVMTargetX86.LLVMInitializeX86TargetMC()
             LLVMTargetX86.LLVMInitializeX86AsmPrinter()
+            // inline asm(裸 syscall)需要 asm parser;缺它 MC 层直接 LLVM ERROR 中止。
+            LLVMTargetX86.LLVMInitializeX86AsmParser()
             // 触发一次绑定类初始化，尽早给出可读错误。
             LLVMCore.LLVMGetGlobalContext()
         } catch (e: Throwable) {
@@ -121,6 +123,13 @@ class LlvmModule(moduleName: String, externalContext: Long = 0L) : AutoCloseable
         LLVMCore.LLVMFunctionType(ret, buffer(params), vararg)
 
     fun addFunction(name: String, type: Long): Long = LLVMCore.LLVMAddFunction(module, name, type)
+
+    /** inline asm 值(ATT 方言、有副作用、不可 unwind);裸 syscall 等特权指令的通道。 */
+    fun inlineAsm(fnType: Long, asm: String, constraints: String): Long = LLVMCore.LLVMGetInlineAsm(
+        fnType, asm, constraints,
+        /* hasSideEffects = */ true, /* isAlignStack = */ false,
+        LLVMCore.LLVMInlineAsmDialectATT, /* canThrow = */ false,
+    )
 
     fun namedFunction(name: String): Long = LLVMCore.LLVMGetNamedFunction(module, name)
 
@@ -384,8 +393,8 @@ class LlvmModule(moduleName: String, externalContext: Long = 0L) : AutoCloseable
 
     fun text(): String = LLVMCore.LLVMPrintModuleToString(module)
 
-    /** 模块的 target triple(对象发射时建 TargetMachine 用)。 */
-    private val triple: String = LLVMCore.LLVMGetTarget(module)
+    /** 模块的 target triple(对象发射时建 TargetMachine 用;架构相关发射的门禁读数)。 */
+    val triple: String = LLVMCore.LLVMGetTarget(module)
 
     /**
      * 进程内直接发射对象文件:optLevel ≥ 1 时先用新 PM 执行 default<O级别>
