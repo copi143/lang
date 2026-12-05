@@ -487,15 +487,12 @@ internal fun Check.checkDecls(program: Program) {
                         decl.semaType = constTy
                         expect(decl.value.span, constTy, ty)
                         // @section 常量要落成 LLVM 全局的常量初始化式,当前支持
-                        // 整/浮/bool/char/string 标量;聚合(数组/struct)的
-                        // 常量初始化通道尚未实施。
-                        if (decl.section != null && constTy !is SemaType.Bits &&
-                            constTy !is SemaType.Bool && constTy !is SemaType.Char &&
-                            constTy !is SemaType.Str && constTy !is SemaType.Error
-                        ) {
+                        // 整/浮/bool/char/string 标量与定长数组(标量元素,可嵌套);
+                        // struct 与动态数组的常量初始化通道尚未实施。
+                        if (decl.section != null && !sectionConstTypeOk(constTy)) {
                             diagnostics.error(
                                 Category.Unimplemented, decl.span,
-                                "@section 常量暂只支持标量类型(整/浮/bool/char/string):${decl.name} 是 ${TypeDisplay.type(constTy)}",
+                                "@section 常量暂只支持标量与定长数组(标量元素):${decl.name} 是 ${TypeDisplay.type(constTy)}",
                             )
                         }
                     }
@@ -624,6 +621,21 @@ internal fun Check.validateSymbolAnnotation(decl: FunDecl, program: Program) {
             diagnostics.error(Category.Name, m.span, "@symbol 的符号名与 libc 保留符号冲突: $ext")
         }
     }
+}
+
+/** `@section` 常量的元素类型:整/浮/bool/char 标量,或定长数组嵌套(同规则)。 */
+private fun sectionConstElemOk(t: SemaType): Boolean = when (t) {
+    is SemaType.Bits, is SemaType.Bool, is SemaType.Char -> true
+    is SemaType.Array -> t.size != null && t.dynBound == null && sectionConstElemOk(t.elem)
+    else -> false
+}
+
+/** `@section` 常量的顶层类型:标量(含 string)或定长数组(元素过 sectionConstElemOk)。 */
+private fun sectionConstTypeOk(t: SemaType): Boolean = when {
+    t is SemaType.Error -> true // 错误已报,不再追加诊断
+    t is SemaType.Bits || t is SemaType.Bool || t is SemaType.Char || t is SemaType.Str -> true
+    t is SemaType.Array -> t.size != null && t.dynBound == null && sectionConstElemOk(t.elem)
+    else -> false
 }
 
 /**

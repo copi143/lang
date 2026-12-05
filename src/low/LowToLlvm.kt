@@ -191,6 +191,19 @@ class LowToLlvm(
 
     // --------------------------------------------------------------- preamble
 
+    /** 全局常量初始化式的递归构建（数组嵌套;标量直译）。 */
+    private fun constValueOf(t: LowType, v: LowValue): Long = when (v) {
+        is LowConstInt -> m.constInt(lowType(t), v.value)
+        is LowConstWide -> m.constIntBig(lowType(t), v.value)
+        is LowConstFloat -> m.constReal(lowType(t), v.value)
+        is LowConstArray -> {
+            val elemT = (t as? LowType.Array)?.elem
+                ?: error("LowToLlvm: 数组常量初始化式的类型不是 Array: $t")
+            m.constArray(lowType(elemT), v.elems.map { constValueOf(elemT, it) })
+        }
+        else -> error("LowToLlvm: 不支持的常量初始化 ${v::class.simpleName}")
+    }
+
     private fun emitGlobals() {
         // 带段放置的全局同时登记进 llvm.compiler.used(放置蕴含保留——
         // 防 GlobalDCE/LTO 删除;链接侧 --gc-sections 由用户 KEEP() 兜底)。
@@ -214,6 +227,11 @@ class LowToLlvm(
                 is LowConstFloat -> {
                     val ty = lowType(g.type)
                     m.addGlobal(g.name, ty, m.constReal(ty, init.value))
+                }
+
+                is LowConstArray -> {
+                    val ty = lowType(g.type)
+                    m.addGlobal(g.name, ty, constValueOf(g.type, init))
                 }
 
                 null -> {
@@ -514,6 +532,7 @@ class LowToLlvm(
             is LowConstNull -> m.constNull(lowType(v.type))
             is LowConstString -> error("LowToLlvm: 字符串常量只出现在全局初始化")
             is LowConstStrObj -> error("LowToLlvm: 字符串常量只出现在全局初始化")
+            is LowConstArray -> error("LowToLlvm: 数组常量只出现在全局初始化")
             is LowGlobalRef -> globalValues[v.name] ?: error("LowToLlvm: 未知全局 ${v.name}")
             is LowConstWide -> {
                 // 负值先化为 2^w 无符号位模式,再按小端 64 位 limb 拼装常量。

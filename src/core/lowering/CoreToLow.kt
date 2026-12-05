@@ -399,26 +399,31 @@ class CoreToLow {
     /** `@section` 常量实体 → LowGlobal(init 是 CoreEval 求值回填的字面量)。 */
     private fun sectionedConstGlobal(sc: SectionedConst): LowGlobal {
         val init = sc.init ?: error("CoreToLow: @section 常量 ${sc.name} 未经 CoreEval 求值(CoreEval 应先跑)")
-        val name = "const.${sc.name}"
-        return when (init) {
-            is CoreIntLit -> {
-                val t = lowTypeOf(sc.type) as? LowType.Int ?: LowI32
-                val v = if (init.value.bitLength() <= 64) LowConstInt(init.value.toLong(), t) else LowConstWide(init.value, t)
-                LowGlobal(name, t, v, section = sc.section)
-            }
-            is CoreFloatLit -> {
-                val t = lowTypeOf(sc.type)
-                check(t is LowType.Float) { "CoreToLow: @section 浮点常量 ${sc.name} 的低层类型不是 Float: $t" }
-                LowGlobal(name, t, LowConstFloat(init.value.toDouble(), t), section = sc.section)
-            }
-            is CoreBoolLit ->
-                LowGlobal(name, LowI1, LowConstInt(if (init.value) 1L else 0L, LowI1), section = sc.section)
-            is CoreCharLit ->
-                LowGlobal(name, LowI32, LowConstInt(init.value.toLong(), LowI32), section = sc.section)
-            is CoreStringLit ->
-                LowGlobal(name, LowType.Ptr(null), LowConstStrObj(init.value), section = sc.section)
-            else -> error("CoreToLow: @section 常量 ${sc.name} 的初始化式不是字面量: ${init::class.simpleName}")
+        val (lowTy, lowInit) = constInitOf(sc.type, init, sc.name)
+        return LowGlobal("const.${sc.name}", lowTy, lowInit, section = sc.section)
+    }
+
+    /** 常量字面量 → (LowType, LowValue);定长数组递归(尺寸取字面量元素数)。 */
+    private fun constInitOf(ty: SemaType, lit: CoreExpr, name: String): Pair<LowType, LowValue> = when {
+        lit is CoreArrayLit && ty is SemaType.Array -> {
+            val elems = lit.elements.map { constInitOf(ty.elem, it, name) }
+            val elemTy = elems.firstOrNull()?.first
+                ?: error("CoreToLow: @section 常量 $name 是空数组,无法确定元素类型")
+            LowType.Array(elemTy, elems.size) to LowConstArray(elems.map { it.second })
         }
+        lit is CoreIntLit -> {
+            val t = lowTypeOf(ty) as? LowType.Int ?: LowI32
+            t to if (lit.value.bitLength() <= 64) LowConstInt(lit.value.toLong(), t) else LowConstWide(lit.value, t)
+        }
+        lit is CoreFloatLit -> {
+            val t = lowTypeOf(ty)
+            check(t is LowType.Float) { "CoreToLow: @section 浮点常量 $name 的低层类型不是 Float: $t" }
+            t to LowConstFloat(lit.value.toDouble(), t)
+        }
+        lit is CoreBoolLit -> LowI1 to LowConstInt(if (lit.value) 1L else 0L, LowI1)
+        lit is CoreCharLit -> LowI32 to LowConstInt(lit.value.toLong(), LowI32)
+        lit is CoreStringLit -> LowType.Ptr(null) to LowConstStrObj(lit.value)
+        else -> error("CoreToLow: @section 常量 $name 的初始化式不是字面量: ${lit::class.simpleName}")
     }
 
     private fun resetCounters() {

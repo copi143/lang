@@ -26,6 +26,9 @@ data class LowConstString(val value: String) : LowValue
 /** 静态字符串 Obj(rc 哨兵的编译期常量对象);仅用作 LowGlobal.init。 */
 data class LowConstStrObj(val value: String) : LowValue
 
+/** 常量数组初始化式(元素为标量常量或嵌套数组);仅用作 LowGlobal.init。 */
+data class LowConstArray(val elems: List<LowValue>) : LowValue
+
 data object LowUnitValue : LowValue
 
 /**
@@ -46,5 +49,6 @@ val LowValue.selfType: LowType?
         is LowGlobalRef -> type
         is LowConstString -> null
         is LowConstStrObj -> null
+        is LowConstArray -> null
         LowUnitValue -> null
     }

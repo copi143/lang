@@ -235,13 +235,101 @@ class SectionTest : LumosTest() {
     }
 
     @Test
-    fun aggregateConstRejected() {
+    fun fixedArrayPlacedAndRetained() {
+        val ir = ir(
+            """
+            @section(".boot") val IrqTable: [4]u32 = #[h'10, h'14, h'18, h'1c]
+            act main -> i32 {
+                print(IrqTable[2])
+                return 0
+            }
+            """
+        )
+        assertTrue(
+            Regex("""@const\.IrqTable = internal constant \[4 x i32\] \[i32 16, i32 20, i32 24, i32 28\], section "\.boot"""")
+                .containsMatchIn(ir),
+            "定长数组应整体落段:\n$ir",
+        )
+        val used = ir.lineSequence().first { it.contains("@llvm.compiler.used") }
+        assertTrue("@const.IrqTable" in used, "used 应收 @const.IrqTable:$used")
+    }
+
+    @Test
+    fun nestedFixedArrayPlaced() {
+        val ir = ir(
+            """
+            @section(".boot") val M: [2][2]i32 = #[#[1, 2], #[3, 4]]
+            act main -> i32 { return 0 }
+            """
+        )
+        assertTrue(
+            Regex("""@const\.M = internal constant \[2 x \[2 x i32\]\] \[\[2 x i32\] \[i32 1, i32 2\], \[2 x i32\] \[i32 3, i32 4\]\], section "\.boot"""")
+                .containsMatchIn(ir),
+            "嵌套定长数组应整体落段:\n$ir",
+        )
+    }
+
+    @Test
+    fun scalarKindArraysCovered() {
+        val ir = ir(
+            """
+            @section(".boot") val F: [2]f64 = #[1.5, 2.5]
+            @section(".boot") val B: [2]bool = #[true, false]
+            @section(".boot") val C: [2]char = #['a, 'z]
+            act main -> i32 { return 0 }
+            """
+        )
+        assertTrue(Regex("""@const\.F = internal constant \[2 x double\] \[double 1.500000e\+00, double 2.500000e\+00\]""").containsMatchIn(ir), "f64 数组:\n$ir")
+        assertTrue(Regex("""@const\.B = internal constant \[2 x i1\] \[i1 true, i1 false\]""").containsMatchIn(ir), "bool 数组:\n$ir")
+        assertTrue(Regex("""@const\.C = internal constant \[2 x i32\] \[i32 97, i32 122\]""").containsMatchIn(ir), "char 数组:\n$ir")
+    }
+
+    @Test
+    fun fixedArrayRunsEndToEnd() {
+        val out = LlvmTestSupport.jitRun(
+            """
+            @section(".boot") val IrqTable: [4]u32 = #[h'10, h'14, h'18, h'1c]
+            act main -> i32 {
+                print(IrqTable[0] + IrqTable[3])
+                return 0
+            }
+            """.trimIndent(),
+            "test.lm",
+        )
+        kotlin.test.assertEquals("44\n", out)
+    }
+
+    @Test
+    fun dynamicArrayRejected() {
         rejects(
             """
             @section(".boot") val A: []i32 = #[1, 2, 3]
             act main -> i32 { return 0 }
             """,
-            "@section 常量暂只支持标量类型",
+            "@section 常量暂只支持标量与定长数组",
+        )
+    }
+
+    @Test
+    fun stringArrayRejected() {
+        rejects(
+            """
+            @section(".boot") val A: [2]string = #["a", "b"]
+            act main -> i32 { return 0 }
+            """,
+            "@section 常量暂只支持标量与定长数组",
+        )
+    }
+
+    @Test
+    fun structConstRejected() {
+        rejects(
+            """
+            struct Pt { x: i32, y: i32 }
+            @section(".boot") val P: Pt = Pt#{ x: 1, y: 2 }
+            act main -> i32 { return 0 }
+            """,
+            "@section 常量暂只支持标量与定长数组",
         )
     }
 }

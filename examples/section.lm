@@ -8,6 +8,7 @@
 @section(".fwcfg", sealed = true) {
     val UartBaud: u32 = 115200
     val ConsoleTx: u32 = h'4000_0000
+    val IrqTable: [4]u32 = #[h'10, h'14, h'18, h'1c]
 }
 
 val Plain: i32 = 7
@@ -16,6 +17,7 @@ act main -> i32 {
     print(BootMagic)          // 305419896(引用点内联为常量)
     print(FwVersion)          // 1.4.2
     print(UartBaud / 1152)    // 100
+    print(IrqTable[0] + IrqTable[3])  // 44(定长数组整体落段)
     print(Plain + 1)          // 8(无注解常量纯内联,不进产物数据面)
     return 0
 }
