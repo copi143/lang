@@ -37,13 +37,19 @@
 
 ```toml
 arch = "amd64"          # 硬件架构
-env  = "linux+glibc"    # 软件环境
+env  = "linux+glibc"    # 软件环境:<os>+<runtime>
+env  = "none"           # 无 OS(裸机):无 OS 即无 runtime,不带 + 段
 ```
 
 - `arch` 决定指针宽度、字节序、`@repr` 布局规则、`usize` 宽度与原子操作宽度。
   取值集合：`amd64`、`arm64`、`arm32`、`riscv64`、`riscv32`。
-- `env` 形如 `<os>+<runtime>`，`os` 取值 `linux`、`windows`、`none`；
-  `runtime` 取值 `glibc`、`musl`、`ucrt`、`syscall`、`kernel`、`bare`。
+- `env` 两种形态：单值 `none`（裸机；没有 OS 就没有 runtime），或
+  `<os>+<runtime>`。`os` 取值 `linux`、`windows`、`unknown`；`runtime`
+  取值 `glibc`、`musl`、`ucrt`、`syscall`、`kernel`。
+- `os = "unknown"` 表示编译器不特定识别目标 OS（自研内核、小众 OS
+  等）：`unknown+syscall` 是合理环境——程序自供 `_start`、按目标平台
+  的 syscall ABI 裸调，链接无 libc；`unknown` 与 libc 系 runtime 的
+  组合无意义（libc 端口依赖具体 OS），不予登记。
 - 编译器在清单解析阶段拒绝未登记的组合，诊断点名该组合与已登记组合表。
 - 缺省：`arch` 与 `env` 缺省取宿主机，产物与今天的默认行为一致。
 
@@ -58,8 +64,9 @@ env 轴未实施）：
 | amd64 | linux+syscall | x86_64-unknown-linux-gnu，`-nostdlib` | 用户提供 |
 | amd64 | linux+kernel | x86_64-unknown-none | 用户提供（kmalloc 等） |
 | arm64 | linux+kernel | aarch64-unknown-none | 用户提供 |
+| amd64 | unknown+syscall | x86_64-unknown-none，静态 | 用户提供 |
 | amd64 | windows+ucrt | x86_64-pc-windows-msvc | ucrt |
-| arm32 | none+bare | thumbv7em-none-eabihf | 用户提供 |
+| arm32 | none | thumbv7em-none-eabihf | 用户提供 |
 
 ## 3. 环境原语契约
 
@@ -68,7 +75,7 @@ env 轴未实施）：
 编译器与运行时需要的全部外部设施收敛为一份符号清单；每个 `env` 定义每个
 符号的提供方（系统库、用户提供、编译器内建通用实现三者之一）：
 
-| 原语 | 语义 | libc 系 env | syscall / kernel / bare |
+| 原语 | 语义 | libc 系 env | syscall / kernel / none |
 |---|---|---|---|
 | `lm_alloc` / `lm_free` | 堆分配与释放 | malloc/free | 用户提供或编译器内建通用实现 |
 | `lm_panic` | `fail` 兜底与运行时内部错误，noreturn | stderr + abort | 用户提供 |
@@ -79,7 +86,7 @@ env 轴未实施）：
 **`lm_alloc` 的编译器内建通用实现选型定稿：TLSF**（BSD-3 许可证，
 池式两级隔离匹配，分配/释放 O(1) 有界，核心约 500 行）。分配器管理
 调用方喂入的内存池，池来源按 env 分派：`linux+syscall` 用裸 `mmap`
-拉页做池增长，`kernel`/`bare` 喂 kmalloc 区或链接脚本划定的静态区，
+拉页做池增长，`kernel`/`none` 喂 kmalloc 区或链接脚本划定的静态区，
 分配器代码在三个 env 下零改动。选型理由与落选方案见 §8。**当前
 状态：设计定稿，未实施。**
 
@@ -94,9 +101,9 @@ env 轴未实施）：
 - 「用户提供」的符号由用户在任意编译单元以带体 ffi 函数定义（导出定义
   设定为保留，见 §7.2）；链接前审计核对符号清单完备性，缺失时点名缺失
   符号与该 env 的提供方约定。
-- 入口约定：libc 系 env 由 crt0 进入 `main`；`syscall`、`kernel`、`bare`
-  环境的入口由用户以 `@symbol("_start")` 的带体 ffi 等形式定义，编译器
-  按 env 约定省略 `main` 包装。
+- 入口约定：libc 系 env 由 crt0 进入 `main`；`syscall`、`kernel`
+  与 `none` 环境的入口由用户以 `@symbol("_start")` 的带体 ffi 等
+  形式定义，编译器按 env 约定省略 `main` 包装。
 
 ## 4. 分配器推导
 
@@ -209,7 +216,7 @@ std/
 
 ## 7. 内核态专属内建
 
-以下内建仅在 `runtime` 为 `kernel`、`bare` 的 env 下进入内建名录；
+以下内建仅在 `runtime` 为 `kernel` 的 env 与 `none` 下进入内建名录；
 在其他 env 下使用产生点名诊断。语义细节各自成文，本节登记清单：
 
 | 设施 | 一句话语义 | 状态 |
@@ -342,9 +349,9 @@ LowToLlvm 命名覆盖与 `LlvmModule.addUsed`。
   `rdi/rsi/rdx/r10/r8/r9`，破坏 `rcx`/`r11` 并保守声明内存效果。
   架构门禁在 Check：目标非 amd64 时点名拒绝（`arch` 键已落地，§2）；
   aarch64 的 `svc #0`/`x8`/`x0-x5` 变体留扩展位。
-- 该内建是 §3.2 中 `linux+syscall`、`kernel`、`bare` 环境的用户
-  提供方实现 `lm_write`/`lm_alloc`/`lm_panic` 的手段；def 编译期
-  语境不可求值，照常中止。
+- 该内建是 §3.2 中 `linux+syscall`、`unknown+syscall`、`kernel`
+  与 `none` 环境的用户提供方实现 `lm_write`/`lm_alloc`/`lm_panic`
+  的手段；def 编译期语境不可求值，照常中止。
 
 实现通路：内建名录 `sys.syscall`（`src/builtin/BuiltinFuncs.kt`）→
 `syscallCall` 特判检查 + `activeSyscall` 授予（`src/sema/CheckCall.kt`、
