@@ -37,6 +37,8 @@ data class LowFunction(
     val isVariadic: Boolean = false,
     /** @runtime 协议函数:符号直译(与 ffi 同名纪律,但非导出——模块内直呼)。 */
     val isRuntime: Boolean = false,
+    /** `@symbol("c_name")` 的外部符号名:非 null 时覆盖 fn_/直译命名。 */
+    val externName: String? = null,
 )
 
 data class LowParam(

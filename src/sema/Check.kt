@@ -90,6 +90,9 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
 
     internal val ffiStructs = mutableMapOf<String, FfiStructDecl>()
 
+    /** ffi 外部符号名登记表(生效名 = @symbol 参数 ?: 声明名 → 首次出现 span),查重。 */
+    internal val ffiExternNames = mutableMapOf<String, Span>()
+
     /** 普通 struct 的隐式 ffi 视图可用性（checkDecls 字段解析后判定并缓存）。 */
     internal val ffiViewCache = mutableMapOf<String, Boolean>()
     internal val ffiViewInProgress = mutableSetOf<String>()

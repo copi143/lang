@@ -127,7 +127,10 @@ data class FunDecl(
     /** env 依赖集(Check 回填):声明位(@env)在先,推断位(传递闭包)在后按类型名排序。
      *  隐式 var 参数按此序追加进 Core 签名;空 = 零成本(与无 env 完全一致)。 */
     var envDeps: List<EnvDep> = emptyList(),
-) : SharedDecl
+) : SharedDecl {
+    /** `@symbol("c_name")` 的外部符号名(仅 ffi 合法,Check 点名);null = 用声明名。 */
+    val externName: String? get() = annotations.firstOrNull { it.name == "symbol" }?.stringArg
+}
 
 /** 契约声明:身份集合的命名视图(§15)。依赖双向写法::>(本契约是超集)/ <:(本契约是子集)。 */
 data class ContractDecl(

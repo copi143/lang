@@ -89,6 +89,9 @@ internal fun Check.registerDecls(program: Program) {
                     }
                     // env 声明位解析(位置合法性/struct/重名);推断位由 inferEnvDeps 追加。
                     decl.envDeps = parseEnvAnnotation(decl)
+                    // @symbol("c_name"):仅 ffi 合法;单个、字符串参数、合法 C 标识符、
+                    // 不撞 libc 保留符号(与裸名 ffi 同一理由:LLVM 静默改名后无法链接)。
+                    validateSymbolAnnotation(decl, program)
                     if (decl.isFfi) {
                     // ffi 外部函数:拒绝泛型、契约实现位名;检查参数/返回类型;注册签名,不检查函数体。
                     if (decl.variadic != VariadicSpec.None) {
@@ -145,6 +148,15 @@ internal fun Check.registerDecls(program: Program) {
                         validateFfiEscapeMarkers(decl, params, ret)
                         // 能力域强制表态:恰好一个域;@normal 签名禁含 Addr(防撒谎)。
                         val domains = validateFfiDomain(decl, params, ret)
+                        // 外部符号名查重(生效名 = @symbol 参数 ?: 声明名)。
+                        val extName = decl.externName ?: decl.name
+                        val prev = ffiExternNames.putIfAbsent(extName, decl.span)
+                        if (prev != null) {
+                            diagnostics.error(
+                                Category.Name, decl.span,
+                                "ffi 外部符号 $extName 重复(首次出现于 $prev):${decl.name}",
+                            )
+                        }
                         decl.semaReturnType = ret
                         decl.semaParams = params
                         functions[decl.name] = FunSymbol(
@@ -587,6 +599,34 @@ internal fun Check.validateFfiEscapeMarkers(decl: FunDecl, params: List<SemaType
 }
 
 /**
+ * 校验 `@symbol("c_name")` 注解:仅 ffi 函数合法(外部符号名覆盖);
+ * 单个、字符串参数、合法 C 标识符。外部名查重在 ffi 注册分支(生效名
+ * = @symbol 参数 ?: 声明名,与无注解 ffi 同表)。
+ */
+internal fun Check.validateSymbolAnnotation(decl: FunDecl, program: Program) {
+    val mods = decl.annotations.filter { it.name == "symbol" }
+    if (!decl.isFfi && mods.isNotEmpty()) {
+        diagnostics.error(Category.Syntax, mods.first().span, "@symbol 只对 ffi 函数有意义")
+    }
+    if (mods.size > 1) {
+        diagnostics.error(Category.Syntax, mods[1].span, "函数 ${decl.name} 只能有一个 @symbol")
+    }
+    mods.firstOrNull()?.let { m ->
+        if (m.args.isNotEmpty() || m.runtimePath != null || m.memMode != null || m.namedArgs.isNotEmpty()) {
+            diagnostics.error(Category.Syntax, m.span, "@symbol 的参数是字符串符号名:@symbol(\"_start\")")
+        }
+        val ext = m.stringArg
+        if (ext == null) {
+            diagnostics.error(Category.Syntax, m.span, "@symbol 需要符号名字符串参数:@symbol(\"_start\")")
+        } else if (!C_IDENT_REGEX.matches(ext)) {
+            diagnostics.error(Category.Syntax, m.span, "@symbol 的符号名必须是合法 C 标识符: $ext")
+        } else if (ext in BuiltinFuncs.ffiLibcReserved && !isBuiltinRuntimeSource(program.declFiles[decl])) {
+            diagnostics.error(Category.Name, m.span, "@symbol 的符号名与 libc 保留符号冲突: $ext")
+        }
+    }
+}
+
+/**
  * 校验顶层 val(编译期常量)的前缀修饰:只接受 `@section(".seg")`。
  * 段名形态 `[A-Za-z0-9._-]+`(覆盖 ELF 常规段名;其余字符拒绝)。
  */
@@ -699,6 +739,8 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
             )
 
             "runtime" -> {}
+            // @symbol("c_name"):ffi 外部符号名覆盖;合法性校验在 validateSymbolAnnotation。
+            "symbol" -> {}
             // 能力域注解:语义校验在 validateFfiDomain/validateFunDomain。
             in capabilityDomains -> {}
             // env 注解:带参合法;语义校验在 parseEnvAnnotation。

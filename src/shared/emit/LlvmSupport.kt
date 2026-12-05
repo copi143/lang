@@ -141,11 +141,19 @@ class LlvmModule(moduleName: String, externalContext: Long = 0L) : AutoCloseable
      * (GlobalDCE/LTO)删除它们——`@section` 的放置语义蕴含保留。
      * 链接器 --gc-sections 不在此列,由用户的链接脚本 KEEP() 承担。
      */
-    fun addCompilerUsed(globals: List<Long>) {
+    fun addCompilerUsed(globals: List<Long>) = addUsedLike("llvm.compiler.used", globals)
+
+    /**
+     * 登记 llvm.used:带体 ffi 函数(导出定义)的保留——编译器与支持
+     * no_dead_strip 的链接器都不得删除。
+     */
+    fun addUsed(globals: List<Long>) = addUsedLike("llvm.used", globals)
+
+    private fun addUsedLike(name: String, globals: List<Long>) {
         if (globals.isEmpty()) return
         val arrTy = LLVMCore.LLVMArrayType2(ptr, globals.size.toLong())
         val init = LLVMCore.LLVMConstArray2(ptr, buffer(globals))
-        val g = LLVMCore.LLVMAddGlobal(module, arrTy, "llvm.compiler.used")
+        val g = LLVMCore.LLVMAddGlobal(module, arrTy, name)
         LLVMCore.LLVMSetLinkage(g, LLVMCore.LLVMAppendingLinkage)
         LLVMCore.LLVMSetSection(g, "llvm.metadata")
         LLVMCore.LLVMSetInitializer(g, init)

@@ -147,6 +147,8 @@ data class CoreFunction(
     val failPlanViolation: Boolean? = null,
     /** ffi 外部函数:由后端生成 LLVM 外部声明,不加 `fn_` 前缀。 */
     val isFfi: Boolean = false,
+    /** `@symbol("c_name")` 的外部符号名(仅 ffi;Desugar 从 FunDecl 穿入)。 */
+    val externName: String? = null,
     /** ffi 签名的参数逃逸标记(Desugar 从参数注解穿入,与 params 对齐;
      *  esc/own 开逃逸窗口,borrow 显式默认)。非 ffi 恒空。 */
     val paramEscapes: List<String?> = emptyList(),

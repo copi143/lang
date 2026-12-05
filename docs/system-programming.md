@@ -1,6 +1,7 @@
 # 系统级编程：目标环境与编译断言
 
-**当前状态：开发阶段。** `@section` 常量放置已实现（§7.1）；其余为设计定稿，未实施。
+**当前状态：开发阶段。** `@section` 常量放置（§7.1）与 `@symbol`/带体 ffi
+保留（§7.2）已实现；其余为设计定稿，未实施。
 本文定义 lumos 支持固件、内核、驱动等系统级编程的目标声明（`arch`/`env`）、
 编译结果断言（`[assert]`）、环境原语契约、分配器推导与内建/标准库边界。
 清单文件的总体规范见 [项目清单规范](manifest.md)；`@mem` 分级与 NoHeap 验证
@@ -68,11 +69,12 @@ env  = "linux+glibc"    # 软件环境
 @normal ffi act lm_write(ptr: Addr[[1]u8], len: u64)
 ```
 
-- 「用户提供」的符号由用户在任意编译单元用 `@export` 定义；链接前审计核对
-  符号清单完备性，缺失时点名缺失符号与该 env 的提供方约定。
+- 「用户提供」的符号由用户在任意编译单元以带体 ffi 函数定义（导出定义
+  设定为保留，见 §7.2）；链接前审计核对符号清单完备性，缺失时点名缺失
+  符号与该 env 的提供方约定。
 - 入口约定：libc 系 env 由 crt0 进入 `main`；`syscall`、`kernel`、`bare`
-  环境的入口由用户以 `@export("_start")` 等形式定义，编译器按 env 约定
-  省略 `main` 包装。
+  环境的入口由用户以 `@symbol("_start")` 的带体 ffi 等形式定义，编译器
+  按 env 约定省略 `main` 包装。
 
 ## 4. 分配器推导
 
@@ -81,7 +83,7 @@ env  = "linux+glibc"    # 软件环境
 ```text
 needs_alloc(program) = ∃ entry ∈ entries：
     entry 的调用闭包包含不满足 @mem(local) 的函数
-entries = { main } ∪ { @export 符号 } ∪ { env 约定的入口 }
+entries = { main } ∪ { 带体 ffi 导出符号 } ∪ { env 约定的入口 }
 ```
 
 - 闭包内全部函数满足 `@mem(local)` 或更严级别时，该入口贡献零分配需求。
@@ -197,6 +199,7 @@ std/
 | `@naked` | 无 prologue/epilogue 的函数体 | 未实施 |
 | `@interrupt` | interrupt 调用约定 | 未实施 |
 | `@section` | section 放置（蕴含强制保留） | 部分实现（§7.1） |
+| `@symbol` | ffi 外部符号名覆盖；带体 ffi 保留 | 已实现（§7.2） |
 | 原子操作与 fence | LLVM atomic 指令与 ordering 参数 | 未实施 |
 
 ### 7.1 `@section`：常量放置
@@ -224,7 +227,7 @@ std/
 - **放置蕴含保留**：带段全局登记进 `llvm.compiler.used`，编译器
   （GlobalDCE/LTO）删除路径被阻断；链接器 `--gc-sections` 由用户的
   链接脚本 `KEEP()` 承担。语言不设独立的「保留」注解——保留永远依附于
-  既有注解（`@export` = 可链接 + 保留，`@section` = 放置 + 保留）。
+  既有机制（带体 ffi = 可链接 + 保留，`@section` = 放置 + 保留）。
 - 引用点仍是编译期内联，与无注解常量同语义；段里的全局是产物的
   数据面，供链接脚本、加载器与调试器消费。
 - 支持的类型：整型（任意宽度）、浮点、`bool`、`char`、`string`
@@ -258,14 +261,43 @@ sealed 语义：
 → `LlvmModule.setSection` / `addCompilerUsed`（LowToLlvm）。
 覆盖测试：`test/SectionTest.kt`、`examples/section.lm`。
 
+### 7.2 `@symbol`：外部符号名与带体 ffi 保留
+
+**当前状态：已实现。**
+
+```lumos
+@normal @symbol("_start") ffi fun entry() -> i32 { return 0 }
+```
+
+语义：
+
+- ffi 函数的外部符号名默认取声明名（直译，无 `fn_` 前缀）；
+  `@symbol("c_name")` 覆盖该名，lumos 层的名字（调用点、名录、诊断）
+  不受影响。导入（无体 `declare`）与导出（带体 `define`）共用同一通道。
+- `@symbol` 只对 ffi 函数合法；单个、字符串参数、合法 C 标识符；
+  与 libc 保留符号冲突点名拒绝。生效外部名（`@symbol` 参数 ?: 声明名）
+  全程序唯一，重复点名。
+- **带体 ffi 函数设定为保留**：定义登记进 `llvm.used`——消费方在模块外
+  （其它语言、加载器、链接脚本），模块内可达性不代表活性。无体 ffi
+  是声明，不占产物空间，不参与保留。
+- 保留机制与前节同源：语言不设独立的「保留」注解——带体 ffi 的身份
+  即导出定义，保留随之成立。
+
+实现通路：`FunDecl.externName`（`src/ast/SharedDecl.kt`）→
+`validateSymbolAnnotation` + `ffiExternNames` 查重（`src/sema/CheckDecl.kt`）
+→ `CoreFunction.externName` → `LowFunction.externName` →
+LowToLlvm 命名覆盖与 `LlvmModule.addUsed`。
+覆盖测试：`test/FfiSymbolTest.kt`。
+
 ## 8. 未选择方案
 
 - **prelude 形态**。路线 A：无隐式 prelude，`use std.io` 显式导入，规则与
   普通库完全统一；路线 B：通用 prelude 机制，库清单声明 `prelude` 字段，
   编译器对声明了该依赖的模块自动引入，机制不专属 std。
-- **`@export` 入口的托管对象边界**。`@export` 函数签名含托管对象类型时，
-  入口边界的 RC 析构责任归属：路线 A：编译器生成入口包装，按调用约定
-  接管或拒绝；路线 B：点名拒绝，`@export` 签名限定 `@repr(C)` 数据。
+- **ffi 入口的托管对象边界**。带体 ffi 函数签名含托管对象类型时（当前
+  ffi 类型域已排除大部分，边界随 `@repr` 落地复评），入口边界的 RC
+  析构责任归属：路线 A：编译器生成入口包装，按调用约定接管或拒绝；
+  路线 B：点名拒绝，导出签名限定 `@repr(C)` 数据。
 - **env 组合的开放度**。路线 A：编译器内置已登记组合表，未登记组合报错
   （本文 §2 的定稿写法）；路线 B：开放 `env = { os = "…", runtime = "…" }`
   自定义组合，契约清单由用户文件提供，编译器只做符号核对。

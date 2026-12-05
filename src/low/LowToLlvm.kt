@@ -244,10 +244,17 @@ class LowToLlvm(
             )
             // ffi 外部函数名字直译 LLVM，不加 `fn_` 前缀；普通函数加 `fn_` 前缀。
             // @runtime 协议函数同直译(callRt 按名直呼;非导出,模块内符号)。
-            val llvmName = if (fn.isFfi || fn.isRuntime) fn.name else "fn_${fn.name}"
+            // @symbol("c_name") 覆盖全部命名规则(导入/导出同一通道)。
+            val llvmName = fn.externName ?: if (fn.isFfi || fn.isRuntime) fn.name else "fn_${fn.name}"
             val llvmFn = m.addFunction(llvmName, ty) to ty
             llvmFns[fn.name] = llvmFn
             if (fn.isFfi) applyFfiParamAttributes(llvmFn.first, fn)
+        }
+        // 带体 ffi 函数(导出定义)设定为保留:无人引用也不得删除——
+        // 消费方在模块外(其它语言/加载器),模块内可达性不代表活性。
+        val exported = module.functions.filter { it.isFfi && it.blocks.isNotEmpty() }
+        if (exported.isNotEmpty()) {
+            m.addUsed(exported.map { llvmFns.getValue(it.name).first })
         }
     }
 

@@ -1143,6 +1143,7 @@ class CoreToLow {
                     isClosureBody = false,
                     isFfi = true,
                     isVariadic = coreFun.isVariadic,
+                    externName = coreFun.externName,
                 )
             }
             builder.position(builder.newLabel("entry"))
@@ -1167,6 +1168,7 @@ class CoreToLow {
                 isClosureBody = false,
                 isFfi = coreFun.isFfi,
                 isRuntime = coreFun.isRuntime,
+                externName = coreFun.externName,
             )
         }
 

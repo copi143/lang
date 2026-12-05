@@ -759,7 +759,8 @@ FFI（`ffi fun`/`ffi act`/`ffi struct`/**vararg 尾位**（`...: T` 同型与裸
 rt_fabs/rt_print_bool/rt_str_find/rt_str_transform 族）；
 **runtime 目录无注解普通函数**（内部 helper，实现细节）；
 **`ffi` 无体**（导入：外部 C 函数声明）；
-**`ffi` 带体**（导出：lumos 实现按 C ABI 直译符号，留给其它语言调用 lumos）。
+**`ffi` 带体**（导出：lumos 实现按 C ABI 直译符号并设定为保留（`llvm.used`），留给其它语言调用 lumos；
+`@symbol("c_name")` 覆盖外部符号名，导入/导出同一通道——见 [系统级编程](system-programming.md) §7.2）。
 装载层：IR 前置拼接，`@global` 字符串常量按资源重命名，declare 全文去重（LLVM 拒绝重复 declare，与 C 不同）。
 rt.c 的 C 永驻层收缩为对象模型账本（alloc/rc/COW/构造原语/deep_eq）；
 泛型容器库待 `::std` 装载接线。
