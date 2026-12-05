@@ -611,12 +611,87 @@ internal fun Check.validateConstModifiers(decl: DefConstDecl) {
                 "@section 段名含非法字符(允许字母/数字/._-):\"$name\"",
             )
         }
+        // 命名参数:只认 sealed(取 true/false 裸名),重复与未知名均点名。
+        m.namedArgs.groupBy { it.name }.filterValues { it.size > 1 }.keys.forEach { dup ->
+            diagnostics.error(Category.Syntax, m.span, "@section 的命名参数 $dup 重复")
+        }
+        m.namedArgs.forEach { na ->
+            when (na.name) {
+                "sealed" -> if (na.value != "true" && na.value != "false") {
+                    diagnostics.error(Category.Syntax, na.span, "@section 的 sealed 只接受 true/false:${na.value}")
+                }
+                else -> diagnostics.error(Category.Syntax, na.span, "@section 未知的命名参数 ${na.name}(现有:sealed)")
+            }
+        }
+    }
+}
+
+/**
+ * sealed 段的封闭性检查(全程序一遍,checkDecls 之后)。
+ * 站点 = 注解来源(origin 非 null 为块头,同块共享;null 为声明自身):
+ * 块是 sealed 的一次贡献——块内 N 个常量不互斥;段被某站点 sealed 后,
+ * 其他站点的任何贡献(含再次 sealed)在贡献点点名拒绝。
+ */
+internal fun Check.checkSealedSections(program: Program) {
+    data class Contribution(
+        val site: String,
+        val siteSpan: Span,
+        val file: String?,
+        val declName: String,
+        val span: Span,
+        val sealed: Boolean,
+    )
+
+    val bySection = linkedMapOf<String, MutableList<Contribution>>()
+    for (decl in program.decls.filterIsInstance<DefConstDecl>()) {
+        val m = decl.modifiers.firstOrNull { it.name == "section" } ?: continue
+        val sec = m.stringArg ?: continue
+        val file = program.declFiles[decl]
+        val siteSpan = m.origin ?: m.span
+        bySection.getOrPut(sec) { mutableListOf() } += Contribution(
+            site = "$file§$siteSpan",
+            siteSpan = siteSpan,
+            file = file,
+            declName = decl.name,
+            span = m.span,
+            sealed = m.namedArgs.any { it.name == "sealed" && it.value == "true" },
+        )
+    }
+    for ((sec, contribs) in bySection) {
+        val seals = contribs.filter { it.sealed }.distinctBy { it.site }
+        if (seals.isEmpty()) continue
+        val seal = seals.first()
+        val at = seal.file?.let { "$it:" } ?: ""
+        seals.drop(1).forEach { extra ->
+            diagnostics.error(
+                Category.Name, extra.span,
+                "段 \"$sec\" 已被 sealed @section 封闭(封闭点 $at${seal.siteSpan}),此处再次封闭",
+            )
+        }
+        for (c in contribs) {
+            if (c.site != seal.site) {
+                diagnostics.error(
+                    Category.Name, c.span,
+                    "段 \"$sec\" 已由 sealed @section 封闭(封闭点 $at${seal.siteSpan}),常量 ${c.declName} 不能再加入该段",
+                )
+            }
+        }
     }
 }
 
 /** 校验声明 / lambda 的前缀修饰：未知报错，`inline` 记录策略但暂未实现，给出警告。 */
 internal fun Check.validateAnnotations(annotations: List<Modifier>) {
+    // 块形式对注解逐一裁决:能力域与 @mem 支持块(语义即批量并入);
+    // 其余注解来自块头(origin 非 null)时点名拒绝——块语法对所有注解开放,
+    // 块适配性由各注解的校验负责。
+    val blockCapable = capabilityDomains + "mem"
     for (a in annotations) {
+        if (a.origin != null && a.name !in blockCapable) {
+            diagnostics.error(Category.Syntax, a.span, "注解 @${a.name} 不支持块形式(请标注在单个声明上)")
+        }
+        if (a.namedArgs.isNotEmpty()) {
+            diagnostics.error(Category.Syntax, a.namedArgs.first().span, "注解 @${a.name} 不接受命名参数")
+        }
         when (a.name) {
             "inline" -> diagnostics.warning(
                 Category.Unimplemented, a.span,

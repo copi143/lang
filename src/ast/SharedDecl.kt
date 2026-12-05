@@ -24,7 +24,20 @@ data class DefConstDecl(
 ) : SharedDecl {
     /** `@section` 的段名;Check 校验唯一性与参数形态后此处恒可读。 */
     val section: String? get() = modifiers.firstOrNull { it.name == "section" }?.stringArg
+
+    /** `@section(..., sealed = true)`:该注解站点封闭段,拒绝其他站点再贡献内容。 */
+    val sectionSealed: Boolean
+        get() = modifiers.firstOrNull { it.name == "section" }
+            ?.namedArgs?.any { it.name == "sealed" && it.value == "true" } == true
 }
+
+/** 注解的命名参数:`@section(".boot", sealed = true)` 的 `sealed = true`。 */
+data class NamedArg(
+    val name: String,
+    /** 字符串参数已去引号;裸名参数(如 true)取名字文本。 */
+    val value: String,
+    override val span: Span,
+) : Node
 
 /** 声明修饰(注解)。名字用普通标识符承载,取值在 Check 校验。
  *  `@env(t: T, ...)` 携带 env 绑定参数(其余注解带参由 Check 点名)。 */
@@ -38,6 +51,11 @@ data class Modifier(
     val memMode: String? = null,
     /** `@section(".seg")` 的字符串参数(已去引号);其余注解恒 null。 */
     val stringArg: String? = null,
+    /** 命名参数(`sealed = true`);无名参注解恒空。 */
+    val namedArgs: List<NamedArg> = emptyList(),
+    /** 来源:null = 声明级注解;非 null = 能力域块头注解,取块的 span——
+     *  同一块内声明共享同一 origin(块身份),sealed 以块为一次贡献。 */
+    val origin: Span? = null,
     override val span: Span,
 ) : Node
 

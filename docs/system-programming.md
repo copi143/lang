@@ -206,12 +206,19 @@ std/
 
 ```lumos
 @section(".boot") val BootMagic: u32 = h'12345678
+
+@section(".fwcfg", sealed = true) {
+    val UartBaud: u32 = 115200
+    val ConsoleTx: u32 = h'4000_0000
+}
 ```
 
 语义：
 
-- `@section` 只接受一个字符串段名参数；段名匹配 `[A-Za-z0-9._-]+`，
-  其余字符在 Check 点名拒绝；同一常量至多一个 `@section`。
+- `@section` 接受一个字符串段名参数与命名参数；段名匹配
+  `[A-Za-z0-9._-]+`，其余字符在 Check 点名拒绝；同一常量至多一个
+  `@section`。命名参数现有 `sealed`（取 `true`/`false` 裸名），
+  未知名与重复名点名拒绝。
 - 常量实体化为指定段的 LLVM 全局（符号名 `const.<名>`，`constant`
   只读），初始化式是 CoreEval 求值结果的字面量。
 - **放置蕴含保留**：带段全局登记进 `llvm.compiler.used`，编译器
@@ -223,6 +230,27 @@ std/
 - 支持的类型：整型（任意宽度）、浮点、`bool`、`char`、`string`
   （string 落静态 Obj 全局）；聚合（数组、struct）的常量初始化通道
   未实施，Check 点名拒绝。
+
+sealed 语义：
+
+- 注解的**站点**按来源确定：声明级注解自成一站；块头注解以块为站
+  （`Modifier.origin` 记块 span，同块声明共享）。
+- `sealed = true` 的站点封闭该段：其他站点的任何贡献（含再次 sealed）
+  在贡献点报错并指明封闭点位置。
+- 块是 sealed 的一次贡献：上例 `.fwcfg` 由块整体封闭，块内
+  `UartBaud`/`ConsoleTx` 不互斥；块外再向 `.fwcfg` 添加常量即报错。
+- 未 sealed 的段是开放的：多个站点可自由向同一段添加内容。
+- 封闭性检查是全程序一遍（跨 `use` 闭包），位于 checkDecls 之后。
+
+注解的块形式通则：
+
+- 块语法（`@x { ... }`）对所有注解开放，AstBuilder 不按注解名拦截；
+  块注解置 `origin`（块 span）后并入块内每个声明。
+- 块适配性由各注解的校验按 `origin` 裁决：能力域（`@normal`/`@rawmem`）
+  与 `@mem` 支持块（语义即批量并入）；`@section` 支持块（见 sealed）；
+  其余注解来自块头时报「注解 @x 不支持块形式」。
+- 块内声明必须能携带注解：fun/act/ffi 与顶层 val 之外的结构
+  （struct/enum/契约等）在 AstBuilder 降级为 UnsupportedDecl。
 
 实现通路：`constDecl` 注解（`LumosParser.g4`）→ `DefConstDecl.modifiers`
 → `ConstSymbol.section`（`src/ast/Symbol.kt`）→ `CoreProgram.sectionedConsts`

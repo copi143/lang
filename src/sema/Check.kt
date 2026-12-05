@@ -272,6 +272,8 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
         registerDecls(program)
         inferConstTypes(program)
         checkDecls(program)
+        // sealed 段封闭性:全程序视图(跨文件),按注解站点(origin)归组。
+        checkSealedSections(program)
         // env 依赖推导(传递闭包 fixpoint)与调用点提供方解析:
         // 依赖全部体检查记录的直接调用边,被调方后检查也能拿到最终依赖集。
         inferEnvDeps(program)

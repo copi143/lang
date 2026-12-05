@@ -239,7 +239,7 @@ class CapabilityDomainTest : LumosTest() {
             struct S { x: i32 }
         }
         act main -> i32 { return 0 }
-    """ compile "只支持 fun/act/ffi 声明"
+    """ compile "只支持 fun/act/ffi/顶层 val 声明"
 
     // ---- 逃逸标记注解(参数/返回位;语义见 docs/ownership.md §7) ----
 

@@ -23,10 +23,14 @@ class AstBuilder {
     fun build(ctx: LumosParser.ProgramContext): Program =
         Program(ctx.decl().flatMap { topDecls(it) }, span(ctx))
 
-    /** 顶层声明:能力域块展开为块内声明序列(块注解并入各声明),其余单条。 */
+    /**
+     * 顶层声明:能力域块展开为块内声明序列(块注解并入各声明),其余单条。
+     * 块语法对所有注解开放——不在这里按注解名拦截;块注解置 origin(块 span,
+     * 同块共享=块身份),实际不支持块形式的注解由 Check 按 origin 点名拒绝。
+     */
     private fun topDecls(ctx: LumosParser.DeclContext): List<Decl> {
         val blk = ctx.declBlock() ?: return listOf(decl(ctx))
-        val blockAnns = annotations(blk.annotation())
+        val blockAnns = annotations(blk.annotation()).map { it.copy(origin = span(blk)) }
         return blk.decl().map { inner ->
             when {
                 // v1 块不可嵌套。
@@ -35,10 +39,12 @@ class AstBuilder {
                 else -> when (val d = decl(inner)) {
                     // 块注解与声明级注解取并集(块注解开前,span 指向块头)。
                     is FunDecl -> d.copy(annotations = blockAnns + d.annotations)
+                    is DefConstDecl -> d.copy(modifiers = blockAnns + d.modifiers)
                     is UnsupportedDecl -> d
+                    // 结构性边界:块内声明必须能携带注解(其余声明类无注解位)。
                     else -> UnsupportedDecl(
                         "<能力域块>",
-                        "@${blockAnns.first().name} 块内只支持 fun/act/ffi 声明",
+                        "@${blockAnns.first().name} 块内只支持 fun/act/ffi/顶层 val 声明",
                         span(inner),
                     )
                 }
@@ -183,19 +189,29 @@ class AstBuilder {
 
     private fun annotations(list: List<LumosParser.AnnotationContext>): List<Modifier> =
         list.map { a ->
-            // 注解参数四形:@env 的绑定(name: Type)、@runtime 的路径绑定(%%path)、
-            // @mem 的级别名(裸名)、@section 的段名(字符串字面量)。
+            // 注解参数五形:@env 的绑定(name: Type)、@runtime 的路径绑定(%%path)、
+            // @mem 的级别名(裸名)、@section 的段名(字符串字面量)、命名参数(name = value)。
             val pathArg = a.annotationArg().firstOrNull { it.PP() != null }?.qualifiedName()?.NAME()?.map { it.text }
-            val memArg = a.annotationArg().firstOrNull { it.PP() == null && it.envBind() == null && it.STRING() == null }?.NAME()?.text
+            val memArg = a.annotationArg().firstOrNull {
+                it.PP() == null && it.envBind() == null && it.STRING() == null && it.namedArg() == null
+            }?.NAME()?.text
             // 字符串参数的解引/转义失败(未知转义)按 null 落位,Check 点名段名缺失。
             val strArg = a.annotationArg().firstOrNull { it.STRING() != null }?.let { unquote(it.STRING().text) }
+            val named = a.annotationArg().mapNotNull { it.namedArg() }.map { na ->
+                NamedArg(
+                    na.NAME(0).text,
+                    na.STRING()?.let { unquote(it.text) ?: it.text } ?: na.NAME(1).text,
+                    span(na),
+                )
+            }
             Modifier(
-                a.NAME().text,
-                a.annotationArg().mapNotNull { it.envBind() }.map { EnvBind(it.NAME().text, type(it.type()), span(it)) },
-                pathArg,
-                memArg,
-                strArg,
-                span(a),
+                name = a.NAME().text,
+                args = a.annotationArg().mapNotNull { it.envBind() }.map { EnvBind(it.NAME().text, type(it.type()), span(it)) },
+                runtimePath = pathArg,
+                memMode = memArg,
+                stringArg = strArg,
+                namedArgs = named,
+                span = span(a),
             )
         }
 

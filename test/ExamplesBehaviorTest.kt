@@ -87,7 +87,7 @@ class ExamplesBehaviorTest : LumosTest() {
             "rich" to "45\n55\n7\n0\n1\n",
             "rpn" to "14\n18\n5\n6\n-1\n-1\n-1\n7\n",
             "search" to "3\n0\n4\n-1\n",
-            "section" to "305419896\n1.4.2\n8\n",
+            "section" to "305419896\n1.4.2\n100\n8\n",
             "sieve" to "2\n3\n5\n7\n11\n13\n17\n19\n",
             "sort" to "1\n1\n3\n4\n5\n",
             "stack" to "3\n2\n1\n1\n",

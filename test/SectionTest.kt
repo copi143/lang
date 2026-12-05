@@ -127,6 +127,114 @@ class SectionTest : LumosTest() {
     }
 
     @Test
+    fun sealedBlockIsOneContribution() {
+        // 块是 sealed 的一次贡献:块内多个常量共享 origin,不互斥。
+        val ir = ir(
+            """
+            @section(".boot", sealed = true) {
+                val A: u32 = 1
+                val B: u32 = 2
+            }
+            act main -> i32 {
+                print(A + B)
+                return 0
+            }
+            """
+        )
+        assertTrue("@const.A" in ir && "@const.B" in ir, "块内常量都应放置:\n$ir")
+        assertTrue(Regex("""section "\.boot"""").findAll(ir).count() >= 2, "两个全局都应进 .boot:\n$ir")
+    }
+
+    @Test
+    fun foreignJoinSealedSectionRejected() {
+        rejects(
+            """
+            @section(".boot", sealed = true) {
+                val A: u32 = 1
+            }
+            @section(".boot") val B: u32 = 2
+            act main -> i32 { return 0 }
+            """,
+            "已由 sealed @section 封闭",
+        )
+    }
+
+    @Test
+    fun declLevelSealedRejectsOthers() {
+        rejects(
+            """
+            @section(".boot", sealed = true) val A: u32 = 1
+            @section(".boot") val B: u32 = 2
+            act main -> i32 { return 0 }
+            """,
+            "常量 B 不能再加入该段",
+        )
+    }
+
+    @Test
+    fun doubleSealRejected() {
+        rejects(
+            """
+            @section(".boot", sealed = true) val A: u32 = 1
+            @section(".boot", sealed = true) val B: u32 = 2
+            act main -> i32 { return 0 }
+            """,
+            "再次封闭",
+        )
+    }
+
+    @Test
+    fun openSectionAllowsMultipleSites() {
+        // 未 sealed:多个站点可自由向同一段添加。
+        val ir = ir(
+            """
+            @section(".boot", sealed = false) val A: u32 = 1
+            @section(".boot") val B: u32 = 2
+            act main -> i32 {
+                print(A + B)
+                return 0
+            }
+            """
+        )
+        assertTrue("@const.A" in ir && "@const.B" in ir, "开放段应接受多处贡献:\n$ir")
+    }
+
+    @Test
+    fun unknownNamedArgRejected() {
+        rejects(
+            """
+            @section(".boot", frozen = true) val X: i32 = 1
+            act main -> i32 { return 0 }
+            """,
+            "未知的命名参数 frozen",
+        )
+    }
+
+    @Test
+    fun badSealedValueRejected() {
+        rejects(
+            """
+            @section(".boot", sealed = yes) val X: i32 = 1
+            act main -> i32 { return 0 }
+            """,
+            "sealed 只接受 true/false",
+        )
+    }
+
+    @Test
+    fun nonBlockCapableAnnotationRejected() {
+        rejects(
+            """
+            @inline {
+                fun f() -> i32 { return 1 }
+            }
+            act main -> i32 { return 0 }
+            """,
+            "注解 @inline 不支持块形式",
+        )
+    }
+
+    @Test
     fun aggregateConstRejected() {
         rejects(
             """
