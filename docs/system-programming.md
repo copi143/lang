@@ -70,11 +70,18 @@ env 轴未实施）：
 
 | 原语 | 语义 | libc 系 env | syscall / kernel / bare |
 |---|---|---|---|
-| `lm_alloc` / `lm_free` | 堆分配与释放 | malloc/free | 用户提供 |
+| `lm_alloc` / `lm_free` | 堆分配与释放 | malloc/free | 用户提供或编译器内建通用实现 |
 | `lm_panic` | `fail` 兜底与运行时内部错误，noreturn | stderr + abort | 用户提供 |
 | `lm_write` | 标准输出终点 | fwrite(stdout) | 用户提供 |
 | `lm_dbgmsg` | 调试输出通道 | stderr | 用户提供（串口、日志缓冲） |
 | memcpy / memset / memmove / memcmp | 编译器自身生成的内存调用 | libc | 编译器内建通用实现或用户提供 |
+
+**`lm_alloc` 的编译器内建通用实现选型定稿：TLSF**（BSD-3 许可证，
+池式两级隔离匹配，分配/释放 O(1) 有界，核心约 500 行）。分配器管理
+调用方喂入的内存池，池来源按 env 分派：`linux+syscall` 用裸 `mmap`
+拉页做池增长，`kernel`/`bare` 喂 kmalloc 区或链接脚本划定的静态区，
+分配器代码在三个 env 下零改动。选型理由与落选方案见 §8。**当前
+状态：设计定稿，未实施。**
 
 ### 3.2 引用机制
 
@@ -405,3 +412,10 @@ LowToLlvm `emitSyscall` 经 `LlvmModule.inlineAsm` 发 `LLVMGetInlineAsm`
   自定义组合，契约清单由用户文件提供，编译器只做符号核对。
 - **std 版本解析与 registry**。与 [项目清单规范](manifest.md) §10 的
   registry 条目合并裁决。
+- **内建分配器选型（已定稿 TLSF，见 §3.1）**。候选：dlmalloc（公共
+  领域、通用负载碎片率成熟；约 6k 行围绕 sbrk 传统设计，池来源抽象
+  与 §3 的 env 分派错位）；mimalloc/rpmalloc（面向多线程吞吐，C11
+  原子依赖重，与「无依赖」目标相反）；musl mallocng（设计上不供
+  独立提取）；自写极简分配器（无第三方代码，正确性验证成本自担）。
+  TLSF 的池式接口与 `lm_alloc` 契约逐字对应，O(1) 有界同时覆盖
+  实时/嵌入式语境，BSD-3 署名义务经 vendor 附带 LICENSE 满足。
