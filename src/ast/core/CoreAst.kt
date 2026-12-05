@@ -15,10 +15,10 @@ import lumos.shared.diag.Span
 data class CoreProgram(
     val decls: List<Decl>,
     val functions: List<CoreFunction>,
-    /** `@section` 常量实体(放置 + 强制保留):Desugar 登记,CoreEval 回填
-     *  [SectionedConst.init] 为求值后的字面量,CoreToLow 落成 LowGlobal。
-     *  引用点仍按编译期常量内联——放置是附加效果,不改变常量语义。 */
-    val sectionedConsts: List<SectionedConst> = emptyList(),
+    /** `ffi val` 导出常量(外部符号 + 强制保留;`@section` 仅改段):
+     *  Desugar 登记,CoreEval 回填 [ExportedConst.init] 为求值后的字面量,
+     *  CoreToLow 落成 LowGlobal。引用点仍按编译期常量内联。 */
+    val exportedConsts: List<ExportedConst> = emptyList(),
     val flat: Set<String> = emptySet(),
     val flatVariants: Set<String> = emptySet(),
     /** 所有权决策(LSP hover/调试用;CoreOwnership 填充)。 */
@@ -54,15 +54,16 @@ data class CoreProgram(
 )
 
 /**
- * 一个 `@section` 常量实体:名为 [name]、类型为 [type] 的编译期常量要求
- * 在产物中实体化为段 [section] 里的全局并强制保留(llvm.compiler.used)。
- * [init] 由 CoreEval 回填为求值后的字面量(整/浮/bool/char/string);
- * null = 尚未求值(只有 CoreEval 之前的位置可见)。
+ * 一个 `ffi val` 导出常量:名为 [name] 的编译期常量要求在产物中实体化为
+ * 外部符号([externName] 覆盖名 ?: [name])并强制保留(llvm.used);
+ * [section] 非 null 时放置到该段(纯放置,不含保留)。[init] 由 CoreEval
+ * 回填为求值后的字面量(标量/定长数组);null = 尚未求值。
  */
-data class SectionedConst(
+data class ExportedConst(
     val name: String,
     val type: SemaType,
-    val section: String,
+    val externName: String?,
+    val section: String?,
     val span: Span,
     val init: CoreExpr? = null,
 )

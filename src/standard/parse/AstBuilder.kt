@@ -98,6 +98,7 @@ class AstBuilder {
             span(ctx.constDecl()),
             pub = ctx.constDecl().PUB() != null,
             modifiers = annotations(ctx.constDecl().annotation()),
+            isFfi = ctx.constDecl().FFI() != null,
         )
         ctx.funDecl() != null -> {
             val (prefix, retAnn) = splitAnnotations(ctx.funDecl().annotation(), ctx.funDecl().ARROW()?.symbol)

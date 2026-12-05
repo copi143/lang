@@ -1,14 +1,14 @@
-// @section(".seg") 常量放置:常量实体化为指定段的 LLVM 全局并强制保留
-// (llvm.compiler.used);引用点仍是编译期内联,段里的数据面供链接脚本、
-// 加载器与调试器消费。sealed 封闭段:块是 sealed 的一次贡献,块外再加即报错。
+// ffi val 导出常量:实体化为外部符号并强制保留(llvm.used);@section 仅改段,
+// sealed 封闭段(块是 sealed 的一次贡献,块外再加即报错)。引用点仍是编译期
+// 内联,段里的数据面供链接脚本、加载器与调试器消费。
 // 语义见 docs/system-programming.md §7.1。
-@section(".boot") val BootMagic: u32 = h'12345678
-@section(".fwver") val FwVersion: string = "1.4.2"
+@section(".boot") ffi val BootMagic: u32 = h'12345678
+@section(".fwver") ffi val FwVersion: string = "1.4.2"
 
 @section(".fwcfg", sealed = true) {
-    val UartBaud: u32 = 115200
-    val ConsoleTx: u32 = h'4000_0000
-    val IrqTable: [4]u32 = #[h'10, h'14, h'18, h'1c]
+    ffi val UartBaud: u32 = 115200
+    ffi val ConsoleTx: u32 = h'4000_0000
+    ffi val IrqTable: [4]u32 = #[h'10, h'14, h'18, h'1c]
 }
 
 val Plain: i32 = 7

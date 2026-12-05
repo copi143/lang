@@ -38,14 +38,14 @@ class CoreEval(private val program: CoreProgram) {
         val interpreter = Interpreter(program, defFns, failures)
         // def 是「编译期计算」:定义即求值(eager)。未被引用的 def 常量也求值,
         // 死代码里的编译期错误(除零/递归等)不被掩盖;失败收集后照常中止。
-        // @section 常量在此把求值结果回填为字面量(CoreToLow 落 LowGlobal)。
-        val sectioned = program.sectionedConsts.associateBy { "def.const." + it.name }
-        val sectionedInits = mutableMapOf<String, CoreExpr>()
+        // ffi val 导出常量在此把求值结果回填为字面量(CoreToLow 落 LowGlobal)。
+        val exported = program.exportedConsts.associateBy { "def.const." + it.name }
+        val exportedInits = mutableMapOf<String, CoreExpr>()
         for (name in defFns.keys.filter { it.startsWith("def.const.") }) {
             try {
-                val sc = sectioned[name]
-                if (sc != null) {
-                    sectionedInits[sc.name] = interpreter.evalSectionedConst(defFns.getValue(name), sc.type, sc.span)
+                val ec = exported[name]
+                if (ec != null) {
+                    exportedInits[ec.name] = interpreter.evalExportedConst(defFns.getValue(name), ec.type, ec.span)
                 } else {
                     interpreter.invokePublic(defFns.getValue(name), emptyList(), null)
                 }
@@ -89,7 +89,7 @@ class CoreEval(private val program: CoreProgram) {
         val functions = rewritten.filter { it.color != Color.Def || it.name in kept }
         return program.copy(
             functions = functions,
-            sectionedConsts = program.sectionedConsts.map { it.copy(init = sectionedInits[it.name] ?: it.init) },
+            exportedConsts = program.exportedConsts.map { it.copy(init = exportedInits[it.name] ?: it.init) },
         ) to failures.toList()
     }
 
@@ -220,8 +220,8 @@ class CoreEval(private val program: CoreProgram) {
 
         fun invokePublic(fn: CoreFunction, args: List<CVal>, span: Span?): CVal = invoke(fn, args, span ?: Span.none)
 
-        /** `@section` 常量实体求值:结果直译为字面量(CoreToLow 落 LowGlobal 的 init)。 */
-        fun evalSectionedConst(fn: CoreFunction, type: SemaType, span: Span): CoreExpr =
+        /** `ffi val` 导出常量求值:结果直译为字面量(CoreToLow 落 LowGlobal 的 init)。 */
+        fun evalExportedConst(fn: CoreFunction, type: SemaType, span: Span): CoreExpr =
             literalOf(invoke(fn, emptyList(), span), type, span)
 
         private fun invoke(fn: CoreFunction, args: List<CVal>, span: Span): CVal {

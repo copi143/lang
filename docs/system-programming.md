@@ -198,42 +198,42 @@ std/
 | 内联 asm | LLVM inline asm 透传 | 未实施 |
 | `@naked` | 无 prologue/epilogue 的函数体 | 未实施 |
 | `@interrupt` | interrupt 调用约定 | 未实施 |
-| `@section` | section 放置（蕴含强制保留） | 部分实现（§7.1） |
+| `@section` | 段放置（纯放置修饰，ffi val/函数用） | 部分实现（§7.1） |
 | `@symbol` | ffi 外部符号名覆盖；带体 ffi 保留 | 已实现（§7.2） |
 | 原子操作与 fence | LLVM atomic 指令与 ordering 参数 | 未实施 |
 
-### 7.1 `@section`：常量放置
+### 7.1 `ffi val` 导出常量与 `@section` 段放置
 
-**当前状态：部分实现。** 顶层 `val`（编译期常量）的段放置已实现；
-函数与可变全局的段放置未实施。
+**当前状态：部分实现。** 顶层 `ffi val` 常量已实现（导出 + 保留 +
+可选段放置）；`@section` 修饰函数未实施；导入常量（外部定义、
+lumos 引用）未实施。
 
 ```lumos
-@section(".boot") val BootMagic: u32 = h'12345678
+ffi val BootMagic: u32 = h'12345678
 
 @section(".fwcfg", sealed = true) {
-    val UartBaud: u32 = 115200
-    val ConsoleTx: u32 = h'4000_0000
+    ffi val UartBaud: u32 = 115200
+    ffi val IrqTable: [4]u32 = #[h'10, h'14, h'18, h'1c]
 }
 ```
 
 语义：
 
-- `@section` 接受一个字符串段名参数与命名参数；段名匹配
-  `[A-Za-z0-9._-]+`，其余字符在 Check 点名拒绝；同一常量至多一个
-  `@section`。命名参数现有 `sealed`（取 `true`/`false` 裸名），
-  未知名与重复名点名拒绝。
-- 常量实体化为指定段的 LLVM 全局（符号名 `const.<名>`，`constant`
-  只读），初始化式是 CoreEval 求值结果的字面量。
-- **放置蕴含保留**：带段全局登记进 `llvm.compiler.used`，编译器
-  （GlobalDCE/LTO）删除路径被阻断；链接器 `--gc-sections` 由用户的
-  链接脚本 `KEEP()` 承担。语言不设独立的「保留」注解——保留永远依附于
-  既有机制（带体 ffi = 可链接 + 保留，`@section` = 放置 + 保留）。
-- 引用点仍是编译期内联，与无注解常量同语义；段里的全局是产物的
-  数据面，供链接脚本、加载器与调试器消费。
+- **`ffi val` 承担导出与保留**：常量实体化为外部符号（`constant`
+  只读，external linkage），登记进 `llvm.used`；消费方在模块外，
+  模块内可达性不代表活性。符号名取声明名，`@symbol("c_name")`
+  覆盖；生效外部名与 ffi 函数同表查重，libc 保留符号同纪律拦截。
+- **`@section` 只改段**：放置修饰，不含保留；只修饰 ffi val
+  （普通 `@section val` 的全局无人引用、放置无意义，Check 点名
+  拒绝）。段名匹配 `[A-Za-z0-9._-]+`；命名参数现有 `sealed`
+  （取 `true`/`false` 裸名）。
+- 引用点仍是编译期内联，与无注解常量同语义；全局是产物的数据面，
+  供链接脚本、加载器与调试器消费。
 - 支持的类型：整型（任意宽度）、浮点、`bool`、`char`、`string`
   （string 落静态 Obj 全局）与定长数组（标量元素，可嵌套；整体落
   `[N x T]` 常量初始化式）。动态数组（`[]T`）、string 元素数组与
   struct 的常量初始化通道未实施，Check 点名拒绝。
+- 初始化式是 CoreEval 求值结果的字面量；求值失败（除零等）照常中止。
 
 sealed 语义：
 
@@ -256,10 +256,10 @@ sealed 语义：
 - 块内声明必须能携带注解：fun/act/ffi 与顶层 val 之外的结构
   （struct/enum/契约等）在 AstBuilder 降级为 UnsupportedDecl。
 
-实现通路：`constDecl` 注解（`LumosParser.g4`）→ `DefConstDecl.modifiers`
-→ `ConstSymbol.section`（`src/ast/Symbol.kt`）→ `CoreProgram.sectionedConsts`
-（Desugar 登记、CoreEval 回填字面量）→ `LowGlobal.section`（CoreToLow 实体化）
-→ `LlvmModule.setSection` / `addCompilerUsed`（LowToLlvm）。
+实现通路：`constDecl`（`FFI? VAL`，`LumosParser.g4`）→ `DefConstDecl.isFfi`
+与 `modifiers` → `CoreProgram.exportedConsts`（Desugar 登记、CoreEval 回填
+字面量）→ `LowGlobal.exported`/`section`（CoreToLow 实体化）→
+`LlvmModule.setSection` / `addUsed`（LowToLlvm）。
 覆盖测试：`test/SectionTest.kt`、`examples/section.lm`。
 
 ### 7.2 `@symbol`：外部符号名与带体 ffi 保留

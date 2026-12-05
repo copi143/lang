@@ -299,7 +299,30 @@ internal fun Check.registerDecls(program: Program) {
                         )
                     }
                     validateConstModifiers(decl)
-                    constants[decl.name] = ConstSymbol(decl.name, ty, decl.value, section = decl.section).also {
+                    // ffi val 导出常量:符号直译(生效名 = @symbol 参数 ?: 声明名),
+                    // 与 ffi 函数同表查重;libc 保留符号同纪律拦截。
+                    if (decl.isFfi) {
+                        val ext = decl.externName ?: decl.name
+                        if (!C_IDENT_REGEX.matches(ext)) {
+                            diagnostics.error(
+                                Category.Name, decl.span,
+                                "ffi val 常量符号直译,必须是合法 C 标识符: $ext",
+                            )
+                        } else if (ext in BuiltinFuncs.ffiLibcReserved &&
+                            !isBuiltinRuntimeSource(program.declFiles[decl])
+                        ) {
+                            diagnostics.error(Category.Name, decl.span, "ffi val 常量符号与 libc 保留符号冲突: $ext")
+                        } else {
+                            val prev = ffiExternNames.putIfAbsent(ext, decl.span)
+                            if (prev != null) {
+                                diagnostics.error(
+                                    Category.Name, decl.span,
+                                    "ffi 外部符号 $ext 重复(首次出现于 $prev):${decl.name}",
+                                )
+                            }
+                        }
+                    }
+                    constants[decl.name] = ConstSymbol(decl.name, ty, decl.value).also {
                         it.declSpan = decl.span; it.declFile = program.declFiles[decl]
                     }
                 }
@@ -388,7 +411,7 @@ internal fun Check.inferConstTypes(program: Program) {
                     inferred = target
                 }
                 decl.semaType = inferred
-                constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value, section = decl.section).also {
+                constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value).also {
                     it.declSpan = decl.span; it.declFile = program.declFiles[decl]
                 }
             } else {
@@ -486,13 +509,13 @@ internal fun Check.checkDecls(program: Program) {
                         }
                         decl.semaType = constTy
                         expect(decl.value.span, constTy, ty)
-                        // @section 常量要落成 LLVM 全局的常量初始化式,当前支持
+                        // ffi val 导出常量要落成 LLVM 全局的常量初始化式,当前支持
                         // 整/浮/bool/char/string 标量与定长数组(标量元素,可嵌套);
                         // struct 与动态数组的常量初始化通道尚未实施。
-                        if (decl.section != null && !sectionConstTypeOk(constTy)) {
+                        if (decl.isFfi && !sectionConstTypeOk(constTy)) {
                             diagnostics.error(
                                 Category.Unimplemented, decl.span,
-                                "@section 常量暂只支持标量与定长数组(标量元素):${decl.name} 是 ${TypeDisplay.type(constTy)}",
+                                "ffi val 常量暂只支持标量与定长数组(标量元素):${decl.name} 是 ${TypeDisplay.type(constTy)}",
                             )
                         }
                     }
@@ -639,16 +662,41 @@ private fun sectionConstTypeOk(t: SemaType): Boolean = when {
 }
 
 /**
- * 校验顶层 val(编译期常量)的前缀修饰:只接受 `@section(".seg")`。
- * 段名形态 `[A-Za-z0-9._-]+`(覆盖 ELF 常规段名;其余字符拒绝)。
+ * 校验顶层 val(编译期常量)的前缀修饰:接受 `@section(".seg")` 与
+ * `@symbol("c_name")`,两者都以 `ffi val` 为前提——ffi val 承担导出与
+ * 保留,@section 仅改段、@symbol 仅改名。
  */
 internal fun Check.validateConstModifiers(decl: DefConstDecl) {
     val sections = decl.modifiers.filter { it.name == "section" }
-    decl.modifiers.filter { it.name != "section" }.forEach {
-        diagnostics.error(Category.Syntax, it.span, "未知的常量修饰 @${it.name}(顶层 val 只支持 @section)")
+    val symbols = decl.modifiers.filter { it.name == "symbol" }
+    decl.modifiers.filter { it.name != "section" && it.name != "symbol" }.forEach {
+        diagnostics.error(Category.Syntax, it.span, "未知的常量修饰 @${it.name}(顶层 val 支持 @section/@symbol)")
     }
     if (sections.size > 1) {
         diagnostics.error(Category.Syntax, sections[1].span, "常量 ${decl.name} 只能有一个 @section")
+    }
+    if (symbols.size > 1) {
+        diagnostics.error(Category.Syntax, symbols[1].span, "常量 ${decl.name} 只能有一个 @symbol")
+    }
+    if (sections.isNotEmpty() && !decl.isFfi) {
+        diagnostics.error(
+            Category.Syntax, sections.first().span,
+            "@section 只修饰 ffi val(放置以导出为前提:ffi val 承担导出与保留)",
+        )
+    }
+    symbols.firstOrNull()?.let { m ->
+        if (!decl.isFfi) {
+            diagnostics.error(Category.Syntax, m.span, "@symbol 只修饰 ffi 声明(ffi val/ffi fun)")
+        }
+        if (m.args.isNotEmpty() || m.runtimePath != null || m.memMode != null || m.namedArgs.isNotEmpty()) {
+            diagnostics.error(Category.Syntax, m.span, "@symbol 的参数是字符串符号名:@symbol(\"c_name\")")
+        }
+        val ext = m.stringArg
+        if (ext == null) {
+            diagnostics.error(Category.Syntax, m.span, "@symbol 需要符号名字符串参数:@symbol(\"c_name\")")
+        } else if (!C_IDENT_REGEX.matches(ext)) {
+            diagnostics.error(Category.Syntax, m.span, "@symbol 的符号名必须是合法 C 标识符: $ext")
+        }
     }
     sections.firstOrNull()?.let { m ->
         if (m.args.isNotEmpty() || m.runtimePath != null || m.memMode != null) {

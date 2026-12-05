@@ -19,8 +19,11 @@ data class DefConstDecl(
     var semaType: SemaType? = null,
     /** pub 声明:进入文件导出面;默认私有。 */
     val pub: Boolean = false,
-    /** 声明前缀修饰;`@section(".seg")` 要求常量实体放置到指定输出段并保留。 */
+    /** 声明前缀修饰;`@section(".seg")` 仅改段(须 ffi val);`@symbol` 改外部名(须 ffi val)。 */
     val modifiers: List<Modifier> = emptyList(),
+    /** `ffi val`:导出常量——实体化为外部符号并强制保留(llvm.used);
+     *  引用点仍按编译期常量内联。false = 纯编译期常量,不进产物数据面。 */
+    val isFfi: Boolean = false,
 ) : SharedDecl {
     /** `@section` 的段名;Check 校验唯一性与参数形态后此处恒可读。 */
     val section: String? get() = modifiers.firstOrNull { it.name == "section" }?.stringArg
@@ -29,6 +32,9 @@ data class DefConstDecl(
     val sectionSealed: Boolean
         get() = modifiers.firstOrNull { it.name == "section" }
             ?.namedArgs?.any { it.name == "sealed" && it.value == "true" } == true
+
+    /** `@symbol("c_name")` 的外部符号名(仅 ffi val 合法,Check 点名);null = 用声明名。 */
+    val externName: String? get() = modifiers.firstOrNull { it.name == "symbol" }?.stringArg
 }
 
 /** 注解的命名参数:`@section(".boot", sealed = true)` 的 `sealed = true`。 */

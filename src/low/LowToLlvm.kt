@@ -205,33 +205,33 @@ class LowToLlvm(
     }
 
     private fun emitGlobals() {
-        // 带段放置的全局同时登记进 llvm.compiler.used(放置蕴含保留——
-        // 防 GlobalDCE/LTO 删除;链接侧 --gc-sections 由用户 KEEP() 兜底)。
+        // 导出全局(ffi val)登记进 llvm.used——保留的唯一来源是 ffi 导出身份;
+        // @section 只改段。链接侧 --gc-sections 由用户 KEEP() 兜底。
         val retained = mutableListOf<Long>()
         for (g in module.globals) {
             val llvmGlobal = when (val init = g.init) {
                 is LowConstString -> m.addCstringGlobal(init.value, g.name)
 
-                is LowConstStrObj -> m.addStaticStrObjGlobal(init.value, g.name)
+                is LowConstStrObj -> m.addStaticStrObjGlobal(init.value, g.name, internal = !g.exported)
 
                 is LowConstInt -> {
                     val ty = lowType(g.type)
-                    m.addGlobal(g.name, ty, m.constInt(ty, init.value))
+                    m.addGlobal(g.name, ty, m.constInt(ty, init.value), internal = !g.exported)
                 }
 
                 is LowConstWide -> {
                     val ty = lowType(g.type)
-                    m.addGlobal(g.name, ty, m.constIntBig(ty, init.value))
+                    m.addGlobal(g.name, ty, m.constIntBig(ty, init.value), internal = !g.exported)
                 }
 
                 is LowConstFloat -> {
                     val ty = lowType(g.type)
-                    m.addGlobal(g.name, ty, m.constReal(ty, init.value))
+                    m.addGlobal(g.name, ty, m.constReal(ty, init.value), internal = !g.exported)
                 }
 
                 is LowConstArray -> {
                     val ty = lowType(g.type)
-                    m.addGlobal(g.name, ty, constValueOf(g.type, init))
+                    m.addGlobal(g.name, ty, constValueOf(g.type, init), internal = !g.exported)
                 }
 
                 null -> {
@@ -244,13 +244,15 @@ class LowToLlvm(
             }
             globalValues[g.name] = llvmGlobal
             if (g.section != null) {
-                // 带段放置的全局来自编译期常量(@section val):标记只读。
                 m.setSection(llvmGlobal, g.section)
+            }
+            if (g.exported) {
+                // 导出常量是只读数据面:标记 constant 并保留(消费方在模块外)。
                 m.setGlobalConstant(llvmGlobal)
                 retained += llvmGlobal
             }
         }
-        if (retained.isNotEmpty()) m.addCompilerUsed(retained)
+        if (retained.isNotEmpty()) m.addUsed(retained)
     }
 
     private fun declareUserFunctions() {

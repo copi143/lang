@@ -390,17 +390,17 @@ class CoreToLow {
         if (nlInfo.any) {
             globals += LowGlobal(NL_PENDING_NAME, LowI32, zeroI32)
         }
-        // @section 常量实体:放置到指定段并强制保留(LowToLlvm 登记
-        // llvm.compiler.used);引用点仍是编译期内联,全局是产物的数据面。
-        program.sectionedConsts.mapTo(globals) { sectionedConstGlobal(it) }
+        // ffi val 导出常量:外部符号(exact 名)并强制保留(LowToLlvm 登记
+        // llvm.used);@section 仅改段;引用点仍是编译期内联。
+        program.exportedConsts.mapTo(globals) { exportedConstGlobal(it) }
         return LowModule(globals = globals, functions = functions + extraFns)
     }
 
-    /** `@section` 常量实体 → LowGlobal(init 是 CoreEval 求值回填的字面量)。 */
-    private fun sectionedConstGlobal(sc: SectionedConst): LowGlobal {
-        val init = sc.init ?: error("CoreToLow: @section 常量 ${sc.name} 未经 CoreEval 求值(CoreEval 应先跑)")
-        val (lowTy, lowInit) = constInitOf(sc.type, init, sc.name)
-        return LowGlobal("const.${sc.name}", lowTy, lowInit, section = sc.section)
+    /** `ffi val` 导出常量 → LowGlobal(init 是 CoreEval 求值回填的字面量)。 */
+    private fun exportedConstGlobal(ec: ExportedConst): LowGlobal {
+        val init = ec.init ?: error("CoreToLow: ffi val 常量 ${ec.name} 未经 CoreEval 求值(CoreEval 应先跑)")
+        val (lowTy, lowInit) = constInitOf(ec.type, init, ec.name)
+        return LowGlobal(ec.externName ?: ec.name, lowTy, lowInit, section = ec.section, exported = true)
     }
 
     /** 常量字面量 → (LowType, LowValue);定长数组递归(尺寸取字面量元素数)。 */

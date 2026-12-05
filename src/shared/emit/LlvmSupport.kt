@@ -251,7 +251,7 @@ class LlvmModule(moduleName: String, externalContext: Long = 0L) : AutoCloseable
     /** 静态字符串 Obj 全局：{ rc=INT32_MAX(静态哨兵), type_id=3(string),
      *  payload_size=字节数, flags=RT_BLOB } + 字节区，布局与 rt.c 的 Obj
      *  头部四 int32 一致；retain/release 经哨兵 no-op，零分配共享。 */
-    fun addStaticStrObjGlobal(value: String, name: String): Long {
+    fun addStaticStrObjGlobal(value: String, name: String, internal: Boolean = true): Long {
         val bytes = value.encodeToByteArray()
         val ty = structType(listOf(i32, i32, i32, i32, typeArray(i8, bytes.size)))
         val init = constStruct(
@@ -264,7 +264,7 @@ class LlvmModule(moduleName: String, externalContext: Long = 0L) : AutoCloseable
             ),
         )
         val g = LLVMCore.LLVMAddGlobal(module, ty, name)
-        LLVMCore.LLVMSetLinkage(g, LLVMCore.LLVMInternalLinkage)
+        if (internal) LLVMCore.LLVMSetLinkage(g, LLVMCore.LLVMInternalLinkage)
         LLVMCore.LLVMSetInitializer(g, init)
         LLVMCore.LLVMSetGlobalConstant(g, true)
         return g

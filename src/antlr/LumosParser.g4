@@ -57,8 +57,9 @@ defDecl
     ;
 
 // 顶层 val 是编译期常量(与函数内 val 的运行时绑定不同;顶层 var/mut 不支持)。
-// @section(".seg") 把常量实体放置到指定输出段并强制保留(见 docs/system-programming.md)。
-constDecl: PUB? (annotation nl?)* VAL NAME (COLON type)? ASSIGN expr;
+// ffi val = 导出常量:实体化为外部符号并强制保留(llvm.used);@section(".seg") 仅改段
+// (见 docs/system-programming.md)。
+constDecl: PUB? (annotation nl?)* FFI? VAL NAME (COLON type)? ASSIGN expr;
 
 // 声明修饰:`@inline fun foo(...)`。注解名用 NAME 承载,避免成为全局关键字。
 // `@env(t: T, ...)` 携带 env 绑定参数(隐式可变参数声明);其余注解带参由 Check 点名。

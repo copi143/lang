@@ -123,10 +123,15 @@ class Desugar(
         return CoreProgram(
             decls = program.decls.filterNot { it is FunDecl || it is DefConstDecl },
             functions = functions,
-            // @section 常量实体登记:init 由 CoreEval 求值回填。
-            sectionedConsts = program.decls.filterIsInstance<DefConstDecl>()
-                .filter { it.section != null }
-                .map { SectionedConst(it.name, it.semaType ?: SemaType.Error, it.section!!, it.span) },
+            // ffi val 导出常量登记:init 由 CoreEval 求值回填。
+            exportedConsts = program.decls.filterIsInstance<DefConstDecl>()
+                .filter { it.isFfi }
+                .map {
+                    ExportedConst(
+                        it.name, it.semaType ?: SemaType.Error,
+                        it.externName, it.section, it.span,
+                    )
+                },
             flat = flat,
             flatVariants = flatVariants,
         )
