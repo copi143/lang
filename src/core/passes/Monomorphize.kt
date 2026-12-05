@@ -418,6 +418,7 @@ class Monomorphize(
             is CoreCharLit -> e
             is CoreStringLit -> e
             is CoreZeroExpr -> CoreZeroExpr(subst(e.type) ?: e.type, e.span)
+            is CoreFnAddrExpr -> CoreFnAddrExpr(e.fnName, subst(e.type) ?: e.type, e.span)
             is CoreNameExpr -> CoreNameExpr(e.name, e.symbol?.let(::symbol), subst(e.type) ?: e.type, e.move, e.span)
             is CoreUnaryMinus -> CoreUnaryMinus(expr(e.inner), subst(e.type) ?: e.type, e.span)
             is CoreBinaryExpr -> CoreBinaryExpr(e.op, expr(e.left), expr(e.right), subst(e.type) ?: e.type, e.span)

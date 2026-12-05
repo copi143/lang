@@ -334,6 +334,10 @@ data class LambdaExpr(
 
 data class UnsupportedExpr(val reason: String, override val span: Span) : StandardExpr()
 
+/** `&f` 函数取地址:操作数限 ffi 函数名(Check 点名);类型 `Addr[fn 签名]`,
+ *  链接期常量——def 域不可求值,顶层 val 右侧触发链接期分级(见 CheckDecl)。 */
+data class FnAddrExpr(val operand: StandardExpr, override val span: Span) : StandardExpr()
+
 data class MatchArm(
     val pattern: Pattern,
     val result: StandardExpr,

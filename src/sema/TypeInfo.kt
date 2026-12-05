@@ -12,10 +12,12 @@ internal val scalarTypeNames: Set<String> = BuiltinTypes.layoutScalars
 internal val SemaType.isArrayElemScalar: Boolean
     get() = this is SemaType.Bits || this == SemaType.Bool || this == SemaType.Char
 
-/** 数组允许的元素类型：数值标量/bool/char,或对象(string/嵌套数组/struct/variant/闭包)。 */
+/** 数组允许的元素类型：数值标量/bool/char,或对象(string/嵌套数组/struct/variant/闭包);
+ *  Addr 是 8 字节非托管地址,与标量同处理(中断表等地址数组的落点)。 */
 internal val SemaType.isArrayElemAllowed: Boolean
     get() = isArrayElemScalar || this == SemaType.Str || this is SemaType.Array ||
         this is SemaType.Struct || this is SemaType.Variant || this is SemaType.Fun ||
+        this is SemaType.Addr ||
         // 泛型域：元素是类型参数(符号化期)或擦除后的统一对象域。
         this is SemaType.Var || this == SemaType.AnyObj
 

@@ -136,7 +136,7 @@ class CoreLastUseTest : LumosTest() {
 
     private fun countExpr(expr: CoreExpr): Int = when (expr) {
         is CoreNameExpr -> if (expr.move && !expr.name.startsWith("__anf$")) 1 else 0
-        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreZeroExpr -> 0
+        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreZeroExpr, is CoreFnAddrExpr -> 0
         is CoreTagExpr -> countExpr(expr.value)
         is CorePayloadExpr -> countExpr(expr.value)
         is CoreMutNewExpr -> countExpr(expr.value)

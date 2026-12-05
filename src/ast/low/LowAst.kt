@@ -22,6 +22,8 @@ data class LowGlobal(
     val section: String? = null,
     /** `ffi val` 导出:external linkage、符号名直译并登记进 llvm.used。 */
     val exported: Boolean = false,
+    /** 只读数据面(constant 标记):链接期常量等编译期定死初值的全局。 */
+    val constant: Boolean = false,
 )
 
 data class LowFunction(

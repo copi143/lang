@@ -16,9 +16,14 @@ data class CoreProgram(
     val decls: List<Decl>,
     val functions: List<CoreFunction>,
     /** `ffi val` 导出常量(外部符号 + 强制保留;`@section` 仅改段):
-     *  Desugar 登记,CoreEval 回填 [ExportedConst.init] 为求值后的字面量,
-     *  CoreToLow 落成 LowGlobal。引用点仍按编译期常量内联。 */
+     *  Desugar 登记,CoreEval 回填 [ExportedConst.init] 为求值后的字面量
+     *  (链接期档为含 [CoreFnAddrExpr] 的常量表达式),CoreToLow 落成
+     *  LowGlobal。编译期档引用点内联;链接期档引用点 load。 */
     val exportedConsts: List<ExportedConst> = emptyList(),
+    /** 链接期常量(初值含 `&f`,非 ffi val):internal 全局,引用点 load,
+     *  def 域不可用。Desugar 登记,CoreEval 回填 [LinkedConst.init] 为原体
+     *  表达式(常量表达式:字面量 + 函数地址 + 聚合),CoreToLow 落 LowGlobal。 */
+    val linkedConsts: List<LinkedConst> = emptyList(),
     val flat: Set<String> = emptySet(),
     val flatVariants: Set<String> = emptySet(),
     /** 所有权决策(LSP hover/调试用;CoreOwnership 填充)。 */
@@ -64,6 +69,21 @@ data class ExportedConst(
     val type: SemaType,
     val externName: String?,
     val section: String?,
+    val span: Span,
+    /** 链接期档(初值含 `&f`):init 为原体常量表达式,引用点 load;
+     *  false = 编译期档,init 为求值字面量,引用点内联。 */
+    val linked: Boolean = false,
+    val init: CoreExpr? = null,
+)
+
+/**
+ * 一个链接期常量实体(internal):名为 [name] 的顶层 val 初值含 `&f`,
+ * 编译期不可求值,实体化为 internal 全局([init] 为常量表达式),
+ * 引用点 load,def 域不可用。
+ */
+data class LinkedConst(
+    val name: String,
+    val type: SemaType,
     val span: Span,
     val init: CoreExpr? = null,
 )
@@ -416,6 +436,15 @@ data class CorePayloadExpr(
     val value: CoreExpr,
     /** Result: true=ok, false=err；variant: null。 */
     val ok: Boolean?,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
+/** `&f` 函数取地址(fn 是 ffi 函数的 lumos 名;符号在 LowToLlvm 经
+ *  llvmFns 解析,externName 覆盖已在声明处生效)。链接期常量:编译期
+ *  不可求值,常量表达式位原样保留,运行期位即函数符号指针。 */
+data class CoreFnAddrExpr(
+    val fnName: String,
     override val type: SemaType,
     override val span: Span,
 ) : CoreExpr()

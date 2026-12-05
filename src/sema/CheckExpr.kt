@@ -115,6 +115,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
 
         is UnaryMinus -> unaryMinus(expr, expected)
         is NotExpr -> notExpr(expr)
+        is FnAddrExpr -> fnAddrExpr(expr)
 
         is BitNotExpr -> bitNot(expr)
 
@@ -199,6 +200,51 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
  * 名字引用:作用域查找、未用 Result 回记、lambda 捕获注记;函数名作值
  * 仅限全 val 参数且不带 mark 的 fun(其余尚不支持,Builtin 一律拒绝)。
  */
+/**
+ * `&f` 函数取地址:操作数限 ffi 函数(带体/无体);类型 `Addr[fn 签名]`。
+ * 免能力授予(受控入口,读出/调用须再经 bitcast 的 @rawmem 通道);
+ * 链接期常量——def 域不可求值,顶层 val 右侧([Check.inConstInit])合法并
+ * 触发链接期分级。
+ */
+internal fun Check.fnAddrExpr(expr: FnAddrExpr): SemaType {
+    // 括号是透明包装;bitcast/as/to 比 & 紧——`&f bitcast u64` 的 operand
+    // 是 CastExpr,点名引导到 `(&f) bitcast u64`。
+    val unwrapped = (expr.operand as? GroupExpr)?.inner ?: expr.operand
+    val target = unwrapped as? NameExpr
+    if (target == null) {
+        val hint = if (unwrapped is CastExpr) "(& 比 cast 优先级低,写 (&f) bitcast u64)" else ":&timer_handler"
+        diagnostics.error(Category.Syntax, expr.span, "& 的操作数是 ffi 函数名$hint")
+        expr(expr.operand)
+        return SemaType.Error
+    }
+    val fn = lookupScoped(target.name, target.span)?.first as? FunSymbol
+    target.symbol = fn
+    when {
+        fn == null -> {
+            diagnostics.error(Category.Type, target.span, "& 的操作数是 ffi 函数名:${target.name} 不是函数")
+            return SemaType.Error
+        }
+        fn.isRuntime -> {
+            diagnostics.error(Category.Type, target.span, "@runtime 协议函数不能取地址(符号是模块内约定)")
+            return SemaType.Error
+        }
+        !fn.isFfi -> {
+            diagnostics.error(
+                Category.Type, target.span,
+                "只有 ffi 函数可取地址:${fn.name} 是普通函数(ABI 含隐式环境参数,地址无外部语义)",
+            )
+            return SemaType.Error
+        }
+    }
+    if (currentColor == Color.Def && !inConstInit) {
+        diagnostics.error(Category.Type, expr.span, "函数地址是链接期常量,def 域不可求值")
+        return SemaType.Error
+    }
+    // 顶层 val 右侧:该 val 分级为链接期常量(实体化全局,引用点 load)。
+    if (inConstInit) currentConstDecl?.linked = true
+    return SemaType.Addr(fn.type)
+}
+
 internal fun Check.nameExpr(expr: NameExpr): SemaType {
     val found = lookupScoped(expr.name, expr.span)
     val s = found?.first
@@ -263,6 +309,33 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
         is BuiltinSymbol -> {
             diagnostics.error(Category.Unimplemented, expr.span, "内建函数值尚未实现")
             SemaType.Error
+        }
+
+        is ConstSymbol -> {
+            when {
+                // 链接期常量:def 域不可求值(能被 fun 使用,不能被 def 使用)。
+                s.linked && currentColor == Color.Def && !inConstInit -> {
+                    diagnostics.error(
+                        Category.Type, expr.span,
+                        "链接期常量 ${s.name} 编译期不可求值,def 域不能引用(初值含 & 函数地址)",
+                    )
+                    SemaType.Error
+                }
+                // 链接期数组常量:裸布局全局,只能按下标引用(整体是托管对象,
+                // 布局不兼容)——下标接收位由 indexExpr 设 linkedConstIndexCtx。
+                s.linked && !linkedConstIndexCtx && s.type is SemaType.Array -> {
+                    diagnostics.error(
+                        Category.Unimplemented, expr.span,
+                        "链接期数组常量 ${s.name} 只能按下标引用(整体引用未实施)",
+                    )
+                    SemaType.Error
+                }
+                else -> {
+                    // 顶层 val 右侧引用链接期常量:链接期性沿引用传播。
+                    if (inConstInit && s.linked) currentConstDecl?.linked = true
+                    s.type
+                }
+            }
         }
 
         else -> {
@@ -560,7 +633,11 @@ internal fun Check.checkDynViewIndex(arr: SemaType.Array, index: StandardExpr, s
 }
 
 internal fun Check.indexExpr(expr: IndexExpr): SemaType {
+    // 链接期数组常量的唯二合法引用位就是下标接收位(整体引用未实施)。
+    val savedLinkedCtx = linkedConstIndexCtx
+    if (expr.receiver is NameExpr) linkedConstIndexCtx = true
     val recv = expr(expr.receiver)
+    linkedConstIndexCtx = savedLinkedCtx
     // 括号律的 x[y]:指针域/身份域句柄上的选一。
     when (recv) {
         is SemaType.Ptr -> {

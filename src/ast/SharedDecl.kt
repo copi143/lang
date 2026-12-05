@@ -35,6 +35,10 @@ data class DefConstDecl(
 
     /** `@symbol("c_name")` 的外部符号名(仅 ffi val 合法,Check 点名);null = 用声明名。 */
     val externName: String? get() = modifiers.firstOrNull { it.name == "symbol" }?.stringArg
+
+    /** 链接期常量(初值含 `&f` 或引用其他链接期常量;Check 回填):
+     *  编译期不可求值,实体化为全局,引用点 load。 */
+    var linked: Boolean = false
 }
 
 /** 注解的命名参数:`@section(".boot", sealed = true)` 的 `sealed = true`。 */

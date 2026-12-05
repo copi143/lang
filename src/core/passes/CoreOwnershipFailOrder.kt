@@ -131,7 +131,7 @@ internal fun CoreOwnership.failExpr(e: CoreExpr, acc: Acc) {
     when (e) {
         is CoreFailExpr -> error("CoreOwnership FailOrder: CoreFailExpr 应已由 LowerCatch 下降")
 
-        is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit, is CoreNameExpr, is CoreZeroExpr -> Unit
+        is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit, is CoreNameExpr, is CoreZeroExpr, is CoreFnAddrExpr -> Unit
         is CoreMapLit -> e.entries.forEach { failExpr(it.first, acc); failExpr(it.second, acc) }
         is CoreMutNewExpr -> failExpr(e.value, acc)
 

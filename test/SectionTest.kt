@@ -348,7 +348,7 @@ class SectionTest : LumosTest() {
             ffi val A: []i32 = #[1, 2, 3]
             act main -> i32 { return 0 }
             """,
-            "ffi val 常量暂只支持标量与定长数组",
+            "ffi val 常量暂只支持标量、函数地址与定长数组",
         )
     }
 
@@ -359,7 +359,7 @@ class SectionTest : LumosTest() {
             ffi val A: [2]string = #["a", "b"]
             act main -> i32 { return 0 }
             """,
-            "ffi val 常量暂只支持标量与定长数组",
+            "ffi val 常量暂只支持标量、函数地址与定长数组",
         )
     }
 
@@ -371,7 +371,7 @@ class SectionTest : LumosTest() {
             ffi val P: Pt = Pt#{ x: 1, y: 2 }
             act main -> i32 { return 0 }
             """,
-            "ffi val 常量暂只支持标量与定长数组",
+            "ffi val 常量暂只支持标量、函数地址与定长数组",
         )
     }
 

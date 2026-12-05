@@ -29,6 +29,10 @@ internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (ex
 
     is CoreNameExpr -> lowerName(expr)
 
+    // &f 运行期位:函数符号指针(声明处已按 externName 命名,llvmFns 解析;
+    // type 是 rt 兜底的签名,ffi 函数必在 llvmFns,占位即可)。
+    is CoreFnAddrExpr -> LV(LowFuncRef(expr.fnName, LowType.Func(emptyList(), null)), false)
+
     is CoreUnaryMinus -> {
         val inner = lowerExpr(expr.inner)
         val type = ctx.lowTypeOf(expr.type)
@@ -453,6 +457,26 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
     if (recvTy !is SemaType.Array && recvTy != SemaType.Str) {
         error("CoreToLow: 暂不支持该下标表达式")
     }
+    // 链接期数组常量:裸 [N x T] 布局全局(无对象头),下标直达 GEP 元素——
+    // 与托管数组的对象头寻址是两条通道(Check 限定此类常量只能按下标引用)。
+    val linkedSym = (expr.receiver as? CoreNameExpr)?.symbol as? ConstSymbol
+    if (recvTy is SemaType.Array && linkedSym?.linked == true) {
+        val gname = ctx.constGlobalNames[linkedSym.name]
+            ?: error("CoreToLow: 链接期常量 ${linkedSym.name} 没有实体化全局")
+        val elemTy = ctx.lowTypeOf(recvTy.elem)
+        val arrLow = LowType.Array(elemTy, recvTy.size!!)
+        val index = lowerExpr(expr.index).value
+        val slot = builder.temp(LowType.Ptr(elemTy))
+        builder.emit(
+            LowGep(
+                slot, LowGlobalRef(gname, LowType.Ptr(arrLow)),
+                listOf(LowConstInt(0L, LowI32), index), byteIndexed = true,
+            ),
+        )
+        val t = builder.temp(elemTy)
+        builder.emit(LowLoad(t, slot, elemTy))
+        return LV(t, false)
+    }
     val recv = lowerExpr(expr.receiver)
     val index = lowerExpr(expr.index).value
     if (recvTy is SemaType.Array) {
@@ -582,6 +606,15 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
             return LV(LowConstInt(symbol.tag.toLong(), LowI32), false)
         }
         return LV(boxedVariant(symbol.variantTypeName, symbol.tag, payload = null), true)
+    }
+    if (symbol is ConstSymbol && symbol.linked) {
+        // 链接期常量:引用点生成全局 load(CoreEval 不折叠此类引用)。
+        val gname = ctx.constGlobalNames[symbol.name]
+            ?: error("CoreToLow: 链接期常量 ${expr.name} 没有实体化全局")
+        val ty = ctx.lowTypeOf(symbol.type)
+        val t = builder.temp(ty)
+        builder.emit(LowLoad(t, LowGlobalRef(gname, LowType.Ptr(ty)), ty))
+        return LV(t, false)
     }
     if (symbol is ConstSymbol) {
         // def 常量：整型字面量直接折叠;bool 字面量(内建 true/false,以及值恰为

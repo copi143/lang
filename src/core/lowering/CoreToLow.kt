@@ -333,6 +333,13 @@ class CoreToLow {
         // def 函数:只被编译期消费的已被 CoreEval 删除;含运行时调用点的
         // def(常量实参折叠、运行时实参照常调用)保留在此,与 fun/act 同路发射。
         resetCounters()
+        // 常量全局名预登记(函数体 lower 的引用点 load 先于全局生成查名)。
+        program.exportedConsts.forEach { constGlobalNames[it.name] = it.externName ?: it.name }
+        program.linkedConsts.forEach { constGlobalNames[it.name] = "const.${it.name}" }
+        linkedConstInit = { n ->
+            program.exportedConsts.firstOrNull { it.name == n }?.init
+                ?: program.linkedConsts.firstOrNull { it.name == n }?.init
+        }
         val baseFuns = program.functions.associateBy { it.name }
         funByName = baseFuns +
                 // F3-A 常量版本名映射到被调本体(lowerNamedCall 的 abandoned
@@ -391,20 +398,48 @@ class CoreToLow {
             globals += LowGlobal(NL_PENDING_NAME, LowI32, zeroI32)
         }
         // ffi val 导出常量:外部符号(exact 名)并强制保留(LowToLlvm 登记
-        // llvm.used);@section 仅改段;引用点仍是编译期内联。
+        // llvm.used);@section 仅改段;编译期档引用点内联,链接期档引用点 load。
         program.exportedConsts.mapTo(globals) { exportedConstGlobal(it) }
+        // 链接期常量(初值含 &f,非 ffi):internal 全局,引用点 load。
+        program.linkedConsts.mapTo(globals) { linkedConstGlobal(it) }
         return LowModule(globals = globals, functions = functions + extraFns)
+    }
+
+    /** 常量名 → 实体化全局名(ffi 外部名或 `const.<名>`);引用点 load 查名用。 */
+    internal val constGlobalNames = mutableMapOf<String, String>()
+
+    /** 链接期常量名 → init(常量表达式);`val B = A` 别名展开用。 */
+    private var linkedConstInit: (String) -> CoreExpr? = { null }
+
+    /** 链接期常量 → LowGlobal(init 是 CoreEval 回填的常量表达式)。 */
+    private fun linkedConstGlobal(lc: LinkedConst): LowGlobal {
+        val init = lc.init ?: error("CoreToLow: 链接期常量 ${lc.name} 未经 CoreEval 回填(CoreEval 应先跑)")
+        val (lowTy, lowInit) = constInitOf(lc.type, init, lc.name)
+        val name = "const.${lc.name}"
+        constGlobalNames[lc.name] = name
+        return LowGlobal(name, lowTy, lowInit, constant = true)
     }
 
     /** `ffi val` 导出常量 → LowGlobal(init 是 CoreEval 求值回填的字面量)。 */
     private fun exportedConstGlobal(ec: ExportedConst): LowGlobal {
         val init = ec.init ?: error("CoreToLow: ffi val 常量 ${ec.name} 未经 CoreEval 求值(CoreEval 应先跑)")
         val (lowTy, lowInit) = constInitOf(ec.type, init, ec.name)
-        return LowGlobal(ec.externName ?: ec.name, lowTy, lowInit, section = ec.section, exported = true)
+        val name = ec.externName ?: ec.name
+        constGlobalNames[ec.name] = name
+        return LowGlobal(name, lowTy, lowInit, section = ec.section, exported = true)
     }
 
     /** 常量字面量 → (LowType, LowValue);定长数组递归(尺寸取字面量元素数)。 */
     private fun constInitOf(ty: SemaType, lit: CoreExpr, name: String): Pair<LowType, LowValue> = when {
+        // 函数地址(&f):符号引用,LowToLlvm 经 llvmFns 落成符号常量。
+        lit is CoreFnAddrExpr -> LowType.Ptr(null) to
+            LowFuncRef(lit.fnName, LowType.Func(emptyList(), null))
+        // 链接期常量引用(val B = A):值即被引常量的 init(同一链接期值)。
+        lit is CoreNameExpr && (lit.symbol as? ConstSymbol)?.linked == true -> {
+            val target = linkedConstInit((lit.symbol as ConstSymbol).name)
+                ?: error("CoreToLow: 链接期常量 $name 引用的 ${lit.name} 没有 init")
+            constInitOf(ty, target, name)
+        }
         lit is CoreArrayLit && ty is SemaType.Array -> {
             val elems = lit.elements.map { constInitOf(ty.elem, it, name) }
             val elemTy = elems.firstOrNull()?.first
@@ -1462,6 +1497,8 @@ class CoreToLow {
     internal fun arrayElemBytes(elem: SemaType): Int = when (val ty = lowTypeOf(elem)) {
         is LowType.Int -> pow2SlotBytes(ty.width)
         is LowType.Float -> ty.width / 8
+        // Addr 是 8 字节非托管地址槽(中断表等地址数组)。
+        is LowType.Ptr if elem is SemaType.Addr -> 8
         else -> if (isObjElem(elem)) 8 else error("CoreToLow: 非标量元素 $elem")
     }
 

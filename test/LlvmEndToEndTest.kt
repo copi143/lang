@@ -26,6 +26,7 @@ class LlvmEndToEndTest {
         "rpn.lm" to "14\n18\n5\n6\n-1\n-1\n-1\n7\n",
         "search.lm" to "3\n0\n4\n-1\n",
         "section.lm" to "305419896\n1.4.2\n100\n44\n8\n",
+        "vectors.lm" to "1\n1\n1\n",
         "sieve.lm" to "2\n3\n5\n7\n11\n13\n17\n19\n",
         "sort.lm" to "1\n1\n3\n4\n5\n",
         "stack.lm" to "3\n2\n1\n1\n",

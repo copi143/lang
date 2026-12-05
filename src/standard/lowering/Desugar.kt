@@ -123,15 +123,20 @@ class Desugar(
         return CoreProgram(
             decls = program.decls.filterNot { it is FunDecl || it is DefConstDecl },
             functions = functions,
-            // ffi val 导出常量登记:init 由 CoreEval 求值回填。
+            // ffi val 导出常量登记:init 由 CoreEval 求值回填(链接期档为原体)。
             exportedConsts = program.decls.filterIsInstance<DefConstDecl>()
                 .filter { it.isFfi }
                 .map {
                     ExportedConst(
                         it.name, it.semaType ?: SemaType.Error,
                         it.externName, it.section, it.span,
+                        linked = it.linked,
                     )
                 },
+            // 链接期常量(internal 全局,引用点 load):init 由 CoreEval 回填原体。
+            linkedConsts = program.decls.filterIsInstance<DefConstDecl>()
+                .filter { it.linked && !it.isFfi }
+                .map { LinkedConst(it.name, it.semaType ?: SemaType.Error, it.span) },
             flat = flat,
             flatVariants = flatVariants,
         )
@@ -569,6 +574,13 @@ class Desugar(
         is GroupExpr -> expr(expr.inner, functionFrame, lambdaFrame)
         is WrapExpr -> expr(expr.inner, functionFrame, lambdaFrame)
         is UnsupportedExpr -> error("去糖遇到未实现表达式: ${expr.reason}")
+
+        is FnAddrExpr -> {
+            val unwrapped = (expr.operand as? GroupExpr)?.inner ?: expr.operand
+            val sym = (unwrapped as? NameExpr)?.symbol as? FunSymbol
+                ?: error("去糖: & 的操作数不是已解析的函数符号(Check 应先点名)")
+            CoreFnAddrExpr(sym.name, expr.type ?: SemaType.Addr(sym.type), expr.span)
+        }
     }
 
     /**

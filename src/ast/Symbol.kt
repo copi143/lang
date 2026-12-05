@@ -97,6 +97,9 @@ data class ConstSymbol(
     override val name: String,
     override val type: SemaType,
     val value: Expr,
+    /** 链接期常量(初值含 `&f` 或引用其他链接期常量):编译期不可求值——
+     *  实体化为全局,引用点 load;def 域点名拒绝。Check 回填。 */
+    var linked: Boolean = false,
     override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
 ) : Symbol

@@ -676,7 +676,7 @@ class AstBuilder {
         if (ctx.postfixExpr() != null) return postfix(ctx.postfixExpr())
         return when (ctx.getChild(0).text) {
             "!" -> NotExpr(unary(ctx.unaryExpr()), span(ctx))
-            "&" -> UnsupportedExpr("& 取地址第一版未实现", span(ctx))
+            "&" -> FnAddrExpr(unary(ctx.unaryExpr()), span(ctx))
             "~" -> BitNotExpr(unary(ctx.unaryExpr()), span(ctx))
             else -> UnaryMinus(unary(ctx.unaryExpr()), span(ctx))
         }

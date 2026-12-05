@@ -176,6 +176,7 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
     open fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> = when (expr) {
         is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
         is CoreZeroExpr, is CoreNameExpr, is CoreTagExpr, is CorePayloadExpr,
+        is CoreFnAddrExpr,
         -> emptyList<CoreStmt>() to expr
 
         is CoreMutNewExpr -> {

@@ -147,6 +147,12 @@ class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSett
     internal var activeRawmem = false
     /** 当前上下文是否持有 @syscall 授予(裸系统调用内建的门禁读数)。 */
     internal var activeSyscall = false
+    /** 顶层 val 右侧的检查语境:`&f` 在此合法(触发链接期分级),def 域其余位置拒绝。 */
+    internal var inConstInit = false
+    /** 正在检查初值的顶层 val(inConstInit 语境的归属):fnAddr/链接期引用点回填其 linked。 */
+    internal var currentConstDecl: DefConstDecl? = null
+    /** 下标接收位语境:链接期数组常量在此合法(其他引用位点名拒绝)。 */
+    internal var linkedConstIndexCtx = false
 
     /** env 遮蔽栈：(类型名, 槽名),内层在后(解析时反向找最近遮蔽)。 */
     internal val envWithStack = ArrayDeque<Pair<String, String>>()

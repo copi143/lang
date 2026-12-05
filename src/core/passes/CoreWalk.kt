@@ -65,7 +65,7 @@ open class CoreWalk {
     }
 
     open fun walkExpr(expr: CoreExpr): Unit = when (expr) {
-        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreZeroExpr, is CoreNameExpr -> Unit
+        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreZeroExpr, is CoreNameExpr, is CoreFnAddrExpr -> Unit
 
         is CoreTagExpr -> walkExpr(expr.value)
         is CorePayloadExpr -> walkExpr(expr.value)

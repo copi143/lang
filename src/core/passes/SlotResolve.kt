@@ -157,6 +157,7 @@ class SlotResolve(private val program: CoreProgram) {
     private fun resolveExpr(expr: CoreExpr, fs: FunScope) {
         when (expr) {
             is CoreNameExpr -> expr.slotId = fs.resolve(expr.name, expr.symbol)
+            is CoreFnAddrExpr -> Unit // 非值名字(函数符号),无绑定身份
 
             is CoreTagExpr -> resolveExpr(expr.value, fs)
             is CorePayloadExpr -> resolveExpr(expr.value, fs)

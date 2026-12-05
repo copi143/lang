@@ -400,10 +400,16 @@ internal fun Check.inferConstTypes(program: Program) {
         try {
             if (decl.type == null) {
                 val savedColor = currentColor
+                val savedConstInit = inConstInit
+                val savedConstDecl = currentConstDecl
                 currentColor = Color.Def
+                inConstInit = true
+                currentConstDecl = decl
                 val value = decl.value as? StandardExpr ?: continue
                 var inferred = expr(value)
                 currentColor = savedColor
+                inConstInit = savedConstInit
+                currentConstDecl = savedConstDecl
                 // 顶层常量是编译期值:整型伪值即刻按梯子凝固(def 求值要具体类型)。
                 if (inferred is SemaType.PseudoInt) {
                     val target = ladderOf(inferred.value, inferred.sign)
@@ -413,6 +419,7 @@ internal fun Check.inferConstTypes(program: Program) {
                 decl.semaType = inferred
                 constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value).also {
                     it.declSpan = decl.span; it.declFile = program.declFiles[decl]
+                    it.linked = decl.linked
                 }
             } else {
                 decl.semaType = constants[decl.name]?.type
@@ -497,10 +504,18 @@ internal fun Check.checkDecls(program: Program) {
                         diagnostics.error(Category.Syntax, decl.span, "常量初值缺失（语法错误）")
                     } else {
                         val savedColor = currentColor
+                        val savedConstInit = inConstInit
+                        val savedConstDecl = currentConstDecl
                         currentColor = Color.Def
+                        inConstInit = true
+                        currentConstDecl = decl
                         val constTy = constants[decl.name]!!.type
                         var ty = expr(v, expected = constTy)
                         currentColor = savedColor
+                        inConstInit = savedConstInit
+                        currentConstDecl = savedConstDecl
+                        // 链接期分级回填到符号(引用点门禁/折叠通道读数)。
+                        constants[decl.name]?.linked = decl.linked
                         // 无标注常量的占位 Error 或伪值:按登记类型/梯子凝固。
                         if (ty is SemaType.PseudoInt) {
                             val target = if (constTy is SemaType.Bits && constTy.arith != NumArith.Float) constTy else ladderOf(ty.value, ty.sign)
@@ -509,13 +524,32 @@ internal fun Check.checkDecls(program: Program) {
                         }
                         decl.semaType = constTy
                         expect(decl.value.span, constTy, ty)
+                        // 链接期档的初值形状:常量表达式(&函数地址/字面量/数组/
+                        // 引用其他链接期常量)——运行期成分(调用等)留到全局
+                        // 运行期初始化通道实施后放开。
+                        if (decl.linked) {
+                            validateLinkedConstShape(decl, v)
+                            // 链接期数组常量落裸 [N x T] 布局:必须定长(动态界是
+                            // 托管元数据,与裸布局不兼容)。
+                            fun fixedArray(t: SemaType): Boolean = when (t) {
+                                is SemaType.Array -> t.size != null && t.dynBound == null && fixedArray(t.elem)
+                                else -> true
+                            }
+                            if (!fixedArray(constTy)) {
+                                diagnostics.error(
+                                    Category.Type, decl.span,
+                                    "链接期常量 ${decl.name} 的数组必须定长(裸布局与动态界不兼容)",
+                                )
+                            }
+                        }
                         // ffi val 导出常量要落成 LLVM 全局的常量初始化式,当前支持
-                        // 整/浮/bool/char/string 标量与定长数组(标量元素,可嵌套);
+                        // 整/浮/bool/char/string 标量、函数地址(Addr[fn],链接期档)
+                        // 与定长数组(同规则元素,可嵌套);
                         // struct 与动态数组的常量初始化通道尚未实施。
                         if (decl.isFfi && !sectionConstTypeOk(constTy)) {
                             diagnostics.error(
                                 Category.Unimplemented, decl.span,
-                                "ffi val 常量暂只支持标量与定长数组(标量元素):${decl.name} 是 ${TypeDisplay.type(constTy)}",
+                                "ffi val 常量暂只支持标量、函数地址与定长数组:${decl.name} 是 ${TypeDisplay.type(constTy)}",
                             )
                         }
                     }
@@ -646,17 +680,52 @@ internal fun Check.validateSymbolAnnotation(decl: FunDecl, program: Program) {
     }
 }
 
-/** `@section` 常量的元素类型:整/浮/bool/char 标量,或定长数组嵌套(同规则)。 */
+/**
+ * 链接期常量初值的形状校验:常量表达式(函数地址/标量字面量/字符串/数组
+ * 组合/括号/引用其他链接期常量)。其余形态(函数调用、运算、bitcast 等)
+ * 是运行期成分,点名拒绝——全局运行期初始化通道未实施。
+ */
+internal fun Check.validateLinkedConstShape(decl: DefConstDecl, e: Expr) {
+    val ok = when (e) {
+        is FnAddrExpr -> true
+        is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit -> true
+        is ArrayLit -> e.elements.all { linkedConstShapeOk(it) }
+        is GroupExpr -> linkedConstShapeOk(e.inner)
+        is NameExpr -> (e.symbol as? ConstSymbol)?.linked == true
+        else -> false
+    }
+    if (!ok) {
+        diagnostics.error(
+            Category.Unimplemented, e.span,
+            "链接期常量 ${decl.name} 的初值只支持 &函数地址、字面量与数组组合(运行期成分的全局初始化未实施)",
+        )
+    }
+}
+
+private fun linkedConstShapeOk(e: Expr): Boolean = when (e) {
+    is FnAddrExpr -> true
+    is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit -> true
+    is ArrayLit -> e.elements.all { linkedConstShapeOk(it) }
+    is GroupExpr -> linkedConstShapeOk(e.inner)
+    is NameExpr -> (e.symbol as? ConstSymbol)?.linked == true
+    else -> false
+}
+
+/** `@section` 常量的元素类型:整/浮/bool/char 标量、函数地址(`Addr[fn]`,
+ *  链接期档),或定长数组嵌套(同规则)。 */
 private fun sectionConstElemOk(t: SemaType): Boolean = when (t) {
     is SemaType.Bits, is SemaType.Bool, is SemaType.Char -> true
+    is SemaType.Addr -> t.elem is SemaType.Fun
     is SemaType.Array -> t.size != null && t.dynBound == null && sectionConstElemOk(t.elem)
     else -> false
 }
 
-/** `@section` 常量的顶层类型:标量(含 string)或定长数组(元素过 sectionConstElemOk)。 */
+/** `@section` 常量的顶层类型:标量(含 string)、函数地址(`Addr[fn]`,链接期档)
+ *  或定长数组(元素过 sectionConstElemOk)。 */
 private fun sectionConstTypeOk(t: SemaType): Boolean = when {
     t is SemaType.Error -> true // 错误已报,不再追加诊断
     t is SemaType.Bits || t is SemaType.Bool || t is SemaType.Char || t is SemaType.Str -> true
+    t is SemaType.Addr -> t.elem is SemaType.Fun
     t is SemaType.Array -> t.size != null && t.dynBound == null && sectionConstElemOk(t.elem)
     else -> false
 }

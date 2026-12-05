@@ -218,6 +218,7 @@ internal fun CoreOwnership.expr(e: CoreExpr): Set<String>? = when (e) {
     is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit -> emptySet()
     is CoreStringLit -> emptySet()
     is CoreZeroExpr -> emptySet()
+    is CoreFnAddrExpr -> emptySet()
 
     is CoreTagExpr -> {
         expr(e.value)

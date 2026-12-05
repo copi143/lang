@@ -38,16 +38,22 @@ class CoreEval(private val program: CoreProgram) {
         val interpreter = Interpreter(program, defFns, failures)
         // def 是「编译期计算」:定义即求值(eager)。未被引用的 def 常量也求值,
         // 死代码里的编译期错误(除零/递归等)不被掩盖;失败收集后照常中止。
-        // ffi val 导出常量在此把求值结果回填为字面量(CoreToLow 落 LowGlobal)。
+        // ffi val 导出常量在此把求值结果回填为字面量(CoreToLow 落 LowGlobal);
+        // 链接期档(初值含 &f)不求值,回填原体表达式(常量表达式)。
         val exported = program.exportedConsts.associateBy { "def.const." + it.name }
+        val linked = program.linkedConsts.associateBy { "def.const." + it.name }
         val exportedInits = mutableMapOf<String, CoreExpr>()
+        val linkedInits = mutableMapOf<String, CoreExpr>()
         for (name in defFns.keys.filter { it.startsWith("def.const.") }) {
             try {
+                val fn = defFns.getValue(name)
                 val ec = exported[name]
-                if (ec != null) {
-                    exportedInits[ec.name] = interpreter.evalExportedConst(defFns.getValue(name), ec.type, ec.span)
-                } else {
-                    interpreter.invokePublic(defFns.getValue(name), emptyList(), null)
+                val lc = linked[name]
+                when {
+                    ec != null && ec.linked -> exportedInits[ec.name] = rawInitOf(fn)
+                    ec != null -> exportedInits[ec.name] = interpreter.evalExportedConst(fn, ec.type, ec.span)
+                    lc != null -> linkedInits[lc.name] = rawInitOf(fn)
+                    else -> interpreter.invokePublic(fn, emptyList(), null)
                 }
             } catch (a: Abort) {
                 // 已记入 failures
@@ -90,7 +96,15 @@ class CoreEval(private val program: CoreProgram) {
         return program.copy(
             functions = functions,
             exportedConsts = program.exportedConsts.map { it.copy(init = exportedInits[it.name] ?: it.init) },
+            linkedConsts = program.linkedConsts.map { it.copy(init = linkedInits[it.name] ?: it.init) },
         ) to failures.toList()
+    }
+
+    /** 链接期档的 init:合成 def.const 函数的体是单个 exit 包装的原表达式,原样取出。 */
+    private fun rawInitOf(fn: CoreFunction): CoreExpr {
+        val exit = fn.body.stmts.single() as? CoreExitStmt
+            ?: error("CoreEval: 链接期常量 ${fn.name} 的合成体不是单 exit")
+        return exit.value ?: error("CoreEval: 链接期常量 ${fn.name} 的合成 exit 无值")
     }
 
     data class EvalFailure(val span: Span, val message: String)
@@ -129,6 +143,8 @@ class CoreEval(private val program: CoreProgram) {
                 )
             }
             if (e is CoreNameExpr && e.symbol is ConstSymbol) {
+                // 链接期常量:编译期不可求值,引用点保留(CoreToLow 生成全局 load)。
+                if ((e.symbol as ConstSymbol).linked) return pre to e
                 // 值即 BoolLit 的常量(内建 true/false,以及值恰为字面量的用户
                 // 常量)直接直译——与 def.const 合成体求值结果等价,无合成体的
                 // 内建值由此通道覆盖。
@@ -412,6 +428,9 @@ class CoreEval(private val program: CoreProgram) {
             is CoreFailExpr -> {
                 throw abort(e.span, "def 求值：fail")
             }
+
+            is CoreFnAddrExpr ->
+                throw abort(e.span, "函数地址(&${e.fnName})是链接期常量,编译期不可求值")
 
             else -> throw abort(e.span, "def 求值暂不支持表达式 ${e::class.simpleName}")
         }

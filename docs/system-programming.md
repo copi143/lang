@@ -1,8 +1,8 @@
 # 系统级编程：目标环境与编译断言
 
 **当前状态：开发阶段。** `ffi val` 导出常量与 `@section` 段放置（§7.1）、
-`@symbol`/带体 ffi 保留（§7.2）、`syscall` 裸系统调用（§7.3，x86_64）
-已实现；其余为设计定稿，未实施。
+`@symbol`/带体 ffi 保留（§7.2）、`syscall` 裸系统调用（§7.3，x86_64）、
+`&f` 函数地址与链接期常量（§7.4）已实现；其余为设计定稿，未实施。
 本文定义 lumos 支持固件、内核、驱动等系统级编程的目标声明（`arch`/`env`）、
 编译结果断言（`[assert]`）、环境原语契约、分配器推导与内建/标准库边界。
 清单文件的总体规范见 [项目清单规范](manifest.md)；`@mem` 分级与 NoHeap 验证
@@ -202,6 +202,7 @@ std/
 | `@section` | 段放置（纯放置修饰，ffi val/函数用） | 部分实现（§7.1） |
 | `@symbol` | ffi 外部符号名覆盖；带体 ffi 保留 | 已实现（§7.2） |
 | `syscall` | 裸系统调用（`@syscall` 能力授予） | 已实现，x86_64（§7.3） |
+| `&f` | 函数地址、链接期常量（中断表） | 已实现（§7.4） |
 | 原子操作与 fence | LLVM atomic 指令与 ordering 参数 | 未实施 |
 
 ### 7.1 `ffi val` 导出常量与 `@section` 段放置
@@ -329,6 +330,51 @@ LowToLlvm 命名覆盖与 `LlvmModule.addUsed`。
 LowToLlvm `emitSyscall` 经 `LlvmModule.inlineAsm` 发 `LLVMGetInlineAsm`
 （X86 AsmParser 随目标初始化登记）。
 覆盖测试：`test/SyscallTest.kt`。
+
+### 7.4 `&f`：函数地址与链接期常量
+
+**当前状态：已实现。**
+
+```lumos
+@normal ffi act timer_handler() { return }
+
+@section(".vectors", sealed = true) {
+    ffi val VectorTable: [3]Addr[act()] = #[&reset_handler, &timer_handler, &uart_handler]
+}
+```
+
+语义：
+
+- **类型对偶**：函数地址的类型是 `Addr[fun(...)]`（无担保通道），
+  有担保函数指针是 `[fun(...)]`（经 bitcast 从地址获得，与值通道的
+  `Addr[T]`/`[T]` 同构）。`&f` 限 ffi 函数（带体/无体；普通函数的
+  ABI 含隐式环境参数，地址无外部语义，`@runtime` 协议符号同拒），
+  免能力授予——受控入口，读出/调用须再经 bitcast 的 `@rawmem` 通道。
+- **顶层 val 分级**：初值在编译期可求值的 val 是编译期常量（def
+  可用、引用点内联，现状不变）；初值含 `&f`（或引用其他链接期
+  常量）的 val 是**链接期常量**——实体化为全局（`constant` 只读），
+  引用点 load，def 域点名拒绝（编译期不可求值）。链接期性沿引用
+  传播（`val B = A` 的 B 同档）。初值形状限常量表达式（`&f`、字面量、
+  数组组合、链接期常量引用）；运行期成分（调用等）点名，全局运行期
+  初始化通道未实施。
+- **中断表形态**：`ffi val` + `@section` 的定长地址数组落裸
+  `[N x ptr]` 布局（无托管对象头），C/汇编/硬件按 ABI 消费；lumos
+  侧引用限下标直达（GEP 元素，无对象头寻址），整体引用点名拒绝
+  （托管数组布局不兼容）。数组必须定长；链接期数组常量的元素类型
+  规则与 ffi val 常量一致，`Addr` 元素（8 字节非托管槽）随本通道
+  放开。`@symbol` 改名的函数按覆盖名入表。
+- def 语境拦截两级：`&f` 直写（`def` 域不可求值）与链接期常量
+  引用（def 域不能引用）都点名。
+- 优先级注记：`&` 比 `as`/`to`/`bitcast` 低——`&f bitcast u64`
+  须写 `(&f) bitcast u64`，Check 对 CastExpr 操作数点名引导。
+
+实现通路：`AMP unaryExpr`（`LumosParser.g4`）→ `FnAddrExpr` →
+`fnAddrExpr`（范围/授予/def 门禁）与 `linked` 回填（`src/sema/`）→
+`CoreFnAddrExpr` → `CoreProgram.exportedConsts`（链接期档）/
+`linkedConsts`（internal 档，CoreEval 回填原体）→ `constInitOf`
+符号引用与别名展开（CoreToLow）→ 全局 init 的函数符号常量与
+下标直达 GEP（LowToLlvm）。
+覆盖测试：`test/FnAddrTest.kt`、`examples/vectors.lm`。
 
 ## 8. 未选择方案
 

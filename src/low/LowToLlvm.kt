@@ -35,11 +35,12 @@ class LowToLlvm(
 
     /** 构建模块并在其生命周期内导出:文本(IR 检查/测试/--emit-llvm)或对象文件(生产链接)。 */
     private fun <T> buildAndExport(export: (LlvmModule) -> T): T = m.use { m ->
+        // 函数声明先于全局:链接期常量(&f)的初始化式经 llvmFns 解析函数符号。
+        declareUserFunctions()
         emitGlobals()
         // .lm 内嵌运行时编译时跳过 libc 声明,避免与主模块的 declareLibcFunctions() 重复。
         // libc 函数由主模块统一提供。
         if (!skipLibcDecl) declareLibcFunctions()
-        declareUserFunctions()
         // 简易运行时：打印、浮点绝对值、C 字符串比较等，直接生成 IR 定义，不再依赖 rt.c。
         // .lm 内嵌运行时编译时跳过，避免与 .lm 中已实现的函数重复定义。
         if (!skipSimpleRuntime) generateSimpleRuntime()
@@ -201,6 +202,9 @@ class LowToLlvm(
                 ?: error("LowToLlvm: 数组常量初始化式的类型不是 Array: $t")
             m.constArray(lowType(elemT), v.elems.map { constValueOf(elemT, it) })
         }
+        // 函数地址(&f):符号常量直接作初始化式元素(declareUserFunctions 已先跑)。
+        is LowFuncRef -> llvmFns[v.name]?.first
+            ?: error("LowToLlvm: 常量初始化式的函数地址 ${v.name} 不在符号表")
         else -> error("LowToLlvm: 不支持的常量初始化 ${v::class.simpleName}")
     }
 
@@ -234,6 +238,13 @@ class LowToLlvm(
                     m.addGlobal(g.name, ty, constValueOf(g.type, init), internal = !g.exported)
                 }
 
+                // 函数地址(&f)标量位:函数符号即初始化式(declareUserFunctions 已先跑)。
+                is LowFuncRef -> {
+                    val fn = llvmFns[init.name]?.first
+                        ?: error("LowToLlvm: 全局 ${g.name} 的函数地址 ${init.name} 不在符号表")
+                    m.addGlobal(g.name, lowType(g.type), fn, internal = !g.exported)
+                }
+
                 null -> {
                     // 零初始化全局（如非局部退出的 pending 标记）。
                     val ty = lowType(g.type)
@@ -246,9 +257,12 @@ class LowToLlvm(
             if (g.section != null) {
                 m.setSection(llvmGlobal, g.section)
             }
-            if (g.exported) {
-                // 导出常量是只读数据面:标记 constant 并保留(消费方在模块外)。
+            if (g.exported || g.constant) {
+                // 只读数据面:标记 constant(导出常量/链接期常量)。
                 m.setGlobalConstant(llvmGlobal)
+            }
+            if (g.exported) {
+                // 导出常量保留(消费方在模块外,模块内可达性不代表活性)。
                 retained += llvmGlobal
             }
         }
