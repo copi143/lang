@@ -22,8 +22,10 @@ class LowToLlvm(
     private val skipSimpleRuntime: Boolean = false,
     private val skipLibcDecl: Boolean = false,
     jitContext: Long = 0L,
+    /** 编译目标(默认宿主);决定模块三元组与 datalayout,架构相关发射读它。 */
+    private val target: lumos.shared.target.Target = lumos.shared.target.Target.host(),
 ) {
-    private val m = LlvmModule("lang_low", jitContext)
+    private val m = LlvmModule("lang_low", jitContext, target.tripleOverride)
 
     /** 用户级函数：Low 名 -> (LLVM 函数, LLVM 类型)。 */
     private val llvmFns = mutableMapOf<String, Pair<Long, Long>>()
@@ -59,8 +61,12 @@ class LowToLlvm(
     /**
      * 分离原始 module 句柄返回(MCJIT/LLVMLinkModules2 用;所有权移交调用方——
      * 其余 builder/targetData/context 句柄已随 buildAndExport 的 use{} 释放)。
+     * MCJIT 在宿主进程内执行,只接受宿主目标。
      */
-    fun emitRawModule(): Long = buildAndExport { it.detachModule() }
+    fun emitRawModule(): Long {
+        check(target.isHost) { "MCJIT 只支持宿主目标(本模块目标: ${target.arch.key})" }
+        return buildAndExport { it.detachModule() }
+    }
 
     /** 进程内直接发射对象文件;返回模块文本(keep/调试用)。 */
     fun emitObject(path: Path, optLevel: Int): String = buildAndExport { m ->
@@ -704,8 +710,9 @@ class LowToLlvm(
          * rdi/rsi/rdx/r10/r8/r9;syscall 指令破坏 rcx/r11,内存效果保守声明。
          */
         private fun emitSyscall(inst: LowSyscall): Long {
-            check(m.triple.startsWith("x86_64")) {
-                "syscall 内建当前只支持 x86_64 目标(本模块目标: ${m.triple})"
+            // 保险丝:Check(syscallCall)按目标架构点名拒绝,到此处即编译器事故。
+            check(target.arch == lumos.shared.target.Arch.Amd64 && m.triple.startsWith("x86_64")) {
+                "syscall 内建当前只支持 amd64 目标(本模块目标: ${m.triple})"
             }
             val argRegs = listOf("{rdi}", "{rsi}", "{rdx}", "{r10}", "{r8}", "{r9}")
             val inputs = argRegs.take(inst.args.size - 1)

@@ -22,7 +22,12 @@ import kotlin.collections.*
  * 语句 CheckStmt.kt、表达式 CheckExpr.kt、调用 CheckCall.kt、类型解析 CheckType.kt;
  * 状态字段、相位驱动与作用域/符号管道留在本文件。
  */
-class Check(internal val diagnostics: DiagnosticBag, internal val lint: LintSettings = LintSettings()) {
+class Check(
+    internal val diagnostics: DiagnosticBag,
+    internal val lint: LintSettings = LintSettings(),
+    /** 编译目标(默认宿主);架构相关内建(syscall)的门禁读数。 */
+    internal val target: lumos.shared.target.Target = lumos.shared.target.Target.host(),
+) {
 
     internal val structs = mutableMapOf<String, StructSymbol>()
 

@@ -3,6 +3,8 @@ package lumos.entry
 import lumos.shared.fs.FileSystem
 import lumos.shared.fs.RealFileSystem
 import lumos.shared.parse.MiniToml
+import lumos.shared.target.Arch
+import lumos.shared.target.Target
 import java.nio.file.Path
 
 /**
@@ -20,6 +22,8 @@ data class Manifest(
     val lumos: String?,
     /** 入口(文件或目录;绝对路径,相对清单目录解析)。 */
     val src: Path,
+    /** 目标架构键(docs/system-programming.md §2;缺省宿主,装载期登记校验)。 */
+    val arch: String? = null,
     val deps: Map<String, Dep>,
     /** [prelude] 配置(期 4):收编(+)、删除(-)、别名注入(:: 路径)。 */
     val prelude: Prelude = Prelude(),
@@ -105,6 +109,24 @@ data class Manifest(
                 return null
             }
 
+            // arch 键(docs/system-programming.md §2):装载期登记校验,未登记点名。
+            val arch = (doc.root["arch"] as? MiniToml.Value.Str)?.text
+            if (doc.root.containsKey("arch")) {
+                if (arch == null) {
+                    error("arch 字段必须是字符串(已登记:${Arch.registered.joinToString("、")})")
+                    ok = false
+                } else if (Arch.byKey(arch) == null) {
+                    error(Target.unregisteredMessage(arch))
+                    ok = false
+                }
+            }
+            // env 键与 arch 同属 §2 设计,env 侧(os/runtime 组合)未实施——
+            // 静默忽略会让声明与产物错位,点名拒绝。
+            if (doc.root.containsKey("env")) {
+                error("清单 env 键未实施(当前只支持 arch;见 docs/system-programming.md §2)")
+                ok = false
+            }
+
             val deps = LinkedHashMap<String, Dep>()
             for ((alias, v) in doc.tables["deps"] ?: emptyMap()) {
                 when (v) {
@@ -153,7 +175,7 @@ data class Manifest(
                 }
             }
             // 未知字段点名(拼写错误静默忽略是清单的常见坑)。
-            val knownRoot = setOf("src")
+            val knownRoot = setOf("src", "arch", "env")
             val knownPkg = setOf("name", "version", "lumos")
             val knownTables =
                 setOf("", "package", "deps", "prelude", "prelude.errors", "build", "dev-dependencies", "workspace")
@@ -231,6 +253,7 @@ data class Manifest(
                 version = version,
                 lumos = lumos,
                 src = src,
+                arch = arch,
                 deps = deps,
                 prelude = prelude,
                 preludeErrors = preludeErrors,

@@ -392,6 +392,15 @@ private val builtinCheckHandlers: Map<String, (Check, CallExpr, List<StandardExp
  */
 internal fun Check.syscallCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
     requireSyscall(expr.span, "syscall 内建")
+    // 架构门禁:发射只有 x86_64 inline asm 一版;aarch64 的 svc #0 变体留扩展位。
+    if (target.arch != lumos.shared.target.Arch.Amd64) {
+        diagnostics.error(
+            Category.Unimplemented, expr.span,
+            "syscall 内建当前只支持 amd64 目标(当前目标: ${target.arch.key})",
+        )
+        args.forEach { expr(it) }
+        return SemaType.Error
+    }
     val u64 = SemaType.Bits(64, bitwise = true, shift = true, arith = NumArith.Unsigned)
     if (args.isEmpty() || args.size > 7) {
         diagnostics.error(Category.Type, expr.span, "syscall 期望 1~7 个参数(调用号 + 0~6 个实参)")

@@ -31,6 +31,8 @@ class Compiler(
     val verify: Boolean = true,
     /** clang 优化级别(-O0..-O3;默认 0,作用于用户 IR 与 rt.o 缓存键)。 */
     val optLevel: Int = 0,
+    /** 编译目标(--arch/清单 arch 键;默认宿主,产物与历史行为一致)。 */
+    val target: lumos.shared.target.Target = lumos.shared.target.Target.host(),
 ) {
     internal class PreparedCore(
         val program: Program,
@@ -143,7 +145,7 @@ class Compiler(
     ): PreparedCore {
         var program = program0
         diagnostics.check()
-        val checker = Check(diagnostics, lint)
+        val checker = Check(diagnostics, lint, target)
         program = checker.check(program)
         // prelude 直连声明并入:Core 生成需携带函数体(物化符号 ↔ Core 函数对应)。
         // 只在生成最终 IR 的入口并入(用户 shadow 的同名声明剔除——裸名走用户
@@ -221,7 +223,7 @@ class Compiler(
     fun emitLlvmViaLow(source: String, fileName: String = "<src>", fs: FileSystem = RealFileSystem()): String {
         val low = CoreToLow().lower(lowerToCore(source, fileName, fs))
         LowCheck(low).check()
-        return LowToLlvm(low).emit()
+        return LowToLlvm(low, target = target).emit()
     }
 
     /** 清单模式的 IR 文本发射(用户模块;.lm 内置运行时在对象级链接,文本侧只见 declare)。 */
@@ -229,7 +231,7 @@ class Compiler(
         val core = lowerToCoreFromManifest(manifest, fs)
         val low = CoreToLow().lower(core)
         LowCheck(low).check()
-        return LowToLlvm(low).emit()
+        return LowToLlvm(low, target = target).emit()
     }
 
     /** 发射原始 LLVM module(MCJIT 用;所有权移交调用方,见 LowToLlvm.emitRawModule)。 */
@@ -241,7 +243,7 @@ class Compiler(
     ): Long {
         val low = CoreToLow().lower(lowerToCore(source, fileName, fs))
         LowCheck(low).check()
-        return LowToLlvm(low, jitContext = jitContext).emitRawModule()
+        return LowToLlvm(low, jitContext = jitContext, target = target).emitRawModule()
     }
 
     /** 编译一个内置 .lm 资源为原始 module(JIT 链接用;克隆原型后 LLVMLinkModules2 链入)。 */
@@ -252,7 +254,8 @@ class Compiler(
         LowCheck(low).check()
         // skipLibcDecl:.lm 不声明 libc(MCJIT 从宿主进程解析);skipSimpleRuntime:
         // 简易运行时由用户模块提供,避免重复定义。
-        return LowToLlvm(low, skipSimpleRuntime = true, skipLibcDecl = true, jitContext = jitContext).emitRawModule()
+        return LowToLlvm(low, skipSimpleRuntime = true, skipLibcDecl = true, jitContext = jitContext, target = target)
+            .emitRawModule()
     }
 
     /** 内置运行时 .lm 资源列表，按依赖顺序排列(prelude 直连内建走主管线,不在此列)。 */
@@ -287,7 +290,7 @@ class Compiler(
         val tmpDir = Files.createTempDirectory(cacheRoot, "staging-")
         try {
             val tmpObj = tmpDir.resolve("$name.o")
-            LowToLlvm(low, skipSimpleRuntime = true, skipLibcDecl = true).emitObject(tmpObj, optLevel)
+            LowToLlvm(low, skipSimpleRuntime = true, skipLibcDecl = true, target = target).emitObject(tmpObj, optLevel)
             Files.move(
                 tmpObj, obj,
                 java.nio.file.StandardCopyOption.ATOMIC_MOVE,
@@ -318,6 +321,16 @@ class Compiler(
         manifest: Manifest? = null,
         fs: FileSystem = RealFileSystem(),
     ) {
+        // 跨架构只到 IR/对象:二进制链接依赖宿主工具链(rt.o 按宿主预编译、
+        // 链接 libc),交叉链接随 env 落地开放。
+        if (!target.isHost) {
+            val diagnostics = DiagnosticBag()
+            diagnostics.error(
+                Category.Unimplemented, Span.none,
+                "跨架构目标(${target.arch.key})只支持 --emit-llvm;二进制产物需要交叉工具链(env 未实施)",
+            )
+            diagnostics.check()
+        }
         val core = if (manifest != null) {
             lowerToCoreFromManifest(manifest, fs)
         } else {
@@ -336,7 +349,7 @@ class Compiler(
             // 对象级发射:用户模块在进程内经 TargetMachine 直接出 .o,
             // 与内容寻址缓存的 .lm 内置运行时 .o、rt.o 一起由 clang 链接。
             val userObj = tmpDir.resolve("user.o")
-            val irText = LowToLlvm(low).emitObject(userObj, optLevel)
+            val irText = LowToLlvm(low, target = target).emitObject(userObj, optLevel)
             // keep 保留的是用户模块 IR 文本(与对象内容一致;.lm 内置运行时在对象侧)。
             keep?.let { fs.openOrCreateFile(it)?.asFile?.writeText(irText) ?: throw IOException("无法写入 $it") }
             val objs = listOf(userObj.toString()) +

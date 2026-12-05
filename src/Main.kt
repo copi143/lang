@@ -27,14 +27,15 @@ fun main(args: Array<String>) {
         }
     }
     val opts = Args.parse(args) ?: run {
-        System.err.println("usage: lumos [--emit-llvm] [-Xno-verify] [-O0..-O3] [--lint <slug>=<level>] [-o out] <file>")
+        System.err.println("usage: lumos [--emit-llvm] [--arch amd64|arm64] [-Xno-verify] [-O0..-O3] [--lint <slug>=<level>] [-o out] <file>")
+        System.err.println("  --arch <amd64|arm64>  编译目标(默认宿主;跨架构只支持 --emit-llvm)")
         System.err.println("  --lint short-circuit-effect=error|warning|ignore  (默认 error)")
         System.err.println("  --lint sibling-effect=error|warning|ignore        (默认 warning)")
         System.err.println("  --lint var-never-written=error|warning|ignore     (默认 warning)")
         exitProcess(2)
     }
     try {
-        val compiler = Compiler(opts.lint, verify = opts.verify, optLevel = opts.optLevel)
+        val compiler = Compiler(opts.lint, verify = opts.verify, optLevel = opts.optLevel, target = opts.target)
         if (opts.emitLlvm) {
             // 只发射用户模块 IR 文本:内置 .lm 运行时(rt_fabs/rt_print_bool/rt_put_ascii)
             // 在对象级链接(见 Compiler.compileToBinary),文本侧只见 declare。
@@ -77,7 +78,11 @@ private fun runManifest(manifestFile: Path, build: Boolean) {
             manifest.src.fileName.toString().removeSuffix(".lm")
         else manifest.path.parent.fileName.toString()
         val out = outDir.resolve(outName)
-        val compiler = Compiler()
+        // 清单 arch 键(装载时已登记校验);缺省宿主。
+        val target = manifest.arch?.let {
+            lumos.shared.target.Target.byKey(it) ?: error("清单 arch 登记校验被绕过(编译器事故): $it")
+        } ?: lumos.shared.target.Target.host()
+        val compiler = Compiler(target = target)
         compiler.compileToBinary(manifest.src, out, manifest = manifest)
         for (w in compiler.warnings) System.err.println(w)
         if (build) {
@@ -99,6 +104,7 @@ private data class Args(
     val lint: LintSettings = LintSettings(),
     val verify: Boolean = true,
     val optLevel: Int = 0,
+    val target: lumos.shared.target.Target = lumos.shared.target.Target.host(),
 ) {
     companion object {
         fun parse(args: Array<String>): Args? {
@@ -107,11 +113,21 @@ private data class Args(
             var lint = LintSettings()
             var verify = true
             var optLevel = 0
+            var target = lumos.shared.target.Target.host()
             val rest = mutableListOf<String>()
             var i = 0
             while (i < args.size) {
                 when {
                     args[i] == "--emit-llvm" -> emitLlvm = true
+                    // --arch <key>:编译目标(登记表见 docs/system-programming.md §2)。
+                    args[i] == "--arch" -> {
+                        if (i + 1 >= args.size) return null
+                        val key = args[++i]
+                        target = lumos.shared.target.Target.byKey(key) ?: run {
+                            System.err.println(lumos.shared.target.Target.unregisteredMessage(key))
+                            return null
+                        }
+                    }
                     args[i] == "-o" -> {
                         if (i + 1 >= args.size) return null
                         output = Path(args[++i])
@@ -138,7 +154,7 @@ private data class Args(
                 i++
             }
             if (rest.size != 1) return null
-            return Args(Path(rest[0]), output, emitLlvm, lint, verify, optLevel)
+            return Args(Path(rest[0]), output, emitLlvm, lint, verify, optLevel, target)
         }
     }
 }

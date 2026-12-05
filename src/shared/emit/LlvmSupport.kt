@@ -42,6 +42,12 @@ object LlvmSupport {
             LLVMTargetX86.LLVMInitializeX86AsmPrinter()
             // inline asm(裸 syscall)需要 asm parser;缺它 MC 层直接 LLVM ERROR 中止。
             LLVMTargetX86.LLVMInitializeX86AsmParser()
+            // 跨架构(已登记的非宿主目标):AArch64 的 IR/对象发射;
+            // asm parser 留到 syscall 的 aarch64 变体落地时开。
+            LLVMTargetAArch64.LLVMInitializeAArch64TargetInfo()
+            LLVMTargetAArch64.LLVMInitializeAArch64Target()
+            LLVMTargetAArch64.LLVMInitializeAArch64TargetMC()
+            LLVMTargetAArch64.LLVMInitializeAArch64AsmPrinter()
             // 触发一次绑定类初始化，尽早给出可读错误。
             LLVMCore.LLVMGetGlobalContext()
         } catch (e: Throwable) {
@@ -54,7 +60,7 @@ object LlvmSupport {
     }
 }
 
-class LlvmModule(moduleName: String, externalContext: Long = 0L) : AutoCloseable {
+class LlvmModule(moduleName: String, externalContext: Long = 0L, targetTriple: String? = null) : AutoCloseable {
     init {
         LlvmSupport.ensureLoaded()
     }
@@ -68,7 +74,8 @@ class LlvmModule(moduleName: String, externalContext: Long = 0L) : AutoCloseable
     private val builder: Long = LLVMCore.LLVMCreateBuilderInContext(context)
     private val allocaBuilder: Long = LLVMCore.LLVMCreateBuilderInContext(context)
     private val targetData: Long = run {
-        val targetTriple = LLVMTargetMachine.LLVMGetDefaultTargetTriple()
+        // 空 = 宿主默认三元组(历史行为);显式目标用登记表的规范三元组。
+        val targetTriple = targetTriple ?: LLVMTargetMachine.LLVMGetDefaultTargetTriple()
         ?: throw IllegalStateException("LLVM 无法获取默认目标三元组")
         LLVMCore.LLVMSetTarget(module, targetTriple)
         val targetOut = PointerBuffer.allocateDirect(1)
