@@ -14,6 +14,8 @@
 #include "lm_platform.h"
 #include "tlsf.h"
 
+#include <stdint.h> /* SIZE_MAX */
+
 #define LM_MAX_ARENAS 24
 #define LM_FIRST_ARENA ((size_t) 1 << 20)      /* 1 MiB */
 #define LM_MAX_ARENA_CHUNK ((size_t) 1 << 28)  /* 256 MiB */
@@ -31,6 +33,7 @@ static int lm_arena_count;
 /* 开新区:容量按几何步长与请求量取大,页对齐;池初始化失败即放弃该区。 */
 static LmArena *lm_arena_new(size_t min) {
     if (lm_arena_count >= LM_MAX_ARENAS) return NULL;
+    if (min > SIZE_MAX - 2 * LM_PAGE) return NULL; /* 防 want 回绕 */
     size_t size = LM_FIRST_ARENA;
     if (lm_arena_count > 0) {
         size_t prev = lm_arenas[lm_arena_count - 1].size;
@@ -73,6 +76,9 @@ void *lm_alloc(size_t size) {
 }
 
 void *lm_calloc(size_t nmemb, size_t size) {
+    /* 乘法溢出守卫（与 glibc calloc 同语义）：回绕会得到偏小的块，
+       调用方按 nmemb*size 写入即越界。拒绝即返回 NULL（rt 侧 die("oom")）。 */
+    if (size != 0 && nmemb > SIZE_MAX / size) return NULL;
     for (int i = 0; i < lm_arena_count; i++) {
         void *p = tlsf_calloc(&lm_arenas[i].tlsf, nmemb, size);
         if (p != NULL) return p;
