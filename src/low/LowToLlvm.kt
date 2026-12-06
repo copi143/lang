@@ -24,7 +24,10 @@ class LowToLlvm(
     /** 编译目标(默认宿主);决定模块三元组与 datalayout,架构相关发射读它。 */
     private val target: lumos.shared.target.Target = lumos.shared.target.Target.host(),
 ) {
-    private val m = LlvmModule("lang_low", jitContext, target.tripleOverride, target.arch.cpu, target.arch.bareMetal)
+    private val m = LlvmModule(
+        "lang_low", jitContext, target.tripleOverride, target.arch.cpu,
+        target.sectioned, target.bareMetal,
+    )
 
     /** 用户级函数：Low 名 -> (LLVM 函数, LLVM 类型)。 */
     private val llvmFns = mutableMapOf<String, Pair<Long, Long>>()

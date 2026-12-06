@@ -28,8 +28,9 @@ fun main(args: Array<String>) {
         }
     }
     val opts = Args.parse(args) ?: run {
-        System.err.println("usage: lumos [--emit-llvm] [--arch amd64|arm64] [-Xno-verify] [-O0..-O3] [--lint <slug>=<level>] [-o out] <file>")
-        System.err.println("  --arch <amd64|arm64>  编译目标(默认宿主;跨架构经交叉工具链链接,qemu 运行)")
+        System.err.println("usage: lumos [--emit-llvm] [--arch <key>] [--env <spec>] [-Xno-verify] [-O0..-O3] [--lint <slug>=<level>] [-o out] <file>")
+        System.err.println("  --arch <amd64|arm64|ia32|thumbv7m>  编译目标(默认宿主;跨架构经交叉工具链链接,qemu 运行)")
+        System.err.println("  --env <none|<os>+<runtime>>         软件环境(与 --arch 组合经登记表解析;决定 triple 与入口/链接通道)")
         System.err.println("  --lint short-circuit-effect=error|warning|ignore  (默认 error)")
         System.err.println("  --lint sibling-effect=error|warning|ignore        (默认 warning)")
         System.err.println("  --lint var-never-written=error|warning|ignore     (默认 warning)")
@@ -79,10 +80,13 @@ private fun runManifest(manifestFile: Path, build: Boolean) {
             manifest.src.fileName.toString().removeSuffix(".lm")
         else manifest.path.parent.fileName.toString()
         val out = outDir.resolve(outName)
-        // 清单 arch 键(装载时已登记校验);缺省宿主。
-        val target = manifest.arch?.let {
-            Target.byKey(it) ?: error("清单 arch 登记校验被绕过(编译器事故): $it")
-        } ?: Target.host()
+        // 清单 arch/env 键(装载时已登记校验);缺省宿主。
+        val target = if (manifest.arch != null || manifest.env != null) {
+            Target.resolve(manifest.arch ?: lumos.shared.target.Arch.host().key, manifest.env) { }
+                ?: error("清单登记校验被绕过(编译器事故): ${manifest.arch} × ${manifest.env}")
+        } else {
+            Target.host()
+        }
         val compiler = Compiler(target = target)
         compiler.compileToBinary(manifest.src, out, manifest = manifest)
         for (w in compiler.warnings) System.err.println(w)
@@ -114,7 +118,8 @@ private data class Args(
             var lint = LintSettings()
             var verify = true
             var optLevel = 0
-            var target = Target.host()
+            var archKey: String? = null
+            var envKey: String? = null
             val rest = mutableListOf<String>()
             var i = 0
             while (i < args.size) {
@@ -123,11 +128,13 @@ private data class Args(
                     // --arch <key>:编译目标(登记表见 docs/system-programming.md §2)。
                     args[i] == "--arch" -> {
                         if (i + 1 >= args.size) return null
-                        val key = args[++i]
-                        target = Target.byKey(key) ?: run {
-                            System.err.println(Target.unregisteredMessage(key))
-                            return null
-                        }
+                        archKey = args[++i]
+                    }
+                    // --env <spec>:软件环境(none 或 <os>+<runtime>),与 --arch
+                    // 组合经登记表解析,决定 triple 与入口/链接通道。
+                    args[i] == "--env" -> {
+                        if (i + 1 >= args.size) return null
+                        envKey = args[++i]
                     }
                     args[i] == "-o" -> {
                         if (i + 1 >= args.size) return null
@@ -155,6 +162,15 @@ private data class Args(
                 i++
             }
             if (rest.size != 1) return null
+            // arch/env 都缺省 → 宿主默认(triple 缺省,与历史行为一致);
+            // 任一显式 → 登记表组合解析(未登记/未实施在此点名)。
+            val target = if (archKey == null && envKey == null) {
+                Target.host()
+            } else {
+                Target.resolve(archKey ?: lumos.shared.target.Arch.host().key, envKey) {
+                    System.err.println(it)
+                } ?: return null
+            }
             return Args(Path(rest[0]), output, emitLlvm, lint, verify, optLevel, target)
         }
     }

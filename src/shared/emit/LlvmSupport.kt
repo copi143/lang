@@ -71,8 +71,10 @@ class LlvmModule(
     externalContext: Long = 0L,
     targetTriple: String? = null,
     cpu: String = "",
-    /** 逐函数分段发射(裸机 --gc-sections 裁剪的前提,见 [addFunction])。 */
-    val gcSections: Boolean = false,
+    /** 逐函数分段发射(--gc-sections 逐函数裁剪的前提,见 [addFunction])。 */
+    val sectioned: Boolean = false,
+    /** 静态重定位(裸机:无动态链接器填 GOT,PIC 通道没有着落)。 */
+    val staticReloc: Boolean = false,
 ) : AutoCloseable {
     init {
         LlvmSupport.ensureLoaded()
@@ -149,7 +151,7 @@ class LlvmModule(
      *  进程内 TargetMachine 与 llc 实测均忽略该属性,只有 clang 命令行旗标生效。 */
     fun addFunction(name: String, type: Long): Long {
         val fn = LLVMCore.LLVMAddFunction(module, name, type)
-        if (gcSections) LLVMCore.LLVMSetSection(fn, ".text.$name")
+        if (sectioned) LLVMCore.LLVMSetSection(fn, ".text.$name")
         return fn
     }
 
@@ -448,8 +450,8 @@ class LlvmModule(
             targetOut.get(0), triple, "", "", level,
             // PIC 重定位:链接器默认产 PIE 可执行文件(rt.c 也是 -fPIE 编译),
             // static 模型会在引用 stdout 等全局符号时 R_X86_64_32S 冲突。
-            // gcSections(裸机):无动态链接器填 GOT,PIC 通道没有着落,用静态。
-            if (gcSections) LLVMTargetMachine.LLVMRelocStatic else LLVMTargetMachine.LLVMRelocPIC,
+            // staticReloc(裸机):无动态链接器填 GOT,PIC 通道没有着落,用静态。
+            if (staticReloc) LLVMTargetMachine.LLVMRelocStatic else LLVMTargetMachine.LLVMRelocPIC,
             LLVMTargetMachine.LLVMCodeModelDefault,
         )
         try {

@@ -126,7 +126,8 @@ internal object LlvmTestSupport {
             srcFile.toFile().writeText(src)
             val bin = dir.resolve("out")
             Compiler(target = target).compileToBinary(srcFile, bin)
-            val cmd = if (target.isHost) {
+            val cmd = if (target.arch == lumos.shared.target.Arch.host()) {
+                // 宿主架构的二进制原生可跑(syscall 通道显式 triple 也在内)。
                 listOf(bin.toString())
             } else {
                 val qemu = qemuFor(target.arch) ?: return null
@@ -143,6 +144,26 @@ internal object LlvmTestSupport {
             val code = process.waitFor()
             check(code == 0) { "program failed (exit $code,cmd: ${cmd.joinToString(" ")}):\n$out" }
             return out
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    /**
+     * 编译 + 原生运行,返回 (stdout, 退出码)。与 [crossRun] 的差别:退出码
+     * 参与断言(syscall 通道的 main 返回值经 _start 的 exit_group 退出)。
+     */
+    fun runWithExitCode(src: String, target: lumos.shared.target.Target, fileName: String = "test.lm"): Pair<String, Int>? {
+        val dir = TempDirs.create("exitcode-test-")
+        try {
+            val srcFile = dir.resolve("main.lm")
+            srcFile.toFile().writeText(src)
+            val bin = dir.resolve("out")
+            Compiler(target = target).compileToBinary(srcFile, bin)
+            val process = ProcessBuilder(listOf(bin.toString())).redirectErrorStream(true).start()
+            val out = process.inputStream.readBytes().decodeToString()
+            val code = process.waitFor()
+            return out to code
         } finally {
             dir.toFile().deleteRecursively()
         }

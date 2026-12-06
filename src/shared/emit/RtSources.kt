@@ -1,5 +1,6 @@
 package lumos.shared.emit
 
+import lumos.shared.target.EnvSpec
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -10,7 +11,8 @@ import java.nio.file.Path
  * 同一份事实。头文件不进编译列表但进缓存键。
  */
 object RtSources {
-    /** 通用 TU(与目标无关)。lm_io 依目标分叉:linux 用 lm_io.c,裸机(STM32F1)用 lm_io_stm32.c。 */
+    /** 通用 TU(与目标无关)。lm_io 与入口 TU 依通道分叉:裸机(STM32F1)用
+     *  lm_io_stm32.c;syscall 通道加 lm_start.c(进程入口 _start);libc 系用 lm_io.c。 */
     private val commonCSources = listOf("rt.c", "lm_alloc.c", "tlsf.c", "lm_string.c", "lm_fmt.c", "ryu/d2fixed.c")
 
     /** 头文件集(与目标无关;裸机 TU 的 libc 头经 [writeShims] 的 shim 替身供应)。 */
@@ -20,23 +22,26 @@ object RtSources {
         "ryu/d2fixed_full_table.h", "ryu/d2s_intrinsics.h",
     )
 
-    /** 目标对应的 C 源清单。 */
-    fun cSourcesFor(bareMetal: Boolean): List<String> =
-        commonCSources + if (bareMetal) "lm_io_stm32.c" else "lm_io.c"
+    /** 通道对应的 C 源清单。 */
+    fun cSourcesFor(channel: EnvSpec.Channel): List<String> = commonCSources + when (channel) {
+        EnvSpec.Channel.BareMetal -> listOf("lm_io_stm32.c")
+        EnvSpec.Channel.Syscall -> listOf("lm_io.c", "lm_start.c")
+        EnvSpec.Channel.Libc -> listOf("lm_io.c")
+    }
 
     /** 默认(Linux/宿主)清单,MCJIT 共享库与测试混合编译通道使用。 */
-    val cSources: List<String> get() = cSourcesFor(bareMetal = false)
+    val cSources: List<String> get() = cSourcesFor(EnvSpec.Channel.Libc)
 
     fun read(name: String): String =
         RtSources::class.java.getResource("/runtime/$name")!!.readText()
 
     /** 缓存键材料:全部相关文件内容(改动任何一个都使缓存失效)。 */
-    fun contentMaterial(bareMetal: Boolean = false): String =
-        (cSourcesFor(bareMetal) + cHeaders).joinToString(" ") { read(it) }
+    fun contentMaterial(channel: EnvSpec.Channel = EnvSpec.Channel.Libc): String =
+        (cSourcesFor(channel) + cHeaders).joinToString(" ") { read(it) }
 
     /** 对象名(拍平路径分隔,同目录输出,与 cSourcesFor 顺序一一对应)。 */
-    fun objNamesFor(bareMetal: Boolean): List<String> =
-        cSourcesFor(bareMetal).map { it.removeSuffix(".c").replace('/', '_') + ".o" }
+    fun objNamesFor(channel: EnvSpec.Channel): List<String> =
+        cSourcesFor(channel).map { it.removeSuffix(".c").replace('/', '_') + ".o" }
 
     private val shimHeaders = listOf("string.h", "stdlib.h", "assert.h", "inttypes.h")
 
@@ -51,24 +56,28 @@ object RtSources {
     }
 
     /** 全部源与头写入 [dir](含 ryu/ 子目录;裸机另带 shim),供编译通道暂存。 */
-    fun writeTo(dir: Path, bareMetal: Boolean = false) {
-        for (name in cSourcesFor(bareMetal) + cHeaders) {
+    fun writeTo(dir: Path, channel: EnvSpec.Channel = EnvSpec.Channel.Libc) {
+        for (name in cSourcesFor(channel) + cHeaders) {
             val p = dir.resolve(name)
             Files.createDirectories(p.parent)
             Files.writeString(p, read(name))
         }
-        if (bareMetal) writeShims(dir)
+        if (channel != EnvSpec.Channel.Libc) writeShims(dir)
     }
 
     /** 逐 TU 附加编译参数:lm_string.c 关闭 builtin 识别——字节循环被
      *  loop-idiom 改写为对自身符号的调用即无限递归(no_builtin 属性
-     *  之外的保险)。bareMetal 时 lm_alloc 切静态池(LM_ALLOC_STATIC_POOL)。 */
-    fun extraFlags(name: String, bareMetal: Boolean = false): List<String> = when (name) {
+     *  之外的保险)。裸机时 lm_alloc 切静态池(LM_ALLOC_STATIC_POOL)。 */
+    fun extraFlags(name: String, channel: EnvSpec.Channel): List<String> = when (name) {
         "lm_string.c" -> listOf("-fno-builtin")
         // Ryu 的非 buffered 包装函数(d2exp/d2s/…)引用 malloc;函数分段使
         // 步 5 链接加 -Wl,--gc-sections 时未引用节(含 malloc 引用)被裁掉。
         "ryu/d2fixed.c" -> listOf("-ffunction-sections")
-        "lm_alloc.c" -> if (bareMetal) listOf("-DLM_ALLOC_STATIC_POOL") else emptyList()
+        "lm_alloc.c" -> if (channel == EnvSpec.Channel.BareMetal) {
+            listOf("-DLM_ALLOC_STATIC_POOL")
+        } else {
+            emptyList()
+        }
         else -> emptyList()
     }
 }

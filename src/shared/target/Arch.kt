@@ -21,9 +21,6 @@ enum class Arch(val key: String, val triple: String) {
     /** TargetMachine 创建 CPU:裸机 Cortex-M3 显式指定(指令集即 ISA 子集)。 */
     val cpu: String get() = if (this == Thumbv7m) "cortex-m3" else ""
 
-    /** 裸机目标:无操作系统,输出走 USART1(STM32F1),产物走 -nostdlib 专用链接。 */
-    val bareMetal: Boolean get() = this == Thumbv7m
-
     companion object {
         /** 已登记键(诊断点名用)。 */
         val registered: List<String> = entries.map { it.key }

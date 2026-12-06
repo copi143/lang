@@ -319,9 +319,10 @@ class Compiler(
     private val clangTargetArgs: List<String>
         get() = target.tripleOverride?.let { listOf("--target=$it") } ?: emptyList()
 
-    /** 对象缓存键的目标段:显式目标按 arch 分槽,宿主缺省与既有缓存同键。 */
+    /** 对象缓存键的目标段:显式目标按 arch×env 分槽(同 arch 不同 env 的
+     *  通道旗标与分段发射不同,产物不同),宿主缺省与既有缓存同键。 */
     private val cacheTargetTag: String
-        get() = target.tripleOverride?.let { "\u0000${target.arch.key}" } ?: ""
+        get() = target.tripleOverride?.let { "\u0000${target.arch.key}-${target.env.key()}" } ?: ""
 
     fun compileToBinary(
         sourceFile: Path,
@@ -358,41 +359,59 @@ class Compiler(
             val objs = listOf(userObj.toString()) +
                 cachedBuiltinObjects().map { it.toString() } +
                 cachedRtObjects().map { it.toString() }
-            if (target.arch.bareMetal) {
-                // 裸机(thumbv7m,Cortex-M3/F103):无 libc、无入口 crt——提取内置向量表/启动
-                // 与链接脚本,arm-none-eabi-gcc -nostdlib 链接;输出走 USART1(F1)。
-                val bareDir = tmpDir.resolve("baremetal")
-                Files.createDirectories(bareDir)
-                fun extract(res: String, name: String): Path {
-                    val p = bareDir.resolve(name)
-                    Compiler::class.java.getResourceAsStream("/baremetal/arm/$res")!!.use { input ->
-                        p.toFile().outputStream().use { input.copyTo(it) }
+            when (target.env.channel) {
+                lumos.shared.target.EnvSpec.Channel.BareMetal -> {
+                    // 裸机(thumbv7m,Cortex-M3/F103):无 libc、无入口 crt——提取内置向量表/启动
+                    // 与链接脚本,arm-none-eabi-gcc -nostdlib 链接;输出走 USART1(F1)。
+                    val bareDir = tmpDir.resolve("baremetal")
+                    Files.createDirectories(bareDir)
+                    fun extract(res: String, name: String): Path {
+                        val p = bareDir.resolve(name)
+                        Compiler::class.java.getResourceAsStream("/baremetal/arm/$res")!!.use { input ->
+                            p.toFile().outputStream().use { input.copyTo(it) }
+                        }
+                        return p
                     }
-                    return p
+
+                    val vectorsS = extract("thumbv7m_vectors.S", "thumbv7m_vectors.S")
+                    val ldScript = extract("thumbv7m.ld", "thumbv7m.ld")
+                    val vectorsObj = tmpDir.resolve("thumbv7m_vectors.o")
+                    val asmCmd = listOf(
+                        "arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-c",
+                        "-o", vectorsObj.toString(), vectorsS.toString(),
+                    )
+                    val asm = ProcessBuilder(asmCmd).redirectErrorStream(true).start()
+                    val asmOut = asm.inputStream.readBytes().decodeToString()
+                    if (asm.waitFor() != 0) error("arm-none-eabi-gcc 汇编启动文件失败:\n$asmOut")
+                    val cmd = mutableListOf(
+                        "arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-nostdlib",
+                        "-Wl,--gc-sections",
+                        "-T", ldScript.toString(), "-o", output.toString(),
+                    )
+                    cmd += objs
+                    cmd += vectorsObj.toString()
+                    cmd += "-lgcc"
+                    val proc = ProcessBuilder(cmd).inheritIO().start()
+                    val code = proc.waitFor()
+                    if (code != 0) error("arm-none-eabi-gcc 链接(裸机)失败 (exit $code)")
+                    return
                 }
 
-                val vectorsS = extract("thumbv7m_vectors.S", "thumbv7m_vectors.S")
-                val ldScript = extract("thumbv7m.ld", "thumbv7m.ld")
-                val vectorsObj = tmpDir.resolve("thumbv7m_vectors.o")
-                val asmCmd = listOf(
-                    "arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-c",
-                    "-o", vectorsObj.toString(), vectorsS.toString(),
-                )
-                val asm = ProcessBuilder(asmCmd).redirectErrorStream(true).start()
-                val asmOut = asm.inputStream.readBytes().decodeToString()
-                if (asm.waitFor() != 0) error("arm-none-eabi-gcc 汇编启动文件失败:\n$asmOut")
-                val cmd = mutableListOf(
-                    "arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-nostdlib",
-                    "-Wl,--gc-sections",
-                    "-T", ldScript.toString(), "-o", output.toString(),
-                )
-                cmd += objs
-                cmd += vectorsObj.toString()
-                cmd += "-lgcc"
-                val proc = ProcessBuilder(cmd).inheritIO().start()
-                val code = proc.waitFor()
-                if (code != 0) error("arm-none-eabi-gcc 链接(裸机)失败 (exit $code)")
-                return
+                lumos.shared.target.EnvSpec.Channel.Syscall -> {
+                    // linux+syscall / unknown+syscall:无 crt,入口 = rt 的 lm_start.o
+                    // (_start:call main → exit_group);-static -nostdlib + --gc-sections
+                    // 裁掉未引用的 rt 节(含 Ryu 包装的 malloc 引用),全程零 libc。
+                    val cmd = mutableListOf("clang", "-static", "-nostdlib", "-Wl,--gc-sections")
+                    cmd += clangTargetArgs
+                    cmd += listOf("-o", output.toString())
+                    cmd += objs
+                    val proc = ProcessBuilder(cmd).inheritIO().start()
+                    val code = proc.waitFor()
+                    if (code != 0) error("clang 链接(syscall)失败 (exit $code)")
+                    return
+                }
+
+                lumos.shared.target.EnvSpec.Channel.Libc -> {}
             }
             val cmd = mutableListOf("clang", "-O$optLevel")
             cmd += clangTargetArgs
@@ -412,39 +431,58 @@ class Compiler(
      *  暂存目录整体原子 rename 落盘(并发 miss 双写无害,内容寻址同名同物)。
      *  源清单与 MCJIT 共享库通道共用([lumos.shared.emit.RtSources])。 */
     internal fun cachedRtObjects(): List<Path> {
-        val bareMetal = target.arch.bareMetal
+        val channel = target.env.channel
         val rt = lumos.shared.emit.RtSources
-        // 键纳入全部影响产物的入量:内容 + 优化级别 + 目标 + baremetal 标志 + baremetal 附加参数。
+        // 键纳入全部影响产物的入量:内容 + 优化级别 + 目标 + freestanding 旗标版本。
         val keyMaterial =
-            "${rt.contentMaterial(bareMetal)}\u0000-O$optLevel$cacheTargetTag" + (if (bareMetal) "\u0000baremetal:cortex-m3-sections" else "")
+            "${rt.contentMaterial(channel)}\u0000-O$optLevel$cacheTargetTag" +
+                (if (channel == lumos.shared.target.EnvSpec.Channel.Libc) "" else "\u0000rtflags:freestanding-sections-v1")
         val hash = sha256(keyMaterial)
         val cacheRoot = cacheDir("rt")
-        val objNames = rt.objNamesFor(bareMetal)
+        val objNames = rt.objNamesFor(channel)
         val dir = cacheRoot.resolve(hash)
         if (objNames.all { Files.exists(dir.resolve(it)) }) return objNames.map { dir.resolve(it) }
         val tmpDir = Files.createTempDirectory(cacheRoot, "staging-")
         try {
-            rt.writeTo(tmpDir, bareMetal)
-            for ((i, name) in rt.cSourcesFor(bareMetal).withIndex()) {
+            rt.writeTo(tmpDir, channel)
+            for ((i, name) in rt.cSourcesFor(channel).withIndex()) {
                 // -DNDEBUG:vendored TU 的 assert 退出依赖面(__assert_fail 属 libc)。
                 val cmd = mutableListOf(
                     "clang", "-std=c11", "-O$optLevel", "-Wno-override-module", "-DNDEBUG",
                     "-I", tmpDir.toString(),
                 )
                 cmd += clangTargetArgs
-                cmd += if (bareMetal) {
+                cmd += when (channel) {
+                    // freestanding 系通道(-nostdlib 链接):不依赖任何 libc 运行时。
                     // 函数与数据双分段:--gc-sections 才能把未被引用的
-                    // lm_fmt_f64→Ryu 大查表(POW10_SPLIT 系,~100KB)整链裁掉,
-                    // 否则 F103 的 64K FLASH 装不下。
-                    listOf(
-                        "-mcpu=cortex-m3", "-ffreestanding",
+                    // lm_fmt_f64→Ryu 大查表(POW10_SPLIT 系,~100KB)整链裁掉;
+                    // 不分段时 user.o 里未引用路径的 malloc 引用会让链接失败。
+                    // -fno-stack-protector:Debian clang 默认 strong,守卫失败
+                    // 路径引用 __stack_chk_fail(属 libc),-nostdlib 下无定义。
+                    lumos.shared.target.EnvSpec.Channel.BareMetal -> listOf(
+                        "-mcpu=cortex-m3", "-ffreestanding", "-fno-stack-protector",
                         "-ffunction-sections", "-fdata-sections",
                         "-I", tmpDir.resolve("shim").toString(),
                     )
-                } else {
-                    emptyList()
+
+                    lumos.shared.target.EnvSpec.Channel.Syscall -> buildList {
+                        addAll(
+                            listOf(
+                                "-ffreestanding", "-fno-stack-protector",
+                                "-ffunction-sections", "-fdata-sections",
+                            )
+                        )
+                        // none-triple(unknown+syscall)无系统头:libc 头走 shim 替身;
+                        // linux-gnu triple 有系统头,直接用。
+                        if (target.tripleOverride?.endsWith("-none") == true) {
+                            add("-I")
+                            add(tmpDir.resolve("shim").toString())
+                        }
+                    }
+
+                    lumos.shared.target.EnvSpec.Channel.Libc -> emptyList()
                 }
-                cmd += rt.extraFlags(name, bareMetal)
+                cmd += rt.extraFlags(name, channel)
                 cmd += listOf("-c", "-o", tmpDir.resolve(objNames[i]).toString(), tmpDir.resolve(name).toString())
                 val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
                 val out = proc.inputStream.readBytes().decodeToString()

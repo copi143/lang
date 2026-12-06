@@ -123,9 +123,19 @@ data class Manifest(
                     ok = false
                 }
             }
-            // env 键(docs/system-programming.md §2):受理为参照——解析存储,
-            // 不诊断、不改变产物(env 轴未实施;登记表校验随落地开启)。
+            // env 键(docs/system-programming.md §2):装载期登记校验——
+            // 形态合法性与 arch×env 组合都在登记表内核对,未登记/未实施点名。
             val env = (doc.root["env"] as? MiniToml.Value.Str)?.text
+            if (doc.root.containsKey("env")) {
+                if (env == null) {
+                    error("env 字段必须是字符串(none 或 <os>+<runtime>)")
+                    ok = false
+                } else if (ok) {
+                    // 组合校验含 arch(已校验或缺省宿主);首个错误已报告即不再重复。
+                    val archKey = arch ?: Arch.host().key
+                    Target.resolve(archKey, env) { error(it); ok = false }
+                }
+            }
 
             val deps = LinkedHashMap<String, Dep>()
             for ((alias, v) in doc.tables["deps"] ?: emptyMap()) {

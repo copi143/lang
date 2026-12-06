@@ -409,6 +409,94 @@ class CrossArchTest : LumosTest() {
         assertTrue("25\n100001\n" in text, "堆与闭包输出:\n$text")
     }
 
+    // ---- env 轴(登记表 + 入口通道) ----
+
+    @Test
+    fun envRegistrationMatrix() {
+        // 已实施组合 → 登记表 triple;缺省 env:thumbv7m→none,其余→linux+glibc。
+        assertEquals("x86_64-unknown-linux-gnu", Target.resolve("amd64", "linux+glibc") { }!!.tripleOverride)
+        assertEquals("x86_64-unknown-linux-gnu", Target.resolve("amd64", "linux+syscall") { }!!.tripleOverride)
+        assertEquals("x86_64-unknown-none", Target.resolve("amd64", "unknown+syscall") { }!!.tripleOverride)
+        assertEquals("thumbv7m-none-eabi", Target.byKey("thumbv7m")!!.tripleOverride)
+        assertEquals(lumos.shared.target.EnvSpec.NONE, Target.byKey("thumbv7m")!!.env)
+        assertEquals("linux+glibc", Target.byKey("amd64")!!.env.key())
+
+        // 未登记组合点名该 arch 已登记的 env;设计未实施与未登记区分。
+        val comboErr = mutableListOf<String>()
+        Target.resolve("thumbv7m", "linux+glibc", comboErr::add)
+        assertEquals(
+            "未登记的组合 arch「thumbv7m」× env「linux+glibc」;该 arch 已登记的 env:none",
+            comboErr.single(),
+        )
+        val muslErr = mutableListOf<String>()
+        Target.resolve("amd64", "linux+musl", muslErr::add)
+        assertEquals("组合 arch「amd64」× env「linux+musl」设计已定稿,链接通道未实施", muslErr.single())
+
+        // env 形态非法(缺 runtime 段/未知取值)。
+        val formErr = mutableListOf<String>()
+        Target.resolve("amd64", "plan9+syscall", formErr::add)
+        assertTrue("env 形态非法" in formErr.single(), formErr.joinToString("\n"))
+        val formErr2 = mutableListOf<String>()
+        Target.resolve("amd64", "linux", formErr2::add)
+        assertTrue("env 形态非法" in formErr2.single(), formErr2.joinToString("\n"))
+    }
+
+    @Test
+    fun manifestEnvKeyValidated() {
+        // 清单 env 键:合法组合受理;未登记组合在装载期点名。
+        val ok = loadManifest(
+            """
+            arch = "amd64"
+            env = "linux+syscall"
+            src = "main.lm"
+            """.trimIndent(),
+        )
+        assertEquals("linux+syscall", ok!!.env)
+        loadManifestErr(
+            """
+            arch = "thumbv7m"
+            env = "linux+glibc"
+            src = "main.lm"
+            """.trimIndent(),
+            "未登记的组合 arch「thumbv7m」× env「linux+glibc」",
+        )
+    }
+
+    @Test
+    fun syscallEntryRunsNatively() {
+        // linux+syscall:入口 = lm_start 的 _start(call main → exit_group),
+        // -static -nostdlib 链接;print 走裸 write,main 返回值即进程退出码。
+        val (out, code) = LlvmTestSupport.runWithExitCode(
+            """
+            act main -> i32 {
+                print(40 + 2)
+                print("syscall")
+                return 7
+            }
+            """.trimIndent(),
+            Target.resolve("amd64", "linux+syscall") { }!!,
+        )!!
+        assertEquals("42\nsyscall\n", out)
+        assertEquals(7, code)
+    }
+
+    @Test
+    fun unknownSyscallEntryRunsNatively() {
+        // unknown+syscall:triple x86_64-unknown-none(rt C 面的 libc 头走 shim),
+        // 产物同为静态无 libc ELF,原生运行。
+        val (out, code) = LlvmTestSupport.runWithExitCode(
+            """
+            act main -> i32 {
+                print("unknown")
+                return 3
+            }
+            """.trimIndent(),
+            Target.resolve("amd64", "unknown+syscall") { }!!,
+        )!!
+        assertEquals("unknown\n", out)
+        assertEquals(3, code)
+    }
+
     // ---- 清单 harness(与 ManifestTest 同形) ----
 
     private fun loadManifest(text: String): Manifest {
