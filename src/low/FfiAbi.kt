@@ -21,11 +21,12 @@ import lumos.core.lowering.CoreToLow
  * - 返回 ≤16 字节:单块裸类型,两块字面结构体 {t0,t1}(rax/rdx、xmm0/xmm1)。
  *
  * **i386 cdecl**:所有聚合参数一律 byval(实参在栈上,调用方拷贝);
- * 返回 ≤4 字节 → eax(iN 裸返回);5–8 字节 → edx:eax(i64);>8 字节 → sret。
+ * 返回 ≤4 字节 → eax(iN 裸返回);>4 字节 → sret(gcc/clang 实测一致)。
  *
  * **AAPCS soft(thumbv7m,无 FPU)**:≤4 字节聚合 → rN(Int(size*8) 裸值);
- * 5–8 字节 → rN:rN+1 偶数对(i64,bit 精确);>8 字节 → byval。
- * 返回对称:≤4 → r0,5–8 → r0:r1,>8 → sret。64 位标量入 r 对由 LLVM 自行对齐。
+ * 5–8 字节 → rN:rN+1 偶数对(Int(64),bit 精确);>8 字节 → byval。
+ * 返回:≤4 字节 → r0;>4 字节 → sret(gcc/clang 实测一致)。
+ * 64 位标量入 r 对由 LLVM 自行对齐。
  */
 
 /** ffi 八字节分类块。loadAsInt:载荷按 i64 读入再 BitCast 到 lowTy(两 float 同块的 double 形态)。 */
@@ -181,8 +182,9 @@ fun CoreToLow.ffiSigPlanOf(coreFun: CoreFunction): FfiSigPlan = when (arch) {
 }
 
 /**
- * i386 cdecl:聚合参数一律 byval;标量直传(i64 由后端落 edx:eax 或栈);
- * 返回 ≤4B → Int(≤32),5–8B → Int(64),>8B → sret。
+ * i386 cdecl:聚合参数一律 byval(实参在栈上,调用方拷贝);标量直传。
+ * 返回 ≤4B → eax(iN 裸返回),>4B → sret(gcc/clang 实测一致——
+ * 5–8B 结构经隐藏指针返回,无寄存器形态)。
  */
 internal fun CoreToLow.ffiSigPlanI386(coreFun: CoreFunction): FfiSigPlan {
     val args = coreFun.params.map { param ->
@@ -191,29 +193,14 @@ internal fun CoreToLow.ffiSigPlanI386(coreFun: CoreFunction): FfiSigPlan {
         if (!isFfiAggregate(sema)) return@map FfiArgPlan.SCALAR
         FfiArgPlan(byval = true, chunks = emptyList(), viewOf = viewNameOf(sema))
     }
-    val retSema = coreFun.retType?.takeUnless { it == SemaType.Unit }
-    ffiDynViewRet(retSema)?.let { return FfiSigPlan(args, it) }
-    val ret = when {
-        retSema == null || !isFfiAggregate(retSema) -> FfiRetPlan(
-            sret = false, chunks = emptyList(), materializeOf = null,
-        )
-        else -> {
-            val size = ffiAggregateSize(retSema)
-            val (materializeOf, ffiOf) = ffiRetNames(retSema)
-            when {
-                size <= 4 -> FfiRetPlan(false, listOf(IntChunk(abiIntWidth(size * 8))), materializeOf, ffiOf)
-                size <= 8 -> FfiRetPlan(false, listOf(IntChunk(64)), materializeOf, ffiOf)
-                else -> FfiRetPlan(true, emptyList(), materializeOf, ffiOf)
-            }
-        }
-    }
-    return FfiSigPlan(args, ret)
+    return FfiSigPlan(args, ffiRetPlanSmallOrSret(coreFun))
 }
 
 /**
  * AAPCS soft(Cortex-M3 无 FPU):≤4B 聚合→Int(8/16/24/32) 单寄存器;
- * 5–8B→Int(64) 偶数寄存器对(LLVM 负责 rN:rN+1 的 even 对齐);>8B→byval。
- * 返回对称:≤4 → r0,5–8 → r0:r1(i64),>8 → sret。
+ * 5–8B→Int(64) 偶数寄存器对(LLVM 负责 rN:rN+1 的 even 对齐;
+ * clang 同尺寸实测 [2 x i32] 同落 r0:r1);>8B→byval。
+ * 返回对称:≤4 → r0,>4B → sret(gcc/clang 实测一致)。
  */
 internal fun CoreToLow.ffiSigPlanAapcsSoft(coreFun: CoreFunction): FfiSigPlan {
     val args = coreFun.params.map { param ->
@@ -230,22 +217,23 @@ internal fun CoreToLow.ffiSigPlanAapcsSoft(coreFun: CoreFunction): FfiSigPlan {
             else -> FfiArgPlan(byval = true, chunks = emptyList(), viewOf = viewNameOf(sema))
         }
     }
+    return FfiSigPlan(args, ffiRetPlanSmallOrSret(coreFun))
+}
+
+/** 聚合返回的共用尾:≤4B 单寄存器裸返回,>4B sret(两个 32 位 ABI 实测同形)。 */
+private fun CoreToLow.ffiRetPlanSmallOrSret(coreFun: CoreFunction): FfiRetPlan {
     val retSema = coreFun.retType?.takeUnless { it == SemaType.Unit }
-    ffiDynViewRet(retSema)?.let { return FfiSigPlan(args, it) }
-    val ret = when {
-        retSema == null || !isFfiAggregate(retSema) -> FfiRetPlan(
-            sret = false, chunks = emptyList(), materializeOf = null,
-        )
-        else -> {
-            val size = ffiAggregateSize(retSema)
-            val (materializeOf, ffiOf) = ffiRetNames(retSema)
-            when {
-                size <= 8 -> FfiRetPlan(false, listOf(IntChunk(size * 8)), materializeOf, ffiOf)
-                else -> FfiRetPlan(true, emptyList(), materializeOf, ffiOf)
-            }
-        }
+    ffiDynViewRet(retSema)?.let { return it }
+    if (retSema == null || !isFfiAggregate(retSema)) {
+        return FfiRetPlan(sret = false, chunks = emptyList(), materializeOf = null)
     }
-    return FfiSigPlan(args, ret)
+    val size = ffiAggregateSize(retSema)
+    val (materializeOf, ffiOf) = ffiRetNames(retSema)
+    return if (size <= 4) {
+        FfiRetPlan(false, listOf(IntChunk(abiIntWidth(size * 8))), materializeOf, ffiOf)
+    } else {
+        FfiRetPlan(true, emptyList(), materializeOf, ffiOf)
+    }
 }
 
 private fun IntChunk(bits: Int) = FfiChunk(isInt = true, lowTy = LowType.Int(bits), offset = 0)
