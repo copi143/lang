@@ -7,6 +7,7 @@ import lumos.ast.viewArray
 import lumos.ast.core.CoreFunction
 import lumos.ast.low.LowType
 import lumos.core.lowering.CoreToLow
+import lumos.shared.target.Arch
 
 /**
  * ffi ABI 分类与展开计划。三个目标 ABI:
@@ -176,8 +177,8 @@ private fun CoreToLow.ffiRetNames(retSema: SemaType?): Pair<String?, String?> =
 
 /** 为 ffi 函数计算展开计划:按目标 ABI 分派。 */
 fun CoreToLow.ffiSigPlanOf(coreFun: CoreFunction): FfiSigPlan = when (arch) {
-    lumos.shared.target.Arch.Ia32 -> ffiSigPlanI386(coreFun)
-    lumos.shared.target.Arch.Thumbv7m -> ffiSigPlanAapcsSoft(coreFun)
+    Arch.Ia32 -> ffiSigPlanI386(coreFun)
+    Arch.Thumbv7m -> ffiSigPlanAapcsSoft(coreFun)
     else -> ffiSigPlanSysV(coreFun)
 }
 

@@ -1123,8 +1123,7 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
     } else {
         argValues.mapIndexed { i, v ->
             val boundIdx = sig.ffiPlan.args.getOrNull(i)?.dynViewBound
-            val argArr = args.getOrNull(i)?.type?.viewArray
-            if (argArr == null) return@mapIndexed v
+            val argArr = args.getOrNull(i)?.type?.viewArray ?: return@mapIndexed v
             val (addr, bound) = if (argArr.dynBound != null) {
                 // 胖视图(动态界/view):取地址分量。
                 dynViewParts(v)

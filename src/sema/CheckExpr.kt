@@ -672,7 +672,7 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
                                 )
                                 return SemaType.Error
                             }
-                        if (lit != null && (lit < 0 || lit >= n)) {
+                        if (lit != null && (lit !in 0..<n)) {
                             diagnostics.error(
                                 Category.Type, expr.span,
                                 "下标 $lit 越界:数组视图 [[${n}${TypeDisplay.type(arr.elem)}]]",

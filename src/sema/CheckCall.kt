@@ -4,9 +4,8 @@ import lumos.builtin.BuiltinTree
 import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
-import lumos.shared.diag.Diag
-import lumos.shared.diag.LintLevel
 import lumos.shared.diag.Span
+import lumos.shared.target.Arch
 import kotlin.collections.*
 
 /**
@@ -393,7 +392,7 @@ private val builtinCheckHandlers: Map<String, (Check, CallExpr, List<StandardExp
 internal fun Check.syscallCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
     requireSyscall(expr.span, "syscall 内建")
     // 架构门禁:发射只有 x86_64 inline asm 一版;aarch64 的 svc #0 变体留扩展位。
-    if (target.arch != lumos.shared.target.Arch.Amd64) {
+    if (target.arch != Arch.Amd64) {
         diagnostics.error(
             Category.Unimplemented, expr.span,
             "syscall 内建当前只支持 amd64 目标(当前目标: ${target.arch.key})",

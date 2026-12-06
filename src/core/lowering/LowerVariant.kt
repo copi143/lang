@@ -71,9 +71,9 @@ internal fun CoreToLow.FunctionLowering.lowerVariantConstruct(
 internal fun CoreToLow.FunctionLowering.lowerVariantName(expr: CoreFieldExpr, variantName: String): LV {
     val decl = ctx.variantDecls.getValue(variantName)
     val recv = lowerExpr(expr.receiver)
-    val tag = when {
-        variantName in ctx.flatVariants -> recv.value
-        variantName in ctx.variantMixed -> inlineI32Load(mixedSlotAddr(recv.value, 0))
+    val tag = when (variantName) {
+        in ctx.flatVariants -> recv.value
+        in ctx.variantMixed -> inlineI32Load(mixedSlotAddr(recv.value, 0))
         else -> inlineI32Load(recordI32Slot(recv.value, 0))
     }
     borrowReceiver(recv, expr.receiver.type)
@@ -81,7 +81,7 @@ internal fun CoreToLow.FunctionLowering.lowerVariantName(expr: CoreFieldExpr, va
     val end = builder.newLabel("vname.end")
     // default 块写零值：非法 tag（如空 variant）不读未初始化槽。
     val fallback = builder.newLabel("vname.default")
-    val caseLabels = decl.variants.mapIndexed { i, _ -> i.toLong() to builder.newLabel("vname.$i") }
+    val caseLabels = List(decl.variants.size) { i -> i.toLong() to builder.newLabel("vname.$i") }
     builder.terminate(LowSwitch(tag, caseLabels, fallback))
     builder.position(fallback)
     builder.emit(LowStore(slot, zeroValue(objPtr)))

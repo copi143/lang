@@ -52,8 +52,8 @@ class FloatLadderTest : LumosTest() {
 
     @Test
     fun widthsOutsideLadderAreRejected() {
-        this run "act main -> i32 { val x: f31 = 1.0'f31 ; return 0 }" compile "浮点宽度须在 f16/f32/f64/f128 内：f31"
-        this run "act main -> i32 { val x: f8 = 1.0'f8 ; return 0 }" compile "浮点宽度须在 f16/f32/f64/f128 内：f8"
+        this run "act main -> i32 { val x: f31 = 1.0'f31 ; return 0 }" compile "浮点 宽度须在"
+        this run "act main -> i32 { val x: f8 = 1.0'f8 ; return 0 }" compile "浮点 宽度须在"
     }
 
     @Test

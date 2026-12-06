@@ -6,11 +6,12 @@ package lumos.sema
  */
 
 import lumos.ast.*
-import lumos.standard.ast.IntLit
 import lumos.builtin.BuiltinTree
 import lumos.builtin.BuiltinTypes
 import lumos.shared.diag.Category
 import lumos.shared.diag.Span
+import lumos.standard.ast.IntLit
+import lumos.standard.parse.FileModule
 import java.math.BigInteger
 
 /** 类型侧的冗余括号:包裹自界定形态(名/方括号族/元组/mut/fun/act/路径)或又一层括号。
@@ -69,15 +70,18 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         }
     }
 
-    is MutType -> {
-        val elem = resolveType(ast.inner)
-        if (elem is SemaType.Or) {
+    is MutType -> when (val elem = resolveType(ast.inner)) {
+        is SemaType.Or -> {
             diagnostics.error(Category.Type, ast.span, "mut[T] 的元素暂不支持 T or E(结果值不是盒的适用域)")
             SemaType.Error
-        } else if (elem == SemaType.Unit || elem == SemaType.Never) {
+        }
+
+        SemaType.Unit, SemaType.Never -> {
             diagnostics.error(Category.Type, ast.span, "mut[T] 的元素不能是 unit/never(零大小槽位 v1 未开放)")
             SemaType.Error
-        } else {
+        }
+
+        else -> {
             SemaType.Mut(elem)
         }
     }
@@ -126,19 +130,18 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         // 类型名统一从标识符解析。文件根(短名表)优先,内建(预导入别名)兜底;
         // 同名声明是 shadow,真内建经 %% 恒可达。
         val fm = currentFileKey?.let { fileModules[it] }
-        val explicit = fm?.shortNames?.get(effectiveName)
-            ?: fm?.globalUses?.get(effectiveName)?.let { globalResolve(it) }
+        val explicit =
+            fm?.shortNames?.get(effectiveName) ?: fm?.globalUses?.get(effectiveName)?.let { globalResolve(it) }
             ?: preludeAlias(effectiveName)?.let { globalResolve(it) }
         // 清单 [prelude] - 删除的默认名不可达(显式声明优先,与表达式位同语义)。
         if (explicit == null && preludeRemoved(effectiveName)) {
             diagnostics.error(Category.Name, ast.span, "名称 $effectiveName 已被 [prelude] 删除(请用 %% 路径或恢复)")
             return SemaType.Error
         }
-        val resolvedName = explicit
-            ?: fm?.globNames?.get(effectiveName).let { g ->
-            when {
-                g == null -> null
-                g == lumos.standard.parse.FileModule.GLOB_CONFLICT -> {
+        val resolvedName = explicit ?: fm?.globNames?.get(effectiveName).let { g ->
+            when (g) {
+                null -> null
+                FileModule.GLOB_CONFLICT -> {
                     diagnostics.error(
                         Category.Name, ast.span,
                         "类型 $effectiveName 来自多个通配导入,请用限定式(别名.成员)",
@@ -265,7 +268,9 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         when {
             inner !is SemaType.Error && !inner.isArrayElemAllowed -> {
                 diagnostics.error(
-                    Category.Unimplemented, ast.span, "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)"
+                    Category.Unimplemented,
+                    ast.span,
+                    "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)"
                 )
                 SemaType.Error
             }
@@ -286,8 +291,9 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
             constN != null -> SemaType.Array(inner, constN)
 
             // ffi 签名链接:界与长度参数同值([[n]T] 经独立参数传长度)。
-            dynBoundParamScope?.contains(ast.size) == true ->
-                SemaType.Array(inner, null, DynBound.Ffi(ast.size, dynBoundParamScope!!.getValue(ast.size)))
+            dynBoundParamScope?.contains(ast.size) == true -> SemaType.Array(
+                inner, null, DynBound.Ffi(ast.size, dynBoundParamScope!!.getValue(ast.size))
+            )
 
             // 构造位捕获:界是 i32 局部绑定在构造位点的当前值(冻结)。
             dynBoundValueScope -> {
@@ -321,29 +327,28 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         }
     }
 
-    is PtrType -> {
-        val inner = resolveType(ast.inner)
-        when {
-            inner is SemaType.Error -> SemaType.Error
-            // [T] 承诺"存在一个有效元素";unit/never 是零大小/无值,元素无意义。
-            // 裸地址(无内容主张)用 Addr[never](承诺光谱最底极)。
-            inner == SemaType.Unit || inner == SemaType.Never -> {
-                diagnostics.error(
-                    Category.Type, ast.span,
-                    "指针元素不能是 unit/never(零大小;不透明裸地址用 Addr[never])",
-                )
-                SemaType.Error
-            }
-            else -> SemaType.Ptr(inner)
+    is PtrType -> when (val inner = resolveType(ast.inner)) {
+        is SemaType.Error -> SemaType.Error
+
+        // [T] 承诺"存在一个有效元素";unit/never 是零大小/无值,元素无意义。
+        // 裸地址(无内容主张)用 Addr[never](承诺光谱最底极)。
+        SemaType.Unit, SemaType.Never -> {
+            diagnostics.error(
+                Category.Type, ast.span,
+                "指针元素不能是 unit/never(零大小;不透明裸地址用 Addr[never])",
+            )
+            SemaType.Error
         }
+
+        else -> SemaType.Ptr(inner)
     }
 
     is AddrType -> {
         // Addr 软关键字化(ADDR 专词退役):用户同名声明 shadow 内建(与
         // bool/i32 同纪律)——恰一实参的形态在构建器仍产 AddrType,此处
         // 先查用户遮蔽再走内建通道;逃逸标记仅内建通道保留。
-        val shadowed = "Addr" in structs || "Addr" in genericStructs || "Addr" in ffiStructs ||
-            "Addr" in variantTypes || "Addr" in enumTables || "Addr" in marks
+        val shadowed =
+            "Addr" in structs || "Addr" in genericStructs || "Addr" in ffiStructs || "Addr" in variantTypes || "Addr" in enumTables || "Addr" in marks
         if (shadowed) {
             return resolveType(NamedType("Addr", listOf(ast.inner), ast.span), returnPosition)
         }
@@ -358,21 +363,21 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
 
     is GlobalPathType -> {
         val shown = ast.segments.joinToString(".")
-        val internal = globalResolve(ast.segments)
-        if (internal == null) {
-            if (currentRoot().isEmpty()) {
-                diagnostics.error(Category.Name, ast.span, ":: 路径需要清单依赖(当前文件无 [deps] 归属):$shown")
-            } else {
-                diagnostics.error(Category.Name, ast.span, ":: 路径不可达:$shown(别名/子模块/导出名不存在)")
-            }
-            return SemaType.Error
-        }
         // 内部名直接查平面表(依赖模块的类型已内部名化)。
-        when {
-            internal in structs -> SemaType.Struct(internal)
-            internal in variantTypes -> SemaType.Variant(internal)
-            internal in enumTables -> SemaType.Variant(internal)
-            internal in marks -> SemaType.Mark(internal)
+        when (val internal = globalResolve(ast.segments)) {
+            null -> {
+                if (currentRoot().isEmpty()) {
+                    diagnostics.error(Category.Name, ast.span, ":: 路径需要清单依赖(当前文件无 [deps] 归属):$shown")
+                } else {
+                    diagnostics.error(Category.Name, ast.span, ":: 路径不可达:$shown(别名/子模块/导出名不存在)")
+                }
+                SemaType.Error
+            }
+
+            in structs -> SemaType.Struct(internal)
+            in variantTypes -> SemaType.Variant(internal)
+            in enumTables -> SemaType.Variant(internal)
+            in marks -> SemaType.Mark(internal)
             else -> {
                 diagnostics.error(Category.Name, ast.span, ":: 路径不是类型:$shown")
                 SemaType.Error
@@ -421,7 +426,7 @@ internal fun Check.numericWidthError(name: String): String {
     }
     // 整型域 i2..u65536 平等合法;此处实际只覆盖越界、浮点非梯内与前导零等形态。
     val legal = if (name.firstOrNull() == 'f') "f16/f32/f64/f128" else "i2..i65536 / u2..u65536(无前导零)"
-    return "${kind}宽度须在 ${legal} 内：$name"
+    return "$kind 宽度须在 $legal 内：$name"
 }
 
 internal fun Check.typeNameOf(bits: SemaType.Bits): String =
@@ -447,8 +452,7 @@ internal fun Check.rejectMisplacedDynArray(ty: SemaType, span: Span): Boolean {
     if (!dynArrayMisplaced(ty)) return false
     diagnostics.error(
         Category.Type, span,
-        "动态界只合法于 [[N]T] 视图或 Addr[[N]T] 程序员管理地址(外层需 [ ] 或 Addr[ ] 包裹);" +
-            "托管数组的尺寸必须编译期已知",
+        "动态界只合法于 [[N]T] 视图或 Addr[[N]T] 程序员管理地址(外层需 [ ] 或 Addr[ ] 包裹);" + "托管数组的尺寸必须编译期已知",
     )
     return true
 }

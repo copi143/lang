@@ -186,10 +186,13 @@ class LowCheck(private val module: LowModule) {
     private class OwnState {
         /** 携带未结引用（rc 账目 +1 未 -1）的产出位；退出时未逃逸即泄漏。 */
         val produced = HashSet<String>()
+
         /** 本路径上已释放；再释放即双重释放。 */
         val released = HashSet<String>()
+
         /** 派生可释位：alloca/inout 槽 load、env load；引用账目在槽或环境侧。 */
         val derived = HashSet<String>()
+
         /** 已逃逸：存储、返回、传参、闭包捕获、环境写入。 */
         val escaped = HashSet<String>()
         fun mergeFrom(o: OwnState) {
@@ -198,12 +201,14 @@ class LowCheck(private val module: LowModule) {
             derived += o.derived
             escaped += o.escaped
         }
+
         fun kill(pos: String) {
             produced -= pos
             released -= pos
             derived -= pos
             escaped -= pos
         }
+
         fun sameAs(o: OwnState): Boolean =
             produced == o.produced && released == o.released && derived == o.derived && escaped == o.escaped
     }
@@ -228,6 +233,7 @@ class LowCheck(private val module: LowModule) {
             is LowCast -> slotRootOf(d.value, defInst)
             else -> SlotRoot.None
         }
+
         is LowParamRef -> SlotRoot.Param
         else -> SlotRoot.None
     }
@@ -261,7 +267,7 @@ class LowCheck(private val module: LowModule) {
 
         val inState = HashMap<String, OwnState>()
         val outState = HashMap<String, OwnState>()
-        val work = ArrayDeque(reachable.filterNotNull())
+        val work = ArrayDeque(reachable)
         inState[fn.blocks.first().label] = entryState
         while (work.isNotEmpty()) {
             val label = work.removeFirst()
@@ -314,6 +320,7 @@ class LowCheck(private val module: LowModule) {
                 if (t.thenBlock == toLabel) pass(t.thenArgs, dest.params)
                 if (t.elseBlock == toLabel) pass(t.elseArgs, dest.params)
             }
+
             else -> {}
         }
         target.mergeFrom(out)
@@ -334,15 +341,18 @@ class LowCheck(private val module: LowModule) {
         fun escape(v: LowValue) {
             posOf(v)?.let { k -> s.produced -= k; s.escaped += k }
         }
+
         fun escapePos(k: String) {
             s.produced -= k
             s.escaped += k
         }
+
         fun produce(k: String) {
             s.produced += k
             s.derived += k
             s.released -= k
         }
+
         fun blame(msg: String) {
             if (verify) violations?.add("LowCheck: ${fn.name}@${block.label} $msg")
         }
@@ -363,20 +373,22 @@ class LowCheck(private val module: LowModule) {
                         // 静态全局常量(字符串字面量的静态 Obj):生命周期与进程等同,
                         // release 在运行时是哨兵 no-op,所有权账目透明(不计产出/派生)。
                     } else {
-                    val k = posOf(inst.value)
-                    if (k == null) {
-                        blame("$where release 的目标不是位置值")
-                    } else when {
-                        k in s.produced -> {
-                            s.produced -= k
-                            s.released += k
+                        val k = posOf(inst.value)
+                        if (k == null) {
+                            blame("$where release 的目标不是位置值")
+                        } else when {
+                            k in s.produced -> {
+                                s.produced -= k
+                                s.released += k
+                            }
+
+                            k in s.released -> blame("$where 同一值 %$k 被释放两次")
+                            k in s.derived -> s.released += k
+                            else -> blame("$where release 的目标 %$k 没有对应的引用产出（借用释放）")
                         }
-                        k in s.released -> blame("$where 同一值 %$k 被释放两次")
-                        k in s.derived -> s.released += k
-                        else -> blame("$where release 的目标 %$k 没有对应的引用产出（借用释放）")
-                    }
                     }
                 }
+
                 is LowCall, is LowCallIndirect -> {
                     val result = when (inst) {
                         is LowCall -> inst.result
@@ -402,6 +414,7 @@ class LowCheck(private val module: LowModule) {
                         if (result.type is LowType.Ptr) produce("t${result.id}")
                     }
                 }
+
                 is LowClosureCreate -> {
                     produce("t${inst.result.id}")
                     inst.captures.forEach { c -> posOf(c.value)?.let { k -> s.produced -= k; s.escaped += k } }
@@ -415,6 +428,7 @@ class LowCheck(private val module: LowModule) {
                     is SlotRoot.Slot, is SlotRoot.Param -> s.derived += "t${inst.result.id}"
                     SlotRoot.None -> {}
                 }
+
                 is LowCast -> {
                     val kv = posOf(inst.value)
                     val kr = "t${inst.result.id}"
@@ -429,11 +443,13 @@ class LowCheck(private val module: LowModule) {
                         s.derived += kr
                     }
                 }
+
                 is LowSelect -> {
                     val arms = listOf(inst.thenValue, inst.elseValue).mapNotNull { posOf(it) }
                     if (arms.any { it in s.produced }) produce("t${inst.result.id}")
                     else if (arms.any { it in s.derived }) s.derived += "t${inst.result.id}"
                 }
+
                 else -> {}
             }
         }
@@ -444,9 +460,11 @@ class LowCheck(private val module: LowModule) {
                     blame("退出点仍有未释放的引用：" + s.produced.sorted().joinToString(", ") { "%$it" })
                 }
             }
+
             is LowUnreachable -> if (s.produced.isNotEmpty()) {
                 blame("终止点仍有未释放的引用：" + s.produced.sorted().joinToString(", ") { "%$it" })
             }
+
             is LowBr -> t.args.forEach { escape(it) }
             is LowCondBr -> (t.thenArgs + t.elseArgs).forEach { escape(it) }
             is LowSwitch -> {}
@@ -456,8 +474,7 @@ class LowCheck(private val module: LowModule) {
 
     // ------------------------------------------------------------- defs/uses
 
-    private fun dsPut(defs: MutableMap<Int, LowType>, t: LowTemp): Boolean =
-        defs.put(t.id, t.type) == null
+    private fun dsPut(defs: MutableMap<Int, LowType>, t: LowTemp): Boolean = defs.put(t.id, t.type) == null
 
     /** 指令的结果定义；alloca 的结果是槽指针。 */
     private fun defOf(inst: LowInst): LowTemp? = when (inst) {
@@ -536,8 +553,7 @@ class LowCheck(private val module: LowModule) {
         expected == null || actual == null -> true
         expected == actual -> true
         // 任意一边是 opaque 指针（pointee 为 null），与任何类型兼容
-        (expected is LowType.Ptr && expected.pointee == null) ||
-        (actual is LowType.Ptr && actual.pointee == null) -> true
+        (expected is LowType.Ptr && expected.pointee == null) || (actual is LowType.Ptr && actual.pointee == null) -> true
         else -> false
     }
 
@@ -558,8 +574,7 @@ class LowCheck(private val module: LowModule) {
 
     private fun checkInst(inst: LowInst, where: String) {
         when (inst) {
-            is LowAlloca ->
-                check(inst.result.type is LowType.Ptr) { "LowCheck: $where 的 alloca 结果必须是指针" }
+            is LowAlloca -> check(inst.result.type is LowType.Ptr) { "LowCheck: $where 的 alloca 结果必须是指针" }
 
             is LowLoad -> {
                 check(typeOf(inst.ptr) is LowType.Ptr) { "LowCheck: $where 的 load 目标必须是指针" }
@@ -578,8 +593,7 @@ class LowCheck(private val module: LowModule) {
                 }
             }
 
-            is LowGep ->
-                check(typeOf(inst.base) is LowType.Ptr) { "LowCheck: $where 的 gep 基址必须是指针" }
+            is LowGep -> check(typeOf(inst.base) is LowType.Ptr) { "LowCheck: $where 的 gep 基址必须是指针" }
 
             is LowBin -> {
                 checkSame(inst.left, inst.right, where, "二元运算")
@@ -594,10 +608,9 @@ class LowCheck(private val module: LowModule) {
                 check(inst.result.type == LowI1) { "LowCheck: $where 的比较结果必须是 i1" }
             }
 
-            is LowCast ->
-                check(isNumeric(inst.to) || inst.to is LowType.Ptr) {
-                    "LowCheck: $where 的 cast 目标必须是数值或指针"
-                }
+            is LowCast -> check(isNumeric(inst.to) || inst.to is LowType.Ptr) {
+                "LowCheck: $where 的 cast 目标必须是数值或指针"
+            }
 
             is LowSelect -> {
                 check(typeOf(inst.cond) == LowI1) {
@@ -643,11 +656,7 @@ class LowCheck(private val module: LowModule) {
             }
 
             // 以下指令尚未由 CoreToLow 生成；规则随下降实现补充，这里只保证类型可查。
-            is LowCallIndirect, is LowClosureCreate, is LowEnvLoad, is LowEnvStore,
-            is LowRetain, is LowRelease, is LowClone, is LowCow,
-            is LowVectorBin, is LowVectorCmp, is LowVectorSelect, is LowVectorSplat,
-            is LowVectorExtract, is LowVectorInsert, is LowVectorShuffle,
-            is LowVectorReduce, is LowVectorCast -> Unit
+            is LowCallIndirect, is LowClosureCreate, is LowEnvLoad, is LowEnvStore, is LowRetain, is LowRelease, is LowClone, is LowCow, is LowVectorBin, is LowVectorCmp, is LowVectorSelect, is LowVectorSplat, is LowVectorExtract, is LowVectorInsert, is LowVectorShuffle, is LowVectorReduce, is LowVectorCast -> Unit
         }
     }
 
@@ -684,10 +693,9 @@ class LowCheck(private val module: LowModule) {
             is LowReturn -> {
                 val v = term.value
                 when {
-                    fn.ret == null ->
-                        check(v == null || v === LowUnitValue || typeOf(v) == null) {
-                            "LowCheck: $where 的 void 函数不能返回值"
-                        }
+                    fn.ret == null -> check(v == null || v === LowUnitValue || typeOf(v) == null) {
+                        "LowCheck: $where 的 void 函数不能返回值"
+                    }
 
                     // fn.ret 非 null(上一分支已消化 null):无值 return 恒违约,直接点名。
                     v == null -> error("LowCheck: $where 缺少返回值")

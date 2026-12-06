@@ -1,14 +1,9 @@
 package lumos.core.passes
 
-import java.math.BigInteger
-
-import lumos.ast.BindKind
-import lumos.ast.BuiltinSymbol
-import lumos.ast.FunSymbol
-import lumos.ast.SemaType
-import lumos.ast.StructDecl
+import lumos.ast.*
 import lumos.ast.core.*
 import lumos.shared.diag.Span
+import java.math.BigInteger
 
 /**
  * 函数版本化决策（F3 v1：flat 版本——同签名函数按调用上下文分裂 ABI）。
@@ -87,11 +82,12 @@ class Versionize(private val program: CoreProgram) {
                     override fun walkExpr(expr: CoreExpr) {
                         if (expr is CoreCallExpr) {
                             val callee = (expr.callee as? CoreNameExpr)?.symbol
-                            if (callee is FunSymbol && callee.name == fn.name &&
+                            // 平版调用判定:同名函数 + 任一 struct 参数位是栈上名字。
+                            val flatStructCall = callee is FunSymbol && callee.name == fn.name &&
                                 structIdxs.any { i ->
                                     expr.args.getOrNull(i)?.let { isStackedName(it, stackNames) } == true
                                 }
-                            ) {
+                            if (flatStructCall) {
                                 flatCalls.add(expr)
                                 anyFlat = true
                             }
@@ -126,7 +122,7 @@ class Versionize(private val program: CoreProgram) {
             // 版本函数(副本)并入 functions——同 ABI 签名,CoreToLow 照常
             // 降级(下标免检查——判定副本的 boundsProven 标记经 TrustedCopy
             // 搬运;frameId 取新值 + return/fail 退出目标同步改指)。
-            val maxFrame = (result.functions.mapNotNull { it.frameId }.maxOrNull() ?: 0) + 1
+            val maxFrame = (result.functions.maxOfOrNull { it.frameId } ?: 0) + 1
             var fid = maxFrame
             val extraFns = trustedPlan.funs.values.flatMap { versions ->
                 versions.map { v ->
@@ -164,9 +160,9 @@ class Versionize(private val program: CoreProgram) {
      * 分支合流取交集/循环回边不动点/inout 失效各自可断言,与
      * NoHeap.regionFacts 同款)。
      */
-    internal fun lenFactsOf(caller: CoreFunction, target: CoreFunction): Map<kotlin.Any, Map<String, BigInteger>> {
-        val snapshots = mutableMapOf<kotlin.Any, LenFacts>()
-        LenFlow(program, target, snapshots, { _: CoreCallExpr, _: Int, _: BigInteger -> }).scan(caller.body)
+    internal fun lenFactsOf(caller: CoreFunction, target: CoreFunction): Map<Any, Map<String, BigInteger>> {
+        val snapshots = mutableMapOf<Any, LenFacts>()
+        LenFlow(program, target, snapshots) { _: CoreCallExpr, _: Int, _: BigInteger -> }.scan(caller.body)
         return snapshots
     }
 
@@ -193,8 +189,8 @@ class Versionize(private val program: CoreProgram) {
             if (lenConstCalls.isEmpty()) continue
 
             // 按 (参数位, k) 聚合:每个组合生成一个版本(预算 2)。
-            val byParam = lenConstCalls.groupBy { it.second }
-                .mapValues { (_, calls) -> calls.groupBy { it.third }.toList() }
+            val byParam =
+                lenConstCalls.groupBy { it.second }.mapValues { (_, calls) -> calls.groupBy { it.third }.toList() }
             val versions = mutableListOf<TrustedVersion>()
             for ((idx, byK) in byParam) {
                 for ((k, calls) in byK) {
@@ -207,11 +203,10 @@ class Versionize(private val program: CoreProgram) {
                         fn.copy(body = judgeBody), mapOf(paramName to k)
                     )
                     if (nodes.isEmpty()) continue
-                    if (!nodes.all { n ->
-                            (n as? CoreIndexExpr)?.boundsProven == true ||
-                                    (n as? CoreIndexLValue)?.boundsProven == true
-                        }
-                    ) continue
+                    val allProven = nodes.all { n ->
+                        (n as? CoreIndexExpr)?.boundsProven == true || (n as? CoreIndexLValue)?.boundsProven == true
+                    }
+                    if (!allProven) continue
                     val v = TrustedVersion(idx, paramName, k, "${fn.name}\$trusted${versions.size}", fn, judgeBody)
                     versions += v
                     for (call in calls) callVersions[call.first] = versions.size - 1
@@ -257,9 +252,10 @@ class Versionize(private val program: CoreProgram) {
         }
 
         override fun rewriteStmt(stmt: CoreStmt): List<CoreStmt> = super.rewriteStmt(stmt).map { s ->
-            if (newFrameId != null && s is CoreExitStmt &&
+            // 退出目标改指:函数帧退出(非 loop 帧)且帧号是旧版本帧。
+            val exitsOldFrame = newFrameId != null && s is CoreExitStmt &&
                 s.target is CoreFrame.Function && s.target.frameId == oldFrameId
-            ) {
+            if (exitsOldFrame) {
                 s.copy(target = CoreFrame.Function(newFrameId))
             } else {
                 s
@@ -300,9 +296,7 @@ class Versionize(private val program: CoreProgram) {
                             if (callee is FunSymbol && callee.name == fn.name) {
                                 expr.args.forEachIndexed { i, arg ->
                                     if (i >= fn.params.size) return@forEachIndexed
-                                    if (constKey(arg) != null && !fn.params[i].type.isObjTypeish &&
-                                        fn.params[i].type != SemaType.Unit
-                                    ) {
+                                    if (constKey(arg) != null && !fn.params[i].type.isObjTypeish && fn.params[i].type != SemaType.Unit) {
                                         constArgs.getOrPut(i) { mutableListOf() } += arg
                                     }
                                 }
@@ -315,8 +309,7 @@ class Versionize(private val program: CoreProgram) {
             if (constArgs.isEmpty()) continue
 
             // 挑一个参数位:不同值种类数最少(同值合并收益最大);平局取序前。
-            val (idx, values) = constArgs.entries
-                .map { it.key to it.value.distinctBy(::constKey) }
+            val (idx, values) = constArgs.entries.map { it.key to it.value.distinctBy(::constKey) }
                 .minWithOrNull(compareBy({ it.second.size }, { it.first })) ?: continue
 
             // 版本预算:值种类超限截断(超出预算的调用点走原版)。
@@ -389,8 +382,7 @@ class Versionize(private val program: CoreProgram) {
             val structParam = fn.params[idx]
             // struct 可拆:全标量字段、非 identity、非 ffi。
             val decl = program.decls.filterIsInstance<StructDecl>()
-                .firstOrNull { it.name == (structParam.type as SemaType.Struct).name }
-                ?: return emptyList()
+                .firstOrNull { it.name == (structParam.type as SemaType.Struct).name } ?: return emptyList()
             if (decl.fields.isEmpty() || decl.fields.any { f ->
                     val s = f.sema ?: SemaType.Unit
                     s.isObjTypeish || s is SemaType.FfiStruct
@@ -407,9 +399,8 @@ class Versionize(private val program: CoreProgram) {
     /** 标量判定(obj/ffi/mut 之外——含 Mut 盒/数组/Map 等)。 */
     private val SemaType.isObjTypeish: Boolean
         get() = when (this) {
-            is SemaType.Struct, is SemaType.Variant, is SemaType.Array, is SemaType.Map,
-            is SemaType.Mut, is SemaType.Fun, SemaType.Str, SemaType.AnyObj,
-            is SemaType.FfiStruct -> true
+            is SemaType.Struct, is SemaType.Variant, is SemaType.Array, is SemaType.Map, is SemaType.Mut, is SemaType.Fun, SemaType.Str, SemaType.AnyObj, is SemaType.FfiStruct -> true
+
             else -> false
         }
 
@@ -439,8 +430,7 @@ private fun Span.human(): String = "$line:$left"
 private typealias LenFacts = Map<String, BigInteger>
 
 /** 前向数据流的合并(交集):同名同值才保留,不同值即失效。 */
-private fun meet(a: LenFacts?, b: LenFacts): LenFacts =
-    if (a == null) b else a.filter { (n, k) -> b[n] == k }
+private fun meet(a: LenFacts?, b: LenFacts): LenFacts = a?.filter { (n, k) -> b[n] == k } ?: b
 
 /** array(k) 构造的字面量长度(k);非 array 构造为 null。 */
 private fun arrayConstLen(arg: CoreExpr): BigInteger? {
@@ -484,7 +474,7 @@ private class LenFlow(
     /** 事实快照表(测试入口才传):逐语句记录入口事实——合并规则错了在
      *  这里现形,不必构造"免检越界"的运行期形态。放在 recorder 之前,
      *  保持调用点的尾 lambda 语法(尾 lambda 绑定最后一个参数)。 */
-    private val snapshots: MutableMap<kotlin.Any, LenFacts>? = null,
+    private val snapshots: MutableMap<Any, LenFacts>? = null,
     private val recorder: (CoreCallExpr, Int, BigInteger) -> Unit,
 ) : StructuredFlow<LenFacts>(maxRounds = 8) {
     /** 扫描入口:记录 target 的全部 LEN_CONST 调用点(带合流后的事实)。 */
@@ -546,8 +536,7 @@ private class LenFlow(
 
         is CoreExprStmt -> flowExpr(stmt.expr, f)
 
-        is CoreExitStmt ->
-            if (stmt.value != null) flowExpr(stmt.value, f) else f
+        is CoreExitStmt -> if (stmt.value != null) flowExpr(stmt.value, f) else f
 
         is CoreBreakStmt, is CoreContinueStmt -> f
     }
@@ -560,8 +549,7 @@ private class LenFlow(
         }
 
     override fun flowExpr(expr: CoreExpr, f: LenFacts): LenFacts = when (expr) {
-        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
-        is CoreZeroExpr, is CoreNameExpr, is CoreFnAddrExpr -> f
+        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreZeroExpr, is CoreNameExpr, is CoreFnAddrExpr -> f
 
         is CoreTagExpr -> flowExpr(expr.value, f)
         is CorePayloadExpr -> flowExpr(expr.value, f)
@@ -578,9 +566,8 @@ private class LenFlow(
 
         is CoreBinaryExpr -> flowExpr(expr.right, flowExpr(expr.left, f))
         is CoreUnaryMinus -> flowExpr(expr.inner, f)
-        is CoreCastExpr ->
-            if (expr.dynBound != null) flowExpr(expr.dynBound, flowExpr(expr.inner, f))
-            else flowExpr(expr.inner, f)
+        is CoreCastExpr -> if (expr.dynBound != null) flowExpr(expr.dynBound, flowExpr(expr.inner, f))
+        else flowExpr(expr.inner, f)
 
         is CoreFieldExpr -> flowExpr(expr.receiver, f)
         is CoreIndexExpr -> flowExpr(expr.index, flowExpr(expr.receiver, f))
@@ -634,8 +621,7 @@ private class LenFlow(
             meet(bf, f)
         }
 
-        is CoreFailExpr ->
-            if (expr.value != null) flowExpr(expr.value, f) else f
+        is CoreFailExpr -> if (expr.value != null) flowExpr(expr.value, f) else f
 
         is CoreResultExpr -> {
             var s = f
@@ -675,15 +661,15 @@ private class LenFlow(
             }
         }
         // 2) inout 实参位 → 名字事实失效(被调可能重绑;实测传播)。
-        val calleeFn = (sym as? FunSymbol)
-            ?.let { s -> program.functions.firstOrNull { it.name == s.name } }
+        val calleeFn = (sym as? FunSymbol)?.let { s -> program.functions.firstOrNull { it.name == s.name } }
         // 内置调用(print/len/array…)全 Val,无重绑通道。
         if (calleeFn == null && sym is BuiltinSymbol) return f
         var out = f
         call.args.forEachIndexed { i, arg ->
             val name = (arg as? CoreNameExpr)?.name ?: return@forEachIndexed
             // 未解析被调(跨模块)→ 该位一律按 inout 处理(保守)。
-            val inout = calleeFn == null || (calleeFn.params.getOrNull(i)?.kind == BindKind.Var || calleeFn.params.getOrNull(i)?.kind == BindKind.Inout)
+            val inout =
+                calleeFn == null || (calleeFn.params.getOrNull(i)?.kind == BindKind.Var || calleeFn.params.getOrNull(i)?.kind == BindKind.Inout)
             if (inout) out = out - name
         }
         return out

@@ -111,8 +111,7 @@ class NumberLiteralTest : LumosTest() {
 
     @Test
     fun mismatchedSuffixesGetNamedDiagnosticsInsteadOfTearing() {
-        // 未知后缀/错配后缀由 Check 点名,而不是撕成 字面量+NAME 的意外语法错误。
-        this run "act main -> i32 { val x = 123'x9 ; return 0 }" compile "数值类型宽度须在"
+        this run "act main -> i32 { val x = 123'x9 ; return 0 }" compile "数值类型 宽度须在"
         this run "act main -> i32 { val x = 1.5'i32 ; return 0 }" compile "浮点字面量的后缀须是浮点类型(f 梯),i32 是整数后缀"
         this run "act main -> i32 { val x = 1.5_f32 ; return 0 }" compile "旧 _ 后缀已废除"
     }

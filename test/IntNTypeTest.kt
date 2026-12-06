@@ -19,10 +19,10 @@ class IntNTypeTest {
     @Test
     fun companionAliasesKeepExistingSemantics() {
         // companion val 与旧单例同名同值域：既有引用与相等比较语义不变。
-        assertTrue(SemaType.I32 == SemaType.Bits(32, bitwise = true, shift = true, arith = NumArith.Signed))
-        assertTrue(SemaType.I64 == SemaType.Bits(64, true, true, NumArith.Signed))
-        assertTrue(SemaType.U8 == SemaType.Bits(8, true, true, NumArith.Unsigned))
-        assertTrue(SemaType.F64 == SemaType.Bits(64, bitwise = false, shift = false, arith = NumArith.Float))
+        assertEquals(SemaType.I32, SemaType.Bits(32, bitwise = true, shift = true, arith = NumArith.Signed))
+        assertEquals(SemaType.I64, SemaType.Bits(64, bitwise = true, shift = true, arith = NumArith.Signed))
+        assertEquals(SemaType.U8, SemaType.Bits(8, bitwise = true, shift = true, arith = NumArith.Unsigned))
+        assertEquals(SemaType.F64, SemaType.Bits(64, bitwise = false, shift = false, arith = NumArith.Float))
         assertEquals(32, SemaType.I32.width)
         assertEquals(NumArith.Signed, SemaType.I32.arith)
         assertEquals(NumArith.Unsigned, SemaType.U8.arith)

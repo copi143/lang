@@ -69,7 +69,7 @@ internal fun Check.bindStmt(stmt: BindStmt) {
     // 元组解构:目标必须是元组 struct,逐位定义元素符号("_" 跳过)。
     if (stmt.names != null) {
         val declaredTy = stmt.type?.let { resolveType(it) }
-        var valueTy = expr(stmt.value, expected = declaredTy)
+        val valueTy = expr(stmt.value, expected = declaredTy)
         val ty = declaredTy ?: valueTy
         if (ty !is SemaType.Struct || !Tuples.isTupleName(ty.name)) {
             diagnostics.error(

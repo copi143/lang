@@ -36,7 +36,7 @@ object ConversionClassify {
 
     private fun bitsOf(ty: SemaType): Bits? = when (ty) {
         is SemaType.Bits -> Bits(ty.width, ty.arith == NumArith.Unsigned, ty.arith == NumArith.Float, false)
-        SemaType.Char -> Bits(32, false, false, true)
+        SemaType.Char -> Bits(32, unsigned = false, isFloat = false, isChar = true)
         else -> null
     }
 

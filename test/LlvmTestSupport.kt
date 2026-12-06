@@ -3,6 +3,7 @@ package lumos
 import lumos.entry.Compiler
 import lumos.shared.emit.LlvmJit
 import lumos.shared.fs.TempDirs
+import lumos.shared.target.Arch
 import org.lwjgl.llvm.LLVMCore
 import org.lwjgl.llvm.LLVMLinker
 import java.nio.file.Path
@@ -92,24 +93,24 @@ internal object LlvmTestSupport {
 
     /** 目标架构的 qemu 用户态模拟器名;缺席返回 null(调用方 assumeTrue 跳过)。
      *  thumbv7m 是裸机目标,没有用户态模拟——系统级运行见 [bareMetalRun]。 */
-    fun qemuFor(arch: lumos.shared.target.Arch): String? {
+    fun qemuFor(arch: Arch): String? {
         val name = when (arch) {
-            lumos.shared.target.Arch.Amd64 -> "qemu-x86_64"
-            lumos.shared.target.Arch.Arm64 -> "qemu-aarch64"
-            lumos.shared.target.Arch.Ia32 -> "qemu-i386"
-            lumos.shared.target.Arch.Thumbv7m -> return null
+            Arch.Amd64 -> "qemu-x86_64"
+            Arch.Arm64 -> "qemu-aarch64"
+            Arch.Ia32 -> "qemu-i386"
+            Arch.Thumbv7m -> return null
         }
         return if (commandExists(name)) name else null
     }
 
     /** 动态链接目标的装载器/sysroot(Debian 交叉包布局;-L 前缀);null = 宿主根直接可见。 */
-    private fun qemuSysroot(arch: lumos.shared.target.Arch): String? = when (arch) {
-        lumos.shared.target.Arch.Arm64 -> "/usr/aarch64-linux-gnu"
-        lumos.shared.target.Arch.Amd64 -> "/usr/x86_64-linux-gnu"
+    private fun qemuSysroot(arch: Arch): String? = when (arch) {
+        Arch.Arm64 -> "/usr/aarch64-linux-gnu"
+        Arch.Amd64 -> "/usr/x86_64-linux-gnu"
         // ia32:Debian 多架构包(libc6-dev-i386)把 32 位 libc 放在宿主根
         // (/lib32、/usr/lib/i386-linux-gnu),qemu-i386 直接可见,无需前缀。
-        lumos.shared.target.Arch.Ia32 -> null
-        lumos.shared.target.Arch.Thumbv7m -> null
+        Arch.Ia32 -> null
+        Arch.Thumbv7m -> null
     }
 
     /**
@@ -148,9 +149,9 @@ internal object LlvmTestSupport {
     }
 
     /** qemu-system(-M [machine])是否可用(裸机端到端的前提)。 */
-    fun qemuSystemFor(arch: lumos.shared.target.Arch): String? {
+    fun qemuSystemFor(arch: Arch): String? {
         val name = when (arch) {
-            lumos.shared.target.Arch.Thumbv7m -> "qemu-system-arm"
+            Arch.Thumbv7m -> "qemu-system-arm"
             else -> return null
         }
         return if (commandExists(name)) name else null

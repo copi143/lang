@@ -94,10 +94,9 @@ class ArbitraryWidthTest : LumosTest() {
 
     @Test
     fun boundaries() {
-        // i1/u1 拒(bool 域);f31 拒(浮点仍限 32/64);>65536 位拒(位宽域上限)。
-        this run "act main -> i32 { val x: i1 = 1 ; return 0 }" compile "宽度须在"
-        this run "act main -> i32 { val x: f31 = 1.0 ; return 0 }" compile "浮点宽度须在"
-        this run "act main -> i32 { val x: i65537 = 1 ; return 0 }" compile "宽度须在"
+        this run "act main -> i32 { val x: i1 = 1 ; return 0 }" compile "有符号整数 宽度须在"
+        this run "act main -> i32 { val x: f31 = 1.0 ; return 0 }" compile "浮点 宽度须在"
+        this run "act main -> i32 { val x: i65537 = 1 ; return 0 }" compile "有符号整数 宽度须在"
     }
 
     @Test

@@ -1,9 +1,9 @@
 package lumos.low
 
 import lumos.ast.low.*
-import lumos.builtin.BuiltinFuncs
 import lumos.shared.emit.LlvmModule
 import lumos.shared.emit.LlvmPred
+import lumos.shared.target.Arch
 import org.lwjgl.llvm.LLVMCore
 import java.nio.file.Path
 
@@ -679,7 +679,7 @@ class LowToLlvm(
          */
         private fun emitSyscall(inst: LowSyscall): Long {
             // 保险丝:Check(syscallCall)按目标架构点名拒绝,到此处即编译器事故。
-            check(target.arch == lumos.shared.target.Arch.Amd64 && m.triple.startsWith("x86_64")) {
+            check(target.arch == Arch.Amd64 && m.triple.startsWith("x86_64")) {
                 "syscall 内建当前只支持 amd64 目标(本模块目标: ${m.triple})"
             }
             val argRegs = listOf("{rdi}", "{rsi}", "{rdx}", "{r10}", "{r8}", "{r9}")

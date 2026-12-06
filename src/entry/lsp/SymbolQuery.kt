@@ -1,16 +1,19 @@
 package lumos.entry.lsp
 
-import lumos.builtin.BuiltinTypes
 import lumos.ast.*
-import lumos.standard.ast.*
+import lumos.builtin.BuiltinTypes
+import lumos.entry.Compiler
+import lumos.sema.TypeDisplay
+import lumos.shared.QuotedNames
 import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.Severity
 import lumos.shared.diag.Span
 import lumos.shared.fs.FileSystem
 import lumos.shared.fs.InMemoryFileSystem
-import lumos.sema.TypeDisplay
-import lumos.shared.QuotedNames
-import lumos.entry.Compiler
+import lumos.standard.ast.NameExpr
+import lumos.standard.ast.NameLValue
+import lumos.standard.ast.NewExpr
+import lumos.standard.ast.ResultExpr
 
 /**
  * 符号查询(textDocument/hover 与 textDocument/definition)。
@@ -28,7 +31,13 @@ object SymbolQuery {
     data class NameRef(val line: Int, val col: Int, val text: String, val symbol: Symbol?)
 
     /** 悬停文档:结构化块序列(类型签名 + 所有权决策;块集见 [Doc])。 */
-    fun hoverDocs(text: String, fileName: String, line: Int, colU16: Int, fs: FileSystem = InMemoryFileSystem()): List<Doc>? {
+    fun hoverDocs(
+        text: String,
+        fileName: String,
+        line: Int,
+        colU16: Int,
+        fs: FileSystem = InMemoryFileSystem()
+    ): List<Doc>? {
         val ref = refAt(text, fileName, line, colU16, fs) ?: return null
         val sym = ref.symbol ?: return null
         val blocks = mutableListOf<Doc>(Doc.Code("lumos", TypeDisplay.symbol(sym)))
@@ -41,15 +50,15 @@ object SymbolQuery {
         hoverDocs(text, fileName, line, colU16, fs)?.let(::render)
 
     /** 所有权决策块(仅函数局部绑定;核心管线失败或无记录时 null)。 */
-    private fun ownershipBlocks(text: String, fileName: String, sym: lumos.ast.Symbol, fs: FileSystem): List<Doc>? {
-        if (sym !is lumos.ast.LocalSymbol && sym !is lumos.ast.ParamSymbol) return null
+    private fun ownershipBlocks(text: String, fileName: String, sym: Symbol, fs: FileSystem): List<Doc>? {
+        if (sym !is LocalSymbol && sym !is ParamSymbol) return null
         val program = try {
             Compiler().lowerToCore(text, fileName, fs)
         } catch (_: Exception) {
             return null
         }
         val entries = program.ownershipDecisions
-            .filter { it.name == (sym as? lumos.ast.LocalSymbol)?.name ?: (sym as? lumos.ast.ParamSymbol)?.name }
+            .filter { it.name == ((sym as? LocalSymbol)?.name ?: (sym as? ParamSymbol)?.name) }
         if (entries.isEmpty()) return null
         return listOf(
             Doc.KV("所有权", "决策链如下"),
@@ -58,7 +67,13 @@ object SymbolQuery {
     }
 
     /** 声明位置(声明文件路径 + 1 基 span);null = 光标不在名字上或符号无位置。 */
-    fun definition(text: String, fileName: String, line: Int, colU16: Int, fs: FileSystem = InMemoryFileSystem()): Pair<String, Span>? {
+    fun definition(
+        text: String,
+        fileName: String,
+        line: Int,
+        colU16: Int,
+        fs: FileSystem = InMemoryFileSystem()
+    ): Pair<String, Span>? {
         val ref = refAt(text, fileName, line, colU16, fs) ?: return null
         val sym = ref.symbol ?: return null
         val span = sym.declSpan
@@ -68,7 +83,13 @@ object SymbolQuery {
 
     // ---------- 命中查找 ----------
 
-    internal fun refAt(text: String, fileName: String, line0: Int, colU16: Int, fs: FileSystem = InMemoryFileSystem()): NameRef? {
+    internal fun refAt(
+        text: String,
+        fileName: String,
+        line0: Int,
+        colU16: Int,
+        fs: FileSystem = InMemoryFileSystem()
+    ): NameRef? {
         val refs = collect(text, fileName, fs) ?: return null
         val lines = text.split('\n')
         val lineText = lines.getOrNull(line0) ?: return null

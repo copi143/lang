@@ -1,5 +1,8 @@
 package lumos.entry
 
+import lumos.ast.ContractIdentity
+import lumos.ast.FunSymbol
+import lumos.ast.SemaType
 import lumos.ast.core.CoreProgram
 import lumos.core.lowering.CoreToLow
 import lumos.core.pipeline.CoreForm
@@ -13,16 +16,17 @@ import lumos.shared.diag.*
 import lumos.shared.fs.FileSystem
 import lumos.shared.fs.RealFileSystem
 import lumos.shared.fs.TempDirs
+import lumos.shared.target.Target
 import lumos.standard.ast.Program
 import lumos.standard.lowering.CoreEval
 import lumos.standard.lowering.Desugar
 import lumos.standard.parse.GlobalRootLoader
 import lumos.standard.parse.Load
 import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
-import kotlin.io.path.writeText
 
 /** LLVM 是唯一的编译后端；源码先经过 Check、声明级 Layout，再进入 Core AST。 */
 class Compiler(
@@ -32,18 +36,18 @@ class Compiler(
     /** clang 优化级别(-O0..-O3;默认 0,作用于用户 IR 与 rt.o 缓存键)。 */
     val optLevel: Int = 0,
     /** 编译目标(--arch/清单 arch 键;默认宿主,产物与历史行为一致)。 */
-    val target: lumos.shared.target.Target = lumos.shared.target.Target.host(),
+    val target: Target = Target.host(),
 ) {
     internal class PreparedCore(
         val program: Program,
         val flat: Set<String>,
         val flatVariants: Set<String>,
         /** 契约实现名录(身份 → 归属类型 → 实现);单态化的身份分派解析表。 */
-        val impls: Map<lumos.ast.ContractIdentity, Map<lumos.ast.SemaType, lumos.ast.FunSymbol>>,
+        val impls: Map<ContractIdentity, Map<SemaType, FunSymbol>>,
         /** 泛型约束需求集(函数名 → 约束参数 → 契约身份需求)。 */
-        val genericConstraints: Map<String, Map<String, Set<lumos.ast.ContractIdentity>>>,
+        val genericConstraints: Map<String, Map<String, Set<ContractIdentity>>>,
         /** 具体类型的能力集；单态化后重新校验泛型约束。 */
-        val capabilitySets: Map<lumos.ast.SemaType, Set<lumos.ast.ContractIdentity>>,
+        val capabilitySets: Map<SemaType, Set<ContractIdentity>>,
     )
 
     /** 最近一次 prepareCore 收集到的警告（CLI 打印用；LSP 自行读取 DiagnosticBag）。 */
@@ -253,8 +257,7 @@ class Compiler(
         val low = CoreToLow(arch = target.arch).lower(lowerToCore(src, name, mergePrelude = false))
         LowCheck(low).check()
         // skipSimpleRuntime:简易运行时由用户模块提供,避免重复定义。
-        return LowToLlvm(low, skipSimpleRuntime = true, jitContext = jitContext, target = target)
-            .emitRawModule()
+        return LowToLlvm(low, skipSimpleRuntime = true, jitContext = jitContext, target = target).emitRawModule()
     }
 
     /** 内置运行时 .lm 资源列表，按依赖顺序排列(prelude 直连内建走主管线,不在此列)。 */
@@ -351,6 +354,7 @@ class Compiler(
             val irText = LowToLlvm(low, target = target).emitObject(userObj, optLevel)
             // keep 保留的是用户模块 IR 文本(与对象内容一致;.lm 内置运行时在对象侧)。
             keep?.let { fs.openOrCreateFile(it)?.asFile?.writeText(irText) ?: throw IOException("无法写入 $it") }
+            // 列表合并链 ≤3 项;更长的命令用 mutableListOf += 增量构造。
             val objs = listOf(userObj.toString()) +
                 cachedBuiltinObjects().map { it.toString() } +
                 cachedRtObjects().map { it.toString() }
@@ -366,30 +370,35 @@ class Compiler(
                     }
                     return p
                 }
+
                 val vectorsS = extract("thumbv7m_vectors.S", "thumbv7m_vectors.S")
                 val ldScript = extract("thumbv7m.ld", "thumbv7m.ld")
                 val vectorsObj = tmpDir.resolve("thumbv7m_vectors.o")
-                val asm = ProcessBuilder(
-                    listOf("arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-c",
-                        "-o", vectorsObj.toString(), vectorsS.toString()),
-                ).redirectErrorStream(true).start()
+                val asmCmd = listOf(
+                    "arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-c",
+                    "-o", vectorsObj.toString(), vectorsS.toString(),
+                )
+                val asm = ProcessBuilder(asmCmd).redirectErrorStream(true).start()
                 val asmOut = asm.inputStream.readBytes().decodeToString()
                 if (asm.waitFor() != 0) error("arm-none-eabi-gcc 汇编启动文件失败:\n$asmOut")
-                val proc = ProcessBuilder(
-                    listOf(
-                        "arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-nostdlib",
-                        "-Wl,--gc-sections",
-                        "-T", ldScript.toString(), "-o", output.toString(),
-                    ) + objs + listOf(vectorsObj.toString(), "-lgcc"),
-                ).inheritIO().start()
+                val cmd = mutableListOf(
+                    "arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-nostdlib",
+                    "-Wl,--gc-sections",
+                    "-T", ldScript.toString(), "-o", output.toString(),
+                )
+                cmd += objs
+                cmd += vectorsObj.toString()
+                cmd += "-lgcc"
+                val proc = ProcessBuilder(cmd).inheritIO().start()
                 val code = proc.waitFor()
                 if (code != 0) error("arm-none-eabi-gcc 链接(裸机)失败 (exit $code)")
                 return
             }
-            val proc = ProcessBuilder(
-                listOf("clang", "-O$optLevel") + clangTargetArgs + listOf("-o", output.toString()) + objs,
-            )
-                .inheritIO().start()
+            val cmd = mutableListOf("clang", "-O$optLevel")
+            cmd += clangTargetArgs
+            cmd += listOf("-o", output.toString())
+            cmd += objs
+            val proc = ProcessBuilder(cmd).inheritIO().start()
             val code = proc.waitFor()
             if (code != 0) error("clang 链接失败 (exit $code)")
         } finally {
@@ -406,8 +415,8 @@ class Compiler(
         val bareMetal = target.arch.bareMetal
         val rt = lumos.shared.emit.RtSources
         // 键纳入全部影响产物的入量:内容 + 优化级别 + 目标 + baremetal 标志 + baremetal 附加参数。
-        val keyMaterial = "${rt.contentMaterial(bareMetal)}\u0000-O$optLevel$cacheTargetTag" +
-            (if (bareMetal) "\u0000baremetal:cortex-m3-sections" else "")
+        val keyMaterial =
+            "${rt.contentMaterial(bareMetal)}\u0000-O$optLevel$cacheTargetTag" + (if (bareMetal) "\u0000baremetal:cortex-m3-sections" else "")
         val hash = sha256(keyMaterial)
         val cacheRoot = cacheDir("rt")
         val objNames = rt.objNamesFor(bareMetal)
@@ -418,27 +427,32 @@ class Compiler(
             rt.writeTo(tmpDir, bareMetal)
             for ((i, name) in rt.cSourcesFor(bareMetal).withIndex()) {
                 // -DNDEBUG:vendored TU 的 assert 退出依赖面(__assert_fail 属 libc)。
-                val proc = ProcessBuilder(
+                val cmd = mutableListOf(
+                    "clang", "-std=c11", "-O$optLevel", "-Wno-override-module", "-DNDEBUG",
+                    "-I", tmpDir.toString(),
+                )
+                cmd += clangTargetArgs
+                cmd += if (bareMetal) {
+                    // 函数与数据双分段:--gc-sections 才能把未被引用的
+                    // lm_fmt_f64→Ryu 大查表(POW10_SPLIT 系,~100KB)整链裁掉,
+                    // 否则 F103 的 64K FLASH 装不下。
                     listOf(
-                        "clang", "-std=c11", "-O$optLevel", "-Wno-override-module", "-DNDEBUG",
-                        "-I", tmpDir.toString(),
-                    ) + clangTargetArgs + (if (bareMetal) listOf(
-                        // 函数与数据双分段:--gc-sections 才能把未被引用的
-                        // lm_fmt_f64→Ryu 大查表(POW10_SPLIT 系,~100KB)整链裁掉,
-                        // 否则 F103 的 64K FLASH 装不下。
                         "-mcpu=cortex-m3", "-ffreestanding",
                         "-ffunction-sections", "-fdata-sections",
                         "-I", tmpDir.resolve("shim").toString(),
-                    ) else emptyList()) +
-                        rt.extraFlags(name, bareMetal) +
-                        listOf("-c", "-o", tmpDir.resolve(objNames[i]).toString(), tmpDir.resolve(name).toString()),
-                ).redirectErrorStream(true).start()
+                    )
+                } else {
+                    emptyList()
+                }
+                cmd += rt.extraFlags(name, bareMetal)
+                cmd += listOf("-c", "-o", tmpDir.resolve(objNames[i]).toString(), tmpDir.resolve(name).toString())
+                val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
                 val out = proc.inputStream.readBytes().decodeToString()
                 check(proc.waitFor() == 0) { "clang $name failed:\n$out" }
             }
             try {
                 Files.move(tmpDir, dir)
-            } catch (_: java.nio.file.FileAlreadyExistsException) {
+            } catch (_: FileAlreadyExistsException) {
                 // 并发 miss 的输家:赢家的目录完整可用(rename 原子)。
             }
             return objNames.map { dir.resolve(it) }

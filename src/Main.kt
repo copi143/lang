@@ -4,6 +4,7 @@ import lumos.entry.Compiler
 import lumos.entry.Manifest
 import lumos.shared.diag.CompileError
 import lumos.shared.diag.LintSettings
+import lumos.shared.target.Target
 import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.io.path.writeText
@@ -80,8 +81,8 @@ private fun runManifest(manifestFile: Path, build: Boolean) {
         val out = outDir.resolve(outName)
         // 清单 arch 键(装载时已登记校验);缺省宿主。
         val target = manifest.arch?.let {
-            lumos.shared.target.Target.byKey(it) ?: error("清单 arch 登记校验被绕过(编译器事故): $it")
-        } ?: lumos.shared.target.Target.host()
+            Target.byKey(it) ?: error("清单 arch 登记校验被绕过(编译器事故): $it")
+        } ?: Target.host()
         val compiler = Compiler(target = target)
         compiler.compileToBinary(manifest.src, out, manifest = manifest)
         for (w in compiler.warnings) System.err.println(w)
@@ -104,7 +105,7 @@ private data class Args(
     val lint: LintSettings = LintSettings(),
     val verify: Boolean = true,
     val optLevel: Int = 0,
-    val target: lumos.shared.target.Target = lumos.shared.target.Target.host(),
+    val target: Target = Target.host(),
 ) {
     companion object {
         fun parse(args: Array<String>): Args? {
@@ -113,7 +114,7 @@ private data class Args(
             var lint = LintSettings()
             var verify = true
             var optLevel = 0
-            var target = lumos.shared.target.Target.host()
+            var target = Target.host()
             val rest = mutableListOf<String>()
             var i = 0
             while (i < args.size) {
@@ -123,8 +124,8 @@ private data class Args(
                     args[i] == "--arch" -> {
                         if (i + 1 >= args.size) return null
                         val key = args[++i]
-                        target = lumos.shared.target.Target.byKey(key) ?: run {
-                            System.err.println(lumos.shared.target.Target.unregisteredMessage(key))
+                        target = Target.byKey(key) ?: run {
+                            System.err.println(Target.unregisteredMessage(key))
                             return null
                         }
                     }

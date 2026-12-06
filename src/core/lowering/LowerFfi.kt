@@ -1,28 +1,10 @@
 package lumos.core.lowering
 
 import lumos.ast.SemaType
-import lumos.ast.core.CoreDerefExpr
-import lumos.ast.core.CoreDerefLValue
-import lumos.ast.core.CoreFieldLValue
-import lumos.ast.core.CoreIndexLValue
-import lumos.ast.core.CoreLValue
-import lumos.ast.core.CoreNameLValue
-import lumos.ast.core.CoreNewExpr
-import lumos.ast.low.LowCast
-import lumos.ast.low.LowCastKind
-import lumos.ast.low.LowConstInt
-import lumos.ast.low.LowGep
-import lumos.ast.low.LowI1
-import lumos.ast.low.LowI8
-import lumos.ast.low.LowI32
-import lumos.ast.low.LowI64
-import lumos.ast.low.LowF64
-import lumos.ast.low.LowLoad
-import lumos.ast.low.LowStore
-import lumos.ast.low.LowType
-import lumos.ast.low.LowValue
-import lumos.low.FfiSigPlan
+import lumos.ast.core.*
+import lumos.ast.low.*
 import lumos.low.FfiChunk
+import lumos.low.FfiSigPlan
 
 /**
  * ffi struct 值模型:值为指向 C 布局内存的指针——
@@ -44,15 +26,16 @@ internal fun CoreToLow.FunctionLowering.lowerFfiNew(expr: CoreNewExpr): LV {
         val v = lowerExpr(arg)
         val fp = builder.temp(LowType.Ptr(structTy.fields[i]))
         builder.emit(LowGep(fp, slot, listOf(LowConstInt(i.toLong(), LowI32))))
-        when {
+        when (arg.type) {
             // 字段为嵌套 ffi struct:值即指针,逐字节复制进内联槽。
-            arg.type is SemaType.FfiStruct -> copyFfiBytes(structTy.fields[i] as LowType.Struct, v.value, fp)
+            is SemaType.FfiStruct -> copyFfiBytes(structTy.fields[i] as LowType.Struct, v.value, fp)
             // bool 字段按 i8 落槽(与字段写路径 storeFfiField 同款截断)。
-            arg.type == SemaType.Bool -> {
+            SemaType.Bool -> {
                 val b = builder.temp(LowI8)
                 builder.emit(LowCast(b, v.value, LowI8, LowCastKind.Trunc))
                 builder.emit(LowStore(fp, b))
             }
+
             else -> builder.emit(LowStore(fp, v.value))
         }
         if (v.owned && isObj(arg.type)) release(v.value, ctx.lowTypeOf(arg.type))
@@ -69,15 +52,17 @@ internal fun CoreToLow.FunctionLowering.lowerFfiField(
 ): LV {
     val fp = builder.temp(LowType.Ptr(structTy.fields[index]))
     builder.emit(LowGep(fp, base, listOf(LowConstInt(index.toLong(), LowI32))))
-    return when {
-        sema is SemaType.FfiStruct -> LV(fp, false)
-        sema == SemaType.Bool -> {
+    return when (sema) {
+        is SemaType.FfiStruct -> LV(fp, false)
+
+        SemaType.Bool -> {
             val raw = builder.temp(LowI8)
             builder.emit(LowLoad(raw, fp, LowI8))
             val w = builder.temp(LowI32)
             builder.emit(LowCast(w, raw, LowI32, LowCastKind.ZExt))
             LV(w, false)
         }
+
         else -> {
             val raw = builder.temp(structTy.fields[index])
             builder.emit(LowLoad(raw, fp, structTy.fields[index]))
@@ -96,13 +81,15 @@ internal fun CoreToLow.FunctionLowering.storeFfiField(
 ) {
     val fp = builder.temp(LowType.Ptr(structTy.fields[index]))
     builder.emit(LowGep(fp, base, listOf(LowConstInt(index.toLong(), LowI32))))
-    when {
-        sema is SemaType.FfiStruct -> copyFfiBytes(structTy.fields[index] as LowType.Struct, value, fp)
-        sema == SemaType.Bool -> {
+    when (sema) {
+        is SemaType.FfiStruct -> copyFfiBytes(structTy.fields[index] as LowType.Struct, value, fp)
+
+        SemaType.Bool -> {
             val b = builder.temp(LowI8)
             builder.emit(LowCast(b, value, LowI8, LowCastKind.Trunc))
             builder.emit(LowStore(fp, b))
         }
+
         else -> builder.emit(LowStore(fp, value))
     }
 }
@@ -134,12 +121,14 @@ internal fun CoreToLow.FunctionLowering.materializeFfiView(name: String, record:
                 val subView = materializeFfiView(sema.name, sub)
                 copyFfiBytes(viewTy.fields[i] as LowType.Struct, subView, fp)
             }
+
             sema is SemaType.FfiStruct -> {
                 // 内联 C 字节:整块拷贝。
                 val srcTy = ctx.ffiStructTypes.getValue(sema.name)
                 val sp = recordFieldAddrAs(record, partA.offset, srcTy)
                 copyFfiBytes(srcTy, sp, fp)
             }
+
             sema == SemaType.Bool -> {
                 val sp = recordFieldAddrAs(record, partA.offset, LowI32)
                 val raw = builder.temp(LowI32)
@@ -148,6 +137,7 @@ internal fun CoreToLow.FunctionLowering.materializeFfiView(name: String, record:
                 builder.emit(LowCast(b, raw, LowI8, LowCastKind.Trunc))
                 builder.emit(LowStore(fp, b))
             }
+
             else -> {
                 val srcTy = ctx.lowTypeOf(sema)
                 val sp = recordFieldAddrAs(record, partA.offset, srcTy)
@@ -181,11 +171,13 @@ internal fun CoreToLow.FunctionLowering.materializeStructFromView(name: String, 
                 val subRecord = materializeStructFromView(sema.name, fp)
                 callRt(null, "rt_set_slot_obj", listOf(obj, LowConstInt(partA.unit.toLong(), LowI32), subRecord))
             }
+
             sema is SemaType.FfiStruct -> {
                 val srcTy = ctx.ffiStructTypes.getValue(sema.name)
                 val dp = recordFieldAddrAs(obj, partA.offset, srcTy)
                 copyFfiBytes(srcTy, fp, dp)
             }
+
             sema == SemaType.Bool -> {
                 val raw = builder.temp(LowI8)
                 builder.emit(LowLoad(raw, fp, LowI8))
@@ -194,6 +186,7 @@ internal fun CoreToLow.FunctionLowering.materializeStructFromView(name: String, 
                 val dp = recordFieldAddrAs(obj, partA.offset, LowI32)
                 builder.emit(LowStore(dp, w))
             }
+
             else -> {
                 val srcTy = ctx.lowTypeOf(sema)
                 val sv = builder.temp(srcTy)
@@ -217,38 +210,43 @@ internal fun CoreToLow.FunctionLowering.lvalueSemaType(lv: CoreLValue): SemaType
             else -> null
         }
     }
+
     is CoreDerefLValue -> (lv.expr.type as? SemaType.Mut)?.elem
     is CoreIndexLValue -> null
 }
 
 /** ffi struct 接收者的基址:绑定=槽内指针;解引用=Addr 值重解释;嵌套字段=GEP。 */
-internal fun CoreToLow.FunctionLowering.ffiReceiverAddr(lv: CoreLValue, structTy: LowType.Struct): LowValue = when (lv) {
-    is CoreDerefLValue -> {
-        val raw = lowerExpr(lv.expr).value
-        val typed = builder.temp(LowType.Ptr(structTy))
-        builder.emit(LowCast(typed, raw, LowType.Ptr(structTy), LowCastKind.BitCast))
-        typed
-    }
-    is CoreFieldLValue -> {
-        val recvSema = lvalueSemaType(lv) ?: error("CoreToLow: ffi 字段接收者缺类型")
-        val recvStructTy = when (recvSema) {
-            is SemaType.FfiStruct -> ctx.ffiStructTypes.getValue(recvSema.name)
-            else -> error("CoreToLow: ffi 字段接收者不是 ffi struct")
+internal fun CoreToLow.FunctionLowering.ffiReceiverAddr(lv: CoreLValue, structTy: LowType.Struct): LowValue =
+    when (lv) {
+        is CoreDerefLValue -> {
+            val raw = lowerExpr(lv.expr).value
+            val typed = builder.temp(LowType.Ptr(structTy))
+            builder.emit(LowCast(typed, raw, LowType.Ptr(structTy), LowCastKind.BitCast))
+            typed
         }
-        val index = ctx.ffiStructDecls.getValue(recvSema.name).fields.indexOfFirst { it.name == lv.field }
-        val base = ffiReceiverAddr(lv.receiver, recvStructTy)
-        val fp = builder.temp(LowType.Ptr(recvStructTy.fields[index]))
-        builder.emit(LowGep(fp, base, listOf(LowConstInt(index.toLong(), LowI32))))
-        fp
+
+        is CoreFieldLValue -> {
+            val recvSema = lvalueSemaType(lv) ?: error("CoreToLow: ffi 字段接收者缺类型")
+            val recvStructTy = when (recvSema) {
+                is SemaType.FfiStruct -> ctx.ffiStructTypes.getValue(recvSema.name)
+                else -> error("CoreToLow: ffi 字段接收者不是 ffi struct")
+            }
+            val index = ctx.ffiStructDecls.getValue(recvSema.name).fields.indexOfFirst { it.name == lv.field }
+            val base = ffiReceiverAddr(lv.receiver, recvStructTy)
+            val fp = builder.temp(LowType.Ptr(recvStructTy.fields[index]))
+            builder.emit(LowGep(fp, base, listOf(LowConstInt(index.toLong(), LowI32))))
+            fp
+        }
+
+        is CoreNameLValue -> {
+            val slot = slots.getValue(lv.bindingSlot())
+            val ptr = builder.temp(LowType.Ptr(structTy))
+            builder.emit(LowLoad(ptr, slot, LowType.Ptr(structTy)))
+            ptr
+        }
+
+        else -> error("CoreToLow: ffi 字段接收者形态不支持")
     }
-    is CoreNameLValue -> {
-        val slot = slots.getValue(lv.bindingSlot())
-        val ptr = builder.temp(LowType.Ptr(structTy))
-        builder.emit(LowLoad(ptr, slot, LowType.Ptr(structTy)))
-        ptr
-    }
-    else -> error("CoreToLow: ffi 字段接收者形态不支持")
-}
 
 /** ffi 调用实参展开:标量直传;聚合按块装填或 byval;sret 先备结果内存。
  *  返回 (展开实参, sret 结果缓冲)。 */
@@ -287,7 +285,7 @@ internal fun CoreToLow.FunctionLowering.expandFfiArgs(
 
 /** 从聚合内存按 SysV 块装载寄存器值。 */
 /**
- * 动态界视图 [[N]T] 的 Low 表示:{addr, len} 胖值(界是运行期元数据;
+ * 动态界视图 `[[N]T]` 的 Low 表示:{addr, len} 胖值(界是运行期元数据;
  * 静态界保持瘦指针,无稳定 ABI,编译器对可折叠界可自由瘦身)。
  * 内存往返模式与 Result 聚合相同:alloca 存聚合,字段按 GEP 读写。
  */
@@ -382,6 +380,7 @@ internal fun lowTypeBytes(ty: LowType): Int = when (ty) {
         }
         cursor
     }
+
     is LowType.Ptr -> 8
     else -> error("CoreToLow: 无字节大小的类型 $ty")
 }
@@ -393,6 +392,7 @@ private fun lowTypeShape(ty: LowType): Pair<Int, Int> = when (ty) {
         while (a < b && a < 8) a *= 2
         b to a
     }
+
     is LowType.Float -> ty.width / 8 to ty.width / 8
     is LowType.Struct -> lowTypeBytes(ty) to 8 // 聚合对齐简化为 8(成员为标量/指针时正确)
     is LowType.Ptr -> 8 to 8

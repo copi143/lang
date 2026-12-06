@@ -576,7 +576,7 @@ internal class RegionFactsFlow(private val model: RegionModel) :
             }
 
             is CoreMatchExpr -> {
-                var s = flowExpr(expr.scrutinee, f)
+                val s = flowExpr(expr.scrutinee, f)
                 var acc: RegionModel.Facts? = null
                 for (arm in expr.arms) {
                     val gf = arm.guard?.let { flowExpr(it, s) } ?: s
