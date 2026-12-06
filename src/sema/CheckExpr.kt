@@ -74,6 +74,21 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
             }
         }
         is BuiltinPathExpr -> {
+            // 清单根(%%manifest.arch/env):登记事实的编译期字符串——与
+            // %%logic.* 同机制直译字面量,def 域由此拿到目标事实。
+            // %%manifest 不做自动导入:仅此两字段,其余点名。
+            if (expr.segments.firstOrNull() == "manifest") {
+                val v = manifestFieldValue(expr.segments)
+                if (v == null) {
+                    diagnostics.error(
+                        Category.Name, expr.span,
+                        "%%manifest 仅提供 arch 与 env 两个字段:${expr.segments.joinToString(".")}",
+                    )
+                    return SemaType.Error
+                }
+                expr.replacement = StringLit(v, expr.span)
+                return expr(expr.replacement!!, allowImmediate, expected)
+            }
             // 调用位由 [call] 拦截重写;值位分派:内建常量(%%logic.*)直译
             // 字面量(与裸名 true/false 的 ConstSymbol 引用同构,shadow 后
             // 路径恒指真身);prelude 直连函数(@runtime(%%path))是普通 Lumos

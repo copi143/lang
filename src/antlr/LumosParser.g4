@@ -65,8 +65,15 @@ constDecl: PUB? (annotation nl?)* FFI? VAL NAME (COLON type)? ASSIGN expr;
 // `@env(t: T, ...)` 携带 env 绑定参数(隐式可变参数声明);其余注解带参由 Check 点名。
 annotation: AT NAME (LPAREN annotationArg (COMMA annotationArg)* RPAREN)?;
 // @env 的绑定参数(name: Type)、@runtime 的路径绑定参数(%%path)、@mem 的级别名(裸名)、
-// @section 的段名(字符串字面量)与命名参数(name = value)。
-annotationArg: envBind | namedArg | PP qualifiedName | STRING | NAME;
+// @section 的段名(字符串字面量)、@when 的条件表达式与命名参数(name = value)。
+annotationArg: envBind | namedArg | PP qualifiedName | STRING | NAME | whenCond;
+// @when 条件:清单根路径(%%manifest.arch/env)与字符串字面量的等值比较,
+// &&/|| 组合。判据封闭于登记事实——裸名在构建器点名(不做自动导入,
+// 须写完整路径);清单根之外的字段在 Check 点名。
+whenCond: whenAnd (OROR whenAnd)*;
+whenAnd: whenCmp (AND whenCmp)*;
+whenCmp: whenAtom (EQ | NE) whenAtom | LPAREN whenCond RPAREN;
+whenAtom: PP qualifiedName | STRING | NAME;
 // 命名参数:`sealed = true`;值取字符串字面量或裸名(true/false 等)。
 namedArg: NAME ASSIGN (STRING | NAME);
 envBind: NAME COLON type;

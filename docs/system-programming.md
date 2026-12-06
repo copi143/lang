@@ -84,6 +84,41 @@ env  = "none"           # 无 OS(裸机):无 OS 即无 runtime,不带 + 段
   -Wl,--gc-sections`，rt 与生成代码全程零 libc 依赖（未引用的
   `lm_fmt_f64`→Ryu 链由逐函数分段裁掉，其 malloc 引用随之消失）。
 
+### 2.1 条件编译：`%%manifest` 路径与 `@when`
+
+**当前状态：已实现。** 登记事实（arch/env）作为编译期已知量向源码开放：
+
+- **`%%manifest.*` 路径**：清单根路径，值位直译为编译期字符串（与
+  `%%logic.*` 同机制）。仅两个字段——`%%manifest.arch`（登记键，如
+  `"amd64"`）与 `%%manifest.env`（声明形态，如 `"linux+syscall"`、
+  `"none"`）。**不做自动导入**：裸名（如裸写 `arch`）点名拒绝，必须写
+  完整路径；根之外的字段（更深路径、未提供字段）点名拒绝。def 域直接
+  消费——`def word_bits() -> i32 { return if %%manifest.arch == "ia32" { 32 } else { 64 } }`。
+- **`@when(条件)`**：声明级条件编译，单声明与声明组（`@when(条件) { … }`，
+  与 `@section` 组形态同构，块头条件并入块内每个声明）两种形态。条件是
+  清单根路径与字符串字面量的等值比较（`==`/`!=`），`&&`/`||` 组合，
+  可括号分组——判据封闭于登记事实，条件之外的表达式形态不合法。
+  **剪枝在 Check 入口**：目标在编译期固定，未选中的分支整体剪除，不参与
+  后续任何检查——分支内「目标不存在的形态」不产生诊断（无 FPU 目标的
+  f64 路径、无 libc 环境的 libc 专属代码等照常书写）。多个 `@when`
+  （块头 + 声明级叠加）取与。v1 块内收 fun/act/ffi/顶层 val（与能力域
+  块同面），struct 等类型声明级门控随后。
+
+```lumos
+// 同名双变体:按目标剪枝取一,另一变体完全不存在
+@when(%%manifest.arch == "thumbv7m")
+act uart_isr() { ... }
+
+@when(%%manifest.arch != "thumbv7m")
+act uart_isr() { ... }
+
+// 组:裸机与 syscall 通道共用的 freestanding 面
+@when(%%manifest.env == "none" || %%manifest.env == "linux+syscall") {
+    fun ring_put(b: u8) { ... }
+    val ring_cap: u64 = 256
+}
+```
+
 ## 3. 环境原语契约
 
 ### 3.1 原语清单

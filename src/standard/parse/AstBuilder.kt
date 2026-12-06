@@ -188,16 +188,49 @@ class AstBuilder {
         return annotations(before) to annotations(after)
     }
 
+    /** @when 条件表达式 → 判据树;字符串解引失败按空串落位(Check 的比较
+     *  语义不变,非法转义在 @section 等通道已有同款宽限)。 */
+    private fun whenCond(ctx: LumosParser.WhenCondContext): WhenCond {
+        val parts = ctx.whenAnd().map { whenAnd(it) }
+        return if (parts.size == 1) parts.single() else WhenOr(parts, span(ctx))
+    }
+
+    private fun whenAnd(ctx: LumosParser.WhenAndContext): WhenCond {
+        val parts = ctx.whenCmp().map { whenCmp(it) }
+        return if (parts.size == 1) parts.single() else WhenAnd(parts, span(ctx))
+    }
+
+    private fun whenCmp(ctx: LumosParser.WhenCmpContext): WhenCond {
+        // 括号分组:括号里是完整条件(与/或/比较),直接作为本比较位。
+        if (ctx.LPAREN() != null) return whenCond(ctx.whenCond())
+        val op = ctx.EQ() ?: ctx.NE()
+        return WhenCmp(
+            whenAtom(ctx.whenAtom(0)),
+            op?.symbol?.type == LumosParser.NE,
+            whenAtom(ctx.whenAtom(1)),
+            span(ctx),
+        )
+    }
+
+    private fun whenAtom(ctx: LumosParser.WhenAtomContext): WhenAtom = when {
+        ctx.PP() != null -> WhenPath(ctx.qualifiedName().NAME().map { it.text }, span(ctx))
+        ctx.STRING() != null -> WhenStr(unquote(ctx.STRING().text) ?: "", span(ctx))
+        else -> WhenBare(ctx.NAME().text, span(ctx))
+    }
+
     private fun annotations(list: List<LumosParser.AnnotationContext>): List<Modifier> =
         list.map { a ->
-            // 注解参数五形:@env 的绑定(name: Type)、@runtime 的路径绑定(%%path)、
-            // @mem 的级别名(裸名)、@section 的段名(字符串字面量)、命名参数(name = value)。
+            // 注解参数六形:@env 的绑定(name: Type)、@runtime 的路径绑定(%%path)、
+            // @mem 的级别名(裸名)、@section 的段名(字符串字面量)、@when 的条件
+            // 表达式、命名参数(name = value)。
             val pathArg = a.annotationArg().firstOrNull { it.PP() != null }?.qualifiedName()?.NAME()?.map { it.text }
             val memArg = a.annotationArg().firstOrNull {
-                it.PP() == null && it.envBind() == null && it.STRING() == null && it.namedArg() == null
+                it.PP() == null && it.envBind() == null && it.STRING() == null && it.namedArg() == null &&
+                    it.whenCond() == null
             }?.NAME()?.text
             // 字符串参数的解引/转义失败(未知转义)按 null 落位,Check 点名段名缺失。
             val strArg = a.annotationArg().firstOrNull { it.STRING() != null }?.let { unquote(it.STRING().text) }
+            val whenC = a.annotationArg().firstOrNull { it.whenCond() != null }?.let { whenCond(it.whenCond()) }
             val named = a.annotationArg().mapNotNull { it.namedArg() }.map { na ->
                 NamedArg(
                     na.NAME(0).text,
@@ -211,6 +244,7 @@ class AstBuilder {
                 runtimePath = pathArg,
                 memMode = memArg,
                 stringArg = strArg,
+                whenCond = whenC,
                 namedArgs = named,
                 span = span(a),
             )

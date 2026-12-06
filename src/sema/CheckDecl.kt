@@ -738,7 +738,7 @@ private fun sectionConstTypeOk(t: SemaType): Boolean = when {
 internal fun Check.validateConstModifiers(decl: DefConstDecl) {
     val sections = decl.modifiers.filter { it.name == "section" }
     val symbols = decl.modifiers.filter { it.name == "symbol" }
-    decl.modifiers.filter { it.name != "section" && it.name != "symbol" }.forEach {
+    decl.modifiers.filter { it.name != "section" && it.name != "symbol" && it.name != "when" }.forEach {
         diagnostics.error(Category.Syntax, it.span, "未知的常量修饰 @${it.name}(顶层 val 支持 @section/@symbol)")
     }
     if (sections.size > 1) {
@@ -850,10 +850,10 @@ internal fun Check.checkSealedSections(program: Program) {
 
 /** 校验声明 / lambda 的前缀修饰：未知报错，`inline` 记录策略但暂未实现，给出警告。 */
 internal fun Check.validateAnnotations(annotations: List<Modifier>) {
-    // 块形式对注解逐一裁决:能力域与 @mem 支持块(语义即批量并入);
+    // 块形式对注解逐一裁决:能力域、@mem 与 @when 支持块(语义即批量并入);
     // 其余注解来自块头(origin 非 null)时点名拒绝——块语法对所有注解开放,
     // 块适配性由各注解的校验负责。
-    val blockCapable = capabilityDomains + "mem"
+    val blockCapable = capabilityDomains + "mem" + "when"
     for (a in annotations) {
         if (a.origin != null && a.name !in blockCapable) {
             diagnostics.error(Category.Syntax, a.span, "注解 @${a.name} 不支持块形式(请标注在单个声明上)")
@@ -868,6 +868,13 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
             )
 
             "runtime" -> {}
+            // @when(条件):条件编译(§2);剪枝在 check() 入口,这里只查参数形态。
+            "when" -> if (a.whenCond == null) {
+                diagnostics.error(
+                    Category.Syntax, a.span,
+                    "@when 需要一个条件表达式(判据:%%manifest.arch/env 与字符串字面量的比较)",
+                )
+            }
             // @symbol("c_name"):ffi 外部符号名覆盖;合法性校验在 validateSymbolAnnotation。
             "symbol" -> {}
             // 能力域注解:语义校验在 validateFfiDomain/validateFunDomain。

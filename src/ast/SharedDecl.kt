@@ -61,6 +61,8 @@ data class Modifier(
     val memMode: String? = null,
     /** `@section(".seg")` 的字符串参数(已去引号);其余注解恒 null。 */
     val stringArg: String? = null,
+    /** `@when(条件)` 的条件表达式;其余注解恒 null。 */
+    val whenCond: WhenCond? = null,
     /** 命名参数(`sealed = true`);无名参注解恒空。 */
     val namedArgs: List<NamedArg> = emptyList(),
     /** 来源:null = 声明级注解;非 null = 能力域块头注解,取块的 span——
@@ -68,6 +70,39 @@ data class Modifier(
     val origin: Span? = null,
     override val span: Span,
 ) : Node
+
+/**
+ * `@when(条件)` 的判据(docs/system-programming.md §2):清单根路径
+ * (%%manifest.arch/env)与字符串字面量的等值比较,`&&`/`||` 组合。
+ * 判据封闭于登记事实——目标在编译期固定,条件在 Check 入口求值,
+ * 未选中的分支整体剪除(不参与后续任何检查,其中诊断不报)。
+ */
+sealed interface WhenCond : Node
+
+/** 比较的两侧原子:清单根路径、字符串字面量,或裸名(Check 点名)。 */
+sealed interface WhenAtom : Node
+
+/** `%%manifest.field` 形态的路径;Check 校验根与字段。 */
+data class WhenPath(val segments: List<String>, override val span: Span) : WhenAtom
+
+/** 裸名(如 `arch`):不做自动导入,Check 点名须写完整路径。 */
+data class WhenBare(val name: String, override val span: Span) : WhenAtom
+
+/** 字符串字面量(已去引号)。 */
+data class WhenStr(val value: String, override val span: Span) : WhenAtom
+
+/** 单比较:两侧原子(路径/字符串),`==` 或 `!=`。 */
+data class WhenCmp(
+    val left: WhenAtom,
+    /** true = `!=`,false = `==`。 */
+    val negated: Boolean,
+    val right: WhenAtom,
+    override val span: Span,
+) : WhenCond
+
+data class WhenAnd(val parts: List<WhenCond>, override val span: Span) : WhenCond
+
+data class WhenOr(val parts: List<WhenCond>, override val span: Span) : WhenCond
 
 /** `@env(t: T)` 的绑定:t 是隐式可变参数名,T 必须是 struct(env 类型→值注册表)。 */
 data class EnvBind(val name: String, val type: TypeAst, override val span: Span) : Node

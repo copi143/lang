@@ -497,6 +497,92 @@ class CrossArchTest : LumosTest() {
         assertEquals(3, code)
     }
 
+    // ---- @when 条件编译 + %%manifest 路径 ----
+
+    @Test
+    fun whenSelectsVariantAndManifestFoldsInDef() {
+        // 同名双变体按目标剪枝取一;def 域经 %%manifest 完整路径拿登记事实
+        // (不做自动导入);%%manifest.env 折叠为编译期字符串。
+        val compiler = Compiler(target = Target.resolve("amd64", "linux+syscall") { }!!)
+        val out = LlvmTestSupport.runWithExitCode(
+            """
+            def desc() -> string = %%manifest.arch + "/" + %%manifest.env
+
+            @when(%%manifest.arch == "thumbv7m")
+            act note() { print("m3") }
+
+            @when(%%manifest.arch != "thumbv7m")
+            act note() { print("hosted") }
+
+            @when(%%manifest.env == "linux+syscall" || %%manifest.env == "none") {
+                act bare() { print("freestanding") }
+            }
+
+            @when(%%manifest.env == "linux+glibc")
+            act libc() { print("libc") }
+
+            act main -> i32 {
+                print(desc())
+                note()
+                bare()
+                return 0
+            }
+            """.trimIndent(),
+            compiler.target,
+        )!!
+        assertEquals("amd64/linux+syscall\nhosted\nfreestanding\n", out.first)
+        assertEquals(0, out.second)
+    }
+
+    @Test
+    fun whenPrunedBranchDiagnosticsExempt() {
+        // 剪枝语义:未选中分支整体不存在——分支内"目标不存在的形态"
+        // (如无 FPU 目标的 f64 运算)不产生任何诊断。
+        val out = LlvmTestSupport.runWithExitCode(
+            """
+            @when(%%manifest.arch == "thumbv7m")
+            fun soft_only() -> f64 { return 1.5 + 2.25 }
+
+            @when(%%manifest.arch != "thumbv7m")
+            fun soft_only() -> f64 { return 3.75 }
+
+            act main -> i32 {
+                print(soft_only())
+                return 0
+            }
+            """.trimIndent(),
+            Target.byKey("amd64")!!,
+        )!!
+        assertEquals("3.75\n", out.first)
+        assertEquals(0, out.second)
+    }
+
+    @Test
+    fun whenConditionVocabularyClosed() {
+        // 判据封闭:裸名点名(不做自动导入),未知清单字段点名。
+        val bare = assertFailsWith<lumos.shared.diag.CompileError> {
+            Compiler().lowerToCore(
+                """
+                @when(arch == "amd64")
+                act main -> i32 { return 0 }
+                """.trimIndent(),
+            )
+        }
+        assertTrue(
+            "须写完整路径 %%manifest" in bare.message!!,
+            "裸名判据应点名完整路径:${bare.message}",
+        )
+        val unknown = assertFailsWith<lumos.shared.diag.CompileError> {
+            Compiler().lowerToCore(
+                """
+                val x = %%manifest.name
+                act main -> i32 { return 0 }
+                """.trimIndent(),
+            )
+        }
+        assertTrue("仅提供 arch 与 env" in unknown.message!!, unknown.message)
+    }
+
     // ---- 清单 harness(与 ManifestTest 同形) ----
 
     private fun loadManifest(text: String): Manifest {

@@ -271,7 +271,14 @@ class Check(
                     Span.none
                 )
             } + p.decls
-        )
+        ).let { seeded ->
+            // @when 剪枝(docs/system-programming.md §2):目标在编译期固定,条件
+            // 在此求值,未选中的分支整体剪除——后续检查与诊断都看不见它(分支内
+            // 代码对目标完全不存在)。多个 @when(块头 + 声明级)取与。
+            seeded.copy(
+                decls = seeded.decls.filter { d -> whenModifiersOf(d).all { evalWhenCond(it.whenCond!!) } },
+            )
+        }
         // 预导入物化:内建符号进函数名录(用户同名声明 = shadow 覆盖,
         // 真内建经 %% 路径恒可达——符号本体在 BuiltinFuncs/BuiltinTree)。
         functions.putAll(lumos.builtin.BuiltinFuncs.symbols)
@@ -759,6 +766,63 @@ class Check(
                 ctx.captures[sym] = cap
                 capturesOf.getOrPut(sym) { mutableListOf() }.add(cap)
             }
+        }
+    }
+
+    // ------------------------------------------------------- @when 条件编译
+
+    /** 声明携带的 @when 条件(块头 + 声明级,语义取与);无则空。 */
+    private fun whenModifiersOf(decl: Decl): List<Modifier> = when (decl) {
+        is FunDecl -> decl.annotations
+        is DefConstDecl -> decl.modifiers
+        else -> emptyList()
+    }.filter { it.name == "when" }
+
+    /** 清单根字段值(登记事实,docs/system-programming.md §2);未知字段 null。
+     *  %%manifest 不做自动导入:仅此两字段,其余(或更深路径)点名。 */
+    internal fun manifestFieldValue(segments: List<String>): String? = when (segments) {
+        listOf("manifest", "arch") -> target.arch.key
+        listOf("manifest", "env") -> target.env.key()
+        else -> null
+    }
+
+    /** 条件求值;非法原子(裸名/未知清单字段)诊断后按真放行——不误剪分支。 */
+    private fun evalWhenCond(cond: WhenCond): Boolean = when (cond) {
+        is WhenAnd -> cond.parts.all { evalWhenCond(it) }
+        is WhenOr -> cond.parts.any { evalWhenCond(it) }
+        is WhenCmp -> {
+            val left = whenAtomValue(cond.left)
+            val right = whenAtomValue(cond.right)
+            if (left == null || right == null) {
+                true
+            } else if (cond.negated) {
+                left != right
+            } else {
+                left == right
+            }
+        }
+    }
+
+    private fun whenAtomValue(atom: WhenAtom): String? = when (atom) {
+        is WhenStr -> atom.value
+        is WhenPath -> {
+            val v = manifestFieldValue(atom.segments)
+            if (v == null) {
+                diagnostics.error(
+                    Category.Syntax, atom.span,
+                    "条件判据的清单根仅提供 %%manifest.arch 与 %%manifest.env:" +
+                        atom.segments.joinToString("."),
+                )
+            }
+            v
+        }
+
+        is WhenBare -> {
+            diagnostics.error(
+                Category.Syntax, atom.span,
+                "条件判据「${atom.name}」须写完整路径 %%manifest.…(不做自动导入;清单根仅 arch/env 两字段)",
+            )
+            null
         }
     }
 
