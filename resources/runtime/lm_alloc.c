@@ -11,12 +11,18 @@
  * 实例，分配器代码零改动——本文件的区获取是唯一的 env 相关面。
  */
 #include "lm_alloc.h"
+#ifndef LM_ALLOC_STATIC_POOL
 #include "lm_platform.h"
+#endif
 #include "tlsf.h"
 
 #include <stdint.h> /* SIZE_MAX */
 
+#ifdef LM_ALLOC_STATIC_POOL
+#define LM_MAX_ARENAS 1   /* 裸机:单个静态池,不需要路由表 */
+#else
 #define LM_MAX_ARENAS 24
+#endif
 #define LM_FIRST_ARENA ((size_t) 1 << 20)      /* 1 MiB */
 #define LM_MAX_ARENA_CHUNK ((size_t) 1 << 28)  /* 256 MiB */
 #define LM_PAGE 4096
@@ -30,6 +36,26 @@ typedef struct {
 static LmArena lm_arenas[LM_MAX_ARENAS];
 static int lm_arena_count;
 
+#ifdef LM_ALLOC_STATIC_POOL
+/* 裸机(thumbv7m):无 MMU、无 mmap——单个静态池喂给同一个 TLSF。
+ * 容量编译期经 LM_ALLOC_STATIC_POOL_BYTES 指定,默认 2 KiB(F1 SRAM 仅几–20K);
+ * 固件按需调大(注意 .bss 静态占内存)。单区语义:池满即 NULL(rt 侧 die("oom"))。 */
+#ifndef LM_ALLOC_STATIC_POOL_BYTES
+#define LM_ALLOC_STATIC_POOL_BYTES (2 * 1024) /* 默认 2 KiB（F1 仅几–20K SRAM）;固件按需调大 */
+#endif
+static unsigned char lm_static_arena[LM_ALLOC_STATIC_POOL_BYTES];
+
+static LmArena *lm_arena_new(size_t min) {
+    (void) min;
+    if (lm_arena_count >= 1) return NULL;
+    LmArena *a = &lm_arenas[0];
+    if (tlsf_pool_init(&a->tlsf, lm_static_arena, sizeof lm_static_arena) == 0) return NULL;
+    a->base = lm_static_arena;
+    a->size = sizeof lm_static_arena;
+    lm_arena_count = 1;
+    return a;
+}
+#else
 /* 开新区:容量按几何步长与请求量取大,页对齐;池初始化失败即放弃该区。 */
 static LmArena *lm_arena_new(size_t min) {
     if (lm_arena_count >= LM_MAX_ARENAS) return NULL;
@@ -54,6 +80,7 @@ static LmArena *lm_arena_new(size_t min) {
     lm_arena_count++;
     return a;
 }
+#endif /* LM_ALLOC_STATIC_POOL */
 
 /* 指针所属区(区间包含);外来指针是上游 bug(free 野指针向来 UB)。 */
 static LmArena *lm_owner(const void *p) {
@@ -75,17 +102,20 @@ void *lm_alloc(size_t size) {
     return tlsf_malloc(&a->tlsf, size);
 }
 
-void *lm_calloc(size_t nmemb, size_t size) {
-    /* 乘法溢出守卫（与 glibc calloc 同语义）：回绕会得到偏小的块，
-       调用方按 nmemb*size 写入即越界。拒绝即返回 NULL（rt 侧 die("oom")）。 */
-    if (size != 0 && nmemb > SIZE_MAX / size) return NULL;
+void *lm_calloc(lm_usize_t nmemb, lm_usize_t size) {
+    /* 宽度域守卫（与 glibc calloc 同语义）：nmemb*size 回绕会得到偏小的块，
+       调用方按 nmemb*size 写入即越界。在 u64 域拒绝超界，再落 size_t 域
+       （32 位目标的 size_t 是 4 字节，截断只发生在乘积本已可表达时）。
+       拒绝即 NULL（rt 侧 die("oom")）。 */
+    if (size != 0 && nmemb > (lm_usize_t) SIZE_MAX / (lm_usize_t) size) return NULL;
+    size_t n = (size_t) nmemb, s = (size_t) size;
     for (int i = 0; i < lm_arena_count; i++) {
-        void *p = tlsf_calloc(&lm_arenas[i].tlsf, nmemb, size);
+        void *p = tlsf_calloc(&lm_arenas[i].tlsf, n, s);
         if (p != NULL) return p;
     }
-    LmArena *a = lm_arena_new(nmemb * size);
+    LmArena *a = lm_arena_new(n * s);
     if (a == NULL) return NULL;
-    return tlsf_calloc(&a->tlsf, nmemb, size);
+    return tlsf_calloc(&a->tlsf, n, s);
 }
 
 void *lm_realloc(void *p, size_t size) {

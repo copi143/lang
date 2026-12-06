@@ -9,9 +9,9 @@ import lumos.ast.low.LowType
 import lumos.core.lowering.CoreToLow
 
 /**
- * ffi SysV ABI(x86-64 System V)分类与展开计划。
+ * ffi ABI 分类与展开计划。三个目标 ABI:
  *
- * 参考规则(以 clang -emit-llvm 实测为准):
+ * **SysV x86-64**(amd64 与,暂时,arm64 复用):
  * - 结构 ≤16 字节:按 8 字节块分类,块内有整型叶子即 INTEGER,否则 SSE;
  * - INTEGER 单块结构 → i(8×结构字节数)({char×5} → i40,{int;char} size 8 → i64);
  * - 多块 → 逐块 i(8×块内叶子末端-块起点)({int,int,int} → (i64,i32));
@@ -19,6 +19,13 @@ import lumos.core.lowering.CoreToLow
  *   于 <2 x float>,寄存器内容一致);
  * - >16 字节 → byval 内存传递;返回 >16 字节 → sret 隐藏指针;
  * - 返回 ≤16 字节:单块裸类型,两块字面结构体 {t0,t1}(rax/rdx、xmm0/xmm1)。
+ *
+ * **i386 cdecl**:所有聚合参数一律 byval(实参在栈上,调用方拷贝);
+ * 返回 ≤4 字节 → eax(iN 裸返回);5–8 字节 → edx:eax(i64);>8 字节 → sret。
+ *
+ * **AAPCS soft(thumbv7m,无 FPU)**:≤4 字节聚合 → rN(Int(size*8) 裸值);
+ * 5–8 字节 → rN:rN+1 偶数对(i64,bit 精确);>8 字节 → byval。
+ * 返回对称:≤4 → r0,5–8 → r0:r1,>8 → sret。64 位标量入 r 对由 LLVM 自行对齐。
  */
 
 /** ffi 八字节分类块。loadAsInt:载荷按 i64 读入再 BitCast 到 lowTy(两 float 同块的 double 形态)。 */
@@ -152,12 +159,103 @@ fun CoreToLow.ffiAggregateSize(sema: SemaType): Int = when (sema) {
     else -> error("FfiAbi: 聚合类型 $sema")
 }
 
+private fun CoreToLow.ffiDynViewArg(param: lumos.ast.core.CoreParam): FfiArgPlan? {
+    val sema = param.type
+    val dynView = sema.viewArray?.dynBound as? DynBound.Ffi
+    return dynView?.let { FfiArgPlan.SCALAR.copy(dynViewBound = it.index) }
+}
+
+private fun CoreToLow.ffiDynViewRet(retSema: SemaType?): FfiRetPlan? {
+    val dynView = retSema?.viewArray?.dynBound as? DynBound.Ffi ?: return null
+    return FfiRetPlan(sret = false, chunks = emptyList(), materializeOf = null, dynViewBound = dynView.index)
+}
+
+private fun CoreToLow.ffiRetNames(retSema: SemaType?): Pair<String?, String?> =
+    (retSema as? SemaType.Struct)?.name to (retSema as? SemaType.FfiStruct)?.name
+
+/** 为 ffi 函数计算展开计划:按目标 ABI 分派。 */
+fun CoreToLow.ffiSigPlanOf(coreFun: CoreFunction): FfiSigPlan = when (arch) {
+    lumos.shared.target.Arch.Ia32 -> ffiSigPlanI386(coreFun)
+    lumos.shared.target.Arch.Thumbv7m -> ffiSigPlanAapcsSoft(coreFun)
+    else -> ffiSigPlanSysV(coreFun)
+}
+
 /**
- * 为 ffi 函数计算 SysV 展开计划:参数逐个分配寄存器(INTEGER 6 个、SSE 8 个),
+ * i386 cdecl:聚合参数一律 byval;标量直传(i64 由后端落 edx:eax 或栈);
+ * 返回 ≤4B → Int(≤32),5–8B → Int(64),>8B → sret。
+ */
+internal fun CoreToLow.ffiSigPlanI386(coreFun: CoreFunction): FfiSigPlan {
+    val args = coreFun.params.map { param ->
+        val sema = param.type
+        ffiDynViewArg(param)?.let { return@map it }
+        if (!isFfiAggregate(sema)) return@map FfiArgPlan.SCALAR
+        FfiArgPlan(byval = true, chunks = emptyList(), viewOf = viewNameOf(sema))
+    }
+    val retSema = coreFun.retType?.takeUnless { it == SemaType.Unit }
+    ffiDynViewRet(retSema)?.let { return FfiSigPlan(args, it) }
+    val ret = when {
+        retSema == null || !isFfiAggregate(retSema) -> FfiRetPlan(
+            sret = false, chunks = emptyList(), materializeOf = null,
+        )
+        else -> {
+            val size = ffiAggregateSize(retSema)
+            val (materializeOf, ffiOf) = ffiRetNames(retSema)
+            when {
+                size <= 4 -> FfiRetPlan(false, listOf(IntChunk(abiIntWidth(size * 8))), materializeOf, ffiOf)
+                size <= 8 -> FfiRetPlan(false, listOf(IntChunk(64)), materializeOf, ffiOf)
+                else -> FfiRetPlan(true, emptyList(), materializeOf, ffiOf)
+            }
+        }
+    }
+    return FfiSigPlan(args, ret)
+}
+
+/**
+ * AAPCS soft(Cortex-M3 无 FPU):≤4B 聚合→Int(8/16/24/32) 单寄存器;
+ * 5–8B→Int(64) 偶数寄存器对(LLVM 负责 rN:rN+1 的 even 对齐);>8B→byval。
+ * 返回对称:≤4 → r0,5–8 → r0:r1(i64),>8 → sret。
+ */
+internal fun CoreToLow.ffiSigPlanAapcsSoft(coreFun: CoreFunction): FfiSigPlan {
+    val args = coreFun.params.map { param ->
+        val sema = param.type
+        ffiDynViewArg(param)?.let { return@map it }
+        if (!isFfiAggregate(sema)) return@map FfiArgPlan.SCALAR
+        val size = ffiAggregateSize(sema)
+        when {
+            size <= 8 -> FfiArgPlan(
+                byval = false,
+                chunks = listOf(IntChunk(size * 8)),
+                viewOf = viewNameOf(sema),
+            )
+            else -> FfiArgPlan(byval = true, chunks = emptyList(), viewOf = viewNameOf(sema))
+        }
+    }
+    val retSema = coreFun.retType?.takeUnless { it == SemaType.Unit }
+    ffiDynViewRet(retSema)?.let { return FfiSigPlan(args, it) }
+    val ret = when {
+        retSema == null || !isFfiAggregate(retSema) -> FfiRetPlan(
+            sret = false, chunks = emptyList(), materializeOf = null,
+        )
+        else -> {
+            val size = ffiAggregateSize(retSema)
+            val (materializeOf, ffiOf) = ffiRetNames(retSema)
+            when {
+                size <= 8 -> FfiRetPlan(false, listOf(IntChunk(size * 8)), materializeOf, ffiOf)
+                else -> FfiRetPlan(true, emptyList(), materializeOf, ffiOf)
+            }
+        }
+    }
+    return FfiSigPlan(args, ret)
+}
+
+private fun IntChunk(bits: Int) = FfiChunk(isInt = true, lowTy = LowType.Int(bits), offset = 0)
+
+/**
+ * x86-64 SysV 展开计划:参数逐个分配寄存器(INTEGER 6 个、SSE 8 个),
  * 放不下的结构整体转 byval;返回 ≤16 字节按块,>16 字节 sret。
  * 非聚合参数保持直传(标量寄存器溢出由 LLVM 后端按 C ABI 落栈)。
  */
-fun CoreToLow.ffiSigPlanOf(coreFun: CoreFunction): FfiSigPlan {
+internal fun CoreToLow.ffiSigPlanSysV(coreFun: CoreFunction): FfiSigPlan {
     var intRegs = 6
     var sseRegs = 8
 

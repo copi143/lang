@@ -48,6 +48,12 @@ object LlvmSupport {
             LLVMTargetAArch64.LLVMInitializeAArch64Target()
             LLVMTargetAArch64.LLVMInitializeAArch64TargetMC()
             LLVMTargetAArch64.LLVMInitializeAArch64AsmPrinter()
+            // 32 位目标:ARM(thumbv7m,裸机 cortex-m3);asm parser 供内联 asm 用。
+            LLVMTargetARM.LLVMInitializeARMTargetInfo()
+            LLVMTargetARM.LLVMInitializeARMTarget()
+            LLVMTargetARM.LLVMInitializeARMTargetMC()
+            LLVMTargetARM.LLVMInitializeARMAsmPrinter()
+            LLVMTargetARM.LLVMInitializeARMAsmParser()
             // 触发一次绑定类初始化，尽早给出可读错误。
             LLVMCore.LLVMGetGlobalContext()
         } catch (e: Throwable) {
@@ -60,7 +66,14 @@ object LlvmSupport {
     }
 }
 
-class LlvmModule(moduleName: String, externalContext: Long = 0L, targetTriple: String? = null) : AutoCloseable {
+class LlvmModule(
+    moduleName: String,
+    externalContext: Long = 0L,
+    targetTriple: String? = null,
+    cpu: String = "",
+    /** 逐函数分段发射(裸机 --gc-sections 裁剪的前提,见 [addFunction])。 */
+    val gcSections: Boolean = false,
+) : AutoCloseable {
     init {
         LlvmSupport.ensureLoaded()
     }
@@ -90,7 +103,7 @@ class LlvmModule(moduleName: String, externalContext: Long = 0L, targetTriple: S
         val machine = LLVMTargetMachine.LLVMCreateTargetMachine(
             target,
             targetTriple,
-            "",
+            cpu,
             "",
             LLVMTargetMachine.LLVMCodeGenLevelNone,
             LLVMTargetMachine.LLVMRelocDefault,
@@ -129,7 +142,16 @@ class LlvmModule(moduleName: String, externalContext: Long = 0L, targetTriple: S
     fun typeFunction(ret: Long, params: List<Long>, vararg: Boolean = false): Long =
         LLVMCore.LLVMFunctionType(ret, buffer(params), vararg)
 
-    fun addFunction(name: String, type: Long): Long = LLVMCore.LLVMAddFunction(module, name, type)
+    /** 逐函数分段:让链接器 --gc-sections 能按函数裁剪。
+     *  否则单文件模式下 prelude 与简易运行时(rt_print_f64→Ryu 100KB 级查表)
+     *  整体落在一个 .text,任何一处被引用即全量进镜像(裸机 64K FLASH 装不下)。
+     *  通道用显式段名(LLVMSetSection),不用 function-sections 函数属性——
+     *  进程内 TargetMachine 与 llc 实测均忽略该属性,只有 clang 命令行旗标生效。 */
+    fun addFunction(name: String, type: Long): Long {
+        val fn = LLVMCore.LLVMAddFunction(module, name, type)
+        if (gcSections) LLVMCore.LLVMSetSection(fn, ".text.$name")
+        return fn
+    }
 
     /** inline asm 值(ATT 方言、有副作用、不可 unwind);裸 syscall 等特权指令的通道。 */
     fun inlineAsm(fnType: Long, asm: String, constraints: String): Long = LLVMCore.LLVMGetInlineAsm(
@@ -423,10 +445,12 @@ class LlvmModule(moduleName: String, externalContext: Long = 0L, targetTriple: S
             else -> LLVMTargetMachine.LLVMCodeGenLevelAggressive
         }
         val machine = LLVMTargetMachine.LLVMCreateTargetMachine(
+            targetOut.get(0), triple, "", "", level,
             // PIC 重定位:链接器默认产 PIE 可执行文件(rt.c 也是 -fPIE 编译),
             // static 模型会在引用 stdout 等全局符号时 R_X86_64_32S 冲突。
-            targetOut.get(0), triple, "", "", level,
-            LLVMTargetMachine.LLVMRelocPIC, LLVMTargetMachine.LLVMCodeModelDefault,
+            // gcSections(裸机):无动态链接器填 GOT,PIC 通道没有着落,用静态。
+            if (gcSections) LLVMTargetMachine.LLVMRelocStatic else LLVMTargetMachine.LLVMRelocPIC,
+            LLVMTargetMachine.LLVMCodeModelDefault,
         )
         try {
             if (optLevel >= 1) {

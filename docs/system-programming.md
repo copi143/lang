@@ -1,6 +1,6 @@
 # 系统级编程：目标环境与编译断言
 
-**当前状态：开发阶段。** `arch` 目标声明（§2，amd64/arm64 子集）、
+**当前状态：开发阶段。** `arch` 目标声明（§2，amd64/arm64/ia32/thumbv7m 子集）、
 `ffi val` 导出常量与 `@section` 段放置（§7.1）、
 `@symbol`/带体 ffi 保留（§7.2）、`syscall` 裸系统调用（§7.3，x86_64）、
 `&f` 函数地址与链接期常量（§7.4）已实现；其余为设计定稿，未实施。
@@ -22,13 +22,20 @@
 ## 2. 目标声明：arch 与 env
 
 **当前状态：部分实现。** `arch` 键已落地：清单 `arch` 与 CLI `--arch`
-声明目标，缺省取宿主；登记表当前收 `amd64`、`arm64` 两项（64 位小端，
-与布局引擎的既有前提一致），未登记的键在清单解析/CLI 解析期点名。
+声明目标，缺省取宿主；登记表当前收 `amd64`、`arm64`（64 位小端）与
+`ia32`、`thumbv7m`（32 位小端，指针 4 字节）四项，未登记的键在清单
+解析/CLI 解析期点名。托管堆引用槽与闭包 env 槽的宽度随目标
+（MIXED 槽与 Obj 头恒 8 字节，见 rt.c）；IR→C 边界的长度参数在
+C 侧钉 64 位（`lm_usize_t`），IR 签名保持目标无关。
 架构无关的 IR 发射（ffi、`@section`、`&f`、中断表）随目标走；架构
 相关内建按目标点名拒绝（`syscall` 见 §7.3）。跨架构二进制经交叉
 工具链链接（`clang --target` + 目标 sysroot，rt.o 与内置运行时按
 目标交叉编译、缓存按目标分槽），运行经 qemu 用户态模拟（测试基建
-`crossRun`，模拟器缺席即跳过）。libc 数据全局（`stdout`）以
+`crossRun`，模拟器缺席即跳过）。`thumbv7m`（Cortex-M3 裸机）经
+内置向量表/启动代码 + STM32F1 布局链接脚本 + `arm-none-eabi-gcc
+-nostdlib -Wl,--gc-sections` 链接（函数逐段发射供链接器裁剪；
+无 libc、输出走 USART1，运行经 qemu-system `stm32vldiscovery`，
+测试基建 `bareMetalRun`）。libc 数据全局（`stdout`）以
 `extern_weak` 声明强制 GOT 间接访问——ELF 上强 external 声明被
 静态推断为 dso_local（复制重定位 ABI 假设），aarch64 PIE 没有
 复制重定位兜底。`env` 键未实施，清单书写即点名拒绝。
@@ -42,7 +49,7 @@ env  = "none"           # 无 OS(裸机):无 OS 即无 runtime,不带 + 段
 ```
 
 - `arch` 决定指针宽度、字节序、`@repr` 布局规则、`usize` 宽度与原子操作宽度。
-  取值集合：`amd64`、`arm64`、`arm32`、`riscv64`、`riscv32`。
+  取值集合：`amd64`、`arm64`、`ia32`、`arm32`、`riscv64`、`riscv32`。
 - `env` 两种形态：单值 `none`（裸机；没有 OS 就没有 runtime），或
   `<os>+<runtime>`。`os` 取值 `linux`、`windows`、`unknown`；`runtime`
   取值 `glibc`、`musl`、`ucrt`、`syscall`、`kernel`。
@@ -53,20 +60,21 @@ env  = "none"           # 无 OS(裸机):无 OS 即无 runtime,不带 + 段
 - 编译器在清单解析阶段拒绝未登记的组合，诊断点名该组合与已登记组合表。
 - 缺省：`arch` 与 `env` 缺省取宿主机，产物与今天的默认行为一致。
 
-组合登记表（设计定稿；编译器当前在 arch 轴登记 `amd64`/`arm64` 两项，
-env 轴未实施）：
+组合登记表（设计定稿；编译器当前在 arch 轴登记 `amd64`/`arm64`/
+`ia32`/`thumbv7m` 四项，env 轴未实施——表内其余组合随 env 轴落地）：
 
 | arch | env | target triple | `lm_*` 提供方 |
 |---|---|---|---|
 | amd64 | linux+glibc | x86_64-unknown-linux-gnu | libc |
 | arm64 | linux+glibc | aarch64-unknown-linux-gnu | libc |
+| ia32 | linux+glibc | i686-linux-gnu | libc |
 | amd64 | linux+musl | x86_64-unknown-linux-musl | musl |
 | amd64 | linux+syscall | x86_64-unknown-linux-gnu，`-nostdlib` | 用户提供 |
 | amd64 | linux+kernel | x86_64-unknown-none | 用户提供（kmalloc 等） |
 | arm64 | linux+kernel | aarch64-unknown-none | 用户提供 |
 | amd64 | unknown+syscall | x86_64-unknown-none，静态 | 用户提供 |
 | amd64 | windows+ucrt | x86_64-pc-windows-msvc | ucrt |
-| arm32 | none | thumbv7em-none-eabihf | 用户提供 |
+| arm32 | none | thumbv7m-none-eabi（Cortex-M3，软浮点） | 用户提供 |
 
 ## 3. 环境原语契约
 
@@ -77,7 +85,15 @@ env 轴未实施）：
 （TLSF），输出/终止经 `lm_write`/`lm_panic`（裸 write + exit_group(134)），
 内存调用 memcpy/memmove/memset/memcmp/strlen 由 `lm_string.c` 自备标准名符号，
 f64 打印经 `lm_fmt_f64`（vendor Ryu `d2exp`，与 glibc `%g` 默认精度逐字节一致，
-20 万随机对拍零误配）；syscall 经裸指令包装（x86_64/aarch64）。rt 运行时对象的
+20 万随机对拍零误配）；syscall 经裸指令包装（x86_64/aarch64；rt 侧
+`lm_platform.h` 另备 i386 的 `int $0x80` 五寄存器形态，mmap 走
+`old_mmap`(90) 单指针形态——i386 的第 6 参寄存器被 PIC 基址与帧指针
+占用）。裸机（`thumbv7m`）的输出/终止原语由编译器内置提供：
+`lm_write`/`lm_putc` 直写 USART1（PA9，115200 8N1，`lm_io_stm32.c`，
+qemu `stm32vldiscovery` 与真板串口字节一致），`lm_panic` 打印后 WFI
+停机；分配器经 `LM_ALLOC_STATIC_POOL` 把链接脚本划定的静态池喂给
+同一个 TLSF（默认 2 KiB，`LM_ALLOC_STATIC_POOL_BYTES` 编译期指定）。
+rt 运行时对象的
 未定义符号仅剩 TU 间互引（lm_*/tlsf_*/d2exp_buffered_n）与步 5 由
 `-Wl,--gc-sections` 裁掉的 Ryu 包装函数 malloc 引用。产物链接面仍带
 libc（crt0 进入），随 `_start` 与 `-nostdlib` 落地脱离。
@@ -91,8 +107,8 @@ libc（crt0 进入），随 `_start` 与 `-nostdlib` 落地脱离。
 | 原语 | 语义 | libc 系 env | syscall / kernel / none |
 |---|---|---|---|
 | `lm_alloc` / `lm_free` | 堆分配与释放 | malloc/free | 用户提供或编译器内建通用实现 |
-| `lm_panic` | `fail` 兜底与运行时内部错误，noreturn | 已由运行时自备：stderr 写 `rt: <msg>` + exit_group(134)（128+SIGABRT 同数值，无 core dump） | 用户提供 |
-| `lm_write` | 标准输出终点 | 已由运行时自备：裸 write 全量循环（短写/EINTR 重试） | 用户提供 |
+| `lm_panic` | `fail` 兜底与运行时内部错误，noreturn | 已由运行时自备：stderr 写 `rt: <msg>` + exit_group(134)（128+SIGABRT 同数值，无 core dump） | thumbv7m 已由运行时自备：打印后 WFI 停机；其余用户提供 |
+| `lm_write` | 标准输出终点 | 已由运行时自备：裸 write 全量循环（短写/EINTR 重试） | thumbv7m 已由运行时自备：USART1 直写；其余用户提供 |
 | `lm_dbgmsg` | 调试输出通道 | stderr | 用户提供（串口、日志缓冲） |
 | memcpy / memset / memmove / memcmp / strlen | 编译器自身生成的内存调用（LLVM 合成按标准名引用） | 已由 `lm_string.c` 自备标准名符号（朴素字节循环，`no_builtin` + `-fno-builtin` 防自递归） | 编译器内建通用实现或用户提供 |
 

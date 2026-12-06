@@ -126,8 +126,8 @@ class CrossArchTest : LumosTest() {
     @Test
     fun unregisteredArchKeyRejected() {
         assertNull(Target.byKey("riscv64"))
-        assertEquals("未登记的 arch「riscv64」;已登记:amd64、arm64", Target.unregisteredMessage("riscv64"))
-        assertEquals(listOf("amd64", "arm64"), Arch.registered)
+        assertEquals("未登记的 arch「riscv64」;已登记:amd64、arm64、ia32、thumbv7m", Target.unregisteredMessage("riscv64"))
+        assertEquals(listOf("amd64", "arm64", "ia32", "thumbv7m"), Arch.registered)
     }
 
     @Test
@@ -256,6 +256,157 @@ class CrossArchTest : LumosTest() {
         )
         assumeTrue(out != null, "需要 qemu-aarch64 用户态模拟")
         assertEquals("1\n1\n", out)
+    }
+
+    // ---- 32 位目标(ia32/thumbv7m) ----
+
+    private val ia32 = Target.byKey("ia32")!!
+    private val thumbv7m = Target.byKey("thumbv7m")!!
+
+    @Test
+    fun ia32TripleAndPointerWidth() {
+        val ir = ir("act main -> i32 { return 0 }", ia32)
+        assertTrue("target triple = \"i686-linux-gnu\"" in ir, "三元组:\n$ir")
+        val layout = ir.lineSequence().first { it.startsWith("target datalayout") }
+        assertTrue("p:32:32" in layout, "ia32 datalayout 指针 32 位:$layout")
+    }
+
+    @Test
+    fun ia32CrossRunViaQemu() {
+        assumeTrue(LlvmTestSupport.qemuFor(Arch.Ia32) != null, "需要 qemu-i386 用户态模拟")
+        val out = LlvmTestSupport.crossRun(
+            """
+            act main -> i32 {
+                print(40 + 2)
+                print("ia32")
+                return 0
+            }
+            """.trimIndent(),
+            ia32,
+        )
+        assumeTrue(out != null, "需要 qemu-i386 用户态模拟")
+        assertEquals("42\nia32\n", out)
+    }
+
+    @Test
+    fun ia32HeapAndI64CaptureViaQemu() {
+        // 32 位指针槽 + i64 捕获槽回归:env 槽是统一 8 字节(i64 store 不得
+        // 溢入邻槽),lm_calloc 的 IR i64 实参经宽度钉死的 C 面接收。
+        assumeTrue(LlvmTestSupport.qemuFor(Arch.Ia32) != null, "需要 qemu-i386 用户态模拟")
+        val out = LlvmTestSupport.crossRun(
+            """
+            fun maker(n: i64) -> fun(i64) -> i64 {
+                val start = n
+                val step = 1000
+                return { x: i64 -> start * step + x }
+            }
+            act main -> i32 {
+                var xs = array(64)
+                xs[63] = 7
+                print(len(xs))
+                print(xs[63])
+                val f = maker(100)
+                print(f(1))
+                val g = maker(-7)
+                print(g(3))
+                return 0
+            }
+            """.trimIndent(),
+            ia32,
+        )
+        assumeTrue(out != null, "需要 qemu-i386 用户态模拟")
+        assertEquals("64\n7\n100001\n-6997\n", out)
+    }
+
+    @Test
+    fun ia32SyscallAllocatorViaQemu() {
+        // i386 系统调用面:int 0x80 五寄存器形态 + old_mmap 单指针形态。
+        assumeTrue(LlvmTestSupport.qemuFor(Arch.Ia32) != null, "需要 qemu-i386 用户态模拟")
+        val out = LlvmTestSupport.crossRun(
+            """
+            act main -> i32 {
+                var s = ""
+                for i in 0..100 {
+                    s = s + "xyz"
+                }
+                print(len(s))
+                val a = array(10000)
+                print(len(a))
+                return 0
+            }
+            """.trimIndent(),
+            ia32,
+        )
+        assumeTrue(out != null, "需要 qemu-i386 用户态模拟")
+        assertEquals("300\n10000\n", out)
+    }
+
+    @Test
+    fun thumbv7mTripleAndBareMetalLayout() {
+        val ir = ir("act main -> i32 { return 0 }", thumbv7m)
+        assertTrue("target triple = \"thumbv7m-none-eabi\"" in ir, "三元组:\n$ir")
+        val layout = ir.lineSequence().first { it.startsWith("target datalayout") }
+        assertTrue("p:32:32" in layout, "thumbv7m datalayout 指针 32 位:$layout")
+    }
+
+    @Test
+    fun thumbv7mEndToEndViaQemuSystem() {
+        // 裸机端到端:向量表/启动代码 + USART1 输出,固件 WFI 停机(无退出码),
+        // 输出按超时收割(qemu-system 或 arm-none-eabi-gcc 缺席即跳过)。
+        val out = LlvmTestSupport.bareMetalRun(
+            """
+            act main -> i32 {
+                print("lumos m3")
+                var a: i64 = 0
+                var b: i64 = 1
+                var i = 0
+                while i < 10 {
+                    print(a)
+                    val t = a + b
+                    a = b
+                    b = t
+                    i = i + 1
+                }
+                return 0
+            }
+            """.trimIndent(),
+            thumbv7m,
+        )
+        assumeTrue(out != null, "需要 qemu-system-arm 与 arm-none-eabi-gcc")
+        val text = out ?: return
+        assertTrue("lumos m3" in text, "USART1 输出:\n$text")
+        assertTrue("\n0\n1\n1\n2\n3\n5\n8\n13\n21\n34\n" in text, "Fibonacci 输出:\n$text")
+    }
+
+    @Test
+    fun thumbv7mHeapAndClosureViaQemuSystem() {
+        // 裸机堆面:LM_ALLOC_STATIC_POOL(2KiB 静态池)喂 TLSF + 闭包 env
+        // 8 字节槽。f64 打印会拖入 Ryu 大查表(64K FLASH 装不下),故不打印。
+        val out = LlvmTestSupport.bareMetalRun(
+            """
+            fun maker(n: i64) -> fun(i64) -> i64 {
+                val start = n
+                val step = 1000
+                return { x: i64 -> start * step + x }
+            }
+            act main -> i32 {
+                var m = array(8)
+                var i = 0
+                while i < 8 {
+                    m[i] = i * i
+                    i = i + 1
+                }
+                print(m[5])
+                val f = maker(100)
+                print(f(1))
+                return 0
+            }
+            """.trimIndent(),
+            thumbv7m,
+        )
+        assumeTrue(out != null, "需要 qemu-system-arm 与 arm-none-eabi-gcc")
+        val text = out ?: return
+        assertTrue("25\n100001\n" in text, "堆与闭包输出:\n$text")
     }
 
     // ---- 清单 harness(与 ManifestTest 同形) ----

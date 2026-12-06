@@ -90,19 +90,26 @@ internal object LlvmTestSupport {
         ProcessBuilder("which", name).redirectErrorStream(true).start().waitFor() == 0
     }.getOrDefault(false)
 
-    /** 目标架构的 qemu 用户态模拟器名;缺席返回 null(调用方 assumeTrue 跳过)。 */
+    /** 目标架构的 qemu 用户态模拟器名;缺席返回 null(调用方 assumeTrue 跳过)。
+     *  thumbv7m 是裸机目标,没有用户态模拟——系统级运行见 [bareMetalRun]。 */
     fun qemuFor(arch: lumos.shared.target.Arch): String? {
         val name = when (arch) {
             lumos.shared.target.Arch.Amd64 -> "qemu-x86_64"
             lumos.shared.target.Arch.Arm64 -> "qemu-aarch64"
+            lumos.shared.target.Arch.Ia32 -> "qemu-i386"
+            lumos.shared.target.Arch.Thumbv7m -> return null
         }
         return if (commandExists(name)) name else null
     }
 
-    /** 动态链接的 aarch64 装载器/sysroot(Debian 交叉包布局;-L 前缀)。 */
-    private fun qemuSysroot(arch: lumos.shared.target.Arch): String = when (arch) {
+    /** 动态链接目标的装载器/sysroot(Debian 交叉包布局;-L 前缀);null = 宿主根直接可见。 */
+    private fun qemuSysroot(arch: lumos.shared.target.Arch): String? = when (arch) {
         lumos.shared.target.Arch.Arm64 -> "/usr/aarch64-linux-gnu"
         lumos.shared.target.Arch.Amd64 -> "/usr/x86_64-linux-gnu"
+        // ia32:Debian 多架构包(libc6-dev-i386)把 32 位 libc 放在宿主根
+        // (/lib32、/usr/lib/i386-linux-gnu),qemu-i386 直接可见,无需前缀。
+        lumos.shared.target.Arch.Ia32 -> null
+        lumos.shared.target.Arch.Thumbv7m -> null
     }
 
     /**
@@ -122,12 +129,53 @@ internal object LlvmTestSupport {
                 listOf(bin.toString())
             } else {
                 val qemu = qemuFor(target.arch) ?: return null
-                listOf(qemu, "-L", qemuSysroot(target.arch), bin.toString())
+                val cmdList = mutableListOf(qemu)
+                qemuSysroot(target.arch)?.let {
+                    cmdList.add("-L")
+                    cmdList.add(it)
+                }
+                cmdList.add(bin.toString())
+                cmdList
             }
             val process = ProcessBuilder(cmd).redirectErrorStream(true).start()
             val out = process.inputStream.readBytes().decodeToString()
             val code = process.waitFor()
             check(code == 0) { "program failed (exit $code,cmd: ${cmd.joinToString(" ")}):\n$out" }
+            return out
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    /** qemu-system(-M [machine])是否可用(裸机端到端的前提)。 */
+    fun qemuSystemFor(arch: lumos.shared.target.Arch): String? {
+        val name = when (arch) {
+            lumos.shared.target.Arch.Thumbv7m -> "qemu-system-arm"
+            else -> return null
+        }
+        return if (commandExists(name)) name else null
+    }
+
+    /**
+     * 裸机端到端(thumbv7m):按目标编译固件,在 qemu-system 的 stm32vldiscovery
+     * (STM32F100,F1 同宗)上运行并收割 USART1 输出。固件从 main 返回后 WFI
+     * 停机、没有进程级退出码,故按超时收割输出再断言内容;模拟器或交叉工具链
+     * (arm-none-eabi-gcc)缺席时返回 null,调用方用 assumeTrue 跳过。
+     */
+    fun bareMetalRun(src: String, target: lumos.shared.target.Target, fileName: String = "test.lm"): String? {
+        if (!commandExists("arm-none-eabi-gcc")) return null
+        val qemu = qemuSystemFor(target.arch) ?: return null
+        val dir = TempDirs.create("baremetal-test-")
+        try {
+            val srcFile = dir.resolve("main.lm")
+            srcFile.toFile().writeText(src)
+            val elf = dir.resolve("out.elf")
+            Compiler(target = target).compileToBinary(srcFile, elf)
+            val process = ProcessBuilder(
+                listOf("timeout", "15", qemu, "-M", "stm32vldiscovery", "-nographic", "-kernel", elf.toString()),
+            ).redirectErrorStream(true).start()
+            val out = process.inputStream.readBytes().decodeToString()
+            process.waitFor()
             return out
         } finally {
             dir.toFile().deleteRecursively()

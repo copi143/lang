@@ -32,7 +32,10 @@ internal fun CoreNameExpr.bindingSlot(): Int =
 internal fun CoreNameLValue.bindingSlot(): Int =
     slotId ?: error("CoreToLow: 写位 $name 未解析绑定身份(SlotResolve 应已跑)")
 
-class CoreToLow {
+class CoreToLow(val arch: lumos.shared.target.Arch = lumos.shared.target.Target.host().arch) {
+    /** 目标指针宽度:引用槽/Addr 槽字节数(托管堆布局唯一随目标变化的量)。 */
+    val ptrBytes: Int = arch.pointerBytes
+
     internal var tempId = 0
     internal var labelId = 0
 
@@ -1497,9 +1500,9 @@ class CoreToLow {
     internal fun arrayElemBytes(elem: SemaType): Int = when (val ty = lowTypeOf(elem)) {
         is LowType.Int -> pow2SlotBytes(ty.width)
         is LowType.Float -> ty.width / 8
-        // Addr 是 8 字节非托管地址槽(中断表等地址数组)。
-        is LowType.Ptr if elem is SemaType.Addr -> 8
-        else -> if (isObjElem(elem)) 8 else error("CoreToLow: 非标量元素 $elem")
+        // Addr/Obj 是指针宽度的槽(目标相关:amd64/arm64=8,ia32/thumbv7m=4)。
+        is LowType.Ptr if elem is SemaType.Addr -> ptrBytes
+        else -> if (isObjElem(elem)) ptrBytes else error("CoreToLow: 非标量元素 $elem")
     }
 
     private fun pow2SlotBytes(width: Int): Int {

@@ -24,7 +24,7 @@ class LowToLlvm(
     /** 编译目标(默认宿主);决定模块三元组与 datalayout,架构相关发射读它。 */
     private val target: lumos.shared.target.Target = lumos.shared.target.Target.host(),
 ) {
-    private val m = LlvmModule("lang_low", jitContext, target.tripleOverride)
+    private val m = LlvmModule("lang_low", jitContext, target.tripleOverride, target.arch.cpu, target.arch.bareMetal)
 
     /** 用户级函数：Low 名 -> (LLVM 函数, LLVM 类型)。 */
     private val llvmFns = mutableMapOf<String, Pair<Long, Long>>()
@@ -767,7 +767,9 @@ class LowToLlvm(
             adaptIntWidth(value(a), typeOf(a), paramTy, "arg")
         }
 
-        /** env 捕获槽：8 字节/槽，按字节偏移寻址。 */
+        /** env 捕获槽:统一 8 字节/槽(与 rt.c MIXED 槽同哲学,与指针宽度无关),
+         *  按字节偏移寻址。i64 捕获在 32 位目标下也占整槽——槽宽取指针宽度
+         *  会让 8 字节 store 溢入邻槽(ia32 实测闭包捕获错值)。 */
         private fun envSlot(env: LowValue, index: Int): Long =
             m.gep(m.i8, value(env), listOf(m.constInt(m.i64, index * 8L)), "env.slot")
 

@@ -221,7 +221,7 @@ class Compiler(
 
     /** 经 Low-level AST 的发射路径：下降 -> LowCheck -> LowToLlvm。 */
     fun emitLlvmViaLow(source: String, fileName: String = "<src>", fs: FileSystem = RealFileSystem()): String {
-        val low = CoreToLow().lower(lowerToCore(source, fileName, fs))
+        val low = CoreToLow(arch = target.arch).lower(lowerToCore(source, fileName, fs))
         LowCheck(low).check()
         return LowToLlvm(low, target = target).emit()
     }
@@ -229,7 +229,7 @@ class Compiler(
     /** 清单模式的 IR 文本发射(用户模块;.lm 内置运行时在对象级链接,文本侧只见 declare)。 */
     fun emitLlvmFromManifest(manifest: Manifest, fs: FileSystem = RealFileSystem()): String {
         val core = lowerToCoreFromManifest(manifest, fs)
-        val low = CoreToLow().lower(core)
+        val low = CoreToLow(arch = target.arch).lower(core)
         LowCheck(low).check()
         return LowToLlvm(low, target = target).emit()
     }
@@ -241,7 +241,7 @@ class Compiler(
         fs: FileSystem = RealFileSystem(),
         jitContext: Long = 0L,
     ): Long {
-        val low = CoreToLow().lower(lowerToCore(source, fileName, fs))
+        val low = CoreToLow(arch = target.arch).lower(lowerToCore(source, fileName, fs))
         LowCheck(low).check()
         return LowToLlvm(low, jitContext = jitContext, target = target).emitRawModule()
     }
@@ -250,7 +250,7 @@ class Compiler(
     internal fun compileLmModule(name: String, jitContext: Long = 0L): Long {
         val src = Compiler::class.java.getResource("/runtime/$name")!!.readText()
         // mergePrelude = false:资源编译不并入 prelude 直连声明(否则 fn_* 双重 define)。
-        val low = CoreToLow().lower(lowerToCore(src, name, mergePrelude = false))
+        val low = CoreToLow(arch = target.arch).lower(lowerToCore(src, name, mergePrelude = false))
         LowCheck(low).check()
         // skipSimpleRuntime:简易运行时由用户模块提供,避免重复定义。
         return LowToLlvm(low, skipSimpleRuntime = true, jitContext = jitContext, target = target)
@@ -282,7 +282,7 @@ class Compiler(
         val obj = cacheRoot.resolve("$hash.o")
         if (Files.exists(obj)) return obj
         // mergePrelude = false:资源编译不并入 prelude 直连声明(否则 fn_* 双重 define)。
-        val low = CoreToLow().lower(lowerToCore(src, name, mergePrelude = false))
+        val low = CoreToLow(arch = target.arch).lower(lowerToCore(src, name, mergePrelude = false))
         LowCheck(low).check()
         // skipSimpleRuntime = true:.lm 不生成简易运行时(由用户模块提供),避免重复定义。
         val tmpDir = Files.createTempDirectory(cacheRoot, "staging-")
@@ -341,7 +341,7 @@ class Compiler(
             }
             lowerToCore(source, sourceFile.toString(), fs)
         }
-        val low = CoreToLow().lower(core)
+        val low = CoreToLow(arch = target.arch).lower(core)
         LowCheck(low).check()
         val tmpDir = TempDirs.create("llvm-")
         try {
@@ -354,6 +354,38 @@ class Compiler(
             val objs = listOf(userObj.toString()) +
                 cachedBuiltinObjects().map { it.toString() } +
                 cachedRtObjects().map { it.toString() }
+            if (target.arch.bareMetal) {
+                // 裸机(thumbv7m,Cortex-M3/F103):无 libc、无入口 crt——提取内置向量表/启动
+                // 与链接脚本,arm-none-eabi-gcc -nostdlib 链接;输出走 USART1(F1)。
+                val bareDir = tmpDir.resolve("baremetal")
+                Files.createDirectories(bareDir)
+                fun extract(res: String, name: String): Path {
+                    val p = bareDir.resolve(name)
+                    Compiler::class.java.getResourceAsStream("/baremetal/arm/$res")!!.use { input ->
+                        p.toFile().outputStream().use { input.copyTo(it) }
+                    }
+                    return p
+                }
+                val vectorsS = extract("thumbv7m_vectors.S", "thumbv7m_vectors.S")
+                val ldScript = extract("thumbv7m.ld", "thumbv7m.ld")
+                val vectorsObj = tmpDir.resolve("thumbv7m_vectors.o")
+                val asm = ProcessBuilder(
+                    listOf("arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-c",
+                        "-o", vectorsObj.toString(), vectorsS.toString()),
+                ).redirectErrorStream(true).start()
+                val asmOut = asm.inputStream.readBytes().decodeToString()
+                if (asm.waitFor() != 0) error("arm-none-eabi-gcc 汇编启动文件失败:\n$asmOut")
+                val proc = ProcessBuilder(
+                    listOf(
+                        "arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-nostdlib",
+                        "-Wl,--gc-sections",
+                        "-T", ldScript.toString(), "-o", output.toString(),
+                    ) + objs + listOf(vectorsObj.toString(), "-lgcc"),
+                ).inheritIO().start()
+                val code = proc.waitFor()
+                if (code != 0) error("arm-none-eabi-gcc 链接(裸机)失败 (exit $code)")
+                return
+            }
             val proc = ProcessBuilder(
                 listOf("clang", "-O$optLevel") + clangTargetArgs + listOf("-o", output.toString()) + objs,
             )
@@ -371,22 +403,34 @@ class Compiler(
      *  暂存目录整体原子 rename 落盘(并发 miss 双写无害,内容寻址同名同物)。
      *  源清单与 MCJIT 共享库通道共用([lumos.shared.emit.RtSources])。 */
     internal fun cachedRtObjects(): List<Path> {
+        val bareMetal = target.arch.bareMetal
         val rt = lumos.shared.emit.RtSources
-        val hash = sha256("${rt.contentMaterial()}\u0000-O$optLevel$cacheTargetTag")
+        // 键纳入全部影响产物的入量:内容 + 优化级别 + 目标 + baremetal 标志 + baremetal 附加参数。
+        val keyMaterial = "${rt.contentMaterial(bareMetal)}\u0000-O$optLevel$cacheTargetTag" +
+            (if (bareMetal) "\u0000baremetal:cortex-m3-sections" else "")
+        val hash = sha256(keyMaterial)
         val cacheRoot = cacheDir("rt")
-        val objNames = rt.objNames
+        val objNames = rt.objNamesFor(bareMetal)
         val dir = cacheRoot.resolve(hash)
         if (objNames.all { Files.exists(dir.resolve(it)) }) return objNames.map { dir.resolve(it) }
         val tmpDir = Files.createTempDirectory(cacheRoot, "staging-")
         try {
-            rt.writeTo(tmpDir)
-            for ((i, name) in rt.cSources.withIndex()) {
+            rt.writeTo(tmpDir, bareMetal)
+            for ((i, name) in rt.cSourcesFor(bareMetal).withIndex()) {
                 // -DNDEBUG:vendored TU 的 assert 退出依赖面(__assert_fail 属 libc)。
                 val proc = ProcessBuilder(
                     listOf(
                         "clang", "-std=c11", "-O$optLevel", "-Wno-override-module", "-DNDEBUG",
                         "-I", tmpDir.toString(),
-                    ) + clangTargetArgs + rt.extraFlags(name) +
+                    ) + clangTargetArgs + (if (bareMetal) listOf(
+                        // 函数与数据双分段:--gc-sections 才能把未被引用的
+                        // lm_fmt_f64→Ryu 大查表(POW10_SPLIT 系,~100KB)整链裁掉,
+                        // 否则 F103 的 64K FLASH 装不下。
+                        "-mcpu=cortex-m3", "-ffreestanding",
+                        "-ffunction-sections", "-fdata-sections",
+                        "-I", tmpDir.resolve("shim").toString(),
+                    ) else emptyList()) +
+                        rt.extraFlags(name, bareMetal) +
                         listOf("-c", "-o", tmpDir.resolve(objNames[i]).toString(), tmpDir.resolve(name).toString()),
                 ).redirectErrorStream(true).start()
                 val out = proc.inputStream.readBytes().decodeToString()

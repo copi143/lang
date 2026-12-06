@@ -6,15 +6,19 @@
 #include "lm_platform.h"
 #include "lm_string.h"
 
-size_t lm_write(int fd, const void *buf, size_t len) {
+lm_usize_t lm_write(int fd, const void *buf, lm_usize_t len) {
     const unsigned char *p = buf;
-    size_t done = 0;
+    lm_usize_t done = 0;
     while (done < len) {
-        long r = lm_sys6(LM_SYS_WRITE, fd, (long) (p + done), (long) (len - done), 0, 0, 0);
+        /* 32 位目标的单次 write 以 size_t 计长：u64 请求分块全量写。 */
+        size_t remain = (len - done > (lm_usize_t) (SIZE_MAX >> 1))
+                            ? (SIZE_MAX >> 1)
+                            : (size_t) (len - done);
+        long r = lm_sys6(LM_SYS_WRITE, fd, (long) (p + done), (long) remain, 0, 0, 0);
         if (r == -4) continue; /* EINTR：重试 */
         if (r < 0) break;      /* 其余错误：返回已写部分 */
         if (r == 0) break;
-        done += (size_t) r;
+        done += (lm_usize_t) r;
     }
     return done;
 }
