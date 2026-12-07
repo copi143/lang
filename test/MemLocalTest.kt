@@ -9,7 +9,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * @mem(local) 的 L2 内存契约：借入产栈。
+ * @mem("local") 的 L2 内存契约：借入产栈。
  * - 正例：契约函数全链零 rt_new_*(编译 IR 断言)——栈化构造 + flat 分派。
  * - 负例：每个违反形态的精确诊断(构造逃逸/数组字面量/闭包/未标注被调/
  *   逃逸装箱未消解/var 对象参数/无法改写的被调)。
@@ -33,7 +33,7 @@ class MemLocalTest : LumosTest() {
             """
             struct Point { x: i32, y: i32 }
             fun getx(p: Point) -> i32 { return p.x }
-            @mem(local)
+            @mem("local")
             fun compute(a: Point, b: Point) -> i32 {
                 val s = Point#{ x: a.x + b.x, y: a.y + b.y }
                 val t = getx(Point#{ x: 1, y: 2 })
@@ -62,7 +62,7 @@ class MemLocalTest : LumosTest() {
             """
             struct Point { x: i32, y: i32 }
             fun dot(a: Point, b: Point) -> i32 { return a.x * b.x + a.y * b.y }
-            @mem(local)
+            @mem("local")
             fun norm(p: Point) -> i32 {
                 val s = Point#{ x: p.x * 2, y: p.y * 2 }
                 return dot(p, s)
@@ -91,7 +91,7 @@ class MemLocalTest : LumosTest() {
         val ir = ir(
             """
             struct Point { x: i32, y: i32 }
-            @mem(local)
+            @mem("local")
             fun sum(p: Point) -> i32 { return p.x + p.y }
             act main -> i32 {
                 print(sum(Point#{ x: 1, y: 2 }))
@@ -106,7 +106,7 @@ class MemLocalTest : LumosTest() {
     fun arrayBuiltinRejected() {
         rejects(
             """
-            @mem(local)
+            @mem("local")
             fun f() -> i32 {
                 val xs = array(2)
                 return xs[0]
@@ -123,7 +123,7 @@ class MemLocalTest : LumosTest() {
         // 本帧调用的 lambda 已由 F1c 栈化(零堆),L2 放行(见 StackLambdaTest)。
         rejects(
             """
-            @mem(local)
+            @mem("local")
             fun f(n: i32) -> fun(i32) -> i32 {
                 return { x: i32 -> x + n }
             }
@@ -141,11 +141,11 @@ class MemLocalTest : LumosTest() {
                 val xs = array(2)
                 return xs[0]
             }
-            @mem(local)
+            @mem("local")
             fun f() -> i32 { return allocs() }
             act main -> i32 { return 0 }
             """,
-            "调用 allocs(未标注 @mem(local),无法证明无堆)",
+            "调用 allocs(未标注 @mem(\"local\"),无法证明无堆)",
         )
     }
 
@@ -157,7 +157,7 @@ class MemLocalTest : LumosTest() {
             struct Point { x: i32, y: i32 }
             struct Box { p: Point }
             fun store(p: Point) -> Box { return Box#{ p: p } }
-            @mem(local)
+            @mem("local")
             fun f() -> i32 {
                 val s = Point#{ x: 1, y: 2 }
                 return store(s).p.x
@@ -175,7 +175,7 @@ class MemLocalTest : LumosTest() {
             """
             struct Point { x: i32, y: i32 }
             struct Box { p: Point }
-            @mem(local)
+            @mem("local")
             fun f(a: Point, b: Point) -> i32 {
                 val s = Point#{ x: a.x, y: b.y }
                 val t = Box#{ p: s }
@@ -192,7 +192,7 @@ class MemLocalTest : LumosTest() {
         rejects(
             """
             struct Box { n: i32 }
-            @mem(local)
+            @mem("local")
             fun bump(rw b: Box) -> i32 { return b.n }
             act main -> i32 { return 0 }
             """,
@@ -205,7 +205,7 @@ class MemLocalTest : LumosTest() {
         assertFailsWith<CompileError> {
             ir(
                 """
-                @mem(strict)
+                @mem("strict")
                 fun f() -> i32 { return 0 }
                 act main -> i32 { return 0 }
                 """

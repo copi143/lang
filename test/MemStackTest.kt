@@ -6,7 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * @mem(stack)（L1：纯栈值函数）的契约：
+ * @mem("stack")（L1：纯栈值函数）的契约：
  * - 签名强制 flat（聚合参数拆标量——任意上下文可调，堆实参由调用侧
  *   读字段传值）；flat 是唯一 ABI 形态（无 Obj 版、不作函数值）。
  * - 函数体内零堆访问零分配（继承 L2 验证）——寄存器/栈封闭。
@@ -28,7 +28,7 @@ class MemStackTest : LumosTest() {
         val ir = ir(
             """
             struct Point { x: i32, y: i32 }
-            @mem(stack)
+            @mem("stack")
             fun dot(a: Point, b: Point) -> i32 { return a.x * b.x + a.y * b.y }
             act main -> i32 {
                 val s = Point#{ x: 1, y: 2 }
@@ -54,7 +54,7 @@ class MemStackTest : LumosTest() {
     fun heapReferenceParamRejected() {
         rejects(
             """
-            @mem(stack)
+            @mem("stack")
             fun f(s: string) -> i32 { return len(s) }
             act main -> i32 { return 0 }
             """,
@@ -67,7 +67,7 @@ class MemStackTest : LumosTest() {
         rejects(
             """
             struct Point { x: i32, y: i32 }
-            @mem(stack)
+            @mem("stack")
             fun mk(x: i32) -> Point { return Point#{ x: x, y: 0 } }
             act main -> i32 { return 0 }
             """,
@@ -80,7 +80,7 @@ class MemStackTest : LumosTest() {
         rejects(
             """
             struct Point { x: i32, y: i32 }
-            @mem(stack)
+            @mem("stack")
             fun getx(p: Point) -> i32 { return p.x }
             act main -> i32 {
                 val g = getx
@@ -95,7 +95,7 @@ class MemStackTest : LumosTest() {
     fun allocatingBodyRejected() {
         rejects(
             """
-            @mem(stack)
+            @mem("stack")
             fun f() -> i32 {
                 val xs = array(2)
                 return xs[0]
@@ -112,7 +112,7 @@ class MemStackTest : LumosTest() {
         rejects(
             """
             struct Box { s: string, n: i32 }
-            @mem(stack)
+            @mem("stack")
             fun f(b: Box) -> i32 { return b.n }
             act main -> i32 { return 0 }
             """,

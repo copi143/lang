@@ -104,6 +104,29 @@ env  = "none"           # 无 OS(裸机):无 OS 即无 runtime,不带 + 段
   （块头 + 声明级叠加）取与。v1 块内收 fun/act/ffi/顶层 val（与能力域
   块同面），struct 等类型声明级门控随后。
 
+**注解实参的统一文法（与调用实参同形）**：括号内是值实参（表达式，
+按序）在前、命名实参（`name = 表达式`）在后——与调用点实参列表同一
+产生式。注解实参在 Check 折常量（字面量、`%%` 路径、拼接、比较、逻辑
+运算）并**就地字面化**，各注解按种类核对（`@section`/`@symbol` 要
+字符串、`@mem` 要字符串、`@when` 要布尔）；`@env(t: T)` 的绑定是形参
+声明不是值，保留独立形态。命名实参的值经预导入常量解析（`sealed =
+true` 的 `true` = `%%logic.true`）。def 调用作为注解实参随按需求值
+引擎落地（[编译管线](pipeline.md) §6 纵切片 2）。
+
+```lumos
+// 动态段名:拼接在 Check 折常量
+@section(".boot" + ".ext", sealed = true) ffi val Magic: u32 = h'12345678
+
+// 级别是字符串实参(迁移自裸名 @mem(local))
+@mem("local") fun read_input() -> []u8 { ... }
+```
+
+**调用点命名实参**：`add(b = 20, a = 22)`——位置实参在前、命名实参在
+后；名字 = 被调函数形参名，绑定后实参表按形参序重写为纯位置形态
+（下降层与 arity 检查零改动）。赋值是语句不是表达式，实参位 NAME 后
+跟 `=` 无歧义地判为命名实参。命名实参后不得跟位置实参；未知/重复
+形参点名。
+
 ```lumos
 // 同名双变体:按目标剪枝取一,另一变体完全不存在
 @when(%%manifest.arch == "thumbv7m")
@@ -192,11 +215,11 @@ TLSF 实例，1 MiB 起 ×4 几何增长，裸 `mmap`/`munmap` 经
 
 ```text
 needs_alloc(program) = ∃ entry ∈ entries：
-    entry 的调用闭包包含不满足 @mem(local) 的函数
+    entry 的调用闭包包含不满足 @mem("local") 的函数
 entries = { main } ∪ { 带体 ffi 导出符号 } ∪ { env 约定的入口 }
 ```
 
-- 闭包内全部函数满足 `@mem(local)` 或更严级别时，该入口贡献零分配需求。
+- 闭包内全部函数满足 `@mem("local")` 或更严级别时，该入口贡献零分配需求。
 - `needs_alloc = false` 时，RC 运行时与 `lm_alloc` 均不进入链接；`@mem`
   检查已保证该闭包内构造不出托管对象。
 - `needs_alloc = true` 时，`lm_alloc` 按 §3 的 env 提供方解析。

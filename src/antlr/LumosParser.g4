@@ -64,18 +64,12 @@ constDecl: PUB? (annotation nl?)* FFI? VAL NAME (COLON type)? ASSIGN expr;
 // 声明修饰:`@inline fun foo(...)`。注解名用 NAME 承载,避免成为全局关键字。
 // `@env(t: T, ...)` 携带 env 绑定参数(隐式可变参数声明);其余注解带参由 Check 点名。
 annotation: AT NAME (LPAREN annotationArg (COMMA annotationArg)* RPAREN)?;
-// @env 的绑定参数(name: Type)、@runtime 的路径绑定参数(%%path)、@mem 的级别名(裸名)、
-// @section 的段名(字符串字面量)、@when 的条件表达式与命名参数(name = value)。
-annotationArg: envBind | namedArg | PP qualifiedName | STRING | NAME | whenCond;
-// @when 条件:清单根路径(%%manifest.arch/env)与字符串字面量的等值比较,
-// &&/|| 组合。判据封闭于登记事实——裸名在构建器点名(不做自动导入,
-// 须写完整路径);清单根之外的字段在 Check 点名。
-whenCond: whenAnd (OROR whenAnd)*;
-whenAnd: whenCmp (AND whenCmp)*;
-whenCmp: whenAtom (EQ | NE) whenAtom | LPAREN whenCond RPAREN;
-whenAtom: PP qualifiedName | STRING | NAME;
-// 命名参数:`sealed = true`;值取字符串字面量或裸名(true/false 等)。
-namedArg: NAME ASSIGN (STRING | NAME);
+// 注解实参与调用实参同文法:值参(表达式,按序)在前、命名参(name = 表达式)
+// 在后。取值在 Check 折常量并按注解的种类核对;@env 的绑定(name: Type)是
+// 形参声明不是值,保留独立形态。
+annotationArg: envBind | NAME ASSIGN expr | expr;
+// 命名参数:`sealed = true`;值是完整表达式(Check 折常量后按种类核对)。
+namedArg: NAME ASSIGN expr;
 envBind: NAME COLON type;
 // 契约:身份集合的命名视图;签名以 Self 接收者(第一参数)标记实现位。
 // 依赖双向可写:A :> B(A 为 B 超集)/ A <: B(子集),推理归一为集合包含。
@@ -341,6 +335,9 @@ arrayLit
     ;
 
 mapEntry: expr COLON expr;
-argList: LPAREN (expr (COMMA expr)*)? RPAREN;
+argList: LPAREN (callArg (COMMA callArg)*)? RPAREN;
+// 调用实参:位置实参(表达式)在前、命名实参(name = 表达式)在后——
+// 赋值是语句不是表达式,实参位 NAME 后跟 = 无歧义地判为命名实参。
+callArg: NAME ASSIGN expr | expr;
 
 nl: NL+;

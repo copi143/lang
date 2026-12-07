@@ -111,6 +111,8 @@ class Check(
      */
     internal val variants = mutableMapOf<String, MutableList<VariantSymbol>>()
     internal val functions = mutableMapOf<String, Symbol>()
+    /** 函数名 → 形参名表(调用点命名实参的绑定依据;注册期回填)。 */
+    internal val funParamNames = mutableMapOf<String, List<String>>()
 
     /** 按名取全局唯一的变体符号;跨类型同名(多值)返回 null——需限定名/按类型解析。 */
     internal fun uniqueVariant(name: String): VariantSymbol? =
@@ -276,7 +278,9 @@ class Check(
             // 在此求值,未选中的分支整体剪除——后续检查与诊断都看不见它(分支内
             // 代码对目标完全不存在)。多个 @when(块头 + 声明级)取与。
             seeded.copy(
-                decls = seeded.decls.filter { d -> whenModifiersOf(d).all { evalWhenCond(it.whenCond!!) } },
+                decls = seeded.decls.filter { d ->
+                    whenModifiersOf(d).all { m -> evalWhenCond(m.values.singleOrNull()) }
+                },
             )
         }
         // 预导入物化:内建符号进函数名录(用户同名声明 = shadow 覆盖,
@@ -292,6 +296,41 @@ class Check(
         BuiltinRegistry.reset(functions.filterValues { it is BuiltinSymbol }.keys + lumos.builtin.BuiltinPrelude.names)
         // as? 的内建错误类型(保留名):注入为普通 variant,走全部既有管道
         // (flat 判定、or/fail/match、Result 下降)。
+        // 注解实参就地字面化:折常量后整表替换,后续消费点(段名/符号名/
+        // sealed 等)与下降层直读字面量。求值失败(已点名)保持原表达式。
+        fun literalize(anns: List<Modifier>) {
+            // 只字面化值语义注解;@runtime 的 %%path 是绑定、@env 是形参
+            // 声明——两者都不是值,路径必须原样保留。
+            val valueAnns = setOf("when", "section", "symbol", "mem")
+            for (m in anns) {
+                if (m.name !in valueAnns) return@literalize
+                m.values = m.values.map { e ->
+                    constEval(e, "注解 @${m.name}")?.let {
+                        when (it) {
+                            is ConstVal.S -> StringLit(it.v, e.span)
+                            is ConstVal.B -> BoolLit(it.v, e.span)
+                            is ConstVal.I -> IntLit(it.v, null, e.span)
+                        }
+                    } ?: e
+                }
+                for (na in m.named) {
+                    constEval(na.value, "注解 @${m.name}")?.let {
+                        when (it) {
+                            is ConstVal.S -> na.value = StringLit(it.v, na.value.span)
+                            is ConstVal.B -> na.value = BoolLit(it.v, na.value.span)
+                            is ConstVal.I -> na.value = IntLit(it.v, null, na.value.span)
+                        }
+                    }
+                }
+            }
+        }
+        for (d in program.decls) {
+            when (d) {
+                is FunDecl -> literalize(d.annotations)
+                is DefConstDecl -> literalize(d.modifiers)
+                else -> {}
+            }
+        }
         registerDecls(program)
         inferConstTypes(program)
         checkDecls(program)
@@ -786,46 +825,108 @@ class Check(
         else -> null
     }
 
-    /** 条件求值;非法原子(裸名/未知清单字段)诊断后按真放行——不误剪分支。 */
-    private fun evalWhenCond(cond: WhenCond): Boolean = when (cond) {
-        is WhenAnd -> cond.parts.all { evalWhenCond(it) }
-        is WhenOr -> cond.parts.any { evalWhenCond(it) }
-        is WhenCmp -> {
-            val left = whenAtomValue(cond.left)
-            val right = whenAtomValue(cond.right)
-            if (left == null || right == null) {
-                true
-            } else if (cond.negated) {
-                left != right
-            } else {
-                left == right
-            }
-        }
+    /** 条件求值;非常量条件诊断后按真放行——不误剪分支。 */
+    private fun evalWhenCond(cond: Expr?): Boolean {
+        if (cond == null) return true // 参数缺失/形态问题:validateAnnotations 点名,剪枝放行
+        val v = constEval(cond, "@when 条件")
+        return (v as? ConstVal.B)?.v ?: true
     }
 
-    private fun whenAtomValue(atom: WhenAtom): String? = when (atom) {
-        is WhenStr -> atom.value
-        is WhenPath -> {
-            val v = manifestFieldValue(atom.segments)
-            if (v == null) {
-                diagnostics.error(
-                    Category.Syntax, atom.span,
-                    "条件判据的清单根仅提供 %%manifest.arch 与 %%manifest.env:" +
-                        atom.segments.joinToString("."),
-                )
+    /**
+     * 注解实参的受限常量求值(standard AST 层):字面量、%% 路径、字符串
+     * 拼接、比较与逻辑运算。def 调用随按需求值引擎落地(docs/pipeline.md §6
+     * 纵切片 2),此处先点名。
+     */
+    internal fun constEval(e: Expr, where: String): ConstVal? = when (e) {
+        is StringLit -> ConstVal.S(e.value)
+        is BoolLit -> ConstVal.B(e.value)
+        is IntLit -> ConstVal.I(e.value)
+        is BuiltinPathExpr -> {
+            val lit = lumos.builtin.BuiltinValues.byPath[e.segments]
+            if (lit != null) {
+                constEval(lit.copy(span = e.span), where)
+            } else {
+                manifestFieldValue(e.segments)?.let { ConstVal.S(it) } ?: run {
+                    diagnostics.error(
+                        Category.Name, e.span,
+                        "$where 的清单根仅提供 %%manifest.arch 与 %%manifest.env:" +
+                            e.segments.joinToString("."),
+                    )
+                    null
+                }
             }
-            v
         }
 
-        is WhenBare -> {
+        is GroupExpr -> constEval(e.inner, where)
+        is BinaryExpr -> constEvalBinary(e, where)
+        is NameExpr -> {
+            // 预导入常量(true/false = %%logic.*):裸名直译——与表达式位
+            // 的常量名录引用同构。其余裸名点名(不做自动导入)。
+            val builtin = lumos.builtin.BuiltinValues.symbols[e.name]
+            if (builtin != null) {
+                constEval(builtin.value, where)
+            } else {
+                diagnostics.error(
+                    Category.Syntax, e.span,
+                    "$where 的判据「${e.name}」须写完整路径 %%manifest.…(不做自动导入;清单根仅 arch/env 两字段)",
+                )
+                null
+            }
+        }
+
+        else -> {
             diagnostics.error(
-                Category.Syntax, atom.span,
-                "条件判据「${atom.name}」须写完整路径 %%manifest.…(不做自动导入;清单根仅 arch/env 两字段)",
+                Category.Unimplemented, e.span,
+                "$where 暂只支持常量表达式(字面量/%% 路径/拼接与比较;def 调用随按需求值引擎落地)",
             )
             null
         }
     }
 
+    private fun constEvalBinary(e: BinaryExpr, where: String): ConstVal? {
+        val l = constEval(e.left, where)
+        val r = constEval(e.right, where)
+        if (l == null || r == null) return null
+        return when (e.op) {
+            BinOp.Add -> when {
+                l is ConstVal.S && r is ConstVal.S -> ConstVal.S(l.v + r.v)
+                l is ConstVal.I && r is ConstVal.I -> ConstVal.I(l.v.add(r.v))
+                else -> typeMismatch(e.span, where)
+            }
+
+            BinOp.Eq -> ConstVal.B(l == r)
+            BinOp.Ne -> ConstVal.B(l != r)
+            BinOp.And -> {
+                val lb = l as? ConstVal.B ?: return typeMismatch(e.span, where)
+                val rb = r as? ConstVal.B ?: return typeMismatch(e.span, where)
+                ConstVal.B(lb.v && rb.v)
+            }
+
+            BinOp.Or -> {
+                val lb = l as? ConstVal.B ?: return typeMismatch(e.span, where)
+                val rb = r as? ConstVal.B ?: return typeMismatch(e.span, where)
+                ConstVal.B(lb.v || rb.v)
+            }
+
+            else -> {
+                diagnostics.error(Category.Unimplemented, e.span, "$where 暂只支持拼接、比较与逻辑运算")
+                null
+            }
+        }
+    }
+
+    private fun typeMismatch(span: Span, where: String): ConstVal? {
+        diagnostics.error(Category.Type, span, "$where 的运算两侧种类不匹配")
+        return null
+    }
+
+}
+
+/** 注解实参的折常量结果(docs/system-programming.md §2.1 的受限求值域)。 */
+internal sealed interface ConstVal {
+    data class S(val v: String) : ConstVal
+    data class B(val v: Boolean) : ConstVal
+    data class I(val v: java.math.BigInteger) : ConstVal
 }
 
 /** lambda 检查上下文(leave/return 的目标与退出类型合并现场)。 */

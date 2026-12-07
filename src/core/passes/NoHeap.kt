@@ -116,7 +116,7 @@ class NoHeap(private val program: CoreProgram) {
                                 } else {
                                     fail(
                                         expr.span,
-                                        "@mem(local):被调 ${callee.name} 无法改写为无堆分配版本" +
+                                        "@mem(\"local\"):被调 ${callee.name} 无法改写为无堆分配版本" +
                                                 "(struct 参数含存储/转发/值语义使用,或含 lambda)",
                                     )
                                 }
@@ -891,7 +891,7 @@ private class RegionEscapeCheck(
         fail: (Span, String) -> Unit,
     ) {
         if (!visited.add(fn.name)) return
-        val at = if (fn.memLocal) "@mem(local):契约函数 ${fn.name} 内" else "@mem(local):被调 ${fn.name} 内"
+        val at = if (fn.memLocal) "@mem(\"local\"):契约函数 ${fn.name} 内" else "@mem(\"local\"):被调 ${fn.name} 内"
 
         // 本函数内被 flat 分派消解的装箱名(flatCallee 调用的栈化名实参)。
         val resolvedBoxes = mutableSetOf<String>()
@@ -991,7 +991,7 @@ private class RegionEscapeCheck(
 
                                     target != null ->
                                         // v1 保守:普通调用要求被调同契约或 flat。
-                                        fail(expr.span, "$at 调用 ${sym.name}(未标注 @mem(local),无法证明无堆)")
+                                        fail(expr.span, "$at 调用 ${sym.name}(未标注 @mem(\"local\"),无法证明无堆)")
 
                                     else -> if (name != null && name in ALLOCATING_BUILTINS) {
                                         fail(expr.span, "$at 内建 $name 产生堆分配")

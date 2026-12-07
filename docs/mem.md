@@ -1,7 +1,7 @@
 # 内存契约与 @mem 分级
 
-**当前状态：部分实现。** `@mem(stack)`（L1）与 `@mem(local)`（L2）已实现并
-由编译期验证（`NoHeap` pass）；`@mem(region)`（L3）与 `@mem(scoped)`（L4）
+**当前状态：部分实现。** `@mem("stack")`（L1）与 `@mem("local")`（L2）已实现并
+由编译期验证（`NoHeap` pass）；`@mem("region")`（L3）与 `@mem("scoped")`（L4）
 为设计定稿未实施。分级体系、验证语义与未实施级别的精确语义由本文定义；
 堆分配/引用计数的运行时形态见 [object-model.md](object-model.md)，
 版本化的种类、触发与契约见 [versioning.md](versioning.md)，栈化与
@@ -16,7 +16,7 @@ flat 版本化的实现见 `src/core/passes/Stackify.kt` 与
 2. **调用传播规则**——被标注函数调用未标注函数时的版本化要求。
 
 能力域（`@normal`/`@rawmem`，效果语义）与 `@mem`（资源语义）正交：
-前者约束可观察效果，后者约束存储来源。`@rawmem @mem(stack)` 是合法
+前者约束可观察效果，后者约束存储来源。`@rawmem @mem("stack")` 是合法
 组合（裸内存操作但全在栈上）。
 
 ## 2. 分级总览
@@ -26,10 +26,10 @@ flat 版本化的实现见 `src/core/passes/Stackify.kt` 与
 
 | 级别 | 注解 | 一句话语义 | 状态 |
 |---|---|---|---|
-| L1 | `@mem(stack)` | 纯栈值函数：参数按值、体内零堆访问零分配 | 已实现 |
-| L2 | `@mem(local)` | 借入产栈：参数可借堆上对象，新产生的内容不上堆 | 已实现 |
-| L3 | `@mem(region)` | 函数域替代栈：大块进入时分配（bump），退出释放 | 部分实现 |
-| L4 | `@mem(scoped)` | 词法所有权域：内部可分配可局部逃逸，禁 RC/GC | 设计定稿 |
+| L1 | `@mem("stack")` | 纯栈值函数：参数按值、体内零堆访问零分配 | 已实现 |
+| L2 | `@mem("local")` | 借入产栈：参数可借堆上对象，新产生的内容不上堆 | 已实现 |
+| L3 | `@mem("region")` | 函数域替代栈：大块进入时分配（bump），退出释放 | 部分实现 |
+| L4 | `@mem("scoped")` | 词法所有权域：内部可分配可局部逃逸，禁 RC/GC | 设计定稿 |
 | L5 | 不标注 | 无限制 | 现状 |
 
 ### 与经典方案的对照
@@ -40,7 +40,7 @@ flat 版本化的实现见 `src/core/passes/Stackify.kt` 与
 | Zig 显式 allocator 传参 | 签名污染——allocator 蛰传整条调用链 | 调用签名不变，版本派生是编译器的事 |
 | C 的 MISRA 静态扫描（查 malloc） | 外置工具、无诊断精度、无版本化 | 语言内契约 + 精确诊断（"被调 g 无法改写为无堆版本：参数被存储"） |
 
-## 3. L1：`@mem(stack)`——纯栈值函数
+## 3. L1：`@mem("stack")`——纯栈值函数
 
 ### 语义
 
@@ -69,7 +69,7 @@ flat 版本化的实现见 `src/core/passes/Stackify.kt` 与
 - 多聚合参数全拆（`dot(a: Point, b: Point)` → `fn_dot$flat(i32×4)`）；
 - 只读常量段（字符串字面量静态 Obj）不在禁止之列——零分配零别名交互。
 
-## 4. L2：`@mem(local)`——借入产栈
+## 4. L2：`@mem("local")`——借入产栈
 
 ### 语义
 
@@ -89,7 +89,7 @@ L_n 函数调用任何函数 g 时，**g 必须存在满足 L_n 约束的版本*
   可改写为 flat 版（签名不变）→ 约束满足，零堆；
 - 改写失败 → 点名：`被调 store 无法改写为无堆分配版本(struct 参数
   含存储/转发/值语义使用,或含 lambda/多 struct 参数)`；
-- v1 保守边界：普通（非 flat）调用要求被调自身也标注 `@mem(local)`
+- v1 保守边界：普通（非 flat）调用要求被调自身也标注 `@mem("local")`
   或已在 flat 计划内——"未标注但整函数无堆"的静默证明通道留给后续。
 
 ### 验证
@@ -106,7 +106,7 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
 `src/core/passes/StackifyLambda.kt`；栈闭包 `[i128 伪头, fn, env, drop]`
 与堆闭包同布局——间接调用零改动，v1 边界：全标量捕获、无非局部退出。
 
-## 5. L3：`@mem(region)`——函数域替代栈（部分实现）
+## 5. L3：`@mem("region")`——函数域替代栈（部分实现）
 
 ### 语义
 
@@ -173,7 +173,7 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
   `test/MemRegionTest.kt` 的 regionFactsTaintLandsOnTheSlotThatWasWritten
   锁这一点。）
 
-## 6. L4：`@mem(scoped)`——词法所有权域（设计定稿，未实施）
+## 6. L4：`@mem("scoped")`——词法所有权域（设计定稿，未实施）
 
 ### 语义
 
@@ -203,18 +203,18 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
 效果）正交组合：
 
 ```lumos
-@rawmem @mem(stack) fun raw_copy(dst: Addr[[4]u8], src: [[4]u8]) -> Unit
+@rawmem @mem("stack") fun raw_copy(dst: Addr[[4]u8], src: [[4]u8]) -> Unit
 // 裸内存操作,但全在栈上——合法组合
 ```
 
-`fun`（无副作用维度）+ `@mem(stack)` 是最常见的底层形态（纯计算 +
+`fun`（无副作用维度）+ `@mem("stack")` 是最常见的底层形态（纯计算 +
 零堆）。
 
 ## 8. 语法与形态
 
 ```lumos
-@mem(local) fun f(p: Point) -> i32 { return p.x }
-@mem(stack) fun dot(a: Point, b: Point) -> i32 { return a.x * b.x }
+@mem("local") fun f(p: Point) -> i32 { return p.x }
+@mem("stack") fun dot(a: Point, b: Point) -> i32 { return a.x * b.x }
 ```
 
 - 注解名：`@mem`，参数是级别名（裸名）；
@@ -231,6 +231,6 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
    （约束驱动版本化）让上层代码不被迫标注。
 3. **裸 malloc/free 直接进语言**（L4 第一版）：暂缓——region API
    优先（构造上消除 free 错误）；裸形态是否提供待 L4 实施时裁决。
-4. **`@mem(local)` 对未标注被调的静默证明**：暂缓——v1 要求被调
+4. **`@mem("local")` 对未标注被调的静默证明**：暂缓——v1 要求被调
    标注或 flat 可改写；静默全程序证明通道（无诊断模式）留待验证
    框架成熟后。

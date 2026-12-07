@@ -188,64 +188,31 @@ class AstBuilder {
         return annotations(before) to annotations(after)
     }
 
-    /** @when 条件表达式 → 判据树;字符串解引失败按空串落位(Check 的比较
-     *  语义不变,非法转义在 @section 等通道已有同款宽限)。 */
-    private fun whenCond(ctx: LumosParser.WhenCondContext): WhenCond {
-        val parts = ctx.whenAnd().map { whenAnd(it) }
-        return if (parts.size == 1) parts.single() else WhenOr(parts, span(ctx))
-    }
-
-    private fun whenAnd(ctx: LumosParser.WhenAndContext): WhenCond {
-        val parts = ctx.whenCmp().map { whenCmp(it) }
-        return if (parts.size == 1) parts.single() else WhenAnd(parts, span(ctx))
-    }
-
-    private fun whenCmp(ctx: LumosParser.WhenCmpContext): WhenCond {
-        // 括号分组:括号里是完整条件(与/或/比较),直接作为本比较位。
-        if (ctx.LPAREN() != null) return whenCond(ctx.whenCond())
-        val op = ctx.EQ() ?: ctx.NE()
-        return WhenCmp(
-            whenAtom(ctx.whenAtom(0)),
-            op?.symbol?.type == LumosParser.NE,
-            whenAtom(ctx.whenAtom(1)),
-            span(ctx),
-        )
-    }
-
-    private fun whenAtom(ctx: LumosParser.WhenAtomContext): WhenAtom = when {
-        ctx.PP() != null -> WhenPath(ctx.qualifiedName().NAME().map { it.text }, span(ctx))
-        ctx.STRING() != null -> WhenStr(unquote(ctx.STRING().text) ?: "", span(ctx))
-        else -> WhenBare(ctx.NAME().text, span(ctx))
-    }
+    /** 调用实参:位置实参(表达式)或命名实参(name = expr → NamedArgExpr 包装)。 */
+    private fun callArg(ctx: LumosParser.CallArgContext): StandardExpr =
+        if (ctx.NAME() != null) {
+            lumos.standard.ast.NamedArgExpr(ctx.NAME().text, expr(ctx.expr()!!), span(ctx))
+        } else {
+            expr(ctx.expr()!!)
+        }
 
     private fun annotations(list: List<LumosParser.AnnotationContext>): List<Modifier> =
         list.map { a ->
-            // 注解参数六形:@env 的绑定(name: Type)、@runtime 的路径绑定(%%path)、
-            // @mem 的级别名(裸名)、@section 的段名(字符串字面量)、@when 的条件
-            // 表达式、命名参数(name = value)。
-            val pathArg = a.annotationArg().firstOrNull { it.PP() != null }?.qualifiedName()?.NAME()?.map { it.text }
-            val memArg = a.annotationArg().firstOrNull {
-                it.PP() == null && it.envBind() == null && it.STRING() == null && it.namedArg() == null &&
-                    it.whenCond() == null
-            }?.NAME()?.text
-            // 字符串参数的解引/转义失败(未知转义)按 null 落位,Check 点名段名缺失。
-            val strArg = a.annotationArg().firstOrNull { it.STRING() != null }?.let { unquote(it.STRING().text) }
-            val whenC = a.annotationArg().firstOrNull { it.whenCond() != null }?.let { whenCond(it.whenCond()) }
-            val named = a.annotationArg().mapNotNull { it.namedArg() }.map { na ->
-                NamedArg(
-                    na.NAME(0).text,
-                    na.STRING()?.let { unquote(it.text) ?: it.text } ?: na.NAME(1).text,
-                    span(na),
-                )
+            // 实参与调用实参同文法:值参(表达式,按序)在前、命名参在后;
+            // @env 的绑定(name: Type)是形参声明,单列。种类核对在 Check
+            // (折常量后按注解核对,见 docs/system-programming.md §2.1)。
+            // 注解上下文里 NAME() 直接子只存在于命名参(位置表达式的 NAME
+            // 嵌在 expr 内),据此区分两族。
+            val values = a.annotationArg().filter { it.envBind() == null && it.NAME() == null }
+                .map { arg -> expr(arg.expr()!!) }
+            val named = a.annotationArg().filter { it.NAME() != null }.map { na ->
+                lumos.standard.ast.NamedArgExpr(na.NAME().text, expr(na.expr()!!), span(na))
             }
             Modifier(
                 name = a.NAME().text,
                 args = a.annotationArg().mapNotNull { it.envBind() }.map { EnvBind(it.NAME().text, type(it.type()), span(it)) },
-                runtimePath = pathArg,
-                memMode = memArg,
-                stringArg = strArg,
-                whenCond = whenC,
-                namedArgs = named,
+                values = values,
+                named = named,
                 span = span(a),
             )
         }
@@ -297,11 +264,11 @@ class AstBuilder {
             }?.toMap() ?: emptyMap(),
             isFfi = isFfi,
             // @runtime 无参 = 协议函数(直译纪律);带 %%path = 路径绑定的普通函数。
-            isRuntime = !isFfi && annotations.any { it.name == "runtime" && it.runtimePath == null },
-            runtimePath = if (isFfi) null else annotations.firstOrNull { it.name == "runtime" }?.runtimePath,
-            memLocal = !isFfi && annotations.any { it.name == "mem" && it.memMode == "local" },
-            memStack = !isFfi && annotations.any { it.name == "mem" && it.memMode == "stack" },
-            memRegion = !isFfi && annotations.any { it.name == "mem" && it.memMode == "region" },
+            isRuntime = !isFfi && annotations.any { it.name == "runtime" && it.values.isEmpty() },
+            runtimePath = if (isFfi) null else annotations.firstOrNull { it.name == "runtime" }?.constPath,
+            memLocal = !isFfi && annotations.any { it.name == "mem" && it.constString == "local" },
+            memStack = !isFfi && annotations.any { it.name == "mem" && it.constString == "stack" },
+            memRegion = !isFfi && annotations.any { it.name == "mem" && it.constString == "region" },
         )
     }
 
@@ -721,7 +688,7 @@ class AstBuilder {
         for (op in ctx.postfixOp()) {
             acc = when {
                 op.NAME() != null -> FieldExpr(acc, op.NAME().text, span(op), span(op.NAME().symbol))
-                op.argList() != null -> CallExpr(acc, op.argList().expr().map { expr(it) }, span(op))
+                op.argList() != null -> CallExpr(acc, op.argList().callArg().map { callArg(it) }, span(op))
                 op.expr() != null -> IndexExpr(acc, expr(op.expr()), span(op))
                 // as Result:failable 调用结果提升为可存储的 Result 聚合
                 // (类型形态转换;与 wrap 旧关键字同语义,IR 层零操作)。

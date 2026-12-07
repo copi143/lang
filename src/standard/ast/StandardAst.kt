@@ -231,6 +231,15 @@ internal fun TupleExpr.args(): List<StandardExpr> = elements.map { it.expr }
 /** 带标签的字段列表。 */
 internal fun TupleExpr.fieldList(): List<TupleFieldExpr> = elements
 
+/** 命名实参(`name = expr`):调用点与注解实参共用;Check 的调用绑定在
+ *  核对后按形参序重写实参表,故下降层只见纯位置实参。注解通道的值在
+ *  Check 折常量后就地替换(值位可写)。 */
+data class NamedArgExpr(
+    val name: String,
+    var value: StandardExpr,
+    override val span: Span,
+) : StandardExpr()
+
 data class CallExpr(
     /** 泛型调用在 Check 重写为裸名字(单态化通道解析);UFCS 合并实参也在此写回。 */
     var callee: StandardExpr,

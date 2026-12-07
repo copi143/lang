@@ -344,6 +344,9 @@ class Desugar(
         functionFrame: CoreFrame.Function,
         lambdaFrame: CoreFrame.Lambda?,
     ): CoreExpr = when (expr) {
+        // 命名实参在 Check 绑定时已重写为位置形态;到达下降即编译器事故。
+        is NamedArgExpr -> error("Desugar: 命名实参未被调用绑定(${expr.name})")
+
         is TupleExpr -> CoreNewExpr(
             expr.typeName ?: error("Desugar: 元组构造缺少合成名"),
             expr.elements.mapIndexed { i, e -> (e.label ?: "v$i") to expr(e.expr, functionFrame, lambdaFrame) },

@@ -29,6 +29,16 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
     val ty = when (expr) {
         is TupleExpr -> tupleExpr(expr, expected)
 
+        // 命名实参:调用绑定(directCall 入口)已重写为位置形态;到达此处
+        // 即目标不接受命名实参(内建/函数值/变体构造)或脱离了实参位。
+        is NamedArgExpr -> {
+            diagnostics.error(
+                Category.Syntax, expr.span,
+                "命名实参只支持直接函数调用(形参名 = 表达式);此处目标按位置传参",
+            )
+            SemaType.Error
+        }
+
         is MutNewExpr -> {
             // 构造是纯分配:fun/act 均可(写入才是效果)。
             // def 是编译期函数——盒是运行时堆对象,编译期求值无堆,点名。

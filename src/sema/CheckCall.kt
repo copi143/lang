@@ -48,6 +48,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
             it.symbol = sym
             it.type = sym.type
         }
+        if (sym is FunSymbol) bindNamedArgs(sym.name, sym, expr)
         return directCall(internal, sym, expr, expr.args, allowImmediate)
     }
     if (direct is BuiltinPathExpr) {
@@ -68,6 +69,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
             it.symbol = sym
             it.type = sym.type
         }
+        if (sym is FunSymbol) bindNamedArgs(sym.name, sym, expr)
         return when (sym) {
             is BuiltinSymbol -> builtinCall(sym.name, expr, expr.args, expected)
             is FunSymbol -> directCall(sym.name, sym, expr, expr.args, allowImmediate)
@@ -110,6 +112,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
                 it.type = sym.type
             }
         }
+        if (sym is FunSymbol) bindNamedArgs(sym.name, sym, expr)
         return when (sym) {
             is BuiltinSymbol -> builtinCall(sym.name, expr, expr.args, expected)
             is VariantSymbol -> variantCall(sym, expr, expr.args)
@@ -662,6 +665,50 @@ internal fun Check.variantCall(sym: VariantSymbol, expr: CallExpr, args: List<St
     return SemaType.Variant(sym.variantTypeName)
 }
 
+/**
+ * 命名实参绑定(docs/system-programming.md §2.1):位置实参在前、命名实参
+ * (name = expr)在后;名字 = 被调函数形参名。绑定后实参表按形参序重写为
+ * 纯位置形态——下降层与既有 arity 检查(数量/缺失)零改动。
+ */
+private fun Check.bindNamedArgs(name: String, sym: FunSymbol, expr: CallExpr) {
+    val named = expr.args.filterIsInstance<lumos.standard.ast.NamedArgExpr>()
+    if (named.isEmpty()) return
+    val firstNamed = expr.args.indexOfFirst { it is lumos.standard.ast.NamedArgExpr }
+    val positional = expr.args.take(firstNamed)
+    // 位置实参不得出现在命名实参之后;同名形参不得重复传参。
+    if (expr.args.drop(firstNamed).any { it !is NamedArgExpr }) {
+        diagnostics.error(Category.Syntax, expr.span, "命名实参后不能跟位置实参:${name}(...)")
+        return
+    }
+    named.groupBy { it.name }.filterValues { it.size > 1 }.forEach { (n, _) ->
+        diagnostics.error(Category.Syntax, expr.span, "形参 $n 重复传参:${name}(...)")
+    }
+    val paramNames = funParamNames[sym.name]
+    if (paramNames == null) {
+        diagnostics.error(
+            Category.Syntax, expr.span,
+            "$name 的形参名不可用,不接受命名实参(内建/协议通道按位置传参)",
+        )
+        return
+    }
+    val bound = named.associateBy { it.name }
+    bound.forEach { (n, arg) ->
+        if (n !in paramNames) {
+            diagnostics.error(
+                Category.Name, arg.span,
+                "$name 没有形参 $n(形参:${paramNames.joinToString(", ")})",
+            )
+        }
+    }
+    if (bound.keys.any { it !in paramNames }) return // 避免未知形参的级联误报
+    // 按形参序重写:位置参依序占位,命名参按名字落位;未提供的形参交给既有
+    // arity 检查(实参少于形参)点名。
+    val slots = linkedMapOf<Int, StandardExpr>()
+    positional.forEachIndexed { i, e -> slots[i] = e }
+    bound.forEach { (n, arg) -> paramNames.indexOf(n).takeIf { it >= 0 }?.let { slots[it] = arg.value } }
+    expr.args = slots.entries.sortedBy { it.key }.map { it.value }
+}
+
 internal fun Check.directCall(
     name: String,
     sym: FunSymbol,
@@ -669,6 +716,7 @@ internal fun Check.directCall(
     args: List<StandardExpr>,
     allowImmediate: Boolean,
 ): SemaType {
+    bindNamedArgs(name, sym, expr)
     val fn = sym.type
     // prelude 直连函数:调用点重写为 Core/Low 内部名(与契约实现的 mangled 同款)。
     sym.coreName?.let { cn ->

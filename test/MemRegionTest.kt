@@ -9,7 +9,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * @mem(region)（L3 内存契约）：函数域替代栈——进入时 bump region、
+ * @mem("region")（L3 内存契约）：函数域替代栈——进入时 bump region、
  * 退出整体释放（释放位置词法确定）。体内一切 rt_alloc 族的堆分配自动
  * 进 region（rt 层 current region 分派，含 rt 内部构造 str_cat/push 等）；
  * region 对象的 rc 是哨兵（release no-op），逃逸即悬垂——NoHeap 编译期
@@ -32,7 +32,7 @@ class MemRegionTest : LumosTest() {
         // 典型闭环:region 内构造数组 → 下标读写 → 求和 → 返回标量。
         val ir = ir(
             """
-            @mem(region)
+            @mem("region")
             fun sumBig(n: i32) -> i32 {
                 var xs = array(n)
                 var i = 0
@@ -59,7 +59,7 @@ class MemRegionTest : LumosTest() {
     fun regionFunctionBehaves() {
         run(
             """
-            @mem(region)
+            @mem("region")
             fun sumBig(n: i32) -> i32 {
                 var xs = array(n)
                 var i = 0
@@ -69,7 +69,7 @@ class MemRegionTest : LumosTest() {
                 while i < n { s = s + xs[i] ; i = i + 1 }
                 return s
             }
-            @mem(region)
+            @mem("region")
             fun concatTag(name: string, n: i32) -> i32 {
                 var s = ""
                 var i = 0
@@ -90,7 +90,7 @@ class MemRegionTest : LumosTest() {
         // 递归每层一个 region(prologue 各自 new/push,退出 pop/free 配对)。
         run(
             """
-            @mem(region)
+            @mem("region")
             fun build(n: i32) -> i32 {
                 var xs = array(n)
                 xs[0] = n
@@ -110,7 +110,7 @@ class MemRegionTest : LumosTest() {
         // region 对象返回 = 悬垂(对象生存期 = 函数域)——返回限标量。
         rejects(
             """
-            @mem(region)
+            @mem("region")
             fun make(n: i32) -> []i32 {
                 return array(n)
             }
@@ -129,7 +129,7 @@ class MemRegionTest : LumosTest() {
         rejects(
             """
             fun take(a: []i32) -> i32 { return a[0] }
-            @mem(region)
+            @mem("region")
             fun f(n: i32) -> i32 {
                 var xs = array(n)
                 xs[0] = n
@@ -150,7 +150,7 @@ class MemRegionTest : LumosTest() {
         // 未写槽——脏内存曾因用例全写满被掩盖(benchmark 驱动的发现)。
         run(
             """
-            @mem(region)
+            @mem("region")
             fun peek(n: i32) -> i32 {
                 var a: []i32 = array(4)
                 a[0] = 7
@@ -177,7 +177,7 @@ class MemRegionTest : LumosTest() {
                 while i < len(xs) { s = s + f(xs[i]) ; i = i + 1 }
                 return s
             }
-            @mem(region)
+            @mem("region")
             fun firstBig(xs: []i32, k: i32) -> i32 {
                 return each(xs, { n: i32 -> if n > k { return n } ; 0 })
             }
@@ -204,7 +204,7 @@ class MemRegionTest : LumosTest() {
                 while i < len(xs) { s = s + f(xs[i]) ; i = i + 1 }
                 return s
             }
-            @mem(region)
+            @mem("region")
             fun firstBig(xs: []i32, k: i32) -> i32 {
                 return each(xs, { n: i32 -> if n > k { return n } ; 0 })
             }
@@ -237,7 +237,7 @@ class MemRegionTest : LumosTest() {
                 while i < len(xs) { s = s + f(xs[i]) ; i = i + 1 }
                 return s
             }
-            @mem(region)
+            @mem("region")
             fun firstBig(xs: []i32, k: i32) -> i32 {
                 var big = array(20000)
                 big[0] = xs[0]
@@ -291,7 +291,7 @@ class MemRegionTest : LumosTest() {
         // 赋值逃逸判定区分本地重绑/外部容器。
         rejects(
             """
-            @mem(region)
+            @mem("region")
             fun leakStr(rw out: []string, tag: string) -> i32 {
                 var s = "X" + tag + "Y"
                 out[0] = s
@@ -314,7 +314,7 @@ class MemRegionTest : LumosTest() {
         // 帧内行为——传递构造性而非逃逸,不得误伤。
         run(
             """
-            @mem(region)
+            @mem("region")
             fun concatTag(name: string, n: i32) -> i32 {
                 var s = ""
                 var i = 0
@@ -331,7 +331,7 @@ class MemRegionTest : LumosTest() {
 
     @Test
     fun regionOnOffSameBehavior() {
-        // 差分:@mem(region) 标注 vs 同逻辑无标注——可观察行为一致。
+        // 差分:@mem("region") 标注 vs 同逻辑无标注——可观察行为一致。
         val src = { anno: String ->
             """
             $anno
@@ -351,7 +351,7 @@ class MemRegionTest : LumosTest() {
             """.trimIndent()
         }
         assertEquals(
-            runProgram(src("@mem(region)")),
+            runProgram(src("@mem(\"region\")")),
             runProgram(src("")),
             "region 标注与无标注的可观察行为必须一致",
         )
@@ -367,7 +367,7 @@ class MemRegionTest : LumosTest() {
         // may-region 前向数据流(循环头不动点)让重绑事实在回边上闭合。
         rejects(
             """
-            @mem(region)
+            @mem("region")
             fun fill(rw out: []string, tag: string) -> i32 {
                 var s = ""
                 var i = 0
@@ -399,7 +399,7 @@ class MemRegionTest : LumosTest() {
         // 的谓词,下标/字段/解引用读出按接收者的事实 + 结果类型定型。
         rejects(
             """
-            @mem(region)
+            @mem("region")
             fun leakElem(rw out: []string, tag: string) -> i32 {
                 var xs: []string = array(2)
                 xs[0] = "X" + tag + "Y"
@@ -424,7 +424,7 @@ class MemRegionTest : LumosTest() {
         rejects(
             """
             fun helper(s: string) -> i32 { return len(s) }
-            @mem(region)
+            @mem("region")
             fun leakArg(tag: string) -> i32 {
                 var xs: []string = array(2)
                 xs[0] = "X" + tag + "Y"
@@ -446,7 +446,7 @@ class MemRegionTest : LumosTest() {
         rejects(
             """
             fun takeArr(a: []string) -> i32 { return len(a) }
-            @mem(region)
+            @mem("region")
             fun f(tag: string) -> i32 {
                 var v: []string = array(1)
                 v[0] = "X" + tag + "Y"
@@ -465,7 +465,7 @@ class MemRegionTest : LumosTest() {
         // 逃逸。早期的 LenFlow 用同法治长度事实;may-flow 的块出口恢复
         // 管 be/holdBind,taint(穿透写)不可擦。
         this run """
-            @mem(region)
+            @mem("region")
             fun f(tag: string, rw out: []string) -> i32 {
                 var s = tag
                 if tag == "a" { var s = "A" + tag }
@@ -487,7 +487,7 @@ class MemRegionTest : LumosTest() {
         // (二元运算读 + len)——构造性传递而非逃逸,不得误伤(与
         // regionLocalRebindOfConcatIsNotEscape 同向,补条件重绑形状)。
         this run """
-            @mem(region)
+            @mem("region")
             fun f(tag: string) -> i32 {
                 var s = ""
                 var i = 0
@@ -507,7 +507,7 @@ class MemRegionTest : LumosTest() {
         // 后,把循环内重绑的名字放进**循环体首语句**的入口事实——当年
         // "循环携带逃逸"漏检正是这一格为空(使用点先于重绑被访问)。此断言
         // 不依赖任何可观察损坏,直接在事实层抓合并规则。
-        // 无 @mem(region)——lowerToCore 跑全管道(含 NoHeap 验证会先抛诊断);
+        // 无 @mem("region")——lowerToCore 跑全管道(含 NoHeap 验证会先抛诊断);
         // 事实层测试要的是 escape check 之前的树(NoHeap 只验证不改结构)。
         val src = """
             fun fill(rw out: []string, tag: string) -> i32 {

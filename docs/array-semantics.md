@@ -91,7 +91,7 @@ val view: [[n]i32] = view(xs, n)   // 物化:逻辑序列 → 物理视图(拷�
 典型场景（L3 region 函数）：
 
 ```lumos
-@mem(region) fun f() -> []i32 {
+@mem("region") fun f() -> []i32 {
     val xs = array(1000)        // 编译器选 region 存储(bump 分配)
     xs[0] = 1
     return xs                   // 逃逸出 region 函数——物化成 heap 形态(拷贝)
@@ -111,8 +111,8 @@ val view: [[n]i32] = view(xs, n)   // 物化:逻辑序列 → 物理视图(拷�
 | 场景 | 实现选择 |
 |---|---|
 | 常规函数 | heap rc（现状） |
-| `@mem(local)` / `@mem(stack)` | 禁止（分配类内建点名） |
-| `@mem(region)`（未来） | region bump 分配 + 逃逸物化 |
+| `@mem("local")` / `@mem("stack")` | 禁止（分配类内建点名） |
+| `@mem("region")`（未来） | region bump 分配 + 逃逸物化 |
 | 小定长数组（未来优化） | 栈化/SROA（`[3]i32` 直接进寄存器） |
 
 `BoundsProve` 等优化假设 rt 数组 payload 连续——编译器对自己

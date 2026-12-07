@@ -5,6 +5,10 @@ package lumos.ast
  */
 
 import lumos.standard.ast.Block
+import lumos.standard.ast.BoolLit
+import lumos.standard.ast.BuiltinPathExpr
+import lumos.standard.ast.StandardExpr
+import lumos.standard.ast.StringLit
 import lumos.shared.diag.Span
 
 sealed interface SharedDecl : SharedNode, Decl
@@ -25,84 +29,54 @@ data class DefConstDecl(
      *  引用点仍按编译期常量内联。false = 纯编译期常量,不进产物数据面。 */
     val isFfi: Boolean = false,
 ) : SharedDecl {
-    /** `@section` 的段名;Check 校验唯一性与参数形态后此处恒可读。 */
-    val section: String? get() = modifiers.firstOrNull { it.name == "section" }?.stringArg
+    /** `@section` 的段名;Check 折常量并核对参数形态后此处恒可读
+     *  (实参在 Check 就地字面化,见 [Modifier.values])。 */
+    val section: String? get() = modifiers.firstOrNull { it.name == "section" }?.constString
 
     /** `@section(..., sealed = true)`:该注解站点封闭段,拒绝其他站点再贡献内容。 */
     val sectionSealed: Boolean
         get() = modifiers.firstOrNull { it.name == "section" }
-            ?.namedArgs?.any { it.name == "sealed" && it.value == "true" } == true
+            ?.named?.any { it.name == "sealed" && (it.value as? BoolLit)?.value == true } == true
 
     /** `@symbol("c_name")` 的外部符号名(仅 ffi val 合法,Check 点名);null = 用声明名。 */
-    val externName: String? get() = modifiers.firstOrNull { it.name == "symbol" }?.stringArg
+    val externName: String? get() = modifiers.firstOrNull { it.name == "symbol" }?.constString
 
     /** 链接期常量(初值含 `&f` 或引用其他链接期常量;Check 回填):
      *  编译期不可求值,实体化为全局,引用点 load。 */
     var linked: Boolean = false
 }
 
-/** 注解的命名参数:`@section(".boot", sealed = true)` 的 `sealed = true`。 */
-data class NamedArg(
-    val name: String,
-    /** 字符串参数已去引号;裸名参数(如 true)取名字文本。 */
-    val value: String,
-    override val span: Span,
-) : Node
-
 /** 声明修饰(注解)。名字用普通标识符承载,取值在 Check 校验。
- *  `@env(t: T, ...)` 携带 env 绑定参数(其余注解带参由 Check 点名)。 */
+ *  实参与调用实参同文法:值参(表达式,按序)在前、命名参在后;Check 折
+ *  常量并按注解的种类核对(见 docs/system-programming.md §2.1)。
+ *  `@env(t: T, ...)` 的绑定是形参声明不是值,单列。 */
 data class Modifier(
     val name: String,
-    /** `@env` 的绑定参数;其余注解恒空。 */
+    /** `@env` 的绑定参数(name: Type);其余注解恒空。 */
     val args: List<EnvBind> = emptyList(),
-    /** `@runtime(%%path)` 的路径绑定参数;其余注解恒 null。 */
-    val runtimePath: List<String>? = null,
-    /** `@mem(local)` 的级别名(裸名参数);其余注解恒 null。 */
-    val memMode: String? = null,
-    /** `@section(".seg")` 的字符串参数(已去引号);其余注解恒 null。 */
-    val stringArg: String? = null,
-    /** `@when(条件)` 的条件表达式;其余注解恒 null。 */
-    val whenCond: WhenCond? = null,
-    /** 命名参数(`sealed = true`);无名参注解恒空。 */
-    val namedArgs: List<NamedArg> = emptyList(),
+    /** 值实参(表达式,按序);`@env` 恒空。Check 折常量后**就地字面化**
+     *  (整表替换),此后各消费点按字面量直读。 */
+    var values: List<Expr> = emptyList(),
+    /** 命名实参(name = 表达式);无名参注解恒空。 */
+    val named: List<lumos.standard.ast.NamedArgExpr> = emptyList(),
     /** 来源:null = 声明级注解;非 null = 能力域块头注解,取块的 span——
      *  同一块内声明共享同一 origin(块身份),sealed 以块为一次贡献。 */
     val origin: Span? = null,
     override val span: Span,
-) : Node
+) : Node {
+    /** 首个值实参折常量后的字符串(Check 就地字面化后恒可读;否则 null)。 */
+    val constString: String? get() = (values.firstOrNull() as? StringLit)?.value
 
-/**
- * `@when(条件)` 的判据(docs/system-programming.md §2):清单根路径
- * (%%manifest.arch/env)与字符串字面量的等值比较,`&&`/`||` 组合。
- * 判据封闭于登记事实——目标在编译期固定,条件在 Check 入口求值,
- * 未选中的分支整体剪除(不参与后续任何检查,其中诊断不报)。
- */
-sealed interface WhenCond : Node
+    /** 首个值实参折常量后的布尔。 */
+    val constBool: Boolean? get() = (values.firstOrNull() as? BoolLit)?.value
 
-/** 比较的两侧原子:清单根路径、字符串字面量,或裸名(Check 点名)。 */
-sealed interface WhenAtom : Node
+    /** 首个值实参的 `%%` 路径段(@runtime(%%path) 形态)。 */
+    val constPath: List<String>? get() = (values.firstOrNull() as? BuiltinPathExpr)?.segments
+}
 
-/** `%%manifest.field` 形态的路径;Check 校验根与字段。 */
-data class WhenPath(val segments: List<String>, override val span: Span) : WhenAtom
-
-/** 裸名(如 `arch`):不做自动导入,Check 点名须写完整路径。 */
-data class WhenBare(val name: String, override val span: Span) : WhenAtom
-
-/** 字符串字面量(已去引号)。 */
-data class WhenStr(val value: String, override val span: Span) : WhenAtom
-
-/** 单比较:两侧原子(路径/字符串),`==` 或 `!=`。 */
-data class WhenCmp(
-    val left: WhenAtom,
-    /** true = `!=`,false = `==`。 */
-    val negated: Boolean,
-    val right: WhenAtom,
-    override val span: Span,
-) : WhenCond
-
-data class WhenAnd(val parts: List<WhenCond>, override val span: Span) : WhenCond
-
-data class WhenOr(val parts: List<WhenCond>, override val span: Span) : WhenCond
+/** 命名实参(`name = expr`):调用点与注解实参共用;节点在 standard.ast
+ *  (StandardExpr 是 sealed),见 [lumos.standard.ast.NamedArgExpr]。
+ *  引用处写全限定名——本包与 standard.ast 常被同文件通配导入,别名会歧义。 */
 
 /** `@env(t: T)` 的绑定:t 是隐式可变参数名,T 必须是 struct(env 类型→值注册表)。 */
 data class EnvBind(val name: String, val type: TypeAst, override val span: Span) : Node
@@ -174,7 +148,7 @@ data class FunDecl(
     var envDeps: List<EnvDep> = emptyList(),
 ) : SharedDecl {
     /** `@symbol("c_name")` 的外部符号名(仅 ffi 合法,Check 点名);null = 用声明名。 */
-    val externName: String? get() = annotations.firstOrNull { it.name == "symbol" }?.stringArg
+    val externName: String? get() = annotations.firstOrNull { it.name == "symbol" }?.constString
 }
 
 /** 契约声明:身份集合的命名视图(§15)。依赖双向写法::>(本契约是超集)/ <:(本契约是子集)。 */

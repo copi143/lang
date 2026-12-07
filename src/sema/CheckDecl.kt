@@ -18,6 +18,10 @@ import kotlin.collections.*
  *  变体载荷域在此报错。省略类型的顶层 val 先按 Error 占位，类型推导
  *  在 [inferConstTypes] 按声明序回填。 */
 internal fun Check.registerDecls(program: Program) {
+    // 形参名表(调用点命名实参绑定用):全部 FunDecl 按源名登记(含契约实现)。
+    program.decls.filterIsInstance<FunDecl>().forEach { d ->
+        funParamNames[d.name] = d.params.map { it.name }
+    }
     // 契约实现(限定名函数)延后注册：依赖集合计算完成(铸造路径沿集合解析)。
     val implDecls = mutableListOf<FunDecl>()
     for (decl in program.decls) {
@@ -666,10 +670,10 @@ internal fun Check.validateSymbolAnnotation(decl: FunDecl, program: Program) {
         diagnostics.error(Category.Syntax, mods[1].span, "函数 ${decl.name} 只能有一个 @symbol")
     }
     mods.firstOrNull()?.let { m ->
-        if (m.args.isNotEmpty() || m.runtimePath != null || m.memMode != null || m.namedArgs.isNotEmpty()) {
-            diagnostics.error(Category.Syntax, m.span, "@symbol 的参数是字符串符号名:@symbol(\"_start\")")
+        if (m.values.size != 1) {
+            diagnostics.error(Category.Syntax, m.span, "@symbol 需要恰一个字符串符号名参数:@symbol(\"_start\")")
         }
-        val ext = m.stringArg
+        val ext = m.constString
         if (ext == null) {
             diagnostics.error(Category.Syntax, m.span, "@symbol 需要符号名字符串参数:@symbol(\"_start\")")
         } else if (!C_IDENT_REGEX.matches(ext)) {
@@ -757,10 +761,10 @@ internal fun Check.validateConstModifiers(decl: DefConstDecl) {
         if (!decl.isFfi) {
             diagnostics.error(Category.Syntax, m.span, "@symbol 只修饰 ffi 声明(ffi val/ffi fun)")
         }
-        if (m.args.isNotEmpty() || m.runtimePath != null || m.memMode != null || m.namedArgs.isNotEmpty()) {
-            diagnostics.error(Category.Syntax, m.span, "@symbol 的参数是字符串符号名:@symbol(\"c_name\")")
+        if (m.values.size != 1) {
+            diagnostics.error(Category.Syntax, m.span, "@symbol 需要恰一个字符串符号名参数:@symbol(\"c_name\")")
         }
-        val ext = m.stringArg
+        val ext = m.constString
         if (ext == null) {
             diagnostics.error(Category.Syntax, m.span, "@symbol 需要符号名字符串参数:@symbol(\"c_name\")")
         } else if (!C_IDENT_REGEX.matches(ext)) {
@@ -768,10 +772,10 @@ internal fun Check.validateConstModifiers(decl: DefConstDecl) {
         }
     }
     sections.firstOrNull()?.let { m ->
-        if (m.args.isNotEmpty() || m.runtimePath != null || m.memMode != null) {
-            diagnostics.error(Category.Syntax, m.span, "@section 的参数是字符串段名:@section(\".boot\")")
+        if (m.values.size != 1) {
+            diagnostics.error(Category.Syntax, m.span, "@section 需要恰一个段名字符串参数:@section(\".boot\")")
         }
-        val name = m.stringArg
+        val name = m.constString
         if (name == null) {
             diagnostics.error(Category.Syntax, m.span, "@section 需要段名字符串参数:@section(\".boot\")")
         } else if (!name.matches(Regex("[A-Za-z0-9._-]+"))) {
@@ -780,14 +784,18 @@ internal fun Check.validateConstModifiers(decl: DefConstDecl) {
                 "@section 段名含非法字符(允许字母/数字/._-):\"$name\"",
             )
         }
-        // 命名参数:只认 sealed(取 true/false 裸名),重复与未知名均点名。
-        m.namedArgs.groupBy { it.name }.filterValues { it.size > 1 }.keys.forEach { dup ->
+        // 命名参数:只认 sealed(折常量后须为布尔——true/false 经预导入常量
+        // 解析),重复与未知名均点名。
+        m.named.groupBy { it.name }.filterValues { it.size > 1 }.keys.forEach { dup ->
             diagnostics.error(Category.Syntax, m.span, "@section 的命名参数 $dup 重复")
         }
-        m.namedArgs.forEach { na ->
+        m.named.forEach { na ->
             when (na.name) {
-                "sealed" -> if (na.value != "true" && na.value != "false") {
-                    diagnostics.error(Category.Syntax, na.span, "@section 的 sealed 只接受 true/false:${na.value}")
+                "sealed" -> {
+                    val b = constEval(na.value, "@section sealed") as? ConstVal.B
+                    if (b == null) {
+                        diagnostics.error(Category.Syntax, na.span, "@section 的 sealed 只接受 true/false")
+                    }
                 }
                 else -> diagnostics.error(Category.Syntax, na.span, "@section 未知的命名参数 ${na.name}(现有:sealed)")
             }
@@ -814,7 +822,7 @@ internal fun Check.checkSealedSections(program: Program) {
     val bySection = linkedMapOf<String, MutableList<Contribution>>()
     for (decl in program.decls.filterIsInstance<DefConstDecl>()) {
         val m = decl.modifiers.firstOrNull { it.name == "section" } ?: continue
-        val sec = m.stringArg ?: continue
+        val sec = m.constString ?: continue
         val file = program.declFiles[decl]
         val siteSpan = m.origin ?: m.span
         bySection.getOrPut(sec) { mutableListOf() } += Contribution(
@@ -823,7 +831,7 @@ internal fun Check.checkSealedSections(program: Program) {
             file = file,
             declName = decl.name,
             span = m.span,
-            sealed = m.namedArgs.any { it.name == "sealed" && it.value == "true" },
+            sealed = m.named.any { it.name == "sealed" && (it.value as? BoolLit)?.value == true },
         )
     }
     for ((sec, contribs) in bySection) {
@@ -858,8 +866,8 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
         if (a.origin != null && a.name !in blockCapable) {
             diagnostics.error(Category.Syntax, a.span, "注解 @${a.name} 不支持块形式(请标注在单个声明上)")
         }
-        if (a.namedArgs.isNotEmpty()) {
-            diagnostics.error(Category.Syntax, a.namedArgs.first().span, "注解 @${a.name} 不接受命名参数")
+        if (a.named.isNotEmpty() && a.name != "section") {
+            diagnostics.error(Category.Syntax, a.named.first().span, "注解 @${a.name} 不接受命名参数")
         }
         when (a.name) {
             "inline" -> diagnostics.warning(
@@ -869,10 +877,10 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
 
             "runtime" -> {}
             // @when(条件):条件编译(§2);剪枝在 check() 入口,这里只查参数形态。
-            "when" -> if (a.whenCond == null) {
+            "when" -> if (a.values.size != 1) {
                 diagnostics.error(
                     Category.Syntax, a.span,
-                    "@when 需要一个条件表达式(判据:%%manifest.arch/env 与字符串字面量的比较)",
+                    "@when 需要恰一个条件表达式(判据:%%manifest.arch/env 与字符串字面量的比较)",
                 )
             }
             // @symbol("c_name"):ffi 外部符号名覆盖;合法性校验在 validateSymbolAnnotation。
@@ -883,11 +891,11 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
             "env" -> {}
             // @mem(级别):内存契约注解。local(L2)/stack(L1)/region(L3)已实施;
             // scoped(L4)是设计定稿未实施项。
-            "mem" -> when (a.memMode) {
+            "mem" -> when (val mode = a.constString) {
                 "local" -> {}
                 null -> diagnostics.error(
                     Category.Syntax, a.span,
-                    "@mem 需要级别参数:@mem(local)",
+                    "@mem 需要级别字符串参数:@mem(\"local\")",
                 )
                 "stack" -> {
                     // L1:纯栈值函数,已实施(签名强制 flat,体内零堆)。
@@ -901,7 +909,7 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
                 )
                 else -> diagnostics.error(
                     Category.Syntax, a.span,
-                    "未知的 @mem 级别 ${a.memMode}(现有:local;规划:stack/region/scoped)",
+                    "未知的 @mem 级别 $mode(现有:local;规划:stack/region/scoped;实参是字符串字面量)",
                 )
             }
             else -> diagnostics.error(Category.Syntax, a.span, "未知的修饰 @${a.name}")

@@ -26,7 +26,7 @@ class StackLambdaTest : LumosTest() {
             while i < len(xs) { s = s + f(xs[i]) ; i = i + 1 }
             return s
         }
-        @mem(region)
+        @mem("region")
         fun sumScaled(xs: []i32, k: i32) -> i32 {
             val kk = k
             return each(xs, { n: i32 -> n * kk })
@@ -79,7 +79,7 @@ class StackLambdaTest : LumosTest() {
         // 本帧 callee 位调用:lambda bind 后在当前帧循环内同步调用——
         // 栈化(零闭包分配)。
         val src = """
-            @mem(region)
+            @mem("region")
             fun sumOffset(xs: []i32, base: i32) -> i32 {
                 val b = base
                 val f = { n: i32 -> n + b }

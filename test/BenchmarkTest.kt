@@ -187,7 +187,7 @@ class BenchmarkTest : LumosTest() {
         benchPairAnnotated(
             "region-alloc",
             body,
-            body.replaceFirst("fun sumTo", "@mem(region)\nfun sumTo"),
+            body.replaceFirst("fun sumTo", "@mem(\"region\")\nfun sumTo"),
         )
     }
 
