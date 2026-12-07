@@ -10,8 +10,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * 元组:匿名位置 struct 的糖(docs/language-design.md 类型与表达式)。
  *
- * - `(T1, T2, ...)`(arity ≥ 2)合成 `TupN$T1$...$TN` 的 struct,字段名 `"v0".."vN-1"`
- *   (`v` 前缀保证可直接点号访问 `t.v0`，无需词法改动);
+ * - `(T1, T2, ...)`(arity ≥ 2)合成 `TupN$T1$...$TN` 的 struct,字段名 `"v1".."vN"`
+ *   (`v` 前缀保证可直接点号访问 `t.v1`，无需词法改动);
  * - `(x: T1, y: T2, ...)` 命名元组,字段名为用户标签,类型名按标签字母序规范化,
  *   顺序调换的声明指向同一类型;
  * - `(T)` 是 ParenType ≡ T,一元元组不存在;
@@ -51,7 +51,7 @@ internal object Tuples {
     /** 位置元素类型列表(用于逐元素运算、解构回查)。 */
     fun elements(name: String): List<SemaType>? = registry[name]?.map { it.type }
 
-    /** 带标签的字段列表(用于点号访问 t.x / t.v0)。 */
+    /** 带标签的字段列表(用于点号访问 t.x / t.v1)。 */
     fun fields(name: String): List<TupleField>? = registry[name]
 
     fun register(name: String, fields: List<TupleField>) {
@@ -67,12 +67,12 @@ internal object Tuples {
         } + ")"
     }
 
-    /** 合成 struct 声明(匿名字段名 "v$i",命名字段名为用户标签;type 位是占位,消费方走 sema)。 */
+    /** 合成 struct 声明(匿名字段名 "v${i+1}"(从 v1 起编号),命名字段名为用户标签;type 位是占位,消费方走 sema)。 */
     fun decl(mangled: String, fields: List<TupleField>, span: Span): StructDecl =
         StructDecl(
             mangled,
             fields.mapIndexed { i, f ->
-                val fieldName = f.label ?: "v$i"
+                val fieldName = f.label ?: "v${i + 1}"
                 FieldDecl(fieldName, NamedType(mangled, emptyList(), span), span, f.type)
             },
             span,

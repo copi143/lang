@@ -181,7 +181,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         is Pattern.Tuple -> {
             val elems = (value.type as? SemaType.Struct)?.name?.let { Tuples.elements(it) } ?: emptyList()
             pattern.elements.mapIndexed { i, sub ->
-                subPatternCond(sub, CoreFieldExpr(value, "v$i", elems.getOrElse(i) { SemaType.Error }, pattern.span))
+                subPatternCond(sub, CoreFieldExpr(value, "v${i + 1}", elems.getOrElse(i) { SemaType.Error }, pattern.span))
             }.reduceOrNull { a, b -> CoreBinaryExpr(BinOp.And, a, b, SemaType.Bool, pattern.span) }
                 ?: CoreBoolLit(true, SemaType.Bool, pattern.span)
         }
@@ -225,7 +225,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         if (pattern is Pattern.Tuple) {
             val elems = (value.type as? SemaType.Struct)?.name?.let { Tuples.elements(it) } ?: emptyList()
             pattern.elements.forEachIndexed { i, sub ->
-                val read = CoreFieldExpr(value, "v$i", elems.getOrElse(i) { SemaType.Error }, sub.span)
+                val read = CoreFieldExpr(value, "v${i + 1}", elems.getOrElse(i) { SemaType.Error }, sub.span)
                 when (sub) {
                     is Pattern.Name -> if (variantTags[sub.name] == null && sub.inner == null) {
                         out += CoreBindStmt(BindKind.Val, sub.name, read, sub.span, owned = isRefType(elems.getOrNull(i)))

@@ -402,7 +402,7 @@ internal fun Check.unaryMinus(expr: UnaryMinus, expected: SemaType?): SemaType {
         val elems = Tuples.elements((t as SemaType.Struct).name) ?: return SemaType.Error
         val tup = TupleExpr(
             null,
-            elems.indices.map { i -> TupleFieldExpr(null, UnaryMinus(FieldExpr(expr.inner, "v$i", expr.span), expr.span)) },
+            elems.indices.map { i -> TupleFieldExpr(null, UnaryMinus(FieldExpr(expr.inner, "v${i + 1}", expr.span), expr.span)) },
             expr.span,
         )
         return expr(tup).also { expr.type = it }
@@ -508,8 +508,8 @@ internal fun Check.liftTupleBinary(
         return SemaType.Error
     }
     val elements = (0 until n).map { i ->
-        val li: StandardExpr = if (lt) FieldExpr(l, "v$i", expr.span) else l
-        val ri: StandardExpr = if (rt) FieldExpr(r, "v$i", expr.span) else r
+        val li: StandardExpr = if (lt) FieldExpr(l, "v${i + 1}", expr.span) else l
+        val ri: StandardExpr = if (rt) FieldExpr(r, "v${i + 1}", expr.span) else r
         val be = BinaryExpr(expr.op, li, ri, expr.span)
         TupleFieldExpr(null, be)
     }

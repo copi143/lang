@@ -173,14 +173,14 @@ class TupleTest : LumosTest() {
     """ expect "3\n5\n"
 
     @Test
-    // 匿名元组可用 v$i 点号访问(无需词法改动)。
+    // 匿名元组可用 v$i 点号访问(无需词法改动;从 v1 起编号)。
     fun anonTupleVFieldAccess() = this run """
     act main() -> i32 {
         val t = (10, 20)
-        print(t.v0 * 100 + t.v1)
+        print(t.v1 * 100 + t.v2)
         var u = (3, 4)
-        u.v0 = 100
-        print(u.v0 * 100 + u.v1)
+        u.v1 = 100
+        print(u.v1 * 100 + u.v2)
         return 0
     }
     """ expect "1020\n10004\n"
