@@ -302,30 +302,8 @@ internal fun Check.registerDecls(program: Program) {
                             "顶层 val 是编译期常量,身份类型($ty)是运行时对象",
                         )
                     }
-                    validateConstModifiers(decl)
-                    // ffi val 导出常量:符号直译(生效名 = @symbol 参数 ?: 声明名),
-                    // 与 ffi 函数同表查重;libc 保留符号同纪律拦截。
-                    if (decl.isFfi) {
-                        val ext = decl.externName ?: decl.name
-                        if (!C_IDENT_REGEX.matches(ext)) {
-                            diagnostics.error(
-                                Category.Name, decl.span,
-                                "ffi val 常量符号直译,必须是合法 C 标识符: $ext",
-                            )
-                        } else if (ext in BuiltinFuncs.ffiLibcReserved &&
-                            !isBuiltinRuntimeSource(program.declFiles[decl])
-                        ) {
-                            diagnostics.error(Category.Name, decl.span, "ffi val 常量符号与 libc 保留符号冲突: $ext")
-                        } else {
-                            val prev = ffiExternNames.putIfAbsent(ext, decl.span)
-                            if (prev != null) {
-                                diagnostics.error(
-                                    Category.Name, decl.span,
-                                    "ffi 外部符号 $ext 重复(首次出现于 $prev):${decl.name}",
-                                )
-                            }
-                        }
-                    }
+                    // @section/@symbol 的校验与生效名查重在 validateConstExports
+                    // (注册期之后、注解 def 调用字面化之后)——值可为 def 调用。
                     constants[decl.name] = ConstSymbol(decl.name, ty, decl.value).also {
                         it.declSpan = decl.span; it.declFile = program.declFiles[decl]
                     }
@@ -435,6 +413,52 @@ internal fun Check.inferConstTypes(program: Program) {
 }
 
 /** 声明体检查:struct 字段域校验、函数体、常量初值与标注一致性。 */
+/** 注解 def 调用按需求值时已拉过体检查的声明(checkDecls 跳过——诊断去重)。 */
+internal fun Check.annotationPulled(decl: FunDecl): Boolean {
+    val sched = scheduler ?: return false
+    return sched.state(decl).phase >= lumos.pipeline.Phase.BodyChecked
+}
+
+/**
+ * 顶层 val 前缀修饰的消费(§2.1):@section 段与 @symbol 生效名的校验/查重。
+ * 从注册期挪到注解 def 调用字面化之后——值可为 def 调用(动态段名/符号名),
+ * 此时按字面量直读。ffi 函数的 extern 名已在注册期入表,此处同表查重。
+ */
+internal fun Check.validateConstExports(program: Program) {
+    for (decl in program.decls) {
+        if (decl !is DefConstDecl) continue
+        diagnostics.pushFile(program.declFiles[decl])
+        try {
+            validateConstModifiers(decl)
+            // ffi val 导出常量:符号直译(生效名 = @symbol 参数 ?: 声明名),
+            // 与 ffi 函数同表查重;libc 保留符号同纪律拦截。
+            if (decl.isFfi) {
+                val ext = decl.externName ?: decl.name
+                if (!C_IDENT_REGEX.matches(ext)) {
+                    diagnostics.error(
+                        Category.Name, decl.span,
+                        "ffi val 常量符号直译,必须是合法 C 标识符: $ext",
+                    )
+                } else if (ext in BuiltinFuncs.ffiLibcReserved &&
+                    !isBuiltinRuntimeSource(program.declFiles[decl])
+                ) {
+                    diagnostics.error(Category.Name, decl.span, "ffi val 常量符号与 libc 保留符号冲突: $ext")
+                } else {
+                    val prev = ffiExternNames.putIfAbsent(ext, decl.span)
+                    if (prev != null) {
+                        diagnostics.error(
+                            Category.Name, decl.span,
+                            "ffi 外部符号 $ext 重复(首次出现于 $prev):${decl.name}",
+                        )
+                    }
+                }
+            }
+        } finally {
+            diagnostics.popFile()
+        }
+    }
+}
+
 internal fun Check.checkDecls(program: Program) {
     for (decl in program.decls) {
         diagnostics.pushFile(program.declFiles[decl])
@@ -499,6 +523,9 @@ internal fun Check.checkDecls(program: Program) {
                             "ffi 返回类型 struct ${rt.name} 无法生成 C 视图：${ffiViewBlocker(rt.name) ?: "字段不可用 C 表示"}",
                         )
                     }
+                } else if (annotationPulled(decl)) {
+                    // 注解 def 调用按需求值时已拉过体检查(RFC §6 切片 2 的
+                    // 跨阶段拉取):跳过,诊断去重。
                 } else if (decl.genericParams.isEmpty()) checkFun(decl) else checkGenericFun(decl)
                 is DefConstDecl -> {
                     // lenient 装载下初值可能缺失/残缺:降级为诊断而非硬抛,

@@ -110,12 +110,20 @@ env  = "none"           # 无 OS(裸机):无 OS 即无 runtime,不带 + 段
 运算）并**就地字面化**，各注解按种类核对（`@section`/`@symbol` 要
 字符串、`@mem` 要字符串、`@when` 要布尔）；`@env(t: T)` 的绑定是形参
 声明不是值，保留独立形态。命名实参的值经预导入常量解析（`sealed =
-true` 的 `true` = `%%logic.true`）。def 调用作为注解实参随按需求值
-引擎落地（[编译管线](pipeline.md) §6 纵切片 2）。
+true` 的 `true` = `%%logic.true`）。
+
+**注解实参的 def 直呼**（[编译管线](pipeline.md) §6 纵切片 2 已落地）：
+被调须是用户 def 函数，实参按序在常量域求值并按形参名绑定；被调体由
+调度器**按需拉过体检查后受限解释**——注解求值点早于全量体检查，这是
+第一处跨阶段拉取。v1 解释域：单 return（表达式体/块体同形）内的常量
+表达式、def 调用、形参引用与 `true/false`；分支/循环/顶层常量引用随
+求值引擎扩展。def 值互指（`def a() = b()` 且 `def b() = a()`）是编译期
+循环，点名拒绝；运行时互递归不受影响。
 
 ```lumos
-// 动态段名:拼接在 Check 折常量
-@section(".boot" + ".ext", sealed = true) ffi val Magic: u32 = h'12345678
+// 动态段名:拼接与 def 调用在 Check 折常量(被调体按需求值)
+def release() -> string = "1.4.2"
+@section(".boot." + release(), sealed = true) ffi val Magic: u32 = h'12345678
 
 // 级别是字符串实参(迁移自裸名 @mem(local))
 @mem("local") fun read_input() -> []u8 { ... }

@@ -77,4 +77,51 @@ class AnnotationArgsTest : LumosTest() {
         }
         assertContains(unknown.message!!, "未知的 @mem 级别 fast")
     }
+
+    @Test
+    fun annotationDefCallsEvaluate() {
+        // 注解实参的 def 直呼(RFC §6 切片 2):被调体按需拉过体检查后受限
+        // 解释——嵌套调用、形参绑定、拼接全链。
+        val ir = Compiler().emitLlvm(
+            """
+            def id(s: string) -> string = s
+            def base() -> string = "boot"
+            def seg() -> string = id(base() + ".ext")
+            @section(seg()) ffi val Magic: u32 = h'12345678
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+        assertContains(ir, "section \"boot.ext\"")
+    }
+
+    @Test
+    fun annotationDefValueCycleRejected() {
+        // def 值互指(RFC §2:值循环非法,运行时互递归不受影响)——环点名。
+        val e = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(
+                """
+                def a() -> string = b()
+                def b() -> string = a()
+                @section(a()) ffi val Magic: u32 = h'12345678
+                act main -> i32 { return 0 }
+                """.trimIndent(),
+            )
+        }
+        assertContains(e.message!!, "编译期循环")
+    }
+
+    @Test
+    fun annotationNonDefCalleeRejected() {
+        // 注解实参 v1 只开放 def 直呼:运行时函数被调点名。
+        val e = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(
+                """
+                fun f() -> string = "x"
+                @section(f()) ffi val Magic: u32 = h'12345678
+                act main -> i32 { return 0 }
+                """.trimIndent(),
+            )
+        }
+        assertContains(e.message!!, "不是用户 def 函数")
+    }
 }

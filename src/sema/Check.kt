@@ -2,6 +2,7 @@ package lumos.sema
 
 import lumos.builtin.BuiltinTypes
 import lumos.ast.*
+import lumos.pipeline.Phase
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
 import lumos.shared.diag.Diag
@@ -163,6 +164,9 @@ class Check(
     /** 下标接收位语境:链接期数组常量在此合法(其他引用位点名拒绝)。 */
     internal var linkedConstIndexCtx = false
 
+    /** 第一轮字面化挂起的声明(注解含 def 调用;名录就绪后第二轮补折)。 */
+    private val pendingAnnotatedDecls = mutableListOf<Decl>()
+
     /** env 遮蔽栈：(类型名, 槽名),内层在后(解析时反向找最近遮蔽)。 */
     internal val envWithStack = ArrayDeque<Pair<String, String>>()
 
@@ -306,42 +310,19 @@ class Check(
         BuiltinRegistry.reset(functions.filterValues { it is BuiltinSymbol }.keys + lumos.builtin.BuiltinPrelude.names)
         // as? 的内建错误类型(保留名):注入为普通 variant,走全部既有管道
         // (flat 判定、or/fail/match、Result 下降)。
-        // 注解实参就地字面化:折常量后整表替换,后续消费点(段名/符号名/
-        // sealed 等)与下降层直读字面量。求值失败(已点名)保持原表达式。
-        fun literalize(anns: List<Modifier>) {
-            // 只字面化值语义注解;@runtime 的 %%path 是绑定、@env 是形参
-            // 声明——两者都不是值,路径必须原样保留。
-            val valueAnns = setOf("when", "section", "symbol", "mem")
-            for (m in anns) {
-                if (m.name !in valueAnns) return@literalize
-                m.values = m.values.map { e ->
-                    constEval(e, "注解 @${m.name}")?.let {
-                        when (it) {
-                            is ConstVal.S -> StringLit(it.v, e.span)
-                            is ConstVal.B -> BoolLit(it.v, e.span)
-                            is ConstVal.I -> IntLit(it.v, null, e.span)
-                        }
-                    } ?: e
-                }
-                for (na in m.named) {
-                    constEval(na.value, "注解 @${m.name}")?.let {
-                        when (it) {
-                            is ConstVal.S -> na.value = StringLit(it.v, na.value.span)
-                            is ConstVal.B -> na.value = BoolLit(it.v, na.value.span)
-                            is ConstVal.I -> na.value = IntLit(it.v, null, na.value.span)
-                        }
-                    }
-                }
-            }
-        }
-        for (d in program.decls) {
-            when (d) {
-                is FunDecl -> literalize(d.annotations)
-                is DefConstDecl -> literalize(d.modifiers)
-                else -> {}
-            }
-        }
+        // 注解实参就地字面化·第一轮:纯受限形态(字面量/%% 路径/拼接/比较/
+        // 逻辑)在名录就绪前折掉——@symbol 的 ffi 函数外部名在 registerDecls
+        // 内读取,须在此之前生效。含 def 调用的注解挂起,第二轮补折。
+        for (d in program.decls) literalizeDecl(d, defOk = false)
         registerDecls(program)
+        // 第二轮(RFC §6 纵切片 2):名录与常量表就绪,def 调用按需求拉取
+        // 求值后字面化;各消费点(@section 段名/@mem 级别/ffi val 符号名)
+        // 按字面量直读。
+        for (d in pendingAnnotatedDecls) literalizeDecl(d, defOk = true)
+        pendingAnnotatedDecls.clear()
+        // @section/@symbol-val 的消费点从注册期挪出:值可为 def 调用,
+        // 此刻字面化完成,校验与生效名查重按字面量直读。
+        validateConstExports(program)
         inferConstTypes(program)
         checkDecls(program)
         // sealed 段封闭性:全程序视图(跨文件),按注解站点(origin)归组。
@@ -877,6 +858,87 @@ class Check(
         else -> null
     }
 
+    /** 注解表达式是否含 def 调用(第一轮挂起判据:名录未就绪时不折)。 */
+    private fun hasDefCall(e: Expr): Boolean = when (e) {
+        is lumos.standard.ast.CallExpr -> true
+        is GroupExpr -> hasDefCall(e.inner)
+        is BinaryExpr -> hasDefCall(e.left) || hasDefCall(e.right)
+        is lumos.standard.ast.NamedArgExpr -> hasDefCall(e.value)
+        else -> false
+    }
+
+    /**
+     * 注解实参就地字面化:折常量后整表替换,后续消费点(段名/符号名/级别)
+     * 与下降层直读字面量。求值失败(已点名)保持原表达式。只字面化值语义
+     * 注解;@runtime 的 %%path 是绑定、@env 是形参声明——两者都不是值。
+     *
+     * defOk=false(第一轮):含 def 调用的声明挂起([pendingAnnotatedDecls]),
+     * 名录就绪后第二轮(defOk=true)补折;此时 CallExpr 才可达(按需求值)。
+     */
+    private fun literalizeDecl(d: Decl, defOk: Boolean) {
+        val anns: List<Modifier> = when (d) {
+            is FunDecl -> d.annotations
+            is DefConstDecl -> d.modifiers
+            else -> return
+        }
+        if (anns.isEmpty()) return
+        if (!defOk && anns.any { m -> m.values.any { hasDefCall(it) } || m.named.any { hasDefCall(it.value) } }) {
+            pendingAnnotatedDecls += d
+            return
+        }
+        val valueAnns = setOf("when", "section", "symbol", "mem")
+        for (m in anns) {
+            if (m.name !in valueAnns) continue
+            m.values = m.values.map { e ->
+                constEval(e, "注解 @${m.name}", defOk = defOk)?.let {
+                    when (it) {
+                        is ConstVal.S -> StringLit(it.v, e.span)
+                        is ConstVal.B -> BoolLit(it.v, e.span)
+                        is ConstVal.I -> IntLit(it.v, null, e.span)
+                    }
+                } ?: e
+            }
+            for (na in m.named) {
+                constEval(na.value, "注解 @${m.name}", defOk = defOk)?.let {
+                    when (it) {
+                        is ConstVal.S -> na.value = StringLit(it.v, na.value.span)
+                        is ConstVal.B -> na.value = BoolLit(it.v, na.value.span)
+                        is ConstVal.I -> na.value = IntLit(it.v, null, na.value.span)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * def 直呼的按需求值(RFC §6 切片 2):被调声明沿依赖边被拉过「体检查 +
+     * 值解释」——注解求值点(第二轮字面化)早于全量体检查(checkDecls),
+     * 被调体在求值时必须先就绪,这是调度器的第一处跨阶段拉取。
+     *
+     * 栈窗口覆盖两段:栈上重入(值级需求打到处理中节点)即环——def 值互指
+     * 非法,运行时互递归只触发签名级需求不进此通道。首次触达顺带体检查
+     * (诊断去重:checkDecls 对已拉声明跳过);已求值节点重解释(纯函数)。
+     * 返回 null = 已点名/求值失败,调用方放弃。
+     */
+    private fun evalDefCall(decl: FunDecl, bound: Map<String, ConstVal>, via: String): ConstVal? {
+        val sched = scheduler ?: return null
+        val st = sched.state(decl)
+        if (st.inProgress) {
+            sched.ensure(decl, Phase.DefEvaled, via)
+            return null
+        }
+        sched.enter(decl, Phase.DefEvaled)
+        try {
+            if (st.phase < Phase.BodyChecked) {
+                literalizeDecl(decl, defOk = true)
+                checkFun(decl)
+            }
+            return evalDefBody(decl, bound, via)
+        } finally {
+            sched.leave(decl, Phase.DefEvaled)
+        }
+    }
+
     /** 条件求值;非常量条件诊断后按真放行——不误剪分支。 */
     private fun evalWhenCond(cond: Expr?): Boolean {
         if (cond == null) return true // 参数缺失/形态问题:validateAnnotations 点名,剪枝放行
@@ -886,17 +948,23 @@ class Check(
 
     /**
      * 注解实参的受限常量求值(standard AST 层):字面量、%% 路径、字符串
-     * 拼接、比较与逻辑运算。def 调用随按需求值引擎落地(docs/pipeline.md §6
-     * 纵切片 2),此处先点名。
+     * 拼接、比较与逻辑运算;def 直呼(defOk 时)按需求拉取被调体后受限
+     * 解释(docs/pipeline.md §6 纵切片 2)。env = def 形参绑定(嵌套解释),
+     * defOk = def 调用通道开(仅第二轮字面化)。
      */
-    internal fun constEval(e: Expr, where: String): ConstVal? = when (e) {
+    internal fun constEval(
+        e: Expr,
+        where: String,
+        env: Map<String, ConstVal> = emptyMap(),
+        defOk: Boolean = false,
+    ): ConstVal? = when (e) {
         is StringLit -> ConstVal.S(e.value)
         is BoolLit -> ConstVal.B(e.value)
         is IntLit -> ConstVal.I(e.value)
         is BuiltinPathExpr -> {
             val lit = lumos.builtin.BuiltinValues.byPath[e.segments]
             if (lit != null) {
-                constEval(lit.copy(span = e.span), where)
+                constEval(lit.copy(span = e.span), where, env, defOk)
             } else {
                 manifestFieldValue(e.segments)?.let { ConstVal.S(it) } ?: run {
                     diagnostics.error(
@@ -909,21 +977,39 @@ class Check(
             }
         }
 
-        is GroupExpr -> constEval(e.inner, where)
-        is BinaryExpr -> constEvalBinary(e, where)
+        is GroupExpr -> constEval(e.inner, where, env, defOk)
+        is BinaryExpr -> constEvalBinary(e, where, env, defOk)
         is NameExpr -> {
-            // 预导入常量(true/false = %%logic.*):裸名直译——与表达式位
-            // 的常量名录引用同构。其余裸名点名(不做自动导入)。
+            // def 形参绑定(嵌套解释的实参引用)优先;预导入常量(true/false
+            // = %%logic.*)裸名直译;其余裸名点名(不做自动导入)。
+            val bound = env[e.name]
             val builtin = lumos.builtin.BuiltinValues.symbols[e.name]
-            if (builtin != null) {
-                constEval(builtin.value, where)
-            } else {
-                diagnostics.error(
-                    Category.Syntax, e.span,
-                    "$where 的判据「${e.name}」须写完整路径 %%manifest.…(不做自动导入;清单根仅 arch/env 两字段)",
-                )
-                null
+            when {
+                bound != null -> bound
+                builtin != null -> constEval(builtin.value, where, env, defOk)
+                defOk -> {
+                    diagnostics.error(
+                        Category.Syntax, e.span,
+                        "$where 的 def 求值体暂只支持形参引用与 true/false(顶层常量随纵切片 3 解锁)",
+                    )
+                    null
+                }
+
+                else -> {
+                    diagnostics.error(
+                        Category.Syntax, e.span,
+                        "$where 的判据「${e.name}」须写完整路径 %%manifest.…(不做自动导入;清单根仅 arch/env 两字段)",
+                    )
+                    null
+                }
             }
+        }
+
+        is lumos.standard.ast.CallExpr -> if (defOk) {
+            constEvalCall(e, where, env)
+        } else {
+            // 第一轮:含 def 调用的注解已由 literalizeDecl 挂起,此处不达。
+            null
         }
 
         else -> {
@@ -935,9 +1021,80 @@ class Check(
         }
     }
 
-    private fun constEvalBinary(e: BinaryExpr, where: String): ConstVal? {
-        val l = constEval(e.left, where)
-        val r = constEval(e.right, where)
+    /**
+     * 注解实参的 def 直呼求值:被调须是用户 def 函数(名录符号回指声明),
+     * 实参按序在常量域求值并按形参名绑定;被调体按需拉过体检查后受限
+     * 解释——v1 只认单 return(表达式体/块体同形)与常量表达式/def 调用。
+     */
+    private fun constEvalCall(e: lumos.standard.ast.CallExpr, where: String, env: Map<String, ConstVal>): ConstVal? {
+        val callee = e.callee as? NameExpr
+        if (callee == null) {
+            diagnostics.error(Category.Unimplemented, e.span, "$where 暂只支持对 def 函数的直接调用")
+            return null
+        }
+        val sym = functions[callee.name] as? FunSymbol
+        val decl = sym?.decl as? FunDecl
+        if (sym == null || decl == null || sym.color != Color.Def) {
+            diagnostics.error(
+                Category.Unimplemented, e.span,
+                "$where 的被调「${callee.name}」不是用户 def 函数(注解实参 v1 只开放 def 直呼)",
+            )
+            return null
+        }
+        val argVals = e.args.map { constEval(it, where, env, defOk = true) }
+        if (argVals.any { it == null }) return null
+        if (argVals.size != decl.params.size) {
+            diagnostics.error(
+                Category.Type, e.span,
+                "${decl.name} 期望 ${decl.params.size} 个参数,得到 ${argVals.size}",
+            )
+            return null
+        }
+        val mismatch = decl.params.withIndex().firstOrNull { (i, p) ->
+            !constValMatches(argVals[i]!!, decl.semaParams?.getOrNull(i))
+        }
+        if (mismatch != null) {
+            diagnostics.error(
+                Category.Type, e.span,
+                "${decl.name} 的形参 ${mismatch.value.name} 与实参种类不匹配",
+            )
+            return null
+        }
+        if (scheduler == null) {
+            diagnostics.error(
+                Category.Unimplemented, e.span,
+                "$where 的 def 调用需要调度器通道(纯检查模式不开放注解实参 def 直呼)",
+            )
+            return null
+        }
+        val bound = decl.params.withIndex().associate { (i, p) -> p.name to argVals[i]!! }
+        return evalDefCall(decl, bound, "$where 的 def 调用")
+    }
+
+    /** 常量值种类与 def 形参声明类型的大类对齐(semaParams 由体检查回填)。 */
+    private fun constValMatches(v: ConstVal, t: SemaType?): Boolean = when (v) {
+        is ConstVal.S -> t is SemaType.Str
+        is ConstVal.B -> t == SemaType.Bool
+        is ConstVal.I -> t is SemaType.Bits || t is SemaType.PseudoInt
+    }
+
+    /** def 体受限解释:v1 只认单 return(表达式体/块体同形)。 */
+    private fun evalDefBody(fn: FunDecl, bound: Map<String, ConstVal>, where: String): ConstVal? {
+        val ret = fn.body.stmts.singleOrNull() as? ReturnStmt
+        if (ret == null || ret.value == null) {
+            diagnostics.error(
+                Category.Unimplemented, fn.body.span,
+                "$where 的 def 函数 ${fn.name} 体暂只支持单 return" +
+                    "(表达式体或 { return ... };分支/循环随求值引擎扩展)",
+            )
+            return null
+        }
+        return constEval(ret.value, where, bound, defOk = true)
+    }
+
+    private fun constEvalBinary(e: BinaryExpr, where: String, env: Map<String, ConstVal>, defOk: Boolean): ConstVal? {
+        val l = constEval(e.left, where, env, defOk)
+        val r = constEval(e.right, where, env, defOk)
         if (l == null || r == null) return null
         return when (e.op) {
             BinOp.Add -> when {
