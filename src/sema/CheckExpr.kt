@@ -198,7 +198,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is IfExpr -> ifExpr(expr, expected)
         is BlockExpr -> blockValue(expr.block, expected)
         is FailExpr -> failExpr(expr)
-        is LambdaExpr -> lambdaExpr(expr)
+        is LambdaExpr -> lambdaExpr(expr, expected)
         is UnsupportedExpr -> {
             diagnostics.error(Category.Unimplemented, expr.span, expr.reason)
             SemaType.Error
@@ -271,9 +271,26 @@ internal fun Check.fnAddrExpr(expr: FnAddrExpr): SemaType {
 }
 
 internal fun Check.nameExpr(expr: NameExpr): SemaType {
+    // lambda 隐式参数 it 的针对性诊断:完全不可解析且在 lambda 内时,
+    // 点名不可用原因(期望未提供参数/显式参数互斥),不走通用"未定义的名字"。
+    if (expr.name == "it" && lookupQuiet("it") == null) {
+        val ctx = lambdaCtxs.lastOrNull()
+        if (ctx != null) {
+            val reason = if (ctx.expr.params.isNotEmpty()) {
+                "当前 lambda 显式写出了参数(it 不产生隐式绑定;请直接使用参数名或移除参数表)"
+            } else {
+                "期望函数类型没有为 lambda 提供参数类型(请补类型注解,或显式写出参数)"
+            }
+            diagnostics.error(Category.Name, expr.span, "lambda 的隐式参数 it 不可用:$reason")
+            expr.symbol = null
+            expr.type = SemaType.Error
+            return SemaType.Error
+        }
+    }
     val found = lookupScoped(expr.name, expr.span)
     val s = found?.first
     if (s != null) unusedResults.remove(s)
+    if (s != null && s in implicitItSymbols) implicitItUsed += s
     if (s is LocalSymbol || s is ParamSymbol) argumentAccess.forEach { it.reads.add(s) }
     expr.symbol = s
     if (found != null) noteCapture(s!!, found.second, expr.span)
@@ -1268,7 +1285,7 @@ internal fun Check.blockValue(block: Block, expected: SemaType? = null): SemaTyp
     return ty
 }
 
-internal fun Check.lambdaExpr(expr: LambdaExpr): SemaType {
+internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     validateAnnotations(expr.annotations)
     // lambda 不能声明 env 依赖(捕获是值快照,线程化无从附着;v1 点名)。
     expr.annotations.firstOrNull { it.name == "env" }?.let {
@@ -1291,10 +1308,47 @@ internal fun Check.lambdaExpr(expr: LambdaExpr): SemaType {
     loopLabels.clear()
 
     push()
-    val paramTypes = expr.params.map { (name, typeAst) ->
-        val paramTy = resolveType(typeAst)
-        define(LocalSymbol(name, paramTy, BindKind.Val), Span.none)
-        paramTy
+    // 隐式参数绑定 it:空参数表 lambda 从期望函数类型取得参数——元数 1 时
+    // it 即该参数,元数 ≥2 时 it 为参数打包的元组;期望缺席/非函数类型则不
+    // 产生绑定(it 按普通名字解析,未定义即点名)。显式参数与 it 互斥。
+    var implicitItSym: LocalSymbol? = null
+    val implicitParams = if (expr.params.isEmpty()) {
+        (expected as? SemaType.Fun)?.params?.takeIf { it.isNotEmpty() }
+    } else {
+        null
+    }
+    val paramTypes = if (implicitParams != null) {
+        expr.implicitParamTypes = implicitParams
+        val itType = if (implicitParams.size == 1) {
+            implicitParams[0]
+        } else {
+            SemaType.Struct(tupleStruct(implicitParams.map { Tuples.TupleField(null, it) }, expr.span))
+        }
+        val itSym = LocalSymbol("it", itType, BindKind.Val)
+        implicitItSym = itSym
+        implicitItSymbols += itSym
+        define(itSym, expr.span)
+        implicitParams
+    } else {
+        // 显式参数:类型可省略,省略的名字从期望函数类型按位推导;
+        // 期望缺席/非函数类型/元数不符 → 无型可推,逐名点名。
+        val expectedFun = expected as? SemaType.Fun
+        val canInfer = expectedFun != null && expectedFun.params.size == expr.params.size
+        expr.params.mapIndexed { i, (name, typeAst) ->
+            val paramTy = if (typeAst != null) {
+                resolveType(typeAst)
+            } else if (canInfer) {
+                expectedFun!!.params[i]
+            } else {
+                diagnostics.error(
+                    Category.Type, expr.span,
+                    "参数 $name 省略类型时期望函数类型未提供可推导的类型(请补类型注解)",
+                )
+                SemaType.Error
+            }
+            define(LocalSymbol(name, paramTy, BindKind.Val), Span.none)
+            paramTy
+        }
     }
 
     val savedVarBinds = enterBodyVarScope()
@@ -1328,6 +1382,7 @@ internal fun Check.lambdaExpr(expr: LambdaExpr): SemaType {
     expr.inferredFunType = funTy
     expr.captures.clear()
     expr.captures.addAll(ctx.captures.values)
+    expr.itUsed = implicitItSym != null && implicitItSym in implicitItUsed
     expr.returnTarget = ctx.expr.returnTarget ?: currentFun
     expr.hasNonLocalExit = ctx.hasReturn || ctx.hasFail
     return funTy

@@ -604,19 +604,50 @@ class Desugar(
     /**
      * lambda 去糖:分配退出帧并入链登记词法关系,参数类型取 Check 推断的
      * 函数类型(TypeAst 不再进入 Core);@inline 注解转成 InlinePolicy。
+     * 隐式参数绑定(空参数表 + 期望函数类型,Check 已回填):元数 1 参数名即
+     * it;元数 ≥2 参数发合成名 it$1..it$N,体内引用过 it 时在入口合成元组
+     * 绑定(捕获与点号访问都落在这个局部绑定上,未使用不构造)。
      */
     private fun lambda(expr: LambdaExpr, functionFrame: CoreFrame.Function): CoreLambdaExpr {
         val frameId = nextFrameId++
         val lambda = CoreFrame.Lambda(frameId)
         val inferred = expr.inferredFunType
         lambdaChain.addLast(expr.label to lambda)
-        val body = block(expr.body, functionFrame, lambda)
+        var body = block(expr.body, functionFrame, lambda)
         val tail = expr.tailExpr?.let { expr(it, functionFrame, lambda) }
         lambdaChain.removeLast()
-        return CoreLambdaExpr(
-            params = expr.params.mapIndexed { i, (n, _) ->
+        val implicit = expr.implicitParamTypes
+        val params = if (implicit != null) {
+            val names = implicit.mapIndexed { i, ty ->
+                (if (implicit.size == 1) "it" else "it\$${i + 1}") to ty
+            }
+            if (implicit.size >= 2 && expr.itUsed) {
+                val tupType = SemaType.Struct(
+                    lumos.sema.Tuples.name(implicit.map { lumos.sema.Tuples.TupleField(null, it) }),
+                )
+                val itBind = CoreBindStmt(
+                    BindKind.Val,
+                    "it",
+                    CoreNewExpr(
+                        tupType.name,
+                        names.mapIndexed { i, (n, ty) ->
+                            "v${i + 1}" to CoreNameExpr(n, lumos.ast.LocalSymbol(n, ty, BindKind.Val), ty, false, expr.span)
+                        },
+                        tupType,
+                        expr.span,
+                    ),
+                    expr.span,
+                )
+                body = CoreBlock(listOf(itBind) + body.stmts, body.span)
+            }
+            names
+        } else {
+            expr.params.mapIndexed { i, (n, _) ->
                 n to (inferred?.params?.getOrNull(i) ?: expr.params[i].second.let { SemaType.Unit })
-            },
+            }
+        }
+        return CoreLambdaExpr(
+            params = params,
             body = body,
             tailExpr = tail,
             type = expr.type,

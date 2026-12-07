@@ -80,7 +80,7 @@ class ExamplesBehaviorTest : LumosTest() {
             "ffi" to "7\n2.5\n",
             "generics" to "5\n2\nhey\n7\n42\n9\n",
             "infix" to "11\n14\n7\n5\n3\n2\n-1\n-1\n7\n",
-            "lambda" to "5\n42\n15\n0\n7\n",
+            "lambda" to "5\n42\n15\n0\n7\n5\n12\n5\n",
             "list" to "3\n10\n20\n30\n3\n4\n40\n",
             "mut" to "10\n10\n",
             "pal" to "1\n0\n1\n1\n0\n",

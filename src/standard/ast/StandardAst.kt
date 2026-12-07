@@ -321,7 +321,7 @@ data class BlockExpr(val block: Block, override val span: Span) : StandardExpr()
 data class FailExpr(val value: StandardExpr?, override val span: Span) : StandardExpr()
 
 data class LambdaExpr(
-    val params: List<Pair<String, TypeAst>>,
+    val params: List<Pair<String, TypeAst?>>,
     val body: Block,
     val tailExpr: StandardExpr?,
     override val span: Span,
@@ -339,6 +339,11 @@ data class LambdaExpr(
     val label: String? = null,
     /** lambda 前缀修饰，如 `@inline { -> ... }`。 */
     val annotations: List<Modifier> = emptyList(),
+    /** 隐式参数绑定:空参数表 lambda 从期望函数类型取得的参数类型(Check 回填);
+     *  非 null 时 `it` 可用——元数 1 即参数本身,元数 ≥2 为参数打包的元组。 */
+    var implicitParamTypes: List<SemaType>? = null,
+    /** `it` 在体内被引用过(Desugar 据此决定是否为元数 ≥2 合成元组绑定)。 */
+    var itUsed: Boolean = false,
 ) : StandardExpr()
 
 data class UnsupportedExpr(val reason: String, override val span: Span) : StandardExpr()

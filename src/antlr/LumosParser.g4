@@ -323,7 +323,8 @@ lambdaExpr: LBRACE lambdaParams? ARROW lambdaBody RBRACE
 tupleExpr: LPAREN (NAME COLON)? expr (COMMA (NAME COLON)? expr)+ RPAREN;
 
 lambdaParams: (lambdaParam | COMMA | nl)*;
-lambdaParam: NAME COLON type;
+// 参数类型可省略:省略时从期望函数类型按位推导(Check 点名无型可推的名字)。
+lambdaParam: NAME (COLON type)?;
 
 lambdaBody: (stmt | SEMI | nl)* expr? nl*;
 

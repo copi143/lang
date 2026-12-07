@@ -472,4 +472,153 @@ class LambdaTest : LumosTest() {
         }""" compileDiagnostic "no viable alternative"
         assertEquals(Category.Syntax, d.category)
     }
+
+    // ========== 隐式参数绑定 it ==========
+
+    @Test
+    fun implicitItSingleParam() = this run """
+    fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
+    act main -> i32 {
+        print(twice(3) { -> it + 1 })
+        return 0
+    }""" expect "5\n"
+
+    @Test
+    fun implicitItUnusedParamStillValid() = this run """
+    fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
+    act main -> i32 {
+        print(twice(3) { -> 10 })
+        return 0
+    }""" expect "10\n"
+
+    @Test
+    fun implicitItTupleTwoParams() = this run """
+    fun add2(f: fun(i32, i32) -> i32) -> i32 { return f(3, 4) }
+    act main -> i32 {
+        print(add2 { -> it.v1 + it.v2 })
+        return 0
+    }""" expect "7\n"
+
+    @Test
+    fun implicitItDestructure() = this run """
+    fun add2(f: fun(i32, i32) -> i32) -> i32 { return f(3, 4) }
+    act main -> i32 {
+        print(add2 { -> val (a, b) = it
+ a * b })
+        return 0
+    }""" expect "12\n"
+
+    @Test
+    fun implicitItNestedShadowing() = this run """
+    fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
+    act main -> i32 {
+        print(twice(3) { ->
+            val r = twice(it) { -> it * 2 }
+            r + it
+        })
+        return 0
+    }""" expect "75\n"
+
+    @Test
+    fun implicitItCapturedByNestedLambda() = this run """
+    fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
+    act main -> i32 {
+        print(twice(3) { ->
+            val addIt = lambda { y: i32 -> y + it }
+            addIt(10)
+        })
+        return 0
+    }""" expect "23\n"
+
+    @Test
+    fun implicitItValueChannelWithAnnotation() = this run """
+    act main -> i32 {
+        val f: fun(i32) -> i32 = lambda { -> it + 1 }
+        print(f(5))
+        return 0
+    }""" expect "6\n"
+
+    @Test
+    fun implicitItRejectedWithoutExpected() {
+        val d = this run "act main -> i32 { val f = lambda { -> it + 1 }; return 0 }" compileDiagnostic "lambda 的隐式参数 it 不可用"
+        assertEquals(Category.Name, d.category)
+    }
+
+    @Test
+    fun implicitItRejectedZeroParamExpected() {
+        val d = this run """
+        fun one(f: fun() -> i32) -> i32 { return f() }
+        act main -> i32 {
+            print(one { -> it })
+            return 0
+        }""" compileDiagnostic "lambda 的隐式参数 it 不可用"
+        assertEquals(Category.Name, d.category)
+    }
+
+    @Test
+    fun implicitItRejectedWithExplicitParams() {
+        val d = this run """
+        fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
+        act main -> i32 {
+            print(twice(3) { x: i32 -> it })
+            return 0
+        }""" compileDiagnostic "lambda 的隐式参数 it 不可用"
+        assertEquals(Category.Name, d.category)
+    }
+
+    // ========== 参数类型推导(显式参数省略类型) ==========
+
+    @Test
+    fun namedParamTypeElision() = this run """
+    fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
+    act main -> i32 {
+        print(twice(3) { x -> x + 1 })
+        return 0
+    }""" expect "5\n"
+
+    @Test
+    fun namedParamTypeElisionMulti() = this run """
+    fun add2(f: fun(i32, i32) -> i32) -> i32 { return f(3, 4) }
+    act main -> i32 {
+        print(add2 { x, y -> x + y })
+        return 0
+    }""" expect "7\n"
+
+    @Test
+    fun namedParamTypeElisionMixed() = this run """
+    fun add2(f: fun(i32, i32) -> i32) -> i32 { return f(3, 4) }
+    act main -> i32 {
+        print(add2 { x, y: i32 -> x + y })
+        print(add2 { x: i32, y -> x * y })
+        return 0
+    }""" expect "7\n12\n"
+
+    @Test
+    fun namedParamTypeElisionMultilineBody() = this run """
+    fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
+    act main -> i32 {
+        val r = twice(3) { x ->
+            val y = x + 1
+            y * 2
+        }
+        print(r)
+        return 0
+    }""" expect "18\n"
+
+    @Test
+    fun namedParamTypeElisionRejectedWithoutExpected() {
+        val d = this run "act main -> i32 { val f = lambda { x -> x + 1 }; return 0 }" compileDiagnostic "参数 x 省略类型时期望函数类型未提供可推导的类型"
+        assertEquals(Category.Type, d.category)
+    }
+
+    @Test
+    fun namedParamTypeElisionRejectedArityMismatch() {
+        val d = this run """
+        fun one(f: fun() -> i32) -> i32 { return f() }
+        act main -> i32 {
+            print(one { x -> x })
+            return 0
+        }""" compileDiagnostic "参数 x 省略类型时期望函数类型未提供可推导的类型"
+        assertEquals(Category.Type, d.category)
+    }
 }

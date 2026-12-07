@@ -179,6 +179,11 @@ class Check(
     internal val loopLabels = ArrayDeque<String?>()
     internal val unusedResults = IdentityHashMap<Symbol, Span>()
 
+    /** lambda 隐式参数绑定 it 的符号登记与被使用集合(按实例身份;
+     *  Desugar 据此为元数 ≥2 的 lambda 决定是否合成元组绑定)。 */
+    internal val implicitItSymbols: MutableSet<Symbol> = Collections.newSetFromMap(IdentityHashMap())
+    internal val implicitItUsed: MutableSet<Symbol> = Collections.newSetFromMap(IdentityHashMap())
+
     /** 当前处于 pin 作用域内的变量符号（按对象身份）：被 pin 的变量禁止 mut 赋值、移动、
      *  释放、传给 mut 函数、返回。按身份而非名字——内层同名新绑定不受外层 pin 影响。 */
     internal val pinned: MutableSet<Symbol> = Collections.newSetFromMap(IdentityHashMap())

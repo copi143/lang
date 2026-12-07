@@ -7,6 +7,8 @@ fun const42(f: fun() -> i32) -> i32 { return f() }
 
 fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
 
+fun add2(f: fun(i32, i32) -> i32) -> i32 { return f(3, 4) }
+
 act main -> i32 {
     // 尾随 lambda:带括号与无括号两种形态
     print(twice(3) { x: i32 -> x + 1 })
@@ -21,6 +23,13 @@ act main -> i32 {
     val clamp = lambda { x: i32 -> if x < 0 { leave 0 }; x }
     print(clamp(-1))
     print(clamp(7))
+
+    // 隐式参数绑定 it:元数 1 即参数本身,元数 ≥2 打包为元组(v1 起编号)
+    print(twice(3) { -> it + 1 })
+    print(add2 { -> it.v1 * it.v2 })
+
+    // 显式参数的类型可从期望函数类型按位推导,允许省略
+    print(twice(3) { x -> x + 1 })
 
     return 0
 }

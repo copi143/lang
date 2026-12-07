@@ -825,8 +825,8 @@ class AstBuilder {
         )
     }
 
-    private fun lambdaParam(ctx: LumosParser.LambdaParamContext): Pair<String, TypeAst> {
-        return ctx.NAME().text to type(ctx.type())
+    private fun lambdaParam(ctx: LumosParser.LambdaParamContext): Pair<String, TypeAst?> {
+        return ctx.NAME().text to ctx.type()?.let { type(it) }
     }
 
     private fun ifExpr(ctx: LumosParser.IfExprContext): IfExpr {
