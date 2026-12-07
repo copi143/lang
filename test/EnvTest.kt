@@ -235,7 +235,7 @@ class EnvTest : LumosTest() {
         $prng
         act main -> i32 {
             with RngEnv#{seed: 42} {
-                val f = { -> rand() }
+                val f = lambda { -> rand() }
                 print(f())
             }
             return 0
@@ -246,7 +246,7 @@ class EnvTest : LumosTest() {
     fun lambdaEnvAnnotationRejected() = this run """
         struct RngEnv { seed: i32 }
         act main -> i32 {
-            val f = @env(r: RngEnv) { -> 0 }
+            val f = lambda @env(r: RngEnv) { -> 0 }
             return f()
         }
     """ compile "lambda 暂不支持 @env"

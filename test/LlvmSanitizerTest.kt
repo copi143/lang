@@ -113,11 +113,11 @@ class LlvmSanitizerTest {
             act run(f: act() -> unit) -> unit { f() }
             act keep(b: Box) -> i32 {
                 val local = b.s
-                run({ -> if len(local) > 0 { return len(local) } })
+                run { -> if len(local) > 0 { return len(local) } }
                 return 0
             }
             act seek(b: Box) -> i32 or Err {
-                run({ -> if len(b.s) > 0 { fail bad } })
+                run { -> if len(b.s) > 0 { fail bad } }
                 return 0
             }
             act main -> i32 {
@@ -198,7 +198,7 @@ class LlvmSanitizerTest {
         runs(
             """
             fun make(k: i32) -> fun(i32) -> i32 {
-                return { n: i32 -> n * k }
+                return lambda { n: i32 -> n * k }
             }
             act main -> i32 {
                 var fs: []fun(i32) -> i32 = array(2)
@@ -306,7 +306,7 @@ class LlvmSanitizerTest {
         runs(
             """
             fun maker(n: i32) -> fun(i32) -> i32 {
-                return { x: i32 -> n + x }
+                return lambda { x: i32 -> n + x }
             }
             fun apply(f: fun(i32) -> i32, x: i32) -> i32 {
                 return f(x)
@@ -316,9 +316,9 @@ class LlvmSanitizerTest {
                 while i < 5 {
                     val f = maker(i)
                     print(apply(f, 1))
-                    val g = { y: i32 -> f(y) + 1 }
+                    val g = lambda { y: i32 -> f(y) + 1 }
                     print(g(2))
-                    val h = { z: i32 -> val k = { w: i32 -> f(z) + w } ; k(3) }
+                    val h = lambda { z: i32 -> val k = lambda { w: i32 -> f(z) + w } ; k(3) }
                     print(h(4))
                     i = i + 1
                 }
@@ -340,7 +340,7 @@ class LlvmSanitizerTest {
         }
         act run(f: act() -> unit) -> unit { f() }
         act viaLambdaFail() -> string or string {
-            run({ -> if true { fail "lambda-bad" } })
+            run { -> if true { fail "lambda-bad" } }
             return "ok"
         }
         fun viaOrFail(n: i32) -> string or string {
@@ -419,9 +419,9 @@ class LlvmSanitizerTest {
             }
             act main -> i32 {
                 val k = 5
-                var g = { x: i32 -> x + k }
+                var g = lambda { x: i32 -> x + k }
                 var h = g
-                h = { x: i32 -> x * k }
+                h = lambda { x: i32 -> x * k }
                 print(h(5))
                 print(pick(g, 3) or -1)
                 val r = pick(g, -1) as Result
@@ -440,7 +440,7 @@ class LlvmSanitizerTest {
         struct Box {f: fun (i32) -> i32, n: i32}
         act main -> i32 {
             val k = 5
-            val g = { x: i32 -> x + k }
+            val g = lambda { x: i32 -> x + k }
             val b = Box#{ f: g, n: 1 }
             var c = b
             c.n = 2
@@ -467,8 +467,8 @@ class LlvmSanitizerTest {
             var i = 0
             while i < 4 {
                 val k = i
-                print({ x: i32 -> x + k }(10))
-                val b = Box#{ f: { x: i32 -> x * k } }
+                print(lambda { x: i32 -> x + k }(10))
+                val b = Box#{ f: lambda { x: i32 -> x * k } }
                 print(b.f(3))
                 i = i + 1
             }
@@ -607,10 +607,10 @@ class LlvmSanitizerTest {
         struct Box {s: string, n: i32}
         act run(f: act() -> unit) -> unit { f() }
         act main -> i32 {
-            val outer = L@{ ->
+            val outer = lambda L@{ ->
                 var local = Box#{ s: "inner", n: 1 }
                 print(local.n)
-                run({ -> leave@L "result" })
+                run { -> leave@L "result" }
                 "tail"
             }
             print(outer())

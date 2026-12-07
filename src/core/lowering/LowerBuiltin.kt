@@ -33,6 +33,9 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
         "push" -> lowerPush(args)
         "slice" -> lowerSlice(args)
         "parse" -> lowerParseBuiltin(args.single(), call)
+        // lambda(f):恒等通道。正常路径在 Desugar 已透明展开(实参直通 Core),
+        // 这里是兜底——闭包实参原值直通(所有权随 LV 传递)。
+        "lambda" -> lowerExpr(args.single())
         // char 就是标量值;codepoint 直接透传,chr 经运行时校验构造。
         "codepoint" -> lowerExpr(args.single())
         "chr" -> lowerChr(args.single())

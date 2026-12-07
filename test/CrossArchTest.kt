@@ -298,7 +298,7 @@ class CrossArchTest : LumosTest() {
             fun maker(n: i64) -> fun(i64) -> i64 {
                 val start = n
                 val step = 1000
-                return { x: i64 -> start * step + x }
+                return lambda { x: i64 -> start * step + x }
             }
             act main -> i32 {
                 var xs = array(64)
@@ -387,7 +387,7 @@ class CrossArchTest : LumosTest() {
             fun maker(n: i64) -> fun(i64) -> i64 {
                 val start = n
                 val step = 1000
-                return { x: i64 -> start * step + x }
+                return lambda { x: i64 -> start * step + x }
             }
             act main -> i32 {
                 var m = array(8)

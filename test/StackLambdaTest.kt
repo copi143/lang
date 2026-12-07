@@ -29,7 +29,7 @@ class StackLambdaTest : LumosTest() {
         @mem("region")
         fun sumScaled(xs: []i32, k: i32) -> i32 {
             val kk = k
-            return each(xs, { n: i32 -> n * kk })
+            return each(xs) { n: i32 -> n * kk }
         }
         fun mk() -> []i32 {
             var a = array(3)
@@ -82,7 +82,7 @@ class StackLambdaTest : LumosTest() {
             @mem("region")
             fun sumOffset(xs: []i32, base: i32) -> i32 {
                 val b = base
-                val f = { n: i32 -> n + b }
+                val f = lambda { n: i32 -> n + b }
                 var s = 0
                 var i = 0
                 while i < len(xs) { s = s + f(xs[i]) ; i = i + 1 }
@@ -120,8 +120,8 @@ class StackLambdaTest : LumosTest() {
             }
             act main -> i32 {
                 var fs: []fun(i32) -> i32 = array(2)
-                fs[0] = { n: i32 -> n + 1 }
-                fs[1] = { n: i32 -> n * 2 }
+                fs[0] = lambda { n: i32 -> n + 1 }
+                fs[1] = lambda { n: i32 -> n * 2 }
                 print(applyAll(fs, 5))
                 return 0
             }
@@ -140,10 +140,10 @@ class StackLambdaTest : LumosTest() {
         // 再传参——直接作实参是 ANF 原子,不进栈化判定的名字集合。
         val src = """
             fun wrap(h: fun(i32) -> i32) -> fun(i32) -> i32 {
-                return { x: i32 -> h(x) }
+                return lambda { x: i32 -> h(x) }
             }
             fun install(rw store: []fun(i32) -> i32) {
-                val cb = { n: i32 -> n * 2 }
+                val cb = lambda { n: i32 -> n * 2 }
                 store[0] = wrap(cb)
             }
             act main -> i32 {
@@ -170,11 +170,11 @@ class StackLambdaTest : LumosTest() {
         // 不栈化,行为与差分两态一致。
         val src = """
             fun wrap(h: fun(i32) -> i32) -> fun(i32) -> i32 {
-                return { x: i32 -> h(x) }
+                return lambda { x: i32 -> h(x) }
             }
             fun via(h: fun(i32) -> i32) -> fun(i32) -> i32 { return wrap(h) }
             fun install(rw store: []fun(i32) -> i32) {
-                val cb = { n: i32 -> n * 2 }
+                val cb = lambda { n: i32 -> n * 2 }
                 store[0] = via(cb)
             }
             act main -> i32 {
@@ -204,7 +204,7 @@ class StackLambdaTest : LumosTest() {
         // 行为不变、无 ICE。
         val src = """
             fun install(rw store: []fun(i32) -> i32) {
-                store[0] = { n: i32 -> n * 2 }
+                store[0] = lambda { n: i32 -> n * 2 }
             }
             act main -> i32 {
                 var store: []fun(i32) -> i32 = array(1)

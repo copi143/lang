@@ -385,6 +385,7 @@ private val builtinCheckHandlers: Map<String, (Check, CallExpr, List<StandardExp
     "has" to { checker, expr, args, _ -> checker.hasCall(expr, args) },
     "same" to { checker, expr, args, _ -> checker.sameCall(expr, args) },
     "view" to { checker, expr, args, _ -> checker.viewCall(expr, args) },
+    "lambda" to { checker, expr, args, expected -> checker.lambdaValueCall(expr, args, expected) },
     "syscall" to { checker, expr, args, _ -> checker.syscallCall(expr, args) },
 )
 
@@ -646,6 +647,28 @@ internal fun Check.hasCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
     }
     expect(args[1].span, m.key, expr(args[1], expected = m.key))
     return SemaType.Bool
+}
+
+/**
+ * lambda(f):lambda 值的恒等通道。lambda 只允许出现在调用尾部(语法层),
+ * 经此内建绑定/传递到值位:`val f = lambda { x: i32 -> x + 1 }`。
+ * 实参限函数值类型,返回原类型(含颜色与契约)。
+ */
+internal fun Check.lambdaValueCall(expr: CallExpr, args: List<StandardExpr>, expected: SemaType?): SemaType {
+    if (args.size != 1) {
+        diagnostics.error(Category.Type, expr.span, "lambda 期望 1 个参数(lambda 表达式)")
+        args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    val t = expr(args[0], expected = expected)
+    if (t !is SemaType.Fun && t != SemaType.Error) {
+        diagnostics.error(
+            Category.Type, args[0].span,
+            "lambda 的实参必须是 lambda 表达式或函数值(得到 ${TypeDisplay.type(t)})",
+        )
+        return SemaType.Error
+    }
+    return t
 }
 
 internal fun Check.variantCall(sym: VariantSymbol, expr: CallExpr, args: List<StandardExpr>): SemaType {

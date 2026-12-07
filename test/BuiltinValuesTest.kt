@@ -62,7 +62,7 @@ class BuiltinValuesTest : LumosTest() {
         true | false => 5
     }
     act main() -> i32 {
-        val f = { -> true }
+        val f = lambda { -> true }
         print(pick(f()))
         val n = if true { 3 } else { 9 }
         print(n)

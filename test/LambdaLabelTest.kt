@@ -31,7 +31,7 @@ class LambdaLabelTest : LumosTest() {
     fun returnByNameFromInsideLambda() = this run """
     act run(f: act() -> unit) -> unit { f() }
     act f() -> i32 {
-        run({ -> return@f 7 })
+        run { -> return@f 7 }
         return 9
     }
     act main -> i32 {
@@ -43,7 +43,7 @@ class LambdaLabelTest : LumosTest() {
     @Test
     fun leaveTargetsCurrentLabeledLambda() = this run """
     act main -> i32 {
-        val g = L@{ x: i32 ->
+        val g = lambda L@{ x: i32 ->
             if x < 0 { leave@L 0 }
             x
         }
@@ -56,8 +56,8 @@ class LambdaLabelTest : LumosTest() {
     @Test
     fun duplicateNestedLambdaLabelRejected() = this run """
     act main -> i32 {
-        val f = A@{ ->
-            val g = A@{ -> 1 }
+        val f = lambda A@{ ->
+            val g = lambda A@{ -> 1 }
             g()
         }
         print(f())
@@ -68,7 +68,7 @@ class LambdaLabelTest : LumosTest() {
     @Test
     fun unknownLambdaLabelRejected() = this run """
     act main -> i32 {
-        val f = { -> leave@nope 1 }
+        val f = lambda { -> leave@nope 1 }
         print(f())
         return 0
     }
@@ -77,8 +77,8 @@ class LambdaLabelTest : LumosTest() {
     @Test
     fun labelDoesNotLeakToSiblingLambdaRejected() = this run """
     act main -> i32 {
-        val f = L@{ -> 1 }
-        val g = { -> leave@L 2 }
+        val f = lambda L@{ -> 1 }
+        val g = lambda { -> leave@L 2 }
         print(f())
         print(g())
         return 0
@@ -89,8 +89,8 @@ class LambdaLabelTest : LumosTest() {
     fun crossLambdaLeaveWorks() = this run """
     act run(f: act() -> unit) -> unit { f() }
     act main -> i32 {
-        val outer = outer@{ ->
-            run({ -> leave@outer 7 })
+        val outer = lambda outer@{ ->
+            run { -> leave@outer 7 }
             print(99)
             1
         }
@@ -103,8 +103,8 @@ class LambdaLabelTest : LumosTest() {
     fun crossLambdaLeaveCarriesValue() = this run """
     act run(f: act(i32) -> unit) -> unit { f(5) }
     act main -> i32 {
-        val outer = L@{ x: i32 ->
-            run({ n: i32 -> if n > 3 { leave@L (n + 1) } })
+        val outer = lambda L@{ x: i32 ->
+            run { n: i32 -> if n > 3 { leave@L (n + 1) } }
             x
         }
         print(outer(0))
@@ -117,10 +117,10 @@ class LambdaLabelTest : LumosTest() {
     fun crossLambdaLeaveThroughIntermediateLambda() = this run """
     act run(f: act() -> unit) -> unit { f() }
     act main -> i32 {
-        val outer = L@{ ->
-            run({ ->
-                run({ -> leave@L 9 })
-            })
+        val outer = lambda L@{ ->
+            run { ->
+                run { -> leave@L 9 }
+            }
             0
         }
         print(outer())
@@ -134,9 +134,9 @@ class LambdaLabelTest : LumosTest() {
     fun crossLambdaLeaveTargetsMiddleLambda() = this run """
     act run(f: act() -> i32) -> i32 { return f() }
     act main -> i32 {
-        print(run(p@ { -> run(q@ { -> run(x@ { ->
-            run({ -> leave@q 5 ; 0 })
-        }) }) }))
+        print(run p@ { -> run q@ { -> run x@ { ->
+            run { -> leave@q 5 ; 0 }
+        } } })
         return 0
     }
     """ expect "5\n"
@@ -146,9 +146,9 @@ class LambdaLabelTest : LumosTest() {
     fun multipleLeaveTargetsShareSubtree() = this run """
     act run(f: act() -> i32) -> i32 { return f() }
     act main -> i32 {
-        print(run(p@ { -> run(q@ { -> run(x@ { ->
-            run({ -> leave@p 7 ; 0 }) + run({ -> leave@q 5 ; 0 })
-        }) }) }))
+        print(run p@ { -> run q@ { -> run x@ { ->
+            run { -> leave@p 7 ; 0 } + run { -> leave@q 5 ; 0 }
+        } } })
         return 0
     }
     """ expect "7\n"
@@ -159,11 +159,11 @@ class LambdaLabelTest : LumosTest() {
     fun bothTargetsTakeEffectInOrder() = this run """
     act run(f: act() -> i32) -> i32 { return f() }
     act main -> i32 {
-        print(run(p@ { ->
-            val a = run(q@ { -> run(x@ { -> run({ -> leave@q 5 ; 0 }) }) })
-            val r = if a == 5 { run({ -> leave@p 7 ; 0 }) } else { run({ -> leave@p 70 ; 0 }) }
+        print(run p@ { ->
+            val a = run q@ { -> run x@ { -> run { -> leave@q 5 ; 0 } } }
+            val r = if a == 5 { run { -> leave@p 7 ; 0 } } else { run { -> leave@p 70 ; 0 } }
             r
-        }))
+        })
         return 0
     }
     """ expect "7\n"

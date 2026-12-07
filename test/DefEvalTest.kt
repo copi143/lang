@@ -219,7 +219,7 @@ class DefEvalTest : LumosTest() {
     def scale(x: i32, k: i32) -> i32 { return x * k + base }
     fun pure(n: i32) -> i32 { return scale(n, 3) }
     act main -> i32 {
-        val f = { n: i32 -> scale(n, 5) }
+        val f = lambda { n: i32 -> scale(n, 5) }
         print(pure(7))
         print(f(7))
         print(scale(2, 10))

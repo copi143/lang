@@ -152,7 +152,7 @@ class CompletionTest {
         // lambda 体(`{ x -> i`,前缀 i)不是类型位。
         val atLambda = LspTestFixture("completion-test").completeAfter(
             "main.lm",
-            "act main -> i32 { val f = { x -> i } ; return 0 }",
+            "act main -> i32 { val f = lambda { x -> i } ; return 0 }",
             "{ x -> i",
         )
         assertTrue("isize" !in atLambda, "lambda 体是表达式位:$atLambda")
@@ -353,7 +353,7 @@ class CompletionTest {
                 none,
             }
             act main -> i32 {
-                val f = { q: i32 -> q + 1 }
+                val f = lambda { q: i32 -> q + 1 }
                 val n = match some(3) {
                     some(v) => v
                     none => f

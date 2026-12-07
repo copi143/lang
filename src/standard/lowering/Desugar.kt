@@ -45,6 +45,16 @@ class Desugar(
     /** 当前函数体内嵌套 lambda 的 (标签, 帧) 链，供 leave@label 解析外层目标。 */
     private val lambdaChain = ArrayDeque<Pair<String?, CoreFrame.Lambda>>()
 
+    /**
+     * lambda 内建调用(恒等通道)判定:callee 是内建 lambda 的符号引用且恰一实参。
+     * Check 已收敛其实参为函数值类型;Desugar 透明展开为实参本身。
+     */
+    private fun isLambdaIdentityCall(expr: CallExpr): Boolean {
+        val callee = expr.callee as? NameExpr ?: return false
+        val sym = callee.symbol
+        return sym is BuiltinSymbol && sym.name == "lambda" && expr.args.size == 1
+    }
+
     fun lower(): CoreProgram {
         val functions = mutableListOf<CoreFunction>()
         // def 常量合成为零参 def 函数(def.const.<名>):编译期求值走统一路径,
@@ -501,7 +511,12 @@ class Desugar(
             expr.args.map { expr(it, functionFrame, lambdaFrame) },
             expr.type,
             expr.span,
-        ) else CoreCallExpr(
+        ) else if (isLambdaIdentityCall(expr)) {
+            // lambda 内建是恒等通道(语法层把 lambda 值化的桥):Check 已收敛
+            // 单实参为函数值类型,Core 层透明展开为实参本身——下游
+            // (Stackify/所有权/LowerLambda)看到的与旧语法值位 lambda 一致。
+            expr(expr.args[0], functionFrame, lambdaFrame)
+        } else CoreCallExpr(
             expr(expr.callee, functionFrame, lambdaFrame),
             // env 隐式实参(Check 推导 pass 回填):提供方槽按被调方 envDeps 序追加尾部,
             // 与被调方签名追加的隐式 var 参数对齐。

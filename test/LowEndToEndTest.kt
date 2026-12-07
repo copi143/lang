@@ -49,7 +49,7 @@ class LowEndToEndTest : LumosTest() {
                     print(f(3) or -1)
                     print(f(-1) or -1)
                     val k = 10
-                    val g = { x: i32 -> x + k }
+                    val g = lambda { x: i32 -> x + k }
                     print(g(5))
                     return 0
                 }
@@ -132,9 +132,9 @@ class LowEndToEndTest : LumosTest() {
                     }
                 }
                 act lookup(xs: []i32, want: i32) -> i32 {
-                    each(xs, { n: i32 ->
+                    each(xs) { n: i32 ->
                         if n == want { return want }
-                    })
+                    }
                     return -1
                 }
                 fun mk() -> []i32 {
@@ -163,13 +163,13 @@ class LowEndToEndTest : LumosTest() {
             runViaLow(
                 """
                 variant Err {boom}
-                act each(f: fun(i32) -> unit, n: i32) {
+                act each(n: i32, f: fun(i32) -> unit) {
                     f(n)
                 }
                 act guard(n: i32) -> i32 or Err {
-                    each({ x: i32 ->
+                    each(n) { x: i32 ->
                         if x > 10 { fail boom }
-                    }, n)
+                    }
                     return n
                 }
                 act main -> i32 {
@@ -198,7 +198,7 @@ class LowEndToEndTest : LumosTest() {
                     p.x = p.x + 10
                     p.name = "b"
                     val n = p.x
-                    run({ -> return n })
+                    run { -> return n }
                     return 0
                 }
                 act main -> i32 {
@@ -230,9 +230,9 @@ class LowEndToEndTest : LumosTest() {
                 }
                 act lookup(xs: []i32, want: i32) -> string {
                     val msg = "found"
-                    each(xs, { n: i32 ->
+                    each(xs) { n: i32 ->
                         if n == want { return msg }
-                    })
+                    }
                     return "none"
                 }
                 fun mk() -> []i32 {
@@ -267,7 +267,7 @@ class LowEndToEndTest : LumosTest() {
                     val local = p.name
                     p.x = p.x + 10
                     p.name = "b"
-                    run({ -> if len(local) > 0 { fail boom } })
+                    run { -> if len(local) > 0 { fail boom } }
                     return 0
                 }
                 act main -> i32 {

@@ -21,7 +21,7 @@ class LlvmNonLocalExitTest {
                 p.x = p.x + 10
                 p.name = "b"
                 val n = p.x
-                run({ -> return n })
+                run { -> return n }
                 return 0
             }
             act main -> i32 {
@@ -45,7 +45,7 @@ class LlvmNonLocalExitTest {
                 val local = p.name
                 p.x = p.x + 10
                 p.name = "b"
-                run({ -> if len(local) > 0 { fail boom } })
+                run { -> if len(local) > 0 { fail boom } }
                 return 0
             }
             act main -> i32 {
@@ -68,7 +68,7 @@ class LlvmNonLocalExitTest {
             act run(f: act() -> unit) -> unit { f() }
             act keep(b: Box) -> i32 {
                 val local = b.text
-                run({ -> return len(local) })
+                run { -> return len(local) }
                 return 0
             }
             act main -> i32 {
@@ -95,7 +95,7 @@ class LlvmNonLocalExitTest {
                 f()
             }
             act outer(rw p: P) -> i32 {
-                mid(p, { -> return 5 })
+                mid(p) { -> return 5 }
                 return 0
             }
             act main -> i32 {
@@ -116,7 +116,7 @@ class LlvmNonLocalExitTest {
             act bump(rw n: i32) -> i32 or Err {
                 n = n + 10
                 val v = n
-                run({ -> return v })
+                run { -> return v }
                 return 0
             }
             act main -> i32 {
@@ -135,7 +135,7 @@ class LlvmNonLocalExitTest {
             act run(f: act() -> unit) -> unit { f() }
             act bump(rw n: i32) -> unit {
                 n = n + 10
-                run({ -> return })
+                run { -> return }
             }
             act main -> i32 {
                 var x = 1

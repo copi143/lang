@@ -74,7 +74,7 @@ class LocalMutTest : LumosTest() {
     fun escapingViaLambdaCaptureIsRejected() = this compile """
     fun cap() -> i32 {
         val n = mut(1)
-        val f = { -> n[] }
+        val f = lambda { -> n[] }
         return f()
     }
     act main() -> i32 { return 0 }

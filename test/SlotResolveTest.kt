@@ -68,7 +68,7 @@ class SlotResolveTest : LumosTest() {
         val src = """
             act main -> i32 {
                 val a = array(1)
-                val f = { x: i32 -> x + a[0] }
+                val f = lambda { x: i32 -> x + a[0] }
                 print(f(1))
                 return 0
             }

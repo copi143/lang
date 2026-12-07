@@ -8,7 +8,7 @@ lambda 与函数值为核心修订（core-revision §4.8、§4.5.3）的一部�
 ## 动机与基本形状
 
 需要把一小段计算当值传出去时，不必再起一个顶层名字。
-语法形态是块加箭头：`{ params -> body }`。`lambda` 关键字、`it` 与尾随 lambda 不在语法内。
+语法形态是块加箭头：`{ params -> body }`。**lambda 只允许出现在函数调用尾部**（尾随 lambda：`f(x) { … }`、`f { … }`）；其他值位不直接接受 lambda 字面量，需要把 lambda 当值使用时经内建函数 `lambda`（恒等通道，直接返回实参函数值）值化，如 `val f = lambda { y: i32 -> y + 1 }`。`it` 不在语法内。
 
 ## 语法
 
@@ -22,6 +22,8 @@ lambda
 
 param: NAME ':' type;   // 第一版只有 val
 ```
+
+位置规则：lambda 是调用的后缀形态，只能紧跟在被调表达式之后同行出现（可带标签/注解前缀：`name@{ … }`、`@inline { … }`）；括号内实参位、绑定位、返回位等其余位置一律解析不出 lambda。值化通道是内建 `lambda`：`lambda { … }`、`lambda(fnName)` 都合法，`lambda` 原样返回实参函数值（恒等），编译期透明展开，无包装开销。
 
 选项 `leave` 与 `return`：
 
@@ -89,16 +91,16 @@ variant Err { negative }
 
 fun find(xs: []i32, want: i32) -> i32 or Err {
     // forEach 是会完整内联的具名高阶函数
-    forEach(xs, { n: i32 ->
+    forEach(xs) { n: i32 ->
         if n == want { return n }   // 返回目标是外层 find
-    })
+    }
     fail negative                    // 全部元素未命中，继续走 fail 路径
 }
 ```
 
 ```text
 fun badge(n: i32) -> i32 {
-    val f = { x: i32 ->
+    val f = lambda { x: i32 ->
         if x < 0 { leave 0 }         // 只退出 lambda，f 被正常存值
         x
     }
@@ -110,7 +112,7 @@ fun badge(n: i32) -> i32 {
 
 lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时其目标帧一定存活。当前实现用**静态逃逸检查 + 显式结果传播**保证这一点：
 
-- 带非局部 `return`/`fail` 的 lambda 只允许**直接作为具名高阶函数的实参**出现；
+- 带非局部 `return`/`fail` 的 lambda 只允许**直接作为具名高阶函数的尾随实参**出现；
 - 接受它的形参在函数体内必须只被同步调用，不能绑定、返回、存入 struct、被另一个 lambda 捕获或传给未知函数。
 - 编译器对此做保守的逃逸扫描，不满足即报错。
 - 满足上述位置要求后，目标具名函数在栈上分配非局部出口帧 `NlRet`，闭包环境保存该帧指针。`return`/`fail` 写入目标帧并设置模块内 pending 标记，然后按普通返回值返回到调用点。
@@ -145,8 +147,8 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 
 ## 值与调用
 
-- lambda 值可以绑定 `val`、作为实参、作为返回值、存入 struct 字段，并可经变量或字段读取后调用；
-- `{ x: i32 -> x + 1 }(5)` 字面量直接调用也支持（用后即释，`f(1)(2)` 链式同理）；
+- lambda 值可以绑定 `val`、作为实参、作为返回值、存入 struct 字段，并可经变量或字段读取后调用（值位 lambda 一律经内建 `lambda` 值化，如 `val f = lambda { x: i32 -> x + 1 }`）；
+- `lambda { x: i32 -> x + 1 }(5)` 字面量直接调用也支持（用后即释，`f(1)(2)` 链式同理）；
 - 带非局部 `return`/`fail` 的 lambda 仍只能直接传给不会保存回调的具名函数，不能字面量直接调用。
 - 具名函数引用为值（`val f = fnName`）与 lambda 同属函数值，遵守同一调用与颜色规则；带 `var` 参数或带 `mark` 的函数不能作为值。
 - 没有成员方法。`obj.f(...)` 先按 UFCS/具名函数解析（全局函数优先）；全局函数缺席且 receiver 有函数值字段时，`f` 按函数值调用（读取字段闭包后间接调用，COW 语义与普通字段一致）。
@@ -166,7 +168,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 ## 范围边界
 
 - 语法形态：箭头与参数类型显式写出；省略箭头、省略参数类型、`it` 与解构参数不在语法内。
-- 调用形态：lambda 作为实参显式传入；尾随 lambda 与 `xs.map { }` 不在语法内。
+- 调用形态：lambda 只允许作为调用尾部的尾随实参（`f(x) { … }`、`f { … }`）；括号内实参位与其余值位不直接接受 lambda 字面量，值化统一走内建 `lambda`（恒等通道）。
 - 接收者：lambda 无接收者；`T.() ->` 与默认接收者捕获不在语法内。
 - 函数类型作泛型参数：以能力字典落地为前提。
 - 分支语法：`match` 与 `or e =>` 使用各自的模式语法，闭包语法保持独立。
@@ -176,6 +178,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 ## 实现备注
 
 - 后端是 `CoreToLow -> LowToLlvm`。函数值表示为运行时 `RT_CLOSURE` 对象：统一 ABI 的函数指针、堆环境指针与 env 释放函数；每个 lambda 编译成一个独立函数。
+- lambda 的语法位置是调用尾部（`postfixOp`）；内建 `lambda`（`%%lambda.lambda`）是值化的恒等通道，Desugar 把它透明展开为实参本身，Core 层无包装，下游（Stackify/所有权/LowerLambda）看到的形态与值位 lambda 一致。
 - 捕获按符号身份去重，环境持有所捕获 `val` 的引用计数；嵌套 lambda 的捕获沿外层 lambda 逐层传递。捕获在构造点按读取处理并禁止 move，`CoreUniq` 将捕获绑定标记为共享。
 - 具名函数值通过生成的适配器转换成同一 `(void* env, params...)` ABI。带 `var` 参数或带 `mark` 的函数不能作为值。
 - LLVM 后端的非局部出口使用目标函数栈上的 `NlRet` 帧和模块内 pending 标记；调用点检查后沿调用链返回零值，目标帧消费真实结果并完成清理与写回。
@@ -197,7 +200,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 
 ## 实现状态
 
-已实现：函数类型语法、具名函数值、lambda 解析、捕获快照、颜色推断与 `fun`→`act` 提升、`leave`、函数值存储/传参/返回/调用
+已实现：函数类型语法、具名函数值、lambda 解析（仅调用尾部位置）与 `lambda` 内建恒等值化通道、捕获快照、颜色推断与 `fun`→`act` 提升、`leave`、函数值存储/传参/返回/调用
 - 非局部 `return`/`fail` 的静态位置检查与运行行为、lambda 标签与 `return@name` / `leave@name`（含跨 lambda 退出的运行时）；
 默认 LLVM 后端在非局部出口路径上完成局部清理和目标函数 `var` 参数写回。
 

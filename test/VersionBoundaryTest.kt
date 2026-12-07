@@ -177,7 +177,7 @@ class VersionBoundaryTest : LumosTest() {
             struct Point { x: i32, y: i32 }
             fun usePoint() -> i32 {
                 val p = Point#{ x: 3, y: 4 }
-                val f = { -> p.x + p.y }
+                val f = lambda { -> p.x + p.y }
                 return f()
             }
             act main -> i32 {

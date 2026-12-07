@@ -51,7 +51,7 @@ class UnitNeverTest : LumosTest() {
     act main() -> i32 {
         val n: %%types.unit = ()
         print(n == ())
-        run({ -> nop() })
+        run { -> nop() }
         return 0
     }
     """ expect "1\n"
@@ -117,9 +117,9 @@ class UnitNeverTest : LumosTest() {
             i = i + 1 }
     }
     act find(xs: []i32, want: i32) -> i32 or E {
-        forEach(xs, { n: i32 ->
+        forEach(xs) { n: i32 ->
             if n == want { return n }
-        })
+        }
         fail E.neg
     }
     act main() -> i32 {

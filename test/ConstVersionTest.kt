@@ -177,9 +177,9 @@ class ConstVersionTest : LumosTest() {
             }
             act lookup(xs: []i32, want: i32) -> string {
                 val msg = "hit"
-                each(xs, { n: i32 ->
+                each(xs) { n: i32 ->
                     if n == want { return msg }
-                })
+                }
                 return "miss"
             }
             fun mk() -> []i32 {

@@ -1,0 +1,26 @@
+// lambda.lm — lambda 与函数值:尾随 lambda(lambda 的唯一语法位置)、
+// lambda 内建的值化通道、捕获快照与 leave。
+
+fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
+
+fun const42(f: fun() -> i32) -> i32 { return f() }
+
+fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
+
+act main -> i32 {
+    // 尾随 lambda:带括号与无括号两种形态
+    print(twice(3) { x: i32 -> x + 1 })
+    print(const42 { -> 42 })
+
+    // 值位 lambda 经内建 lambda 恒等值化;捕获 val 是快照
+    val k = 10
+    val addK = lambda { y: i32 -> y + k }
+    print(apply(addK, 5))
+
+    // leave 提前退出 lambda
+    val clamp = lambda { x: i32 -> if x < 0 { leave 0 }; x }
+    print(clamp(-1))
+    print(clamp(7))
+
+    return 0
+}

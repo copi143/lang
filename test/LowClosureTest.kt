@@ -26,7 +26,7 @@ class LowClosureTest {
             """
             act main -> i32 {
                 val k = 10
-                val g = { x: i32 -> x + k }
+                val g = lambda { x: i32 -> x + k }
                 val y = g(5)
                 return y
             }
@@ -63,7 +63,7 @@ class LowClosureTest {
             """
             act main -> i32 {
                 val s = "cap"
-                val w = { -> len(s) }
+                val w = lambda { -> len(s) }
                 val n = w()
                 return n
             }
@@ -83,7 +83,7 @@ class LowClosureTest {
         val fns = lower(
             """
             act main -> i32 {
-                val g = { x: i32 -> x * 2 }
+                val g = lambda { x: i32 -> x * 2 }
                 val y = g(21)
                 return y
             }
@@ -123,7 +123,7 @@ class LowClosureTest {
         val fns = lower(
             """
             act main -> i32 {
-                val f = { x: i32 ->
+                val f = lambda { x: i32 ->
                     if x < 0 { leave 0 }
                     x
                 }
@@ -144,8 +144,8 @@ class LowClosureTest {
             """
             act main -> i32 {
                 val k = 3
-                val outer = { x: i32 ->
-                    { y: i32 -> x + y + k }
+                val outer = lambda { x: i32 ->
+                    lambda { y: i32 -> x + y + k }
                 }
                 val inner = outer(1)
                 val z = inner(2)

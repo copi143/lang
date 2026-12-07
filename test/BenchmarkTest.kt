@@ -144,7 +144,7 @@ class BenchmarkTest : LumosTest() {
                 var s: i64 = 0
                 var r = 0
                 while r < 100000 {
-                    val f = { n: i32 -> n + one }
+                    val f = lambda { n: i32 -> n + one }
                     s = s * -1103515245'i64 + f(xs[r % 1000]) as i64 + 12345'i64
                     r = r + 1
                 }

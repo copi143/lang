@@ -156,7 +156,7 @@ class LoopLabelTest : LumosTest() {
         this run """
         act main -> i32 {
             while true {
-                val f = { -> break }
+                val f = lambda { -> break }
                 return 0
             }
         }
@@ -164,7 +164,7 @@ class LoopLabelTest : LumosTest() {
         this run """
         act main -> i32 {
             outer@while true {
-                val f = { -> break@outer }
+                val f = lambda { -> break@outer }
                 return 0
             }
         }

@@ -284,6 +284,10 @@ postfixOp
     | LBRACK expr RBRACK
     | LBRACK RBRACK
     | argList
+    // 尾随 lambda:lambda 的唯一语法位置是调用尾部(`f(x) { ... }`、
+    // `f { ... }`,可带注解/标签前缀);构建器把它并入调用的实参表末尾。
+    // 值位(lambda 绑定/返回/存字段等)经内建 `lambda { ... }` 恒等通道。
+    | annotation* label? lambdaExpr
     | AS type
     | ASQ type
     | TO type
@@ -307,12 +311,11 @@ primary
     | FAIL ({$FAIL.line == _input.LT(1).getLine()}? expr)?
     | LPAREN expr RPAREN
     | LPAREN RPAREN
-    | annotation+ label? lambdaExpr
-    | label lambdaExpr
-    | lambdaExpr
     | block
     ;
 
+// lambda:只作为调用后缀出现(见 postfixOp 的尾随 lambda 位);`{}` 不计括号
+// 深度,体内换行是语句分隔符。与块表达式按"参数列表后紧跟 ->"消歧。
 lambdaExpr: LBRACE lambdaParams? ARROW lambdaBody RBRACE
     ;
 

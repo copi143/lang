@@ -109,7 +109,7 @@ class SyscallTest : LumosTest() {
         val out = LlvmTestSupport.jitRun(
             """
             @syscall act main -> i32 {
-                val f = { -> syscall(39) }
+                val f = lambda { -> syscall(39) }
                 print(f() >= 1)
                 return 0
             }
@@ -124,7 +124,7 @@ class SyscallTest : LumosTest() {
         rejects(
             """
             act main -> i32 {
-                val f = { -> syscall(39) }
+                val f = lambda { -> syscall(39) }
                 return 0
             }
             """,
@@ -137,7 +137,7 @@ class SyscallTest : LumosTest() {
         val out = LlvmTestSupport.jitRun(
             """
             act main -> i32 {
-                val f = @syscall { -> syscall(39) }
+                val f = lambda @syscall { -> syscall(39) }
                 print(f() >= 1)
                 return 0
             }

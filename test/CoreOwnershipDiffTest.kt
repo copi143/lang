@@ -143,7 +143,7 @@ class CoreOwnershipDiffTest {
                     while i < len(xs) { f(xs[i])
                         i = i + 1 } }
                 act lookup(xs: []i32, want: i32) -> i32 {
-                    each(xs, { n: i32 -> if n == want { return want } })
+                    each(xs) { n: i32 -> if n == want { return want } }
                     return -1 }
                 act main -> i32 { var a = array(2)
                     a[0] = 3

@@ -44,7 +44,7 @@ class GenericTest : LumosTest() {
     fun higherOrderGenericWithLambda() = this run """
     fun twice[T](x: T, f: fun(T) -> T) -> T { return f(f(x)) }
     act main -> i32 {
-        val inc = { v: i32 -> v + 1 }
+        val inc = lambda { v: i32 -> v + 1 }
         print(twice(5, inc))
         return 0
     }
@@ -188,11 +188,11 @@ class GenericTest : LumosTest() {
     @Test
     fun genericTemplateDefiningLambdaUsesInstanceFrames() = this run """
     fun apply[T](x: T, f: fun(T) -> T) -> T {
-        val g = { y: T -> f(y) }
+        val g = lambda { y: T -> f(y) }
         return g(x)
     }
     act main -> i32 {
-        print(apply(5, { v: i32 -> v + 1 }))
+        print(apply(5) { v: i32 -> v + 1 })
         return 0
     }
     """ expect "6\n"
@@ -334,7 +334,7 @@ class GenericTest : LumosTest() {
     }
     act main -> i32 {
         val result: Result[i32, Err] = Result.ok(1)
-        val callback = { value: i32 -> value + 1 }
+        val callback = lambda { value: i32 -> value + 1 }
         print(forward(result, callback))
         return 0
     }
@@ -363,7 +363,7 @@ class GenericTest : LumosTest() {
             fun make() -> Result[i32, Err] { return Result.ok(1) }
             fun take(r: Result[i32, Err]) -> i32 { return r or 0 }
             act main -> i32 {
-                val f: fun(Result[i32, Err]) -> Result[i32, Err] = ({ r: Result[i32, Err] -> r })
+                val f: fun(Result[i32, Err]) -> Result[i32, Err] = lambda { r: Result[i32, Err] -> r }
                 print(take(f(make())))
                 return 0
             }
@@ -387,7 +387,7 @@ class GenericTest : LumosTest() {
     @Test
     fun genericTemplateLambdaLeaveUsesInstanceFrame() = this run """
     fun apply[T](x: T) -> T {
-        val g = L@{ y: T -> leave@L y }
+        val g = lambda L@{ y: T -> leave@L y }
         return g(x)
     }
     act main -> i32 {

@@ -60,7 +60,7 @@ class InlineModifierTest : LumosTest() {
         compiler.lowerToCore(
             """
             act main -> i32 {
-                val f = @inline { x: i32 -> x + 1 }
+                val f = lambda @inline { x: i32 -> x + 1 }
                 print(f(1))
                 return 0
             }

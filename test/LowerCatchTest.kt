@@ -114,7 +114,7 @@ class LowerCatchTest {
             """
             fun f() -> i32 or string { return 1 }
             act main -> i32 {
-                val lam = { -> leave 7 }
+                val lam = lambda { -> leave 7 }
                 print(lam())
                 print(f() or 0)
                 return 0

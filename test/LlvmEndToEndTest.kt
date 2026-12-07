@@ -11,6 +11,7 @@ class LlvmEndToEndTest {
         "chars.lm" to "A\nz\n65\n122\n1\n1\n中\n0\n中\n1\n3\n20013\n",
         "cow.lm" to "1\n10\n",
         "infix.lm" to "11\n14\n7\n5\n3\n2\n-1\n-1\n7\n",
+        "lambda.lm" to "5\n42\n15\n0\n7\n",
         "list.lm" to "3\n10\n20\n30\n3\n4\n40\n",
         "bigint.lm" to "1267650600228229401496703205376\n2535301200456458802993406410752\n9999999999\n1\n170141183460469231731687303715884105727\n",
         "builtinroot.lm" to "77\n3\n9\n5\n1000000000000000000000\n",

@@ -687,6 +687,20 @@ class AstBuilder {
         var acc = primary(ctx.primary())
         for (op in ctx.postfixOp()) {
             acc = when {
+                // 尾随 lambda:并入调用实参表末尾(先判 lambda——lambdaParam 的
+                // type/label 的 NAME 会误中下方按 op.type()/op.NAME() 的分支)。
+                // 无调用前缀时(`f { ... }`)合成零参调用;`f(x) { ... }` 追加到末尾。
+                op.lambdaExpr() != null -> {
+                    val lam = lambdaExpr(
+                        op.lambdaExpr(),
+                        op.label()?.NAME()?.text,
+                        annotations(op.annotation()),
+                    )
+                    when (acc) {
+                        is CallExpr -> acc.also { it.args = it.args + lam }
+                        else -> CallExpr(acc, listOf(lam), span(op))
+                    }
+                }
                 op.NAME() != null -> FieldExpr(acc, op.NAME().text, span(op), span(op.NAME().symbol))
                 op.argList() != null -> CallExpr(acc, op.argList().callArg().map { callArg(it) }, span(op))
                 op.expr() != null -> IndexExpr(acc, expr(op.expr()), span(op))
@@ -771,11 +785,6 @@ class AstBuilder {
         ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
         ctx.ifExpr() != null -> ifExpr(ctx.ifExpr())
         ctx.FAIL() != null -> FailExpr(ctx.expr()?.let { expr(it) }, span(ctx))
-        ctx.lambdaExpr() != null -> lambdaExpr(
-            ctx.lambdaExpr(),
-            ctx.label()?.NAME()?.text,
-            annotations(ctx.annotation()),
-        )
         ctx.LSHARPLBRACE() != null -> NewExpr(
             // 构造形态:qualifiedName[...]#{...}(DCOLON 前缀的成员经点接名解析)。
             ctx.qualifiedName().text,

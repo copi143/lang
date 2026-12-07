@@ -158,7 +158,7 @@ class CapabilityDomainTest : LumosTest() {
         compileOk(
             """
             @rawmem act main -> i32 {
-                val f = { ->
+                val f = lambda { ->
                     val a: Addr[i32] = 0'i64 bitcast Addr[i32]
                     a bitcast i64
                 }
@@ -171,7 +171,7 @@ class CapabilityDomainTest : LumosTest() {
     @Test
     fun lambdaInPlainFunNeedsOwnGrant() = this run """
         act main -> i32 {
-            val f = { ->
+            val f = lambda { ->
                 val a: Addr[i32] = 0'i64 bitcast Addr[i32]
                 a bitcast i64
             }

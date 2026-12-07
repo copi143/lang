@@ -52,6 +52,7 @@
 |------|------|
 | `builtinroot.lm` | `%%` 内建根路径 |
 | `contracts.lm` | 契约：能力集、限定名实现、泛型约束 |
+| `lambda.lm` | lambda 与函数值：尾随 lambda（唯一语法位置）、`lambda` 内建值化、捕获快照、`leave` |
 | `patterns.lm` | match 模式：字面量/范围/or/通配/守卫/struct 模式 |
 | `status.lm` | 状态码、枚举式返回 |
 
