@@ -10,6 +10,7 @@ import lumos.shared.diag.CompileError
 import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.LintSettings
 import lumos.shared.diag.LintLevel
+import lumos.shared.diag.Severity
 import lumos.shared.diag.Span
 import java.util.*
 import kotlin.collections.*
@@ -167,6 +168,10 @@ class Check(
     /** 第一轮字面化挂起的声明(注解含 def 调用;名录就绪后第二轮补折)。 */
     private val pendingAnnotatedDecls = mutableListOf<Decl>()
 
+    /** 体检查带错的 def(注解求值禁入;错误已在历史里,增量判定对后续
+     *  调用失效——第二次调用会拿不到增量而放行解释,产生次生噪音)。 */
+    private val defEvalBlocked = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Decl, Boolean>())
+
     /** env 遮蔽栈：(类型名, 槽名),内层在后(解析时反向找最近遮蔽)。 */
     internal val envWithStack = ArrayDeque<Pair<String, String>>()
 
@@ -274,6 +279,7 @@ class Check(
 
     fun check(p: Program): Program {
         fileModules = p.fileModules ?: emptyMap()
+        declFiles = p.declFiles
         globalRoots = p.globalRoots
         fileManifest = p.fileManifest
         manifestPreludes = p.manifestPreludes
@@ -315,10 +321,14 @@ class Check(
         // 内读取,须在此之前生效。含 def 调用的注解挂起,第二轮补折。
         for (d in program.decls) literalizeDecl(d, defOk = false)
         registerDecls(program)
+        // 签名登记完成入账(RFC §6 切片 3):登记期有内在顺序依赖(类型声明
+        // 先于引用它的签名、常量按声明序推导),v3 保持全量循环——按需化
+        // 待依赖图建立(§5 引用点处理)。
+        scheduler?.advanceAll(program.decls, Phase.Registered)
         // 第二轮(RFC §6 纵切片 2):名录与常量表就绪,def 调用按需求拉取
         // 求值后字面化;各消费点(@section 段名/@mem 级别/ffi val 符号名)
-        // 按字面量直读。
-        for (d in pendingAnnotatedDecls) literalizeDecl(d, defOk = true)
+        // 按字面量直读。副本遍历:拉取路径会在折完被调时摘除挂起表条目。
+        for (d in pendingAnnotatedDecls.toList()) literalizeDecl(d, defOk = true)
         pendingAnnotatedDecls.clear()
         // @section/@symbol-val 的消费点从注册期挪出:值可为 def 调用,
         // 此刻字面化完成,校验与生效名查重按字面量直读。
@@ -476,6 +486,10 @@ class Check(
     // ---- 文件根语境(名字体系期 2:多文件装载的文件短名/别名/归属) ----
     internal var fileModules: Map<String, lumos.standard.parse.FileModule> = emptyMap()
     internal var currentFileKey: String? = null
+
+    /** 声明 → 来源文件(check 入口捕获;调度器拉取路径的诊断归属——被调
+     *  def 的体检查在注解求值点发生,文件栈此刻是调用方的)。 */
+    internal var declFiles: Map<Decl, String> = emptyMap()
 
     /** 非局部 return/fail 位置检查的声明索引(validateNonLocalReturns 入口填充;
      *  实例字段而非文件级单例——LSP 并发编译各自持有 Check 实例)。 */
@@ -886,6 +900,7 @@ class Check(
             pendingAnnotatedDecls += d
             return
         }
+        if (defOk) pendingAnnotatedDecls.remove(d) // 拉取路径已补折,主循环第二轮不再重折(防失败重复点名)
         val valueAnns = setOf("when", "section", "symbol", "mem")
         for (m in anns) {
             if (m.name !in valueAnns) continue
@@ -911,14 +926,45 @@ class Check(
     }
 
     /**
-     * def 直呼的按需求值(RFC §6 切片 2):被调声明沿依赖边被拉过「体检查 +
-     * 值解释」——注解求值点(第二轮字面化)早于全量体检查(checkDecls),
-     * 被调体在求值时必须先就绪,这是调度器的第一处跨阶段拉取。
+     * 体检查的调度器通道(RFC §6 切片 3):体检查的相位推进全部经此——
+     * 已达标跳过(注解 def 拉取与全量循环共用,诊断去重),窗口内做 per-声明
+     * 体检查与诊断归属(拉取路径的文件栈此刻是调用方的,按声明归属回正)。
+     * 无账本通道(纯检查)直接跑,行为同旧。
+     */
+    internal fun ensureBodyChecked(decl: Decl) {
+        val sched = scheduler
+        if (sched == null) {
+            checkDeclBody(decl)
+            return
+        }
+        val st = sched.state(decl)
+        if (st.phase >= Phase.BodyChecked) return
+        if (st.inProgress) {
+            sched.ensure(decl, Phase.BodyChecked, "体检查")
+            return
+        }
+        sched.enter(decl, Phase.BodyChecked)
+        try {
+            diagnostics.pushFile(declFiles[decl])
+            currentFileKey = declFiles[decl]
+            try {
+                checkDeclBody(decl)
+            } finally {
+                diagnostics.popFile()
+            }
+        } finally {
+            sched.leave(decl, Phase.BodyChecked)
+        }
+    }
+
+    /**
+     * def 直呼的按需求值(RFC §6 切片 2/3):被调声明沿依赖边被拉过
+     * 「体检查 + 值解释」——注解求值点(第二轮字面化)早于全量体检查,
+     * 被调体在求值时必须先就绪。体检查走 [ensureBodyChecked] 统一通道。
      *
-     * 栈窗口覆盖两段:栈上重入(值级需求打到处理中节点)即环——def 值互指
-     * 非法,运行时互递归只触发签名级需求不进此通道。首次触达顺带体检查
-     * (诊断去重:checkDecls 对已拉声明跳过);已求值节点重解释(纯函数)。
-     * 返回 null = 已点名/求值失败,调用方放弃。
+     * 栈窗口覆盖解释段:值级需求打到处理中节点(其求值窗口开着)即环——
+     * def 值互指非法,运行时互递归只触发签名级需求不进此通道。已求值
+     * 节点重解释(纯函数)。返回 null = 已点名/求值失败,调用方放弃。
      */
     private fun evalDefCall(decl: FunDecl, bound: Map<String, ConstVal>, via: String): ConstVal? {
         val sched = scheduler ?: return null
@@ -927,12 +973,19 @@ class Check(
             sched.ensure(decl, Phase.DefEvaled, via)
             return null
         }
+        // 跨阶段拉取:被调注解字面化(其 def 调用递归拉取)在先;体检查
+        // 已点名的声明不再解释(错误增量判定 + 带错记忆——首次拦增量,
+        // 后续调用增量恒零,查记忆拦,避免求值器次生噪音)。
+        if (decl in defEvalBlocked) return null
+        literalizeDecl(decl, defOk = true)
+        val errsBefore = diagnostics.all.count { it.severity == Severity.Error }
+        ensureBodyChecked(decl)
+        if (diagnostics.all.count { it.severity == Severity.Error } > errsBefore) {
+            defEvalBlocked += decl
+            return null
+        }
         sched.enter(decl, Phase.DefEvaled)
         try {
-            if (st.phase < Phase.BodyChecked) {
-                literalizeDecl(decl, defOk = true)
-                checkFun(decl)
-            }
             return evalDefBody(decl, bound, via)
         } finally {
             sched.leave(decl, Phase.DefEvaled)
@@ -990,7 +1043,7 @@ class Check(
                 defOk -> {
                     diagnostics.error(
                         Category.Syntax, e.span,
-                        "$where 的 def 求值体暂只支持形参引用与 true/false(顶层常量随纵切片 3 解锁)",
+                        "$where 的 def 求值体暂只支持形参引用与 true/false(顶层常量随求值引擎扩展解锁)",
                     )
                     null
                 }

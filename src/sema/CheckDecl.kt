@@ -413,12 +413,6 @@ internal fun Check.inferConstTypes(program: Program) {
 }
 
 /** 声明体检查:struct 字段域校验、函数体、常量初值与标注一致性。 */
-/** 注解 def 调用按需求值时已拉过体检查的声明(checkDecls 跳过——诊断去重)。 */
-internal fun Check.annotationPulled(decl: FunDecl): Boolean {
-    val sched = scheduler ?: return false
-    return sched.state(decl).phase >= lumos.pipeline.Phase.BodyChecked
-}
-
 /**
  * 顶层 val 前缀修饰的消费(§2.1):@section 段与 @symbol 生效名的校验/查重。
  * 从注册期挪到注解 def 调用字面化之后——值可为 def 调用(动态段名/符号名),
@@ -460,12 +454,16 @@ internal fun Check.validateConstExports(program: Program) {
 }
 
 internal fun Check.checkDecls(program: Program) {
-    for (decl in program.decls) {
-        diagnostics.pushFile(program.declFiles[decl])
-            currentFileKey = program.declFiles[decl]
-        try {
-            when (decl) {
-                is FfiStructDecl -> validateFfiStructViews(decl)
+    // 体检查的调度器驱动(RFC §6 切片 3):检查档根 = 全部用户声明,每个
+    // 声明沿 ensure 通道拉到 BodyChecked——注解 def 拉取与全量循环同通道,
+    // phase 去重吸收拉取过的声明(原 annotationPulled 旁路删除)。
+    for (decl in program.decls) ensureBodyChecked(decl)
+}
+
+/** 单个声明的体检查工作(checkDecls 循环体的分派;ensure 通道的执行端)。 */
+internal fun Check.checkDeclBody(decl: Decl) {
+    when (decl) {
+        is FfiStructDecl -> validateFfiStructViews(decl)
 
                 is StructDecl -> {
                     if (decl.genericParams.isEmpty()) {
@@ -523,9 +521,6 @@ internal fun Check.checkDecls(program: Program) {
                             "ffi 返回类型 struct ${rt.name} 无法生成 C 视图：${ffiViewBlocker(rt.name) ?: "字段不可用 C 表示"}",
                         )
                     }
-                } else if (annotationPulled(decl)) {
-                    // 注解 def 调用按需求值时已拉过体检查(RFC §6 切片 2 的
-                    // 跨阶段拉取):跳过,诊断去重。
                 } else if (decl.genericParams.isEmpty()) checkFun(decl) else checkGenericFun(decl)
                 is DefConstDecl -> {
                     // lenient 装载下初值可能缺失/残缺:降级为诊断而非硬抛,
@@ -586,11 +581,7 @@ internal fun Check.checkDecls(program: Program) {
                     }
                 }
 
-                else -> Unit
-            }
-        } finally {
-            diagnostics.popFile()
-        }
+        else -> Unit
     }
 }
 

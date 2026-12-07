@@ -213,6 +213,9 @@ class Compiler(
     private fun finishLowering(p: PreparedCore, fileName: String = "<src>"): CoreProgram {
         var core = Desugar(p.program, p.flat, p.flatVariants).lower()
         if (verify) CoreVerifier(core).verify(CoreForm.Surface, "Desugar")
+        // Core 层阶段完成入账(RFC §6 切片 3):Desugar/CoreEval 的节点级按需
+        // 化属切片 4 的换根(死代码裁剪发生在降下输入),此处先把完成状态记全。
+        scheduler?.advanceAll(p.program.decls, lumos.pipeline.Phase.CoreLowered)
         // def 的编译期求值：调用点/常量引用替换为字面量；失败转诊断(带位置)。
         val (evaled, evalFailures) = CoreEval(core).evaluate()
         if (evalFailures.isNotEmpty()) {
@@ -224,6 +227,7 @@ class Compiler(
         }
         core = evaled
         if (verify) CoreVerifier(core).verify(CoreForm.Surface, "CoreEval")
+        scheduler?.advanceAll(p.program.decls, lumos.pipeline.Phase.DefEvaled)
         // 结构下降与分析由阶段契约驱动；每个 pass 前后都验证对应 CoreForm。
         core = CorePipeline(p.impls, p.genericConstraints, p.capabilitySets, verify = verify).lower(core)
         return core

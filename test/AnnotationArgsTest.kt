@@ -124,4 +124,25 @@ class AnnotationArgsTest : LumosTest() {
         }
         assertContains(e.message!!, "不是用户 def 函数")
     }
+
+    @Test
+    fun annotationDefDiagnosticsDeduped() {
+        // 体检查统一通道(RFC §6 切片 3):同一有错 def 被两个注解调用,
+        // 体错误只点名一次(ensure 相位去重),且带错 def 不进求值器——
+        // 无「运算两侧种类不匹配」的求值器次生。
+        val e = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(
+                """
+                def bad() -> string = "x" + 1
+                @section(bad()) ffi val A: u32 = h'1
+                @section(bad()) ffi val B: u32 = h'2
+                act main -> i32 { return 0 }
+                """.trimIndent(),
+            )
+        }
+        val msgs = e.diagnostics.map { it.message }
+        assertContains(msgs.joinToString(), "类型不匹配：期望 Str")
+        assertEquals(1, msgs.count { it.contains("类型不匹配：期望 Str") }, "体错误应只点名一次")
+        assertEquals(0, msgs.count { it.contains("运算两侧种类不匹配") }, "带错 def 不应进求值器")
+    }
 }
