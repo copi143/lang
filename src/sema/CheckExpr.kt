@@ -1068,6 +1068,16 @@ internal fun Check.newExpr(expr: NewExpr): SemaType {
 /** 数组字面量:元素类型按 显式标注 > 上下文期望 > 首元素 推断;空数组必须可推断。 */
 internal fun Check.mapLit(expr: MapLit, expected: SemaType?): SemaType {
     val expectedMap = expected as? SemaType.Map
+    // #{ 与 struct 字面量共享门面后,裸 NAME 键易被误读为"字段名":
+    // 键是表达式(取值语义),点名提示字面字符串键的写法。
+    expr.entries.forEach { (k, _) ->
+        if (k is NameExpr) {
+            diagnostics.warning(
+                Category.Name, k.span,
+                "Map 字面量的键按表达式求值(${k.name} 按变量取值);字面字符串键请写 \"${k.name}\"",
+            )
+        }
+    }
     val pairs = expr.entries.map { (k, v) ->
         // 期望传播仅取自标注的 Map 期望(键/值各自);字面量按期望协同。
         val kt0 = expr(k, expected = expectedMap?.key)

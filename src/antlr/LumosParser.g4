@@ -297,13 +297,20 @@ postfixOp
 primary
     : tupleExpr
     | PP qualifiedName
+    // struct 字面量必须排在裸路径(DCOLON qualifiedName / qualifiedName)之前:
+    // `::lib.P#{ v: 5 }` 否则会被解析为"裸路径 + 裸 Map 字面量语句"——
+    // #{ 现在能开启新语句,裸路径的 follow 不再失败,歧义按备选序号取前者。
+    | (qualifiedName | DCOLON qualifiedName) (LBRACK type (COMMA type)* RBRACK)? LSHARPLBRACE (fieldInit | COMMA | nl)* RBRACE
     | DCOLON qualifiedName
     | MUT LPAREN expr RPAREN
     | NUM
     | STRING
     | CHAR
     | CHAR_CODE
-    | (qualifiedName | DCOLON qualifiedName) (LBRACK type (COMMA type)* RBRACK)? LSHARPLBRACE (fieldInit | COMMA | nl)* RBRACE
+    // Map 字面量(键值映射门面):#{k: v, ...},空表 #{}(类型经期望);
+    // 与 struct 字面量同族配对——带类型名是静态记录(struct),裸 #{ 是动态记录(Map)。
+    // 键是表达式(取值语义),与 struct 字段名(编译期名字)相区别。
+    | LSHARPLBRACE (mapEntry | COMMA | nl)* RBRACE
     | arrayLit
     | qualifiedName
     | matchExpr
@@ -329,13 +336,10 @@ lambdaParam: NAME (COLON type)?;
 lambdaBody: (stmt | SEMI | nl)* expr? nl*;
 
 fieldInit: NAME COLON expr;
-// 数组字面量:#[1, 2, 3] 自动推断;i32#[1, 2, 3] 显式标注元素类型。
 // 数组字面量:#[1, 2, 3] 自动推断;i32#[1, 2] 显式标注元素类型。
-// Map 字面量:#[k: v, ...](冒号形态);空表 #[:](类型经期望);与数组按冒号消歧。
+// Map 字面量走裸 #{...} 门面(见 primary),#[ 只构造数组(有序列表)。
 arrayLit
     : NAME? LSHARPBRACK (expr (COMMA expr)*)? RBRACK
-    | LSHARPBRACK COLON RBRACK
-    | LSHARPBRACK mapEntry (COMMA mapEntry)* RBRACK
     ;
 
 mapEntry: expr COLON expr;

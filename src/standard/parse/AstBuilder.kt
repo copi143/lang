@@ -765,32 +765,26 @@ class AstBuilder {
 
         // true/false 软关键字化(TRUE/FALSE 专词退役):表达式位走名字解析
         // (内建常量,预导入别名 true/false = %%logic.true/false,用户可 shadow)。
-        ctx.arrayLit() != null -> {
-            val al = ctx.arrayLit()
-            when {
-                // 冒号形态 = Map 字面量(#[k: v] / #[:] 空表);否则数组。
-                al.mapEntry().isNotEmpty() -> MapLit(
-                    al.mapEntry().map { me -> expr(me.expr(0)) to expr(me.expr(1)) },
-                    span(ctx),
-                )
-
-                al.COLON() != null -> MapLit(emptyList(), span(ctx))
-                else -> ArrayLit(
-                    al.NAME()?.text,
-                    al.expr().map { expr(it) },
-                    span(ctx),
-                )
-            }
-        }
+        // #[ 只构造数组(有序列表);Map 字面量走裸 #{...} 门面。
+        ctx.arrayLit() != null -> ArrayLit(
+            ctx.arrayLit().NAME()?.text,
+            ctx.arrayLit().expr().map { expr(it) },
+            span(ctx),
+        )
         ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
         ctx.ifExpr() != null -> ifExpr(ctx.ifExpr())
         ctx.FAIL() != null -> FailExpr(ctx.expr()?.let { expr(it) }, span(ctx))
-        ctx.LSHARPLBRACE() != null -> NewExpr(
+        ctx.LSHARPLBRACE() != null && ctx.qualifiedName() != null -> NewExpr(
             // 构造形态:qualifiedName[...]#{...}(DCOLON 前缀的成员经点接名解析)。
             ctx.qualifiedName().text,
             ctx.fieldInit().map { it.NAME().text to expr(it.expr()) },
             span(ctx),
             typeArgs = ctx.type().map { type(it) },
+        )
+        // Map 字面量(键值映射门面):裸 #{k: v, ...},空表 #{}。
+        ctx.LSHARPLBRACE() != null -> MapLit(
+            ctx.mapEntry().map { me -> expr(me.expr(0)) to expr(me.expr(1)) },
+            span(ctx),
         )
 
         ctx.expr() != null -> GroupExpr(expr(ctx.expr()), span(ctx))

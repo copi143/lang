@@ -250,7 +250,7 @@ class BenchmarkTest : LumosTest() {
             """
             act main -> i32 {
                 var s: i64 = 0
-                var m = #[1'i64: 1'i64]
+                var m = #{1'i64: 1'i64}
                 var i = 0
                 while i < 300000 {
                     val k = (i as i64) * 2654435761'i64 % 97'i64

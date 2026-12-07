@@ -1,13 +1,15 @@
 package lumos
 
 import lumos.entry.Compiler
+import lumos.shared.diag.Category
 import lumos.shared.fs.TempDirs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Map[K, V]:值语义 COW 哈希表。
- * - 字面量 #[k: v, ...](冒号形态);空表 #[:](类型经期望)
+ * - 字面量 #{k: v, ...}(键值映射门面;空表 #{} 类型经期望)
  * - 读下标 m[k] -> V or MapErr(or 机制处理缺失);写下标 m[k] = v(COW)
  * - 键域:非浮点标量与 string(身份/结构化键拒绝);值域 = ≤64 位整型/string/对象
  * - len/has/keys 内建;== 内容相等(与顺序无关);for-in keys
@@ -16,7 +18,7 @@ class MapTest : LumosTest() {
     @Test
     fun literalReadWriteAndMissing() = this run """
         act main() -> i32 {
-            var m = #["a": 1, "b": 2, "c": 3]
+            var m = #{"a": 1, "b": 2, "c": 3}
             print(m["b"] or 0)
             print(m["z"] or -1)
             m["d"] = 4
@@ -28,13 +30,13 @@ class MapTest : LumosTest() {
     @Test
     fun integerKeysAndValueTypes() = this run """
         act main() -> i32 {
-            var m = #[1: "a", 2: "b"]
+            var m = #{1: "a", 2: "b"}
             m[3] = m[1] or "-"
             print(m[3] or "?")
-            val wide = #[1'i64: 2'i64, 3'i64: 4'i64]
+            val wide = #{1'i64: 2'i64, 3'i64: 4'i64}
             val (k, v) = (1'i64, 2'i64)
             print(if has(wide, k) { v } else { 0'i64 })
-            print(len(#[true: 1, false: 2]))
+            print(len(#{true: 1, false: 2}))
             return 0
         }
     """ expect "a\n2\n2\n"
@@ -42,7 +44,7 @@ class MapTest : LumosTest() {
     @Test
     fun mixedValueTypesRejected() = this run """
         act main() -> i32 {
-            var m = #["i": 1'i64, "f": 2.5]
+            var m = #{"i": 1'i64, "f": 2.5}
             return 0
         }
     """ compile "值类型不一致"
@@ -50,10 +52,10 @@ class MapTest : LumosTest() {
     @Test
     fun equalityAndIteration() = this run """
         act main() -> i32 {
-            var m = #["a": 1, "b": 2]
-            print(if m == #["b": 2, "a": 1] { 1 } else { 0 })
-            print(if m == #["a": 9, "b": 2] { 1 } else { 0 })
-            print(if m != #["a": 1] { 1 } else { 0 })
+            var m = #{"a": 1, "b": 2}
+            print(if m == #{"b": 2, "a": 1} { 1 } else { 0 })
+            print(if m == #{"a": 9, "b": 2} { 1 } else { 0 })
+            print(if m != #{"a": 1} { 1 } else { 0 })
             for k in keys(m) {
                 print(has(m, k))
             }
@@ -64,14 +66,14 @@ class MapTest : LumosTest() {
     @Test
     fun valueSemanticsCopyOnWrite() = this run """
         act main() -> i32 {
-            var m = #["k": 1]
+            var m = #{"k": 1}
             val snapshot = m
             m["k"] = 99
             print(snapshot["k"] or 0)
             print(m["k"] or 0)
-            val box = mut(#["n": 5])
+            val box = mut(#{"n": 5})
             val alias = box
-            alias[] = #["n": 50]
+            alias[] = #{"n": 50}
             print(box[]["n"] or 0)
             return 0
         }
@@ -79,10 +81,10 @@ class MapTest : LumosTest() {
 
     @Test
     fun keyDomainAndRejections() {
-        this run "act main() -> i32 {\n    var m = #[1.5: 1]\n    return 0\n}" compile "Map 的键必须是标量或 string"
-        this run "act main() -> i32 {\n    var m = #[\"a\": 1]\n    print(m[1] or 0)\n    return 0\n}" compile "类型不匹配"
-        this run "act main() -> i32 {\n    val f = #[\"f\": 2.5]\n    return 0\n}" compile "Map 的值暂不支持"
-        this run "act main() -> i32 {\n    var m = #[\"a\": 1]\n    print(m[1] or 0)\n    return 0\n}" compile "类型不匹配"
+        this run "act main() -> i32 {\n    var m = #{1.5: 1}\n    return 0\n}" compile "Map 的键必须是标量或 string"
+        this run "act main() -> i32 {\n    var m = #{\"a\": 1}\n    print(m[1] or 0)\n    return 0\n}" compile "类型不匹配"
+        this run "act main() -> i32 {\n    val f = #{\"f\": 2.5}\n    return 0\n}" compile "Map 的值暂不支持"
+        this run "act main() -> i32 {\n    var m = #{\"a\": 1}\n    print(m[1] or 0)\n    return 0\n}" compile "类型不匹配"
     }
 
     @Test
@@ -90,7 +92,7 @@ class MapTest : LumosTest() {
         this run """
             struct S {m: Map[string, i32]}
             act main() -> i32 {
-                val s = S#{ m: #["a": 1] }
+                val s = S#{ m: #{"a": 1} }
                 s.m["b"] = 2
                 return 0
             }
@@ -99,10 +101,10 @@ class MapTest : LumosTest() {
 
     @Test
     fun emptyMapNeedsContext() {
-        this run "act main() -> i32 {\n    val m = #[:]\n    return 0\n}" compile "空 Map 字面量需要类型上下文"
+        this run "act main() -> i32 {\n    val m = #{}\n    return 0\n}" compile "空 Map 字面量需要类型上下文"
         this run """
             act main() -> i32 {
-                val m: Map[i32, i32] = #[:]
+                val m: Map[i32, i32] = #{}
                 print(len(m))
                 return 0
             }
@@ -113,7 +115,7 @@ class MapTest : LumosTest() {
     fun mapInStructField() = this run """
         struct Env {vars: Map[string, i32]}
         act main() -> i32 {
-            val e = Env#{ vars: #["x": 1] }
+            val e = Env#{ vars: #{"x": 1} }
             print(e.vars["x"] or 0)
             print(if has(e.vars, "y") { 1 } else { 0 })
             return 0
@@ -123,17 +125,51 @@ class MapTest : LumosTest() {
     @Test
     fun multiTypeMapsCoexist() = this run """
         act main() -> i32 {
-            var m = #["i": 1'i64, "j": 2'i64]
+            var m = #{"i": 1'i64, "j": 2'i64}
             print(m["i"] or 0'i64)
-            val f = #["f": 2]
+            val f = #{"f": 2}
             print(has(f, "f"))
-            val s = #["s": "three"]
+            val s = #{"s": "three"}
             print(s["s"] or "?")
-            var arr = #["arr": #[7, 8]]
+            var arr = #{"arr": #[7, 8]}
             print(if has(arr, "arr") { len(arr["arr"] or #[0]) } else { 0 })
             return 0
         }
     """ expect "1\n1\nthree\n2\n"
+
+    @Test
+    fun mapLiteralMultiLineLayout() = this run """
+        act main() -> i32 {
+            var m = #{
+                "a": 1,
+                "b": 2,
+            }
+            print(m["a"] or 0)
+            print(m["b"] or 0)
+            return 0
+        }
+    """ expect "1\n2\n"
+
+    @Test
+    // 裸 NAME 键按表达式取值(与 struct 字段名相区别),警告提示字面字符串键写法。
+    fun mapLiteralBareNameKeyWarning() {
+        val c = Compiler()
+        c.emitLlvm("""
+        act main() -> i32 {
+            val k = "a"
+            val m = #{k: 1}
+            return 0
+        }
+        """)
+        assertTrue(c.warnings.any { it.message.contains("按表达式求值") }, "裸 NAME 键警告缺失:${c.warnings.map { it.message }}")
+    }
+
+    @Test
+    // 旧冒号形态 #[k: v] 随门面迁移退役:#[ 只构造数组。
+    fun hashBrackMapFormRejected() {
+        val d = this run "act main -> i32 { val m = #[1: 1]; return 0 }" compileDiagnostic "extraneous input"
+        assertEquals(Category.Syntax, d.category)
+    }
 
     @Test
     fun mapGrowthLoopWriteDoesNotCorruptHeap() {
@@ -145,7 +181,7 @@ class MapTest : LumosTest() {
     // →64 三次扩容。runProc:崩显著 abort,JIT 会杀宿主 JVM。
     this runProc """
         act main -> i32 {
-            var m = #[1: 1]
+            var m = #{1: 1}
             var i = 0
             while i < 40 { m[i] = i * 2 ; i = i + 1 }
             var s = 0
@@ -165,15 +201,15 @@ class MapTest : LumosTest() {
         // 的 2 键对照正确返回 0)。修复:扩容原样搬运 value_bytes。
         this run """
             act main -> i32 {
-                var a = #[1: 1]
+                var a = #{1: 1}
                 a[2] = 2
                 a[3] = 3
                 a[4] = 4
                 a[5] = 5
                 a[6] = 6
                 a[7] = 7
-                var c = #[1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7]
-                var b = #[1: 111, 2: 222, 3: 333, 4: 444, 5: 555, 6: 666, 7: 777]
+                var c = #{1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7}
+                var b = #{1: 111, 2: 222, 3: 333, 4: 444, 5: 555, 6: 666, 7: 777}
                 print(if a == b { 1 } else { 0 })
                 print(if a == c { 1 } else { 0 })
                 print(if a == a { 1 } else { 0 })
@@ -195,7 +231,7 @@ class MapTest : LumosTest() {
                 var acc = 0
                 var round = 0
                 while round < 250000 {
-                    var m = #[0: 0]
+                    var m = #{0: 0}
                     var i = 1
                     while i < 40 { m[i] = i ; i = i + 1 }
                     acc = acc + (m[39] or 0)
@@ -237,7 +273,6 @@ class MapTest : LumosTest() {
         // 用例数核对(见 LumosTest.assertTestCaseCount):本类新增测试必须同步
         // +1——被误嵌进上一个方法体的局部函数不会被 JUnit 发现(曾让两个
         // map_grow 回归"绿"而从未执行,BUILD SUCCESSFUL 是假象)。
-        assertTestCaseCount(14)
+        assertTestCaseCount(17)
     }
 }
-

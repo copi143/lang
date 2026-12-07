@@ -569,7 +569,7 @@ data class CoreNewExpr(
     override val span: Span,
 ) : CoreExpr()
 
-/** Map 字面量 #[k: v, ...];type 是 SemaType.Map,键值型在 Check 已定。 */
+/** Map 字面量 #{k: v, ...};type 是 SemaType.Map,键值型在 Check 已定。 */
 data class CoreMapLit(
     val entries: List<Pair<CoreExpr, CoreExpr>>,
     override val type: SemaType,
