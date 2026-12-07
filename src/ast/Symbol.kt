@@ -70,7 +70,13 @@ data class FunSymbol(
     val domains: Set<String> = emptySet(),
     /** env 依赖集(注册位填声明的 @env,推导 pass 后填全量;见 EnvDep)。 */
     var envDeps: List<EnvDep> = emptyList(),
-) : Symbol
+) : Symbol {
+    /** 回指声明节点(用户声明注册时回填;调度器依赖边与按需求值定位)。
+     *  类体属性:不参与 equals/hashCode——回指声明经 NameExpr.symbol 成环,
+     *  data 哈希会栈溢出(同 declFiles 用 IdentityHashMap 的缘由)。
+     *  内建/协议通道符号无源声明,保持 null。 */
+    var decl: Decl? = null
+}
 
 data class StructSymbol(
     override val name: String,

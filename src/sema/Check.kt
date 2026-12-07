@@ -27,6 +27,8 @@ class Check(
     internal val lint: LintSettings = LintSettings(),
     /** 编译目标(默认宿主);架构相关内建(syscall)的门禁读数。 */
     internal val target: lumos.shared.target.Target = lumos.shared.target.Target.host(),
+    /** 需求驱动调度器(账本/依赖边;null = 纯检查通道不建账,行为同旧)。 */
+    internal val scheduler: lumos.pipeline.Scheduler? = null,
 ) {
 
     internal val structs = mutableMapOf<String, StructSymbol>()

@@ -54,6 +54,11 @@ class Compiler(
     var warnings: List<Diagnostic> = emptyList()
         private set
 
+    /** 最近一次 prepareFromProgram 建立的需求驱动账本(节点阶段/依赖边;
+     *  切片 1 只建账——各阶段照旧全量跑,行为零变化)。 */
+    internal var scheduler: lumos.pipeline.Scheduler? = null
+        private set
+
     /** 清单模式装载:依赖图 + 主 src;全局根与清单归属随 Program 传递。 */
     internal fun loadManifestProgram(manifest: Manifest, fs: FileSystem = RealFileSystem()): Program {
         val diagnostics = DiagnosticBag()
@@ -149,8 +154,13 @@ class Compiler(
     ): PreparedCore {
         var program = program0
         diagnostics.check()
-        val checker = Check(diagnostics, lint, target)
+        // 调度器账本(docs/pipeline.md 切片 1):Check 登记符号→声明与体级
+        // 依赖边;体检查完成后批量推进节点阶段(检查档根 = 全部用户声明)。
+        val scheduler = lumos.pipeline.Scheduler(diagnostics)
+        this.scheduler = scheduler
+        val checker = Check(diagnostics, lint, target, scheduler)
         program = checker.check(program)
+        scheduler.advanceAll(program.decls, lumos.pipeline.Phase.BodyChecked)
         // prelude 直连声明并入:Core 生成需携带函数体(物化符号 ↔ Core 函数对应)。
         // 只在生成最终 IR 的入口并入(用户 shadow 的同名声明剔除——裸名走用户
         // 声明,%% 路径仍指真身);其余 Check 通道(rt_*.lm 编译/def 求值)不并入,
@@ -171,6 +181,7 @@ class Compiler(
     /** PreparedCore 的公共收尾:布局计算 + 警告收集 + 名录快照。 */
     private fun finishPrepared(program: Program, checker: Check, diagnostics: DiagnosticBag): PreparedCore {
         val layout = Layout(program)
+        scheduler?.advanceAll(program.decls, lumos.pipeline.Phase.Layouted)
         warnings = diagnostics.all.filter { it.severity == Severity.Warning }
         return PreparedCore(
             program = program,

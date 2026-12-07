@@ -173,7 +173,7 @@ internal fun Check.registerDecls(program: Program) {
                             variadicTail = (decl.variadic as? VariadicSpec.Typed)
                                 ?.type?.let { resolveType(it) },
                             domains = domains,
-                        ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
+                        ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl]; it.decl = decl }
                     }
                 } else if (decl.variadic != VariadicSpec.None) {
                     diagnostics.error(
@@ -213,7 +213,7 @@ internal fun Check.registerDecls(program: Program) {
                             decl.color,
                             decl.params.map { it.kind },
                             isRuntime = true,
-                        ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl] }
+                        ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl]; it.decl = decl }
                     }
                 } else if (decl.name.contains('.')) {
                     implDecls += decl
@@ -253,7 +253,7 @@ internal fun Check.registerDecls(program: Program) {
                         // 路径绑定函数的 Core/Low 内部名(与用户同名声明不撞 Core 名)。
                         coreName = decl.runtimePath?.let { lumos.builtin.BuiltinPrelude.coreFunName(decl.name) },
                     ).also { sym ->
-                        sym.declSpan = decl.span; sym.declFile = program.declFiles[decl]
+                        sym.declSpan = decl.span; sym.declFile = program.declFiles[decl]; sym.decl = decl
                         // 路径绑定:%%path 注册进内建树的 runtime 函数面
                         // (路径恒指真身,不受用户 shadow 影响)。
                         decl.runtimePath?.let { path ->
