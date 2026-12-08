@@ -1012,12 +1012,21 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
                 materializeExpr(expr.right, l)
                 return l
             }
-            if (l is SemaType.Bits && l.bitwise && l == r) l
-            else {
-                System.err.println("DBG bitand: l=${l} r=${r}")
-                diagnostics.error(Category.Type, expr.span, "按位运算两边必须是同一支持按位的整数类型")
-                SemaType.Error
+            if (l is SemaType.Bits && l.bitwise && l == r) return l
+            // 混合宽度(具体整数两侧,l != r):按符号性值保持扩展统一到宽侧
+            // (同宽取左)——逐位运算零语义差异,下降层 convertNumeric 出
+            // zext/sext;纪律级别可调(--lint mixed-width-bitwise,默认
+            // Error=维持拦截;算术运算不在此列,溢出语义要求同型)。
+            if (l is SemaType.Bits && l.bitwise && r is SemaType.Bits && r.bitwise) {
+                val unified = if (l.width >= r.width) l else r
+                reportDiag(
+                    Diag.MixedWidthBitwise, expr.span,
+                    "按位运算混合宽度:${TypeDisplay.type(l)} 与 ${TypeDisplay.type(r)},窄侧按符号性扩展到 ${TypeDisplay.type(unified)}(--lint mixed-width-bitwise 调级)",
+                )
+                return unified
             }
+            diagnostics.error(Category.Type, expr.span, "按位运算两边必须是同一支持按位的整数类型")
+            SemaType.Error
         }
 
         BinOp.Shl, BinOp.Shr -> {

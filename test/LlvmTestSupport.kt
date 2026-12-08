@@ -119,13 +119,18 @@ internal object LlvmTestSupport {
      * 调用方用 assumeTrue(out != null) 跳过。交叉工具链(clang --target +
      * 目标 sysroot)是编译前提,缺席时 clang 错误经 check 上抛。
      */
-    fun crossRun(src: String, target: lumos.shared.target.Target, fileName: String = "test.lm"): String? {
+    fun crossRun(
+        src: String,
+        target: lumos.shared.target.Target,
+        fileName: String = "test.lm",
+        lint: lumos.shared.diag.LintSettings = lumos.shared.diag.LintSettings(),
+    ): String? {
         val dir = TempDirs.create("cross-test-")
         try {
             val srcFile = dir.resolve("main.lm")
             srcFile.toFile().writeText(src)
             val bin = dir.resolve("out")
-            Compiler(target = target).compileToBinary(srcFile, bin)
+            Compiler(target = target, lint = lint).compileToBinary(srcFile, bin)
             val cmd = if (target.arch == lumos.shared.target.Arch.host()) {
                 // 宿主架构的二进制原生可跑(syscall 通道显式 triple 也在内)。
                 listOf(bin.toString())

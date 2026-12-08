@@ -45,6 +45,11 @@ enum class Diag(
         Category.Syntax, 4, "redundant-arrow", LintLevel.Warning,
         "空参数的 -> 冗余:{ } 与 { -> } 等价,箭头只在带参数时是哨兵",
     ),
+    // ---- 类型(TYP):宽度纪律 ----
+    MixedWidthBitwise(
+        Category.Type, 1, "mixed-width-bitwise", LintLevel.Error,
+        "按位运算的操作数宽度不一致(窄侧按符号性值保持扩展参与,位结果一致);溢出语义无关故可调,算术运算仍要求同型",
+    ),
     // ---- 别名(ALI):val/var/COW 写回 ----
     VarNeverWritten(
         Category.Alias, 1, "var-never-written", LintLevel.Warning,

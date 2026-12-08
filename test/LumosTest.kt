@@ -2,6 +2,7 @@ package lumos
 
 import lumos.entry.Compiler
 import lumos.shared.diag.CompileError
+import lumos.shared.diag.LintSettings
 import lumos.shared.diag.Diagnostic
 import lumos.shared.diag.InternalCompilerError
 import lumos.shared.fs.TempDirs
@@ -41,7 +42,12 @@ abstract class LumosTest {
 
     protected fun runProgram(file: File): String = runProgram(file.readText(), file.path)
 
-    protected fun runProgram(src: String, fileName: String = "test.lm", optLevel: Int = 0): String {
+    protected fun runProgram(
+        src: String,
+        fileName: String = "test.lm",
+        optLevel: Int = 0,
+        lint: LintSettings = LintSettings(),
+    ): String {
         val dir = TempDirs.create("case-")
         // 超时与清理:fuzz 生成的随机程序可能运行时死循环——无超时的 waitFor
         // 会卡住整个测试 JVM;临时目录随 finally 删除(曾累积 19 万个)。
@@ -51,7 +57,7 @@ abstract class LumosTest {
         try {
             val bin = dir.resolve("out")
             val irFile = dir.resolve("out.ll")
-            irFile.toFile().writeText(Compiler(optLevel = optLevel).emitLlvm(src, fileName))
+            irFile.toFile().writeText(Compiler(optLevel = optLevel, lint = lint).emitLlvm(src, fileName))
             val clangLog = dir.resolve("clang.log")
             val clang = clang(ir = irFile, bin = bin, objs = LlvmTestSupport.linkObjects, log = clangLog)
             val clangFinished = clang.waitFor(CLANG_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)

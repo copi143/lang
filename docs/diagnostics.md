@@ -39,6 +39,7 @@
 | EFF-001 | short-circuit-effect | Error | `&&`/`\|\|` 的右操作数含副作用,可能被短路跳过;条件副作用应写成 if 形态 |
 | EFF-002 | sibling-effect | Warning | 同一值运算并列组合了多个副作用;建议一行一个,先 val 绑定各效果再组合 |
 | ALI-001 | var-never-written | Warning | var 绑定在其作用域内从未被写入(赋值/inout 实参/pin);如无写回需要,声明为 val 即可 |
+| TYP-001 | mixed-width-bitwise | Error | 按位运算的操作数宽度不一致;窄侧按符号性值保持扩展参与(逐位结果一致,下降层出 zext/sext),算术运算仍要求同型 |
 | NAM-001 | shadow-builtin | Ignore | 局部绑定/参数遮蔽内建与预导入名(如 true/print/find);作用域内裸名指向新绑定,真内建经 %% 路径恒可达 |
 | NAM-002 | shadow-global | Ignore | 局部绑定/参数遮蔽全局函数或常量;作用域内同名引用不再指全局声明 |
 | NAM-003 | shadow-local | Ignore | 局部绑定/参数遮蔽外层局部绑定(含 lambda 参数);内层优先,同名不同物 |

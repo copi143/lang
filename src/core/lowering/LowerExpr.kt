@@ -834,7 +834,11 @@ internal fun CoreToLow.FunctionLowering.lowerArithBitShift(expr: CoreBinaryExpr)
         else -> error("CoreToLow: 未知二元运算 ${expr.op}")
     }
     val result = builder.temp(type)
-    builder.emit(LowBin(result, op, lowerExpr(expr.left).value, lowerExpr(expr.right).value))
+    // 混合宽度按位(lint 放行后 Core 侧类型不同):窄侧按符号性值保持扩展
+    // 到结果类型;同型时 convertNumeric 为 no-op,算术路径零影响。
+    val lv = convertNumeric(lowerExpr(expr.left).value, expr.left.type, expr.type)
+    val rv = convertNumeric(lowerExpr(expr.right).value, expr.right.type, expr.type)
+    builder.emit(LowBin(result, op, lv, rv))
     return LV(result, false)
 }
 
