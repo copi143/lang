@@ -348,7 +348,16 @@ data class LambdaExpr(
     var implicitParamTypes: List<SemaType>? = null,
     /** `it` 在体内被引用过(Desugar 据此决定是否为元数 ≥2 合成元组绑定)。 */
     var itUsed: Boolean = false,
-) : StandardExpr()
+) : StandardExpr() {
+    /** 内联块视图:把尾随 lambda 的 (body, tailExpr) 重组为普通 Block。
+     *  统一模型——内联 lambda 与块在编译器内部是同一表示(同一 blockValue
+     *  检查路径、同一 block→CoreBlock 下降路径);表层的 `->` 有无区分保留
+     *  (箭头是 lambda 的消歧哨兵,parser 的 brace 绑定暂缓)。 */
+    fun asInlineBlock(): Block {
+        val stmts = body.stmts + (tailExpr?.let { listOf(ExprStmt(it, it.span)) } ?: emptyList())
+        return Block(stmts, body.span)
+    }
+}
 
 data class UnsupportedExpr(val reason: String, override val span: Span) : StandardExpr()
 

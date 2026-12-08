@@ -702,27 +702,14 @@ internal fun Check.runCall(expr: CallExpr, args: List<StandardExpr>, expected: S
         rejected = true
     }
     if (rejected) return SemaType.Error
-    // 体按普通块检查(不建 lambda 帧):透明控制流、var 直访外层槽。
-    push()
-    lambda.body.stmts.forEach { stmt(it) }
-    val ty = when {
-        lambda.tailExpr != null -> {
-            var t = expr(lambda.tailExpr, expected = expected)
-            // 伪类型尾按梯子凝固(与 lambda 尾同一规则)。
-            t = settlePseudo(t) { target -> materializeExpr(lambda.tailExpr, target) }
-            if (expected != null) expect(lambda.tailExpr.span, expected, t)
-            t
-        }
-
-        lambda.body.stmts.lastOrNull() is ReturnStmt ||
-            lambda.body.stmts.lastOrNull() is LeaveStmt ||
-            lambda.body.stmts.lastOrNull() is BreakStmt ||
-            lambda.body.stmts.lastOrNull() is ContinueStmt -> SemaType.Never
-
-        else -> SemaType.Unit
-    }
-    pop()
-    return ty
+    // 体按内联块视图检查(不建 lambda 帧):与 if/while 体同一 blockValue 路径——
+    // 透明控制流、var 直访外层槽、尾表达式为值、发散结尾 Never。
+    val ty = blockValue(lambda.asInlineBlock(), expected)
+    // 伪类型尾在通道内凝固(与 lambda 尾同一规则),不外泄给调用方
+    // (否则绑定会把 run 调用本身送去物化,点名"无法物化")。
+    return if (ty is SemaType.PseudoInt) {
+        settlePseudo(ty) { t -> materializeExpr(lambda.tailExpr!!, t) }
+    } else ty
 }
 
 internal fun Check.variantCall(sym: VariantSymbol, expr: CallExpr, args: List<StandardExpr>): SemaType {

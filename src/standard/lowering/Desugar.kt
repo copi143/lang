@@ -529,12 +529,10 @@ class Desugar(
             // (Stackify/所有权/LowerLambda)看到的与旧语法值位 lambda 一致。
             expr(expr.args[0], functionFrame, lambdaFrame)
         } else if (isRunCall(expr)) {
-            // run 内建是立即求值块通道:重组 body stmts + tailExpr 为普通块,
-            // 在当前帧下降(不建 lambda 帧)——var 直访外层槽、非局部控制流透明。
+            // run 内建是立即求值块通道:内联块视图在当前帧下降(不建 lambda 帧)——
+            // 与 if/while 体同一 block→CoreBlock 路径,var 直访外层槽、非局部控制流透明。
             val lambda = expr.args[0] as LambdaExpr
-            val stmts = lambda.body.stmts +
-                (lambda.tailExpr?.let { listOf(ExprStmt(it, it.span)) } ?: emptyList())
-            CoreBlockExpr(block(Block(stmts, lambda.body.span), functionFrame, lambdaFrame), expr.type, expr.span)
+            CoreBlockExpr(block(lambda.asInlineBlock(), functionFrame, lambdaFrame), expr.type, expr.span)
         } else CoreCallExpr(
             expr(expr.callee, functionFrame, lambdaFrame),
             // env 隐式实参(Check 推导 pass 回填):提供方槽按被调方 envDeps 序追加尾部,

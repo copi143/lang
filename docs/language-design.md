@@ -322,6 +322,10 @@ Check 点名迁移（删除 `name =>`，直接用 `e`）。
 通道，体按普通块检查/下降，全透明穿透——leave 覆盖外层 lambda 的"函数调用行"
 语义随内联 lambda 机制落地后生效），`lambda` 内建（值 lambda，`leave` 出口）与之
 配对；`val x = { }` 与语句级裸块届时点名"花括号必须绑定到语法结构"。
+**块与内联 lambda 的内部统一已落地（B 阶段第一步）**：`LambdaExpr.asInlineBlock()`
+是统一视图——run 的内联 lambda 与 if/while 的块在编译器内部是同一表示（同一
+`blockValue` 检查路径、同一 `block→CoreBlock` 下降路径）；表层的 `->` 有无区分
+保留（箭头是 lambda 的消歧哨兵），parser 的 brace 绑定暂缓处理。
 
 ## 表达式与效果风格
 
