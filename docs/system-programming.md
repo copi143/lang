@@ -176,8 +176,10 @@ act uart_isr() { ... }
 .lm）按 `env = "linux+syscall"` 的依赖面实现：分配经 `lm_alloc`/`lm_free`
 （TLSF），输出/终止经 `lm_write`/`lm_panic`（裸 write + exit_group(134)），
 内存调用 memcpy/memmove/memset/memcmp/strlen 由 `lm_string.c` 自备标准名符号，
-f64 打印经 `lm_fmt_f64`（vendor Ryu `d2exp`，与 glibc `%g` 默认精度逐字节一致，
-20 万随机对拍零误配）；syscall 经裸指令包装（x86_64/aarch64；rt 侧
+f64 打印走 `rt_print_f64.lm`（**纯 Lumos 实现**：%g 六位有效数字，逐字符
+`lm_putc`，无 malloc/无 Ryu 大表——裸机通道全可用；归一带累计舍入，末位
+可能差 1，与 glibc `%g` 的逐字节一致是 d2exp 精确化的后续目标；C 版
+`lm_fmt_f64` 保留为 libc 通道的死代码）；syscall 经裸指令包装（x86_64/aarch64；rt 侧
 `lm_platform.h` 另备 i386 的 `int $0x80` 五寄存器形态，mmap 走
 `old_mmap`(90) 单指针形态——i386 的第 6 参寄存器被 PIC 基址与帧指针
 占用）。裸机（`thumbv7m`）的输出/终止原语由编译器内置提供：

@@ -153,6 +153,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         void rt_print_i32(i32)
         void rt_print_i64(i64)
         void rt_print_f64(f64)
+        void lm_f64_g6(f64)
         void rt_print_bool(i32)
         void rt_print_char(i32)
         void rt_print_str(ptr)

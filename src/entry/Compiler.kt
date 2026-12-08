@@ -311,6 +311,7 @@ class Compiler(
         "rt_fabs.lm",
         "rt_put_ascii.lm",
         "rt_print_bool.lm",
+        "rt_print_f64.lm",
     )
 
     /** 内置 .lm 运行时的对象文件(进程内 memo;内容寻址跨进程缓存,键 = 资源内容 + 优化级别)。

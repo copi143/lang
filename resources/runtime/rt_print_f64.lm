@@ -1,0 +1,139 @@
+/* rt_print_f64: f64 -> void — %g 六位有效数字(纯 Lumos 实现,逐字符
+ *  lm_putc,无 malloc/无 Ryu 大表——裸机通道全可用)。
+ *
+ *  算法:位分解(符号/NaN/Inf 特判)→ 归一循环把值缩放到 [1,10) 并计数
+ *  十进制指数 → 乘 10^5 取整得六位有效数字(round-half-up)→ 尾零去除
+ *  (%g 语义)→ 有效数字与小数点位置分派定点/科学计数形态。
+ *  精度:归一循环与缩放乘法带 f64 累计舍入,末位可能差 1(裸机可用性
+ *  优先;与 glibc %g 的逐字节一致是 d2exp 精确化的后续目标)。 */
+
+@normal ffi act lm_putc(c: i32)
+
+/* 数字/符号直出(ASCII)。 */
+@runtime act f64_digit(d: i32) {
+    lm_putc(48 + d)
+}
+
+@runtime act f64_emit(s: string) {
+    for c in s {
+        lm_putc(c as i32)
+    }
+}
+
+@runtime fun f64_nan() -> string { return "nan" }
+@runtime fun f64_inf() -> string { return "inf" }
+
+/* 输出 digs 的 n 位有效数字,第 dotAfter 位之后插小数点(dotAfter 越界
+ * 则不插;科学计数传 1,f 形态传小数点位置)。 */
+@runtime act f64_emit_digits(digs: u64, n: i32, dotAfter: i32) {
+    var pw = 1'u64
+    var c = n - 1
+    while c > 0 {
+        pw = pw * 10'u64
+        c -= 1
+    }
+    var rest = digs
+    var idx = 1
+    while idx <= n {
+        f64_digit((rest / pw % 10) to i32)
+        rest = rest % pw
+        pw = pw / 10'u64
+        if idx == dotAfter && idx < n {
+            lm_putc(46)
+        }
+        idx += 1
+    }
+}
+
+@runtime act lm_f64_g6_body(v: f64) {
+    val bits = v bitcast u64
+    val neg = bits >> 63 == 1
+    val exp = (bits >> 52) & h'7FF
+    if neg {
+        lm_putc(45)
+    }
+    if exp == h'7FF {
+        if (bits & h'F_FFFF_FFFF_FFFF) != h'0'u64 {
+            f64_emit(f64_nan())
+        } else {
+            f64_emit(f64_inf())
+        }
+        return
+    }
+    if v == 0.0'f64 {
+        lm_putc(48)
+        return
+    }
+
+    // 归一:d ∈ [1,10),e10 = 十进制指数(循环不变式由两轮条件兜住)。
+    var d = if neg { 0.0'f64 - v } else { v }
+    var e10 = 0
+    while d >= 10.0'f64 {
+        d = d / 10.0'f64
+        e10 += 1
+    }
+    while d < 1.0'f64 {
+        d = d * 10.0'f64
+        e10 -= 1
+    }
+
+    // 六位有效数字:缩放置 [1e5,1e6) 后 round-half-up 取整,再去尾零
+    // (%g 语义,至少保留一位);有效值 = digs × 10^(e10+1-n)。
+    val scaled = d * 100000.0'f64 + 0.5'f64
+    var digs = scaled to u64
+    var n = 6
+    while n > 1 && digs % 10 == 0 {
+        digs = digs / 10
+        n -= 1
+    }
+
+    val pos = e10 + 1
+    if e10 >= 6 || e10 < -4 {
+        // 科学计数:d.dddde±XX(printf %g 的指数至少两位)。
+        f64_emit_digits(digs, n, 1)
+        lm_putc(101)
+        if e10 < 0 {
+            lm_putc(45)
+        } else {
+            lm_putc(43)
+        }
+        var ae = if e10 < 0 { 0 - e10 } else { e10 }
+        if ae >= 100 {
+            f64_digit((ae / 100) % 10)
+        }
+        if ae >= 10 {
+            f64_digit((ae / 10) % 10)
+        } else {
+            lm_putc(48)
+        }
+        f64_digit(ae % 10)
+        return
+    }
+
+    if pos <= 0 {
+        // 0.00…ddd:小数点前有 -pos 个零。
+        lm_putc(48)
+        lm_putc(46)
+        var z = 0 - pos
+        while z > 0 {
+            lm_putc(48)
+            z -= 1
+        }
+        f64_emit_digits(digs, n, n + 1)
+        return
+    }
+
+    f64_emit_digits(digs, n, pos)
+    if pos > n {
+        var z = pos - n
+        while z > 0 {
+            lm_putc(48)
+            z -= 1
+        }
+    }
+}
+
+@runtime act lm_f64_g6(v: f64) {
+    lm_f64_g6_body(v)
+    lm_putc(10)
+}

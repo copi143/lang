@@ -349,7 +349,7 @@ internal fun CoreToLow.FunctionLowering.printTarget(ty: SemaType): String = when
     ty is SemaType.Bits && ty.arith != NumArith.Float && ty.width <= 32 -> "rt_print_i32"
     ty is SemaType.Bits && ty.arith == NumArith.Signed && ty.width <= 64 -> "rt_print_i64"
     ty is SemaType.Bits && ty.arith != NumArith.Float -> bitsPrintName(ty)
-    ty is SemaType.Bits -> "rt_print_f64"
+    ty is SemaType.Bits -> "lm_f64_g6"
     ty == SemaType.Bool -> "rt_print_bool"
     ty == SemaType.Char -> "rt_print_char"
     ty == SemaType.Str -> "rt_print_str"
