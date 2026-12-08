@@ -315,9 +315,12 @@ Check 点名迁移（删除 `name =>`，直接用 `e`）。
 隐式绑定按绑定结构分配：调用位 lambda = `it`，`or` lambda = `e`，内联块无。
 标签（`break@name`/`leave@name`）恒指具名帧，不受隐式目标栈影响。
 
-**搁置/未裁决清单**：lambda 箭头 `->` 维持强制（if/match/while 头部消歧待更优方案，
-控制流头部花括号将绑定到控制结构、lambda 条件需加括号）；值 lambda 的 var 按引用
-捕获；嵌套函数（函数体行已为其置地基——`return@name` 跨具名函数维持现有限制、
+**搁置/未裁决清单**：~~lambda 箭头 `->` 维持强制~~ **已解决（D 阶段落地）**——`->` 降级为参数哨兵
+（带参数必须写，空参可省略，`{ -> }` ≡ `{ }`）；歧义消解用 headExpr/freeExpr 双抽象 + postfixOp 尾随
+lambda 的 braceAllowed 谓词：if/while/for/match 头部是同一 headExpr 语境（花括号绑定到控制结构，
+默认解读正确），括号/实参表/索引/元组/字面量元素等嵌套语境是同一 freeExpr（恢复尾随 lambda，
+"lambda 条件需加括号"的声明式实现）——单份 expr 语法，零特例复制；run { } 无箭头形态随之可用。
+值 lambda 的 var 按引用捕获；嵌套函数（函数体行已为其置地基——`return@name` 跨具名函数维持现有限制、
 嵌套函数捕获外层 var 与值 lambda 捕获同一搁置项）；`run` 内建已落地（立即求值块
 通道，体按普通块检查/下降，全透明穿透——leave 覆盖外层 lambda 的"函数调用行"
 语义随内联 lambda 机制落地后生效），`lambda` 内建（值 lambda，`leave` 出口）与之

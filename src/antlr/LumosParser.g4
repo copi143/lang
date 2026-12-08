@@ -7,6 +7,16 @@ options { tokenVocab = LumosLexer; }
 
 @header { package lumos.parse; }
 
+@parser::members {
+    /**
+     * 头部语境深度:if/while/for/match 的头部表达式(headExpr)内禁用尾随 lambda——
+     * 花括号在此绑定到控制结构;freeExpr(括号/实参表/索引/字面量元素等嵌套语境)
+     * 恢复完整尾随 lambda 能力("lambda 条件需加括号"的声明式实现)。
+     */
+    private int headDepth = 0;
+    private boolean braceAllowed() { return headDepth == 0; }
+}
+
 /*
  * 第一版编译器实现子集：fun/act、val/var/rw、struct/variant、表 enum、数组、
  * lambda 与函数值、if/for/while/match、leave、T or E、宽整数(i8..i128/u8..u128/f32/f64)。
@@ -215,25 +225,33 @@ withStmt
 
 // 两规则除递归目标外必须保持一致(语句位与表达式位各自命名,树形分开);
 // 改动其一必须同步另一,否则语法在两个位置接受不同的东西。
-ifStmt: IF expr block (ELSE ifStmt | ELSE block)?;
-ifExpr: IF expr block (ELSE ifExpr | ELSE block)?;
+ifStmt: IF headExpr block (ELSE ifStmt | ELSE block)?;
+ifExpr: IF headExpr block (ELSE ifExpr | ELSE block)?;
 // 循环标签:`name@for` / `name@while`,配合 `break@name` / `continue@name` 跳转。
 label: NAME AT;
-forStmt: label? FOR NAME IN expr (DOTDOT expr)? block;
-whileStmt: label? WHILE expr block;
+forStmt: label? FOR NAME IN headExpr (DOTDOT headExpr)? block;
+whileStmt: label? WHILE headExpr block;
 // while/for 表达式形态:产出 Void(禁止使用标记,Check 门控)——`val x = while ...`
 // 的拒绝从语法期推迟到检查期,给出针对性消息。与 whileStmt/forStmt 双规则
 // 保持一致(语句位与表达式位各自命名,树形分开;语句备选在前,语句位恒赢)。
 // 表达式形态不带标签(绑定到循环的 break@name 只在语句形态有意义)。
-whileExpr: WHILE expr block;
-forExpr: FOR NAME IN expr (DOTDOT expr)? block;
+whileExpr: WHILE headExpr block;
+forExpr: FOR NAME IN headExpr (DOTDOT headExpr)? block;
+
+// 头部表达式:if/while/for/match 的条件位——花括号在此绑定到控制结构
+// (postfixOp 的尾随 lambda 被 braceAllowed 谓词禁用);lambda 想进头部
+// 需经 freeExpr 恢复("lambda 条件需加括号")。
+headExpr: { int saved = headDepth; headDepth++; } expr { headDepth = saved; } ;
+// 自由表达式:括号/实参表/索引/元组/字面量元素/字段初始化等嵌套语境,
+// 恢复完整尾随 lambda 能力。
+freeExpr: { int saved = headDepth; headDepth = 0; } expr { headDepth = saved; } ;
 // return@name 指定具名函数(名字即标签)；leave@name 指定外层 lambda 标签。
 returnStmt: RETURN (AT NAME)? expr?;
 leaveStmt: LEAVE (AT NAME)? expr?;
 breakStmt: BREAK (AT NAME)?;
 continueStmt: CONTINUE (AT NAME)?;
 
-matchExpr: MATCH expr LBRACE (matchArm | nl)* RBRACE;
+matchExpr: MATCH headExpr LBRACE (matchArm | nl)* RBRACE;
 // or 模式:A | B => e;分支不得绑定(绑定存在性无法在各分支间对齐)。
 // 守卫在整个模式(含 or 分支)之后:绑定先于守卫可见。
 matchArm: pattern (PIPE pattern)* (IF expr)? MATCHARROW expr;
@@ -289,13 +307,15 @@ postfixExpr: primary postfixOp*;
 
 postfixOp
     : DOT NAME
-    | LBRACK expr RBRACK
+    | LBRACK freeExpr RBRACK
     | LBRACK RBRACK
     | argList
     // 尾随 lambda:lambda 的唯一语法位置是调用尾部(`f(x) { ... }`、
     // `f { ... }`,可带注解/标签前缀);构建器把它并入调用的实参表末尾。
     // 值位(lambda 绑定/返回/存字段等)经内建 `lambda { ... }` 恒等通道。
-    | annotation* label? lambdaExpr
+    // braceAllowed 谓词:头部语境(if/while/for/match 的 headExpr)内禁用,
+    // 花括号绑定到控制结构;freeExpr(括号/实参表等嵌套)恢复。
+    | {braceAllowed()}? annotation* label? lambdaExpr
     | AS type
     | ASQ type
     | TO type
@@ -310,7 +330,7 @@ primary
     // #{ 现在能开启新语句,裸路径的 follow 不再失败,歧义按备选序号取前者。
     | (qualifiedName | DCOLON qualifiedName) (LBRACK type (COMMA type)* RBRACK)? LSHARPLBRACE (fieldInit | COMMA | nl)* RBRACE
     | DCOLON qualifiedName
-    | MUT LPAREN expr RPAREN
+    | MUT LPAREN freeExpr RPAREN
     | NUM
     | STRING
     | CHAR
@@ -326,18 +346,21 @@ primary
     | whileExpr
     | forExpr
     | FAIL ({$FAIL.line == _input.LT(1).getLine()}? expr)?
-    | LPAREN expr RPAREN
+    | LPAREN freeExpr RPAREN
     | LPAREN RPAREN
     | block
     ;
 
 // lambda:只作为调用后缀出现(见 postfixOp 的尾随 lambda 位);`{}` 不计括号
 // 深度,体内换行是语句分隔符。与块表达式按"参数列表后紧跟 ->"消歧。
+// -> 是参数哨兵:带参数必须写(`{ x: i32 -> x }`);空参可省略(`{ ... }`,
+// 体同 block 形状,it 隐式参数可用);`{ -> }` ≡ `{ }`。
 lambdaExpr: LBRACE lambdaParams? ARROW lambdaBody RBRACE
-    ;
+          | LBRACE lambdaBody RBRACE
+          ;
 
 // 元组表达式 (e1, e2, ...):arity >= 2;(e) 仍是括号分组。
-tupleExpr: LPAREN (NAME COLON)? expr (COMMA (NAME COLON)? expr)+ RPAREN;
+tupleExpr: LPAREN (NAME COLON)? freeExpr (COMMA (NAME COLON)? freeExpr)+ RPAREN;
 
 lambdaParams: (lambdaParam | COMMA | nl)*;
 // 参数类型可省略:省略时从期望函数类型按位推导(Check 点名无型可推的名字)。
@@ -345,17 +368,17 @@ lambdaParam: NAME (COLON type)?;
 
 lambdaBody: (stmt | SEMI | nl)* expr? nl*;
 
-fieldInit: NAME COLON expr;
+fieldInit: NAME COLON freeExpr;
 // 数组字面量:#[1, 2, 3] 自动推断;i32#[1, 2] 显式标注元素类型。
 // Map 字面量走裸 #{...} 门面(见 primary),#[ 只构造数组(有序列表)。
 arrayLit
-    : NAME? LSHARPBRACK (expr (COMMA expr)*)? RBRACK
+    : NAME? LSHARPBRACK (freeExpr (COMMA freeExpr)*)? RBRACK
     ;
 
-mapEntry: expr COLON expr;
+mapEntry: freeExpr COLON freeExpr;
 argList: LPAREN (callArg (COMMA callArg)*)? RPAREN;
 // 调用实参:位置实参(表达式)在前、命名实参(name = 表达式)在后——
 // 赋值是语句不是表达式,实参位 NAME 后跟 = 无歧义地判为命名实参。
-callArg: NAME ASSIGN expr | expr;
+callArg: NAME ASSIGN freeExpr | freeExpr;
 
 nl: NL+;
