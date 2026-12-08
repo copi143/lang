@@ -1372,8 +1372,9 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
         diagnostics.warning(Category.Syntax, it.span, "lambda 不参与自动失败传播,@noautofail 无效果")
     }
     // 能力继承:lambda 默认持有外层函数的授予;自身可再加 @rawmem/@syscall(并集)。
-    val savedRawmem = activeRawmem
-    val savedSyscall = activeSyscall
+    // 语境窗口:语境字段入 FunCtx 快照、结构栈(lambdaCtxs/循环标签/作用域)
+    // finally 恢复——原为顺序恢复,异常路径整段泄漏(与 checkGenericFun 同款)。
+    val saved = saveCtx()
     if (expr.annotations.any { it.name == "rawmem" }) activeRawmem = true
     if (expr.annotations.any { it.name == "syscall" }) activeSyscall = true
     val parent = lambdaCtxs.lastOrNull()
@@ -1432,27 +1433,28 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     }
 
     val savedVarBinds = enterBodyVarScope()
-    for (stmt in expr.body.stmts) stmt(stmt, expected = null)
-    expr.tailExpr?.let { tail ->
-        var t = expr(tail)
-        // 伪类型尾按梯子凝固(合并类型与尾节点都不能携带伪类型)。
-        t = settlePseudo(t) { target -> materializeExpr(tail, target) }
-        mergeLambdaExit(ctx, tail.span, t)
-    }
+    try {
+        for (stmt in expr.body.stmts) stmt(stmt, expected = null)
+        expr.tailExpr?.let { tail ->
+            var t = expr(tail)
+            // 伪类型尾按梯子凝固(合并类型与尾节点都不能携带伪类型)。
+            t = settlePseudo(t) { target -> materializeExpr(tail, target) }
+            mergeLambdaExit(ctx, tail.span, t)
+        }
 
-    // 没有尾表达式且可能自然落到末尾时，Unit 也是一个出口。
-    if (expr.tailExpr == null && !lambdaAlwaysExits(expr.body)) {
-        mergeLambdaExit(ctx, expr.span, SemaType.Unit)
+        // 没有尾表达式且可能自然落到末尾时，Unit 也是一个出口。
+        if (expr.tailExpr == null && !lambdaAlwaysExits(expr.body)) {
+            mergeLambdaExit(ctx, expr.span, SemaType.Unit)
+        }
+    } finally {
+        exitBodyVarScope(savedVarBinds)
+        pop()
+        loopDepth = savedLoopDepth
+        loopLabels.clear()
+        loopLabels.addAll(savedLoopLabels)
+        lambdaCtxs.removeLast()
+        restoreCtx(saved)
     }
-
-    pop()
-    exitBodyVarScope(savedVarBinds)
-    loopDepth = savedLoopDepth
-    loopLabels.clear()
-    loopLabels.addAll(savedLoopLabels)
-    lambdaCtxs.removeLast()
-    activeRawmem = savedRawmem
-    activeSyscall = savedSyscall
 
     val ret = (ctx.retType as? SemaType.PseudoInt)?.let { ladderOf(it.value, it.sign) } ?: ctx.retType ?: SemaType.Unit
     // lambda 返回的是普通值；即使值本身是 Result，也不继承具名函数的立即处理契约。
