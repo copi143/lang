@@ -50,6 +50,19 @@ enum class Diag(
         Category.Alias, 1, "var-never-written", LintLevel.Warning,
         "var 绑定在其作用域内从未被写入(赋值/inout 实参/pin);如无写回需要,声明为 val 即可",
     ),
+    // ---- 名称(NAM):遮蔽(内层遮蔽外层是合法机制;纪律由 --lint 自选,默认全关) ----
+    ShadowBuiltin(
+        Category.Name, 1, "shadow-builtin", LintLevel.Ignore,
+        "局部绑定/参数遮蔽内建与预导入名(如 true/print/find);作用域内裸名指向新绑定,真内建经 %% 路径恒可达",
+    ),
+    ShadowGlobal(
+        Category.Name, 2, "shadow-global", LintLevel.Ignore,
+        "局部绑定/参数遮蔽全局函数或常量;作用域内同名引用不再指全局声明",
+    ),
+    ShadowLocal(
+        Category.Name, 3, "shadow-local", LintLevel.Ignore,
+        "局部绑定/参数遮蔽外层局部绑定(含 lambda 参数);内层优先,同名不同物",
+    ),
     ;
 
     /** 显示编号:大类助记-三位序号(严重度中性——可调整诊断的级别随 --lint 走)。 */

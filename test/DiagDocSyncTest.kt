@@ -16,7 +16,7 @@ class DiagDocSyncTest {
     /** 文档索引表中的编号行(解析 `| EFF-001 | slug | 默认 | 说明 |` 形态)。 */
     private fun docEntries(): Map<String, Pair<String, String>> {
         val text = File(docPath).readText()
-        val rows = Regex("""^\| ([A-Z]{3}-\d{3}) \| ([a-z-]+) \| (Error|Warning) \| (.+) \|$""", RegexOption.MULTILINE)
+        val rows = Regex("""^\| ([A-Z]{3}-\d{3}) \| ([a-z-]+) \| (Error|Warning|Ignore) \| (.+) \|$""", RegexOption.MULTILINE)
         return rows.findAll(text).associate {
             it.groupValues[1] to (it.groupValues[2] to it.groupValues[4])
         }

@@ -481,8 +481,17 @@ internal fun CoreOwnership.luBlockB(block: CoreBlock) = luStmts(block.stmts)
 
 internal fun CoreOwnership.luCallB(e: CoreCallExpr) {
     (e.callee as? CoreNameExpr)?.let { n -> useIds[n]?.let { live += it } }
-    val (name, args) = callTargetOf(e) ?: run {
+    val (name, args, fromSlot) = callTargetOf(e) ?: run {
         e.args.forEach { luExprB(it) }
+        return
+    }
+    if (fromSlot) {
+        // 间接调用(callee 是局部槽的函数值):实参逐个处理,不按全局函数
+        // 投影——名字可能遮蔽同名全局函数(签名无关,见 CallTarget.fromSlot)。
+        args.forEach {
+            luMoveCheck(it)
+            luExprB(it)
+        }
         return
     }
     when (name) {

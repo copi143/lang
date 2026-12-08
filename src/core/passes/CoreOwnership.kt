@@ -212,11 +212,18 @@ class CoreOwnership(internal val program: CoreProgram) {
     }
 
     /** 具名调用的目标与展开后的实参表（receiver 前置）；callee 非具名返回 null。 */
-    internal data class CallTarget(val name: String, val args: List<CoreExpr>)
+    internal data class CallTarget(
+        val name: String,
+        val args: List<CoreExpr>,
+        /** callee 名字是局部槽(函数值变量/参数,SlotResolve 已分配 slotId)——
+         *  间接调用:Check 层按函数值类型核对过实参,所有权层保守处理,
+         *  不按全局函数表投影(名字可能遮蔽同名全局函数,签名无关)。 */
+        val fromSlot: Boolean,
+    )
 
     internal fun callTargetOf(e: CoreCallExpr): CallTarget? = when (val c = e.callee) {
-        is CoreNameExpr -> CallTarget(c.name, e.args)
-        is CoreFieldExpr -> CallTarget(c.field, listOf(c.receiver) + e.args)
+        is CoreNameExpr -> CallTarget(c.name, e.args, c.slotId != null)
+        is CoreFieldExpr -> CallTarget(c.field, listOf(c.receiver) + e.args, false)
         else -> null
     }
 

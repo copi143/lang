@@ -187,11 +187,12 @@ internal fun CoreOwnership.failExpr(e: CoreExpr, acc: Acc) {
 }
 
 internal fun CoreOwnership.failCall(e: CoreCallExpr, acc: Acc) {
-    val (name, args) = callTargetOf(e) ?: run {
+    val (name, args, fromSlot) = callTargetOf(e) ?: run {
         e.args.forEach { failExpr(it, acc) }
         return
     }
     args.forEach { failExpr(it, acc) }
+    if (fromSlot) return // 间接调用:实参已处理,不按全局函数投影(名字可能遮蔽同名全局函数)
     val fn = funDecls[name] ?: return
     val runtimeArgs = projectRuntimeArguments(fn, args, "CoreFailOrder")
     // 把 var 对象参数传给其它函数的 var/mut 对象参数 = 对它的写

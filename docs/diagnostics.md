@@ -20,7 +20,7 @@
 | 前缀 | 大类 | 现有发射点 | 说明 |
 |---|---|---:|---|
 | SYN | 语法 | 38 | 语句与表达式的结构规则、模块装载、布局规则 |
-| NAM | 名称 | 110 | 解析、导入、shadow、可见性、通配冲突 |
+| NAM | 名称 | 110 | 解析、导入、shadow、可见性、通配冲突;遮蔽 lint 三条默认 Ignore(--lint shadow-* 开) |
 | TYP | 类型 | 166 | 匹配、转换、数值域、伪类型、FFI 类型通道(内部以 slug 命名空间细分,如 `type/ffi-*`) |
 | EFF | 效果 | 11 | fun/act 颜色、能力域、env、短路门、兄弟效果(中心化发射位一地多种) |
 | RES | 错误处理 | 24 | or/Result/fail/as Result 契约 |
@@ -39,5 +39,8 @@
 | EFF-001 | short-circuit-effect | Error | `&&`/`\|\|` 的右操作数含副作用,可能被短路跳过;条件副作用应写成 if 形态 |
 | EFF-002 | sibling-effect | Warning | 同一值运算并列组合了多个副作用;建议一行一个,先 val 绑定各效果再组合 |
 | ALI-001 | var-never-written | Warning | var 绑定在其作用域内从未被写入(赋值/inout 实参/pin);如无写回需要,声明为 val 即可 |
+| NAM-001 | shadow-builtin | Ignore | 局部绑定/参数遮蔽内建与预导入名(如 true/print/find);作用域内裸名指向新绑定,真内建经 %% 路径恒可达 |
+| NAM-002 | shadow-global | Ignore | 局部绑定/参数遮蔽全局函数或常量;作用域内同名引用不再指全局声明 |
+| NAM-003 | shadow-local | Ignore | 局部绑定/参数遮蔽外层局部绑定(含 lambda 参数);内层优先,同名不同物 |
 
 (扫尾按大类分批推进:每批 = 该类全部发射位定编号 + 本表增行,一个批次一个提交。)

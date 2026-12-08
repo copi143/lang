@@ -172,6 +172,9 @@ class Check(
      *  调用失效——第二次调用会拿不到增量而放行解释,产生次生噪音)。 */
     private val defEvalBlocked = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Decl, Boolean>())
 
+    /** 顶层常量的编译期值缓存(注解求值域;null = 求值失败已点名,不再重试)。 */
+    private val defConstValCache = HashMap<String, ConstVal?>()
+
     /** env 遮蔽栈：(类型名, 槽名),内层在后(解析时反向找最近遮蔽)。 */
     internal val envWithStack = ArrayDeque<Pair<String, String>>()
 
@@ -328,12 +331,14 @@ class Check(
         // 第二轮(RFC §6 纵切片 2):名录与常量表就绪,def 调用按需求拉取
         // 求值后字面化;各消费点(@section 段名/@mem 级别/ffi val 符号名)
         // 按字面量直读。副本遍历:拉取路径会在折完被调时摘除挂起表条目。
+        // 位置在 inferConstTypes 之后——def 求值体引用顶层常量时,名录的
+        // 类型/值已推导完毕(按声明序回填)。
+        inferConstTypes(program)
         for (d in pendingAnnotatedDecls.toList()) literalizeDecl(d, defOk = true)
         pendingAnnotatedDecls.clear()
         // @section/@symbol-val 的消费点从注册期挪出:值可为 def 调用,
         // 此刻字面化完成,校验与生效名查重按字面量直读。
         validateConstExports(program)
-        inferConstTypes(program)
         checkDecls(program)
         // sealed 段封闭性:全程序视图(跨文件),按注解站点(origin)归组。
         checkSealedSections(program)
@@ -497,8 +502,37 @@ class Check(
     internal fun define(symbol: Symbol, span: Span) {
         symbol.declSpan = span
         val scope = scopes.last()
-        if (symbol.name in scope) diagnostics.error(Category.Name, span, "重复的名字 ${symbol.name}")
+        if (symbol.name in scope) {
+            diagnostics.error(Category.Name, span, "重复的名字 ${symbol.name}")
+        } else {
+            reportShadowing(symbol, span)
+        }
         scope[symbol.name] = symbol
+    }
+
+    /**
+     * 遮蔽检查(docs/language-design.md 遮蔽语义;默认全关,--lint shadow-* 开):
+     * 内层定义对外层同名的覆盖——内层优先是词法作用域的正确语义,lint 只
+     * 提示纪律。分类按被遮蔽者:外层局部(含 lambda 参数)→ shadow-local;
+     * 内建/预导入 → shadow-builtin;全局函数/常量 → shadow-global。值名与
+     * 类型名不同域(解析按使用位分派),不视为遮蔽。
+     */
+    private fun reportShadowing(symbol: Symbol, span: Span) {
+        val name = symbol.name
+        for (i in scopes.size - 2 downTo 0) {
+            if (name in scopes[i]) {
+                reportDiag(Diag.ShadowLocal, span, "$name 遮蔽外层同名局部绑定(内层优先;--lint shadow-local=ignore 关闭)")
+                return
+            }
+        }
+        val fnSym = functions[name]
+        if (fnSym is BuiltinSymbol || fnSym?.declFile?.startsWith("runtime://") == true) {
+            reportDiag(Diag.ShadowBuiltin, span, "$name 遮蔽内建/预导入名(作用域内裸名指向新绑定;--lint shadow-builtin=ignore 关闭)")
+            return
+        }
+        if (fnSym != null || constants[name] != null) {
+            reportDiag(Diag.ShadowGlobal, span, "$name 遮蔽全局同名声明(作用域内引用不再指全局;--lint shadow-global=ignore 关闭)")
+        }
     }
 
     internal fun push() = scopes.addLast(mutableMapOf())
@@ -843,7 +877,8 @@ class Check(
         return null
     }
 
-    /** 诊断规则发射:按 --lint 覆盖解析生效级别(Ignore 不发射),编号随诊断透传。 */    internal fun reportDiag(diag: Diag, span: Span, message: String): Boolean {
+    /** 诊断规则发射:按 --lint 覆盖解析生效级别(Ignore 不发射),编号随诊断透传。 */
+    internal fun reportDiag(diag: Diag, span: Span, message: String): Boolean {
         val level = lint.levelOf(diag)
         return when (level) {
             LintLevel.Ignore -> false
@@ -1052,7 +1087,7 @@ class Check(
     internal fun constEval(
         e: Expr,
         where: String,
-        env: Map<String, ConstVal> = emptyMap(),
+        env: MutableMap<String, ConstVal> = mutableMapOf(),
         defOk: Boolean = false,
     ): ConstVal? = when (e) {
         is StringLit -> ConstVal.S(e.value)
@@ -1075,19 +1110,71 @@ class Check(
         }
 
         is GroupExpr -> constEval(e.inner, where, env, defOk)
+        is IfExpr -> {
+            val cond = constEval(e.cond, where, env, defOk)
+            when {
+                cond == null -> null
+                cond !is ConstVal.B -> {
+                    diagnostics.error(Category.Type, e.span, "$where 的 if 条件须是编译期布尔")
+                    null
+                }
+
+                else -> {
+                    val taken = if (cond.v) e.thenBlock else e.elseBlock
+                    if (taken == null) {
+                        diagnostics.error(Category.Type, e.span, "$where 的 if 表达式须有 else 分支(编译期求值须产出值)")
+                        null
+                    } else {
+                        val stmts = taken.stmts
+                        val tail = (stmts.lastOrNull() as? ExprStmt)?.expr
+                        if (tail == null) {
+                            diagnostics.error(Category.Type, taken.span, "$where 的 if 表达式分支须以值结尾(无 Unit 出口)")
+                            null
+                        } else {
+                            // 块级快照恢复:分支内绑定不出块(遮蔽=同名覆盖,块外原值复位)。
+                            val saved = env.toMap()
+                            val v = try {
+                                when (val pre = evalDefStmts(stmts.dropLast(1), env, where)) {
+                                    is DefFlow.Fall -> constEval(tail, where, env, defOk)
+                                    is DefFlow.Ret -> {
+                                        diagnostics.error(
+                                            Category.Unimplemented, taken.span,
+                                            "$where 的 if 表达式分支内 return 暂不支持——把 return 提到语句位",
+                                        )
+                                        null
+                                    }
+
+                                    else -> {
+                                        diagnostics.error(Category.Unimplemented, taken.span, "$where 的 if 表达式分支内出现循环控制语句")
+                                        null
+                                    }
+                                }
+                            } finally {
+                                env.clear()
+                                env.putAll(saved)
+                            }
+                            v
+                        }
+                    }
+                }
+            }
+        }
+
         is BinaryExpr -> constEvalBinary(e, where, env, defOk)
         is NameExpr -> {
             // def 形参绑定(嵌套解释的实参引用)优先;预导入常量(true/false
-            // = %%logic.*)裸名直译;其余裸名点名(不做自动导入)。
+            // = %%logic.*)裸名直译;def 求值域(defOk)引用顶层常量(值随引用
+            // 递归求值,缓存防重复);其余裸名点名(不做自动导入)。
             val bound = env[e.name]
             val builtin = lumos.builtin.BuiltinValues.symbols[e.name]
             when {
                 bound != null -> bound
                 builtin != null -> constEval(builtin.value, where, env, defOk)
+                defOk && constants[e.name] != null -> defConstValue(e.name, where)
                 defOk -> {
                     diagnostics.error(
                         Category.Syntax, e.span,
-                        "$where 的 def 求值体暂只支持形参引用与 true/false(顶层常量随求值引擎扩展解锁)",
+                        "$where 的 def 求值体引用了未定义的名字 ${e.name}(可用:形参/true/false/顶层常量/def 函数)",
                     )
                     null
                 }
@@ -1112,7 +1199,7 @@ class Check(
         else -> {
             diagnostics.error(
                 Category.Unimplemented, e.span,
-                "$where 暂只支持常量表达式(字面量/%% 路径/拼接与比较;def 调用随按需求值引擎落地)",
+                "$where 暂只支持常量表达式(字面量/%% 路径/拼接/比较/if 表达式;def 调用随按需求值引擎落地)",
             )
             null
         }
@@ -1123,7 +1210,7 @@ class Check(
      * 实参按序在常量域求值并按形参名绑定;被调体按需拉过体检查后受限
      * 解释——v1 只认单 return(表达式体/块体同形)与常量表达式/def 调用。
      */
-    private fun constEvalCall(e: lumos.standard.ast.CallExpr, where: String, env: Map<String, ConstVal>): ConstVal? {
+    private fun constEvalCall(e: lumos.standard.ast.CallExpr, where: String, env: MutableMap<String, ConstVal>): ConstVal? {
         val callee = e.callee as? NameExpr
         if (callee == null) {
             diagnostics.error(Category.Unimplemented, e.span, "$where 暂只支持对 def 函数的直接调用")
@@ -1175,24 +1262,220 @@ class Check(
         is ConstVal.I -> t is SemaType.Bits || t is SemaType.PseudoInt
     }
 
-    /** def 体受限解释:v1 只认单 return(表达式体/块体同形)。 */
-    private fun evalDefBody(fn: FunDecl, bound: Map<String, ConstVal>, where: String): ConstVal? {
-        val ret = fn.body.stmts.singleOrNull() as? ReturnStmt
-        if (ret == null || ret.value == null) {
-            diagnostics.error(
-                Category.Unimplemented, fn.body.span,
-                "$where 的 def 函数 ${fn.name} 体暂只支持单 return" +
-                    "(表达式体或 { return ... };分支/循环随求值引擎扩展)",
-            )
-            return null
-        }
-        return constEval(ret.value, where, bound, defOk = true)
+    /**
+     * 顶层常量的编译期值(注解求值域;inferConstTypes 之后名录完整):值是
+     * 常量表达式,递归求值可再触 def 调用(evalDefCall 的环判定兜底值循环)。
+     * 缓存按名——重复引用与相互引用只求值一次;失败(null)同样入缓存,
+     * 防级联重复点名。
+     */
+    private fun defConstValue(name: String, where: String): ConstVal? {
+        if (defConstValCache.containsKey(name)) return defConstValCache[name]
+        val sym = constants.getValue(name)
+        defConstValCache[name] = null
+        val v = constEval(sym.value, where, mutableMapOf(), defOk = true)
+        defConstValCache[name] = v
+        return v
     }
 
-    private fun constEvalBinary(e: BinaryExpr, where: String, env: Map<String, ConstVal>, defOk: Boolean): ConstVal? {
+    /** def 体受限解释的执行流:Ret 求值出口,Fall 块自然结束,Break/Continue
+     *  循环控制,Err 诊断已点名(向上终止求值)。 */
+    private sealed interface DefFlow {
+        data class Ret(val v: ConstVal) : DefFlow
+        data object Fall : DefFlow
+        data class Break(val label: String?) : DefFlow
+        data object Continue : DefFlow
+        data object Err : DefFlow
+    }
+
+    /**
+     * def 体受限解释(RFC §2.1 的编译期值域;docs/pipeline.md §6.2 的求值端):
+     * 逐语句——return(求值出口)、val 绑定、if/else、while/for(双界半开,
+     * break/continue,10 万轮上限)、表达式语句。var/mut 绑定与赋值、match、
+     * 带标签循环点名(编译期无堆对象/模式求值未及;与 CoreEval 的解释域
+     * 对齐——两条通道的语义一致是约束,收敛为单一求值端点是终局)。
+     */
+    private fun evalDefBody(fn: FunDecl, bound: Map<String, ConstVal>, where: String): ConstVal? {
+        val env = bound.toMutableMap()
+        return when (val flow = evalDefStmts(fn.body.stmts, env, where)) {
+            is DefFlow.Ret -> flow.v
+            is DefFlow.Fall -> {
+                diagnostics.error(Category.Type, fn.body.span, "$where 的 def 函数 ${fn.name} 未 return 值(体自然结束)")
+                null
+            }
+
+            else -> null
+        }
+    }
+
+    private fun evalDefStmts(stmts: List<Stmt>, env: MutableMap<String, ConstVal>, where: String): DefFlow {
+        for (stmt in stmts) {
+            when (val flow = evalDefStmt(stmt, env, where)) {
+                is DefFlow.Fall -> {}
+                else -> return flow
+            }
+        }
+        return DefFlow.Fall
+    }
+
+    private fun evalDefStmt(stmt: Stmt, env: MutableMap<String, ConstVal>, where: String): DefFlow = when (stmt) {
+        is ReturnStmt -> {
+            val v = stmt.value
+            if (v == null) {
+                diagnostics.error(Category.Type, stmt.span, "$where 的 def 求值:裸 return 无值(def 是编译期函数,须产出值)")
+                DefFlow.Err
+            } else {
+                constEval(v, where, env, defOk = true)?.let { DefFlow.Ret(it) } ?: DefFlow.Err
+            }
+        }
+
+        is BindStmt -> {
+            if (stmt.kind != BindKind.Val || stmt.names != null) {
+                diagnostics.error(
+                    Category.Unimplemented, stmt.span,
+                    "$where 的 def 求值暂不支持 var/mut 绑定与元组解构(编译期无堆对象)",
+                )
+                DefFlow.Err
+            } else {
+                constEval(stmt.value, where, env, defOk = true)?.let { v ->
+                    env[stmt.name] = v
+                    DefFlow.Fall
+                } ?: DefFlow.Err
+            }
+        }
+
+        is IfStmt -> {
+            val cond = constEval(stmt.cond, where, env, defOk = true)
+            when {
+                cond == null -> DefFlow.Err
+                cond !is ConstVal.B -> {
+                    diagnostics.error(Category.Type, stmt.span, "$where 的 def 求值:if 条件须是编译期布尔")
+                    DefFlow.Err
+                }
+
+                cond.v -> evalDefBlock(stmt.thenBlock, env, where)
+                else -> stmt.elseBlock?.let { evalDefBlock(it, env, where) } ?: DefFlow.Fall
+            }
+        }
+
+        is WhileStmt -> {
+            if (stmt.label != null) {
+                diagnostics.error(Category.Unimplemented, stmt.span, "$where 的 def 求值暂不支持带标签循环")
+                return DefFlow.Err
+            }
+            var rounds = 0
+            while (true) {
+                val cond = constEval(stmt.cond, where, env, defOk = true)
+                if (cond == null) return DefFlow.Err
+                if (cond !is ConstVal.B) {
+                    diagnostics.error(Category.Type, stmt.span, "$where 的 def 求值:while 条件须是编译期布尔")
+                    return DefFlow.Err
+                }
+                if (!cond.v) return DefFlow.Fall
+                when (val body = evalDefBlock(stmt.body, env, where)) {
+                    is DefFlow.Break -> return DefFlow.Fall
+                    is DefFlow.Continue -> {}
+                    is DefFlow.Err -> return DefFlow.Err
+                    is DefFlow.Ret -> return body
+                    is DefFlow.Fall -> {}
+                }
+                if (++rounds > 100_000) {
+                    diagnostics.error(Category.Type, stmt.span, "$where 的 def 求值循环超过 100000 轮上限")
+                    return DefFlow.Err
+                }
+            }
+            @Suppress("UNREACHABLE_CODE") DefFlow.Fall
+        }
+
+        is ForStmt -> {
+            if (stmt.label != null) {
+                diagnostics.error(Category.Unimplemented, stmt.span, "$where 的 def 求值暂不支持带标签循环")
+                return DefFlow.Err
+            }
+            if (stmt.end == null) {
+                diagnostics.error(
+                    Category.Unimplemented, stmt.span,
+                    "$where 的 def 求值 for 暂只支持双界区间(单界迭代数组/字符串未及;与 CoreEval 解释域对齐中)",
+                )
+                return DefFlow.Err
+            }
+            val lo = constEval(stmt.start, where, env, defOk = true) as? ConstVal.I
+            val hi = constEval(stmt.end, where, env, defOk = true) as? ConstVal.I
+            if (lo == null || hi == null) {
+                diagnostics.error(Category.Type, stmt.span, "$where 的 def 求值:for 区间端点须是编译期整数")
+                return DefFlow.Err
+            }
+            var rounds = 0
+            var i = lo.v
+            val savedLoopVar = env[stmt.name]
+            while (i < hi.v) {
+                env[stmt.name] = ConstVal.I(i)
+                val body = evalDefBlock(stmt.body, env, where)
+                when (body) {
+                    is DefFlow.Break -> return DefFlow.Fall
+                    is DefFlow.Continue -> {}
+                    is DefFlow.Err -> return DefFlow.Err
+                    is DefFlow.Ret -> return body
+                    is DefFlow.Fall -> {}
+                }
+                i = i.add(java.math.BigInteger.ONE)
+                if (++rounds > 100_000) {
+                    diagnostics.error(Category.Type, stmt.span, "$where 的 def 求值循环超过 100000 轮上限")
+                    return DefFlow.Err
+                }
+            }
+            DefFlow.Fall
+        }
+
+        is BreakStmt -> DefFlow.Break(stmt.label)
+        is ContinueStmt -> DefFlow.Continue
+
+        is ExprStmt -> {
+            constEval(stmt.expr, where, env, defOk = true) ?: return DefFlow.Err
+            DefFlow.Fall
+        }
+
+        else -> {
+            diagnostics.error(
+                Category.Unimplemented, stmt.span,
+                "$where 的 def 求值暂不支持该语句(赋值/match/leave 等;与 CoreEval 解释域对齐中)",
+            )
+            DefFlow.Err
+        }
+    }
+
+    /** 块执行:快照恢复(块内绑定不出块——内层遮蔽外层,块外原值复位)。 */
+    private fun evalDefBlock(block: Block, env: MutableMap<String, ConstVal>, where: String): DefFlow {
+        val saved = env.toMap()
+        val flow = try {
+            evalDefStmts(block.stmts, env, where)
+        } finally {
+            env.clear()
+            env.putAll(saved)
+        }
+        return flow
+    }
+
+    private fun constEvalBinary(e: BinaryExpr, where: String, env: MutableMap<String, ConstVal>, defOk: Boolean): ConstVal? {
         val l = constEval(e.left, where, env, defOk)
         val r = constEval(e.right, where, env, defOk)
         if (l == null || r == null) return null
+        // 整数算术与位运算(def 求值域的数值面;除零点名,与 CoreEval 同纪律)。
+        fun ints(op: String, f: (java.math.BigInteger, java.math.BigInteger) -> java.math.BigInteger): ConstVal? {
+            val li = l as? ConstVal.I ?: return typeMismatch(e.span, where)
+            val ri = r as? ConstVal.I ?: return typeMismatch(e.span, where)
+            if ((e.op == BinOp.Div || e.op == BinOp.Mod) && ri.v.signum() == 0) {
+                diagnostics.error(Category.Type, e.span, "$where 的 $op 除零")
+                return null
+            }
+            return ConstVal.I(f(li.v, ri.v))
+        }
+
+        fun ordered(f: (Int) -> Boolean): ConstVal? = when {
+            l is ConstVal.I && r is ConstVal.I -> ConstVal.B(f(l.v.compareTo(r.v)))
+            l is ConstVal.S && r is ConstVal.S -> ConstVal.B(f(l.v.compareTo(r.v)))
+            else -> typeMismatch(e.span, where)
+        }
+
         return when (e.op) {
             BinOp.Add -> when {
                 l is ConstVal.S && r is ConstVal.S -> ConstVal.S(l.v + r.v)
@@ -1200,8 +1483,21 @@ class Check(
                 else -> typeMismatch(e.span, where)
             }
 
+            BinOp.Sub -> ints("减法", java.math.BigInteger::subtract)
+            BinOp.Mul -> ints("乘法", java.math.BigInteger::multiply)
+            BinOp.Div -> ints("除法", java.math.BigInteger::divide)
+            BinOp.Mod -> ints("取余", java.math.BigInteger::mod)
+            BinOp.BitAnd -> ints("按位与", java.math.BigInteger::and)
+            BinOp.BitOr -> ints("按位或", java.math.BigInteger::or)
+            BinOp.BitXor -> ints("按位异或", java.math.BigInteger::xor)
+            BinOp.Shl -> ints("左移") { a, b -> a.shiftLeft(b.intValueExact()) }
+            BinOp.Shr -> ints("右移") { a, b -> a.shiftRight(b.intValueExact()) }
             BinOp.Eq -> ConstVal.B(l == r)
             BinOp.Ne -> ConstVal.B(l != r)
+            BinOp.Lt -> ordered { it < 0 }
+            BinOp.Le -> ordered { it <= 0 }
+            BinOp.Gt -> ordered { it > 0 }
+            BinOp.Ge -> ordered { it >= 0 }
             BinOp.And -> {
                 val lb = l as? ConstVal.B ?: return typeMismatch(e.span, where)
                 val rb = r as? ConstVal.B ?: return typeMismatch(e.span, where)
@@ -1212,11 +1508,6 @@ class Check(
                 val lb = l as? ConstVal.B ?: return typeMismatch(e.span, where)
                 val rb = r as? ConstVal.B ?: return typeMismatch(e.span, where)
                 ConstVal.B(lb.v || rb.v)
-            }
-
-            else -> {
-                diagnostics.error(Category.Unimplemented, e.span, "$where 暂只支持拼接、比较与逻辑运算")
-                null
             }
         }
     }

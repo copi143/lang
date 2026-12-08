@@ -367,8 +367,14 @@ internal fun CoreOwnership.matchExpr(e: CoreMatchExpr): Set<String>? {
 }
 
 internal fun CoreOwnership.call(e: CoreCallExpr): Set<String>? {
-    val (name, args) = callTargetOf(e) ?: run {
+    val (name, args, fromSlot) = callTargetOf(e) ?: run {
         e.args.forEach { expr(it) }
+        return null
+    }
+    if (fromSlot) {
+        // 间接调用(callee 是局部槽的函数值):实参逐个处理,不按全局函数
+        // 投影——名字可能遮蔽同名全局函数(签名无关,见 CallTarget.fromSlot)。
+        args.forEach { expr(it) }
         return null
     }
     // same 在 Uniq 投影按内建纯读处理(不参与共享计算);LastUse 后向遍

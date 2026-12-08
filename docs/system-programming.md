@@ -119,10 +119,24 @@ true` 的 `true` = `%%logic.true`）。
 **注解实参的 def 直呼**（[编译管线](pipeline.md) §6 纵切片 2 已落地）：
 被调须是用户 def 函数，实参按序在常量域求值并按形参名绑定；被调体由
 调度器**按需拉过体检查后受限解释**——注解求值点早于全量体检查，这是
-第一处跨阶段拉取。v1 解释域：单 return（表达式体/块体同形）内的常量
-表达式、def 调用、形参引用与 `true/false`；分支/循环/顶层常量引用随
-求值引擎扩展。def 值互指（`def a() = b()` 且 `def b() = a()`）是编译期
-循环，点名拒绝；运行时互递归不受影响。
+第一处跨阶段拉取。求值域：多语句体（return 出口、val 绑定、if/else、
+while/for 双界半开区间、break/continue、10 万轮上限）、if 表达式、
+顶层常量引用（值随引用递归求值，缓存防重）、全比较与整数算术/位运算
+（除零点名）；var/mut 绑定与赋值、match、带标签循环、浮点暂未及
+（点名；与 CoreEval 解释域对齐——两条通道语义一致是约束，收敛为单一
+求值端点是终局）。def 值互指（`def a() = b()` 且 `def b() = a()`）是
+编译期循环，点名拒绝；运行时互递归不受影响。
+
+```lumos
+// 版本段名:多语句 + if 表达式 + 顶层常量引用,全部在 Check 折常量
+val Version = "1.4"
+def segment(patch: i32) -> string {
+    val base = ".v" + Version
+    if patch > 0 { return base + ".p" }
+    return base
+}
+@section(segment(2), sealed = true) ffi val Magic: u32 = h'12345678
+```
 
 ```lumos
 // 动态段名:拼接与 def 调用在 Check 折常量(被调体按需求值)
