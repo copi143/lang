@@ -76,6 +76,10 @@ object BuiltinFuncs {
         // 经此内建把 lambda 值绑定/传递到其他位置(`val f = lambda { ... }`)。
         // 类型随实参流动——特判处理器检查;AnyObj 参数是壳(Check 分派)。
         Decl(f(listOf(SemaType.AnyObj), SemaType.AnyObj), path("lambda.lambda")),
+        // run { }:立即求值的块通道(统一模型的内联块)。实参必须是无参尾随 lambda,
+        // 体按普通块检查/下降(不建 lambda 帧)——var 直访外层槽、
+        // return/break/continue/leave 透明穿透;AnyObj 参数是壳(Check 分派)。
+        Decl(f(listOf(SemaType.AnyObj), SemaType.AnyObj), path("lambda.run")),
         // syscall(n, a0..a5):裸系统调用(x86_64 linux;@syscall 能力授予,
         // 1~7 个 u64 实参,返回原始 rax)——变长,特判处理器检查。
         Decl(f(listOf(u64), u64, act = true), path("sys.syscall")),

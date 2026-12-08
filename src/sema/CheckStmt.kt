@@ -204,6 +204,17 @@ internal fun Check.exprStmt(stmt: ExprStmt, resultValue: Boolean, expected: Sema
             )
             else -> Unit
         }
+        // 语句位 run 的值丢弃检查:块产出非 Unit 值被丢弃即冗余——绑定或删除。
+        // (run 是立即求值的块,checkUnusedCall 的颜色启发式看不到块内效果,故在此裁决。)
+        if (stmt.expr is CallExpr && ty != SemaType.Unit && ty != SemaType.Never && ty != SemaType.Error) {
+            val callee = (stmt.expr as CallExpr).callee as? NameExpr
+            if ((callee?.symbol as? BuiltinSymbol)?.name == "run") {
+                diagnostics.error(
+                    Category.Effect, stmt.expr.span,
+                    "run 块的值被丢弃——用 val 绑定该值或删除该 run 语句",
+                )
+            }
+        }
     }
 }
 
@@ -263,7 +274,10 @@ internal fun Check.checkUnusedCall(call: CallExpr) {
         }
 
         is BuiltinSymbol -> {
-            if (sym.type.color != Color.Act) {
+            // run 路由豁免:颜色启发式看不到块内效果;语句位的冗余(值被丢弃)
+            // 由 exprStmt 的值丢弃检查点名,这里不重复。
+            if (sym.name == "run") Unit
+            else if (sym.type.color != Color.Act) {
                 diagnostics.error(
                     Category.Effect, call.span, "函数调用结果未被使用：无副作用的操作不能作为语句"
                 )

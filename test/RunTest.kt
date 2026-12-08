@@ -1,0 +1,133 @@
+package lumos
+
+import lumos.shared.diag.Category
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * run 内建(立即求值块通道,统一模型的内联块形态):
+ * - run { -> ... } 体按普通块检查/下降(不建 lambda 帧)
+ * - var 直接读写外层槽(引用捕获);return/break/continue/leave 透明穿透
+ * - 块值 = 尾表达式;空块 Unit;语句位合法(豁免未使用 lint)
+ * - 参数/标签/注解点名拒绝;箭头维持强制(D 阶段后 run { } 无箭头可用)
+ */
+class RunTest : LumosTest() {
+    @Test
+    // var 引用捕获(run 的核心语义:块读写外层 var 直效)与多块语句值。
+    fun varCaptureByReference() = this run """
+        act main -> i32 {
+            var i = 0
+            run { -> i = 42 }
+            print(i)
+            val x = run { ->
+                val a = 1
+                a + 2
+            }
+            print(x)
+            return 0
+        }
+    """ expect "42\n3\n"
+
+    @Test
+    // 期望类型传播进块尾(伪整型按期望物化)。
+    fun expectedTypePropagation() = this run """
+        act main -> i32 {
+            val y: i64 = run { -> 5 }
+            print(y)
+            return 0
+        }
+    """ expect "5\n"
+
+    @Test
+    // return 透明穿透:run 块里的 return 返回外层函数。
+    fun returnTransparent() = this run """
+        fun f(n: i32) -> i32 {
+            run { -> if n > 0 { return 7 } }
+            return n
+        }
+        act main -> i32 {
+            print(f(3))
+            print(f(0))
+            return 0
+        }
+    """ expect "7\n0\n"
+
+    @Test
+    // break/continue 透明穿透:run 块里的 break 打外层循环。
+    fun breakTransparent() = this run """
+        act main -> i32 {
+            var j = 0
+            while j < 5 {
+                run { -> if j == 2 { break } }
+                j = j + 1
+            }
+            print(j)
+            return 0
+        }
+    """ expect "2\n"
+
+    @Test
+    // 空块 Unit;语句位 run 合法当且仅当值未被丢弃(var 写入收尾/空块)。
+    fun emptyRunAndStatementPosition() = this run """
+        act main -> i32 {
+            var i = 0
+            run { -> }
+            run { -> i = 1 }
+            print(i)
+            return 0
+        }
+    """ expect "1\n"
+
+    @Test
+    // 语句位 run 的值被丢弃是冗余(没有免检通行证):点名绑定或删除。
+    fun discardedRunValueRejected() {
+        val d = this run "act main -> i32 { run { -> 5 }; return 0 }" compileDiagnostic "值被丢弃"
+        assertEquals(Category.Effect, d.category)
+    }
+
+    @Test
+    // leave 透明穿透(v1 语义):run 块里的 leave 打外层 lambda,产出其返回值。
+    fun leavePassthroughToOuterLambda() = this run """
+        act main -> i32 {
+            val f = lambda { ->
+                run { -> leave 9 }
+                0
+            }
+            print(f())
+            return 0
+        }
+    """ expect "9\n"
+
+    @Test
+    // 块作用域:内层绑定遮蔽外层,出块恢复。
+    fun blockScopeShadowing() = this run """
+        act main -> i32 {
+            val a = 1
+            val b = run { ->
+                val a = 2
+                a
+            }
+            print(a)
+            print(b)
+            return 0
+        }
+    """ expect "1\n2\n"
+
+    @Test
+    fun paramsRejected() {
+        val d = this run "act main -> i32 { val x = run { n: i32 -> n }; return 0 }" compileDiagnostic "不接受参数"
+        assertEquals(Category.Syntax, d.category)
+    }
+
+    @Test
+    fun nonLambdaArgRejected() {
+        val d = this run "act main -> i32 { val x = run(5); return 0 }" compileDiagnostic "必须是尾随 lambda"
+        assertEquals(Category.Type, d.category)
+    }
+
+    @Test
+    fun testCaseCountGuard() {
+        // 用例数核对(见 LumosTest.assertTestCaseCount):新增测试必须同步 +1。
+        assertTestCaseCount(11)
+    }
+}

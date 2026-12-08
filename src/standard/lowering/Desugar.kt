@@ -55,6 +55,14 @@ class Desugar(
         return sym is BuiltinSymbol && sym.name == "lambda" && expr.args.size == 1
     }
 
+    /** run 内建调用(立即求值块通道)判定:恰一个尾随 lambda 实参。
+     *  Check 已把体按普通块检查;Desugar 重组 body+tailExpr 为块发 CoreBlockExpr。 */
+    private fun isRunCall(expr: CallExpr): Boolean {
+        val callee = expr.callee as? NameExpr ?: return false
+        val sym = callee.symbol
+        return sym is BuiltinSymbol && sym.name == "run" && expr.args.size == 1 && expr.args[0] is LambdaExpr
+    }
+
     fun lower(): CoreProgram {
         val functions = mutableListOf<CoreFunction>()
         // def 常量合成为零参 def 函数(def.const.<名>):编译期求值走统一路径,
@@ -520,6 +528,13 @@ class Desugar(
             // 单实参为函数值类型,Core 层透明展开为实参本身——下游
             // (Stackify/所有权/LowerLambda)看到的与旧语法值位 lambda 一致。
             expr(expr.args[0], functionFrame, lambdaFrame)
+        } else if (isRunCall(expr)) {
+            // run 内建是立即求值块通道:重组 body stmts + tailExpr 为普通块,
+            // 在当前帧下降(不建 lambda 帧)——var 直访外层槽、非局部控制流透明。
+            val lambda = expr.args[0] as LambdaExpr
+            val stmts = lambda.body.stmts +
+                (lambda.tailExpr?.let { listOf(ExprStmt(it, it.span)) } ?: emptyList())
+            CoreBlockExpr(block(Block(stmts, lambda.body.span), functionFrame, lambdaFrame), expr.type, expr.span)
         } else CoreCallExpr(
             expr(expr.callee, functionFrame, lambdaFrame),
             // env 隐式实参(Check 推导 pass 回填):提供方槽按被调方 envDeps 序追加尾部,

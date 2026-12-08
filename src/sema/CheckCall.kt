@@ -386,6 +386,7 @@ private val builtinCheckHandlers: Map<String, (Check, CallExpr, List<StandardExp
     "same" to { checker, expr, args, _ -> checker.sameCall(expr, args) },
     "view" to { checker, expr, args, _ -> checker.viewCall(expr, args) },
     "lambda" to { checker, expr, args, expected -> checker.lambdaValueCall(expr, args, expected) },
+    "run" to { checker, expr, args, expected -> checker.runCall(expr, args, expected) },
     "syscall" to { checker, expr, args, _ -> checker.syscallCall(expr, args) },
 )
 
@@ -669,6 +670,59 @@ internal fun Check.lambdaValueCall(expr: CallExpr, args: List<StandardExpr>, exp
         return SemaType.Error
     }
     return t
+}
+
+/** run { }:立即求值的块通道(统一模型的内联块形态)。
+ *  实参必须是无参、无注解/标签的尾随 lambda;体按普通块检查(不建 lambda 帧)——
+ *  var 直接读写外层槽、return/break/continue/leave 透明穿透;Desugar 发 CoreBlockExpr。 */
+internal fun Check.runCall(expr: CallExpr, args: List<StandardExpr>, expected: SemaType?): SemaType {
+    if (args.size != 1) {
+        diagnostics.error(Category.Type, expr.span, "run 期望恰一个尾随 lambda(run { ... })")
+        args.forEach { expr(it) }
+        return SemaType.Error
+    }
+    val lambda = args[0] as? LambdaExpr
+    if (lambda == null) {
+        diagnostics.error(Category.Type, args[0].span, "run 的实参必须是尾随 lambda(run { ... })")
+        expr(args[0])
+        return SemaType.Error
+    }
+    // 形态拒绝(参数/标签/注解)后不检查体——参数未绑定,体检查只产生级联噪音。
+    var rejected = false
+    if (lambda.params.isNotEmpty()) {
+        diagnostics.error(Category.Syntax, lambda.span, "run 的块不接受参数(run 立即求值,无参数绑定)")
+        rejected = true
+    }
+    if (lambda.label != null) {
+        diagnostics.error(Category.Syntax, lambda.span, "run 的块不接受标签(leave 透明穿透到外层 lambda)")
+        rejected = true
+    }
+    if (lambda.annotations.isNotEmpty()) {
+        diagnostics.error(Category.Syntax, lambda.span, "run 的块不接受注解(能力继承自外层函数)")
+        rejected = true
+    }
+    if (rejected) return SemaType.Error
+    // 体按普通块检查(不建 lambda 帧):透明控制流、var 直访外层槽。
+    push()
+    lambda.body.stmts.forEach { stmt(it) }
+    val ty = when {
+        lambda.tailExpr != null -> {
+            var t = expr(lambda.tailExpr, expected = expected)
+            // 伪类型尾按梯子凝固(与 lambda 尾同一规则)。
+            t = settlePseudo(t) { target -> materializeExpr(lambda.tailExpr, target) }
+            if (expected != null) expect(lambda.tailExpr.span, expected, t)
+            t
+        }
+
+        lambda.body.stmts.lastOrNull() is ReturnStmt ||
+            lambda.body.stmts.lastOrNull() is LeaveStmt ||
+            lambda.body.stmts.lastOrNull() is BreakStmt ||
+            lambda.body.stmts.lastOrNull() is ContinueStmt -> SemaType.Never
+
+        else -> SemaType.Unit
+    }
+    pop()
+    return ty
 }
 
 internal fun Check.variantCall(sym: VariantSymbol, expr: CallExpr, args: List<StandardExpr>): SemaType {
