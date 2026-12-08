@@ -84,6 +84,23 @@ data class WhileStmt(
     override val span: Span,
 ) : Stmt
 
+/** while/for 的表达式形态:产出 Void(禁止使用标记)。
+ *  Check 与 WhileStmt/ForStmt 同逻辑;值门控在 expr() 主分派收口。
+ *  表达式形态不带标签(绑定到循环的 break@name 只在语句形态有意义)。 */
+data class WhileExpr(
+    val cond: StandardExpr,
+    val body: Block,
+    override val span: Span,
+) : StandardExpr()
+
+data class ForExpr(
+    val name: String,
+    val start: StandardExpr,
+    val end: StandardExpr?,
+    val body: Block,
+    override val span: Span,
+) : StandardExpr()
+
 data class ForStmt(
     val name: String,
     val start: StandardExpr,

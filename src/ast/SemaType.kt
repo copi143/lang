@@ -64,6 +64,10 @@ sealed interface SemaType {
      *  Addr[never] 不得隐式变成 Addr[T])。 */
     data object Never : SemaType
     data object Error : SemaType
+    /** 禁止使用标记:产出但不可消费。while/for 的表达式形态产出 Void——
+     *  任何使用(绑定/运算/实参/print 等)经 expr() 主分派的门控点名;
+     *  expect 位与 Error 同例容忍(门控已点名,不级联)。 */
+    data object Void : SemaType
 
     /**
      * 托管数组（rt type_id 2，RT_BLOB）。size = null 为动态数组 `[]T`;

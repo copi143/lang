@@ -221,6 +221,12 @@ ifExpr: IF expr block (ELSE ifExpr | ELSE block)?;
 label: NAME AT;
 forStmt: label? FOR NAME IN expr (DOTDOT expr)? block;
 whileStmt: label? WHILE expr block;
+// while/for 表达式形态:产出 Void(禁止使用标记,Check 门控)——`val x = while ...`
+// 的拒绝从语法期推迟到检查期,给出针对性消息。与 whileStmt/forStmt 双规则
+// 保持一致(语句位与表达式位各自命名,树形分开;语句备选在前,语句位恒赢)。
+// 表达式形态不带标签(绑定到循环的 break@name 只在语句形态有意义)。
+whileExpr: WHILE expr block;
+forExpr: FOR NAME IN expr (DOTDOT expr)? block;
 // return@name 指定具名函数(名字即标签)；leave@name 指定外层 lambda 标签。
 returnStmt: RETURN (AT NAME)? expr?;
 leaveStmt: LEAVE (AT NAME)? expr?;
@@ -317,6 +323,8 @@ primary
     | qualifiedName
     | matchExpr
     | ifExpr
+    | whileExpr
+    | forExpr
     | FAIL ({$FAIL.line == _input.LT(1).getLine()}? expr)?
     | LPAREN expr RPAREN
     | LPAREN RPAREN

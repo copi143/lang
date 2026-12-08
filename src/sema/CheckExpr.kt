@@ -196,6 +196,8 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is MatchExpr -> matchExpr(expr, expected)
         is CatchExpr -> catchExpr(expr, expected)
         is IfExpr -> ifExpr(expr, expected)
+        is WhileExpr -> whileExpr(expr)
+        is ForExpr -> forExpr(expr)
         is BlockExpr -> blockValue(expr.block, expected)
         is FailExpr -> failExpr(expr)
         is LambdaExpr -> lambdaExpr(expr, expected)
@@ -218,6 +220,18 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         return expected
     }
     expr.type = ty
+    // 禁止使用标记门控:Void 值(while/for 表达式产出)的任何使用点名——
+    // 绑定/运算/实参/print 等所有消费路径都经 expr() 求值,门在此收口。
+    // 点名后凝固为 Error:外层传播(括号分组/运算/调用)走既有 Error 容忍
+    // 通道,单次点名、零级联。
+    if (ty == SemaType.Void) {
+        diagnostics.error(
+            Category.Type, expr.span,
+            "循环(while/for)的值禁止使用——循环是语句:只执行,不产出可使用的值",
+        )
+        expr.type = SemaType.Error
+        return SemaType.Error
+    }
     return ty
 }
 
@@ -1267,8 +1281,38 @@ internal fun Check.catchExpr(expr: CatchExpr, expected: SemaType? = null): SemaT
     return orTy.ok
 }
 
-internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {
+/** while 表达式形态:与 WhileStmt 同逻辑,产出 Void(禁止使用标记,门控在主分派)。 */
+internal fun Check.whileExpr(expr: WhileExpr): SemaType {
     expect(expr.cond.span, SemaType.Bool, expr(expr.cond))
+    enterLoop(expr.span, null)
+    block(expr.body)
+    exitLoop()
+    return SemaType.Void
+}
+
+/** for 表达式形态:与 ForStmt 同逻辑,产出 Void(禁止使用标记,门控在主分派)。 */
+internal fun Check.forExpr(expr: ForExpr): SemaType {
+    val elemTy = if (expr.end != null) {
+        expect(expr.start.span, SemaType.I32, expr(expr.start, expected = SemaType.I32))
+        expect(expr.end.span, SemaType.I32, expr(expr.end, expected = SemaType.I32))
+        SemaType.I32
+    } else {
+        val t = expr(expr.start)
+        if (t !is SemaType.Array && t != SemaType.Str) {
+            diagnostics.error(Category.Type, expr.start.span, "for-in 只支持数组或 string")
+        }
+        elemType(t)
+    }
+    push()
+    define(LocalSymbol(expr.name, elemTy, BindKind.Var), expr.span)
+    enterLoop(expr.span, null)
+    block(expr.body)
+    exitLoop()
+    pop()
+    return SemaType.Void
+}
+
+internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {    expect(expr.cond.span, SemaType.Bool, expr(expr.cond))
     var thenTy = blockValue(expr.thenBlock, expected)
     if (expr.elseBlock == null) {
         // 无 else 仅当 then 分支产出 Unit 或发散(return/fail/... → never)。
@@ -1525,6 +1569,8 @@ internal fun Check.elemType(recv: SemaType): SemaType = when (recv) {
 }
 
 internal fun Check.sameNumeric(expr: BinaryExpr, l: SemaType, r: SemaType): SemaType {
+    // Error 与 Void 同例容忍:操作数已被点名(如 Void 门控),不级联。
+    if (l == SemaType.Error || r == SemaType.Error) return SemaType.Error
     if (!l.isNumeric || l != r) {
         diagnostics.error(Category.Type, expr.span, "运算两边必须是同一数值类型")
         return SemaType.Error

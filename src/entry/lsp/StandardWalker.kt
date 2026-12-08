@@ -174,6 +174,17 @@ internal abstract class StandardWalker {
             se.elseBlock?.let(::block) ?: Unit
         }
 
+        is WhileExpr -> {
+            expr(se.cond)
+            block(se.body)
+        }
+
+        is ForExpr -> {
+            expr(se.start)
+            se.end?.let(::expr) ?: Unit
+            block(se.body)
+        }
+
         is BlockExpr -> block(se.block)
         is FailExpr -> se.value?.let(::expr) ?: Unit
         is LambdaExpr -> lambdaExpr(se)

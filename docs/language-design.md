@@ -326,6 +326,14 @@ Check 点名迁移（删除 `name =>`，直接用 `e`）。
 是统一视图——run 的内联 lambda 与 if/while 的块在编译器内部是同一表示（同一
 `blockValue` 检查路径、同一 `block→CoreBlock` 下降路径）；表层的 `->` 有无区分
 保留（箭头是 lambda 的消歧哨兵），parser 的 brace 绑定暂缓处理。
+**循环值门控（禁止使用标记）已落地**：`while`/`for` 是双形态——语句备选
+（`whileStmt`/`forStmt`）在语句位恒赢；表达式形态（`whileExpr`/`forExpr`，不带
+标签）产出 `SemaType.Void` 标记——任何形式的使用（绑定/运算/实参/print 等）经
+`expr()` 主分派的门控点名"循环是语句：只执行，不产出可使用的值"，点名后凝固为
+`Error`（外层传播走 Error 容忍通道：单次点名、零级联）。`val x = while …` 的拒绝
+因此从语法期推后到管线检查，给出针对性消息而非解析错误。`Void` 是 Check 层专用
+标记：`expect`/`sameNumeric` 与 `Error` 同例容忍，`CoreToLow`/`Desugar` 到达即
+内部不变量破坏（门控保证不泄漏）。
 
 ## 表达式与效果风格
 

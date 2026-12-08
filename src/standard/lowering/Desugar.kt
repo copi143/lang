@@ -599,6 +599,13 @@ class Desugar(
 
         is BlockExpr -> CoreBlockExpr(block(expr.block, functionFrame, lambdaFrame), expr.type, expr.span)
 
+        // while/for 表达式形态产出 Void——Check 主分派的门控必然已点名,
+        // 编译在 Check 阶段即失败,本节点不应到达 Desugar。
+        is WhileExpr, is ForExpr -> throw InternalCompilerError(
+            "Desugar", "void-gate-miss", expr.span,
+            "while/for 表达式形态带 Void 标记,门控未拦下——内部不变量破坏",
+        )
+
         is FailExpr -> CoreFailExpr(
             value = expr.value?.let { expr(it, functionFrame, lambdaFrame) },
             target = functionFrame,

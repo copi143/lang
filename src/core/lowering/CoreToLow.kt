@@ -1523,6 +1523,8 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         is SemaType.Var -> error("CoreToLow: 泛型参数 ${type.name} 未单态化")
         // Self 只存在于契约身份签名;实现注册时已被具体类型替换(到达即 bug)。
         SemaType.Self -> error("CoreToLow: 契约 Self 占位泄漏到下降层")
+        // Void(禁止使用标记)只存在于 Check 层;主分派门控保证不泄漏(到达即 bug)。
+        SemaType.Void -> error("CoreToLow: Void 标记泄漏到下降层(门控未拦下)")
         SemaType.AnyObj -> LowType.Ptr(null)
         // 身份盒 mut[T] / 元组容器 Map:运行时对象,低层统一 obj 指针。
         is SemaType.Mut, is SemaType.Map -> LowType.Ptr(null)

@@ -773,6 +773,15 @@ class AstBuilder {
         )
         ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
         ctx.ifExpr() != null -> ifExpr(ctx.ifExpr())
+        // while/for 表达式形态:产出 Void(禁止使用标记,Check 门控)。
+        ctx.whileExpr() != null -> WhileExpr(expr(ctx.whileExpr().expr()), block(ctx.whileExpr().block()), span(ctx))
+        ctx.forExpr() != null -> ForExpr(
+            ctx.forExpr().NAME().text,
+            expr(ctx.forExpr().expr(0)),
+            ctx.forExpr().expr(1)?.let { expr(it) },
+            block(ctx.forExpr().block()),
+            span(ctx),
+        )
         ctx.FAIL() != null -> FailExpr(ctx.expr()?.let { expr(it) }, span(ctx))
         ctx.LSHARPLBRACE() != null && ctx.qualifiedName() != null -> NewExpr(
             // 构造形态:qualifiedName[...]#{...}(DCOLON 前缀的成员经点接名解析)。

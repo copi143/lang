@@ -25,6 +25,7 @@ object TypeDisplay {
         SemaType.Unit -> "unit"
         SemaType.Never -> "never"
         SemaType.Error -> "<error>"
+        SemaType.Void -> "<void>"
         is SemaType.Ptr -> "ptr[${type(t.elem)}]"
         is SemaType.Addr -> "addr[${type(t.elem)}]"
         is SemaType.Array -> when {

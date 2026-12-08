@@ -151,6 +151,17 @@ internal fun Check.validateExpr(expr: Expr, parentSafe: Boolean, safePosition: B
             expr.elseBlock?.let { validateBlock(it, parentSafe) }
         }
 
+        is WhileExpr -> {
+            validateExpr(expr.cond, parentSafe, safePosition = false)
+            validateBlock(expr.body, parentSafe)
+        }
+
+        is ForExpr -> {
+            validateExpr(expr.start, parentSafe, safePosition = false)
+            expr.end?.let { validateExpr(it, parentSafe, safePosition = false) }
+            validateBlock(expr.body, parentSafe)
+        }
+
         is BlockExpr -> validateBlock(expr.block, parentSafe)
         is FailExpr, is NameExpr, is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit, is UnsupportedExpr -> Unit
     }
@@ -312,6 +323,17 @@ private class EscapeScan(private val paramName: String) {
                 scanExpr(expr.cond)
                 scanBlock(expr.thenBlock)
                 expr.elseBlock?.let { scanBlock(it) }
+            }
+
+            is WhileExpr -> {
+                scanExpr(expr.cond)
+                scanBlock(expr.body)
+            }
+
+            is ForExpr -> {
+                scanExpr(expr.start)
+                expr.end?.let { scanExpr(it) }
+                scanBlock(expr.body)
             }
 
             is BlockExpr -> scanBlock(expr.block)
