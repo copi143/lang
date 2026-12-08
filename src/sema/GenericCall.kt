@@ -161,49 +161,45 @@ internal fun genericConstraintDiagnosticMessage(
  * `val x: T = 5` 的伪值吸收进 Var(字面量携带 Var 类型，替换期做值域检查)。
  */
 internal fun Check.checkGenericFun(decl: FunDecl) {
-    val savedColor = currentColor
-    val savedFun = currentFun
-    val savedRet = currentReturn
-    val savedGenerics = genericTypeParams
-    val savedRawmem = activeRawmem
-    val savedSyscall = activeSyscall
-    val savedNoAutoFail = currentNoAutoFail
-    currentColor = decl.color
-    currentFun = decl
-    genericTypeParams = decl.genericParams.toSet()
-    currentReturn = decl.semaReturnType ?: SemaType.Unit
-    // 与 checkFun 对称:@noautofail 禁用自动失败传播(仅 fun 有意义)。
-    val noAutoFail = decl.annotations.firstOrNull { it.name == "noautofail" }
-    if (noAutoFail != null && decl.color != Color.Fun) {
-        diagnostics.error(
-            Category.Syntax, noAutoFail.span,
-            "@noautofail 仅对 fun 有意义——act 的失败传播保持显式 or fail,def 不涉及失败传播",
-        )
+    // 语境窗口(与 checkFun 对称,checkGenericFun 原无 try/finally——异常
+    // 路径整段语境泄漏;快照机制统一修复)。
+    val saved = saveCtx()
+    try {
+        currentColor = decl.color
+        currentFun = decl
+        genericTypeParams = decl.genericParams.toSet()
+        currentReturn = decl.semaReturnType ?: SemaType.Unit
+        // 与 checkFun 对称:@noautofail 禁用自动失败传播(仅 fun 有意义)。
+        val noAutoFail = decl.annotations.firstOrNull { it.name == "noautofail" }
+        if (noAutoFail != null && decl.color != Color.Fun) {
+            diagnostics.error(
+                Category.Syntax, noAutoFail.span,
+                "@noautofail 仅对 fun 有意义——act 的失败传播保持显式 or fail,def 不涉及失败传播",
+            )
+        }
+        currentNoAutoFail = noAutoFail != null
+        activeRawmem = "rawmem" in domainsOf(decl)
+        activeSyscall = "syscall" in domainsOf(decl)
+        validateFunDomain(decl, decl.semaParams ?: emptyList(), currentReturn)
+        push()
+        try {
+            decl.params.forEach { p ->
+                val pty = decl.semaParams?.getOrNull(decl.params.indexOf(p)) ?: SemaType.Error
+                define(ParamSymbol(p.name, pty, p.kind), p.span)
+            }
+            // env 声明位(@env):隐式可变参数,与具体函数同规则(checkFun 对称)。
+            for (dep in decl.envDeps) {
+                val bindName = dep.bindName ?: continue
+                define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
+            }
+            block(decl.body)
+            materializePending()
+        } finally {
+            pop()
+        }
+    } finally {
+        restoreCtx(saved)
     }
-    currentNoAutoFail = noAutoFail != null
-    activeRawmem = "rawmem" in domainsOf(decl)
-    activeSyscall = "syscall" in domainsOf(decl)
-    validateFunDomain(decl, decl.semaParams ?: emptyList(), currentReturn)
-    push()
-    decl.params.forEach { p ->
-        val pty = decl.semaParams?.getOrNull(decl.params.indexOf(p)) ?: SemaType.Error
-        define(ParamSymbol(p.name, pty, p.kind), p.span)
-    }
-    // env 声明位(@env):隐式可变参数,与具体函数同规则(checkFun 对称)。
-    for (dep in decl.envDeps) {
-        val bindName = dep.bindName ?: continue
-        define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
-    }
-    block(decl.body)
-    materializePending()
-    pop()
-    currentColor = savedColor
-    currentFun = savedFun
-    currentReturn = savedRet
-    genericTypeParams = savedGenerics
-    activeRawmem = savedRawmem
-    activeSyscall = savedSyscall
-    currentNoAutoFail = savedNoAutoFail
 }
 
 /**

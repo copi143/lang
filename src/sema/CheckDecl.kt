@@ -387,17 +387,19 @@ internal fun Check.inferConstTypes(program: Program) {
             currentFileKey = program.declFiles[decl]
         try {
             if (decl.type == null) {
-                val savedColor = currentColor
-                val savedConstInit = inConstInit
-                val savedConstDecl = currentConstDecl
-                currentColor = Color.Def
-                inConstInit = true
-                currentConstDecl = decl
+                // 判空在语境设置之前(原 `?: continue` 在设置后跳过恢复——
+                // inConstInit 泄漏到后续常量推导,窗口化顺带修复)。
                 val value = decl.value as? StandardExpr ?: continue
-                var inferred = expr(value)
-                currentColor = savedColor
-                inConstInit = savedConstInit
-                currentConstDecl = savedConstDecl
+                val saved = saveCtx()
+                var inferred: SemaType
+                try {
+                    currentColor = Color.Def
+                    inConstInit = true
+                    currentConstDecl = decl
+                    inferred = expr(value)
+                } finally {
+                    restoreCtx(saved)
+                }
                 // 顶层常量是编译期值:整型伪值即刻按梯子凝固(def 求值要具体类型)。
                 if (inferred is SemaType.PseudoInt) {
                     val target = ladderOf(inferred.value, inferred.sign)
@@ -538,17 +540,19 @@ internal fun Check.checkDeclBody(decl: Decl) {
                     if (v == null) {
                         diagnostics.error(Category.Syntax, decl.span, "常量初值缺失（语法错误）")
                     } else {
-                        val savedColor = currentColor
-                        val savedConstInit = inConstInit
-                        val savedConstDecl = currentConstDecl
-                        currentColor = Color.Def
-                        inConstInit = true
-                        currentConstDecl = decl
+                        // 语境窗口:初值在 def 域检查,窗口外做凝固/回填(与
+                        // inferConstTypes 同序,语义零变化)。
+                        val saved = saveCtx()
                         val constTy = constants[decl.name]!!.type
-                        var ty = expr(v, expected = constTy)
-                        currentColor = savedColor
-                        inConstInit = savedConstInit
-                        currentConstDecl = savedConstDecl
+                        var ty: SemaType
+                        try {
+                            currentColor = Color.Def
+                            inConstInit = true
+                            currentConstDecl = decl
+                            ty = expr(v, expected = constTy)
+                        } finally {
+                            restoreCtx(saved)
+                        }
                         // 链接期分级回填到符号(引用点门禁/折叠通道读数)。
                         constants[decl.name]?.linked = decl.linked
                         // 无标注常量的占位 Error 或伪值:按登记类型/梯子凝固。

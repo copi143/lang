@@ -352,32 +352,48 @@ class Check(
         else program.copy(decls = program.decls + structInstantiations.values.toList())
     }
 
+    /** 语境快照:所有语境字段的写点应发生在 saveCtx 窗口内——窗口外
+     *  赋值是泄漏(切片 3 的拉取路径可能从任意语境进入体检查)。 */
+    internal fun saveCtx(): FunCtx = FunCtx(
+        currentColor, currentFun, currentReturn, activeRawmem, activeSyscall,
+        currentNoAutoFail, inConstInit, currentConstDecl, linkedConstIndexCtx, genericTypeParams,
+    )
+
+    internal fun restoreCtx(c: FunCtx) {
+        currentColor = c.color
+        currentFun = c.funDecl
+        currentReturn = c.retType
+        activeRawmem = c.rawmem
+        activeSyscall = c.syscall
+        currentNoAutoFail = c.noAutoFail
+        inConstInit = c.constInit
+        currentConstDecl = c.constDecl
+        linkedConstIndexCtx = c.linkedConstIndexCtx
+        genericTypeParams = c.genericParams
+    }
+
     internal fun checkFun(decl: FunDecl) {
         validateAnnotations(decl.annotations)
-        // 上下文保存/恢复与 checkGenericFun 对称:currentColor/currentReturn 也须恢复,
-        // 否则函数之后检查的 def 常量(fail/catch 判定)会读到上一个函数的返回类型。
-        val savedColor = currentColor
-        val savedFun = currentFun
-        val savedRet = currentReturn
-        val savedRawmem = activeRawmem
-        val savedSyscall = activeSyscall
-        val savedNoAutoFail = currentNoAutoFail
-        currentColor = decl.color
-        currentFun = decl
-        currentReturn = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
-        // 自动失败传播的禁用开关:仅 fun 有意义(act 保持显式 or fail,def 不涉及传播)。
-        val noAutoFail = decl.annotations.firstOrNull { it.name == "noautofail" }
-        if (noAutoFail != null && decl.color != Color.Fun) {
-            diagnostics.error(
-                Category.Syntax, noAutoFail.span,
-                "@noautofail 仅对 fun 有意义——act 的失败传播保持显式 or fail,def 不涉及失败传播",
-            )
-        }
-        currentNoAutoFail = noAutoFail != null
-        // 能力授予:@rawmem 覆盖函数体全部通道操作(声明级与块级注解读并集,构建器已并入)。
-        activeRawmem = "rawmem" in domainsOf(decl)
-        activeSyscall = "syscall" in domainsOf(decl)
+        // 语境窗口(RFC 切片后拉取时序多样,窗口化保证恢复):全量快照、
+        // finally 恢复——否则函数之后检查的 def 常量(fail/catch 判定)会
+        // 读到上一个函数的返回类型;注解求值点拉取体检查时同理。
+        val saved = saveCtx()
         try {
+            currentColor = decl.color
+            currentFun = decl
+            currentReturn = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+            // 自动失败传播的禁用开关:仅 fun 有意义(act 保持显式 or fail,def 不涉及传播)。
+            val noAutoFail = decl.annotations.firstOrNull { it.name == "noautofail" }
+            if (noAutoFail != null && decl.color != Color.Fun) {
+                diagnostics.error(
+                    Category.Syntax, noAutoFail.span,
+                    "@noautofail 仅对 fun 有意义——act 的失败传播保持显式 or fail,def 不涉及失败传播",
+                )
+            }
+            currentNoAutoFail = noAutoFail != null
+            // 能力授予:@rawmem 覆盖函数体全部通道操作(声明级与块级注解读并集,构建器已并入)。
+            activeRawmem = "rawmem" in domainsOf(decl)
+            activeSyscall = "syscall" in domainsOf(decl)
             // 域校验:ffi 的强制表态/一致性在符号注册时已完成;这里校验 lumos 侧
             // (@normal 误用、Addr 签名必须 @rawmem)。签名取已解析位,避免重复解析。
             if (!decl.isFfi) {
@@ -385,7 +401,9 @@ class Check(
                 validateFunDomain(decl, params, currentReturn)
             }
             push()
-            for (p in decl.params) {
+            val savedVarBinds = enterBodyVarScope()
+            try {
+                for (p in decl.params) {
                 if (decl.color == Color.Def && p.kind != BindKind.Val) {
                     diagnostics.error(Category.Effect, p.span, "def 只接受 val 参数")
                 }
@@ -427,20 +445,16 @@ class Check(
                 val bindName = dep.bindName ?: continue
                 define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
             }
-            val savedVarBinds = enterBodyVarScope()
             block(decl.body)
             // 函数体末尾兜底:未接触具体类型的整型伪值按值域梯子凝固
             // (Core/Low 永远见不到伪类型)。
             materializePending()
-            pop()
-            exitBodyVarScope(savedVarBinds)
+            } finally {
+                exitBodyVarScope(savedVarBinds)
+                pop()
+            }
         } finally {
-            currentColor = savedColor
-            currentFun = savedFun
-            currentReturn = savedRet
-            activeRawmem = savedRawmem
-            activeSyscall = savedSyscall
-            currentNoAutoFail = savedNoAutoFail
+            restoreCtx(saved)
         }
     }
 
@@ -1190,6 +1204,25 @@ internal sealed interface ConstVal {
     data class B(val v: Boolean) : ConstVal
     data class I(val v: java.math.BigInteger) : ConstVal
 }
+
+/**
+ * 检查语境快照:函数窗口(checkFun/checkGenericFun)与常量窗口(顶层 val
+ * 推导/初值检查)进入时全量保存、finally 恢复。手工保存清单的遗漏类
+ * bug(inferConstTypes 曾在 continue 路径漏恢复 inConstInit)被结构消除
+ * ——新增语境字段入此快照即自动受全部窗口保护。
+ */
+internal class FunCtx(
+    internal val color: Color,
+    internal val funDecl: FunDecl?,
+    internal val retType: SemaType,
+    internal val rawmem: Boolean,
+    internal val syscall: Boolean,
+    internal val noAutoFail: Boolean,
+    internal val constInit: Boolean,
+    internal val constDecl: DefConstDecl?,
+    internal val linkedConstIndexCtx: Boolean,
+    internal val genericParams: Set<String>,
+)
 
 /** lambda 检查上下文(leave/return 的目标与退出类型合并现场)。 */
 internal class LambdaCtx(

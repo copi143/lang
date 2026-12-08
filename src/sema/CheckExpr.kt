@@ -697,10 +697,13 @@ internal fun Check.checkDynViewIndex(arr: SemaType.Array, index: StandardExpr, s
 
 internal fun Check.indexExpr(expr: IndexExpr): SemaType {
     // 链接期数组常量的唯二合法引用位就是下标接收位(整体引用未实施)。
-    val savedLinkedCtx = linkedConstIndexCtx
+    val saved = saveCtx()
     if (expr.receiver is NameExpr) linkedConstIndexCtx = true
-    val recv = expr(expr.receiver)
-    linkedConstIndexCtx = savedLinkedCtx
+    val recv = try {
+        expr(expr.receiver)
+    } finally {
+        restoreCtx(saved)
+    }
     // 括号律的 x[y]:指针域/身份域句柄上的选一。
     when (recv) {
         is SemaType.Ptr -> {
