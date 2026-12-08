@@ -1,6 +1,8 @@
 package lumos.entry
 
 import lumos.ast.ContractIdentity
+import lumos.ast.DefConstDecl
+import lumos.ast.FunDecl
 import lumos.ast.FunSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.CoreProgram
@@ -28,6 +30,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 
+/** 代码生成档(RFC docs/pipeline.md §4):full 两档根全开(产物与全量管线
+ *  一致,缺省);fast 收缩为外部可达集——死代码停在体检查,机器码不发射。 */
+enum class CompilerMode { Full, Fast }
+
 /** LLVM 是唯一的编译后端；源码先经过 Check、声明级 Layout，再进入 Core AST。 */
 class Compiler(
     val lint: LintSettings = LintSettings(),
@@ -37,6 +43,8 @@ class Compiler(
     val optLevel: Int = 0,
     /** 编译目标(--arch/清单 arch 键;默认宿主,产物与历史行为一致)。 */
     val target: Target = Target.host(),
+    /** 代码生成档(--mode;默认 full)。检查档两模式同面:体检查全量,诊断不受影响。 */
+    val mode: CompilerMode = CompilerMode.Full,
 ) {
     internal class PreparedCore(
         val program: Program,
@@ -210,8 +218,31 @@ class Compiler(
     fun lowerToCoreFromManifest(manifest: Manifest, fs: FileSystem = RealFileSystem()): CoreProgram =
         finishLowering(prepareFromManifest(manifest, fs))
 
+    /**
+     * 代码生成档收缩(RFC §4 快速模式):Desugar 输入 = 外部可达闭包
+     * (根沿依赖边)。检查档不变——体检查全量,诊断给全;死代码停在体
+     * 检查,机器码不发射。保守面全保留:类型/变体/mark 声明(布局引用)、
+     * prelude(runtime://)、契约实现与泛型模板(动态分派面,单态化时才
+     * 定形)——误裁即产物缺符号,宁可多留。
+     */
+    private fun trimToReachable(program: Program): Program {
+        val sched = scheduler ?: return program
+        val reach = sched.reachableClosure()
+        val trimmed = program.decls.filter { d ->
+            when {
+                d !is FunDecl && d !is DefConstDecl -> true
+                d in reach -> true
+                program.declFiles[d]?.startsWith("runtime://") == true -> true
+                d is FunDecl && (d.name.contains('.') || d.genericParams.isNotEmpty()) -> true
+                else -> false
+            }
+        }
+        return program.copy(decls = trimmed)
+    }
+
     private fun finishLowering(p: PreparedCore, fileName: String = "<src>"): CoreProgram {
-        var core = Desugar(p.program, p.flat, p.flatVariants).lower()
+        val genProgram = if (mode == CompilerMode.Fast) trimToReachable(p.program) else p.program
+        var core = Desugar(genProgram, p.flat, p.flatVariants).lower()
         if (verify) CoreVerifier(core).verify(CoreForm.Surface, "Desugar")
         // Core 层阶段完成入账(RFC §6 切片 3):Desugar/CoreEval 的节点级按需
         // 化属切片 4 的换根(死代码裁剪发生在降下输入),此处先把完成状态记全。

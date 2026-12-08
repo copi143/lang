@@ -66,6 +66,26 @@ class Scheduler(private val diagnostics: DiagnosticBag) {
      *  值集用身份集合——Decl 是深 data class,哈希即整棵 AST 遍历。 */
     val deps = IdentityHashMap<Decl, MutableSet<Decl>>()
 
+    /**
+     * 代码生成档根(RFC §3):main、ffi/导出面、@section 保留段、取地址面
+     * ——Check 登记期间顺路标记(边信息在注册点现成,无需事后扫树)。
+     */
+    val genRoots = java.util.Collections.newSetFromMap(IdentityHashMap<Decl, Boolean>())
+
+    /** 代码生成档可达闭包:根沿依赖边深度优先(快速模式的 Desugar 输入)。 */
+    fun reachableClosure(): Set<Decl> {
+        val out = java.util.Collections.newSetFromMap(IdentityHashMap<Decl, Boolean>())
+        val work = ArrayDeque(genRoots)
+        out.addAll(genRoots)
+        while (work.isNotEmpty()) {
+            val d = work.removeFirst()
+            for (n in deps[d].orEmpty()) {
+                if (out.add(n)) work.addLast(n)
+            }
+        }
+        return out
+    }
+
     fun state(decl: Decl): NodeState = nodes.computeIfAbsent(decl) { NodeState() }
 
     /** 体级引用边登记(from 的体引用 to;from 为 null=账本外语境,略)。 */

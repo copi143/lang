@@ -799,7 +799,8 @@ internal fun Check.directCall(
     // env 调用边记录:依赖推导与提供方解析在全部体检查后(inferEnvDeps/resolveEnvCalls)。
     pendingEnvCalls += PendingEnvCall(expr, sym, currentFun, envWithStack.toList(), lambdaCtxs.isNotEmpty(), expr.span)
     // 体级依赖边(调度器账本;增量重编译预留):直接调用即被调节点被引用。
-    scheduler?.edge(currentFun, sym.decl)
+    // 常量初值语境的调用(def 求值面)归到常量声明名下。
+    scheduler?.edge(currentFun ?: currentConstDecl, sym.decl)
     // 能力域直呼门禁:ffi 声明看声明域(@rawmem),lumos 函数看签名类型通道(含 Addr)。
     if (calleeRequiresRawmem(sym)) {
         requireRawmem(expr.span, "调用 ${if (sym.isFfi) "@rawmem 声明" else "签名含 Addr 的函数"} $name")

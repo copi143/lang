@@ -1,6 +1,7 @@
 package lumos
 
 import lumos.entry.Compiler
+import lumos.entry.CompilerMode
 import lumos.entry.Manifest
 import lumos.shared.diag.CompileError
 import lumos.shared.diag.LintSettings
@@ -28,7 +29,7 @@ fun main(args: Array<String>) {
         }
     }
     val opts = Args.parse(args) ?: run {
-        System.err.println("usage: lumos [--emit-llvm] [--arch <key>] [--env <spec>] [-Xno-verify] [-O0..-O3] [--lint <slug>=<level>] [-o out] <file>")
+        System.err.println("usage: lumos [--emit-llvm] [--arch <key>] [--env <spec>] [--mode fast|full] [-Xno-verify] [-O0..-O3] [--lint <slug>=<level>] [-o out] <file>")
         System.err.println("  --arch <amd64|arm64|ia32|thumbv7m>  编译目标(默认宿主;跨架构经交叉工具链链接,qemu 运行)")
         System.err.println("  --env <none|<os>+<runtime>>         软件环境(与 --arch 组合经登记表解析;决定 triple 与入口/链接通道)")
         System.err.println("  --lint short-circuit-effect=error|warning|ignore  (默认 error)")
@@ -37,7 +38,7 @@ fun main(args: Array<String>) {
         exitProcess(2)
     }
     try {
-        val compiler = Compiler(opts.lint, verify = opts.verify, optLevel = opts.optLevel, target = opts.target)
+        val compiler = Compiler(opts.lint, verify = opts.verify, optLevel = opts.optLevel, target = opts.target, mode = opts.mode)
         if (opts.emitLlvm) {
             // 只发射用户模块 IR 文本:内置 .lm 运行时(rt_fabs/rt_print_bool/rt_put_ascii)
             // 在对象级链接(见 Compiler.compileToBinary),文本侧只见 declare。
@@ -110,6 +111,7 @@ private data class Args(
     val verify: Boolean = true,
     val optLevel: Int = 0,
     val target: Target = Target.host(),
+    val mode: CompilerMode = CompilerMode.Full,
 ) {
     companion object {
         fun parse(args: Array<String>): Args? {
@@ -120,11 +122,23 @@ private data class Args(
             var optLevel = 0
             var archKey: String? = null
             var envKey: String? = null
+            var mode = CompilerMode.Full
             val rest = mutableListOf<String>()
             var i = 0
             while (i < args.size) {
                 when {
                     args[i] == "--emit-llvm" -> emitLlvm = true
+                    // --mode <fast|full>:代码生成档(docs/pipeline.md §4)。full
+                    // (缺省)全开——产物与全量管线一致;fast 收缩为外部可达集,
+                    // 死代码不进产物(体检查仍全量,诊断不受影响)。
+                    args[i] == "--mode" -> {
+                        if (i + 1 >= args.size) return null
+                        mode = when (args[++i]) {
+                            "fast" -> CompilerMode.Fast
+                            "full" -> CompilerMode.Full
+                            else -> return null
+                        }
+                    }
                     // --arch <key>:编译目标(登记表见 docs/system-programming.md §2)。
                     args[i] == "--arch" -> {
                         if (i + 1 >= args.size) return null
@@ -171,7 +185,7 @@ private data class Args(
                     System.err.println(it)
                 } ?: return null
             }
-            return Args(Path(rest[0]), output, emitLlvm, lint, verify, optLevel, target)
+            return Args(Path(rest[0]), output, emitLlvm, lint, verify, optLevel, target, mode)
         }
     }
 }

@@ -81,6 +81,9 @@ internal fun Check.registerDecls(program: Program) {
                 }
 
                 is FunDecl -> {
+                    // 代码生成档根(RFC §3):ffi(外部符号面含带体实现)、导出面
+                    // (pub)与入口 main——注册期顺路标记,闭包沿依赖边闭出来。
+                    if (decl.isFfi || decl.pub || decl.name == "main") scheduler?.genRoots?.add(decl)
                     // 参数/返回位注解(逃逸标记):非 ffi 一律点名——逃逸是 ffi
                     // 边界契约,语言内签名无此概念。
                     if (!decl.isFfi &&
@@ -292,6 +295,9 @@ internal fun Check.registerDecls(program: Program) {
                 }
 
                 is DefConstDecl -> {
+                    // 代码生成档根(RFC §3):ffi val(导出常量)与导出面(pub);
+                    // @section 保留段的标记在 validateConstExports(消费点)。
+                    if (decl.isFfi || decl.pub) scheduler?.genRoots?.add(decl)
                     // 带类型:直接登记。省略类型(顶层 val):先占位,登记遍结束后
                     // 按声明序推导回填——常量之间的引用必须先声明。
                     val ty = decl.type?.let { resolveType(it) } ?: SemaType.Error
@@ -305,7 +311,7 @@ internal fun Check.registerDecls(program: Program) {
                     // @section/@symbol 的校验与生效名查重在 validateConstExports
                     // (注册期之后、注解 def 调用字面化之后)——值可为 def 调用。
                     constants[decl.name] = ConstSymbol(decl.name, ty, decl.value).also {
-                        it.declSpan = decl.span; it.declFile = program.declFiles[decl]
+                        it.declSpan = decl.span; it.declFile = program.declFiles[decl]; it.decl = decl
                     }
                 }
 
@@ -400,7 +406,7 @@ internal fun Check.inferConstTypes(program: Program) {
                 }
                 decl.semaType = inferred
                 constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value).also {
-                    it.declSpan = decl.span; it.declFile = program.declFiles[decl]
+                    it.declSpan = decl.span; it.declFile = program.declFiles[decl]; it.decl = decl
                     it.linked = decl.linked
                 }
             } else {
@@ -421,6 +427,9 @@ internal fun Check.inferConstTypes(program: Program) {
 internal fun Check.validateConstExports(program: Program) {
     for (decl in program.decls) {
         if (decl !is DefConstDecl) continue
+        // @section 保留段:段内的声明是代码生成档根(段被链接器保留,
+        // 与引用无关;docs/pipeline.md §3 取外部可达面的段成员)。
+        if (decl.modifiers.any { it.name == "section" }) scheduler?.genRoots?.add(decl)
         diagnostics.pushFile(program.declFiles[decl])
         try {
             validateConstModifiers(decl)

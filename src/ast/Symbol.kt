@@ -108,7 +108,11 @@ data class ConstSymbol(
     var linked: Boolean = false,
     override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
-) : Symbol
+) : Symbol {
+    /** 回指声明节点(注册时回填;调度器依赖边与可达闭包定位)。
+     *  类体属性:不参与 equals/hashCode(同 FunSymbol.decl 的环防)。 */
+    var decl: Decl? = null
+}
 
 /** 内建类型条目(名录见 sema.BuiltinTypes);declSpan 恒 none,无定义可跳。 */
 data class BuiltinTypeSymbol(

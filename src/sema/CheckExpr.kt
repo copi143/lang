@@ -258,6 +258,9 @@ internal fun Check.fnAddrExpr(expr: FnAddrExpr): SemaType {
     }
     val fn = lookupScoped(target.name, target.span)?.first as? FunSymbol
     target.symbol = fn
+    // 取地址面(RFC §3):被取地址的函数是代码生成档根(函数指针可达,
+    // 与调用图无关——调用边闭包追不到)。
+    fn?.decl?.let { scheduler?.genRoots?.add(it) }
     when {
         fn == null -> {
             diagnostics.error(Category.Type, target.span, "& 的操作数是 ffi 函数名:${target.name} 不是函数")
@@ -329,6 +332,8 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
     }
     return when (s) {
         is FunSymbol -> {
+            // 函数值位引用边(调度器账本;值逃逸是运行时可达,与调用边同级)。
+            scheduler?.edge(currentFun ?: currentConstDecl, s.decl)
             // env 依赖的函数值位引用记录(依赖含推断位,post-pass 判定)。
             pendingEnvFunValues += s to expr.span
             if (s.isRuntime) {
@@ -368,6 +373,8 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
         }
 
         is ConstSymbol -> {
+            // 常量引用边(调度器账本;常量被引用则其初值引用面可达)。
+            scheduler?.edge(currentFun ?: currentConstDecl, s.decl)
             when {
                 // 链接期常量:def 域不可求值(能被 fun 使用,不能被 def 使用)。
                 s.linked && currentColor == Color.Def && !inConstInit -> {

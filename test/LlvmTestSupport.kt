@@ -153,13 +153,18 @@ internal object LlvmTestSupport {
      * 编译 + 原生运行,返回 (stdout, 退出码)。与 [crossRun] 的差别:退出码
      * 参与断言(syscall 通道的 main 返回值经 _start 的 exit_group 退出)。
      */
-    fun runWithExitCode(src: String, target: lumos.shared.target.Target, fileName: String = "test.lm"): Pair<String, Int>? {
+    fun runWithExitCode(
+        src: String,
+        target: lumos.shared.target.Target,
+        fileName: String = "test.lm",
+        mode: lumos.entry.CompilerMode = lumos.entry.CompilerMode.Full,
+    ): Pair<String, Int>? {
         val dir = TempDirs.create("exitcode-test-")
         try {
             val srcFile = dir.resolve("main.lm")
             srcFile.toFile().writeText(src)
             val bin = dir.resolve("out")
-            Compiler(target = target).compileToBinary(srcFile, bin)
+            Compiler(target = target, mode = mode).compileToBinary(srcFile, bin)
             val process = ProcessBuilder(listOf(bin.toString())).redirectErrorStream(true).start()
             val out = process.inputStream.readBytes().decodeToString()
             val code = process.waitFor()
