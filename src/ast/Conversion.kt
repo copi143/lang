@@ -22,6 +22,17 @@ object ConversionClassify {
     private const val F64_EXACT_BITS = 53
     private const val F32_EXACT_BITS = 24
 
+    /**
+     * 同宽浮点↔整数:位重解释形态可用(浮点位模式搬运——浮点打印/位分解的
+     * 基础通道,如 f64 bitcast u64 提指数/尾数)。与 to(取整/转浮)的值转换
+     * 并存——数值语义按语法位(as/to/bitcast)分派,判定只认类型对。
+     */
+    fun isFloatIntBitcastPair(from: SemaType, to: SemaType): Boolean {
+        val f = from as? SemaType.Bits ?: return false
+        val t = to as? SemaType.Bits ?: return false
+        return f.width == t.width && (f.arith == NumArith.Float) != (t.arith == NumArith.Float)
+    }
+
     fun classify(from: SemaType, to: SemaType): ConversionKind? {
         if (from == to) return null
         val f = bitsOf(from) ?: return null

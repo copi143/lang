@@ -471,12 +471,20 @@ class Desugar(
             if (inner.type == target && expr.op != CastOp.AsQ) {
                 inner
             } else {
-                val kind = ConversionClassify.classify(inner.type, target)
-                    ?: if (inner.type is SemaType.Ptr || inner.type is SemaType.Addr || target is SemaType.Ptr || target is SemaType.Addr) {
+                val kind = when {
+                    // 同宽浮点↔整数位重解释(Check 的 castOpMatches 已放行):
+                    // kind 穿到 Core,下降层按 Reinterpretation 出 BitCast。
+                    expr.op == CastOp.Bitcast &&
+                        ConversionClassify.isFloatIntBitcastPair(inner.type, target) ->
                         ConversionKind.Reinterpretation
-                    } else {
-                        ConversionKind.Unrestricted
-                    }
+
+                    else -> ConversionClassify.classify(inner.type, target)
+                        ?: if (inner.type is SemaType.Ptr || inner.type is SemaType.Addr || target is SemaType.Ptr || target is SemaType.Addr) {
+                            ConversionKind.Reinterpretation
+                        } else {
+                            ConversionKind.Unrestricted
+                        }
+                }
                 // 动态界构造(瘦→胖):界绑定按值捕获进 Core 节点,
                 // 符号由 Check 注入在 target 的 ArrayType 节点上(剥括号取)。
                 val dynBound = (target.viewArray?.dynBound as? DynBound.Local)

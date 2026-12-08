@@ -1241,6 +1241,13 @@ internal fun CoreToLow.FunctionLowering.lowerCast(expr: CoreCastExpr): LV {
     }
     val from = ctx.lowTypeOf(fromSema)
     if (from == to) return inner
+    // 位重解释(同宽浮点↔整数/同宽整数异符号的 bitcast 形态):位模式搬运,
+    // 不走取整/扩展的值语义(语义分类由 Desugar 按 Check 判定穿入)。
+    if (expr.kind == ConversionKind.Reinterpretation) {
+        val result = builder.temp(to)
+        builder.emit(LowCast(result, inner.value, to, LowCastKind.BitCast))
+        return LV(result, false)
+    }
     val kind = numericCastKind(fromSema, toSema, from, to)
         ?: error("CoreToLow: 不支持的转换 $fromSema -> $toSema")
     val result = builder.temp(to)

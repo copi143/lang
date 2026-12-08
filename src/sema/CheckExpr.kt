@@ -1002,9 +1002,19 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
         }
 
         BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor -> {
-            // 按位:两边同一整数类型(bitwise 能力位已排除浮点)。
+            // 按位:两边同一整数类型(bitwise 能力位已排除浮点);伪值一侧
+            // 吸附到具体的按位侧(掩码惯用形态,吸附规则与 sameNumeric 同款)。
+            if (l is SemaType.PseudoInt && r is SemaType.Bits && r.bitwise) {
+                materializeExpr(expr.left, r)
+                return r
+            }
+            if (r is SemaType.PseudoInt && l is SemaType.Bits && l.bitwise) {
+                materializeExpr(expr.right, l)
+                return l
+            }
             if (l is SemaType.Bits && l.bitwise && l == r) l
             else {
+                System.err.println("DBG bitand: l=${l} r=${r}")
                 diagnostics.error(Category.Type, expr.span, "按位运算两边必须是同一支持按位的整数类型")
                 SemaType.Error
             }
@@ -1612,6 +1622,26 @@ internal fun Check.elemType(recv: SemaType): SemaType = when (recv) {
 internal fun Check.sameNumeric(expr: BinaryExpr, l: SemaType, r: SemaType): SemaType {
     // Error 与 Void 同例容忍:操作数已被点名(如 Void 门控),不级联。
     if (l == SemaType.Error || r == SemaType.Error) return SemaType.Error
+    // 伪值吸附:无后缀字面量一侧物化为具体的整数侧(掩码/常数与变量混算
+    // 的惯用形态——右操作数求值时无期望上下文,吸附在此收口)。
+    if (l is SemaType.PseudoInt && r is SemaType.Bits && r.arith != NumArith.Float) {
+        val t = ladderOf(l.value, l.sign)
+        if (t.width > r.width) {
+            diagnostics.error(Category.Type, expr.span, "字面量 ${l.value} 超出 ${typeNameOf(r)} 值域")
+            return SemaType.Error
+        }
+        materializeExpr(expr.left, r)
+        return r
+    }
+    if (r is SemaType.PseudoInt && l is SemaType.Bits && l.arith != NumArith.Float) {
+        val t = ladderOf(r.value, r.sign)
+        if (t.width > l.width) {
+            diagnostics.error(Category.Type, expr.span, "字面量 ${r.value} 超出 ${typeNameOf(l)} 值域")
+            return SemaType.Error
+        }
+        materializeExpr(expr.right, l)
+        return l
+    }
     if (!l.isNumeric || l != r) {
         diagnostics.error(Category.Type, expr.span, "运算两边必须是同一数值类型")
         return SemaType.Error
@@ -1764,6 +1794,9 @@ internal fun Check.castOpMatches(expr: CastExpr, from: SemaType, to: SemaType) {
         return
     }
     val kind = ConversionClassify.classify(from, to) ?: return // 同型:无转换
+    // 同宽浮点↔整数的位重解释:bitcast 合法(位模式搬运,与 to 的取整/转浮
+    // 并存——数值语义按语法位分派;浮点打印/位分解的基础通道)。
+    if (expr.op == CastOp.Bitcast && ConversionClassify.isFloatIntBitcastPair(from, to)) return
     val expected = when (expr.op) {
         CastOp.As, CastOp.AsQ -> ConversionKind.ValuePreserving // AsQ 由 castFallible 处理,不到达
         CastOp.To -> ConversionKind.Canonicalizing

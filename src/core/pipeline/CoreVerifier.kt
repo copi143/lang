@@ -492,8 +492,12 @@ class CoreVerifier(private val program: CoreProgram) {
                 )
             } else {
                 val expect = ConversionClassify.classify(expr.inner.type, target)
+                // 同宽浮点↔整数的位重解释形态(Check/Desugar 按 bitcast 语法位
+                // 分派):classify 只认类型对(给 Canonicalizing),此处豁免一致。
+                val bitcastFloatInt = expr.kind == ConversionKind.Reinterpretation &&
+                    ConversionClassify.isFloatIntBitcastPair(expr.inner.type, target)
                 failIf(
-                    expect == null || expr.kind != expect,
+                    (expect == null || expr.kind != expect) && !bitcastFloatInt,
                     stage,
                     "core-cast-kind",
                     expr.span,
