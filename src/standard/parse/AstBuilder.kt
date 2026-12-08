@@ -614,10 +614,15 @@ class AstBuilder {
         var acc = or(ctx.orExpr())
         ctx.catchRhs().forEachIndexed { i, rhs ->
             val bind = if (rhs.NAME() != null) rhs.NAME().text else null
-            acc = CatchExpr(acc, expr(rhs.expr()), span(ctx.OR(i).symbol), bind)
+            acc = CatchExpr(acc, bindBareBlock(expr(rhs.expr())), span(ctx.OR(i).symbol), bind)
         }
         return acc
     }
+
+    /** 绑定结构的花括号豁免:or 右侧块(隐式 e 的作用域)与 match 臂结果块
+     *  绑定到前面的语法结构,不是裸块——bare 降级;分组/包装隔层的仍算裸块。 */
+    private fun bindBareBlock(e: StandardExpr): StandardExpr =
+        if (e is BlockExpr && e.bare) BlockExpr(e.block, e.span) else e
 
     private fun or(ctx: LumosParser.OrExprContext): StandardExpr =
         fold(ctx.andExpr().map { and(it) }, ctx.OROR().map { it.symbol }, BinOp.Or)
@@ -797,7 +802,8 @@ class AstBuilder {
         )
 
         ctx.expr() != null -> GroupExpr(expr(ctx.expr()), span(ctx))
-        ctx.block() != null -> BlockExpr(block(ctx.block()), span(ctx))
+        // 裸块(不绑定任何语法结构):Check 点名拒绝——立即求值块走 run { -> ... }。
+        ctx.block() != null -> BlockExpr(block(ctx.block()), span(ctx), bare = true)
         // 点接路径:单段 = 名字引用;多段折叠为字段链(alias.f 限定访问的载体)。
         // 每段 fieldSpan = 段 token 自身位置(限定式重写后的悬停/跳转位)。
         ctx.qualifiedName() != null -> {
@@ -851,7 +857,7 @@ class AstBuilder {
             val p = if (alts.size == 1) alts[0] else Pattern.Or(alts, span(arm))
             // expr(0) = 守卫(若有 IF),末位 = 臂值。
             val exprs = arm.expr()
-            MatchArm(p, expr(exprs.last()), span(arm), if (exprs.size > 1) expr(exprs.first()) else null)
+            MatchArm(p, bindBareBlock(expr(exprs.last())), span(arm), if (exprs.size > 1) expr(exprs.first()) else null)
         },
         span(ctx),
     )

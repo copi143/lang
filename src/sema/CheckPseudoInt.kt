@@ -72,6 +72,21 @@ internal fun Check.materializeExpr(e: StandardExpr, target: SemaType.Bits) {
             e.type = target
         }
 
+        // 块表达式(match 臂结果块/or 右侧块等绑定块):凝固块尾表达式(尾即值)。
+        is BlockExpr -> {
+            val tail = e.block.stmts.lastOrNull() as? ExprStmt
+            if (tail != null) {
+                materializeExpr(tail.expr, target)
+                e.type = target
+            } else {
+                // 空块的值是 Unit,非伪类型——物化请求本身即内部不变量破坏。
+                diagnostics.error(
+                    Category.Type, e.span,
+                    "该位置的整数值无法物化为 ${typeNameOf(target)}",
+                )
+            }
+        }
+
         else -> diagnostics.error(
             Category.Type, e.span,
             "该位置的整数值无法物化为 ${typeNameOf(target)}",

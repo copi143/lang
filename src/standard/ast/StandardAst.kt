@@ -337,7 +337,9 @@ data class IfExpr(
     override val span: Span,
 ) : StandardExpr()
 
-data class BlockExpr(val block: Block, override val span: Span) : StandardExpr()
+/** 裸块表达式:统一模型要求花括号必须绑定到语法结构——bare=true(裸 `{ ... }`)
+ *  由 Check 点名拒绝;bare=false 是 unit 字面量 `()` 的既有编码(合法)。 */
+data class BlockExpr(val block: Block, override val span: Span, val bare: Boolean = false) : StandardExpr()
 
 data class FailExpr(val value: StandardExpr?, override val span: Span) : StandardExpr()
 

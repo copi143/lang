@@ -166,7 +166,8 @@ class ResultTest : LumosTest() {
                 print(b or "fallback")
                 print(a or e)
                 print(a or "fallback")
-                val c = { val local = text(1) as Result ; local }
+                // 立即求值块(run 通道):多语句块的局部绑定与尾值。
+                val c = run { -> val local = text(1) as Result ; local }
                 print(c or "fallback")
                 return 0
             }
@@ -392,7 +393,8 @@ class ResultTest : LumosTest() {
                 }
             }
             act main() -> i32 {
-                val a: Result[i32, Err] = { Result.ok(4) }
+                // 立即求值块(run 通道):构造期望经通道流入尾表达式。
+                val a: Result[i32, Err] = run { -> Result.ok(4) }
                 print(a or 0)
                 print(choose(2) or -1)
                 print(select(0) or -1)

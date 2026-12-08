@@ -198,7 +198,19 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is IfExpr -> ifExpr(expr, expected)
         is WhileExpr -> whileExpr(expr)
         is ForExpr -> forExpr(expr)
-        is BlockExpr -> blockValue(expr.block, expected)
+        is BlockExpr -> {
+            // 统一模型:花括号必须绑定到语法结构。裸块被拒绝——立即求值块
+            // 走 run { -> ... };unit 字面量 `()`(bare=false)不受影响。
+            if (expr.bare) {
+                diagnostics.error(
+                    Category.Syntax, expr.span,
+                    "裸块被拒绝——花括号必须绑定到语法结构(立即求值块用 run { -> ... })",
+                )
+                // 体照常检查(体内的名字/类型错误不丢),节点凝固为 Error 防级联。
+                blockValue(expr.block, expected)
+                SemaType.Error
+            } else blockValue(expr.block, expected)
+        }
         is FailExpr -> failExpr(expr)
         is LambdaExpr -> lambdaExpr(expr, expected)
         is UnsupportedExpr -> {
