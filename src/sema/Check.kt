@@ -404,51 +404,51 @@ class Check(
             val savedVarBinds = enterBodyVarScope()
             try {
                 for (p in decl.params) {
-                if (decl.color == Color.Def && p.kind != BindKind.Val) {
-                    diagnostics.error(Category.Effect, p.span, "def 只接受 val 参数")
+                    if (decl.color == Color.Def && p.kind != BindKind.Val) {
+                        diagnostics.error(Category.Effect, p.span, "def 只接受 val 参数")
+                    }
+                    val pty = resolveType(p.type)
+                    // 身份类型的参数边界:只收 val——传递即共享;
+                    // var 的事务性回滚对共享对象不成立;rw 的写回对共享对象也不成立。
+                    if (identityType(pty) && p.kind != BindKind.Val) {
+                        diagnostics.error(
+                            Category.Alias, p.span,
+                            "身份类型参数只收 val(${p.kind.label} 的副本语义对共享对象不成立)"
+                        )
+                    }
+                    // ro/wo 保留语法位置但 v1 未实现
+                    if (p.paramPrefix == "ro" || p.paramPrefix == "wo") {
+                        diagnostics.error(
+                            Category.Effect, p.span,
+                            "参数前缀 '${p.paramPrefix}' 在 v1 中未实现"
+                        )
+                    }
+                    // 未知前缀：当作 val 处理但报错（防止用户误写 rw/var/val）
+                    if (p.paramPrefix != null && p.paramPrefix !in setOf("rw", "var", "val", "ro", "wo")) {
+                        diagnostics.error(
+                            Category.Syntax, p.span,
+                            "未知参数前缀 '${p.paramPrefix}'"
+                        )
+                    }
+                    requireMarkVal(p.kind, pty, p.span)
+                    if (p.explicitVal) {
+                        diagnostics.warning(
+                            Category.Syntax, p.span,
+                            "val 前缀冗余,参数默认即 val"
+                        )
+                    }
+                    define(ParamSymbol(p.name, pty, p.kind), p.span)
                 }
-                val pty = resolveType(p.type)
-                // 身份类型的参数边界:只收 val——传递即共享;
-                // var 的事务性回滚对共享对象不成立;rw 的写回对共享对象也不成立。
-                if (identityType(pty) && p.kind != BindKind.Val) {
-                    diagnostics.error(
-                        Category.Alias, p.span,
-                        "身份类型参数只收 val(${p.kind.label} 的副本语义对共享对象不成立)"
-                    )
+                // env 声明位(@env):隐式可变参数——体内可指名读写(t.seed = ...),
+                // 更新经 inout ABI 在返回时提交给调用方槽;推断位匿名号源不可指名。
+                for (dep in decl.envDeps) {
+                    val bindName = dep.bindName ?: continue
+                    define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
                 }
-                // ro/wo 保留语法位置但 v1 未实现
-                if (p.paramPrefix == "ro" || p.paramPrefix == "wo") {
-                    diagnostics.error(
-                        Category.Effect, p.span,
-                        "参数前缀 '${p.paramPrefix}' 在 v1 中未实现"
-                    )
-                }
-                // 未知前缀：当作 val 处理但报错（防止用户误写 rw/var/val）
-                if (p.paramPrefix != null && p.paramPrefix !in setOf("rw", "var", "val", "ro", "wo")) {
-                    diagnostics.error(
-                        Category.Syntax, p.span,
-                        "未知参数前缀 '${p.paramPrefix}'"
-                    )
-                }
-                requireMarkVal(p.kind, pty, p.span)
-                if (p.explicitVal) {
-                    diagnostics.warning(
-                        Category.Syntax, p.span,
-                        "val 前缀冗余,参数默认即 val"
-                    )
-                }
-                define(ParamSymbol(p.name, pty, p.kind), p.span)
-            }
-            // env 声明位(@env):隐式可变参数——体内可指名读写(t.seed = ...),
-            // 更新经 inout ABI 在返回时提交给调用方槽;推断位匿名号源不可指名。
-            for (dep in decl.envDeps) {
-                val bindName = dep.bindName ?: continue
-                define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
-            }
-            block(decl.body)
-            // 函数体末尾兜底:未接触具体类型的整型伪值按值域梯子凝固
-            // (Core/Low 永远见不到伪类型)。
-            materializePending()
+                block(decl.body)
+                // 函数体末尾兜底:未接触具体类型的整型伪值按值域梯子凝固
+                // (Core/Low 永远见不到伪类型)。
+                materializePending()
             } finally {
                 exitBodyVarScope(savedVarBinds)
                 pop()

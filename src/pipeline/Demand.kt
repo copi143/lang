@@ -47,9 +47,10 @@ class NodeState {
 /**
  * 需求驱动调度器(docs/pipeline.md):节点账本 + 依赖边 + ensure 拉取 API。
  *
- * 切片 1 骨架:各阶段照旧全量跑,Compiler 在阶段完成后 [advanceAll] 记账、
- * Check 在体级引用处 [edge] 建边——行为零变化;ensure 的递归拉取随切片
- * 2(def 按需求值)起逐阶段接管。
+ * 分层:递归拉取由调用方(Check 的 ensureBodyChecked/evalDefCall)承担,
+ * [ensure] 只做环判定与记账——pipeline 包不反向依赖 sema。各阶段完成
+ * 状态经 [advanceAll] 入账(Compiler 层 Desugar/CoreEval 后、签名登记后),
+ * 节点级精确记账在 Check 窗口的 [enter]/[leave]。
  *
  * 环判定与阶段耦合(RFC §2 关键修正):灰 ≠ 必环。已达标([NodeState.phase]
  * ≥ 需求)直接放行——签名在首次触达时登记,不深挖,故签名级需求对灰节点
@@ -109,9 +110,9 @@ class Scheduler(private val diagnostics: DiagnosticBag) {
     }
 
     /**
-     * 拉取声明到 [target] 阶段。已达标放行;栈上且需求不低于入栈服务
-     * 阶段 → 环,点名(via 描述需求来源)。切片 1:递归驱动未接管,
-     * 非环的未达标需求静默记账——真正的递归拉取随切片 2 接管。
+     * 需求登记:已达标放行;栈上且需求不低于入栈服务阶段 → 环,点名
+     * (via 描述需求来源)。非环的未达标需求不在此驱动——递归拉取是
+     * 调用方的职责(见类 KDoc 的分层)。
      */
     fun ensure(decl: Decl, target: Phase, via: String) {
         val st = state(decl)
