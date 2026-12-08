@@ -330,8 +330,15 @@ class LowToLlvm(
         val entry = m.appendBlock(fn, "entry")
         m.positionAtEnd(entry)
         val (userFn, userTy) = llvmFns.getValue("main")
-        val r = m.call(userTy, userFn, emptyList(), "rc")
-        m.ret(r)
+        if (main.ret == null) {
+            // main 返回 unit:ABI 壳调用后固定返回 0——进程出口码是 ABI 语义,
+            // 不是源码级隐式 return 0(-> i32 的 main 缺 return 仍点名拒绝)。
+            m.call(userTy, userFn, emptyList())
+            m.ret(m.constInt(m.i32, 0))
+        } else {
+            val r = m.call(userTy, userFn, emptyList(), "rc")
+            m.ret(r)
+        }
     }
 
     /** 生成简易运行时函数的 IR 定义：打印系列。
