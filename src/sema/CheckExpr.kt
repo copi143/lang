@@ -199,15 +199,23 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is WhileExpr -> whileExpr(expr)
         is ForExpr -> forExpr(expr)
         is BlockExpr -> {
-            // 统一模型:花括号必须绑定到语法结构。裸块被拒绝——立即求值块
-            // 走 run { -> ... };unit 字面量 `()`(bare=false)不受影响。
+            // 统一模型:花括号必须绑定到语法结构。裸块被拒绝——按形态分情:
+            // 带参数哨兵是 lambda 意图(值化经 lambda 内建通道),纯块形态是
+            // 立即求值块意图(走 run);unit 字面量 `()`(bare=false)不受影响。
             if (expr.bare) {
-                diagnostics.error(
-                    Category.Syntax, expr.span,
-                    "裸块被拒绝——花括号必须绑定到语法结构(立即求值块用 run { -> ... })",
-                )
-                // 体照常检查(体内的名字/类型错误不丢),节点凝固为 Error 防级联。
-                blockValue(expr.block, expected)
+                if (expr.block.params.isNotEmpty()) {
+                    diagnostics.error(
+                        Category.Syntax, expr.span,
+                        "lambda 只允许出现在调用尾部——值化经 lambda 内建(lambda { ... })",
+                    )
+                } else {
+                    diagnostics.error(
+                        Category.Syntax, expr.span,
+                        "裸块被拒绝——花括号必须绑定到语法结构(立即求值块用 run { ... })",
+                    )
+                }
+                // 体照常检查(体内的名字/类型错误不丢;参数容错绑定),节点凝固为 Error 防级联。
+                blockValue(expr.block, expected, gated = false)
                 SemaType.Error
             } else blockValue(expr.block, expected)
         }
@@ -1354,8 +1362,13 @@ internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {    expe
     return thenTy
 }
 
-internal fun Check.blockValue(block: Block, expected: SemaType? = null): SemaType {
+internal fun Check.blockValue(block: Block, expected: SemaType? = null, gated: Boolean = true): SemaType {
+    // gated=false:调用方(裸块门)已点名,参数拒绝不重复;容错绑定照常。
+    if (gated) braceBlockGate(block)
     push()
+    // 容错绑定:被拒绝的参数哨兵按声明类型入作用域——体检查按"假设 lambda
+    // 合法"继续,避免"未定义的名字"级联,体内其余错误照常点名。
+    if (block.params.isNotEmpty()) bindBraceParams(block)
     block.stmts.forEachIndexed { i, s ->
         val last = i == block.stmts.lastIndex
         stmt(s, resultValue = last, expected = if (last) expected else null)
@@ -1375,6 +1388,10 @@ internal fun Check.blockValue(block: Block, expected: SemaType? = null): SemaTyp
 
 internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     validateAnnotations(expr.annotations)
+    // 冗余箭头 lint:空参数哨兵({ -> } ≡ { })——带参数时 -> 是必要分隔。
+    if (expr.hasArrow && expr.params.isEmpty()) {
+        reportDiag(Diag.RedundantArrow, expr.span, "空参数的 -> 冗余({ } 与 { -> } 等价)")
+    }
     // lambda 不能声明 env 依赖(捕获是值快照,线程化无从附着;v1 点名)。
     expr.annotations.firstOrNull { it.name == "env" }?.let {
         diagnostics.error(Category.Unimplemented, it.span, "lambda 暂不支持 @env（捕获是值快照）")

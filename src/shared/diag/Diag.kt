@@ -41,6 +41,10 @@ enum class Diag(
         Category.Syntax, 3, "layout-trailing-comma", LintLevel.Error,
         "尾逗号纪律:单行书写禁尾逗号,闭合括号独立一行必须以尾逗号收束",
     ),
+    RedundantArrow(
+        Category.Syntax, 4, "redundant-arrow", LintLevel.Warning,
+        "空参数的 -> 冗余:{ } 与 { -> } 等价,箭头只在带参数时是哨兵",
+    ),
     // ---- 别名(ALI):val/var/COW 写回 ----
     VarNeverWritten(
         Category.Alias, 1, "var-never-written", LintLevel.Warning,

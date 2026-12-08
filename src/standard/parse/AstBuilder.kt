@@ -393,11 +393,18 @@ class AstBuilder {
         )
     }
 
-    private fun block(ctx: LumosParser.BlockContext): Block = Block(ctx.stmt().map { stmt(it) }, span(ctx))
+    /** 统一绑定块(块位):stmt 序列原样,参数哨兵与箭头标记透传(Check 裁决:
+     *  块位 params 必须为空,空参数哨兵是冗余箭头 lint)。 */
+    private fun block(ctx: LumosParser.BraceBlockContext): Block = Block(
+        ctx.braceBody().stmt().map { stmt(it) },
+        span(ctx),
+        params = ctx.lambdaParams()?.lambdaParam()?.map { lambdaParam(it) } ?: emptyList(),
+        hasArrow = ctx.ARROW() != null,
+    )
 
     /** 函数体:块原样;`= expr` 严格展开为 { return expr }(糖在此消化,下游零改动)。 */
     private fun fnBody(ctx: LumosParser.FnBodyContext): Block =
-        if (ctx.block() != null) block(ctx.block())
+        if (ctx.braceBlock() != null) block(ctx.braceBlock())
         else Block(listOf(ReturnStmt(expr(ctx.expr()), span(ctx))), span(ctx))
 
     private fun stmt(ctx: LumosParser.StmtContext): Stmt = when {
@@ -419,7 +426,7 @@ class AstBuilder {
                 ws.PIN() != null -> {
                     // with pin x { ... }
                     val name = ws.NAME().text
-                    val body = block(ws.block())
+                    val body = block(ws.braceBlock())
                     PinStmt(name, body, span(ws))
                 }
                 ws.ASSIGN() != null ->
@@ -427,7 +434,7 @@ class AstBuilder {
                     UnsupportedStmt("with x = pin expr 第一版未实现", span(ws))
                 else -> {
                     // with RngEnv#{seed = 42} { ... } —— env 遮蔽
-                    WithEnvStmt(expr(ws.expr()), block(ws.block()), span(ws))
+                    WithEnvStmt(expr(ws.expr()), block(ws.braceBlock()), span(ws))
                 }
             }
         }
@@ -436,14 +443,14 @@ class AstBuilder {
             ctx.forStmt().NAME().text,
             expr(ctx.forStmt().headExpr(0).expr()),
             ctx.forStmt().headExpr().getOrNull(1)?.let { expr(it.expr()) },
-            block(ctx.forStmt().block()),
+            block(ctx.forStmt().braceBlock()),
             ctx.forStmt().label()?.NAME()?.text,
             span(ctx),
         )
 
         ctx.whileStmt() != null -> WhileStmt(
             expr(ctx.whileStmt().headExpr().expr()),
-            block(ctx.whileStmt().block()),
+            block(ctx.whileStmt().braceBlock()),
             ctx.whileStmt().label()?.NAME()?.text,
             span(ctx),
         )
@@ -494,10 +501,10 @@ class AstBuilder {
     private fun ifStmt(ctx: LumosParser.IfStmtContext): IfStmt {
         val elseBlock = when {
             ctx.ifStmt() != null -> Block(listOf(ifStmt(ctx.ifStmt())), span(ctx.ifStmt()))
-            ctx.block().size > 1 -> block(ctx.block(1))
+            ctx.braceBlock().size > 1 -> block(ctx.braceBlock(1))
             else -> null
         }
-        return IfStmt(expr(ctx.headExpr().expr()), block(ctx.block(0)), elseBlock, span(ctx))
+        return IfStmt(expr(ctx.headExpr().expr()), block(ctx.braceBlock(0)), elseBlock, span(ctx))
     }
 
     /** 复合赋值 token → 二元算子(普通赋值为 null)。 */
@@ -695,9 +702,9 @@ class AstBuilder {
                 // 尾随 lambda:并入调用实参表末尾(先判 lambda——lambdaParam 的
                 // type/label 的 NAME 会误中下方按 op.type()/op.NAME() 的分支)。
                 // 无调用前缀时(`f { ... }`)合成零参调用;`f(x) { ... }` 追加到末尾。
-                op.lambdaExpr() != null -> {
+                op.braceBlock() != null -> {
                     val lam = lambdaExpr(
-                        op.lambdaExpr(),
+                        op.braceBlock(),
                         op.label()?.NAME()?.text,
                         annotations(op.annotation()),
                     )
@@ -779,12 +786,12 @@ class AstBuilder {
         ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
         ctx.ifExpr() != null -> ifExpr(ctx.ifExpr())
         // while/for 表达式形态:产出 Void(禁止使用标记,Check 门控)。
-        ctx.whileExpr() != null -> WhileExpr(expr(ctx.whileExpr().headExpr().expr()), block(ctx.whileExpr().block()), span(ctx))
+        ctx.whileExpr() != null -> WhileExpr(expr(ctx.whileExpr().headExpr().expr()), block(ctx.whileExpr().braceBlock()), span(ctx))
         ctx.forExpr() != null -> ForExpr(
             ctx.forExpr().NAME().text,
             expr(ctx.forExpr().headExpr(0).expr()),
             ctx.forExpr().headExpr(1)?.let { expr(it.expr()) },
-            block(ctx.forExpr().block()),
+            block(ctx.forExpr().braceBlock()),
             span(ctx),
         )
         ctx.FAIL() != null -> FailExpr(ctx.expr()?.let { expr(it) }, span(ctx))
@@ -803,7 +810,7 @@ class AstBuilder {
 
         ctx.freeExpr() != null -> GroupExpr(expr(ctx.freeExpr().expr()), span(ctx))
         // 裸块(不绑定任何语法结构):Check 点名拒绝——立即求值块走 run { -> ... }。
-        ctx.block() != null -> BlockExpr(block(ctx.block()), span(ctx), bare = true)
+        ctx.braceBlock() != null -> BlockExpr(block(ctx.braceBlock()), span(ctx), bare = true)
         // 点接路径:单段 = 名字引用;多段折叠为字段链(alias.f 限定访问的载体)。
         // 每段 fieldSpan = 段 token 自身位置(限定式重写后的悬停/跳转位)。
         ctx.qualifiedName() != null -> {
@@ -816,21 +823,21 @@ class AstBuilder {
         else -> UnsupportedExpr("未知表达式", span(ctx))
     }
 
+    /** 统一绑定块(lambda 位):参数哨兵即 lambda 参数;braceBody 的 stmt* 贪婪
+     *  吞掉末尾表达式——与块值语义一致,把最后一个 ExprStmt 还原为尾表达式。 */
     private fun lambdaExpr(
-        ctx: LumosParser.LambdaExprContext,
+        ctx: LumosParser.BraceBlockContext,
         label: String?,
         annotations: List<Modifier> = emptyList(),
     ): StandardExpr {
         val params = ctx.lambdaParams()?.lambdaParam()?.map { lambdaParam(it) } ?: emptyList()
-        val parsedStmts = ctx.lambdaBody()?.stmt()?.map { stmt(it) } ?: emptyList()
-        // lambdaBody 的 stmt* 会贪婪吞掉末尾表达式；与块值语义一致，
-        // 把最后一个 ExprStmt 还原为尾表达式，否则 return 类型推断会丢值。
-        val tailExpr = ctx.lambdaBody()?.expr()?.let { expr(it) } ?: (parsedStmts.lastOrNull() as? ExprStmt)?.expr
-        val bodyStmts =
-            if (tailExpr != null && ctx.lambdaBody()?.expr() == null) parsedStmts.dropLast(1) else parsedStmts
+        val parsedStmts = ctx.braceBody().stmt().map { stmt(it) }
+        val tailExpr = (parsedStmts.lastOrNull() as? ExprStmt)?.expr
+        val bodyStmts = if (tailExpr != null) parsedStmts.dropLast(1) else parsedStmts
         return LambdaExpr(
             params, Block(bodyStmts, span(ctx)), tailExpr, span(ctx),
             label = label, annotations = annotations,
+            hasArrow = ctx.ARROW() != null,
         )
     }
 
@@ -844,10 +851,10 @@ class AstBuilder {
                 listOf(ExprStmt(ifExpr(ctx.ifExpr()), span(ctx.ifExpr()))), span(ctx.ifExpr())
             )
 
-            ctx.block().size > 1 -> block(ctx.block(1))
+            ctx.braceBlock().size > 1 -> block(ctx.braceBlock(1))
             else -> null
         }
-        return IfExpr(expr(ctx.headExpr().expr()), block(ctx.block(0)), elseBlock, span(ctx))
+        return IfExpr(expr(ctx.headExpr().expr()), block(ctx.braceBlock(0)), elseBlock, span(ctx))
     }
 
     private fun matchExpr(ctx: LumosParser.MatchExprContext): StandardExpr = MatchExpr(

@@ -167,7 +167,7 @@ class MapTest : LumosTest() {
     @Test
     // 旧冒号形态 #[k: v] 随门面迁移退役:#[ 只构造数组。
     fun hashBrackMapFormRejected() {
-        val d = this run "act main -> i32 { val m = #[1: 1]; return 0 }" compileDiagnostic "extraneous input"
+        val d = this run "act main -> i32 { val m = #[1: 1]; return 0 }" compileDiagnostic "mismatched input"
         assertEquals(Category.Syntax, d.category)
     }
 

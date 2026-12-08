@@ -58,8 +58,7 @@ object LayoutCheck {
                     checkMemberSeparators("enum 行", node.tableRow(), tokens, diagnostics, lint)
                 }
             }
-            is LumosParser.BlockContext -> checkStmtSeparators(node, diagnostics, lint)
-            is LumosParser.LambdaExprContext -> node.lambdaBody()?.let { checkStmtSeparators(it, diagnostics, lint) }
+            is LumosParser.BraceBlockContext -> checkStmtSeparators(node.braceBody(), diagnostics, lint)
         }
         for (child in (node as? ParserRuleContext)?.children.orEmpty()) {
             walk(child, tokens, diagnostics, lint)

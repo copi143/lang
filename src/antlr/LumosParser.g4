@@ -168,10 +168,16 @@ arraySize: NUM | NAME;
 
 // SEMI 只作语句分隔符;是否"有效"(后面还有语句)由 LayoutCheck 裁决并点名,
 // 文法放开是为了让错误恢复与报错定位不受损。
-block: LBRACE (stmt | SEMI | nl)* RBRACE;
+// 统一绑定块:lambda 与 block 的语法合并(统一模型的 parser 侧终点)——
+// 花括号的唯一语法形态,全部位置同一种解析,语义由绑定结构决定(Check):
+// 带 -> 是参数哨兵(lambda 参数;块位拒绝),无 -> 是块形态;
+// 空参数哨兵({ -> })冗余,lint(redundant-arrow)点名。
+braceBlock: LBRACE lambdaParams? ARROW braceBody RBRACE
+          | LBRACE braceBody RBRACE;
+braceBody: (stmt | SEMI | nl)*;
 
 // 函数体:块,或 = expr(表达式体,严格展开为 { return expr }——AstBuilder 合成,下游零改动)。
-fnBody: block | ASSIGN expr;
+fnBody: braceBlock | ASSIGN expr;
 
 stmt
     : bindStmt
@@ -216,27 +222,27 @@ lvalue
     ;
 
 withStmt
-    : WITH PIN NAME block
-    | WITH NAME ASSIGN PIN expr block
+    : WITH PIN NAME braceBlock
+    | WITH NAME ASSIGN PIN expr braceBlock
     // env 遮蔽:`with RngEnv#{seed: 42} { ... }`——表达式(外层语境求值)的 struct
     // 类型决定遮蔽的 env 槽,更新不外泄(遮蔽点即测试的种子注入点)。
-    | WITH expr block
+    | WITH expr braceBlock
     ;
 
 // 两规则除递归目标外必须保持一致(语句位与表达式位各自命名,树形分开);
 // 改动其一必须同步另一,否则语法在两个位置接受不同的东西。
-ifStmt: IF headExpr block (ELSE ifStmt | ELSE block)?;
-ifExpr: IF headExpr block (ELSE ifExpr | ELSE block)?;
+ifStmt: IF headExpr braceBlock (ELSE ifStmt | ELSE braceBlock)?;
+ifExpr: IF headExpr braceBlock (ELSE ifExpr | ELSE braceBlock)?;
 // 循环标签:`name@for` / `name@while`,配合 `break@name` / `continue@name` 跳转。
 label: NAME AT;
-forStmt: label? FOR NAME IN headExpr (DOTDOT headExpr)? block;
-whileStmt: label? WHILE headExpr block;
+forStmt: label? FOR NAME IN headExpr (DOTDOT headExpr)? braceBlock;
+whileStmt: label? WHILE headExpr braceBlock;
 // while/for 表达式形态:产出 Void(禁止使用标记,Check 门控)——`val x = while ...`
 // 的拒绝从语法期推迟到检查期,给出针对性消息。与 whileStmt/forStmt 双规则
 // 保持一致(语句位与表达式位各自命名,树形分开;语句备选在前,语句位恒赢)。
 // 表达式形态不带标签(绑定到循环的 break@name 只在语句形态有意义)。
-whileExpr: WHILE headExpr block;
-forExpr: FOR NAME IN headExpr (DOTDOT headExpr)? block;
+whileExpr: WHILE headExpr braceBlock;
+forExpr: FOR NAME IN headExpr (DOTDOT headExpr)? braceBlock;
 
 // 头部表达式:if/while/for/match 的条件位——花括号在此绑定到控制结构
 // (postfixOp 的尾随 lambda 被 braceAllowed 谓词禁用);lambda 想进头部
@@ -315,7 +321,7 @@ postfixOp
     // 值位(lambda 绑定/返回/存字段等)经内建 `lambda { ... }` 恒等通道。
     // braceAllowed 谓词:头部语境(if/while/for/match 的 headExpr)内禁用,
     // 花括号绑定到控制结构;freeExpr(括号/实参表等嵌套)恢复。
-    | {braceAllowed()}? annotation* label? lambdaExpr
+    | {braceAllowed()}? annotation* label? braceBlock
     | AS type
     | ASQ type
     | TO type
@@ -348,25 +354,17 @@ primary
     | FAIL ({$FAIL.line == _input.LT(1).getLine()}? expr)?
     | LPAREN freeExpr RPAREN
     | LPAREN RPAREN
-    | block
+    | braceBlock
     ;
 
-// lambda:只作为调用后缀出现(见 postfixOp 的尾随 lambda 位);`{}` 不计括号
-// 深度,体内换行是语句分隔符。与块表达式按"参数列表后紧跟 ->"消歧。
-// -> 是参数哨兵:带参数必须写(`{ x: i32 -> x }`);空参可省略(`{ ... }`,
-// 体同 block 形状,it 隐式参数可用);`{ -> }` ≡ `{ }`。
-lambdaExpr: LBRACE lambdaParams? ARROW lambdaBody RBRACE
-          | LBRACE lambdaBody RBRACE
-          ;
-
+// lambda 与块已合并为统一绑定块(见上方 braceBlock——统一模型的 parser 侧
+// 终点:花括号的唯一语法形态);lambdaParams 是其参数哨兵段。
 // 元组表达式 (e1, e2, ...):arity >= 2;(e) 仍是括号分组。
 tupleExpr: LPAREN (NAME COLON)? freeExpr (COMMA (NAME COLON)? freeExpr)+ RPAREN;
 
 lambdaParams: (lambdaParam | COMMA | nl)*;
 // 参数类型可省略:省略时从期望函数类型按位推导(Check 点名无型可推的名字)。
 lambdaParam: NAME (COLON type)?;
-
-lambdaBody: (stmt | SEMI | nl)* expr? nl*;
 
 fieldInit: NAME COLON freeExpr;
 // 数组字面量:#[1, 2, 3] 自动推断;i32#[1, 2] 显式标注元素类型。

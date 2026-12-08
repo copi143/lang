@@ -458,18 +458,20 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun lambdaInValPositionRejected() {
-        val d = this run "act main -> i32 { val x = { y: i32 -> y + 1 }; return 0 }" compileDiagnostic "extraneous input"
+        // 统一绑定块后:值位 lambda 经"lambda 意图"点名(parser 不再单独拒绝)。
+        val d = this run "act main -> i32 { val x = { y: i32 -> y + 1 }; return 0 }" compileDiagnostic "只允许出现在调用尾部"
         assertEquals(Category.Syntax, d.category)
     }
 
     @Test
     fun lambdaInsideCallParensRejected() {
+        // 统一绑定块后:括号内 lambda 意图经裸块门点名(lambda 只允许调用尾部)。
         val d = this run """
         fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
         act main -> i32 {
             val r = apply({ x: i32 -> x * 2 }, 5)
             return 0
-        }""" compileDiagnostic "no viable alternative"
+        }""" compileDiagnostic "只允许出现在调用尾部"
         assertEquals(Category.Syntax, d.category)
     }
 

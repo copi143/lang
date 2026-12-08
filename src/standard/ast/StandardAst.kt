@@ -46,7 +46,17 @@ data class UnsupportedDecl(
     override val span: Span,
 ) : Decl
 
-data class Block(val stmts: List<Stmt>, override val span: Span) : StandardNode
+/** 统一绑定块:lambda 与 block 的语法合并——花括号的唯一语法形态,语义由
+ *  绑定结构决定(Check):params 在块位(if/while/for/函数体/or/match 臂)必须
+ *  为空,非空统一点名"块不接受参数";hasArrow && params 为空是冗余箭头 lint。 */
+data class Block(
+    val stmts: List<Stmt>,
+    override val span: Span,
+    /** 参数哨兵(lambda 参数;块位必须为空,Check 拒绝)。 */
+    val params: List<Pair<String, TypeAst?>> = emptyList(),
+    /** 显式 -> 哨兵存在(冗余箭头 lint:params 为空且 hasArrow 时点名)。 */
+    val hasArrow: Boolean = false,
+) : StandardNode
 
 sealed interface Stmt : StandardNode
 
@@ -367,6 +377,8 @@ data class LambdaExpr(
     var implicitParamTypes: List<SemaType>? = null,
     /** `it` 在体内被引用过(Desugar 据此决定是否为元数 ≥2 合成元组绑定)。 */
     var itUsed: Boolean = false,
+    /** 显式 -> 哨兵存在(冗余箭头 lint:params 为空且 hasArrow 时点名)。 */
+    val hasArrow: Boolean = false,
 ) : StandardExpr() {
     /** 内联块视图:把尾随 lambda 的 (body, tailExpr) 重组为普通 Block。
      *  统一模型——内联 lambda 与块在编译器内部是同一表示(同一 blockValue
@@ -374,7 +386,8 @@ data class LambdaExpr(
      *  (箭头是 lambda 的消歧哨兵,parser 的 brace 绑定暂缓)。 */
     fun asInlineBlock(): Block {
         val stmts = body.stmts + (tailExpr?.let { listOf(ExprStmt(it, it.span)) } ?: emptyList())
-        return Block(stmts, body.span)
+        // hasArrow 透传:run { -> } 的空参数哨兵经块位的冗余箭头 lint 统一点名。
+        return Block(stmts, body.span, hasArrow = hasArrow)
     }
 }
 

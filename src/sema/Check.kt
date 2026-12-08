@@ -458,10 +458,40 @@ class Check(
         }
     }
 
+    /** 统一绑定块的块位门:参数哨兵在块位(if/while/for/函数体/or/match 臂)
+     *  拒绝——{ x: T -> ... } 只在 lambda 位有效;空参数哨兵({ -> })是冗余
+     *  箭头 lint(可调 --lint redundant-arrow=error|warning|ignore)。
+     *  返回 rejected:形态拒绝时调用方跳过体检查(参数未绑定,避免级联噪音)。 */
+    internal fun braceBlockGate(block: Block): Boolean {
+        var rejected = false
+        if (block.params.isNotEmpty()) {
+            diagnostics.error(
+                Category.Syntax, block.span,
+                "块不接受参数——参数哨兵({ x: T -> ... })只在 lambda 位有效",
+            )
+            rejected = true
+        }
+        if (block.hasArrow && block.params.isEmpty()) {
+            reportDiag(Diag.RedundantArrow, block.span, "空参数的 -> 冗余({ } 与 { -> } 等价)")
+        }
+        return rejected
+    }
+
     internal fun block(block: Block) {
+        val rejected = braceBlockGate(block)
         push()
+        // 容错绑定:被拒绝的参数哨兵按声明类型入作用域——体检查按"假设 lambda
+        // 合法"继续,避免"未定义的名字"级联,体内其余错误照常点名。
+        if (rejected) bindBraceParams(block)
         for (stmt in block.stmts) stmt(stmt)
         pop()
+    }
+
+    /** 容错绑定:被拒绝的参数哨兵按声明类型入作用域(无类型记 Error)。 */
+    internal fun bindBraceParams(block: Block) {
+        block.params.forEach { (name, tyAst) ->
+            define(LocalSymbol(name, tyAst?.let { resolveType(it) } ?: SemaType.Error, BindKind.Val), block.span)
+        }
     }
 
     internal fun define(symbol: Symbol, span: Span) {
