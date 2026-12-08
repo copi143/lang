@@ -206,11 +206,12 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is BreakExpr -> breakExpr(expr)
         is ContinueExpr -> continueExpr(expr)
         is BlockExpr -> {
-            // 统一模型:花括号必须绑定到语法结构。裸块被拒绝——按形态分情:
-            // 带参数哨兵是 lambda 意图(值化经 lambda 内建通道),纯块形态是
-            // 立即求值块意图(走 run);unit 字面量 `()`(bare=false)不受影响。
+            // 统一模型:花括号必须绑定到语法结构。裸块被拒绝——意图猜测按信号
+            // 强度分层(见 bareLambdaIntent),只产生漏判(退化到 run 建议),不产生
+            // 误导;unit 字面量 `()`(bare=false)不受影响。
             if (expr.bare) {
-                if (expr.block.params.isNotEmpty()) {
+                val lambdaIntent = bareLambdaIntent(expr.block, expected)
+                if (lambdaIntent) {
                     diagnostics.error(
                         Category.Syntax, expr.span,
                         "lambda 只允许出现在调用尾部——值化经 lambda 内建(lambda { ... })",
@@ -221,8 +222,11 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
                         "裸块被拒绝——花括号必须绑定到语法结构(立即求值块用 run { ... })",
                     )
                 }
+                // 容错:lambda 意图且期望函数类型提供参数时绑定 it(镜像 lambdaExpr
+                // 隐式绑定——元数 1 为参数,元数 ≥2 为参数打包元组),体检查按"假设
+                // lambda 合法"继续,零"未定义名字 it"级联;run 意图不预绑定。
                 // 体照常检查(体内的名字/类型错误不丢;参数容错绑定),节点凝固为 Error 防级联。
-                blockValue(expr.block, expected, gated = false)
+                blockValue(expr.block, expected, gated = false, bareIt = lambdaIntent)
                 SemaType.Error
             } else blockValue(expr.block, expected)
         }
@@ -1516,13 +1520,114 @@ internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {    expe
     return thenTy
 }
 
-internal fun Check.blockValue(block: Block, expected: SemaType? = null, gated: Boolean = true): SemaType {
+/** 裸块意图猜测:该花括号是 lambda 还是立即求值块——按信号强度分层,只产生
+ *  漏判(退化到 run 建议),不产生误导性误判:
+ *  1. 参数哨兵非空:参数只对 lambda 有意义(确定性信号)。
+ *  2. 期望类型是函数类型:该位置必须提供函数值,花括号只能是 lambda。
+ *  3. 写了 ->(哪怕空参):箭头是 lambda 专属标记,写箭头的人在想 lambda。
+ *  4. 体内出现无绑定的 it:it 是 lambda 专属概念(跳过内层 lambda——内层
+ *     it 由内层自己提供;外层已有 it 绑定则按普通名字,不算信号)。
+ *  5. 其余:run 意图(语句块是更保守的默认)。 */
+internal fun Check.bareLambdaIntent(block: Block, expected: SemaType?): Boolean {
+    if (block.params.isNotEmpty()) return true
+    if (expected is SemaType.Fun) return true
+    if (block.hasArrow) return true
+    if (lookupQuiet("it") == null && mentionsImplicitIt(block)) return true
+    return false
+}
+
+/** 裸块 lambda 意图的 it 容错绑定:期望函数类型提供参数时,镜像 lambdaExpr
+ *  的隐式绑定(元数 1 为参数,元数 ≥2 为参数打包元组);显式参数与 it 互斥。 */
+internal fun Check.bindBareLambdaIt(block: Block, expected: SemaType?) {
+    if (block.params.isNotEmpty()) return
+    val params = (expected as? SemaType.Fun)?.params?.takeIf { it.isNotEmpty() } ?: return
+    val itType =
+        if (params.size == 1) params[0]
+        else SemaType.Struct(tupleStruct(params.map { Tuples.TupleField(null, it) }, block.span))
+    define(LocalSymbol("it", itType, BindKind.Val), block.span)
+}
+
+/** 最佳努力扫描:块内是否出现名字 it(跳过内层 lambda——内层 it 由内层提供)。
+ *  只服务意图猜测;漏判退化为 run 建议,不产生误导。 */
+private fun mentionsImplicitIt(block: Block): Boolean = block.stmts.any { stmtMentionsIt(it) }
+
+private fun stmtMentionsIt(stmt: Stmt): Boolean = when (stmt) {
+    is ExprStmt -> exprMentionsIt(stmt.expr)
+    is BindStmt -> exprMentionsIt(stmt.value)
+    is AssignStmt -> lvalueMentionsIt(stmt.target) || exprMentionsIt(stmt.value)
+    is IfStmt ->
+        exprMentionsIt(stmt.cond) || mentionsImplicitIt(stmt.thenBlock) ||
+            (stmt.elseBlock?.let { mentionsImplicitIt(it) } == true)
+    is WhileStmt -> exprMentionsIt(stmt.cond) || mentionsImplicitIt(stmt.body)
+    is ForStmt ->
+        exprMentionsIt(stmt.start) || (stmt.end?.let { exprMentionsIt(it) } == true) ||
+            mentionsImplicitIt(stmt.body)
+    is ReturnStmt -> stmt.value?.let { exprMentionsIt(it) } == true
+    is LeaveStmt -> stmt.value?.let { exprMentionsIt(it) } == true
+    is PinStmt -> mentionsImplicitIt(stmt.body)
+    is WithEnvStmt -> exprMentionsIt(stmt.value) || mentionsImplicitIt(stmt.body)
+    else -> false // Break/Continue/Unsupported 等无表达式
+}
+
+private fun lvalueMentionsIt(lv: LValue): Boolean = when (lv) {
+    is TupleLValue -> lv.targets.any { lvalueMentionsIt(it) }
+    is FieldLValue -> lvalueMentionsIt(lv.receiver)
+    is IndexLValue -> lvalueMentionsIt(lv.receiver) || exprMentionsIt(lv.index)
+    is DerefLValue -> exprMentionsIt(lv.expr)
+    else -> false // NameLValue 是名字绑定而非引用
+}
+
+private fun exprMentionsIt(expr: StandardExpr): Boolean = when (expr) {
+    is NameExpr -> expr.name == "it"
+    // 内层 lambda 自带 it 语境,不构成外层信号。
+    is LambdaExpr -> false
+    is BinaryExpr -> exprMentionsIt(expr.left) || exprMentionsIt(expr.right)
+    is UnaryMinus -> exprMentionsIt(expr.inner)
+    is NotExpr -> exprMentionsIt(expr.inner)
+    is BitNotExpr -> exprMentionsIt(expr.inner)
+    is CastExpr -> exprMentionsIt(expr.inner)
+    is FieldExpr -> exprMentionsIt(expr.receiver)
+    is IndexExpr -> exprMentionsIt(expr.receiver) || exprMentionsIt(expr.index)
+    is DerefExpr -> exprMentionsIt(expr.receiver)
+    is MutNewExpr -> exprMentionsIt(expr.value)
+    is MapLit -> expr.entries.any { exprMentionsIt(it.first) || exprMentionsIt(it.second) }
+    is TupleExpr -> expr.elements.any { exprMentionsIt(it.expr) }
+    is NamedArgExpr -> exprMentionsIt(expr.value)
+    is CallExpr -> exprMentionsIt(expr.callee) || expr.args.any { exprMentionsIt(it) }
+    is NewExpr -> expr.fields.any { exprMentionsIt(it.second) }
+    is ArrayLit -> expr.elements.any { exprMentionsIt(it) }
+    is GroupExpr -> exprMentionsIt(expr.inner)
+    is WrapExpr -> exprMentionsIt(expr.inner)
+    is ResultExpr -> expr.args.any { exprMentionsIt(it) }
+    is BlockExpr -> mentionsImplicitIt(expr.block)
+    is IfExpr ->
+        exprMentionsIt(expr.cond) || mentionsImplicitIt(expr.thenBlock) ||
+            (expr.elseBlock?.let { mentionsImplicitIt(it) } == true)
+    is WhileExpr -> exprMentionsIt(expr.cond) || mentionsImplicitIt(expr.body)
+    is ForExpr ->
+        exprMentionsIt(expr.start) || (expr.end?.let { exprMentionsIt(it) } == true) ||
+            mentionsImplicitIt(expr.body)
+    is MatchExpr ->
+        exprMentionsIt(expr.scrutinee) ||
+            expr.arms.any { (it.guard?.let { g -> exprMentionsIt(g) } == true) || exprMentionsIt(it.result) }
+    is CatchExpr -> exprMentionsIt(expr.left) || exprMentionsIt(expr.right)
+    else -> false // 字面量/路径等叶子节点
+}
+
+internal fun Check.blockValue(
+    block: Block,
+    expected: SemaType? = null,
+    gated: Boolean = true,
+    bareIt: Boolean = false,
+): SemaType {
     // gated=false:调用方(裸块门)已点名,参数拒绝不重复;容错绑定照常。
     if (gated) braceBlockGate(block)
     push()
     // 容错绑定:被拒绝的参数哨兵按声明类型入作用域——体检查按"假设 lambda
     // 合法"继续,避免"未定义的名字"级联,体内其余错误照常点名。
     if (block.params.isNotEmpty()) bindBraceParams(block)
+    // 裸块 lambda 意图的 it 容错绑定(镜像 lambdaExpr 隐式绑定)。
+    if (bareIt) bindBareLambdaIt(block, expected)
     block.stmts.forEachIndexed { i, s ->
         val last = i == block.stmts.lastIndex
         stmt(s, resultValue = last, expected = if (last) expected else null)

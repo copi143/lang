@@ -132,4 +132,62 @@ class BraceMergeTest {
         assertEquals(1, diags.size, "lambda 意图应单条点名、零级联: $diags")
         assertTrue(diags[0].message.contains("只允许出现在调用尾部"))
     }
+
+    @Test
+    // 意图猜测信号 2(期望函数类型):实参位无箭头 lambda 判 lambda 意图,
+    // it 按期望函数类型容错绑定——单条点名、零"未定义名字 it"级联。
+    fun bareLambdaIntentByExpectedFun() {
+        val diags = diagnosticsOf("""
+            fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
+            act main -> i32 { val a = apply({ it + 1 }, 5); return 0 }
+        """)
+        assertEquals(1, diags.size, "期望 Fun 信号应单条点名、零级联: $diags")
+        assertTrue(diags[0].message.contains("只允许出现在调用尾部"))
+    }
+
+    @Test
+    // 意图猜测信号 4(体内无绑定的 it):无期望类型时 it 是 lambda 专属信号;
+    // it 不预绑定(无型可推),通用未定义保留(与真 lambda 的拒绝同例)。
+    fun bareLambdaIntentByIt() {
+        val diags = diagnosticsOf("act main -> i32 { val x = { it + 1 }; return 0 }")
+        assertTrue(diags.any { it.message.contains("只允许出现在调用尾部") }, diags.toString())
+        assertTrue(diags.none { it.message.contains("立即求值块") }, diags.toString())
+    }
+
+    @Test
+    // 意图猜测信号 3(箭头):空参数哨兵是 lambda 专属标记。
+    fun bareLambdaIntentByArrow() {
+        val diags = diagnosticsOf("act main -> i32 { val x = { -> 42 }; return 0 }")
+        assertTrue(diags.any { it.message.contains("只允许出现在调用尾部") }, diags.toString())
+    }
+
+    @Test
+    // 外层已有 it 绑定:it 按普通名字,不算 lambda 信号——退化到 run 建议。
+    fun bareRunIntentWhenItBound() {
+        val diags = diagnosticsOf("""
+            act main -> i32 {
+                val it = 1
+                val x = { it + 1 }
+                return 0
+            }
+        """)
+        assertTrue(diags.any { it.message.contains("立即求值块") }, diags.toString())
+    }
+
+    @Test
+    // 内层 lambda 的 it 由内层自己提供,不构成外层信号——退化到 run 建议。
+    fun bareRunIntentWhenItIsInner() {
+        val diags = diagnosticsOf("""
+            fun apply2(f: fun(i32) -> i32) -> i32 { return f(100) }
+            act main -> i32 { val x = { apply2 { it + 1 } }; return 0 }
+        """)
+        assertTrue(diags.any { it.message.contains("立即求值块") }, diags.toString())
+    }
+
+    @Test
+    // 无信号(纯块):run 建议不变。
+    fun bareRunIntentPlainBlock() {
+        val diags = diagnosticsOf("act main -> i32 { val x = { 42 }; return 0 }")
+        assertTrue(diags.any { it.message.contains("立即求值块") }, diags.toString())
+    }
 }

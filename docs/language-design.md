@@ -331,8 +331,10 @@ lambda 的 braceAllowed 谓词：if/while/for/match 头部是同一 headExpr 语
 唯一语法形态，全部位置同一种解析，语义由绑定结构决定——带 `->` 是参数哨兵（lambda
 参数；块位 if/while/for/函数体/or/match 臂由 braceBlockGate 统一点名拒绝，容错绑定
 让体检查零级联），无 `->` 是块形态；空参数哨兵（`{ -> }` ≡ `{ }`）是冗余箭头 lint
-（SYN-004，可调 error|warning|ignore）；裸块拒绝按形态分情（带参数是 lambda 意图
-指向 lambda 内建通道，纯块是 run 意图）；`Block.params`/`hasArrow` 与 `LambdaExpr.hasArrow`
+（SYN-004，可调 error|warning|ignore）；裸块拒绝按意图分情（信号分层：参数哨兵
+非空 → 期望函数类型 → 写了箭头 → 体内出现无绑定的 `it`（跳过内层 lambda，外层
+`it` 已绑定不算）→ 四层任一命中即 lambda 意图指向 lambda 内建通道，否则 run 意图；
+lambda 意图且期望函数类型提供参数时 `it` 按隐式绑定容错入作用域，体检查零级联）；`Block.params`/`hasArrow` 与 `LambdaExpr.hasArrow`
 是统一标记，AstBuilder 的 block/lambda 构建共享 braceBody 解析。
 **块与内联 lambda 的内部统一已落地（B 阶段第一步）**：`LambdaExpr.asInlineBlock()`
 是统一视图——run 的内联 lambda 与 if/while 的块在编译器内部是同一表示（同一
