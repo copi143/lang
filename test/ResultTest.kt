@@ -35,7 +35,9 @@ class ResultTest : LumosTest() {
                 """ to "必须立即使用 or 或 as Result"
             )
         }
-        rejects("$header fun g() -> i32 or Err { return f(1) }", "必须立即使用 or 或 as Result")
+        rejects("$header fun g() -> i32 { return f(1) }", "必须立即使用 or 或 as Result")
+        // fun 自动失败传播(签名即授权):返回 T or E 的 fun 内,返回位的 or 值自动 or fail。
+        Compiler().emitLlvm("$header fun g() -> i32 or Err { return f(1) }")
     }
 
     @Test
@@ -162,7 +164,7 @@ class ResultTest : LumosTest() {
                 print(a or "fallback")
                 a = text(-1) as Result
                 print(b or "fallback")
-                print(a or e => e)
+                print(a or e)
                 print(a or "fallback")
                 val c = { val local = text(1) as Result ; local }
                 print(c or "fallback")
@@ -294,9 +296,9 @@ class ResultTest : LumosTest() {
             act main() -> i32 {
                 var r = value()
                 print(edit(r, -1) or -1)
-                print(r or e => e)
+                print(r or e)
                 print(edit(r, 1) or -1)
-                print(r or e => e)
+                print(r or e)
                 return 0
             }
         """, "-1\nbefore\n1\nafter\n"
@@ -312,7 +314,7 @@ class ResultTest : LumosTest() {
             act main() -> i32 {
                 val r = outer()
                 val nested = r or inner()
-                print(nested or e => e)
+                print(nested or e)
                 print((r or inner()) or "fallback")
                 return 0
             }
@@ -447,11 +449,12 @@ class ResultTest : LumosTest() {
             fun f() -> Result[i32, string] { return Result.other(1) }
         """, "Result 的构造器是 ok/err"
         )
-        rejects(
+        // Result 返回的 fun 内部模型同为 or(or fail 本就合法),自动传播同样生效。
+        Compiler().emitLlvm(
             """
             $header
             fun g() -> Result[i32, Err] { return Result.ok(f(1)) }
-        """, "必须立即使用 or 或 as Result"
+        """,
         )
     }
 
@@ -488,8 +491,8 @@ class ResultTest : LumosTest() {
                 return Result.ok(consume_result(Result.ok("owned"), stop() or fail))
             }
             act main() -> i32 {
-                print(first() or e => e)
-                print(second() or e => e)
+                print(first() or e)
+                print(second() or e)
                 return 0
             }
         """, "error\nerror\n"
@@ -536,16 +539,16 @@ class ResultTest : LumosTest() {
                 print(r or "bad")
                 if true {
                     val r: Result[string, string] = Result.err("inner")
-                    print(r or e => e)
+                    print(r or e)
                     return Result.err("exit")
                 }
                 return r
             }
             act main() -> i32 {
-                print(early() or e => e)
+                print(early() or e)
                 val e = "outside"
                 val r: Result[string, string] = Result.err("inside")
-                print(r or e => e)
+                print(r or e)
                 print(e)
                 print(match r {
                     Result.ok(e) => e
@@ -629,7 +632,7 @@ class ResultTest : LumosTest() {
             act main() -> i32 {
                 val r = construct()
                 print(match r { Result.ok(p) => p.first Result.err(e) => e })
-                print(joinTwo() or e => e)
+                print(joinTwo() or e)
                 print(iterate() or -1)
                 return 0
             }
@@ -660,7 +663,7 @@ class ResultTest : LumosTest() {
             act main() -> i32 {
                 val r = text(-1) as Result
                 print(handle(r))
-                print(propagate(r) or e => e)
+                print(propagate(r) or e)
                 print(handle(text(1) as Result))
                 print(match (text(1) as Result) {
                     Result.ok(value) => value

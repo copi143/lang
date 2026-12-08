@@ -94,7 +94,7 @@ class UnitNeverTest : LumosTest() {
         return n
     }
     fun caller(n: i32) -> i32 {
-        val x = g(n) or e => {
+        val x = g(n) or {
             return -1
         }
         return x

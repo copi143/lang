@@ -254,6 +254,10 @@ data class CallExpr(
     /** env 线程化实参(Check 推导 pass 后回填:(提供方槽名, 类型),按被调方
      *  envDeps 序;Desugar 追加进 CoreCallExpr 尾部)。 */
     var envArgs: List<Pair<String, SemaType>>? = null,
+    /** 自动失败传播(fun 作用域,Check 标记):非消费位的 T or E 调用自动补 or fail,
+     *  值=调用原本的 or 类型;Desugar 包 CoreCatchExpr(CoreCall 保持 or 类型)。
+     *  null = 未触发(or 消费位/act/lambda/@noautofail/err 不匹配)。 */
+    var autoFail: SemaType.Or? = null,
 ) : StandardExpr()
 
 data class NewExpr(

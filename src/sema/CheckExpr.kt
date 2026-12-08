@@ -1219,40 +1219,52 @@ internal fun Check.catchExpr(expr: CatchExpr, expected: SemaType? = null): SemaT
         expr(expr.right)
         return SemaType.Error
     }
+    // 旧显式绑定 or name =>:迁移期点名——错误绑定已改为隐式 e。
     if (expr.errBind != null) {
+        diagnostics.error(
+            Category.Result, expr.span,
+            "or 的错误绑定已改为隐式 e——删除 '${expr.errBind} =>',右侧直接使用 e",
+        )
+    }
+    if (expr.errBind == null) {
+        val fail = expr.right as? FailExpr
+        if (fail != null && fail.value == null) {
+            val ret = currentReturn as? SemaType.Or
+            if (ret == null) {
+                diagnostics.error(Category.Result, expr.span, "or fail 只能在返回 T or E 或 Result 的函数里")
+                return SemaType.Error
+            }
+            if (ret.err != orTy.err) expect(expr.span, ret.err, orTy.err)
+            fail.type = orTy.ok
+            return orTy.ok
+        }
+        // 隐式错误绑定:RHS 作用域定义 e(嵌套 catch 经 push/pop 指最内层)。
         push()
-        define(LocalSymbol(expr.errBind, orTy.err, BindKind.Val), expr.span)
+        define(LocalSymbol("e", orTy.err, BindKind.Val), expr.span)
         val right = expr(expr.right, expected = orTy.ok)
         pop()
-        expect(expr.right.span, orTy.ok, right)
-        return orTy.ok
-    }
-    val fail = expr.right as? FailExpr
-    if (fail != null && fail.value == null) {
-        val ret = currentReturn as? SemaType.Or
-        if (ret == null) {
-            diagnostics.error(Category.Result, expr.span, "or fail 只能在返回 T or E 或 Result 的函数里")
-            return SemaType.Error
-        }
-        if (ret.err != orTy.err) expect(expr.span, ret.err, orTy.err)
-        fail.type = orTy.ok
-        return orTy.ok
-    }
-    val right = expr(expr.right, expected = orTy.ok)
-    return when {
-        right == orTy.ok -> orTy.ok
-        right is SemaType.Or -> {
-            if (right.ok != orTy.ok || right.err != orTy.err) {
-                diagnostics.error(Category.Result, expr.right.span, "or 两边的 T or E 必须相同")
-                SemaType.Error
-            } else right
-        }
+        return when {
+            right == orTy.ok -> orTy.ok
+            right is SemaType.Or -> {
+                if (right.ok != orTy.ok || right.err != orTy.err) {
+                    diagnostics.error(Category.Result, expr.right.span, "or 两边的 T or E 必须相同")
+                    SemaType.Error
+                } else right
+            }
 
-        else -> {
-            expect(expr.right.span, orTy.ok, right)
-            orTy.ok
+            else -> {
+                expect(expr.right.span, orTy.ok, right)
+                orTy.ok
+            }
         }
     }
+    // 旧形态(errBind 非空):迁移点名后按原绑定检查,避免级联假错。
+    push()
+    define(LocalSymbol(expr.errBind, orTy.err, BindKind.Val), expr.span)
+    val right = expr(expr.right, expected = orTy.ok)
+    pop()
+    expect(expr.right.span, orTy.ok, right)
+    return orTy.ok
 }
 
 internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {
@@ -1300,6 +1312,10 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     // lambda 不能声明 env 依赖(捕获是值快照,线程化无从附着;v1 点名)。
     expr.annotations.firstOrNull { it.name == "env" }?.let {
         diagnostics.error(Category.Unimplemented, it.span, "lambda 暂不支持 @env（捕获是值快照）")
+    }
+    // lambda 被排除在自动失败传播之外(边界不穿越),注解无意义——警告提示。
+    expr.annotations.firstOrNull { it.name == "noautofail" }?.let {
+        diagnostics.warning(Category.Syntax, it.span, "lambda 不参与自动失败传播,@noautofail 无效果")
     }
     // 能力继承:lambda 默认持有外层函数的授予;自身可再加 @rawmem/@syscall(并集)。
     val savedRawmem = activeRawmem

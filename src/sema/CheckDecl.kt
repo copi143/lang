@@ -876,6 +876,8 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
             )
 
             "runtime" -> {}
+            // @noautofail:fun 上禁用自动失败传播(放置校验在 checkFun/checkGenericFun)。
+            "noautofail" -> {}
             // @when(条件):条件编译(§2);剪枝在 check() 入口,这里只查参数形态。
             "when" -> if (a.values.size != 1) {
                 diagnostics.error(

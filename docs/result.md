@@ -74,7 +74,7 @@ fun nested() -> Result[Result[i32, Error], Error] {
 ## 静态规则
 
 - 返回 `T or E` 的调用不能直接绑定、作为普通实参、直接返回、直接 match 或丢弃；括号不消除限制。
-- 合法写法包括 `f() or fallback`、`f() or e => recover(e)`、`f() or fail`、`f() as Result`。
+- 合法写法包括 `f() or fallback`、`f() or recover(e)`（错误隐式绑定为 `e`）、`f() or fail`、`f() as Result`。
 - `as Result` 只接受立即处理型调用或其括号分组，拒绝普通 Result、普通值以及重复封装。调用立即执行一次；延迟执行由闭包显式表达。
 - `f() as Result or fallback` 等价于 `(f() as Result) or fallback`。
 - 普通 Result 也能使用 `or`；成功时取值，失败时才求值右侧。`or fail` 需要外层函数的错误返回类型匹配。
@@ -151,6 +151,6 @@ act main() {
 - 支持局部 val/var Result、val/var Result 参数和返回值；Result struct 字段与 mut Result 按不支持诊断处理。
 - `Result.ok(...)` / `Result.err(...)` 支持显式构造与匹配；构造需要完整上下文，构造器上的独立泛型实参属于未选择方案。
 - 通用容器处于未实施状态；函数类型语法、函数值与 lambda 已实现（见 [Lambda 与函数值规定](lambda.md)）。
-- 失败传播是显式的：裸调用必须 `or fail` 或 `as Result`；`as Result` 复用转换中缀 `as` 与内建类型名 `Result`，不是独立关键字。
+- 失败传播的消费方式：`or fail`、`as Result`，或**在返回 `T or E` 的 `fun` 内自动传播**（签名即授权，Check 合成 `or fail`；err 类型不匹配点名，`@noautofail` 可禁用）；`act` 与 lambda 内保持显式——裸调用必须 `or fail` 或 `as Result`。`as Result` 复用转换中缀 `as` 与内建类型名 `Result`，不是独立关键字。
 
 验证：`./gradlew --offline test`。新增 `ResultTest` 覆盖静态拒绝规则和运行行为；运行用例使用 GCC ASan/UBSan（包含泄漏检测），临时产物在 `.tmp` 中创建并清理。

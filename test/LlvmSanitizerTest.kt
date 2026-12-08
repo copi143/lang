@@ -291,7 +291,7 @@ class LlvmSanitizerTest {
                 return s
             }
             act main -> i32 {
-                print(text(-1) or e => e)
+                print(text(-1) or e)
                 print(outer(0) or "x")
                 print(outer(-1) or "y")
                 return 0
@@ -348,9 +348,9 @@ class LlvmSanitizerTest {
             return s
         }
         act main -> i32 {
-            print(viaLambdaFail() or e => e)
-            print(viaOrFail(-1) or e => e)
-            print(viaOrFail(0) or e => e)
+            print(viaLambdaFail() or e)
+            print(viaOrFail(-1) or e)
+            print(viaOrFail(0) or e)
             return 0
         }
         """.trimIndent(),
@@ -365,9 +365,9 @@ class LlvmSanitizerTest {
         fun bad() -> Result[string, string] { fail "bad" }
         act main -> i32 {
             val r = left() or right()
-            print(r or e => e)
-            print((left() or right()) or e => e)
-            print((bad() or right()) or e => e)
+            print(r or e)
+            print((left() or right()) or e)
+            print((bad() or right()) or e)
             return 0
         }
         """.trimIndent(),
@@ -388,7 +388,7 @@ class LlvmSanitizerTest {
         }
         fun h2(r: Result[string, string]) -> string {
             val x = match r { all => all }
-            return x or e => e
+            return x or e
         }
         act main -> i32 {
             val s = match (f() as Result) {

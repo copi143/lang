@@ -68,7 +68,7 @@ val n = with f = open("log.txt") {
 
 ```lumos
 fun Closeable.close(var f: File) -> Unit {
-    c_close(f.handle) or e => log("close failed: $e")
+    c_close(f.handle) or log("close failed: $e")
 }
 
 // 使用：极其简洁，无任何额外语法
@@ -102,13 +102,13 @@ val n = with f = open("log.txt") {
 - `catch` / `close err =>` 只处理 clean-up 阶段的错误，不干扰 `with` 的返回值；
 - 主体的 `return`、`fail` 优先级高于 clean 错误，clean 错误不会覆盖主体结果。
 
-### 不推荐：`with ... or e => ...`
+### 不推荐：`with ... or ...`
 
 ```lumos
 // 不推荐：歧义
 val n = with f = open("log.txt") {
     read_all(f)
-} or e => fallback
+} or fallback
 ```
 
 会有两个问题：
@@ -126,7 +126,7 @@ act commit() -> Unit or Err {
     val tx = begin_transaction()
     // ... 业务逻辑 ...
     
-    commit_transaction(tx) or e => {
+    commit_transaction(tx) or {
         log("commit failed: $e")
         return e
     }

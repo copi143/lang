@@ -167,10 +167,20 @@ internal fun Check.checkGenericFun(decl: FunDecl) {
     val savedGenerics = genericTypeParams
     val savedRawmem = activeRawmem
     val savedSyscall = activeSyscall
+    val savedNoAutoFail = currentNoAutoFail
     currentColor = decl.color
     currentFun = decl
     genericTypeParams = decl.genericParams.toSet()
     currentReturn = decl.semaReturnType ?: SemaType.Unit
+    // 与 checkFun 对称:@noautofail 禁用自动失败传播(仅 fun 有意义)。
+    val noAutoFail = decl.annotations.firstOrNull { it.name == "noautofail" }
+    if (noAutoFail != null && decl.color != Color.Fun) {
+        diagnostics.error(
+            Category.Syntax, noAutoFail.span,
+            "@noautofail 仅对 fun 有意义——act 的失败传播保持显式 or fail,def 不涉及失败传播",
+        )
+    }
+    currentNoAutoFail = noAutoFail != null
     activeRawmem = "rawmem" in domainsOf(decl)
     activeSyscall = "syscall" in domainsOf(decl)
     validateFunDomain(decl, decl.semaParams ?: emptyList(), currentReturn)
@@ -193,6 +203,7 @@ internal fun Check.checkGenericFun(decl: FunDecl) {
     genericTypeParams = savedGenerics
     activeRawmem = savedRawmem
     activeSyscall = savedSyscall
+    currentNoAutoFail = savedNoAutoFail
 }
 
 /**
@@ -214,8 +225,7 @@ internal fun Check.genericCall(
         return SemaType.Error
     }
     if (decl.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act(${decl.name})")
-    requireImmediateUse(decl.returnType.unwrapped is OrType, allowImmediate, expr.span)
-
+    // 使用位门移到返回位(替换后的具体 or 类型才可做 err 匹配)。
     // 第一遍：具体实参统一绑定；伪值实参暂缓。
     val argTys = args.map { expr(it) }.toMutableList()
     val bindings = mutableMapOf<String, SemaType>()
@@ -359,7 +369,10 @@ internal fun Check.genericCall(
         genericInstantiations.getOrPut(mangled) { decl to domains }
         expr.instantiation = domains
     }
-    return substituteVars(decl.semaReturnType ?: SemaType.Unit, bindings)
+    val retTy = substituteVars(decl.semaReturnType ?: SemaType.Unit, bindings)
+    // 自动失败传播门(替换后的具体 or 类型做 err 匹配;生效则呈现成功类型)。
+    return immediateUseGate(expr, retTy is SemaType.Or, retTy as? SemaType.Or, allowImmediate, expr.span)
+        ?: retTy
 }
 
 internal fun containsVar(t: SemaType): Boolean = when (t) {

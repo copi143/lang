@@ -499,17 +499,21 @@ class Desugar(
             expr.span,
         )
 
-        is CallExpr -> if (expr.resultCtor != null) CoreResultExpr(
+        is CallExpr -> {
+            // 自动失败传播(fun 作用域,Check 标记):Core 调用保持原本的 or 类型,
+            // 外包 CoreCatchExpr(CoreFail)呈现成功类型——与显式 or fail 同形状。
+            val callTy = expr.autoFail ?: expr.type
+            val core: CoreExpr = if (expr.resultCtor != null) CoreResultExpr(
             // Result.ok/.err 限定构造(Check 的类型成员限定式回填)。
             "Result", expr.resultCtor!!,
             expr.args.map { expr(it, functionFrame, lambdaFrame) },
-            expr.type,
+            callTy,
             expr.span,
         ) else if (expr.dispatch != null) CoreDispatchCall(
             // 泛型体内的能力调用:符号化身份分派,单态化时按定位实参解析实现。
             expr.dispatch!!,
             expr.args.map { expr(it, functionFrame, lambdaFrame) },
-            expr.type,
+            callTy,
             expr.span,
         ) else if (isLambdaIdentityCall(expr)) {
             // lambda 内建是恒等通道(语法层把 lambda 值化的桥):Check 已收敛
@@ -524,10 +528,19 @@ class Desugar(
                 (expr.envArgs?.map { (slot, ty) ->
                     CoreNameExpr(slot, LocalSymbol(slot, ty, BindKind.Var), ty, false, expr.span)
                 } ?: emptyList()),
-            expr.type,
+            callTy,
             expr.span,
             instantiation = expr.instantiation,
         )
+            if (expr.autoFail != null) {
+                CoreCatchExpr(
+                    core,
+                    CoreFailExpr(value = null, target = functionFrame, type = expr.type, span = expr.span),
+                    expr.type,
+                    expr.span,
+                )
+            } else core
+        }
 
         is NewExpr -> CoreNewExpr(
             expr.typeName,
@@ -559,7 +572,8 @@ class Desugar(
             expr(expr.right, functionFrame, lambdaFrame),
             expr.type,
             expr.span,
-            expr.errBind,
+            // 错误绑定隐式为 e:非 or fail 的 RHS 一律携带(or fail 发散,不需要槽)。
+            expr.errBind ?: if (expr.right is FailExpr && expr.right.value == null) null else "e",
         )
 
         is IfExpr -> CoreIfExpr(

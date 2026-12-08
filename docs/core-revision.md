@@ -200,9 +200,9 @@ fun check_result(n: i32) -> Result[i32, ParseError] {
 
 ```text
 val a = check(3) or 0
-val b = check(3) or e => recover(e)
+val b = check(3) or recover(e)
 val c = check(3) or fail
-val d = check(3) or e => fail convert_error(e)
+val d = check(3) or fail convert_error(e)
 val saved = wrap check(3)
 print(check(3) or 0)
 queue.push(wrap check(3))
@@ -403,8 +403,7 @@ pin 只保证地址稳定，不能单独证明对象存活、对齐、初始化�
 |---|---|---|
 | `x.f(a)` | `f(x,a)` | 相同名字解析；x 求值一次且先于 a |
 | `wrap f()` | 将已检查的待处理调用结果作为普通 Result 使用 | f 仅执行一次；保留错误与提交判定 |
-| `r or d` | match r 的 ok/err 分支 | r 一次，d 仅失败时计算 |
-| `r or e => d` | err 分支绑定 e 后执行 d | e 只在该分支可见 |
+| `r or d` | match r 的 ok/err 分支；err 分支隐式绑定 `e` 后执行 d | r 一次，d 仅失败时计算；`e` 只在该分支可见 |
 | `r or fail` | err 分支返回原 Result 错误 | 错误类型保持原样 |
 | `fail e` | `return Result.err(e)` | 执行清理和不提交写回 |
 | `a && b` / `a \|\| b` | 布尔分支 | 不能降成预先求值两参的普通调用 |
@@ -418,7 +417,7 @@ pin 只保证地址稳定，不能单独证明对象存活、对齐、初始化�
 错误恢复的具体展开：
 
 ```text
-val x = parse(text) or e => fallback(e)
+val x = parse(text) or fallback(e)
 
 // 内部新鲜名字，不与用户绑定冲突
 val $r = parse(text)
@@ -510,12 +509,12 @@ fun append_checked(var xs: Vec[i32], n: i32) -> Unit or Error {
 
 act main() -> i32 {
     var xs: Vec[i32] = vec_empty()
-    append_checked(var xs, 3) or e => {
+    append_checked(var xs, 3) or {
         print("append failed")
         return 1
     }
     val old = xs
-    append_checked(var xs, 4) or e => {
+    append_checked(var xs, 4) or {
         print("append failed")
         return 1
     }

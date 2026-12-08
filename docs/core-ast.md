@@ -126,7 +126,7 @@ Core 中不再有独立的 `CoreIfStmt` 节点。
 `src/core/LowerCatch.kt` 把 `or` / `fail` 下降成显式 Result 检查：
 
 - `left or right` 先生成带作用域的 scrutinee 临时变量，再用 `CoreTagExpr` 判断 err tag，err 分支执行右侧或失败，ok 分支把成功载荷写入结果临时变量。
-- `or e => right` 的 `e` 是 `owned=false` 的借用绑定；`or fail` 直接把左侧错误载荷交给 `CoreExitStmt(Fail)`，失败出口在 emitter 中统一处理局部返回和非局部帧。
+- `or right` 的隐式错误绑定 `e` 是 `owned=false` 的借用绑定；`or fail` 直接把左侧错误载荷交给 `CoreExitStmt(Fail)`，失败出口在 emitter 中统一处理局部返回和非局部帧。
 - `f() or g()` 的结果仍是 Result：ok 分支保留左侧 Result 的完整所有权，不拆出成功载荷。
 - `fail` 从表达式下降成带目标帧的 `CoreExitStmt(Fail)`；普通 `fail e`、ANF 产生的失败临时绑定以及 `return fail e` 都会在最终 Core 中变成失败出口。
 - 最终 `Analyzed` 契约会拒绝残留的 `CoreCatchExpr` / `CoreFailExpr`。

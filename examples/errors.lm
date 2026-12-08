@@ -18,7 +18,7 @@ act main() -> i32 {
     print(recip(2.0) or 0.0)
     print(recip(0.0) or -1.0)
     // or + 绑定分支:错误值绑定 e,分支产出同成功型。
-    val saved = recip(0.0) or e => (if e == divZero { 100.0 } else { 200.0 })
+    val saved = recip(0.0) or (if e == divZero { 100.0 } else { 200.0 })
     print(saved)
     // 内建 parse:严格十进制 → i32 or ParseErr。
     print(parseScore("42") or -1)

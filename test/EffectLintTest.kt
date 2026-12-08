@@ -229,7 +229,7 @@ class EffectLintTest {
                 return n
             }
             act main() -> i32 {
-                val v = might_fail(-1) or e => { log(e); 0 }
+                val v = might_fail(-1) or { log(e); 0 }
                 print(v)
                 return 0
             }

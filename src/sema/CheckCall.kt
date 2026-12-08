@@ -761,7 +761,8 @@ internal fun Check.directCall(
     if (calleeRequiresRawmem(sym)) {
         requireRawmem(expr.span, "调用 ${if (sym.isFfi) "@rawmem 声明" else "签名含 Addr 的函数"} $name")
     }
-    requireImmediateUse(fn.immediate, allowImmediate, expr.span)
+    val autoFailGated =
+        immediateUseGate(expr, fn.immediate, fn.ret as? SemaType.Or, allowImmediate, expr.span)
     if (sym.isVariadic) {
         // vararg ffi:固定前缀逐个期望;尾实参按形态(同型 expect / 裸提升白域)。
         if (args.size < fn.params.size) {
@@ -857,7 +858,8 @@ internal fun Check.directCall(
     if (argEffectCounts.count { it >= 1 } >= 2) {
         warnSiblingEffects(expr.span, "同一调用并列了 ${argEffectCounts.sum()} 个副作用实参,建议一行一个:先 val 绑定各效果再传参")
     }
-    return fn.ret
+    // 自动失败传播生效时,调用呈现为成功类型(ok);标记的 or 类型留在 autoFail 供 Desugar。
+    return autoFailGated ?: fn.ret
 }
 
 /**
@@ -891,14 +893,15 @@ internal fun Check.functionValueCall(
     expr: CallExpr, fn: SemaType.Fun, args: List<StandardExpr>, allowImmediate: Boolean
 ): SemaType {
     if (fn.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act（函数值）")
-    requireImmediateUse(fn.immediate, allowImmediate, expr.span)
+    val autoFailGated =
+        immediateUseGate(expr, fn.immediate, fn.ret as? SemaType.Or, allowImmediate, expr.span)
     if (args.size != fn.params.size) {
         diagnostics.error(Category.Type, expr.span, "函数值期望 ${fn.params.size} 个参数")
     }
     args.zip(fn.params).forEach { (arg, paramTy) ->
         expect(arg.span, paramTy, expr(arg, expected = paramTy))
     }
-    return fn.ret
+    return autoFailGated ?: fn.ret
 }
 
 /** 剥掉括号层(GroupExpr),得到承载实际操作的节点。 */

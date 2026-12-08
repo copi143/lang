@@ -173,6 +173,9 @@ class Check(
     /** 函数值位的 FunSymbol 引用(env 依赖在推导收敛后点名——声明位与推断位全覆盖)。 */
     internal val pendingEnvFunValues = mutableListOf<Pair<FunSymbol, Span>>()
     internal var currentReturn: SemaType = SemaType.Unit
+
+    /** 当前 fun 是否经 @noautofail 禁用自动失败传播(仅 fun 有意义,放置校验在 checkFun)。 */
+    internal var currentNoAutoFail = false
     internal var loopDepth = 0
 
     /** 当前函数/lambda 内处于作用域的循环标签（与 loopDepth 同层，未命名循环为 null）。 */
@@ -365,9 +368,19 @@ class Check(
         val savedRet = currentReturn
         val savedRawmem = activeRawmem
         val savedSyscall = activeSyscall
+        val savedNoAutoFail = currentNoAutoFail
         currentColor = decl.color
         currentFun = decl
         currentReturn = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+        // 自动失败传播的禁用开关:仅 fun 有意义(act 保持显式 or fail,def 不涉及传播)。
+        val noAutoFail = decl.annotations.firstOrNull { it.name == "noautofail" }
+        if (noAutoFail != null && decl.color != Color.Fun) {
+            diagnostics.error(
+                Category.Syntax, noAutoFail.span,
+                "@noautofail 仅对 fun 有意义——act 的失败传播保持显式 or fail,def 不涉及失败传播",
+            )
+        }
+        currentNoAutoFail = noAutoFail != null
         // 能力授予:@rawmem 覆盖函数体全部通道操作(声明级与块级注解读并集,构建器已并入)。
         activeRawmem = "rawmem" in domainsOf(decl)
         activeSyscall = "syscall" in domainsOf(decl)
@@ -434,6 +447,7 @@ class Check(
             currentReturn = savedRet
             activeRawmem = savedRawmem
             activeSyscall = savedSyscall
+            currentNoAutoFail = savedNoAutoFail
         }
     }
 
@@ -749,12 +763,41 @@ class Check(
         return r to c
     }
 
-    /** immediate(返回 T or E)调用的使用位门:必须立即经 or/as Result 消费。
-     *  (四处调用:具名/函数值调用、契约分派、泛型调用——条件来源不同,判定一致。) */
-    internal fun requireImmediateUse(immediate: Boolean, allowImmediate: Boolean, span: Span) {
-        if (immediate && !allowImmediate) {
-            diagnostics.error(Category.Result, span, "返回 T or E 的调用必须立即使用 or 或 as Result")
+    /** immediate(返回 T or E)调用的使用位门。
+     *  消费位(or 左侧/as Result,allowImmediate)放行返回 null;非消费位按作用域裁决:
+     *  - eligible 的 fun 作用域(返回 T or E、err 匹配、无 @noautofail):合成 or fail
+     *    (标记 expr.autoFail,Desugar 发 CoreCatchExpr),返回成功类型 ok;
+     *  - err 不匹配/@noautofail:针对性点名,返回 null(调用方照常返回 or 类型);
+     *  - act/lambda/def/无 or 返回:维持泛型点名,返回 null。 */
+    internal fun Check.immediateUseGate(
+        expr: CallExpr,
+        immediate: Boolean,
+        or: SemaType.Or?,
+        allowImmediate: Boolean,
+        span: Span,
+    ): SemaType? {
+        if (!immediate || allowImmediate) return null
+        val ret = currentReturn as? SemaType.Or
+        if (or != null && currentColor == Color.Fun && lambdaCtxs.isEmpty() && ret != null) {
+            if (currentNoAutoFail) {
+                diagnostics.error(
+                    Category.Result, span,
+                    "@noautofail 已禁用自动失败传播——请显式写 or fail(或 or/as Result 处理)",
+                )
+                return null
+            }
+            if (ret.err == or.err) {
+                expr.autoFail = or
+                return or.ok
+            }
+            diagnostics.error(
+                Category.Result, span,
+                "错误类型不匹配:调用产生 T or ${or.err},当前 fun 返回 T or ${ret.err}——失败传播需要显式 or 处理",
+            )
+            return null
         }
+        diagnostics.error(Category.Result, span, "返回 T or E 的调用必须立即使用 or 或 as Result")
+        return null
     }
 
     /** 诊断规则发射:按 --lint 覆盖解析生效级别(Ignore 不发射),编号随诊断透传。 */    internal fun reportDiag(diag: Diag, span: Span, message: String): Boolean {

@@ -292,7 +292,7 @@ internal fun Check.symbolicDispatchCall(
     }
     args.zip(expectParams).forEach { (a, p) -> expect(a.span, p, expr(a, expected = p)) }
     val ret = substSelf(identity.ret, tyVar)
-    requireImmediateUse(ret is SemaType.Or, allowImmediate, expr.span)
+    val autoFailGated = immediateUseGate(expr, ret is SemaType.Or, ret as? SemaType.Or, allowImmediate, expr.span)
     val symFieldSpan = (unwrapGroup(expr.callee) as? FieldExpr)?.fieldSpan
     expr.callee = NameExpr(
         identity.path.joinToString(".") + "." + identity.funName,
@@ -310,9 +310,9 @@ internal fun Check.symbolicDispatchCall(
         }
     }
     expr.args = args
-    expr.type = ret
+    expr.type = autoFailGated ?: ret
     expr.dispatch = identity
-    return ret
+    return autoFailGated ?: ret
 }
 
 /** 限定式契约调用:`A.foo(recv, args…)`——身份路径直取,按首实参类型定位实现。 */

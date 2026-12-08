@@ -257,6 +257,8 @@ parenPattern: LPAREN pattern RPAREN;
 // []T/定长 [3]T/指针 [T] 的前导形态零重叠——尖括号只剩比较用途。
 // expr 即最低优先级层(or-catch):透传包装层已裁掉,优先级链每层都是必要的。
 expr: orExpr (OR catchRhs)*;
+// catch 右侧:错误绑定是隐式的 e(在 RHS 作用域定义,嵌套 catch 指最内层)。
+// 旧显式形态 `or name => expr` 的形状保留,Check 点名迁移(删除 'name =>',直接用 e)。
 catchRhs: NAME MATCHARROW expr | expr;
 orExpr: andExpr (OROR andExpr)*;
 andExpr: bitOrExpr (AND bitOrExpr)*;
