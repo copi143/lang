@@ -17,6 +17,7 @@ import lumos.core.passes.coreNeedsFailPlan
 import lumos.core.passes.coreNeedsUniqueVariant
 import lumos.shared.diag.InternalCompilerError
 import lumos.shared.diag.Span
+import lumos.sema.isDivergingType
 import lumos.sema.isObjType
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -366,8 +367,11 @@ class CoreVerifier(private val program: CoreProgram) {
                 is CoreForStmt -> rejectFeature(CoreFeature.For, stmt, "CoreForStmt", form, stage)
                 is CoreMultiBranch -> {
                     for (branch in stmt.branches) {
+                        // 发散类型(never/VoidNever)的条件合法:expect 位 ⊥ 与任何期望
+                        // 类型兼容是定型规则(Check 放行全分支跳转的 if/match 作条件),
+                        // 其求值必然已离开,分支体与其后都是死代码——下降不触及。
                         failIf(
-                            branch.cond.type != SemaType.Bool,
+                            branch.cond.type != SemaType.Bool && !isDivergingType(branch.cond.type),
                             stage,
                             "core-branch-condition-bool",
                             branch.cond.span,
@@ -392,7 +396,7 @@ class CoreVerifier(private val program: CoreProgram) {
                 }
 
                 is CoreWhileStmt -> failIf(
-                    stmt.cond.type != SemaType.Bool,
+                    stmt.cond.type != SemaType.Bool && !isDivergingType(stmt.cond.type),
                     stage,
                     "core-while-condition-bool",
                     stmt.cond.span,
@@ -1027,6 +1031,10 @@ class CoreVerifier(private val program: CoreProgram) {
     /** 泛型对象域允许具体对象类型流入 AnyObj 槽；回调颜色可由纯 lambda 提升。 */
     private fun typesCompatible(expected: SemaType, actual: SemaType): Boolean = when {
         expected == actual -> true
+        // 发散类型(never/VoidNever)的实值位与任何期望类型兼容——Check 的定型
+        // 规则(expect 位 ⊥ 全兼容):fail 出口/全分支跳转的 if·match 作实参、
+        // 返回值、绑定初值……所在路径必然已离开,该值永不出现。
+        isDivergingType(actual) -> true
         expected == SemaType.AnyObj && actual.isObjType -> true
         expected is SemaType.Array && actual is SemaType.Array ->
             if (expected.dynBound is DynBound.Ffi || expected.dynBound is DynBound.View) {

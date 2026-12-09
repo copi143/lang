@@ -198,6 +198,10 @@ internal fun CoreToLow.FunctionLowering.lowerBlockValue(expr: CoreBlockExpr): LV
     }
     if (!builder.terminated()) {
         releaseFrame()
+    } else {
+        // 块内语句已经终结(return/fail/静态死路):块值永不出现,消费方(绑定的
+        // 槽与写回……)对结果的余下使用全部不可达——进入发散吞没态。
+        builder.enterDead()
     }
     while (ownedScopes.size > depth) ownedScopes.removeLast()
     return result

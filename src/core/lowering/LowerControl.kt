@@ -51,6 +51,7 @@ internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
 
         is CoreBreakStmt -> {
             val frame = findLoop(stmt.label) ?: error("CoreToLow: break 不在循环中")
+            frame.hasBreak = true
             // 只在本路径释放循环体内的 owned 绑定，不弹栈（其它路径仍要走到块尾）。
             releaseScopesDownTo(frame.depth)
             builder.terminate(LowBr(frame.end, emptyList()))
@@ -403,10 +404,13 @@ internal fun CoreToLow.FunctionLowering.lowerWhile(stmt: CoreWhileStmt) {
     builder.terminate(LowBr(condLabel, emptyList()))
     builder.position(condLabel)
     val cond = lowerExpr(stmt.cond)
+    // 条件求值即发散(条件块内的 return/fail):循环体、步进与其后都不可达。
+    if (builder.terminated()) return
     builder.terminate(LowCondBr(cond.value, bodyLabel, emptyList(), endLabel, emptyList()))
 
     builder.position(bodyLabel)
-    loopEnds.addLast(LoopFrame(stmt.label, endLabel, contLabel, ownedScopes.size))
+    val frame = LoopFrame(stmt.label, endLabel, contLabel, ownedScopes.size)
+    loopEnds.addLast(frame)
     lowerBlock(stmt.body)
     loopEnds.removeLast()
     if (!builder.terminated()) builder.terminate(LowBr(contLabel, emptyList()))
@@ -418,29 +422,71 @@ internal fun CoreToLow.FunctionLowering.lowerWhile(stmt: CoreWhileStmt) {
     }
 
     builder.position(endLabel)
+    // 恒真条件且体内没有 break:出口块没有可达前驱(`while true { }` 永不完成),
+    // 其后是静态死路——与 Builder.finish 的可达性同判据,立即 unreachable 收尾,
+    // 同块后续语句不再下降。
+    if (isConstTrue(cond.value) && !frame.hasBreak) builder.terminate(LowUnreachable)
 }
 
 internal fun CoreToLow.FunctionLowering.lowerMulti(stmt: CoreMultiBranch) {
     val end = builder.newLabel("multi.end")
     var next = builder.currentLabel()
+    // 是否有路径落到汇合块:未终结的分支块/else 块(跳到 end)。
+    var reachesEnd = false
+    // 落空边是否静态存在:前一分支的条件是常量真(LowerMatch 的链闭合末臂、
+    // `if true`)时,其后的分支与 else 都不可达——与 Builder.finish 的可达性
+    // 同判据,这里就不下降(LowCheck 只看语法可达,不可达块间的 temp 使用
+    // 会被判支配违规)。
+    var nextLive = true
 
     for (branch in stmt.branches) {
+        // 落空边静态不存在(前一分支条件恒真):这个分支及其后的分支不可达,
+        // 不下降(落空块在循环后统一占位收尾)。
+        if (!nextLive) break
         builder.position(next)
         val cond = lowerExpr(branch.cond).value
+        if (builder.terminated()) {
+            // 条件求值即发散(条件块内的 return/fail):本分支的体与后续分支都
+            // 不可达。此前已有路径落到汇合块时,汇合块仍是其后语句的落点。
+            if (reachesEnd) builder.position(end)
+            return
+        }
         val body = builder.newLabel("multi.body")
         val cont = builder.newLabel("multi.next")
         builder.terminate(LowCondBr(cond, body, emptyList(), cont, emptyList()))
+        nextLive = !isConstTrue(cond)
         builder.position(body)
         lowerBlock(branch.block)
-        if (!builder.terminated()) builder.terminate(LowBr(end, emptyList()))
+        if (!builder.terminated()) {
+            builder.terminate(LowBr(end, emptyList()))
+            reachesEnd = true
+        }
         next = cont
     }
 
+    // 落空块是上一分支条件跳转的目标,必须存在:可达则下降 else / 直落 end;
+    // 末分支条件恒真时它静态不可达——占位收尾。
     builder.position(next)
-    stmt.elseBlock?.let(::lowerBlock)
-    if (!builder.terminated()) builder.terminate(LowBr(end, emptyList()))
+    if (nextLive) {
+        stmt.elseBlock?.let(::lowerBlock)
+        if (!builder.terminated()) {
+            builder.terminate(LowBr(end, emptyList()))
+            reachesEnd = true
+        }
+    } else {
+        builder.terminate(LowUnreachable)
+    }
     builder.position(end)
+    // 没有路径落到汇合块(全部分支与 else 都已终结,或末臂条件恒真):其后是
+    // 静态死路。立即以 unreachable 收尾——同块的后续语句不再下降(lowerBlock
+    // 见终结即停)。此前死代码照常下降到不可达块,而 LowCheck 对不可达块间的
+    // temp 使用一律判支配违规(不可达块的支配集为自身):`if c { return } else
+    // { return }` 之后再写一个用到前面绑定的 if 即内部错误。
+    if (!reachesEnd) builder.terminate(LowUnreachable)
 }
+
+/** 常量真条件(与 Builder.finish 的可达性判定同一判据)。 */
+private fun isConstTrue(cond: LowValue): Boolean = cond is LowConstInt && cond.value != 0L
 
 internal fun CoreToLow.FunctionLowering.lowerFieldAddr(lvalue: CoreFieldLValue): LowValue {
     val base = lowerLValueValue(lvalue.receiver)

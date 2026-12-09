@@ -1423,19 +1423,37 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
 
         fun position(label: String) {
             current = blocks.getOrPut(label) { MutableBlock(label) }
+            dead = false
         }
 
         fun currentLabel(): String = current?.label ?: error("Builder: 没有当前基本块")
 
-        fun terminated(): Boolean = current?.terminator != null
+        fun terminated(): Boolean = dead || current?.terminator != null
+
+        /** 发散吞没态(见 [enterDead]):当前位置之后发射的指令与终结符全部丢弃。 */
+        private var dead = false
+
+        /**
+         * 发散吞没:值块内的语句已经终结当前块(return/fail/静态死路),而表达式
+         * 下降没有中途退出的通道——当前语句余下的指令(绑定的槽与写回、短路
+         * 右侧的写槽……)全部不可达,丢弃即可。[terminated] 在吞没态恒真:块级
+         * 效果(本块后续语句、inout 提交、释放、函数收尾)经既有的 terminated
+         * 判断自然跳过;下一次 [position] 进入别的块即退出吞没态(短路汇合块、
+         * 循环出口这类有别的前驱的块照常下降)。
+         */
+        fun enterDead() {
+            dead = true
+        }
 
         fun emit(inst: LowInst) {
+            if (dead) return
             val block = current ?: error("Builder: 没有当前基本块")
             check(block.terminator == null) { "Builder: 终结符之后不能再插入指令" }
             block.instructions += inst
         }
 
         fun terminate(term: LowTerminator) {
+            if (dead) return
             val block = current ?: error("Builder: 没有当前基本块")
             check(block.terminator == null) { "Builder: 基本块已有终结符" }
             block.terminator = term
@@ -1635,6 +1653,8 @@ internal class LoopFrame(
     val end: String,
     val cont: String,
     val depth: Int,
+    /** 下降期间是否有 break 跳到本循环的出口块(出口可达性的依据,见 lowerWhile)。 */
+    var hasBreak: Boolean = false,
 )
 
 /** var 参数的回写计划：本地槽、调用方槽地址与提交策略。 */
