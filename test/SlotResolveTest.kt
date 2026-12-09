@@ -1,16 +1,23 @@
 package lumos
 
+import lumos.ast.BindKind
+import lumos.ast.Color
+import lumos.ast.LocalSymbol
+import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.core.passes.CoreWalk
+import lumos.core.passes.SlotResolve
+import lumos.shared.diag.Span
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
  * SlotResolve 契约(绑定身份解析):名字 → 槽身份。锁四类形态:
  * 影子绑定分离、lambda 形参/捕获、mark 参数(非运行时值)、发散临时
- * (LowerCatch 丢掉 bind 后的不可达使用点 → 幻影 id)。
+ * (LowerCatch 裁掉 fail 出口之后的死代码;幻影 id 通道保留为安全网)。
  */
 class SlotResolveTest : LumosTest() {
 
@@ -111,19 +118,62 @@ class SlotResolveTest : LumosTest() {
     }
 
     @Test
-    fun divergedTempUseGetsPhantomId() {
-        // LowerCatch 把"绑定值是 fail"的 bind 整条换成 fail exit——ANF 临时
-        // (__anf$,Never 型)的使用点留在其后(不可达)。解析不得因此硬错,
-        // 但也不得与正常 id 命名空间混淆:幻影 id 为负。
+    fun failExitTruncatesTheRestOfBlock() {
+        // LowerCatch 把"绑定值是 fail"的 bind 整条换成 fail exit,并裁掉同块其后
+        // 的语句(出口之后不可达)。`return fail e` 的 ANF 临时(__anf$,Never 型)
+        // 原先在被撤下的 bind 之后还留着一个使用点,只能靠 SlotResolve 的幻影
+        // id 兜底(带声明类型的用户绑定 `val xs: []i32 = fail e` 兜不住,硬错);
+        // 现在死代码在 Core 层就不复存在——出口唯一,不残留使用点。
         val src = """
             fun f() -> i32 or string {
                 return fail "bad"
             }
+            fun g() -> i32 or string {
+                val xs: []i32 = fail "bad"
+                return len(xs)
+            }
             act main -> i32 { return 0 }
         """.trimIndent()
-        val f = toCore(src).functions.single { it.name == "f" }
-        val anfUses = uses(f.body, "__anf$0")
-        assertTrue(anfUses.isNotEmpty(), "应存在发散临时的残留使用点")
-        assertTrue(anfUses.all { (it.slotId ?: 0) < 0 }, "不可达使用点必须拿幻影 id(负数):$anfUses")
+        val program = toCore(src)
+        val f = program.functions.single { it.name == "f" }
+        assertTrue(uses(f.body, "__anf$0").isEmpty(), "fail 出口之后的语句不可达,应被裁掉,不残留发散临时的使用点")
+        val g = program.functions.single { it.name == "g" }
+        assertTrue(uses(g.body, "xs").isEmpty(), "fail 绑定之后的语句(含对该绑定的引用)应被裁掉")
+        for (fn in listOf(f, g)) {
+            val exits = mutableListOf<CoreStmt>()
+            object : CoreWalk() {
+                override fun walkStmt(stmt: CoreStmt) {
+                    if (stmt is CoreExitStmt) exits += stmt
+                    super.walkStmt(stmt)
+                }
+            }.walkBlock(fn.body)
+            assertEquals(1, exits.size, "${fn.name} 应只有一个出口")
+        }
+    }
+
+    @Test
+    fun unreachableNeverUseStillGetsPhantomId() {
+        // 幻影通道本身保留为安全网:绑定已被撤下而使用点仍在的 Core(Never 型
+        // 名字无可见绑定),解析不得硬错,也不得与正常 id 命名空间混淆(负数)。
+        val use = CoreNameExpr(
+            "t",
+            LocalSymbol("t", SemaType.Never, BindKind.Val),
+            SemaType.Never,
+            move = false,
+            span = Span.none,
+        )
+        val fn = CoreFunction(
+            name = "f",
+            color = Color.Act,
+            params = emptyList(),
+            retType = null,
+            body = CoreBlock(listOf<CoreStmt>(CoreExprStmt(use, Span.none)), Span.none),
+            frameId = 0,
+        )
+        val resolved = SlotResolve(CoreProgram(decls = emptyList(), functions = listOf(fn))).lower()
+            .functions.single()
+        val id = uses(resolved.body, "t").single().slotId
+        assertNotNull(id, "不可达使用点仍要有 id(幻影)")
+        assertTrue(id < 0, "幻影 id 为负数:$id")
     }
 }

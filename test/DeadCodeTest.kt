@@ -10,12 +10,13 @@ import kotlin.test.assertTrue
  * 静态死路与其后的死代码(compile fuzz 首轮即撞出的一族内部错误)。
  *
  * 判据:控制流一旦必然离开(全分支 return 的 if、链闭合的 match、恒真循环、
- * 体内即退出的 run 块),同块其后的语句不可达。此前下降层照常把死代码下降到
+ * 体内即退出的 run 块、fail 出口),同块其后的语句不可达。此前下降层照常把死代码下降到
  * 不可达块,而 LowCheck 对不可达块间的 temp 使用一律判支配违规;发散类型
  * (never/VoidNever)的值落在带类型的槽位时,占位 i32 还会与槽类型错位。现在:
  * - 下降层:没有路径落到汇合块时立即 unreachable 收尾,同块后续语句不下降;
  *   值块内的语句终结后进入发散吞没态(当前语句余下指令丢弃);
- * - CoreVerifier:发散类型的条件/实参按定型规则(expect 位 ⊥ 全兼容)放行。
+ * - CoreVerifier:发散类型的条件/实参按定型规则(expect 位 ⊥ 全兼容)放行;
+ * - LowerCatch:fail 出口之后的同块语句裁掉(绑定已不存在)。
  */
 @OptIn(ExperimentalKotlinTestApi::class)
 class DeadCodeTest : LumosTest() {
@@ -207,4 +208,20 @@ class DeadCodeTest : LumosTest() {
             return 0
         }
     """ expect "2\n"
+
+    // ----------------------------------------------------- fail 出口
+
+    @Test
+    // 绑定值是 fail:bind 被出口取代,其后对绑定的引用不可达(LowerCatch 裁掉;
+    // 此前是 SlotResolve"值名字无可见绑定")。
+    fun failBindingThenUseOfTheBinding() = this run """
+        fun g(k: i32) -> i32 or string {
+            val xs: []i32 = fail "neg"
+            return len(xs)
+        }
+        act main -> i32 {
+            print(g(1) or 7)
+            return 0
+        }
+    """ expect "7\n"
 }
