@@ -1555,18 +1555,9 @@ private fun stmtMentionsIt(stmt: Stmt): Boolean = when (stmt) {
     is ExprStmt -> exprMentionsIt(stmt.expr)
     is BindStmt -> exprMentionsIt(stmt.value)
     is AssignStmt -> lvalueMentionsIt(stmt.target) || exprMentionsIt(stmt.value)
-    is IfStmt ->
-        exprMentionsIt(stmt.cond) || mentionsImplicitIt(stmt.thenBlock) ||
-            (stmt.elseBlock?.let { mentionsImplicitIt(it) } == true)
-    is WhileStmt -> exprMentionsIt(stmt.cond) || mentionsImplicitIt(stmt.body)
-    is ForStmt ->
-        exprMentionsIt(stmt.start) || (stmt.end?.let { exprMentionsIt(it) } == true) ||
-            mentionsImplicitIt(stmt.body)
-    is ReturnStmt -> stmt.value?.let { exprMentionsIt(it) } == true
-    is LeaveStmt -> stmt.value?.let { exprMentionsIt(it) } == true
     is PinStmt -> mentionsImplicitIt(stmt.body)
     is WithEnvStmt -> exprMentionsIt(stmt.value) || mentionsImplicitIt(stmt.body)
-    else -> false // Break/Continue/Unsupported 等无表达式
+    else -> false // Unsupported 等无表达式
 }
 
 private fun lvalueMentionsIt(lv: LValue): Boolean = when (lv) {
@@ -1598,6 +1589,8 @@ private fun exprMentionsIt(expr: StandardExpr): Boolean = when (expr) {
     is ArrayLit -> expr.elements.any { exprMentionsIt(it) }
     is GroupExpr -> exprMentionsIt(expr.inner)
     is WrapExpr -> exprMentionsIt(expr.inner)
+    is ReturnExpr -> expr.value?.let { exprMentionsIt(it) } == true
+    is LeaveExpr -> expr.value?.let { exprMentionsIt(it) } == true
     is ResultExpr -> expr.args.any { exprMentionsIt(it) }
     is BlockExpr -> mentionsImplicitIt(expr.block)
     is IfExpr ->
@@ -1730,7 +1723,7 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
         }
 
         // 没有尾表达式且可能自然落到末尾时，Unit 也是一个出口。
-        if (expr.tailExpr == null && !lambdaAlwaysExits(expr.body)) {
+        if (expr.tailExpr == null && !blockAlwaysExits(expr.body)) {
             mergeLambdaExit(ctx, expr.span, SemaType.Unit)
         }
     } finally {
@@ -1757,25 +1750,26 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     return funTy
 }
 
-internal fun Check.lambdaAlwaysExits(block: Block): Boolean {
+/** 块是否保证发散出口(尾语句 return/leave/fail,if 双臂同判)——lambda 的
+ *  出口合并与函数体的"非 Unit 返回需要显式 return"覆盖检查共用。
+ *  循环与缺 else 的 if 不构成出口兜底(与后端能力对齐:落尾即未终结)。 */
+internal fun Check.blockAlwaysExits(block: Block): Boolean {
     val last = block.stmts.lastOrNull() ?: return false
     return when (last) {
+        // pin/with 块透明:体内发散即整体发散。
+        is PinStmt -> blockAlwaysExits(last.body)
+        is WithEnvStmt -> blockAlwaysExits(last.body)
         is ExprStmt -> when (val e = last.expr) {
             is LeaveExpr, is ReturnExpr -> true
+            is FailExpr -> true
             is IfExpr -> {
                 val elseBlock = e.elseBlock
-                elseBlock != null && lambdaAlwaysExits(e.thenBlock) && lambdaAlwaysExits(elseBlock)
+                elseBlock != null && blockAlwaysExits(e.thenBlock) && blockAlwaysExits(elseBlock)
             }
 
+            is BlockExpr -> blockAlwaysExits(e.block)
             else -> false
         }
-
-        is ExprStmt -> when (val e = last.expr) {
-            is FailExpr -> true
-            is BlockExpr -> lambdaAlwaysExits(e.block)
-            else -> false
-        }
-
         else -> false
     }
 }

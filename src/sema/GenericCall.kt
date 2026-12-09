@@ -192,7 +192,7 @@ internal fun Check.checkGenericFun(decl: FunDecl) {
                 val bindName = dep.bindName ?: continue
                 define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
             }
-            block(decl.body)
+            funBody(decl.body, currentReturn)
             materializePending()
         } finally {
             pop()

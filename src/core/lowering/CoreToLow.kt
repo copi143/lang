@@ -1450,15 +1450,32 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         }
 
         fun finish(ret: LowType?) {
+            // 前驱边:所有终结器引用的目标标签。未终结且无前驱的非入口块是死块
+            // (双臂 return 的 if 合并块、循环后的静态死路等)——补 unreachable,
+            // 不属于"应有显式出口"的断言范围(Check 的出口覆盖已保证可达路径
+            // 全部终结)。
+            val referenced = blocks.values.flatMap { b ->
+                when (val t = b.terminator) {
+                    is LowBr -> listOf(t.dest)
+                    is LowCondBr -> listOf(t.thenBlock, t.elseBlock)
+                    is LowSwitch -> t.cases.map { it.second } + t.default
+                    else -> emptyList()
+                }
+            }.toSet()
+            val entryLabel = blocks.keys.firstOrNull()
             for (block in blocks.values) {
                 if (block.terminator == null) {
-                    // Unit 返回的函数体可自然结束（如 while 是尾语句），隐式补 return。
-                    // 非 Unit 返回的块未终结属 lowering bug（全量测试已验证不存在），
-                    // 直接断言失败而非静默补 unreachable。
-                    check(ret == null) {
-                        "CoreToLow: 函数 $functionName 的块 ${block.label} 未终结（非 Unit 返回应有显式出口）"
+                    when {
+                        block.label != entryLabel && block.label !in referenced ->
+                            block.terminator = LowUnreachable
+                        // Unit 返回的函数体可自然结束(如 while 是尾语句),隐式补 return。
+                        // 非 Unit 返回的可达块未终结属 lowering bug(Check 出口覆盖
+                        // 已保证不存在),直接断言失败而非静默补 unreachable。
+                        ret == null -> block.terminator = LowReturn(null)
+                        else -> check(false) {
+                            "CoreToLow: 函数 $functionName 的块 ${block.label} 未终结（非 Unit 返回应有显式出口）"
+                        }
                     }
-                    block.terminator = LowReturn(null)
                 }
             }
             if (blocks.isEmpty()) {

@@ -450,7 +450,7 @@ class Check(
                     val bindName = dep.bindName ?: continue
                     define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
                 }
-                block(decl.body)
+                funBody(decl.body, currentReturn)
                 // 函数体末尾兜底:未接触具体类型的整型伪值按值域梯子凝固
                 // (Core/Low 永远见不到伪类型)。
                 materializePending()
@@ -490,6 +490,36 @@ class Check(
         if (rejected) bindBraceParams(block)
         for (stmt in block.stmts) stmt(stmt)
         pop()
+    }
+
+    /** 函数体检查:函数体恒 Unit——尾表达式不当返回值(其余位置的尾表达式照常
+     *  是块的值)。非 Unit 返回必须保证发散出口(显式 return/fail;循环与缺
+     *  else 的 if 不构成出口兜底,与后端能力对齐),否则点名——后端不再兜底
+     *  崩溃(CoreToLow 未终结/CoreVerifier 伪类型泄漏)。 */
+    internal fun funBody(body: Block, returnType: SemaType) {
+        val rejected = braceBlockGate(body)
+        push()
+        if (rejected) bindBraceParams(body)
+        val needsExit =
+            returnType != SemaType.Unit && returnType != SemaType.Never && returnType != SemaType.Error
+        body.stmts.forEachIndexed { i, s ->
+            // 非 Unit 函数的尾表达式:不当返回值的点名由下方出口覆盖统一发出,
+            // 纯叶子未使用点名抑制;其余语句检查(Result 丢弃/调用未使用)照常。
+            if (needsExit && i == body.stmts.lastIndex && s is ExprStmt) {
+                exprStmt(s, resultValue = false, expected = null, suppressPureLeafUnused = true)
+            } else {
+                stmt(s)
+            }
+        }
+        pop()
+        if (needsExit && !blockAlwaysExits(body)) {
+            val tail = body.stmts.lastOrNull()
+            val span = (tail as? ExprStmt)?.expr?.span ?: body.span
+            diagnostics.error(
+                Category.Type, span,
+                "函数返回 $returnType,末尾需要显式 return(函数体恒 Unit,尾表达式不是返回值)",
+            )
+        }
     }
 
     /** 容错绑定:被拒绝的参数哨兵按声明类型入作用域(无类型记 Error)。 */

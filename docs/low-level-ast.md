@@ -103,7 +103,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 - `Result.ok/err` 构造返回 owned；borrow 的 Result 出块前 `retainResult`；
 - 块值只有最后一条非 Unit 表达式语句是值，中间表达式值立即释放；
 - match 载荷等借用绑定不接管引用；闭包是 rt 堆对象（`rt_clone` 对闭包即 retain 共享）；
-- `Builder.finish`：Unit 返回的隐式 return 合法，非 Unit 的未终结块断言失败。
+- `Builder.finish`：Unit 返回的隐式 return 合法；未终结且无前驱的非入口块是死块（双臂 return 的 if 合并块等），补 `LowUnreachable`；非 Unit 的可达未终结块断言失败（Check 出口覆盖已保证不存在）。
 
 ## 当前边界
 

@@ -89,7 +89,15 @@ internal fun Check.bindStmt(stmt: BindStmt) {
  * 表达式语句:Result 不能被丢弃;纯表达式作为语句、结果未被使用且无副作用时拒绝。
  * resultValue 为 true 时是块的末尾表达式,结果会被使用,两检都豁免。
  */
-internal fun Check.exprStmt(stmt: ExprStmt, resultValue: Boolean, expected: SemaType?) {
+internal fun Check.exprStmt(
+    stmt: ExprStmt,
+    resultValue: Boolean,
+    expected: SemaType?,
+    // 函数体尾(非 Unit 返回):不当返回值的点名由 funBody 的出口覆盖统一发出,
+    // 纯叶子的未使用点名抑制(避免同位双条);Result 丢弃/调用未使用等效果
+    // 检查照常——它们是独立语义。
+    suppressPureLeafUnused: Boolean = false,
+) {
     val ty = expr(stmt.expr, expected = expected)
     if (ty is SemaType.Or && !resultValue) diagnostics.error(
         Category.Result, stmt.span, "不能丢弃 Result，请使用 or 处理或保存结果"
@@ -113,7 +121,29 @@ internal fun Check.exprStmt(stmt: ExprStmt, resultValue: Boolean, expected: Sema
                 )
             }
         }
+        // 纯无副作用表达式的语句位:与 BinaryExpr 同例点名(顺带堵住伪类型
+        // 未凝固泄漏到后端的通道——裸字面量语句此前直达 CoreVerifier 崩溃)。
+        if (!suppressPureLeafUnused &&
+            ty != SemaType.Unit && ty != SemaType.Never && ty != SemaType.Error && pureLeaf(stmt.expr)
+        ) {
+            diagnostics.error(
+                Category.Effect, stmt.expr.span, "表达式结果未被使用：无副作用的操作不能作为语句"
+            )
+        }
     }
+}
+
+/** 无副作用的纯叶子表达式:字面量/名字/分组/一元与转换(内部递归到纯叶子才算)。
+ *  只用于语句位未使用值点名;保守集合,漏判不产生误导。 */
+private fun pureLeaf(e: StandardExpr): Boolean = when (e) {
+    is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit -> true
+    is NameExpr -> true
+    is GroupExpr -> pureLeaf(e.inner)
+    is UnaryMinus -> pureLeaf(e.inner)
+    is NotExpr -> pureLeaf(e.inner)
+    is BitNotExpr -> pureLeaf(e.inner)
+    is CastExpr -> pureLeaf(e.inner)
+    else -> false
 }
 
 /** `with pin x { ... }`：x 在块内冻结，禁止 mut 赋值/移动/释放/传给 mut 函数/返回。 */
@@ -613,7 +643,7 @@ internal fun Check.lvalueType(lv: LValue): SemaType? = when (lv) {
 
 internal fun Check.mergeLambdaExit(ctx: LambdaCtx, span: Span, ty: SemaType) {
     // never 出口(return/fail 等发散尾)不进返回类型合并;全部出口皆发散时
-    // retType 保持 null,按 Unit 出口补齐的路径由 lambdaAlwaysExits 排除。
+    // retType 保持 null,按 Unit 出口补齐的路径由 blockAlwaysExits 排除。
     if (ty == SemaType.Error || ty == SemaType.Never || ty is SemaType.VoidNever) return
     val old = ctx.retType
     if (old == null || old == SemaType.Error) {
