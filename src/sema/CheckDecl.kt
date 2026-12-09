@@ -382,7 +382,9 @@ internal fun Check.registerDecls(program: Program) {
 /** 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。 */
 internal fun Check.inferConstTypes(program: Program) {
     // 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。
-    for (decl in program.decls.filterIsInstance<DefConstDecl>()) {
+    val order = program.decls.filterIsInstance<DefConstDecl>()
+    constRanks = order.withIndex().associate { (i, d) -> d to i }
+    for (decl in order) {
         diagnostics.pushFile(program.declFiles[decl])
             currentFileKey = program.declFiles[decl]
         try {
@@ -396,8 +398,10 @@ internal fun Check.inferConstTypes(program: Program) {
                     currentColor = Color.Def
                     inConstInit = true
                     currentConstDecl = decl
+                    inferringConst = decl
                     inferred = expr(value)
                 } finally {
+                    inferringConst = null
                     restoreCtx(saved)
                 }
                 // 顶层常量是编译期值:整型伪值即刻按梯子凝固(def 求值要具体类型)。

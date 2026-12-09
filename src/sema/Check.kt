@@ -162,6 +162,11 @@ class Check(
     internal var inConstInit = false
     /** 正在检查初值的顶层 val(inConstInit 语境的归属):fnAddr/链接期引用点回填其 linked。 */
     internal var currentConstDecl: DefConstDecl? = null
+    /** 常量类型推导窗口(inferConstTypes 专属,finally 清空):正在推导的顶层 val
+     *  与各常量的声明序位——引用点仍是占位(类型未回填)且序位不更早的常量
+     *  即前向/自引用(省略类型的顶层 val 按声明序推导)。 */
+    internal var inferringConst: DefConstDecl? = null
+    internal var constRanks: Map<DefConstDecl, Int> = emptyMap()
     /** 下标接收位语境:链接期数组常量在此合法(其他引用位点名拒绝)。 */
     internal var linkedConstIndexCtx = false
 

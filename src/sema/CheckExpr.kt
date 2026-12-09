@@ -430,7 +430,19 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
                 else -> {
                     // 顶层 val 右侧引用链接期常量:链接期性沿引用传播。
                     if (inConstInit && s.linked) currentConstDecl?.linked = true
-                    s.type
+                    // 省略类型的顶层 val 按声明序推导:引用点仍是占位(类型未回填)
+                    // 的更晚声明/自身常量是前向引用——此前静默携带 Error 类型,
+                    // 拖到 CoreVerifier 才以内部错误现形。
+                    if (isForwardConstRef(s)) {
+                        diagnostics.error(
+                            Category.Name, expr.span,
+                            "常量 ${s.name} 在引用点尚未声明:省略类型的顶层 val 按声明序推导," +
+                                "常量必须先声明后引用(不能引用自身)",
+                        )
+                        SemaType.Error
+                    } else {
+                        s.type
+                    }
                 }
             }
         }
@@ -452,6 +464,21 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
             }
         }
     }
+}
+
+/**
+ * 常量类型推导窗口内的前向/自引用:被引用常量省略了类型且仍是占位(类型未
+ * 回填),声明序不早于推导中的常量。带类型标注的常量注册期类型已知,前向
+ * 引用照常合法;更早的占位只会是语法错误降级(lenient 通道,已有诊断),不点名;
+ * 窗口外(函数体检查等)所有占位已回填,恒为 false。
+ */
+private fun Check.isForwardConstRef(s: ConstSymbol): Boolean {
+    val inferring = inferringConst ?: return false
+    val decl = s.decl as? DefConstDecl ?: return false
+    if (decl.type != null || decl.semaType != null) return false
+    val cur = constRanks[inferring] ?: return false
+    val ref = constRanks[decl] ?: return false
+    return ref >= cur
 }
 
 /** as Result 只能包直接返回 T or E 的调用,防重复封装。 */
