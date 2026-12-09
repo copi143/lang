@@ -209,4 +209,24 @@ class MatchGuardTest : LumosTest() {
         assertEquals(7, r.code, r.msg)
         assertEquals("2\n2\n2\n", r.output, r.msg)
     }
+
+    @Test
+    // 守卫臂"尾部双份"里嵌在臂内的那一份是结构拷贝:lambda 帧重编号,拷贝里的
+    // leave 目标随映射改指(此前是 core-unique-lambda-frame"lambda 的帧 id 重复")。
+    fun lambdaInArmAfterGuardedArm() = this run """
+    fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
+    act main -> i32 {
+        val k = 1
+        match k {
+            0 if true => print(9)
+            _ => print(apply(lambda { p: i32 ->
+                match p {
+                    0 => leave 10
+                    _ => leave p + 1
+                }
+            }, k))
+        }
+        return 0
+    }
+    """ expect "2\n"
 }

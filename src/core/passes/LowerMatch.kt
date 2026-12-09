@@ -280,6 +280,68 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
     }
 
     /**
+     * 守卫臂"尾部双份"里嵌在臂内的那一份:结构拷贝 + lambda 帧重编号。同一个
+     * lambda 帧在树里出现两次是验证器违规(core-unique-lambda-frame);拷贝里的
+     * leave 目标随映射改指——先登记自身 lambda 帧,再下降其体(Monomorphize
+     * 实例化同款)。函数帧(return/fail 的目标)原样保留。boundsProven 是 var
+     * 标记、不在构造器,显式搬运。
+     */
+    private inner class FreshCopy : CoreRewrite(program) {
+        private val lambdaFrames = HashMap<Int, Int>()
+
+        private fun lambdaFrame(old: Int): Int = lambdaFrames.getOrPut(old) { nextFrameId++ }
+
+        fun branches(list: List<CoreBranch>): List<CoreBranch> = list.map { b ->
+            val (condPre, cond) = rewriteExpr(b.cond)
+            CoreBranch(wrapPre(condPre, cond), rewriteBlock(b.block), b.span)
+        }
+
+        override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> = when (expr) {
+            is CoreLambdaExpr -> {
+                val frameId = lambdaFrame(expr.frameId)
+                val body = rewriteBlock(expr.body)
+                val (tailPre, tail) = expr.tailExpr?.let(::rewriteExpr) ?: (emptyList<CoreStmt>() to null)
+                val fullBody = if (tailPre.isEmpty()) body else CoreBlock(body.stmts + tailPre, body.span)
+                emptyList<CoreStmt>() to expr.copy(
+                    body = fullBody,
+                    tailExpr = tail,
+                    frameId = frameId,
+                )
+            }
+            is CoreIndexExpr -> {
+                val (pre, lowered) = super.rewriteExpr(expr)
+                val copy = lowered as CoreIndexExpr
+                copy.boundsProven = expr.boundsProven
+                pre to copy
+            }
+            else -> super.rewriteExpr(expr)
+        }
+
+        override fun rewriteStmt(stmt: CoreStmt): List<CoreStmt> = super.rewriteStmt(stmt).map { s ->
+            // 只改指拷贝内部的 lambda 帧(本拷贝登记过的);指向拷贝之外 lambda 的
+            // 跨层 leave 目标保持原帧。
+            val target = (s as? CoreExitStmt)?.target as? CoreFrame.Lambda
+            val mapped = target?.let { lambdaFrames[it.frameId] }
+            if (target != null && mapped != null) s.copy(target = CoreFrame.Lambda(mapped)) else s
+        }
+    }
+
+    /** 拷贝专用的新帧号:函数帧与 lambda 帧共用编号空间,从所有现有帧之后取号。 */
+    private var nextFrameId: Int = firstAvailableFrameId()
+
+    private fun firstAvailableFrameId(): Int {
+        var max = -1
+        for (fn in program.functions) max = maxOf(max, fn.frameId)
+        object : CoreWalk() {
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreLambdaExpr) max = maxOf(max, expr.frameId)
+                super.walkExpr(expr)
+            }
+        }.also { walker -> program.functions.forEach { walker.walkBlock(it.body) } }
+        return max + 1
+    }
+
+    /**
      * 臂链下降:守卫臂的失败路径把余下臂折入本臂块内续试(嵌套展开)。
      * 守卫先绑定到临时名(条件位原子),且在模式绑定之后求值(可用模式变量)。
      */
@@ -331,11 +393,13 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
                 val gName = freshName("__match_g")
                 val (gPre, gExpr) = rewriteExpr(guard)
                 val rest = buildArmBranches(arms, i + 1, tagName, scrutName, scrutType, resultName, resultType, span, closes)
+                // 嵌在臂内的那一份是结构拷贝(lambda 帧重编号)——同一个 lambda 节点
+                // 在树里出现两次,其帧 id 即重复(core-unique-lambda-frame 违规)。
                 val inner = CoreMultiBranch(
                     listOf(CoreBranch(name(gName, SemaType.Bool, BindKind.Val), CoreBlock(arm.span) {
                         addAll(armPre)
                         addAll(tail)
-                    }, arm.span)) + rest,
+                    }, arm.span)) + FreshCopy().branches(rest),
                     null, arm.span,
                 )
                 out += CoreBranch(cond, CoreBlock(arm.span) {
