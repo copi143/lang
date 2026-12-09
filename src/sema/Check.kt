@@ -760,7 +760,7 @@ class Check(
     internal fun expect(span: Span, expected: SemaType, actual: SemaType) {
         if (expected == SemaType.Error || actual == SemaType.Error) return
         // Void(禁止使用标记)与 Error 同例容忍:expr() 主分派的门控已点名,不级联。
-        if (actual == SemaType.Void) return
+        if (actual is SemaType.VoidUnit || actual is SemaType.VoidNever) return
         // never(⊥)在 expect 位与任何期望类型兼容——发散表达式(return/fail/
         // break/continue/leave)不求值产出,所在路径必然已离开。这是定型规则,
         // 不是子类型:类型构造器不协变(Addr[never] 不得隐式变成 Addr[T])。
