@@ -309,7 +309,21 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
         is CoreMatchExpr -> {
             val (pre, scrutinee) = rewriteExpr(expr.scrutinee)
             pre to expr.copy(
-                scrutinee = scrutinee, arms = expr.arms.map { it.copy(result = rewriteExpr(it.result).second) })
+                scrutinee = scrutinee,
+                // 守卫在臂内惰性求值(模式绑定之后):pre 不能外提到 match 之前,
+                // 包回守卫本身。基类此前不触守卫——值位 if/match 写在守卫里时
+                // LowerIf 漏降(LowerIf 之后形态 surface 仍带 CoreIfExpr,验证器
+                // 即拒),到达不了 LowerMatch 自己的守卫改写。
+                arms = expr.arms.map { arm ->
+                    arm.copy(
+                        result = rewriteExpr(arm.result).second,
+                        guard = arm.guard?.let { g ->
+                            val (guardPre, guardExpr) = rewriteExpr(g)
+                            wrapPre(guardPre, guardExpr)
+                        },
+                    )
+                },
+            )
         }
 
         is CoreCatchExpr -> {

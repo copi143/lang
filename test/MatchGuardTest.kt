@@ -1,6 +1,8 @@
 package lumos
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * match 守卫与 struct 模式:
@@ -169,5 +171,42 @@ class MatchGuardTest : LumosTest() {
             return 0
         }
         """ compile "不是已知 struct"
+    }
+
+    @Test
+    // 守卫里的值位 if / match / run:守卫在臂内惰性求值(模式绑定之后),改写产生的
+    // 前导语句不能外提到 match 之前——包回守卫本身。此前改写基类不触守卫,LowerIf
+    // 漏降,其后形态里仍带 CoreIfExpr,验证器即拒。
+    fun controlFlowExpressionsInMatchGuards() {
+        val r = this run """
+            act main -> i32 {
+                val k = 1
+                print(match k {
+                    0 if (if k < 2 { true } else { false }) => 1
+                    1 if (run { k < 3 }) => 2
+                    _ => 3
+                })
+                print(match k {
+                    0 if (match k { 0 => true _ => false }) => 1
+                    _ if (match k { 1 => true _ => false }) => 2
+                    _ => 3
+                })
+                print(match k {
+                    0 if k < 5 && (run { k > 0 }) => 1
+                    _ if k < 5 && (if k > 0 { true } else { false }) => 2
+                    _ => 3
+                })
+                print(match k {
+                    1 if (if k < 2 { return 7 } else { return 8 }) => 1
+                    _ if true => 3
+                    _ => 4
+                })
+                return 0
+            }
+        """
+        assertTrue(r is LumosTest.Result.Run, r.msg)
+        // 末个 match 的守卫求值即 return 7:前三轮各取第二臂。
+        assertEquals(7, r.code, r.msg)
+        assertEquals("2\n2\n2\n", r.output, r.msg)
     }
 }
