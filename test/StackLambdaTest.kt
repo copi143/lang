@@ -215,4 +215,183 @@ class StackLambdaTest : LumosTest() {
         """.trimIndent()
         this runProc src expect "42\n"
     }
+
+    // ----- 白名单边界:rc 账目对栈闭包恒零 -----
+    //
+    // 栈闭包的伪头不初始化、绑定"槽"即对象本体——按"堆对象/指针槽"写的
+    // 路径(retain/release、捕获的槽 load、inout 的调用方槽地址、重绑的槽
+    // store)都接不住它。以下形态此前被误判同帧回调而栈化:val 转名
+    // SIGILL、var 转名覆写 SIGILL(LlvmSanitizerTest.closureOwnership…)、
+    // var 重绑静默算错(应得 6 实得 4)、同级 lambda 捕获 null closure、
+    // 块尾值 SIGILL。纪律与 struct 栈化(LocalUseRules)一致。
+
+    /** 栈闭包块([i128 伪头, fn, env, drop])的 alloca 标记。 */
+    private val stackClosureAlloca = "alloca { i128, ptr, ptr, ptr }"
+
+    /** 函数体 IR(define 行之后到函数收尾;函数名加引号与否均可)。 */
+    private fun bodyOf(text: String, fn: String): String {
+        val head = text.indexOf("@fn_$fn(").let { if (it >= 0) it else text.indexOf("@\"fn_$fn\"(") }
+        assertTrue(head >= 0, "IR 缺少函数 fn_$fn:\n$text")
+        return text.substring(head).substringBefore("\n}")
+    }
+
+    private fun fnBody(src: String, fn: String): String = bodyOf(ir(src), fn)
+
+    /** 栈闭包不进函数体:lambda 走堆闭包(rt_new_closure),无栈闭包块。 */
+    private fun assertLambdaStaysHeap(body: String) {
+        assertTrue(stackClosureAlloca !in body, "lambda 不得栈化(栈闭包会流入 rc 路径):$body")
+        assertTrue("rt_new_closure" in body, "lambda 应走堆闭包:$body")
+    }
+
+    /** 栈化开关两态的行为差分:白名单收紧只改分配位置,不改语义。 */
+    private fun assertStackifyOnOffSame(src: String) {
+        val on = runProgram(src)
+        System.setProperty("lang.opt.stackify", "false")
+        val off = try {
+            runProgram(src)
+        } finally {
+            System.clearProperty("lang.opt.stackify")
+        }
+        assertEquals(on, off, "栈化开关两态的行为必须一致")
+    }
+
+    @Test
+    fun valAliasOfStackClosureStaysStackWithZeroRc() {
+        // Val 转名(槽直通):别名与源共享栈闭包,转名成员一并入集——接管与
+        // 离开作用域零 rc 账目。此前别名走堆语义:接管 retain、作用域末
+        // release 读改写未初始化的伪头,rc 恰为 0 时把栈地址送进 lm_free。
+        val src = """
+            fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
+            act main -> i32 {
+                val f = lambda { n: i32 -> n + 1 }
+                val g = f
+                print(g(1))
+                print(twice(5, g))
+                print(f(2))
+                return 0
+            }
+        """
+        val body = fnBody(src, "main")
+        assertTrue(stackClosureAlloca in body, "Val 转名的 lambda 仍应栈化(转名成员槽直通):$body")
+        assertTrue(
+            "rt_retain" !in body && "rt_release" !in body && "rt_new_closure" !in body,
+            "栈闭包及其 Val 转名不得产生 rc 账目:$body",
+        )
+        this runProc src expect "2\n7\n3\n"
+        assertStackifyOnOffSame(src)
+    }
+
+    @Test
+    fun varAliasOfStackClosureStaysHeap() {
+        // var 转名:句柄存 var 槽(接管 retain、覆写 release 旧值)——栈闭包
+        // 没有 rc 头,整体走堆闭包。程序即 ASan 用例 closureOwnership…
+        // (var 别名与覆写 + failable 的 inout 克隆 + as Result)。
+        val src = """
+            variant Err {bad}
+            fun pick(rw g: fun (i32) -> i32, x: i32) -> i32 or Err {
+                if x < 0 { fail Err.bad }
+                return g(x)
+            }
+            act main -> i32 {
+                val k = 5
+                var g = lambda { x: i32 -> x + k }
+                var h = g
+                h = lambda { x: i32 -> x * k }
+                print(h(5))
+                print(pick(g, 3) or -1)
+                val r = pick(g, -1) as Result
+                print(r or -2)
+                print(g(1))
+                return 0
+            }
+        """.trimIndent()
+        assertLambdaStaysHeap(fnBody(src, "main"))
+        this runProc src expect "25\n8\n-2\n6\n"
+        assertStackifyOnOffSame(src)
+    }
+
+    @Test
+    fun rebindableLambdaBindStaysHeap() {
+        // var 直接绑定 lambda 后重绑:重绑是指针槽的 store + 旧值 release,
+        // 栈闭包既无指针槽也无 rc 头——写入落在伪头,旧闭包照常被调用
+        // (此前静默算错:f(3) 应得 6 实得 4)。
+        val src = """
+            act main -> i32 {
+                var f = lambda { n: i32 -> n + 1 }
+                f = lambda { n: i32 -> n * 2 }
+                print(f(3))
+                return 0
+            }
+        """
+        assertLambdaStaysHeap(fnBody(src, "main"))
+        this runProc src expect "6\n"
+        assertStackifyOnOffSame(src)
+    }
+
+    @Test
+    fun lambdaCapturedBySiblingLambdaStaysHeap() {
+        // 同级 lambda 捕获它:捕获经 env 转移(对象捕获 retain + drop 释放,
+        // env 槽从绑定槽 load)——lambda 体内的使用(哪怕是最白的 callee 位)
+        // 一律不算同帧豁免。此前栈闭包被捕获:env 槽 load 到伪头,
+        // 调用时 rt: null closure。
+        val src = """
+            fun main2() -> i32 {
+                val f = lambda { a: i32 -> a + 1 }
+                val g = lambda { b: i32 -> f(b) * 2 }
+                return g(1)
+            }
+            act main -> i32 {
+                print(main2())
+                return 0
+            }
+        """
+        assertLambdaStaysHeap(fnBody(src, "main2"))
+        this runProc src expect "4\n"
+        assertStackifyOnOffSame(src)
+    }
+
+    @Test
+    fun blockTailClosureValueStaysHeap() {
+        // 块尾非 Unit 表达式语句是块值(转移出块),接收方按值语义接管
+        // (retain)——不算语句级丢弃豁免。
+        val src = """
+            act main -> i32 {
+                val f = lambda { n: i32 -> n + 1 }
+                val g = run { f }
+                print(g(3))
+                print(f(1))
+                return 0
+            }
+        """
+        assertLambdaStaysHeap(fnBody(src, "main"))
+        this runProc src expect "4\n2\n"
+        assertStackifyOnOffSame(src)
+    }
+
+    @Test
+    fun shadowedClosureNameStaysHeap() {
+        // 判定按名字键:闭包名在函数内被遮蔽(内层同名 bind 指向形参回调)
+        // 时转名边无法按名字归属——别名若被当栈闭包槽直通,取到的是外来
+        // 绑定的槽地址。保守不栈化,行为不变。
+        val src = """
+            fun each(g: fun(i32) -> i32) -> i32 { return g(1) }
+            act wrap(cb: fun(i32) -> i32) -> i32 {
+                val f = lambda { n: i32 -> n + 1 }
+                print(f(1))
+                if true {
+                    val f = cb
+                    val g = f
+                    return each(g)
+                }
+                return 0
+            }
+            act main -> i32 {
+                print(wrap(lambda { n: i32 -> n * 10 }))
+                return 0
+            }
+        """
+        assertLambdaStaysHeap(fnBody(src, "wrap"))
+        this runProc src expect "2\n10\n"
+        assertStackifyOnOffSame(src)
+    }
 }

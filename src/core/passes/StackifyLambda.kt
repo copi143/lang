@@ -1,5 +1,6 @@
 package lumos.core.passes
 
+import lumos.ast.BindKind
 import lumos.ast.core.*
 import lumos.sema.isObjType
 
@@ -13,8 +14,9 @@ import lumos.sema.isObjType
  * 工作——创建侧是唯一的分派点。生存期：栈闭包在函数帧内，lambda 必须
  * 在当前帧存活期内被同步调用——使用白名单：
  * - 纯丢弃（表达式语句）；
- * - 转名 bind（Val/var——句柄存本地槽，与 region 同生命周期；别名经
- *   名字集合传递，别名实参的使用点递归同白名单）；
+ * - Val 转名 bind（槽直通，转名成员一并入集——别名经名字集合传递，
+ *   别名实参的使用点递归同白名单）；var 转名是违规——var 槽存句柄
+ *   （接管 retain、覆写/离开作用域 release），栈闭包没有可计数的 rc 头；
  * - 作为实参传给直接具名函数，且被调该参数位的使用画像 ⊆ {CALL, DROPPED}
  *   （[CallFacts]——被调在帧内同步调用，不存储/不转发/不逃逸）。
  *   **lambda 捕获参数必须命中 STORED**（BuildCallGraph 显式检查
@@ -23,8 +25,22 @@ import lumos.sema.isObjType
  *   "更长生命周期"会被误判成同帧 CALL，栈闭包帧返回后悬垂（实测段
  *   错误，`test/StackLambdaTest.kt` 锁定）。
  *
- * 候选（构造侧）：全标量捕获（对象捕获的 rc/drop 语义复杂）、无非局部
- * 退出（自身与嵌套 lambda——env 的 nl/转发槽布局不进栈闭包 v1）。
+ * 白名单的两条边界与 [LocalUseRules] 同纪律——**rc 账目对栈闭包必须是
+ * 零**（伪头不初始化，任何 retain/release 都是读改写栈上垃圾，rc 恰为 0
+ * 时 release 把栈地址送进 lm_free；捕获/inout/重绑路径还按"绑定槽存指针"
+ * 取值，对栈闭包取到的是伪头）：
+ * - 豁免仅在构造点的栈帧内有效：lambda 体（捕获后延迟执行）内的使用
+ *   一律违规——捕获经 env 转移（对象捕获 retain + drop 释放，env 槽从
+ *   绑定槽 load）；
+ * - 块尾非 Unit 表达式语句是块值（转移出块），不走语句级丢弃豁免。
+ *
+ * 候选（构造侧）：Val 绑定（var 可重绑——重绑走指针槽的 store/release）、
+ * 全标量捕获（对象捕获的 rc/drop 语义复杂）、无非局部退出（自身与嵌套
+ * lambda——env 的 nl/转发槽布局不进栈闭包 v1）。
+ *
+ * 判定按名字键（转名边与使用点归属）；名字键的精确性前提是闭包名在
+ * 函数内唯一——被遮蔽（同名 bind/形参）即无法归属，该函数整体不栈化
+ * （保守，与 [Stackify] 的"遮蔽跳过"同纪律）。
  */
 class StackifyLambda(private val program: CoreProgram) {
 
@@ -36,31 +52,80 @@ class StackifyLambda(private val program: CoreProgram) {
         )
 
         for (fn in program.functions) {
-            // 收集 lambda 构造 bind + 转名传播(anf bind 序保证单趟)。
+            // 收集 lambda 构造 bind + 转名边(别名 bind → 源名;anf 保证 bind 序,
+            // 单趟:别名入 names 后,它的别名在同一趟被收到)。
             val names = mutableSetOf<String>()
             val lambdaBinds = mutableListOf<CoreBindStmt>()
+            val aliasEdges = mutableListOf<Pair<CoreBindStmt, String>>()
             object : CoreWalk() {
                 override fun walkStmt(stmt: CoreStmt) {
                     if (stmt is CoreBindStmt) {
-                        if (stmt.value is CoreLambdaExpr) {
+                        val v = stmt.value
+                        if (v is CoreLambdaExpr) {
                             names += stmt.name
                             lambdaBinds += stmt
-                        } else if (stmt.value is CoreNameExpr && stmt.value.name in names) {
+                        } else if (v is CoreNameExpr && v.name in names) {
                             names += stmt.name
+                            aliasEdges += stmt to v.name
                         }
                     }
                     super.walkStmt(stmt)
                 }
             }.walkBlock(fn.body)
 
+            // 名字键判定(转名边与使用点的归属)只在闭包名函数内唯一时精确:
+            // 被遮蔽则别名可能指向同名的外来绑定,槽直通会把它当栈闭包——
+            // 整体不栈化(保守)。
+            val nameCounts = nameCounts(fn)
+            if (names.any { (nameCounts[it] ?: 0) != 1 }) continue
+
             for (bind in lambdaBinds) {
                 val lam = bind.value as CoreLambdaExpr
                 if (!isCandidate(lam)) continue
+                // var 槽存句柄(可重绑):重绑是槽 store + 旧值 release,栈闭包
+                // 既无指针槽也无 rc 头——不栈化(走堆闭包)。
+                if (bind.kind != BindKind.Val) continue
                 val violation = firstIllegalUse(fn, names, facts)
-                if (violation == null) marked += bind
+                if (violation == null) {
+                    marked += bind
+                    // 转名成员(经 Val 转名可达的别名):槽直通,零 rc 账目。
+                    // 别名若是 var 转名已在 firstIllegalUse 判违规,到这里的
+                    // 转名边恒为 Val。
+                    val reach = mutableSetOf(bind.name)
+                    var grew = true
+                    while (grew) {
+                        grew = false
+                        for ((alias, src) in aliasEdges) {
+                            if (src in reach && alias.name !in reach) {
+                                reach += alias.name
+                                grew = true
+                            }
+                        }
+                    }
+                    aliasEdges.forEach { (alias, _) -> if (alias.name in reach) marked += alias }
+                }
             }
         }
         return marked
+    }
+
+    /** 函数内各名字的绑定数(bind 名 + 函数形参 + lambda 形参;遮蔽检测)。 */
+    private fun nameCounts(fn: CoreFunction): Map<String, Int> {
+        val counts = mutableMapOf<String, Int>()
+        fun hit(name: String) { counts[name] = (counts[name] ?: 0) + 1 }
+        fn.params.forEach { hit(it.name) }
+        object : CoreWalk() {
+            override fun walkStmt(stmt: CoreStmt) {
+                if (stmt is CoreBindStmt) hit(stmt.name)
+                super.walkStmt(stmt)
+            }
+
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreLambdaExpr) expr.params.forEach { hit(it.first) }
+                super.walkExpr(expr)
+            }
+        }.walkBlock(fn.body)
+        return counts
     }
 
     fun lower(): CoreProgram {
@@ -95,8 +160,12 @@ class StackifyLambda(private val program: CoreProgram) {
         val exempted = java.util.Collections.newSetFromMap(
             java.util.IdentityHashMap<CoreNameExpr, Boolean>()
         )
+        var lambdaDepth = 0
         fun exempt(e: CoreExpr?) {
-            if (e is CoreNameExpr && e.name in names) exempted += e
+            // 豁免仅在构造点的栈帧内有效:lambda 体(捕获后延迟执行)内的使用
+            // 一律违规——捕获经 env 转移(对象捕获 retain + drop 释放,env 槽
+            // 从绑定槽 load),栈闭包两头都接不住;白名单形态也不豁免。
+            if (lambdaDepth == 0 && e is CoreNameExpr && e.name in names) exempted += e
         }
         var violation: CoreNameExpr? = null
         fun blame(e: CoreNameExpr) {
@@ -114,11 +183,14 @@ class StackifyLambda(private val program: CoreProgram) {
                         }
                     }
 
-                    // 转名 bind:句柄存本地槽(同生命周期);非转名 bind 照常
-                    // 递归——value 内的实参逃逸要走到。
+                    // 转名 bind:Val 转名槽直通(转名成员入集,零 rc 账目);
+                    // var 转名是违规——var 槽存句柄(接管 retain、覆写/离开
+                    // 作用域 release)。非转名 bind 照常递归——value 内的实参
+                    // 逃逸要走到。
                     stmt is CoreBindStmt -> {
-                        if (stmt.value is CoreNameExpr && stmt.value.name in names) {
-                            exempt(stmt.value)
+                        val v = stmt.value as? CoreNameExpr
+                        if (v != null && v.name in names) {
+                            if (stmt.kind == BindKind.Val) exempt(v) else blame(v)
                         } else {
                             super.walkStmt(stmt)
                         }
@@ -130,6 +202,26 @@ class StackifyLambda(private val program: CoreProgram) {
 
             override fun walkExpr(expr: CoreExpr) {
                 when {
+                    // lambda 体:延迟执行,深度内的使用一律不豁免(见 exempt)。
+                    expr is CoreLambdaExpr -> {
+                        lambdaDepth++
+                        try {
+                            super.walkExpr(expr)
+                        } finally {
+                            lambdaDepth--
+                        }
+                    }
+
+                    // 块尾非 Unit 表达式语句是块值(转移出块):接收方按值语义
+                    // 接管(retain),不走语句级丢弃豁免——按表达式位访问。
+                    expr is CoreBlockExpr -> walkValueBlock(expr.block)
+
+                    expr is CoreIfExpr -> {
+                        walkExpr(expr.cond)
+                        walkValueBlock(expr.thenBlock)
+                        expr.elseBlock?.let { walkValueBlock(it) } ?: Unit
+                    }
+
                     // callee 位(names 里的名字被间接调用):lambda 在当前帧
                     // 被同步调用——最直接的同帧形态(生存期安全的核心依据)。
                     expr is CoreCallExpr && expr.callee is CoreNameExpr &&
@@ -158,6 +250,15 @@ class StackifyLambda(private val program: CoreProgram) {
             }
         }.walkBlock(fn.body)
         return violation
+    }
+
+    /** 块值位置:块尾非 Unit 表达式语句按表达式位访问,其余语句照常。 */
+    private fun CoreWalk.walkValueBlock(block: CoreBlock) {
+        block.stmts.forEachIndexed { i, s ->
+            val isTailValue = i == block.stmts.lastIndex &&
+                    s is CoreExprStmt && s.expr.type != lumos.ast.SemaType.Unit
+            if (isTailValue) walkExpr((s as CoreExprStmt).expr) else walkStmt(s)
+        }
     }
 
     /** 被调 callee 的第 idx 位参数画像是否 ⊆ {CALL, DROPPED}(同帧回调)。 */
