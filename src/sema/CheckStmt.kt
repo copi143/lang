@@ -245,6 +245,7 @@ internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
         }
 
         is FieldLValue -> {
+            if (rejectIndexUnderTail(target)) return
             val recv = lvalueType(target.receiver) ?: return
             val fieldTy = fieldType(recv, target.field, target.span) ?: return
             if (!writable(target.receiver)) {
@@ -254,6 +255,7 @@ internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
         }
 
         is IndexLValue -> {
+            if (rejectIndexUnderTail(target)) return
             val recv = lvalueType(target.receiver) ?: return
             if (writesThroughIdentity(target.receiver)) {
                 requireActForIdentityWrite(target.span, "身份链数组下标")
@@ -270,6 +272,34 @@ internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
             Category.Unimplemented, target.span, "指针解引用赋值第一版未实现(mut[T] 盒除外)",
         )
     }
+}
+
+/** 目标链是否含下标环(下标取出的元素是临时值)。 */
+private fun hasIndexLink(lv: LValue): Boolean = when (lv) {
+    is IndexLValue -> true
+    is FieldLValue -> hasIndexLink(lv.receiver)
+    else -> false
+}
+
+/**
+ * 赋值目标的 v1 边界:下标只能在链的最外层(x[i] = e)。下标取出的元素是
+ * 临时值,续写它的字段或下标(x[i].f = e、x[i][j] = e)的写回通道未实施
+ * (下降按绑定槽/字段槽定址,接收者是下标表达式即内部错误)——点名并给出
+ * 改写方式。与 Map 写下标的"嵌套容器暂不支持"同一条边界。
+ */
+internal fun Check.rejectIndexUnderTail(lv: LValue): Boolean {
+    val inner = when (lv) {
+        is FieldLValue -> lv.receiver
+        is IndexLValue -> lv.receiver
+        else -> return false
+    }
+    if (!hasIndexLink(inner)) return false
+    diagnostics.error(
+        Category.Unimplemented, lv.span,
+        "下标取出的元素不能再续写字段/下标(嵌套元素写第一版未实现):" +
+            "先把元素绑定到局部变量,改完再整体写回 x[i] = e",
+    )
+    return true
 }
 
 internal fun Check.assign(stmt: AssignStmt) {
@@ -358,6 +388,7 @@ internal fun Check.assign(stmt: AssignStmt) {
         }
 
         is FieldLValue -> {
+            if (rejectIndexUnderTail(t)) return
             val recv = lvalueType(t.receiver) ?: return
             val fieldTy = fieldType(recv, t.field, t.span) ?: return
             if (identityType(recv)) {
@@ -372,6 +403,7 @@ internal fun Check.assign(stmt: AssignStmt) {
         }
 
         is IndexLValue -> {
+            if (rejectIndexUnderTail(t)) return
             val recv = lvalueType(t.receiver) ?: return
             when (recv) {
                 is SemaType.Ptr -> {
