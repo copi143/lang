@@ -167,7 +167,7 @@ act update(st: St) -> i32 or Err { st.xs[0] = 8 ; fail Err }
 
 - 编译期计算有两条写法：**顶层 `val N: T = expr`**（全局常量，类型可省略、由初值推导；常量之间的引用必须先声明）与 **`def f(...)`**（编译期函数，只接受 `val` 参数，只调用 `def`）。
 - 两者都在 Core 层解释执行（值域：**任意宽度整数（BigInteger 值承载）**、浮点、bool、char、**string 与数组**；
-- 语句支持 if/**while 与 for-in（含 break/continue，循环上限 10 万轮；for-in 覆盖 range 计数、数组元素序、string 标量序三形态）**/return/绑定/赋值，
+- 语句支持 if/**while 与 for-in（含 break/continue，循环上限 10 万轮；for-in 覆盖 range 计数、数组元素序、string 标量序三形态）**/return/绑定（val；var/mut 与赋值点名——编译期无堆对象），
 - 表达式支持 match（int/bool/char 字面量、范围、or 与通配）/**字符串拼接**/**数组构造与下标**/
 - **内建纯函数表**——len/abs/min/max、concat/slice、
 - substr/find/contains/starts_with/ends_with/upper/lower/trim、chr/codepoint/is_ascii、
@@ -340,14 +340,22 @@ lambda 意图且期望函数类型提供参数时 `it` 按隐式绑定容错入�
 是统一视图——run 的内联 lambda 与 if/while 的块在编译器内部是同一表示（同一
 `blockValue` 检查路径、同一 `block→CoreBlock` 下降路径）；表层的 `->` 有无区分
 保留（箭头是 lambda 的消歧哨兵），parser 的 brace 绑定暂缓处理。
-**循环值门控（禁止使用标记）已落地**：`while`/`for` 是双形态——语句备选
-（`whileStmt`/`forStmt`）在语句位恒赢；表达式形态（`whileExpr`/`forExpr`，不带
-标签）产出 `SemaType.Void` 标记——任何形式的使用（绑定/运算/实参/print 等）经
-`expr()` 主分派的门控点名"循环是语句：只执行，不产出可使用的值"，点名后凝固为
-`Error`（外层传播走 Error 容忍通道：单次点名、零级联）。`val x = while …` 的拒绝
-因此从语法期推后到管线检查，给出针对性消息而非解析错误。`Void` 是 Check 层专用
-标记：`expect`/`sameNumeric` 与 `Error` 同例容忍，`CoreToLow`/`Desugar` 到达即
-内部不变量破坏（门控保证不泄漏）。
+**循环值门控（禁止使用标记，两态）已落地**：`while`/`for` 是单形态
+（控制流合并的收尾——语句位与表达式位解析到同一节点，语句位经 `ExprStmt`
+包装、检查直接调用绕开门控）。表达式产出按**发散性**分两态：
+
+| 态 | 判定 | 语义 | 值位点名措辞 |
+|---|---|---|---|
+| `VoidUnit` | 条件可假，或体有可到达 break | 循环会正常结束——位置产 Unit 的禁用版 | "循环是语句：只执行，不产出可使用的值" |
+| `VoidNever` | 条件恒真（字面量/预导入常量 `true`）且体无可到达 break | 循环永不完成（never 语义） | **不点名**——位置不可达，按 never 语义被分支统一/expect 吸收 |
+
+两态的任何值位使用（绑定/运算/实参/print 等）都经 `expr()` 主分派；
+`VoidUnit` 点名后凝固为 `Error`（外层传播走 Error 容忍通道：单次点名、零级联）；
+`VoidNever` 与 ⊥ 同例（分支统一 `⊥ ∪ T = T`、expect 兼容——使用点不可达，
+无需拦截）。`for` 的迭代面有界，恒 `VoidUnit`。两态是 Check 层专用标记：
+`expect`/`sameNumeric` 与 `Error` 同例容忍，`CoreToLow`/`Desugar` 到达即
+内部不变量破坏（门控保证不泄漏）。循环移位 `<<~`/`~>>` 的移位量 mod 宽度
+（fshl/fshr，超界安全）与此门控无关——那是值语义，不是禁用标记。
 
 ## 表达式与效果风格
 
@@ -399,11 +407,15 @@ val x = a + b
   结构对应**（空和），但两者的接线（空变体穷尽性归入 never 规则）处于未定状态。
 
 **发散定型**：不产出值的控制流表达式定型为 never——`return` / `fail` /
-`break` / `continue` / `leave` 所在的块值、以及类型为 never 的表达式本身。
+`break` / `continue` / `leave` 都是表达式（产出 `VoidNever`，永不完成语义的
+禁用标记），所在块值按发散定型；类型为 never 的表达式本身同理。
+VoidNever 在值位直接消费容忍（使用点不可达），在分支统一中按 ⊥ 吸收。
 never 统一，发散路径自然参与类型组合。
 
 **兼容规则（定型规则，非子类型）**：expect 位 never 与任何期望类型兼容；
 分支统一 `⊥ ∪ T = T`（if/match/or 臂）；lambda 的 never 出口不进返回类型合并。
+or 右臂以跳转结尾是合法的发散形态——`g(n) or { return -1 }` 的 return 穿透 or
+直接从函数返回（LowerCatch 对发散臂不写结果槽，终结符后无指令）。
 **类型构造器不协变**——`Addr[never]` 不得隐式当 `Addr[T]` 用，重定型只能走
 bitcast（@rawmem 门禁不因此绕过）。
 
@@ -459,6 +471,11 @@ struct 字段的 unit/never 元素（**零大小槽位未实施**——布局层
   `h'deff_f32`,与后缀零歧义:`h'def_f32` 是 0xDEFF32 而 `h'def'f32` 是 3567.0'f32）;进制前缀只允许小写（大写 `H'FF` 整词识别、
   按值提示小写）;旧 `_` 后缀已废除（`123_i32` 点名报错并提示改写）;
   移位量恒 i32(`a << 3'u8` 仍报错);负号参与伪类型折叠与期望自适应(`val x: i8 = -1` 直接合法),比较中的无后缀字面量吸附对侧符号(`u8var > 1` 在无符号域比较)。
+  **循环移位 `<<~` / `~>>`**:移位量 mod 宽度(LLVM fshl/fshr,超界安全——与
+  `<<`/`>>` 的 poison 语义区分,n=0/n=64 天然正确);左操作数需按位能力
+  (rotate 不改语义位,不要求 shift 能力),移位量恒 i32,结果 = 左操作数类型;
+  不设复合赋值(`<<~=`/`~>>=` 罕见);书写注意:`<<~` 无空格即循环左移,
+  移位量按位取反的 `x << ~y` 带空格书写(词法按三字符连续切分 token)。
   类型名统一从标识符解析（**词法层无类型/值专词**——`ADDR`、`TRUE/FALSE`、`ESC/OWN/END/BORROW` 专词全部退役，承诺至此完全兑现）：bool/string/char/Addr 等是软关键字，
   可作普通名字；
   `Addr[T]` 形态在构建器特判为指针族 AST，用户同名声明 shadow 内建（恰一实参形态按用户类型解析，arity 错误形态点名）；
@@ -740,7 +757,8 @@ v1 块不可嵌套，块内只收 `fun`/`act`/`ffi` 声明。
 
 @normal {
     ffi fun sqrt(x: f64) -> f64        // 常规域零包装直呼
-    ffi act putchar(c: i32) -> i32
+    ffi act emit_byte(c: i32) -> i32   // 输出单字节(符号名自选;libc 保留名
+                                       // 如 putchar 会被保留符号检查点名)
 }
 ```
 
