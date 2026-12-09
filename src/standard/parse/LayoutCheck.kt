@@ -58,7 +58,11 @@ object LayoutCheck {
                     checkMemberSeparators("enum 行", node.tableRow(), tokens, diagnostics, lint)
                 }
             }
-            is LumosParser.BraceBlockContext -> checkStmtSeparators(node.braceBody(), diagnostics, lint)
+            // 错误恢复会产出没有 braceBody 的空 braceBlock(块内出现声明关键字、
+            // `if {` 缺条件等):布局检查无从裁决,LSP 的 lenient 路径照常走到这里。
+            is LumosParser.BraceBlockContext -> node.braceBody()?.let {
+                checkStmtSeparators(it, diagnostics, lint)
+            }
         }
         for (child in (node as? ParserRuleContext)?.children.orEmpty()) {
             walk(child, tokens, diagnostics, lint)
