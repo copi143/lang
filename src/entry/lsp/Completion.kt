@@ -441,14 +441,6 @@ object Completion {
                 is BindStmt -> visit(st.value)
                 is ExprStmt -> visit(st.expr)
                 is ReturnStmt -> st.value?.let(::visit)
-                is IfStmt -> {
-                    visit(st.cond); st.thenBlock.stmts.forEach(::visitStmt); st.elseBlock?.stmts?.forEach(::visitStmt)
-                }
-
-                is WhileStmt -> {
-                    visit(st.cond); st.body.stmts.forEach(::visitStmt)
-                }
-
                 else -> {}
             }
         }

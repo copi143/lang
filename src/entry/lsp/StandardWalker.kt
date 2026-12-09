@@ -57,24 +57,6 @@ internal abstract class StandardWalker {
             expr(s.value)
         }
 
-        is IfStmt -> {
-            expr(s.cond)
-            block(s.thenBlock)
-            s.elseBlock?.let(::block) ?: Unit
-        }
-
-        is WhileStmt -> {
-            expr(s.cond)
-            block(s.body)
-        }
-
-        is ForStmt -> {
-            expr(s.start)
-            s.end?.let(::expr) ?: Unit
-            onForVar(s.name, s.span)
-            block(s.body)
-        }
-
         is ReturnStmt -> s.value?.let(::expr) ?: Unit
         is LeaveStmt -> s.value?.let(::expr) ?: Unit
         is ExprStmt -> expr(s.expr)
@@ -182,6 +164,7 @@ internal abstract class StandardWalker {
         is ForExpr -> {
             expr(se.start)
             se.end?.let(::expr) ?: Unit
+            onForVar(se.name, se.span)
             block(se.body)
         }
 

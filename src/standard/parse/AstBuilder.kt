@@ -438,23 +438,6 @@ class AstBuilder {
                 }
             }
         }
-        ctx.ifStmt() != null -> ifStmt(ctx.ifStmt())
-        ctx.forStmt() != null -> ForStmt(
-            ctx.forStmt().NAME().text,
-            expr(ctx.forStmt().headExpr(0).expr()),
-            ctx.forStmt().headExpr().getOrNull(1)?.let { expr(it.expr()) },
-            block(ctx.forStmt().braceBlock()),
-            ctx.forStmt().label()?.NAME()?.text,
-            span(ctx),
-        )
-
-        ctx.whileStmt() != null -> WhileStmt(
-            expr(ctx.whileStmt().headExpr().expr()),
-            block(ctx.whileStmt().braceBlock()),
-            ctx.whileStmt().label()?.NAME()?.text,
-            span(ctx),
-        )
-
         ctx.returnStmt() != null -> ReturnStmt(
             ctx.returnStmt().expr()?.let { expr(it) },
             span(ctx),
@@ -496,15 +479,6 @@ class AstBuilder {
             return if (name == "_") Pattern.Wildcard(span(ctx)) else Pattern.Name(name, null, span(ctx))
         }
         return Pattern.Tuple(ctx.tupleBindPattern().map { destructurePos(it) }, span(ctx))
-    }
-
-    private fun ifStmt(ctx: LumosParser.IfStmtContext): IfStmt {
-        val elseBlock = when {
-            ctx.ifStmt() != null -> Block(listOf(ifStmt(ctx.ifStmt())), span(ctx.ifStmt()))
-            ctx.braceBlock().size > 1 -> block(ctx.braceBlock(1))
-            else -> null
-        }
-        return IfStmt(expr(ctx.headExpr().expr()), block(ctx.braceBlock(0)), elseBlock, span(ctx))
     }
 
     /** 复合赋值 token → 二元算子(普通赋值为 null)。 */
@@ -785,13 +759,19 @@ class AstBuilder {
         )
         ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
         ctx.ifExpr() != null -> ifExpr(ctx.ifExpr())
-        // while/for 表达式形态:产出 Void(禁止使用标记,Check 门控)。
-        ctx.whileExpr() != null -> WhileExpr(expr(ctx.whileExpr().headExpr().expr()), block(ctx.whileExpr().braceBlock()), span(ctx))
+        // 控制流单形态:语句位经 ExprStmt 包装(循环 Void,值位门控收口)。
+        ctx.whileExpr() != null -> WhileExpr(
+            expr(ctx.whileExpr().headExpr().expr()),
+            block(ctx.whileExpr().braceBlock()),
+            ctx.whileExpr().label()?.NAME()?.text,
+            span(ctx),
+        )
         ctx.forExpr() != null -> ForExpr(
             ctx.forExpr().NAME().text,
             expr(ctx.forExpr().headExpr(0).expr()),
             ctx.forExpr().headExpr(1)?.let { expr(it.expr()) },
             block(ctx.forExpr().braceBlock()),
+            ctx.forExpr().label()?.NAME()?.text,
             span(ctx),
         )
         ctx.FAIL() != null -> FailExpr(ctx.expr()?.let { expr(it) }, span(ctx))

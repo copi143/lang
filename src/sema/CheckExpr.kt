@@ -1330,16 +1330,18 @@ internal fun Check.catchExpr(expr: CatchExpr, expected: SemaType? = null): SemaT
     return orTy.ok
 }
 
-/** while 表达式形态:与 WhileStmt 同逻辑,产出 Void(禁止使用标记,门控在主分派)。 */
+/** while 单形态:产出 Void(值位门控在主分派;语句位经 ExprStmt 特判调用)。 */
+/** while 单形态(语句位经 ExprStmt 特判调用——Void 被丢弃不点名;值位
+ *  经 expr() 主分派,Void 门控点名「循环是语句」)。 */
 internal fun Check.whileExpr(expr: WhileExpr): SemaType {
     expect(expr.cond.span, SemaType.Bool, expr(expr.cond))
-    enterLoop(expr.span, null)
+    enterLoop(expr.span, expr.label)
     block(expr.body)
     exitLoop()
     return SemaType.Void
 }
 
-/** for 表达式形态:与 ForStmt 同逻辑,产出 Void(禁止使用标记,门控在主分派)。 */
+/** for 单形态(语句位/值位同上)。 */
 internal fun Check.forExpr(expr: ForExpr): SemaType {
     val elemTy = if (expr.end != null) {
         expect(expr.start.span, SemaType.I32, expr(expr.start, expected = SemaType.I32))
@@ -1354,7 +1356,7 @@ internal fun Check.forExpr(expr: ForExpr): SemaType {
     }
     push()
     define(LocalSymbol(expr.name, elemTy, BindKind.Var), expr.span)
-    enterLoop(expr.span, null)
+    enterLoop(expr.span, expr.label)
     block(expr.body)
     exitLoop()
     pop()
@@ -1522,9 +1524,13 @@ internal fun Check.lambdaAlwaysExits(block: Block): Boolean {
     val last = block.stmts.lastOrNull() ?: return false
     return when (last) {
         is LeaveStmt, is ReturnStmt -> true
-        is IfStmt -> {
-            val elseBlock = last.elseBlock
-            elseBlock != null && lambdaAlwaysExits(last.thenBlock) && lambdaAlwaysExits(elseBlock)
+        is ExprStmt -> when (val e = last.expr) {
+            is IfExpr -> {
+                val elseBlock = e.elseBlock
+                elseBlock != null && lambdaAlwaysExits(e.thenBlock) && lambdaAlwaysExits(elseBlock)
+            }
+
+            else -> false
         }
 
         is ExprStmt -> when (val e = last.expr) {

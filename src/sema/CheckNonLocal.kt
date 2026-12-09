@@ -47,23 +47,6 @@ internal fun Check.validateStmt(stmt: Stmt, parentSafe: Boolean) {
             validateExpr(stmt.value, parentSafe, safePosition = false)
         }
 
-        is IfStmt -> {
-            validateExpr(stmt.cond, parentSafe, safePosition = false)
-            validateBlock(stmt.thenBlock, parentSafe)
-            stmt.elseBlock?.let { validateBlock(it, parentSafe) }
-        }
-
-        is WhileStmt -> {
-            validateExpr(stmt.cond, parentSafe, safePosition = false)
-            validateBlock(stmt.body, parentSafe)
-        }
-
-        is ForStmt -> {
-            validateExpr(stmt.start, parentSafe, safePosition = false)
-            stmt.end?.let { validateExpr(it, parentSafe, safePosition = false) }
-            validateBlock(stmt.body, parentSafe)
-        }
-
         is ReturnStmt -> stmt.value?.let { validateExpr(it, parentSafe, safePosition = false) }
         is LeaveStmt -> stmt.value?.let { validateExpr(it, parentSafe, safePosition = false) }
         is ExprStmt -> validateExpr(stmt.expr, parentSafe, safePosition = false)
@@ -213,23 +196,6 @@ private class EscapeScan(private val paramName: String) {
             is AssignStmt -> {
                 if (containsParam(stmt.value)) escaped = true else scanExpr(stmt.value)
                 scanLValue(stmt.target)
-            }
-
-            is IfStmt -> {
-                scanExpr(stmt.cond)
-                scanBlock(stmt.thenBlock)
-                stmt.elseBlock?.let { scanBlock(it) }
-            }
-
-            is WhileStmt -> {
-                scanExpr(stmt.cond)
-                scanBlock(stmt.body)
-            }
-
-            is ForStmt -> {
-                scanExpr(stmt.start)
-                stmt.end?.let(::scanExpr)
-                scanBlock(stmt.body)
             }
 
             is ReturnStmt -> if (stmt.value != null && containsParam(stmt.value)) {

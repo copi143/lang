@@ -242,34 +242,6 @@ class Desugar(
             ))
         }
 
-        is IfStmt -> listOf(CoreMultiBranch(
-            listOf(
-                CoreBranch(
-                    expr(stmt.cond, functionFrame, lambdaFrame),
-                    block(stmt.thenBlock, functionFrame, lambdaFrame),
-                    stmt.span,
-                ),
-            ),
-            stmt.elseBlock?.let { block(it, functionFrame, lambdaFrame) },
-            stmt.span,
-        ))
-
-        is WhileStmt -> listOf(CoreWhileStmt(
-            expr(stmt.cond, functionFrame, lambdaFrame),
-            block(stmt.body, functionFrame, lambdaFrame),
-            stmt.span,
-            label = stmt.label,
-        ))
-
-        is ForStmt -> listOf(CoreForStmt(
-            stmt.name,
-            expr(stmt.start, functionFrame, lambdaFrame),
-            stmt.end?.let { expr(it, functionFrame, lambdaFrame) },
-            block(stmt.body, functionFrame, lambdaFrame),
-            stmt.span,
-            label = stmt.label,
-        ))
-
         is ReturnStmt -> listOf(CoreExitStmt(
             target = functionFrame,
             effect = ExitEffect.Success,
@@ -294,7 +266,38 @@ class Desugar(
 
         is BreakStmt -> listOf(CoreBreakStmt(stmt.span, label = stmt.label))
         is ContinueStmt -> listOf(CoreContinueStmt(stmt.span, label = stmt.label))
-        is ExprStmt -> listOf(CoreExprStmt(expr(stmt.expr, functionFrame, lambdaFrame), stmt.span))
+        is ExprStmt -> when (val inner = stmt.expr) {
+            // 控制流单形态的语句位:解包降为 Core 语句节点(无值语义)。
+            is IfExpr -> listOf(CoreMultiBranch(
+                listOf(
+                    CoreBranch(
+                        expr(inner.cond, functionFrame, lambdaFrame),
+                        block(inner.thenBlock, functionFrame, lambdaFrame),
+                        inner.span,
+                    ),
+                ),
+                inner.elseBlock?.let { block(it, functionFrame, lambdaFrame) },
+                inner.span,
+            ))
+
+            is WhileExpr -> listOf(CoreWhileStmt(
+                expr(inner.cond, functionFrame, lambdaFrame),
+                block(inner.body, functionFrame, lambdaFrame),
+                inner.span,
+                label = inner.label,
+            ))
+
+            is ForExpr -> listOf(CoreForStmt(
+                inner.name,
+                expr(inner.start, functionFrame, lambdaFrame),
+                inner.end?.let { expr(it, functionFrame, lambdaFrame) },
+                block(inner.body, functionFrame, lambdaFrame),
+                inner.span,
+                label = inner.label,
+            ))
+
+            else -> listOf(CoreExprStmt(expr(inner, functionFrame, lambdaFrame), stmt.span))
+        }
         is PinStmt -> listOf(CoreExprStmt(
             CoreBlockExpr(
                 CoreBlock(stmt.body.stmts.flatMap { s -> stmt(s, functionFrame, lambdaFrame) }, stmt.span),

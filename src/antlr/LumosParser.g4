@@ -183,9 +183,6 @@ stmt
     : bindStmt
     | assignStmt
     | withStmt
-    | ifStmt
-    | forStmt
-    | whileStmt
     | returnStmt
     | leaveStmt
     | breakStmt
@@ -229,20 +226,15 @@ withStmt
     | WITH expr braceBlock
     ;
 
-// 两规则除递归目标外必须保持一致(语句位与表达式位各自命名,树形分开);
-// 改动其一必须同步另一,否则语法在两个位置接受不同的东西。
-ifStmt: IF headExpr braceBlock (ELSE ifStmt | ELSE braceBlock)?;
+// 控制流单形态(braceBlock 统一模型的收尾):if/while/for 各一条规则,
+// 语句位与表达式位解析到同一节点——语句位经 ExprStmt 包装(循环产出
+// Void,值位门控在 expr() 主分派收口;语句位由 ExprStmt 特判绕开——
+// 循环不产值不点名)。标签:`name@for` / `name@while`,配合
+// `break@name` / `continue@name` 跳转。
 ifExpr: IF headExpr braceBlock (ELSE ifExpr | ELSE braceBlock)?;
-// 循环标签:`name@for` / `name@while`,配合 `break@name` / `continue@name` 跳转。
 label: NAME AT;
-forStmt: label? FOR NAME IN headExpr (DOTDOT headExpr)? braceBlock;
-whileStmt: label? WHILE headExpr braceBlock;
-// while/for 表达式形态:产出 Void(禁止使用标记,Check 门控)——`val x = while ...`
-// 的拒绝从语法期推迟到检查期,给出针对性消息。与 whileStmt/forStmt 双规则
-// 保持一致(语句位与表达式位各自命名,树形分开;语句备选在前,语句位恒赢)。
-// 表达式形态不带标签(绑定到循环的 break@name 只在语句形态有意义)。
-whileExpr: WHILE headExpr braceBlock;
-forExpr: FOR NAME IN headExpr (DOTDOT headExpr)? braceBlock;
+whileExpr: label? WHILE headExpr braceBlock;
+forExpr: label? FOR NAME IN headExpr (DOTDOT headExpr)? braceBlock;
 
 // 头部表达式:if/while/for/match 的条件位——花括号在此绑定到控制结构
 // (postfixOp 的尾随 lambda 被 braceAllowed 谓词禁用);lambda 想进头部

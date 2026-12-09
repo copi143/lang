@@ -80,26 +80,15 @@ data class AssignStmt(
     var op: BinOp? = null,
 ) : Stmt
 
-data class IfStmt(
-    val cond: StandardExpr,
-    val thenBlock: Block,
-    val elseBlock: Block?,
-    override val span: Span,
-) : Stmt
+/** 控制流统一形态(braceBlock 统一模型的收尾):if/while/for 单一节点,
+ *  语句位经 ExprStmt 包装(循环产出 Void,值位门控在 expr() 主分派收口;
+ *  语句位由 ExprStmt 特判绕开——循环不产值不点名)。标签绑定 break@name/
+ *  continue@name。 */
 
-data class WhileStmt(
-    val cond: StandardExpr,
-    val body: Block,
-    val label: String?,
-    override val span: Span,
-) : Stmt
-
-/** while/for 的表达式形态:产出 Void(禁止使用标记)。
- *  Check 与 WhileStmt/ForStmt 同逻辑;值门控在 expr() 主分派收口。
- *  表达式形态不带标签(绑定到循环的 break@name 只在语句形态有意义)。 */
 data class WhileExpr(
     val cond: StandardExpr,
     val body: Block,
+    val label: String? = null,
     override val span: Span,
 ) : StandardExpr()
 
@@ -108,17 +97,9 @@ data class ForExpr(
     val start: StandardExpr,
     val end: StandardExpr?,
     val body: Block,
+    val label: String? = null,
     override val span: Span,
 ) : StandardExpr()
-
-data class ForStmt(
-    val name: String,
-    val start: StandardExpr,
-    val end: StandardExpr?,
-    val body: Block,
-    val label: String?,
-    override val span: Span,
-) : Stmt
 
 data class ReturnStmt(
     val value: StandardExpr?,

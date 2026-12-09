@@ -1343,95 +1343,13 @@ class Check(
             }
         }
 
-        is IfStmt -> {
-            val cond = constEval(stmt.cond, where, env, defOk = true)
-            when {
-                cond == null -> DefFlow.Err
-                cond !is ConstVal.B -> {
-                    diagnostics.error(Category.Type, stmt.span, "$where 的 def 求值:if 条件须是编译期布尔")
-                    DefFlow.Err
-                }
-
-                cond.v -> evalDefBlock(stmt.thenBlock, env, where)
-                else -> stmt.elseBlock?.let { evalDefBlock(it, env, where) } ?: DefFlow.Fall
+        is ExprStmt -> when (val inner = stmt.expr) {
+            is WhileExpr -> evalDefWhile(inner, env, where)
+            is ForExpr -> evalDefFor(inner, env, where)
+            else -> {
+                constEval(inner, where, env, defOk = true) ?: return DefFlow.Err
+                DefFlow.Fall
             }
-        }
-
-        is WhileStmt -> {
-            if (stmt.label != null) {
-                diagnostics.error(Category.Unimplemented, stmt.span, "$where 的 def 求值暂不支持带标签循环")
-                return DefFlow.Err
-            }
-            var rounds = 0
-            while (true) {
-                val cond = constEval(stmt.cond, where, env, defOk = true)
-                if (cond == null) return DefFlow.Err
-                if (cond !is ConstVal.B) {
-                    diagnostics.error(Category.Type, stmt.span, "$where 的 def 求值:while 条件须是编译期布尔")
-                    return DefFlow.Err
-                }
-                if (!cond.v) return DefFlow.Fall
-                when (val body = evalDefBlock(stmt.body, env, where)) {
-                    is DefFlow.Break -> return DefFlow.Fall
-                    is DefFlow.Continue -> {}
-                    is DefFlow.Err -> return DefFlow.Err
-                    is DefFlow.Ret -> return body
-                    is DefFlow.Fall -> {}
-                }
-                if (++rounds > 100_000) {
-                    diagnostics.error(Category.Type, stmt.span, "$where 的 def 求值循环超过 100000 轮上限")
-                    return DefFlow.Err
-                }
-            }
-            @Suppress("UNREACHABLE_CODE") DefFlow.Fall
-        }
-
-        is ForStmt -> {
-            if (stmt.label != null) {
-                diagnostics.error(Category.Unimplemented, stmt.span, "$where 的 def 求值暂不支持带标签循环")
-                return DefFlow.Err
-            }
-            if (stmt.end == null) {
-                diagnostics.error(
-                    Category.Unimplemented, stmt.span,
-                    "$where 的 def 求值 for 暂只支持双界区间(单界迭代数组/字符串未及;与 CoreEval 解释域对齐中)",
-                )
-                return DefFlow.Err
-            }
-            val lo = constEval(stmt.start, where, env, defOk = true) as? ConstVal.I
-            val hi = constEval(stmt.end, where, env, defOk = true) as? ConstVal.I
-            if (lo == null || hi == null) {
-                diagnostics.error(Category.Type, stmt.span, "$where 的 def 求值:for 区间端点须是编译期整数")
-                return DefFlow.Err
-            }
-            var rounds = 0
-            var i = lo.v
-            val savedLoopVar = env[stmt.name]
-            while (i < hi.v) {
-                env[stmt.name] = ConstVal.I(i)
-                val body = evalDefBlock(stmt.body, env, where)
-                when (body) {
-                    is DefFlow.Break -> return DefFlow.Fall
-                    is DefFlow.Continue -> {}
-                    is DefFlow.Err -> return DefFlow.Err
-                    is DefFlow.Ret -> return body
-                    is DefFlow.Fall -> {}
-                }
-                i = i.add(java.math.BigInteger.ONE)
-                if (++rounds > 100_000) {
-                    diagnostics.error(Category.Type, stmt.span, "$where 的 def 求值循环超过 100000 轮上限")
-                    return DefFlow.Err
-                }
-            }
-            DefFlow.Fall
-        }
-
-        is BreakStmt -> DefFlow.Break(stmt.label)
-        is ContinueStmt -> DefFlow.Continue
-
-        is ExprStmt -> {
-            constEval(stmt.expr, where, env, defOk = true) ?: return DefFlow.Err
-            DefFlow.Fall
         }
 
         else -> {
@@ -1441,6 +1359,75 @@ class Check(
             )
             DefFlow.Err
         }
+    }
+
+    /** while 的编译期解释(单形态节点;10 万轮上限防失控)。 */
+    private fun evalDefWhile(we: WhileExpr, env: MutableMap<String, ConstVal>, where: String): DefFlow {
+        if (we.label != null) {
+            diagnostics.error(Category.Unimplemented, we.span, "$where 的 def 求值暂不支持带标签循环")
+            return DefFlow.Err
+        }
+        var rounds = 0
+        while (true) {
+            val cond = constEval(we.cond, where, env, defOk = true)
+            if (cond == null) return DefFlow.Err
+            if (cond !is ConstVal.B) {
+                diagnostics.error(Category.Type, we.span, "$where 的 def 求值:while 条件须是编译期布尔")
+                return DefFlow.Err
+            }
+            if (!cond.v) return DefFlow.Fall
+            when (val body = evalDefBlock(we.body, env, where)) {
+                is DefFlow.Break -> return DefFlow.Fall
+                is DefFlow.Continue -> {}
+                is DefFlow.Err -> return DefFlow.Err
+                is DefFlow.Ret -> return body
+                is DefFlow.Fall -> {}
+            }
+            if (++rounds > 100_000) {
+                diagnostics.error(Category.Type, we.span, "$where 的 def 求值循环超过 100000 轮上限")
+                return DefFlow.Err
+            }
+        }
+    }
+
+    /** for 的编译期解释(双界半开区间,与 CoreEval 同语义;单界迭代点名)。 */
+    private fun evalDefFor(fe: ForExpr, env: MutableMap<String, ConstVal>, where: String): DefFlow {
+        if (fe.label != null) {
+            diagnostics.error(Category.Unimplemented, fe.span, "$where 的 def 求值暂不支持带标签循环")
+            return DefFlow.Err
+        }
+        if (fe.end == null) {
+            diagnostics.error(
+                Category.Unimplemented, fe.span,
+                "$where 的 def 求值 for 暂只支持双界区间(单界迭代数组/字符串未及;与 CoreEval 解释域对齐中)",
+            )
+            return DefFlow.Err
+        }
+        val lo = constEval(fe.start, where, env, defOk = true) as? ConstVal.I
+        val hi = constEval(fe.end, where, env, defOk = true) as? ConstVal.I
+        if (lo == null || hi == null) {
+            diagnostics.error(Category.Type, fe.span, "$where 的 def 求值:for 区间端点须是编译期整数")
+            return DefFlow.Err
+        }
+        var rounds = 0
+        var i = lo.v
+        while (i < hi.v) {
+            env[fe.name] = ConstVal.I(i)
+            val body = evalDefBlock(fe.body, env, where)
+            when (body) {
+                is DefFlow.Break -> return DefFlow.Fall
+                is DefFlow.Continue -> {}
+                is DefFlow.Err -> return DefFlow.Err
+                is DefFlow.Ret -> return body
+                is DefFlow.Fall -> {}
+            }
+            i = i.add(java.math.BigInteger.ONE)
+            if (++rounds > 100_000) {
+                diagnostics.error(Category.Type, fe.span, "$where 的 def 求值循环超过 100000 轮上限")
+                return DefFlow.Err
+            }
+        }
+        return DefFlow.Fall
     }
 
     /** 块执行:快照恢复(块内绑定不出块——内层遮蔽外层,块外原值复位)。 */

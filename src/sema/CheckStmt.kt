@@ -39,25 +39,15 @@ internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: Sema
         is BindStmt -> bindStmt(stmt)
         is AssignStmt -> assign(stmt)
 
-        is IfStmt -> {
-            expect(stmt.cond.span, SemaType.Bool, expr(stmt.cond))
-            block(stmt.thenBlock)
-            stmt.elseBlock?.let { block(it) }
-        }
-
-        is WhileStmt -> {
-            expect(stmt.cond.span, SemaType.Bool, expr(stmt.cond))
-            enterLoop(stmt.span, stmt.label)
-            block(stmt.body)
-            exitLoop()
-        }
-
-        is ForStmt -> forStmt(stmt)
         is ReturnStmt -> returnStmt(stmt)
         is LeaveStmt -> leaveStmt(stmt)
         is BreakStmt -> checkJump(stmt.span, "break", stmt.label)
         is ContinueStmt -> checkJump(stmt.span, "continue", stmt.label)
-        is ExprStmt -> exprStmt(stmt, resultValue, expected)
+        is ExprStmt -> when (val inner = stmt.expr) {
+            is WhileExpr -> whileExpr(inner)
+            is ForExpr -> forExpr(inner)
+            else -> exprStmt(stmt, resultValue, expected)
+        }
         is PinStmt -> pinStmt(stmt)
         is WithEnvStmt -> withEnvStmt(stmt)
         is UnsupportedStmt -> diagnostics.error(Category.Unimplemented, stmt.span, stmt.reason)
@@ -104,26 +94,6 @@ internal fun Check.bindStmt(stmt: BindStmt) {
 }
 
 /** for 语句:range 形态(start..end)元素为 i32;for-in 形态元素取自数组/string。 */
-internal fun Check.forStmt(stmt: ForStmt) {
-    val elemTy = if (stmt.end != null) {
-        expect(stmt.start.span, SemaType.I32, expr(stmt.start, expected = SemaType.I32))
-        expect(stmt.end.span, SemaType.I32, expr(stmt.end, expected = SemaType.I32))
-        SemaType.I32
-    } else {
-        val t = expr(stmt.start)
-        if (t !is SemaType.Array && t != SemaType.Str) {
-            diagnostics.error(Category.Type, stmt.start.span, "for-in 只支持数组或 string")
-        }
-        elemType(t)
-    }
-    push()
-    define(LocalSymbol(stmt.name, elemTy, BindKind.Var), stmt.span)
-    enterLoop(stmt.span, stmt.label)
-    block(stmt.body)
-    exitLoop()
-    pop()
-}
-
 /** return 语句:标签校验、值对齐返回类型,并把 lambda 上下文标记为有非局部返回。 */
 internal fun Check.returnStmt(stmt: ReturnStmt) {
     if (stmt.label != null && stmt.label != currentFun?.name) {
