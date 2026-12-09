@@ -11,6 +11,8 @@ import kotlin.test.assertTrue
  * "循环是语句:只执行,不产出可使用的值"。点名后凝固为 Error,外层传播
  * (括号分组/运算/调用)走 Error 容忍通道:单次点名、零级联。
  * 语句形态(whileStmt/forStmt,语句备选在前恒赢)不受影响,照常执行。
+ * 例外:`while true { }`(恒真且体内无 break)永不完成,产出 VoidNever——
+ * 值位容忍,按块表达式下降。
  */
 class LoopValueTest : LumosTest() {
     @Test
@@ -76,8 +78,24 @@ class LoopValueTest : LumosTest() {
     """ expect "0\n1\n7\n8\n"
 
     @Test
+    // `while true { }` 作值(类型 VoidNever——永不完成):Check 放行,按块表达式
+    // 下降(此前是 Desugar 的 void-gate-miss 内部错误)。f 不被调用(调用即不返回),
+    // 只断言链接通过。
+    fun trueLoopAsValueCompiles() {
+        val r = this link """
+            fun f() -> i32 {
+                val x: []i32 = while true { }
+                return len(x)
+            }
+            act main -> i32 { return 0 }
+        """
+        assertTrue(r is LumosTest.Result.Run, r.msg)
+        assertEquals(0, r.code, r.msg)
+    }
+
+    @Test
     fun testCaseCountGuard() {
         // 用例数核对(见 LumosTest.assertTestCaseCount):新增测试必须同步 +1。
-        assertTestCaseCount(8)
+        assertTestCaseCount(9)
     }
 }

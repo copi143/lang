@@ -631,12 +631,23 @@ class Desugar(
 
         is BlockExpr -> CoreBlockExpr(block(expr.block, functionFrame, lambdaFrame), expr.type, expr.span)
 
-        // while/for 表达式形态产出 Void——Check 主分派的门控必然已点名,
-        // 编译在 Check 阶段即失败,本节点不应到达 Desugar。
-        is WhileExpr, is ForExpr -> throw InternalCompilerError(
-            "Desugar", "void-gate-miss", expr.span,
-            "while/for 表达式形态带 Void 标记,门控未拦下——内部不变量破坏",
-        )
+        // while/for 表达式形态:会结束的循环产出 VoidUnit——Check 主分派的门控
+        // 必然已点名,编译在 Check 阶段即失败,本节点不应到达 Desugar。
+        is WhileExpr, is ForExpr ->
+            if (expr.type !is SemaType.VoidNever) throw InternalCompilerError(
+                "Desugar", "void-gate-miss", expr.span,
+                "while/for 表达式形态带 Void 标记,门控未拦下——内部不变量破坏",
+            ) else {
+                // 恒真循环(条件恒真且体无可到达 break)产出 VoidNever——永不完成;
+                // Check 的值位容忍通道放行(`val x = while true { }`),按块表达式
+                // 下降:循环语句 + 永不出现的块值(类型仍是 VoidNever,下降层对
+                // 恒真循环的出口块按静态死路处理)。
+                CoreBlockExpr(
+                    CoreBlock(stmt(ExprStmt(expr, expr.span), functionFrame, lambdaFrame), expr.span),
+                    expr.type,
+                    expr.span,
+                )
+            }
 
         is FailExpr -> CoreFailExpr(
             value = expr.value?.let { expr(it, functionFrame, lambdaFrame) },
