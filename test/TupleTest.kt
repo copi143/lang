@@ -1,6 +1,8 @@
 package lumos
 
+import lumos.shared.diag.Category
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
  * 元组:匿名位置 struct 的糖 + SIMD 式逐元素语义。
@@ -232,5 +234,37 @@ class TupleTest : LumosTest() {
     fun mixedTupleRejected() {
         this run "act main() -> i32 {\n    val t = (i32, x: i32)\n    return 0\n}" compile "不能混合匿名与命名字段"
         this run "act main() -> i32 {\n    val t = (x: i32, i32)\n    return 0\n}" compile "不能混合匿名与命名字段"
+    }
+
+    @Test
+    // 元组字面量的零大小元素:与元组类型位同一判据点名。此前字面量路径漏拦——
+    // ()(unit)、fail(⊥)与全分支跳转的 if/match(VoidNever)作元素一路带到
+    // CoreToLow 的布局计算,才以"非标量字段"内部错误现形。
+    fun tupleLiteralRejectsZeroSizedElements() {
+        this compile """
+        act main() -> i32 {
+            val t = ((), 1)
+            print(t.v2)
+            return 0
+        }
+        """ compile "元组元素不能是 unit/never"
+
+        this compile """
+        act main() -> i32 {
+            val k = 1
+            val t = (if k < 1 { return 1 } else { return 2 }, 3)
+            print(t.v2)
+            return 0
+        }
+        """ compile "元组元素不能是 unit/never"
+
+        val d = this compile """
+        fun f() -> i32 or string {
+            val t = (fail "bad", 1)
+            return t.v2
+        }
+        act main() -> i32 { return 0 }
+        """ compileDiagnostic "元组元素不能是 unit/never"
+        assertEquals(Category.Type, d.category)
     }
 }

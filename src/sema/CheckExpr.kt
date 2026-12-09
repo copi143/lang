@@ -560,6 +560,16 @@ internal fun Check.tupleExpr(expr: TupleExpr, expected: SemaType?): SemaType {
         diagnostics.error(Category.Type, expr.span, "元组元素暂不支持 T or E")
         return SemaType.Error
     }
+    // 零大小槽位约束与元组类型位(resolveType)同一判据:字面量路径同样要点名——
+    // 此前漏拦,()`(Unit)、fail(⊥)与全分支跳转的 if/match(VoidNever)作元素
+    // 一路带到 CoreToLow 的布局计算才以"非标量字段"内部错误现形。
+    expr.elements.forEachIndexed { i, fe ->
+        val t = fields[i].type
+        if (t == SemaType.Unit || t == SemaType.Never || t is SemaType.VoidNever) {
+            diagnostics.error(Category.Type, fe.expr.span, "元组元素不能是 unit/never(零大小槽位 v1 未开放)")
+            return SemaType.Error
+        }
+    }
     expected?.let { e ->
         if (e is SemaType.Struct && Tuples.isTupleName(e.name)) {
             expect(expr.span, e, SemaType.Struct(tupleStruct(fields, expr.span)))
