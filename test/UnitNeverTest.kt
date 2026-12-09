@@ -130,6 +130,26 @@ class UnitNeverTest : LumosTest() {
     """ expect "2\n0\n"
 
     @Test
+    // lambda 里的发散分支:leave 收尾的分支类型是 VoidNever(与 return 同款),不参与
+    // 分支统一——此前 leave 的节点类型停留在缺省的 Unit,被误报"期望 Unit,实际 i32"。
+    fun leaveBranchUnifiesLikeReturn() = this run """
+    fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }
+    act main -> i32 {
+        val f = lambda { p: i32 ->
+            val a = if p > 2'i32 { leave 7'i32 } else { p }
+            val b = match p {
+                0 => leave 8'i32
+                _ => p + 1'i32
+            }
+            a + b
+        }
+        print(each(#[1'i32], f))
+        print(each(#[0'i32], f))
+        return 0
+    }
+    """ expect "3\n8\n"
+
+    @Test
     // 空 match 仅对 never 合法(平凡穷尽);参数位 never 可声明。
     fun emptyMatchOnNever() = this compile """
     fun absorb(n: never) -> i32 = match n {

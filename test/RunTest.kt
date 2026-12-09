@@ -3,6 +3,7 @@ package lumos
 import lumos.shared.diag.Category
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * run 内建(立即求值块通道,统一模型的内联块形态):
@@ -99,6 +100,27 @@ class RunTest : LumosTest() {
     """ expect "9\n"
 
     @Test
+    // 以跳转收尾的 run 块是发散的(没有值可丢弃):语句位的"run 块的值被丢弃"不适用——
+    // leave 的节点类型是 VoidNever 后,这类块的类型从 Unit 变为发散,丢弃检查须同列豁免。
+    // 函数体与 lambda 体各一处(lambda 体里的 run 块不在尾值位)。
+    fun runBlockEndingWithJumpIsNotADiscardedValue() = this run """
+        act g() -> i32 {
+            run { -> return 4 }
+            print(1)
+            return 0
+        }
+        act main -> i32 {
+            val f = lambda { ->
+                run { -> leave 9 }
+                0
+            }
+            print(f())
+            print(g())
+            return 0
+        }
+    """ expect "9\n4\n"
+
+    @Test
     // 块作用域:内层绑定遮蔽外层,出块恢复。
     fun blockScopeShadowing() = this run """
         act main -> i32 {
@@ -128,6 +150,6 @@ class RunTest : LumosTest() {
     @Test
     fun testCaseCountGuard() {
         // 用例数核对(见 LumosTest.assertTestCaseCount):新增测试必须同步 +1。
-        assertTestCaseCount(11)
+        assertTestCaseCount(12)
     }
 }

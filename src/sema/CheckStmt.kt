@@ -112,7 +112,10 @@ internal fun Check.exprStmt(
         }
         // 语句位 run 的值丢弃检查:块产出非 Unit 值被丢弃即冗余——绑定或删除。
         // (run 是立即求值的块,checkUnusedCall 的颜色启发式看不到块内效果,故在此裁决。)
-        if (stmt.expr is CallExpr && ty != SemaType.Unit && ty != SemaType.Never && ty != SemaType.Error) {
+        // 发散(never/VoidNever:块以 return/leave 收尾)没有值可丢弃,同 Unit 豁免。
+        if (stmt.expr is CallExpr && ty != SemaType.Unit && ty != SemaType.Never &&
+            ty !is SemaType.VoidNever && ty != SemaType.Error
+        ) {
             val callee = (stmt.expr as CallExpr).callee as? NameExpr
             if ((callee?.symbol as? BuiltinSymbol)?.name == "run") {
                 diagnostics.error(

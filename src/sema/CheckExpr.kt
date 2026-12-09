@@ -1482,6 +1482,10 @@ internal fun Check.leaveExpr(expr: LeaveExpr): SemaType {
     // 伪类型退出值按梯子凝固(合并类型里不能携带伪类型)。
     ty = settlePseudo(ty) { t -> expr.value?.let { materializeExpr(it, t) } }
     mergeLambdaExit(ctx, expr.span, ty)
+    // 节点类型同样是 VoidNever(return/break/continue 同款):块尾是 leave 时块值
+    // 取 last.expr.type——不回填则停留在缺省的 Unit,lambda 里
+    // `if c { leave 1 } else { 2 }` 被误报"期望 Unit,实际 i32"。
+    expr.type = SemaType.VoidNever
     return SemaType.VoidNever
 }
 
