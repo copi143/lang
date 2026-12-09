@@ -8,7 +8,11 @@ import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.LintSettings
 import lumos.shared.diag.Span
 import org.antlr.v4.runtime.*
+import org.antlr.v4.runtime.atn.ATN
+import org.antlr.v4.runtime.atn.ParserATNSimulator
+import org.antlr.v4.runtime.atn.PredictionContextCache
 import org.antlr.v4.runtime.atn.PredictionMode
+import org.antlr.v4.runtime.dfa.DFA
 import org.antlr.v4.runtime.misc.ParseCancellationException
 
 object Parse {
@@ -42,6 +46,44 @@ object Parse {
         }
         return false
     }
+
+    /**
+     * ANTLR 预测缓存的一代:DFA(每个判定一个)+ 共享预测上下文缓存。
+     *
+     * 为什么不直接用生成器自带的:ANTLR 把这两个缓存放在解析器类的**静态字段**
+     * 里,跨所有解析器实例共享且从不清退。普通程序的 SLL 预测是有界的(示例集
+     * 反复解析,DFA 稳定在约 2k 个状态);但花括号控制头嵌套时(`if cond {` 的
+     * `{` 既是控制结构的块、又可能是 cond 的尾随 lambda),postfixExpr/primary
+     * 的判定会落到全上下文预测,DFA 状态按调用栈上下文键控——每个这样的程序
+     * 新增上千状态、约 10MB,且永不释放(compile fuzz 连跑约 150 个种子即耗尽
+     * 2GB 堆;LSP 边输入边解析残缺程序同样会累积)。静态字段是 final,只能绕开:
+     * 每个解析器挂到当前这一代缓存上,一次解析后状态数超预算就整体换代——
+     * 旧代被在途解析引用到结束为止,之后随 GC 回收。
+     */
+    private class PredictionCache(atn: ATN) {
+        val dfas: Array<DFA> = Array(atn.numberOfDecisions) { DFA(atn.getDecisionState(it), it) }
+        val contexts = PredictionContextCache()
+
+        fun stateCount(): Int = dfas.sumOf { it.states.size }
+    }
+
+    /** 预测缓存的状态数预算(约 2k 是正常程序的稳态;每个状态平均几 KB)。 */
+    private const val PREDICTION_STATE_BUDGET = 8192
+
+    @Volatile
+    private var predictionCache = PredictionCache(LumosParser._ATN)
+    private val predictionCacheLock = Any()
+
+    /** 一次解析后检查:缓存超出预算即换代(比对代际身份,并发解析下只换一次)。 */
+    private fun trimPredictionCache(used: PredictionCache) {
+        if (used.stateCount() <= PREDICTION_STATE_BUDGET) return
+        synchronized(predictionCacheLock) {
+            if (predictionCache === used) predictionCache = PredictionCache(LumosParser._ATN)
+        }
+    }
+
+    /** 当前代预测缓存的状态数(测试观测用:解析任意多程序后都必须不超预算)。 */
+    internal fun predictionCacheStates(): Int = predictionCache.stateCount()
 
     /**
      * @param lenient 为 true 时不因诊断抛出:ANTLR 错误恢复仍产出(残缺)树,
@@ -108,6 +150,9 @@ object Parse {
         }
         lexer.removeErrorListeners()
         lexer.addErrorListener(listener)
+        // 解析器挂到当前代的预测缓存上(见 PredictionCache)。
+        val generation = predictionCache
+        parser.interpreter = ParserATNSimulator(parser, LumosParser._ATN, generation.dfas, generation.contexts)
         // 两段式解析:第一遍 SLL + Bail(快路径,语法正确时零错误处理开销,
         // 也不产生诊断);失败则倒带重跑 LL + 默认错误恢复——SLL 在歧义处
         // 可能误报,完整 LL 保证诊断与树形态和单遍解析一致。
@@ -123,6 +168,8 @@ object Parse {
             parser.errorHandler = DefaultErrorStrategy()
             parser.addErrorListener(listener)
             parser.program()
+        } finally {
+            trimPredictionCache(generation)
         }
         QuotedNameCheck.check(tokens, diagnostics)
         LayoutCheck.check(tree, tokens, diagnostics, lint)
