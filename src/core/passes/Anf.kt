@@ -240,6 +240,20 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
             leftPre + bindStmts to ref
         }
 
+        is CoreLambdaExpr -> {
+            // 尾值须原子(core-anf-atomic):run 块/值位 if·match 作 lambda 尾表达式时
+            // 绑定到体内临时,尾表达式只剩名字引用(此前原样保留,验证器即拒:
+            // "lambda 尾表达式 仍是复合表达式")。
+            val body = rewriteBlock(expr.body)
+            val loweredTail = expr.tailExpr?.let { rewriteExpr(it) } ?: (emptyList<CoreStmt>() to null)
+            val (tailPre, tail) = loweredTail
+            val (bindStmts, ref) = if (tail != null && !isAtomic(tail)) bind(tail, tail.span) else (emptyList<CoreStmt>() to tail)
+            emptyList<CoreStmt>() to expr.copy(
+                body = CoreBlock(body.stmts + tailPre + bindStmts, body.span),
+                tailExpr = ref,
+            )
+        }
+
         is CoreBlockExpr -> emptyList<CoreStmt>() to expr.copy(block = rewriteBlock(expr.block))
 
         is CoreFailExpr -> {

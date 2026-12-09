@@ -224,4 +224,29 @@ class DeadCodeTest : LumosTest() {
             return 0
         }
     """ expect "7\n"
+
+    // ------------------------------------------- lambda 尾值是体内即退出的 run 块
+
+    @Test
+    // lambda 的尾值是 run 块(体内带语句):ANF 把它绑定成体内临时(非原子),尾只剩名字
+    // 引用;块值永不出现,lambda 收尾照常(此前是验证器 core-anf-atomic"lambda 尾表达式
+    // 仍是复合表达式")。
+    fun lambdaTailRunBlockThatExits() {
+        val r = this run """
+            act main -> i32 {
+                val f = lambda { ->
+                    run { -> leave 7 }
+                }
+                val g = lambda { ->
+                    val k = 8
+                    run { -> leave k }
+                }
+                print(f())
+                print(g())
+                return 0
+            }
+        """
+        assertTrue(r is LumosTest.Result.Run) { r.msg }
+        assertEquals("7\n8\n", r.output) { r.msg }
+    }
 }
