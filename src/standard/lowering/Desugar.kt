@@ -587,10 +587,25 @@ class Desugar(
 
         is MatchExpr -> CoreMatchExpr(
             expr(expr.scrutinee, functionFrame, lambdaFrame),
-            expr.arms.map {
+            expr.arms.map { arm ->
                 CoreMatchArm(
-                    it.pattern, expr(it.result, functionFrame, lambdaFrame), it.span,
-                    it.guard?.let { g -> expr(g, functionFrame, lambdaFrame) },
+                    arm.pattern,
+                    // 臂尾跳转(return/leave/break/continue)与块尾同通道:降为
+                    // 语句节点——包进无尾值的块表达式,臂值类型是 VoidNever
+                    // (Check 的臂统一按发散臂处理;LowerMatch 对发散臂不写
+                    // 结果槽)。表达式中间的跳转仍由 Check 点名。
+                    when (val r = arm.result) {
+                        is ReturnExpr, is LeaveExpr, is BreakExpr, is ContinueExpr ->
+                            CoreBlockExpr(
+                                CoreBlock(stmt(ExprStmt(r, r.span), functionFrame, lambdaFrame), r.span),
+                                SemaType.VoidNever,
+                                r.span,
+                            )
+
+                        else -> expr(r, functionFrame, lambdaFrame)
+                    },
+                    arm.span,
+                    arm.guard?.let { g -> expr(g, functionFrame, lambdaFrame) },
                 )
             },
             expr.type,

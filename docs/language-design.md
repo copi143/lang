@@ -822,7 +822,8 @@ C 的 `size_t` 在包装层收窄为 i32（`as` 域检查），包装层本来�
 **match 守卫与 struct/元组模式**、**并行赋值**、**冗余括号警告**、def 编译期求值（for-in/内建纯函数表/任意精度整数）、
 **main 返回 unit**（`act main` 无注解或 `-> unit`；ABI 壳固定返回 0——进程出口码是 ABI 语义而非源码级隐式
 `return 0`，`-> i32` 的 main 缺 return 仍拒绝——Check 出口覆盖点名:函数体恒 Unit,尾表达式
-不是返回值,非 Unit 返回必须保证发散出口(显式 return/fail;循环与缺 else 的 if 不构成出口兜底)）、
+不是返回值,非 Unit 返回必须保证发散出口(显式 return/fail;循环与缺 else 的 if 不构成出口兜底;
+match 全臂发散且控制流落不到其后时同判——末臂无守卫且必中:通配/绑定名,或 scrutinee 是 Result/bool)）、
 FFI（`ffi fun`/`ffi act`/`ffi struct`/**vararg 尾位**（`...: T` 同型与裸 `...`））、
 **能力域（ffi 声明 `@normal`/`@rawmem` 强制表态、直呼/操作门禁、能力域块）**、`with pin` 作用域、
 **env 隐式环境（`@env` 声明/传递闭包推导/`with XxxEnv` 遮蔽/act 入口纪律,穿参复用 var inout ABI）**、

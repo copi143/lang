@@ -52,10 +52,12 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
         var t = expr(arm.result, expected = expected)
         // 伪类型臂值按梯子即刻凝固(各臂不同值,不存在单一编译期值)。
         t = settlePseudo(t) { materializeExpr(arm.result, it) }
-        // 发散臂(never)不参与统一:match 的类型取其余臂(⊥ ∪ T = T)。
+        // 发散臂不参与统一:match 的类型取其余臂(⊥ ∪ T = T)。发散 = never
+        // (fail 出口/空 match)与 VoidNever(臂尾跳转 return/leave——if 的
+        // 分支统一同例)。
         if (result == null) result = t
-        else if (result == SemaType.Never) result = t
-        else if (t != SemaType.Never) expect(arm.span, result, t)
+        else if (isDivergingType(result)) result = t
+        else if (!isDivergingType(t)) expect(arm.span, result, t)
         pop()
     }
     return result ?: SemaType.Error

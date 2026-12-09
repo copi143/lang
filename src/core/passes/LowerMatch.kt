@@ -258,6 +258,27 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         return out
     }
 
+    /** 发散臂:臂值类型 never(fail 出口)或 VoidNever(臂尾跳转 return/leave)。 */
+    private fun isDivergingArm(armExpr: CoreExpr): Boolean =
+        armExpr.type == SemaType.Never || armExpr.type is SemaType.VoidNever
+
+    /**
+     * 链闭合(控制流落不到 match 之后):末臂无守卫且必中——模式不可驳(通配/
+     * 绑定名),或 scrutinee 是 Result/bool(Check 的覆盖检查已保证穷尽:未覆盖
+     * 时编译已失败)。与 Check.matchAlwaysExits 同一判据。
+     */
+    private fun closesChain(expr: CoreMatchExpr): Boolean {
+        val last = expr.arms.lastOrNull() ?: return false
+        if (last.guard != null) return false
+        val scrut = expr.scrutinee.type
+        if (scrut is SemaType.Or || scrut == SemaType.Bool) return true
+        return when (val p = last.pattern) {
+            is Pattern.Wildcard -> true
+            is Pattern.Name -> p.inner == null && p.resolvedVariant == null
+            else -> false
+        }
+    }
+
     /**
      * 臂链下降:守卫臂的失败路径把余下臂折入本臂块内续试(嵌套展开)。
      * 守卫先绑定到临时名(条件位原子),且在模式绑定之后求值(可用模式变量)。
@@ -271,17 +292,27 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         resultName: String?,
         resultType: SemaType,
         span: Span,
+        closes: Boolean,
     ): List<CoreBranch> {
         val out = mutableListOf<CoreBranch>()
         val scrutRef = name(scrutName, scrutType, BindKind.Val)
         var i = from
         while (i < arms.size) {
             val arm = arms[i]
-            val cond = patternCond(arm.pattern, tagName, scrutRef)
+            // 链闭合时末臂条件恒真:Check 的出口覆盖按同一判据认定"控制流落
+            // 不到 match 之后",下降据此让落空边成为常量假边——全臂发散的
+            // match 之后是静态死路(CoreToLow 的可达性对常量条件只走必然
+            // 一侧,据此补 unreachable)。
+            val cond = if (closes && i == arms.size - 1 && arm.guard == null) {
+                CoreBoolLit(true, SemaType.Bool, arm.span)
+            } else {
+                patternCond(arm.pattern, tagName, scrutRef)
+            }
             val bindings = patternBindings(arm.pattern, scrutName, scrutType)
             val (armPre, armExpr) = rewriteExpr(arm.result)
-            // 发散臂(类型 never:出口语句已终结,结果槽不写)与无结果槽同路。
-            val tail = if (resultName == null || armExpr.type == SemaType.Never) {
+            // 发散臂(类型 never/VoidNever:fail 出口、臂尾跳转——出口语句已
+            // 终结,结果槽不写)与无结果槽同路。
+            val tail = if (resultName == null || isDivergingArm(armExpr)) {
                 listOf(CoreExprStmt(armExpr, arm.span))
             } else {
                 listOf(CoreAssignStmt(nameLValue(resultName, resultType, arm.span), armExpr, arm.span))
@@ -299,7 +330,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
                 // 都要余下臂——尾部双份。连续守卫指数膨胀,现实 1-3 个可接受。
                 val gName = freshName("__match_g")
                 val (gPre, gExpr) = rewriteExpr(guard)
-                val rest = buildArmBranches(arms, i + 1, tagName, scrutName, scrutType, resultName, resultType, span)
+                val rest = buildArmBranches(arms, i + 1, tagName, scrutName, scrutType, resultName, resultType, span, closes)
                 val inner = CoreMultiBranch(
                     listOf(CoreBranch(name(gName, SemaType.Bool, BindKind.Val), CoreBlock(arm.span) {
                         addAll(armPre)
@@ -347,7 +378,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
             resultName = null
         }
 
-        val branches = buildArmBranches(expr.arms, 0, tagName, scrutName, scrutType, resultName, resultType, span)
+        val branches = buildArmBranches(expr.arms, 0, tagName, scrutName, scrutType, resultName, resultType, span, closesChain(expr))
         val multi = CoreMultiBranch(branches, null, span)
         val scope = CoreScopeStmt(CoreBlock(listOfNotNull(bindScrut, bindTag, multi), span), span)
 

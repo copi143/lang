@@ -1450,23 +1450,35 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         }
 
         fun finish(ret: LowType?) {
-            // 前驱边:所有终结器引用的目标标签。未终结且无前驱的非入口块是死块
-            // (双臂 return 的 if 合并块、循环后的静态死路等)——补 unreachable,
-            // 不属于"应有显式出口"的断言范围(Check 的出口覆盖已保证可达路径
-            // 全部终结)。
-            val referenced = blocks.values.flatMap { b ->
-                when (val t = b.terminator) {
+            // 从入口出发的可达集(常量条件分支只走必然执行的一侧:`if true`、
+            // match 的必中末臂、`while true`——落空边上的块对可达性而言不存在)。
+            // 未终结且不可达的块是死块(双臂 return 的 if 合并块、全臂发散的
+            // match 之后、循环后的静态死路,以及死块的下游——只看"无前驱"会
+            // 漏掉仅被死块引用的那一段)——补 unreachable,不属于"应有显式
+            // 出口"的断言范围(Check 的出口覆盖已保证可达路径全部终结)。
+            fun successors(label: String): List<String> =
+                when (val t = blocks[label]?.terminator) {
                     is LowBr -> listOf(t.dest)
-                    is LowCondBr -> listOf(t.thenBlock, t.elseBlock)
+                    is LowCondBr -> when (val c = t.cond) {
+                        is LowConstInt -> if (c.value != 0L) listOf(t.thenBlock) else listOf(t.elseBlock)
+                        else -> listOf(t.thenBlock, t.elseBlock)
+                    }
                     is LowSwitch -> t.cases.map { it.second } + t.default
                     else -> emptyList()
                 }
-            }.toSet()
-            val entryLabel = blocks.keys.firstOrNull()
+            val reachable = mutableSetOf<String>()
+            blocks.keys.firstOrNull()?.let { entry ->
+                val work = ArrayDeque<String>()
+                work += entry
+                while (work.isNotEmpty()) {
+                    val label = work.removeLast()
+                    if (reachable.add(label)) work += successors(label)
+                }
+            }
             for (block in blocks.values) {
                 if (block.terminator == null) {
                     when {
-                        block.label != entryLabel && block.label !in referenced ->
+                        block.label !in reachable ->
                             block.terminator = LowUnreachable
                         // Unit 返回的函数体可自然结束(如 while 是尾语句),隐式补 return。
                         // 非 Unit 返回的可达块未终结属 lowering bug(Check 出口覆盖
@@ -1543,7 +1555,10 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         SemaType.Self -> error("CoreToLow: 契约 Self 占位泄漏到下降层")
         // Void(禁止使用标记)只存在于 Check 层;主分派门控保证不泄漏(到达即 bug)。
         SemaType.VoidUnit -> error("CoreToLow: Void 标记泄漏到下降层(门控未拦下)")
-        SemaType.VoidNever -> error("CoreToLow: Void 标记泄漏到下降层(门控未拦下)")
+        // VoidNever(恒真循环/全臂跳转的 if·match——永不产出值)在值位与 ⊥ 同例:
+        // Check 的容忍通道放行(位置不可达,值永不出现),到达这里的只是 zero-init
+        // 的临时占位(与 never 同一 i32 表示)——if/match 全分支跳转时的结果槽。
+        SemaType.VoidNever -> LowI32
         SemaType.AnyObj -> LowType.Ptr(null)
         // 身份盒 mut[T] / 元组容器 Map:运行时对象,低层统一 obj 指针。
         is SemaType.Mut, is SemaType.Map -> LowType.Ptr(null)
