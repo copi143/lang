@@ -59,6 +59,8 @@ data class LowIntLayout(val storageBytes: Int, val align: Int)
 
 enum class LowBinOp {
     Add, Sub, Mul, SDiv, UDiv, SRem, URem, Shl, LShr, AShr, And, Or, Xor,
+    /** 循环移位(LLVM fshl/fshr intrinsics):移位量 mod 宽度,超界安全。 */
+    FShl, FShr,
 }
 
 enum class LowCmpPred {

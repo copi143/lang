@@ -33,8 +33,7 @@ lexer grammar LumosLexer;
     }
 }
 
-// ---- 关键字(类型位置的名字 bool/string/char/Addr 等与值 true/false 是
-//      软关键字,由 NAME 承载;真身经 %% 路径恒可达) ----
+// ---- 关键字 ----
 
 USE: 'use';
 DEF: 'def';
@@ -54,24 +53,29 @@ VARIANT: 'variant';
 ENUM: 'enum';
 MARK: 'mark';
 
-IF: 'if';
-ELSE: 'else';
+// 块终结符
+RETURN: 'return'; // 退出具名函数
+LEAVE: 'leave'; // 退出匿名函数
+BREAK: 'break'; // 终止整个迭代
+CONTINUE: 'continue'; // 进入下一次迭代
+
+// 块声明符
+IF: 'if'; // 条件块
+ELSE: 'else'; // 条件块
+MATCH: 'match'; // 条件块
 FOR: 'for';
 WHILE: 'while';
+
 IN: 'in';
-MATCH: 'match';
-RETURN: 'return';
-BREAK: 'break';
-CONTINUE: 'continue';
 FAIL: 'fail';
 WITH: 'with';
 PIN: 'pin';
 
+// 类型转换
 AS: 'as';
 ASQ: 'as?';
 TO: 'to';
 BITCAST: 'bitcast';
-LEAVE: 'leave';
 
 AND: '&&';
 OROR: '||';
@@ -79,16 +83,18 @@ OR: 'or';
 
 ARROW: '->';
 
-// 循环标签标记:`name@for` / `break@name`。仅出现在 label / break / continue 位置。
-AT: '@';
+AT: '@'; // 注解、标签
 
 // ---- 标点与运算符(多字符在前,同名不再依赖次序;最长匹配由 ANTLR 保证) ----
 
-DCOLON: '::';
-// 契约依赖方向:A :> B(A 是 B 的超集)/ A <: B(子集)。最长匹配优先于 : 与 <。
-SUPSET: ':>';
-SUBSET: '<:';
+PP: '%%'; // 内建根标记
+DCOLON: '::'; // 全局根标记
+
+SUPSET: ':>'; // 契约依赖方向
+SUBSET: '<:'; // 契约依赖方向
+
 MATCHARROW: '=>';
+
 EQ: '==';
 NE: '!=';
 LE: '<=';
@@ -104,6 +110,10 @@ LBRACE: '{';
 RBRACE: '}';
 DOT: '.';
 STAR: '*';
+// 循环移位(rotate):`x <<~ n` / `x ~>> n`——移位量 mod 宽度(LLVM fshl/fshr),
+// 超界安全(与 << >> 的 poison 语义区分)。`<<~` 无空格即循环左移;
+// `x << ~y`(移位量按位取反)带空格书写,词法自然区分。
+SHLROT: '<<~';
 SHL: '<<';
 SHR: '>>';
 PLUSEQ: '+=';
@@ -122,10 +132,10 @@ AMP: '&';
 PLUS: '+';
 MINUS: '-';
 SLASH: '/';
+// 循环移位的 `~>>` 在 TILDE 之前(最长匹配:三字符连续才成 token,`~y` 不误切)。
+SHRROT: '~>>';
 TILDE: '~';
 EXCL: '!';
-// 内建根标记(%%types.num.i32)。紧邻的两个 % 贪婪成 PP;a % % b(带空格)仍是两个取模。
-PP: '%%';
 PERCENT: '%';
 SEMI: ';';
 

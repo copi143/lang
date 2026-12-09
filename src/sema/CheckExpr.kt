@@ -21,7 +21,7 @@ private val ARITH_BIT_OPS = setOf(
     BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div, BinOp.Mod,
     BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor,
 )
-private val TUPLE_LIFT_OPS = ARITH_BIT_OPS + setOf(BinOp.Shl, BinOp.Shr)
+private val TUPLE_LIFT_OPS = ARITH_BIT_OPS + setOf(BinOp.Shl, BinOp.Shr, BinOp.RotL, BinOp.RotR)
 private val COMPARE_OPS = setOf(BinOp.Eq, BinOp.Ne, BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge)
 private val LOGIC_OPS = setOf(BinOp.And, BinOp.Or)
 
@@ -922,7 +922,9 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
     }
     // 伪类型(int)归一:移位量恒 i32;一侧伪一侧具体 → 物化到具体侧;
     // 双伪的算术/按位折叠出新伪值(带值传播),比较按值定型 Bool。
-    if ((expr.op == BinOp.Shl || expr.op == BinOp.Shr) && r is SemaType.PseudoInt) {
+    if ((expr.op == BinOp.Shl || expr.op == BinOp.Shr || expr.op == BinOp.RotL || expr.op == BinOp.RotR) &&
+        r is SemaType.PseudoInt
+    ) {
         materializeExpr(expr.right, SemaType.I32)
         r = SemaType.I32
     }
@@ -1047,6 +1049,19 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
             // 移位:左操作数需 shift 能力,移位量恒为 i32(与数组下标同约定)。
             if (l !is SemaType.Bits || !l.shift) {
                 diagnostics.error(Category.Type, expr.left.span, "该类型不支持移位")
+                SemaType.Error
+            } else {
+                expect(expr.right.span, SemaType.I32, r)
+                l
+            }
+        }
+
+        BinOp.RotL, BinOp.RotR -> {
+            // 循环移位:左操作数需按位能力(rotate 不改语义位,不要求 shift);
+            // 移位量恒 i32,fshl/fshr 原语 mod 宽度——超界安全(与 << >> 的
+            // poison 语义区分)。
+            if (l !is SemaType.Bits || !l.bitwise) {
+                diagnostics.error(Category.Type, expr.left.span, "循环移位的左操作数须是整数")
                 SemaType.Error
             } else {
                 expect(expr.right.span, SemaType.I32, r)

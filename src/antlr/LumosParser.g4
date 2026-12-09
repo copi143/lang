@@ -289,7 +289,8 @@ bitXorExpr: bitAndExpr (CARET bitAndExpr)*;
 bitAndExpr: eqExpr (AMP eqExpr)*;
 eqExpr: relExpr ((EQ | NE) relExpr)*;
 relExpr: shiftExpr ((LT | GT | LE | GE) shiftExpr)*;
-shiftExpr: addExpr ((SHL | SHR) addExpr)*;
+// 循环移位:`x <<~ n` / `x ~>> n`——移位量 mod 宽度(fshl/fshr,超界安全)。
+shiftExpr: addExpr ((SHL | SHR | SHLROT | SHRROT) addExpr)*;
 addExpr: mulExpr ((PLUS | MINUS) mulExpr)*;
 mulExpr: unaryExpr ((STAR | SLASH | PERCENT) unaryExpr)*;
 

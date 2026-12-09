@@ -83,6 +83,18 @@ class BitOpsTest : LumosTest() {
     }
 
     @Test
+    fun rotateSemanticsAndBounds() = this run """
+    act main -> i32 {
+        print(h'DEADBEEF'u64 <<~ 8)
+        print(h'8000000000000000'u64 ~>> 1)
+        print((h'DEADBEEF'u64 <<~ 56) & 255)
+        print((h'DEADBEEF'u64 <<~ 0) == h'DEADBEEF'u64)
+        print((h'80000001'u32 ~>> 1) == h'C0000000'u32)
+        return 0
+    }
+    """ expect "956397711104\n4611686018427387904\n190\n1\n1\n"
+
+    @Test
     fun mixedWidthsAreRejected() {
         // 无后缀字面量按对侧适配(1 成为 i64);变量侧不参与协同,仍拒绝。
         this run "act main -> i32 { val x = 1 & 2'i64 ; print(x to i32) ; return 0 }" expect "0\n"

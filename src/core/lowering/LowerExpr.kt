@@ -676,6 +676,7 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
 internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = when (expr.op) {
     BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div, BinOp.Mod,
     BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor, BinOp.Shl, BinOp.Shr,
+    BinOp.RotL, BinOp.RotR,
         -> lowerArithBitShift(expr)
 
     BinOp.Eq, BinOp.Ne -> lowerEquality(expr)
@@ -831,6 +832,10 @@ internal fun CoreToLow.FunctionLowering.lowerArithBitShift(expr: CoreBinaryExpr)
         BinOp.BitAnd -> LowBinOp.And
         BinOp.BitOr -> LowBinOp.Or
         BinOp.BitXor -> LowBinOp.Xor
+        // 循环移位:fshl(x, x, n)=rotl / fshr(x, x, n)=rotr(LLVM intrinsics,
+        // 移位量 mod 宽度——超界安全;与 << >> 的 poison 语义区分)。
+        BinOp.RotL -> LowBinOp.FShl
+        BinOp.RotR -> LowBinOp.FShr
         else -> error("CoreToLow: 未知二元运算 ${expr.op}")
     }
     val result = builder.temp(type)

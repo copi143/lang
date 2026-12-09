@@ -632,7 +632,14 @@ class AstBuilder {
         }
 
     private fun shift(ctx: LumosParser.ShiftExprContext): StandardExpr =
-        binFold(ctx.addExpr().map { add(it) }, ctx) { if (it.symbol.type == LumosLexer.SHL) BinOp.Shl else BinOp.Shr }
+        binFold(ctx.addExpr().map { add(it) }, ctx) { op ->
+            when (op.symbol.type) {
+                LumosLexer.SHL -> BinOp.Shl
+                LumosLexer.SHLROT -> BinOp.RotL
+                LumosLexer.SHRROT -> BinOp.RotR
+                else -> BinOp.Shr
+            }
+        }
 
     private fun add(ctx: LumosParser.AddExprContext): StandardExpr =
         binFold(ctx.mulExpr().map { mul(it) }, ctx) { if (it.text == "+") BinOp.Add else BinOp.Sub }

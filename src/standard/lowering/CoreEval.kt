@@ -798,6 +798,8 @@ class CoreEval(private val program: CoreProgram) {
             BinOp.Eq, BinOp.Ne -> CVal.B(if (e.op == BinOp.Eq) l == r else l != r)
 
             BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> compare(e, l, r)
+            BinOp.RotL, BinOp.RotR -> throw abort(e.span, "def 求值:循环移位的宽度语义未及")
+
             BinOp.And, BinOp.Or -> {
                 val a = l as? CVal.B ?: throw abort(e.span, "def 求值：逻辑运算操作数不是 bool")
                 val b = r as? CVal.B ?: throw abort(e.span, "def 求值：逻辑运算操作数不是 bool")

@@ -729,6 +729,17 @@ class LowToLlvm(
                 LowBinOp.And -> m.intAnd(l, r, "bin")
                 LowBinOp.Or -> m.intOr(l, r, "bin")
                 LowBinOp.Xor -> m.intXor(l, r, "bin")
+                LowBinOp.FShl, LowBinOp.FShr -> {
+                    // 循环移位:rotl = fshl(x, x, n) / rotr = fshr(x, x, n)。
+                    // intrinsic 按结果类型宽度命名(llvm.fshl.i64 等),声明
+                    // 即可用(LLVM codegen 内联——裸机/libc 通道零依赖)。
+                    val tyRef = LLVMCore.LLVMTypeOf(l)
+                    val width = LLVMCore.LLVMGetIntTypeWidth(tyRef)
+                    val intrinsic = if (inst.op == LowBinOp.FShl) "llvm.fshl" else "llvm.fshr"
+                    val fnTy = m.typeFunction(tyRef, listOf(tyRef, tyRef, tyRef))
+                    val fn = rtFns.getOrPut("$intrinsic.i$width") { m.addFunction("$intrinsic.i$width", fnTy) to fnTy }.first
+                    m.call(fnTy, fn, listOf(l, l, r))
+                }
             }
         }
 

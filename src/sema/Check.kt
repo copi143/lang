@@ -1535,6 +1535,16 @@ class Check(
                 val rb = r as? ConstVal.B ?: return typeMismatch(e.span, where)
                 ConstVal.B(lb.v || rb.v)
             }
+
+            BinOp.RotL, BinOp.RotR -> {
+                // 循环移位的宽度语义:rotate 需要循环宽度(ConstVal.I 未携带
+                // 类型宽度;左操作数字面量的值域推断不可靠),随求值引擎扩展。
+                diagnostics.error(
+                    Category.Unimplemented, e.span,
+                    "$where 暂不支持循环移位(宽度语义未及;与 CoreEval 解释域对齐中)",
+                )
+                null
+            }
         }
     }
 

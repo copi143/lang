@@ -50,6 +50,6 @@ enum class BindKind(val label: String) {
     }
 }
 
-enum class BinOp { Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Mod, BitAnd, BitOr, BitXor, Shl, Shr }
+enum class BinOp { Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Mod, BitAnd, BitOr, BitXor, Shl, Shr, RotL, RotR }
 
 sealed interface SharedNode : Node
