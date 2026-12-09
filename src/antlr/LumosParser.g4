@@ -183,10 +183,6 @@ stmt
     : bindStmt
     | assignStmt
     | withStmt
-    | returnStmt
-    | leaveStmt
-    | breakStmt
-    | continueStmt
     | expr
     ;
 
@@ -243,11 +239,15 @@ headExpr: { int saved = headDepth; headDepth++; } expr { headDepth = saved; } ;
 // 自由表达式:括号/实参表/索引/元组/字面量元素/字段初始化等嵌套语境,
 // 恢复完整尾随 lambda 能力。
 freeExpr: { int saved = headDepth; headDepth = 0; } expr { headDepth = saved; } ;
-// return@name 指定具名函数(名字即标签)；leave@name 指定外层 lambda 标签。
-returnStmt: RETURN (AT NAME)? expr?;
-leaveStmt: LEAVE (AT NAME)? expr?;
-breakStmt: BREAK (AT NAME)?;
-continueStmt: CONTINUE (AT NAME)?;
+/** 跳转表达式(控制流单形态收尾):return/leave/break/continue 作为表达式,
+ *  产出 VoidNever(永不产出值)——合法位置 = 块尾表达式与独立语句
+ *  (ExprStmt 包装,经 blockValue/CheckStmt 特判豁免点名);表达式中间
+ *  直接消费点名「跳转不产出值」。return@name 指定具名函数(名字即标签);
+ *  leave@name 指定外层 lambda 标签。 */
+returnExpr: RETURN (AT NAME)? expr?;
+leaveExpr: LEAVE (AT NAME)? expr?;
+breakExpr: BREAK (AT NAME)?;
+continueExpr: CONTINUE (AT NAME)?;
 
 matchExpr: MATCH headExpr LBRACE (matchArm | nl)* RBRACE;
 // or 模式:A | B => e;分支不得绑定(绑定存在性无法在各分支间对齐)。
@@ -343,6 +343,10 @@ primary
     | ifExpr
     | whileExpr
     | forExpr
+    | returnExpr
+    | leaveExpr
+    | breakExpr
+    | continueExpr
     | FAIL ({$FAIL.line == _input.LT(1).getLine()}? expr)?
     | LPAREN freeExpr RPAREN
     | LPAREN RPAREN

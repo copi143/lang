@@ -764,7 +764,7 @@ class Check(
         // never(⊥)在 expect 位与任何期望类型兼容——发散表达式(return/fail/
         // break/continue/leave)不求值产出,所在路径必然已离开。这是定型规则,
         // 不是子类型:类型构造器不协变(Addr[never] 不得隐式变成 Addr[T])。
-        if (actual == SemaType.Never) return
+        if (actual == SemaType.Never || actual is SemaType.VoidNever) return
         if (actual is SemaType.Or && expected !is SemaType.Or) {
             diagnostics.error(Category.Result, span, "必须用 or 处理错误")
             return
@@ -1318,16 +1318,6 @@ class Check(
     }
 
     private fun evalDefStmt(stmt: Stmt, env: MutableMap<String, ConstVal>, where: String): DefFlow = when (stmt) {
-        is ReturnStmt -> {
-            val v = stmt.value
-            if (v == null) {
-                diagnostics.error(Category.Type, stmt.span, "$where 的 def 求值:裸 return 无值(def 是编译期函数,须产出值)")
-                DefFlow.Err
-            } else {
-                constEval(v, where, env, defOk = true)?.let { DefFlow.Ret(it) } ?: DefFlow.Err
-            }
-        }
-
         is BindStmt -> {
             if (stmt.kind != BindKind.Val || stmt.names != null) {
                 diagnostics.error(
@@ -1346,6 +1336,25 @@ class Check(
         is ExprStmt -> when (val inner = stmt.expr) {
             is WhileExpr -> evalDefWhile(inner, env, where)
             is ForExpr -> evalDefFor(inner, env, where)
+            // 跳转表达式(单形态):return 产 Ret(值由体尾核对),break/
+            // continue 产循环控制,leave 点名(def 域无 lambda 帧)。
+            is ReturnExpr -> {
+                val v = inner.value
+                if (v == null) {
+                    diagnostics.error(Category.Type, inner.span, "$where 的 def 求值:裸 return 无值(def 是编译期函数,须产出值)")
+                    DefFlow.Err
+                } else {
+                    constEval(v, where, env, defOk = true)?.let { DefFlow.Ret(it) } ?: DefFlow.Err
+                }
+            }
+
+            is BreakExpr -> DefFlow.Break(inner.label)
+            is ContinueExpr -> DefFlow.Continue
+            is LeaveExpr -> {
+                diagnostics.error(Category.Unimplemented, inner.span, "$where 的 def 求值暂不支持 leave(def 域无 lambda 帧)")
+                DefFlow.Err
+            }
+
             else -> {
                 constEval(inner, where, env, defOk = true) ?: return DefFlow.Err
                 DefFlow.Fall

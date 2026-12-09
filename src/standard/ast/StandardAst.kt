@@ -101,23 +101,27 @@ data class ForExpr(
     override val span: Span,
 ) : StandardExpr()
 
-data class ReturnStmt(
+/** 跳转表达式(return/leave/break/continue):产出 VoidNever(永不产出值)。
+ *  合法位置 = 块尾表达式与独立语句(ExprStmt 包装,经 blockValue/CheckStmt
+ *  特判豁免点名);表达式中间直接消费点名。 */
+
+data class ReturnExpr(
     val value: StandardExpr?,
     override val span: Span,
     /** `return@name`：指定的具名函数（名字即标签）；null 表示最近的具名函数。 */
     val label: String? = null,
-) : Stmt
+) : StandardExpr()
 
-data class LeaveStmt(
+data class LeaveExpr(
     val value: StandardExpr?,
     override val span: Span,
     /** `leave@name`：要退出的外层 lambda 标签；null 表示当前 lambda。 */
     val label: String? = null,
-) : Stmt
+) : StandardExpr()
 
-data class BreakStmt(val label: String?, override val span: Span) : Stmt
+data class BreakExpr(val label: String?, override val span: Span) : StandardExpr()
 
-data class ContinueStmt(val label: String?, override val span: Span) : Stmt
+data class ContinueExpr(val label: String?, override val span: Span) : StandardExpr()
 
 /** `with pin x { ... }`：x 在块内冻结，禁止 mut 赋值/移动/释放/传给 mut 函数/返回。
    `&x.field` 产生 `[U]`，仅在 pin 块内有效，不可逃逸。 */

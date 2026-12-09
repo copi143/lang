@@ -440,7 +440,6 @@ object Completion {
             when (st) {
                 is BindStmt -> visit(st.value)
                 is ExprStmt -> visit(st.expr)
-                is ReturnStmt -> st.value?.let(::visit)
                 else -> {}
             }
         }

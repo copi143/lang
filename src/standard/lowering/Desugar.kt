@@ -242,32 +242,34 @@ class Desugar(
             ))
         }
 
-        is ReturnStmt -> listOf(CoreExitStmt(
-            target = functionFrame,
-            effect = ExitEffect.Success,
-            value = stmt.value?.let { expr(it, functionFrame, lambdaFrame) },
-            span = stmt.span,
-        ))
-
-        is LeaveStmt -> {
-            val target = if (stmt.label == null) {
-                lambdaFrame ?: error("Desugar: leave 只允许出现在 lambda 内")
-            } else {
-                lambdaChain.lastOrNull { it.first == stmt.label }?.second
-                    ?: error("Desugar: 未知 lambda 标签 ${stmt.label}")
-            }
-            listOf(CoreExitStmt(
-                target = target,
-                effect = ExitEffect.Success,
-                value = stmt.value?.let { expr(it, functionFrame, lambdaFrame) },
-                span = stmt.span,
-            ))
-        }
-
-        is BreakStmt -> listOf(CoreBreakStmt(stmt.span, label = stmt.label))
-        is ContinueStmt -> listOf(CoreContinueStmt(stmt.span, label = stmt.label))
         is ExprStmt -> when (val inner = stmt.expr) {
-            // 控制流单形态的语句位:解包降为 Core 语句节点(无值语义)。
+            // 控制流单形态的语句位:解包降为 Core 语句节点(无值语义);
+            // 跳转表达式(块尾/独立语句)同通道——表达式中间的跳转被
+            // Check 点名,不可达 Desugar。
+            is ReturnExpr -> listOf(CoreExitStmt(
+                target = functionFrame,
+                effect = ExitEffect.Success,
+                value = inner.value?.let { expr(it, functionFrame, lambdaFrame) },
+                span = inner.span,
+            ))
+
+            is LeaveExpr -> {
+                val target = if (inner.label == null) {
+                    lambdaFrame ?: error("Desugar: leave 只允许出现在 lambda 内")
+                } else {
+                    lambdaChain.lastOrNull { it.first == inner.label }?.second
+                        ?: error("Desugar: 未知 lambda 标签 ${inner.label}")
+                }
+                listOf(CoreExitStmt(
+                    target = target,
+                    effect = ExitEffect.Success,
+                    value = inner.value?.let { expr(it, functionFrame, lambdaFrame) },
+                    span = inner.span,
+                ))
+            }
+
+            is BreakExpr -> listOf(CoreBreakStmt(inner.span, label = inner.label))
+            is ContinueExpr -> listOf(CoreContinueStmt(inner.span, label = inner.label))
             is IfExpr -> listOf(CoreMultiBranch(
                 listOf(
                     CoreBranch(
@@ -367,6 +369,10 @@ class Desugar(
     ): CoreExpr = when (expr) {
         // 命名实参在 Check 绑定时已重写为位置形态;到达下降即编译器事故。
         is NamedArgExpr -> error("Desugar: 命名实参未被调用绑定(${expr.name})")
+        // 跳转表达式的表达式位不可达:合法位置仅块尾/语句位(降为 Core
+        // 语句节点),表达式中间被 Check 点名。
+        is ReturnExpr, is LeaveExpr, is BreakExpr, is ContinueExpr ->
+            error("Desugar: 跳转表达式出现在表达式位(Check 门控未拦下)——内部不变量破坏")
 
         is TupleExpr -> CoreNewExpr(
             expr.typeName ?: error("Desugar: 元组构造缺少合成名"),

@@ -405,7 +405,7 @@ class AstBuilder {
     /** 函数体:块原样;`= expr` 严格展开为 { return expr }(糖在此消化,下游零改动)。 */
     private fun fnBody(ctx: LumosParser.FnBodyContext): Block =
         if (ctx.braceBlock() != null) block(ctx.braceBlock())
-        else Block(listOf(ReturnStmt(expr(ctx.expr()), span(ctx))), span(ctx))
+        else Block(listOf(ExprStmt(ReturnExpr(expr(ctx.expr()), span(ctx)), span(ctx))), span(ctx))
 
     private fun stmt(ctx: LumosParser.StmtContext): Stmt = when {
         ctx.bindStmt() != null -> bind(ctx.bindStmt())
@@ -438,19 +438,6 @@ class AstBuilder {
                 }
             }
         }
-        ctx.returnStmt() != null -> ReturnStmt(
-            ctx.returnStmt().expr()?.let { expr(it) },
-            span(ctx),
-            ctx.returnStmt().NAME()?.text,
-        )
-
-        ctx.leaveStmt() != null -> LeaveStmt(
-            ctx.leaveStmt().expr()?.let { expr(it) },
-            span(ctx),
-            ctx.leaveStmt().NAME()?.text,
-        )
-        ctx.breakStmt() != null -> BreakStmt(ctx.breakStmt().NAME()?.text, span(ctx))
-        ctx.continueStmt() != null -> ContinueStmt(ctx.continueStmt().NAME()?.text, span(ctx))
         ctx.expr() != null -> ExprStmt(expr(ctx.expr()), span(ctx))
         else -> UnsupportedStmt("未知语句", span(ctx))
     }
@@ -774,6 +761,20 @@ class AstBuilder {
             ctx.forExpr().label()?.NAME()?.text,
             span(ctx),
         )
+        // 跳转表达式(控制流单形态收尾):产出 VoidNever——语句位经 ExprStmt
+        // 包装(检查在 CheckStmt 特判豁免点名),表达式中间直接消费点名。
+        ctx.returnExpr() != null -> ReturnExpr(
+            ctx.returnExpr().expr()?.let { expr(it) },
+            span(ctx),
+            ctx.returnExpr().NAME()?.text,
+        )
+        ctx.leaveExpr() != null -> LeaveExpr(
+            ctx.leaveExpr().expr()?.let { expr(it) },
+            span(ctx),
+            ctx.leaveExpr().NAME()?.text,
+        )
+        ctx.breakExpr() != null -> BreakExpr(ctx.breakExpr().NAME()?.text, span(ctx))
+        ctx.continueExpr() != null -> ContinueExpr(ctx.continueExpr().NAME()?.text, span(ctx))
         ctx.FAIL() != null -> FailExpr(ctx.expr()?.let { expr(it) }, span(ctx))
         ctx.LSHARPLBRACE() != null && ctx.qualifiedName() != null -> NewExpr(
             // 构造形态:qualifiedName[...]#{...}(DCOLON 前缀的成员经点接名解析)。
@@ -804,7 +805,9 @@ class AstBuilder {
     }
 
     /** 统一绑定块(lambda 位):参数哨兵即 lambda 参数;braceBody 的 stmt* 贪婪
-     *  吞掉末尾表达式——与块值语义一致,把最后一个 ExprStmt 还原为尾表达式。 */
+     *  吞掉末尾表达式——与块值语义一致,把最后一个 ExprStmt 还原为尾表达式;
+     *  跳转表达式(return/leave/break/continue)除外——它们是语句,留在语句位
+     *  走语句解包(块尾跳转的 Core 形态是 CoreExitStmt 等语句节点)。 */
     private fun lambdaExpr(
         ctx: LumosParser.BraceBlockContext,
         label: String?,
@@ -812,7 +815,8 @@ class AstBuilder {
     ): StandardExpr {
         val params = ctx.lambdaParams()?.lambdaParam()?.map { lambdaParam(it) } ?: emptyList()
         val parsedStmts = ctx.braceBody().stmt().map { stmt(it) }
-        val tailExpr = (parsedStmts.lastOrNull() as? ExprStmt)?.expr
+        val last = parsedStmts.lastOrNull() as? ExprStmt
+        val tailExpr = last?.expr?.takeUnless { it is ReturnExpr || it is LeaveExpr || it is BreakExpr || it is ContinueExpr }
         val bodyStmts = if (tailExpr != null) parsedStmts.dropLast(1) else parsedStmts
         return LambdaExpr(
             params, Block(bodyStmts, span(ctx)), tailExpr, span(ctx),

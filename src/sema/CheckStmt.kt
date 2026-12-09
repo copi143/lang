@@ -23,29 +23,20 @@ internal fun Check.exitLoop() {
     loopDepth--
 }
 
-/** break / continue 的标签检查：无标签要求处于循环内，有标签要求能解析到外层循环。 */
-internal fun Check.checkJump(span: Span, keyword: String, label: String?) {
-    if (label == null) {
-        if (loopDepth == 0) diagnostics.error(Category.Syntax, span, "$keyword 只能用在循环里")
-        return
-    }
-    if (label !in loopLabels) {
-        diagnostics.error(Category.Syntax, span, "找不到可跳转的循环标签 $label（$keyword）")
-    }
-}
-
 internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: SemaType? = null) {
     when (stmt) {
         is BindStmt -> bindStmt(stmt)
         is AssignStmt -> assign(stmt)
 
-        is ReturnStmt -> returnStmt(stmt)
-        is LeaveStmt -> leaveStmt(stmt)
-        is BreakStmt -> checkJump(stmt.span, "break", stmt.label)
-        is ContinueStmt -> checkJump(stmt.span, "continue", stmt.label)
         is ExprStmt -> when (val inner = stmt.expr) {
+            // 控制流单形态的语句位:循环与跳转的检查直接调用(豁免
+            // expr() 主分派的 Void 门控——合法位置不点名)。
             is WhileExpr -> whileExpr(inner)
             is ForExpr -> forExpr(inner)
+            is ReturnExpr -> returnExpr(inner)
+            is LeaveExpr -> leaveExpr(inner)
+            is BreakExpr -> checkJump(inner.span, "break", inner.label)
+            is ContinueExpr -> checkJump(inner.span, "continue", inner.label)
             else -> exprStmt(stmt, resultValue, expected)
         }
         is PinStmt -> pinStmt(stmt)
@@ -94,69 +85,6 @@ internal fun Check.bindStmt(stmt: BindStmt) {
 }
 
 /** for 语句:range 形态(start..end)元素为 i32;for-in 形态元素取自数组/string。 */
-/** return 语句:标签校验、值对齐返回类型,并把 lambda 上下文标记为有非局部返回。 */
-internal fun Check.returnStmt(stmt: ReturnStmt) {
-    if (stmt.label != null && stmt.label != currentFun?.name) {
-        diagnostics.error(
-            Category.Syntax, stmt.span,
-            "return@${stmt.label} 只能指向当前具名函数（跨具名函数暂不支持）",
-        )
-    }
-    // pin 作用域内禁止返回 pinned 变量
-    rejectPinnedEscape(stmt.value, stmt.span, "返回 ")
-    // Or 返回函数的 return x 即 Ok(x)。期望仍穿完整 Or(Result 构造需要上下文),
-    // 整型伪值在此后置沉淀:按 ok 侧物化。
-    var ty = stmt.value?.let { expr(it, expected = currentReturn) } ?: SemaType.Unit
-    if (ty is SemaType.FfiStruct) {
-        // ffi struct 值是帧内存指针,不能跨函数边界返回(v1);C 结构返回经 ffi fun 物化。
-        diagnostics.error(
-            Category.Unimplemented, stmt.span,
-            "ffi struct 值不能作为普通函数返回值（值是帧内存指针）；请经由 C 接口或 Addr/指针传递",
-        )
-    }
-    ty = settlePseudo(ty) { t ->
-        val ok = (currentReturn as? SemaType.Or)?.ok as? SemaType.Bits
-        val target = ok ?: t
-        stmt.value?.let { materializeExpr(it, target) }
-    }
-    if (ty is SemaType.Bits && currentReturn is SemaType.Or) ty = currentReturn
-    expectReturn(stmt.span, ty)
-    lambdaCtxs.lastOrNull()?.let { ctx ->
-        ctx.hasReturn = true
-        ctx.expr.returnTarget = currentFun
-    }
-}
-
-/** leave 语句:定位目标 lambda 上下文,跨层退出时标记沿途帧,合并退出类型。 */
-internal fun Check.leaveStmt(stmt: LeaveStmt) {
-    val explicit = stmt.label?.let { name -> lambdaCtxs.lastOrNull { it.label == name } }
-    if (stmt.label != null && explicit == null) {
-        diagnostics.error(Category.Syntax, stmt.span, "找不到可跳转的 lambda 标签 ${stmt.label}（leave）")
-        stmt.value?.let { expr(it) }
-        return
-    }
-    val ctx = explicit ?: lambdaCtxs.lastOrNull()
-    if (ctx == null) {
-        diagnostics.error(Category.Syntax, stmt.span, "leave 只能用在 lambda 里")
-        stmt.value?.let { expr(it) }
-        return
-    }
-    // pin 作用域内禁止经非局部退出把 pinned 变量带出作用域
-    rejectPinnedEscape(stmt.value, stmt.span, "经 leave 传出 ")
-    if (ctx !== lambdaCtxs.last()) {
-        // 跨 lambda 退出：当前 lambda 到目标 lambda（不含目标）之间的 lambda
-        // 都会把控制流经目标帧带走，因此都不得逃逸（目标帧须存活）。
-        for (i in lambdaCtxs.size - 1 downTo 0) {
-            if (lambdaCtxs[i] === ctx) break
-            lambdaCtxs[i].expr.hasLambdaExit = true
-        }
-    }
-    var ty = stmt.value?.let { expr(it) } ?: SemaType.Unit
-    // 伪类型退出值按梯子凝固(合并类型里不能携带伪类型)。
-    ty = settlePseudo(ty) { t -> stmt.value?.let { materializeExpr(it, t) } }
-    mergeLambdaExit(ctx, stmt.span, ty)
-}
-
 /**
  * 表达式语句:Result 不能被丢弃;纯表达式作为语句、结果未被使用且无副作用时拒绝。
  * resultValue 为 true 时是块的末尾表达式,结果会被使用,两检都豁免。
@@ -211,7 +139,7 @@ internal fun Check.pinStmt(stmt: PinStmt) {
  * 值若是（剥括号后的）pinned 变量名则点名拒绝：pin 块内禁止把 pinned 变量
  * 经 return/leave 传出作用域（地址必须保持稳定）。
  */
-private fun Check.rejectPinnedEscape(value: StandardExpr?, span: Span, verb: String) {
+internal fun Check.rejectPinnedEscape(value: StandardExpr?, span: Span, verb: String) {
     var n = value ?: return
     while (n is GroupExpr) n = n.inner
     if (n !is NameExpr) return
@@ -686,7 +614,7 @@ internal fun Check.lvalueType(lv: LValue): SemaType? = when (lv) {
 internal fun Check.mergeLambdaExit(ctx: LambdaCtx, span: Span, ty: SemaType) {
     // never 出口(return/fail 等发散尾)不进返回类型合并;全部出口皆发散时
     // retType 保持 null,按 Unit 出口补齐的路径由 lambdaAlwaysExits 排除。
-    if (ty == SemaType.Error || ty == SemaType.Never) return
+    if (ty == SemaType.Error || ty == SemaType.Never || ty is SemaType.VoidNever) return
     val old = ctx.retType
     if (old == null || old == SemaType.Error) {
         ctx.retType = ty

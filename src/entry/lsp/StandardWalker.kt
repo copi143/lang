@@ -57,8 +57,6 @@ internal abstract class StandardWalker {
             expr(s.value)
         }
 
-        is ReturnStmt -> s.value?.let(::expr) ?: Unit
-        is LeaveStmt -> s.value?.let(::expr) ?: Unit
         is ExprStmt -> expr(s.expr)
 
         // pin / with-env 的块体必须遍历(悬停/跳转/高亮/补全在块内生效)。
@@ -167,6 +165,9 @@ internal abstract class StandardWalker {
             onForVar(se.name, se.span)
             block(se.body)
         }
+
+        is ReturnExpr -> se.value?.let(::expr) ?: Unit
+        is LeaveExpr -> se.value?.let(::expr) ?: Unit
 
         is BlockExpr -> block(se.block)
         is FailExpr -> se.value?.let(::expr) ?: Unit

@@ -198,6 +198,13 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is IfExpr -> ifExpr(expr, expected)
         is WhileExpr -> whileExpr(expr)
         is ForExpr -> forExpr(expr)
+        // 跳转表达式:产出 VoidNever——不经下方门控收口(节点自身是控制流,
+        // 不是「被消费的值」);其位置的合法性由块尾/语句位特判保证,表达式
+        // 中间的直接消费在 expect/运算位容忍(永不执行——never 语义)。
+        is ReturnExpr -> returnExpr(expr)
+        is LeaveExpr -> leaveExpr(expr)
+        is BreakExpr -> breakExpr(expr)
+        is ContinueExpr -> continueExpr(expr)
         is BlockExpr -> {
             // 统一模型:花括号必须绑定到语法结构。裸块被拒绝——按形态分情:
             // 带参数哨兵是 lambda 意图(值化经 lambda 内建通道),纯块形态是
@@ -244,15 +251,13 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
     // 绑定/运算/实参/print 等所有消费路径都经 expr() 求值,门在此收口。
     // 点名后凝固为 Error:外层传播(括号分组/运算/调用)走既有 Error 容忍
     // 通道,单次点名、零级联。
-    if (ty is SemaType.VoidUnit || ty is SemaType.VoidNever) {
-        val why = if (ty is SemaType.VoidNever) {
-            "循环永不完成(条件恒真且无可到达 break)——其位置不产出值"
-        } else {
-            "循环是语句:只执行,不产出可使用的值"
-        }
+    // VoidUnit(循环会结束的禁用 Unit)在值位点名——循环是语句的语法纪律。
+    // VoidNever(恒真循环/跳转——永不完成)不拦:位置不可达,值永不出现,
+    // expect/运算位的容忍通道按 never 语义吸收(与 ⊥ 同例)。
+    if (ty is SemaType.VoidUnit) {
         diagnostics.error(
             Category.Type, expr.span,
-            "循环(while/for)的值禁止使用——$why",
+            "循环(while/for)的值禁止使用——循环是语句:只执行,不产出可使用的值",
         )
         expr.type = SemaType.Error
         return SemaType.Error
@@ -1354,12 +1359,107 @@ private fun Check.loopDivergence(cond: StandardExpr, body: Block): SemaType {
 }
 
 private fun containsBreakStmt(block: Block): Boolean = block.stmts.any { st ->
-    val e = (st as? ExprStmt)?.expr
-    when (e) {
+    when (val e = (st as? ExprStmt)?.expr) {
+        is BreakExpr -> true
         is IfExpr -> containsBreakStmt(e.thenBlock) || (e.elseBlock?.let { containsBreakStmt(it) } ?: false)
         is BlockExpr -> containsBreakStmt(e.block)
-        else -> st is BreakStmt
+        else -> false
     }
+}
+
+/**
+ * 跳转表达式(return/leave/break/continue):产出 VoidNever(永不产出值)。
+ * 合法位置 = 块尾表达式与独立语句(经 blockValue/CheckStmt 特判豁免点名);
+ * 表达式中间直接消费经 expr() 主分派点名「跳转不产出值」。
+ */
+
+/** return:标签校验、值对齐返回类型(Or 返回即 Ok(x)),lambda 上下文标记。 */
+internal fun Check.returnExpr(expr: ReturnExpr): SemaType {
+    if (expr.label != null && expr.label != currentFun?.name) {
+        diagnostics.error(
+            Category.Syntax, expr.span,
+            "return@${expr.label} 只能指向当前具名函数（跨具名函数暂不支持）",
+        )
+    }
+    // pin 作用域内禁止返回 pinned 变量
+    rejectPinnedEscape(expr.value, expr.span, "返回 ")
+    // Or 返回函数的 return x 即 Ok(x)。期望仍穿完整 Or(Result 构造需要上下文),
+    // 整型伪值在此后置沉淀:按 ok 侧物化。
+    var ty = expr.value?.let { expr(it, expected = currentReturn) } ?: SemaType.Unit
+    if (ty is SemaType.FfiStruct) {
+        // ffi struct 值是帧内存指针,不能跨函数边界返回(v1);C 结构返回经 ffi fun 物化。
+        diagnostics.error(
+            Category.Unimplemented, expr.span,
+            "ffi struct 值不能作为普通函数返回值（值是帧内存指针）；请经由 C 接口或 Addr/指针传递",
+        )
+    }
+    ty = settlePseudo(ty) { t ->
+        val ok = (currentReturn as? SemaType.Or)?.ok as? SemaType.Bits
+        val target = ok ?: t
+        expr.value?.let { materializeExpr(it, target) }
+    }
+    if (ty is SemaType.Bits && currentReturn is SemaType.Or) ty = currentReturn
+    expectReturn(expr.span, ty)
+    lambdaCtxs.lastOrNull()?.let { ctx ->
+        ctx.hasReturn = true
+        ctx.expr.returnTarget = currentFun
+    }
+    expr.type = SemaType.VoidNever
+    return SemaType.VoidNever
+}
+
+/** leave:定位目标 lambda 上下文,跨层退出时标记沿途帧,合并退出类型。 */
+internal fun Check.leaveExpr(expr: LeaveExpr): SemaType {
+    val explicit = expr.label?.let { name -> lambdaCtxs.lastOrNull { it.label == name } }
+    if (expr.label != null && explicit == null) {
+        diagnostics.error(Category.Syntax, expr.span, "找不到可跳转的 lambda 标签 ${expr.label}（leave）")
+        expr.value?.let { expr(it) }
+        return SemaType.VoidNever
+    }
+    val ctx = explicit ?: lambdaCtxs.lastOrNull()
+    if (ctx == null) {
+        diagnostics.error(Category.Syntax, expr.span, "leave 只能用在 lambda 里")
+        expr.value?.let { expr(it) }
+        return SemaType.VoidNever
+    }
+    // pin 作用域内禁止经非局部退出把 pinned 变量带出作用域
+    rejectPinnedEscape(expr.value, expr.span, "经 leave 传出 ")
+    if (ctx !== lambdaCtxs.last()) {
+        // 跨 lambda 退出：当前 lambda 到目标 lambda（不含目标）之间的 lambda
+        // 都会把控制流经目标帧带走，因此都不得逃逸（目标帧须存活）。
+        for (i in lambdaCtxs.size - 1 downTo 0) {
+            if (lambdaCtxs[i] === ctx) break
+            lambdaCtxs[i].expr.hasLambdaExit = true
+        }
+    }
+    var ty = expr.value?.let { expr(it) } ?: SemaType.Unit
+    // 伪类型退出值按梯子凝固(合并类型里不能携带伪类型)。
+    ty = settlePseudo(ty) { t -> expr.value?.let { materializeExpr(it, t) } }
+    mergeLambdaExit(ctx, expr.span, ty)
+    return SemaType.VoidNever
+}
+
+/** break / continue 的标签检查：无标签要求处于循环内，有标签要求能解析到外层循环。 */
+internal fun Check.checkJump(span: Span, keyword: String, label: String?) {
+    if (label == null) {
+        if (loopDepth == 0) diagnostics.error(Category.Syntax, span, "$keyword 只能用在循环里")
+        return
+    }
+    if (label !in loopLabels) {
+        diagnostics.error(Category.Syntax, span, "找不到可跳转的循环标签 $label（$keyword）")
+    }
+}
+
+internal fun Check.breakExpr(expr: BreakExpr): SemaType {
+    checkJump(expr.span, "break", expr.label)
+    expr.type = SemaType.VoidNever
+    return SemaType.VoidNever
+}
+
+internal fun Check.continueExpr(expr: ContinueExpr): SemaType {
+    checkJump(expr.span, "continue", expr.label)
+    expr.type = SemaType.VoidNever
+    return SemaType.VoidNever
 }
 
 internal fun Check.whileExpr(expr: WhileExpr): SemaType {
@@ -1395,8 +1495,11 @@ internal fun Check.forExpr(expr: ForExpr): SemaType {
 internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {    expect(expr.cond.span, SemaType.Bool, expr(expr.cond))
     var thenTy = blockValue(expr.thenBlock, expected)
     if (expr.elseBlock == null) {
-        // 无 else 仅当 then 分支产出 Unit 或发散(return/fail/... → never)。
-        if (thenTy != SemaType.Unit && thenTy != SemaType.Error && thenTy != SemaType.Never) {
+        // 无 else 仅当 then 分支产出 Unit 或发散(return/fail/... → never;
+        // VoidNever = 块尾跳转的禁用 never,同例)。
+        if (thenTy != SemaType.Unit && thenTy != SemaType.Error && thenTy != SemaType.Never &&
+            thenTy !is SemaType.VoidNever
+        ) {
             diagnostics.error(Category.Syntax, expr.span, "if 表达式需要 else")
         }
         return SemaType.Unit
@@ -1406,8 +1509,9 @@ internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {    expe
     thenTy = settlePseudo(thenTy) { materializeBlockValue(expr.thenBlock, it) }
     elseTy = settlePseudo(elseTy) { materializeBlockValue(expr.elseBlock, it) }
     // 发散分支(never)不参与统一:if 的类型取另一分支(⊥ ∪ T = T)。
-    if (thenTy == SemaType.Never) return elseTy
-    if (elseTy == SemaType.Never) return thenTy
+    // 发散分支(never/VoidNever)不参与统一:if 的类型取另一分支(⊥ ∪ T = T)。
+    if (thenTy == SemaType.Never || thenTy is SemaType.VoidNever) return elseTy
+    if (elseTy == SemaType.Never || elseTy is SemaType.VoidNever) return thenTy
     expect(expr.span, thenTy, elseTy)
     return thenTy
 }
@@ -1429,7 +1533,6 @@ internal fun Check.blockValue(block: Block, expected: SemaType? = null, gated: B
     // 发散分支与另一分支统一失败。
     val ty = when {
         last is ExprStmt -> last.expr.type
-        last is ReturnStmt || last is LeaveStmt || last is BreakStmt || last is ContinueStmt -> SemaType.Never
         else -> SemaType.Unit
     }
     pop()
@@ -1552,8 +1655,8 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
 internal fun Check.lambdaAlwaysExits(block: Block): Boolean {
     val last = block.stmts.lastOrNull() ?: return false
     return when (last) {
-        is LeaveStmt, is ReturnStmt -> true
         is ExprStmt -> when (val e = last.expr) {
+            is LeaveExpr, is ReturnExpr -> true
             is IfExpr -> {
                 val elseBlock = e.elseBlock
                 elseBlock != null && lambdaAlwaysExits(e.thenBlock) && lambdaAlwaysExits(elseBlock)

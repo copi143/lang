@@ -151,7 +151,7 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
         } else {
             val (rightPre, right) = rewriteExpr(expr.right)
             block += rightPre
-            if (resultName != null && right.type != SemaType.Never) {
+            if (resultName != null && right.type != SemaType.Never && right.type !is SemaType.VoidNever) {
                 block += CoreAssignStmt(
                     nameLValue(resultName, resultType, span),
                     right,
