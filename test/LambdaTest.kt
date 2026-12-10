@@ -22,27 +22,27 @@ class LambdaTest : LumosTest() {
     fun lambdaNoParamReturnsInt() = this run "act main -> i32 { val f = lambda { -> 1 }; val r = f(); print(r); return 0 }" expect "1\n"
 
     @Test
-    fun lambdaWithParams() = this run "act main -> i32 { val f = lambda { x: i32, y: i32 -> x + y }; val r = f(3, 4); print(r); return 0 }" expect "7\n"
+    fun lambdaWithParams() = this run "act main -> i32 { val f = lambda { *x: i32, y: i32 -> x + y }; val r = f(3, 4); print(r); return 0 }" expect "7\n"
 
     @Test
-    fun lambdaReturnTypeInferredFromTailExpr() = this run "act main -> i32 { val f = lambda { x: i32 -> x + 1 }; val r = f(5); print(r); return 0 }" expect "6\n"
+    fun lambdaReturnTypeInferredFromTailExpr() = this run "act main -> i32 { val f = lambda { *x: i32 -> x + 1 }; val r = f(5); print(r); return 0 }" expect "6\n"
 
     @Test
     fun lambdaReturnTypeInferredFromLeave() = this run """
     act main -> i32 {
-        val f = lambda { x: i32 -> if x > 0 { leave x }; leave 0 }
+        val f = lambda { *x: i32 -> if x > 0 { leave x }; leave 0 }
         print(f(5))
         print(f(0))
         return 0
     }""" expect "5\n0\n"
 
     @Test
-    fun lambdaReturnTypeUnitWhenNoValue() = this run "act main -> i32 { val f = lambda { x: i32 -> print(x) }; f(1); return 0 }" expect "1\n"
+    fun lambdaReturnTypeUnitWhenNoValue() = this run "act main -> i32 { val f = lambda { *x: i32 -> print(x) }; f(1); return 0 }" expect "1\n"
 
     @Test
     fun leaveWithoutValueOnlyForUnit() = this run """
     act main -> i32 {
-        val f = lambda { x: i32 -> if x > 0 { leave }; print(x) }
+        val f = lambda { *x: i32 -> if x > 0 { leave }; print(x) }
         f(1)
         f(0)
         return 0
@@ -51,14 +51,14 @@ class LambdaTest : LumosTest() {
     // ========== 颜色 ==========
 
     @Test
-    fun lambdaColorInferredFromBodyPure() = this run "fun higher(f: fun(i32) -> i32) -> i32 { return f(1) }\nact main -> i32 { val r = higher { x: i32 -> x + 1 }; print(r); return 0 }" expect "2\n"
+    fun lambdaColorInferredFromBodyPure() = this run "fun higher(f: fun(i32) -> i32) -> i32 { return f(1) }\nact main -> i32 { val r = higher { *x: i32 -> x + 1 }; print(r); return 0 }" expect "2\n"
 
     @Test
-    fun lambdaColorInferredFromBodyEffect() = this run "act higher(f: act(i32) -> i32) -> i32 { return f(1) }\nact main -> i32 { val r = higher { x: i32 -> print(x)\n x }; print(r); return 0 }" expect "1\n1\n"
+    fun lambdaColorInferredFromBodyEffect() = this run "act higher(f: act(i32) -> i32) -> i32 { return f(1) }\nact main -> i32 { val r = higher { *x: i32 -> print(x)\n x }; print(r); return 0 }" expect "1\n1\n"
 
     @Test
     fun lambdaCannotBeStoredAsActWhenContextExpectsFun() {
-        val d = this run "fun higher(f: fun(i32) -> i32) -> i32 { return f(1) }\nact main -> i32 { val r = higher { x: i32 -> print(x)\n x }; return 0 }" compileDiagnostic "fun 不能调用 act"
+        val d = this run "fun higher(f: fun(i32) -> i32) -> i32 { return f(1) }\nact main -> i32 { val r = higher { *x: i32 -> print(x)\n x }; return 0 }" compileDiagnostic "fun 不能调用 act"
         assertEquals(Category.Effect, d.category)
     }
 
@@ -66,7 +66,7 @@ class LambdaTest : LumosTest() {
     fun funValueCanBePromotedToActPosition() = this run """
     act take(f: act(i32) -> i32) -> i32 { return f(1) }
     act main -> i32 {
-        val f: fun(i32) -> i32 = lambda { x: i32 -> x + 1 }
+        val f: fun(i32) -> i32 = lambda { *x: i32 -> x + 1 }
         val r = take(f)
         print(r)
         return 0
@@ -75,11 +75,11 @@ class LambdaTest : LumosTest() {
     // ========== 捕获规则 ==========
 
     @Test
-    fun lambdaCanCaptureVal() = this run "act main -> i32 { val x = 10; val f = lambda { y: i32 -> x + y }; val r = f(5); print(r); return 0 }" expect "15\n"
+    fun lambdaCanCaptureVal() = this run "act main -> i32 { val x = 10; val f = lambda { *y: i32 -> x + y }; val r = f(5); print(r); return 0 }" expect "15\n"
 
     @Test
     fun lambdaCannotCaptureVar() {
-        val d = this run "act main -> i32 { var x = 10; val f = lambda { y: i32 -> x + y }; val r = f(5); print(r); return 0 }" compileDiagnostic "lambda 只能捕获 val 绑定"
+        val d = this run "act main -> i32 { var x = 10; val f = lambda { *y: i32 -> x + y }; val r = f(5); print(r); return 0 }" compileDiagnostic "lambda 只能捕获 val 绑定"
         assertEquals(Category.Unimplemented, d.category)
     }
 
@@ -130,7 +130,7 @@ class LambdaTest : LumosTest() {
     fun nestedLambdaCapturesAcrossFrames() = this run """
     act main -> i32 {
         val x = 10
-        val f = lambda { y: i32 -> val g = lambda { z: i32 -> x + y + z }; g(1) }
+        val f = lambda { *y: i32 -> val g = lambda { *z: i32 -> x + y + z }; g(1) }
         print(f(2))
         return 0
     }""" expect "13\n"
@@ -140,7 +140,7 @@ class LambdaTest : LumosTest() {
     fun add1(x: i32) -> i32 { return x + 1 }
     act main -> i32 {
         val g = add1
-        val f = lambda { x: i32 -> g(x) + 1 }
+        val f = lambda { *x: i32 -> g(x) + 1 }
         print(f(1))
         return 0
     }""" expect "3\n"
@@ -148,22 +148,22 @@ class LambdaTest : LumosTest() {
     // ========== 函数值使用 ==========
 
     @Test
-    fun lambdaCanBeStoredInVal() = this run "act main -> i32 { val f = lambda { x: i32 -> x + 1 }; val g = f; val r = g(5); print(r); return 0 }" expect "6\n"
+    fun lambdaCanBeStoredInVal() = this run "act main -> i32 { val f = lambda { *x: i32 -> x + 1 }; val g = f; val r = g(5); print(r); return 0 }" expect "6\n"
 
     @Test
-    fun lambdaCanBePassedAsArgument() = this run "fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }\nact main -> i32 { val r = apply(lambda { x: i32 -> x * 2 }, 5); print(r); return 0 }" expect "10\n"
+    fun lambdaCanBePassedAsArgument() = this run "fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }\nact main -> i32 { val r = apply(lambda { *x: i32 -> x * 2 }, 5); print(r); return 0 }" expect "10\n"
 
     @Test
-    fun lambdaCanBeReturned() = this run "fun maker() -> fun(i32) -> i32 { return lambda { x: i32 -> x + 1 } }\nact main -> i32 { val f = maker(); val r = f(3); print(r); return 0 }" expect "4\n"
+    fun lambdaCanBeReturned() = this run "fun maker() -> fun(i32) -> i32 { return lambda { *x: i32 -> x + 1 } }\nact main -> i32 { val f = maker(); val r = f(3); print(r); return 0 }" expect "4\n"
 
     @Test
-    fun returnedLambdaKeepsCaptureAlive() = this run "fun maker(n: i32) -> fun(i32) -> i32 { return lambda { x: i32 -> n + x } }\nact main -> i32 { val f = maker(5); val r = f(3); print(r); return 0 }" expect "8\n"
+    fun returnedLambdaKeepsCaptureAlive() = this run "fun maker(n: i32) -> fun(i32) -> i32 { return lambda { *x: i32 -> n + x } }\nact main -> i32 { val f = maker(5); val r = f(3); print(r); return 0 }" expect "8\n"
 
     @Test
     fun lambdaCanBeStoredInStructField() = this run """
     struct Holder {f: fun(i32) -> i32}
     act main -> i32 {
-        val h = Holder#{ f: lambda { x: i32 -> x + 1 } }
+        val h = Holder#{ f: lambda { *x: i32 -> x + 1 } }
         val g = h.f
         print(g(4))
         return 0
@@ -217,7 +217,7 @@ class LambdaTest : LumosTest() {
     @Test
     fun functionTypeSyntaxInValDeclaration() = this run """
     act main -> i32 {
-        val f: fun(i32) -> i32 = lambda { x: i32 -> x + 1 }
+        val f: fun(i32) -> i32 = lambda { *x: i32 -> x + 1 }
         val r = f(3)
         print(r)
         return 0
@@ -250,9 +250,9 @@ class LambdaTest : LumosTest() {
     fun immediateLambdaCallWithCaptureAndParams() = this run """
     act main -> i32 {
         val k = 10
-        print(lambda { x: i32 -> x + k }(5))
-        print(lambda { x: i32, y: i32 -> x * y }(3, 4))
-        print(lambda { -> lambda { z: i32 -> z * 2 } }()(7))
+        print(lambda { *x: i32 -> x + k }(5))
+        print(lambda { *x: i32, y: i32 -> x * y }(3, 4))
+        print(lambda { -> lambda { *z: i32 -> z * 2 } }()(7))
         return 0
     }
     """ expect "15\n12\n14\n"
@@ -263,10 +263,10 @@ class LambdaTest : LumosTest() {
     fun call(b: Box, x: i32) -> i32 { return b.f(x) }
     act main -> i32 {
         val k = 5
-        val b = Box#{ f: lambda { y: i32 -> y + k }, n: 1 }
+        val b = Box#{ f: lambda { *y: i32 -> y + k }, n: 1 }
         print(b.f(3))
         var c = b
-        c.f = lambda { y: i32 -> y * k }
+        c.f = lambda { *y: i32 -> y * k }
         print(c.f(3))
         print(b.f(3))
         print(call(b, 10))
@@ -293,7 +293,7 @@ class LambdaTest : LumosTest() {
     fun leaveOnlyExitsLambda() = this run """
     fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
     act main -> i32 {
-        val f = lambda { x: i32 -> if x > 0 { leave x }; 0 }
+        val f = lambda { *x: i32 -> if x > 0 { leave x }; 0 }
         print(apply(f, 7))
         print(f(0))
         return 0
@@ -317,7 +317,7 @@ class LambdaTest : LumosTest() {
     }
     variant Err {not_found}
     act seek(xs: []i32, want: i32) -> i32 or Err {
-        forEach(xs) { n: i32 -> if n == want { return n } }
+        forEach(xs) { *n: i32 -> if n == want { return n } }
         fail not_found
     }
     act main -> i32 {
@@ -340,7 +340,7 @@ class LambdaTest : LumosTest() {
     }
     variant Err {bad}
     act check(xs: []i32) -> i32 or Err {
-        forEach(xs) { n: i32 -> if n < 0 { fail bad } }
+        forEach(xs) { *n: i32 -> if n < 0 { fail bad } }
         return 0
     }
     act main -> i32 {
@@ -363,7 +363,7 @@ class LambdaTest : LumosTest() {
     act once(f: act() -> unit) -> unit { f() }
     variant Err {not_found}
     act seek(xs: []i32, want: i32) -> i32 or Err {
-        once { -> forEach(xs) { n: i32 -> if n == want { return n } } }
+        once { -> forEach(xs) { *n: i32 -> if n == want { return n } } }
         fail not_found
     }
     act main -> i32 {
@@ -378,7 +378,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun storedLambdaWithNonLocalReturnRejected() {
-        val d = this run "act main -> i32 { val f = lambda { x: i32 -> return x }; return 0 }" compileDiagnostic "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
+        val d = this run "act main -> i32 { val f = lambda { *x: i32 -> return x }; return 0 }" compileDiagnostic "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
         assertEquals(Category.Unimplemented, d.category)
     }
 
@@ -401,7 +401,7 @@ class LambdaTest : LumosTest() {
     fun trailingLambdaWithParens() = this run """
     fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
     act main -> i32 {
-        val r = twice(3) { x: i32 -> x + 1 }
+        val r = twice(3) { *x: i32 -> x + 1 }
         print(r)
         return 0
     }""" expect "5\n"
@@ -419,7 +419,7 @@ class LambdaTest : LumosTest() {
     fun trailingLambdaMultilineBody() = this run """
     fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
     act main -> i32 {
-        val r = twice(3) { x: i32 ->
+        val r = twice(3) { *x: i32 ->
             val y = x + 1
             y
         }
@@ -451,7 +451,7 @@ class LambdaTest : LumosTest() {
     @Test
     fun lambdaBuiltinFullPathReachable() = this run """
     act main -> i32 {
-        val f = %%lambda.lambda { y: i32 -> y + 1 }
+        val f = %%lambda.lambda { *y: i32 -> y + 1 }
         print(f(1))
         return 0
     }""" expect "2\n"
@@ -459,7 +459,7 @@ class LambdaTest : LumosTest() {
     @Test
     fun lambdaInValPositionRejected() {
         // 统一绑定块后:值位 lambda 经"lambda 意图"点名(parser 不再单独拒绝)。
-        val d = this run "act main -> i32 { val x = { y: i32 -> y + 1 }; return 0 }" compileDiagnostic "只允许出现在调用尾部"
+        val d = this run "act main -> i32 { val x = { *y: i32 -> y + 1 }; return 0 }" compileDiagnostic "只允许出现在调用尾部"
         assertEquals(Category.Syntax, d.category)
     }
 
@@ -469,7 +469,7 @@ class LambdaTest : LumosTest() {
         val d = this run """
         fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
         act main -> i32 {
-            val r = apply({ x: i32 -> x * 2 }, 5)
+            val r = apply({ *x: i32 -> x * 2 }, 5)
             return 0
         }""" compileDiagnostic "只允许出现在调用尾部"
         assertEquals(Category.Syntax, d.category)
@@ -526,7 +526,7 @@ class LambdaTest : LumosTest() {
     fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
     act main -> i32 {
         print(twice(3) { ->
-            val addIt = lambda { y: i32 -> y + it }
+            val addIt = lambda { *y: i32 -> y + it }
             addIt(10)
         })
         return 0
@@ -562,7 +562,7 @@ class LambdaTest : LumosTest() {
         val d = this run """
         fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
         act main -> i32 {
-            print(twice(3) { x: i32 -> it })
+            print(twice(3) { *x: i32 -> it })
             return 0
         }""" compileDiagnostic "lambda 的隐式参数 it 不可用"
         assertEquals(Category.Name, d.category)
@@ -574,7 +574,7 @@ class LambdaTest : LumosTest() {
     fun namedParamTypeElision() = this run """
     fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
     act main -> i32 {
-        print(twice(3) { x -> x + 1 })
+        print(twice(3) { *x -> x + 1 })
         return 0
     }""" expect "5\n"
 
@@ -582,7 +582,7 @@ class LambdaTest : LumosTest() {
     fun namedParamTypeElisionMulti() = this run """
     fun add2(f: fun(i32, i32) -> i32) -> i32 { return f(3, 4) }
     act main -> i32 {
-        print(add2 { x, y -> x + y })
+        print(add2 { *x, y -> x + y })
         return 0
     }""" expect "7\n"
 
@@ -590,8 +590,8 @@ class LambdaTest : LumosTest() {
     fun namedParamTypeElisionMixed() = this run """
     fun add2(f: fun(i32, i32) -> i32) -> i32 { return f(3, 4) }
     act main -> i32 {
-        print(add2 { x, y: i32 -> x + y })
-        print(add2 { x: i32, y -> x * y })
+        print(add2 { *x, y: i32 -> x + y })
+        print(add2 { *x: i32, y -> x * y })
         return 0
     }""" expect "7\n12\n"
 
@@ -599,7 +599,7 @@ class LambdaTest : LumosTest() {
     fun namedParamTypeElisionMultilineBody() = this run """
     fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
     act main -> i32 {
-        val r = twice(3) { x ->
+        val r = twice(3) { *x ->
             val y = x + 1
             y * 2
         }
@@ -609,7 +609,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun namedParamTypeElisionRejectedWithoutExpected() {
-        val d = this run "act main -> i32 { val f = lambda { x -> x + 1 }; return 0 }" compileDiagnostic "参数 x 省略类型时期望函数类型未提供可推导的类型"
+        val d = this run "act main -> i32 { val f = lambda { *x -> x + 1 }; return 0 }" compileDiagnostic "参数 x 省略类型时期望函数类型未提供可推导的类型"
         assertEquals(Category.Type, d.category)
     }
 
@@ -618,7 +618,7 @@ class LambdaTest : LumosTest() {
         val d = this run """
         fun one(f: fun() -> i32) -> i32 { return f() }
         act main -> i32 {
-            print(one { x -> x })
+            print(one { *x -> x })
             return 0
         }""" compileDiagnostic "参数 x 省略类型时期望函数类型未提供可推导的类型"
         assertEquals(Category.Type, d.category)

@@ -11,16 +11,16 @@ fun add2(f: fun(i32, i32) -> i32) -> i32 { return f(3, 4) }
 
 act main -> i32 {
     // 尾随 lambda:带括号与无括号两种形态
-    print(twice(3) { x: i32 -> x + 1 })
+    print(twice(3) { *x: i32 -> x + 1 })
     print(const42 { -> 42 })
 
     // 值位 lambda 经内建 lambda 恒等值化;捕获 val 是快照
     val k = 10
-    val addK = lambda { y: i32 -> y + k }
+    val addK = lambda { *y: i32 -> y + k }
     print(apply(addK, 5))
 
     // leave 提前退出 lambda
-    val clamp = lambda { x: i32 -> if x < 0 { leave 0 }; x }
+    val clamp = lambda { *x: i32 -> if x < 0 { leave 0 }; x }
     print(clamp(-1))
     print(clamp(7))
 
@@ -29,7 +29,7 @@ act main -> i32 {
     print(add2 { -> it.v1 * it.v2 })
 
     // 显式参数的类型可从期望函数类型按位推导,允许省略
-    print(twice(3) { x -> x + 1 })
+    print(twice(3) { *x -> x + 1 })
 
     return 0
 }

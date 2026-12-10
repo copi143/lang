@@ -309,7 +309,7 @@ class FunBodyExitTest : LumosTest() {
     // lambda 尾:全臂 leave 的 match 是发散出口,不进返回类型合并。
     fun matchAllArmsLeaveInLambdaTail() = this run """
         act main -> i32 {
-            val f = lambda { x: i32 -> match x {
+            val f = lambda { *x: i32 -> match x {
                 0 => leave 7
                 _ => leave 8
             } }

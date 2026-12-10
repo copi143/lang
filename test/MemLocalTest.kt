@@ -125,7 +125,7 @@ class MemLocalTest : LumosTest() {
             """
             @mem("local")
             fun f(n: i32) -> fun(i32) -> i32 {
-                return lambda { x: i32 -> x + n }
+                return lambda { *x: i32 -> x + n }
             }
             act main -> i32 { return 0 }
             """,

@@ -272,7 +272,7 @@ class LayoutTest : LumosTest() {
             "act main -> i32 {\n" +
             "    run { -> print(1) print(2) }\n" +
             "    if true { val x = 1 return x }\n" +
-            "    return each(#[1]) { x -> val y = x y }\n" +
+            "    return each(#[1]) { *x -> val y = x y }\n" +
             "}\n"
         val result: Result = this run src
         assertTrue(result is Result.Compile, result.msg)
@@ -291,7 +291,7 @@ class LayoutTest : LumosTest() {
     fun separatorInsideNestedBlockInLambda() {
         val src = "fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
             "act main -> i32 {\n" +
-            "    val r = each(#[1]) { x ->\n" +
+            "    val r = each(#[1]) { *x ->\n" +
             "        if x > 0 { val y = 1 print(y) }\n" +
             "        x\n" +
             "    }\n" +
@@ -330,7 +330,7 @@ class LayoutTest : LumosTest() {
     fun newlineIsSignificantInsideBracesWithinParens() {
         val pre = "fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
             "act main -> i32 {\n" +
-            "    print(each(#[1]) { x ->\n"
+            "    print(each(#[1]) { *x ->\n"
         val post = "        y\n    })\n    return 0\n}\n"
         this compile pre + "        val y = x + 1\n" + post expect null
         this compile pre + "        val y = (x +\n            1)\n" + post expect null

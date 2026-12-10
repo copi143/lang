@@ -219,7 +219,7 @@ class MatchGuardTest : LumosTest() {
         val k = 1
         match k {
             0 if true => print(9)
-            _ => print(apply(lambda { p: i32 ->
+            _ => print(apply(lambda { *p: i32 ->
                 match p {
                     0 => leave 10
                     _ => leave p + 1

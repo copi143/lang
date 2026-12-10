@@ -211,7 +211,7 @@ class ErrorHandlingTest : LumosTest() {
         variant A { A1 }
         fun f(n: i32) -> i32 or A { fail A1 }
         fun g() -> i32 or A {
-            val h = lambda { n: i32 -> f(n) }
+            val h = lambda { *n: i32 -> f(n) }
             return h(1)
         }
         act main -> i32 { print(g() or -1); return 0 }

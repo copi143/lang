@@ -90,7 +90,7 @@ class AnfTest {
             act apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
             act main -> i32 {
                 val k = 1
-                val f = lambda { p: i32 ->
+                val f = lambda { *p: i32 ->
                     val a = g(p)
                     run { a }
                 }

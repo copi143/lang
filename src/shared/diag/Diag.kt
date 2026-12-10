@@ -43,7 +43,7 @@ enum class Diag(
     ),
     RedundantArrow(
         Category.Syntax, 4, "redundant-arrow", LintLevel.Warning,
-        "空参数的 -> 冗余:{ } 与 { -> } 等价,箭头只在带参数时是哨兵",
+        "空参数的 -> 冗余:{ } 与 { -> } 等价,箭头只是参数表与体的分隔",
     ),
     // ---- 类型(TYP):宽度纪律 ----
     MixedWidthBitwise(

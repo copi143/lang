@@ -67,7 +67,7 @@ class PseudoIntTest : LumosTest() {
     fun captureMaterializesThroughLambda() = this run """
     act main -> i32 {
         val x = 10
-        val f = lambda { y: i32 -> x + y }
+        val f = lambda { *y: i32 -> x + y }
         print(f(5))
         return 0
     }

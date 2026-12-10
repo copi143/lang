@@ -137,7 +137,7 @@ class RunTest : LumosTest() {
 
     @Test
     fun paramsRejected() {
-        val d = this run "act main -> i32 { val x = run { n: i32 -> n }; return 0 }" compileDiagnostic "不接受参数"
+        val d = this run "act main -> i32 { val x = run { *n: i32 -> n }; return 0 }" compileDiagnostic "不接受参数"
         assertEquals(Category.Syntax, d.category)
     }
 

@@ -117,7 +117,7 @@ class UnitNeverTest : LumosTest() {
             i = i + 1 }
     }
     act find(xs: []i32, want: i32) -> i32 or E {
-        forEach(xs) { n: i32 ->
+        forEach(xs) { *n: i32 ->
             if n == want { return n }
         }
         fail E.neg
@@ -135,7 +135,7 @@ class UnitNeverTest : LumosTest() {
     fun leaveBranchUnifiesLikeReturn() = this run """
     fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }
     act main -> i32 {
-        val f = lambda { p: i32 ->
+        val f = lambda { *p: i32 ->
             val a = if p > 2'i32 { leave 7'i32 } else { p }
             val b = match p {
                 0 => leave 8'i32

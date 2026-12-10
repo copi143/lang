@@ -53,7 +53,7 @@ class CoreAstTest {
             """
             act main -> i32 {
                 val n = 7
-                val f = lambda { x: i32 -> x + n }
+                val f = lambda { *x: i32 -> x + n }
                 print(f(1))
                 return 0
             }

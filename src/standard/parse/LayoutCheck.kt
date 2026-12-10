@@ -80,7 +80,7 @@ object LayoutCheck {
     private fun checkStmtSeparators(owner: ParserRuleContext, diagnostics: DiagnosticBag, lint: LintSettings) {
         val items = mutableListOf<Any>()
         collectStmtItems(owner, items)
-        fun isStmtLike(c: Any?) = c is LumosParser.StmtContext || c is LumosParser.ExprContext
+        fun isStmtLike(c: Any?) = c is LumosParser.StmtContext
         for (i in items.indices) {
             val cur = items[i]
             if (cur !is Token) continue
@@ -103,7 +103,7 @@ object LayoutCheck {
             when (c) {
                 is LumosParser.SepContext -> c.SEMI()?.symbol?.let { out += it }
                 is LumosParser.MoreStmtsContext -> collectStmtItems(c, out)
-                is LumosParser.StmtContext, is LumosParser.ExprContext -> out += c
+                is LumosParser.StmtContext -> out += c
             }
         }
     }

@@ -468,8 +468,8 @@ class Check(
         }
     }
 
-    /** 统一绑定块的块位门:参数哨兵在块位(if/while/for/函数体/or/match 臂)
-     *  拒绝——{ x: T -> ... } 只在 lambda 位有效;空参数哨兵({ -> })是冗余
+    /** 统一绑定块的块位门:参数段(`*` 引出)在块位(if/while/for/函数体/or/match 臂)
+     *  拒绝——{ *x: T -> ... } 只在 lambda 位有效;空参数哨兵({ -> })是冗余
      *  箭头 lint(可调 --lint redundant-arrow=error|warning|ignore)。
      *  返回 rejected:形态拒绝时调用方跳过体检查(参数未绑定,避免级联噪音)。 */
     internal fun braceBlockGate(block: Block): Boolean {
@@ -477,7 +477,7 @@ class Check(
         if (block.params.isNotEmpty()) {
             diagnostics.error(
                 Category.Syntax, block.span,
-                "块不接受参数——参数哨兵({ x: T -> ... })只在 lambda 位有效",
+                "块不接受参数——带参 lambda({ *x: T -> ... })只能跟在函数名、调用等后缀运算符之后",
             )
             rejected = true
         }

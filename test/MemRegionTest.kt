@@ -179,7 +179,7 @@ class MemRegionTest : LumosTest() {
             }
             @mem("region")
             fun firstBig(xs: []i32, k: i32) -> i32 {
-                return each(xs) { n: i32 -> if n > k { return n } ; 0 }
+                return each(xs) { *n: i32 -> if n > k { return n } ; 0 }
             }
             act main -> i32 {
                 var a = array(4)
@@ -206,7 +206,7 @@ class MemRegionTest : LumosTest() {
             }
             @mem("region")
             fun firstBig(xs: []i32, k: i32) -> i32 {
-                return each(xs) { n: i32 -> if n > k { return n } ; 0 }
+                return each(xs) { *n: i32 -> if n > k { return n } ; 0 }
             }
             act main -> i32 {
                 var a = array(4)
@@ -241,7 +241,7 @@ class MemRegionTest : LumosTest() {
             fun firstBig(xs: []i32, k: i32) -> i32 {
                 var big = array(20000)
                 big[0] = xs[0]
-                return each(xs) { n: i32 -> if n > k { return n } ; 0 } + big[0]
+                return each(xs) { *n: i32 -> if n > k { return n } ; 0 } + big[0]
             }
             act main -> i32 {
                 var a = array(4)

@@ -137,7 +137,7 @@ class QuotedNameTest : LumosTest() {
     val ${q("π 近似")}: i32 = 314
     def ${q("三倍")}(n: i32) -> i32 = n * 3
     act main -> i32 {
-        val f = lambda { ${q("λ x")}: i32 -> ${q("λ x")} + 1 }
+        val f = lambda { *${q("λ x")}: i32 -> ${q("λ x")} + 1 }
         print(f(41))
         print(${q("三倍")}(7))
         print(${q("π 近似")} / 100)

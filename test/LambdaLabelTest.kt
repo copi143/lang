@@ -43,7 +43,7 @@ class LambdaLabelTest : LumosTest() {
     @Test
     fun leaveTargetsCurrentLabeledLambda() = this run """
     act main -> i32 {
-        val g = lambda L@{ x: i32 ->
+        val g = lambda L@{ *x: i32 ->
             if x < 0 { leave@L 0 }
             x
         }
@@ -103,8 +103,8 @@ class LambdaLabelTest : LumosTest() {
     fun crossLambdaLeaveCarriesValue() = this run """
     act run(f: act(i32) -> unit) -> unit { f(5) }
     act main -> i32 {
-        val outer = lambda L@{ x: i32 ->
-            run { n: i32 -> if n > 3 { leave@L (n + 1) } }
+        val outer = lambda L@{ *x: i32 ->
+            run { *n: i32 -> if n > 3 { leave@L (n + 1) } }
             x
         }
         print(outer(0))

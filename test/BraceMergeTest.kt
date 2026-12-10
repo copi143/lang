@@ -109,7 +109,7 @@ class BraceMergeTest {
         val diags = diagnosticsOf("""
             act main -> i32 {
                 val c = true
-                if c { x: i32 -> print(x) }
+                if c { *x: i32 -> print(x) }
                 return 0
             }
         """)
@@ -121,14 +121,14 @@ class BraceMergeTest {
     @Test
     // 函数体参数哨兵拒绝(fnBody 统一走 braceBlockGate)。
     fun funBodyParamsRejected() {
-        val diags = diagnosticsOf("fun f() -> i32 { x: i32 -> x }\nact main -> i32 { return 0 }")
+        val diags = diagnosticsOf("fun f() -> i32 { *x: i32 -> x }\nact main -> i32 { return 0 }")
         assertTrue(diags.any { it.message.contains("块不接受参数") }, diags.toString())
     }
 
     @Test
     // 裸块 lambda 意图分情:点名 lambda 内建通道,容错绑定零级联(y + 1 不报未定义)。
     fun bareLambdaIntentNoCascade() {
-        val diags = diagnosticsOf("act main -> i32 { val x = { y: i32 -> y + 1 }; return 0 }")
+        val diags = diagnosticsOf("act main -> i32 { val x = { *y: i32 -> y + 1 }; return 0 }")
         assertEquals(1, diags.size, "lambda 意图应单条点名、零级联: $diags")
         assertTrue(diags[0].message.contains("只允许出现在调用尾部"))
     }

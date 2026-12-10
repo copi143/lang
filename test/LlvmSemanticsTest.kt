@@ -237,8 +237,8 @@ class LlvmSemanticsTest {
             """
             act main -> i32 {
                 val x = 10
-                val f = lambda { y: i32 ->
-                    val g = lambda { z: i32 -> x + y + z }
+                val f = lambda { *y: i32 ->
+                    val g = lambda { *z: i32 -> x + y + z }
                     g(1)
                 }
                 print(f(2))
@@ -254,7 +254,7 @@ class LlvmSemanticsTest {
         runs(
             """
             fun maker(n: i32) -> fun(i32) -> i32 {
-                return lambda { x: i32 -> n + x }
+                return lambda { *x: i32 -> n + x }
             }
             act main -> i32 {
                 val f = maker(5)
@@ -280,7 +280,7 @@ class LlvmSemanticsTest {
             }
             variant Err {bad}
             act check(xs: []i32) -> i32 or Err {
-                forEach(xs) { n: i32 -> if n < 0 { fail bad } }
+                forEach(xs) { *n: i32 -> if n < 0 { fail bad } }
                 return 0
             }
             act main -> i32 {

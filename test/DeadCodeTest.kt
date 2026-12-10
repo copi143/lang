@@ -159,7 +159,7 @@ class DeadCodeTest : LumosTest() {
             val z: f64 = if k < 1 { return 5 } else { return 6 }
             val b: bool = if k < 1 { return 7 } else { return 8 }
             if k < 5 {
-                print(each(ys, lambda { p: i32 -> p }) + (if z > 0.0 { 1 } else { 0 }) + (if b { 1 } else { 0 }))
+                print(each(ys, lambda { *p: i32 -> p }) + (if z > 0.0 { 1 } else { 0 }) + (if b { 1 } else { 0 }))
             }
             return 9
         }
@@ -175,7 +175,7 @@ class DeadCodeTest : LumosTest() {
     // 期望类型兼容;此前是 CoreVerifier"实参类型不一致"/"条件类型应为 bool")。
     fun divergingValueAsArgumentAndCondition() = this run """$each
         act f(k: i32) -> i32 {
-            print(each(if k < 1 { return 10 } else { return 20 }, lambda { p: i32 -> p }))
+            print(each(if k < 1 { return 10 } else { return 20 }, lambda { *p: i32 -> p }))
             return 1
         }
         act g(k: i32) -> i32 {
@@ -200,7 +200,7 @@ class DeadCodeTest : LumosTest() {
     fun divergingBindingUsedAsValueInDeadCode() = this run """$each
         act f(k: i32) -> i32 {
             val x = if k < 1 { return 1 } else { return 2 }
-            print(each(x, lambda { p: i32 -> p }))
+            print(each(x, lambda { *p: i32 -> p }))
             return 0
         }
         act main -> i32 {

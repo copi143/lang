@@ -54,7 +54,7 @@ class ParseRecoveryTest : LumosTest() {
     fun declInEveryBlockPositionIsDiagnosed() {
         val cases = listOf(
             "act main -> i32 {\n    fun helper(y: i32) -> i32 = y * 2\n    return helper(1)\n}" to "'fun'",
-            "act main -> i32 {\n    val f = lambda { n: i32 ->\n        fun g() -> i32 { return 1 }\n        n + g()\n    }\n    return 0\n}" to "'fun'",
+            "act main -> i32 {\n    val f = lambda { *n: i32 ->\n        fun g() -> i32 { return 1 }\n        n + g()\n    }\n    return 0\n}" to "'fun'",
             "act main -> i32 { while true { fun g() {} } return 0 }" to "'fun'",
             "act main -> i32 {\n    if true { print(1) } else fun g() -> i32 { return 1 }\n    return 0\n}" to "'fun'",
             "act main -> i32 {\n    act g() { print(1) }\n    return 0\n}" to "'act'",
@@ -105,7 +105,7 @@ class ParseRecoveryTest : LumosTest() {
         val src = "fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
             "fun h() -> i32 { val a = }\n" +
             "act main -> i32 {\n" +
-            "    val r = each(#[1]) { x -> val y = }\n" +
+            "    val r = each(#[1]) { *x -> val y = }\n" +
             "    print(r)\n" +
             "    return 0\n" +
             "}\n"
@@ -127,7 +127,7 @@ class ParseRecoveryTest : LumosTest() {
     fun incompleteLambdaBodyIsDiagnosedAtEof() {
         val src = "fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
             "act main -> i32 {\n" +
-            "    val r = each(#[1]) { x ->\n" +
+            "    val r = each(#[1]) { *x ->\n" +
             "        val y ="
         val bag = DiagnosticBag()
         val program = Parse.parse(src, "test.lm", bag, lenient = true)
@@ -161,11 +161,11 @@ class ParseRecoveryTest : LumosTest() {
     // 都一样(SLL 的 DFA 缓存会让同一个判定在不同历史下给出不同形态的错误)。
     fun diagnosticsDoNotDependOnParseHistory() {
         val bad = "fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
-            "act main -> i32 {\n    val r = each(#[1]) { x -> val y = }\n    return r\n}\n"
+            "act main -> i32 {\n    val r = each(#[1]) { *x -> val y = }\n    return r\n}\n"
         val warm = listOf(
-            "act warm -> i32 { return each(#[1]) { x -> val y = x + 1\n y } }",
+            "act warm -> i32 { return each(#[1]) { *x -> val y = x + 1\n y } }",
             bad.replace("val y = }", "val y = x }"),
-            bad.replace("val y = }", "val y = }") + "fun more() -> i32 { return each(#[2]) { x -> x } }\n",
+            bad.replace("val y = }", "val y = }") + "fun more() -> i32 { return each(#[2]) { *x -> x } }\n",
         )
         fun diagsOf(src: String) = DiagnosticBag().also { Parse.parse(src, "test.lm", it, lenient = true) }.all.map { it.span.toString() + it.message }
         val first = diagsOf(bad)

@@ -315,11 +315,12 @@ Check 点名迁移（删除 `name =>`，直接用 `e`）。
 隐式绑定按绑定结构分配：调用位 lambda = `it`，`or` lambda = `e`，内联块无。
 标签（`break@name`/`leave@name`）恒指具名帧，不受隐式目标栈影响。
 
-**搁置/未裁决清单**：~~lambda 箭头 `->` 维持强制~~ **已解决（D 阶段落地）**——`->` 降级为参数哨兵
-（带参数必须写，空参可省略，`{ -> }` ≡ `{ }`）；歧义消解用 headExpr/freeExpr 双抽象 + postfixOp 尾随
-lambda 的 braceAllowed 谓词：if/while/for/match 头部是同一 headExpr 语境（花括号绑定到控制结构，
-默认解读正确），括号/实参表/索引/元组/字面量元素等嵌套语境是同一 freeExpr（恢复尾随 lambda，
-"lambda 条件需加括号"的声明式实现）——单份 expr 语法，零特例复制；run { } 无箭头形态随之可用。
+**搁置/未裁决清单**：~~lambda 箭头 `->` 维持强制~~ **已解决（D 阶段落地）**——带参 lambda 以 `*` 起头
+（`{ *x -> … }`），`->` 只是参数表与体的分隔（空参可省略，`{ -> }` ≡ `{ }`）；歧义消解：表达式位两分——
+if/while/for/match/with 的头部是一条不含尾随 lambda 的链（`headExpr`：花括号静态地绑定到控制结构，
+默认解读正确），其余位置的 `freeExpr` 含尾随 lambda（后缀运算符，结合优先级高于一切二元运算符；
+"lambda 条件需加括号"）——两条链同形，只在最底层的后缀一条不同，二元链压平成一条、优先级由构建器
+按表左折叠；run { } 无箭头形态随之可用。
 值 lambda 的 var 按引用捕获；嵌套函数（函数体行已为其置地基——`return@name` 跨具名函数维持现有限制、
 嵌套函数捕获外层 var 与值 lambda 捕获同一搁置项）；`run` 内建已落地（立即求值块
 通道，体按普通块检查/下降，全透明穿透——leave 覆盖外层 lambda 的"函数调用行"
@@ -328,10 +329,10 @@ lambda 的 braceAllowed 谓词：if/while/for/match 头部是同一 headExpr 语
 结构"（体照常检查、节点凝固 Error 防级联），or 右侧块与 match 臂结果块作为绑定
 结构豁免，分组隔层的仍算裸块，unit 字面量 `()` 不受影响；run 通道是迁移出口。
 **lambda 与 block 的语法合并已落地（统一模型的 parser 侧终点）**：`braceBlock` 是花括号的
-唯一语法形态，全部位置同一种解析，语义由绑定结构决定——带 `->` 是参数哨兵（lambda
+唯一语法形态，全部位置同一种解析，语义由绑定结构决定——带 `*` 是参数段（lambda
 参数；块位 if/while/for/函数体/or/match 臂由 braceBlockGate 统一点名拒绝，容错绑定
-让体检查零级联），无 `->` 是块形态；空参数哨兵（`{ -> }` ≡ `{ }`）是冗余箭头 lint
-（SYN-004，可调 error|warning|ignore）；裸块拒绝按意图分情（信号分层：参数哨兵
+让体检查零级联），无 `*` 是块形态；空参数的显式箭头（`{ -> }` ≡ `{ }`）是冗余箭头 lint
+（SYN-004，可调 error|warning|ignore）；裸块拒绝按意图分情（信号分层：参数段
 非空 → 期望函数类型 → 写了箭头 → 体内出现无绑定的 `it`（跳过内层 lambda，外层
 `it` 已绑定不算）→ 四层任一命中即 lambda 意图指向 lambda 内建通道，否则 run 意图；
 lambda 意图且期望函数类型提供参数时 `it` 按隐式绑定容错入作用域，体检查零级联）；`Block.params`/`hasArrow` 与 `LambdaExpr.hasArrow`
@@ -540,12 +541,12 @@ struct 字段的 unit/never 元素（**零大小槽位未实施**——布局层
 - 小括号与方括号内的换行全部忽略——包裹的内容可任意换行，永远解析为单个表达式。括号深度按最内层花括号重新计数：**花括号内的换行一律有效**，花括号嵌在实参表里也一样——block/lambda 体靠换行分隔语句；struct/Map 字面量的字段之间靠逗号，换行只是排版。因此实参位 lambda 里的跨行表达式要加括号：
 
 ```lumos
-print(each(xs) { x ->
+print(each(xs) { *x ->
     val y = x +        // 不加括号：换行即中断表达式（下一行不是它的续行）
         1
     y
 })
-print(each(xs) { x ->
+print(each(xs) { *x ->
     val y = (x +       // 加括号：括号内的换行照旧忽略
         1)
     y

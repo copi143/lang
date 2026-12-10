@@ -1695,7 +1695,7 @@ internal fun Check.blockValue(
 
 internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     validateAnnotations(expr.annotations)
-    // 冗余箭头 lint:空参数哨兵({ -> } ≡ { })——带参数时 -> 是必要分隔。
+    // 冗余箭头 lint:空参数哨兵({ -> } ≡ { })——带参写法是 { *x -> … }(* 引出参数表,-> 分隔参数与体)。
     if (expr.hasArrow && expr.params.isEmpty()) {
         reportDiag(Diag.RedundantArrow, expr.span, "空参数的 -> 冗余({ } 与 { -> } 等价)")
     }

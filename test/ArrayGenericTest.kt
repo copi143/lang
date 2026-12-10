@@ -167,7 +167,7 @@ class ArrayGenericTest : LumosTest() {
             return t
         }
         act main -> i32 {
-            val fs = #[lambda { n: i32 -> n }, lambda { n: i32 -> n * 3 }, lambda { n: i32 -> n + 100 }]
+            val fs = #[lambda { *n: i32 -> n }, lambda { *n: i32 -> n * 3 }, lambda { *n: i32 -> n + 100 }]
             print(fs[0](21))
             print(applyAll(fs, 5))
             return 0
