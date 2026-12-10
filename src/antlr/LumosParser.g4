@@ -237,7 +237,36 @@ withStmt
 // Void,值位门控在 freeExpr() 主分派收口;语句位由 ExprStmt 特判绕开——
 // 循环不产值不点名)。标签:`name@for` / `name@while`,配合
 // `break@name` / `continue@name` 跳转。
-ifExpr: IF headExpr braceBlock (ELSE ifExpr | ELSE braceBlock)?;
+// if:条件之后按首个记号分两种体——`{` 花括号形态,`,` 逗号简写。提公因式是为了让这个
+// 判定只看一个记号(两个备选各写一遍 `IF headExpr` 的话,预测要横跨整个条件)。
+ifExpr: IF headExpr ifTail;
+ifTail
+    : braceBlock (ELSE ifExpr | ELSE braceBlock)?
+    | shortTail
+    ;
+// 逗号简写(单行;要换行就加括号):`if c, a` ≡ `if c { a }`,`if c, a else b` ≡
+// `if c { a } else { b }`——AstBuilder 把两个臂各降成只含一条表达式语句的块,下游零
+// 改动(无 else 的 a 必须是 Unit 或发散,与花括号形态同一条规则)。else 归最近的 if:
+// then 位可以再嵌 if(`if a, if b, x else y` 的 else 属于内层),不加括号的嵌套靠这个
+// 约定消歧。
+shortTail: COMMA freeExpr (ELSE shortElse)?;
+// 简写的 else 位:与 freeExpr 同形的一条链,只是最底层不收花括号形态的 if 与裸花括号
+// 块——要写就加括号:`else (if c { … } else { … })`。`else if c, b else c` 这样的链照常
+// (简写形态的 if 在内)。
+// 为什么限制:ANTLR 的 SLL 预测用"近似后继"判一个分支是否还活着(规则结尾顺着所有调用
+// 点往外走,不分调用栈)。简写让 `else` 可以跟在表达式之后,于是每个普通的
+// `if c { … } else …` 在 `else` 处,"这个 else 归外层简写"的那一支也活着:else 位若能
+// 是花括号 if,这一支要把整个 else 部分并行模拟一遍——不简写的代码也跟着付预测代价
+// (实测 200 个生成程序 DFA 状态 +16%,if/else 密集的文件 125 → 755 个状态);else 位只收
+// 简写 if 时,这一支在条件结束处(见到 `{`)即死(同一批实测 +0.4%,125 → 128)。
+shortElse: shortElseBinary (OR freeCatchRhs)*;
+shortElseBinary: shortElseUnary (binOp shortElseUnary)*;
+shortElseUnary: (EXCL | AMP | MINUS | TILDE) shortElseUnary | shortElsePostfix;
+shortElsePostfix: shortElsePrimary (postfixOp | lambdaSuffix)*;
+shortElsePrimary
+    : primaryAtom
+    | IF headExpr shortTail
+    ;
 label: NAME AT;
 whileExpr: label? WHILE headExpr braceBlock;
 forExpr: label? FOR NAME IN headExpr (DOTDOT headExpr)? braceBlock;
@@ -298,7 +327,15 @@ postfixOp
     | BITCAST type
     ;
 
+// primary 分三层:primaryAtom(其余备选)、if、裸花括号块——简写的 else 位只收其中不
+// 含花括号 if 的部分(见 shortElsePrimary),分出来才不必把 primaryAtom 的备选再抄一份。
 primary
+    : primaryAtom
+    | ifExpr
+    | braceBlock
+    ;
+
+primaryAtom
     : tupleExpr
     | PP qualifiedName
     // struct 字面量必须排在裸路径(DCOLON qualifiedName / qualifiedName)之前:
@@ -318,7 +355,6 @@ primary
     | arrayLit
     | qualifiedName
     | matchExpr
-    | ifExpr
     | whileExpr
     | forExpr
     | returnExpr
@@ -328,7 +364,6 @@ primary
     | FAIL ({$FAIL.line == _input.LT(1).getLine()}? freeExpr)?
     | LPAREN freeExpr RPAREN
     | LPAREN RPAREN
-    | braceBlock
     ;
 
 /** 跳转表达式(控制流单形态收尾):return/leave/break/continue 作为表达式,

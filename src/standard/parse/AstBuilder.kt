@@ -692,7 +692,7 @@ class AstBuilder {
         // 没有前缀运算符:唯一的孩子是后缀链(primary 加若干后缀)。
         if (first !is TerminalNode) {
             val chain = first as ParserRuleContext
-            return postfix(chain.getChild(0) as LumosParser.PrimaryContext, chain.children.drop(1))
+            return postfix(chain.getChild(0) as ParserRuleContext, chain.children.drop(1))
         }
         val inner = unary(ctx.getChild(1) as ParserRuleContext)
         return when (first.text) {
@@ -703,8 +703,9 @@ class AstBuilder {
         }
     }
 
-    /** 后缀链 `primary (postfixOp | lambdaSuffix)*`:自左向右逐个施加。 */
-    private fun postfix(ctx: LumosParser.PrimaryContext, suffixes: List<ParseTree>): StandardExpr {
+    /** 后缀链 `primary (postfixOp | lambdaSuffix)*`:自左向右逐个施加。ctx 是 primary 族
+     *  (primary / 简写 else 位的最底层),在 primary() 里分派。 */
+    private fun postfix(ctx: ParserRuleContext, suffixes: List<ParseTree>): StandardExpr {
         var acc = primary(ctx)
         for (suffix in suffixes) {
             val op = suffix as ParserRuleContext
@@ -752,7 +753,31 @@ class AstBuilder {
     private fun attachLambda(callee: StandardExpr, lambda: StandardExpr, at: ParserRuleContext): StandardExpr =
         if (callee is CallExpr) callee.also { it.args = it.args + lambda } else CallExpr(callee, listOf(lambda), span(at))
 
-    private fun primary(ctx: LumosParser.PrimaryContext): StandardExpr = when {
+    /**
+     * 链的最底层,三种形态:primary(其余备选 / if / 裸花括号块)与简写的 else 位(其余
+     * 备选 / 简写形态的 if)——后者不收花括号 if 与裸块(见文法 shortElsePrimary)。
+     */
+    private fun primary(ctx: ParserRuleContext): StandardExpr = when (ctx) {
+        is LumosParser.PrimaryContext -> when {
+            ctx.primaryAtom() != null -> primaryAtom(ctx.primaryAtom())
+            ctx.ifExpr() != null -> ifExpr(ctx.ifExpr())
+            // 裸块(不绑定任何语法结构):Check 点名拒绝——立即求值块走 run { -> ... }。
+            ctx.braceBlock() != null -> BlockExpr(block(ctx.braceBlock()), span(ctx), bare = true)
+            else -> UnsupportedExpr("未知表达式", span(ctx))
+        }
+
+        is LumosParser.ShortElsePrimaryContext -> when {
+            ctx.primaryAtom() != null -> primaryAtom(ctx.primaryAtom())
+            // `else if c, b else c` 链:简写形态的 if。
+            ctx.shortTail() != null -> shortIf(ctx.headExpr(), ctx.shortTail(), span(ctx))
+            else -> UnsupportedExpr("未知表达式", span(ctx))
+        }
+
+        else -> UnsupportedExpr("未知表达式", span(ctx))
+    }
+
+    /** primary 的其余备选(字面量/名字/括号/构造/控制流表达式;不含 if 与裸花括号块)。 */
+    private fun primaryAtom(ctx: LumosParser.PrimaryAtomContext): StandardExpr = when {
         ctx.DCOLON() != null && ctx.LSHARPLBRACE() == null -> GlobalPathExpr(
             ctx.qualifiedName().NAME().map { it.text },
             span(ctx.DCOLON().symbol),
@@ -797,7 +822,6 @@ class AstBuilder {
             span(ctx),
         )
         ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
-        ctx.ifExpr() != null -> ifExpr(ctx.ifExpr())
         // 控制流单形态:语句位经 ExprStmt 包装(循环 Void,值位门控收口)。
         ctx.whileExpr() != null -> WhileExpr(
             headExpr(ctx.whileExpr().headExpr()),
@@ -842,8 +866,6 @@ class AstBuilder {
         )
 
         ctx.freeExpr() != null -> GroupExpr(freeExpr(ctx.freeExpr()), span(ctx))
-        // 裸块(不绑定任何语法结构):Check 点名拒绝——立即求值块走 run { -> ... }。
-        ctx.braceBlock() != null -> BlockExpr(block(ctx.braceBlock()), span(ctx), bare = true)
         // 点接路径:单段 = 名字引用;多段折叠为字段链(alias.f 限定访问的载体)。
         // 每段 fieldSpan = 段 token 自身位置(限定式重写后的悬停/跳转位)。
         ctx.qualifiedName() != null -> {
@@ -882,16 +904,37 @@ class AstBuilder {
     }
 
     private fun ifExpr(ctx: LumosParser.IfExprContext): IfExpr {
+        val tail = ctx.ifTail()
+        tail.shortTail()?.let { return shortIf(ctx.headExpr(), it, span(ctx)) }
         val elseBlock = when {
-            ctx.ifExpr() != null -> Block(
-                listOf(ExprStmt(ifExpr(ctx.ifExpr()), span(ctx.ifExpr()))), span(ctx.ifExpr())
+            tail.ifExpr() != null -> Block(
+                listOf(ExprStmt(ifExpr(tail.ifExpr()), span(tail.ifExpr()))), span(tail.ifExpr())
             )
 
-            ctx.braceBlock().size > 1 -> block(ctx.braceBlock(1))
+            tail.braceBlock().size > 1 -> block(tail.braceBlock(1))
             else -> null
         }
-        return IfExpr(headExpr(ctx.headExpr()), block(ctx.braceBlock(0)), elseBlock, span(ctx))
+        return IfExpr(headExpr(ctx.headExpr()), block(tail.braceBlock(0)), elseBlock, span(ctx))
     }
+
+    /**
+     * 逗号简写 `if c, a` / `if c, a else b`:按花括号形态的同构降级——两个臂各是只含一条
+     * 表达式语句的块(块的 span 取表达式的),下游(分支统一、无 else 时要求 Unit、效果
+     * 门控、下降)零改动。
+     */
+    private fun shortIf(cond: ParserRuleContext, short: LumosParser.ShortTailContext, span: Span): IfExpr {
+        val then = freeExpr(short.freeExpr())
+        val otherwise = short.shortElse()?.let { shortElse(it) }
+        return IfExpr(
+            headExpr(cond),
+            Block(listOf(ExprStmt(then, then.span)), then.span),
+            otherwise?.let { Block(listOf(ExprStmt(it, it.span)), it.span) },
+            span,
+        )
+    }
+
+    /** 简写的 else 位:与 freeExpr 同形的链(or-catch → 二元 → 一元 → 后缀),只是最底层不同。 */
+    private fun shortElse(ctx: ParserRuleContext): StandardExpr = catchChain(ctx)
 
     private fun matchExpr(ctx: LumosParser.MatchExprContext): StandardExpr = MatchExpr(
         headExpr(ctx.headExpr()),

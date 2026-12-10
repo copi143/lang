@@ -688,6 +688,8 @@ class CompileFuzzGen(seed: Long) {
         opts += 3 to { stmtCallText(c, ind)?.let { sb.line(ind, it) }; false }
         if (depth > 0 && c.canOpenBrace()) {
             opts += 5 to { ifStmt(c, sb, ind, depth); false }
+            // 逗号简写(语句位):臂是单条 Unit 或发散的表达式,不开新块。
+            if (chance(40)) opts += 2 to { shortIf(c, sb, ind); false }
             opts += 4 to { sb.line(ind, genMatch(c, ind, null, depth)); false }
             if (c.lambdas.size < 2) opts += 3 to { lambdaStmt(c, sb, ind); false }
             if (depth > 1) {
@@ -880,6 +882,20 @@ class CompileFuzzGen(seed: Long) {
             }
             else -> sb.append('\n')
         }
+    }
+
+    /**
+     * 逗号简写 if(语句位):`if c, a` / `if c, a else b`。臂是单条 Unit 或发散的表达式
+     * (Unit 调用、print、跳转),书写上分隔符 `,` 与 `else` 两侧不换行——臂里的尾随
+     * lambda 可以是多行的,闭合的 `}` 与其后的 `else` 同行。
+     */
+    private fun shortIf(c: BodyCtx, sb: StringBuilder, ind: String) {
+        fun arm(): String? =
+            if (chance(25)) jumpText(c, ind) else unitCallText(c, ind) ?: if (c.pure) null else "print(" + expr(c, printableTy(), 1, ind, simple = true) + ")"
+        val then = arm() ?: return
+        sb.append(ind).append("if ").append(pureBool(c, ind)).append(", ").append(then)
+        if (chance(50)) arm()?.let { sb.append(" else ").append(it) }
+        sb.append('\n')
     }
 
     private fun loop(c: BodyCtx, sb: StringBuilder, ind: String, depth: Int) {

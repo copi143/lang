@@ -553,6 +553,7 @@ print(each(xs) { *x ->
 })
 ```
 - `if`、`match`、块和 `fail` 可作为表达式。布尔短路运算为 `&&`、`||`,逻辑非是一元 `!`(仅 bool,去糖为 `== false`);`or` 专用于错误处理。
+- **if 的逗号简写**:`if c, a` ≡ `if c { a }`,`if c, a else b` ≡ `if c { a } else { b }`(两个臂各是一条表达式;无 else 时 `a` 必须是 Unit 或发散,与花括号形态同一条规则)。单行书写,跨行加小括号。else 归最近的 if:`if a, if b, x else y` 的 else 属于内层。简写的 else 位可以接简写 if(`if c1, a else if c2, b else c`),花括号形态的 if 要加括号(`else (if c { … } else { … })`)——SLL 预测下 else 位若能是花括号 if,每个普通的 `if … else` 都要把 else 部分并行预测一遍(见文法 `shortElsePrimary` 的说明)。
 - `match` 模式形态:整数字面量、**bool/char 字面量**(`true`/`'A`/`\'41`)、**范围**(`1..5`,上界开区间,与 for 的 `start..end` 一致)、
 - 变体(裸名或带载荷 `some(n)`,载荷可用 `_`;限定名 `Opt.some(n)`/`Opt.none` 与裸名同权——scrutinee 类型已约束,限定用于消歧)、
 - `Result.ok(_)`/`Result.err(_)`、捕获名与 `_`、

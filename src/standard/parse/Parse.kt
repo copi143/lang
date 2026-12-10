@@ -54,6 +54,19 @@ object Parse {
     }
 
     /**
+     * 简写的 else 位直接写了花括号形态的 if(`else if c { … }`):文法在这里只收简写
+     * (`IF headExpr shortTail`,见 LumosParser.g4 的 shortElsePrimary),条件之后只能跟
+     * `,`(或 or 链的 `or`),见到 `{` 即死——裸报是"mismatched input '{' expecting
+     * {'or', ','}",看不出要加括号。判据取报错时刻的解析器上下文:正在解析的条件,其
+     * 所属的 if 直接位于简写的 else 位。
+     */
+    private fun isBraceIfInShortElse(recognizer: Recognizer<*, *>?, token: Token): Boolean {
+        if (token.type != LumosLexer.LBRACE) return false
+        val ctx = (recognizer as? Parser)?.context ?: return false
+        return ctx is LumosParser.HeadExprContext && ctx.parent is LumosParser.ShortElsePrimaryContext
+    }
+
+    /**
      * ANTLR 预测缓存的一代:DFA(每个判定一个)+ 共享预测上下文缓存。
      *
      * 为什么不直接用生成器自带的:ANTLR 把这两个缓存放在解析器类的**静态字段**
@@ -183,6 +196,8 @@ object Parse {
         val msg: String,
         /** 报错 token 是声明关键字且落在语句起点(见 isDeclInBlock)。 */
         val declKeyword: Token?,
+        /** 简写的 else 位直接写了花括号形态的 if(见 isBraceIfInShortElse)。 */
+        val braceIfInShortElse: Boolean = false,
     )
 
     /** 一次全上下文 + 默认恢复的解析:token 序列、对应的流、语法树与收集到的错误。 */
@@ -372,6 +387,9 @@ object Parse {
             e.token.text?.contains('\n') == true ->
                 "表达式在换行处被中断:括号外的换行结束语句,跨行表达式请用小括号包裹"
 
+            e.braceIfInShortElse ->
+                "简写的 else 位不能直接写花括号形态的 if:请加括号——else (if c { … } else { … })"
+
             e.declKeyword != null -> {
                 // 块内声明:声明关键字落在语句起点。文法没有嵌套函数/局部
                 // 类型,裸报是"no viable alternative at input '{ fun'"加一串
@@ -425,6 +443,7 @@ object Parse {
                 errors += RawError(
                     token, line, charPositionInLine, expectedMessage(recognizer as? Parser, token, msg, e),
                     token.takeIf { isDeclInBlock(recognizer, it) },
+                    isBraceIfInShortElse(recognizer, token),
                 )
             }
         })
