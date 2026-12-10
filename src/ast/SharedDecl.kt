@@ -162,9 +162,21 @@ data class ContractDecl(
     /** 依赖位的类型 AST(带 span;LSP 悬停/跳转用,与上两字段同步)。 */
     val depTypes: List<NamedType> = emptyList(),
     val sigs: List<ContractSig>,
+    /** 显式默认行(声明序):需求集内同名多身份时,方法式调用走哪一个身份。 */
+    val defaults: List<ContractDefault> = emptyList(),
     override val span: Span,    /** pub 声明:进入文件导出面;默认私有。 */
     val pub: Boolean = false,
 ) :  SharedDecl
+
+/**
+ * 契约显式默认行:`default 名字 = 契约.函数`。[path] 是右侧原样路径(v1 恰两段:铸造根
+ * 与函数名),Check 对照成身份——必须是本契约需求集内该名字的身份之一。
+ */
+data class ContractDefault(
+    val name: String,
+    val path: List<String>,
+    override val span: Span,
+) : Node
 
 /** 契约签名行:无体的函数形态;接收者 = 第一参数,类型位写 Self。 */
 data class ContractSig(

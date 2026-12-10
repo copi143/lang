@@ -68,9 +68,13 @@ namedArg: NAME ASSIGN freeExpr;
 envBind: NAME COLON type;
 // 契约:身份集合的命名视图;签名以 Self 接收者(第一参数)标记实现位。
 // 依赖双向可写:A :> B(A 为 B 超集)/ A <: B(子集),推理归一为集合包含。
-contractDecl: vis? CONTRACT NAME depClause? LBRACE (contractSig | nl)* RBRACE;
+contractDecl: vis? CONTRACT NAME depClause? LBRACE (contractSig | contractDefault | nl)* RBRACE;
 depClause: (SUPSET | SUBSET) qualifiedName (COMMA qualifiedName)*;
 contractSig: NAME paramList (ARROW type)?;
+// 显式默认行:`default 名字 = 契约.函数`——需求集内该名字有多个身份时,方法式调用走
+// 这一个身份,其余身份用限定式。default 是软关键字(AstBuilder 按文本匹配,不设硬
+// 关键字);与签名行靠第二个记号区分(签名行的 NAME 后紧跟 `(`)。
+contractDefault: NAME NAME ASSIGN qualifiedName;
 
 // 限定名:实现位(fun A.foo)与依赖位的路径;更长路径预留给命名空间。
 qualifiedName: NAME (DOT NAME)*;

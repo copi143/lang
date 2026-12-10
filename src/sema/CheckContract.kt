@@ -14,7 +14,8 @@ import lumos.shared.diag.Span
  *
  * - 声明注册：签名 SemaType 化(首参数 Self)→ 身份铸造(铸造契约路径⊕函数名⊕签名);
  * - 集合计算：依赖归一(:> 直连 / <: 反向为边),不动点并集——环 = 别名等价，自然收敛;
- *   需求集同名双身份在声明处点名(经依赖继承为同一身份豁免);
+ *   需求集内同名多身份合法:方法式调用默认一个都不选,由 default 行指定或沿依赖
+ *   纯传递(见 [computeContractDefaults]),其余身份用限定式;
  * - 实现注册:`fun A.foo(...)`:路径沿集合解析回铸造根，签名与声明完全一致
  *   (Self ≔ 接收者类型),进类型能力集与实现名录;
  * - 调用分派：方法式(接收者能力集，命中必须唯一)与限定式(身份路径直取),
@@ -69,10 +70,10 @@ internal fun Check.registerContract(decl: ContractDecl, program: Program) {
 }
 
 /**
- * 集合计算(所有契约声明注册完之后):归一依赖边 → 不动点并集 → 需求集纪律。
+ * 集合计算(所有契约声明注册完之后):归一依赖边 → 不动点并集 → 默认身份。
  * 强连通分量(含互为子集)在不动点下自然收敛为同一集合的多个名字,即别名等价。
  */
-internal fun Check.computeContractSets() {
+internal fun Check.computeContractSets(program: Program) {
     if (contracts.isEmpty()) return
     // 归一:A :> B ⇒ A 的集合 ⊇ B;A <: B ⇒ B 的集合 ⊇ A(边记在 B 名下)。
     val deps = mutableMapOf<String, MutableSet<String>>()
@@ -106,20 +107,117 @@ internal fun Check.computeContractSets() {
             }
         }
     }
-    // 需求集纪律:同名双身份 → 声明处报错(distinct 集合天然豁免"同一身份经继承")。
-    for ((name, set) in sets) {
-        val decl = contracts.getValue(name)
-        set.groupBy { it.funName }.forEach { (fname, ids) ->
-            if (ids.toSet().size > 1) {
-                diagnostics.error(
-                    Category.Name, decl.span,
-                    "契约 $name 的需求集内 $fname 有 ${ids.toSet().size} 个身份" +
-                            "(${ids.toSet().joinToString(", ") { it.toString() }}),同名双身份必须在声明处消除",
-                )
+    contractSets.putAll(sets)
+    computeContractDefaults(deps, program)
+}
+
+/** 契约短名 → 内部名(模块内契约经归属文件的短名表;与实现的限定路径同一解析)。 */
+private fun Check.internalContractName(raw: String, fileKey: String?): String =
+    fileKey?.let { fileModules[it]?.shortNames?.get(raw) } ?: raw
+
+/** 集合视图里同名多身份的名字:函数名 → 身份集合(唯一身份的名字不在其中)。 */
+private fun Check.collidedNames(contract: String): Map<String, Set<ContractIdentity>> =
+    contractSets[contract].orEmpty().groupBy { it.funName }
+        .filterValues { it.toSet().size > 1 }.mapValues { it.value.toSet() }
+
+/**
+ * 默认身份——同名多身份合法,方法式调用默认**一个都不选**:
+ * - 本契约的显式默认行(`default 名字 = 铸造根.函数`)说了算;
+ * - 没写则沿依赖边纯传递:只从"该名字的身份集合与本契约完全相同"的依赖契约接过来
+ *   (身份集合一变就断,新的冲突要重新表态);多个来源不一致视为没有默认;
+ * - 都没有 = 该名字在本契约视图下不能方法式调用,调用处点名去写限定式。
+ * 只记多身份的名字(唯一身份的名字天然就是默认),结果记入 [contractDefaults]。
+ */
+private fun Check.computeContractDefaults(deps: Map<String, MutableSet<String>>, program: Program) {
+    // 默认行对照身份。
+    val declared = mutableMapOf<String, MutableMap<String, ContractIdentity>>()
+    for ((name, decl) in contracts) {
+        for (d in decl.defaults) {
+            fun reject(message: String) = diagnostics.error(Category.Name, d.span, message)
+            val identity = defaultLineIdentity(d, decl, program, ::reject) ?: continue
+            if (declared[name]?.containsKey(d.name) == true) {
+                reject("契约 $name 内 ${d.name} 的默认重复指定")
+            } else {
+                declared.getOrPut(name) { mutableMapOf() }[d.name] = identity
             }
         }
     }
-    contractSets.putAll(sets)
+    val collided = contracts.keys.associateWith { collidedNames(it) }
+    val resolved = mutableMapOf<String, MutableMap<String, ContractIdentity>>()
+    val conflicted = mutableSetOf<Pair<String, String>>()
+    declared.forEach { (name, ds) -> resolved.getOrPut(name) { mutableMapOf() }.putAll(ds) }
+    // 传递到不动点:每个(契约, 函数名)至多先定后翻——定了的身份不会被另一个来源改写,
+    // 只会翻成"没有默认"。
+    var changed = true
+    while (changed) {
+        changed = false
+        for (name in contracts.keys) {
+            for ((fname, ids) in collided.getValue(name)) {
+                val key = name to fname
+                if (resolved[name]?.containsKey(fname) == true || key in conflicted) continue
+                val sources = deps[name].orEmpty().filter { collided.getValue(it)[fname] == ids }
+                val defaults = sources.mapNotNull { resolved[it]?.get(fname) }.toSet()
+                when {
+                    sources.any { it to fname in conflicted } || defaults.size > 1 -> {
+                        conflicted += key
+                        changed = true
+                    }
+                    defaults.size == 1 -> {
+                        resolved.getOrPut(name) { mutableMapOf() }[fname] = defaults.single()
+                        changed = true
+                    }
+                }
+            }
+        }
+    }
+    contractDefaults.clear()
+    resolved.forEach { (name, ds) -> contractDefaults[name] = ds.filterKeys { it in collided.getValue(name) } }
+}
+
+/**
+ * 默认行对照身份:右侧第一版恰两段(铸造根.函数,根内按名唯一);必须是本契约需求集内
+ * 该函数名的身份。对照不上时经 [reject] 点名。
+ */
+private fun Check.defaultLineIdentity(
+    line: ContractDefault,
+    decl: ContractDecl,
+    program: Program,
+    reject: (String) -> Unit,
+): ContractIdentity? {
+    if (line.path.size != 2) {
+        reject("默认行 ${line.name} = ${line.path.joinToString(".")} 第一版是 契约.函数 两段(铸造根)")
+        return null
+    }
+    val (rawCname, funName) = line.path
+    val cname = internalContractName(rawCname, program.declFiles[decl])
+    if (cname !in contracts) {
+        reject("未定义的契约 $rawCname(默认行)")
+        return null
+    }
+    val candidates = (contractSets[cname] ?: emptySet()).filter { it.funName == funName }.toSet()
+    val identity = when (candidates.size) {
+        0 -> {
+            reject("契约 $rawCname 的集合里没有函数 $funName(默认行)")
+            return null
+        }
+        1 -> candidates.single()
+        else -> {
+            reject(
+                "契约 $rawCname 内 $funName 有 ${candidates.size} 个身份,默认行要写能唯一确定的铸造根" +
+                        "(${candidates.mintedPaths().joinToString(" / ")})",
+            )
+            return null
+        }
+    }
+    if (funName != line.name) {
+        reject("默认行左侧是 ${line.name},右侧却是 $funName 的身份")
+        return null
+    }
+    if (identity !in contractSets.getValue(decl.name)) {
+        reject("$identity 不在契约 ${decl.name} 的需求集里(默认必须是本契约需求集内的身份)")
+        return null
+    }
+    return identity
 }
 
 /**
@@ -168,9 +266,16 @@ private fun Check.registerImplInFileContext(decl: FunDecl, program: Program, raw
     val ret = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
     decl.semaReturnType = ret
     decl.semaParams = params
-    val identity = (contractSets[cname] ?: emptySet()).filter { it.funName == fname }.toSet().singleOrNull()
+    val candidates = (contractSets[cname] ?: emptySet()).filter { it.funName == fname }.toSet()
+    val identity = candidates.singleOrNull()
     if (identity == null) {
-        diagnostics.error(Category.Name, decl.span, "契约 $rawCname 的集合里没有函数 $fname")
+        // 同名多身份时实现的限定路径必须唯一确定身份:写铸造根。
+        diagnostics.error(
+            Category.Name, decl.span,
+            if (candidates.isEmpty()) "契约 $rawCname 的集合里没有函数 $fname"
+            else "契约 $rawCname 的需求集内 $fname 有 ${candidates.size} 个身份" +
+                "(${candidates.joinToString(", ")}),实现请写铸造根的路径(${candidates.mintedPaths().joinToString(" / ")})",
+        )
         // 体照常检查:按表面名注册为普通函数(无调用点会引用它)。
         functions[decl.name] = FunSymbol(
             decl.name,
@@ -257,6 +362,12 @@ internal fun substSelf(t: SemaType, owner: SemaType): SemaType = when {
 }
 
 /**
+ * 身份的铸造路径限定式(`铸造根.函数`):消歧时要写的名字;同名多身份的根各不相同。
+ */
+private fun Collection<ContractIdentity>.mintedPaths(): List<String> =
+    map { it.path.joinToString(".") + "." + it.funName }.distinct()
+
+/**
  * 身份的 Self 定位:第一个 Self 参数位;无 Self 参数 = 构造形态(-1,归属在返回位)。
  */
 internal fun ContractIdentity.selfParamIndex(): Int = params.indexOfFirst { it == SemaType.Self }
@@ -329,13 +440,20 @@ internal fun Check.qualifiedContractCall(
         expr.args.forEach { expr(it) }
         return SemaType.Error
     }
-    if (identities.size > 1) {
-        // 防御:集合纪律已在声明处消歧,这里不应到达。
-        diagnostics.error(Category.Name, expr.span, "契约 ${cdecl.name} 内 $fname 有多个身份,请写全铸造路径")
+    // 同名多身份:按本契约视图的默认身份走;没有默认(一个都不选)就写铸造根。
+    val identity = when (identities.size) {
+        1 -> identities.single()
+        else -> contractDefaults[cdecl.name]?.get(fname)
+    }
+    if (identity == null) {
+        diagnostics.error(
+            Category.Name, expr.span,
+            "契约 ${cdecl.name} 的需求集内 $fname 有 ${identities.size} 个身份" +
+                "(${identities.joinToString(", ")}),限定式请写铸造根(${identities.mintedPaths().joinToString(" / ")})",
+        )
         expr.args.forEach { expr(it) }
         return SemaType.Error
     }
-    val identity = identities.single()
     // 定位:首个 Self 参数位按该位实参类型;构造形态(无 Self 参数)按期望类型。
     val selfIdx = identity.selfParamIndex()
     var recvTy: SemaType?
@@ -391,13 +509,14 @@ internal fun Check.qualifiedContractCall(
 }
 
 /**
- * 泛型约束解析(registerDecls 收尾,集合计算之后):约束名 → 需求集身份
- * (各契约集合并);组合纪律——同名双身份在约束声明处点名(15.4,组合即需求集)。
+ * 泛型约束解析(registerDecls 收尾,集合计算之后):约束名 → 需求集身份(各契约集合并)
+ * 与方法式默认(见 [demandDefaults];同名多身份合法,取不到默认的名字用限定式)。
  */
 internal fun Check.resolveGenericConstraints(program: Program) {
     for (decl in program.decls.filterIsInstance<FunDecl>()) {
         if (decl.genericParams.isEmpty() || decl.genericParamConstraints.isEmpty()) continue
         val map = mutableMapOf<String, Set<ContractIdentity>>()
+        val defaults = mutableMapOf<String, Map<String, ContractIdentity>>()
         for ((param, cnames) in decl.genericParamConstraints) {
             if (param !in decl.genericParams) {
                 diagnostics.error(
@@ -407,6 +526,7 @@ internal fun Check.resolveGenericConstraints(program: Program) {
                 continue
             }
             val set = mutableSetOf<ContractIdentity>()
+            val defined = mutableListOf<String>()
             for (c in cnames) {
                 val cs = contractSets[c]
                 if (cs == null) {
@@ -414,19 +534,13 @@ internal fun Check.resolveGenericConstraints(program: Program) {
                     continue
                 }
                 set.addAll(cs)
-            }
-            set.groupBy { it.funName }.forEach { (fname, ids) ->
-                if (ids.toSet().size > 1) {
-                    diagnostics.error(
-                        Category.Name, decl.span,
-                        "$param 的约束需求集内 $fname 有 ${ids.toSet().size} 个身份" +
-                                "(${ids.toSet().joinToString(", ") { it.toString() }}),同名双身份必须在声明处消除",
-                    )
-                }
+                defined += c
             }
             map[param] = set
+            defaults[param] = demandDefaults(defined, set)
         }
         genericFunConstraints[decl.name] = map
+        genericFunDefaults[decl.name] = defaults
     }
     // 结构体泛型约束:语法可写,v1 点名(字段无体可消费约束)。
     for (decl in program.decls.filterIsInstance<StructDecl>()) {
@@ -437,6 +551,29 @@ internal fun Check.resolveGenericConstraints(program: Program) {
             )
         }
     }
+}
+
+/**
+ * 需求集(由若干约束契约 [providers] 并成)内各函数的方法式默认:唯一身份的名字就是
+ * 它;同名多身份只从"该名字的身份集合与并集完全相同"的来源契约接过来——约束组合
+ * 没有自己的声明处,改不了默认,要改就定义一个具名契约并在里面写 default 行;
+ * 取不到 = 一个都不选。
+ */
+private fun Check.demandDefaults(
+    providers: List<String>,
+    demand: Set<ContractIdentity>,
+): Map<String, ContractIdentity> {
+    val out = mutableMapOf<String, ContractIdentity>()
+    demand.groupBy { it.funName }.forEach { (fname, ids) ->
+        val set = ids.toSet()
+        if (set.size == 1) return@forEach
+        val sources = providers
+            .filter { collidedNames(it)[fname] == set }
+            .mapNotNull { contractDefaults[it]?.get(fname) }
+            .toSet()
+        if (sources.size == 1) out[fname] = sources.single()
+    }
+    return out
 }
 
 /**

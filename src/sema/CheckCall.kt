@@ -166,7 +166,22 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
                 if (demand != null) {
                     val hits = demand.filter { it.funName == direct.field }
                     if (hits.isNotEmpty()) {
-                        val identity = hits.toSet().single()
+                        // 同名多身份:方法式走需求集的默认身份(唯一身份,或 default 行指定/沿
+                        // 依赖传递而来);没有默认 = 一个都不选,点名去写限定式。
+                        val identity = if (hits.size == 1) {
+                            hits.single()
+                        } else {
+                            genericFunDefaults[currentFun!!.name]?.get(recvTy.name)?.get(direct.field)
+                        }
+                        if (identity == null) {
+                            diagnostics.error(
+                                Category.Name, expr.span,
+                                "${recvTy.name} 的需求集内 ${direct.field} 有 ${hits.size} 个身份" +
+                                    "(${hits.joinToString(", ")}),方法式调用无法消歧:请用限定式(契约.函数),或用 default 为契约指定默认",
+                            )
+                            evalCallArgs(expr.args, expr.span)
+                            return SemaType.Error
+                        }
                         if (identity.selfParamIndex() != 0) {
                             diagnostics.error(
                                 Category.Name, expr.span,

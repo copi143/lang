@@ -108,15 +108,30 @@ class ContractTest : LumosTest() {
     }
 
     @Test
-    fun demandSetAmbiguityNamedAtDeclaration() {
-        // 需求集纪律:同名双身份在声明处报错(经依赖继承为同一身份则豁免)。
-        this run """
-        contract A { foo(a: Self) -> i32 }
-        contract B { foo(a: Self) -> i32 }
-        contract C :> A, B { bar(a: Self) -> i32 }
-        act main -> i32 { return 0 }
-        """ compile "契约 C 的需求集内 foo 有 2 个身份(A:foo(Self) -> i32, B:foo(Self) -> i32)"
-        // 同一身份经菱形继承豁免:A :> B, C :> B, D :> A, C —— B:foo 只有一个身份。
+    // 需求集内同名多身份合法——组合永不失败。方法式默认一个都不选:泛型体内不带限定
+    // 的调用在调用处点名;铸造根的限定式照常;同一身份经菱形继承仍是一个身份。
+    fun demandSetNameCollisionSelectsNoneByDefault() {
+        val src = """
+            contract A { foo(a: Self) -> i32 }
+            contract B { foo(a: Self) -> i32 }
+            contract C :> A, B { bar(a: Self) -> i32 }
+            struct X {v: i32}
+            fun A.foo(a: X) -> i32 { return 1 }
+            fun B.foo(a: X) -> i32 { return 2 }
+            fun C.bar(a: X) -> i32 { return 3 }
+            fun g[T: C](x: T) -> i32 { return A.foo(x) * 10 + B.foo(x) + x.bar() }
+            act main -> i32 {
+                print(g(X#{ v: 0 }))
+                return 0
+            }
+        """.trimIndent()
+        this run src expect "15\n"
+        this run src.replace("x.bar() }", "x.bar() + x.foo() }") compile
+            "T 的需求集内 foo 有 2 个身份(A:foo(Self) -> i32, B:foo(Self) -> i32),方法式调用无法消歧:请用限定式(契约.函数),或用 default 为契约指定默认"
+        // 以派生契约名限定:视图里没有默认,写铸造根。
+        this run src.replace("print(g(X#{ v: 0 }))", "print(C.foo(X#{ v: 0 }))") compile
+            "契约 C 的需求集内 foo 有 2 个身份(A:foo(Self) -> i32, B:foo(Self) -> i32),限定式请写铸造根(A.foo / B.foo)"
+        // 同一身份经菱形继承:A :> B, C :> B, D :> A, C —— B:foo 只有一个身份。
         this run """
         contract B { foo(a: Self) -> i32 }
         contract A :> B { }
@@ -126,6 +141,200 @@ class ContractTest : LumosTest() {
         fun B.foo(a: X) -> i32 { return 1 }
         act main -> i32 { print(D.foo(X#{ v: 0 })) ; return 0 }
         """ expect "1\n"
+    }
+
+    @Test
+    // default 行:显式选中方法式默认的身份,其余身份用限定式;以本契约名限定也走默认。
+    // 具体类型上的方法式调用仍走能力集纪律(不借契约的默认)。
+    fun defaultLineSelectsMethodStyleIdentity() {
+        val src = """
+            contract A { foo(a: Self) -> i32 }
+            contract B { foo(a: Self) -> i32 }
+            contract C :> A, B {
+                default foo = B.foo
+            }
+            struct X {v: i32}
+            fun A.foo(a: X) -> i32 { return 1 }
+            fun B.foo(a: X) -> i32 { return 2 }
+            fun g[T: C](x: T) -> i32 { return x.foo() * 10 + A.foo(x) }
+            act main -> i32 {
+                val x = X#{ v: 0 }
+                print(g(x))
+                print(C.foo(x))
+                return 0
+            }
+        """.trimIndent()
+        this run src expect "21\n2\n"
+        // 泛型体内以派生契约名限定:同样走默认(B:foo)。
+        this run src.replace("A.foo(x)", "C.foo(x)") expect "22\n2\n"
+        this run src.replace("print(C.foo(x))", "print(x.foo())") compile
+            "能力集内 foo 有 2 个身份(A:foo(Self) -> i32, B:foo(Self) -> i32),方法式调用无法消歧,请用限定式(契约.函数)"
+        // 默认只管调用,不减少需求:类型仍须把两个身份都实现。
+        this run src.replace("struct X {v: i32}", "struct X {v: i32}\nstruct Y {v: i32}")
+            .replace("print(C.foo(x))", "print(C.foo(x))\n                print(g(Y#{ v: 0 }))") compile "需求集未满足"
+    }
+
+    @Test
+    // 默认沿依赖边纯传递:该名字的身份集合不变就沿用(D :> C 只加新函数);并入第三个
+    // foo 后集合变了,不再传递;两个来源的默认不一致视为没有默认,本契约表态后恢复。
+    fun defaultPassesThroughOnlyWhileTheIdentitySetIsUnchanged() {
+        val pre = """
+            contract A { foo(a: Self) -> i32 }
+            contract B { foo(a: Self) -> i32 }
+            contract C :> A, B {
+                default foo = A.foo
+            }
+            contract E { foo(a: Self) -> i32 }
+            struct X {v: i32}
+            fun A.foo(a: X) -> i32 { return 1 }
+            fun B.foo(a: X) -> i32 { return 2 }
+            fun E.foo(a: X) -> i32 { return 3 }
+        """.trimIndent()
+        // D :> C:纯扩展,沿用 C 的默认(A:foo)。
+        this run """
+            $pre
+            contract D :> C { extra(a: Self) -> i32 }
+            fun D.extra(a: X) -> i32 { return 0 }
+            fun g[T: D](x: T) -> i32 { return x.foo() }
+            act main -> i32 {
+                print(g(X#{ v: 0 }))
+                return 0
+            }
+        """.trimIndent() expect "1\n"
+        // D :> C, E:并入第三个 foo,默认不再传递。
+        this run """
+            $pre
+            contract D :> C, E { }
+            fun g[T: D](x: T) -> i32 { return x.foo() }
+            act main -> i32 { return 0 }
+        """.trimIndent() compile
+            "T 的需求集内 foo 有 3 个身份(A:foo(Self) -> i32, B:foo(Self) -> i32, E:foo(Self) -> i32),方法式调用无法消歧"
+        // D :> C, C2:C2 :> A, B 不改变 foo 的身份集合(仍是 {A:foo, B:foo})→ 沿用 C 的默认。
+        this run """
+            $pre
+            contract C2 :> A, B { }
+            contract D :> C, C2 { }
+            fun g[T: D](x: T) -> i32 { return x.foo() }
+            act main -> i32 {
+                print(g(X#{ v: 0 }))
+                return 0
+            }
+        """.trimIndent() expect "1\n"
+        // C 指定 A:foo、C2 指定 B:foo:D 不表态就没有默认;表态后按 D 自己的。
+        val both = """
+            $pre
+            contract C2 :> A, B {
+                default foo = B.foo
+            }
+        """.trimIndent()
+        this run """
+            $both
+            contract D :> C, C2 { }
+            fun g[T: D](x: T) -> i32 { return x.foo() }
+            act main -> i32 { return 0 }
+        """.trimIndent() compile
+            "T 的需求集内 foo 有 2 个身份(A:foo(Self) -> i32, B:foo(Self) -> i32),方法式调用无法消歧"
+        this run """
+            $both
+            contract D :> C, C2 {
+                default foo = B.foo
+            }
+            fun g[T: D](x: T) -> i32 { return x.foo() }
+            act main -> i32 {
+                print(g(X#{ v: 0 }))
+                return 0
+            }
+        """.trimIndent() expect "2\n"
+    }
+
+    @Test
+    // default 行的对照:右侧是两段的铸造根(根内按名唯一)、函数名与左侧一致、身份须在
+    // 本契约需求集内、同名不重复;第一个词不是 default 的行不认。唯一身份的名字也可写
+    // (预先钉住默认)。
+    fun defaultLineValidation() {
+        fun c(body: String, extra: String = "") = """
+            contract A { foo(a: Self) -> i32 }
+            contract B { foo(a: Self) -> i32 }
+            contract D { foo(a: Self, z: i32) -> i32 }
+            $extra
+            contract C :> A, B {
+                $body
+            }
+            act main -> i32 { return 0 }
+        """.trimIndent()
+        this run c("default foo = Missing.foo") compile "未定义的契约 Missing(默认行)"
+        this run c("default foo = D.missing") compile "契约 D 的集合里没有函数 missing(默认行)"
+        this run c("default bar = A.foo") compile "默认行左侧是 bar,右侧却是 foo 的身份"
+        this run c("default foo = D.foo") compile
+            "D:foo(Self, i32) -> i32 不在契约 C 的需求集里(默认必须是本契约需求集内的身份)"
+        this run c("default foo = A.foo\n    default foo = A.foo") compile "契约 C 内 foo 的默认重复指定"
+        this run c("default foo = x.A.foo") compile "默认行 foo = x.A.foo 第一版是 契约.函数 两段(铸造根)"
+        // 根内有同名多身份:要写能唯一确定身份的铸造根。
+        this run c("default foo = C2.foo", extra = "contract C2 :> A, B { }") compile
+            "契约 C2 内 foo 有 2 个身份,默认行要写能唯一确定的铸造根(A.foo / B.foo)"
+        // 第一个词不是 default:按文本不认。
+        this run c("prefer foo = A.foo") compile "契约内的默认行写作 default 名字 = 契约.函数(收到 \"prefer foo = …\")"
+        // 唯一身份的名字:写了也不报错,方法式照常。
+        this run """
+        contract S { show(a: Self) -> string }
+        contract N :> S {
+            default show = S.show
+        }
+        struct X {v: i32}
+        fun S.show(a: X) -> string = "x"
+        fun g[T: N](v: T) -> string = v.show()
+        act main -> i32 { print(g(X#{ v: 0 })) ; return 0 }
+        """ expect "x\n"
+    }
+
+    @Test
+    // 约束组合 [T: A + B] 是匿名的需求集,同一条规则:并集里唯一就能用;同名多身份只从
+    // "该名字的身份集合与并集相同"的来源契约接默认;接不到就用限定式或定义具名契约。
+    fun constraintCombinationUsesTheSameRule() {
+        val pre = """
+            contract A {
+                foo(a: Self) -> i32
+                baz(a: Self) -> i32
+            }
+            contract B { foo(a: Self) -> i32 }
+            contract C :> A, B {
+                default foo = B.foo
+            }
+            struct X {v: i32}
+            fun A.foo(a: X) -> i32 { return 1 }
+            fun B.foo(a: X) -> i32 { return 2 }
+            fun A.baz(a: X) -> i32 { return 4 }
+        """.trimIndent()
+        val main = """
+            act main -> i32 {
+                print(g(X#{ v: 0 }))
+                return 0
+            }
+        """.trimIndent()
+        // [T: A + B]:foo 两个身份,没有来源能做主——用限定式。
+        this run "$pre\nfun g[T: A + B](x: T) -> i32 { return A.foo(x) * 10 + B.foo(x) + x.baz() }\n$main" expect "16\n"
+        this run "$pre\nfun g[T: A + B](x: T) -> i32 { return x.foo() }\n$main" compile
+            "T 的需求集内 foo 有 2 个身份(A:foo(Self) -> i32, B:foo(Self) -> i32),方法式调用无法消歧"
+        // [T: A + B + C]:C 的 foo 身份集合与并集相同,接它的默认(B:foo)。
+        this run "$pre\nfun g[T: A + B + C](x: T) -> i32 { return x.foo() }\n$main" expect "2\n"
+        // [T: A + C]:A 的 foo 只有一个身份(不是并集),不接;C 的接。
+        this run "$pre\nfun g[T: A + C](x: T) -> i32 { return x.foo() }\n$main" expect "2\n"
+    }
+
+    @Test
+    // 实现的限定路径必须唯一确定身份:派生契约名下有同名多身份时写铸造根(写了默认
+    // 也不行——默认只管调用,不管实现的是谁)。
+    fun implThroughCollidedDerivedNameRejected() {
+        this run """
+        contract A { foo(a: Self) -> i32 }
+        contract B { foo(a: Self) -> i32 }
+        contract C :> A, B {
+            default foo = A.foo
+        }
+        struct X {v: i32}
+        fun C.foo(a: X) -> i32 { return 1 }
+        act main -> i32 { return 0 }
+        """ compile "契约 C 的需求集内 foo 有 2 个身份(A:foo(Self) -> i32, B:foo(Self) -> i32),实现请写铸造根的路径(A.foo / B.foo)"
     }
 
     @Test

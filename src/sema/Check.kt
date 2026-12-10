@@ -131,6 +131,9 @@ class Check(
     internal val contracts = mutableMapOf<String, ContractDecl>()
     /** 契约名 → 集合计算后的身份全集(自身 ∪ 依赖;SC 别名等价自然收敛)。 */
     internal val contractSets = mutableMapOf<String, Set<ContractIdentity>>()
+    /** 契约名 → 函数名 → 方法式默认身份(同名多身份时:default 行指定或沿依赖纯传递而来;
+     *  没有记录 = 该名字不能方法式调用,用限定式)。 */
+    internal val contractDefaults = mutableMapOf<String, Map<String, ContractIdentity>>()
     /** 类型 → 能力集(该类型实现的身份;同名双身份可共存,方法式调用时点名)。 */
     internal val capabilitySets = mutableMapOf<SemaType, MutableSet<ContractIdentity>>()
     /** 身份 → (接收者类型 → 实现 FunSymbol)。限定式调用按首实参类型取实现。 */
@@ -149,6 +152,9 @@ class Check(
 
     /** 泛型函数约束(函数名 → 参数名 → 需求集身份;符号化检查与实例化判定共用)。 */
     internal val genericFunConstraints = mutableMapOf<String, Map<String, Set<ContractIdentity>>>()
+    /** 泛型函数约束的方法式默认(函数名 → 参数名 → 函数名 → 身份):需求集是各约束契约
+     *  的并集,默认口径同 [contractDefaults](见 demandDefaults)。 */
+    internal val genericFunDefaults = mutableMapOf<String, Map<String, Map<String, ContractIdentity>>>()
     internal val constants = mutableMapOf<String, ConstSymbol>()
     internal val scopes = ArrayDeque<MutableMap<String, Symbol>>()
     internal var currentColor = Color.Fun

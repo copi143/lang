@@ -249,6 +249,15 @@ class AstBuilder {
 
     /** 契约声明:身份集合的命名视图;依赖双向写法原样保留(Check 归一为集合包含)。 */
     private fun contractDecl(ctx: LumosParser.ContractDeclContext): Decl {
+        // 默认行的第一个词必须是软关键字 default;写成别的普通名字(如 prefer)按文本不认,
+        // 整份声明降级(硬关键字开头的行到不了这条规则,由语法层拒绝)。
+        ctx.contractDefault().firstOrNull { it.NAME(0).text != "default" }?.let { bad ->
+            return UnsupportedDecl(
+                ctx.NAME().text,
+                "契约内的默认行写作 default 名字 = 契约.函数(收到 \"${bad.NAME(0).text} ${bad.NAME(1).text} = …\")",
+                span(bad),
+            )
+        }
         val dep = ctx.depClause()
         return ContractDecl(
             pub = ctx.vis()?.PUB() != null,
@@ -263,6 +272,9 @@ class AstBuilder {
                     sig.type()?.let { type(it) },
                     span(sig),
                 )
+            },
+            defaults = ctx.contractDefault().map { d ->
+                ContractDefault(d.NAME(1).text, d.qualifiedName().NAME().map { it.text }, span(d))
             },
             span = span(ctx),
         )
