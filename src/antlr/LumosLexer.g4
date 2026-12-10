@@ -38,13 +38,18 @@ lexer grammar LumosLexer;
 
 // ---- 关键字 ----
 
+// 可见性，默认为 protected，目前未完整实现
+PUB: 'pub';
+PRV: 'prv';
+
+// 函数
+DEF: 'def'; // 纯函数 + 允许编译期执行
+FUN: 'fun'; // 纯函数
+ACT: 'act'; // 副作用函数
+
 USE: 'use';
-DEF: 'def';
-FUN: 'fun';
 FFI: 'ffi';
 CONTRACT: 'contract';
-PUB: 'pub';
-ACT: 'act';
 
 VAL: 'val';
 VAR: 'var';
@@ -61,6 +66,7 @@ RETURN: 'return'; // 退出具名函数
 LEAVE: 'leave'; // 退出匿名函数
 BREAK: 'break'; // 终止整个迭代
 CONTINUE: 'continue'; // 进入下一次迭代
+FAIL: 'fail'; // 失败
 
 // 块声明符
 IF: 'if'; // 条件块
@@ -69,8 +75,10 @@ MATCH: 'match'; // 条件块
 FOR: 'for';
 WHILE: 'while';
 
+AND: 'and'; // 保留字
+OR: 'or'; // 错误类型 / 错误处理
+
 IN: 'in';
-FAIL: 'fail';
 WITH: 'with';
 PIN: 'pin';
 
@@ -80,9 +88,8 @@ ASQ: 'as?';
 TO: 'to';
 BITCAST: 'bitcast';
 
-AND: '&&';
+ANDAND: '&&';
 OROR: '||';
-OR: 'or';
 
 ARROW: '->';
 
@@ -90,11 +97,13 @@ AT: '@'; // 注解、标签
 
 // ---- 标点与运算符(多字符在前,同名不再依赖次序;最长匹配由 ANTLR 保证) ----
 
-PP: '%%'; // 内建根标记
-DCOLON: '::'; // 全局根标记
+// 根标记，用于限定路径，不写则按照作用域向上查找直到文件根
+PP: '%%'; // 内建
+DCOLON: '::'; // 全局
 
-SUPSET: ':>'; // 契约依赖方向
-SUBSET: '<:'; // 契约依赖方向
+// 契约依赖方向
+SUPSET: ':>';
+SUBSET: '<:';
 
 MATCHARROW: '=>';
 
@@ -114,10 +123,7 @@ LBRACE: '{' { savedBracketDepth.addLast(bracketDepth); bracketDepth = 0; };
 RBRACE: '}' { bracketDepth = savedBracketDepth.isEmpty() ? bracketDepth : savedBracketDepth.removeLast(); };
 DOT: '.';
 STAR: '*';
-// 循环移位(rotate):`x <<~ n` / `x ~>> n`——移位量 mod 宽度(LLVM fshl/fshr),
-// 超界安全(与 << >> 的 poison 语义区分)。`<<~` 无空格即循环左移;
-// `x << ~y`(移位量按位取反)带空格书写,词法自然区分。
-SHLROT: '<<~';
+ROL: '<<~';
 SHL: '<<';
 SHR: '>>';
 PIPE: '|';
@@ -126,8 +132,7 @@ AMP: '&';
 PLUS: '+';
 MINUS: '-';
 SLASH: '/';
-// 循环移位的 `~>>` 在 TILDE 之前(最长匹配:三字符连续才成 token,`~y` 不误切)。
-SHRROT: '~>>';
+ROR: '~>>';
 TILDE: '~';
 EXCL: '!';
 PERCENT: '%';

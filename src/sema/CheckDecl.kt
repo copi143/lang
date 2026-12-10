@@ -81,6 +81,14 @@ internal fun Check.registerDecls(program: Program) {
                 }
 
                 is FunDecl -> {
+                    // 体必需性(函数族统一文法后由 Check 裁决):ffi 外部声明与
+                    // @runtime 协议函数可无体,其余声明必须带体(hasBody 区分显式空块)。
+                    if (!decl.hasBody && !decl.isFfi && !decl.isRuntime) {
+                        diagnostics.error(
+                            Category.Syntax, decl.span,
+                            "${decl.color.label} 声明必须带函数体(仅 ffi 外部声明与 @runtime 协议函数可省略)",
+                        )
+                    }
                     // 代码生成档根(RFC §3):ffi(外部符号面含带体实现)、导出面
                     // (pub)与入口 main——注册期顺路标记,闭包沿依赖边闭出来。
                     if (decl.isFfi || decl.pub || decl.name == "main") scheduler?.genRoots?.add(decl)
@@ -219,7 +227,16 @@ internal fun Check.registerDecls(program: Program) {
                         ).also { it.declSpan = decl.span; it.declFile = program.declFiles[decl]; it.decl = decl }
                     }
                 } else if (decl.name.contains('.')) {
-                    implDecls += decl
+                    // 实现位名仅 fun 颜色合法:def 是编译期函数,act 的效果面与
+                    // 契约签名通道不符(统一文法前由文法直接拒绝,现 Check 点名)。
+                    if (decl.color != Color.Fun) {
+                        diagnostics.error(
+                            Category.Name, decl.span,
+                            "契约实现位名仅 fun 声明支持: ${decl.name}",
+                        )
+                    } else {
+                        implDecls += decl
+                    }
                 } else if (decl.genericParams.isEmpty()) {
                     // @runtime(%%path) 路径绑定约束:末段须与函数名一致(裸名与 %% 同指);
                     // 本体是完全普通函数——普通注册 + 内建树注册(符号面派生)。

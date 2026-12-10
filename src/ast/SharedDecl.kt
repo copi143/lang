@@ -123,6 +123,9 @@ data class FunDecl(
     val memRegion: Boolean = false,
     val returnType: TypeAst?,
     val body: Block,
+    /** 源码显式携带函数体(函数族统一文法下体可选;区分"真无体"与显式空块,
+     *  体必需性由 Check 裁决:仅 ffi 外部声明与 @runtime 协议函数可无体)。 */
+    val hasBody: Boolean = true,
     override val span: Span,
     /** 声明前的前缀修饰,如 `@inline`。 */
     val annotations: List<Modifier> = emptyList(),

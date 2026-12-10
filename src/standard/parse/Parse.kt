@@ -26,7 +26,7 @@ object Parse {
     /** 声明关键字:只在顶层(或能力域块)合法,不能开启块内语句。 */
     private val DECL_KEYWORDS = setOf(
         LumosLexer.USE, LumosLexer.DEF, LumosLexer.FUN, LumosLexer.FFI, LumosLexer.CONTRACT,
-        LumosLexer.PUB, LumosLexer.ACT, LumosLexer.IDENTITY, LumosLexer.STRUCT, LumosLexer.VARIANT,
+        LumosLexer.PUB, LumosLexer.PRV, LumosLexer.ACT, LumosLexer.IDENTITY, LumosLexer.STRUCT, LumosLexer.VARIANT,
         LumosLexer.ENUM, LumosLexer.MARK,
     )
 
