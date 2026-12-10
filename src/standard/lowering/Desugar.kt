@@ -481,12 +481,18 @@ class Desugar(
         )
 
         // 按位非:整数补码下 -1 即全 1,xor 之;字面量按操作数类型携带,无需期望自适应。
+        // 有符号类型的 -1 在值域内;无符号类型值域内的等价物是全 1 掩码 2^w-1(此前一律
+        // 写 -1:无符号类型下这个字面量超出值域,单态化即拒——`~` 在无符号类型上不可用)。
         is BitNotExpr -> {
             val inner = expr(expr.inner, functionFrame, lambdaFrame)
+            val bits = inner.type as? SemaType.Bits
+            val allOnes =
+                if (bits != null && bits.arith == NumArith.Unsigned) BigInteger.ONE.shiftLeft(bits.width).subtract(BigInteger.ONE)
+                else BigInteger.ONE.negate()
             CoreBinaryExpr(
                 BinOp.BitXor,
                 inner,
-                CoreIntLit(BigInteger.ONE.negate(), null, inner.type, expr.span),
+                CoreIntLit(allOnes, null, inner.type, expr.span),
                 inner.type,
                 expr.span,
             )

@@ -104,4 +104,22 @@ class BitOpsTest : LumosTest() {
         this run "act main -> i32 { val a: i32 = 1 ; val x = a & 2'i64 ; return 0 }" compile "按位运算混合宽度"
         this run "act main -> i32 { val x = 1 << 2'i64 ; return 0 }" compile "类型不匹配"
     }
+
+    @Test
+    // 按位非在无符号类型上:去糖是 `x ^ 全 1`。全 1 必须是操作数类型值域内的字面量(2^w-1)——
+    // 此前一律写 -1,无符号类型下超出值域,单态化即拒(实例化 X:字面量 -1 超出 u8 值域),
+    // `~` 在无符号类型上根本不可用。
+    fun bitwiseNotOnUnsignedTypes() = this run """
+        fun inv(x: u8) -> u8 { return ~x }
+        act main -> i32 {
+            val x: u8 = 3'u8
+            print((~0'u8) as i32)
+            print((~x) as i32)
+            print((~240'u8) as i32)
+            print(inv(5'u8) as i32)
+            print((~0'u32) as i64)
+            print((~1'u16) as i32)
+            return 0
+        }
+    """ expect "255\n252\n15\n250\n4294967295\n65534\n"
 }
