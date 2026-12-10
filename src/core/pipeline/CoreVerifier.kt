@@ -56,6 +56,11 @@ class CoreVerifier(private val program: CoreProgram) {
         verifyBase(form, stage)
         if (CoreProperty.Anf in form.requiredProperties) verifyAnf(stage)
         if (CoreProperty.Monomorphic in form.requiredProperties) verifyMonomorphic(stage)
+        // 绑定身份解析契约(SlotResolve 之后全程生效):每次验证查一遍,放在形态类检查之后
+        // (它们更粗粒度、更可操作,优先报)。此前挂在 checkBaseType 的末尾——每个表达式
+        // 节点、及其类型的每个组成部分,都把整个程序的全部函数重走一遍,验证成本是
+        // "节点数 × 整个程序的大小":pass 越多、程序越大越慢,是编译耗时的大头。
+        if (program.slotsResolved) verifySlotResolution(stage)
     }
 
     // ------------------------------------------------------------------ base
@@ -585,11 +590,6 @@ class CoreVerifier(private val program: CoreProgram) {
 
             else -> Unit
         }
-
-        // 绑定身份解析契约放最后:形态类违规(如 core-forbidden-feature)更
-        // 粗粒度、更可操作,优先报;真实管线的 SlotResolve 输出必然满足
-        // 本检查,顺序不影响生产路径。
-        if (program.slotsResolved) verifySlotResolution(stage)
     }
 
     // ------------------------------------------------------------------- ANF
