@@ -394,4 +394,40 @@ class StackLambdaTest : LumosTest() {
         this runProc src expect "2\n10\n"
         assertStackifyOnOffSame(src)
     }
+
+    @Test
+    // 栈化的全标量 struct 被 lambda 捕获(且只此一处使用):捕获源槽里是对象本体而不是对象
+    // 指针——捕获点须装箱成 rt 对象存入 env(引用移交闭包的 drop)。此前一律 load,load
+    // 类型与栈槽的 pointee 对不上,LowCheck 即拒(内部错误),这类程序整个编不过。lambda
+    // 逃出创建它的函数:被捕获的是装箱的快照,不依赖已经弹出的栈帧。
+    fun stackifiedStructCapturedByLambdaIsBoxed() = this run """
+        struct P { x: i32, y: i32 }
+        fun run(f: fun(i32) -> i32) -> i32 { return f(1) }
+        fun make(k: i32) -> fun(i32) -> i32 {
+            val p = P#{ x: k, y: 2 }
+            return lambda { *n: i32 -> n + p.x }
+        }
+        fun direct(k: i32) -> i32 {
+            val p = P#{ x: k, y: 2 }
+            val g = lambda { *n: i32 -> n + p.x }
+            return g(10)
+        }
+        fun whole(k: i32) -> i32 {
+            val p = P#{ x: k, y: 2 }
+            val g = lambda { *n: i32 ->
+                val q = p
+                n + q.x
+            }
+            return g(100)
+        }
+        act main -> i32 {
+            val f = make(3)
+            val g = make(4)
+            print(run(f))
+            print(run(g))
+            print(direct(5))
+            print(whole(6))
+            return 0
+        }
+    """ expect "4\n5\n15\n106\n"
 }

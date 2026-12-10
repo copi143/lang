@@ -62,6 +62,11 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
         // 捕获槽按**外层**绑定身份取(SlotResolve 解析目标)。
         val slot = slots[cap.slotId ?: error("CoreToLow: 捕获 ${cap.name} 未解析外层绑定")]
             ?: error("CoreToLow: 未知捕获源 ${cap.name}")
+        // 捕获源是栈化绑定(P1a):槽里是对象本体,不是对象指针——装箱成 rt 对象(F1b,
+        // owned)存入 env,引用直接移交(闭包的 drop 释放),不再 retain。此前一律 load,
+        // load 类型与栈槽的 pointee 对不上,LowCheck 即拒:全标量 struct 被 lambda
+        // 捕获(且只此一处使用)时整个程序编不过。
+        if (cap.slotId in stackSlots) return@map LowCaptureStore(boxStackSlot(slot, sema), ty, Ownership.Borrowed)
         val v = builder.temp(ty)
         builder.emit(LowLoad(v, slot, ty))
         if (isObj(sema)) retain(v, ty)
