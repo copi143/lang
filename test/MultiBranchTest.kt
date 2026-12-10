@@ -64,4 +64,20 @@ class MultiBranchTest : LumosTest() {
         assertEquals(2, multi.branches.size)
         assertNotNull(multi.elseBlock)
     }
+
+    @Test
+    // 值位 else-if 链:`else if` 在语法树里是 else { <if 语句> },臂尾的 if 同样按表达式
+    // 下降——此前按语句位下降,后续臂的值无人接,取到后续臂时得到零值。
+    fun elseIfChainAsValue() = this run """
+        fun rate(n: i32) -> i32 {
+            val x = if n > 10 { 3 } else if n > 5 { 2 } else { 1 }
+            return x
+        }
+        act main -> i32 {
+            print(rate(20))
+            print(rate(7))
+            print(rate(1))
+            return 0
+        }
+    """ expect "3\n2\n1\n"
 }

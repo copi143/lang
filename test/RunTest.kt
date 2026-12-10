@@ -176,8 +176,52 @@ class RunTest : LumosTest() {
     """ expect "-1\n"
 
     @Test
+    // 块值取自末尾的值位 if:这一句须按表达式下降(LowerIf 用临时接各臂的值)。此前按
+    // 语句位下降成没有值语义的分支语句,各臂的值无人接——`run { if c { a } else { b } }`
+    // 一律得到零值;返回类型是 Result 时更早地在下降层报内部错误。
+    fun trailingIfProvidesTheRunBlockValue() = this run """
+        variant Err { bad(string) }
+        fun sign(n: i32) -> i32 {
+            return run {
+                val base = 100
+                if n > 0 {
+                    n
+                } else {
+                    base
+                }
+            }
+        }
+        fun grade(n: i32) -> Result[i32, Err] {
+            return run {
+                if n < 0 {
+                    return Result.err(Err.bad("neg"))
+                } else {
+                    Result.ok(n)
+                }
+            }
+        }
+        fun show(r: Result[i32, Err]) -> i32 {
+            return match r {
+                Result.ok(x) => x
+                Result.err(e) => -1
+            }
+        }
+        act main -> i32 {
+            val a = run {
+                if 3 > 5 { 1 } else { 2 }
+            }
+            print(sign(5))
+            print(sign(-5))
+            print(a)
+            print(show(grade(5)))
+            print(show(grade(-5)))
+            return 0
+        }
+    """ expect "5\n100\n2\n5\n-1\n"
+
+    @Test
     fun testCaseCountGuard() {
         // 用例数核对(见 LumosTest.assertTestCaseCount):新增测试必须同步 +1。
-        assertTestCaseCount(13)
+        assertTestCaseCount(14)
     }
 }

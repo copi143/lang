@@ -163,6 +163,26 @@ class Desugar(
     private fun block(block: Block, functionFrame: CoreFrame.Function, lambdaFrame: CoreFrame.Lambda?): CoreBlock =
         CoreBlock(block.stmts.flatMap { stmt(it, functionFrame, lambdaFrame) }, block.span)
 
+    /**
+     * 值块的语句(块值取自末尾的表达式语句)。末尾是值位 if 时(`run { if c { a } else { b } }`、
+     * `or` 右侧块、match 臂结果块、if 的两个臂……)这一句须按表达式下降(CoreIfExpr——
+     * LowerIf 用临时接各臂的值);按语句位下降(CoreMultiBranch)没有值语义,各臂的值无人
+     * 接,块值丢失(此前 `return run { if c { a } else { b } }` 一律拿到零值)。Unit 与发散
+     * (全臂跳转)的 if 没有值,仍走语句位。
+     */
+    private fun valueBlock(b: Block, functionFrame: CoreFrame.Function, lambdaFrame: CoreFrame.Lambda?): CoreBlock {
+        val last = b.stmts.lastOrNull()
+        val tail = (last as? ExprStmt)?.expr as? IfExpr
+        if (tail != null && tail.type != SemaType.Unit && tail.type != SemaType.Never && tail.type != SemaType.Error) {
+            return CoreBlock(
+                b.stmts.dropLast(1).flatMap { stmt(it, functionFrame, lambdaFrame) } +
+                    CoreExprStmt(expr(tail, functionFrame, lambdaFrame), last.span),
+                b.span,
+            )
+        }
+        return block(b, functionFrame, lambdaFrame)
+    }
+
     private fun stmt(
         stmt: Stmt,
         functionFrame: CoreFrame.Function,
@@ -549,7 +569,7 @@ class Desugar(
             // run 内建是立即求值块通道:内联块视图在当前帧下降(不建 lambda 帧)——
             // 与 if/while 体同一 block→CoreBlock 路径,var 直访外层槽、非局部控制流透明。
             val lambda = expr.args[0] as LambdaExpr
-            CoreBlockExpr(block(lambda.asInlineBlock(), functionFrame, lambdaFrame), expr.type, expr.span)
+            CoreBlockExpr(valueBlock(lambda.asInlineBlock(), functionFrame, lambdaFrame), expr.type, expr.span)
         } else CoreCallExpr(
             expr(expr.callee, functionFrame, lambdaFrame),
             // env 隐式实参(Check 推导 pass 回填):提供方槽按被调方 envDeps 序追加尾部,
@@ -623,13 +643,16 @@ class Desugar(
 
         is IfExpr -> CoreIfExpr(
             expr(expr.cond, functionFrame, lambdaFrame),
-            block(expr.thenBlock, functionFrame, lambdaFrame),
-            expr.elseBlock?.let { block(it, functionFrame, lambdaFrame) },
+            valueBlock(expr.thenBlock, functionFrame, lambdaFrame),
+            // 臂是值块:`else if` 链在语法树里是 else { <if 语句> },臂尾的 if 同样须按
+            // 表达式下降,否则后续臂的值无人接(`val x = if a { 1 } else if b { 2 } else { 3 }`
+            // 取到后续臂时块值丢失)。
+            expr.elseBlock?.let { valueBlock(it, functionFrame, lambdaFrame) },
             expr.type,
             expr.span,
         )
 
-        is BlockExpr -> CoreBlockExpr(block(expr.block, functionFrame, lambdaFrame), expr.type, expr.span)
+        is BlockExpr -> CoreBlockExpr(valueBlock(expr.block, functionFrame, lambdaFrame), expr.type, expr.span)
 
         // while/for 表达式形态:会结束的循环产出 VoidUnit——Check 主分派的门控
         // 必然已点名,编译在 Check 阶段即失败,本节点不应到达 Desugar。
