@@ -96,9 +96,15 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
         else -> super.rewriteLValue(lvalue)
     }
 
-    /** 把前导语句包成表达式位置的块(进入才求值——短路右值/match 臂/catch 右侧的惰性序)。 */
+    /**
+     * 把前导语句包成表达式位置的块(进入才求值——短路右值/match 臂/catch 右侧的惰性序)。
+     * 没有前导语句时,值须是原子、fail 或块才能原样放行:这些位置只接受三者之一
+     * (验证器 core-anf-atomic)。没有专门 ANF 分支的构造(mut(v)、#{…}:孩子全原子时
+     * 没有前导语句)本身仍是复合表达式,同样包进块——此前原样透传,`_ => mut(0)`、
+     * `x or #{…}` 这类写法即被验证器拒绝。
+     */
     private fun lazyBlock(pre: List<CoreStmt>, result: CoreExpr): CoreExpr =
-        if (pre.isEmpty()) result
+        if (pre.isEmpty() && (isAtomic(result) || result is CoreBlockExpr || result is CoreFailExpr)) result
         else CoreBlockExpr(
             CoreBlock(pre + CoreExprStmt(result, result.span), result.span),
             result.type,

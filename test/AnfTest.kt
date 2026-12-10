@@ -113,4 +113,47 @@ class AnfTest {
         assertIs<CoreNameExpr>(f.tailExpr)
         assertTrue(f.body.stmts.any { it is CoreBindStmt && it.value is CoreBlockExpr })
     }
+
+    @Test
+    // 臂结果、or 右侧是 mut(v)、#{…} 这类没有专门 ANF 分支的构造:孩子全原子时没有前导
+    // 语句,构造本身仍是复合表达式——须包进惰性块(验证器只接受原子/fail/块)。此前原样
+    // 透传,验证器即拒(core-anf-atomic "match 臂结果 仍是复合表达式 CoreMutNewExpr")。
+    fun leafConstructsInLazyPositionsAreDeferred() {
+        val core = Compiler().lowerToCore(
+            """
+            variant Err { bad }
+            fun pick(c: bool) -> Map[string, i32] or Err {
+                val m = #{"a": 1}
+                if c { return m }
+                fail bad
+            }
+            act main -> i32 {
+                val k = 'a
+                val n: mut[i32] = match k {
+                    'a => mut(1)
+                    _ => mut(2)
+                }
+                val m = match k {
+                    'a => #{"a": 1}
+                    _ => #{"b": 2}
+                }
+                val r = pick(false) or #{"b": 2}
+                n[] = n[] + (m["a"] or 0) + (r["b"] or 0)
+                print(n[])
+                return 0
+            }
+            """.trimIndent(),
+        )
+
+        val main = core.functions.single { it.name == "main" }
+        val muts = mutableListOf<CoreMutNewExpr>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreMutNewExpr) muts += expr
+                super.walkExpr(expr)
+            }
+        }.walkBlock(main.body)
+        // 盒构造还在(臂没被当成不可达裁掉)。
+        assertTrue(muts.isNotEmpty())
+    }
 }

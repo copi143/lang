@@ -269,10 +269,35 @@ class MapTest : LumosTest() {
     }
 
     @Test
+    // 臂结果与 or 右侧直接写字面量(没有前导语句):构造是惰性位置的复合表达式,ANF 把它
+    // 包进惰性块——此前原样透传,验证器即拒(core-anf-atomic"match 臂结果 仍是复合表达式
+    // CoreMapLit")。
+    fun literalAsMatchArmAndCatchRhs() = this run """
+        variant Err { bad }
+        fun pick(c: bool) -> Map[string, i32] or Err {
+            val m = #{"a": 1}
+            if c { return m }
+            fail bad
+        }
+        act main() -> i32 {
+            val k = 'a
+            val m = match k {
+                'a => #{"a": 1}
+                _ => #{"b": 2}
+            }
+            val r = pick(false) or #{"b": 2}
+            print(m["a"] or 0)
+            print(m["b"] or 0)
+            print(r["b"] or 0)
+            return 0
+        }
+    """ expect "1\n0\n2\n"
+
+    @Test
     fun testCaseCountGuard() {
         // 用例数核对(见 LumosTest.assertTestCaseCount):本类新增测试必须同步
         // +1——被误嵌进上一个方法体的局部函数不会被 JUnit 发现(曾让两个
         // map_grow 回归"绿"而从未执行,BUILD SUCCESSFUL 是假象)。
-        assertTestCaseCount(17)
+        assertTestCaseCount(18)
     }
 }

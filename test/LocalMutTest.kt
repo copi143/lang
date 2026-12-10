@@ -137,4 +137,20 @@ class LocalMutTest : LumosTest() {
         return 0
     }
     """ expect "15\n15\n"
+
+    @Test
+    // 臂结果直接写盒构造(没有前导语句):构造是惰性位置的复合表达式,ANF 把它包进惰性块——
+    // 此前原样透传,验证器即拒(core-anf-atomic"match 臂结果 仍是复合表达式 CoreMutNewExpr")。
+    fun boxConstructorAsMatchArm() = this run """
+    act main() -> i32 {
+        val k = '0
+        val n: mut[i32] = match k {
+            '0 => mut(1)
+            _ => mut(2)
+        }
+        n[] += 10
+        print(n[])
+        return 0
+    }
+    """ expect "11\n"
 }
