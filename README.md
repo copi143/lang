@@ -32,7 +32,11 @@
 ```
 ./gradlew test --offline        # 全量测试（含 examples 差分）
 ./gradlew build --offline       # 构建产物
+./gradlew heavyTest --offline   # 重型测试（超时看门狗 / fuzz / 差分 / ASan，默认 test 不含）
 ```
+
+编译期 fuzz（`CompileFuzzTest`）只要求一件事：编译器不抛非 `CompileError` 的异常。默认跑种子 1..128；
+`-Plumos.fuzz.seed=N` 复现单个种子，`-Plumos.fuzz.count=N` 跑更大规模，`-Plumos.fuzz.dir=<目录>` 把生成的程序落盘。
 
 ### 运行示例
 
