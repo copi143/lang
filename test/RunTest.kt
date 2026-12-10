@@ -148,8 +148,36 @@ class RunTest : LumosTest() {
     }
 
     @Test
+    // run 块作返回值、块内 if 的一臂发散(return):块值永不出现,其后的下降处在发散
+    // 吞没态——辅助函数(retainResult 的 tag 分支)新建的块没有存活前驱,不能借 position
+    // 退出吞没态(此前前半段指令已丢弃、后半段却落进不可达块,引用从未定义的临时:
+    // LowCheck"使用了未定义的 temp")。
+    fun runBlockAsReturnValueWithDivergingArm() = this run """
+        variant Err { bad(string) }
+        fun f(n: i32) -> Result[i32, Err] {
+            return run {
+                if true {
+                    return Result.err(Err.bad("x"))
+                } else {
+                    Result.ok(n)
+                }
+            }
+        }
+        fun show(r: Result[i32, Err]) -> i32 {
+            return match r {
+                Result.ok(x) => x
+                Result.err(e) => -1
+            }
+        }
+        act main -> i32 {
+            print(show(f(1)))
+            return 0
+        }
+    """ expect "-1\n"
+
+    @Test
     fun testCaseCountGuard() {
         // 用例数核对(见 LumosTest.assertTestCaseCount):新增测试必须同步 +1。
-        assertTestCaseCount(12)
+        assertTestCaseCount(13)
     }
 }

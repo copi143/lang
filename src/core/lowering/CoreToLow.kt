@@ -1421,9 +1421,17 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
 
         fun newLabel(prefix: String): String = "${functionName}.$prefix.${labelId++}"
 
+        /** 被存活终结符指向的块标签(有存活前驱):吞没态下 position 只有进入这些块才退出吞没。 */
+        private val liveTargets = mutableSetOf<String>()
+
         fun position(label: String) {
             current = blocks.getOrPut(label) { MutableBlock(label) }
-            dead = false
+            // 吞没态只有进入"有存活前驱的块"才退出(见 enterDead):短路汇合块、循环出口
+            // 这类被存活终结符指向的块照常下降;辅助函数(retainResult 的 tag 分支等)在
+            // 吞没态里新建的块没有存活前驱,继续吞没。此前一律退出:这些辅助函数前半段
+            // 的指令已被丢弃,后半段却落进不可达块,引用从未定义的临时(LowCheck"使用
+            // 了未定义的 temp")。
+            if (label in liveTargets) dead = false
         }
 
         fun currentLabel(): String = current?.label ?: error("Builder: 没有当前基本块")
@@ -1438,8 +1446,9 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
          * 下降没有中途退出的通道——当前语句余下的指令(绑定的槽与写回、短路
          * 右侧的写槽……)全部不可达,丢弃即可。[terminated] 在吞没态恒真:块级
          * 效果(本块后续语句、inout 提交、释放、函数收尾)经既有的 terminated
-         * 判断自然跳过;下一次 [position] 进入别的块即退出吞没态(短路汇合块、
-         * 循环出口这类有别的前驱的块照常下降)。
+         * 判断自然跳过;下一次 [position] 进入有存活前驱的块(被存活终结符指向,
+         * 见 [liveTargets])即退出吞没态(短路汇合块、循环出口这类有别的前驱的块
+         * 照常下降);没有存活前驱的块不退出。
          */
         fun enterDead() {
             dead = true
@@ -1457,6 +1466,12 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
             val block = current ?: error("Builder: 没有当前基本块")
             check(block.terminator == null) { "Builder: 基本块已有终结符" }
             block.terminator = term
+            liveTargets += when (term) {
+                is LowBr -> listOf(term.dest)
+                is LowCondBr -> listOf(term.thenBlock, term.elseBlock)
+                is LowSwitch -> term.cases.map { it.second } + term.default
+                else -> emptyList()
+            }
         }
 
         fun temp(type: LowType): LowTemp = LowTemp(tempId++, type)
