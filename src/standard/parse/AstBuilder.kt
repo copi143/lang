@@ -20,8 +20,10 @@ class AstBuilder {
         val TABLE_ATTRS = setOf("unique", "repeatable", "index")
     }
 
-    fun build(ctx: LumosParser.ProgramContext): Program =
-        Program(ctx.decl().flatMap { topDecls(it) }, span(ctx))
+    /** 顶层声明逐条构建。Parse 的出错路径把"快路径已解析完的声明"与"全上下文重解析的尾部"
+     *  拼成一个列表传进来;span 取文件首 token(与整棵树的 program 上下文同位)。 */
+    fun build(decls: List<LumosParser.DeclContext>, span: Span): Program =
+        Program(decls.flatMap { topDecls(it) }, span)
 
     /**
      * 顶层声明:能力域块展开为块内声明序列(块注解并入各声明),其余单条。
@@ -393,10 +395,14 @@ class AstBuilder {
         )
     }
 
+    /** 块体里的语句(首句 + 后续语句 moreStmts),按书写顺序。 */
+    private fun bodyStmts(ctx: LumosParser.BraceBodyContext?): List<LumosParser.StmtContext> =
+        listOfNotNull(ctx?.stmt()) + (ctx?.moreStmts()?.stmt() ?: emptyList())
+
     /** 统一绑定块(块位):stmt 序列原样,参数哨兵与箭头标记透传(Check 裁决:
      *  块位 params 必须为空,空参数哨兵是冗余箭头 lint)。 */
     private fun block(ctx: LumosParser.BraceBlockContext): Block = Block(
-        ctx.braceBody().stmt().map { stmt(it) },
+        bodyStmts(ctx.braceBody()).map { stmt(it) },
         span(ctx),
         params = ctx.lambdaParams()?.lambdaParam()?.map { lambdaParam(it) } ?: emptyList(),
         hasArrow = ctx.ARROW() != null,
@@ -821,7 +827,7 @@ class AstBuilder {
         annotations: List<Modifier> = emptyList(),
     ): StandardExpr {
         val params = ctx.lambdaParams()?.lambdaParam()?.map { lambdaParam(it) } ?: emptyList()
-        val parsedStmts = ctx.braceBody().stmt().map { stmt(it) }
+        val parsedStmts = bodyStmts(ctx.braceBody()).map { stmt(it) }
         val last = parsedStmts.lastOrNull() as? ExprStmt
         val tailExpr = last?.expr?.takeUnless { it is ReturnExpr || it is LeaveExpr || it is BreakExpr || it is ContinueExpr }
         val bodyStmts = if (tailExpr != null) parsedStmts.dropLast(1) else parsedStmts

@@ -5,9 +5,12 @@ lexer grammar LumosLexer;
 @header { package lumos.parse; }
 
 @members {
-    /** 括号深度:() 与 [] 内的换行不产生 NL token(表达式可任意换行);
-     *  {} 不计入——词法无法区分 block 与 struct 字面量的花括号。 */
+    /** 括号深度:() 与 [] 内的换行不产生 NL token(表达式可任意换行)。
+     *  深度按最内层花括号重新计数:进入 `{` / `#{` 时把外层深度压栈并清零,遇到配对的
+     *  `}` 恢复——花括号内(即使花括号嵌在调用实参表里)的换行重新有效:块/lambda 体靠
+     *  换行分隔语句;struct/Map 字面量的字段之间靠逗号,多出的 NL 文法照收。 */
     private int bracketDepth = 0;
+    private final java.util.ArrayDeque<Integer> savedBracketDepth = new java.util.ArrayDeque<>();
 
     /** 引号名字展开开关:true(默认,编译路径)时 $"..." 直接改写为 NAME
      *  (文本为解引内容),语法/构建层零改动,$"bool" 与 bool 因此是同一个名字;
@@ -106,8 +109,9 @@ ASSIGN: '=';
 LT: '<';
 GT: '>';
 COMMA: ',';
-LBRACE: '{';
-RBRACE: '}';
+// 花括号边界:括号深度按最内层花括号重新计数(见 savedBracketDepth)。
+LBRACE: '{' { savedBracketDepth.addLast(bracketDepth); bracketDepth = 0; };
+RBRACE: '}' { bracketDepth = savedBracketDepth.isEmpty() ? bracketDepth : savedBracketDepth.removeLast(); };
 DOT: '.';
 STAR: '*';
 // 循环移位(rotate):`x <<~ n` / `x ~>> n`——移位量 mod 宽度(LLVM fshl/fshr),
@@ -139,12 +143,12 @@ EXCL: '!';
 PERCENT: '%';
 SEMI: ';';
 
-// 括号对:() 与 [] 维护深度(括号内换行隐藏),#[ 同为开括号家族,#{ 不计。
+// 括号对:() 与 [] 维护深度(括号内换行隐藏);#[ 同为开括号家族,#{ 是花括号边界。
 LPAREN: '(' { bracketDepth++; };
 RPAREN: ')' { if (bracketDepth > 0) bracketDepth--; };
 ELLIPSIS: '...';
 LSHARPBRACK: '#[' { bracketDepth++; };
-LSHARPLBRACE: '#{';
+LSHARPLBRACE: '#{' { savedBracketDepth.addLast(bracketDepth); bracketDepth = 0; };
 LBRACK: '[' { bracketDepth++; };
 RBRACK: ']' { if (bracketDepth > 0) bracketDepth--; };
 
@@ -179,7 +183,8 @@ CHAR_CODE: '\\' '\'' [0-9A-Fa-f]+;
 
 // ---- 换行 / 空白 / 注释 ----
 
-// 换行:深度 0 时是语句分隔 token,括号内隐藏(表达式任意换行)。
+// 换行:括号深度为 0 时是语句分隔 token;() 与 [] 内隐藏(表达式任意换行)。
+// 深度按最内层花括号计数(见 LBRACE):花括号内的换行一律有效,花括号嵌在括号里也一样。
 NL: [\r\n]+ { if (bracketDepth > 0) skip(); };
 WS: [ \t]+ -> channel(HIDDEN);
 LINE_COMMENT: '//' ~[\r\n]* -> channel(HIDDEN);

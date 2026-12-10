@@ -100,9 +100,9 @@ class LambdaNoArrowTest : LumosTest() {
     """ expect "1\n5\n"
 
     @Test
-    // 参数哨兵:无箭头带参数被拒绝(-> 分隔参数与体)。
+    // 参数哨兵:无箭头带参数被拒绝(-> 分隔参数与体):报在体的收括号处(那里只接受语句/换行)。
     fun paramWithoutArrowRejected() {
-        val d = this run "fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }\nact main -> i32 { val r = apply({ x: i32 }, 5); return 0 }" compileDiagnostic "no viable alternative"
+        val d = this run "fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }\nact main -> i32 { val r = apply({ x: i32 }, 5); return 0 }" compileDiagnostic "mismatched input '}'"
         assertEquals(Category.Syntax, d.category)
     }
 

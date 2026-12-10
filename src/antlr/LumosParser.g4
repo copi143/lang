@@ -166,15 +166,27 @@ funParam: type;
 
 arraySize: NUM | NAME;
 
-// SEMI 只作语句分隔符;是否"有效"(后面还有语句)由 LayoutCheck 裁决并点名,
-// 文法放开是为了让错误恢复与报错定位不受损。
+// 语句分隔:sep = 分号(显式)或换行(隐式),语句之间必须写。这不是风格检查——相邻语句若
+// 能零分隔,`f` 后的 `(` 就既是调用实参表又是下一条语句的开头,只能回溯整个调用之后按
+// 备选顺序二选一。规则按状态机书写(首句/后续语句各就各位),每个分隔符的归属唯一:写成
+// `sep* stmt? (sep+ stmt)* sep*` 时,打头的分隔符有两种等价切分,判定要把后面那条语句
+// 整个模拟完,语句一出错恢复就丢掉整块。打头/尾随/连续的分号文法照收(错误恢复与报错
+// 定位不受损),"分号前后都必须有语句"由 LayoutCheck 点名;同行语句缺分隔符时解析器在
+// 第二条语句开头报错,Parse 补一个分号重解析后按同一条布局诊断报出(见 Parse.repair)。
 // 统一绑定块:lambda 与 block 的语法合并(统一模型的 parser 侧终点)——
 // 花括号的唯一语法形态,全部位置同一种解析,语义由绑定结构决定(Check):
 // 带 -> 是参数哨兵(lambda 参数;块位拒绝),无 -> 是块形态;
 // 空参数哨兵({ -> })冗余,lint(redundant-arrow)点名。
 braceBlock: LBRACE lambdaParams? ARROW braceBody RBRACE
           | LBRACE braceBody RBRACE;
-braceBody: (stmt | SEMI | nl)*;
+// 块体:空(或只有分隔符),或首句加后续语句。
+braceBody
+    : sep*
+    | sep* stmt moreStmts
+    ;
+// 首句之后:每条后续语句与前一语句之间必须有分隔符。
+moreStmts: (sep+ stmt)* sep*;
+sep: SEMI | nl;
 
 // 函数体:块,或 = expr(表达式体,严格展开为 { return expr }——AstBuilder 合成,下游零改动)。
 fnBody: braceBlock | ASSIGN expr;

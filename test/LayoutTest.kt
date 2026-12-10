@@ -1,11 +1,21 @@
 package lumos
 
 import lumos.entry.Compiler
+import lumos.shared.diag.Category
+import lumos.shared.diag.DiagnosticBag
+import lumos.shared.diag.LintLevel
+import lumos.shared.diag.LintSettings
+import lumos.shared.diag.Severity
+import lumos.standard.parse.Parse
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** 声明层逗号列表的布局规范化：成员间必须逗号；闭合括号与最后内容同行禁
- *  尾逗号,闭合括号独立一行必须尾逗号。 */
+ *  尾逗号,闭合括号独立一行必须尾逗号。表达式换行:括号外换行即中断,小括号与
+ *  方括号内任意换行,花括号内的换行一律有效(即使花括号嵌在实参表里)。语句分隔:
+ *  同一行必须写分号(文法强制,报点在第二条语句开头,级别可调),分号前后都必须
+ *  有语句。 */
 class LayoutTest : LumosTest() {
     private val main = "act main -> i32 { return 0 }"
 
@@ -238,4 +248,104 @@ class LayoutTest : LumosTest() {
         return 0
     }
     """ expect null
+
+    // ----- 语句分隔:同一行必须写分号;花括号内的换行一律有效 -----
+
+    @Test
+    // 同一行的相邻语句必须用分号分隔:报点在第二条语句的开头(Syntax 类,SYN-001)。
+    fun sameLineStatementsNeedSeparator() {
+        val src = "act main -> i32 {\n    print(1) print(2)\n    return 0\n}"
+        val result: Result = this run src
+        assertTrue(result is Result.Compile, result.msg)
+        val d = result.exception.diagnostics.single()
+        assertEquals("同一行的语句之间必须有分号(或换行分隔)", d.message)
+        assertEquals(Category.Syntax, d.category)
+        assertEquals("SYN-001", d.code)
+        assertEquals(2 to 13, d.span.line to d.span.left, d.span.toString())
+    }
+
+    @Test
+    // 尾随 lambda 体里、嵌套块里同样生效:每处缺分隔符各报一条,都落在第二句开头
+    // (第二句以名字开头时预测会多吃进这个名字,报点仍回到名字上)。
+    fun separatorRequiredInsideLambdaAndNestedBlocks() {
+        val src = "fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
+            "act main -> i32 {\n" +
+            "    run { -> print(1) print(2) }\n" +
+            "    if true { val x = 1 return x }\n" +
+            "    return each(#[1]) { x -> val y = x y }\n" +
+            "}\n"
+        val result: Result = this run src
+        assertTrue(result is Result.Compile, result.msg)
+        val diags = result.exception.diagnostics
+        assertEquals(3, diags.size, diags.toString())
+        fun at(line: Int, needle: String) = line to src.lines()[line - 1].indexOf(needle)
+        assertEquals(
+            listOf(at(3, "print(2)"), at(4, "return x"), at(5, "y }")),
+            diags.map { it.span.line to it.span.left },
+        )
+    }
+
+    @Test
+    // 缺分隔符藏在尾随 lambda 体内的嵌套块里:同样只有一条诊断,位置在第二句开头
+    // (lambda 体整体出错时,解析器的首条错误落在 lambda 的开括号上)。
+    fun separatorInsideNestedBlockInLambda() {
+        val src = "fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
+            "act main -> i32 {\n" +
+            "    val r = each(#[1]) { x ->\n" +
+            "        if x > 0 { val y = 1 print(y) }\n" +
+            "        x\n" +
+            "    }\n" +
+            "    return r\n" +
+            "}\n"
+        val result: Result = this run src
+        assertTrue(result is Result.Compile, result.msg)
+        val diags = result.exception.diagnostics
+        assertEquals(1, diags.size, diags.toString())
+        assertEquals(4 to src.lines()[3].indexOf("print(y)"), diags.single().span.line to diags.single().span.left)
+    }
+
+    @Test
+    // 级别照旧可调:降为警告/忽略时,按"补上分号"的完整语法树继续编译。
+    fun separatorLevelIsAdjustable() {
+        val src = "act main -> i32 {\n    print(1) print(2)\n    return 0\n}"
+        Compiler(lint = LintSettings(mapOf("layout-separator" to LintLevel.Ignore))).emitLlvm(src)
+        val bag = DiagnosticBag()
+        Parse.parse(src, "test.lm", bag, lenient = true, lint = LintSettings(mapOf("layout-separator" to LintLevel.Warning)))
+        assertEquals(1, bag.all.size, bag.all.toString())
+        assertEquals(Severity.Warning, bag.all.single().severity)
+    }
+
+    @Test
+    // 分号纪律不变:前后都必须有语句(打头/尾随/连续分号非法);分号后换行再接语句有效。
+    fun semicolonMustBeEffective() {
+        this run "act main -> i32 { ; return 0 }" compile "无效的分号"
+        this run "act main -> i32 { print(1); }" compile "无效的分号"
+        this run "act main -> i32 { print(1);; print(2); return 0 }" compile "无效的分号"
+        this compile "act main -> i32 {\n    print(1);\n    return 0\n}" expect null
+    }
+
+    @Test
+    // 花括号内的换行一律有效,花括号嵌在实参表里也一样:实参位 lambda 的语句各占一行照常;
+    // 表达式跨行要加括号,不加括号即"表达式在换行处被中断"(报点在换行处)。
+    fun newlineIsSignificantInsideBracesWithinParens() {
+        val pre = "fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
+            "act main -> i32 {\n" +
+            "    print(each(#[1]) { x ->\n"
+        val post = "        y\n    })\n    return 0\n}\n"
+        this compile pre + "        val y = x + 1\n" + post expect null
+        this compile pre + "        val y = (x +\n            1)\n" + post expect null
+        val d = this compile pre + "        val y = x +\n            1\n" + post compileDiagnostic "表达式在换行处被中断"
+        assertEquals(4, d.span.line, d.message)
+    }
+
+    @Test
+    // struct 字面量嵌在实参表里:字段各占一行照常;字段值跨行同样要加括号。
+    fun structLiteralInCallArgumentsFollowsTheSameRule() {
+        val pre = "struct P { x: i32, y: i32 }\nfun take(p: P) -> i32 { return p.x + p.y }\n" +
+            "act main -> i32 {\n    print(take(P#{\n"
+        val post = "        y: 3,\n    }))\n    return 0\n}\n"
+        this compile pre + "        x: (1 +\n            2),\n" + post expect null
+        val d = this compile pre + "        x: 1 +\n            2,\n" + post compileDiagnostic "表达式在换行处被中断"
+        assertEquals(5, d.span.line, d.message)
+    }
 }

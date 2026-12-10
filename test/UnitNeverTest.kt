@@ -36,7 +36,7 @@ class UnitNeverTest : LumosTest() {
             val u: () = ()
             return 0
         }
-        """ compileDiagnostic "no viable alternative"
+        """ compileDiagnostic "mismatched input ')'"
         assertEquals(lumos.shared.diag.Category.Syntax, d.category)
     }
 

@@ -20,18 +20,21 @@ import org.antlr.v4.runtime.tree.TerminalNode
  *    行)禁止尾逗号,闭合括号独立一行则必须以尾逗号收束。
  *
  * 2. 语句分隔(block 与 lambda 体):相邻语句之间必须有分隔符——';'(显式)
- *    或换行(隐式)。';' 必须有效：后面还有语句(lambda 尾表达式视同语句),
- *    尾随/连续/打头的分号全部非法。
+ *    或换行(隐式)。这一半由文法强制(braceBody 的 sep):同行语句缺分隔符时
+ *    Parse 在错误路径上补一个分号重解析,并按本规则(SYN-001)报出。';' 必须
+ *    有效：后面还有语句(lambda 尾表达式视同语句),尾随/连续/打头的分号全部
+ *    非法——这一半在这里裁决。
  */
 object LayoutCheck {
 
+    /** @param decls 顶层声明(整棵树,或出错路径上分段解析后拼起来的声明列表)。 */
     fun check(
-        tree: ParserRuleContext,
+        decls: List<ParserRuleContext>,
         tokens: CommonTokenStream,
         diagnostics: DiagnosticBag,
         lint: LintSettings = LintSettings(),
     ) {
-        walk(tree, tokens, diagnostics, lint)
+        for (decl in decls) walk(decl, tokens, diagnostics, lint)
     }
 
     private fun walk(node: Any, tokens: CommonTokenStream, diagnostics: DiagnosticBag, lint: LintSettings) {
@@ -70,40 +73,37 @@ object LayoutCheck {
     }
 
     /**
-     * 语句分隔规则(block 与 lambda 体共用):孩子序列 = 语句 / 尾表达式 / ';'。
-     * ';' 是分隔符——前后都必须有语句或尾表达式(打头、尾随、连续均非法);
-     * 相邻语句对之间没有 ';' 时必须换行——分隔符只有 ';' 与换行两种。
+     * 分号纪律(block 与 lambda 体共用):';' 是分隔符——前后都必须有语句或尾表达式
+     * (打头、尾随、连续均非法)。语句之间必须有分隔符由文法保证(braceBody 的 sep),
+     * 这里只裁决分号是否有效。
      */
     private fun checkStmtSeparators(owner: ParserRuleContext, diagnostics: DiagnosticBag, lint: LintSettings) {
-        val items = owner.children.orEmpty().filter { c ->
-            c is LumosParser.StmtContext || c is LumosParser.ExprContext ||
-                (c is TerminalNode && c.symbol.type == LumosLexer.SEMI)
-        }
+        val items = mutableListOf<Any>()
+        collectStmtItems(owner, items)
         fun isStmtLike(c: Any?) = c is LumosParser.StmtContext || c is LumosParser.ExprContext
         for (i in items.indices) {
             val cur = items[i]
+            if (cur !is Token) continue
             val prev = items.getOrNull(i - 1)
             val next = items.getOrNull(i + 1)
-            when {
-                cur is TerminalNode -> if (!isStmtLike(prev) || !isStmtLike(next)) {
-                    diagnostics.report(
-                        Diag.LayoutStmtSeparator,
-                        Span(cur.symbol.line, cur.symbol.charPositionInLine, cur.symbol.charPositionInLine),
-                        "无效的分号:分号前后都必须有语句", lint,
-                    )
-                }
+            if (!isStmtLike(prev) || !isStmtLike(next)) {
+                diagnostics.report(
+                    Diag.LayoutStmtSeparator,
+                    Span(cur.line, cur.charPositionInLine, cur.charPositionInLine),
+                    "无效的分号:分号前后都必须有语句",
+                    lint,
+                )
+            }
+        }
+    }
 
-                next != null && next !is TerminalNode -> {
-                    val a = cur as ParserRuleContext
-                    val b = next as ParserRuleContext
-                    if (a.stop!!.line >= b.start!!.line) {
-                        diagnostics.report(
-                            Diag.LayoutStmtSeparator,
-                            Span(b.start!!.line, b.start!!.charPositionInLine, b.start!!.charPositionInLine),
-                            "同一行的语句之间必须有分号(或换行分隔)", lint,
-                        )
-                    }
-                }
+    /** 块体(braceBody → 首句 → moreStmts)里的语句、尾表达式与分号,按书写顺序。 */
+    private fun collectStmtItems(node: Any?, out: MutableList<Any>) {
+        for (c in (node as? ParserRuleContext)?.children.orEmpty()) {
+            when (c) {
+                is LumosParser.SepContext -> c.SEMI()?.symbol?.let { out += it }
+                is LumosParser.MoreStmtsContext -> collectStmtItems(c, out)
+                is LumosParser.StmtContext, is LumosParser.ExprContext -> out += c
             }
         }
     }
