@@ -249,4 +249,21 @@ class UnitNeverTest : LumosTest() {
         return 0
     }
     """ expect "1\n0\n"
+
+    @Test
+    // 分支统一 ⊥ ∪ T = T 对 break/continue 同样成立:值位 if 的一臂是跳转时不参与统一。
+    // 此前语句位的 break/continue 只做跳转合法性检查、不定型,块尾取到默认的 Unit,
+    // `if c { continue } else { 1 }` 被"期望 Unit"拒绝(return/leave 与 match 臂不在此列)。
+    fun jumpArmOfValueIfIsDivergent() = this run """
+        act main -> i32 {
+            outer@for i in 0..3 {
+                val a: i32 = (if i == 0 { continue } else { i })
+                print(a)
+                val b: i32 = (if i == 2 { break@outer } else { i })
+                print(b)
+                if true { continue }
+            }
+            return 0
+        }
+    """ expect "1\n1\n2\n"
 }

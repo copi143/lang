@@ -35,8 +35,11 @@ internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: Sema
             is ForExpr -> forExpr(inner)
             is ReturnExpr -> returnExpr(inner)
             is LeaveExpr -> leaveExpr(inner)
-            is BreakExpr -> checkJump(inner.span, "break", inner.label)
-            is ContinueExpr -> checkJump(inner.span, "continue", inner.label)
+            // 与 return/leave 同路:跳转合法性检查之外还要给节点定型(VoidNever)——块尾的
+            // 类型取自末表达式语句,只检查不定型的话块尾是默认的 Unit,值位 if 的这一臂
+            // 不再被当作发散(`if c { continue } else { 1 }` 即"期望 Unit"被拒)。
+            is BreakExpr -> breakExpr(inner)
+            is ContinueExpr -> continueExpr(inner)
             else -> exprStmt(stmt, resultValue, expected)
         }
         is PinStmt -> pinStmt(stmt)
