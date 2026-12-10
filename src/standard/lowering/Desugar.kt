@@ -468,7 +468,16 @@ class Desugar(
                 expr.span,
             )
         } else {
-            CoreUnaryMinus(expr(expr.inner, functionFrame, lambdaFrame), expr.type, expr.span)
+            val inner = expr(expr.inner, functionFrame, lambdaFrame)
+            // 取负的带后缀字面量恰好是 2^(w-1):这就是有符号类型的最小值,折叠成负字面量。
+            // 此前留下 UnaryMinus(字面量 2^(w-1)),而实例化的值域检查只看字面量本身,
+            // `-2147483648'i32` 即被拒(字面量 2147483648 超出 i32 值域)。
+            val bits = inner.type as? SemaType.Bits
+            val isMin =
+                inner is CoreIntLit && bits != null && bits.arith == NumArith.Signed &&
+                    inner.value == BigInteger.ONE.shiftLeft(bits.width - 1)
+            if (isMin) CoreIntLit(inner.value.negate(), inner.tag, inner.type, expr.span)
+            else CoreUnaryMinus(inner, expr.type, expr.span)
         }
 
         // 逻辑非是纯糖:!b 即 b == false(CoreBoolLit),后续层零新增节点。
