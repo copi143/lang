@@ -486,20 +486,26 @@ class AstBuilder {
         return Pattern.Tuple(ctx.tupleBindPattern().map { destructurePos(it) }, span(ctx))
     }
 
-    /** 复合赋值 token → 二元算子(普通赋值为 null)。 */
-    private fun compoundOp(ctx: LumosParser.AssignOpContext?): BinOp? = when {
-        ctx == null || ctx.ASSIGN() != null -> null
-        ctx.PLUSEQ() != null -> BinOp.Add
-        ctx.MINUSEQ() != null -> BinOp.Sub
-        ctx.STAREQ() != null -> BinOp.Mul
-        ctx.SLASHEQ() != null -> BinOp.Div
-        ctx.PERCENTEQ() != null -> BinOp.Mod
-        ctx.SHLEQ() != null -> BinOp.Shl
-        ctx.SHREQ() != null -> BinOp.Shr
-        ctx.AMPEQ() != null -> BinOp.BitAnd
-        ctx.PIPEEQ() != null -> BinOp.BitOr
-        ctx.CARETEQ() != null -> BinOp.BitXor
-        else -> null
+    /** 复合赋值 → 二元算子(普通赋值为 null):assignOp 是「二元运算符 token
+     *  紧邻 ASSIGN」的组合识别(语法糖——复合赋值正名为读-改-写的书写形态)。
+     *  判别以运算符 token 的存在为准——组合形态同样含 ASSIGN,不能用它排除。 */
+    private fun compoundOp(ctx: LumosParser.AssignOpContext?): BinOp? {
+        if (ctx == null) return null
+        return when {
+            ctx.PLUS() != null -> BinOp.Add
+            ctx.MINUS() != null -> BinOp.Sub
+            ctx.STAR() != null -> BinOp.Mul
+            ctx.SLASH() != null -> BinOp.Div
+            ctx.PERCENT() != null -> BinOp.Mod
+            ctx.SHL() != null -> BinOp.Shl
+            ctx.SHR() != null -> BinOp.Shr
+            ctx.SHLROT() != null -> BinOp.RotL
+            ctx.SHRROT() != null -> BinOp.RotR
+            ctx.AMP() != null -> BinOp.BitAnd
+            ctx.PIPE() != null -> BinOp.BitOr
+            ctx.CARET() != null -> BinOp.BitXor
+            else -> null
+        }
     }
 
     private fun lvalue(ctx: LumosParser.LvalueContext): LValue = when {

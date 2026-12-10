@@ -205,16 +205,20 @@ bindStmt
 
 tupleBindPattern: NAME | LPAREN tupleBindPattern (COMMA tupleBindPattern)+ RPAREN;
 
-// 复合赋值:目标 op= 值。AstBuilder 展开为读-改-写(Check 保证下标纯性)。
-// 并行赋值:(a, b) = e——RHS 求值一次后逐位写(交换 (a, b) = (b, a) 正确)。
+// 复合赋值:目标 op= 值——词法上「二元运算符紧邻 ASSIGN」的组合识别
+// (op 与 = 之间无空格;`x + = 1` 的 token 流相同,静默按复合赋值解析——
+// 错拼容错,语义与书写意图一致)。AstBuilder 展开为读-改-写(Check 保证
+// 下标纯性)。并行赋值:(a, b) = e——RHS 求值一次后逐位写(交换
+// (a, b) = (b, a) 正确)。循环移位的复合 `x <<~= n` 同规则天然支持。
 assignStmt
     : lvalue assignOp freeExpr
     | LPAREN lvalue (COMMA lvalue)+ RPAREN ASSIGN freeExpr
     ;
 assignOp
     : ASSIGN
-    | PLUSEQ | MINUSEQ | STAREQ | SLASHEQ | PERCENTEQ
-    | SHLEQ | SHREQ | AMPEQ | PIPEEQ | CARETEQ
+    | (PLUS | MINUS | STAR | SLASH | PERCENT
+      | SHL | SHR | SHLROT | SHRROT
+      | AMP | PIPE | CARET) ASSIGN
     ;
 
 lvalue
