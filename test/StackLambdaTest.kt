@@ -430,4 +430,28 @@ class StackLambdaTest : LumosTest() {
             return 0
         }
     """ expect "4\n5\n15\n106\n"
+
+    @Test
+    // lambda 体内的 Val 转名/纯丢弃是一次捕获(名字进捕获表,值经 env 转移,延迟执行):
+    // 闭包若在内层 lambda 里被转名,不能栈化。此前这两个白名单分支在 lambda 体内只是
+    // "不登记豁免"而不判违规(也不递归),名字被静默放过——闭包进了栈槽又被内层 lambda
+    // 捕获,捕获源按"槽存指针"取值,取到的是栈闭包的伪头。
+    fun lambdaAliasedInsideNestedLambdaStaysHeap() {
+        val src = """
+            act main -> i32 {
+                val g = lambda { *n: i32 -> n + 1 }
+                val x = g(1)
+                val h = lambda { *m: i32 ->
+                    val k = g
+                    m
+                }
+                print(h(4))
+                print(x)
+                return 0
+            }
+        """
+        assertLambdaStaysHeap(fnBody(src, "main"))
+        this run src expect "4\n2\n"
+        assertStackifyOnOffSame(src)
+    }
 }

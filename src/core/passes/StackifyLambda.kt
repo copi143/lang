@@ -175,9 +175,12 @@ class StackifyLambda(private val program: CoreProgram) {
             override fun walkStmt(stmt: CoreStmt) {
                 when {
                     // 纯丢弃:构造值读完即弃,帧释放安全;非名字表达式照常递归。
+                    // lambda 体内(延迟执行):丢弃也是一次捕获(名字进捕获表,env 槽
+                    // 从绑定槽取值)——违规。这两个分支自己处理名字、不再递归,
+                    // 只靠 exempt 拒绝登记的话使用点会被静默放过。
                     stmt is CoreExprStmt -> {
                         if (stmt.expr is CoreNameExpr && stmt.expr.name in names) {
-                            exempt(stmt.expr)
+                            if (lambdaDepth == 0) exempt(stmt.expr) else blame(stmt.expr)
                         } else {
                             super.walkStmt(stmt)
                         }
@@ -185,12 +188,16 @@ class StackifyLambda(private val program: CoreProgram) {
 
                     // 转名 bind:Val 转名槽直通(转名成员入集,零 rc 账目);
                     // var 转名是违规——var 槽存句柄(接管 retain、覆写/离开
-                    // 作用域 release)。非转名 bind 照常递归——value 内的实参
-                    // 逃逸要走到。
+                    // 作用域 release);lambda 体内的转名是捕获,同上违规。非转名
+                    // bind 照常递归——value 内的实参逃逸要走到。
                     stmt is CoreBindStmt -> {
                         val v = stmt.value as? CoreNameExpr
                         if (v != null && v.name in names) {
-                            if (stmt.kind == BindKind.Val) exempt(v) else blame(v)
+                            when {
+                                lambdaDepth > 0 -> blame(v)
+                                stmt.kind == BindKind.Val -> exempt(v)
+                                else -> blame(v)
+                            }
                         } else {
                             super.walkStmt(stmt)
                         }
