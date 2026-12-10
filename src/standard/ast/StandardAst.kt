@@ -336,7 +336,12 @@ data class IfExpr(
  *  由 Check 点名拒绝;bare=false 是 unit 字面量 `()` 的既有编码(合法)。 */
 data class BlockExpr(val block: Block, override val span: Span, val bare: Boolean = false) : StandardExpr()
 
-data class FailExpr(val value: StandardExpr?, override val span: Span) : StandardExpr()
+data class FailExpr(
+    val value: StandardExpr?,
+    override val span: Span,
+    /** `fail@name`：失败穿透到标记的外层 lambda 边界；null 表示向外冒泡到最近的具名函数。 */
+    val label: String? = null,
+) : StandardExpr()
 
 data class LambdaExpr(
     val params: List<Pair<String, TypeAst?>>,

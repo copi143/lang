@@ -1872,7 +1872,22 @@ internal fun Check.failExpr(expr: FailExpr): SemaType {
         return SemaType.Error
     }
     expect(expr.value.span, ret.err, expr(expr.value, expected = ret.err))
-    lambdaCtxs.lastOrNull()?.let { ctx ->
+
+    // fail@label：失败穿透到标记的外层 lambda 边界；无标签则作用于当前 lambda。
+    val targetCtx = expr.label?.let { name -> lambdaCtxs.lastOrNull { it.label == name } }
+    if (expr.label != null && targetCtx == null) {
+        diagnostics.error(Category.Syntax, expr.span, "找不到可跳转的 lambda 标签 ${expr.label}（fail）")
+    }
+    val ctx = targetCtx ?: lambdaCtxs.lastOrNull()
+    if (ctx != null) {
+        if (ctx !== lambdaCtxs.last()) {
+            // 跨 lambda 失败穿透：当前 lambda 到目标 lambda（不含目标）之间的 lambda
+            // 都会把控制流经目标帧带走，因此都不得逃逸（目标帧须存活）。
+            for (i in lambdaCtxs.size - 1 downTo 0) {
+                if (lambdaCtxs[i] === ctx) break
+                lambdaCtxs[i].expr.hasLambdaExit = true
+            }
+        }
         ctx.hasFail = true
         ctx.expr.returnTarget = currentFun
     }

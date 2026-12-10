@@ -825,9 +825,7 @@ class AstBuilder {
             val label = t.NAME()?.text
             val value = t.freeExpr()
             when {
-                // fail 的标签位语法开放(与 return/leave 同形),语义待定,暂点名拒绝。
-                t.FAIL() != null && label != null -> UnsupportedExpr("fail 暂不支持标签 @${label}", span(ctx))
-                t.FAIL() != null -> FailExpr(value?.let { freeExpr(it) }, span(ctx))
+                t.FAIL() != null -> FailExpr(value?.let { freeExpr(it) }, span(ctx), label)
                 t.RETURN() != null -> ReturnExpr(value?.let { freeExpr(it) }, span(ctx), label)
                 t.LEAVE() != null -> LeaveExpr(value?.let { freeExpr(it) }, span(ctx), label)
                 // break/continue 不携带值:值位语法从宽开放(统一关键字形态),

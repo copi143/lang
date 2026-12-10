@@ -687,12 +687,22 @@ class Desugar(
                 )
             }
 
-        is FailExpr -> CoreFailExpr(
-            value = expr.value?.let { expr(it, functionFrame, lambdaFrame) },
-            target = functionFrame,
-            type = expr.type,
-            span = expr.span,
-        )
+        is FailExpr -> {
+            // fail@label：失败穿透到标记的外层 lambda 边界；无标签则向外冒泡
+            // 到当前具名函数帧(非局部 fail 的默认目标)。
+            val target = if (expr.label == null) {
+                functionFrame
+            } else {
+                lambdaChain.lastOrNull { it.first == expr.label }?.second
+                    ?: error("Desugar: 未知 fail 标签 ${expr.label}")
+            }
+            CoreFailExpr(
+                value = expr.value?.let { expr(it, functionFrame, lambdaFrame) },
+                target = target,
+                type = expr.type,
+                span = expr.span,
+            )
+        }
 
         is LambdaExpr -> lambda(expr, functionFrame)
 
