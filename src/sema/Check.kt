@@ -658,6 +658,11 @@ class Check(
      *  实例字段而非文件级单例——LSP 并发编译各自持有 Check 实例)。 */
     internal var funDeclsByName: Map<String, FunDecl> = emptyMap()
 
+    /** 非局部退出的位置检查里,形参逃逸分析的记忆:形参位 → 使用事实 / 是否逃逸的结论
+     *  (与 [funDeclsByName] 同生命周期,validateNonLocalReturns 入口清空)。 */
+    internal val escapeFacts = HashMap<ParamKey, EscapeFacts>()
+    internal val paramEscapesMemo = HashMap<ParamKey, Boolean>()
+
     // ---- 全局根语境(期 3a-2:清单依赖别名,按文件的清单归属分表) ----
     internal var globalRoots: Map<String, Map<String, String>> = emptyMap()
     internal var fileManifest: Map<String, String> = emptyMap()

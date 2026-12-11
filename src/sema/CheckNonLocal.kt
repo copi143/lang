@@ -14,8 +14,9 @@ import kotlin.collections.*
  * 跳出 lambda 帧的退出——return/fail 飞向具名函数、跨 lambda 的 leave、跨 lambda 的
  * break/continue——要求目标帧在跳转时刻存活：lambda 必须只在创建它的动态范围内被
  * 同步调用。实现上只接受两种位置：
- * 1. 直接作为具名高阶函数实参，且该形参在函数体内只被同步调用（不存储、不返回、
- *    不逃逸，[paramEscapes] / [EscapeScan] 判定）；
+ * 1. 直接作为具名高阶函数实参，且该形参在函数体内只被同步调用——不存储、不返回、
+ *    不逃逸；原样转交给另一个具名函数的形参是可以的，条件是那个形参同样满足本条
+ *    （[paramEscapes] 沿转交图判定，[EscapeScan] 收集每个形参的使用事实）；
  * 2. 绑定到局部 val（初值经内建 `lambda { … }` 值化），且该名字的每一处使用都是
  *    直接调用——在绑定所在帧的非 lambda 代码里，或在其间的嵌套 lambda 都处于
  *    安全位置时。
@@ -30,6 +31,8 @@ import kotlin.collections.*
 
 internal fun Check.validateNonLocalReturns(program: Program) {
     funDeclsByName = program.decls.filterIsInstance<FunDecl>().associateBy { it.name }
+    escapeFacts.clear()
+    paramEscapesMemo.clear()
     for (decl in program.decls) {
         diagnostics.pushFile(program.declFiles[decl])
         val savedFileKey = currentFileKey
@@ -126,7 +129,7 @@ private class LambdaPositionScan(private val check: Check, root: Block) {
         if (!evaluating.add(lambda)) return false
         val safe = try {
             when (val pos = posOf[lambda] ?: return false) {
-                is LambdaPos.Arg -> pos.decl != null && !check.paramEscapes(pos.decl, pos.index, mutableSetOf())
+                is LambdaPos.Arg -> pos.decl != null && !check.paramEscapes(pos.decl, pos.index)
                 is LambdaPos.ValBind -> firstEscapingUse(pos.bind) == null
                 LambdaPos.Other -> false
             }
@@ -322,20 +325,83 @@ private class LambdaPositionScan(private val check: Check, root: Block) {
     }
 }
 
-/** 该函数是否可能在返回后仍持有第 index 个形参（存储、返回、捕获或传给未知函数）。 */
-internal fun Check.paramEscapes(decl: FunDecl, index: Int, visiting: MutableSet<String>): Boolean {
-    val p = decl.params.getOrNull(index) ?: return true
-    if (p.kind != BindKind.Val) return true
-    if (!visiting.add(decl.name)) return true
-    val esc = EscapeScan(decl.params[index].name)
-    esc.scanBlock(decl.body)
-    visiting.remove(decl.name)
-    return esc.escaped
+/** 形参逃逸分析的一个结点:某函数的某个形参位(按函数名——与 [Check.funDeclsByName] 同键)。 */
+internal data class ParamKey(val name: String, val index: Int)
+
+/** 形参在函数体内的使用事实:[direct] = 有直接逃逸形态;[forwards] = 被原样转交过去的形参位。 */
+internal class EscapeFacts(val direct: Boolean, val forwards: Set<ParamKey>)
+
+/**
+ * 该函数是否可能在返回后仍持有第 index 个形参——存储、返回、捕获、传给间接被调方,
+ * 或转交给一个自己就会保存它的形参。
+ *
+ * 形参原样转交给另一个具名函数的形参是否安全,取决于接收形参自己是否逃逸:沿「转交图」
+ * 求最小不动点——直接逃逸形态是起点,沿转交边传播。自递归 / 互递归的转交只要没有直接
+ * 逃逸就判安全(按「在栈上成环即逃逸」判会把它们误拒)。按函数名 + 形参位记忆结论,
+ * 转交图按需展开:只看从查询结点出发可达、尚无结论的部分。
+ */
+internal fun Check.paramEscapes(decl: FunDecl, index: Int): Boolean {
+    if (decl.params.getOrNull(index)?.kind != BindKind.Val) return true
+    val start = ParamKey(decl.name, index)
+    paramEscapesMemo[start]?.let { return it }
+
+    val reached = linkedSetOf<ParamKey>()
+    val queue = ArrayDeque<ParamKey>()
+    queue.addLast(start)
+    while (queue.isNotEmpty()) {
+        val key = queue.removeFirst()
+        if (!reached.add(key)) continue
+        escapeFacts.getOrPut(key) { escapeFactsOf(key) }.forwards.forEach { target ->
+            if (target !in reached && target !in paramEscapesMemo) queue.addLast(target)
+        }
+    }
+
+    // 起点:直接逃逸,或转交给一个已判定逃逸的外部结点;再沿转交边传播到不动点。
+    val escaping = HashSet<ParamKey>()
+    reached.forEach { key ->
+        val facts = escapeFacts.getValue(key)
+        if (facts.direct || facts.forwards.any { paramEscapesMemo[it] == true }) escaping += key
+    }
+    var changed = true
+    while (changed) {
+        changed = false
+        for (key in reached) {
+            if (key !in escaping && escapeFacts.getValue(key).forwards.any { it in escaping }) {
+                escaping += key
+                changed = true
+            }
+        }
+    }
+    reached.forEach { paramEscapesMemo[it] = it in escaping }
+    return start in escaping
 }
 
-/** 形参逃逸扫描:定位参数名在嵌套 lambda/赋值中的逃逸。 */
-private class EscapeScan(private val paramName: String) {
+private fun Check.escapeFactsOf(key: ParamKey): EscapeFacts {
+    val param = funDeclsByName[key.name]?.params?.getOrNull(key.index)
+    // 可写形参(rw / var)可能被重绑:按直接逃逸处理。
+    if (param == null || param.kind != BindKind.Val) return EscapeFacts(direct = true, forwards = emptySet())
+    val scan = EscapeScan(this, param.name)
+    scan.scanBlock(funDeclsByName.getValue(key.name).body)
+    return EscapeFacts(scan.escaped, scan.forwards)
+}
+
+/**
+ * 形参转交的目标:被调方是具名函数且实参位与形参位一一对齐时返回其声明,否则 null
+ * (间接被调、内建、实参数与形参数不符——都按逃逸处理)。检查后实参表已按形参序归位
+ * (命名实参、UFCS 接收者、尾随 lambda),所以下标即形参位。
+ */
+private fun Check.forwardTarget(callee: StandardExpr, argCount: Int): FunDecl? {
+    val sym = (callee as? NameExpr)?.symbol as? FunSymbol ?: return null
+    val decl = funDeclsByName[sym.name] ?: return null
+    return decl.takeIf { it.params.size == argCount }
+}
+
+/** 形参逃逸扫描:定位参数名在嵌套 lambda/赋值中的直接逃逸形态,并记下原样转交给具名函数的边。 */
+private class EscapeScan(private val check: Check, private val paramName: String) {
     var escaped = false
+
+    /** 形参作实参转交出去的 (被调函数名, 形参位)。 */
+    val forwards = linkedSetOf<ParamKey>()
     private var paramDepth = 0
 
     private fun isParam(e: Expr): Boolean {
@@ -392,8 +458,15 @@ private class EscapeScan(private val paramName: String) {
                 } else {
                     scanExpr(callee)
                 }
-                expr.args.forEach { arg ->
-                    if (isParam(arg)) escaped = true else scanExpr(arg)
+                // 形参作实参:被调方是具名函数且实参位与形参位对齐时记一条转交边——是否
+                // 逃逸取决于接收形参自己(paramEscapes 沿转交图判定);其余一律按逃逸。
+                val forwardTo = check.forwardTarget(callee, expr.args.size)
+                expr.args.forEachIndexed { i, arg ->
+                    if (isParam(arg)) {
+                        if (forwardTo == null) escaped = true else forwards += ParamKey(forwardTo.name, i)
+                    } else {
+                        scanExpr(arg)
+                    }
                 }
             }
 

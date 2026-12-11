@@ -575,6 +575,196 @@ class LambdaTest : LumosTest() {
         """ compile "绑定到局部 val stop 的 lambda 带跨 lambda break/continue：这个名字只能被直接调用"
     }
 
+    // ========== 回调的转交(具名函数之间) ==========
+
+    @Test
+    // 形参被原样转交给另一个具名函数的形参,而那个形参同样只被同步调用:合法。
+    fun callbackForwardedToNamedFunctionAccepted() {
+        this run """
+        act helper(f: act(i32) -> unit) { f(1) }
+        act via(f: act(i32) -> unit) { helper(f) }
+        act pick() -> i32 {
+            via { *x -> if x == 1 { return 7 } }
+            return 0
+        }
+        act main -> i32 {
+            print(pick())
+            return 0
+        }
+        """ expect "7\n"
+    }
+
+    @Test
+    // 沿转交图判定:多级转交、自递归与互递归的转交,只要没有直接保存就安全。
+    fun callbackForwardingFollowsTheForwardGraph() {
+        this run """
+        act c(f: act() -> unit, n: i32) {
+            if n > 0 {
+                c(f, n - 1)
+            } else {
+                f()
+            }
+        }
+        act b(f: act() -> unit) { c(f, 2) }
+        act a(f: act() -> unit) { b(f) }
+        act ping(n: i32, f: act() -> unit) {
+            if n == 0 {
+                f()
+            } else {
+                pong(n - 1, f)
+            }
+        }
+        act pong(n: i32, f: act() -> unit) { ping(n, f) }
+        act pick() -> i32 {
+            a { -> return 9 }
+            return 0
+        }
+        act pick2() -> i32 {
+            ping(3) { -> return 5 }
+            return 0
+        }
+        act main -> i32 {
+            print(pick())
+            print(pick2())
+            return 0
+        }
+        """ expect "9\n5\n"
+    }
+
+    @Test
+    // 转交的回调同样可以做跨 lambda 的循环跳转。
+    fun forwardedCallbackMayJumpOutOfEnclosingLoop() {
+        this run """
+        act helper(f: act(i32) -> unit) { f(0) }
+        act via(f: act(i32) -> unit) { helper(f) }
+        act main -> i32 {
+            var i = 0
+            while i < 3 {
+                i = i + 1
+                via { *x -> if x == 0 { break } }
+                print(900)
+            }
+            print(i)
+            return 0
+        }
+        """ expect "1\n"
+    }
+
+    @Test
+    // 转交函数体内的调用用命名实参书写:检查后实参表按形参序归位,下标即形参位。
+    fun forwardedCallbackWithNamedArgumentsInForwarder() {
+        this run """
+        act helper(f: act(i32) -> unit, n: i32) { f(n) }
+        act via(n: i32, f: act(i32) -> unit) { helper(n = n + 1, f = f) }
+        act pick() -> i32 {
+            via(3) { *x -> if x == 4 { return x } }
+            return 0
+        }
+        act main -> i32 {
+            print(pick())
+            return 0
+        }
+        """ expect "4\n"
+    }
+
+    @Test
+    // 形参位各自判定:0 号形参会被返回出去、1 号形参只被转交给同步调用的 helper,
+    // 尾随 lambda 落在 1 号——合法。
+    fun forwardingIsJudgedPerParameter() {
+        this run """
+        act helper(f: act() -> unit) { f() }
+        act leak(f: act() -> unit) -> act() -> unit { return f }
+        act via(f: act() -> unit, g: act() -> unit) {
+            val kept = leak(f)
+            helper(g)
+        }
+        act noop() -> unit { }
+        act pick() -> i32 {
+            via(noop) { -> return 6 }
+            return 0
+        }
+        act main -> i32 {
+            print(pick())
+            return 0
+        }
+        """ expect "6\n"
+    }
+
+    @Test
+    // 转交链的末端把回调返回出去:整条链都不安全。
+    fun callbackForwardedToStoringFunctionRejected() {
+        this run """
+        act leak(f: act() -> unit) -> act() -> unit { return f }
+        act via(f: act() -> unit) { leak(f) }
+        act pick() -> i32 {
+            via { -> return 3 }
+            return 0
+        }
+        act main -> i32 {
+            print(pick())
+            return 0
+        }
+        """ compile "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
+    }
+
+    @Test
+    // 转交给间接被调方(函数值形参 cb):被调方未知,按逃逸处理。
+    fun callbackForwardedToIndirectCalleeRejected() {
+        this run """
+        act just(f: act() -> unit) { f() }
+        act via(cb: act(act() -> unit) -> unit, f: act() -> unit) { cb(f) }
+        act pick() -> i32 {
+            via(just) { -> return 3 }
+            return 0
+        }
+        act main -> i32 {
+            print(pick())
+            return 0
+        }
+        """ compile "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
+    }
+
+    @Test
+    // 尾随 lambda 落在 1 号形参,经 via 转交给 leak:按实参下标找到逃逸的转交目标。
+    fun trailingCallbackForwardedToStoringFunctionRejected() {
+        this run """
+        act leak(f: act() -> unit) -> act() -> unit { return f }
+        act via(n: i32, f: act() -> unit) { leak(f) }
+        act pick() -> i32 {
+            via(1) { -> return 3 }
+            return 0
+        }
+        act main -> i32 {
+            print(pick())
+            return 0
+        }
+        """ compile "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
+    }
+
+    @Test
+    // 自递归的转交在末端保存回调:直接逃逸沿转交环传播到起点。
+    fun recursiveForwardingThatStoresAtBaseCaseRejected() {
+        this run """
+        act leak(f: act() -> unit) -> act() -> unit { return f }
+        act c(n: i32, f: act() -> unit) {
+            if n > 0 {
+                c(n - 1, f)
+            } else {
+                val kept = leak(f)
+                kept()
+            }
+        }
+        act pick() -> i32 {
+            c(2) { -> return 3 }
+            return 0
+        }
+        act main -> i32 {
+            print(pick())
+            return 0
+        }
+        """ compile "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
+    }
+
     @Test
     // 逃逸扫描:形参经返回值离开函数,同样算保存了回调。
     fun callbackReturnedByCalleeRejected() {

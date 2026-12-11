@@ -312,7 +312,7 @@ Check 点名迁移（删除 `name =>`，直接用 `e`）。
 **函数体是动态边界**（置空必要）。灰色地带是值 lambda 行：使用了透明目标
 （return/break/continue）的 lambda **不得逃逸**（就地调用或接收方承诺内联）——
 **已落地**：位置纪律 + 逃逸扫描（三种透明目标共用同一套检查——lambda 直接传给不保存
-回调的具名函数，或绑定到只被直接调用的局部 `val`；细则见 [lambda.md](lambda.md)
+回调的具名函数（回调可以在具名函数之间原样转交），或绑定到只被直接调用的局部 `val`；细则见 [lambda.md](lambda.md)
 「非局部 return 的合法性前提」与「跨 lambda 的 break/continue」）。表头三列现已全部
 按表实现：lambda 对 `break`/`continue` 透明（词法上最近的循环，隔任意层 lambda），
 具名函数体是唯一的硬边界。值 lambda 的 var 按引用捕获仍属搁置项。
