@@ -588,12 +588,9 @@ internal fun Check.moduleQualifiedCall(
     expected: SemaType?,
 ): SemaType {
     val target = fileImport(alias)!!
-    val internal = target.exports[member]
+    val internal = (moduleMember(target, member) as? ModuleMember.Visible)?.internal
     if (internal == null) {
-        diagnostics.error(
-            Category.Name, expr.span,
-            "$alias 未导出函数 $member(非 pub 或不存在)",
-        )
+        diagnostics.error(Category.Name, expr.span, moduleAccessMessage(alias, target, member, "函数"))
         expr.args.forEach { expr(it) }
         return SemaType.Error
     }

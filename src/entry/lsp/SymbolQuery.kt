@@ -27,8 +27,15 @@ import lumos.standard.ast.ResultExpr
  */
 object SymbolQuery {
 
-    /** 名字引用:1 基行、0 基码点列、文本与解析出的符号。 */
-    data class NameRef(val line: Int, val col: Int, val text: String, val symbol: Symbol?)
+    /** 名字引用:1 基行、0 基码点列、文本与解析出的符号;[visibility] 是顶层声明的可见性
+     *  (局部绑定 / 内建为 null)——可见性没有关键字可看,悬停把它显示出来。 */
+    data class NameRef(
+        val line: Int,
+        val col: Int,
+        val text: String,
+        val symbol: Symbol?,
+        val visibility: Visibility? = null,
+    )
 
     /** 悬停文档:结构化块序列(类型签名 + 所有权决策;块集见 [Doc])。 */
     fun hoverDocs(
@@ -41,6 +48,8 @@ object SymbolQuery {
         val ref = refAt(text, fileName, line, colU16, fs) ?: return null
         val sym = ref.symbol ?: return null
         val blocks = mutableListOf<Doc>(Doc.Code("lumos", TypeDisplay.symbol(sym)))
+        // 顶层声明的可见性:prv / 包内可见(默认)/ pub。
+        ref.visibility?.let { blocks += Doc.KV("可见性", visibilityLabel(it)) }
         // 函数局部绑定:追加所有权决策(move@末次使用 等;CoreOwnership 采集)。
         ownershipBlocks(text, fileName, sym, fs)?.let { blocks += it }
         return blocks
@@ -101,6 +110,13 @@ object SymbolQuery {
             .maxByOrNull { it.text.length }
     }
 
+    /** 可见性的显示文案(没有关键字的一档写明"默认")。 */
+    private fun visibilityLabel(v: Visibility): String = when (v) {
+        Visibility.Private -> "文件私有(prv):只有本文件可见"
+        Visibility.Package -> "包内可见(默认):本包之内可见,包外不可见"
+        Visibility.Public -> "pub:所有人可见,包括依赖方"
+    }
+
     /** LSP UTF-16 列 -> 码点列(与 Span.col 同基)。 */
     private fun utf16ToCodepoint(line: String, u16: Int): Int {
         var cp = 0
@@ -123,6 +139,21 @@ object SymbolQuery {
 
         val out = mutableListOf<NameRef>()
         val lines = text.split('\n')
+        // 顶层声明的可见性,按符号身份建表(悬停显示):函数 / 常量查 Check 名录,
+        // 类型查类型符号表;泛型函数与内建没有对应符号,不显示。
+        val checker = fe.checker
+        val visibilityBySymbol = java.util.IdentityHashMap<Symbol, Visibility>()
+        if (checker != null) {
+            for (d in checked.decls) {
+                if (d !is SharedDecl) continue
+                val sym = when (d) {
+                    is FunDecl -> checker.functions[d.name]
+                    is DefConstDecl -> checker.constants[d.name]
+                    else -> checked.typeSymbols[d.name]
+                }
+                if (sym != null) visibilityBySymbol[sym] = d.exportedVisibility
+            }
+        }
         fun nameOf(span: Span): String? {
             val t = lines.getOrNull(span.line - 1) ?: return null
             val limit = t.codePointCount(0, t.length)
@@ -138,7 +169,7 @@ object SymbolQuery {
         fun add(span: Span, symbol: Symbol?) {
             if (symbol == null) return
             val name = nameOf(span) ?: return
-            out += NameRef(span.line, span.left, name, symbol)
+            out += NameRef(span.line, span.left, name, symbol, visibilityBySymbol[symbol])
         }
 
         // 任意宽度(iN/uN 按名生成)不在静态符号表:悬停时按名即时造条目。

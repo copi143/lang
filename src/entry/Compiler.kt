@@ -70,7 +70,19 @@ class Compiler(
     /** 清单模式装载:依赖图 + 主 src;全局根与清单归属随 Program 传递。 */
     internal fun loadManifestProgram(manifest: Manifest, fs: FileSystem = RealFileSystem()): Program {
         val diagnostics = DiagnosticBag()
+        // 清单归属(包成员关系):文件在哪个清单所在的目录之下就归属哪个——最长前缀优先
+        // (嵌套清单取内层)。可见性按包取舍(name-system.md §8.1):装载器合并可见面时就要
+        // 知道(目录合并在装载期进行),所以先于一切装载设好。此前按清单的 src 前缀算,src 是
+        // 文件时同目录的其它文件算无归属;不在任何清单目录下的文件无归属(同属匿名包)。
+        val manifests = listOf(manifest) + collectDepManifests(manifest, fs)
+        val manifestDirs = manifests.map { m -> m to fs.toAbsoluteNormalized(m.path).parent?.toString() }
+        fun ownerOf(fileKey: String): Manifest? = manifestDirs
+            .filter { (_, dir) -> dir != null && (fileKey == dir || fileKey.startsWith("$dir/")) }
+            .maxByOrNull { it.second!!.length }
+            ?.first
+        fun manifestKey(m: Manifest) = fs.toAbsoluteNormalized(m.path).toString()
         val ctx = Load.Loader(diagnostics, false, fs)
+        ctx.packageOf = { key -> ownerOf(key)?.let { manifestKey(it) } }
         val roots = GlobalRootLoader.loadDeps(
             manifest.path, { p ->
                 val errs = mutableListOf<String>()
@@ -87,21 +99,14 @@ class Compiler(
         }
         val program = ctx.finishProgram()
         diagnostics.check()
-        // 清单归属:文件在哪个清单的 src 之下就归属哪个(路径前缀)。
-        val manifests = listOf(manifest) + collectDepManifests(manifest, fs)
+        // 清单归属随 Program 传递(`::` 与预导入按文件的清单语境解析;可见性的同包判定同用)。
         val fileManifest = HashMap<String, String>()
-        for (fm in program.fileModules.orEmpty().keys) {
-            val owner = manifests.lastOrNull { m ->
-                val s = fs.toAbsoluteNormalized(m.src).toString()
-                fm == s || fm.startsWith("$s/")
-            }
-            if (owner != null) fileManifest[fm] = fs.toAbsoluteNormalized(owner.path).toString()
-        }
+        for (fm in program.fileModules.orEmpty().keys) ownerOf(fm)?.let { fileManifest[fm] = manifestKey(it) }
         // per-manifest prelude 配置(含依赖库各自的)。
         val manifestPreludes = HashMap<String, Any?>()
         val manifestPreludeErrors = HashMap<String, Any?>()
         for (m in manifests) {
-            val key = fs.toAbsoluteNormalized(m.path).toString()
+            val key = manifestKey(m)
             manifestPreludes[key] = m.prelude
             manifestPreludeErrors[key] = m.preludeErrors
         }

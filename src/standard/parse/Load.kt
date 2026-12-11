@@ -19,7 +19,15 @@ import java.nio.file.Path
  * 归属判定屏蔽)。非入口文件的**单段顶层名**改写为内部名 `mN$原名`
  * (N = 装载序号；入口不前缀——单文件程序零变化);含点名的声明
  * (契约实现 `fun A.foo`)不机械改写，由 Check 按文件语境解析。
- * 非入口文件的 main 是普通私有函数(不删除)。
+ * 非入口文件的 main 是普通声明(不作入口;可见性同其它声明)。
+ *
+ * 可见性(docs/name-system.md §8):每个文件记两册可见面——`pub` 进导出面(FileModule.exports,
+ * 包外也看得到);什么都不写的声明进包面(FileModule.packageExports,同包才看得到);`prv`
+ * 不出文件。pub use 转发与目录虚拟模块都按原级别并入(转发不提升可见性),同名不同来源点名。
+ *
+ * 包面只对同包有意义:装载器经 [Loader.packageOf] 知道每个文件的包(清单归属;纯文件装载
+ * 不设,全部同属匿名包),转发、目录合并、通配展开都**不带过包内可见的名字**——否则包外的
+ * 目标经 pub use 转发后,它的包内可见名字会进入转发者所在包的包面,绕过包边界。
  */
 object Load {
     /** 内容来源由 [fs] 决定;LSP 传分层文件系统(打开文档在内存层、其余回落磁盘)。 */
@@ -61,7 +69,9 @@ object Load {
         val ownExports: MutableMap<String, String>,
         val imports: MutableMap<String, String>,
         /** pub use 的(别名→目标键),exports 二遍计算用。 */
-        val reExports: MutableMap<String, String>,
+        val reExports: MutableMap<UseDecl, String>,
+        /** 包内可见(没写 pub/prv)的短名 → 内部名;转发随后并入,级别不变。 */
+        val ownPackageExports: MutableMap<String, String> = mutableMapOf(),
         /** 通导入声明(模式|null, 目标键);finish 二遍展开。 */
         val globSpecs: MutableList<Pair<String?, String>> = mutableListOf(),
         /** 子模块导航(目录虚拟模块:stem → 成员键)。 */
@@ -81,6 +91,12 @@ object Load {
         private val done = LinkedHashMap<String, ParsedFile>()
         private val visiting = mutableSetOf<String>()
         private var nextIndex = 1 // 入口 0 不占号
+
+        /** 文件键 → 它的包(清单键);null = 无归属。须在装载任何文件之前设好(目录合并在装载期进行)。 */
+        internal var packageOf: (String) -> String? = { null }
+
+        /** 两个文件是否同包(无归属的文件彼此同包 = 匿名包)。 */
+        private fun samePackage(a: String?, b: String?): Boolean = packageOf(a ?: "") == packageOf(b ?: "")
 
         fun file(source: String?, path: Path, span: Span, isEntry: Boolean, parentKey: String?): ParsedFile? {
             val key = fs.toAbsoluteNormalized(path).toString()
@@ -115,8 +131,9 @@ object Load {
 
             // 先装载依赖(use 递归),再定型本文件名表。
             val imports = mutableMapOf<String, String>()
-            val reExports = mutableMapOf<String, String>()
+            val reExports = mutableMapOf<UseDecl, String>()
             val ownExports = mutableMapOf<String, String>()
+            val ownPackageExports = mutableMapOf<String, String>()
             val localGlobSpecs = mutableListOf<Pair<String?, String>>()
             val localGlobalUses = mutableMapOf<String, List<String>>()
             val rawUses = mutableListOf<UseDecl>()
@@ -177,30 +194,26 @@ object Load {
                             continue
                         }
                         imports[alias] = target
-                        if (d.pub) reExports[alias] = target
+                        if (d.visibility == Visibility.Public) reExports[d] = target
                     }
 
                     else -> {
                         val r = rename(d, prefix)
                         renamed += r
-                        val pub = when (d) {
-                            is FunDecl -> d.pub
-                            is StructDecl -> d.pub
-                            is DefConstDecl -> d.pub
-                            is ContractDecl -> d.pub
-                            is VariantTypeDecl -> d.pub
-                            is EnumDecl -> d.pub
-                            is MarkDecl -> d.pub
-                            else -> false
-                        }
-                        if (pub && d is SharedDecl && r is SharedDecl) {
-                            ownExports[d.name] = r.name
+                        // 可见面按级别分册:pub 进导出面,默认(包内可见)进包面,prv 不出文件。
+                        // 含点名的声明(契约实现)不是可按名导入的名字。
+                        if (d is SharedDecl && r is SharedDecl && !d.name.contains('.')) {
+                            when (d.exportedVisibility) {
+                                Visibility.Public -> ownExports[d.name] = r.name
+                                Visibility.Package -> ownPackageExports[d.name] = r.name
+                                Visibility.Private -> Unit
+                            }
                         }
                     }
                 }
             }
 
-            val f = ParsedFile(key, index, isEntry, renamed, rawUses, ownExports, imports, reExports)
+            val f = ParsedFile(key, index, isEntry, renamed, rawUses, ownExports, imports, reExports, ownPackageExports)
             f.globSpecs += localGlobSpecs
             f.globalUses = localGlobalUses
             // 短名表:顶层名(含私有)→ 内部名;含点名(契约实现)不改不进短名表
@@ -320,9 +333,29 @@ object Load {
                     if (b != null && a != null) b.imports.putIfAbsent(stemA, a.path)
                 }
             }
-            // 虚拟模块导出面 = 各成员 pub 面并集(装载期即可定:成员已完成)。
-            for (member in loadedMembers) {
-                member.second?.let { virtual.ownExports.putAll(it.ownExports) }
+            // 虚拟模块的可见面 = 各成员可见面的并集(装载期即可定:成员已完成),按级别分册。
+            // 同名不同来源点名——此前是静默后者覆盖。同名即冲突,不分级别(包内访问者会歧义)。
+            val dirLabel = "目录 ${normalizedDir.fileName}"
+            val seen = mutableMapOf<String, String>() // 短名 → 已收入的成员 stem
+            fun absorb(face: MutableMap<String, String>, stem: String, short: String, internal: String) {
+                val prior = seen[short]
+                if (prior == null) {
+                    face[short] = internal
+                    seen[short] = stem
+                } else if (face[short] != internal) {
+                    diagnostics.error(
+                        Category.Name, span,
+                        "$dirLabel 的成员 $prior 与 $stem 都导出了同名 $short;请在成员处消歧(改名,或收窄为 prv)",
+                    )
+                }
+            }
+            for ((stem, member) in loadedMembers) {
+                val m = member ?: continue
+                for ((short, internal) in m.ownExports) absorb(virtual.ownExports, stem, short, internal)
+                // 成员的包内可见名字只在本目录与它同包时并入(目录的包 = 按路径归属解析)。
+                if (samePackage(key, m.path)) {
+                    for ((short, internal) in m.ownPackageExports) absorb(virtual.ownPackageExports, stem, short, internal)
+                }
             }
             virtual.submodules = children.toMap()
             visiting.remove(key)
@@ -330,42 +363,77 @@ object Load {
             return virtual
         }
 
-        /** 全图装载完成后计算导出面(pub use 转发递归并入;转发环上不并入 = 屏蔽)。 */
+        /**
+         * 全图装载完成后计算可见面:pub use 转发递归并入两册(级别不变;转发环上不并入 = 屏蔽),
+         * 再展开通配。本文件自己的声明优先于转发来的同名(显式优先);两条转发带来同名
+         * 不同来源时点名(此前是静默先到者胜)。
+         */
         fun finish(): FileModules {
             val out = FileModules()
             val computed = mutableSetOf<String>()
-            fun exportsOf(f: ParsedFile, resolving: MutableSet<String>): Map<String, String> {
-                if (f.path in computed) return f.ownExports
-                if (f.path in resolving) return emptyMap() // 转发环:折返名不并入
+            // 转发来源:文件键 → (短名 → 带入它的别名),同名不同来源点名用;本文件声明不入表。
+            val sources = mutableMapOf<String, MutableMap<String, String>>()
+            fun absorb(f: ParsedFile, face: MutableMap<String, String>, short: String, internal: String, via: String, use: UseDecl) {
+                val src = sources.getOrPut(f.path) { mutableMapOf() }
+                if (src[short] == null) {
+                    if (face[short] == null) {
+                        face[short] = internal
+                        src[short] = via
+                    }
+                } else if (src[short] != via && face[short] != internal) {
+                    diagnostics.error(
+                        Category.Name, use.span,
+                        "pub use 转发:名字 $short 已由另一条转发(${src[short]})带入,同名不同来源;请改为逐名导入,或在其中一个模块里改名",
+                    )
+                }
+            }
+            /** 计算 f 的两册可见面;f 在转发环上(折返)时返回 false,调用方不并入。 */
+            fun computeFaces(f: ParsedFile, resolving: MutableSet<String>): Boolean {
+                if (f.path in computed) return true
+                if (f.path in resolving) return false
                 resolving += f.path
-                for ((_, targetKey) in f.reExports) {
+                for ((use, targetKey) in f.reExports) {
                     val target = done[targetKey] ?: continue
-                    for ((short, internal) in exportsOf(target, resolving)) f.ownExports.putIfAbsent(short, internal)
+                    if (!computeFaces(target, resolving)) continue
+                    for ((short, internal) in target.ownExports) absorb(f, f.ownExports, short, internal, use.name, use)
+                    // 转发不提升可见性,也不带过包边界:目标的包内可见名字只在本文件与它同包时并入。
+                    if (samePackage(f.path, target.path)) {
+                        for ((short, internal) in target.ownPackageExports) {
+                            absorb(f, f.ownPackageExports, short, internal, use.name, use)
+                        }
+                    }
                 }
                 resolving.remove(f.path)
                 computed.add(f.path)
-                return f.ownExports
+                return true
             }
-            for (f in done.values) exportsOf(f, mutableSetOf())
-            // 通导展开(语义展开):目标面此时已完成(含转发);同名不同源 → 冲突标记。
+            for (f in done.values) computeFaces(f, mutableSetOf())
+            // 通导展开(语义展开):目标面此时已完成(含转发)。两册都只收与本文件同包的来源
+            // (pub 天然如此;包内可见的名字不出包);同名不同源 → 冲突标记。
             val globMap = HashMap<String, HashMap<String, String>>()
+            val globPackageMap = HashMap<String, HashMap<String, String>>()
             val submodulesOf = done.values.associate { it.path to it.submodules }
             for (f in done.values) {
                 val names = globMap.getOrPut(f.path) { HashMap() }
+                val packageNames = globPackageMap.getOrPut(f.path) { HashMap() }
                 for ((pattern, targetKey) in f.globSpecs) {
                     val target = done[targetKey] ?: continue
                     val star = pattern?.indexOf('*')
-                    for ((short, internal) in target.ownExports) {
-                        val name = when {
-                            star == null -> short
-                            else -> pattern.substring(0, star) + short + pattern.substring(star + 1)
-                        }
-                        when (names[name]) {
-                            null -> names[name] = internal
-                            FileModule.GLOB_CONFLICT -> {}
-                            else -> if (names[name] != internal) names[name] = FileModule.GLOB_CONFLICT
+                    fun renamed(short: String): String =
+                        if (pattern == null || star == null) short
+                        else pattern.substring(0, star) + short + pattern.substring(star + 1)
+                    fun collect(face: Map<String, String>, into: HashMap<String, String>) {
+                        for ((short, internal) in face) {
+                            val name = renamed(short)
+                            when (into[name]) {
+                                null -> into[name] = internal
+                                FileModule.GLOB_CONFLICT -> {}
+                                else -> if (into[name] != internal) into[name] = FileModule.GLOB_CONFLICT
+                            }
                         }
                     }
+                    collect(target.ownExports, names)
+                    if (samePackage(f.path, target.path)) collect(target.ownPackageExports, packageNames)
                 }
             }
             for (f in done.values) {
@@ -374,9 +442,11 @@ object Load {
                     index = f.index,
                     shortNames = f.shortNames,
                     exports = f.ownExports,
+                    packageExports = f.ownPackageExports,
                     imports = f.imports,
                     isEntry = f.isEntry,
                     globNames = globMap[f.path] ?: emptyMap(),
+                    globPackageNames = globPackageMap[f.path] ?: emptyMap(),
                     submodules = submodulesOf[f.path] ?: emptyMap(),
                     globalUses = f.globalUses,
                 )

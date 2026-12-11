@@ -11,8 +11,13 @@ import lumos.shared.diag.Span
  *   入口文件不前缀，单文件程序零变化)。内部名不面向用户，诊断显示路径/别名。
  * - 短名表([shortNames]):本文件全部顶层名(含私有)→ 内部名——文件内裸名
  *   引用零改写,Check 解析时按当前文件查此表。
- * - 导出面([exports]):pub 声明(pub 短名 → 内部名);pub use 的目标面
- *   递归并入。use 别名经导出面限定访问。
+ * - 可见性(docs/name-system.md §8):`prv` 只在本文件;什么都不写 = 包内可见
+ *   (默认,没有关键字);`pub` = 包外也可见。包 = 清单所在的目录,没有清单覆盖的
+ *   文件同属一个匿名包。包面与通配的包内层在装载期就按"与访问者同包"过滤(转发、
+ *   目录合并、通配展开都不带过包内可见的名字);别名访问时 Check 再按访问者所在包取舍。
+ * - 导出面([exports]):pub 短名 → 内部名;pub use 的目标面递归并入,级别不变。
+ *   use 别名经导出面限定访问。
+ * - 包面([packageExports]):包内可见的短名 → 内部名(转发同样并入)。
  * - 导入表([imports]):别名 → 目标文件键；当前文件的 use 结果。
  */
 data class FileModule(
@@ -24,6 +29,9 @@ data class FileModule(
     val shortNames: Map<String, String>,
     /** pub 短名 → 内部名(pub use 的目标面已并入)。 */
     val exports: Map<String, String>,
+    /** 包内可见(没写 pub/prv)的短名 → 内部名:同包的访问者看得到,包外看不到。
+     *  含经 pub use 转发进来的,但只收与本文件同包的来源(转发不带过包边界)。 */
+    val packageExports: Map<String, String> = emptyMap(),
     /** 别名 → 目标文件键。 */
     val imports: Map<String, String>,
     /** 是否入口文件。 */
@@ -32,8 +40,11 @@ data class FileModule(
      * 通配导入的名字(use "lib.lm.*" / 模式改名):短名 → 内部名。
      * 值为 [GLOB_CONFLICT] 表示多个通配源同名——使用点点名(库升级安全)。
      * 优先级：显式声明(短名表)> 通配 > 预导入(通配可 shadow 内建名)。
+     * 只含 pub 层;通配带进来的包内可见名字另见 [globPackageNames]。
      */
     val globNames: Map<String, String> = emptyMap(),
+    /** 通配带进来的包内可见名字:短名 → 内部名(只收与本文件同包的来源);冲突标记同上。 */
+    val globPackageNames: Map<String, String> = emptyMap(),
     /** 子模块导航表(目录虚拟模块:成员 stem → 成员文件/目录键;::lib.sub 用)。 */
     val submodules: Map<String, String> = emptyMap(),
     /** use :: 导入(本地别名 → :: 路径段;Check 解析时按清单语境注入)。 */

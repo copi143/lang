@@ -33,7 +33,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
             diagnostics.error(
                 Category.Name, direct.span,
                 if (currentRoot().isEmpty()) ":: 路径需要清单依赖(当前文件无 [deps] 归属):$shown"
-                else ":: 路径不可达:$shown(别名/子模块/导出名不存在)",
+                else globalPathMessage(direct.segments),
             )
             evalCallArgs(expr.args, expr.span)
             return SemaType.Error

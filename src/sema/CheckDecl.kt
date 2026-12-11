@@ -27,6 +27,7 @@ internal fun Check.registerDecls(program: Program) {
     for (decl in program.decls) {
         diagnostics.pushFile(program.declFiles[decl])
             currentFileKey = program.declFiles[decl]
+        if (decl is SharedDecl) declsByInternalName[decl.name] = decl
         try {
             when (decl) {
                 is ContractDecl -> registerContract(decl, program)
@@ -91,7 +92,7 @@ internal fun Check.registerDecls(program: Program) {
                     }
                     // 代码生成档根(RFC §3):ffi(外部符号面含带体实现)、导出面
                     // (pub)与入口 main——注册期顺路标记,闭包沿依赖边闭出来。
-                    if (decl.isFfi || decl.pub || decl.name == "main") scheduler?.genRoots?.add(decl)
+                    if (decl.isFfi || decl.visibility == Visibility.Public || decl.name == "main") scheduler?.genRoots?.add(decl)
                     // 参数/返回位注解(逃逸标记):非 ffi 一律点名——逃逸是 ffi
                     // 边界契约,语言内签名无此概念。
                     if (!decl.isFfi &&
@@ -314,7 +315,7 @@ internal fun Check.registerDecls(program: Program) {
                 is DefConstDecl -> {
                     // 代码生成档根(RFC §3):ffi val(导出常量)与导出面(pub);
                     // @section 保留段的标记在 validateConstExports(消费点)。
-                    if (decl.isFfi || decl.pub) scheduler?.genRoots?.add(decl)
+                    if (decl.isFfi || decl.visibility == Visibility.Public) scheduler?.genRoots?.add(decl)
                     // 带类型:直接登记。省略类型(顶层 val):先占位,登记遍结束后
                     // 按声明序推导回填——常量之间的引用必须先声明。
                     val ty = decl.type?.let { resolveType(it) } ?: SemaType.Error
@@ -393,7 +394,8 @@ internal fun Check.registerDecls(program: Program) {
             diagnostics.popFile()
         }
     }
-
+    // 可见性 lint:pub 声明的签名引用了没写 pub 的用户类型(全部声明登记之后)。
+    lintPublicSignatures(program)
 }
 
 /** 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。 */

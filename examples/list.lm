@@ -34,4 +34,5 @@ act main() -> i32 {
     return 0
 }
 
-fun helper(x: i32) -> i32 = x
+// prv:只有本文件可见(什么都不写 = 包内可见);NameModuleTest 经 use 访问它应被拒。
+prv fun helper(x: i32) -> i32 = x

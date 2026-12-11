@@ -84,7 +84,7 @@ class NameModuleTest : LumosTest() {
 
     @Test
     fun privateNamesNotExported() {
-        // 非 pub 声明不可经别名访问(点名额)。
+        // prv 声明不可经别名访问(点名额);什么都不写的声明是包内可见,同包的导入者看得到。
         val src = """
             use list = "list.lm"
             act main -> i32 { val x = list.helper(1) ; return 0 }
@@ -114,13 +114,13 @@ act main() -> i32 {
 """
         )
         assertEquals("99\n5\n", runProgram(main.toFile().readText(), main.toString()))
-        // 非 pub 常量拒绝。
         main.toFile().writeText(
             """use lib = "lib.lm"
 act main() -> i32 { print(lib.secret) ; return 0 }
 """
         )
-        dir.resolve("lib.lm").toFile().writeText("val secret: i32 = 7\npub val Limit: i32 = 99\n")
+        // prv 常量拒绝(没写 prv 的常量按默认是包内可见,同包导入者能访问)。
+        dir.resolve("lib.lm").toFile().writeText("prv val secret: i32 = 7\npub val Limit: i32 = 99\n")
         val err = assertFailsWith<CompileError> {
             Compiler().emitLlvm(main.toFile().readText(), main.toString())
         }

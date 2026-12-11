@@ -68,6 +68,10 @@ enum class Diag(
         Category.Name, 3, "shadow-local", LintLevel.Ignore,
         "局部绑定/参数遮蔽外层局部绑定(含 lambda 参数);内层优先,同名不同物",
     ),
+    PublicSignatureVisibility(
+        Category.Name, 4, "pub-signature-visibility", LintLevel.Warning,
+        "pub 声明的签名引用了没写 pub 的用户类型(文件私有/包内可见);包外拿得到值却写不出这个类型",
+    ),
     ;
 
     /** 显示编号:大类助记-三位序号(严重度中性——可调整诊断的级别随 --lint 走)。 */

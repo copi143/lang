@@ -43,5 +43,6 @@
 | NAM-001 | shadow-builtin | Ignore | 局部绑定/参数遮蔽内建与预导入名(如 true/print/find);作用域内裸名指向新绑定,真内建经 %% 路径恒可达 |
 | NAM-002 | shadow-global | Ignore | 局部绑定/参数遮蔽全局函数或常量;作用域内同名引用不再指全局声明 |
 | NAM-003 | shadow-local | Ignore | 局部绑定/参数遮蔽外层局部绑定(含 lambda 参数);内层优先,同名不同物 |
+| NAM-004 | pub-signature-visibility | Warning | pub 声明的签名(参数/返回位/字段/载荷)引用了没写 pub 的用户类型;包外拿得到值却写不出这个类型,给类型写 pub 或收窄声明 |
 
 (扫尾按大类分批推进:每批 = 该类全部发射位定编号 + 本表增行,一个批次一个提交。)

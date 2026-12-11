@@ -113,12 +113,9 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
                 diagnostics.error(Category.Name, ast.span, "未定义的导入别名 $alias")
                 return SemaType.Error
             }
-            val internal = target.exports[member]
+            val internal = (moduleMember(target, member) as? ModuleMember.Visible)?.internal
             if (internal == null) {
-                diagnostics.error(
-                    Category.Name, ast.span,
-                    "$alias 未导出类型 $member(非 pub 或不存在)",
-                )
+                diagnostics.error(Category.Name, ast.span, moduleAccessMessage(alias, target, member, "类型"))
                 return SemaType.Error
             }
             if (ownerFileOf(internal) == currentFileKey) {
@@ -138,7 +135,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
             diagnostics.error(Category.Name, ast.span, "名称 $effectiveName 已被 [prelude] 删除(请用 %% 路径或恢复)")
             return SemaType.Error
         }
-        val resolvedName = explicit ?: fm?.globNames?.get(effectiveName).let { g ->
+        val resolvedName = explicit ?: fm?.let { globSymbolName(it, effectiveName) }?.let { g ->
             when (g) {
                 null -> null
                 FileModule.GLOB_CONFLICT -> {
@@ -369,7 +366,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
                 if (currentRoot().isEmpty()) {
                     diagnostics.error(Category.Name, ast.span, ":: 路径需要清单依赖(当前文件无 [deps] 归属):$shown")
                 } else {
-                    diagnostics.error(Category.Name, ast.span, ":: 路径不可达:$shown(别名/子模块/导出名不存在)")
+                    diagnostics.error(Category.Name, ast.span, globalPathMessage(ast.segments))
                 }
                 SemaType.Error
             }

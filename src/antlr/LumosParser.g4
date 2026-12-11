@@ -27,6 +27,8 @@ decl
     | declBlock
     ;
 
+// 可见性:pub(对所有人可见)/ prv(只有本文件可见);什么都不写 = 包内可见(默认,没有
+// 关键字)。包 = 清单目录,见 docs/name-system.md §8.1。
 vis: PUB | PRV;
 
 // 能力域块:`@rawmem { ... }` / `@normal { ... }`——块内全部声明获得该域

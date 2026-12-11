@@ -13,6 +13,16 @@ import lumos.shared.diag.Span
 
 sealed interface SharedDecl : SharedNode, Decl
 
+/**
+ * 顶层声明的可见性(docs/name-system.md §8):
+ * - [Private](`prv`):只有本文件可见;
+ * - [Package](什么都不写,即默认):本包之内可见——包 = 清单所在的目录,没有任何清单
+ *   覆盖的文件同属一个匿名包;
+ * - [Public](`pub`):所有人可见,包括依赖方。
+ * 名字经 use / 目录互见 / 转发到达别的文件时,不会变得比原来更开放。
+ */
+enum class Visibility { Private, Package, Public }
+
 data class DefConstDecl(
     override val name: String,
     /** null 表示顶层 val 省略了类型,由初值推导。 */
@@ -21,8 +31,7 @@ data class DefConstDecl(
     override val span: Span,
     /** Check 回填的初值类型;Desugar 合成零参 def 函数时使用。 */
     var semaType: SemaType? = null,
-    /** pub 声明:进入文件导出面;默认私有。 */
-    val pub: Boolean = false,
+    val visibility: Visibility = Visibility.Package,
     /** 声明前缀修饰;`@section(".seg")` 仅改段(须 ffi val);`@symbol` 改外部名(须 ffi val)。 */
     val modifiers: List<Modifier> = emptyList(),
     /** `ffi val`:导出常量——实体化为外部符号并强制保留(llvm.used);
@@ -135,8 +144,7 @@ data class FunDecl(
     val genericParamConstraints: Map<String, List<String>> = emptyMap(),
     /** 约束位的类型 AST(带 span;LSP 悬停/跳转收集用,与上字段同步填充)。 */
     val genericConstraintTypes: Map<String, List<NamedType>> = emptyMap(),
-    /** pub 声明:进入文件导出面;默认私有(仅本文件可见)。 */
-    val pub: Boolean = false,
+    val visibility: Visibility = Visibility.Package,
     /** ffi 声明:外部 C 函数,名字直译 LLVM,不加 `fn_` 前缀。体可为空(外部声明)。 */
     val isFfi: Boolean = false,
     /** Check 解析的签名(去糖时注入 Core;mark 参数已滤)。 */
@@ -164,8 +172,8 @@ data class ContractDecl(
     val sigs: List<ContractSig>,
     /** 显式默认行(声明序):需求集内同名多身份时,方法式调用走哪一个身份。 */
     val defaults: List<ContractDefault> = emptyList(),
-    override val span: Span,    /** pub 声明:进入文件导出面;默认私有。 */
-    val pub: Boolean = false,
+    override val span: Span,
+    val visibility: Visibility = Visibility.Package,
 ) :  SharedDecl
 
 /**
@@ -210,8 +218,7 @@ data class StructDecl(
     val genericParams: List<String> = emptyList(),
     /** 结构体泛型 v1 不支持约束(语法可写,Check 点名)。 */
     val genericParamConstraints: Map<String, List<String>> = emptyMap(),
-    /** pub 声明:进入文件导出面;默认私有。 */
-    val pub: Boolean = false,
+    val visibility: Visibility = Visibility.Package,
     /** 身份类型:传递即共享唯一对象,内部修改全局可见,永不拷贝。 */
     val identity: Boolean = false,
 ) : SharedDecl
@@ -222,7 +229,7 @@ data class FfiStructDecl(
     override val name: String,
     val fields: List<FieldDecl>,
     override val span: Span,
-    val pub: Boolean = false,
+    val visibility: Visibility = Visibility.Package,
 ) : SharedDecl
 
 data class FieldDecl(
@@ -236,8 +243,8 @@ data class FieldDecl(
 data class VariantTypeDecl(
     override val name: String,
     val variants: List<VariantDecl>,
-    override val span: Span,    /** pub 声明:进入文件导出面;默认私有。 */
-    val pub: Boolean = false,
+    override val span: Span,
+    val visibility: Visibility = Visibility.Package,
 ) :  SharedDecl
 
 data class VariantDecl(
@@ -258,8 +265,8 @@ data class EnumDecl(
     override val name: String,
     val columns: List<TableColumnDecl>,
     val rows: List<TableRowDecl>,
-    override val span: Span,    /** pub 声明:进入文件导出面;默认私有。 */
-    val pub: Boolean = false,
+    override val span: Span,
+    val visibility: Visibility = Visibility.Package,
 ) :  SharedDecl
 
 /** 数据列;`name` 主键列不入列,其拼写由文法强制为 `name: enum`。 */
@@ -281,8 +288,8 @@ data class TableRowDecl(
 
 data class MarkDecl(
     override val name: String,
-    override val span: Span,    /** pub 声明:进入文件导出面;默认私有。 */
-    val pub: Boolean = false,
+    override val span: Span,
+    val visibility: Visibility = Visibility.Package,
 ) :  Decl
 
 /** ffi vararg 尾位形态:无 / 同型 `...: T` / 裸 `...`(C 默认实参提升白域)。 */
@@ -293,3 +300,20 @@ sealed interface VariadicSpec {
     /** 裸尾参:实参须已是提升后形态(i32/i64/u32/u64/f64/指针;窄型与对象点名拒绝)。 */
     object Bare : VariadicSpec
 }
+
+/**
+ * 顶层声明的可见性:接受 vis 的声明种类取自身的值;其余声明种类不参与导出(视同文件私有)。
+ * `use` 的可见性是另一个意思(是否转发),见 UseDecl。
+ */
+val Decl.exportedVisibility: Visibility
+    get() = when (this) {
+        is FunDecl -> visibility
+        is DefConstDecl -> visibility
+        is ContractDecl -> visibility
+        is StructDecl -> visibility
+        is FfiStructDecl -> visibility
+        is VariantTypeDecl -> visibility
+        is EnumDecl -> visibility
+        is MarkDecl -> visibility
+        else -> Visibility.Private
+    }

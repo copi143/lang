@@ -34,8 +34,10 @@ data class UseDecl(
     override val span: Span,
     /** 左别名;null = 省略(文件 stem,- 格式化为 _)。 */
     val alias: String? = null,
-    /** pub use:导入并转发(目标 pub 面并入本文件导出面)。 */
-    val pub: Boolean = false,
+    /** `pub use`([Visibility.Public]):导入并转发,目标的可见面按原级别并入本文件;
+     *  普通 `use`(默认)只导入给本文件。没有"只转发给同包"的第三态——转发不提升可见性,
+     *  包内可见的名字经 `pub use` 仍是包内可见。 */
+    val visibility: Visibility = Visibility.Private,
 ) : Decl {
     override val name: String get() = alias ?: path
 }

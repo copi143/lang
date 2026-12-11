@@ -617,6 +617,8 @@ class Check(
     // ---- 全局根语境(期 3a-2:清单依赖别名,按文件的清单归属分表) ----
     internal var globalRoots: Map<String, Map<String, String>> = emptyMap()
     internal var fileManifest: Map<String, String> = emptyMap()
+    /** 顶层声明的内部名 → 声明(可见性 lint 由类型名回查声明;见 CheckVisibility.kt)。 */
+    internal val declsByInternalName = mutableMapOf<String, Decl>()
     internal var manifestPreludes: Map<String, Any?> = emptyMap()
     internal var manifestPreludeErrors: Map<String, Any?> = emptyMap()
 
@@ -697,6 +699,7 @@ class Check(
         names += fm.shortNames.keys
         fm.globalUses.forEach { (alias, path) -> if (globalResolve(path) != null) names += alias }
         names += fm.globNames.keys
+        names += visibleGlobPackageNames(fm)
         currentPrelude()?.aliases?.forEach { (alias, path) -> if (globalResolve(path) != null) names += alias }
         lumos.builtin.BuiltinTree.defaultPrelude.keys.forEach {
             if (!preludeRemoved(it)) names += it
@@ -745,7 +748,7 @@ class Check(
         val explicit = fm.shortNames[name]
             ?: fm.globalUses[name]?.let { globalResolve(it) }
             ?: preludeAlias(name)?.let { globalResolve(it) }
-        val internal = explicit ?: fm.globNames[name].let { g ->
+        val internal = explicit ?: globSymbolName(fm, name).let { g ->
             when (g) {
                 null -> null
                 lumos.standard.parse.FileModule.GLOB_CONFLICT -> return lumos.ast.GlobConflictSymbol

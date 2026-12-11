@@ -89,7 +89,7 @@ class AstBuilder {
                     "::" + t.qualifiedName().text,
                     span(u),
                     alias = t.NAME()?.text,
-                    pub = u.vis()?.PUB() != null,
+                    visibility = visibility(u.vis()),
                 )
                 // 模式别名(通导改名)/ 显式别名 / 省略别名(stem 由装载层格式化)。
                 else -> {
@@ -99,7 +99,7 @@ class AstBuilder {
                         path,
                         span(u),
                         alias = t.usePattern()?.text ?: t.NAME()?.text,
-                        pub = u.vis()?.PUB() != null,
+                        visibility = visibility(u.vis()),
                     )
                 }
             }
@@ -109,7 +109,7 @@ class AstBuilder {
             ctx.constDecl().type()?.let { type(it) },
             freeExpr(ctx.constDecl().freeExpr()),
             span(ctx.constDecl()),
-            pub = ctx.constDecl().vis()?.PUB() != null,
+            visibility = visibility(ctx.constDecl().vis()),
             modifiers = annotations(ctx.constDecl().annotation()),
             isFfi = ctx.constDecl().FFI() != null,
         )
@@ -127,7 +127,7 @@ class AstBuilder {
                 fdc.qualifiedName().text,
                 fdc.qualifiedName().NAME(0).symbol,
                 color,
-                fdc.vis()?.PUB() != null,
+                visibility(fdc.vis()),
                 fdc.genericParams(),
                 fdc.paramList(),
                 fdc.type(),
@@ -145,7 +145,7 @@ class AstBuilder {
         ctx.ffiStructDecl() != null -> ffiStruct(ctx.ffiStructDecl())
         ctx.variantTypeDecl() != null -> variantTypeDecl(ctx.variantTypeDecl())
         ctx.enumTableDecl() != null -> enumTableDecl(ctx.enumTableDecl())
-        ctx.markDecl() != null -> MarkDecl(ctx.markDecl().NAME().text, span(ctx.markDecl()), ctx.markDecl().vis()?.PUB() != null)
+        ctx.markDecl() != null -> MarkDecl(ctx.markDecl().NAME().text, span(ctx.markDecl()), visibility(ctx.markDecl().vis()))
         else -> UnsupportedDecl("<unknown>", "未知声明", span(ctx))
     }
 
@@ -192,7 +192,7 @@ class AstBuilder {
         name: String,
         nameTok: org.antlr.v4.runtime.Token,
         color: Color,
-        pub: Boolean = false,
+        visibility: Visibility = Visibility.Package,
         generics: LumosParser.GenericParamsContext?,
         params: LumosParser.ParamListContext?,
         ret: LumosParser.TypeContext?,
@@ -216,7 +216,7 @@ class AstBuilder {
             else -> VariadicSpec.Bare
         }
         return FunDecl(
-            pub = pub,
+            visibility = visibility,
             color = color,
             name = name,
             params = params?.param()?.map { param(it) } ?: emptyList(),
@@ -247,6 +247,13 @@ class AstBuilder {
         )
     }
 
+    /** vis → 可见性:`pub` 公开、`prv` 文件私有;什么都不写 = 包内可见(默认,没有关键字)。 */
+    private fun visibility(ctx: LumosParser.VisContext?): Visibility = when {
+        ctx?.PUB() != null -> Visibility.Public
+        ctx?.PRV() != null -> Visibility.Private
+        else -> Visibility.Package
+    }
+
     /** 契约声明:身份集合的命名视图;依赖双向写法原样保留(Check 归一为集合包含)。 */
     private fun contractDecl(ctx: LumosParser.ContractDeclContext): Decl {
         // 默认行的第一个词必须是软关键字 default;写成别的普通名字(如 prefer)按文本不认,
@@ -260,7 +267,7 @@ class AstBuilder {
         }
         val dep = ctx.depClause()
         return ContractDecl(
-            pub = ctx.vis()?.PUB() != null,
+            visibility = visibility(ctx.vis()),
             name = ctx.NAME().text,
             supersets = if (dep?.SUPSET() != null) dep.qualifiedName().map { it.text } else emptyList(),
             subsets = if (dep?.SUBSET() != null) dep.qualifiedName().map { it.text } else emptyList(),
@@ -306,7 +313,7 @@ class AstBuilder {
 
     private fun struct(ctx: LumosParser.StructDeclContext): Decl {
         return StructDecl(
-            pub = ctx.vis()?.PUB() != null,
+            visibility = visibility(ctx.vis()),
             identity = ctx.IDENTITY() != null,
             genericParams = ctx.genericParams()?.genericParam()?.map { it.NAME().text } ?: emptyList(),
             genericParamConstraints = ctx.genericParams()?.genericParam()?.mapNotNull { gp ->
@@ -321,7 +328,7 @@ class AstBuilder {
 
     private fun ffiStruct(ctx: LumosParser.FfiStructDeclContext): Decl {
         return FfiStructDecl(
-            pub = ctx.vis()?.PUB() != null,
+            visibility = visibility(ctx.vis()),
             name = ctx.NAME().text,
             fields = ctx.field().map { FieldDecl(it.NAME().text, type(it.type()), span(it)) },
             span = span(ctx),
@@ -333,7 +340,7 @@ class AstBuilder {
             return UnsupportedDecl(ctx.NAME().text, "泛型第一版未实现", span(ctx))
         }
         return VariantTypeDecl(
-            pub = ctx.vis()?.PUB() != null,
+            visibility = visibility(ctx.vis()),
             name = ctx.NAME().text,
             variants = ctx.variant().map {
                 VariantDecl(it.NAME().text, it.type()?.let { t -> type(t) }, span(it))
@@ -358,7 +365,7 @@ class AstBuilder {
             return UnsupportedDecl(ctx.NAME().text, "未知列标注 ${badAttr.second.NAME().text}", span(badAttr.second))
         }
         return EnumDecl(
-            pub = ctx.vis()?.PUB() != null,
+            visibility = visibility(ctx.vis()),
             name = ctx.NAME().text,
             columns = header.tableCol().map { col ->
                 TableColumnDecl(

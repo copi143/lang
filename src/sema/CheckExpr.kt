@@ -72,7 +72,9 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
             if (sym == null) {
                 diagnostics.error(
                     Category.Name, expr.span,
-                    ":: 路径只在类型位/调用位可用,或作为常量访问:${expr.segments.joinToString(".")}",
+                    // 名字本身不可达(不存在 / 级别不够)与"可达但不是常量"分开说。
+                    if (internal == null) globalPathMessage(expr.segments)
+                    else ":: 路径只在类型位/调用位可用,或作为常量访问:${expr.segments.joinToString(".")}",
                 )
                 SemaType.Error
             } else {
@@ -152,12 +154,9 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
             val recvName = (expr.receiver as? NameExpr)?.name
             if (recvName != null && lookupQuiet(recvName) == null && fileImport(recvName) != null) {
                 val target = fileImport(recvName)!!
-                val internal = target.exports[expr.field]
+                val internal = (moduleMember(target, expr.field) as? ModuleMember.Visible)?.internal
                 if (internal == null) {
-                    diagnostics.error(
-                        Category.Name, expr.span,
-                        "$recvName 未导出名称 ${expr.field}(非 pub 或不存在)",
-                    )
+                    diagnostics.error(Category.Name, expr.span, moduleAccessMessage(recvName, target, expr.field, "名称"))
                     SemaType.Error
                 } else if (ownerFileOf(internal) == currentFileKey) {
                     diagnostics.error(Category.Name, expr.span, "名称 ${expr.field} 被屏蔽(循环导入)")
@@ -1120,7 +1119,7 @@ internal fun Check.newExpr(expr: NewExpr): SemaType {
         if (target == null && currentRoot().containsKey(alias)) {
             val internal = globalResolve(typeName.split('.'))
             if (internal == null) {
-                diagnostics.error(Category.Name, expr.span, ":: 路径不可达:$typeName(别名/子模块/导出名不存在)")
+                diagnostics.error(Category.Name, expr.span, globalPathMessage(typeName.split('.')))
                 return SemaType.Error
             }
             typeName = internal
@@ -1129,9 +1128,9 @@ internal fun Check.newExpr(expr: NewExpr): SemaType {
             diagnostics.error(Category.Name, expr.span, "未定义的导入别名 $alias")
             return SemaType.Error
         } else {
-            val internal = target.exports[member]
+            val internal = (moduleMember(target, member) as? ModuleMember.Visible)?.internal
             if (internal == null) {
-                diagnostics.error(Category.Name, expr.span, "$alias 未导出结构体 $member")
+                diagnostics.error(Category.Name, expr.span, moduleAccessMessage(alias, target, member, "结构体"))
                 return SemaType.Error
             }
             typeName = internal
