@@ -180,7 +180,12 @@ internal fun CoreToLow.FunctionLowering.retainOwnedCell(
 /** 拷贝 Result：retain 有效载荷分支（透传返回等场景）。 */
 internal fun CoreToLow.FunctionLowering.retainResult(value: LowValue, type: LowType.Result, sema: SemaType.Or) {
     if (!hasOwnedCell(sema)) return
-    val addr = addressOf(value, type)
+    retainResultAt(addressOf(value, type), type, sema)
+}
+
+/** 同 [retainResult]，直接作用于 Result 的地址（绑定槽、从 env 重组出的本地槽）。 */
+internal fun CoreToLow.FunctionLowering.retainResultAt(addr: LowValue, type: LowType.Result, sema: SemaType.Or) {
+    if (!hasOwnedCell(sema)) return
     val tag = tagOf(addr)
     val condT = builder.temp(LowI1)
     builder.emit(LowCmp(condT, LowCmpPred.Eq, tag, ctx.oneI32))

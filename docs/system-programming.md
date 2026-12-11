@@ -30,8 +30,8 @@
 `thumbv7m`（32 位小端，指针 4 字节）四项），未登记的组合在清单解析/CLI
 解析期点名，设计定稿而链接通道未实施的组合（musl/ucrt/kernel 系）单独
 点名「未实施」。
-托管堆引用槽与闭包 env 槽的宽度随目标（MIXED 槽与 Obj 头恒 8 字节，
-见 rt.c）；IR→C 边界的长度参数在 C 侧钉 64 位（`lm_usize_t`），IR
+托管堆引用槽的宽度随目标（MIXED 槽与 Obj 头恒 8 字节，见 rt.c）；闭包 env 槽
+在所有目标上统一 8 字节（访问对齐不超过 `min(8, 指针宽度)`，见 [Low-level AST](low-level-ast.md)「闭包转换方案」）；IR→C 边界的长度参数在 C 侧钉 64 位（`lm_usize_t`），IR
 签名保持目标无关。架构无关的 IR 发射（ffi、`@section`、`&f`、中断表）
 随目标走；架构相关内建按目标点名拒绝（`syscall` 见 §7.3）。跨架构
 二进制经交叉工具链链接（`clang --target` + 目标 sysroot，rt.o 与内置

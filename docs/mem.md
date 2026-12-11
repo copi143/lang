@@ -105,7 +105,10 @@ CALL 位被调的 lambda 走栈闭包，创建零堆）；未栈化构造、数�
 lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白名单
 （本帧 callee 位 / CALL 位实参 / 纯丢弃 / 转名）见
 `src/core/passes/StackifyLambda.kt`；栈闭包 `[i128 伪头, fn, env, drop]`
-与堆闭包同布局——间接调用零改动，v1 边界：全标量捕获、无非局部退出。
+与堆闭包同布局——间接调用零改动，v1 边界：全标量捕获（不含 `Result`——它带
+载荷引用，需要 drop 函数）、无非局部退出。栈上的 env 是与堆闭包同一布局的
+8 字节槽栅格；块的 `fn / env / drop` 字段紧随 16 字节伪头、按指针宽度排列
+（32 位目标上是 +16 / +20 / +24，块共 28 字节）。
 
 ## 5. L3：`@mem("region")`——函数域替代栈（部分实现）
 

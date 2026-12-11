@@ -113,21 +113,29 @@ data class LowCallIndirect(
  *  架构相关发射(inline asm)在 LowToLlvm,当前只支持 x86_64。 */
 data class LowSyscall(val result: LowTemp, val args: List<LowValue>) : LowInst
 
-/** 闭包创建：分配环境、保存捕获、写入函数指针和 drop 函数。 */
+/**
+ * 闭包创建：分配环境、保存捕获、写入函数指针和 drop 函数。env 是 8 字节槽的栅格，
+ * 共 [envSlots] 槽：[captures] 的每一项写入各自的 [LowCaptureStore.slot] 号槽——
+ * 捕获值按字段拆成 ≤ 8 字节的单元，一个捕获可以占多个槽（尾部捕获的槽数不计入
+ * [captures] 的个数，故总槽数显式给出）。
+ */
 data class LowClosureCreate(
     val result: LowTemp,
     val fn: LowValue,
     val captures: List<LowCaptureStore>,
     val dropFn: LowValue?,
+    val envSlots: Int = captures.size,
 ) : LowInst
 
+/** 捕获的一个单元写入 env 的 [slot] 号槽：类型 ≤ 8 字节，或按 align 8 访问的 128 位标量。 */
 data class LowCaptureStore(
     val value: LowValue,
     val type: LowType,
     val ownership: Ownership,
+    val slot: Int,
 )
 
-/** 环境读取 / 写入；闭包体内访问捕获或 nl 字段。 */
+/** 环境读取 / 写入；[index] 是 8 字节槽的槽号（闭包体内访问捕获或 nl 字段）。 */
 data class LowEnvLoad(val result: LowTemp, val env: LowValue, val index: Int, val type: LowType) : LowInst
 data class LowEnvStore(val env: LowValue, val index: Int, val value: LowValue) : LowInst
 

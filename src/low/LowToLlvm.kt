@@ -14,7 +14,9 @@ import java.nio.file.Path
  * 运行时函数按 `LowFuncRef` 携带的签名声明。约定：
  * - 所有用户级函数（含 lambda / adapter / drop）统一 `fn_` 前缀，由生成的 C `main` 包装调用；
  * - alloca 统一提升到 entry 块（循环内 alloca 不随迭代增长栈）；
- * - env 布局：每捕获槽 8 字节，`LowEnvLoad` / `LowEnvStore` 按字节偏移寻址；
+ * - env 布局：8 字节槽的栅格，`LowEnvLoad` / `LowEnvStore` 按 `槽号 × 8` 的字节偏移寻址；
+ *   超过 8 字节的捕获值由下降层拆成逐槽的单元；env 槽的访问对齐不超过槽栅格的保证
+ *   对齐 min(8, 指针宽度)（[envAlign]）；
  * - `LowGep` 的单索引即字段索引（作用于 `LowType.Result` 等聚合的地址）。
  */
 class LowToLlvm(
@@ -592,10 +594,13 @@ class LowToLlvm(
 
                 is LowEnvLoad -> {
                     val slot = envSlot(inst.env, inst.index)
-                    temps[inst.result.id] = m.load(lowType(inst.type), slot)
+                    temps[inst.result.id] = m.load(lowType(inst.type), slot, align = envAlign(inst.type))
                 }
 
-                is LowEnvStore -> m.store(value(inst.value), envSlot(inst.env, inst.index))
+                is LowEnvStore -> {
+                    val slot = envSlot(inst.env, inst.index)
+                    m.store(value(inst.value), slot, envAlign(typeOf(inst.value)))
+                }
 
                 is LowRetain -> {
                     val (fn, ty) = rtFunction("rt_retain", LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)))
@@ -794,8 +799,20 @@ class LowToLlvm(
         private fun envSlot(env: LowValue, index: Int): Long =
             m.gep(m.i8, value(env), listOf(m.constInt(m.i64, index * 8L)), "env.slot")
 
+        /**
+         * env 槽的访问对齐:槽栅格只保证 min(8, 指针宽度) 的对齐——堆 env 来自 lm_calloc
+         * (tlsf:64 位 8 字节、32 位 4 字节),栈 env 块同此。自然对齐更高的访问(64 位上的
+         * i128,32 位上的 i64 / f64 / i128)显式降对齐,不让 LLVM 按类型的 ABI 对齐生成
+         * 对齐敏感的访问;其余用类型默认对齐。
+         */
+        private fun envAlign(type: LowType): Int? {
+            val guarantee = minOf(8, target.arch.pointerBytes)
+            val natural = m.alignOf(lowType(type))
+            return if (natural > guarantee) guarantee else null
+        }
+
         private fun emitClosureCreate(inst: LowClosureCreate): Long {
-            val size = m.constInt(m.i64, inst.captures.size * 8L)
+            val size = m.constInt(m.i64, inst.envSlots * 8L)
             // env 分配与 rt.c 的释放(lm_free(c->env))同属 lm 分配面——
             // 跨分配器指针对(MPI 两边各管各的堆)是 UB。
             val calloc = rtFunction(
@@ -803,9 +820,9 @@ class LowToLlvm(
                 LowType.Func(listOf(LowI64, LowI64), LowType.Ptr(null)),
             )
             val env = m.call(calloc.second, calloc.first, listOf(m.constInt(m.i64, 1), size), "env")
-            inst.captures.forEachIndexed { i, cap ->
-                val slot = m.gep(m.i8, env, listOf(m.constInt(m.i64, i * 8L)), "cap")
-                m.store(value(cap.value), slot)
+            inst.captures.forEach { cap ->
+                val slot = m.gep(m.i8, env, listOf(m.constInt(m.i64, cap.slot * 8L)), "cap")
+                m.store(value(cap.value), slot, envAlign(cap.type))
             }
             val newClosure = rtFunction(
                 "rt_new_closure",

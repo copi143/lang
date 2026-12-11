@@ -27,8 +27,8 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   终结符遍历穷尽 `when`（新增节点由编译器强制补验证）。
 - `src/low/LowToLlvm.kt`：Low -> LLVM IR 的机械翻译——类型映射（`LowType.Ptr` 一律 opaque
   指针）、指令直译、运行时函数按 `LowFuncRef` 携带的签名声明、alloca 统一提升到
-  entry、用户函数统一 `fn_` 前缀并由生成的 C `main` 包装、env 捕获槽 8 字节按字节
-  偏移寻址、rt 调用实参整型宽度自适应（i1/i8 -> i32）、宽整数打印按需生成
+  entry、用户函数统一 `fn_` 前缀并由生成的 C `main` 包装、env 是 8 字节槽的栅格并按
+  `槽号 × 8` 的字节偏移寻址（占多槽的 128 位值按 align 8 访问）、rt 调用实参整型宽度自适应（i1/i8 -> i32）、宽整数打印按需生成
   `__print_bits{N}_{s|u}`（递归 `udiv 10` 核心，生成先于函数体并登记 `rtFns`）。
 - 测试：`LowAstTest`（结构）/ `LowCheckTest`（拒绝非法结构）/ `LowOwnershipTest`
   （所有权路径）/ `LowClosureTest`（闭包转换）/ `LowEndToEndTest`（编译运行断言期望
@@ -81,7 +81,9 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   参数入口 `LowClone`，成功提交 / 失败回滚按最外层 tag 决定。
 - **闭包**：lambda lifting 成独立低层函数（`env` 在 0 号参数），统一 `(env, params...)`
   ABI；entry 把捕获经 `LowEnvLoad` 快照进本地槽，嵌套捕获沿 entry 快照传递；创建点
-  `LowClosureCreate`（对象捕获 retain，带对象捕获的 lambda 生成 `drop(env)`）；
+  `LowClosureCreate`（对象捕获与 Result 载荷 retain，带引用的 lambda 生成 `drop(env)`）。
+  env 是 8 字节槽的栅格，捕获值按 `EnvCaptureLayout` 逐槽落位——Result / 动态界视图
+  按字段拆开，128 位标量占 2 槽；堆闭包与栈闭包共用同一布局；
   `leave` 是 lambda 帧提前返回；函数值调用拆闭包后 `LowCallIndirect`；具名函数值经
   adapter 闭包转发（按函数名缓存）。
 - **非局部退出**（显式传播模型）：模块级 `rt_nl_pending` 全局（无需求时零开销）；
@@ -364,18 +366,21 @@ data class LowCallIndirect(
 /** 裸系统调用：args[0] 是调用号，其余是寄存器实参（≤6 个，均 64 位）；架构相关发射在 LowToLlvm，当前只支持 x86_64。 */
 data class LowSyscall(val result: LowTemp, val args: List<LowValue>) : LowInst
 
-/** 闭包创建：分配环境、保存捕获、写入函数指针和 drop 函数。 */
+/** 闭包创建：分配环境（共 envSlots 个 8 字节槽）、保存捕获、写入函数指针和 drop 函数。 */
 data class LowClosureCreate(
     val result: LowTemp,
     val fn: LowValue,
     val captures: List<LowCaptureStore>,
     val dropFn: LowValue?,
+    val envSlots: Int = captures.size,
 ) : LowInst
 
+/** 捕获的一个单元写入 env 的 slot 号槽（≤ 8 字节，或按 align 8 访问的 128 位标量）。 */
 data class LowCaptureStore(
     val value: LowValue,
     val type: LowType,
     val ownership: Ownership,
+    val slot: Int,
 )
 
 /** 环境读取 / 写入；闭包体内访问捕获或 nl 字段。 */
@@ -537,20 +542,31 @@ data class CoreLambdaExpr(
    ```text
    lambda_7(env: ptr, x: i32) -> i32
    ```
-2. 一个环境结构体：
+2. 一个环境块——8 字节槽的栅格，而不是字段紧凑排列的结构体：
    ```text
    LambdaEnv_7 {
-     nl: ptr?,        // 有非局部退出时才有
-     loop_ctl: ptr?,  // 跨 lambda 的 break/continue 要转发的目标循环控制帧（每个目标一槽，
-                      // 与 leave 的转发槽同组：排在 nl 之后、捕获之前）
-     cap_n: i32,
-     cap_s: ptr,
+     slot 0:   nl?,        // 有非局部退出时才有
+     ...:      转发的 lambda 退出帧指针 / 目标循环控制帧指针（每个目标一槽，排在 nl 之后、捕获之前）
+     slot k:   tag         // Result 捕获 { tag, ok, err } 按字段拆开，各占一槽
+     slot k+1: ok
+     slot k+2: err
+     slot k+3: cap_n       // 不超过 64 位的标量各占一槽
+     slot k+4: cap_s
+     slot k+5: cap_big     // 128 位标量占连续 2 槽
+     slot k+6: (cap_big 高半部分)
      ...
    }
    ```
 3. 调用点：
-   - `ClosureCreate` 分配环境并 retain 捕获对象；
+   - `ClosureCreate` 分配环境并 retain 捕获对象与 Result 的有效载荷（按 tag）；
    - `CallIndirect` 或 `ClosureCall` 传环境调用。
+
+env 的捕获布局（`EnvCaptureLayout`，创建侧 / lambda 体 / drop 三处共用的唯一规则）：
+叶子标量占 `ceil(位宽 / 64)` 个槽；聚合（`Result`、动态界视图这类 `{addr, len}`）按字段
+拆开逐槽存放，字段本身是聚合则递归。布局只取决于类型形状，与目标 ABI 的聚合布局无关，
+捕获顺序取首个使用点的顺序。捕获 `Result` 时环境持有其**有效载荷**的一份引用（构造点按
+tag retain，闭包释放时 drop 按同一 tag 释放；载荷全是纯值的 Result 没有 rc 账目，也不配
+drop 函数）。栈闭包（`env.stk`）是栈上的同一种槽栅格。
 
 `exitTarget` 和 `hasNonLocalExit` 决定是否在环境中放入 `nl` 字段，以及非局部退出时写哪个目标帧；
 `forwardLoops` 决定要转发哪些目标循环的控制帧指针（槽序即列表下标）。

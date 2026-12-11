@@ -208,11 +208,13 @@ lambda 不是循环跳转的边界，具名函数才是：
 
 - 后端是 `CoreToLow -> LowToLlvm`。函数值表示为运行时 `RT_CLOSURE` 对象：统一 ABI 的函数指针、堆环境指针与 env 释放函数；每个 lambda 编译成一个独立函数。
 - lambda 的语法位置是后缀运算符（`lambdaSuffix`，与 `postfixOp` 并列；控制结构头部的表达式链 `headExpr` 不含它，其余位置的 `freeExpr` 含它）；内建 `lambda`（`%%lambda.lambda`）是值化的恒等通道，Desugar 把它透明展开为实参本身，Core 层无包装，下游（Stackify/所有权/LowerLambda）看到的形态与值位 lambda 一致。
-- 捕获按符号身份去重，环境持有所捕获 `val` 的引用计数；嵌套 lambda 的捕获沿外层 lambda 逐层传递。捕获在构造点按读取处理并禁止 move，`CoreUniq` 将捕获绑定标记为共享。
+- 捕获按符号身份去重（顺序取首个使用点），环境持有所捕获 `val` 的引用计数——捕获 `Result` 时持有的是其**有效载荷**的一份引用（构造点按 tag retain，闭包释放时按 tag 释放）；嵌套 lambda 的捕获沿外层 lambda 逐层传递。捕获在构造点按读取处理并禁止 move，`CoreUniq` 将捕获绑定标记为共享。
+- 闭包 env 是 8 字节槽的栅格：`Result`、动态界视图按字段拆开逐槽存放，128 位整数占 2 槽，其余标量各占 1 槽；堆闭包与栈闭包共用同一布局。
 - 具名函数值通过生成的适配器转换成同一 `(void* env, params...)` ABI。带 `var` 参数或带 `mark` 的函数不能作为值。
 - LLVM 后端的非局部出口使用目标函数栈上的 `NlRet` 帧和模块内 pending 标记；调用点检查后沿调用链返回零值，目标帧消费真实结果并完成清理与写回。
 - 跨 lambda 的 `break`/`continue` 复用同一通道：目标循环所在帧为被指向的循环在入口分配控制帧 `{pending, kind}`，指针经各层 lambda 的 env 转发（`CoreLambdaExpr.forwardLoops` 列出要转发的循环，`CoreWhileStmt.loopId` 标识循环）；调用点的接力检查先查本帧活动循环的控制帧（由内向外），命中则释放并跳到出口/步进。没有被跨 lambda 指向的循环不分配控制帧，调用点也不生成对应分支（零开销）；局部 `break`/`continue` 仍是结构化跳转，不经过这条通道。
 - `test/LambdaTest.kt` 覆盖语法、类型、捕获、颜色、存储、返回、`leave`、非局部 `return`/`fail`、非局部退出的位置纪律（具名函数实参 / 只被直接调用的局部 `val` / 逃逸拒绝）与诊断拒绝；
+- `test/ClosureCaptureTest.kt` 覆盖捕获的 env 布局（`Result` / 128 位 / 动态界视图、载荷所有权、栈闭包、捕获顺序确定），`test/LowClosureTest.kt` 断言 Low 层的槽位与 drop 结构；
 - `test/LoopLabelTest.kt` 覆盖跨 lambda 的 `break`/`continue`（多层数、带标签、目标循环在外层 lambda 内、`while true` 的发散性）；
 - `test/LlvmNonLocalExitTest.kt` 覆盖 LLVM 后端的非局部出口清理、目标 `var` 参数提交/回滚，以及被展开的中间函数不提交 `var` 写回；
 - `test/ResultTest.kt` 覆盖立即处理契约随函数值保留。

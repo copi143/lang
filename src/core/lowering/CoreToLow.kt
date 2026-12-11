@@ -1320,7 +1320,8 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
          * lambda 体下降：entry 依次装载退出帧引用与捕获快照（引用归 env，
          * 不登记释放），参数从 1 号起（0 号是 env）。env 槽位约定见
          * LowerLambda 的建 env 侧——槽 0 起先是 nl 指针（如有），随后是
-         * 转发的目标 lambda 退出帧，最后是捕获。
+         * 转发的目标 lambda 退出帧、转发的循环控制帧指针，最后是捕获
+         * （逐槽布局见 EnvCaptureLayout）。
          */
         fun runLambda(): LowFunction {
             val lam = lambdaCtx!!
@@ -1334,8 +1335,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
             builder.position(builder.newLabel("entry"))
             val env = LowParamRef(0, LowType.Ptr(null))
             loadExitFrameRefs(lam, env)
-            val capBase = (if (lam.hasNl) 1 else 0) + lam.lambdaNlTypes.size + lam.loopCtlTypes.size
-            snapshotCaptures(lam, env, capBase)
+            snapshotCaptures(lam, env, captureLayout(lam))
             lam.expr.params.forEachIndexed { i, (pname, pty) ->
                 val ty = lowTypeOf(pty)
                 val slot = builder.alloca(ty, pname)
@@ -1395,16 +1395,14 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         }
 
         /** 捕获快照进本地槽（env 仍持有引用，这里不登记释放）。 */
-        private fun snapshotCaptures(lam: LambdaCtx, env: LowValue, capBase: Int) {
+        private fun snapshotCaptures(lam: LambdaCtx, env: LowValue, layout: EnvCaptureLayout) {
             lam.expr.captures.forEachIndexed { i, cap ->
                 val ty = lowTypeOf(cap.type)
                 val local = builder.alloca(ty, cap.name)
                 // 键是**外层**绑定身份(SlotResolve 的捕获解析):体内引用经
                 // 词法作用域落到同一 id,块出口的 savedSlots 恢复外层槽。
                 defineSlot(cap.slotId ?: error("CoreToLow: 捕获 ${cap.name} 未解析外层绑定"), local)
-                val v = builder.temp(ty)
-                builder.emit(LowEnvLoad(v, env, i + capBase, ty))
-                builder.emit(LowStore(local, v))
+                loadEnvCapture(local, env, ty, layout.cells(i))
             }
         }
 

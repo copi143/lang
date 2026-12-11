@@ -318,6 +318,67 @@ class CrossArchTest : LumosTest() {
         assertEquals("64\n7\n100001\n-6997\n", out)
     }
 
+    /** 捕获布局全形态:同帧调用的栈闭包(i128 + 两个 i64)与堆闭包(Result 载荷所有权 + i64 + i128)。 */
+    private val captureLayoutCase = """
+        variant E { bad(string) }
+        act f(k: i32) -> string or E {
+            if k == 0 { fail E.bad("boom") }
+            return "ok"
+        }
+        fun elen(e: E) -> i32 {
+            return match e {
+                E.bad(s) => len(s)
+            }
+        }
+        fun probe(r: Result[string, E]) -> i32 {
+            return match r {
+                Result.ok(b) => len(b)
+                Result.err(e) => elen(e)
+            }
+        }
+        act make(k: i32, n: i64, big: i128) -> fun() -> i64 {
+            val r = (f(k) as Result)
+            val s = "tail"
+            return lambda { -> ((probe(r) + len(s)) as i64) + n + ((big >> 100'i32) to i64) }
+        }
+        act main -> i32 {
+            val big = 5'i128 << 100'i32
+            val a = 7'i64
+            val b = 11'i64
+            val h = lambda { *x: i128 -> x + big + (a as i128) + (b as i128) }
+            print((h(1'i128) >> 100'i32) to i64)
+            val g = make(0, 3'i64, big)
+            print(g())
+            print(a + b)
+            return 0
+        }
+    """
+
+    @Test
+    fun ia32CaptureLayoutViaQemu() {
+        // 捕获布局回归(32 位):栈闭包块的字段按 4 字节指针排列(此前 drop 字段写到块外,
+        // 同帧调用即段错误或踩坏相邻栈槽);env 是 8 字节槽栅格——Result 逐字段落槽
+        // (4 字节指针各占一槽)、128 位捕获占 2 槽。
+        assumeTrue(LlvmTestSupport.qemuFor(Arch.Ia32) != null, "需要 qemu-i386 用户态模拟")
+        val out = LlvmTestSupport.crossRun(captureLayoutCase, ia32)
+        assumeTrue(out != null, "需要 qemu-i386 用户态模拟")
+        assertEquals("5\n16\n18\n", out)
+    }
+
+    @Test
+    fun ia32EnvSlotAccessStaysWithinPointerAlignment() {
+        // lm_calloc 在 32 位只保证 4 字节对齐:env 槽上超过指针宽度的访问显式降对齐。
+        val ir = ir(captureLayoutCase, ia32)
+        assertTrue(
+            Regex("""store i128 %\S+, ptr %cap\d*, align 4""").containsMatchIn(ir),
+            "128 位捕获写入 env 应按 align 4:\n$ir",
+        )
+        assertTrue(
+            Regex("""load i128, ptr %env\.slot\d*, align 4""").containsMatchIn(ir),
+            "128 位捕获从 env 读取应按 align 4:\n$ir",
+        )
+    }
+
     @Test
     fun ia32SyscallAllocatorViaQemu() {
         // i386 系统调用面:int 0x80 五寄存器形态 + old_mmap 单指针形态。
@@ -407,6 +468,52 @@ class CrossArchTest : LumosTest() {
         assumeTrue(out != null, "需要 qemu-system-arm 与 arm-none-eabi-gcc")
         val text = out ?: return
         assertTrue("25\n100001\n" in text, "堆与闭包输出:\n$text")
+    }
+
+    @Test
+    fun thumbv7mCaptureLayoutViaQemuSystem() {
+        // 裸机 32 位:同帧调用的栈闭包(128 位 + i64 捕获)与带 Result 载荷的堆闭包。
+        // 不做 128 位运行期移位(避免拖入 compiler-rt),不打印 f64。
+        val out = LlvmTestSupport.bareMetalRun(
+            """
+            variant E { bad(string) }
+            act f(k: i32) -> string or E {
+                if k == 0 { fail E.bad("boom") }
+                return "ok"
+            }
+            fun elen(e: E) -> i32 {
+                return match e {
+                    E.bad(s) => len(s)
+                }
+            }
+            fun probe(r: Result[string, E]) -> i32 {
+                return match r {
+                    Result.ok(b) => len(b)
+                    Result.err(e) => elen(e)
+                }
+            }
+            act make(k: i32, n: i64, big: i128) -> fun() -> i64 {
+                val r = (f(k) as Result)
+                val s = "tail"
+                return lambda { -> ((probe(r) + len(s)) as i64) + n + (big to i64) }
+            }
+            act main -> i32 {
+                val big = 100000'i128
+                val a = 7'i64
+                val b = 11'i64
+                val h = lambda { *x: i128 -> (x + big + (a as i128) + (b as i128)) to i64 }
+                print(h(1'i128))
+                val g = make(0, 3'i64, big)
+                print(g())
+                print(a + b)
+                return 0
+            }
+            """.trimIndent(),
+            thumbv7m,
+        )
+        assumeTrue(out != null, "需要 qemu-system-arm 与 arm-none-eabi-gcc")
+        val text = out ?: return
+        assertTrue("100019\n100011\n18\n" in text, "捕获布局输出:\n$text")
     }
 
     // ---- env 轴(登记表 + 入口通道) ----

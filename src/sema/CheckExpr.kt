@@ -1863,7 +1863,7 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     expr.inferredColor = ctx.color
     expr.inferredFunType = funTy
     expr.captures.clear()
-    expr.captures.addAll(ctx.captures.values)
+    expr.captures.addAll(ctx.captureOrder)
     expr.itUsed = implicitItSym != null && implicitItSym in implicitItUsed
     expr.returnTarget = ctx.expr.returnTarget ?: currentFun
     expr.hasNonLocalExit = ctx.hasReturn || ctx.hasFail

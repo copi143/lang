@@ -1,6 +1,7 @@
 package lumos.core.passes
 
 import lumos.ast.BindKind
+import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.sema.isObjType
 
@@ -35,8 +36,8 @@ import lumos.sema.isObjType
  * - 块尾非 Unit 表达式语句是块值（转移出块），不走语句级丢弃豁免。
  *
  * 候选（构造侧）：Val 绑定（var 可重绑——重绑走指针槽的 store/release）、
- * 全标量捕获（对象捕获的 rc/drop 语义复杂）、无非局部退出（自身与嵌套
- * lambda——env 的 nl/转发槽布局不进栈闭包 v1）。
+ * 全标量捕获（对象捕获与 Result 捕获都带 rc/drop 语义）、无非局部退出
+ * （自身与嵌套 lambda——env 的 nl/转发槽布局不进栈闭包 v1）。
  *
  * 判定按名字键（转名边与使用点归属）；名字键的精确性前提是闭包名在
  * 函数内唯一——被遮蔽（同名 bind/形参）即无法归属，该函数整体不栈化
@@ -139,6 +140,9 @@ class StackifyLambda(private val program: CoreProgram) {
         // 自身与嵌套 lambda 的非局部退出(env 的 nl/转发槽布局不进栈闭包 v1)——
         // 含跨 lambda 的 break/continue(forwardLoops 的循环控制帧指针槽)。
         if (lam.hasNonLocalExit || lam.forwardLoops.isNotEmpty()) return false
+        // Result 捕获让 env 持有载荷引用(构造点按 tag retain、drop 释放),而栈闭包
+        // 没有 drop 函数——走堆闭包。
+        if (lam.captures.any { it.type is SemaType.Or }) return false
         var nestedNl = false
         object : CoreWalk() {
             override fun walkExpr(expr: CoreExpr) {

@@ -1017,6 +1017,7 @@ class Check(
             if (scopeIndex < ctx.baseScopeDepth && ctx.captures.values.none { it.symbol === sym }) {
                 val cap = Capture(sym.name, sym.type, false, sym, span)
                 ctx.captures[sym] = cap
+                ctx.captureOrder += cap
                 capturesOf.getOrPut(sym) { mutableListOf() }.add(cap)
             }
         }
@@ -1662,7 +1663,10 @@ internal class LambdaCtx(
     var retType: SemaType? = null,
     var hasReturn: Boolean = false,
     var hasFail: Boolean = false,
+    /** 捕获登记表（身份键；只作查重——迭代序取决于身份哈希，同一 JVM 内每次编译都可能不同，不能当布局用）。 */
     val captures: MutableMap<Symbol, Capture> = IdentityHashMap(),
+    /** 捕获的登记序（首个使用点在前）——闭包 env 的槽位按此排布，必须确定。 */
+    val captureOrder: MutableList<Capture> = mutableListOf(),
 )
 
 /** 参数读写追踪(别名/逃逸分析的现场)。 */

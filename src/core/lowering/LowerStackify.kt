@@ -99,27 +99,40 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
                 retType,
             ))))
             // env 块:标量捕获直存栈上的 env 槽(捕获源 load;无 retain——
-            // 源与 lambda 同帧,标量无 rc;每槽 8 字节栅格,与 LowEnvLoad 的
-            // 读法对称)。
+            // 源与 lambda 同帧,标量无 rc)。与堆闭包同一布局(EnvCaptureLayout):
+            // 8 字节槽栅格,逐单元写入,与 LowEnvLoad 的读法对称。此前 env 块的
+            // 类型是「捕获类型组成的结构体」、却按「捕获序号 × 结构体大小」寻址——
+            // 第二个捕获起写到块外,lambda 体按 槽号 × 8 读到的不是它。
+            val layout = EnvCaptureLayout.of(lam.captures.map { ctx.lowTypeOf(it.type) }, 0)
             val envBlock = builder.alloca(
-                LowType.Struct("env\$stk", lam.captures.map { ctx.lowTypeOf(it.type) }), "env.stk"
+                LowType.Struct("env\$stk", List(layout.slots) { LowI64 }), "env.stk"
             )
+            // opaque 基址 + 字节索引:按 env 槽的字节偏移寻址(带 pointee 的基址会按
+            // 元素大小缩放索引)。
+            val envOpaque = builder.temp(LowType.Ptr(null))
+            builder.emit(LowCast(envOpaque, envBlock, LowType.Ptr(null), LowCastKind.BitCast))
             lam.captures.forEachIndexed { ci, cap ->
                 val ty = ctx.lowTypeOf(cap.type)
                 // 捕获的槽按**外层**绑定身份取(SlotResolve 解析目标)。
                 val srcSlot = slots[cap.slotId ?: error("CoreToLow: 捕获 ${cap.name} 未解析外层绑定")]
                     ?: error("CoreToLow: 未知捕获源 ${cap.name}")
-                val v = builder.temp(ty)
-                builder.emit(LowLoad(v, srcSlot, ty))
-                val capAddr = builder.temp(LowType.Ptr(ty))
-                builder.emit(
-                    LowGep(capAddr, envBlock, listOf(LowConstInt(ci.toLong(), LowI32)), byteIndexed = true)
-                )
-                builder.emit(LowStore(capAddr, v))
+                emitCaptureCells(srcSlot, ty, layout.cells(ci)) { v, cellTy, cellSlot ->
+                    val capAddr = builder.temp(LowType.Ptr(cellTy))
+                    builder.emit(
+                        LowGep(
+                            capAddr, envOpaque,
+                            listOf(LowConstInt((cellSlot * 8).toLong(), LowI32)),
+                            byteIndexed = true,
+                        )
+                    )
+                    builder.emit(LowStore(capAddr, v, align = ctx.envCellAlign(cellTy)))
+                }
             }
-            // env/drop 字段(payload+8/+16;标量捕获无 drop,写 null)。
-            builder.emit(LowStore(objFieldSlot(block, 8), envBlock))
-            builder.emit(LowStore(objFieldSlot(block, 16), LowConstNull(LowType.Ptr(null))))
+            // env/drop 字段紧随 fn、按指针宽度排列(与 rt 的 struct Closure 同布局)。
+            // 32 位目标是 +4/+8(块共 28 字节)——按 8 字节写会把 drop 写到块外,踩坏
+            // 相邻的栈槽。标量捕获无 drop,写 null。
+            builder.emit(LowStore(objFieldSlot(block, ctx.ptrBytes), envBlock))
+            builder.emit(LowStore(objFieldSlot(block, 2 * ctx.ptrBytes), LowConstNull(LowType.Ptr(null))))
             // 登记用 opaque 句柄(与堆闭包同型 Ptr(null);同地址——间接调用
             // 侧的 rt_closure_fn/env 读字段原样工作)。
             val opaque = builder.temp(LowType.Ptr(null))

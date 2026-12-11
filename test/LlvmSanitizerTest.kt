@@ -737,4 +737,49 @@ class LlvmSanitizerTest {
             "6\n8\n".repeat(199) + "200\n",
         )
     }
+
+    @Test
+    fun closureCaptureLayoutCleanup() {
+        runs(
+            """
+            variant E { bad(string) }
+            act f(k: i32) -> string or E {
+                if k == 0 { fail E.bad("boom") }
+                return "ok"
+            }
+            fun elen(e: E) -> i32 {
+                return match e {
+                    E.bad(s) => len(s)
+                }
+            }
+            fun probe(r: Result[string, E]) -> i32 {
+                return match r {
+                    Result.ok(b) => len(b)
+                    Result.err(e) => elen(e)
+                }
+            }
+            act make(k: i32, n: i64, big: i128) -> fun() -> i64 {
+                val r = (f(k) as Result)
+                val s = "tail"
+                val g = lambda { -> ((probe(r) + len(s)) as i64) + n + ((big >> 64'i32) to i64) }
+                return g
+            }
+            act main() -> i32 {
+                var i = 0
+                var acc = 0'i64
+                while i < 200 {
+                    val k = i
+                    val big = (k as i128) << 64'i32
+                    val g = make(k - k / 2 * 2, 7'i64, big)
+                    acc = acc + g()
+                    i = i + 1
+                }
+                print(acc)
+                return 0
+            }
+            """.trimIndent(),
+            // 每轮 g() = probe(偶数轮 4 / 奇数轮 2) + 4 + 7 + k。
+            "22700\n",
+        )
+    }
 }
