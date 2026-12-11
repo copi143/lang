@@ -136,12 +136,13 @@ class StackifyLambda(private val program: CoreProgram) {
     /** 候选(构造侧):全标量捕获 + 自身与嵌套 lambda 均无非局部退出。 */
     private fun isCandidate(lam: CoreLambdaExpr): Boolean {
         if (lam.captures.any { it.type.isObjType || it.type is lumos.ast.SemaType.FfiStruct }) return false
-        // 自身与嵌套 lambda 的非局部退出(env 的 nl/转发槽布局不进栈闭包 v1)。
-        if (lam.hasNonLocalExit) return false
+        // 自身与嵌套 lambda 的非局部退出(env 的 nl/转发槽布局不进栈闭包 v1)——
+        // 含跨 lambda 的 break/continue(forwardLoops 的循环控制帧指针槽)。
+        if (lam.hasNonLocalExit || lam.forwardLoops.isNotEmpty()) return false
         var nestedNl = false
         object : CoreWalk() {
             override fun walkExpr(expr: CoreExpr) {
-                if (expr is CoreLambdaExpr && expr.hasNonLocalExit) nestedNl = true
+                if (expr is CoreLambdaExpr && (expr.hasNonLocalExit || expr.forwardLoops.isNotEmpty())) nestedNl = true
                 super.walkExpr(expr)
             }
         }.walkBlock(lam.body)

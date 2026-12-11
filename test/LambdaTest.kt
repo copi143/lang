@@ -377,8 +377,214 @@ class LambdaTest : LumosTest() {
     }""" expect "2\n-1\n"
 
     @Test
-    fun storedLambdaWithNonLocalReturnRejected() {
-        val d = this run "act main -> i32 { val f = lambda { *x: i32 -> return x }; return 0 }" compileDiagnostic "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
+    // 局部 val 的 lambda 只要在绑定所在帧被直接调用,目标帧必然存活:非局部 return 合法。
+    fun localValLambdaWithNonLocalReturnCanBeCalled() {
+        this run """
+        act pick() -> i32 {
+            val f = lambda { *x: i32 -> return x }
+            f(41)
+            return 0
+        }
+        act main -> i32 {
+            print(pick())
+            return 0
+        }
+        """ expect "41\n"
+    }
+
+    @Test
+    fun localValLambdaWithNonLocalReturnRejectedWhenPassedAway() {
+        val d = this run """
+        act keep(cb: act(act(i32) -> unit) -> unit, f: act(i32) -> unit) { cb(f) }
+        act just(f: act(i32) -> unit) { f(0) }
+        act main -> i32 {
+            val f = lambda { *x: i32 -> return x }
+            keep(just, f)
+            return 0
+        }
+        """ compileDiagnostic "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数，或绑定到只被直接调用的局部 val"
+        assertEquals(Category.Unimplemented, d.category)
+        this run """
+        act keep(cb: act(act(i32) -> unit) -> unit, f: act(i32) -> unit) { cb(f) }
+        act just(f: act(i32) -> unit) { f(0) }
+        act main -> i32 {
+            val f = lambda { *x: i32 -> return x }
+            keep(just, f)
+            return 0
+        }
+        """ compile "绑定到局部 val f 的 lambda 带非局部 return/fail：这个名字只能被直接调用"
+    }
+
+    // ========== 局部 val 的位置纪律(只被直接调用) ==========
+
+    @Test
+    // 绑定到局部 val 的 lambda 可在绑定所在帧直接调用,也可在同样不会逃逸的嵌套 lambda 里调用。
+    fun localValLambdaMayJumpOutOfEnclosingLoop() {
+        this run """
+        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act main -> i32 {
+            var i = 0
+            while i < 3 {
+                i = i + 1
+                val stop = lambda { *x: i32 -> if x == 0 { break } }
+                each(#[1, 0, 2]) { *x ->
+                    print(x)
+                    stop(x)
+                }
+                print(100 + i)
+            }
+            return 0
+        }
+        """ expect "1\n0\n"
+    }
+
+    @Test
+    // 两个局部 val 串成链:go 在同帧直接调用,stop 只在 go 的 lambda 里直接调用——逐层判定。
+    fun localValLambdaChainMayJump() {
+        this run """
+        act main -> i32 {
+            var i = 0
+            while i < 3 {
+                i = i + 1
+                val stop = lambda { *x: i32 ->
+                    print(x)
+                    if x == 0 { break }
+                }
+                val go = lambda { -> stop(0) }
+                go()
+                print(100 + i)
+            }
+            return 0
+        }
+        """ expect "0\n"
+    }
+
+    @Test
+    // 目标循环在更外层的 lambda 体里时,那个外层 lambda 自己可以逃逸(循环帧随它存活)。
+    fun storedLambdaLoopCallbackMayJump() {
+        this run """
+        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act keep(cb: act(act() -> unit) -> unit, g: act() -> unit) { cb(g) }
+        act run0(g: act() -> unit) { g() }
+        act main -> i32 {
+            keep(run0) { ->
+                for k in 0..2 {
+                    val kk = k
+                    each(#[9, 0, 7]) { *x ->
+                        if x == 0 && kk == 1 { break }
+                        print(x)
+                    }
+                    print(100 + kk)
+                }
+                print(99)
+            }
+            return 0
+        }
+        """ expect "9\n0\n7\n100\n9\n99\n" // k = 0 不跳(9 0 7 100),k = 1 的 x = 0 跳出 for,处理器继续到 99
+    }
+
+    @Test
+    // run { } 是内联块(与外层同帧):不构成 lambda 链层,里面的回调仍可非局部 return。
+    fun runBlockIsTransparentForPositionCheck() {
+        this run """
+        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act pick() -> i32 {
+            print(1)
+            run {
+                each(#[2, 0]) { *x ->
+                    if x == 0 { return 5 }
+                    print(x)
+                }
+            }
+            return 0
+        }
+        act main -> i32 {
+            print(pick())
+            return 0
+        }
+        """ expect "1\n2\n5\n"
+    }
+
+    @Test
+    // 名字被传走:lambda 可能在目标循环结束后被调用——拒绝,并点名那处使用。
+    fun localValJumpLambdaRejectedWhenPassedAway() {
+        val src = """
+        act keep(cb: act(act(i32) -> unit) -> unit, f: act(i32) -> unit) { cb(f) }
+        act just(f: act(i32) -> unit) { f(0) }
+        act main -> i32 {
+            var i = 0
+            while i < 2 {
+                i = i + 1
+                val stop = lambda { *x: i32 -> if x == 0 { break } }
+                keep(just, stop)
+            }
+            return 0
+        }"""
+        val d = this run src compileDiagnostic "带跨 lambda break/continue 的 lambda 只能直接传给不会保存该回调的具名函数，或绑定到只被直接调用的局部 val"
+        assertEquals(Category.Unimplemented, d.category)
+        this run src compile "绑定到局部 val stop 的 lambda 带跨 lambda break/continue：这个名字只能被直接调用"
+    }
+
+    @Test
+    // 绑定到 var 不算安全位置:变量可被改写,不满足「只被直接调用」。
+    fun varBoundJumpLambdaRejected() {
+        this run """
+        act main -> i32 {
+            var i = 0
+            while i < 2 {
+                i = i + 1
+                var f: act(i32) -> unit = lambda { *x: i32 -> if x == 0 { break } }
+                f(0)
+            }
+            return 0
+        }
+        """ compile "带跨 lambda break/continue 的 lambda 只能直接传给不会保存该回调的具名函数，或绑定到只被直接调用的局部 val"
+    }
+
+    @Test
+    fun localValJumpLambdaRejectedWhenAliased() {
+        this run """
+        act main -> i32 {
+            var i = 0
+            while i < 2 {
+                i = i + 1
+                val stop = lambda { *x: i32 -> if x == 0 { break } }
+                val alias = stop
+                alias(0)
+            }
+            return 0
+        }
+        """ compile "绑定到局部 val stop 的 lambda 带跨 lambda break/continue：这个名字只能被直接调用"
+    }
+
+    @Test
+    // 直接调用发生在一个会逃逸的嵌套 lambda 里:那次调用可能在目标循环结束后才发生。
+    fun localValJumpLambdaRejectedWhenCalledInsideEscapingLambda() {
+        this run """
+        act keep(cb: act(act() -> unit) -> unit, g: act() -> unit) { cb(g) }
+        act run0(g: act() -> unit) { g() }
+        act main -> i32 {
+            var i = 0
+            while i < 2 {
+                i = i + 1
+                val stop = lambda { *x: i32 -> if x == 0 { break } }
+                keep(run0) { -> stop(0) }
+            }
+            return 0
+        }
+        """ compile "绑定到局部 val stop 的 lambda 带跨 lambda break/continue：这个名字只能被直接调用"
+    }
+
+    @Test
+    // 逃逸扫描:形参经返回值离开函数,同样算保存了回调。
+    fun callbackReturnedByCalleeRejected() {
+        val d = this run """
+        fun leak(g: act() -> unit) -> act() -> unit { return g }
+        act main -> i32 {
+            val g = leak { -> return 1 }
+            return 0
+        }
+        """ compileDiagnostic "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
         assertEquals(Category.Unimplemented, d.category)
     }
 

@@ -401,6 +401,19 @@ internal fun CoreToLow.FunctionLowering.lowerWhile(stmt: CoreWhileStmt) {
     // continue 指向 step（for 的递增）或 cond。
     val contLabel = stepLabel ?: condLabel
 
+    // 被跨 lambda 的 break/continue 指向的循环:进入前分配控制帧 {pending, kind} 并清零
+    // (消费点同样清零,各轮入口恒为 0)。局部的 break/continue 不用它——仍是结构化跳转。
+    val loopId = stmt.loopId
+    val targeted = loopId != null && loopId in ctx.nlInfo.loopTargets
+    var ctl: LowTemp? = null
+    if (targeted) {
+        val slot = builder.alloca(loopCtlType(), "loop.ctl")
+        val pendingPtr = builder.temp(LowType.Ptr(LowI32))
+        builder.emit(LowGep(pendingPtr, slot, listOf(ctx.zeroI32)))
+        builder.emit(LowStore(pendingPtr, ctx.zeroI32))
+        ctl = slot
+    }
+
     builder.terminate(LowBr(condLabel, emptyList()))
     builder.position(condLabel)
     val cond = lowerExpr(stmt.cond)
@@ -409,7 +422,13 @@ internal fun CoreToLow.FunctionLowering.lowerWhile(stmt: CoreWhileStmt) {
     builder.terminate(LowCondBr(cond.value, bodyLabel, emptyList(), endLabel, emptyList()))
 
     builder.position(bodyLabel)
-    val frame = LoopFrame(stmt.label, endLabel, contLabel, ownedScopes.size)
+    val frame = LoopFrame(
+        stmt.label, endLabel, contLabel, ownedScopes.size,
+        // 跨 lambda 的 break 同样让出口块可达(恒真条件也不按静态死路收尾)。
+        hasBreak = targeted && loopId in ctx.nlInfo.loopBreakTargets,
+        id = loopId,
+        ctl = ctl,
+    )
     loopEnds.addLast(frame)
     lowerBlock(stmt.body)
     loopEnds.removeLast()

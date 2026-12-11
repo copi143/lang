@@ -311,7 +311,11 @@ Check 点名迁移（删除 `name =>`，直接用 `e`）。
 安全性依据只有一条：**内联结构就地调用、就地消亡，目标帧必然活着**（透明合法）；
 **函数体是动态边界**（置空必要）。灰色地带是值 lambda 行：使用了透明目标
 （return/break/continue）的 lambda **不得逃逸**（就地调用或接收方承诺内联）——
-这与 var 按引用捕获同属逃逸分析，共享同一未来机制（搁置项）。
+**已落地**：位置纪律 + 逃逸扫描（三种透明目标共用同一套检查——lambda 直接传给不保存
+回调的具名函数，或绑定到只被直接调用的局部 `val`；细则见 [lambda.md](lambda.md)
+「非局部 return 的合法性前提」与「跨 lambda 的 break/continue」）。表头三列现已全部
+按表实现：lambda 对 `break`/`continue` 透明（词法上最近的循环，隔任意层 lambda），
+具名函数体是唯一的硬边界。值 lambda 的 var 按引用捕获仍属搁置项。
 隐式绑定按绑定结构分配：调用位 lambda = `it`，`or` lambda = `e`，内联块无。
 标签（`break@name`/`leave@name`）恒指具名帧，不受隐式目标栈影响。
 
@@ -347,7 +351,7 @@ lambda 意图且期望函数类型提供参数时 `it` 按隐式绑定容错入�
 
 | 态 | 判定 | 语义 | 值位点名措辞 |
 |---|---|---|---|
-| `VoidUnit` | 条件可假，或体有可到达 break | 循环会正常结束——位置产 Unit 的禁用版 | "循环是语句：只执行，不产出可使用的值" |
+| `VoidUnit` | 条件可假，或体有可到达 break（含体里 lambda 内跨 lambda 指向本循环的 break） | 循环会正常结束——位置产 Unit 的禁用版 | "循环是语句：只执行，不产出可使用的值" |
 | `VoidNever` | 条件恒真（字面量/预导入常量 `true`）且体无可到达 break | 循环永不完成（never 语义） | **不点名**——位置不可达，按 never 语义被分支统一/expect 吸收 |
 
 两态的任何值位使用（绑定/运算/实参/print 等）都经 `expr()` 主分派；
@@ -570,8 +574,8 @@ print(each(xs) { *x ->
 - **or 模式** `A | B | C` 任一命中即中,分支不得绑定变量或载荷(绑定存在性无法在各分支间对齐,点名拒绝);
 - 覆盖性检查:Result 须覆盖 ok+err,bool 须覆盖 true+false(或 `_` 兜底)。
 - 循环可带标签：`name@for ...` / `name@while ...`；
-- `break` / `continue` 无标签作用最内层循环，`break@name` / `continue@name` 跳到最近的同名外层循环（不可跨越 lambda 边界）。
-- 嵌套出现同名标签直接报错。
+- `break` / `continue` 无标签作用最内层循环，`break@name` / `continue@name` 跳到最近的同名外层循环。目标是**词法上**最近的循环——lambda 不是边界，回调里的 `break`/`continue` 可以穿出任意层 lambda 回到外层循环；具名函数是硬边界（具名函数体内没有词法外围循环时点名「只能用在循环里」）。跨 lambda 的跳转要求回调不逃逸（同非局部 `return` 的位置纪律，见 [lambda.md](lambda.md)）。
+- 嵌套出现同名标签直接报错；标签作用域同样跨 lambda（lambda 里的循环不能与 lambda 之外的循环同名）。
 - `continue` 在 `for` 里跳到本轮步进（递增语句），不会跳过递增。
 - lambda 也可带标签：`name@{ -> ... }`。
 - `leave@name` 指定要退出的 lambda（标签即目标，可从内层 lambda 退出外层 lambda）；

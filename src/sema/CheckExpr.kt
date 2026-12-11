@@ -1444,27 +1444,19 @@ internal fun Check.catchExpr(expr: CatchExpr, expected: SemaType? = null): SemaT
 /** while 单形态(语句位经 ExprStmt 特判调用——Void 被丢弃不点名;值位
  *  经 expr() 主分派,Void 门控点名「循环是语句」)。 */
 /**
- * 循环的发散性判定:条件恒真且体无可到达 break → VoidNever(永不完成);
- * 否则 VoidUnit(会结束,产 Unit 的禁用版)。内层循环的 break 绑定内层,
- * 不递归其体。恒真只认字面量/预导入常量的 true(保守——条件含变量时
- * 按可结束处理)。
+ * 循环的发散性判定:条件恒真且没有 break 指向本循环 → VoidNever(永不完成);
+ * 否则 VoidUnit(会结束,产 Unit 的禁用版)。内层循环的 break 绑定内层;
+ * 跨 lambda 的 break(体里的尾随 lambda 内)经 Check 的目标解析同样计入
+ * ([LoopCtx.breakTargeted])。恒真只认字面量/预导入常量的 true(保守——
+ * 条件含变量时按可结束处理);for 的 start 不是 bool 条件,恒按可结束处理。
  */
-private fun Check.loopDivergence(cond: StandardExpr, body: Block): SemaType {
+private fun Check.loopDivergence(cond: StandardExpr, loop: LoopCtx): SemaType {
     val alwaysTrue = when (val c = unwrapGroup(cond)) {
         is BoolLit -> c.value
         is NameExpr -> lumos.builtin.BuiltinValues.symbols[c.name]?.let { (it.value as? BoolLit)?.value } == true
         else -> false
     }
-    return if (alwaysTrue && !containsBreakStmt(body)) SemaType.VoidNever else SemaType.VoidUnit
-}
-
-private fun containsBreakStmt(block: Block): Boolean = block.stmts.any { st ->
-    when (val e = (st as? ExprStmt)?.expr) {
-        is BreakExpr -> true
-        is IfExpr -> containsBreakStmt(e.thenBlock) || (e.elseBlock?.let { containsBreakStmt(it) } ?: false)
-        is BlockExpr -> containsBreakStmt(e.block)
-        else -> false
-    }
+    return if (alwaysTrue && !loop.breakTargeted) SemaType.VoidNever else SemaType.VoidUnit
 }
 
 /**
@@ -1543,35 +1535,65 @@ internal fun Check.leaveExpr(expr: LeaveExpr): SemaType {
     return SemaType.VoidNever
 }
 
-/** break / continue 的标签检查：无标签要求处于循环内，有标签要求能解析到外层循环。 */
-internal fun Check.checkJump(span: Span, keyword: String, label: String?) {
+/**
+ * break / continue 的目标解析:无标签取词法上最近的循环,有标签取最近的同名循环。
+ * 循环表跨 lambda 可见——lambda 不是跳转边界,具名函数才是(进 lambda 时不清表)。
+ * 解析不到返回 null(已点名)。
+ */
+internal fun Check.checkJump(span: Span, keyword: String, label: String?): LoopCtx? {
     if (label == null) {
-        if (loopDepth == 0) diagnostics.error(Category.Syntax, span, "$keyword 只能用在循环里")
-        return
+        if (loopCtxs.isEmpty()) {
+            diagnostics.error(Category.Syntax, span, "$keyword 只能用在循环里")
+            return null
+        }
+        return loopCtxs.last()
     }
-    if (label !in loopLabels) {
+    val target = loopCtxs.lastOrNull { it.label == label }
+    if (target == null) {
         diagnostics.error(Category.Syntax, span, "找不到可跳转的循环标签 $label（$keyword）")
     }
+    return target
+}
+
+/**
+ * 跨 lambda 的循环跳转:目标循环之后(不含)进入的 lambda 都要把该循环的控制帧指针
+ * 经 env 逐层转发——这些 lambda 必须被同步调用(目标循环须存活,位置纪律在
+ * [validateNonLocalReturns])。返回是否跨 lambda;局部的仍是结构化跳转。
+ */
+internal fun Check.markLoopCrossing(target: LoopCtx): Boolean {
+    val crosses = lambdaCtxs.size > target.ownerLambdaDepth
+    if (crosses) {
+        for (i in target.ownerLambdaDepth until lambdaCtxs.size) lambdaCtxs[i].expr.forwardLoops += target.id
+    }
+    return crosses
 }
 
 internal fun Check.breakExpr(expr: BreakExpr): SemaType {
-    checkJump(expr.span, "break", expr.label)
+    checkJump(expr.span, "break", expr.label)?.let { target ->
+        target.breakTargeted = true
+        expr.targetLoopId = target.id
+        expr.crossesLambda = markLoopCrossing(target)
+    }
     expr.type = SemaType.VoidNever
     return SemaType.VoidNever
 }
 
 internal fun Check.continueExpr(expr: ContinueExpr): SemaType {
-    checkJump(expr.span, "continue", expr.label)
+    checkJump(expr.span, "continue", expr.label)?.let { target ->
+        expr.targetLoopId = target.id
+        expr.crossesLambda = markLoopCrossing(target)
+    }
     expr.type = SemaType.VoidNever
     return SemaType.VoidNever
 }
 
 internal fun Check.whileExpr(expr: WhileExpr): SemaType {
     expect(expr.cond.span, SemaType.Bool, expr(expr.cond))
-    enterLoop(expr.span, expr.label)
+    val loop = enterLoop(expr.span, expr.label)
+    expr.loopId = loop.id
     block(expr.body)
     exitLoop()
-    return loopDivergence(expr.cond, expr.body)
+    return loopDivergence(expr.cond, loop)
 }
 
 /** for 单形态(语句位/值位同上)。 */
@@ -1589,11 +1611,12 @@ internal fun Check.forExpr(expr: ForExpr): SemaType {
     }
     push()
     define(LocalSymbol(expr.name, elemTy, BindKind.Var), expr.span)
-    enterLoop(expr.span, expr.label)
+    val loop = enterLoop(expr.span, expr.label)
+    expr.loopId = loop.id
     block(expr.body)
     exitLoop()
     pop()
-    return loopDivergence(expr.start, expr.body)
+    return loopDivergence(expr.start, loop)
 }
 
 internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {    expect(expr.cond.span, SemaType.Bool, expr(expr.cond))
@@ -1752,8 +1775,9 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
         diagnostics.warning(Category.Syntax, it.span, "lambda 不参与自动失败传播,@noautofail 无效果")
     }
     // 能力继承:lambda 默认持有外层函数的授予;自身可再加 @rawmem/@syscall(并集)。
-    // 语境窗口:语境字段入 FunCtx 快照、结构栈(lambdaCtxs/循环标签/作用域)
-    // finally 恢复——原为顺序恢复,异常路径整段泄漏(与 checkGenericFun 同款)。
+    // 语境窗口:语境字段入 FunCtx 快照、结构栈(lambdaCtxs/作用域)finally 恢复
+    // ——原为顺序恢复,异常路径整段泄漏(与 checkGenericFun 同款)。循环栈不属于
+    //  窗口:它跨 lambda 延续(体内 enterLoop/exitLoop 成对)。
     val saved = saveCtx()
     if (expr.annotations.any { it.name == "rawmem" }) activeRawmem = true
     if (expr.annotations.any { it.name == "syscall" }) activeSyscall = true
@@ -1763,10 +1787,9 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     }
     val ctx = LambdaCtx(expr, scopes.size, parent, expr.label)
     lambdaCtxs.addLast(ctx)
-    val savedLoopDepth = loopDepth
-    val savedLoopLabels = loopLabels.toList()
-    loopDepth = 0
-    loopLabels.clear()
+    // 循环栈不清空:lambda 不是循环跳转的边界——体内的 break/continue 指向词法上最近的
+    // 循环(哪怕循环在 lambda 外),跨 lambda 的经控制帧通道(CheckExpr.markLoopCrossing)。
+    expr.forwardLoops.clear()
 
     push()
     // 隐式参数绑定 it:空参数表 lambda 从期望函数类型取得参数——元数 1 时
@@ -1829,9 +1852,6 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     } finally {
         exitBodyVarScope(savedVarBinds)
         pop()
-        loopDepth = savedLoopDepth
-        loopLabels.clear()
-        loopLabels.addAll(savedLoopLabels)
         lambdaCtxs.removeLast()
         restoreCtx(saved)
     }

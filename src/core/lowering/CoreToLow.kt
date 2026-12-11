@@ -213,6 +213,14 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         /** 被 `leave@outer` 指向的 lambda 帧（跨 lambda 退出的目标）。 */
         val lambdaTargets = mutableSetOf<Int>()
 
+        /** 被跨 lambda 的 break/continue 指向的循环帧 id:循环所在帧分配控制帧 LoopCtl,
+         *  本帧内的调用点接力检查消费它(跳到循环出口/步进)。转发槽由 Check 标注的
+         *  CoreLambdaExpr.forwardLoops 决定,不在此推导。 */
+        val loopTargets = mutableSetOf<Int>()
+
+        /** 其中有 break 指向的循环:出口块可达(恒真条件也不按静态死路收尾)。 */
+        val loopBreakTargets = mutableSetOf<Int>()
+
         /** 需要 env 槽转发「目标 lambda 退出帧指针」的 lambda。 */
         val lambdaNeedsSlot = mutableSetOf<Int>()
 
@@ -242,6 +250,11 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
                     if (lambdaStack.lastOrNull() != t.frameId && targetSetStack.isNotEmpty()) {
                         targetSetStack.last().add(t.frameId)
                     }
+                }
+                if (t is CoreFrame.Loop) {
+                    any = true
+                    loopTargets += t.loopId
+                    if (stmt.effect == ExitEffect.Break) loopBreakTargets += t.loopId
                 }
             }
             super.walkStmt(stmt)
@@ -1041,6 +1054,14 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
 
         internal var lambdaNl: LowValue? = null
 
+        /**
+         * 4. 跨 lambda 的 break/continue:循环所在帧(具名函数或外层 lambda)为被指向的
+         *    循环分配控制帧 [LoopFrame.ctl]({pending, kind},见 lowerWhile);[lambdaLoopPtrs]
+         *    是从 env 转发槽读来的、指向更外层循环控制帧的指针列表(下标即
+         *    CoreLambdaExpr.forwardLoops 的下标,经 nlPtrFor(CoreFrame.Loop) 分派)。
+         */
+        internal val lambdaLoopPtrs = mutableListOf<LowValue>()
+
         internal var currentLambdaNl: LowTemp? = null
 
         internal var currentLambdaNlType: LowType.Struct? = null
@@ -1313,7 +1334,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
             builder.position(builder.newLabel("entry"))
             val env = LowParamRef(0, LowType.Ptr(null))
             loadExitFrameRefs(lam, env)
-            val capBase = (if (lam.hasNl) 1 else 0) + lam.lambdaNlTypes.size
+            val capBase = (if (lam.hasNl) 1 else 0) + lam.lambdaNlTypes.size + lam.loopCtlTypes.size
             snapshotCaptures(lam, env, capBase)
             lam.expr.params.forEachIndexed { i, (pname, pty) ->
                 val ty = lowTypeOf(pty)
@@ -1352,6 +1373,15 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
                 val nl = builder.temp(nlTy)
                 builder.emit(LowEnvLoad(nl, env, (if (lam.hasNl) 1 else 0) + i, nlTy))
                 lambdaTargetNls += nl
+            }
+            // 转发的循环控制帧指针(排在上两组之后):体内跨 lambda 的 break/continue 经它写目标循环。
+            lam.loopCtlTypes.forEachIndexed { i, ty0 ->
+                val ptrTy = LowType.Ptr(ty0)
+                val ptr = builder.temp(ptrTy)
+                builder.emit(
+                    LowEnvLoad(ptr, env, (if (lam.hasNl) 1 else 0) + lam.lambdaNlTypes.size + i, ptrTy),
+                )
+                lambdaLoopPtrs += ptr
             }
             if (lam.expr.frameId in ctx.nlInfo.lambdaTargets) {
                 val ty = nlRetType(lam.retType)
@@ -1670,6 +1700,11 @@ internal class LoopFrame(
     val depth: Int,
     /** 下降期间是否有 break 跳到本循环的出口块(出口可达性的依据,见 lowerWhile)。 */
     var hasBreak: Boolean = false,
+    /** 循环帧 id(跨 lambda 的 break/continue 的目标键;见 CoreWhileStmt.loopId)。 */
+    val id: Int? = null,
+    /** 控制帧 {pending, kind} 的栈槽:仅被跨 lambda 的跳转指向的循环分配(NlScan.loopTargets)。
+     *  内层 lambda 写入,本帧内调用点的接力检查消费(propagationCheck)。 */
+    var ctl: LowTemp? = null,
 )
 
 /** var 参数的回写计划：本地槽、调用方槽地址与提交策略。 */
@@ -1696,4 +1731,7 @@ internal class LambdaCtx(
     val nlType: LowType.Struct? = null,
     /** 跨 lambda leave：env 槽存「目标 lambda 退出帧」指针（每个转发目标一槽，有序）。 */
     val lambdaNlTypes: List<LowType.Struct> = emptyList(),
+    /** 跨 lambda 的 break/continue：env 槽存「目标循环控制帧」指针(每个转发目标一槽,
+     *  下标即 CoreLambdaExpr.forwardLoops 的下标;排在上两组槽之后)。 */
+    val loopCtlTypes: List<LowType.Struct> = emptyList(),
 )

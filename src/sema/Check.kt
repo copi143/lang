@@ -204,10 +204,15 @@ class Check(
 
     /** 当前 fun 是否经 @noautofail 禁用自动失败传播(仅 fun 有意义,放置校验在 checkFun)。 */
     internal var currentNoAutoFail = false
-    internal var loopDepth = 0
 
-    /** 当前函数/lambda 内处于作用域的循环标签（与 loopDepth 同层，未命名循环为 null）。 */
-    internal val loopLabels = ArrayDeque<String?>()
+    /** 词法上处于作用域的循环栈(未命名循环的 label 为 null):break/continue 的目标解析依据。
+     *  lambda 不是循环跳转的边界——栈跨 lambda 可见,lambda 里的 break/continue 指向词法上
+     *  最近的循环(具名函数才是硬边界),跨 lambda 时经控制帧通道(见 [LoopCtx] /
+     *  LambdaExpr.forwardLoops)。 */
+    internal val loopCtxs = ArrayDeque<LoopCtx>()
+
+    /** 下一个循环帧 id([LoopCtx.id] 的分配器;本 Check 实例内唯一)。 */
+    internal var nextLoopId = 0
     internal val unusedResults = IdentityHashMap<Symbol, Span>()
 
     /** lambda 隐式参数绑定 it 的符号登记与被使用集合(按实例身份;
@@ -1632,6 +1637,18 @@ internal class FunCtx(
     internal val constDecl: ConstDecl?,
     internal val linkedConstIndexCtx: Boolean,
     internal val genericParams: Set<String>,
+)
+
+/** 处于作用域的循环:break/continue 的目标。 */
+internal class LoopCtx(
+    val label: String?,
+    /** 循环帧 id(Check 分配,单个 Check 实例内唯一;预导入与用户程序可能撞号,
+     *  Desugar 按函数体重新映射为程序内唯一后带到 CoreWhileStmt.loopId)。 */
+    val id: Int,
+    /** 进入循环时的 lambda 嵌套深度:跳转点的深度大于它即跨 lambda(需控制帧通道)。 */
+    val ownerLambdaDepth: Int,
+    /** 是否有 break 指向本循环(含跨 lambda 的):恒真条件 + 无 break 才是永不完成。 */
+    var breakTargeted: Boolean = false,
 )
 
 /** lambda 检查上下文(leave/return 的目标与退出类型合并现场)。 */

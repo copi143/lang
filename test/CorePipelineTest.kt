@@ -457,4 +457,45 @@ class CorePipelineTest {
             assertEquals("core-anf-atomic", error.invariant)
         }
     }
+
+    @Test
+    fun verifierTracksLoopFramesLexically() {
+        // 跨 lambda 的 break/continue 以循环帧为目标:验证器按词法循环栈判定归属。
+        val core = Compiler().lowerToCore(
+            """
+            act apply(f: act() -> unit) -> unit { f() }
+            act main -> i32 {
+                var i = 0
+                while i < 1 {
+                    apply { -> break }
+                    i = i + 1
+                }
+                return 0
+            }
+            """.trimIndent(),
+        )
+        val main = core.functions.single { it.name == "main" }
+        val loop = main.body.stmts.filterIsInstance<CoreWhileStmt>().single()
+        val loopId = requireNotNull(loop.loopId)
+
+        // 循环确实词法包住 lambda 里的跳转:原样通过。
+        CoreVerifier(core).verify(CoreForm.Monomorphic, "ok")
+
+        fun withTrailingJump(target: CoreFrame): CoreProgram {
+            val jump = CoreExitStmt(target = target, effect = ExitEffect.Break, value = null, span = loop.span)
+            val body = CoreBlock(main.body.stmts.dropLast(1) + jump + main.body.stmts.last(), main.body.span)
+            return core.copy(functions = core.functions.map { if (it === main) main.copy(body = body) else it })
+        }
+
+        fun verify(program: CoreProgram, stage: String): InternalCompilerError = assertFailsWith {
+            CorePassRunner(
+                listOf(CorePassStep(stage, CoreForm.Monomorphic, CoreForm.Monomorphic) { program }),
+            ).lower(core)
+        }
+
+        // 同一循环帧、但跳转落在循环之外:词法归属不成立。
+        assertEquals("core-frame-lexical-owner", verify(withTrailingJump(CoreFrame.Loop(loopId)), "jump outside loop").invariant)
+        // 程序里不存在的循环帧。
+        assertEquals("core-resolved-frame", verify(withTrailingJump(CoreFrame.Loop(loopId + 1000)), "unknown loop").invariant)
+    }
 }

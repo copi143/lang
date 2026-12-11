@@ -51,7 +51,7 @@ class LowerFor(program: CoreProgram) : CoreRewrite(program) {
             // 步进放进 step：`continue` 跳到 step 后仍会递增，语义正确。
             val body = CoreBlock(rewriteBlock(stmt.body).stmts, span)
             val step = CoreBlock(listOf(inc), span)
-            val loop = CoreWhileStmt(cond, body, span, step = step, label = stmt.label)
+            val loop = CoreWhileStmt(cond, body, span, step = step, label = stmt.label, loopId = stmt.loopId)
             return CoreScopeStmt(CoreBlock(listOf(bindLo, bindHi, bindI, loop), span), span)
         }
 
@@ -87,7 +87,7 @@ class LowerFor(program: CoreProgram) : CoreRewrite(program) {
         val body = CoreBlock(listOf(bindElem) + rewriteBlock(stmt.body).stmts, span)
         val step = CoreBlock(listOf(inc), span)
         val cond = CoreBinaryExpr(BinOp.Lt, name(idx, i32), name(n, i32), SemaType.Bool, span)
-        val loop = CoreWhileStmt(cond, body, span, step = step, label = stmt.label)
+        val loop = CoreWhileStmt(cond, body, span, step = step, label = stmt.label, loopId = stmt.loopId)
         return CoreScopeStmt(CoreBlock(listOf(bindXs, bindN, bindIdx, bindElemVar, loop), span), span)
     }
 }

@@ -202,6 +202,16 @@ class CoreVerifier(private val program: CoreProgram) {
             program.functions.forEach { walker.walkBlock(it.body) }
         }
 
+        // 循环帧:全部 CoreWhileStmt 的 loopId(跨 lambda 的 break/continue 目标须在其中)。
+        val loopFrames = mutableSetOf<Int>()
+        object : CoreWalk() {
+            override fun walkStmt(stmt: CoreStmt) {
+                if (stmt is CoreWhileStmt) stmt.loopId?.let { loopFrames += it }
+                if (stmt is CoreForStmt) stmt.loopId?.let { loopFrames += it }
+                super.walkStmt(stmt)
+            }
+        }.also { walker -> program.functions.forEach { walker.walkBlock(it.body) } }
+
         for (fn in program.functions) {
             // 栈化标记的契约(P1a):已标记的 stackSlot 绑定必须是 Stackify
             // 判定集的成员(判定器是逃逸白名单的单一事实源;后续 pass 若引入
@@ -261,7 +271,7 @@ class CoreVerifier(private val program: CoreProgram) {
                     super.walkExpr(expr)
                 }
             }.walkBlock(fn.body)
-            val collector = Collector(form, stage, functionFrames, lambdaFrames, fn.frameId)
+            val collector = Collector(form, stage, functionFrames, lambdaFrames, loopFrames, fn.frameId)
             collector.walkBlock(fn.body)
             collector.checkFunctionTypes(fn)
             if (CoreProperty.Analyzed in form.requiredProperties) {
@@ -338,11 +348,14 @@ class CoreVerifier(private val program: CoreProgram) {
         private val stage: String,
         private val functionFrames: Set<Int>,
         private val lambdaFrames: Set<Int>,
+        private val loopFrames: Set<Int>,
         private val currentFunctionFrameId: Int,
     ) : CoreWalk() {
         val assigns = identitySet<CoreAssignStmt>()
         val calls = identitySet<CoreCallExpr>()
         private val lexicalLambdaFrames = ArrayDeque<Int>()
+        /** 词法上处于作用域的循环帧(Check 给循环分配的 loopId)。 */
+        private val lexicalLoopFrames = ArrayDeque<Int>()
 
         fun checkFunctionTypes(fn: CoreFunction) {
             val projectedParams = fn.sourceParams.filterNot { it.type is SemaType.Mark }
@@ -369,7 +382,13 @@ class CoreVerifier(private val program: CoreProgram) {
         override fun walkStmt(stmt: CoreStmt) {
             when (stmt) {
                 is CoreAssignStmt -> assigns += stmt
-                is CoreForStmt -> rejectFeature(CoreFeature.For, stmt, "CoreForStmt", form, stage)
+                // LowerFor 之前 for 仍是独立节点:循环帧 id 已就位,同样入词法循环栈
+                // (体内任意层 lambda 的跨 lambda 跳转都算词法包住)。
+                is CoreForStmt -> {
+                    rejectFeature(CoreFeature.For, stmt, "CoreForStmt", form, stage)
+                    walkLexicalLoop(stmt.loopId, stmt)
+                    return
+                }
                 is CoreMultiBranch -> {
                     for (branch in stmt.branches) {
                         // 发散类型(never/VoidNever)的条件合法:expect 位 ⊥ 与任何期望
@@ -400,13 +419,17 @@ class CoreVerifier(private val program: CoreProgram) {
                     }
                 }
 
-                is CoreWhileStmt -> failIf(
-                    stmt.cond.type != SemaType.Bool && !isDivergingType(stmt.cond.type),
-                    stage,
-                    "core-while-condition-bool",
-                    stmt.cond.span,
-                    "while 条件类型为 ${stmt.cond.type}，应为 bool",
-                )
+                is CoreWhileStmt -> {
+                    failIf(
+                        stmt.cond.type != SemaType.Bool && !isDivergingType(stmt.cond.type),
+                        stage,
+                        "core-while-condition-bool",
+                        stmt.cond.span,
+                        "while 条件类型为 ${stmt.cond.type}，应为 bool",
+                    )
+                    walkLexicalLoop(stmt.loopId, stmt)
+                    return
+                }
 
                 is CoreExitStmt -> checkFrame(stmt.target, stmt.span)
                 else -> Unit
@@ -515,20 +538,38 @@ class CoreVerifier(private val program: CoreProgram) {
             }
         }
 
+        /** 在词法循环栈上登记循环帧 id 后走循环子树(体内任意层 lambda 的跳转都算词法包住)。 */
+        private fun walkLexicalLoop(loopId: Int?, stmt: CoreStmt) {
+            if (loopId == null) {
+                super.walkStmt(stmt)
+                return
+            }
+            lexicalLoopFrames.addLast(loopId)
+            try {
+                super.walkStmt(stmt)
+            } finally {
+                lexicalLoopFrames.removeLast()
+            }
+        }
+
         private fun checkFrame(target: CoreFrame, span: Span) {
             val frameId = when (target) {
                 is CoreFrame.Function -> target.frameId
                 is CoreFrame.Lambda -> target.frameId
+                is CoreFrame.Loop -> target.loopId
             }
             val known = when (target) {
                 is CoreFrame.Function -> frameId in functionFrames
                 is CoreFrame.Lambda -> frameId in lambdaFrames
+                is CoreFrame.Loop -> frameId in loopFrames
             }
             failIf(!known, stage, "core-resolved-frame", span, "退出目标帧 $frameId 不存在")
 
             val lexicallyOwned = when (target) {
                 is CoreFrame.Function -> frameId == currentFunctionFrameId
                 is CoreFrame.Lambda -> frameId in lexicalLambdaFrames
+                // 循环帧:目标循环须词法包住退出点(跨任意层 lambda 向上,不越具名函数)。
+                is CoreFrame.Loop -> frameId in lexicalLoopFrames
             }
             failIf(
                 !lexicallyOwned,

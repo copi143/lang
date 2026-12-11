@@ -340,6 +340,8 @@ class Monomorphize(
         private fun mapFrame(frame: CoreFrame): CoreFrame = when (frame) {
             is CoreFrame.Function -> CoreFrame.Function(mapFunctionFrame(frame.frameId))
             is CoreFrame.Lambda -> CoreFrame.Lambda(newLambdaFrame(frame.frameId))
+            // 循环帧 id 是程序级的键,随循环节点原样拷贝(实例体整体复制,跳转与目标循环一同复制)。
+            is CoreFrame.Loop -> frame
         }
 
         fun subst(t: SemaType?): SemaType? = t?.let { substituteVars(it, typeMap) }
@@ -351,7 +353,7 @@ class Monomorphize(
             is CoreAssignStmt -> CoreAssignStmt(lvalue(s.target), expr(s.value), s.span)
             is CoreExprStmt -> CoreExprStmt(expr(s.expr), s.span)
             is CoreScopeStmt -> CoreScopeStmt(block(s.block), s.span)
-            is CoreWhileStmt -> CoreWhileStmt(expr(s.cond), block(s.body), s.span, s.step?.let(::block), s.label)
+            is CoreWhileStmt -> CoreWhileStmt(expr(s.cond), block(s.body), s.span, s.step?.let(::block), s.label, s.loopId)
             is CoreExitStmt -> CoreExitStmt(
                 mapFrame(s.target),
                 s.effect,
@@ -581,6 +583,9 @@ class Monomorphize(
                     e.hasNonLocalExit,
                     e.inlinePolicy,
                     e.label,
+                    // 跨 lambda 的 break/continue:循环帧 id 原样带过(整体构造会丢字段
+                    // ——与 copy 不同,新增字段须在此同步)。
+                    e.forwardLoops,
                 )
             }
 

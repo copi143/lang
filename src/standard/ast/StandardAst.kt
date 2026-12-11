@@ -72,7 +72,10 @@ data class BindStmt(
     val names: List<Pattern>? = null,
     /** Check 回填:解构目标的合成元组 struct 名。 */
     var tupleOf: String? = null,
-) : Stmt
+) : Stmt {
+    /** Check 回填:普通绑定(非解构)的符号——非局部退出的本地逃逸扫描按身份找使用点。 */
+    var symbol: LocalSymbol? = null
+}
 
 /** 赋值;[op] 非空为复合赋值(Check 就地展开为读-改-写后置空)。 */
 data class AssignStmt(
@@ -92,7 +95,10 @@ data class WhileExpr(
     val body: Block,
     val label: String? = null,
     override val span: Span,
-) : StandardExpr()
+) : StandardExpr() {
+    /** Check 回填:循环帧 id——跨 lambda 的 break/continue 据此定位目标(局部的仍按标签/结构定位)。 */
+    var loopId: Int = -1
+}
 
 data class ForExpr(
     val name: String,
@@ -101,7 +107,10 @@ data class ForExpr(
     val body: Block,
     val label: String? = null,
     override val span: Span,
-) : StandardExpr()
+) : StandardExpr() {
+    /** Check 回填:同 [WhileExpr.loopId]。 */
+    var loopId: Int = -1
+}
 
 /** 跳转表达式(return/leave/break/continue):产出 VoidNever(永不产出值)。
  *  合法位置 = 块尾表达式与独立语句(ExprStmt 包装,经 blockValue/CheckStmt
@@ -121,9 +130,18 @@ data class LeaveExpr(
     val label: String? = null,
 ) : StandardExpr()
 
-data class BreakExpr(val label: String?, override val span: Span) : StandardExpr()
+data class BreakExpr(val label: String?, override val span: Span) : StandardExpr() {
+    /** Check 回填:目标循环帧 id;跨 lambda 边界时下降为带 CoreFrame.Loop 目标的退出语句
+     *  (局部的仍是结构化跳转 CoreBreakStmt)。 */
+    var targetLoopId: Int = -1
+    var crossesLambda: Boolean = false
+}
 
-data class ContinueExpr(val label: String?, override val span: Span) : StandardExpr()
+data class ContinueExpr(val label: String?, override val span: Span) : StandardExpr() {
+    /** Check 回填:同 [BreakExpr.targetLoopId] / [BreakExpr.crossesLambda]。 */
+    var targetLoopId: Int = -1
+    var crossesLambda: Boolean = false
+}
 
 /** `with pin x { ... }`：x 在块内冻结，禁止 mut 赋值/移动/释放/传给 mut 函数/返回。
    `&x.field` 产生 `[U]`，仅在 pin 块内有效，不可逃逸。 */
@@ -369,6 +387,9 @@ data class LambdaExpr(
     var implicitParamTypes: List<SemaType>? = null,
     /** `it` 在体内被引用过(Desugar 据此决定是否为元数 ≥2 合成元组绑定)。 */
     var itUsed: Boolean = false,
+    /** lambda 子树内有跨 lambda 的 break/continue:需要经 env 转发的目标循环帧 id
+     *  (有序,插入序即 env 槽位序)。非空的 lambda 自身不得逃逸(目标循环须存活)。 */
+    val forwardLoops: MutableSet<Int> = linkedSetOf(),
     /** 显式 -> 哨兵存在(冗余箭头 lint:params 为空且 hasArrow 时点名)。 */
     val hasArrow: Boolean = false,
 ) : StandardExpr() {

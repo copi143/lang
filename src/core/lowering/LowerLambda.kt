@@ -33,6 +33,13 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
                 ?: error("CoreToLow: 跨 lambda 退出的目标帧不可达（目标 $t）")
             ptr to nlTypeForTarget(CoreFrame.Lambda(t))
         }
+    // 跨 lambda 的 break/continue:env 为每个转发的目标循环留一槽,指针同样经外层 env
+    // 传递(或取本帧活动循环的控制帧)。
+    val loopCtlValues: List<Pair<LowValue, LowType.Struct>> = expr.forwardLoops.map { id ->
+        val ptr = nlPtrFor(CoreFrame.Loop(id))
+            ?: error("CoreToLow: 跨 lambda 循环跳转的目标循环控制帧不可达(循环 $id)")
+        ptr to loopCtlType()
+    }
     // ForceInline 目前只是已记录的策略：真正的 InlineLambda pass 未实现，
     // Check 已对 `@inline` 发出警告，这里按普通闭包下降（不报错）。
     val name = "lambda.${ctx.lambdaCounter++}"
@@ -44,6 +51,7 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
         hasNl = nlValue != null,
         nlType = nlType,
         lambdaNlTypes = lambdaNlValues.map { it.second },
+        loopCtlTypes = loopCtlValues.map { it.second },
     )
     val body = newLambdaLowering(null, sigs, lamCtx).runLambda()
     ctx.extraFns += body
@@ -54,6 +62,9 @@ internal fun CoreToLow.FunctionLowering.lowerLambdaCreate(expr: CoreLambdaExpr):
         stores += LowCaptureStore(nlValue, LowType.Ptr(nlType), Ownership.Borrowed)
     }
     lambdaNlValues.forEach { (v, t) ->
+        stores += LowCaptureStore(v, LowType.Ptr(t), Ownership.Borrowed)
+    }
+    loopCtlValues.forEach { (v, t) ->
         stores += LowCaptureStore(v, LowType.Ptr(t), Ownership.Borrowed)
     }
     stores.addAll(expr.captures.map { cap ->
@@ -100,7 +111,7 @@ internal fun CoreToLow.FunctionLowering.runDrop(): LowFunction {
     val params = listOf(LowParam("env", LowType.Ptr(null), Ownership.Borrowed))
     builder.position(builder.newLabel("entry"))
     val env = LowParamRef(0, LowType.Ptr(null))
-    val capBase = (if (lam.hasNl) 1 else 0) + lam.lambdaNlTypes.size
+    val capBase = (if (lam.hasNl) 1 else 0) + lam.lambdaNlTypes.size + lam.loopCtlTypes.size
     lam.expr.captures.forEachIndexed { i, cap ->
         if (isObj(cap.type)) {
             val ty = ctx.lowTypeOf(cap.type)

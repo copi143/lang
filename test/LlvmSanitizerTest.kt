@@ -700,4 +700,41 @@ class LlvmSanitizerTest {
         val out = process.inputStream.readBytes().decodeToString()
         check(process.waitFor() == 0) { "${cmd.joinToString(" ")} failed:\n$out" }
     }
+
+    @Test
+    fun nonLocalLoopJumpCleanup() {
+        runs(
+            """
+            struct Box {s: string}
+            fun mk(s: string) -> Box { return Box#{ s: s } }
+            act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+            act mid(f: act(i32) -> unit) -> unit {
+                val m = mk("mid")
+                each(#[1, 0, 2]) { *x ->
+                    val t = mk("inner")
+                    f(x)
+                    print(len(t.s) + len(m.s))
+                }
+            }
+            act main -> i32 {
+                var i = 0
+                while i < 200 {
+                    i = i + 1
+                    val ii = i
+                    val b = mk("iter")
+                    mid { *x ->
+                        val c = mk("cb")
+                        if x == 0 { continue }
+                        if ii == 200 { break }
+                        print(len(b.s) + len(c.s))
+                    }
+                }
+                print(i)
+                return 0
+            }
+            """.trimIndent(),
+            // i = 1..199:x = 1 打印 6 后回 mid 打印 8;x = 0 的 continue 丢弃 t/m/b/c。i = 200 的 x = 1 直接 break。
+            "6\n8\n".repeat(199) + "200\n",
+        )
+    }
 }

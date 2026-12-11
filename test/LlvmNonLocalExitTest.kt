@@ -146,4 +146,73 @@ class LlvmNonLocalExitTest {
         """.trimIndent()
         assertEquals("11\n", runLlvm(src))
     }
+
+    @Test
+    fun loopJumpDiscardsUnfinishedIntermediateVarWriteback() {
+        // 在 main 的循环里创建的回调经 mid 调用,其中的 break 展开 mid（与非局部 return
+        // 同纪律）：mid 没有正常返回,它的 var 参数修改不提交。
+        val src = """
+            act mid(rw n: i32, f: act(i32) -> unit) -> unit {
+                n = n + 10
+                f(0)
+                n = n + 100
+            }
+            act main -> i32 {
+                var i = 0
+                while i < 2 {
+                    i = i + 1
+                    mid(i) { *x -> if x == 0 { break } }
+                }
+                print(i)
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("1\n", runLlvm(src))
+    }
+
+    @Test
+    fun loopJumpContinueDiscardsUnfinishedIntermediateVarWriteback() {
+        val src = """
+            act mid(rw n: i32, f: act(i32) -> unit) -> unit {
+                n = n + 10
+                f(0)
+                n = n + 100
+            }
+            act main -> i32 {
+                var i = 0
+                while i < 2 {
+                    i = i + 1
+                    mid(i) { *x -> if x == 0 { continue } }
+                }
+                print(i)
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("2\n", runLlvm(src))
+    }
+
+    @Test
+    fun loopJumpReleasesOwnedValuesAlongTheWay() {
+        // 跳转路径上：lambda 帧里的 t、each 的 for 变量、循环体内的 b 各释放一次。
+        val src = """
+            struct Box {s: string}
+            fun mk(s: string) -> Box { return Box#{ s: s } }
+            act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+            act main -> i32 {
+                var i = 0
+                while i < 50 {
+                    i = i + 1
+                    val b = mk("iter")
+                    each(#[1, 0]) { *x ->
+                        val t = mk("inner")
+                        if x == 0 { break }
+                        print(len(b.s) + len(t.s))
+                    }
+                }
+                print(len(mk("after").s) + i)
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("9\n6\n", runLlvm(src))
+    }
 }

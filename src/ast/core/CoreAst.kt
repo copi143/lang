@@ -268,6 +268,8 @@ data class CoreWhileStmt(
     val step: CoreBlock? = null,
     /** 循环标签；`break@label` / `continue@label` 据此定位目标循环。 */
     val label: String? = null,
+    /** 循环帧 id(跨 lambda 的 break/continue 的目标;程序内唯一,Desugar 自 WhileExpr.loopId 重编号)。 */
+    val loopId: Int? = null,
 ) : CoreStmt
 
 data class CoreForStmt(
@@ -277,6 +279,8 @@ data class CoreForStmt(
     val body: CoreBlock,
     override val span: Span,
     val label: String? = null,
+    /** 循环帧 id(程序内唯一;LowerFor 下降时带入生成的 [CoreWhileStmt.loopId])。 */
+    val loopId: Int? = null,
 ) : CoreStmt {
     /**
      * SlotResolve 分配的循环变量绑定位(LowerFor 通常已把 for 消解成 while +
@@ -289,15 +293,25 @@ data class CoreForStmt(
 sealed interface CoreFrame {
     data class Function(val frameId: Int) : CoreFrame
     data class Lambda(val frameId: Int) : CoreFrame
+
+    /** 跨 lambda 的 break/continue 的目标循环帧:[loopId] 是程序内唯一的循环帧 id
+     *  (即 [CoreWhileStmt.loopId];Desugar 按函数体重编号 Check 的循环 id 得到)。
+     *  循环所在的帧(具名函数或外层 lambda)持有控制帧,中间 lambda 经 env 转发它的指针。 */
+    data class Loop(val loopId: Int) : CoreFrame
 }
 
 enum class ExitEffect(val label: String) {
-    Success("success"), Fail("fail");
+    Success("success"), Fail("fail"),
+
+    /** 跨 lambda 的 break / continue:目标恒为 [CoreFrame.Loop],不带值。 */
+    Break("break"), Continue("continue");
 
     companion object {
         fun label(label: String): ExitEffect? = when (label) {
             "success" -> Success
             "fail" -> Fail
+            "break" -> Break
+            "continue" -> Continue
             else -> null
         }
     }
@@ -648,6 +662,10 @@ data class CoreLambdaExpr(
     val inlinePolicy: InlinePolicy = InlinePolicy.Normal,
     /** lambda 标签（`name@{ ... }`）；`leave@name` 的目标解析依据。 */
     val label: String? = null,
+    /** 跨 lambda 的 break/continue:子树里需要经本 lambda 的 env 转发的目标循环帧 id
+     *  (有序,插入序即 env 槽位序;含本 lambda 自身的跳转与非局部 return/fail 的
+     *  [hasNonLocalExit] 分属两组 env 槽)。非空则目标循环须存活——lambda 不得逃逸。 */
+    val forwardLoops: List<Int> = emptyList(),
 ) : CoreExpr() {
     /**
      * SlotResolve 分配的形参绑定身份,与 [params] 按下标一一对应(形参是

@@ -155,9 +155,11 @@ Core AST 统一记录“退出到哪个帧”，`return@label` 与跨多层退�
 sealed interface CoreFrame {
     data class Function(val frameId: Int) : CoreFrame
     data class Lambda(val frameId: Int) : CoreFrame
+    /** 跨 lambda 的 break/continue 的目标循环（loopId 即 CoreWhileStmt.loopId） */
+    data class Loop(val loopId: Int) : CoreFrame
 }
 
-enum class ExitEffect { Success, Fail }
+enum class ExitEffect { Success, Fail, Break, Continue }
 
 data class CoreExitStmt(
     val target: CoreFrame,
@@ -173,10 +175,11 @@ data class CoreExitStmt(
 - `return` -> `CoreFrame.Function(当前词法具名函数)`，`Success`
 - `fail` -> `CoreFrame.Function(当前词法具名函数)`，`Fail`
 - `return fail e` -> 在 LowerCatch 中转换为 `Fail`
+- 跨 lambda 的 `break` / `continue` -> `CoreFrame.Loop(目标循环)`，`Break` / `Continue`（值恒为空）。局部的 `break` / `continue` 不带帧目标，仍是结构化的 `CoreBreakStmt` / `CoreContinueStmt`。
 
 这样早期 pass 只处理一个 `CoreExitStmt`，无需为后期才出现的退出语句补 `error(...)` 分支。
-验证器除检查目标帧存在外，还检查其词法归属：函数帧必须属于当前具名函数，lambda 帧必须属于当前词法链中的外层 lambda。
-泛型实例化会分别重映射函数帧域与 lambda 帧域，并同步改写 `CoreLambdaExpr.exitTarget`，避免实例继续引用已删除的模板帧。
+验证器除检查目标帧存在外，还检查其词法归属：函数帧必须属于当前具名函数，lambda 帧必须属于当前词法链中的外层 lambda，循环帧必须是词法上包住退出点的循环（`CoreWhileStmt.loopId` / `CoreForStmt.loopId`，向上可以穿过任意层 lambda，不越具名函数）。
+泛型实例化会分别重映射函数帧域与 lambda 帧域，并同步改写 `CoreLambdaExpr.exitTarget`，避免实例继续引用已删除的模板帧；循环帧 id 随循环节点原样复制。
 多层退出落地时，把标签解析成 `CoreFrame` 即可，Core AST 结构保持不变。
 
 ## Core AST 中的闭包
@@ -199,6 +202,7 @@ enum class InlinePolicy { Normal, ForceInline }
 - 每个 lambda 有稳定 `frameId`；具名函数也有 `CoreFunction.frameId`。
 - `CoreLambdaExpr.captures` 是显式的 `CoreCapture` 列表，不再复用 surface 的 `Capture` / `Symbol`。
 - `CoreLambdaExpr.exitTarget` 记录最近的词法具名函数帧，供内层 lambda 逐层传递非局部退出目标。
+- `CoreLambdaExpr.forwardLoops` 列出子树里的跨 lambda `break`/`continue` 需要经本 lambda 的 env 转发的目标循环（有序；由 Check 按「目标循环之后进入的 lambda」标注）。循环所在帧持有控制帧，中间 lambda 只转发它的指针。
 - `CoreFunction.inlinePolicy` / `CoreLambdaExpr.inlinePolicy` 承载 `@inline` 来源的强制内联策略；默认 `Normal`。
 - 真正的内联（`InlineLambda`）处于未实施状态，Check 对 `@inline` 发警告，Core -> Low 按普通调用 / 闭包下降。
 

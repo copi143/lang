@@ -134,7 +134,7 @@ Core 中不再有独立的 `CoreIfStmt` 节点。
 - `f() or g()` 的结果仍是 Result：ok 分支保留左侧 Result 的完整所有权，不拆出成功载荷。
 - `fail` 从表达式下降成带目标帧的 `CoreExitStmt(Fail)`；普通 `fail e`、ANF 产生的失败临时绑定以及 `return fail e` 都会在最终 Core 中变成失败出口。
 - 最终 `Analyzed` 契约会拒绝残留的 `CoreCatchExpr` / `CoreFailExpr`。
-- `return` / `leave` / `fail` 已统一为带 `CoreFrame` 的 `CoreExitStmt`，退出目标由符号帧标识。
+- `return` / `leave` / `fail` 已统一为带 `CoreFrame` 的 `CoreExitStmt`，退出目标由符号帧标识；跨 lambda 的 `break` / `continue` 同样走 `CoreExitStmt`（目标是 `CoreFrame.Loop(loopId)`，效果 `Break` / `Continue`，循环由程序内唯一的 `CoreWhileStmt.loopId` 标识——Desugar 按函数体重编号 Check 的循环 id，预导入与用户程序各自编号也不撞号），局部的仍是 `CoreBreakStmt` / `CoreContinueStmt`。
 - `Return` / `Leave` 的区分已并入该表示；更完整的分层说明见 [编译器分层](compiler-layers.md)。
 
 `src/core/passes/CoreOwnership.kt` 承载全部三个分析（各投影的实现分别在 `CoreOwnershipLastUse.kt`、`CoreOwnershipFailOrder.kt`、`CoreOwnershipUniq.kt`）：
@@ -177,7 +177,7 @@ Surface -> ForLowered -> Anf -> IfLowered -> FlatBranches
 - 表达式、参数、返回类型和 lambda 元数据不残留 `SemaType.Error` / `SemaType.PseudoInt`；
 - `CoreMultiBranch` / `CoreWhileStmt` 的条件类型为 `bool`；
 - 源级形参滤除 mark 后与运行时形参逐项一致，调用实参投影不会漂移；
-- `CoreExitStmt` / `CoreFailExpr` 指向存在且属于当前词法作用域的函数帧或 lambda 帧；
+- `CoreExitStmt` / `CoreFailExpr` 指向存在且属于当前词法作用域的函数帧、lambda 帧或循环帧（循环须词法上包住退出点）；
 - lambda 已有推断后的函数类型，捕获项类型完整；
 - `CoreFnAnalysis` 的 `skip` / `uniqueCalls` 只引用当前函数体内的节点。
 

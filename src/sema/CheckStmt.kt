@@ -10,17 +10,17 @@ import lumos.standard.ast.*
 import lumos.shared.diag.Category
 import lumos.shared.diag.Span
 
-internal fun Check.enterLoop(span: Span, label: String?) {
-    if (label != null && label in loopLabels) {
+internal fun Check.enterLoop(span: Span, label: String?): LoopCtx {
+    if (label != null && loopCtxs.any { it.label == label }) {
         diagnostics.error(Category.Syntax, span, "标签 $label 已在当前作用域内")
     }
-    loopLabels.addLast(label)
-    loopDepth++
+    val ctx = LoopCtx(label, nextLoopId++, lambdaCtxs.size)
+    loopCtxs.addLast(ctx)
+    return ctx
 }
 
 internal fun Check.exitLoop() {
-    loopLabels.removeLast()
-    loopDepth--
+    loopCtxs.removeLast()
 }
 
 internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: SemaType? = null) {
@@ -80,6 +80,7 @@ internal fun Check.bindStmt(stmt: BindStmt) {
     expect(stmt.value.span, ty, valueTy)
     requireMarkVal(stmt.kind, ty, stmt.span)
     val symbol = LocalSymbol(stmt.name, ty, stmt.kind)
+    stmt.symbol = symbol
     define(symbol, stmt.span)
     registerVarBinding(symbol)
     // 伪类型绑定登记待物化：后续接触具体类型时回写字面量与符号。

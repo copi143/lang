@@ -310,6 +310,10 @@ class CoreEval(private val program: CoreProgram) {
                 if (stmt.effect == ExitEffect.Fail) {
                     throw abort(stmt.span, "def 求值：fail")
                 }
+                // 跨 lambda 的循环跳转(lambda 体在 def 求值中尚不可达)不得误作 return。
+                if (stmt.effect == ExitEffect.Break || stmt.effect == ExitEffect.Continue) {
+                    throw abort(stmt.span, "def 求值暂不支持跨 lambda 的 break/continue")
+                }
                 throw ReturnSignal(stmt.value?.let { evalExpr(it) } ?: CVal.U)
             }
 

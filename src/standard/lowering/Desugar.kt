@@ -46,6 +46,18 @@ class Desugar(
     private val lambdaChain = ArrayDeque<Pair<String?, CoreFrame.Lambda>>()
 
     /**
+     * 循环帧 id 的重编号。Check 的循环 id 只在单个 Check 实例内唯一——预导入与用户
+     * 程序各自由自己的实例编号，会撞号；而循环帧 id 在下降层是程序级的键（被跨 lambda
+     * 指向的循环据此分配控制帧）。循环与指向它的 break/continue 必同属一个具名函数体，
+     * 故按函数体把源级 id 映射为程序内唯一的新 id（进入每个具名函数时清空）。
+     */
+    private val loopIds = HashMap<Int, Int>()
+    private var nextLoopId = 0
+
+    /** 源级循环 id → Core 循环帧 id；负数表示 Check 未分配（不参与跨 lambda 跳转）。 */
+    private fun loopFrame(source: Int): Int? = if (source < 0) null else loopIds.getOrPut(source) { nextLoopId++ }
+
+    /**
      * lambda 内建调用(恒等通道)判定:callee 是内建 lambda 的符号引用且恰一实参。
      * Check 已收敛其实参为函数值类型;Desugar 透明展开为实参本身。
      */
@@ -85,6 +97,7 @@ class Desugar(
             )
         }
         functions += program.decls.filterIsInstance<FunDecl>().map { decl ->
+            loopIds.clear()
             val frameId = nextFrameId++
             val frame = CoreFrame.Function(frameId)
             val sourceParams = decl.params.zip(decl.semaParams ?: List(decl.params.size) { SemaType.Unit })
@@ -291,8 +304,32 @@ class Desugar(
                 ))
             }
 
-            is BreakExpr -> listOf(CoreBreakStmt(inner.span, label = inner.label))
-            is ContinueExpr -> listOf(CoreContinueStmt(inner.span, label = inner.label))
+            // 跨 lambda 的 break/continue:带循环帧目标的退出语句(控制帧通道,LowerNonLocal);
+            // 局部的仍是结构化跳转(下降层按活动循环定位)。
+            is BreakExpr -> if (inner.crossesLambda) {
+                listOf(
+                    CoreExitStmt(
+                        CoreFrame.Loop(loopFrame(inner.targetLoopId) ?: error("去糖: 跨 lambda 的 break 没有目标循环帧 id（Check 应先解析）")),
+                        ExitEffect.Break,
+                        null,
+                        inner.span,
+                    ),
+                )
+            } else {
+                listOf(CoreBreakStmt(inner.span, label = inner.label))
+            }
+            is ContinueExpr -> if (inner.crossesLambda) {
+                listOf(
+                    CoreExitStmt(
+                        CoreFrame.Loop(loopFrame(inner.targetLoopId) ?: error("去糖: 跨 lambda 的 continue 没有目标循环帧 id（Check 应先解析）")),
+                        ExitEffect.Continue,
+                        null,
+                        inner.span,
+                    ),
+                )
+            } else {
+                listOf(CoreContinueStmt(inner.span, label = inner.label))
+            }
             is IfExpr -> listOf(CoreMultiBranch(
                 listOf(
                     CoreBranch(
@@ -310,6 +347,7 @@ class Desugar(
                 block(inner.body, functionFrame, lambdaFrame),
                 inner.span,
                 label = inner.label,
+                loopId = loopFrame(inner.loopId),
             ))
 
             is ForExpr -> listOf(CoreForStmt(
@@ -319,6 +357,7 @@ class Desugar(
                 block(inner.body, functionFrame, lambdaFrame),
                 inner.span,
                 label = inner.label,
+                loopId = loopFrame(inner.loopId),
             ))
 
             else -> listOf(CoreExprStmt(expr(inner, functionFrame, lambdaFrame), stmt.span))
@@ -789,6 +828,9 @@ class Desugar(
             // 需要通过外层 lambda 环境逐层传递目标帧。
             exitTarget = functionFrame,
             hasNonLocalExit = expr.hasNonLocalExit,
+            // 跨 lambda 的 break/continue:子树里需要经本 lambda 的 env 转发的目标循环帧
+            // (同步重编号为程序内唯一)。
+            forwardLoops = expr.forwardLoops.map { loopFrame(it) ?: error("去糖: 转发的循环没有循环帧 id（Check 应先解析）") },
             inlinePolicy = if (expr.annotations.any { it.name == "inline" }) {
                 InlinePolicy.ForceInline
             } else {

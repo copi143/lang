@@ -16,7 +16,9 @@ import lumos.ast.low.*
 /**
  * 取目标帧的退出帧指针：
  * - 具名函数帧：当前函数用 `currentNl`，lambda 体内用 env 转发的 `lambdaNl`；
- * - lambda 帧：目标就是本 lambda 用 `currentLambdaNl`，否则按转发列表下标取 env 转发槽。
+ * - lambda 帧：目标就是本 lambda 用 `currentLambdaNl`，否则按转发列表下标取 env 转发槽；
+ * - 循环帧：循环在本帧内(具名函数体或本 lambda 体)用活动循环的控制帧,否则按
+ *   forwardLoops 的下标取 env 转发槽。
  */
 internal fun CoreToLow.FunctionLowering.nlPtrFor(frame: CoreFrame): LowValue? = when (frame) {
     is CoreFrame.Function ->
@@ -33,7 +35,16 @@ internal fun CoreToLow.FunctionLowering.nlPtrFor(frame: CoreFrame): LowValue? = 
                 lambdaTargetNls.getOrNull(idx)
             }
         } else null
+
+    is CoreFrame.Loop -> loopEnds.lastOrNull { it.id == frame.loopId }?.ctl
+        ?: lambdaCtx?.let { c ->
+            val idx = c.expr.forwardLoops.indexOf(frame.loopId)
+            if (idx < 0) null else lambdaLoopPtrs.getOrNull(idx)
+        }
 }
+
+/** 循环控制帧 {pending: i32, kind: i32}:kind 1 = break(跳循环出口),2 = continue(跳步进/条件)。 */
+internal fun loopCtlType(): LowType.Struct = LowType.Struct("LoopCtl", listOf(LowI32, LowI32))
 
 /** NlRet 结构：槽 0 = pending(i32)，有返回值时槽 1 = 值。 */
 internal fun CoreToLow.FunctionLowering.nlRetType(ret: LowType?): LowType.Struct = LowType.Struct(
@@ -102,6 +113,38 @@ internal fun CoreToLow.FunctionLowering.propagationCheck(
     builder.terminate(LowCondBr(cond, prop, emptyList(), cont, emptyList()))
 
     builder.position(prop)
+    // 本帧内的循环控制帧(内→外):跨 lambda 的 break/continue 落到其中之一——消费后
+    // 释放调用点临时与循环体内的 owned 绑定,跳到该循环的出口/步进;没有命中则继续
+    // 查本帧的退出帧。本帧没有带控制帧的循环时零开销(不生成这些分支)。
+    loopEnds.reversed().filter { it.ctl != null }.forEach { frame ->
+        val ctl = frame.ctl!!
+        val ownBB = builder.newLabel("nl.loop.own")
+        val passBB = builder.newLabel("nl.loop.pass")
+        val pendingPtr = builder.temp(LowType.Ptr(LowI32))
+        builder.emit(LowGep(pendingPtr, ctl, listOf(ctx.zeroI32)))
+        val own = builder.temp(LowI32)
+        builder.emit(LowLoad(own, pendingPtr, LowI32))
+        val ownCond = builder.temp(LowI1)
+        builder.emit(LowCmp(ownCond, LowCmpPred.Ne, own, ctx.zeroI32))
+        builder.terminate(LowCondBr(ownCond, ownBB, emptyList(), passBB, emptyList()))
+
+        builder.position(ownBB)
+        // 消费:清全局 pending 与本控制帧(各轮入口恒为 0);调用点的待释放临时与
+        // 循环体内(循环层之后)的 owned 绑定照 break/continue 的纪律释放。
+        builder.emit(LowStore(ctx.nlPendingGlobal, ctx.zeroI32))
+        builder.emit(LowStore(pendingPtr, ctx.zeroI32))
+        for ((v, sema) in pend + abandoned) dropOwnedTemp(LV(v, true), sema)
+        releaseScopesDownTo(frame.depth)
+        val kindPtr = builder.temp(LowType.Ptr(LowI32))
+        builder.emit(LowGep(kindPtr, ctl, listOf(ctx.oneI32)))
+        val kind = builder.temp(LowI32)
+        builder.emit(LowLoad(kind, kindPtr, LowI32))
+        val isBreak = builder.temp(LowI1)
+        builder.emit(LowCmp(isBreak, LowCmpPred.Eq, kind, ctx.oneI32))
+        builder.terminate(LowCondBr(isBreak, frame.end, emptyList(), frame.cont, emptyList()))
+
+        builder.position(passBB)
+    }
     // 本帧「自己拥有」的退出帧：具名函数帧或本 lambda 的退出帧（互斥）。
     val nl = currentNl ?: currentLambdaNl
     if (nl != null) {
@@ -181,7 +224,7 @@ internal fun CoreToLow.FunctionLowering.propagateReturn(
     builder.terminate(LowReturn(ret?.let { zeroValue(it) }))
 }
 
-/** 目标帧（具名函数 / lambda）的 NlRet 结构类型。 */
+/** 目标帧（具名函数 / lambda）的 NlRet 结构类型;循环帧是控制帧 {pending, kind}。 */
 internal fun CoreToLow.FunctionLowering.nlTypeForTarget(target: CoreFrame): LowType.Struct = when (target) {
     is CoreFrame.Function -> {
         val targetDecl = ctx.funByName.entries.firstOrNull { it.value.frameId == target.frameId }?.value
@@ -190,15 +233,33 @@ internal fun CoreToLow.FunctionLowering.nlTypeForTarget(target: CoreFrame): LowT
     }
 
     is CoreFrame.Lambda -> nlRetType(ctx.lambdaRetById[target.frameId])
+    is CoreFrame.Loop -> loopCtlType()
 }
 
 /**
- * 非局部 return / fail / 跨 lambda leave：写目标帧的 NlRet（值 + pending），
- * 置模块 pending，释放本地后按零值返回，由各调用点的传播检查接力到目标帧。
+ * 非局部 return / fail / 跨 lambda leave / 跨 lambda break|continue：写目标帧
+ * （NlRet 的值 + pending,或循环控制帧的 kind + pending），置模块 pending，释放本地后
+ * 按零值返回，由各调用点的传播检查接力到目标帧。
  */
 internal fun CoreToLow.FunctionLowering.lowerNonLocalExit(stmt: CoreExitStmt, target: CoreFrame) {
     val nl = nlPtrFor(target)
         ?: error("CoreToLow: 非局部退出的目标帧不可达")
+    if (target is CoreFrame.Loop) {
+        // 跨 lambda 的 break/continue:写目标循环控制帧 {pending ← 1, kind ← 1|2}。
+        val pendingPtr = builder.temp(LowType.Ptr(LowI32))
+        builder.emit(LowGep(pendingPtr, nl, listOf(ctx.zeroI32)))
+        val kindPtr = builder.temp(LowType.Ptr(LowI32))
+        builder.emit(LowGep(kindPtr, nl, listOf(ctx.oneI32)))
+        val kind = if (stmt.effect == ExitEffect.Break) 1 else 2
+        builder.emit(LowStore(kindPtr, LowConstInt(kind.toLong(), LowI32)))
+        builder.emit(LowStore(pendingPtr, ctx.oneI32))
+        builder.emit(LowStore(ctx.nlPendingGlobal, ctx.oneI32))
+        releaseInoutLocalRefs()
+        releaseAllOwned()
+        val ret = currentRet
+        builder.terminate(LowReturn(ret?.let { zeroValue(it) }))
+        return
+    }
     // 目标帧的返回类型（Result 打包语义与目标一致）。
     val targetRet = when (target) {
         is CoreFrame.Function -> {

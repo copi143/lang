@@ -93,4 +93,35 @@ class FastModeTest : LumosTest() {
         val full = LlvmTestSupport.runWithExitCode(src, lumos.shared.target.Target.host(), mode = CompilerMode.Full)
         assertEquals(full, fast, "动态分派面在 fast 下产物行为一致")
     }
+
+    @Test
+    fun fastKeepsNonLocalLoopJumpBehavior() {
+        // 跨 lambda 的 break/continue 经循环控制帧接力:两模式产物行为一致。
+        val src = """
+            act dead() -> i32 { return 7 }
+            act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+            act main -> i32 {
+                var i = 0
+                while i < 3 {
+                    i = i + 1
+                    val ii = i
+                    each(#[1, 0]) { *x ->
+                        if x == 0 { continue }
+                        print(ii * 10 + x)
+                    }
+                }
+                outer@while true {
+                    each(#[5, 0]) { *x ->
+                        if x == 0 { break@outer }
+                        print(x)
+                    }
+                }
+                return 0
+            }
+        """
+        val fast = LlvmTestSupport.runWithExitCode(src, lumos.shared.target.Target.host(), mode = CompilerMode.Fast)
+        val full = LlvmTestSupport.runWithExitCode(src, lumos.shared.target.Target.host(), mode = CompilerMode.Full)
+        assertEquals(full, fast, "跨 lambda 循环跳转在 fast 下产物行为一致")
+        assertEquals("11\n21\n31\n5\n" to 0, fast)
+    }
 }

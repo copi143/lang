@@ -89,6 +89,12 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   帧指针；lambda 内 `return` / `fail` 打包写 NlRet、置 pending、按零值返回；每个调用
   点后检查——本帧命中则按 ok/err 提交或回滚 inout 并返回真实结果，否则归还引用、
   释放本地、按零值上抛。
+- **跨 lambda 的 break/continue** 复用同一通道：被指向的循环在入口分配控制帧
+  `{pending, kind}`（入口块栈槽），指针经各层 lambda 的 env 转发；lambda 内的跳转写
+  控制帧、置 pending、按零值返回。调用点的接力检查先查本帧活动循环的控制帧（由内
+  向外），命中则清标记、释放调用点临时与循环体内的 owned 绑定，跳到循环出口（break）
+  或步进/条件（continue）；未命中再按上面的流程查退出帧。局部 `break`/`continue`
+  仍是结构化跳转；没有被跨 lambda 指向的循环不分配控制帧，调用点也不生成这些分支。
 - **按位/移位**：`&`/`|`/`^`/`~` 直译 LowBinOp（`~` 在 Desugar 展开为 `xor` 全 1 掩码——有符号类型取 `-1`、无符号类型取 `2^w-1`，零专属节点；循环移位走 `FShl`/`FShr`）；移位量恒
   i32，下降时按左操作数宽度 Trunc/ZExt/SExt 适配（LLVM 要求移位量与操作数同宽），`>>` 按符号性
   选 AShr/LShr。
@@ -519,6 +525,7 @@ data class CoreLambdaExpr(
     val captures: List<CoreCapture>,
     val exitTarget: CoreFrame.Function?,
     val hasNonLocalExit: Boolean,
+    val forwardLoops: List<Int>,   // 跨 lambda 的 break/continue 要转发的目标循环
     val inlinePolicy: InlinePolicy,
     ...
 )
@@ -534,6 +541,8 @@ data class CoreLambdaExpr(
    ```text
    LambdaEnv_7 {
      nl: ptr?,        // 有非局部退出时才有
+     loop_ctl: ptr?,  // 跨 lambda 的 break/continue 要转发的目标循环控制帧（每个目标一槽，
+                      // 与 leave 的转发槽同组：排在 nl 之后、捕获之前）
      cap_n: i32,
      cap_s: ptr,
      ...
@@ -543,7 +552,8 @@ data class CoreLambdaExpr(
    - `ClosureCreate` 分配环境并 retain 捕获对象；
    - `CallIndirect` 或 `ClosureCall` 传环境调用。
 
-`exitTarget` 和 `hasNonLocalExit` 决定是否在环境中放入 `nl` 字段，以及非局部退出时写哪个目标帧。
+`exitTarget` 和 `hasNonLocalExit` 决定是否在环境中放入 `nl` 字段，以及非局部退出时写哪个目标帧；
+`forwardLoops` 决定要转发哪些目标循环的控制帧指针（槽序即列表下标）。
 
 ## `CoreExitStmt` 的下降
 
@@ -567,6 +577,10 @@ CoreExitStmt(target: CoreFrame, effect: ExitEffect, value)
 - 目标是当前 lambda：
   - `Success` -> 返回当前 lambda 的返回值；
   - `Fail` -> 目前不合法。
+- 目标是循环帧（跨 lambda 的 `break` / `continue`）：
+  - 写目标循环控制帧的 `pending` / `kind`（1 = break，2 = continue）；
+  - 置模块 pending，`RETURN` 当前 lambda 的零值；
+  - 调用点检查 pending：本帧有活动循环的控制帧命中则释放并跳到循环出口/步进，否则沿调用链继续传播。
 
 ### 强制内联 / 跨 lambda 返回
 

@@ -401,7 +401,9 @@ class CompileFuzzGen(seed: Long) {
 
     private inner class BodyCtx(val fn: FnInfo) {
         val scopes = ArrayDeque<MutableList<VarInfo>>()
-        /** 循环标签栈("" = 无标签);lambda 内另起一套。 */
+        /** 循环标签栈("" = 无标签)。lambda 不是循环跳转的边界:可非局部跳转的 lambda
+         *  沿用外层循环(体内的 break/continue 可以穿出去);不可非局部跳转的 lambda
+         *  (存储的/非直接实参)内另起一套。 */
         val loops = ArrayList<String>()
         val lambdas = ArrayList<LambdaCtx>()
         /** 生成 rw 实参所在调用的其余实参时,被写回的绑定不可引用(读写重叠拒绝)。 */
@@ -1532,7 +1534,9 @@ class CompileFuzzGen(seed: Long) {
         val nonLocal = trailing && c.runBlocks == 0 && (!c.inLambda() || c.curLambda().nonLocal)
         exprBlock(c) {
             val savedLoops = ArrayList(c.loops)
-            c.loops.clear()
+            // 可非局部跳转的 lambda 对循环跳转透明(与 return/fail 受同一位置纪律约束);
+            // 外层循环保持可见,体内即可生成跨 lambda 的 break/continue。
+            if (!nonLocal) c.loops.clear()
             c.lambdas.addLast(LambdaCtx(trailing, ft.ret, pure, nonLocal))
             c.push()
             binds.forEach { (n, t) -> c.declare(n, t, writable = false, capturable = true) }

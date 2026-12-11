@@ -37,7 +37,7 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
         is CoreForStmt -> {
             val (startPre, start) = atomic(stmt.start)
             val (endPre, end) = stmt.end?.let(::atomic) ?: (emptyList<CoreStmt>() to null)
-            startPre + endPre + CoreForStmt(stmt.name, start, end, rewriteBlock(stmt.body), stmt.span, stmt.label)
+            startPre + endPre + CoreForStmt(stmt.name, start, end, rewriteBlock(stmt.body), stmt.span, stmt.label, stmt.loopId)
         }
 
         is CoreExitStmt -> {
