@@ -292,6 +292,25 @@ data class MarkDecl(
     val visibility: Visibility = Visibility.Package,
 ) :  Decl
 
+/**
+ * 静态成员常量：`val A.a = 1` / `val B.b = 2`。owner 是已声明的 struct 或 mark 名，
+ * name 是成员名，type 可省略（由 Check 按初值推导）。相当于在该类型上
+ * 附加一个静态字段（伴生对象成员）。
+ */
+data class StaticValDecl(
+    val owner: String,
+    override val name: String,
+    val type: TypeAst?,
+    val value: Expr,
+    override val span: Span,
+    /** 可见性:pub 公开、prv 文件私有,未写 = 包内可见。 */
+    val visibility: Visibility = Visibility.Package,
+    val modifiers: List<Modifier> = emptyList(),
+    val isFfi: Boolean = false,
+    /** Check 回填的静态成员类型;Desugar 生成 def 函数时使用。 */
+    var semaType: SemaType? = null,
+) : SharedDecl
+
 /** ffi vararg 尾位形态:无 / 同型 `...: T` / 裸 `...`(C 默认实参提升白域)。 */
 sealed interface VariadicSpec {
     object None : VariadicSpec

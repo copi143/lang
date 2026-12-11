@@ -60,6 +60,7 @@ STRUCT: 'struct';
 VARIANT: 'variant';
 ENUM: 'enum';
 MARK: 'mark';
+IMPL: 'impl';
 
 // 块终结符
 RETURN: 'return'; // 退出具名函数

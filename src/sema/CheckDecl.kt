@@ -340,6 +340,31 @@ internal fun Check.registerDecls(program: Program) {
                     marks[decl.name] = MarkSymbol(decl.name)
                 }
 
+                is StaticValDecl -> {
+                    val structSym = structs[decl.owner]
+                    val markSym = marks[decl.owner]
+                    when {
+                        structSym == null && markSym == null ->
+                            diagnostics.error(Category.Name, decl.span, "未知的类型 ${decl.owner}")
+                        structSym != null && structSym.fields.any { it.name == decl.name } ->
+                            diagnostics.error(Category.Name, decl.span, "重复的成员 ${decl.owner}.${decl.name}")
+                        markSym != null && markSym.fields.any { it.name == decl.name } ->
+                            diagnostics.error(Category.Name, decl.span, "重复的成员 ${decl.owner}.${decl.name}")
+                        else -> {
+                            val fieldTy = decl.type?.let { resolveType(it) } ?: SemaType.Error
+                            if (identityType(fieldTy)) {
+                                diagnostics.error(Category.Name, decl.span,
+                                    "静态成员是编译期常量,身份类型($fieldTy)是运行时对象")
+                            }
+                            val field = FieldDecl(decl.name, decl.type ?: NamedType("", span = decl.span), decl.span).also {
+                                it.sema = fieldTy
+                            }
+                            structSym?.let { it.fields = it.fields + field }
+                            markSym?.let { it.fields = it.fields + field }
+                        }
+                    }
+                }
+
                 is VariantTypeDecl -> {
                     if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
                         diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
@@ -401,41 +426,106 @@ internal fun Check.registerDecls(program: Program) {
 /** 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。 */
 internal fun Check.inferConstTypes(program: Program) {
     // 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。
-    val order = program.decls.filterIsInstance<DefConstDecl>()
-    constRanks = order.withIndex().associate { (i, d) -> d to i }
+    // StaticValDecl(静态成员常量)同序处理,确保 `val A.b = A.a + 1` 等前向引用正确。
+    val order = program.decls.filter { it is DefConstDecl || it is StaticValDecl }
+    constRanks = order.filterIsInstance<DefConstDecl>().withIndex().associate { (i, d) -> d to i }
     for (decl in order) {
         diagnostics.pushFile(program.declFiles[decl])
             currentFileKey = program.declFiles[decl]
         try {
-            if (decl.type == null) {
-                // 判空在语境设置之前(原 `?: continue` 在设置后跳过恢复——
-                // inConstInit 泄漏到后续常量推导,窗口化顺带修复)。
-                val value = decl.value as? StandardExpr ?: continue
-                val saved = saveCtx()
-                var inferred: SemaType
-                try {
-                    currentColor = Color.Def
-                    inConstInit = true
-                    currentConstDecl = decl
-                    inferringConst = decl
-                    inferred = expr(value)
-                } finally {
-                    inferringConst = null
-                    restoreCtx(saved)
+            when (decl) {
+                is DefConstDecl -> {
+                    if (decl.type == null) {
+                        // 判空在语境设置之前(原 `?: continue` 在设置后跳过恢复——
+                        // inConstInit 泄漏到后续常量推导,窗口化顺带修复)。
+                        val value = decl.value as? StandardExpr ?: continue
+                        val saved = saveCtx()
+                        var inferred: SemaType
+                        try {
+                            currentColor = Color.Def
+                            inConstInit = true
+                            currentConstDecl = decl
+                            inferringConst = decl
+                            inferred = expr(value)
+                        } finally {
+                            inferringConst = null
+                            restoreCtx(saved)
+                        }
+                        // 顶层常量是编译期值:整型伪值即刻按梯子凝固(def 求值要具体类型)。
+                        if (inferred is SemaType.PseudoInt) {
+                            val target = ladderOf(inferred.value, inferred.sign)
+                            materializeExpr(value, target)
+                            inferred = target
+                        }
+                        decl.semaType = inferred
+                        constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value).also {
+                            it.declSpan = decl.span; it.declFile = program.declFiles[decl]; it.decl = decl
+                            it.linked = decl.linked
+                        }
+                    } else {
+                        decl.semaType = constants[decl.name]?.type
+                    }
                 }
-                // 顶层常量是编译期值:整型伪值即刻按梯子凝固(def 求值要具体类型)。
-                if (inferred is SemaType.PseudoInt) {
-                    val target = ladderOf(inferred.value, inferred.sign)
-                    materializeExpr(value, target)
-                    inferred = target
+                is StaticValDecl -> {
+                    if (decl.type == null) {
+                        val structSym = structs[decl.owner]
+                        val markSym = marks[decl.owner]
+                        val ownerSym = structSym ?: markSym
+                        if (ownerSym == null) continue
+                        val field = when (val sym = ownerSym) {
+                            is StructSymbol -> sym.fields.find { it.name == decl.name }
+                            is MarkSymbol -> sym.fields.find { it.name == decl.name }
+                            else -> null
+                        } ?: continue
+                        val value = decl.value as? StandardExpr ?: continue
+                        val saved = saveCtx()
+                        val savedConstDecl = currentConstDecl
+                        val savedInferringConst = inferringConst
+                        currentConstDecl = null
+                        inferringConst = null
+                        var inferred: SemaType
+                        try {
+                            currentColor = Color.Def
+                            inConstInit = true
+                            inferred = expr(value)
+                        } finally {
+                            currentConstDecl = savedConstDecl
+                            inferringConst = savedInferringConst
+                            restoreCtx(saved)
+                        }
+                        if (inferred is SemaType.PseudoInt) {
+                            val target = ladderOf(inferred.value, inferred.sign)
+                            materializeExpr(value, target)
+                            inferred = target
+                        }
+                        field.sema = inferred
+                        decl.semaType = inferred
+                    } else {
+                        // 显式类型:直接解析并回填，并对初值做类型物化(如 IntLit 按目标类型截断/扩展)
+                        val resolved = resolveType(decl.type)
+                        val field = when (val sym = structs[decl.owner] ?: marks[decl.owner]) {
+                            is StructSymbol -> sym.fields.find { it.name == decl.name }
+                            is MarkSymbol -> sym.fields.find { it.name == decl.name }
+                            else -> null
+                        }
+                        field?.sema = resolved
+                        decl.semaType = resolved
+                        val value = decl.value as? StandardExpr ?: continue
+                        val saved = saveCtx()
+                        try {
+                            currentColor = Color.Def
+                            inConstInit = true
+                            currentConstDecl = null
+                            inferringConst = null
+                            val inferred = expr(value)
+                            if (inferred is SemaType.PseudoInt && resolved is SemaType.Bits) {
+                                materializeExpr(value, resolved)
+                            }
+                        } finally {
+                            restoreCtx(saved)
+                        }
+                    }
                 }
-                decl.semaType = inferred
-                constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value).also {
-                    it.declSpan = decl.span; it.declFile = program.declFiles[decl]; it.decl = decl
-                    it.linked = decl.linked
-                }
-            } else {
-                decl.semaType = constants[decl.name]?.type
             }
         } finally {
             diagnostics.popFile()

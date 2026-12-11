@@ -83,6 +83,24 @@ class Desugar(
                 frameId = frameId,
             )
         }
+        // 结构体/标记静态成员合成为零参 def 函数(def.const.<owner>.<field>):
+        // 引用点(CoreNameExpr.symbol 是 ConstSymbol,名字为 <owner>.<field>)由 CoreEval 解释替换。
+        for (d in program.decls.filterIsInstance<StaticValDecl>()) {
+            val frameId = nextFrameId++
+            val frame = CoreFrame.Function(frameId)
+            val sema = d.semaType ?: SemaType.Error
+            functions += CoreFunction(
+                name = "def.const.${d.owner}.${d.name}",
+                color = Color.Def,
+                params = emptyList(),
+                retType = sema,
+                body = CoreBlock(
+                    listOf(CoreExitStmt(frame, ExitEffect.Success, expr(d.value as StandardExpr, frame, null), d.span)),
+                    d.span,
+                ),
+                frameId = frameId,
+            )
+        }
         functions += program.decls.filterIsInstance<FunDecl>().map { decl ->
             val frameId = nextFrameId++
             val frame = CoreFrame.Function(frameId)

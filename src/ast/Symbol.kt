@@ -80,7 +80,7 @@ data class FunSymbol(
 
 data class StructSymbol(
     override val name: String,
-    val fields: List<FieldDecl>,
+    var fields: List<FieldDecl>,
     override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
     /** 身份类型:共享语义(见 docs/language-design.md 身份类型节)。 */
@@ -163,6 +163,7 @@ data class VariantTypeSymbol(
 
 data class MarkSymbol(
     override val name: String,
+    var fields: List<FieldDecl> = emptyList(),
     override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
 ) : Symbol {

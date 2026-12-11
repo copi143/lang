@@ -43,26 +43,54 @@ class AstBuilder {
      * 同块共享=块身份),实际不支持块形式的注解由 Check 按 origin 点名拒绝。
      */
     private fun topDecls(ctx: LumosParser.DeclContext): List<Decl> {
-        val blk = ctx.declBlock() ?: return listOf(decl(ctx))
-        val blockAnns = annotations(blk.annotation()).map { it.copy(origin = span(blk)) }
-        return blk.decl().map { inner ->
-            when {
-                // v1 块不可嵌套。
-                inner.declBlock() != null ->
-                    UnsupportedDecl("<能力域块>", "能力域块不可嵌套(v1)", span(inner))
-                else -> when (val d = decl(inner)) {
-                    // 块注解与声明级注解取并集(块注解开前,span 指向块头)。
-                    is FunDecl -> d.copy(annotations = blockAnns + d.annotations)
-                    is DefConstDecl -> d.copy(modifiers = blockAnns + d.modifiers)
-                    is UnsupportedDecl -> d
-                    // 结构性边界:块内声明必须能携带注解(其余声明类无注解位)。
-                    else -> UnsupportedDecl(
-                        "<能力域块>",
-                        "@${blockAnns.first().name} 块内只支持 fun/act/ffi/顶层 val 声明",
-                        span(inner),
-                    )
+        val blk = ctx.declBlock()
+        val ib = ctx.implBlock()
+        if (blk != null) {
+            val blockAnns = annotations(blk.annotation()).map { it.copy(origin = span(blk)) }
+            return blk.decl().map { inner ->
+                when {
+                    // v1 块不可嵌套。
+                    inner.declBlock() != null ->
+                        UnsupportedDecl("<能力域块>", "能力域块不可嵌套(v1)", span(inner))
+                    else -> when (val d = decl(inner)) {
+                        // 块注解与声明级注解取并集(块注解开前,span 指向块头)。
+                        is FunDecl -> d.copy(annotations = blockAnns + d.annotations)
+                        is DefConstDecl -> d.copy(modifiers = blockAnns + d.modifiers)
+                        is UnsupportedDecl -> d
+                        // 结构性边界:块内声明必须能携带注解(其余声明类无注解位)。
+                        else -> UnsupportedDecl(
+                            "<能力域块>",
+                            "@${blockAnns.first().name} 块内只支持 fun/act/ffi/顶层 val 声明",
+                            span(inner),
+                        )
+                    }
                 }
             }
+        }
+        if (ib != null) return buildImplBlock(ib)
+        return listOf(decl(ctx))
+    }
+
+    /** impl 块展开:内部的 val 省略 owner 前缀时,自动补上 impl 的 owner。
+     *  `impl A { val a = 1; val b = 2 }` → StaticValDecl(owner="A", name="a") 等。 */
+    private fun buildImplBlock(ib: LumosParser.ImplBlockContext): List<Decl> {
+        val owner = ib.qualifiedName().text
+        val blockPub = ib.vis()?.PUB() != null
+        return ib.constDecl().map { cd ->
+            val cdQNames = cd.qualifiedName().NAME().map { it.text }
+            val actualOwner = if (cdQNames.size > 1) cdQNames.first() else owner
+            val actualName = if (cdQNames.size > 1) cdQNames.last() else cdQNames.single()
+            val cdPub = cd.vis()?.PUB() != null
+            StaticValDecl(
+                owner = actualOwner,
+                name = actualName,
+                type = cd.type()?.let { type(it) },
+                value = freeExpr(cd.freeExpr()),
+                span(cd),
+                visibility = visibility(cd.vis()),
+                modifiers = annotations(cd.annotation()),
+                isFfi = cd.FFI() != null,
+            )
         }
     }
 
@@ -104,15 +132,34 @@ class AstBuilder {
                 }
             }
         }
-        ctx.constDecl() != null -> DefConstDecl(
-            ctx.constDecl().NAME().text,
-            ctx.constDecl().type()?.let { type(it) },
-            freeExpr(ctx.constDecl().freeExpr()),
-            span(ctx.constDecl()),
-            visibility = visibility(ctx.constDecl().vis()),
-            modifiers = annotations(ctx.constDecl().annotation()),
-            isFfi = ctx.constDecl().FFI() != null,
-        )
+        ctx.constDecl() != null -> {
+            val cd = ctx.constDecl()
+            val qNames = cd.qualifiedName().NAME().map { it.text }
+            val isStatic = qNames.size > 1
+            if (isStatic) {
+                // val A.a = 1 / val B.b = 2：在 owner 类型上附加静态成员
+                StaticValDecl(
+                    owner = qNames.first(),
+                    name = qNames.last(),
+                    type = cd.type()?.let { type(it) },
+                    value = freeExpr(cd.freeExpr()),
+                    span(cd),
+                    visibility = visibility(cd.vis()),
+                    modifiers = annotations(cd.annotation()),
+                    isFfi = cd.FFI() != null,
+                )
+            } else {
+                DefConstDecl(
+                    qNames.single(),
+                    cd.type()?.let { type(it) },
+                    freeExpr(cd.freeExpr()),
+                    span(cd),
+                    visibility = visibility(cd.vis()),
+                    modifiers = annotations(cd.annotation()),
+                    isFfi = cd.FFI() != null,
+                )
+            }
+        }
         ctx.funDecl() != null -> {
             // 函数族统一声明(def/fun/act 按关键字定颜色,ffi 按前缀定 isFfi);
             // 体可选性(hasBody)与实现位名合法性由 Check 裁决。

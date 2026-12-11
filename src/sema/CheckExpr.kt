@@ -182,6 +182,9 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
                 typeMemberRef(expr, recvName)
                     ?: fieldType(expr(expr.receiver), expr.field, expr.span)
                     ?: SemaType.Error
+            } else if (recvName != null && (structs.containsKey(recvName) || marks.containsKey(recvName))) {
+                // 结构体/标记静态成员访问:A.a / B.b，重写为名字引用，Desugar 按 def.const.<owner>.<field> 产出。
+                staticMemberRef(expr, recvName) ?: SemaType.Error
             } else fieldType(expr(expr.receiver), expr.field, expr.span) ?: SemaType.Error
         }
 

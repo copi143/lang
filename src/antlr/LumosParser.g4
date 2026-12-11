@@ -25,6 +25,7 @@ decl
     | markDecl
     | contractDecl
     | declBlock
+    | implBlock
     ;
 
 // 可见性:pub(对所有人可见)/ prv(只有本文件可见);什么都不写 = 包内可见(默认,没有
@@ -50,13 +51,17 @@ usePattern: NAME? STAR NAME?;
 
 markDecl: vis? MARK NAME;
 
+// impl 块:在 owner 类型上批量附加静态成员,内部 val 省略 owner 前缀。
+// `impl A { val a = 1; val b = 2 }` 等价于 `val A.a = 1; val A.b = 2`。
+implBlock: vis? IMPL qualifiedName LBRACE (constDecl | nl)* RBRACE;
+
 // 能力域块:注解 + 声明块;域语义与校验在 Check(见 docs/language-design.md 能力域节)。
 declBlock: annotation+ LBRACE (decl | nl)* RBRACE;
 
 // 顶层 val 是编译期常量(与函数内 val 的运行时绑定不同;顶层 var/mut 不支持)。
 // ffi val = 导出常量:实体化为外部符号并强制保留(llvm.used);@section(".seg") 仅改段
 // (见 docs/system-programming.md)。
-constDecl: vis? (annotation nl?)* FFI? VAL NAME (COLON type)? ASSIGN freeExpr;
+constDecl: vis? (annotation nl?)* FFI? VAL qualifiedName (COLON type)? ASSIGN freeExpr;
 
 // 声明修饰:`@inline fun foo(...)`。注解名用 NAME 承载,避免成为全局关键字。
 // `@env(t: T, ...)` 携带 env 绑定参数(隐式可变参数声明);其余注解带参由 Check 点名。

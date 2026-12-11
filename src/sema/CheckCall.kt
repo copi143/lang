@@ -7,6 +7,7 @@ import lumos.shared.diag.Category
 import lumos.shared.diag.Span
 import lumos.shared.target.Arch
 import kotlin.collections.*
+import java.math.BigInteger
 
 /**
  * 调用检查：分派([call])与直接调用/函数值调用/变体构造/内建调用;
@@ -1047,6 +1048,48 @@ internal fun Check.typeMemberRef(expr: FieldExpr, typeName: String): SemaType? {
     }
     expr.asNameRef = true
     return sym.type
+}
+
+/** 结构体/标记静态成员访问:A.a / B.b。
+ *
+ * 将 receiver 重写为 NameExpr(成员名),symbol 承载 ConstSymbol,Desugar 按
+ * def.const.<owner>.<field> 产出,CoreEval 经 def 函数求值取常量值。
+ * 返回字段类型;未找到 owner 或成员时点名错误并返回 Error。 */
+internal fun Check.staticMemberRef(expr: FieldExpr, ownerName: String): SemaType? {
+    val typeSym = structs[ownerName] ?: marks[ownerName]
+    if (typeSym == null) {
+        diagnostics.error(Category.Name, expr.span, "未知的类型 $ownerName")
+        return SemaType.Error
+    }
+    val field = when (typeSym) {
+        is StructSymbol -> typeSym.fields.find { it.name == expr.field }
+        is MarkSymbol -> typeSym.fields.find { it.name == expr.field }
+        else -> null
+    }
+    if (field == null) {
+        diagnostics.error(Category.Name, expr.span, "$ownerName 没有静态成员 ${expr.field}")
+        return SemaType.Error
+    }
+    val fieldTy = field.sema ?: resolveType(field.type)
+    if (fieldTy is SemaType.Mark) {
+        diagnostics.error(Category.Alias, expr.span, "标记不能作为静态成员值,请用 val 参数传递")
+        return SemaType.Error
+    }
+    // ConstSymbol 名字带 owner 前缀,Desugar 生成 def.const.<owner>.<field>,CoreEval 按名求值。
+    val constSym = ConstSymbol(
+        name = "$ownerName.${expr.field}",
+        type = fieldTy,
+        value = IntLit(BigInteger.ZERO, null, expr.span), // 占位;实际值由 Desugar 生成的 def 函数体携带
+    ).also {
+        it.declSpan = expr.span
+    }
+    // 重写为名字引用:receiver 承载成员名与符号,Desugar 按名产出 CoreNameExpr。
+    expr.receiver = NameExpr(expr.field, expr.fieldSpan ?: expr.span).also {
+        it.symbol = constSym
+        it.type = fieldTy
+    }
+    expr.asNameRef = true
+    return fieldTy
 }
 
 /** 仅供 as Result 判断操作数是否真的是立即处理型调用。 */
