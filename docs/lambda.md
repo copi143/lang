@@ -77,7 +77,7 @@ fun f() -> i32     // 函数声明返回类型的 ->，与 lambda 无关
 - 在 lambda 里写 `return e`，含义是「从这个 lambda 词法外层最近的具名函数返回 e」。第一版目标就是该词法外层具名函数，不允许跨多层再指定。
 - 嵌套 lambda 里的 `return` 同样指向最外层具名函数。
 - `return e` 的类型必须满足外层具名函数的返回类型（含 `T or E` 契约与立即处理规则）。
-- `fail` 语义不变：沿调用链传播直到被 `or`/`wrap` 接住；会失败的 lambda 被调用处必须立即处理。
+- `fail` 语义不变：沿调用链传播直到被 `or`/`as Result` 接住；会失败的 lambda 被调用处必须立即处理。
 
 **`leave [e]` 只退出当前 lambda**：
 
@@ -87,7 +87,7 @@ fun f() -> i32     // 函数声明返回类型的 ->，与 lambda 无关
 
 **带标签形式**：
 
-- `name@{ -> ... }` 给 lambda 命名。`leave@name` 指定标签对应的 lambda（当前只支持标签就是当前 lambda 的情况，等价 `leave`）。
+- `name@{ -> ... }` 给 lambda 命名。`leave@name` 指定标签对应的 lambda（可指定外层 lambda——跨 lambda 退出已实现，见下文）。
 - `return@name` 指定具名函数；`name` 必须是当前词法具名函数的名字，跨具名函数不允许。
 - 嵌套出现同名 lambda 标签直接报错；标签不跨 sibling lambda 泄漏。
 - lambda 可带 `@inline` 前缀（`@inline { -> ... }`）：记录为 `InlinePolicy.ForceInline`；强制内联处于未实施状态（Check 警告），下降按普通闭包处理。
@@ -101,7 +101,7 @@ fun f() -> i32     // 函数声明返回类型的 ->，与 lambda 无关
 variant Err { negative }
 
 fun find(xs: []i32, want: i32) -> i32 or Err {
-    // forEach 是会完整内联的具名高阶函数
+    // forEach 是同步调用回调的具名高阶函数（完整内联未实施，走显式结果传播）
     forEach(xs) { *n: i32 ->
         if n == want { return n }   // 返回目标是外层 find
     }
@@ -162,7 +162,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 - `lambda { *x: i32 -> x + 1 }(5)` 字面量直接调用也支持（用后即释，`f(1)(2)` 链式同理）；
 - 带非局部 `return`/`fail` 的 lambda 仍只能直接传给不会保存回调的具名函数，不能字面量直接调用。
 - 具名函数引用为值（`val f = fnName`）与 lambda 同属函数值，遵守同一调用与颜色规则；带 `var` 参数或带 `mark` 的函数不能作为值。
-- 没有成员方法。`obj.f(...)` 先按 UFCS/具名函数解析（全局函数优先）；全局函数缺席且 receiver 有函数值字段时，`f` 按函数值调用（读取字段闭包后间接调用，COW 语义与普通字段一致）。
+- 没有用户自定义的成员方法；`obj.f(...)` 先按接收者类型的能力集解析（契约方法式，命中必须唯一），未命中再落 UFCS/具名函数（全局函数优先）；全局函数缺席且 receiver 有函数值字段时，`f` 按函数值调用（读取字段闭包后间接调用，COW 语义与普通字段一致）。
 - `==` 不比较函数值。
 
 ## 与块的区分
@@ -181,7 +181,7 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 
 - 语法形态：带参写法以 `*` 起头（与块消歧的记号），`->` 分隔参数表与体；参数类型显式或省略（省略时从期望函数类型按位推导）；解构参数不在语法内；`it` 隐式参数绑定已开放（空参数表 lambda 从期望函数类型取得参数，元数 1 解包、≥2 打包元组）。
 - 调用形态：lambda 是尾随的后缀运算符（`f(x) { … }`、`f { … }`、`xs[i] { … }`），结合优先级高于一切二元运算符；括号内实参位与其余值位不直接接受 lambda 字面量，值化统一走内建 `lambda`（恒等通道）。
-- **`run` 内建**：立即求值的块通道（统一模型的内联块形态）。`run { -> … }` 的体按普通块检查/下降（不建 lambda 帧）——`var` 直访外层槽、`return`/`break`/`continue`/`leave` 透明穿透（leave 打外层 lambda，覆盖语义随内联 lambda 机制落地）；块值 = 尾表达式，空块 Unit；参数/标签/注解点名拒绝。语句位的 run 没有免检通行证：块产出非 Unit 值被丢弃即冗余，点名"用 val 绑定该值或删除"。箭头维持强制，D 阶段（箭头降为可选）后 `run { … }` 无箭头可用。
+- **`run` 内建**：立即求值的块通道（统一模型的内联块形态）。`run { -> … }` 的体按普通块检查/下降（不建 lambda 帧）——`var` 直访外层槽、`return`/`break`/`continue`/`leave` 透明穿透（leave 打外层 lambda，覆盖语义随内联 lambda 机制落地）；块值 = 尾表达式，空块 Unit；参数/标签/注解点名拒绝。语句位的 run 没有免检通行证：块产出非 Unit 值被丢弃即冗余，点名"用 val 绑定该值或删除"。箭头可省：`run { … }` 与 `run { -> … }` 等价（显式箭头是冗余箭头 lint SYN-004）。
 - 接收者：lambda 无接收者；`T.() ->` 与默认接收者捕获不在语法内。
 - 函数类型作泛型参数：以能力字典落地为前提。
 - 分支语法：`match` 与 `or`（隐式绑定 `e`）使用各自的模式语法，闭包语法保持独立。
@@ -199,7 +199,6 @@ lambda 的 `return` 能飞离 lambda 帧，前提是这条 lambda 被使用时�
 - `test/LlvmNonLocalExitTest.kt` 覆盖 LLVM 后端的非局部出口清理、目标 `var` 参数提交/回滚，以及被展开的中间函数不提交 `var` 写回；
 - `test/ResultTest.kt` 覆盖立即处理契约随函数值保留。
 - `test/LlvmEndToEndTest.kt` 使用固定期望输出运行全部示例；
-- `test/LlvmIrTest.kt` 检查 Unit 返回、闭包 ABI、非局部传播和 flat struct 等 IR 结构；
 - `test/LlvmSemanticsTest.kt` 补充 LLVM 端到端语义用例。
 - `test/LlvmSanitizerTest.kt` 用 LLVM ASan pass 插桩 IR，再链接 gcc 的 ASan 运行时，覆盖全部示例以及 COW、可失败 `var` 回滚
 - Result/`or`/`match`、闭包捕获和非局部出口；

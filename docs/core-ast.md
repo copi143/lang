@@ -1,5 +1,7 @@
 # Core AST 与去糖
 
+**当前状态：已实现。** lambda 下降与 CFG 阶段处理处于未实施状态，见文末「未实施下降路径」。
+
 ## 目标
 
 在 surface AST 和后端之间增加一层独立的核心 AST，避免后端直接理解全部源语言语法，同时保持现有用户诊断不变。
@@ -16,19 +18,21 @@ Source
   -> Parse（surface AST）
   -> Check（名字、类型、效果、lambda 捕获/逃逸、别名规则）
   -> Layout（surface，类型/声明级信息）
-  -> Desugar（保留符号/类型/声明级信息；def 常量合成为零参 def 函数 def.const.<名>）
+  -> Desugar（保留符号/类型/声明级信息；def 常量合成为零参 def 函数 def.const.<名>；struct/mark 静态成员常量 `val A.a` 合成为 def.const.<owner>.<成员>）
   -> CoreEval（def 的编译期求值：def 函数调用点与 def 常量引用点解释执行并替换为字面量；失败转诊断，定义即求值；详见下文）
   -> LowerFor（for -> while + 显式索引；循环体的递增放进 CoreWhileStmt.step，供 continue 跳转）
+  -> BoundsProve（归纳循环的 len/常量事实追踪，给可证在界的下标置 boundsProven；标记型 pass）
   -> Anf（let 规范化 / 值流显式化）
   -> LowerIf（if 表达式 -> MultiBranch + 临时变量）
   -> FlattenBranches（嵌套 MultiBranch -> 扁平 MultiBranch）
   -> LowerMatch（match -> CoreMultiBranch）
   -> LowerCatch（or / fail -> tag 检查 + CoreMultiBranch + CoreExitStmt(Fail)）
   -> Monomorphize（泛型模板 -> 实例体：深拷贝、类型替换、身份分派解析）
+  -> Stackify / CallGraph / StackifyLambda / Versionize / SlotResolve / NoHeap（栈化决策、调用事实、版本化决策、绑定身份、@mem 契约验证；形态保持 Monomorphic）
   -> CoreLastUse（Core 上的末次使用分析）
   -> CoreFailOrder（Core 上的失败回滚分析）
   -> CoreUniq（Core 上的唯一性数据流分析；输出边界验证最终 Analyzed）
-  -> CoreToLow -> LowToLlvm（LLVM IR）
+  -> CoreToLow -> LowCheck -> LowToLlvm（LLVM IR）
 ```
 
 从 `LowerFor` 到 `CoreUniq` 的步骤由 `CorePipeline` 统一驱动。
@@ -37,7 +41,7 @@ Source
 
 ## 当前去糖边界
 
-`src/core/CoreEval.kt` 实现 def 的编译期求值。
+`src/standard/lowering/CoreEval.kt` 实现 def 的编译期求值。
 
 位置在 Desugar 之后、结构下降（LowerIf/LowerMatch 等）之前——糖已脱而 If/Match 等结构还在原位，是解释的最佳形态。
 
@@ -59,11 +63,11 @@ lambda/fail/变体模式等不在 def 求值域，诊断消息为「暂不支持
 
 def 定义即求值（eager）：未被引用的 def 常量错误（如编译期除零）同样暴露。
 
-求值失败（除零、递归超 64 层、非常量名字、值域障碍）按 `行:列: 未实现: def 编译期求值失败: ...` 报告并中止——不做部分折叠。
+求值失败（除零、递归超 64 层、非常量名字、值域障碍）按 `文件:行:列: 未实现: def 编译期求值失败: ...` 报告并中止——不做部分折叠。
 
 双模式：实参全为编译期常量的调用折叠为字面量；含运行时值的调用点保留，按引用闭包（含 def 调 def 链）保留的 def 照常发射，只被编译期消费的 def 从 functions 删除。
 
-`src/core/Monomorphize.kt` 在 LowerCatch 之后、Core 分析之前展开泛型：按调用点收集实例化键，深拷贝模板函数体并替换类型参数（对象域共享同一 `Obj` 特化体，标量域逐类型生成）。
+`src/core/passes/Monomorphize.kt` 在 LowerCatch 之后、Core 分析之前展开泛型：按调用点收集实例化键，深拷贝模板函数体并替换类型参数（对象域共享同一 `Obj` 特化体，标量域逐类型生成）。
 分别重映射函数帧与 lambda 帧、同步改写 lambda 的词法退出目标，解析契约身份分派并生成修饰名。
 模板本身从最终 program 删除。
 
@@ -82,7 +86,7 @@ def 定义即求值（eager）：未被引用的 def 常量错误（如编译期
 
 调用点使用实例的具体参数类型、参数种类与 `T or E` 的 `immediate` 契约；实例体同样接受 LastUse / FailOrder / Uniq 及最终 `Analyzed` 检查。
 
-`src/core/Desugar.kt` 当前做以下转换：
+`src/standard/lowering/Desugar.kt` 当前做以下转换：
 
 - `GroupExpr` -> 内部表达式
 - `WrapExpr` -> 内部表达式（类型检查已经完成，运行时无需额外节点）
@@ -92,20 +96,20 @@ def 定义即求值（eager）：未被引用的 def 常量错误（如编译期
 - lambda 的颜色、返回类型和函数类型复制到 `CoreLambdaExpr`；捕获转成显式 `CoreCapture`，并分配稳定 `frameId`，同时记录 `exitTarget` 和 `inlinePolicy`
 - `CoreFunction.immediate` 保留 `T or E` 必须立即处理与可存储普通 `Result` 的区别，不能只从擦平后的 `SemaType.Or` 反推
 
-`src/core/LowerFor.kt` 把 `for` 下降成 `CoreScopeStmt` + `CoreWhileStmt`：
+`src/core/passes/LowerFor.kt` 把 `for` 下降成 `CoreScopeStmt` + `CoreWhileStmt`：
 
 - 范围循环：求值一次起止值，循环变量自增。
 - for-in：求值一次迭代对象和长度，用下标读取元素。
 - 循环变量和临时值放在 `CoreScopeStmt` 中，不会泄漏到外层作用域。
 
-`src/core/Anf.kt` 做 A-normal form / let 规范化：把函数调用实参、二元/一元运算数、字段/下标基址都拆成显式临时绑定，让求值顺序和值流可见。
+`src/core/passes/Anf.kt` 做 A-normal form / let 规范化：把函数调用实参、二元/一元运算数、字段/下标基址都拆成显式临时绑定，让求值顺序和值流可见。
 `&&` / `||` 的右侧保持条件求值，`while` 条件每轮重新求值，不会被错误地提升到循环外。
 
-`src/core/LowerIf.kt` 把表达式形式的 `if` 下降成 `CoreZeroExpr` 初始化 + `CoreMultiBranch`，并在分支尾部写入临时变量。
+`src/core/passes/LowerIf.kt` 把表达式形式的 `if` 下降成 `CoreZeroExpr` 初始化 + `CoreMultiBranch`，并在分支尾部写入临时变量。
 最终 `Analyzed` 契约会拒绝残留的 `CoreIfExpr`。
 
-`src/core/Desugar.kt` / `src/core/LowerIf.kt` 直接生成 `CoreMultiBranch`。
-`src/core/FlattenBranches.kt` 只负责把嵌套的多分支链合并成扁平的 `CoreMultiBranch`：
+`src/standard/lowering/Desugar.kt` / `src/core/passes/LowerIf.kt` 直接生成 `CoreMultiBranch`。
+`src/core/passes/FlattenBranches.kt` 只负责把嵌套的多分支链合并成扁平的 `CoreMultiBranch`：
 
 ```kotlin
 data class CoreBranch(val cond: CoreExpr, val block: CoreBlock, val span: Span)
@@ -115,7 +119,7 @@ data class CoreMultiBranch(val branches: List<CoreBranch>, val elseBlock: CoreBl
 `match` 也下降成同一个节点；`CoreToLow` 按分支顺序生成 `LowCondBr` 链（表 enum 列访问已用 `LowSwitch`，match 的 tag 链仍是 `br` 链）。
 Core 中不再有独立的 `CoreIfStmt` 节点。
 
-`src/core/LowerMatch.kt` 把 `match` 下降成 `CoreMultiBranch`：
+`src/core/passes/LowerMatch.kt` 把 `match` 下降成 `CoreMultiBranch`：
 
 - 新增 `CoreTagExpr` / `CorePayloadExpr` 表示 tag 和载荷读取；只有存在 tag 模式时才生成 tag 临时变量。
 - scrutinee 放在 `CoreScopeStmt` 中，退出时释放。
@@ -123,7 +127,7 @@ Core 中不再有独立的 `CoreIfStmt` 节点。
 - 每个 arm 变成一条 `CoreBranch`：条件是对 tag 的比较，块内先做模式绑定，再写入结果临时变量。
 - 最终 `Analyzed` 契约会拒绝残留的 `CoreMatchExpr`。
 
-`src/core/LowerCatch.kt` 把 `or` / `fail` 下降成显式 Result 检查：
+`src/core/passes/LowerCatch.kt` 把 `or` / `fail` 下降成显式 Result 检查：
 
 - `left or right` 先生成带作用域的 scrutinee 临时变量，再用 `CoreTagExpr` 判断 err tag，err 分支执行右侧或失败，ok 分支把成功载荷写入结果临时变量。
 - `or right` 的隐式错误绑定 `e` 是 `owned=false` 的借用绑定；`or fail` 直接把左侧错误载荷交给 `CoreExitStmt(Fail)`，失败出口在 emitter 中统一处理局部返回和非局部帧。
@@ -133,11 +137,11 @@ Core 中不再有独立的 `CoreIfStmt` 节点。
 - `return` / `leave` / `fail` 已统一为带 `CoreFrame` 的 `CoreExitStmt`，退出目标由符号帧标识。
 - `Return` / `Leave` 的区分已并入该表示；更完整的分层说明见 [编译器分层](compiler-layers.md)。
 
-`src/core/CoreLastUse.kt` 执行末次使用分析，把 move 位点写到 `CoreNameExpr.move`。
+`src/core/passes/CoreOwnership.kt` 承载全部三个分析（各投影的实现分别在 `CoreOwnershipLastUse.kt`、`CoreOwnershipFailOrder.kt`、`CoreOwnershipUniq.kt`）：
 
-`src/core/CoreFailOrder.kt` 执行失败回滚分析，填充 `CoreFunction.failPlanViolation`。
-
-`src/core/CoreUniq.kt` 最后执行唯一性数据流分析，填充 `CoreFunction.normal` / `unique` 的 `skip` 和 `uniqueCalls`。
+- `analyzeLastUse()`（管线步骤 `CoreLastUse`）执行末次使用分析，把 move 位点写到 `CoreNameExpr.move`。
+- `failPlansOf()`（管线步骤 `CoreFailOrder`）执行失败回滚分析，填充 `CoreFunction.failPlanViolation`。
+- `analyzeUniq()`（管线步骤 `CoreUniq`）最后执行唯一性数据流分析，填充 `CoreFunction.normal` / `unique` 的 `skip` 和 `uniqueCalls`。
 
 三个分析统一使用“源级实参 → 运行时形参”的投影，mark 实参不会造成后续形参错位。
 
@@ -150,7 +154,7 @@ lambda 下降与 CFG 阶段处理这两个节点，`CoreBlockExpr` 在该阶段�
 
 ## Core 形态契约与 verifier
 
-`src/core/CoreForm.kt` 描述 Core 层内逐步收紧的正常形态：
+`src/core/pipeline/CoreForm.kt` 描述 Core 层内逐步收紧的正常形态：
 
 ```text
 Surface -> ForLowered -> Anf -> IfLowered -> FlatBranches
@@ -162,7 +166,7 @@ Surface -> ForLowered -> Anf -> IfLowered -> FlatBranches
 - `CoreFeature` 表示形态不得再出现的语言级结构，如 `FOR`、`IF_EXPR`、`MATCH`、`CATCH`、`FAIL`。
 - `CoreProperty` 表示形态必须已经满足的结构性质，如 `ANF`、`FLAT_BRANCHES`、`MONOMORPHIC`、`ANALYZED`。
 
-`src/core/CoreVerifier.kt` 是约束的唯一实现。它检查所有形态共有的基础不变量，包括：
+`src/core/pipeline/CoreVerifier.kt` 是约束的唯一实现。它检查所有形态共有的基础不变量，包括：
 
 - 顶层声明中不再包含 surface `FunDecl`，函数名与帧 id 不重复；
 - `CoreNameExpr` / `CoreNameLValue` 都已完成符号解析，move 位点只引用本地绑定；
@@ -192,7 +196,7 @@ Surface -> ForLowered -> Anf -> IfLowered -> FlatBranches
 `LowerMatch` 生成的模式条件可能包含范围或 or 运算，并不保持 ANF 的操作数原子保证。
 因此 `MatchLowered` 显式移除该性质，后续 `Structured` / `Monomorphic` / `Analyzed` 也不重新引入它。
 
-`src/core/CorePipeline.kt` 把 pass、输入形态和输出形态组合为 `CorePassStep`。`CorePassRunner` 对每一步执行：
+`src/core/pipeline/CorePipeline.kt` 把 pass、输入形态和输出形态组合为 `CorePassStep`。`CorePassRunner` 对每一步执行：
 
 ```text
 verify(inputForm, "before <pass>")
@@ -202,7 +206,7 @@ verify(outputForm, "after <pass>")
 
 契约失败会抛出 `InternalCompilerError`；它携带阶段名、稳定的不变量名、源码位置和详情，表示编译器内部不变量被破坏，不是用户程序诊断。名字、类型、错误处理和别名错误仍由 surface `Check` 报出。
 
-`src/core/CoreCheck.kt` 保留为兼容 API，可对最终 Core 主动执行一次 `CoreForm.Analyzed` 验证；默认编译路径已经在 `CoreUniq` 的输出边界完成同一验证，不再额外调用一层兼容入口。
+默认编译路径在 `CoreUniq` 的输出边界完成最终 `CoreForm.Analyzed` 验证，没有额外的兼容入口；测试可直接调用 `CoreVerifier(program).verify(CoreForm.Analyzed, ...)` 对最终 Core 主动验证一次。
 
 ## 未实施下降路径
 
@@ -211,7 +215,7 @@ verify(outputForm, "after <pass>")
 
 ## 测试
 
-- `test/CoreAstTest.kt`：验证表达式包装被去掉、lambda 元数据保留、声明和函数体分离、CoreLastUse 的 move 判定、CoreCheck 能拒绝未解析名字。
+- `test/CoreAstTest.kt`：验证表达式包装被去掉、lambda 元数据保留、声明和函数体分离、CoreLastUse 的 move 判定、CoreVerifier 能拒绝未解析名字。
 - `test/AnfTest.kt`：验证嵌套调用参数被拆成原子、`&&` 右侧保持条件求值、`while` 条件不被提升到循环外。
 - `test/LowerIfTest.kt`：验证 `if` 表达式下降成零初始化临时变量 + `CoreMultiBranch`。
 - `test/LowerForTest.kt`：验证范围 for 和 for-in 下降成 `CoreScopeStmt` + `CoreWhileStmt`。

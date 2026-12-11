@@ -1,5 +1,7 @@
 # 类型转换体系
 
+**当前状态：部分实现。** `as` / `as?` / `to` / `bitcast` 四种语法已实现；`to?` / `view` / `view?` / `into` / `into?` 处于未实施状态。
+
 转换在 Core 层按语义分为六类，由 `ConversionKind`（`src/ast/ConversionKind.kt`）承载；
 数值域的判定规则在 `ConversionClassify`（`src/ast/Conversion.kt`），Desugar 时对每个
 `CoreCastExpr` 分类，`CoreVerifier` 校验分类与类型对一致。
@@ -68,9 +70,12 @@
 | `view` / `view?` | 视图 | 否 / 是 | 未实施 |
 | `into` / `into?` | 无保证 | 否 / 是 | 未实施 |
 
+内建函数 `view(xs, n)`（把托管数组物化成 `[[n]T]` 视图）是已实现的物化词汇，
+不属于本表的转换语法；见 [数组语义与存储中立](array-semantics.md)。
+
 `as?` 的错误类型是保留名 `CastErr`（编译器注入的 flat 单变体
 `variant CastErr { overflow }`）；结果类型 `T or CastErr`，沿用 or / fail /
-wrap / match 的全部既有机制。总成功的方向写 `as?` 时，Check 要求改用 `as`。
+`as Result` / match 的全部既有机制。总成功的方向写 `as?` 时，Check 要求改用 `as`。
 失败路径的运行时检查在源宽度类型下做域比较，目标边界超出源可表示域时
 该侧检查恒真跳过。
 

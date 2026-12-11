@@ -1,7 +1,8 @@
 # 内存契约与 @mem 分级
 
 **当前状态：部分实现。** `@mem("stack")`（L1）与 `@mem("local")`（L2）已实现并
-由编译期验证（`NoHeap` pass）；`@mem("region")`（L3）与 `@mem("scoped")`（L4）
+由编译期验证（`NoHeap` pass）；`@mem("region")`（L3）部分实现（bump region 与逃逸
+验证已落地，逃逸物化未实施）；`@mem("scoped")`（L4）
 为设计定稿未实施。分级体系、验证语义与未实施级别的精确语义由本文定义；
 堆分配/引用计数的运行时形态见 [object-model.md](object-model.md)，
 版本化的种类、触发与契约见 [versioning.md](versioning.md)，栈化与
@@ -79,7 +80,7 @@ flat 版本化的实现见 `src/core/passes/Stackify.kt` 与
 - 参数可借堆上对象（borrow 语义，读字段合法）；
 - 函数内新产生的一切在栈上：本地构造栈化（`Stackify`）、构造即传参
   走 flat 分派；
-- `var`/`mut` 对象参数的入口克隆是堆分配——点名拒绝。
+- `var`/`rw` 对象参数的入口克隆是堆分配——点名拒绝。
 
 ### 调用传播：约束驱动版本化
 
@@ -217,8 +218,8 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
 @mem("stack") fun dot(a: Point, b: Point) -> i32 { return a.x * b.x }
 ```
 
-- 注解名：`@mem`，参数是级别名（裸名）；
-- 当前实现级别：`local`、`stack`；`region`、`scoped` 写出即报
+- 注解名：`@mem`，参数是级别名字符串字面量（`@mem("local")`）；
+- 当前实现级别：`local`、`stack`、`region`；`scoped` 写出即报
   Unimplemented（设计定稿可查）；
 - 未带参数、未知级别 → 语法错误点名。
 

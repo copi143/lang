@@ -11,7 +11,7 @@
    源码标注的域。
 
 **可读性诉求的落地方案（已实现）**：LSP hover 显示所有权决策（move@末次使用
-等,CoreOwnership 采集决策链），`-Xdump-ownership` 同源数据。源码保持零标注。
+等,CoreOwnership 采集决策链），JVM 系统属性 `lang.dump.ownership=true` 的决策链转储同源数据。源码保持零标注。
 
 原始提案保留如下（研究记录）。
 

@@ -17,18 +17,21 @@ typedef struct Obj { int32_t rc, type_id, payload_size, flags; char payload[]; }
   no-op，永不进入释放路径。当前唯一的静态对象是**字符串字面量**——字面量
   求值不分配，直接引用全局 Obj（所有权层照旧按 owned 记账，哨兵兜底）。
 - `type_id`：**struct/variant 声明共享 0..N 顺序编号**（含编译器注入的
-  `CastErr`/`ParseErr`，恒为 0/1）；数组=2、字符串=3、闭包=4、对象数组=5。
-  注意用户声明与内建形态**共享同一数字空间**——编号撞上 2..5 的用户类型
+  `CastErr`/`ParseErr`，恒为 0/1）；数组=2、字符串=3、闭包=4、对象数组=5、
+  Map 键盒=7、Map 表=8。注意用户声明与内建形态**共享同一数字空间**——编号撞上
+  2..5 的用户类型与内建形态同 id，运行时判定一律看 `flags`（`slot_ptr` 不能按
+  `type_id==5` 判对象数组）。
 - `flags` 决定 payload 的解释方式，是槽定址与深比较的唯一依据。
 
-## 四种存储形态
+## 五种存储形态
 
 | flags | 常量 | payload 布局 | 使用者 |
 |---|---|---|---|
-| BLOB | `RT_BLOB` 0 | 平铺字节 | 标量数组（type 2）、字符串（3）、**纯标量 record struct**、**record variant** |
+| BLOB | `RT_BLOB` 0 | 平铺字节 | 标量数组（type 2）、字符串（3）、**纯标量 record struct**、**record variant**、Map 键盒（type 7，24 字节） |
 | REFS | `RT_REFS` 1 | 裸 `Obj*` 槽×N（无头） | 对象元素数组（type 5） |
 | MIXED | `RT_MIXED` 2 | 8 字节头（低 4 位掩码）+ N×8 字节槽 | 含对象字段的 struct；**MIXED variant** |
 | CLOSURE | `RT_CLOSURE` 3 | `fn`/`env`/`drop_env` | 闭包 |
+| MAP | `RT_MAP` 5 | 头 `{ value_is_obj, count, capacity, value_bytes }` + N×24 字节条目 `{ Obj* key; u64 v[2] }` | `Map[K, V]` 哈希表（type 8）：键盒化，值槽 16 字节（容纳 i128；对象值槽存 `Obj*`），开放寻址、无删除 |
 
 - record struct：纯标量字段，字段按声明序 + 自然对齐排布，槽为字段真实宽度（任意 2..65536 位整型、`f32`/`f64`、`char`、`bool` 按 i32 槽约定、
 - ffi struct 内联 C 字节），
@@ -39,7 +42,8 @@ typedef struct Obj { int32_t rc, type_id, payload_size, flags; char payload[]; }
   `rt_set_slot_obj`（内部 retain 新值、release 旧值），标量字段与 record
   struct 同款，经 `rt_field_slot` + 类型化 load/store 访问真实宽度。
 - 释放/克隆/深比较都按 flags 分派：REFS 逐槽递归；MIXED 按**本对象**的掩码
-  逐槽处理；CLOSURE 经 `drop_env` 清环境（克隆=共享 retain，绝不 memcpy）。
+  逐槽处理；CLOSURE 经 `drop_env` 清环境（克隆=共享 retain，绝不 memcpy）；
+  MAP 逐条目释放键与对象值（克隆按键值逐槽 retain）。
 
 ### flat variant 的纯值嵌入
 
@@ -119,6 +123,7 @@ MIXED 载荷槽的四种形态（构造与读取对称）：
 | MIXED variant / 对象数组 / 擦除类型 `AnyObj` | 内容递归相等 | `rt_deep_eq`（按 flags/掩码递归） |
 | struct（任意，含纯标量 record struct） | 逐字段：对象槽递归 `rt_deep_eq`、标量槽按布局类型化 load 后 icmp | `structEq` |
 | 闭包 | 身份相等 | 指针比较 |
+| Map | 键值集等价（与顺序无关） | `rt_map_eq` |
 
 含指针的形态**不可**用 memcmp（对象数组/嵌套对象字段会退化成指针比较）；
 MIXED 载荷的宽标量槽必须比全 8 字节（i64 载荷只有高位不同时低 4 字节看不出），
@@ -149,8 +154,11 @@ struct 标量字段按真实宽度比较。
 2. `Check.builtinCall` 中非表驱动的检查分支（实参数/类型/期望类型透传、域检查）；
    类型完全固定的内建优先写进 `SimpleSpec`。
 3. `LowerBuiltin` 的下降分支（owned 语义、释放顺序）。
-4. `CoreToLow.rtSigs` 签名表（与 rt.c / 生成的运行时函数对照）；部分简单包装
-   （如 `rt_print_*`、`rt_fabs`、`rt_cstr_eq*`）已由 `LowToLlvm` 直接生成，不再在 `rt.c` 中定义。
+4. `CoreToLow.rtSigs` 签名表（与 rt.c / 生成的运行时函数对照）；部分包装由
+   `LowToLlvm` 直接生成（`rt_print_i32`/`rt_print_i64`/`rt_print_f64`/`rt_print_char`/
+   `rt_print_str` 与按需生成的 `__print_bits{N}_{s|u}`），另有 `rt_fabs`、`rt_put_ascii`、
+   `rt_print_bool` 与 f64 打印以 `@runtime` 协议函数写在 `resources/runtime/rt_*.lm`——
+   均不在 `rt.c` 中定义。
 5. `rt.c` 的实现（trap 语义、retain/release 平衡）；若运行时函数已由 `LowToLlvm` 生成，
    则改在那里维护。
 
@@ -163,9 +171,7 @@ upper/lower/trim、chr/codepoint/is_ascii、str），否则 def 内调用以
 
 - 变体载荷：数值标量（任意宽度）、`bool`、`char` 与对象（string/数组/struct/variant/闭包）；
 - ffi struct、`name`、`Result` 载荷点名拒绝。
-- **flat variant（无载荷纯值）作载荷/字段/数组元素时按标量嵌入**：值即 i32 tag，走 record i32 槽 / flat struct 标量槽 / 标量数组，
-- 不进 MIXED 对象掩码，
-- 无 rc 动作（深比较 memcmp 天然正确）。
+- **flat variant（无载荷纯值）作载荷/字段/数组元素时按标量嵌入**：值即 i32 tag，走 record i32 槽 / flat struct 标量槽 / 标量数组，不进 MIXED 对象掩码，无 rc 动作（深比较 memcmp 天然正确）。
 - `name`/`Result`/mark 字段：Check 点名拒绝（字段域尚未实现）。
 - 浮点、ffi struct 与任意宽度整数可作普通 struct 标量字段；
 - 泛型 struct 实例化接受数值类型、`char`、`bool` 与对象字段（ffi struct、`name`、`Result` 暂不接受）。

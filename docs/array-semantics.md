@@ -112,7 +112,7 @@ val view: [[n]i32] = view(xs, n)   // 物化:逻辑序列 → 物理视图(拷�
 |---|---|
 | 常规函数 | heap rc（现状） |
 | `@mem("local")` / `@mem("stack")` | 禁止（分配类内建点名） |
-| `@mem("region")`（未来） | region bump 分配 + 逃逸物化 |
+| `@mem("region")`（已部分实现） | region bump 分配；逃逸物化未实施，v1 不可逃逸 |
 | 小定长数组（未来优化） | 栈化/SROA（`[3]i32` 直接进寄存器） |
 
 `BoundsProve` 等优化假设 rt 数组 payload 连续——编译器对自己

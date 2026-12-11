@@ -35,19 +35,19 @@ val n = with f = open("log.txt") {
 
 ```lumos
 contract Closeable {
-    fun close(var self: Self) -> Unit
+    close(f: Self)
 }
 ```
 
-`close` 的首参数为 `Self` 接收者，返回 `Unit`，不携带错误契约。这样避免“清理失败覆盖主体成功/失败”的复杂语义；若清理可能失败，应在函数体内用 `or` 自行处理。
+`close` 的首参数为 `Self` 接收者，返回 `Unit`（省略即 Unit），不携带错误契约。契约的声明语法见 [核心修订提案](core-revision.md) §15.7。这样避免“清理失败覆盖主体成功/失败”的复杂语义；若清理可能失败，应在函数体内用 `or` 自行处理。
 
 ### 2. 定义资源类型并实现清理
 
 ```lumos
 struct File { handle: [i8] }
 
-fun Closeable.close(var f: File) -> Unit {
-    ffi act c_close(f.handle)
+fun Closeable.close(f: File) {
+    ffi act c_close(f.handle)   // 示意：经 ffi 关闭句柄
 }
 ```
 
@@ -67,7 +67,7 @@ val n = with f = open("log.txt") {
 清理函数内部自己用 `or` 处理错误（记录、忽略、或转为日志），不影响 `with` 表达式的返回值：
 
 ```lumos
-fun Closeable.close(var f: File) -> Unit {
+fun Closeable.close(f: File) {
     c_close(f.handle) or log("close failed: $e")
 }
 

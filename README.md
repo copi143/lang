@@ -1,8 +1,8 @@
 # lumos
 
-一门实验性编译型语言：值语义 struct、tagged union（variant）、数据表 enum、Result[T, E] 错误处理、lambda 与非局部退出、显式所有权（val / var / mut inout 参数）、
-泛型与契约、use 文件模块（别名 / 可见性 prv·默认包内可见·pub / 通配 / 目录导入）
-。\n编译到 LLVM IR，自带小型 C 运行时（引用计数）。
+一门实验性编译型语言：值语义 struct、tagged union（variant）、数据表 enum、`Result[T, E]` 错误处理、lambda 与非局部退出、显式所有权（`val` / `var` / `rw` 参数）、
+泛型与契约、use 文件模块（别名 / 可见性 prv·默认包内可见·pub / 通配 / 目录导入）。
+编译到 LLVM IR，自带小型 C 运行时（引用计数）。
 
 > **事实源声明**：仓库当前实现、测试与 `LumosParser.g4`/`LumosLexer.g4` 是语言语义、语法、诊断、ABI、运行时与工具链的唯一事实源。版本之间保持最新实现的一致性，兼容性以当前实现为准。
 
@@ -11,10 +11,10 @@
 - **值语义 struct**：字段直比，`==` 内容相等，拷贝产生独立值。
 - **tagged union**：variant 带标签的和类型，支持限定名构造与穷尽 match。
 - **数据表 enum**：编译期固定的行列表，首列 `name` 为主键，零载荷变体复用 flat variant 通道。
-- **错误处理**：`Result[T, E]` 可存储数据类型，返回位置的 `T or E` 要求调用方立即处理，`wrap`/`or`/`fail`/`check`/`check_result` 形成完整契约。
+- **错误处理**：`Result[T, E]` 可存储数据类型，返回位置的 `T or E` 要求调用方立即处理，`or`/`fail`/`as Result` 构成立即处理契约。
 - **lambda 与非局部退出**：捕获快照、颜色推断（fun/act）、`leave` 关键字、函数值存储/传参/返回/调用、非局部 `return`。
-- **显式所有权**：`val` / `var` / `mut` inout 参数，写回与回滚，末次使用分析（LastUse）、失败回滚（FailOrder）、唯一性数据流（Uniq）。
-- **泛型与契约**：混合单态化通道，泛型 fun/act 与泛型 struct，契约定义需求集，调用解析到唯一身份。
+- **显式所有权**：`val` / `var` / `rw` 参数，写回与回滚，末次使用分析（LastUse）、失败回滚（FailOrder）、唯一性数据流（Uniq）。
+- **泛型与契约**：混合单态化通道，泛型 fun/act 与泛型 struct，契约定义需求集，方法式调用解析到唯一身份或 `default` 行指定的默认身份，其余身份用限定式。
 - **文件模块**：`use` 装载文件模块，支持别名 / 可见性（`prv` 只有本文件可见，什么都不写 = 包内可见，`pub` 对所有人可见）/ 通配 / 目录导入，`%%` 全路径恒可达。
 
 ## 快速开始
@@ -25,7 +25,7 @@
 ./gradlew build --offline
 ```
 
-需要 JDK。LLVM / clang 仅在运行 LLVM 后端测试与编译产物时需要。
+需要 JDK 25（Gradle toolchain，见 `build.gradle.kts` 的 `jvmToolchain(25)`）。LLVM / clang 仅在运行 LLVM 后端测试与编译产物时需要。
 
 ### 测试
 
@@ -46,12 +46,15 @@ build/install/lumos/bin/lumos examples/caesar.lm -o caesar
 ./caesar
 ```
 
-CLI 用法：`lumos [--emit-llvm] [--lint <rule>=<level>] [-o out] <file>`。默认编译到二进制，`--emit-llvm` 输出 LLVM IR 文本。
-`--lint short-circuit-effects=error|warning|ignore`（默认 error）与 `--lint sibling-effects=...`（默认 warning）控制效果风格诊断。
+CLI 用法：`lumos [--emit-llvm] [--arch <key>] [--env <spec>] [--mode fast|full] [-Xno-verify] [-O0..-O3] [--lint <slug>=<level>] [-o out] <file>`。
+默认编译到二进制，`--emit-llvm` 输出 LLVM IR 文本；`--arch`/`--env` 声明目标（缺省宿主，见 [系统级编程](docs/system-programming.md) §2），
+`--mode fast` 把代码生成档收缩为外部可达闭包（缺省 `full`，见 [编译管线](docs/pipeline.md)），`-Xno-verify` 关闭 Core 形态逐 pass 验证，`-O0..-O3` 是 clang 优化级别。
+清单模式：在含 `lumos.toml` 的目录下 `lumos`、`lumos run` 或 `lumos build`（不收参数），见 [项目清单规范](docs/manifest.md)。
+`--lint <slug>=error|warning|ignore` 按 slug 调整诊断级别（如 `--lint sibling-effect=error`）；slug 与默认级别见 [诊断编号索引](docs/diagnostics.md)。
 
 示例源码：
 
-```text
+```lumos
 act main -> i32 {
     print("hello")
     return 0
@@ -68,15 +71,18 @@ act main -> i32 {
 ├── README.md             # 项目概览与文档索引（本文件）
 ├── docs/                 # 语言设计与实现文档
 ├── examples/             # 可运行示例源码
-├── resources/runtime     # C 运行时（rt.c，引用计数 / 字符串 / 数组）
+├── resources/runtime     # C 运行时（rt.c：引用计数 / 字符串 / 数组 / Map）与 .lm 内置运行时
 ├── src/                  # Kotlin 编译器源码
 │   ├── antlr/            # ANTLR 文法（LumosParser.g4 / LumosLexer.g4）
-│   ├── parse/            # 前端：文法到前端 AST
+│   ├── standard/         # 前端：parse/（文法到前端 AST、use 装载图）、lowering/（去糖与 def 求值）
 │   ├── ast/              # IR 节点定义（standard / core / low）
-│   ├── core/             # Core 上的 pass（去糖 / 求值 / 单态化 / 分析）
-│   ├── low/              # Core→Low 下降与 Low→LLVM 翻译
-│   ├── emit/             # LLVM C API 封装
-│   └── builtin/          # 内建名录（%% 树 / 预导入别名）
+│   ├── sema/             # 类型检查、泛型/契约解析、布局
+│   ├── core/             # Core 上的 pass（passes/）、Core→Low 下降（lowering/）、管线与验证（pipeline/）
+│   ├── low/              # Low 验证、Low→LLVM 翻译与 ffi ABI
+│   ├── builtin/          # 内建名录（%% 树 / 预导入别名）
+│   ├── entry/            # CLI 编译器入口（Compiler.kt）与 LSP 服务（lsp/）
+│   ├── pipeline/         # 按需编译的节点账本与调度器
+│   └── shared/           # 跨层工具：诊断、emit/（LLVM C API 封装）、文件系统、目标三元组
 ├── test/                 # 编译器测试
 ├── build.gradle.kts      # Gradle 构建脚本
 ├── settings.gradle.kts
@@ -124,14 +130,15 @@ act main -> i32 {
 | 文档 | 主题 | 状态 |
 |---|---|---|
 | [docs/ownership.md](docs/ownership.md) | 所有权语义与求解器 | 部分实现 |
+| [docs/resource-scope.md](docs/resource-scope.md) | 资源作用域与清理（with） | 设计定稿，部分实现（`with pin`、`with env` 已实现） |
 
 ### 设计定稿，未实施
 
 | 文档 | 主题 | 状态 |
 |---|---|---|
 | [docs/exit-cleanup.md](docs/exit-cleanup.md) | 程序退出清理模式 | 设计定稿，未实施 |
-| [docs/manifest.md](docs/manifest.md) | 项目清单规范 | 设计定稿，期1-3已实施 |
-| [docs/name-system.md](docs/name-system.md) | 名字体系 | 设计定稿，期 1/2 已实施 |
+| [docs/manifest.md](docs/manifest.md) | 项目清单规范 | 设计定稿，期 1-4 已实施（层 2 lock 随包管理器落地） |
+| [docs/name-system.md](docs/name-system.md) | 名字体系 | 设计定稿，期 1-4 已实施（收编 `+` 随 registry 留位） |
 
 ### 研究提案
 
@@ -151,6 +158,7 @@ act main -> i32 {
 |---|---|---|
 | [docs/compiler-layers.md](docs/compiler-layers.md) | 编译器分层 | 分层设计与包结构约定 |
 | [docs/core-ast.md](docs/core-ast.md) | Core AST 与去糖 | Core AST、去糖与 def 求值 |
+| [docs/pipeline.md](docs/pipeline.md) | 编译管线：按需编译架构 | 部分实现（纵切片 1-4 已落地，切片 5 未实施） |
 | [docs/conversions.md](docs/conversions.md) | 类型转换体系 | 六类转换与属性矩阵 |
 | [docs/diagnostics.md](docs/diagnostics.md) | 诊断编号索引 | 编号基建已落地，按大类扫尾中 |
 
@@ -158,24 +166,30 @@ act main -> i32 {
 
 | 包 | 职责 | 关键文件 |
 |---|---|---|
-| `lumos.parse` | 文法到前端 AST、`use` 装载图 | `Parse.kt`, `AstBuilder.kt`, `Load.kt`, `FileModule.kt` |
+| `lumos.standard.parse` | 文法到前端 AST、`use` 装载图与可见面 | `Parse.kt`, `AstBuilder.kt`, `Load.kt`, `FileModule.kt`, `GlobalRootLoader.kt`, `LayoutCheck.kt` |
+| `lumos.standard.lowering` | 去糖（surface AST → Core）与 def 编译期求值 | `Desugar.kt`, `CoreEval.kt` |
 | `lumos.sema` | 类型检查、泛型/契约解析、布局 | `Check.kt`, `CheckDecl.kt`, `CheckStmt.kt`, `CheckExpr.kt`, `CheckCall.kt`, `CheckType.kt`, `GenericCall.kt`, `GenericStruct.kt`, `Layout.kt` |
 | `lumos.builtin` | 内建名录（%% 树 / 预导入别名 / 表驱动检查） | `BuiltinTypes.kt`, `BuiltinFuncs.kt`, `BuiltinTree.kt` |
 | `lumos.ast` | IR 数据定义与跨层词汇 | `Shared.kt`, `TypeAst.kt`, `SemaType.kt`, `Symbol.kt`, `SharedDecl.kt`, `Pattern.kt`, `Conversion.kt`, `ConversionKind.kt` |
 | `lumos.ast.standard` | 前端 AST 节点 | `StandardAst.kt` |
 | `lumos.ast.core` | Core AST 节点（去糖后的核心） | `CoreAst.kt` |
 | `lumos.ast.low` | Low AST 节点（接近 LLVM IR） | `LowType.kt`, `LowValue.kt`, `LowAst.kt`, `LowTerminator.kt` |
-| `lumos.core` | Core 上的 pass：去糖 / 规范化 / 求值 / 单态化 / 分析 | `Desugar.kt`, `CoreEval.kt`, `Monomorphize.kt`, `Anf.kt`, `CoreLastUse.kt`, `CoreWalk.kt` |
-| `lumos.low` | Core→Low 下降与 Low→LLVM 翻译 | `CoreToLow.kt`, `LowerExpr.kt` 等 |
-| `lumos.emit` | LLVM C API 封装（LowToLlvm 共用） | `LlvmSupport.kt` |
+| `lumos.core.passes` | Core 上的 pass：结构下降、单态化、栈化与版本化、所有权分析 | `LowerFor.kt`, `Anf.kt`, `LowerMatch.kt`, `LowerCatch.kt`, `Monomorphize.kt`, `Stackify.kt`, `Versionize.kt`, `SlotResolve.kt`, `NoHeap.kt`, `CoreOwnership.kt` |
+| `lumos.core.lowering` | Core→Low 下降 | `CoreToLow.kt`, `LowerExpr.kt`, `LowerOwnership.kt`, `LowerLambda.kt` 等 |
+| `lumos.core.pipeline` | pass 编排与形态契约验证 | `CorePipeline.kt`, `CoreForm.kt`, `CoreVerifier.kt` |
+| `lumos.low` | Low 验证、Low→LLVM 翻译、ffi ABI 分类 | `LowCheck.kt`, `LowToLlvm.kt`, `FfiAbi.kt` |
+| `lumos.shared.emit` | LLVM C API 封装与运行时源清单 | `LlvmSupport.kt`, `LlvmJit.kt`, `RtSources.kt` |
+| `lumos.entry` | CLI 编译器入口、清单与 LSP 服务 | `Compiler.kt`, `Manifest.kt`, `lsp/` |
+| `lumos.pipeline` | 按需编译的节点账本与调度器 | `Demand.kt` |
 
 ### 一段源码的旅程
 
 ```
-parse → Load(use 闭包) → Check → Layout → Desugar → CoreEval →
-LowerFor → Anf → LowerIf → FlattenBranches → LowerMatch → LowerCatch →
-Monomorphize → 分析(LastUse/FailOrder/Uniq) → CoreCheck   得到 Core
-CoreToLow → LowCheck → LowToLlvm   生成 LLVM IR
+Parse → Load(use 闭包) → Check → Layout → Desugar → CoreEval →
+LowerFor → BoundsProve → Anf → LowerIf → FlattenBranches → LowerMatch → LowerCatch →
+Monomorphize → Stackify → CallGraph → StackifyLambda → Versionize → SlotResolve → NoHeap →
+CoreLastUse → CoreFailOrder → CoreUniq     得到 Core（每个 pass 前后由 CoreVerifier 验证形态）
+CoreToLow → LowCheck → LowToLlvm            生成 LLVM IR
 ```
 
 ## 开发

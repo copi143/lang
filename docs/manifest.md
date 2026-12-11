@@ -1,16 +1,19 @@
-# 项目清单规范（设计定稿，期1-3已实施）
+# 项目清单规范（设计定稿，期 1-4 已实施）
 
-**当前状态：设计定稿，期1-3已实施。** 本文档是项目配置文件（`lumos.toml`）的**权威规范**；
+**当前状态：设计定稿，期 1-4 已实施。** 本文档是项目配置文件（`lumos.toml`）的**权威规范**；
 依赖别名纪律、预导入与通配见 [名字体系](name-system.md)（本文不重复其内容，只引用）。
-期1（全精确版本、无锁文件）、期2（清单发现与本地路径依赖）、期3（全局根 `::` 与 `use ::` 导入）已实施；
-期4（`[prelude]`/`[prelude.errors]` 生效）与层2（lock 文件）随包管理器落地，暂不生效。
+期1（全精确版本、无锁文件）、期2（清单发现与本地路径依赖）、期3（全局根 `::` 与 `use ::` 导入）、
+期4（`[prelude]`/`[prelude.errors]` 生效；收编 `+` 随 registry 留位）已实施；
+层2（lock 文件）随包管理器落地，暂不生效。
 
 ## 1. 文件与发现
 
 - 文件名 **`lumos.toml`**(TOML;`[deps]` 语法已定稿在此格式上),位于**包根目录**。
-- 包 = 清单 + `src` 指向的内容;一目录一包。
-- 发现:CLI 在当前目录向上查找最近的 `lumos.toml`(git 风格);`lumos run/build`
-  无参数在包根工作;`--manifest 路径` 显式指定。
+- 包 = 清单所在的目录(成员归属按最长路径前缀计算,嵌套清单取内层;可见性按包取舍,
+  见名字体系 §8.1);一目录一包。
+- 发现:CLI 在当前目录向上查找最近的 `lumos.toml`(git 风格);`lumos`、`lumos run`、
+  `lumos build` 无参数在包根工作(清单模式不收参数,`--lint` 走默认级别);
+  `--manifest 路径` 显式指定未实施。
 - **无清单 = 纯文件项目**:`lumos main.lm` 永远直接运行(零配置底线,装载语义
   见名字体系 §8"程序与文件")。
 
@@ -39,14 +42,14 @@ lumos = "0.1"          # 最低语言版本
 双解析模式(语义定稿见名字体系 §8):
 
 ```toml
-src = "src/main.lm"   # 文件:项目面 = 该文件 pub 面,可挂根级名字(::mypkg.f)
+src = "src/main.lm"   # 文件:项目面 = 该文件的可见面(pub 面对依赖方,同包成员另见包内面),可挂根级名字(::mypkg.f)
 src = "src"           # 目录:入口 = 扫描生成的虚拟模块(不能挂根名)
 ```
 
 路径相对清单目录;规范形规则同 use 路径(名字体系 §6)。
 **目录入口的执行入口约定**：src 是目录时，目录中的 `main.lm` 是程序入口
 （按入口装载——其 `main` 即程序入口、名字不内部化）；其余成员的 `main`
-是私有声明。缺失 `main.lm` 在装载时点名。
+是普通声明（不作入口，可见性同其它声明）。缺失 `main.lm` 在装载时点名。
 
 ## 4. [deps]
 
@@ -119,40 +122,44 @@ out = "bin"            # 输出子目录(默认见 §6)
 opt = "debug"          # debug|release(v1 单模式,占位)
 
 [run]
-exit = "normal"        # full|normal|fast|abort;默认 normal
+exit = "normal"        # full|normal|fast|abort;默认 normal(未实施)
 
 [dev-dependencies]     # 测试期依赖(测试框架落地时生效)
 [workspace]            # 多包工作区(成员清单;单包阶段为空)
 
-arch = "amd64"         # 硬件架构(已实现:登记 amd64/arm64,装载期校验)
-env = "linux+glibc"    # 软件环境(受理为参照:解析存储,不诊断、不改变产物)
-[assert]               # 编译结果断言段(alloc/dbgmsg 等)
+arch = "amd64"         # 硬件架构(已实现:登记 amd64/arm64/ia32/thumbv7m,装载期校验)
+env = "linux+glibc"    # 软件环境(已实现:形态与 arch×env 组合在登记表校验,决定 triple 与入口/链接通道)
+[assert]               # 编译结果断言段(alloc/dbgmsg 等;未实施)
 ```
 
 `arch`、`env` 与 `[assert]` 段的语义、取值与审计规则定稿于
-[系统级编程](system-programming.md) §2 与 §5;`arch` 已按该节首批
-子集落地(清单键与 CLI `--arch` 同源),`env` 受理为参照(登记表
-校验随 env 轴落地),`[assert]` 留位。
+[系统级编程](system-programming.md) §2 与 §5;`arch`、`env` 两键已落地
+(清单键与 CLI `--arch`/`--env` 同源),`[assert]` 留位。
+
+实现现状(严格校验):顶层只认 `src`/`arch`/`env` 三个键,表只认 `[package]`、
+`[deps]`、`[prelude]`、`[prelude.errors]`、`[build]`、`[dev-dependencies]`、
+`[workspace]`;其中 `[build]`/`[dev-dependencies]`/`[workspace]` 只解析不生效,
+`[run]`、`[assert]` 与其余未知字段/表在清单装载时点名拒绝。
 
 `[run] exit` 的语义、四档模式与优先级见 [程序退出清理](exit-cleanup.md)。
 
 ## 9. 示例三则
 
 ```toml
--- 最小应用(匿名,一行)
+# 最小应用(匿名,一行)
 src = "main.lm"
 
--- 标准应用
+# 标准应用
 src = "src/main.lm"
 [deps]
 std = "0.4"
 
--- 库
+# 库
 [package]
 name = "myutils"
 version = "0.1.0"
 lumos = "0.1"
-src = "myutils.lm"     -- 库面 = 该文件 pub 面
+src = "myutils.lm"     # 库面 = 该文件的可见面
 ```
 
 ## 10. 未选择方案

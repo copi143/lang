@@ -233,9 +233,10 @@ TLSF 实例，1 MiB 起 ×4 几何增长，裸 `mmap`/`munmap` 经
 - 「用户提供」的符号由用户在任意编译单元以带体 ffi 函数定义（导出定义
   设定为保留，见 §7.2）；链接前审计核对符号清单完备性，缺失时点名缺失
   符号与该 env 的提供方约定。
-- 入口约定：libc 系 env 由 crt0 进入 `main`；`syscall`、`kernel`
-  与 `none` 环境的入口由用户以 `@symbol("_start")` 的带体 ffi 等
-  形式定义，编译器按 env 约定省略 `main` 包装。
+- 入口约定（已实现的通道见 §2）：libc 系 env 由 crt0 进入 `main`；`syscall` 的入口
+  由 rt 的 `lm_start.c` 提供（naked `_start`：`call main` → `exit_group`）；裸机
+  `none` 由内置向量表/启动代码进入 `main`；`kernel` 环境的入口由用户以
+  `@symbol("_start")` 的带体 ffi 等形式定义（该通道未实施）。
 
 ## 4. 分配器推导
 
@@ -370,7 +371,7 @@ std/
 | `@naked` | 无 prologue/epilogue 的函数体 | kernel·none | 未实施 |
 | `@interrupt` | interrupt 调用约定 | kernel·none | 未实施 |
 | `@section` | 段放置（纯放置修饰，ffi val/函数用） | 全 env | 部分实现（§7.1） |
-| `arch` | 目标架构声明（清单键 / `--arch`） | 全 env | 已实现，amd64/arm64（§2） |
+| `arch` | 目标架构声明（清单键 / `--arch`） | 全 env | 已实现，amd64/arm64/ia32/thumbv7m（§2） |
 | `@symbol` | ffi 外部符号名覆盖；带体 ffi 保留 | 全 env | 已实现（§7.2） |
 | `syscall` | 裸系统调用（`@syscall` 能力授予） | 全 env，arch 门另计 | 已实现，x86_64（§7.3） |
 | `&f` | 函数地址、链接期常量（中断表） | 全 env | 已实现（§7.4） |
@@ -539,7 +540,7 @@ LowToLlvm `emitSyscall` 经 `LlvmModule.inlineAsm` 发 `LLVMGetInlineAsm`
 - 优先级注记：`&` 比 `as`/`to`/`bitcast` 低——`&f bitcast u64`
   须写 `(&f) bitcast u64`，Check 对 CastExpr 操作数点名引导。
 
-实现通路：`AMP unaryExpr`（`LumosParser.g4`）→ `FnAddrExpr` →
+实现通路：一元前缀 `AMP`（`headUnary`/`freeUnary`，`LumosParser.g4`）→ `FnAddrExpr` →
 `fnAddrExpr`（范围/授予/def 门禁）与 `linked` 回填（`src/sema/`）→
 `CoreFnAddrExpr` → `CoreProgram.exportedConsts`（链接期档）/
 `linkedConsts`（internal 档，CoreEval 回填原体）→ `constInitOf`

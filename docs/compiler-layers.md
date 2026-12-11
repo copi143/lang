@@ -1,5 +1,7 @@
 # 编译器分层
 
+**当前状态：已实现。** 独立的 Full AST（宏/DSL 展开层）与 lambda 下降处于未实施状态，见文末「降级边界」。
+
 ## 目标
 
 把“语法扩展 / 语法糖 / 语言核心语义 / 平台相关细节”拆到不同 AST 层，让每层只承担一种职责，便于单独测试、分析和替换后端。
@@ -24,8 +26,10 @@ LLVM 后端只消费 Low，经 `CoreToLow -> LowCheck -> LowToLlvm` 生成 IR；
 
 - 三层 IR 的**节点定义**统一放在 `lumos.ast` 子树（`lumos.ast.standard` / `lumos.ast.core` / `lumos.ast.low`，目录 `src/ast/...`）。
 - 对 IR 的**变换与分析**放在顶层包。
-- `lumos.core` 为 Core 上的 pass；`lumos.low` 为 Core→Low 下降与 Low 翻译；
-- `lumos.emit` 仅剩 `LlvmSupport`（LLVM C API 封装，LowToLlvm 共用）。
+- `lumos.standard`（`src/standard/`）是前端：`parse` 把文法构造成前端 AST 并装载 `use` 闭包，`lowering` 负责去糖（`Desugar`）与 def 编译期求值（`CoreEval`）。
+- `lumos.core` 分三处：`lumos.core.passes`（`src/core/passes/`）为 Core 上的 pass，`lumos.core.lowering`（`src/core/lowering/`）为 Core→Low 下降，`lumos.core.pipeline`（`src/core/pipeline/`）为 pass 编排与形态契约验证。
+- `lumos.low`（`src/low/`）为 Low 层验证（`LowCheck`）、Low→LLVM 翻译（`LowToLlvm`）与 ffi ABI 分类（`FfiAbi`）。
+- `lumos.shared.emit`（`src/shared/emit/`）是 LLVM C API 封装（`LlvmSupport`、`LlvmJit`）与运行时源清单（`RtSources`），LowToLlvm 与测试共用。
 - 跨层共享的词汇（`SemaType`、`TypeAst` 族、`Symbol` 族、声明族、转换分类）在 `lumos.ast` 根部。
 - 按类别分文件：
   - `Shared.kt` 词汇枚举。
@@ -53,7 +57,7 @@ LLVM 后端只消费 Low，经 `CoreToLow -> LowCheck -> LowToLlvm` 生成 IR；
 - 当前的前端 AST 就是 Standard AST（`lumos.ast.standard`，由 parse 直接构造）；它已去掉词法层细节，但仍保留核心语法糖。
 - 只保留核心语法和显式语法糖，不再包含宏和 DSL 扩展。
 - 用户可见的名字、类型、效果、别名、逃逸等检查在这里完成。
-- 语法糖在进入 Core AST 前被去掉，例如 `for`、表达式形式的 `if`、`match`、`or`、`wrap`。
+- 纯表达式包装（括号分组、`as Result`）在进入 Core AST 前由 `Desugar` 去掉；`for`、表达式形式的 `if`、`match`、`or`/`fail` 进入 Core 后由 Core pass 逐步下降。
 - 控制流仍保留语言级结构；宏级或平台扩展级构造已在本层之前处理完毕。
 
 ### Core AST
@@ -66,7 +70,7 @@ LLVM 后端只消费 Low，经 `CoreToLow -> LowCheck -> LowToLlvm` 生成 IR；
 - 泛型函数模板在结构下降完成后由 `Monomorphize` 展开：深拷贝函数体并替换类型参数、函数帧 / lambda 帧与退出目标，按实例生成具体函数；嵌套调用按目标模板的复合形参结构推导实例域，同键递归调用由预登记占位终止。
 - 泛型 struct 则更早在 Check 阶段完成实例化注入（生成字段已替换的具体声明）。
 - `MONOMORPHIC` 契约检查可执行函数及其 Core 表达式；泛型 struct 模板仍可作为声明留在 `program.decls`，不属于执行体契约范围。
-- 最终 `Analyzed` 验证直接发生在 `CoreUniq` 的输出边界；`CoreCheck` 只是保留的兼容 API。具体约束由分阶段 `CoreVerifier` 统一实现，不承担用户可见诊断。
+- 最终 `Analyzed` 验证直接发生在 `CoreUniq` 的输出边界（`CorePassRunner` 对每一步在执行前后各验证一次，CLI 的 `-Xno-verify` 关闭）。具体约束由分阶段 `CoreVerifier` 统一实现，不承担用户可见诊断。
 
 ### Core 层内形态与阶段契约
 
@@ -82,14 +86,18 @@ Surface -> ForLowered -> Anf -> IfLowered -> FlatBranches
 | Pass | 输入形态 | 输出形态 |
 | --- | --- | --- |
 | `LowerFor` | `Surface` | `ForLowered` |
+| `BoundsProve` | `ForLowered` | `ForLowered` |
 | `Anf` | `ForLowered` | `Anf` |
 | `LowerIf` | `Anf` | `IfLowered` |
 | `FlattenBranches` | `IfLowered` | `FlatBranches` |
 | `LowerMatch` | `FlatBranches` | `MatchLowered` |
 | `LowerCatch` | `MatchLowered` | `Structured` |
 | `Monomorphize` | `Structured` | `Monomorphic` |
+| `Stackify` / `CallGraph` / `StackifyLambda` / `Versionize` / `SlotResolve` / `NoHeap` | `Monomorphic` | `Monomorphic` |
 | `CoreLastUse` / `CoreFailOrder` | `Monomorphic` | `Monomorphic` |
 | `CoreUniq` | `Monomorphic` | `Analyzed` |
+
+形态不变（`Monomorphic` → `Monomorphic`）的 pass 是标记型或分析型：`BoundsProve` 给可证在界的下标置 `boundsProven`，`Stackify`/`StackifyLambda` 做栈化决策，`CallGraph` 采集调用事实，`Versionize` 做版本化决策，`SlotResolve` 发绑定身份，`NoHeap` 验证 `@mem` 契约（违规抛 `CompileError`）。
 
 形态由两类约束组成：
 
@@ -206,16 +214,12 @@ Standard-like surface AST
   -> Desugar
   -> CoreEval
   -> CorePipeline
-       -> LowerFor
-       -> Anf
-       -> LowerIf
-       -> FlattenBranches
-       -> LowerMatch
-       -> LowerCatch
-       -> Monomorphize
+       -> LowerFor → BoundsProve → Anf → LowerIf → FlattenBranches
+       -> LowerMatch → LowerCatch → Monomorphize
+       -> Stackify → CallGraph → StackifyLambda → Versionize → SlotResolve → NoHeap
        -> CoreLastUse / CoreFailOrder / CoreUniq
            （CoreUniq 输出边界验证最终 Analyzed）
-  -> CoreToLow -> LowToLlvm
+  -> CoreToLow -> LowCheck -> LowToLlvm
 ```
 
 未实施项与路线：

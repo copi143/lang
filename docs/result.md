@@ -40,16 +40,16 @@ act main() -> i32 {
 ## 显式构造与上下文推导
 
 ```text
+// 函数体内（顶层 val 的初值走 def 求值，不支持 Result 构造）：
 val a: Result[i32, Error] = Result.ok(42)
-val b: Result[i32, Error] = Result.err(negative)
+val b: Result[i32, Error] = Result.err(Error.negative)
 
 fun make() -> Result[i32, Error] {
     return Result.ok(42)
 }
 
 fun take(r: Result[i32, Error]) -> i32 { return r or 0 }
-// 在函数体中：
-print(take(Result.err(negative)))
+print(take(Result.err(Error.negative)))
 ```
 
 构造器从显式变量类型、赋值目标、函数参数或函数返回类型获得完整的 `Result[T,E]` 上下文；上下文会继续传入括号、块尾表达式、if/match 分支及嵌套构造器。不会跨语句猜测类型，也不会仅凭另一个分支自动补全未标注的结果类型。
@@ -94,7 +94,7 @@ Result 的有效载荷类型覆盖标量、flat struct、托管对象与另一�
 
 act 已经产生的输出及身份写入不回滚。新增测试同时验证普通数组（var 参数）的写入被撤销、身份 struct 的数组字段写入保留。
 
-多实参调用按绑定身份检查重叠读写：同一绑定不能在多个实参中一边读取、一边写回，也不能重复作为可写参数。检查包含实参中的嵌套调用和赋值块；val/常量不能作为 var/mut 实参。两个独立的 COW 副本可以分别作为普通实参和写回实参。
+多实参调用按绑定身份检查重叠读写：同一绑定不能在多个实参中一边读取、一边写回，也不能重复作为可写参数。检查包含实参中的嵌套调用和赋值块；val/常量不能作为 `var`/`rw` 实参。两个独立的 COW 副本可以分别作为普通实参和写回实参。
 
 前面的实参、字段或字符串操作数已产生拥有型临时值时，其后表达式提前失败会释放这些临时值。同名变量遮蔽、循环迭代及提前返回的清理由各自绑定独立管理。
 
@@ -111,15 +111,15 @@ act 已经产生的输出及身份写入不回滚。新增测试同时验证普�
 
 | 类别 | 说明 |
 |------|------|
-| 可达对象图 | `var` 参数嵌套的 struct/数组/variant/string 的**进一步修改** |
-| 嵌套 `mut` 别名 | 通过 `mut` 别名对同一对象的写入 |
+| 可达对象图 | 保证范围只覆盖直接参数的浅层字段；`var` 参数嵌套的值类型对象（struct/数组/variant/string）在当前实现里经入口克隆与 COW 隔离，失败后调用方观察到原值（见下方示例） |
+| 身份类型句柄 | 经 `identity struct`/`mut[T]` 盒句柄的写入——共享对象已演化，不回滚 |
 | 全局/静态状态 | 模块级常量、全局变量（当前无语法） |
 | I/O 与外部副作用 | `print`、文件操作、C FFI 调用等 |
 | 分配/释放 | 失败路径上已发生的 `retain`/`release`/`clone` |
 
 ### 约束与契约
 
-- `fun` **禁止产生不可回滚的外部副作用**（编译器不强制检查，属于语义契约；违约导致未定义行为）
+- `fun` **禁止产生不可回滚的外部副作用**（由 Check 强制：`fun` 不能调用 act、执行 I/O 或写身份对象）
 - 调用可失败函数的 `fun`，其 `var` 参数必须满足：失败路径不修改可观察状态  
   （当前由 `CoreFailOrder` 分析保证：失败前的写入标记为 conditional）
 - 回滚实现在 LLVM 后端：`CoreFailOrder` 产出的 `failPlanViolation` 传递到 `CoreToLow` 的 `InoutParam.alwaysCommit=false` 分支，失败块跳过写回
@@ -127,19 +127,39 @@ act 已经产生的输出及身份写入不回滚。新增测试同时验证普�
 ### 示例
 
 ```lumos
-struct Node { val: i32, next: Obj }
+struct Inner { v: i32 }
+struct Node { v: i32, inner: Inner }
+variant Err { boom }
 
 fun mutate(var n: Node) -> i32 or Err {
-    n.val = 10           // 浅层字段：失败时回滚
-    n.next.val = 20      // 嵌套对象字段：失败时 NOT 回滚（n.next 是对象引用）
-    fail Err
+    n.v = 10           // 浅层字段：失败时回滚
+    n.inner.v = 20     // 嵌套的值类型对象：写入经入口克隆与 COW 隔离，失败后调用方仍见原值
+    fail Err.boom
 }
 
 act main() {
-    var node = Node#{ val: 1, next: Obj#{ val: 2 } }
+    var node = Node#{ v: 1, inner: Inner#{ v: 2 } }
     mutate(node) or 0
-    // node.val == 1 (回滚)
-    // node.next.val == 20 (NOT 回滚 - 嵌套对象)
+    print(node.v)       // 输出 1
+    print(node.inner.v) // 输出 2
+}
+```
+
+对照：经身份类型句柄的写入在失败后保留（`fun` 不能写身份对象，下例用 `act`）：
+
+```lumos
+identity struct Cell { v: i32 }
+variant Err { boom }
+
+act touch(cell: Cell) -> i32 or Err {
+    cell.v = 40
+    fail Err.boom
+}
+
+act main() {
+    val cell = Cell#{ v: 0 }
+    touch(cell) or 0
+    print(cell.v)       // 输出 40（身份写不回滚）
 }
 ```
 
@@ -153,4 +173,4 @@ act main() {
 - 通用容器处于未实施状态；函数类型语法、函数值与 lambda 已实现（见 [Lambda 与函数值规定](lambda.md)）。
 - 失败传播的消费方式：`or fail`、`as Result`，或**在返回 `T or E` 的 `fun` 内自动传播**（签名即授权，Check 合成 `or fail`；err 类型不匹配点名，`@noautofail` 可禁用）；`act` 与 lambda 内保持显式——裸调用必须 `or fail` 或 `as Result`。`as Result` 复用转换中缀 `as` 与内建类型名 `Result`，不是独立关键字。
 
-验证：`./gradlew --offline test`。新增 `ResultTest` 覆盖静态拒绝规则和运行行为；运行用例使用 GCC ASan/UBSan（包含泄漏检测），临时产物在 `.tmp` 中创建并清理。
+验证：`./gradlew --offline test`。`test/ResultTest.kt` 覆盖静态拒绝规则和运行行为；运行用例经 clang 编译并链接对象级运行时（或经 MCJIT 进程内执行），临时产物在 `${java.io.tmpdir}/lumos/` 下创建并清理。ASan 覆盖由重型测试 `test/LlvmSanitizerTest.kt` 承担（`./gradlew heavyTest --offline`）。

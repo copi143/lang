@@ -86,7 +86,7 @@
 | 值对象嵌身份字段 | 值对象的拷贝对身份字段执行 `retain`（浅拷贝共享槽）；求解器的建模范围覆盖身份子图，值骨架的 `retain`/`release` 由优化器删除 |
 | 循环携带变量 | 循环入口把携带变量抬入 `共享(n)`；循环体内的移动被拒绝 |
 
-状态：§5 的移动条件、字段投影、`match` 绑定、`var` 写回、终块释放、`Result` 分支汇合、非局部退出传播释放已实现；`已取址` 禁写规则与循环携带变量的抬升属未实施（期 3）。
+状态：§5 的移动条件、字段投影、`match` 绑定、`var` 写回、终块释放、`Result` 分支汇合、非局部退出传播释放已实现；`已取址` 禁写规则已实现（期 3：`State.Borrowed` 格，`pin`/解引用产生借用，写入点禁 COW skip）；循环携带变量的抬升属未实施。
 
 ## 6. 所有权求解器
 
@@ -110,8 +110,8 @@
 ### 6.3 决策记录
 
 每次 `retain`/`release`/原地写/克隆后写的决策带一条规则标签：构造产新引用、末次使用移动、共享传参、借用、取址禁写、FFI 逃逸。
-`-Xdump-ownership` 打印每个位置的终态格与决策链；
-LSP 层的信息展示属后续扩展条目。
+决策链转储（JVM 系统属性 `lang.dump.ownership=true`）打印每个位置的终态格与决策链；
+LSP 悬停显示所有权决策（已实现，见 §7 末尾）。
 
 ### 6.4 诊断分层
 
@@ -168,7 +168,7 @@ ffi act c_unregister(@esc cb: [Callback]) -> @end [Callback]
 
 ### 7.4 与 pin 及非托管值的关系
 
-1. `borrow` 参数的有效期与当前实现一致：实参地址在调用期间稳定，`pin` 域规则（[核心修订提案](core-revision.md) §pin）原样适用。
+1. `borrow` 参数的有效期与当前实现一致：实参地址在调用期间稳定，`pin` 域规则（[核心修订提案](core-revision.md) §6.3）原样适用。
 2. `esc` 与 `own` 是唯一被允许越过 `pin` 窗口的所有权动作，且必须以换格（`已逃逸`）为代价。
 3. `ffi struct` 属非托管值：帧内按值复制、逃逸动作（返回、lambda 捕获、`esc` 实参）被 Check 拒绝；C 返回结构经调用点物化。
 4. `with` 资源作用域自动插入结束调用属后续扩展条目（§10 未选择方案 4）；当前版本结束调用由程序显式书写。
@@ -184,7 +184,7 @@ LSP hover 已显示所有权决策（move@末次使用等）：`CoreOwnership`
 采集决策链进 `CoreProgram.ownershipDecisions`,`SymbolQuery.hoverDocs` 构建
 结构化悬停文档（`List<Doc>` 受限 markdown 子集:代码块/段落/列表/术语行,
 渲染边界出字符串,新增生产者零拼接）,函数局部绑定追加决策段;
-`-Xdump-ownership` 同源数据（CLI dump 修复:决策现于 `analyzeLastUse` 末尾
+JVM 系统属性 `lang.dump.ownership=true` 的决策链转储与之同源（决策于 `analyzeLastUse` 末尾
 统一输出,ANF 临时名沿别名链回写源名）。
 `escapeMarker` 语法/解析/语义/签名计划/校验全链路；
 `CoreOwnership` 中逃逸窗口配对与 `checkUnclosedEscapeWindows` 资源警告；
@@ -208,11 +208,11 @@ Low 层的 `retain`/`release` 配对检查（§9 期 1）是上述义务的下�
 |---|---|---|
 | 1 | `LowCheck`（`src/low/LowCheck.kt`）补 `retain`/`release` 配对与支配粗检 | 注入漏释放的测试 pass 被配对检查捕获；全量测试三轮通过。状态：已实现（测试 `test/LowOwnershipCheckTest.kt`） |
 | 2 | 三分析合并为统一数据流 | 三个投影与现有分析行为一致；examples 差分零变化。状态：已实现：`CoreOwnership` 合并 CoreLastUse/CoreUniq/CoreFailOrder 三投影，差分测试锁定一致；`CoreScopes` 共享作用域骨架 |
-| 3 | `已取址` 格与禁写规则；`-Xdump-ownership` | `pin` 违规由分析判定；借用期间禁 COW skip；decision log 输出。状态：已实现：`CoreOwnership` 引入 `State.Borrowed` 格，`pin`/`deref` 产生借用，`writePoint` 禁 COW skip，`-Xdump-ownership` 输出决策链 |
+| 3 | `已取址` 格与禁写规则；决策链转储（`lang.dump.ownership=true`） | `pin` 违规由分析判定；借用期间禁 COW skip；decision log 输出。状态：已实现：`CoreOwnership` 引入 `State.Borrowed` 格，`pin`/`deref` 产生借用，`writePoint` 禁 COW skip，决策链转储输出 |
 | 4 | FFI 逃逸标记与窗口配对；环路径警告 | FFI escapeMarker(borrow/esc/own/end) 语法/类型/语义/签名计划/校验已实现；逃逸窗口配对与环路径警告已集成进 CoreOwnership。状态：已实现 |
 | 5 | 显式 `move`/`borrow` 语法提案 | 已裁决：不引入，详见 docs/move-borrow-syntax.md |
 
-现有验证通道：examples 差分（`test/ExampleTest.kt`）、ASan/LSan（`test/LlvmSanitizerTest.kt`，工具链缺失时跳过）。
+现有验证通道：examples 差分（`test/ExamplesBehaviorTest.kt`）、ASan/LSan（`test/LlvmSanitizerTest.kt`，重型测试，工具链缺失时跳过）。
 
 
 ## 10. 未选择方案

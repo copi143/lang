@@ -29,7 +29,7 @@ is_ascii(c: char) -> bool    // 标量值 <= 0x7F
 - char 参与 `==` 与大小比较，按标量值的大小关系定义；char 不参与 `+`/`-` 等算术，也不与数值隐式混算。
 - 内建 `len`、`print`、`codepoint`、`chr`、`bytes`、`str`、`is_ascii`、`array` 是预导入里的别名；用户同名声明合法并 shadow 预导入。
 - 真内建经 `%%` 全路径恒可达（保留名制已废除）。
-- `bytes(s)` 与 `str(...)` 的结果视为新值（不与实参建立别名关系），再绑定 `mut` 不会触发"不能把 COW 引用变成 mut"。
+- `bytes(s)` 与 `str(...)` 的结果视为新值（不与实参建立别名关系），对结果写入按普通值语义处理，不触发别名诊断。
 
 ## 运行时行为
 
@@ -58,6 +58,6 @@ is_ascii(c: char) -> bool    // 标量值 <= 0x7F
 - `str([]i32)` 拒绝非法字节序列（`strFromBytesTrapOnInvalidUtf8`）。
 - 静态拒绝：string 下标写（`stringIndexWriteIsRejected`）、`str` 错误实参（`strWrongArgTypeIsRejected`）。
 - `as char`（`castToCharIsRejected`）。
-- 示例回归：`chars.lm`、`caesar.lm`、`infix.lm`、`rpn.lm`、`pal.lm`、`walk.lm`纳入
-`charsExample`、`caesarExample`、`forInArrayAndString` 等测试。。
-- 运行用例使用 GCC（临时产物在 `.tmp` 下创建并清理）；`./gradlew --offline test` 全量通过。
+- 示例回归：`chars.lm`、`caesar.lm`、`infix.lm`、`rpn.lm`、`pal.lm`、`walk.lm` 由
+`ExamplesBehaviorTest`（金样 + 优化开关差分）与 `LlvmEndToEndTest` 锁定。
+- 运行用例经 clang 编译运行（临时产物在 `${java.io.tmpdir}/lumos/` 下创建并清理）；`./gradlew --offline test` 全量通过。

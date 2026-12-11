@@ -11,18 +11,21 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 - `src/ast/low/`（`lumos.ast.low`）按节点类别分四个文件：`LowType.kt`（类型/运算与谓词枚举）、
   `LowValue.kt`（操作数值）、`LowAst.kt`（模块/函数/基本块/指令）、`LowTerminator.kt`（终结符）。
   节点清单见文末。
-- `src/low/`：Core -> Low 的下降与翻译，按职责分九个文件——
+- `src/core/lowering/`（`lumos.core.lowering`）：Core -> Low 的下降，按职责分十二个文件——
   `CoreToLow.kt`（程序级状态、`rtSigs` 运行时签名表、`NlScan` 非局部扫描、lower 骨架、
   `FunctionLowering` 壳与工厂、Builder、类型工具）；
   `LowerExpr.kt` / `LowerOwnership.kt` / `LowerControl.kt` / `LowerNonLocal.kt` /
   `LowerLambda.kt` / `LowerBuiltin.kt` / `LowerVariant.kt`（变体构造与 tag/载荷读写、
-  两形态 boxed 布局）/ `LowerTable.kt`（表 enum 列访问）（均以
+  两形态 boxed 布局）/ `LowerTable.kt`（表 enum 列访问）/ `LowerFfi.kt`（ffi struct 值模型
+  与跨边界装填）/ `LowerInlineAccess.kt`（字段与 tag 读写的布局透明内联）/ `LowerStackify.kt`
+  （栈化槽的构造与寻址）（均以
   `fun CoreToLow.FunctionLowering.xxx` 扩展承载；扩展访问 outer 成员经壳内转发层，构造嵌套下降实例经
   `newLambdaLowering` / `newAdapterLowering` 工厂）。
+- `src/low/FfiAbi.kt`：ffi ABI 分类与展开计划——SysV x86-64（amd64，arm64 暂复用）、i386 cdecl、AAPCS soft（thumbv7m）三套目标 ABI 的参数/返回分类。
 - `src/low/LowCheck.kt`：模块验证器——块与标签完整性、跳转参数个数、SSA 唯一定义与
-  use 有定义、操作数类型一致（`LowPtr(null)` 为指针通配）、返回值与签名一致；指令与
+  use 有定义、操作数类型一致（`LowType.Ptr(null)` 为指针通配）、返回值与签名一致；指令与
   终结符遍历穷尽 `when`（新增节点由编译器强制补验证）。
-- `src/low/LowToLlvm.kt`：Low -> LLVM IR 的机械翻译——类型映射（`LowPtr` 一律 opaque
+- `src/low/LowToLlvm.kt`：Low -> LLVM IR 的机械翻译——类型映射（`LowType.Ptr` 一律 opaque
   指针）、指令直译、运行时函数按 `LowFuncRef` 携带的签名声明、alloca 统一提升到
   entry、用户函数统一 `fn_` 前缀并由生成的 C `main` 包装、env 捕获槽 8 字节按字节
   偏移寻址、rt 调用实参整型宽度自适应（i1/i8 -> i32）、宽整数打印按需生成
@@ -37,7 +40,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 - `while` 循环、`break` / `continue` -> `LowBr`（`continue` 跳 step 或 cond，跳转前按作用域释放循环体内 owned 绑定，但不弹栈，避免其它路径漏释放）；
   `&&` / `||` 短路块（结果经 alloca 槽跨块）；表 enum 列访问按行号 `LowSwitch` 分派
   （name 列是静态字节全局零分配，string 列在行块内构造新值，default 写零值防御块）。
-- **Result 与变体**：`LowResult(ok, err)` 结构化表示；`or` / `match` 产物经
+- **Result 与变体**：`LowType.Result(ok, err)` 结构化表示；`or` / `match` 产物经
   `CoreTagExpr` / `CorePayloadExpr` -> GEP + Load；`Result.ok/err` 复用 `buildResult`；
   flat variant（含表 enum 行）的 tag 就是值本身；boxed variant 分 record
   （BLOB，槽 0 = tag、槽 1 = 载荷 i32）与 MIXED（槽 0 = tag、槽 1 起载荷，宽标量按 8 字节栅格占多单元）两形态，内容相等分别走 `rt_array_eq` / `rt_deep_eq`；
@@ -66,7 +69,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 - **struct 与 FFI**：普通 struct 的标量字段按声明序 + 自然对齐排布，槽为真实宽度
   （任意 2..65536 位整型、`f32`/`f64`、`char`、`bool` 按 i32 约定、ffi struct 内联 C 字节），
   经 `rt_field_slot` + 显式对齐的类型化 load/store 读写；含对象字段的 struct 走 MIXED 掩码槽。
-  `ffi struct` 按 C 布局生成 `LowStruct`，普通 struct 与同布局 ffi struct 之间经隐式视图传参/返回，
+  `ffi struct` 按 C 布局生成 `LowType.Struct`，普通 struct 与同布局 ffi struct 之间经隐式视图传参/返回，
   LLVM 侧以 byval/sret 属性传递；`ffi fun`/`ffi act` 名字直译（不加 `fn_` 前缀），
   `ffi` 调用与普通调用的整型实参按签名宽度适配。
 - **指针与 pin**：`ptr[]` 下降为 `CoreDerefExpr` -> `LowLoad`（只接受 `[T]`，`Addr[T]` 须先显式转换）；
@@ -74,7 +77,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   保证指针指向被钉对象的稳定存储。
 - **所有权**（详见下节不变量）：owned 按值语义接管、borrow 走 `LowRetain`、
   `CoreLastUse` move 位点直接转移；变异点按需 `LowCow`（`CoreUniq` skip 命中即免
-  复制）；`var` / `mut` 参数 inout ABI 传绑定槽地址（`LowPtr(T)`），可失败 var 对象
+  复制）；`var`/`rw` 参数 inout ABI 传绑定槽地址（`LowType.Ptr(T)`），可失败 var 对象
   参数入口 `LowClone`，成功提交 / 失败回滚按最外层 tag 决定。
 - **闭包**：lambda lifting 成独立低层函数（`env` 在 0 号参数），统一 `(env, params...)`
   ABI；entry 把捕获经 `LowEnvLoad` 快照进本地槽，嵌套捕获沿 entry 快照传递；创建点
@@ -86,7 +89,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   帧指针；lambda 内 `return` / `fail` 打包写 NlRet、置 pending、按零值返回；每个调用
   点后检查——本帧命中则按 ok/err 提交或回滚 inout 并返回真实结果，否则归还引用、
   释放本地、按零值上抛。
-- **按位/移位**：`&`/`|`/`^`/`~` 直译 LowBinOp（`~` 在 Desugar 展开为 `xor -1`，零专属节点）；移位量恒
+- **按位/移位**：`&`/`|`/`^`/`~` 直译 LowBinOp（`~` 在 Desugar 展开为 `xor` 全 1 掩码——有符号类型取 `-1`、无符号类型取 `2^w-1`，零专属节点；循环移位走 `FShl`/`FShr`）；移位量恒
   i32，下降时按左操作数宽度 Trunc/ZExt/SExt 适配（LLVM 要求移位量与操作数同宽），`>>` 按符号性
   选 AShr/LShr。
 - **内建**：`print`（≤32 位走 `rt_print_i32`、有符号 33..64 位走 `rt_print_i64`、
@@ -108,7 +111,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 ## 当前边界
 
 - `CoreUniq` 的 uniqueCalls 调用特化未下降（skip 收敛后不再需要它维持正确性，属优化项）；
-- 非局部传播路径丢弃中间帧 var 写回（含 mut）；
+- 非局部传播路径丢弃中间帧 `var` 写回；
 - 向量族节点已定义、下降方待接入；`InlineLambda` pass（强制内联与块复制重写）处于未实施状态。
 
 ## 目标
@@ -151,40 +154,43 @@ Low-level AST 负责：
 ## 节点清单
 
 节点定义在 `src/ast/low/` 的四个文件（`LowType.kt` / `LowValue.kt` / `LowAst.kt` / `LowTerminator.kt`；
-另有 `LowFuncRef` / `LowGlobalRef` / `LowConstString` / `LowConstStrObj` 等；向量族已定义、下降方待接入）。
+值形态另有 `LowFuncRef` / `LowGlobalRef` / `LowConstString` / `LowConstStrObj` / `LowConstArray`；向量族已定义、下降方待接入）。
 
 ### 类型
 
 ```kotlin
-sealed interface LowType
+sealed interface LowType {
+    /** 任意宽度标量整数；符号性在操作/比较/转换里，不在类型里。 */
+    data class Int(val width: kotlin.Int) : LowType
 
-/** 任意宽度标量整数；符号性在操作和转换里，不在类型里。 */
-data class LowInt(val width: Int) : LowType
-val LowI1 = LowInt(1)
-val LowI8 = LowInt(8)
-val LowI32 = LowInt(32)
-val LowI64 = LowInt(64)
+    /** 任意宽度浮点。 */
+    data class Float(val width: kotlin.Int) : LowType
 
-/** 浮点也保留宽度，为 f16 / f32 / f64 的扩展保留空间。 */
-data class LowFloat(val width: Int) : LowType
-val LowF32 = LowFloat(32)
-val LowF64 = LowFloat(64)
+    data class Ptr(val pointee: LowType? = null) : LowType
 
-data class LowPtr(val pointee: LowType?) : LowType
-data class LowStruct(val name: String, val fields: List<LowType>) : LowType
-data class LowArray(val elem: LowType, val size: Int) : LowType
-data class LowFunc(val params: List<LowType>, val ret: LowType?) : LowType
+    data class Struct(val name: String, val fields: List<LowType>) : LowType
+    data class Array(val elem: LowType, val size: kotlin.Int) : LowType
+    /** vararg 位（仅 ffi declare/调用；实参照常列出，ABI 归 LLVM）。 */
+    data class Func(val params: List<LowType>, val ret: LowType?, val vararg: Boolean = false) : LowType
 
-/** Result 的结构化表示：tag / ok / err 三个字段。 */
-data class LowResult(val ok: LowType, val err: LowType) : LowType
+    /** Result 的结构化表示：tag / ok / err 三个字段。 */
+    data class Result(val ok: LowType, val err: LowType) : LowType
 
-/** 向量：iN*M 即 LowVector(LowInt(N), M)。 */
-data class LowVector(
-    val elem: LowType,
-    val lanes: Int,
-    /** 预留给 LLVM <vscale x M x T>。 */
-    val scalable: Boolean = false,
-) : LowType
+    /** 向量：iN*M 即 LowType.Vector(LowType.Int(N), M)。 */
+    data class Vector(
+        val elem: LowType,
+        val lanes: kotlin.Int,
+        /** 预留给 LLVM <vscale x M x T>。 */
+        val scalable: Boolean = false,
+    ) : LowType
+}
+
+val LowI1 = LowType.Int(1)
+val LowI8 = LowType.Int(8)
+val LowI32 = LowType.Int(32)
+val LowI64 = LowType.Int(64)
+val LowF32 = LowType.Float(32)
+val LowF64 = LowType.Float(64)
 ```
 
 `LowType.effectiveBits` 统计类型值本身所需的有效 bit 数，不含 ABI 对齐和填充：
@@ -197,19 +203,17 @@ data class LowVector(
 - 不在这里做 flat / boxed 选择，Core 阶段已经决定并写入类型描述。
 - 指针没有 LLVM 那样的 pointee 类型要求，但草案仍保留可选 pointee 方便校验。
 - `iN` / `uN` 的符号性不放在类型上，和 LLVM IR 一致；`Add` / `Sub` / `Mul` 这类不区分符号的操作不需要复制。
-- `bool` 标量是 `LowI1`，掩码向量是 `LowVector(LowI1, M)`。
+- `bool` 标量是 `LowI1`，掩码向量是 `LowType.Vector(LowI1, M)`。
 
 ### 整数符号性与操作
 
-```kotlin
-enum class Signedness { Signed, Unsigned }
+符号性枚举 `Signedness` 取自 `lumos.ast`，与 Core 层共用：
 
+```kotlin
 enum class LowBinOp {
-    Add, Sub, Mul,
-    SDiv, UDiv,
-    SRem, URem,
-    Shl, LShr, AShr,
-    And, Or, Xor,
+    Add, Sub, Mul, SDiv, UDiv, SRem, URem, Shl, LShr, AShr, And, Or, Xor,
+    /** 循环移位（LLVM fshl/fshr intrinsics）：移位量 mod 宽度，超界安全。 */
+    FShl, FShr,
 }
 
 enum class LowCmpPred {
@@ -219,20 +223,12 @@ enum class LowCmpPred {
 }
 
 enum class LowCastKind {
-    Trunc,
-    ZExt,
-    SExt,
-    BitCast,
-    SIToFP,
-    UIToFP,
-    FPToSI,
-    FPToUI,
-    FpExt,
-    FpTrunc,
+    Trunc, ZExt, SExt, BitCast, PtrToInt, IntToPtr,
+    SIToFP, UIToFP, FPToSI, FPToUI, FpExt, FpTrunc,
 }
 ```
 
-布局和 ABI 提升由 `LowInt(width)` 推导，不写死在类型里：
+布局和 ABI 提升由 `LowType.Int(width)` 推导，不写死在类型里：
 
 ```kotlin
 data class LowIntLayout(
@@ -249,19 +245,34 @@ data class LowModule(
     val functions: List<LowFunction>,
 )
 
+data class LowGlobal(
+    val name: String,
+    val type: LowType,
+    val init: LowValue?,
+    val section: String? = null,   // 输出段名（@section）
+    val exported: Boolean = false, // ffi val 导出：external linkage + llvm.used
+    val constant: Boolean = false, // 只读数据面（链接期常量等）
+)
+
 data class LowFunction(
     val name: String,
     val params: List<LowParam>,
     val ret: LowType?,
-    val frameId: Int?,          // 对应 Core 的函数帧或 lambda 帧
+    val frameId: Int?,               // 对应 Core 的函数帧或 lambda 帧
     val blocks: List<LowBlock>,
     val isClosureBody: Boolean,
+    val isFfi: Boolean = false,      // 名字直译、不加 fn_ 前缀；无函数体则仅 declare
+    val isVariadic: Boolean = false, // vararg（仅 ffi）
+    val isRuntime: Boolean = false,  // @runtime 协议函数
+    val externName: String? = null,  // @symbol("c_name") 覆盖外部符号名
 )
 
 data class LowParam(
     val name: String,
     val type: LowType,
     val ownership: Ownership,
+    val byval: Boolean = false, // ffi byval 内存传递
+    val sret: Boolean = false,  // ffi sret 隐藏返回指针（首参）
 )
 
 enum class Ownership { Owned, Borrowed, Inout }
@@ -291,6 +302,22 @@ data class LowConstFloat(val value: Double, val type: LowType.Float) : LowValue
 data class LowConstWide(val value: java.math.BigInteger, val type: LowType.Int) : LowValue
 
 data class LowConstNull(val type: LowType) : LowValue
+
+/** 直接函数引用；用于 LowCall 的 callee。 */
+data class LowFuncRef(val name: String, val type: LowType.Func) : LowValue
+
+/** 全局变量引用；字符串字节全局等。 */
+data class LowGlobalRef(val name: String, val type: LowType) : LowValue
+
+/** 全局字符串字节；仅用作 LowGlobal.init。 */
+data class LowConstString(val value: String) : LowValue
+
+/** 静态字符串 Obj（rc 哨兵的编译期常量对象）；仅用作 LowGlobal.init。 */
+data class LowConstStrObj(val value: String) : LowValue
+
+/** 常量数组初始化式（元素为标量常量或嵌套数组）；仅用作 LowGlobal.init。 */
+data class LowConstArray(val elems: List<LowValue>) : LowValue
+
 data object LowUnitValue : LowValue
 ```
 
@@ -303,11 +330,16 @@ sealed interface LowInst
 data class LowAlloca(val result: LowTemp, val type: LowType, val name: String?) : LowInst
 data class LowLoad(val result: LowTemp, val ptr: LowValue, val type: LowType, val align: Int? = null) : LowInst
 data class LowStore(val ptr: LowValue, val value: LowValue, val align: Int? = null) : LowInst
-data class LowGep(val result: LowTemp, val base: LowValue, val indices: List<LowValue>) : LowInst
+data class LowGep(
+    val result: LowTemp,
+    val base: LowValue,
+    val indices: List<LowValue>,
+    val byteIndexed: Boolean = false, // false 字段索引（structGep）；true 按元素字节寻址
+) : LowInst
 
 data class LowBin(val result: LowTemp, val op: LowBinOp, val left: LowValue, val right: LowValue) : LowInst
 data class LowCmp(val result: LowTemp, val pred: LowCmpPred, val left: LowValue, val right: LowValue) : LowInst
-data class LowCast(val result: LowTemp, val value: LowValue, val to: LowType) : LowInst
+data class LowCast(val result: LowTemp, val value: LowValue, val to: LowType, val kind: LowCastKind) : LowInst
 data class LowSelect(val result: LowTemp, val cond: LowValue, val thenValue: LowValue, val elseValue: LowValue) : LowInst
 
 data class LowCall(
@@ -322,6 +354,9 @@ data class LowCallIndirect(
     val env: LowValue?,          // 闭包调用时的环境
     val args: List<LowValue>,
 ) : LowInst
+
+/** 裸系统调用：args[0] 是调用号，其余是寄存器实参（≤6 个，均 64 位）；架构相关发射在 LowToLlvm，当前只支持 x86_64。 */
+data class LowSyscall(val result: LowTemp, val args: List<LowValue>) : LowInst
 
 /** 闭包创建：分配环境、保存捕获、写入函数指针和 drop 函数。 */
 data class LowClosureCreate(
@@ -352,7 +387,7 @@ data class LowVectorBin(
     val op: LowBinOp,
     val left: LowValue,
     val right: LowValue,
-    val type: LowVector,
+    val type: LowType.Vector,
 ) : LowInst
 
 /** 逐元素比较，结果类型是 i1 向量掩码。 */
@@ -361,7 +396,7 @@ data class LowVectorCmp(
     val pred: LowCmpPred,
     val left: LowValue,
     val right: LowValue,
-    val type: LowVector,
+    val type: LowType.Vector,
 ) : LowInst
 
 data class LowVectorSelect(
@@ -369,13 +404,13 @@ data class LowVectorSelect(
     val cond: LowValue,
     val thenValue: LowValue,
     val elseValue: LowValue,
-    val type: LowVector,
+    val type: LowType.Vector,
 ) : LowInst
 
 data class LowVectorSplat(
     val result: LowTemp,
     val scalar: LowValue,
-    val type: LowVector,
+    val type: LowType.Vector,
 ) : LowInst
 
 data class LowVectorExtract(
@@ -397,7 +432,7 @@ data class LowVectorShuffle(
     val right: LowValue,
     /** 负数可以表示 undef。 */
     val mask: List<Int>,
-    val type: LowVector,
+    val type: LowType.Vector,
 ) : LowInst
 
 enum class LowVectorReduceKind { Add, Mul, Min, Max, And, Or, Xor }
@@ -461,10 +496,10 @@ data object LowUnreachable : LowTerminator
 
 向量作为 Low-level 的一等值类型，目标是保留足够的语义给 LLVM 做本机 SIMD 选择：
 
-- `iN*M` -> `LowVector(LowInt(N), M)`。
-- `f32*4` -> `LowVector(LowF32, 4)`。
-- 掩码 -> `LowVector(LowI1, M)`。
-- 指针向量使用 `LowVector(LowPtr(...), M)`；对象向量的所有权规则见 §未选择方案。
+- `iN*M` -> `LowType.Vector(LowType.Int(N), M)`。
+- `f32*4` -> `LowType.Vector(LowF32, 4)`。
+- 掩码 -> `LowType.Vector(LowI1, M)`。
+- 指针向量使用 `LowType.Vector(LowType.Ptr(...), M)`；对象向量的所有权规则见 §未选择方案。
 - `scalable` 预留给 LLVM 的 `<vscale x M x T>`，第一版固定 `lanes`。
 
 分工：
@@ -482,7 +517,7 @@ Core 中的：
 data class CoreLambdaExpr(
     val frameId: Int,
     val captures: List<CoreCapture>,
-    val exitTarget: FunctionFrame?,
+    val exitTarget: CoreFrame.Function?,
     val hasNonLocalExit: Boolean,
     val inlinePolicy: InlinePolicy,
     ...
@@ -515,7 +550,7 @@ data class CoreLambdaExpr(
 Core 中退出是：
 
 ```kotlin
-CoreExitStmt(target: CoreFrameRef, effect: ExitEffect, value)
+CoreExitStmt(target: CoreFrame, effect: ExitEffect, value)
 ```
 
 到 Low-level 时有两条路：

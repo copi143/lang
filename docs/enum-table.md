@@ -32,9 +32,9 @@
 - `e.列名` 按列类型读取（标量直接 load，bool 按位存 i32）；
 - `string` 列存静态 C 串，访问时经 `rt_str_from_cstr` 构造新值；
 - `str(string)` 恒等直通。
-- 静态布局：每个表生成只读全局常量行数组（`{ name, 列... }` 结构体），列访问为 GEP 常量偏移；示例 `examples/status.lm` 已纳入端到端与 ASan 验证。
+- 列访问下降：列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽（`name` 列是静态字符串 Obj 全局，零分配共享；`string` 列在行块内构造新值）；示例 `examples/status.lm` 已纳入端到端与 ASan 验证。
 
-范围之外：`index` 反查（`by_code`）、`def` 常量列值（列值限定为字面量）、`variant` 侧 `.name` 成员。路线见 §未选择方案。
+范围之外：`index` 反查（`by_code`）、`def` 常量列值（列值限定为字面量）。路线见 §未选择方案。
 
 Low 层状态：表 enum 列访问已下降——列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽；
 name 列是静态字符串 Obj 全局（零分配共享），string 列在行块内经 `rt_str_from_cstr` 构造新值（owned）；
@@ -62,9 +62,10 @@ act describe(status: HttpStatus) -> i32 {
   return status.code
 }
 
-act find(code: i32) -> Unit {
-  print(HttpStatus.by_code(code) or NotFound)
-}
+// 未实施（见「反查」节）：index 列的反查写法
+// act find(code: i32) -> Unit {
+//   print(HttpStatus.by_code(code) or NotFound)
+// }
 ```
 
 ## 语法
@@ -92,12 +93,14 @@ status.name == other.name // 同上
 ```
 
 `.name` 的设计覆盖 `variant` 类型（调试与日志的一致需求，同样零成本）；
-实现状态：表 enum 已落地，`variant` 侧属于范围之外的条目（§未选择方案）。
+实现状态：表 enum 与 `variant` 两侧均已落地（`variant` 值本身就是 tag，按 tag 分派到静态字符串）。
 `variant` 没有列概念，`.name` 是其唯一隐式成员。
 
 其余数据列经 `e.列名` 读取：静态全局表加行索引寻址，不进入所有权系统，无可写形式。
 
 ## 反查
+
+**状态：未实施。** `index` 标注的解析与「`index` 列必须唯一」的检查已实现；反查函数的生成与命名属于未选择方案（§未选择方案）。
 
 `index` 标注为该列生成反查：
 
@@ -121,17 +124,18 @@ HttpStatus.by_code(404)   // -> HttpStatus or NotFound
 ## 运行时行为
 
 - variant 的运行时表示是隐式连续 `i32` 行号，与现有 flat enum 布局一致；表 enum 实例就是一个整数。
-- 列数据存于只读静态区，按行索引寻址；`e.name` 与 `e.列名` 均为常量偏移访问，无运行时查表。
-- 反查由编译期生成的静态查找结构承担（排序数组或静态哈希),只读、无分配。
+- 列值编译期已知，列访问按行号分支到各行块直接取常量；`e.name` 读静态字符串 Obj 全局；无运行时查表。
+- 反查（未实施）由编译期生成的静态查找结构承担（排序数组或静态哈希),只读、无分配。
 - scrutinee 是常量 variant 时，列访问与比较整体常量折叠。
 
 ## 内存与 Low 层表示
 
 - 实例：`LowI32` 行号，与 flat enum 同一表示，无 boxed 形式。
-- 列数据：`LowGlobal` 只读结构体数组（每行一个结构体),启用当前空置的 `LowModule.globals`;`e.列名` 下降为对全局表的 `LowGep` + `LowLoad`。
-- `name` 列：静态字符串 Obj（rc 哨兵常量对象），与字符串字面量同一通道；
+- 列数据：不生成全局表——`e.列名` 下降为按行号的 `LowSwitch`，各行块把常量直存结果槽
+  （标量为立即数，`string` 列经字符串全局与 `rt_str_from_cstr` 构造新值）；`name` 列是
+  `LowModule.globals` 里的静态字符串 Obj；
 - Low 层不产生 `LowRetain` / `LowRelease` 的有效动作（哨兵 no-op），所有权分析（见 [Low-level AST](low-level-ast.md)）按常规账目处理。
-- 反查：静态 `LowGlobal` 查找表加一个生成的查找函数。
+- 反查（未实施）：静态 `LowGlobal` 查找表加一个生成的查找函数。
 
 相比 boxed enum(运行时对象、经运行时函数读 tag/载荷),表 enum 全程无堆分配、无引用计数，ASan 天然干净。
 
