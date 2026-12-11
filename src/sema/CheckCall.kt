@@ -7,7 +7,6 @@ import lumos.shared.diag.Category
 import lumos.shared.diag.Span
 import lumos.shared.target.Arch
 import kotlin.collections.*
-import java.math.BigInteger
 
 /**
  * 调用检查：分派([call])与直接调用/函数值调用/变体构造/内建调用;
@@ -1050,46 +1049,68 @@ internal fun Check.typeMemberRef(expr: FieldExpr, typeName: String): SemaType? {
     return sym.type
 }
 
-/** 结构体/标记静态成员访问:A.a / B.b。
+/** 限定的静态成员 owner:receiver 是 `alias.T`(模块别名成员)且解析到可持有静态成员的
+ *  类型时,返回其内部名;其余返回 null(调用方落回字段访问路径)。值名遮蔽别名时不算
+ *  (与 `alias.E` 常量访问同一判定)。`::dep.A.a` 是整条路径折成的单个 [GlobalPathExpr],
+ *  由表达式分派里的 [staticPathRef] 处理。 */
+internal fun Check.qualifiedStaticOwner(receiver: StandardExpr): String? {
+    if (receiver !is FieldExpr) return null
+    val alias = (receiver.receiver as? NameExpr)?.name ?: return null
+    if (lookupQuiet(alias) != null || fileImport(alias) == null) return null
+    return (moduleMember(fileImport(alias)!!, receiver.field) as? ModuleMember.Visible)?.internal
+        ?.takeIf { isStaticOwner(it) }
+}
+
+/** `::dep.A.a`:全局根路径的静态成员形态——前面的段是类型([ownerInternal]),末段是成员。
+ *  引用重写为名字引用(与 [staticMemberRef] 同款,挂在 [GlobalPathExpr.replacement] 上)。 */
+internal fun Check.staticPathRef(expr: GlobalPathExpr, ownerInternal: String): SemaType {
+    val member = expr.segments.last()
+    val sym = staticMembers[ownerInternal]?.get(member)
+    if (sym == null) {
+        diagnostics.error(Category.Name, expr.span, "${ownerInternal.sourceName()} 没有静态成员 $member")
+        return SemaType.Error
+    }
+    if (!staticMemberVisible(sym)) {
+        diagnostics.error(Category.Name, expr.span, staticAccessMessage(ownerInternal.sourceName(), member, sym))
+        return SemaType.Error
+    }
+    val carrier = NameExpr(member, expr.span).also {
+        it.symbol = sym
+        it.type = sym.type
+    }
+    expr.replacement = FieldExpr(carrier, member, expr.span).also { it.asNameRef = true }
+    return constRefType(carrier, sym)
+}
+
+/**
+ * 静态成员访问:`A.a` / `lib.A.a`([ownerInternal] 是 owner 的内部名;`::dep.A.a` 见
+ *  [staticPathRef])。
  *
- * 将 receiver 重写为 NameExpr(成员名),symbol 承载 ConstSymbol,Desugar 按
- * def.const.<owner>.<field> 产出,CoreEval 经 def 函数求值取常量值。
- * 返回字段类型;未找到 owner 或成员时点名错误并返回 Error。 */
-internal fun Check.staticMemberRef(expr: FieldExpr, ownerName: String): SemaType? {
-    val typeSym = structs[ownerName] ?: marks[ownerName]
-    if (typeSym == null) {
-        diagnostics.error(Category.Name, expr.span, "未知的类型 $ownerName")
+ * 成员挂在 owner 的静态成员表([Check.staticMembers]),与实例字段分表。引用重写为
+ * 名字引用(receiver 承载成员名与常量符号,Desugar 按名产出 `def.const.<owner>.<成员>`),
+ * 类型与纪律经 [constRefType]——与顶层常量引用同一条路(链接期分级/前向引用/依赖边)。
+ * 可见性按声明处的三级别取舍(docs/name-system.md §8.1):同文件恒可见;跨文件
+ * `pub` 可见、包内可见须同包、`prv` 不可见。
+ */
+internal fun Check.staticMemberRef(expr: FieldExpr, ownerInternal: String): SemaType {
+    val owner = ownerInternal.sourceName()
+    val sym = staticMembers[ownerInternal]?.get(expr.field)
+    if (sym == null) {
+        diagnostics.error(Category.Name, expr.span, "$owner 没有静态成员 ${expr.field}")
         return SemaType.Error
     }
-    val field = when (typeSym) {
-        is StructSymbol -> typeSym.fields.find { it.name == expr.field }
-        is MarkSymbol -> typeSym.fields.find { it.name == expr.field }
-        else -> null
-    }
-    if (field == null) {
-        diagnostics.error(Category.Name, expr.span, "$ownerName 没有静态成员 ${expr.field}")
+    if (!staticMemberVisible(sym)) {
+        diagnostics.error(Category.Name, expr.span, staticAccessMessage(owner, expr.field, sym))
         return SemaType.Error
     }
-    val fieldTy = field.sema ?: resolveType(field.type)
-    if (fieldTy is SemaType.Mark) {
-        diagnostics.error(Category.Alias, expr.span, "标记不能作为静态成员值,请用 val 参数传递")
-        return SemaType.Error
+    // 重写为名字引用:receiver 承载成员名与符号,fieldSpan 供悬停/跳转。
+    val carrier = NameExpr(expr.field, expr.fieldSpan ?: expr.span).also {
+        it.symbol = sym
+        it.type = sym.type
     }
-    // ConstSymbol 名字带 owner 前缀,Desugar 生成 def.const.<owner>.<field>,CoreEval 按名求值。
-    val constSym = ConstSymbol(
-        name = "$ownerName.${expr.field}",
-        type = fieldTy,
-        value = IntLit(BigInteger.ZERO, null, expr.span), // 占位;实际值由 Desugar 生成的 def 函数体携带
-    ).also {
-        it.declSpan = expr.span
-    }
-    // 重写为名字引用:receiver 承载成员名与符号,Desugar 按名产出 CoreNameExpr。
-    expr.receiver = NameExpr(expr.field, expr.fieldSpan ?: expr.span).also {
-        it.symbol = constSym
-        it.type = fieldTy
-    }
+    expr.receiver = carrier
     expr.asNameRef = true
-    return fieldTy
+    return constRefType(carrier, sym)
 }
 
 /** 仅供 as Result 判断操作数是否真的是立即处理型调用。 */

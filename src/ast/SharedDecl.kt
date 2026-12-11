@@ -23,21 +23,28 @@ sealed interface SharedDecl : SharedNode, Decl
  */
 enum class Visibility { Private, Package, Public }
 
-data class DefConstDecl(
-    override val name: String,
-    /** null 表示顶层 val 省略了类型,由初值推导。 */
-    val type: TypeAst?,
-    val value: Expr,
-    override val span: Span,
+/**
+ * 常量声明的公共面:顶层 val([DefConstDecl])与静态成员常量([StaticValDecl])。
+ * 两者的初值检查、类型推导、注解字面化、链接期分级与导出登记走同一条管线
+ * (检查语境的 currentConstDecl、前向引用判定、`@section`/`ffi val` 都按此接口),
+ * 差别只在名字形态与归属——静态成员的符号名是 `<owner>.<成员>`。
+ */
+sealed interface ConstDecl : SharedDecl {
+    /** null 表示省略了类型,由初值推导。 */
+    val type: TypeAst?
+    val value: Expr
     /** Check 回填的初值类型;Desugar 合成零参 def 函数时使用。 */
-    var semaType: SemaType? = null,
-    val visibility: Visibility = Visibility.Package,
+    var semaType: SemaType?
+    val visibility: Visibility
     /** 声明前缀修饰;`@section(".seg")` 仅改段(须 ffi val);`@symbol` 改外部名(须 ffi val)。 */
-    val modifiers: List<Modifier> = emptyList(),
+    val modifiers: List<Modifier>
     /** `ffi val`:导出常量——实体化为外部符号并强制保留(llvm.used);
      *  引用点仍按编译期常量内联。false = 纯编译期常量,不进产物数据面。 */
-    val isFfi: Boolean = false,
-) : SharedDecl {
+    val isFfi: Boolean
+    /** 链接期常量(初值含 `&f` 或引用其他链接期常量;Check 回填):
+     *  编译期不可求值,实体化为全局,引用点 load。 */
+    var linked: Boolean
+
     /** `@section` 的段名;Check 折常量并核对参数形态后此处恒可读
      *  (实参在 Check 就地字面化,见 [Modifier.values])。 */
     val section: String? get() = modifiers.firstOrNull { it.name == "section" }?.constString
@@ -49,11 +56,34 @@ data class DefConstDecl(
 
     /** `@symbol("c_name")` 的外部符号名(仅 ffi val 合法,Check 点名);null = 用声明名。 */
     val externName: String? get() = modifiers.firstOrNull { it.name == "symbol" }?.constString
+}
 
+/** 常量的符号名:顶层 val 即声明名,静态成员是 `<owner>.<成员>`(owner 为内部名)——
+ *  ConstSymbol.name、`def.const.<符号名>` 合成体、导出常量与链接期全局按它对账。 */
+val ConstDecl.constName: String
+    get() = when (this) {
+        is DefConstDecl -> name
+        is StaticValDecl -> "$owner.$name"
+    }
+
+data class DefConstDecl(
+    override val name: String,
+    /** null 表示顶层 val 省略了类型,由初值推导。 */
+    override val type: TypeAst?,
+    override val value: Expr,
+    override val span: Span,
+    /** Check 回填的初值类型;Desugar 合成零参 def 函数时使用。 */
+    override var semaType: SemaType? = null,
+    override val visibility: Visibility = Visibility.Package,
+    /** 声明前缀修饰;`@section(".seg")` 仅改段(须 ffi val);`@symbol` 改外部名(须 ffi val)。 */
+    override val modifiers: List<Modifier> = emptyList(),
+    /** `ffi val`:导出常量——实体化为外部符号并强制保留(llvm.used);
+     *  引用点仍按编译期常量内联。false = 纯编译期常量,不进产物数据面。 */
+    override val isFfi: Boolean = false,
     /** 链接期常量(初值含 `&f` 或引用其他链接期常量;Check 回填):
      *  编译期不可求值,实体化为全局,引用点 load。 */
-    var linked: Boolean = false
-}
+    override var linked: Boolean = false,
+) : SharedDecl, ConstDecl
 
 /** 声明修饰(注解)。名字用普通标识符承载,取值在 Check 校验。
  *  实参与调用实参同文法:值参(表达式,按序)在前、命名参在后;Check 折
@@ -293,23 +323,27 @@ data class MarkDecl(
 ) :  Decl
 
 /**
- * 静态成员常量：`val A.a = 1` / `val B.b = 2`。owner 是已声明的 struct 或 mark 名，
- * name 是成员名，type 可省略（由 Check 按初值推导）。相当于在该类型上
- * 附加一个静态字段（伴生对象成员）。
+ * 静态成员常量：`val A.a = 1` / `val B.b = 2`。owner 是已声明的 struct 或 mark 的内部名
+ * （非入口文件带 `mN$` 前缀；泛型 struct 模板亦可），name 是成员名，type 可省略
+ * （由 Check 按初值推导）。成员挂在 owner 的静态成员表上，与实例字段分表——
+ * struct 照常按字段构造实例。检查/求值/导出与顶层 val 共用 [ConstDecl] 管线。
  */
 data class StaticValDecl(
     val owner: String,
     override val name: String,
-    val type: TypeAst?,
-    val value: Expr,
+    /** null 表示省略了类型,由初值推导。 */
+    override val type: TypeAst?,
+    override val value: Expr,
     override val span: Span,
+    /** Check 回填的初值类型;Desugar 合成零参 def 函数时使用。 */
+    override var semaType: SemaType? = null,
     /** 可见性:pub 公开、prv 文件私有,未写 = 包内可见。 */
-    val visibility: Visibility = Visibility.Package,
-    val modifiers: List<Modifier> = emptyList(),
-    val isFfi: Boolean = false,
-    /** Check 回填的静态成员类型;Desugar 生成 def 函数时使用。 */
-    var semaType: SemaType? = null,
-) : SharedDecl
+    override val visibility: Visibility = Visibility.Package,
+    override val modifiers: List<Modifier> = emptyList(),
+    /** `ffi val`:导出常量,外部符号名取成员名(`@symbol` 覆盖)。 */
+    override val isFfi: Boolean = false,
+    override var linked: Boolean = false,
+) : SharedDecl, ConstDecl
 
 /** ffi vararg 尾位形态:无 / 同型 `...: T` / 裸 `...`(C 默认实参提升白域)。 */
 sealed interface VariadicSpec {
@@ -328,6 +362,7 @@ val Decl.exportedVisibility: Visibility
     get() = when (this) {
         is FunDecl -> visibility
         is DefConstDecl -> visibility
+        is StaticValDecl -> visibility
         is ContractDecl -> visibility
         is StructDecl -> visibility
         is FfiStructDecl -> visibility

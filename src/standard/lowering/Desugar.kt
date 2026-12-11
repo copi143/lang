@@ -65,32 +65,15 @@ class Desugar(
 
     fun lower(): CoreProgram {
         val functions = mutableListOf<CoreFunction>()
-        // def 常量合成为零参 def 函数(def.const.<名>):编译期求值走统一路径,
-        // 引用点(CoreNameExpr.symbol 是 ConstSymbol)由 CoreEval 解释替换。
-        for (d in program.decls.filterIsInstance<DefConstDecl>()) {
+        // 常量声明合成为零参 def 函数(def.const.<符号名>:顶层 val 是声明名,静态成员是
+        // <owner>.<成员>):编译期求值走统一路径,引用点(CoreNameExpr.symbol 是
+        // ConstSymbol)由 CoreEval 解释替换。
+        for (d in program.decls.filterIsInstance<ConstDecl>()) {
             val frameId = nextFrameId++
             val frame = CoreFrame.Function(frameId)
             val sema = d.semaType ?: SemaType.Error
             functions += CoreFunction(
-                name = "def.const.${d.name}",
-                color = Color.Def,
-                params = emptyList(),
-                retType = sema,
-                body = CoreBlock(
-                    listOf(CoreExitStmt(frame, ExitEffect.Success, expr(d.value as StandardExpr, frame, null), d.span)),
-                    d.span,
-                ),
-                frameId = frameId,
-            )
-        }
-        // 结构体/标记静态成员合成为零参 def 函数(def.const.<owner>.<field>):
-        // 引用点(CoreNameExpr.symbol 是 ConstSymbol,名字为 <owner>.<field>)由 CoreEval 解释替换。
-        for (d in program.decls.filterIsInstance<StaticValDecl>()) {
-            val frameId = nextFrameId++
-            val frame = CoreFrame.Function(frameId)
-            val sema = d.semaType ?: SemaType.Error
-            functions += CoreFunction(
-                name = "def.const.${d.owner}.${d.name}",
+                name = "def.const.${d.constName}",
                 color = Color.Def,
                 params = emptyList(),
                 retType = sema,
@@ -157,22 +140,24 @@ class Desugar(
             )
         }
         return CoreProgram(
-            decls = program.decls.filterNot { it is FunDecl || it is DefConstDecl },
+            decls = program.decls.filterNot { it is FunDecl || it is ConstDecl },
             functions = functions,
-            // ffi val 导出常量登记:init 由 CoreEval 求值回填(链接期档为原体)。
-            exportedConsts = program.decls.filterIsInstance<DefConstDecl>()
+            // ffi val 导出常量登记(顶层 val 与静态成员同一条管线):init 由 CoreEval 求值
+            // 回填(链接期档为原体)。name 是常量符号名(对账键);外部符号名取 @symbol
+            // 覆盖名,否则顶层 val 用声明名(null 即声明名)、静态成员用成员名。
+            exportedConsts = program.decls.filterIsInstance<ConstDecl>()
                 .filter { it.isFfi }
                 .map {
                     ExportedConst(
-                        it.name, it.semaType ?: SemaType.Error,
-                        it.externName, it.section, it.span,
+                        it.constName, it.semaType ?: SemaType.Error,
+                        it.externName ?: (it as? StaticValDecl)?.name, it.section, it.span,
                         linked = it.linked,
                     )
                 },
             // 链接期常量(internal 全局,引用点 load):init 由 CoreEval 回填原体。
-            linkedConsts = program.decls.filterIsInstance<DefConstDecl>()
+            linkedConsts = program.decls.filterIsInstance<ConstDecl>()
                 .filter { it.linked && !it.isFfi }
-                .map { LinkedConst(it.name, it.semaType ?: SemaType.Error, it.span) },
+                .map { LinkedConst(it.constName, it.semaType ?: SemaType.Error, it.span) },
             flat = flat,
             flatVariants = flatVariants,
         )

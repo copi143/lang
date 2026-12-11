@@ -209,7 +209,8 @@ internal abstract class StandardWalker {
                 d.rows.forEach { row -> row.values.forEach(::expr) }
             }
 
-            is DefConstDecl -> {
+            is ConstDecl -> {
+                // 顶层 val 与静态成员常量:标注类型 + 初值。
                 type(d.type); expr(d.value)
             }
 

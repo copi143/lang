@@ -52,10 +52,13 @@ class AstBuilder {
                     // v1 块不可嵌套。
                     inner.declBlock() != null ->
                         UnsupportedDecl("<能力域块>", "能力域块不可嵌套(v1)", span(inner))
+                    inner.implBlock() != null ->
+                        UnsupportedDecl("<能力域块>", "impl 块不能嵌在注解块内(v1)", span(inner))
                     else -> when (val d = decl(inner)) {
                         // 块注解与声明级注解取并集(块注解开前,span 指向块头)。
                         is FunDecl -> d.copy(annotations = blockAnns + d.annotations)
                         is DefConstDecl -> d.copy(modifiers = blockAnns + d.modifiers)
+                        is StaticValDecl -> d.copy(modifiers = blockAnns + d.modifiers)
                         is UnsupportedDecl -> d
                         // 结构性边界:块内声明必须能携带注解(其余声明类无注解位)。
                         else -> UnsupportedDecl(
@@ -72,22 +75,30 @@ class AstBuilder {
     }
 
     /** impl 块展开:内部的 val 省略 owner 前缀时,自动补上 impl 的 owner。
-     *  `impl A { val a = 1; val b = 2 }` → StaticValDecl(owner="A", name="a") 等。 */
+     *  `impl A { val a = 1; val b = 2 }` → StaticValDecl(owner="A", name="a") 等。
+     *  块头的可见性(`pub impl` / `prv impl`)并入没写可见性的成员——成员自身的
+     *  vis 优先(与注解块「块头并入成员」同一纪律)。写出限定名的成员
+     *  (`val C.c = 2`)归属该 owner;多于两段的路径点名(owner 必须是单个类型名)。 */
     private fun buildImplBlock(ib: LumosParser.ImplBlockContext): List<Decl> {
         val owner = ib.qualifiedName().text
-        val blockPub = ib.vis()?.PUB() != null
+        val blockVis = ib.vis()?.let { visibility(it) }
         return ib.constDecl().map { cd ->
             val cdQNames = cd.qualifiedName().NAME().map { it.text }
-            val actualOwner = if (cdQNames.size > 1) cdQNames.first() else owner
-            val actualName = if (cdQNames.size > 1) cdQNames.last() else cdQNames.single()
-            val cdPub = cd.vis()?.PUB() != null
+            if (cdQNames.size > 2) {
+                return@map UnsupportedDecl(
+                    "<静态成员>",
+                    "静态成员的 owner 必须是单个类型名(本文件声明的 struct/mark):${cdQNames.joinToString(".")}",
+                    span(cd),
+                )
+            }
             StaticValDecl(
-                owner = actualOwner,
-                name = actualName,
+                // 省略 owner 的成员(`val a = 1`)归属 impl 的 owner;写出限定名的取路径首段。
+                owner = if (cdQNames.size > 1) cdQNames.first() else owner,
+                name = cdQNames.last(),
                 type = cd.type()?.let { type(it) },
                 value = freeExpr(cd.freeExpr()),
                 span(cd),
-                visibility = visibility(cd.vis()),
+                visibility = cd.vis()?.let { visibility(it) } ?: blockVis ?: Visibility.Package,
                 modifiers = annotations(cd.annotation()),
                 isFfi = cd.FFI() != null,
             )
@@ -135,6 +146,14 @@ class AstBuilder {
         ctx.constDecl() != null -> {
             val cd = ctx.constDecl()
             val qNames = cd.qualifiedName().NAME().map { it.text }
+            if (qNames.size > 2) {
+                // val a.b.c = …:owner 必须是单个类型名(多于两段的路径此前静默丢弃中段)。
+                return UnsupportedDecl(
+                    "<静态成员>",
+                    "静态成员的 owner 必须是单个类型名(本文件声明的 struct/mark):${qNames.joinToString(".")}",
+                    span(cd),
+                )
+            }
             val isStatic = qNames.size > 1
             if (isStatic) {
                 // val A.a = 1 / val B.b = 2：在 owner 类型上附加静态成员

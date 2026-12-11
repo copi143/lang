@@ -18,7 +18,8 @@ import java.nio.file.Path
  * **自环拒绝**(直接 use 自身)、深环静默跳过重入(环上折返名由 Check 的
  * 归属判定屏蔽)。非入口文件的**单段顶层名**改写为内部名 `mN$原名`
  * (N = 装载序号；入口不前缀——单文件程序零变化);含点名的声明
- * (契约实现 `fun A.foo`)不机械改写，由 Check 按文件语境解析。
+ * (契约实现 `fun A.foo`)不机械改写，由 Check 按文件语境解析。静态成员常量(`val A.a`)
+ * 的 owner 随本文件声明的类型一起内部化,成员名本身不是顶层名(不进短名表与可见面)。
  * 非入口文件的 main 是普通声明(不作入口;可见性同其它声明)。
  *
  * 可见性(docs/name-system.md §8):每个文件记两册可见面——`pub` 进导出面(FileModule.exports,
@@ -198,11 +199,13 @@ object Load {
                     }
 
                     else -> {
-                        val r = rename(d, prefix)
+                        // 静态成员常量不是可按名导入的顶层名(经 owner 类型访问):owner 是本文件
+                        // 声明的类型时随类型一起内部化;不进可见面,也不进短名表。
+                        val r = if (d is StaticValDecl) renameStatic(d, prefix, parsed.decls) else rename(d, prefix)
                         renamed += r
                         // 可见面按级别分册:pub 进导出面,默认(包内可见)进包面,prv 不出文件。
                         // 含点名的声明(契约实现)不是可按名导入的名字。
-                        if (d is SharedDecl && r is SharedDecl && !d.name.contains('.')) {
+                        if (d is SharedDecl && d !is StaticValDecl && r is SharedDecl && !d.name.contains('.')) {
                             when (d.exportedVisibility) {
                                 Visibility.Public -> ownExports[d.name] = r.name
                                 Visibility.Package -> ownPackageExports[d.name] = r.name
@@ -218,9 +221,10 @@ object Load {
             f.globalUses = localGlobalUses
             // 短名表:顶层名(含私有)→ 内部名;含点名(契约实现)不改不进短名表
             // (Check 按文件语境解析其段)。判定按点而非标识符字符:引号名字
-            // (可含空格等任意字符)也是单段名,必须进表并前缀化。
+            // (可含空格等任意字符)也是单段名,必须进表并前缀化。静态成员常量
+            // (val A.a)的成员名不是顶层名(经 owner 类型访问),不进表。
             for (d in parsed.decls) {
-                if (d is SharedDecl && !d.name.contains('.')) {
+                if (d is SharedDecl && d !is StaticValDecl && !d.name.contains('.')) {
                     f.shortNames[d.name] = prefix + d.name
                 }
             }
@@ -469,6 +473,15 @@ object Load {
                 is EnumDecl -> d.copy(name = prefix + d.name)
                 else -> d
             }
+        }
+
+        /** 静态成员的 owner 内部化:owner 是本文件声明的 struct(含泛型模板)时加 `mN$`
+         *  前缀,与 [rename] 给类型的内部名对齐——mark 不在 [rename] 的前缀化之列,
+         *  故 mark owner 同样保持原名。不是本文件声明的保持原名,Check 点名
+         *  「静态成员只能声明在 owner 类型所在的文件」。 */
+        private fun renameStatic(d: StaticValDecl, prefix: String, decls: List<Decl>): Decl {
+            val local = decls.any { it is StructDecl && it.name == d.owner }
+            return if (local) d.copy(owner = prefix + d.owner) else d
         }
     }
 }

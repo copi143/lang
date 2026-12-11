@@ -166,13 +166,16 @@ class Check(
     internal var activeSyscall = false
     /** 顶层 val 右侧的检查语境:`&f` 在此合法(触发链接期分级),def 域其余位置拒绝。 */
     internal var inConstInit = false
-    /** 正在检查初值的顶层 val(inConstInit 语境的归属):fnAddr/链接期引用点回填其 linked。 */
-    internal var currentConstDecl: DefConstDecl? = null
-    /** 常量类型推导窗口(inferConstTypes 专属,finally 清空):正在推导的顶层 val
+    /** 正在检查初值的常量声明(inConstInit 语境的归属;顶层 val 与静态成员常量):
+     *  fnAddr/链接期引用点回填其 linked。 */
+    internal var currentConstDecl: ConstDecl? = null
+    /** 常量类型推导窗口(inferConstTypes 专属,finally 清空):正在推导的常量声明
      *  与各常量的声明序位——引用点仍是占位(类型未回填)且序位不更早的常量
-     *  即前向/自引用(省略类型的顶层 val 按声明序推导)。 */
-    internal var inferringConst: DefConstDecl? = null
-    internal var constRanks: Map<DefConstDecl, Int> = emptyMap()
+     *  即前向/自引用(省略类型的常量按声明序推导)。 */
+    internal var inferringConst: ConstDecl? = null
+    /** 常量声明序位。按**身份**键:声明是深 data class,结构哈希覆盖整棵初值 AST——
+     *  推导会就地改写初值(名字引用重写、类型回填),结构键在推导窗口内即失效。 */
+    internal var constRanks: Map<ConstDecl, Int> = emptyMap()
     /** 下标接收位语境:链接期数组常量在此合法(其他引用位点名拒绝)。 */
     internal var linkedConstIndexCtx = false
 
@@ -278,6 +281,42 @@ class Check(
 
     /** 泛型 struct 模板名录(名 → 声明);实例化见 GenericStruct.kt。 */
     internal val genericStructs = LinkedHashMap<String, StructDecl>()
+
+    /** 静态成员常量名录:owner 内部名 → (成员名 → 常量符号)。与实例字段分表——
+     *  struct 照常按字段构造实例;符号名见 [lumos.ast.ConstDecl.constName](`<owner>.<成员>`),
+     *  即 def.const 合成体、导出常量与链接期全局的键。检查/求值与顶层 val 共用
+     *  [lumos.ast.ConstDecl] 管线。 */
+    internal val staticMembers = mutableMapOf<String, MutableMap<String, ConstSymbol>>()
+
+    /** 常量声明对应的符号:顶层 val 查常量表,静态成员查 owner 的静态成员表;登记失败为 null。 */
+    internal fun constSymbolOf(decl: ConstDecl): ConstSymbol? = when (decl) {
+        is DefConstDecl -> constants[decl.name]
+        is StaticValDecl -> staticMembers[decl.owner]?.get(decl.name)
+    }
+
+    /** 内部名是否是可持有静态成员的 owner(struct / mark / 泛型 struct 模板)。 */
+    internal fun isStaticOwner(internal: String): Boolean =
+        internal in structs || internal in marks || internal in genericStructs
+
+    /**
+     * 裸名 → 可持有静态成员的 owner 内部名(本文件声明、显式导入或通导到达的
+     * struct / mark / 泛型 struct 模板)。值/函数绑定遮蔽时返回 null——限定让位
+     * 给普通字段访问。泛型模板没有符号(实例化时才生成具体声明),按文件的裸名
+     * 解析取内部名。
+     */
+    internal fun staticOwnerInternal(name: String): String? {
+        val sym = lookupQuiet(name)
+        when {
+            sym is StructSymbol || sym is MarkSymbol -> return sym.name
+            sym != null -> return null
+        }
+        val fm = currentFileKey?.let { fileModules[it] } ?: return name.takeIf { it in genericStructs }
+        val internal = fm.shortNames[name]
+            ?: fm.globalUses[name]?.let { globalResolve(it) }
+            ?: globSymbolName(fm, name)?.takeIf { it != lumos.standard.parse.FileModule.GLOB_CONFLICT }
+            ?: name
+        return internal.takeIf { it in genericStructs }
+    }
 
     /** struct 实例化声明(修饰名 → 具体声明);check() 末尾并入 program.decls。 */
     internal val structInstantiations = LinkedHashMap<String, StructDecl>()
@@ -983,7 +1022,7 @@ class Check(
     /** 声明携带的 @when 条件(块头 + 声明级,语义取与);无则空。 */
     private fun whenModifiersOf(decl: Decl): List<Modifier> = when (decl) {
         is FunDecl -> decl.annotations
-        is DefConstDecl -> decl.modifiers
+        is ConstDecl -> decl.modifiers
         else -> emptyList()
     }.filter { it.name == "when" }
 
@@ -1015,7 +1054,7 @@ class Check(
     private fun literalizeDecl(d: Decl, defOk: Boolean) {
         val anns: List<Modifier> = when (d) {
             is FunDecl -> d.annotations
-            is DefConstDecl -> d.modifiers
+            is ConstDecl -> d.modifiers
             else -> return
         }
         if (anns.isEmpty()) return
@@ -1590,7 +1629,7 @@ internal class FunCtx(
     internal val syscall: Boolean,
     internal val noAutoFail: Boolean,
     internal val constInit: Boolean,
-    internal val constDecl: DefConstDecl?,
+    internal val constDecl: ConstDecl?,
     internal val linkedConstIndexCtx: Boolean,
     internal val genericParams: Set<String>,
 )

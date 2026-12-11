@@ -27,7 +27,8 @@ internal fun Check.registerDecls(program: Program) {
     for (decl in program.decls) {
         diagnostics.pushFile(program.declFiles[decl])
             currentFileKey = program.declFiles[decl]
-        if (decl is SharedDecl) declsByInternalName[decl.name] = decl
+        // (静态成员常量的成员名不是顶层名,不进表——它经 owner 类型访问。)
+        if (decl is SharedDecl && decl !is StaticValDecl) declsByInternalName[decl.name] = decl
         try {
             when (decl) {
                 is ContractDecl -> registerContract(decl, program)
@@ -340,30 +341,7 @@ internal fun Check.registerDecls(program: Program) {
                     marks[decl.name] = MarkSymbol(decl.name)
                 }
 
-                is StaticValDecl -> {
-                    val structSym = structs[decl.owner]
-                    val markSym = marks[decl.owner]
-                    when {
-                        structSym == null && markSym == null ->
-                            diagnostics.error(Category.Name, decl.span, "未知的类型 ${decl.owner}")
-                        structSym != null && structSym.fields.any { it.name == decl.name } ->
-                            diagnostics.error(Category.Name, decl.span, "重复的成员 ${decl.owner}.${decl.name}")
-                        markSym != null && markSym.fields.any { it.name == decl.name } ->
-                            diagnostics.error(Category.Name, decl.span, "重复的成员 ${decl.owner}.${decl.name}")
-                        else -> {
-                            val fieldTy = decl.type?.let { resolveType(it) } ?: SemaType.Error
-                            if (identityType(fieldTy)) {
-                                diagnostics.error(Category.Name, decl.span,
-                                    "静态成员是编译期常量,身份类型($fieldTy)是运行时对象")
-                            }
-                            val field = FieldDecl(decl.name, decl.type ?: NamedType("", span = decl.span), decl.span).also {
-                                it.sema = fieldTy
-                            }
-                            structSym?.let { it.fields = it.fields + field }
-                            markSym?.let { it.fields = it.fields + field }
-                        }
-                    }
-                }
+                is StaticValDecl -> registerStaticMember(decl, program)
 
                 is VariantTypeDecl -> {
                     if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
@@ -423,109 +401,111 @@ internal fun Check.registerDecls(program: Program) {
     lintPublicSignatures(program)
 }
 
-/** 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。 */
+/**
+ * 静态成员常量登记(`val A.a = …` / `impl A { … }`):owner 必须是同一文件里更早声明的
+ * struct / mark / 泛型 struct 模板;成员进 owner 的静态成员表(与实例字段分表——
+ * struct 照常按字段构造实例),符号名 `<owner>.<成员>`——Desugar 合成
+ * `def.const.<owner>.<成员>`,导出常量与链接期全局按同一名字对账。省略类型的成员
+ * 先按 Error 占位,[inferConstTypes] 回填;初值在体检查按期望类型核对(与顶层 val 同一条管线)。
+ */
+internal fun Check.registerStaticMember(decl: StaticValDecl, program: Program) {
+    val shown = "${decl.owner.sourceName()}.${decl.name}"
+    fun reject(msg: String) = diagnostics.error(Category.Name, decl.span, msg)
+    if (decl.owner.contains('.')) {
+        reject("静态成员的 owner 必须是本文件声明的 struct 或 mark(不支持限定路径):${decl.owner}")
+        return
+    }
+    if (!isStaticOwner(decl.owner)) {
+        reject("未知的类型 ${decl.owner.sourceName()}:静态成员的 owner 必须是本文件先声明的 struct 或 mark")
+        return
+    }
+    val ownerFile = declsByInternalName[decl.owner]?.let { program.declFiles[it] }
+    if (ownerFile != null && ownerFile != program.declFiles[decl]) {
+        reject("静态成员 $shown 只能声明在 owner 类型所在的文件(类型声明于别的文件)")
+        return
+    }
+    val members = staticMembers.getOrPut(decl.owner) { mutableMapOf() }
+    if (decl.name in members) {
+        reject("重复的成员 $shown(静态成员)")
+        return
+    }
+    if (structs[decl.owner]?.fields?.any { it.name == decl.name } == true) {
+        reject("重复的成员 $shown:静态成员不能与实例字段同名")
+        return
+    }
+    val ty = decl.type?.let { resolveType(it) } ?: SemaType.Error
+    if (identityType(ty)) {
+        reject("静态成员是编译期常量,身份类型($ty)是运行时对象")
+    }
+    if (ty is SemaType.Mark) {
+        reject("标记不能作为静态成员值,请用 val 参数传递")
+    }
+    // 代码生成档根(RFC §3):ffi val(导出常量)与导出面(pub),与顶层 val 同纪律。
+    if (decl.isFfi || decl.visibility == Visibility.Public) scheduler?.genRoots?.add(decl)
+    members[decl.name] = ConstSymbol(decl.constName, ty, decl.value).also {
+        it.declSpan = decl.span; it.declFile = program.declFiles[decl]; it.decl = decl
+    }
+}
+
+/** 常量省略类型:按声明序推导回填(后声明的常量可引用先声明的)。顶层 val 与静态成员
+ *  常量同一条序——`val K2 = A.a + 1` 与 `val A.b = K + 1` 都只允许引用更早的声明。 */
 internal fun Check.inferConstTypes(program: Program) {
-    // 顶层 val 省略类型:按声明序推导回填(后声明的常量可引用先声明的)。
-    // StaticValDecl(静态成员常量)同序处理,确保 `val A.b = A.a + 1` 等前向引用正确。
-    val order = program.decls.filter { it is DefConstDecl || it is StaticValDecl }
-    constRanks = order.filterIsInstance<DefConstDecl>().withIndex().associate { (i, d) -> d to i }
+    val order = program.decls.filterIsInstance<ConstDecl>()
+    val ranks = java.util.IdentityHashMap<ConstDecl, Int>()
+    order.forEachIndexed { i, d -> ranks[d] = i }
+    constRanks = ranks
     for (decl in order) {
         diagnostics.pushFile(program.declFiles[decl])
             currentFileKey = program.declFiles[decl]
         try {
-            when (decl) {
-                is DefConstDecl -> {
-                    if (decl.type == null) {
-                        // 判空在语境设置之前(原 `?: continue` 在设置后跳过恢复——
-                        // inConstInit 泄漏到后续常量推导,窗口化顺带修复)。
-                        val value = decl.value as? StandardExpr ?: continue
-                        val saved = saveCtx()
-                        var inferred: SemaType
-                        try {
-                            currentColor = Color.Def
-                            inConstInit = true
-                            currentConstDecl = decl
-                            inferringConst = decl
-                            inferred = expr(value)
-                        } finally {
-                            inferringConst = null
-                            restoreCtx(saved)
+            if (decl.type == null) {
+                // 判空在语境设置之前(原 `?: continue` 在设置后跳过恢复——
+                // inConstInit 泄漏到后续常量推导,窗口化顺手修复)。
+                val value = decl.value as? StandardExpr ?: continue
+                // 静态成员的登记可能已失败(owner 未知等,已点名):没有符号可回填。
+                val member = if (decl is StaticValDecl) constSymbolOf(decl) ?: continue else null
+                val saved = saveCtx()
+                var inferred: SemaType
+                try {
+                    currentColor = Color.Def
+                    inConstInit = true
+                    currentConstDecl = decl
+                    inferringConst = decl
+                    inferred = expr(value)
+                } finally {
+                    inferringConst = null
+                    restoreCtx(saved)
+                }
+                // 常量是编译期值:整型伪值即刻按梯子凝固(def 求值要具体类型)。
+                if (inferred is SemaType.PseudoInt) {
+                    val target = ladderOf(inferred.value, inferred.sign)
+                    materializeExpr(value, target)
+                    inferred = target
+                }
+                decl.semaType = inferred
+                when (decl) {
+                    is DefConstDecl -> constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value).also {
+                        it.declSpan = decl.span; it.declFile = program.declFiles[decl]; it.decl = decl
+                        it.linked = decl.linked
+                    }
+                    is StaticValDecl -> member?.let {
+                        // 与顶层 val 同款:推导完成后以带类型的符号替换占位符号。
+                        // 推导出 mark 的静态成员点名:标记只能经 val 参数传递,不作常量值。
+                        if (inferred is SemaType.Mark) {
+                            diagnostics.error(
+                                Category.Alias, decl.span,
+                                "标记不能作为静态成员值 ${decl.owner.sourceName()}.${decl.name},请用 val 参数传递",
+                            )
                         }
-                        // 顶层常量是编译期值:整型伪值即刻按梯子凝固(def 求值要具体类型)。
-                        if (inferred is SemaType.PseudoInt) {
-                            val target = ladderOf(inferred.value, inferred.sign)
-                            materializeExpr(value, target)
-                            inferred = target
-                        }
-                        decl.semaType = inferred
-                        constants[decl.name] = ConstSymbol(decl.name, inferred, decl.value).also {
-                            it.declSpan = decl.span; it.declFile = program.declFiles[decl]; it.decl = decl
-                            it.linked = decl.linked
-                        }
-                    } else {
-                        decl.semaType = constants[decl.name]?.type
+                        staticMembers[decl.owner]?.set(decl.name, ConstSymbol(decl.constName, inferred, decl.value).also { sym ->
+                            sym.declSpan = decl.span; sym.declFile = program.declFiles[decl]; sym.decl = decl
+                            sym.linked = decl.linked
+                        })
                     }
                 }
-                is StaticValDecl -> {
-                    if (decl.type == null) {
-                        val structSym = structs[decl.owner]
-                        val markSym = marks[decl.owner]
-                        val ownerSym = structSym ?: markSym
-                        if (ownerSym == null) continue
-                        val field = when (val sym = ownerSym) {
-                            is StructSymbol -> sym.fields.find { it.name == decl.name }
-                            is MarkSymbol -> sym.fields.find { it.name == decl.name }
-                            else -> null
-                        } ?: continue
-                        val value = decl.value as? StandardExpr ?: continue
-                        val saved = saveCtx()
-                        val savedConstDecl = currentConstDecl
-                        val savedInferringConst = inferringConst
-                        currentConstDecl = null
-                        inferringConst = null
-                        var inferred: SemaType
-                        try {
-                            currentColor = Color.Def
-                            inConstInit = true
-                            inferred = expr(value)
-                        } finally {
-                            currentConstDecl = savedConstDecl
-                            inferringConst = savedInferringConst
-                            restoreCtx(saved)
-                        }
-                        if (inferred is SemaType.PseudoInt) {
-                            val target = ladderOf(inferred.value, inferred.sign)
-                            materializeExpr(value, target)
-                            inferred = target
-                        }
-                        field.sema = inferred
-                        decl.semaType = inferred
-                    } else {
-                        // 显式类型:直接解析并回填，并对初值做类型物化(如 IntLit 按目标类型截断/扩展)
-                        val resolved = resolveType(decl.type)
-                        val field = when (val sym = structs[decl.owner] ?: marks[decl.owner]) {
-                            is StructSymbol -> sym.fields.find { it.name == decl.name }
-                            is MarkSymbol -> sym.fields.find { it.name == decl.name }
-                            else -> null
-                        }
-                        field?.sema = resolved
-                        decl.semaType = resolved
-                        val value = decl.value as? StandardExpr ?: continue
-                        val saved = saveCtx()
-                        try {
-                            currentColor = Color.Def
-                            inConstInit = true
-                            currentConstDecl = null
-                            inferringConst = null
-                            val inferred = expr(value)
-                            if (inferred is SemaType.PseudoInt && resolved is SemaType.Bits) {
-                                materializeExpr(value, resolved)
-                            }
-                        } finally {
-                            restoreCtx(saved)
-                        }
-                    }
-                }
+            } else {
+                // 带类型:登记期类型已知,初值在体检查按期望类型核对。
+                decl.semaType = constSymbolOf(decl)?.type
             }
         } finally {
             diagnostics.popFile()
@@ -533,7 +513,6 @@ internal fun Check.inferConstTypes(program: Program) {
     }
 }
 
-/** 声明体检查:struct 字段域校验、函数体、常量初值与标注一致性。 */
 /**
  * 顶层 val 前缀修饰的消费(§2.1):@section 段与 @symbol 生效名的校验/查重。
  * 从注册期挪到注解 def 调用字面化之后——值可为 def 调用(动态段名/符号名),
@@ -541,7 +520,7 @@ internal fun Check.inferConstTypes(program: Program) {
  */
 internal fun Check.validateConstExports(program: Program) {
     for (decl in program.decls) {
-        if (decl !is DefConstDecl) continue
+        if (decl !is ConstDecl) continue
         // @section 保留段:段内的声明是代码生成档根(段被链接器保留,
         // 与引用无关;docs/pipeline.md §3 取外部可达面的段成员)。
         if (decl.modifiers.any { it.name == "section" }) scheduler?.genRoots?.add(decl)
@@ -646,7 +625,9 @@ internal fun Check.checkDeclBody(decl: Decl) {
                         )
                     }
                 } else if (decl.genericParams.isEmpty()) checkFun(decl) else checkGenericFun(decl)
-                is DefConstDecl -> {
+                is ConstDecl -> {
+                    // 静态成员的登记可能已失败(owner 未知等,已点名):初值不再检查。
+                    val sym = if (decl is StaticValDecl) constSymbolOf(decl) ?: return else null
                     // lenient 装载下初值可能缺失/残缺:降级为诊断而非硬抛,
                     // 不拖垮其余声明的检查。
                     val v = decl.value as? StandardExpr
@@ -656,7 +637,7 @@ internal fun Check.checkDeclBody(decl: Decl) {
                         // 语境窗口:初值在 def 域检查,窗口外做凝固/回填(与
                         // inferConstTypes 同序,语义零变化)。
                         val saved = saveCtx()
-                        val constTy = constants[decl.name]!!.type
+                        val constTy = sym?.type ?: constants[decl.name]!!.type
                         var ty: SemaType
                         try {
                             currentColor = Color.Def
@@ -667,7 +648,7 @@ internal fun Check.checkDeclBody(decl: Decl) {
                             restoreCtx(saved)
                         }
                         // 链接期分级回填到符号(引用点门禁/折叠通道读数)。
-                        constants[decl.name]?.linked = decl.linked
+                        (sym ?: constants[decl.name])?.linked = decl.linked
                         // 无标注常量的占位 Error 或伪值:按登记类型/梯子凝固。
                         if (ty is SemaType.PseudoInt) {
                             val target = if (constTy is SemaType.Bits && constTy.arith != NumArith.Float) constTy else ladderOf(ty.value, ty.sign)
@@ -833,14 +814,13 @@ internal fun Check.validateSymbolAnnotation(decl: FunDecl, program: Program) {
  * 组合/括号/引用其他链接期常量)。其余形态(函数调用、运算、bitcast 等)
  * 是运行期成分,点名拒绝——全局运行期初始化通道未实施。
  */
-internal fun Check.validateLinkedConstShape(decl: DefConstDecl, e: Expr) {
+internal fun Check.validateLinkedConstShape(decl: ConstDecl, e: Expr) {
     val ok = when (e) {
         is FnAddrExpr -> true
         is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit -> true
         is ArrayLit -> e.elements.all { linkedConstShapeOk(it) }
         is GroupExpr -> linkedConstShapeOk(e.inner)
-        is NameExpr -> (e.symbol as? ConstSymbol)?.linked == true
-        else -> false
+        else -> linkedConstRef(e)
     }
     if (!ok) {
         diagnostics.error(
@@ -855,8 +835,18 @@ private fun linkedConstShapeOk(e: Expr): Boolean = when (e) {
     is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit -> true
     is ArrayLit -> e.elements.all { linkedConstShapeOk(it) }
     is GroupExpr -> linkedConstShapeOk(e.inner)
-    is NameExpr -> (e.symbol as? ConstSymbol)?.linked == true
-    else -> false
+    else -> linkedConstRef(e)
+}
+
+/** 对其他链接期常量的引用:名字引用(顶层 val),或 Check 重写成名字引用的限定形态
+ *  (`alias.K` 模块常量、`T.k` 静态成员——receiver 承载常量符号)。 */
+private fun linkedConstRef(e: Expr): Boolean {
+    val carrier = when (e) {
+        is NameExpr -> e
+        is FieldExpr -> if (e.asNameRef) e.receiver as? NameExpr else null
+        else -> null
+    } ?: return false
+    return (carrier.symbol as? ConstSymbol)?.linked == true
 }
 
 /** `@section` 常量的元素类型:整/浮/bool/char 标量、函数地址(`Addr[fn]`,
@@ -879,11 +869,11 @@ private fun sectionConstTypeOk(t: SemaType): Boolean = when {
 }
 
 /**
- * 校验顶层 val(编译期常量)的前缀修饰:接受 `@section(".seg")` 与
+ * 校验常量声明(顶层 val 与静态成员常量)的前缀修饰:接受 `@section(".seg")` 与
  * `@symbol("c_name")`,两者都以 `ffi val` 为前提——ffi val 承担导出与
  * 保留,@section 仅改段、@symbol 仅改名。
  */
-internal fun Check.validateConstModifiers(decl: DefConstDecl) {
+internal fun Check.validateConstModifiers(decl: ConstDecl) {
     val sections = decl.modifiers.filter { it.name == "section" }
     val symbols = decl.modifiers.filter { it.name == "symbol" }
     decl.modifiers.filter { it.name != "section" && it.name != "symbol" && it.name != "when" }.forEach {
@@ -964,7 +954,7 @@ internal fun Check.checkSealedSections(program: Program) {
     )
 
     val bySection = linkedMapOf<String, MutableList<Contribution>>()
-    for (decl in program.decls.filterIsInstance<DefConstDecl>()) {
+    for (decl in program.decls.filterIsInstance<ConstDecl>()) {
         val m = decl.modifiers.firstOrNull { it.name == "section" } ?: continue
         val sec = m.constString ?: continue
         val file = program.declFiles[decl]

@@ -20,6 +20,12 @@ sealed interface Symbol {
 /** 声明位置默认值(data class 主构造参数带默认,既有构造点零改动)。 */
 internal val NoDeclSpan = Span.none
 
+/** 内部名的用户可见形:非入口文件的单段顶层名带 `mN$` 前缀(装载层内部化),诊断与
+ *  悬停显示原名;入口名、内建名原样。用户名字不能含 `$`(引号名字的保留边界)。 */
+fun String.sourceName(): String = if (INTERNAL_PREFIX.matches(this)) substringAfter('$') else this
+
+private val INTERNAL_PREFIX = Regex("^m\\d+\\$.+")
+
 data class LocalSymbol(
     override val name: String,
     override var type: SemaType,
@@ -80,7 +86,7 @@ data class FunSymbol(
 
 data class StructSymbol(
     override val name: String,
-    var fields: List<FieldDecl>,
+    val fields: List<FieldDecl>,
     override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
     /** 身份类型:共享语义(见 docs/language-design.md 身份类型节)。 */
@@ -163,7 +169,6 @@ data class VariantTypeSymbol(
 
 data class MarkSymbol(
     override val name: String,
-    var fields: List<FieldDecl> = emptyList(),
     override var declSpan: Span = NoDeclSpan,
     override var declFile: String? = null,
 ) : Symbol {

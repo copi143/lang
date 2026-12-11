@@ -40,11 +40,12 @@ object Completion {
 
     data class Item(val label: String, val kind: CompletionItemKind, val detail: String?)
 
-    /** 文法关键字(含 true/false 字面量；来自 LumosLexer.g4 的保留词表)。 */
+    /** 文法关键字(含 true/false 字面量；手工维护,须与 LumosLexer.g4 的保留词表同步)。 */
     private val keywords = listOf(
         "act", "as", "bitcast", "break", "continue", "def", "else", "enum", "fail", "false",
-        "contract", "for", "fun", "if", "in", "leave", "mark", "match", "mut", "or", "pin", "return",
-        "struct", "to", "true", "use", "val", "var", "variant", "while", "with",
+        "contract", "ffi", "for", "fun", "identity", "if", "impl", "in", "leave", "mark", "match",
+        "mut", "or", "pin", "prv", "pub", "return", "struct", "to", "true", "use", "val", "var",
+        "variant", "while", "with",
     )
 
     /** 内建类型候选(派生自 BuiltinTypes 名录;Unit 不作补全候选,Result 另计入)。 */
@@ -180,6 +181,18 @@ object Completion {
                     }
                 (program.decls.filterIsInstance<EnumDecl>().firstOrNull { it.name == receiver })
                     ?.rows?.forEach { r -> items += Item(r.name, CompletionItemKind.EnumMember, "表行(行值)") }
+            }
+            // 静态成员常量:A.a —— owner 是 struct/mark/泛型 struct 模板。按 owner 的源名匹配
+            // (非入口文件的 owner 是内部名 mN$A;同名 owner 属于不同文件时一并给出——
+            // 补全的纪律是过度提供而非错提供,级别不足由 Check 点名)。
+            checker?.staticMembers?.forEach { (owner, members) ->
+                if (owner.sourceName() != receiver) return@forEach
+                members.forEach { (name, sym) ->
+                    items += Item(
+                        name, CompletionItemKind.Constant,
+                        "静态成员常量 val: " + lumos.sema.TypeDisplay.type(sym.type),
+                    )
+                }
             }
         }
 

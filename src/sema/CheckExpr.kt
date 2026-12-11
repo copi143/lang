@@ -69,12 +69,18 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
             // 表达式位的常量访问(::lib.E);函数/类型仍需调用位/类型位。
             val internal = globalResolve(expr.segments)
             val sym = internal?.let { constants[it] }
-            if (sym == null) {
+            // 静态成员的路径形态 ::dep.A.a:前面的段是类型(::dep.A),末段是成员。
+            val staticOwner = if (sym == null && expr.segments.size >= 3) {
+                globalResolve(expr.segments.dropLast(1))?.takeIf { isStaticOwner(it) }
+            } else null
+            if (staticOwner != null) {
+                staticPathRef(expr, staticOwner)
+            } else if (sym == null) {
                 diagnostics.error(
                     Category.Name, expr.span,
                     // 名字本身不可达(不存在 / 级别不够)与"可达但不是常量"分开说。
                     if (internal == null) globalPathMessage(expr.segments)
-                    else ":: 路径只在类型位/调用位可用,或作为常量访问:${expr.segments.joinToString(".")}",
+                    else ":: 路径只在类型位/调用位可用,或作为常量或静态成员访问:${expr.segments.joinToString(".")}",
                 )
                 SemaType.Error
             } else {
@@ -150,42 +156,58 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
 
         is BinaryExpr -> binary(expr)
         is FieldExpr -> {
-            // 模块别名成员(表达式位):alias.E 常量访问(pub 面),重写为内部名。
-            val recvName = (expr.receiver as? NameExpr)?.name
-            if (recvName != null && lookupQuiet(recvName) == null && fileImport(recvName) != null) {
-                val target = fileImport(recvName)!!
-                val internal = (moduleMember(target, expr.field) as? ModuleMember.Visible)?.internal
-                if (internal == null) {
-                    diagnostics.error(Category.Name, expr.span, moduleAccessMessage(recvName, target, expr.field, "名称"))
-                    SemaType.Error
-                } else if (ownerFileOf(internal) == currentFileKey) {
-                    diagnostics.error(Category.Name, expr.span, "名称 ${expr.field} 被屏蔽(循环导入)")
-                    SemaType.Error
-                } else {
-                    val sym = constants[internal]
-                    if (sym == null) {
-                        diagnostics.error(Category.Name, expr.span, "$recvName.${expr.field} 不是常量")
+            // Check 已重写的名字引用(模块常量 alias.E / 类型成员 / 静态成员 A.a):
+            // 重写不是幂等的——再按字段访问解析会落到「只能对结构体取字段」,重查
+            // (常量初值先推导后体检查、效果探针)直接按承载的符号取类型。
+            val carrier = if (expr.asNameRef) expr.receiver as? NameExpr else null
+            val carried = carrier?.symbol
+            if (carrier != null && carried != null) {
+                if (carried is ConstSymbol) constRefType(carrier, carried) else carried.type
+            } else {
+                // 模块别名成员(表达式位):alias.E 常量访问(pub 面),重写为内部名。
+                val recvName = (expr.receiver as? NameExpr)?.name
+                if (recvName != null && lookupQuiet(recvName) == null && fileImport(recvName) != null) {
+                    val target = fileImport(recvName)!!
+                    val internal = (moduleMember(target, expr.field) as? ModuleMember.Visible)?.internal
+                    if (internal == null) {
+                        diagnostics.error(Category.Name, expr.span, moduleAccessMessage(recvName, target, expr.field, "名称"))
+                        SemaType.Error
+                    } else if (ownerFileOf(internal) == currentFileKey) {
+                        diagnostics.error(Category.Name, expr.span, "名称 ${expr.field} 被屏蔽(循环导入)")
                         SemaType.Error
                     } else {
-                        // 重写为名字引用:receiver 承载内部名,Desugar 按名产出。
-                        expr.receiver = NameExpr(internal, expr.fieldSpan ?: expr.span).also {
-                            it.symbol = sym
-                            it.type = sym.type
+                        val sym = constants[internal]
+                        if (sym == null) {
+                            diagnostics.error(Category.Name, expr.span, "$recvName.${expr.field} 不是常量")
+                            SemaType.Error
+                        } else {
+                            // 重写为名字引用:receiver 承载内部名,Desugar 按名产出。
+                            expr.receiver = NameExpr(internal, expr.fieldSpan ?: expr.span).also {
+                                it.symbol = sym
+                                it.type = sym.type
+                            }
+                            expr.asNameRef = true
+                            sym.type
                         }
-                        expr.asNameRef = true
-                        sym.type
+                    }
+                } else if (recvName != null && isQualifiedTypeName(recvName, lookupQuiet(recvName))) {
+                    // 类型成员限定值引用:Color.red(无载荷变体成员的 tag 值)。
+                    // typeMemberRef 返回 null(receiver 非类型名)时落回字段访问路径。
+                    typeMemberRef(expr, recvName)
+                        ?: fieldType(expr(expr.receiver), expr.field, expr.span)
+                        ?: SemaType.Error
+                } else {
+                    // 静态成员访问:A.a——A 是本文件可见的 struct/mark/泛型 struct 模板(值/函数
+                    // 绑定遮蔽时不算,落回字段访问);或 lib.A.a——owner 经模块别名到达
+                    // (::dep.A.a 是整条路径折成的单个路径表达式,由 GlobalPathExpr 分支处理)。
+                    val owner = recvName?.let { staticOwnerInternal(it) } ?: qualifiedStaticOwner(expr.receiver)
+                    if (owner != null) {
+                        staticMemberRef(expr, owner)
+                    } else {
+                        fieldType(expr(expr.receiver), expr.field, expr.span) ?: SemaType.Error
                     }
                 }
-            } else if (recvName != null && isQualifiedTypeName(recvName, lookupQuiet(recvName))) {
-                // 类型成员限定值引用:Color.red(无载荷变体成员的 tag 值)。
-                // typeMemberRef 返回 null(receiver 非类型名)时落回字段访问路径。
-                typeMemberRef(expr, recvName)
-                    ?: fieldType(expr(expr.receiver), expr.field, expr.span)
-                    ?: SemaType.Error
-            } else if (recvName != null && (structs.containsKey(recvName) || marks.containsKey(recvName))) {
-                // 结构体/标记静态成员访问:A.a / B.b，重写为名字引用，Desugar 按 def.const.<owner>.<field> 产出。
-                staticMemberRef(expr, recvName) ?: SemaType.Error
-            } else fieldType(expr(expr.receiver), expr.field, expr.span) ?: SemaType.Error
+            }
         }
 
         is IndexExpr -> indexExpr(expr)
@@ -408,46 +430,7 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
             SemaType.Error
         }
 
-        is ConstSymbol -> {
-            // 常量引用边(调度器账本;常量被引用则其初值引用面可达)。
-            scheduler?.edge(currentFun ?: currentConstDecl, s.decl)
-            when {
-                // 链接期常量:def 域不可求值(能被 fun 使用,不能被 def 使用)。
-                s.linked && currentColor == Color.Def && !inConstInit -> {
-                    diagnostics.error(
-                        Category.Type, expr.span,
-                        "链接期常量 ${s.name} 编译期不可求值,def 域不能引用(初值含 & 函数地址)",
-                    )
-                    SemaType.Error
-                }
-                // 链接期数组常量:裸布局全局,只能按下标引用(整体是托管对象,
-                // 布局不兼容)——下标接收位由 indexExpr 设 linkedConstIndexCtx。
-                s.linked && !linkedConstIndexCtx && s.type is SemaType.Array -> {
-                    diagnostics.error(
-                        Category.Unimplemented, expr.span,
-                        "链接期数组常量 ${s.name} 只能按下标引用(整体引用未实施)",
-                    )
-                    SemaType.Error
-                }
-                else -> {
-                    // 顶层 val 右侧引用链接期常量:链接期性沿引用传播。
-                    if (inConstInit && s.linked) currentConstDecl?.linked = true
-                    // 省略类型的顶层 val 按声明序推导:引用点仍是占位(类型未回填)
-                    // 的更晚声明/自身常量是前向引用——此前静默携带 Error 类型,
-                    // 拖到 CoreVerifier 才以内部错误现形。
-                    if (isForwardConstRef(s)) {
-                        diagnostics.error(
-                            Category.Name, expr.span,
-                            "常量 ${s.name} 在引用点尚未声明:省略类型的顶层 val 按声明序推导," +
-                                "常量必须先声明后引用(不能引用自身)",
-                        )
-                        SemaType.Error
-                    } else {
-                        s.type
-                    }
-                }
-            }
-        }
+        is ConstSymbol -> constRefType(expr, s)
 
         else -> {
             val baseType = s?.type ?: SemaType.Error
@@ -468,6 +451,65 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
     }
 }
 
+/** 下标接收位是否是对常量的限定引用形态(静态成员 `A.a` / `lib.A.a` / `::dep.A.a`):
+ *  这些形态在求值时重写为名字引用,链接期数组常量在下标接收位合法。 */
+internal fun Check.isConstRefReceiver(e: StandardExpr): Boolean = when {
+    e !is FieldExpr ->
+        e is GlobalPathExpr && e.segments.size >= 3 &&
+            globalResolve(e.segments.dropLast(1))?.let { isStaticOwner(it) } == true
+    e.asNameRef -> true
+    else -> {
+        val recvName = (e.receiver as? NameExpr)?.name
+        (recvName != null && staticOwnerInternal(recvName) != null) || qualifiedStaticOwner(e) != null
+    }
+}
+
+/**
+ * 常量引用的纪律(顶层 val 与静态成员常量同一条路):依赖边、链接期常量的引用位
+ * 门禁(def 域不可求值、数组只能按下标引用)、前向/自引用点名。[expr] 是承载符号的
+ * 名字引用——模块常量(`alias.E`)与静态成员(`A.a`)经 Check 重写后同样走这里。
+ */
+internal fun Check.constRefType(expr: NameExpr, s: ConstSymbol): SemaType {
+    // 常量引用边(调度器账本;常量被引用则其初值引用面可达)。
+    scheduler?.edge(currentFun ?: currentConstDecl, s.decl)
+    return when {
+        // 链接期常量:def 域不可求值(能被 fun 使用,不能被 def 使用)。
+        s.linked && currentColor == Color.Def && !inConstInit -> {
+            diagnostics.error(
+                Category.Type, expr.span,
+                "链接期常量 ${s.name} 编译期不可求值,def 域不能引用(初值含 & 函数地址)",
+            )
+            SemaType.Error
+        }
+        // 链接期数组常量:裸布局全局,只能按下标引用(整体是托管对象,
+        // 布局不兼容)——下标接收位由 indexExpr 设 linkedConstIndexCtx。
+        s.linked && !linkedConstIndexCtx && s.type is SemaType.Array -> {
+            diagnostics.error(
+                Category.Unimplemented, expr.span,
+                "链接期数组常量 ${s.name} 只能按下标引用(整体引用未实施)",
+            )
+            SemaType.Error
+        }
+        else -> {
+            // 顶层 val 右侧引用链接期常量:链接期性沿引用传播。
+            if (inConstInit && s.linked) currentConstDecl?.linked = true
+            // 省略类型的顶层 val 按声明序推导:引用点仍是占位(类型未回填)
+            // 的更晚声明/自身常量是前向引用——此前静默携带 Error 类型,
+            // 拖到 CoreVerifier 才以内部错误现形。
+            if (isForwardConstRef(s)) {
+                diagnostics.error(
+                    Category.Name, expr.span,
+                    "常量 ${s.name} 在引用点尚未声明:省略类型的常量按声明序推导," +
+                        "常量必须先声明后引用(不能引用自身)",
+                )
+                SemaType.Error
+            } else {
+                s.type
+            }
+        }
+    }
+}
+
 /**
  * 常量类型推导窗口内的前向/自引用:被引用常量省略了类型且仍是占位(类型未
  * 回填),声明序不早于推导中的常量。带类型标注的常量注册期类型已知,前向
@@ -476,7 +518,7 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
  */
 private fun Check.isForwardConstRef(s: ConstSymbol): Boolean {
     val inferring = inferringConst ?: return false
-    val decl = s.decl as? DefConstDecl ?: return false
+    val decl = s.decl as? ConstDecl ?: return false
     if (decl.type != null || decl.semaType != null) return false
     val cur = constRanks[inferring] ?: return false
     val ref = constRanks[decl] ?: return false
@@ -771,7 +813,7 @@ internal fun Check.checkDynViewIndex(arr: SemaType.Array, index: StandardExpr, s
 internal fun Check.indexExpr(expr: IndexExpr): SemaType {
     // 链接期数组常量的唯二合法引用位就是下标接收位(整体引用未实施)。
     val saved = saveCtx()
-    if (expr.receiver is NameExpr) linkedConstIndexCtx = true
+    if (expr.receiver is NameExpr || isConstRefReceiver(expr.receiver)) linkedConstIndexCtx = true
     val recv = try {
         expr(expr.receiver)
     } finally {

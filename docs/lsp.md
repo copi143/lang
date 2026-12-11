@@ -50,7 +50,8 @@ VS Code:任选一个通用 LSP 客户端扩展(如 `marioslab.vscode-lsp` 类),s
   编译期常量、struct/variant 摘要。遮蔽天然正确(引用经 `NameExpr.symbol`)。
   顶层声明显示**有效可见性**(`prv` 文件私有 / 包内可见(默认) / `pub`——中间
   一档没有关键字,由悬停写明);函数局部绑定与参数追加**所有权决策**段
-  (move@末次使用等,`CoreOwnership` 采集,与所有权转储同源数据)。
+  (move@末次使用等,`CoreOwnership` 采集,与所有权转储同源数据)。静态成员常量
+  `A.a` 的成员段同样有悬停(`val A.a: T` + 静态成员常量 + 可见性)与跳转。
 - **跳转定义**(textDocument/definition):名字引用跳到声明位置;`use` 依赖的
   声明跳到其自身文件(声明位置与来源文件由 Symbol.declSpan/declFile 携带,
   Load 装载时按声明粒度回填)。Check 失败时两者都答 null——不对残缺代码做猜测。
@@ -67,7 +68,8 @@ VS Code:任选一个通用 LSP 客户端扩展(如 `marioslab.vscode-lsp` 类),s
     封闭集 bool/string/isize/用户类型…枚举即全集,照常前缀匹配);
     用户类型名兼构造器身份,表达式位照旧;
   - `.` 之后:接收者为 struct 时补字段、enum 表行值时补列;类型名作接收者时补
-    变体成员、表行值与 `Result` 构造器(`Color.red`/`Result.ok`);接收者类型
+    变体成员、表行值、`Result` 构造器(`Color.red`/`Result.ok`)与静态成员常量
+    (按 owner 的源名匹配,同名 owner 属于不同文件时一并给出);接收者类型
     实现的契约方法式调用按能力集补入;UFCS 对任意接收者补内建与全局函数
     (`recv.f()` 等价 `f(recv, ...)`)。接收者定型
     三级:引用位符号扫描 → 声明位值符号(`val r = Alpha` 式)→ 语法层
@@ -96,9 +98,6 @@ VS Code:任选一个通用 LSP 客户端扩展(如 `marioslab.vscode-lsp` 类),s
 - 补全的已知边界:`Span` 无区间,光标在两个函数之间时会看到前一函数的尾部
   绑定(候选范围偏宽,正确性不受影响);接收者是复杂表达式(`xs[0].`、`f().`)时只给
   UFCS 候选不定型字段;语法错误严重到树残缺时退化为关键字+内建。
-- 静态成员常量 `A.a` 的成员段尚无悬停/跳转(`SymbolQuery` 未处理该形态),`.` 之后对类型名接收者
-  不补 struct/mark 的静态成员;补全关键字表(`Completion.keywords`)是手工维护的列表,未收录 `impl`
-  (也未收录 `pub`/`prv`/`ffi`/`identity`)。
 - `Span` 是单点;重命名等需要 range 的操作以 span 扩成 range 为前提
   (高亮/悬停/跳转不受影响——token 流自带长度)。
 
@@ -116,5 +115,7 @@ VS Code:任选一个通用 LSP 客户端扩展(如 `marioslab.vscode-lsp` 类),s
 - `test/OwnershipHoverTest.kt`:函数局部绑定悬停显示 move 决策;函数名调用点无所有权段。
 - `test/ContractLspTest.kt`:契约引用位、身份分派调用点、限定式实现调用与泛型调用点的
   悬停与跳转。
+- `test/StaticValTest.kt` 的 `lspHoverDefinitionAndCompletion`:静态成员的悬停、跳转、
+  类型名之后的成员补全与 `impl` 关键字。
 - 协议冒烟(python 构帧,stdin/stdout):initialize 握手 → didOpen 出诊断 →
   didChange 清空 → shutdown/exit 退出码 0;semanticTokens/full 端到端解码校验。

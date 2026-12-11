@@ -1,7 +1,7 @@
 package lumos.entry
 
 import lumos.ast.ContractIdentity
-import lumos.ast.DefConstDecl
+import lumos.ast.ConstDecl
 import lumos.ast.FunDecl
 import lumos.ast.FunSymbol
 import lumos.ast.SemaType
@@ -235,7 +235,7 @@ class Compiler(
         val reach = sched.reachableClosure()
         val trimmed = program.decls.filter { d ->
             when {
-                d !is FunDecl && d !is DefConstDecl -> true
+                d !is FunDecl && d !is ConstDecl -> true
                 d in reach -> true
                 program.declFiles[d]?.startsWith("runtime://") == true -> true
                 d is FunDecl && (d.name.contains('.') || d.genericParams.isNotEmpty()) -> true

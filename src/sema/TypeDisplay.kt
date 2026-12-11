@@ -70,7 +70,11 @@ object TypeDisplay {
         }
 
         is BuiltinTypeSymbol -> lumos("内建类型 ${sym.name}", sym.doc)
-        is ConstSymbol -> lumos("val ${sym.name}: ${type(sym.type)}", "编译期常量(def 求值)")
+        is ConstSymbol -> lumos(
+            // 静态成员的符号名是 <owner>.<成员>(owner 可能是内部名);各段显示源名。
+            "val ${sym.name.split('.').joinToString(".") { it.sourceName() }}: ${type(sym.type)}",
+            if (sym.decl is StaticValDecl) "静态成员常量(def 求值)" else "编译期常量(def 求值)",
+        )
         is StructSymbol -> lumos(
             "struct ${sym.name}",
             sym.fields.joinToString(" · ") { "${it.name}: ${type(it.sema ?: SemaType.Unit)}" },

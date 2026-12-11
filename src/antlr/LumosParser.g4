@@ -53,6 +53,8 @@ markDecl: vis? MARK NAME;
 
 // impl 块:在 owner 类型上批量附加静态成员,内部 val 省略 owner 前缀。
 // `impl A { val a = 1; val b = 2 }` 等价于 `val A.a = 1; val A.b = 2`。
+// 块头的可见性(pub impl / prv impl)并入没写 vis 的成员;块内只收 val 声明——
+// 静态成员的检查/求值/导出与顶层 val 同一条管线(见 docs/language-design.md 静态成员条目)。
 implBlock: vis? IMPL qualifiedName LBRACE (constDecl | nl)* RBRACE;
 
 // 能力域块:注解 + 声明块;域语义与校验在 Check(见 docs/language-design.md 能力域节)。

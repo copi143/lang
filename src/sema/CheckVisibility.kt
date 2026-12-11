@@ -68,6 +68,27 @@ internal fun Check.moduleAccessMessage(alias: String, target: FileModule, member
         ModuleMember.Missing -> "$alias 未导出$kind $member(不存在)"
     }
 
+/** 静态成员对当前文件是否可见:同文件恒可见;跨文件按三级别取舍——`pub` 可见,
+ *  包内可见(没写 pub)须同包,`prv` 不可见。级别是成员自身的属性,随 owner 走。 */
+internal fun Check.staticMemberVisible(sym: ConstSymbol): Boolean {
+    val file = sym.declFile
+    if (file == null || file == currentFileKey) return true
+    return when ((sym.decl as? StaticValDecl)?.visibility ?: Visibility.Public) {
+        Visibility.Public -> true
+        Visibility.Package -> samePackage(currentFileKey, file)
+        Visibility.Private -> false
+    }
+}
+
+/** 静态成员"看不到"的诊断文案,两种原因分开说(与 [moduleAccessMessage] 同款措辞)。 */
+internal fun Check.staticAccessMessage(owner: String, member: String, sym: ConstSymbol): String {
+    val shown = "$owner.$member"
+    return when ((sym.decl as? StaticValDecl)?.visibility) {
+        Visibility.Private -> "静态成员 $shown 是文件私有的(prv),别的文件访问不到"
+        else -> "静态成员 $shown 是包内可见的(没写 pub),当前文件在包外;要给包外用请在声明处写 pub"
+    }
+}
+
 /**
  * 通配导入层的名字解析:pub 层 + 包内层(装载期已按同包过滤)。两层同名不同来源返回
  * [FileModule.GLOB_CONFLICT],由调用侧点名去写限定式;都不存在返回 null。
@@ -128,7 +149,7 @@ private fun Check.lintPublicSignature(decl: SharedDecl, file: String?) {
             decl.params.forEach { add(it.type, "参数 ${it.name}") }
             add(decl.returnType, "返回位")
         }
-        is DefConstDecl -> add(decl.type, "常量类型")
+        is ConstDecl -> add(decl.type, if (decl is StaticValDecl) "静态成员常量类型" else "常量类型")
         is StructDecl -> decl.fields.forEach { add(it.type, "字段 ${it.name}") }
         is FfiStructDecl -> decl.fields.forEach { add(it.type, "字段 ${it.name}") }
         is VariantTypeDecl -> decl.variants.forEach { add(it.payload, "变体 ${it.name} 的载荷") }

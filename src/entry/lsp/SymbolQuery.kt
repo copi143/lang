@@ -149,6 +149,8 @@ object SymbolQuery {
                 val sym = when (d) {
                     is FunDecl -> checker.functions[d.name]
                     is DefConstDecl -> checker.constants[d.name]
+                    // 静态成员常量:经 owner 的静态成员表取符号(成员名不是顶层名)。
+                    is StaticValDecl -> checker.staticMembers[d.owner]?.get(d.name)
                     else -> checked.typeSymbols[d.name]
                 }
                 if (sym != null) visibilityBySymbol[sym] = d.exportedVisibility
