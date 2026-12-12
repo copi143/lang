@@ -23,7 +23,8 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   `newLambdaLowering` / `newAdapterLowering` 工厂）。
 - `src/low/FfiAbi.kt`：ffi ABI 分类与展开计划——SysV x86-64（amd64，arm64 暂复用）、i386 cdecl、AAPCS soft（thumbv7m）三套目标 ABI 的参数/返回分类。
 - `src/low/LowCheck.kt`：模块验证器——块与标签完整性、跳转参数个数、SSA 唯一定义与
-  use 有定义、操作数类型一致（`LowType.Ptr(null)` 为指针通配）、返回值与签名一致；指令与
+  use 有定义、操作数类型一致（`LowType.Ptr(null)` 为指针通配；通配也穿得过一层指针——泛型
+  对象域擦除后形参 `[]AnyObj` 与调用点的 `[]Pair` 同布局，但不等于标量数组 `[]i32`）、返回值与签名一致；指令与
   终结符遍历穷尽 `when`（新增节点由编译器强制补验证）。
 - `src/low/LowToLlvm.kt`：Low -> LLVM IR 的机械翻译——类型映射（`LowType.Ptr` 一律 opaque
   指针）、指令直译、运行时函数按 `LowFuncRef` 携带的签名声明、alloca 统一提升到

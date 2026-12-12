@@ -416,4 +416,72 @@ class GenericTest : LumosTest() {
         }.also { walker -> core.functions.forEach { walker.walkBlock(it.body) } }
         return assertNotNull(call)
     }
+
+    @Test
+    // 泛型函数体里的 for-in:LowerFor 为循环合成的 len 调用带着模板类型的符号,单态化须
+    // 一并替换(此前内建符号不在替换之列,实例体的符号仍含类型变量——编译失败)。
+    fun forInInsideGenericFunctions() = this run """
+    fun pos(x: i32) -> bool { return x > 0 }
+    fun all[T](xs: []T, ok: fun(T) -> bool) -> bool {
+        for x in xs {
+            if !ok(x) { return false }
+        }
+        return true
+    }
+    fun countChars[T](ign: T) -> i32 {
+        var n = 0
+        for ch in "abcd" { n = n + 1 }
+        return n
+    }
+    fun idx[T](xs: []T, k: i32) -> i32 {
+        for i in 0..len(xs) {
+            if i == k { return i }
+        }
+        return -1
+    }
+    fun firstOr[T](xs: []T, d: T) -> T {
+        for x in xs { return x }
+        return d
+    }
+    act main -> i32 {
+        print(all(#[1, 2, 3], pos))
+        print(all(#[1, -2, 3], pos))
+        print(countChars(#[0]))
+        print(idx(#[7, 8, 9], 2))
+        print(firstOr(i32#[], -5))
+        return 0
+    }
+    """ expect "1\n0\n4\n2\n-5\n"
+
+    @Test
+    // 结构体数组传给无约束的泛型函数:实例按对象域擦除(形参 []AnyObj,即不透明指针的
+    // 指针),调用点保留具体类型([]Pair)——LowCheck 的不透明指针兼容须穿得过一层指针
+    // (此前只在顶层生效,LowCheck 崩溃;标量数组与直接传对象不受影响)。
+    fun arrayOfStructsFlowsIntoErasedObjectDomain() = this run """
+    struct Pair {
+        a: i32,
+        b: i32,
+    }
+    fun getA(p: Pair) -> i32 { return p.a }
+    fun sumA[T](xs: []T, get: fun(T) -> i32) -> i32 {
+        var s = 0
+        for p in xs {
+            s = s + get(p)
+        }
+        return s
+    }
+    fun firstOr[T](xs: []T, d: T) -> T {
+        for x in xs { return x }
+        return d
+    }
+    fun pick[T](xs: []T, k: i32) -> T { return xs[k] }
+    act main -> i32 {
+        val xs = #[Pair#{ a: 1, b: 9 }, Pair#{ a: 2, b: 9 }, Pair#{ a: 3, b: 9 }]
+        print(sumA(xs, getA))
+        val f = firstOr(xs, Pair#{ a: -1, b: 0 })
+        print(f.a)
+        print(pick(xs, 2).b)
+        return 0
+    }
+    """ expect "6\n1\n9\n"
 }

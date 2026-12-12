@@ -118,4 +118,34 @@ class LowCheckTest {
         )
         lumos.low.LowCheck(module).check()
     }
+
+    @Test
+    // 不透明指针(pointee 为 null)的兼容穿得过一层指针:泛型对象域擦除后,形参 []AnyObj
+    // (Ptr(Ptr(null)))与调用点的 []Pair(Ptr(Ptr(Struct)))同布局;但不是标量数组
+    // ([]i32 是 Ptr(Int))。顶层规则不变(与任何类型兼容)。
+    fun nestedOpaquePointerAcceptsObjectPointersOnly() {
+        /** 一个 [slot] 类型的槽里存入一个 [value] 类型的值(值从同类型的槽读出)。 */
+        fun store(slot: LowType, value: LowType) {
+            val slotAddr = LowTemp(0, LowType.Ptr(slot))
+            val srcAddr = LowTemp(1, LowType.Ptr(value))
+            val loaded = LowTemp(2, value)
+            val insts = listOf(
+                LowAlloca(slotAddr, slot, null),
+                LowAlloca(srcAddr, value, null),
+                LowLoad(loaded, srcAddr, value),
+                LowStore(slotAddr, loaded),
+            )
+            val module = LowModule(emptyList(), listOf(fn(null, block("f.entry.0", insts, ret()))))
+            lumos.low.LowCheck(module).check()
+        }
+        val struct = LowType.Struct("Pair", listOf(LowI32, LowI32))
+        val erasedObjArray = LowType.Ptr(LowType.Ptr(null))
+        store(erasedObjArray, LowType.Ptr(LowType.Ptr(struct)))
+        store(erasedObjArray, erasedObjArray)
+        // 顶层:不透明指针与任何类型兼容(字符串 / unit 不自带类型)。
+        store(LowType.Ptr(null), LowI32)
+        // 对象数组的槽不接受标量数组:布局不同。
+        val err = assertFailsWith<IllegalStateException> { store(erasedObjArray, LowType.Ptr(LowI32)) }
+        assertTrue(err.message.orEmpty().contains("store"))
+    }
 }

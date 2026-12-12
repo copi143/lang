@@ -548,12 +548,30 @@ class LowCheck(private val module: LowModule) {
     /** 字符串与 unit 不自带类型(见 [selfType]):检查器语义为放行。 */
     private fun typeOf(v: LowValue): LowType? = v.selfType
 
-    /** `LowType.Ptr(null)` 是不透明指针（opaque pointer），与任意类型兼容。 */
+    /**
+     * 顶层类型兼容：`LowType.Ptr(null)` 是不透明指针（opaque pointer），与任何类型兼容
+     * （字符串与 unit 这类值不自带类型，也走这里）。两边都是指针时继续比 pointee。
+     */
     private fun compatible(expected: LowType?, actual: LowType?): Boolean = when {
         expected == null || actual == null -> true
         expected == actual -> true
         // 任意一边是 opaque 指针（pointee 为 null），与任何类型兼容
         (expected is LowType.Ptr && expected.pointee == null) || (actual is LowType.Ptr && actual.pointee == null) -> true
+        expected is LowType.Ptr && actual is LowType.Ptr -> pointeeCompatible(expected.pointee, actual.pointee)
+        else -> false
+    }
+
+    /**
+     * 指针的 pointee 之间——Core 验证器「泛型对象域允许具体对象类型流入 AnyObj 槽」的
+     * Low 层形态。无约束类型参数走对象域擦除：实例共享一份擦除后的代码（T → AnyObj，即
+     * 不透明指针），调用点的实参保留具体类型——形参 []AnyObj 是 Ptr(Ptr(null))，实参
+     * []Pair 是 Ptr(Ptr(Struct…))。两边都是指针、其中一边 pointee 未知即兼容（同布局）；
+     * 但不透明指针不等于标量数组（[]i32 是 Ptr(Int)，与对象数组布局不同）。
+     */
+    private fun pointeeCompatible(expected: LowType?, actual: LowType?): Boolean = when {
+        expected == actual -> true
+        expected is LowType.Ptr && actual is LowType.Ptr ->
+            expected.pointee == null || actual.pointee == null || pointeeCompatible(expected.pointee, actual.pointee)
         else -> false
     }
 
