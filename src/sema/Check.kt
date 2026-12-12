@@ -394,6 +394,9 @@ class Check(
         // @section/@symbol-val 的消费点从注册期挪出:值可为 def 调用,
         // 此刻字面化完成,校验与生效名查重按字面量直读。
         validateConstExports(program)
+        // 跨函数闭域返回摘要（variant / bool / T or E）：在体检查之前求全程序最小不动点，
+        // 保证调用方与被调方的声明顺序无关（前向调用、自递归、互递归一致）。
+        computeFunReturnDomains(program)
         checkDecls(program)
         // sealed 段封闭性:全程序视图(跨文件),按注解站点(origin)归组。
         checkSealedSections(program)
@@ -438,8 +441,7 @@ class Check(
         // finally 恢复——否则函数之后检查的 def 常量(fail/catch 判定)会
         // 读到上一个函数的返回类型;注解求值点拉取体检查时同理。
         val saved = saveCtx()
-        val savedDomains = snapshotDomains()
-        valueDomains.clear()
+        val savedFlow = enterIsolatedFlow()
         try {
             currentColor = decl.color
             currentFun = decl
@@ -516,7 +518,7 @@ class Check(
                 pop()
             }
         } finally {
-            restoreDomains(savedDomains)
+            exitIsolatedFlow(savedFlow)
             restoreCtx(saved)
         }
     }
@@ -628,6 +630,10 @@ class Check(
     internal fun pop() {
         for (symbol in scopes.removeLast().values) {
             valueDomains.remove(symbol)
+            fieldDomains.remove(symbol)
+            payloadDomains.remove(symbol)
+            valAliases.remove(symbol)
+            valLambdaRef.remove(symbol)
             unusedResults.remove(symbol)?.let {
                 diagnostics.error(Category.Result, it, "未使用的 Result，请处理、返回或传递结果")
             }
@@ -662,17 +668,41 @@ class Check(
      *  实例字段而非文件级单例——LSP 并发编译各自持有 Check 实例)。 */
     internal var funDeclsByName: Map<String, FunDecl> = emptyMap()
 
-    /** 当前路径上局部/形参绑定的静态可能性集合（按符号身份；缺席 = 未知/全集），见 ValueFlow / MatchDomain。 */
+    /** 当前路径上局部/形参绑定的静态可能性集合（按规范别名键；缺席 = 未知/全集），见 ValueFlow / MatchDomain。 */
     internal val valueDomains = IdentityHashMap<Symbol, Domain>()
+
+    /** 非身份 struct / 元组局部/形参绑定的字段静态可能性集合（符号 → 字段名 → 域）。 */
+    internal val fieldDomains = IdentityHashMap<Symbol, MutableMap<String, Domain>>()
+
+    /** Result / T or E 局部/形参绑定的 ok / err 载荷静态可能性集合。 */
+    internal val payloadDomains = IdentityHashMap<Symbol, PayloadDomains>()
+
+    /** 不可变别名映射（val y = x → 共享同一规范根符号，双向同步路径细化）。 */
+    internal val valAliases = IdentityHashMap<Symbol, Symbol>()
+
+    /** 直接绑定到 lambda 字面量的局部 val（val f = lambda { ... }），调用点取其返回域。 */
+    internal val valLambdaRef = IdentityHashMap<Symbol, LambdaExpr>()
 
     /** 表达式求值结束那一刻的静态可能性集合（避免后续副作用改写 valueDomains 后读到旧/错版本）。 */
     internal val exprDomains = IdentityHashMap<StandardExpr, Domain>()
 
-    /** 布尔表达式求值结束时，为真 / 为假两条路径上的 [valueDomains] 快照。 */
+    /** 表达式求值结束那一刻的字段静态域（非身份 struct / 元组）。 */
+    internal val exprFieldDomains = IdentityHashMap<StandardExpr, Map<String, Domain>>()
+
+    /** 表达式求值结束那一刻的 Result / T or E 载荷静态域。 */
+    internal val exprPayloads = IdentityHashMap<StandardExpr, PayloadDomains>()
+
+    /** 布尔表达式求值结束时，为真 / 为假两条路径上的 [FlowState] 快照。 */
     internal val condStates = IdentityHashMap<StandardExpr, CondStates>()
 
     /** 符号写入版本号（赋值 / rw 实参 / pin / 循环失效递增），用于识别同一表达式内发生的改写。 */
     internal val domainVersion = IdentityHashMap<Symbol, Int>()
+
+    /** 跨函数闭域返回摘要（computeFunReturnDomains 在 checkDecls 之前填充）。 */
+    internal val funReturnSummaries = IdentityHashMap<FunDecl, FunReturnSummary>()
+
+    /** lambda 表达式的出口值静态可能性集合（tailExpr 与所有 leave 出口的并集）。 */
+    internal val lambdaReturnDomains = IdentityHashMap<LambdaExpr, Domain>()
 
     /** 非局部退出的位置检查里,形参逃逸分析的记忆:形参位 → 使用事实 / 是否逃逸的结论
      *  (与 [funDeclsByName] 同生命周期,validateNonLocalReturns 入口清空)。 */
@@ -1682,6 +1712,8 @@ internal class LambdaCtx(
     val label: String? = null,
     var color: Color = Color.Fun,
     var retType: SemaType? = null,
+    var retDomain: Domain? = Domain.Empty,
+    var retDomainUnknown: Boolean = false,
     var hasReturn: Boolean = false,
     var hasFail: Boolean = false,
     /** 捕获登记表（身份键；只作查重——迭代序取决于身份哈希，同一 JVM 内每次编译都可能不同，不能当布局用）。 */

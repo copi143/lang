@@ -72,11 +72,18 @@ internal fun Check.bindStmt(stmt: BindStmt) {
         }
         stmt.tupleOf = ty.name
         val tupExpr = unwrapGroup(stmt.value) as? TupleExpr
+        val fieldSrc = exprFieldDomains[stmt.value]
         stmt.names.forEachIndexed { i, pos ->
             bindPattern(pos, elems[i], stmt.kind)
-            if (tupExpr != null && pos is Pattern.Name && pos.resolvedVariant == null && pos.inner == null) {
+            if (pos is Pattern.Name && pos.resolvedVariant == null && pos.inner == null) {
                 scopes.last()[pos.name]?.let { sym ->
-                    updateSymbolDomain(sym, tupExpr.elements.getOrNull(i)?.expr?.let { exprDomains[it] }, mutated = false)
+                    val elExpr = tupExpr?.elements?.getOrNull(i)?.expr
+                    val elDom = elExpr?.let { exprDomains[it] } ?: fieldSrc?.get("v${i + 1}")
+                    updateSymbolDomain(sym, elDom, mutated = false)
+                    elExpr?.let { e ->
+                        updateSymbolFields(sym, exprFieldDomains[e], mutated = false)
+                        updateSymbolPayload(sym, exprPayloads[e], mutated = false)
+                    }
                 }
             }
         }
@@ -91,8 +98,24 @@ internal fun Check.bindStmt(stmt: BindStmt) {
     stmt.symbol = symbol
     define(symbol, stmt.span)
     registerVarBinding(symbol)
-    // val / var 绑定初值的值域均登记（var 在无循环的直线/分支流里自动 val 化，见 ValueFlow）。
-    updateSymbolDomain(symbol, exprDomains[stmt.value], mutated = false)
+    // 不可变别名 `val y = x` 共享规范键（双向同步细化）；其余绑定记录自身初值域 / 字段域 / 载荷域。
+    recordValAlias(symbol, stmt.value)
+    if (stmt.kind == BindKind.Val) {
+        val u = unwrapGroup(stmt.value)
+        val lam = when {
+            u is LambdaExpr -> u
+            u is CallExpr && (unwrapGroup(u.callee) as? NameExpr)?.symbol.let { it is BuiltinSymbol && it.name == "lambda" } ->
+                u.args.singleOrNull()?.let(::unwrapGroup) as? LambdaExpr
+            u is NameExpr -> (u.symbol as? LocalSymbol)?.let { valLambdaRef[aliasKey(it)] }
+            else -> null
+        }
+        if (lam != null) valLambdaRef[aliasKey(symbol)] = lam
+    }
+    if (symbol !in valAliases) {
+        updateSymbolDomain(symbol, exprDomains[stmt.value], mutated = false)
+        updateSymbolFields(symbol, exprFieldDomains[stmt.value], mutated = false)
+        updateSymbolPayload(symbol, exprPayloads[stmt.value], mutated = false)
+    }
     // 伪类型绑定登记待物化：后续接触具体类型时回写字面量与符号。
     if (ty is SemaType.PseudoInt) pendingInts[symbol] = stmt.value
     if (ty is SemaType.Or) unusedResults[symbol] = stmt.span
@@ -174,9 +197,8 @@ internal fun Check.pinStmt(stmt: PinStmt) {
             return
         }
     }
-    // 进入 pin 作用域：标记 x 为 pinned，检查块体；pin 期间可能经指针改写，立即失效其值域。
-    markDomainMutated(sym)
-    valueDomains.remove(sym)
+    // 进入 pin 作用域：标记 x 为 pinned，检查块体；pin 期间可能经指针改写，立即断开别名并失效其值域。
+    invalidatePinnedSymbol(sym)
     pinned += sym
     // pin 即取址(&x.field 可经指针写):保守记为"被写",豁免 var-never-written 误报
     writtenSymbols += sym
@@ -360,12 +382,21 @@ internal fun Check.assign(stmt: AssignStmt) {
                 return
             }
             val tupExpr = unwrapGroup(stmt.value) as? TupleExpr
+            val fieldSrc = exprFieldDomains[stmt.value]
             t.targets.forEachIndexed { i, target ->
                 checkParallelTarget(target, elems[i])
                 if (target is NameLValue) {
                     target.symbol?.let { sym ->
-                        updateSymbolDomain(sym, tupExpr?.elements?.getOrNull(i)?.expr?.let { exprDomains[it] }, mutated = true)
+                        val elExpr = tupExpr?.elements?.getOrNull(i)?.expr
+                        val elDom = elExpr?.let { exprDomains[it] } ?: fieldSrc?.get("v${i + 1}")
+                        updateSymbolDomain(sym, elDom, mutated = true)
+                        updateSymbolFields(sym, elExpr?.let { exprFieldDomains[it] }, mutated = false)
+                        updateSymbolPayload(sym, elExpr?.let { exprPayloads[it] }, mutated = false)
                     }
+                } else if (target is FieldLValue) {
+                    var root: LValue = target.receiver
+                    while (root is FieldLValue) root = root.receiver
+                    (root as? NameLValue)?.symbol?.let(::invalidateSymbolFlow)
                 }
             }
         }
@@ -413,6 +444,8 @@ internal fun Check.assign(stmt: AssignStmt) {
             }
             expect(stmt.value.span, sym.type, valueTy)
             updateSymbolDomain(sym, exprDomains[stmt.value], mutated = true)
+            updateSymbolFields(sym, exprFieldDomains[stmt.value], mutated = false)
+            updateSymbolPayload(sym, exprPayloads[stmt.value], mutated = false)
         }
 
         is FieldLValue -> {
@@ -428,6 +461,15 @@ internal fun Check.assign(stmt: AssignStmt) {
             }
             if (!writable(t.receiver)) diagnostics.error(Category.Alias, t.span, "只读副本不能写字段")
             expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
+            if (t.receiver is NameLValue) {
+                t.receiver.symbol?.let { sym ->
+                    updateOneFieldDomain(sym, t.field, fieldTy, exprDomains[stmt.value])
+                }
+            } else {
+                var root: LValue = t.receiver
+                while (root is FieldLValue) root = root.receiver
+                (root as? NameLValue)?.symbol?.let(::invalidateSymbolFlow)
+            }
         }
 
         is IndexLValue -> {
@@ -701,7 +743,7 @@ internal fun Check.lvalueType(lv: LValue): SemaType? = when (lv) {
     }
 }
 
-internal fun Check.mergeLambdaExit(ctx: LambdaCtx, span: Span, ty: SemaType) {
+internal fun Check.mergeLambdaExit(ctx: LambdaCtx, span: Span, ty: SemaType, valueExpr: StandardExpr? = null) {
     // never 出口(return/fail 等发散尾)不进返回类型合并;全部出口皆发散时
     // retType 保持 null,按 Unit 出口补齐的路径由 blockAlwaysExits 排除。
     if (ty == SemaType.Error || ty == SemaType.Never || ty is SemaType.VoidNever) return
@@ -710,5 +752,10 @@ internal fun Check.mergeLambdaExit(ctx: LambdaCtx, span: Span, ty: SemaType) {
         ctx.retType = ty
     } else if (old != ty) {
         diagnostics.error(Category.Type, span, "lambda 所有出口的类型必须一致：$old 与 $ty")
+    }
+    if (!ctx.retDomainUnknown) {
+        val d = valueExpr?.let { exprDomains[it] }
+        if (d == null) ctx.retDomainUnknown = true
+        else ctx.retDomain = union(ctx.retDomain!!, d)
     }
 }

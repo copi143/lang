@@ -2,73 +2,195 @@ package lumos.sema
 
 import lumos.ast.*
 import lumos.standard.ast.*
-import java.math.BigInteger
 import java.util.IdentityHashMap
 import kotlin.math.abs
 
 /**
- * 路径敏感的值域细化与 var 直线版本追踪（自动 val 化）。
+ * 路径敏感的值域细化、var 自动 val 化、以及 variant 的全链路可能性集合追踪。
  *
- * 与 [MatchDomain] 的静态可能性集合共用同一套 [Domain] 代数，把「只记 val 初值」推进到：
- * 1. **隐式版本细化**：`if` / `&&` / `||` / `!` / `while` 条件与 `match` 模式/守卫之后，
- *    当前路径上各绑定的可能性集合按比较结果与模式交集收窄（不新建符号、无运行期拷贝）；
- *    分支汇合时对未发散路径取并集。
- * 2. **var 自动 val 化**：在无循环的直线与分支流里，每次赋值（含复合赋值展开后的算术/位运算）
- *    都把 `var` 的当前版本推进到新值域；进入循环前保守扫描循环体与条件，凡可能在循环内被写
- *    （赋值、rw 实参、pin）的绑定在入循环前即失效，未被循环改写的绑定照常保持已知值域。
- * 3. **即时快照（[Check.exprDomains]）**：每个表达式求值结束那一刻记下它的值域，避免同一
- *    表达式或 match 臂内的后续副作用改写 `valueDomains` 后读到错版本。
- *
- * 保守纪律（永不估小，只可能估大）：
- * - 溢出 / 除零 / 未知运算 / 混合宽度比较 / pin 中的绑定 / 载荷变体的 `!=` 一律不缩窄；
- * - 表达式内发生改写时，用写入版本号 [Check.domainVersion] 检测并放弃失效的比较事实。
+ * 与 [MatchDomain] 和 [FunReturnFlow] 共用同一套 [Domain] 代数，覆盖：
+ * 1. **隐式版本细化**：`if` / `&&` / `||` / `!` / `while` 条件比较（支持变量与非身份 struct/元组字段）、
+ *    `match` 模式/守卫之后收窄当前路径状态（不新建符号、无运行期拷贝）；分支汇合取并集。
+ * 2. **val 别名同步**：`val y = x`（双 val、同型、未 pin）共享同一规范键，收窄任一侧另一侧同步生效。
+ * 3. **非身份 struct / 元组字段域与 Result 载荷域**：构造器 / `Result.ok` / `Result.err` /
+ *    函数返回摘要的字段与载荷子集沿绑定、字段读、解构、`or`、模式匹配传递；身份 struct 绝不追踪。
+ * 4. **var 自动 val 化与循环有限集不动点**：直线与分支流推进 `var` 版本；进入循环前对闭域构造器
+ *    `var`（variant / bool / Result）按循环内全部赋值求有限集不动点，其余循环写点保守失效。
+ * 5. **即时快照（[Check.exprDomains] / [Check.exprFieldDomains] / [Check.exprPayloads]）**：
+ *    在表达式求值完成瞬间记下结果域，避免后续副作用或守卫改写污染判定。
  */
 
 internal typealias DomainMap = IdentityHashMap<Symbol, Domain>
+internal typealias FieldDomainMap = IdentityHashMap<Symbol, MutableMap<String, Domain>>
+internal typealias PayloadDomainMap = IdentityHashMap<Symbol, PayloadDomains>
 
-/** 布尔表达式求值结束时，为真 / 为假两条路径上的 [Check.valueDomains] 快照。 */
+/** Result / T or E 表达式或绑定的 ok / err 载荷静态可能性集合（null = 未知/非可枚举）。 */
+internal class PayloadDomains(val ok: Domain?, val err: Domain?)
+
+/** 某条控制流路径上全部值域事实的快照（变量域 + 非身份聚合字段域 + Result 载荷域）。 */
+internal class FlowState(
+    val vars: DomainMap,
+    val fields: FieldDomainMap,
+    val payloads: PayloadDomainMap,
+)
+
+/** 布尔表达式求值结束时，为真 / 为假两条路径上的 [FlowState] 快照。 */
 internal class CondStates(
-    val whenTrue: DomainMap,
-    val whenFalse: DomainMap,
+    val whenTrue: FlowState,
+    val whenFalse: FlowState,
 )
 
 /** 区间二元运算的最大笛卡尔对数；超过时退回各自的外包络区间（保守过近似）。 */
 private const val MAX_INTERVAL_PAIRS = 32
 
-// ---------------------------------------------------------------- 状态快照 / 汇合 / 细化
+// ---------------------------------------------------------------- 状态快照 / 汇合 / 别名
+
+internal fun Check.aliasKey(sym: Symbol): Symbol = valAliases[sym] ?: sym
 
 internal fun copyDomainMap(src: DomainMap): DomainMap = DomainMap().also { it.putAll(src) }
 
-internal fun Check.snapshotDomains(): DomainMap = copyDomainMap(valueDomains)
+private fun copyFieldMap(src: FieldDomainMap): FieldDomainMap {
+    val out = FieldDomainMap()
+    for ((k, v) in src) if (v.isNotEmpty()) out[k] = v.toMutableMap()
+    return out
+}
 
-internal fun Check.restoreDomains(state: DomainMap) {
+private fun copyPayloadMap(src: PayloadDomainMap): PayloadDomainMap =
+    PayloadDomainMap().also { it.putAll(src) }
+
+internal fun copyFlowState(src: FlowState): FlowState = FlowState(
+    copyDomainMap(src.vars),
+    copyFieldMap(src.fields),
+    copyPayloadMap(src.payloads),
+)
+
+internal fun Check.snapshotDomains(): FlowState = FlowState(
+    copyDomainMap(valueDomains),
+    copyFieldMap(fieldDomains),
+    copyPayloadMap(payloadDomains),
+)
+
+internal fun Check.restoreDomains(state: FlowState) {
     valueDomains.clear()
-    valueDomains.putAll(state)
+    valueDomains.putAll(state.vars)
+    fieldDomains.clear()
+    for ((k, v) in state.fields) if (v.isNotEmpty()) fieldDomains[k] = v.toMutableMap()
+    payloadDomains.clear()
+    payloadDomains.putAll(state.payloads)
+}
+
+/** 函数 / 常量边界的整套流态快照（含 val 别名表与 val lambda 引用表）。 */
+internal class ScopeFlowSnapshot(
+    val state: FlowState,
+    val aliases: IdentityHashMap<Symbol, Symbol>,
+    val lambdas: IdentityHashMap<Symbol, LambdaExpr>,
+)
+
+internal fun Check.enterIsolatedFlow(): ScopeFlowSnapshot {
+    val snap = ScopeFlowSnapshot(
+        snapshotDomains(),
+        IdentityHashMap<Symbol, Symbol>().also { it.putAll(valAliases) },
+        IdentityHashMap<Symbol, LambdaExpr>().also { it.putAll(valLambdaRef) },
+    )
+    valueDomains.clear()
+    fieldDomains.clear()
+    payloadDomains.clear()
+    valAliases.clear()
+    valLambdaRef.clear()
+    return snap
+}
+
+internal fun Check.exitIsolatedFlow(snap: ScopeFlowSnapshot) {
+    restoreDomains(snap.state)
+    valAliases.clear()
+    valAliases.putAll(snap.aliases)
+    valLambdaRef.clear()
+    valLambdaRef.putAll(snap.lambdas)
 }
 
 /** 仅保留有限（非 Open / 非全集占位 null）的域进入映射；缺席即表示未知（全集）。 */
-private fun isBounded(d: Domain): Boolean = when (d) {
+internal fun isBounded(d: Domain): Boolean = when (d) {
     is Domain.Empty -> true
     is Domain.Ctor -> d.names != null
     is Domain.Ints -> d.ranges != null
     Domain.Open -> false
 }
 
-/** 两条可达路径的汇合：只在两边都已知时取并集；任一边缺席（未知）则汇合为未知。 */
-internal fun mergeDomains(a: DomainMap, b: DomainMap): DomainMap {
-    val out = DomainMap()
-    if (a.isEmpty() || b.isEmpty()) return out
-    for ((sym, da) in a) {
-        val db = b[sym] ?: continue
+/** 两个字段映射的汇合：只在两边都已知该字段时取并集。 */
+internal fun mergeFieldMaps(a: Map<String, Domain>?, b: Map<String, Domain>?): MutableMap<String, Domain>? {
+    if (a == null || b == null || a.isEmpty() || b.isEmpty()) return null
+    val out = mutableMapOf<String, Domain>()
+    for ((f, da) in a) {
+        val db = b[f] ?: continue
         val u = union(da, db)
-        if (isBounded(u)) out[sym] = u
+        if (isBounded(u)) out[f] = u
     }
-    return out
+    return out.takeIf { it.isNotEmpty() }
+}
+
+/** 两个 Result 载荷域的汇合：ok 与 err 各自按并集汇合（任一侧未知则该侧未知）。 */
+internal fun mergePayloads(a: PayloadDomains?, b: PayloadDomains?): PayloadDomains? {
+    if (a == null || b == null) return null
+    val ok = unionOrNull(a.ok, b.ok)?.takeIf(::isBounded)
+    val err = unionOrNull(a.err, b.err)?.takeIf(::isBounded)
+    return if (ok == null && err == null) null else PayloadDomains(ok, err)
+}
+
+/** 两条可达路径的汇合：只在两边都已知时取并集；任一边缺席（未知）则汇合为未知。 */
+internal fun mergeDomains(a: FlowState, b: FlowState): FlowState {
+    val vars = DomainMap()
+    if (a.vars.isNotEmpty() && b.vars.isNotEmpty()) {
+        for ((sym, da) in a.vars) {
+            val db = b.vars[sym] ?: continue
+            val u = union(da, db)
+            if (isBounded(u)) vars[sym] = u
+        }
+    }
+    val fields = FieldDomainMap()
+    if (a.fields.isNotEmpty() && b.fields.isNotEmpty()) {
+        for ((sym, fa) in a.fields) {
+            val fb = b.fields[sym] ?: continue
+            mergeFieldMaps(fa, fb)?.let { fields[sym] = it }
+        }
+    }
+    val payloads = PayloadDomainMap()
+    if (a.payloads.isNotEmpty() && b.payloads.isNotEmpty()) {
+        for ((sym, pa) in a.payloads) {
+            val pb = b.payloads[sym] ?: continue
+            mergePayloads(pa, pb)?.let { payloads[sym] = it }
+        }
+    }
+    return FlowState(vars, fields, payloads)
 }
 
 /** 递增符号的写入版本号：用于检测同一表达式或 match 守卫期间是否被改写。 */
 internal fun Check.markDomainMutated(sym: Symbol) {
     domainVersion[sym] = (domainVersion[sym] ?: 0) + 1
+}
+
+/** 记录不可变别名 `val y = x`（双 val、同型、未 pin）：共享规范键以便双向同步细化。 */
+internal fun Check.recordValAlias(dst: LocalSymbol, rhs: StandardExpr) {
+    if (dst.kind != BindKind.Val) return
+    val src = (unwrapGroup(rhs) as? NameExpr)?.symbol ?: return
+    val srcIsVal = when (src) {
+        is LocalSymbol -> src.kind == BindKind.Val
+        is ParamSymbol -> src.kind == BindKind.Val
+        else -> false
+    }
+    if (!srcIsVal || src in pinned || dst.type != src.type) return
+    valAliases[dst] = aliasKey(src)
+}
+
+/** pin 作用域入口：断开指向或出自 [sym] 的别名关系并失效其全部流态。 */
+internal fun Check.invalidatePinnedSymbol(sym: Symbol) {
+    markDomainMutated(sym)
+    valAliases.remove(sym)
+    val toBreak = ArrayList<Symbol>()
+    for ((k, v) in valAliases) if (v === sym) toBreak += k
+    for (k in toBreak) valAliases.remove(k)
+    valueDomains.remove(sym)
+    fieldDomains.remove(sym)
+    payloadDomains.remove(sym)
 }
 
 /** 把域约束按 [ty] 校验并收口到合法域内；类型不可枚举或域形态不符返回 null。 */
@@ -95,22 +217,98 @@ internal fun Check.domainForType(d: Domain?, ty: SemaType): Domain? {
 internal fun Check.updateSymbolDomain(sym: Symbol, domain: Domain?, mutated: Boolean) {
     if (mutated) markDomainMutated(sym)
     if (sym !is LocalSymbol && sym !is ParamSymbol) return
-    if (sym in pinned) {
-        valueDomains.remove(sym)
+    val key = aliasKey(sym)
+    if (sym in pinned || key in pinned) {
+        valueDomains.remove(key)
         return
     }
     val d = domainForType(domain, sym.type)
-    if (d != null && isBounded(d)) valueDomains[sym] = d else valueDomains.remove(sym)
+    if (d != null && isBounded(d)) valueDomains[key] = d else valueDomains.remove(key)
 }
 
-/** 在 [map] 中就地把 [sym] 的域与 [constraint] 求交；返回是否写入了有界域。 */
-internal fun Check.refineInPlace(map: DomainMap, sym: Symbol, ty: SemaType, constraint: Domain): Boolean {
-    if (sym in pinned) return false
-    val base = map[sym] ?: fullDomain(ty)
+/** 绑定 / 整体赋值时更新非身份 struct / 元组的字段域映射。 */
+internal fun Check.updateSymbolFields(sym: Symbol, fields: Map<String, Domain>?, mutated: Boolean) {
+    if (mutated) markDomainMutated(sym)
+    if (sym !is LocalSymbol && sym !is ParamSymbol) return
+    val key = aliasKey(sym)
+    if (sym in pinned || key in pinned || identityType(sym.type)) {
+        fieldDomains.remove(key)
+        return
+    }
+    if (fields != null && fields.isNotEmpty()) fieldDomains[key] = fields.toMutableMap()
+    else fieldDomains.remove(key)
+}
+
+/** 单字段赋值 `b.c = e`（非身份 struct）：只更新该字段域，保留其他字段不变。 */
+internal fun Check.updateOneFieldDomain(sym: Symbol, field: String, fieldTy: SemaType, domain: Domain?) {
+    markDomainMutated(sym)
+    if (sym !is LocalSymbol && sym !is ParamSymbol) return
+    val key = aliasKey(sym)
+    if (sym in pinned || key in pinned || identityType(sym.type)) {
+        fieldDomains.remove(key)
+        return
+    }
+    val d = domainForType(domain, fieldTy)
+    if (d != null && isBounded(d)) {
+        fieldDomains.getOrPut(key) { mutableMapOf() }[field] = d
+    } else {
+        fieldDomains[key]?.remove(field)
+    }
+}
+
+/** 绑定 / 整体赋值时更新 Result / T or E 的载荷域。 */
+internal fun Check.updateSymbolPayload(sym: Symbol, payload: PayloadDomains?, mutated: Boolean) {
+    if (mutated) markDomainMutated(sym)
+    if (sym !is LocalSymbol && sym !is ParamSymbol) return
+    val key = aliasKey(sym)
+    if (sym in pinned || key in pinned || sym.type !is SemaType.Or) {
+        payloadDomains.remove(key)
+        return
+    }
+    val orTy = sym.type as SemaType.Or
+    val ok = domainForType(payload?.ok, orTy.ok)?.takeIf(::isBounded)
+    val err = domainForType(payload?.err, orTy.err)?.takeIf(::isBounded)
+    if (ok != null || err != null) payloadDomains[key] = PayloadDomains(ok, err)
+    else payloadDomains.remove(key)
+}
+
+/** 失效一个符号的全部域（用于 rw 实参 / 未知整体写入）。 */
+internal fun Check.invalidateSymbolFlow(sym: Symbol) {
+    markDomainMutated(sym)
+    val key = aliasKey(sym)
+    valueDomains.remove(key)
+    fieldDomains.remove(key)
+    payloadDomains.remove(key)
+}
+
+/** 在 [state] 中就地把 [sym] 的域与 [constraint] 求交；返回是否写入了有界域。 */
+internal fun Check.refineInPlace(state: FlowState, sym: Symbol, ty: SemaType, constraint: Domain): Boolean {
+    val key = aliasKey(sym)
+    if (sym in pinned || key in pinned) return false
+    val base = state.vars[key] ?: fullDomain(ty)
     if (base is Domain.Open) return false
     val narrowed = intersect(base, constraint)
     return if (isBounded(narrowed)) {
-        map[sym] = narrowed
+        state.vars[key] = narrowed
+        true
+    } else false
+}
+
+/** 在 [state] 中就地细化非身份 struct / 元组的单个字段域。 */
+internal fun Check.refineFieldInPlace(
+    state: FlowState,
+    sym: Symbol,
+    field: String,
+    fieldTy: SemaType,
+    constraint: Domain,
+): Boolean {
+    val key = aliasKey(sym)
+    if (sym in pinned || key in pinned || identityType(sym.type)) return false
+    val base = state.fields[key]?.get(field) ?: fullDomain(fieldTy)
+    if (base is Domain.Open) return false
+    val narrowed = intersect(base, constraint)
+    return if (isBounded(narrowed)) {
+        state.fields.getOrPut(key) { mutableMapOf() }[field] = narrowed
         true
     } else false
 }
@@ -120,22 +318,34 @@ internal fun Check.bareTrackedSym(e: StandardExpr): Symbol? {
     val inner = unwrapGroup(e)
     val sym = (inner as? NameExpr)?.symbol ?: return null
     if (sym !is LocalSymbol && sym !is ParamSymbol) return null
-    if (sym in pinned) return null
+    if (sym in pinned || aliasKey(sym) in pinned) return null
     return sym
+}
+
+/** 剥括号后若是非身份 struct / 元组局部或形参的单层字段读 `b.c`，返回 `(b, "c")`。 */
+internal fun Check.bareTrackedField(e: StandardExpr): Pair<Symbol, String>? {
+    val inner = unwrapGroup(e) as? FieldExpr ?: return null
+    if (inner.asNameRef) return null
+    val sym = bareTrackedSym(inner.receiver) ?: return null
+    if (identityType(sym.type)) return null
+    return sym to inner.field
 }
 
 /** 进入 lambda 体前移除所有外层非 val 绑定（lambda 不能捕获 var，且外层 var 版本不属其语境）。 */
 internal fun Check.dropMutableDomains() {
-    val toRemove = ArrayList<Symbol>()
-    for ((sym, _) in valueDomains) {
-        val kind = when (sym) {
-            is LocalSymbol -> sym.kind
-            is ParamSymbol -> sym.kind
-            else -> null
-        }
-        if (kind != BindKind.Val) toRemove += sym
+    fun isMutable(sym: Symbol): Boolean = when (sym) {
+        is LocalSymbol -> sym.kind != BindKind.Val
+        is ParamSymbol -> sym.kind != BindKind.Val
+        else -> true
     }
-    for (sym in toRemove) valueDomains.remove(sym)
+    fun prune(map: IdentityHashMap<Symbol, *>) {
+        val toRemove = ArrayList<Symbol>()
+        for ((sym, _) in map) if (isMutable(sym)) toRemove += sym
+        for (sym in toRemove) map.remove(sym)
+    }
+    prune(valueDomains)
+    prune(fieldDomains)
+    prune(payloadDomains)
 }
 
 // ---------------------------------------------------------------- 块 / 表达式值域快照
@@ -147,23 +357,47 @@ internal fun Check.blockValueDomain(block: Block): Domain? {
     return exprDomains[last.expr]
 }
 
+internal fun Check.blockFieldDomain(block: Block): Map<String, Domain>? {
+    if (blockNeverFallsThrough(block)) return null
+    val last = block.stmts.lastOrNull() as? ExprStmt ?: return null
+    return exprFieldDomains[last.expr]
+}
+
+internal fun Check.blockPayloadDomain(block: Block): PayloadDomains? {
+    if (blockNeverFallsThrough(block)) return PayloadDomains(Domain.Empty, Domain.Empty)
+    val last = block.stmts.lastOrNull() as? ExprStmt ?: return null
+    return exprPayloads[last.expr]
+}
+
 /**
- * 在 [Check.expr] 收口时记录 [expr] 的静态可能性集合（以及布尔名字 / `!` / 括号的条件状态）。
- * 控制流组合式（IfExpr / MatchExpr / BlockExpr / run 调用）已在各自检查点写入 [exprDomains]，
+ * 在 [Check.expr] 收口时记录 [expr] 的静态可能性集合（及字段域、Result 载荷域、条件快照）。
+ * 控制流组合式（IfExpr / MatchExpr / BlockExpr / CatchExpr / run 调用）已在各自检查点写入结果域，
  * 这里只按最终类型（含伪类型物化结果）做校验收口。
  */
 internal fun Check.recordExprDomain(expr: StandardExpr, ty: SemaType) {
-    if (expr is IfExpr || expr is MatchExpr || expr is BlockExpr || isRunCall(expr)) {
+    if (expr is IfExpr || expr is MatchExpr || expr is BlockExpr || expr is CatchExpr || isRunCall(expr)) {
         val clamped = domainForType(exprDomains[expr], ty)
         if (clamped != null && isBounded(clamped)) exprDomains[expr] = clamped else exprDomains.remove(expr)
+        if (ty !is SemaType.Or) exprPayloads.remove(expr)
+        if (ty !is SemaType.Struct || identityType(ty)) exprFieldDomains.remove(expr)
         return
     }
     if (expr is GroupExpr) {
         val innerCond = condStates[expr.inner]
         if (innerCond != null) condStates[expr] = innerCond else condStates.remove(expr)
+        val innerFields = exprFieldDomains[expr.inner]
+        if (innerFields != null) exprFieldDomains[expr] = innerFields else exprFieldDomains.remove(expr)
+        val innerPayload = exprPayloads[expr.inner]
+        if (innerPayload != null) exprPayloads[expr] = innerPayload else exprPayloads.remove(expr)
     } else if (expr is NotExpr) {
         recordNotCond(expr)
     }
+
+    // 非身份 struct / 元组字段域记录（不依赖 kindOf(ty)）。
+    recordAggregateFieldDomains(expr, ty)
+
+    // Result / T or E 载荷域记录。
+    recordResultPayloadDomains(expr, ty)
 
     if (kindOf(ty) == null) {
         exprDomains.remove(expr)
@@ -173,6 +407,87 @@ internal fun Check.recordExprDomain(expr: StandardExpr, ty: SemaType) {
     val d = computeExprDomain(expr, ty)
     val clamped = domainForType(d, ty)
     if (clamped != null && isBounded(clamped)) exprDomains[expr] = clamped else exprDomains.remove(expr)
+}
+
+private fun Check.recordAggregateFieldDomains(expr: StandardExpr, ty: SemaType) {
+    if (expr is GroupExpr) return
+    if (ty !is SemaType.Struct || identityType(ty)) {
+        exprFieldDomains.remove(expr)
+        return
+    }
+    val fields: Map<String, Domain>? = when (expr) {
+        is NewExpr -> {
+            val out = HashMap<String, Domain>()
+            for ((fname, fexpr) in expr.fields) {
+                exprDomains[fexpr]?.takeIf(::isBounded)?.let { out[fname] = it }
+            }
+            out.takeIf { it.isNotEmpty() }
+        }
+        is TupleExpr -> {
+            val out = HashMap<String, Domain>()
+            expr.elements.forEachIndexed { i, tf ->
+                exprDomains[tf.expr]?.takeIf(::isBounded)?.let { d ->
+                    out["v${i + 1}"] = d
+                    tf.label?.let { lbl -> out[lbl] = d }
+                }
+            }
+            out.takeIf { it.isNotEmpty() }
+        }
+        is NameExpr -> when (val s = expr.symbol) {
+            is LocalSymbol, is ParamSymbol ->
+                if (s !in pinned && aliasKey(s) !in pinned) fieldDomains[aliasKey(s)]?.toMutableMap() else null
+            else -> null
+        }
+        else -> null
+    }
+    if (fields != null && fields.isNotEmpty()) exprFieldDomains[expr] = fields
+    else exprFieldDomains.remove(expr)
+}
+
+private fun Check.recordResultPayloadDomains(expr: StandardExpr, ty: SemaType) {
+    if (expr is GroupExpr) return
+    if (ty !is SemaType.Or) {
+        exprPayloads.remove(expr)
+        return
+    }
+    val p: PayloadDomains? = when (expr) {
+        is WrapExpr -> exprPayloads[expr.inner]
+        is ResultExpr -> when (expr.variant) {
+            "ok" -> PayloadDomains(expr.args.singleOrNull()?.let { domainForType(exprDomains[it], ty.ok) }, Domain.Empty)
+            "err" -> PayloadDomains(Domain.Empty, expr.args.singleOrNull()?.let { domainForType(exprDomains[it], ty.err) })
+            else -> null
+        }
+        is NameExpr -> when (val s = expr.symbol) {
+            is LocalSymbol, is ParamSymbol ->
+                if (s !in pinned && aliasKey(s) !in pinned) payloadDomains[aliasKey(s)] else null
+            else -> null
+        }
+        is CallExpr -> when (expr.resultCtor) {
+            "ok" -> PayloadDomains(expr.args.singleOrNull()?.let { domainForType(exprDomains[it], ty.ok) }, Domain.Empty)
+            "err" -> PayloadDomains(Domain.Empty, expr.args.singleOrNull()?.let { domainForType(exprDomains[it], ty.err) })
+            else -> {
+                val calleeSym = directCalleeSymbol(expr) as? FunSymbol
+                val summary = (calleeSym?.decl as? FunDecl)?.let { funReturnSummaries[it] }
+                if (summary != null && (summary.okCtor != null || summary.errCtor != null)) {
+                    PayloadDomains(
+                        domainForType(summary.okCtor, ty.ok),
+                        domainForType(summary.errCtor, ty.err),
+                    )
+                } else null
+            }
+        }
+        else -> null
+    }
+    val ok = p?.ok?.takeIf(::isBounded)
+    val err = p?.err?.takeIf(::isBounded)
+    if (ok != null || err != null) exprPayloads[expr] = PayloadDomains(ok, err)
+    else exprPayloads.remove(expr)
+}
+
+private fun directCalleeSymbol(expr: CallExpr): Symbol? = when (val callee = unwrapGroup(expr.callee)) {
+    is NameExpr -> callee.symbol
+    is FieldExpr -> if (callee.asNameRef) (callee.receiver as? NameExpr)?.symbol else null
+    else -> null
 }
 
 private fun isRunCall(expr: StandardExpr): Boolean {
@@ -195,6 +510,7 @@ private fun Check.computeExprDomain(e: StandardExpr, ty: SemaType): Domain? {
 
     return when (e) {
         is GroupExpr -> exprDomains[e.inner]
+        is WrapExpr -> exprDomains[e.inner]
         is IntLit ->
             if ((ty == SemaType.I32 || ty is SemaType.PseudoInt) && e.value.bitLength() <= 31) point(e.value.toLong()) else null
         is CharLit -> if (ty == SemaType.Char) point(e.value.toLong()) else null
@@ -231,8 +547,9 @@ private fun Check.computeExprDomain(e: StandardExpr, ty: SemaType): Domain? {
         is NameExpr -> when (val s = e.symbol) {
             is VariantSymbol -> unitMember(s)
             is LocalSymbol, is ParamSymbol -> {
-                if (ty == SemaType.Bool && s !in pinned) recordBoolNameCond(e, s)
-                if (s in pinned) null else valueDomains[s]
+                val key = aliasKey(s)
+                if (ty == SemaType.Bool && s !in pinned && key !in pinned) recordBoolNameCond(e, s)
+                if (s in pinned || key in pinned) null else valueDomains[key]
             }
             is ConstSymbol -> (s.value as? StandardExpr)?.let { exprDomains[it] ?: constDomain(it, ty, 0) }
             else -> null
@@ -243,20 +560,33 @@ private fun Check.computeExprDomain(e: StandardExpr, ty: SemaType): Domain? {
                 is ConstSymbol -> (s.value as? StandardExpr)?.let { exprDomains[it] ?: constDomain(it, ty, 0) }
                 else -> null
             }
-        } else null
+        } else {
+            // 非身份 struct / 元组字段读：取接收者在求值瞬间捕获的字段域。
+            if (ty == SemaType.Bool) {
+                bareTrackedField(e)?.let { (sym, field) -> recordBoolFieldCond(e, sym, field) }
+            }
+            exprFieldDomains[e.receiver]?.get(e.field)
+        }
         is GlobalPathExpr -> e.replacement?.let { exprDomains[it] ?: constDomain(it, ty, 0) }
         is BuiltinPathExpr -> e.replacement?.let { exprDomains[it] ?: constDomain(it, ty, 0) }
         is CallExpr -> {
-            val callee = unwrapGroup(e.callee)
-            val calleeSym = when (callee) {
-                is NameExpr -> callee.symbol
-                is FieldExpr -> if (callee.asNameRef) (callee.receiver as? NameExpr)?.symbol else null
-                else -> null
-            }
+            val calleeSym = directCalleeSymbol(e)
             when {
                 (e.resultCtor == "ok" || e.resultCtor == "err") && ty is SemaType.Or -> single(e.resultCtor!!)
                 calleeSym is VariantSymbol -> anyMember(calleeSym)
                 calleeSym is BuiltinSymbol && ty == SemaType.I32 -> builtinIntDomain(calleeSym.name, e.args)
+                calleeSym is FunSymbol -> {
+                    val summary = (calleeSym.decl as? FunDecl)?.let { funReturnSummaries[it] }
+                    when {
+                        summary == null -> null
+                        e.autoFail != null -> summary.okCtor
+                        else -> summary.ctor
+                    }
+                }
+                calleeSym is LocalSymbol -> {
+                    val lam = valLambdaRef[aliasKey(calleeSym)]
+                    lam?.let { lambdaReturnDomains[it] }
+                }
                 else -> null
             }
         }
@@ -324,7 +654,6 @@ private fun negateInts(d: Domain.Ints): Domain.Ints? {
     for (iv in rs) {
         val lo = 1L - iv.hi
         val hi = 1L - iv.lo
-        // -I32_LO 溢出 i32（+2147483648）：保守放弃。
         if (lo < I32_LO || hi > I32_HI) return null
         out += Iv(lo, hi)
     }
@@ -355,18 +684,15 @@ private fun binaryIntDomain(op: BinOp, a: Domain.Ints, b: Domain.Ints, ty: SemaT
     val sa = singletonOf(ra0)
     val sb = singletonOf(rb0)
 
-    // 按位与 / 或 / 异或 / 移位：先处理单点精确计算与非负掩码上界。
     when (op) {
         BinOp.BitAnd -> {
             if (sa != null && sb != null) {
-                // 伪类型负值宽度未定，仅在具体 i32 或双非负时折单点。
                 if (ty == SemaType.I32 || (sa >= 0L && sb >= 0L)) {
                     val v = (sa.toInt() and sb.toInt()).toLong()
                     return Domain.Ints(listOf(Iv(v, v + 1L)))
                 }
                 return null
             }
-            // 任意 32 位整数与非负掩码 y（0 <= y <= m）按位与，结果恒在 [0, m]。
             val aNonNeg = ra0.first().lo >= 0L
             val bNonNeg = rb0.first().lo >= 0L
             val maxBound = when {
@@ -460,7 +786,6 @@ private fun binaryIntDomain(op: BinOp, a: Domain.Ints, b: Domain.Ints, ty: SemaT
                         val r = a1 % b1
                         out += Iv(r, r + 1L)
                     } else {
-                        // 截断余数（LLVM srem）：符号同被除数，绝对值严格小于 |除数| 且不超过 |被除数|。
                         val m = maxOf(abs(b1), abs(b2))
                         val lo = if (a1 >= 0L) 0L else maxOf(-(m - 1L), a1)
                         val hi = (if (a2 <= 0L) 0L else minOf(m - 1L, a2)) + 1L
@@ -475,7 +800,6 @@ private fun binaryIntDomain(op: BinOp, a: Domain.Ints, b: Domain.Ints, ty: SemaT
     return Domain.Ints(mergeRanges(out))
 }
 
-/** 常用整数内建的值域：len 恒非负，abs / min / max 沿区间传播。 */
 private fun Check.builtinIntDomain(name: String, args: List<StandardExpr>): Domain.Ints? = when (name) {
     "len" -> Domain.Ints(listOf(Iv(0L, I32_HI)))
     "abs" -> {
@@ -485,7 +809,7 @@ private fun Check.builtinIntDomain(name: String, args: List<StandardExpr>): Doma
         for (iv in rs) {
             val a1 = iv.lo
             val a2 = iv.hi - 1L
-            if (a1 == I32_LO) return null // abs(INT_MIN) 溢出
+            if (a1 == I32_LO) return null
             out += when {
                 a1 >= 0L -> Iv(a1, a2 + 1L)
                 a2 <= 0L -> Iv(-a2, -a1 + 1L)
@@ -509,14 +833,34 @@ private fun Check.builtinIntDomain(name: String, args: List<StandardExpr>): Doma
     else -> null
 }
 
-// ---------------------------------------------------------------- 条件细化（if / && / || / ! / 守卫）
+// ---------------------------------------------------------------- 条件细化（变量 + 非身份字段）
+
+/** 条件可细化的目标：裸绑定符号或非身份 struct / 元组的单层字段读。 */
+internal sealed class RefineTarget {
+    abstract val rootSym: Symbol
+    class Var(val sym: Symbol) : RefineTarget() { override val rootSym: Symbol get() = sym }
+    class Field(val sym: Symbol, val field: String) : RefineTarget() { override val rootSym: Symbol get() = sym }
+}
+
+internal fun Check.refineTargetOf(e: StandardExpr): RefineTarget? =
+    bareTrackedSym(e)?.let { RefineTarget.Var(it) }
+        ?: bareTrackedField(e)?.let { (sym, f) -> RefineTarget.Field(sym, f) }
 
 private fun Check.recordBoolNameCond(expr: NameExpr, sym: Symbol) {
     val base = snapshotDomains()
-    val t = copyDomainMap(base)
-    val f = copyDomainMap(base)
+    val t = copyFlowState(base)
+    val f = copyFlowState(base)
     refineInPlace(t, sym, SemaType.Bool, Domain.Ctor(setOf("true")))
     refineInPlace(f, sym, SemaType.Bool, Domain.Ctor(setOf("false")))
+    condStates[expr] = CondStates(t, f)
+}
+
+private fun Check.recordBoolFieldCond(expr: FieldExpr, sym: Symbol, field: String) {
+    val base = snapshotDomains()
+    val t = copyFlowState(base)
+    val f = copyFlowState(base)
+    refineFieldInPlace(t, sym, field, SemaType.Bool, Domain.Ctor(setOf("true")))
+    refineFieldInPlace(f, sym, field, SemaType.Bool, Domain.Ctor(setOf("false")))
     condStates[expr] = CondStates(t, f)
 }
 
@@ -534,7 +878,6 @@ private fun flipCompare(op: BinOp): BinOp = when (op) {
     else -> op
 }
 
-/** 整数 / char 域上 `x op y`（已知 y 的区间表 [other]）在条件为真 / 为假时对 x 成立的约束区间。 */
 private fun compareIntConstraints(
     op: BinOp,
     other: List<Iv>,
@@ -558,10 +901,6 @@ private fun compareIntConstraints(
     }
 }
 
-/**
- * 闭域（bool / variant / Result）上 `x != c` 能否从 x 中排除构造器 c：
- * 只有单值且无载荷时才行——带载荷变体 `o != Opt.some(1)` 仍可能是 `Opt.some(2)`，不能排除 `some`。
- */
 private fun Check.canSubtractCtor(ty: SemaType, names: Set<String>): Boolean {
     if (names.size != 1) return false
     return when (ty) {
@@ -572,68 +911,102 @@ private fun Check.canSubtractCtor(ty: SemaType, names: Set<String>): Boolean {
 }
 
 /**
- * 比较表达式（== / != / < / <= / > / >=）的条件细化。
- *
- * 仅在两边最终类型一致且落在可枚举域内时细化（混合宽度比较如 i32 < i64 不细化）；
- * 若左侧名字在右操作数求值期间被改写（`domainVersion` 变化），放弃左侧细化。
+ * 比较表达式（== / != / < / <= / > / >=）的条件细化（支持裸变量与非身份 struct/元组字段）。
+ * 混合宽度比较不细化；左侧根符号在右操作数求值期间被改写时放弃左侧细化。
  */
 internal fun Check.recordCompareCond(
     expr: BinaryExpr,
     lTy: SemaType,
     rTy: SemaType,
-    leftSym: Symbol?,
+    leftTarget: RefineTarget?,
     leftVerBeforeRight: Int,
 ) {
     condStates.remove(expr)
     if (lTy != rTy || kindOf(lTy) == null || lTy is SemaType.PseudoInt) return
-    val leftValid = leftSym != null && leftSym !in pinned && (domainVersion[leftSym] ?: 0) == leftVerBeforeRight
-    val rightSym = bareTrackedSym(expr.right)
-    if (!leftValid && rightSym == null) return
-    if (leftValid && rightSym != null && leftSym === rightSym) return
+    val leftValid = leftTarget != null &&
+        leftTarget.rootSym !in pinned &&
+        aliasKey(leftTarget.rootSym) !in pinned &&
+        (domainVersion[leftTarget.rootSym] ?: 0) == leftVerBeforeRight
+    val rightTarget = refineTargetOf(expr.right)
+    if (!leftValid && rightTarget == null) return
+    if (leftValid && rightTarget != null) {
+        val same = when {
+            leftTarget is RefineTarget.Var && rightTarget is RefineTarget.Var ->
+                aliasKey(leftTarget.sym) === aliasKey(rightTarget.sym)
+            leftTarget is RefineTarget.Field && rightTarget is RefineTarget.Field ->
+                aliasKey(leftTarget.sym) === aliasKey(rightTarget.sym) && leftTarget.field == rightTarget.field
+            else -> false
+        }
+        if (same) return
+    }
 
     val full = fullDomain(lTy)
     val lDom = domainForType(exprDomains[expr.left], lTy) ?: full
     val rDom = domainForType(exprDomains[expr.right], rTy) ?: full
 
     val base = snapshotDomains()
-    val t = copyDomainMap(base)
-    val f = copyDomainMap(base)
+    val t = copyFlowState(base)
+    val f = copyFlowState(base)
     var changed = false
 
-    fun applyPair(sym: Symbol, pair: Pair<Domain?, Domain?>) {
-        pair.first?.let { if (refineInPlace(t, sym, lTy, it)) changed = true }
-        pair.second?.let { if (refineInPlace(f, sym, lTy, it)) changed = true }
+    fun applyTarget(target: RefineTarget, pair: Pair<Domain?, Domain?>) {
+        fun one(state: FlowState, d: Domain?) {
+            if (d == null) return
+            val ok = when (target) {
+                is RefineTarget.Var -> refineInPlace(state, target.sym, lTy, d)
+                is RefineTarget.Field -> refineFieldInPlace(state, target.sym, target.field, lTy, d)
+            }
+            if (ok) changed = true
+        }
+        one(t, pair.first)
+        one(f, pair.second)
     }
 
     if ((lTy == SemaType.I32 || lTy == SemaType.Char) && lDom is Domain.Ints && rDom is Domain.Ints) {
         val fullLo = if (lTy == SemaType.I32) I32_LO else 0L
         val fullHi = if (lTy == SemaType.I32) I32_HI else CHAR_HI
-        if (leftValid && leftSym != null) applyPair(leftSym, compareIntConstraints(expr.op, rDom.ranges!!, fullLo, fullHi))
-        if (rightSym != null) applyPair(rightSym, compareIntConstraints(flipCompare(expr.op), lDom.ranges!!, fullLo, fullHi))
+        if (leftValid) {
+            applyTarget(leftTarget, compareIntConstraints(expr.op, rDom.ranges!!, fullLo, fullHi))
+        }
+        if (rightTarget != null) {
+            applyTarget(rightTarget, compareIntConstraints(flipCompare(expr.op), lDom.ranges!!, fullLo, fullHi))
+        }
     } else if (lDom is Domain.Ctor && rDom is Domain.Ctor && (expr.op == BinOp.Eq || expr.op == BinOp.Ne)) {
         fun ctorPair(other: Domain.Ctor): Pair<Domain?, Domain?> {
             val eqTrue: Domain = other
             val eqFalse: Domain? = if (canSubtractCtor(lTy, other.names!!)) subtract(full, other) else null
             return if (expr.op == BinOp.Eq) eqTrue to eqFalse else eqFalse to eqTrue
         }
-        if (leftValid && leftSym != null) applyPair(leftSym, ctorPair(rDom))
-        if (rightSym != null) applyPair(rightSym, ctorPair(lDom))
+        if (leftValid) applyTarget(leftTarget, ctorPair(rDom))
+        if (rightTarget != null) applyTarget(rightTarget, ctorPair(lDom))
     }
 
     if (changed) condStates[expr] = CondStates(t, f)
 }
 
-// ---------------------------------------------------------------- 循环写扫描与 for 范围
+// ---------------------------------------------------------------- 循环写扫描与有限集不动点
 
-/** 循环（条件 + 循环体）内可能被写入或 pin 的变量名集合（保守过近似）。 */
-internal class LoopWrites(
-    val writtenNames: Set<String>,
-    val pinnedNames: Set<String>,
+/** 循环内对外层变量的单条普通赋值（携带该点可见的内层局部遮蔽映射）。 */
+internal class LoopAssign(
+    val rhs: StandardExpr,
+    val localVals: Map<String, StandardExpr?>,
 )
 
-/** 进循环前扫描所有可能的写点：赋值目标、pin、含非 val 形参的调用实参（含 UFCS 接收者）。 */
+/** 循环内可能的写点分类：普通赋值（可求闭域不动点）、硬写（rw / 并行 / 复合 / pin）、字段写、pin。 */
+internal class LoopWrites(
+    val simpleAssigns: Map<String, List<LoopAssign>>,
+    val hardWrites: Set<String>,
+    val fieldWrites: Set<String>,
+    val pinnedNames: Set<String>,
+) {
+    val allWrittenNames: Set<String> get() = simpleAssigns.keys + hardWrites + pinnedNames
+}
+
+/** 进循环前扫描所有可能的写点：区分普通整变量赋值与 rw / pin / 复合 / 并行 / 字段写。 */
 internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block): LoopWrites {
-    val written = HashSet<String>()
+    val simpleAssigns = HashMap<String, MutableList<LoopAssign>>()
+    val hardWrites = HashSet<String>()
+    val fieldWrites = HashSet<String>()
     val pinnedNames = HashSet<String>()
 
     fun bareName(e: StandardExpr): String? {
@@ -648,73 +1021,124 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block): LoopWrit
         return (cur as? NameExpr)?.name
     }
 
+    fun rootNameOfLValue(lv: LValue): String? = when (lv) {
+        is NameLValue -> lv.name
+        is FieldLValue -> rootNameOfLValue(lv.receiver)
+        is IndexLValue -> rootNameOfLValue(lv.receiver)
+        else -> null
+    }
+
+    fun notePatternShadows(p: Pattern, locals: MutableMap<String, StandardExpr?>) {
+        when (p) {
+            is Pattern.Name -> {
+                if (p.inner == null && p.name !in variants) locals[p.name] = null
+                p.inner?.let { notePatternShadows(it, locals) }
+            }
+            is Pattern.Result -> notePatternShadows(p.inner, locals)
+            is Pattern.Struct -> p.fields.forEach { notePatternShadows(it.second, locals) }
+            is Pattern.Tuple -> p.elements.forEach { notePatternShadows(it, locals) }
+            is Pattern.Or -> p.alternatives.forEach { notePatternShadows(it, locals) }
+            else -> Unit
+        }
+    }
+
     val scanner = object {
-        fun scanLValueSubExprs(lv: LValue) {
+        fun scanLValueSubExprs(lv: LValue, locals: MutableMap<String, StandardExpr?>) {
             when (lv) {
                 is NameLValue -> Unit
-                is TupleLValue -> lv.targets.forEach(::scanLValueSubExprs)
-                is FieldLValue -> scanLValueSubExprs(lv.receiver)
+                is TupleLValue -> lv.targets.forEach { scanLValueSubExprs(it, locals) }
+                is FieldLValue -> scanLValueSubExprs(lv.receiver, locals)
                 is IndexLValue -> {
-                    scanLValueSubExprs(lv.receiver)
-                    scanExpr(lv.index)
+                    scanLValueSubExprs(lv.receiver, locals)
+                    scanExpr(lv.index, locals)
                 }
-                is DerefLValue -> scanExpr(lv.expr)
+                is DerefLValue -> scanExpr(lv.expr, locals)
             }
         }
 
-        fun scanLValue(lv: LValue) {
-            when (lv) {
-                is NameLValue -> written += lv.name
-                is TupleLValue -> lv.targets.forEach(::scanLValue)
-                is FieldLValue -> scanLValueSubExprs(lv.receiver)
-                is IndexLValue -> {
-                    scanLValueSubExprs(lv.receiver)
-                    scanExpr(lv.index)
-                }
-                is DerefLValue -> scanExpr(lv.expr)
-            }
+        fun scanBlock(b: Block, parentLocals: Map<String, StandardExpr?>) {
+            val locals = HashMap(parentLocals)
+            for (s in b.stmts) scanStmt(s, locals)
         }
 
-        fun scanBlock(b: Block) {
-            for (s in b.stmts) scanStmt(s)
-        }
-
-        fun scanStmt(s: Stmt) {
+        fun scanStmt(s: Stmt, locals: MutableMap<String, StandardExpr?>) {
             when (s) {
-                is BindStmt -> scanExpr(s.value)
-                is AssignStmt -> {
-                    scanLValue(s.target)
-                    scanExpr(s.value)
+                is BindStmt -> {
+                    scanExpr(s.value, locals)
+                    if (s.names != null) {
+                        s.names.forEach { notePatternShadows(it, locals) }
+                    } else {
+                        locals[s.name] = if (s.kind == BindKind.Val) s.value else null
+                    }
                 }
-                is ExprStmt -> scanExpr(s.expr)
+                is AssignStmt -> {
+                    when (val t = s.target) {
+                        is NameLValue -> {
+                            if (t.name !in locals) {
+                                if (s.op == null) {
+                                    simpleAssigns.getOrPut(t.name) { ArrayList() }
+                                        .add(LoopAssign(s.value, HashMap(locals)))
+                                } else {
+                                    hardWrites += t.name
+                                }
+                            }
+                        }
+                        is TupleLValue -> {
+                            for (sub in t.targets) {
+                                if (sub is NameLValue && sub.name !in locals) hardWrites += sub.name
+                                else if (sub is FieldLValue) rootNameOfLValue(sub)?.let {
+                                    if (it !in locals) fieldWrites += it
+                                }
+                                scanLValueSubExprs(sub, locals)
+                            }
+                        }
+                        is FieldLValue -> {
+                            rootNameOfLValue(t)?.let { if (it !in locals) fieldWrites += it }
+                            scanLValueSubExprs(t.receiver, locals)
+                        }
+                        is IndexLValue -> {
+                            scanLValueSubExprs(t.receiver, locals)
+                            scanExpr(t.index, locals)
+                        }
+                        is DerefLValue -> scanExpr(t.expr, locals)
+                    }
+                    scanExpr(s.value, locals)
+                }
+                is ExprStmt -> scanExpr(s.expr, locals)
                 is PinStmt -> {
-                    pinnedNames += s.name
-                    written += s.name
-                    scanBlock(s.body)
+                    if (s.name !in locals) {
+                        pinnedNames += s.name
+                        hardWrites += s.name
+                    }
+                    scanBlock(s.body, locals)
                 }
                 is WithEnvStmt -> {
-                    scanExpr(s.value)
-                    scanBlock(s.body)
+                    scanExpr(s.value, locals)
+                    scanBlock(s.body, locals)
                 }
                 is UnsupportedStmt -> Unit
             }
         }
 
-        fun scanCallWrites(call: CallExpr) {
+        fun markArgWrite(arg: StandardExpr, locals: Map<String, StandardExpr?>) {
+            bareName(arg)?.let { n -> if (n !in locals) hardWrites += n }
+        }
+
+        fun scanCallWrites(call: CallExpr, locals: Map<String, StandardExpr?>) {
             val callee = unwrapGroup(call.callee)
             when (callee) {
                 is NameExpr -> {
                     val sym = lookupQuiet(callee.name)
                     when {
-                        sym is BuiltinSymbol -> Unit // 所有内建均为全 val 形参
+                        sym is BuiltinSymbol -> Unit
                         sym is FunSymbol -> {
                             if (sym.paramKinds.any { it != BindKind.Val }) {
                                 val hasNamed = call.args.any { it is NamedArgExpr }
                                 if (hasNamed) {
-                                    call.args.forEach { bareName(it)?.let(written::add) }
+                                    call.args.forEach { markArgWrite(it, locals) }
                                 } else {
                                     call.args.forEachIndexed { i, arg ->
-                                        if (sym.paramKinds.getOrNull(i) != BindKind.Val) bareName(arg)?.let(written::add)
+                                        if (sym.paramKinds.getOrNull(i) != BindKind.Val) markArgWrite(arg, locals)
                                     }
                                 }
                             }
@@ -722,14 +1146,13 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block): LoopWrit
                         callee.name in genericFuns -> {
                             val decl = genericFuns[callee.name]!!
                             if (decl.params.any { it.kind != BindKind.Val }) {
-                                call.args.forEach { bareName(it)?.let(written::add) }
+                                call.args.forEach { markArgWrite(it, locals) }
                             }
                         }
-                        else -> call.args.forEach { bareName(it)?.let(written::add) }
+                        else -> call.args.forEach { markArgWrite(it, locals) }
                     }
                 }
                 is FieldExpr -> {
-                    // 可能是 UFCS（x.bump()）或模块限定调用（mod.bump(x)）：保守检查函数签名。
                     val sym = lookupQuiet(callee.field)
                     val allVal = when {
                         sym is BuiltinSymbol -> true
@@ -738,122 +1161,253 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block): LoopWrit
                         else -> false
                     }
                     if (!allVal) {
-                        bareName(callee.receiver)?.let(written::add)
-                        call.args.forEach { bareName(it)?.let(written::add) }
+                        markArgWrite(callee.receiver, locals)
+                        call.args.forEach { markArgWrite(it, locals) }
                     }
                 }
                 is BuiltinPathExpr -> Unit
-                else -> call.args.forEach { bareName(it)?.let(written::add) }
+                else -> call.args.forEach { markArgWrite(it, locals) }
             }
         }
 
-        fun scanExpr(e: StandardExpr) {
+        fun scanExpr(e: StandardExpr, locals: MutableMap<String, StandardExpr?>) {
             when (e) {
                 is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit,
                 is NameExpr, is GlobalPathExpr, is BuiltinPathExpr,
                 is BreakExpr, is ContinueExpr, is UnsupportedExpr -> Unit
-                is GroupExpr -> scanExpr(e.inner)
-                is UnaryMinus -> scanExpr(e.inner)
-                is NotExpr -> scanExpr(e.inner)
-                is BitNotExpr -> scanExpr(e.inner)
-                is CastExpr -> scanExpr(e.inner)
-                is FieldExpr -> scanExpr(e.receiver)
-                is DerefExpr -> scanExpr(e.receiver)
-                is MutNewExpr -> scanExpr(e.value)
-                is WrapExpr -> scanExpr(e.inner)
-                is FnAddrExpr -> scanExpr(e.operand)
-                is NamedArgExpr -> scanExpr(e.value)
-                is BinaryExpr -> {
-                    scanExpr(e.left)
-                    scanExpr(e.right)
-                }
-                is IndexExpr -> {
-                    scanExpr(e.receiver)
-                    scanExpr(e.index)
-                }
-                is CatchExpr -> {
-                    scanExpr(e.left)
-                    scanExpr(e.right)
-                }
-                is ArrayLit -> e.elements.forEach(::scanExpr)
-                is TupleExpr -> e.elements.forEach { scanExpr(it.expr) }
-                is NewExpr -> e.fields.forEach { scanExpr(it.second) }
-                is MapLit -> e.entries.forEach { (k, v) -> scanExpr(k); scanExpr(v) }
-                is ResultExpr -> e.args.forEach(::scanExpr)
-                is ReturnExpr -> e.value?.let(::scanExpr)
-                is LeaveExpr -> e.value?.let(::scanExpr)
-                is FailExpr -> e.value?.let(::scanExpr)
-                is BlockExpr -> scanBlock(e.block)
+                is GroupExpr -> scanExpr(e.inner, locals)
+                is UnaryMinus -> scanExpr(e.inner, locals)
+                is NotExpr -> scanExpr(e.inner, locals)
+                is BitNotExpr -> scanExpr(e.inner, locals)
+                is CastExpr -> scanExpr(e.inner, locals)
+                is FieldExpr -> scanExpr(e.receiver, locals)
+                is DerefExpr -> scanExpr(e.receiver, locals)
+                is MutNewExpr -> scanExpr(e.value, locals)
+                is WrapExpr -> scanExpr(e.inner, locals)
+                is FnAddrExpr -> scanExpr(e.operand, locals)
+                is NamedArgExpr -> scanExpr(e.value, locals)
+                is BinaryExpr -> { scanExpr(e.left, locals); scanExpr(e.right, locals) }
+                is IndexExpr -> { scanExpr(e.receiver, locals); scanExpr(e.index, locals) }
+                is CatchExpr -> { scanExpr(e.left, locals); scanExpr(e.right, locals) }
+                is ArrayLit -> e.elements.forEach { scanExpr(it, locals) }
+                is TupleExpr -> e.elements.forEach { scanExpr(it.expr, locals) }
+                is NewExpr -> e.fields.forEach { scanExpr(it.second, locals) }
+                is MapLit -> e.entries.forEach { (k, v) -> scanExpr(k, locals); scanExpr(v, locals) }
+                is ResultExpr -> e.args.forEach { scanExpr(it, locals) }
+                is ReturnExpr -> e.value?.let { scanExpr(it, locals) }
+                is LeaveExpr -> e.value?.let { scanExpr(it, locals) }
+                is FailExpr -> e.value?.let { scanExpr(it, locals) }
+                is BlockExpr -> scanBlock(e.block, locals)
                 is IfExpr -> {
-                    scanExpr(e.cond)
-                    scanBlock(e.thenBlock)
-                    e.elseBlock?.let(::scanBlock)
+                    scanExpr(e.cond, locals)
+                    scanBlock(e.thenBlock, locals)
+                    e.elseBlock?.let { scanBlock(it, locals) }
                 }
                 is WhileExpr -> {
-                    scanExpr(e.cond)
-                    scanBlock(e.body)
+                    scanExpr(e.cond, locals)
+                    scanBlock(e.body, locals)
                 }
                 is ForExpr -> {
-                    scanExpr(e.start)
-                    e.end?.let(::scanExpr)
-                    scanBlock(e.body)
+                    scanExpr(e.start, locals)
+                    e.end?.let { scanExpr(it, locals) }
+                    val inner = HashMap(locals)
+                    inner[e.name] = null
+                    scanBlock(e.body, inner)
                 }
                 is MatchExpr -> {
-                    scanExpr(e.scrutinee)
+                    scanExpr(e.scrutinee, locals)
                     for (arm in e.arms) {
-                        arm.guard?.let(::scanExpr)
-                        scanExpr(arm.result)
+                        val armLocals = HashMap(locals)
+                        notePatternShadows(arm.pattern, armLocals)
+                        arm.guard?.let { scanExpr(it, armLocals) }
+                        scanExpr(arm.result, armLocals)
                     }
                 }
                 is LambdaExpr -> {
-                    scanBlock(e.body)
-                    e.tailExpr?.let(::scanExpr)
+                    val lamLocals = HashMap(locals)
+                    e.params.forEach { (pn, _) -> lamLocals[pn] = null }
+                    scanBlock(e.body, lamLocals)
+                    e.tailExpr?.let { scanExpr(it, lamLocals) }
                 }
                 is CallExpr -> {
-                    scanExpr(e.callee)
-                    e.args.forEach(::scanExpr)
-                    scanCallWrites(e)
+                    scanExpr(e.callee, locals)
+                    e.args.forEach { scanExpr(it, locals) }
+                    scanCallWrites(e, locals)
                 }
             }
         }
     }
 
-    cond?.let(scanner::scanExpr)
-    scanner.scanBlock(body)
-    return LoopWrites(written, pinnedNames)
+    val topLocals = HashMap<String, StandardExpr?>()
+    cond?.let { scanner.scanExpr(it, topLocals) }
+    scanner.scanBlock(body, topLocals)
+    return LoopWrites(simpleAssigns, hardWrites, fieldWrites, pinnedNames)
 }
 
-/** 入循环前令所有可能在循环内被改写的非 val 绑定（以及被 pin 的任何绑定）失效。 */
-internal fun Check.invalidateLoopWrites(writes: LoopWrites) {
-    if (writes.writtenNames.isEmpty() && writes.pinnedNames.isEmpty()) return
-    val toRemove = ArrayList<Symbol>()
-    for ((sym, _) in valueDomains) {
-        val kind = when (sym) {
-            is LocalSymbol -> sym.kind
-            is ParamSymbol -> sym.kind
-            else -> null
-        }
-        val hit = sym.name in writes.pinnedNames || (kind != BindKind.Val && sym.name in writes.writtenNames)
-        if (hit) toRemove += sym
+/**
+ * 入循环前处理循环写点：
+ * - 对仅经普通赋值改写的闭域构造器 var（variant / bool / Result），求「初值 ∪ 循环内全部赋值」的
+ *   有限集不动点并保持在 [valueDomains] 中（同时返回不变量映射供离开循环后保留）；
+ * - 其余可能被改写的非 val 绑定、被 pin 的绑定、字段域与载荷域按保守纪律失效。
+ */
+internal fun Check.invalidateLoopWrites(writes: LoopWrites): IdentityHashMap<Symbol, Domain.Ctor> {
+    val invariants = IdentityHashMap<Symbol, Domain.Ctor>()
+    fun isMutable(sym: Symbol): Boolean = when (sym) {
+        is LocalSymbol -> sym.kind != BindKind.Val
+        is ParamSymbol -> sym.kind != BindKind.Val
+        else -> false
     }
-    for (sym in toRemove) {
+
+    // 1. 先清理受影响的非 val 字段域与载荷域（以及被 pin 的任何绑定）。
+    val fieldDrop = ArrayList<Symbol>()
+    for ((sym, _) in fieldDomains) {
+        val hit = sym.name in writes.pinnedNames ||
+            (isMutable(sym) && (sym.name in writes.fieldWrites || sym.name in writes.allWrittenNames))
+        if (hit) fieldDrop += sym
+    }
+    for (sym in fieldDrop) {
+        markDomainMutated(sym)
+        fieldDomains.remove(sym)
+    }
+
+    val payloadDrop = ArrayList<Symbol>()
+    for ((sym, _) in payloadDomains) {
+        val hit = sym.name in writes.pinnedNames || (isMutable(sym) && sym.name in writes.allWrittenNames)
+        if (hit) payloadDrop += sym
+    }
+    for (sym in payloadDrop) {
+        markDomainMutated(sym)
+        payloadDomains.remove(sym)
+    }
+
+    // 2. 分拣 valueDomains 中被循环改写的符号：闭域普通赋值 var 进入不动点候选，其余直接失效。
+    val ctorVars = ArrayList<Symbol>()
+    val cur = IdentityHashMap<Symbol, Domain.Ctor?>()
+    val hardDrop = ArrayList<Symbol>()
+    for ((sym, dom) in valueDomains) {
+        if (sym.name in writes.pinnedNames) {
+            hardDrop += sym
+            continue
+        }
+        if (!isMutable(sym)) continue
+        if (sym.name in writes.hardWrites) {
+            hardDrop += sym
+            continue
+        }
+        if (sym.name !in writes.simpleAssigns) continue
+        val closedType = sym.type is SemaType.Variant || sym.type == SemaType.Bool
+        if (closedType && dom is Domain.Ctor && dom.names != null) {
+            ctorVars += sym
+            cur[sym] = dom
+        } else {
+            hardDrop += sym
+        }
+    }
+    for (sym in hardDrop) {
         markDomainMutated(sym)
         valueDomains.remove(sym)
     }
-}
 
-/** 兜底防线：离开循环时剔除在循环检查期间版本号确实增长过的外层绑定。 */
-internal fun Check.dropMutatedSince(state: DomainMap, versionsBefore: IdentityHashMap<Symbol, Int>): DomainMap {
-    val out = DomainMap()
-    for ((sym, dom) in state) {
-        if ((domainVersion[sym] ?: 0) == (versionsBefore[sym] ?: 0)) out[sym] = dom
+    // 3. 闭域 var 有限集不动点迭代：初值 ∪ 循环内每次赋值的构造器集合。
+    if (ctorVars.isNotEmpty()) {
+        val summaryLookup: (FunDecl) -> FunReturnSummary? = { funReturnSummaries[it] }
+        fun buildLocalMap(localVals: Map<String, StandardExpr?>, targetTy: SemaType): Map<String, Domain.Ctor?> {
+            // 先把外层全部在作用域内的局部/形参名占坑为 null（防同名形参/局部被误当成变体构造器），
+            // 再回填已知的外层值域与正在迭代的 cur。
+            val m = HashMap<String, Domain.Ctor?>()
+            for (scope in scopes) {
+                for ((n, s) in scope) {
+                    if (s !is LocalSymbol && s !is ParamSymbol) continue
+                    val key = aliasKey(s)
+                    m[n] = when {
+                        s in pinned || key in pinned -> null
+                        s in cur -> if (s.type == targetTy) cur[s] else null
+                        s.type == targetTy -> valueDomains[key] as? Domain.Ctor
+                        else -> null
+                    }
+                }
+            }
+            // 内层局部遮蔽优先：val 展开求值，var/形参/模式绑定置 null。
+            for ((n, rhs) in localVals) {
+                m[n] = rhs?.let { evalStaticCtor(it, targetTy, m, summaryLookup, 0) }
+            }
+            return m
+        }
+
+        var changed = true
+        var iter = 0
+        while (changed && iter < 32) {
+            changed = false
+            iter++
+            for (sym in ctorVars) {
+                val prev = cur[sym] ?: continue
+                var acc: Domain.Ctor? = prev
+                for (assign in writes.simpleAssigns[sym.name].orEmpty()) {
+                    val locals = buildLocalMap(assign.localVals, sym.type)
+                    val rhsDom = evalStaticCtor(assign.rhs, sym.type, locals, summaryLookup, 0)
+                    if (rhsDom == null || rhsDom.names == null) {
+                        acc = null
+                        break
+                    }
+                    val merged = union(acc!!, rhsDom) as? Domain.Ctor
+                    if (merged == null || merged.names == null) {
+                        acc = null
+                        break
+                    }
+                    acc = merged
+                }
+                val same = if (acc == null) false else acc.names == prev.names
+                if (!same) {
+                    cur[sym] = acc
+                    changed = true
+                }
+            }
+        }
+
+        for (sym in ctorVars) {
+            markDomainMutated(sym)
+            val finalDom = cur[sym]?.let { domainForType(it, sym.type) as? Domain.Ctor }
+            if (finalDom != null && isBounded(finalDom)) {
+                valueDomains[sym] = finalDom
+                invariants[sym] = finalDom
+            } else {
+                valueDomains.remove(sym)
+            }
+        }
     }
-    return out
+    return invariants
 }
 
-internal fun Check.snapshotVersions(map: DomainMap): IdentityHashMap<Symbol, Int> {
+/** 兜底防线：离开循环时剔除循环检查期间版本号确实增长过的外层绑定（已证循环不变量的闭域 var 保留）。 */
+internal fun Check.dropMutatedSince(
+    state: FlowState,
+    versionsBefore: IdentityHashMap<Symbol, Int>,
+    loopInvariants: IdentityHashMap<Symbol, Domain.Ctor> = IdentityHashMap(),
+): FlowState {
+    val vars = DomainMap()
+    for ((sym, dom) in state.vars) {
+        if ((domainVersion[sym] ?: 0) == (versionsBefore[sym] ?: 0)) {
+            vars[sym] = dom
+        } else {
+            loopInvariants[sym]?.let { vars[sym] = it }
+        }
+    }
+    val fields = FieldDomainMap()
+    for ((sym, fmap) in state.fields) {
+        if ((domainVersion[sym] ?: 0) == (versionsBefore[sym] ?: 0)) fields[sym] = fmap.toMutableMap()
+    }
+    val payloads = PayloadDomainMap()
+    for ((sym, p) in state.payloads) {
+        if ((domainVersion[sym] ?: 0) == (versionsBefore[sym] ?: 0)) payloads[sym] = p
+    }
+    return FlowState(vars, fields, payloads)
+}
+
+internal fun Check.snapshotVersions(state: FlowState): IdentityHashMap<Symbol, Int> {
     val out = IdentityHashMap<Symbol, Int>()
-    for ((sym, _) in map) out[sym] = domainVersion[sym] ?: 0
+    for ((sym, _) in state.vars) out[sym] = domainVersion[sym] ?: 0
+    for ((sym, _) in state.fields) out[sym] = domainVersion[sym] ?: 0
+    for ((sym, _) in state.payloads) out[sym] = domainVersion[sym] ?: 0
     return out
 }
 
@@ -864,7 +1418,6 @@ internal fun Check.forRangeDomain(start: StandardExpr, end: StandardExpr): Domai
     if (sRanges == null && eRanges == null) return null
     if ((sRanges != null && sRanges.isEmpty()) || (eRanges != null && eRanges.isEmpty())) return null
     val lo = sRanges?.first()?.lo ?: I32_LO
-    // i < end 且 end <= max(end)，因此 i 的半开上界恰为 max(end)；end 未知时至多 I32_HI - 1。
     val hi = eRanges?.last()?.let { it.hi - 1L } ?: (I32_HI - 1L)
     if (lo >= hi) return null
     return Domain.Ints(listOf(Iv(lo, hi)))
@@ -885,11 +1438,6 @@ internal fun Check.forArrayLitDomain(start: StandardExpr, elemTy: SemaType): Dom
 
 // ---------------------------------------------------------------- 控制流落尾判定（含 break / continue）
 
-/**
- * 块是否绝不自然落到块尾（控制流一定被 return / leave / fail / break / continue 带走）。
- * 与 [Check.blockAlwaysExits] 区分：后者服务函数/lambda 出口覆盖（break/continue 不算退出函数），
- * 本函数服务路径细化（`if x < 5 { break }` 或 `continue` 之后，同一循环体内 x >= 5 同样成立）。
- */
 internal fun Check.blockNeverFallsThrough(block: Block): Boolean =
     block.stmts.any { stmtNeverFallsThrough(it) }
 

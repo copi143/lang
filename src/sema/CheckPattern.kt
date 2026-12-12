@@ -17,27 +17,36 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
     // 伪类型 scrutinee 按梯子凝固后再走模式检查。
     scrut = settlePseudo(scrut) { materializeExpr(expr.scrutinee, it) }
     if (expr.arms.isEmpty()) {
-        // 空 match 仅对 never(⊥)合法:无值类型平凡穷尽,任何臂集都覆盖。
-        if (scrut == SemaType.Never) return SemaType.Never
+        // 空 match 对 never(⊥) 与空 variant（无任何成员）合法：无值类型平凡穷尽。
+        if (scrut == SemaType.Never || (scrut is SemaType.Variant && isEmpty(fullDomain(scrut)))) {
+            expr.exhaustive = true
+            return SemaType.Never
+        }
         diagnostics.error(Category.Syntax, expr.span, "match 至少需要一个分支")
         return SemaType.Error
     }
-    // 在各臂执行前立即捕获 scrutinee 的值域与快照，避免臂体 / 守卫改写 var 后污染判定。
+    // 在各臂执行前立即捕获 scrutinee 的值域 / 字段域 / 载荷域与快照，避免臂体或守卫改写 var 后污染判定。
     val afterScrut = snapshotDomains()
     val scrutValid = scrut != SemaType.Error
     val scrutDom = if (scrutValid) scrutineeDomain(expr.scrutinee, scrut) else Domain.Open
-    val scrutSym = if (scrutValid && kindOf(scrut) != null) bareTrackedSym(expr.scrutinee) else null
-    val scrutSymVer = scrutSym?.let { domainVersion[it] ?: 0 } ?: 0
+    val scrutFields = exprFieldDomains[expr.scrutinee]
+    val scrutPayload = exprPayloads[expr.scrutinee]
+    val scrutTarget = if (scrutValid && kindOf(scrut) != null) refineTargetOf(expr.scrutinee) else null
+    val scrutSymVer = scrutTarget?.let { domainVersion[it.rootSym] ?: 0 } ?: 0
     val scrutStartsNonEmpty = !isEmpty(scrutDom)
 
     var remaining = scrutDom
-    var preArm = copyDomainMap(afterScrut)
+    var preArm = copyFlowState(afterScrut)
     val n = expr.arms.size
     val reachable = BooleanArray(n)
     val coveredBefore = BooleanArray(n)
-    val armOuts = ArrayList<DomainMap>()
+    val armOuts = ArrayList<FlowState>()
     var valDomAcc: Domain? = Domain.Empty
     var valDomUnknown = false
+    var fieldDomInit = false
+    var fieldDomAcc: Map<String, Domain>? = null
+    var payloadDomAcc: PayloadDomains? = PayloadDomains(Domain.Empty, Domain.Empty)
+    var payloadDomUnknown = false
     var result: SemaType? = null
 
     expr.arms.forEachIndexed { i, arm ->
@@ -50,16 +59,56 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
         coveredBefore[i] = scrutValid && scrutStartsNonEmpty && isEmpty(remaining)
 
         restoreDomains(preArm)
-        // 臂内细化：scrutinee 名字（未被前面守卫改写）与裸捕获模式变量收窄到本臂命中的集合。
-        if (scrutValid && scrutSym != null && (domainVersion[scrutSym] ?: 0) == scrutSymVer &&
+        // 臂内细化：scrutinee 名字/字段（未被前面守卫改写）收窄到本臂命中的集合。
+        if (scrutValid && scrutTarget != null && (domainVersion[scrutTarget.rootSym] ?: 0) == scrutSymVer &&
             (armPossible is Domain.Ctor || armPossible is Domain.Ints)
         ) {
-            valueDomains[scrutSym] = armPossible
+            when (scrutTarget) {
+                is RefineTarget.Var -> valueDomains[aliasKey(scrutTarget.sym)] = armPossible
+                is RefineTarget.Field -> {
+                    val key = aliasKey(scrutTarget.sym)
+                    fieldDomains.getOrPut(key) { mutableMapOf() }[scrutTarget.field] = armPossible
+                }
+            }
         }
-        val pat = arm.pattern
-        if (scrutValid && pat is Pattern.Name && pat.resolvedVariant == null && pat.inner == null) {
-            scopes.last()[pat.name]?.let { patSym ->
-                updateSymbolDomain(patSym, armPossible, mutated = false)
+        // 模式绑定变量承接 scrutinee 的值域 / 字段域 / Result 载荷域。
+        if (scrutValid) {
+            when (val pat = arm.pattern) {
+                is Pattern.Name -> if (pat.resolvedVariant == null && pat.inner == null) {
+                    scopes.last()[pat.name]?.let { patSym ->
+                        updateSymbolDomain(patSym, armPossible, mutated = false)
+                        updateSymbolFields(patSym, scrutFields, mutated = false)
+                        updateSymbolPayload(patSym, scrutPayload, mutated = false)
+                    }
+                }
+                is Pattern.Result -> if (pat.qualifier == "Result") {
+                    val inner = pat.inner as? Pattern.Name
+                    if (inner != null && inner.resolvedVariant == null && inner.inner == null) {
+                        scopes.last()[inner.name]?.let { innerSym ->
+                            val payDom = if (pat.variant == "ok") scrutPayload?.ok else scrutPayload?.err
+                            updateSymbolDomain(innerSym, payDom, mutated = false)
+                        }
+                    }
+                }
+                is Pattern.Struct -> if (scrutFields != null) {
+                    for ((fname, sub) in pat.fields) {
+                        if (sub is Pattern.Name && sub.resolvedVariant == null && sub.inner == null) {
+                            scopes.last()[sub.name]?.let { subSym ->
+                                updateSymbolDomain(subSym, scrutFields[fname], mutated = false)
+                            }
+                        }
+                    }
+                }
+                is Pattern.Tuple -> if (scrutFields != null) {
+                    pat.elements.forEachIndexed { idx, sub ->
+                        if (sub is Pattern.Name && sub.resolvedVariant == null && sub.inner == null) {
+                            scopes.last()[sub.name]?.let { subSym ->
+                                updateSymbolDomain(subSym, scrutFields["v${idx + 1}"], mutated = false)
+                            }
+                        }
+                    }
+                }
+                else -> Unit
             }
         }
 
@@ -80,6 +129,8 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
         t = settlePseudo(t) { materializeExpr(arm.result, it) }
         val armExits = isDivergingType(t) || exprNeverFallsThrough(arm.result)
         val armValDom = exprDomains[arm.result]
+        val armFieldDom = exprFieldDomains[arm.result]
+        val armPayDom = exprPayloads[arm.result]
         // 发散臂不参与统一:match 的类型取其余臂(⊥ ∪ T = T)。发散 = never
         // (fail 出口/空 match)与 VoidNever(臂尾跳转 return/leave——if 的
         // 分支统一同例)。
@@ -95,6 +146,16 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
                 if (armValDom == null) valDomUnknown = true
                 else valDomAcc = union(valDomAcc!!, armValDom)
             }
+            if (!fieldDomInit) {
+                fieldDomAcc = armFieldDom
+                fieldDomInit = true
+            } else {
+                fieldDomAcc = mergeFieldMaps(fieldDomAcc, armFieldDom)
+            }
+            if (!payloadDomUnknown) {
+                if (armPayDom == null) payloadDomUnknown = true
+                else payloadDomAcc = mergePayloads(payloadDomAcc, armPayDom)
+            }
         }
         if (scrutValid && arm.guard == null) {
             remaining = if (m.all) Domain.Empty else subtract(remaining, m.set)
@@ -109,14 +170,20 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
     }
 
     // match 之后的路径状态：汇合可达且未发散的臂；不穷尽时再汇入落空路径（带 remaining 细化）。
-    val exitStates = ArrayList<DomainMap>(armOuts.size + 1)
+    val exitStates = ArrayList<FlowState>(armOuts.size + 1)
     exitStates.addAll(armOuts)
     if (!exhaustive) {
-        val fallthrough = copyDomainMap(preArm)
-        if (scrutValid && scrutSym != null && (domainVersion[scrutSym] ?: 0) == scrutSymVer &&
+        val fallthrough = copyFlowState(preArm)
+        if (scrutValid && scrutTarget != null && (domainVersion[scrutTarget.rootSym] ?: 0) == scrutSymVer &&
             (remaining is Domain.Ctor || remaining is Domain.Ints)
         ) {
-            fallthrough[scrutSym] = remaining
+            when (scrutTarget) {
+                is RefineTarget.Var -> fallthrough.vars[aliasKey(scrutTarget.sym)] = remaining
+                is RefineTarget.Field -> {
+                    val key = aliasKey(scrutTarget.sym)
+                    fallthrough.fields.getOrPut(key) { mutableMapOf() }[scrutTarget.field] = remaining
+                }
+            }
         }
         exitStates += fallthrough
     }
@@ -130,6 +197,10 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
 
     if (exhaustive && !valDomUnknown && valDomAcc != null) exprDomains[expr] = valDomAcc
     else exprDomains.remove(expr)
+    if (exhaustive && fieldDomAcc != null) exprFieldDomains[expr] = fieldDomAcc
+    else exprFieldDomains.remove(expr)
+    if (exhaustive && !payloadDomUnknown && payloadDomAcc != null) exprPayloads[expr] = payloadDomAcc
+    else exprPayloads.remove(expr)
 
     return result ?: SemaType.Error
 }

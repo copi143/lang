@@ -259,6 +259,10 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
                 val t = blockValue(expr.block, expected)
                 val dom = blockValueDomain(expr.block)
                 if (dom != null) exprDomains[expr] = dom else exprDomains.remove(expr)
+                val fdom = blockFieldDomain(expr.block)
+                if (fdom != null) exprFieldDomains[expr] = fdom else exprFieldDomains.remove(expr)
+                val pdom = blockPayloadDomain(expr.block)
+                if (pdom != null) exprPayloads[expr] = pdom else exprPayloads.remove(expr)
                 t
             }
         }
@@ -999,12 +1003,12 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
     val (l0, lEffects) = probeEffects { expr(expr.left) }
     val isLogic = expr.op in LOGIC_OPS
     val isCompare = expr.op in COMPARE_OPS
-    // 比较运算在求值右操作数前记下左名字的写入版本号：若右侧改写了该绑定，放弃左侧细化。
-    val leftSym = if (isCompare) bareTrackedSym(expr.left) else null
-    val leftVerBeforeRight = leftSym?.let { domainVersion[it] ?: 0 } ?: 0
+    // 比较运算在求值右操作数前记下左侧根绑定的写入版本号：若右侧改写了该绑定，放弃左侧细化。
+    val leftTarget = if (isCompare) refineTargetOf(expr.left) else null
+    val leftVerBeforeRight = leftTarget?.let { domainVersion[it.rootSym] ?: 0 } ?: 0
     // 短路逻辑（&& / ||）：右侧仅在左侧为真（&&）或为假（||）时求值，按对应分支态进入右侧。
-    var logicLeftTrue: DomainMap? = null
-    var logicLeftFalse: DomainMap? = null
+    var logicLeftTrue: FlowState? = null
+    var logicLeftFalse: FlowState? = null
     if (isLogic) {
         val afterLeft = snapshotDomains()
         val lc = condStates[expr.left]
@@ -1058,7 +1062,7 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
     if (l is SemaType.PseudoInt && r is SemaType.PseudoInt) {
         val folded = foldPseudo(expr, l, r)
         if (isCompare && folded == SemaType.Bool) {
-            recordCompareCond(expr, expr.left.type, expr.right.type, leftSym, leftVerBeforeRight)
+            recordCompareCond(expr, expr.left.type, expr.right.type, leftTarget, leftVerBeforeRight)
         }
         return folded
     }
@@ -1116,7 +1120,7 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
                     }
                 }
             }
-            if (res == SemaType.Bool) recordCompareCond(expr, l, r, leftSym, leftVerBeforeRight)
+            if (res == SemaType.Bool) recordCompareCond(expr, l, r, leftTarget, leftVerBeforeRight)
             res
         }
 
@@ -1125,7 +1129,7 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
                 diagnostics.error(Category.Type, expr.span, "比较两边必须是可提升的数值类型")
                 SemaType.Error
             } else {
-                recordCompareCond(expr, l, r, leftSym, leftVerBeforeRight)
+                recordCompareCond(expr, l, r, leftTarget, leftVerBeforeRight)
                 SemaType.Bool
             }
         }
@@ -1447,6 +1451,7 @@ internal fun Check.catchExpr(expr: CatchExpr, expected: SemaType? = null): SemaT
             "or 的错误绑定已改为隐式 e——删除 '${expr.errBind} =>',右侧直接使用 e",
         )
     }
+    val leftPayload = exprPayloads[expr.left]
     if (expr.errBind == null) {
         val fail = expr.right as? FailExpr
         if (fail != null && fail.value == null) {
@@ -1457,36 +1462,74 @@ internal fun Check.catchExpr(expr: CatchExpr, expected: SemaType? = null): SemaT
             }
             if (ret.err != orTy.err) expect(expr.span, ret.err, orTy.err)
             fail.type = orTy.ok
-            bareTrackedSym(expr.left)?.let { refineInPlace(valueDomains, it, orTy, Domain.Ctor(setOf("ok"))) }
+            bareTrackedSym(expr.left)?.let { sym ->
+                val st = snapshotDomains()
+                if (refineInPlace(st, sym, orTy, Domain.Ctor(setOf("ok")))) restoreDomains(st)
+            }
+            val okDom = domainForType(leftPayload?.ok, orTy.ok)
+            if (okDom != null && isBounded(okDom)) exprDomains[expr] = okDom else exprDomains.remove(expr)
+            exprPayloads.remove(expr)
             return orTy.ok
         }
         val afterLeft = snapshotDomains()
-        val okState = copyDomainMap(afterLeft)
-        val errState = copyDomainMap(afterLeft)
+        val okState = copyFlowState(afterLeft)
+        val errState = copyFlowState(afterLeft)
         bareTrackedSym(expr.left)?.let { sym ->
             refineInPlace(okState, sym, orTy, Domain.Ctor(setOf("ok")))
             refineInPlace(errState, sym, orTy, Domain.Ctor(setOf("err")))
         }
-        // 隐式错误绑定:RHS 作用域定义 e(嵌套 catch 经 push/pop 指最内层)。
+        // 隐式错误绑定:RHS 作用域定义 e(嵌套 catch 经 push/pop 指最内层),并承接左侧 err 载荷域。
         restoreDomains(errState)
         push()
-        define(LocalSymbol("e", orTy.err, BindKind.Val), expr.span)
+        val eSym = LocalSymbol("e", orTy.err, BindKind.Val)
+        define(eSym, expr.span)
+        updateSymbolDomain(eSym, leftPayload?.err, mutated = false)
         val right = expr(expr.right, expected = orTy.ok)
         pop()
         val afterRight = snapshotDomains()
         val rightExits = isDivergingType(right) || exprNeverFallsThrough(expr.right)
         restoreDomains(if (rightExits) okState else mergeDomains(okState, afterRight))
         return when {
-            right == orTy.ok -> orTy.ok
+            right == orTy.ok -> {
+                val rDom = if (rightExits) Domain.Empty else exprDomains[expr.right]
+                val valDom = unionOrNull(leftPayload?.ok, rDom)
+                if (valDom != null && isBounded(valDom)) exprDomains[expr] = valDom else exprDomains.remove(expr)
+                exprPayloads.remove(expr)
+                orTy.ok
+            }
             right is SemaType.Or -> {
                 if (right.ok != orTy.ok || right.err != orTy.err) {
                     diagnostics.error(Category.Result, expr.right.span, "or 两边的 T or E 必须相同")
+                    exprDomains.remove(expr)
+                    exprPayloads.remove(expr)
                     SemaType.Error
-                } else right
+                } else {
+                    val leftCtor = (exprDomains[expr.left] as? Domain.Ctor)?.names
+                    val rightCtor = (exprDomains[expr.right] as? Domain.Ctor)?.names
+                    val canLeftOk = leftCtor == null || "ok" in leftCtor
+                    if (rightCtor != null) {
+                        val cNames = LinkedHashSet<String>()
+                        if (canLeftOk) cNames += "ok"
+                        cNames.addAll(rightCtor)
+                        exprDomains[expr] = Domain.Ctor(cNames)
+                    } else {
+                        exprDomains.remove(expr)
+                    }
+                    val rp = exprPayloads[expr.right]
+                    val okMerged = unionOrNull(if (canLeftOk) leftPayload?.ok else Domain.Empty, rp?.ok)?.takeIf(::isBounded)
+                    val errFinal = rp?.err?.takeIf(::isBounded)
+                    if (okMerged != null || errFinal != null) exprPayloads[expr] = PayloadDomains(okMerged, errFinal)
+                    else exprPayloads.remove(expr)
+                    right
+                }
             }
 
             else -> {
                 expect(expr.right.span, orTy.ok, right)
+                val rDom = if (rightExits) Domain.Empty else exprDomains[expr.right]
+                val valDom = unionOrNull(leftPayload?.ok, rDom)
+                if (valDom != null && isBounded(valDom)) exprDomains[expr] = valDom else exprDomains.remove(expr)
+                exprPayloads.remove(expr)
                 orTy.ok
             }
         }
@@ -1590,7 +1633,7 @@ internal fun Check.leaveExpr(expr: LeaveExpr): SemaType {
     var ty = expr.value?.let { expr(it) } ?: SemaType.Unit
     // 伪类型退出值按梯子凝固(合并类型里不能携带伪类型)。
     ty = settlePseudo(ty) { t -> expr.value?.let { materializeExpr(it, t) } }
-    mergeLambdaExit(ctx, expr.span, ty)
+    mergeLambdaExit(ctx, expr.span, ty, expr.value)
     // 节点类型同样是 VoidNever(return/break/continue 同款):块尾是 leave 时块值
     // 取 last.expr.type——不回填则停留在缺省的 Unit,lambda 里
     // `if c { leave 1 } else { 2 }` 被误报"期望 Unit,实际 i32"。
@@ -1651,9 +1694,9 @@ internal fun Check.continueExpr(expr: ContinueExpr): SemaType {
 }
 
 internal fun Check.whileExpr(expr: WhileExpr): SemaType {
-    // 循环存在回边：进循环前先保守失效所有可能在条件或循环体内被改写的绑定。
+    // 循环存在回边：进循环前对闭域构造器 var 求有限集不动点，其余循环写点保守失效。
     val writes = collectLoopWrites(expr.cond, expr.body)
-    invalidateLoopWrites(writes)
+    val loopInvariants = invalidateLoopWrites(writes)
     val beforeCond = snapshotDomains()
     val versionsBefore = snapshotVersions(beforeCond)
     expect(expr.cond.span, SemaType.Bool, expr(expr.cond))
@@ -1669,11 +1712,11 @@ internal fun Check.whileExpr(expr: WhileExpr): SemaType {
     exitLoop()
     val div = loopDivergence(expr.cond, loop)
     // 无 break 指向本循环且非恒真死循环时，离开循环只可能因条件为假（falseEntry）；
-    // 否则恢复入循环前快照（并剔除期间版本号发生变化的绑定）。
+    // 否则恢复入循环前快照（已证闭域循环不变量保留，其余版本号增长者剔除）。
     if (!loop.breakTargeted && div != SemaType.VoidNever) {
         restoreDomains(falseEntry)
     } else {
-        restoreDomains(dropMutatedSince(beforeCond, versionsBefore))
+        restoreDomains(dropMutatedSince(beforeCond, versionsBefore, loopInvariants))
     }
     return div
 }
@@ -1691,14 +1734,14 @@ internal fun Check.forExpr(expr: ForExpr): SemaType {
         }
         elemType(t)
     }
-    // 先按循环头表达式算出循环变量范围（需确认体内未写入或 pin 该循环变量），再失效循环体内改写的外层绑定。
+    // 先按循环头表达式算出循环变量范围（需确认体内未写入或 pin 该循环变量），再处理循环体内改写的外层绑定。
     val writes = collectLoopWrites(null, expr.body)
-    val loopVarClean = expr.name !in writes.writtenNames && expr.name !in writes.pinnedNames
+    val loopVarClean = expr.name !in writes.allWrittenNames
     val loopInitDom = if (!loopVarClean) null
     else if (expr.end != null) forRangeDomain(expr.start, expr.end)
     else forArrayLitDomain(expr.start, elemTy)
 
-    invalidateLoopWrites(writes)
+    val loopInvariants = invalidateLoopWrites(writes)
     val afterHeader = snapshotDomains()
     val versionsBefore = snapshotVersions(afterHeader)
 
@@ -1711,7 +1754,7 @@ internal fun Check.forExpr(expr: ForExpr): SemaType {
     block(expr.body)
     exitLoop()
     pop()
-    restoreDomains(dropMutatedSince(afterHeader, versionsBefore))
+    restoreDomains(dropMutatedSince(afterHeader, versionsBefore, loopInvariants))
     return loopDivergence(expr.start, loop)
 }
 
@@ -1727,6 +1770,8 @@ internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {
     val thenOut = snapshotDomains()
     val thenExits = isDivergingType(thenTy) || blockNeverFallsThrough(expr.thenBlock)
     val thenValDom = if (thenExits) Domain.Empty else blockValueDomain(expr.thenBlock)
+    val thenFields = if (thenExits) null else blockFieldDomain(expr.thenBlock)
+    val thenPayload = if (thenExits) PayloadDomains(Domain.Empty, Domain.Empty) else blockPayloadDomain(expr.thenBlock)
 
     if (expr.elseBlock == null) {
         // 无 else 仅当 then 分支产出 Unit 或发散(return/fail/... → never;
@@ -1738,6 +1783,8 @@ internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {
         }
         restoreDomains(if (thenExits) falseEntry else mergeDomains(thenOut, falseEntry))
         exprDomains.remove(expr)
+        exprFieldDomains.remove(expr)
+        exprPayloads.remove(expr)
         return SemaType.Unit
     }
     restoreDomains(falseEntry)
@@ -1745,6 +1792,8 @@ internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {
     val elseOut = snapshotDomains()
     val elseExits = isDivergingType(elseTy) || blockNeverFallsThrough(expr.elseBlock)
     val elseValDom = if (elseExits) Domain.Empty else blockValueDomain(expr.elseBlock)
+    val elseFields = if (elseExits) null else blockFieldDomain(expr.elseBlock)
+    val elsePayload = if (elseExits) PayloadDomains(Domain.Empty, Domain.Empty) else blockPayloadDomain(expr.elseBlock)
 
     when {
         thenExits && elseExits -> restoreDomains(afterCond)
@@ -1758,6 +1807,15 @@ internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {
     elseTy = settlePseudo(elseTy) { materializeBlockValue(expr.elseBlock, it) }
     val valDom = unionOrNull(thenValDom, elseValDom)
     if (valDom != null) exprDomains[expr] = valDom else exprDomains.remove(expr)
+    val fieldDom = when {
+        thenExits && elseExits -> null
+        thenExits -> elseFields
+        elseExits -> thenFields
+        else -> mergeFieldMaps(thenFields, elseFields)
+    }
+    if (fieldDom != null) exprFieldDomains[expr] = fieldDom else exprFieldDomains.remove(expr)
+    val payDom = mergePayloads(thenPayload, elsePayload)
+    if (payDom != null) exprPayloads[expr] = payDom else exprPayloads.remove(expr)
     // 发散分支(never/VoidNever)不参与统一:if 的类型取另一分支(⊥ ∪ T = T)。
     if (thenTy == SemaType.Never || thenTy is SemaType.VoidNever) return elseTy
     if (elseTy == SemaType.Never || elseTy is SemaType.VoidNever) return thenTy
@@ -1967,7 +2025,7 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
             var t = expr(tail)
             // 伪类型尾按梯子凝固(合并类型与尾节点都不能携带伪类型)。
             t = settlePseudo(t) { target -> materializeExpr(tail, target) }
-            mergeLambdaExit(ctx, tail.span, t)
+            mergeLambdaExit(ctx, tail.span, t, tail)
         }
 
         // 没有尾表达式且可能自然落到末尾时，Unit 也是一个出口。
@@ -1983,6 +2041,8 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     }
 
     val ret = (ctx.retType as? SemaType.PseudoInt)?.let { ladderOf(it.value, it.sign) } ?: ctx.retType ?: SemaType.Unit
+    val lamDom = if (!ctx.retDomainUnknown) domainForType(ctx.retDomain, ret)?.takeIf { isBounded(it) && !isEmpty(it) } else null
+    if (lamDom != null) lambdaReturnDomains[expr] = lamDom else lambdaReturnDomains.remove(expr)
     // lambda 返回的是普通值；即使值本身是 Result，也不继承具名函数的立即处理契约。
     val funTy = SemaType.Fun(paramTypes, ret, ctx.color, immediate = false)
     expr.inferredRetType = ret

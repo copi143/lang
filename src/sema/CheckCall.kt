@@ -728,6 +728,10 @@ internal fun Check.runCall(expr: CallExpr, args: List<StandardExpr>, expected: S
     } else ty
     val dom = blockValueDomain(inlineBlock)
     if (dom != null) exprDomains[expr] = dom else exprDomains.remove(expr)
+    val fdom = blockFieldDomain(inlineBlock)
+    if (fdom != null) exprFieldDomains[expr] = fdom else exprFieldDomains.remove(expr)
+    val pdom = blockPayloadDomain(inlineBlock)
+    if (pdom != null) exprPayloads[expr] = pdom else exprPayloads.remove(expr)
     return settled
 }
 
@@ -906,8 +910,7 @@ internal fun Check.directCall(
                     argumentAccess.forEach { it.writes.add(symbol) }
                     // inout 写回路径:var 绑定经此被写,豁免 var-never-written 警告
                     writtenSymbols += symbol
-                    markDomainMutated(symbol)
-                    valueDomains.remove(symbol)
+                    invalidateSymbolFlow(symbol)
                 }
             }
         }
