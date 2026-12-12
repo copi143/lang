@@ -125,6 +125,9 @@ Core 中不再有独立的 `CoreIfStmt` 节点。
 - scrutinee 放在 `CoreScopeStmt` 中，退出时释放。
 - 模式绑定使用 `owned=false` 的借用绑定，避免重复释放；`CoreLastUse` 不会把借用绑定或其源标记为 move。
 - 每个 arm 变成一条 `CoreBranch`：条件是对 tag 的比较，块内先做模式绑定，再写入结果临时变量。
+- 链闭合取 Check 的穷尽性判定（`CoreMatchExpr.exhaustive`：末臂无守卫，且到此已覆盖 scrutinee
+  的全部静态可能性）。闭合时末臂条件恒真、落空边是常量假边——全臂发散的 match 之后是静态死路。
+  判定只有 Check 一处（它看得到值的来源），下降层不重复推导。
 - 最终 `Analyzed` 契约会拒绝残留的 `CoreMatchExpr`。
 
 `src/core/passes/LowerCatch.kt` 把 `or` / `fail` 下降成显式 Result 检查：

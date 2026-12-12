@@ -123,7 +123,7 @@ class SyntaxExtTest : LumosTest() {
     """ expect "20\n1\n7\n"
 
     @Test
-    fun boolMatchMustCoverBothArms() = this run "act main -> i32 { val x = match true { true => 1 } ; return 0 }" compile "bool match 必须覆盖 true 和 false"
+    fun boolMatchMustCoverBothArms() = this run "act main -> i32 { var b = true; val x = match b { true => 1 } ; print(x); return 0 }" compile "bool match 必须覆盖 true 和 false"
 
     @Test
     // 上界开区间,与 for 的 start..end 一致:1..5 命中 1..4。

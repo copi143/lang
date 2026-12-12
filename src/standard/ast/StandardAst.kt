@@ -336,7 +336,12 @@ data class ResultExpr(
     val qualifier: String, val variant: String, val args: List<StandardExpr>, override val span: Span,
 ) : StandardExpr()
 
-data class MatchExpr(val scrutinee: StandardExpr, val arms: List<MatchArm>, override val span: Span) : StandardExpr()
+data class MatchExpr(val scrutinee: StandardExpr, val arms: List<MatchArm>, override val span: Span) : StandardExpr() {
+    /** Check 回填:链闭合——末臂无守卫,且到此已覆盖 scrutinee 的全部可能性,控制流落不到
+     *  match 之后。判定见 MatchDomain;出口覆盖(matchAlwaysExits)与下降层的链闭合
+     *  (LowerMatch)共用这一处结论。 */
+    var exhaustive: Boolean = false
+}
 
 data class CatchExpr(
     val left: StandardExpr,
@@ -417,7 +422,10 @@ data class MatchArm(
     override val span: Span,
     /** 守卫:模式命中且守卫为真才进臂(绑定先于守卫可见)。 */
     val guard: StandardExpr? = null,
-) : StandardNode
+) : StandardNode {
+    /** Check 回填:模式与轮到它时 scrutinee 剩余的可能性无交集(不可达臂)——不参与出口覆盖。 */
+    var unreachable: Boolean = false
+}
 
 data class Capture(
     val name: String,

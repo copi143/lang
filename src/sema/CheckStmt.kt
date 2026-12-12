@@ -83,6 +83,8 @@ internal fun Check.bindStmt(stmt: BindStmt) {
     stmt.symbol = symbol
     define(symbol, stmt.span)
     registerVarBinding(symbol)
+    // 不可变绑定:初值的来源看得清时记下可能性集合(match 的穷尽性据此判定)。
+    if (stmt.kind == BindKind.Val) valueDomain(stmt.value, ty, 0)?.let { valueDomains[symbol] = it }
     // 伪类型绑定登记待物化：后续接触具体类型时回写字面量与符号。
     if (ty is SemaType.PseudoInt) pendingInts[symbol] = stmt.value
     if (ty is SemaType.Or) unusedResults[symbol] = stmt.span

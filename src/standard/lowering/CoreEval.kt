@@ -395,7 +395,10 @@ class CoreEval(private val program: CoreProgram) {
                         }
                     }
                 }
-                result ?: throw abort(e.span, "def 求值：match 无匹配分支")
+                // 不穷尽且不产值(语句位的部分 match)落空是空操作;不穷尽却产出值的 match
+                // 已被 Check 拒绝——落到 abort 即内部不变量破坏。
+                result ?: if (!e.exhaustive && e.type == SemaType.Unit) CVal.U
+                else throw abort(e.span, "def 求值：match 无匹配分支")
             }
 
             is CoreCallExpr -> {

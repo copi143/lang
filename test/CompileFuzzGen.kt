@@ -1815,13 +1815,16 @@ class CompileFuzzGen(seed: Long) {
         diverging: Boolean = false,
     ): String {
         val scrut = forced ?: scrutinees(c).pick()
-        val arms = genArms(scrut.ty)
+        var arms = genArms(scrut.ty)
         val sb = StringBuilder()
         val ai = ind + "    "
         sb.append("match ").append(scrut.text).append(" {\n")
+        // 值位的 match 必须穷尽(臂值非 Unit):开放域没有兜底臂时补一个 `_`。
+        // 语句位的部分 match 合法(落空即跳过),不加。
+        val closedDomain = scrut.ty == BoolTy || scrut.ty is ResultTy
+        if (resultTy != null && !closedDomain && arms.last().text != "_") arms += Arm("_", emptyList())
         // 封闭域 scrutinee 的覆盖检查只计无守卫臂(bool 的 true/false、Result 的 ok/err 都不得带守卫);
         // 开放域的守卫只加在非末臂(末臂落空即 match 无值)。
-        val closedDomain = scrut.ty == BoolTy || scrut.ty is ResultTy
         for ((index, arm) in arms.withIndex()) {
             val (pat, binds) = arm
             c.push()

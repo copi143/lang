@@ -8,7 +8,7 @@
 
 - **大类**:编号按 Category(`src/shared/diag/Helper.kt`)分段,前缀即大类助记;
   类别的用户面说明见 [语言设计](language-design.md)「当前实现范围」。
-  562 个发射点的类别归属在发射位携带,大类划分 = 类别集合本身(覆盖率 100%)
+  563 个发射点的类别归属在发射位携带,大类划分 = 类别集合本身(覆盖率 100%)
   (统计口径:`src/` 内非注释代码中 `Category.<大类>` 的出现次数,不含 `src/shared/diag/`;
   数字随实现演进变动,下表「现有发射点」列同此口径)。
 - **编号形态**:`大类助记-段内三位序号`(如 `EFF-001`)——**严重度中性**:
@@ -26,7 +26,7 @@
 |---|---|---:|---|
 | SYN | 语法 | 78 | 语句与表达式的结构规则、模块装载、布局规则 |
 | NAM | 名称 | 131 | 解析、导入、shadow、可见性、通配冲突;遮蔽 lint 三条默认 Ignore(--lint shadow-* 开) |
-| TYP | 类型 | 210 | 匹配、转换、数值域、伪类型、FFI 类型通道(内部以 slug 命名空间细分,如 `type/ffi-*`) |
+| TYP | 类型 | 211 | 匹配、转换、数值域、伪类型、FFI 类型通道(内部以 slug 命名空间细分,如 `type/ffi-*`) |
 | EFF | 效果 | 13 | fun/act 颜色、能力域、env、短路门、兄弟效果(中心化发射位一地多种) |
 | RES | 错误处理 | 26 | or/Result/fail/as Result 契约 |
 | ALI | 别名 | 24 | val/var/COW、重叠读写、写回 |
@@ -45,6 +45,7 @@
 | EFF-002 | sibling-effect | Warning | 同一值运算并列组合了多个副作用;建议一行一个,先 val 绑定各效果再组合 |
 | ALI-001 | var-never-written | Warning | var 绑定在其作用域内从未被写入(赋值/inout 实参/pin);如无写回需要,声明为 val 即可 |
 | TYP-001 | mixed-width-bitwise | Error | 按位运算的操作数宽度不一致;窄侧按符号性值保持扩展参与(逐位结果一致,下降层出 zext/sext),算术运算仍要求同型 |
+| TYP-002 | unreachable-match-arm | Warning | match 分支不可达:模式与 scrutinee 的静态可能性集合无交集,或前面的分支已覆盖全部情况 |
 | NAM-001 | shadow-builtin | Ignore | 局部绑定/参数遮蔽内建与预导入名(如 true/print/find);作用域内裸名指向新绑定,真内建经 %% 路径恒可达 |
 | NAM-002 | shadow-global | Ignore | 局部绑定/参数遮蔽全局函数或常量;作用域内同名引用不再指全局声明 |
 | NAM-003 | shadow-local | Ignore | 局部绑定/参数遮蔽外层局部绑定(含 lambda 参数);内层优先,同名不同物 |

@@ -263,21 +263,11 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         armExpr.type == SemaType.Never || armExpr.type is SemaType.VoidNever
 
     /**
-     * 链闭合(控制流落不到 match 之后):末臂无守卫且必中——模式不可驳(通配/
-     * 绑定名),或 scrutinee 是 Result/bool(Check 的覆盖检查已保证穷尽:未覆盖
-     * 时编译已失败)。与 Check.matchAlwaysExits 同一判据。
+     * 链闭合(控制流落不到 match 之后):取 Check 的穷尽性判定——末臂无守卫,且到此已
+     * 覆盖 scrutinee 的全部可能性(模式不可驳,或按静态可能性集合判定已覆盖)。判定只有
+     * Check 一处(它看得到值的来源),这里不重复推导;Check.matchAlwaysExits 用同一结论。
      */
-    private fun closesChain(expr: CoreMatchExpr): Boolean {
-        val last = expr.arms.lastOrNull() ?: return false
-        if (last.guard != null) return false
-        val scrut = expr.scrutinee.type
-        if (scrut is SemaType.Or || scrut == SemaType.Bool) return true
-        return when (val p = last.pattern) {
-            is Pattern.Wildcard -> true
-            is Pattern.Name -> p.inner == null && p.resolvedVariant == null
-            else -> false
-        }
-    }
+    private fun closesChain(expr: CoreMatchExpr): Boolean = expr.exhaustive
 
     /**
      * 守卫臂"尾部双份"里嵌在臂内的那一份:结构拷贝 + lambda 帧重编号。同一个

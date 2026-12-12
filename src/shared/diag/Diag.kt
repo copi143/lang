@@ -50,6 +50,10 @@ enum class Diag(
         Category.Type, 1, "mixed-width-bitwise", LintLevel.Error,
         "按位运算的操作数宽度不一致(窄侧按符号性值保持扩展参与,位结果一致);溢出语义无关故可调,算术运算仍要求同型",
     ),
+    UnreachableMatchArm(
+        Category.Type, 2, "unreachable-match-arm", LintLevel.Warning,
+        "match 分支不可达:模式与 scrutinee 的静态可能性集合无交集,或前面的分支已覆盖全部情况",
+    ),
     // ---- 别名(ALI):val/var/COW 写回 ----
     VarNeverWritten(
         Category.Alias, 1, "var-never-written", LintLevel.Warning,

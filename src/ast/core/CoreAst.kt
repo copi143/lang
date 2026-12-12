@@ -602,6 +602,9 @@ data class CoreMatchExpr(
     val arms: List<CoreMatchArm>,
     override val type: SemaType,
     override val span: Span,
+    /** 链闭合(Check 的穷尽性判定,见 MatchDomain):末臂无守卫且已覆盖全部可能性,
+     *  LowerMatch 据此让末臂条件恒真。 */
+    val exhaustive: Boolean = false,
 ) : CoreExpr()
 
 data class CoreMatchArm(

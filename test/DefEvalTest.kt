@@ -194,6 +194,8 @@ class DefEvalTest : LumosTest() {
     fun runawayWhileIsBounded() = this run "def spin() -> i32 {\n    var i = 0\n    while true { i = i + 1 }\n    return i\n}\nact main -> i32 { print(spin()) ; return 0 }" compile "def 求值循环超过"
 
     @Test
+    // 当值用的 match 必须穷尽:Check 静态拒绝(此前只有 def 编译期求值恰好撞上未命中的
+    // 实参才报错——换成普通函数就是带着零值继续执行)。
     fun unmatchedMatchArmIsReported() = this run """
     def pick(n: i32) -> i32 {
         return match n {
@@ -201,7 +203,20 @@ class DefEvalTest : LumosTest() {
         }
     }
     act main -> i32 { print(pick(2)) ; return 0 }
-    """ compile "def 求值：match 无匹配分支"
+    """ compile "match 表达式需要穷尽"
+
+    @Test
+    // 语句位的部分 match(臂值 Unit)落空是空操作,def 编译期求值不得误报无匹配分支。
+    fun statementMatchFallThroughIsNoOp() = this run """
+    def note(n: i32) -> unit { }
+    def pick(n: i32) -> i32 {
+        match n {
+            1 => note(n)
+        }
+        return n
+    }
+    act main -> i32 { print(pick(2)) ; print(pick(1)) ; return 0 }
+    """ expect "2\n1\n"
 
     @Test
     // def 定义即求值:未被引用的 def 常量错误同样暴露。

@@ -1899,24 +1899,12 @@ internal fun Check.exprAlwaysExits(e: StandardExpr): Boolean = when (e) {
     else -> false
 }
 
-/** match 的全臂发散:每臂都发散,且控制流落不到 match 之后——末臂无守卫且
- *  模式不可驳(通配/绑定名),或 scrutinee 是 Result/bool(覆盖检查已保证
- *  穷尽;不穷尽时 matchExpr 已点名)。守卫失败与模式落空都会落到 match
- *  之后,两者都不构成出口。 */
+/** match 的全臂发散:控制流落不到 match 之后(链闭合,见 MatchDomain——末臂无守卫
+ *  且已覆盖 scrutinee 的全部可能性),且每个可达的臂都发散。守卫失败与模式落空都会
+ *  落到 match 之后,两者都不构成出口;不可达的臂不会执行,不计。 */
 internal fun Check.matchAlwaysExits(e: MatchExpr): Boolean {
-    if (e.arms.isEmpty()) return false
-    val scrut = e.scrutinee.type
-    val closedDomain = scrut is SemaType.Or || scrut == SemaType.Bool
-    if (!closedDomain) {
-        val last = e.arms.last()
-        val irrefutable = when (val p = last.pattern) {
-            is Pattern.Wildcard -> true
-            is Pattern.Name -> p.inner == null && p.resolvedVariant == null
-            else -> false
-        }
-        if (last.guard != null || !irrefutable) return false
-    }
-    return e.arms.all { exprAlwaysExits(it.result) }
+    if (e.arms.isEmpty() || !e.exhaustive) return false
+    return e.arms.all { it.unreachable || exprAlwaysExits(it.result) }
 }
 
 /** 发散类型(不产出值):never(fail 出口/空 match)与 VoidNever(跳转表达式)。

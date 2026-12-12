@@ -3,40 +3,19 @@ package lumos.sema
 import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
+import lumos.shared.diag.Diag
 import lumos.shared.diag.Span
 import kotlin.collections.*
 
 /**
  * match 表达式与模式绑定检查（从 CheckExpr 迁出）：
- * 穷尽性/覆盖检查（Or/bool）与 [bindPattern] 的模式绑定树遍历
- * （变体/Result/struct/元组模式）。类壳见 Check.kt。
+ * 穷尽性判定（按 scrutinee 的静态可能性集合，见 MatchDomain）与 [bindPattern] 的模式绑定树
+ * 遍历（变体/Result/struct/元组模式）。类壳见 Check.kt。
  */
 internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
     var scrut = expr(expr.scrutinee)
     // 伪类型 scrutinee 按梯子凝固后再走模式检查。
     scrut = settlePseudo(scrut) { materializeExpr(expr.scrutinee, it) }
-    // or 模式的分支摊平后统一做覆盖性检查;穷尽性只计无守卫的兜底臂
-    // (守卫可能失败,不构成覆盖)。
-    val patterns = expr.arms.filter { it.guard == null }.flatMap { p ->
-        if (p.pattern is Pattern.Or) p.pattern.alternatives else listOf(p.pattern)
-    }
-    // 兜底臂判定(Or/bool 覆盖检查共用):通配,或无绑定内容的非变体名。
-    val hasCatchAll = patterns.any {
-        it is Pattern.Wildcard || (it is Pattern.Name && it.inner == null && it.name !in variants)
-    }
-    if (scrut is SemaType.Or) {
-        val cases =
-            patterns.filterIsInstance<Pattern.Result>().filter { it.qualifier == "Result" }.map { it.variant }.toSet()
-        if (!hasCatchAll && !cases.containsAll(listOf("ok", "err"))) {
-            diagnostics.error(Category.Result, expr.span, "Result match 必须覆盖 ok 和 err")
-        }
-    }
-    if (scrut == SemaType.Bool) {
-        val bools = patterns.filterIsInstance<Pattern.Bool>().map { it.value }.toSet()
-        if (!hasCatchAll && !bools.containsAll(listOf(true, false))) {
-            diagnostics.error(Category.Type, expr.span, "bool match 必须覆盖 true 和 false(或用 _ 兜底)")
-        }
-    }
     if (expr.arms.isEmpty()) {
         // 空 match 仅对 never(⊥)合法:无值类型平凡穷尽,任何臂集都覆盖。
         if (scrut == SemaType.Never) return SemaType.Never
@@ -60,7 +39,52 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
         else if (!isDivergingType(t)) expect(arm.span, result, t)
         pop()
     }
+    // 各臂检查完再判覆盖:变体成员的符号在 bindPattern 里解析(resolvedVariant)。
+    checkMatchCoverage(expr, scrut, result)
     return result ?: SemaType.Error
+}
+
+/**
+ * 穷尽性诊断。Result / bool 的 match 沿用既有纪律：任何位置都必须穷尽。其余类型不穷尽的
+ * match 不能产出值（臂必须是 Unit 或发散）——与「if 缺 else」是同一条规则：落空的 match
+ * 会带着未初始化的结果继续执行。不可达的臂给出警告。
+ */
+private fun Check.checkMatchCoverage(expr: MatchExpr, scrut: SemaType, result: SemaType?) {
+    // scrutinee 已有类型错误：不再级联。
+    if (scrut == SemaType.Error) return
+    val coverage = matchCoverage(expr, scrut)
+    expr.exhaustive = coverage.exhaustive
+    if (!coverage.exhaustive) {
+        // 「未覆盖 m11」(西文前留空格)与「未覆盖其余取值」。
+        val why = coverage.missing?.let { "未覆盖${if (it.first().code < 128) " " else ""}$it" } ?: "缺少兜底分支"
+        when {
+            scrut is SemaType.Or ->
+                diagnostics.error(Category.Result, expr.span, "Result match 必须覆盖 ok 和 err:$why")
+            scrut == SemaType.Bool ->
+                diagnostics.error(Category.Type, expr.span, "bool match 必须覆盖 true 和 false:$why(或用 _ 兜底)")
+            result != null && result != SemaType.Unit && result != SemaType.Error && !isDivergingType(result) ->
+                diagnostics.error(
+                    Category.Type, expr.span,
+                    "match 表达式需要穷尽:$why(补全分支、用 _ 兜底,或让臂只做语句)",
+                )
+        }
+    }
+    // 不可达的臂:轮到它时已无剩余可能性(前面的分支覆盖了一切),或模式与可能性无交集。
+    val possible = (scrutineeDomain(expr.scrutinee, scrut) as? Domain.Ctor)?.names?.joinToString("、")
+    var coveredByEarlier = false
+    expr.arms.forEachIndexed { i, arm ->
+        if (coverage.reachable[i]) {
+            if (arm.guard == null && matchedOf(arm.pattern, scrut).all) coveredByEarlier = true
+            return@forEachIndexed
+        }
+        arm.unreachable = true
+        val why = when {
+            coveredByEarlier -> ":前面的分支已覆盖全部情况"
+            possible != null -> ":scrutinee 只可能是 $possible"
+            else -> ""
+        }
+        reportDiag(Diag.UnreachableMatchArm, arm.span, "match 分支不可达$why")
+    }
 }
 
 internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType, kind: BindKind = BindKind.Val) {

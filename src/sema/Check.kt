@@ -658,6 +658,10 @@ class Check(
      *  实例字段而非文件级单例——LSP 并发编译各自持有 Check 实例)。 */
     internal var funDeclsByName: Map<String, FunDecl> = emptyMap()
 
+    /** 不可变局部绑定的静态可能性集合(按符号身份;bindStmt 在检查初值时登记)——
+     *  match 的穷尽性按 scrutinee 的可能性判定,见 MatchDomain。 */
+    internal val valueDomains = IdentityHashMap<LocalSymbol, Domain>()
+
     /** 非局部退出的位置检查里,形参逃逸分析的记忆:形参位 → 使用事实 / 是否逃逸的结论
      *  (与 [funDeclsByName] 同生命周期,validateNonLocalReturns 入口清空)。 */
     internal val escapeFacts = HashMap<ParamKey, EscapeFacts>()

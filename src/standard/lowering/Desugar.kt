@@ -687,6 +687,7 @@ class Desugar(
             },
             expr.type,
             expr.span,
+            exhaustive = expr.exhaustive,
         )
 
         is CatchExpr -> CoreCatchExpr(
