@@ -21,7 +21,7 @@ Source
   -> Desugar（保留符号/类型/声明级信息；def 常量合成为零参 def 函数 def.const.<名>；struct/mark 静态成员常量 `val A.a` 合成为 def.const.<owner>.<成员>）
   -> CoreEval（def 的编译期求值：def 函数调用点与 def 常量引用点解释执行并替换为字面量；失败转诊断，定义即求值；详见下文）
   -> LowerFor（for -> while + 显式索引；循环体的递增放进 CoreWhileStmt.step，供 continue 跳转）
-  -> BoundsProve（归纳循环的 len/常量事实追踪，给可证在界的下标置 boundsProven；标记型 pass）
+  -> BoundsProve（归纳循环的 len/常量事实追踪 + Check/ValueFlow 区间接入，给可证在界的下标置 boundsProven；标记型 pass）
   -> Anf（let 规范化 / 值流显式化）
   -> LowerIf（if 表达式 -> MultiBranch + 临时变量）
   -> FlattenBranches（嵌套 MultiBranch -> 扁平 MultiBranch）
@@ -97,6 +97,8 @@ def 定义即求值（eager）：未被引用的 def 常量错误（如编译期
 - 顶层函数声明、struct/variant/const/mark 声明继续复用 surface 声明和类型节点
 - lambda 的颜色、返回类型和函数类型复制到 `CoreLambdaExpr`；捕获转成显式 `CoreCapture`，并分配稳定 `frameId`，同时记录 `exitTarget` 和 `inlinePolicy`
 - `CoreFunction.immediate` 保留 `T or E` 必须立即处理与可存储普通 `Result` 的区别，不能只从擦平后的 `SemaType.Or` 反推
+- 作用域内从未被写入（无赋值 / 无 `rw` 实参 / 无 `with pin`）的普通 `var` 绑定由 Check 标记 `effectivelyVal`，Desugar 降级为 `BindKind.Val`，让 `Stackify` / `StackifyLambda` / `BoundsProve` / `NoHeap` 直接受益
+- Check/ValueFlow 证明的整数半开区间 `[lo, hi)` 经 `provenRange` / `indexRange` / `startRange` / `endRange` 透传到 Core（`LowerFor` 与 `Monomorphize` 同步保留），由 `BoundsProve`（含 `Versionize` F3-D 可信版本判定）消费以消除定长数组、`array(k)`、数组字面量及非负起点归纳循环的边界检查（循环/分支/下标子式重绑与 `rw` 实参均保守失效）
 
 `src/core/passes/LowerFor.kt` 把 `for` 下降成 `CoreScopeStmt` + `CoreWhileStmt`：
 

@@ -166,13 +166,14 @@ class LowOwnershipTest {
 
     @Test
     fun mutationPointCowsAndWritesBack() {
+        // 使用动态下标参数 i（已知常量下标 0 在 array(2) 别名上已被 BoundsProve 消掉 rt_array_slot）。
         val f = lower(
             """
-            fun f() -> i32 {
+            fun f(i: i32) -> i32 {
                 val a = array(2)
                 var b = a
-                b[0] = 1
-                return b[0] + a[0]
+                b[i] = 1
+                return b[i] + a[i]
             }
             act main -> i32 { return 0 }
             """.trimIndent(),

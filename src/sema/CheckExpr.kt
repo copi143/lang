@@ -896,6 +896,7 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
             // 盒内数组按位选一(身份域:读出共享,写原位、别名可见)。
             val arr = recv.elem as SemaType.Array
             expect(expr.index.span, SemaType.I32, expr(expr.index, expected = SemaType.I32))
+            if (arr.dynBound == null) expr.indexRange = provenIntRangeOf(expr.index)
             return arr.elem
         } else {
             diagnostics.error(
@@ -914,6 +915,9 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
         return SemaType.Or(recv.value, SemaType.Variant(lumos.builtin.BuiltinErrors.MAP))
     }
     expect(expr.index.span, SemaType.I32, expr(expr.index, expected = SemaType.I32))
+    if (recv is SemaType.Array && recv.dynBound == null) {
+        expr.indexRange = provenIntRangeOf(expr.index)
+    }
     return if (recv !is SemaType.Array && recv != SemaType.Str) {
         diagnostics.error(Category.Type, expr.span, "只能对数组、string 或 Map 取下标")
         SemaType.Error
@@ -1726,6 +1730,8 @@ internal fun Check.forExpr(expr: ForExpr): SemaType {
     val elemTy = if (expr.end != null) {
         expect(expr.start.span, SemaType.I32, expr(expr.start, expected = SemaType.I32))
         expect(expr.end.span, SemaType.I32, expr(expr.end, expected = SemaType.I32))
+        expr.startRange = provenIntRangeOf(expr.start)
+        expr.endRange = provenIntRangeOf(expr.end)
         SemaType.I32
     } else {
         val t = expr(expr.start)

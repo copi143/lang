@@ -222,6 +222,8 @@ data class CoreBindStmt(
     override val span: Span,
     /** false 表示绑定是借用的（例如 match 载荷），不参与释放。 */
     val owned: Boolean = true,
+    /** Check/ValueFlow 证明的初值非空整数半开区间 [lo, hi)（BoundsProve 消费）。 */
+    val provenRange: Pair<BigInteger, BigInteger>? = null,
 ) : CoreStmt {
     /**
      * Stackify pass(P1a,决策在 Core 层)的栈化标记:绑定的对象本体落在
@@ -245,6 +247,8 @@ data class CoreAssignStmt(
     val target: CoreLValue,
     val value: CoreExpr,
     override val span: Span,
+    /** Check/ValueFlow 证明的右值非空整数半开区间 [lo, hi)（BoundsProve 消费）。 */
+    val provenRange: Pair<BigInteger, BigInteger>? = null,
 ) : CoreStmt
 
 data class CoreBranch(
@@ -281,6 +285,9 @@ data class CoreForStmt(
     val label: String? = null,
     /** 循环帧 id(程序内唯一;LowerFor 下降时带入生成的 [CoreWhileStmt.loopId])。 */
     val loopId: Int? = null,
+    /** Check/ValueFlow 证明的范围 for 起止半开区间 [lo, hi)（LowerFor 透传到 __for_lo / __for_hi）。 */
+    val startRange: Pair<BigInteger, BigInteger>? = null,
+    val endRange: Pair<BigInteger, BigInteger>? = null,
 ) : CoreStmt {
     /**
      * SlotResolve 分配的循环变量绑定位(LowerFor 通常已把 for 消解成 while +
@@ -380,9 +387,11 @@ data class CoreIndexLValue(
     val index: CoreExpr,
     override val span: Span,
     /** 边界已在 Core 层证明(0 <= index < len),lowering 跳过检查直接定址。
-     *  信任标记:由 LowerFor(for-in 结构性下标)与 BoundsProve(归纳变量)
+     *  信任标记:由 LowerFor(for-in 结构性下标)与 BoundsProve(归纳变量/ValueFlow 区间)
      *  置位;打错即编译器 bug,未打标位保持 rt 检查(语义不变)。 */
     var boundsProven: Boolean = false,
+    /** Check/ValueFlow 证明的下标非空半开区间 [lo, hi)（BoundsProve / F3-D 消费）。 */
+    val indexRange: Pair<BigInteger, BigInteger>? = null,
 ) : CoreLValue
 
 data class CoreDerefLValue(val expr: CoreExpr, override val span: Span) : CoreLValue
@@ -522,9 +531,11 @@ data class CoreIndexExpr(
     override val type: SemaType,
     override val span: Span,
     /** 边界已在 Core 层证明(0 <= index < len),lowering 跳过检查直接定址。
-     *  信任标记:由 LowerFor(for-in 结构性下标)与 BoundsProve(归纳变量)
+     *  信任标记:由 LowerFor(for-in 结构性下标)与 BoundsProve(归纳变量/ValueFlow 区间)
      *  置位;打错即编译器 bug,未打标位保持 rt 检查(语义不变)。 */
     var boundsProven: Boolean = false,
+    /** Check/ValueFlow 证明的下标非空半开区间 [lo, hi)（BoundsProve / F3-D 消费）。 */
+    val indexRange: Pair<BigInteger, BigInteger>? = null,
 ) : CoreExpr()
 
 /** 指针解引用 `ptr[]`：读取指针指向的值。 */

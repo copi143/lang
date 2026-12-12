@@ -116,6 +116,7 @@ internal fun Check.bindStmt(stmt: BindStmt) {
         updateSymbolFields(symbol, exprFieldDomains[stmt.value], mutated = false)
         updateSymbolPayload(symbol, exprPayloads[stmt.value], mutated = false)
     }
+    stmt.valueRange = provenIntRangeOf(stmt.value)
     // 伪类型绑定登记待物化：后续接触具体类型时回写字面量与符号。
     if (ty is SemaType.PseudoInt) pendingInts[symbol] = stmt.value
     if (ty is SemaType.Or) unusedResults[symbol] = stmt.span
@@ -304,6 +305,9 @@ internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
                 diagnostics.error(Category.Alias, target.span, "只读副本不能写下标")
             }
             expect(target.index.span, SemaType.I32, expr(target.index, expected = SemaType.I32))
+            if (recv is SemaType.Array && recv.dynBound == null) {
+                target.indexRange = provenIntRangeOf(target.index)
+            }
             expect(target.span, elemType(recv), elemTy)
         }
 
@@ -443,6 +447,7 @@ internal fun Check.assign(stmt: AssignStmt) {
                 unusedResults[sym] = stmt.span
             }
             expect(stmt.value.span, sym.type, valueTy)
+            stmt.valueRange = provenIntRangeOf(stmt.value)
             updateSymbolDomain(sym, exprDomains[stmt.value], mutated = true)
             updateSymbolFields(sym, exprFieldDomains[stmt.value], mutated = false)
             updateSymbolPayload(sym, exprPayloads[stmt.value], mutated = false)
@@ -527,6 +532,7 @@ internal fun Check.assign(stmt: AssignStmt) {
                     }
                     requireActForIdentityWrite(t.span, "身份链数组下标")
                     expect(t.index.span, SemaType.I32, expr(t.index, expected = SemaType.I32))
+                    if (arr.dynBound == null) t.indexRange = provenIntRangeOf(t.index)
                     expect(stmt.value.span, arr.elem, expr(stmt.value, expected = arr.elem))
                     return
                 }
@@ -570,6 +576,9 @@ internal fun Check.assign(stmt: AssignStmt) {
                 diagnostics.error(Category.Alias, t.span, "只读副本不能写下标")
             }
             expect(t.index.span, SemaType.I32, expr(t.index, expected = SemaType.I32))
+            if (recv is SemaType.Array && recv.dynBound == null) {
+                t.indexRange = provenIntRangeOf(t.index)
+            }
             expect(stmt.value.span, elemType(recv), expr(stmt.value, expected = elemType(recv)))
         }
 

@@ -230,10 +230,11 @@ class Desugar(
         } else {
             listOf(
                 CoreBindStmt(
-                    stmt.kind,
+                    if (stmt.effectivelyVal) BindKind.Val else stmt.kind,
                     stmt.name,
                     expr(stmt.value, functionFrame, lambdaFrame),
                     stmt.span,
+                    provenRange = stmt.valueRange,
                 )
             )
         }
@@ -275,6 +276,7 @@ class Desugar(
                 lvalue(stmt.target, functionFrame, lambdaFrame),
                 expr(stmt.value, functionFrame, lambdaFrame),
                 stmt.span,
+                provenRange = stmt.valueRange,
             ))
         }
 
@@ -358,6 +360,8 @@ class Desugar(
                 inner.span,
                 label = inner.label,
                 loopId = loopFrame(inner.loopId),
+                startRange = inner.startRange,
+                endRange = inner.endRange,
             ))
 
             else -> listOf(CoreExprStmt(expr(inner, functionFrame, lambdaFrame), stmt.span))
@@ -419,6 +423,7 @@ class Desugar(
             this.lvalue(lvalue.receiver, functionFrame, lambdaFrame),
             expr(lvalue.index, functionFrame, lambdaFrame),
             lvalue.span,
+            indexRange = lvalue.indexRange,
         )
 
         is DerefLValue -> CoreDerefLValue(expr(lvalue.expr, functionFrame, lambdaFrame), lvalue.span)
@@ -593,6 +598,7 @@ class Desugar(
             expr(expr.index, functionFrame, lambdaFrame),
             expr.type,
             expr.span,
+            indexRange = expr.indexRange,
         )
 
         is DerefExpr -> CoreDerefExpr(

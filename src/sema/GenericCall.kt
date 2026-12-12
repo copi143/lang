@@ -336,7 +336,10 @@ internal fun Check.genericCall(
         if (p.kind != BindKind.Val) {
             val arg = args.getOrNull(i)?.let(::unwrapGroup)
             val sym = (arg as? NameExpr)?.symbol
-            if (sym != null) invalidateSymbolFlow(sym)
+            if (sym != null) {
+                writtenSymbols += sym
+                invalidateSymbolFlow(sym)
+            }
         }
     }
     // env 调用边记录(泛型通道):依赖推导与提供方解析在全部体检查后

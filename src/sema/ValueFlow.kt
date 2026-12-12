@@ -1565,3 +1565,114 @@ internal fun Check.exprNeverFallsThrough(e: StandardExpr): Boolean = when (e) {
     }
     else -> false
 }
+
+// ---------------------------------------------------------------- Core 优化桥接（BoundsProve / 未写 var 降级）
+
+/** 若 [e] 在 ValueFlow 中具有非空整数区间，返回外包络半开区间 [lo, hi)；否则 null。 */
+internal fun Check.provenIntRangeOf(e: StandardExpr): Pair<BigInteger, BigInteger>? {
+    val rs = (exprDomains[e] as? Domain.Ints)?.ranges?.takeIf { it.isNotEmpty() } ?: return null
+    return rs.first().lo to rs.last().hi
+}
+
+/**
+ * 把作用域内从未被写入（无赋值、无 rw 实参、无 pin）的普通 `var` 绑定标记为 [BindStmt.effectivelyVal]，
+ * Desugar 据此产出 `BindKind.Val`，让 Stackify / StackifyLambda / BoundsProve / NoHeap 直接受益。
+ * 必须在全部函数体与常量检查结束后调用（确保 [Check.writtenSymbols] 完整）。
+ */
+internal fun Check.markUnwrittenVarsEffectivelyVal(program: Program) {
+    val walker = object {
+        fun walkBlock(b: Block) = b.stmts.forEach(::walkStmt)
+        fun walkStmt(s: Stmt) {
+            when (s) {
+                is BindStmt -> {
+                    val sym = s.symbol
+                    if (s.names == null && s.kind == BindKind.Var && sym != null && sym !in writtenSymbols) {
+                        s.effectivelyVal = true
+                    }
+                    walkExpr(s.value)
+                }
+                is AssignStmt -> {
+                    walkLValue(s.target)
+                    walkExpr(s.value)
+                }
+                is ExprStmt -> walkExpr(s.expr)
+                is PinStmt -> walkBlock(s.body)
+                is WithEnvStmt -> {
+                    walkExpr(s.value)
+                    walkBlock(s.body)
+                }
+                is UnsupportedStmt -> Unit
+            }
+        }
+        fun walkLValue(lv: LValue) {
+            when (lv) {
+                is NameLValue -> Unit
+                is TupleLValue -> lv.targets.forEach(::walkLValue)
+                is FieldLValue -> walkLValue(lv.receiver)
+                is IndexLValue -> { walkLValue(lv.receiver); walkExpr(lv.index) }
+                is DerefLValue -> walkExpr(lv.expr)
+            }
+        }
+        fun walkExpr(e: StandardExpr) {
+            when (e) {
+                is GroupExpr -> walkExpr(e.inner)
+                is UnaryMinus -> walkExpr(e.inner)
+                is NotExpr -> walkExpr(e.inner)
+                is BitNotExpr -> walkExpr(e.inner)
+                is CastExpr -> walkExpr(e.inner)
+                is FieldExpr -> walkExpr(e.receiver)
+                is DerefExpr -> walkExpr(e.receiver)
+                is MutNewExpr -> walkExpr(e.value)
+                is WrapExpr -> walkExpr(e.inner)
+                is FnAddrExpr -> walkExpr(e.operand)
+                is NamedArgExpr -> walkExpr(e.value)
+                is BinaryExpr -> { walkExpr(e.left); walkExpr(e.right) }
+                is IndexExpr -> { walkExpr(e.receiver); walkExpr(e.index) }
+                is CatchExpr -> { walkExpr(e.left); walkExpr(e.right) }
+                is ArrayLit -> e.elements.forEach(::walkExpr)
+                is TupleExpr -> e.elements.forEach { walkExpr(it.expr) }
+                is NewExpr -> e.fields.forEach { walkExpr(it.second) }
+                is MapLit -> e.entries.forEach { (k, v) -> walkExpr(k); walkExpr(v) }
+                is ResultExpr -> e.args.forEach(::walkExpr)
+                is ReturnExpr -> e.value?.let(::walkExpr)
+                is LeaveExpr -> e.value?.let(::walkExpr)
+                is FailExpr -> e.value?.let(::walkExpr)
+                is BlockExpr -> walkBlock(e.block)
+                is IfExpr -> {
+                    walkExpr(e.cond)
+                    walkBlock(e.thenBlock)
+                    e.elseBlock?.let(::walkBlock)
+                }
+                is WhileExpr -> { walkExpr(e.cond); walkBlock(e.body) }
+                is ForExpr -> {
+                    walkExpr(e.start)
+                    e.end?.let(::walkExpr)
+                    walkBlock(e.body)
+                }
+                is MatchExpr -> {
+                    walkExpr(e.scrutinee)
+                    for (arm in e.arms) {
+                        arm.guard?.let(::walkExpr)
+                        walkExpr(arm.result)
+                    }
+                }
+                is LambdaExpr -> {
+                    walkBlock(e.body)
+                    e.tailExpr?.let(::walkExpr)
+                }
+                is CallExpr -> {
+                    walkExpr(e.callee)
+                    e.args.forEach(::walkExpr)
+                }
+                else -> Unit
+            }
+        }
+    }
+    for (d in program.decls) {
+        when (d) {
+            is FunDecl -> if (!d.isFfi && d.hasBody) walker.walkBlock(d.body)
+            is ConstDecl -> (d.value as? StandardExpr)?.let(walker::walkExpr)
+            else -> Unit
+        }
+    }
+}

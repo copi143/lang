@@ -39,8 +39,8 @@ class LowerFor(program: CoreProgram) : CoreRewrite(program) {
             val i = stmt.name
             // lo/hi 是界的一次性快照:val 绑定(语义即不可变;BoundsProve 的
             // val 事实链据此把 while i < hi 的 hi 追到 len(xs)/常量)。
-            val bindLo = CoreBindStmt(BindKind.Val, lo, stmt.start, span)
-            val bindHi = CoreBindStmt(BindKind.Val, hi, stmt.end, span)
+            val bindLo = CoreBindStmt(BindKind.Val, lo, stmt.start, span, provenRange = stmt.startRange)
+            val bindHi = CoreBindStmt(BindKind.Val, hi, stmt.end, span, provenRange = stmt.endRange)
             val bindI = CoreBindStmt(BindKind.Var, i, name(lo, i32), span)
             val cond = CoreBinaryExpr(BinOp.Lt, name(i, i32), name(hi, i32), SemaType.Bool, span)
             val inc = CoreAssignStmt(

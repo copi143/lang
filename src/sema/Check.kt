@@ -398,6 +398,8 @@ class Check(
         // 保证调用方与被调方的声明顺序无关（前向调用、自递归、互递归一致）。
         computeFunReturnDomains(program)
         checkDecls(program)
+        // 未写入的 var 降级为 Val（必须在全部体检查之后运行，writtenSymbols 已完整）。
+        markUnwrittenVarsEffectivelyVal(program)
         // sealed 段封闭性:全程序视图(跨文件),按注解站点(origin)归组。
         checkSealedSections(program)
         // env 依赖推导(传递闭包 fixpoint)与调用点提供方解析:

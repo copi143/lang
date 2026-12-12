@@ -75,6 +75,10 @@ data class BindStmt(
 ) : Stmt {
     /** Check 回填:普通绑定(非解构)的符号——非局部退出的本地逃逸扫描按身份找使用点。 */
     var symbol: LocalSymbol? = null
+    /** Check 回填:作用域内从未被写入的 var 绑定,Desugar 降级为 BindKind.Val 供 Core 优化（Stackify/BoundsProve/NoHeap）。 */
+    var effectivelyVal: Boolean = false
+    /** Check 回填:ValueFlow 证明的初值非空整数半开区间 [lo, hi)，供 BoundsProve 消费。 */
+    var valueRange: Pair<BigInteger, BigInteger>? = null
 }
 
 /** 赋值;[op] 非空为复合赋值(Check 就地展开为读-改-写后置空)。 */
@@ -83,7 +87,10 @@ data class AssignStmt(
     var value: StandardExpr,
     override val span: Span,
     var op: BinOp? = null,
-) : Stmt
+) : Stmt {
+    /** Check 回填:ValueFlow 证明的右值非空整数半开区间 [lo, hi)，供 BoundsProve 消费。 */
+    var valueRange: Pair<BigInteger, BigInteger>? = null
+}
 
 /** 控制流统一形态(braceBlock 统一模型的收尾):if/while/for 单一节点,
  *  语句位经 ExprStmt 包装(循环产出 Void,值位门控在 expr() 主分派收口;
@@ -110,6 +117,9 @@ data class ForExpr(
 ) : StandardExpr() {
     /** Check 回填:同 [WhileExpr.loopId]。 */
     var loopId: Int = -1
+    /** Check 回填:范围 for 起止表达式在 ValueFlow 中证明的半开区间 [lo, hi)。 */
+    var startRange: Pair<BigInteger, BigInteger>? = null
+    var endRange: Pair<BigInteger, BigInteger>? = null
 }
 
 /** 跳转表达式(return/leave/break/continue):产出 VoidNever(永不产出值)。
@@ -178,7 +188,10 @@ data class NameLValue(val name: String, override val span: Span) : LValue {
 
 data class FieldLValue(val receiver: LValue, val field: String, override val span: Span) : LValue
 
-data class IndexLValue(val receiver: LValue, val index: StandardExpr, override val span: Span) : LValue
+data class IndexLValue(val receiver: LValue, val index: StandardExpr, override val span: Span) : LValue {
+    /** Check 回填:ValueFlow 证明的下标非空半开区间 [lo, hi)（仅托管数组下标写入，供 BoundsProve 消费）。 */
+    var indexRange: Pair<BigInteger, BigInteger>? = null
+}
 
 data class DerefLValue(val expr: StandardExpr, override val span: Span) : LValue
 
@@ -233,7 +246,10 @@ data class FieldExpr(
     var asNameRef: Boolean = false,
 ) : StandardExpr()
 
-data class IndexExpr(val receiver: StandardExpr, val index: StandardExpr, override val span: Span) : StandardExpr()
+data class IndexExpr(val receiver: StandardExpr, val index: StandardExpr, override val span: Span) : StandardExpr() {
+    /** Check 回填:ValueFlow 证明的下标非空半开区间 [lo, hi)（仅托管数组下标读取，供 BoundsProve 消费）。 */
+    var indexRange: Pair<BigInteger, BigInteger>? = null
+}
 
 /** 指针解引用 `ptr[]`：读取指针指向的值。仅 `[T]` 允许，`Addr[T]` 必须先 bitcast 转为 `[T]`。 */
 data class DerefExpr(val receiver: StandardExpr, override val span: Span) : StandardExpr()

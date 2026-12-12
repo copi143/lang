@@ -349,8 +349,8 @@ class Monomorphize(
         fun block(b: CoreBlock): CoreBlock = CoreBlock(b.stmts.map(::stmt), b.span)
 
         private fun stmt(s: CoreStmt): CoreStmt = when (s) {
-            is CoreBindStmt -> CoreBindStmt(s.kind, s.name, expr(s.value), s.span, s.owned)
-            is CoreAssignStmt -> CoreAssignStmt(lvalue(s.target), expr(s.value), s.span)
+            is CoreBindStmt -> CoreBindStmt(s.kind, s.name, expr(s.value), s.span, s.owned, s.provenRange)
+            is CoreAssignStmt -> CoreAssignStmt(lvalue(s.target), expr(s.value), s.span, s.provenRange)
             is CoreExprStmt -> CoreExprStmt(expr(s.expr), s.span)
             is CoreScopeStmt -> CoreScopeStmt(block(s.block), s.span)
             is CoreWhileStmt -> CoreWhileStmt(expr(s.cond), block(s.body), s.span, s.step?.let(::block), s.label, s.loopId)
@@ -373,7 +373,7 @@ class Monomorphize(
         private fun lvalue(lv: CoreLValue): CoreLValue = when (lv) {
             is CoreNameLValue -> CoreNameLValue(lv.name, lv.symbol?.let(::symbol), lv.span)
             is CoreFieldLValue -> CoreFieldLValue(lvalue(lv.receiver), lv.field, lv.span)
-            is CoreIndexLValue -> CoreIndexLValue(lvalue(lv.receiver), expr(lv.index), lv.span, lv.boundsProven)
+            is CoreIndexLValue -> CoreIndexLValue(lvalue(lv.receiver), expr(lv.index), lv.span, lv.boundsProven, lv.indexRange)
             is CoreDerefLValue -> CoreDerefLValue(expr(lv.expr), lv.span)
         }
 
@@ -434,7 +434,7 @@ class Monomorphize(
             is CoreBinaryExpr -> CoreBinaryExpr(e.op, expr(e.left), expr(e.right), subst(e.type) ?: e.type, e.span)
             is CoreCastExpr -> CoreCastExpr(expr(e.inner), e.kind, e.fallible, subst(e.type) ?: e.type, e.span, e.dynBound?.let(::expr))
             is CoreFieldExpr -> CoreFieldExpr(expr(e.receiver), e.field, subst(e.type) ?: e.type, e.span)
-            is CoreIndexExpr -> CoreIndexExpr(expr(e.receiver), expr(e.index), subst(e.type) ?: e.type, e.span, e.boundsProven)
+            is CoreIndexExpr -> CoreIndexExpr(expr(e.receiver), expr(e.index), subst(e.type) ?: e.type, e.span, e.boundsProven, e.indexRange)
             is CoreDerefExpr -> CoreDerefExpr(expr(e.receiver), subst(e.type) ?: e.type, e.span)
             is CoreDispatchCall -> {
                 // 身份分派 → 具体实现调用:定位位(首个 Self 参数;构造形态按返回)
