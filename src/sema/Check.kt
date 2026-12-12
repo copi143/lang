@@ -438,6 +438,8 @@ class Check(
         // finally 恢复——否则函数之后检查的 def 常量(fail/catch 判定)会
         // 读到上一个函数的返回类型;注解求值点拉取体检查时同理。
         val saved = saveCtx()
+        val savedDomains = snapshotDomains()
+        valueDomains.clear()
         try {
             currentColor = decl.color
             currentFun = decl
@@ -514,6 +516,7 @@ class Check(
                 pop()
             }
         } finally {
+            restoreDomains(savedDomains)
             restoreCtx(saved)
         }
     }
@@ -624,6 +627,7 @@ class Check(
 
     internal fun pop() {
         for (symbol in scopes.removeLast().values) {
+            valueDomains.remove(symbol)
             unusedResults.remove(symbol)?.let {
                 diagnostics.error(Category.Result, it, "未使用的 Result，请处理、返回或传递结果")
             }
@@ -658,9 +662,17 @@ class Check(
      *  实例字段而非文件级单例——LSP 并发编译各自持有 Check 实例)。 */
     internal var funDeclsByName: Map<String, FunDecl> = emptyMap()
 
-    /** 不可变局部绑定的静态可能性集合(按符号身份;bindStmt 在检查初值时登记)——
-     *  match 的穷尽性按 scrutinee 的可能性判定,见 MatchDomain。 */
-    internal val valueDomains = IdentityHashMap<LocalSymbol, Domain>()
+    /** 当前路径上局部/形参绑定的静态可能性集合（按符号身份；缺席 = 未知/全集），见 ValueFlow / MatchDomain。 */
+    internal val valueDomains = IdentityHashMap<Symbol, Domain>()
+
+    /** 表达式求值结束那一刻的静态可能性集合（避免后续副作用改写 valueDomains 后读到旧/错版本）。 */
+    internal val exprDomains = IdentityHashMap<StandardExpr, Domain>()
+
+    /** 布尔表达式求值结束时，为真 / 为假两条路径上的 [valueDomains] 快照。 */
+    internal val condStates = IdentityHashMap<StandardExpr, CondStates>()
+
+    /** 符号写入版本号（赋值 / rw 实参 / pin / 循环失效递增），用于识别同一表达式内发生的改写。 */
+    internal val domainVersion = IdentityHashMap<Symbol, Int>()
 
     /** 非局部退出的位置检查里,形参逃逸分析的记忆:形参位 → 使用事实 / 是否逃逸的结论
      *  (与 [funDeclsByName] 同生命周期,validateNonLocalReturns 入口清空)。 */

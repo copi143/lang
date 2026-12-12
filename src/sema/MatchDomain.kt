@@ -47,16 +47,16 @@ internal class MatchCoverage(
     val reachable: BooleanArray,
 )
 
-private const val I32_LO = -0x80000000L
-private const val I32_HI = 0x80000000L
-private const val CHAR_HI = 0x110000L
+internal const val I32_LO = -0x80000000L
+internal const val I32_HI = 0x80000000L
+internal const val CHAR_HI = 0x110000L
 
 /** 来源推断的递归上限：常量互引成环时按看不清处理。 */
-private const val MAX_DOMAIN_DEPTH = 64
+internal const val MAX_DOMAIN_DEPTH = 64
 
 // ---------------------------------------------------------------- 集合运算
 
-private fun union(a: Domain, b: Domain): Domain = when {
+internal fun union(a: Domain, b: Domain): Domain = when {
     a is Domain.Empty -> b
     b is Domain.Empty -> a
     a is Domain.Ctor && b is Domain.Ctor ->
@@ -66,7 +66,7 @@ private fun union(a: Domain, b: Domain): Domain = when {
     else -> Domain.Open
 }
 
-private fun intersect(a: Domain, b: Domain): Domain = when {
+internal fun intersect(a: Domain, b: Domain): Domain = when {
     a is Domain.Empty || b is Domain.Empty -> Domain.Empty
     a is Domain.Open || b is Domain.Open -> Domain.Open
     a is Domain.Ctor && b is Domain.Ctor -> Domain.Ctor(
@@ -86,7 +86,7 @@ private fun intersect(a: Domain, b: Domain): Domain = when {
     else -> Domain.Empty
 }
 
-private fun subtract(a: Domain, b: Domain): Domain = when {
+internal fun subtract(a: Domain, b: Domain): Domain = when {
     a is Domain.Empty -> a
     b is Domain.Empty -> a
     a is Domain.Open -> a // 取走一部分，剩下的仍是无法枚举的非空集
@@ -107,7 +107,7 @@ private fun subtract(a: Domain, b: Domain): Domain = when {
     else -> a
 }
 
-private fun isEmpty(d: Domain): Boolean = when (d) {
+internal fun isEmpty(d: Domain): Boolean = when (d) {
     is Domain.Empty -> true
     is Domain.Ctor -> d.names != null && d.names.isEmpty()
     is Domain.Ints -> d.ranges != null && d.ranges.isEmpty()
@@ -115,7 +115,7 @@ private fun isEmpty(d: Domain): Boolean = when (d) {
 }
 
 /** 归并为升序、互不相交的区间（相邻的也并起来）。 */
-private fun mergeRanges(ranges: List<Iv>): List<Iv> {
+internal fun mergeRanges(ranges: List<Iv>): List<Iv> {
     val out = ArrayList<Iv>()
     for (r in ranges.sortedWith(compareBy({ it.lo }, { it.hi }))) {
         val last = out.lastOrNull()
@@ -129,7 +129,7 @@ private fun mergeRanges(ranges: List<Iv>): List<Iv> {
 }
 
 /** 两个升序、互不相交的区间表的交集。 */
-private fun intersectRanges(xs: List<Iv>, ys: List<Iv>): List<Iv> {
+internal fun intersectRanges(xs: List<Iv>, ys: List<Iv>): List<Iv> {
     val out = ArrayList<Iv>()
     var i = 0
     var j = 0
@@ -143,7 +143,7 @@ private fun intersectRanges(xs: List<Iv>, ys: List<Iv>): List<Iv> {
 }
 
 /** 从升序、互不相交的 [xs] 里挖掉升序、互不相交的 [ys]。 */
-private fun subtractRanges(xs: List<Iv>, ys: List<Iv>): List<Iv> {
+internal fun subtractRanges(xs: List<Iv>, ys: List<Iv>): List<Iv> {
     val out = ArrayList<Iv>()
     for (a in xs) {
         var start = a.lo
@@ -159,7 +159,7 @@ private fun subtractRanges(xs: List<Iv>, ys: List<Iv>): List<Iv> {
     return out
 }
 
-private fun describeMissing(d: Domain): String? = when (d) {
+internal fun describeMissing(d: Domain): String? = when (d) {
     is Domain.Ctor -> d.names?.joinToString("、")
     is Domain.Ints -> d.ranges?.let { ranges ->
         // 只有人读得过来的少量取值才逐个点名，其余统称「其余取值」。
@@ -169,6 +169,14 @@ private fun describeMissing(d: Domain): String? = when (d) {
             "其余取值"
         }
     }
+    else -> null
+}
+
+/** 不可达分支提示用的 scrutinee 可能值描述（仅少量可读取值，其余返回 null）。 */
+internal fun describePossible(d: Domain): String? = when (d) {
+    is Domain.Ctor -> d.names?.takeIf { it.isNotEmpty() }?.joinToString("、")
+    is Domain.Ints -> d.ranges?.takeIf { it.isNotEmpty() && it.size <= 6 && it.all { r -> r.hi - r.lo <= 64 } }
+        ?.joinToString("、") { if (it.hi - it.lo == 1L) "${it.lo}" else "${it.lo}..${it.hi}" }
     else -> null
 }
 
@@ -279,7 +287,7 @@ internal fun Check.matchCoverage(expr: MatchExpr, scrut: SemaType): MatchCoverag
 /** match scrutinee 的可能性集合：值来源看得清时是具体集合，否则是类型的全部成员（不可枚举的域为 Open）。 */
 internal fun Check.scrutineeDomain(e: StandardExpr, scrut: SemaType): Domain {
     val full = fullDomain(scrut)
-    val known = valueDomain(e, scrut, 0) ?: return full
+    val known = exprDomains[e] ?: constDomain(e, scrut, 0) ?: return full
     // 推断结果须落在 scrutinee 的域里（形态不符时按看不清处理）。
     return when {
         full is Domain.Ctor && known is Domain.Ctor && known.names != null -> Domain.Ctor(known.names intersect full.names!!)
@@ -290,7 +298,7 @@ internal fun Check.scrutineeDomain(e: StandardExpr, scrut: SemaType): Domain {
 }
 
 /** scrutinee 类型的全部可能性。 */
-private fun Check.fullDomain(scrut: SemaType): Domain = when {
+internal fun Check.fullDomain(scrut: SemaType): Domain = when {
     scrut is SemaType.Variant -> Domain.Ctor(
         variants.values.flatten().filter { it.variantTypeName == scrut.name }.map { it.name }.toSet(),
     )
@@ -301,103 +309,13 @@ private fun Check.fullDomain(scrut: SemaType): Domain = when {
     else -> Domain.Open
 }
 
-// ---------------------------------------------------------------- 值来源的静态推断
+internal enum class Kind { CTOR, INTS }
 
-private enum class Kind { CTOR, INTS }
-
-private fun kindOf(ty: SemaType): Kind? = when {
+internal fun kindOf(ty: SemaType): Kind? = when {
     ty is SemaType.Variant || ty is SemaType.Or || ty == SemaType.Bool -> Kind.CTOR
     // 伪类型整数(val k = 3):物化成哪种整型取值都不变,照样记下。
     ty == SemaType.I32 || ty is SemaType.PseudoInt || ty == SemaType.Char -> Kind.INTS
     else -> null
 }
 
-private fun unionOrNull(a: Domain?, b: Domain?): Domain? = if (a == null || b == null) null else union(a, b)
-
-/**
- * 表达式的静态可能性集合——只对可枚举的域（变体 / Result / bool / i32 / char）。
- * 返回 null = 来源看不清，调用方按类型的全部成员处理。
- *
- * 只走值的**来源**：字面量与构造器、不可变绑定的初值（[Check.valueDomains]）、顶层常量的
- * 初值、分支汇合（if / 穷尽的 match / 块的尾值）。不进入一般子表达式——调用结果、字段
- * 读取、运算结果一律看不清；var 绑定与形参也不推断（可能被改写 / 来源在别处）。
- */
-internal fun Check.valueDomain(e: StandardExpr, ty: SemaType, depth: Int): Domain? {
-    if (depth > MAX_DOMAIN_DEPTH || kindOf(ty) == null) return null
-    fun single(name: String) = Domain.Ctor(setOf(name))
-    fun point(v: Long) = Domain.Ints(listOf(Iv(v, v + 1)))
-    fun member(s: Symbol?): Domain? =
-        if (s is VariantSymbol && ty is SemaType.Variant && s.variantTypeName == ty.name && s.payload == null) {
-            single(s.name)
-        } else {
-            null
-        }
-    val d: Domain? = when (e) {
-        is GroupExpr -> valueDomain(e.inner, ty, depth + 1)
-        is IntLit ->
-            if ((ty == SemaType.I32 || ty is SemaType.PseudoInt) && e.value.bitLength() <= 31) point(e.value.toLong()) else null
-        is CharLit -> if (ty == SemaType.Char) point(e.value.toLong()) else null
-        is BoolLit -> if (ty == SemaType.Bool) single(if (e.value) "true" else "false") else null
-        is ResultExpr ->
-            if (ty is SemaType.Or && (e.variant == "ok" || e.variant == "err")) single(e.variant) else null
-
-        is NameExpr -> when (val s = e.symbol) {
-            is VariantSymbol -> member(s)
-            is LocalSymbol -> if (s.kind == BindKind.Val) valueDomains[s] else null
-            is ConstSymbol -> (s.value as? StandardExpr)?.let { valueDomain(it, ty, depth + 1) }
-            else -> null
-        }
-        // 类型成员的限定值引用（Color.red）：Check 重写为带 asNameRef 的字段式，receiver 承载成员符号。
-        is FieldExpr -> if (e.asNameRef) member((e.receiver as? NameExpr)?.symbol) else null
-        is CallExpr -> {
-            val callee = unwrapGroup(e.callee)
-            val calleeSym = when (callee) {
-                is NameExpr -> callee.symbol
-                is FieldExpr -> if (callee.asNameRef) (callee.receiver as? NameExpr)?.symbol else null
-                else -> null
-            }
-            when {
-                // Result 构造(Result.ok(…)):Check 用 resultCtor 标记承载,Desugar 才转成 CoreResultExpr。
-                (e.resultCtor == "ok" || e.resultCtor == "err") && ty is SemaType.Or -> single(e.resultCtor!!)
-                // 带载荷的构造器调用（Opt.some(…)）。
-                calleeSym is VariantSymbol -> member(calleeSym)
-                // run { … } 是内联块：值就是块的尾值。
-                calleeSym is BuiltinSymbol && calleeSym.name == "run" && e.args.size == 1 && e.args[0] is LambdaExpr -> {
-                    val block = e.args[0] as LambdaExpr
-                    blockDomain(block.body, block.tailExpr, ty, depth)
-                }
-                else -> null
-            }
-        }
-        is IfExpr -> {
-            val elseBlock = e.elseBlock ?: return null
-            unionOrNull(blockDomain(e.thenBlock, null, ty, depth), blockDomain(elseBlock, null, ty, depth))
-        }
-        is MatchExpr -> {
-            // 不穷尽的 match 落空时不产值；穷尽的 match 取各臂值的并。
-            if (!e.exhaustive) return null
-            var acc: Domain? = Domain.Empty
-            for (arm in e.arms) {
-                val t = arm.result.type
-                if (t != null && isDivergingType(t)) continue // 发散臂不贡献可能值
-                acc = unionOrNull(acc, valueDomain(arm.result, ty, depth + 1))
-            }
-            acc
-        }
-        is BlockExpr -> blockDomain(e.block, null, ty, depth)
-        else -> null
-    }
-    return when {
-        d is Domain.Ctor -> d.names?.let { Domain.Ctor(it) }
-        d is Domain.Ints -> d.ranges?.let { Domain.Ints(it) }
-        else -> d
-    }
-}
-
-/** 块作为值时的来源：必然发散的块不贡献可能值，否则是尾表达式（块尾 / lambda 尾）。 */
-private fun Check.blockDomain(block: Block, tail: StandardExpr?, ty: SemaType, depth: Int): Domain? {
-    if (blockAlwaysExits(block)) return Domain.Empty
-    val last = block.stmts.lastOrNull() as? ExprStmt
-    val value = last?.expr ?: tail ?: return null
-    return valueDomain(value, ty, depth + 1)
-}
+internal fun unionOrNull(a: Domain?, b: Domain?): Domain? = if (a == null || b == null) null else union(a, b)

@@ -206,17 +206,31 @@ class DefEvalTest : LumosTest() {
     """ compile "match 表达式需要穷尽"
 
     @Test
-    // 语句位的部分 match(臂值 Unit)落空是空操作,def 编译期求值不得误报无匹配分支。
-    fun statementMatchFallThroughIsNoOp() = this run """
-    def note(n: i32) -> unit { }
-    def pick(n: i32) -> i32 {
-        match n {
-            1 => note(n)
+    // 语句位 match 在 def 域同样必须穷尽；刻意跳过剩余情况写 `_ => ()` 正常折叠。
+    fun statementMatchNeedsCatchAllInDef() {
+        this run """
+        def note(n: i32) -> unit { }
+        def pick(n: i32) -> i32 {
+            match n {
+                1 => note(n)
+            }
+            return n
         }
-        return n
+        act main -> i32 { print(pick(2)) ; return 0 }
+        """ compile "match 表达式需要穷尽:未覆盖其余取值(补全分支或用 _ => () 兜底)"
+
+        this run """
+        def note(n: i32) -> unit { }
+        def pick(n: i32) -> i32 {
+            match n {
+                1 => note(n)
+                _ => ()
+            }
+            return n
+        }
+        act main -> i32 { print(pick(2)) ; print(pick(1)) ; return 0 }
+        """ expect "2\n1\n"
     }
-    act main -> i32 { print(pick(2)) ; print(pick(1)) ; return 0 }
-    """ expect "2\n1\n"
 
     @Test
     // def 定义即求值:未被引用的 def 常量错误同样暴露。

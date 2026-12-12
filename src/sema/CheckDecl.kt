@@ -465,6 +465,8 @@ internal fun Check.inferConstTypes(program: Program) {
                 // 静态成员的登记可能已失败(owner 未知等,已点名):没有符号可回填。
                 val member = if (decl is StaticValDecl) constSymbolOf(decl) ?: continue else null
                 val saved = saveCtx()
+                val savedDomains = snapshotDomains()
+                valueDomains.clear()
                 var inferred: SemaType
                 try {
                     currentColor = Color.Def
@@ -474,6 +476,7 @@ internal fun Check.inferConstTypes(program: Program) {
                     inferred = expr(value)
                 } finally {
                     inferringConst = null
+                    restoreDomains(savedDomains)
                     restoreCtx(saved)
                 }
                 // 常量是编译期值:整型伪值即刻按梯子凝固(def 求值要具体类型)。
@@ -637,6 +640,8 @@ internal fun Check.checkDeclBody(decl: Decl) {
                         // 语境窗口:初值在 def 域检查,窗口外做凝固/回填(与
                         // inferConstTypes 同序,语义零变化)。
                         val saved = saveCtx()
+                        val savedDomains = snapshotDomains()
+                        valueDomains.clear()
                         val constTy = sym?.type ?: constants[decl.name]!!.type
                         var ty: SemaType
                         try {
@@ -645,6 +650,7 @@ internal fun Check.checkDeclBody(decl: Decl) {
                             currentConstDecl = decl
                             ty = expr(v, expected = constTy)
                         } finally {
+                            restoreDomains(savedDomains)
                             restoreCtx(saved)
                         }
                         // 链接期分级回填到符号(引用点门禁/折叠通道读数)。

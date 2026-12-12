@@ -71,7 +71,15 @@ internal fun Check.bindStmt(stmt: BindStmt) {
             return
         }
         stmt.tupleOf = ty.name
-        stmt.names.forEachIndexed { i, pos -> bindPattern(pos, elems[i], stmt.kind) }
+        val tupExpr = unwrapGroup(stmt.value) as? TupleExpr
+        stmt.names.forEachIndexed { i, pos ->
+            bindPattern(pos, elems[i], stmt.kind)
+            if (tupExpr != null && pos is Pattern.Name && pos.resolvedVariant == null && pos.inner == null) {
+                scopes.last()[pos.name]?.let { sym ->
+                    updateSymbolDomain(sym, tupExpr.elements.getOrNull(i)?.expr?.let { exprDomains[it] }, mutated = false)
+                }
+            }
+        }
         return
     }
     val declaredTy = stmt.type?.let { resolveType(it) }
@@ -83,8 +91,8 @@ internal fun Check.bindStmt(stmt: BindStmt) {
     stmt.symbol = symbol
     define(symbol, stmt.span)
     registerVarBinding(symbol)
-    // 不可变绑定:初值的来源看得清时记下可能性集合(match 的穷尽性据此判定)。
-    if (stmt.kind == BindKind.Val) valueDomain(stmt.value, ty, 0)?.let { valueDomains[symbol] = it }
+    // val / var 绑定初值的值域均登记（var 在无循环的直线/分支流里自动 val 化，见 ValueFlow）。
+    updateSymbolDomain(symbol, exprDomains[stmt.value], mutated = false)
     // 伪类型绑定登记待物化：后续接触具体类型时回写字面量与符号。
     if (ty is SemaType.PseudoInt) pendingInts[symbol] = stmt.value
     if (ty is SemaType.Or) unusedResults[symbol] = stmt.span
@@ -166,7 +174,9 @@ internal fun Check.pinStmt(stmt: PinStmt) {
             return
         }
     }
-    // 进入 pin 作用域：标记 x 为 pinned，检查块体
+    // 进入 pin 作用域：标记 x 为 pinned，检查块体；pin 期间可能经指针改写，立即失效其值域。
+    markDomainMutated(sym)
+    valueDomains.remove(sym)
     pinned += sym
     // pin 即取址(&x.field 可经指针写):保守记为"被写",豁免 var-never-written 误报
     writtenSymbols += sym
@@ -349,7 +359,15 @@ internal fun Check.assign(stmt: AssignStmt) {
                 )
                 return
             }
-            t.targets.forEachIndexed { i, target -> checkParallelTarget(target, elems[i]) }
+            val tupExpr = unwrapGroup(stmt.value) as? TupleExpr
+            t.targets.forEachIndexed { i, target ->
+                checkParallelTarget(target, elems[i])
+                if (target is NameLValue) {
+                    target.symbol?.let { sym ->
+                        updateSymbolDomain(sym, tupExpr?.elements?.getOrNull(i)?.expr?.let { exprDomains[it] }, mutated = true)
+                    }
+                }
+            }
         }
 
         is NameLValue -> {
@@ -394,6 +412,7 @@ internal fun Check.assign(stmt: AssignStmt) {
                 unusedResults[sym] = stmt.span
             }
             expect(stmt.value.span, sym.type, valueTy)
+            updateSymbolDomain(sym, exprDomains[stmt.value], mutated = true)
         }
 
         is FieldLValue -> {

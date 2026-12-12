@@ -89,8 +89,12 @@ class Stackify(private val program: CoreProgram) {
                 if (stackable) {
                     marked.add(bind)
                     usage.escapes.forEach { escapePoints.add(it) }
-                    // 转名成员单独入集(下降时槽直通)。
+                    // 转名成员单独入集(下降时槽直通;仅限当前函数帧,不进 lambda 体)。
                     object : CoreWalk() {
+                        override fun walkExpr(expr: CoreExpr) {
+                            if (expr is CoreLambdaExpr) return
+                            super.walkExpr(expr)
+                        }
                         override fun walkStmt(stmt: CoreStmt) {
                             if (stmt is CoreBindStmt && stmt.name in names && stmt !== bind) marked.add(stmt)
                             super.walkStmt(stmt)
@@ -131,6 +135,11 @@ class Stackify(private val program: CoreProgram) {
     private fun collectAliases(body: CoreBlock, nameCount: Map<String, Int>): Map<String, String> {
         val aliases = LinkedHashMap<String, String>()
         object : CoreWalk() {
+            override fun walkExpr(expr: CoreExpr) {
+                // lambda 是独立栈帧，不能与外层共享栈槽；转名闭包不穿透 lambda。
+                if (expr is CoreLambdaExpr) return
+                super.walkExpr(expr)
+            }
             override fun walkStmt(stmt: CoreStmt) {
                 if (stmt is CoreBindStmt && stmt.kind == BindKind.Val) {
                     val v = stmt.value as? CoreNameExpr
@@ -313,10 +322,12 @@ internal object LocalUseRules {
                     }
 
                     stmt is CoreBindStmt -> {
-                        // Val 转名 bind(bind(p, NameExpr(t))):槽直通,豁免该使用。
-                        // var bind 不豁免——var 槽存句柄(类型是 Ptr(Struct)),栈指针不能进。
+                        // Val 转名 bind(bind(p, NameExpr(t))):只有 p 也在转名闭包(names)里
+                        // 才会置 stackSlot 走槽直通;若 p 同名出现多次(如守卫 match 的 FreshCopy
+                        // 复制出多份 $match.scrut)未进闭包,p 走普通句柄槽——不得豁免,否则把
+                        // 栈槽指针 Ptr(S$stk) 直接存进 Ptr(S) 槽(LowCheck 崩溃/运行期释放栈地址)。
                         val v = stmt.value as? CoreNameExpr
-                        if (stmt.kind == BindKind.Val && v != null && v.name in names) exempt(v)
+                        if (stmt.kind == BindKind.Val && stmt.name in names && v != null && v.name in names) exempt(v)
                     }
                 }
                 super.walkStmt(stmt)

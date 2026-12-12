@@ -181,6 +181,28 @@ class StackifyDiffTest : LumosTest() {
                 return 0
             }
         """,
+        // 外层守卫 match 复制后续分支时，内层 match 的 scrutinee 临时名出现多次（不进 Stackify
+        // 转名闭包）；LocalUseRules 不得将其豁免为槽直通，否则把栈槽指针存进普通 Obj 槽（LowCheck 崩溃）。
+        "guarded-match-dup-scrut" to """
+            struct S1 { fd0: i32 }
+            fun pick(k: i32, g: bool) -> i32 {
+                val x = S1#{ fd0: 7 }
+                return match k {
+                    2 if g => 10
+                    6 => match x {
+                        S1#{ fd0: v } => v
+                        _ => 0
+                    }
+                    _ => 20
+                }
+            }
+            act main -> i32 {
+                print(pick(2, true))
+                print(pick(2, false))
+                print(pick(6, false))
+                return 0
+            }
+        """,
     )
 
     @Test

@@ -1819,10 +1819,9 @@ class CompileFuzzGen(seed: Long) {
         val sb = StringBuilder()
         val ai = ind + "    "
         sb.append("match ").append(scrut.text).append(" {\n")
-        // 值位的 match 必须穷尽(臂值非 Unit):开放域没有兜底臂时补一个 `_`。
-        // 语句位的部分 match 合法(落空即跳过),不加。
+        // 所有位置的 match 都必须穷尽：非封闭域没有兜底臂时补一个 `_`（语句位可走 `_ => ()` 或普通语句臂）。
         val closedDomain = scrut.ty == BoolTy || scrut.ty is ResultTy
-        if (resultTy != null && !closedDomain && arms.last().text != "_") arms += Arm("_", emptyList())
+        if (!closedDomain && arms.last().text != "_") arms += Arm("_", emptyList())
         // 封闭域 scrutinee 的覆盖检查只计无守卫臂(bool 的 true/false、Result 的 ok/err 都不得带守卫);
         // 开放域的守卫只加在非末臂(末臂落空即 match 无值)。
         for ((index, arm) in arms.withIndex()) {

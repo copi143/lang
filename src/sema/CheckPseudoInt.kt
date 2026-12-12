@@ -135,6 +135,7 @@ internal fun Check.materializeSymbol(sym: Symbol, target: SemaType.Bits) {
     val pendingExpr = pendingInts.remove(sym)
     // 仅局部绑定可回写类型(Symbol.type 唯一的 var);伪类型也只在局部绑定上登记。
     (sym as? LocalSymbol)?.type = target
+    if (target != SemaType.I32) valueDomains.remove(sym)
     // 捕获记录同步回写(Capture 建立于物化之前,持有的是伪类型快照)。
     capturesOf[sym]?.forEach { it.type = target }
     if (pendingExpr != null) materializeExpr(pendingExpr, target)

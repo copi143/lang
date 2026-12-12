@@ -164,6 +164,8 @@ internal fun Check.checkGenericFun(decl: FunDecl) {
     // 语境窗口(与 checkFun 对称,checkGenericFun 原无 try/finally——异常
     // 路径整段语境泄漏;快照机制统一修复)。
     val saved = saveCtx()
+    val savedDomains = snapshotDomains()
+    valueDomains.clear()
     try {
         currentColor = decl.color
         currentFun = decl
@@ -198,6 +200,7 @@ internal fun Check.checkGenericFun(decl: FunDecl) {
             pop()
         }
     } finally {
+        restoreDomains(savedDomains)
         restoreCtx(saved)
     }
 }
@@ -329,6 +332,17 @@ internal fun Check.genericCall(
         ).also { it.declSpan = decl.span }
     }
     expr.args = args
+    // 非 val（rw/var）实参可能被被调方改写：令其值域失效并递增版本号。
+    decl.params.forEachIndexed { i, p ->
+        if (p.kind != BindKind.Val) {
+            val arg = args.getOrNull(i)?.let(::unwrapGroup)
+            val sym = (arg as? NameExpr)?.symbol
+            if (sym != null) {
+                markDomainMutated(sym)
+                valueDomains.remove(sym)
+            }
+        }
+    }
     // env 调用边记录(泛型通道):依赖推导与提供方解析在全部体检查后
     // (inferEnvDeps/resolveEnvCalls);合成符号不载 envDeps,依赖集从模板 decl 取。
     (expr.callee as? NameExpr)?.symbol?.let { sym ->

@@ -719,12 +719,16 @@ internal fun Check.runCall(expr: CallExpr, args: List<StandardExpr>, expected: S
     if (rejected) return SemaType.Error
     // 体按内联块视图检查(不建 lambda 帧):与 if/while 体同一 blockValue 路径——
     // 透明控制流、var 直访外层槽、尾表达式为值、发散结尾 Never。
-    val ty = blockValue(lambda.asInlineBlock(), expected)
+    val inlineBlock = lambda.asInlineBlock()
+    val ty = blockValue(inlineBlock, expected)
     // 伪类型尾在通道内凝固(与 lambda 尾同一规则),不外泄给调用方
     // (否则绑定会把 run 调用本身送去物化,点名"无法物化")。
-    return if (ty is SemaType.PseudoInt) {
+    val settled = if (ty is SemaType.PseudoInt) {
         settlePseudo(ty) { t -> materializeExpr(lambda.tailExpr!!, t) }
     } else ty
+    val dom = blockValueDomain(inlineBlock)
+    if (dom != null) exprDomains[expr] = dom else exprDomains.remove(expr)
+    return settled
 }
 
 internal fun Check.variantCall(sym: VariantSymbol, expr: CallExpr, args: List<StandardExpr>): SemaType {
@@ -902,6 +906,8 @@ internal fun Check.directCall(
                     argumentAccess.forEach { it.writes.add(symbol) }
                     // inout 写回路径:var 绑定经此被写,豁免 var-never-written 警告
                     writtenSymbols += symbol
+                    markDomainMutated(symbol)
+                    valueDomains.remove(symbol)
                 }
             }
         }

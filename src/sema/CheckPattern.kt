@@ -22,15 +22,64 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
         diagnostics.error(Category.Syntax, expr.span, "match 至少需要一个分支")
         return SemaType.Error
     }
+    // 在各臂执行前立即捕获 scrutinee 的值域与快照，避免臂体 / 守卫改写 var 后污染判定。
+    val afterScrut = snapshotDomains()
+    val scrutValid = scrut != SemaType.Error
+    val scrutDom = if (scrutValid) scrutineeDomain(expr.scrutinee, scrut) else Domain.Open
+    val scrutSym = if (scrutValid && kindOf(scrut) != null) bareTrackedSym(expr.scrutinee) else null
+    val scrutSymVer = scrutSym?.let { domainVersion[it] ?: 0 } ?: 0
+    val scrutStartsNonEmpty = !isEmpty(scrutDom)
+
+    var remaining = scrutDom
+    var preArm = copyDomainMap(afterScrut)
+    val n = expr.arms.size
+    val reachable = BooleanArray(n)
+    val coveredBefore = BooleanArray(n)
+    val armOuts = ArrayList<DomainMap>()
+    var valDomAcc: Domain? = Domain.Empty
+    var valDomUnknown = false
     var result: SemaType? = null
-    for (arm in expr.arms) {
+
+    expr.arms.forEachIndexed { i, arm ->
         push()
         bindPattern(arm.pattern, scrut)
+        val m = if (scrutValid) matchedOf(arm.pattern, scrut) else Matched.ALL
+        val armPossible = if (!scrutValid) Domain.Open else if (m.all) remaining else intersect(m.set, remaining)
+        val isReachable = !scrutValid || !isEmpty(armPossible)
+        reachable[i] = isReachable
+        coveredBefore[i] = scrutValid && scrutStartsNonEmpty && isEmpty(remaining)
+
+        restoreDomains(preArm)
+        // 臂内细化：scrutinee 名字（未被前面守卫改写）与裸捕获模式变量收窄到本臂命中的集合。
+        if (scrutValid && scrutSym != null && (domainVersion[scrutSym] ?: 0) == scrutSymVer &&
+            (armPossible is Domain.Ctor || armPossible is Domain.Ints)
+        ) {
+            valueDomains[scrutSym] = armPossible
+        }
+        val pat = arm.pattern
+        if (scrutValid && pat is Pattern.Name && pat.resolvedVariant == null && pat.inner == null) {
+            scopes.last()[pat.name]?.let { patSym ->
+                updateSymbolDomain(patSym, armPossible, mutated = false)
+            }
+        }
+
         // 守卫在绑定之后求值(可用模式变量),必须是 bool。
-        arm.guard?.let { g -> expect(g.span, SemaType.Bool, expr(g, expected = SemaType.Bool)) }
+        arm.guard?.let { g ->
+            expect(g.span, SemaType.Bool, expr(g, expected = SemaType.Bool))
+            val afterGuard = snapshotDomains()
+            val gc = condStates[g]
+            val guardTrue = gc?.whenTrue ?: afterGuard
+            val guardFalse = gc?.whenFalse ?: afterGuard
+            // 守卫失败会继续试余下臂：失败路径上可能发生的副作用汇入后续臂的入口态。
+            preArm = mergeDomains(preArm, guardFalse)
+            restoreDomains(guardTrue)
+        }
+
         var t = expr(arm.result, expected = expected)
         // 伪类型臂值按梯子即刻凝固(各臂不同值,不存在单一编译期值)。
         t = settlePseudo(t) { materializeExpr(arm.result, it) }
+        val armExits = isDivergingType(t) || exprNeverFallsThrough(arm.result)
+        val armValDom = exprDomains[arm.result]
         // 发散臂不参与统一:match 的类型取其余臂(⊥ ∪ T = T)。发散 = never
         // (fail 出口/空 match)与 VoidNever(臂尾跳转 return/leave——if 的
         // 分支统一同例)。
@@ -38,22 +87,65 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
         else if (isDivergingType(result)) result = t
         else if (!isDivergingType(t)) expect(arm.span, result, t)
         pop()
+        val armOut = snapshotDomains()
+
+        if (isReachable && !armExits) {
+            armOuts += armOut
+            if (!valDomUnknown) {
+                if (armValDom == null) valDomUnknown = true
+                else valDomAcc = union(valDomAcc!!, armValDom)
+            }
+        }
+        if (scrutValid && arm.guard == null) {
+            remaining = if (m.all) Domain.Empty else subtract(remaining, m.set)
+        }
     }
-    // 各臂检查完再判覆盖:变体成员的符号在 bindPattern 里解析(resolvedVariant)。
-    checkMatchCoverage(expr, scrut, result)
+
+    val exhaustive = scrutValid && expr.arms.last().guard == null && isEmpty(remaining)
+    expr.exhaustive = exhaustive
+    if (scrutValid) {
+        val coverage = MatchCoverage(exhaustive, describeMissing(remaining), reachable)
+        checkMatchCoverage(expr, scrut, scrutDom, coverage, coveredBefore, result)
+    }
+
+    // match 之后的路径状态：汇合可达且未发散的臂；不穷尽时再汇入落空路径（带 remaining 细化）。
+    val exitStates = ArrayList<DomainMap>(armOuts.size + 1)
+    exitStates.addAll(armOuts)
+    if (!exhaustive) {
+        val fallthrough = copyDomainMap(preArm)
+        if (scrutValid && scrutSym != null && (domainVersion[scrutSym] ?: 0) == scrutSymVer &&
+            (remaining is Domain.Ctor || remaining is Domain.Ints)
+        ) {
+            fallthrough[scrutSym] = remaining
+        }
+        exitStates += fallthrough
+    }
+    if (exitStates.isEmpty()) {
+        restoreDomains(afterScrut)
+    } else {
+        var merged = exitStates[0]
+        for (k in 1 until exitStates.size) merged = mergeDomains(merged, exitStates[k])
+        restoreDomains(merged)
+    }
+
+    if (exhaustive && !valDomUnknown && valDomAcc != null) exprDomains[expr] = valDomAcc
+    else exprDomains.remove(expr)
+
     return result ?: SemaType.Error
 }
 
 /**
- * 穷尽性诊断。Result / bool 的 match 沿用既有纪律：任何位置都必须穷尽。其余类型不穷尽的
- * match 不能产出值（臂必须是 Unit 或发散）——与「if 缺 else」是同一条规则：落空的 match
- * 会带着未初始化的结果继续执行。不可达的臂给出警告。
+ * 穷尽性诊断：任何位置（值位与语句位）的 match 都必须覆盖 scrutinee 的全部静态可能性。
+ * 不打算处理剩余情况时在末尾显式写 `_ => ()`（语句位）或 `_ => 默认值`（值位）。不可达的臂给出警告。
  */
-private fun Check.checkMatchCoverage(expr: MatchExpr, scrut: SemaType, result: SemaType?) {
-    // scrutinee 已有类型错误：不再级联。
-    if (scrut == SemaType.Error) return
-    val coverage = matchCoverage(expr, scrut)
-    expr.exhaustive = coverage.exhaustive
+private fun Check.checkMatchCoverage(
+    expr: MatchExpr,
+    scrut: SemaType,
+    scrutDom: Domain,
+    coverage: MatchCoverage,
+    coveredBefore: BooleanArray,
+    result: SemaType?,
+) {
     if (!coverage.exhaustive) {
         // 「未覆盖 m11」(西文前留空格)与「未覆盖其余取值」。
         val why = coverage.missing?.let { "未覆盖${if (it.first().code < 128) " " else ""}$it" } ?: "缺少兜底分支"
@@ -62,24 +154,23 @@ private fun Check.checkMatchCoverage(expr: MatchExpr, scrut: SemaType, result: S
                 diagnostics.error(Category.Result, expr.span, "Result match 必须覆盖 ok 和 err:$why")
             scrut == SemaType.Bool ->
                 diagnostics.error(Category.Type, expr.span, "bool match 必须覆盖 true 和 false:$why(或用 _ 兜底)")
-            result != null && result != SemaType.Unit && result != SemaType.Error && !isDivergingType(result) ->
-                diagnostics.error(
-                    Category.Type, expr.span,
-                    "match 表达式需要穷尽:$why(补全分支、用 _ 兜底,或让臂只做语句)",
-                )
+            result != SemaType.Error -> {
+                val hint = if (result == null || result == SemaType.Unit || isDivergingType(result)) {
+                    "补全分支或用 _ => () 兜底"
+                } else {
+                    "补全分支或用 _ 兜底"
+                }
+                diagnostics.error(Category.Type, expr.span, "match 表达式需要穷尽:$why($hint)")
+            }
         }
     }
     // 不可达的臂:轮到它时已无剩余可能性(前面的分支覆盖了一切),或模式与可能性无交集。
-    val possible = (scrutineeDomain(expr.scrutinee, scrut) as? Domain.Ctor)?.names?.joinToString("、")
-    var coveredByEarlier = false
+    val possible = describePossible(scrutDom)
     expr.arms.forEachIndexed { i, arm ->
-        if (coverage.reachable[i]) {
-            if (arm.guard == null && matchedOf(arm.pattern, scrut).all) coveredByEarlier = true
-            return@forEachIndexed
-        }
+        if (coverage.reachable[i]) return@forEachIndexed
         arm.unreachable = true
         val why = when {
-            coveredByEarlier -> ":前面的分支已覆盖全部情况"
+            coveredBefore[i] -> ":前面的分支已覆盖全部情况"
             possible != null -> ":scrutinee 只可能是 $possible"
             else -> ""
         }

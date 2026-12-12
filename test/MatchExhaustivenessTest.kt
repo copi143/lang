@@ -14,9 +14,8 @@ import kotlin.test.assertTrue
  * （MatchDomain）。值来源看得清时（构造器字面量、不可变 val 的初值、分支汇合、顶层常量）
  * 只需覆盖真正可能的那些值；看不清时退回类型的全部成员。
  *
- * 什么时候必须穷尽：Result / bool 沿用既有纪律（任何位置）；其余类型不穷尽的 match 不能
- * 产出值（臂须为 Unit 或发散）——与「if 缺 else」是同一条规则。此前变体 / 整数 / struct
- * 的 match 完全不检查覆盖：当值用而不命中时，带着未初始化的结果继续执行。
+ * 任何位置（值位与语句位）的 match 都必须穷尽；语句位不处理剩余情况时显式写 `_ => ()`。
+ * 此前变体 / 整数 / struct 的 match 完全不检查覆盖：当值用而不命中时，带着未初始化的结果继续执行。
  */
 class MatchExhaustivenessTest : LumosTest() {
 
@@ -93,13 +92,27 @@ class MatchExhaustivenessTest : LumosTest() {
     }
 
     @Test
-    // 语句位的部分 match 合法:不命中就跳过(臂值是 Unit)。
-    fun statementPositionPartialMatchStaysLegal() {
+    // 语句位的 match 同样必须穷尽：漏掉变体成员直接拒绝，刻意跳过剩余情况显式写 `_ => ()`。
+    fun statementPositionMatchMustAlsoBeExhaustive() {
         this run """
         $decls
         act g(v: V) -> i32 {
             match v {
                 V.m10 => print(10)
+            }
+            return 0
+        }
+        act main -> i32 {
+            print(g(V.m11))
+            return 0
+        }
+        """ compile "match 表达式需要穷尽:未覆盖 m11(补全分支或用 _ => () 兜底)"
+        this run """
+        $decls
+        act g(v: V) -> i32 {
+            match v {
+                V.m10 => print(10)
+                _ => ()
             }
             return 0
         }
@@ -201,7 +214,7 @@ class MatchExhaustivenessTest : LumosTest() {
     }
 
     @Test
-    // var 绑定可能被改写:不推断,按全部成员处理。
+    // var 在条件分支里被改写后汇合为 {m10, m11}:漏掉 m11 仍拒绝。
     fun mutableBindingIsNotInferred() {
         this run """
         $decls
@@ -434,6 +447,7 @@ class MatchExhaustivenessTest : LumosTest() {
                 val v = V.m11
                 match v {
                     V.m10 => ()
+                    V.m11 => ()
                 }
                 return 0
             }
