@@ -43,6 +43,8 @@ import lumos.ast.core.CoreResultExpr
 import lumos.ast.core.CoreScopeStmt
 import lumos.ast.core.CoreStmt
 import lumos.ast.core.CoreTagExpr
+import lumos.shared.num.FloatLiteral
+import lumos.shared.num.IeeeFormat
 import lumos.ast.core.CoreUnaryMinus
 import lumos.ast.core.CoreWhileStmt
 import lumos.ast.core.ExitEffect
@@ -688,11 +690,37 @@ class BodyGen(
 
     // ================================================================== 表达式
 
+    /** 浮点字面量按最终类型物化；f32/f64 直取 bits，f16/f128 沿用 JVM 的 F/D 承载。 */
+    private fun pushFloat(value: FloatLiteral, type: SemaType) {
+        val bits = type as? SemaType.Bits ?: throw JvmUnsupported("浮点常量类型 $type")
+        val ieee = value.materialize(IeeeFormat.fromWidth(bits.width))
+        when (bits.width) {
+            16 -> mv.visitLdcInsn(
+                when {
+                    ieee.isNaN -> Float.NaN
+                    ieee.isInfinite -> if (ieee.negative) Float.NEGATIVE_INFINITY else Float.POSITIVE_INFINITY
+                    ieee.isZero -> if (ieee.negative) -0.0f else 0.0f
+                    else -> ieee.toRational()!!.toFloat()
+                },
+            )
+
+            32 -> mv.visitLdcInsn(Float.fromBits(ieee.bits.toInt()))
+            64 -> mv.visitLdcInsn(Double.fromBits(ieee.bits.toLong()))
+            128 -> mv.visitLdcInsn(
+                when {
+                    ieee.isNaN -> Double.NaN
+                    ieee.isInfinite -> if (ieee.negative) Double.NEGATIVE_INFINITY else Double.POSITIVE_INFINITY
+                    ieee.isZero -> if (ieee.negative) -0.0 else 0.0
+                    else -> ieee.toRational()!!.toDouble()
+                },
+            )
+        }
+    }
+
     fun expr(e: CoreExpr) {
         when (e) {
             is lumos.ast.core.CoreIntLit -> pushInt(e.value, e.type)
-            is lumos.ast.core.CoreFloatLit ->
-                if (types.desc(e.type) == "F") mv.visitLdcInsn(e.value.toFloat()) else mv.visitLdcInsn(e.value.toDouble())
+            is lumos.ast.core.CoreFloatLit -> pushFloat(e.value, e.type)
             is lumos.ast.core.CoreBoolLit -> Asm.const(mv, if (e.value) 1 else 0)
             is lumos.ast.core.CoreCharLit -> Asm.const(mv, e.value)
             is lumos.ast.core.CoreStringLit -> mv.visitLdcInsn(e.value)
@@ -794,8 +822,7 @@ class BodyGen(
     private fun pushSurface(x: lumos.ast.Expr?, type: SemaType) {
         when (x) {
             is lumos.standard.ast.IntLit -> pushInt(x.value, type)
-            is lumos.standard.ast.FloatLit ->
-                if (types.desc(type) == "F") mv.visitLdcInsn(x.value.toFloat()) else mv.visitLdcInsn(x.value.toDouble())
+            is lumos.standard.ast.FloatLit -> pushFloat(x.value, type)
             is lumos.standard.ast.StringLit -> mv.visitLdcInsn(x.value)
             is lumos.standard.ast.BoolLit -> Asm.const(mv, if (x.value) 1 else 0)
             is lumos.standard.ast.CharLit -> Asm.const(mv, x.value)
@@ -1359,8 +1386,7 @@ class BodyGen(
     private fun pushLiteral(x: lumos.ast.Expr?, type: SemaType) {
         when (x) {
             is lumos.standard.ast.IntLit -> pushInt(x.value, type)
-            is lumos.standard.ast.FloatLit ->
-                if (types.desc(type) == "F") mv.visitLdcInsn(x.value.toFloat()) else mv.visitLdcInsn(x.value.toDouble())
+            is lumos.standard.ast.FloatLit -> pushFloat(x.value, type)
             is lumos.standard.ast.StringLit -> mv.visitLdcInsn(x.value)
             is lumos.standard.ast.BoolLit -> Asm.const(mv, if (x.value) 1 else 0)
             is lumos.standard.ast.CharLit -> Asm.const(mv, x.value)

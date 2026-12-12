@@ -1,5 +1,7 @@
 package lumos.ast.low
 
+import lumos.shared.num.IeeeValue
+
 sealed interface LowValue
 
 data class LowTemp(val id: Int, val type: LowType) : LowValue
@@ -7,7 +9,11 @@ data class LowParamRef(val index: Int, val type: LowType) : LowValue
 
 /** 第一版只覆盖 width <= 64。 */
 data class LowConstInt(val value: Long, val type: LowType.Int) : LowValue
-data class LowConstFloat(val value: Double, val type: LowType.Float) : LowValue
+data class LowConstFloat(val value: IeeeValue, val type: LowType.Float) : LowValue {
+    init {
+        require(value.format.width == type.width) { "浮点常量格式 ${value.format.width} 与 Low 类型 ${type.width} 不一致" }
+    }
+}
 
 /** width > 64 的常量预留；bits 低位在前。 */
 data class LowConstWide(val value: java.math.BigInteger, val type: LowType.Int) : LowValue

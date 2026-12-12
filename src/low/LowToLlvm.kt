@@ -4,6 +4,9 @@ import lumos.ast.low.*
 import lumos.shared.emit.LlvmModule
 import lumos.shared.emit.LlvmPred
 import lumos.shared.target.Arch
+import lumos.shared.num.IeeeFormat
+import lumos.shared.num.IeeeValue
+import java.math.BigInteger
 import org.lwjgl.llvm.LLVMCore
 import java.nio.file.Path
 
@@ -214,7 +217,7 @@ class LowToLlvm(
     private fun constValueOf(t: LowType, v: LowValue): Long = when (v) {
         is LowConstInt -> m.constInt(lowType(t), v.value)
         is LowConstWide -> m.constIntBig(lowType(t), v.value)
-        is LowConstFloat -> m.constReal(lowType(t), v.value)
+        is LowConstFloat -> m.constFloat(lowType(t), v.value)
         is LowConstArray -> {
             val elemT = (t as? LowType.Array)?.elem
                 ?: error("LowToLlvm: 数组常量初始化式的类型不是 Array: $t")
@@ -248,7 +251,7 @@ class LowToLlvm(
 
                 is LowConstFloat -> {
                     val ty = lowType(g.type)
-                    m.addGlobal(g.name, ty, m.constReal(ty, init.value), internal = !g.exported)
+                    m.addGlobal(g.name, ty, m.constFloat(ty, init.value), internal = !g.exported)
                 }
 
                 is LowConstArray -> {
@@ -547,9 +550,7 @@ class LowToLlvm(
             is LowTemp -> temps[v.id] ?: error("LowToLlvm: ${fn.name}@$currentLabel 使用了未定义的 temp %${v.id}")
             is LowParamRef -> m.param(llvmFn, v.index)
             is LowConstInt -> m.constInt(lowType(v.type), v.value)
-            is LowConstFloat -> if (lowType(v.type) == m.f64) m.constReal(v.value) else m.constReal(
-                lowType(v.type), v.value
-            )
+            is LowConstFloat -> m.constFloat(lowType(v.type), v.value)
 
             is LowConstNull -> m.constNull(lowType(v.type))
             is LowConstString -> error("LowToLlvm: 字符串常量只出现在全局初始化")
@@ -598,6 +599,8 @@ class LowToLlvm(
                 is LowGep -> emitGep(inst)
 
                 is LowBin -> temps[inst.result.id] = intBin(inst)
+
+                is LowFNeg -> temps[inst.result.id] = m.fNeg(value(inst.value), "fneg")
 
                 is LowCmp -> emitCmp(inst)
 
@@ -698,11 +701,45 @@ class LowToLlvm(
                 LowCastKind.IntToPtr -> m.intToPtr(from, to, "cast")
                 LowCastKind.SIToFP -> m.siToFp(from, to, "cast")
                 LowCastKind.UIToFP -> m.uiToFp(from, to, "cast")
-                LowCastKind.FPToSI -> m.fpToSi(from, to, "cast")
-                LowCastKind.FPToUI -> m.fpToUi(from, to, "cast")
-                LowCastKind.FpExt -> m.fpExt(from, to, "cast")
-                LowCastKind.FpTrunc -> m.fpTrunc(from, to, "cast")
+                LowCastKind.FPToSI, LowCastKind.FPToUI -> emitSaturatingFpToInt(inst, from)
+                LowCastKind.FpExt -> canonicalFloat(m.fpExt(from, to, "cast"), inst.to as LowType.Float)
+                LowCastKind.FpTrunc -> canonicalFloat(m.fpTrunc(from, to, "cast"), inst.to as LowType.Float)
             }
+        }
+
+        /** 浮→整：向零截断、越界/Inf 饱和、NaN→0；所有整数宽度共用，不产生 poison。 */
+        private fun emitSaturatingFpToInt(inst: LowCast, from: Long): Long {
+            val source = typeOf(inst.value) as? LowType.Float
+                ?: error("LowToLlvm: ${inst.kind} 的源类型不是浮点")
+            val target = inst.to as? LowType.Int
+                ?: error("LowToLlvm: ${inst.kind} 的目标类型不是整数")
+            val unsigned = inst.kind == LowCastKind.FPToUI
+            val sourceLlvm = lowType(source)
+            val targetLlvm = lowType(target)
+            val modulus = BigInteger.ONE.shiftLeft(target.width)
+            val upper = BigInteger.ONE.shiftLeft(if (unsigned) target.width else target.width - 1)
+            val min = if (unsigned) BigInteger.ZERO else upper.negate()
+            val max = upper.subtract(BigInteger.ONE)
+
+            fun intConst(value: BigInteger): Long = m.constIntBig(targetLlvm, value.mod(modulus))
+            fun floatConst(value: BigInteger): Long = m.constFloat(
+                sourceLlvm,
+                IeeeValue.fromInteger(IeeeFormat.fromWidth(source.width), value),
+            )
+
+            val raw = if (unsigned) m.fpToUi(from, targetLlvm, "fp.raw") else m.fpToSi(from, targetLlvm, "fp.raw")
+            // 排他上界 2^k 可避免把 INT_MAX 近似为浮点后的边界误判。
+            val below = if (unsigned) {
+                m.fcmp(LlvmPred.Folt, from, floatConst(BigInteger.ZERO), "fp.below")
+            } else {
+                m.fcmp(LlvmPred.Fole, from, floatConst(min), "fp.below")
+            }
+            val above = m.fcmp(LlvmPred.Foge, from, floatConst(upper), "fp.above")
+            val low = m.select(below, intConst(min), raw, "fp.low")
+            val clamped = m.select(above, intConst(max), low, "fp.high")
+            val notNaN = m.fcmp(LlvmPred.Foeq, from, from, "fp.not.nan")
+            // select 不传播未选臂的 poison：越界/Inf/NaN 时裸 fptosi/fptoui 的结果被屏蔽。
+            return m.select(notNaN, clamped, intConst(BigInteger.ZERO), "fp.sat")
         }
 
         /** 间接调用:env 作 0 号实参(无 env 填 null),其余实参按 Low 类型后接。 */
@@ -737,19 +774,27 @@ class LowToLlvm(
             return m.call(fnTy, asm, inst.args.map { value(it) }, "syscall")
         }
 
+        /** 算术/格式转换的 NaN 结果统一为正 quiet-NaN，原始位字面量与 bitcast 不经此通道。 */
+        private fun canonicalFloat(value: Long, type: LowType.Float): Long {
+            val notNaN = m.fcmp(LlvmPred.Foeq, value, value, "f.not.nan")
+            val canonical = m.constFloat(lowType(type), IeeeValue.quietNaN(IeeeFormat.fromWidth(type.width)))
+            return m.select(notNaN, value, canonical, "f.canonical")
+        }
+
         private fun intBin(inst: LowBin): Long {
             val l = value(inst.left)
             val r = value(inst.right)
             // 浮点操作数走浮点指令族（LowBinOp 不区分，按类型分派）。
             val isFloat = typeOf(inst.left) is LowType.Float
             if (isFloat) {
-                return when (inst.op) {
+                val raw = when (inst.op) {
                     LowBinOp.Add -> m.fAdd(l, r, "bin")
                     LowBinOp.Sub -> m.fSub(l, r, "bin")
                     LowBinOp.Mul -> m.fMul(l, r, "bin")
                     LowBinOp.SDiv, LowBinOp.UDiv -> m.fDiv(l, r, "bin")
                     else -> error("LowToLlvm: 浮点不支持 ${inst.op}")
                 }
+                return canonicalFloat(raw, typeOf(inst.left) as LowType.Float)
             }
             return when (inst.op) {
                 LowBinOp.Add -> m.intAdd(l, r, "bin")
@@ -782,7 +827,7 @@ class LowToLlvm(
         private fun cmpPred(pred: LowCmpPred, isFloat: Boolean): Int = if (isFloat) {
             when (pred) {
                 LowCmpPred.Eq -> LlvmPred.Foeq
-                LowCmpPred.Ne -> LlvmPred.Fone
+                LowCmpPred.Ne -> LlvmPred.Fune
                 LowCmpPred.Slt, LowCmpPred.Ult -> LlvmPred.Folt
                 LowCmpPred.Sle, LowCmpPred.Ule -> LlvmPred.Fole
                 LowCmpPred.Sgt, LowCmpPred.Ugt -> LlvmPred.Fogt

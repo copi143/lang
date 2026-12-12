@@ -9,8 +9,8 @@ package lumos.ast
  *    (负值按符号扩展后的位模式解释)是规范化——来回在低位上稳定;
  *  - 整→整收缩：规范化(截断；含符号组合，来回在保留位上稳定);
  *  - 同宽异符号：重解释(位不变，值可能变，如 u32 的最高位在 i32 是符号);
- *  - 整→浮：宽度在浮点精确界限内(f64 53 位 / f32 24 位)值保持，否则规范化;
- *  - 浮→整 / 浮收缩：规范化(舍入与越界);
+ *  - 整→浮：源值域在浮点精度内值保持(f16/f32/f64/f128 分别为 11/24/53/113 位)，否则规范化;
+ *  - 浮→整：向零截断并饱和到目标值域，NaN 为 0；浮收缩为规范化舍入;
  *  - 浮扩展：值保持;
  *  - char→数值：码点标量(i32 语义)按宽窄归类；数值→char 由 Check 拒绝(chr())。
  *
@@ -18,9 +18,14 @@ package lumos.ast
  */
 object ConversionClassify {
 
-    /** f64 的尾数 52 + 隐含 1;f32 为 23 + 1。整数宽度不超过该界限时全部值可精确表示。 */
-    private const val F64_EXACT_BITS = 53
-    private const val F32_EXACT_BITS = 24
+    /** 各浮点格式含隐含位的精度；整→浮按整个源类型值域判定。 */
+    private fun floatPrecision(width: Int): Int = when (width) {
+        16 -> 11
+        32 -> 24
+        64 -> 53
+        128 -> 113
+        else -> throw IllegalArgumentException("未知浮点宽度 $width")
+    }
 
     /**
      * 同宽浮点↔整数:位重解释形态可用(浮点位模式搬运——浮点打印/位分解的
@@ -72,13 +77,13 @@ object ConversionClassify {
     }
 
     private fun floatSide(f: Bits, t: Bits): ConversionKind = when {
-        // 整 → 浮:精确界限内全部整数值可精确表示,值保持;否则舍入,规范化。
+        // 整 → 浮:无符源需 W ≤ p；有符源除符号位外需 W-1 ≤ p。
         !f.isFloat && t.isFloat -> {
-            val exact = if (t.width == 64) F64_EXACT_BITS else F32_EXACT_BITS
-            if (f.width <= exact) ConversionKind.ValuePreserving else ConversionKind.Canonicalizing
+            val sourceMagnitudeBits = if (f.unsigned) f.width else f.width - 1
+            if (sourceMagnitudeBits <= floatPrecision(t.width)) ConversionKind.ValuePreserving else ConversionKind.Canonicalizing
         }
 
-        // 浮 → 整:舍入并截断到目标值域,规范化。
+        // 浮 → 整:向零截断并饱和到目标值域，NaN 为 0，规范化。
         f.isFloat && !t.isFloat -> ConversionKind.Canonicalizing
 
         // 浮 → 浮:扩展保持值,收缩舍入。

@@ -172,7 +172,7 @@ sealed interface LowType {
     /** 任意宽度标量整数；符号性在操作/比较/转换里，不在类型里。 */
     data class Int(val width: kotlin.Int) : LowType
 
-    /** 任意宽度浮点。 */
+    /** IEEE 754 格式：16/32/64/128 位。 */
     data class Float(val width: kotlin.Int) : LowType
 
     data class Ptr(val pointee: LowType? = null) : LowType
@@ -236,6 +236,11 @@ enum class LowCastKind {
     SIToFP, UIToFP, FPToSI, FPToUI, FpExt, FpTrunc,
 }
 ```
+
+`FPToSI` / `FPToUI` 在发射层展开为边界比较与 `select`：有限值向零截断并饱和，NaN 转为 0，Inf 饱和到目标两端；
+边界使用排他上界 `2^k`，避免 `INT_MAX` 经浮点近似后产生边界误判，未选中的裸 `fptosi/fptoui` poison 不向外传播。
+浮点常量由 `IeeeValue` 保存精确位模式，经同宽整数常量加 `LLVMConstBitCast` 发射；`LowFNeg` 直接映射 `fneg`，`!=` 使用 unordered-not-equal。
+算术与 `FpExt` / `FpTrunc` 的结果经 NaN 规范化，统一为正的 quiet-NaN，避免常量折叠改变 `bitcast` 可观察的载荷位。
 
 布局和 ABI 提升由 `LowType.Int(width)` 推导，不写死在类型里：
 
@@ -305,7 +310,7 @@ data class LowParamRef(val index: Int, val type: LowType) : LowValue
 
 /** width <= 64 的整型常量。 */
 data class LowConstInt(val value: Long, val type: LowType.Int) : LowValue
-data class LowConstFloat(val value: Double, val type: LowType.Float) : LowValue
+data class LowConstFloat(val value: IeeeValue, val type: LowType.Float) : LowValue
 
 /** width > 64 的整型常量；任意精度整数。 */
 data class LowConstWide(val value: java.math.BigInteger, val type: LowType.Int) : LowValue

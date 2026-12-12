@@ -3,12 +3,13 @@ package lumos.standard.lowering
 import lumos.ast.*
 import lumos.ast.core.*
 import lumos.core.passes.CoreRewrite
-import lumos.shared.num.RationalNumber
+import lumos.shared.num.FloatLiteral
+import lumos.shared.num.IeeeFormat
+import lumos.shared.num.IeeeValue
 import lumos.core.passes.CoreWalk
 import lumos.shared.diag.Span
 import lumos.standard.ast.BoolLit
 import java.math.BigInteger
-import kotlin.math.absoluteValue
 
 /**
  * Core 层编译期求值（def 的完整实现）。
@@ -176,8 +177,8 @@ class CoreEval(private val program: CoreProgram) {
             data class I(val v: BigInteger, val bits: SemaType.Bits) : CVal() {
                 override fun toString() = v.toString()
             }
-            data class F(val v: Double) : CVal() {
-                override fun toString() = v.toString()
+            data class F(val v: IeeeValue) : CVal() {
+                override fun toString() = "${v.format.name}(0x${v.bits.toString(16)})"
             }
             data class B(val v: Boolean) : CVal() {
                 override fun toString() = v.toString()
@@ -337,10 +338,17 @@ class CoreEval(private val program: CoreProgram) {
 
         private fun evalExpr(e: CoreExpr): CVal = when (e) {
             is CoreIntLit -> CVal.I(e.value, e.type as? SemaType.Bits ?: bitsOf(e.type, e.span))
-            is CoreFloatLit -> CVal.F(e.value.toDouble())
+            is CoreFloatLit -> CVal.F(e.value.materialize(IeeeFormat.fromWidth(bitsOf(e.type, e.span).width)))
             is CoreBoolLit -> CVal.B(e.value)
             is CoreCharLit -> CVal.C(e.value)
-            is CoreZeroExpr -> CVal.I(BigInteger.ZERO, bitsOf(e.type, e.span))
+            is CoreZeroExpr -> {
+                val bits = bitsOf(e.type, e.span)
+                if (bits.arith == NumArith.Float) {
+                    CVal.F(IeeeValue.zero(IeeeFormat.fromWidth(bits.width)))
+                } else {
+                    CVal.I(BigInteger.ZERO, bits)
+                }
+            }
 
             is CoreNameExpr -> evalName(e)
 
@@ -664,7 +672,7 @@ class CoreEval(private val program: CoreProgram) {
         private fun evalAbs(e: CoreCallExpr): CVal = when (val v = evalExpr(e.args[0])) {
             // 整数取负后回绕:INT_MIN 域取自身,与 rt 的 select(0-x) 一致。
             is CVal.I -> CVal.I(wrap(v.v.abs(), v.bits, e.span), v.bits)
-            is CVal.F -> CVal.F(v.v.absoluteValue)
+            is CVal.F -> CVal.F(v.v.abs())
             else -> throw abort(e.span, "def 求值：abs 的实参不是数值")
         }
 
@@ -672,12 +680,20 @@ class CoreEval(private val program: CoreProgram) {
             val span = e.span
             val a = evalExpr(e.args[0])
             val b = evalExpr(e.args[1])
-            val takeA = when {
-                a is CVal.I && b is CVal.I -> if (op == "min") a.v < b.v else a.v > b.v
-                a is CVal.F && b is CVal.F -> if (op == "min") a.v < b.v else a.v > b.v
-                else -> throw abort(span, "def 求值：$op 的实参不是同型数值")
+            if (a is CVal.F && b is CVal.F) {
+                // 与 LowerBuiltin 一致：min(a,b)=a<b?a:b；max(a,b)=a<b?b:a。
+                // NaN 使比较为 false，signed zero 的选侧也因此保持一致。
+                val less = a.v.orderedCompare(b.v)?.let { it < 0 } == true
+                return when (op) {
+                    "min" -> if (less) a else b
+                    else -> if (less) b else a
+                }
             }
-            return if (takeA) a else b
+            if (a is CVal.I && b is CVal.I) {
+                val takeA = if (op == "min") a.v < b.v else a.v > b.v
+                return if (takeA) a else b
+            }
+            throw abort(span, "def 求值：$op 的实参不是同型数值")
         }
 
         private fun evalConcat(e: CoreCallExpr): CVal {
@@ -773,7 +789,7 @@ class CoreEval(private val program: CoreProgram) {
             intOf(evalExpr(e.args[i]), e.span, fnName).toInt()
 
         private fun bitsOf(type: SemaType, span: Span): SemaType.Bits =
-            type as? SemaType.Bits ?: throw abort(span, "def 求值期望整数类型，实际 $type")
+            type as? SemaType.Bits ?: throw abort(span, "def 求值期望数值类型，实际 $type")
 
         /** 按宽度回绕到类型域:无符号 → [0, 2^w);有符号 → [-2^(w-1), 2^(w-1))(与运行时回绕一致)。 */
         private fun wrap(v: BigInteger, bits: SemaType.Bits, span: Span): BigInteger {
@@ -786,6 +802,29 @@ class CoreEval(private val program: CoreProgram) {
             }
         }
 
+        /** 编译期值判等：标量浮点按 IEEE；对象聚合沿用运行时深比较的表示规则。 */
+        private fun valueEquals(l: CVal, r: CVal): Boolean = when {
+            l is CVal.F && r is CVal.F -> l.v.numericEquals(r.v)
+            // 标量数组与对象数组在运行时最终走 memcmp/rt_deep_eq；浮点元素在此
+            // 保持位模式相等（NaN 同位可等、正负零不同位不等），不能改成标量 IEEE 规则。
+            l is CVal.A && r is CVal.A -> l == r
+            l is CVal.Struct && r is CVal.Struct ->
+                l.fields.keys == r.fields.keys && l.fields.all { (name, field) ->
+                    val other = r.fields.getValue(name)
+                    if (field.second != other.second) return@all false
+                    when (field.second) {
+                        // structEq 对标量字段做类型化比较，浮点字段因此采用 IEEE。
+                        is SemaType.Bits, SemaType.Bool, SemaType.Char, SemaType.Unit ->
+                            valueEquals(field.first, other.first)
+
+                        // 对象槽走 rt_deep_eq，嵌套聚合遵循其表示级深比较。
+                        else -> field.first == other.first
+                    }
+                }
+
+            else -> l == r
+        }
+
         private fun binary(e: CoreBinaryExpr, l: CVal, r: CVal): CVal = when (e.op) {
             BinOp.Add -> if (l is CVal.S && r is CVal.S) CVal.S(l.v + r.v) else arith(e, l, r)
             BinOp.Sub, BinOp.Mul, BinOp.Div -> arith(e, l, r)
@@ -796,7 +835,10 @@ class CoreEval(private val program: CoreProgram) {
 
             BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor -> bitwise(e, l, r)
             BinOp.Shl, BinOp.Shr -> shift(e, l, r)
-            BinOp.Eq, BinOp.Ne -> CVal.B(if (e.op == BinOp.Eq) l == r else l != r)
+            BinOp.Eq, BinOp.Ne -> {
+                val equal = valueEquals(l, r)
+                CVal.B(if (e.op == BinOp.Eq) equal else !equal)
+            }
 
             BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> compare(e, l, r)
             BinOp.Rol, BinOp.Ror -> throw abort(e.span, "def 求值:循环移位的宽度语义未及")
@@ -810,6 +852,7 @@ class CoreEval(private val program: CoreProgram) {
 
         private fun arith(e: CoreBinaryExpr, l: CVal, r: CVal): CVal {
             if (l is CVal.F && r is CVal.F) {
+                if (l.v.format != r.v.format) throw abort(e.span, "def 求值：浮点两侧格式不一致")
                 return CVal.F(
                     when (e.op) {
                         BinOp.Add -> l.v + r.v
@@ -869,17 +912,19 @@ class CoreEval(private val program: CoreProgram) {
         }
 
         private fun compare(e: CoreBinaryExpr, l: CVal, r: CVal): CVal {
-            val c: Int = when {
+            val c: Int? = when {
                 l is CVal.I && r is CVal.I -> {
                     if (l.bits != r.bits) throw abort(e.span, "def 求值：比较两边宽度不一致")
                     // 值域回绕保证:无符恒非负、有符带符号——自然序即类型序。
                     l.v.compareTo(r.v)
                 }
 
-                l is CVal.F && r is CVal.F -> l.v.compareTo(r.v)
+                l is CVal.F && r is CVal.F -> l.v.orderedCompare(r.v)
                 l is CVal.C && r is CVal.C -> l.v.compareTo(r.v)
                 else -> throw abort(e.span, "def 求值：比较操作数类型不匹配")
             }
+            // IEEE 无序：任一操作数为 NaN 时，四种关系比较全部为 false。
+            if (c == null) return CVal.B(false)
             return CVal.B(
                 when (e.op) {
                     BinOp.Lt -> c < 0
@@ -891,27 +936,43 @@ class CoreEval(private val program: CoreProgram) {
         }
 
         private fun cast(e: CoreCastExpr, v: CVal): CVal {
-            val to = e.type
-            return when {
-                v is CVal.I && to is SemaType.Bits && to.arith != NumArith.Float -> CVal.I(wrap(v.v, to, e.span), to)
+            val to = e.type as? SemaType.Bits ?: throw abort(e.span, "def 求值：转换目标不是数值类型 $e.type")
+            val targetIsFloat = to.arith == NumArith.Float
+            if (e.kind == ConversionKind.Reinterpretation) {
+                when {
+                    v is CVal.I && targetIsFloat -> {
+                        val format = IeeeFormat.fromWidth(to.width)
+                        return CVal.F(IeeeValue.fromBits(format, v.v.mod(format.modulus)))
+                    }
 
-                v is CVal.I && to is SemaType.Bits -> CVal.F(v.v.toDouble())
-                v is CVal.F && to is SemaType.Bits && to.arith == NumArith.Float -> CVal.F(v.v)
-                v is CVal.F && to is SemaType.Bits -> {
-                    val d = v.v
-                    if (d.isInfinite()) throw abort(e.span, "def 求值：浮点转整数越界")
-                    // NaN 截断为 0(沿用旧 Long 通道);其余 BigDecimal 精确截断后回绕。
-                    val bi = if (d.isNaN()) BigInteger.ZERO else java.math.BigDecimal(d).toBigInteger()
-                    CVal.I(wrap(bi, to, e.span), to)
+                    v is CVal.F && !targetIsFloat -> return CVal.I(wrap(v.v.bits, to, e.span), to)
+                }
+            }
+            return when {
+                v is CVal.I && !targetIsFloat -> CVal.I(wrap(v.v, to, e.span), to)
+                v is CVal.I && targetIsFloat ->
+                    CVal.F(IeeeValue.fromInteger(IeeeFormat.fromWidth(to.width), v.v))
+
+                v is CVal.F && targetIsFloat -> {
+                    val format = IeeeFormat.fromWidth(to.width)
+                    CVal.F(
+                        when {
+                            v.v.isNaN -> IeeeValue.quietNaN(format)
+                            v.v.isInfinite -> IeeeValue.infinity(format, v.v.negative)
+                            v.v.isZero -> IeeeValue.zero(format, v.v.negative)
+                            else -> IeeeValue.fromRational(format, v.v.toRational()!!)
+                        },
+                    )
                 }
 
+                v is CVal.F -> CVal.I(v.v.toIntegerSaturated(to.width, to.arith == NumArith.Unsigned), to)
                 else -> throw abort(e.span, "def 求值：不支持的转换（$v -> $to）")
             }
         }
 
         private fun literalOf(v: CVal, type: SemaType, span: Span): CoreExpr = when (v) {
             is CVal.I -> CoreIntLit(v.v, null, type, span)
-            is CVal.F -> CoreFloatLit(RationalNumber.fromDouble(v.v), null, type, span)
+            is CVal.F -> CoreFloatLit(FloatLiteral.Raw(v.v), null, type, span)
             is CVal.B -> CoreBoolLit(v.v, type, span)
             is CVal.C -> CoreCharLit(v.v, type, span)
             is CVal.S -> CoreStringLit(v.v, type, span)

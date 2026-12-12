@@ -3,7 +3,7 @@ package lumos.ast.core
 import java.math.BigInteger
 
 import lumos.ast.*
-import lumos.shared.num.RationalNumber
+import lumos.shared.num.FloatLiteral
 import lumos.shared.diag.Span
 
 /**
@@ -420,7 +420,7 @@ data class CoreIntLit(
 ) : CoreExpr()
 
 data class CoreFloatLit(
-    val value: RationalNumber,
+    val value: FloatLiteral,
     val tag: String?,
     override val type: SemaType,
     override val span: Span,

@@ -11,6 +11,7 @@ import lumos.ast.*
 import lumos.ast.core.*
 import lumos.ast.low.*
 import lumos.standard.ast.BoolLit
+import lumos.shared.num.IeeeFormat
 import lumos.standard.ast.IntLit
 
 internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (expr) {
@@ -21,7 +22,10 @@ internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (ex
         else LowConstWide(expr.value, ctx.requireInt(expr.type)),
         false,
     )
-    is CoreFloatLit -> LV(LowConstFloat(expr.value.toDouble(), ctx.requireFloat(expr.type)), false)
+    is CoreFloatLit -> {
+        val type = ctx.requireFloat(expr.type)
+        LV(LowConstFloat(expr.value.materialize(IeeeFormat.fromWidth(type.width)), type), false)
+    }
     is CoreBoolLit -> LV(LowConstInt(if (expr.value) 1L else 0L, LowI1), false)
     is CoreCharLit -> LV(LowConstInt(expr.value.toLong(), ctx.requireInt(expr.type)), false)
 
@@ -37,7 +41,11 @@ internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (ex
         val inner = lowerExpr(expr.inner)
         val type = ctx.lowTypeOf(expr.type)
         val result = builder.temp(type)
-        builder.emit(LowBin(result, LowBinOp.Sub, zeroValue(type), inner.value))
+        if (type is LowType.Float) {
+            builder.emit(LowFNeg(result, inner.value))
+        } else {
+            builder.emit(LowBin(result, LowBinOp.Sub, zeroValue(type), inner.value))
+        }
         LV(result, false)
     }
 

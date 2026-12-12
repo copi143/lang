@@ -55,7 +55,11 @@ internal fun Check.checkColumnValue(row: TableRowDecl, col: TableColumnDecl, val
     val ty = resolveType(col.type)
     val ok = when (value) {
         is IntLit -> ty == SemaType.I32 || ty == SemaType.I64 || ty == SemaType.U8
-        is FloatLit -> ty == SemaType.F64
+        is FloatLit -> {
+            val actual = floatLitType(value, expected = ty)
+            value.type = actual
+            actual == ty
+        }
         is BoolLit -> ty == SemaType.Bool
         is CharLit -> ty == SemaType.Char
         is StringLit -> ty == SemaType.Str

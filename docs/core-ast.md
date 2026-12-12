@@ -45,7 +45,8 @@ Source
 
 位置在 Desugar 之后、结构下降（LowerIf/LowerMatch 等）之前——糖已脱而 If/Match 等结构还在原位，是解释的最佳形态。
 
-解释器的值域是**任意宽度整数（BigInteger 承载）**、浮点、bool、char 加 string 与数组（只读值语义，无所有权）。
+解释器的值域是**任意宽度整数（BigInteger 承载）**、**带格式的 IEEE 位模式浮点（`IeeeValue`）**、bool、char 加 string 与数组（只读值语义，无所有权）。
+浮点覆盖 f16/f32/f64/f128、次正规数、NaN、Inf 与 signed zero；有限四则先按精确有理数计算，再按源格式逐操作舍入，不经过宿主 `Double`。
 
 def 的纯度（val 参数、只调 def 与内建纯函数、无 act 副作）由 Check 保证，所有权机制完全不参与。
 
@@ -54,7 +55,7 @@ for-in 覆盖 range 计数、数组元素序、string 标量序三种形态。
 
 match 支持 int/bool/char 字面量、范围、or 与通配。
 
-表达式支持算术/位/移位/比较/逻辑/cast（按类型宽度回绕，与运行时一致）、字符串拼接/比较、数组构造/下标/len。
+表达式支持算术/位/移位/比较/逻辑/cast（整数按类型宽度回绕；浮点按格式舍入、浮→整向零截断并饱和，均与运行时一致）、字符串拼接/比较、数组构造/下标/len。
 以及一张**内建纯函数表**：
 len/abs/min/max、concat/slice、substr/find/contains/starts_with/ends_with/upper/lower/trim、chr/codepoint/is_ascii、str。
 逐个与 rt 语义对齐（字符串内建按 Unicode 标量计数：`len`、`s[i]`、`substr` 的 `start`/`len` 同律，`find` 返回标量序；越界/代理区/非法 UTF-8 等障碍在 def 域点名而非 trap）。

@@ -1,6 +1,9 @@
 package lumos
 
 import lumos.ast.low.*
+import lumos.shared.num.IeeeFormat
+import lumos.shared.num.IeeeValue
+import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -69,7 +72,7 @@ class LowCheckTest {
         val module = LowModule(
             emptyList(),
             listOf(
-                fn(LowI32, block("f.entry.0", term = LowReturn(LowConstFloat(1.0, LowF64)))),
+                fn(LowI32, block("f.entry.0", term = LowReturn(LowConstFloat(IeeeValue.fromInteger(IeeeFormat.F64, BigInteger.ONE), LowF64)))),
             ),
         )
         val err = assertFailsWith<IllegalStateException> { lumos.low.LowCheck(module).check() }

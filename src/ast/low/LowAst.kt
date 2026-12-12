@@ -110,6 +110,7 @@ data class LowGep(
 ) : LowInst
 
 data class LowBin(val result: LowTemp, val op: LowBinOp, val left: LowValue, val right: LowValue) : LowInst
+data class LowFNeg(val result: LowTemp, val value: LowValue) : LowInst
 data class LowCmp(val result: LowTemp, val pred: LowCmpPred, val left: LowValue, val right: LowValue) : LowInst
 data class LowCast(val result: LowTemp, val value: LowValue, val to: LowType, val kind: LowCastKind) : LowInst
 data class LowSelect(

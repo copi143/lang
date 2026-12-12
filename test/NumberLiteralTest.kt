@@ -3,6 +3,7 @@ package lumos
 import lumos.entry.Compiler
 import lumos.parse.LumosLexer
 import lumos.shared.diag.Category
+import lumos.shared.num.IeeeFormat
 import lumos.shared.num.NumLit
 import lumos.shared.num.NumberLiterals
 import lumos.shared.num.RationalNumber
@@ -81,10 +82,13 @@ class NumberLiteralTest : LumosTest() {
     }
 
     @Test
-    fun floatOverflowReportedInsteadOfInfinity() {
-        val raw = "9".repeat(400) + ".0" // 约 1e400,超出 f64 范围
+    fun floatLiteralRangeIsCheckedAtTargetMaterialization() {
+        val raw = "9".repeat(400) + ".0" // 约 1e400：超出 f64，但在 f128 范围内
         val n = NumberLiterals.parse(raw)
-        assertTrue(n is NumLit.Bad && n.reason.contains("超出 f64"))
+        assertTrue(n is NumLit.Flt)
+        val value = n.value
+        assertTrue(value.materialize(IeeeFormat.F64).isInfinite)
+        assertTrue(value.materialize(IeeeFormat.F128).isFinite)
     }
 
     // ----- 分隔符与最长匹配 -----

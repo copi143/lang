@@ -9,6 +9,7 @@ import lumos.low.FfiSigPlan
 import lumos.low.ffiSigPlanOf
 import lumos.low.ffiViewLowType
 import lumos.shared.target.Arch
+import lumos.shared.num.IeeeFormat
 
 /**
  * Core AST -> Low-level AST 的入口。
@@ -471,7 +472,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         lit is CoreFloatLit -> {
             val t = lowTypeOf(ty)
             check(t is LowType.Float) { "CoreToLow: @section 浮点常量 $name 的低层类型不是 Float: $t" }
-            t to LowConstFloat(lit.value.toDouble(), t)
+            t to LowConstFloat(lit.value.materialize(IeeeFormat.fromWidth(t.width)), t)
         }
         lit is CoreBoolLit -> LowI1 to LowConstInt(if (lit.value) 1L else 0L, LowI1)
         lit is CoreCharLit -> LowI32 to LowConstInt(lit.value.toLong(), LowI32)
@@ -1203,7 +1204,10 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
             is CoreIntLit -> if (lit.value.bitLength() <= 64) LowConstInt(lit.value.toLong(), requireInt(sema))
             else LowConstWide(lit.value, requireInt(sema))
 
-            is CoreFloatLit -> LowConstFloat(lit.value.toDouble(), requireFloat(sema))
+            is CoreFloatLit -> {
+                val t = requireFloat(sema)
+                LowConstFloat(lit.value.materialize(IeeeFormat.fromWidth(t.width)), t)
+            }
             is CoreBoolLit -> LowConstInt(if (lit.value) 1L else 0L, LowI1)
             is CoreCharLit -> LowConstInt(lit.value.toLong(), requireInt(sema))
             else -> error("CoreToLow: 常量版本参数必须是标量字面量,实为 ${lit::class.simpleName}")

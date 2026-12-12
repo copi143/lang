@@ -490,6 +490,7 @@ class LowCheck(private val module: LowModule) {
         is LowAtomicRmw -> inst.result
         is LowGep -> inst.result
         is LowBin -> inst.result
+        is LowFNeg -> inst.result
         is LowCmp -> inst.result
         is LowCast -> inst.result
         is LowSelect -> inst.result
@@ -520,6 +521,7 @@ class LowCheck(private val module: LowModule) {
         is LowStore -> listOfNotNull(inst.ptr, inst.value)
         is LowGep -> listOf(inst.base) + inst.indices
         is LowBin -> listOf(inst.left, inst.right)
+        is LowFNeg -> listOf(inst.value)
         is LowCmp -> listOf(inst.left, inst.right)
         is LowCast -> listOf(inst.value)
         is LowSelect -> listOf(inst.cond, inst.thenValue, inst.elseValue)
@@ -645,6 +647,13 @@ class LowCheck(private val module: LowModule) {
                 check(isNumeric(typeOf(inst.left))) { "LowCheck: $where 的二元运算操作数不是数值" }
                 check(compatible(typeOf(inst.left), inst.result.type)) {
                     "LowCheck: $where 的二元运算结果类型与操作数不一致"
+                }
+            }
+
+            is LowFNeg -> {
+                check(typeOf(inst.value) is LowType.Float) { "LowCheck: $where 的 fneg 操作数必须是浮点" }
+                check(compatible(typeOf(inst.value), inst.result.type)) {
+                    "LowCheck: $where 的 fneg 结果类型与操作数不一致"
                 }
             }
 

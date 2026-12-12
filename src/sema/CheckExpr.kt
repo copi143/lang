@@ -6,6 +6,8 @@ import lumos.standard.ast.*
 import lumos.shared.diag.Category
 import lumos.shared.diag.Diag
 import lumos.shared.diag.Span
+import lumos.shared.num.FloatLiteral
+import lumos.shared.num.IeeeFormat
 import java.math.BigInteger
 
 /**
@@ -2497,8 +2499,9 @@ internal fun Check.intLitType(lit: IntLit, expected: SemaType? = null): SemaType
     return bits
 }
 
-/** 无后缀浮点字面量在期望位置自适应(f32/f64);无期望时默认 f64。 */
+/** 无后缀浮点字面量在期望位置自适应；上下溢在全部类型适配结束后统一检查。 */
 internal fun Check.floatLitType(lit: FloatLit, expected: SemaType? = null): SemaType {
+    pendingFloatLiterals[lit] = currentFileKey
     if (lit.tag == null) {
         val exp = expected as? SemaType.Bits
         if (exp != null && exp.arith == NumArith.Float) return exp
@@ -2518,6 +2521,33 @@ internal fun Check.floatLitType(lit: FloatLit, expected: SemaType? = null): Sema
             SemaType.Error
         }
     }
+}
+
+/** 以最终协同类型验证字面量；不能在对侧类型尚未确定时先按默认 f64 报错。 */
+internal fun Check.validateFloatLiterals() {
+    for (lit in pendingFloatLiterals.keys) {
+        val bits = lit.type as? SemaType.Bits ?: continue
+        if (bits.arith != NumArith.Float) continue
+        val value = lit.value.materialize(IeeeFormat.fromWidth(bits.width))
+        val fileName = pendingFloatLiterals[lit]
+        if (lit.value is FloatLiteral.Finite) {
+            val source = lit.value.value
+            when {
+                value.isInfinite -> diagnostics.error(
+                    Category.Type, lit.span,
+                    "浮点字面量超出 f${bits.width} 表示范围：$source",
+                    fileName = fileName,
+                )
+
+                !source.isZero && value.isZero -> diagnostics.error(
+                    Category.Type, lit.span,
+                    "浮点字面量低于 f${bits.width} 最小可表示值：$source",
+                    fileName = fileName,
+                )
+            }
+        }
+    }
+    pendingFloatLiterals.clear()
 }
 
 /**

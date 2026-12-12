@@ -12,9 +12,10 @@ package lumos.shared.num
  *   分隔符   = 夹在位之间的 _(纯分组，解析时剥除)
  *
  * 职责边界:
- * - 后缀定界(')、分隔符校验、进制字符集、数值转换与溢出检查在此收口,
+ * - 后缀定界(')、分隔符校验、进制字符集与精确数值解析在此收口,
  *   错误返回 [NumLit.Bad],由调用方走 UnsupportedExpr 等既有通道点名报告
  *   (词法层永不撕裂,123'i32'a / 1_ / 1__0 / H'FF 都是一个 token 进来);
+ * - 浮点上下溢由 Check 在目标类型最终确定后检查，解析层不按 f64 预先截断;
  * - 大写进制前缀整词识别并算出正常值，但按语言约定报错并建议小写写法;
  * - 后缀到 SemaType 的映射不属于解析职责，仍由 Check 的
  *   intLitType / floatLitType 负责(未知后缀原样透传,Check 点名)。
@@ -58,10 +59,12 @@ object NumberLiterals {
                     else -> return bad(raw, "f' 形态要求 8 位(f32)或 16 位(f64)十六进制位,得到 ${digits.length} 位")
                 }
                 // 位模式按无符号解释(0xC000… 的高位符号位是数据,不是符号)。
-                val bits = digits.toULongOrNull(16)?.toLong() ?: return bad(raw, "位模式超出表示范围")
-                val rational = if (width == 32) RationalNumber.fromFloat(Float.fromBits(bits.toInt())) else RationalNumber.fromDouble(Double.fromBits(bits))
-                if (prefix == 'F') return bad(raw, "前缀请用小写 f'(已识别为 ${rational.toDouble()})")
-                return NumLit.Flt(rational, if (width == 32) "f32" else "f64")
+                val format = if (width == 32) IeeeFormat.F32 else IeeeFormat.F64
+                // 位模式按无符号解释，直接保存 NaN/Inf/signed zero，不经过有理数值域。
+                val bits = BigInteger(digits, 16)
+                val value = IeeeValue.fromBits(format, bits)
+                if (prefix == 'F') return bad(raw, "前缀请用小写 f'(已识别为位模式 0x${bits.toString(16)})")
+                return NumLit.Flt(FloatLiteral.Raw(value), if (width == 32) "f32" else "f64")
             }
 
             val (base, label) = when (prefix.lowercaseChar()) {
@@ -90,12 +93,10 @@ object NumberLiterals {
 
                 val scale = BigInteger.valueOf(base.toLong()).pow(fracStr.length)
                 val rational = RationalNumber.of(intValue * scale + fracValue, scale)
-                if (rational.toDouble().isInfinite()) return bad(raw, "浮点数超出 f64 表示范围：$raw")
-
                 if (prefix.isUpperCase()) {
                     return bad(raw, "进制前缀请用小写 ${prefix.lowercaseChar()}'(已识别为 ${rational.toDouble()})")
                 }
-                return NumLit.Flt(rational, tag)
+                return NumLit.Flt(FloatLiteral.Finite(rational), tag)
             }
 
             // 整数进制（原有逻辑）
@@ -155,8 +156,7 @@ object NumberLiterals {
             val intPart = if (intPartStr.isEmpty()) BigInteger.ZERO else BigInteger(intPartStr)
             val rational = RationalNumber.of(intPart * denominator + numerator, denominator)
             if (marker == 'R') return bad(raw, "循环标记请用小写 r：$raw")
-            if (rational.toDouble().isInfinite()) return bad(raw, "浮点数超出 f64 表示范围：$raw")
-            return NumLit.Flt(rational, tag)
+            return NumLit.Flt(FloatLiteral.Finite(rational), tag)
         }
 
         val dot = body.count { it == '.' }
@@ -191,11 +191,10 @@ object NumberLiterals {
             // 值经 e 形态重建后交给 RationalNumber.parse(10 的幂由标准库精确处理)。
             val rebuilt = "${mantissa}e${if (marker == 'n' || marker == 'N') "-" else ""}$expDigits"
             val rational = RationalNumber.parseOrNull(rebuilt) ?: return bad(raw, "浮点数不合法")
-            if (rational.toDouble().isInfinite()) return bad(raw, "浮点数超出 f64 表示范围")
             if (marker == 'P' || marker == 'N') {
                 return bad(raw, "指数请用小写 ${marker.lowercaseChar()}(已识别为 ${rational.toDouble()})")
             }
-            return NumLit.Flt(rational, tag)
+            return NumLit.Flt(FloatLiteral.Finite(rational), tag)
         }
         val floatShape = dot == 1 || (tag != null && tag.first() == 'f')
         val strippedAll = sepBody.replace(".", "")
@@ -210,8 +209,7 @@ object NumberLiterals {
         }
         if (floatShape) {
             val rational = RationalNumber.parseOrNull(sepBody) ?: return bad(raw, "浮点数不合法")
-            if (rational.toDouble().isInfinite()) return bad(raw, "浮点数超出 f64 表示范围")
-            return NumLit.Flt(rational, tag)
+            return NumLit.Flt(FloatLiteral.Finite(rational), tag)
         }
         return NumLit.Int(bigIntOf(strippedAll, 10) ?: return bad(raw, "整数超出 65536 位表示上限"), tag)
     }
@@ -245,7 +243,7 @@ object NumberLiterals {
         null
     }
 
-    /** 整数值按后缀族分派:f 族 → 无点浮点(值转 Double);其余透传,Check 定型。 */
+    /** 整数值按后缀族分派:f 族 → 无点浮点(精确保留数学值);其余透传,Check 定型。 */
     private fun lit(value: BigInteger, tag: String?): NumLit =
-        if (tag != null && tag.first() == 'f') NumLit.Flt(RationalNumber.of(value), tag) else NumLit.Int(value, tag)
+        if (tag != null && tag.first() == 'f') NumLit.Flt(FloatLiteral.Finite(RationalNumber.of(value)), tag) else NumLit.Int(value, tag)
 }

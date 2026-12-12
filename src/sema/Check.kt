@@ -36,6 +36,7 @@ class Check(
 ) {
 
     internal val structs = mutableMapOf<String, StructSymbol>()
+    internal val pendingFloatLiterals = IdentityHashMap<FloatLit, String?>()
 
     /** 深层身份分析的顶层确定结果；递归中间结果不入缓存，见 IdentityAnalysis.kt。 */
     internal val identityAnalysisCache = mutableMapOf<SemaType, IdentityAnalysis>()
@@ -451,6 +452,8 @@ class Check(
         checkDecls(program)
         // 未写入的 var 降级为 Val（必须在全部体检查之后运行，writtenSymbols 已完整）。
         markUnwrittenVarsEffectivelyVal(program)
+        // 浮点字面量可能被二元协同/期望适配重新定型，域诊断只在最终类型确定后进行。
+        validateFloatLiterals()
         // sealed 段封闭性:全程序视图(跨文件),按注解站点(origin)归组。
         checkSealedSections(program)
         // env 依赖推导(传递闭包 fixpoint)与调用点提供方解析:

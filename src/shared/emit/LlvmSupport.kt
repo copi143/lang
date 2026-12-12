@@ -1,5 +1,6 @@
 package lumos.shared.emit
 
+import lumos.shared.num.IeeeValue
 import org.lwjgl.PointerBuffer
 import org.lwjgl.llvm.*
 import org.lwjgl.system.MemoryStack
@@ -421,8 +422,9 @@ class LlvmModule(
             }
             LLVMCore.LLVMConstIntOfArbitraryPrecision(type, words)
         }
-    fun constReal(value: Double): Long = LLVMCore.LLVMConstReal(f64, value)
-    fun constReal(type: Long, value: Double): Long = LLVMCore.LLVMConstReal(type, value)
+    /** 以目标格式的精确位模式构造浮点常量，避免经宿主 Double 丢失 f128/特殊值。 */
+    fun constFloat(type: Long, value: IeeeValue): Long =
+        LLVMCore.LLVMConstBitCast(constIntBig(intType(value.format.width), value.bits), type)
     fun constNull(type: Long): Long = LLVMCore.LLVMConstNull(type)
     fun intType(width: Int): Long = LLVMCore.LLVMIntTypeInContext(context, width)
     fun constTrue(): Long = constInt(i32, 1)
@@ -551,6 +553,7 @@ object LlvmPred {
     const val IntUge = LLVMCore.LLVMIntUGE
     const val Foeq = LLVMCore.LLVMRealOEQ
     const val Fone = LLVMCore.LLVMRealONE
+    const val Fune = LLVMCore.LLVMRealUNE
     const val Folt = LLVMCore.LLVMRealOLT
     const val Fole = LLVMCore.LLVMRealOLE
     const val Fogt = LLVMCore.LLVMRealOGT

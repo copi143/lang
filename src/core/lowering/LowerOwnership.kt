@@ -1,5 +1,7 @@
 package lumos.core.lowering
 
+import lumos.shared.num.IeeeFormat
+import lumos.shared.num.IeeeValue
 /**
  * 所有权与引用计数（FunctionLowering 扩展）：retain / release、绑定接管
  * （takeOwnership）、块级 owned 作用域（releaseFrame / releaseAllOwned）、
@@ -338,7 +340,7 @@ internal fun CoreToLow.FunctionLowering.addressOf(value: LowValue, type: LowType
 /** 零值：嵌套 Result 递归构造 err 零值；struct 在 Low 层是指针，零值为 null。 */
 internal fun CoreToLow.FunctionLowering.zeroValue(type: LowType): LowValue = when (type) {
     is LowType.Int -> LowConstInt(0L, type)
-    is LowType.Float -> LowConstFloat(0.0, type)
+    is LowType.Float -> LowConstFloat(IeeeValue.zero(IeeeFormat.fromWidth(type.width)), type)
     is LowType.Result -> buildResult(type, ok = false, payload = null, payloadSema = null)
     else -> LowConstNull(type)
 }

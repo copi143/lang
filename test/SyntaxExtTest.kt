@@ -96,7 +96,7 @@ class SyntaxExtTest : LumosTest() {
     fun floatBitPatternShapesAreNamed() {
         this run "act main -> i32 { val x = f'3F80 ; return 0 }" compile "f' 形态要求 8 位(f32)或 16 位(f64)"
         this run "act main -> i32 { val x = f'3F800000'f32 ; return 0 }" compile "f' 形态不接受类型后缀"
-        this run "act main -> i32 { val x = F'3F800000 ; return 0 }" compile "前缀请用小写 f'(已识别为 1.0)"
+        this run "act main -> i32 { val x = F'3F800000 ; return 0 }" compile "前缀请用小写 f'(已识别为位模式 0x3f800000)"
     }
 
     @Test

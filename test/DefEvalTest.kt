@@ -515,7 +515,17 @@ class DefEvalTest : LumosTest() {
     }
 
     @Test
-    fun infiniteFloatToIntIsReported() = this run "def f() -> i32 { return (1.0 / 0.0) to i32 }\nact main -> i32 { print(f()) ; return 0 }" compile "def 求值：浮点转整数越界"
+    fun infiniteAndNanFloatToIntSaturate() = this run """
+    def posInf() -> i32 { return (1.0 / 0.0) to i32 }
+    def negInf() -> i32 { return (-1.0 / 0.0) to i32 }
+    def nan() -> i32 { return (0.0 / 0.0) to i32 }
+    act main -> i32 {
+        print(posInf())
+        print(negInf())
+        print(nan())
+        return 0
+    }
+    """ expect "2147483647\n-2147483648\n0\n"
 
     // funType 统一支持 (DEF | FUN | ACT)：def(...) 可作函数值类型，且颜色满足 def ⊆ fun ⊆ act。
     @Test

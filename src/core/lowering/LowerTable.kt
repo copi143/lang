@@ -4,6 +4,7 @@ import lumos.ast.*
 import lumos.ast.core.*
 import lumos.standard.ast.*
 import lumos.ast.low.*
+import lumos.shared.num.IeeeFormat
 
 /**
  * 表 enum 列访问的下降（FunctionLowering 扩展）：列值编译期已知，
@@ -76,7 +77,10 @@ internal fun CoreToLow.FunctionLowering.tableCellValue(
         }
         is BoolLit -> LowConstInt(if (v.value) 1L else 0L, if (sema == SemaType.Bool) LowI1 else LowI32)
         is CharLit -> LowConstInt(v.value.toLong(), LowI32)
-        is FloatLit -> LowConstFloat(v.value.toDouble(), ctx.lowTypeOf(sema) as? LowType.Float ?: LowF64)
+        is FloatLit -> {
+            val t = ctx.lowTypeOf(sema) as? LowType.Float ?: LowF64
+            LowConstFloat(v.value.materialize(IeeeFormat.fromWidth(t.width)), t)
+        }
         is StringLit -> {
             val g = internString(v.value)
             val t = builder.temp(objPtr)

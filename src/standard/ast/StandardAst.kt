@@ -5,7 +5,7 @@ package lumos.standard.ast
 import java.math.BigInteger
 
 import lumos.ast.*
-import lumos.shared.num.RationalNumber
+import lumos.shared.num.FloatLiteral
 import lumos.shared.diag.Span
 
 sealed interface StandardNode : Node
@@ -241,7 +241,7 @@ data class IntLit(
     override val span: Span,
 ) : StandardExpr()
 
-data class FloatLit(val value: RationalNumber, val tag: String? = null, override val span: Span) : StandardExpr()
+data class FloatLit(val value: FloatLiteral, val tag: String? = null, override val span: Span) : StandardExpr()
 
 data class StringLit(val value: String, override val span: Span) : StandardExpr()
 
