@@ -2,8 +2,8 @@ package lumos.sema
 
 import lumos.ast.*
 import lumos.standard.ast.*
+import java.math.BigInteger
 import java.util.IdentityHashMap
-import kotlin.math.abs
 
 /**
  * 路径敏感的值域细化、var 自动 val 化、以及 variant 的全链路可能性集合追踪。
@@ -199,8 +199,7 @@ internal fun Check.domainForType(d: Domain?, ty: SemaType): Domain? {
     if (ty is SemaType.PseudoInt) {
         return when (d) {
             is Domain.Empty -> d
-            is Domain.Ints -> d.ranges?.takeIf { rs -> rs.all { it.lo >= I32_LO && it.hi <= I32_HI } }
-                ?.let { Domain.Ints(it) }
+            is Domain.Ints -> d.ranges?.let { Domain.Ints(it) }
             else -> null
         }
     }
@@ -452,6 +451,14 @@ private fun Check.recordResultPayloadDomains(expr: StandardExpr, ty: SemaType) {
     }
     val p: PayloadDomains? = when (expr) {
         is WrapExpr -> exprPayloads[expr.inner]
+        is CastExpr -> if (expr.op == CastOp.AsQ && isIntBits(ty.ok)) {
+            val innerTy = expr.inner.type
+            val innerDom = exprDomains[expr.inner]
+                ?: if (isIntBits(innerTy) || innerTy == SemaType.Char) fullDomain(innerTy) else null
+            val okDom = domainForType(innerDom ?: fullDomain(ty.ok), ty.ok)
+            val errDom = fullDomain(ty.err).takeIf { it is Domain.Ctor }
+            PayloadDomains(okDom, errDom)
+        } else null
         is ResultExpr -> when (expr.variant) {
             "ok" -> PayloadDomains(expr.args.singleOrNull()?.let { domainForType(exprDomains[it], ty.ok) }, Domain.Empty)
             "err" -> PayloadDomains(Domain.Empty, expr.args.singleOrNull()?.let { domainForType(exprDomains[it], ty.err) })
@@ -498,7 +505,7 @@ private fun isRunCall(expr: StandardExpr): Boolean {
 
 private fun Check.computeExprDomain(e: StandardExpr, ty: SemaType): Domain? {
     fun single(name: String) = Domain.Ctor(setOf(name))
-    fun point(v: Long) = Domain.Ints(listOf(Iv(v, v + 1)))
+    fun point(v: BigInteger) = Domain.Ints(listOf(Iv(v, v + BigInteger.ONE)))
     fun unitMember(s: Symbol?): Domain? =
         if (s is VariantSymbol && ty is SemaType.Variant && s.variantTypeName == ty.name && s.payload == null) {
             single(s.name)
@@ -511,28 +518,35 @@ private fun Check.computeExprDomain(e: StandardExpr, ty: SemaType): Domain? {
     return when (e) {
         is GroupExpr -> exprDomains[e.inner]
         is WrapExpr -> exprDomains[e.inner]
-        is IntLit ->
-            if ((ty == SemaType.I32 || ty is SemaType.PseudoInt) && e.value.bitLength() <= 31) point(e.value.toLong()) else null
-        is CharLit -> if (ty == SemaType.Char) point(e.value.toLong()) else null
+        is IntLit -> when {
+            ty is SemaType.PseudoInt -> point(e.value)
+            isIntBits(ty) && fitsBigIntInBits(e.value, ty as SemaType.Bits) -> point(e.value)
+            else -> null
+        }
+        is CharLit -> if (ty == SemaType.Char) point(BigInteger.valueOf(e.value.toLong())) else null
         is BoolLit -> if (ty == SemaType.Bool) single(if (e.value) "true" else "false") else null
         is ResultExpr ->
             if (ty is SemaType.Or && (e.variant == "ok" || e.variant == "err")) single(e.variant) else null
         is UnaryMinus -> {
-            if (ty != SemaType.I32 && ty !is SemaType.PseudoInt) return null
-            // 特判 -2147483648：内侧字面量 2147483648 超出 i32 上界但取负后恰是 I32_LO。
+            if (!isIntBits(ty) && ty !is SemaType.PseudoInt) return null
             val lit = unwrapGroup(e.inner) as? IntLit
             if (lit != null) {
                 val neg = lit.value.negate()
-                return if (neg.bitLength() <= 31) point(neg.toLong()) else null
+                return when {
+                    ty is SemaType.PseudoInt -> point(neg)
+                    isIntBits(ty) && fitsBigIntInBits(neg, ty as SemaType.Bits) -> point(neg)
+                    else -> null
+                }
             }
             val inner = exprDomains[e.inner] as? Domain.Ints ?: return null
-            negateInts(inner)
+            negateInts(inner, ty)
         }
         is BitNotExpr -> {
-            if (ty != SemaType.I32) return null
+            if (!isIntBits(ty)) return null
             val inner = exprDomains[e.inner] as? Domain.Ints ?: return null
-            bitNotInts(inner)
+            bitNotInts(inner, ty as SemaType.Bits)
         }
+        is CastExpr -> computeCastDomain(e, ty)
         is NotExpr -> {
             if (ty != SemaType.Bool) return null
             val inner = exprDomains[e.inner] as? Domain.Ctor ?: return null
@@ -540,7 +554,7 @@ private fun Check.computeExprDomain(e: StandardExpr, ty: SemaType): Domain? {
             Domain.Ctor(names.mapNotNullTo(LinkedHashSet()) { if (it == "true") "false" else if (it == "false") "true" else null })
         }
         is BinaryExpr -> {
-            if (ty == SemaType.I32 || ty is SemaType.PseudoInt) {
+            if (isIntBits(ty) || ty is SemaType.PseudoInt) {
                 computeBinaryIntExprDomain(e, ty)
             } else null
         }
@@ -574,7 +588,7 @@ private fun Check.computeExprDomain(e: StandardExpr, ty: SemaType): Domain? {
             when {
                 (e.resultCtor == "ok" || e.resultCtor == "err") && ty is SemaType.Or -> single(e.resultCtor!!)
                 calleeSym is VariantSymbol -> anyMember(calleeSym)
-                calleeSym is BuiltinSymbol && ty == SemaType.I32 -> builtinIntDomain(calleeSym.name, e.args)
+                calleeSym is BuiltinSymbol && isIntBits(ty) -> builtinIntDomain(calleeSym.name, e.args, ty as SemaType.Bits)
                 calleeSym is FunSymbol -> {
                     val summary = (calleeSym.decl as? FunDecl)?.let { funReturnSummaries[it] }
                     when {
@@ -594,25 +608,47 @@ private fun Check.computeExprDomain(e: StandardExpr, ty: SemaType): Domain? {
     }
 }
 
+/** 整数类型转换（as / to）的值域传播：as 保值直接透传；to 仅在源区间完全落入目标值域内时透传，否则退回目标全集。 */
+private fun Check.computeCastDomain(e: CastExpr, ty: SemaType): Domain? {
+    if (!isIntBits(ty)) return null
+    val srcTy = e.inner.type
+    if (!isIntBits(srcTy) && srcTy != SemaType.Char) return null
+    val srcDom = (exprDomains[e.inner] ?: fullDomain(srcTy)) as? Domain.Ints ?: return null
+    val srcRanges = srcDom.ranges ?: return null
+    val (dstLo, dstHi) = intBoundsOf(ty) ?: return null
+    return when (e.op) {
+        CastOp.As -> srcDom
+        CastOp.To -> if (srcRanges.all { it.lo >= dstLo && it.hi <= dstHi }) srcDom else null
+        else -> null
+    }
+}
+
 /** 常量初值 AST 的静态值域兜底（供未走 expr() 的内建常量字面量或尚未求值完的常量互引使用）。 */
 internal fun Check.constDomain(e: StandardExpr, ty: SemaType, depth: Int): Domain? {
     if (depth > MAX_DOMAIN_DEPTH || kindOf(ty) == null) return null
     exprDomains[e]?.let { return domainForType(it, ty) }
     fun single(name: String) = Domain.Ctor(setOf(name))
-    fun point(v: Long) = Domain.Ints(listOf(Iv(v, v + 1)))
+    fun point(v: BigInteger) = Domain.Ints(listOf(Iv(v, v + BigInteger.ONE)))
     return when (e) {
         is GroupExpr -> constDomain(e.inner, ty, depth + 1)
-        is IntLit ->
-            if ((ty == SemaType.I32 || ty is SemaType.PseudoInt) && e.value.bitLength() <= 31) point(e.value.toLong()) else null
-        is CharLit -> if (ty == SemaType.Char) point(e.value.toLong()) else null
+        is IntLit -> when {
+            ty is SemaType.PseudoInt -> point(e.value)
+            isIntBits(ty) && fitsBigIntInBits(e.value, ty as SemaType.Bits) -> point(e.value)
+            else -> null
+        }
+        is CharLit -> if (ty == SemaType.Char) point(BigInteger.valueOf(e.value.toLong())) else null
         is BoolLit -> if (ty == SemaType.Bool) single(if (e.value) "true" else "false") else null
         is UnaryMinus -> {
             val lit = unwrapGroup(e.inner) as? IntLit
-            if (lit != null && (ty == SemaType.I32 || ty is SemaType.PseudoInt)) {
+            if (lit != null && (isIntBits(ty) || ty is SemaType.PseudoInt)) {
                 val neg = lit.value.negate()
-                if (neg.bitLength() <= 31) point(neg.toLong()) else null
+                when {
+                    ty is SemaType.PseudoInt -> point(neg)
+                    isIntBits(ty) && fitsBigIntInBits(neg, ty as SemaType.Bits) -> point(neg)
+                    else -> null
+                }
             } else {
-                (constDomain(e.inner, ty, depth + 1) as? Domain.Ints)?.let(::negateInts)
+                (constDomain(e.inner, ty, depth + 1) as? Domain.Ints)?.let { negateInts(it, ty) }
             }
         }
         is NameExpr -> when (val s = e.symbol) {
@@ -635,43 +671,59 @@ internal fun Check.constDomain(e: StandardExpr, ty: SemaType, depth: Int): Domai
     }
 }
 
-// ---------------------------------------------------------------- 整数区间算术
+// ---------------------------------------------------------------- 整数区间算术（任意宽度有符号 / 无符号）
 
 private fun Check.computeBinaryIntExprDomain(e: BinaryExpr, ty: SemaType): Domain.Ints? {
     val lRaw = exprDomains[e.left] as? Domain.Ints
     val rRaw = exprDomains[e.right] as? Domain.Ints
-    // 取模与按位与在另一侧未知（全 i32）时依然能推出有界区间（如 x % 2 -> -1..2、x & 3 -> 0..4）。
-    val fullI32 = Domain.Ints(listOf(Iv(I32_LO, I32_HI)))
-    val a = lRaw ?: if ((e.op == BinOp.Mod || e.op == BinOp.BitAnd) && e.left.type == SemaType.I32) fullI32 else return null
-    val b = rRaw ?: if ((e.op == BinOp.Mod || e.op == BinOp.BitAnd) && e.right.type == SemaType.I32) fullI32 else return null
+    // 取模、按位与、右移在左操作数（或按位与任一侧）未知时依然能利用源类型的完整值域推出有界区间
+    // （如 u8 % 3 -> 0..3、i8 >> 6 -> -2..2、u64 & 3 -> 0..4）。
+    val fullLeft = if (isIntBits(e.left.type)) fullDomain(e.left.type) as? Domain.Ints else null
+    val fullRight = if (isIntBits(e.right.type)) fullDomain(e.right.type) as? Domain.Ints else null
+    val a = lRaw ?: if (e.op == BinOp.Mod || e.op == BinOp.BitAnd || e.op == BinOp.Shr) fullLeft ?: return null else return null
+    val b = rRaw ?: if (e.op == BinOp.Mod || e.op == BinOp.BitAnd) fullRight ?: return null else return null
     return binaryIntDomain(e.op, a, b, ty)
 }
 
-private fun negateInts(d: Domain.Ints): Domain.Ints? {
+private fun negateInts(d: Domain.Ints, ty: SemaType): Domain.Ints? {
     val rs = d.ranges ?: return null
     if (rs.isEmpty()) return Domain.Ints(emptyList())
+    val bounds = intBoundsOf(ty)
     val out = ArrayList<Iv>(rs.size)
     for (iv in rs) {
-        val lo = 1L - iv.hi
-        val hi = 1L - iv.lo
-        if (lo < I32_LO || hi > I32_HI) return null
+        val lo = BigInteger.ONE - iv.hi
+        val hi = BigInteger.ONE - iv.lo
+        if (bounds != null && (lo < bounds.first || hi > bounds.second)) return null
         out += Iv(lo, hi)
     }
     return Domain.Ints(mergeRanges(out))
 }
 
-private fun bitNotInts(d: Domain.Ints): Domain.Ints? {
+private fun bitNotInts(d: Domain.Ints, bits: SemaType.Bits): Domain.Ints? {
     val rs = d.ranges ?: return null
     if (rs.isEmpty()) return Domain.Ints(emptyList())
-    if (rs.size == 1 && rs[0].hi - rs[0].lo == 1L) {
-        val v = rs[0].lo.toInt().inv().toLong()
-        return Domain.Ints(listOf(Iv(v, v + 1L)))
+    val out = ArrayList<Iv>(rs.size)
+    if (bits.arith == NumArith.Signed) {
+        // 有符号补码 ~x = -x - 1：严格单调递减且绝不溢出 [-2^(w-1), 2^(w-1))。
+        for (iv in rs) {
+            val a1 = iv.lo
+            val a2 = iv.hi - BigInteger.ONE
+            out += Iv(a2.negate() - BigInteger.ONE, a1.negate())
+        }
+    } else {
+        // 无符号 ~x = (2^w - 1) - x：严格单调递减且绝不溢出 [0, 2^w)。
+        val maxVal = BigInteger.ONE.shiftLeft(bits.width) - BigInteger.ONE
+        for (iv in rs) {
+            val a1 = iv.lo
+            val a2 = iv.hi - BigInteger.ONE
+            out += Iv(maxVal - a2, maxVal - a1 + BigInteger.ONE)
+        }
     }
-    return null
+    return Domain.Ints(mergeRanges(out))
 }
 
-private fun singletonOf(rs: List<Iv>): Long? =
-    if (rs.size == 1 && rs[0].hi - rs[0].lo == 1L) rs[0].lo else null
+private fun singletonOf(rs: List<Iv>): BigInteger? =
+    if (rs.size == 1 && rs[0].hi - rs[0].lo == BigInteger.ONE) rs[0].lo else null
 
 private fun bbox(rs: List<Iv>): List<Iv> =
     if (rs.size <= 1) rs else listOf(Iv(rs.first().lo, rs.last().hi))
@@ -681,53 +733,75 @@ private fun binaryIntDomain(op: BinOp, a: Domain.Ints, b: Domain.Ints, ty: SemaT
     val rb0 = b.ranges ?: return null
     if (ra0.isEmpty() || rb0.isEmpty()) return Domain.Ints(emptyList())
 
+    val bounds = intBoundsOf(ty) // null = 伪类型（无界任意精度）
+    val bits = ty as? SemaType.Bits
     val sa = singletonOf(ra0)
     val sb = singletonOf(rb0)
+    val zero = BigInteger.ZERO
+    val one = BigInteger.ONE
+    val negOne = BigInteger.ONE.negate()
 
     when (op) {
         BinOp.BitAnd -> {
             if (sa != null && sb != null) {
-                if (ty == SemaType.I32 || (sa >= 0L && sb >= 0L)) {
-                    val v = (sa.toInt() and sb.toInt()).toLong()
-                    return Domain.Ints(listOf(Iv(v, v + 1L)))
+                if (bits != null || (sa >= zero && sb >= zero)) {
+                    val v = sa.and(sb)
+                    if (bounds == null || (v >= bounds.first && v < bounds.second)) {
+                        return Domain.Ints(listOf(Iv(v, v + one)))
+                    }
                 }
                 return null
             }
-            val aNonNeg = ra0.first().lo >= 0L
-            val bNonNeg = rb0.first().lo >= 0L
+            val aNonNeg = ra0.first().lo >= zero
+            val bNonNeg = rb0.first().lo >= zero
             val maxBound = when {
-                aNonNeg && bNonNeg -> minOf(ra0.last().hi - 1L, rb0.last().hi - 1L)
-                aNonNeg -> ra0.last().hi - 1L
-                bNonNeg -> rb0.last().hi - 1L
+                aNonNeg && bNonNeg -> (ra0.last().hi - one).min(rb0.last().hi - one)
+                aNonNeg -> ra0.last().hi - one
+                bNonNeg -> rb0.last().hi - one
                 else -> return null
             }
-            return Domain.Ints(listOf(Iv(0L, maxBound + 1L)))
+            return Domain.Ints(listOf(Iv(zero, maxBound + one)))
         }
         BinOp.BitOr -> {
-            if (sa != null && sb != null && (ty == SemaType.I32 || (sa >= 0L && sb >= 0L))) {
-                val v = (sa.toInt() or sb.toInt()).toLong()
-                return Domain.Ints(listOf(Iv(v, v + 1L)))
+            if (sa != null && sb != null && (bits != null || (sa >= zero && sb >= zero))) {
+                val v = sa.or(sb)
+                if (bounds == null || (v >= bounds.first && v < bounds.second)) {
+                    return Domain.Ints(listOf(Iv(v, v + one)))
+                }
             }
             return null
         }
         BinOp.BitXor -> {
-            if (sa != null && sb != null && (ty == SemaType.I32 || (sa >= 0L && sb >= 0L))) {
-                val v = (sa.toInt() xor sb.toInt()).toLong()
-                return Domain.Ints(listOf(Iv(v, v + 1L)))
+            if (sa != null && sb != null && (bits != null || (sa >= zero && sb >= zero))) {
+                val v = sa.xor(sb)
+                if (bounds == null || (v >= bounds.first && v < bounds.second)) {
+                    return Domain.Ints(listOf(Iv(v, v + one)))
+                }
             }
             return null
         }
         BinOp.Shl -> {
-            if (sa != null && sb != null && sb in 0L..31L) {
-                val shifted = sa shl sb.toInt()
-                if (shifted in I32_LO until I32_HI) return Domain.Ints(listOf(Iv(shifted, shifted + 1L)))
+            val maxShift = bits?.width ?: 256
+            if (sa != null && sb != null && sb >= zero && sb < BigInteger.valueOf(maxShift.toLong())) {
+                val shifted = sa.shiftLeft(sb.toInt())
+                if (bounds == null || (shifted >= bounds.first && shifted < bounds.second)) {
+                    return Domain.Ints(listOf(Iv(shifted, shifted + one)))
+                }
             }
             return null
         }
         BinOp.Shr -> {
-            if (sa != null && sb != null && sb in 0L..31L && (ty == SemaType.I32 || sa >= 0L)) {
-                val shifted = (sa.toInt() shr sb.toInt()).toLong()
-                return Domain.Ints(listOf(Iv(shifted, shifted + 1L)))
+            val maxShift = bits?.width ?: 256
+            if (sb != null && sb >= zero && sb < BigInteger.valueOf(maxShift.toLong()) && (bits != null || ra0.first().lo >= zero)) {
+                // 算术右移（有符号）与逻辑右移（无符号，a >= 0）均对区间单调非减，且与 BigInteger.shiftRight 一致。
+                val shift = sb.toInt()
+                val out = ArrayList<Iv>(ra0.size)
+                for (iv in ra0) {
+                    val a1 = iv.lo
+                    val a2 = iv.hi - one
+                    out += Iv(a1.shiftRight(shift), a2.shiftRight(shift) + one)
+                }
+                return Domain.Ints(mergeRanges(out))
             }
             return null
         }
@@ -740,21 +814,21 @@ private fun binaryIntDomain(op: BinOp, a: Domain.Ints, b: Domain.Ints, ty: SemaT
 
     for (x in ra) {
         val a1 = x.lo
-        val a2 = x.hi - 1L
+        val a2 = x.hi - one
         for (y in rb) {
             val b1 = y.lo
-            val b2 = y.hi - 1L
+            val b2 = y.hi - one
             when (op) {
                 BinOp.Add -> {
                     val lo = a1 + b1
-                    val hi = a2 + b2 + 1L
-                    if (lo < I32_LO || hi > I32_HI) return null
+                    val hi = a2 + b2 + one
+                    if (bounds != null && (lo < bounds.first || hi > bounds.second)) return null
                     out += Iv(lo, hi)
                 }
                 BinOp.Sub -> {
                     val lo = a1 - b2
-                    val hi = a2 - b1 + 1L
-                    if (lo < I32_LO || hi > I32_HI) return null
+                    val hi = a2 - b1 + one
+                    if (bounds != null && (lo < bounds.first || hi > bounds.second)) return null
                     out += Iv(lo, hi)
                 }
                 BinOp.Mul -> {
@@ -762,34 +836,35 @@ private fun binaryIntDomain(op: BinOp, a: Domain.Ints, b: Domain.Ints, ty: SemaT
                     val p2 = a1 * b2
                     val p3 = a2 * b1
                     val p4 = a2 * b2
-                    val minP = minOf(p1, p2, p3, p4)
-                    val maxP = maxOf(p1, p2, p3, p4)
-                    if (minP < I32_LO || maxP >= I32_HI) return null
-                    out += Iv(minP, maxP + 1L)
+                    val minP = p1.min(p2).min(p3).min(p4)
+                    val maxP = p1.max(p2).max(p3).max(p4)
+                    if (bounds != null && (minP < bounds.first || maxP >= bounds.second)) return null
+                    out += Iv(minP, maxP + one)
                 }
                 BinOp.Div -> {
-                    if (b1 <= 0L && b2 >= 0L) return null
-                    if (a1 == I32_LO && b1 <= -1L && b2 >= -1L) return null
-                    val q1 = a1 / b1
-                    val q2 = a1 / b2
-                    val q3 = a2 / b1
-                    val q4 = a2 / b2
-                    val minQ = minOf(q1, q2, q3, q4)
-                    val maxQ = maxOf(q1, q2, q3, q4)
-                    if (minQ < I32_LO || maxQ >= I32_HI) return null
-                    out += Iv(minQ, maxQ + 1L)
+                    if (b1 <= zero && b2 >= zero) return null
+                    if (bits != null && bits.arith == NumArith.Signed && a1 == bounds!!.first && b1 <= negOne && b2 >= negOne) return null
+                    val q1 = a1.divide(b1)
+                    val q2 = a1.divide(b2)
+                    val q3 = a2.divide(b1)
+                    val q4 = a2.divide(b2)
+                    val minQ = q1.min(q2).min(q3).min(q4)
+                    val maxQ = q1.max(q2).max(q3).max(q4)
+                    if (bounds != null && (minQ < bounds.first || maxQ >= bounds.second)) return null
+                    out += Iv(minQ, maxQ + one)
                 }
                 BinOp.Mod -> {
-                    if (b1 <= 0L && b2 >= 0L) return null
-                    if (a1 == I32_LO && b1 <= -1L && b2 >= -1L) return null
+                    if (b1 <= zero && b2 >= zero) return null
+                    if (bits != null && bits.arith == NumArith.Signed && a1 == bounds!!.first && b1 <= negOne && b2 >= negOne) return null
                     if (a1 == a2 && b1 == b2) {
-                        val r = a1 % b1
-                        out += Iv(r, r + 1L)
+                        val r = a1.remainder(b1)
+                        out += Iv(r, r + one)
                     } else {
-                        val m = maxOf(abs(b1), abs(b2))
-                        val lo = if (a1 >= 0L) 0L else maxOf(-(m - 1L), a1)
-                        val hi = (if (a2 <= 0L) 0L else minOf(m - 1L, a2)) + 1L
-                        if (lo < I32_LO || hi > I32_HI || lo >= hi) return null
+                        val m = b1.abs().max(b2.abs())
+                        val lo = if (a1 >= zero) zero else (m - one).negate().max(a1)
+                        val hi = (if (a2 <= zero) zero else (m - one).min(a2)) + one
+                        if (bounds != null && (lo < bounds.first || hi > bounds.second)) return null
+                        if (lo >= hi) return null
                         out += Iv(lo, hi)
                     }
                 }
@@ -800,20 +875,23 @@ private fun binaryIntDomain(op: BinOp, a: Domain.Ints, b: Domain.Ints, ty: SemaT
     return Domain.Ints(mergeRanges(out))
 }
 
-private fun Check.builtinIntDomain(name: String, args: List<StandardExpr>): Domain.Ints? = when (name) {
-    "len" -> Domain.Ints(listOf(Iv(0L, I32_HI)))
+private fun Check.builtinIntDomain(name: String, args: List<StandardExpr>, ty: SemaType.Bits): Domain.Ints? = when (name) {
+    "len" -> Domain.Ints(listOf(Iv(BigInteger.ZERO, I32_HI)))
     "abs" -> {
         val rs = (args.singleOrNull()?.let { exprDomains[it] } as? Domain.Ints)?.ranges ?: return null
         if (rs.isEmpty()) return Domain.Ints(emptyList())
+        val bounds = intBoundsOf(ty) ?: return null
+        val zero = BigInteger.ZERO
+        val one = BigInteger.ONE
         val out = ArrayList<Iv>(rs.size)
         for (iv in rs) {
             val a1 = iv.lo
-            val a2 = iv.hi - 1L
-            if (a1 == I32_LO) return null
+            val a2 = iv.hi - one
+            if (ty.arith == NumArith.Signed && a1 == bounds.first) return null
             out += when {
-                a1 >= 0L -> Iv(a1, a2 + 1L)
-                a2 <= 0L -> Iv(-a2, -a1 + 1L)
-                else -> Iv(0L, maxOf(-a1, a2) + 1L)
+                a1 >= zero -> Iv(a1, a2 + one)
+                a2 <= zero -> Iv(a2.negate(), a1.negate() + one)
+                else -> Iv(zero, a1.negate().max(a2) + one)
             }
         }
         Domain.Ints(mergeRanges(out))
@@ -823,11 +901,12 @@ private fun Check.builtinIntDomain(name: String, args: List<StandardExpr>): Doma
         val ra = (exprDomains[args[0]] as? Domain.Ints)?.ranges ?: return null
         val rb = (exprDomains[args[1]] as? Domain.Ints)?.ranges ?: return null
         if (ra.isEmpty() || rb.isEmpty()) return Domain.Ints(emptyList())
+        val one = BigInteger.ONE
         val a1 = ra.first().lo
-        val a2 = ra.last().hi - 1L
+        val a2 = ra.last().hi - one
         val b1 = rb.first().lo
-        val b2 = rb.last().hi - 1L
-        val (lo, hi) = if (name == "min") minOf(a1, b1) to (minOf(a2, b2) + 1L) else maxOf(a1, b1) to (maxOf(a2, b2) + 1L)
+        val b2 = rb.last().hi - one
+        val (lo, hi) = if (name == "min") a1.min(b1) to (a2.min(b2) + one) else a1.max(b1) to (a2.max(b2) + one)
         Domain.Ints(listOf(Iv(lo, hi)))
     }
     else -> null
@@ -881,22 +960,29 @@ private fun flipCompare(op: BinOp): BinOp = when (op) {
 private fun compareIntConstraints(
     op: BinOp,
     other: List<Iv>,
-    fullLo: Long,
-    fullHi: Long,
+    fullLo: BigInteger,
+    fullHi: BigInteger,
 ): Pair<Domain.Ints?, Domain.Ints?> {
     if (other.isEmpty()) return null to null
+    val one = BigInteger.ONE
     val oMin = other.first().lo
-    val oMax = other.last().hi - 1L
-    val isSingle = other.size == 1 && other[0].hi - other[0].lo == 1L
-    fun rng(lo: Long, hi: Long) = if (lo < hi) Domain.Ints(listOf(Iv(lo, hi))) else Domain.Ints(emptyList())
-    fun complement() = Domain.Ints(subtractRanges(listOf(Iv(fullLo, fullHi)), other))
+    val oMax = other.last().hi - one
+    val isSingle = other.size == 1 && other[0].hi - other[0].lo == one
+    val fullRange = listOf(Iv(fullLo, fullHi))
+    fun rng(lo: BigInteger, hi: BigInteger): Domain.Ints {
+        val cLo = lo.max(fullLo)
+        val cHi = hi.min(fullHi)
+        return if (cLo < cHi) Domain.Ints(listOf(Iv(cLo, cHi))) else Domain.Ints(emptyList())
+    }
+    fun eqDom() = Domain.Ints(intersectRanges(fullRange, other))
+    fun complement() = Domain.Ints(subtractRanges(fullRange, other))
     return when (op) {
         BinOp.Lt -> rng(fullLo, oMax) to rng(oMin, fullHi)
-        BinOp.Le -> rng(fullLo, oMax + 1L) to rng(oMin + 1L, fullHi)
-        BinOp.Gt -> rng(oMin + 1L, fullHi) to rng(fullLo, oMax + 1L)
+        BinOp.Le -> rng(fullLo, oMax + one) to rng(oMin + one, fullHi)
+        BinOp.Gt -> rng(oMin + one, fullHi) to rng(fullLo, oMax + one)
         BinOp.Ge -> rng(oMin, fullHi) to rng(fullLo, oMax)
-        BinOp.Eq -> Domain.Ints(other) to (if (isSingle) complement() else null)
-        BinOp.Ne -> (if (isSingle) complement() else null) to Domain.Ints(other)
+        BinOp.Eq -> eqDom() to (if (isSingle) complement() else null)
+        BinOp.Ne -> (if (isSingle) complement() else null) to eqDom()
         else -> null to null
     }
 }
@@ -911,8 +997,11 @@ private fun Check.canSubtractCtor(ty: SemaType, names: Set<String>): Boolean {
 }
 
 /**
- * 比较表达式（== / != / < / <= / > / >=）的条件细化（支持裸变量与非身份 struct/元组字段）。
- * 混合宽度比较不细化；左侧根符号在右操作数求值期间被改写时放弃左侧细化。
+ * 比较表达式（== / != / < / <= / > / >=）的条件细化（支持任意整数宽度、char、bool、变体与非身份字段）。
+ *
+ * 跨宽度整数比较（如 `x: u8 < 5`、其中 `5` 物化为 `i32`）按 [promoteCompare] 的实际提升类型校验保值性：
+ * 仅当两侧已知值域全部落在提升类型值域内（无符号位重解释）时细化；同宽异号（如 `i32 < u32`）或
+ * 负数与无符号比较（`u64 < -1`）保守放弃。
  */
 internal fun Check.recordCompareCond(
     expr: BinaryExpr,
@@ -922,7 +1011,10 @@ internal fun Check.recordCompareCond(
     leftVerBeforeRight: Int,
 ) {
     condStates.remove(expr)
-    if (lTy != rTy || kindOf(lTy) == null || lTy is SemaType.PseudoInt) return
+    if (kindOf(lTy) == null || kindOf(rTy) == null || lTy is SemaType.PseudoInt || rTy is SemaType.PseudoInt) return
+    val bothIntLike = (isIntBits(lTy) || lTy == SemaType.Char) && (isIntBits(rTy) || rTy == SemaType.Char)
+    if (!bothIntLike && lTy != rTy) return
+
     val leftValid = leftTarget != null &&
         leftTarget.rootSym !in pinned &&
         aliasKey(leftTarget.rootSym) !in pinned &&
@@ -940,21 +1032,22 @@ internal fun Check.recordCompareCond(
         if (same) return
     }
 
-    val full = fullDomain(lTy)
-    val lDom = domainForType(exprDomains[expr.left], lTy) ?: full
-    val rDom = domainForType(exprDomains[expr.right], rTy) ?: full
+    val lFull = fullDomain(lTy)
+    val rFull = fullDomain(rTy)
+    val lDom = domainForType(exprDomains[expr.left], lTy) ?: lFull
+    val rDom = domainForType(exprDomains[expr.right], rTy) ?: rFull
 
     val base = snapshotDomains()
     val t = copyFlowState(base)
     val f = copyFlowState(base)
     var changed = false
 
-    fun applyTarget(target: RefineTarget, pair: Pair<Domain?, Domain?>) {
+    fun applyTarget(target: RefineTarget, targetTy: SemaType, pair: Pair<Domain?, Domain?>) {
         fun one(state: FlowState, d: Domain?) {
             if (d == null) return
             val ok = when (target) {
-                is RefineTarget.Var -> refineInPlace(state, target.sym, lTy, d)
-                is RefineTarget.Field -> refineFieldInPlace(state, target.sym, target.field, lTy, d)
+                is RefineTarget.Var -> refineInPlace(state, target.sym, targetTy, d)
+                is RefineTarget.Field -> refineFieldInPlace(state, target.sym, target.field, targetTy, d)
             }
             if (ok) changed = true
         }
@@ -962,23 +1055,31 @@ internal fun Check.recordCompareCond(
         one(f, pair.second)
     }
 
-    if ((lTy == SemaType.I32 || lTy == SemaType.Char) && lDom is Domain.Ints && rDom is Domain.Ints) {
-        val fullLo = if (lTy == SemaType.I32) I32_LO else 0L
-        val fullHi = if (lTy == SemaType.I32) I32_HI else CHAR_HI
+    if (bothIntLike && lDom is Domain.Ints && rDom is Domain.Ints) {
+        val lRanges = lDom.ranges ?: return
+        val rRanges = rDom.ranges ?: return
+        if (lTy != rTy) {
+            val promo = promoteCompare(lTy, rTy) ?: return
+            val (pLo, pHi) = intBoundsOf(promo) ?: return
+            // 仅当两侧当前区间全部落在提升类型值域内（扩展完全保值，不发生符号位重解释）才细化。
+            if (lRanges.any { it.lo < pLo || it.hi > pHi } || rRanges.any { it.lo < pLo || it.hi > pHi }) return
+        }
+        val (lLo, lHi) = intBoundsOf(lTy) ?: return
+        val (rLo, rHi) = intBoundsOf(rTy) ?: return
         if (leftValid) {
-            applyTarget(leftTarget, compareIntConstraints(expr.op, rDom.ranges!!, fullLo, fullHi))
+            applyTarget(leftTarget, lTy, compareIntConstraints(expr.op, rRanges, lLo, lHi))
         }
         if (rightTarget != null) {
-            applyTarget(rightTarget, compareIntConstraints(flipCompare(expr.op), lDom.ranges!!, fullLo, fullHi))
+            applyTarget(rightTarget, rTy, compareIntConstraints(flipCompare(expr.op), lRanges, rLo, rHi))
         }
-    } else if (lDom is Domain.Ctor && rDom is Domain.Ctor && (expr.op == BinOp.Eq || expr.op == BinOp.Ne)) {
+    } else if (lTy == rTy && lDom is Domain.Ctor && rDom is Domain.Ctor && (expr.op == BinOp.Eq || expr.op == BinOp.Ne)) {
         fun ctorPair(other: Domain.Ctor): Pair<Domain?, Domain?> {
             val eqTrue: Domain = other
-            val eqFalse: Domain? = if (canSubtractCtor(lTy, other.names!!)) subtract(full, other) else null
+            val eqFalse: Domain? = if (canSubtractCtor(lTy, other.names!!)) subtract(lFull, other) else null
             return if (expr.op == BinOp.Eq) eqTrue to eqFalse else eqFalse to eqTrue
         }
-        if (leftValid) applyTarget(leftTarget, ctorPair(rDom))
-        if (rightTarget != null) applyTarget(rightTarget, ctorPair(lDom))
+        if (leftValid) applyTarget(leftTarget, lTy, ctorPair(rDom))
+        if (rightTarget != null) applyTarget(rightTarget, rTy, ctorPair(lDom))
     }
 
     if (changed) condStates[expr] = CondStates(t, f)
@@ -1417,8 +1518,9 @@ internal fun Check.forRangeDomain(start: StandardExpr, end: StandardExpr): Domai
     val eRanges = (exprDomains[end] as? Domain.Ints)?.ranges
     if (sRanges == null && eRanges == null) return null
     if ((sRanges != null && sRanges.isEmpty()) || (eRanges != null && eRanges.isEmpty())) return null
+    val one = BigInteger.ONE
     val lo = sRanges?.first()?.lo ?: I32_LO
-    val hi = eRanges?.last()?.let { it.hi - 1L } ?: (I32_HI - 1L)
+    val hi = eRanges?.last()?.let { it.hi - one } ?: (I32_HI - one)
     if (lo >= hi) return null
     return Domain.Ints(listOf(Iv(lo, hi)))
 }

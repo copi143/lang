@@ -338,26 +338,35 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType, kind: BindKind
 
         is Pattern.Wildcard -> Unit
         is Pattern.Int -> {
-            expect(pattern.span, SemaType.I32, scrut)
-            if (!fitsInt(pattern.value, SemaType.I32)) {
-                diagnostics.error(Category.Type, pattern.span, "模式字面量 ${pattern.value} 超出 i32 值域")
+            if (isIntBits(scrut)) {
+                val bits = scrut as SemaType.Bits
+                if (!fitsInt(pattern.value, bits)) {
+                    diagnostics.error(Category.Type, pattern.span, "模式字面量 ${pattern.value} 超出 ${typeNameOf(bits)} 值域")
+                }
+            } else {
+                expect(pattern.span, SemaType.I32, scrut)
             }
         }
 
         is Pattern.Bool -> expect(pattern.span, SemaType.Bool, scrut)
         is Pattern.Char -> expect(pattern.span, SemaType.Char, scrut)
         is Pattern.Range -> {
-            expect(pattern.span, SemaType.I32, scrut)
             if (pattern.lo >= pattern.hi) {
                 diagnostics.error(Category.Syntax, pattern.span, "范围模式上界必须大于下界(上界开区间)")
             }
-            val i32 = SemaType.I32
-            if (!fitsInt(pattern.lo, i32) || !fitsInt(pattern.hi, i32)) {
-                diagnostics.error(
-                    Category.Type,
-                    pattern.span,
-                    "模式范围端点超出 i32 值域(${pattern.lo}..${pattern.hi})"
-                )
+            if (isIntBits(scrut)) {
+                val bits = scrut as SemaType.Bits
+                val (minV, maxPlusOne) = intBoundsOf(bits)!!
+                // 上界开区间允许等于 max + 1（如 u8 上的 128..256 覆盖 128..=255）。
+                if (pattern.lo < minV || pattern.lo >= maxPlusOne || pattern.hi > maxPlusOne) {
+                    diagnostics.error(
+                        Category.Type,
+                        pattern.span,
+                        "模式范围端点超出 ${typeNameOf(bits)} 值域(${pattern.lo}..${pattern.hi})",
+                    )
+                }
+            } else {
+                expect(pattern.span, SemaType.I32, scrut)
             }
         }
 

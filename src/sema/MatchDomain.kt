@@ -8,21 +8,20 @@ import kotlin.collections.*
 /**
  * match 的穷尽性判定与 scrutinee 的静态可能性集合。
  *
- * 穷尽按 scrutinee 的**可能性集合**判定，而不是类型的全部成员：值的来源能静态看清时
- * （构造器字面量、由这类值初始化的不可变 val、if / match / 块的分支汇合、顶层常量），
+ * 穷尽按 scrutinee 的**可能性集合**判定，而不是类型的全部成员：值的来源或路径约束能静态看清时
  * 只需覆盖它真正可能的那些值；看不清时退回类型的全部成员。推断只可能把集合估大
  * （漏判只会多要分支），不会估小——下降层据此让末臂条件恒真，估小了会把不匹配的值
  * 送进错误的臂。
  *
- * 闭域（变体成员 / Result.ok|err / true|false）用集合表示，i32 / char 的码点用区间；
- * struct / 元组等没有可枚举可能性的域只认不可驳的模式。
+ * 闭域（变体成员 / Result.ok|err / true|false）用集合表示，任意宽度的整数（i2..iN / u1..uN）
+ * 与 char 码点用任意精度 [BigInteger] 半开区间表示；struct / 元组等没有可枚举可能性的域只认不可驳模式。
  *
  * 结论记在 [MatchExpr.exhaustive] 上：Check 的出口覆盖与下降层的链闭合（LowerMatch）
  * 共用这一处判定。
  */
 
-/** 半开整数区间 [lo, hi)。 */
-internal class Iv(val lo: Long, val hi: Long)
+/** 任意精度半开整数区间 [lo, hi)。 */
+internal class Iv(val lo: BigInteger, val hi: BigInteger)
 
 /** 可能性集合；[names] / [ranges] 为 null 表示类型的全部成员 / 整个值域。 */
 internal sealed class Domain {
@@ -47,12 +46,29 @@ internal class MatchCoverage(
     val reachable: BooleanArray,
 )
 
-internal const val I32_LO = -0x80000000L
-internal const val I32_HI = 0x80000000L
-internal const val CHAR_HI = 0x110000L
+internal val I32_LO: BigInteger = BigInteger.valueOf(-0x80000000L)
+internal val I32_HI: BigInteger = BigInteger.valueOf(0x80000000L)
+internal val CHAR_HI: BigInteger = BigInteger.valueOf(0x110000L)
+private val MAX_ENUMERABLE_SPAN: BigInteger = BigInteger.valueOf(64L)
 
 /** 来源推断的递归上限：常量互引成环时按看不清处理。 */
 internal const val MAX_DOMAIN_DEPTH = 64
+
+/** 是否是带数值域的整数类型（任意宽度有符号 / 无符号整数；排除浮点与无算术位串）。 */
+internal fun isIntBits(ty: SemaType): Boolean =
+    ty is SemaType.Bits && (ty.arith == NumArith.Signed || ty.arith == NumArith.Unsigned)
+
+/** 任意整数类型（iN / uN / char）的半开值域 [lo, hi)；非整数返回 null。 */
+internal fun intBoundsOf(ty: SemaType): Pair<BigInteger, BigInteger>? = when {
+    ty == SemaType.Char -> BigInteger.ZERO to CHAR_HI
+    ty is SemaType.Bits && ty.arith == NumArith.Unsigned ->
+        BigInteger.ZERO to BigInteger.ONE.shiftLeft(ty.width)
+    ty is SemaType.Bits && ty.arith == NumArith.Signed -> {
+        val half = BigInteger.ONE.shiftLeft(ty.width - 1)
+        half.negate() to half
+    }
+    else -> null
+}
 
 // ---------------------------------------------------------------- 集合运算
 
@@ -134,8 +150,8 @@ internal fun intersectRanges(xs: List<Iv>, ys: List<Iv>): List<Iv> {
     var i = 0
     var j = 0
     while (i < xs.size && j < ys.size) {
-        val lo = maxOf(xs[i].lo, ys[j].lo)
-        val hi = minOf(xs[i].hi, ys[j].hi)
+        val lo = xs[i].lo.max(ys[j].lo)
+        val hi = xs[i].hi.min(ys[j].hi)
         if (lo < hi) out += Iv(lo, hi)
         if (xs[i].hi < ys[j].hi) i++ else j++
     }
@@ -150,8 +166,8 @@ internal fun subtractRanges(xs: List<Iv>, ys: List<Iv>): List<Iv> {
         for (b in ys) {
             if (b.hi <= start) continue
             if (b.lo >= a.hi) break
-            if (b.lo > start) out += Iv(start, minOf(b.lo, a.hi))
-            start = maxOf(start, b.hi)
+            if (b.lo > start) out += Iv(start, b.lo.min(a.hi))
+            start = start.max(b.hi)
             if (start >= a.hi) break
         }
         if (start < a.hi) out += Iv(start, a.hi)
@@ -163,8 +179,10 @@ internal fun describeMissing(d: Domain): String? = when (d) {
     is Domain.Ctor -> d.names?.joinToString("、")
     is Domain.Ints -> d.ranges?.let { ranges ->
         // 只有人读得过来的少量取值才逐个点名，其余统称「其余取值」。
-        if (ranges.size <= 6 && ranges.all { it.hi - it.lo <= 64 }) {
-            ranges.joinToString("、") { if (it.hi - it.lo == 1L) "${it.lo}" else "${it.lo}..${it.hi}" }
+        if (ranges.size <= 6 && ranges.all { it.hi - it.lo <= MAX_ENUMERABLE_SPAN }) {
+            ranges.joinToString("、") {
+                if (it.hi - it.lo == BigInteger.ONE) "${it.lo}" else "${it.lo}..${it.hi}"
+            }
         } else {
             "其余取值"
         }
@@ -175,8 +193,11 @@ internal fun describeMissing(d: Domain): String? = when (d) {
 /** 不可达分支提示用的 scrutinee 可能值描述（仅少量可读取值，其余返回 null）。 */
 internal fun describePossible(d: Domain): String? = when (d) {
     is Domain.Ctor -> d.names?.takeIf { it.isNotEmpty() }?.joinToString("、")
-    is Domain.Ints -> d.ranges?.takeIf { it.isNotEmpty() && it.size <= 6 && it.all { r -> r.hi - r.lo <= 64 } }
-        ?.joinToString("、") { if (it.hi - it.lo == 1L) "${it.lo}" else "${it.lo}..${it.hi}" }
+    is Domain.Ints -> d.ranges?.takeIf {
+        it.isNotEmpty() && it.size <= 6 && it.all { r -> r.hi - r.lo <= MAX_ENUMERABLE_SPAN }
+    }?.joinToString("、") {
+        if (it.hi - it.lo == BigInteger.ONE) "${it.lo}" else "${it.lo}..${it.hi}"
+    }
     else -> null
 }
 
@@ -214,20 +235,24 @@ private fun ctorMatched(p: Pattern): Matched = when (p) {
     else -> Matched.NONE
 }
 
-/** 整数域（i32 / char 码点）上的模式。 */
+/** 整数域（任意宽度 iN / uN 或 char 码点）上的模式。 */
 private fun intsMatched(p: Pattern, scrut: SemaType): Matched {
-    val isI32 = scrut == SemaType.I32
-    fun point(v: Long) = Matched(false, Domain.Ints(listOf(Iv(v, v + 1))))
-    // 落在 i32 值域内才有意义(越界的模式字面量 Check 已点名)。
-    fun i32(v: BigInteger): Long? = if (v.bitLength() <= 31) v.toLong() else null
+    val isInt = isIntBits(scrut)
+    val bounds = intBoundsOf(scrut) ?: return Matched.NONE
+    val (minV, maxPlusOne) = bounds
+    fun point(v: BigInteger) = Matched(false, Domain.Ints(listOf(Iv(v, v + BigInteger.ONE))))
     return when (p) {
         is Pattern.Wildcard -> Matched.ALL
         is Pattern.Name -> if (p.resolvedVariant == null && p.inner == null) Matched.ALL else Matched.NONE
-        is Pattern.Int -> if (isI32) i32(p.value)?.let { point(it) } ?: Matched.NONE else Matched.NONE
-        is Pattern.Char -> if (!isI32) point(p.value.toLong()) else Matched.NONE
+        is Pattern.Int ->
+            if (isInt && p.value >= minV && p.value < maxPlusOne) point(p.value) else Matched.NONE
+        is Pattern.Char ->
+            if (!isInt) point(BigInteger.valueOf(p.value.toLong())) else Matched.NONE
         is Pattern.Range ->
-            if (isI32) i32(p.lo)?.let { lo -> i32(p.hi)?.let { hi -> Matched(false, Domain.Ints(listOf(Iv(lo, hi)))) } }
-                ?: Matched.NONE else Matched.NONE
+            // 上界开区间允许等于 max + 1（如 u8 上的 128..256 覆盖 128..=255）。
+            if (isInt && p.lo >= minV && p.lo < p.hi && p.hi <= maxPlusOne) {
+                Matched(false, Domain.Ints(listOf(Iv(p.lo, p.hi))))
+            } else Matched.NONE
         is Pattern.Or -> orMatched(p) { intsMatched(it, scrut) }
         else -> Matched.NONE
     }
@@ -249,7 +274,7 @@ private fun orMatched(p: Pattern.Or, one: (Pattern) -> Matched): Matched {
 internal fun matchedOf(p: Pattern, scrut: SemaType): Matched {
     val ctor = scrut is SemaType.Variant || scrut is SemaType.Or || scrut == SemaType.Bool
     if (ctor) return ctorMatched(p)
-    if (scrut == SemaType.I32 || scrut == SemaType.Char) return intsMatched(p, scrut)
+    if (isIntBits(scrut) || scrut == SemaType.Char) return intsMatched(p, scrut)
     // 其余类型：只有不可驳的模式才算覆盖；可驳的结构模式匹配到哪些值无法枚举。
     return if (irrefutable(p)) Matched.ALL else Matched(false, Domain.Open)
 }
@@ -265,7 +290,6 @@ internal fun matchedOf(p: Pattern, scrut: SemaType): Matched {
  */
 internal fun Check.matchCoverage(expr: MatchExpr, scrut: SemaType): MatchCoverage {
     val n = expr.arms.size
-    // scrutinee 已有类型错误：不再级联；各臂按可达处理。
     if (scrut == SemaType.Error) return MatchCoverage(false, null, BooleanArray(n) { true })
 
     val possible = scrutineeDomain(expr.scrutinee, scrut)
@@ -288,7 +312,6 @@ internal fun Check.matchCoverage(expr: MatchExpr, scrut: SemaType): MatchCoverag
 internal fun Check.scrutineeDomain(e: StandardExpr, scrut: SemaType): Domain {
     val full = fullDomain(scrut)
     val known = exprDomains[e] ?: constDomain(e, scrut, 0) ?: return full
-    // 推断结果须落在 scrutinee 的域里（形态不符时按看不清处理）。
     return when {
         full is Domain.Ctor && known is Domain.Ctor && known.names != null -> Domain.Ctor(known.names intersect full.names!!)
         full is Domain.Ints && known is Domain.Ints && known.ranges != null -> Domain.Ints(intersectRanges(known.ranges, full.ranges!!))
@@ -304,17 +327,14 @@ internal fun Check.fullDomain(scrut: SemaType): Domain = when {
     )
     scrut is SemaType.Or -> Domain.Ctor(setOf("ok", "err"))
     scrut == SemaType.Bool -> Domain.Ctor(setOf("true", "false"))
-    scrut == SemaType.I32 -> Domain.Ints(listOf(Iv(I32_LO, I32_HI)))
-    scrut == SemaType.Char -> Domain.Ints(listOf(Iv(0, CHAR_HI)))
-    else -> Domain.Open
+    else -> intBoundsOf(scrut)?.let { (lo, hi) -> Domain.Ints(listOf(Iv(lo, hi))) } ?: Domain.Open
 }
 
 internal enum class Kind { CTOR, INTS }
 
 internal fun kindOf(ty: SemaType): Kind? = when {
     ty is SemaType.Variant || ty is SemaType.Or || ty == SemaType.Bool -> Kind.CTOR
-    // 伪类型整数(val k = 3):物化成哪种整型取值都不变,照样记下。
-    ty == SemaType.I32 || ty is SemaType.PseudoInt || ty == SemaType.Char -> Kind.INTS
+    isIntBits(ty) || ty is SemaType.PseudoInt || ty == SemaType.Char -> Kind.INTS
     else -> null
 }
 

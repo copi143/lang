@@ -4,6 +4,7 @@ import lumos.ast.*
 import lumos.ast.core.*
 import lumos.shared.diag.Span
 import lumos.sema.Tuples
+import lumos.sema.intBoundsOf
 import lumos.sema.isObjType
 import java.math.BigInteger
 
@@ -45,8 +46,21 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
     private fun tagEq(tagName: String, tag: Long, span: Span): CoreBinaryExpr =
         CoreBinaryExpr(BinOp.Eq, name(tagName, SemaType.I32), intLit(tag, span), SemaType.Bool, span)
 
-    private fun tagEq(tagName: String, tag: BigInteger, span: Span): CoreBinaryExpr =
-        CoreBinaryExpr(BinOp.Eq, name(tagName, SemaType.I32), intLit(tag, span), SemaType.Bool, span)
+    /** 任意宽度整数的范围比较条件 lo <= x && x < hi；贴到类型极值端点时省去恒真一侧（避免 hi == max+1 字面量溢出）。 */
+    private fun rangeCond(value: CoreExpr, lo: BigInteger, hi: BigInteger, span: Span): CoreExpr {
+        val ty = value.type
+        val bounds = intBoundsOf(ty)
+        val needGe = bounds == null || lo > bounds.first
+        val needLt = bounds == null || hi < bounds.second
+        val ge = if (needGe) CoreBinaryExpr(BinOp.Ge, value, CoreIntLit(lo, null, ty, span), SemaType.Bool, span) else null
+        val lt = if (needLt) CoreBinaryExpr(BinOp.Lt, value, CoreIntLit(hi, null, ty, span), SemaType.Bool, span) else null
+        return when {
+            ge != null && lt != null -> CoreBinaryExpr(BinOp.And, ge, lt, SemaType.Bool, span)
+            ge != null -> ge
+            lt != null -> lt
+            else -> CoreBoolLit(true, SemaType.Bool, span)
+        }
+    }
 
     private fun patternUsesTag(pattern: Pattern): Boolean = when (pattern) {
         is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
@@ -60,19 +74,20 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         is Pattern.Struct, is Pattern.Tuple -> subPatternCond(pattern, scrutRef ?: name(tagName ?: "", SemaType.Error))
         is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
         is Pattern.Wildcard -> CoreBoolLit(true, SemaType.Bool, pattern.span)
-        is Pattern.Int -> tagEq(tagName!!, pattern.value, pattern.span)  // BigInteger 重载
+        is Pattern.Int -> {
+            val target = if (tagName != null) name(tagName, SemaType.I32) else scrutRef!!
+            CoreBinaryExpr(BinOp.Eq, target, CoreIntLit(pattern.value, null, target.type, pattern.span), SemaType.Bool, pattern.span)
+        }
         // bool/char 的 tag 由 lowerTag 统一为 i32 视图(bool 加宽 0/1,char 即码点)。
         is Pattern.Bool -> tagEq(tagName!!, if (pattern.value) 1 else 0, pattern.span)
         is Pattern.Char -> tagEq(tagName!!, pattern.value.toLong(), pattern.span)
         is Pattern.Range -> {
             // 上界开区间,与 for 的 start..end 一致:lo <= x && x < hi。
-            val s = name(tagName!!, SemaType.I32)
-            val ge = CoreBinaryExpr(BinOp.Ge, s, intLit(pattern.lo, pattern.span), SemaType.Bool, pattern.span)
-            val lt = CoreBinaryExpr(BinOp.Lt, s, intLit(pattern.hi, pattern.span), SemaType.Bool, pattern.span)
-            CoreBinaryExpr(BinOp.And, ge, lt, SemaType.Bool, pattern.span)
+            val target = if (tagName != null) name(tagName, SemaType.I32) else scrutRef!!
+            rangeCond(target, pattern.lo, pattern.hi, pattern.span)
         }
 
-        is Pattern.Or -> pattern.alternatives.map { patternCond(it, tagName) }
+        is Pattern.Or -> pattern.alternatives.map { patternCond(it, tagName, scrutRef) }
             .reduce { a, b -> CoreBinaryExpr(BinOp.Or, a, b, SemaType.Bool, pattern.span) }
 
         is Pattern.Result -> if (pattern.qualifier == "Result") {
@@ -197,7 +212,9 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         }
 
         is Pattern.Wildcard -> CoreBoolLit(true, SemaType.Bool, pattern.span)
-        is Pattern.Int -> CoreBinaryExpr(BinOp.Eq, value, intLit(pattern.value, pattern.span), SemaType.Bool, pattern.span)
+        is Pattern.Int -> CoreBinaryExpr(
+            BinOp.Eq, value, CoreIntLit(pattern.value, null, value.type, pattern.span), SemaType.Bool, pattern.span,
+        )
         is Pattern.Bool -> CoreBinaryExpr(
             BinOp.Eq, value, CoreBoolLit(pattern.value, SemaType.Bool, pattern.span), SemaType.Bool, pattern.span,
         )
@@ -206,11 +223,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
             BinOp.Eq, value, intLit(pattern.value.toLong(), pattern.span), SemaType.Bool, pattern.span,
         )
 
-        is Pattern.Range -> {
-            val ge = CoreBinaryExpr(BinOp.Ge, value, intLit(pattern.lo, pattern.span), SemaType.Bool, pattern.span)
-            val lt = CoreBinaryExpr(BinOp.Lt, value, intLit(pattern.hi, pattern.span), SemaType.Bool, pattern.span)
-            CoreBinaryExpr(BinOp.And, ge, lt, SemaType.Bool, pattern.span)
-        }
+        is Pattern.Range -> rangeCond(value, pattern.lo, pattern.hi, pattern.span)
 
         is Pattern.Or -> pattern.alternatives.map { subPatternCond(it, value) }
             .reduce { a, b -> CoreBinaryExpr(BinOp.Or, a, b, SemaType.Bool, pattern.span) }
@@ -411,7 +424,8 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         val (scrutPre, scrutExpr) = rewriteExpr(expr.scrutinee)
         val scrutName = freshName("__match_s")
         val bindScrut = CoreBindStmt(BindKind.Val, scrutName, scrutExpr, span)
-        val needsTag = expr.arms.any { patternUsesTag(it.pattern) }
+        // 任意宽度的整数（SemaType.Bits）直接与 scrutRef 比较，不再构造 i32 的 CoreTagExpr。
+        val needsTag = scrutType !is SemaType.Bits && expr.arms.any { patternUsesTag(it.pattern) }
         val tagName = if (needsTag) freshName("__match_tag") else null
         val bindTag = tagName?.let { tag ->
             CoreBindStmt(

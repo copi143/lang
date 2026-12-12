@@ -799,8 +799,8 @@ class ValueFlowTest : LumosTest() {
     }
 
     @Test
-    // 整数溢出与混合宽度比较：一律保守放弃缩窄。
-    fun overflowAndMixedWidthCompareStayConservative() {
+    // 整数溢出、无符号下溢与非保值异号比较：一律保守放弃缩窄。
+    fun overflowAndMixedSignCompareStayConservative() {
         this run """
         fun badOverflow() -> i32 {
             var x = 2147483647'i32
@@ -829,18 +829,308 @@ class ValueFlowTest : LumosTest() {
         }
         """ compile "match 表达式需要穷尽:未覆盖其余取值"
 
+        // u8 下溢回绕到 255：不得继续当成有限值。
         this run """
-        fun badMixedWidth(x: i32) -> i32 {
-            if x < 5'i64 { return 0 }
-            if x > 7'i64 { return 0 }
+        fun badU8Underflow() -> i32 {
+            var x: u8 = 1
+            x -= 2
+            return match x {
+                0 => 0
+                1 => 1
+            }
+        }
+        act main -> i32 { print(badU8Underflow()); return 0 }
+        """ compile "match 表达式需要穷尽:未覆盖其余取值"
+
+        // i8 溢出（127 + 1 = -128）：保守退回全 i8。
+        this run """
+        fun badI8Overflow() -> i32 {
+            var x: i8 = 127
+            x += 1
+            return match x {
+                127 => 1
+            }
+        }
+        act main -> i32 { print(badI8Overflow()); return 0 }
+        """ compile "match 表达式需要穷尽:未覆盖其余取值"
+
+        // 同宽异号比较（i32 vs u32）：promoteCompare 提升到 i32 会把 >= 2^31 的 u32 重解释为负数，不得细化。
+        this run """
+        fun badMixedSign(x: i32, u: u32) -> i32 {
+            if u < 5 { return 0 }
+            if x < u { return 0 }
+            return match x {
+                0..10 => x
+            }
+        }
+        act main -> i32 { print(badMixedSign(6, 5)); return 0 }
+        """ compile "match 表达式需要穷尽:未覆盖其余取值"
+
+        // 负数与 u64 比较（-1 符号扩展成 u64::MAX，非保值）：不得细化。
+        this run """
+        fun badNegVsU64(x: u64) -> i32 {
+            val m = -1'i32
+            if x >= m { return 0 }
+            return match x {
+                0 => 0
+            }
+        }
+        act main -> i32 { print(badNegVsU64(0)); return 0 }
+        """ compile "match 表达式需要穷尽:未覆盖其余取值"
+    }
+
+    // ========== 5. 任意宽度有符号 / 无符号整数范围判定 ==========
+
+    @Test
+    // 窄无符号与有符号整数：u2 / u4 / u8 / i8 的全值域覆盖、上界 max+1 范围模式、无符号自动 >= 0、右移与按位非。
+    fun narrowSignedAndUnsignedIntegerDomains() {
+        this run """
+        fun onU2(x: u2) -> i32 {
+            return match x {
+                0 => 0
+                1 => 1
+                2 => 2
+                3 => 3
+            }
+        }
+        fun onU4(x: u4) -> i32 {
+            return match x {
+                0..8 => 10
+                8..16 => 20
+            }
+        }
+        fun splitU8(x: u8) -> i32 {
+            // 上界开区间 128..256 合法且精确覆盖 128..=255。
+            return match x {
+                0..128 => 1
+                128..256 => 2
+            }
+        }
+        fun guardU8(x: u8) -> i32 {
+            // u8 天然 >= 0，只需拦住上界 >= 3。
+            if x >= 3 { return 0 }
+            return match x {
+                0 => 10
+                1 => 20
+                2 => 30
+            }
+        }
+        fun modAndShiftU8(x: u8) -> i32 {
+            // u8 非负：x % 3 天然是 0..3，x >> 6 天然是 0..4。
+            val a = match x % 3 {
+                0 => 1
+                1 => 2
+                2 => 3
+            }
+            val b = match x >> 6 {
+                0 => 10
+                1 => 20
+                2 => 30
+                3 => 40
+            }
+            return a + b
+        }
+        fun bitNotU8() -> i32 {
+            var x: u8 = 0
+            x = ~x
+            return match x {
+                255 => 255
+            }
+        }
+        fun guardI8(x: i8) -> i32 {
+            if x < 0 { return -1 }
+            return match x {
+                0..128 => x as i32
+            }
+        }
+        fun forU8Arr() -> i32 {
+            var s = 0
+            for v in #[1'u8, 2'u8] {
+                s += match v {
+                    1 => 10
+                    2 => 20
+                }
+            }
+            return s
+        }
+        act main -> i32 {
+            print(onU2(3))
+            print(onU4(15))
+            print(splitU8(255))
+            print(guardU8(2))
+            print(modAndShiftU8(200))
+            print(bitNotU8())
+            print(guardI8(127))
+            print(forU8Arr())
+            return 0
+        }
+        """ expect "3\n20\n2\n30\n43\n255\n127\n30\n"
+
+        // u8 字面量与范围模式越界点名（显示实际类型名 u8）。
+        this run """
+        fun badLit(x: u8) -> i32 {
+            return match x {
+                256 => 1
+                _ => 0
+            }
+        }
+        act main -> i32 { print(badLit(0)); return 0 }
+        """ compile "模式字面量 256 超出 u8 值域"
+
+        this run """
+        fun badRange(x: u8) -> i32 {
+            return match x {
+                128..257 => 1
+                _ => 0
+            }
+        }
+        act main -> i32 { print(badRange(0)); return 0 }
+        """ compile "模式范围端点超出 u8 值域(128..257)"
+    }
+
+    @Test
+    // 宽整数：i16 / u16 / u32 / i64 / u64 / i128 / u128 / u256 与大字面量自动判定范围。
+    fun wideIntegerDomains() {
+        this run """
+        fun bigI64() -> i32 {
+            var x: i64 = 3000000000
+            x *= 2
+            return match x {
+                6000000000 => 60
+            }
+        }
+        fun guardU64(x: u64) -> i32 {
+            if x >= 3 { return 0 }
+            return match x {
+                0 => 1
+                1 => 2
+                2 => 3
+            }
+        }
+        fun maskU64(x: u64) -> i32 {
+            return match x & 3 {
+                0 => 10
+                1 => 20
+                2 => 30
+                3 => 40
+            }
+        }
+        fun bigU128(x: u128) -> i32 {
+            val k: u128 = 100000000000000000000
+            val a = match k {
+                100000000000000000000 => 100
+            }
+            if x > 2 { return a }
+            return a + match x {
+                0 => 0
+                1 => 1
+                2 => 2
+            }
+        }
+        fun guardI128(x: i128) -> i32 {
+            if x < 10 || x > 12 { return 0 }
+            return match x {
+                10 => 10
+                11 => 11
+                12 => 12
+            }
+        }
+        fun wideU256() -> i32 {
+            val x: u256 = 2
+            return match x {
+                2 => 256
+            }
+        }
+        fun crossWidthPreserving(x: i32) -> i32 {
+            // i32 vs i64 严格保值：可细化 x。
+            if x < 5'i64 || x > 7'i64 { return 0 }
             return match x {
                 5..8 => x
             }
         }
         act main -> i32 {
-            print(badMixedWidth(6))
+            print(bigI64())
+            print(guardU64(2))
+            print(maskU64(7))
+            print(bigU128(2))
+            print(guardI128(11))
+            print(wideU256())
+            print(crossWidthPreserving(6))
             return 0
         }
+        """ expect "60\n3\n40\n102\n11\n256\n6\n"
+    }
+
+    @Test
+    // 整数转换（as / to / as?）、struct 子模式宽整数字段与 def 编译期求值。
+    fun integerCastsStructSubPatternsAndDefEval() {
+        this run """
+        struct BytePair {
+            a: u8,
+            b: i64,
+        }
+        def pickU8(x: u8) -> i32 {
+            if x >= 2'u8 { return 9 }
+            return match x {
+                0 => 10
+                1 => 20
+            }
+        }
+        fun widenFromU8(x: u8) -> i32 {
+            // u8 as i32 继承 [0, 256)，无需再判 y < 0。
+            val y = x as i32
+            if y >= 3 { return 0 }
+            return match y {
+                0 => 1
+                1 => 2
+                2 => 3
+            }
+        }
+        fun narrowInRange(x: i32) -> i32 {
+            if x < 0 || x > 2 { return 0 }
+            val b = x to u8
+            return match b {
+                0 => 10
+                1 => 20
+                2 => 30
+            }
+        }
+        fun castAsQ(x: i32) -> i32 {
+            if x < 0 || x > 2 { return 0 }
+            val b = (x as? u8) or { return -1 }
+            return match b {
+                0 => 100
+                1 => 200
+                2 => 300
+            }
+        }
+        fun matchStructField(p: BytePair) -> i32 {
+            return match p {
+                BytePair#{ a: 128..256, b: _ } => 1
+                _ => 0
+            }
+        }
+        act main -> i32 {
+            print(pickU8(1))
+            print(widenFromU8(2))
+            print(narrowInRange(2))
+            print(castAsQ(1))
+            print(matchStructField(BytePair#{ a: 255, b: 0 }))
+            print(matchStructField(BytePair#{ a: 10, b: 0 }))
+            return 0
+        }
+        """ expect "20\n3\n30\n200\n1\n0\n"
+
+        // to 发生截断（257 超出 u8 值域）时保守退回全 u8，不得误判穷尽。
+        this run """
+        fun badTrunc() -> i32 {
+            val x: i32 = 257
+            val b = x to u8
+            return match b {
+                1 => 10
+            }
+        }
+        act main -> i32 { print(badTrunc()); return 0 }
         """ compile "match 表达式需要穷尽:未覆盖其余取值"
     }
 }
