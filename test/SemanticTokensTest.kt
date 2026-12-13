@@ -137,6 +137,32 @@ class SemanticTokensTest {
     }
 
     @Test
+    fun multilineStringCommentsAndTextAreColoredSeparately() {
+        val tq = "\"\"\""
+        val src = """
+            val x = $tq //
+                | 😀 one // comment
+                | 😀 two
+            $tq
+        """.trimIndent()
+        val lines = src.split('\n')
+        val tokens = decode(SemanticHighlight.compute(src, "test.lm"))
+            .filter { it.type == "string" || it.type == "comment" }
+        val openingCol = lines[0].indexOf(tq)
+        val commentCol = lines[1].indexOf("//")
+        assertEquals(
+            listOf(
+                Tok(0, openingCol, lines[0].length - openingCol, "string", 0),
+                Tok(1, 0, commentCol, "string", 0),
+                Tok(1, commentCol, lines[1].length - commentCol, "comment", 0),
+                Tok(2, 0, lines[2].length, "string", 0),
+                Tok(3, 0, lines[3].length, "string", 0),
+            ),
+            tokens,
+        )
+    }
+
+    @Test
     fun deltaEncodingIsSortedAndWellFormed() {
         val src = "struct P {x: i32}\nfun f(a: P) -> P { return a }\n// c\n"
         val data = SemanticHighlight.compute(src, "test.lm")

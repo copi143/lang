@@ -506,7 +506,7 @@ object Completion {
             if (t.type == Token.EOF) return false
             if (t.startIndex >= cpOffset) continue // 哨兵区域产生的 token
             val inside = when (t.type) {
-                LumosLexer.STRING, LumosLexer.BLOCK_COMMENT -> t.stopIndex >= cpOffset
+                LumosLexer.STRING, LumosLexer.MSTRING, LumosLexer.BLOCK_COMMENT -> t.stopIndex >= cpOffset
                 LumosLexer.LINE_COMMENT -> t.stopIndex >= cpOffset - 1
                 else -> false
             }

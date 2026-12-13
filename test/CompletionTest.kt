@@ -327,6 +327,25 @@ class CompletionTest {
     }
 
     @Test
+    fun multilineStringSuppressesCompletionOnlyInsideItsToken() {
+        val tq = "\"\"\""
+        val f = LspTestFixture("completion-test")
+        val src = """
+            act main -> i32 {
+                val s = $tq //
+                | half
+                $tq
+                val n = uppe
+                return 0
+            }
+        """.trimIndent()
+        // 光标在 half 后时，前缀里的字面量尚未闭合，仍应抑制补全。
+        assertTrue(f.completeAfter("main.lm", src, "half").isEmpty())
+        // 完整文本里闭合定界符之后，词法位置与补全都必须恢复正常。
+        assertTrue("upper" in f.completeAfter("main.lm", src, "uppe"))
+    }
+
+    @Test
     fun semaErrorsDoNotBlockCompletion() {
         // 行 2 有未定义名字(sema 必失败),行 3 的补全照常工作。
         val labels = LspTestFixture("completion-test").completeAfter(

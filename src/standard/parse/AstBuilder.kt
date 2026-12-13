@@ -7,6 +7,7 @@ import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.Span
 import lumos.shared.CharLiterals
+import lumos.shared.MultiLineStrings
 import lumos.shared.num.NumberLiterals
 import lumos.shared.num.NumLit
 import lumos.shared.ParsedNumber
@@ -959,6 +960,7 @@ class AstBuilder {
     private fun literal(ctx: LumosParser.LiteralContext): StandardExpr = when {
         ctx.NUM() != null -> numLit(ctx.NUM().text, span(ctx))
         ctx.STRING() != null -> stringLit(ctx.STRING().text, span(ctx))
+        ctx.MSTRING() != null -> multiStringLit(ctx.MSTRING().symbol)
         ctx.CHAR() != null -> CharLit(CharLiterals.parseDirect(ctx.CHAR().text), span(ctx))
         ctx.CHAR_CODE() != null -> when (val c = CharLiterals.parseCode(ctx.CHAR_CODE().text)) {
             is ParsedNumber.Ok -> CharLit(c.value, span(ctx))
@@ -1252,6 +1254,11 @@ class AstBuilder {
         }
         return out.toString()
     }
+
+    /** 多行字符串的诊断已在 Parse 按 token 统一发出；这里复用同一份解码结果构建普通 StringLit。
+     *  lenient/LSP 通道即使有残缺也保留尽力解码的值，避免重复诊断或中断后续符号分析。 */
+    private fun multiStringLit(token: Token): StandardExpr =
+        StringLit(MultiLineStrings.parse(token.text, token.line, token.charPositionInLine).value, span(token))
 
     /** 字符串字面量:解引失败(未知转义)落 UnsupportedExpr 点名。 */
     private fun stringLit(raw: String, span: Span): StandardExpr =

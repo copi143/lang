@@ -7,6 +7,7 @@ import lumos.shared.fs.FileSystem
 import lumos.shared.fs.InMemoryFileSystem
 import lumos.parse.LumosLexer
 import lumos.shared.QuotedNames
+import lumos.shared.MultiLineStrings
 import lumos.shared.diag.Span
 import org.antlr.v4.runtime.CharStreams
 import org.antlr.v4.runtime.Token
@@ -42,6 +43,7 @@ object SemanticHighlight {
     private const val T_ENUM_MEMBER = 9
     private const val M_DECLARATION = 1
     private const val M_BUILTIN = 2
+    private val LINE_BREAKS = Regex("\\r\\n|\\r|\\n")
 
     /** 一条高亮：行(0 基)、列(UTF-16 码元)、长度(UTF-16)、类型、修饰位。 */
     private class Hit(val line: Int, val col: Int, val len: Int, val type: Int, val mods: Int)
@@ -87,6 +89,34 @@ object SemanticHighlight {
         var prevType = Token.EOF
         var prevText = ""
         var lastName: Triple<Int, Int, Int>? = null
+        // LSP semantic token 不跨行；多行字符串/块注释按物理行拆开，行列仍分别做码点→UTF-16 换算。
+        fun putLexeme(t: Token, tokenType: Int) {
+            val raw = t.text ?: return
+            val parts = raw.split(LINE_BREAKS)
+            for ((index, part) in parts.withIndex()) {
+                put(t.line + index, if (index == 0) t.charPositionInLine else 0, part.length, tokenType, 0)
+            }
+        }
+
+        /** 多行字符串仍逐行着色，但自定义注释标记至行尾改着 comment；开始行的标记声明本身属于 string。 */
+        fun putMultiString(t: Token) {
+            val raw = t.text ?: return
+            val comments = MultiLineStrings.parse(raw, t.line, t.charPositionInLine).comments.associateBy { it.line }
+            val parts = raw.split(LINE_BREAKS)
+            for ((index, part) in parts.withIndex()) {
+                val line = t.line + index
+                val baseColumn = if (index == 0) t.charPositionInLine else 0
+                val comment = comments[line]
+                if (comment == null) {
+                    put(line, baseColumn, part.length, T_STRING, 0)
+                    continue
+                }
+                val relativeColumn = (comment.column - baseColumn).coerceIn(0, part.codePointCount(0, part.length))
+                val commentOffset16 = part.offsetByCodePoints(0, relativeColumn)
+                put(line, baseColumn, commentOffset16, T_STRING, 0)
+                put(comment.line, comment.column, comment.text.length, T_COMMENT, 0)
+            }
+        }
         for ((idx, t) in toks.withIndex()) {
             val nextText = toks.getOrNull(idx + 1)?.text ?: ""
             val type = t.type
@@ -94,8 +124,9 @@ object SemanticHighlight {
             val col = t.charPositionInLine
             val tokText = t.text ?: ""
             when (type) {
-                LumosLexer.LINE_COMMENT, LumosLexer.BLOCK_COMMENT -> put(line, col, tokText.length, T_COMMENT, 0)
-                LumosLexer.STRING, LumosLexer.CHAR, LumosLexer.CHAR_CODE -> put(line, col, tokText.length, T_STRING, 0)
+                LumosLexer.LINE_COMMENT, LumosLexer.BLOCK_COMMENT -> putLexeme(t, T_COMMENT)
+                LumosLexer.MSTRING -> putMultiString(t)
+                LumosLexer.STRING, LumosLexer.CHAR, LumosLexer.CHAR_CODE -> putLexeme(t, T_STRING)
                 LumosLexer.NUM -> put(line, col, tokText.length, T_NUMBER, 0)
                 LumosLexer.LSHARPBRACK, LumosLexer.LSHARPLBRACE -> {
                     // 构造标记;紧邻其前的 NAME 是类型名(i32#[…] / S#{…}),补标类型色。

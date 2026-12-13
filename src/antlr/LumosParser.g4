@@ -329,7 +329,7 @@ primaryAtom
     | LPAREN RPAREN
     ;
 
-literal: NUM | STRING | CHAR | CHAR_CODE;
+literal: NUM | STRING | MSTRING | CHAR | CHAR_CODE;
 
 /** 终结表达式(跳转控制流单形态收尾,五关键字统一一条规则):产出 VoidNever
  *  (永不产出值)——合法位置 = 块尾表达式与独立语句(ExprStmt 包装,经

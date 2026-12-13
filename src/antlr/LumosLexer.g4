@@ -34,6 +34,62 @@ lexer grammar LumosLexer;
         }
         return sb.toString();
     }
+
+    /** MSTRING 的扫描不经过 ATN 的逐字符备选:开始三引号之后的全部文本都属于同一个 token,
+     *  因而内部换行绝不产生 NL。只有「物理行开头至此全是空格/tab」处的三引号才闭合;
+     *  内容行通常先写 |,所以正文与注释里的行内三引号自然不会误闭合。 */
+    private void consumeMultiStringChar() {
+        int c = _input.LA(1);
+        // LexerATNSimulator 只把 LF 计为换行;给裸 CR 补上同样的位置维护(CRLF 仍由 LF 计数)。
+        boolean bareCr = c == '\r' && _input.LA(2) != '\n';
+        getInterpreter().consume(_input);
+        if (bareCr) {
+            setLine(getLine() + 1);
+            setCharPositionInLine(0);
+        }
+    }
+
+    private void consumeMultiStringNewline() {
+        if (_input.LA(1) == '\r') {
+            consumeMultiStringChar();
+            if (_input.LA(1) == '\n') consumeMultiStringChar();
+        } else if (_input.LA(1) == '\n') {
+            consumeMultiStringChar();
+        }
+    }
+
+    private void scanMultiString() {
+        // 头部(空,或一个空格 + 注释标记)的合法性由 Kotlin 侧统一解码器诊断;
+        // 这里只越过首个换行,以便残缺输入也能一直恢复出一个字面量 token。
+        int c = _input.LA(1);
+        while (c != org.antlr.v4.runtime.Token.EOF && c != '\r' && c != '\n') {
+            consumeMultiStringChar();
+            c = _input.LA(1);
+        }
+        if (c == org.antlr.v4.runtime.Token.EOF) return;
+        consumeMultiStringNewline();
+
+        boolean onlyIndentBefore = true;
+        while ((c = _input.LA(1)) != org.antlr.v4.runtime.Token.EOF) {
+            if (onlyIndentBefore && (c == ' ' || c == '\t')) {
+                consumeMultiStringChar();
+                continue;
+            }
+            if (onlyIndentBefore && c == '"' && _input.LA(2) == '"' && _input.LA(3) == '"') {
+                consumeMultiStringChar();
+                consumeMultiStringChar();
+                consumeMultiStringChar();
+                return;
+            }
+            if (c == '\r' || c == '\n') {
+                consumeMultiStringNewline();
+                onlyIndentBefore = true;
+            } else {
+                onlyIndentBefore = false;
+                consumeMultiStringChar();
+            }
+        }
+    }
 }
 
 // ---- 关键字 ----
@@ -197,6 +253,11 @@ NUM: ([0-9] | [bBfFoOhH] '\'') ([0-9A-Za-z_'] | '.' {_input.LA(1) != '.'}?)*;
 CHAR: '\'' ~[\r\n];
 // 字符码点 \'00 / \'1b / \'1F600 等十六进制标量。
 CHAR_CODE: '\\' '\'' [0-9A-Fa-f]+;
+
+// 多行原始字符串:""" 后必须换行,或写一个空格/tab + 注释标记再换行。正文不转义;
+// 每行的 margin、注释与换行归一化由 MultiLineStrings 解码。扫描到 EOF 也保留 MSTRING,
+// 让解析层给出未闭合诊断,LSP 则能把它当作覆盖光标所在区域的残缺字面量。
+MSTRING: '"""' { scanMultiString(); };
 
 STRING: '"' (~["\\\r\n] | '\\' .)* '"';
 

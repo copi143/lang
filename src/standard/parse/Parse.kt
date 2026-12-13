@@ -3,6 +3,7 @@ package lumos.standard.parse
 import lumos.parse.LumosLexer
 import lumos.parse.LumosParser
 import lumos.standard.ast.Program
+import lumos.shared.MultiLineStrings
 import lumos.shared.diag.Category
 import lumos.shared.diag.Diag
 import lumos.shared.diag.DiagnosticBag
@@ -100,13 +101,13 @@ object Parse {
      *  缺分隔符处的第二条语句,前面必须是其中之一。 */
     private val STMT_END = setOf(
         LumosLexer.RPAREN, LumosLexer.RBRACK, LumosLexer.RBRACE, LumosLexer.NAME, LumosLexer.NUM,
-        LumosLexer.STRING, LumosLexer.CHAR, LumosLexer.CHAR_CODE, LumosLexer.BREAK, LumosLexer.CONTINUE,
+        LumosLexer.STRING, LumosLexer.MSTRING, LumosLexer.CHAR, LumosLexer.CHAR_CODE, LumosLexer.BREAK, LumosLexer.CONTINUE,
     )
 
     /** 语句能以之开头的 token(名字/字面量/关键字/前缀运算符/路径根)。实参表的 `(`、索引的 `[`、
      *  尾随 lambda 的 `{` 不在其列:它们接在表达式后面时属于这个表达式。 */
     private val STMT_START = setOf(
-        LumosLexer.NAME, LumosLexer.NUM, LumosLexer.STRING, LumosLexer.CHAR, LumosLexer.CHAR_CODE,
+        LumosLexer.NAME, LumosLexer.NUM, LumosLexer.STRING, LumosLexer.MSTRING, LumosLexer.CHAR, LumosLexer.CHAR_CODE,
         LumosLexer.VAL, LumosLexer.VAR, LumosLexer.IF, LumosLexer.WHILE, LumosLexer.FOR, LumosLexer.MATCH,
         LumosLexer.RETURN, LumosLexer.LEAVE, LumosLexer.BREAK, LumosLexer.CONTINUE, LumosLexer.WITH,
         LumosLexer.FAIL, LumosLexer.EXCL, LumosLexer.MINUS, LumosLexer.AMP,
@@ -290,8 +291,25 @@ object Parse {
         }
         QuotedNameCheck.check(outcome.stream, diagnostics)
         LayoutCheck.check(outcome.decls, outcome.stream, diagnostics, lint)
+        checkMultiStrings(outcome.stream, diagnostics, fileName)
         if (!lenient) diagnostics.check()
         return AstBuilder().build(outcome.decls, spanOf(tokens.tokens.first()))
+    }
+
+    /** 多行字符串的头部、margin 与闭合诊断属于语法层；AST 构建稍后复用同一解码器取值。 */
+    private fun checkMultiStrings(stream: CommonTokenStream, diagnostics: DiagnosticBag, fileName: String) {
+        for (token in stream.tokens) {
+            if (token.type != LumosLexer.MSTRING) continue
+            val parsed = MultiLineStrings.parse(token.text, token.line, token.charPositionInLine)
+            for (issue in parsed.issues) {
+                diagnostics.error(
+                    Category.Syntax,
+                    Span(issue.line, issue.column, issue.column),
+                    issue.message,
+                    fileName,
+                )
+            }
+        }
     }
 
     /** 一次(分段)解析的产物:顶层声明、与它们的下标一致的 token 流、待报的语法层条目。 */
@@ -369,7 +387,7 @@ object Parse {
         reported: MutableSet<Triple<Int, Int, String>>,
     ) {
         val message = when {
-            e.token.text?.contains('\n') == true ->
+            e.token.type != LumosLexer.MSTRING && e.token.text?.contains('\n') == true ->
                 "表达式在换行处被中断:括号外的换行结束语句,跨行表达式请用小括号包裹"
 
             e.declKeyword != null -> {
