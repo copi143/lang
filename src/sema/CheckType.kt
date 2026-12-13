@@ -11,6 +11,7 @@ import lumos.builtin.BuiltinTypes
 import lumos.shared.diag.Category
 import lumos.shared.diag.Span
 import lumos.standard.ast.IntLit
+import lumos.standard.ast.NameExpr
 import lumos.standard.parse.FileModule
 import java.math.BigInteger
 
@@ -21,7 +22,7 @@ internal fun parenTypeWrapIsRedundant(inner: TypeAst): Boolean = when (inner) {
     is NamedType, is MutType, is TupleType -> true
     is PtrType, is SliceType, is ArrayType, is AddrType -> true
     is BuiltinPathType, is GlobalPathType -> true
-    is FunType, is ActType -> true
+    is FunType -> true
     else -> false
 }
 
@@ -89,13 +90,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     is FunType -> {
         val params = ast.params.map { resolveType(it) }
         val ret = ast.ret?.let { resolveType(it) } ?: SemaType.Unit
-        SemaType.Fun(params, ret, Color.Fun, immediate = ast.ret?.unwrapped is OrType)
-    }
-
-    is ActType -> {
-        val params = ast.params.map { resolveType(it) }
-        val ret = ast.ret?.let { resolveType(it) } ?: SemaType.Unit
-        SemaType.Fun(params, ret, Color.Act, immediate = ast.ret?.unwrapped is OrType)
+        SemaType.Fun(params, ret, ast.color, immediate = ast.ret?.unwrapped is OrType)
     }
 
     is NamedType -> {
@@ -251,17 +246,34 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     }
 
     is ArrayType -> {
-        // 定长数组 [n]T 与 [[N]T] 指针视图的界。N 静态=编译期常量(NUM 或
-        // def 整数常量);N 动态=局部绑定捕获(仅 bitcast 构造位)或 ffi 参数
-        // 链接(仅 ffi 签名)——动态界只合法于 Ptr 包裹下(调用方校验,见
-        // [dynArrayMisplaced])。
+        // 静态界是编译期整数表达式(如 [N + 1]T);动态界仍只接受单个名字,
+        // 仅 bitcast 构造位捕获局部绑定或 ffi 签名链接参数(见 dynArrayMisplaced)。
         val inner = resolveType(ast.inner)
-        val n = ast.size.toIntOrNull()
-        val constN = if (n == null) {
-            (constants[ast.size]?.value as? IntLit)?.value?.let { v ->
-                if (v.bitLength() <= 31) v.toInt() else null
+        val sizeName = (ast.size as? NameExpr)?.name
+        var sizeInvalid = false
+
+        fun staticSize(): Int? {
+            val value = constEval(ast.size, "定长数组尺寸", defOk = true)
+            if (value == null) {
+                sizeInvalid = true
+                return null
             }
-        } else null
+            val v = (value as? ConstVal.I)?.v
+            if (v == null) {
+                diagnostics.error(Category.Type, ast.size.span, "定长数组的尺寸必须是整数")
+                sizeInvalid = true
+                return null
+            }
+            if (v.bitLength() > 31) {
+                diagnostics.error(Category.Type, ast.size.span, "定长数组的尺寸超出支持范围(最大 ${Int.MAX_VALUE})")
+                sizeInvalid = true
+                return null
+            }
+            return v.toInt()
+        }
+
+        // 单名未命中常量时保留动态界回退;其余形态必须整体完成静态求值。
+        val constN = if (sizeName == null || constants[sizeName] != null) staticSize() else null
         when {
             inner !is SemaType.Error && !inner.isArrayElemAllowed -> {
                 diagnostics.error(
@@ -272,53 +284,53 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
                 SemaType.Error
             }
 
-            n != null && n <= 0 -> {
-                diagnostics.error(Category.Type, ast.span, "定长数组的尺寸必须为正(得到 $n)")
-                SemaType.Error
-            }
+            sizeInvalid -> SemaType.Error
 
-            n != null -> SemaType.Array(inner, n)
-
-            // def 整数常量:静态界(与字面量同通道,瘦指针)。
             constN != null && constN <= 0 -> {
-                diagnostics.error(Category.Type, ast.span, "定长数组的尺寸必须为正(常量 ${ast.size} = $constN)")
+                val detail = if (ast.size is IntLit) "得到 $constN" else "常量 ${ast.sizeText} = $constN"
+                diagnostics.error(Category.Type, ast.span, "定长数组的尺寸必须为正($detail)")
                 SemaType.Error
             }
 
             constN != null -> SemaType.Array(inner, constN)
 
             // ffi 签名链接:界与长度参数同值([[n]T] 经独立参数传长度)。
-            dynBoundParamScope?.contains(ast.size) == true -> SemaType.Array(
-                inner, null, DynBound.Ffi(ast.size, dynBoundParamScope!!.getValue(ast.size))
+            sizeName != null && dynBoundParamScope?.contains(sizeName) == true -> SemaType.Array(
+                inner, null, DynBound.Ffi(sizeName, dynBoundParamScope!!.getValue(sizeName))
             )
 
             // 构造位捕获:界是 i32 局部绑定在构造位点的当前值(冻结)。
-            dynBoundValueScope -> {
-                val sym = lookupQuiet(ast.size)
+            sizeName != null && dynBoundValueScope -> {
+                val sym = lookupQuiet(sizeName)
                 if ((sym is LocalSymbol || sym is ParamSymbol) && sym.type == SemaType.I32) {
                     // 符号注入 TypeAst:Desugar 按此产出已解析的 CoreNameExpr。
                     ast.dynBoundSymbol = sym
-                    SemaType.Array(inner, null, DynBound.Local(ast.size))
+                    SemaType.Array(inner, null, DynBound.Local(sizeName))
                 } else if (sym is LocalSymbol || sym is ParamSymbol) {
                     diagnostics.error(
                         Category.Type, ast.span,
-                        "视图的界绑定 ${ast.size} 必须是 i32(得到 ${TypeDisplay.type(sym.type)})",
+                        "视图的界绑定 $sizeName 必须是 i32(得到 ${TypeDisplay.type(sym.type)})",
                     )
                     SemaType.Error
                 } else {
                     diagnostics.error(
                         Category.Name, ast.span,
-                        "尺寸名 ${ast.size} 未定义(需要 def 整数常量、i32 局部绑定或 ffi 长度参数)",
+                        "尺寸名 $sizeName 未定义(需要 def 整数常量、i32 局部绑定或 ffi 长度参数)",
                     )
                     SemaType.Error
                 }
             }
 
-            else -> {
+            sizeName != null -> {
                 diagnostics.error(
                     Category.Unimplemented, ast.span,
-                    "命名尺寸 ${ast.size} 需要 def 整数常量;动态界只在 bitcast 构造位与 ffi 签名可用",
+                    "命名尺寸 $sizeName 需要 def 整数常量;动态界只在 bitcast 构造位与 ffi 签名可用",
                 )
+                SemaType.Error
+            }
+
+            else -> {
+                diagnostics.error(Category.Unimplemented, ast.span, "动态数组尺寸暂只支持单个绑定名")
                 SemaType.Error
             }
         }
@@ -371,10 +383,25 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
                 SemaType.Error
             }
 
-            in structs -> SemaType.Struct(internal)
-            in variantTypes -> SemaType.Variant(internal)
-            in enumTables -> SemaType.Variant(internal)
-            in marks -> SemaType.Mark(internal)
+            in genericStructs -> {
+                if (ast.args.isEmpty()) {
+                    diagnostics.error(Category.Type, ast.span, "泛型 struct ::$shown 需要类型实参")
+                    SemaType.Error
+                } else {
+                    instantiateStructByAst(genericStructs.getValue(internal), ast.args, ast.span)
+                }
+            }
+
+            in structs, in variantTypes, in enumTables, in marks -> {
+                if (ast.args.isNotEmpty()) {
+                    diagnostics.error(Category.Type, ast.span, "类型 ::$shown 不接受类型实参")
+                    SemaType.Error
+                } else when (internal) {
+                    in structs -> SemaType.Struct(internal)
+                    in marks -> SemaType.Mark(internal)
+                    else -> SemaType.Variant(internal)
+                }
+            }
             else -> {
                 diagnostics.error(Category.Name, ast.span, ":: 路径不是类型:$shown")
                 SemaType.Error
@@ -382,12 +409,17 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         }
     }
 
-    is BuiltinPathType -> BuiltinTree.typeAt(ast.segments) ?: run {
-        diagnostics.error(
-            Category.Name, ast.span,
-            "%% 路径不存在:${ast.segments.joinToString(".")}(内建树见 docs/name-system.md)",
-        )
-        SemaType.Error
+    is BuiltinPathType -> {
+        if (ast.args.isNotEmpty()) {
+            diagnostics.error(Category.Type, ast.span, "内建路径 %%${ast.segments.joinToString(".")} 不接受类型实参")
+            SemaType.Error
+        } else BuiltinTree.typeAt(ast.segments) ?: run {
+            diagnostics.error(
+                Category.Name, ast.span,
+                "%% 路径不存在:${ast.segments.joinToString(".")}(内建树见 docs/name-system.md)",
+            )
+            SemaType.Error
+        }
     }
 
     is OrType -> {

@@ -961,6 +961,9 @@ internal fun Check.functionValueCall(
     expr: CallExpr, fn: SemaType.Fun, args: List<StandardExpr>, allowImmediate: Boolean
 ): SemaType {
     if (fn.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act（函数值）")
+    if (currentColor == Color.Def && fn.color != Color.Def) {
+        diagnostics.error(Category.Effect, expr.span, "def 只能调用 def 函数（函数值是 ${labelOf(fn.color)}）")
+    }
     val autoFailGated =
         immediateUseGate(expr, fn.immediate, fn.ret as? SemaType.Or, allowImmediate, expr.span)
     if (args.size != fn.params.size) {

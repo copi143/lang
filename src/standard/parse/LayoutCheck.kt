@@ -41,10 +41,7 @@ object LayoutCheck {
         when (node) {
             // struct/ffi struct/variant 的声明层逗号列表同规则,仅称谓与成员表不同。
             is LumosParser.StructDeclContext ->
-                checkDeclRegion("struct 字段", node, node.field(), tokens, diagnostics, lint)
-
-            is LumosParser.FfiStructDeclContext ->
-                checkDeclRegion("ffi struct 字段", node, node.field(), tokens, diagnostics, lint)
+                checkDeclRegion(if (node.FFI() != null) "ffi struct 字段" else "struct 字段", node, node.field(), tokens, diagnostics, lint)
 
             is LumosParser.VariantTypeDeclContext ->
                 checkDeclRegion("variant 成员", node, node.variant(), tokens, diagnostics, lint)

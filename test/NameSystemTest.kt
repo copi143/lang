@@ -110,4 +110,34 @@ class NameSystemTest : LumosTest() {
             assertTrue(reachable, "预导入 $bare -> ${target.joinToString(".")} 在树中不可达")
         }
     }
+
+    @Test
+    // qualifiedName 统一为 `(PP | CC)? NAME (DOT NAME)*`：不允许根前缀的声明位、模式位与构造位由 AstBuilder 清晰点名。
+    fun unifiedQualifiedNameValidatesPrefixesByPosition() {
+        this run "fun ::foo() -> i32 { return 0 }\nact main -> i32 { return 0 }" compile "函数声明名不能带 :: 前缀"
+        this run "val %%x = 1\nact main -> i32 { return 0 }" compile "常量声明名不能带 %% 前缀"
+        this run "struct A { x: i32 }\nimpl ::A { val k = 1 }\nact main -> i32 { return 0 }" compile "impl 块的类型名不能带 :: 前缀"
+        this run "use m = lib.foo\nact main -> i32 { return 0 }" compile "use 路径必须是字符串或全局根路径"
+        this run "act main -> i32 { val a: %%types.num.i32[i32] = 1 ; return 0 }" compile "内建路径 %%types.num.i32 不接受类型实参"
+        this run "act main -> i32 { val x = %%types.num.i32#{ a: 1 } ; return 0 }" compile "内建路径 %%types.num.i32 不能作为结构体构造"
+        this run """
+            variant V { a }
+            act main -> i32 {
+                val x = V.a
+                return match x {
+                    ::V.a => 1
+                }
+            }
+        """ compile "模式暂不支持 :: 根路径前缀"
+        this run """
+            struct S { a: i32 }
+            act main -> i32 {
+                val s = S#{ a: 1 }
+                return match s {
+                    ::S#{ a: 1 } => 1
+                    _ => 0
+                }
+            }
+        """ compile "struct 模式暂不支持 :: 根路径前缀"
+    }
 }

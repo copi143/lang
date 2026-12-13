@@ -131,7 +131,6 @@ class CoreVerifier(private val program: CoreProgram) {
                             expr.errBindSlotId?.let { id ->
                                 failIf(!defined.add(id), stage, "core-slot-resolution", expr.span, "catch 错误绑定的 id 缺失或重复")
                             }
-
                         else -> Unit
                     }
                     when (expr) {

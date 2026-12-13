@@ -702,7 +702,7 @@ class Desugar(
             expr.type,
             expr.span,
             // 错误绑定隐式为 e:非 or fail 的 RHS 一律携带(or fail 发散,不需要槽)。
-            expr.errBind ?: if (expr.right is FailExpr && expr.right.value == null) null else "e",
+            errBind = if (expr.right is FailExpr && expr.right.value == null) null else "e",
         )
 
         is IfExpr -> CoreIfExpr(

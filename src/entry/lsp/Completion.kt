@@ -386,7 +386,7 @@ object Completion {
         }
 
         override fun onErrBind(e: CatchExpr) {
-            e.errBind?.let { bind(it, null, null, e.span) }
+            bind("e", null, null, e.span)
         }
 
         /** 模式绑定:裸名是捕获(除非是变体成员名),`some(x)` 绑内层 x。 */
@@ -530,13 +530,11 @@ object Completion {
 
         is ParenType -> "(" + (typeText(t.inner) ?: "?") + ")"
         is SliceType -> "[]" + (typeText(t.inner) ?: "?")
-        is ArrayType -> "[" + t.size + "]" + (typeText(t.inner) ?: "?")
+        is ArrayType -> "[" + t.sizeText + "]" + (typeText(t.inner) ?: "?")
         is PtrType -> "[" + (typeText(t.inner) ?: "?") + "]"
         is AddrType -> "Addr[" + (typeText(t.inner) ?: "?") + "]"
         is OrType -> (typeText(t.ok) ?: "?") + " or " + (typeText(t.err) ?: "?")
-        is FunType, is ActType -> {
-            val f = t as FunType
-            "(" + f.params.joinToString { typeText(it) ?: "?" } + ") -> " + (f.ret?.let { typeText(it) } ?: "()")
-        }
+        is FunType ->
+            "${t.color.label}(" + t.params.joinToString { typeText(it) ?: "?" } + ") -> " + (t.ret?.let { typeText(it) } ?: "()")
     }
 }

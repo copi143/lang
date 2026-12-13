@@ -631,6 +631,7 @@ data class CoreCatchExpr(
     val right: CoreExpr,
     override val type: SemaType,
     override val span: Span,
+    /** 错误载荷绑定名(隐式 e);null = 裸 fail 重抛(右支不消费错误值)。 */
     val errBind: String? = null,
 ) : CoreExpr() {
     /** SlotResolve 分配的错误绑定位(errBind 非空时)。 */

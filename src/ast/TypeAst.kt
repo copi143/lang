@@ -8,11 +8,19 @@ import lumos.shared.diag.Span
 
 sealed interface TypeAst : SharedNode
 
-/** 全局根路径类型(::lib.ns.f):段列表,Check 按清单语境解析到依赖模块。 */
-data class GlobalPathType(val segments: List<String>, override val span: Span) : TypeAst
+/** 全局根路径类型(::lib.ns.T 或 ::lib.Box[i32]):段列表,Check 按清单语境解析到依赖模块。 */
+data class GlobalPathType(
+    val segments: List<String>,
+    override val span: Span,
+    val args: List<TypeAst> = emptyList(),
+) : TypeAst
 
 /** 内建根路径类型(%%types.num.i32):树路径,Check 解析到编译器内嵌名录。 */
-data class BuiltinPathType(val segments: List<String>, override val span: Span) : TypeAst
+data class BuiltinPathType(
+    val segments: List<String>,
+    override val span: Span,
+    val args: List<TypeAst> = emptyList(),
+) : TypeAst
 
 /** 具名类型(用户类型/内建软关键字)。 */
 data class NamedType(
@@ -43,7 +51,14 @@ internal fun TupleType.fieldList(): List<TupleTypeField> = fields
 
 data class SliceType(val inner: TypeAst, override val span: Span) : TypeAst
 
-data class ArrayType(val size: String, val inner: TypeAst, override val span: Span) : TypeAst {
+data class ArrayType(
+    /** 尺寸表达式:静态界由 Check 常量求值;动态界暂只取其中的 NameExpr。 */
+    val size: Expr,
+    val inner: TypeAst,
+    override val span: Span,
+    /** 源码形,仅用于诊断与 LSP 类型展示。 */
+    val sizeText: String,
+) : TypeAst {
     /** Check 注入:动态界 `[[N]T]` 捕获的局部绑定符号(仅 bitcast 构造位;Desugar 据此产出 CoreNameExpr)。 */
     var dynBoundSymbol: Symbol? = null
 }
@@ -54,6 +69,9 @@ data class OrType(val ok: TypeAst, val err: TypeAst, override val span: Span) : 
 
 data class ParenType(val inner: TypeAst, override val span: Span) : TypeAst
 
-data class FunType(val params: List<TypeAst>, val ret: TypeAst?, override val span: Span) : TypeAst
-
-data class ActType(val params: List<TypeAst>, val ret: TypeAst?, override val span: Span) : TypeAst
+data class FunType(
+    val color: Color,
+    val params: List<TypeAst>,
+    val ret: TypeAst?,
+    override val span: Span,
+) : TypeAst

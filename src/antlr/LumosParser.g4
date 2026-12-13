@@ -19,7 +19,6 @@ decl
     | constDecl
     | funDecl
     | structDecl
-    | ffiStructDecl
     | variantTypeDecl
     | enumTableDecl
     | markDecl
@@ -43,7 +42,7 @@ useTarget
     : NAME ASSIGN STRING
     | usePattern ASSIGN STRING
     | STRING
-    | NAME ASSIGN DCOLON qualifiedName
+    | NAME ASSIGN qualifiedName
     ;
 
 // 通配改名的别名模式:恰一个 *,前缀/后缀/前后缀(My* / *Vec / My*Vec)。
@@ -72,8 +71,6 @@ annotation: AT NAME (LPAREN annotationArg (COMMA annotationArg)* RPAREN)?;
 // 在后。取值在 Check 折常量并按注解的种类核对;@env 的绑定(name: Type)是
 // 形参声明不是值,保留独立形态。
 annotationArg: envBind | NAME ASSIGN freeExpr | freeExpr;
-// 命名参数:`sealed = true`;值是完整表达式(Check 折常量后按种类核对)。
-namedArg: NAME ASSIGN freeExpr;
 envBind: NAME COLON type;
 // 契约:身份集合的命名视图;签名以 Self 接收者(第一参数)标记实现位。
 // 依赖双向可写:A :> B(A 为 B 超集)/ A <: B(子集),推理归一为集合包含。
@@ -85,8 +82,8 @@ contractSig: NAME paramList (ARROW type)?;
 // 关键字);与签名行靠第二个记号区分(签名行的 NAME 后紧跟 `(`)。
 contractDefault: NAME NAME ASSIGN qualifiedName;
 
-// 限定名:实现位(fun A.foo)与依赖位的路径;更长路径预留给命名空间。
-qualifiedName: NAME (DOT NAME)*;
+// 限定路径：可选根前缀（%% 内建 / :: 全局）+ 点分名字段；声明位/模式位等不允许前缀处由 AstBuilder 校验。
+qualifiedName: (PP | CC)? NAME (DOT NAME)*;
 
 // 函数族声明统一(fun/act/def/ffi):注解可散布于 vis/ffi 两侧(与 constDecl 的
 // 注解在前形态对齐)。原分立规则的语法差异下沉到 Check 裁决:
@@ -119,10 +116,8 @@ paramList: LPAREN (param (COMMA param)*)? (COMMA ELLIPSIS (COLON type)?)? RPAREN
 // 未知前缀当作 val 处理,但 Check 阶段报错。
 param: annotation* (VAL | VAR | NAME)? NAME COLON type;
 
-structDecl: vis? IDENTITY? STRUCT NAME genericParams? LBRACE (field | COMMA | nl)* RBRACE;
-
-/** ffi struct:C 布局(声明序 + 自然对齐),字段域限 C 可表示类型;不可重排。 */
-ffiStructDecl: vis? FFI STRUCT NAME LBRACE (field | COMMA | nl)* RBRACE;
+// struct / identity struct / ffi struct 统一声明(ffi 不可带泛型,由构建器点名)。
+structDecl: vis? (IDENTITY | FFI)? STRUCT NAME genericParams? LBRACE (field | COMMA | nl)* RBRACE;
 field: NAME COLON type;
 
 // 尾逗号的取舍由布局规则裁决(单行禁/多行必,见 LayoutCheck)。
@@ -134,27 +129,20 @@ variant: NAME (LPAREN type RPAREN)?;
 enumTableDecl: vis? ENUM NAME LBRACE (tableHeader | tableRow | COMMA | nl)* RBRACE;
 tableHeader: LBRACK nameHeaderCol (tableCol | COMMA tableCol)* COMMA? RBRACK;
 nameHeaderCol: NAME COLON ENUM;
-tableCol: NAME COLON tableColType tableAttr*;
-tableColType: NAME;
-// 标注用 NAME 承载（unique / repeatable / index），避免它们成为全局关键字；取值在构建器校验。
-tableAttr: NAME;
+// 列表项:列名:类型名 [列标注...](标注用 NAME 承载:unique / repeatable / index,由构建器校验)。
+tableCol: NAME COLON NAME NAME*;
 tableRow: LBRACK NAME (COMMA freeExpr)* RBRACK;
 
 type: typePrimary (OR typePrimary)?;
 
 typePrimary
     : tupleType
-    | PP qualifiedName
-    | DCOLON qualifiedName
-    | LBRACK RBRACK type
-    | LBRACK arraySize RBRACK type
-    | LBRACK type RBRACK
-    | MUT LBRACK type RBRACK
+    | LBRACK RBRACK type // 切片
+    | LBRACK freeExpr RBRACK type // 数组
+    | LBRACK type RBRACK // 指针
     | funType
-    | actType
-    // Addr 软关键字化(ADDR 专词退役):Addr[...] 走具名类型路径
-    // (构建器把"Addr + 恰一实参"特判为 AddrType)。
-    | qualifiedName LBRACK type (COMMA type)* RBRACK
+	| MUT LBRACK type RBRACK // 下方的 qualifiedName 为 mut 时的情况，之后合并
+	| qualifiedName LBRACK type (COMMA type)* RBRACK // 泛型实参
     | qualifiedName
     | LPAREN type RPAREN
     ;
@@ -163,13 +151,9 @@ typePrimary
 // 混合写法(部分匿名部分命名)由构建器点名拒绝。
 tupleType: LPAREN (NAME COLON)? type (COMMA (NAME COLON)? type)+ RPAREN;
 
-funType: FUN funParamList (ARROW type)?;
-actType: ACT funParamList (ARROW type)?;
+funType: (DEF | FUN | ACT) LPAREN (type (COMMA type)*)? RPAREN (ARROW ret=type)?;
 
-funParamList: LPAREN (funParam (COMMA funParam)*)? RPAREN;
-funParam: type;
-
-arraySize: NUM | NAME;
+// 数组尺寸文法从宽接收表达式;静态尺寸由 Check 常量求值,动态界暂只接受单名。
 
 // 语句分隔:sep = 分号(显式)或换行(隐式),语句之间必须写。这不是风格检查——相邻语句若
 // 能零分隔,`f` 后的 `(` 就既是调用实参表又是下一条语句的开头,只能回溯整个调用之后按
@@ -253,36 +237,15 @@ withStmt
 // Void,值位门控在 freeExpr() 主分派收口;语句位由 ExprStmt 特判绕开——
 // 循环不产值不点名)。标签:`name@for` / `name@while`,配合
 // `break@name` / `continue@name` 跳转。
-// if:条件之后按首个记号分两种体——`{` 花括号形态,`,` 逗号简写。提公因式是为了让这个
-// 判定只看一个记号(两个备选各写一遍 `IF headExpr` 的话,预测要横跨整个条件)。
+// if:条件之后按首个记号分两种臂——`{` 花括号块,`,` 后接一条表达式。提公因式是为了让这个
+// 判定只看一个记号(两个备选各写一遍 `IF headExpr` 的话,预测要横跨整个条件)。每个 if 与 else
+// 独立选择形态,两个臂可以任意组合;`else if ...` 就是 elseBranch 的 freeExpr 中再嵌一个 ifExpr。
 ifExpr: IF headExpr ifTail;
-ifTail
-    : braceBlock (ELSE ifExpr | ELSE braceBlock)?
-    | shortTail
-    ;
-// 逗号简写(单行;要换行就加括号):`if c, a` ≡ `if c { a }`,`if c, a else b` ≡
-// `if c { a } else { b }`——AstBuilder 把两个臂各降成只含一条表达式语句的块,下游零
-// 改动(无 else 的 a 必须是 Unit 或发散,与花括号形态同一条规则)。else 归最近的 if:
-// then 位可以再嵌 if(`if a, if b, x else y` 的 else 属于内层),不加括号的嵌套靠这个
-// 约定消歧。
-shortTail: COMMA freeExpr (ELSE shortElse)?;
-// 简写的 else 位:与 freeExpr 同形的一条链,只是最底层不收花括号形态的 if 与裸花括号
-// 块——要写就加括号:`else (if c { … } else { … })`。`else if c, b else c` 这样的链照常
-// (简写形态的 if 在内)。
-// 为什么限制:ANTLR 的 SLL 预测用"近似后继"判一个分支是否还活着(规则结尾顺着所有调用
-// 点往外走,不分调用栈)。简写让 `else` 可以跟在表达式之后,于是每个普通的
-// `if c { … } else …` 在 `else` 处,"这个 else 归外层简写"的那一支也活着:else 位若能
-// 是花括号 if,这一支要把整个 else 部分并行模拟一遍——不简写的代码也跟着付预测代价
-// (实测 200 个生成程序 DFA 状态 +16%,if/else 密集的文件 125 → 755 个状态);else 位只收
-// 简写 if 时,这一支在条件结束处(见到 `{`)即死(同一批实测 +0.4%,125 → 128)。
-shortElse: shortElseBinary (OR freeCatchRhs)*;
-shortElseBinary: shortElseUnary (binOp shortElseUnary)*;
-shortElseUnary: (EXCL | AMP | MINUS) shortElseUnary | shortElsePostfix;
-shortElsePostfix: shortElsePrimary (postfixOp | lambdaSuffix)*;
-shortElsePrimary
-    : primaryAtom
-    | IF headExpr shortTail
-    ;
+ifTail: ifBranch (ELSE elseBranch)?;
+ifBranch: braceBlock | COMMA freeExpr;
+elseBranch: braceBlock | freeExpr;
+// 简写臂按花括号形态的同构降级:一条表达式包装成只含一条表达式语句的块,下游零改动(无 else
+// 时值必须是 Unit 或发散)。else 归最近的 if,不加括号的嵌套靠这个约定消歧。
 label: NAME AT;
 whileExpr: label? WHILE headExpr braceBlock;
 forExpr: label? FOR NAME IN headExpr (DOTDOT headExpr)? braceBlock;
@@ -302,13 +265,10 @@ forExpr: label? FOR NAME IN headExpr (DOTDOT headExpr)? braceBlock;
 // 左折叠(全部左结合)——阶梯写法下头部链要把 11 层各拷贝一份。or-catch 仍是独立的一层
 // (右侧的花括号块是隐式 e 的作用域)。移位是单 token '<<'/'>>';泛型实参用后缀方括号
 // Name[...],与数组 []T/定长 [3]T/指针 [T] 的前导形态零重叠——尖括号只剩比较用途。
-headExpr: headBinary (OR headCatchRhs)*;
-freeExpr: freeBinary (OR freeCatchRhs)*;
 // catch 右侧:错误绑定是隐式的 e(在 RHS 作用域定义,嵌套 catch 指最内层)。
-// 旧显式形态 `or name => expr` 的形状保留,Check 点名迁移(删除 'name =>',直接用 e)。
 // 右侧的花括号块(`x or { ... }`)经 primary 的 braceBlock 解析,由构建器豁免裸块裁决。
-headCatchRhs: NAME MATCHARROW headExpr | headExpr;
-freeCatchRhs: NAME MATCHARROW freeExpr | freeExpr;
+headExpr: headBinary (OR headBinary)*;
+freeExpr: freeBinary (OR freeBinary)*;
 headBinary: headUnary (binOp headUnary)*;
 freeBinary: freeUnary (binOp freeUnary)*;
 binOp
@@ -343,8 +303,8 @@ postfixOp
     | BITCAST type
     ;
 
-// primary 分三层:primaryAtom(其余备选)、if、裸花括号块——简写的 else 位只收其中不
-// 含花括号 if 的部分(见 shortElsePrimary),分出来才不必把 primaryAtom 的备选再抄一份。
+// primary:普通原子、if 或裸花括号块。裸块由构建器保留意图,检查层点名拒绝;
+// if/else 的结构块不经过这里的裸块通道。
 primary
     : primaryAtom
     | ifExpr
@@ -353,17 +313,12 @@ primary
 
 primaryAtom
     : tupleExpr
-    | PP qualifiedName
-    // struct 字面量必须排在裸路径(DCOLON qualifiedName / qualifiedName)之前:
+    // struct 字面量必须排在裸路径(qualifiedName)之前:
     // `::lib.P#{ v: 5 }` 否则会被解析成"裸路径 + 裸 Map 字面量语句"——
     // #{ 现在能开启新语句,裸路径的 follow 不再失败,歧义按备选序号取前者。
-    | (qualifiedName | DCOLON qualifiedName) (LBRACK type (COMMA type)* RBRACK)? LSHARPLBRACE (fieldInit | COMMA | nl)* RBRACE
-    | DCOLON qualifiedName
+    | qualifiedName (LBRACK type (COMMA type)* RBRACK)? LSHARPLBRACE (fieldInit | COMMA | nl)* RBRACE
     | MUT LPAREN freeExpr RPAREN
-    | NUM
-    | STRING
-    | CHAR
-    | CHAR_CODE
+    | literal
     // Map 字面量(键值映射门面):#{k: v, ...},空表 #{}(类型经期望);
     // 与 struct 字面量同族配对——带类型名是静态记录(struct),裸 #{ 是动态记录(Map)。
     // 键是表达式(取值语义),与 struct 字段名(编译期名字)相区别。
@@ -377,6 +332,8 @@ primaryAtom
     | LPAREN freeExpr RPAREN
     | LPAREN RPAREN
     ;
+
+literal: NUM | STRING | CHAR | CHAR_CODE;
 
 /** 终结表达式(跳转控制流单形态收尾,五关键字统一一条规则):产出 VoidNever
  *  (永不产出值)——合法位置 = 块尾表达式与独立语句(ExprStmt 包装,经
@@ -402,13 +359,10 @@ pattern
     : structPattern
     | tuplePattern
     | parenPattern
-    | NUM DOTDOT NUM
-    | NUM
+    | NUM (DOTDOT NUM)?
     | CHAR
     | CHAR_CODE
-    | NAME (LPAREN pattern RPAREN)?
-    | qualifiedName LPAREN pattern RPAREN
-    | qualifiedName
+    | qualifiedName (LPAREN pattern RPAREN)?
     ;
 
 // struct 模式 P#{ x: 子模式, y: _ }:未列字段忽略(通配)。

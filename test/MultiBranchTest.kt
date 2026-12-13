@@ -66,6 +66,24 @@ class MultiBranchTest : LumosTest() {
     }
 
     @Test
+    fun mixedIfElseChainBecomesMultiBranch() {
+        val core = Compiler().lowerToCore(
+            """
+            act main -> i32 {
+                var x = 0
+                if x == 1, print(1) else if x == 2 { print(2) } else print(3)
+                return 0
+            }
+            """.trimIndent(),
+        )
+
+        val main = core.functions.single { it.name == "main" }
+        val multi = main.body.stmts.filterIsInstance<CoreMultiBranch>().single()
+        assertEquals(2, multi.branches.size)
+        assertNotNull(multi.elseBlock)
+    }
+
+    @Test
     // 值位 else-if 链:`else if` 在语法树里是 else { <if 语句> },臂尾的 if 同样按表达式
     // 下降——此前按语句位下降,后续臂的值无人接,取到后续臂时得到零值。
     fun elseIfChainAsValue() = this run """

@@ -220,17 +220,16 @@ class ErrorHandlingTest : LumosTest() {
     }
 
     @Test
-    // 旧显式绑定 or name => 退役:形状保留,Check 点名迁移。
-    fun oldExplicitBindRejected() {
-        val d = this run """
+    // 旧显式绑定 `or name => expr` 已从文法移除:语法层即拒绝(错误绑定恒为隐式 e)。
+    fun oldExplicitBindIsRejected() {
+        this run """
         variant Err { boom }
         fun f() -> i32 or Err { fail boom }
         act main -> i32 {
             print(f() or e => -1)
             return 0
         }
-        """ compileDiagnostic "已改为隐式 e"
-        assertEquals(Category.Result, d.category)
+        """ compile "mismatched input '=>'"
     }
 
     @Test

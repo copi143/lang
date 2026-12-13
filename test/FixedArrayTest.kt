@@ -50,9 +50,26 @@ class FixedArrayTest : LumosTest() {
         // def/顶层 val 整数常量作静态界:与字面量同通道(编译期常量折叠)。
         this run "val N: i32 = 3\nact main -> i32 { val a: [N]i32 = #[1, 2, 3] ; print(a[2]) ; return 0 }" expect "3\n"
         this run "act main -> i32 { val a: [0]i32 = #[] ; return 0 }" compile "定长数组的尺寸必须为正"
+        this run "act main -> i32 { val a: [1 - 1]i32 = #[] ; return 0 }" compile "定长数组的尺寸必须为正"
+        this run "act main -> i32 { val a: [\"x\"]i32 = #[] ; return 0 }" compile "定长数组的尺寸必须是整数"
         // 非常量绑定不是编译期界(托管位没有动态界;动态界只在 bitcast/ffi 语境)。
         this run "act main -> i32 { val n: i32 = 3 ; val a: [n]i32 = #[1, 2, 3] ; return 0 }" compile "动态界只在 bitcast 构造位与 ffi 签名可用"
+        this run "act main -> i32 { val n: i32 = 3 ; val a: [n + 1]i32 = #[1, 2, 3] ; return 0 }" compile "非编译期常量"
     }
+
+    @Test
+    fun constantExpressionSizes() = this run """
+    val N: i32 = 2
+    def twice(n: i32) -> i32 { return n * 2 }
+    act main -> i32 {
+        val a: [N + 1]i32 = #[1, 2, 3]
+        val b: [twice(N)]i32 = #[4, 5, 6, 7]
+        val c: [(1 + 1) * 2]i32 = #[8, 9, 10, 11]
+        print(len(a)); print(len(b)); print(len(c))
+        print(a[2] + b[3] + c[0])
+        return 0
+    }
+    """ expect "3\n4\n4\n18\n"
 
     @Test
     fun pushRejectedSliceConcatProduceDynamic() {

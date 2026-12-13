@@ -4,8 +4,10 @@ package lumos.shared.num
  * 数字字面量的统一解析(表达式字面量与 match 模式共用)。
  *
  * 文法(LumosLexer.g4)以单条 NUM 规则吃满最长匹配，进入解析的文本形态:
- *   十进制   = 数字位串，可带一个点(点后必须数字)  如 1_000 / 1.5 / 1.5'f64
+ *   十进制   = 数字开头的连续位串,词法允许点重复或位于末尾;合法形态点至多一个且点后非空
+ *             如 1_000 / 1.5 / 1.5'f64
  *   进制     = \[bBoOhH]' + 位串                    如 b'1010 / h'deff_f32
+ *   词法边界 = 不吞范围运算符 ..,其余畸形点形态尽量整词保留
  *   后缀     = 最后一个 ' 之后的类型名              如 123'i32 / 456'f32(无点浮点)
  *   分隔符   = 夹在位之间的 _(纯分组，解析时剥除)
  *
@@ -107,7 +109,7 @@ object NumberLiterals {
             return lit(value, tag)
         }
 
-        // ---- 十进制:至多一个点(词法已保证点后是数字);f 后缀/指数段 = 浮点 ----
+        // ---- 十进制:点数量、点后内容等形态错误在此整词点名;f 后缀/指数段 = 浮点 ----
         val body = if (tag == null) raw else raw.substring(0, q)
         if (body.startsWith('.')) return bad(raw, "小数点前必须有数字（如 0.1）：$raw")
 
@@ -164,7 +166,10 @@ object NumberLiterals {
         if (dot == 1) {
             val dotIdx = body.indexOf('.')
             val afterDot = body.substring(dotIdx + 1)
-            if (afterDot.isNotEmpty() && afterDot.first().isLetter()) {
+            if (afterDot.isEmpty()) {
+                return bad(raw, "小数点后缺少数字")
+            }
+            if (afterDot.first().isLetter()) {
                 return bad(raw, "数字字面量不能直接接点运算符，请写成 (3).twice 这种形式：$raw")
             }
         }

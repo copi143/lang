@@ -47,22 +47,26 @@ DEF: 'def'; // 纯函数 + 允许编译期执行
 FUN: 'fun'; // 纯函数
 ACT: 'act'; // 副作用函数
 
-USE: 'use';
-FFI: 'ffi';
-CONTRACT: 'contract';
+// 绑定
+VAL: 'val'; // 不可变绑定
+VAR: 'var'; // 可变绑定
 
-VAL: 'val';
-VAR: 'var';
-MUT: 'mut';
-IDENTITY: 'identity';
+USE: 'use'; // 别名 / 导入
 
-STRUCT: 'struct';
-VARIANT: 'variant';
-ENUM: 'enum';
-MARK: 'mark';
-IMPL: 'impl';
+FFI: 'ffi'; // 外部变量与函数
 
-// 块终结符
+CONTRACT: 'contract'; // 契约 / trait / 接口
+
+MUT: 'mut'; // 可变包装
+
+IDENTITY: 'identity'; // 身份类型 / identity struct
+STRUCT: 'struct'; // 结构
+VARIANT: 'variant'; // 变体 / tagged union
+ENUM: 'enum'; // 枚举 / 静态表
+MARK: 'mark'; // 带身份空单例，目前编译期擦除
+IMPL: 'impl'; // 实现块
+
+// 块终结符，具名函数作为硬边界，其余边界均可穿过
 RETURN: 'return'; // 退出具名函数
 LEAVE: 'leave'; // 退出匿名函数
 BREAK: 'break'; // 终止整个迭代
@@ -70,14 +74,14 @@ CONTINUE: 'continue'; // 进入下一次迭代
 FAIL: 'fail'; // 失败
 
 // 块声明符
-IF: 'if'; // 条件块
-ELSE: 'else'; // 条件块
-MATCH: 'match'; // 条件块
+IF: 'if';
+ELSE: 'else';
+MATCH: 'match';
 FOR: 'for';
 WHILE: 'while';
 
 AND: 'and'; // 保留字
-OR: 'or'; // 错误类型 / 错误处理
+OR: 'or'; // 错误类型与错误处理
 
 IN: 'in';
 WITH: 'with';
@@ -87,66 +91,86 @@ PIN: 'pin';
 AS: 'as';
 ASQ: 'as?';
 TO: 'to';
+TOQ: 'to?';
 BITCAST: 'bitcast';
 
-ANDAND: '&&';
-OROR: '||';
-
-ARROW: '->';
-
-AT: '@'; // 注解、标签
+AT: '@'; // 注解与标签
 
 // ---- 标点与运算符(多字符在前,同名不再依赖次序;最长匹配由 ANTLR 保证) ----
 
 // 根标记，用于限定路径，不写则按照作用域向上查找直到文件根
 PP: '%%'; // 内建
-DCOLON: '::'; // 全局
+CC: '::'; // 全局
 
 // 契约依赖方向
 SUPSET: ':>';
 SUBSET: '<:';
 
+ARROW: '->';
+LARROW: '-->';
+DARROW: '->>';
 MATCHARROW: '=>';
+LFATARROW: '==>';
+DFATARROW: '=>>';
 
+// 逻辑运算符
+ANDAND: '&&';
+OROR: '||';
+
+// 算术/二进制运算符，所有运算必须纯
+
+// 比较运算符
 EQ: '==';
 NE: '!=';
 LE: '<=';
 GE: '>=';
-DOTDOT: '..';
-
-COLON: ':';
-ASSIGN: '=';
 LT: '<';
 GT: '>';
-COMMA: ',';
-// 花括号边界:括号深度按最内层花括号重新计数(见 savedBracketDepth)。
-LBRACE: '{' { savedBracketDepth.addLast(bracketDepth); bracketDepth = 0; };
-RBRACE: '}' { bracketDepth = savedBracketDepth.isEmpty() ? bracketDepth : savedBracketDepth.removeLast(); };
-DOT: '.';
-STAR: '*';
-ROL: '<<~';
+
+// 按位运算
+PIPE: '|'; // 或
+AMP: '&'; // 与
+CARET: '^'; // 异或
+EXCL: '!'; // 取反
+
+// 移位运算
 SHL: '<<';
 SHR: '>>';
-PIPE: '|';
-CARET: '^';
-AMP: '&';
+ROL: '<<~';
+ROR: '~>>';
+
+// 算术运算
 PLUS: '+';
 MINUS: '-';
+STAR: '*';
 SLASH: '/';
-ROR: '~>>';
-TILDE: '~';
-EXCL: '!';
 PERCENT: '%';
-SEMI: ';';
+
+COLON: ':'; // 类型位标记 / 泛型约束 (name: Type)
+ASSIGN: '=';
+COMMA: ',';
+
+TILDE: '~'; // 保留
+
+SEMI: ';'; // 语句分隔符
+
+DOT: '.';
+DOTDOT: '..';
+ELLIPSIS: '...';
 
 // 括号对:() 与 [] 维护深度(括号内换行隐藏);#[ 同为开括号家族,#{ 是花括号边界。
 LPAREN: '(' { bracketDepth++; };
+LSHARPLPAREN: '#(' { bracketDepth++; };
 RPAREN: ')' { if (bracketDepth > 0) bracketDepth--; };
-ELLIPSIS: '...';
-LSHARPBRACK: '#[' { bracketDepth++; };
-LSHARPLBRACE: '#{' { savedBracketDepth.addLast(bracketDepth); bracketDepth = 0; };
+
 LBRACK: '[' { bracketDepth++; };
+LSHARPBRACK: '#[' { bracketDepth++; };
 RBRACK: ']' { if (bracketDepth > 0) bracketDepth--; };
+
+// 花括号边界:括号深度按最内层花括号重新计数(见 savedBracketDepth)。
+LBRACE: '{' { savedBracketDepth.addLast(bracketDepth); bracketDepth = 0; };
+LSHARPLBRACE: '#{' { savedBracketDepth.addLast(bracketDepth); bracketDepth = 0; };
+RBRACE: '}' { bracketDepth = savedBracketDepth.isEmpty() ? bracketDepth : savedBracketDepth.removeLast(); };
 
 // ---- 标识符与字面量 ----
 
@@ -156,18 +180,17 @@ NAME: (LETTER | '_') (LETTER | DIGIT | '_')*;
 // (内部修饰名分隔符/限定路径分隔符/C 字符串边界,见 QuotedNameCheck),内容含之由解析层点名。 展开开关开启时(编译路径)此处直接改写成 NAME:下游一切位置等价。
 QNAME:
 	'$"' (~["\\\r\n] | '\\' .)* '"' {
-    if (unfoldQuotedNames) {
-        setType(NAME);
-        setText(unfoldQuotedName(getText()));
-    }
-};
+        if (unfoldQuotedNames) {
+            setType(NAME);
+            setText(unfoldQuotedName(getText()));
+        }
+    };
 
-// 数字字面量:单规则吃满最长匹配——十进制(可带一个点,点后必须是数字)、 进制前缀(b'/o'/h' 小写正式,大写整词识别后由解析层点名)、分隔符 _、 后缀定界 '(123'i32 /
-// 456'f32 无点浮点 / h'def'f32);指数 p/n(1.5p3/1.5n3) 也全在位串内——字面量内没有任何符号特判,+/- 恒为运算符;f' 是浮点位形态
-// (位模式直译,宽度由位数决定,见 NumberLiterals)。' 在位串内,故 123'i32'a 也是一个 token(双后缀由解析层点名),词法永不撕裂。
-NUM:
-	[0-9] [0-9A-Za-z_']* ('.' [0-9A-Za-z_'] [0-9A-Za-z_']*)?
-	| [bBfFoOhH] '\'' [0-9A-Za-z_.']*;
+// 数字字面量:单规则吃满最长匹配——位串中的点可重复或位于末尾,畸形形态由解析层整词点名;但点号后紧跟另一个点号时停止,
+// 不吞范围运算符 ..(1..5 / h'1..h'5 仍分成 NUM DOTDOT NUM)。进制前缀(b'/o'/h' 小写正式,大写整词识别后由解析层点名)、分隔符 _、
+// 后缀定界 '(123'i32 / 456'f32 无点浮点 / h'def'f32);指数 p/n(1.5p3/1.5n3) 也全在位串内——字面量内没有任何符号特判,+/- 恒为运算符;
+// f' 是浮点位形态(位模式直译,宽度由位数决定,见 NumberLiterals)。' 在位串内,故 123'i32'a 也是一个 token(双后缀由解析层点名),词法永不撕裂。
+NUM: ([0-9] | [bBfFoOhH] '\'') ([0-9A-Za-z_'] | '.' {_input.LA(1) != '.'}?)*;
 
 STRING: '"' (~["\\\r\n] | '\\' .)* '"';
 // 字符字面量：撇号前缀 + 一个码点（'A / '字 / ''），不设闭合引号。 换行排除在外：断行错误应报错，而不是静默吞成 LF 字符值（书写请用 \'0a）。

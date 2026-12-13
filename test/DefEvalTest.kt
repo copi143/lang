@@ -494,4 +494,36 @@ class DefEvalTest : LumosTest() {
 
     @Test
     fun infiniteFloatToIntIsReported() = this run "def f() -> i32 { return (1.0 / 0.0) to i32 }\nact main -> i32 { print(f()) ; return 0 }" compile "def 求值：浮点转整数越界"
+
+    @Test
+    // funType 统一支持 (DEF | FUN | ACT)：def(...) 可作函数值类型，且颜色满足 def ⊆ fun ⊆ act。
+    fun defFunctionTypeAndColorSubtyping() {
+        this run """
+        def inc(x: i32) -> i32 { return x + 1 }
+        fun applyDef(f: def(i32) -> i32, x: i32) -> i32 { return f(x) }
+        fun applyFun(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
+        act applyAct(f: act(i32) -> i32, x: i32) -> i32 { return f(x) }
+        act main -> i32 {
+            val d: def(i32) -> i32 = inc
+            print(d(1))
+            print(applyDef(inc, 2))
+            print(applyFun(inc, 3))
+            print(applyAct(inc, 4))
+            return 0
+        }
+        """ expect "2\n3\n4\n5\n"
+
+        // fun / act 函数值不能传入 def(...) 类型位。
+        this run """
+        fun inc(x: i32) -> i32 { return x + 1 }
+        fun takeDef(f: def(i32) -> i32) -> i32 { return f(1) }
+        act main -> i32 { print(takeDef(inc)) ; return 0 }
+        """ compile "def 不能调用 fun：fun 函数值不能用于 def 位置"
+
+        this run """
+        act side(x: i32) -> i32 { print(x) ; return x }
+        fun takeDef(f: def(i32) -> i32) -> i32 { return f(1) }
+        act main -> i32 { print(takeDef(side)) ; return 0 }
+        """ compile "def 不能调用 act：act 函数值不能用于 def 位置"
+    }
 }

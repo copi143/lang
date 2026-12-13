@@ -1,7 +1,6 @@
 package lumos
 
 import lumos.ast.FunDecl
-import lumos.shared.diag.Category
 import lumos.shared.diag.DiagnosticBag
 import lumos.standard.ast.BindStmt
 import lumos.standard.ast.Block
@@ -20,8 +19,8 @@ import kotlin.test.assertNull
  * if 的逗号简写：`if c, a` ≡ `if c { a }`，`if c, a else b` ≡ `if c { a } else { b }`。
  * - 两个臂各是一条表达式；无 else 时 a 必须是 Unit 或发散（与花括号形态同一条规则）；
  * - 单行书写（逗号后换行即中断表达式），跨行用小括号；
- * - else 归最近的 if：then 位可以再嵌 if；简写的 else 位可以接简写 if（`else if c, b else c`），
- *   花括号形态的 if 要加括号（见 LumosParser.g4 的 shortElsePrimary）。
+ * - else 归最近的 if；每个 if 与 else 独立选择花括号块或单表达式形态，两种形态可任意混写；
+ * - `else if ...` 就是 else 表达式位嵌套另一个 if，两种 if 形态都不需要额外括号。
  */
 class IfShorthandTest : LumosTest() {
 
@@ -75,7 +74,7 @@ class IfShorthandTest : LumosTest() {
     @Test
     // else 归最近的 if：内层先取走紧随的 else，外层要有自己的 else（`if a, if b, 1 else 2`
     // 是 `if a, (if b, 1 else 2)`，外层无 else 而臂非 Unit——同样报"if 表达式需要 else"）。
-    // then 位也可以嵌花括号 if：它接不了表达式形式的 else，那样的 else 就归外层。
+    // 花括号与简写可以混写；多个 else 依次归最近且尚未闭合的 if。
     fun elseBindsToNearestIf() = this run """
         fun idb(b: bool) -> bool { return b }
         fun g() -> i32 {
@@ -93,7 +92,7 @@ class IfShorthandTest : LumosTest() {
     """ expect "25\n21\n"
 
     @Test
-    // 简写的 else 位可以接简写 if（链）；花括号形态的 if 要加括号。
+    // else 表达式位可以直接嵌任意形态的 if；括号仍可用于显式分组。
     fun elseIfChain() = this run """
         fun rate(n: i32) -> i32 {
             return if n > 10, 3 else if n > 5, 2 else 1
@@ -186,29 +185,28 @@ class IfShorthandTest : LumosTest() {
     }
 
     @Test
-    // 简写的 else 位不收花括号形态的 if：点名要加括号；括号起来即可。
-    fun braceIfInElsePositionNeedsParentheses() {
-        val d = this run """
-            fun idb(b: bool) -> bool { return b }
-            fun g() -> i32 {
-                val a = if idb(true), 1 else if idb(false) { 2 } else { 3 }
-                return a
-            }
-            act main -> i32 { return 0 }
-        """ compileDiagnostic "简写的 else 位不能直接写花括号形态的 if"
-        assertEquals(Category.Syntax, d.category)
-        assertEquals(4, d.span.line, d.message)
-        this run """
-            fun idb(b: bool) -> bool { return b }
-            fun g() -> i32 {
-                return if idb(true), 1 else (if idb(false) { 2 } else { 3 })
-            }
-            act main -> i32 {
-                print(g())
-                return 0
-            }
-        """ expect "1\n"
-    }
+    // if 与 else 各自独立选择形态；else if 的两种形态也都无需额外括号。
+    fun branchShapesAreIndependent() = this run """
+        act main -> i32 {
+            print(if true { 1 } else { 2 })
+            print(if false, 1 else { 2 })
+            print(if false { 1 } else 2)
+            print(if false, 1 else 2)
+            print(if false { 1 } else if true, 2 else { 3 })
+            print(if false, 1 else if true { 2 } else 3)
+            return 0
+        }
+    """ expect "1\n2\n2\n2\n2\n2\n"
+
+    @Test
+    // 花括号 if 也能接简写 else，因此它同样按最近 if 原则取走第一个 else。
+    fun mixedNestedElseBindsToNearestIf() = this run """
+        act main -> i32 {
+            print(if true, if false { 1 } else 2 else 3)
+            print(if false, if false { 1 } else 2 else 3)
+            return 0
+        }
+    """ expect "2\n3\n"
 
     @Test
     // 简写之后同一行紧跟语句：与其它语句一样缺分隔符（SYN-001，补分号重解析）。

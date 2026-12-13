@@ -193,7 +193,6 @@ private fun Check.narrowUserTypes(file: String?, ast: TypeAst): List<Pair<String
             is AddrType -> walk(t.inner)
             is TupleType -> t.fields.forEach { walk(it.type) }
             is FunType -> { t.params.forEach { walk(it) }; t.ret?.let { walk(it) } }
-            is ActType -> { t.params.forEach { walk(it) }; t.ret?.let { walk(it) } }
             else -> Unit
         }
     }

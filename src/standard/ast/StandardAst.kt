@@ -356,11 +356,11 @@ data class MatchExpr(val scrutinee: StandardExpr, val arms: List<MatchArm>, over
     var exhaustive: Boolean = false
 }
 
+/** `left or right`:错误分支隐式绑定 e(RHS 作用域可见)。 */
 data class CatchExpr(
     val left: StandardExpr,
     val right: StandardExpr,
     override val span: Span,
-    val errBind: String? = null,
 ) : StandardExpr()
 
 data class IfExpr(

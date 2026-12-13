@@ -1,11 +1,14 @@
 package lumos
 
 import lumos.entry.Compiler
+import lumos.parse.LumosLexer
 import lumos.shared.diag.Category
 import lumos.shared.num.NumLit
 import lumos.shared.num.NumberLiterals
 import lumos.shared.num.RationalNumber
 import lumos.shared.diag.CompileError
+import org.antlr.v4.runtime.CharStreams
+import org.antlr.v4.runtime.Token
 import java.math.BigInteger
 import kotlin.test.assertFailsWith
 import kotlin.test.Test
@@ -14,6 +17,16 @@ import kotlin.test.assertTrue
 
 /** 数字字面量统一解析：后缀 '定界、分隔符、进制、无点浮点，与三处消费点(表达式/浮点/match 模式)。 */
 class NumberLiteralTest : LumosTest() {
+    private fun lex(raw: String): List<Pair<Int, String>> {
+        val lexer = LumosLexer(CharStreams.fromString(raw))
+        val result = mutableListOf<Pair<Int, String>>()
+        while (true) {
+            val token = lexer.nextToken()
+            if (token.type == Token.EOF) return result
+            result += token.type to token.text
+        }
+    }
+
     // ----- NumberLiterals.parse:整数 -----
 
     @Test
@@ -89,6 +102,35 @@ class NumberLiteralTest : LumosTest() {
         // ' 在位串内:双后缀是一个 token 进解析层,点名而非撕成两个字面量。
         val n = NumberLiterals.parse("123'i32'a")
         assertTrue(n is NumLit.Bad && n.reason.contains("后缀只能有一个"))
+    }
+
+    @Test
+    fun malformedDottedDecimalsRemainSingleNumToken() {
+        for (raw in listOf("1.2.3", "1.", "1.foo.bar")) {
+            assertEquals(listOf(LumosLexer.NUM to raw), lex(raw))
+        }
+        this run "act main -> i32 { val x = 1.2.3; return 0 }" compile "小数点至多一个"
+        this run "act main -> i32 { val x = 1.; return 0 }" compile "小数点后缺少数字"
+    }
+
+    @Test
+    fun rangeOperatorIsNotAbsorbedIntoNum() {
+        assertEquals(
+            listOf(LumosLexer.NUM to "1", LumosLexer.DOTDOT to "..", LumosLexer.NUM to "5"),
+            lex("1..5"),
+        )
+        assertEquals(
+            listOf(LumosLexer.NUM to "0", LumosLexer.DOTDOT to "..", LumosLexer.NAME to "n"),
+            lex("0..n"),
+        )
+        assertEquals(
+            listOf(LumosLexer.NUM to "1.2", LumosLexer.DOTDOT to "..", LumosLexer.NUM to "5"),
+            lex("1.2..5"),
+        )
+        assertEquals(
+            listOf(LumosLexer.NUM to "h'1", LumosLexer.DOTDOT to "..", LumosLexer.NUM to "h'5"),
+            lex("h'1..h'5"),
+        )
     }
 
     @Test

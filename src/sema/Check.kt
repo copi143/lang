@@ -913,9 +913,15 @@ class Check(
         if (expected == actual) return
         if (expected is SemaType.Fun && actual is SemaType.Fun) {
             if (expected.params == actual.params && expected.ret == actual.ret && expected.immediate == actual.immediate) {
-                if (expected.color == Color.Act && actual.color == Color.Fun) return
+                // 颜色单调放宽：def ⊆ fun ⊆ act（更纯的函数值可传入更宽松的函数类型位）。
+                if (actual.color.ordinal <= expected.color.ordinal) return
                 if (expected.color == Color.Fun && actual.color == Color.Act) {
                     diagnostics.error(Category.Effect, span, "fun 不能调用 act：act 函数值不能用于 fun 位置")
+                    return
+                }
+                if (expected.color == Color.Def) {
+                    val actualLabel = labelOf(actual.color)
+                    diagnostics.error(Category.Effect, span, "def 不能调用 $actualLabel：$actualLabel 函数值不能用于 def 位置")
                     return
                 }
             }
@@ -1316,7 +1322,7 @@ class Check(
                 defOk -> {
                     diagnostics.error(
                         Category.Syntax, e.span,
-                        "$where 的 def 求值体引用了未定义的名字 ${e.name}(可用:形参/true/false/顶层常量/def 函数)",
+                        "$where 引用了未定义或非编译期常量的名字 ${e.name}(可用:形参/true/false/顶层常量/def 函数)",
                     )
                     null
                 }

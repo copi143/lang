@@ -23,7 +23,10 @@ internal abstract class StandardWalker {
         is ParenType -> type(t.inner)
         is PtrType -> type(t.inner)
         is SliceType -> type(t.inner)
-        is ArrayType -> type(t.inner)
+        is ArrayType -> {
+            expr(t.size)
+            type(t.inner)
+        }
         is AddrType -> type(t.inner)
         is OrType -> {
             type(t.ok)
@@ -31,11 +34,6 @@ internal abstract class StandardWalker {
         }
 
         is FunType -> {
-            t.params.forEach(::type)
-            type(t.ret)
-        }
-
-        is ActType -> {
             t.params.forEach(::type)
             type(t.ret)
         }
@@ -179,7 +177,7 @@ internal abstract class StandardWalker {
     protected open fun onNewExpr(e: NewExpr) {}
     protected open fun onResultExpr(e: ResultExpr) {}
 
-    /** catch 的 err 绑定(在左右值之间求值);默认无动作。 */
+    /** catch 的隐式错误绑定 e(在左右值之间进入 RHS 作用域);默认无动作。 */
     protected open fun onErrBind(e: CatchExpr) {}
 
     /** lambda:默认走参数类型 + 体 + 尾表达式；补全覆写为绑参数名。 */

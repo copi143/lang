@@ -79,9 +79,8 @@ class CoreEval(private val program: CoreProgram) {
         fun collectRefs(block: CoreBlock) {
             object : CoreWalk() {
                 override fun walkExpr(e: CoreExpr) {
-                    val callee = (e as? CoreCallExpr)?.callee as? CoreNameExpr
-                    if (callee != null && callee.name in defFns && callee.symbol is FunSymbol) {
-                        if (kept.add(callee.name)) queue.addLast(callee.name)
+                    if (e is CoreNameExpr && e.name in defFns && e.symbol is FunSymbol) {
+                        if (kept.add(e.name)) queue.addLast(e.name)
                     }
                     super.walkExpr(e)
                 }

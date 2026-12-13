@@ -1446,15 +1446,8 @@ internal fun Check.catchExpr(expr: CatchExpr, expected: SemaType? = null): SemaT
         expr(expr.right)
         return SemaType.Error
     }
-    // 旧显式绑定 or name =>:迁移期点名——错误绑定已改为隐式 e。
-    if (expr.errBind != null) {
-        diagnostics.error(
-            Category.Result, expr.span,
-            "or 的错误绑定已改为隐式 e——删除 '${expr.errBind} =>',右侧直接使用 e",
-        )
-    }
     val leftPayload = exprPayloads[expr.left]
-    if (expr.errBind == null) {
+    run {
         val fail = expr.right as? FailExpr
         if (fail != null && fail.value == null) {
             val ret = currentReturn as? SemaType.Or
@@ -1536,16 +1529,6 @@ internal fun Check.catchExpr(expr: CatchExpr, expected: SemaType? = null): SemaT
             }
         }
     }
-    // 旧形态(errBind 非空):迁移点名后按原绑定检查,避免级联假错。
-    val afterLeft = snapshotDomains()
-    push()
-    define(LocalSymbol(expr.errBind, orTy.err, BindKind.Val), expr.span)
-    val right = expr(expr.right, expected = orTy.ok)
-    pop()
-    val afterRight = snapshotDomains()
-    restoreDomains(if (isDivergingType(right) || exprNeverFallsThrough(expr.right)) afterLeft else mergeDomains(afterLeft, afterRight))
-    expect(expr.right.span, orTy.ok, right)
-    return orTy.ok
 }
 
 /** while 单形态:产出 Void(值位门控在主分派;语句位经 ExprStmt 特判调用)。 */
