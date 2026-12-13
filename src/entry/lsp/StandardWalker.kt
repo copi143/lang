@@ -123,7 +123,10 @@ internal abstract class StandardWalker {
             se.fields.forEach { expr(it.second) }
         }
 
-        is ArrayLit -> se.elements.forEach(::expr)
+        is ArrayLit -> {
+            se.elemType?.let(::type)
+            se.elements.forEach(::expr)
+        }
         is GroupExpr -> expr(se.inner)
         is WrapExpr -> expr(se.inner)
         is ResultExpr -> {

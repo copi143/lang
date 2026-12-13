@@ -87,6 +87,8 @@ data class AssignStmt(
     var value: StandardExpr,
     override val span: Span,
     var op: BinOp? = null,
+    /** 源码中二元运算符与 = 被空白或注释拆开;由 Check 点名拒绝。 */
+    val splitCompoundOp: Boolean = false,
 ) : Stmt {
     /** Check 回填:ValueFlow 证明的右值非空整数半开区间 [lo, hi)，供 BoundsProve 消费。 */
     var valueRange: Pair<BigInteger, BigInteger>? = null
@@ -314,9 +316,9 @@ data class NewExpr(
     var typeArgs: List<TypeAst> = emptyList(),
 ) : StandardExpr()
 
-/** 数组字面量 `#[e, ...]`;elemTypeName 是可选的显式元素类型标注(`i32#[1, 2]`)。 */
+/** 数组字面量 `#[e, ...]`;elemType 是可选的显式元素类型标注(`i32#[1, 2]`)。 */
 data class ArrayLit(
-    val elemTypeName: String?,
+    val elemType: TypeAst?,
     val elements: List<StandardExpr>,
     override val span: Span,
 ) : StandardExpr()

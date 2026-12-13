@@ -27,13 +27,14 @@ decl
     | implBlock
     ;
 
-// 可见性:pub(对所有人可见)/ prv(只有本文件可见);什么都不写 = 包内可见(默认,没有
-// 关键字)。包 = 清单目录,见 docs/name-system.md §8.1。
-vis: PUB | PRV;
+// 定义块，用于批量附加注解，裸块仍然拒绝，至少附加一个注解
+declBlock: annotation+ LBRACE (decl | nl)* RBRACE;
 
-// 能力域块:`@rawmem { ... }` / `@normal { ... }`——块内全部声明获得该域
-// (ffi 声明=通道归类,lumos 函数=能力授予);声明级注解与块取并集。
-// v1 块不可嵌套,块内只收函数类声明(构建器点名)。
+// 可见性
+// - pub 对所有人可见
+// - prv 只有本文件可见
+// - 默认包内可见
+vis: PUB | PRV;
 
 // use:左别名 = 文件路径(规范形);省略别名 = 文件 stem(- 格式化为 _);
 // pub use = 导入并转发(聚合入口文件的写法)。全局根导入(::)期 3。
@@ -48,7 +49,7 @@ useTarget
 // 通配改名的别名模式:恰一个 *,前缀/后缀/前后缀(My* / *Vec / My*Vec)。
 usePattern: NAME? STAR NAME?;
 
-markDecl: vis? MARK NAME;
+markDecl: annotations? vis? annotations? MARK NAME;
 
 // impl 块:在 owner 类型上批量附加静态成员,内部 val 省略 owner 前缀。
 // `impl A { val a = 1; val b = 2 }` 等价于 `val A.a = 1; val A.b = 2`。
@@ -56,25 +57,29 @@ markDecl: vis? MARK NAME;
 // 静态成员的检查/求值/导出与顶层 val 同一条管线(见 docs/language-design.md 静态成员条目)。
 implBlock: vis? IMPL qualifiedName LBRACE (constDecl | nl)* RBRACE;
 
-// 能力域块:注解 + 声明块;域语义与校验在 Check(见 docs/language-design.md 能力域节)。
-declBlock: annotation+ LBRACE (decl | nl)* RBRACE;
+// 顶层暂时只支持 val，var 目前不支持
+constDecl
+    : annotations? vis?
+      annotations? FFI?
+      annotations? (VAL | VAR)
+      qualifiedName (COLON type)? ASSIGN freeExpr
+    ;
 
-// 顶层 val 是编译期常量(与函数内 val 的运行时绑定不同;顶层 var/mut 不支持)。
-// ffi val = 导出常量:实体化为外部符号并强制保留(llvm.used);@section(".seg") 仅改段
-// (见 docs/system-programming.md)。
-constDecl: vis? (annotation nl?)* FFI? VAL qualifiedName (COLON type)? ASSIGN freeExpr;
-
-// 声明修饰:`@inline fun foo(...)`。注解名用 NAME 承载,避免成为全局关键字。
-// `@env(t: T, ...)` 携带 env 绑定参数(隐式可变参数声明);其余注解带参由 Check 点名。
+// 注解
+// - @name
+// - @name(xxx = expr1, yyy = expr2, expr3, ...)
+// - @name(name: Type, ...)
+annotations: (annotation nl?)+;
 annotation: AT NAME (LPAREN annotationArg (COMMA annotationArg)* RPAREN)?;
-// 注解实参与调用实参同文法:值参(表达式,按序)在前、命名参(name = 表达式)
-// 在后。取值在 Check 折常量并按注解的种类核对;@env 的绑定(name: Type)是
-// 形参声明不是值,保留独立形态。
-annotationArg: envBind | NAME ASSIGN freeExpr | freeExpr;
-envBind: NAME COLON type;
+annotationArg: NAME COLON type | NAME ASSIGN freeExpr | freeExpr;
+
 // 契约:身份集合的命名视图;签名以 Self 接收者(第一参数)标记实现位。
 // 依赖双向可写:A :> B(A 为 B 超集)/ A <: B(子集),推理归一为集合包含。
-contractDecl: vis? CONTRACT NAME depClause? LBRACE (contractSig | contractDefault | nl)* RBRACE;
+contractDecl
+    : annotations? vis?
+      annotations? CONTRACT
+      NAME depClause?
+      LBRACE (contractSig | contractDefault | nl)* RBRACE;
 depClause: (SUPSET | SUBSET) qualifiedName (COMMA qualifiedName)*;
 contractSig: NAME paramList (ARROW type)?;
 // 显式默认行:`default 名字 = 契约.函数`——需求集内该名字有多个身份时,方法式调用走
@@ -82,19 +87,13 @@ contractSig: NAME paramList (ARROW type)?;
 // 关键字);与签名行靠第二个记号区分(签名行的 NAME 后紧跟 `(`)。
 contractDefault: NAME NAME ASSIGN qualifiedName;
 
-// 限定路径：可选根前缀（%% 内建 / :: 全局）+ 点分名字段；声明位/模式位等不允许前缀处由 AstBuilder 校验。
+// 限定路径，内建/全局路径或本地匹配
 qualifiedName: (PP | CC)? NAME (DOT NAME)*;
 
-// 函数族声明统一(fun/act/def/ffi):注解可散布于 vis/ffi 两侧(与 constDecl 的
-// 注解在前形态对齐)。原分立规则的语法差异下沉到 Check 裁决:
-// - 体:ffi 外部声明与 @runtime 协议函数可无体(FunDecl.hasBody 区分显式空块),其余必需;
-// - 实现位名(fun A.foo)仅 fun 颜色合法(def 编译期、act 效果面均不实现契约);
-// - vararg 尾位仅 ffi 合法(见 paramList 注);def 不泛型(构建器点名)。
-// 返回位注解(逃逸标记 @own/@end/@borrow):仅 ffi 签名有意义,Check 点名。
 funDecl
-    : (annotation nl?)* vis?
-      (annotation nl?)* FFI?
-      (annotation nl?)* (DEF | FUN | ACT)
+    : annotations? vis?
+      annotations? FFI?
+      annotations? (DEF | FUN | ACT)
       qualifiedName genericParams? paramList? (ARROW annotation* type)?
       fnBody?
     ;
@@ -109,24 +108,31 @@ constraint: qualifiedName (PLUS qualifiedName)*;
 // `...: T` 同型尾参(逐个 expect T);裸 `...` 按 C 默认实参提升白域传递。
 paramList: LPAREN (param (COMMA param)*)? (COMMA ELLIPSIS (COLON type)?)? RPAREN;
 
-// 参数注解(逃逸标记 @esc/@own/@borrow):仅 ffi 签名有意义,Check 点名。
-// 参数可变性前缀(软关键字):rw=读写副本(成功写回/失败回滚),ro/wo 保留语法位置但 v1 拒绝。
-// rw/ro/wo 作为 NAME 普通标识符,仅在参数位置由 AstBuilder 按文本匹配,不设为硬关键字。
-// val/var 是 Lexer 中的硬关键字(VAL/VAR),也可出现在参数前缀位置。
-// 未知前缀当作 val 处理,但 Check 阶段报错。
+// 参数前缀：
+// - val 默认前缀
+// - var 函数内可换绑，无法影响外部
+// - rw 内部修改后随函数返回传递给外部
+// - 其余视为 val 保证函数类型正常解析，后续 pass 拒绝
 param: annotation* (VAL | VAR | NAME)? NAME COLON type;
 
-// struct / identity struct / ffi struct 统一声明(ffi 不可带泛型,由构建器点名)。
-structDecl: vis? (IDENTITY | FFI)? STRUCT NAME genericParams? LBRACE (field | COMMA | nl)* RBRACE;
+// 值类型或身份类型
+// ffi struct 不允许泛型
+structDecl
+    : annotations? vis?
+      annotations? (IDENTITY | FFI)?
+      annotations? STRUCT
+      NAME genericParams?
+      LBRACE (field | COMMA | nl)* RBRACE
+    ;
 field: NAME COLON type;
 
 // 尾逗号的取舍由布局规则裁决(单行禁/多行必,见 LayoutCheck)。
-variantTypeDecl: vis? VARIANT NAME genericParams? LBRACE (variant | COMMA | nl)* RBRACE;
+variantTypeDecl: annotations? vis? annotations? VARIANT NAME genericParams? LBRACE (variant | COMMA | nl)* RBRACE;
 variant: NAME (LPAREN type RPAREN)?;
 
 // 数据表 enum：静态关联数据表，行即 variant；见 docs/enum-table.md。
 // 尾逗号的取舍由布局规则裁决(单行禁/多行必,见 LayoutCheck)。
-enumTableDecl: vis? ENUM NAME LBRACE (tableHeader | tableRow | COMMA | nl)* RBRACE;
+enumTableDecl: annotations? vis? annotations? ENUM NAME LBRACE (tableHeader | tableRow | COMMA | nl)* RBRACE;
 tableHeader: LBRACK nameHeaderCol (tableCol | COMMA tableCol)* COMMA? RBRACK;
 nameHeaderCol: NAME COLON ENUM;
 // 列表项:列名:类型名 [列标注...](标注用 NAME 承载:unique / repeatable / index,由构建器校验)。
@@ -141,8 +147,7 @@ typePrimary
     | AMP typePrimary // &T 指针
     | funType
 	| MUT LBRACK type RBRACK // 下方的 qualifiedName 为 mut 时的情况，之后合并
-	| qualifiedName LBRACK type (COMMA type)* RBRACK // 泛型实参
-    | qualifiedName
+	| qualifiedName (LBRACK type (COMMA type)* RBRACK)? // 名称 + 泛型实参
     | LPAREN type RPAREN
     ;
 
@@ -151,8 +156,6 @@ typePrimary
 tupleType: LPAREN (NAME COLON)? type (COMMA (NAME COLON)? type)+ RPAREN;
 
 funType: (DEF | FUN | ACT) LPAREN (type (COMMA type)*)? RPAREN (ARROW ret=type)?;
-
-// 数组尺寸文法从宽接收表达式;静态尺寸由 Check 常量求值,动态界暂只接受单名。
 
 // 语句分隔:sep = 分号(显式)或换行(隐式),语句之间必须写。这不是风格检查——相邻语句若
 // 能零分隔,`f` 后的 `(` 就既是调用实参表又是下一条语句的开头,只能回溯整个调用之后按
@@ -170,11 +173,7 @@ funType: (DEF | FUN | ACT) LPAREN (type (COMMA type)*)? RPAREN (ARROW ret=type)?
 //   其余   块,或省略箭头的零参 lambda(体即块)。
 // 带参必须写 `*`:不写的话 `{ x …` 既是参数表的开头又是语句的开头,要读到 `->`、甚至把
 // 整条语句读完才能裁决——判定的代价随体长增长,恢复也差(参数表难解析的根源)。
-braceBlock
-    : LBRACE nl* STAR lambdaParams ARROW braceBody RBRACE
-    | LBRACE nl* ARROW braceBody RBRACE
-    | LBRACE braceBody RBRACE
-    ;
+braceBlock: LBRACE (nl* (STAR lambdaParams)? ARROW)? braceBody RBRACE;
 // 块体:空(或只有分隔符),或首句加后续语句。
 braceBody
     : sep*
@@ -207,7 +206,7 @@ bindPattern: NAME | LPAREN bindPattern (COMMA bindPattern)+ RPAREN;
 // (a, b) = (b, a) 正确)。循环移位的复合 `x <<~= n` 同规则天然支持。
 assignStmt
     : lvalue assignOp freeExpr
-    | LPAREN lvalue (COMMA lvalue)+ RPAREN ASSIGN freeExpr
+    | LPAREN lvalue (COMMA lvalue)+ RPAREN assignOp freeExpr
     ;
 assignOp
     : ASSIGN
@@ -217,7 +216,7 @@ assignOp
     ;
 
 lvalue
-    : NAME
+    : qualifiedName
     | lvalue DOT NAME // 元素访问
     | lvalue LBRACK freeExpr (COMMA freeExpr)* RBRACK // 取下标
     | lvalue LBRACK RBRACK // 取全体
@@ -381,10 +380,10 @@ lambdaParams: nl* lambdaParam (COMMA nl* lambdaParam)* nl*;
 lambdaParam: NAME (COLON type)?;
 
 fieldInit: NAME COLON freeExpr;
-// 数组字面量:#[1, 2, 3] 自动推断;i32#[1, 2] 显式标注元素类型。
-// Map 字面量走裸 #{...} 门面(见 primary),#[ 只构造数组(有序列表)。
+// 数组字面量:#[1, 2, 3] 自动推断;i32#[1, 2] 显式标注元素类型(任意 type),允许尾逗号。
 arrayLit
-    : NAME? LSHARPBRACK (freeExpr (COMMA freeExpr)*)? RBRACK
+    : { (_input.LT(1).getType() != DEF && _input.LT(1).getType() != FUN && _input.LT(1).getType() != ACT) || _input.LT(2).getType() == LPAREN }?
+      type? LSHARPBRACK (freeExpr (COMMA freeExpr)* COMMA?)? RBRACK
     ;
 
 mapEntry: freeExpr COLON freeExpr;

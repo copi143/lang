@@ -204,6 +204,7 @@ data class ContractDecl(
     val defaults: List<ContractDefault> = emptyList(),
     override val span: Span,
     val visibility: Visibility = Visibility.Package,
+    val annotations: List<Modifier> = emptyList(),
 ) :  SharedDecl
 
 /**
@@ -251,6 +252,8 @@ data class StructDecl(
     val visibility: Visibility = Visibility.Package,
     /** 身份类型:传递即共享唯一对象,内部修改全局可见,永不拷贝。 */
     val identity: Boolean = false,
+    /** 声明注解;具体结构体注解语义由 Check 校验。 */
+    val annotations: List<Modifier> = emptyList(),
 ) : SharedDecl
 
 /** ffi struct:C 布局(声明序 + 自然对齐,顺序与布局有硬保证,不受运行时机制影响),
@@ -260,6 +263,8 @@ data class FfiStructDecl(
     val fields: List<FieldDecl>,
     override val span: Span,
     val visibility: Visibility = Visibility.Package,
+    /** 声明注解;具体结构体注解语义由 Check 校验。 */
+    val annotations: List<Modifier> = emptyList(),
 ) : SharedDecl
 
 data class FieldDecl(
@@ -275,6 +280,7 @@ data class VariantTypeDecl(
     val variants: List<VariantDecl>,
     override val span: Span,
     val visibility: Visibility = Visibility.Package,
+    val annotations: List<Modifier> = emptyList(),
 ) :  SharedDecl
 
 data class VariantDecl(
@@ -297,6 +303,7 @@ data class EnumDecl(
     val rows: List<TableRowDecl>,
     override val span: Span,
     val visibility: Visibility = Visibility.Package,
+    val annotations: List<Modifier> = emptyList(),
 ) :  SharedDecl
 
 /** 数据列;`name` 主键列不入列,其拼写由文法强制为 `name: enum`。 */
@@ -320,6 +327,7 @@ data class MarkDecl(
     override val name: String,
     override val span: Span,
     val visibility: Visibility = Visibility.Package,
+    val annotations: List<Modifier> = emptyList(),
 ) :  Decl
 
 /**

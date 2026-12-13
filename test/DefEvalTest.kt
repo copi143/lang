@@ -112,8 +112,9 @@ class DefEvalTest : LumosTest() {
 
     @Test
     fun topLevelVarAndDefConstantFormsAreRejected() {
-        // 顶层只有 val 是编译期常量;var/mut 与旧 def 常量形式都是语法错误。
-        this run "var X: i32 = 1\nact main -> i32 { print(X) ; return 0 }" compile "mismatched input 'var'"
+        // 顶层只有 val 是编译期常量;var/mut 与旧 def 常量形式都有明确拒绝诊断。
+        this run "var X: i32 = 1\nact main -> i32 { print(X) ; return 0 }" compile "顶层 var 暂不支持"
+        this run "struct A {}\nimpl A { var x: i32 = 1 }\nact main -> i32 { return 0 }" compile "impl 块内暂不支持 var"
         this run "def N: i32 = 1\nact main -> i32 { print(N) ; return 0 }" compile "mismatched input ':'"
     }
 

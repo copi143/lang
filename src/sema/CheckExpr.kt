@@ -1369,7 +1369,7 @@ internal fun Check.mapLit(expr: MapLit, expected: SemaType?): SemaType {
 }
 
 internal fun Check.arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
-    val annotated = expr.elemTypeName?.let { resolveType(NamedType(it, emptyList(), expr.span)) }
+    val annotated = expr.elemType?.let { resolveType(it) }
     if (annotated != null && annotated !is SemaType.Error && !annotated.isArrayElemAllowed) {
         diagnostics.error(
             Category.Unimplemented,

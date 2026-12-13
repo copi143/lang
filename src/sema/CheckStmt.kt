@@ -347,6 +347,10 @@ internal fun Check.rejectIndexUnderTail(lv: LValue): Boolean {
 }
 
 internal fun Check.assign(stmt: AssignStmt) {
+    if (stmt.splitCompoundOp) {
+        diagnostics.error(Category.Syntax, stmt.span, "复合赋值运算符与 = 必须紧邻，不能用空白或注释拆开")
+        return
+    }
     // 赋值目标根绑定记为"被写"(var-never-written 警告的豁免依据;复合赋值改写前标记)。
     markLValueWritten(stmt.target)
     // 复合赋值 x op= e:就地展开为 x = x op e(读-改-写)。
@@ -363,11 +367,7 @@ internal fun Check.assign(stmt: AssignStmt) {
     }
     when (val t = stmt.target) {
         is TupleLValue -> {
-            // 并行赋值:(t1, ..., tN) = e——RHS 求值一次(必须是元组),逐位写。
-            if (stmt.op != null) {
-                diagnostics.error(Category.Syntax, stmt.span, "并行赋值不支持复合形态")
-                return
-            }
+            // 并行赋值:(t1, ..., tN) = e / op= e——复合形态已在上方展开,RHS 求值一次后逐位写。
             val vt = expr(stmt.value)
             val elems = (vt as? SemaType.Struct)?.name?.let { Tuples.elements(it) }
             if (elems == null) {

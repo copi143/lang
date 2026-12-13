@@ -69,6 +69,13 @@ class BindTest : LumosTest() {
     }
 
     @Test
+    fun splitCompoundOperatorIsRejectedAfterParsing() {
+        this run "act main -> i32 { var n = 1; n + = 1; return 0 }" compile "复合赋值运算符与 = 必须紧邻"
+        this run "act main -> i32 { var n = 1; n +/* comment */= 1; return 0 }" compile "复合赋值运算符与 = 必须紧邻"
+        this run "act main -> i32 { var a = 1; var b = 2; (a, b) +/* comment */= 1; return 0 }" compile "复合赋值运算符与 = 必须紧邻"
+    }
+
+    @Test
     // 不逃逸 mut:fun 内创建的局部盒可读/写/复合赋值(写入对外不可见,纯度保持);
     // 盒值经返回携带——不能逃逸的类型拦截见 TypeMismatch 的 local 点名。
     fun localMutBoxInFun() = this run """
@@ -87,7 +94,7 @@ class BindTest : LumosTest() {
         val err = assertFailsWith<CompileError> {
             Compiler().emitLlvm("act main -> i32 { mut a = 1 ; return 0 }")
         }
-        assertTrue(err.diagnostics.any { it.message.contains("missing '(' at 'a'") })
+        assertTrue(err.diagnostics.any { it.message.contains("mismatched input 'a'") })
     }
 
     @Test

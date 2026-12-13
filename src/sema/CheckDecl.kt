@@ -568,7 +568,18 @@ internal fun Check.checkDecls(program: Program) {
 /** 单个声明的体检查工作(checkDecls 循环体的分派;ensure 通道的执行端)。 */
 internal fun Check.checkDeclBody(decl: Decl) {
     when (decl) {
-        is FfiStructDecl -> validateFfiStructViews(decl)
+        is StructDecl -> validateTypeAnnotations(decl.annotations, "struct")
+        is FfiStructDecl -> validateTypeAnnotations(decl.annotations, "struct")
+        is ContractDecl -> validateTypeAnnotations(decl.annotations, "contract")
+        is VariantTypeDecl -> validateTypeAnnotations(decl.annotations, "variant")
+        is EnumDecl -> validateTypeAnnotations(decl.annotations, "enum")
+        is MarkDecl -> validateTypeAnnotations(decl.annotations, "mark")
+        else -> Unit
+    }
+    when (decl) {
+        is FfiStructDecl -> {
+            validateFfiStructViews(decl)
+        }
 
                 is StructDecl -> {
                     if (decl.genericParams.isEmpty()) {
@@ -991,6 +1002,13 @@ internal fun Check.checkSealedSections(program: Program) {
                 )
             }
         }
+    }
+}
+
+/** 结构体注解已接入 AST;具体语义尚未开放时不得静默忽略。 */
+internal fun Check.validateTypeAnnotations(annotations: List<Modifier>, kind: String) {
+    for (a in annotations) {
+        diagnostics.error(Category.Unimplemented, a.span, "$kind 注解 @${a.name} 尚未实施")
     }
 }
 

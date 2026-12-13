@@ -160,6 +160,39 @@ class TupleTest : LumosTest() {
     }
 
     @Test
+    fun parallelCompoundAssignment() = this run """
+    act main() -> i32 {
+        var a = 1
+        var b = 2
+        (a, b) += 1
+        print(a * 10 + b)
+        (a, b) += (3, 4)
+        print(a * 10 + b)
+        (a, b) = (b, a)
+        (a, b) += 1
+        print(a * 10 + b)
+        (a, b) <<= 1
+        print(a * 10 + b)
+        var arr = array(2)
+        (a, arr[0]) = (5, 6)
+        (a, arr[0]) += (2, 3)
+        print(a * 100 + arr[0])
+        return 0
+    }
+    """ expect "23\n57\n86\n172\n709\n"
+
+    @Test
+    fun parallelCompoundAssignmentRejectsImpureIndex() = this run """
+    act idx() -> i32 { return 0 }
+    act main() -> i32 {
+        var a = 1
+        var arr = array(2)
+        (a, arr[idx()]) += 1
+        return 0
+    }
+    """ compile "复合赋值的下标含调用"
+
+    @Test
     fun defDomainNamedUnsupported() = this run "def f() -> (i32, i32) = (1, 2)\nval K = f()\nact main() -> i32 { return 0 }" compile "def 求值暂不支持"
 
     @Test
