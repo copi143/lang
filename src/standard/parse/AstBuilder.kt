@@ -617,7 +617,9 @@ class AstBuilder {
     private fun lvalue(ctx: LumosParser.LvalueContext): LValue = when {
         ctx.NAME() != null && ctx.lvalue() == null -> NameLValue(ctx.NAME().text, span(ctx))
         ctx.lvalue() != null && ctx.NAME() != null -> FieldLValue(lvalue(ctx.lvalue()), ctx.NAME().text, span(ctx))
-        ctx.lvalue() != null && ctx.freeExpr() != null -> IndexLValue(lvalue(ctx.lvalue()), freeExpr(ctx.freeExpr()), span(ctx))
+        ctx.lvalue() != null && ctx.freeExpr().isNotEmpty() -> ctx.freeExpr().fold(lvalue(ctx.lvalue())) { base, index ->
+            IndexLValue(base, freeExpr(index), span(ctx))
+        }
         // x[] = e:身份盒写穿(接收者按名字/字段链接回表达式)。
         ctx.lvalue() != null -> DerefLValue(lvalueExpr(ctx.lvalue()), span(ctx))
         else -> NameLValue("<invalid>", span(ctx))
@@ -643,6 +645,7 @@ class AstBuilder {
     }
 
     private fun typePrimary(ctx: LumosParser.TypePrimaryContext): TypeAst {
+        if (ctx.AMP() != null) return PtrType(typePrimary(ctx.typePrimary()), span(ctx))
         if (ctx.funType() != null) return funType(ctx.funType())
         if (ctx.tupleType() != null) {
             val ttc = ctx.tupleType()
@@ -678,15 +681,20 @@ class AstBuilder {
             // 点接名:alias.Point 的模块限定(单段名与既有行为一致)。
             return NamedType(dotted, args, span(ctx))
         }
-        if (ctx.freeExpr() != null) {
-            val sizeCtx = ctx.freeExpr()
-            return ArrayType(freeExpr(sizeCtx), type(ctx.type(0)), span(ctx), sizeCtx.text)
+        val sizeCtxs = ctx.freeExpr()
+        if (sizeCtxs.isNotEmpty()) {
+            var inner = type(ctx.type(0))
+            // [T, N, M] ≡ [[T, M], N]:尺寸从右向左包裹,访问顺序仍是 x[n][m]。
+            for (sizeCtx in sizeCtxs.asReversed()) {
+                inner = ArrayType(freeExpr(sizeCtx), inner, span(ctx), sizeCtx.text, fromMultiDim = sizeCtxs.size > 1)
+            }
+            return inner
         }
         if (ctx.type() != null && ctx.type().size == 1 && ctx.getChild(0).text == "(") {
             return ParenType(type(ctx.type(0)), span(ctx))
         }
         val inner = type(ctx.type(0))
-        return if (ctx.getChild(1).text == "]") SliceType(inner, span(ctx)) else PtrType(inner, span(ctx))
+        return SliceType(inner, span(ctx))
     }
 
     private fun funType(ctx: LumosParser.FunTypeContext): TypeAst {
@@ -831,7 +839,9 @@ class AstBuilder {
                 op is LumosParser.PostfixOpContext -> when {
                     op.NAME() != null -> FieldExpr(acc, op.NAME().text, span(op), span(op.NAME().symbol))
                     op.argList() != null -> CallExpr(acc, op.argList().callArg().map { callArg(it) }, span(op))
-                    op.freeExpr() != null -> IndexExpr(acc, freeExpr(op.freeExpr()), span(op))
+                    op.freeExpr().isNotEmpty() -> op.freeExpr().fold(acc) { base, index ->
+                        IndexExpr(base, freeExpr(index), span(op))
+                    }
                     // as Result:failable 调用结果提升为可存储的 Result 聚合
                     // (类型形态转换;与 wrap 旧关键字同语义,IR 层零操作)。
                     op.type() != null && op.start.type == LumosLexer.AS &&
@@ -848,7 +858,7 @@ class AstBuilder {
                         },
                         span(op),
                     )
-                    op.LBRACK() != null && op.RBRACK() != null && op.freeExpr() == null -> DerefExpr(acc, span(op))
+                    op.LBRACK() != null && op.RBRACK() != null && op.freeExpr().isEmpty() -> DerefExpr(acc, span(op))
                     else -> acc
                 }
 

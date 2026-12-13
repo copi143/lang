@@ -136,7 +136,7 @@ class WritebackTest : LumosTest() {
 
     @Test
     fun nonFailableVarParamKeepsCow() = this run """
-    fun set0(rw a: []i32) {
+    fun set0(rw a: [i32]) {
         a[0] = 0
     }
     act main() -> i32 {
@@ -167,7 +167,7 @@ class WritebackTest : LumosTest() {
 
     @Test
     fun escapedIntoStructKeepsCow() = this run """
-    struct Box {items: []i32}
+    struct Box {items: [i32]}
     act main() -> i32 {
         var a = array(1)
         val box = Box#{ items: a }
@@ -180,7 +180,7 @@ class WritebackTest : LumosTest() {
 
     @Test
     fun sharedArgThroughVarParam() = this run """
-    fun set0(rw a: []i32) {
+    fun set0(rw a: [i32]) {
         a[0] = 0
     }
     act main() -> i32 {
@@ -197,7 +197,7 @@ class WritebackTest : LumosTest() {
 
     @Test
     fun rebindVarObjParam() = this run """
-    fun reset(rw a: []i32) {
+    fun reset(rw a: [i32]) {
         a = array(3)
         a[0] = 7
     }

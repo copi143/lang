@@ -58,13 +58,13 @@ class LowerForTest {
     }
 
     @Test
-    // 泛型函数体里的 for-in:LowerFor 合成的 len 调用带模板类型([]T)的内建符号,Monomorphize
+    // 泛型函数体里的 for-in:LowerFor 合成的 len 调用带模板类型([T])的内建符号,Monomorphize
     // 须一并替换——此前内建符号不在替换之列,实例体的符号仍含类型变量,验证器拒绝
     // (泛型函数体里的 for x in xs 一律编译失败)。
     fun forInInsideGenericFunctionIsMonomorphised() {
         val core = Compiler().lowerToCore(
             """
-            fun count[T](xs: []T) -> i32 {
+            fun count[T](xs: [T]) -> i32 {
                 var n = 0
                 for x in xs { n = n + 1 }
                 return n
@@ -84,7 +84,7 @@ class LowerForTest {
                 super.walkExpr(expr)
             }
         }.also { walker -> core.functions.filter { it.name.startsWith("count") }.forEach { walker.walkBlock(it.body) } }
-        // 实例体里 len 的符号已是具体类型 []i32。
+        // 实例体里 len 的符号已是具体类型 [i32]。
         assertTrue(lenParamTypes.isNotEmpty())
         assertTrue(lenParamTypes.all { it == listOf(SemaType.Array(SemaType.I32)) })
     }

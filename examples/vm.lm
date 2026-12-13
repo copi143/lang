@@ -28,7 +28,7 @@ fun apply(x: i32, y: i32, op: i32) -> i32 or VmErr {
     fail BadOp
 }
 
-fun run(code: []i32) -> i32 or VmErr {
+fun run(code: [i32]) -> i32 or VmErr {
     var st = list.ListI32#{ buf: array(8), len: 0 }
     var ip = 0
     while ip < len(code) {
@@ -53,7 +53,7 @@ fun run(code: []i32) -> i32 or VmErr {
     fail NoHalt
 }
 
-act show(code: []i32) {
+act show(code: [i32]) {
     print(run(code) or -1)
 }
 

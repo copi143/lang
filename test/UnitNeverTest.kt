@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
  * - never:无值;发散表达式(return/fail/break/continue/leave)定型为它,
  *   expect 位与任何期望兼容(定型规则,非子类型);分支统一 ⊥ ∪ T = T;
  *   空 match 对 never 平凡穷尽;Addr[never] 是承诺光谱最底极。
- * 各项 v1 点名拒绝:-> never 声明、[never]/[unit] 指针元素、or/Result 载荷、
+ * 各项 v1 点名拒绝:-> never 声明、&never/&unit 指针元素、or/Result 载荷、
  * 数组元素、mut[T] 元素、元组元素、struct 字段。
  */
 class UnitNeverTest : LumosTest() {
@@ -110,13 +110,13 @@ class UnitNeverTest : LumosTest() {
     // lambda 出口合并:发散出口不进返回类型;非局部 return 的目标帧纪律照旧。
     fun lambdaDivergingExits() = this run """
     variant E { neg }
-    act forEach(xs: []i32, f: act(i32) -> unit) -> unit {
+    act forEach(xs: [i32], f: act(i32) -> unit) -> unit {
         var i = 0
         val n = len(xs)
         while i < n { f(xs[i])
             i = i + 1 }
     }
-    act find(xs: []i32, want: i32) -> i32 or E {
+    act find(xs: [i32], want: i32) -> i32 or E {
         forEach(xs) { *n: i32 ->
             if n == want { return n }
         }
@@ -133,7 +133,7 @@ class UnitNeverTest : LumosTest() {
     // lambda 里的发散分支:leave 收尾的分支类型是 VoidNever(与 return 同款),不参与
     // 分支统一——此前 leave 的节点类型停留在缺省的 Unit,被误报"期望 Unit,实际 i32"。
     fun leaveBranchUnifiesLikeReturn() = this run """
-    fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }
+    fun each(xs: [i32], f: fun(i32) -> i32) -> i32 { return f(xs[0]) }
     act main -> i32 {
         val f = lambda { *p: i32 ->
             val a = if p > 2'i32 { leave 7'i32 } else { p }
@@ -188,9 +188,9 @@ class UnitNeverTest : LumosTest() {
     }
 
     @Test
-    // [never]/[unit] 指针元素拒绝:([T] 承诺一个有效元素,零大小/无值无意义)。
+    // &never/&unit 指针元素拒绝:(&T 承诺一个有效元素,零大小/无值无意义)。
     fun ptrElemRejected() = this compile """
-    fun bad(p: [never]) -> i32 { return 0 }
+    fun bad(p: &never) -> i32 { return 0 }
     act main() -> i32 { return 0 }
     """ compile "指针元素不能是 unit/never"
 
@@ -205,7 +205,7 @@ class UnitNeverTest : LumosTest() {
     // 数组元素域不含 unit/never(白名单既有消息)。
     fun arrayOfUnitRejected() = this compile """
     act main() -> i32 {
-        val xs: []unit = #[()]
+        val xs: [unit] = #[()]
         return 0
     }
     """ compile "数组元素只支持"

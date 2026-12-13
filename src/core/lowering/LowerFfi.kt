@@ -285,14 +285,14 @@ internal fun CoreToLow.FunctionLowering.expandFfiArgs(
 
 /** 从聚合内存按 SysV 块装载寄存器值。 */
 /**
- * 动态界视图 `[[N]T]` 的 Low 表示:{addr, len} 胖值(界是运行期元数据;
+ * 动态界视图 `&[T, N]` 的 Low 表示:{addr, len} 胖值(界是运行期元数据;
  * 静态界保持瘦指针,无稳定 ABI,编译器对可折叠界可自由瘦身)。
  * 内存往返模式与 Result 聚合相同:alloca 存聚合,字段按 GEP 读写。
  */
 internal fun CoreToLow.FunctionLowering.dynViewType(): LowType.Struct =
     LowType.Struct("dynview", listOf(LowType.Ptr(null), LowI32))
 
-/** 从胖视图解出地址与界分量(第二个分量即 [[N]T] 的 N)。 */
+/** 从胖视图解出地址与界分量(第二个分量即 &[T, N] 的 N)。 */
 internal fun CoreToLow.FunctionLowering.dynViewParts(view: LowValue): Pair<LowValue, LowValue> {
     val ty = dynViewType()
     val mem = builder.alloca(ty, "dynview.mem")

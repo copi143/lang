@@ -103,7 +103,7 @@ class CapabilityDomainTest : LumosTest() {
             @rawmem ffi fun get_addr() -> Addr[i32]
             @rawmem act main -> i32 {
                 val a = get_addr()
-                val p: [i32] = a bitcast [i32]
+                val p: &i32 = a bitcast &i32
                 return 0
             }
             """,
@@ -116,8 +116,8 @@ class CapabilityDomainTest : LumosTest() {
         compileOk(
             """
             @rawmem ffi fun test_buf() -> Addr[i32]
-            @rawmem fun buf4() -> [[4]i32] {
-                return test_buf() bitcast [[4]i32]
+            @rawmem fun buf4() -> &[i32, 4] {
+                return test_buf() bitcast &[i32, 4]
             }
             act main -> i32 {
                 val q = buf4()
@@ -187,8 +187,8 @@ class CapabilityDomainTest : LumosTest() {
             """
             @rawmem {
                 ffi fun test_buf() -> Addr[i32]
-                fun buf4() -> [[4]i32] {
-                    return test_buf() bitcast [[4]i32]
+                fun buf4() -> &[i32, 4] {
+                    return test_buf() bitcast &[i32, 4]
                 }
             }
             act main -> i32 {

@@ -25,7 +25,7 @@ class UnimplementedTest : LumosTest() {
             // 局部数组元素的字段写
             "$header act main() -> i32 {\n    var xs = #[S#{ v: 7 }]\n    xs[0].v = 9\n    print(xs[0].v)\n    return 0\n}",
             // 经 rw 数组形参
-            "$header fun bump(rw xs: []S, i: i32) {\n    xs[i].v = xs[i].v + 1\n}\n" +
+            "$header fun bump(rw xs: [S], i: i32) {\n    xs[i].v = xs[i].v + 1\n}\n" +
                 "act main() -> i32 {\n    var xs = #[S#{ v: 1 }]\n    bump(xs, 0)\n    print(xs[0].v)\n    return 0\n}",
             // 变量下标
             "$header act main() -> i32 {\n    var xs = #[S#{ v: 1 }]\n    val i = 0\n    xs[i].v = 5\n    print(xs[0].v)\n    return 0\n}",
@@ -43,7 +43,7 @@ class UnimplementedTest : LumosTest() {
     fun nestedElementIndexWriteIsRejected() {
         val cases = listOf(
             "act main() -> i32 {\n    var xss = #[#[1, 2]]\n    xss[0][0] = 9\n    print(xss[0][0])\n    return 0\n}",
-            "fun bump(rw xss: []([]i32)) {\n    xss[0][0] = 9\n}\n" +
+            "fun bump(rw xss: [[i32]]) {\n    xss[0][0] = 9\n}\n" +
                 "act main() -> i32 {\n    var xss = #[#[1, 2]]\n    bump(xss)\n    print(xss[0][0])\n    return 0\n}",
         )
         for (src in cases) {
@@ -79,7 +79,7 @@ class UnimplementedTest : LumosTest() {
         struct S {
             v: i32,
         }
-        fun bump(rw xs: []S, i: i32) {
+        fun bump(rw xs: [S], i: i32) {
             var e = xs[i]
             e.v = e.v + 1
             xs[i] = e
@@ -97,7 +97,7 @@ class UnimplementedTest : LumosTest() {
     // (b.xs[0] = e)、struct 字段链(o.inner.n = e)照常。
     fun outermostIndexAndFieldChainWritesStillWork() = this run """
         struct Box {
-            xs: []i32,
+            xs: [i32],
         }
         struct Outer {
             inner: Box,

@@ -278,7 +278,7 @@ object Completion {
      * - `as`/`as?`:转换目标位;
      * - `->`(且紧前是 `)`):fun/act/def 声明返回位与 funType——lambda 体
      *   同用 ARROW 但其前不是 `)`,被排除(match 箭头是独立 token `=>`);
-     * - `]`:`[N]T` 定长尺寸位之后(下标后不会跟名字输入,误给代价可忽略);
+     * - `]`:`[T, N]` 定长尺寸位之后(下标后不会跟名字输入,误给代价可忽略);
      * - `[`:类型位链——紧前标识符是类型名 → 泛型实参位(`Addr[T]`/`Name[T]`),
      *   是变量(下标)或 `=`/操作符(数组字面量)则非类型位;无标识符则递归
      *   链判(`: [`、`[[]` 嵌套)。
@@ -529,9 +529,22 @@ object Completion {
             else t.name + t.args.joinToString(", ", "<", ">") { typeText(it) ?: "?" }
 
         is ParenType -> "(" + (typeText(t.inner) ?: "?") + ")"
-        is SliceType -> "[]" + (typeText(t.inner) ?: "?")
-        is ArrayType -> "[" + t.sizeText + "]" + (typeText(t.inner) ?: "?")
-        is PtrType -> "[" + (typeText(t.inner) ?: "?") + "]"
+        is SliceType -> "[" + (typeText(t.inner) ?: "?") + "]"
+        is ArrayType -> {
+            val dimensions = mutableListOf<String>()
+            var current: ArrayType = t
+            while (current.fromMultiDim && current.inner is ArrayType) {
+                dimensions += current.sizeText
+                current = current.inner
+            }
+            dimensions += current.sizeText
+            if (current.fromMultiDim) {
+                "[" + (typeText(current.inner) ?: "?") + ", " + dimensions.joinToString(", ") + "]"
+            } else {
+                "[" + (typeText(t.inner) ?: "?") + ", " + t.sizeText + "]"
+            }
+        }
+        is PtrType -> "&" + (typeText(t.inner) ?: "?")
         is AddrType -> "Addr[" + (typeText(t.inner) ?: "?") + "]"
         is OrType -> (typeText(t.ok) ?: "?") + " or " + (typeText(t.err) ?: "?")
         is FunType ->

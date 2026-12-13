@@ -212,7 +212,7 @@ class ValueFlowTest : LumosTest() {
                 2 => 2
             }
         }
-        fun sumSmall(xs: []i32) -> i32 {
+        fun sumSmall(xs: [i32]) -> i32 {
             var s = 0
             for x in xs {
                 if x < 0 || x > 2 { continue }
@@ -461,7 +461,7 @@ class ValueFlowTest : LumosTest() {
                 3 => 3
             }
         }
-        fun forLoops(xs: []i32) -> i32 {
+        fun forLoops(xs: [i32]) -> i32 {
             var s = 0
             for i in 0..3 {
                 s += match i {

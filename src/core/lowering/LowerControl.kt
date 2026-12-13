@@ -168,7 +168,7 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
     val recvTy = lvalueSemaType(t.receiver)
     // 括号律选一写位:FFI 数组视图与身份盒内数组。
     if (recvTy is SemaType.Ptr && recvTy.elem !is SemaType.Array) {
-        // 单元素 [T] 的 p[0] ≡ p[](Check 已限定常量 0)。
+        // 单元素 &T 的 p[0] ≡ p[](Check 已限定常量 0)。
         val addr = lvaluePointerAddr(t.receiver)
         val v = lowerExpr(stmt.value)
         builder.emit(LowStore(addr, v.value))
@@ -361,7 +361,7 @@ private fun CoreToLow.FunctionLowering.assignDeref(t: CoreDerefLValue, stmt: Cor
     val address = lowerExpr(t.expr).value
     val v = lowerExpr(stmt.value)
     if (recvTy is SemaType.Ptr && recvTy.elem is SemaType.Array) {
-        // 括号律取全体写位:[[N]T] 整数组写 = 数组 payload 边界拷贝进 FFI 内存。
+        // 括号律取全体写位:&[T, N] 整数组写 = 数组 payload 边界拷贝进 FFI 内存。
         callRt(null, "rt_mem_from_arr", listOf(address, v.value))
         if (v.owned) release(v.value, objPtr)
         return

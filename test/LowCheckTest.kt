@@ -120,9 +120,9 @@ class LowCheckTest {
     }
 
     @Test
-    // 不透明指针(pointee 为 null)的兼容穿得过一层指针:泛型对象域擦除后,形参 []AnyObj
-    // (Ptr(Ptr(null)))与调用点的 []Pair(Ptr(Ptr(Struct)))同布局;但不是标量数组
-    // ([]i32 是 Ptr(Int))。顶层规则不变(与任何类型兼容)。
+    // 不透明指针(pointee 为 null)的兼容穿得过一层指针:泛型对象域擦除后,形参 [AnyObj]
+    // (Ptr(Ptr(null)))与调用点的 [Pair(Ptr(Ptr(Struct)]))同布局;但不是标量数组
+    // ([i32] 是 Ptr(Int))。顶层规则不变(与任何类型兼容)。
     fun nestedOpaquePointerAcceptsObjectPointersOnly() {
         /** 一个 [slot] 类型的槽里存入一个 [value] 类型的值(值从同类型的槽读出)。 */
         fun store(slot: LowType, value: LowType) {

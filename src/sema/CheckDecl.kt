@@ -142,7 +142,7 @@ internal fun Check.registerDecls(program: Program) {
                         if (existing != null && existing !is BuiltinSymbol) {
                             diagnostics.error(Category.Name, decl.span, "重复的函数 ${decl.name}")
                         }
-                        // ffi 签名链接语境:[[n]T] 的界链接到同签名的长度参数
+                        // ffi 签名链接语境:&[T, n] 的界链接到同签名的长度参数
                         // (顺序无关,整表先注册再解析)。
                         dynBoundParamScope = decl.params.mapIndexed { i, p -> p.name to i }.toMap()
                         val (params, ret) = try {
@@ -609,7 +609,7 @@ internal fun Check.checkDeclBody(decl: Decl) {
                 is FunDecl -> if (decl.isFfi && decl.body.stmts.isEmpty()) {
                     // ffi 外部声明:无函数体需检查;聚合参数/返回在此校验隐式视图
                     // (registerDecls 时 struct 字段尚未解析)。类型取已解析的
-                    // semaParams——重新解析会丢掉 [[n]T] 的签名链接语境。
+                    // semaParams——重新解析会丢掉 &[T, n] 的签名链接语境。
                     decl.params.forEachIndexed { i, p ->
                         val t = decl.semaParams?.getOrNull(i) ?: SemaType.Error
                         if (t is SemaType.Struct && !ffiViewOk(t.name)) {
@@ -698,7 +698,7 @@ internal fun Check.checkDeclBody(decl: Decl) {
 
 
 /**
- * ffi 视图的界链接校验:[[n]T] 引用的长度参数 n 必须存在且为 i32;
+ * ffi 视图的界链接校验:&[T, n] 引用的长度参数 n 必须存在且为 i32;
  * 动态界不得落在托管位(裸数组/嵌套结构)。
  */
 internal fun Check.validateDynViewLinkage(ty: SemaType, paramTypes: List<SemaType>, span: Span) {
@@ -737,7 +737,7 @@ private val ESCAPE_ANNOTATIONS = setOf("esc", "own", "end", "borrow")
  * ffi 签名的逃逸标记校验(原类型携带形态的注解化):
  * - 参数位:esc(开 ESC 窗)/own(开 OWN 窗)/borrow(显式默认);end 只属返回位;
  * - 返回位:own(记录已逃逸)/end(关窗)/borrow(显式默认);esc 只属参数位;
- * - 每槽至多一个标记;标记只对指针通道([T]/Addr[...])有意义。
+ * - 每槽至多一个标记;标记只对指针通道(&T/Addr[...])有意义。
  */
 internal fun Check.validateFfiEscapeMarkers(decl: FunDecl, params: List<SemaType>, ret: SemaType) {
     fun validate(
@@ -771,7 +771,7 @@ internal fun Check.validateFfiEscapeMarkers(decl: FunDecl, params: List<SemaType
             if (typeName !is SemaType.Ptr && typeName !is SemaType.Addr && typeName !is SemaType.Error) {
                 diagnostics.error(
                     Category.Type, typeSpan,
-                    "逃逸标记只对指针通道([T]/Addr[...])有意义:$slot 的类型是 ${TypeDisplay.type(typeName)}",
+                    "逃逸标记只对指针通道(&T/Addr[...])有意义:$slot 的类型是 ${TypeDisplay.type(typeName)}",
                 )
             }
         }

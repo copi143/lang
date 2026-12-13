@@ -44,7 +44,7 @@ contract Closeable {
 ### 2. 定义资源类型并实现清理
 
 ```lumos
-struct File { handle: [i8] }
+struct File { handle: &i8 }
 
 fun Closeable.close(f: File) {
     ffi act c_close(f.handle)   // 示意：经 ffi 关闭句柄

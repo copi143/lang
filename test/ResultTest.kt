@@ -180,7 +180,7 @@ class ResultTest : LumosTest() {
         checkResult(
             """
             variant Err {bad}
-            fun save(xs: []i32) -> Result[[]i32, Err] { return xs }
+            fun save(xs: [i32]) -> Result[[i32], Err] { return xs }
             act main() -> i32 {
                 var xs = array(1)
                 xs[0] = 1
@@ -204,7 +204,7 @@ class ResultTest : LumosTest() {
                 if n < 0 { fail bad }
                 return n
             }
-            fun update(rw xs: []i32, rw n: i32, flag: i32) -> Result[i32, Err] {
+            fun update(rw xs: [i32], rw n: i32, flag: i32) -> Result[i32, Err] {
                 xs[0] = 9
                 n = 8
                 val r = status(flag) as Result
@@ -234,8 +234,8 @@ class ResultTest : LumosTest() {
         checkResult(
             """
             variant Err {bad}
-            identity struct St {xs: []i32}
-            act update(rw xs: []i32, st: St) -> i32 or Err {
+            identity struct St {xs: [i32]}
+            act update(rw xs: [i32], st: St) -> i32 or Err {
                 xs[0] = 9
                 st.xs[0] = 8
                 print(77)
@@ -260,7 +260,7 @@ class ResultTest : LumosTest() {
         checkResult(
             """
             variant Err {bad}
-            fun update(rw xs: []i32, rw n: i32, flag: i32) -> i32 or Err {
+            fun update(rw xs: [i32], rw n: i32, flag: i32) -> i32 or Err {
                 xs[0] = 9
                 n = 8
                 if flag < 0 { return fail bad }
@@ -468,7 +468,7 @@ class ResultTest : LumosTest() {
             act main() -> i32 {
                 var xs = array(1)
                 xs[0] = 4
-                val r: Result[[]i32, Err] = Result.ok(xs)
+                val r: Result[[i32], Err] = Result.ok(xs)
                 xs[0] = 9
                 val saved = r or array(1)
                 print(saved[0])
@@ -566,7 +566,7 @@ class ResultTest : LumosTest() {
     fun explicitErrorRollsBackMultipleOutputsAndShadowedParameter() {
         checkResult(
             """
-            fun change(rw xs: []i32, rw n: i32) -> Result[i32, string] {
+            fun change(rw xs: [i32], rw n: i32) -> Result[i32, string] {
                 xs[0] = 9
                 n = 8
                 if true {
@@ -599,7 +599,7 @@ class ResultTest : LumosTest() {
     fun independentCopiesCanBeReadAndWrittenInOneCall() {
         checkResult(
             """
-            fun change(old: []i32, rw target: []i32) -> i32 {
+            fun change(old: [i32], rw target: [i32]) -> i32 {
                 target[0] = 9
                 return old[0]
             }

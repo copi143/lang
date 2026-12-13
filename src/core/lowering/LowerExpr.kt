@@ -365,7 +365,7 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
         is SemaType.Ptr -> {
             val recv = lowerExpr(expr.receiver)
             if (recvTy.elem is SemaType.Array) {
-                // [[N]T] 数组视图:rt_ptr_slot 定址(内含越界 trap),标量单元素读。
+                // &[T, N] 数组视图:rt_ptr_slot 定址(内含越界 trap),标量单元素读。
                 // 动态界视图的界取胖值分量(运行期),静态界编译期常量。
                 val arr = recvTy.elem as SemaType.Array
                 val bytes = ctx.arrayElemBytes(arr.elem)
@@ -385,7 +385,7 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
                 borrowReceiver(recv, recvTy)
                 return LV(t, false)
             }
-            // 单元素 [T]:p[0] ≡ p[](Check 已限定常量 0)。
+            // 单元素 &T:p[0] ≡ p[](Check 已限定常量 0)。
             val elemTy = ctx.lowTypeOf(recvTy.elem)
             val t = builder.temp(elemTy)
             builder.emit(LowLoad(t, recv.value, elemTy))
@@ -527,7 +527,7 @@ internal fun CoreToLow.FunctionLowering.lowerDeref(expr: CoreDerefExpr): LV {
         return boxSlotRead(lowerExpr(expr.receiver).value, recvTy.elem)
     }
     val ptrTy = recvTy as? SemaType.Ptr ?: error("CoreToLow: x[] 的接收者应已在 Check 限定为句柄")
-    // 括号律取全体:[[N]T] 整数组读 = 边界拷贝构造 lumos 数组(标量视图)。
+    // 括号律取全体:&[T, N] 整数组读 = 边界拷贝构造 lumos 数组(标量视图)。
     if (ptrTy.elem is SemaType.Array) {
         val arr = ptrTy.elem as SemaType.Array
         val n = arr.size ?: error("CoreToLow: 数组视图必须是定长")
@@ -656,7 +656,7 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
     }
     val type = ctx.lowTypeOf(expr.type)
     // pin 块内（Check 把 pinned 绑定的引用类型改写为 [T]），名字即绑定槽地址，不加载。
-    // 判据按声明类型：真正的指针绑定（声明即 [T]/Addr[T]）必须 load 出指针值，
+    // 判据按声明类型：真正的指针绑定（声明即 &T/Addr[T]）必须 load 出指针值，
     // 否则指针的复制/传参/比较都会拿到槽地址而非指针值；
     // 只有"声明不是指针、引用类型却是指针"的改写形态才返回槽地址。
     val declared = symbol?.type
@@ -1127,7 +1127,7 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
         }
     }
     val result = sig.ret?.let { builder.temp(it) }
-    // ffi 视图参数([[n]T]/[[N]T]/Addr[...]):ABI 是瘦指针——实参是胖视图
+    // ffi 视图参数(&[T, n]/&[T, N]/Addr[...]):ABI 是瘦指针——实参是胖视图
     // (动态界/view 物化产物)时取地址分量;静态界实参已是瘦指针直通。
     // 动态界参数另做界与长度参数的适配(边界运行期 trap;两端编译期
     // 可证的违约已由 Check 点名)。
@@ -1182,7 +1182,7 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
     }
     propagationCheck(pend, abandoned)
     for ((v, sema) in pend) dropOwnedTemp(LV(v, true), sema)
-    // ffi 动态界视图返回 [[n]T]:ABI 返回瘦指针,界取 n 号实参在边界构造
+    // ffi 动态界视图返回 &[T, n]:ABI 返回瘦指针,界取 n 号实参在边界构造
     // 胖视图(负界 trap);之后访问按视图的运行期边界检查保护。
     val retDynIdx = sig.ffiPlan?.ret?.dynViewBound
     if (retDynIdx != null) {
@@ -1227,9 +1227,9 @@ internal fun CoreToLow.FunctionLowering.lowerCast(expr: CoreCastExpr): LV {
     val fromArr = fromSema.viewArray
     if (fromArr?.dynBound != null || toArr?.dynBound != null) {
         return when {
-            // 胖↔胖([[n]T] ↔ Addr[[n]T]):同一表示,语义升降级 no-op。
+            // 胖↔胖(&[T, n] ↔ Addr[[T, n]]):同一表示,语义升降级 no-op。
             fromArr?.dynBound != null && toArr?.dynBound != null -> LV(inner.value, false)
-            // 胖→瘦([[n]T] → [T]/Addr[T]):降级取地址分量。
+            // 胖→瘦(&[T, n] → [T]/Addr[T]):降级取地址分量。
             fromArr?.dynBound != null -> LV(dynViewParts(inner.value).first, false)
             // 瘦→胖(构造位):界值按值冻结进胖视图(构造门禁:负界 trap)。
             else -> {

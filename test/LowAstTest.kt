@@ -103,7 +103,7 @@ class LowAstTest {
             """
             struct Box {n: i32}
             fun get(b: Box) -> i32 { return b.n }
-            fun first(xs: []i32) -> i32 { return xs[0] }
+            fun first(xs: [i32]) -> i32 { return xs[0] }
             act main -> i32 { return 0 }
             """.trimIndent(),
         )
@@ -129,23 +129,23 @@ class LowAstTest {
     fun provenIndexSkipsBoundsCheck() {
         val core = Compiler().lowerToCore(
             """
-            fun sum(xs: []i32) -> i32 {
+            fun sum(xs: [i32]) -> i32 {
                 var t = 0
                 for x in xs {
                     t = t + x
                 }
                 return t
             }
-            fun sumStr(ss: []string) -> i32 {
+            fun sumStr(ss: [string]) -> i32 {
                 var n = 0
                 for s in ss {
                     n = n + len(s)
                 }
                 return n
             }
-            fun third(a: [3]i32) -> i32 { return a[2] }
-            fun dyn(xs: []i32, i: i32) -> i32 { return xs[i] }
-            fun dynObj(xs: []string, i: i32) -> string { return xs[i] }
+            fun third(a: [i32, 3]) -> i32 { return a[2] }
+            fun dyn(xs: [i32], i: i32) -> i32 { return xs[i] }
+            fun dynObj(xs: [string], i: i32) -> string { return xs[i] }
             act main -> i32 { return 0 }
             """.trimIndent(),
         )
@@ -173,7 +173,7 @@ class LowAstTest {
     fun boundsProveInductionSkipsBoundsCheck() {
         val core = Compiler().lowerToCore(
             """
-            fun sumWhile(xs: []i32) -> i32 {
+            fun sumWhile(xs: [i32]) -> i32 {
                 var t = 0
                 var i = 0
                 while i < len(xs) {
@@ -182,14 +182,14 @@ class LowAstTest {
                 }
                 return t
             }
-            fun sumRange(xs: []i32) -> i32 {
+            fun sumRange(xs: [i32]) -> i32 {
                 var t = 0
                 for i in 0..len(xs) {
                     t = t + xs[i]
                 }
                 return t
             }
-            fun sumWhileObj(ss: []string) -> i32 {
+            fun sumWhileObj(ss: [string]) -> i32 {
                 var n = 0
                 var i = 0
                 while i < len(ss) {
@@ -200,7 +200,7 @@ class LowAstTest {
             }
             fun writeWhile() -> i32 {
                 // array(n) 内建构造(rt 内部初始化),避开字面量填充的 rt_array_slot。
-                var xs: []i32 = array(4)
+                var xs: [i32] = array(4)
                 var i = 0
                 while i < len(xs) {
                     xs[i] = i
@@ -232,7 +232,7 @@ class LowAstTest {
     fun boundsProveNegativeCasesKeepChecks() {
         val core = Compiler().lowerToCore(
             """
-            fun sideWrite(xs: []i32) -> i32 {
+            fun sideWrite(xs: [i32]) -> i32 {
                 var t = 0
                 var i = 0
                 while i < len(xs) {
@@ -242,7 +242,7 @@ class LowAstTest {
                 }
                 return t
             }
-            fun leBound(xs: []i32) -> i32 {
+            fun leBound(xs: [i32]) -> i32 {
                 var t = 0
                 var i = 0
                 while i <= len(xs) {
@@ -251,7 +251,7 @@ class LowAstTest {
                 }
                 return t
             }
-            fun rebindXs(xs: []i32) -> i32 {
+            fun rebindXs(xs: [i32]) -> i32 {
                 var ys = xs
                 var t = 0
                 var i = 0
@@ -262,7 +262,7 @@ class LowAstTest {
                 }
                 return t
             }
-            fun dynConstBound(xs: []i32) -> i32 {
+            fun dynConstBound(xs: [i32]) -> i32 {
                 var t = 0
                 var i = 0
                 while i < 3 {
@@ -271,7 +271,7 @@ class LowAstTest {
                 }
                 return t
             }
-            fun fixedConstBound(a: [4]i32) -> i32 {
+            fun fixedConstBound(a: [i32, 4]) -> i32 {
                 var t = 0
                 var i = 0
                 while i < 3 {

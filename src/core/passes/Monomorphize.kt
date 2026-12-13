@@ -389,7 +389,7 @@ class Monomorphize(
             }
 
             // 内建符号的类型可能由下降 pass 按模板类型合成(LowerFor 为 for-in 合成的 len
-            // 调用:参数 []T)——同样替换,否则实例体的符号仍带类型变量(验证器的
+            // 调用:参数 [T])——同样替换,否则实例体的符号仍带类型变量(验证器的
             // core-monomorphic-type 拒绝;此前泛型函数体里的 for x in xs 一律编译失败)。
             is BuiltinSymbol -> {
                 val t = subst(sym.type)

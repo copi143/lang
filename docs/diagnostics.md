@@ -41,6 +41,7 @@
 | SYN-002 | layout-member-separator | Error | 声明层列表的成员之间必须用逗号分隔(换行不是分隔符) |
 | SYN-003 | layout-trailing-comma | Error | 尾逗号纪律:单行书写禁尾逗号,闭合括号独立一行必须以尾逗号收束 |
 | SYN-004 | redundant-arrow | Warning | 空参数的 `->` 冗余:`{ }` 与 `{ -> }` 等价,箭头只是参数表与体的分隔 |
+| SYN-005 | nested-array-type | Warning | 显式嵌套数组类型 `[[T, M], N]` 可简写为 `[T, N, M]`,下标均可写 `x[n][m]` 或 `x[n, m]` |
 | EFF-001 | short-circuit-effect | Error | `&&`/`\|\|` 的右操作数含副作用,可能被短路跳过;条件副作用应写成 if 形态 |
 | EFF-002 | sibling-effect | Warning | 同一值运算并列组合了多个副作用;建议一行一个,先 val 绑定各效果再组合 |
 | ALI-001 | var-never-written | Warning | var 绑定在其作用域内从未被写入(赋值/inout 实参/pin);如无写回需要,声明为 val 即可 |

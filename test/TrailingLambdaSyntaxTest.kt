@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 class TrailingLambdaSyntaxTest : LumosTest() {
 
     private val each = """
-        fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }
+        fun each(xs: [i32], f: fun(i32) -> i32) -> i32 { return f(xs[0]) }
         fun k1(f: fun() -> i32) -> i32 { return f() }
     """.trimIndent()
 

@@ -100,7 +100,7 @@ fun f() -> i32     // 函数声明返回类型的 ->，与 lambda 无关
 ```text
 variant Err { negative }
 
-fun find(xs: []i32, want: i32) -> i32 or Err {
+fun find(xs: [i32], want: i32) -> i32 or Err {
     // forEach 是同步调用回调的具名高阶函数（完整内联未实施，走显式结果传播）
     forEach(xs) { *n: i32 ->
         if n == want { return n }   // 返回目标是外层 find

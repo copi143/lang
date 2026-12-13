@@ -162,7 +162,7 @@ class ClosureCaptureTest : LumosTest() {
     fun resultCaptureAlongsideLoopControlSlot() {
         this run """
         $resultHelpers
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act pick() -> i32 {
             val r = (f(0) as Result)
             var i = 0
@@ -308,7 +308,7 @@ class ClosureCaptureTest : LumosTest() {
             val g7 = 7
             val h8 = 8
             val apply = lambda { *x: i32 -> h8 + g7 + f6 + e + d + c + b + a + x }
-            var fs: [](act(i32) -> i32) = array(2)
+            var fs: [(act(i32) -> i32)] = array(2)
             fs[0] = apply
             print(fs[0](100))
             return 0

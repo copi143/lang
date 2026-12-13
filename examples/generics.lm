@@ -1,7 +1,7 @@
 // 泛型:混合单态化(标量逐实例,对象共享);约束式实例化(期望/实参位绑定)。
 // 泛型 struct 的构造位实例化:Pair[i32]#{...} 显式实参注入具体声明。
 fun id[T](x: T) -> T = x
-fun first[T](xs: []T) -> T = xs[0]
+fun first[T](xs: [T]) -> T = xs[0]
 struct Pair[K, V] {
     key: K,
     value: V,

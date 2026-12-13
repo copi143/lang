@@ -9,6 +9,7 @@ import lumos.ast.*
 import lumos.builtin.BuiltinTree
 import lumos.builtin.BuiltinTypes
 import lumos.shared.diag.Category
+import lumos.shared.diag.Diag
 import lumos.shared.diag.Span
 import lumos.standard.ast.IntLit
 import lumos.standard.ast.NameExpr
@@ -246,7 +247,12 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     }
 
     is ArrayType -> {
-        // 静态界是编译期整数表达式(如 [N + 1]T);动态界仍只接受单个名字,
+        if (ast.inner is ArrayType && !ast.fromMultiDim) {
+            warnOnce(ast.span.toString() + "D") {
+                reportDiag(Diag.NestedArrayType, ast.span, "嵌套数组类型 [[T, M], N] 可简写为 [T, N, M]")
+            }
+        }
+        // 静态界是编译期整数表达式(如 [T, N + 1]);动态界仍只接受单个名字,
         // 仅 bitcast 构造位捕获局部绑定或 ffi 签名链接参数(见 dynArrayMisplaced)。
         val inner = resolveType(ast.inner)
         val sizeName = (ast.size as? NameExpr)?.name
@@ -294,7 +300,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
 
             constN != null -> SemaType.Array(inner, constN)
 
-            // ffi 签名链接:界与长度参数同值([[n]T] 经独立参数传长度)。
+            // ffi 签名链接:界与长度参数同值(&[T, n] 经独立参数传长度)。
             sizeName != null && dynBoundParamScope?.contains(sizeName) == true -> SemaType.Array(
                 inner, null, DynBound.Ffi(sizeName, dynBoundParamScope!!.getValue(sizeName))
             )
@@ -339,7 +345,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     is PtrType -> when (val inner = resolveType(ast.inner)) {
         is SemaType.Error -> SemaType.Error
 
-        // [T] 承诺"存在一个有效元素";unit/never 是零大小/无值,元素无意义。
+        // &T 承诺"存在一个有效元素";unit/never 是零大小/无值,元素无意义。
         // 裸地址(无内容主张)用 Addr[never](承诺光谱最底极)。
         SemaType.Unit, SemaType.Never -> {
             diagnostics.error(
@@ -462,8 +468,8 @@ internal fun Check.typeNameOf(bits: SemaType.Bits): String =
     (if (bits.arith == NumArith.Unsigned) "u" else "i") + bits.width
 
 /**
- * 动态界 Array 错位扫描:界来源(Array.dynBound)只允许直接被 Ptr(`[[n]T]`
- * 有担保视图)或 Addr(`Addr[[n]T]` 程序员管理地址)包裹;托管位(裸 Array、
+ * 动态界 Array 错位扫描:界来源(Array.dynBound)只允许直接被 Ptr(`&[T, n]`
+ * 有担保视图)或 Addr(`Addr[[T, n]]` 程序员管理地址)包裹;托管位(裸 Array、
  * 嵌套进元组/mut/函数签名等)一律拒绝。
  */
 internal fun Check.dynArrayMisplaced(ty: SemaType, underPtr: Boolean = false): Boolean = when (ty) {
@@ -481,7 +487,7 @@ internal fun Check.rejectMisplacedDynArray(ty: SemaType, span: Span): Boolean {
     if (!dynArrayMisplaced(ty)) return false
     diagnostics.error(
         Category.Type, span,
-        "动态界只合法于 [[N]T] 视图或 Addr[[N]T] 程序员管理地址(外层需 [ ] 或 Addr[ ] 包裹);" + "托管数组的尺寸必须编译期已知",
+        "动态界只合法于 &[T, N] 视图或 Addr[[T, N]] 程序员管理地址(外层需 [ ] 或 Addr[ ] 包裹);" + "托管数组的尺寸必须编译期已知",
     )
     return true
 }

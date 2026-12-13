@@ -66,7 +66,7 @@ class LowEndToEndTest : LumosTest() {
             "1\n1\n2\n",
             runViaLow(
                 """
-                struct Box { n: []i32,
+                struct Box { n: [i32],
                     len: i32 }
                 fun put(rw b: Box, x: i32) {
                     b.n[b.len] = x
@@ -124,20 +124,20 @@ class LowEndToEndTest : LumosTest() {
             "7\n-1\n",
             runViaLow(
                 """
-                act each(xs: []i32, f: fun(i32) -> unit) {
+                act each(xs: [i32], f: fun(i32) -> unit) {
                     var i = 0
                     while i < len(xs) {
                         f(xs[i])
                         i = i + 1
                     }
                 }
-                act lookup(xs: []i32, want: i32) -> i32 {
+                act lookup(xs: [i32], want: i32) -> i32 {
                     each(xs) { *n: i32 ->
                         if n == want { return want }
                     }
                     return -1
                 }
-                fun mk() -> []i32 {
+                fun mk() -> [i32] {
                     var a = array(3)
                     a[0] = 3
                     a[1] = 7
@@ -221,21 +221,21 @@ class LowEndToEndTest : LumosTest() {
             "found\nnone\n",
             runViaLow(
                 """
-                act each(xs: []i32, f: fun(i32) -> unit) {
+                act each(xs: [i32], f: fun(i32) -> unit) {
                     var i = 0
                     while i < len(xs) {
                         f(xs[i])
                         i = i + 1
                     }
                 }
-                act lookup(xs: []i32, want: i32) -> string {
+                act lookup(xs: [i32], want: i32) -> string {
                     val msg = "found"
                     each(xs) { *n: i32 ->
                         if n == want { return msg }
                     }
                     return "none"
                 }
-                fun mk() -> []i32 {
+                fun mk() -> [i32] {
                     var a = array(2)
                     a[0] = 3
                     a[1] = 7

@@ -171,18 +171,18 @@ class ConstVersionTest : LumosTest() {
                 if n <= 1 { return acc }
                 return fact(n - 1, acc * n)
             }
-            act each(xs: []i32, f: fun(i32) -> unit) {
+            act each(xs: [i32], f: fun(i32) -> unit) {
                 var i = 0
                 while i < len(xs) { f(xs[i]) ; i = i + 1 }
             }
-            act lookup(xs: []i32, want: i32) -> string {
+            act lookup(xs: [i32], want: i32) -> string {
                 val msg = "hit"
                 each(xs) { *n: i32 ->
                     if n == want { return msg }
                 }
                 return "miss"
             }
-            fun mk() -> []i32 {
+            fun mk() -> [i32] {
                 var a = array(2)
                 a[0] = 3
                 a[1] = 7

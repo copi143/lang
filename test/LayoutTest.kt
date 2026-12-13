@@ -268,7 +268,7 @@ class LayoutTest : LumosTest() {
     // 尾随 lambda 体里、嵌套块里同样生效:每处缺分隔符各报一条,都落在第二句开头
     // (第二句以名字开头时预测会多吃进这个名字,报点仍回到名字上)。
     fun separatorRequiredInsideLambdaAndNestedBlocks() {
-        val src = "fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
+        val src = "fun each(xs: [i32], f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
             "act main -> i32 {\n" +
             "    run { -> print(1) print(2) }\n" +
             "    if true { val x = 1 return x }\n" +
@@ -289,7 +289,7 @@ class LayoutTest : LumosTest() {
     // 缺分隔符藏在尾随 lambda 体内的嵌套块里:同样只有一条诊断,位置在第二句开头
     // (lambda 体整体出错时,解析器的首条错误落在 lambda 的开括号上)。
     fun separatorInsideNestedBlockInLambda() {
-        val src = "fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
+        val src = "fun each(xs: [i32], f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
             "act main -> i32 {\n" +
             "    val r = each(#[1]) { *x ->\n" +
             "        if x > 0 { val y = 1 print(y) }\n" +
@@ -328,7 +328,7 @@ class LayoutTest : LumosTest() {
     // 花括号内的换行一律有效,花括号嵌在实参表里也一样:实参位 lambda 的语句各占一行照常;
     // 表达式跨行要加括号,不加括号即"表达式在换行处被中断"(报点在换行处)。
     fun newlineIsSignificantInsideBracesWithinParens() {
-        val pre = "fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
+        val pre = "fun each(xs: [i32], f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
             "act main -> i32 {\n" +
             "    print(each(#[1]) { *x ->\n"
         val post = "        y\n    })\n    return 0\n}\n"

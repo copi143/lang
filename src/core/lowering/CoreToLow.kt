@@ -1241,7 +1241,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         /**
          * ffi 带体函数的动态界视图参数序言:ABI 瘦指针 LowParamRef 与链接的
          * 长度参数(已从槽读出)包装成胖视图存入本地槽,函数体按下标语义使用。
-         * Ptr(`[[n]T]` 有担保视图)与 Addr(`Addr[[n]T]` 程序员管理地址)同一通道。
+         * Ptr(`&[T, n]` 有担保视图)与 Addr(`Addr[[T, n]]` 程序员管理地址)同一通道。
          */
         private fun wrapDynViewParam(index: Int, param: CoreParam) {
             val arr = param.type.viewArray ?: error("CoreToLow: 动态界视图参数错位")
@@ -1261,7 +1261,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
          * - `var`/`mut` 参数是 inout——实参为调用方槽地址：本地槽装载后按
          *   可失败 var 克隆 / 其余对象 retain 的规则接管，出口按失败/成功
          *   策略写回（登记进 [inoutParams]）。
-         * - ffi 带体(.lm 内嵌实现)的动态界视图参数 `[[n]T]` 推迟登记:ABI 瘦
+         * - ffi 带体(.lm 内嵌实现)的动态界视图参数 `&[T, n]` 推迟登记:ABI 瘦
          *   指针须在全体参数落槽后包装成胖视图(界取链接的长度参数槽)。
          */
         private val deferredDynViewParams = mutableListOf<Pair<Int, CoreParam>>()
@@ -1634,7 +1634,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         // zero-init 的临时占位(与 Unit 同一 i32 表示),值永不具名地流动。
         SemaType.Never -> LowI32
         SemaType.Str -> LowType.Ptr(null)
-        // 动态界视图 [[N]T]:胖指针 {addr, len}(界是运行期元数据;无稳定 ABI,
+        // 动态界视图 &[T, N]:胖指针 {addr, len}(界是运行期元数据;无稳定 ABI,
         // 静态界保持瘦指针,编译器对可折叠界可自由瘦身)。
         is SemaType.Ptr if (type.elem as? SemaType.Array)?.dynBound != null -> LowType.Struct(
             "dynview",
@@ -1642,7 +1642,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         )
 
         is SemaType.Ptr -> LowType.Ptr(null)
-        // Addr[[N]T] 程序员管理地址:与视图同一胖表示(承诺光谱的无担保极)。
+        // Addr[[T, N]] 程序员管理地址:与视图同一胖表示(承诺光谱的无担保极)。
         is SemaType.Addr if (type.elem as? SemaType.Array)?.dynBound != null -> LowType.Struct(
             "dynview",
             listOf(LowType.Ptr(null), LowI32)
@@ -1650,7 +1650,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
 
         is SemaType.Addr -> LowType.Ptr(null)
         is SemaType.Array -> {
-            check(type.dynBound == null) { "CoreToLow: 动态界只合法于 [[N]T] 指针视图(裸 Array 错位)" }
+            check(type.dynBound == null) { "CoreToLow: 动态界只合法于 &[T, N] 指针视图(裸 Array 错位)" }
             LowType.Ptr(lowTypeOf(type.elem))
         }
 

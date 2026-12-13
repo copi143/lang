@@ -736,7 +736,7 @@ Obj *rt_str_from_char(uint32_t c) {
     return o;
 }
 
-/* str(bs)：由 []i32 字节值构造 string；每个实参须在 0..255 且整体为合法 UTF-8 */
+/* str(bs)：由 [i32] 字节值构造 string；每个实参须在 0..255 且整体为合法 UTF-8 */
 Obj *rt_str_from_bytes(Obj *a) {
     if (!a) die("null obj");
     int32_t n = rt_len(a);
@@ -1183,7 +1183,7 @@ static void map_release_entries(Obj *m) {
     }
 }
 
-/* ---- FFI 指针域的括号律原语([[N]T] 数组视图 / [T] 单元素) ----
+/* ---- FFI 指针域的括号律原语(&[T, N] 数组视图 / [T] 单元素) ----
  * x[] 取全体 / x[y] 选一;读上下文按值读出(边界拷贝),写上下文原位。
  * 越界与数组下标同语义:die("index out of bounds")。
  */
@@ -1199,7 +1199,7 @@ void rt_view_len_check(int32_t len) {
     if (len < 0) die("negative view bound");
 }
 
-/* ffi [[n]T] 参数契约:实参视图的界须覆盖长度参数(界 < 长度或负长度即违约)。 */
+/* ffi &[T, n] 参数契约:实参视图的界须覆盖长度参数(界 < 长度或负长度即违约)。 */
 void rt_view_fit_check(int32_t bound, int32_t n) {
     if (n < 0 || bound < n) die("ffi view bound shorter than length parameter");
 }

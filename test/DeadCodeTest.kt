@@ -22,7 +22,7 @@ import kotlin.test.assertTrue
 class DeadCodeTest : LumosTest() {
 
     private val each = """
-        fun each(xs: []i32, f: fun(i32) -> i32) -> i32 {
+        fun each(xs: [i32], f: fun(i32) -> i32) -> i32 {
             var s = 0
             var i = 0
             while i < len(xs) {
@@ -153,8 +153,8 @@ class DeadCodeTest : LumosTest() {
     // 全分支跳转的 if(类型 VoidNever)落在带类型的槽位:位置不可达,值永不出现。
     fun divergingValueInTypedSlots() = this run """$each
         act f(k: i32) -> i32 {
-            val xs: []i32 = if k < 1 { return 1 } else { return 2 }
-            var ys: []i32 = #[3]
+            val xs: [i32] = if k < 1 { return 1 } else { return 2 }
+            var ys: [i32] = #[3]
             ys = if k < 1 { return 3 } else { return 4 }
             val z: f64 = if k < 1 { return 5 } else { return 6 }
             val b: bool = if k < 1 { return 7 } else { return 8 }
@@ -216,7 +216,7 @@ class DeadCodeTest : LumosTest() {
     // 此前是 SlotResolve"值名字无可见绑定")。
     fun failBindingThenUseOfTheBinding() = this run """
         fun g(k: i32) -> i32 or string {
-            val xs: []i32 = fail "neg"
+            val xs: [i32] = fail "neg"
             return len(xs)
         }
         act main -> i32 {

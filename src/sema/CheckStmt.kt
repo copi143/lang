@@ -481,7 +481,7 @@ internal fun Check.assign(stmt: AssignStmt) {
             val recv = lvalueType(t.receiver) ?: return
             when (recv) {
                 is SemaType.Ptr -> {
-                    // 括号律写位:[[N]T] 数组视图选一 / [T] 单元素 p[0] ≡ p[];FFI 域原位写。
+                    // 括号律写位:&[T, N] 数组视图选一 / [T] 单元素 p[0] ≡ p[];FFI 域原位写。
                     requireActForPtrWrite(t.span)
                     if (recv.elem !is SemaType.Array) {
                         val lit = (t.index as? IntLit)?.value?.toInt()
@@ -503,7 +503,7 @@ internal fun Check.assign(stmt: AssignStmt) {
                     } else if (arr.size == null) {
                         diagnostics.error(
                             Category.Type, t.span,
-                            "指针下标赋值的目标必须是定长数组视图 [[N]T]",
+                            "指针下标赋值的目标必须是定长数组视图 &[T, N]",
                         )
                         return
                     }
@@ -595,7 +595,7 @@ internal fun Check.assign(stmt: AssignStmt) {
                 // 括号律写位:FFI 指针域原位写,共享可变 → act 门。
                 requireActForPtrWrite(t.span)
                 if (recv.elem is SemaType.Array) {
-                    // [[N]T] 整数组写:值按边界拷贝出去;对象元素视图拒绝(与选一一致)。
+                    // &[T, N] 整数组写:值按边界拷贝出去;对象元素视图拒绝(与选一一致)。
                     val arr = recv.elem as SemaType.Array
                     if (arr.elem.isObjType) {
                         diagnostics.error(
@@ -609,7 +609,7 @@ internal fun Check.assign(stmt: AssignStmt) {
                     expect(stmt.value.span, recv.elem, expr(stmt.value, expected = recv.elem))
                 }
             } else {
-                diagnostics.error(Category.Type, t.span, "x[] = v 的目标必须是指针 [T] 或 mut[T] 盒")
+                diagnostics.error(Category.Type, t.span, "x[] = v 的目标必须是指针 &T 或 mut[T] 盒")
             }
         }
     }
@@ -735,7 +735,7 @@ internal fun Check.lvalueType(lv: LValue): SemaType? = when (lv) {
             expr(lv.index)
             recv.elem
         } else if (recv !is SemaType.Array && recv != SemaType.Str) {
-            diagnostics.error(Category.Type, lv.span, "只能对 []i32、string 或 Map 取下标")
+            diagnostics.error(Category.Type, lv.span, "只能对 [i32]、string 或 Map 取下标")
             null
         } else {
             expr(lv.index)

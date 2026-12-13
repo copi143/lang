@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
 
 /**
  * view(xs, n):逻辑→物理的显式物化通道（array-semantics.md）。
- * - 正例:物化产 [[n]T] 视图(动态界胖视图/定长瘦指针),可指针算术;
+ * - 正例:物化产 &[T, n] 视图(动态界胖视图/定长瘦指针),可指针算术;
  * - 负例:托管数组直接跨 FFI 被点名(存储中立纪律)。
  */
 class ViewBuiltinTest : LumosTest() {
@@ -73,8 +73,8 @@ class ViewBuiltinTest : LumosTest() {
     fun managedArrayCannotCrossFfiDirectly() {
         rejects(
             """
-            @rawmem ffi fun sum_ptr(p: [[4]i32]) -> i32
-            @rawmem fun sum(xs: [4]i32) -> i32 {
+            @rawmem ffi fun sum_ptr(p: &[i32, 4]) -> i32
+            @rawmem fun sum(xs: [i32, 4]) -> i32 {
                 return sum_ptr(xs)
             }
             act main -> i32 { return 0 }
@@ -117,7 +117,7 @@ class ViewBuiltinTest : LumosTest() {
     fun viewCanCrossFfi() {
         // 物化后的视图可以跨 FFI——物理契约满足(编译通过即物化链路完整)。
         val src = """
-            @rawmem ffi fun sum4(p: [[4]i32]) -> i32
+            @rawmem ffi fun sum4(p: &[i32, 4]) -> i32
             @rawmem act main -> i32 {
                 var xs = array(4)
                 xs[0] = 1

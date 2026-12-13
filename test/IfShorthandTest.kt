@@ -111,7 +111,7 @@ class IfShorthandTest : LumosTest() {
     // 臂可以是任意表达式：带尾随 lambda 的调用、run 块、match、运算；跳转表达式是发散的，
     // 没有 else 也合法。
     fun armsTakeAnyExpression() = this run """
-        fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }
+        fun each(xs: [i32], f: fun(i32) -> i32) -> i32 { return f(xs[0]) }
         fun run(f: fun() -> i32) -> i32 { return f() }
         fun idb(b: bool) -> bool { return b }
         fun g(k: i32) -> i32 {
@@ -124,7 +124,7 @@ class IfShorthandTest : LumosTest() {
             } else 42
             return a + b + c + d
         }
-        fun find(xs: []i32, want: i32) -> i32 {
+        fun find(xs: [i32], want: i32) -> i32 {
             var i = 0
             while i < len(xs) {
                 if xs[i] == want, return xs[i]

@@ -75,10 +75,10 @@ sealed interface SemaType {
     data object VoidNever : SemaType
 
     /**
-     * 托管数组（rt type_id 2，RT_BLOB）。size = null 为动态数组 `[]T`;
-     * size = n 为定长 `[n]T`——表示与动态完全同构(rt 对象 + COW 值语义),
+     * 托管数组（rt type_id 2，RT_BLOB）。size = null 为动态数组 `[T]`;
+     * size = n 为定长 `[T, n]`——表示与动态完全同构(rt 对象 + COW 值语义),
      * 长度是编译期不变量:构造位点名校验元素数,len 折叠常量,push 拒绝。
-     * dynBound 非空时不是托管数组,而是 `[[N]T]` 指针视图的界来源
+     * dynBound 非空时不是托管数组,而是 `&[T, N]` 指针视图的界来源
      * （只合法于 Ptr 包裹下;见 docs/language-design.md FFI 指针域）。
      */
     data class Array(val elem: SemaType, val size: Int? = null, val dynBound: DynBound? = null) : SemaType
@@ -92,7 +92,7 @@ sealed interface SemaType {
     data class FfiStruct(val name: String) : SemaType
     data class Variant(val name: String) : SemaType
     data class Or(val ok: SemaType, val err: SemaType) : SemaType
-    /** 安全指针 `[T]`：语言内向 FFI 传递，编译器保证非空、对齐。 */
+    /** 安全指针 `&T`：语言内向 FFI 传递，编译器保证非空、对齐。 */
     data class Ptr(val elem: SemaType) : SemaType
 
     /** 身份盒 mut[T]:受管理的单槽引用,传递即共享,写入全局可见。 */
@@ -123,7 +123,7 @@ sealed interface SemaType {
 }
 
 /**
- * `[[N]T]` 视图的动态界来源（构造时捕获、按值冻结;类型永远是静态的,
+ * `&[T, N]` 视图的动态界来源（构造时捕获、按值冻结;类型永远是静态的,
  * 界是运行期元数据——瘦/胖指针是编译器的实现选择,无稳定 ABI 约束）。
  */
 sealed interface DynBound {
@@ -139,7 +139,7 @@ sealed interface DynBound {
 
 /**
  * 胖视图通道的数组元素:Ptr/Addr 直接包裹的 Array(动态界通道专用)。
- * `[[n]T]` 是有担保视图极,`Addr[[n]T]` 是程序员管理地址极——同一胖表示,
+ * `&[T, n]` 是有担保视图极,`Addr[[T, n]]` 是程序员管理地址极——同一胖表示,
  * 互转 bitcast 是语义升降级(见 docs/language-design.md 承诺光谱)。
  */
 val SemaType.viewArray: SemaType.Array?

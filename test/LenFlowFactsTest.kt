@@ -38,7 +38,7 @@ class LenFlowFactsTest : LumosTest() {
         // 合流点取交集——出口后外层 xs 不得带 9 的事实(带了就会给 nth
         // 的 xs[3] 开免检版本 → 越界无人拦)。
         val src = """
-            fun nth(xs: []i32) -> i32 { return xs[0] + xs[3] }
+            fun nth(xs: [i32]) -> i32 { return xs[0] + xs[3] }
             act main -> i32 {
                 var xs = array(2)
                 var c = 1
@@ -59,8 +59,8 @@ class LenFlowFactsTest : LumosTest() {
         // 形态 2(循环回边):循环尾把 xs 重绑成 array(2),不动点必须让调用点
         // (循环体内)看不到首轮迭代的 array(4) 事实——否则第二轮 xs[3] 越界。
         val src = """
-            fun nth(xs: []i32) -> i32 { return xs[0] + xs[3] }
-            fun rebind(rw xs: []i32, k: i32) -> i32 {
+            fun nth(xs: [i32]) -> i32 { return xs[0] + xs[3] }
+            fun rebind(rw xs: [i32], k: i32) -> i32 {
                 xs = array(2)
                 return k
             }
@@ -89,8 +89,8 @@ class LenFlowFactsTest : LumosTest() {
         // 形态 4(inout 重绑):xs 以 var 位传给 rebind(被调内 xs = array(2),
         // 实测传播到调用方)——调用后 lenOf[xs] 必须失效。
         val src = """
-            fun nth(xs: []i32) -> i32 { return xs[0] + xs[3] }
-            fun rebind(rw xs: []i32, k: i32) -> i32 {
+            fun nth(xs: [i32]) -> i32 { return xs[0] + xs[3] }
+            fun rebind(rw xs: [i32], k: i32) -> i32 {
                 xs = array(2)
                 return k
             }
@@ -113,7 +113,7 @@ class LenFlowFactsTest : LumosTest() {
         // 正向对照(收益侧不变):两分支同长(4/4)取交集后事实保留——调用点
         // 记到 LEN_CONST(4),trusted 版本照常生成。
         val src = """
-            fun nth(xs: []i32) -> i32 { return xs[0] + xs[3] }
+            fun nth(xs: [i32]) -> i32 { return xs[0] + xs[3] }
             act main -> i32 {
                 var xs = array(4)
                 var c = 1

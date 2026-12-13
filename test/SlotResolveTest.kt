@@ -122,14 +122,14 @@ class SlotResolveTest : LumosTest() {
         // LowerCatch 把"绑定值是 fail"的 bind 整条换成 fail exit,并裁掉同块其后
         // 的语句(出口之后不可达)。`return fail e` 的 ANF 临时(__anf$,Never 型)
         // 原先在被撤下的 bind 之后还留着一个使用点,只能靠 SlotResolve 的幻影
-        // id 兜底(带声明类型的用户绑定 `val xs: []i32 = fail e` 兜不住,硬错);
+        // id 兜底(带声明类型的用户绑定 `val xs: [i32] = fail e` 兜不住,硬错);
         // 现在死代码在 Core 层就不复存在——出口唯一,不残留使用点。
         val src = """
             fun f() -> i32 or string {
                 return fail "bad"
             }
             fun g() -> i32 or string {
-                val xs: []i32 = fail "bad"
+                val xs: [i32] = fail "bad"
                 return len(xs)
             }
             act main -> i32 { return 0 }

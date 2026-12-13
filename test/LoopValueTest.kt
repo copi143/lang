@@ -84,7 +84,7 @@ class LoopValueTest : LumosTest() {
     fun trueLoopAsValueCompiles() {
         val r = this link """
             fun f() -> i32 {
-                val x: []i32 = while true { }
+                val x: [i32] = while true { }
                 return len(x)
             }
             act main -> i32 { return 0 }

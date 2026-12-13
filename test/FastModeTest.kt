@@ -99,7 +99,7 @@ class FastModeTest : LumosTest() {
         // 跨 lambda 的 break/continue 经循环控制帧接力:两模式产物行为一致。
         val src = """
             act dead() -> i32 { return 7 }
-            act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+            act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
             act main -> i32 {
                 var i = 0
                 while i < 3 {

@@ -31,7 +31,7 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
             // 绑定值是 fail:bind 已被 fail 出口取代(绑定不复存在),出口终结本块——
             // 其后的语句不可达,连同其中对该绑定的引用一并裁掉。不裁的话
             // SlotResolve 对"无可见绑定的值名字"硬错:ANF 临时靠 Never 类型的
-            // 幻影 id 兜底,带声明类型的用户绑定(`val xs: []i32 = fail e`)兜不住。
+            // 幻影 id 兜底,带声明类型的用户绑定(`val xs: [i32] = fail e`)兜不住。
             if (stmt is CoreBindStmt && stmt.value is CoreFailExpr && lowered.lastOrNull() is CoreExitStmt) break
         }
         return CoreBlock(out, block.span)

@@ -45,6 +45,10 @@ enum class Diag(
         Category.Syntax, 4, "redundant-arrow", LintLevel.Warning,
         "空参数的 -> 冗余:{ } 与 { -> } 等价,箭头只是参数表与体的分隔",
     ),
+    NestedArrayType(
+        Category.Syntax, 5, "nested-array-type", LintLevel.Warning,
+        "显式嵌套数组类型 [[T, M], N] 可简写为 [T, N, M],下标均可写 x[n][m] 或 x[n, m]",
+    ),
     // ---- 类型(TYP):宽度纪律 ----
     MixedWidthBitwise(
         Category.Type, 1, "mixed-width-bitwise", LintLevel.Error,

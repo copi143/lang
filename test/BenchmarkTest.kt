@@ -137,7 +137,7 @@ class BenchmarkTest : LumosTest() {
             "stack-lambda",
             """
             act main -> i32 {
-                var xs: []i32 = array(1000)
+                var xs: [i32] = array(1000)
                 var j = 0
                 while j < 1000 { xs[j] = j ; j = j + 1 }
                 val one = 1
@@ -169,7 +169,7 @@ class BenchmarkTest : LumosTest() {
                 var s: i64 = 0
                 var r = 0
                 while r < 30 {
-                    var a: []i32 = array(n)
+                    var a: [i32] = array(n)
                     a[r % n] = r
                     s = s * -1103515245'i64 + a[r % n] as i64 + 12345'i64
                     r = r + 1

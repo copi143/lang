@@ -100,7 +100,7 @@ class VersionBoundaryTest : LumosTest() {
         // 注:循环上界必须是**变量**(非字面量)——字面量实参会先被常量版本
         // 认领(一函数一套版本机制,const 与 trusted 互斥),那就只剩常量版本。
         val src = """
-            fun pick(a: []i32, b: []i32, n: i32) -> i32 {
+            fun pick(a: [i32], b: [i32], n: i32) -> i32 {
                 var s = a[0] + a[1]
                 var i = 0
                 while i < n { s = s + b[i] ; i = i + 1 }
@@ -135,7 +135,7 @@ class VersionBoundaryTest : LumosTest() {
     fun trustedAtLengthOneIsProvable() {
         // k=1:xs[0] < 1 可证 → trusted 生成,免检。
         val src = """
-            fun head(xs: []i32) -> i32 { return xs[0] }
+            fun head(xs: [i32]) -> i32 { return xs[0] }
             act main -> i32 {
                 var xs = array(1)
                 xs[0] = 7
@@ -152,7 +152,7 @@ class VersionBoundaryTest : LumosTest() {
     fun trustedAtLengthZeroIsNotProvable() {
         // k=0:xs[0] < 0 不可证 → 不生成 trusted,运行期检查拦下(trap)。
         val src = """
-            fun head(xs: []i32) -> i32 { return xs[0] }
+            fun head(xs: [i32]) -> i32 { return xs[0] }
             act main -> i32 {
                 var xs = array(0)
                 print(head(xs))
@@ -243,7 +243,7 @@ class VersionBoundaryTest : LumosTest() {
                 }
             """,
             "trusted-multi-array" to """
-                fun pick(a: []i32, b: []i32, n: i32) -> i32 {
+                fun pick(a: [i32], b: [i32], n: i32) -> i32 {
                     var s = a[0] + a[1]
                     var i = 0
                     while i < n { s = s + b[i] ; i = i + 1 }

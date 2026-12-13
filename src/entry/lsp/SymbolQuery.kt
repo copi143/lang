@@ -202,7 +202,7 @@ object SymbolQuery {
     ) : StandardWalker() {
         override fun type(t: TypeAst?) {
             if (t is NamedType) add(t.span, typeSymbols[t.name])
-            // super 递归内层:[]T/[T]/[n]T/addr<T>/括号/或 类型的内层 NamedType
+            // super 递归内层:[T]/[T]/[T, n]/addr<T>/括号/或 类型的内层 NamedType
             // 也要收集(漏 super 曾使数组元素位的类型名悬停全空)。
             super.type(t)
         }

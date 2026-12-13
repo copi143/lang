@@ -137,9 +137,8 @@ type: typePrimary (OR typePrimary)?;
 
 typePrimary
     : tupleType
-    | LBRACK RBRACK type // 切片
-    | LBRACK freeExpr RBRACK type // 数组
-    | LBRACK type RBRACK // 指针
+    | LBRACK type (COMMA freeExpr)* RBRACK // [T] 切片 / [T, N, ...] 数组
+    | AMP typePrimary // &T 指针
     | funType
 	| MUT LBRACK type RBRACK // 下方的 qualifiedName 为 mut 时的情况，之后合并
 	| qualifiedName LBRACK type (COMMA type)* RBRACK // 泛型实参
@@ -219,17 +218,15 @@ assignOp
 
 lvalue
     : NAME
-    | lvalue DOT NAME
-    | lvalue LBRACK freeExpr RBRACK
-    | lvalue LBRACK RBRACK
+    | lvalue DOT NAME // 元素访问
+    | lvalue LBRACK freeExpr (COMMA freeExpr)* RBRACK // 取下标
+    | lvalue LBRACK RBRACK // 取全体
     ;
 
 withStmt
-    : WITH PIN NAME braceBlock
-    | WITH NAME ASSIGN PIN headExpr braceBlock
-    // env 遮蔽:`with RngEnv#{seed: 42} { ... }`——表达式(外层语境求值)的 struct
-    // 类型决定遮蔽的 env 槽,更新不外泄(遮蔽点即测试的种子注入点)。
-    | WITH headExpr braceBlock
+    : WITH PIN NAME braceBlock // 将值从托管域取出
+	| WITH NAME ASSIGN PIN headExpr braceBlock // 将值从托管域取出
+    | WITH headExpr braceBlock // 设定环境变量
     ;
 
 // 控制流单形态(braceBlock 统一模型的收尾):if/while/for 各一条规则,
@@ -294,7 +291,7 @@ lambdaSuffix: annotation* label? braceBlock;
 
 postfixOp
     : DOT NAME
-    | LBRACK freeExpr RBRACK
+    | LBRACK freeExpr (COMMA freeExpr)* RBRACK
     | LBRACK RBRACK
     | argList
     | AS type

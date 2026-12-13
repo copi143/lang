@@ -58,8 +58,10 @@ data class ArrayType(
     override val span: Span,
     /** 源码形,仅用于诊断与 LSP 类型展示。 */
     val sizeText: String,
+    /** 是否来自 [T, N, M, ...] 简写;用于区分显式嵌套写法的 lint。 */
+    val fromMultiDim: Boolean = false,
 ) : TypeAst {
-    /** Check 注入:动态界 `[[N]T]` 捕获的局部绑定符号(仅 bitcast 构造位;Desugar 据此产出 CoreNameExpr)。 */
+    /** Check 注入:动态界 `&[T, N]` 捕获的局部绑定符号(仅 bitcast 构造位;Desugar 据此产出 CoreNameExpr)。 */
     var dynBoundSymbol: Symbol? = null
 }
 

@@ -20,18 +20,18 @@ class StackLambdaTest : LumosTest() {
 
     /** 主场景:CALL 位回调(被调只调用不存储) + 标量捕获。 */
     private val callbackCase = """
-        fun each(xs: []i32, f: fun(i32) -> i32) -> i32 {
+        fun each(xs: [i32], f: fun(i32) -> i32) -> i32 {
             var s = 0
             var i = 0
             while i < len(xs) { s = s + f(xs[i]) ; i = i + 1 }
             return s
         }
         @mem("region")
-        fun sumScaled(xs: []i32, k: i32) -> i32 {
+        fun sumScaled(xs: [i32], k: i32) -> i32 {
             val kk = k
             return each(xs) { *n: i32 -> n * kk }
         }
-        fun mk() -> []i32 {
+        fun mk() -> [i32] {
             var a = array(3)
             a[0] = 1 ; a[1] = 2 ; a[2] = 3
             return a
@@ -80,7 +80,7 @@ class StackLambdaTest : LumosTest() {
         // 栈化(零闭包分配)。
         val src = """
             @mem("region")
-            fun sumOffset(xs: []i32, base: i32) -> i32 {
+            fun sumOffset(xs: [i32], base: i32) -> i32 {
                 val b = base
                 val f = lambda { *n: i32 -> n + b }
                 var s = 0
@@ -88,7 +88,7 @@ class StackLambdaTest : LumosTest() {
                 while i < len(xs) { s = s + f(xs[i]) ; i = i + 1 }
                 return s
             }
-            fun mk() -> []i32 {
+            fun mk() -> [i32] {
                 var a = array(3)
                 a[0] = 1 ; a[1] = 2 ; a[2] = 3
                 return a
@@ -112,14 +112,14 @@ class StackLambdaTest : LumosTest() {
         // 逃逸形态(lambda 存进数组——白名单外):走堆闭包,行为正常。
         run(
             """
-            fun applyAll(fs: []fun(i32) -> i32, v: i32) -> i32 {
+            fun applyAll(fs: [fun(i32) -> i32], v: i32) -> i32 {
                 var s = 0
                 var i = 0
                 while i < len(fs) { s = s + fs[i](v) ; i = i + 1 }
                 return s
             }
             act main -> i32 {
-                var fs: []fun(i32) -> i32 = array(2)
+                var fs: [fun(i32) -> i32] = array(2)
                 fs[0] = lambda { *n: i32 -> n + 1 }
                 fs[1] = lambda { *n: i32 -> n * 2 }
                 print(applyAll(fs, 5))
@@ -142,12 +142,12 @@ class StackLambdaTest : LumosTest() {
             fun wrap(h: fun(i32) -> i32) -> fun(i32) -> i32 {
                 return lambda { *x: i32 -> h(x) }
             }
-            fun install(rw store: []fun(i32) -> i32) {
+            fun install(rw store: [fun(i32) -> i32]) {
                 val cb = lambda { *n: i32 -> n * 2 }
                 store[0] = wrap(cb)
             }
             act main -> i32 {
-                var store: []fun(i32) -> i32 = array(1)
+                var store: [fun(i32) -> i32] = array(1)
                 install(store)
                 print(store[0](21))
                 return 0
@@ -173,12 +173,12 @@ class StackLambdaTest : LumosTest() {
                 return lambda { *x: i32 -> h(x) }
             }
             fun via(h: fun(i32) -> i32) -> fun(i32) -> i32 { return wrap(h) }
-            fun install(rw store: []fun(i32) -> i32) {
+            fun install(rw store: [fun(i32) -> i32]) {
                 val cb = lambda { *n: i32 -> n * 2 }
                 store[0] = via(cb)
             }
             act main -> i32 {
-                var store: []fun(i32) -> i32 = array(1)
+                var store: [fun(i32) -> i32] = array(1)
                 install(store)
                 print(store[0](21))
                 return 0
@@ -203,11 +203,11 @@ class StackLambdaTest : LumosTest() {
         // 修复:decideTrusted 排除含 lambda 的函数(与 flat 同纪律);
         // 行为不变、无 ICE。
         val src = """
-            fun install(rw store: []fun(i32) -> i32) {
+            fun install(rw store: [fun(i32) -> i32]) {
                 store[0] = lambda { *n: i32 -> n * 2 }
             }
             act main -> i32 {
-                var store: []fun(i32) -> i32 = array(1)
+                var store: [fun(i32) -> i32] = array(1)
                 install(store)
                 print(store[0](21))
                 return 0

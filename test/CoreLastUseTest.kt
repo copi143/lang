@@ -51,7 +51,7 @@ class CoreLastUseTest : LumosTest() {
         ),
         Sample(
             """
-            fun id(a: []i32) -> []i32 {
+            fun id(a: [i32]) -> [i32] {
                 return a
             }
             act main -> i32 {
@@ -68,7 +68,7 @@ class CoreLastUseTest : LumosTest() {
     @Test
     fun erasedMarkArgumentDoesNotShiftRuntimeArgumentAnalysis() = this run """
     mark Read
-    fun id[T](r: T, xs: []i32) -> []i32 { return xs }
+    fun id[T](r: T, xs: [i32]) -> [i32] { return xs }
     act main -> i32 {
         var xs = array(1)
         xs[0] = 1
@@ -83,7 +83,7 @@ class CoreLastUseTest : LumosTest() {
     @Test
     fun explicitMarkArgumentDoesNotShiftRuntimeArgumentAnalysis() = this run """
     mark Read
-    fun id(r: Read, xs: []i32) -> []i32 { return xs }
+    fun id(r: Read, xs: [i32]) -> [i32] { return xs }
     act main -> i32 {
         var xs = array(1)
         xs[0] = 1

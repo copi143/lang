@@ -57,7 +57,7 @@ class UniquenessTest : LumosTest() {
 
     @Test
     fun returnMoves() = this run """
-    fun mk() -> []i32 {
+    fun mk() -> [i32] {
         var a = array(2)
         a[0] = 7
         return a
@@ -70,7 +70,7 @@ class UniquenessTest : LumosTest() {
 
     @Test
     fun movedValArgKeepsResultUnique() = this run """
-    fun take(xs: []i32) -> []i32 {
+    fun take(xs: [i32]) -> [i32] {
         return xs
     }
     act main() -> i32 {
@@ -101,7 +101,7 @@ class UniquenessTest : LumosTest() {
     @Test
     fun paramNotMoved() = this run """
     variant Err {boom}
-    fun f(rw p: []i32) -> i32 or Err {
+    fun f(rw p: [i32]) -> i32 or Err {
         var b = p
         b[0] = 1
         return b[0]
@@ -117,7 +117,7 @@ class UniquenessTest : LumosTest() {
 
     @Test
     fun movedIntoStructField() = this run """
-    struct Box {items: []i32}
+    struct Box {items: [i32]}
     act main() -> i32 {
         var a = array(1)
         a[0] = 4
@@ -129,7 +129,7 @@ class UniquenessTest : LumosTest() {
 
     @Test
     fun uniqueVariantCalledWhenArgUnique() = this run """
-    fun set0(rw a: []i32) {
+    fun set0(rw a: [i32]) {
         a[0] = 0
     }
     act main() -> i32 {
@@ -143,7 +143,7 @@ class UniquenessTest : LumosTest() {
 
     @Test
     fun normalVariantCalledWhenArgShared() = this run """
-    fun set0(rw a: []i32) {
+    fun set0(rw a: [i32]) {
         a[0] = 0
     }
     act main() -> i32 {

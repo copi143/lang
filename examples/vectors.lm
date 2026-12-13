@@ -6,7 +6,7 @@
 @normal @symbol("irq5_stub") ffi act uart_handler() { return }
 
 @section(".vectors", sealed = true) {
-    ffi val Vectors: [3]Addr[act()] = #[&reset_handler, &timer_handler, &uart_handler]
+    ffi val Vectors: [Addr[act()], 3] = #[&reset_handler, &timer_handler, &uart_handler]
 }
 
 // 标量链接期常量:internal 全局,引用点 load。

@@ -2,7 +2,7 @@ variant Miss {
     miss,
 }
 
-fun locate(xs: []i32, x: i32) -> i32 or Miss {
+fun locate(xs: [i32], x: i32) -> i32 or Miss {
     var lo = 0
     var hi = len(xs)
     while lo < hi {

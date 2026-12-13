@@ -59,7 +59,7 @@ class PredictionCacheTest {
             }
             return out.toString()
         }
-        return "fun each(xs: []i32, f: fun() -> i32) -> i32 { return f() }\n" +
+        return "fun each(xs: [i32], f: fun() -> i32) -> i32 { return f() }\n" +
             "fun f(k: i32) -> i32 {\n" + stmts(4, "    ") + "    return k\n}\n" +
             "act main() -> i32 {\n    print(f(1'i32))\n    return 0\n}\n"
     }

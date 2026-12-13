@@ -13,7 +13,7 @@
 | `infix.lm` | 中缀表达式求值器：struct 游标与 `rw` 参数、递归下降处理运算符优先级、`T or E` 错误恢复 |
 | `list.lm` | 手写列表 `ListI32`：`pub` 声明、`rw` 参数写回、方法式（UFCS）调用、值语义（拷贝后写入不外泄）、`prv` 私有函数 |
 | `rich.lm` | variant 声明与带载荷构造、match 模式、递归函数、bool 条件 |
-| `stats.lm` | 泛化数组 `[]f64`/`[]char`/`[]bool`：统计、词表、标志位 |
+| `stats.lm` | 泛化数组 `[f64]`/`[char]`/`[bool]`：统计、词表、标志位 |
 | `walk.lm` | for-in 遍历：数组元素与 string 标量 |
 
 ### 类型系统

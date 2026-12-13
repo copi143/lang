@@ -29,7 +29,7 @@ class Desugar(
 ) {
     private var nextFrameId = 0
 
-    /** 从 cast 目标类型取 Check 注入的 [[N]T] 界符号(剥冗余括号后 Ptr/Addr 包 Array)。 */
+    /** 从 cast 目标类型取 Check 注入的 &[T, N] 界符号(剥冗余括号后 Ptr/Addr 包 Array)。 */
     private fun dynBoundSymbolOf(target: TypeAst): Symbol? {
         var t: TypeAst = target
         while (t is ParenType) t = t.inner

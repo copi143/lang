@@ -503,7 +503,7 @@ internal fun Check.printCall(expr: CallExpr, args: List<StandardExpr>): SemaType
     return SemaType.Unit
 }
 
-/** array(n):期望类型是数组时按期望元素零值分配;无期望时默认 []i32。 */
+/** array(n):期望类型是数组时按期望元素零值分配;无期望时默认 [i32]。 */
 internal fun Check.arrayCall(expr: CallExpr, args: List<StandardExpr>, expected: SemaType?): SemaType {
     if (args.size != 1) diagnostics.error(Category.Type, expr.span, "array 期望 1 个参数")
     else expect(args[0].span, SemaType.I32, expr(args[0], expected = SemaType.I32))
@@ -571,14 +571,14 @@ internal fun Check.arrayOpCall(name: String, expr: CallExpr, args: List<Standard
     return SemaType.Array(l.elem)
 }
 
-/** str:char/[]i32 到 string 的构造;string 恒等直通。 */
+/** str:char/[i32] 到 string 的构造;string 恒等直通。 */
 internal fun Check.strCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
     if (args.size != 1) {
         diagnostics.error(Category.Type, expr.span, "str 期望 1 个参数")
     } else {
         val t = expr(args[0])
         if (t != SemaType.Char && t != SemaType.Array(SemaType.I32) && t != SemaType.Str && t != SemaType.Error) {
-            diagnostics.error(Category.Type, args[0].span, "str 只接受 char、[]i32 或 string")
+            diagnostics.error(Category.Type, args[0].span, "str 只接受 char、[i32] 或 string")
         }
     }
     return SemaType.Str
@@ -856,8 +856,8 @@ internal fun Check.directCall(
         val dynViewArr = paramTy.viewArray
         val paramIsView = dynViewArr != null && (paramTy is SemaType.Ptr || paramTy is SemaType.Addr)
         if (sym.isFfi && paramIsView) {
-            // ffi 视图参数(静态界/动态界):接受同通道([[n]T]↔[[n]T] / Addr↔Addr)
-            // 同元素的任意界实参(动态界/静态界互认);担保降级([[n]T]→Addr[[n]T])
+            // ffi 视图参数(静态界/动态界):接受同通道(&[T, n]↔&[T, n] / Addr↔Addr)
+            // 同元素的任意界实参(动态界/静态界互认);担保降级(&[T, n]→Addr[[T, n]])
             // 必须显式 bitcast;界与长度参数的适配由编译期可证点名 + 运行期 trap 分担。
             val (argTy, eff) = probeEffects { expr(arg) }
             argEffectCounts += eff
@@ -931,7 +931,7 @@ internal fun Check.directCall(
 }
 
 /**
- * ffi `[[n]T]` 实参的编译期适配分析:实参视图的界(静态界可知)与长度参数
+ * ffi `&[T, n]` 实参的编译期适配分析:实参视图的界(静态界可知)与长度参数
  * 的实参值(字面量可知)都可证明时,违约(界 < 长度或负长度)编译期点名;
  * 否则交给下降层在调用边界发运行期 trap。
  */

@@ -1,5 +1,5 @@
-// []T 泛化数组：[]f64 统计、[]char 词表、[]bool 标志位。
-fun mean(xs: []f64) -> f64 {
+// [T] 泛化数组：[f64] 统计、[char] 词表、[bool] 标志位。
+fun mean(xs: [f64]) -> f64 {
     var t = 0.0
     for x in xs {
         t = t + x
@@ -7,8 +7,8 @@ fun mean(xs: []f64) -> f64 {
     return t / (len(xs) as f64)
 }
 
-fun letters(n: i32) -> []char {
-    var a: []char = array(n)
+fun letters(n: i32) -> [char] {
+    var a: [char] = array(n)
     var i = 0
     while i < n {
         a[i] = chr(97 + i)
@@ -18,14 +18,14 @@ fun letters(n: i32) -> []char {
 }
 
 act main -> i32 {
-    var xs: []f64 = array(4)
+    var xs: [f64] = array(4)
     xs[0] = 1.5
     xs[1] = 2.5
     xs[2] = 0.5
     xs[3] = 5.5
     print(mean(xs))
 
-    var seen: []bool = array(3)
+    var seen: [bool] = array(3)
     seen[2] = true
     var count = 0
     for f in seen {

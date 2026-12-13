@@ -195,7 +195,7 @@ class LoopLabelTest : LumosTest() {
     @Test
     fun breakAcrossLambdaStopsOuterLoop() {
         this run """
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act main -> i32 {
             var i = 0
             while i < 3 {
@@ -214,7 +214,7 @@ class LoopLabelTest : LumosTest() {
     @Test
     fun continueAcrossLambdaRestartsOuterLoop() {
         this run """
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act main -> i32 {
             var i = 0
             while i < 3 {
@@ -234,7 +234,7 @@ class LoopLabelTest : LumosTest() {
     @Test
     fun labeledBreakAcrossLambdaExitsOuterLoop() {
         this run """
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act main -> i32 {
             outer@while true {
                 for k in 0..3 {
@@ -254,7 +254,7 @@ class LoopLabelTest : LumosTest() {
     @Test
     fun labeledContinueAcrossLambdaSkipsOuterBody() {
         this run """
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act main -> i32 {
             var i = 0
             outer@while i < 2 {
@@ -278,7 +278,7 @@ class LoopLabelTest : LumosTest() {
     @Test
     fun breakAcrossTwoLambdaLevels() {
         this run """
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act twice(f: act(i32) -> unit) {
             f(1)
             f(2)
@@ -304,7 +304,7 @@ class LoopLabelTest : LumosTest() {
     @Test
     fun continueAcrossThreeLambdaLevels() {
         this run """
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act twice(f: act(i32) -> unit) {
             f(1)
             f(2)
@@ -333,7 +333,7 @@ class LoopLabelTest : LumosTest() {
     // 目标循环在更外层的 lambda 体里:控制帧由该 lambda 持有,内层 lambda 经 env 转发指针。
     fun breakTargetsLoopInsideEnclosingLambda() {
         this run """
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act apply3(f: act(i32) -> unit) { f(3) }
         act main -> i32 {
             apply3 { *n ->
@@ -355,7 +355,7 @@ class LoopLabelTest : LumosTest() {
     // 发散性:恒真循环被 lambda 里的 break 指向时可以结束,其后的代码可达。
     fun whileTrueTerminatesOnLambdaBreak() {
         this run """
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act main -> i32 {
             var i = 0
             while true {
@@ -394,7 +394,7 @@ class LoopLabelTest : LumosTest() {
     // for 里的跨 lambda continue 落到 step:递增照常发生(跳到条件会死循环)。
     fun continueAcrossLambdaInForRunsStep() {
         this run """
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act main -> i32 {
             for i in 0..5 {
                 val ii = i
@@ -410,7 +410,7 @@ class LoopLabelTest : LumosTest() {
     // 同一帧里的内外两个循环各持一个控制帧:接力检查由内向外命中各自的循环。
     fun nestedLoopsEachTargetedAcrossLambda() {
         this run """
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act main -> i32 {
             var i = 0
             outer@while i < 3 {
@@ -438,7 +438,7 @@ class LoopLabelTest : LumosTest() {
     // 一个 lambda 同时指向两个外围循环:两个控制帧指针都经 env 转发。
     fun oneLambdaMayTargetTwoEnclosingLoops() {
         this run """
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act main -> i32 {
             var i = 0
             outer@while i < 3 {
@@ -469,7 +469,7 @@ class LoopLabelTest : LumosTest() {
     fun onlyTargetedLoopGetsControlFrame() {
         val ir = Compiler().emitLlvm(
             """
-            act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+            act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
             act main -> i32 {
                 var i = 0
                 while i < 2 {

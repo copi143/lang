@@ -278,7 +278,7 @@ class FunBodyExitTest : LumosTest() {
     @Test
     // 循环跳转臂:break/continue 臂同样是发散臂,退出的是循环而不是函数。
     fun matchBreakContinueArms() = this run """
-        fun sumUntilZero(xs: []i32) -> i32 {
+        fun sumUntilZero(xs: [i32]) -> i32 {
             var s = 0
             for x in xs {
                 match x {
@@ -288,7 +288,7 @@ class FunBodyExitTest : LumosTest() {
             }
             return s
         }
-        fun sumSkippingOne(xs: []i32) -> i32 {
+        fun sumSkippingOne(xs: [i32]) -> i32 {
             var s = 0
             for x in xs {
                 match x {

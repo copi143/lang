@@ -1,4 +1,4 @@
-fun marks(n: i32) -> []i32 {
+fun marks(n: i32) -> [i32] {
     var m = array(n)
     var p = 2
     while p * p < n {

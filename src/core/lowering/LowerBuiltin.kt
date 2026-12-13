@@ -202,7 +202,7 @@ private fun CoreToLow.FunctionLowering.lowerLen(arg: CoreExpr): LV {
     return LV(result, false)
 }
 
-/** array(n):元素类型经期望推断记在调用类型上（无期望时为 []i32）。 */
+/** array(n):元素类型经期望推断记在调用类型上（无期望时为 [i32]）。 */
 private fun CoreToLow.FunctionLowering.lowerArrayNew(arg: CoreExpr, call: CoreCallExpr): LV {
     val lowered = lowerExpr(arg)
     val elem = (call.type as? SemaType.Array)?.elem ?: SemaType.I32
@@ -326,7 +326,7 @@ private fun CoreToLow.FunctionLowering.lowerParseBuiltin(arg: CoreExpr, call: Co
     return LV(result, true)
 }
 
-/** str(char) / str([]i32);string 恒等直通(else 分支)。 */
+/** str(char) / str([i32]);string 恒等直通(else 分支)。 */
 private fun CoreToLow.FunctionLowering.lowerStrBuiltin(arg: CoreExpr): LV {
     val a = lowerExpr(arg)
     val t = arg.type

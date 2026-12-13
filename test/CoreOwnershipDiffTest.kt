@@ -138,11 +138,11 @@ class CoreOwnershipDiffTest {
                     return 0 }
             """.trimIndent(),
             "lambda-and-nonlocal" to """
-                act each(xs: []i32, f: fun(i32) -> unit) {
+                act each(xs: [i32], f: fun(i32) -> unit) {
                     var i = 0
                     while i < len(xs) { f(xs[i])
                         i = i + 1 } }
-                act lookup(xs: []i32, want: i32) -> i32 {
+                act lookup(xs: [i32], want: i32) -> i32 {
                     each(xs) { *n: i32 -> if n == want { return want } }
                     return -1 }
                 act main -> i32 { var a = array(2)
@@ -163,7 +163,7 @@ class CoreOwnershipDiffTest {
                     return 0 }
             """.trimIndent(),
             "generic-and-unique-call" to """
-                fun twice(rw acc: []i32, v: i32) -> i32 { acc[0] = v
+                fun twice(rw acc: [i32], v: i32) -> i32 { acc[0] = v
                     return acc[0] }
                 act main -> i32 { var a = array(1)
                     print(twice(a, 9))

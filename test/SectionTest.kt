@@ -125,7 +125,7 @@ class SectionTest : LumosTest() {
     fun fixedArrayExported() {
         val ir = ir(
             """
-            @section(".boot") ffi val IrqTable: [4]u32 = #[h'10, h'14, h'18, h'1c]
+            @section(".boot") ffi val IrqTable: [u32, 4] = #[h'10, h'14, h'18, h'1c]
             act main -> i32 {
                 print(IrqTable[2])
                 return 0
@@ -144,7 +144,7 @@ class SectionTest : LumosTest() {
     fun nestedFixedArrayExported() {
         val ir = ir(
             """
-            ffi val M: [2][2]i32 = #[#[1, 2], #[3, 4]]
+            ffi val M: [i32, 2, 2] = #[#[1, 2], #[3, 4]]
             act main -> i32 { return 0 }
             """
         )
@@ -158,7 +158,7 @@ class SectionTest : LumosTest() {
     fun fixedArrayRunsEndToEnd() {
         val out = LlvmTestSupport.jitRun(
             """
-            @section(".boot") ffi val IrqTable: [4]u32 = #[h'10, h'14, h'18, h'1c]
+            @section(".boot") ffi val IrqTable: [u32, 4] = #[h'10, h'14, h'18, h'1c]
             act main -> i32 {
                 print(IrqTable[0] + IrqTable[3])
                 return 0
@@ -345,7 +345,7 @@ class SectionTest : LumosTest() {
     fun dynamicArrayRejected() {
         rejects(
             """
-            ffi val A: []i32 = #[1, 2, 3]
+            ffi val A: [i32] = #[1, 2, 3]
             act main -> i32 { return 0 }
             """,
             "ffi val 常量暂只支持标量、函数地址与定长数组",
@@ -356,7 +356,7 @@ class SectionTest : LumosTest() {
     fun stringArrayRejected() {
         rejects(
             """
-            ffi val A: [2]string = #["a", "b"]
+            ffi val A: [string, 2] = #["a", "b"]
             act main -> i32 { return 0 }
             """,
             "ffi val 常量暂只支持标量、函数地址与定长数组",

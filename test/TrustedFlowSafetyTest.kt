@@ -39,7 +39,7 @@ class TrustedFlowSafetyTest : LumosTest() {
     }
 
     /** 被测调:固定下标 xs[3](len>3 才有意义)。 */
-    private val nthDecl = "fun nth(xs: []i32) -> i32 { return xs[0] + xs[3] }"
+    private val nthDecl = "fun nth(xs: [i32]) -> i32 { return xs[0] + xs[3] }"
 
     // ----- 形态 1b:分支内影子绑定泄漏 -----
 
@@ -150,7 +150,7 @@ class TrustedFlowSafetyTest : LumosTest() {
      * 失效(被调可能重绑,不做跨函数分析)。
      */
     private val inoutRebindCase = """
-        fun rebind(rw xs: []i32) { xs = array(2) }
+        fun rebind(rw xs: [i32]) { xs = array(2) }
         $nthDecl
         act main -> i32 {
             var xs = array(4)

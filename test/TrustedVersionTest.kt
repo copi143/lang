@@ -20,7 +20,7 @@ class TrustedVersionTest : LumosTest() {
 
     /** A 场景:固定下标 nth(xs[0..3]) + 调用方 array(4)。 */
     private val nthCase = """
-        fun nth(xs: []i32) -> i32 { return xs[0] + xs[1] + xs[2] + xs[3] }
+        fun nth(xs: [i32]) -> i32 { return xs[0] + xs[1] + xs[2] + xs[3] }
         act main -> i32 {
             var xs = array(4)
             xs[0] = 1 ; xs[1] = 2 ; xs[2] = 3 ; xs[3] = 4
@@ -50,8 +50,8 @@ class TrustedVersionTest : LumosTest() {
         // (保留检查,行为不变)。
         run(
             """
-            fun nth(xs: []i32) -> i32 { return xs[0] + xs[1] + xs[2] + xs[3] }
-            fun build(n: i32) -> []i32 {
+            fun nth(xs: [i32]) -> i32 { return xs[0] + xs[1] + xs[2] + xs[3] }
+            fun build(n: i32) -> [i32] {
                 var a = array(n)
                 a[0] = 10 ; a[1] = 20 ; a[2] = 30 ; a[3] = 40
                 return a
@@ -69,7 +69,7 @@ class TrustedVersionTest : LumosTest() {
         // 安全负例:实参 array(2) 而被调访问 xs[5]——下标不可证,不生成
         // trusted(保留运行期检查,trap 戳破)。
         this runProc """
-            fun peek(xs: []i32) -> i32 { return xs[5] }
+            fun peek(xs: [i32]) -> i32 { return xs[5] }
             act main -> i32 {
                 var xs = array(2)
                 xs[0] = 1 ; xs[1] = 2
@@ -85,7 +85,7 @@ class TrustedVersionTest : LumosTest() {
         // 价值在 bound 是常量/固定下标(参数带长度事实后可证)。
         run(
             """
-            fun headSum(xs: []i32) -> i32 { return xs[0] + xs[1] }
+            fun headSum(xs: [i32]) -> i32 { return xs[0] + xs[1] }
             act main -> i32 {
                 var xs = array(4)
                 xs[0] = 10 ; xs[1] = 20 ; xs[2] = 30 ; xs[3] = 40

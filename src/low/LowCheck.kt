@@ -564,9 +564,9 @@ class LowCheck(private val module: LowModule) {
     /**
      * 指针的 pointee 之间——Core 验证器「泛型对象域允许具体对象类型流入 AnyObj 槽」的
      * Low 层形态。无约束类型参数走对象域擦除：实例共享一份擦除后的代码（T → AnyObj，即
-     * 不透明指针），调用点的实参保留具体类型——形参 []AnyObj 是 Ptr(Ptr(null))，实参
-     * []Pair 是 Ptr(Ptr(Struct…))。两边都是指针、其中一边 pointee 未知即兼容（同布局）；
-     * 但不透明指针不等于标量数组（[]i32 是 Ptr(Int)，与对象数组布局不同）。
+     * 不透明指针），调用点的实参保留具体类型——形参 [AnyObj] 是 Ptr(Ptr(null))，实参
+     * [Pair] 是 Ptr(Ptr(Struct…))。两边都是指针、其中一边 pointee 未知即兼容（同布局）；
+     * 但不透明指针不等于标量数组（[i32] 是 Ptr(Int)，与对象数组布局不同）。
      */
     private fun pointeeCompatible(expected: LowType?, actual: LowType?): Boolean = when {
         expected == actual -> true

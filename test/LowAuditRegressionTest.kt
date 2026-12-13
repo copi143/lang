@@ -46,7 +46,7 @@ class LowAuditRegressionTest {
         println(
             "A1: " + tryLow(
                 """
-            fun mk() -> []i32 { return array(2) }
+            fun mk() -> [i32] { return array(2) }
             act main -> i32 {
                 val a = mk()
                 print(a[0])
@@ -74,7 +74,7 @@ class LowAuditRegressionTest {
         println(
             "A3: " + tryLow(
                 """
-            struct Box { n: []i32,
+            struct Box { n: [i32],
                 len: i32 }
             fun put(rw b: Box, x: i32) {
                 b.n[b.len] = x

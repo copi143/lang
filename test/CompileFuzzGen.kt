@@ -303,7 +303,7 @@ class CompileFuzzGen(seed: Long) {
                 Param("f", FunTy(listOf(I32), I32, false), PKind.VAL, callback = true),
             ),
             ret = RetVal(I32), callbacks = setOf(1),
-        ) to ("fun each(xs: []i32, f: fun(i32) -> i32) -> i32 {\n" +
+        ) to ("fun each(xs: [i32], f: fun(i32) -> i32) -> i32 {\n" +
             "    var s = 0'i32\n" +
             "    var i = 0'i32\n" +
             "    while i < len(xs) {\n" +
@@ -341,7 +341,7 @@ class CompileFuzzGen(seed: Long) {
                 Param("f", FunTy(listOf(I32), I32, true), PKind.VAL, callback = true),
             ),
             ret = RetUnit, callbacks = setOf(1),
-        ) to ("act eachAct(xs: []i32, f: act(i32) -> i32) {\n" +
+        ) to ("act eachAct(xs: [i32], f: act(i32) -> i32) {\n" +
             "    var i = 0'i32\n" +
             "    while i < len(xs) {\n" +
             "        print(f(xs[i]))\n" +

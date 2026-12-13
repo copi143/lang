@@ -143,7 +143,7 @@ LSP 悬停显示所有权决策（已实现，见 §7 末尾）。
 | `@end` | 返回位 | 结束调用:关闭同 callee 最近未闭合的逃逸窗口 |
 
 位置规则与类型通道限定由 Check 点名（参数位拒绝 `@end`、返回位拒绝 `@esc`、
-标记只对指针通道 `[T]`/`Addr[...]` 有意义、每槽至多一个）。返回借用指定源参数
+标记只对指针通道 `&T`/`Addr[...]` 有意义、每槽至多一个）。返回借用指定源参数
 的 `borrow(src)` 形态属未实现设计。
 
 ### 7.2 逃逸窗口与结束调用
@@ -156,11 +156,11 @@ LSP 悬停显示所有权决策（已实现，见 §7 末尾）。
 ### 7.3 示例
 
 ```lumos
-ffi act c_fopen(path: [i8]) -> @own [FILE]
-ffi act c_fgets(buf: [i8], n: usize, f: [FILE]) -> [i8]
-ffi act c_fclose(@esc f: [FILE]) -> @end [FILE]
-ffi act c_register(@esc cb: [Callback])
-ffi act c_unregister(@esc cb: [Callback]) -> @end [Callback]
+ffi act c_fopen(path: &i8) -> @own &FILE
+ffi act c_fgets(buf: &i8, n: usize, f: &FILE) -> &i8
+ffi act c_fclose(@esc f: &FILE) -> @end &FILE
+ffi act c_register(@esc cb: &Callback)
+ffi act c_unregister(@esc cb: &Callback) -> @end &Callback
 ```
 
 `c_fopen` 的返回交出所有权（已逃逸资源）;`c_fgets` 的返回默认借用;`c_fclose`

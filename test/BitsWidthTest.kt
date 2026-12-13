@@ -46,7 +46,7 @@ class BitsWidthTest : LumosTest() {
     @Test
     fun f32ArrayAndWidening() = this run """
     act main -> i32 {
-        var a: []f32 = array(2)
+        var a: [f32] = array(2)
         a[0] = 1.5'f32
         a[1] = 0.25'f32
         print(a[0] + a[1])
@@ -125,7 +125,7 @@ class BitsWidthTest : LumosTest() {
     @Test
     fun i128ArrayElements() = this run """
     act main -> i32 {
-        var a: []i128 = array(2)
+        var a: [i128] = array(2)
         a[0] = 1'i128
         var i = 0
         while i < 80 {

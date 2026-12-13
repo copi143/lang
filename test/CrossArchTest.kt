@@ -59,7 +59,7 @@ class CrossArchTest : LumosTest() {
             """
             @normal ffi act reset_handler() { return }
             @normal ffi act timer_handler() { return }
-            @section(".vectors", sealed = true) ffi val Vectors: [2]Addr[act()] = #[&reset_handler, &timer_handler]
+            @section(".vectors", sealed = true) ffi val Vectors: [Addr[act()], 2] = #[&reset_handler, &timer_handler]
             act main -> i32 { return 0 }
             """,
             arm64,
@@ -207,7 +207,7 @@ class CrossArchTest : LumosTest() {
         assumeTrue(LlvmTestSupport.qemuFor(Arch.Arm64) != null, "需要 qemu-aarch64 用户态模拟")
         val out = LlvmTestSupport.crossRun(
             """
-            act each(xs: []i32, f: fun(i32) -> unit) {
+            act each(xs: [i32], f: fun(i32) -> unit) {
                 var i = 0
                 while i < len(xs) {
                     f(xs[i])
@@ -245,7 +245,7 @@ class CrossArchTest : LumosTest() {
             """
             @normal ffi act h0() { return }
             @normal ffi act h1() { return }
-            ffi val T: [2]Addr[act()] = #[&h0, &h1]
+            ffi val T: [Addr[act()], 2] = #[&h0, &h1]
             @rawmem act main -> i32 {
                 print(T[0] bitcast u64 != 0)
                 print(T[0] bitcast u64 != T[1] bitcast u64)

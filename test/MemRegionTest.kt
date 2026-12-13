@@ -111,7 +111,7 @@ class MemRegionTest : LumosTest() {
         rejects(
             """
             @mem("region")
-            fun make(n: i32) -> []i32 {
+            fun make(n: i32) -> [i32] {
                 return array(n)
             }
             act main -> i32 {
@@ -128,7 +128,7 @@ class MemRegionTest : LumosTest() {
         // 构造值传给语言函数 = 可能被存储(v1 无法证明被调只读)——保守点名。
         rejects(
             """
-            fun take(a: []i32) -> i32 { return a[0] }
+            fun take(a: [i32]) -> i32 { return a[0] }
             @mem("region")
             fun f(n: i32) -> i32 {
                 var xs = array(n)
@@ -152,7 +152,7 @@ class MemRegionTest : LumosTest() {
             """
             @mem("region")
             fun peek(n: i32) -> i32 {
-                var a: []i32 = array(4)
+                var a: [i32] = array(4)
                 a[0] = 7
                 return a[1] + a[2] + a[3]
             }
@@ -171,14 +171,14 @@ class MemRegionTest : LumosTest() {
         // 观测+泄漏回归见 regionLambdaNlTeardownDoesNotLeak。
         run(
             """
-            fun each(xs: []i32, f: fun(i32) -> i32) -> i32 {
+            fun each(xs: [i32], f: fun(i32) -> i32) -> i32 {
                 var s = 0
                 var i = 0
                 while i < len(xs) { s = s + f(xs[i]) ; i = i + 1 }
                 return s
             }
             @mem("region")
-            fun firstBig(xs: []i32, k: i32) -> i32 {
+            fun firstBig(xs: [i32], k: i32) -> i32 {
                 return each(xs) { *n: i32 -> if n > k { return n } ; 0 }
             }
             act main -> i32 {
@@ -198,14 +198,14 @@ class MemRegionTest : LumosTest() {
         // pop+free——漏一条,该路径的区域对象就悬空或泄漏。
         val ir = ir(
             """
-            fun each(xs: []i32, f: fun(i32) -> i32) -> i32 {
+            fun each(xs: [i32], f: fun(i32) -> i32) -> i32 {
                 var s = 0
                 var i = 0
                 while i < len(xs) { s = s + f(xs[i]) ; i = i + 1 }
                 return s
             }
             @mem("region")
-            fun firstBig(xs: []i32, k: i32) -> i32 {
+            fun firstBig(xs: [i32], k: i32) -> i32 {
                 return each(xs) { *n: i32 -> if n > k { return n } ; 0 }
             }
             act main -> i32 {
@@ -231,14 +231,14 @@ class MemRegionTest : LumosTest() {
         // (rt_new_closure 绕开 region)——env 的 calloc 与 rc 账目
         // 回归正常释放路径。
         val src = """
-            fun each(xs: []i32, f: fun(i32) -> i32) -> i32 {
+            fun each(xs: [i32], f: fun(i32) -> i32) -> i32 {
                 var s = 0
                 var i = 0
                 while i < len(xs) { s = s + f(xs[i]) ; i = i + 1 }
                 return s
             }
             @mem("region")
-            fun firstBig(xs: []i32, k: i32) -> i32 {
+            fun firstBig(xs: [i32], k: i32) -> i32 {
                 var big = array(20000)
                 big[0] = xs[0]
                 return each(xs) { *n: i32 -> if n > k { return n } ; 0 } + big[0]
@@ -292,13 +292,13 @@ class MemRegionTest : LumosTest() {
         rejects(
             """
             @mem("region")
-            fun leakStr(rw out: []string, tag: string) -> i32 {
+            fun leakStr(rw out: [string], tag: string) -> i32 {
                 var s = "X" + tag + "Y"
                 out[0] = s
                 return 1
             }
             act main -> i32 {
-                var out: []string = array(1)
+                var out: [string] = array(1)
                 leakStr(out, "first")
                 print(out[0])
                 return 0
@@ -368,7 +368,7 @@ class MemRegionTest : LumosTest() {
         rejects(
             """
             @mem("region")
-            fun fill(rw out: []string, tag: string) -> i32 {
+            fun fill(rw out: [string], tag: string) -> i32 {
                 var s = ""
                 var i = 0
                 while i < 2 {
@@ -379,7 +379,7 @@ class MemRegionTest : LumosTest() {
                 return 0
             }
             act main -> i32 {
-                var out: []string = array(1)
+                var out: [string] = array(1)
                 print(fill(out, "first"))
                 print(out[0])
                 print(fill(out, "second"))
@@ -400,14 +400,14 @@ class MemRegionTest : LumosTest() {
         rejects(
             """
             @mem("region")
-            fun leakElem(rw out: []string, tag: string) -> i32 {
-                var xs: []string = array(2)
+            fun leakElem(rw out: [string], tag: string) -> i32 {
+                var xs: [string] = array(2)
                 xs[0] = "X" + tag + "Y"
                 out[0] = xs[0]
                 return 1
             }
             act main -> i32 {
-                var out: []string = array(1)
+                var out: [string] = array(1)
                 print(leakElem(out, "first"))
                 print(out[0])
                 return 0
@@ -426,7 +426,7 @@ class MemRegionTest : LumosTest() {
             fun helper(s: string) -> i32 { return len(s) }
             @mem("region")
             fun leakArg(tag: string) -> i32 {
-                var xs: []string = array(2)
+                var xs: [string] = array(2)
                 xs[0] = "X" + tag + "Y"
                 return helper(xs[0])
             }
@@ -445,10 +445,10 @@ class MemRegionTest : LumosTest() {
         // 语言函数——被调留存即悬垂。污名随 may-flow 传播。
         rejects(
             """
-            fun takeArr(a: []string) -> i32 { return len(a) }
+            fun takeArr(a: [string]) -> i32 { return len(a) }
             @mem("region")
             fun f(tag: string) -> i32 {
-                var v: []string = array(1)
+                var v: [string] = array(1)
                 v[0] = "X" + tag + "Y"
                 return takeArr(v)
             }
@@ -466,14 +466,14 @@ class MemRegionTest : LumosTest() {
         // 管 be/holdBind,taint(穿透写)不可擦。
         this run """
             @mem("region")
-            fun f(tag: string, rw out: []string) -> i32 {
+            fun f(tag: string, rw out: [string]) -> i32 {
                 var s = tag
                 if tag == "a" { var s = "A" + tag }
                 out[0] = s
                 return 1
             }
             act main -> i32 {
-                var out: []string = array(1)
+                var out: [string] = array(1)
                 print(f("a", out))
                 print(out[0])
                 return 0
@@ -510,7 +510,7 @@ class MemRegionTest : LumosTest() {
         // 无 @mem("region")——lowerToCore 跑全管道(含 NoHeap 验证会先抛诊断);
         // 事实层测试要的是 escape check 之前的树(NoHeap 只验证不改结构)。
         val src = """
-            fun fill(rw out: []string, tag: string) -> i32 {
+            fun fill(rw out: [string], tag: string) -> i32 {
                 var s = ""
                 var i = 0
                 while i < 2 {
@@ -548,8 +548,8 @@ class MemRegionTest : LumosTest() {
         // 让内层 bind 是独立实体,污染落在被写的那个 slot 上。
         val src = """
             fun f(tag: string) -> i32 {
-                var s: []string = array(1)
-                if tag == "a" { var s: []string = array(1)
+                var s: [string] = array(1)
+                if tag == "a" { var s: [string] = array(1)
                     s[0] = "X" + tag }
                 return len(s[0])
             }

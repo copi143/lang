@@ -207,7 +207,7 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
 效果）正交组合：
 
 ```lumos
-@rawmem @mem("stack") fun raw_copy(dst: Addr[[4]u8], src: [[4]u8]) -> Unit
+@rawmem @mem("stack") fun raw_copy(dst: Addr[[u8, 4]], src: &[u8, 4]) -> Unit
 // 裸内存操作,但全在栈上——合法组合
 ```
 
@@ -228,7 +228,7 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
 
 ## 9. 未选择方案
 
-1. **region 作为类型层概念**（`local []T` 之类限定词）：拒绝了——
+1. **region 作为类型层概念**（`local [T]` 之类限定词）：拒绝了——
    类型不编码存储是既定原则（见数组语义文档），region 是实现策略；
    逃逸检查靠流程分析（NoHeap 模式）。
 2. **逐函数传染标注**（Rust no_std 式）：拒绝了——调用传播规则

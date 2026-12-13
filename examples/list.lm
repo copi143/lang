@@ -1,5 +1,5 @@
 pub struct ListI32 {
-    buf: []i32,
+    buf: [i32],
     len: i32,
 }
 

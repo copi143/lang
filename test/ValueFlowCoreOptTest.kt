@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
  * ValueFlow 桥接到 Core 层优化的端到端与 IR 锁定测试：
  * 1. 未写入的 var 在 Core 层自动降级为 Val（触发 Stackify / StackifyLambda / BoundsProve / @mem("stack")）；
  * 2. ValueFlow 区间接入 BoundsProve 消除定长数组 / array(k) / 数组字面量 / 归纳循环 / F3-D trusted 版本的边界检查；
- * 3. 可靠性红线：循环内重绑 var 数组、rw 实参缩容数组、下标子式重绑数组、mut([]T) 与上界超长下标均必须保留检查并 trap。
+ * 3. 可靠性红线：循环内重绑 var 数组、rw 实参缩容数组、下标子式重绑数组、mut([T]) 与上界超长下标均必须保留检查并 trap。
  */
 class ValueFlowCoreOptTest : LumosTest() {
 
@@ -41,7 +41,7 @@ class ValueFlowCoreOptTest : LumosTest() {
                 var f = lambda { *n: i32 -> n + 1 }
                 return twice(x, f)
             }
-            fun sumWithUnwrittenLenVar(xs: []i32) -> i32 {
+            fun sumWithUnwrittenLenVar(xs: [i32]) -> i32 {
                 var n = len(xs)
                 var s = 0
                 for i in 0..n {
@@ -95,32 +95,32 @@ class ValueFlowCoreOptTest : LumosTest() {
     @Test
     fun valueFlowRangesEliminateBoundsChecksOnFixedAndKnownLenArrays() {
         val src = """
-            fun fixedBitMask(a: [4]i32, x: i32) -> i32 {
+            fun fixedBitMask(a: [i32, 4], x: i32) -> i32 {
                 return a[x & 3]
             }
-            fun fixedGuardReadWrite(a0: [4]i32, i: i32) -> i32 {
+            fun fixedGuardReadWrite(a0: [i32, 4], i: i32) -> i32 {
                 var a = a0
                 if i < 0 || i >= 4 { return -1 }
                 a[i] = 99
                 return a[i]
             }
-            fun fixedClamp(a: [4]i32, i0: i32) -> i32 {
+            fun fixedClamp(a: [i32, 4], i0: i32) -> i32 {
                 var i = i0
                 if i < 0 { i = 0 }
                 if i > 3 { i = 3 }
                 return a[i]
             }
-            fun fixedU2Index(a: [4]i32, u: u2) -> i32 {
+            fun fixedU2Index(a: [i32, 4], u: u2) -> i32 {
                 return a[u as i32]
             }
-            fun fixedReverseLoop(a: [4]i32) -> i32 {
+            fun fixedReverseLoop(a: [i32, 4]) -> i32 {
                 var s = 0
                 for i in 0..4 {
                     s += a[3 - i]
                 }
                 return s
             }
-            fun fixedGuardedUpperFor(a: [4]i32, end: i32) -> i32 {
+            fun fixedGuardedUpperFor(a: [i32, 4], end: i32) -> i32 {
                 if end > 4 { return 0 }
                 var s = 0
                 for i in 0..end {
@@ -128,11 +128,11 @@ class ValueFlowCoreOptTest : LumosTest() {
                 }
                 return s
             }
-            fun fixedObjArrayMask(a: [4]string, x: i32) -> string {
+            fun fixedObjArrayMask(a: [string, 4], x: i32) -> string {
                 return a[x & 3]
             }
             fun lookupTableU8(b: u8) -> i32 {
-                val tbl: []i32 = array(256)
+                val tbl: [i32] = array(256)
                 return tbl[b as i32]
             }
             fun literalArrayMask(x: i32) -> i32 {
@@ -142,10 +142,10 @@ class ValueFlowCoreOptTest : LumosTest() {
             fun computedArrayLen(x: i32) -> i32 {
                 var k = 2
                 k *= 2
-                val xs: []i32 = array(k)
+                val xs: [i32] = array(k)
                 return xs[x & 3]
             }
-            fun sumFromGuardedStart(xs: []i32, start: i32) -> i32 {
+            fun sumFromGuardedStart(xs: [i32], start: i32) -> i32 {
                 if start < 0 { return 0 }
                 var s = 0
                 for i in start..len(xs) {
@@ -153,7 +153,7 @@ class ValueFlowCoreOptTest : LumosTest() {
                 }
                 return s
             }
-            fun sumFromU8Start(xs: []i32, start: u8) -> i32 {
+            fun sumFromU8Start(xs: [i32], start: u8) -> i32 {
                 var s = 0
                 var i = start as i32
                 while i < len(xs) {
@@ -163,14 +163,14 @@ class ValueFlowCoreOptTest : LumosTest() {
                 return s
             }
             act main -> i32 {
-                val a: [4]i32 = #[1, 2, 3, 4]
+                val a: [i32, 4] = #[1, 2, 3, 4]
                 print(fixedBitMask(a, 7))
                 print(fixedGuardReadWrite(a, 2))
                 print(fixedClamp(a, 100))
                 print(fixedU2Index(a, 3))
                 print(fixedReverseLoop(a))
                 print(fixedGuardedUpperFor(a, 3))
-                val sa: [4]string = #["a", "b", "c", "d"]
+                val sa: [string, 4] = #["a", "b", "c", "d"]
                 print(fixedObjArrayMask(sa, 5))
                 print(lookupTableU8(255))
                 print(literalArrayMask(6))
@@ -203,11 +203,11 @@ class ValueFlowCoreOptTest : LumosTest() {
     // F3-D 边界可信版本化结合 ValueFlow 区间：lookup(array(256), b: u8) 生成免检查 trusted 版本。
     fun trustedVersionUsesValueFlowIndexRange() {
         val src = """
-            fun lookup(xs: []i32, b: u8) -> i32 {
+            fun lookup(xs: [i32], b: u8) -> i32 {
                 return xs[b as i32]
             }
             fun runLookup(b: u8) -> i32 {
-                val tbl: []i32 = array(256)
+                val tbl: [i32] = array(256)
                 return lookup(tbl, b)
             }
             act main -> i32 {
@@ -232,7 +232,7 @@ class ValueFlowCoreOptTest : LumosTest() {
         // 循环内重绑 var 数组为更短长度：第 2 轮 xs[3] 必须 trap（不能沿用循环前的 arrayLen=4）。
         this runProc """
         act main -> i32 {
-            var xs: []i32 = array(4)
+            var xs: [i32] = array(4)
             var k = 0
             while k < 2 {
                 print(xs[3])
@@ -245,9 +245,9 @@ class ValueFlowCoreOptTest : LumosTest() {
 
         // rw 实参把数组缩容：之后 xs[3] 必须 trap。
         this runProc """
-        act shrink(rw a: []i32) { a = array(1) }
+        act shrink(rw a: [i32]) { a = array(1) }
         act main -> i32 {
-            var xs: []i32 = array(4)
+            var xs: [i32] = array(4)
             shrink(xs)
             print(xs[3])
             return 0
@@ -257,13 +257,13 @@ class ValueFlowCoreOptTest : LumosTest() {
         // 下标子式里把数组重绑成更短数组：不得沿用旧的 arrayLen=4 误消检查，下标 3 必须 trap。
         this runProc """
         act main -> i32 {
-            var xs: []i32 = array(4)
+            var xs: [i32] = array(4)
             print(xs[run { xs = array(1); 3 }])
             return 0
         }
         """ trap "index out of bounds"
 
-        // mut([]i32) 盒内动态数组长度可变：缩容后必须 trap。
+        // mut([i32]) 盒内动态数组长度可变：缩容后必须 trap。
         this runProc """
         act main -> i32 {
             val m = mut(#[1, 2, 3, 4])
@@ -275,12 +275,12 @@ class ValueFlowCoreOptTest : LumosTest() {
 
         // 上界超过数组长度（i < 5 而数组长 4）：i = 4 必须 trap。
         this runProc """
-        fun readAt(a: [4]i32, i: i32) -> i32 {
+        fun readAt(a: [i32, 4], i: i32) -> i32 {
             if i < 0 || i >= 5 { return -1 }
             return a[i]
         }
         act main -> i32 {
-            val a: [4]i32 = #[1, 2, 3, 4]
+            val a: [i32, 4] = #[1, 2, 3, 4]
             print(readAt(a, 4))
             return 0
         }

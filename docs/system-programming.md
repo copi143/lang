@@ -144,7 +144,7 @@ def release() -> string = "1.4.2"
 @section(".boot." + release(), sealed = true) ffi val Magic: u32 = h'12345678
 
 // 级别是字符串实参(迁移自裸名 @mem(local))
-@mem("local") fun read_input() -> []u8 { ... }
+@mem("local") fun read_input() -> [u8] { ... }
 ```
 
 **调用点命名实参**：`add(b = 20, a = 22)`——位置实参在前、命名实参在
@@ -227,7 +227,7 @@ TLSF 实例，1 MiB 起 ×4 几何增长，裸 `mmap`/`munmap` 经
 - 库代码经既有 `ffi` 声明引用原语符号，无新增机制：
 
 ```lumos
-@normal ffi act lm_write(ptr: Addr[[1]u8], len: u64)
+@normal ffi act lm_write(ptr: Addr[[u8, 1]], len: u64)
 ```
 
 - 「用户提供」的符号由用户在任意编译单元以带体 ffi 函数定义（导出定义
@@ -388,7 +388,7 @@ ffi val BootMagic: u32 = h'12345678
 
 @section(".fwcfg", sealed = true) {
     ffi val UartBaud: u32 = 115200
-    ffi val IrqTable: [4]u32 = #[h'10, h'14, h'18, h'1c]
+    ffi val IrqTable: [u32, 4] = #[h'10, h'14, h'18, h'1c]
 }
 ```
 
@@ -406,7 +406,7 @@ ffi val BootMagic: u32 = h'12345678
   供链接脚本、加载器与调试器消费。
 - 支持的类型：整型（任意宽度）、浮点、`bool`、`char`、`string`
   （string 落静态 Obj 全局）与定长数组（标量元素，可嵌套；整体落
-  `[N x T]` 常量初始化式）。动态数组（`[]T`）、string 元素数组与
+  `[N x T]` 常量初始化式）。动态数组（`[T]`）、string 元素数组与
   struct 的常量初始化通道未实施，Check 点名拒绝。
 - 初始化式是 CoreEval 求值结果的字面量；求值失败（除零等）照常中止。
 
@@ -511,15 +511,15 @@ LowToLlvm `emitSyscall` 经 `LlvmModule.inlineAsm` 发 `LLVMGetInlineAsm`
 @normal ffi act timer_handler() { return }
 
 @section(".vectors", sealed = true) {
-    ffi val VectorTable: [3]Addr[act()] = #[&reset_handler, &timer_handler, &uart_handler]
+    ffi val VectorTable: [Addr[act()], 3] = #[&reset_handler, &timer_handler, &uart_handler]
 }
 ```
 
 语义：
 
 - **类型对偶**：函数地址的类型是 `Addr[fun(...)]`（无担保通道），
-  有担保函数指针是 `[fun(...)]`（经 bitcast 从地址获得，与值通道的
-  `Addr[T]`/`[T]` 同构）。`&f` 限 ffi 函数（带体/无体；普通函数的
+  有担保函数指针是 `&fun(...)`（经 bitcast 从地址获得，与值通道的
+  `Addr[T]`/`&T` 同构）。`&f` 限 ffi 函数（带体/无体；普通函数的
   ABI 含隐式环境参数，地址无外部语义，`@runtime` 协议符号同拒），
   免能力授予——受控入口，读出/调用须再经 bitcast 的 `@rawmem` 通道。
 - **顶层 val 分级**：初值在编译期可求值的 val 是编译期常量（def

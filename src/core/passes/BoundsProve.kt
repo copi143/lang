@@ -29,7 +29,7 @@ import lumos.ast.core.*
  * - i 是 var,step 恰为 i = i + 1(或 1 + i),body(含嵌套 lambda 体)内
  *   无对 i 的旁写;
  * - bound 即 len(xs) 调用,或 val 名经事实表追到 len(xs),或常量 k
- *   (此时打标点要求接收者是定长 [n]T 且 n >= k);
+ *   (此时打标点要求接收者是定长 [T, n] 且 n >= k);
  * - xs 自 len 快照点到循环结束不被重绑:val 天然满足;var 的重绑点会把
  *   所有 LenOf(xs) 事实失效(顺序流),循环体/步进内的重绑在证明时点名排除;
  * - init >= 0:常量 >= 0 / val 链到常量 >= 0 / len(...)(恒非负)。
@@ -112,7 +112,7 @@ class BoundsProve(private val program: CoreProgram) {
         val initFact: ValueFact,
         /** array(k) 构造的长度事实(bind init 是 array 内建调用时为 k):
          *  bound 常量打标的依据之一(xs = array(1000) 的长度恰是 1000,
-         *  非定长 []T 也能证 bound <= len)。 */
+         *  非定长 [T] 也能证 bound <= len)。 */
         val arrayLen: BigInteger? = null,
     )
 
@@ -124,7 +124,7 @@ class BoundsProve(private val program: CoreProgram) {
         /** bound 追到 len(array):打标点要求接收者就是该数组名。 */
         data class UpToLen(val idx: String, val array: String) : Proof
 
-        /** bound 是常量 k:打标点要求接收者是定长 [n]T 且 n >= k。 */
+        /** bound 是常量 k:打标点要求接收者是定长 [T, n] 且 n >= k。 */
         data class UpToConst(val idx: String, val bound: BigInteger) : Proof
     }
 
@@ -289,7 +289,7 @@ class BoundsProve(private val program: CoreProgram) {
                     if (xs != null && i != null && !indexRebindsXs && matchProof(xs, i, preBind)) {
                         e.boundsProven = true
                     }
-                    // 常量 / ValueFlow 区间下标（定长 [N]T、mut([N]T)、array(k)、#[…] 或 F3-D trustedLen）。
+                    // 常量 / ValueFlow 区间下标（定长 [T, N]、mut([T, N])、array(k)、#[…] 或 F3-D trustedLen）。
                     if (!indexRebindsXs && preLen != null && provesIndexInLen(e.index, e.indexRange, preLen)) {
                         e.boundsProven = true
                     }
@@ -367,7 +367,7 @@ class BoundsProve(private val program: CoreProgram) {
                     if (xs != null && i != null && !indexRebindsXs && matchProof(xs, i, preBind)) {
                         lv.boundsProven = true
                     }
-                    // 常量 / ValueFlow 区间下标（定长 [N]T、mut([N]T)、array(k)、#[…] 或 F3-D trustedLen）。
+                    // 常量 / ValueFlow 区间下标（定长 [T, N]、mut([T, N])、array(k)、#[…] 或 F3-D trustedLen）。
                     if (!indexRebindsXs && preLen != null && provesIndexInLen(lv.index, lv.indexRange, preLen)) {
                         lv.boundsProven = true
                     }
@@ -379,7 +379,7 @@ class BoundsProve(private val program: CoreProgram) {
 
         // ---------------------------------------------------------------- 证明
 
-        /** 托管数组（定长 [N]T、mut([N]T) 或已知 arrayLen 的 []T）的有效长度。 */
+        /** 托管数组（定长 [T, N]、mut([T, N]) 或已知 arrayLen 的 [T]）的有效长度。 */
         private fun effectiveArrayLen(recvType: SemaType?, bind: Binding?): BigInteger? = when (recvType) {
             is SemaType.Array if recvType.dynBound == null ->
                 recvType.size?.let { BigInteger.valueOf(it.toLong()) } ?: bind?.arrayLen
@@ -412,13 +412,13 @@ class BoundsProve(private val program: CoreProgram) {
                 is Proof.UpToLen -> p.idx == i && p.array == xs
                 is Proof.UpToConst -> {
                     p.idx == i && p.bound.signum() >= 0 && when {
-                        // 定长 [n]T:容量 >= bound。
+                        // 定长 [T, n]:容量 >= bound。
                         (bind?.type as? SemaType.Array)?.size != null -> {
                             val size = (bind.type as SemaType.Array).size!!
                             BigInteger.valueOf(size.toLong()) >= p.bound
                         }
                         // array(k) 构造:长度事实 >= bound(xs = array(1000) 的
-                        // 长度恰是 1000,非定长 []T 同样可证)。
+                        // 长度恰是 1000,非定长 [T] 同样可证)。
                         bind?.arrayLen != null -> bind.arrayLen >= p.bound
                         else -> false
                     }

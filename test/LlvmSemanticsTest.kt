@@ -39,7 +39,7 @@ class LlvmSemanticsTest {
                 name: string,
             }
             struct Outer {
-                words: []string,
+                words: [string],
                 inner: Inner,
             }
             variant Opt {
@@ -270,7 +270,7 @@ class LlvmSemanticsTest {
     fun nonLocalFailThroughForEach() {
         runs(
             """
-            act forEach(xs: []i32, f: act(i32) -> unit) -> unit {
+            act forEach(xs: [i32], f: act(i32) -> unit) -> unit {
                 var i = 0
                 val n = len(xs)
                 while i < n {
@@ -279,7 +279,7 @@ class LlvmSemanticsTest {
                 }
             }
             variant Err {bad}
-            act check(xs: []i32) -> i32 or Err {
+            act check(xs: [i32]) -> i32 or Err {
                 forEach(xs) { *n: i32 -> if n < 0 { fail bad } }
                 return 0
             }
@@ -389,18 +389,18 @@ class LlvmSemanticsTest {
 
     @Test
     fun ffiReturnPtrRejected() {
-        // ffi 返回不能是 [T]，只能是 Addr[T]
+        // ffi 返回不能是 &T，只能是 Addr[T]
         val err = assertFailsWith<CompileError> {
             Compiler().emitLlvm(
                 """
-                @rawmem ffi fun bad() -> [i32] { return 0'i64 bitcast [i32] }
+                @rawmem ffi fun bad() -> &i32 { return 0'i64 bitcast &i32 }
                 act main -> i32 { return 0 }
                 """.trimIndent(),
                 "test.lm",
             )
         }
         val msgs = err.diagnostics.map { it.message }.joinToString("\n")
-        assertTrue(msgs.contains("ffi 返回不能是 [T]"), "消息: $msgs")
+        assertTrue(msgs.contains("ffi 返回不能是 &T"), "消息: $msgs")
     }
 
     @Test
@@ -416,11 +416,11 @@ class LlvmSemanticsTest {
 
     @Test
     fun ptrAddrBitcast() {
-        // [T] <-> Addr[T] bitcast 允许
+        // &T <-> Addr[T] bitcast 允许
         val src = """
             @rawmem act main -> i32 {
                 val a: Addr[i32] = 0'i64 bitcast Addr[i32]
-                val p: [i32] = a bitcast [i32]
+                val p: &i32 = a bitcast &i32
                 return 0
             }
         """.trimIndent()
@@ -445,12 +445,12 @@ class LlvmSemanticsTest {
 
     @Test
     fun ptrI64BitcastRejected() {
-        // [T] <-> i64 禁止
+        // &T <-> i64 禁止
         val err = assertFailsWith<CompileError> {
             Compiler().emitLlvm(
                 """
                 @rawmem act main -> i32 {
-                    val p: [i32] = 0'i64 bitcast [i32]
+                    val p: &i32 = 0'i64 bitcast &i32
                     val v: i64 = p bitcast i64
                     return v to i32
                 }
@@ -469,7 +469,7 @@ class LlvmSemanticsTest {
             Compiler().emitLlvm(
                 """
                 @rawmem act main -> i32 {
-                    val a: Addr[[i32]] = 0'i64 bitcast Addr[[i32]]
+                    val a: Addr[&i32] = 0'i64 bitcast Addr[&i32]
                     return 0
                 }
                 """.trimIndent(),
@@ -482,12 +482,12 @@ class LlvmSemanticsTest {
 
     @Test
     fun ptrDerefRead() {
-        // [T] ptr[] 解引用读取：Addr[T] -> bitcast [T] -> ptr[]
+        // &T ptr[] 解引用读取：Addr[T] -> bitcast &T -> ptr[]
         val src = """
             @rawmem ffi fun getRawAddr() -> Addr[i32]
             @rawmem act main -> i32 {
                 val a: Addr[i32] = getRawAddr()
-                val p: [i32] = a bitcast [i32]
+                val p: &i32 = a bitcast &i32
                 val x: i32 = p[]
                 return x
             }
@@ -517,12 +517,12 @@ class LlvmSemanticsTest {
 
     @Test
     fun addrThenDeref() {
-        // Addr[T] -> bitcast [T] -> ptr[] 解引用
+        // Addr[T] -> bitcast &T -> ptr[] 解引用
         val src = """
             @rawmem ffi fun getRawAddr() -> Addr[i32]
             @rawmem act main -> i32 {
                 val a: Addr[i32] = getRawAddr()
-                val p: [i32] = a bitcast [i32]
+                val p: &i32 = a bitcast &i32
                 val x: i32 = p[]
                 return x
             }
@@ -695,10 +695,10 @@ class LlvmSemanticsTest {
         runs(
             """
             act main -> i32 {
-                val a: [2]i72 = #[1000000000000, 2000000000000]
+                val a: [i72, 2] = #[1000000000000, 2000000000000]
                 print(a[0])
                 print(a[1])
-                val b: [2]i256 = #[1, -1]
+                val b: [i256, 2] = #[1, -1]
                 print(b[0])
                 print(b[1])
                 return 0

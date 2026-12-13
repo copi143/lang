@@ -309,14 +309,14 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun returnInLambdaTargetsEnclosingFunction() = this run """
-    act forEach(xs: []i32, f: act(i32) -> unit) -> unit {
+    act forEach(xs: [i32], f: act(i32) -> unit) -> unit {
         var i = 0
         val n = len(xs)
         while i < n { f(xs[i])
      i = i + 1 }
     }
     variant Err {not_found}
-    act seek(xs: []i32, want: i32) -> i32 or Err {
+    act seek(xs: [i32], want: i32) -> i32 or Err {
         forEach(xs) { *n: i32 -> if n == want { return n } }
         fail not_found
     }
@@ -332,14 +332,14 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun failInLambdaTargetsEnclosingFunction() = this run """
-    act forEach(xs: []i32, f: act(i32) -> unit) -> unit {
+    act forEach(xs: [i32], f: act(i32) -> unit) -> unit {
         var i = 0
         val n = len(xs)
         while i < n { f(xs[i])
      i = i + 1 }
     }
     variant Err {bad}
-    act check(xs: []i32) -> i32 or Err {
+    act check(xs: [i32]) -> i32 or Err {
         forEach(xs) { *n: i32 -> if n < 0 { fail bad } }
         return 0
     }
@@ -354,7 +354,7 @@ class LambdaTest : LumosTest() {
 
     @Test
     fun nonLocalReturnPropagatesThroughNestedLambdas() = this run """
-    act forEach(xs: []i32, f: act(i32) -> unit) -> unit {
+    act forEach(xs: [i32], f: act(i32) -> unit) -> unit {
         var i = 0
         val n = len(xs)
         while i < n { f(xs[i])
@@ -362,7 +362,7 @@ class LambdaTest : LumosTest() {
     }
     act once(f: act() -> unit) -> unit { f() }
     variant Err {not_found}
-    act seek(xs: []i32, want: i32) -> i32 or Err {
+    act seek(xs: [i32], want: i32) -> i32 or Err {
         once { -> forEach(xs) { *n: i32 -> if n == want { return n } } }
         fail not_found
     }
@@ -421,7 +421,7 @@ class LambdaTest : LumosTest() {
     // 绑定到局部 val 的 lambda 可在绑定所在帧直接调用,也可在同样不会逃逸的嵌套 lambda 里调用。
     fun localValLambdaMayJumpOutOfEnclosingLoop() {
         this run """
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act main -> i32 {
             var i = 0
             while i < 3 {
@@ -463,7 +463,7 @@ class LambdaTest : LumosTest() {
     // 目标循环在更外层的 lambda 体里时,那个外层 lambda 自己可以逃逸(循环帧随它存活)。
     fun storedLambdaLoopCallbackMayJump() {
         this run """
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act keep(cb: act(act() -> unit) -> unit, g: act() -> unit) { cb(g) }
         act run0(g: act() -> unit) { g() }
         act main -> i32 {
@@ -487,7 +487,7 @@ class LambdaTest : LumosTest() {
     // run { } 是内联块(与外层同帧):不构成 lambda 链层,里面的回调仍可非局部 return。
     fun runBlockIsTransparentForPositionCheck() {
         this run """
-        act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+        act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
         act pick() -> i32 {
             print(1)
             run {

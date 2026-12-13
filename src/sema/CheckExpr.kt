@@ -448,7 +448,7 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
 
         else -> {
             val baseType = s?.type ?: SemaType.Error
-            // pin 作用域内，pinned 变量直接视为 [T]（指针），可作为稳定地址传给 FFI。
+            // pin 作用域内，pinned 变量直接视为 &T（指针），可作为稳定地址传给 FFI。
             // 本地绑定与参数都有绑定槽（prologueParam 为全部参数建槽），均可给出稳定地址。
             if (s != null && s in pinned && (s is LocalSymbol || s is ParamSymbol) &&
                 s.type !is SemaType.Addr && s.type !is SemaType.Ptr
@@ -756,7 +756,7 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
             to
         }
 
-        // 指针转换：[T] <-> Addr[T] <-> i64/u64，由 castOpMatches 做严格规则检查
+        // 指针转换：&T <-> Addr[T] <-> i64/u64，由 castOpMatches 做严格规则检查
         (from is SemaType.Ptr || from is SemaType.Addr || to is SemaType.Ptr || to is SemaType.Addr) -> {
             castOpMatches(expr, from, to)
             to
@@ -777,7 +777,7 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
     }
 }
 
-/** cast 目标类型解析:开启动态界捕获语境(`addr bitcast [[size]u8]`),
+/** cast 目标类型解析:开启动态界捕获语境(`addr bitcast &[u8, size]`),
  *  并在解析后校验动态界不落在托管位。 */
 internal fun Check.resolveCastTarget(target: TypeAst): SemaType {
     dynBoundValueScope = true
@@ -838,18 +838,18 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
         is SemaType.Ptr -> {
             val lit = (expr.index as? IntLit)?.value?.toInt()
             return when {
-                // 单元素视图:[T] 的 p[0] ≡ p[](仅常量 0;需要下标请用 [[N]T] 视图)。
+                // 单元素视图:&T 的 p[0] ≡ p[](仅常量 0;需要下标请用 &[T, N] 视图)。
                 recv.elem !is SemaType.Array && lit == 0 -> recv.elem
                 recv.elem !is SemaType.Array -> {
                     diagnostics.error(
                         Category.Type, expr.span,
-                        "单元素指针 [${TypeDisplay.type(recv.elem)}] 只接受 [0](≡ x[]);" +
-                            "按下标访问请 bitcast 为 [[N]T] 数组视图",
+                        "单元素指针 &${TypeDisplay.type(recv.elem)} 只接受 [0](≡ x[]);" +
+                            "按下标访问请 bitcast 为 &[T, N] 数组视图",
                     )
                     SemaType.Error
                 }
 
-                // 数组视图 [[N]T]:q[y] 选一;常量越界编译期拒绝,变量运行期 trap。
+                // 数组视图 &[T, N]:q[y] 选一;常量越界编译期拒绝,变量运行期 trap。
                 // 物理层操作 → @rawmem 能力域门禁(array-semantics.md §2)。
                 recv.elem is SemaType.Array -> {
                     requireRawmem(expr.span, "数组视图下标(物理连续契约的指针算术)")
@@ -863,7 +863,7 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
                             ?: run {
                                 diagnostics.error(
                                     Category.Type, expr.span,
-                                    "数组视图必须是定长 [[N]T](动态数组的指针暂不支持选一)",
+                                    "数组视图必须是定长 &[T, N](动态数组的指针暂不支持选一)",
                                 )
                                 return SemaType.Error
                             }
@@ -922,7 +922,7 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
     } else elemType(recv)
 }
 
-/** 解引用 `ptr[]`:`[T]` 指针与 `mut[T]` 身份盒(读穿单槽)。 */
+/** 解引用 `ptr[]`:`&T` 指针与 `mut[T]` 身份盒(读穿单槽)。 */
 internal fun Check.derefExpr(expr: DerefExpr): SemaType {
     val recv = expr(expr.receiver)
     return when (recv) {
@@ -941,14 +941,14 @@ internal fun Check.derefExpr(expr: DerefExpr): SemaType {
         is SemaType.Addr -> {
             diagnostics.error(
                 Category.Type, expr.span,
-                "Addr[T] 不能直接解引用：先 bitcast 转为 [T]，再用 ptr[] 读取",
+                "Addr[T] 不能直接解引用：先 bitcast 转为 &T，再用 ptr[] 读取",
             )
             SemaType.Error
         }
         else -> {
             diagnostics.error(
                 Category.Type, expr.span,
-                "x[] 取全体只定义于句柄([T] 指针或 mut[T] 盒),实际类型：$recv" +
+                "x[] 取全体只定义于句柄(&T 指针或 mut[T] 盒),实际类型：$recv" +
                     (if (recv is SemaType.Array || recv == SemaType.Str || recv is SemaType.Map) ";值本身就是全体,直接使用" else ""),
             )
             SemaType.Error
@@ -1395,7 +1395,7 @@ internal fun Check.arrayLit(expr: ArrayLit, expected: SemaType?): SemaType {
         return SemaType.Error
     }
     // 元素类型未定且首元素是伪值:按首元素梯子凝固元素类型
-    // (#[1, 2] 即 []i32;#[9999999999, 0] 即 []i64)。
+    // (#[1, 2] 即 [i32];#[9999999999, 0] 即 [i64])。
     if (elem == null && expr.elements.isNotEmpty()) {
         val first = expr(expr.elements[0])
         if (first is SemaType.PseudoInt) {
@@ -2310,12 +2310,12 @@ internal fun Check.castFallible(expr: CastExpr, from: SemaType, to: SemaType): S
 /** as/to/bitcast 与转换语义分类的一致性:分类见 [ConversionClassify] 与 docs/conversions.md。 */
 internal fun Check.castOpMatches(expr: CastExpr, from: SemaType, to: SemaType) {
     // 指针转换严格规则：
-    // - [T] <-> Addr[U]：允许，必须用 bitcast
+    // - &T <-> Addr[U]：允许，必须用 bitcast
     // - Addr[T] <-> Addr[U]：允许，必须用 bitcast（同通道元素形状标注，
-    //   如 Addr[u8] → Addr[[4]u8]，承诺光谱内不重担保）
+    //   如 Addr[u8] → Addr[[u8, 4]]，承诺光谱内不重担保）
     // - Addr[T] <-> i64/u64：允许，必须用 bitcast
-    // - [T] <-> i64/u64：禁止
-    // - 嵌套指针（如 Addr[[T]]）：禁止
+    // - &T <-> i64/u64：禁止
+    // - 嵌套指针（如 Addr[&T]）：禁止
     // 一切指针通道转换都是 @rawmem 能力域操作（视图构造/担保降级/绝对地址）。
     if (from is SemaType.Ptr || from is SemaType.Addr || to is SemaType.Ptr || to is SemaType.Addr) {
         requireRawmem(expr.span, "指针通道转换($from -> $to)")

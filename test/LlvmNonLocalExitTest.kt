@@ -197,7 +197,7 @@ class LlvmNonLocalExitTest {
         val src = """
             struct Box {s: string}
             fun mk(s: string) -> Box { return Box#{ s: s } }
-            act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+            act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
             act main -> i32 {
                 var i = 0
                 while i < 50 {

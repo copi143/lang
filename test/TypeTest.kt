@@ -1,9 +1,16 @@
 package lumos
 
 import lumos.entry.Compiler
+import lumos.ast.FunDecl
+import lumos.ast.OrType
+import lumos.ast.ParenType
+import lumos.ast.PtrType
 import lumos.shared.diag.CompileError
+import lumos.shared.diag.DiagnosticBag
+import lumos.standard.parse.Parse
 import kotlin.test.assertFailsWith
 import kotlin.test.Test
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** 类型与标量：字面量后缀、as 转换、比较提升与运算规则。 */
@@ -156,4 +163,22 @@ class TypeTest : LumosTest() {
         return 0
     }
     """ expect "250\n255\n25\n"
+
+    @Test
+    fun pointerPrefixBindsTighterThanOr() {
+        val program = Parse.parse(
+            """
+            fun f(p: &i32 or E) -> i32 { return 0 }
+            fun g(p: &(i32 or E)) -> i32 { return 0 }
+            """.trimIndent(),
+            "test.lm",
+            DiagnosticBag(),
+        )
+        val functions = program.decls.filterIsInstance<FunDecl>()
+        val outerOr = assertIs<OrType>(functions[0].params.single().type)
+        assertIs<PtrType>(outerOr.ok)
+        val pointer = assertIs<PtrType>(functions[1].params.single().type)
+        val grouped = assertIs<ParenType>(pointer.inner)
+        assertIs<OrType>(grouped.inner)
+    }
 }

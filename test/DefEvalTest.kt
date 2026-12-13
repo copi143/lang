@@ -152,7 +152,7 @@ class DefEvalTest : LumosTest() {
 
     @Test
     fun stringAndArrayValuesFold() = this run """
-    def table() -> []i32 { return #[1 + 1, 2 * 3, 10 - 3] }
+    def table() -> [i32] { return #[1 + 1, 2 * 3, 10 - 3] }
     val GREET = "hello" + ", " + "world"
     act main -> i32 {
         print(len(table()))
@@ -282,7 +282,7 @@ class DefEvalTest : LumosTest() {
     // range 开区间计数 / 数组元素序 / string 标量序,def 折叠输出。
     fun forInAllThreeForms() = this run """
     def sumRange(n: i32) -> i32 { var s = 0 ; for i in 0..n { s = s + i } ; return s }
-    def sumArr(xs: []i32) -> i32 { var s = 0 ; for x in xs { s = s + x } ; return s }
+    def sumArr(xs: [i32]) -> i32 { var s = 0 ; for x in xs { s = s + x } ; return s }
     def countVowel(s: string) -> i32 {
         var n = 0
         for c in s { if c == 'a || c == 'e { n = n + 1 } }
@@ -335,8 +335,8 @@ class DefEvalTest : LumosTest() {
 
     @Test
     fun arrayAndCharBuiltinsDefMatchesRuntime() = this run """
-    fun rtSum(xs: []i32) -> i32 { var s = 0 ; for x in xs { s = s + x } ; return s }
-    def dSum(xs: []i32) -> i32 { var s = 0 ; for x in xs { s = s + x } ; return s }
+    fun rtSum(xs: [i32]) -> i32 { var s = 0 ; for x in xs { s = s + x } ; return s }
+    def dSum(xs: [i32]) -> i32 { var s = 0 ; for x in xs { s = s + x } ; return s }
     def dParts() -> i32 { return dSum(concat(slice(#[1, 2, 3, 4], 1, 2), #[9])) }
     fun rtParts() -> i32 { return rtSum(concat(slice(#[1, 2, 3, 4], 1, 2), #[9])) }
     act main -> i32 {

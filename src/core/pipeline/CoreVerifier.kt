@@ -1078,7 +1078,7 @@ class CoreVerifier(private val program: CoreProgram) {
         expected == SemaType.AnyObj && actual.isObjType -> true
         expected is SemaType.Array && actual is SemaType.Array ->
             if (expected.dynBound is DynBound.Ffi || expected.dynBound is DynBound.View) {
-                // ffi [[n]T] 参数位与 view 物化产物:实参是同元素的任意界视图
+                // ffi &[T, n] 参数位与 view 物化产物:实参是同元素的任意界视图
                 // (界与长度参数的适配由 Check 编译期点名 + 下降层边界 trap 分担)。
                 typesCompatible(expected.elem, actual.elem)
             } else if (actual.dynBound is DynBound.View) {

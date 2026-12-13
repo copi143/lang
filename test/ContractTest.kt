@@ -520,13 +520,13 @@ class ContractTest : LumosTest() {
     // 归属类型矩阵:定长数组/标量族(u8/f64/bool/char)全部可作能力接收者。
     fun receiverKindMatrix() = this run """
     contract Tag { tag(a: Self) -> string }
-    fun Tag.tag(a: [3]i32) -> string = "arr3"
+    fun Tag.tag(a: [i32, 3]) -> string = "arr3"
     fun Tag.tag(a: u8) -> string = "u8"
     fun Tag.tag(a: f64) -> string = "f64"
     fun Tag.tag(a: bool) -> string = "bool"
     fun Tag.tag(a: char) -> string = "char"
     act main() -> i32 {
-        val arr: [3]i32 = #[1, 2, 3]
+        val arr: [i32, 3] = #[1, 2, 3]
         print(arr.tag())
         print((7'u8).tag())
         print((2.5).tag())

@@ -24,7 +24,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 - `src/low/FfiAbi.kt`：ffi ABI 分类与展开计划——SysV x86-64（amd64，arm64 暂复用）、i386 cdecl、AAPCS soft（thumbv7m）三套目标 ABI 的参数/返回分类。
 - `src/low/LowCheck.kt`：模块验证器——块与标签完整性、跳转参数个数、SSA 唯一定义与
   use 有定义、操作数类型一致（`LowType.Ptr(null)` 为指针通配；通配也穿得过一层指针——泛型
-  对象域擦除后形参 `[]AnyObj` 与调用点的 `[]Pair` 同布局，但不等于标量数组 `[]i32`）、返回值与签名一致；指令与
+  对象域擦除后形参 `[AnyObj]` 与调用点的 `[Pair]` 同布局，但不等于标量数组 `[i32]`）、返回值与签名一致；指令与
   终结符遍历穷尽 `when`（新增节点由编译器强制补验证）。
 - `src/low/LowToLlvm.kt`：Low -> LLVM IR 的机械翻译——类型映射（`LowType.Ptr` 一律 opaque
   指针）、指令直译、运行时函数按 `LowFuncRef` 携带的签名声明、alloca 统一提升到
@@ -59,7 +59,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   **P1 消除**:已证明在界的下标跳过检查直接定址(标量经 `arraySlotUnchecked` 字节 GEP,
   对象元素退回 `rt_slot_obj`/`rt_set_slot_obj`)——证明来源:for-in 下降给
   `xs'[i]` 打 `CoreIndexExpr.boundsProven`(i < len(xs') 由循环结构保证,
-  freshName 与用户名字空间隔离),定长数组 `[n]T` 的界内常量下标由 lowering
+  freshName 与用户名字空间隔离),定长数组 `[T, n]` 的界内常量下标由 lowering
   就地判定(`constIndexProven`);
   **P2 归纳证明**(`BoundsProve` pass,LowerFor 与 Anf 之间):追踪 len/常量事实
   与 val 链,识别 `var i = init; while i < bound { ...; i = i + 1 }` 归纳循环
@@ -73,8 +73,8 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   `ffi struct` 按 C 布局生成 `LowType.Struct`，普通 struct 与同布局 ffi struct 之间经隐式视图传参/返回，
   LLVM 侧以 byval/sret 属性传递；`ffi fun`/`ffi act` 名字直译（不加 `fn_` 前缀），
   `ffi` 调用与普通调用的整型实参按签名宽度适配。
-- **指针与 pin**：`ptr[]` 下降为 `CoreDerefExpr` -> `LowLoad`（只接受 `[T]`，`Addr[T]` 须先显式转换）；
-  `with pin x` 内的 `x` 在 Check 改写引用类型为 `[T]`，下降时名字直接取绑定槽地址而不加载，
+- **指针与 pin**：`ptr[]` 下降为 `CoreDerefExpr` -> `LowLoad`（只接受 `&T`，`Addr[T]` 须先显式转换）；
+  `with pin x` 内的 `x` 在 Check 改写引用类型为 `&T`，下降时名字直接取绑定槽地址而不加载，
   保证指针指向被钉对象的稳定存储。
 - **所有权**（详见下节不变量）：owned 按值语义接管、borrow 走 `LowRetain`、
   `CoreLastUse` move 位点直接转移；变异点按需 `LowCow`（`CoreUniq` skip 命中即免

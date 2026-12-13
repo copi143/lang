@@ -23,7 +23,7 @@ class ContractLspTest {
         fun Show.show(a: Point) -> string = "pt"
         fun announce[T: Show](v: T) -> string = v.show()
         fun widen(z: i72) -> i72 = z
-        val Nums: [3]i32 = #[1, 2, 3]
+        val Nums: [i32, 3] = #[1, 2, 3]
         act main() -> i32 {
             val p = Point#{ x: 1, y: 2 }
             print(announce(p))
@@ -71,7 +71,7 @@ class ContractLspTest {
     fun widthAndFixedArrayInnerTypes() {
         // 任意宽度 i72:按名即时生成符号(静态表只含收录族)。
         assertTrue(hover(9, "i72").contains("72 位"), "i72 悬停")
-        // 定长数组 [3]i32 的内层 i32:Collector.type 漏 super 曾使数组元素位全空。
+        // 定长数组 [i32, 3] 的内层 i32:Collector.type 漏 super 曾使数组元素位全空。
         assertTrue(hover(10, "i32").contains("i32"), "定长数组内层悬停")
     }
 

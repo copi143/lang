@@ -201,7 +201,7 @@ class LlvmSanitizerTest {
                 return lambda { *n: i32 -> n * k }
             }
             act main -> i32 {
-                var fs: []fun(i32) -> i32 = array(2)
+                var fs: [fun(i32) -> i32] = array(2)
                 fs[0] = make(2)
                 fs[1] = make(10)
                 print(fs[0](21))
@@ -227,11 +227,11 @@ class LlvmSanitizerTest {
                 x: i32,
             }
             variant Err {bad}
-            fun pick(a: []P) -> i32 or Err {
+            fun pick(a: [P]) -> i32 or Err {
                 return a[0].x
             }
             act main -> i32 {
-                var xs: []string = array(2)
+                var xs: [string] = array(2)
                 xs[0] = "hello"
                 xs[1] = "world"
                 var ys = #[P#{ x: 1 }, P#{ x: 2 }]
@@ -482,9 +482,9 @@ class LlvmSanitizerTest {
     @Test
     fun genericArraysOfEveryElemSizeAreCleanUnderAsan() = runs(
         """
-        struct Row {xs: []f64, flags: []bool}
-        fun make(n: i32) -> []f64 {
-            var a: []f64 = array(n)
+        struct Row {xs: [f64], flags: [bool]}
+        fun make(n: i32) -> [f64] {
+            var a: [f64] = array(n)
             var i = 0
             while i < n {
                 a[i] = (i as f64) / 2.0
@@ -499,11 +499,11 @@ class LlvmSanitizerTest {
                 var b = a
                 b[0] = 9.5
                 print(a[0])
-                var w: []i64 = array(2)
+                var w: [i64] = array(2)
                 w[0] = 1'i64
-                var by: []u8 = array(2)
+                var by: [u8] = array(2)
                 by[0] = 7'u8
-                var f: []bool = array(2)
+                var f: [bool] = array(2)
                 f[0] = true
                 var row = Row#{ xs: array(3), flags: array(3) }
                 row.xs[0] = 0.25
@@ -524,7 +524,7 @@ class LlvmSanitizerTest {
             var t = 0
             var k = 0
             while k < 3 {
-                var a: []i128 = array(2)
+                var a: [i128] = array(2)
                 a[0] = 1'i128
                 var i = 0
                 while i < 70 {
@@ -707,7 +707,7 @@ class LlvmSanitizerTest {
             """
             struct Box {s: string}
             fun mk(s: string) -> Box { return Box#{ s: s } }
-            act each(xs: []i32, f: act(i32) -> unit) { for x in xs { f(x) } }
+            act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
             act mid(f: act(i32) -> unit) -> unit {
                 val m = mk("mid")
                 each(#[1, 0, 2]) { *x ->

@@ -36,11 +36,11 @@ object TypeDisplay {
                     is DynBound.Ffi -> b.name
                     DynBound.View -> "n"
                 }
-                "[${n}]${type(t.elem)}"
+                "[${type(t.elem)}, ${n}]"
             }
 
             t.size == null -> "[${type(t.elem)}]"
-            else -> "[${t.size}${type(t.elem)}]"
+            else -> "[${type(t.elem)}, ${t.size}]"
         }
         is SemaType.Map -> "Map[${type(t.key)}, ${type(t.value)}]"
         is SemaType.Struct -> Tuples.display(t.name) ?: t.name

@@ -459,7 +459,7 @@ class StaticValTest : LumosTest() {
             struct T {}
             impl T {
                 val handler: Addr[act()] = &cb
-                val table: [2]Addr[act()] = #[&cb, &cb]
+                val table: [Addr[act()], 2] = #[&cb, &cb]
             }
             val Top: Addr[act()] = T.handler
             @rawmem act main -> i32 {

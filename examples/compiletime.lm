@@ -10,7 +10,7 @@ def sumRange(n: i32) -> i32 {
 
 def shout(s: string) -> string = upper(s) + "!"
 
-def table() -> []i32 { return #[1 + 1, 2 * 3, 10 - 3] }
+def table() -> [i32] { return #[1 + 1, 2 * 3, 10 - 3] }
 
 act main() -> i32 {
     print(Limit)

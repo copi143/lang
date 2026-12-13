@@ -3,14 +3,14 @@ package lumos
 import kotlin.test.Test
 
 /**
- * []T 数组泛化(第一版：标量元素 i32/i64/u8/f64/bool/char):
+ * [T] 数组泛化(第一版：标量元素 i32/i64/u8/f64/bool/char):
  * 声明/传参/返回、array(n) 期望推断、len、下标读写、for-in、==、struct 字段。
  */
 class ArrayGenericTest : LumosTest() {
 
     @Test
     fun f64ArrayRoundTrip() = this run """
-    fun sum(xs: []f64) -> f64 {
+    fun sum(xs: [f64]) -> f64 {
         var t = 0.0
         for x in xs {
             t = t + x
@@ -18,7 +18,7 @@ class ArrayGenericTest : LumosTest() {
         return t
     }
     act main -> i32 {
-        var a: []f64 = array(3)
+        var a: [f64] = array(3)
         a[0] = 1.5
         a[1] = 2.25
         a[2] = 0.25
@@ -32,12 +32,12 @@ class ArrayGenericTest : LumosTest() {
     @Test
     fun i64AndU8Arrays() = this run """
     act main -> i32 {
-        var b: []u8 = array(2)
+        var b: [u8] = array(2)
         b[0] = 200'u8
         b[1] = 57'u8
         print(b[0])
         print(b[1])
-        var w: []i64 = array(2)
+        var w: [i64] = array(2)
         w[0] = 5000000000'i64
         w[1] = w[0] + 1'i64
         print(w[1])
@@ -47,8 +47,8 @@ class ArrayGenericTest : LumosTest() {
 
     @Test
     fun charArrayAndEquality() = this run """
-    fun fill(n: i32) -> []char {
-        var a: []char = array(n)
+    fun fill(n: i32) -> [char] {
+        var a: [char] = array(n)
         var i = 0
         while i < n {
             a[i] = chr(65 + i)
@@ -71,7 +71,7 @@ class ArrayGenericTest : LumosTest() {
     @Test
     fun boolArrayAsFlags() = this run """
     act main -> i32 {
-        var f: []bool = array(3)
+        var f: [bool] = array(3)
         print(if f[0] { 1 } else { 0 })
         f[1] = true
         print(if f[1] { 1 } else { 0 })
@@ -82,7 +82,7 @@ class ArrayGenericTest : LumosTest() {
 
     @Test
     fun arrayFieldInStruct() = this run """
-    struct Row {xs: []f64, n: i32}
+    struct Row {xs: [f64], n: i32}
     fun total(r: Row) -> f64 {
         var t = 0.0
         var i = 0
@@ -103,8 +103,8 @@ class ArrayGenericTest : LumosTest() {
 
     @Test
     fun arrayAsReturnValueAndCopyOnWrite() = this run """
-    fun make(n: i32) -> []i64 {
-        var a: []i64 = array(n)
+    fun make(n: i32) -> [i64] {
+        var a: [i64] = array(n)
         var i = 0
         while i < n {
             a[i] = ((i + 1) * 10) as i64
@@ -126,7 +126,7 @@ class ArrayGenericTest : LumosTest() {
     @Test
     fun forInOverF64Array() = this run """
     act main -> i32 {
-        var a: []f64 = array(4)
+        var a: [f64] = array(4)
         a[0] = 0.5
         a[1] = 1.5
         a[2] = 2.5
@@ -147,11 +147,11 @@ class ArrayGenericTest : LumosTest() {
             n: i32,
         }
         act main -> i32 {
-            var a: []string = array(2)
+            var a: [string] = array(2)
             a[0] = "x"
             print(len(a))
             print(a[0])
-            var b: []S = array(1)
+            var b: [S] = array(1)
             b[0] = S#{ n: 7 }
             print(b[0].n)
             return 0
@@ -159,7 +159,7 @@ class ArrayGenericTest : LumosTest() {
         """ expect "2\nx\n7\n"
         // 闭包数组:存储、下标直调、传参遍历逐个调用。
         this run """
-        fun applyAll(fs: []fun(i32) -> i32, x: i32) -> i32 {
+        fun applyAll(fs: [fun(i32) -> i32], x: i32) -> i32 {
             var t = 0
             for f in fs {
                 t = t + f(x)
@@ -176,7 +176,7 @@ class ArrayGenericTest : LumosTest() {
     }
 
     @Test
-    // 无期望时 array(n) 默认 []i32:既有代码(sieve 等)不受影响。
+    // 无期望时 array(n) 默认 [i32]:既有代码(sieve 等)不受影响。
     fun i32ArrayRemainsDefaultWithoutExpectation() = this run """
     act main -> i32 {
         var a = array(3)
@@ -190,7 +190,7 @@ class ArrayGenericTest : LumosTest() {
 
     @Test
     fun arrayLitInfersElementFromFirstElement() = this run """
-    fun sum(xs: []i32) -> i32 {
+    fun sum(xs: [i32]) -> i32 {
         var t = 0
         for x in xs {
             t = t + x
@@ -208,7 +208,7 @@ class ArrayGenericTest : LumosTest() {
 
     @Test
     fun arrayLitUsesContextExpectation() = this run """
-    fun sum(xs: []f64) -> f64 {
+    fun sum(xs: [f64]) -> f64 {
         var t = 0.0
         for x in xs {
             t = t + x
@@ -235,7 +235,7 @@ class ArrayGenericTest : LumosTest() {
     @Test
     fun emptyArrayLitNeedsAnnotationOrExpectation() {
         this run """
-        fun take(xs: []i32) -> i32 { return len(xs) }
+        fun take(xs: [i32]) -> i32 { return len(xs) }
         act main -> i32 {
             print(take(#[]))
             return 0

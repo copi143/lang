@@ -102,7 +102,7 @@ class ParseRecoveryTest : LumosTest() {
     // 花括号块自身合法之后,ANTLR 的预测在体内部出错时会把 `{` 判成"不是 lambda"
     // (Parse.isolateBraceBlock 把块单独取出来解析,错误才回到块内)。
     fun errorInsideTrailingLambdaStaysLocal() {
-        val src = "fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
+        val src = "fun each(xs: [i32], f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
             "fun h() -> i32 { val a = }\n" +
             "act main -> i32 {\n" +
             "    val r = each(#[1]) { *x -> val y = }\n" +
@@ -125,7 +125,7 @@ class ParseRecoveryTest : LumosTest() {
     @Test
     // 编辑中的残缺输入(lambda 体没写完):诊断落在文件尾,解析不抛异常,已有的声明照常构建。
     fun incompleteLambdaBodyIsDiagnosedAtEof() {
-        val src = "fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
+        val src = "fun each(xs: [i32], f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
             "act main -> i32 {\n" +
             "    val r = each(#[1]) { *x ->\n" +
             "        val y ="
@@ -160,7 +160,7 @@ class ParseRecoveryTest : LumosTest() {
     // 诊断不随预测缓存的历史漂移:同一份出错的文件,前面解析过什么、解析过多少,报出来的
     // 都一样(SLL 的 DFA 缓存会让同一个判定在不同历史下给出不同形态的错误)。
     fun diagnosticsDoNotDependOnParseHistory() {
-        val bad = "fun each(xs: []i32, f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
+        val bad = "fun each(xs: [i32], f: fun(i32) -> i32) -> i32 { return f(xs[0]) }\n" +
             "act main -> i32 {\n    val r = each(#[1]) { *x -> val y = }\n    return r\n}\n"
         val warm = listOf(
             "act warm -> i32 { return each(#[1]) { *x -> val y = x + 1\n y } }",

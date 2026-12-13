@@ -5,7 +5,7 @@ import kotlin.test.Test
 /**
  * 边界检查基线(P0):越界即 `rt: index out of bounds` trap,不靠未定义行为。
  *
- * 标量数组经 rt_array_slot 一直有检查;本文件锁定对象元素数组([]string 等)
+ * 标量数组经 rt_array_slot 一直有检查;本文件锁定对象元素数组([string] 等)
  * 的动态下标读/写——它们此前走 rt_slot_obj/rt_set_slot_obj,缺按数组长度的
  * 边界检查(越界即堆外读写),P0 起切换到 rt_obj_array_get/rt_obj_array_set。
  */
@@ -15,7 +15,7 @@ class BoundsCheckTest : LumosTest() {
     // 基线:合法变量下标的读/写/for-in 不受新检查影响。
     fun objArrayVariableIndexWorks() = this run """
     act main() -> i32 {
-        var xs: []string = array(3)
+        var xs: [string] = array(3)
         var i = 0
         while i < 3 {
             xs[i] = "x"
@@ -38,7 +38,7 @@ class BoundsCheckTest : LumosTest() {
     @Test
     fun objArrayReadOutOfBoundsTraps() = this runProc """
     act main() -> i32 {
-        var xs: []string = array(2)
+        var xs: [string] = array(2)
         var i = 2
         print(xs[i])
         return 0
@@ -48,7 +48,7 @@ class BoundsCheckTest : LumosTest() {
     @Test
     fun objArrayWriteOutOfBoundsTraps() = this runProc """
     act main() -> i32 {
-        var xs: []string = array(2)
+        var xs: [string] = array(2)
         var i = 2
         xs[i] = "boom"
         return 0
@@ -58,7 +58,7 @@ class BoundsCheckTest : LumosTest() {
     @Test
     fun objArrayNegativeIndexTraps() = this runProc """
     act main() -> i32 {
-        var xs: []string = array(2)
+        var xs: [string] = array(2)
         var i = 0 - 1
         print(xs[i])
         return 0
@@ -88,7 +88,7 @@ class BoundsCheckTest : LumosTest() {
     """ trap "index out of bounds"
 
     @Test
-    // 嵌套对象数组:外层是 []T 且元素仍是对象数组,两层下标都受检。
+    // 嵌套对象数组:外层是 [T] 且元素仍是对象数组,两层下标都受检。
     fun nestedObjArrayOutOfBoundsTraps() = this runProc """
     act main() -> i32 {
         val n = #[#[1, 2], #[3, 4]]
@@ -103,7 +103,7 @@ class BoundsCheckTest : LumosTest() {
     // 标量数组的既有检查不回归(对照组)。
     fun scalarArrayStillChecked() = this runProc """
     act main() -> i32 {
-        var xs: []i32 = array(2)
+        var xs: [i32] = array(2)
         var i = 5
         print(xs[i])
         return 0
@@ -114,7 +114,7 @@ class BoundsCheckTest : LumosTest() {
     // P1:定长数组界内常量下标的检查消除后行为不变(读/写/for-in 全走过消除路径)。
     fun fixedArrayConstIndexStillWorks() = this runProc """
     act main() -> i32 {
-        var a: [3]i32 = #[1, 2, 3]
+        var a: [i32, 3] = #[1, 2, 3]
         a[2] = a[0] + a[1]
         print(a[2])
         var t = 0
@@ -122,7 +122,7 @@ class BoundsCheckTest : LumosTest() {
             t = t + x
         }
         print(t)
-        val names: [2]string = #["ab", "cd"]
+        val names: [string, 2] = #["ab", "cd"]
         print(names[1])
         return 0
     }
@@ -132,7 +132,7 @@ class BoundsCheckTest : LumosTest() {
     // P1:界外常量下标不打标,运行期 trap 语义不变。
     fun fixedArrayConstIndexOutOfBoundsStillTraps() = this runProc """
     act main() -> i32 {
-        var a: [3]i32 = #[1, 2, 3]
+        var a: [i32, 3] = #[1, 2, 3]
         print(a[3])
         return 0
     }
@@ -168,7 +168,7 @@ class BoundsCheckTest : LumosTest() {
             u = u + xs[j]
         }
         print(u)
-        var ss: []string = #["a", "bb", "ccc"]
+        var ss: [string] = #["a", "bb", "ccc"]
         var n = 0
         var k = 0
         while k < len(ss) {

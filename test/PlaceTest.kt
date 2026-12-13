@@ -92,12 +92,12 @@ class PlaceTest : LumosTest() {
             """
             @rawmem ffi fun test_buf() -> Addr[i32]
             @rawmem act main() -> i32 {
-                val q: [[4]i32] = test_buf() bitcast [[4]i32]
+                val q: &[i32, 4] = test_buf() bitcast &[i32, 4]
                 q[0] = 10
                 q[1] = 20
                 q[2] = q[0] + q[1]
                 print(q[2])
-                val whole: [4]i32 = q[]
+                val whole: [i32, 4] = q[]
                 print(len(whole))
                 q[] = #[7, 8, 9, 10]
                 print(q[3])
@@ -114,7 +114,7 @@ class PlaceTest : LumosTest() {
     fun arrayViewConstOutOfBoundsRejected() = this run """
         @rawmem ffi fun test_buf() -> Addr[i32]
         @rawmem act main() -> i32 {
-            val q: [[4]i32] = test_buf() bitcast [[4]i32]
+            val q: &[i32, 4] = test_buf() bitcast &[i32, 4]
             print(q[4])
             return 0
         }
@@ -131,7 +131,7 @@ class PlaceTest : LumosTest() {
                     """
                     @rawmem ffi fun test_buf() -> Addr[i32]
                     @rawmem act main() -> i32 {
-                        val q: [[4]i32] = test_buf() bitcast [[4]i32]
+                        val q: &[i32, 4] = test_buf() bitcast &[i32, 4]
                         val i: i32 = 7
                         print(q[i])
                         return 0
@@ -185,7 +185,7 @@ class PlaceTest : LumosTest() {
     @Test
     fun funCannotWritePointerTarget() = this run """
         @rawmem ffi fun test_buf() -> Addr[i32]
-        fun pure(q: [[4]i32]) -> i32 {
+        fun pure(q: &[i32, 4]) -> i32 {
             q[0] = 9
             return 0
         }

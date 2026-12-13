@@ -34,7 +34,7 @@ import lumos.shared.target.Arch
 data class FfiChunk(val isInt: Boolean, val lowTy: LowType, val offset: Int, val loadAsInt: Boolean = false)
 
 /** ffi 参数传递计划。viewOf 非空表示实参是普通 struct(托管 Obj*),需先物化 C 视图。
- *  dynViewBound 非空表示参数是动态界视图 [[n]T]:ABI 是瘦指针,实参取视图地址分量,
+ *  dynViewBound 非空表示参数是动态界视图 &[T, n]:ABI 是瘦指针,实参取视图地址分量,
  *  界(值=n 号参数)与视图实际界的适配检查在调用边界发运行期 trap。 */
 data class FfiArgPlan(
     val byval: Boolean,

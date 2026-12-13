@@ -8,7 +8,7 @@
 @section(".fwcfg", sealed = true) {
     ffi val UartBaud: u32 = 115200
     ffi val ConsoleTx: u32 = h'4000_0000
-    ffi val IrqTable: [4]u32 = #[h'10, h'14, h'18, h'1c]
+    ffi val IrqTable: [u32, 4] = #[h'10, h'14, h'18, h'1c]
 }
 
 val Plain: i32 = 7

@@ -200,11 +200,11 @@ class DefDifferentialTest : LumosTest() {
     fun arrayOps() {
         diff(
             """
-            def pick(xs: []i32, i: i32) -> i32 { return xs[i] }
-            def count(xs: []i32) -> i32 { return len(xs) }
-            def join(a: []i32, b: []i32) -> i32 { return len(concat(a, b)) }
-            def cut(xs: []i32, start: i32, n: i32) -> i32 { return slice(xs, start, n)[0] }
-            def sum3(xs: []i32) -> i32 { return xs[0] + xs[1] + xs[2] }
+            def pick(xs: [i32], i: i32) -> i32 { return xs[i] }
+            def count(xs: [i32]) -> i32 { return len(xs) }
+            def join(a: [i32], b: [i32]) -> i32 { return len(concat(a, b)) }
+            def cut(xs: [i32], start: i32, n: i32) -> i32 { return slice(xs, start, n)[0] }
+            def sum3(xs: [i32]) -> i32 { return xs[0] + xs[1] + xs[2] }
             """.trimIndent(),
             Case("pick(#[7, 8, 9], 1)", "pick(id(#[7, 8, 9]), id(1))", "8"),
             Case("count(#[1, 2, 3, 4])", "count(id(#[1, 2, 3, 4]))", "4"),
@@ -239,7 +239,7 @@ class DefDifferentialTest : LumosTest() {
                 }
                 return s
             }
-            def sumArr(xs: []i32) -> i32 {
+            def sumArr(xs: [i32]) -> i32 {
                 var s = 0
                 for x in xs { s = s + x }
                 return s

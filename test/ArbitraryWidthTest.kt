@@ -25,11 +25,11 @@ class ArbitraryWidthTest : LumosTest() {
     // i12 → 2 字节槽、i24 → 4 字节槽(2 的幂对齐);len/索引照常。
     fun oddWidthArraysRoundSlotsUp() = this run """
     act main -> i32 {
-        val a: [3]i12 = #[1, 2, 3]
+        val a: [i12, 3] = #[1, 2, 3]
         print(a[0] as i32)
         print(a[2] as i32)
         print(len(a))
-        val b: [3]i24 = #[10, 20, 30]
+        val b: [i24, 3] = #[10, 20, 30]
         print(b[1] as i32)
         return 0
     }
@@ -103,7 +103,7 @@ class ArbitraryWidthTest : LumosTest() {
     // >128 位元素数组与其它宽度平等(i256 → 32 字节槽)。
     fun wideArrayElementsBeyond128() = this run """
     act main -> i32 {
-        val a: [2]i200 = #[1, 2]
+        val a: [i200, 2] = #[1, 2]
         print(a[0] to i32)
         print(a[1] to i32)
         return 0
