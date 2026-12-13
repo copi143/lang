@@ -122,7 +122,7 @@ object Parse {
         LumosLexer.NAME, LumosLexer.NUM, LumosLexer.STRING, LumosLexer.CHAR, LumosLexer.CHAR_CODE,
         LumosLexer.VAL, LumosLexer.VAR, LumosLexer.IF, LumosLexer.WHILE, LumosLexer.FOR, LumosLexer.MATCH,
         LumosLexer.RETURN, LumosLexer.LEAVE, LumosLexer.BREAK, LumosLexer.CONTINUE, LumosLexer.WITH,
-        LumosLexer.FAIL, LumosLexer.EXCL, LumosLexer.MINUS, LumosLexer.AMP, LumosLexer.TILDE,
+        LumosLexer.FAIL, LumosLexer.EXCL, LumosLexer.MINUS, LumosLexer.AMP,
         LumosLexer.PP, LumosLexer.DCOLON,
     )
 

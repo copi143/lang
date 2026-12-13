@@ -3,7 +3,7 @@ package lumos
 import kotlin.test.Test
 
 /**
- * 按位/移位运算(全符号形式:& | ^ ~ << >>):
+ * 按位/移位运算(全符号形式:& | ^ ! << >>):
  * 能力位检查(浮点 bitwise/shift 关闭)、同型要求、移位量恒 i32、
  * 符号性移位(有符号 AShr/无符号 LShr)、C 式优先级(移位低于加减高于比较,& > ^ > |)。
  */
@@ -15,8 +15,8 @@ class BitOpsTest : LumosTest() {
         print(12 & 10)
         print(12 | 10)
         print(12 ^ 10)
-        print(~5)
-        print(~0)
+        print(!5)
+        print(!0)
         return 0
     }
     """ expect "8\n14\n6\n-6\n-1\n"
@@ -27,7 +27,7 @@ class BitOpsTest : LumosTest() {
         print(1 << 4)
         print(-16 >> 2)
         print(240'u8 >> 2)
-        print((~240'u8 as i32) & 255)
+        print((!240'u8 as i32) & 255)
         return 0
     }
     """ expect "16\n-4\n60\n15\n"
@@ -79,7 +79,9 @@ class BitOpsTest : LumosTest() {
     fun floatOperandsAreRejected() {
         this run "act main -> i32 { val x = 1.5 & 1.0 ; return 0 }" compile "按位运算两边必须是同一支持按位的整数类型"
         this run "act main -> i32 { val x = 1.0 << 1 ; return 0 }" compile "该类型不支持移位"
-        this run "act main -> i32 { val x = ~1.5 ; return 0 }" compile "该类型不支持按位运算"
+        this run "act main -> i32 { val x = !1.5 ; return 0 }" compile "一元 ! 只支持 bool（逻辑非）或支持按位的整数（按位非）"
+        // 一元 `~` 已释放，不再是按位非运算符。
+        this run "act main -> i32 { val x = ~1 ; return 0 }" compile "extraneous input '~'"
     }
 
     @Test
@@ -106,20 +108,20 @@ class BitOpsTest : LumosTest() {
     }
 
     @Test
-    // 按位非在无符号类型上:去糖是 `x ^ 全 1`。全 1 必须是操作数类型值域内的字面量(2^w-1)——
-    // 此前一律写 -1,无符号类型下超出值域,单态化即拒(实例化 X:字面量 -1 超出 u8 值域),
-    // `~` 在无符号类型上根本不可用。
+    // 按位非(!x)在无符号类型上:去糖是 `x ^ 全 1`（2^w-1），同时支持期望类型向下传递（val z: u8 = !0）。
     fun bitwiseNotOnUnsignedTypes() = this run """
-        fun inv(x: u8) -> u8 { return ~x }
+        fun inv(x: u8) -> u8 { return !x }
         act main -> i32 {
             val x: u8 = 3'u8
-            print((~0'u8) as i32)
-            print((~x) as i32)
-            print((~240'u8) as i32)
+            val z: u8 = !0
+            print((!0'u8) as i32)
+            print((!x) as i32)
+            print((!240'u8) as i32)
             print(inv(5'u8) as i32)
-            print((~0'u32) as i64)
-            print((~1'u16) as i32)
+            print((!0'u32) as i64)
+            print((!1'u16) as i32)
+            print(z as i32)
             return 0
         }
-    """ expect "255\n252\n15\n250\n4294967295\n65534\n"
+    """ expect "255\n252\n15\n250\n4294967295\n65534\n255\n"
 }

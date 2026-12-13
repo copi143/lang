@@ -527,31 +527,31 @@ class Desugar(
             else CoreUnaryMinus(inner, expr.type, expr.span)
         }
 
-        // 逻辑非是纯糖:!b 即 b == false(CoreBoolLit),后续层零新增节点。
-        is NotExpr -> CoreBinaryExpr(
-            BinOp.Eq,
-            expr(expr.inner, functionFrame, lambdaFrame),
-            CoreBoolLit(false, SemaType.Bool, expr.span),
-            SemaType.Bool,
-            expr.span,
-        )
-
-        // 按位非:整数补码下 -1 即全 1,xor 之;字面量按操作数类型携带,无需期望自适应。
-        // 有符号类型的 -1 在值域内;无符号类型值域内的等价物是全 1 掩码 2^w-1(此前一律
-        // 写 -1:无符号类型下这个字面量超出值域,单态化即拒——`~` 在无符号类型上不可用)。
-        is BitNotExpr -> {
+        // `!x` 统一去糖：bool → `x == false`；整数按补码展开为 `x ^ 全 1`
+        // （有符号类型取 -1、无符号类型取 2^w-1，均落在目标类型值域内）。
+        is NotExpr -> {
             val inner = expr(expr.inner, functionFrame, lambdaFrame)
-            val bits = inner.type as? SemaType.Bits
-            val allOnes =
-                if (bits != null && bits.arith == NumArith.Unsigned) BigInteger.ONE.shiftLeft(bits.width).subtract(BigInteger.ONE)
-                else BigInteger.ONE.negate()
-            CoreBinaryExpr(
-                BinOp.BitXor,
-                inner,
-                CoreIntLit(allOnes, null, inner.type, expr.span),
-                inner.type,
-                expr.span,
-            )
+            if (inner.type == SemaType.Bool) {
+                CoreBinaryExpr(
+                    BinOp.Eq,
+                    inner,
+                    CoreBoolLit(false, SemaType.Bool, expr.span),
+                    SemaType.Bool,
+                    expr.span,
+                )
+            } else {
+                val bits = inner.type as? SemaType.Bits
+                val allOnes =
+                    if (bits != null && bits.arith == NumArith.Unsigned) BigInteger.ONE.shiftLeft(bits.width).subtract(BigInteger.ONE)
+                    else BigInteger.ONE.negate()
+                CoreBinaryExpr(
+                    BinOp.BitXor,
+                    inner,
+                    CoreIntLit(allOnes, null, inner.type, expr.span),
+                    inner.type,
+                    expr.span,
+                )
+            }
         }
 
         is CastExpr -> {

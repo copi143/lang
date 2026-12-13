@@ -182,7 +182,6 @@ private fun pureLeaf(e: StandardExpr): Boolean = when (e) {
     is GroupExpr -> pureLeaf(e.inner)
     is UnaryMinus -> pureLeaf(e.inner)
     is NotExpr -> pureLeaf(e.inner)
-    is BitNotExpr -> pureLeaf(e.inner)
     is CastExpr -> pureLeaf(e.inner)
     else -> false
 }

@@ -739,7 +739,7 @@ class AstBuilder {
         return values.last()
     }
 
-    /** 一元前缀(`!` 取反 / `&` 函数地址 / `~` 按位取反 / `-` 取负)——比一切二元运算符结合得紧。 */
+    /** 一元前缀(`!` 逻辑非/按位非 / `&` 函数地址 / `-` 取负)——比一切二元运算符结合得紧。 */
     private fun unary(ctx: ParserRuleContext): StandardExpr {
         val first = ctx.getChild(0)
         // 没有前缀运算符:唯一的孩子是后缀链(primary 加若干后缀)。
@@ -751,7 +751,6 @@ class AstBuilder {
         return when (first.text) {
             "!" -> NotExpr(inner, span(ctx))
             "&" -> FnAddrExpr(inner, span(ctx))
-            "~" -> BitNotExpr(inner, span(ctx))
             else -> UnaryMinus(inner, span(ctx))
         }
     }

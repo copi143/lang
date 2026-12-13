@@ -98,7 +98,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   向外），命中则清标记、释放调用点临时与循环体内的 owned 绑定，跳到循环出口（break）
   或步进/条件（continue）；未命中再按上面的流程查退出帧。局部 `break`/`continue`
   仍是结构化跳转；没有被跨 lambda 指向的循环不分配控制帧，调用点也不生成这些分支。
-- **按位/移位**：`&`/`|`/`^`/`~` 直译 LowBinOp（`~` 在 Desugar 展开为 `xor` 全 1 掩码——有符号类型取 `-1`、无符号类型取 `2^w-1`，零专属节点；循环移位走 `FShl`/`FShr`）；移位量恒
+- **按位/移位**：`&`/`|`/`^`/`!` 直译 LowBinOp（整数按位非 `!` 在 Desugar 展开为 `xor` 全 1 掩码——有符号类型取 `-1`、无符号类型取 `2^w-1`，零专属节点；循环移位走 `FShl`/`FShr`）；移位量恒
   i32，下降时按左操作数宽度 Trunc/ZExt/SExt 适配（LLVM 要求移位量与操作数同宽），`>>` 按符号性
   选 AShr/LShr。
 - **内建**：`print`（≤32 位走 `rt_print_i32`、有符号 33..64 位走 `rt_print_i64`、

@@ -243,7 +243,6 @@ private class LambdaPositionScan(private val check: Check, root: Block) {
             }
             is UnaryMinus -> scanExpr(e.inner, other)
             is NotExpr -> scanExpr(e.inner, other)
-            is BitNotExpr -> scanExpr(e.inner, other)
             is CastExpr -> scanExpr(e.inner, other)
             is WrapExpr -> scanExpr(e.inner, other)
             is FieldExpr -> scanExpr(e.receiver, other)
@@ -486,7 +485,6 @@ private class EscapeScan(private val check: Check, private val paramName: String
             is WrapExpr -> scanExpr(expr.inner)
             is ResultExpr -> expr.args.forEach { if (containsParam(it)) escaped = true else scanExpr(it) }
             is UnaryMinus -> scanExpr(expr.inner)
-            is BitNotExpr -> scanExpr(expr.inner)
             is CastExpr -> scanExpr(expr.inner)
             is BinaryExpr -> {
                 if (containsParam(expr.left) || containsParam(expr.right)) escaped = true

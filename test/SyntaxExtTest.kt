@@ -41,7 +41,11 @@ class SyntaxExtTest : LumosTest() {
     """ expect "1\n2\n3\n"
 
     @Test
-    fun logicalNotRejectsNonBool() = this run "act main -> i32 { val x = !1 ; return 0 }" compile "逻辑非(!)只能作用于 bool"
+    // 一元 ! 只接受 bool 与整数；字符串 / 浮点拒绝，且条件位写 !1 仍被 bool 期望拦截。
+    fun unaryNotRejectsNonBoolNonInt() {
+        this run "act main -> i32 { val x = !\"a\" ; return 0 }" compile "一元 ! 只支持 bool（逻辑非）或支持按位的整数（按位非）"
+        this run "act main -> i32 { if !1 { print(1) } ; return 0 }" compile "类型不匹配"
+    }
 
     // ----- 科学计数法 -----
 

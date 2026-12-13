@@ -67,7 +67,7 @@ internal fun Check.materializeExpr(e: StandardExpr, target: SemaType.Bits) {
             e.type = target
         }
 
-        is BitNotExpr -> {
+        is NotExpr -> {
             materializeExpr(e.inner, target)
             e.type = target
         }
@@ -110,7 +110,7 @@ internal fun Check.absorbPseudoIntoVar(e: StandardExpr, target: SemaType.Var) {
             absorbPseudoIntoVar(e.inner, target); e.type = target
         }
 
-        is BitNotExpr -> {
+        is NotExpr -> {
             absorbPseudoIntoVar(e.inner, target); e.type = target
         }
 

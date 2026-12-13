@@ -277,7 +277,7 @@ shortTail: COMMA freeExpr (ELSE shortElse)?;
 // 简写 if 时,这一支在条件结束处(见到 `{`)即死(同一批实测 +0.4%,125 → 128)。
 shortElse: shortElseBinary (OR freeCatchRhs)*;
 shortElseBinary: shortElseUnary (binOp shortElseUnary)*;
-shortElseUnary: (EXCL | AMP | MINUS | TILDE) shortElseUnary | shortElsePostfix;
+shortElseUnary: (EXCL | AMP | MINUS) shortElseUnary | shortElsePostfix;
 shortElsePostfix: shortElsePrimary (postfixOp | lambdaSuffix)*;
 shortElsePrimary
     : primaryAtom
@@ -321,8 +321,8 @@ binOp
     | AMP | CARET | PIPE
     | ANDAND | OROR
     ;
-headUnary: (EXCL | AMP | MINUS | TILDE) headUnary | headPostfix;
-freeUnary: (EXCL | AMP | MINUS | TILDE) freeUnary | freePostfix;
+headUnary: (EXCL | AMP | MINUS) headUnary | headPostfix;
+freeUnary: (EXCL | AMP | MINUS) freeUnary | freePostfix;
 headPostfix: primary postfixOp*;
 freePostfix: primary (postfixOp | lambdaSuffix)*;
 

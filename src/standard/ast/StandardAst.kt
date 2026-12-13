@@ -220,11 +220,8 @@ data class BinaryExpr(val op: BinOp, val left: StandardExpr, val right: Standard
 
 data class UnaryMinus(val inner: StandardExpr, override val span: Span) : StandardExpr()
 
-/** 逻辑非(!b):纯语法糖,Check 后去糖为 b == false。 */
+/** 逻辑非 / 按位非（`!x`）：操作数为 bool 时去糖为 `x == false`，为整数时按补码去糖为 `x ^ 全 1`。 */
 data class NotExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
-
-/** 按位非 `~x`;整数补码下等价于 xor 全 1,Desugar 按操作数类型展开。 */
-data class BitNotExpr(val inner: StandardExpr, override val span: Span) : StandardExpr()
 
 /** 转换运算的语法形态:as 只准值保持,to 是规范化,bitcast 是重解释(见 docs/conversions.md)。 */
 enum class CastOp { As, AsQ, To, Bitcast }

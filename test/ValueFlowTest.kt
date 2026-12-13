@@ -932,7 +932,7 @@ class ValueFlowTest : LumosTest() {
         }
         fun bitNotU8() -> i32 {
             var x: u8 = 0
-            x = ~x
+            x = !x
             return match x {
                 255 => 255
             }

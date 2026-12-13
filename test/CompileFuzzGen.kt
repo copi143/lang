@@ -1156,7 +1156,7 @@ class CompileFuzzGen(seed: Long) {
 
     private fun unaryInt(c: BodyCtx, ty: IntTy, ind: String, pure: Boolean): String {
         val a = expr(c, ty, 0, ind, pure, simple = true, noPseudo = true)
-        return if (ty.signed && chance(50)) "(-$a)" else "(~$a)"
+        return if (ty.signed && chance(50)) "(-$a)" else "(!$a)"
     }
 
     /** 值保持拓宽(as)、规范化收缩(to)、可失败收缩(as?)。 */

@@ -389,7 +389,7 @@ internal fun Check.recordExprDomain(expr: StandardExpr, ty: SemaType) {
         val innerPayload = exprPayloads[expr.inner]
         if (innerPayload != null) exprPayloads[expr] = innerPayload else exprPayloads.remove(expr)
     } else if (expr is NotExpr) {
-        recordNotCond(expr)
+        if (ty == SemaType.Bool) recordNotCond(expr) else condStates.remove(expr)
     }
 
     // 非身份 struct / 元组字段域记录（不依赖 kindOf(ty)）。
@@ -541,17 +541,28 @@ private fun Check.computeExprDomain(e: StandardExpr, ty: SemaType): Domain? {
             val inner = exprDomains[e.inner] as? Domain.Ints ?: return null
             negateInts(inner, ty)
         }
-        is BitNotExpr -> {
-            if (!isIntBits(ty)) return null
-            val inner = exprDomains[e.inner] as? Domain.Ints ?: return null
-            bitNotInts(inner, ty as SemaType.Bits)
-        }
         is CastExpr -> computeCastDomain(e, ty)
-        is NotExpr -> {
-            if (ty != SemaType.Bool) return null
-            val inner = exprDomains[e.inner] as? Domain.Ctor ?: return null
-            val names = inner.names ?: return null
-            Domain.Ctor(names.mapNotNullTo(LinkedHashSet()) { if (it == "true") "false" else if (it == "false") "true" else null })
+        is NotExpr -> when {
+            ty == SemaType.Bool -> {
+                val inner = exprDomains[e.inner] as? Domain.Ctor ?: return null
+                val names = inner.names ?: return null
+                Domain.Ctor(names.mapNotNullTo(LinkedHashSet()) { if (it == "true") "false" else if (it == "false") "true" else null })
+            }
+            isIntBits(ty) -> {
+                val inner = exprDomains[e.inner] as? Domain.Ints ?: return null
+                bitNotInts(inner, ty as SemaType.Bits)
+            }
+            ty is SemaType.PseudoInt -> {
+                val inner = exprDomains[e.inner] as? Domain.Ints ?: return null
+                val rs = inner.ranges ?: return null
+                if (rs.isEmpty()) Domain.Ints(emptyList())
+                else Domain.Ints(mergeRanges(rs.map { iv ->
+                    val a1 = iv.lo
+                    val a2 = iv.hi - BigInteger.ONE
+                    Iv(a2.negate() - BigInteger.ONE, a1.negate())
+                }))
+            }
+            else -> null
         }
         is BinaryExpr -> {
             if (isIntBits(ty) || ty is SemaType.PseudoInt) {
@@ -1279,7 +1290,6 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block): LoopWrit
                 is GroupExpr -> scanExpr(e.inner, locals)
                 is UnaryMinus -> scanExpr(e.inner, locals)
                 is NotExpr -> scanExpr(e.inner, locals)
-                is BitNotExpr -> scanExpr(e.inner, locals)
                 is CastExpr -> scanExpr(e.inner, locals)
                 is FieldExpr -> scanExpr(e.receiver, locals)
                 is DerefExpr -> scanExpr(e.receiver, locals)
@@ -1618,7 +1628,6 @@ internal fun Check.markUnwrittenVarsEffectivelyVal(program: Program) {
                 is GroupExpr -> walkExpr(e.inner)
                 is UnaryMinus -> walkExpr(e.inner)
                 is NotExpr -> walkExpr(e.inner)
-                is BitNotExpr -> walkExpr(e.inner)
                 is CastExpr -> walkExpr(e.inner)
                 is FieldExpr -> walkExpr(e.receiver)
                 is DerefExpr -> walkExpr(e.receiver)

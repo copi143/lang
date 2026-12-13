@@ -242,7 +242,6 @@ private fun Check.analyzeFunDeclReturns(
                 is GroupExpr -> walkExpr(e.inner)
                 is UnaryMinus -> walkExpr(e.inner)
                 is NotExpr -> walkExpr(e.inner)
-                is BitNotExpr -> walkExpr(e.inner)
                 is CastExpr -> walkExpr(e.inner)
                 is FieldExpr -> walkExpr(e.receiver)
                 is DerefExpr -> walkExpr(e.receiver)
@@ -566,7 +565,6 @@ private fun Check.analyzeFunDeclReturns(
                 }
                 is UnaryMinus -> walkExpr(e.inner, inLambda, caught = false)
                 is NotExpr -> walkExpr(e.inner, inLambda, caught = false)
-                is BitNotExpr -> walkExpr(e.inner, inLambda, caught = false)
                 is FieldExpr -> walkExpr(e.receiver, inLambda, caught = false)
                 is DerefExpr -> walkExpr(e.receiver, inLambda, caught = false)
                 is MutNewExpr -> walkExpr(e.value, inLambda, caught = false)
@@ -597,7 +595,7 @@ private fun Check.analyzeFunDeclReturns(
 /** 判别表达式是否可能产出一个 Or/Result 值（用于区分 `return T` 与 `return Result`）。 */
 private fun Check.couldBeOrExpr(e: StandardExpr, ret: SemaType.Or): Boolean = when (val u = unwrapGroup(e)) {
     is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit, is NewExpr, is TupleExpr, is ArrayLit, is MapLit,
-    is BinaryExpr, is UnaryMinus, is NotExpr, is BitNotExpr, is LambdaExpr, is FnAddrExpr -> false
+    is BinaryExpr, is UnaryMinus, is NotExpr, is LambdaExpr, is FnAddrExpr -> false
     is ResultExpr, is WrapExpr -> true
     is CallExpr -> {
         val callee = unwrapGroup(u.callee)

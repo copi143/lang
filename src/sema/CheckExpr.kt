@@ -150,10 +150,8 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is WrapExpr -> wrapExpr(expr)
 
         is UnaryMinus -> unaryMinus(expr, expected)
-        is NotExpr -> notExpr(expr)
+        is NotExpr -> notExpr(expr, expected)
         is FnAddrExpr -> fnAddrExpr(expr)
-
-        is BitNotExpr -> bitNot(expr)
 
         is CastExpr -> castExpr(expr)
 
@@ -688,28 +686,28 @@ internal fun Check.liftTupleBinary(
     return t
 }
 
-/** 逻辑非:操作数必须是 bool。 */
-internal fun Check.notExpr(expr: NotExpr): SemaType {
-    val t = expr(expr.inner)
-    return if (t != SemaType.Bool) {
-        diagnostics.error(Category.Type, expr.span, "逻辑非(!)只能作用于 bool")
-        SemaType.Error
-    } else SemaType.Bool
-}
-
-internal fun Check.bitNot(expr: BitNotExpr): SemaType {
-    val t = expr(expr.inner)
-    // 伪值折叠:~x = -x-1(补码恒等式,物化后与运行期一致)。
+/** 逻辑非 / 按位非（`!x`）：bool 走逻辑非；支持按位的整数或整型伪值走按位非（补码 `!x = -x - 1`）。 */
+internal fun Check.notExpr(expr: NotExpr, expected: SemaType?): SemaType {
+    val exp = when {
+        expected == SemaType.Bool -> SemaType.Bool
+        expected is SemaType.Bits && expected.bitwise -> expected
+        else -> null
+    }
+    val t = expr(expr.inner, expected = exp)
+    if (t == SemaType.Bool || t == SemaType.Error) return t
+    // 伪值折叠：!x = -x - 1（补码恒等式，物化后与运行期一致）。
     if (t is SemaType.PseudoInt) {
         val folded = SemaType.PseudoInt(t.value.negate().subtract(BigInteger.ONE), t.sign)
         expr.type = folded
         return folded
     }
-    // 按位非要求 bitwise 能力(整数开、浮点关)。
-    return if (t !is SemaType.Bits || !t.bitwise) {
-        diagnostics.error(Category.Type, expr.span, "该类型不支持按位运算")
+    // 整数按位非要求 bitwise 能力（整数开、浮点关）。
+    return if (t is SemaType.Bits && t.bitwise) {
+        t
+    } else {
+        diagnostics.error(Category.Type, expr.span, "一元 ! 只支持 bool（逻辑非）或支持按位的整数（按位非）")
         SemaType.Error
-    } else t
+    }
 }
 
 /** 转换规则全集:char 目标拒绝(走 chr());as? 可失败;char 源按标量值;其余要求数值域。 */
@@ -1884,7 +1882,6 @@ private fun exprMentionsIt(expr: StandardExpr): Boolean = when (expr) {
     is BinaryExpr -> exprMentionsIt(expr.left) || exprMentionsIt(expr.right)
     is UnaryMinus -> exprMentionsIt(expr.inner)
     is NotExpr -> exprMentionsIt(expr.inner)
-    is BitNotExpr -> exprMentionsIt(expr.inner)
     is CastExpr -> exprMentionsIt(expr.inner)
     is FieldExpr -> exprMentionsIt(expr.receiver)
     is IndexExpr -> exprMentionsIt(expr.receiver) || exprMentionsIt(expr.index)

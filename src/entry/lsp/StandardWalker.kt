@@ -99,7 +99,7 @@ internal abstract class StandardWalker {
         }
 
         is UnaryMinus -> expr(se.inner)
-        is BitNotExpr -> expr(se.inner)
+        is NotExpr -> expr(se.inner)
         is CastExpr -> {
             expr(se.inner)
             type(se.target)
