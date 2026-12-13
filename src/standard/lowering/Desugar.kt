@@ -475,7 +475,7 @@ class Desugar(
         )
 
         is BinaryExpr -> if (lumos.sema.Tuples.isTuple(expr.type)) {
-            // 元组逐元素提升:Check 已定型并校验(元数/广播/移位规则);此处按
+            // 元组逐元素提升:Check 已定型并校验(元数/广播/移位/比较掩码规则);此处按
             // 结果元素型装配——元组侧逐位字段读,标量侧整用(广播)。
             val elems = lumos.sema.Tuples.elements((expr.type as SemaType.Struct).name) ?: emptyList()
             val name = (expr.type as SemaType.Struct).name
@@ -483,13 +483,43 @@ class Desugar(
             val rCore = expr(expr.right, functionFrame, lambdaFrame)
             val lIsTup = lumos.sema.Tuples.isTuple(expr.left.type)
             val rIsTup = lumos.sema.Tuples.isTuple(expr.right.type)
-            CoreNewExpr(
+            // 输入字段类型必须来自左右源元组，不能使用结果元素类型：次序比较的结果是
+            // bool 掩码，但源字段仍是 i32/f64 等数值；混用会让第二 lane 起读成 i1。
+            val lInputElems = if (lIsTup) {
+                lumos.sema.Tuples.elements((expr.left.type as SemaType.Struct).name)
+            } else null
+            val rInputElems = if (rIsTup) {
+                lumos.sema.Tuples.elements((expr.right.type as SemaType.Struct).name)
+            } else null
+
+            /** 非原子操作数先求值一次；否则同一调用会被复制到每个 lane，副作用也随之重复。 */
+            fun share(core: CoreExpr, ty: SemaType, side: String): Pair<List<CoreStmt>, CoreExpr> {
+                if (core.isAtomicAnf()) return emptyList<CoreStmt>() to core
+                val tmpName = "<tuple-$side@${expr.span}>"
+                val bind = CoreBindStmt(BindKind.Val, tmpName, core, expr.span)
+                val ref = CoreNameExpr(
+                    tmpName,
+                    lumos.ast.LocalSymbol(tmpName, ty, BindKind.Val),
+                    ty,
+                    span = expr.span,
+                )
+                return listOf(bind) to ref
+            }
+            val (lPre, lShared) = share(lCore, expr.left.type, "l")
+            val (rPre, rShared) = share(rCore, expr.right.type, "r")
+            val result = CoreNewExpr(
                 name,
                 elems.indices.map { i ->
-                    val li = if (lIsTup) CoreFieldExpr(lCore, "v${i + 1}", elems[i], expr.span) else lCore
-                    val ri = if (rIsTup) CoreFieldExpr(rCore, "v${i + 1}", elems[i], expr.span) else rCore
+                    val li = if (lIsTup) CoreFieldExpr(lShared, "v${i + 1}", lInputElems!![i], expr.span) else lShared
+                    val ri = if (rIsTup) CoreFieldExpr(rShared, "v${i + 1}", rInputElems!![i], expr.span) else rShared
                     "v${i + 1}" to CoreBinaryExpr(expr.op, li, ri, elems[i], expr.span)
                 },
+                expr.type,
+                expr.span,
+            )
+            val pre = lPre + rPre
+            if (pre.isEmpty()) result else CoreBlockExpr(
+                CoreBlock(pre + CoreExprStmt(result, expr.span), expr.span),
                 expr.type,
                 expr.span,
             )

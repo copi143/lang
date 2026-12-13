@@ -9,8 +9,8 @@ import kotlin.test.assertEquals
  *
  * - `(T1, T2)`(arity ≥ 2)合成匿名 struct;`(T)` ≡ T,一元元组不存在
  * - 构造/解构(含 `_` 与 var)/函数多返回/`==` 内容相等(继承 structEq)
- * - 逐元素提升:算术/按位对称 + 标量广播;移位只许元组左;比较不广播
- *   (标量对元组是类型错;次序比较拒绝;含身份元素的 == 拒绝)
+ * - 逐元素提升:算术/按位/次序比较 + 标量广播;移位只许元组左
+ * - 次序比较产生 bool 掩码元组;==/!= 保持整体内容比较(标量对元组仍拒绝)
  */
 class TupleTest : LumosTest() {
     @Test
@@ -66,15 +66,67 @@ class TupleTest : LumosTest() {
     """ expect "1122\n918\n1040\n916\n510\n510\n-1020\n832\n8\n2.5\n"
 
     @Test
+    fun relationalComparisonProducesMaskAndBroadcasts() = this run """
+    act main() -> i32 {
+        val a = (1, 4)
+        val b = (3, 2)
+        val (lt0, lt1) = a < b
+        print((if lt0 { 1 } else { 0 }) * 10 + if lt1 { 1 } else { 0 })
+        val (br0, br1) = a < 3
+        print((if br0 { 1 } else { 0 }) * 10 + if br1 { 1 } else { 0 })
+        val (bl0, bl1) = 3 < a
+        print((if bl0 { 1 } else { 0 }) * 10 + if bl1 { 1 } else { 0 })
+        val (le0, le1) = a <= 1
+        print((if le0 { 1 } else { 0 }) * 10 + if le1 { 1 } else { 0 })
+        val (gt0, gt1) = b > 2
+        print((if gt0 { 1 } else { 0 }) * 10 + if gt1 { 1 } else { 0 })
+        val (ge0, ge1) = b >= 2
+        print((if ge0 { 1 } else { 0 }) * 10 + if ge1 { 1 } else { 0 })
+        val (mixed0, mixed1) = (1, 2.5) < (2, 2.0)
+        print((if mixed0 { 1 } else { 0 }) * 10 + if mixed1 { 1 } else { 0 })
+        // == 仍是掩码元组的整体内容比较，结果为单个 bool。
+        print(if (a < b) == (true, false) { 1 } else { 0 })
+        return 0
+    }
+    """ expect "10\n10\n1\n10\n10\n11\n10\n1\n"
+
+    @Test
+    fun broadcastDoesNotDuplicateScalarEvaluation() = this run """
+    act next(rw n: i32) -> i32 {
+        n += 1
+        return n
+    }
+    act main() -> i32 {
+        var n = 0
+        val (m0, m1) = next(n) < (2, 2)
+        print(n)
+        print((if m0 { 1 } else { 0 }) * 10 + if m1 { 1 } else { 0 })
+        return 0
+    }
+    """ expect "1\n11\n"
+
+    @Test
     fun rejections() {
         // 元数不一致。
         this run "act main() -> i32 {\n    val (e1, e2) = (1, 2) + (3, 4, 5)\n    return 0\n}" compile "元组逐元素运算的元数不一致"
-        // 规则四:标量对元组不比较(不广播)。
+        // ==/!= 不做标量广播，仍要求整体类型相容。
         this run "act main() -> i32 {\n    print(if 1 == (1, 1) { 1 } else { 0 })\n    return 0\n}" compile "类型不匹配"
         // 移位只许元组左。
         this run "act main() -> i32 {\n    val (a, b) = 2 << (1, 4)\n    return 0\n}" compile "移位量不能是元组"
-        // 次序比较拒绝。
-        this run "act main() -> i32 {\n    print(if (1, 2) < (3, 4) { 1 } else { 0 })\n    return 0\n}" compile "比较两边必须是可提升的数值类型"
+        // 次序比较的结果是掩码元组，不能直接作为单一 bool 条件。
+        this run """
+        act main() -> i32 {
+            if (1, 2) < (3, 4) { print(1) }
+            return 0
+        }
+        """ compile "类型不匹配"
+        // 比较的两侧都是元组时，元数仍须一致。
+        this run """
+        act main() -> i32 {
+            val mask = (1, 2) < (3, 4, 5)
+            return 0
+        }
+        """ compile "元组逐元素运算的元数不一致"
         // 含身份元素:内容相等不适用。
         this run """
         identity struct C {v: i32}

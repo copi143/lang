@@ -21,8 +21,9 @@ private val ARITH_BIT_OPS = setOf(
     BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div, BinOp.Mod,
     BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor,
 )
-private val TUPLE_LIFT_OPS = ARITH_BIT_OPS + setOf(BinOp.Shl, BinOp.Shr, BinOp.RotL, BinOp.RotR)
-private val COMPARE_OPS = setOf(BinOp.Eq, BinOp.Ne, BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge)
+private val ORDER_COMPARE_OPS = setOf(BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge)
+private val TUPLE_LIFT_OPS = ARITH_BIT_OPS + setOf(BinOp.Shl, BinOp.Shr, BinOp.RotL, BinOp.RotR) + ORDER_COMPARE_OPS
+private val COMPARE_OPS = setOf(BinOp.Eq, BinOp.Ne) + ORDER_COMPARE_OPS
 private val LOGIC_OPS = setOf(BinOp.And, BinOp.Or)
 
 internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, expected: SemaType? = null): SemaType {
@@ -649,7 +650,8 @@ internal fun Check.tupleStruct(fields: List<Tuples.TupleField>, span: Span): Str
     return mangled
 }
 
-/** 元组逐元素提升:算术/按位对称,移位只许元组左;标量广播。 */
+/** 元组逐元素提升:算术/按位/次序比较对称,移位只许元组左;标量广播。
+ *  次序比较逐位产生 bool 掩码元组;==/!= 不在此列,仍走整体内容相等。 */
 internal fun Check.liftTupleBinary(
     expr: BinaryExpr,
     l: StandardExpr,
@@ -1068,7 +1070,7 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
         }
         return folded
     }
-    // 元组逐元素提升:算术/按位/移位;比较不提升(==/!= 走内容相等,次序比较拒绝)。
+    // 元组逐元素提升:算术/按位/移位与次序比较;==/!= 仍走整体内容相等。
     if (Tuples.isTuple(l) || Tuples.isTuple(r)) {
         if (expr.op in TUPLE_LIFT_OPS) {
             return liftTupleBinary(expr, expr.left, expr.right, l, r)
