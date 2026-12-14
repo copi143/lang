@@ -72,8 +72,8 @@ class ValueFlowCoreOptTest : LumosTest() {
         this run src expect "7\n3\n11\n7\n10\n"
     }
 
-    @Test
     // 通过泛型 rw 参数写入的 var 不得误降级为 Val。
+    @Test
     fun genericRwWrittenVarStaysMutable() = this run """
         act swap[T](rw a: T, rw b: T) {
             val t = a
@@ -199,8 +199,8 @@ class ValueFlowCoreOptTest : LumosTest() {
         this run src expect "4\n99\n4\n4\n10\n6\nb\n0\n30\n0\n7\n9\n"
     }
 
-    @Test
     // F3-D 边界可信版本化结合 ValueFlow 区间：lookup(array(256), b: u8) 生成免检查 trusted 版本。
+    @Test
     fun trustedVersionUsesValueFlowIndexRange() {
         val src = """
             fun lookup(xs: [i32], b: u8) -> i32 {

@@ -40,9 +40,9 @@ internal object Tuples {
      */
     fun name(fields: List<TupleField>): String {
         val sorted = if (fields.all { it.label == null }) fields else fields.sortedBy { it.label!! }
-        return "Tup${sorted.size}$" + sorted.joinToString("$") { (label, ty) ->
-            (label ?: "") + mangleTypeKey(ty)
-        }
+        return "Tup${sorted.size}$${sorted.joinToString("$") { (label, ty) ->
+            "${label ?: ""}${mangleTypeKey(ty)}"
+        }}"
     }
 
     fun isTupleName(name: String): Boolean = regex.matches(name)
@@ -62,10 +62,10 @@ internal object Tuples {
     /** 人读形态:(x: T1, y: T2) 或 (T1, T2)。 */
     fun display(name: String): String? {
         val flds = fields(name) ?: return null
-        return "(" + flds.joinToString(", ") { (label, ty) ->
-            val shown = label?.let { "$it: " + TypeDisplay.type(ty) } ?: TypeDisplay.type(ty)
+        return "(${flds.joinToString(", ") { (label, ty) ->
+            val shown = label?.let { "$it: ${TypeDisplay.type(ty)}" } ?: TypeDisplay.type(ty)
             shown
-        } + ")"
+        }})"
     }
 
     /** 合成 struct 声明(匿名字段名 "v${i+1}"(从 v1 起编号),命名字段名为用户标签;type 位是占位,消费方走 sema)。 */

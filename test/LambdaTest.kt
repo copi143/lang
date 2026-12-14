@@ -376,8 +376,8 @@ class LambdaTest : LumosTest() {
         return 0
     }""" expect "2\n-1\n"
 
-    @Test
     // 局部 val 的 lambda 只要在绑定所在帧被直接调用,目标帧必然存活:非局部 return 合法。
+    @Test
     fun localValLambdaWithNonLocalReturnCanBeCalled() {
         this run """
         act pick() -> i32 {
@@ -417,8 +417,8 @@ class LambdaTest : LumosTest() {
 
     // ========== 局部 val 的位置纪律(只被直接调用) ==========
 
-    @Test
     // 绑定到局部 val 的 lambda 可在绑定所在帧直接调用,也可在同样不会逃逸的嵌套 lambda 里调用。
+    @Test
     fun localValLambdaMayJumpOutOfEnclosingLoop() {
         this run """
         act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
@@ -438,8 +438,8 @@ class LambdaTest : LumosTest() {
         """ expect "1\n0\n"
     }
 
-    @Test
     // 两个局部 val 串成链:go 在同帧直接调用,stop 只在 go 的 lambda 里直接调用——逐层判定。
+    @Test
     fun localValLambdaChainMayJump() {
         this run """
         act main -> i32 {
@@ -459,8 +459,8 @@ class LambdaTest : LumosTest() {
         """ expect "0\n"
     }
 
-    @Test
     // 目标循环在更外层的 lambda 体里时,那个外层 lambda 自己可以逃逸(循环帧随它存活)。
+    @Test
     fun storedLambdaLoopCallbackMayJump() {
         this run """
         act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
@@ -483,8 +483,8 @@ class LambdaTest : LumosTest() {
         """ expect "9\n0\n7\n100\n9\n99\n" // k = 0 不跳(9 0 7 100),k = 1 的 x = 0 跳出 for,处理器继续到 99
     }
 
-    @Test
     // run { } 是内联块(与外层同帧):不构成 lambda 链层,里面的回调仍可非局部 return。
+    @Test
     fun runBlockIsTransparentForPositionCheck() {
         this run """
         act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
@@ -505,8 +505,8 @@ class LambdaTest : LumosTest() {
         """ expect "1\n2\n5\n"
     }
 
-    @Test
     // 名字被传走:lambda 可能在目标循环结束后被调用——拒绝,并点名那处使用。
+    @Test
     fun localValJumpLambdaRejectedWhenPassedAway() {
         val src = """
         act keep(cb: act(act(i32) -> unit) -> unit, f: act(i32) -> unit) { cb(f) }
@@ -525,8 +525,8 @@ class LambdaTest : LumosTest() {
         this run src compile "绑定到局部 val stop 的 lambda 带跨 lambda break/continue：这个名字只能被直接调用"
     }
 
-    @Test
     // 绑定到 var 不算安全位置:变量可被改写,不满足「只被直接调用」。
+    @Test
     fun varBoundJumpLambdaRejected() {
         this run """
         act main -> i32 {
@@ -557,8 +557,8 @@ class LambdaTest : LumosTest() {
         """ compile "绑定到局部 val stop 的 lambda 带跨 lambda break/continue：这个名字只能被直接调用"
     }
 
-    @Test
     // 直接调用发生在一个会逃逸的嵌套 lambda 里:那次调用可能在目标循环结束后才发生。
+    @Test
     fun localValJumpLambdaRejectedWhenCalledInsideEscapingLambda() {
         this run """
         act keep(cb: act(act() -> unit) -> unit, g: act() -> unit) { cb(g) }
@@ -577,8 +577,8 @@ class LambdaTest : LumosTest() {
 
     // ========== 回调的转交(具名函数之间) ==========
 
-    @Test
     // 形参被原样转交给另一个具名函数的形参,而那个形参同样只被同步调用:合法。
+    @Test
     fun callbackForwardedToNamedFunctionAccepted() {
         this run """
         act helper(f: act(i32) -> unit) { f(1) }
@@ -594,8 +594,8 @@ class LambdaTest : LumosTest() {
         """ expect "7\n"
     }
 
-    @Test
     // 沿转交图判定:多级转交、自递归与互递归的转交,只要没有直接保存就安全。
+    @Test
     fun callbackForwardingFollowsTheForwardGraph() {
         this run """
         act c(f: act() -> unit, n: i32) {
@@ -631,8 +631,8 @@ class LambdaTest : LumosTest() {
         """ expect "9\n5\n"
     }
 
-    @Test
     // 转交的回调同样可以做跨 lambda 的循环跳转。
+    @Test
     fun forwardedCallbackMayJumpOutOfEnclosingLoop() {
         this run """
         act helper(f: act(i32) -> unit) { f(0) }
@@ -650,8 +650,8 @@ class LambdaTest : LumosTest() {
         """ expect "1\n"
     }
 
-    @Test
     // 转交函数体内的调用用命名实参书写:检查后实参表按形参序归位,下标即形参位。
+    @Test
     fun forwardedCallbackWithNamedArgumentsInForwarder() {
         this run """
         act helper(f: act(i32) -> unit, n: i32) { f(n) }
@@ -667,9 +667,9 @@ class LambdaTest : LumosTest() {
         """ expect "4\n"
     }
 
-    @Test
     // 形参位各自判定:0 号形参会被返回出去、1 号形参只被转交给同步调用的 helper,
     // 尾随 lambda 落在 1 号——合法。
+    @Test
     fun forwardingIsJudgedPerParameter() {
         this run """
         act helper(f: act() -> unit) { f() }
@@ -690,8 +690,8 @@ class LambdaTest : LumosTest() {
         """ expect "6\n"
     }
 
-    @Test
     // 转交链的末端把回调返回出去:整条链都不安全。
+    @Test
     fun callbackForwardedToStoringFunctionRejected() {
         this run """
         act leak(f: act() -> unit) -> act() -> unit { return f }
@@ -707,8 +707,8 @@ class LambdaTest : LumosTest() {
         """ compile "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
     }
 
-    @Test
     // 转交给间接被调方(函数值形参 cb):被调方未知,按逃逸处理。
+    @Test
     fun callbackForwardedToIndirectCalleeRejected() {
         this run """
         act just(f: act() -> unit) { f() }
@@ -724,8 +724,8 @@ class LambdaTest : LumosTest() {
         """ compile "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
     }
 
-    @Test
     // 尾随 lambda 落在 1 号形参,经 via 转交给 leak:按实参下标找到逃逸的转交目标。
+    @Test
     fun trailingCallbackForwardedToStoringFunctionRejected() {
         this run """
         act leak(f: act() -> unit) -> act() -> unit { return f }
@@ -741,8 +741,8 @@ class LambdaTest : LumosTest() {
         """ compile "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
     }
 
-    @Test
     // 自递归的转交在末端保存回调:直接逃逸沿转交环传播到起点。
+    @Test
     fun recursiveForwardingThatStoresAtBaseCaseRejected() {
         this run """
         act leak(f: act() -> unit) -> act() -> unit { return f }
@@ -765,8 +765,8 @@ class LambdaTest : LumosTest() {
         """ compile "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
     }
 
-    @Test
     // 逃逸扫描:形参经返回值离开函数,同样算保存了回调。
+    @Test
     fun callbackReturnedByCalleeRejected() {
         val d = this run """
         fun leak(g: act() -> unit) -> act() -> unit { return g }

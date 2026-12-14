@@ -707,7 +707,6 @@ internal fun Check.checkDeclBody(decl: Decl) {
     }
 }
 
-
 /**
  * ffi 视图的界链接校验:&[T, n] 引用的长度参数 n 必须存在且为 i32;
  * 动态界不得落在托管位(裸数组/嵌套结构)。
@@ -721,8 +720,7 @@ internal fun Check.validateDynViewLinkage(ty: SemaType, paramTypes: List<SemaTyp
         if (nTy != SemaType.I32) {
             diagnostics.error(
                 Category.Type, span,
-                "视图 ${TypeDisplay.type(t)} 的长度参数 ${bound.name} 必须是 i32" +
-                    (if (nTy != null) "(得到 ${TypeDisplay.type(nTy)})" else ""),
+                "视图 ${TypeDisplay.type(t)} 的长度参数 ${bound.name} 必须是 i32${if (nTy != null) "(得到 ${TypeDisplay.type(nTy)})" else ""}",
             )
         }
     }
@@ -1017,7 +1015,7 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
     // 块形式对注解逐一裁决:能力域、@mem 与 @when 支持块(语义即批量并入);
     // 其余注解来自块头(origin 非 null)时点名拒绝——块语法对所有注解开放,
     // 块适配性由各注解的校验负责。
-    val blockCapable = capabilityDomains + "mem" + "when"
+    val blockCapable = "${capabilityDomains}memwhen"
     for (a in annotations) {
         if (a.origin != null && a.name !in blockCapable) {
             diagnostics.error(Category.Syntax, a.span, "注解 @${a.name} 不支持块形式(请标注在单个声明上)")

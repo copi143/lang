@@ -13,16 +13,16 @@ import kotlin.test.assertTrue
  * unit main 里 return 带值被拒(期望 Unit 的既有检查)。
  */
 class MainUnitTest : LumosTest() {
-    @Test
     // 无返回注解的 act main:自然落尾,照常运行。
+    @Test
     fun bareUnitMain() = this run """
         act main {
             print(1)
         }
     """ expect "1\n"
 
-    @Test
     // 显式 -> unit:return(无值)合法。
+    @Test
     fun explicitUnitMain() = this run """
         act main -> unit {
             print(1)
@@ -30,16 +30,16 @@ class MainUnitTest : LumosTest() {
         }
     """ expect "1\n"
 
-    @Test
     // unit main 里 return 带值:期望 Unit 的既有检查点名。
+    @Test
     fun unitMainReturnValueRejected() {
         val d = this run "act main -> unit { return 1 }" compileDiagnostic "期望"
         assertEquals(Category.Type, d.category)
     }
 
-    @Test
     // 控制:-> i32 的 main 缺 return 仍拒绝(不实现隐式 return 0)——
     // CoreToLow 的块终结检查兜底(现状为内部异常形态)。
+    @Test
     fun i32MainMissingReturnStillRejected() {
         // 拒绝通道已从后端兜底(CoreToLow 未终结断言)前移到 Check 出口覆盖点名——
         // 现在是干净的编译诊断(Result.Compile),不再是泛型异常(Result.Error)。
@@ -48,8 +48,8 @@ class MainUnitTest : LumosTest() {
         assertTrue(result.exception.message?.contains("显式 return") == true)
     }
 
-    @Test
     // 控制:-> i32 的 main 显式 return 照常。
+    @Test
     fun i32MainUnaffected() = this run """
         act main -> i32 {
             print(1)

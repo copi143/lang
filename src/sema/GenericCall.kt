@@ -115,9 +115,9 @@ internal fun inferGenericDomains(
 }
 
 /** 修饰名:fun$T1$T2(对象域统一为 Obj)。类型实参经 [mangleTypeKey] 渲染(注入性编码)。 */
-internal fun mangleGeneric(name: String, args: List<SemaType>): String = "$name$" + args.joinToString("$") {
+internal fun mangleGeneric(name: String, args: List<SemaType>): String = "${name}$${args.joinToString("$") {
     if (it == SemaType.AnyObj) "Obj" else mangleTypeKey(it)
-}
+}}"
 
 /**
  * 修饰键的类型渲染(注入性编码,非人读——人读走 TypeDisplay):
@@ -131,13 +131,13 @@ internal fun mangleTypeKey(t: SemaType): String = when (t) {
     is SemaType.Variant -> "V${t.name.length}:${t.name}"
     is SemaType.FfiStruct -> "F${t.name.length}:${t.name}"
     is SemaType.Mark -> "M${t.name.length}:${t.name}"
-    is SemaType.Array -> "[" + (t.size?.toString() ?: "") + "]" + mangleTypeKey(t.elem)
-    is SemaType.Or -> mangleTypeKey(t.ok) + " or " + mangleTypeKey(t.err)
-    is SemaType.Ptr -> "ptr[" + mangleTypeKey(t.elem) + "]"
-    is SemaType.Addr -> "addr[" + mangleTypeKey(t.elem) + "]"
-    is SemaType.Mut -> "mut[" + mangleTypeKey(t.elem) + "]"
+    is SemaType.Array -> "[${t.size?.toString() ?: ""}]${mangleTypeKey(t.elem)}"
+    is SemaType.Or -> "${mangleTypeKey(t.ok)} or ${mangleTypeKey(t.err)}"
+    is SemaType.Ptr -> "ptr[${mangleTypeKey(t.elem)}]"
+    is SemaType.Addr -> "addr[${mangleTypeKey(t.elem)}]"
+    is SemaType.Mut -> "mut[${mangleTypeKey(t.elem)}]"
     is SemaType.Fun ->
-        "fun(" + t.params.joinToString(",") { mangleTypeKey(it) } + ")->" + mangleTypeKey(t.ret)
+        "fun(${t.params.joinToString(",") { mangleTypeKey(it) }})->${mangleTypeKey(t.ret)}"
 
     else -> TypeDisplay.type(t) // 标量与内建:固定名录词,无用户可写成分
 }
@@ -153,8 +153,7 @@ internal fun genericConstraintDiagnosticMessage(
     concrete: SemaType,
     param: String,
     missing: Set<ContractIdentity>,
-): String = "类型 ${TypeDisplay.type(concrete)} 未实现 ${missing.joinToString(", ") { it.toString() }}" +
-        "(约束 $param 的需求集未满足)"
+): String = "类型 ${TypeDisplay.type(concrete)} 未实现 ${missing.joinToString(", ") { it.toString() }}(约束 $param 的需求集未满足)"
 
 /**
  * 泛型体的符号化检查：参数与体按 T = Var(T) 检查(不透明);

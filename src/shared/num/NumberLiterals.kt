@@ -189,7 +189,7 @@ object NumberLiterals {
                 return bad(raw, "指数前必须是(可带点的)数字尾数")
             }
             // 值经 e 形态重建后交给 RationalNumber.parse(10 的幂由标准库精确处理)。
-            val rebuilt = mantissa + "e" + (if (marker == 'n' || marker == 'N') "-" else "") + expDigits
+            val rebuilt = "${mantissa}e${if (marker == 'n' || marker == 'N') "-" else ""}$expDigits"
             val rational = RationalNumber.parseOrNull(rebuilt) ?: return bad(raw, "浮点数不合法")
             if (rational.toDouble().isInfinite()) return bad(raw, "浮点数超出 f64 表示范围")
             if (marker == 'P' || marker == 'N') {

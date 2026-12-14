@@ -15,9 +15,9 @@ import kotlin.test.assertTrue
 
 /** 类型与标量：字面量后缀、as 转换、比较提升与运算规则。 */
 class TypeTest : LumosTest() {
-    @Test
     // 回归:bool 不是 Bits,widenedForPrint 曾按原样透传 LowI1,
     // LowCheck 崩溃(期望 i32 实参)。表示统一:存储 i1,打印按 i32 加宽。
+    @Test
     fun printBoolWidensToI32() = this run "act main -> i32 { print(true); val z = false == true; print(z); print(true && false); return 0 }" expect "1\n0\n0\n"
 
     @Test
@@ -99,8 +99,8 @@ class TypeTest : LumosTest() {
 
     // ----- 类型名统一从标识符解析（词法不再有类型专词） -----
 
-    @Test
     // 旧词法会把 i32x 撕成 INT_TYPE + NAME,产生意外的语法错误;现在点名诊断。
+    @Test
     fun malformedNumericTypeNameIsNamedDiagnostic() = this run "act main -> i32 { val x: i32x = 1; return 0 }" compile "i32x"
 
     @Test
@@ -116,8 +116,8 @@ class TypeTest : LumosTest() {
     }
     """ expect "1\nz\nok\n"
 
-    @Test
     // bool/string/char 等不再是词法保留字,可作普通名字(类型位置仍解析为内建)。
+    @Test
     fun builtinTypeNamesAreSoftKeywords() = this run """
     act main -> i32 {
         val string = "v"

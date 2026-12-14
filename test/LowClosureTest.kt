@@ -161,9 +161,9 @@ class LowClosureTest {
         assertEquals(2, envLoads.size)
     }
 
-    @Test
     // Result 捕获:{tag, ok, err} 逐字段落槽(3 槽),其后的捕获顺延;构造点按 tag
     // retain 有效载荷,drop 按同一 tag 释放。
+    @Test
     fun resultCaptureIsLaidOutPerFieldWithOwnedPayload() {
         val fns = lower(
             """
@@ -203,9 +203,9 @@ class LowClosureTest {
         assertEquals(3, drop.blocks.flatMap { it.instructions }.count { it is LowRelease })
     }
 
-    @Test
     // 128 位捕获占连续 2 槽:捕获顺序是首个使用点的顺序(a 在条件里先出现,占 0 号槽),
     // 128 位捕获自 1 号槽起占 2 槽——env 共 3 槽。
+    @Test
     fun wideScalarCaptureSpansTwoSlots() {
         val fns = lower(
             """
@@ -225,9 +225,9 @@ class LowClosureTest {
         assertEquals(listOf(LowType.Ptr(null), LowType.Int(128)), create.captures.map { it.type })
     }
 
-    @Test
     // 栈闭包的 env 是 8 字节槽栅格:每个捕获写在自己的槽(此前按「序号 × 结构体大小」
     // 寻址,第二个捕获起写到块外)。
+    @Test
     fun stackClosureEnvIsASlotGrid() {
         val fns = lower(
             """

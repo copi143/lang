@@ -340,8 +340,7 @@ internal fun Check.rejectIndexUnderTail(lv: LValue): Boolean {
     if (!hasIndexLink(inner)) return false
     diagnostics.error(
         Category.Unimplemented, lv.span,
-        "下标取出的元素不能再续写字段/下标(嵌套元素写第一版未实现):" +
-            "先把元素绑定到局部变量,改完再整体写回 x[i] = e",
+        "下标取出的元素不能再续写字段/下标(嵌套元素写第一版未实现):先把元素绑定到局部变量,改完再整体写回 x[i] = e",
     )
     return true
 }

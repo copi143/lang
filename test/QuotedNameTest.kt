@@ -23,8 +23,8 @@ class QuotedNameTest : LumosTest() {
 
     // ----- 等价性 -----
 
-    @Test
     // bool 是软关键字(NAME 承载):$"bool" 与 bool 是同一个类型名。
+    @Test
     fun quotedSoftKeywordIsSameName() = this run """
     fun neg(x: ${q("bool")}) -> bool = !x
     act main -> i32 {
@@ -36,8 +36,8 @@ class QuotedNameTest : LumosTest() {
     }
     """ expect "0\n1\n"
 
-    @Test
     // 声明裸写、引用引号(与反过来)指向同一个符号。
+    @Test
     fun quotedAndBareSpellingsAreTheSameSymbol() = this run """
     fun add(a: i32, b: i32) -> i32 = a + b
     act main -> i32 {
@@ -48,8 +48,8 @@ class QuotedNameTest : LumosTest() {
     }
     """ expect "3\n"
 
-    @Test
     // %% 路径段同样是名字:引号写法直达内建根。
+    @Test
     fun quotedBuiltinRootPath() = this run """
     fun id(x: %%${q("types")}.${q("num")}.${q("i32")}) -> i32 = x
     act main -> i32 {
@@ -70,8 +70,8 @@ class QuotedNameTest : LumosTest() {
     }
     """ expect "42\n"
 
-    @Test
     // 硬关键字经引号可作名字($"if" 是名字 if,与 if 关键字 token 无关)。
+    @Test
     fun hardKeywordAsName() = this run """
     act main -> i32 {
         val ${q("if")} = 40
@@ -80,8 +80,8 @@ class QuotedNameTest : LumosTest() {
     }
     """ expect "42\n"
 
-    @Test
     // \" 与 \\ 是仅有的转义;内容分别是 a"b 与 a\b。
+    @Test
     fun escapesInQuotedNames() = this run """
     act main -> i32 {
         val ${q("a\"b")} = 7
@@ -145,8 +145,8 @@ class QuotedNameTest : LumosTest() {
     }
     """ expect "42\n21\n3\n"
 
-    @Test
     // $"main" 就是 main:C 包装照常识别入口。
+    @Test
     fun quotedMainIsEntry() = this run "act ${q("main")} -> i32 { print(7); return 0 }" expect "7\n"
 
     // ----- 多文件 -----
@@ -198,9 +198,9 @@ class QuotedNameTest : LumosTest() {
 
     // ----- 修饰键不撞车 -----
 
-    @Test
     // struct 名撞元组显示形 (i32, bool):修饰键走长度前缀原始名(mangleTypeKey),
     // 两个 Box 实例必须是不同的具体 struct。
+    @Test
     fun quotedNamesDoNotCollideWithMangledKeys() = this run """
     struct ${q("(i32, bool)")} {
         x: i32,
@@ -219,8 +219,8 @@ class QuotedNameTest : LumosTest() {
     }
     """ expect "1\n1\n2\n"
 
-    @Test
     // 元组修饰名换成注入性编码后,嵌套元组照常(回归:旧键是可读显示形)。
+    @Test
     fun nestedTuplesStillWork() = this run """
     act main -> i32 {
         val t = ((1, true), 2)

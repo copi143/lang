@@ -79,10 +79,10 @@ class AnfTest {
         assertIs<CoreBlockExpr>(loop.cond)
     }
 
-    @Test
     // lambda 尾值是 run 块(体内带语句):尾表达式须原子——绑定到体内临时,尾只剩
     // 名字引用。此前原样保留,验证器即拒(core-anf-atomic"lambda 尾表达式 仍是
     // 复合表达式")。
+    @Test
     fun lambdaTailThatIsARunBlockBecomesAtomic() {
         val core = Compiler().lowerToCore(
             """
@@ -114,10 +114,10 @@ class AnfTest {
         assertTrue(f.body.stmts.any { it is CoreBindStmt && it.value is CoreBlockExpr })
     }
 
-    @Test
     // 臂结果、or 右侧是 mut(v)、#{…} 这类没有专门 ANF 分支的构造:孩子全原子时没有前导
     // 语句,构造本身仍是复合表达式——须包进惰性块(验证器只接受原子/fail/块)。此前原样
     // 透传,验证器即拒(core-anf-atomic "match 臂结果 仍是复合表达式 CoreMutNewExpr")。
+    @Test
     fun leafConstructsInLazyPositionsAreDeferred() {
         val core = Compiler().lowerToCore(
             """

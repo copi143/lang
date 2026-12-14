@@ -25,8 +25,15 @@ class UnimplementedTest : LumosTest() {
             // 局部数组元素的字段写
             "$header act main() -> i32 {\n    var xs = #[S#{ v: 7 }]\n    xs[0].v = 9\n    print(xs[0].v)\n    return 0\n}",
             // 经 rw 数组形参
-            "$header fun bump(rw xs: [S], i: i32) {\n    xs[i].v = xs[i].v + 1\n}\n" +
-                "act main() -> i32 {\n    var xs = #[S#{ v: 1 }]\n    bump(xs, 0)\n    print(xs[0].v)\n    return 0\n}",
+            """$header fun bump(rw xs: [S], i: i32) {
+    xs[i].v = xs[i].v + 1
+}
+act main() -> i32 {
+    var xs = #[S#{ v: 1 }]
+    bump(xs, 0)
+    print(xs[0].v)
+    return 0
+}""",
             // 变量下标
             "$header act main() -> i32 {\n    var xs = #[S#{ v: 1 }]\n    val i = 0\n    xs[i].v = 5\n    print(xs[0].v)\n    return 0\n}",
             // 复合赋值(展开为读-改-写后同一条边界)
@@ -43,16 +50,23 @@ class UnimplementedTest : LumosTest() {
     fun nestedElementIndexWriteIsRejected() {
         val cases = listOf(
             "act main() -> i32 {\n    var xss = #[#[1, 2]]\n    xss[0][0] = 9\n    print(xss[0][0])\n    return 0\n}",
-            "fun bump(rw xss: [[i32]]) {\n    xss[0][0] = 9\n}\n" +
-                "act main() -> i32 {\n    var xss = #[#[1, 2]]\n    bump(xss)\n    print(xss[0][0])\n    return 0\n}",
+            """fun bump(rw xss: [[i32]]) {
+    xss[0][0] = 9
+}
+act main() -> i32 {
+    var xss = #[#[1, 2]]
+    bump(xss)
+    print(xss[0][0])
+    return 0
+}""",
         )
         for (src in cases) {
             this run src compile "下标取出的元素不能再续写"
         }
     }
 
-    @Test
     // 并行赋值的目标位同一条边界。
+    @Test
     fun nestedElementWriteInParallelTargetIsRejected() {
         val result: Result = this run """
             struct S {
@@ -73,8 +87,8 @@ class UnimplementedTest : LumosTest() {
         )
     }
 
-    @Test
     // 改写方式:元素绑定到局部变量,改完整体写回——照常编译运行。
+    @Test
     fun nestedElementUpdateViaWholeWriteBack() = this run """
         struct S {
             v: i32,
@@ -92,9 +106,9 @@ class UnimplementedTest : LumosTest() {
         }
     """ expect "2\n"
 
-    @Test
     // 边界只拦"下标之下还有下标":下标在最外层(x[i] = e)、字段链在下标之上
     // (b.xs[0] = e)、struct 字段链(o.inner.n = e)照常。
+    @Test
     fun outermostIndexAndFieldChainWritesStillWork() = this run """
         struct Box {
             xs: [i32],

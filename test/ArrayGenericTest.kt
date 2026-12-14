@@ -175,8 +175,8 @@ class ArrayGenericTest : LumosTest() {
         """ expect "21\n125\n"
     }
 
-    @Test
     // 无期望时 array(n) 默认 [i32]:既有代码(sieve 等)不受影响。
+    @Test
     fun i32ArrayRemainsDefaultWithoutExpectation() = this run """
     act main -> i32 {
         var a = array(3)

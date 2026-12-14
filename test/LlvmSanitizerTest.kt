@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Tag
  *
  * 缺少 opt/clang/gcc 或 gcc ASan 运行时则跳过，避免把可选工具链缺失当成代码失败。
  */
-@Tag("heavy") // 重型:默认 test 排除,由 heavyTest 目标执行
+@Tag("heavy")
 class LlvmSanitizerTest {
     private fun runs(src: String, expected: String) {
         assertEquals(expected, runUnderAsan(src))

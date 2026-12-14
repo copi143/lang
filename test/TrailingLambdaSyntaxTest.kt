@@ -17,8 +17,8 @@ class TrailingLambdaSyntaxTest : LumosTest() {
         fun k1(f: fun() -> i32) -> i32 { return f() }
     """.trimIndent()
 
-    @Test
     // 结合优先级:先与前面的名字/调用结合成调用,再参与二元运算。
+    @Test
     fun lambdaBindsTighterThanBinaryOperators() = this run """
         fun k1(f: fun() -> i32) -> i32 { return f() }
         act main -> i32 {
@@ -31,8 +31,8 @@ class TrailingLambdaSyntaxTest : LumosTest() {
         }
     """ expect "14\n20\n7\n6\n11\n"
 
-    @Test
     // 二元链在文法里压平、由构建器按优先级表左折叠:各层的结合次序与写阶梯时一致。
+    @Test
     fun binaryPrecedenceIsPreserved() = this run """
         act main -> i32 {
             print(1 + 2 * 3)
@@ -52,8 +52,8 @@ class TrailingLambdaSyntaxTest : LumosTest() {
         }
     """ expect "7\n2\n4\n4\n2\n2\n1\n1\n1\n1\n1\n1\n4\n"
 
-    @Test
     // 可跟在任意后缀运算符之后:函数名、调用实参表、下标、成员访问;可带标签前缀。
+    @Test
     fun lambdaMayFollowAnyPostfixOperator() = this run """
         fun k1(f: fun() -> i32) -> i32 { return f() }
         struct Box { f: fun(fun() -> i32) -> i32 }
@@ -69,8 +69,8 @@ class TrailingLambdaSyntaxTest : LumosTest() {
         }
     """ expect "1\n2\n3\n4\n5\n"
 
-    @Test
     // 参数表的布局:`*` 是 `{` 之后第一个有效记号,其间的换行与参数表内的换行都随意。
+    @Test
     fun paramListLayoutIsFree() = this run """
         $each
         fun apply2(f: fun(i32, i32) -> i32) -> i32 { return f(1, 2) }
@@ -93,8 +93,8 @@ class TrailingLambdaSyntaxTest : LumosTest() {
         }
     """ expect "1\n2\n3\n4\n3\n"
 
-    @Test
     // lambda 进头部要加括号(括号里是自由表达式):`if (f { … }) > 0 { … }`。
+    @Test
     fun parenthesizedLambdaInHeadExpression() = this run """
         $each
         act main -> i32 {
@@ -104,8 +104,8 @@ class TrailingLambdaSyntaxTest : LumosTest() {
         }
     """ expect "100\n"
 
-    @Test
     // 不加括号:头部的花括号绑定到控制结构,`k1` 自己是头部的表达式(函数值不是条件)。
+    @Test
     fun unparenthesizedLambdaInHeadExpressionIsRejected() {
         val d = this run """
             $each
@@ -117,8 +117,8 @@ class TrailingLambdaSyntaxTest : LumosTest() {
         assertEquals(Category.Type, d.category)
     }
 
-    @Test
     // 块位(控制结构的块、函数体)不接受带参写法——带参 lambda 只跟在后缀运算符之后。
+    @Test
     fun paramLambdaInBlockPositionIsRejected() {
         for (src in listOf(
             "act main -> i32 {\n    if true { *x: i32 -> x }\n    return 0\n}",
@@ -129,9 +129,9 @@ class TrailingLambdaSyntaxTest : LumosTest() {
         }
     }
 
-    @Test
     // 带参必须写 `*`(不写的话 `{ x` 既是参数表的开头又是语句的开头):报点落在箭头/
     // 类型冒号上。
+    @Test
     fun paramListRequiresStar() {
         val d = this run """
             $each
@@ -154,9 +154,9 @@ class TrailingLambdaSyntaxTest : LumosTest() {
         assertEquals(5, typed.span.line, typed.message)
     }
 
-    @Test
     // cast 结果、字面量、括号后面跟 lambda:语法放行(后缀运算符,合成零参调用),由类型
     // 检查拒绝。
+    @Test
     fun lambdaAfterCastOrLiteralIsRejectedByTypeCheck() {
         for (callee in listOf("id(1) as i32", "1")) {
             val d = this run """
@@ -170,8 +170,8 @@ class TrailingLambdaSyntaxTest : LumosTest() {
         }
     }
 
-    @Test
     // 参数表是严格列表:至少一个参数,无尾逗号,之后必须有 `->`。
+    @Test
     fun paramListIsAStrictList() {
         for (lambda in listOf("{ * -> 1 }", "{ *x: i32 }", "{ *x: i32, -> x }")) {
             val r: Result = this run """

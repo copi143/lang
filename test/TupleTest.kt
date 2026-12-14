@@ -31,8 +31,8 @@ class TupleTest : LumosTest() {
     }
     """ expect "3\n2\n3\n11\n1\n0\n"
 
-    @Test
     // 逐元素 + 广播(对称)+ 一元负 + 移位(复合)+ 浮点 + 函数结果提升。
+    @Test
     fun elementWiseLiftingAndBroadcast() = this run """
     fun pair() -> (i32, i32) = (3, 4)
     act main() -> i32 {
@@ -142,8 +142,8 @@ class TupleTest : LumosTest() {
         this run "act main() -> i32 {\n    val (a, b, c) = (1, 2)\n    return 0\n}" compile "元组解构的位数(3)与元组元数(2)不一致"
     }
 
-    @Test
     // 元组模式:字面量+绑定混合/双字面量/嵌套/嵌套+守卫。
+    @Test
     fun matchTuplePatterns() = this run """
     fun divmod(a: i32, b: i32) -> (i32, i32) = (a / b, a % b)
     act main() -> i32 {
@@ -247,8 +247,8 @@ class TupleTest : LumosTest() {
     @Test
     fun defDomainNamedUnsupported() = this run "def f() -> (i32, i32) = (1, 2)\nval K = f()\nact main() -> i32 { return 0 }" compile "def 求值暂不支持"
 
-    @Test
     // (T) ≡ T:一元元组不存在,括号即分组。
+    @Test
     fun parenTypeCollapsesToInner() = this run """
     fun id2(a: (i32), b: ((i32))) -> (i32) = a + b
     act main() -> i32 {
@@ -259,8 +259,8 @@ class TupleTest : LumosTest() {
     }
     """ expect "3\n5\n"
 
-    @Test
     // 匿名元组可用 v$i 点号访问(无需词法改动;从 v1 起编号)。
+    @Test
     fun anonTupleVFieldAccess() = this run """
     act main() -> i32 {
         val t = (10, 20)
@@ -272,8 +272,8 @@ class TupleTest : LumosTest() {
     }
     """ expect "1020\n10004\n"
 
-    @Test
     // 命名元组构造与点号访问。
+    @Test
     fun namedTupleFieldAccess() = this run """
     act main() -> i32 {
         val p = (x: 10, y: 20)
@@ -285,8 +285,8 @@ class TupleTest : LumosTest() {
     }
     """ expect "1020\n10002\n"
 
-    @Test
     // 命名元组顺序无关:(x:i32, y:i32) 与 (y:i32, x:i32) 同一类型,直接兼容。
+    @Test
     fun namedTupleOrderIndependent() = this run """
     fun takeXY(p: (x: i32, y: i32)) -> i32 = p.x + p.y
     fun takeYX(p: (y: i32, x: i32)) -> i32 = p.x + p.y
@@ -302,8 +302,8 @@ class TupleTest : LumosTest() {
     }
     """ expect "3\n7\n3\n"
 
-    @Test
     // 命名元组解构(位置解构,与匿名元组一致)。
+    @Test
     fun namedTupleDestructure() = this run """
     act main() -> i32 {
         val (a, b) = (x: 10, y: 20)
@@ -314,17 +314,17 @@ class TupleTest : LumosTest() {
     }
     """ expect "1020\n3040\n"
 
-    @Test
     // 混合写法(部分匿名部分命名)被拒绝。
+    @Test
     fun mixedTupleRejected() {
         this run "act main() -> i32 {\n    val t = (i32, x: i32)\n    return 0\n}" compile "不能混合匿名与命名字段"
         this run "act main() -> i32 {\n    val t = (x: i32, i32)\n    return 0\n}" compile "不能混合匿名与命名字段"
     }
 
-    @Test
     // 元组字面量的零大小元素:与元组类型位同一判据点名。此前字面量路径漏拦——
     // ()(unit)、fail(⊥)与全分支跳转的 if/match(VoidNever)作元素一路带到
     // CoreToLow 的布局计算,才以"非标量字段"内部错误现形。
+    @Test
     fun tupleLiteralRejectsZeroSizedElements() {
         this compile """
         act main() -> i32 {

@@ -35,10 +35,10 @@ class VariantPayloadTest : LumosTest() {
     }
     """ expect "0\n1\n"
 
-    @Test
     // 回归:struct/variant 与内建形态共享 type_id 数字空间，用户第 4 个
     // 声明(含注入的 CastErr/ParseErr)恰为 5;按 type_id 判定槽基址会
     // 把掩码当槽位写掉(泄漏/克隆漏 retain/深比较错)。
+    @Test
     fun mixedVariantAtCollidingTypeIdStaysConsistent() = this run """
     variant A {a}
     struct B2 {x: i32}
@@ -117,8 +117,8 @@ class VariantPayloadTest : LumosTest() {
     }
     """ expect "6\n"
 
-    @Test
     // >64 位载荷与其它数值宽度平等(MIXED 多单元槽):构造后 match 取回真值。
+    @Test
     fun wideBitsPayloadRoundTrips() = this run """
     variant V {
         huge(i128),

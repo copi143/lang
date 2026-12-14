@@ -22,8 +22,8 @@ class BindTest : LumosTest() {
         assertEquals("10\n10\n", out)
     }
 
-    @Test
     // 复合赋值全家:算术/位/移位 + 盒与数组的深层目标。
+    @Test
     fun compoundAssignmentFamily() = this run """
     act main() -> i32 {
         var n = 10
@@ -75,9 +75,9 @@ class BindTest : LumosTest() {
         this run "act main -> i32 { var a = 1; var b = 2; (a, b) +/* comment */= 1; return 0 }" compile "复合赋值运算符与 = 必须紧邻"
     }
 
-    @Test
     // 不逃逸 mut:fun 内创建的局部盒可读/写/复合赋值(写入对外不可见,纯度保持);
     // 盒值经返回携带——不能逃逸的类型拦截见 TypeMismatch 的 local 点名。
+    @Test
     fun localMutBoxInFun() = this run """
     fun counter() -> i32 {
         val n = mut(1)

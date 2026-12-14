@@ -265,7 +265,7 @@ class SlotResolve(private val program: CoreProgram) {
     }
     private fun dumpBlock(b: CoreBlock): String =
         b.stmts.joinToString("\n") { stmt ->
-            val self = stmt::class.simpleName + " " + when (stmt) {
+            val self = "${stmt::class.simpleName} ${when (stmt) {
                 is CoreBindStmt -> "bind ${stmt.name} = ${stmt.value::class.simpleName}"
                 is CoreAssignStmt -> "assign"
                 is CoreExitStmt -> "exit value=${stmt.value?.let { it::class.simpleName }}"
@@ -274,7 +274,7 @@ class SlotResolve(private val program: CoreProgram) {
                 is CoreScopeStmt -> "scope"
                 is CoreExprStmt -> "expr ${stmt.expr::class.simpleName}"
                 else -> stmt::class.simpleName ?: "?"
-            }
+            }}"
             val inner = when (stmt) {
                 is CoreBindStmt -> dumpExpr(stmt.value)
                 is CoreExitStmt -> stmt.value?.let { dumpExpr(it) } ?: ""
@@ -282,7 +282,7 @@ class SlotResolve(private val program: CoreProgram) {
                 is CoreScopeStmt -> dumpBlock(stmt.block)
                 else -> ""
             }
-            "  $self" + if (inner.isNotEmpty()) "\n" + inner.prependIndent("    ") else ""
+            "  $self${if (inner.isNotEmpty()) "\n${inner.prependIndent("    ")}" else ""}"
         }
 
     private fun dumpExpr(e: CoreExpr): String = when (e) {

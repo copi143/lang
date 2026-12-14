@@ -11,8 +11,8 @@ import kotlin.test.Test
  */
 class BoundsCheckTest : LumosTest() {
 
-    @Test
     // 基线:合法变量下标的读/写/for-in 不受新检查影响。
+    @Test
     fun objArrayVariableIndexWorks() = this run """
     act main() -> i32 {
         var xs: [string] = array(3)
@@ -65,8 +65,8 @@ class BoundsCheckTest : LumosTest() {
     }
     """ trap "index out of bounds"
 
-    @Test
     // 盒内对象数组的元素写穿:n[][i],盒是身份,越界同样 trap。
+    @Test
     fun mutBoxObjArrayWriteOutOfBoundsTraps() = this runProc """
     act main() -> i32 {
         val n = mut(#["a", "b"])
@@ -76,8 +76,8 @@ class BoundsCheckTest : LumosTest() {
     }
     """ trap "index out of bounds"
 
-    @Test
     // 盒内对象数组的元素读穿:越界同样 trap。
+    @Test
     fun mutBoxObjArrayReadOutOfBoundsTraps() = this runProc """
     act main() -> i32 {
         val n = mut(#["a", "b"])
@@ -87,8 +87,8 @@ class BoundsCheckTest : LumosTest() {
     }
     """ trap "index out of bounds"
 
-    @Test
     // 嵌套对象数组:外层是 [T] 且元素仍是对象数组,两层下标都受检。
+    @Test
     fun nestedObjArrayOutOfBoundsTraps() = this runProc """
     act main() -> i32 {
         val n = #[#[1, 2], #[3, 4]]
@@ -99,8 +99,8 @@ class BoundsCheckTest : LumosTest() {
     }
     """ trap "index out of bounds"
 
-    @Test
     // 标量数组的既有检查不回归(对照组)。
+    @Test
     fun scalarArrayStillChecked() = this runProc """
     act main() -> i32 {
         var xs: [i32] = array(2)
@@ -110,8 +110,8 @@ class BoundsCheckTest : LumosTest() {
     }
     """ trap "index out of bounds"
 
-    @Test
     // P1:定长数组界内常量下标的检查消除后行为不变(读/写/for-in 全走过消除路径)。
+    @Test
     fun fixedArrayConstIndexStillWorks() = this runProc """
     act main() -> i32 {
         var a: [i32, 3] = #[1, 2, 3]
@@ -128,8 +128,8 @@ class BoundsCheckTest : LumosTest() {
     }
     """ expect "3\n6\ncd\n"
 
-    @Test
     // P1:界外常量下标不打标,运行期 trap 语义不变。
+    @Test
     fun fixedArrayConstIndexOutOfBoundsStillTraps() = this runProc """
     act main() -> i32 {
         var a: [i32, 3] = #[1, 2, 3]
@@ -138,8 +138,8 @@ class BoundsCheckTest : LumosTest() {
     }
     """ trap "index out of bounds"
 
-    @Test
     // P1:for-in 遍历对象数组走消除路径(rt_slot_obj),行为不变。
+    @Test
     fun forInOverObjArrayStillWorks() = this run """
     act main() -> i32 {
         var t = ""
@@ -151,8 +151,8 @@ class BoundsCheckTest : LumosTest() {
     }
     """ expect "abc\n"
 
-    @Test
     // P2:手写 while i < len(xs) 与 for i in 0..len(xs) 的归纳证明,行为不变。
+    @Test
     fun inductionLoopsStillWork() = this run """
     act main() -> i32 {
         val xs = #[10, 20, 30, 40]
@@ -180,8 +180,8 @@ class BoundsCheckTest : LumosTest() {
     }
     """ expect "100\n100\n6\n"
 
-    @Test
     // P2:归纳循环内写路径(COW)行为不变。
+    @Test
     fun inductionWriteStillWorks() = this run """
     act main() -> i32 {
         var xs = #[0, 0, 0]
@@ -195,8 +195,8 @@ class BoundsCheckTest : LumosTest() {
     }
     """ expect "6\n"
 
-    @Test
     // P2:归纳证明不影响越界语义——循环外越界访问仍 trap。
+    @Test
     fun outOfBoundsAfterInductionStillTraps() = this runProc """
     act main() -> i32 {
         val xs = #[1, 2, 3]

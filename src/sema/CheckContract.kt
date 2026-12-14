@@ -203,8 +203,7 @@ private fun Check.defaultLineIdentity(
         1 -> candidates.single()
         else -> {
             reject(
-                "契约 $rawCname 内 $funName 有 ${candidates.size} 个身份,默认行要写能唯一确定的铸造根" +
-                        "(${candidates.mintedPaths().joinToString(" / ")})",
+                "契约 $rawCname 内 $funName 有 ${candidates.size} 个身份,默认行要写能唯一确定的铸造根(${candidates.mintedPaths().joinToString(" / ")})",
             )
             return null
         }
@@ -273,8 +272,7 @@ private fun Check.registerImplInFileContext(decl: FunDecl, program: Program, raw
         diagnostics.error(
             Category.Name, decl.span,
             if (candidates.isEmpty()) "契约 $rawCname 的集合里没有函数 $fname"
-            else "契约 $rawCname 的需求集内 $fname 有 ${candidates.size} 个身份" +
-                "(${candidates.joinToString(", ")}),实现请写铸造根的路径(${candidates.mintedPaths().joinToString(" / ")})",
+            else "契约 $rawCname 的需求集内 $fname 有 ${candidates.size} 个身份(${candidates.joinToString(", ")}),实现请写铸造根的路径(${candidates.mintedPaths().joinToString(" / ")})",
         )
         // 体照常检查:按表面名注册为普通函数(无调用点会引用它)。
         functions[decl.name] = FunSymbol(
@@ -312,12 +310,7 @@ private fun Check.registerImplInFileContext(decl: FunDecl, program: Program, raw
     if (params != expectParams || ret != expectRet) {
         diagnostics.error(
             Category.Type, decl.span,
-            "实现签名与契约声明不一致:期望 (${expectParams.joinToString(", ") { TypeDisplay.type(it) }}) -> " +
-                    "${TypeDisplay.type(expectRet)},实际(${params.joinToString(", ") { TypeDisplay.type(it) }}) -> ${
-                        TypeDisplay.type(
-                            ret
-                        )
-                    }",
+            "实现签名与契约声明不一致:期望 (${expectParams.joinToString(", ") { TypeDisplay.type(it) }}) -> ${TypeDisplay.type(expectRet)},实际(${params.joinToString(", ") { TypeDisplay.type(it) }}) -> ${TypeDisplay.type(ret)}",
         )
     }
     val byType = impls.getOrPut(identity) { mutableMapOf() }
@@ -365,7 +358,7 @@ internal fun substSelf(t: SemaType, owner: SemaType): SemaType = when {
  * 身份的铸造路径限定式(`铸造根.函数`):消歧时要写的名字;同名多身份的根各不相同。
  */
 private fun Collection<ContractIdentity>.mintedPaths(): List<String> =
-    map { it.path.joinToString(".") + "." + it.funName }.distinct()
+    map { "${it.path.joinToString(".")}.${it.funName}" }.distinct()
 
 /**
  * 身份的 Self 定位:第一个 Self 参数位;无 Self 参数 = 构造形态(-1,归属在返回位)。
@@ -378,7 +371,7 @@ internal fun ContractIdentity.selfParamIndex(): Int = params.indexOfFirst { it =
  * 以同一条规则推导,调用点重写用的就是它。
  */
 internal fun implMangledName(surface: String, recvTy: SemaType): String =
-    surface + "$" + TypeDisplay.type(recvTy).replace(Regex("[^A-Za-z0-9_]"), "_")
+    "${surface}$${TypeDisplay.type(recvTy).replace(Regex("[^A-Za-z0-9_]"), "_")}"
 
 /**
  * 符号化身份分派(泛型体内的能力调用):T 是类型参数,实现未知——按身份签名
@@ -406,14 +399,14 @@ internal fun Check.symbolicDispatchCall(
     val autoFailGated = immediateUseGate(expr, ret is SemaType.Or, ret as? SemaType.Or, allowImmediate, expr.span)
     val symFieldSpan = (unwrapGroup(expr.callee) as? FieldExpr)?.fieldSpan
     expr.callee = NameExpr(
-        identity.path.joinToString(".") + "." + identity.funName,
+        "${identity.path.joinToString(".")}.${identity.funName}",
         symFieldSpan ?: expr.callee.span,
     ).also { c ->
         // 悬停/跳转:合成"签名符号"(declSpan 指向契约声明里的签名行)。
         val mintDecl = contracts[identity.path.firstOrNull()]
         val sigSpan = mintDecl?.sigs?.firstOrNull { it.name == identity.funName }?.span
         c.symbol = FunSymbol(
-            identity.path.joinToString(".") + "." + identity.funName,
+            "${identity.path.joinToString(".")}.${identity.funName}",
             SemaType.Fun(expectParams, ret, Color.Fun),
             Color.Fun,
         ).also {
@@ -448,8 +441,7 @@ internal fun Check.qualifiedContractCall(
     if (identity == null) {
         diagnostics.error(
             Category.Name, expr.span,
-            "契约 ${cdecl.name} 的需求集内 $fname 有 ${identities.size} 个身份" +
-                "(${identities.joinToString(", ")}),限定式请写铸造根(${identities.mintedPaths().joinToString(" / ")})",
+            "契约 ${cdecl.name} 的需求集内 $fname 有 ${identities.size} 个身份(${identities.joinToString(", ")}),限定式请写铸造根(${identities.mintedPaths().joinToString(" / ")})",
         )
         expr.args.forEach { expr(it) }
         return SemaType.Error

@@ -457,12 +457,12 @@ class LowCheck(private val module: LowModule) {
             is LowReturn -> {
                 t.value?.let { escape(it) }
                 if (s.produced.isNotEmpty()) {
-                    blame("退出点仍有未释放的引用：" + s.produced.sorted().joinToString(", ") { "%$it" })
+                    blame("退出点仍有未释放的引用：${s.produced.sorted().joinToString(", ") { "%$it" }}")
                 }
             }
 
             is LowUnreachable -> if (s.produced.isNotEmpty()) {
-                blame("终止点仍有未释放的引用：" + s.produced.sorted().joinToString(", ") { "%$it" })
+                blame("终止点仍有未释放的引用：${s.produced.sorted().joinToString(", ") { "%$it" }}")
             }
 
             is LowBr -> t.args.forEach { escape(it) }

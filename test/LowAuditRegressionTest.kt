@@ -44,7 +44,7 @@ class LowAuditRegressionTest {
     fun ownedReceiverAndNestedCalls() {
         // #1 borrowReceiver 先释放后读取：move 接收者 rc==1 时读取已释放内存。
         println(
-            "A1: " + tryLow(
+            "A1: ${tryLow(
                 """
             fun mk() -> [i32] { return array(2) }
             act main -> i32 {
@@ -54,11 +54,11 @@ class LowAuditRegressionTest {
             }
             """.trimIndent(),
                 "a1",
-            )
+            )}"
         )
         // #2 pendingReleases 嵌套调用：外层登记的实参被内层调用提前释放。
         println(
-            "A2: " + tryLow(
+            "A2: ${tryLow(
                 """
             fun inner(n: i32) -> i32 { return n }
             fun f(a: string, b: i32) -> i32 { return len(a) + b }
@@ -68,11 +68,11 @@ class LowAuditRegressionTest {
             }
             """.trimIndent(),
                 "a2",
-            )
+            )}"
         )
         // #3 UFCS 对 move 的 inout 接收者：槽被清空后传地址。
         println(
-            "A3: " + tryLow(
+            "A3: ${tryLow(
                 """
             struct Box { n: [i32],
                 len: i32 }
@@ -88,11 +88,11 @@ class LowAuditRegressionTest {
             }
             """.trimIndent(),
                 "a3",
-            )
+            )}"
         )
         // #4 Result 作实参：owned 聚合值被 rt_release。
         println(
-            "A4: " + tryLow(
+            "A4: ${tryLow(
                 """
             fun g() -> i32 or i32 { return 5 }
             fun f(r: Result[i32, i32]) -> i32 { return r or -1 }
@@ -102,7 +102,7 @@ class LowAuditRegressionTest {
             }
             """.trimIndent(),
                 "a4",
-            )
+            )}"
         )
     }
 }

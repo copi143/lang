@@ -29,8 +29,8 @@ class FunBodyExitTest : LumosTest() {
         }
     }
 
-    @Test
     // 尾表达式不当返回值:单条出口覆盖点名(纯叶子未使用点名被抑制)。
+    @Test
     fun tailExprNotReturnValue() {
         val diags = diagnosticsOf("""
             fun f() -> i32 { 42 }
@@ -41,8 +41,8 @@ class FunBodyExitTest : LumosTest() {
         assertEquals(Category.Type, diags[0].category)
     }
 
-    @Test
     // 缺 return(尾语句是绑定):出口覆盖点名。
+    @Test
     fun missingReturnRejected() {
         val diags = diagnosticsOf("""
             act f() -> i32 { val x = 1 }
@@ -51,8 +51,8 @@ class FunBodyExitTest : LumosTest() {
         assertTrue(diags.any { it.message.contains("显式 return") }, diags.toString())
     }
 
-    @Test
     // while true 落尾:循环不构成出口兜底(与后端能力对齐,此前是 CoreToLow 崩溃)。
+    @Test
     fun whileTrueEndRejected() {
         val diags = diagnosticsOf("""
             fun f() -> i32 { while true { return 1 } }
@@ -61,8 +61,8 @@ class FunBodyExitTest : LumosTest() {
         assertTrue(diags.any { it.message.contains("显式 return") }, diags.toString())
     }
 
-    @Test
     // 缺 else 的 if 不构成出口兜底。
+    @Test
     fun ifWithoutElseEndRejected() {
         val diags = diagnosticsOf("""
             fun f(b: bool) -> i32 { if b { return 1 } }
@@ -71,8 +71,8 @@ class FunBodyExitTest : LumosTest() {
         assertTrue(diags.any { it.message.contains("显式 return") }, diags.toString())
     }
 
-    @Test
     // Unit 函数体尾表达式:按普通语句,纯叶子报未使用值(堵伪整数泄漏)。
+    @Test
     fun unitFunTailLiteralUnused() {
         val diags = diagnosticsOf("act main { 42 }")
         assertEquals(1, diags.size, diags.toString())
@@ -80,8 +80,8 @@ class FunBodyExitTest : LumosTest() {
         assertEquals(Category.Effect, diags[0].category)
     }
 
-    @Test
     // 语句位裸字面量(非尾部)同样点名——泄漏通道与位置无关。
+    @Test
     fun midBodyLiteralUnused() {
         val diags = diagnosticsOf("""
             act main { 42
@@ -90,8 +90,8 @@ class FunBodyExitTest : LumosTest() {
         assertTrue(diags.any { it.message.contains("表达式结果未被使用") }, diags.toString())
     }
 
-    @Test
     // 函数体尾的效果检查不丢:调用未使用照常点名(出口覆盖是另一条)。
+    @Test
     fun tailCallUnusedStillReported() {
         val diags = diagnosticsOf("""
             fun bar() -> i32 { return 1 }
@@ -101,8 +101,8 @@ class FunBodyExitTest : LumosTest() {
         assertTrue(diags.any { it.message.contains("显式 return") }, diags.toString())
     }
 
-    @Test
     // 双臂 if 发散:合法,不受影响。
+    @Test
     fun ifBothArmsReturnAccepted() = this run """
         fun f(b: bool) -> i32 {
             if b { return 1 } else { return 2 }
@@ -114,8 +114,8 @@ class FunBodyExitTest : LumosTest() {
         }
     """ expect "1\n2\n"
 
-    @Test
     // 回归守卫:别处的尾表达式照常是块的值(lambda/if 表达式/run 值化)。
+    @Test
     fun tailExprElsewhereIsValue() = this run """
         fun apply(f: fun() -> i32) -> i32 { return f() }
         act main -> i32 {
@@ -135,9 +135,9 @@ class FunBodyExitTest : LumosTest() {
     // (blockAlwaysExits)不认 match——全臂 return 的合法函数被"末尾需要
     // 显式 return"误拒,此前更是 Desugar"跳转表达式出现在表达式位"崩溃。
 
-    @Test
     // 全臂发散的 match 落函数尾:合法。末臂必中(通配/绑定名),或 scrutinee
     // 是 bool/Result(覆盖检查已保证穷尽)——控制流落不到 match 之后。
+    @Test
     fun matchAllArmsExitAccepted() = this run """
         variant E {bad}
         fun byInt(x: i32) -> i32 {
@@ -177,8 +177,8 @@ class FunBodyExitTest : LumosTest() {
         }
     """ expect "10\n20\n30\n1\n2\n12\n-1\n-5\n"
 
-    @Test
     // 落空的 match 不构成出口兜底:末臂带守卫,或无必中的末臂。
+    @Test
     fun matchMayFallThroughEndRejected() {
         val guarded = diagnosticsOf("""
             fun f(x: i32) -> i32 {
@@ -204,8 +204,8 @@ class FunBodyExitTest : LumosTest() {
         assertTrue(noCatchAll.any { it.message.contains("显式 return") }, noCatchAll.toString())
     }
 
-    @Test
     // 守卫臂在前:模式未中与守卫失败两条路径都续试到必中末臂——整体发散。
+    @Test
     fun matchGuardedArmBeforeClosingArm() = this run """
         fun f(x: i32) -> i32 {
             match x {
@@ -222,8 +222,8 @@ class FunBodyExitTest : LumosTest() {
         }
     """ expect "1\n2\n3\n"
 
-    @Test
     // 混合臂:跳转臂(never 类)不参与统一,match 的类型取其余臂(⊥ ∪ T = T)。
+    @Test
     fun matchJumpArmUnifiesWithValueArms() = this run """
         fun direct(x: i32) -> i32 {
             val y = match x {
@@ -275,8 +275,8 @@ class FunBodyExitTest : LumosTest() {
         }
     """ expect "1\n0\n1\n0\n1\n5\n1\n2\n-1\n5\n"
 
-    @Test
     // 循环跳转臂:break/continue 臂同样是发散臂,退出的是循环而不是函数。
+    @Test
     fun matchBreakContinueArms() = this run """
         fun sumUntilZero(xs: [i32]) -> i32 {
             var s = 0
@@ -305,8 +305,8 @@ class FunBodyExitTest : LumosTest() {
         }
     """ expect "3\n6\n"
 
-    @Test
     // lambda 尾:全臂 leave 的 match 是发散出口,不进返回类型合并。
+    @Test
     fun matchAllArmsLeaveInLambdaTail() = this run """
         act main -> i32 {
             val f = lambda { *x: i32 -> match x {
@@ -319,9 +319,9 @@ class FunBodyExitTest : LumosTest() {
         }
     """ expect "7\n8\n"
 
-    @Test
     // 全分支跳转的复合表达式(if/match,类型 VoidNever)被当值使用:位置不可达,
     // 与 ⊥ 同例吸收——此前 VoidNever 到达下降层即内部错误(lowTypeOf 断言)。
+    @Test
     fun divergingCompositeAsValueIsAbsorbed() = this run """
         fun byIf(b: bool) -> i32 {
             val y = if b { return 1 } else { return 2 }

@@ -12,8 +12,8 @@ import kotlin.test.assertEquals
  * 括号/实参表等嵌套语境(同一 freeExpr)恢复尾随 lambda("lambda 条件需加括号")。
  */
 class LambdaNoArrowTest : LumosTest() {
-    @Test
     // 空参无箭头尾随 lambda:体即值,经调用尾部通道。
+    @Test
     fun emptyParamNoArrow() = this run """
         fun apply(f: fun() -> i32) -> i32 { return f() }
         act main -> i32 {
@@ -23,8 +23,8 @@ class LambdaNoArrowTest : LumosTest() {
         }
     """ expect "42\n"
 
-    @Test
     // it 隐式参数无箭头:经 lambda 内建通道(值位),期望函数类型推导。
+    @Test
     fun implicitItNoArrow() = this run """
         fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
         act main -> i32 {
@@ -34,8 +34,8 @@ class LambdaNoArrowTest : LumosTest() {
         }
     """ expect "10\n"
 
-    @Test
     // `{ -> }` ≡ `{ }` 等价:带箭头空参与无箭头同语义。
+    @Test
     fun arrowEmptyEquivalent() = this run """
         fun apply(f: fun() -> i32) -> i32 { return f() }
         act main -> i32 {
@@ -47,8 +47,8 @@ class LambdaNoArrowTest : LumosTest() {
         }
     """ expect "1\n2\n"
 
-    @Test
     // 头部消解:if/while/for/match 头部的花括号绑定到控制结构(默认解读正确)。
+    @Test
     fun headBraceBindsToControl() = this run """
         act main -> i32 {
             val a = true
@@ -66,8 +66,8 @@ class LambdaNoArrowTest : LumosTest() {
         }
     """ expect "1\n3\n0\n1\n10\n"
 
-    @Test
     // 括号恢复(freeExpr):lambda 进头部需加括号("lambda 条件需加括号"的声明式实现)。
+    @Test
     fun parenRestoresLambda() = this run """
         fun f(cb: fun() -> i32) -> bool { return cb() > 0 }
         act main -> i32 {
@@ -77,8 +77,8 @@ class LambdaNoArrowTest : LumosTest() {
         }
     """ expect "1\n"
 
-    @Test
     // 实参表恢复(freeExpr):argList 内尾随 lambda 在头部语境照常。
+    @Test
     fun argListRestoresLambda() = this run """
         fun f(cb: fun() -> i32) -> bool { return cb() > 0 }
         fun g(x: bool) -> bool { return x }
@@ -88,8 +88,8 @@ class LambdaNoArrowTest : LumosTest() {
         }
     """ expect "1\n"
 
-    @Test
     // run 通道兑现搁置条款:run { ... } 无箭头立即可用(处理器本就要求无参数)。
+    @Test
     fun runNoArrow() = this run """
         act main -> i32 {
             run { print(1) }
@@ -99,8 +99,8 @@ class LambdaNoArrowTest : LumosTest() {
         }
     """ expect "1\n5\n"
 
-    @Test
     // 参数哨兵:无箭头带参数被拒绝(-> 分隔参数与体):报在参数冒号处。
+    @Test
     fun paramWithoutArrowRejected() {
         val d = this run "fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }\nact main -> i32 { val r = apply({ x: i32 }, 5); return 0 }" compileDiagnostic "mismatched input ':'"
         assertEquals(Category.Syntax, d.category)

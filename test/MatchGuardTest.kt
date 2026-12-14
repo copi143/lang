@@ -30,8 +30,8 @@ class MatchGuardTest : LumosTest() {
     }
     """ expect "0\n1\n2\n3\n"
 
-    @Test
     // 守卫失败且模式命中:续试余下臂。
+    @Test
     fun guardFallsToWildcard() = this run """
     act main() -> i32 {
         val n = 5
@@ -60,8 +60,8 @@ class MatchGuardTest : LumosTest() {
     }
     """ expect "20\n"
 
-    @Test
     // 带守卫的兜底臂不构成覆盖:bool match 仍要求无守卫的 true/false 或 _。
+    @Test
     fun guardedCatchAllDoesNotSatisfyExhaustiveness() = this run """
     act main() -> i32 {
         val b = true
@@ -125,8 +125,8 @@ class MatchGuardTest : LumosTest() {
     }
     """ expect "400\n1\n10\n"
 
-    @Test
     // 身份 struct 的模式按当前内容判(共享对象演化后重判)。
+    @Test
     fun identityStructPatternMatchesCurrentState() = this run """
     identity struct Cell { v: i32,
     }
@@ -173,10 +173,10 @@ class MatchGuardTest : LumosTest() {
         """ compile "不是已知 struct"
     }
 
-    @Test
     // 守卫里的值位 if / match / run:守卫在臂内惰性求值(模式绑定之后),改写产生的
     // 前导语句不能外提到 match 之前——包回守卫本身。此前改写基类不触守卫,LowerIf
     // 漏降,其后形态里仍带 CoreIfExpr,验证器即拒。
+    @Test
     fun controlFlowExpressionsInMatchGuards() {
         val r = this run """
             act main -> i32 {
@@ -210,9 +210,9 @@ class MatchGuardTest : LumosTest() {
         assertEquals("2\n2\n2\n", r.output, r.msg)
     }
 
-    @Test
     // 守卫臂"尾部双份"里嵌在臂内的那一份是结构拷贝:lambda 帧重编号,拷贝里的
     // leave 目标随映射改指(此前是 core-unique-lambda-frame"lambda 的帧 id 重复")。
+    @Test
     fun lambdaInArmAfterGuardedArm() = this run """
     fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
     act main -> i32 {

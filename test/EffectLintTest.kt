@@ -86,8 +86,8 @@ class EffectLintTest {
         assertTrue(ds.none { it.message.contains("短路跳过") }, ds.joinToString("\n") { it.toString() })
     }
 
-    @Test
     // 嵌套 &&:内层门已点名的效果不再触发外层门(每效果至多诊断一次)。
+    @Test
     fun nestedShortCircuitReportsOnce() {
         val ds = diagnosticsOf(
             """
@@ -120,8 +120,8 @@ class EffectLintTest {
         assertTrue(ds.none { it.category == Category.Effect }, ds.joinToString("\n") { it.toString() })
     }
 
-    @Test
     // fun 语境:act 效果已被"fun 不能调用 act"硬错覆盖,短路门不重复点名。
+    @Test
     fun funContextNoDuplicateGate() {
         val ds = diagnosticsOf(
             """
@@ -165,8 +165,8 @@ class EffectLintTest {
         assertTrue(ds.none { it.message.contains("建议一行一个") })
     }
 
-    @Test
     // 每行至多一条:四效果链只点名一次(行级去重)。
+    @Test
     fun siblingDedupPerLine() {
         val ds = diagnosticsOf(
             """
@@ -184,8 +184,8 @@ class EffectLintTest {
         assertEquals(1, ds.count { it.message.contains("建议一行一个") }, ds.joinToString("\n") { it.toString() })
     }
 
-    @Test
     // 调用实参并列:两个副作用实参 → 兄弟效果警告。
+    @Test
     fun siblingCallArgs() {
         val ds = diagnosticsOf(
             """
@@ -286,8 +286,8 @@ class EffectLintTest {
         assertEquals(null, LintSettings().with("unknown-rule", LintLevel.Error))
     }
 
-    @Test
     // 编号注册表:严重度中性的 大类助记-序号 形态;诊断透传编号。
+    @Test
     fun diagCodes() {
         assertEquals("EFF-001", Diag.ShortCircuitEffect.code)
         assertEquals("EFF-002", Diag.SiblingEffect.code)
@@ -339,8 +339,8 @@ class EffectLintTest {
         assertTrue(ds.none { it.code == "SYN-003" }, ds.joinToString("\n") { it.toString() })
     }
 
-    @Test
     // 规则独立开关:关掉尾逗号不影响分隔纪律的默认报错。
+    @Test
     fun layoutRulesIndependent() {
         val ds = diagnosticsOf(
             """

@@ -165,8 +165,7 @@ private fun Check.lintPublicSignature(decl: SharedDecl, file: String?) {
             reportDiag(
                 Diag.PublicSignatureVisibility, ast.span,
                 // 非入口文件的声明名是内部名(mN$原名),诊断显示原名。
-                "pub 声明 ${decl.name.substringAfter('$')} 的签名($where)引用了${how}类型 $typeName:" +
-                    "包外拿得到值却写不出这个类型",
+                "pub 声明 ${decl.name.substringAfter('$')} 的签名($where)引用了${how}类型 $typeName:包外拿得到值却写不出这个类型",
             )
         }
     }

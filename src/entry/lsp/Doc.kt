@@ -22,7 +22,7 @@ sealed interface Doc {
 /** 块序列渲染为 markdown(块间空行分隔;代码块围栏独立成行)。 */
 fun render(blocks: List<Doc>): String = blocks.joinToString("\n\n") { block ->
     when (block) {
-        is Doc.Code -> "```" + block.language + "\n" + block.text + "\n```"
+        is Doc.Code -> "```${block.language}\n${block.text}\n```"
         is Doc.Paragraph -> block.text
         is Doc.Bullet -> block.items.joinToString("\n") { "- $it" }
         is Doc.KV -> "**${block.term}**: ${block.description}"

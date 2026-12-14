@@ -153,7 +153,7 @@ class AstBuilder {
                         return UnsupportedDecl("<use>", "use 路径必须是字符串或全局根路径(::模块):${qn.text}", span(u))
                     }
                     UseDecl(
-                        "::" + pathDotted(qn),
+                        "::${pathDotted(qn)}",
                         span(u),
                         alias = t.NAME()?.text,
                         visibility = visibility(u.vis()),

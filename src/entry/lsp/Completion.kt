@@ -121,8 +121,7 @@ object Completion {
             when (d) {
                 is FunDecl -> items += Item(
                     d.name, CompletionItemKind.Function,
-                    "(" + d.params.joinToString { it.name + ": " + typeText(it.type) } + ")" +
-                            (d.returnType?.let { " -> " + typeText(it) } ?: ""),
+                    "(${d.params.joinToString { "${it.name}: ${typeText(it.type)}" }})${d.returnType?.let { " -> ${typeText(it)}" } ?: ""}",
                 )
 
                 is StructDecl -> items += Item(d.name, CompletionItemKind.Class, "struct")
@@ -131,7 +130,7 @@ object Completion {
                     d.variants.forEach { v ->
                         items += Item(
                             v.name, CompletionItemKind.EnumMember,
-                            v.payload?.let { "${d.name} 载荷 " + typeText(it) } ?: d.name,
+                            v.payload?.let { "${d.name} 载荷 ${typeText(it)}" } ?: d.name,
                         )
                     }
                 }
@@ -190,7 +189,7 @@ object Completion {
                 members.forEach { (name, sym) ->
                     items += Item(
                         name, CompletionItemKind.Constant,
-                        "静态成员常量 val: " + lumos.sema.TypeDisplay.type(sym.type),
+                        "静态成员常量 val: ${lumos.sema.TypeDisplay.type(sym.type)}",
                     )
                 }
             }
@@ -229,8 +228,7 @@ object Completion {
             if ('.' in d.name) return@forEach
             items += Item(
                 d.name, CompletionItemKind.Function,
-                "(recv, " + d.params.joinToString { it.name + ": " + typeText(it.type) } + ")" +
-                        (d.returnType?.let { " -> " + typeText(it) } ?: ""),
+                "(recv, ${d.params.joinToString { "${it.name}: ${typeText(it.type)}" }})${d.returnType?.let { " -> ${typeText(it)}" } ?: ""}",
             )
         }
         return items
@@ -520,16 +518,16 @@ object Completion {
     /** 类型注记的文本形态(细节列展示用,非权威)。 */
     internal fun typeText(t: TypeAst?): String? = when (t) {
         null -> null
-        is GlobalPathType -> "::" + t.segments.joinToString(".")
+        is GlobalPathType -> "::${t.segments.joinToString(".")}"
         is BuiltinPathType -> t.segments.joinToString(".")
-        is MutType -> "mut[" + (typeText(t.inner) ?: "?") + "]"
+        is MutType -> "mut[${typeText(t.inner) ?: "?"}]"
         is TupleType -> t.fields.map { it.type }.joinToString(", ", "(", ")") { typeText(it) ?: "?" }
         is NamedType ->
             if (t.args.isEmpty()) t.name
             else t.name + t.args.joinToString(", ", "<", ">") { typeText(it) ?: "?" }
 
-        is ParenType -> "(" + (typeText(t.inner) ?: "?") + ")"
-        is SliceType -> "[" + (typeText(t.inner) ?: "?") + "]"
+        is ParenType -> "(${typeText(t.inner) ?: "?"})"
+        is SliceType -> "[${typeText(t.inner) ?: "?"}]"
         is ArrayType -> {
             val dimensions = mutableListOf<String>()
             var current: ArrayType = t
@@ -539,15 +537,15 @@ object Completion {
             }
             dimensions += current.sizeText
             if (current.fromMultiDim) {
-                "[" + (typeText(current.inner) ?: "?") + ", " + dimensions.joinToString(", ") + "]"
+                "[${typeText(current.inner) ?: "?"}, ${dimensions.joinToString(", ")}]"
             } else {
-                "[" + (typeText(t.inner) ?: "?") + ", " + t.sizeText + "]"
+                "[${typeText(t.inner) ?: "?"}, ${t.sizeText}]"
             }
         }
-        is PtrType -> "&" + (typeText(t.inner) ?: "?")
-        is AddrType -> "Addr[" + (typeText(t.inner) ?: "?") + "]"
-        is OrType -> (typeText(t.ok) ?: "?") + " or " + (typeText(t.err) ?: "?")
+        is PtrType -> "&${typeText(t.inner) ?: "?"}"
+        is AddrType -> """Addr[${typeText(t.inner) ?: "?"}]"""
+        is OrType -> "${typeText(t.ok) ?: "?"} or ${typeText(t.err) ?: "?"}"
         is FunType ->
-            "${t.color.label}(" + t.params.joinToString { typeText(it) ?: "?" } + ") -> " + (t.ret?.let { typeText(it) } ?: "()")
+            "${t.color.label}(${t.params.joinToString { typeText(it) ?: "?" }}) -> ${t.ret?.let { typeText(it) } ?: "()"}"
     }
 }

@@ -10,8 +10,8 @@ import kotlin.test.assertEquals
  * 梯外宽度点名拒绝。同时锁 名录生成化 的派生一致性(布局白名单逐一对应)。
  */
 class FloatLadderTest : LumosTest() {
-    @Test
     // f16/f128 全链:类型解析、后缀、算术、打印(经 f64 通道,%g 形态)。
+    @Test
     fun floatLadderWorksEndToEnd() = this run """
     act main() -> i32 {
         val a: f16 = 1.5'f16
@@ -24,8 +24,8 @@ class FloatLadderTest : LumosTest() {
     }
     """ expect "1.5\n2.25\n3\n5.0625\n"
 
-    @Test
     // %%types.num.f16 / %%types.num.f128 路径可达(树从名录生成)。
+    @Test
     fun floatLadderPathsResolve() = this run """
     act main() -> i32 {
         val a: %%types.num.f16 = 1.5
@@ -36,8 +36,8 @@ class FloatLadderTest : LumosTest() {
     }
     """ expect "3\n2.5\n"
 
-    @Test
     // 梯内浮点互转:扩展(值保持)用 as,收缩(规范化)用 to——转换体系纪律。
+    @Test
     fun floatConversionsAcrossLadder() = this run """
     act main() -> i32 {
         val a = 1.5'f32 to f16
@@ -56,8 +56,8 @@ class FloatLadderTest : LumosTest() {
         this run "act main -> i32 { val x: f8 = 1.0'f8 ; return 0 }" compile "浮点 宽度须在"
     }
 
-    @Test
     // 整数后缀本就走 byName 全梯:'i72 合法(与类型名 i72 同源)。
+    @Test
     fun arbitraryWidthIntSuffix() = this run """
     act main() -> i32 {
         val a: i72 = 1'i72
@@ -66,8 +66,8 @@ class FloatLadderTest : LumosTest() {
     }
     """ expect "1\n"
 
-    @Test
     // 生成化回归:布局白名单与生成前名单逐一对应(i128/u128/f16/f32 不开)。
+    @Test
     fun layoutScalarsSurviveGeneration() {
         assertEquals(
             setOf("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f64", "bool", "char", "usize", "isize"),

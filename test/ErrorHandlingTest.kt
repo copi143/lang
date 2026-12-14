@@ -115,9 +115,9 @@ class ErrorHandlingTest : LumosTest() {
         assertEquals(Category.Result, d.category)
     }
 
-    @Test
     // fun 自动失败传播(签名即授权):非消费位 or 值自动 or fail;
     // return 位同样传播;显式 or/or e(隐式绑定) 不受影响。
+    @Test
     fun autoFailPropagatesInFun() = this run """
     variant VmErr { Empty, BadOp }
     fun pop(n: i32) -> i32 or VmErr {
@@ -181,8 +181,8 @@ class ErrorHandlingTest : LumosTest() {
         assertEquals(Category.Syntax, d.category)
     }
 
-    @Test
     // act 不享受自动传播:显式 or fail 照常,裸调用点名(维持现行显式纪律)。
+    @Test
     fun actKeepsExplicitPropagation() {
         this run """
         variant A { A1 }
@@ -204,8 +204,8 @@ class ErrorHandlingTest : LumosTest() {
         """ compile "必须立即使用 or"
     }
 
-    @Test
     // lambda 边界不穿越:fun 的自动传播不进 lambda 体(显式参数避免期望推断干扰)。
+    @Test
     fun lambdaBoundaryNotCrossed() {
         val d = this run """
         variant A { A1 }
@@ -219,8 +219,8 @@ class ErrorHandlingTest : LumosTest() {
         assertEquals(Category.Result, d.category)
     }
 
-    @Test
     // 旧显式绑定 `or name => expr` 已从文法移除:语法层即拒绝(错误绑定恒为隐式 e)。
+    @Test
     fun oldExplicitBindIsRejected() {
         this run """
         variant Err { boom }
@@ -232,8 +232,8 @@ class ErrorHandlingTest : LumosTest() {
         """ compile "mismatched input '=>'"
     }
 
-    @Test
     // or 右侧为块:多语句错误处理器,隐式 e 在块作用域可见;块值 = 末语句。
+    @Test
     fun orBlockRightHandSide() = this run """
     variant Err { boom }
     fun code(e: Err) -> i32 {
@@ -255,8 +255,8 @@ class ErrorHandlingTest : LumosTest() {
     }
     """ expect "42\n43\n5\n"
 
-    @Test
     // 嵌套 catch 的隐式 e 指最内层:内层遮蔽外层,内层 catch 作用域结束后外层 e 恢复可见。
+    @Test
     fun implicitENestedInnermost() = this run """
     variant E1 { x }
     variant E2 { y }
@@ -273,8 +273,8 @@ class ErrorHandlingTest : LumosTest() {
     }
     """ expect "30\n"
 
-    @Test
     // or fail e 用隐式绑定的 e 替换错误后传播。
+    @Test
     fun orFailReplacesErrorWithImplicitE() = this run """
     variant Err { boom }
     variant Other { oops }

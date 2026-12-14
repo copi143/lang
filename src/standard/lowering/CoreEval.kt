@@ -40,8 +40,8 @@ class CoreEval(private val program: CoreProgram) {
         // 死代码里的编译期错误(除零/递归等)不被掩盖;失败收集后照常中止。
         // ffi val 导出常量在此把求值结果回填为字面量(CoreToLow 落 LowGlobal);
         // 链接期档(初值含 &f)不求值,回填原体表达式(常量表达式)。
-        val exported = program.exportedConsts.associateBy { "def.const." + it.name }
-        val linked = program.linkedConsts.associateBy { "def.const." + it.name }
+        val exported = program.exportedConsts.associateBy { "def.const.${it.name}" }
+        val linked = program.linkedConsts.associateBy { "def.const.${it.name}" }
         val exportedInits = mutableMapOf<String, CoreExpr>()
         val linkedInits = mutableMapOf<String, CoreExpr>()
         for (name in defFns.keys.filter { it.startsWith("def.const.") }) {
@@ -151,7 +151,7 @@ class CoreEval(private val program: CoreProgram) {
                     return emptyList<CoreStmt>() to literalOf(CVal.B(it.value), e.type, e.span)
                 }
                 val fn =
-                    defFns["def.const." + e.symbol.name] ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
+                    defFns["def.const.${e.symbol.name}"] ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
                 return emptyList<CoreStmt>() to literalOf(invoke(fn, emptyList(), e.span), e.type, e.span)
             }
             return pre to e
@@ -445,7 +445,7 @@ class CoreEval(private val program: CoreProgram) {
             e.symbol is ConstSymbol -> {
                 (e.symbol.value as? BoolLit)?.let { return CVal.B(it.value) }
                 val fn =
-                    defFns["def.const." + e.symbol.name] ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
+                    defFns["def.const.${e.symbol.name}"] ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
                 invoke(fn, emptyList(), e.span)
             }
 

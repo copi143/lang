@@ -66,8 +66,7 @@ abstract class StructuredFlow<F>(private val maxRounds: Int = 16) {
                 round++
                 if (round > maxRounds) {
                     error(
-                        "StructuredFlow: 不动点 $maxRounds 轮未收敛(事实格有限且合并单调," +
-                            "正常函数体一二轮收敛;超限即病态体)——fail-closed 拒绝编译,请上报该形状",
+                        "StructuredFlow: 不动点 $maxRounds 轮未收敛(事实格有限且合并单调,正常函数体一二轮收敛;超限即病态体)——fail-closed 拒绝编译,请上报该形状",
                     )
                 }
             }

@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Tag
  * 默认跑种子 1..64（套件内烟测）;`-Plumos.fuzz.seed=N` 复现单个种子,
  * `-Plumos.fuzz.count=N` 跑 1..N 的大规模活动（手动）。
  */
-@Tag("heavy") // 重型:默认 test 排除,由 heavyTest 目标执行
+@Tag("heavy")
 class DefFuzzTest : LumosTest() {
 
     private fun seeds(): List<Long> {

@@ -13,8 +13,8 @@ import kotlin.test.assertTrue
  * - 参数/标签/注解点名拒绝;箭头维持强制(D 阶段后 run { } 无箭头可用)
  */
 class RunTest : LumosTest() {
-    @Test
     // var 引用捕获(run 的核心语义:块读写外层 var 直效)与多块语句值。
+    @Test
     fun varCaptureByReference() = this run """
         act main -> i32 {
             var i = 0
@@ -29,8 +29,8 @@ class RunTest : LumosTest() {
         }
     """ expect "42\n3\n"
 
-    @Test
     // 期望类型传播进块尾(伪整型按期望物化)。
+    @Test
     fun expectedTypePropagation() = this run """
         act main -> i32 {
             val y: i64 = run { -> 5 }
@@ -39,8 +39,8 @@ class RunTest : LumosTest() {
         }
     """ expect "5\n"
 
-    @Test
     // return 透明穿透:run 块里的 return 返回外层函数。
+    @Test
     fun returnTransparent() = this run """
         fun f(n: i32) -> i32 {
             run { -> if n > 0 { return 7 } }
@@ -53,8 +53,8 @@ class RunTest : LumosTest() {
         }
     """ expect "7\n0\n"
 
-    @Test
     // break/continue 透明穿透:run 块里的 break 打外层循环。
+    @Test
     fun breakTransparent() = this run """
         act main -> i32 {
             var j = 0
@@ -67,8 +67,8 @@ class RunTest : LumosTest() {
         }
     """ expect "2\n"
 
-    @Test
     // 空块 Unit;语句位 run 合法当且仅当值未被丢弃(var 写入收尾/空块)。
+    @Test
     fun emptyRunAndStatementPosition() = this run """
         act main -> i32 {
             var i = 0
@@ -79,15 +79,15 @@ class RunTest : LumosTest() {
         }
     """ expect "1\n"
 
-    @Test
     // 语句位 run 的值被丢弃是冗余(没有免检通行证):点名绑定或删除。
+    @Test
     fun discardedRunValueRejected() {
         val d = this run "act main -> i32 { run { -> 5 }; return 0 }" compileDiagnostic "值被丢弃"
         assertEquals(Category.Effect, d.category)
     }
 
-    @Test
     // leave 透明穿透(v1 语义):run 块里的 leave 打外层 lambda,产出其返回值。
+    @Test
     fun leavePassthroughToOuterLambda() = this run """
         act main -> i32 {
             val f = lambda { ->
@@ -99,10 +99,10 @@ class RunTest : LumosTest() {
         }
     """ expect "9\n"
 
-    @Test
     // 以跳转收尾的 run 块是发散的(没有值可丢弃):语句位的"run 块的值被丢弃"不适用——
     // leave 的节点类型是 VoidNever 后,这类块的类型从 Unit 变为发散,丢弃检查须同列豁免。
     // 函数体与 lambda 体各一处(lambda 体里的 run 块不在尾值位)。
+    @Test
     fun runBlockEndingWithJumpIsNotADiscardedValue() = this run """
         act g() -> i32 {
             run { -> return 4 }
@@ -120,8 +120,8 @@ class RunTest : LumosTest() {
         }
     """ expect "9\n4\n"
 
-    @Test
     // 块作用域:内层绑定遮蔽外层,出块恢复。
+    @Test
     fun blockScopeShadowing() = this run """
         act main -> i32 {
             val a = 1
@@ -147,11 +147,11 @@ class RunTest : LumosTest() {
         assertEquals(Category.Type, d.category)
     }
 
-    @Test
     // run 块作返回值、块内 if 的一臂发散(return):块值永不出现,其后的下降处在发散
     // 吞没态——辅助函数(retainResult 的 tag 分支)新建的块没有存活前驱,不能借 position
     // 退出吞没态(此前前半段指令已丢弃、后半段却落进不可达块,引用从未定义的临时:
     // LowCheck"使用了未定义的 temp")。
+    @Test
     fun runBlockAsReturnValueWithDivergingArm() = this run """
         variant Err { bad(string) }
         fun f(n: i32) -> Result[i32, Err] {
@@ -175,10 +175,10 @@ class RunTest : LumosTest() {
         }
     """ expect "-1\n"
 
-    @Test
     // 块值取自末尾的值位 if:这一句须按表达式下降(LowerIf 用临时接各臂的值)。此前按
     // 语句位下降成没有值语义的分支语句,各臂的值无人接——`run { if c { a } else { b } }`
     // 一律得到零值;返回类型是 Result 时更早地在下降层报内部错误。
+    @Test
     fun trailingIfProvidesTheRunBlockValue() = this run """
         variant Err { bad(string) }
         fun sign(n: i32) -> i32 {

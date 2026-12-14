@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Tag
  * 双方互锁、waitFor 永不可达。现为 redirectOutput 到文件 + waitFor 超时
  * + destroyForcibly(见 [LumosTest.runProgram]/lumos DSL 路径)。
  */
-@Tag("heavy") // 重型:默认 test 排除,由 heavyTest 目标执行
+@Tag("heavy")
 class LumosTimeoutTest : LumosTest() {
     @Test
     fun runawayProgramIsKilledByTimeout() {

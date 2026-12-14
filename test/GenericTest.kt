@@ -82,8 +82,8 @@ class GenericTest : LumosTest() {
     }
     """ expect "10\n-1\n"
 
-    @Test
     // 无后缀字面量作通配:id(5) 的 5 物化进推断结果 i32。
+    @Test
     fun pseudoWildcardMaterializesIntoInference() = this run """
     fun add[T](a: T, b: T) -> T { val s: T = b ; return a }
     act main -> i32 {
@@ -98,9 +98,11 @@ class GenericTest : LumosTest() {
         this run "fun f[T](a: bool) -> i32 { return 0 } act main -> i32 { print(f(true)) ; return 0 }" compile "无法推断 T"
     }
 
-    @Test
     // 伪值吸收进 Var 后,替换期做值域检查:u8 实例装不下 300。
-    fun literalRangeCheckedAtInstantiation() = this run "fun g[T](x: T) -> T { val z: T = 300 ; return x } act main -> i32 { print(g(1'u8)) ; return 0 }" compile "实例化 g" + "\$u8:字面量 300 超出 u8 值域"
+    @Test
+    fun literalRangeCheckedAtInstantiation() = this run """
+    fun g[T](x: T) -> T { val z: T = 300 ; return x } act main -> i32 { print(g(1'u8)) ; return 0 }
+    """ compile "实例化 g\$u8:字面量 300 超出 u8 值域"
 
     @Test
     fun unconstrainedOperationsOnTAreRejected() = this run "fun bad[T](a: T, b: T) -> T { return a + b } act main -> i32 { print(bad(1, 2)) ; return 0 }" compile "运算两边必须是同一数值类型"
@@ -149,9 +151,9 @@ class GenericTest : LumosTest() {
         assertTrue(warn.warnings.any { it.message.contains("同型转换未承担约束或物化") }, warn.warnings.toString())
     }
 
-    @Test
     // 后置 as 约束:返回位 T 经 as 目标绑定(foo(x) as T 的机制——
     // 与数字字面量的期望自适应同构)。
+    @Test
     fun postfixAsConstrainsReturnTypeGeneric() = this run """
     fun zero[T]() -> T { return 0 }
     act main -> i32 {
@@ -283,20 +285,18 @@ class GenericTest : LumosTest() {
 
     @Test
     fun genericTypeVariableInsidePointerIsSubstituted() {
-        val core = Compiler().lowerToCore(
-            """
-            @rawmem ffi fun getRawAddr() -> Addr[i32]
-            @rawmem fun consume[T](p: &T, a: Addr[T]) -> i32 { return 1 }
-            @rawmem fun forward[T](p: &T, a: Addr[T]) -> i32 { return consume(p, a) }
-            @rawmem act main -> i32 {
-                val address = getRawAddr()
-                val pointer: &i32 = address bitcast &i32
-                print(forward(pointer, address))
-                return 0
-            }
-            """.trimIndent(),
-        )
-
+        val code = """
+        @rawmem ffi fun getRawAddr() -> Addr[i32]
+        @rawmem fun consume[T](p: &T, a: Addr[T]) -> i32 { return 1 }
+        @rawmem fun forward[T](p: &T, a: Addr[T]) -> i32 { return consume(p, a) }
+        @rawmem act main -> i32 {
+            val address = getRawAddr()
+            val pointer: &i32 = address bitcast &i32
+            print(forward(pointer, address))
+            return 0
+        }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(code)
         val expectedParams = listOf(SemaType.Ptr(SemaType.I32), SemaType.Addr(SemaType.I32))
         assertEquals(expectedParams, core.functions.single { it.name == "consume\$i32" }.params.map { it.type })
         assertEquals(expectedParams, core.functions.single { it.name == "forward\$i32" }.params.map { it.type })
@@ -417,9 +417,9 @@ class GenericTest : LumosTest() {
         return assertNotNull(call)
     }
 
-    @Test
     // 泛型函数体里的 for-in:LowerFor 为循环合成的 len 调用带着模板类型的符号,单态化须
     // 一并替换(此前内建符号不在替换之列,实例体的符号仍含类型变量——编译失败)。
+    @Test
     fun forInInsideGenericFunctions() = this run """
     fun pos(x: i32) -> bool { return x > 0 }
     fun all[T](xs: [T], ok: fun(T) -> bool) -> bool {
@@ -453,10 +453,10 @@ class GenericTest : LumosTest() {
     }
     """ expect "1\n0\n4\n2\n-5\n"
 
-    @Test
     // 结构体数组传给无约束的泛型函数:实例按对象域擦除(形参 [AnyObj],即不透明指针的
     // 指针),调用点保留具体类型([Pair])——LowCheck 的不透明指针兼容须穿得过一层指针
     // (此前只在顶层生效,LowCheck 崩溃;标量数组与直接传对象不受影响)。
+    @Test
     fun arrayOfStructsFlowsIntoErasedObjectDomain() = this run """
     struct Pair {
         a: i32,

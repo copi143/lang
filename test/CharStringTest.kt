@@ -153,8 +153,8 @@ class CharStringTest : LumosTest() {
 
     // ----- 前缀式字符字面量：'x（直接字符）与 \'xx（十六进制码点） -----
 
-    @Test
     // 'A=65  '中=20013  ''=撇号39  '\=反斜杠92  '😀=128512
+    @Test
     fun charLiteralDirectForms() = this run """
     act main -> i32 {
         print(codepoint('A))
@@ -166,8 +166,8 @@ class CharStringTest : LumosTest() {
     }
     """ expect "65\n20013\n39\n92\n128512\n"
 
-    @Test
     // 空格允许直接书写（规范建议 \'20，此处锁定"词法不拒绝"的语义决策）。
+    @Test
     fun charLiteralSpaceIsAllowed() = this run """
     act main -> i32 {
         print(codepoint(' ))
@@ -196,9 +196,9 @@ class CharStringTest : LumosTest() {
         """ compile "代理区"
     }
 
-    @Test
     // 回归(LastUse):v0 = v0 的右值读是对旧值的使用;后向活性若先加读后杀死,
     // 读被写吞掉,val v2 = v0 被误判末次 move 清空槽位,后续 upper(v0) 撞 null。
+    @Test
     fun selfAssignWithAliasesKeepsValueAlive() = this run """
     fun id[T](x: T) -> T = x
     def f(p0: i32) -> string {
@@ -215,9 +215,9 @@ class CharStringTest : LumosTest() {
     }
     """ expect "AB\nAB\n"
 
-    @Test
     // 回归(赋值下降):名字赋值必须先 retain 新值再 release 旧值;
     // 反序时自赋值 release 即释放,循环条件里的字符串分配复用该内存 → UAF 崩溃。
+    @Test
     fun selfAssignInLoopWithAllocatingCondition() = this run """
     fun id[T](x: T) -> T = x
     def f(p0: i32) -> string {

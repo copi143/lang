@@ -36,8 +36,8 @@ class ClosureCaptureTest : LumosTest() {
         }
     """
 
-    @Test
     // Result {tag, ok, err} 夹在两个 string 捕获之间:三个字段各在自己的槽里。
+    @Test
     fun resultCaptureKeepsItsFields() {
         this run """
         $resultHelpers
@@ -68,8 +68,8 @@ class ClosureCaptureTest : LumosTest() {
         """ expect "2\n4\n2\n"
     }
 
-    @Test
     // 载荷全是纯值的 Result:env 不持有引用,闭包不配 drop 函数。
+    @Test
     fun valueOnlyResultCaptureNeedsNoDrop() {
         val src = """
         variant Code { bad, worse }
@@ -97,8 +97,8 @@ class ClosureCaptureTest : LumosTest() {
         assertEquals(false, "fn_drop" in ir, "纯值载荷的 Result 捕获不需要 drop 函数")
     }
 
-    @Test
     // 闭包经返回值活得比被捕获的绑定久:env 持有载荷引用,绑定出作用域后仍然有效。
+    @Test
     fun capturedResultOutlivesItsBinding() {
         this run """
         $resultHelpers
@@ -117,8 +117,8 @@ class ClosureCaptureTest : LumosTest() {
         """ expect "4\n2\n4\n"
     }
 
-    @Test
     // 内层 lambda 经外层 lambda 的 env 再捕获 Result。
+    @Test
     fun resultCapturePassesThroughNestedLambda() {
         this run """
         $resultHelpers
@@ -136,8 +136,8 @@ class ClosureCaptureTest : LumosTest() {
         """ expect "12\n"
     }
 
-    @Test
     // 循环里每轮新建的闭包捕获本轮的 Result。
+    @Test
     fun resultCapturePerIteration() {
         this run """
         $resultHelpers
@@ -157,8 +157,8 @@ class ClosureCaptureTest : LumosTest() {
         """ expect "150\n"
     }
 
-    @Test
     // 与跨 lambda 的循环跳转共存:env = 循环控制帧指针槽 + Result 的三个槽。
+    @Test
     fun resultCaptureAlongsideLoopControlSlot() {
         this run """
         $resultHelpers
@@ -183,8 +183,8 @@ class ClosureCaptureTest : LumosTest() {
         """ expect "1\n4\n"
     }
 
-    @Test
     // 与非局部 return 的目标帧指针槽共存。
+    @Test
     fun resultCaptureAlongsideNonLocalExitSlot() {
         this run """
         $resultHelpers
@@ -201,8 +201,8 @@ class ClosureCaptureTest : LumosTest() {
         """ expect "4\n"
     }
 
-    @Test
     // 128 位整数占 2 槽:后面的捕获不再覆盖它的高半部分(堆闭包)。
+    @Test
     fun wideScalarCaptureDoesNotClobberNeighbours() {
         this run """
         act main() -> i32 {
@@ -216,8 +216,8 @@ class ClosureCaptureTest : LumosTest() {
         """ expect "5\n4\n"
     }
 
-    @Test
     // 栈闭包(全部标量捕获):多个捕获各在自己的槽里。
+    @Test
     fun stackClosureLaysOutEachCaptureInItsOwnSlot() {
         this run """
         act main() -> i32 {
@@ -253,8 +253,8 @@ class ClosureCaptureTest : LumosTest() {
         """ expect "22\n1\n2.5\n"
     }
 
-    @Test
     // 动态界视图是 {addr, len} 胖指针:按两个字段落槽,地址与界都不被相邻捕获覆盖。
+    @Test
     fun dynamicViewCaptureKeepsAddressAndBound() {
         this run """
         @rawmem act main -> i32 {
@@ -293,9 +293,9 @@ class ClosureCaptureTest : LumosTest() {
         """ expect "48\n"
     }
 
-    @Test
     // 捕获顺序 = 首个使用点的顺序:同一 JVM 内重复编译产物逐字节相同
     // (此前取自 IdentityHashMap 的迭代序,每次编译都不同)。
+    @Test
     fun captureOrderIsDeterministic() {
         val src = """
         act main() -> i32 {

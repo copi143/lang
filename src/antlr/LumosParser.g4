@@ -174,11 +174,10 @@ funType: (DEF | FUN | ACT) LPAREN (type (COMMA type)*)? RPAREN (ARROW ret=type)?
 // 带参必须写 `*`:不写的话 `{ x …` 既是参数表的开头又是语句的开头,要读到 `->`、甚至把
 // 整条语句读完才能裁决——判定的代价随体长增长,恢复也差(参数表难解析的根源)。
 braceBlock: LBRACE (nl* (STAR lambdaParams)? ARROW)? braceBody RBRACE;
-// 块体:空(或只有分隔符),或首句加后续语句。
-braceBody
-    : sep*
-    | sep* stmt moreStmts
-    ;
+// 块体
+// - 空或只有分隔符
+// - 首句加后续语句
+braceBody: sep* (stmt moreStmts)?;
 // 首句之后:每条后续语句与前一语句之间必须有分隔符。
 moreStmts: (sep+ stmt)* sep*;
 sep: SEMI | nl;

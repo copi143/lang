@@ -71,8 +71,7 @@ internal fun Check.validateNonLocalExits(decl: FunDecl) {
                 diagnostics.error(
                     Category.Unimplemented,
                     use.span,
-                    "绑定到局部 val ${bind.name} 的 lambda 带$kind：这个名字只能被直接调用，" +
-                        "且调用点须与绑定同帧，或位于同样不会逃逸的嵌套 lambda 内",
+                    "绑定到局部 val ${bind.name} 的 lambda 带$kind：这个名字只能被直接调用，且调用点须与绑定同帧，或位于同样不会逃逸的嵌套 lambda 内",
                 )
             }
         }

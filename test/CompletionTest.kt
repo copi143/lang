@@ -23,8 +23,8 @@ class CompletionTest {
         }
     }
 
-    @Test
     // prelude 直连内建(find 等 @runtime(%%path) 函数)进裸名补全面。
+    @Test
     fun preludeDirectFunctionsOfferCompletion() {
         val labels = LspTestFixture("completion-test").completeAfter(
             "main.lm",
@@ -82,8 +82,8 @@ class CompletionTest {
         assertTrue("i32" !in labels)       // 表达式位不弹内建类型(类型位专属)
     }
 
-    @Test
     // 类型位收窄:注解位弹类型候选;数值族开放族只认精确档名(输入 i 不出现 i32/i64)。
+    @Test
     fun typeContextOffersTypesAndNumericExactNamesOnly() {
         val src = """
             struct Pair {
@@ -122,8 +122,8 @@ class CompletionTest {
         assertTrue("is_ascii" in atExpr, "表达式位函数照旧:$atExpr")
     }
 
-    @Test
     // 类型位信号的覆盖面:as 转换位、fun 返回位、Addr[ 泛型实参位;lambda 体不判。
+    @Test
     fun typeContextSignals() {
         val withAddr = """
             fun go(v: i32) -> i32 { return v }

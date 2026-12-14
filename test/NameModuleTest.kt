@@ -331,10 +331,10 @@ act main -> i32 { return 0 }
             }
             act main -> i32 { print(f(some(1))) }
             """ compile "some 需要绑定载荷"
-    @Test
     // 重写后的限定引用在重查时幂等:省略类型的顶层常量先推导、后体检查,同一初值检查两遍。
     // 模块常量(lib.N)的引用经 Check 重写为名字引用,此前第二遍又按字段访问解析,
     // 误报「只能对结构体取字段」。
+    @Test
     fun qualifiedConstRefSurvivesRecheck() {
         val dir = TempDirs.create("langrecheck")
         dir.resolve("lib.lm").toFile().writeText("pub val N: i32 = 7\n")

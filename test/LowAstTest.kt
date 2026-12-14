@@ -124,8 +124,8 @@ class LowAstTest {
         assertTrue(firstCalls.any { (it.callee as? LowFuncRef)?.name == "rt_array_slot" })
     }
 
-    @Test
     // P1 边界检查消除:结构性安全的下标跳过 rt 检查调用,未证明位保持检查。
+    @Test
     fun provenIndexSkipsBoundsCheck() {
         val core = Compiler().lowerToCore(
             """
@@ -168,8 +168,8 @@ class LowAstTest {
         assertTrue("rt_obj_array_get" in callNames("dynObj"))
     }
 
-    @Test
     // P2 归纳证明:手写 while i < len(xs)(尾部自增)与 for i in 0..len(xs) 命中。
+    @Test
     fun boundsProveInductionSkipsBoundsCheck() {
         val core = Compiler().lowerToCore(
             """
@@ -227,8 +227,8 @@ class LowAstTest {
         assertTrue("rt_array_slot" !in callNames("writeWhile"))
     }
 
-    @Test
     // P2 保守纪律:证明要素任一不命中即保持运行期检查。
+    @Test
     fun boundsProveNegativeCasesKeepChecks() {
         val core = Compiler().lowerToCore(
             """

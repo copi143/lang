@@ -13,8 +13,8 @@ import kotlin.test.assertTrue
  */
 class ConstDeclOrderTest : LumosTest() {
 
-    @Test
     // 前向引用:引用点单条点名(不是内部错误)。
+    @Test
     fun forwardRefToUntypedConstIsDiagnosed() {
         val result: Result = this run """
             val A = B + 1
@@ -30,8 +30,8 @@ class ConstDeclOrderTest : LumosTest() {
         assertEquals(Category.Name, hits[0].category)
     }
 
-    @Test
     // 自引用:同一通道点名。
+    @Test
     fun selfRefIsDiagnosed() {
         val result: Result = this run "val A = A + 1\nact main -> i32 { print(A) \n return 0 }"
         assertTrue(result is Result.Compile, result.msg)
@@ -41,10 +41,10 @@ class ConstDeclOrderTest : LumosTest() {
         )
     }
 
-    @Test
     // 不受影响的形态:先声明后引用;引用更晚的**带类型标注**常量(注册期类型
     // 已知,不是占位);带类型标注的常量引用更晚的省略类型常量(初值在全部
     // 推导完成后检查)。
+    @Test
     fun legitConstOrdersStillWork() = this run """
         val B = 2
         val A = B + 1

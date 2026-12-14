@@ -35,8 +35,7 @@ abstract class LumosTest {
         }
         kotlin.test.assertEquals(
             expected, actual,
-            "${javaClass.simpleName} 的 @Test 用例数应为 $expected(实际 $actual)——" +
-                "新测试若不是顶层方法(JUnit 不可见)会在此现形",
+            "${javaClass.simpleName} 的 @Test 用例数应为 $expected(实际 $actual)——新测试若不是顶层方法(JUnit 不可见)会在此现形",
         )
     }
 

@@ -12,29 +12,29 @@ import kotlin.test.assertEquals
  * - unit 字面量 `()`(bare=false 的既有编码)不受影响
  */
 class BareBlockTest : LumosTest() {
-    @Test
     // 值位裸块(val 绑定 RHS)被拒绝,消息给出 run 出口。
+    @Test
     fun bareBlockValueRejected() {
         val d = this run "act main -> i32 { val x = { 5 }; return 0 }" compileDiagnostic "花括号必须绑定到语法结构"
         assertEquals(Category.Syntax, d.category)
     }
 
-    @Test
     // 语句级裸块被拒绝(同一门,ExprStmt→primary.block 路径)。
+    @Test
     fun bareBlockStatementRejected() {
         val d = this run "act main -> i32 { { print(1) }; return 0 }" compileDiagnostic "花括号必须绑定到语法结构"
         assertEquals(Category.Syntax, d.category)
     }
 
-    @Test
     // 分组隔层的裸块仍算裸块(只有直达 primary.block 的绑定结构获豁免)。
+    @Test
     fun groupedBareBlockStillRejected() {
         val d = this run "act main -> i32 { val x = ({ 5 }); return 0 }" compileDiagnostic "花括号必须绑定到语法结构"
         assertEquals(Category.Syntax, d.category)
     }
 
-    @Test
     // 绑定结构豁免控制:or 右侧块(隐式 e)与 match 臂结果块不受影响。
+    @Test
     fun boundBlocksExempt() = this run """
         variant Err { boom }
         fun f(n: i32) -> i32 or Err {
@@ -52,8 +52,8 @@ class BareBlockTest : LumosTest() {
         }
     """ expect "-2\n10\n"
 
-    @Test
     // unit 字面量 `()` 不受影响(bare=false 的既有编码)。
+    @Test
     fun unitLiteralUnaffected() = this run """
         act main -> i32 {
             val u: unit = ()
@@ -62,8 +62,8 @@ class BareBlockTest : LumosTest() {
         }
     """ expect "1\n"
 
-    @Test
     // run 通道是裸块的迁移出口(消息指向的形态可用)。
+    @Test
     fun runIsTheMigrationExit() = this run """
         act main -> i32 {
             val x = run { -> 5 }

@@ -11,8 +11,8 @@ import kotlin.test.Test
  * - 塌缩定理的边界:值类型的 val/var 语义不受影响
  */
 class IdentityTest : LumosTest() {
-    @Test
     // 核心演示:val 句柄冻结的是名字,不是内容;写入全局可见。
+    @Test
     fun identityStructSharesOnPassing() = this run """
     identity struct Cell {v: i32}
     act main() -> i32 {
@@ -24,8 +24,8 @@ class IdentityTest : LumosTest() {
     }
     """ expect "99\n"
 
-    @Test
     // var 换的是名字指向,原对象不动。
+    @Test
     fun identityVarRebindsHandle() = this run """
     identity struct Cell {v: i32}
     act main() -> i32 {
@@ -64,8 +64,8 @@ class IdentityTest : LumosTest() {
     }
     """ compile "身份类型没有内容相等:用 same(a, b) 比较是否同一对象"
 
-    @Test
     // 含身份字段的 struct:内容相等对身份字段无定义,整体拒绝。
+    @Test
     fun equalityRejectedOnStructContainingIdentity() = this run """
     identity struct Cell {v: i32}
     struct Wrap {c: Cell}
@@ -97,8 +97,8 @@ class IdentityTest : LumosTest() {
     act main() -> i32 { return 0 }
     """ compile "fun 不能写身份对象"
 
-    @Test
     // fun 只读:读字段、same 判同一,都是纯操作。
+    @Test
     fun funCanReadIdentityAndSame() = this run """
     identity struct C {v: i32}
     fun rd(c: C) -> i32 = c.v
@@ -112,8 +112,8 @@ class IdentityTest : LumosTest() {
     }
     """ expect "3\n1\n"
 
-    @Test
     // val 参数共享:被调方(act)的写入对调用方可见。
+    @Test
     fun actParamWritesAreVisible() = this run """
     identity struct Cell {v: i32}
     act bump(c: Cell) -> i32 {
@@ -179,9 +179,9 @@ class IdentityTest : LumosTest() {
     }
     """ expect "abcd\n4\n5\n0\n"
 
-    @Test
     // 经盒的深层写:字段写穿(b[].v)与数组元素写穿(n[][0]);盒是身份,
     // 槽内值元素写按 COW(先前取出的快照保持旧值)。
+    @Test
     fun mutBoxDeepWrites() = this run """
     identity struct C {v: i32}
     act main() -> i32 {
@@ -198,8 +198,8 @@ class IdentityTest : LumosTest() {
     }
     """ expect "5\n9\n7\n"
 
-    @Test
     // 值元素经盒写:COW 隔离——先前取出的句柄保持旧值,盒槽持有新值。
+    @Test
     fun mutBoxValueSnapshotIsolation() = this run """
     act main() -> i32 {
         val n = mut(array(2))
@@ -221,8 +221,8 @@ class IdentityTest : LumosTest() {
     act main() -> i32 { return 0 }
     """ compile "fun 不能写身份对象"
 
-    @Test
     // x = 2 对 mut[i32] 是类型错误:名字赋值恒为重绑,不写穿。
+    @Test
     fun mutBoxRebindingIsTypeChecked() = this run """
     act main() -> i32 {
         var x = mut(1)
@@ -231,8 +231,8 @@ class IdentityTest : LumosTest() {
     }
     """ compile "类型不匹配"
 
-    @Test
     // 值 struct 含身份字段:外层拷贝浅拷引用,身份对象共享。
+    @Test
     fun valueStructCopySharesIdentityField() = this run """
     identity struct Cell {v: i32}
     struct Wrap {c: Cell}
@@ -257,8 +257,8 @@ class IdentityTest : LumosTest() {
     }
     """ expect "9\n"
 
-    @Test
     // 塌缩定理的另一半:值类型世界的 COW 隔离不受影响。
+    @Test
     fun valueTypesUnchangedByIdentityWorld() = this run """
     struct P {x: i32}
     act main() -> i32 {

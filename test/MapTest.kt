@@ -150,8 +150,8 @@ class MapTest : LumosTest() {
         }
     """ expect "1\n2\n"
 
-    @Test
     // 裸 NAME 键按表达式取值(与 struct 字段名相区别),警告提示字面字符串键写法。
+    @Test
     fun mapLiteralBareNameKeyWarning() {
         val c = Compiler()
         c.emitLlvm("""
@@ -164,8 +164,8 @@ class MapTest : LumosTest() {
         assertTrue(c.warnings.any { it.message.contains("按表达式求值") }, "裸 NAME 键警告缺失:${c.warnings.map { it.message }}")
     }
 
-    @Test
     // 旧冒号形态 #[k: v] 随门面迁移退役:#[ 只构造数组。
+    @Test
     fun hashBrackMapFormRejected() {
         val d = this run "act main -> i32 { val m = #[1: 1]; return 0 }" compileDiagnostic "mismatched input"
         assertEquals(Category.Syntax, d.category)
@@ -268,10 +268,10 @@ class MapTest : LumosTest() {
         }
     }
 
-    @Test
     // 臂结果与 or 右侧直接写字面量(没有前导语句):构造是惰性位置的复合表达式,ANF 把它
     // 包进惰性块——此前原样透传,验证器即拒(core-anf-atomic"match 臂结果 仍是复合表达式
     // CoreMapLit")。
+    @Test
     fun literalAsMatchArmAndCatchRhs() = this run """
         variant Err { bad }
         fun pick(c: bool) -> Map[string, i32] or Err {

@@ -396,10 +396,10 @@ class NumberLiteralTest : LumosTest() {
         """)
     }
 
-    @Test
     // 有符号类型的最小值:`-2^(w-1)` 的带后缀写法。取负的字面量恰好是 2^(w-1) 时去糖折叠成
     // 负字面量——此前留下 UnaryMinus(字面量 2^(w-1)),实例化的值域检查只看字面量本身,
     // `-2147483648'i32` 被拒(字面量 2147483648 超出 i32 值域)。不带负号的同一个字面量照旧越界。
+    @Test
     fun signedMinimumLiteral() {
         this run """
             act main -> i32 {

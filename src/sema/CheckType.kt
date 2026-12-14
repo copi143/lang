@@ -487,7 +487,7 @@ internal fun Check.rejectMisplacedDynArray(ty: SemaType, span: Span): Boolean {
     if (!dynArrayMisplaced(ty)) return false
     diagnostics.error(
         Category.Type, span,
-        "动态界只合法于 &[T, N] 视图或 Addr[[T, N]] 程序员管理地址(外层需 [ ] 或 Addr[ ] 包裹);" + "托管数组的尺寸必须编译期已知",
+        "动态界只合法于 &[T, N] 视图或 Addr[[T, N]] 程序员管理地址(外层需 [ ] 或 Addr[ ] 包裹);托管数组的尺寸必须编译期已知",
     )
     return true
 }

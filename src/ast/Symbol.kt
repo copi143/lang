@@ -195,17 +195,17 @@ data class ContractIdentity(
 ) {
     /** 展示形:铸造路径:函数名(参数) -> 返回。 */
     override fun toString(): String =
-        path.joinToString(".") + ":" + funName + "(" + params.joinToString(", ") { typeName(it) } + ") -> " + typeName(ret)
+        "${path.joinToString(".")}:${funName}(${params.joinToString(", ") { typeName(it) }}) -> ${typeName(ret)}"
 
     private fun typeName(t: SemaType): String = when (t) {
         SemaType.Self -> "Self"
-        is SemaType.Bits -> (if (t.arith == lumos.ast.NumArith.Unsigned) "u" else "i") + t.width
+        is SemaType.Bits -> "${if (t.arith == lumos.ast.NumArith.Unsigned) "u" else "i"}${t.width}"
         SemaType.Str -> "string"
         SemaType.Bool -> "bool"
         SemaType.Char -> "char"
         is SemaType.Struct -> t.name
         is SemaType.Variant -> t.name
-        is SemaType.Array -> "[]" + typeName(t.elem)
+        is SemaType.Array -> "[]${typeName(t.elem)}"
         else -> t.toString()
     }
 }

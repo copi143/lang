@@ -109,8 +109,8 @@ class VariantSetFlowTest : LumosTest() {
         """ compile "match 表达式需要穷尽:未覆盖 green"
     }
 
-    @Test
     // 可靠性红线：被调函数内嵌套 lambda 的非局部 return 与同名形参（遮蔽变体成员名）均不得漏判。
+    @Test
     fun crossFunctionNonLocalReturnAndParamShadowAreSound() {
         this run """
         $decls

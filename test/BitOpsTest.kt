@@ -32,8 +32,8 @@ class BitOpsTest : LumosTest() {
     }
     """ expect "16\n-4\n60\n15\n"
 
-    @Test
     // 移位量恒 i32,按左操作数宽度截断/扩展;i64 << 40 不丢高位。
+    @Test
     fun wideShiftsTruncateOrExtendAmount() = this run """
     act main -> i32 {
         val big = 1'i64 << 40
@@ -107,8 +107,8 @@ class BitOpsTest : LumosTest() {
         this run "act main -> i32 { val x = 1 << 2'i64 ; return 0 }" compile "类型不匹配"
     }
 
-    @Test
     // 按位非(!x)在无符号类型上:去糖是 `x ^ 全 1`（2^w-1），同时支持期望类型向下传递（val z: u8 = !0）。
+    @Test
     fun bitwiseNotOnUnsignedTypes() = this run """
         fun inv(x: u8) -> u8 { return !x }
         act main -> i32 {

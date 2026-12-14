@@ -7,8 +7,8 @@ import kotlin.test.Test
  * 泛型约束([T: C])与实现集 ⊇ 需求集判定随后(Round 2)。
  */
 class ContractTest : LumosTest() {
-    @Test
     // 方法式与限定式完全等价(§15.5);string 接收者同权。
+    @Test
     fun implAndBothCallForms() = this run """
     contract Show {
         show(a: Self) -> string
@@ -26,8 +26,8 @@ class ContractTest : LumosTest() {
     }
     """ expect "pt\npt\nstr\nstr\n"
 
-    @Test
     // 标量接收者;伪类型字面量接收者按梯子凝固后命中能力集(3.show() → i32)。
+    @Test
     fun scalarReceiverAndPseudoMaterialize() = this run """
     contract Num {
         show(a: Self) -> string
@@ -41,9 +41,9 @@ class ContractTest : LumosTest() {
     }
     """ expect "int\nint\nint\n"
 
-    @Test
     // Named :> Show:Named 集合含 Show:foo(继承身份不重算,保留铸造路径);
     // 限定式沿集合解析回铸造根的实现。
+    @Test
     fun dependencyResolvesToMintingRoot() = this run """
     contract Show {
         show(a: Self) -> string
@@ -63,8 +63,8 @@ class ContractTest : LumosTest() {
     }
     """ expect "P-show\nP-show\nP-name\n"
 
-    @Test
     // 互为超集 = 同一集合的多个名字(别名等价,合法);双向可调。
+    @Test
     fun aliasCycleCondenses() = this run """
     contract A :> B { foo(a: Self) -> i32 }
     contract B :> A { bar(a: Self) -> i32 }
@@ -107,9 +107,9 @@ class ContractTest : LumosTest() {
         act main -> i32 { val x = X#{ v: 0 } ; print(Small.foo(x)) ; return 0 }""" compile "契约 Small 的集合里没有函数 foo"
     }
 
-    @Test
     // 需求集内同名多身份合法——组合永不失败。方法式默认一个都不选:泛型体内不带限定
     // 的调用在调用处点名;铸造根的限定式照常;同一身份经菱形继承仍是一个身份。
+    @Test
     fun demandSetNameCollisionSelectsNoneByDefault() {
         val src = """
             contract A { foo(a: Self) -> i32 }
@@ -143,9 +143,9 @@ class ContractTest : LumosTest() {
         """ expect "1\n"
     }
 
-    @Test
     // default 行:显式选中方法式默认的身份,其余身份用限定式;以本契约名限定也走默认。
     // 具体类型上的方法式调用仍走能力集纪律(不借契约的默认)。
+    @Test
     fun defaultLineSelectsMethodStyleIdentity() {
         val src = """
             contract A { foo(a: Self) -> i32 }
@@ -174,9 +174,9 @@ class ContractTest : LumosTest() {
             .replace("print(C.foo(x))", "print(C.foo(x))\n                print(g(Y#{ v: 0 }))") compile "需求集未满足"
     }
 
-    @Test
     // 默认沿依赖边纯传递:该名字的身份集合不变就沿用(D :> C 只加新函数);并入第三个
     // foo 后集合变了,不再传递;两个来源的默认不一致视为没有默认,本契约表态后恢复。
+    @Test
     fun defaultPassesThroughOnlyWhileTheIdentitySetIsUnchanged() {
         val pre = """
             contract A { foo(a: Self) -> i32 }
@@ -247,10 +247,10 @@ class ContractTest : LumosTest() {
         """.trimIndent() expect "2\n"
     }
 
-    @Test
     // default 行的对照:右侧是两段的铸造根(根内按名唯一)、函数名与左侧一致、身份须在
     // 本契约需求集内、同名不重复;第一个词不是 default 的行不认。唯一身份的名字也可写
     // (预先钉住默认)。
+    @Test
     fun defaultLineValidation() {
         fun c(body: String, extra: String = "") = """
             contract A { foo(a: Self) -> i32 }
@@ -287,9 +287,9 @@ class ContractTest : LumosTest() {
         """ expect "x\n"
     }
 
-    @Test
     // 约束组合 [T: A + B] 是匿名的需求集,同一条规则:并集里唯一就能用;同名多身份只从
     // "该名字的身份集合与并集相同"的来源契约接默认;接不到就用限定式或定义具名契约。
+    @Test
     fun constraintCombinationUsesTheSameRule() {
         val pre = """
             contract A {
@@ -321,9 +321,9 @@ class ContractTest : LumosTest() {
         this run "$pre\nfun g[T: A + C](x: T) -> i32 { return x.foo() }\n$main" expect "2\n"
     }
 
-    @Test
     // 实现的限定路径必须唯一确定身份:派生契约名下有同名多身份时写铸造根(写了默认
     // 也不行——默认只管调用,不管实现的是谁)。
+    @Test
     fun implThroughCollidedDerivedNameRejected() {
         this run """
         contract A { foo(a: Self) -> i32 }
@@ -398,8 +398,8 @@ class ContractTest : LumosTest() {
         this run "fun Unknown.foo(a: i32) -> i32 { return 1 }\nact main -> i32 { return 0 }" compile "未定义的契约 Unknown"
     }
 
-    @Test
     // Self 定位三形态:首参数(方法形态)/其他参数位(按该位实参定位)/仅返回位(构造,期望定位)。
+    @Test
     fun selfPositioningForms() = this run """
     contract Pick { pick(a: i32, b: Self) -> bool }
     contract Make { from_i32(x: i32) -> Self }
@@ -443,8 +443,8 @@ class ContractTest : LumosTest() {
 
     // ----- 泛型约束(§15.1 定位:约束 = 需求集;分派方式是实现策略) -----
 
-    @Test
     // 泛型体内方法式/构造形态的符号化分派;对象类型逐实例(string/Point 各自解析实现)。
+    @Test
     fun constrainedDispatchAllForms() = this run """
     contract Show { show(a: Self) -> string }
     contract Make { from_i32(x: i32) -> Self }
@@ -463,9 +463,9 @@ class ContractTest : LumosTest() {
     }
     """ expect "pt\nstr\n7\n"
 
-    @Test
     // 约束参数嵌套传递:外层实例化的类型替换沿嵌套调用传递,
     // 内层分派按具体类型解析(曾经的 AnyObj 归约丢失分派信息,已豁免)。
+    @Test
     fun nestedConstrainedDispatch() = this run """
     contract Show { show(a: Self) -> string }
     struct Point {x: i32}
@@ -502,8 +502,8 @@ class ContractTest : LumosTest() {
     act main() -> i32 { print(outer(Point#{ x: 1 })) ; return 0 }
     """ expect "pt\n"
 
-    @Test
     // T: Named 的需求集 = Named 集合(⊇ Show:show,铸造身份保留)——体内可调 show。
+    @Test
     fun dependencyTransitiveDemand() = this run """
     contract Show { show(a: Self) -> string }
     contract Named :> Show { name(a: Self) -> string }
@@ -516,8 +516,8 @@ class ContractTest : LumosTest() {
 
     // ----- 完整性体检第二轮:组合盲区矩阵 -----
 
-    @Test
     // 归属类型矩阵:定长数组/标量族(u8/f64/bool/char)全部可作能力接收者。
+    @Test
     fun receiverKindMatrix() = this run """
     contract Tag { tag(a: Self) -> string }
     fun Tag.tag(a: [i32, 3]) -> string = "arr3"
@@ -536,8 +536,8 @@ class ContractTest : LumosTest() {
     }
     """ expect "arr3\nu8\nf64\nbool\nchar\n"
 
-    @Test
     // 契约函数名撞内建(len):方法式走能力集、裸调走内建、UFCS 函数体内也走能力集。
+    @Test
     fun builtinNameConflictLayers() = this run """
     contract Len2 { len(a: Self) -> i32 }
     struct W {v: i32}
@@ -552,9 +552,9 @@ class ContractTest : LumosTest() {
     }
     """ expect "77\n3\n77\n"
 
-    @Test
     // 契约签名返回 Self or E:深位 Self(Or 内嵌)检测/替换、构造形态归属提取、
     // or 的期望透传(成功类型穿给左侧调用定位实现)。
+    @Test
     fun torEContractReturnAndOrExpectation() = this run """
     contract Make2 { make(s: string) -> Self or CastErr }
     struct Q {v: i32}
@@ -566,8 +566,8 @@ class ContractTest : LumosTest() {
     }
     """ expect "1\n"
 
-    @Test
     // 同名普通函数与能力集并行:无该能力的类型走普通 UFCS;有能力的方法式先命中契约。
+    @Test
     fun plainUfcsCoexistsWithCapabilities() = this run """
     contract C { tag(a: Self) -> string }
     struct X {v: i32}

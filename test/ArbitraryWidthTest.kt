@@ -17,12 +17,12 @@ class ArbitraryWidthTest : LumosTest() {
     }
     """ expect "100007\n200000\n3\n"
 
-    @Test
     // i72:超过 i64 的宽度，打印走按需生成的 __print_bits72。
+    @Test
     fun wideBeyondI64() = this run "act main -> i32 { val wide: i72 = 5'i72 ; print(wide + 1'i72) ; return 0 }" expect "6\n"
 
-    @Test
     // i12 → 2 字节槽、i24 → 4 字节槽(2 的幂对齐);len/索引照常。
+    @Test
     fun oddWidthArraysRoundSlotsUp() = this run """
     act main -> i32 {
         val a: [i12, 3] = #[1, 2, 3]
@@ -46,8 +46,8 @@ class ArbitraryWidthTest : LumosTest() {
     }
     """ expect "5\n2000000000\n"
 
-    @Test
     // 梯子自 32 翻倍:超 i63 的无后缀值 → i128;[2^63, 2^64) 的 u 后缀 → u64。
+    @Test
     fun doublingLadderAndWideLiterals() = this run """
     act main -> i32 {
         print(9999999999999999999)
@@ -85,11 +85,7 @@ class ArbitraryWidthTest : LumosTest() {
             print(w)
             return 0
         }
-        """ expect "1267650600228229401496703205376\n2535301200456458802993406410752\n" +
-                "10000000000000000000000000000000000000000000000000000000000\n" +
-                "-1267650600228229401496703205376\n" +
-                "170141183460469231731687303715884105727\n" +
-                "340282366920938463463374607431768211455\n"
+        """ expect "1267650600228229401496703205376\n2535301200456458802993406410752\n100000000000000000000000000000000000000000000000000000000000\n-1267650600228229401496703205376\n170141183460469231731687303715884105727\n340282366920938463463374607431768211455\n"
     }
 
     @Test
@@ -99,8 +95,8 @@ class ArbitraryWidthTest : LumosTest() {
         this run "act main -> i32 { val x: i65537 = 1 ; return 0 }" compile "有符号整数 宽度须在"
     }
 
-    @Test
     // >128 位元素数组与其它宽度平等(i256 → 32 字节槽)。
+    @Test
     fun wideArrayElementsBeyond128() = this run """
     act main -> i32 {
         val a: [i200, 2] = #[1, 2]

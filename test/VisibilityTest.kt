@@ -62,8 +62,8 @@ class VisibilityTest : LumosTest() {
         struct P { v: i32 }
     """.trimIndent()
 
-    @Test
     // 什么都不写 = 包内可见:同包的导入者经别名 / 通配 / 目录都看得到(匿名包 = 整个程序)。
+    @Test
     fun defaultIsPackageVisible() {
         val d = project("util.lm" to util, "mymod/a.lm" to "fun twice(x: i32) -> i32 = x * 2\n")
         assertEquals(
@@ -85,14 +85,23 @@ class VisibilityTest : LumosTest() {
         )
     }
 
-    @Test
     // prv = 只有本文件:本文件照常可用;经别名 / 通配 / 兄弟成员都访问不到,诊断说明级别。
+    @Test
     fun prvIsFilePrivate() {
         val d = project(
-            "util.lm" to "prv fun secret(x: i32) -> i32 = x\nprv val HIDDEN: i32 = 5\nprv struct Hidden { v: i32 }\n" +
-                "fun user() -> i32 = secret(2) + HIDDEN\n",
-            "mymod/a.lm" to "prv fun inner() -> i32 = 1\npub fun f() -> i32 = inner()\n",
-            "mymod/b.lm" to "pub fun g() -> i32 = a.inner() + 1\n",
+            "util.lm" to """
+                prv fun secret(x: i32) -> i32 = x
+                prv val HIDDEN: i32 = 5
+                prv struct Hidden { v: i32 }
+                fun user() -> i32 = secret(2) + HIDDEN
+            """.trimIndent(),
+            "mymod/a.lm" to """
+                prv fun inner() -> i32 = 1
+                pub fun f() -> i32 = inner()
+            """.trimIndent(),
+            "mymod/b.lm" to """
+                pub fun g() -> i32 = a.inner() + 1
+            """.trimIndent(),
         )
         assertEquals(
             "7\n", runProgram(
@@ -115,8 +124,8 @@ class VisibilityTest : LumosTest() {
         assertHas(compileErrors(d, main("print(util.nope(1))", use)).first(), "util 未导出函数 nope(不存在)")
     }
 
-    @Test
     // 跨包只看得到 pub:经 :: 全局根,或按路径直接 use 另一个包的文件(绕过清单)都一样。
+    @Test
     fun crossPackageSeesOnlyPub() {
         val math = "fun helper(x: i32) -> i32 = x + 1\npub fun double(x: i32) -> i32 = helper(x) + helper(x)\n"
         val viaRoot = "act main -> i32 {\n    print(::mathlib.double(3))\n    return 0\n}\n"
@@ -144,8 +153,8 @@ class VisibilityTest : LumosTest() {
         )
     }
 
-    @Test
     // 包 = 清单目录:src 是文件时,同目录的兄弟文件与入口同包(按 src 前缀算它们算无归属)。
+    @Test
     fun packageIsTheManifestDirectory() {
         val d = project(
             "lumos.toml" to "src = \"src/main.lm\"\n[package]\nname = \"app\"\n",
@@ -168,8 +177,8 @@ class VisibilityTest : LumosTest() {
         assertHas(manifestErrors(m2).first(), "inner 未导出名称 helper:它是包内可见的(没写 pub),当前文件在包外")
     }
 
-    @Test
     // 转发不提升可见性:包内可见的名字经 pub use 仍是包内可见——同包看得到,包外看不到。
+    @Test
     fun forwardingDoesNotLiftVisibility() {
         val lib = "fun helper(x: i32) -> i32 = x + 1\npub fun double(x: i32) -> i32 = x * 2\n"
         fun project(appMain: String): Manifest {
@@ -205,8 +214,8 @@ class VisibilityTest : LumosTest() {
         assertHas(manifestErrors(m).first(), "agg 未导出函数 helper(不存在)")
     }
 
-    @Test
     // 同名不同来源点名(此前是静默:目录面后者覆盖、pub use 转发先到者胜);prv 不进任何面,不构成冲突。
+    @Test
     fun sameNameFromDifferentSourcesIsDiagnosed() {
         val d1 = project("mymod/a.lm" to "fun f() -> i32 = 1\n", "mymod/b.lm" to "fun f() -> i32 = 2\n")
         assertHas(
@@ -233,8 +242,8 @@ class VisibilityTest : LumosTest() {
         )
     }
 
-    @Test
     // 通配导入的包内层:同包看得到,并与 pub 层一起参与同名冲突判定。
+    @Test
     fun globPackageLayer() {
         val d = project("a.lm" to "fun g() -> i32 = 1\n", "b.lm" to "fun g() -> i32 = 2\n")
         val uses = "use \"a.lm.*\"\nuse \"b.lm.*\"\n"
@@ -247,8 +256,8 @@ class VisibilityTest : LumosTest() {
         )
     }
 
-    @Test
     // use 只有两态:普通 use(含显式 prv use)只导入给本文件;pub use 转发。
+    @Test
     fun prvUseIsAnOrdinaryUse() {
         val d = project("b.lm" to "pub fun f() -> i32 = 4\n", "a.lm" to "prv use b = \"b.lm\"\npub fun g() -> i32 = b.f() + 1\n")
         assertEquals(
@@ -259,8 +268,8 @@ class VisibilityTest : LumosTest() {
         assertHas(compileErrors(d, main("print(a.f())", "use a = \"a.lm\"")).first(), "a 未导出函数 f(不存在)")
     }
 
-    @Test
     // 非入口文件的 main 不设特例:默认包内可见,可经别名调用。
+    @Test
     fun nonEntryMainIsAnOrdinaryDeclaration() {
         val d = project("lib.lm" to "fun main() -> i32 = 9\n")
         assertEquals(
@@ -270,8 +279,8 @@ class VisibilityTest : LumosTest() {
         )
     }
 
-    @Test
     // pub 声明的签名引用了没写 pub 的用户类型:可调警告(默认 Warning),级别可调到 Ignore / Error。
+    @Test
     fun publicSignatureExposingNarrowTypeIsWarned() {
         fun messages(src: String, lint: LintSettings = LintSettings()): List<String> {
             val c = Compiler(lint)
@@ -308,8 +317,8 @@ class VisibilityTest : LumosTest() {
         )
     }
 
-    @Test
     // 悬停显示有效可见性:可见性没有关键字可看,由 LSP 补上。
+    @Test
     fun hoverShowsEffectiveVisibility() {
         val src = """
             fun helper(x: i32) -> i32 = x + 1

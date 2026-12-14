@@ -31,8 +31,8 @@ class LoopLabelTest : LumosTest() {
     }
     """ expect "12\n" // 1 + 2 + 4 + 5
 
-    @Test
     // 若 continue 跳到 cond 而跳过递增，这里会死循环/结果错误。
+    @Test
     fun continueInForDoesNotSkipStep() = this run """
     act main -> i32 {
         for i in 0..4 {
@@ -43,8 +43,8 @@ class LoopLabelTest : LumosTest() {
     }
     """ expect "0\n2\n3\n"
 
-    @Test
     // for-in 的索引递增同样在 step：continue 后必须仍能前进。
+    @Test
     fun continueInForInDoesNotSkipIndex() = this run """
     act main -> i32 {
         for ch in "abcd" {
@@ -175,8 +175,8 @@ class LoopLabelTest : LumosTest() {
         """ compile "找不到可跳转的循环标签 nope"
     }
 
-    @Test
     // 标签表跨 lambda 可见:lambda 里的循环不能与外层（lambda 之外的）循环同名。
+    @Test
     fun labelInsideLambdaCannotShadowOuterLoopLabel() {
         this run """
         act main -> i32 {
@@ -329,8 +329,8 @@ class LoopLabelTest : LumosTest() {
         """ expect "116\n216\n316\n" // continue 落到最外层 while：twice 的第二次调用与 7 都不发生
     }
 
-    @Test
     // 目标循环在更外层的 lambda 体里:控制帧由该 lambda 持有,内层 lambda 经 env 转发指针。
+    @Test
     fun breakTargetsLoopInsideEnclosingLambda() {
         this run """
         act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
@@ -351,8 +351,8 @@ class LoopLabelTest : LumosTest() {
         """ expect "4\n503\n"
     }
 
-    @Test
     // 发散性:恒真循环被 lambda 里的 break 指向时可以结束,其后的代码可达。
+    @Test
     fun whileTrueTerminatesOnLambdaBreak() {
         this run """
         act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
@@ -372,9 +372,9 @@ class LoopLabelTest : LumosTest() {
         """ expect "0\n9\n88\n"
     }
 
-    @Test
     // 跨 lambda 的 break/continue 同样受位置纪律约束:回调被保存即拒绝。
     // ( lambda 一旦可以在目标循环结束后被调用,跳转就会落空。)
+    @Test
     fun jumpAcrossEscapingLambdaRejected() {
         this run """
         act keep(cb: act(act(i32) -> unit) -> unit, f: act(i32) -> unit) { cb(f) }
@@ -390,8 +390,8 @@ class LoopLabelTest : LumosTest() {
         """ compile "带跨 lambda break/continue 的 lambda 只能直接传给不会保存该回调的具名函数，或绑定到只被直接调用的局部 val"
     }
 
-    @Test
     // for 里的跨 lambda continue 落到 step:递增照常发生(跳到条件会死循环)。
+    @Test
     fun continueAcrossLambdaInForRunsStep() {
         this run """
         act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
@@ -406,8 +406,8 @@ class LoopLabelTest : LumosTest() {
         """ expect "3\n4\n" // 0..5 上界开:i 取 0..4
     }
 
-    @Test
     // 同一帧里的内外两个循环各持一个控制帧:接力检查由内向外命中各自的循环。
+    @Test
     fun nestedLoopsEachTargetedAcrossLambda() {
         this run """
         act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
@@ -434,8 +434,8 @@ class LoopLabelTest : LumosTest() {
         """ expect "801\n802\n" // 前两轮跳出内层 for,第三轮从同一回调跳出外层 while
     }
 
-    @Test
     // 一个 lambda 同时指向两个外围循环:两个控制帧指针都经 env 转发。
+    @Test
     fun oneLambdaMayTargetTwoEnclosingLoops() {
         this run """
         act each(xs: [i32], f: act(i32) -> unit) { for x in xs { f(x) } }
@@ -463,9 +463,9 @@ class LoopLabelTest : LumosTest() {
         """ expect "10\n500\n801\n20\n500\n802\n30\n"
     }
 
-    @Test
     // 循环帧 id 在 Core 层程序内唯一:用户程序的循环与预导入库的循环不撞号——
     // 否则库里恰好同号的循环会白拿控制帧与接力分支(全程序恰有一个控制帧)。
+    @Test
     fun onlyTargetedLoopGetsControlFrame() {
         val ir = Compiler().emitLlvm(
             """

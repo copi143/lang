@@ -514,8 +514,7 @@ internal fun Check.constRefType(expr: NameExpr, s: ConstSymbol): SemaType {
             if (isForwardConstRef(s)) {
                 diagnostics.error(
                     Category.Name, expr.span,
-                    "常量 ${s.name} 在引用点尚未声明:省略类型的常量按声明序推导," +
-                        "常量必须先声明后引用(不能引用自身)",
+                    "常量 ${s.name} 在引用点尚未声明:省略类型的常量按声明序推导,常量必须先声明后引用(不能引用自身)",
                 )
                 SemaType.Error
             } else {
@@ -820,8 +819,7 @@ internal fun Check.checkDynViewIndex(arr: SemaType.Array, index: StandardExpr, s
     if (immutable) {
         diagnostics.error(
             Category.Type, span,
-            "下标 $idxName 与视图的界同值,必然越界(合法区间 0..$idxName-1;" +
-                "界在构造位点冻结,请用界减一或先收缩界)",
+            "下标 $idxName 与视图的界同值,必然越界(合法区间 0..$idxName-1;界在构造位点冻结,请用界减一或先收缩界)",
         )
     }
 }
@@ -845,8 +843,7 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
                 recv.elem !is SemaType.Array -> {
                     diagnostics.error(
                         Category.Type, expr.span,
-                        "单元素指针 &${TypeDisplay.type(recv.elem)} 只接受 [0](≡ x[]);" +
-                            "按下标访问请 bitcast 为 &[T, N] 数组视图",
+                        "单元素指针 &${TypeDisplay.type(recv.elem)} 只接受 [0](≡ x[]);按下标访问请 bitcast 为 &[T, N] 数组视图",
                     )
                     SemaType.Error
                 }
@@ -950,8 +947,7 @@ internal fun Check.derefExpr(expr: DerefExpr): SemaType {
         else -> {
             diagnostics.error(
                 Category.Type, expr.span,
-                "x[] 取全体只定义于句柄(&T 指针或 mut[T] 盒),实际类型：$recv" +
-                    (if (recv is SemaType.Array || recv == SemaType.Str || recv is SemaType.Map) ";值本身就是全体,直接使用" else ""),
+                "x[] 取全体只定义于句柄(&T 指针或 mut[T] 盒),实际类型：$recv${if (recv is SemaType.Array || recv == SemaType.Str || recv is SemaType.Map) ";值本身就是全体,直接使用" else ""}",
             )
             SemaType.Error
         }

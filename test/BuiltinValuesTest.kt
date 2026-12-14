@@ -10,8 +10,8 @@ import kotlin.test.Test
  * - %%logic.* 是审计路径,值不进 %% 调用位(与"内建不作值"同律)。
  */
 class BuiltinValuesTest : LumosTest() {
-    @Test
     // 表达式位:内建常量解析为 bool;def 域与运行期引用都直译字面量。
+    @Test
     fun builtinValuesResolve() = this run """
     def yes() -> bool = true
     fun not(b: bool) -> bool = b == false
@@ -26,8 +26,8 @@ class BuiltinValuesTest : LumosTest() {
     }
     """ expect "1\n1\n1\n0\n"
 
-    @Test
     // 用户同名顶层声明 shadow:表达式位的 true 是用户常量,模式位仍是 bool 字面量。
+    @Test
     fun userShadowExpressionsOnly() = this run """
     val true = 7
     act main() -> i32 {
@@ -41,8 +41,8 @@ class BuiltinValuesTest : LumosTest() {
     }
     """ expect "7\n0\n"
 
-    @Test
     // 模式位恒为字面量:未 shadow 时 bool 覆盖检查照常(穷尽性不回退)。
+    @Test
     fun patternsStayLiteral() = this run """
     fun flag(b: bool) -> i32 = match b {
         true => 10
@@ -55,8 +55,8 @@ class BuiltinValuesTest : LumosTest() {
     }
     """ expect "10\n20\n"
 
-    @Test
     // or 模式与守卫中的 true/false 照常;lambda 捕获位是常量引用(无需捕获)。
+    @Test
     fun orPatternsAndLambdas() = this run """
     fun pick(b: bool) -> i32 = match b {
         true | false => 5
@@ -70,8 +70,8 @@ class BuiltinValuesTest : LumosTest() {
     }
     """ expect "5\n3\n"
 
-    @Test
     // 值路径放开:%%logic.* 表达式位可用,直译字面量(与裸名 true/false 同构)。
+    @Test
     fun builtinValuePathWorks() = this run """
     act main() -> i32 {
         val a = %%logic.true
@@ -82,8 +82,8 @@ class BuiltinValuesTest : LumosTest() {
     }
     """ expect "1\n0\n"
 
-    @Test
     // shadow 语义:用户同名声明覆盖裸名,%% 路径恒指真身(与类型/函数一致)。
+    @Test
     fun builtinValuePathIgnoresShadow() = this run """
     def true() -> i32 = 7
     act main() -> i32 {
@@ -93,8 +93,8 @@ class BuiltinValuesTest : LumosTest() {
     }
     """ expect "7\n1\n"
 
-    @Test
     // 内建函数不作值(需运行时实体);不存在路径点名。
+    @Test
     fun builtinFuncPathStillNotValue() {
         this compile """
         act main() -> i32 {

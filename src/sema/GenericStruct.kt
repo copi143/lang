@@ -17,7 +17,7 @@ import lumos.shared.diag.Span
 
 /** struct 实例化修饰名：按具体类型键(非域归约;注入性编码见 mangleTypeKey)。 */
 internal fun mangleStruct(name: String, args: List<SemaType>): String =
-    name + "$" + args.joinToString("$") { mangleTypeKey(it) }
+    "${name}$${args.joinToString("$") { mangleTypeKey(it) }}"
 
 /** 实例化泛型 struct:字段 sema 替换、具体声明入表；同一实参集只生成一次。 */
 internal fun Check.instantiateStruct(decl: StructDecl, args: List<SemaType>, span: Span): SemaType {

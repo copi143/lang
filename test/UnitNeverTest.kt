@@ -15,8 +15,8 @@ import kotlin.test.assertTrue
  * 数组元素、mut[T] 元素、元组元素、struct 字段。
  */
 class UnitNeverTest : LumosTest() {
-    @Test
     // unit 值位/类型位/相等:值字面量 (),类型拼写只有 unit,== 恒真。
+    @Test
     fun unitValueAndEquality() = this run """
     act main() -> i32 {
         val a = ()
@@ -28,8 +28,8 @@ class UnitNeverTest : LumosTest() {
     }
     """ expect "1\n1\n1\n"
 
-    @Test
     // 类型位 () 禁止:类型必须写 unit,() 只作值字面量。
+    @Test
     fun unitTypeParenSpellingRejected() {
         val d = this run """
         act main() -> i32 {
@@ -40,8 +40,8 @@ class UnitNeverTest : LumosTest() {
         assertEquals(lumos.shared.diag.Category.Syntax, d.category)
     }
 
-    @Test
     // unit 作返回类型与函数值类型;%% 全路径恒可达。
+    @Test
     fun unitTypeReachable() = this run """
     fun nop() -> unit = ()
     act run(f: fun() -> unit) -> i32 {
@@ -56,8 +56,8 @@ class UnitNeverTest : LumosTest() {
     }
     """ expect "1\n"
 
-    @Test
     // 表达式位 if 的发散分支:then 以 return 结束,类型取 else 分支(⊥ ∪ T = T)。
+    @Test
     fun divergingBranchInIfExpr() = this run """
     fun probe(c: bool, n: i32) -> i32 {
         val a = if c { return 5 } else { n }
@@ -70,8 +70,8 @@ class UnitNeverTest : LumosTest() {
     }
     """ expect "42\n5\n"
 
-    @Test
     // fail 表达式位定型 never:与值分支统一;失败路径经 or 可见。
+    @Test
     fun failExprTypedNever() = this run """
     variant E { neg }
     fun pick(c: bool, n: i32) -> i32 or E {
@@ -85,8 +85,8 @@ class UnitNeverTest : LumosTest() {
     }
     """ expect "7\n-1\n"
 
-    @Test
     // or 臂的发散块(此前在绑定位报"期望 i32,实际 Unit")。
+    @Test
     fun divergingOrArm() = this run """
     variant E { neg }
     fun g(n: i32) -> i32 or E {
@@ -106,8 +106,8 @@ class UnitNeverTest : LumosTest() {
     }
     """ expect "3\n-1\n"
 
-    @Test
     // lambda 出口合并:发散出口不进返回类型;非局部 return 的目标帧纪律照旧。
+    @Test
     fun lambdaDivergingExits() = this run """
     variant E { neg }
     act forEach(xs: [i32], f: act(i32) -> unit) -> unit {
@@ -129,9 +129,9 @@ class UnitNeverTest : LumosTest() {
     }
     """ expect "2\n0\n"
 
-    @Test
     // lambda 里的发散分支:leave 收尾的分支类型是 VoidNever(与 return 同款),不参与
     // 分支统一——此前 leave 的节点类型停留在缺省的 Unit,被误报"期望 Unit,实际 i32"。
+    @Test
     fun leaveBranchUnifiesLikeReturn() = this run """
     fun each(xs: [i32], f: fun(i32) -> i32) -> i32 { return f(xs[0]) }
     act main -> i32 {
@@ -149,16 +149,16 @@ class UnitNeverTest : LumosTest() {
     }
     """ expect "3\n8\n"
 
-    @Test
     // 空 match 仅对 never 合法(平凡穷尽);参数位 never 可声明。
+    @Test
     fun emptyMatchOnNever() = this compile """
     fun absorb(n: never) -> i32 = match n {
     }
     act main() -> i32 { return 0 }
     """ expect null
 
-    @Test
     // 非 never 的空 match 仍拒绝。
+    @Test
     fun emptyMatchOnOtherRejected() = this compile """
     act main() -> i32 {
         val x = match 1 {
@@ -167,8 +167,8 @@ class UnitNeverTest : LumosTest() {
     }
     """ compile "match 至少需要一个分支"
 
-    @Test
     // 承诺光谱最底极:Addr[never] 纯地址(无内容主张),@rawmem 声明合法。
+    @Test
     fun addrNeverAllowed() = this compile """
     @rawmem
     ffi fun get_handle() -> Addr[never]
@@ -177,8 +177,8 @@ class UnitNeverTest : LumosTest() {
     act main() -> i32 { return 0 }
     """ expect null
 
-    @Test
     // -> never 声明位 v1 点名拒绝(fun/act 同;函数值类型不受限)。
+    @Test
     fun neverReturnDeclRejected() {
         val d = this compile """
         fun bad() -> never { }
@@ -187,22 +187,22 @@ class UnitNeverTest : LumosTest() {
         assertEquals(lumos.shared.diag.Category.Unimplemented, d.category)
     }
 
-    @Test
     // &never/&unit 指针元素拒绝:(&T 承诺一个有效元素,零大小/无值无意义)。
+    @Test
     fun ptrElemRejected() = this compile """
     fun bad(p: &never) -> i32 { return 0 }
     act main() -> i32 { return 0 }
     """ compile "指针元素不能是 unit/never"
 
-    @Test
     // never 不进 T or E / Result(v1)。
+    @Test
     fun neverInOrAndResultRejected() = this compile """
     fun bad() -> i32 or never { return 0 }
     act main() -> i32 { return 0 }
     """ compile "never 不进 T or E"
 
-    @Test
     // 数组元素域不含 unit/never(白名单既有消息)。
+    @Test
     fun arrayOfUnitRejected() = this compile """
     act main() -> i32 {
         val xs: [unit] = #[()]
@@ -210,8 +210,8 @@ class UnitNeverTest : LumosTest() {
     }
     """ compile "数组元素只支持"
 
-    @Test
     // 类型构造器不协变:Addr[never] 不得隐式当 Addr[T] 用(bitcast 才是通道)。
+    @Test
     fun noVarianceFromAddrNever() = this compile """
     @rawmem
     ffi fun get_handle() -> Addr[never]
@@ -222,8 +222,8 @@ class UnitNeverTest : LumosTest() {
     act main() -> i32 { return 0 }
     """ compile "类型不匹配"
 
-    @Test
     // unit/never 是软关键字:用户同名声明合法 shadow,真内建经 %% 恒可达。
+    @Test
     fun shadowableSoftKeywords() = this run """
     struct unit { v: i32 }
     act main() -> i32 {
@@ -235,8 +235,8 @@ class UnitNeverTest : LumosTest() {
     }
     """ expect "5\n1\n"
 
-    @Test
     // and/or 组合:发散臂与 && || 短路的交互照常(short-circuit 右侧可发散)。
+    @Test
     fun divergenceInLogicRhs() = this run """
     variant E { neg }
     fun check(n: i32) -> bool or E {
@@ -250,10 +250,10 @@ class UnitNeverTest : LumosTest() {
     }
     """ expect "1\n0\n"
 
-    @Test
     // 分支统一 ⊥ ∪ T = T 对 break/continue 同样成立:值位 if 的一臂是跳转时不参与统一。
     // 此前语句位的 break/continue 只做跳转合法性检查、不定型,块尾取到默认的 Unit,
     // `if c { continue } else { 1 }` 被"期望 Unit"拒绝(return/leave 与 match 臂不在此列)。
+    @Test
     fun jumpArmOfValueIfIsDivergent() = this run """
         act main -> i32 {
             outer@for i in 0..3 {

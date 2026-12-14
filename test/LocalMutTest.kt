@@ -22,8 +22,8 @@ class LocalMutTest : LumosTest() {
     act main() -> i32 { print(counter()) ; return 0 }
     """ expect "12\n"
 
-    @Test
     // 别名共享:同一函数内的两个绑定是同一身份(写穿互见)——盒的内部语义不变。
+    @Test
     fun localBoxAliasSharesIdentity() = this run """
     fun run() -> i32 {
         val a = mut(5)
@@ -34,8 +34,8 @@ class LocalMutTest : LumosTest() {
     act main() -> i32 { print(run()) ; return 0 }
     """ expect "7\n"
 
-    @Test
     // 循环累加器:不逃逸 mut 的典型场景(替代闭包捕获可变状态)。
+    @Test
     fun localBoxAccumulatorLoop() = this run """
     fun sum(n: i32) -> i32 {
         val acc = mut(0)
@@ -80,11 +80,11 @@ class LocalMutTest : LumosTest() {
     act main() -> i32 { return 0 }
     """ compile "lambda 不能捕获局部 mut 盒"
 
-    @Test
     // 盒存 identity struct 字段:声明期字段域限制先拦(Mut 不在字段类型集),
     // 读出盒值返回仍触发逃逸门(返回通道;局部衍生的盒带 local 标记)——
     // 断言语义锁逃逸消息本身(曾用 compile "" 空断言:字段域消息即满足,
     // 逃逸门被删也照绿)。字段存储通道由声明期拒绝覆盖,逃逸门在此不可达。
+    @Test
     fun escapingIntoContainerIsRejected() = this compile """
     identity struct Holder { m: mut[i32] }
     fun stash() -> i32 {
@@ -96,8 +96,8 @@ class LocalMutTest : LumosTest() {
 
     // ---- act 兼容:现有共享语义不变 ----
 
-    @Test
     // act 创建的盒是共享语义(non-local):返回、传参、写入照常。
+    @Test
     fun actBoxSemanticsUnchanged() = this run """
     act make() -> mut[i32] {
         val n = mut(41)
@@ -113,8 +113,8 @@ class LocalMutTest : LumosTest() {
     }
     """ expect "42\n99\n"
 
-    @Test
     // def 域:mut 盒是运行时堆对象,编译期无堆——构造位直接点名。
+    @Test
     fun defMutIsRejected() = this compile """
     def d() -> i32 {
         val n = mut(1)
@@ -123,8 +123,8 @@ class LocalMutTest : LumosTest() {
     act main() -> i32 { return 0 }
     """ compile "def 求值暂不支持 mut 盒"
 
-    @Test
     // act 写共享盒:fun 调不了 act,转交链封死;act 域内的写入照常。
+    @Test
     fun actWritesSharedBox() = this run """
     act bump(n: mut[i32]) -> i32 {
         n[] += 5
@@ -138,9 +138,9 @@ class LocalMutTest : LumosTest() {
     }
     """ expect "15\n15\n"
 
-    @Test
     // 臂结果直接写盒构造(没有前导语句):构造是惰性位置的复合表达式,ANF 把它包进惰性块——
     // 此前原样透传,验证器即拒(core-anf-atomic"match 臂结果 仍是复合表达式 CoreMutNewExpr")。
+    @Test
     fun boxConstructorAsMatchArm() = this run """
     act main() -> i32 {
         val k = '0

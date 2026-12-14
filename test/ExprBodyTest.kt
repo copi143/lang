@@ -4,8 +4,8 @@ import kotlin.test.Test
 
 /** 函数表达式体:`= expr` 严格展开为 `{ return expr }`(AstBuilder 合成，下游零改动)。 */
 class ExprBodyTest : LumosTest() {
-    @Test
     // fun/act/def/契约实现四种声明位全部接受表达式体。
+    @Test
     fun allColorsAndContractImpls() = this run """
     contract Show {
         show(a: Self) -> string
@@ -46,8 +46,8 @@ class ExprBodyTest : LumosTest() {
     }
     """ expect "done\n"
 
-    @Test
     // 泛型函数表达式体:伪类型/梯子物化照常工作。
+    @Test
     fun genericFunAndPseudoAdaptation() = this run """
     fun id[T](x: T) -> T = x
     fun fortyTwo() -> i32 = 42

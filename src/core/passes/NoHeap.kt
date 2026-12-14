@@ -116,8 +116,7 @@ class NoHeap(private val program: CoreProgram) {
                                 } else {
                                     fail(
                                         expr.span,
-                                        "@mem(\"local\"):被调 ${callee.name} 无法改写为无堆分配版本" +
-                                                "(struct 参数含存储/转发/值语义使用,或含 lambda)",
+                                        "@mem(\"local\"):被调 ${callee.name} 无法改写为无堆分配版本(struct 参数含存储/转发/值语义使用,或含 lambda)",
                                     )
                                 }
                             }
@@ -818,8 +817,7 @@ private class RegionEscapeCheck(
                     if (slot != null && (slot in f.be || model.holdsRegion(f, slot))) {
                         model.fail(
                             expr.span,
-                            "@mem(region):闭包捕获 ${cap.name} 逃逸出函数域(env 超过 region 帧," +
-                                "物化未实施,v1 不可逃逸)",
+                            "@mem(region):闭包捕获 ${cap.name} 逃逸出函数域(env 超过 region 帧,物化未实施,v1 不可逃逸)",
                         )
                     }
                 }
@@ -829,11 +827,6 @@ private class RegionEscapeCheck(
         }
     }
 }
-
-
-
-
-
 
     /** 分配类构造(L3 region 逃逸判定口径):**全部**堆对象产物(record/数组
      *  字面量/Map 字面量/变体/分配类内建调用)。字符串 `+` 运算符(Str 操作数

@@ -132,9 +132,7 @@ class CoreOwnership(internal val program: CoreProgram) {
 
     internal fun isFlatSema(ty: SemaType): Boolean = (ty as? SemaType.Struct)?.name in program.flat
 
-
     // ------------------------------------------------------ 失败偏序（FailOrder 投影）
-
 
     // ----- 状态工具 -----
 
@@ -405,6 +403,5 @@ class CoreOwnership(internal val program: CoreProgram) {
     // 否则入口 rt_retain（共享计数以保失败时原对象不动）
     internal fun cloneAtEntry(coreFun: CoreFunction): Boolean =
         coreFun.failPlanViolation != false
-
 
 }

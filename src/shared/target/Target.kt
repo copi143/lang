@@ -48,8 +48,7 @@ data class Target(
             } else {
                 EnvSpec.parse(envKey) ?: run {
                     error(
-                        "env 形态非法:「$envKey」(合法:none 或 <os>+<runtime>;" +
-                            "os 取 linux/windows/unknown,runtime 取 glibc/musl/ucrt/syscall/kernel)"
+                        "env 形态非法:「$envKey」(合法:none 或 <os>+<runtime>;os 取 linux/windows/unknown,runtime 取 glibc/musl/ucrt/syscall/kernel)"
                     )
                     return null
                 }

@@ -57,10 +57,10 @@ class LowerForTest {
         assertTrue(scope.block.stmts.any { it is CoreWhileStmt })
     }
 
-    @Test
     // 泛型函数体里的 for-in:LowerFor 合成的 len 调用带模板类型([T])的内建符号,Monomorphize
     // 须一并替换——此前内建符号不在替换之列,实例体的符号仍含类型变量,验证器拒绝
     // (泛型函数体里的 for x in xs 一律编译失败)。
+    @Test
     fun forInInsideGenericFunctionIsMonomorphised() {
         val core = Compiler().lowerToCore(
             """

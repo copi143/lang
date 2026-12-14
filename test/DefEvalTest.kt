@@ -12,9 +12,9 @@ import kotlin.test.assertTrue
  */
 class DefEvalTest : LumosTest() {
 
-    @Test
     // 回归:u64 回绕值以 Long 位模式承载，编译期比较必须按无符号序,
     // 与运行时 Ugt 一致(否则 def 折叠出与运行时相反的 bool)。
+    @Test
     fun unsignedWraparoundComparesLikeRuntime() = this run """
     def big() -> bool { return (5'u64 - 10'u64) > 1'u64 }
     def small() -> bool { return 1'u64 < 5'u64 }
@@ -27,8 +27,8 @@ class DefEvalTest : LumosTest() {
     }
     """ expect "1\n1\n"
 
-    @Test
     // 编译期 len 与运行时 rt_str_len 同为码点计数(非 UTF-16 单位数)。
+    @Test
     fun defStringLengthIsCodepointBased() = this run """
     val N = len("😀中")
     val M = len("abc")
@@ -165,8 +165,8 @@ class DefEvalTest : LumosTest() {
     }
     """ expect "3\n7\n8\nhello, world\n12\n"
 
-    @Test
     // P1: def 域结构体字段访问。
+    @Test
     fun structFieldAccessInDef() = this run """
     struct Rect { w: i32, h: i32 }
     def area(r: Rect) -> i32 { return r.w * r.h }
@@ -178,8 +178,8 @@ class DefEvalTest : LumosTest() {
     }
     """ expect "12\n14\n"
 
-    @Test
     // P2: def 域结构体构造与嵌套字段访问。
+    @Test
     fun structConstructionInDef() = this run """
     struct Pt { x: i32, y: i32 }
     def origin() -> Pt { return Pt#{ x: 0, y: 0 } }
@@ -194,9 +194,9 @@ class DefEvalTest : LumosTest() {
     @Test
     fun runawayWhileIsBounded() = this run "def spin() -> i32 {\n    var i = 0\n    while true { i = i + 1 }\n    return i\n}\nact main -> i32 { print(spin()) ; return 0 }" compile "def 求值循环超过"
 
-    @Test
     // 当值用的 match 必须穷尽:Check 静态拒绝(此前只有 def 编译期求值恰好撞上未命中的
     // 实参才报错——换成普通函数就是带着零值继续执行)。
+    @Test
     fun unmatchedMatchArmIsReported() = this run """
     def pick(n: i32) -> i32 {
         return match n {
@@ -206,8 +206,8 @@ class DefEvalTest : LumosTest() {
     act main -> i32 { print(pick(2)) ; return 0 }
     """ compile "match 表达式需要穷尽"
 
-    @Test
     // 语句位 match 在 def 域同样必须穷尽；刻意跳过剩余情况写 `_ => ()` 正常折叠。
+    @Test
     fun statementMatchNeedsCatchAllInDef() {
         this run """
         def note(n: i32) -> unit { }
@@ -233,17 +233,17 @@ class DefEvalTest : LumosTest() {
         """ expect "2\n1\n"
     }
 
-    @Test
     // def 定义即求值:未被引用的 def 常量错误同样暴露。
     // 整型伪值在 Check 折叠层即报除零(早于 def 求值)。
+    @Test
     fun divisionByZeroIsReportedEvenWhenUnused() = this run "val X: i32 = 1 / 0\nact main -> i32 { return 0 }" compile "编译期除零"
 
     @Test
     fun excessiveRecursionIsBounded() = this run "def f(n: i32) -> i32 { return f(n) }\nact main -> i32 { print(f(1)) ; return 0 }" compile "def 求值递归过深"
 
-    @Test
     // 双模式:常量实参编译期折叠;含运行时值的调用(fun/lambda/体内)按普通
     // 纯函数运行时调用——def 的纯度(只调 def、无副作用)由 Check 保证。
+    @Test
     fun defCallsWithRuntimeArgumentsFallBackToRuntime() = this run """
     val base: i32 = 100
     def scale(x: i32, k: i32) -> i32 { return x * k + base }
@@ -279,8 +279,8 @@ class DefEvalTest : LumosTest() {
 
     // ----- L1:for-in 与内建纯函数表(def 域与运行时逐对对照) -----
 
-    @Test
     // range 开区间计数 / 数组元素序 / string 标量序,def 折叠输出。
+    @Test
     fun forInAllThreeForms() = this run """
     def sumRange(n: i32) -> i32 { var s = 0 ; for i in 0..n { s = s + i } ; return s }
     def sumArr(xs: [i32]) -> i32 { var s = 0 ; for x in xs { s = s + x } ; return s }
@@ -297,8 +297,8 @@ class DefEvalTest : LumosTest() {
     }
     """ expect "10\n60\n0\n"
 
-    @Test
     // abs/min/max:def 折叠值与运行时路径逐对相同(每行两遍)。
+    @Test
     fun scalarBuiltinsDefMatchesRuntime() = this run """
     fun rtAbs(x: i32) -> i32 { return abs(x) }
     fun rtAbsF(x: f64) -> f64 { return abs(x) }
@@ -317,9 +317,9 @@ class DefEvalTest : LumosTest() {
     }
     """ expect "42\n42\n3\n3\n9\n9\n1\n1\n"
 
-    @Test
     // find(码点序返回)/contains/starts_with/ends_with/upper/lower/trim/substr(字节偏移):
     // def 与运行时同输入同输出;多字节串验证 find 的码点换算。
+    @Test
     fun stringBuiltinsDefMatchesRuntime() = this run """
     fun rt() -> i32 { return find("héllo world", "world") }
     def df() -> i32 { return find("héllo world", "world") }
@@ -358,8 +358,8 @@ class DefEvalTest : LumosTest() {
         this run "def f() -> string { return str(#[h'FF, h'FE]) }\nact main -> i32 { print(f()) ; return 0 }" compile "不是合法 UTF-8"
     }
 
-    @Test
     // 四件套锁定:int/bool/char 字面量、范围(开区间)、or —— def 域 match 全部可折叠。
+    @Test
     fun matchLiteralPatternFamiliesInDef() = this run """
     def cls(n: i32) -> i32 { return match n { 1 | 2 => 10  3..6 => 20  _ => 30 } }
     def fb(b: bool) -> i32 { return match b { true => 1 _ => 0 } }
@@ -372,8 +372,8 @@ class DefEvalTest : LumosTest() {
     }
     """ expect "10\n20\n30\n1\n0\n7\n8\n9\n"
 
-    @Test
     // P4: def 域 struct 模式匹配。
+    @Test
     fun matchStructPatternInDef() = this run """
     struct Rect { w: i32, h: i32 }
     def classify(r: Rect) -> string {
@@ -403,8 +403,8 @@ class DefEvalTest : LumosTest() {
 
     // ----- def 域限制与运行期相关求值失败(显式点名而非静默错求值) -----
 
-    @Test
     // P0: match 守卫——命中守卫进入臂，守卫为假则继续下一臂。
+    @Test
     fun matchGuardInDefWorks() = this run """
     def classify(n: i32) -> string {
         return match n {
@@ -458,9 +458,9 @@ class DefEvalTest : LumosTest() {
         """ compile "def 求值暂不支持带标签循环"
     }
 
-    @Test
     // P4: fail 作为编译期断言，导致编译期求值失败并转为带位置诊断。
     // fail 操作数需为错误类型；此处验证 fail 本身不再被 "暂不支持" 拒绝。
+    @Test
     fun failInDefIsCompileTimeAssert() = this run """
     variant E {bad}
     def f() -> i32 or E {
@@ -496,8 +496,8 @@ class DefEvalTest : LumosTest() {
     @Test
     fun infiniteFloatToIntIsReported() = this run "def f() -> i32 { return (1.0 / 0.0) to i32 }\nact main -> i32 { print(f()) ; return 0 }" compile "def 求值：浮点转整数越界"
 
-    @Test
     // funType 统一支持 (DEF | FUN | ACT)：def(...) 可作函数值类型，且颜色满足 def ⊆ fun ⊆ act。
+    @Test
     fun defFunctionTypeAndColorSubtyping() {
         this run """
         def inc(x: i32) -> i32 { return x + 1 }

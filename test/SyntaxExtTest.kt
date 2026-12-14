@@ -9,8 +9,8 @@ import kotlin.test.Test
 class SyntaxExtTest : LumosTest() {
     // ----- % 取模 -----
 
-    @Test
     // 余数符号性跟随除法:无符号走 URem,有符号走 SRem。
+    @Test
     fun moduloSignedAndUnsigned() = this run """
     act main -> i32 {
         print(7 % 3); print(-7 % 3); print(7'u8 % 3'u8)
@@ -23,8 +23,8 @@ class SyntaxExtTest : LumosTest() {
     @Test
     fun moduloRejectsFloat() = this run "act main -> i32 { val x = 1.5 % 0.5 ; return 0 }" compile "取模(%)仅支持整数"
 
-    @Test
     // 无后缀字面量按对侧类型协同:a_i64 % 2 的 2 是 i64。
+    @Test
     fun moduloJoinsLiteralCooperation() = this run "fun f(a: i64) -> i64 { return a % 2 } act main -> i32 { print(f(9)); return 0 }" expect "1\n"
 
     // ----- ! 逻辑非 -----
@@ -40,8 +40,8 @@ class SyntaxExtTest : LumosTest() {
     }
     """ expect "1\n2\n3\n"
 
-    @Test
     // 一元 ! 只接受 bool 与整数；字符串 / 浮点拒绝，且条件位写 !1 仍被 bool 期望拦截。
+    @Test
     fun unaryNotRejectsNonBoolNonInt() {
         this run "act main -> i32 { val x = !\"a\" ; return 0 }" compile "一元 ! 只支持 bool（逻辑非）或支持按位的整数（按位非）"
         this run "act main -> i32 { if !1 { print(1) } ; return 0 }" compile "类型不匹配"
@@ -49,8 +49,8 @@ class SyntaxExtTest : LumosTest() {
 
     // ----- 科学计数法 -----
 
-    @Test
     // p/n 即指数标记(正/负),+/- 在字面量内无特判恒为运算符。
+    @Test
     fun scientificNotationLiterals() = this run """
     act main -> i32 {
         print(1.5p3); print(1.5n3); print(1p5); print(2.5p3'f32); print(2p0)
@@ -78,8 +78,8 @@ class SyntaxExtTest : LumosTest() {
 
     // ----- f' 位形态浮点 -----
 
-    @Test
     // 位模式直译(与值语义的 456'f32 / h'def'f32 互补);宽度由位数决定。
+    @Test
     fun floatByBitPattern() = this run """
     act main -> i32 {
         print(f'3F800000)
@@ -105,8 +105,8 @@ class SyntaxExtTest : LumosTest() {
     act main -> i32 { print(one()); return 0 }
     """ expect "1\n"
 
-    @Test
     // def 域编译期求值同样支持指数。
+    @Test
     fun scientificNotationInDefEval() = this run """
     def half() -> f64 { return 5n1 }
     act main -> i32 { print(half()); return 0 }
@@ -129,8 +129,8 @@ class SyntaxExtTest : LumosTest() {
     @Test
     fun boolMatchMustCoverBothArms() = this run "fun f(b: bool) -> i32 { return match b { true => 1 } }\nact main -> i32 { print(f(true)); return 0 }" compile "bool match 必须覆盖 true 和 false"
 
-    @Test
     // 上界开区间,与 for 的 start..end 一致:1..5 命中 1..4。
+    @Test
     fun rangePatternIsHalfOpen() = this run """
     act main -> i32 {
         val a = match 4 { 1..5 => 100 _ => 200 }
@@ -157,7 +157,7 @@ class SyntaxExtTest : LumosTest() {
     @Test
     fun orPatternRejectsPayloadBinding() = this run "variant Opt {some(i32), none} act main -> i32 { val x = match some(1) { some(n) | none => n _ => 0 } ; return 0 }" compile "or 模式分支不能绑定载荷"
 
-    @Test
     // 绑定的存在性无法在各分支间对齐,or 分支只允许条件形态。
+    @Test
     fun orPatternRejectsCapturingAlternative() = this run "act main -> i32 { val x = match 3 { 1 | n => n _ => 0 } ; return 0 }" compile "or 模式分支不能绑定变量"
 }

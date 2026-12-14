@@ -253,8 +253,8 @@ class StaticValTest : LumosTest() {
         pub fun total() -> i32 = A.a + A.b + A.hidden_default + A.hidden_prv + A.pub_member + A.pkg_member + A.prv_member + M.m + L.l
     """.trimIndent()
 
-    @Test
     // 静态成员与实例字段分表:带静态成员的 struct 照常按字段构造、取字段、比较。
+    @Test
     fun structWithStaticMembersStaysInstantiable() {
         val src = """
             struct P { x: i32 }
@@ -280,8 +280,8 @@ class StaticValTest : LumosTest() {
         this compile src.replace("print(P.scale)", "print(p.scale)") compile "P 没有字段 scale"
     }
 
-    @Test
     // 非入口文件可声明静态成员(owner 随类型内部化);跨文件经 lib.A.a 访问,可见性三级别生效。
+    @Test
     fun staticMemberAcrossFiles() {
         val d = project("lib.lm" to lib)
         val use = "use lib = \"lib.lm\""
@@ -298,8 +298,8 @@ class StaticValTest : LumosTest() {
         assertHas(compileErrors(d, mainOf("print(a)", use)).first(), "未定义")
     }
 
-    @Test
     // 跨包(清单依赖):只有 pub 可达——经 :: 全局根与按路径 use 一样;包内可见的成员在包外点名。
+    @Test
     fun packageVisibleStaticNeedsSamePackage() {
         val math = """
             pub struct A {}
@@ -333,8 +333,8 @@ class StaticValTest : LumosTest() {
         assertHas(errors(manifest(viaPath.replace("A.pubd", "A.pkgd"))).first(), "包内可见的(没写 pub)")
     }
 
-    @Test
     // impl 块头的可见性并入没写可见性的成员;成员自身的 vis 优先。
+    @Test
     fun implBlockVisibilityAppliesToMembersWithoutOwn() {
         val d = project(
             "lib.lm" to """
@@ -358,8 +358,8 @@ class StaticValTest : LumosTest() {
         assertHas(compileErrors(d, mainOf("print(lib.A.c)", use)).first(), "静态成员 A.c 是文件私有的(prv)")
     }
 
-    @Test
     // 省略类型的静态成员按声明序推导:前向/自引用是诊断,不是内部错误。
+    @Test
     fun forwardReferenceBetweenStaticsIsDiagnosed() {
         this compile """
             struct A {}
@@ -390,8 +390,8 @@ class StaticValTest : LumosTest() {
         """ expect "2\n"
     }
 
-    @Test
     // 带类型的静态成员:初值按期望类型核对(此前不核对,错配拖到 LLVM 校验才崩)。
+    @Test
     fun typedStaticMismatchIsDiagnosed() {
         this compile """
             struct A {}
@@ -408,8 +408,8 @@ class StaticValTest : LumosTest() {
         """ expect "3\n"
     }
 
-    @Test
     // 静态成员的修饰与顶层 val 同一条管线:未知注解点名,@when 剪枝,ffi val 导出+段放置。
+    @Test
     fun staticMemberModifiersFollowTopLevelVal() {
         this compile """
             struct A {}
@@ -451,8 +451,8 @@ class StaticValTest : LumosTest() {
         """ compile "ffi 外部符号 Dup 重复"
     }
 
-    @Test
     // 链接期分级:初值含 &函数地址的静态成员实体化为全局,引用点 load(可被其他链接期常量引用)。
+    @Test
     fun linkedStaticMemberHoldsFunctionAddress() {
         this run """
             @normal ffi act cb() { return }
@@ -482,8 +482,8 @@ class StaticValTest : LumosTest() {
         """ compile "def 域不能引用"
     }
 
-    @Test
     // 快速模式:静态成员初值引用的 def 经依赖边可达(此前无边,被裁掉后求值失败)。
+    @Test
     fun fastModeKeepsDefsReachableFromStaticInit() {
         val src = """
             struct A {}
@@ -498,8 +498,8 @@ class StaticValTest : LumosTest() {
         assertTrue("i32 42" in fast, "快速模式下静态成员的 def 依赖应可达:\n$fast")
     }
 
-    @Test
     // 泛型 struct 模板可作 owner:静态成员属于类型本身,不随实例化复制。
+    @Test
     fun genericStructOwnsStatics() {
         this run """
             struct Pair[K, V] { k: K, v: V }
@@ -518,8 +518,8 @@ class StaticValTest : LumosTest() {
         """ expect "1\npair\n1\nx\n"
     }
 
-    @Test
     // 登记纪律:owner 先声明且同文件、不与实例字段同名、值域(无身份类型/标记)、路径形态。
+    @Test
     fun staticMemberRegistrationRules() {
         this compile "val Z.z = 1\nstruct Z {}\nact main -> i32 { return 0 }" compile
             "未知的类型 Z:静态成员的 owner 必须是本文件先声明的 struct 或 mark"
@@ -552,8 +552,8 @@ class StaticValTest : LumosTest() {
         """ compile "只能对结构体取字段"
     }
 
-    @Test
     // LSP:静态成员引用有悬停(签名+种类+可见性)与跳转,类型名之后补全成员,impl 进关键字表。
+    @Test
     fun lspHoverDefinitionAndCompletion() {
         val src = """
             struct A {}

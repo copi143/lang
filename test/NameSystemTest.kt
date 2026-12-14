@@ -8,8 +8,8 @@ import kotlin.test.assertTrue
  * %% 路径恒指编译器内嵌物；内建裸名是预导入别名，用户同名声明 = shadow。
  */
 class NameSystemTest : LumosTest() {
-    @Test
     // 类型位与调用位全形态；任意宽度按名生成；错误变体类型可达。
+    @Test
     fun builtinPathsResolve() = this run """
     act main() -> i32 {
         val a: %%types.num.i32 = 5
@@ -43,8 +43,8 @@ class NameSystemTest : LumosTest() {
         """ compile "类型不匹配"
     }
 
-    @Test
     // 错误 variant 路径全员可达(名录派生;MapErr 曾经缺席树)。
+    @Test
     fun builtinErrorPathsResolve() = this run """
     act main() -> i32 {
         val c: %%types.err.CastErr = CastErr.overflow
@@ -111,8 +111,8 @@ class NameSystemTest : LumosTest() {
         }
     }
 
-    @Test
     // qualifiedName 统一为 `(PP | CC)? NAME (DOT NAME)*`：不允许根前缀的声明位、模式位与构造位由 AstBuilder 清晰点名。
+    @Test
     fun unifiedQualifiedNameValidatesPrefixesByPosition() {
         this run "fun ::foo() -> i32 { return 0 }\nact main -> i32 { return 0 }" compile "函数声明名不能带 :: 前缀"
         this run "val %%x = 1\nact main -> i32 { return 0 }" compile "常量声明名不能带 %% 前缀"

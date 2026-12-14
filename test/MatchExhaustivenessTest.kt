@@ -36,8 +36,8 @@ class MatchExhaustivenessTest : LumosTest() {
 
     // ========== 不穷尽的 match 不能当值用 ==========
 
-    @Test
     // 此前编译通过,运行期没有任何臂命中,x 是未初始化的对象(段错误)。
+    @Test
     fun nonExhaustiveMatchCannotProduceValue() {
         this run """
         $decls
@@ -91,8 +91,8 @@ class MatchExhaustivenessTest : LumosTest() {
         """ expect "3\n3\n"
     }
 
-    @Test
     // 语句位的 match 同样必须穷尽：漏掉变体成员直接拒绝，刻意跳过剩余情况显式写 `_ => ()`。
+    @Test
     fun statementPositionMatchMustAlsoBeExhaustive() {
         this run """
         $decls
@@ -124,8 +124,8 @@ class MatchExhaustivenessTest : LumosTest() {
         """ expect "0\n10\n0\n"
     }
 
-    @Test
     // 末臂带守卫不算闭合:守卫可能失败,控制流仍会落到 match 之后。
+    @Test
     fun guardedLastArmDoesNotCloseTheChain() {
         this run """
         $decls
@@ -143,8 +143,8 @@ class MatchExhaustivenessTest : LumosTest() {
         """ compile "match 表达式需要穷尽:未覆盖 m10"
     }
 
-    @Test
     // struct 的可驳模式(字段直比)同样需要兜底分支。
+    @Test
     fun refutableStructPatternNeedsCatchAll() {
         this run """
         $decls
@@ -175,8 +175,8 @@ class MatchExhaustivenessTest : LumosTest() {
 
     // ========== 按 scrutinee 的可能性集合判定 ==========
 
-    @Test
     // 字面量 scrutinee 的可能性就是它自己:单臂 match 穷尽。
+    @Test
     fun literalScrutineeIsItsOwnPossibilitySet() {
         this run """
         $decls
@@ -193,8 +193,8 @@ class MatchExhaustivenessTest : LumosTest() {
         """ expect "1\n"
     }
 
-    @Test
     // 不可变 val 的可能性取自初值:if 的两支合并。
+    @Test
     fun valInitialiserBranchesMerge() {
         this run """
         $decls
@@ -213,8 +213,8 @@ class MatchExhaustivenessTest : LumosTest() {
         """ expect "1\n2\n"
     }
 
-    @Test
     // var 在条件分支里被改写后汇合为 {m10, m11}:漏掉 m11 仍拒绝。
+    @Test
     fun mutableBindingIsNotInferred() {
         this run """
         $decls
@@ -232,8 +232,8 @@ class MatchExhaustivenessTest : LumosTest() {
         """ compile "match 表达式需要穷尽:未覆盖 m11"
     }
 
-    @Test
     // run { } 内联块、穷尽的 match 作值、顶层常量:来源沿这些形态传递。
+    @Test
     fun runBlockMatchValueAndTopLevelConst() {
         this run """
         $decls
@@ -272,9 +272,9 @@ class MatchExhaustivenessTest : LumosTest() {
         """ expect "3\n7\n1\n30\n"
     }
 
-    @Test
     // i32 / char 用区间表示:字面量与范围模式都参与覆盖。不带后缀的整数字面量(val k = 3)
     // 是伪类型,绑定时的取值同样记下。
+    @Test
     fun integerAndCharDomains() {
         this run """
         $decls
@@ -335,8 +335,8 @@ class MatchExhaustivenessTest : LumosTest() {
         """ compile "match 表达式需要穷尽:未覆盖 7"
     }
 
-    @Test
     // Result / bool 的字面量 scrutinee 同理;来源看不清时维持既有纪律。
+    @Test
     fun boolAndResultLiteralScrutinee() {
         this run """
         $decls
@@ -371,8 +371,8 @@ class MatchExhaustivenessTest : LumosTest() {
         """ compile "bool match 必须覆盖 true 和 false:未覆盖 false"
     }
 
-    @Test
     // 旧检查只看「无守卫的臂里出现过 ok 和 err」,不看顺序:守卫失败时同样落到零值。
+    @Test
     fun resultCoverageCountsOrderAndGuards() {
         this run """
         $decls
@@ -391,8 +391,8 @@ class MatchExhaustivenessTest : LumosTest() {
 
     // ========== Check 与下降层共用同一结论 ==========
 
-    @Test
     // 按可能性穷尽的全发散 match:控制流落不到 match 之后,可以直接作函数尾。
+    @Test
     fun exhaustiveByPossibilityWithAllArmsExiting() {
         this run """
         $decls
@@ -410,8 +410,8 @@ class MatchExhaustivenessTest : LumosTest() {
         """ expect "1\n"
     }
 
-    @Test
     // 不可达的臂不会执行:不参与出口覆盖。
+    @Test
     fun unreachableArmDoesNotCountForExitCoverage() {
         this run """
         $decls

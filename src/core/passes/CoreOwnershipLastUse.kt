@@ -234,7 +234,6 @@ internal fun CoreOwnership.luStmts(list: List<CoreStmt>) {
     for (stmt in list.asReversed()) luStmtB(stmt)
 }
 
-
 internal fun CoreOwnership.luMoveCheck(e: CoreExpr) {
     // 第一遍(活性推进)不落位——见 luBackwardFun 的两遍法注释。
     if (!luRecording) return

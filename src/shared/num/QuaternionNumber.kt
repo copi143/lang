@@ -12,8 +12,7 @@ data class QuaternionNumber(
 ) {
     constructor(r: RationalNumber, i: RationalNumber) : this(r, i, RationalNumber.ZERO, RationalNumber.ZERO)
 
-    operator fun unaryMinus(): QuaternionNumber =
-        QuaternionNumber(-r, -i, -j, -k)
+    operator fun unaryMinus(): QuaternionNumber = QuaternionNumber(-r, -i, -j, -k)
 
     operator fun plus(other: QuaternionNumber): QuaternionNumber =
         QuaternionNumber(r + other.r, i + other.i, j + other.j, k + other.k)
@@ -39,6 +38,13 @@ data class QuaternionNumber(
 
         fun of(real: Long, imag: Long): QuaternionNumber = of(RationalNumber.of(real), RationalNumber.of(imag))
 
+        fun of(r: Long, i: Long, j: Long, k: Long): QuaternionNumber = QuaternionNumber(
+            r = RationalNumber.of(r),
+            i = RationalNumber.of(i),
+            j = RationalNumber.of(j),
+            k = RationalNumber.of(k),
+        )
+
         /** 单位四元数：实部 1 或指定单位分量。 */
         fun unit(component: Char): QuaternionNumber = when (component) {
             'r' -> ONE_R
@@ -47,8 +53,5 @@ data class QuaternionNumber(
             'k' -> ONE_K
             else -> throw IllegalArgumentException("component must be r/i/j/k")
         }
-
-        fun ofComponents(r: Long, i: Long, j: Long, k: Long): QuaternionNumber =
-            QuaternionNumber(RationalNumber.of(r), RationalNumber.of(i), RationalNumber.of(j), RationalNumber.of(k))
     }
 }

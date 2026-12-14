@@ -36,7 +36,6 @@ class LowToLlvm(
     private val rtFns = mutableMapOf<String, Pair<Long, Long>>()
     private val globalValues = mutableMapOf<String, Long>()
 
-
     /** 构建模块并在其生命周期内导出:文本(IR 检查/测试/--emit-llvm)或对象文件(生产链接)。 */
     private fun <T> buildAndExport(export: (LlvmModule) -> T): T = m.use { m ->
         // 函数声明先于全局:链接期常量(&f)的初始化式经 llvmFns 解析函数符号。

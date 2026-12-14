@@ -148,8 +148,7 @@ class CompileFuzzGen(seed: Long) {
 
     private data class FunTy(val params: List<Ty>, val ret: Ty, val act: Boolean) : Ty {
         override val name: String =
-            (if (act) "act" else "fun") + "(" + params.joinToString(", ") { it.name } + ")" +
-                (if (ret is UnitTy) "" else " -> ${ret.name}")
+            "${if (act) "act" else "fun"}(${params.joinToString(", ") { it.name }})${if (ret is UnitTy) "" else " -> ${ret.name}"}"
         override val printable = false
     }
 
@@ -303,15 +302,16 @@ class CompileFuzzGen(seed: Long) {
                 Param("f", FunTy(listOf(I32), I32, false), PKind.VAL, callback = true),
             ),
             ret = RetVal(I32), callbacks = setOf(1),
-        ) to ("fun each(xs: [i32], f: fun(i32) -> i32) -> i32 {\n" +
-            "    var s = 0'i32\n" +
-            "    var i = 0'i32\n" +
-            "    while i < len(xs) {\n" +
-            "        s = s + f(xs[i])\n" +
-            "        i = i + 1'i32\n" +
-            "    }\n" +
-            "    return s\n" +
-            "}\n"),
+        ) to ("""fun each(xs: [i32], f: fun(i32) -> i32) -> i32 {
+    var s = 0'i32
+    var i = 0'i32
+    while i < len(xs) {
+        s = s + f(xs[i])
+        i = i + 1'i32
+    }
+    return s
+}
+"""),
         FnInfo(
             "apply", act = false,
             params = listOf(
@@ -341,13 +341,14 @@ class CompileFuzzGen(seed: Long) {
                 Param("f", FunTy(listOf(I32), I32, true), PKind.VAL, callback = true),
             ),
             ret = RetUnit, callbacks = setOf(1),
-        ) to ("act eachAct(xs: [i32], f: act(i32) -> i32) {\n" +
-            "    var i = 0'i32\n" +
-            "    while i < len(xs) {\n" +
-            "        print(f(xs[i]))\n" +
-            "        i = i + 1'i32\n" +
-            "    }\n" +
-            "}\n"),
+        ) to ("""act eachAct(xs: [i32], f: act(i32) -> i32) {
+    var i = 0'i32
+    while i < len(xs) {
+        print(f(xs[i]))
+        i = i + 1'i32
+    }
+}
+"""),
     )
 
     private fun declareFns() {

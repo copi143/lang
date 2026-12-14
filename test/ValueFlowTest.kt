@@ -29,8 +29,8 @@ class ValueFlowTest : LumosTest() {
 
     // ========== 1. 路径敏感的范围细化 ==========
 
-    @Test
     // 早返回守卫之后与 then 分支内部都按比较结果收窄（val 与形参通用）。
+    @Test
     fun guardReturnAndThenBranchNarrowing() {
         this run """
         fun pickVal(c: bool) -> i32 {
@@ -72,8 +72,8 @@ class ValueFlowTest : LumosTest() {
         """ expect "10\n70\n0\n60\n0\n7\n"
     }
 
-    @Test
     // 组合条件：|| 早返回、!(a && b) 早返回、相等 || 进 then、!= 排除单点。
+    @Test
     fun logicalConditionNarrowing() {
         this run """
         fun orGuard(x: i32) -> i32 {
@@ -117,8 +117,8 @@ class ValueFlowTest : LumosTest() {
         """ expect "60\n50\n30\n10\n0\n"
     }
 
-    @Test
     // char、bool 与无载荷变体的比较细化；带载荷变体 == 进 then 可收窄、!= 不得排除该成员。
+    @Test
     fun charBoolAndVariantConditionNarrowing() {
         this run """
         $decls
@@ -194,8 +194,8 @@ class ValueFlowTest : LumosTest() {
         """ compile "match 表达式需要穷尽:未覆盖 some"
     }
 
-    @Test
     // 细化后派生的 val 与捕获它的 lambda 继承收窄后的范围；break / continue 也构成不落尾路径。
+    @Test
     fun derivedValLambdaCaptureAndLoopContinue() {
         this run """
         fun derived(x: i32) -> i32 {
@@ -232,8 +232,8 @@ class ValueFlowTest : LumosTest() {
         """ expect "22\n6\n"
     }
 
-    @Test
     // 变量间比较与无 else 但 then 不发散的边界检查。
+    @Test
     fun varToVarCompareAndNonExitingThen() {
         this run """
         fun boundedByVar(c: bool, x: i32) -> i32 {
@@ -283,8 +283,8 @@ class ValueFlowTest : LumosTest() {
 
     // ========== 2. var 自动 val 化（直线 / 算术 / 分支 / clamp） ==========
 
-    @Test
     // 未改写的 var 与无循环算术操作流（var x = 1; x += 1; x *= 2）。
+    @Test
     fun varStraightLineAndCompoundArithmetic() {
         this run """
         fun untouched() -> i32 {
@@ -331,8 +331,8 @@ class ValueFlowTest : LumosTest() {
         """ expect "30\n40\n17\n21\n"
     }
 
-    @Test
     // var 在分支里改写后自动汇合；clamp 惯用形态自动收口到目标区间；var 形参收窄后算术传播。
+    @Test
     fun varBranchMergeClampAndParamArithmetic() {
         this run """
         fun branch(c: bool) -> i32 {
@@ -390,8 +390,8 @@ class ValueFlowTest : LumosTest() {
 
     // ========== 3. match 臂/守卫细化、取模/掩码、for 范围、catch 汇合 ==========
 
-    @Test
     // match 守卫收窄、非穷尽早返回 match 收窄、模式捕获变量收窄。
+    @Test
     fun matchArmGuardAndFallthroughNarrowing() {
         this run """
         $decls
@@ -433,8 +433,8 @@ class ValueFlowTest : LumosTest() {
         """ expect "30\n0\n11\n20\n"
     }
 
-    @Test
     // 取模与按位与掩码、for 范围与数组字面量、while 无 break 的退出条件、or 汇合。
+    @Test
     fun moduloBitmaskForRangeWhileExitAndCatch() {
         this run """
         $decls
@@ -548,8 +548,8 @@ class ValueFlowTest : LumosTest() {
         """ compile "match 表达式需要穷尽:未覆盖 -1"
     }
 
-    @Test
     // 循环体未改写的 var 在循环内外均保持值域；循环体改写的 var 必须失效。
+    @Test
     fun loopInvariantVarKeptAndLoopMutatedVarInvalidated() {
         this run """
         fun keepInvariant(n: i32) -> i32 {
@@ -635,8 +635,8 @@ class ValueFlowTest : LumosTest() {
 
     // ========== 4. 可靠性红线（rw / pin / 表达式内改写 / 溢出 / 混合宽度） ==========
 
-    @Test
     // rw 实参（直线 / 循环内 / UFCS / 泛型）与 with pin 必须令值域失效。
+    @Test
     fun rwArgAndPinInvalidateDomain() {
         this run """
         act bump(rw n: i32) { n = n + 1 }
@@ -697,8 +697,8 @@ class ValueFlowTest : LumosTest() {
         """ compile "match 表达式需要穷尽:未覆盖其余取值"
     }
 
-    @Test
     // 表达式求值顺序内的改写：&& 右侧、比较右侧、算术右侧、match 臂/守卫均不得读到错版本。
+    @Test
     fun mutationInsideConditionBinaryAndMatchIsSound() {
         // && 右侧把 x 改成了 9，进入 then 时 x 是 9 而非 1。
         this run """
@@ -798,8 +798,8 @@ class ValueFlowTest : LumosTest() {
         """ compile "match 表达式需要穷尽:未覆盖 m10"
     }
 
-    @Test
     // 整数溢出、无符号下溢与非保值异号比较：一律保守放弃缩窄。
+    @Test
     fun overflowAndMixedSignCompareStayConservative() {
         this run """
         fun badOverflow() -> i32 {
@@ -881,8 +881,8 @@ class ValueFlowTest : LumosTest() {
 
     // ========== 5. 任意宽度有符号 / 无符号整数范围判定 ==========
 
-    @Test
     // 窄无符号与有符号整数：u2 / u4 / u8 / i8 的全值域覆盖、上界 max+1 范围模式、无符号自动 >= 0、右移与按位非。
+    @Test
     fun narrowSignedAndUnsignedIntegerDomains() {
         this run """
         fun onU2(x: u2) -> i32 {
@@ -988,8 +988,8 @@ class ValueFlowTest : LumosTest() {
         """ compile "模式范围端点超出 u8 值域(128..257)"
     }
 
-    @Test
     // 宽整数：i16 / u16 / u32 / i64 / u64 / i128 / u128 / u256 与大字面量自动判定范围。
+    @Test
     fun wideIntegerDomains() {
         this run """
         fun bigI64() -> i32 {
@@ -1061,8 +1061,8 @@ class ValueFlowTest : LumosTest() {
         """ expect "60\n3\n40\n102\n11\n256\n6\n"
     }
 
-    @Test
     // 整数转换（as / to / as?）、struct 子模式宽整数字段与 def 编译期求值。
+    @Test
     fun integerCastsStructSubPatternsAndDefEval() {
         this run """
         struct BytePair {

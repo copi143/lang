@@ -1249,8 +1249,7 @@ class Check(
                 manifestFieldValue(e.segments)?.let { ConstVal.S(it) } ?: run {
                     diagnostics.error(
                         Category.Name, e.span,
-                        "$where 的清单根仅提供 %%manifest.arch 与 %%manifest.env:" +
-                            e.segments.joinToString("."),
+                        "$where 的清单根仅提供 %%manifest.arch 与 %%manifest.env:${e.segments.joinToString(".")}",
                     )
                     null
                 }

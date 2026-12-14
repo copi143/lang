@@ -93,8 +93,8 @@ class ConversionKindTest : LumosTest() {
         this run "act main -> i32 { val x = 1'i8 to i64 ; return 0 }" compile "to 是规范化转换(值可能改变,来回稳定);Bits(width=8"
     }
 
-    @Test
     // 可失败值保持:域内成功取值,溢出/负值走 CastErr::overflow 的 or fallback。
+    @Test
     fun fallibleValuePreservingAsQ() = this run """
     act main -> i32 {
         val a = 300

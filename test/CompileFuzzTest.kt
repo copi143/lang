@@ -31,7 +31,7 @@ import kotlin.test.assertTrue
  * `-Plumos.fuzz.count=N` 跑 1..N 的大规模活动(手动);`-Plumos.fuzz.dir=<目录>`
  * 把生成的程序落盘(查合法率/做语料)。
  */
-@Tag("heavy") // 重型:默认 test 排除,由 heavyTest 目标执行
+@Tag("heavy")
 class CompileFuzzTest {
 
     private fun seeds(): List<Long> {
@@ -85,13 +85,12 @@ class CompileFuzzTest {
         rejections.entries.sortedByDescending { it.value }.take(10).forEach { (m, n) -> println("  rejected x$n: $m") }
         assertTrue(
             rate >= 0.70,
-            "合法率 ${(rate * 100).toInt()}% 低于下限 70%——生成器退化:被诊断拒绝的程序到不了下降层。主要拒绝原因:\n" +
-                rejections.entries.sortedByDescending { it.value }.take(8).joinToString("\n") { "  x${it.value}: ${it.key}" },
+            "合法率 ${(rate * 100).toInt()}% 低于下限 70%——生成器退化:被诊断拒绝的程序到不了下降层。主要拒绝原因:\n${rejections.entries.sortedByDescending { it.value }.take(8).joinToString("\n") { "  x${it.value}: ${it.key}" }}",
         )
     }
 
-    @Test
     // 同一种子两次生成逐字节相同(复现性的前提:失败报告里的种子足以重放)。
+    @Test
     fun generationIsDeterministicPerSeed() {
         for (seed in 1L..16L) {
             assertEquals(CompileFuzzGen(seed).genProgram(), CompileFuzzGen(seed).genProgram(), "seed=$seed 两次生成不一致")

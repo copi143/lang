@@ -477,7 +477,6 @@ class Compiler(
         }
     }
 
-
     /** rt 对象组内容寻址缓存:按全部 C 源与头内容 + 优化级别 + 目标缓存预编译对象。
      *  缓存根取 XDG_CACHE_HOME(回退 ~/.cache/lumos);miss 时逐 TU clang -c,
      *  暂存目录整体原子 rename 落盘(并发 miss 双写无害,内容寻址同名同物)。
@@ -487,8 +486,7 @@ class Compiler(
         val rt = lumos.shared.emit.RtSources
         // 键纳入全部影响产物的入量:内容 + 优化级别 + 目标 + freestanding 旗标版本。
         val keyMaterial =
-            "${rt.contentMaterial(channel)}\u0000-O$optLevel$cacheTargetTag" +
-                (if (channel == lumos.shared.target.EnvSpec.Channel.Libc) "" else "\u0000rtflags:freestanding-sections-v1")
+            "${rt.contentMaterial(channel)}\u0000-O$optLevel$cacheTargetTag${if (channel == lumos.shared.target.EnvSpec.Channel.Libc) "" else "\u0000rtflags:freestanding-sections-v1"}"
         val hash = sha256(keyMaterial)
         val cacheRoot = cacheDir("rt")
         val objNames = rt.objNamesFor(channel)

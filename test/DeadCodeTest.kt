@@ -35,9 +35,9 @@ class DeadCodeTest : LumosTest() {
 
     // ------------------------------------------------------------ 下降层
 
-    @Test
     // 全分支 return 的 if 之后是静态死路:死代码里有跨块使用前面临时值的控制流,
     // 此前是 LowCheck"使用 temp 先于其定义"的支配违规。
+    @Test
     fun deadCodeAfterAllExitIfIsNotLowered() = this run """
         act f(k: i32) -> i32 {
             if k < 1 { return 1 } else { return 2 }
@@ -51,8 +51,8 @@ class DeadCodeTest : LumosTest() {
         }
     """ expect "2\n"
 
-    @Test
     // 链闭合的 match(末臂条件恒真)之后同样是死路。
+    @Test
     fun deadCodeAfterClosingMatch() = this run """
         act f(k: i32) -> i32 {
             match k {
@@ -68,8 +68,8 @@ class DeadCodeTest : LumosTest() {
         }
     """ expect "4\n"
 
-    @Test
     // 条件是字面量 true 的 if:落空边静态不存在,其后是死路。
+    @Test
     fun deadCodeAfterConstantTrueIf() {
         val r = this run """
             act main -> i32 {
@@ -86,8 +86,8 @@ class DeadCodeTest : LumosTest() {
         assertEquals("", r.output) { r.msg }
     }
 
-    @Test
     // 恒真循环(条件恒真、体内无 break)的出口块没有可达前驱;带 break 时照常可达。
+    @Test
     fun trueLoopExitIsDeadUnlessBroken() {
         val r = this run """
             act f() -> i32 {
@@ -112,9 +112,9 @@ class DeadCodeTest : LumosTest() {
         r expect "3\n"
     }
 
-    @Test
     // 值位 run 块体内即 return:绑定的槽与写回不可达(此前是 Builder"终结符之后
     // 不能再插入指令")。
+    @Test
     fun valueRunBlockThatAlwaysExits() = this run """
         act f() -> i32 {
             val x: i32 = run { return 1 }
@@ -132,8 +132,8 @@ class DeadCodeTest : LumosTest() {
         }
     """ expect "1\n2\n"
 
-    @Test
     // 短路右侧是体内即退出的 run 块:右侧块终结后汇合块照常(短路边是它的前驱)。
+    @Test
     fun shortCircuitRightSideThatExits() = this run """
         act f(k: i32) -> i32 {
             val ok = k > 5 && (run { return 5 })
@@ -149,8 +149,8 @@ class DeadCodeTest : LumosTest() {
 
     // --------------------------------------------- 发散类型的值位(⊥)
 
-    @Test
     // 全分支跳转的 if(类型 VoidNever)落在带类型的槽位:位置不可达,值永不出现。
+    @Test
     fun divergingValueInTypedSlots() = this run """$each
         act f(k: i32) -> i32 {
             val xs: [i32] = if k < 1 { return 1 } else { return 2 }
@@ -170,9 +170,9 @@ class DeadCodeTest : LumosTest() {
         }
     """ expect "2\n1\n"
 
-    @Test
     // 发散类型作调用实参与 if/while 条件(Check 的定型规则:expect 位 ⊥ 与任何
     // 期望类型兼容;此前是 CoreVerifier"实参类型不一致"/"条件类型应为 bool")。
+    @Test
     fun divergingValueAsArgumentAndCondition() = this run """$each
         act f(k: i32) -> i32 {
             print(each(if k < 1 { return 10 } else { return 20 }, lambda { *p: i32 -> p }))
@@ -194,9 +194,9 @@ class DeadCodeTest : LumosTest() {
         }
     """ expect "20\n40\n60\n"
 
-    @Test
     // 无类型的发散绑定再当值使用(FunBodyExitTest 的值位吸收同款,这里槽位类型
     // 不是 i32):死代码不下降,槽类型错位无从发生。
+    @Test
     fun divergingBindingUsedAsValueInDeadCode() = this run """$each
         act f(k: i32) -> i32 {
             val x = if k < 1 { return 1 } else { return 2 }
@@ -211,9 +211,9 @@ class DeadCodeTest : LumosTest() {
 
     // ----------------------------------------------------- fail 出口
 
-    @Test
     // 绑定值是 fail:bind 被出口取代,其后对绑定的引用不可达(LowerCatch 裁掉;
     // 此前是 SlotResolve"值名字无可见绑定")。
+    @Test
     fun failBindingThenUseOfTheBinding() = this run """
         fun g(k: i32) -> i32 or string {
             val xs: [i32] = fail "neg"
@@ -227,10 +227,10 @@ class DeadCodeTest : LumosTest() {
 
     // ------------------------------------------- lambda 尾值是体内即退出的 run 块
 
-    @Test
     // lambda 的尾值是 run 块(体内带语句):ANF 把它绑定成体内临时(非原子),尾只剩名字
     // 引用;块值永不出现,lambda 收尾照常(此前是验证器 core-anf-atomic"lambda 尾表达式
     // 仍是复合表达式")。
+    @Test
     fun lambdaTailRunBlockThatExits() {
         val r = this run """
             act main -> i32 {

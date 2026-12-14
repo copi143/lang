@@ -176,8 +176,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
                         if (identity == null) {
                             diagnostics.error(
                                 Category.Name, expr.span,
-                                "${recvTy.name} 的需求集内 ${direct.field} 有 ${hits.size} 个身份" +
-                                    "(${hits.joinToString(", ")}),方法式调用无法消歧:请用限定式(契约.函数),或用 default 为契约指定默认",
+                                "${recvTy.name} 的需求集内 ${direct.field} 有 ${hits.size} 个身份(${hits.joinToString(", ")}),方法式调用无法消歧:请用限定式(契约.函数),或用 default 为契约指定默认",
                             )
                             evalCallArgs(expr.args, expr.span)
                             return SemaType.Error
@@ -219,8 +218,7 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
                 if (distinct.size > 1) {
                     diagnostics.error(
                         Category.Name, expr.span,
-                        "能力集内 ${direct.field} 有 ${distinct.size} 个身份" +
-                            "(${distinct.joinToString(", ") { it.toString() }}),方法式调用无法消歧,请用限定式(契约.函数)",
+                        "能力集内 ${direct.field} 有 ${distinct.size} 个身份(${distinct.joinToString(", ") { it.toString() }}),方法式调用无法消歧,请用限定式(契约.函数)",
                     )
                     evalCallArgs(expr.args, expr.span)
                     return SemaType.Error
@@ -471,8 +469,7 @@ internal fun Check.checkBareVarargArg(arg: StandardExpr) {
     if (!ok) {
         diagnostics.error(
             Category.Type, arg.span,
-            "裸 vararg 尾实参须为 i32/u32/i64/u64/f64 或指针(已是 C 默认实参提升后形态);" +
-                "窄型请显式加宽,字符串/对象不可直传(实际 ${TypeDisplay.type(t)})",
+            "裸 vararg 尾实参须为 i32/u32/i64/u64/f64 或指针(已是 C 默认实参提升后形态);窄型请显式加宽,字符串/对象不可直传(实际 ${TypeDisplay.type(t)})",
         )
     }
 }
@@ -865,8 +862,7 @@ internal fun Check.directCall(
             if (argTy is SemaType.Array && argTy.dynBound == null) {
                 diagnostics.error(
                     Category.Type, arg.span,
-                    "托管数组(${TypeDisplay.type(argTy)})不得直接跨 FFI(逻辑层不承诺物理连续):" +
-                            "先 view(数组, n) 物化成 [[n]${TypeDisplay.type(argTy.elem)}] 视图再传",
+                    "托管数组(${TypeDisplay.type(argTy)})不得直接跨 FFI(逻辑层不承诺物理连续):先 view(数组, n) 物化成 [[n]${TypeDisplay.type(argTy.elem)}] 视图再传",
                 )
             } else {
                 val argArr = argTy.viewArray
@@ -951,8 +947,7 @@ private fun Check.checkDynViewFit(
     if (k < nLit) {
         diagnostics.error(
             Category.Type, span,
-            "实参视图的界 $k 小于长度参数 ${bound.name} = $nLit" +
-                "(ffi 契约要求视图至少 ${bound.name} 个元素)",
+            "实参视图的界 $k 小于长度参数 ${bound.name} = $nLit(ffi 契约要求视图至少 ${bound.name} 个元素)",
         )
     }
 }
