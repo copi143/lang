@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
 
 /**
  * `&f` 函数取地址与链接期常量（docs/system-programming.md §7.4）：
- * - 类型对偶:`Addr[fun(...)]` 函数地址(无担保)/ `&fun(...)` 函数指针(bitcast 通道);
+ * - 类型对偶:`*fun(...)` 函数地址(无担保)/ `&fun(...)` 函数指针(bitcast 通道);
  * - `&f` 限 ffi 函数,免能力授予,def 域不可求值;
  * - 顶层 val 分级:初值含 `&f` ⇒ 链接期常量(实体化全局、引用点 load、def 不可用),
  *   可编译期求值 ⇒ 编译期常量(现状不变);
@@ -35,7 +35,7 @@ class FnAddrTest : LumosTest() {
             """
             @normal ffi act reset_handler() { return }
             @normal ffi act timer_handler() { return }
-            @section(".vectors", sealed = true) ffi val Vectors: [Addr[act()], 2] = #[&reset_handler, &timer_handler]
+            @section(".vectors", sealed = true) ffi val Vectors: [*act(), 2] = #[&reset_handler, &timer_handler]
             act main -> i32 { return 0 }
             """
         )
@@ -54,7 +54,7 @@ class FnAddrTest : LumosTest() {
         val ir = ir(
             """
             @normal @symbol("irq5_stub") ffi act handler() { return }
-            ffi val Entry: Addr[act()] = &handler
+            ffi val Entry: *act() = &handler
             act main -> i32 { return 0 }
             """
         )
@@ -67,7 +67,7 @@ class FnAddrTest : LumosTest() {
             """
             @normal ffi act h0() { return }
             @normal ffi act h1() { return }
-            ffi val T: [Addr[act()], 2] = #[&h0, &h1]
+            ffi val T: [*act(), 2] = #[&h0, &h1]
             @rawmem act main -> i32 {
                 print(T[1] bitcast u64 != 0)
                 return 0
@@ -87,7 +87,7 @@ class FnAddrTest : LumosTest() {
         val ir = ir(
             """
             @normal ffi act handler() { return }
-            val H: Addr[act()] = &handler
+            val H: *act() = &handler
             @rawmem act main -> i32 {
                 print(H bitcast u64 != 0)
                 return 0
@@ -103,7 +103,7 @@ class FnAddrTest : LumosTest() {
         val out = jit(
             """
             @normal ffi act handler() { return }
-            val H: Addr[act()] = &handler
+            val H: *act() = &handler
             @rawmem act main -> i32 {
                 print(H bitcast u64 != 0)
                 return 0
@@ -119,7 +119,7 @@ class FnAddrTest : LumosTest() {
             """
             @normal ffi act h0() { return }
             @normal ffi act h1() { return }
-            ffi val T: [Addr[act()], 2] = #[&h0, &h1]
+            ffi val T: [*act(), 2] = #[&h0, &h1]
             @rawmem act main -> i32 {
                 print(T[0] bitcast u64 != 0)
                 print(T[1] bitcast u64 != 0)
@@ -137,7 +137,7 @@ class FnAddrTest : LumosTest() {
         val out = jit(
             """
             @normal ffi act handler() { return }
-            val A: Addr[act()] = &handler
+            val A: *act() = &handler
             val B = A
             @rawmem act main -> i32 {
                 print(B bitcast u64 != 0)
@@ -171,7 +171,7 @@ class FnAddrTest : LumosTest() {
         rejects(
             """
             @normal ffi act handler() { return }
-            val H: Addr[act()] = &handler
+            val H: *act() = &handler
             def f() -> u64 { return H bitcast u64 }
             act main -> i32 { return 0 }
             """,
@@ -227,7 +227,7 @@ class FnAddrTest : LumosTest() {
         rejects(
             """
             @normal ffi act h0() { return }
-            ffi val T: [Addr[act()], 1] = #[&h0]
+            ffi val T: [*act(), 1] = #[&h0]
             act main -> i32 {
                 val t = T
                 return 0
@@ -242,8 +242,8 @@ class FnAddrTest : LumosTest() {
         rejects(
             """
             @normal ffi act handler() { return }
-            fun ident(a: Addr[act()]) -> Addr[act()] { return a }
-            val H: Addr[act()] = ident(&handler)
+            fun ident(a: *act()) -> *act() { return a }
+            val H: *act() = ident(&handler)
             act main -> i32 { return 0 }
             """,
             "初值只支持 &函数地址、字面量与数组组合",

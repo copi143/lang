@@ -227,7 +227,7 @@ TLSF 实例，1 MiB 起 ×4 几何增长，裸 `mmap`/`munmap` 经
 - 库代码经既有 `ffi` 声明引用原语符号，无新增机制：
 
 ```lumos
-@normal ffi act lm_write(ptr: Addr[[u8, 1]], len: u64)
+@normal ffi act lm_write(ptr: *[u8, 1], len: u64)
 ```
 
 - 「用户提供」的符号由用户在任意编译单元以带体 ffi 函数定义（导出定义
@@ -311,7 +311,7 @@ error: 断言 alloc = "none" 失败
 | 留在内建 | 出库到 std 或普通库 |
 |---|---|
 | RC 运行时（编译器生成其调用） | `print`、`format`（经 `ffi` 调 `lm_write`） |
-| `Addr[T]`、volatile 读写、`@mem`/`@rawmem` 检查 | 字符串格式化、IO 包装 |
+| `*T`、volatile 读写、`@mem`/`@rawmem` 检查 | 字符串格式化、IO 包装 |
 | `Result`/`or`/`fail`/`check` 机制 | 集合、算法 |
 | 算术、比较、内存原语调用 | 日志（经 `ffi` 调 `lm_dbgmsg`） |
 | `ffi` 机制本身 | 文件、线程、网络（libc 系 env 专属） |
@@ -511,15 +511,15 @@ LowToLlvm `emitSyscall` 经 `LlvmModule.inlineAsm` 发 `LLVMGetInlineAsm`
 @normal ffi act timer_handler() { return }
 
 @section(".vectors", sealed = true) {
-    ffi val VectorTable: [Addr[act()], 3] = #[&reset_handler, &timer_handler, &uart_handler]
+    ffi val VectorTable: [*act(), 3] = #[&reset_handler, &timer_handler, &uart_handler]
 }
 ```
 
 语义：
 
-- **类型对偶**：函数地址的类型是 `Addr[fun(...)]`（无担保通道），
+- **类型对偶**：函数地址的类型是 `*fun(...)`（无担保通道），
   有担保函数指针是 `&fun(...)`（经 bitcast 从地址获得，与值通道的
-  `Addr[T]`/`&T` 同构）。`&f` 限 ffi 函数（带体/无体；普通函数的
+  `*T`/`&T` 同构）。`&f` 限 ffi 函数（带体/无体；普通函数的
   ABI 含隐式环境参数，地址无外部语义，`@runtime` 协议符号同拒），
   免能力授予——受控入口，读出/调用须再经 bitcast 的 `@rawmem` 通道。
 - **顶层 val 分级**：初值在编译期可求值的 val 是编译期常量（def
@@ -533,7 +533,7 @@ LowToLlvm `emitSyscall` 经 `LlvmModule.inlineAsm` 发 `LLVMGetInlineAsm`
   `[N x ptr]` 布局（无托管对象头），C/汇编/硬件按 ABI 消费；lumos
   侧引用限下标直达（GEP 元素，无对象头寻址），整体引用点名拒绝
   （托管数组布局不兼容）。数组必须定长；链接期数组常量的元素类型
-  规则与 ffi val 常量一致，`Addr` 元素（8 字节非托管槽）随本通道
+  规则与 ffi val 常量一致，`*T` 元素（8 字节非托管槽）随本通道
   放开。`@symbol` 改名的函数按覆盖名入表。
 - def 语境拦截两级：`&f` 直写（`def` 域不可求值）与链接期常量
   引用（def 域不能引用）都点名。

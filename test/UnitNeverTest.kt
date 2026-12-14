@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
  *   %%types.unit 恒可达;软关键字可 shadow。
  * - never:无值;发散表达式(return/fail/break/continue/leave)定型为它,
  *   expect 位与任何期望兼容(定型规则,非子类型);分支统一 ⊥ ∪ T = T;
- *   空 match 对 never 平凡穷尽;Addr[never] 是承诺光谱最底极。
+ *   空 match 对 never 平凡穷尽;*never 是承诺光谱最底极。
  * 各项 v1 点名拒绝:-> never 声明、&never/&unit 指针元素、or/Result 载荷、
  * 数组元素、mut[T] 元素、元组元素、struct 字段。
  */
@@ -167,13 +167,13 @@ class UnitNeverTest : LumosTest() {
     }
     """ compile "match 至少需要一个分支"
 
-    // 承诺光谱最底极:Addr[never] 纯地址(无内容主张),@rawmem 声明合法。
+    // 承诺光谱最底极:*never 纯地址(无内容主张),@rawmem 声明合法。
     @Test
     fun addrNeverAllowed() = this compile """
     @rawmem
-    ffi fun get_handle() -> Addr[never]
+    ffi fun get_handle() -> *never
     @rawmem
-    ffi fun pass_through(h: Addr[never]) -> Addr[never]
+    ffi fun pass_through(h: *never) -> *never
     act main() -> i32 { return 0 }
     """ expect null
 
@@ -210,13 +210,13 @@ class UnitNeverTest : LumosTest() {
     }
     """ compile "数组元素只支持"
 
-    // 类型构造器不协变:Addr[never] 不得隐式当 Addr[T] 用(bitcast 才是通道)。
+    // 类型构造器不协变:*never 不得隐式当 *T 用(bitcast 才是通道)。
     @Test
     fun noVarianceFromAddrNever() = this compile """
     @rawmem
-    ffi fun get_handle() -> Addr[never]
+    ffi fun get_handle() -> *never
     @rawmem
-    fun misuse(h: Addr[never]) -> Addr[i32] {
+    fun misuse(h: *never) -> *i32 {
         return h
     }
     act main() -> i32 { return 0 }

@@ -461,7 +461,7 @@ class Check(
             activeRawmem = "rawmem" in domainsOf(decl)
             activeSyscall = "syscall" in domainsOf(decl)
             // 域校验:ffi 的强制表态/一致性在符号注册时已完成;这里校验 lumos 侧
-            // (@normal 误用、Addr 签名必须 @rawmem)。签名取已解析位,避免重复解析。
+            // (@normal 误用、*T 签名必须 @rawmem)。签名取已解析位,避免重复解析。
             if (!decl.isFfi) {
                 val params = decl.semaParams ?: decl.params.map { resolveType(it.type) }
                 validateFunDomain(decl, params, currentReturn)
@@ -904,7 +904,7 @@ class Check(
         if (actual is SemaType.VoidUnit || actual is SemaType.VoidNever) return
         // never(⊥)在 expect 位与任何期望类型兼容——发散表达式(return/fail/
         // break/continue/leave)不求值产出,所在路径必然已离开。这是定型规则,
-        // 不是子类型:类型构造器不协变(Addr[never] 不得隐式变成 Addr[T])。
+        // 不是子类型:类型构造器不协变(*never 不得隐式变成 *T)。
         if (actual == SemaType.Never || actual is SemaType.VoidNever) return
         if (actual is SemaType.Or && expected !is SemaType.Or) {
             diagnostics.error(Category.Result, span, "必须用 or 处理错误")

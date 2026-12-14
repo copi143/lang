@@ -1241,7 +1241,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         /**
          * ffi 带体函数的动态界视图参数序言:ABI 瘦指针 LowParamRef 与链接的
          * 长度参数(已从槽读出)包装成胖视图存入本地槽,函数体按下标语义使用。
-         * Ptr(`&[T, n]` 有担保视图)与 Addr(`Addr[[T, n]]` 程序员管理地址)同一通道。
+         * Ptr(`&[T, n]` 有担保视图)与 Addr(`*[T, n]` 程序员管理地址)同一通道。
          */
         private fun wrapDynViewParam(index: Int, param: CoreParam) {
             val arr = param.type.viewArray ?: error("CoreToLow: 动态界视图参数错位")
@@ -1642,7 +1642,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         )
 
         is SemaType.Ptr -> LowType.Ptr(null)
-        // Addr[[T, N]] 程序员管理地址:与视图同一胖表示(承诺光谱的无担保极)。
+        // *[T, N] 程序员管理地址:与视图同一胖表示(承诺光谱的无担保极)。
         is SemaType.Addr if (type.elem as? SemaType.Array)?.dynBound != null -> LowType.Struct(
             "dynview",
             listOf(LowType.Ptr(null), LowI32)

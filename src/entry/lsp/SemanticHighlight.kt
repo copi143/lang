@@ -162,10 +162,6 @@ object SemanticHighlight {
                         -> T_TYPE to M_DECLARATION
                         // Self:契约签名的接收者占位(保留名,词法级即可定色)。
                         content == "Self" -> T_TYPE to 0
-                        // Addr[...]:软关键字的类型位形态(词法级启发,与 Self 同级;
-                        // 语义层按解析结果覆盖,用户同名变量不受影响——变量后随
-                        // 下标的场景由语义层修正)。
-                        content == "Addr" && nextText == "[" -> T_TYPE to 0
 
                         prevType == LumosLexer.VAL || prevType == LumosLexer.VAR ||
                             prevType == LumosLexer.MUT || prevType == LumosLexer.FOR

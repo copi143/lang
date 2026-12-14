@@ -205,14 +205,6 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
                 }
             }
 
-            // Addr:与 Result 同为带类型参数的内建(ADDR 专词退役后由 NAME
-            // 承载;用户同名声明经上方用户类型分支 shadow)。恰一实参的形态
-            // 已在构建器特判为 AddrType,到达此处的都是 arity 错误形态。
-            effectiveName == "Addr" -> {
-                diagnostics.error(Category.Type, ast.span, "Addr 必须有且只有一个类型参数 Addr[T]")
-                SemaType.Error
-            }
-
             // 内建兜底(预导入别名;任意宽度按名生成)。
             BuiltinTypes.byName.containsKey(effectiveName) -> BuiltinTypes.byName.getValue(effectiveName)
 
@@ -346,11 +338,11 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
         is SemaType.Error -> SemaType.Error
 
         // &T 承诺"存在一个有效元素";unit/never 是零大小/无值,元素无意义。
-        // 裸地址(无内容主张)用 Addr[never](承诺光谱最底极)。
+        // 裸地址(无内容主张)用 *never(承诺光谱最底极)。
         SemaType.Unit, SemaType.Never -> {
             diagnostics.error(
                 Category.Type, ast.span,
-                "指针元素不能是 unit/never(零大小;不透明裸地址用 Addr[never])",
+                "指针元素不能是 unit/never(零大小;不透明裸地址用 *never)",
             )
             SemaType.Error
         }
@@ -359,14 +351,6 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     }
 
     is AddrType -> {
-        // Addr 软关键字化(ADDR 专词退役):用户同名声明 shadow 内建(与
-        // bool/i32 同纪律)——恰一实参的形态在构建器仍产 AddrType,此处
-        // 先查用户遮蔽再走内建通道;逃逸标记仅内建通道保留。
-        val shadowed =
-            "Addr" in structs || "Addr" in genericStructs || "Addr" in ffiStructs || "Addr" in variantTypes || "Addr" in enumTables || "Addr" in marks
-        if (shadowed) {
-            return resolveType(NamedType("Addr", listOf(ast.inner), ast.span), returnPosition)
-        }
         val inner = resolveType(ast.inner)
         if (inner is SemaType.Error) SemaType.Error else SemaType.Addr(inner)
     }
@@ -469,7 +453,7 @@ internal fun Check.typeNameOf(bits: SemaType.Bits): String =
 
 /**
  * 动态界 Array 错位扫描:界来源(Array.dynBound)只允许直接被 Ptr(`&[T, n]`
- * 有担保视图)或 Addr(`Addr[[T, n]]` 程序员管理地址)包裹;托管位(裸 Array、
+ * 有担保视图)或 *T(`*[T, n]` 程序员管理地址)包裹;托管位(裸 Array、
  * 嵌套进元组/mut/函数签名等)一律拒绝。
  */
 internal fun Check.dynArrayMisplaced(ty: SemaType, underPtr: Boolean = false): Boolean = when (ty) {
@@ -487,7 +471,7 @@ internal fun Check.rejectMisplacedDynArray(ty: SemaType, span: Span): Boolean {
     if (!dynArrayMisplaced(ty)) return false
     diagnostics.error(
         Category.Type, span,
-        "动态界只合法于 &[T, N] 视图或 Addr[[T, N]] 程序员管理地址(外层需 [ ] 或 Addr[ ] 包裹);托管数组的尺寸必须编译期已知",
+        "动态界只合法于 &[T, N] 视图或 *[T, N] 程序员管理地址(外层需 & 或 * 前缀);托管数组的尺寸必须编译期已知",
     )
     return true
 }

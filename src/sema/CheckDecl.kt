@@ -163,7 +163,7 @@ internal fun Check.registerDecls(program: Program) {
                         validateDynViewLinkage(ret, params, decl.returnType?.span ?: decl.span)
                         // 逃逸标记注解:位置规则与指针通道限定(语义见 ownership.md §7)。
                         validateFfiEscapeMarkers(decl, params, ret)
-                        // 能力域强制表态:恰好一个域;@normal 签名禁含 Addr(防撒谎)。
+                        // 能力域强制表态:恰好一个域;@normal 签名禁含 *T(防撒谎)。
                         val domains = validateFfiDomain(decl, params, ret)
                         // 外部符号名查重(生效名 = @symbol 参数 ?: 声明名)。
                         val extName = decl.externName ?: decl.name
@@ -691,7 +691,7 @@ internal fun Check.checkDeclBody(decl: Decl) {
                             }
                         }
                         // ffi val 导出常量要落成 LLVM 全局的常量初始化式,当前支持
-                        // 整/浮/bool/char/string 标量、函数地址(Addr[fn],链接期档)
+                        // 整/浮/bool/char/string 标量、函数地址(*fn,链接期档)
                         // 与定长数组(同规则元素,可嵌套);
                         // struct 与动态数组的常量初始化通道尚未实施。
                         if (decl.isFfi && !sectionConstTypeOk(constTy)) {
@@ -746,7 +746,7 @@ private val ESCAPE_ANNOTATIONS = setOf("esc", "own", "end", "borrow")
  * ffi 签名的逃逸标记校验(原类型携带形态的注解化):
  * - 参数位:esc(开 ESC 窗)/own(开 OWN 窗)/borrow(显式默认);end 只属返回位;
  * - 返回位:own(记录已逃逸)/end(关窗)/borrow(显式默认);esc 只属参数位;
- * - 每槽至多一个标记;标记只对指针通道(&T/Addr[...])有意义。
+ * - 每槽至多一个标记;标记只对指针通道(&T 或 *T)有意义。
  */
 internal fun Check.validateFfiEscapeMarkers(decl: FunDecl, params: List<SemaType>, ret: SemaType) {
     fun validate(
@@ -780,7 +780,7 @@ internal fun Check.validateFfiEscapeMarkers(decl: FunDecl, params: List<SemaType
             if (typeName !is SemaType.Ptr && typeName !is SemaType.Addr && typeName !is SemaType.Error) {
                 diagnostics.error(
                     Category.Type, typeSpan,
-                    "逃逸标记只对指针通道(&T/Addr[...])有意义:$slot 的类型是 ${TypeDisplay.type(typeName)}",
+                    "逃逸标记只对指针通道(&T 或 *T)有意义:$slot 的类型是 ${TypeDisplay.type(typeName)}",
                 )
             }
         }
@@ -862,7 +862,7 @@ private fun linkedConstRef(e: Expr): Boolean {
     return (carrier.symbol as? ConstSymbol)?.linked == true
 }
 
-/** `@section` 常量的元素类型:整/浮/bool/char 标量、函数地址(`Addr[fn]`,
+/** `@section` 常量的元素类型:整/浮/bool/char 标量、函数地址(`*fn`,
  *  链接期档),或定长数组嵌套(同规则)。 */
 private fun sectionConstElemOk(t: SemaType): Boolean = when (t) {
     is SemaType.Bits, is SemaType.Bool, is SemaType.Char -> true
@@ -871,7 +871,7 @@ private fun sectionConstElemOk(t: SemaType): Boolean = when (t) {
     else -> false
 }
 
-/** `@section` 常量的顶层类型:标量(含 string)、函数地址(`Addr[fn]`,链接期档)
+/** `@section` 常量的顶层类型:标量(含 string)、函数地址(`*fn`,链接期档)
  *  或定长数组(元素过 sectionConstElemOk)。 */
 private fun sectionConstTypeOk(t: SemaType): Boolean = when {
     t is SemaType.Error -> true // 错误已报,不再追加诊断

@@ -1,13 +1,17 @@
 package lumos
 
 import lumos.entry.Compiler
+import lumos.ast.AddrType
 import lumos.ast.FunDecl
 import lumos.ast.OrType
 import lumos.ast.ParenType
 import lumos.ast.PtrType
+import lumos.ast.SemaType
+import lumos.sema.TypeDisplay
 import lumos.shared.diag.CompileError
 import lumos.shared.diag.DiagnosticBag
 import lumos.standard.parse.Parse
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.Test
 import kotlin.test.assertIs
@@ -170,6 +174,8 @@ class TypeTest : LumosTest() {
             """
             fun f(p: &i32 or E) -> i32 { return 0 }
             fun g(p: &(i32 or E)) -> i32 { return 0 }
+            fun h(p: *i32 or E) -> i32 { return 0 }
+            fun i(p: *(i32 or E)) -> i32 { return 0 }
             """.trimIndent(),
             "test.lm",
             DiagnosticBag(),
@@ -180,5 +186,36 @@ class TypeTest : LumosTest() {
         val pointer = assertIs<PtrType>(functions[1].params.single().type)
         val grouped = assertIs<ParenType>(pointer.inner)
         assertIs<OrType>(grouped.inner)
+        val rawOuterOr = assertIs<OrType>(functions[2].params.single().type)
+        assertIs<AddrType>(rawOuterOr.ok)
+        val rawPointer = assertIs<AddrType>(functions[3].params.single().type)
+        val rawGrouped = assertIs<ParenType>(rawPointer.inner)
+        assertIs<OrType>(rawGrouped.inner)
     }
+
+    @Test
+    fun userAddrDeclarationDoesNotCaptureRawPointerSyntax() {
+        val core = Compiler().lowerToCore(
+            """
+            struct Addr { value: i32 }
+            @rawmem fun raw(p: *i32) -> i32 { return 0 }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+        assertEquals(SemaType.Addr(SemaType.I32), core.functions.single { it.name == "raw" }.params.single().type)
+    }
+
+    @Test
+    fun rawAddressTypeDisplayUsesStarSyntax() {
+        assertEquals("*i32", TypeDisplay.type(SemaType.Addr(SemaType.I32)))
+        val result = SemaType.Or(SemaType.I32, SemaType.Variant("E"))
+        assertEquals("*(i32 or E)", TypeDisplay.type(SemaType.Addr(result)))
+    }
+
+    @Test
+    fun legacyAddrTypeSpellingRejected() = this run """
+        @rawmem
+        fun f(p: Addr[i32]) -> i32 { return 0 }
+        act main -> i32 { return 0 }
+    """ compile "类型 Addr 不接受类型实参"
 }

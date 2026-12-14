@@ -250,7 +250,7 @@ data class IndexExpr(val receiver: StandardExpr, val index: StandardExpr, overri
     var indexRange: Pair<BigInteger, BigInteger>? = null
 }
 
-/** 指针解引用 `ptr[]`：读取指针指向的值。仅 `&T` 允许，`Addr[T]` 必须先 bitcast 转为 `&T`。 */
+/** 指针解引用 `ptr[]`：读取指针指向的值。仅 `&T` 允许，`*T` 必须先 bitcast 转为 `&T`。 */
 data class DerefExpr(val receiver: StandardExpr, override val span: Span) : StandardExpr()
 
 /** 身份盒构造 mut(v):新分配一个 mut[T] 单槽盒并装入 v。 */
@@ -427,7 +427,7 @@ data class LambdaExpr(
 
 data class UnsupportedExpr(val reason: String, override val span: Span) : StandardExpr()
 
-/** `&f` 函数取地址:操作数限 ffi 函数名(Check 点名);类型 `Addr[fn 签名]`,
+/** `&f` 函数取地址:操作数限 ffi 函数名(Check 点名);类型 `*fn 签名`,
  *  链接期常量——def 域不可求值,顶层 val 右侧触发链接期分级(见 CheckDecl)。 */
 data class FnAddrExpr(val operand: StandardExpr, override val span: Span) : StandardExpr()
 

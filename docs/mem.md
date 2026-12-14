@@ -207,7 +207,7 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
 效果）正交组合：
 
 ```lumos
-@rawmem @mem("stack") fun raw_copy(dst: Addr[[u8, 4]], src: &[u8, 4]) -> Unit
+@rawmem @mem("stack") fun raw_copy(dst: *[u8, 4], src: &[u8, 4]) -> Unit
 // 裸内存操作,但全在栈上——合法组合
 ```
 

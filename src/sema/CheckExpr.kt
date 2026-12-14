@@ -313,7 +313,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
  * 仅限全 val 参数且不带 mark 的 fun(其余尚不支持,Builtin 一律拒绝)。
  */
 /**
- * `&f` 函数取地址:操作数限 ffi 函数(带体/无体);类型 `Addr[fn 签名]`。
+ * `&f` 函数取地址:操作数限 ffi 函数(带体/无体);类型 `*fn 签名`。
  * 免能力授予(受控入口,读出/调用须再经 bitcast 的 @rawmem 通道);
  * 链接期常量——def 域不可求值,顶层 val 右侧([Check.inConstInit])合法并
  * 触发链接期分级。
@@ -757,7 +757,7 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
             to
         }
 
-        // 指针转换：&T <-> Addr[T] <-> i64/u64，由 castOpMatches 做严格规则检查
+        // 指针转换：&T <-> *T <-> i64/u64，由 castOpMatches 做严格规则检查
         (from is SemaType.Ptr || from is SemaType.Addr || to is SemaType.Ptr || to is SemaType.Addr) -> {
             castOpMatches(expr, from, to)
             to
@@ -940,7 +940,7 @@ internal fun Check.derefExpr(expr: DerefExpr): SemaType {
         is SemaType.Addr -> {
             diagnostics.error(
                 Category.Type, expr.span,
-                "Addr[T] 不能直接解引用：先 bitcast 转为 &T，再用 ptr[] 读取",
+                "*T 不能直接解引用：先 bitcast 转为 &T，再用 ptr[] 读取",
             )
             SemaType.Error
         }
@@ -1571,7 +1571,7 @@ internal fun Check.returnExpr(expr: ReturnExpr): SemaType {
         // ffi struct 值是帧内存指针,不能跨函数边界返回(v1);C 结构返回经 ffi fun 物化。
         diagnostics.error(
             Category.Unimplemented, expr.span,
-            "ffi struct 值不能作为普通函数返回值（值是帧内存指针）；请经由 C 接口或 Addr/指针传递",
+            "ffi struct 值不能作为普通函数返回值（值是帧内存指针）；请经由 C 接口或 *T/&T 传递",
         )
     }
     ty = settlePseudo(ty) { t ->
@@ -2308,12 +2308,12 @@ internal fun Check.castFallible(expr: CastExpr, from: SemaType, to: SemaType): S
 /** as/to/bitcast 与转换语义分类的一致性:分类见 [ConversionClassify] 与 docs/conversions.md。 */
 internal fun Check.castOpMatches(expr: CastExpr, from: SemaType, to: SemaType) {
     // 指针转换严格规则：
-    // - &T <-> Addr[U]：允许，必须用 bitcast
-    // - Addr[T] <-> Addr[U]：允许，必须用 bitcast（同通道元素形状标注，
-    //   如 Addr[u8] → Addr[[u8, 4]]，承诺光谱内不重担保）
-    // - Addr[T] <-> i64/u64：允许，必须用 bitcast
+    // - &T <-> *U：允许，必须用 bitcast
+    // - *T <-> *U：允许，必须用 bitcast（同通道元素形状标注，
+    //   如 *u8 → *[u8, 4]，承诺光谱内不重担保）
+    // - *T <-> i64/u64：允许，必须用 bitcast
     // - &T <-> i64/u64：禁止
-    // - 嵌套指针（如 Addr[&T]）：禁止
+    // - 嵌套指针（如 *&T）：禁止
     // 一切指针通道转换都是 @rawmem 能力域操作（视图构造/担保降级/绝对地址）。
     if (from is SemaType.Ptr || from is SemaType.Addr || to is SemaType.Ptr || to is SemaType.Addr) {
         requireRawmem(expr.span, "指针通道转换($from -> $to)")

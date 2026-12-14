@@ -53,7 +53,7 @@
 
 ### 2.3 escape 标记（已有语法）
 
-FFI 指针类型已有 `Addr[T] esc` / `Addr[T] own` / `Addr[T] end` 语法，无需新增。
+FFI 指针类型已有 `@esc *T` / `@own *T` / 返回位 `@end *T` 语法，无需新增。
 
 ---
 

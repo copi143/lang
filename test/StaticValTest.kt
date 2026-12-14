@@ -458,10 +458,10 @@ class StaticValTest : LumosTest() {
             @normal ffi act cb() { return }
             struct T {}
             impl T {
-                val handler: Addr[act()] = &cb
-                val table: [Addr[act()], 2] = #[&cb, &cb]
+                val handler: *act() = &cb
+                val table: [*act(), 2] = #[&cb, &cb]
             }
-            val Top: Addr[act()] = T.handler
+            val Top: *act() = T.handler
             @rawmem act main -> i32 {
                 val a: u64 = T.handler bitcast u64
                 val b: u64 = T.table[0] bitcast u64
@@ -475,7 +475,7 @@ class StaticValTest : LumosTest() {
             @normal ffi act cb() { return }
             struct T {}
             impl T {
-                val handler: Addr[act()] = &cb
+                val handler: *act() = &cb
             }
             def d() -> u64 = T.handler bitcast u64
             act main -> i32 { return 0 }

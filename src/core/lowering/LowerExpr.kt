@@ -218,7 +218,7 @@ internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
     }
     if (recvTy is SemaType.FfiStruct) {
         // ffi struct 字段:GEP 寻址;嵌套 ffi struct 返回内联地址(借用)。
-        // 接收者是解引用(Addr[ffi])时直接在指针上寻址,不物化聚合。
+        // 接收者是解引用(*ffi)时直接在指针上寻址,不物化聚合。
         val structTy = ctx.ffiStructTypes.getValue(recvTy.name)
         val base = if (expr.receiver is CoreDerefExpr) {
             val raw = lowerExpr(expr.receiver.receiver).value
@@ -656,7 +656,7 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
     }
     val type = ctx.lowTypeOf(expr.type)
     // pin 块内（Check 把 pinned 绑定的引用类型改写为 [T]），名字即绑定槽地址，不加载。
-    // 判据按声明类型：真正的指针绑定（声明即 &T/Addr[T]）必须 load 出指针值，
+    // 判据按声明类型：真正的指针绑定（声明即 &T 或 *T）必须 load 出指针值，
     // 否则指针的复制/传参/比较都会拿到槽地址而非指针值；
     // 只有"声明不是指针、引用类型却是指针"的改写形态才返回槽地址。
     val declared = symbol?.type
@@ -1127,7 +1127,7 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
         }
     }
     val result = sig.ret?.let { builder.temp(it) }
-    // ffi 视图参数(&[T, n]/&[T, N]/Addr[...]):ABI 是瘦指针——实参是胖视图
+    // ffi 视图参数(&[T, n]/&[T, N]/*[T, n]):ABI 是瘦指针——实参是胖视图
     // (动态界/view 物化产物)时取地址分量;静态界实参已是瘦指针直通。
     // 动态界参数另做界与长度参数的适配(边界运行期 trap;两端编译期
     // 可证的违约已由 Check 点名)。
@@ -1227,9 +1227,9 @@ internal fun CoreToLow.FunctionLowering.lowerCast(expr: CoreCastExpr): LV {
     val fromArr = fromSema.viewArray
     if (fromArr?.dynBound != null || toArr?.dynBound != null) {
         return when {
-            // 胖↔胖(&[T, n] ↔ Addr[[T, n]]):同一表示,语义升降级 no-op。
+            // 胖↔胖(&[T, n] ↔ *[T, n]):同一表示,语义升降级 no-op。
             fromArr?.dynBound != null && toArr?.dynBound != null -> LV(inner.value, false)
-            // 胖→瘦(&[T, n] → [T]/Addr[T]):降级取地址分量。
+            // 胖→瘦(&[T, n] → [T] 或 *T):降级取地址分量。
             fromArr?.dynBound != null -> LV(dynViewParts(inner.value).first, false)
             // 瘦→胖(构造位):界值按值冻结进胖视图(构造门禁:负界 trap)。
             else -> {

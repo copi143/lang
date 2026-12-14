@@ -100,7 +100,7 @@ internal val FFI_C_INT_WIDTHS = setOf(8, 16, 32, 64)
 /** ffi 函数名的 C 标识符域(名字直译为 C 符号,链接期不做任何转义)。 */
 internal val C_IDENT_REGEX = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
-/** 检查类型是否可用于 FFI 参数/返回值：支持整数(i1~i64/u1~u64)、浮点(f32/f64)、bool、Unit(作为返回值)、指针(&T 安全 / Addr[T] 原始)。ffi 返回不能是 &T，只能是 Addr[T] 或标量。 */
+/** 检查类型是否可用于 FFI 参数/返回值：支持整数(i1~i64/u1~u64)、浮点(f32/f64)、bool、Unit(作为返回值)、指针(&T 安全 / *T 原始)。ffi 返回不能是 &T，只能是 *T 或标量。 */
 internal fun Check.ffiTypeOk(ty: SemaType, span: Span, isReturn: Boolean = false): Boolean = when (ty) {
     SemaType.Unit, SemaType.Error -> true
     is SemaType.Bits -> if (ty.width <= 64) true else {
@@ -118,7 +118,7 @@ internal fun Check.ffiTypeOk(ty: SemaType, span: Span, isReturn: Boolean = false
         // 动态界视图 &[T, n]:界由签名内长度参数承载,ABI 是瘦指针,返回位合法。
         ty.elem is SemaType.Array && (ty.elem as SemaType.Array).dynBound != null -> true
         isReturn -> {
-            diagnostics.error(Category.Unimplemented, span, "ffi 返回不能是 &T，请改用 Addr[T] 或动态界视图 &[T, n]")
+            diagnostics.error(Category.Unimplemented, span, "ffi 返回不能是 &T，请改用 *T 或动态界视图 &[T, n]")
             false
         }
 

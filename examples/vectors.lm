@@ -1,4 +1,4 @@
-// 中断向量表:&f 取 ffi 函数地址(类型 Addr[act()],链接期常量),中断表是
+// 中断向量表:&f 取 ffi 函数地址(类型 *act(),链接期常量),中断表是
 // @section 放置的 ffi val 定长地址数组——裸 [N x ptr] 布局,C/汇编与硬件
 // 按 ABI 消费;引用点下标直达 GEP。语义见 docs/system-programming.md §7.4。
 @normal ffi act reset_handler() { return }
@@ -6,11 +6,11 @@
 @normal @symbol("irq5_stub") ffi act uart_handler() { return }
 
 @section(".vectors", sealed = true) {
-    ffi val Vectors: [Addr[act()], 3] = #[&reset_handler, &timer_handler, &uart_handler]
+    ffi val Vectors: [*act(), 3] = #[&reset_handler, &timer_handler, &uart_handler]
 }
 
 // 标量链接期常量:internal 全局,引用点 load。
-val DefaultHandler: Addr[act()] = &timer_handler
+val DefaultHandler: *act() = &timer_handler
 
 @rawmem act main -> i32 {
     print(Vectors[0] bitcast u64 != 0)          // 1(下标直达 GEP)

@@ -44,8 +44,8 @@ class CoreOwnershipEscapeTest {
     fun escParamOpensWindowAndLeakWarns() {
         val log = decisionsOf(
             """
-            @rawmem ffi act c_src() -> Addr[i8]
-            @rawmem ffi act c_take(@esc p: Addr[i8])
+            @rawmem ffi act c_src() -> *i8
+            @rawmem ffi act c_take(@esc p: *i8)
             @rawmem act main -> i32 {
                 c_take(c_src())
                 return 0
@@ -61,8 +61,8 @@ class CoreOwnershipEscapeTest {
     fun namedArgWindowTracksVarName() {
         val log = decisionsOf(
             """
-            @rawmem ffi act c_src() -> Addr[i8]
-            @rawmem ffi act c_take(@esc p: Addr[i8])
+            @rawmem ffi act c_src() -> *i8
+            @rawmem ffi act c_take(@esc p: *i8)
             @rawmem act main -> i32 {
                 val p = c_src()
                 c_take(p)
@@ -77,7 +77,7 @@ class CoreOwnershipEscapeTest {
     fun ownReturnRecordsEscape() {
         val log = decisionsOf(
             """
-            @rawmem ffi act c_own() -> @own Addr[i8]
+            @rawmem ffi act c_own() -> @own *i8
             @rawmem act main -> i32 {
                 val o = c_own()
                 return 0
@@ -91,7 +91,7 @@ class CoreOwnershipEscapeTest {
     fun endReturnWithoutOpenWindowIsUnmatched() {
         val log = decisionsOf(
             """
-            @rawmem ffi act c_end() -> @end Addr[i8]
+            @rawmem ffi act c_end() -> @end *i8
             @rawmem act main -> i32 {
                 val e = c_end()
                 return 0
@@ -106,8 +106,8 @@ class CoreOwnershipEscapeTest {
         // 现实现的配对规则:end 返回标记关闭「同一 callee」最近未闭合的窗口。
         val log = decisionsOf(
             """
-            @rawmem ffi act c_src() -> Addr[i8]
-            @rawmem ffi act c_io(@esc p: Addr[i8]) -> @end Addr[i8]
+            @rawmem ffi act c_src() -> *i8
+            @rawmem ffi act c_io(@esc p: *i8) -> @end *i8
             @rawmem act main -> i32 {
                 val r = c_io(c_src())
                 return 0
@@ -123,8 +123,8 @@ class CoreOwnershipEscapeTest {
     fun ownParamOpensWindow() {
         val log = decisionsOf(
             """
-            @rawmem ffi act c_src() -> @own Addr[i8]
-            @rawmem ffi act c_take(@own p: Addr[i8])
+            @rawmem ffi act c_src() -> @own *i8
+            @rawmem ffi act c_take(@own p: *i8)
             @rawmem act main -> i32 {
                 c_take(c_src())
                 return 0

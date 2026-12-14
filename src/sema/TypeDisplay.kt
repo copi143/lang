@@ -28,7 +28,7 @@ object TypeDisplay {
         SemaType.VoidUnit -> "<void:unit>"
         SemaType.VoidNever -> "<void:never>"
         is SemaType.Ptr -> "ptr[${type(t.elem)}]"
-        is SemaType.Addr -> "addr[${type(t.elem)}]"
+        is SemaType.Addr -> "*${if (t.elem is SemaType.Or) "(${type(t.elem)})" else type(t.elem)}"
         is SemaType.Array -> when {
             t.dynBound != null -> {
                 val n = when (val b = t.dynBound!!) {

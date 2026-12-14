@@ -821,9 +821,9 @@ internal fun Check.directCall(
     // 体级依赖边(调度器账本;增量重编译预留):直接调用即被调节点被引用。
     // 常量初值语境的调用(def 求值面)归到常量声明名下。
     scheduler?.edge(currentFun ?: currentConstDecl, sym.decl)
-    // 能力域直呼门禁:ffi 声明看声明域(@rawmem),lumos 函数看签名类型通道(含 Addr)。
+    // 能力域直呼门禁:ffi 声明看声明域(@rawmem),lumos 函数看签名类型通道(含 *T)。
     if (calleeRequiresRawmem(sym)) {
-        requireRawmem(expr.span, "调用 ${if (sym.isFfi) "@rawmem 声明" else "签名含 Addr 的函数"} $name")
+        requireRawmem(expr.span, "调用 ${if (sym.isFfi) "@rawmem 声明" else "签名含 *T 的函数"} $name")
     }
     val autoFailGated =
         immediateUseGate(expr, fn.immediate, fn.ret as? SemaType.Or, allowImmediate, expr.span)
@@ -854,7 +854,7 @@ internal fun Check.directCall(
         val paramIsView = dynViewArr != null && (paramTy is SemaType.Ptr || paramTy is SemaType.Addr)
         if (sym.isFfi && paramIsView) {
             // ffi 视图参数(静态界/动态界):接受同通道(&[T, n]↔&[T, n] / Addr↔Addr)
-            // 同元素的任意界实参(动态界/静态界互认);担保降级(&[T, n]→Addr[[T, n]])
+            // 同元素的任意界实参(动态界/静态界互认);担保降级(&[T, n]→*[T, n])
             // 必须显式 bitcast;界与长度参数的适配由编译期可证点名 + 运行期 trap 分担。
             val (argTy, eff) = probeEffects { expr(arg) }
             argEffectCounts += eff

@@ -5,7 +5,7 @@ import kotlin.test.Test
 
 /**
  * 能力域:ffi 声明强制域表态(@normal/@rawmem 恰好其一)、一致性校验
- * (@normal 禁 Addr 签名)、直呼门禁(ffi 看声明域,lumos 函数看签名类型通道)、
+ * (@normal 禁 *T 签名)、直呼门禁(ffi 看声明域,lumos 函数看签名类型通道)、
  * 操作门禁(指针通道 bitcast)、能力函数不能作函数值、lambda 继承外层授予、
  * 能力域块语法(并集/不可嵌套/只收函数类声明)。
  */
@@ -34,13 +34,13 @@ class CapabilityDomainTest : LumosTest() {
 
     @Test
     fun normalWithAddrSignatureRejected() = this run """
-        @normal ffi fun get_addr() -> Addr[i32]
+        @normal ffi fun get_addr() -> *i32
         act main -> i32 { return 0 }
-    """ compile "@normal 声明的签名不能含 Addr"
+    """ compile "@normal 声明的签名不能含 *T"
 
     @Test
     fun lumosFunWithAddrSignatureNeedsRawmem() = this run """
-        fun take(p: Addr[i32]) -> i32 { return 0 }
+        fun take(p: *i32) -> i32 { return 0 }
         act main -> i32 { return 0 }
     """ compile "必须标注 @rawmem"
 
@@ -54,7 +54,7 @@ class CapabilityDomainTest : LumosTest() {
 
     @Test
     fun callingRawmemFfiFromPlainFunRejected() = this run """
-        @rawmem ffi fun get_addr() -> Addr[i32]
+        @rawmem ffi fun get_addr() -> *i32
         act main -> i32 {
             val a = get_addr()
             return 0
@@ -63,8 +63,8 @@ class CapabilityDomainTest : LumosTest() {
 
     @Test
     fun callingAddrSignatureLumosFunNeedsRawmem() = this run """
-        @rawmem fun take(p: Addr[i32]) -> i32 { return 0 }
-        @rawmem ffi fun get_addr() -> Addr[i32]
+        @rawmem fun take(p: *i32) -> i32 { return 0 }
+        @rawmem ffi fun get_addr() -> *i32
         act main -> i32 {
             take(get_addr())
             return 0
@@ -76,7 +76,7 @@ class CapabilityDomainTest : LumosTest() {
     @Test
     fun pointerBitcastNeedsRawmem() = this run """
         act main -> i32 {
-            val a: Addr[i32] = 0'i64 bitcast Addr[i32]
+            val a: *i32 = 0'i64 bitcast *i32
             return 0
         }
     """ compile "属于 @rawmem 能力域"
@@ -100,7 +100,7 @@ class CapabilityDomainTest : LumosTest() {
     fun rawmemGrantCoversOps() {
         compileOk(
             """
-            @rawmem ffi fun get_addr() -> Addr[i32]
+            @rawmem ffi fun get_addr() -> *i32
             @rawmem act main -> i32 {
                 val a = get_addr()
                 val p: &i32 = a bitcast &i32
@@ -112,10 +112,10 @@ class CapabilityDomainTest : LumosTest() {
 
     @Test
     fun cleanSignatureWrapperEncapsulates() {
-        // 包装一次、使用免费:@rawmem 函数的签名不含 Addr 时,常规域调用零注解。
+        // 包装一次、使用免费:@rawmem 函数的签名不含 *T 时,常规域调用零注解。
         compileOk(
             """
-            @rawmem ffi fun test_buf() -> Addr[i32]
+            @rawmem ffi fun test_buf() -> *i32
             @rawmem fun buf4() -> &[i32, 4] {
                 return test_buf() bitcast &[i32, 4]
             }
@@ -144,7 +144,7 @@ class CapabilityDomainTest : LumosTest() {
 
     @Test
     fun rawmemFunAsValueRejected() = this run """
-        @rawmem ffi fun get_addr() -> Addr[i32]
+        @rawmem ffi fun get_addr() -> *i32
         act main -> i32 {
             val f = get_addr
             return 0
@@ -159,7 +159,7 @@ class CapabilityDomainTest : LumosTest() {
             """
             @rawmem act main -> i32 {
                 val f = lambda { ->
-                    val a: Addr[i32] = 0'i64 bitcast Addr[i32]
+                    val a: *i32 = 0'i64 bitcast *i32
                     a bitcast i64
                 }
                 return f() to i32
@@ -172,7 +172,7 @@ class CapabilityDomainTest : LumosTest() {
     fun lambdaInPlainFunNeedsOwnGrant() = this run """
         act main -> i32 {
             val f = lambda { ->
-                val a: Addr[i32] = 0'i64 bitcast Addr[i32]
+                val a: *i32 = 0'i64 bitcast *i32
                 a bitcast i64
             }
             return f() to i32
@@ -186,7 +186,7 @@ class CapabilityDomainTest : LumosTest() {
         compileOk(
             """
             @rawmem {
-                ffi fun test_buf() -> Addr[i32]
+                ffi fun test_buf() -> *i32
                 fun buf4() -> &[i32, 4] {
                     return test_buf() bitcast &[i32, 4]
                 }
@@ -218,16 +218,16 @@ class CapabilityDomainTest : LumosTest() {
     @Test
     fun blockUnionWithDeclLevel() = this run """
         @normal {
-            @rawmem ffi fun get_addr() -> Addr[i32]
+            @rawmem ffi fun get_addr() -> *i32
         }
         act main -> i32 { return 0 }
-    """ compile "@normal 声明的签名不能含 Addr"
+    """ compile "@normal 声明的签名不能含 *T"
 
     @Test
     fun nestedBlockRejected() = this run """
         @rawmem {
             @rawmem {
-                ffi fun get_addr() -> Addr[i32]
+                ffi fun get_addr() -> *i32
             }
         }
         act main -> i32 { return 0 }
@@ -247,10 +247,10 @@ class CapabilityDomainTest : LumosTest() {
     fun escapeAnnotationsOnFfiSignatureOk() = compileOk(
         """
         @rawmem {
-            ffi act c_take(@esc p: Addr[i8], q: Addr[i8])
-            ffi act c_own() -> @own Addr[i8]
-            ffi act c_io(@esc p: Addr[i8]) -> @end Addr[i8]
-            ffi act c_borrow(@borrow p: Addr[i8])
+            ffi act c_take(@esc p: *i8, q: *i8)
+            ffi act c_own() -> @own *i8
+            ffi act c_io(@esc p: *i8) -> @end *i8
+            ffi act c_borrow(@borrow p: *i8)
         }
         act main -> i32 { return 0 }
         """,
@@ -258,19 +258,19 @@ class CapabilityDomainTest : LumosTest() {
 
     @Test
     fun escapeAnnotationOutsideFfiRejected() = this run """
-        fun take(@esc p: Addr[i32]) -> i32 { return 0 }
+        fun take(@esc p: *i32) -> i32 { return 0 }
         act main -> i32 { return 0 }
     """ compile "只对 ffi 签名有意义"
 
     @Test
     fun escapeAnnotationReturnPositionRules() = this run """
-        @rawmem ffi act c_src() -> @esc Addr[i8]
+        @rawmem ffi act c_src() -> @esc *i8
         act main -> i32 { return 0 }
     """ compile "逃逸标记 @esc 不能用于返回位"
 
     @Test
     fun escapeAnnotationParamEndRejected() = this run """
-        @rawmem ffi act c_take(@end p: Addr[i8])
+        @rawmem ffi act c_take(@end p: *i8)
         act main -> i32 { return 0 }
     """ compile "逃逸标记 @end 不能用于参数位"
 
@@ -282,7 +282,7 @@ class CapabilityDomainTest : LumosTest() {
 
     @Test
     fun escapeAnnotationDuplicateRejected() = this run """
-        @rawmem ffi act c_take(@esc @own p: Addr[i8])
+        @rawmem ffi act c_take(@esc @own p: *i8)
         act main -> i32 { return 0 }
     """ compile "只能有一个逃逸标记"
 }

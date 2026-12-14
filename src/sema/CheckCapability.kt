@@ -9,7 +9,7 @@ import lumos.shared.diag.Span
  * 能力域（docs/language-design.md §能力域与底层通道）：
  * ffi 声明强制域表态（`@normal`/`@rawmem` 恰好其一），lumos 函数的
  * `@rawmem` 是能力授予；调用方门禁按"危险是类型的属性"判定——
- * ffi 声明看声明域，lumos 函数看签名是否含 Addr。
+ * ffi 声明看声明域，lumos 函数看签名是否含 *T。
  */
 
 /** 能力域注解名（`runtime` 是运行时协议族，独立通道，不在此列）。
@@ -17,7 +17,7 @@ import lumos.shared.diag.Span
  *  ffi 声明的域表态仍限 `@normal`/`@rawmem`（见 [validateFfiDomain]）。 */
 internal val capabilityDomains = setOf("normal", "rawmem", "syscall")
 
-/** 签名类型通道扫描：是否含 Addr（无担保地址，受限极）。 */
+/** 签名类型通道扫描：是否含 *T（无担保地址，受限极）。 */
 internal fun containsAddr(t: SemaType): Boolean = when (t) {
     is SemaType.Addr -> true
     is SemaType.Ptr -> containsAddr(t.elem)
@@ -38,7 +38,7 @@ internal fun domainsOf(decl: FunDecl): Set<String> =
 
 /**
  * ffi 声明的域表态校验（注册符号时调用）：恰好一个域；
- * `@normal` 签名禁含 Addr（开放通道的类型通道校验，防撒谎）。
+ * `@normal` 签名禁含 *T（开放通道的类型通道校验，防撒谎）。
  */
 internal fun Check.validateFfiDomain(decl: FunDecl, params: List<SemaType>, ret: SemaType): Set<String> {
     if ("syscall" in domainsOf(decl)) {
@@ -63,7 +63,7 @@ internal fun Check.validateFfiDomain(decl: FunDecl, params: List<SemaType>, ret:
     if ("normal" in domains && sigContainsAddr(params, ret)) {
         diagnostics.error(
             Category.Type, decl.span,
-            "@normal 声明的签名不能含 Addr（无担保通道）；请改标 @rawmem",
+            "@normal 声明的签名不能含 *T（无担保通道）；请改标 @rawmem",
         )
     }
     return domains
@@ -71,7 +71,7 @@ internal fun Check.validateFfiDomain(decl: FunDecl, params: List<SemaType>, ret:
 
 /**
  * lumos 函数的域校验（checkFun 调用）：`@normal` 只对 ffi 声明有意义；
- * 签名含 Addr 的函数必须标 `@rawmem`（危险是类型的属性——签名即承诺）。
+ * 签名含 *T 的函数必须标 `@rawmem`（危险是类型的属性——签名即承诺）。
  */
 internal fun Check.validateFunDomain(decl: FunDecl, params: List<SemaType>, ret: SemaType) {
     val normal = decl.annotations.firstOrNull { it.name == "normal" }
@@ -81,7 +81,7 @@ internal fun Check.validateFunDomain(decl: FunDecl, params: List<SemaType>, ret:
     if (sigContainsAddr(params, ret) && "rawmem" !in domainsOf(decl)) {
         diagnostics.error(
             Category.Type, decl.span,
-            "签名含 Addr 的函数必须标注 @rawmem（Addr 是无担保通道，受限极）",
+            "签名含 *T 的函数必须标注 @rawmem（*T 是无担保通道，受限极）",
         )
     }
 }

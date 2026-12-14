@@ -65,6 +65,7 @@ data class ArrayType(
     var dynBoundSymbol: Symbol? = null
 }
 
+/** 无担保地址类型 `*T`。 */
 data class AddrType(val inner: TypeAst, override val span: Span) : TypeAst
 
 data class OrType(val ok: TypeAst, val err: TypeAst, override val span: Span) : TypeAst

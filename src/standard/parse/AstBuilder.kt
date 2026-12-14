@@ -717,6 +717,7 @@ class AstBuilder {
 
     private fun typePrimary(ctx: LumosParser.TypePrimaryContext): TypeAst {
         if (ctx.AMP() != null) return PtrType(typePrimary(ctx.typePrimary()), span(ctx))
+        if (ctx.STAR() != null) return AddrType(typePrimary(ctx.typePrimary()), span(ctx))
         if (ctx.funType() != null) return funType(ctx.funType())
         if (ctx.tupleType() != null) {
             val ttc = ctx.tupleType()
@@ -743,12 +744,6 @@ class AstBuilder {
                 return lumos.ast.BuiltinPathType(pathSegments(qn), span(qn.PP().symbol), args)
             }
             val dotted = pathDotted(qn)
-            // Addr 软关键字化(ADDR 专词退役,保留名制废除):Addr[...] 形态构造
-            // AddrType;单段名且恰一实参才走内建通道,其余(用户遮蔽/arity
-            // 错误/点接名)走 NamedType。
-            if (dotted == "Addr" && args.size == 1) {
-                return AddrType(args[0], span(ctx))
-            }
             // 点接名:alias.Point 的模块限定(单段名与既有行为一致)。
             return NamedType(dotted, args, span(ctx))
         }

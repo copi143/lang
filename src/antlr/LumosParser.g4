@@ -128,7 +128,8 @@ type: typePrimary (OR typePrimary)?;
 typePrimary
     : tupleType
     | LBRACK type (COMMA freeExpr)* RBRACK // [T] 切片 / [T, N, ...] 数组
-    | AMP typePrimary // &T 指针
+    | AMP typePrimary // &T 有担保指针
+    | STAR typePrimary // *T 无担保地址
     | funType
 	| MUT LBRACK type RBRACK // 下方的 qualifiedName 为 mut 时的情况，之后合并
 	| qualifiedName (LBRACK type (COMMA type)* RBRACK)? // 名称 + 泛型实参

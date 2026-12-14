@@ -61,7 +61,7 @@ sealed interface SemaType {
     data object Unit : SemaType
     /** 空类型(⊥):无值。return/fail/break/continue/leave 等发散路径定型为它;
      *  expect 位与任何期望类型兼容(定型规则,非子类型——类型构造器不协变:
-     *  Addr[never] 不得隐式变成 Addr[T])。 */
+     *  *never 不得隐式变成 *T)。 */
     data object Never : SemaType
     data object Error : SemaType
     /** 禁止使用标记(产出但不可消费)——按循环的发散性分两态:
@@ -103,7 +103,7 @@ sealed interface SemaType {
      * local 不参与显示(TypeDisplay 仍为 mut[T]),参与相等(逃逸通道即类型错)。
      */
     data class Mut(val elem: SemaType, val local: Boolean = false) : SemaType
-    /** 原始地址 `Addr[T]`：FFI 中不一定安全的指针，直接暴露给 C。 */
+    /** 原始地址 `*T`：FFI 中不一定安全的指针，直接暴露给 C。 */
     data class Addr(val elem: SemaType) : SemaType
     data class Fun(
         val params: List<SemaType>, val ret: SemaType, val color: Color,
@@ -139,7 +139,7 @@ sealed interface DynBound {
 
 /**
  * 胖视图通道的数组元素:Ptr/Addr 直接包裹的 Array(动态界通道专用)。
- * `&[T, n]` 是有担保视图极,`Addr[[T, n]]` 是程序员管理地址极——同一胖表示,
+ * `&[T, n]` 是有担保视图极,`*[T, n]` 是程序员管理地址极——同一胖表示,
  * 互转 bitcast 是语义升降级(见 docs/language-design.md 承诺光谱)。
  */
 val SemaType.viewArray: SemaType.Array?

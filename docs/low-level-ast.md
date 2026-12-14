@@ -73,7 +73,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   `ffi struct` 按 C 布局生成 `LowType.Struct`，普通 struct 与同布局 ffi struct 之间经隐式视图传参/返回，
   LLVM 侧以 byval/sret 属性传递；`ffi fun`/`ffi act` 名字直译（不加 `fn_` 前缀），
   `ffi` 调用与普通调用的整型实参按签名宽度适配。
-- **指针与 pin**：`ptr[]` 下降为 `CoreDerefExpr` -> `LowLoad`（只接受 `&T`，`Addr[T]` 须先显式转换）；
+- **指针与 pin**：`ptr[]` 下降为 `CoreDerefExpr` -> `LowLoad`（只接受 `&T`，`*T` 须先显式转换）；
   `with pin x` 内的 `x` 在 Check 改写引用类型为 `&T`，下降时名字直接取绑定槽地址而不加载，
   保证指针指向被钉对象的稳定存储。
 - **所有权**（详见下节不变量）：owned 按值语义接管、borrow 走 `LowRetain`、

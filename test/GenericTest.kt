@@ -286,9 +286,9 @@ class GenericTest : LumosTest() {
     @Test
     fun genericTypeVariableInsidePointerIsSubstituted() {
         val code = """
-        @rawmem ffi fun getRawAddr() -> Addr[i32]
-        @rawmem fun consume[T](p: &T, a: Addr[T]) -> i32 { return 1 }
-        @rawmem fun forward[T](p: &T, a: Addr[T]) -> i32 { return consume(p, a) }
+        @rawmem ffi fun getRawAddr() -> *i32
+        @rawmem fun consume[T](p: &T, a: *T) -> i32 { return 1 }
+        @rawmem fun forward[T](p: &T, a: *T) -> i32 { return consume(p, a) }
         @rawmem act main -> i32 {
             val address = getRawAddr()
             val pointer: &i32 = address bitcast &i32

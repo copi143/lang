@@ -90,7 +90,7 @@ class PlaceTest : LumosTest() {
     fun arrayViewSelectAllAndByIndex() {
         val out = runWithHelper(
             """
-            @rawmem ffi fun test_buf() -> Addr[i32]
+            @rawmem ffi fun test_buf() -> *i32
             @rawmem act main() -> i32 {
                 val q: &[i32, 4] = test_buf() bitcast &[i32, 4]
                 q[0] = 10
@@ -112,7 +112,7 @@ class PlaceTest : LumosTest() {
 
     @Test
     fun arrayViewConstOutOfBoundsRejected() = this run """
-        @rawmem ffi fun test_buf() -> Addr[i32]
+        @rawmem ffi fun test_buf() -> *i32
         @rawmem act main() -> i32 {
             val q: &[i32, 4] = test_buf() bitcast &[i32, 4]
             print(q[4])
@@ -129,7 +129,7 @@ class PlaceTest : LumosTest() {
             irFile.toFile().writeText(
                 Compiler().emitLlvm(
                     """
-                    @rawmem ffi fun test_buf() -> Addr[i32]
+                    @rawmem ffi fun test_buf() -> *i32
                     @rawmem act main() -> i32 {
                         val q: &[i32, 4] = test_buf() bitcast &[i32, 4]
                         val i: i32 = 7
@@ -184,7 +184,7 @@ class PlaceTest : LumosTest() {
 
     @Test
     fun funCannotWritePointerTarget() = this run """
-        @rawmem ffi fun test_buf() -> Addr[i32]
+        @rawmem ffi fun test_buf() -> *i32
         fun pure(q: &[i32, 4]) -> i32 {
             q[0] = 9
             return 0
@@ -204,9 +204,9 @@ class PlaceTest : LumosTest() {
     @Test
     fun addrCannotDerefDirectly() = this run """
         @rawmem act main() -> i32 {
-            val a: Addr[i32] = 0'i64 bitcast Addr[i32]
+            val a: *i32 = 0'i64 bitcast *i32
             val x: i32 = a[]
             return x
         }
-    """ compile "Addr[T] 不能直接解引用"
+    """ compile "*T 不能直接解引用"
 }

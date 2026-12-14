@@ -103,6 +103,7 @@ class CompletionTest {
         assertTrue("Pair" in atEmpty, "用户类型在类型位弹:$atEmpty")
         assertTrue("mut" in atEmpty, "类型位关键字 mut:$atEmpty")
         assertTrue("act" !in atEmpty, "类型位关键字收窄(不出 act/break 等):$atEmpty")
+        assertTrue("Addr" !in atEmpty, "Addr 不再是内建类型候选:$atEmpty")
         assertTrue("pick" in atEmpty, "函数/绑定候选照旧(收窄只针对类型组):$atEmpty")
 
         // 开放族前缀(`val a: i`):多档歧义不弹固定档;封闭集照常前缀匹配。
@@ -122,24 +123,29 @@ class CompletionTest {
         assertTrue("is_ascii" in atExpr, "表达式位函数照旧:$atExpr")
     }
 
-    // 类型位信号的覆盖面:as 转换位、fun 返回位、Addr[ 泛型实参位;lambda 体不判。
+    // 类型位信号的覆盖面:as/bitcast 转换位、fun 返回位、* 元素类型位;lambda 体与乘法不判。
     @Test
     fun typeContextSignals() {
-        val withAddr = """
+        val withRawPointer = """
             fun go(v: i32) -> i32 { return v }
-            act main -> i32 {
+            @rawmem act main -> i32 {
                 val a = 1 as i32
-                val p: Addr[i32]
+                val p: *i32
+                val q = 0'i64 bitcast *i32
                 return 0
             }
         """.trimIndent()
         // as 位(`1 as i32`,前缀 i32):类型位——精确档名弹出(表达式位时类型组整体被剔)。
-        val atAs = LspTestFixture("completion-test").completeAfter("main.lm", withAddr, "1 as i32")
+        val atAs = LspTestFixture("completion-test").completeAfter("main.lm", withRawPointer, "1 as i32")
         assertTrue("i32" in atAs, "as 位是类型位:$atAs")
 
-        // Addr[ 实参位(`Addr[i32`,前缀 i32):类型位。
-        val atAddr = LspTestFixture("completion-test").completeAfter("main.lm", withAddr, "Addr[i32")
-        assertTrue("i32" in atAddr, "Addr[ 泛型实参位是类型位:$atAddr")
+        // * 元素类型位(`*i32`,前缀 i32):类型位。
+        val atStar = LspTestFixture("completion-test").completeAfter("main.lm", withRawPointer, "val p: *i32")
+        assertTrue("i32" in atStar, "* 元素类型位是类型位:$atStar")
+
+        // bitcast 后的 * 元素类型位同样是类型位。
+        val atBitcast = LspTestFixture("completion-test").completeAfter("main.lm", withRawPointer, "bitcast *i32")
+        assertTrue("i32" in atBitcast, "bitcast * 元素类型位是类型位:$atBitcast")
 
         // fun 返回位(`-> i32`,前缀 i32;箭头前是 `)`)是类型位。
         val atRet = LspTestFixture("completion-test").completeAfter(
@@ -156,6 +162,15 @@ class CompletionTest {
             "{ *x -> i",
         )
         assertTrue("isize" !in atLambda, "lambda 体是表达式位:$atLambda")
+
+        // 乘法的右操作数(`2 * i`,前缀 i)不是 *T 的元素类型位。
+        val atMultiply = LspTestFixture("completion-test").completeAfter(
+            "main.lm",
+            "act main -> i32 { val n = 2 * i\nreturn 0 }",
+            "2 * i",
+        )
+        assertTrue("isize" !in atMultiply, "乘法右操作数是表达式位:$atMultiply")
+        assertTrue("is_ascii" in atMultiply, "乘法右操作数仍提供表达式候选:$atMultiply")
     }
 
     @Test

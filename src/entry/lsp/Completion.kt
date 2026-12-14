@@ -50,7 +50,7 @@ object Completion {
 
     /** 内建类型候选(派生自 BuiltinTypes 名录;Unit 不作补全候选,Result 另计入)。 */
     private val typeNames: List<String> =
-        (BuiltinTypes.all.map { it.name }.filter { it != "unit" && it != "never" }) + listOf("Result", "Addr")
+        (BuiltinTypes.all.map { it.name }.filter { it != "unit" && it != "never" }) + "Result"
 
     fun complete(text: String, fileName: String, line0: Int, colU16: Int, fs: FileSystem = InMemoryFileSystem()): List<Item> {
         val offset = offsetOf(text, line0, colU16) ?: return emptyList()
@@ -81,7 +81,7 @@ object Completion {
         val raw = when (context) {
             is Context.Plain -> plainCandidates(program, line0, colU16).let { items ->
                 if (typeCtx) {
-                    // 类型位:关键字收窄到类型位词(mut;Addr 属类型候选组)。
+                    // 类型位:关键字收窄到类型位词 mut。
                     items.filter { it.kind != CompletionItemKind.Keyword || it.label == "mut" }
                 } else {
                     // 表达式位:内建类型组不弹(输入 i 不出现 i32/i64/…)。
@@ -273,13 +273,14 @@ object Completion {
      * 光标前文本是否处于"类型位"(类型候选只在类型上下文出现)。
      * 词法回扫,残缺安全;信号集第一版(宁漏勿错):
      * - `:`(非 `::`):val/var/参数/struct 字段/enum 列注解位;
-     * - `as`/`as?`:转换目标位;
+     * - `as`/`as?`/`to`/`bitcast`:转换目标位;
      * - `->`(且紧前是 `)`):fun/act/def 声明返回位与 funType——lambda 体
      *   同用 ARROW 但其前不是 `)`,被排除(match 箭头是独立 token `=>`);
      * - `]`:`[T, N]` 定长尺寸位之后(下标后不会跟名字输入,误给代价可忽略);
-     * - `[`:类型位链——紧前标识符是类型名 → 泛型实参位(`Addr[T]`/`Name[T]`),
+     * - `[`:类型位链——紧前标识符是类型名 → 泛型实参位(`Name[T]`),
      *   是变量(下标)或 `=`/操作符(数组字面量)则非类型位;无标识符则递归
-     *   链判(`: [`、`[[]` 嵌套)。
+     *   链判(`: [`、`[[]` 嵌套);
+     * - `*`:`*T` 的元素类型位,递归判断前缀本身是否处于类型位。
      *
      * 已知边界(保守不判,后续期望驱动收窄):`or` 右侧(`T or E` 的 err 位
      * ——or 也是值操作符,`x or 兜底值` 右侧是表达式)、`mut(`(类型与
@@ -294,6 +295,7 @@ object Completion {
             ':' -> !(head.length >= 2 && head[head.length - 2] == ':')
             ']' -> true
             '?' -> head.dropLast(1).trimEnd().endsWith("as")
+            '*' -> isTypeContext(head.dropLast(1), typeNames)
             // `->` 返回位(尾字符是 >;比较 `a > ` 不以 -> 结尾被排除)。
             '>' -> head.endsWith("->") && head.dropLast(2).trimEnd().endsWith(")")
             '[' -> {
@@ -308,7 +310,7 @@ object Completion {
 
             else -> {
                 val ident = identBefore(head) ?: return c == '['
-                ident == "as"
+                ident == "as" || ident == "to" || ident == "bitcast"
             }
         }
     }
@@ -543,7 +545,7 @@ object Completion {
             }
         }
         is PtrType -> "&${typeText(t.inner) ?: "?"}"
-        is AddrType -> """Addr[${typeText(t.inner) ?: "?"}]"""
+        is AddrType -> """*${typeText(t.inner) ?: "?"}"""
         is OrType -> "${typeText(t.ok) ?: "?"} or ${typeText(t.err) ?: "?"}"
         is FunType ->
             "${t.color.label}(${t.params.joinToString { typeText(it) ?: "?" }}) -> ${t.ret?.let { typeText(it) } ?: "()"}"
