@@ -10,3 +10,4 @@ src/gen/
 .tmp/
 probe_*
 hs_err_pid*.log
+.lwjgl/
