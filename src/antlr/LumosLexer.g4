@@ -1,5 +1,3 @@
-// 词法文法:关键字/符号/字面量/换行与括号深度跟踪。 语义说明随规则就地注释;语法整体见 LumosParser.g4(单一事实源, 语义与实现状态见
-// docs/language-design.md)。
 lexer grammar LumosLexer;
 
 @header { package lumos.parse; }
@@ -143,6 +141,8 @@ IN: 'in';
 WITH: 'with';
 PIN: 'pin';
 
+BY: 'by'; // 保留字
+
 // 类型转换
 AS: 'as';
 ASQ: 'as?';
@@ -214,7 +214,8 @@ DOT: '.';
 DOTDOT: '..';
 ELLIPSIS: '...';
 
-// 括号对:() 与 [] 维护深度(括号内换行隐藏);#[ 同为开括号家族,#{ 是花括号边界。
+// 只有代码块内换行有意义
+
 LPAREN: '(' { bracketDepth++; };
 LSHARPLPAREN: '#(' { bracketDepth++; };
 RPAREN: ')' { if (bracketDepth > 0) bracketDepth--; };
@@ -223,7 +224,6 @@ LBRACK: '[' { bracketDepth++; };
 LSHARPBRACK: '#[' { bracketDepth++; };
 RBRACK: ']' { if (bracketDepth > 0) bracketDepth--; };
 
-// 花括号边界:括号深度按最内层花括号重新计数(见 savedBracketDepth)。
 LBRACE: '{' { savedBracketDepth.addLast(bracketDepth); bracketDepth = 0; };
 LSHARPLBRACE: '#{' { savedBracketDepth.addLast(bracketDepth); bracketDepth = 0; };
 RBRACE: '}' { bracketDepth = savedBracketDepth.isEmpty() ? bracketDepth : savedBracketDepth.removeLast(); };
@@ -232,8 +232,7 @@ RBRACE: '}' { bracketDepth = savedBracketDepth.isEmpty() ? bracketDepth : savedB
 
 NAME: (LETTER | '_') (LETTER | DIGIT | '_')*;
 
-// 引号名字:$"..." 的内容即名字本身——任意字符(Unicode/空格/运算符/关键字文本), 转义仅 \" 与 \\;换行不可书写(断行即未闭合错误)。保留边界:$ . NUL
-// (内部修饰名分隔符/限定路径分隔符/C 字符串边界,见 QuotedNameCheck),内容含之由解析层点名。 展开开关开启时(编译路径)此处直接改写成 NAME:下游一切位置等价。
+// 引号名字:$"..." 可包含 Unicode/空格/运算符/关键字文本;仅 \" 与 \\ 转义,不可换行。
 QNAME:
 	'$"' (~["\\\r\n] | '\\' .)* '"' {
         if (unfoldQuotedNames) {
@@ -242,7 +241,7 @@ QNAME:
         }
     };
 
-// 数字字面量，吞掉尽可能长的匹配
+// 数字字面量
 // - 123 / 123.456 等常规数字
 // - 123'i32 / 456'f32 等后缀标注类型
 // - h'1A2B3C / b'1010_1101 等进制前缀
@@ -263,8 +262,7 @@ STRING: '"' (~["\\\r\n] | '\\' .)* '"';
 
 // ---- 换行 / 空白 / 注释 ----
 
-// 换行:括号深度为 0 时是语句分隔 token;() 与 [] 内隐藏(表达式任意换行)。
-// 深度按最内层花括号计数(见 LBRACE):花括号内的换行一律有效,花括号嵌在括号里也一样。
+// 换行:括号深度为 0 时保留,否则跳过。
 NL: [\r\n]+ { if (bracketDepth > 0) skip(); };
 WS: [ \t]+ -> channel(HIDDEN);
 LINE_COMMENT: '//' ~[\r\n]* -> channel(HIDDEN);
