@@ -203,7 +203,7 @@ SLASH: '/';
 PERCENT: '%';
 
 COLON: ':'; // 类型位标记 / 泛型约束 (name: Type)
-ASSIGN: '=';
+ASSIGN: '='; // 赋值 / 绑定
 COMMA: ',';
 
 TILDE: '~'; // 保留

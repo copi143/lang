@@ -1,16 +1,15 @@
 package lumos.standard.parse
 
+import lumos.ast.*
 import lumos.parse.LumosLexer
 import lumos.parse.LumosParser
-import lumos.ast.VariadicSpec
-import lumos.ast.*
-import lumos.standard.ast.*
-import lumos.shared.diag.Span
 import lumos.shared.CharLiterals
 import lumos.shared.MultiLineStrings
-import lumos.shared.num.NumberLiterals
-import lumos.shared.num.NumLit
 import lumos.shared.ParsedNumber
+import lumos.shared.diag.Span
+import lumos.shared.num.NumLit
+import lumos.shared.num.NumberLiterals
+import lumos.standard.ast.*
 import org.antlr.v4.runtime.ParserRuleContext
 import org.antlr.v4.runtime.Token
 import org.antlr.v4.runtime.tree.ParseTree
@@ -35,8 +34,7 @@ class AstBuilder {
 
     /** 顶层声明逐条构建。Parse 的出错路径把"快路径已解析完的声明"与"全上下文重解析的尾部"
      *  拼成一个列表传进来;span 取文件首 token(与整棵树的 program 上下文同位)。 */
-    fun build(decls: List<LumosParser.DeclContext>, span: Span): Program =
-        Program(decls.flatMap { topDecls(it) }, span)
+    fun build(decls: List<LumosParser.DeclContext>, span: Span): Program = Program(decls.flatMap { topDecls(it) }, span)
 
     /**
      * 顶层声明:能力域块展开为块内声明序列(块注解并入各声明),其余单条。
@@ -51,10 +49,12 @@ class AstBuilder {
             return blk.decl().map { inner ->
                 when {
                     // v1 块不可嵌套。
-                    inner.declBlock() != null ->
-                        UnsupportedDecl("<能力域块>", "能力域块不可嵌套(v1)", span(inner))
-                    inner.implBlock() != null ->
-                        UnsupportedDecl("<能力域块>", "impl 块不能嵌在注解块内(v1)", span(inner))
+                    inner.declBlock() != null -> UnsupportedDecl("<能力域块>", "能力域块不可嵌套(v1)", span(inner))
+
+                    inner.implBlock() != null -> UnsupportedDecl(
+                        "<能力域块>", "impl 块不能嵌在注解块内(v1)", span(inner)
+                    )
+
                     else -> when (val d = decl(inner)) {
                         // 块注解与声明级注解取并集(块注解开前,span 指向块头)。
                         is FunDecl -> d.copy(annotations = blockAnns + d.annotations)
@@ -94,7 +94,11 @@ class AstBuilder {
     private fun buildImplBlock(ib: LumosParser.ImplBlockContext): List<Decl> {
         val ownerQn = ib.qualifiedName()
         pathPrefix(ownerQn)?.let { prefix ->
-            return listOf(UnsupportedDecl("<impl>", "impl 块的类型名不能带 $prefix 前缀：${ownerQn.text}", span(ownerQn)))
+            return listOf(
+                UnsupportedDecl(
+                    "<impl>", "impl 块的类型名不能带 $prefix 前缀：${ownerQn.text}", span(ownerQn)
+                )
+            )
         }
         val owner = pathDotted(ownerQn)
         val blockVis = ib.vis()?.let { visibility(it) }
@@ -161,8 +165,9 @@ class AstBuilder {
                 }
                 // 模式别名(通导改名)/ 显式别名 / 省略别名(stem 由装载层格式化)。
                 else -> {
-                    val path = unquote(t.STRING().text)
-                        ?: return UnsupportedDecl("<use>", "use 路径含未知转义(支持 \\n \\t \\r \\0 \\' \\\" \\\\)：${t.STRING().text}", span(u))
+                    val path = unquote(t.STRING().text) ?: return UnsupportedDecl(
+                        "<use>", "use 路径含未知转义(支持 \\n \\t \\r \\0 \\' \\\" \\\\)：${t.STRING().text}", span(u)
+                    )
                     UseDecl(
                         path,
                         span(u),
@@ -172,6 +177,7 @@ class AstBuilder {
                 }
             }
         }
+
         ctx.constDecl() != null -> {
             val cd = ctx.constDecl()
             if (cd.VAR() != null) {
@@ -215,6 +221,7 @@ class AstBuilder {
                 )
             }
         }
+
         ctx.funDecl() != null -> {
             // 函数族统一声明(def/fun/act 按关键字定颜色,ffi 按前缀定 isFfi);
             // 体可选性(hasBody)与实现位名合法性由 Check 裁决。
@@ -228,7 +235,8 @@ class AstBuilder {
                 fdc.ACT() != null -> Color.Act
                 else -> Color.Fun
             }
-            val funAnnotations = (annotationSequence(fdc.annotations()) + fdc.annotation()).sortedBy { it.start.tokenIndex }
+            val funAnnotations =
+                (annotationSequence(fdc.annotations()) + fdc.annotation()).sortedBy { it.start.tokenIndex }
             val (prefix, retAnn) = splitAnnotations(funAnnotations, fdc.ARROW()?.symbol)
             fn(
                 pathDotted(fqn),
@@ -247,8 +255,7 @@ class AstBuilder {
         }
 
         ctx.contractDecl() != null -> contractDecl(ctx.contractDecl())
-
-        ctx.structDecl() != null -> struct(ctx.structDecl())
+        ctx.structDecl() != null -> ctx.structDecl().build()
         ctx.variantTypeDecl() != null -> variantTypeDecl(ctx.variantTypeDecl())
         ctx.enumTableDecl() != null -> enumTableDecl(ctx.enumTableDecl())
         ctx.markDecl() != null -> {
@@ -260,13 +267,14 @@ class AstBuilder {
                 annotations = annotations(annotationSequence(md.annotations())),
             )
         }
+
         else -> UnsupportedDecl("<unknown>", "未知声明", span(ctx))
     }
 
     /** 声明注解按 ARROW 分流:箭头前是声明前缀修饰,箭头后是返回位注解(逃逸标记)。 */
     private fun splitAnnotations(
         list: List<LumosParser.AnnotationContext>,
-        arrow: org.antlr.v4.runtime.Token?,
+        arrow: Token?,
     ): Pair<List<Modifier>, List<Modifier>> {
         if (arrow == null) return annotations(list) to emptyList()
         val (before, after) = list.partition { it.start.tokenIndex < arrow.tokenIndex }
@@ -274,12 +282,11 @@ class AstBuilder {
     }
 
     /** 调用实参:位置实参(表达式)或命名实参(name = expr → NamedArgExpr 包装)。 */
-    private fun callArg(ctx: LumosParser.CallArgContext): StandardExpr =
-        if (ctx.NAME() != null) {
-            lumos.standard.ast.NamedArgExpr(ctx.NAME().text, freeExpr(ctx.freeExpr()!!), span(ctx))
-        } else {
-            freeExpr(ctx.freeExpr()!!)
-        }
+    private fun callArg(ctx: LumosParser.CallArgContext): StandardExpr = if (ctx.NAME() != null) {
+        NamedArgExpr(ctx.NAME().text, freeExpr(ctx.freeExpr()!!), span(ctx))
+    } else {
+        freeExpr(ctx.freeExpr()!!)
+    }
 
     private fun annotationSequence(group: LumosParser.AnnotationsContext?): List<LumosParser.AnnotationContext> =
         listOfNotNull(group).flatMap { it.annotation() }.sortedBy { it.start.tokenIndex }
@@ -287,27 +294,27 @@ class AstBuilder {
     private fun annotationSequence(groups: List<LumosParser.AnnotationsContext>): List<LumosParser.AnnotationContext> =
         groups.flatMap { it.annotation() }.sortedBy { it.start.tokenIndex }
 
-    private fun annotations(list: List<LumosParser.AnnotationContext>): List<Modifier> =
-        list.map { a ->
-            // 实参与调用实参同文法:值参(表达式,按序)在前、命名参在后;@env 的绑定(name: Type)单列。
-            // COLON 标记 env 绑定,ASSIGN 标记命名实参,其余为位置表达式;种类核对在 Check。
-            val values = a.annotationArg().filter { it.COLON() == null && it.ASSIGN() == null }
-                .map { arg -> freeExpr(arg.freeExpr()!!) }
-            val named = a.annotationArg().filter { it.ASSIGN() != null }.map { na ->
-                lumos.standard.ast.NamedArgExpr(na.NAME().text, freeExpr(na.freeExpr()!!), span(na))
-            }
-            Modifier(
-                name = a.NAME().text,
-                args = a.annotationArg().filter { it.COLON() != null }.map { EnvBind(it.NAME().text, type(it.type()), span(it)) },
-                values = values,
-                named = named,
-                span = span(a),
-            )
+    private fun annotations(list: List<LumosParser.AnnotationContext>): List<Modifier> = list.map { a ->
+        // 实参与调用实参同文法:值参(表达式,按序)在前、命名参在后;@env 的绑定(name: Type)单列。
+        // COLON 标记 env 绑定,ASSIGN 标记命名实参,其余为位置表达式;种类核对在 Check。
+        val values = a.annotationArg().filter { it.COLON() == null && it.ASSIGN() == null }
+            .map { arg -> freeExpr(arg.freeExpr()!!) }
+        val named = a.annotationArg().filter { it.ASSIGN() != null }.map { na ->
+            NamedArgExpr(na.NAME().text, freeExpr(na.freeExpr()!!), span(na))
         }
+        Modifier(
+            name = a.NAME().text,
+            args = a.annotationArg().filter { it.COLON() != null }
+                .map { EnvBind(it.NAME().text, type(it.type()), span(it)) },
+            values = values,
+            named = named,
+            span = span(a),
+        )
+    }
 
     private fun fn(
         name: String,
-        nameTok: org.antlr.v4.runtime.Token,
+        nameTok: Token,
         color: Color,
         visibility: Visibility = Visibility.Package,
         generics: LumosParser.GenericParamsContext?,
@@ -398,7 +405,11 @@ class AstBuilder {
         }
         ctx.contractDefault().forEach { d ->
             pathPrefix(d.qualifiedName())?.let { prefix ->
-                return UnsupportedDecl(ctx.NAME().text, "契约默认行路径暂不支持 $prefix 前缀：${d.qualifiedName().text}", span(d.qualifiedName()))
+                return UnsupportedDecl(
+                    ctx.NAME().text,
+                    "契约默认行路径暂不支持 $prefix 前缀：${d.qualifiedName().text}",
+                    span(d.qualifiedName())
+                )
             }
         }
         return ContractDecl(
@@ -406,7 +417,8 @@ class AstBuilder {
             name = ctx.NAME().text,
             supersets = if (dep?.SUPSET() != null) dep.qualifiedName().map(::pathDotted) else emptyList(),
             subsets = if (dep?.SUBSET() != null) dep.qualifiedName().map(::pathDotted) else emptyList(),
-            depTypes = dep?.qualifiedName()?.map { qn -> NamedType(pathDotted(qn), emptyList(), span(qn)) } ?: emptyList(),
+            depTypes = dep?.qualifiedName()?.map { qn -> NamedType(pathDotted(qn), emptyList(), span(qn)) }
+                ?: emptyList(),
             sigs = ctx.contractSig().map { sig ->
                 ContractSig(
                     sig.NAME().text,
@@ -447,39 +459,39 @@ class AstBuilder {
         )
     }
 
-    private fun struct(ctx: LumosParser.StructDeclContext): Decl {
+    private fun LumosParser.StructDeclContext.build(): Decl {
         // 注解可位于 vis、identity/ffi 与 struct 两侧;按源码位置而非文法分组保序合并。
-        val anns = annotations(annotationSequence(ctx.annotations()))
-        if (ctx.FFI() != null) {
-            if (ctx.genericParams() != null) {
-                return UnsupportedDecl(ctx.NAME().text, "ffi struct 不支持泛型参数", span(ctx))
+        val anns = annotations(annotationSequence(this.annotations()))
+        if (this.FFI() != null) {
+            if (this.genericParams() != null) {
+                return UnsupportedDecl(this.NAME().text, "ffi struct 不支持泛型参数", span(this))
             }
             return FfiStructDecl(
-                visibility = visibility(ctx.vis()),
-                name = ctx.NAME().text,
-                fields = ctx.field().map { FieldDecl(it.NAME().text, type(it.type()), span(it)) },
-                span = span(ctx),
+                visibility = visibility(this.vis()),
+                name = this.NAME().text,
+                fields = this.field().map { FieldDecl(it.NAME().text, type(it.type()), span(it)) },
+                span = span(this),
                 annotations = anns,
             )
         }
-        ctx.genericParams()?.genericParam()?.forEach { gp ->
+        this.genericParams()?.genericParam()?.forEach { gp ->
             gp.constraint()?.qualifiedName()?.forEach { qn ->
                 pathPrefix(qn)?.let { prefix ->
-                    return UnsupportedDecl(ctx.NAME().text, "类型约束名不能带 $prefix 前缀：${qn.text}", span(qn))
+                    return UnsupportedDecl(this.NAME().text, "类型约束名不能带 $prefix 前缀：${qn.text}", span(qn))
                 }
             }
         }
         return StructDecl(
-            visibility = visibility(ctx.vis()),
-            identity = ctx.IDENTITY() != null,
-            genericParams = ctx.genericParams()?.genericParam()?.map { it.NAME().text } ?: emptyList(),
-            genericParamConstraints = ctx.genericParams()?.genericParam()?.mapNotNull { gp ->
+            visibility = visibility(this.vis()),
+            identity = this.IDENTITY() != null,
+            genericParams = this.genericParams()?.genericParam()?.map { it.NAME().text } ?: emptyList(),
+            genericParamConstraints = this.genericParams()?.genericParam()?.mapNotNull { gp ->
                 gp.constraint()?.qualifiedName()?.map(::pathDotted)?.takeIf { it.isNotEmpty() }
                     ?.let { gp.NAME().text to it }
             }?.toMap() ?: emptyMap(),
-            name = ctx.NAME().text,
-            fields = ctx.field().map { FieldDecl(it.NAME().text, type(it.type()), span(it)) },
-            span = span(ctx),
+            name = this.NAME().text,
+            fields = this.field().map { FieldDecl(it.NAME().text, type(it.type()), span(it)) },
+            span = span(this),
             annotations = anns,
         )
     }
@@ -555,9 +567,8 @@ class AstBuilder {
     )
 
     /** 函数体:块原样;`= expr` 严格展开为 { return expr }(糖在此消化,下游零改动)。 */
-    private fun fnBody(ctx: LumosParser.FnBodyContext): Block =
-        if (ctx.braceBlock() != null) block(ctx.braceBlock())
-        else Block(listOf(ExprStmt(ReturnExpr(freeExpr(ctx.freeExpr()), span(ctx)), span(ctx))), span(ctx))
+    private fun fnBody(ctx: LumosParser.FnBodyContext): Block = if (ctx.braceBlock() != null) block(ctx.braceBlock())
+    else Block(listOf(ExprStmt(ReturnExpr(freeExpr(ctx.freeExpr()), span(ctx)), span(ctx))), span(ctx))
 
     private fun stmt(ctx: LumosParser.StmtContext): Stmt = when {
         ctx.bindStmt() != null -> bind(ctx.bindStmt())
@@ -596,15 +607,18 @@ class AstBuilder {
                     val body = block(ws.braceBlock())
                     PinStmt(name, body, span(ws))
                 }
+
                 ws.ASSIGN() != null ->
                     // with x = pin expr { ... } - 第一版暂不支持
                     UnsupportedStmt("with x = pin expr 第一版未实现", span(ws))
+
                 else -> {
                     // with RngEnv#{seed = 42} { ... } —— env 遮蔽
                     WithEnvStmt(headExpr(ws.headExpr()), block(ws.braceBlock()), span(ws))
                 }
             }
         }
+
         ctx.freeExpr() != null -> ExprStmt(freeExpr(ctx.freeExpr()), span(ctx))
         else -> UnsupportedStmt("未知语句", span(ctx))
     }
@@ -646,23 +660,21 @@ class AstBuilder {
     /** 复合赋值 → 二元算子(普通赋值为 null):assignOp 是「二元运算符 token
      *  紧邻 ASSIGN」的组合识别(语法糖——复合赋值正名为读-改-写的书写形态)。
      *  判别以运算符 token 的存在为准——组合形态同样含 ASSIGN,不能用它排除。 */
-    private fun compoundOp(ctx: LumosParser.AssignOpContext?): BinOp? {
-        if (ctx == null) return null
-        return when {
-            ctx.PLUS() != null -> BinOp.Add
-            ctx.MINUS() != null -> BinOp.Sub
-            ctx.STAR() != null -> BinOp.Mul
-            ctx.SLASH() != null -> BinOp.Div
-            ctx.PERCENT() != null -> BinOp.Mod
-            ctx.SHL() != null -> BinOp.Shl
-            ctx.SHR() != null -> BinOp.Shr
-            ctx.ROL() != null -> BinOp.RotL
-            ctx.ROR() != null -> BinOp.RotR
-            ctx.AMP() != null -> BinOp.BitAnd
-            ctx.PIPE() != null -> BinOp.BitOr
-            ctx.CARET() != null -> BinOp.BitXor
-            else -> null
-        }
+    private fun compoundOp(ctx: LumosParser.AssignOpContext?): BinOp? = when {
+        ctx == null -> null
+        ctx.PLUS() != null -> BinOp.Add
+        ctx.MINUS() != null -> BinOp.Sub
+        ctx.STAR() != null -> BinOp.Mul
+        ctx.SLASH() != null -> BinOp.Div
+        ctx.PERCENT() != null -> BinOp.Mod
+        ctx.SHL() != null -> BinOp.Shl
+        ctx.SHR() != null -> BinOp.Shr
+        ctx.ROL() != null -> BinOp.RotL
+        ctx.ROR() != null -> BinOp.RotR
+        ctx.AMP() != null -> BinOp.BitAnd
+        ctx.PIPE() != null -> BinOp.BitOr
+        ctx.CARET() != null -> BinOp.BitXor
+        else -> null
     }
 
     private fun hasRootPrefixedTarget(ctx: LumosParser.LvalueContext): Boolean {
@@ -688,9 +700,10 @@ class AstBuilder {
     private fun lvalue(ctx: LumosParser.LvalueContext): LValue = when {
         ctx.qualifiedName() != null && ctx.lvalue() == null -> qualifiedLValue(ctx)
         ctx.lvalue() != null && ctx.NAME() != null -> FieldLValue(lvalue(ctx.lvalue()), ctx.NAME().text, span(ctx))
-        ctx.lvalue() != null && ctx.freeExpr().isNotEmpty() -> ctx.freeExpr().fold(lvalue(ctx.lvalue())) { base, index ->
-            IndexLValue(base, freeExpr(index), span(ctx))
-        }
+        ctx.lvalue() != null && ctx.freeExpr().isNotEmpty() -> ctx.freeExpr()
+            .fold(lvalue(ctx.lvalue())) { base, index ->
+                IndexLValue(base, freeExpr(index), span(ctx))
+            }
         // x[] = e:身份盒写穿(接收者按名字/字段链接回表达式)。
         ctx.lvalue() != null -> DerefLValue(lvalueExpr(ctx.lvalue()), span(ctx))
         else -> NameLValue("<invalid>", span(ctx))
@@ -724,24 +737,24 @@ class AstBuilder {
             val types = ttc.type().map { type(it) }
             val names = ttc.NAME().map { it.text }
             // 拒绝混合写法(部分匿名部分命名)
-            if (names.size != 0 && names.size != types.size) {
+            if (names.isNotEmpty() && names.size != types.size) {
                 throw IllegalArgumentException("元组类型不能混合匿名与命名字段:请统一使用 (T1, T2, ...) 或 (x: T1, y: T2, ...)")
             }
             val fields = types.mapIndexed { i, t ->
                 val label = if (i < names.size) names[i] else null
-                lumos.ast.TupleTypeField(label, t)
+                TupleTypeField(label, t)
             }
-            return lumos.ast.TupleType(fields, span(ctx))
+            return TupleType(fields, span(ctx))
         }
-        if (ctx.MUT() != null) return lumos.ast.MutType(type(ctx.type(0)), span(ctx))
+        if (ctx.MUT() != null) return MutType(type(ctx.type(0)), span(ctx))
         if (ctx.qualifiedName() != null) {
             val qn = ctx.qualifiedName()
             val args = ctx.type().map { type(it) }
             if (qn.CC() != null) {
-                return lumos.ast.GlobalPathType(pathSegments(qn), span(qn.CC().symbol), args)
+                return GlobalPathType(pathSegments(qn), span(qn.CC().symbol), args)
             }
             if (qn.PP() != null) {
-                return lumos.ast.BuiltinPathType(pathSegments(qn), span(qn.PP().symbol), args)
+                return BuiltinPathType(pathSegments(qn), span(qn.PP().symbol), args)
             }
             val dotted = pathDotted(qn)
             // 点接名:alias.Point 的模块限定(单段名与既有行为一致)。
@@ -805,6 +818,7 @@ class AstBuilder {
                         pendingOr = null
                     }
                 }
+
                 else -> Unit
             }
         }
@@ -860,9 +874,7 @@ class AstBuilder {
         }
         ops.zip(operands.drop(1)).forEach { (op, operand) ->
             val token = op.start
-            while (pending.isNotEmpty() &&
-                BIN_PRECEDENCE.getValue(pending.last().type) >= BIN_PRECEDENCE.getValue(token.type)
-            ) {
+            while (pending.isNotEmpty() && BIN_PRECEDENCE.getValue(pending.last().type) >= BIN_PRECEDENCE.getValue(token.type)) {
                 fold()
             }
             pending.addLast(token)
@@ -892,17 +904,16 @@ class AstBuilder {
     private fun postfix(ctx: ParserRuleContext, suffixes: List<ParseTree>): StandardExpr {
         var acc = primary(ctx)
         for (suffix in suffixes) {
-            val op = suffix as ParserRuleContext
-            acc = when {
+            acc = when (val op = suffix as ParserRuleContext) {
                 // 尾随 lambda:并入调用实参表末尾(先判 lambda——label 的 NAME 会误中下方
                 // 按 op.NAME() 的分支)。
-                op is LumosParser.LambdaSuffixContext -> attachLambda(
+                is LumosParser.LambdaSuffixContext -> attachLambda(
                     acc,
                     lambdaExpr(op.braceBlock(), op.label()?.NAME()?.text, annotations(op.annotation())),
                     op,
                 )
 
-                op is LumosParser.PostfixOpContext -> when {
+                is LumosParser.PostfixOpContext -> when {
                     op.NAME() != null -> FieldExpr(acc, op.NAME().text, span(op), span(op.NAME().symbol))
                     op.argList() != null -> CallExpr(acc, op.argList().callArg().map { callArg(it) }, span(op))
                     op.freeExpr().isNotEmpty() -> op.freeExpr().fold(acc) { base, index ->
@@ -910,9 +921,10 @@ class AstBuilder {
                     }
                     // as Result:failable 调用结果提升为可存储的 Result 聚合
                     // (类型形态转换;与 wrap 旧关键字同语义,IR 层零操作)。
-                    op.type() != null && op.start.type == LumosLexer.AS &&
-                            type(op.type()).let { it is NamedType && it.name == "Result" && it.args.isEmpty() } ->
-                        WrapExpr(acc, span(op))
+                    op.type() != null && op.start.type == LumosLexer.AS && type(op.type()).let { it is NamedType && it.name == "Result" && it.args.isEmpty() } -> WrapExpr(
+                        acc, span(op)
+                    )
+
                     op.type() != null -> CastExpr(
                         acc,
                         type(op.type()),
@@ -924,6 +936,7 @@ class AstBuilder {
                         },
                         span(op),
                     )
+
                     op.LBRACK() != null && op.RBRACK() != null && op.freeExpr().isEmpty() -> DerefExpr(acc, span(op))
                     else -> acc
                 }
@@ -937,7 +950,9 @@ class AstBuilder {
     /** 尾随 lambda 挂到它前面的调用上:`f(x) { ... }` 追加为末位实参;没有调用前缀时
      *  (`f { ... }`、`xs[i] { ... }`)合成零参调用。 */
     private fun attachLambda(callee: StandardExpr, lambda: StandardExpr, at: ParserRuleContext): StandardExpr =
-        if (callee is CallExpr) callee.also { it.args = it.args + lambda } else CallExpr(callee, listOf(lambda), span(at))
+        if (callee is CallExpr) callee.also { it.args += lambda } else CallExpr(
+            callee, listOf(lambda), span(at)
+        )
 
     /** 表达式链的最底层:普通原子、if 或裸花括号块。 */
     private fun primary(ctx: ParserRuleContext): StandardExpr = when (ctx) {
@@ -961,6 +976,7 @@ class AstBuilder {
             is ParsedNumber.Ok -> CharLit(c.value, span(ctx))
             is ParsedNumber.Invalid -> UnsupportedExpr(c.reason, span(ctx))
         }
+
         else -> UnsupportedExpr("未知字面量", span(ctx))
     }
 
@@ -971,12 +987,14 @@ class AstBuilder {
             val exprs = tec.freeExpr().map { freeExpr(it) }
             val names = tec.NAME().map { it.text }
             // 拒绝混合写法(部分匿名部分命名)
-            if (names.size != 0 && names.size != exprs.size) {
-                return UnsupportedExpr("元组构造不能混合匿名与命名字段:请统一使用 (e1, e2, ...) 或 (x: e1, y: e2, ...)", span(ctx))
+            if (names.isNotEmpty() && names.size != exprs.size) {
+                return UnsupportedExpr(
+                    "元组构造不能混合匿名与命名字段:请统一使用 (e1, e2, ...) 或 (x: e1, y: e2, ...)", span(ctx)
+                )
             }
             val fields = exprs.mapIndexed { i, e ->
                 val label = if (i < names.size) names[i] else null
-                lumos.standard.ast.TupleFieldExpr(label, e)
+                TupleFieldExpr(label, e)
             }
             TupleExpr(null, fields, span(ctx))
         }
@@ -992,6 +1010,7 @@ class AstBuilder {
             ctx.arrayLit().freeExpr().map { freeExpr(it) },
             span(ctx),
         )
+
         ctx.matchExpr() != null -> matchExpr(ctx.matchExpr())
         // 控制流单形态:语句位经 ExprStmt 包装(循环 Void,值位门控收口)。
         ctx.whileExpr() != null -> WhileExpr(
@@ -1000,6 +1019,7 @@ class AstBuilder {
             ctx.whileExpr().label()?.NAME()?.text,
             span(ctx),
         )
+
         ctx.forExpr() != null -> ForExpr(
             ctx.forExpr().NAME().text,
             headExpr(ctx.forExpr().headExpr(0)),
@@ -1022,11 +1042,13 @@ class AstBuilder {
                 // break/continue 不携带值:值位语法从宽开放(统一关键字形态),
                 // 带值经 UnsupportedExpr 点名(Check 对该节点有既有通道)。
                 t.BREAK() != null -> if (value == null) BreakExpr(label, span(ctx))
-                    else UnsupportedExpr("break 不携带值(循环终止不产出)", span(ctx))
+                else UnsupportedExpr("break 不携带值(循环终止不产出)", span(ctx))
+
                 else -> if (value == null) ContinueExpr(label, span(ctx))
-                    else UnsupportedExpr("continue 不携带值(进入下一次迭代不产出)", span(ctx))
+                else UnsupportedExpr("continue 不携带值(进入下一次迭代不产出)", span(ctx))
             }
         }
+
         ctx.LSHARPLBRACE() != null && ctx.qualifiedName() != null -> {
             val qn = ctx.qualifiedName()
             if (qn.PP() != null) {
@@ -1062,6 +1084,7 @@ class AstBuilder {
                 }
             }
         }
+
         ctx.text == "()" -> BlockExpr(Block(emptyList(), span(ctx)), span(ctx))
         else -> UnsupportedExpr("未知表达式", span(ctx))
     }
@@ -1078,7 +1101,8 @@ class AstBuilder {
         val params = ctx.lambdaParams()?.lambdaParam()?.map { lambdaParam(it) } ?: emptyList()
         val parsedStmts = bodyStmts(ctx.braceBody()).map { stmt(it) }
         val last = parsedStmts.lastOrNull() as? ExprStmt
-        val tailExpr = last?.expr?.takeUnless { it is ReturnExpr || it is LeaveExpr || it is BreakExpr || it is ContinueExpr }
+        val tailExpr =
+            last?.expr?.takeUnless { it is ReturnExpr || it is LeaveExpr || it is BreakExpr || it is ContinueExpr }
         val bodyStmts = if (tailExpr != null) parsedStmts.dropLast(1) else parsedStmts
         return LambdaExpr(
             params, Block(bodyStmts, span(ctx)), tailExpr, span(ctx),
@@ -1102,8 +1126,7 @@ class AstBuilder {
     }
 
     /** 简写臂与花括号臂统一成 Block;`else if` 只是 expressionBlock 中嵌套另一个 IfExpr。 */
-    private fun expressionBlock(expr: StandardExpr): Block =
-        Block(listOf(ExprStmt(expr, expr.span)), expr.span)
+    private fun expressionBlock(expr: StandardExpr): Block = Block(listOf(ExprStmt(expr, expr.span)), expr.span)
 
     private fun matchExpr(ctx: LumosParser.MatchExprContext): StandardExpr = MatchExpr(
         headExpr(ctx.headExpr()),
@@ -1112,7 +1135,12 @@ class AstBuilder {
             val p = if (alts.size == 1) alts[0] else Pattern.Or(alts, span(arm))
             // freeExpr(0) = 守卫(若有 IF),末位 = 臂值。
             val exprs = arm.freeExpr()
-            MatchArm(p, bindBareBlock(freeExpr(exprs.last())), span(arm), if (exprs.size > 1) freeExpr(exprs.first()) else null)
+            MatchArm(
+                p,
+                bindBareBlock(freeExpr(exprs.last())),
+                span(arm),
+                if (exprs.size > 1) freeExpr(exprs.first()) else null
+            )
         },
         span(ctx),
     )
@@ -1133,9 +1161,11 @@ class AstBuilder {
                         else -> Pattern.Name(n, ctx.pattern()?.let(::pattern), span(ctx))
                     }
                 }
+
                 names.size == 2 -> Pattern.Result(
                     names[0], names[1], ctx.pattern()?.let(::pattern) ?: Pattern.Wildcard(span(qn)), span(qn),
                 )
+
                 else -> Pattern.Invalid("限定变体模式暂只支持两段:类型名.成员(子模式)", span(qn))
             }
         }
@@ -1207,13 +1237,12 @@ class AstBuilder {
     }
 
     /** NUM 字面量:按解析结果分整/浮(456'f32 无点浮点在解析层已判浮)。 */
-    private fun numLit(raw: String, span: Span): StandardExpr =
-        when (val n = NumberLiterals.parse(raw)) {
-            is NumLit.Int -> IntLit(n.value, n.tag, span)
-            is NumLit.Flt -> FloatLit(n.value, n.tag, span)
-            is NumLit.Imaginary -> UnsupportedExpr("暂不支持虚数/四元数字面量 '${n.kind}'：$raw", span)
-            is NumLit.Bad -> UnsupportedExpr(n.reason, span)
-        }
+    private fun numLit(raw: String, span: Span): StandardExpr = when (val n = NumberLiterals.parse(raw)) {
+        is NumLit.Int -> IntLit(n.value, n.tag, span)
+        is NumLit.Flt -> FloatLit(n.value, n.tag, span)
+        is NumLit.Imaginary -> UnsupportedExpr("暂不支持虚数/四元数字面量 '${n.kind}'：$raw", span)
+        is NumLit.Bad -> UnsupportedExpr(n.reason, span)
+    }
 
     /**
      * 字符串字面量解引 + 转义展开。词法接受任意 `\x`(`'\\' .`),此处按
@@ -1256,9 +1285,8 @@ class AstBuilder {
         StringLit(MultiLineStrings.parse(token.text, token.line, token.charPositionInLine).value, span(token))
 
     /** 字符串字面量:解引失败(未知转义)落 UnsupportedExpr 点名。 */
-    private fun stringLit(raw: String, span: Span): StandardExpr =
-        unquote(raw)?.let { StringLit(it, span) }
-            ?: UnsupportedExpr("字符串含未知转义(支持 \\n \\t \\r \\0 \\' \\\" \\\\)：$raw", span)
+    private fun stringLit(raw: String, span: Span): StandardExpr = unquote(raw)?.let { StringLit(it, span) }
+        ?: UnsupportedExpr("字符串含未知转义(支持 \\n \\t \\r \\0 \\' \\\" \\\\)：$raw", span)
 
     private fun span(ctx: ParserRuleContext): Span = span(ctx.start)
     private fun span(token: Token): Span =

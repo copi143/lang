@@ -212,16 +212,25 @@ forExpr: label? FOR NAME IN headExpr (DOTDOT headExpr)? braceBlock;
 // - freeExpr 用于其余位置,允许 `f(x) { ... }`、`f { ... }` 等尾随 lambda。
 // 两条链同形,仅后缀层不同。
 //
-// 二元优先级(高到低):* / %  →  + -  →  移位  →  关系  →  相等  →  &  →  ^  →  |  →  &&  →  ||  →  or-catch。
 // 二元运算全部左结合;or-catch 独立一层,右侧可写花括号块。
 headExpr: headBinary (OR headBinary)*;
 freeExpr: freeBinary (OR freeBinary)*;
 headBinary: headUnary (binOp headUnary)*;
 freeBinary: freeUnary (binOp freeUnary)*;
+// 二元运算，按优先级排序：
+// - `*` `/` `%`
+// - `+` `-`
+// - `<<` `>>` `<<~` `~>>`
+// - `<` `>` `<=` `>=`
+// - `==` `!=`
+// - `&`
+// - `^`
+// - `|`
+// - `&&`
+// - `||`
 binOp
     : STAR | SLASH | PERCENT
     | PLUS | MINUS
-    // 循环移位:`x <<~ n` / `x ~>> n`。
     | SHL | SHR | ROL | ROR
     | LT | GT | LE | GE
     | EQ | NE
