@@ -113,7 +113,10 @@ internal abstract class StandardWalker {
 
         is TupleExpr -> se.elements.map { it.expr }.forEach(::expr)
 
+        is StringLit -> onStringLit(se)
+
         is CallExpr -> {
+            onCallExpr(se)
             expr(se.callee)
             se.args.forEach(::expr)
         }
@@ -179,6 +182,16 @@ internal abstract class StandardWalker {
     protected open fun onNameExpr(e: NameExpr) {}
     protected open fun onNewExpr(e: NewExpr) {}
     protected open fun onResultExpr(e: ResultExpr) {}
+    protected open fun onCallExpr(e: CallExpr) {}
+    protected open fun onStringLit(e: StringLit) {}
+
+    /** 声明钩子(默认无动作;MatchWalker 覆写用于模式匹配)。 */
+    protected open fun onFunDecl(d: FunDecl) {}
+    protected open fun onStructDecl(d: StructDecl) {}
+    protected open fun onVariantTypeDecl(d: VariantTypeDecl) {}
+    protected open fun onEnumDecl(d: EnumDecl) {}
+    protected open fun onConstDecl(d: ConstDecl) {}
+    protected open fun onContractDecl(d: ContractDecl) {}
 
     /** catch 的隐式错误绑定 e(在左右值之间进入 RHS 作用域);默认无动作。 */
     protected open fun onErrBind(e: CatchExpr) {}
@@ -197,25 +210,35 @@ internal abstract class StandardWalker {
     fun decl(d: Decl) {
         when (d) {
             is FunDecl -> {
+                onFunDecl(d)
                 d.params.forEach { type(it.type) }
                 type(d.returnType)
                 d.genericConstraintTypes.values.flatten().forEach { type(it) }
                 block(d.body)
             }
 
-            is StructDecl -> d.fields.forEach { type(it.type) }
-            is VariantTypeDecl -> d.variants.forEach { type(it.payload) }
+            is StructDecl -> {
+                onStructDecl(d)
+                d.fields.forEach { type(it.type) }
+            }
+            is VariantTypeDecl -> {
+                onVariantTypeDecl(d)
+                d.variants.forEach { type(it.payload) }
+            }
             is EnumDecl -> {
+                onEnumDecl(d)
                 d.columns.forEach { type(it.type) }
                 d.rows.forEach { row -> row.values.forEach(::expr) }
             }
 
             is ConstDecl -> {
+                onConstDecl(d)
                 // 顶层 val 与静态成员常量:标注类型 + 初值。
                 type(d.type); expr(d.value)
             }
 
             is ContractDecl -> {
+                onContractDecl(d)
                 d.depTypes.forEach { type(it) }
                 d.sigs.forEach { sig ->
                     sig.params.forEach { type(it.type) }

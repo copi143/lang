@@ -3,6 +3,12 @@ package lumos
 import lumos.entry.Compiler
 import lumos.entry.CompilerMode
 import lumos.entry.Manifest
+import lumos.entry.lsp.MatchWalker
+import lumos.entry.lsp.applyRuleToText
+import lumos.entry.lsp.tryFrontend
+import lumos.recast.parseRulesFile
+import lumos.recast.Rule
+import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.CompileError
 import lumos.shared.diag.LintSettings
 import lumos.shared.target.Target
@@ -25,6 +31,37 @@ fun main(args: Array<String>) {
                 exitProcess(1)
             }
             runManifest(manifestFile, build = args.firstOrNull() == "build")
+            return
+        }
+        "recast" -> {
+            if (args.size < 2) {
+                System.err.println("usage: lumos recast [--matches | --check | --recasting] <rule.lr> [file...]")
+                exitProcess(2)
+            }
+            var mode = "apply"
+            val rest = mutableListOf<String>()
+            var i = 1
+            while (i < args.size) {
+                when {
+                    args[i] == "--matches" -> mode = "matches"
+                    args[i] == "--check" -> mode = "check"
+                    args[i] == "--recasting" -> mode = "recasting"
+                    else -> rest += args[i]
+                }
+                i++
+            }
+            if (rest.isEmpty()) {
+                System.err.println("usage: lumos recast [--matches | --check | --recasting] <rule.lr> [file...]")
+                exitProcess(2)
+            }
+            val rulesFile = Path(rest[0])
+            val targets = if (rest.size > 1) rest.drop(1).map { Path(it) } else listOf(Path("."))
+            when (mode) {
+                "check" -> runCheck(rulesFile)
+                "matches" -> runMatches(rulesFile, targets)
+                "recasting" -> runRecasting(rulesFile, targets)
+                else -> runApply(rulesFile, targets)
+            }
             return
         }
     }
@@ -101,6 +138,174 @@ private fun runManifest(manifestFile: Path, build: Boolean) {
         System.err.println(e.message ?: "compile failed")
         exitProcess(1)
     }
+}
+
+/** recast --check:只解析 DSL 规则文件,报告语法正确性与规则数量。 */
+private fun runCheck(rulesFile: Path) {
+    val rules = try {
+        parseRulesFile(rulesFile)
+    } catch (e: Exception) {
+        System.err.println("lumos recast --check: 解析规则失败: $rulesFile -> ${e.message}")
+        exitProcess(1)
+    }
+    val simple = rules.filterIsInstance<Rule.Simple>()
+    val rewrite = rules.filterIsInstance<Rule.Rewrite>()
+    println("lumos recast --check: $rulesFile 解析通过")
+    println("  简单规则: ${simple.size} 条")
+    println("  重写规则: ${rewrite.size} 条")
+    for (r in simple) {
+        val act = when (r.action) {
+            is lumos.recast.Action.Replace -> "-> ${r.action.code}"
+            lumos.recast.Action.Delete -> "-> delete"
+            is lumos.recast.Action.Insert -> "-> insert at ${r.action.at}"
+            is lumos.recast.Action.Rename -> "-> rename ${r.action.newName}"
+            null -> "(只查找)"
+        }
+        println("  - ${r.pattern} $act${if (r.conditions.isNotEmpty()) " where {${r.conditions.joinToString("; ")}}" else ""}")
+    }
+    for (r in rewrite) {
+        println("  - rewrite ${r.name} -> ${r.target} (${r.body.size} 条子句)")
+    }
+}
+
+/** 对单个 .lm 文件应用一组 find 规则,每条规则的命中通过 onHits 回调处理。 */
+private fun runRulesOnFile(
+    text: String,
+    target: Path,
+    rules: List<Rule.Simple>,
+    onHits: (rule: Rule.Simple, hits: List<MatchWalker.Hit>) -> Unit
+) {
+    val bag = DiagnosticBag()
+    val outcome = tryFrontend(text, target.toString(), bag, lenient = true)
+    val program = outcome.program ?: return
+    for (rule in rules) {
+        val walker = MatchWalker(text, rule, null)
+        val hits = walker.run(program)
+        if (hits.isNotEmpty()) {
+            onHits(rule, hits)
+        }
+    }
+}
+
+/** recast --matches:只搜索,报告命中位置,不修改文件。 */
+private fun runMatches(rulesFile: Path, targets: List<Path>) {
+    val rules = try {
+        parseRulesFile(rulesFile)
+    } catch (e: Exception) {
+        System.err.println("lumos recast --matches: 解析规则失败: $rulesFile -> ${e.message}")
+        exitProcess(1)
+    }
+    val findRules = rules.filterIsInstance<Rule.Simple>()
+    if (findRules.isEmpty()) {
+        println("lumos recast --matches: 无可执行的 find 规则")
+        return
+    }
+    var total = 0
+    for (target in targets) {
+        val f = target.toFile()
+        if (!f.isFile || !f.name.endsWith(".lm")) continue
+        val text = try {
+            java.nio.file.Files.readString(f.toPath())
+        } catch (e: Exception) {
+            System.err.println("lumos recast --matches: 读取失败 $target: ${e.message}")
+            continue
+        }
+        runRulesOnFile(text, target, findRules) { _, hits ->
+            for (hit in hits) {
+                val line = hit.span.line
+                val col = hit.span.left + 1
+                println("$target:$line:$col: ${hit.matchedText}")
+                total++
+            }
+        }
+    }
+    println("lumos recast --matches: 命中 $total 处")
+}
+
+/** recast --recasting:只查看原有哪些内容会被替换成什么,不修改文件。 */
+private fun runRecasting(rulesFile: Path, targets: List<Path>) {
+    val rules = try {
+        parseRulesFile(rulesFile)
+    } catch (e: Exception) {
+        System.err.println("lumos recast --recasting: 解析规则失败: $rulesFile -> ${e.message}")
+        exitProcess(1)
+    }
+    val findRules = rules.filterIsInstance<Rule.Simple>()
+    if (findRules.isEmpty()) {
+        println("lumos recast --recasting: 无可执行的 find 规则")
+        return
+    }
+    var total = 0
+    for (target in targets) {
+        val f = target.toFile()
+        if (!f.isFile || !f.name.endsWith(".lm")) continue
+        val text = try {
+            java.nio.file.Files.readString(f.toPath())
+        } catch (e: Exception) {
+            System.err.println("lumos recast --recasting: 读取失败 $target: ${e.message}")
+            continue
+        }
+        runRulesOnFile(text, target, findRules) { _, hits ->
+            for (hit in hits) {
+                val line = hit.span.line
+                val col = hit.span.left + 1
+                val replacement = when (hit.action) {
+                    is lumos.recast.Action.Replace -> hit.action.code
+                    lumos.recast.Action.Delete -> "(删除)"
+                    is lumos.recast.Action.Insert -> "insert ${hit.action.text} at ${hit.action.at}"
+                    is lumos.recast.Action.Rename -> "rename to ${hit.action.newName}"
+                    null -> "(保留)"
+                }
+                println("$target:$line:$col: \"${hit.matchedText}\" => $replacement")
+                total++
+            }
+        }
+    }
+    println("lumos recast --recasting: 预计替换 $total 处(文件未修改)")
+}
+
+/** recast(默认):应用变换。基于 Span 的源码文本替换，从后往前写回文件。 */
+private fun runApply(rulesFile: Path, targets: List<Path>) {
+    val rules = try {
+        parseRulesFile(rulesFile)
+    } catch (e: Exception) {
+        System.err.println("lumos recast: 解析规则失败: $rulesFile -> ${e.message}")
+        exitProcess(1)
+    }
+    val findRules = rules.filterIsInstance<Rule.Simple>()
+    if (findRules.isEmpty()) {
+        println("lumos recast: 无可执行的 find 规则")
+        return
+    }
+    var totalChanged = 0
+    for (target in targets) {
+        val f = target.toFile()
+        if (!f.isFile || !f.name.endsWith(".lm")) continue
+        val original = try {
+            java.nio.file.Files.readString(f.toPath())
+        } catch (e: Exception) {
+            System.err.println("lumos recast: 读取失败 $target: ${e.message}")
+            continue
+        }
+        // 收集所有规则的 hits（基于原始文本），一次性应用，避免位移。
+        val allHits = mutableListOf<MatchWalker.Hit>()
+        runRulesOnFile(original, target, findRules) { _, hits ->
+            allHits += hits
+        }
+        if (allHits.isNotEmpty()) {
+            val newText = applyRuleToText(original, findRules.first(), allHits)
+            try {
+                java.nio.file.Files.writeString(f.toPath(), newText)
+                println("lumos recast: 已修改 $target (${allHits.size} 处替换)")
+                totalChanged++
+            } catch (e: Exception) {
+                System.err.println("lumos recast: 写入失败 $target: ${e.message}")
+            }
+        } else {
+            println("lumos recast: 无变更 $target")
+        }
+    }
+    println("lumos recast: 已修改 $totalChanged 个文件")
 }
 
 private data class Args(
