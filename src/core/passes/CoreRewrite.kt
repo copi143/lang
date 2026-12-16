@@ -207,7 +207,7 @@ abstract class CoreRewrite(protected val program: CoreProgram) {
         is CoreBinaryExpr -> {
             val (leftPre, left) = rewriteExpr(expr.left)
             val (rightPre, right) = rewriteExpr(expr.right)
-            if ((expr.op == BinOp.And || expr.op == BinOp.Or) && rightPre.isNotEmpty()) {
+            if ((expr.op == BinOp.BoolAnd || expr.op == BinOp.BoolOr) && rightPre.isNotEmpty()) {
                 val rightExpr = CoreBlockExpr(
                     CoreBlock(rightPre + CoreExprStmt(right, right.span), right.span),
                     right.type,

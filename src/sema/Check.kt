@@ -1641,19 +1641,19 @@ class Check(
             BinOp.Le -> ordered { it <= 0 }
             BinOp.Gt -> ordered { it > 0 }
             BinOp.Ge -> ordered { it >= 0 }
-            BinOp.And -> {
+            BinOp.BoolAnd -> {
                 val lb = l as? ConstVal.B ?: return typeMismatch(e.span, where)
                 val rb = r as? ConstVal.B ?: return typeMismatch(e.span, where)
                 ConstVal.B(lb.v && rb.v)
             }
 
-            BinOp.Or -> {
+            BinOp.BoolOr -> {
                 val lb = l as? ConstVal.B ?: return typeMismatch(e.span, where)
                 val rb = r as? ConstVal.B ?: return typeMismatch(e.span, where)
                 ConstVal.B(lb.v || rb.v)
             }
 
-            BinOp.RotL, BinOp.RotR -> {
+            BinOp.Rol, BinOp.Ror -> {
                 // 循环移位的宽度语义:rotate 需要循环宽度(ConstVal.I 未携带
                 // 类型宽度;左操作数字面量的值域推断不可靠),随求值引擎扩展。
                 diagnostics.error(

@@ -1,8 +1,6 @@
 package lumos.core.passes
 
 import lumos.ast.BinOp
-import lumos.ast.BindKind
-import lumos.ast.LocalSymbol
 import lumos.ast.core.*
 import lumos.shared.diag.Span
 
@@ -148,7 +146,7 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
             // 不能提升到左侧求值之前;其余二元运算两侧急切求值,前导语句正常
             // 按序前移(注意 atomic 可返回"非空前导 + 原子结果",不可误包块)。
             val rightLowered: Pair<List<CoreStmt>, CoreExpr> =
-                if (expr.op == BinOp.And || expr.op == BinOp.Or) {
+                if (expr.op == BinOp.BoolAnd || expr.op == BinOp.BoolOr) {
                     rewriteExpr(expr.right).let { (p, r) -> emptyList<CoreStmt>() to lazyBlock(p, r) }
                 } else {
                     atomic(expr.right)

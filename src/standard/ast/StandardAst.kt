@@ -38,6 +38,8 @@ data class UseDecl(
      *  普通 `use`(默认)只导入给本文件。没有"只转发给同包"的第三态——转发不提升可见性,
      *  包内可见的名字经 `pub use` 仍是包内可见。 */
     val visibility: Visibility = Visibility.Private,
+    /** `use` 前/后的注解列表(文法中两组 `annotations?` 合并)。Check 按名点名裁决。 */
+    val annotations: List<Modifier> = emptyList(),
 ) : Decl {
     override val name: String get() = alias ?: path
 }

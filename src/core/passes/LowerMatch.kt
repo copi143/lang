@@ -55,7 +55,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         val ge = if (needGe) CoreBinaryExpr(BinOp.Ge, value, CoreIntLit(lo, null, ty, span), SemaType.Bool, span) else null
         val lt = if (needLt) CoreBinaryExpr(BinOp.Lt, value, CoreIntLit(hi, null, ty, span), SemaType.Bool, span) else null
         return when {
-            ge != null && lt != null -> CoreBinaryExpr(BinOp.And, ge, lt, SemaType.Bool, span)
+            ge != null && lt != null -> CoreBinaryExpr(BinOp.BoolAnd, ge, lt, SemaType.Bool, span)
             ge != null -> ge
             lt != null -> lt
             else -> CoreBoolLit(true, SemaType.Bool, span)
@@ -88,7 +88,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         }
 
         is Pattern.Or -> pattern.alternatives.map { patternCond(it, tagName, scrutRef) }
-            .reduce { a, b -> CoreBinaryExpr(BinOp.Or, a, b, SemaType.Bool, pattern.span) }
+            .reduce { a, b -> CoreBinaryExpr(BinOp.BoolOr, a, b, SemaType.Bool, pattern.span) }
 
         is Pattern.Result -> if (pattern.qualifier == "Result") {
             tagEq(tagName!!, if (pattern.variant == "ok") 1 else 0, pattern.span)
@@ -197,7 +197,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
             val elems = (value.type as? SemaType.Struct)?.name?.let { Tuples.elements(it) } ?: emptyList()
             pattern.elements.mapIndexed { i, sub ->
                 subPatternCond(sub, CoreFieldExpr(value, "v${i + 1}", elems.getOrElse(i) { SemaType.Error }, pattern.span))
-            }.reduceOrNull { a, b -> CoreBinaryExpr(BinOp.And, a, b, SemaType.Bool, pattern.span) }
+            }.reduceOrNull { a, b -> CoreBinaryExpr(BinOp.BoolAnd, a, b, SemaType.Bool, pattern.span) }
                 ?: CoreBoolLit(true, SemaType.Bool, pattern.span)
         }
 
@@ -207,7 +207,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
                 val fty = decl?.fields?.firstOrNull { it.name == fname }?.sema ?: SemaType.I32
                 val read = CoreFieldExpr(value, fname, fty, pattern.span)
                 subPatternCond(sub, read)
-            }.reduceOrNull { a, b -> CoreBinaryExpr(BinOp.And, a, b, SemaType.Bool, pattern.span) }
+            }.reduceOrNull { a, b -> CoreBinaryExpr(BinOp.BoolAnd, a, b, SemaType.Bool, pattern.span) }
                 ?: CoreBoolLit(true, SemaType.Bool, pattern.span)
         }
 
@@ -226,7 +226,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         is Pattern.Range -> rangeCond(value, pattern.lo, pattern.hi, pattern.span)
 
         is Pattern.Or -> pattern.alternatives.map { subPatternCond(it, value) }
-            .reduce { a, b -> CoreBinaryExpr(BinOp.Or, a, b, SemaType.Bool, pattern.span) }
+            .reduce { a, b -> CoreBinaryExpr(BinOp.BoolOr, a, b, SemaType.Bool, pattern.span) }
 
         is Pattern.Name -> CoreBoolLit(true, SemaType.Bool, pattern.span)
         is Pattern.Invalid, is Pattern.Result -> error("CoreToLow: 该子模式形态应已在 Check 拒绝")

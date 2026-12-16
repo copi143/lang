@@ -56,7 +56,7 @@ class AnfTest {
         val loop = main.body.stmts.filterIsInstance<CoreWhileStmt>().single()
         val condBlock = assertIs<CoreBlockExpr>(loop.cond)
         val and = condBlock.block.stmts.filterIsInstance<CoreBindStmt>().mapNotNull { it.value as? CoreBinaryExpr }
-            .single { it.op == BinOp.And }
+            .single { it.op == BinOp.BoolAnd }
         assertIs<CoreBlockExpr>(and.right)
     }
 

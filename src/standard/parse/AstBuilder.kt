@@ -19,17 +19,6 @@ class AstBuilder {
     private companion object {
         /** 列标注的合法取值；默认 unique 不需要写出。 */
         val TABLE_ATTRS = setOf("unique", "repeatable", "index")
-
-        /** 二元运算符的优先级(大者先结合);高到低的次序与文法注释一致。 */
-        val BIN_PRECEDENCE = mapOf(
-            LumosLexer.STAR to 10, LumosLexer.SLASH to 10, LumosLexer.PERCENT to 10,
-            LumosLexer.PLUS to 9, LumosLexer.MINUS to 9,
-            LumosLexer.SHL to 8, LumosLexer.SHR to 8, LumosLexer.ROL to 8, LumosLexer.ROR to 8,
-            LumosLexer.LT to 7, LumosLexer.GT to 7, LumosLexer.LE to 7, LumosLexer.GE to 7,
-            LumosLexer.EQ to 6, LumosLexer.NE to 6,
-            LumosLexer.AMP to 5, LumosLexer.CARET to 4, LumosLexer.PIPE to 3,
-            LumosLexer.ANDAND to 2, LumosLexer.OROR to 1,
-        )
     }
 
     /** 顶层声明逐条构建。Parse 的出错路径把"快路径已解析完的声明"与"全上下文重解析的尾部"
@@ -102,13 +91,14 @@ class AstBuilder {
         }
         val owner = pathDotted(ownerQn)
         val blockVis = ib.vis()?.visibility()
-        return ib.constDecl().map { cd ->
+        return ib.decl().map { d ->
+            val cd = d.constDecl() ?: return@map UnsupportedDecl("<impl>", "impl 块内暂时只支持 val 常量声明", d.span)
             if (cd.VAR() != null) {
-                return@map UnsupportedDecl(cd.qualifiedName().text, "impl 块内暂不支持 var，请使用 val", span(cd))
+                return@map UnsupportedDecl(cd.qualifiedName().text, "impl 块内暂不支持 var，请使用 val", cd.span)
             }
             val cdQn = cd.qualifiedName()
             pathPrefix(cdQn)?.let { prefix ->
-                return@map UnsupportedDecl("<静态成员>", "静态成员名不能带 $prefix 前缀：${cdQn.text}", span(cdQn))
+                return@map UnsupportedDecl("<静态成员>", "静态成员名不能带 $prefix 前缀：${cdQn.text}", cdQn.span)
             }
             val cdQNames = pathSegments(cdQn)
             if (cdQNames.size > 2) {
@@ -149,6 +139,10 @@ class AstBuilder {
         this.useDecl() != null -> {
             val u = this.useDecl()
             val t = u.useTarget()
+            // 别名(显式别名 useName 或通配别名 usePattern)在 useDecl 级别,而非 useTarget 内。
+            val alias = u.useName()?.text ?: u.usePattern()?.text
+            // useDecl 有两组 annotations?(文法前后各一),合并为一组 Modifiers。
+            val useAnns = annotations(annotationSequence(u.annotations()))
             when {
                 // 全局根导入：期 3,装载点名（useTarget 的 qualifiedName 须带 :: 前缀）。
                 t.qualifiedName() != null -> {
@@ -158,9 +152,10 @@ class AstBuilder {
                     }
                     UseDecl(
                         "::${pathDotted(qn)}",
-                        span(u),
-                        alias = t.NAME()?.text,
+                        u.span,
+                        alias = alias,
                         visibility = u.vis()?.visibility() ?: Visibility.Package,
+                        annotations = useAnns,
                     )
                 }
                 // 模式别名(通导改名)/ 显式别名 / 省略别名(stem 由装载层格式化)。
@@ -170,9 +165,10 @@ class AstBuilder {
                     )
                     UseDecl(
                         path,
-                        span(u),
-                        alias = t.usePattern()?.text ?: t.NAME()?.text,
+                        u.span,
+                        alias = alias,
                         visibility = u.vis()?.visibility() ?: Visibility.Package,
+                        annotations = useAnns,
                     )
                 }
             }
@@ -308,7 +304,7 @@ class AstBuilder {
                 .map { EnvBind(it.NAME().text, it.type().build(), span(it)) },
             values = values,
             named = named,
-            span = span(a),
+            span = a.span,
         )
     }
 
@@ -352,9 +348,9 @@ class AstBuilder {
             name = name,
             params = params?.param()?.map { it.build() } ?: emptyList(),
             variadic = variadic,
-            returnType = ret?.let { it.build() },
+            returnType = ret?.build(),
             body = actualBody,
-            span = span(nameTok),
+            span = nameTok.span,
             annotations = annotations,
             retAnnotations = retAnnotations,
             genericParams = generics?.genericParam()?.map { it.NAME().text } ?: emptyList(),
@@ -661,21 +657,32 @@ class AstBuilder {
     /** 复合赋值 → 二元算子(普通赋值为 null):assignOp 是「二元运算符 token
      *  紧邻 ASSIGN」的组合识别(语法糖——复合赋值正名为读-改-写的书写形态)。
      *  判别以运算符 token 的存在为准——组合形态同样含 ASSIGN,不能用它排除。 */
-    private fun LumosParser.AssignOpContext?.buildCompoundOp(): BinOp? = when {
-        this == null -> null
-        this.PLUS() != null -> BinOp.Add
-        this.MINUS() != null -> BinOp.Sub
+    private fun LumosParser.AssignOpContext?.buildCompoundOp(): BinOp? = this?.binOp().build()
+
+    @JvmName("buildQ")
+    private fun LumosParser.BinOpContext?.build(): BinOp? = this?.build()
+    private fun LumosParser.BinOpContext.build(): BinOp = when {
         this.STAR() != null -> BinOp.Mul
         this.SLASH() != null -> BinOp.Div
         this.PERCENT() != null -> BinOp.Mod
+        this.PLUS() != null -> BinOp.Add
+        this.MINUS() != null -> BinOp.Sub
         this.SHL() != null -> BinOp.Shl
         this.SHR() != null -> BinOp.Shr
-        this.ROL() != null -> BinOp.RotL
-        this.ROR() != null -> BinOp.RotR
+        this.ROL() != null -> BinOp.Rol
+        this.ROR() != null -> BinOp.Ror
+        this.LT() != null -> BinOp.Lt
+        this.GT() != null -> BinOp.Gt
+        this.LE() != null -> BinOp.Le
+        this.GE() != null -> BinOp.Ge
+        this.EQ() != null -> BinOp.Eq
+        this.NE() != null -> BinOp.Ne
         this.AMP() != null -> BinOp.BitAnd
-        this.PIPE() != null -> BinOp.BitOr
         this.CARET() != null -> BinOp.BitXor
-        else -> null
+        this.PIPE() != null -> BinOp.BitOr
+        this.ANDAND() != null -> BinOp.BoolAnd
+        this.OROR() != null -> BinOp.BoolOr
+        else -> throw IllegalStateException()
     }
 
     private fun LumosParser.LvalueContext.buildHasRootPrefixedTarget(): Boolean {
@@ -788,7 +795,9 @@ class AstBuilder {
         val paramCtxs = if (retCtx != null) allTypes.dropLast(1) else allTypes
         val params = paramCtxs.map { it.build() }
         val ret = retCtx?.build()
-        return FunType(color, params, ret, span(this))
+        // funType 的 annotations? 在关键字前,合并为 Modifiers。
+        val funAnns = annotations(annotationSequence(this.annotations()))
+        return FunType(color, params, ret, span(this), annotations = funAnns)
     }
 
     /** 自由表达式(非头部的一切位置):or-catch 链,右端绑定隐式的 e。 */
@@ -831,57 +840,46 @@ class AstBuilder {
     private fun bindBareBlock(e: StandardExpr): StandardExpr =
         if (e is BlockExpr && e.bare) BlockExpr(e.block, e.span) else e
 
-    /** 二元运算符 token → 运算种类。 */
-    private fun binOpOf(token: Token): BinOp = when (token.type) {
-        LumosLexer.STAR -> BinOp.Mul
-        LumosLexer.SLASH -> BinOp.Div
-        LumosLexer.PERCENT -> BinOp.Mod
-        LumosLexer.PLUS -> BinOp.Add
-        LumosLexer.MINUS -> BinOp.Sub
-        LumosLexer.SHL -> BinOp.Shl
-        LumosLexer.SHR -> BinOp.Shr
-        LumosLexer.ROL -> BinOp.RotL
-        LumosLexer.ROR -> BinOp.RotR
-        LumosLexer.LT -> BinOp.Lt
-        LumosLexer.GT -> BinOp.Gt
-        LumosLexer.LE -> BinOp.Le
-        LumosLexer.GE -> BinOp.Ge
-        LumosLexer.EQ -> BinOp.Eq
-        LumosLexer.NE -> BinOp.Ne
-        LumosLexer.AMP -> BinOp.BitAnd
-        LumosLexer.CARET -> BinOp.BitXor
-        LumosLexer.PIPE -> BinOp.BitOr
-        LumosLexer.ANDAND -> BinOp.And
-        LumosLexer.OROR -> BinOp.Or
-        else -> throw IllegalStateException("AstBuilder: 不是二元运算符 ${token.text}")
-    }
-
     /**
-     * 压平的二元链 `操作数 (binOp 操作数)*`:按优先级表(BIN_PRECEDENCE)左折叠,全部左结合。
+     * 压平的二元链 `操作数 (binOp 操作数)*`:按 `BinOp` 内建的优先级与结合律折叠。
      * 文法里不写优先级阶梯(阶梯写法下头部链要把每一层各拷贝一份),层次在这里恢复:
      * 遇到新的运算符时,栈里那些优先级不低于它的运算先结合——它们右侧的操作数不会再被抢走。
+     * 右结合运算符在优先级相等时不折叠,让右侧操作数先与当前运算符结合。
      */
     private fun binary(ctx: ParserRuleContext): StandardExpr {
         val ops = ctx.children.filterIsInstance<LumosParser.BinOpContext>()
         val operands = ctx.children.filterIsInstance<ParserRuleContext>().filter { it !is LumosParser.BinOpContext }
         val values = ArrayDeque<StandardExpr>()
-        val pending = ArrayDeque<Token>()
+        val pendingOps = ArrayDeque<BinOp>()
+        val pendingSpans = ArrayDeque<Span>()
         values.addLast(unary(operands[0]))
         fun fold() {
             val right = values.removeLast()
             val left = values.removeLast()
-            val token = pending.removeLast()
-            values.addLast(BinaryExpr(binOpOf(token), left, right, span(token)))
+            val op = pendingOps.removeLast()
+            val sp = pendingSpans.removeLast()
+            values.addLast(BinaryExpr(op, left, right, sp))
         }
-        ops.zip(operands.drop(1)).forEach { (op, operand) ->
-            val token = op.start
-            while (pending.isNotEmpty() && BIN_PRECEDENCE.getValue(pending.last().type) >= BIN_PRECEDENCE.getValue(token.type)) {
+        /** 栈顶运算符是否应先于当前运算符结合(按结合律裁决)。 */
+        fun shouldFold(pending: BinOp, current: BinOp): Boolean {
+            return when (pending.associativity) {
+                Associativity.Left -> pending.precedence >= current.precedence
+                Associativity.Right -> pending.precedence > current.precedence
+                // Chain / None:链式或未声明结合律,按左结合保守处理。
+                else -> pending.precedence >= current.precedence
+            }
+        }
+        ops.zip(operands.drop(1)).forEach { (opCtx, operand) ->
+            val op = opCtx.build()
+            val sp = opCtx.start.span
+            while (pendingOps.isNotEmpty() && shouldFold(pendingOps.last(), op)) {
                 fold()
             }
-            pending.addLast(token)
+            pendingOps.addLast(op)
+            pendingSpans.addLast(sp)
             values.addLast(unary(operand))
         }
-        while (pending.isNotEmpty()) fold()
+        while (pendingOps.isNotEmpty()) fold()
         return values.last()
     }
 
@@ -1288,7 +1286,11 @@ class AstBuilder {
     private fun stringLit(raw: String, span: Span): StandardExpr = unquote(raw)?.let { StringLit(it, span) }
         ?: UnsupportedExpr("字符串含未知转义(支持 \\n \\t \\r \\0 \\' \\\" \\\\)：$raw", span)
 
+    @Deprecated("ReplaceWith(\"ctx.span\")", ReplaceWith("ctx.span"))
     private fun span(ctx: ParserRuleContext): Span = span(ctx.start)
-    private fun span(token: Token): Span =
-        Span(token.line, token.charPositionInLine, token.charPositionInLine + (token.text?.length ?: 0))
+    @Deprecated("ReplaceWith(\"token.span\")", ReplaceWith("token.span"))
+    private fun span(token: Token): Span = token.span
+
+    private val ParserRuleContext.span get() = this.start.span
+    private val Token.span get() = Span(this.line, this.charPositionInLine, this.charPositionInLine + (this.text?.length ?: 0))
 }

@@ -77,4 +77,6 @@ data class FunType(
     val params: List<TypeAst>,
     val ret: TypeAst?,
     override val span: Span,
+    /** `fun`/`def`/`act` 关键字前的注解列表。Check 按名点名裁决。 */
+    val annotations: List<Modifier> = emptyList(),
 ) : TypeAst

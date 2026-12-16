@@ -680,12 +680,12 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
 internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = when (expr.op) {
     BinOp.Add, BinOp.Sub, BinOp.Mul, BinOp.Div, BinOp.Mod,
     BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor, BinOp.Shl, BinOp.Shr,
-    BinOp.RotL, BinOp.RotR,
+    BinOp.Rol, BinOp.Ror,
         -> lowerArithBitShift(expr)
 
     BinOp.Eq, BinOp.Ne -> lowerEquality(expr)
     BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> lowerRelational(expr)
-    BinOp.And, BinOp.Or -> lowerShortCircuit(expr)
+    BinOp.BoolAnd, BinOp.BoolOr -> lowerShortCircuit(expr)
 }
 
 /**
@@ -838,8 +838,8 @@ internal fun CoreToLow.FunctionLowering.lowerArithBitShift(expr: CoreBinaryExpr)
         BinOp.BitXor -> LowBinOp.Xor
         // 循环移位:fshl(x, x, n)=rotl / fshr(x, x, n)=rotr(LLVM intrinsics,
         // 移位量 mod 宽度——超界安全;与 << >> 的 poison 语义区分)。
-        BinOp.RotL -> LowBinOp.FShl
-        BinOp.RotR -> LowBinOp.FShr
+        BinOp.Rol -> LowBinOp.FShl
+        BinOp.Ror -> LowBinOp.FShr
         else -> error("CoreToLow: 未知二元运算 ${expr.op}")
     }
     val result = builder.temp(type)
@@ -920,7 +920,7 @@ internal fun CoreToLow.FunctionLowering.lowerNumericCompare(expr: CoreBinaryExpr
 
 /** && / || 短路：结果经 alloca 槽跨块传递；左假（and）/左真（or）跳过右求值。 */
 internal fun CoreToLow.FunctionLowering.lowerShortCircuit(expr: CoreBinaryExpr): LV {
-    val isAnd = expr.op == BinOp.And
+    val isAnd = expr.op == BinOp.BoolAnd
     val slot = builder.alloca(LowI1, "short")
     builder.emit(LowStore(slot, LowConstInt(if (isAnd) 0L else 1L, LowI1)))
     val evalRight = builder.newLabel(if (isAnd) "and.right" else "or.right")

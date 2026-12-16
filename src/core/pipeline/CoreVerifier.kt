@@ -649,7 +649,7 @@ class CoreVerifier(private val program: CoreProgram) {
                 when (expr) {
                     is CoreBinaryExpr -> {
                         requireAtomic(expr.left, expr.span, stage, "二元运算左操作数")
-                        val allowDeferredRight = expr.op == lumos.ast.BinOp.And || expr.op == lumos.ast.BinOp.Or
+                        val allowDeferredRight = expr.op == lumos.ast.BinOp.BoolAnd || expr.op == lumos.ast.BinOp.BoolOr
                         requireAtomic(expr.right, expr.span, stage, "二元运算右操作数", allowDeferredRight)
                     }
 

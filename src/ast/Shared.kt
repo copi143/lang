@@ -50,6 +50,45 @@ enum class BindKind(val label: String) {
     }
 }
 
-enum class BinOp { Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Mod, BitAnd, BitOr, BitXor, Shl, Shr, RotL, RotR }
+enum class BinOp(val infixGroup: InfixGroup) {
+    Mul(InfixGroup.Mul), Div(InfixGroup.Mul), Mod(InfixGroup.Mul),
+    Add(InfixGroup.Add), Sub(InfixGroup.Add),
+    Shl(InfixGroup.Shift), Shr(InfixGroup.Shift), Rol(InfixGroup.Shift), Ror(InfixGroup.Shift),
+    Lt(InfixGroup.Cmp), Le(InfixGroup.Cmp), Gt(InfixGroup.Cmp), Ge(InfixGroup.Cmp),
+    Eq(InfixGroup.Eq), Ne(InfixGroup.Eq),
+    BitAnd(InfixGroup.BitAnd),
+    BitXor(InfixGroup.BitXor),
+    BitOr(InfixGroup.BitOr),
+    BoolAnd(InfixGroup.BoolAnd),
+    BoolOr(InfixGroup.BoolOr),
+    ;
+
+    val associativity get() = infixGroup.associativity
+    val precedence get() = infixGroup.precedence
+}
+
+enum class InfixGroup (
+    val label: String,
+    val associativity: Associativity,
+    lowerThan: InfixGroup? = null,
+) {
+    Root("operator precedence root", Associativity.None),
+    Mul("multiplication", Associativity.Left, Root),
+    Add("addition", Associativity.Left, Mul),
+    Shift("bit shift", Associativity.Left, Add),
+    Cmp("comparison", Associativity.None, Shift),
+    Eq("equality", Associativity.None, Cmp),
+    BitAnd("", Associativity.Left, Eq),
+    BitXor("", Associativity.Left, BitAnd),
+    BitOr("", Associativity.Left, BitXor),
+    BoolAnd("", Associativity.Left, BitOr),
+    BoolOr("", Associativity.Left, BoolAnd),
+    ;
+
+    // 暂时写法，之后修改为运算符注册表，以后要支持自定义运算符
+    val precedence: Int = if (lowerThan == null) 100 else lowerThan.precedence - 1
+}
+
+enum class Associativity { Left, Right, Chain, None }
 
 sealed interface SharedNode : Node

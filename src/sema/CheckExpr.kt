@@ -5,7 +5,6 @@ import lumos.builtin.BuiltinTree
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
 import lumos.shared.diag.Diag
-import lumos.shared.diag.LintLevel
 import lumos.shared.diag.Span
 import java.math.BigInteger
 
@@ -22,9 +21,9 @@ private val ARITH_BIT_OPS = setOf(
     BinOp.BitAnd, BinOp.BitOr, BinOp.BitXor,
 )
 private val ORDER_COMPARE_OPS = setOf(BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge)
-private val TUPLE_LIFT_OPS = ARITH_BIT_OPS + setOf(BinOp.Shl, BinOp.Shr, BinOp.RotL, BinOp.RotR) + ORDER_COMPARE_OPS
+private val TUPLE_LIFT_OPS = ARITH_BIT_OPS + setOf(BinOp.Shl, BinOp.Shr, BinOp.Rol, BinOp.Ror) + ORDER_COMPARE_OPS
 private val COMPARE_OPS = setOf(BinOp.Eq, BinOp.Ne) + ORDER_COMPARE_OPS
-private val LOGIC_OPS = setOf(BinOp.And, BinOp.Or)
+private val LOGIC_OPS = setOf(BinOp.BoolAnd, BinOp.BoolOr)
 
 internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, expected: SemaType? = null): SemaType {
     val ty = when (expr) {
@@ -1014,7 +1013,7 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
         val lc = condStates[expr.left]
         logicLeftTrue = lc?.whenTrue ?: afterLeft
         logicLeftFalse = lc?.whenFalse ?: afterLeft
-        restoreDomains(if (expr.op == BinOp.And) logicLeftTrue else logicLeftFalse)
+        restoreDomains(if (expr.op == BinOp.BoolAnd) logicLeftTrue else logicLeftFalse)
     }
     // 双侧字面量协同:无后缀字面量按对侧数值类型适配(a + 1、1 + a_i64 同样工作)。
     // 仅算术与按位——移位量恒 i32、比较走自身的提升规则、逻辑是 bool,都不参与。
@@ -1026,7 +1025,7 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
         val rc = condStates[expr.right]
         val rightTrue = rc?.whenTrue ?: afterRight
         val rightFalse = rc?.whenFalse ?: afterRight
-        if (expr.op == BinOp.And) {
+        if (expr.op == BinOp.BoolAnd) {
             condStates[expr] = CondStates(rightTrue, mergeDomains(logicLeftFalse!!, rightFalse))
             restoreDomains(mergeDomains(logicLeftFalse, afterRight))
         } else {
@@ -1047,7 +1046,7 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
     }
     // 伪类型(int)归一:移位量恒 i32;一侧伪一侧具体 → 物化到具体侧;
     // 双伪的算术/按位折叠出新伪值(带值传播),比较按值定型 Bool。
-    if ((expr.op == BinOp.Shl || expr.op == BinOp.Shr || expr.op == BinOp.RotL || expr.op == BinOp.RotR) &&
+    if ((expr.op == BinOp.Shl || expr.op == BinOp.Shr || expr.op == BinOp.Rol || expr.op == BinOp.Ror) &&
         r is SemaType.PseudoInt
     ) {
         materializeExpr(expr.right, SemaType.I32)
@@ -1134,7 +1133,7 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
             }
         }
 
-        BinOp.And, BinOp.Or -> {
+        BinOp.BoolAnd, BinOp.BoolOr -> {
             expect(expr.left.span, SemaType.Bool, l)
             expect(expr.right.span, SemaType.Bool, r)
             // 短路门:右操作数含副作用可能被短路跳过(act 语境;fun/def 语境的
@@ -1189,7 +1188,7 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
             }
         }
 
-        BinOp.RotL, BinOp.RotR -> {
+        BinOp.Rol, BinOp.Ror -> {
             // 循环移位:左操作数需按位能力(rotate 不改语义位,不要求 shift);
             // 移位量恒 i32,fshl/fshr 原语 mod 宽度——超界安全(与 << >> 的
             // poison 语义区分)。

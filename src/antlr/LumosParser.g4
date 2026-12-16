@@ -28,24 +28,34 @@ declBlock: annotation+ LBRACE (decl | nl)* RBRACE;
 // - 默认包内可见
 vis: PUB | PRV;
 
-useDecl: vis? USE useTarget;
-useTarget
-    : NAME ASSIGN STRING
-    | usePattern ASSIGN STRING
-    | STRING
-    | NAME ASSIGN qualifiedName
+// 导入
+// - use "path/to/file.lm" 导入文件 file.lm 为 file
+// - use * = "path/to/file.lm" 导入文件 file.lm 内的所有顶层符号
+// - use ::dependency.foo 导入依赖包 dependency 内的路径 foo
+// - use My* = ::dependency 导入依赖包 dependency 内的所有顶层符号并全部添加前缀 My
+// 其余形式不一一列举
+useDecl
+    : annotations? vis?
+      annotations? USE
+      ((useName | usePattern) ASSIGN)?
+      useTarget
     ;
 
-// 通配别名模式:My* / *Vec / My*Vec。
-usePattern: NAME? STAR NAME?;
+useName: NAME; // 别名
+usePattern: NAME? STAR NAME?; // 通配别名，My* / *Vec / My*Vec
+useTarget: STRING | qualifiedName (STAR NAME?)?;
 
-markDecl: annotations? vis? annotations? MARK NAME;
+markDecl
+    : annotations? vis?
+      annotations? MARK NAME
+    ;
 
-// impl 块:在 owner 类型上批量附加静态成员,内部 val 省略 owner 前缀。
-// `impl A { val a = 1; val b = 2 }` 等价于 `val A.a = 1; val A.b = 2`。
-// 块头的可见性(pub impl / prv impl)并入没写 vis 的成员;块内只收 val 声明——
-// 静态成员的检查/求值/导出与顶层 val 同一条管线(见 docs/language-design.md 静态成员条目)。
-implBlock: vis? IMPL qualifiedName LBRACE (constDecl | nl)* RBRACE;
+// 实现块，暂时只支持常量，注解不被内部继承
+implBlock
+    : annotations? vis?
+      annotations? IMPL qualifiedName
+      LBRACE (decl | nl)* RBRACE
+    ;
 
 // 顶层暂时只支持 val，var 目前不支持
 constDecl
@@ -76,6 +86,11 @@ contractDefault: NAME NAME ASSIGN qualifiedName;
 
 // 限定路径，内建/全局路径或本地匹配
 qualifiedName: (PP | CC)? NAME (DOT NAME)*;
+
+funType
+    : annotations? (DEF | FUN | ACT)
+      LPAREN (type (COMMA type)*)? RPAREN (ARROW ret=type)?
+    ;
 
 funDecl
     : annotations? vis?
@@ -127,10 +142,9 @@ type: typePrimary (OR typePrimary)?;
 
 typePrimary
     : tupleType
-    | LBRACK type (COMMA freeExpr)* RBRACK // [T] 切片 / [T, N, ...] 数组
-    | AMP typePrimary // &T 有担保指针
-    | STAR typePrimary // *T 无担保地址
     | funType
+    | LBRACK type (COMMA freeExpr)* RBRACK // [T] 切片 / [T, N, ...] 数组
+    | (AMP | STAR) typePrimary // &T 有担保指针 / *T 无担保地址
 	| MUT LBRACK type RBRACK // 下方的 qualifiedName 为 mut 时的情况，之后合并
 	| qualifiedName (LBRACK type (COMMA type)* RBRACK)? // 名称 + 泛型实参
     | LPAREN type RPAREN
@@ -139,14 +153,10 @@ typePrimary
 // 元组类型 (T1, T2, ...) / (x: T1, y: T2, ...):至少两元;(T) 是分组。
 tupleType: LPAREN (NAME COLON)? type (COMMA (NAME COLON)? type)+ RPAREN;
 
-funType: (DEF | FUN | ACT) LPAREN (type (COMMA type)*)? RPAREN (ARROW ret=type)?;
-
-// 语句之间必须由分号或换行分隔。
-// lambda 与块共用花括号语法:
-// - `* ... ->` 带参 lambda;
-// - `->` 显式零参 lambda;
-// - 其余为块或省略箭头的零参 lambda。
-// 带参必须以 `*` 开头,以便与块内语句区分。
+// 代码块 / lambda
+// - `* ... ->` 带参块
+// - `->` 或 无前缀 零参块
+// 代码块与 lambda 表达式合并处理，语义由上下文决定
 braceBlock: LBRACE (nl* (STAR lambdaParams)? ARROW)? braceBody RBRACE;
 // 块体
 // - 空或只有分隔符
@@ -175,12 +185,9 @@ assignStmt
     : lvalue assignOp freeExpr
     | LPAREN lvalue (COMMA lvalue)+ RPAREN assignOp freeExpr
     ;
-assignOp
-    : ASSIGN
-    | (PLUS | MINUS | STAR | SLASH | PERCENT
-      | SHL | SHR | ROL | ROR
-      | AMP | PIPE | CARET) ASSIGN
-    ;
+
+// 原地修改 `x = x + 1` => `x += 1`，`x = x <= y` 不会有类型允许
+assignOp: binOp? ASSIGN;
 
 lvalue
     : qualifiedName
