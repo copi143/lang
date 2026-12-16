@@ -366,26 +366,6 @@ class Desugar(
 
             else -> listOf(CoreExprStmt(expr(inner, functionFrame, lambdaFrame), stmt.span))
         }
-        is PinStmt -> listOf(CoreExprStmt(
-            CoreBlockExpr(
-                CoreBlock(stmt.body.stmts.flatMap { s -> stmt(s, functionFrame, lambdaFrame) }, stmt.span),
-                SemaType.Unit,
-                stmt.span,
-            ),
-            stmt.span,
-        ))
-
-        is WithEnvStmt -> {
-            // env 遮蔽:值在外层语境求值,块级新局部槽(更新不外泄)。
-            val slot = stmt.slotName ?: error("Desugar: with env 遮蔽槽名缺失(Check 未回填)")
-            val bind = CoreBindStmt(
-                BindKind.Var, slot,
-                expr(stmt.value, functionFrame, lambdaFrame),
-                stmt.span,
-            )
-            listOf(bind) + stmt.body.stmts.flatMap { s -> stmt(s, functionFrame, lambdaFrame) }
-        }
-
         is UnsupportedStmt -> error("去糖遇到未实现语句: ${stmt.reason}")
     }
 
@@ -747,6 +727,27 @@ class Desugar(
         )
 
         is BlockExpr -> CoreBlockExpr(valueBlock(expr.block, functionFrame, lambdaFrame), expr.type, expr.span)
+
+        is PinExpr -> CoreBlockExpr(
+            valueBlock(expr.body, functionFrame, lambdaFrame),
+            expr.type,
+            expr.span,
+        )
+
+        is WithEnvExpr -> {
+            // env 遮蔽:值在外层语境求值,块级新局部槽(更新不外泄)。块值取自 body 末尾表达式语句(Check 已回填 expr.type)。
+            val slot = expr.slotName ?: error("Desugar: with env 遮蔽槽名缺失(Check 未回填)")
+            val bind = CoreBindStmt(
+                BindKind.Var, slot,
+                expr(expr.value, functionFrame, lambdaFrame),
+                expr.span,
+            )
+            CoreBlockExpr(
+                CoreBlock(listOf(bind) + expr.body.stmts.flatMap { s -> stmt(s, functionFrame, lambdaFrame) }, expr.span),
+                expr.type,
+                expr.span,
+            )
+        }
 
         // while/for 表达式形态:会结束的循环产出 VoidUnit——Check 主分派的门控
         // 必然已点名,编译在 Check 阶段即失败,本节点不应到达 Desugar。

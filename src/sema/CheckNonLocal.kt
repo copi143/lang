@@ -199,11 +199,6 @@ private class LambdaPositionScan(private val check: Check, root: Block) {
             }
 
             is ExprStmt -> scanExpr(stmt.expr, LambdaPos.Other)
-            is PinStmt -> scanBlock(stmt.body)
-            is WithEnvStmt -> {
-                scanExpr(stmt.value, LambdaPos.Other)
-                scanBlock(stmt.body)
-            }
             is UnsupportedStmt -> Unit
         }
     }
@@ -288,6 +283,11 @@ private class LambdaPositionScan(private val check: Check, root: Block) {
                 scanBlock(e.body)
             }
             is BlockExpr -> scanBlock(e.block)
+            is PinExpr -> scanBlock(e.body)
+            is WithEnvExpr -> {
+                scanExpr(e.value, other)
+                scanBlock(e.body)
+            }
             is FnAddrExpr -> scanExpr(e.operand, other)
             is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit, is UnsupportedExpr -> Unit
         }
@@ -421,11 +421,6 @@ private class EscapeScan(private val check: Check, private val paramName: String
             }
 
             is ExprStmt -> scanExpr(stmt.expr)
-            is PinStmt -> scanBlock(stmt.body)
-            is WithEnvStmt -> {
-                scanExpr(stmt.value)
-                scanBlock(stmt.body)
-            }
             is UnsupportedStmt -> Unit
         }
     }
@@ -520,6 +515,11 @@ private class EscapeScan(private val check: Check, private val paramName: String
             }
 
             is BlockExpr -> scanBlock(expr.block)
+            is PinExpr -> scanBlock(expr.body)
+            is WithEnvExpr -> {
+                scanExpr(expr.value)
+                scanBlock(expr.body)
+            }
             is FailExpr -> expr.value?.let { escapeIfUsed(it) }
 
             // 回调经返回值离开本函数,或进入表 / 元组 / 命名实参 / 身份盒 / 函数地址:逃逸。

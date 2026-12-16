@@ -226,14 +226,6 @@ private fun Check.analyzeFunDeclReturns(
                     walkExpr(s.value)
                 }
                 is ExprStmt -> walkExpr(s.expr)
-                is PinStmt -> {
-                    taintedLocals += s.name
-                    walkBlock(s.body)
-                }
-                is WithEnvStmt -> {
-                    walkExpr(s.value)
-                    walkBlock(s.body)
-                }
                 is UnsupportedStmt -> Unit
             }
         }
@@ -261,6 +253,14 @@ private fun Check.analyzeFunDeclReturns(
                 is LeaveExpr -> e.value?.let(::walkExpr)
                 is FailExpr -> e.value?.let(::walkExpr)
                 is BlockExpr -> walkBlock(e.block)
+                is PinExpr -> {
+                    taintedLocals += e.name
+                    walkBlock(e.body)
+                }
+                is WithEnvExpr -> {
+                    walkExpr(e.value)
+                    walkBlock(e.body)
+                }
                 is IfExpr -> {
                     walkExpr(e.cond)
                     walkBlock(e.thenBlock)
@@ -444,11 +444,6 @@ private fun Check.analyzeFunDeclReturns(
                     walkExpr(s.value, inLambda, caught = false)
                 }
                 is ExprStmt -> walkExpr(s.expr, inLambda, caught = false)
-                is PinStmt -> walkBlock(s.body, inLambda)
-                is WithEnvStmt -> {
-                    walkExpr(s.value, inLambda, caught = false)
-                    walkBlock(s.body, inLambda)
-                }
                 is UnsupportedStmt -> Unit
             }
         }
@@ -542,6 +537,11 @@ private fun Check.analyzeFunDeclReturns(
                     e.tailExpr?.let { walkExpr(it, inLambda = true, caught = false) }
                 }
                 is BlockExpr -> walkBlock(e.block, inLambda)
+                is PinExpr -> walkBlock(e.body, inLambda)
+                is WithEnvExpr -> {
+                    walkExpr(e.value, inLambda, caught = false)
+                    walkBlock(e.body, inLambda)
+                }
                 is IfExpr -> {
                     walkExpr(e.cond, inLambda, caught = false)
                     walkBlock(e.thenBlock, inLambda)

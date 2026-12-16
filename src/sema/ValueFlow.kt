@@ -1217,17 +1217,6 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block): LoopWrit
                     scanExpr(s.value, locals)
                 }
                 is ExprStmt -> scanExpr(s.expr, locals)
-                is PinStmt -> {
-                    if (s.name !in locals) {
-                        pinnedNames += s.name
-                        hardWrites += s.name
-                    }
-                    scanBlock(s.body, locals)
-                }
-                is WithEnvStmt -> {
-                    scanExpr(s.value, locals)
-                    scanBlock(s.body, locals)
-                }
                 is UnsupportedStmt -> Unit
             }
         }
@@ -1309,6 +1298,17 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block): LoopWrit
                 is LeaveExpr -> e.value?.let { scanExpr(it, locals) }
                 is FailExpr -> e.value?.let { scanExpr(it, locals) }
                 is BlockExpr -> scanBlock(e.block, locals)
+                is PinExpr -> {
+                    if (e.name !in locals) {
+                        pinnedNames += e.name
+                        hardWrites += e.name
+                    }
+                    scanBlock(e.body, locals)
+                }
+                is WithEnvExpr -> {
+                    scanExpr(e.value, locals)
+                    scanBlock(e.body, locals)
+                }
                 is IfExpr -> {
                     scanExpr(e.cond, locals)
                     scanBlock(e.thenBlock, locals)
@@ -1554,8 +1554,7 @@ internal fun Check.blockNeverFallsThrough(block: Block): Boolean =
     block.stmts.any { stmtNeverFallsThrough(it) }
 
 private fun Check.stmtNeverFallsThrough(stmt: Stmt): Boolean = when (stmt) {
-    is PinStmt -> blockNeverFallsThrough(stmt.body)
-    is WithEnvStmt -> blockNeverFallsThrough(stmt.body)
+    // pin/with 块透明:体内不落尾即整体不落尾(经 ExprStmt 进入 exprNeverFallsThrough)。
     is ExprStmt -> exprNeverFallsThrough(stmt.expr)
     else -> false
 }
@@ -1566,6 +1565,8 @@ internal fun Check.exprNeverFallsThrough(e: StandardExpr): Boolean = when (e) {
     is GroupExpr -> exprNeverFallsThrough(e.inner)
     is IfExpr -> e.elseBlock != null && blockNeverFallsThrough(e.thenBlock) && blockNeverFallsThrough(e.elseBlock)
     is BlockExpr -> blockNeverFallsThrough(e.block)
+    is PinExpr -> blockNeverFallsThrough(e.body)
+    is WithEnvExpr -> blockNeverFallsThrough(e.body)
     is MatchExpr -> e.arms.isNotEmpty() && e.exhaustive && e.arms.all { it.unreachable || exprNeverFallsThrough(it.result) }
     is CallExpr -> {
         val callee = unwrapGroup(e.callee) as? NameExpr
@@ -1606,11 +1607,6 @@ internal fun Check.markUnwrittenVarsEffectivelyVal(program: Program) {
                     walkExpr(s.value)
                 }
                 is ExprStmt -> walkExpr(s.expr)
-                is PinStmt -> walkBlock(s.body)
-                is WithEnvStmt -> {
-                    walkExpr(s.value)
-                    walkBlock(s.body)
-                }
                 is UnsupportedStmt -> Unit
             }
         }

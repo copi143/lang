@@ -200,24 +200,25 @@ internal fun Check.resolveEnvCalls() {
 
 /** `with RngEnv#{seed = 42} { ... }` 检查：值在外层语境求值,类型必须是 struct
  *  (决定遮蔽的 env 槽);生成帧内唯一遮蔽槽名,压栈后查体(更新不外泄——槽是
- *  块内新局部)。 */
-internal fun Check.withEnvStmt(stmt: WithEnvStmt) {
+ *  块内新局部)。表达式值为块值。 */
+internal fun Check.withEnvExpr(stmt: WithEnvExpr): SemaType {
     val ty = expr(stmt.value)
     val struct = ty as? SemaType.Struct
     if (struct == null) {
         if (ty !is SemaType.Error) {
             diagnostics.error(Category.Type, stmt.span, "with 遮蔽值必须是 struct（env 类型→值注册表），得到 $ty")
         }
-        return
+        return SemaType.Error
     }
     if (struct.name in genericStructs) {
         diagnostics.error(Category.Unimplemented, stmt.span, "env 类型暂不支持泛型 struct")
-        return
+        return SemaType.Error
     }
     stmt.typeName = struct.name
     val slot = "\$env\$${struct.name}\$${envSlotCounter++}"
     stmt.slotName = slot
     envWithStack.addLast(struct.name to slot)
-    block(stmt.body)
+    val bodyTy = blockValue(stmt.body)
     envWithStack.removeLast()
+    return bodyTy
 }

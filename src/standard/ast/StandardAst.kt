@@ -158,16 +158,20 @@ data class ContinueExpr(val label: String?, override val span: Span) : StandardE
 }
 
 /** `with pin x { ... }`：x 在块内冻结，禁止 mut 赋值/移动/释放/传给 mut 函数/返回。
-   `&x.field` 产生 `[U]`，仅在 pin 块内有效，不可逃逸。 */
-data class PinStmt(
+ * `&x.field` 产生 `[U]`，仅在 pin 块内有效，不可逃逸。
+ * 表达式值 = 块最后一条表达式语句的值（tailExpr），无则为 Unit。 */
+data class PinExpr(
     val name: String,
     val body: Block,
     override val span: Span,
-) : Stmt
+    /** 块末尾表达式语句的值(表达式位取该值;语句位经 ExprStmt 包装后值被丢弃)。 */
+    val tailExpr: StandardExpr? = null,
+) : StandardExpr()
 
 /** `with RngEnv#{seed: 42} { ... }`：env 遮蔽——value 的 struct 类型决定遮蔽的
- *  env 槽,值在外层语境求值;槽是块级新局部,块内更新不外泄;遮蔽点即测试的种子注入点。 */
-data class WithEnvStmt(
+ *  env 槽,值在外层语境求值;槽是块级新局部,块内更新不外泄;遮蔽点即测试的种子注入点。
+ * 表达式值 = 块最后一条表达式语句的值（tailExpr），无则为 Unit。 */
+data class WithEnvExpr(
     val value: StandardExpr,
     val body: Block,
     override val span: Span,
@@ -175,7 +179,9 @@ data class WithEnvStmt(
     var typeName: String? = null,
     /** Check 回填的遮蔽槽名(帧内唯一,Desugar 据此发绑定)。 */
     var slotName: String? = null,
-) : Stmt
+    /** 块末尾表达式语句的值(表达式位取该值;语句位经 ExprStmt 包装后值被丢弃)。 */
+    val tailExpr: StandardExpr? = null,
+) : StandardExpr()
 
 data class ExprStmt(val expr: StandardExpr, override val span: Span) : Stmt
 

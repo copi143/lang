@@ -223,6 +223,8 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is IfExpr -> ifExpr(expr, expected)
         is WhileExpr -> whileExpr(expr)
         is ForExpr -> forExpr(expr)
+        is PinExpr -> pinExpr(expr)
+        is WithEnvExpr -> withEnvExpr(expr)
         // 跳转表达式:产出 VoidNever——不经下方门控收口(节点自身是控制流,
         // 不是「被消费的值」);其位置的合法性由块尾/语句位特判保证,表达式
         // 中间的直接消费在 expect/运算位容忍(永不执行——never 语义)。
@@ -1742,6 +1744,28 @@ internal fun Check.forExpr(expr: ForExpr): SemaType {
     return loopDivergence(expr.start, loop)
 }
 
+/** `with pin x { ... }`：x 在块内冻结，禁止 mut 赋值/移动/释放/传给 mut 函数/返回。
+ *  表达式值为块值。 */
+internal fun Check.pinExpr(expr: PinExpr): SemaType {
+    val sym = lookup(expr.name, expr.span) ?: return SemaType.Error
+    // 检查 x 是否可被 pin：只允许 val/var 绑定的本地变量或参数
+    when (sym) {
+        is LocalSymbol, is ParamSymbol -> Unit
+        else -> {
+            diagnostics.error(Category.Type, expr.span, "只能 pin 本地变量或参数，实际：$sym")
+            return SemaType.Error
+        }
+    }
+    // 进入 pin 作用域：标记 x 为 pinned，检查块体；pin 期间可能经指针改写，立即断开别名并失效其值域。
+    invalidatePinnedSymbol(sym)
+    pinned += sym
+    // pin 即取址(&x.field 可经指针写):保守记为"被写",豁免 var-never-written 误报
+    writtenSymbols += sym
+    val ty = blockValue(expr.body)
+    pinned -= sym
+    return ty
+}
+
 internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {
     expect(expr.cond.span, SemaType.Bool, expr(expr.cond))
     val afterCond = snapshotDomains()
@@ -1842,8 +1866,6 @@ private fun stmtMentionsIt(stmt: Stmt): Boolean = when (stmt) {
     is ExprStmt -> exprMentionsIt(stmt.expr)
     is BindStmt -> exprMentionsIt(stmt.value)
     is AssignStmt -> lvalueMentionsIt(stmt.target) || exprMentionsIt(stmt.value)
-    is PinStmt -> mentionsImplicitIt(stmt.body)
-    is WithEnvStmt -> exprMentionsIt(stmt.value) || mentionsImplicitIt(stmt.body)
     else -> false // Unsupported 等无表达式
 }
 
@@ -1879,6 +1901,8 @@ private fun exprMentionsIt(expr: StandardExpr): Boolean = when (expr) {
     is LeaveExpr -> expr.value?.let { exprMentionsIt(it) } == true
     is ResultExpr -> expr.args.any { exprMentionsIt(it) }
     is BlockExpr -> mentionsImplicitIt(expr.block)
+    is PinExpr -> mentionsImplicitIt(expr.body)
+    is WithEnvExpr -> exprMentionsIt(expr.value) || mentionsImplicitIt(expr.body)
     is IfExpr ->
         exprMentionsIt(expr.cond) || mentionsImplicitIt(expr.thenBlock) ||
             (expr.elseBlock?.let { mentionsImplicitIt(it) } == true)
@@ -2045,9 +2069,7 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
 internal fun Check.blockAlwaysExits(block: Block): Boolean {
     val last = block.stmts.lastOrNull() ?: return false
     return when (last) {
-        // pin/with 块透明:体内发散即整体发散。
-        is PinStmt -> blockAlwaysExits(last.body)
-        is WithEnvStmt -> blockAlwaysExits(last.body)
+        // pin/with 块透明:体内发散即整体发散(经 ExprStmt 进入 exprAlwaysExits)。
         is ExprStmt -> exprAlwaysExits(last.expr)
         else -> false
     }
@@ -2064,6 +2086,8 @@ internal fun Check.exprAlwaysExits(e: StandardExpr): Boolean = when (e) {
     }
 
     is BlockExpr -> blockAlwaysExits(e.block)
+    is PinExpr -> blockAlwaysExits(e.body)
+    is WithEnvExpr -> blockAlwaysExits(e.body)
     is MatchExpr -> matchAlwaysExits(e)
     else -> false
 }

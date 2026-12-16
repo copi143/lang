@@ -171,7 +171,6 @@ fnBody: braceBlock | ASSIGN freeExpr;
 stmt
     : bindStmt
     | assignStmt
-    | withStmt
     | freeExpr
     ;
 
@@ -194,12 +193,6 @@ lvalue
     | lvalue DOT NAME // 元素访问
     | lvalue LBRACK freeExpr (COMMA freeExpr)* RBRACK // 取下标
     | lvalue LBRACK RBRACK // 取全体
-    ;
-
-withStmt
-    : WITH PIN NAME braceBlock // 将值从托管域取出
-	| WITH NAME ASSIGN PIN headExpr braceBlock // 将值从托管域取出
-    | WITH headExpr braceBlock // 设定环境变量
     ;
 
 // if 条件后的首记号决定臂形态;提取 ifTail 避免预测横跨整个条件。
@@ -267,7 +260,14 @@ postfixOp
 primary
     : primaryAtom
     | ifExpr
+    | withExpr
     | braceBlock
+    ;
+
+withExpr
+    : WITH PIN NAME braceBlock // 将值从托管域取出
+	| WITH NAME ASSIGN PIN headExpr braceBlock // 将值从托管域取出
+    | WITH headExpr braceBlock // 设定环境变量
     ;
 
 primaryAtom

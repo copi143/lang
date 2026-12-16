@@ -594,27 +594,6 @@ class AstBuilder {
             }
         }
 
-        this.withStmt() != null -> {
-            val ws = this.withStmt()
-            when {
-                ws.PIN() != null -> {
-                    // with pin x { ... }
-                    val name = ws.NAME().text
-                    val body = ws.braceBlock()!!.build()
-                    PinStmt(name, body, span(ws))
-                }
-
-                ws.ASSIGN() != null ->
-                    // with x = pin expr { ... } - 第一版暂不支持
-                    UnsupportedStmt("with x = pin expr 第一版未实现", span(ws))
-
-                else -> {
-                    // with RngEnv#{seed = 42} { ... } —— env 遮蔽
-                    WithEnvStmt(headExpr(ws.headExpr()), ws.braceBlock()!!.build(), span(ws))
-                }
-            }
-        }
-
         this.freeExpr() != null -> ExprStmt(freeExpr(this.freeExpr()), span(this))
         else -> UnsupportedStmt("未知语句", span(this))
     }
@@ -958,6 +937,7 @@ class AstBuilder {
         is LumosParser.PrimaryContext -> when {
             ctx.primaryAtom() != null -> ctx.primaryAtom().build()
             ctx.ifExpr() != null -> ctx.ifExpr().build()
+            ctx.withExpr() != null -> ctx.withExpr()!!.build()
             // 裸块(不绑定任何语法结构):Check 点名拒绝——立即求值块走 run { -> ... }。
             ctx.braceBlock() != null -> BlockExpr(ctx.braceBlock()!!.build(), span(ctx), bare = true)
             else -> UnsupportedExpr("未知表达式", span(ctx))
@@ -965,6 +945,31 @@ class AstBuilder {
 
         else -> UnsupportedExpr("未知表达式", span(ctx))
     }
+
+    /** `withExpr` 构建:把与语句位的 `with` 对齐,但产出表达式;值取块体
+     *  最后一条表达式语句的值(无则为 Unit),即"返回最后一条语句"。 */
+    private fun LumosParser.WithExprContext.build(): StandardExpr = when {
+        this.PIN() != null -> {
+            // with pin x { ... }
+            val name = this.NAME().text
+            val body = this.braceBlock()!!.build()
+            PinExpr(name, body, span(this), tailExpr = lastExprOf(body))
+        }
+
+        this.ASSIGN() != null ->
+            // with x = pin expr { ... } - 第一版暂不支持
+            UnsupportedExpr("with x = pin expr 第一版未实现", span(this))
+
+        else -> {
+            // with RngEnv#{seed = 42} { ... } —— env 遮蔽
+            val body = this.braceBlock()!!.build()
+            WithEnvExpr(headExpr(this.headExpr()), body, span(this), tailExpr = lastExprOf(body))
+        }
+    }
+
+    /** 块末尾若为表达式语句则取其值(块值语义),否则 null(定型为 Unit)。 */
+    private fun lastExprOf(block: Block): StandardExpr? =
+        block.stmts.lastOrNull()?.takeIf { it is ExprStmt }?.let { (it as ExprStmt).expr }
 
     private fun LumosParser.LiteralContext.build(): StandardExpr = when {
         this.NUM() != null -> numLit(this.NUM().text, span(this))

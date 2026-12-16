@@ -42,8 +42,6 @@ internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: Sema
             is ContinueExpr -> continueExpr(inner)
             else -> exprStmt(stmt, resultValue, expected)
         }
-        is PinStmt -> pinStmt(stmt)
-        is WithEnvStmt -> withEnvStmt(stmt)
         is UnsupportedStmt -> diagnostics.error(Category.Unimplemented, stmt.span, stmt.reason)
     }
 }
@@ -184,26 +182,6 @@ private fun pureLeaf(e: StandardExpr): Boolean = when (e) {
     is NotExpr -> pureLeaf(e.inner)
     is CastExpr -> pureLeaf(e.inner)
     else -> false
-}
-
-/** `with pin x { ... }`：x 在块内冻结，禁止 mut 赋值/移动/释放/传给 mut 函数/返回。 */
-internal fun Check.pinStmt(stmt: PinStmt) {
-    val sym = lookup(stmt.name, stmt.span) ?: return
-    // 检查 x 是否可被 pin：只允许 val/var 绑定的本地变量或参数
-    when (sym) {
-        is LocalSymbol, is ParamSymbol -> Unit
-        else -> {
-            diagnostics.error(Category.Type, stmt.span, "只能 pin 本地变量或参数，实际：$sym")
-            return
-        }
-    }
-    // 进入 pin 作用域：标记 x 为 pinned，检查块体；pin 期间可能经指针改写，立即断开别名并失效其值域。
-    invalidatePinnedSymbol(sym)
-    pinned += sym
-    // pin 即取址(&x.field 可经指针写):保守记为"被写",豁免 var-never-written 误报
-    writtenSymbols += sym
-    block(stmt.body)
-    pinned -= sym
 }
 
 /**
