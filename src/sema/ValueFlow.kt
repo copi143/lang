@@ -1275,7 +1275,7 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block): LoopWrit
             when (e) {
                 is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit,
                 is NameExpr, is GlobalPathExpr, is BuiltinPathExpr,
-                is BreakExpr, is ContinueExpr, is UnsupportedExpr -> Unit
+                is BreakExpr, is ContinueExpr, is UnsupportedExpr, is DslWordExpr -> Unit
                 is GroupExpr -> scanExpr(e.inner, locals)
                 is UnaryMinus -> scanExpr(e.inner, locals)
                 is NotExpr -> scanExpr(e.inner, locals)

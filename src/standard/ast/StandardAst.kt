@@ -481,6 +481,21 @@ data class LambdaExpr(
 
 data class UnsupportedExpr(val reason: String, override val span: Span) : StandardExpr()
 
+/**
+ * DSL 词:名字紧贴反引号的原始正文,单行形态(一个反引号)或多行形态(三个以上反引号)。
+ * 词法与文法已接入,展开层尚未实现——Check 点名未实现;展开层落地时只需在 Check 之前把它换成
+ * 声明或表达式,文法与构建器不再动。
+ * [value] 是正文原文(不转义;多行形态各行以 \n 连接,不含末尾换行),由名字对应的处理器解释。
+ * [bodyLine]/[bodyColumn] 是正文首字符在源码中的 1 基行、0 基码点列,供处理器换算诊断位置。
+ */
+data class DslWordExpr(
+    val name: String,
+    val value: String,
+    val bodyLine: Int,
+    val bodyColumn: Int,
+    override val span: Span,
+) : StandardExpr()
+
 /** `&f` 函数取地址:操作数限 ffi 函数名(Check 点名);类型 `*fn 签名`,
  *  链接期常量——def 域不可求值,顶层 val 右侧触发链接期分级(见 CheckDecl)。 */
 data class FnAddrExpr(val operand: StandardExpr, override val span: Span) : StandardExpr()

@@ -4,6 +4,7 @@ import lumos.ast.*
 import lumos.parse.LumosLexer
 import lumos.parse.LumosParser
 import lumos.shared.CharLiterals
+import lumos.shared.DslWords
 import lumos.shared.MultiLineStrings
 import lumos.shared.ParsedNumber
 import lumos.shared.diag.Span
@@ -984,6 +985,7 @@ class AstBuilder {
         this.NUM() != null -> numLit(this.NUM().text, span(this))
         this.STRING() != null -> stringLit(this.STRING().text, span(this))
         this.MSTRING() != null -> multiStringLit(this.MSTRING().symbol)
+        this.DSTRING() != null -> dslWordLit(this.DSTRING().symbol)
         this.CHAR() != null -> CharLit(CharLiterals.parseDirect(this.CHAR().text), span(this))
         this.CHAR_CODE() != null -> when (val c = CharLiterals.parseCode(this.CHAR_CODE().text)) {
             is ParsedNumber.Ok -> CharLit(c.value, span(this))
@@ -1299,6 +1301,12 @@ class AstBuilder {
      *  lenient/LSP 通道即使有残缺也保留尽力解码的值，避免重复诊断或中断后续符号分析。 */
     private fun multiStringLit(token: Token): StandardExpr =
         StringLit(MultiLineStrings.parse(token.text, token.line, token.charPositionInLine).value, span(token))
+
+    /** DSL 词:名字、正文与正文起点取自统一解码器;词法层的问题(开头行、未闭合)由 Parse 点名。 */
+    private fun dslWordLit(token: Token): StandardExpr {
+        val parsed = DslWords.parse(token.text, token.line, token.charPositionInLine)
+        return DslWordExpr(parsed.name, parsed.value, parsed.bodyLine, parsed.bodyColumn, span(token))
+    }
 
     /** 字符串字面量:解引失败(未知转义)落 UnsupportedExpr 点名。 */
     private fun stringLit(raw: String, span: Span): StandardExpr = unquote(raw)?.let { StringLit(it, span) }

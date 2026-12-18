@@ -289,7 +289,8 @@ private class LambdaPositionScan(private val check: Check, root: Block) {
                 scanBlock(e.body)
             }
             is FnAddrExpr -> scanExpr(e.operand, other)
-            is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit, is UnsupportedExpr -> Unit
+            is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit, is UnsupportedExpr,
+            is DslWordExpr -> Unit
         }
     }
 
@@ -540,7 +541,7 @@ private class EscapeScan(private val check: Check, private val paramName: String
             is BuiltinPathExpr -> expr.replacement?.let { scanExpr(it) }
             is NameExpr -> if (isParam(expr)) escaped = true
             is BreakExpr, is ContinueExpr, is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit,
-            is UnsupportedExpr -> Unit
+            is UnsupportedExpr, is DslWordExpr -> Unit
         }
     }
 

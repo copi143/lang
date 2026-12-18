@@ -297,7 +297,8 @@ primaryAtom
     | LPAREN RPAREN
     ;
 
-literal: NUM | STRING | MSTRING | CHAR | CHAR_CODE;
+// DSL 词(DSTRING)是字面量位的表达式:闭合之后可以直接接表达式。展开层尚未实现,Check 点名。
+literal: NUM | STRING | MSTRING | CHAR | CHAR_CODE | DSTRING;
 
 terminalExpr
     : t = (RETURN | LEAVE | BREAK | CONTINUE | FAIL)

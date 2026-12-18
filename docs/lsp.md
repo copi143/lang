@@ -37,7 +37,8 @@ VS Code:任选一个通用 LSP 客户端扩展(如 `marioslab.vscode-lsp` 类),s
   Check 成功时叠加语义层(`NameExpr.symbol` 精确分类引用,天然处理遮蔽;NamedType
   覆盖类型位置;NewExpr/ResultExpr/match 模式覆盖构造点)。类别:comment/keyword/
   string/number/type/function/variable/parameter/property/enumMember,修饰
-  declaration/builtin。残缺代码退化为纯词法着色。
+  declaration/builtin。残缺代码退化为纯词法着色。DSL 词的名字着 keyword、正文着 string
+  (见 [DSL 词](dsl.md))。
 - **内存覆盖磁盘**:打开的文档以内存文本参与 `use` 依赖装载——依赖文件的未保存修改
   立即生效于引用它的文件;任一文档变化后重查全部打开文档(依赖失效的最简正确解)。
 - **诊断归组**:语法错误按 Parse 标注的来源文件归组发布(依赖文件的语法错误显示在该

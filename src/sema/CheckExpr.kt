@@ -278,6 +278,14 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
             diagnostics.error(Category.Unimplemented, expr.span, expr.reason)
             SemaType.Error
         }
+        // DSL 词:词法与文法已接入,展开层尚未实现——点名一次,类型凝固为 Error(外围不级联)。
+        is DslWordExpr -> {
+            diagnostics.error(
+                Category.Unimplemented, expr.span,
+                "DSL 词 `${expr.name}` 的展开层尚未实现(词法与文法已接入)",
+            )
+            SemaType.Error
+        }
     }
     // 伪类型 × 具体期望:物化后返回期望类型(声明标注/实参/return/数组元素
     // 等所有传期望的位置都经此收口)。

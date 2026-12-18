@@ -142,8 +142,8 @@ object MultiLineStrings {
         return Parsed(contentLines.joinToString("\n"), issues, comments)
     }
 
-    /** [at] 是换行符下标或原文末尾；返回下一物理行起点。 */
-    private fun afterNewline(raw: String, at: Int): Int = when {
+    /** [at] 是换行符下标或原文末尾；返回下一物理行起点。多行字符串与 DSL 词共用。 */
+    internal fun afterNewline(raw: String, at: Int): Int = when {
         at >= raw.length -> raw.length
         raw[at] == '\r' && at + 1 < raw.length && raw[at + 1] == '\n' -> at + 2
         raw[at] == '\r' || raw[at] == '\n' -> at + 1

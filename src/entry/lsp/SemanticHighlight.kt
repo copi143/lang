@@ -99,6 +99,18 @@ object SemanticHighlight {
             }
         }
 
+        /** DSL 词逐行着色：名字是选择处理器的标签，着 keyword；反引号与正文着 string。 */
+        fun putDslWord(t: Token) {
+            val raw = t.text ?: return
+            val nameEnd = raw.indexOf('`').coerceAtLeast(0)
+            val parts = raw.split(LINE_BREAKS)
+            for ((index, part) in parts.withIndex()) {
+                val from = if (index == 0) nameEnd else 0
+                put(t.line + index, if (index == 0) t.charPositionInLine + from else from, part.length - from, T_STRING, 0)
+            }
+            put(t.line, t.charPositionInLine, nameEnd, T_KEYWORD, 0)
+        }
+
         /** 多行字符串仍逐行着色，但自定义注释标记至行尾改着 comment；开始行的标记声明本身属于 string。 */
         fun putMultiString(t: Token) {
             val raw = t.text ?: return
@@ -127,6 +139,7 @@ object SemanticHighlight {
             when (type) {
                 LumosLexer.LINE_COMMENT, LumosLexer.BLOCK_COMMENT -> putLexeme(t, T_COMMENT)
                 LumosLexer.MSTRING -> putMultiString(t)
+                LumosLexer.DSTRING -> putDslWord(t)
                 LumosLexer.STRING, LumosLexer.CHAR, LumosLexer.CHAR_CODE -> putLexeme(t, T_STRING)
                 LumosLexer.NUM -> put(line, col, tokText.length, T_NUMBER, 0)
                 LumosLexer.LSHARPBRACK, LumosLexer.LSHARPLBRACE -> {

@@ -88,6 +88,62 @@ lexer grammar LumosLexer;
             }
         }
     }
+
+    /** DSL 词的扫描(规则 DSTRING 的动作,进入时「名字```」已经匹配):先把开头行余下的反引号并入
+     *  定界符(N = 反引号个数),越过开头行;之后逐行找闭合——只有「物理行开头至此全是空格/tab」处的
+     *  一段反引号(个数不少于 N)才闭合,其后立即恢复普通词法(可以直接接表达式);反引号不足的行
+     *  只是正文。开头行的合法性由 Kotlin 侧解码器(DslWords)诊断,这里只负责越过,以便残缺输入
+     *  也能一直恢复出一个字面量 token。 */
+    private void scanDslWord() {
+        int fences = 3;
+        while (_input.LA(1) == '`') {
+            consumeMultiStringChar();
+            fences++;
+        }
+        int c = _input.LA(1);
+        while (c != org.antlr.v4.runtime.Token.EOF && c != '\r' && c != '\n') {
+            consumeMultiStringChar();
+            c = _input.LA(1);
+        }
+        if (c == org.antlr.v4.runtime.Token.EOF) return;
+        consumeMultiStringNewline();
+        while (true) {
+            // 行首空白后的反引号段:不少于 N 个即闭合,其余交回普通词法。
+            c = _input.LA(1);
+            while (c == ' ' || c == '\t') {
+                consumeMultiStringChar();
+                c = _input.LA(1);
+            }
+            if (c == '`') {
+                int run = 0;
+                while (_input.LA(1) == '`') {
+                    consumeMultiStringChar();
+                    run++;
+                }
+                if (run >= fences) return;
+            }
+            // 这一行是正文:越过余下部分与行尾换行。
+            c = _input.LA(1);
+            while (c != org.antlr.v4.runtime.Token.EOF && c != '\r' && c != '\n') {
+                consumeMultiStringChar();
+                c = _input.LA(1);
+            }
+            if (c == org.antlr.v4.runtime.Token.EOF) return;
+            consumeMultiStringNewline();
+        }
+    }
+
+    /** 单行 DSL 词的扫描(规则 DSTRING 第二个备选的动作,进入时「名字`」已经匹配):到同一行的下一个
+     *  反引号为止是正文,遇到即闭合;先遇到行尾或 EOF 则保持未闭合——不吞换行,下一行的代码照常,
+     *  由 Kotlin 侧解码器点名。两个反引号相邻时第二个立即闭合(空正文),是否合法同样由解码器裁决。 */
+    private void scanDslWordLine() {
+        int c = _input.LA(1);
+        while (c != org.antlr.v4.runtime.Token.EOF && c != '\r' && c != '\n') {
+            consumeMultiStringChar();
+            if (c == '`') return;
+            c = _input.LA(1);
+        }
+    }
 }
 
 // ---- 关键字 ----
@@ -230,7 +286,20 @@ RBRACE: '}' { bracketDepth = savedBracketDepth.isEmpty() ? bracketDepth : savedB
 
 // ---- 标识符与字面量 ----
 
-NAME: (LETTER | '_') (LETTER | DIGIT | '_')*;
+NAME: NAME_PART;
+
+// DSL 词:名字紧贴反引号,两种形态,闭合之后都立即恢复普通词法(其后可以直接接表达式):
+// - 单行:一个反引号,之后到同一行的下一个反引号为止是正文(类似单行字符串,不转义);
+// - 多行:N ≥ 3 个反引号(N = 开头反引号的个数),必须是多行——开头行上反引号之后只能有空白与
+//   注释;下一行起到「行首空白后一段不少于 N 个反引号」为止全是正文——不转义、无格式要求,反引号
+//   不足 N 个的行只是正文(正文需要反引号行时加长开头的反引号,与 Markdown 同理)。
+// 两个反引号不是合法形态。取值、开头行合法性、未闭合与闭合规则都在 Kotlin 侧解码器(DslWords);
+// 扫描到行尾/EOF 也保留 DSTRING,让解析层给出未闭合诊断,LSP 则能把它当作覆盖光标所在区域的
+// 残缺字面量。文法已接入为字面量位的表达式;展开层尚未实现,Check 点名(见 docs/dsl.md)。
+DSTRING
+    : NAME_PART '```' { scanDslWord(); }
+    | NAME_PART '`' { scanDslWordLine(); }
+    ;
 
 // 引号名字:$"..." 可包含 Unicode/空格/运算符/关键字文本;仅 \" 与 \\ 转义,不可换行。
 QNAME:
@@ -270,3 +339,6 @@ BLOCK_COMMENT: '/*' .*? '*/' -> channel(HIDDEN);
 
 fragment DIGIT: [0-9];
 fragment LETTER: [a-zA-Z];
+// 名字的字符形状:NAME 与 DSL 词(DSTRING)共用。
+fragment NAME_START: LETTER | '_';
+fragment NAME_PART: NAME_START (LETTER | DIGIT | '_')*;

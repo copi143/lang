@@ -113,6 +113,8 @@ internal abstract class StandardWalker {
         is TupleExpr -> se.elements.map { it.expr }.forEach(::expr)
 
         is StringLit -> onStringLit(se)
+        // DSL 词是叶子(正文不是 lumos 代码):展开层接入后处理器可以在这里提供正文内的语义。
+        is DslWordExpr -> onDslWord(se)
 
         is CallExpr -> {
             onCallExpr(se)
@@ -193,6 +195,7 @@ internal abstract class StandardWalker {
     protected open fun onResultExpr(e: ResultExpr) {}
     protected open fun onCallExpr(e: CallExpr) {}
     protected open fun onStringLit(e: StringLit) {}
+    protected open fun onDslWord(e: DslWordExpr) {}
 
     /** 声明钩子(默认无动作;MatchWalker 覆写用于模式匹配)。 */
     protected open fun onFunDecl(d: FunDecl) {}

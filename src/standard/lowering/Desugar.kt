@@ -1134,6 +1134,7 @@ class Desugar(
         is GroupExpr -> expr(expr.inner, functionFrame, lambdaFrame)
         is WrapExpr -> expr(expr.inner, functionFrame, lambdaFrame)
         is UnsupportedExpr -> error("去糖遇到未实现表达式: ${expr.reason}")
+        is DslWordExpr -> error("Desugar: DSL 词已被 Check 点名,不进入下降")
 
         is FnAddrExpr -> {
             val unwrapped = (expr.operand as? GroupExpr)?.inner ?: expr.operand

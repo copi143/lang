@@ -5,6 +5,7 @@ import lumos.parse.LumosParser
 import lumos.ast.ConstDecl
 import lumos.standard.ast.Program
 import lumos.standard.ast.UnsupportedDecl
+import lumos.shared.DslWords
 import lumos.shared.MultiLineStrings
 import lumos.shared.diag.Category
 import lumos.shared.diag.Diag
@@ -259,6 +260,11 @@ object Parse {
                         // $ 只出现在引号名字 $"...":未闭合(断行/缺收引号)或游离的 $。
                         "游离或未闭合的 '\$\"':引号名字写作 \$\"...\"(单行,收引号不可缺)"
 
+                    msg.startsWith("token recognition error at: '`'") ->
+                        // 反引号只出现在 DSL 词的名字之后。关键字文本同样可以当 DSL 名,所以能走到这里的
+                        // 只有前面根本不是名字的情况(行首、右括号之后、引号名字之后……)。
+                        "游离的反引号:DSL 词写作 名字`内容`(单行)或 名字``` 起头的多行块"
+
                     else -> msg
                 }
                 lexerErrors += SyntaxItem.LexError(line, charPositionInLine, message)
@@ -299,6 +305,7 @@ object Parse {
         QuotedNameCheck.check(outcome.stream, diagnostics)
         LayoutCheck.check(outcome.decls, outcome.stream, diagnostics, lint)
         checkMultiStrings(outcome.stream, diagnostics, fileName)
+        checkDslWords(outcome.stream, diagnostics, fileName)
         if (!lenient) diagnostics.check()
         val program = AstBuilder().build(outcome.decls, spanOf(tokens.tokens.first()))
         // 初值被换行截断的顶层声明:初值只是修复补的占位,按"含语法错误"隔离(严格装载在上方已中止)。
@@ -320,6 +327,22 @@ object Parse {
         for (token in stream.tokens) {
             if (token.type != LumosLexer.MSTRING) continue
             val parsed = MultiLineStrings.parse(token.text, token.line, token.charPositionInLine)
+            for (issue in parsed.issues) {
+                diagnostics.error(
+                    Category.Syntax,
+                    Span(issue.line, issue.column, issue.column),
+                    issue.message,
+                    fileName,
+                )
+            }
+        }
+    }
+
+    /** DSL 词的词法层问题(开头行、未闭合、两个反引号):与多行字符串同款,由解码器统一点名。 */
+    private fun checkDslWords(stream: CommonTokenStream, diagnostics: DiagnosticBag, fileName: String) {
+        for (token in stream.tokens) {
+            if (token.type != LumosLexer.DSTRING) continue
+            val parsed = DslWords.parse(token.text, token.line, token.charPositionInLine)
             for (issue in parsed.issues) {
                 diagnostics.error(
                     Category.Syntax,
@@ -406,6 +429,14 @@ object Parse {
         reported: MutableSet<Triple<Int, Int, String>>,
     ) {
         val message = when {
+            // DSL 词是字面量位的表达式:出现在别的位置(顶层声明位、类型位……)时点名意图——
+            // ANTLR 的原话会把整段正文倒进消息里。
+            e.token.type == LumosLexer.DSTRING -> {
+                val name = DslWords.nameOf(e.token.text)
+                "DSL 词 `$name` 只能作为表达式使用(例如 val x = $name`…`;顶层的词请绑定到名字上)"
+            }
+
+
             e.token.type != LumosLexer.MSTRING && e.token.text?.contains('\n') == true ->
                 "表达式在换行处被中断:括号外的换行结束语句,跨行表达式请用小括号包裹"
 
@@ -438,7 +469,11 @@ object Parse {
         val p = parser ?: return msg
         val expected = (e as? NoViableAltException)?.let { (p.interpreter as? FullContextPrediction)?.expected?.get(it) }
         if (expected == null || expected.isNil) return msg
-        val shown = if (token.type == Token.EOF) "<EOF>" else "'${token.text}'"
+        val shown = when {
+            token.type == Token.EOF -> "<EOF>"
+            token.type == LumosLexer.DSTRING -> "'${DslWords.nameOf(token.text)}…'"
+            else -> "'${token.text}'"
+        }
         return "mismatched input $shown expecting ${expected.toString(p.vocabulary)}"
     }
 
