@@ -286,22 +286,39 @@ internal fun CoreOwnership.luStmtB(stmt: CoreStmt) {
             loopDepth++
             val savedRecording = luRecording
             luRecording = false
+            // 循环头活性 head = after ∪ F(head)(F = 逆序走一遍 cond→step→body 的活性传递):
+            // 出口边经条件回到 after,所以**每一轮**的入口状态都要并回 after。体内"先改写、
+            // 后读取"的绑定会在体内被写杀死——只在首轮以 after 起步的话,从第二轮起它就不在
+            // 循环头活性里,收敛后的记录遍历里体内 kill 之后的读取点看不到出口活性,循环后
+            // 还要用的值被误判末次使用(按 move 清空槽:循环后 len/传参即 rt: null obj,
+            // print 静默打出空;def fuzz 种子 1875 逮住)。
+            var head = after
             do {
-                val prev = live.toSet()
+                val prev = head
+                live.clear()
+                live += head
                 // 逆序：cond -> step -> body（源顺序 body -> step -> cond）。
                 luExprB(stmt.cond)
                 stmt.step?.let { luStmts(it.stmts) }
                 luStmts(stmt.body.stmts)
-            } while (live.toSet() != prev)
-            // 收敛后记录一遍:同一条遍历确定性复现(入口状态即上一迭代
-            // 的起点),此时每个使用点看到的活性都是收敛值——move 位只在
-            // 这里落钉。取代"循环内一律不 move"(活性的不动点早期迭代尚
-            // 不全,只写不清的位不能在那时落钉;但收敛后循环内每迭代临时
-            // 值的接管 retain/release 冗余对可以消,S4)。
+                head = live.toSet() + after
+            } while (head != prev)
+            // 收敛后记录一遍:同一条遍历确定性复现(入口状态即收敛的循环头活性),此时每个
+            // 使用点看到的活性都是收敛值——move 位只在这里落钉。取代"循环内一律不 move"
+            // (活性的不动点早期迭代尚不全,只写不清的位不能在那时落钉;但收敛后循环内
+            // 每迭代临时值的接管 retain/release 冗余对可以消,S4)。
             luRecording = savedRecording
+            live.clear()
+            live += head
             luExprB(stmt.cond)
+            // 留给循环之前语句的状态 = 循环入口活性 = 循环头活性 ∪ 条件的读:零次迭代时
+            // 循环后用到的是循环前的原值,条件的首次求值读的也是原值——循环前的使用点
+            // 看不到它们就会把原值移走。
+            val beforeLoop = live.toSet()
             stmt.step?.let { luStmts(it.stmts) }
             luStmts(stmt.body.stmts)
+            live.clear()
+            live += beforeLoop
             loopDepth--
             loopExits.removeLast()
         }
@@ -312,14 +329,24 @@ internal fun CoreOwnership.luStmtB(stmt: CoreStmt) {
             loopDepth++
             val savedRecording = luRecording
             luRecording = false
+            // 同 CoreWhileStmt:循环头活性 = after ∪ F(head),每轮入口并回 after。
+            var head = after
             do {
-                val prev = live.toSet()
+                val prev = head
+                live.clear()
+                live += head
                 luStmts(stmt.body.stmts)
-            } while (live.toSet() != prev)
+                head = live.toSet() + after
+            } while (head != prev)
             luRecording = savedRecording
+            live.clear()
+            live += head
             luStmts(stmt.body.stmts)
             loopDepth--
             loopExits.removeLast()
+            // 留给循环之前语句的状态:循环头活性(零次迭代路径)去掉循环变量(每轮迭代重新绑定)。
+            live.clear()
+            live += head
             forIds[stmt]?.let { live -= it }
             stmt.end?.let { luExprB(it) }
             if (stmt.end == null) luMoveCheck(stmt.start)
