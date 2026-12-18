@@ -91,6 +91,11 @@ VS Code:任选一个通用 LSP 客户端扩展(如 `marioslab.vscode-lsp` 类),s
 - (已解决)依赖语法错误中止装载:诊断管线改走 lenient 通道——语法错误按声明粒度
   隔离(单条声明降级为 UnsupportedDecl 并报"声明包含语法错误"),其余声明的 sema
   照常;Check 中途抛出时已收集的诊断照常发布。CLI 编译主路径保持严格(fail-fast)。
+- (已解决)常量初值被换行截断拖垮后续声明:`val N: i32 =` 之后直接换行、下一行起头一条声明时,
+  解析器会把那条声明吞进初值、语法树从此脱轨。修复通道在等号后补占位值让声明就地收束
+  (只报"表达式在换行处被中断"一条),lenient 装载下被截断的声明隔离为 UnsupportedDecl
+  (报"声明包含语法错误,已跳过该声明的检查"),其后的顶层声明照常检查(`test/LspTest.kt`
+  `brokenConstValueDoesNotAbortCheck`)。
 - 悬停/跳转的覆盖范围:引用面已覆盖,声明名本身的悬停不在当前范围;类型名(类型位置与
   构造点 `S#{...}`)的悬停/跳转经 Check 暴露的类型表(Program.typeSymbols)工作,
   内建类型名(`i32` 等)经 `BuiltinTypeSymbol` 给出文档;任意宽度 `iN`/`uN` 不在静态

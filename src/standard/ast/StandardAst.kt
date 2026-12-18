@@ -187,6 +187,12 @@ data class ExprStmt(val expr: StandardExpr, override val span: Span) : Stmt
 
 data class UnsupportedStmt(val reason: String, override val span: Span) : Stmt
 
+/**
+ * 语句块里的函数声明(嵌套函数):文法已开放(语法树完整),语义尚未实现——Check 报未实现。
+ * 实现时只需补 sema(局部作用域、捕获),文法与构建器不再动。
+ */
+data class DeclStmt(val decl: Decl, override val span: Span) : Stmt
+
 sealed interface LValue : StandardNode
 
 /** 并行赋值目标 (a, b) = e:RHS 求值一次后逐位写。 */

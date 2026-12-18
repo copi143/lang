@@ -177,6 +177,7 @@ lambda 不是循环跳转的边界，具名函数才是：
 - `lambda { *x: i32 -> x + 1 }(5)` 字面量直接调用也支持（用后即释，`f(1)(2)` 链式同理）；
 - 带非局部 `return`/`fail`（或其他跨 lambda 退出）的 lambda 只能直接传给不会保存回调的具名函数，或绑定到只被直接调用的局部 `val`；不能字面量直接调用。
 - 具名函数引用为值（`val f = fnName`）与 lambda 同属函数值，遵守同一调用与颜色规则；带 `var` 参数或带 `mark` 的函数不能作为值。
+- 局部函数尚未实现，先用 lambda 绑定替代：语句块（函数体、if/while 体、lambda 体、`run` 块、`or` 右侧块、match 臂块这一类语句块，分类见 [language-design.md](language-design.md)「花括号块的四类」）内写 `fun`/`def`/`act` 声明，语法上已被接受并解析成完整的声明节点（`DeclStmt`，外层函数的其余语句不受影响），Check 对每处声明点名一次「块内函数尚未实现(语法已开放)」；替代写法是 `val helper = lambda { *y: i32 -> y * 2 }`。简写臂（`else fun g() { … }`）与构造块、map 字面量是表达式位，不接受函数声明。
 - 没有用户自定义的成员方法；`obj.f(...)` 先按接收者类型的能力集解析（契约方法式，命中必须唯一），未命中再落 UFCS/具名函数（全局函数优先）；全局函数缺席且 receiver 有函数值字段时，`f` 按函数值调用（读取字段闭包后间接调用，COW 语义与普通字段一致）。
 - `==` 不比较函数值。
 
@@ -218,6 +219,7 @@ lambda 不是循环跳转的边界，具名函数才是：
 - `test/LoopLabelTest.kt` 覆盖跨 lambda 的 `break`/`continue`（多层数、带标签、目标循环在外层 lambda 内、`while true` 的发散性）；
 - `test/LlvmNonLocalExitTest.kt` 覆盖 LLVM 后端的非局部出口清理、目标 `var` 参数提交/回滚，以及被展开的中间函数不提交 `var` 写回；
 - `test/ResultTest.kt` 覆盖立即处理契约随函数值保留。
+- `test/ParseRecoveryTest.kt` 覆盖块内函数声明：各语句块位置与 `fun`/`def`/`act` 恰报一条未实现诊断（无语法错误、无级联）、非函数声明仍是「声明不能出现在块内」、lenient 装载保留 `DeclStmt` 与外层函数体。
 - `test/LlvmEndToEndTest.kt` 使用固定期望输出运行全部示例；
 - `test/LlvmSemanticsTest.kt` 补充 LLVM 端到端语义用例。
 - `test/LlvmSanitizerTest.kt` 用 LLVM ASan pass 插桩 IR，再链接 gcc 的 ASan 运行时，覆盖全部示例以及 COW、可失败 `var` 回滚

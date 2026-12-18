@@ -16,7 +16,8 @@ import kotlin.test.assertTrue
  */
 class ParseRecoveryTest : LumosTest() {
 
-    // 局部函数:首条点名意图(声明不能出现在块内 + lambda 替代写法)。
+    // 语句块里的函数声明:文法已开放(语法树完整,外层函数不受影响),Check 点名未实现并给出
+    // lambda 替代写法。
     @Test
     fun nestedFunIsDiagnosedWithLambdaHint() {
         val d = this run """
@@ -25,14 +26,12 @@ class ParseRecoveryTest : LumosTest() {
                 return helper(x)
             }
             act main -> i32 { return 0 }
-        """ compileDiagnostic "声明不能出现在块内"
-        assertEquals(Category.Syntax, d.category)
-        assertTrue(d.message.contains("'fun'"), d.message)
+        """ compileDiagnostic "块内函数尚未实现"
+        assertEquals(Category.Unimplemented, d.category)
         assertTrue(d.message.contains("lambda"), d.message)
     }
 
-    // 同一 token 上 ANTLR 连报两种错误(no viable alternative + missing '}'):
-    // 块内声明按位置去重,只点名一次。
+    // 同一嵌套函数只点名一次。
     @Test
     fun declInBlockReportedOncePerPosition() {
         val result: Result = this run """
@@ -44,22 +43,37 @@ class ParseRecoveryTest : LumosTest() {
             }
         """
         assertTrue(result is Result.Compile, result.msg)
-        val hits = result.exception.diagnostics.filter { it.message.contains("声明不能出现在块内") }
+        val hits = result.exception.diagnostics.filter { it.message.contains("块内函数尚未实现") }
         assertEquals(1, hits.size, result.exception.diagnostics.toString())
     }
 
-    // 各种植入位置(函数体/表达式体函数/lambda 体/if·while 体/else 之后)与
-    // 各类声明关键字:全部是诊断,不是编译器异常。
+    // 各种语句块位置与三个函数关键字:全部是「未实现」这一条诊断,不是语法错误、不是编译器异常。
+    // (简写臂 `else fun g() …` 不是花括号块,属表达式位,不在此列——理由见 LumosParser.g4 的 ifBranch 注释。)
     @Test
-    fun declInEveryBlockPositionIsDiagnosed() {
+    fun nestedFunInEveryBlockPositionIsUnimplemented() {
         val cases = listOf(
-            "act main -> i32 {\n    fun helper(y: i32) -> i32 = y * 2\n    return helper(1)\n}" to "'fun'",
-            "act main -> i32 {\n    val f = lambda { *n: i32 ->\n        fun g() -> i32 { return 1 }\n        n + g()\n    }\n    return 0\n}" to "'fun'",
-            "act main -> i32 { while true { fun g() {} } return 0 }" to "'fun'",
-            "act main -> i32 {\n    if true { print(1) } else fun g() -> i32 { return 1 }\n    return 0\n}" to "'fun'",
-            "act main -> i32 {\n    act g() { print(1) }\n    return 0\n}" to "'act'",
-            "act main -> i32 {\n    def k() -> i32 { return 1 }\n    return 0\n}" to "'def'",
-            "struct S {\n    v: i32,\n}\nfun f() -> i32 {\n    struct T {}\n    return 0\n}\nact main -> i32 { return 0 }" to "'struct'",
+            "act main -> i32 {\n    fun helper(y: i32) -> i32 = y * 2\n    return 0\n}" to "fun",
+            "act main -> i32 {\n    val f = lambda { *n: i32 ->\n        fun g() -> i32 { return 1 }\n        n + g()\n    }\n    return 0\n}" to "fun",
+            "act main -> i32 {\n    while true { fun g() {} }\n    return 0\n}" to "fun",
+            "act main -> i32 {\n    act g() { print(1) }\n    return 0\n}" to "act",
+            "act main -> i32 {\n    def k() -> i32 { return 1 }\n    return 0\n}" to "def",
+            "act main -> i32 {\n    run { ->\n        def k() -> i32 { return 1 }\n        k()\n    }\n    return 0\n}" to "def",
+            "act main -> i32 {\n    @inline fun k() -> i32 { return 1 }\n    return 0\n}" to "fun",
+        )
+        for ((src, keyword) in cases) {
+            val result: Result = this run src
+            assertTrue(result is Result.Compile, "块内 $keyword 函数应是诊断而非编译器异常:\n${result.msg}")
+            val messages = result.exception.diagnostics.map { it.message }
+            assertEquals(1, messages.count { "块内函数尚未实现" in it }, "$keyword: $messages")
+            assertTrue(messages.none { "extraneous input" in it || "mismatched input" in it }, "$keyword: $messages")
+        }
+    }
+
+    // 非函数的声明在语句块里仍是语法错误,关键字处点名(不受函数声明开放的影响)。
+    @Test
+    fun otherDeclsInBlockAreStillRejected() {
+        val cases = listOf(
+            "act main -> i32 {\n    struct T {}\n    return 0\n}" to "'struct'",
             "act main -> i32 {\n    variant V { a }\n    return 0\n}" to "'variant'",
             "act main -> i32 {\n    use x = \"y.lm\"\n    return 0\n}" to "'use'",
         )
@@ -80,10 +94,9 @@ class ParseRecoveryTest : LumosTest() {
         assertTrue(result is Result.Compile, result.msg)
     }
 
-    // LSP 的 lenient 通道:残缺树照常过布局检查与构建(单条声明降级为
-    // UnsupportedDecl),不抛异常;块内声明的点名照常发布。
+    // lenient 装载(LSP):嵌套函数解析成完整的 DeclStmt,外层函数的其余语句原样保留。
     @Test
-    fun lenientParseSurvivesDeclInBlock() {
+    fun lenientParseKeepsNestedFunInTree() {
         val src = """
             fun outer(x: i32) -> i32 {
                 fun helper(y: i32) -> i32 { return y * 2 }
@@ -92,8 +105,12 @@ class ParseRecoveryTest : LumosTest() {
             act main -> i32 { return 0 }
         """.trimIndent()
         val bag = DiagnosticBag()
-        lumos.standard.parse.Parse.parse(src, "test.lm", bag, lenient = true)
-        assertTrue(bag.all.any { it.message.contains("声明不能出现在块内") }, bag.all.toString())
+        val program = Parse.parse(src, "test.lm", bag, lenient = true)
+        assertTrue(bag.all.isEmpty(), bag.all.toString())
+        val outer = program.decls.filterIsInstance<FunDecl>().first { it.name == "outer" }
+        val nested = outer.body.stmts.filterIsInstance<lumos.standard.ast.DeclStmt>().single().decl
+        assertEquals("helper", (nested as FunDecl).name)
+        assertEquals(2, outer.body.stmts.size, outer.body.stmts.toString())
     }
 
     // 尾随 lambda 的体内部有语法错误:报点在块内出错处,不是 lambda 的开括号;文件其余

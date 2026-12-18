@@ -60,6 +60,9 @@ internal abstract class StandardWalker {
 
         is ExprStmt -> expr(s.expr)
 
+        // 语句块里的函数声明(Check 点名未实现):照常走声明,类型位与体仍有悬停/跳转。
+        is DeclStmt -> decl(s.decl)
+
         else -> {}
     }
 

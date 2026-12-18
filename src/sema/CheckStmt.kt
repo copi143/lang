@@ -45,6 +45,19 @@ internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: Sema
                 else -> exprStmt(stmt, resultValue, expected)
             }
             is UnsupportedStmt -> diagnostics.error(Category.Unimplemented, stmt.span, stmt.reason)
+            is DeclStmt -> {
+                // 语句块里的函数声明:文法已开放,语义未实现。声明本身不合法时(如名字带根路径
+                // 前缀)沿用声明的点名;体不检查(避免级联)。
+                val decl = stmt.decl
+                if (decl is UnsupportedDecl) {
+                    diagnostics.error(Category.Unimplemented, decl.span, decl.reason)
+                } else {
+                    diagnostics.error(
+                        Category.Unimplemented, stmt.span,
+                        "块内函数尚未实现(语法已开放)——局部函数请先用 lambda 绑定(val helper = lambda { ... })",
+                    )
+                }
+            }
         }
     }
 

@@ -351,8 +351,9 @@ if/while/for/match/with 的头部是一条不含尾随 lambda 的链（`headExpr
 默认解读正确），其余位置的 `freeExpr` 含尾随 lambda（后缀运算符，结合优先级高于一切二元运算符；
 "lambda 条件需加括号"）——两条链同形，只在最底层的后缀一条不同，二元链压平成一条、优先级由构建器
 按表左折叠；run { } 无箭头形态随之可用。
-值 lambda 的 var 按引用捕获；嵌套函数（函数体行已为其置地基——`return@name` 跨具名函数维持现有限制、
-嵌套函数捕获外层 var 与值 lambda 捕获同一搁置项）；`run` 内建已落地（立即求值块
+值 lambda 的 var 按引用捕获；嵌套函数（**文法已开放**——语句块内的 `fun`/`def`/`act` 解析成 `DeclStmt`，
+Check 点名未实现并提示 lambda 替代写法，分类见下文「花括号块的四类」；语义仍是搁置项：函数体行已为其
+置地基——`return@name` 跨具名函数维持现有限制、嵌套函数捕获外层 var 与值 lambda 捕获同一搁置项）；`run` 内建已落地（立即求值块
 通道，体按普通块检查/下降，全透明穿透——leave 覆盖外层 lambda 的"函数调用行"
 语义随内联 lambda 机制落地后生效），`lambda` 内建（值 lambda，`leave` 出口）与之
 配对；**裸块拒绝已落地**——`val x = { }` 与语句级裸块点名"花括号必须绑定到语法
@@ -367,6 +368,18 @@ if/while/for/match/with 的头部是一条不含尾随 lambda 的链（`headExpr
 `it` 已绑定不算）→ 四层任一命中即 lambda 意图指向 lambda 内建通道，否则 run 意图；
 lambda 意图且期望函数类型提供参数时 `it` 按隐式绑定容错入作用域，体检查零级联）；`Block.params`/`hasArrow` 与 `LambdaExpr.hasArrow`
 是统一标记，AstBuilder 的 block/lambda 构建共享 braceBody 解析。
+**花括号块的四类与块内函数声明的文法开放**：花括号块按「块里是什么」分四类，规则各自独立——
+A 类**语句块**（唯一的 `braceBlock`：函数体、if/else·while·for 体、lambda 体、`run` 块、`or` 右侧块、
+match 臂块）；B 类**顶层声明块**（`@注解 { }`、`impl { }`，成员按注解/关键字各自校验）；C 类**类型体块**
+（struct/variant/enum/contract 体，体里出现声明关键字即在关键字处报语法错）；D 类**字面量块**（构造块
+`T#{ … }`、map 字面量、struct 模式——值是表达式位，不是语句块）。块内函数声明**只对 A 类开放文法**：
+`stmt` 起头收 `funDecl`，解析成 `DeclStmt`（语法树完整，外层函数的其余语句照常检查/补全/悬停），Check
+对每处声明点名一次「块内函数尚未实现(语法已开放)」并给出替代写法 `val helper = lambda { *y: i32 -> … }`；
+体不检查（零级联），不进入下降。实现时只补 sema（局部作用域、捕获），文法与构建器不再动。A 类里写
+非函数声明（`struct`/`variant`/`use` 等）仍是语法错误「声明不能出现在块内」。简写臂（`if c, e` /
+`else e`）与 D 类同属表达式位，不在此列：`else fun g() { … }` 的 `{` 既是 `g` 的函数体、又可能是无体
+声明后接的尾随 lambda，`funDecl` 的 `fnBody?` 判定会因此失去 LL(1) 且所有调用位置共享（函数体里一旦
+有语法错，连顶层声明都会丢体），故简写臂只收表达式，要声明请用花括号块。
 **块与内联 lambda 的内部统一已落地（B 阶段第一步）**：`LambdaExpr.asInlineBlock()`
 是统一视图——run 的内联 lambda 与 if/while 的块在编译器内部是同一表示（同一
 `blockValue` 检查路径、同一 `block→CoreBlock` 下降路径）；表层的 `->` 有无区分

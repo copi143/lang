@@ -175,6 +175,11 @@ stmt
     : bindStmt
     | assignStmt
     | freeExpr
+    // 语句块里的函数声明(嵌套函数):文法已开放,Check 报未实现。只有 braceBlock 是语句块
+    // (函数体/if·else·while·for 体/lambda 体/run 块/or 右侧块/match 臂块);struct 体、
+    // 构造块、字面量块、类型体块、顶层声明块各有自己的规则,不受影响。
+    // `fun/def/act 名字` 是声明形态,与表达式位的函数类型 `fun(…) -> …` 由下一个记号区分。
+    | funDecl
     ;
 
 bindStmt: (VAL | VAR) bindPattern (COLON type)? ASSIGN freeExpr;
@@ -201,6 +206,9 @@ lvalue
 // if 条件后的首记号决定臂形态;提取 ifTail 避免预测横跨整个条件。
 ifExpr: IF headExpr ifTail;
 ifTail: ifBranch (ELSE elseBranch)?;
+// 简写臂只收表达式:函数声明不能放在简写臂位。`else fun g() { … }` 的 `{` 既是 g 的函数体、
+// 又可能是无体声明后接的尾随 lambda,funDecl 的 fnBody? 判定因此不再是 LL(1),且所有调用位置
+// (含顶层声明)共享——函数体里一旦有语法错,"无体"备选就会胜出。要声明请用花括号块。
 ifBranch: braceBlock | COMMA freeExpr;
 elseBranch: braceBlock | freeExpr;
 // else 归最近的 if。

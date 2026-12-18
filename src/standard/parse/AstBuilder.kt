@@ -218,38 +218,7 @@ class AstBuilder {
             }
         }
 
-        this.funDecl() != null -> {
-            // 函数族统一声明(def/fun/act 按关键字定颜色,ffi 按前缀定 isFfi);
-            // 体可选性(hasBody)与实现位名合法性由 Check 裁决。
-            val fdc = this.funDecl()
-            val fqn = fdc.qualifiedName()
-            pathPrefix(fqn)?.let { prefix ->
-                return UnsupportedDecl("<函数>", "函数声明名不能带 $prefix 前缀：${fqn.text}", span(fqn))
-            }
-            val color = when {
-                fdc.DEF() != null -> Color.Def
-                fdc.ACT() != null -> Color.Act
-                else -> Color.Fun
-            }
-            val funAnnotations =
-                (annotationSequence(fdc.annotations()) + fdc.annotation()).sortedBy { it.start.tokenIndex }
-            val (prefix, retAnn) = splitAnnotations(funAnnotations, fdc.ARROW()?.symbol)
-            fn(
-                pathDotted(fqn),
-                fqn.NAME(0).symbol,
-                color,
-                fdc.vis()?.visibility() ?: Visibility.Package,
-                fdc.genericParams(),
-                fdc.paramList(),
-                fdc.type(),
-                fdc.fnBody(),
-                prefix,
-                retAnnotations = retAnn,
-                isFfi = fdc.FFI() != null,
-                hasBody = fdc.fnBody() != null,
-            )
-        }
-
+        this.funDecl() != null -> this.funDecl()!!.buildFunDecl()
         this.contractDecl() != null -> this.contractDecl().build()
         this.structDecl() != null -> this.structDecl().build()
         this.variantTypeDecl() != null -> this.variantTypeDecl().build()
@@ -566,7 +535,41 @@ class AstBuilder {
     private fun LumosParser.FnBodyContext.build(): Block = if (this.braceBlock() != null) this.braceBlock()!!.build()
     else Block(listOf(ExprStmt(ReturnExpr(freeExpr(this.freeExpr()), span(this)), span(this))), span(this))
 
+    /** 函数族声明的构建(顶层与语句块里的嵌套函数共用)。 */
+    private fun LumosParser.FunDeclContext.buildFunDecl(): Decl {
+        // 函数族统一声明(def/fun/act 按关键字定颜色,ffi 按前缀定 isFfi);
+        // 体可选性(hasBody)与实现位名合法性由 Check 裁决。
+        val fdc = this
+        val fqn = fdc.qualifiedName()
+        pathPrefix(fqn)?.let { prefix ->
+            return UnsupportedDecl("<函数>", "函数声明名不能带 $prefix 前缀：${fqn.text}", span(fqn))
+        }
+        val color = when {
+            fdc.DEF() != null -> Color.Def
+            fdc.ACT() != null -> Color.Act
+            else -> Color.Fun
+        }
+        val funAnnotations =
+            (annotationSequence(fdc.annotations()) + fdc.annotation()).sortedBy { it.start.tokenIndex }
+        val (prefix, retAnn) = splitAnnotations(funAnnotations, fdc.ARROW()?.symbol)
+        return fn(
+            pathDotted(fqn),
+            fqn.NAME(0).symbol,
+            color,
+            fdc.vis()?.visibility() ?: Visibility.Package,
+            fdc.genericParams(),
+            fdc.paramList(),
+            fdc.type(),
+            fdc.fnBody(),
+            prefix,
+            retAnnotations = retAnn,
+            isFfi = fdc.FFI() != null,
+            hasBody = fdc.fnBody() != null,
+        )
+    }
+
     private fun LumosParser.StmtContext.build(): Stmt = when {
+        this.funDecl() != null -> DeclStmt(this.funDecl()!!.buildFunDecl(), span(this))
         this.bindStmt() != null -> this.bindStmt()!!.build()
         this.assignStmt() != null -> {
             val lvs = this.assignStmt().lvalue()

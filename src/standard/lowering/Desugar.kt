@@ -375,6 +375,7 @@ class Desugar(
             else -> listOf(CoreExprStmt(expr(inner, functionFrame, lambdaFrame), stmt.span))
         }
         is UnsupportedStmt -> error("去糖遇到未实现语句: ${stmt.reason}")
+        is DeclStmt -> error("Desugar: 块内函数已被 Check 点名,不进入下降")
     }
 
     /** 解构位模式展开:名字绑定(owned 随元素型)、通配丢弃、嵌套元组递归深入。 */

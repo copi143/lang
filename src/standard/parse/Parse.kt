@@ -2,7 +2,9 @@ package lumos.standard.parse
 
 import lumos.parse.LumosLexer
 import lumos.parse.LumosParser
+import lumos.ast.ConstDecl
 import lumos.standard.ast.Program
+import lumos.standard.ast.UnsupportedDecl
 import lumos.shared.MultiLineStrings
 import lumos.shared.diag.Category
 import lumos.shared.diag.Diag
@@ -200,6 +202,9 @@ object Parse {
 
         class Separator(line: Int, col: Int) : SyntaxItem(line, col)
         class Error(val error: RawError) : SyntaxItem(error.line, error.col)
+
+        /** 被截断修复收束的声明(等号的位置):不出诊断,只用于 lenient 装载下把该声明隔离。 */
+        class CutDecl(line: Int, col: Int) : SyntaxItem(line, col)
     }
 
     /**
@@ -287,13 +292,27 @@ object Parse {
                     }
                 }
                 is SyntaxItem.Error -> reportSyntaxError(item.error, diagnostics, fileName, reported)
+                // 被截断修复收束的声明:诊断已由保留的那条换行错误承担。
+                is SyntaxItem.CutDecl -> Unit
             }
         }
         QuotedNameCheck.check(outcome.stream, diagnostics)
         LayoutCheck.check(outcome.decls, outcome.stream, diagnostics, lint)
         checkMultiStrings(outcome.stream, diagnostics, fileName)
         if (!lenient) diagnostics.check()
-        return AstBuilder().build(outcome.decls, spanOf(tokens.tokens.first()))
+        val program = AstBuilder().build(outcome.decls, spanOf(tokens.tokens.first()))
+        // 初值被换行截断的顶层声明:初值只是修复补的占位,按"含语法错误"隔离(严格装载在上方已中止)。
+        val cuts = outcome.items.filterIsInstance<SyntaxItem.CutDecl>()
+        if (cuts.isEmpty()) return program
+        return program.copy(
+            decls = program.decls.map { d ->
+                if (d is ConstDecl && cuts.any { it.line in d.span.line..(d.span.line + d.span.height) }) {
+                    UnsupportedDecl("<语法错误>", "声明包含语法错误，已跳过该声明的检查", d.span)
+                } else {
+                    d
+                }
+            },
+        )
     }
 
     /** 多行字符串的头部、margin 与闭合诊断属于语法层；AST 构建稍后复用同一解码器取值。 */
@@ -470,6 +489,7 @@ object Parse {
             val mark = unrepairable
             val first = current.errors.firstOrNull { mark == null || after(it, mark) } ?: break
             val next = insertSeparator(current.tokens, current.errors, first, session)
+                ?: cutDeclValueAtNewline(current.tokens, current.errors, first, session)
             if (next == null) {
                 unrepairable = first.token
                 continue
@@ -516,6 +536,35 @@ object Parse {
             }
         }
         return null
+    }
+
+    /**
+     * 初值被换行截断的声明:`val N: i32 =` 之后直接换行,下一行起头一条声明(`fun bad() …`)。
+     * 等号后没有值,解析器却会把下一行的 `fun` 当作表达式位的东西吞进初值(函数类型能起头
+     * 表达式),语法树从此脱轨、后面的声明整条丢失。在等号后补一个占位值,让声明在换行处收束;
+     * 修复有效的判据与分隔符相同(换行处的错误消失或严格后移)。原错误(表达式在换行处被中断)
+     * 照常报出,被截断的声明记为 [SyntaxItem.CutDecl](lenient 装载下隔离)。
+     */
+    private fun cutDeclValueAtNewline(
+        tokens: List<Token>,
+        errors: List<RawError>,
+        first: RawError,
+        session: RepairSession,
+    ): Pair<Attempt, List<SyntaxItem>>? {
+        // 报错 token 是换行;换行前一个显著 token 是 `=`;换行后一个显著 token 起头一条声明。
+        if (first.token.type != LumosLexer.NL) return null
+        val eqIndex = previousSignificantIndex(tokens, first.token.tokenIndex)
+        val eq = tokens.getOrNull(eqIndex) ?: return null
+        if (eq.type != LumosLexer.ASSIGN) return null
+        val next = nextSignificantIndex(tokens, first.token.tokenIndex)?.let(tokens::get) ?: return null
+        if (next.type !in DECL_KEYWORDS) return null
+        val lexerError = session.firstLexerError
+        if (lexerError != null && !beforeTokens(eq, lexerError)) return null
+        val placeholder = synthetic(LumosLexer.NAME, "<初值被换行截断>", eq)
+        val repaired = session.reparse(tokens.subList(0, eqIndex + 1) + placeholder + tokens.subList(eqIndex + 1, tokens.size))
+            ?: return null
+        if (!improves(errors, repaired.errors, eq)) return null
+        return repaired to listOf(SyntaxItem.Error(first), SyntaxItem.CutDecl(eq.line, eq.charPositionInLine))
     }
 
     /**
@@ -566,6 +615,15 @@ object Parse {
 
     private fun previousSignificant(tokens: List<Token>, index: Int): Token? =
         tokens.getOrNull(previousSignificantIndex(tokens, index))
+
+    /** index 之后最近的默认通道非换行 token 的下标;没有则 null。 */
+    private fun nextSignificantIndex(tokens: List<Token>, index: Int): Int? {
+        for (i in index + 1 until tokens.size) {
+            val t = tokens[i]
+            if (t.channel == Token.DEFAULT_CHANNEL && t.type != LumosLexer.NL) return i
+        }
+        return null
+    }
 
     /** 修复用的人造 token:类型与文本给定,位置落在 at 上。经 at 的来源工厂创建——错误恢复
      *  在文件尾补"缺失的 token"时要读前一个 token 的来源。 */

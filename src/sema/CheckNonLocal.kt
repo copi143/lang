@@ -199,7 +199,7 @@ private class LambdaPositionScan(private val check: Check, root: Block) {
             }
 
             is ExprStmt -> scanExpr(stmt.expr, LambdaPos.Other)
-            is UnsupportedStmt -> Unit
+            is UnsupportedStmt, is DeclStmt -> Unit
         }
     }
 
@@ -421,7 +421,7 @@ private class EscapeScan(private val check: Check, private val paramName: String
             }
 
             is ExprStmt -> scanExpr(stmt.expr)
-            is UnsupportedStmt -> Unit
+            is UnsupportedStmt, is DeclStmt -> Unit
         }
     }
 
