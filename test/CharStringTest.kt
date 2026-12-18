@@ -235,4 +235,28 @@ class CharStringTest : LumosTest() {
         return 0
     }
     """ expect "Hello\nHello\n"
+
+    // print 的实参是空指针(字符串数组的未赋值元素——零值是空引用):与其余 Obj 入口一样 trap。
+    // 曾经静默返回、连换行都不写:被误 move 清空的槽经 print 完全不可见,而同一个值做 len/传参
+    // 早已是 rt: null obj。
+    @Test
+    fun printingNullStringTraps() {
+        this runProc """
+        act main -> i32 {
+            val xs: [string] = array(2)
+            print(xs[0])
+            return 0
+        }
+        """ trap "null obj"
+        // 对照:空串是合法值,照常输出一个换行(val 数组是只读副本,写入要用 var)。
+        this run """
+        act main -> i32 {
+            var xs: [string] = array(2)
+            xs[0] = ""
+            print(xs[0])
+            print(7)
+            return 0
+        }
+        """ expect "\n7\n"
+    }
 }

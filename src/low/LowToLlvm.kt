@@ -371,7 +371,7 @@ class LowToLlvm(
         // 5) rt_print_char: void (i32 codepoint) - UTF-8 编码后写入
         generatePrintChar("rt_print_char")
 
-        // 6) rt_print_str: void (Obj*) - lm_write(1, payload, size) + lm_putc('\n')
+        // 6) rt_print_str: void (Obj*) - 空指针 lm_panic("null obj");否则 lm_write(1, payload, size) + lm_putc('\n')
         generatePrintStr("rt_print_str")
     }
 
@@ -477,7 +477,8 @@ class LowToLlvm(
         m.retVoid()
     }
 
-    /** rt_print_str: Obj* -> lm_write(1, payload, size) + lm_putc('\n')。 */
+    /** rt_print_str: Obj* -> 空指针即 lm_panic("null obj")(与 rt_str_len 等 Obj 入口同律);
+     *  否则 lm_write(1, payload, size) + lm_putc('\n')。 */
     private fun generatePrintStr(name: String) {
         val objPtr = m.ptr
         val fnTy = m.typeFunction(m.void, listOf(objPtr))
@@ -485,13 +486,22 @@ class LowToLlvm(
         rtFns[name] = fn to fnTy
         val obj = LLVMCore.LLVMGetFirstParam(fn)
         val entry = m.appendBlock(fn, "entry")
-        val nullCheck = m.appendBlock(fn, "nullcheck")
-        val cont = m.appendBlock(fn, "cont")
+        val nullobj = m.appendBlock(fn, "nullobj")
+        val body = m.appendBlock(fn, "print")
         m.positionAtEnd(entry)
+        // 空指针不是任何合法的 string 值(被 move 清空或未赋值的槽):与其余 Obj 入口一样点名
+        // trap。这里曾经静默返回——连换行都不写,被误 move 清空的槽经 print 完全不可见,而同一
+        // 个值做 len/传参早已是 rt: null obj(def fuzz 种子 1875 的差分正是这样漏网的)。
         val isNull = m.icmp(LlvmPred.IntEq, obj, m.constNull(objPtr), "isnull")
-        m.condBr(isNull, cont, nullCheck)
+        m.condBr(isNull, nullobj, body)
 
-        m.positionAtEnd(nullCheck)
+        m.positionAtEnd(nullobj)
+        val panicTy = m.typeFunction(m.void, listOf(m.ptr))
+        val lmPanic = rtFns.getOrPut("lm_panic") { m.addFunction("lm_panic", panicTy) to panicTy }.first
+        m.call(panicTy, lmPanic, listOf(m.addCstringGlobal("null obj", ".rt.print.nullobj")))
+        m.unreachable()
+
+        m.positionAtEnd(body)
         // Obj 布局: { i32 rc, i32 type_id, i32 payload_size, i32 flags, [0 x i8] payload }
         val payloadSizePtr = m.gep(m.i8, obj, listOf(m.constInt(m.i64, 8)), "payload_size_ptr")
         val payloadSize = m.load(m.i32, payloadSizePtr, "payload_size")
@@ -503,9 +513,6 @@ class LowToLlvm(
         val putcTy = m.typeFunction(m.void, listOf(m.i32))
         val putc = rtFns.getOrPut("lm_putc") { m.addFunction("lm_putc", putcTy) to putcTy }.first
         m.call(putcTy, putc, listOf(m.constInt(m.i32, 10)))
-        m.br(cont)
-
-        m.positionAtEnd(cont)
         m.retVoid()
     }
 

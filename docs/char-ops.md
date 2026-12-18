@@ -18,7 +18,7 @@ is_ascii(c: char) -> bool    // 标量值 <= 0x7F
 ```
 
 既有操作保持既有语义：`+` 拼接两个 string；`==` 逐字节比较（两侧均为合法规范 UTF-8，等价于按标量序列比较）。
-`print(char)` 按标量值输出 UTF-8 并校验合法性；`print(string)` 原样输出 payload。
+`print(char)` 按标量值输出 UTF-8 并校验合法性；`print(string)` 原样输出 payload。`print(string)` 的实参是空指针时同样 trap（`rt: null obj`，与 `len`、传参与其余对象入口一致）——空指针不是任何合法的 string 值，来源只有被 move 清空或未赋值的槽（如 `[string]` 数组的未赋值元素）；空串 `""` 是合法值，照常输出一个换行。
 
 ## 多行原始字符串字面量
 
@@ -65,7 +65,7 @@ val x = """ //
 - for-in 把 `len` 提升为循环前一次求值，避免 O(n^2)。`len` 结果缓存属于后端实现策略，不属于语义。
 - for-in 遵循通用契约：以迭代开始时的 string 为准，每轮生成新的 `val` 绑定；遍历期间不会观察外部修改。
 - `bytes(s)` 产生之间相互独立的字节副本；对副本的写入不会影响源 string 或其他副本。string 本身已无任何原位写入口，其 COW 行为只作为实现优化存在。
-- 运行时 trap 字符串：`invalid codepoint`（代理区/超界标量）、`invalid utf8`（非法或非规范编码）、`index out of bounds`。
+- 运行时 trap 字符串：`invalid codepoint`（代理区/超界标量）、`invalid utf8`（非法或非规范编码）、`index out of bounds`、`null obj`（空指针对象，`print(string)` 亦然）。
 
 ## 支持范围
 
