@@ -72,6 +72,12 @@ object BuiltinFuncs {
         // view(xs, n):逻辑→物理的显式物化(array-semantics.md 的唯一通道);
         // 元素类型随实参流动——特判处理器检查。AnyObj 参数是壳(Check 分派)。
         Decl(f(listOf(SemaType.AnyObj, i32), SemaType.AnyObj), path("array.view")),
+        // Atomic[T] 默认 SeqCst：实际访问 + 原子性。具体 T 由特判检查从 Atomic 视图恢复。
+        Decl(f(listOf(SemaType.AnyObj), SemaType.AnyObj, act = true), path("sync.atomic.load")),
+        Decl(f(listOf(SemaType.AnyObj, SemaType.AnyObj), SemaType.Unit, act = true), path("sync.atomic.store")),
+        Decl(f(listOf(SemaType.AnyObj, SemaType.AnyObj), SemaType.AnyObj, act = true), path("sync.atomic.exchange")),
+        Decl(f(listOf(SemaType.AnyObj, SemaType.AnyObj), SemaType.AnyObj, act = true), path("sync.atomic.fetch_add")),
+        Decl(f(listOf(SemaType.AnyObj, SemaType.AnyObj), SemaType.AnyObj, act = true), path("sync.atomic.fetch_sub")),
         // lambda(f):恒等返回函数值。lambda 只允许出现在调用尾部(语法层),
         // 经此内建把 lambda 值绑定/传递到其他位置(`val f = lambda { ... }`)。
         // 类型随实参流动——特判处理器检查;AnyObj 参数是壳(Check 分派)。

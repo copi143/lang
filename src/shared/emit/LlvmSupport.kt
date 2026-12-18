@@ -231,16 +231,39 @@ class LlvmModule(
 
     /** align 非空时显式设置访问对齐（覆盖类型 ABI 对齐）——用于布局引擎给出的
      *  非 2 的幂宽度（i24/i72…）与超大宽度（>128 位）字段/元素访问。 */
-    fun load(type: Long, pointer: Long, name: String = "", align: Int? = null): Long {
+    fun load(
+        type: Long,
+        pointer: Long,
+        name: String = "",
+        align: Int? = null,
+        volatile: Boolean = false,
+        atomicOrdering: Int? = null,
+    ): Long {
         val l = LLVMCore.LLVMBuildLoad2(builder, type, pointer, name)
         if (align != null) LLVMCore.LLVMSetAlignment(l, align)
+        if (volatile) LLVMCore.LLVMSetVolatile(l, true)
+        if (atomicOrdering != null) LLVMCore.LLVMSetOrdering(l, atomicOrdering)
         return l
     }
 
-    fun store(value: Long, pointer: Long, align: Int? = null): Long {
+    fun store(
+        value: Long,
+        pointer: Long,
+        align: Int? = null,
+        volatile: Boolean = false,
+        atomicOrdering: Int? = null,
+    ): Long {
         val s = LLVMCore.LLVMBuildStore(builder, value, pointer)
         if (align != null) LLVMCore.LLVMSetAlignment(s, align)
+        if (volatile) LLVMCore.LLVMSetVolatile(s, true)
+        if (atomicOrdering != null) LLVMCore.LLVMSetOrdering(s, atomicOrdering)
         return s
+    }
+
+    fun atomicRmw(op: Int, pointer: Long, value: Long, ordering: Int, volatile: Boolean = true): Long {
+        val r = LLVMCore.LLVMBuildAtomicRMW(builder, op, pointer, value, ordering, false)
+        if (volatile) LLVMCore.LLVMSetVolatile(r, true)
+        return r
     }
 
     fun gep(type: Long, pointer: Long, indices: List<Long>, name: String = ""): Long =

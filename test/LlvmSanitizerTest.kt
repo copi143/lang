@@ -782,4 +782,22 @@ class LlvmSanitizerTest {
             "22700\n",
         )
     }
+
+    @Test
+    fun volatileWholeBlockSnapshotIsCleanUnderAsan() {
+        runs(
+            """
+            @rawmem act main -> i32 {
+                val source: [i32, 4] = i32#[0, 1, 2, 3]
+                val physical = view(source, 4)
+                val block = physical bitcast Volatile[[i32, 4]]
+                val snapshot = block[]
+                block[] = snapshot
+                print(snapshot[2])
+                return 0
+            }
+            """.trimIndent(),
+            "2\n",
+        )
+    }
 }

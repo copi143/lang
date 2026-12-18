@@ -381,14 +381,14 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
                 callRt(slot, "rt_ptr_slot", listOf(addr, idx, len, LowConstInt(bytes.toLong(), LowI32)))
                 val elemTy = ctx.lowTypeOf(arr.elem)
                 val t = builder.temp(elemTy)
-                builder.emit(LowLoad(t, slot, elemTy))
+                builder.emit(LowLoad(t, slot, elemTy, volatile = recvTy.volatile))
                 borrowReceiver(recv, recvTy)
                 return LV(t, false)
             }
-            // 单元素 &T:p[0] ≡ p[](Check 已限定常量 0)。
+            // 单元素 &T / Volatile[T]:p[0] ≡ p[](Check 已限定常量 0)。
             val elemTy = ctx.lowTypeOf(recvTy.elem)
             val t = builder.temp(elemTy)
-            builder.emit(LowLoad(t, recv.value, elemTy))
+            builder.emit(LowLoad(t, recv.value, elemTy, volatile = recvTy.volatile))
             borrowReceiver(recv, recvTy)
             return LV(t, false)
         }
@@ -533,6 +533,11 @@ internal fun CoreToLow.FunctionLowering.lowerDeref(expr: CoreDerefExpr): LV {
         val n = arr.size ?: error("CoreToLow: 数组视图必须是定长")
         val recv = lowerExpr(expr.receiver)
         val bytes = ctx.arrayElemBytes(arr.elem)
+        if (ptrTy.volatile) {
+            val result = lowerVolatileWholeRead(recv.value, arr, n, bytes)
+            borrowReceiver(recv, ptrTy)
+            return result
+        }
         val t = builder.temp(objPtr)
         callRt(t, "rt_arr_from_mem", listOf(recv.value, LowConstInt(n.toLong(), LowI32), LowConstInt(bytes.toLong(), LowI32)))
         borrowReceiver(recv, recvTy)
@@ -543,8 +548,37 @@ internal fun CoreToLow.FunctionLowering.lowerDeref(expr: CoreDerefExpr): LV {
     val recv = lowerExpr(expr.receiver)
     val ptr = recv.value
     val t = builder.temp(elemTy)
-    builder.emit(LowLoad(t, ptr, elemTy))
+    builder.emit(LowLoad(t, ptr, elemTy, volatile = ptrTy.volatile))
     return LV(t, false)
+}
+
+/**
+ * Volatile 整块读取：所有源访问按分块计划完成后，托管数组才作为值返回。
+ * 分块先写普通托管快照，后续赋值/传参只接触该快照。
+ */
+private fun CoreToLow.FunctionLowering.lowerVolatileWholeRead(
+    source: LowValue,
+    array: SemaType.Array,
+    size: Int,
+    elemBytes: Int,
+): LV {
+    val arrayTy = ctx.lowTypeOf(array)
+    val snapshot = builder.temp(arrayTy)
+    callRt(
+        snapshot, "rt_new_array",
+        listOf(LowConstInt(size.toLong(), LowI32), LowConstInt(elemBytes.toLong(), LowI32)),
+    )
+    var offset = 0
+    for (chunkBytes in ctx.volatileChunkPlan(size * elemBytes)) {
+        val chunkTy = LowType.Int(chunkBytes * 8)
+        val sourceAddr = rawByteOffset(source, offset)
+        val chunk = builder.temp(chunkTy)
+        builder.emit(LowLoad(chunk, sourceAddr, chunkTy, align = 1, volatile = true))
+        // 普通写入只作用于新分配的托管快照，不与源端 volatile 内存混用。
+        builder.emit(LowStore(objFieldSlot(snapshot, offset), chunk, align = 1))
+        offset += chunkBytes
+    }
+    return LV(snapshot, true)
 }
 
 /** mut(v):新分配单槽身份盒并装值。obj 元素走 MIXED(释放/共享随头部掩码),

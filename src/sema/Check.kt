@@ -35,6 +35,9 @@ class Check(
 
     internal val structs = mutableMapOf<String, StructSymbol>()
 
+    /** 深层身份分析的顶层确定结果；递归中间结果不入缓存，见 IdentityAnalysis.kt。 */
+    internal val identityAnalysisCache = mutableMapOf<SemaType, IdentityAnalysis>()
+
     companion object {
         /**
          * prelude 直连内建的惰性装载(幂等):parse + Check 一次,
@@ -760,6 +763,11 @@ class Check(
                 "fun 不能写指针目标(p[]/q[y] 原位写):写入是外部可见的副作用",
             )
         }
+    }
+
+    /** Volatile 读写都是外部可观察的内存效果；noteActEffect 同时负责 lambda 颜色推断。 */
+    internal fun requireActForVolatileAccess(span: lumos.shared.diag.Span, what: String) {
+        noteActEffect(span, "fun 不能执行 volatile $what（每次访问都是外部可观察的内存效果）")
     }
 
     internal fun requireActForIdentityWrite(

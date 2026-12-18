@@ -55,6 +55,20 @@ internal fun isMapValueSema(t: SemaType): Boolean = when (t) {
     else -> t.isObjType
 }
 
+/** Volatile[T] 第一版的物理内存域：标量或定长标量数组。 */
+private fun volatileMemoryOk(t: SemaType): Boolean = when (t) {
+    is SemaType.Bits, SemaType.Bool, SemaType.Char -> true
+    is SemaType.Array -> t.size != null && t.dynBound == null &&
+        (t.elem is SemaType.Bits || t.elem == SemaType.Bool || t.elem == SemaType.Char)
+    else -> false
+}
+
+/** Atomic[T] 第一版：目标可兑现的 8/16/32/64 位整数标量。 */
+private fun Check.atomicMemoryOk(t: SemaType): Boolean =
+    t is SemaType.Bits &&
+        (t.arith == NumArith.Signed || t.arith == NumArith.Unsigned) &&
+        t.width in setOf(8, 16, 32, 64) && t.width <= target.arch.pointerBytes * 8
+
 internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): SemaType = when (ast) {
     is TupleType -> {
         val fields = ast.fields.map { f ->
@@ -160,6 +174,43 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
             resolvedName in marks -> SemaType.Mark(resolvedName)
 
             // 预导入别名兜底。
+            effectiveName == "Atomic" -> {
+                if (ast.args.size != 1) {
+                    diagnostics.error(Category.Type, ast.span, "Atomic 必须有一个类型参数 Atomic[T]")
+                    SemaType.Error
+                } else when (val memory = resolveType(ast.args[0])) {
+                    is SemaType.Error -> SemaType.Error
+                    else -> if (atomicMemoryOk(memory)) {
+                        SemaType.Ptr(memory, volatile = true, atomic = true)
+                    } else {
+                        diagnostics.error(
+                            Category.Type, ast.span,
+                            "Atomic[T] 第一版只支持目标原子宽度内的 8/16/32/64 位整数" +
+                                "（当前目标最多 ${target.arch.pointerBytes * 8} 位），实际为 ${TypeDisplay.type(memory)}",
+                        )
+                        SemaType.Error
+                    }
+                }
+            }
+
+            effectiveName == "Volatile" -> {
+                if (ast.args.size != 1) {
+                    diagnostics.error(Category.Type, ast.span, "Volatile 必须有一个类型参数 Volatile[T]")
+                    SemaType.Error
+                } else when (val memory = resolveType(ast.args[0])) {
+                    is SemaType.Error -> SemaType.Error
+                    else -> if (volatileMemoryOk(memory)) {
+                        SemaType.Ptr(memory, volatile = true)
+                    } else {
+                        diagnostics.error(
+                            Category.Type, ast.span,
+                            "Volatile[T] 第一版只支持标量或定长标量数组，实际为 ${TypeDisplay.type(memory)}",
+                        )
+                        SemaType.Error
+                    }
+                }
+            }
+
             effectiveName == "Map" -> {
                 if (ast.args.size != 2) {
                     diagnostics.error(Category.Type, ast.span, "Map 必须有两个类型参数 Map[K, V]")

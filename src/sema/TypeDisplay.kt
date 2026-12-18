@@ -27,7 +27,11 @@ object TypeDisplay {
         SemaType.Error -> "<error>"
         SemaType.VoidUnit -> "<void:unit>"
         SemaType.VoidNever -> "<void:never>"
-        is SemaType.Ptr -> "ptr[${type(t.elem)}]"
+        is SemaType.Ptr -> when {
+            t.atomic -> "Atomic[${type(t.elem)}]"
+            t.volatile -> "Volatile[${type(t.elem)}]"
+            else -> "ptr[${type(t.elem)}]"
+        }
         is SemaType.Addr -> "*${if (t.elem is SemaType.Or) "(${type(t.elem)})" else type(t.elem)}"
         is SemaType.Array -> when {
             t.dynBound != null -> {

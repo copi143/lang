@@ -168,10 +168,10 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
     val recvTy = lvalueSemaType(t.receiver)
     // 括号律选一写位:FFI 数组视图与身份盒内数组。
     if (recvTy is SemaType.Ptr && recvTy.elem !is SemaType.Array) {
-        // 单元素 &T 的 p[0] ≡ p[](Check 已限定常量 0)。
+        // 单元素 &T / Volatile[T] 的 p[0] ≡ p[](Check 已限定常量 0)。
         val addr = lvaluePointerAddr(t.receiver)
         val v = lowerExpr(stmt.value)
-        builder.emit(LowStore(addr, v.value))
+        builder.emit(LowStore(addr, v.value, volatile = recvTy.volatile))
         return
     }
     // pin 改写的单元素写:x[0] = v(x 声明是值类型,Check 层引用已改写为 [T])。
@@ -206,7 +206,7 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
         }
         val slot = builder.temp(LowType.Ptr(null))
         callRt(slot, "rt_ptr_slot", listOf(addr, idx, len, LowConstInt(bytes.toLong(), LowI32)))
-        builder.emit(LowStore(slot, v.value))
+        builder.emit(LowStore(slot, v.value, volatile = recvTy.volatile))
         return
     }
     if (recvTy is SemaType.Mut && recvTy.elem is SemaType.Array) {
@@ -361,12 +361,42 @@ private fun CoreToLow.FunctionLowering.assignDeref(t: CoreDerefLValue, stmt: Cor
     val address = lowerExpr(t.expr).value
     val v = lowerExpr(stmt.value)
     if (recvTy is SemaType.Ptr && recvTy.elem is SemaType.Array) {
+        val array = recvTy.elem as SemaType.Array
+        if (recvTy.volatile) {
+            lowerVolatileWholeWrite(address, v, array)
+            return
+        }
         // 括号律取全体写位:&[T, N] 整数组写 = 数组 payload 边界拷贝进 FFI 内存。
         callRt(null, "rt_mem_from_arr", listOf(address, v.value))
         if (v.owned) release(v.value, objPtr)
         return
     }
-    builder.emit(LowStore(address, v.value))
+    builder.emit(LowStore(address, v.value, volatile = (recvTy as? SemaType.Ptr)?.volatile == true))
+}
+
+/** Volatile 整块写入：先克隆独立源快照，再按低地址到高地址写出。 */
+private fun CoreToLow.FunctionLowering.lowerVolatileWholeWrite(
+    address: LowValue,
+    source: LV,
+    array: SemaType.Array,
+) {
+    val arrayTy = ctx.lowTypeOf(array)
+    val snapshot = builder.temp(arrayTy)
+    builder.emit(LowClone(snapshot, source.value, arrayTy))
+    // 克隆完成后源值与快照的所有权独立；目标写入不会改变后续读取内容。
+    if (source.owned) release(source.value, arrayTy)
+
+    val size = array.size ?: error("CoreToLow: Volatile 数组视图必须是定长")
+    val elemBytes = ctx.arrayElemBytes(array.elem)
+    var offset = 0
+    for (chunkBytes in ctx.volatileChunkPlan(size * elemBytes)) {
+        val chunkTy = LowType.Int(chunkBytes * 8)
+        val chunk = builder.temp(chunkTy)
+        builder.emit(LowLoad(chunk, objFieldSlot(snapshot, offset), chunkTy, align = 1))
+        builder.emit(LowStore(rawByteOffset(address, offset), chunk, align = 1, volatile = true))
+        offset += chunkBytes
+    }
+    release(snapshot, arrayTy)
 }
 
 /** 单元素指针写的目标地址:声明即指针 → load 槽;pin 改写的值绑定 → 槽地址即指针。 */

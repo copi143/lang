@@ -53,6 +53,9 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
             if (elem is SemaType.Or) {
                 diagnostics.error(Category.Type, expr.span, "mut[T] 的元素暂不支持 T or E")
                 SemaType.Error
+            } else if (elem is SemaType.Ptr) {
+                diagnostics.error(Category.Type, expr.span, "mut[T] 暂不支持指针视图元素（包括 &T 与 Volatile[T]）")
+                SemaType.Error
             } else {
                 // fun/def 创建的盒是局部盒(不逃逸,函数内可写);act 的盒共享语义。
                 SemaType.Mut(elem, local = currentColor != Color.Act)
@@ -825,6 +828,39 @@ internal fun Check.checkDynViewIndex(arr: SemaType.Array, index: StandardExpr, s
     }
 }
 
+/** Volatile 下标读写共用的类型、效果与边界检查。 */
+internal fun Check.volatileIndexType(recv: SemaType.Ptr, index: StandardExpr, span: Span): SemaType {
+    if (recv.atomic) {
+        diagnostics.error(Category.Type, span, "Atomic[T] 不使用下标或 a[]；请改用 load/store/fetch_add")
+        expr(index)
+        return SemaType.Error
+    }
+    requireActForVolatileAccess(span, "下标访问")
+    val memory = recv.elem
+    if (memory !is SemaType.Array) {
+        val lit = (index as? IntLit)?.value?.toInt()
+        if (lit != 0) {
+            diagnostics.error(
+                Category.Type, span,
+                "Volatile 标量视图只接受 [0](≡ v[])；按位访问请使用 Volatile[[T, N]]",
+            )
+            return SemaType.Error
+        }
+        expect(index.span, SemaType.I32, expr(index, expected = SemaType.I32))
+        return memory
+    }
+
+    requireRawmem(span, "Volatile 定长内存下标（物理连续内存的指针算术）")
+    val n = memory.size ?: error("Volatile 的数组内存已由类型解析限定为定长")
+    val lit = (index as? IntLit)?.value?.toInt()
+    if (lit != null && lit !in 0..<n) {
+        diagnostics.error(Category.Type, span, "下标 $lit 越界：Volatile 定长内存共有 $n 个元素")
+        return SemaType.Error
+    }
+    expect(index.span, SemaType.I32, expr(index, expected = SemaType.I32))
+    return memory.elem
+}
+
 internal fun Check.indexExpr(expr: IndexExpr): SemaType {
     // 链接期数组常量的唯二合法引用位就是下标接收位(整体引用未实施)。
     val saved = saveCtx()
@@ -836,6 +872,8 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
     }
     // 括号律的 x[y]:指针域/身份域句柄上的选一。
     when (recv) {
+        is SemaType.Ptr if recv.volatile -> return volatileIndexType(recv, expr.index, expr.span)
+
         is SemaType.Ptr -> {
             val lit = (expr.index as? IntLit)?.value?.toInt()
             return when {
@@ -927,8 +965,18 @@ internal fun Check.derefExpr(expr: DerefExpr): SemaType {
     val recv = expr(expr.receiver)
     return when (recv) {
         is SemaType.Ptr -> {
-            // 动态界视图不能取全体:Array(界冻结于运行期)不是合法的托管值。
-            if (recv.elem is SemaType.Array && (recv.elem as SemaType.Array).dynBound != null) {
+            if (recv.atomic) {
+                diagnostics.error(Category.Type, expr.span, "Atomic[T] 不使用 a[]；请改用 load/store/fetch_add")
+                SemaType.Error
+            } else if (recv.volatile) {
+                requireActForVolatileAccess(expr.span, "读取")
+                // 整块数组访问采用显式物理分块，仍属 rawmem 通道。
+                if (recv.elem is SemaType.Array) {
+                    requireRawmem(expr.span, "Volatile 整块定长内存读取")
+                }
+                recv.elem
+            } else if (recv.elem is SemaType.Array && (recv.elem as SemaType.Array).dynBound != null) {
+                // 动态界视图不能取全体:Array(界冻结于运行期)不是合法的托管值。
                 diagnostics.error(
                     Category.Unimplemented, expr.span,
                     "动态界视图暂不支持取全体 x[];请按下标访问,或 bitcast 定长视图",
@@ -2332,6 +2380,7 @@ internal fun Check.castFallible(expr: CastExpr, from: SemaType, to: SemaType): S
 internal fun Check.castOpMatches(expr: CastExpr, from: SemaType, to: SemaType) {
     // 指针转换严格规则：
     // - &T <-> *U：允许，必须用 bitcast
+    // - &T <-> Volatile[T]：同目标内存的访问属性转换，允许，必须用 bitcast
     // - *T <-> *U：允许，必须用 bitcast（同通道元素形状标注，
     //   如 *u8 → *[u8, 4]，承诺光谱内不重担保）
     // - *T <-> i64/u64：允许，必须用 bitcast
@@ -2357,6 +2406,9 @@ internal fun Check.castOpMatches(expr: CastExpr, from: SemaType, to: SemaType) {
         }
         val is64Bits = { t: SemaType -> t is SemaType.Bits && t.width == 64 }
         val allowed = when {
+            // 同一目标的 &T / Volatile[T] / Atomic[T] 访问属性转换。
+            from is SemaType.Ptr && to is SemaType.Ptr && from.elem == to.elem &&
+                (from.volatile != to.volatile || from.atomic != to.atomic) -> true
             // Ptr <-> Addr
             (from is SemaType.Ptr && to is SemaType.Addr) ||
             (from is SemaType.Addr && to is SemaType.Ptr) -> true

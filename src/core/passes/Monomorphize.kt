@@ -208,16 +208,16 @@ class Monomorphize(
     }
 
     /** 实例化模板:typeMap = 参数名 → 域归约类型。 */
-    private fun instantiate(template: CoreFunction, domains: List<SemaType>): CoreFunction {
+    private fun instantiate(template: CoreFunction, domains: List<SemaType>, span: Span): CoreFunction {
         val mangled = mangleGeneric(template.name, domains)
         generated[mangled]?.let { return it }
         val typeMap = template.genericParams.zip(domains).toMap()
         val frame = CoreFrame.Function(nextFrameId++)
-        val ctx = Inst(typeMap, mangled)
+        val ctx = Inst(typeMap, mangled, instantiationSpan = span)
         // 模板自身的函数帧 → 实例的新帧(return/fail 的目标在体内以 frameId 引用)。
         ctx.seedFrame(template.frameId, frame.frameId)
         val sourceParams = template.sourceParams.map { p ->
-            CoreParam(p.name, substituteVars(p.type, typeMap), p.kind)
+            CoreParam(p.name, ctx.subst(p.type) ?: p.type, p.kind)
         }
         val params = sourceParams.filterNot { it.type is SemaType.Mark }
         // 先登记签名占位，再复制函数体：同键递归调用会命中占位而不是再次实例化。
@@ -225,7 +225,7 @@ class Monomorphize(
             name = mangled,
             params = params,
             sourceParams = sourceParams,
-            retType = template.retType?.let { substituteVars(it, typeMap) },
+            retType = template.retType?.let { ctx.subst(it) },
             body = CoreBlock(emptyList(), template.body.span),
             frameId = frame.frameId,
             genericParams = emptyList(),
@@ -301,6 +301,36 @@ class Monomorphize(
         )
     }
 
+    /**
+     * 符号化检查允许 [T]，但具体替换可能产生普通类型位本就禁止的数组元素。
+     * 在实例化边界重新应用同一元素域，避免非法类型流入后端变成内部错误。
+     */
+    private fun validateInstantiatedArrays(type: SemaType, instanceName: String, span: Span) {
+        val invalid = firstInvalidArray(type) ?: return
+        throw CompileError(
+            listOf(
+                Diagnostic(
+                    span,
+                    "实例化 $instanceName 后得到 ${TypeDisplay.type(invalid)}：数组元素 ${TypeDisplay.type(invalid.elem)} 不受支持；" +
+                        "数组元素只支持数值标量/bool/char 或对象(string/数组/struct/variant)",
+                    Severity.Error,
+                    Category.Unimplemented,
+                ),
+            ),
+        )
+    }
+
+    private fun firstInvalidArray(type: SemaType): SemaType.Array? = when (type) {
+        is SemaType.Array -> if (!type.elem.isArrayElemAllowed) type else firstInvalidArray(type.elem)
+        is SemaType.Or -> firstInvalidArray(type.ok) ?: firstInvalidArray(type.err)
+        is SemaType.Fun -> type.params.firstNotNullOfOrNull(::firstInvalidArray) ?: firstInvalidArray(type.ret)
+        is SemaType.Ptr -> firstInvalidArray(type.elem)
+        is SemaType.Addr -> firstInvalidArray(type.elem)
+        is SemaType.Map -> firstInvalidArray(type.key) ?: firstInvalidArray(type.value)
+        is SemaType.Mut -> firstInvalidArray(type.elem)
+        else -> null
+    }
+
     /** 函数帧与 lambda 帧都来自同一编号空间；实例化必须从所有现有帧之后取号。 */
     private fun firstAvailableFrameId(): Int {
         var max = -1
@@ -322,6 +352,7 @@ class Monomorphize(
         private val typeMap: Map<String, SemaType>,
         private val selfName: String,
         private val remapFrames: Boolean = true,
+        private val instantiationSpan: Span? = null,
     ) {
         /** 函数帧与 lambda 帧是两个校验域，实例化时分别维护映射。 */
         private val functionFrameMap = HashMap<Int, Int>()
@@ -344,7 +375,11 @@ class Monomorphize(
             is CoreFrame.Loop -> frame
         }
 
-        fun subst(t: SemaType?): SemaType? = t?.let { substituteVars(it, typeMap) }
+        fun subst(t: SemaType?): SemaType? = t?.let {
+            substituteVars(it, typeMap).also { concrete ->
+                instantiationSpan?.let { span -> validateInstantiatedArrays(concrete, selfName, span) }
+            }
+        }
 
         fun block(b: CoreBlock): CoreBlock = CoreBlock(b.stmts.map(::stmt), b.span)
 
@@ -486,7 +521,7 @@ class Monomorphize(
                 }
                 if (template != null && domains != null) {
                     validateTemplateConstraints(template, domains, e.span)
-                    val instance = instantiate(template, domains)
+                    val instance = instantiate(template, domains, e.span)
                     val signature = concreteCallSignature(template, instance, domains, orig?.symbol)
                     val sym = orig?.symbol
                     val callSym = if (sym is FunSymbol) {

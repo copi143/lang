@@ -3,7 +3,7 @@
 **当前状态：开发阶段。** `arch` 目标声明（§2，amd64/arm64/ia32/thumbv7m 子集）、
 `ffi val` 导出常量与 `@section` 段放置（§7.1）、
 `@symbol`/带体 ffi 保留（§7.2）、`syscall` 裸系统调用（§7.3，x86_64）、
-`&f` 函数地址与链接期常量（§7.4）已实现；其余为设计定稿，未实施。
+`&f` 函数地址与链接期常量（§7.4）、`Volatile[T]` 标量与定长标量内存访问（§7.5）、`Atomic[T]` 默认 SeqCst 操作（§7.6）已实现；其余为设计定稿，未实施。
 本文定义 lumos 支持固件、内核、驱动等系统级编程的目标声明（`arch`/`env`）、
 编译结果断言（`[assert]`）、环境原语契约、分配器推导与内建/标准库边界。
 清单文件的总体规范见 [项目清单规范](manifest.md)；`@mem` 分级与 NoHeap 验证
@@ -366,7 +366,7 @@ std/
 |---|---|---|---|
 | `@repr(C)` / `@repr(packed)` / `@align` | 确定的字段布局 | 全 env | 未实施 |
 | `@addr` 全局映射 | 编译期固定地址的 MMIO 视图 | kernel·none | 未实施 |
-| volatile 读写 | Low→LLVM 翻译生成 `load/store volatile` | 全 env | 未实施 |
+| volatile 读写 | `Volatile[T]` 非拥有视图；Low→LLVM 生成 `load/store volatile` | 全 env | 已实现（标量与定长标量内存，§7.5） |
 | 内联 asm | LLVM inline asm 透传 | 全 env | 未实施 |
 | `@naked` | 无 prologue/epilogue 的函数体 | kernel·none | 未实施 |
 | `@interrupt` | interrupt 调用约定 | kernel·none | 未实施 |
@@ -375,7 +375,8 @@ std/
 | `@symbol` | ffi 外部符号名覆盖；带体 ffi 保留 | 全 env | 已实现（§7.2） |
 | `syscall` | 裸系统调用（`@syscall` 能力授予） | 全 env，arch 门另计 | 已实现，x86_64（§7.3） |
 | `&f` | 函数地址、链接期常量（中断表） | 全 env | 已实现（§7.4） |
-| 原子操作与 fence | LLVM atomic 指令与 ordering 参数 | 全 env | 未实施 |
+| 原子操作 | `Atomic[T]` 默认 SeqCst 的 load/store/fetch_add | 全 env，按目标原子宽度 | 部分实现（§7.6） |
+| 显式 ordering 与 fence | LLVM atomic ordering 参数和 fence 指令 | 全 env | 未实施 |
 
 ### 7.1 `ffi val` 导出常量与 `@section` 段放置
 
@@ -547,6 +548,86 @@ LowToLlvm `emitSyscall` 经 `LlvmModule.inlineAsm` 发 `LLVMGetInlineAsm`
 符号引用与别名展开（CoreToLow）→ 全局 init 的函数符号常量与
 下标直达 GEP（LowToLlvm）。
 覆盖测试：`test/FnAddrTest.kt`、`examples/vectors.lm`。
+
+## 7.5 `Volatile[T]`：volatile 内存视图
+
+**当前状态：已实现。** `Volatile[T]` 是非拥有、有担保的内存视图；它复用 `&T` 的寿命规则，目标内存的分配与所有权由提供方承担。
+
+第一版的内存域：
+
+- `Volatile[T]` 的 `T` 为数值标量、`bool` 或 `char` 时，`v[]` 读取目标，`v[] = value` 写入目标，`v[0]` 与 `v[]` 同义。
+- `T` 为定长标量数组 `[E, N]` 时，`v[i]` 读写元素，`v[]` 读写整个数组值。
+- 元素访问保持各自粒度；整体 `v[]` 是一个显式块操作，编译器只在该操作内部选择物理访问宽度。
+- 动态数组、托管对象、闭包和非定长内存属于第一版的范围之外。
+- `Volatile[T]` 暂不作为 FFI 签名类型；外部代码的访问是否 volatile 由外部实现自行保证。
+
+视图经既有指针通道构造，转换使用 `bitcast` 并遵守 `@rawmem` 门禁：
+
+```lumos
+@rawmem act write_status(addr: *u32, value: u32) {
+    val status = addr bitcast Volatile[u32]
+    val before = status[]       // load volatile i32
+    status[] = value            // store volatile i32
+}
+```
+
+`&T` 与 `Volatile[T]` 在目标类型相同且访问属性不同时可以经 `bitcast` 互转；`*T` 与 `Volatile[T]` 复用现有地址/视图转换通道。
+
+效果与边界规则：
+
+- volatile 读取与写入都是外部可观察效果，只在 `act` 语境执行；lambda 中的访问参与 `act` 颜色推断。
+- 定长内存的常量越界下标由 Check 拒绝；其他下标经 `rt_ptr_slot` 在运行期检查。
+- 复合赋值包含一次读取和一次写入，分别生成 volatile 访问。
+- 每个标量或元素读写在 Low 中携带 `volatile = true`；整体块操作按确定的访问计划生成一条或多条 volatile 指令。
+- 64 位目标的块访问计划允许最多 16 字节的 IR 访问，32 位目标允许最多 4 字节；无法一次完成时，访问按 2 的幂分块并从低地址向高地址执行。
+- 同一目标、类型和对齐条件下，优化级别不改变访问计划；多个相邻源码操作也保持各自边界。
+- 整块读取先完成全部源端 volatile 访问并生成普通托管值；整块写入先克隆独立的源值快照，再开始目标端写入。
+- `v1[] = v2[]` 在任意源/目标重叠下都等价于「先完整读取 v2，再写入 v1」；写入中途失败时，已经完成的目标端 volatile 写入保留。
+
+- volatile 的原子性、互斥、happens-before 与线程同步语义由原子操作、锁和内存序设施分别承担。
+
+LLVM 负责保证 volatile 访问不被删除、合并或改写成普通访问；目标机器指令的数量与宽度仍由目标和 LLVM 合法化决定。
+
+实现通路：`NamedType("Volatile")` → `SemaType.Ptr(elem, volatile = true)` → Check 的读写/效果/边界检查 → `LowLoad`/`LowStore` 的 volatile 标记 → `LLVMSetVolatile`。普通指针访问使用默认的 `volatile = false`。
+
+覆盖测试：`test/VolatileTest.kt`（IR 指令计数、C 侧真实内存读写、`-O2` 优化后运行、lambda、并行赋值、分块顺序与重叠复制）；`test/VolatileFfiBoundaryTest.kt` 覆盖签名树与 FFI 适配；`test/VolatileGenericBoundaryTest.kt` 覆盖实例化后的类型域复查；`test/LlvmSanitizerTest.kt` 的 `volatileWholeBlockSnapshotIsCleanUnderAsan` 覆盖快照所有权；`test/IdentityAnalysisTest.kt` 将 volatile 视图保守归为 `Unknown`。
+
+## 7.6 `Atomic[T]`：默认 SeqCst 的原子内存视图
+
+**当前状态：部分实现。** `Atomic[T]` 是非拥有的原子标量视图，也是 `Volatile[T]` 的强化约束：每次操作保留实际访问语义，并增加原子性与内存序保证。
+
+第一版支持：
+
+- `T` 为 8、16、32 位有符号或无符号整数；64 位目标另支持 64 位整数。
+- `load(a) -> T`：SeqCst volatile 原子读取。
+- `store(a, value)`：SeqCst volatile 原子写入。
+- `exchange(a, value) -> T`：SeqCst volatile 原子交换，返回旧值。
+- `fetch_add(a, delta) -> T`：SeqCst volatile 原子加法，返回修改前的旧值。
+- `fetch_sub(a, delta) -> T`：SeqCst volatile 原子减法，返回修改前的旧值。
+- 这些操作都属于 `act`；lambda 中的操作参与 `act` 颜色推断。
+
+```lumos
+@rawmem act bump(addr: *i32) -> i32 {
+    val counter = addr bitcast Atomic[i32]
+    store(counter, 1)
+    return fetch_add(counter, 2) // 返回旧值 1
+}
+```
+
+视图经既有指针通道构造，转换使用 `bitcast` 并遵守 `@rawmem` 门禁。`Atomic[T]`、`Volatile[T]` 与普通 `&T` 之间的转换保持显式，泛型统一、实例化和 Core 验证同时比较 atomic/volatile 标志。
+
+边界规则：
+
+- `Atomic[T]` 使用 `load`/`store`/`exchange`/`fetch_add`/`fetch_sub`，不提供 `a[]`、下标或普通复合赋值通道，避免把 RMW 展开成非原子的读写对。
+- 浮点、`bool`、数组、托管对象和超出目标宽度的整数属于第一版范围之外。
+- Atomic 不采用 Volatile 的块拆分策略；`exchange` 与 `fetch_*` 始终是一条原子 RMW。
+- `Atomic[T]` 暂不作为 FFI 签名类型，嵌套在签名类型树或裸 vararg 中同样被拒绝。
+- `Relaxed`、Acquire、Release、AcqRel、显式 ordering、compare-exchange 和 fence 属于后续扩展条目。
+- 原子操作不使多字段事务原子化；多字段不变量由互斥锁等事务边界承担。
+
+实现通路：`NamedType("Atomic")` → `SemaType.Ptr(elem, volatile = true, atomic = true)` → `CheckAtomic` → `LowerBuiltin` → `LowLoad`/`LowStore` 的 SeqCst 原子标记或 `LowAtomicRmw` → LLVM `seq_cst` + `volatile`。LowCheck 验证原子访问同时保留 volatile，并检查 RMW 的整数类型与指针目标。
+
+覆盖测试：`test/AtomicTest.kt` 覆盖 IR、运行行为、旧值语义、lambda、操作域、目标宽度、泛型标志和 FFI 边界；`test/IdentityAnalysisTest.kt` 将 Atomic 视图保守归为 `Unknown`。
 
 ## 8. 未选择方案
 

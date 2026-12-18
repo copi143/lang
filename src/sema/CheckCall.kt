@@ -398,6 +398,11 @@ private val builtinCheckHandlers: Map<String, (Check, CallExpr, List<StandardExp
     "has" to { checker, expr, args, _ -> checker.hasCall(expr, args) },
     "same" to { checker, expr, args, _ -> checker.sameCall(expr, args) },
     "view" to { checker, expr, args, _ -> checker.viewCall(expr, args) },
+    "load" to { checker, expr, args, _ -> checker.atomicCall("load", expr, args) },
+    "store" to { checker, expr, args, _ -> checker.atomicCall("store", expr, args) },
+    "exchange" to { checker, expr, args, _ -> checker.atomicCall("exchange", expr, args) },
+    "fetch_add" to { checker, expr, args, _ -> checker.atomicCall("fetch_add", expr, args) },
+    "fetch_sub" to { checker, expr, args, _ -> checker.atomicCall("fetch_sub", expr, args) },
     "lambda" to { checker, expr, args, expected -> checker.lambdaValueCall(expr, args, expected) },
     "run" to { checker, expr, args, expected -> checker.runCall(expr, args, expected) },
     "syscall" to { checker, expr, args, _ -> checker.syscallCall(expr, args) },
@@ -458,6 +463,13 @@ internal fun Check.checkBareVarargArg(arg: StandardExpr) {
     val t = expr(arg, expected = SemaType.I32)
     if (t is SemaType.PseudoInt) {
         arg.type = settlePseudo(t) { ty -> materializeExpr(arg, ty) }
+        return
+    }
+    if (containsVolatileType(t)) {
+        diagnostics.error(
+            Category.Type, arg.span,
+            "裸 vararg 尾实参的类型树不得包含 Volatile(实际 ${TypeDisplay.type(t)})",
+        )
         return
     }
     val ok = when (t) {
@@ -866,7 +878,8 @@ internal fun Check.directCall(
                 )
             } else {
                 val argArr = argTy.viewArray
-                val sameLane = (paramTy is SemaType.Ptr && argTy is SemaType.Ptr) ||
+                val sameLane = (paramTy is SemaType.Ptr && argTy is SemaType.Ptr &&
+                    paramTy.volatile == argTy.volatile && paramTy.atomic == argTy.atomic) ||
                     (paramTy is SemaType.Addr && argTy is SemaType.Addr)
                 if (argArr == null || argArr.elem != dynViewArr!!.elem || !sameLane) {
                     expect(arg.span, paramTy, argTy)

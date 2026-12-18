@@ -7,6 +7,20 @@ import lumos.shared.target.Arch
 import org.lwjgl.llvm.LLVMCore
 import java.nio.file.Path
 
+private fun llvmOrdering(ordering: LowAtomicOrdering): Int = when (ordering) {
+    LowAtomicOrdering.Relaxed -> LLVMCore.LLVMAtomicOrderingMonotonic
+    LowAtomicOrdering.Acquire -> LLVMCore.LLVMAtomicOrderingAcquire
+    LowAtomicOrdering.Release -> LLVMCore.LLVMAtomicOrderingRelease
+    LowAtomicOrdering.AcqRel -> LLVMCore.LLVMAtomicOrderingAcquireRelease
+    LowAtomicOrdering.SeqCst -> LLVMCore.LLVMAtomicOrderingSequentiallyConsistent
+}
+
+private fun llvmRmwOp(op: LowAtomicRmwOp): Int = when (op) {
+    LowAtomicRmwOp.Xchg -> LLVMCore.LLVMAtomicRMWBinOpXchg
+    LowAtomicRmwOp.Add -> LLVMCore.LLVMAtomicRMWBinOpAdd
+    LowAtomicRmwOp.Sub -> LLVMCore.LLVMAtomicRMWBinOpSub
+}
+
 /**
  * Low-level AST -> LLVM IR 的机械翻译。
  *
@@ -559,9 +573,20 @@ class LowToLlvm(
             when (inst) {
                 is LowAlloca -> temps[inst.result.id] = m.alloca(lowType(inst.type), inst.name ?: "")
 
-                is LowLoad -> temps[inst.result.id] = m.load(lowType(inst.type), value(inst.ptr), align = inst.align)
+                is LowLoad -> temps[inst.result.id] = m.load(
+                    lowType(inst.type), value(inst.ptr), align = inst.align, volatile = inst.volatile,
+                    atomicOrdering = inst.atomic?.let(::llvmOrdering),
+                )
 
-                is LowStore -> m.store(value(inst.value), value(inst.ptr), align = inst.align)
+                is LowStore -> m.store(
+                    value(inst.value), value(inst.ptr), align = inst.align, volatile = inst.volatile,
+                    atomicOrdering = inst.atomic?.let(::llvmOrdering),
+                )
+
+                is LowAtomicRmw -> temps[inst.result.id] = m.atomicRmw(
+                    llvmRmwOp(inst.op), value(inst.ptr), value(inst.value),
+                    llvmOrdering(inst.ordering), inst.volatile,
+                )
 
                 is LowGep -> emitGep(inst)
 

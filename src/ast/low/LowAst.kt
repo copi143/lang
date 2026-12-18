@@ -69,14 +69,38 @@ sealed interface LowInst
 
 /** 只在需要取地址、可变参数（var）或环境字段时使用。 */
 data class LowAlloca(val result: LowTemp, val type: LowType, val name: String?) : LowInst
+enum class LowAtomicOrdering { Relaxed, Acquire, Release, AcqRel, SeqCst }
+enum class LowAtomicRmwOp { Xchg, Add, Sub }
+
 data class LowLoad(
     val result: LowTemp,
     val ptr: LowValue,
     val type: LowType,
     val align: Int? = null,
+    /** volatile 访问：禁止 LLVM 消除、合并或把该访问改成普通 load。 */
+    val volatile: Boolean = false,
+    /** 非空时为原子 load；Atomic 继承 Volatile，故调用方同时设置 volatile。 */
+    val atomic: LowAtomicOrdering? = null,
 ) : LowInst
 
-data class LowStore(val ptr: LowValue, val value: LowValue, val align: Int? = null) : LowInst
+data class LowStore(
+    val ptr: LowValue,
+    val value: LowValue,
+    val align: Int? = null,
+    /** volatile 访问：禁止 LLVM 消除、合并或把该访问改成普通 store。 */
+    val volatile: Boolean = false,
+    /** 非空时为原子 store；Atomic 继承 Volatile，故调用方同时设置 volatile。 */
+    val atomic: LowAtomicOrdering? = null,
+) : LowInst
+
+data class LowAtomicRmw(
+    val result: LowTemp,
+    val op: LowAtomicRmwOp,
+    val ptr: LowValue,
+    val value: LowValue,
+    val ordering: LowAtomicOrdering = LowAtomicOrdering.SeqCst,
+    val volatile: Boolean = true,
+) : LowInst
 /** 聚合寻址:byteIndexed=false 字段索引(structGep);true 按元素字节寻址(通用 GEP)。 */
 data class LowGep(
     val result: LowTemp,

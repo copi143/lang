@@ -22,6 +22,11 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
         "print" -> lowerPrint(args.single())
         "same" -> lowerSame(args)
         "view" -> lowerView(args)
+        "load" -> lowerAtomicLoad(args.single())
+        "store" -> lowerAtomicStore(args)
+        "exchange" -> lowerAtomicRmw(args, LowAtomicRmwOp.Xchg)
+        "fetch_add" -> lowerAtomicRmw(args, LowAtomicRmwOp.Add)
+        "fetch_sub" -> lowerAtomicRmw(args, LowAtomicRmwOp.Sub)
         "len" -> lowerLen(args.single())
         "keys" -> lowerKeys(args.single())
         "has" -> lowerHas(args)
@@ -45,6 +50,51 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
         "syscall" -> lowerSyscall(args)
         else -> error("CoreToLow: 内建 $name 下降未实现")
     }
+
+private fun CoreToLow.FunctionLowering.atomicTarget(arg: CoreExpr): Pair<LV, LowType.Int> {
+    val atomic = arg.type as? SemaType.Ptr ?: error("CoreToLow: Atomic 接收者不是指针视图")
+    check(atomic.atomic && atomic.volatile) { "CoreToLow: Atomic 必须同时携带 atomic/volatile" }
+    val elemTy = ctx.lowTypeOf(atomic.elem) as? LowType.Int
+        ?: error("CoreToLow: Atomic 第一版元素必须是整数")
+    return lowerExpr(arg) to elemTy
+}
+
+private fun CoreToLow.FunctionLowering.lowerAtomicLoad(arg: CoreExpr): LV {
+    val (pointer, elemTy) = atomicTarget(arg)
+    val result = builder.temp(elemTy)
+    builder.emit(
+        LowLoad(
+            result, pointer.value, elemTy,
+            volatile = true, atomic = LowAtomicOrdering.SeqCst,
+        ),
+    )
+    return LV(result, false)
+}
+
+private fun CoreToLow.FunctionLowering.lowerAtomicStore(args: List<CoreExpr>): LV {
+    val (pointer, _) = atomicTarget(args[0])
+    val value = lowerExpr(args[1])
+    builder.emit(
+        LowStore(
+            pointer.value, value.value,
+            volatile = true, atomic = LowAtomicOrdering.SeqCst,
+        ),
+    )
+    return LV(LowUnitValue, false)
+}
+
+private fun CoreToLow.FunctionLowering.lowerAtomicRmw(args: List<CoreExpr>, op: LowAtomicRmwOp): LV {
+    val (pointer, elemTy) = atomicTarget(args[0])
+    val value = lowerExpr(args[1])
+    val result = builder.temp(elemTy)
+    builder.emit(
+        LowAtomicRmw(
+            result, op, pointer.value, value.value,
+            ordering = LowAtomicOrdering.SeqCst, volatile = true,
+        ),
+    )
+    return LV(result, false)
+}
 
 /** syscall(n, a0..a5):实参全部是 u64(Check 已收敛),直降为 LowSyscall。 */
 private fun CoreToLow.FunctionLowering.lowerSyscall(args: List<CoreExpr>): LV {

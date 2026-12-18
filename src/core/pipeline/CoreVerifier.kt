@@ -1092,7 +1092,9 @@ class CoreVerifier(private val program: CoreProgram) {
         expected is SemaType.Or && actual is SemaType.Or ->
             typesCompatible(expected.ok, actual.ok) && typesCompatible(expected.err, actual.err)
 
-        expected is SemaType.Ptr && actual is SemaType.Ptr -> typesCompatible(expected.elem, actual.elem)
+        expected is SemaType.Ptr && actual is SemaType.Ptr ->
+            expected.volatile == actual.volatile && expected.atomic == actual.atomic &&
+                typesCompatible(expected.elem, actual.elem)
         expected is SemaType.Addr && actual is SemaType.Addr -> typesCompatible(expected.elem, actual.elem)
         expected is SemaType.Fun && actual is SemaType.Fun ->
             expected.params.size == actual.params.size &&

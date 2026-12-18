@@ -480,6 +480,7 @@ class LowCheck(private val module: LowModule) {
     private fun defOf(inst: LowInst): LowTemp? = when (inst) {
         is LowAlloca -> inst.result
         is LowLoad -> inst.result
+        is LowAtomicRmw -> inst.result
         is LowGep -> inst.result
         is LowBin -> inst.result
         is LowCmp -> inst.result
@@ -508,6 +509,7 @@ class LowCheck(private val module: LowModule) {
     private fun usesOf(inst: LowInst): List<LowValue> = when (inst) {
         is LowAlloca -> emptyList()
         is LowLoad -> listOf(inst.ptr)
+        is LowAtomicRmw -> listOf(inst.ptr, inst.value)
         is LowStore -> listOfNotNull(inst.ptr, inst.value)
         is LowGep -> listOf(inst.base) + inst.indices
         is LowBin -> listOf(inst.left, inst.right)
@@ -596,6 +598,8 @@ class LowCheck(private val module: LowModule) {
 
             is LowLoad -> {
                 check(typeOf(inst.ptr) is LowType.Ptr) { "LowCheck: $where 的 load 目标必须是指针" }
+                check(inst.atomic == null || inst.volatile) { "LowCheck: $where 的 Atomic load 必须同时是 volatile" }
+                check(inst.atomic == null || inst.type is LowType.Int) { "LowCheck: $where 的 Atomic load 元素必须是整数" }
                 val pointee = (typeOf(inst.ptr) as? LowType.Ptr)?.pointee
                 checkOperand(inst.ptr, null, where, "指针")
                 check(compatible(pointee, inst.type)) {
@@ -605,6 +609,10 @@ class LowCheck(private val module: LowModule) {
 
             is LowStore -> {
                 check(typeOf(inst.ptr) is LowType.Ptr) { "LowCheck: $where 的 store 目标必须是指针" }
+                check(inst.atomic == null || inst.volatile) { "LowCheck: $where 的 Atomic store 必须同时是 volatile" }
+                check(inst.atomic == null || typeOf(inst.value) is LowType.Int) {
+                    "LowCheck: $where 的 Atomic store 元素必须是整数"
+                }
                 val pointee = (typeOf(inst.ptr) as? LowType.Ptr)?.pointee
                 check(compatible(pointee, typeOf(inst.value))) {
                     "LowCheck: $where 的 store 值 ${typeOf(inst.value)} 与 pointee $pointee 不一致"
@@ -612,6 +620,18 @@ class LowCheck(private val module: LowModule) {
             }
 
             is LowGep -> check(typeOf(inst.base) is LowType.Ptr) { "LowCheck: $where 的 gep 基址必须是指针" }
+
+            is LowAtomicRmw -> {
+                check(typeOf(inst.ptr) is LowType.Ptr) { "LowCheck: $where 的 Atomic RMW 目标必须是指针" }
+                check(inst.volatile) { "LowCheck: $where 的 Atomic RMW 必须同时是 volatile" }
+                check(inst.result.type is LowType.Int && typeOf(inst.value) == inst.result.type) {
+                    "LowCheck: $where 的 Atomic RMW 结果与操作数必须是同一整数类型"
+                }
+                val pointee = (typeOf(inst.ptr) as? LowType.Ptr)?.pointee
+                check(compatible(pointee, inst.result.type)) {
+                    "LowCheck: $where 的 Atomic RMW 类型 ${inst.result.type} 与 pointee $pointee 不一致"
+                }
+            }
 
             is LowBin -> {
                 checkSame(inst.left, inst.right, where, "二元运算")

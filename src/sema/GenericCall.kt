@@ -57,7 +57,8 @@ internal fun unifyGeneric(
                 } && unifyGeneric(param.ret, arg.ret, bindings)
         }
 
-        is SemaType.Ptr if arg is SemaType.Ptr -> unifyGeneric(param.elem, arg.elem, bindings)
+        is SemaType.Ptr if arg is SemaType.Ptr && param.volatile == arg.volatile && param.atomic == arg.atomic ->
+            unifyGeneric(param.elem, arg.elem, bindings)
         is SemaType.Addr if arg is SemaType.Addr -> unifyGeneric(param.elem, arg.elem, bindings)
         else -> param == arg
     }
@@ -75,7 +76,7 @@ internal fun substituteVars(t: SemaType, bindings: Map<String, SemaType>): SemaT
         t.immediate,
     )
 
-    t is SemaType.Ptr -> SemaType.Ptr(substituteVars(t.elem, bindings))
+    t is SemaType.Ptr -> SemaType.Ptr(substituteVars(t.elem, bindings), t.volatile, t.atomic)
     t is SemaType.Addr -> SemaType.Addr(substituteVars(t.elem, bindings))
     else -> t
 }
@@ -133,7 +134,11 @@ internal fun mangleTypeKey(t: SemaType): String = when (t) {
     is SemaType.Mark -> "M${t.name.length}:${t.name}"
     is SemaType.Array -> "[${t.size?.toString() ?: ""}]${mangleTypeKey(t.elem)}"
     is SemaType.Or -> "${mangleTypeKey(t.ok)} or ${mangleTypeKey(t.err)}"
-    is SemaType.Ptr -> "ptr[${mangleTypeKey(t.elem)}]"
+    is SemaType.Ptr -> when {
+        t.atomic -> "atomic[${mangleTypeKey(t.elem)}]"
+        t.volatile -> "volatile[${mangleTypeKey(t.elem)}]"
+        else -> "ptr[${mangleTypeKey(t.elem)}]"
+    }
     is SemaType.Addr -> "addr[${mangleTypeKey(t.elem)}]"
     is SemaType.Mut -> "mut[${mangleTypeKey(t.elem)}]"
     is SemaType.Fun ->

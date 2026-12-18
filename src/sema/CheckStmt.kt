@@ -276,6 +276,11 @@ internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
         is IndexLValue -> {
             if (rejectIndexUnderTail(target)) return
             val recv = lvalueType(target.receiver) ?: return
+            if (recv is SemaType.Ptr && recv.volatile) {
+                val targetType = volatileIndexType(recv, target.index, target.span)
+                expect(target.span, targetType, elemTy)
+                return
+            }
             if (writesThroughIdentity(target.receiver)) {
                 requireActForIdentityWrite(target.span, "身份链数组下标")
             } else if (!writable(target.receiver)) {
@@ -457,6 +462,12 @@ internal fun Check.assign(stmt: AssignStmt) {
             if (rejectIndexUnderTail(t)) return
             val recv = lvalueType(t.receiver) ?: return
             when (recv) {
+                is SemaType.Ptr if recv.volatile -> {
+                    val targetType = volatileIndexType(recv, t.index, t.span)
+                    expect(stmt.value.span, targetType, expr(stmt.value, expected = targetType))
+                    return
+                }
+
                 is SemaType.Ptr -> {
                     // 括号律写位:&[T, N] 数组视图选一 / [T] 单元素 p[0] ≡ p[];FFI 域原位写。
                     requireActForPtrWrite(t.span)
@@ -569,9 +580,16 @@ internal fun Check.assign(stmt: AssignStmt) {
                 )
                 expect(stmt.value.span, recv.elem, expr(stmt.value, expected = recv.elem))
             } else if (recv is SemaType.Ptr) {
-                // 括号律写位:FFI 指针域原位写,共享可变 → act 门。
-                requireActForPtrWrite(t.span)
+                if (recv.atomic) {
+                    diagnostics.error(Category.Type, t.span, "Atomic[T] 不使用 a[] 赋值；请改用 store 或 fetch_add")
+                    expr(stmt.value)
+                    return
+                }
+                // 括号律写位:FFI/Volatile 指针域原位写,共享可变 → act 门。
+                if (recv.volatile) requireActForVolatileAccess(t.span, "写入")
+                else requireActForPtrWrite(t.span)
                 if (recv.elem is SemaType.Array) {
+                    if (recv.volatile) requireRawmem(t.span, "Volatile 整块定长内存写入")
                     // &[T, N] 整数组写:值按边界拷贝出去;对象元素视图拒绝(与选一一致)。
                     val arr = recv.elem as SemaType.Array
                     if (arr.elem.isObjType) {

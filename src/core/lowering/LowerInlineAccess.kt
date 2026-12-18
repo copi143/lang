@@ -72,6 +72,34 @@ internal fun CoreToLow.FunctionLowering.arraySlotUnchecked(obj: LowValue, idx: L
     return p
 }
 
+/** Volatile 外部内存的显式字节偏移；先擦成 opaque，保证 GEP 以 i8 计址。 */
+internal fun CoreToLow.FunctionLowering.rawByteOffset(base: LowValue, byteOffset: Int): LowValue {
+    val opaque = builder.temp(LowType.Ptr(null))
+    builder.emit(LowCast(opaque, base, LowType.Ptr(null), LowCastKind.BitCast))
+    val ptr = builder.temp(LowType.Ptr(null))
+    builder.emit(
+        LowGep(ptr, opaque, listOf(LowConstInt(byteOffset.toLong(), LowI32)), byteIndexed = true),
+    )
+    return ptr
+}
+
+/**
+ * 整块 Volatile 操作的确定性分块：64 位目标最多 16 字节，32 位目标最多 4 字节。
+ * 每块取不超过剩余字节数的最大 2 的幂，序列按地址从低到高排列。
+ */
+internal fun CoreToLow.volatileChunkPlan(totalBytes: Int): IntArray {
+    require(totalBytes > 0) { "Volatile 内存块大小必须为正" }
+    val maxChunk = if (arch.pointerBytes >= 8) 16 else arch.pointerBytes
+    val chunks = mutableListOf<Int>()
+    var remaining = totalBytes
+    while (remaining > 0) {
+        val chunk = minOf(maxChunk, Integer.highestOneBit(remaining))
+        chunks += chunk
+        remaining -= chunk
+    }
+    return chunks.toIntArray()
+}
+
 /** record 变体的 i32 槽地址（payload 内 4i；tag 在槽 0，载荷槽 1）。 */
 internal fun CoreToLow.FunctionLowering.recordI32Slot(obj: LowValue, index: Int): LowValue =
     objFieldSlot(obj, index * 4)

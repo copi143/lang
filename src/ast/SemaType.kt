@@ -92,8 +92,20 @@ sealed interface SemaType {
     data class FfiStruct(val name: String) : SemaType
     data class Variant(val name: String) : SemaType
     data class Or(val ok: SemaType, val err: SemaType) : SemaType
-    /** 安全指针 `&T`：语言内向 FFI 传递，编译器保证非空、对齐。 */
-    data class Ptr(val elem: SemaType) : SemaType
+    /**
+     * 有担保的非拥有指针 `&T`：编译器保证非空、对齐。
+     * [volatile] 表示 `Volatile[T]`；[atomic] 表示默认 SeqCst 的 `Atomic[T]`。
+     * `atomic = true` 时 `volatile` 恒为 true：Atomic 继承实际访问保证并增加原子性。
+     */
+    data class Ptr(
+        val elem: SemaType,
+        val volatile: Boolean = false,
+        val atomic: Boolean = false,
+    ) : SemaType {
+        init {
+            require(!atomic || volatile) { "Atomic 视图必须同时具有 Volatile 实际访问语义" }
+        }
+    }
 
     /** 身份盒 mut[T]:受管理的单槽引用,传递即共享,写入全局可见。 */
     /**
