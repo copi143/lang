@@ -358,6 +358,11 @@ private fun CoreToLow.FunctionLowering.assignDeref(t: CoreDerefLValue, stmt: Cor
         }
         return
     }
+    // Atomic 的括号律简写与 store(counter, value) 共用同一条 SeqCst 下降路径。
+    if (recvTy is SemaType.Ptr && recvTy.atomic) {
+        lowerAtomicStore(listOf(t.expr, stmt.value))
+        return
+    }
     val address = lowerExpr(t.expr).value
     val v = lowerExpr(stmt.value)
     if (recvTy is SemaType.Ptr && recvTy.elem is SemaType.Array) {

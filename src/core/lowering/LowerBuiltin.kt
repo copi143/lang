@@ -59,7 +59,7 @@ private fun CoreToLow.FunctionLowering.atomicTarget(arg: CoreExpr): Pair<LV, Low
     return lowerExpr(arg) to elemTy
 }
 
-private fun CoreToLow.FunctionLowering.lowerAtomicLoad(arg: CoreExpr): LV {
+internal fun CoreToLow.FunctionLowering.lowerAtomicLoad(arg: CoreExpr): LV {
     val (pointer, elemTy) = atomicTarget(arg)
     val result = builder.temp(elemTy)
     builder.emit(
@@ -71,7 +71,7 @@ private fun CoreToLow.FunctionLowering.lowerAtomicLoad(arg: CoreExpr): LV {
     return LV(result, false)
 }
 
-private fun CoreToLow.FunctionLowering.lowerAtomicStore(args: List<CoreExpr>): LV {
+internal fun CoreToLow.FunctionLowering.lowerAtomicStore(args: List<CoreExpr>): LV {
     val (pointer, _) = atomicTarget(args[0])
     val value = lowerExpr(args[1])
     builder.emit(

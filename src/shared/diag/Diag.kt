@@ -28,6 +28,14 @@ enum class Diag(
         Category.Effect, 2, "sibling-effect", LintLevel.Warning,
         "同一值运算并列组合了多个副作用;建议一行一个,先 val 绑定各效果再组合",
     ),
+    StatementEffect(
+        Category.Effect, 3, "statement-effect", LintLevel.Warning,
+        "一个顺序语句包含多个副作用;建议拆成多个语句,Atomic 读改写应改用单个 RMW",
+    ),
+    PipelineEffect(
+        Category.Effect, 4, "pipeline-effect", LintLevel.Ignore,
+        "线性数据流管道包含多个副作用;只能与 statement-effect 同级或更宽松,更严格的配置被收敛",
+    ),
     // ---- 语法(SYN):布局与分隔(LayoutCheck;格式强制可调,默认 Error) ----
     LayoutStmtSeparator(
         Category.Syntax, 1, "layout-separator", LintLevel.Error,

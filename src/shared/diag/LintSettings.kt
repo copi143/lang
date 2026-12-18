@@ -9,8 +9,14 @@ enum class LintLevel { Error, Warning, Ignore }
  * 编译(Error 级被下调时,被污染的类型经既有恢复通道继续)。
  */
 data class LintSettings(val levels: Map<String, LintLevel> = emptyMap()) {
-    /** 生效级别:显式覆盖优先,否则注册表默认。 */
-    fun levelOf(diag: Diag): LintLevel = levels[diag.slug] ?: diag.default
+    /**
+     * 生效级别:显式覆盖优先,否则注册表默认。
+     * 管道是语句规则的受控例外:只能同等或更宽松,更严格的配置向语句级别收敛。
+     */
+    fun levelOf(diag: Diag): LintLevel {
+        val configured = levels[diag.slug] ?: diag.default
+        return if (diag == Diag.PipelineEffect) maxOf(configured, levelOf(Diag.StatementEffect)) else configured
+    }
 
     /** --lint <slug>=<level>:未知 slug/级别返回 null(调用方报用法错误)。 */
     fun with(slug: String, level: LintLevel): LintSettings? {

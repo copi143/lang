@@ -114,7 +114,9 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
 
         // 守卫在绑定之后求值(可用模式变量),必须是 bool。
         arm.guard?.let { g ->
-            expect(g.span, SemaType.Bool, expr(g, expected = SemaType.Bool))
+            withStatementEffects(g.span, pipelineRoot = pipelineRoot(g)) {
+                expect(g.span, SemaType.Bool, expr(g, expected = SemaType.Bool))
+            }
             val afterGuard = snapshotDomains()
             val gc = condStates[g]
             val guardTrue = gc?.whenTrue ?: afterGuard
@@ -124,7 +126,10 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
             restoreDomains(guardTrue)
         }
 
-        var t = expr(arm.result, expected = expected)
+        var t = withStatementEffects(
+            arm.result.span,
+            pipelineRoot = pipelineRoot(arm.result),
+        ) { expr(arm.result, expected = expected) }
         // 伪类型臂值按梯子即刻凝固(各臂不同值,不存在单一编译期值)。
         t = settlePseudo(t) { materializeExpr(arm.result, it) }
         val armExits = isDivergingType(t) || exprNeverFallsThrough(arm.result)

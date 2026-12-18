@@ -15,14 +15,16 @@ import kotlin.test.assertTrue
 /**
  * 效果风格的可开关诊断(--lint <rule>=<level>,级别 error|warning|ignore):
  *
- * - short-circuit-effects(默认 Error):&&/|| 右操作数含副作用——条件副作用
+ * - short-circuit-effect(默认 Error):&&/|| 右操作数含副作用——条件副作用
  *   可能被短路跳过,语义意外类;必须写成 if 形态。
- * - sibling-effects(默认 Warning):同一值运算里并列组合多个副作用——可读性
- *   类;建议一行一个效果,先 val 绑定再组合。
+ * - sibling-effect(默认 Warning):同一值运算里并列组合多个副作用。
+ * - statement-effect(默认 Warning):同一顺序语句包含多个副作用;Atomic 同目标
+ *   读改写优先点名,不能被其它风格规则的诊断或管道豁免吞掉。
+ * - pipeline-effect(默认 Ignore):线性数据流使用独立级别,只能与语句规则同级
+ *   或更宽松;并列实参、数组元素等不是线性管道。
  *
- * 豁免:管道嵌套(print(do_a()))、每路径单效果(if 分支互斥)、or 链(错误
- * 路径的条件性是契约中心)、纯调用组合、LHS 单独出现(fun/def 语境的 act
- * 效果已被"fun 不能调用 act"硬错覆盖,不重复点名)。
+ * 每路径单效果(if/match 分支互斥)、or 左右两侧和纯调用组合不跨边界相加;
+ * fun/def 语境的 act 效果已有硬错覆盖,不重复点名。
  */
 class EffectLintTest {
     private fun diagnosticsOf(src: String, lint: LintSettings = LintSettings()): List<Diagnostic> {
@@ -271,6 +273,290 @@ class EffectLintTest {
         assertTrue(ds.none { it.category == Category.Effect }, ds.joinToString("\n") { it.toString() })
     }
 
+    // ---- 语句级效果与管道专属级别 ----
+
+    private val atomicReadModifyWriteSource = """
+        act increment(counter: Atomic[i32]) {
+            counter[] = counter[] + 1
+        }
+        act main -> i32 { return 0 }
+    """
+
+    @Test
+    fun atomicDerefReadModifyWriteIsOneStatementWarning() {
+        val ds = diagnosticsOf(atomicReadModifyWriteSource)
+        val hits = ds.filter { it.code == "EFF-003" }
+        assertEquals(1, hits.size, ds.joinToString("\n") { it.toString() })
+        assertEquals(Severity.Warning, hits.single().severity)
+        assertTrue("同一 Atomic 目标" in hits.single().message, hits.single().message)
+        assertTrue(ds.none { it.code == "EFF-004" }, ds.joinToString("\n") { it.toString() })
+    }
+
+    @Test
+    fun explicitAtomicPipelineCannotHideSameTargetReadModifyWrite() {
+        val src = """
+            act increment(counter: Atomic[i32]) {
+                store(counter, load(counter) + 1)
+            }
+            act main -> i32 { return 0 }
+        """
+        val ds = diagnosticsOf(src)
+        val hits = ds.filter { it.code == "EFF-003" }
+        assertEquals(1, hits.size, ds.joinToString("\n") { it.toString() })
+        assertTrue("读—修改—写不是一个原子 RMW" in hits.single().message)
+        assertTrue(ds.none { it.code == "EFF-004" })
+    }
+
+    @Test
+    fun atomicRmwAndSplitStatementsAreClean() {
+        val ds = diagnosticsOf(
+            """
+            act increment(counter: Atomic[i32]) {
+                fetch_add(counter, 1)
+                val old = counter[]
+                counter[] = old + 1
+            }
+            act main -> i32 { return 0 }
+            """,
+        )
+        assertTrue(
+            ds.none { it.code == "EFF-003" || it.code == "EFF-004" },
+            ds.joinToString("\n") { it.toString() },
+        )
+    }
+
+    @Test
+    fun sharedPointerWriteParticipatesInStatementEffectCount() {
+        val ds = diagnosticsOf(
+            """
+            act copy(pointer: &i32, counter: Atomic[i32]) {
+                pointer[] = counter[]
+            }
+            act main -> i32 { return 0 }
+            """,
+        )
+        assertEquals(1, ds.count { it.code == "EFF-003" }, ds.joinToString("\n") { it.toString() })
+    }
+
+    @Test
+    fun statementWarningCoversNonPipelineNestedEffectsWithoutDuplicatingSibling() {
+        val ds = diagnosticsOf(
+            """
+            act read() -> i32 { return 1 }
+            act consume(value: i32) -> i32 { return value }
+            act main -> i32 {
+                val x = 1 + consume(read())
+                print(x)
+                return 0
+            }
+            """,
+        )
+        assertEquals(1, ds.count { it.code == "EFF-003" }, ds.joinToString("\n") { it.toString() })
+        assertTrue(ds.none { it.code == "EFF-002" })
+        assertTrue(ds.none { it.code == "EFF-004" })
+    }
+
+    @Test
+    fun pipelineWarningIsOptIn() {
+        val src = """
+            act read_line() -> string { return "hi" }
+            act main -> i32 {
+                print(read_line())
+                return 0
+            }
+        """
+        val lint = LintSettings().with("pipeline-effect", LintLevel.Warning)!!
+        val ds = diagnosticsOf(src, lint)
+        val hits = ds.filter { it.code == "EFF-004" }
+        assertEquals(1, hits.size, ds.joinToString("\n") { it.toString() })
+        assertEquals(Severity.Warning, hits.single().severity)
+        assertTrue(ds.none { it.code == "EFF-003" })
+    }
+
+    @Test
+    fun pipelineCannotBeStricterThanStatementRule() {
+        val src = """
+            act read_line() -> string { return "hi" }
+            act main -> i32 {
+                print(read_line())
+                return 0
+            }
+        """
+        val lint = LintSettings()
+            .with("statement-effect", LintLevel.Warning)!!
+            .with("pipeline-effect", LintLevel.Error)!!
+        val hits = diagnosticsOf(src, lint).filter { it.code == "EFF-004" }
+        assertEquals(1, hits.size)
+        assertEquals(Severity.Warning, hits.single().severity)
+    }
+
+    @Test
+    fun pipelineCanRelaxStatementError() {
+        val src = """
+            act read_line() -> string { return "hi" }
+            act main -> i32 {
+                print(read_line())
+                return 0
+            }
+        """
+        val relaxed = LintSettings()
+            .with("statement-effect", LintLevel.Error)!!
+            .with("pipeline-effect", LintLevel.Warning)!!
+        val hits = diagnosticsOf(src, relaxed).filter { it.code == "EFF-004" }
+        assertEquals(1, hits.size)
+        assertEquals(Severity.Warning, hits.single().severity)
+
+        val ignored = relaxed.with("pipeline-effect", LintLevel.Ignore)!!
+        assertTrue(diagnosticsOf(src, ignored).none { it.code == "EFF-003" || it.code == "EFF-004" })
+    }
+
+    @Test
+    fun statementRuleCanBeErrorOrIgnored() {
+        val errorLint = LintSettings().with("statement-effect", LintLevel.Error)!!
+        val errors = diagnosticsOf(atomicReadModifyWriteSource, errorLint).filter { it.code == "EFF-003" }
+        assertEquals(1, errors.size)
+        assertEquals(Severity.Error, errors.single().severity)
+
+        val ignoreLint = LintSettings().with("statement-effect", LintLevel.Ignore)!!
+        assertTrue(diagnosticsOf(atomicReadModifyWriteSource, ignoreLint).none { it.code == "EFF-003" })
+    }
+
+    @Test
+    fun siblingIgnoreDoesNotIgnoreStatementRule() {
+        val lint = LintSettings().with("sibling-effect", LintLevel.Ignore)!!
+        val ds = diagnosticsOf(siblingSrc, lint)
+        assertTrue(ds.none { it.code == "EFF-002" })
+        assertEquals(1, ds.count { it.code == "EFF-003" }, ds.joinToString("\n") { it.toString() })
+
+        val allIgnored = lint.with("statement-effect", LintLevel.Ignore)!!
+        assertTrue(diagnosticsOf(siblingSrc, allIgnored).none { it.code == "EFF-002" || it.code == "EFF-003" })
+    }
+
+    @Test
+    fun atomicWarningHasPriorityOverSiblingDiagnosticAndIgnore() {
+        val src = """
+            act increment(counter: Atomic[i32]) {
+                store(counter, load(counter) + load(counter))
+            }
+            act main -> i32 { return 0 }
+        """
+        val default = diagnosticsOf(src)
+        assertEquals(1, default.count { it.code == "EFF-002" })
+        assertEquals(1, default.count { it.code == "EFF-003" })
+
+        val siblingIgnored = diagnosticsOf(
+            src,
+            LintSettings().with("sibling-effect", LintLevel.Ignore)!!,
+        )
+        assertTrue(siblingIgnored.none { it.code == "EFF-002" })
+        assertEquals(1, siblingIgnored.count { it.code == "EFF-003" })
+    }
+
+    @Test
+    fun parallelElementsAreNotLinearPipelineEvenWhenSiblingIsIgnored() {
+        val src = """
+            act read_a() -> i32 { return 1 }
+            act read_b() -> i32 { return 2 }
+            act sink(values: [i32]) {}
+            act main -> i32 {
+                sink(#[read_a(), read_b()])
+                return 0
+            }
+        """
+        val lint = LintSettings()
+            .with("sibling-effect", LintLevel.Ignore)!!
+            .with("pipeline-effect", LintLevel.Warning)!!
+        val ds = diagnosticsOf(src, lint)
+        assertEquals(1, ds.count { it.code == "EFF-003" }, ds.joinToString("\n") { it.toString() })
+        assertTrue(ds.none { it.code == "EFF-004" })
+    }
+
+    @Test
+    fun pureWrappersPreserveLinearPipeline() {
+        val src = """
+            act read_line() -> string { return "hi" }
+            act main -> i32 {
+                print(str(read_line()))
+                return 0
+            }
+        """
+        val ds = diagnosticsOf(src, LintSettings().with("pipeline-effect", LintLevel.Warning)!!)
+        assertEquals(1, ds.count { it.code == "EFF-004" }, ds.joinToString("\n") { it.toString() })
+        assertTrue(ds.none { it.code == "EFF-003" })
+    }
+
+    @Test
+    fun nonUnitFunctionTailUsesStatementAndPipelineRules() {
+        val src = """
+            act read() -> i32 { return 1 }
+            act consume(value: i32) -> i32 { return value }
+            act missing_return() -> i32 {
+                consume(read())
+            }
+            act main -> i32 { return 0 }
+        """
+        val ds = diagnosticsOf(src, LintSettings().with("pipeline-effect", LintLevel.Warning)!!)
+        assertEquals(1, ds.count { it.code == "EFF-004" }, ds.joinToString("\n") { it.toString() })
+    }
+
+    @Test
+    fun catchRightHandPipelineHasItsOwnConfigurableBoundary() {
+        val src = """
+            variant E { bad }
+            act produce() -> i32 { return 1 }
+            act consume(value: i32) -> i32 { return value }
+            fun might_fail() -> i32 or E { return 1 }
+            act main -> i32 {
+                val value = might_fail() or consume(produce())
+                print(value)
+                return 0
+            }
+        """
+        val ds = diagnosticsOf(src, LintSettings().with("pipeline-effect", LintLevel.Warning)!!)
+        assertEquals(1, ds.count { it.code == "EFF-004" }, ds.joinToString("\n") { it.toString() })
+    }
+
+    @Test
+    fun distinctAtomicTargetsUsePipelineRuleRatherThanReadModifyWriteWarning() {
+        val src = """
+            act copy(target: Atomic[i32], source: Atomic[i32]) {
+                store(target, load(source))
+            }
+            act main -> i32 { return 0 }
+        """
+        val ds = diagnosticsOf(src, LintSettings().with("pipeline-effect", LintLevel.Warning)!!)
+        assertEquals(1, ds.count { it.code == "EFF-004" }, ds.joinToString("\n") { it.toString() })
+        assertTrue(ds.none { it.code == "EFF-003" })
+    }
+
+    @Test
+    fun shortCircuitIgnoreDoesNotIgnoreStatementRule() {
+        val lint = LintSettings().with("short-circuit-effect", LintLevel.Ignore)!!
+        val ds = diagnosticsOf(gateSrc, lint)
+        assertTrue(ds.none { it.code == "EFF-001" })
+        assertEquals(1, ds.count { it.code == "EFF-003" }, ds.joinToString("\n") { it.toString() })
+    }
+
+    @Test
+    fun repeatedCheckingOfOneFieldCallArgumentIsIdempotent() {
+        val ds = diagnosticsOf(
+            """
+            struct Holder { f: fun(i32) -> i32 }
+            act read() -> i32 { return 1 }
+            act main -> i32 {
+                val holder = Holder#{ f: lambda { *x: i32 -> x + 1 } }
+                val value = holder.f(read())
+                print(value)
+                return 0
+            }
+            """,
+        )
+        assertTrue(
+            ds.none { it.code == "EFF-003" || it.code == "EFF-004" },
+            ds.joinToString("\n") { it.toString() },
+        )
+    }
+
     // ---- 开关解析与编号 ----
 
     @Test
@@ -286,11 +572,37 @@ class EffectLintTest {
         assertEquals(null, LintSettings().with("unknown-rule", LintLevel.Error))
     }
 
+    @Test
+    fun pipelineLevelCanOnlyRelaxStatementLevel() {
+        fun settings(statement: LintLevel, pipeline: LintLevel) = LintSettings()
+            .with("statement-effect", statement)!!
+            .with("pipeline-effect", pipeline)!!
+
+        assertEquals(
+            LintLevel.Warning,
+            settings(LintLevel.Error, LintLevel.Warning).levelOf(Diag.PipelineEffect),
+        )
+        assertEquals(
+            LintLevel.Ignore,
+            settings(LintLevel.Error, LintLevel.Ignore).levelOf(Diag.PipelineEffect),
+        )
+        assertEquals(
+            LintLevel.Warning,
+            settings(LintLevel.Warning, LintLevel.Error).levelOf(Diag.PipelineEffect),
+        )
+        assertEquals(
+            LintLevel.Ignore,
+            settings(LintLevel.Ignore, LintLevel.Error).levelOf(Diag.PipelineEffect),
+        )
+    }
+
     // 编号注册表:严重度中性的 大类助记-序号 形态;诊断透传编号。
     @Test
     fun diagCodes() {
         assertEquals("EFF-001", Diag.ShortCircuitEffect.code)
         assertEquals("EFF-002", Diag.SiblingEffect.code)
+        assertEquals("EFF-003", Diag.StatementEffect.code)
+        assertEquals("EFF-004", Diag.PipelineEffect.code)
         assertEquals("SYN-003", Diag.LayoutTrailingComma.code)
         assertEquals(Diag.ShortCircuitEffect.slug, Diag.bySlug("short-circuit-effect")?.slug)
         val ds = diagnosticsOf(siblingSrc)

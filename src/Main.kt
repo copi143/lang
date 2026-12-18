@@ -71,6 +71,8 @@ fun main(args: Array<String>) {
         System.err.println("  --env <none|<os>+<runtime>>         软件环境(与 --arch 组合经登记表解析;决定 triple 与入口/链接通道)")
         System.err.println("  --lint short-circuit-effect=error|warning|ignore  (默认 error)")
         System.err.println("  --lint sibling-effect=error|warning|ignore        (默认 warning)")
+        System.err.println("  --lint statement-effect=error|warning|ignore      (默认 warning)")
+        System.err.println("  --lint pipeline-effect=error|warning|ignore       (默认 ignore;只能与语句规则同级或更宽松)")
         System.err.println("  --lint var-never-written=error|warning|ignore     (默认 warning)")
         exitProcess(2)
     }
@@ -365,7 +367,7 @@ private data class Args(
                     // -O0..-O3:clang 优化级别(同时作用于 rt.o 缓存键)。
                     args[i].matches(Regex("-O[0-3]")) -> optLevel = args[i][2] - '0'
                     args[i] == "--lint" -> {
-                        // --lint <rule>=<level>:rule ∈ short-circuit-effect|sibling-effect|var-never-written,
+                        // --lint <rule>=<level>:rule 由 Diag 注册表定义,
                         // level ∈ error|warning|ignore;可重复。
                         if (i + 1 >= args.size) return null
                         val spec = args[++i]

@@ -366,24 +366,33 @@ lambda 意图且期望函数类型提供参数时 `it` 按隐式绑定容错入�
 > 已实现,可开关(`--lint <rule>=<level>`,级别 error|warning|ignore;清单模式
 > 暂不收参数,走默认值)。
 
-表达式的分工是**表达式负责值,副作用在语句粒度发生**。两条可开关规则把
+表达式的分工是**表达式负责值,副作用在语句粒度发生**。四条可开关规则把
 C 系语言里"藏在表达式里的效果序列"提到编译期:
 
-- **short-circuit-effects(默认 Error)**:`&&`/`||` 的右操作数含副作用——条件
+- **short-circuit-effect(默认 Error)**:`&&`/`||` 的右操作数含副作用——条件
   副作用可能被短路跳过,语义意外类;必须写成 if 形态
   (`val x = if (c) b() else false`)。左操作数不限(恒求值);检测经效果探针
   (noteActEffect 单点挂勾:内建 print/直呼 act/act 函数值/泛型 act 全部汇聚);
   fun/def 语境的 act 效果已被"fun 不能调用 act"硬错覆盖,不重复点名;已点名的
   效果不再向嵌套外层传播(每效果至多诊断一次)。
-- **sibling-effects(默认 Warning)**:同一值运算里并列组合多个副作用(二元
+- **sibling-effect(默认 Warning)**:同一值运算里并列组合多个副作用(二元
   运算两侧/调用实参并列 ≥2 个含效果)——可读性类;建议一行一个效果,先
   `val` 绑定再组合。行级去重(嵌套组合不重复点名)。
+- **statement-effect(默认 Warning)**:一个顺序语句包含多个可观察效果。每条
+  嵌套语句独立结算,不把分支体重复计入外层;共享指针/身份写入、syscall 与 act
+  调用同样计入,局部 `mut` 盒写入仍是纯局部操作。Atomic 同一目标的读取加写入会点名
+  "读—修改—写不是 RMW",并建议 `fetch_add`/`fetch_sub` 或拆成两个语句。
+- **pipeline-effect(默认 Ignore)**:`print(read_line())` 式直接调用链使用独立
+  级别。它只能与 `statement-effect` 同级或更宽松:有效级别取两者中较宽松者,
+  例如语句 Warning + 管道 Error 实际仍为 Warning,语句 Error + 管道 Warning
+  实际为 Warning,语句 Ignore 时管道恒 Ignore。并列实参不属于管道;Atomic
+  同目标读改写也不受管道豁免影响。
 
-**豁免(两规则都不覆盖)**:管道嵌套(`print(do_a())`——数据流即嵌套)、
-每路径单效果(`if c { a() } else { b() }` 分支互斥)、or 链(错误路径的
-条件性是契约中心——`might_fail() or { log(e); 0 }` 的失败日志正当)、
-纯调用组合(`len(a) + len(b)`)。求值顺序已定义(二元 LTR、实参各一次),
-本节是可读性纪律而非正确性需求;示例:
+**路径与去重纪律**:每路径单效果(`if c { a() } else { b() }` 分支互斥)、
+or 链(错误路径的条件性是契约中心——`might_fail() or { log(e); 0 }` 的失败日志正当)、
+纯调用组合(`len(a) + len(b)`)不重复点名。`sibling-effect` 或短路规则已经覆盖的
+语句不再叠加通用语句警告。求值顺序已定义(二元 LTR、实参各一次),本节是
+可读性纪律而非改变求值语义;示例:
 
 ```lumos
 // 不推荐:两个副作用藏在一个算式里
@@ -518,7 +527,7 @@ struct 字段的 unit/never 元素（**零大小槽位未实施**——布局层
   真身经 `%%` 恒可达）：
   函数 `print`/`array`/`len`/`bytes`/`str`/`chr`/`codepoint`/`is_ascii`/`abs`/
   `min`/`max`/`substr`/`concat`/`find`/`contains`/`slice`/`parse`/`upper`/`lower`/`trim`/`starts_with`/`ends_with`
-  /`push`；Atomic 默认 SeqCst 操作 `load`/`store`/`exchange`/`fetch_add`/`fetch_sub`（见 [系统级编程](system-programming.md) §7.6）；
+  /`push`；Atomic 默认 SeqCst 的 `a[]` 读写及 `load`/`store`/`exchange`/`fetch_add`/`fetch_sub`（见 [系统级编程](system-programming.md) §7.6）；
   `CastErr`/`ParseErr` 是编译器注入的错误 variant（保留名，`as?`/`parse` 使用）。
   `find` 返回码点序偏移（与下标语义一致）。
 - `struct` 是具名字段组合（字段以逗号分隔，布局律见下——与构造字面量 `Name#{ 字段: 值, ... }` 对称），构造写法是 `Name#{ 字段: 值, ... }`；

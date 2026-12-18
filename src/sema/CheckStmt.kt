@@ -23,28 +23,29 @@ internal fun Check.exitLoop() {
     loopCtxs.removeLast()
 }
 
-internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: SemaType? = null) {
-    when (stmt) {
-        is BindStmt -> bindStmt(stmt)
-        is AssignStmt -> assign(stmt)
+internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: SemaType? = null): Unit =
+    withStatementEffects(stmt.span, pipelineRoot = statementPipelineRoot(stmt)) {
+        when (stmt) {
+            is BindStmt -> bindStmt(stmt)
+            is AssignStmt -> assign(stmt)
 
-        is ExprStmt -> when (val inner = stmt.expr) {
-            // 控制流单形态的语句位:循环与跳转的检查直接调用(豁免
-            // expr() 主分派的 Void 门控——合法位置不点名)。
-            is WhileExpr -> whileExpr(inner)
-            is ForExpr -> forExpr(inner)
-            is ReturnExpr -> returnExpr(inner)
-            is LeaveExpr -> leaveExpr(inner)
-            // 与 return/leave 同路:跳转合法性检查之外还要给节点定型(VoidNever)——块尾的
-            // 类型取自末表达式语句,只检查不定型的话块尾是默认的 Unit,值位 if 的这一臂
-            // 不再被当作发散(`if c { continue } else { 1 }` 即"期望 Unit"被拒)。
-            is BreakExpr -> breakExpr(inner)
-            is ContinueExpr -> continueExpr(inner)
-            else -> exprStmt(stmt, resultValue, expected)
+            is ExprStmt -> when (val inner = stmt.expr) {
+                // 控制流单形态的语句位:循环与跳转的检查直接调用(豁免
+                // expr() 主分派的 Void 门控——合法位置不点名)。
+                is WhileExpr -> whileExpr(inner)
+                is ForExpr -> forExpr(inner)
+                is ReturnExpr -> returnExpr(inner)
+                is LeaveExpr -> leaveExpr(inner)
+                // 与 return/leave 同路:跳转合法性检查之外还要给节点定型(VoidNever)——块尾的
+                // 类型取自末表达式语句,只检查不定型的话块尾是默认的 Unit,值位 if 的这一臂
+                // 不再被当作发散(`if c { continue } else { 1 }` 即"期望 Unit"被拒)。
+                is BreakExpr -> breakExpr(inner)
+                is ContinueExpr -> continueExpr(inner)
+                else -> exprStmt(stmt, resultValue, expected)
+            }
+            is UnsupportedStmt -> diagnostics.error(Category.Unimplemented, stmt.span, stmt.reason)
         }
-        is UnsupportedStmt -> diagnostics.error(Category.Unimplemented, stmt.span, stmt.reason)
     }
-}
 
 /** 绑定语句：声明/推断类型、别名/mark 约束，定义符号并登记未处理 Result。 */
 internal fun Check.bindStmt(stmt: BindStmt) {
@@ -277,12 +278,12 @@ internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
             if (rejectIndexUnderTail(target)) return
             val recv = lvalueType(target.receiver) ?: return
             if (recv is SemaType.Ptr && recv.volatile) {
-                val targetType = volatileIndexType(recv, target.index, target.span)
+                val targetType = volatileIndexType(recv, target.index, target.span, target)
                 expect(target.span, targetType, elemTy)
                 return
             }
             if (writesThroughIdentity(target.receiver)) {
-                requireActForIdentityWrite(target.span, "身份链数组下标")
+                requireActForIdentityWrite(target.span, "身份链数组下标", site = target)
             } else if (!writable(target.receiver)) {
                 diagnostics.error(Category.Alias, target.span, "只读副本不能写下标")
             }
@@ -336,6 +337,8 @@ internal fun Check.assign(stmt: AssignStmt) {
     // 赋值目标根绑定记为"被写"(var-never-written 警告的豁免依据;复合赋值改写前标记)。
     markLValueWritten(stmt.target)
     // 复合赋值 x op= e:就地展开为 x = x op e(读-改-写)。
+    // Atomic 在类型确定后仍按原运算符拒绝普通读改写，不能经展开绕过 RMW。
+    val compoundOp = stmt.op
     // 下标位防双求值:目标链上的下标表达式必须是纯的(无调用)。
     if (stmt.op != null) {
         if (!compoundIndexesPure(stmt.target)) {
@@ -441,7 +444,7 @@ internal fun Check.assign(stmt: AssignStmt) {
             if (identityType(recv)) {
                 // 身份 struct 的内部写入:绑定种类无关(val 只是冻结名字),
                 // 但写入是外部可见的副作用——act 门。
-                requireActForIdentityWrite(t.span, "${TypeDisplay.type(recv)}.${t.field}")
+                requireActForIdentityWrite(t.span, "${TypeDisplay.type(recv)}.${t.field}", site = t)
                 expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
                 return
             }
@@ -463,14 +466,14 @@ internal fun Check.assign(stmt: AssignStmt) {
             val recv = lvalueType(t.receiver) ?: return
             when (recv) {
                 is SemaType.Ptr if recv.volatile -> {
-                    val targetType = volatileIndexType(recv, t.index, t.span)
+                    val targetType = volatileIndexType(recv, t.index, t.span, t)
                     expect(stmt.value.span, targetType, expr(stmt.value, expected = targetType))
                     return
                 }
 
                 is SemaType.Ptr -> {
                     // 括号律写位:&[T, N] 数组视图选一 / [T] 单元素 p[0] ≡ p[];FFI 域原位写。
-                    requireActForPtrWrite(t.span)
+                    requireActForPtrWrite(t.span, t)
                     if (recv.elem !is SemaType.Array) {
                         val lit = (t.index as? IntLit)?.value?.toInt()
                         if (lit != 0) {
@@ -517,7 +520,7 @@ internal fun Check.assign(stmt: AssignStmt) {
                         )
                         return
                     }
-                    requireActForIdentityWrite(t.span, "身份链数组下标")
+                    requireActForIdentityWrite(t.span, "身份链数组下标", site = t)
                     expect(t.index.span, SemaType.I32, expr(t.index, expected = SemaType.I32))
                     if (arr.dynBound == null) t.indexRange = provenIntRangeOf(t.index)
                     expect(stmt.value.span, arr.elem, expr(stmt.value, expected = arr.elem))
@@ -558,7 +561,7 @@ internal fun Check.assign(stmt: AssignStmt) {
             }
             if (writesThroughIdentity(t.receiver)) {
                 // 经身份对象的下标写:绑定种类无关,act 门。
-                requireActForIdentityWrite(t.span, "身份链数组下标")
+                requireActForIdentityWrite(t.span, "身份链数组下标", site = t)
             } else if (!writable(t.receiver)) {
                 diagnostics.error(Category.Alias, t.span, "只读副本不能写下标")
             }
@@ -577,17 +580,32 @@ internal fun Check.assign(stmt: AssignStmt) {
                 requireActForIdentityWrite(
                     t.span, "mut[${TypeDisplay.type(recv.elem)}][]",
                     localBox = recv.local,
+                    site = t,
                 )
                 expect(stmt.value.span, recv.elem, expr(stmt.value, expected = recv.elem))
             } else if (recv is SemaType.Ptr) {
                 if (recv.atomic) {
-                    diagnostics.error(Category.Type, t.span, "Atomic[T] 不使用 a[] 赋值；请改用 store 或 fetch_add")
-                    expr(stmt.value)
+                    if (compoundOp != null) {
+                        diagnostics.error(
+                            Category.Type, t.span,
+                            "Atomic[T] 不使用普通复合赋值；加减请用 fetch_add/fetch_sub，其他读改写请拆成显式语句",
+                        )
+                        expr((stmt.value as BinaryExpr).right)
+                        return
+                    }
+                    noteActEffect(
+                        t.span,
+                        "fun 不能执行 Atomic store（原子访问具有实际访问与同步效果）",
+                        kind = StatementEffectKind.AtomicWrite,
+                        atomicPlace = atomicPlaceKey(t.expr),
+                        site = t,
+                    )
+                    expect(stmt.value.span, recv.elem, expr(stmt.value, expected = recv.elem))
                     return
                 }
                 // 括号律写位:FFI/Volatile 指针域原位写,共享可变 → act 门。
-                if (recv.volatile) requireActForVolatileAccess(t.span, "写入")
-                else requireActForPtrWrite(t.span)
+                if (recv.volatile) requireActForVolatileAccess(t.span, "写入", t)
+                else requireActForPtrWrite(t.span, t)
                 if (recv.elem is SemaType.Array) {
                     if (recv.volatile) requireRawmem(t.span, "Volatile 整块定长内存写入")
                     // &[T, N] 整数组写:值按边界拷贝出去;对象元素视图拒绝(与选一一致)。

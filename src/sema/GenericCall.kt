@@ -226,7 +226,7 @@ internal fun Check.genericCall(
         args.forEach { expr(it) }
         return SemaType.Error
     }
-    if (decl.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act(${decl.name})")
+    if (decl.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act(${decl.name})", site = expr)
     // 使用位门移到返回位(替换后的具体 or 类型才可做 err 匹配)。
     // 第一遍：具体实参统一绑定；伪值实参暂缓。
     val argTys = args.map { expr(it) }.toMutableList()

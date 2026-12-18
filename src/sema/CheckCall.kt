@@ -414,6 +414,7 @@ private val builtinCheckHandlers: Map<String, (Check, CallExpr, List<StandardExp
  */
 internal fun Check.syscallCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
     requireSyscall(expr.span, "syscall 内建")
+    recordStatementEffect(expr.span, site = expr)
     // 架构门禁:发射只有 x86_64 inline asm 一版;aarch64 的 svc #0 变体留扩展位。
     if (target.arch != Arch.Amd64) {
         diagnostics.error(
@@ -488,7 +489,7 @@ internal fun Check.checkBareVarargArg(arg: StandardExpr) {
 
 /** print 是 act:参数限数值(非仅按位)/string/char/name/bool。 */
 internal fun Check.printCall(expr: CallExpr, args: List<StandardExpr>): SemaType {
-    noteActEffect(expr.span, "fun 不能调用 act（print）")
+    noteActEffect(expr.span, "fun 不能调用 act（print）", site = expr)
     if (args.size != 1) diagnostics.error(Category.Type, expr.span, "print 期望 1 个参数")
     else {
         val t0 = expr(args[0])
@@ -821,7 +822,7 @@ internal fun Check.directCall(
             expr.callee = NameExpr(cn, expr.callee.span).also { it.symbol = sym; it.type = sym.type }
         }
     }
-    if (fn.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act（$name）")
+    if (fn.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act（$name）", site = expr)
     // prelude 直连函数(@runtime(%%path),纯 Lumos 实现)视同 def 域可调——
     // 无 act 副作用,def 求值器可解释执行其函数体(编译期求值能力与内建时代一致)。
     val preludeDirect = sym.declFile?.startsWith("runtime://") == true
@@ -968,7 +969,7 @@ private fun Check.checkDynViewFit(
 internal fun Check.functionValueCall(
     expr: CallExpr, fn: SemaType.Fun, args: List<StandardExpr>, allowImmediate: Boolean
 ): SemaType {
-    if (fn.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act（函数值）")
+    if (fn.color == Color.Act) noteActEffect(expr.span, "fun 不能调用 act（函数值）", site = expr)
     if (currentColor == Color.Def && fn.color != Color.Def) {
         diagnostics.error(Category.Effect, expr.span, "def 只能调用 def 函数（函数值是 ${labelOf(fn.color)}）")
     }

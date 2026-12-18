@@ -57,6 +57,60 @@ class AtomicTest {
     }
 
     @Test
+    fun derefSugarIsSeqCstVolatileAndRuns() {
+        val src = """
+            @rawmem act explicit(a: Atomic[i32], value: i32) -> i32 {
+                store(a, value)
+                return load(a)
+            }
+            @rawmem act sugar(a: Atomic[i32], value: i32) -> i32 {
+                a[] = value
+                return a[]
+            }
+            @rawmem act main -> i32 {
+                val storage: [i32, 1] = i32#[41]
+                val counter = (view(storage, 1) bitcast *i32) bitcast Atomic[i32]
+                print(counter[])
+                counter[] = 9
+                print(counter[])
+                return 0
+            }
+        """.trimIndent()
+        val ir = Compiler().emitLlvm(src, "test.lm")
+        fun operations(name: String): List<String> = LlvmText.function(ir, name).lines()
+            .map { it.trim() }
+            .filter { "seq_cst" in it }
+            .map { it.replace(Regex("%[A-Za-z0-9_.]+"), "%") }
+        assertEquals(operations("fn_explicit"), operations("fn_sugar"))
+        val main = LlvmText.function(ir, "fn_main")
+        val ordered = main.lines().map { it.trim() }.filter { "seq_cst" in it }
+        assertEquals(3, ordered.size, main)
+        assertEquals(2, ordered.count { Regex("""\bload\b""").containsMatchIn(it) }, main)
+        assertEquals(1, ordered.count { Regex("""\bstore\b""").containsMatchIn(it) }, main)
+        assertTrue(ordered.all { "volatile" in it }, main)
+        assertEquals("41\n9\n", LlvmTestSupport.run(src))
+    }
+
+    @Test
+    fun derefReadModifyWriteIsTwoSeqCstAccessesRatherThanRmw() {
+        val ir = Compiler().emitLlvm(
+            """
+            act increment(counter: Atomic[i32]) {
+                counter[] = counter[] + 1
+            }
+            act main -> i32 { return 0 }
+            """.trimIndent(),
+        )
+        val increment = LlvmText.function(ir, "fn_increment")
+        val ordered = increment.lines().map { it.trim() }.filter { "seq_cst" in it }
+        assertEquals(2, ordered.size, increment)
+        assertEquals(1, ordered.count { Regex("""\bload\b""").containsMatchIn(it) }, increment)
+        assertEquals(1, ordered.count { Regex("""\bstore\b""").containsMatchIn(it) }, increment)
+        assertTrue(ordered.all { "volatile" in it }, increment)
+        assertTrue(increment.lines().none { "atomicrmw" in it }, increment)
+    }
+
+    @Test
     fun fetchAddIsOneAtomicRmwRatherThanLoadPlusStore() {
         val ir = Compiler().emitLlvm(runtimeSource, "test.lm")
         val main = LlvmText.function(ir, "fn_main")
@@ -111,20 +165,22 @@ class AtomicTest {
         reject("fun f(a: Atomic[i32]) -> i32 { return fetch_add(a, 1) }\nact main -> i32 { return 0 }", "fun 不能执行 Atomic fetch_add")
         reject("fun f(a: Atomic[i32]) -> i32 { return exchange(a, 1) }\nact main -> i32 { return 0 }", "fun 不能执行 Atomic exchange")
         reject("fun f(a: Atomic[i32]) -> i32 { return fetch_sub(a, 1) }\nact main -> i32 { return 0 }", "fun 不能执行 Atomic fetch_sub")
+        reject("fun f(a: Atomic[i32]) -> i32 { return a[] }\nact main -> i32 { return 0 }", "fun 不能执行 Atomic load")
+        reject("fun f(a: Atomic[i32]) { a[] = 1 }\nact main -> i32 { return 0 }", "fun 不能执行 Atomic store")
     }
 
     @Test
-    fun atomicPlaceSyntaxCannotBypassAtomicOperations() {
-        reject("act f(a: Atomic[i32]) -> i32 { return a[] }\nact main -> i32 { return 0 }", "Atomic[T] 不使用 a[]")
-        reject("act f(a: Atomic[i32]) { a[] = 1 }\nact main -> i32 { return 0 }", "Atomic[T] 不使用 a[] 赋值")
+    fun atomicIndexAndCompoundSyntaxCannotBypassAtomicOperations() {
         reject("act f(a: Atomic[i32]) -> i32 { return a[0] }\nact main -> i32 { return 0 }", "Atomic[T] 不使用下标")
-        reject("act f(a: Atomic[i32]) { a[] += 1 }\nact main -> i32 { return 0 }", "Atomic[T] 不使用")
+        reject("act f(a: Atomic[i32]) { a[] += 1 }\nact main -> i32 { return 0 }", "Atomic[T] 不使用普通复合赋值")
+        reject("act f(a: Atomic[i32]) { a[] -= 1 }\nact main -> i32 { return 0 }", "Atomic[T] 不使用普通复合赋值")
     }
 
     @Test
     fun atomicOperandTypesAreChecked() {
         reject("act main -> i32 { print(load(1)) ; return 0 }", "第一个参数必须是 Atomic[T]")
         reject("act f(a: Atomic[i32]) { store(a, \"bad\") }\nact main -> i32 { return 0 }", "类型不匹配")
+        reject("act f(a: Atomic[i32]) { a[] = \"bad\" }\nact main -> i32 { return 0 }", "类型不匹配")
         reject("act f(a: Atomic[i32]) { store(a) }\nact main -> i32 { return 0 }", "store 期望 2 个参数")
     }
 

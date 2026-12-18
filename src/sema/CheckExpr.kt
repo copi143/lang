@@ -829,13 +829,13 @@ internal fun Check.checkDynViewIndex(arr: SemaType.Array, index: StandardExpr, s
 }
 
 /** Volatile 下标读写共用的类型、效果与边界检查。 */
-internal fun Check.volatileIndexType(recv: SemaType.Ptr, index: StandardExpr, span: Span): SemaType {
+internal fun Check.volatileIndexType(recv: SemaType.Ptr, index: StandardExpr, span: Span, site: Any? = null): SemaType {
     if (recv.atomic) {
-        diagnostics.error(Category.Type, span, "Atomic[T] 不使用下标或 a[]；请改用 load/store/fetch_add")
+        diagnostics.error(Category.Type, span, "Atomic[T] 不使用下标；标量读写请用 a[] 或 load/store")
         expr(index)
         return SemaType.Error
     }
-    requireActForVolatileAccess(span, "下标访问")
+    requireActForVolatileAccess(span, "下标访问", site)
     val memory = recv.elem
     if (memory !is SemaType.Array) {
         val lit = (index as? IntLit)?.value?.toInt()
@@ -872,7 +872,7 @@ internal fun Check.indexExpr(expr: IndexExpr): SemaType {
     }
     // 括号律的 x[y]:指针域/身份域句柄上的选一。
     when (recv) {
-        is SemaType.Ptr if recv.volatile -> return volatileIndexType(recv, expr.index, expr.span)
+        is SemaType.Ptr if recv.volatile -> return volatileIndexType(recv, expr.index, expr.span, expr)
 
         is SemaType.Ptr -> {
             val lit = (expr.index as? IntLit)?.value?.toInt()
@@ -966,10 +966,16 @@ internal fun Check.derefExpr(expr: DerefExpr): SemaType {
     return when (recv) {
         is SemaType.Ptr -> {
             if (recv.atomic) {
-                diagnostics.error(Category.Type, expr.span, "Atomic[T] 不使用 a[]；请改用 load/store/fetch_add")
-                SemaType.Error
+                noteActEffect(
+                    expr.span,
+                    "fun 不能执行 Atomic load（原子访问具有实际访问与同步效果）",
+                    kind = StatementEffectKind.AtomicRead,
+                    atomicPlace = atomicPlaceKey(expr.receiver),
+                    site = expr,
+                )
+                recv.elem
             } else if (recv.volatile) {
-                requireActForVolatileAccess(expr.span, "读取")
+                requireActForVolatileAccess(expr.span, "读取", expr)
                 // 整块数组访问采用显式物理分块，仍属 rawmem 通道。
                 if (recv.elem is SemaType.Array) {
                     requireRawmem(expr.span, "Volatile 整块定长内存读取")
@@ -1190,11 +1196,15 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
             // act 效果已被"fun 不能调用 act"硬错覆盖,不重复点名)。条件副作用
             // 显式化为 if 形态;已点名的效果不再向上传播(每效果至多诊断一次)。
             if (rEffects > 0 && actEffectsLegal) {
+                statementEffectFrames.lastOrNull()?.nonLinear = true
                 val fired = reportDiag(
                     Diag.ShortCircuitEffect, expr.right.span,
                     "&&/|| 的右操作数含副作用,可能被短路跳过;条件副作用请写成 if 形态(如 val x = if (c) b() else false)",
                 )
-                if (fired && effectProbe.isNotEmpty()) effectProbe[effectProbe.size - 1] -= rEffects
+                if (fired) {
+                    statementEffectFrames.lastOrNull()?.diagnosed = true
+                    if (effectProbe.isNotEmpty()) effectProbe[effectProbe.size - 1] -= rEffects
+                }
             }
             SemaType.Bool
         }
@@ -1526,7 +1536,9 @@ internal fun Check.catchExpr(expr: CatchExpr, expected: SemaType? = null): SemaT
         val eSym = LocalSymbol("e", orTy.err, BindKind.Val)
         define(eSym, expr.span)
         updateSymbolDomain(eSym, leftPayload?.err, mutated = false)
-        val right = expr(expr.right, expected = orTy.ok)
+        val right = withStatementEffects(expr.right.span, pipelineRoot = pipelineRoot(expr.right)) {
+            expr(expr.right, expected = orTy.ok)
+        }
         pop()
         val afterRight = snapshotDomains()
         val rightExits = isDivergingType(right) || exprNeverFallsThrough(expr.right)
@@ -2077,7 +2089,7 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     try {
         for (stmt in expr.body.stmts) stmt(stmt, expected = null)
         expr.tailExpr?.let { tail ->
-            var t = expr(tail)
+            var t = withStatementEffects(tail.span, pipelineRoot = pipelineRoot(tail)) { expr(tail) }
             // 伪类型尾按梯子凝固(合并类型与尾节点都不能携带伪类型)。
             t = settlePseudo(t) { target -> materializeExpr(tail, target) }
             mergeLambdaExit(ctx, tail.span, t, tail)

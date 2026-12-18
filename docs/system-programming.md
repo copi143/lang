@@ -599,8 +599,9 @@ LLVM 负责保证 volatile 访问不被删除、合并或改写成普通访问�
 第一版支持：
 
 - `T` 为 8、16、32 位有符号或无符号整数；64 位目标另支持 64 位整数。
-- `load(a) -> T`：SeqCst volatile 原子读取。
-- `store(a, value)`：SeqCst volatile 原子写入。
+- `a[] -> T`：SeqCst volatile 原子读取，等价于 `load(a)`。
+- `a[] = value`：SeqCst volatile 原子写入，等价于 `store(a, value)`。
+- `load(a) -> T` / `store(a, value)`：上述简写的显式命名形式。
 - `exchange(a, value) -> T`：SeqCst volatile 原子交换，返回旧值。
 - `fetch_add(a, delta) -> T`：SeqCst volatile 原子加法，返回修改前的旧值。
 - `fetch_sub(a, delta) -> T`：SeqCst volatile 原子减法，返回修改前的旧值。
@@ -609,7 +610,7 @@ LLVM 负责保证 volatile 访问不被删除、合并或改写成普通访问�
 ```lumos
 @rawmem act bump(addr: *i32) -> i32 {
     val counter = addr bitcast Atomic[i32]
-    store(counter, 1)
+    counter[] = 1
     return fetch_add(counter, 2) // 返回旧值 1
 }
 ```
@@ -618,14 +619,15 @@ LLVM 负责保证 volatile 访问不被删除、合并或改写成普通访问�
 
 边界规则：
 
-- `Atomic[T]` 使用 `load`/`store`/`exchange`/`fetch_add`/`fetch_sub`，不提供 `a[]`、下标或普通复合赋值通道，避免把 RMW 展开成非原子的读写对。
+- 标量读写使用 `a[]` 或等价的 `load`/`store`；RMW 使用 `exchange`/`fetch_add`/`fetch_sub`。不提供下标或普通复合赋值通道，避免把 RMW 展开成非原子的读写对。
+- `a[] = a[] + 1` 是一次原子读加一次原子写，整体不是 RMW；默认触发 `statement-effect` 警告。需要原子递增时使用 `fetch_add(a, 1)`，需要显式可交错读改写时拆成两个语句。
 - 浮点、`bool`、数组、托管对象和超出目标宽度的整数属于第一版范围之外。
 - Atomic 不采用 Volatile 的块拆分策略；`exchange` 与 `fetch_*` 始终是一条原子 RMW。
 - `Atomic[T]` 暂不作为 FFI 签名类型，嵌套在签名类型树或裸 vararg 中同样被拒绝。
 - `Relaxed`、Acquire、Release、AcqRel、显式 ordering、compare-exchange 和 fence 属于后续扩展条目。
 - 原子操作不使多字段事务原子化；多字段不变量由互斥锁等事务边界承担。
 
-实现通路：`NamedType("Atomic")` → `SemaType.Ptr(elem, volatile = true, atomic = true)` → `CheckAtomic` → `LowerBuiltin` → `LowLoad`/`LowStore` 的 SeqCst 原子标记或 `LowAtomicRmw` → LLVM `seq_cst` + `volatile`。LowCheck 验证原子访问同时保留 volatile，并检查 RMW 的整数类型与指针目标。
+实现通路：`NamedType("Atomic")` → `SemaType.Ptr(elem, volatile = true, atomic = true)` → `CheckAtomic` 或 `a[]` 读写检查 → `LowerBuiltin` → `LowLoad`/`LowStore` 的 SeqCst 原子标记或 `LowAtomicRmw` → LLVM `seq_cst` + `volatile`。`LowerExpr`/`LowerControl` 的 `a[]` 形式直接复用 `lowerAtomicLoad`/`lowerAtomicStore`，不存在另一套访问语义。LowCheck 验证原子访问同时保留 volatile，并检查 RMW 的整数类型与指针目标。
 
 覆盖测试：`test/AtomicTest.kt` 覆盖 IR、运行行为、旧值语义、lambda、操作域、目标宽度、泛型标志和 FFI 边界；`test/IdentityAnalysisTest.kt` 将 Atomic 视图保守归为 `Unknown`。
 

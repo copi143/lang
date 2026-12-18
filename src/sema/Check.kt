@@ -571,7 +571,9 @@ class Check(
             // 非 Unit 函数的尾表达式:不当返回值的点名由下方出口覆盖统一发出,
             // 纯叶子未使用点名抑制;其余语句检查(Result 丢弃/调用未使用)照常。
             if (needsExit && i == body.stmts.lastIndex && s is ExprStmt) {
-                exprStmt(s, resultValue = false, expected = null, suppressPureLeafUnused = true)
+                withStatementEffects(s.span, pipelineRoot = statementPipelineRoot(s)) {
+                    exprStmt(s, resultValue = false, expected = null, suppressPureLeafUnused = true)
+                }
             } else {
                 stmt(s)
             }
@@ -756,7 +758,8 @@ class Check(
 
     /** 身份写入的效果门:fun/def 不能写身份对象(外部可见的副作用)。 */
     /** FFI 指针域写门:原位写是外部可见副作用,与身份写同律(括号律 place 写位)。 */
-    internal fun requireActForPtrWrite(span: lumos.shared.diag.Span) {
+    internal fun requireActForPtrWrite(span: lumos.shared.diag.Span, site: Any? = null) {
+        recordStatementEffect(span, site = site)
         if (currentColor != Color.Act) {
             diagnostics.error(
                 Category.Effect, span,
@@ -766,17 +769,19 @@ class Check(
     }
 
     /** Volatile 读写都是外部可观察的内存效果；noteActEffect 同时负责 lambda 颜色推断。 */
-    internal fun requireActForVolatileAccess(span: lumos.shared.diag.Span, what: String) {
-        noteActEffect(span, "fun 不能执行 volatile $what（每次访问都是外部可观察的内存效果）")
+    internal fun requireActForVolatileAccess(span: lumos.shared.diag.Span, what: String, site: Any? = null) {
+        noteActEffect(span, "fun 不能执行 volatile $what（每次访问都是外部可观察的内存效果）", site = site)
     }
 
     internal fun requireActForIdentityWrite(
         span: lumos.shared.diag.Span,
         what: String,
         localBox: Boolean = false,
+        site: Any? = null,
     ) {
         // 局部盒(fun/def 内创建)的写入对外不可见——不逃逸即纯,放行;
         // 共享身份对象(参数/act 来源)的写入是外部可见副作用,act 门。
+        if (!localBox) recordStatementEffect(span, site = site)
         if (currentColor != Color.Act && !localBox) {
             diagnostics.error(Category.Effect, span, "fun 不能写身份对象($what):写入是外部可见的副作用")
         }
@@ -958,9 +963,16 @@ class Check(
      * act 效果的统一入口：在 lambda 体内只把该 lambda 提升为 act；
      * 在具名 fun 体内仍按颜色规则报错。
      */
-    internal fun noteActEffect(span: Span, message: String) {
+    internal fun noteActEffect(
+        span: Span,
+        message: String,
+        kind: StatementEffectKind = StatementEffectKind.Generic,
+        atomicPlace: Any? = null,
+        site: Any? = null,
+    ) {
         // 效果探针:分层计数栈的栈顶累加(二元运算/调用实参各自统计子树效果数)。
         if (effectProbe.isNotEmpty()) effectProbe[effectProbe.size - 1] += 1
+        recordStatementEffect(span, kind, atomicPlace, site)
         val ctx = lambdaCtxs.lastOrNull()
         if (ctx != null) ctx.color = Color.Act
         else if (currentColor != Color.Act) diagnostics.error(Category.Effect, span, message)
@@ -969,6 +981,12 @@ class Check(
     /** 效果探针计数栈(noteActEffect 累加栈顶;probeEffects 压/弹并向上累加)。 */
     internal val effectProbe = mutableListOf<Int>()
 
+    /** 语句级效果帧；嵌套语句独立结算，不向包含语句传播。 */
+    internal val statementEffectFrames = mutableListOf<StatementEffectFrame>()
+
+    /** 语句/管道效果诊断的双遍检查去重键。 */
+    internal val statementEffectWarned = mutableSetOf<String>()
+
     /** 兄弟效果警告的行级去重键(双遍解析与嵌套组合不重复点名)。 */
     internal val siblingWarned = mutableSetOf<String>()
 
@@ -976,9 +994,15 @@ class Check(
      *  (三处调用:call 实参 / 值运算两侧 / directCall 实参。) */
     internal fun warnSiblingEffects(span: Span, message: String) {
         if (!actEffectsLegal) return
+        val frame = statementEffectFrames.lastOrNull()
+        frame?.nonLinear = true
         val key = "${currentFileKey ?: ""}:${span.line}"
-        if (siblingWarned.add(key)) {
-            reportDiag(Diag.SiblingEffect, span, message)
+        if (key in siblingWarned) {
+            // 本行已有实际 sibling 诊断；保持既有去重，但 Ignore 不进入此集合。
+            frame?.diagnosed = true
+        } else if (reportDiag(Diag.SiblingEffect, span, message)) {
+            siblingWarned += key
+            frame?.diagnosed = true
         }
     }
 

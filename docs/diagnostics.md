@@ -44,6 +44,8 @@
 | SYN-005 | nested-array-type | Warning | 显式嵌套数组类型 `[[T, M], N]` 可简写为 `[T, N, M]`,下标均可写 `x[n][m]` 或 `x[n, m]` |
 | EFF-001 | short-circuit-effect | Error | `&&`/`\|\|` 的右操作数含副作用,可能被短路跳过;条件副作用应写成 if 形态 |
 | EFF-002 | sibling-effect | Warning | 同一值运算并列组合了多个副作用;建议一行一个,先 val 绑定各效果再组合 |
+| EFF-003 | statement-effect | Warning | 一个顺序语句包含多个副作用;建议拆成多个语句,Atomic 读改写应改用单个 RMW |
+| EFF-004 | pipeline-effect | Ignore | 线性数据流管道包含多个副作用;只能与 statement-effect 同级或更宽松,更严格的配置被收敛 |
 | ALI-001 | var-never-written | Warning | var 绑定在其作用域内从未被写入(赋值/inout 实参/pin);如无写回需要,声明为 val 即可 |
 | TYP-001 | mixed-width-bitwise | Error | 按位运算的操作数宽度不一致;窄侧按符号性值保持扩展参与(逐位结果一致,下降层出 zext/sext),算术运算仍要求同型 |
 | TYP-002 | unreachable-match-arm | Warning | match 分支不可达:模式与 scrutinee 的静态可能性集合无交集,或前面的分支已覆盖全部情况 |

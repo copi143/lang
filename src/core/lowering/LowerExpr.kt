@@ -527,6 +527,8 @@ internal fun CoreToLow.FunctionLowering.lowerDeref(expr: CoreDerefExpr): LV {
         return boxSlotRead(lowerExpr(expr.receiver).value, recvTy.elem)
     }
     val ptrTy = recvTy as? SemaType.Ptr ?: error("CoreToLow: x[] 的接收者应已在 Check 限定为句柄")
+    // Atomic 的括号律简写与 load(counter) 共用同一条 SeqCst 下降路径。
+    if (ptrTy.atomic) return lowerAtomicLoad(expr.receiver)
     // 括号律取全体:&[T, N] 整数组读 = 边界拷贝构造 lumos 数组(标量视图)。
     if (ptrTy.elem is SemaType.Array) {
         val arr = ptrTy.elem as SemaType.Array
