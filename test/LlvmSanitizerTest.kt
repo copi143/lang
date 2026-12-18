@@ -610,13 +610,13 @@ class LlvmSanitizerTest {
                 print(a[0])
                 var w: [i64] = array(2)
                 w[0] = 1'i64
-                var by: [u8] = array(2)
-                by[0] = 7'u8
+                var small: [u8] = array(2)
+                small[0] = 7'u8
                 var f: [bool] = array(2)
                 f[0] = true
                 var row = Row#{ xs: array(3), flags: array(3) }
                 row.xs[0] = 0.25
-                print(w[0] + (by[0] as i64))
+                print(w[0] + (small[0] as i64))
                 i = i + 1
             }
             return 0

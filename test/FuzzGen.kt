@@ -41,7 +41,7 @@ class FuzzGen(seed: Long) {
     }
 
     private data class ArrTy(val elem: IntTy) : GT {
-        override val name = "[]${elem.name}"
+        override val name = "[${elem.name}]"
     }
 
     private val intTys = listOf(

@@ -107,7 +107,8 @@ class CompileFuzzGen(seed: Long) {
     }
 
     private data class ArrTy(val elem: Ty, val size: Int? = null) : Ty {
-        override val name: String = if (size == null) "[]${elem.name}" else "[${size}]${elem.name}"
+        // 统一数组类型语法:切片 [T],定长数组 [T, N]。
+        override val name: String = if (size == null) "[${elem.name}]" else "[${elem.name}, ${size}]"
         override val printable = false
         override val storable = true
         override val rwAble = true
