@@ -317,7 +317,7 @@ class DefEvalTest : LumosTest() {
     }
     """ expect "42\n42\n3\n3\n9\n9\n1\n1\n"
 
-    // find(码点序返回)/contains/starts_with/ends_with/upper/lower/trim/substr(字节偏移):
+    // find(码点序返回)/contains/starts_with/ends_with/upper/lower/trim/substr(标量计数):
     // def 与运行时同输入同输出;多字节串验证 find 的码点换算。
     @Test
     fun stringBuiltinsDefMatchesRuntime() = this run """
@@ -481,8 +481,29 @@ class DefEvalTest : LumosTest() {
     @Test
     fun sliceAndSubstrBoundsAreReported() {
         this run "def f() -> i32 { return len(slice(#[1, 2], 1, 5)) }\nact main -> i32 { print(f()) ; return 0 }" compile "def 求值：slice 越界"
-        this run "def f() -> string { return substr(\"中\", 1, 1) }\nact main -> i32 { print(f()) ; return 0 }" compile "def 求值：substr 切在了多字节码点中间"
+        // substr 按标量计数:"中" 只有 1 个标量,从 1 起取 1 个即越界(运行时同样 trap)。
+        this run "def f() -> string { return substr(\"中\", 1, 1) }\nact main -> i32 { print(f()) ; return 0 }" compile "def 求值：substr 越界"
+        this run "def f() -> string { return substr(\"中ab\", -1, 1) }\nact main -> i32 { print(f()) ; return 0 }" compile "def 求值：substr 越界"
     }
+
+    // substr 的 start/len 按标量计数(与 rt_sub_str、s[i] 同律):多字节串上 def 域与运行时同输出。
+    // def 域曾按字节裁剪,常量实参的 trim("中ab") 折叠成"中"而运行时是"中ab"(def fuzz 种子 96)。
+    @Test
+    fun substrCountsScalarsLikeRuntime() = this run """
+    fun rtTrim() -> string { return trim("  中ab ") }
+    def dTrim() -> string { return trim("  中ab ") }
+    fun rtSub() -> string { return substr("a中bé", 1, 2) }
+    def dSub() -> string { return substr("a中bé", 1, 2) }
+    fun rtEmpty() -> string { return substr("a中bé", 4, 0) }
+    def dEmpty() -> string { return substr("a中bé", 4, 0) }
+    act main -> i32 {
+        print(dTrim()) ; print(rtTrim())
+        print(dSub()) ; print(rtSub())
+        print(len(dSub())) ; print(len(rtSub()))
+        print(dEmpty()) ; print(rtEmpty())
+        return 0
+    }
+    """ expect "中ab\n中ab\n中b\n中b\n2\n2\n\n\n"
 
     @Test
     fun chrRejectsInvalidScalar() = this run "def f() -> char { return chr(55296) }\nact main -> i32 { print(codepoint(f())) ; return 0 }" compile "def 求值：chr 的 55296 不是合法标量值"

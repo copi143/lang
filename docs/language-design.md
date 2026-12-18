@@ -555,7 +555,7 @@ struct 字段的 unit/never 元素（**零大小槽位未实施**——布局层
   `char` 是 Unicode 标量值，`string` 是合法 UTF-8 文本；
   字符/字符串操作的当前模型见 [字符与字符串操作](char-ops.md)。
   数值内建：`abs`（整数按补码取负选择、浮点 `rt_fabs`）、`min`/`max`（同型数值，无符比较按无符语义）；
-  `substr(s, start, len)` 取子串（越界 trap）；
+  `substr(s, start, len)` 取子串（`start`/`len` 按标量计数，与 `s[i]` 一致；越界 trap；def 常量折叠同律）；
   `concat(a, b)` 拼接同元素类型数组（对象元素逐份引用）；
   `find(s, sub)` 子串首现偏移（未找到 -1）与 `contains(s, sub)`；
   `slice(a, start, len)` 拷贝切片（越界 trap，对象元素逐份引用）；

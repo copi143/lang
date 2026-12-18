@@ -625,7 +625,7 @@ class CoreEval(private val program: CoreProgram) {
             }
         }
 
-        /** def 域内建纯函数表:逐个与 rt 语义对齐(字符串内建是字节级的,find 返回码点序)。 */
+        /** def 域内建纯函数表:逐个与 rt 语义对齐(字符串内建按 Unicode 标量计数:len/s[i]/substr 同律)。 */
         private fun builtinEval(e: CoreCallExpr): CVal? {
             val callee = e.callee as? CoreNameExpr ?: return null
             if (callee.symbol !is BuiltinSymbol) return null
@@ -700,7 +700,16 @@ class CoreEval(private val program: CoreProgram) {
 
         private fun evalSubstr(e: CoreCallExpr): CVal {
             val span = e.span
-            return cut(e.span, strArg(e, 0), intArg(e, 1, "substr"), intArg(e, 2, "substr"), "substr")
+            val scalars = strArg(e, 0).codePoints().toArray()
+            val start = intArg(e, 1, "substr")
+            val len = intArg(e, 2, "substr")
+            // start/len 按 Unicode 标量计数,与 rt_sub_str 及 s[i] 下标同律(prelude 的 trim 等
+            // 以标量下标调用 substr)。按字节裁剪时 trim("中ab") 在这里成了前 3 个字节"中",
+            // 而运行时是"中ab"——常量实参折叠与运行时分叉(def fuzz 种子 96 逮住)。
+            if (start < 0 || len < 0 || start > scalars.size || len > scalars.size - start) {
+                throw abort(span, "def 求值：substr 越界（start=$start, len=$len, 长度=${scalars.size}）")
+            }
+            return CVal.S(String(scalars, start, len))
         }
 
         private fun evalCodepoint(e: CoreCallExpr): CVal {
@@ -753,28 +762,15 @@ class CoreEval(private val program: CoreProgram) {
 
         // ----- 内建求值共用辅助 -----
 
-        /** 第 i 个实参求值为字符串的字节数组。 */
-        private fun strArg(e: CoreCallExpr, i: Int): ByteArray = (evalExpr(e.args[i]) as? CVal.S ?: throw abort(
+        /** 第 i 个实参求值为字符串。 */
+        private fun strArg(e: CoreCallExpr, i: Int): String = (evalExpr(e.args[i]) as? CVal.S ?: throw abort(
             e.span,
             "def 求值：${e.callee} 的第 $i 个实参不是字符串"
-        )).v.toByteArray(Charsets.UTF_8)
+        )).v
 
         /** 第 i 个实参求值为 Int。 */
         private fun intArg(e: CoreCallExpr, i: Int, fnName: String): Int =
             intOf(evalExpr(e.args[i]), e.span, fnName).toInt()
-
-        // 字节段裁剪:先查界,再要求切在码点边界(def 比 rt 严:rt 静默产非法串,这里点名)。
-        private fun cut(span: Span, bytes: ByteArray, start: Int, len: Int, what: String): CVal.S {
-            if (start < 0 || len < 0 || start > bytes.size || len > bytes.size - start) {
-                throw abort(span, "def 求值：$what 越界（start=$start, len=$len, 长度=${bytes.size}）")
-            }
-            val lead = { b: Byte -> b.toInt() and 0xC0 != 0x80 }
-            if ((start < bytes.size && !lead(bytes[start])) || (start + len < bytes.size && !lead(bytes[start + len]))) throw abort(
-                span,
-                "def 求值：$what 切在了多字节码点中间"
-            )
-            return CVal.S(String(bytes, start, len, Charsets.UTF_8))
-        }
 
         private fun bitsOf(type: SemaType, span: Span): SemaType.Bits =
             type as? SemaType.Bits ?: throw abort(span, "def 求值期望整数类型，实际 $type")

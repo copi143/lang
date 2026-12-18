@@ -57,7 +57,7 @@ match 支持 int/bool/char 字面量、范围、or 与通配。
 表达式支持算术/位/移位/比较/逻辑/cast（按类型宽度回绕，与运行时一致）、字符串拼接/比较、数组构造/下标/len。
 以及一张**内建纯函数表**：
 len/abs/min/max、concat/slice、substr/find/contains/starts_with/ends_with/upper/lower/trim、chr/codepoint/is_ascii、str。
-逐个与 rt 语义对齐（字符串内建按字节级、find 返回码点序；越界/代理区/非法 UTF-8 等障碍在 def 域点名而非 trap）。
+逐个与 rt 语义对齐（字符串内建按 Unicode 标量计数：`len`、`s[i]`、`substr` 的 `start`/`len` 同律，`find` 返回标量序；越界/代理区/非法 UTF-8 等障碍在 def 域点名而非 trap）。
 
 lambda/fail/变体模式等不在 def 求值域，诊断消息为「暂不支持」。
 
