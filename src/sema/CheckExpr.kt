@@ -278,12 +278,12 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
             diagnostics.error(Category.Unimplemented, expr.span, expr.reason)
             SemaType.Error
         }
-        // DSL 词:词法与文法已接入,展开层尚未实现——点名一次,类型凝固为 Error(外围不级联)。
+        // 留在树里的 DSL 词(有处理器的在建树时已展开):没有处理器的点名一次;处理器已点名的
+        // 不重复报。类型一律凝固为 Error(外围不级联)。
         is DslWordExpr -> {
-            diagnostics.error(
-                Category.Unimplemented, expr.span,
-                "DSL 词 `${expr.name}` 的展开层尚未实现(词法与文法已接入)",
-            )
+            if (!expr.failed) {
+                diagnostics.error(Category.Unimplemented, expr.span, "DSL 词 `${expr.name}` 没有对应的处理器")
+            }
             SemaType.Error
         }
     }

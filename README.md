@@ -108,7 +108,7 @@ act main -> i32 {
 | 文档 | 主题 | 状态 |
 |---|---|---|
 | [docs/char-ops.md](docs/char-ops.md) | 字符与字符串操作：当前实现 | 已实现 |
-| [docs/dsl.md](docs/dsl.md) | DSL 词（名字紧贴反引号的原始正文，单行与多行两种形态） | 词法与文法已实现，展开层未接入 |
+| [docs/dsl.md](docs/dsl.md) | DSL 词（名字紧贴反引号的原始正文；接口与内嵌处理器） | 词法、文法与内嵌处理器已实现，jar 扩展包未接入 |
 | [docs/enum-table.md](docs/enum-table.md) | enum 数据表 | 已实现 |
 | [docs/lambda.md](docs/lambda.md) | Lambda 与函数值规定 | 已实现 |
 | [docs/lsp.md](docs/lsp.md) | LSP 服务（lumos-lsp） | 已实现 |

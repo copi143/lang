@@ -307,7 +307,8 @@ object Parse {
         checkMultiStrings(outcome.stream, diagnostics, fileName)
         checkDslWords(outcome.stream, diagnostics, fileName)
         if (!lenient) diagnostics.check()
-        val program = AstBuilder().build(outcome.decls, spanOf(tokens.tokens.first()))
+        // 建树时 DSL 词交给展开层(DslHost):处理器产出的定义与诊断归属这个文件。
+        val program = AstBuilder(diagnostics, fileName).build(outcome.decls, spanOf(tokens.tokens.first()))
         // 初值被换行截断的顶层声明:初值只是修复补的占位,按"含语法错误"隔离(严格装载在上方已中止)。
         val cuts = outcome.items.filterIsInstance<SyntaxItem.CutDecl>()
         if (cuts.isEmpty()) return program
@@ -335,6 +336,23 @@ object Parse {
                     fileName,
                 )
             }
+        }
+    }
+
+    /**
+     * DSL 片段解析用的解析器(展开层):与主入口共用当前这一代预测缓存——片段虽小,数量与形态不定,
+     * 不走换代机制的话静态缓存同样会累积。只用快路径(SLL + Bail):处理器产出的代码出错时整段放弃。
+     */
+    internal fun <T> parseFragment(tokens: TokenStream, parse: (LumosParser) -> T): T {
+        val generation = predictionCache
+        val parser = LumosParser(tokens)
+        parser.interpreter = ParserATNSimulator(parser, LumosParser._ATN, generation.dfas, generation.contexts)
+        parser.removeErrorListeners()
+        parser.errorHandler = BailErrorStrategy()
+        try {
+            return parse(parser)
+        } finally {
+            trimPredictionCache(generation)
         }
     }
 

@@ -23,8 +23,8 @@ import kotlin.test.assertTrue
 
 /**
  * DSL 词：名字紧贴反引号的原始正文，单行（`名字`内容``）与多行（名字紧贴三个以上反引号）两种形态。
- * 词法与文法已接入（字面量位的表达式，产出 [DslWordExpr]），展开层尚未实现——Check 对每个词点名
- * 一次未实现；词法层的问题由解码器点名。解码约定见 [DslWords]。
+ * 词法与文法已接入（字面量位的表达式，产出 [DslWordExpr]）；有处理器的词在建树时展开（见
+ * [DslExpandTest]），没有处理器的由 Check 点名。词法层的问题由解码器点名。解码约定见 [DslWords]。
  */
 class DslWordTest : LumosTest() {
 
@@ -262,7 +262,7 @@ class DslWordTest : LumosTest() {
 
     @Test
     fun checkNamesEachDslWordOnce() {
-        val d = this run "act main -> i32 {\n    val x = q`abc`\n    return 0\n}\n" compileDiagnostic "DSL 词 `q` 的展开层尚未实现"
+        val d = this run "act main -> i32 {\n    val x = q`abc`\n    return 0\n}\n" compileDiagnostic "DSL 词 `q` 没有对应的处理器"
         assertEquals(Category.Unimplemented, d.category)
         // 各个表达式位:恰一条未实现诊断,没有别的错误。
         val cases = listOf(
@@ -281,7 +281,7 @@ class DslWordTest : LumosTest() {
         // 一行里的两个词各报一条。
         val two: Result = this run "act main -> i32 {\n    val x = a`1` + b```\n 2\n```\n    return 0\n}"
         val messages = (two as Result.Compile).exception.diagnostics.map { it.message }
-        assertEquals(2, messages.count { "展开层尚未实现" in it }, messages.toString())
+        assertEquals(2, messages.count { "没有对应的处理器" in it }, messages.toString())
     }
 
     @Test

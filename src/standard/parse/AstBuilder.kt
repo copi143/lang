@@ -7,24 +7,44 @@ import lumos.shared.CharLiterals
 import lumos.shared.DslWords
 import lumos.shared.MultiLineStrings
 import lumos.shared.ParsedNumber
+import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.Span
 import lumos.shared.num.NumLit
 import lumos.shared.num.NumberLiterals
 import lumos.standard.ast.*
+import org.antlr.v4.runtime.BaseErrorListener
+import org.antlr.v4.runtime.CharStreams
+import org.antlr.v4.runtime.CommonTokenStream
+import org.antlr.v4.runtime.ListTokenSource
+import org.antlr.v4.runtime.misc.ParseCancellationException
 import org.antlr.v4.runtime.ParserRuleContext
+import org.antlr.v4.runtime.RecognitionException
+import org.antlr.v4.runtime.Recognizer
 import org.antlr.v4.runtime.Token
 import org.antlr.v4.runtime.tree.ParseTree
 import org.antlr.v4.runtime.tree.TerminalNode
 
-class AstBuilder {
+class AstBuilder internal constructor(private val dsl: DslHost) {
+    /** 常规装载:每个文件一个宿主——处理器产出的定义归属这个文件,共享定义与唯一名字也以文件为范围。 */
+    constructor(diagnostics: DiagnosticBag? = null, fileName: String? = null) : this(DslHost(diagnostics, fileName))
+
     private companion object {
         /** 列标注的合法取值；默认 unique 不需要写出。 */
         val TABLE_ATTRS = setOf("unique", "repeatable", "index")
     }
 
     /** 顶层声明逐条构建。Parse 的出错路径把"快路径已解析完的声明"与"全上下文重解析的尾部"
-     *  拼成一个列表传进来;span 取文件首 token(与整棵树的 program 上下文同位)。 */
-    fun build(decls: List<LumosParser.DeclContext>, span: Span): Program = Program(decls.flatMap { it.buildTopDecls() }, span)
+     *  拼成一个列表传进来;span 取文件首 token(与整棵树的 program 上下文同位)。
+     *  DSL 处理器为某条声明里面的词产出的定义插在这条声明之前(见 DslHost)。 */
+    fun build(decls: List<LumosParser.DeclContext>, span: Span): Program {
+        val out = mutableListOf<Decl>()
+        for (d in decls) {
+            val (before, built) = dsl.topLevel { d.buildTopDecls() }
+            out += before
+            out += built
+        }
+        return Program(out, span)
+    }
 
     /**
      * 顶层声明:能力域块展开为块内声明序列(块注解并入各声明),其余单条。
@@ -519,6 +539,17 @@ class AstBuilder {
         )
     }
 
+    /** 块里的语句逐条构建:DSL 处理器为某条语句里面的词产出的语句插在这条语句之前(见 DslHost)。 */
+    private fun buildStmts(ctxs: List<LumosParser.StmtContext>): List<Stmt> {
+        val out = mutableListOf<Stmt>()
+        for (c in ctxs) {
+            val (before, stmt) = dsl.statement { c.build() }
+            out += before
+            out += stmt
+        }
+        return out
+    }
+
     /** 块体里的语句(首句 + 后续语句 moreStmts),按书写顺序。 */
     private fun LumosParser.BraceBodyContext?.build(): List<LumosParser.StmtContext> =
         listOfNotNull(this?.stmt()) + (this?.moreStmts()?.stmt() ?: emptyList())
@@ -526,7 +557,7 @@ class AstBuilder {
     /** 统一绑定块(块位):stmt 序列原样,参数哨兵与箭头标记透传(Check 裁决:
      *  块位 params 必须为空,空参数哨兵是冗余箭头 lint)。 */
     private fun LumosParser.BraceBlockContext.build(): Block = Block(
-        this.braceBody()?.build()?.map { it.build() } ?: emptyList(),
+        buildStmts(this.braceBody()?.build() ?: emptyList()),
         span(this),
         params = this.lambdaParams()?.lambdaParam()?.map { it.build() } ?: emptyList(),
         hasArrow = this.ARROW() != null,
@@ -1113,7 +1144,7 @@ class AstBuilder {
         annotations: List<Modifier> = emptyList(),
     ): StandardExpr {
         val params = this.lambdaParams()?.lambdaParam()?.map { it.build() } ?: emptyList()
-        val parsedStmts = this.braceBody()?.build()?.map { it.build() } ?: emptyList()
+        val parsedStmts = buildStmts(this.braceBody()?.build() ?: emptyList())
         val last = parsedStmts.lastOrNull() as? ExprStmt
         val tailExpr =
             last?.expr?.takeUnless { it is ReturnExpr || it is LeaveExpr || it is BreakExpr || it is ContinueExpr }
@@ -1302,10 +1333,86 @@ class AstBuilder {
     private fun multiStringLit(token: Token): StandardExpr =
         StringLit(MultiLineStrings.parse(token.text, token.line, token.charPositionInLine).value, span(token))
 
-    /** DSL 词:名字、正文与正文起点取自统一解码器;词法层的问题(开头行、未闭合)由 Parse 点名。 */
+    /** DSL 词:名字、正文与正文起点取自统一解码器(词法层的问题由 Parse 点名),随即交给展开层——
+     *  有处理器的词在这里就换成了它产出的表达式;没有处理器的原样留着,由 Check 点名。 */
     private fun dslWordLit(token: Token): StandardExpr {
         val parsed = DslWords.parse(token.text, token.line, token.charPositionInLine)
-        return DslWordExpr(parsed.name, parsed.value, parsed.bodyLine, parsed.bodyColumn, span(token))
+        return dsl.expand(DslWordExpr(parsed.name, parsed.value, parsed.bodyLine, parsed.bodyColumn, span(token)))
+    }
+
+    internal fun topDeclsOf(d: LumosParser.DeclContext): List<Decl> = d.buildTopDecls()
+
+    internal fun statementOf(s: LumosParser.StmtContext): Stmt = s.build()
+
+    /**
+     * DSL 片段建树(展开层):处理器产出的 lumos 源码按 [atLine]/[atColumn] 对齐后当作独立输入解析,
+     * 产出的树的位置因此指回源码。无法解析时经 [fail](行, 列, 原因) 点名并返回 null。
+     * 复用本构建器的宿主:片段里的 DSL 词照常展开,共享定义与唯一名字与外层是同一份。
+     */
+    internal fun buildFragment(
+        source: String,
+        atLine: Int,
+        atColumn: Int,
+        kind: FragmentKind,
+        fail: (Int, Int, String) -> Unit,
+    ): Any? {
+        val padded = "\n".repeat((atLine - 1).coerceAtLeast(0)) + " ".repeat(atColumn.coerceAtLeast(0)) + source
+        val lexer = LumosLexer(CharStreams.fromString(padded))
+        lexer.removeErrorListeners()
+        var lexError: Triple<Int, Int, String>? = null
+        lexer.addErrorListener(object : BaseErrorListener() {
+            override fun syntaxError(
+                recognizer: Recognizer<*, *>?,
+                offendingSymbol: Any?,
+                line: Int,
+                charPositionInLine: Int,
+                msg: String,
+                e: RecognitionException?,
+            ) {
+                if (lexError == null) lexError = Triple(line, charPositionInLine, msg)
+            }
+        })
+        val tokens = CommonTokenStream(lexer)
+        tokens.fill()
+        lexError?.let { (line, column, msg) ->
+            fail(line, column, msg)
+            return null
+        }
+        // 入口规则不吃前导换行(对齐用的占位空行):从第一个真实 token 起解析。
+        val stream = CommonTokenStream(ListTokenSource(tokens.tokens.dropWhile { it.type == LumosLexer.NL }))
+        var parser: LumosParser? = null
+        val result = try {
+            Parse.parseFragment(stream) { p ->
+                parser = p
+                when (kind) {
+                    FragmentKind.Decls -> p.program().decl().flatMap { topDeclsOf(it) }
+                    FragmentKind.Stmts -> (listOf(p.stmt()) + p.moreStmts().stmt()).map(::statementOf)
+                    FragmentKind.Expr -> statementOf(p.stmt())
+                }
+            }
+        } catch (e: ParseCancellationException) {
+            val token = (e.cause as? RecognitionException)?.offendingToken
+            if (token == null) fail(atLine, atColumn, "语法错误") else fail(token.line, token.charPositionInLine, "意外的 `${token.text}`")
+            return null
+        }
+        // 入口规则之后只允许换行与结尾:片段不能再带别的东西。
+        val p = parser ?: return null
+        while (p.currentToken.type == LumosLexer.NL) p.tokenStream.consume()
+        if (p.currentToken.type != Token.EOF) {
+            fail(p.currentToken.line, p.currentToken.charPositionInLine, "意外的 `${p.currentToken.text}`")
+            return null
+        }
+        if (kind == FragmentKind.Expr) {
+            val stmt = result as? Stmt
+            val expr = (stmt as? ExprStmt)?.expr
+            if (expr == null) {
+                val actual = stmt?.let { it::class.simpleName } ?: "空"
+                fail(atLine, atColumn, "片段必须是表达式(实际是 $actual)")
+                return null
+            }
+            return expr
+        }
+        return result
     }
 
     /** 字符串字面量:解引失败(未知转义)落 UnsupportedExpr 点名。 */

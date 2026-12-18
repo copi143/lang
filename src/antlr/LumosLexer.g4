@@ -295,7 +295,7 @@ NAME: NAME_PART;
 //   不足 N 个的行只是正文(正文需要反引号行时加长开头的反引号,与 Markdown 同理)。
 // 两个反引号不是合法形态。取值、开头行合法性、未闭合与闭合规则都在 Kotlin 侧解码器(DslWords);
 // 扫描到行尾/EOF 也保留 DSTRING,让解析层给出未闭合诊断,LSP 则能把它当作覆盖光标所在区域的
-// 残缺字面量。文法已接入为字面量位的表达式;展开层尚未实现,Check 点名(见 docs/dsl.md)。
+// 残缺字面量。文法已接入为字面量位的表达式;建树时交给处理器展开,没有处理器的由 Check 点名(见 docs/dsl.md)。
 DSTRING
     : NAME_PART '```' { scanDslWord(); }
     | NAME_PART '`' { scanDslWordLine(); }

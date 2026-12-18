@@ -483,10 +483,13 @@ data class UnsupportedExpr(val reason: String, override val span: Span) : Standa
 
 /**
  * DSL 词:名字紧贴反引号的原始正文,单行形态(一个反引号)或多行形态(三个以上反引号)。
- * 词法与文法已接入,展开层尚未实现——Check 点名未实现;展开层落地时只需在 Check 之前把它换成
- * 声明或表达式,文法与构建器不再动。
+ * 词法与文法已接入;它由展开层在建树时换成语法树(见下)。
  * [value] 是正文原文(不转义;多行形态各行以 \n 连接,不含末尾换行),由名字对应的处理器解释。
  * [bodyLine]/[bodyColumn] 是正文首字符在源码中的 1 基行、0 基码点列,供处理器换算诊断位置。
+ *
+ * 展开层(见 lumos.dsl.DslProcessor):有处理器的词在建树时就换成了处理器产出的表达式,树里
+ * 不再出现本节点;留在树里的只有两种——没有处理器的([failed] 为 false,Check 点名)与处理器
+ * 点名后放弃的([failed] 为 true,诊断已由处理器报出,Check 不重复报,只把类型凝固为 Error)。
  */
 data class DslWordExpr(
     val name: String,
@@ -494,6 +497,8 @@ data class DslWordExpr(
     val bodyLine: Int,
     val bodyColumn: Int,
     override val span: Span,
+    /** 处理器已就这个词报过诊断(或放弃展开):Check 不再重复点名。 */
+    var failed: Boolean = false,
 ) : StandardExpr()
 
 /** `&f` 函数取地址:操作数限 ffi 函数名(Check 点名);类型 `*fn 签名`,

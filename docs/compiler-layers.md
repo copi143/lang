@@ -18,7 +18,7 @@ Full AST
 
 当前实现已落地 Standard AST（parse 直接产出的前端 AST,`lumos.ast.standard`）、Core AST 与 Low-level AST；
 LLVM 后端只消费 Low，经 `CoreToLow -> LowCheck -> LowToLlvm` 生成 IR；
-独立的 Full AST（宏/DSL 展开层）处于未实施状态；DSL 词的词法与文法层已先行实现（`DslWordExpr`），见 [DSL 词](dsl.md)。
+独立的 Full AST（宏/DSL 展开层）处于未实施状态；DSL 词已作为它的入口形态落地——词法、文法与建树时的展开（内嵌处理器），见 [DSL 词](dsl.md)。
 
 ## 包结构与分层约定
 
