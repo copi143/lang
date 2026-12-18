@@ -181,8 +181,10 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
     }
 
     /**
-     * 成功臂：结果类型仍是 Result(`f() or g()` 保 Result)时原样保留左侧,
-     * 否则剥 ok 载荷存入结果槽;void 结果无臂体。
+     * 成功臂：结果类型与左侧相同(同型透传)时原样保留左侧;结果类型是成功类型相同的另一个
+     * T or E'(处理链里返回 T or E' 的一环接住了左侧的错误并换成自己的:过滤块的收窄、链站引入
+     * 新错误)时把 ok 载荷重包成结果类型(与手写 `Result.ok(x)` 同形);否则剥 ok 载荷存入结果槽;
+     * void 结果无臂体。
      */
     private fun okBlockOf(
         orTy: SemaType.Or,
@@ -193,22 +195,40 @@ class LowerCatch(program: CoreProgram) : CoreRewrite(program) {
     ): List<CoreStmt> {
         val block = mutableListOf<CoreStmt>()
         if (resultName != null) {
-            val okValue = if (resultType == orTy) {
-                name(scrutName, orTy, BindKind.Val, span)
-            } else {
-                val okName = freshName("__catch_ok")
-                block += CoreBindStmt(
-                    BindKind.Val, okName,
-                    CorePayloadExpr(
-                        name(scrutName, orTy, BindKind.Val, span),
-                        ok = true,
-                        type = orTy.ok,
-                        span = span,
-                    ),
-                    span,
-                    owned = false,
-                )
-                name(okName, orTy.ok, BindKind.Val, span)
+            val okName = freshName("__catch_ok")
+            val okValue = when {
+                resultType == orTy -> name(scrutName, orTy, BindKind.Val, span)
+                resultType is SemaType.Or && resultType.ok == orTy.ok -> {
+                    // 错误侧变化:成功值重包成结果类型(载荷先借用绑定,再交给构造——与手写同形)。
+                    block += CoreBindStmt(
+                        BindKind.Val, okName,
+                        CorePayloadExpr(
+                            name(scrutName, orTy, BindKind.Val, span),
+                            ok = true,
+                            type = orTy.ok,
+                            span = span,
+                        ),
+                        span,
+                        owned = false,
+                    )
+                    CoreResultExpr(
+                        "Result", "ok", listOf(name(okName, orTy.ok, BindKind.Val, span)), resultType, span,
+                    )
+                }
+                else -> {
+                    block += CoreBindStmt(
+                        BindKind.Val, okName,
+                        CorePayloadExpr(
+                            name(scrutName, orTy, BindKind.Val, span),
+                            ok = true,
+                            type = orTy.ok,
+                            span = span,
+                        ),
+                        span,
+                        owned = false,
+                    )
+                    name(okName, orTy.ok, BindKind.Val, span)
+                }
             }
             block += CoreAssignStmt(
                 nameLValue(resultName, resultType, span),

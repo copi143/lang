@@ -1,8 +1,9 @@
 package lumos.entry.lsp
 
 import lumos.ast.*
-import lumos.standard.ast.*
+import lumos.sema.Unions
 import lumos.shared.diag.Span
+import lumos.standard.ast.*
 
 /**
  * 前端 AST 遍历骨架:SymbolQuery(悬停/跳转)、SemanticHighlight(语义高亮)、
@@ -32,6 +33,8 @@ internal abstract class StandardWalker {
             type(t.ok)
             type(t.err)
         }
+
+        is UnionType -> t.members.forEach(::type)
 
         is FunType -> {
             t.params.forEach(::type)
@@ -139,10 +142,13 @@ internal abstract class StandardWalker {
             }
         }
 
-        is CatchExpr -> {
-            expr(se.left)
-            onErrBind(se)
-            expr(se.right)
+        is OrChain -> {
+            expr(se.head)
+            // 每一环都在错误值的作用域里:先登记隐式绑定 e,再走环的表达式。
+            se.links.forEach { link ->
+                onErrBind(se)
+                expr(link.expr)
+            }
         }
 
         is IfExpr -> {
@@ -194,7 +200,7 @@ internal abstract class StandardWalker {
     protected open fun onContractDecl(d: ContractDecl) {}
 
     /** catch 的隐式错误绑定 e(在左右值之间进入 RHS 作用域);默认无动作。 */
-    protected open fun onErrBind(e: CatchExpr) {}
+    protected open fun onErrBind(e: StandardExpr) {}
 
     /** lambda:默认走参数类型 + 体 + 尾表达式；补全覆写为绑参数名。 */
     protected open fun lambdaExpr(e: LambdaExpr) {
@@ -221,7 +227,8 @@ internal abstract class StandardWalker {
                 onStructDecl(d)
                 d.fields.forEach { type(it.type) }
             }
-            is VariantTypeDecl -> {
+            // 联合是合成声明(载荷 type 位是占位,span 是类型位的联合括号):不走声明遍历。
+            is VariantTypeDecl -> if (!Unions.isUnionName(d.name)) {
                 onVariantTypeDecl(d)
                 d.variants.forEach { type(it.payload) }
             }

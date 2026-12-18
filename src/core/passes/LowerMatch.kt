@@ -64,6 +64,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
 
     private fun patternUsesTag(pattern: Pattern): Boolean = when (pattern) {
         is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
+        is Pattern.Typed -> error("LowerMatch: 带类型的绑定应已在 Check 归一为成员构造器模式")
         is Pattern.Wildcard, is Pattern.Struct, is Pattern.Tuple -> false
         is Pattern.Int, is Pattern.Result, is Pattern.Bool, is Pattern.Char, is Pattern.Range -> true
         is Pattern.Or -> pattern.alternatives.any(::patternUsesTag)
@@ -71,6 +72,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
     }
 
     private fun patternCond(pattern: Pattern, tagName: String?, scrutRef: CoreExpr? = null): CoreExpr = when (pattern) {
+        is Pattern.Typed -> error("LowerMatch: 带类型的绑定应已在 Check 归一为成员构造器模式")
         is Pattern.Struct, is Pattern.Tuple -> subPatternCond(pattern, scrutRef ?: name(tagName ?: "", SemaType.Error))
         is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
         is Pattern.Wildcard -> CoreBoolLit(true, SemaType.Bool, pattern.span)
@@ -193,6 +195,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
 
     /** struct 模式与字段子模式的条件(字段值直比;不经过 tag 视图)。 */
     private fun subPatternCond(pattern: Pattern, value: CoreExpr): CoreExpr = when (pattern) {
+        is Pattern.Typed -> error("LowerMatch: 带类型的绑定应已在 Check 归一为成员构造器模式")
         is Pattern.Tuple -> {
             val elems = (value.type as? SemaType.Struct)?.name?.let { Tuples.elements(it) } ?: emptyList()
             pattern.elements.mapIndexed { i, sub ->

@@ -370,11 +370,11 @@ internal fun Check.blockPayloadDomain(block: Block): PayloadDomains? {
 
 /**
  * 在 [Check.expr] 收口时记录 [expr] 的静态可能性集合（及字段域、Result 载荷域、条件快照）。
- * 控制流组合式（IfExpr / MatchExpr / BlockExpr / CatchExpr / run 调用）已在各自检查点写入结果域，
+ * 控制流组合式（IfExpr / MatchExpr / BlockExpr / OrChain / run 调用）已在各自检查点写入结果域，
  * 这里只按最终类型（含伪类型物化结果）做校验收口。
  */
 internal fun Check.recordExprDomain(expr: StandardExpr, ty: SemaType) {
-    if (expr is IfExpr || expr is MatchExpr || expr is BlockExpr || expr is CatchExpr || isRunCall(expr)) {
+    if (expr is IfExpr || expr is MatchExpr || expr is BlockExpr || expr is OrChain || isRunCall(expr)) {
         val clamped = domainForType(exprDomains[expr], ty)
         if (clamped != null && isBounded(clamped)) exprDomains[expr] = clamped else exprDomains.remove(expr)
         if (ty !is SemaType.Or) exprPayloads.remove(expr)
@@ -1288,7 +1288,10 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block): LoopWrit
                 is NamedArgExpr -> scanExpr(e.value, locals)
                 is BinaryExpr -> { scanExpr(e.left, locals); scanExpr(e.right, locals) }
                 is IndexExpr -> { scanExpr(e.receiver, locals); scanExpr(e.index, locals) }
-                is CatchExpr -> { scanExpr(e.left, locals); scanExpr(e.right, locals) }
+                is OrChain -> {
+                    scanExpr(e.head, locals)
+                    e.links.forEach { scanExpr(it.expr, locals) }
+                }
                 is ArrayLit -> e.elements.forEach { scanExpr(it, locals) }
                 is TupleExpr -> e.elements.forEach { scanExpr(it.expr, locals) }
                 is NewExpr -> e.fields.forEach { scanExpr(it.second, locals) }
@@ -1633,7 +1636,10 @@ internal fun Check.markUnwrittenVarsEffectivelyVal(program: Program) {
                 is NamedArgExpr -> walkExpr(e.value)
                 is BinaryExpr -> { walkExpr(e.left); walkExpr(e.right) }
                 is IndexExpr -> { walkExpr(e.receiver); walkExpr(e.index) }
-                is CatchExpr -> { walkExpr(e.left); walkExpr(e.right) }
+                is OrChain -> {
+                    walkExpr(e.head)
+                    e.links.forEach { walkExpr(it.expr) }
+                }
                 is ArrayLit -> e.elements.forEach(::walkExpr)
                 is TupleExpr -> e.elements.forEach { walkExpr(it.expr) }
                 is NewExpr -> e.fields.forEach { walkExpr(it.second) }

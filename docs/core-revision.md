@@ -480,7 +480,7 @@ pattern     = "_" | literal | NAME
 `place` 是可赋值位置的语法类，表达式形态由该类别限定。
 构造始终 `Type { field: expr }`，不增加 positional constructor 第二套记法。
 
-`or` 只通过 returnSpec 引入返回契约，不在普通 type 层引入联合类型。
+`or` 只通过 returnSpec 引入返回契约，不在普通 type 层引入联合类型（带括号的联合类型 `(A | B | C)` 是独立的类型形态，见 [union.md](union.md)，与 `or` 无关）。
 函数返回位置按最近的函数箭头归属解析；若外层成功类型本身为函数类型，要求加括号区分，例如 `-> (fun() -> T) or E` 与 `-> fun() -> T or E`。
 完整解析器按该规则落实。
 

@@ -166,7 +166,7 @@ private fun childrenOf(node: Any): List<Any> = when (node) {
             add(arm.result)
         }
     }
-    is CatchExpr -> listOf(node.left, node.right)
+    is OrChain -> listOf(node.head) + node.links.map { it.expr }
     is IfExpr -> buildList {
         add(node.cond)
         add(node.thenBlock)

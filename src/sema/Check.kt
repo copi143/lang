@@ -229,6 +229,37 @@ class Check(
 
     internal val lambdaCtxs = ArrayDeque<LambdaCtx>()
 
+    /**
+     * 立即处理型节点(Check 回填):返回 T or E 的立即处理型调用,以及由它起头且未收束的 or 链。
+     * 它们的 T or E 值只能就地处理(见 [orValueDepth] 与 CheckExpr.orChain 的门禁)。
+     */
+    internal val immediateNodes = Collections.newSetFromMap(IdentityHashMap<StandardExpr, Boolean>())
+
+    /**
+     * 正在检查「T or E 值的合法位置」的深度:return 的值、lambda 的出口值、as Result 的内侧、or 链
+     * 内部(链首与各环)。立即处理型的未收束链只允许出现在这些位置——不能落变量、当实参或当语句
+     * 丢弃(要保存须 as Result)。lambda 体是新语境(进入时清零)。
+     */
+    internal var orValueDepth = 0
+
+    internal inline fun <T> inOrValuePosition(block: () -> T): T {
+        orValueDepth++
+        try {
+            return block()
+        } finally {
+            orValueDepth--
+        }
+    }
+
+    /** or 链正在检查的这一环若是调用(括号透明):登记为链站候选;见 [CatchStation]。 */
+    internal var catchStation: CatchStation? = null
+
+    /**
+     * 正在检查的 or 带参块(`a or { *name -> … }`):参数即本环错误值的名字,由 orChain
+     * 绑定——blockValue 对它跳过块位门(参数段在块位通常被拒)与容错绑定。求值完即清空。
+     */
+    internal var orErrParamBlock: Block? = null
+
     internal val argumentAccess = ArrayDeque<Access>()
 
     /** 待物化绑定:伪类型(int/uint)符号 → 绑定值表达式;物化引擎见 CheckExpr.kt。
@@ -329,6 +360,9 @@ class Check(
     /** struct 实例化声明(修饰名 → 具体声明);check() 末尾并入 program.decls。 */
     internal val structInstantiations = LinkedHashMap<String, StructDecl>()
 
+    /** 联合类型的合成 variant 声明(规范名 → 声明);与 struct 实例化同通道并入 program.decls。 */
+    internal val unionInstantiations = LinkedHashMap<String, VariantTypeDecl>()
+
     /** 具体实例化登记(修饰名 → 绑定);符号化体检查之外,单态化通道消费。 */
     internal val genericInstantiations = LinkedHashMap<String, Pair<FunDecl, List<SemaType>>>()
 
@@ -416,8 +450,9 @@ class Check(
         program.typeSymbols.putAll(variantTypes)
         program.typeSymbols.putAll(marks)
         // 泛型 struct 实例化声明并入:Layout/下降按具体声明工作。
-        return if (structInstantiations.isEmpty()) program
-        else program.copy(decls = program.decls + structInstantiations.values.toList())
+        // 联合类型的合成 variant 声明同通道并入(布局/构造/匹配按声明工作)。
+        val synthesized = structInstantiations.values.toList() + unionInstantiations.values.toList()
+        return if (synthesized.isEmpty()) program else program.copy(decls = program.decls + synthesized)
     }
 
     /** 语境快照:所有语境字段的写点应发生在 saveCtx 窗口内——窗口外
@@ -1020,11 +1055,14 @@ class Check(
     }
 
     /** immediate(返回 T or E)调用的使用位门。
-     *  消费位(or 左侧/as Result,allowImmediate)放行返回 null;非消费位按作用域裁决:
+     *  消费位(or 链首/as Result,allowImmediate)放行返回 null;非消费位按作用域裁决:
      *  - eligible 的 fun 作用域(返回 T or E、err 匹配、无 @noautofail):合成 or fail
      *    (标记 expr.autoFail,Desugar 发 CoreCatchExpr),返回成功类型 ok;
      *  - err 不匹配/@noautofail:针对性点名,返回 null(调用方照常返回 or 类型);
-     *  - act/lambda/def/无 or 返回:维持泛型点名,返回 null。 */
+     *  - act/lambda/def/无 or 返回:维持泛型点名,返回 null。
+     *  处理链的一环(这一环恰是调用,[CatchStation])不在此点名:与到此为止的链同 T 时透传
+     *  (调用保持 or 类型——它接住了到此为止的错误,自己的错误继续向右);不同 E 仍按 fun 的
+     *  自动传播规则裁决,都不成立时静默放行类型(由 orChain 定型)。 */
     internal fun Check.immediateUseGate(
         expr: CallExpr,
         immediate: Boolean,
@@ -1032,8 +1070,25 @@ class Check(
         allowImmediate: Boolean,
         span: Span,
     ): SemaType? {
-        if (!immediate || allowImmediate) return null
+        if (!immediate) {
+            immediateNodes.remove(expr)
+            return null
+        }
+        immediateNodes += expr
+        if (allowImmediate) return null
         val ret = currentReturn as? SemaType.Or
+        val station = catchStation
+        if (station != null && station.call === expr && or != null) {
+            if (or.ok == station.leftOr.ok && or.err == station.leftOr.err) return null
+            // T 相同而 E 不同:fun 的返回 E 是包含该站 E 的联合时按既有自动传播规则处理
+            // (失败值加宽成联合成员传出),否则透传——这一环接住到此为止的错误,自己的错误继续向右传。
+            val funScope = currentColor == Color.Fun && lambdaCtxs.isEmpty() && ret != null
+            if (funScope && !currentNoAutoFail && errWidensTo(or.err, ret.err)) {
+                expr.autoFail = or
+                return or.ok
+            }
+            return null
+        }
         if (or != null && currentColor == Color.Fun && lambdaCtxs.isEmpty() && ret != null) {
             if (currentNoAutoFail) {
                 diagnostics.error(
@@ -1042,7 +1097,8 @@ class Check(
                 )
                 return null
             }
-            if (ret.err == or.err) {
+            // err 匹配 = 相同,或签名的 E 是包含调用 E 的联合(失败值自动加宽)。
+            if (errWidensTo(or.err, ret.err)) {
                 expr.autoFail = or
                 return or.ok
             }
@@ -1742,6 +1798,29 @@ internal class LoopCtx(
     var breakTargeted: Boolean = false,
 )
 
+/**
+ * 处理链的链站候选:`a or b()` 的这一环恰是调用时由 orChain 登记(求值该环期间有效,
+ * 求值完即恢复外层候选)。immediateUseGate 据此区分链站与普通调用位:与左侧同 T or E
+ * 的链站透传。按调用节点身份匹配——实参里的嵌套调用不算链站(仍在普通调用位)。
+ */
+internal class CatchStation(
+    val call: CallExpr,
+    val leftOr: SemaType.Or,
+)
+
+/**
+ * 过滤处理块(Check 回填,见 [lumos.standard.ast.BlockExpr.orFilter]):只处理 [covered] 里的错误类型,
+ * 其余重抛给右边的下一环。[inputErr] 是到达本块的错误类型(联合),[remaining] 是重抛的(收窄后的)
+ * 错误类型,块类型 = 成功类型 or remaining。[errRef] 是当前错误值在下降层的绑定名(过滤块的参数由
+ * Desugar 合成的 match 按成员分支绑定,不走 catch 的错误绑定名)。
+ */
+internal class OrFilter(
+    val inputErr: SemaType,
+    val covered: List<SemaType>,
+    val remaining: SemaType,
+    val errRef: String,
+)
+
 /** lambda 检查上下文(leave/return 的目标与退出类型合并现场)。 */
 internal class LambdaCtx(
     val expr: LambdaExpr,
@@ -1751,6 +1830,10 @@ internal class LambdaCtx(
     val label: String? = null,
     var color: Color = Color.Fun,
     var retType: SemaType? = null,
+    /** 出口值里有立即处理型值(未收束的 or 链等):lambda 的函数类型是立即处理型(调用结果须就地处理)。 */
+    var retImmediate: Boolean = false,
+    /** 期望返回类型是联合时:出口值(尾表达式/leave)按它加宽(lambdaExpr 回填;非联合为 null)。 */
+    var expectedUnionRet: SemaType.Variant? = null,
     var retDomain: Domain? = Domain.Empty,
     var retDomainUnknown: Boolean = false,
     var hasReturn: Boolean = false,

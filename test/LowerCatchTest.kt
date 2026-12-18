@@ -108,6 +108,32 @@ class LowerCatchTest {
         }
     }
 
+    // 链站透传:`return f(n) or f(n + 1)` 的链尾没有兜底,结果是 T or E——下降后链站调用
+    // 保持 or 类型(不合成 or fail:函数体里没有失败出口),return 直接送出整个 Result。
+    @Test
+    fun chainStationPassesResultThroughWithoutFailExit() {
+        val core = Compiler().lowerToCore(
+            """
+            fun f(n: i32) -> i32 or string {
+                if n <= 0 { fail "bad" }
+                return n
+            }
+            fun g(n: i32) -> i32 or string { return f(n) or f(n + 1) }
+            act main -> i32 {
+                print(g(0) or -1)
+                print(g(-3) or -1)
+                return 0
+            }
+            """.trimIndent(),
+        )
+
+        val g = core.functions.single { it.name == "g" }
+        assertTrue(findFailExits(g.body).isEmpty(), g.body.stmts.toString())
+        val exit = g.body.stmts.filterIsInstance<CoreExitStmt>().single()
+        assertEquals(ExitEffect.Success, exit.effect)
+        assertIs<SemaType.Or>(exit.value?.type)
+    }
+
     @Test
     fun symbolicFramesAreRecordedForReturnAndLeave() {
         val core = Compiler().lowerToCore(

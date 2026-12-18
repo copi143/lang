@@ -374,6 +374,115 @@ class LlvmSanitizerTest {
         "left\nleft\nright\n",
     )
 
+    // or 处理链的链站(立即处理型调用,持有型载荷):透传环的中间 Result、链上未处理错误
+    // 存入 T or E 局部、fun/act 的 return 透传与末尾兜底路径的所有权都由 ASan 兜底。
+    @Test
+    fun orChainStationsAreCleanUnderAsan() = runs(
+        """
+        fun text(n: i32) -> string or string {
+            if n < 0 { fail "bad" }
+            return "good"
+        }
+        fun pick(n: i32) -> string or string { return text(n) or text(n + 1) }
+        act pickAct(n: i32) -> string or string { return text(n) or text(n + 1) }
+        act main -> i32 {
+            print(text(1) or text(2) or "fallback")
+            print(text(-1) or text(-1) or "fallback")
+            print(pick(0) or e)
+            print(pick(-2) or e)
+            print(pickAct(0) or e)
+            print(pickAct(-2) or e)
+            // 未收束的链经 as Result 保存(持有型载荷),存下的 Result 再接着处理。
+            val saved = (text(-1) or text(-1)) as Result
+            print(saved or "fallback")
+            print(saved or e)
+            return 0
+        }
+        """.trimIndent(),
+        "good\nfallback\ngood\nbad\ngood\nbad\nfallback\nbad\n",
+    )
+
+    // 联合类型:成员值加宽(持有型载荷 string/数组)、子联合重标记、按类型拆分绑定、
+    // 错误联合(自动传播/or fail 的失败值加宽、链尾取联合)的所有权都由 ASan 兜底。
+    @Test
+    fun unionWideningIsCleanUnderAsan() = runs(
+        """
+        variant E1 {one}
+        variant E2 {two}
+        variant E3 {three}
+        fun text(n: i32) -> i32 or E1 {
+            if n < 0 { fail one }
+            return n
+        }
+        fun num(n: i32) -> i32 or E2 {
+            if n < 0 { fail two }
+            return n + 10
+        }
+        fun both(n: i32) -> i32 or (E1 | E2) {
+            val s = text(n)
+            return num(n)
+        }
+        fun pick(n: i32) -> i32 or (E1 | E2) { return text(n) or num(n) }
+        fun widen(n: i32) -> i32 or (E1 | E2 | E3) { return pick(n) }
+        fun owned(n: i32) -> i32 or (string | E2) {
+            if n == 0 { fail "boom" }
+            if n < 0 { fail two }
+            return n
+        }
+        fun kind(v: (string | [i32])) -> i32 {
+            return match v {
+                s: string => len(s)
+                xs: [i32] => xs[0]
+            }
+        }
+        fun kind3(v: (string | [i32] | bool)) -> i32 {
+            return match v {
+                s: string => len(s)
+                _: [i32] => 0
+                x: bool => if x { 1 } else { 2 }
+            }
+        }
+        act main -> i32 {
+            val a: (string | [i32]) = "hello"
+            val b: (string | [i32]) = array(3)
+            print(kind(a))
+            print(kind(b))
+            val c: (string | [i32] | bool) = a
+            val d: (string | [i32] | bool) = true
+            print(kind3(c))
+            print(kind3(d))
+            print(both(1) or -1)
+            print(both(-1) or match e {
+                x: E1 => match x { one => -2 }
+                _: E2 => -3
+            })
+            print(pick(-1) or match e {
+                x: E1 => match x { one => -2 }
+                y: E2 => match y { two => -3 }
+            })
+            print(widen(-1) or match e {
+                _: E1 => -2
+                _: E2 => -3
+                z: E3 => match z { three => -4 }
+            })
+            // 过滤处理块:持有型错误载荷(string 成员)在重抛/收窄/绑定的各条路径上的所有权。
+            print(owned(7) or { *e: string -> len(e) } or { *e: E2 -> -3 } or -5)
+            print(owned(0) or { *e: string -> len(e) } or { *e: E2 -> -3 } or -5)
+            print(owned(-1) or { *e: string -> len(e) } or { *e: E2 -> -3 } or -5)
+            // 未收束的链经 as Result 保存(持有型错误载荷),存下的 Result 再接着处理。
+            val kept = (owned(0) or { *e: E2 -> 8 }) as Result
+            print(match kept {
+                Result.ok(v) => v
+                Result.err(msg) => len(msg)
+            })
+            val kept2 = (owned(-1) or { *e: string -> 9 }) as Result
+            print(kept2 or -6)
+            return 0
+        }
+        """.trimIndent(),
+        "5\n0\n5\n1\n11\n-2\n-3\n-3\n7\n4\n-3\n4\n-6\n",
+    )
+
     @Test
     fun matchPayloadOwnershipIsCleanUnderAsan() = runs(
         """

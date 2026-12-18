@@ -588,6 +588,7 @@ class CoreEval(private val program: CoreProgram) {
         /** def 域的 match:字面量四族(int/bool/char/范围)与 or/通配;struct 模式待 struct 值。 */
         private fun matchPattern(p: Pattern, v: CVal): Boolean = when (p) {
             is Pattern.Invalid -> throw abort(p.span, "def 求值：不合法的模式字面量")
+            is Pattern.Typed -> throw abort(p.span, "def 求值：带类型的绑定应已在 Check 归一")
             is Pattern.Wildcard -> true
             is Pattern.Int -> v is CVal.I && v.v == p.value
             is Pattern.Bool -> v is CVal.B && v.v == p.value

@@ -686,7 +686,8 @@ internal fun Check.lambdaValueCall(expr: CallExpr, args: List<StandardExpr>, exp
         args.forEach { expr(it) }
         return SemaType.Error
     }
-    val t = expr(args[0], expected = expected)
+    // 期望是联合时按唯一的函数类型成员检查内层 lambda;外层调用节点随后由 expr() 尾部加宽到联合。
+    val t = expr(args[0], expected = lambdaExpected(expected, args[0]))
     if (t !is SemaType.Fun && t != SemaType.Error) {
         diagnostics.error(
             Category.Type, args[0].span,

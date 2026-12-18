@@ -26,7 +26,7 @@ private val COMPARE_OPS = setOf(BinOp.Eq, BinOp.Ne) + ORDER_COMPARE_OPS
 private val LOGIC_OPS = setOf(BinOp.BoolAnd, BinOp.BoolOr)
 
 internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, expected: SemaType? = null): SemaType {
-    val ty = when (expr) {
+    var ty = when (expr) {
         is TupleExpr -> tupleExpr(expr, expected)
 
         // 命名实参:调用绑定(directCall 入口)已重写为位置形态;到达此处
@@ -150,7 +150,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
             expr(expr.inner, allowImmediate, expected)
         }
         is ResultExpr -> resultExpr(expr, expected)
-        is WrapExpr -> wrapExpr(expr)
+        is WrapExpr -> wrapExpr(expr, expected)
 
         is UnaryMinus -> unaryMinus(expr, expected)
         is NotExpr -> notExpr(expr, expected)
@@ -222,7 +222,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         is ArrayLit -> arrayLit(expr, expected)
         is MapLit -> mapLit(expr, expected)
         is MatchExpr -> matchExpr(expr, expected)
-        is CatchExpr -> catchExpr(expr, expected)
+        is OrChain -> orChain(expr, expected, allowImmediate)
         is IfExpr -> ifExpr(expr, expected)
         is WhileExpr -> whileExpr(expr)
         is ForExpr -> forExpr(expr)
@@ -259,7 +259,9 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
                 blockValue(expr.block, expected, gated = false, bareIt = lambdaIntent)
                 SemaType.Error
             } else {
-                val t = blockValue(expr.block, expected)
+                var t = blockValue(expr.block, expected)
+                // 过滤处理块:未处理的错误重抛——块的类型是 成功类型 or 剩余错误。
+                expr.orFilter?.let { if (t != SemaType.Error) t = SemaType.Or(t, it.remaining) }
                 val dom = blockValueDomain(expr.block)
                 if (dom != null) exprDomains[expr] = dom else exprDomains.remove(expr)
                 val fdom = blockFieldDomain(expr.block)
@@ -270,7 +272,8 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
             }
         }
         is FailExpr -> failExpr(expr)
-        is LambdaExpr -> lambdaExpr(expr, expected)
+        // lambda 字面量 × 联合期望:唯一物化路径 = 恰好一个函数类型成员(按它检查,随后加宽)。
+        is LambdaExpr -> lambdaExpr(expr, lambdaExpected(expected, expr))
         is UnsupportedExpr -> {
             diagnostics.error(Category.Unimplemented, expr.span, expr.reason)
             SemaType.Error
@@ -291,6 +294,13 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         exprDomains.remove(expr)
         return expected
     }
+    // 联合的隐式加宽(含伪整型的唯一物化路径):成员类型的值在期望联合处直接合法,
+    // 节点类型定为联合并由 Desugar 合成成员构造;值域精确到该成员(见 CheckUnion.kt)。
+    widenExpr(expr, expected, ty)?.let { widened ->
+        ty = widened
+        expr.type = ty
+        return ty
+    }
     expr.type = ty
     // 禁止使用标记门控:Void 值(while/for 表达式产出)的任何使用点名——
     // 绑定/运算/实参/print 等所有消费路径都经 expr() 求值,门在此收口。
@@ -307,6 +317,10 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         expr.type = SemaType.Error
         exprDomains.remove(expr)
         return SemaType.Error
+    }
+    // 括号透明:立即处理型标记随内层。
+    if (expr is GroupExpr) {
+        if (expr.inner in immediateNodes) immediateNodes += expr else immediateNodes.remove(expr)
     }
     recordExprDomain(expr, ty)
     return ty
@@ -543,15 +557,32 @@ private fun Check.isForwardConstRef(s: ConstSymbol): Boolean {
     return ref >= cur
 }
 
-/** as Result 只能包直接返回 T or E 的调用,防重复封装。 */
-internal fun Check.wrapExpr(expr: WrapExpr): SemaType {
-    val innerTy = expr(expr.inner, allowImmediate = true)
-    return if (!immediateCall(expr.inner)) {
+/**
+ * as Result:立即处理型的 `T or E` 值 → 可存储的 Result(同型,运行期不变,只是许可的标记)。
+ * 接受返回 T or E 的直接调用,以及由它起头且未收束的 or 链(`(f(1) or f(2)) as Result`);
+ * 普通的 Result 值不能重复封装。期望是错误侧更宽的 Result 时做错误侧加宽(与 return 位同律)。
+ */
+internal fun Check.wrapExpr(expr: WrapExpr, expected: SemaType?): SemaType {
+    val inner = expr.inner
+    val innerTy = inOrValuePosition { expr(inner, allowImmediate = true) }
+    val value = unwrapGroup(inner)
+    val unhandledChain = (value as? OrChain)?.takeIf { it in immediateNodes && innerTy is SemaType.Or }
+    if (!immediateCall(inner) && unhandledChain == null) {
         diagnostics.error(
-            Category.Result, expr.span, "as Result 只能用于返回 T or E 的调用，不能重复封装普通 Result"
+            Category.Result, expr.span,
+            "as Result 只能用于返回 T or E 的调用(或其未收束的 or 链),不能重复封装普通 Result",
         )
-        SemaType.Error
-    } else innerTy
+        return SemaType.Error
+    }
+    val from = innerTy as? SemaType.Or
+    val want = expected as? SemaType.Or
+    if (from != null && want != null && from != want && from.ok == want.ok && errWidensTo(from.err, want.err)) {
+        // 链/调用节点标上错误侧加宽:下降时把 err 载荷包成期望联合的成员。
+        value.widenOr = from to want
+        value.type = want
+        return want
+    }
+    return innerTy
 }
 
 internal fun Check.unaryMinus(expr: UnaryMinus, expected: SemaType?): SemaType {
@@ -726,6 +757,14 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
     lastGenericExpectBound = false
     val from0 = if (innerIsGenericCall) expr(expr.inner, expected = resolveCastTarget(expr.target)) else expr(expr.inner)
     var from = from0
+    // as (A | B):第一版只保证能解析——成员的值在联合处自动加宽,显式转换语义未定(取成员走 match)。
+    if (expr.target.unwrapped is UnionType) {
+        diagnostics.error(
+            Category.Unimplemented, expr.span,
+            "as 联合类型的转换第一版未实现(成员的值在联合处自动加宽;按类型取成员请用 match)",
+        )
+        return SemaType.Error
+    }
     val to = resolveCastTarget(expr.target)
     // 同型 as 是合法恒等;记警告——除非它承担了实际工作:
     // 物化无后缀字面量(内侧原本是伪类型),或绑定了泛型返回位的类型参数。
@@ -1494,100 +1533,188 @@ private fun Check.arrayLitElems(expr: ArrayLit, elem: SemaType): SemaType {
     return SemaType.Array(elem)
 }
 
-internal fun Check.catchExpr(expr: CatchExpr, expected: SemaType? = null): SemaType {
-    // 期望透传给左侧调用(or 的成功类型):构造形态的契约调用按期望定位实现。
-    val left = expr(expr.left, allowImmediate = true, expected = expected?.takeIf { it !is SemaType.Or })
-    val orTy = left as? SemaType.Or
-    if (orTy == null) {
-        diagnostics.error(Category.Result, expr.span, "or 只能用于 T or E 调用或 Result")
-        expr(expr.right)
+/**
+ * or 处理链(`head or 环1 or 环2 …`:列表,没有结合律)。链首是 T or E(立即处理型调用或 Result 值);
+ * 从左到右依次尝试,每一环在到此为止的链失败时求值(错误值在该环作用域里:隐式的 e,或带参块
+ * `{ *name [: T] -> … }` 的参数),带着「剩余错误类型」这一个状态往前走:
+ *  - 兜底值 / `fail x` / 裸 `fail`(重抛全部剩余错误) / 完全处理的块:链收束为 T;
+ *  - 过滤块 `{ *e: E1 -> … }`(标注是剩余错误的真子集):减去覆盖的,其余重抛;
+ *  - 其余返回 T or E' 的表达式(链站调用、存下的 Result、括号子链):它接住了到此为止的错误,
+ *    剩余错误换成它自己的 E'。
+ * 结果类型:T 或 T or (剩余错误)。链收束后其后的环不可达(lint)。fun/act/lambda 同律:链站
+ * 不合成 or fail(见 [Check.immediateUseGate] 的链站规则)。
+ */
+internal fun Check.orChain(chain: OrChain, expected: SemaType?, allowImmediate: Boolean): SemaType {
+    // 链内部(链首与各环)是 T or E 值的合法位置。
+    val result = inOrValuePosition { orChainBody(chain, expected) }
+    // 立即处理纪律:由立即处理型调用起头的链未收束时,它的 T or E 值只能继续被处理(作链首/一环)、
+    // 经 return 传出,或显式 as Result——不能落变量、当实参或当语句丢弃(要保存须转换成 Result)。
+    // 由 Result 值起头的链不受限:那本来就是可存储的值。
+    val immediate = chain.immediateValue
+    if (immediate && result is SemaType.Or) immediateNodes += chain else immediateNodes.remove(chain)
+    if (immediate && result is SemaType.Or && !allowImmediate && orValueDepth == 0) {
+        diagnostics.error(
+            Category.Result, chain.span,
+            "or 链上未处理的错误必须就地处理:继续向右接 or、经 return 传出,或用 as Result 保存" +
+                "(不能直接绑定到变量、当实参传递或当语句丢弃)",
+        )
+        exprDomains.remove(chain)
+        exprPayloads.remove(chain)
         return SemaType.Error
     }
-    val leftPayload = exprPayloads[expr.left]
-    run {
-        val fail = expr.right as? FailExpr
-        if (fail != null && fail.value == null) {
-            val ret = currentReturn as? SemaType.Or
-            if (ret == null) {
-                diagnostics.error(Category.Result, expr.span, "or fail 只能在返回 T or E 或 Result 的函数里")
-                return SemaType.Error
+    return result
+}
+
+private fun Check.orChainBody(chain: OrChain, expected: SemaType?): SemaType {
+    // 期望透传给链首(or 的成功类型):构造形态的契约调用按期望定位实现。
+    val head = chain.head
+    val headTy = expr(head, allowImmediate = true, expected = expected?.takeIf { it !is SemaType.Or })
+    if (headTy == SemaType.Error || headTy !is SemaType.Or) {
+        if (headTy != SemaType.Error) {
+            diagnostics.error(Category.Result, chain.span, "or 只能用于 T or E 调用或 Result")
+        }
+        chain.links.forEach { expr(it.expr) }
+        return SemaType.Error
+    }
+    val okTy = headTy.ok
+    // 到此为止的链值:类型、构造器名集合(ok/err;null = 未知)与载荷域——沿链逐环推进。
+    var curOr: SemaType.Or = headTy
+    var curCtorNames = (exprDomains[head] as? Domain.Ctor)?.names
+    var curPayload = exprPayloads[head]
+    val tracked = bareTrackedSym(head)
+    var result: SemaType = headTy
+    var resultDom: Domain? = null
+    var closedAt = -1
+    var failed = false
+    // 最后一级的值是否立即处理型:链首起算;过滤块只是把未处理的错误继续传(沿用前一级),其余环
+    // (链站调用、括号子链)取自身的来源。Result 值起头、末级也是 Result 值的链是可存储的值。
+    var stageImmediate = isImmediateSource(head)
+
+    loop@ for ((index, link) in chain.links.withIndex()) {
+        val e = link.expr
+        if (closedAt >= 0) {
+            // 死尾巴:错误已被前面的环全部处理,这一环不可达(与 match 的不可达分支同为可调 lint)。
+            // 照常检查(错误值绑到 Error 类型,避免死代码里引用 e 的名字级联),下降时跳过。
+            reportDiag(Diag.UnreachableOrTail, link.span, "or 处理链的错误已被前面的环全部处理:这一环不可达")
+            push()
+            try {
+                define(LocalSymbol("e", SemaType.Error, BindKind.Val), link.span)
+                expr(e)
+            } finally {
+                pop()
             }
-            if (ret.err != orTy.err) expect(expr.span, ret.err, orTy.err)
-            fail.type = orTy.ok
-            bareTrackedSym(expr.left)?.let { sym ->
-                val st = snapshotDomains()
-                if (refineInPlace(st, sym, orTy, Domain.Ctor(setOf("ok")))) restoreDomains(st)
-            }
-            val okDom = domainForType(leftPayload?.ok, orTy.ok)
-            if (okDom != null && isBounded(okDom)) exprDomains[expr] = okDom else exprDomains.remove(expr)
-            exprPayloads.remove(expr)
-            return orTy.ok
+            continue
         }
         val afterLeft = snapshotDomains()
         val okState = copyFlowState(afterLeft)
         val errState = copyFlowState(afterLeft)
-        bareTrackedSym(expr.left)?.let { sym ->
-            refineInPlace(okState, sym, orTy, Domain.Ctor(setOf("ok")))
-            refineInPlace(errState, sym, orTy, Domain.Ctor(setOf("err")))
+        // 链首是裸名字的 Result 值时,ok/err 两个分支下的值域细化(只在第一环有意义)。
+        if (index == 0) tracked?.let { sym ->
+            refineInPlace(okState, sym, curOr, Domain.Ctor(setOf("ok")))
+            refineInPlace(errState, sym, curOr, Domain.Ctor(setOf("err")))
         }
-        // 隐式错误绑定:RHS 作用域定义 e(嵌套 catch 经 push/pop 指最内层),并承接左侧 err 载荷域。
+        if (e is FailExpr && e.value == null) {
+            // or fail:重抛全部剩余错误——外层函数的错误类型须与之兼容。链在此收束。
+            val ret = currentReturn as? SemaType.Or
+            if (ret == null) {
+                diagnostics.error(Category.Result, link.span, "or fail 只能在返回 T or E 或 Result 的函数里")
+                failed = true
+                break@loop
+            }
+            if (!errWidensTo(curOr.err, ret.err)) expect(link.span, ret.err, curOr.err)
+            e.type = okTy
+            if (index == 0) tracked?.let { sym ->
+                val st = snapshotDomains()
+                if (refineInPlace(st, sym, curOr, Domain.Ctor(setOf("ok")))) restoreDomains(st)
+            }
+            result = okTy
+            resultDom = domainForType(curPayload?.ok, okTy)
+            closedAt = index
+            continue
+        }
+        // 错误值的作用域:隐式的 e,或带参块的参数(未标注/全覆盖 = 完全处理;标注子集 = 过滤)。
         restoreDomains(errState)
         push()
-        val eSym = LocalSymbol("e", orTy.err, BindKind.Val)
-        define(eSym, expr.span)
-        updateSymbolDomain(eSym, leftPayload?.err, mutated = false)
-        val right = withStatementEffects(expr.right.span, pipelineRoot = pipelineRoot(expr.right)) {
-            expr(expr.right, expected = orTy.ok)
+        val errSym = handlerBinding(e, curOr.err, link.span)
+        define(errSym, link.span)
+        // 过滤块的参数类型是标注(收窄后的视图),到此为止的错误载荷域名空间不适用。
+        if (handlerBlockOf(e)?.orFilter == null) updateSymbolDomain(errSym, curPayload?.err, mutated = false)
+        // 环恰是调用(括号透明):登记为链站候选——与本环登记时的链同 T 时调用保持 or 类型透传。
+        val outerStation = catchStation
+        catchStation = (unwrapGroup(e) as? CallExpr)?.let { CatchStation(it, curOr) }
+        val t = try {
+            withStatementEffects(e.span, pipelineRoot = pipelineRoot(e)) {
+                expr(e, expected = okTy)
+            }
+        } finally {
+            catchStation = outerStation
+            orErrParamBlock = null
         }
         pop()
         val afterRight = snapshotDomains()
-        val rightExits = isDivergingType(right) || exprNeverFallsThrough(expr.right)
-        restoreDomains(if (rightExits) okState else mergeDomains(okState, afterRight))
-        return when {
-            right == orTy.ok -> {
-                val rDom = if (rightExits) Domain.Empty else exprDomains[expr.right]
-                val valDom = unionOrNull(leftPayload?.ok, rDom)
-                if (valDom != null && isBounded(valDom)) exprDomains[expr] = valDom else exprDomains.remove(expr)
-                exprPayloads.remove(expr)
-                orTy.ok
-            }
-            right is SemaType.Or -> {
-                if (right.ok != orTy.ok || right.err != orTy.err) {
-                    diagnostics.error(Category.Result, expr.right.span, "or 两边的 T or E 必须相同")
-                    exprDomains.remove(expr)
-                    exprPayloads.remove(expr)
-                    SemaType.Error
-                } else {
-                    val leftCtor = (exprDomains[expr.left] as? Domain.Ctor)?.names
-                    val rightCtor = (exprDomains[expr.right] as? Domain.Ctor)?.names
-                    val canLeftOk = leftCtor == null || "ok" in leftCtor
-                    if (rightCtor != null) {
-                        val cNames = LinkedHashSet<String>()
-                        if (canLeftOk) cNames += "ok"
-                        cNames.addAll(rightCtor)
-                        exprDomains[expr] = Domain.Ctor(cNames)
-                    } else {
-                        exprDomains.remove(expr)
-                    }
-                    val rp = exprPayloads[expr.right]
-                    val okMerged = unionOrNull(if (canLeftOk) leftPayload?.ok else Domain.Empty, rp?.ok)?.takeIf(::isBounded)
-                    val errFinal = rp?.err?.takeIf(::isBounded)
-                    if (okMerged != null || errFinal != null) exprPayloads[expr] = PayloadDomains(okMerged, errFinal)
-                    else exprPayloads.remove(expr)
-                    right
-                }
+        val exits = isDivergingType(t) || exprNeverFallsThrough(e)
+        restoreDomains(if (exits) okState else mergeDomains(okState, afterRight))
+        when {
+            // 兜底值 / fail x / 完全处理的块:链收束为 T(成功类型本身可以是 Result/unit,先判)。
+            t == okTy || t !is SemaType.Or -> {
+                expect(e.span, okTy, t)
+                val rDom = if (exits) Domain.Empty else exprDomains[e]
+                resultDom = unionOrNull(curPayload?.ok, rDom)?.takeIf(::isBounded)
+                result = okTy
+                closedAt = index
             }
 
-            else -> {
-                expect(expr.right.span, orTy.ok, right)
-                val rDom = if (rightExits) Domain.Empty else exprDomains[expr.right]
-                val valDom = unionOrNull(leftPayload?.ok, rDom)
-                if (valDom != null && isBounded(valDom)) exprDomains[expr] = valDom else exprDomains.remove(expr)
-                exprPayloads.remove(expr)
-                orTy.ok
+            // 下一站:这一环接住了到此为止的错误,自己的错误继续向右传(链站引入新错误;过滤块
+            // 重抛未处理的部分)。链的成功值可能来自任何一环,值域逐环合并。
+            t.ok == okTy -> {
+                val canLeftOk = curCtorNames == null || "ok" in curCtorNames
+                val rightCtor = (exprDomains[e] as? Domain.Ctor)?.names
+                curCtorNames = if (rightCtor != null) {
+                    val names = LinkedHashSet<String>()
+                    if (canLeftOk) names += "ok"
+                    names.addAll(rightCtor)
+                    names
+                } else {
+                    null
+                }
+                val rp = exprPayloads[e]
+                val okMerged = unionOrNull(if (canLeftOk) curPayload?.ok else Domain.Empty, rp?.ok)?.takeIf(::isBounded)
+                val errFinal = rp?.err?.takeIf(::isBounded)
+                curPayload = if (okMerged != null || errFinal != null) PayloadDomains(okMerged, errFinal) else null
+                stageImmediate = if (unwrapGroup(e) is BlockExpr) stageImmediate else isImmediateSource(e)
+                curOr = t
+                result = t
             }
+
+            t is SemaType.Or -> {
+                // 门禁不点名(只透传/自动传播/让到这里),链上只报这一条。
+                diagnostics.error(
+                    Category.Result, e.span,
+                    "or 两边的成功类型必须相同(链首 ${TypeDisplay.type(okTy)},这一环 ${TypeDisplay.type(t.ok)})",
+                )
+                failed = true
+                break@loop
+            }
+
         }
     }
+    chain.liveLinks = if (closedAt >= 0) closedAt + 1 else chain.links.size
+    chain.immediateValue = !failed && stageImmediate && result is SemaType.Or
+    if (failed) {
+        exprDomains.remove(chain)
+        exprPayloads.remove(chain)
+        return SemaType.Error
+    }
+    if (result is SemaType.Or) {
+        val dom = curCtorNames?.let { Domain.Ctor(it) }
+        if (dom != null && isBounded(dom)) exprDomains[chain] = dom else exprDomains.remove(chain)
+        val payload = curPayload
+        if (payload != null) exprPayloads[chain] = payload else exprPayloads.remove(chain)
+    } else {
+        if (resultDom != null && isBounded(resultDom)) exprDomains[chain] = resultDom else exprDomains.remove(chain)
+        exprPayloads.remove(chain)
+    }
+    return result
 }
 
 /** while 单形态:产出 Void(值位门控在主分派;语句位经 ExprStmt 特判调用)。 */
@@ -1627,7 +1754,8 @@ internal fun Check.returnExpr(expr: ReturnExpr): SemaType {
     rejectPinnedEscape(expr.value, expr.span, "返回 ")
     // Or 返回函数的 return x 即 Ok(x)。期望仍穿完整 Or(Result 构造需要上下文),
     // 整型伪值在此后置沉淀:按 ok 侧物化。
-    var ty = expr.value?.let { expr(it, expected = currentReturn) } ?: SemaType.Unit
+    // 返回位是 T or E 值的合法位置(未收束的 or 链可以直接 return 传出)。
+    var ty = inOrValuePosition { expr.value?.let { expr(it, expected = currentReturn) } } ?: SemaType.Unit
     if (ty is SemaType.FfiStruct) {
         // ffi struct 值是帧内存指针,不能跨函数边界返回(v1);C 结构返回经 ffi fun 物化。
         diagnostics.error(
@@ -1674,7 +1802,8 @@ internal fun Check.leaveExpr(expr: LeaveExpr): SemaType {
             lambdaCtxs[i].expr.hasLambdaExit = true
         }
     }
-    var ty = expr.value?.let { expr(it) } ?: SemaType.Unit
+    // 期望返回联合:退出值按成员加宽(与具名函数的 return 同律)。
+    var ty = inOrValuePosition { expr.value?.let { expr(it, expected = ctx.expectedUnionRet) } } ?: SemaType.Unit
     // 伪类型退出值按梯子凝固(合并类型里不能携带伪类型)。
     ty = settlePseudo(ty) { t -> expr.value?.let { materializeExpr(it, t) } }
     mergeLambdaExit(ctx, expr.span, ty, expr.value)
@@ -1973,7 +2102,7 @@ private fun exprMentionsIt(expr: StandardExpr): Boolean = when (expr) {
     is MatchExpr ->
         exprMentionsIt(expr.scrutinee) ||
             expr.arms.any { (it.guard?.let { g -> exprMentionsIt(g) } == true) || exprMentionsIt(it.result) }
-    is CatchExpr -> exprMentionsIt(expr.left) || exprMentionsIt(expr.right)
+    is OrChain -> exprMentionsIt(expr.head) || expr.links.any { exprMentionsIt(it.expr) }
     else -> false // 字面量/路径等叶子节点
 }
 
@@ -1984,11 +2113,13 @@ internal fun Check.blockValue(
     bareIt: Boolean = false,
 ): SemaType {
     // gated=false:调用方(裸块门)已点名,参数拒绝不重复;容错绑定照常。
-    if (gated) braceBlockGate(block)
+    // or 的带参块:参数是错误值的名字,orChain 已按错误类型绑定——不走块位门与容错绑定。
+    val errParam = orErrParamBlock === block
+    if (gated && !errParam) braceBlockGate(block)
     push()
     // 容错绑定:被拒绝的参数哨兵按声明类型入作用域——体检查按"假设 lambda
     // 合法"继续,避免"未定义的名字"级联,体内其余错误照常点名。
-    if (block.params.isNotEmpty()) bindBraceParams(block)
+    if (!errParam && block.params.isNotEmpty()) bindBraceParams(block)
     // 裸块 lambda 意图的 it 容错绑定(镜像 lambdaExpr 隐式绑定)。
     if (bareIt) bindBareLambdaIt(block, expected)
     block.stmts.forEachIndexed { i, s ->
@@ -2033,12 +2164,18 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
         diagnostics.error(Category.Syntax, expr.span, "标签 ${expr.label} 已在当前作用域内")
     }
     val ctx = LambdaCtx(expr, scopes.size, parent, expr.label)
+    // 期望函数类型的返回位是联合:出口值按它加宽(leave n / 尾表达式直接写成员值)。
+    ctx.expectedUnionRet = ((expected as? SemaType.Fun)?.ret as? SemaType.Variant)
+        ?.takeIf { Unions.isUnionName(it.name) }
     lambdaCtxs.addLast(ctx)
     // 循环栈不清空:lambda 不是循环跳转的边界——体内的 break/continue 指向词法上最近的
     // 循环(哪怕循环在 lambda 外),跨 lambda 的经控制帧通道(CheckExpr.markLoopCrossing)。
     expr.forwardLoops.clear()
 
     push()
+    // lambda 体是新的语境:T or E 值的合法位置不跨 lambda 边界(出口值另行进入合法位置)。
+    val savedOrValueDepth = orValueDepth
+    orValueDepth = 0
     // 隐式参数绑定 it:空参数表 lambda 从期望函数类型取得参数——元数 1 时
     // it 即该参数,元数 ≥2 时 it 为参数打包的元组;期望缺席/非函数类型则不
     // 产生绑定(it 按普通名字解析,未定义即点名)。显式参数与 it 互斥。
@@ -2089,7 +2226,9 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     try {
         for (stmt in expr.body.stmts) stmt(stmt, expected = null)
         expr.tailExpr?.let { tail ->
-            var t = withStatementEffects(tail.span, pipelineRoot = pipelineRoot(tail)) { expr(tail) }
+            var t = withStatementEffects(tail.span, pipelineRoot = pipelineRoot(tail)) {
+                inOrValuePosition { expr(tail, expected = ctx.expectedUnionRet) }
+            }
             // 伪类型尾按梯子凝固(合并类型与尾节点都不能携带伪类型)。
             t = settlePseudo(t) { target -> materializeExpr(tail, target) }
             mergeLambdaExit(ctx, tail.span, t, tail)
@@ -2105,13 +2244,16 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
         pop()
         lambdaCtxs.removeLast()
         restoreCtx(saved)
+        orValueDepth = savedOrValueDepth
     }
 
     val ret = (ctx.retType as? SemaType.PseudoInt)?.let { ladderOf(it.value, it.sign) } ?: ctx.retType ?: SemaType.Unit
     val lamDom = if (!ctx.retDomainUnknown) domainForType(ctx.retDomain, ret)?.takeIf { isBounded(it) && !isEmpty(it) } else null
     if (lamDom != null) lambdaReturnDomains[expr] = lamDom else lambdaReturnDomains.remove(expr)
-    // lambda 返回的是普通值；即使值本身是 Result，也不继承具名函数的立即处理契约。
-    val funTy = SemaType.Fun(paramTypes, ret, ctx.color, immediate = false)
+    // lambda 的函数类型:返回类型是 T or E 且出口值经由立即处理型值(未收束的 or 链)时是立即处理型
+    // (与具名函数同律:调用结果必须就地处理);否则返回的是普通值——即使值本身是 Result(as Result
+    // 得到的),也不继承立即处理契约。
+    val funTy = SemaType.Fun(paramTypes, ret, ctx.color, immediate = ret is SemaType.Or && ctx.retImmediate)
     expr.inferredRetType = ret
     expr.inferredColor = ctx.color
     expr.inferredFunType = funTy

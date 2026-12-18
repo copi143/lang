@@ -33,6 +33,13 @@ sealed interface Pattern : SharedNode {
         var resolvedVariant: VariantSymbol? = null
     }
 
+    /**
+     * 带类型的绑定 `n: T` / `_: T`(联合按成员类型拆)。只在 match 分支的顶层合法:Check 在
+     * 分支入口把它归一成成员构造器模式([Name] + resolvedVariant,内层是绑定名/通配)——
+     * 归一之后绑定树遍历、值域分析与下降层只见到标准形态,本节点不进入 Core。
+     */
+    data class Typed(val binder: String?, val type: TypeAst, override val span: Span) : Pattern
+
     /** 元组模式 (p1, p2):arity >= 2;(p) 分组归一为 p。 */
     data class Tuple(val elements: List<Pattern>, override val span: Span) : Pattern
 

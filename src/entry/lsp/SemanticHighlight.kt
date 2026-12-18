@@ -6,6 +6,7 @@ import lumos.shared.diag.DiagnosticBag
 import lumos.shared.fs.FileSystem
 import lumos.shared.fs.InMemoryFileSystem
 import lumos.parse.LumosLexer
+import lumos.sema.Unions
 import lumos.shared.QuotedNames
 import lumos.shared.MultiLineStrings
 import lumos.shared.diag.Span
@@ -277,7 +278,8 @@ object SemanticHighlight {
         // 顶层名全局唯一;变体/表行名进全局集合(match 模式与裸变体引用按名命中)。
         val variantNames = mutableSetOf<String>()
         for (decl in program.decls) when (decl) {
-            is VariantTypeDecl -> decl.variants.forEach { variantNames += it.name }
+            // 联合(匿名类型)的成员以类型命名,不进构造器名集合。
+            is VariantTypeDecl -> if (!Unions.isUnionName(decl.name)) decl.variants.forEach { variantNames += it.name }
             is EnumDecl -> decl.rows.forEach { variantNames += it.name }
             else -> {}
         }

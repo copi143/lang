@@ -8,6 +8,55 @@ import lumos.shared.diag.Span
 import kotlin.collections.*
 
 /**
+ * 带类型的绑定(`n: T` / `_: T`)归一:按 scrutinee 的联合找到载荷类型为 T 的成员,改写为成员
+ * 构造器模式([Pattern.Name] + resolvedVariant,内层是绑定名/通配)。归一之后绑定树遍历、
+ * 值域分析与下降层只见标准形态——联合就是"构造器以类型命名"的 variant。只在分支顶层
+ * (含顶层 or 模式的各分支)合法。
+ */
+private fun Check.normalizeTypedPatterns(arms: List<MatchArm>, scrut: SemaType) {
+    for (arm in arms) arm.pattern = normalizeTyped(arm.pattern, scrut, top = true)
+}
+
+private fun Check.normalizeTyped(p: Pattern, scrut: SemaType, top: Boolean): Pattern = when {
+    p is Pattern.Typed -> if (!top) {
+        diagnostics.error(Category.Type, p.span, "带类型的绑定只能作为 match 分支的顶层模式")
+        Pattern.Invalid("带类型的绑定出现在嵌套位置", p.span)
+    } else {
+        val union = scrut as? SemaType.Variant
+        val t = resolveType(p.type)
+        val member = union?.takeIf { Unions.isUnionName(it.name) }?.let { unionMember(it, t) }
+        when {
+            union == null || !Unions.isUnionName(union.name) -> {
+                diagnostics.error(
+                    Category.Type, p.span,
+                    "带类型的绑定只能用于联合类型的值(这里是 ${TypeDisplay.type(scrut)})",
+                )
+                Pattern.Invalid("带类型的绑定用于非联合类型", p.span)
+            }
+
+            member == null -> {
+                diagnostics.error(
+                    Category.Type, p.span,
+                    "联合 ${Unions.display(union.name)} 没有类型为 ${TypeDisplay.type(t)} 的成员",
+                )
+                Pattern.Invalid("带类型的绑定不是联合成员", p.span)
+            }
+
+            else -> {
+                val inner = p.binder?.let { Pattern.Name(it, null, p.span) } ?: Pattern.Wildcard(p.span)
+                Pattern.Name(member.name, inner, p.span).also { it.resolvedVariant = member }
+            }
+        }
+    }
+
+    // 顶层 or 模式:各分支分别归一(分支不得绑定,由既有规则点名)。
+    top && p is Pattern.Or && p.alternatives.any { it is Pattern.Typed } ->
+        Pattern.Or(p.alternatives.map { normalizeTyped(it, scrut, top = true) }, p.span)
+
+    else -> p
+}
+
+/**
  * match 表达式与模式绑定检查（从 CheckExpr 迁出）：
  * 穷尽性判定（按 scrutinee 的静态可能性集合，见 MatchDomain）与 [bindPattern] 的模式绑定树
  * 遍历（变体/Result/struct/元组模式）。类壳见 Check.kt。
@@ -25,6 +74,8 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
         diagnostics.error(Category.Syntax, expr.span, "match 至少需要一个分支")
         return SemaType.Error
     }
+    // 带类型的绑定(`n: T`)先归一成成员构造器模式,再走统一的绑定/值域/穷尽性流程。
+    normalizeTypedPatterns(expr.arms, scrut)
     // 在各臂执行前立即捕获 scrutinee 的值域 / 字段域 / 载荷域与快照，避免臂体或守卫改写 var 后污染判定。
     val afterScrut = snapshotDomains()
     val scrutValid = scrut != SemaType.Error
@@ -257,6 +308,8 @@ private fun Check.checkMatchCoverage(
 internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType, kind: BindKind = BindKind.Val) {
     when (pattern) {
         is Pattern.Invalid -> diagnostics.error(Category.Syntax, pattern.span, pattern.reason)
+        // 带类型的绑定已在分支入口归一成成员构造器模式(嵌套位置的降级为 Invalid),不会到达这里。
+        is Pattern.Typed -> Unit
         is Pattern.Result -> {
             if (pattern.qualifier == "Result") {
                 if (scrut !is SemaType.Or || pattern.variant !in setOf("ok", "err")) {

@@ -184,6 +184,7 @@ private fun Check.narrowUserTypes(file: String?, ast: TypeAst): List<Pair<String
                 t.args.forEach { walk(it) }
             }
             is OrType -> { walk(t.ok); walk(t.err) }
+            is UnionType -> t.members.forEach { walk(it) }
             is ParenType -> walk(t.inner)
             is PtrType -> walk(t.inner)
             is MutType -> walk(t.inner)

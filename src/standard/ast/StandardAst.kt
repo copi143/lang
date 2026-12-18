@@ -205,7 +205,26 @@ data class IndexLValue(val receiver: LValue, val index: StandardExpr, override v
 
 data class DerefLValue(val expr: StandardExpr, override val span: Span) : LValue
 
-sealed class StandardExpr : StandardNode, Expr()
+sealed class StandardExpr : StandardNode, Expr() {
+    /**
+     * 联合的隐式加宽(Check 回填):本节点的值是 [lumos.ast.VariantSymbol.payload] 类型的成员,
+     * 使用处期望它所在的联合——节点类型定为该联合,Desugar 合成成员构造器调用
+     * (与显式 `some(v)` 同形状;所有权/移动规则与显式构造一致)。null = 未加宽。
+     */
+    var widen: lumos.ast.VariantSymbol? = null
+
+    /**
+     * 子联合 → 超联合的隐式加宽(Check 回填,与 [widen] 互斥):from 联合的值使用在期望 to
+     * 联合处——节点类型定为 to,Desugar 合成按成员重标记的 match。
+     */
+    var widenUnion: Pair<SemaType.Variant, SemaType.Variant>? = null
+
+    /**
+     * 错误侧加宽(Check 回填,与 [widen]/[widenUnion] 互斥):from = `T or E1` 的值使用在期望
+     * to = `T or (E1 | E2)` 处——节点类型定为 to,Desugar 合成 ok 重包、err 侧包成联合成员的 match。
+     */
+    var widenOr: Pair<SemaType.Or, SemaType.Or>? = null
+}
 
 data class IntLit(
     val value: BigInteger,
@@ -366,12 +385,26 @@ data class MatchExpr(val scrutinee: StandardExpr, val arms: List<MatchArm>, over
     var exhaustive: Boolean = false
 }
 
-/** `left or right`:错误分支隐式绑定 e(RHS 作用域可见)。 */
-data class CatchExpr(
-    val left: StandardExpr,
-    val right: StandardExpr,
+/** or 处理链的一环:环的表达式与 or 记号的位置。 */
+class OrLink(val expr: StandardExpr, val span: Span)
+
+/**
+ * `head or link1 or link2 …`:一条处理链(列表,没有结合律——括号是显式分组的子链)。链首是
+ * T or E 的调用/Result 值/子链;从左到右依次尝试,每一环在到此为止的链失败时求值(错误值在该环的
+ * 作用域里,默认隐式绑定 e,带参块可显式命名/过滤)。兜底值与完全处理的块让链收束为 T,过滤块与
+ * 返回 T or E' 的表达式(链站调用、存下的 Result、括号子链)把未处理的错误继续向右传。
+ */
+data class OrChain(
+    val head: StandardExpr,
+    val links: List<OrLink>,
     override val span: Span,
-) : StandardExpr()
+) : StandardExpr() {
+    /** Check 回填:前多少环可达——链收束后其后的环是死尾巴(不可达),不下降。 */
+    internal var liveLinks: Int = links.size
+
+    /** Check 回填:未收束且最后一级的值是立即处理型(T or E 值必须就地处理,不能落变量)。 */
+    internal var immediateValue: Boolean = false
+}
 
 data class IfExpr(
     val cond: StandardExpr,
@@ -382,7 +415,14 @@ data class IfExpr(
 
 /** 裸块表达式:统一模型要求花括号必须绑定到语法结构——bare=true(裸 `{ ... }`)
  *  由 Check 点名拒绝;bare=false 是 unit 字面量 `()` 的既有编码(合法)。 */
-data class BlockExpr(val block: Block, override val span: Span, val bare: Boolean = false) : StandardExpr()
+data class BlockExpr(val block: Block, override val span: Span, val bare: Boolean = false) : StandardExpr() {
+    /**
+     * or 的过滤处理块(Check 回填):`a or { *e: E1 -> … } or …` 只处理标注的错误类型,其余重抛给
+     * 右边的下一环——块类型是 成功类型 or 剩余错误,Desugar 据此合成对当前错误值的 match。
+     * null = 普通块 / 完全处理的处理器块。
+     */
+    internal var orFilter: lumos.sema.OrFilter? = null
+}
 
 data class FailExpr(
     val value: StandardExpr?,
@@ -440,7 +480,8 @@ data class UnsupportedExpr(val reason: String, override val span: Span) : Standa
 data class FnAddrExpr(val operand: StandardExpr, override val span: Span) : StandardExpr()
 
 data class MatchArm(
-    val pattern: Pattern,
+    /** 分支模式。Check 归一回填:带类型的绑定(`n: T`)在分支入口改写为成员构造器模式。 */
+    var pattern: Pattern,
     val result: StandardExpr,
     override val span: Span,
     /** 守卫:模式命中且守卫为真才进臂(绑定先于守卫可见)。 */

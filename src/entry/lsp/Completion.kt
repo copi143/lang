@@ -10,6 +10,7 @@ import lumos.shared.fs.InMemoryFileSystem
 import lumos.entry.lsp.Completion.SENTINEL
 import lumos.parse.LumosLexer
 import lumos.sema.Check
+import lumos.sema.Unions
 import org.antlr.v4.runtime.CharStreams
 import org.antlr.v4.runtime.Token
 import org.eclipse.lsp4j.CompletionItemKind
@@ -125,7 +126,8 @@ object Completion {
                 )
 
                 is StructDecl -> items += Item(d.name, CompletionItemKind.Class, "struct")
-                is VariantTypeDecl -> {
+                // 联合是匿名类型(成员以类型命名,由带类型的绑定匹配):不作为构造器补全。
+                is VariantTypeDecl -> if (!Unions.isUnionName(d.name)) {
                     items += Item(d.name, CompletionItemKind.Class, "variant")
                     d.variants.forEach { v ->
                         items += Item(
@@ -171,7 +173,7 @@ object Completion {
                 items += Item("ok", CompletionItemKind.EnumMember, "Result 构造:成功")
                 items += Item("err", CompletionItemKind.EnumMember, "Result 构造:错误")
             } else {
-                (program.decls.filterIsInstance<VariantTypeDecl>().firstOrNull { it.name == receiver })
+                (program.decls.filterIsInstance<VariantTypeDecl>().firstOrNull { it.name == receiver && !Unions.isUnionName(it.name) })
                     ?.variants?.forEach { v ->
                         items += Item(
                             v.name, CompletionItemKind.EnumMember,
@@ -251,7 +253,7 @@ object Completion {
         program?.decls?.mapNotNull { d ->
             when (d) {
                 is StructDecl -> d.name
-                is VariantTypeDecl -> d.name
+                is VariantTypeDecl -> d.name.takeUnless { Unions.isUnionName(it) }
                 is EnumDecl -> d.name
                 is ContractDecl -> d.name
                 is MarkDecl -> d.name
@@ -337,7 +339,8 @@ object Completion {
     private class Cursor(val line: Int, val col: Int)
 
     private fun variantNames(program: Program): Set<String> =
-        program.decls.filterIsInstance<VariantTypeDecl>().flatMap { d -> d.variants.map { it.name } }.toSet() +
+        program.decls.filterIsInstance<VariantTypeDecl>().filterNot { Unions.isUnionName(it.name) }
+            .flatMap { d -> d.variants.map { it.name } }.toSet() +
                 program.decls.filterIsInstance<EnumDecl>().flatMap { t -> t.rows.map { it.name } }
 
     /**
@@ -385,7 +388,7 @@ object Completion {
             e.tailExpr?.let(::expr)
         }
 
-        override fun onErrBind(e: CatchExpr) {
+        override fun onErrBind(e: StandardExpr) {
             bind("e", null, null, e.span)
         }
 
@@ -520,6 +523,7 @@ object Completion {
     /** 类型注记的文本形态(细节列展示用,非权威)。 */
     internal fun typeText(t: TypeAst?): String? = when (t) {
         null -> null
+        is UnionType -> t.members.joinToString(" | ", "(", ")") { typeText(it) ?: "?" }
         is GlobalPathType -> "::${t.segments.joinToString(".")}"
         is BuiltinPathType -> t.segments.joinToString(".")
         is MutType -> "mut[${typeText(t.inner) ?: "?"}]"

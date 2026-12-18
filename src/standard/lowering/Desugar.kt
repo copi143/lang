@@ -3,9 +3,13 @@ package lumos.standard.lowering
 import lumos.ast.*
 import lumos.ast.core.*
 import lumos.standard.ast.*
+import lumos.sema.TypeDisplay
+import lumos.sema.Unions
+import lumos.sema.unwrapGroup
 import lumos.sema.isObjType
 import lumos.sema.unwrapped
 import lumos.shared.diag.InternalCompilerError
+import lumos.shared.diag.Span
 import java.math.BigInteger
 
 /** 逃逸标记注解名(ffi 签名的参数/返回位;语义见 docs/ownership.md §7)。 */
@@ -28,6 +32,9 @@ class Desugar(
     private val flatVariants: Set<String>,
 ) {
     private var nextFrameId = 0
+
+    /** 正在下降的具名函数的返回类型(裸 fail 的失败值加宽需要函数的错误类型)。 */
+    private var currentReturnType: SemaType? = null
 
     /** 从 cast 目标类型取 Check 注入的 &[T, N] 界符号(剥冗余括号后 Ptr/Addr 包 Array)。 */
     private fun dynBoundSymbolOf(target: TypeAst): Symbol? {
@@ -98,6 +105,7 @@ class Desugar(
         }
         functions += program.decls.filterIsInstance<FunDecl>().map { decl ->
             loopIds.clear()
+            currentReturnType = decl.semaReturnType ?: SemaType.Unit
             val frameId = nextFrameId++
             val frame = CoreFrame.Function(frameId)
             val sourceParams = decl.params.zip(decl.semaParams ?: List(decl.params.size) { SemaType.Unit })
@@ -409,7 +417,347 @@ class Desugar(
         is DerefLValue -> CoreDerefLValue(expr(lvalue.expr, functionFrame, lambdaFrame), lvalue.span)
     }
 
+    /**
+     * 表达式下降入口:联合的隐式加宽在此合成(节点带 Check 的加宽标记)。
+     * 节点自身按成员类型下降(Check 把节点类型定在了使用处的联合上,下降期间临时换回),
+     * 外面包一层构造器调用——与显式 `some(v)` 同形状,Core 各 pass 按变体构造识别。
+     */
     private fun expr(
+        expr: StandardExpr,
+        functionFrame: CoreFrame.Function,
+        lambdaFrame: CoreFrame.Lambda?,
+    ): CoreExpr {
+        if (expr is BlockExpr && expr.orFilter != null) return lowerOrFilter(expr, functionFrame, lambdaFrame)
+        val member = expr.widen
+        val subUnion = expr.widenUnion
+        val errWiden = expr.widenOr
+        if (member == null && subUnion == null && errWiden == null) return exprCore(expr, functionFrame, lambdaFrame)
+        val ownType = member?.payload ?: subUnion?.first ?: errWiden!!.first
+        val useSiteType = expr.type
+        expr.type = ownType
+        val core = try {
+            exprCore(expr, functionFrame, lambdaFrame)
+        } finally {
+            expr.type = useSiteType
+        }
+        return when {
+            member != null -> unionCtor(member, core, expr.span)
+            subUnion != null -> widenUnion(core, subUnion.first, subUnion.second, expr.span)
+            else -> widenOrResult(core, errWiden!!.first, errWiden.second, expr.span)
+        }
+    }
+
+    /**
+     * 子联合 → 超联合:按源联合的成员逐个重标记(下降成 match,与手写等价)。
+     * 全部成员都是目标联合的成员(Check 已保证)。
+     */
+    private fun widenUnion(value: CoreExpr, from: SemaType.Variant, to: SemaType.Variant, span: Span): CoreExpr {
+        val tmp = "<widen-union@$span>"
+        val binder = "<widen-member@$span>"
+        fun ref(name: String, ty: SemaType) = CoreNameExpr(name, LocalSymbol(name, ty, BindKind.Val), ty, span = span)
+        val arms = Unions.members(from.name)!!.map { m ->
+            val fromMember = unionMemberSymbol(from, m) ?: error("Desugar: 联合 ${from.name} 缺少成员 $m")
+            val toMember = unionMemberSymbol(to, m) ?: error("Desugar: 联合 ${to.name} 缺少成员 $m")
+            val pattern = Pattern.Name(fromMember.name, Pattern.Name(binder, null, span), span)
+                .also { it.resolvedVariant = fromMember }
+            CoreMatchArm(pattern, unionCtor(toMember, ref(binder, m), span), span)
+        }
+        val match = CoreMatchExpr(ref(tmp, from), arms, to, span, exhaustive = true)
+        // 尾表达式语句 = 块值(与 valueBlock 同形)。
+        return CoreBlockExpr(
+            CoreBlock(listOf(CoreBindStmt(BindKind.Val, tmp, value, span), CoreExprStmt(match, span)), span),
+            to,
+            span,
+        )
+    }
+
+    private fun unionCtor(member: VariantSymbol, value: CoreExpr, span: Span): CoreExpr = CoreCallExpr(
+        CoreNameExpr(member.name, member, SemaType.Variant(member.variantTypeName), span = span),
+        listOf(value),
+        SemaType.Variant(member.variantTypeName),
+        span,
+    )
+
+    /**
+     * 这一环的错误值在下降层的绑定名(与 Check.handlerBinding 一致):环是带参块时是参数名(过滤块
+     * 用内部名——块自己的 match 按成员绑定参数),否则是隐式的 e。
+     */
+    private fun orErrBindName(link: StandardExpr): String {
+        val u = unwrapGroup(link)
+        if (u is BlockExpr && u.block.params.isNotEmpty()) {
+            return u.orFilter?.errRef ?: (u.block.params.singleOrNull()?.first ?: "e")
+        }
+        return "e"
+    }
+
+    /**
+     * or 处理链的下降:逐环发 CoreCatchExpr(LowerCatch 不动)。第 j 环的 catch 以「到此为止的链值」
+     * 为左侧,右侧是本环的值;本环未收束(值是 T or E')时,右侧是以本环的值为左侧的下一环 catch。
+     * 从最后一环向前折叠;链收束后的死尾巴(Check 标记)不下降。
+     */
+    private fun lowerOrChain(chain: OrChain, functionFrame: CoreFrame.Function, lambdaFrame: CoreFrame.Lambda?): CoreExpr {
+        val live = chain.liveLinks
+        val headOr = chain.head.type as? SemaType.Or
+            ?: error("Desugar: or 链首不是 T or E(${chain.head.type})")
+        val last = chain.links[live - 1].expr
+        val lastFail = last as? FailExpr
+        // 最后一环:值(收束),或裸 fail(重抛)。
+        var right: CoreExpr? = null
+        var rightTy: SemaType
+        var bareFailTarget: CoreFrame? = null
+        if (lastFail != null && lastFail.value == null) {
+            rightTy = chain.type
+            bareFailTarget = if (lastFail.label == null) {
+                functionFrame
+            } else {
+                lambdaChain.lastOrNull { it.first == lastFail.label }?.second
+                    ?: error("Desugar: 未知 fail 标签 ${lastFail.label}")
+            }
+        } else {
+            right = expr(last, functionFrame, lambdaFrame)
+            rightTy = chain.type
+        }
+        // 倒数第二环向前:这些环都未收束(值是 T or E'),它们的值是下一环 catch 的左侧。
+        for (k in live - 2 downTo 0) {
+            val link = chain.links[k]
+            val value = expr(link.expr, functionFrame, lambdaFrame)
+            val valueOr = link.expr.type as? SemaType.Or
+                ?: error("Desugar: or 链中间的环收束后仍有后续环(下降不变量破坏)")
+            right = lowerCatchStage(
+                left = value, leftOr = valueOr, right = right!!, rightTy = rightTy,
+                bareFail = false, failTarget = null,
+                errBind = orErrBindName(chain.links[k + 1].expr), span = chain.links[k + 1].span,
+                functionFrame = functionFrame,
+            )
+            bareFailTarget = null
+        }
+        // 链首那一环:右侧(第一环的值,或以第一环的值为左侧的下一环 catch)在第一环的错误值作用域里求值。
+        return lowerCatchStage(
+            left = expr(chain.head, functionFrame, lambdaFrame), leftOr = headOr,
+            right = right, rightTy = rightTy,
+            bareFail = bareFailTarget != null, failTarget = bareFailTarget,
+            errBind = orErrBindName(chain.links[0].expr), span = chain.links[0].span,
+            functionFrame = functionFrame,
+        )
+    }
+
+    /**
+     * 一环 catch 的下降:左侧(到此为止的链值)失败时在错误值的作用域里求值右侧,结果类型就是
+     * 右侧的类型。两侧错误类型相同时同型透传;左侧的错误是右侧错误的一部分(链站等引入新错误)时,
+     * 左侧先加宽到右侧类型;其余(收窄、或不相关)交给 LowerCatch 的错误侧变化形态——成功臂把载荷
+     * 重包成结果类型。
+     */
+    private fun lowerCatchStage(
+        left: CoreExpr,
+        leftOr: SemaType.Or,
+        right: CoreExpr?,
+        rightTy: SemaType,
+        bareFail: Boolean,
+        failTarget: CoreFrame?,
+        errBind: String,
+        span: Span,
+        functionFrame: CoreFrame.Function,
+    ): CoreExpr {
+        if (bareFail) {
+            return widenBareFail(left, leftOr, rightTy, span, failTarget ?: functionFrame)
+        }
+        val r = right!!
+        // 未收束的一环:值是 T or E'(成功类型与链一致)。收束环的值就是成功类型 T——T 本身可以是
+        // Result/unit 等,所以按「成功类型是否一致」区分,不能只看是不是 T or E。
+        val rightOr = (rightTy as? SemaType.Or)?.takeIf { it.ok == leftOr.ok }
+            ?: return CoreCatchExpr(left, r, rightTy, span, errBind = errBind)
+        if (rightOr == leftOr) return CoreCatchExpr(left, r, rightOr, span, errBind = errBind)
+        if (errSubset(leftOr.err, rightOr.err)) {
+            return CoreCatchExpr(widenOrResult(left, leftOr, rightOr, span), r, rightOr, span, errBind = errBind)
+        }
+        return CoreCatchExpr(left, r, rightOr, span, errBind = errBind)
+    }
+
+    private fun coreRef(name: String, ty: SemaType, span: Span) =
+        CoreNameExpr(name, LocalSymbol(name, ty, BindKind.Val), ty, span = span)
+
+    /**
+     * 过滤处理块 `a or { *e: E1 -> … } or …`:只处理标注的错误类型,其余重抛给右边的下一环。
+     * 下降成对当前错误值的 match:命中成员 → ok(块体,块内参数绑定到该成员);其余 → err(错误值
+     * 收窄到剩余错误类型)。块类型 成功类型 or 剩余错误 由 Check 回填([lumos.sema.OrFilter])。
+     */
+    private fun lowerOrFilter(block: BlockExpr, functionFrame: CoreFrame.Function, lambdaFrame: CoreFrame.Lambda?): CoreExpr {
+        val info = block.orFilter!!
+        val resTy = block.type as? SemaType.Or ?: error("Desugar: 过滤处理块的类型不是 T or 剩余错误(${block.type})")
+        val input = info.inputErr as? SemaType.Variant
+            ?: error("Desugar: 过滤处理块的输入错误类型不是联合(${info.inputErr})")
+        val span = block.span
+        val paramName = block.block.params.single().first
+        // 标注是子联合时,参数的类型是该联合(Check 解析标注时已按规范名登记)。
+        val annotUnion = if (info.covered.size > 1) {
+            SemaType.Variant(info.covered.map { TypeDisplay.type(it) }.sorted().joinToString(" | ", "(", ")"))
+        } else {
+            null
+        }
+        // 块体按成功类型下降(节点类型是使用处的 T or 剩余错误)。
+        val useSiteType = block.type
+        block.type = resTy.ok
+        val body = try {
+            exprCore(block, functionFrame, lambdaFrame)
+        } finally {
+            block.type = useSiteType
+        }
+        val bodyStmts = (body as CoreBlockExpr).block.stmts
+        val tmp = "<or-filter@$span>"
+        val arms = info.covered.map { m ->
+            val member = unionMemberSymbol(input, m) ?: error("Desugar: 联合 ${input.name} 缺少成员 $m")
+            val pattern = Pattern.Name(member.name, Pattern.Name(tmp, null, span), span)
+                .also { it.resolvedVariant = member }
+            // 参数绑定:标注是单个成员时直接绑该成员;标注是子联合时把成员值加宽成标注的联合。
+            val bound = if (annotUnion != null) {
+                val toMember = unionMemberSymbol(annotUnion, m) ?: error("Desugar: 联合 ${annotUnion.name} 缺少成员 $m")
+                unionCtor(toMember, coreRef(tmp, m, span), span)
+            } else {
+                coreRef(tmp, m, span)
+            }
+            val okBody = CoreBlockExpr(
+                CoreBlock(listOf(CoreBindStmt(BindKind.Val, paramName, bound, span)) + bodyStmts, span),
+                resTy.ok,
+                span,
+            )
+            CoreMatchArm(pattern, CoreResultExpr("Result", "ok", listOf(okBody), resTy, span), span)
+        } + CoreMatchArm(
+            Pattern.Wildcard(span),
+            CoreResultExpr("Result", "err", listOf(convertErr(coreRef(info.errRef, input, span), input, resTy.err, span)), resTy, span),
+            span,
+        )
+        return CoreMatchExpr(coreRef(info.errRef, input, span), arms, resTy, span, exhaustive = true)
+    }
+
+    /**
+     * 错误值在错误类型间的转换(沿联合的包含关系,加宽与收窄通用):相同原样;单个成员 → 联合:
+     * 构造成该成员;联合 → 联合/单个成员:按源联合的成员逐个重标记——成员在目标联合里就构造成
+     * 目标成员,恰是目标的单个成员类型就取出,其余成员的分支在这条路径上不可达(Check 已保证
+     * 运行时只会出现目标里的类型),给零值兜底。
+     */
+    private fun convertErr(value: CoreExpr, from: SemaType, to: SemaType, span: Span): CoreExpr {
+        if (from == to) return value
+        val toUnion = (to as? SemaType.Variant)?.takeIf { Unions.isUnionName(it.name) }
+        val fromUnion = (from as? SemaType.Variant)?.takeIf { Unions.isUnionName(it.name) }
+        if (fromUnion == null) {
+            val member = toUnion?.let { unionMemberSymbol(it, from) }
+                ?: error("Desugar: 错误值无法从 $from 转换到 $to")
+            return unionCtor(member, value, span)
+        }
+        val tmp = "<or-member@$span>"
+        val arms = Unions.members(fromUnion.name)!!.map { m ->
+            val member = unionMemberSymbol(fromUnion, m) ?: error("Desugar: 联合 ${fromUnion.name} 缺少成员 $m")
+            val pattern = Pattern.Name(member.name, Pattern.Name(tmp, null, span), span)
+                .also { it.resolvedVariant = member }
+            val out = when {
+                toUnion != null -> unionMemberSymbol(toUnion, m)?.let { unionCtor(it, coreRef(tmp, m, span), span) }
+                m == to -> coreRef(tmp, m, span)
+                else -> null
+            } ?: CoreZeroExpr(to, span)
+            CoreMatchArm(pattern, out, span)
+        }
+        val match = CoreMatchExpr(coreRef(tmp, from, span), arms, to, span, exhaustive = true)
+        return CoreBlockExpr(
+            CoreBlock(listOf(CoreBindStmt(BindKind.Val, tmp, value, span), CoreExprStmt(match, span)), span),
+            to,
+            span,
+        )
+    }
+
+    /** 错误类型的子集关系(与 Check.errWidensTo 同律):相同、成员、或子联合。 */
+    private fun errSubset(inner: SemaType, outer: SemaType): Boolean {
+        if (inner == outer) return true
+        val outerUnion = outer as? SemaType.Variant ?: return false
+        if (!Unions.isUnionName(outerUnion.name)) return false
+        val innerMembers = if (inner is SemaType.Variant && Unions.isUnionName(inner.name)) Unions.members(inner.name)!! else listOf(inner)
+        return innerMembers.all { unionMemberSymbol(outerUnion, it) != null }
+    }
+
+    /** 联合成员的权威符号(Check 登记在 program.typeSymbols)。 */
+    private fun unionMemberSymbol(union: SemaType.Variant, member: SemaType): VariantSymbol? =
+        (program.typeSymbols[union.name] as? VariantTypeSymbol)?.variants?.firstOrNull { it.payload == member }
+
+    /**
+     * 裸 fail 形态的 catch(or fail / 自动传播):函数的 E 是包含左侧 E 的联合时,重抛的失败值
+     * 要加宽——Check 没有值节点可标记,这里改写成与手写 `x or fail <成员>(e)` 相同的显式形态
+     * (绑定 e,右侧 fail 带构造值);否则维持裸形态。
+     */
+    private fun widenBareFail(
+        left: CoreExpr,
+        leftOr: SemaType.Or,
+        resultType: SemaType,
+        span: Span,
+        target: CoreFrame,
+    ): CoreExpr {
+        val funErr = (currentReturnType as? SemaType.Or)?.err as? SemaType.Variant
+        if (funErr == null || !Unions.isUnionName(funErr.name) || funErr == leftOr.err) {
+            return CoreCatchExpr(
+                left,
+                CoreFailExpr(value = null, target = target, type = resultType, span = span),
+                resultType,
+                span,
+            )
+        }
+        // 重抛的失败值 e 加宽成联合成员;e 本身是子联合时按成员重标记。
+        val e = CoreNameExpr("e", LocalSymbol("e", leftOr.err, BindKind.Val), leftOr.err, span = span)
+        val member = unionMemberSymbol(funErr, leftOr.err)
+        val subUnion = (leftOr.err as? SemaType.Variant)?.takeIf { Unions.isUnionName(it.name) }
+        val wrapped = when {
+            member != null -> unionCtor(member, e, span)
+            subUnion != null -> widenUnion(e, subUnion, funErr, span)
+            else -> return CoreCatchExpr(
+                left,
+                CoreFailExpr(value = null, target = target, type = resultType, span = span),
+                resultType,
+                span,
+            )
+        }
+        return CoreCatchExpr(
+            left,
+            CoreFailExpr(value = wrapped, target = target, type = SemaType.Never, span = span),
+            resultType,
+            span,
+            errBind = "e",
+        )
+    }
+
+    /**
+     * 错误侧的类型调整(Or → Or,成功类型相同):`T or E1` 的值作为 `T or E2` 使用(E2 是 E1 的超联合
+     * 或子集)——ok 原样重包,err 侧的载荷经 [convertErr] 重标记。下降成对 Result 的 match(与手写
+     * 等价),全走既有通道。
+     */
+    private fun widenOrResult(value: CoreExpr, from: SemaType.Or, to: SemaType.Or, span: Span): CoreExpr {
+        if (from == to) return value
+        if (from.ok != to.ok) error("Desugar: 错误侧类型调整要求成功类型相同($from → $to)")
+        val tmp = "<widen-or@$span>"
+        val ok = "<widen-ok@$span>"
+        val err = "<widen-err@$span>"
+        val arms = listOf(
+            CoreMatchArm(
+                Pattern.Result("Result", "ok", Pattern.Name(ok, null, span), span),
+                CoreResultExpr("Result", "ok", listOf(coreRef(ok, from.ok, span)), to, span),
+                span,
+            ),
+            CoreMatchArm(
+                Pattern.Result("Result", "err", Pattern.Name(err, null, span), span),
+                CoreResultExpr(
+                    "Result", "err",
+                    listOf(convertErr(coreRef(err, from.err, span), from.err, to.err, span)),
+                    to, span,
+                ),
+                span,
+            ),
+        )
+        val match = CoreMatchExpr(coreRef(tmp, from, span), arms, to, span, exhaustive = true)
+        // 尾表达式语句 = 块值(与 valueBlock 同形)。
+        return CoreBlockExpr(
+            CoreBlock(listOf(CoreBindStmt(BindKind.Val, tmp, value, span), CoreExprStmt(match, span)), span),
+            to,
+            span,
+        )
+    }
+
+    private fun exprCore(
         expr: StandardExpr,
         functionFrame: CoreFrame.Function,
         lambdaFrame: CoreFrame.Lambda?,
@@ -655,14 +1003,9 @@ class Desugar(
             expr.span,
             instantiation = expr.instantiation,
         )
-            if (expr.autoFail != null) {
-                CoreCatchExpr(
-                    core,
-                    CoreFailExpr(value = null, target = functionFrame, type = expr.type, span = expr.span),
-                    expr.type,
-                    expr.span,
-                )
-            } else core
+            // 自动传播合成的 or fail:函数的 E 是包含调用 E 的联合时,失败值加宽成联合成员。
+            if (expr.autoFail != null) widenBareFail(core, expr.autoFail!!, expr.type, expr.span, functionFrame)
+            else core
         }
 
         is NewExpr -> CoreNewExpr(
@@ -706,14 +1049,7 @@ class Desugar(
             exhaustive = expr.exhaustive,
         )
 
-        is CatchExpr -> CoreCatchExpr(
-            expr(expr.left, functionFrame, lambdaFrame),
-            expr(expr.right, functionFrame, lambdaFrame),
-            expr.type,
-            expr.span,
-            // 错误绑定隐式为 e:非 or fail 的 RHS 一律携带(or fail 发散,不需要槽)。
-            errBind = if (expr.right is FailExpr && expr.right.value == null) null else "e",
-        )
+        is OrChain -> lowerOrChain(expr, functionFrame, lambdaFrame)
 
         is IfExpr -> CoreIfExpr(
             expr(expr.cond, functionFrame, lambdaFrame),

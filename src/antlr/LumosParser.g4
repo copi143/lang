@@ -148,6 +148,9 @@ typePrimary
 	| MUT LBRACK type RBRACK // 下方的 qualifiedName 为 mut 时的情况，之后合并
 	| qualifiedName (LBRACK type (COMMA type)* RBRACK)? // 名称 + 泛型实参
     | LPAREN type RPAREN
+    // 联合类型 (A | B | C):必须带括号(与 T or E、或模式、契约代数的 | 区分);
+    // 成员是 typePrimary——函数类型等自带括号,成员里不出现 or
+    | LPAREN typePrimary (PIPE typePrimary)+ RPAREN
     ;
 
 // 元组类型 (T1, T2, ...) / (x: T1, y: T2, ...):至少两元;(T) 是分组。
@@ -301,6 +304,7 @@ pattern
     : structPattern
     | tuplePattern
     | parenPattern
+    | NAME COLON type // 带类型的绑定 n: T(联合按成员类型拆;仅 match 分支顶层合法)
     | NUM (DOTDOT NUM)?
     | CHAR
     | CHAR_CODE

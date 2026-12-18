@@ -49,7 +49,7 @@ object TypeDisplay {
         is SemaType.Map -> "Map[${type(t.key)}, ${type(t.value)}]"
         is SemaType.Struct -> Tuples.display(t.name) ?: t.name
         is SemaType.FfiStruct -> "ffi[${t.name}]"
-        is SemaType.Variant -> t.name
+        is SemaType.Variant -> Unions.display(t.name) ?: t.name
         is SemaType.Mark -> t.name
         is SemaType.Or -> "${type(t.ok)} or ${type(t.err)}"
         is SemaType.Fun -> "${t.color.label}(${t.params.joinToString(", ") { type(it) }}) -> ${type(t.ret)}"
@@ -85,14 +85,16 @@ object TypeDisplay {
         )
 
         is VariantTypeSymbol -> {
-            val members =
-                sym.variants.joinToString(" · ") { v -> v.payload?.let { "${v.name}(${type(it)})" } ?: v.name }
+            // 联合:成员就是类型本身(没有另外的标签)。
+            val members = Unions.display(sym.name)
+                ?: sym.variants.joinToString(" · ") { v -> v.payload?.let { "${v.name}(${type(it)})" } ?: v.name }
             lumos("variant ${sym.name}", members)
         }
 
         is VariantSymbol -> {
             val payload = sym.payload?.let { "(${type(it)})" } ?: ""
-            lumos("${sym.variantTypeName}::${sym.name}$payload")
+            val shown = if (Unions.isUnionName(sym.variantTypeName)) sym.payload?.let(::type) ?: sym.name else sym.name
+            lumos("${sym.variantTypeName}::$shown$payload")
         }
 
         is MarkSymbol -> lumos("mark ${sym.name}", "编译期名义标记,运行时擦除")

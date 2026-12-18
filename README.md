@@ -117,6 +117,7 @@ act main -> i32 {
 | [docs/versioning.md](docs/versioning.md) | 函数版本化与上下文敏感 ABI | 部分实现 |
 | [docs/array-semantics.md](docs/array-semantics.md) | 数组语义与存储中立 | 部分实现 |
 | [docs/result.md](docs/result.md) | or、Result 与 as Result：当前实现 | 已实现 |
+| [docs/union.md](docs/union.md) | 联合类型 `(A \| B \| C)`：当前实现 | 已实现 |
 
 ### 开发阶段
 

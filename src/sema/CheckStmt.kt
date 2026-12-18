@@ -8,6 +8,7 @@ package lumos.sema
 import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
+import lumos.shared.diag.Diag
 import lumos.shared.diag.Span
 
 internal fun Check.enterLoop(span: Span, label: String?): LoopCtx {
@@ -88,7 +89,16 @@ internal fun Check.bindStmt(stmt: BindStmt) {
         }
         return
     }
-    val declaredTy = stmt.type?.let { resolveType(it) }
+    val declaredTy = stmt.type?.let {
+        // 标注里手写 T or E:RES-001 可调(Error 维持拦截)。放行后等同 Result[T, E] 标注
+        // (`val x: i32 or Err = (f(1) or f(2)) as Result`),未使用仍由 Result 规则点名。
+        if (it is OrType) reportDiag(
+            Diag.OrBindType, it.span,
+            "val/var 绑定手动标注了 T or E 类型——T or E 只能用于函数返回位置;存储结果请使用 Result[T, E]," +
+                "或让 or 处理链继续向右传播(--lint or-bind-type=warning|ignore 放行)",
+        )
+        resolveType(it, bindPosition = true)
+    }
     val valueTy = expr(stmt.value, expected = declaredTy)
     val ty = declaredTy ?: valueTy
     expect(stmt.value.span, ty, valueTy)
@@ -768,6 +778,8 @@ internal fun Check.mergeLambdaExit(ctx: LambdaCtx, span: Span, ty: SemaType, val
     // never 出口(return/fail 等发散尾)不进返回类型合并;全部出口皆发散时
     // retType 保持 null,按 Unit 出口补齐的路径由 blockAlwaysExits 排除。
     if (ty == SemaType.Error || ty == SemaType.Never || ty is SemaType.VoidNever) return
+    // 出口值经由立即处理型值(未收束的 or 链等):lambda 的调用结果须就地处理。
+    if (valueExpr != null && tailIsImmediate(valueExpr)) ctx.retImmediate = true
     val old = ctx.retType
     if (old == null || old == SemaType.Error) {
         ctx.retType = ty

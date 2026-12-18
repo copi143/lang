@@ -66,6 +66,14 @@ enum class Diag(
         Category.Type, 2, "unreachable-match-arm", LintLevel.Warning,
         "match 分支不可达:模式与 scrutinee 的静态可能性集合无交集,或前面的分支已覆盖全部情况",
     ),
+    UnreachableOrTail(
+        Category.Type, 4, "unreachable-or-tail", LintLevel.Warning,
+        "or 处理链的错误已被前面的处理块全部处理,其后的 or 不可达(死代码;兜底可留作日后新增错误类型的默认处理)",
+    ),
+    DuplicateUnionMember(
+        Category.Type, 3, "duplicate-union-member", LintLevel.Warning,
+        "联合类型 (A | B) 的成员重复(含嵌套展平后的重复);成员是集合,重复项去重后照常成立,去重后只剩一个成员时类型退化为该成员",
+    ),
     // ---- 别名(ALI):val/var/COW 写回 ----
     VarNeverWritten(
         Category.Alias, 1, "var-never-written", LintLevel.Warning,
@@ -87,6 +95,11 @@ enum class Diag(
     PublicSignatureVisibility(
         Category.Name, 4, "pub-signature-visibility", LintLevel.Warning,
         "pub 声明的签名引用了没写 pub 的用户类型(文件私有/包内可见);包外拿得到值却写不出这个类型",
+    ),
+    // ---- 错误处理(RES):T or E 的位置纪律 ----
+    OrBindType(
+        Category.Result, 1, "or-bind-type", LintLevel.Error,
+        "val/var 标注里手写 T or E 类型(而非 Result[T, E]):T or E 只能用于函数返回位置,存储结果请使用 Result[T, E](降级后等同 Result 标注;值仍须经 as Result 得到)",
     ),
     ;
 

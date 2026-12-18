@@ -264,9 +264,9 @@ private class LambdaPositionScan(private val check: Check, root: Block) {
                     scanExpr(arm.result, other)
                 }
             }
-            is CatchExpr -> {
-                scanExpr(e.left, other)
-                scanExpr(e.right, other)
+            is OrChain -> {
+                scanExpr(e.head, other)
+                e.links.forEach { scanExpr(it.expr, other) }
             }
             is IfExpr -> {
                 scanExpr(e.cond, other)
@@ -492,9 +492,9 @@ private class EscapeScan(private val check: Check, private val paramName: String
                 expr.arms.forEach { scanExpr(it.result) }
             }
 
-            is CatchExpr -> {
-                scanExpr(expr.left)
-                scanExpr(expr.right)
+            is OrChain -> {
+                scanExpr(expr.head)
+                expr.links.forEach { scanExpr(it.expr) }
             }
 
             is IfExpr -> {

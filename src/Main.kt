@@ -74,6 +74,9 @@ fun main(args: Array<String>) {
         System.err.println("  --lint statement-effect=error|warning|ignore      (默认 warning)")
         System.err.println("  --lint pipeline-effect=error|warning|ignore       (默认 ignore;只能与语句规则同级或更宽松)")
         System.err.println("  --lint var-never-written=error|warning|ignore     (默认 warning)")
+        System.err.println("  --lint or-bind-type=error|warning|ignore         (默认 error;val/var 手动标注 T or E)")
+        System.err.println("  --lint duplicate-union-member=error|warning|ignore  (默认 warning;联合类型成员重复)")
+        System.err.println("  --lint unreachable-or-tail=error|warning|ignore     (默认 warning;or 处理链的错误已被全部处理,其后的 or 不可达)")
         exitProcess(2)
     }
     try {

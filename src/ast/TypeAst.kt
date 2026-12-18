@@ -70,6 +70,12 @@ data class AddrType(val inner: TypeAst, override val span: Span) : TypeAst
 
 data class OrType(val ok: TypeAst, val err: TypeAst, override val span: Span) : TypeAst
 
+/**
+ * 联合类型 `(A | B | C)`:以类型为构造器的匿名 variant(必须带括号,与 `T or E`、或模式、
+ * 契约代数区分)。成员唯一、嵌套自动展平、顺序无关;Check 解析时去糖为匿名 variant。
+ */
+data class UnionType(val members: List<TypeAst>, override val span: Span) : TypeAst
+
 data class ParenType(val inner: TypeAst, override val span: Span) : TypeAst
 
 data class FunType(

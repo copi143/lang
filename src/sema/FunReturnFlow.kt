@@ -243,7 +243,10 @@ private fun Check.analyzeFunDeclReturns(
                 is NamedArgExpr -> walkExpr(e.value)
                 is BinaryExpr -> { walkExpr(e.left); walkExpr(e.right) }
                 is IndexExpr -> { walkExpr(e.receiver); walkExpr(e.index) }
-                is CatchExpr -> { walkExpr(e.left); walkExpr(e.right) }
+                is OrChain -> {
+                    walkExpr(e.head)
+                    e.links.forEach { walkExpr(it.expr) }
+                }
                 is ArrayLit -> e.elements.forEach(::walkExpr)
                 is TupleExpr -> e.elements.forEach { walkExpr(it.expr) }
                 is NewExpr -> e.fields.forEach { walkExpr(it.second) }
@@ -493,17 +496,28 @@ private fun Check.analyzeFunDeclReturns(
                         }
                     }
                 }
-                is CatchExpr -> {
-                    walkExpr(e.left, inLambda, caught = true)
-                    val rightFail = e.right as? FailExpr
-                    if (rightFail != null && rightFail.value == null && ret is SemaType.Or) {
-                        // `left or fail`：把 left 的失败集合并入当前函数（left 的 ok 类型可与当前函数不同）。
-                        val leftOr = evalStaticOr(
-                            e.left, ret, localForOk, localForErr, localOrs, lookupSummary, 0, requireOkMatch = false,
-                        )
-                        addFailFromOr(leftOr)
-                    } else {
-                        walkExpr(e.right, inLambda, caught = false)
+                is OrChain -> {
+                    // 链首的失败交给处理链。逐环推进:未收束的环把自己的错误继续向右传(其中的调用
+                    // 已被链接住,不参与自动失败传播),它的值是下一环的「到此为止的链值」;收束环的值
+                    // 就是链的结果(其中的调用照常参与自动传播)。`… or fail` 把到此为止的链值的失败集
+                    // 并入当前函数(其 ok 类型可与当前函数不同)。链收束后的环不可达,不走。
+                    walkExpr(e.head, inLambda, caught = true)
+                    var stage: StandardExpr = e.head
+                    for (link in e.links) {
+                        val le = link.expr
+                        if (le is FailExpr && le.value == null) {
+                            if (ret is SemaType.Or) {
+                                val soFar = evalStaticOr(
+                                    stage, ret, localForOk, localForErr, localOrs, lookupSummary, 0, requireOkMatch = false,
+                                )
+                                addFailFromOr(soFar)
+                            }
+                            break
+                        }
+                        val closes = le.type !is SemaType.Or
+                        walkExpr(le, inLambda, caught = !closes)
+                        if (closes) break
+                        stage = le
                     }
                 }
                 is CastExpr -> {
@@ -711,6 +725,16 @@ internal fun Check.evalStaticCtor(
 ): Domain.Ctor? {
     if (depth > MAX_DOMAIN_DEPTH) return null
     fun single(name: String) = Domain.Ctor(setOf(name))
+    // 联合加宽的值恰是该成员:节点已由 Check 定型到联合并标记成员(成员名即联合的构造器名),
+    // 不能再按成员类型的构造器集合去算。子联合 → 超联合:域是源联合各成员在目标里的成员名。
+    val widened = unwrapGroup(e)
+    widened?.widen?.let { return Domain.Ctor(setOf(it.name)) }
+    widened?.widenUnion?.let { (from, to) ->
+        val fromMembers = Unions.members(from.name) ?: return null
+        val names = variantTypes[to.name]?.variants?.filter { it.payload in fromMembers }?.mapTo(LinkedHashSet()) { it.name }
+            ?: return null
+        return Domain.Ctor(names)
+    }
     return when (val u = unwrapGroup(e)) {
         is ReturnExpr, is FailExpr, is BreakExpr, is ContinueExpr, is LeaveExpr -> Domain.Ctor(emptySet())
         is BoolLit -> if (ty == SemaType.Bool) single(if (u.value) "true" else "false") else null
@@ -779,12 +803,22 @@ internal fun Check.evalStaticCtor(
             acc
         }
         is BlockExpr -> evalStaticBlockCtor(u.block, ty, locals, lookupSummary, depth + 1)
-        is CatchExpr -> {
-            // `left or right` 产出 T（非 Or）：合并 left 的 ok 域与 right 的域（若 right 不发散）。
-            val leftOk = evalStaticOkOfExpr(u.left, ty, lookupSummary, depth + 1)
-            val rightD = if (u.right is FailExpr && u.right.value == null) Domain.Ctor(emptySet())
-            else evalStaticCtor(u.right, ty, locals, lookupSummary, depth + 1)
-            unionCtor(leftOk, rightD)
+        is OrChain -> {
+            // 处理链产出 T（链收束）：成功值可能来自链首或任一未收束的环（它们的 ok 载荷域），
+            // 或收束环的值——逐环合并（发散环不贡献）。
+            var acc = evalStaticOkOfExpr(u.head, ty, lookupSummary, depth + 1)
+            for (link in u.links) {
+                val le = link.expr
+                if (le.type is SemaType.Or) {
+                    acc = unionCtor(acc, evalStaticOkOfExpr(le, ty, lookupSummary, depth + 1))
+                } else {
+                    val last = if (le is FailExpr && le.value == null) Domain.Ctor(emptySet())
+                    else evalStaticCtor(le, ty, locals, lookupSummary, depth + 1)
+                    acc = unionCtor(acc, last)
+                    break
+                }
+            }
+            acc
         }
         else -> null
     }
@@ -802,7 +836,7 @@ private fun Check.evalStaticBlockCtor(
     return evalStaticCtor(last.expr, ty, locals, lookupSummary, depth + 1)
 }
 
-/** 静态评估 `left or right` 中 `left` 的 ok 载荷域（供 CatchExpr 使用）。 */
+/** 静态评估 or 链首/链环的 ok 载荷域（供 OrChain 使用）。 */
 private fun Check.evalStaticOkOfExpr(
     e: StandardExpr,
     okTy: SemaType,
@@ -921,17 +955,24 @@ private fun Check.evalStaticOr(
             }
             acc
         }
-        is CatchExpr -> {
-            // 链式 `f() or g()`（产出 Or）：ok 来自 left 或 right，err 仅来自 right。
-            val l = evalStaticOr(u.left, ret, localOk, localErr, localOrs, lookupSummary, depth + 1, requireOkMatch) ?: return null
-            val r = evalStaticOr(u.right, ret, localOk, localErr, localOrs, lookupSummary, depth + 1, requireOkMatch) ?: return null
-            val canLeftOk = l.ctor == null || l.ctor.names == null || "ok" in l.ctor.names
-            val cNames = LinkedHashSet<String>()
-            if (canLeftOk) cNames += "ok"
-            val rCtor = r.ctor?.names ?: return null
-            cNames.addAll(rCtor)
-            val ok = if (okClosed) unionCtor(if (canLeftOk) l.ok else empty, r.ok) else null
-            OrEval(Domain.Ctor(cNames), ok, r.err)
+        is OrChain -> {
+            // 处理链产出 Or（未收束）：ok 来自链首或任一环成功，err 仅来自最后一个环——它接住了
+            // 到此为止的错误，自己的错误继续向外传。收束的链不是 Or 值。
+            var acc = evalStaticOr(u.head, ret, localOk, localErr, localOrs, lookupSummary, depth + 1, requireOkMatch)
+                ?: return null
+            for (link in u.links) {
+                if (link.expr.type !is SemaType.Or) return null
+                val r = evalStaticOr(link.expr, ret, localOk, localErr, localOrs, lookupSummary, depth + 1, requireOkMatch)
+                    ?: return null
+                val canLeftOk = acc.ctor == null || acc.ctor.names == null || "ok" in acc.ctor.names
+                val rNames = r.ctor?.names ?: return null
+                val cNames = LinkedHashSet<String>()
+                if (canLeftOk) cNames += "ok"
+                cNames.addAll(rNames)
+                val ok = if (okClosed) unionCtor(if (canLeftOk) acc.ok else empty, r.ok) else null
+                acc = OrEval(Domain.Ctor(cNames), ok, r.err)
+            }
+            acc
         }
         is BlockExpr -> evalStaticBlockOr(u.block, ret, localOk, localErr, localOrs, lookupSummary, depth + 1, requireOkMatch)
         else -> null

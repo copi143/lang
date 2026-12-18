@@ -8,7 +8,7 @@
 
 - **大类**:编号按 Category(`src/shared/diag/Helper.kt`)分段,前缀即大类助记;
   类别的用户面说明见 [语言设计](language-design.md)「当前实现范围」。
-  567 个发射点的类别归属在发射位携带,大类划分 = 类别集合本身(覆盖率 100%)
+  576 个发射点的类别归属在发射位携带,大类划分 = 类别集合本身(覆盖率 100%)
   (统计口径:`src/` 内非注释代码中 `Category.<大类>` 的出现次数,不含 `src/shared/diag/`;
   数字随实现演进变动,下表「现有发射点」列同此口径)。
 - **编号形态**:`大类助记-段内三位序号`(如 `EFF-001`)——**严重度中性**:
@@ -26,12 +26,12 @@
 |---|---|---:|---|
 | SYN | 语法 | 78 | 语句与表达式的结构规则、模块装载、布局规则 |
 | NAM | 名称 | 131 | 解析、导入、shadow、可见性、通配冲突;遮蔽 lint 三条默认 Ignore(--lint shadow-* 开) |
-| TYP | 类型 | 213 | 匹配、转换、数值域、伪类型、FFI 类型通道(内部以 slug 命名空间细分,如 `type/ffi-*`) |
+| TYP | 类型 | 219 | 匹配、转换、数值域、伪类型、FFI 类型通道、联合类型(内部以 slug 命名空间细分,如 `type/ffi-*`) |
 | EFF | 效果 | 15 | fun/act 颜色、能力域、env、短路门、兄弟效果(中心化发射位一地多种) |
-| RES | 错误处理 | 26 | or/Result/fail/as Result 契约 |
+| RES | 错误处理 | 26 | or/Result/fail/as Result 契约;`T or E` 绑定标注 lint(RES-001,默认 Error 维持拦截) |
 | ALI | 别名 | 24 | val/var/COW、重叠读写、写回 |
 | CHR | 字符 | 2 | char/string 标量模型 |
-| LIM | 未实现 | 78 | 核心子集边界点名——状态段:实现落地后条目迁出到领域段,编号废弃留空 |
+| LIM | 未实现 | 81 | 核心子集边界点名——状态段:实现落地后条目迁出到领域段,编号废弃留空 |
 
 ## 编号索引
 
@@ -49,9 +49,12 @@
 | ALI-001 | var-never-written | Warning | var 绑定在其作用域内从未被写入(赋值/inout 实参/pin);如无写回需要,声明为 val 即可 |
 | TYP-001 | mixed-width-bitwise | Error | 按位运算的操作数宽度不一致;窄侧按符号性值保持扩展参与(逐位结果一致,下降层出 zext/sext),算术运算仍要求同型 |
 | TYP-002 | unreachable-match-arm | Warning | match 分支不可达:模式与 scrutinee 的静态可能性集合无交集,或前面的分支已覆盖全部情况 |
+| TYP-004 | unreachable-or-tail | Warning | or 处理链的错误已被前面的处理块全部处理,其后的 or 不可达(死代码;兜底可留作日后新增错误类型的默认处理) |
+| TYP-003 | duplicate-union-member | Warning | 联合类型 `(A \| B)` 的成员重复(含嵌套展平后的重复);成员是集合,重复项去重后照常成立,去重后只剩一个成员时类型退化为该成员 |
 | NAM-001 | shadow-builtin | Ignore | 局部绑定/参数遮蔽内建与预导入名(如 true/print/find);作用域内裸名指向新绑定,真内建经 %% 路径恒可达 |
 | NAM-002 | shadow-global | Ignore | 局部绑定/参数遮蔽全局函数或常量;作用域内同名引用不再指全局声明 |
 | NAM-003 | shadow-local | Ignore | 局部绑定/参数遮蔽外层局部绑定(含 lambda 参数);内层优先,同名不同物 |
 | NAM-004 | pub-signature-visibility | Warning | pub 声明的签名(参数/返回位/字段/载荷)引用了没写 pub 的用户类型;包外拿得到值却写不出这个类型,给类型写 pub 或收窄声明 |
+| RES-001 | or-bind-type | Error | val/var 标注里手写 `T or E` 类型(而非 `Result[T, E]`);`T or E` 只能用于函数返回位置,存储结果请使用 `Result[T, E]`(降级后等同 Result 标注;值仍须经 `as Result` 得到) |
 
 (扫尾按大类分批推进:每批 = 该类全部发射位定编号 + 本表增行,一个批次一个提交。)

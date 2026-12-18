@@ -69,7 +69,13 @@ private fun Check.atomicMemoryOk(t: SemaType): Boolean =
         (t.arith == NumArith.Signed || t.arith == NumArith.Unsigned) &&
         t.width in setOf(8, 16, 32, 64) && t.width <= target.arch.pointerBytes * 8
 
-internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): SemaType = when (ast) {
+internal fun Check.resolveType(
+    ast: TypeAst,
+    returnPosition: Boolean = false,
+    // val/var 绑定的标注位:T or E 的位置纪律由 Diag.OrBindType 裁决(发射在 CheckStmt.bindStmt),
+    // 这里照常解析——与 Result[T, E] 同型,lint 放行后绑定即可成立。
+    bindPosition: Boolean = false,
+): SemaType = when (ast) {
     is TupleType -> {
         val fields = ast.fields.map { f ->
             val t = resolveType(f.type)
@@ -464,7 +470,7 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
     }
 
     is OrType -> {
-        if (!returnPosition) diagnostics.error(
+        if (!returnPosition && !bindPosition) diagnostics.error(
             Category.Result, ast.span, "T or E 只能用于函数返回位置；存储结果请使用 Result[T, E]"
         )
         val ok = resolveType(ast.ok)
@@ -480,6 +486,8 @@ internal fun Check.resolveType(ast: TypeAst, returnPosition: Boolean = false): S
             SemaType.Error
         } else SemaType.Or(ok, err)
     }
+
+    is UnionType -> unionType(ast)
 }
 
 /** 数值后缀域(派生自 BuiltinTypes;'i64 的 i64 即类型名)。 */

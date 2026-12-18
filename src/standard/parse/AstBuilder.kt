@@ -716,8 +716,11 @@ class AstBuilder {
     }
 
     private fun LumosParser.TypePrimaryContext.build(): TypeAst {
-        if (this.AMP() != null) return PtrType(this.typePrimary()!!.build(), span(this))
-        if (this.STAR() != null) return AddrType(this.typePrimary()!!.build(), span(this))
+        // 联合 (A | B | C):只有这一备选含 PIPE,先于其余按位置判定的备选。
+        // (本备选让 typePrimary()/PIPE() 的访问器成为列表形态——下面的单成员备选一律用下标取。)
+        if (this.PIPE().isNotEmpty()) return UnionType(this.typePrimary().map { it.build() }, span(this))
+        if (this.AMP() != null) return PtrType(this.typePrimary(0)!!.build(), span(this))
+        if (this.STAR() != null) return AddrType(this.typePrimary(0)!!.build(), span(this))
         if (this.funType() != null) return this.funType()!!.build()
         if (this.tupleType() != null) {
             val ttc = this.tupleType()
@@ -786,24 +789,26 @@ class AstBuilder {
     private fun headExpr(ctx: ParserRuleContext): StandardExpr = catchChain(ctx)
 
     /**
-     * `binary (OR binary)*`:右链折叠(右结合:`a or b or c` ≡ `a or (b or c)`)。右结合是语义
-     * 要求:`f() or g() or -1` 里 g() 的结果由内层 or 立即处理——左结合的话 g() 就脱离了
-     * 「返回 T or E 的调用必须立即处理」的位置。头部链与自由链同形,只是规则族不同——生成的
-     * 上下文类不相干,这里按 ParserRuleContext 处理。catch 右侧的错误绑定是隐式的 e
-     * (右侧的花括号块是隐式 e 的作用域)。
+     * `binary (OR binary)*`:一条处理链(列表,没有结合律):首项是链首,其后每项是依序的一环;括号是
+     * 显式分组的子链。Check.orChain 沿链从左到右推进,带着「剩余错误类型」一个状态:兜底值与完全
+     * 处理的块让链收束,过滤块与返回 T or E' 的表达式把未处理的错误继续向右传。环的表达式绑定到前面
+     * 的 or(花括号块是错误值的作用域,不是裸块)。头部链与自由链同形,只是规则族不同——生成的上下文
+     * 类不相干,这里按 ParserRuleContext 处理。
      */
     private fun catchChain(ctx: ParserRuleContext): StandardExpr {
-        var acc: StandardExpr? = null
+        var head: StandardExpr? = null
         var pendingOr: Span? = null
-        for (child in ctx.children.asReversed()) {
+        val links = ArrayList<OrLink>()
+        for (child in ctx.children) {
             when (child) {
                 is TerminalNode -> if (child.symbol.type == LumosLexer.OR) pendingOr = span(child.symbol)
                 is ParserRuleContext -> {
                     val operand = binary(child)
-                    if (pendingOr == null) {
-                        acc = operand
+                    val orSpan = pendingOr
+                    if (orSpan == null) {
+                        head = operand
                     } else {
-                        acc = CatchExpr(operand, bindBareBlock(acc!!), pendingOr)
+                        links += OrLink(bindBareBlock(operand), orSpan)
                         pendingOr = null
                     }
                 }
@@ -811,11 +816,12 @@ class AstBuilder {
                 else -> Unit
             }
         }
-        return acc ?: UnsupportedExpr("空表达式", span(ctx))
+        val first = head ?: return UnsupportedExpr("空表达式", span(ctx))
+        return if (links.isEmpty()) first else OrChain(first, links, span(ctx))
     }
 
-    /** 绑定结构的花括号豁免:or 右侧块(隐式 e 的作用域)与 match 臂结果块
-     *  绑定到前面的语法结构,不是裸块——bare 降级;分组/包装隔层的仍算裸块。 */
+    /** 绑定结构的花括号豁免:or 的环(错误值的作用域)与 match 臂结果块绑定到前面的语法结构,
+     *  不是裸块——bare 降级;分组/包装隔层的仍算裸块。 */
     private fun bindBareBlock(e: StandardExpr): StandardExpr =
         if (e is BlockExpr && e.bare) BlockExpr(e.block, e.span) else e
 
@@ -1149,6 +1155,10 @@ class AstBuilder {
     )
 
     private fun LumosParser.PatternContext.build(): Pattern = when {
+        // 带类型的绑定 n: T / _: T(联合按成员类型拆):只在 match 分支顶层合法,Check 归一并裁决。
+        this.COLON() != null && this.qualifiedName() == null ->
+            Pattern.Typed(this.NAME().text.takeIf { it != "_" }, this.type().build(), span(this))
+
         // 统一路径模式：1 段裸名（_ / true / false / 裸名绑定或变体），2 段限定变体/Result，带根前缀或 ≥3 段拒绝。
         this.qualifiedName() != null -> this.qualifiedName().let { qn ->
             val prefix = pathPrefix(qn)

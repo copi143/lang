@@ -176,7 +176,7 @@ internal fun subtractRanges(xs: List<Iv>, ys: List<Iv>): List<Iv> {
 }
 
 internal fun describeMissing(d: Domain): String? = when (d) {
-    is Domain.Ctor -> d.names?.joinToString("、")
+    is Domain.Ctor -> d.names?.joinToString("、") { Unions.memberDisplay(it) }
     is Domain.Ints -> d.ranges?.let { ranges ->
         // 只有人读得过来的少量取值才逐个点名，其余统称「其余取值」。
         if (ranges.size <= 6 && ranges.all { it.hi - it.lo <= MAX_ENUMERABLE_SPAN }) {
@@ -192,7 +192,7 @@ internal fun describeMissing(d: Domain): String? = when (d) {
 
 /** 不可达分支提示用的 scrutinee 可能值描述（仅少量可读取值，其余返回 null）。 */
 internal fun describePossible(d: Domain): String? = when (d) {
-    is Domain.Ctor -> d.names?.takeIf { it.isNotEmpty() }?.joinToString("、")
+    is Domain.Ctor -> d.names?.takeIf { it.isNotEmpty() }?.joinToString("、") { Unions.memberDisplay(it) }
     is Domain.Ints -> d.ranges?.takeIf {
         it.isNotEmpty() && it.size <= 6 && it.all { r -> r.hi - r.lo <= MAX_ENUMERABLE_SPAN }
     }?.joinToString("、") {
