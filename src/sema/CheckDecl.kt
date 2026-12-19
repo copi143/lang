@@ -33,7 +33,9 @@ internal fun Check.registerDecls(program: Program) {
             when (decl) {
                 is ContractDecl -> registerContract(decl, program)
                 is StructDecl -> if (decl.genericParams.isEmpty()) {
-                    if (decl.name in structs || decl.name in marks || decl.name in genericStructs) {
+                    if (decl.name in structs || decl.name in marks || decl.name in genericStructs ||
+                        decl.name in opaques
+                    ) {
                         diagnostics.error(Category.Name, decl.span, "重复的结构体 ${decl.name}")
                     }
                     structs[decl.name] = StructSymbol(decl.name, decl.fields, identity = decl.identity).also {
@@ -42,7 +44,9 @@ internal fun Check.registerDecls(program: Program) {
                 } else {
                     // 泛型 struct 模板:进独立名录,字段在 checkDecls 符号化解析;
                     // 实例化在类型位/构造位触达时按修饰名生成具体声明。
-                    if (decl.name in structs || decl.name in marks || decl.name in genericStructs) {
+                    if (decl.name in structs || decl.name in marks || decl.name in genericStructs ||
+                        decl.name in opaques
+                    ) {
                         diagnostics.error(Category.Name, decl.span, "重复的结构体 ${decl.name}")
                     }
                     // 与泛型函数同款:参数必须出现在字段类型里,否则任何实例化都约束不到它。
@@ -68,7 +72,7 @@ internal fun Check.registerDecls(program: Program) {
                     // ffi struct:C 布局,字段域限 C 可表示类型(8/16/32/64 位整数、f32/f64、
                     // bool、嵌套 ffi struct、可生成隐式视图的普通 struct)。
                     val existing = structs[decl.name] != null || ffiStructs.containsKey(decl.name) ||
-                        variantTypes.containsKey(decl.name)
+                        variantTypes.containsKey(decl.name) || decl.name in opaques
                     if (existing) {
                         diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
                     } else {
@@ -324,7 +328,7 @@ internal fun Check.registerDecls(program: Program) {
                     if (identityType(ty)) {
                         diagnostics.error(
                             Category.Name, decl.span,
-                            "顶层 val 是编译期常量,身份类型($ty)是运行时对象",
+                            "顶层 val 是编译期常量,身份类型(${TypeDisplay.type(ty)})是运行时对象",
                         )
                     }
                     // @section/@symbol 的校验与生效名查重在 validateConstExports
@@ -335,16 +339,22 @@ internal fun Check.registerDecls(program: Program) {
                 }
 
                 is MarkDecl -> {
-                    if (decl.name in marks || decl.name in structs || decl.name in variantTypes) {
+                    if (decl.name in marks || decl.name in structs || decl.name in variantTypes ||
+                        decl.name in opaques
+                    ) {
                         diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
                     }
                     marks[decl.name] = MarkSymbol(decl.name)
                 }
 
+                is OpaqueDecl -> registerOpaqueDecl(decl, program)
+
                 is StaticValDecl -> registerStaticMember(decl, program)
 
                 is VariantTypeDecl -> {
-                    if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
+                    if (decl.name in variantTypes || decl.name in structs || decl.name in marks ||
+                        decl.name in opaques
+                    ) {
                         diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
                     }
                     val localNames = mutableSetOf<String>()
@@ -373,7 +383,9 @@ internal fun Check.registerDecls(program: Program) {
                 }
 
                 is EnumDecl -> {
-                    if (decl.name in variantTypes || decl.name in structs || decl.name in marks) {
+                    if (decl.name in variantTypes || decl.name in structs || decl.name in marks ||
+                        decl.name in opaques
+                    ) {
                         diagnostics.error(Category.Name, decl.span, "重复的类型 ${decl.name}")
                     }
                     checkEnumTable(decl)
@@ -435,7 +447,7 @@ internal fun Check.registerStaticMember(decl: StaticValDecl, program: Program) {
     }
     val ty = decl.type?.let { resolveType(it) } ?: SemaType.Error
     if (identityType(ty)) {
-        reject("静态成员是编译期常量,身份类型($ty)是运行时对象")
+        reject("静态成员是编译期常量,身份类型(${TypeDisplay.type(ty)})是运行时对象")
     }
     if (ty is SemaType.Mark) {
         reject("标记不能作为静态成员值,请用 val 参数传递")
@@ -574,6 +586,7 @@ internal fun Check.checkDeclBody(decl: Decl) {
         is VariantTypeDecl -> validateTypeAnnotations(decl.annotations, "variant")
         is EnumDecl -> validateTypeAnnotations(decl.annotations, "enum")
         is MarkDecl -> validateTypeAnnotations(decl.annotations, "mark")
+        is OpaqueDecl -> checkOpaqueDecl(decl)
         else -> Unit
     }
     when (decl) {
@@ -593,10 +606,11 @@ internal fun Check.checkDeclBody(decl: Decl) {
                                     "Result 字段布局尚未实现；请先使用局部变量或参数保存 Result"
                                 )
                             }
-                            // 标量字段域:所有数值类型(i2..u65536 / f32/f64)、char/bool 与
-                            // ffi struct(内联 C 字节)平等合法;对象字段另行处理。
+                            // 标量字段域:所有数值类型(i2..u65536 / f32/f64)、char/bool、
+                            // ffi struct(内联 C 字节)与不透明外部类型(指针宽度的外来标记)平等合法;
+                            // 对象字段另行处理。
                             val scalarFieldOk = t == SemaType.Char || t == SemaType.Bool ||
-                                t is SemaType.Bits || t is SemaType.FfiStruct
+                                t is SemaType.Bits || t is SemaType.FfiStruct || t is SemaType.Opaque
                             if (!scalarFieldOk && !t.isObjType && t !is SemaType.Error &&
                                 t !is SemaType.Or
                             ) {

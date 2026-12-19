@@ -174,6 +174,7 @@ internal fun Check.resolveType(
             )
 
             resolvedName in structs -> SemaType.Struct(resolvedName)
+            resolvedName in opaques -> SemaType.Opaque(resolvedName)
             resolvedName in ffiStructs -> SemaType.FfiStruct(resolvedName)
             resolvedName in variantTypes -> SemaType.Variant(resolvedName)
             resolvedName in enumTables -> SemaType.Variant(resolvedName)

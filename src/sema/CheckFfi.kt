@@ -28,6 +28,7 @@ internal fun Check.ffiFieldOk(t: SemaType, span: Span): Boolean = when {
     t == SemaType.Bool -> true
     t is SemaType.FfiStruct -> true
     t is SemaType.Struct && ffiViewOk(t.name) -> true
+    t is SemaType.Opaque -> true // 不透明外部类型:C 视图里是指针
     else -> {
         diagnostics.error(
             Category.Unimplemented, span,
@@ -53,6 +54,7 @@ internal fun Check.ffiViewOk(name: String): Boolean {
                 t == SemaType.Bool -> true
                 t is SemaType.FfiStruct -> true
                 t is SemaType.Struct -> ffiViewOk(t.name)
+                t is SemaType.Opaque -> true // C 视图里是指针
                 else -> false
             }
         }
@@ -130,6 +132,8 @@ internal fun Check.ffiTypeOk(ty: SemaType, span: Span, isReturn: Boolean = false
         SemaType.Str -> true
         is SemaType.FfiStruct -> true
         is SemaType.Struct -> true // 隐式视图:checkDecls 字段解析后校验(此处字段可能未解析)
+        // 不透明外部类型:原生上是指针宽度的外来标记(C 那边是 `Name*`),JVM 上是对象引用。
+        is SemaType.Opaque -> true
         is SemaType.Addr -> true
         is SemaType.Ptr -> when {
             // 动态界视图 &[T, n]:界由签名内长度参数承载,ABI 是瘦指针,返回位合法。

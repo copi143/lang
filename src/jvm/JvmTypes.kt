@@ -3,11 +3,23 @@ package lumos.jvm
 import lumos.ast.Color
 import lumos.ast.isUnsignedInt
 import lumos.ast.NumArith
+import lumos.ast.OpaqueDecl
 import lumos.ast.SemaType
 import lumos.ast.core.CoreProgram
+import lumos.ast.sourceName
 
 /** 后端遇到 JVM 表示不了的东西时抛出：由编译入口转成「未实现」诊断。 */
 class JvmUnsupported(message: String) : RuntimeException(message, null, false, false)
+
+/**
+ * 不透明类型在 JVM 上没有绑定（声明没给外部名）：这是声明上的问题而不是后端的能力边界，
+ * 带着声明节点抛出，编译入口按声明的位置转成诊断。
+ */
+class JvmUnboundOpaque(val decl: OpaqueDecl) : RuntimeException(null, null, false, false) {
+    val text: String
+        get() = "不透明类型 `${decl.name.sourceName()}` 没有 JVM 绑定:声明时用 " +
+            "`opaque ${decl.name.sourceName()} = \"包.类\"` 给出外部名"
+}
 
 /**
  * JVM 类的内名分配：同一类里按 key 去重、按形态加前缀；名字里的非法字符换成 `_`
@@ -92,6 +104,8 @@ class JvmTypes(val program: CoreProgram, val units: JvmUnits = JvmUnits(emptyMap
         is SemaType.Array -> desc(t.elem).let { if (it in PRIMITIVES) Asm.arrayDesc(it) else OBJ_ARRAY }
         is SemaType.Map -> MAP
         is SemaType.Struct -> structRef(t.name)
+        // 不透明外部类型:值就是外部名所指类的对象引用;不为它生成任何类。
+        is SemaType.Opaque -> "L${opaqueInternal(t.name)};"
         is SemaType.FfiStruct -> throw JvmUnsupported("ffi struct `${t.name}`（C 布局的非托管值）")
         is SemaType.Variant -> if (isFlatVariant(t.name)) "I" else variantRef(t.name)
         is SemaType.Or -> RES
@@ -126,6 +140,20 @@ class JvmTypes(val program: CoreProgram, val units: JvmUnits = JvmUnits(emptyMap
     fun structInternal(name: String): String = names.assign("s:$name", units.ofName(name).prefix + "S_")
 
     fun variantRef(name: String): String = "L${variantInternal(name)};"
+
+    /** 外部名「包.类」→ JVM 内名「包/类」(形态已由 Check 核对;嵌套类的类名段可含 `$`)。 */
+    internal fun opaqueInternal(name: String): String = opaques.getOrPut(name) {
+        val decl = program.decls.filterIsInstance<OpaqueDecl>().firstOrNull { it.name == name }
+        val extern = decl?.externName ?: throw JvmUnboundOpaque(
+            decl ?: throw JvmUnsupported("不透明类型 `${name.sourceName()}` 没有声明(到达即 bug)"),
+        )
+        val pkg = extern.substringBeforeLast('.', "").replace('.', '/')
+        val simple = extern.substringAfterLast('.')
+        if (pkg.isEmpty()) simple else "$pkg/$simple"
+    }
+
+    /** 不透明外部类型的外部名缓存(内名按 Core 名字去重)。 */
+    private val opaques = HashMap<String, String>()
 
     fun variantInternal(name: String): String = names.assign("v:$name", units.ofName(name).prefix + "V_")
 

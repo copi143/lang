@@ -17,12 +17,16 @@ internal val SemaType.isArrayElemScalar: Boolean
 internal val SemaType.isArrayElemAllowed: Boolean
     get() = isArrayElemScalar || this == SemaType.Str || this is SemaType.Array ||
         this is SemaType.Struct || this is SemaType.Variant || this is SemaType.Fun ||
-        this is SemaType.Addr ||
+        this is SemaType.Addr || this is SemaType.Opaque ||
         // 泛型域：元素是类型参数(符号化期)或擦除后的统一对象域。
         this is SemaType.Var || this == SemaType.AnyObj
 
 /**
  * 对象类型(堆槽、引用计数语义):string/数组/struct/variant/闭包。
+ *
+ * 不透明外部类型(SemaType.Opaque)**不在内**:它的值是外来句柄,原生后端上是一个指针宽度、
+ * 不参与引用计数的标记——进了对象域就会被当成 rt 对象去 retain/release/擦除。允许它出现的位置
+ * (数组元素、struct 字段、ffi 签名)各自点名放行。
  *
  * 无程序上下文的粗判定:不含 Mut 身份盒(后端视为 rt 堆对象),flat variant
  * 也算对象(flat 精化由使用方组合,如 core.passes 的 isCoreTrackableType

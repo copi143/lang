@@ -1349,6 +1349,13 @@ internal fun Check.newExpr(expr: NewExpr): SemaType {
             expr.typeName = short
         }
     }
+    if (typeName in opaques) {
+        diagnostics.error(
+            Category.Type, expr.span,
+            "不透明类型 ${typeName.sourceName()} 不能构造:它的值只能从外部函数得到",
+        )
+        return SemaType.Error
+    }
     // 泛型构造:Box[i32]#{…} 的实参先实例化,typeName 回填为修饰名。
     if (expr.typeArgs.isNotEmpty()) {
         val template = genericStructs[typeName]
@@ -2388,6 +2395,10 @@ internal fun Check.fieldType(recv: SemaType, name: String, span: Span): SemaType
     }
     // variant 的 .name:变体名的静态后备 string(与表 enum 的 name 列同通道)。
     if (recv is SemaType.Variant && name == "name") return SemaType.Str
+    if (recv is SemaType.Opaque) {
+        diagnostics.error(Category.Type, span, "不透明类型 ${recv.name.sourceName()} 没有字段(lumos 看不到外部对象的内部)")
+        return null
+    }
     val st = recv as? SemaType.Struct
     if (st == null && recv !is SemaType.FfiStruct) {
         diagnostics.error(Category.Type, span, "只能对结构体取字段")

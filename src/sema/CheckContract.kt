@@ -28,7 +28,7 @@ import lumos.shared.diag.Span
 /** 注册契约声明：重复名/签名形态(首参 Self、参数全 val)/契约内重名。 */
 internal fun Check.registerContract(decl: ContractDecl, program: Program) {
     if (decl.name in contracts || decl.name in structs || decl.name in marks ||
-        decl.name in variantTypes || decl.name in enumTables
+        decl.name in variantTypes || decl.name in enumTables || decl.name in opaques
     ) {
         diagnostics.error(Category.Name, decl.span, "重复的契约 ${decl.name}")
         return

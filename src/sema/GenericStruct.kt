@@ -39,7 +39,8 @@ internal fun Check.instantiateStruct(decl: StructDecl, args: List<SemaType>, spa
             val sema = f.sema?.let { substituteVars(it, binding) } ?: SemaType.Error
             // 具体字段域校验(与普通 struct 同款):所有数值类型/char/bool 平等合法;
             // 模板符号化检查放过的不可表示类型在此点名,而不是下沉后炸内部错误。
-            val scalarOk = sema == SemaType.Char || sema == SemaType.Bool || sema is SemaType.Bits
+            val scalarOk = sema == SemaType.Char || sema == SemaType.Bool || sema is SemaType.Bits ||
+                sema is SemaType.Opaque
             if (sema != SemaType.Error && !scalarOk && !sema.isObjType) {
                 diagnostics.error(
                     Category.Unimplemented, f.span,

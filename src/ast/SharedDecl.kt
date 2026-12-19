@@ -340,6 +340,21 @@ data class MarkDecl(
 ) :  Decl
 
 /**
+ * 不透明外部类型 `opaque Name = "外部名"`：表示由外部定义，lumos 看不到内部。值是句柄——
+ * 只能从外部函数得到，传递即共享，只比同一性（`same`）；没有字段，不能构造。
+ * [externName] 按后端解释：JVM 后端上是 Java 类名（`包.类`，用它作对象引用的类型），
+ * 原生后端不需要它（值就是一个指针宽度的外来标记）。
+ */
+data class OpaqueDecl(
+    override val name: String,
+    override val span: Span,
+    val externName: String? = null,
+    val visibility: Visibility = Visibility.Package,
+    /** 声明注解;具体语义由 Check 校验。 */
+    val annotations: List<Modifier> = emptyList(),
+) : SharedDecl
+
+/**
  * 静态成员常量：`val A.a = 1` / `val B.b = 2`。owner 是已声明的 struct 或 mark 的内部名
  * （非入口文件带 `mN$` 前缀；泛型 struct 模板亦可），name 是成员名，type 可省略
  * （由 Check 按初值推导）。成员挂在 owner 的静态成员表上，与实例字段分表——
@@ -386,5 +401,6 @@ val Decl.exportedVisibility: Visibility
         is VariantTypeDecl -> visibility
         is EnumDecl -> visibility
         is MarkDecl -> visibility
+        is OpaqueDecl -> visibility
         else -> Visibility.Private
     }

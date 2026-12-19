@@ -72,6 +72,21 @@ lowering 侧的 `isObjElem`、`boxedVariant` 的 `hasObj`、`readMixedPayload`�
 （帧内存指针不可逃逸，Check 点名拒绝），C 返回结构经 `ffi fun` 调用点物化。
 普通 struct 与同布局 ffi struct 之间按隐式视图逐字段转换；`==` 不开放。
 
+## 不透明外部类型
+
+`opaque Name` 的值是一个指针宽度的外来标记：没有 `Obj` 头，引用计数、克隆、深比较与释放都不经手，
+分配与释放由外部承担（C 的 `fclose`、Java 的 GC）。表示与裸地址 `*T` 同路（`lowTypeOf` 得
+`LowType.Ptr(null)`，`isObjSema` 为 false）：
+
+- 作数组元素时是标量数组（BLOB）里的指针宽度槽，未赋值的元素是零值，即空句柄；
+- 作 struct 字段时是标量字段（record struct 仍可全标量），随隐式 C 视图过 FFI 时是 `Name *`；
+- 作变体载荷时占 MIXED 的一个槽，按目标指针宽度整值存取（窄标量的 4 字节通道留给窄标量）；
+- 以它为返回值的调用，`LowCall.resultOwned` 为 false，`LowCheck` 的引用账目跳过该结果。
+
+类型系统里它是独立的一类（`SemaType.Opaque`）。对象域的判定分两种：`isObjType` 不带程序上下文（泛型
+实例的域归约、`isObjTypeish` 使用它），`isObjSema` 带程序上下文。独立的种类让两者一致地把它排除在外；
+挂在 `SemaType.Struct` 上的标记只对后一种可见。
+
 ## 槽定址（易错点）
 
 `slot_ptr(o, i)`：REFS 基址 0（裸槽），其余基址 8（跳过 MIXED 掩码头）。

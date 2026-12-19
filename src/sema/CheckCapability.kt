@@ -73,6 +73,7 @@ internal fun Check.validateFfiDomain(decl: FunDecl, params: List<SemaType>, ret:
 /**
  * lumos 函数的域校验（checkFun 调用）：`@normal` 只对 ffi 声明有意义；
  * 签名含 *T 的函数必须标 `@rawmem`（危险是类型的属性——签名即承诺）。
+ * 不透明外部类型不在此列:句柄上没有任何内存操作,不会被解引用。
  */
 internal fun Check.validateFunDomain(decl: FunDecl, params: List<SemaType>, ret: SemaType) {
     val normal = decl.annotations.firstOrNull { it.name == "normal" }

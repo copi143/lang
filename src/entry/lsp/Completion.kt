@@ -45,6 +45,7 @@ object Completion {
     private val keywords = listOf(
         "act", "as", "bitcast", "break", "continue", "def", "else", "enum", "fail", "false",
         "contract", "ffi", "for", "fun", "identity", "if", "impl", "in", "leave", "mark", "match",
+        "opaque",
         "mut", "or", "pin", "prv", "pub", "return", "struct", "to", "true", "use", "val", "var",
         "variant", "while", "with",
     )
@@ -144,6 +145,7 @@ object Completion {
 
                 is DefConstDecl -> items += Item(d.name, CompletionItemKind.Constant, "编译期常量")
                 is MarkDecl -> items += Item(d.name, CompletionItemKind.Class, "mark 标记类型")
+                is OpaqueDecl -> items += Item(d.name, CompletionItemKind.Class, "opaque 不透明外部类型")
                 is ContractDecl -> items += Item(d.name, CompletionItemKind.Interface, "契约")
                 else -> {}
             }
@@ -257,6 +259,7 @@ object Completion {
                 is EnumDecl -> d.name
                 is ContractDecl -> d.name
                 is MarkDecl -> d.name
+                is OpaqueDecl -> d.name
                 else -> null
             }
         }?.toSet() ?: emptySet()

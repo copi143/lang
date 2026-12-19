@@ -172,7 +172,8 @@ object SemanticHighlight {
                         prevType == LumosLexer.FUN
                         -> T_FUNCTION to M_DECLARATION
                         prevType == LumosLexer.STRUCT || prevType == LumosLexer.VARIANT ||
-                            prevType == LumosLexer.ENUM || prevType == LumosLexer.MARK
+                            prevType == LumosLexer.ENUM || prevType == LumosLexer.MARK ||
+                            prevType == LumosLexer.OPAQUE
                         -> T_TYPE to M_DECLARATION
                         // Self:契约签名的接收者占位(保留名,词法级即可定色)。
                         content == "Self" -> T_TYPE to 0
@@ -198,7 +199,7 @@ object SemanticHighlight {
     private val KEYWORDS = setOf(
         LumosLexer.USE, LumosLexer.DEF, LumosLexer.FUN, LumosLexer.ACT,
         LumosLexer.VAL, LumosLexer.VAR, LumosLexer.MUT,
-        LumosLexer.STRUCT, LumosLexer.VARIANT, LumosLexer.ENUM, LumosLexer.MARK,
+        LumosLexer.STRUCT, LumosLexer.VARIANT, LumosLexer.ENUM, LumosLexer.MARK, LumosLexer.OPAQUE,
         LumosLexer.IF, LumosLexer.ELSE, LumosLexer.FOR, LumosLexer.WHILE, LumosLexer.IN,
         LumosLexer.MATCH, LumosLexer.RETURN, LumosLexer.BREAK, LumosLexer.CONTINUE, LumosLexer.FAIL,
         LumosLexer.WITH, LumosLexer.PIN, LumosLexer.LEAVE,
@@ -244,7 +245,8 @@ object SemanticHighlight {
                 is ParamSymbol -> T_PARAMETER to 0
                 is LocalSymbol -> T_VARIABLE to 0
                 is VariantSymbol -> T_ENUM_MEMBER to 0
-                is StructSymbol, is VariantTypeSymbol, is MarkSymbol, is BuiltinTypeSymbol -> T_TYPE to 0
+                is StructSymbol, is VariantTypeSymbol, is MarkSymbol, is BuiltinTypeSymbol,
+                is OpaqueSymbol -> T_TYPE to 0
                 is ConstSymbol -> T_VARIABLE to 0
                 null -> return
             }

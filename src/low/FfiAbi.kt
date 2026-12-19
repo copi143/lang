@@ -104,6 +104,8 @@ fun CoreToLow.ffiLeavesOf(sema: SemaType, base: Int, out: MutableList<FfiLeaf>):
     SemaType.Bool -> out += FfiLeaf(base, 1, false)
     is SemaType.Bits if sema.arith == NumArith.Float -> out += FfiLeaf(base, sema.width / 8, true)
     is SemaType.Bits -> out += FfiLeaf(base, sema.width / 8, false)
+    // 不透明外部类型:C 视图里是 `Name *`,一个指针宽度的整数叶子。
+    is SemaType.Opaque -> out += FfiLeaf(base, ptrBytes, false)
     is SemaType.FfiStruct -> {
         val slots = ffiFieldLayouts.getValue(sema.name)
         val decl = ffiStructDecls.getValue(sema.name)

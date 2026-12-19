@@ -31,7 +31,7 @@ object Parse {
     private val DECL_KEYWORDS = setOf(
         LumosLexer.USE, LumosLexer.DEF, LumosLexer.FUN, LumosLexer.FFI, LumosLexer.CONTRACT,
         LumosLexer.PUB, LumosLexer.PRV, LumosLexer.ACT, LumosLexer.IDENTITY, LumosLexer.STRUCT, LumosLexer.VARIANT,
-        LumosLexer.ENUM, LumosLexer.MARK,
+        LumosLexer.ENUM, LumosLexer.MARK, LumosLexer.OPAQUE,
     )
 
     /** 函数类声明关键字(提示 lambda 替代写法)。 */

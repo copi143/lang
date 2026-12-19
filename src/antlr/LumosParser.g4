@@ -18,6 +18,7 @@ decl
     | variantTypeDecl
     | enumTableDecl
     | markDecl
+    | opaqueDecl
     | contractDecl
     | declBlock
     | implBlock
@@ -52,6 +53,14 @@ useTarget: STRING | qualifiedName (STAR NAME?)?;
 markDecl
     : annotations? vis?
       annotations? MARK NAME
+    ;
+
+// 不透明外部类型：表示由外部定义，lumos 看不到内部；值是外来句柄。
+// = 右边是外部名（JVM 后端上是 Java 类名「包.类」），可省。
+opaqueDecl
+    : annotations? vis?
+      annotations? OPAQUE NAME
+      (ASSIGN STRING)?
     ;
 
 // 实现块，暂时只支持常量，注解不被内部继承

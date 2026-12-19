@@ -372,7 +372,7 @@ internal fun Check.sameCall(expr: CallExpr, args: List<StandardExpr>): SemaType 
     if (!identityType(l)) {
         diagnostics.error(
             Category.Type, args[0].span,
-            "same 只比较身份类型(mut[T] 或 identity struct);值类型请用 ==",
+            "same 只比较身份类型(mut[T]、identity struct 或不透明类型);值类型请用 ==",
         )
         return SemaType.Error
     }
@@ -506,6 +506,11 @@ internal fun Check.printCall(expr: CallExpr, args: List<StandardExpr>): SemaType
 
             // 允许域:数值(非 None)/string/char/bool;Error 是上游已报的透传。
             is SemaType.Bits, SemaType.Str, SemaType.Char, SemaType.Error, SemaType.Bool -> {}
+
+            is SemaType.Opaque -> diagnostics.error(
+                Category.Type, args[0].span,
+                "不透明类型 ${t.name.sourceName()} 不能 print:它是外部对象,lumos 看不到内部",
+            )
 
             else -> diagnostics.error(Category.Type, expr.args[0].span, "print 不支持该类型")
         }

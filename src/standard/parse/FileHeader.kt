@@ -22,7 +22,8 @@ internal object FileHeader {
     private val DECL_START = setOf(
         LumosLexer.USE, LumosLexer.FFI, LumosLexer.DEF, LumosLexer.FUN, LumosLexer.ACT,
         LumosLexer.VAL, LumosLexer.VAR, LumosLexer.CONTRACT, LumosLexer.IDENTITY, LumosLexer.STRUCT,
-        LumosLexer.VARIANT, LumosLexer.ENUM, LumosLexer.MARK, LumosLexer.IMPL, LumosLexer.PUB, LumosLexer.PRV,
+        LumosLexer.VARIANT, LumosLexer.ENUM, LumosLexer.MARK, LumosLexer.OPAQUE, LumosLexer.IMPL,
+        LumosLexer.PUB, LumosLexer.PRV,
     )
 
     /**

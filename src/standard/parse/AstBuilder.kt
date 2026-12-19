@@ -291,6 +291,25 @@ class AstBuilder internal constructor(private val dsl: DslHost) {
             )
         }
 
+        this.opaqueDecl() != null -> {
+            val od = this.opaqueDecl()
+            val extern = od.STRING()?.text?.let { raw ->
+                unquote(raw) ?: return UnsupportedDecl(
+                    od.NAME().text,
+                    "opaque 的外部名含未知转义(支持 \\n \\t \\r \\0 \\' \\\")：$raw",
+                    span(od),
+                )
+            }
+            OpaqueDecl(
+                od.NAME().text,
+                span(od),
+                // 外部名的形态(Java 类名)由 Check 核对;这里只解引号。
+                externName = extern,
+                visibility = od.vis()?.visibility() ?: Visibility.Package,
+                annotations = annotations(annotationSequence(od.annotations())),
+            )
+        }
+
         else -> UnsupportedDecl("<unknown>", "未知声明", span(this))
     }
 

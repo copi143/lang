@@ -80,6 +80,7 @@ java -jar tour.jar
 | `T or E` | `lumos.jvm.rt.Res`：`isOk` 与载荷槽 `i`、`d`、`o` |
 | `mut[T]` | `lumos.jvm.rt.Mut`：载荷槽 `i`、`d`、`o` |
 | `Map[K, V]` | `java.util.LinkedHashMap`，键与值装箱 |
+| 不透明外部类型（`opaque Name = "包.类"`） | 外部名所指类的对象引用；产物里没有与它对应的类，函数接口签名里擦成 `Object`。值的来源是 Java 侧（当前通道是 Java 调用 lumos 函数时传入实参），`same` 是引用比较 |
 | 函数值 | 接口 `lumos.jvm.rt.Fn$<签名>` 的引用 |
 | `unit`、mark | 零尺寸值：求值产生副作用；落到槽位时占一个哑元 `int`，读取时不占操作数栈 |
 
@@ -140,6 +141,8 @@ java -jar tour.jar
 - ffi 函数（`@normal ffi fun`、`@normal ffi act`、`@symbol`）。
 - ffi val 导出常量，含 `@section` 放置。引用点虽然编译期内联，导出常量的语义是把符号实体化到产物的数据面，JVM 产物里没有数据面。
 - 指针与地址：`&x` 与 `with pin`、`*T`、`view`、`Volatile[T]`、`Atomic[T]` 与原子内建、`syscall`、`ffi struct`、函数取地址 `&f`。
+
+不透明外部类型（`opaque`）在两个后端上都支持。JVM 后端要求用到的不透明类型带外部名（Java 类名）：用到没有外部名的类型时，编译器按声明的位置报`不透明类型 … 没有 JVM 绑定`。只声明、未使用的类型在没有外部名时照常通过。
 
 ## 8. 代码地图
 

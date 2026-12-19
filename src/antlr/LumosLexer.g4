@@ -174,6 +174,7 @@ STRUCT: 'struct'; // 结构
 VARIANT: 'variant'; // 变体 / tagged union
 ENUM: 'enum'; // 枚举 / 静态表
 MARK: 'mark'; // 带身份空单例，目前编译期擦除
+OPAQUE: 'opaque'; // 不透明外部类型（值是外来句柄）
 IMPL: 'impl'; // 实现块
 
 // 块终结符，具名函数作为硬边界，其余边界均可穿过

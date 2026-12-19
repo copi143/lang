@@ -51,6 +51,7 @@ object TypeDisplay {
         is SemaType.FfiStruct -> "ffi[${t.name}]"
         is SemaType.Variant -> Unions.display(t.name) ?: t.name
         is SemaType.Mark -> t.name
+        is SemaType.Opaque -> t.name
         is SemaType.Or -> "${type(t.ok)} or ${type(t.err)}"
         is SemaType.Fun -> "${t.color.label}(${t.params.joinToString(", ") { type(it) }}) -> ${type(t.ret)}"
     }
@@ -98,6 +99,10 @@ object TypeDisplay {
         }
 
         is MarkSymbol -> lumos("mark ${sym.name}", "编译期名义标记,运行时擦除")
+        is OpaqueSymbol -> lumos(
+            "opaque ${sym.name}" + (sym.externName?.let { " = \"$it\"" } ?: ""),
+            "不透明外部类型:值是外来句柄,只能从外部函数得到,只比同一性(same)",
+        )
     }
 
     /**

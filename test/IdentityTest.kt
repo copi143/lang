@@ -85,7 +85,7 @@ class IdentityTest : LumosTest() {
         print(if same(a, a) { 1 } else { 0 })
         return 0
     }
-    """ compile "same 只比较身份类型(mut[T] 或 identity struct);值类型请用 =="
+    """ compile "same 只比较身份类型(mut[T]、identity struct 或不透明类型);值类型请用 =="
 
     @Test
     fun funCannotWriteIdentity() = this run """

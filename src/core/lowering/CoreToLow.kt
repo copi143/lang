@@ -624,6 +624,9 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
             Triple(total, maxAlign, LowType.Struct("${sema.name}.view", lowFields))
         }
 
+        // 不透明外部类型在 C 视图里是指针(`Name *`):指针宽度、指针对齐。
+        sema is SemaType.Opaque -> Triple(ptrBytes, ptrBytes, LowType.Ptr(null))
+
         else -> error("CoreToLow: ffi 字段域外的类型 $sema")
     }
 
@@ -651,6 +654,9 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
                             ffiTypesM.getValue(sema.name),
                         )
                     }
+
+                    // 不透明外部类型:C 视图里是 `Name *`。
+                    sema is SemaType.Opaque -> Triple(ptrBytes, ptrBytes, LowType.Ptr(null))
 
                     else -> error("CoreToLow: ffi 视图字段域外的类型 $sema")
                 }
@@ -712,6 +718,9 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
             ffiStructSizes.getValue(sema.name) to maxOf(ffiStructAligns.getValue(sema.name), 1)
         }
 
+        // 不透明外部类型:指针宽度的外来标记,按目标指针宽度对齐。
+        sema is SemaType.Opaque -> ptrBytes to ptrBytes
+
         else -> error("CoreToLow: 非标量字段 $sema 不应有槽形")
     }
 
@@ -764,6 +773,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
                 is SemaType.Bits -> LowType.Int(sema.width)
                 is SemaType.FfiStruct -> ffiStructTypes.getValue(sema.name)
                 is SemaType.Struct -> ffiViewStructType(sema.name)
+                is SemaType.Opaque -> LowType.Ptr(null) // C 视图里是 `Name *`
                 else -> error("CoreToLow: ffi 视图字段域外的类型 $sema")
             }
         }
@@ -793,6 +803,9 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
                     val sub = ffiViewLayout(sema.name)
                     sub.size to sub.align
                 }
+
+                // 不透明外部类型:C 视图里是 `Name *`。
+                is SemaType.Opaque -> ptrBytes to ptrBytes
 
                 else -> error("CoreToLow: ffi 视图字段域外的类型 $sema")
             }
@@ -1592,8 +1605,8 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
     internal fun arrayElemBytes(elem: SemaType): Int = when (val ty = lowTypeOf(elem)) {
         is LowType.Int -> pow2SlotBytes(ty.width)
         is LowType.Float -> ty.width / 8
-        // Addr/Obj 是指针宽度的槽(目标相关:amd64/arm64=8,ia32/thumbv7m=4)。
-        is LowType.Ptr if elem is SemaType.Addr -> ptrBytes
+        // Addr/不透明外部类型/Obj 是指针宽度的槽(目标相关:amd64/arm64=8,ia32/thumbv7m=4)。
+        is LowType.Ptr if elem is SemaType.Addr || elem is SemaType.Opaque -> ptrBytes
         else -> if (isObjElem(elem)) ptrBytes else error("CoreToLow: 非标量元素 $elem")
     }
 
@@ -1649,6 +1662,9 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         )
 
         is SemaType.Addr -> LowType.Ptr(null)
+        // 不透明外部类型:指针宽度的外来标记,无对象头、不参与引用计数(与裸地址同表示;
+        // isObjSema 对它为 false,所有权纪律一律不触发)。
+        is SemaType.Opaque -> LowType.Ptr(null)
         is SemaType.Array -> {
             check(type.dynBound == null) { "CoreToLow: 动态界只合法于 &[T, N] 指针视图(裸 Array 错位)" }
             LowType.Ptr(lowTypeOf(type.elem))

@@ -132,6 +132,7 @@ private fun unionPayloadAst(m: SemaType, span: Span): TypeAst = when (m) {
     is SemaType.Struct -> NamedType(m.name, emptyList(), span)
     is SemaType.Variant -> NamedType(m.name, emptyList(), span)
     is SemaType.FfiStruct -> NamedType(m.name, emptyList(), span)
+    is SemaType.Opaque -> NamedType(m.name, emptyList(), span)
     is SemaType.Bits -> NamedType(TypeDisplay.type(m), emptyList(), span)
     SemaType.Bool -> NamedType("bool", emptyList(), span)
     SemaType.Char -> NamedType("char", emptyList(), span)

@@ -402,4 +402,21 @@ class CompletionTest {
         assertTrue("some" !in labels || true) // 变体成员名也在(普通候选),不构成失败
         assertTrue("f" in labels)
     }
+
+    // 不透明外部类型:opaque 是关键字;类型名在类型位作为用户类型弹出。
+    @Test
+    fun opaqueKeywordAndOpaqueTypeNamesAreOffered() {
+        val src = """
+            opaque Handle = "java.lang.StringBuilder"
+            act main -> i32 {
+                val n = opa
+                val h: Han
+                return 0
+            }
+        """.trimIndent()
+        val atKeyword = LspTestFixture("completion-test").completeAfter("main.lm", src, "val n = opa")
+        assertTrue("opaque" in atKeyword, "关键字 opaque:$atKeyword")
+        val atType = LspTestFixture("completion-test").completeAfter("main.lm", src, "val h: Han")
+        assertTrue("Handle" in atType, "不透明类型名在类型位弹出:$atType")
+    }
 }

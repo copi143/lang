@@ -100,12 +100,12 @@ class CoreLastUseTest : LumosTest() {
         // 读的也是原值):t = v0 不是末次使用。
         Sample(
             """
-            fun opaque(x: i32) -> bool { return x > 5 }
+            fun isBig(x: i32) -> bool { return x > 5 }
             act main -> i32 {
                 var v0 = "abcd"
                 var t = v0
                 var c = 0
-                while opaque(c) {
+                while isBig(c) {
                     v0 = ""
                     var v3 = v0
                     c = c + 1
@@ -183,12 +183,12 @@ class CoreLastUseTest : LumosTest() {
     @Test
     fun useBeforeLoopStaysLiveOnZeroIterationPath() {
         this run """
-        fun opaque(x: i32) -> bool { return x > 5 }
+        fun isBig(x: i32) -> bool { return x > 5 }
         act main -> i32 {
             var v0 = "abcd"
             var t = v0
             var c = 0
-            while opaque(c) {
+            while isBig(c) {
                 v0 = ""
                 var v3 = v0
                 c = c + 1

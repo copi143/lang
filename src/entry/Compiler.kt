@@ -287,8 +287,20 @@ class Compiler(
     ): lumos.jvm.JvmOutput {
         val prepared = prepareCore(source, fileName, fs)
         // 文件头的 @jvmPackage 在装载产物(FileModule)上:后端按它划分生成单元。
-        return lumos.jvm.JvmBackend(finishLowering(prepared), fileModules = prepared.program.fileModules?.values ?: emptyList())
-            .generateOutput()
+        return try {
+            lumos.jvm.JvmBackend(finishLowering(prepared), fileModules = prepared.program.fileModules?.values ?: emptyList())
+                .generateOutput()
+        } catch (e: lumos.jvm.JvmUnboundOpaque) {
+            // 不透明类型缺 JVM 绑定是声明上的问题:按声明的位置报,不混进后端「不支持」的口径。
+            throw CompileError(
+                listOf(
+                    Diagnostic(
+                        e.decl.span, e.text, Severity.Error, Category.Type,
+                        fileName = prepared.program.declFiles[e.decl],
+                    ),
+                ),
+            )
+        }
     }
 
     fun emitLlvm(source: String, fileName: String = "<src>", fs: FileSystem = RealFileSystem()): String {

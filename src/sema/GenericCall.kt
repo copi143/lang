@@ -132,6 +132,7 @@ internal fun mangleTypeKey(t: SemaType): String = when (t) {
     is SemaType.Variant -> "V${t.name.length}:${t.name}"
     is SemaType.FfiStruct -> "F${t.name.length}:${t.name}"
     is SemaType.Mark -> "M${t.name.length}:${t.name}"
+    is SemaType.Opaque -> "O${t.name.length}:${t.name}"
     is SemaType.Array -> "[${t.size?.toString() ?: ""}]${mangleTypeKey(t.elem)}"
     is SemaType.Or -> "${mangleTypeKey(t.ok)} or ${mangleTypeKey(t.err)}"
     is SemaType.Ptr -> when {

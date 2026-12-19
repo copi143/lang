@@ -572,7 +572,7 @@ struct 字段的 unit/never 元素（**零大小槽位未实施**——布局层
   `find` 返回码点序偏移（与下标语义一致）。
 - `struct` 是具名字段组合（字段以逗号分隔，布局律见下——与构造字面量 `Name#{ 字段: 值, ... }` 对称），构造写法是 `Name#{ 字段: 值, ... }`；
 - `#` 是构造标记，`#[...]` 构造数组、`#{...}` 构造记录；
-- struct 字段支持全部数值类型（i2..u65536 / f 梯）、`char`、`bool`、ffi struct 与对象类型；
+- struct 字段支持全部数值类型（i2..u65536 / f 梯）、`char`、`bool`、ffi struct、不透明外部类型与对象类型；
 - 泛型 struct 实例化接受数值类型、`char`、`bool` 与对象字段）。
 - `variant` 是带标签的和类型，可有单个载荷（任意宽度数值标量（i2..u65536，含 f 梯位模式）、bool、char，或对象 string/数组/struct/variant/闭包；
 - >64 位载荷占多个 8 字节槽；
@@ -715,6 +715,40 @@ C 返回结构经调用点物化）。
 thumbv7m 走 AAPCS soft（≤4 字节聚合进 rN，5–8 字节进 rN:rN+1，>8 字节 byval；返回 ≤4 字节经 r0，否则 sret）——与 clang 按同一目标编译的 C 函数兼容。
 
 普通 struct 作为 ffi 参数/返回即走其隐式视图（同布局即零布局成本，转换在边界逐字段完成）。
+
+### 不透明外部类型
+
+**当前状态：已实现（原生与 JVM 两个后端）。**
+
+```lumos
+opaque FILE                                         // C 的不透明句柄：原生上是一个指针宽度的外来标记
+opaque StringBuilder = "java.lang.StringBuilder"    // 外部名：JVM 后端用它作对象引用的类型
+```
+
+`opaque Name = "外部名"` 声明「不透明外部类型」：表示由外部定义，lumos 看不到内部。值是句柄。
+
+- **值只来自外部函数**：编译器拒绝构造字面量、struct 模式与字段读取；`print`、`str`、数值转换各自点名拒绝。
+- **传递即共享**：赋值、传参、返回、存进数组、struct 字段、变体载荷、元组传递的都是同一个句柄，运行时只传递句柄本身。
+- **只比同一性**：`same(a, b)` 比较指针相等；`==` 在不透明类型上与身份类型是同一条诊断。
+- **生命周期归外部**：运行时对句柄只做指针宽度的值传递，分配与释放由外部承担（C 的 `fclose`、Java 的 GC）。
+- 身份规则与 `mut[T]`、identity struct 同一套：参数只收 `val`；编译期常量（顶层 `val`、`def`）拒绝装入句柄。
+- `Map` 的键与值暂不支持，Check 点名。
+
+对象域的判定（`isObjType` 与 `isObjSema`）把它排除在外，两个后端各自给出表示：
+
+- 原生后端：一个指针宽度、没有对象头的外来标记，表示与 `*T` 同路。数组元素与 struct 字段按指针宽度排布；
+  随普通 struct 的隐式 C 视图或 `ffi struct` 字段过 FFI 时，C 那边看到的是 `Name *`。签名含它的函数按声明
+  的能力域归类，句柄上没有内存操作。未赋值数组的元素是零值，即空句柄，传回 C 就是 `NULL`。
+- JVM 后端：外部名所指类的对象引用，产物里没有与它对应的类。外部名是 Java 类名 `包.类`（嵌套类用二进制名，
+  如 `java.util.Map$Entry`），也可以只有类名；同一文件里一个外部名只绑一次。原生后端只使用类型名；JVM 后端
+  用到没有外部名的类型时，编译器按声明的位置报错。
+
+`*never` 让全部句柄共用一个类型，调用方随之进入 `@rawmem`；`opaque` 为每种句柄给出一个类型名，调用方按声明的能力域归类。
+
+实现通路：`opaqueDecl`（`LumosParser.g4`）→ `OpaqueDecl`（`src/ast/SharedDecl.kt`）→ `registerOpaqueDecl`
+（`src/sema/CheckOpaque.kt`，类型 `SemaType.Opaque`）→ `lowTypeOf` 得 `LowType.Ptr(null)`、`isObjSema`
+为 false（`src/core/lowering/CoreToLow.kt`）；JVM 侧 `JvmTypes.opaqueInternal`。
+覆盖测试：`test/OpaqueTypeTest.kt`。
 
 ## 指针与 pin
 
@@ -908,7 +942,8 @@ ffi fun test_buf() -> *i32
 | `*never` | **纯地址**——无内容主张（读它不可能定型，因为 never 无值） | 无 |
 
 `*never` 是承诺光谱的最底极：唯一出路是 bitcast 重定型（@rawmem 操作）与整数往返，与"读必须先重定型"的既有纪律由类型结构强制合流。
-C 的 `void*` 域（不透明句柄往返、回调上下文）声明为 `*never`；
+C 的 `void*` 域（不透明句柄往返、回调上下文）声明为 `*never`；要区分句柄的种类、或让调用方留在 `@normal` 域时，
+使用 `opaque` 声明的具名不透明类型（见 §FFI「不透明外部类型」）；
 字节缓冲 API 走 `*[u8, n]` 界链接形态；
 `*u8` 退回它诚实的残余岗位——**字节数未知的字节指针**（如 `getenv` 返回的 NUL 结尾 C 串，长度扫描前未知）。
 分级不在内存而在承诺：同一全局数组可以声明为 `ffi fun test_buf() -> *i32`（弱承诺，受限），
@@ -966,7 +1001,7 @@ C 的 `size_t` 在包装层收窄为 i32（`as` 域检查），包装层本来�
 `return 0`；`-> i32` 的 main 返回值即进程出口码，缺 return 仍拒绝——Check 出口覆盖点名:函数体恒 Unit,尾表达式
 不是返回值,非 Unit 返回必须保证发散出口(显式 return/fail;循环与缺 else 的 if 不构成出口兜底;
 match 全臂发散且控制流落不到其后时同判——末臂无守卫且必中:通配/绑定名,或 scrutinee 是 Result/bool)）、
-FFI（`ffi fun`/`ffi act`/`ffi struct`/**vararg 尾位**（`...: T` 同型与裸 `...`））、
+FFI（`ffi fun`/`ffi act`/`ffi struct`/**vararg 尾位**（`...: T` 同型与裸 `...`）、**不透明外部类型 `opaque`**）、
 **能力域（ffi 声明 `@normal`/`@rawmem` 强制表态、直呼/操作门禁、能力域块）**、`with pin` 作用域、
 **env 隐式环境（`@env` 声明/传递闭包推导/`with XxxEnv` 遮蔽/act 入口纪律,穿参复用 var inout ABI）**、
 **括号律与 place**（`x[]` 取全体/`x[y]` 选一;`&T`/`&[T, N]`/`mut[T]` 句柄统一;原位写 act 门;FFI 数组视图）、

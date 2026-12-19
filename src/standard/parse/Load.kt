@@ -473,6 +473,7 @@ object Load {
             return when (d) {
                 is FunDecl -> d.copy(name = prefix + d.name)
                 is StructDecl -> d.copy(name = prefix + d.name)
+                is OpaqueDecl -> d.copy(name = prefix + d.name)
                 is DefConstDecl -> d.copy(name = prefix + d.name)
                 is ContractDecl -> d.copy(name = prefix + d.name)
                 is VariantTypeDecl -> d.copy(name = prefix + d.name)

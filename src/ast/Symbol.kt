@@ -175,6 +175,22 @@ data class MarkSymbol(
     override val type: SemaType = SemaType.Mark(name)
 }
 
+/**
+ * 不透明外部类型的符号(`opaque Name = "外部名"`):类型是 [SemaType.Opaque]——值是外来句柄,
+ * 没有字段、不能构造;[externName] 按后端解释(JVM 后端上是 Java 类名),可为空。
+ */
+data class OpaqueSymbol(
+    override val name: String,
+    val externName: String? = null,
+    override var declSpan: Span = NoDeclSpan,
+    override var declFile: String? = null,
+) : Symbol {
+    override val type: SemaType = SemaType.Opaque(name)
+
+    /** 回指声明节点(类体属性:不参与 equals/hashCode,缘由同 ParamSymbol.decl)。 */
+    var decl: Decl? = null
+}
+
 data class VariantSymbol(
     override val name: String,
     val variantTypeName: String,

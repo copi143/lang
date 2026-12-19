@@ -112,6 +112,12 @@ class Check(
     internal val enumTables = mutableMapOf<String, EnumDecl>()
     internal val marks = mutableMapOf<String, MarkSymbol>()
 
+    /** 不透明外部类型(`opaque Name`):内部名 → 符号(类型是 SemaType.Opaque,不是 struct)。 */
+    internal val opaques = mutableMapOf<String, OpaqueSymbol>()
+
+    /** 已绑定的外部名 → 首个使用它的声明,键是 (文件, 外部名):同一文件里一个外部名只绑一次。 */
+    internal val opaqueExternOwners = HashMap<Pair<String?, String>, OpaqueDecl>()
+
     /**
      * 变体成员名 → 符号列表(跨类型同名多值;限定名消歧就位后全局唯一约束
      * 已放松——同类型内不可重名,跨类型合法)。裸名引用在多值时要求限定名。
@@ -374,22 +380,6 @@ class Check(
 
     /** 可用于文件头的注解名:批量类(建树时并入各声明)与描述文件自身的 `lint`、`jvmPackage`。 */
     private val fileAnnotationNames = BATCH_ANNOTATIONS + setOf("lint", "jvmPackage")
-
-    /** Java 标识符:包名的每一段都要是它。 */
-    private val javaIdentifier = Regex("[A-Za-z_][A-Za-z0-9_]*")
-
-    /**
-     * Java 的关键字与字面量名。JVM 的类文件允许包名段叫这些名字,但 Java 源码里没法 import 或引用,
-     * @jvmPackage 的目标恰恰是从 Java 那边调用,所以在这里拒绝。
-     */
-    private val javaKeywords = setOf(
-        "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
-        "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float",
-        "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native",
-        "new", "package", "private", "protected", "public", "return", "short", "static", "strictfp", "super",
-        "switch", "synchronized", "this", "throw", "throws", "transient", "try", "void", "volatile", "while",
-        "true", "false", "null",
-    )
 
     fun check(p: Program): Program {
         fileModules = p.fileModules ?: emptyMap()
@@ -710,10 +700,10 @@ class Check(
     }
 
     /** 平面符号表的统一兜底查找链(functions → constants → variants → marks →
-     *  structs → variantTypes);新增符号表只需改这一处。 */
+     *  structs → variantTypes → opaques);新增符号表只需改这一处。 */
     internal fun flatTableSymbol(name: String): Symbol? =
         functions[name] ?: constants[name] ?: variants[name]?.firstOrNull()
-        ?: marks[name] ?: structs[name] ?: variantTypes[name]
+        ?: marks[name] ?: structs[name] ?: variantTypes[name] ?: opaques[name]
 
     internal fun lookupQuiet(name: String): Symbol? {
         for (scope in scopes.asReversed()) scope[name]?.let { return it }
@@ -806,8 +796,9 @@ class Check(
         return rules.firstOrNull { it.matches(name) }?.message
     }
 
-    /** 身份类型判定:mut[T] 盒或 identity struct(类型层的共享语义)。 */
+    /** 身份类型判定:mut[T] 盒、identity struct 或不透明外部类型(类型层的共享语义)。 */
     internal fun identityType(t: SemaType?): Boolean = when (t) {
+        is SemaType.Opaque -> true
         is SemaType.Mut -> true
         is SemaType.Struct -> structs[t.name]?.identity == true
         else -> false
@@ -1220,7 +1211,7 @@ class Check(
 
     /** 包名:非空、以点分隔、每段是 Java 标识符且不是 Java 关键字。 */
     private fun validateJvmPackage(value: String, a: Modifier, path: String) {
-        val bad = value.split('.').firstOrNull { !javaIdentifier.matches(it) || it in javaKeywords }
+        val bad = badJavaPackageSegment(value)
         val message = when {
             value.isEmpty() -> "注解 @jvmPackage 的包名不能为空"
             bad != null && bad in javaKeywords -> "注解 @jvmPackage 的包名段 `$bad` 是 Java 关键字,换一个名字"

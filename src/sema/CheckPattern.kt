@@ -366,6 +366,11 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType, kind: BindKind
         is Pattern.Struct -> {
             val sym = structs[pattern.name]
             when {
+                pattern.name in opaques -> diagnostics.error(
+                    Category.Type, pattern.span,
+                    "不透明类型 ${pattern.name.sourceName()} 没有字段,不能用 struct 模式拆解",
+                )
+
                 sym == null -> diagnostics.error(
                     Category.Name, pattern.span,
                     "struct 模式的 ${pattern.name} 不是已知 struct",

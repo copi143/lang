@@ -90,6 +90,13 @@ sealed interface SemaType {
     data class Struct(val name: String) : SemaType
     /** ffi struct:C 布局裸内存值(非托管),按值语义复制;可经隐式视图与同布局普通 struct 互转。 */
     data class FfiStruct(val name: String) : SemaType
+    /**
+     * 不透明外部类型(`opaque Name = "外部名"`):表示由外部定义,lumos 看不到内部。值是句柄——
+     * 只能从外部函数得到,传递即共享,只比同一性(`same`),没有字段,不能构造。
+     * 不是对象域的成员:原生后端上是一个指针宽度、不参与引用计数的外来标记(C 那边看到的就是
+     * `Name*`),与 `*T` 的表示同路;JVM 后端上是外部名所指类的对象引用。
+     */
+    data class Opaque(val name: String) : SemaType
     data class Variant(val name: String) : SemaType
     data class Or(val ok: SemaType, val err: SemaType) : SemaType
     /**
