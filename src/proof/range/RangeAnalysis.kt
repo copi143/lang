@@ -37,35 +37,87 @@ internal class RangeAnalysis(private val environment: RangeEnvironment) {
         else -> RangeEnvironment.fullRange(expr.type)
     }
 
-    fun prove(request: ProofRequest): ProofResult {
-        val goal = request.goal as? Predicate.InRange ?: return ProofResult.Unknown("range-v1 只接受 InRange 目标")
-        val range = rangeOf(goal.expression)
-        val domain = Range.ofBits(goal.type)
-        if (range.isSubsetOf(domain)) {
-            return ProofResult.Proven(
-                ProofCertificate(
-                    id = "range-${goal.expression.hashCode().toString(16)}",
-                    request = request,
-                    backend = "range-v1",
-                    factsHash = request.assumptions.hashCode().toString(16),
-                    derivation = listOf("expr range = $range", "target domain = $domain", "range ⊆ domain"),
-                ),
-            )
+    fun arrayLengthOf(expr: lumos.ast.core.CoreNode): Range {
+        ((expr as? CoreExpr)?.type as? SemaType.Array)?.size?.let { return Range.singleton(BigInteger.valueOf(it.toLong())) }
+        return when (expr) {
+            is CoreNameExpr -> environment[expr.name]?.arrayLength ?: RangeEnvironment.fullNonnegative()
+            is lumos.ast.core.CoreNameLValue -> environment[expr.name]?.arrayLength ?: RangeEnvironment.fullNonnegative()
+            is lumos.ast.core.CoreArrayLit -> Range.singleton(BigInteger.valueOf(expr.elements.size.toLong()))
+            is lumos.ast.core.CoreCallExpr -> {
+                val callee = expr.callee as? CoreNameExpr
+                if (callee?.name == "array" && expr.args.size == 1) rangeOf(expr.args.single()) else RangeEnvironment.fullNonnegative()
+            }
+            else -> RangeEnvironment.fullNonnegative()
         }
-        val violation = range.firstViolationOf(goal.type)
-        return ProofResult.Counterexample(
-            CounterexampleModel(
-                values = mapOf(
-                    "computedRange" to range.toString(),
-                    "targetDomain" to domain.toString(),
-                    "example" to (violation?.toString() ?: "unknown"),
-                ),
-            ),
-        )
+    }
+
+    fun prove(request: ProofRequest): ProofResult {
+        when (val goal = request.goal) {
+            is Predicate.InRange -> {
+                val range = rangeOf(goal.expression)
+                val domain = Range.ofBits(goal.type)
+                if (range.isSubsetOf(domain)) {
+                    return ProofResult.Proven(
+                        ProofCertificate(
+                            id = "range-${goal.expression.hashCode().toString(16)}",
+                            request = request,
+                            backend = "range-v1",
+                            factsHash = request.assumptions.hashCode().toString(16),
+                            derivation = listOf("expr range = $range", "target domain = $domain", "range ⊆ domain"),
+                        ),
+                    )
+                }
+                val violation = range.firstViolationOf(goal.type)
+                return ProofResult.Counterexample(
+                    CounterexampleModel(
+                        values = mapOf(
+                            "computedRange" to range.toString(),
+                            "targetDomain" to domain.toString(),
+                            "example" to (violation?.toString() ?: "unknown"),
+                        ),
+                    ),
+                )
+            }
+            is Predicate.InBounds -> {
+                val indexRange = rangeOf(goal.index)
+                val lengthRange = arrayLengthOf(goal.receiver)
+                val indexLower = indexRange.lower as? lumos.proof.range.Bound.Finite
+                val indexUpper = indexRange.upper as? lumos.proof.range.Bound.Finite
+                val lengthLower = lengthRange.lower as? lumos.proof.range.Bound.Finite
+                if (indexLower != null && indexUpper != null && lengthLower != null &&
+                    indexLower.value.signum() >= 0 && indexUpper.value < lengthLower.value
+                ) {
+                    return ProofResult.Proven(
+                        ProofCertificate(
+                            id = "bounds-${goal.index.hashCode().toString(16)}",
+                            request = request,
+                            backend = "range-v1",
+                            factsHash = request.assumptions.hashCode().toString(16),
+                            derivation = listOf("index range = $indexRange", "length range = $lengthRange", "0 ≤ index < length"),
+                        ),
+                    )
+                }
+                return ProofResult.Counterexample(
+                    CounterexampleModel(
+                        values = mapOf(
+                            "indexRange" to indexRange.toString(),
+                            "lengthRange" to lengthRange.toString(),
+                            "example" to (indexUpper?.value?.toString() ?: "unknown"),
+                        ),
+                    ),
+                )
+            }
+            else -> return ProofResult.Unknown("range-v1 只接受 InRange/InBounds 目标")
+        }
     }
 }
 
-internal data class RangeFact(val type: SemaType, val range: Range, val condition: CoreExpr? = null)
+internal data class RangeFact(
+    val type: SemaType,
+    val range: Range,
+    val condition: CoreExpr? = null,
+    val arrayLength: Range? = null,
+)
 
 internal class RangeEnvironment private constructor(
     private val facts: MutableMap<String, RangeFact>,
@@ -73,20 +125,20 @@ internal class RangeEnvironment private constructor(
     operator fun get(name: String): RangeFact? = facts[name]
     fun names(): Set<String> = facts.keys
 
-    fun with(name: String, type: SemaType, range: Range, condition: CoreExpr? = null): RangeEnvironment {
+    fun with(name: String, type: SemaType, range: Range, condition: CoreExpr? = null, arrayLength: Range? = null): RangeEnvironment {
         val next = HashMap(facts)
-        next[name] = RangeFact(type, range, condition)
+        next[name] = RangeFact(type, range, condition, arrayLength)
         return RangeEnvironment(next)
     }
 
     fun widen(name: String): RangeEnvironment {
         val current = facts[name] ?: return this
-        return with(name, current.type, fullRange(current.type))
+        return with(name, current.type, fullRange(current.type), arrayLength = current.arrayLength?.let { fullNonnegative() })
     }
 
     fun widenAll(): RangeEnvironment {
         val next = HashMap<String, RangeFact>()
-        for ((name, fact) in facts) next[name] = RangeFact(fact.type, fullRange(fact.type))
+        for ((name, fact) in facts) next[name] = RangeFact(fact.type, fullRange(fact.type), arrayLength = fact.arrayLength?.let { fullNonnegative() })
         return RangeEnvironment(next)
     }
 
@@ -97,7 +149,12 @@ internal class RangeEnvironment private constructor(
             next[name] = if (existing == null) {
                 fact
             } else {
-                RangeFact(fact.type, existing.range.union(fact.range), existing.condition?.takeIf { it == fact.condition })
+                val length = when {
+                    existing.arrayLength == null -> fact.arrayLength
+                    fact.arrayLength == null -> existing.arrayLength
+                    else -> existing.arrayLength.union(fact.arrayLength)
+                }
+                RangeFact(fact.type, existing.range.union(fact.range), existing.condition?.takeIf { it == fact.condition }, length)
             }
         }
         return RangeEnvironment(next)
@@ -115,10 +172,12 @@ internal class RangeEnvironment private constructor(
         fun initial(function: CoreFunction): RangeEnvironment {
             val facts = HashMap<String, RangeFact>()
             for (param in function.params) {
-                facts[param.name] = RangeFact(param.type, fullRange(param.type))
+                facts[param.name] = RangeFact(param.type, fullRange(param.type), arrayLength = (param.type as? SemaType.Array)?.let { fullNonnegative() })
             }
             return RangeEnvironment(facts)
         }
+
+        fun fullNonnegative(): Range = Range(Bound.Finite(BigInteger.ZERO), Bound.PositiveInfinity)
 
         fun fullRange(type: SemaType): Range = (type as? SemaType.Bits)?.let(Range::ofBits) ?: Range.FULL
     }
@@ -180,7 +239,7 @@ private fun narrowCondition(cond: CoreExpr, truth: Boolean, env: RangeEnvironmen
         ) Range.EMPTY else current.range
         else -> current.range
     }
-    return env.with(name, current.type, narrowed.clampTo(current.type as? SemaType.Bits ?: return env))
+    return env.with(name, current.type, narrowed.clampTo(current.type as? SemaType.Bits ?: return env), arrayLength = current.arrayLength)
 }
 
 private fun BinOp.inverted(): BinOp? = when (this) {

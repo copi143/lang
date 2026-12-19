@@ -2,6 +2,7 @@ package lumos.proof
 
 import lumos.ast.SemaType
 import lumos.ast.core.CoreExpr
+import lumos.ast.core.CoreNode
 import lumos.proof.range.Range
 
 /** 证明语义版本；优化规则必须声明自己适用于哪一种算术语义。 */
@@ -16,6 +17,7 @@ internal data class SemanticsVersion(val id: String) {
 internal interface Predicate {
     data class InRange(val expression: CoreExpr, val type: SemaType.Bits) : Predicate
     data class Equivalent(val left: CoreExpr, val right: CoreExpr) : Predicate
+    data class InBounds(val index: CoreExpr, val receiver: CoreNode) : Predicate
     data class KnownRange(val expression: CoreExpr, val range: Range) : Predicate
 }
 

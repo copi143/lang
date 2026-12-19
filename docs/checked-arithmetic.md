@@ -54,7 +54,18 @@ Unknown(reason)
 
 `src/proof/range` 提供任意精度端点、区间交并、类型值域、加减乘和一元负号。Recast 的 `ProofObligation` 也实现统一的 `Predicate` 标记接口，但现有 Recast schema 与构建期证明流程不变。
 
-## 4. CorePipeline 与运行时检查
+## 4. 数组下标证明
+
+`Predicate.InBounds` 复用同一区间后端，目标为 `0 ≤ index < len(receiver)`：
+
+- 定长数组类型 `[T, n]` 提供精确长度；
+- 数组字面量提供元素数；
+- `array(n)` 的长度取 `n` 的当前区间；
+- 动态数组参数只有非负未知长度，不能据此证明具体下标安全。
+
+`CheckedArithmetic` 在证明成功时设置 `CoreIndexExpr.boundsProven` 或 `CoreIndexLValue.boundsProven`，沿用既有免检查下降路径；未知下标保留原运行时边界检查。结构性 `for-in` 继续使用 `LowerFor` 已提供的安全性标记，普通 `while` 不做循环归纳。
+
+## 5. CorePipeline 与运行时检查
 
 顺序为：
 
@@ -74,11 +85,11 @@ Recast 当前只有 wrap 规则，因此会跳过 `@checked` 函数，避免把 
 
 检查失败后使用内部 `CoreTrapExpr`。原生后端直接生成 `lm_panic("Add/Sub/Mul overflow")`，JVM 后端直接调用 `Rt.trap(...)`。该节点不对应用户函数，也不要求新增内建函数。
 
-## 5. 当前边界
+## 6. 当前边界
 
 - `@checked` 是 opt-in，不改变默认 wrap 语义；
 - 只覆盖局部整数 `add/sub/mul`；
-- 不做跨函数值域摘要、通用循环归纳、指针/数组内存安全证明；
+- 不做跨函数值域摘要、通用循环归纳、指针、生命周期和别名证明；
 - 未证明不是失败证明：始终保留检查或拒绝不支持的语义，不能静默放行。
 
-后续可复用同一 `Predicate` 和证明后端接口扩展 checked cast/shift、函数契约、循环不变量、数组下标和更完整的内存权限分析。
+后续可复用同一 `Predicate` 和证明后端接口扩展 checked cast/shift、函数契约、循环不变量和更完整的内存权限分析。

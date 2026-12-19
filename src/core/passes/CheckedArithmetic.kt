@@ -43,7 +43,8 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                     is CoreNameExpr -> environment[value.name]?.condition
                     else -> null
                 }
-                environment = environment.with(bind.name, bind.value.type, RangeAnalysis(environment).rangeOf(bind.value), condition)
+                val arrayLength = (bind.value.type as? SemaType.Array)?.let { RangeAnalysis(environment).arrayLengthOf(bind.value) }
+                environment = environment.with(bind.name, bind.value.type, RangeAnalysis(environment).rangeOf(bind.value), condition, arrayLength)
             }
             lowered
         }
@@ -52,7 +53,8 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             val target = stmt.target as? CoreNameLValue
             if (target != null) {
                 val type = environment[target.name]?.type ?: stmt.value.type
-                environment = environment.with(target.name, type, RangeAnalysis(environment).rangeOf(stmt.value))
+                val arrayLength = (stmt.value.type as? SemaType.Array)?.let { RangeAnalysis(environment).arrayLengthOf(stmt.value) }
+                environment = environment.with(target.name, type, RangeAnalysis(environment).rangeOf(stmt.value), arrayLength = arrayLength)
             }
             lowered
         }
@@ -106,6 +108,13 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     }
 
     override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> {
+        if (expr is CoreIndexExpr) {
+            val (pre, lowered) = super.rewriteExpr(expr)
+            if (lowered is CoreIndexExpr && !inLoop && provesBounds(lowered.index, lowered.receiver)) {
+                lowered.boundsProven = true
+            }
+            return pre to lowered
+        }
         if (expr is CoreLambdaExpr) return emptyList<CoreStmt>() to expr
         if (expr !is CoreBinaryExpr || expr.op !in setOf(BinOp.Add, BinOp.Sub, BinOp.Mul)) {
             return super.rewriteExpr(expr)
@@ -123,6 +132,26 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         return pre to lowered
     }
 
+    override fun rewriteLValue(lvalue: CoreLValue): Pair<List<CoreStmt>, CoreLValue> {
+        val (pre, lowered) = super.rewriteLValue(lvalue)
+        if (lowered is CoreIndexLValue && !inLoop && provesBounds(lowered.index, lowered.receiver)) {
+            lowered.boundsProven = true
+        }
+        return pre to lowered
+    }
+
+    private fun provesBounds(index: CoreExpr, receiver: CoreNode): Boolean {
+        val analysis = RangeAnalysis(environment)
+        val backend = RangeProofBackend(analysis)
+        val context = ProofContext(SemanticsVersion.CheckedArithmeticV1, backend)
+        val request = lumos.proof.ProofRequest(
+            goal = Predicate.InBounds(index, receiver),
+            assumptions = currentAssumptions(),
+            semantics = SemanticsVersion.CheckedArithmeticV1,
+        )
+        return context.prove(request) is ProofResult.Proven
+    }
+
     private fun provesInRange(expr: CoreBinaryExpr): Boolean {
         val type = expr.type as? SemaType.Bits ?: return false
         val analysis = RangeAnalysis(environment)
@@ -136,12 +165,25 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         return context.prove(request) is ProofResult.Proven
     }
 
-    private fun currentAssumptions(): List<Predicate> = environment.names().sorted().map { name ->
+    private fun currentAssumptions(): List<Predicate> = environment.names().sorted().flatMap { name ->
         val fact = environment[name]!!
-        Predicate.KnownRange(
-            CoreNameExpr(name, LocalSymbol(name, fact.type, BindKind.Val), fact.type, move = false, span = Span.none),
-            fact.range,
-        )
+        buildList {
+            add(
+                Predicate.KnownRange(
+                    CoreNameExpr(name, LocalSymbol(name, fact.type, BindKind.Val), fact.type, move = false, span = Span.none),
+                    fact.range,
+                ),
+            )
+            fact.arrayLength?.let { length ->
+                val lengthName = "len($name)"
+                add(
+                    Predicate.KnownRange(
+                        CoreNameExpr(lengthName, LocalSymbol(lengthName, SemaType.USIZE, BindKind.Val), SemaType.USIZE, move = false, span = Span.none),
+                        length,
+                    ),
+                )
+            }
+        }
     }
 
     /** 先求值左右操作数各一次，再用 wrapped 结果检测溢出；生成的检查不再递归 instrument。 */
