@@ -80,7 +80,7 @@ java -jar tour.jar
 | `T or E` | `lumos.jvm.rt.Res`：`isOk` 与载荷槽 `i`、`d`、`o` |
 | `mut[T]` | `lumos.jvm.rt.Mut`：载荷槽 `i`、`d`、`o` |
 | `Map[K, V]` | `java.util.LinkedHashMap`，键与值装箱 |
-| 不透明外部类型（`opaque Name = "包.类"`） | 外部名所指类的对象引用；产物里没有与它对应的类，函数接口签名里擦成 `Object`。值的来源是 Java 侧（当前通道是 Java 调用 lumos 函数时传入实参），`same` 是引用比较 |
+| 不透明外部类型（`opaque Name = "包.类"`） | 外部名所指类的对象引用；产物里没有与它对应的类，函数接口签名里擦成 `Object`。值的来源是 Java 侧：经 JVM 绑定（§5.6）的构造器与方法返回，或 Java 调用 lumos 函数时传入实参；`same` 是引用比较 |
 | 函数值 | 接口 `lumos.jvm.rt.Fn$<签名>` 的引用 |
 | `unit`、mark | 零尺寸值：求值产生副作用；落到槽位时占一个哑元 `int`，读取时不占操作数栈 |
 
@@ -123,11 +123,28 @@ java -jar tour.jar
 | 浮点 `%g` 的平局舍入与进位 | 与 glibc 一致：平局取偶，进位扩展有效位 | 平局舍入的结果与 glibc 有出入；进位超出 6 位有效数字时丢高位 |
 | 内存耗尽 | `java.lang.OutOfMemoryError`，进程以非零码结束；上限取决于 JVM 的堆大小 | 分配池有定长上限，报 `rt: oom`，退出码 134 |
 
+### 5.6 ffi 声明的 JVM 绑定
+
+无体的 ffi 声明带 `@jvmStatic` / `@jvmMethod` / `@jvmNew` 时，后端把这个 lumos 函数生成为对 Java 方法的转发：
+函数的外形与普通函数相同（所在单元的程序类上的 `public static lm_<名字>`），方法体是一条调用加边界上的换算，
+调用点、函数值、适配器与跨单元调用照常。写法、类型域与检查规则见[语言设计](language-design.md)「ffi 声明的
+JVM 绑定」；本节列出产物与运行期的事实。
+
+- 生成的类只引用绑定里的类与方法（`invokestatic`、`invokevirtual`、`invokeinterface`、`invokespecial <init>`），
+  编译器在编译期不加载任何 Java 类；类与方法是否存在在运行期由 JVM 解析。
+- 边界上的换算由 `lumos.jvm.rt.Rt` 的三个静态辅助承担：`nonNull`（引用类型的 null 返回转 trap）、
+  `checkBmp`（描述符是 `C` 的 `char` 参数查 16 位范围）、`trapOf`（Java 异常转 `Trap`）。
+- 转发体用异常表捕获 `java/lang/Exception` 并转成 trap，报 `rt: <类名>: <消息>`、退出码 134，与 §5.4 同一出口。
+  `Error`（`NoClassDefFoundError`、`NoSuchMethodError`、`OutOfMemoryError`、`StackOverflowError`）在捕获范围之外：
+  JVM 以默认方式打印栈并结束进程。绑定的 Java 方法调用 `System.exit` 时进程同样直接退出。
+- 第三方 jar 不进产物：可执行 jar 只带生成的类、运行时类与 kotlin-stdlib，被引用的类由运行时的类路径提供
+  （`java -cp app.jar:lib/x.jar <入口类>`）。
+
 ## 6. 测试与验证
 
 | 命令 | 内容 |
 |---|---|
-| `./gradlew test --offline` | 默认套件含 JVM 后端的六组用例：生成与装载运行的基础用例（`test/JvmInfraTest.kt`）、按特性分组的固定期望用例（`test/JvmBackendTest.kt`）、全部示例的逐字节比对（`test/JvmEndToEndTest.kt`）、产物的自包含性与在纯 `java` 上运行（`test/JvmArtifactTest.kt`）、浮点格式对照（`test/JvmRuntimeFormatTest.kt`）、`@jvmPackage` 的文件单元（`test/JvmPackageTest.kt`） |
+| `./gradlew test --offline` | 默认套件含 JVM 后端的七组用例：生成与装载运行的基础用例（`test/JvmInfraTest.kt`）、按特性分组的固定期望用例（`test/JvmBackendTest.kt`）、全部示例的逐字节比对（`test/JvmEndToEndTest.kt`）、产物的自包含性与在纯 `java` 上运行（`test/JvmArtifactTest.kt`）、浮点格式对照（`test/JvmRuntimeFormatTest.kt`）、`@jvmPackage` 的文件单元（`test/JvmPackageTest.kt`）、ffi 声明的 JVM 绑定（`test/JvmBindingTest.kt`） |
 | `./gradlew jvmTest --offline` | 差分：`LumosTest` 家族的语义用例改在 JVM 后端上执行（测试 JVM 带 `-Dlumos.test.runOnJvm=true`），输出必须与原生后端的固定期望一致；后端以 `JvmUnsupported` 拒绝的用例按跳过计，跳过原因即 §7 的边界 |
 | `./gradlew heavyTest --offline` | 重型套件含 JVM 差分 fuzz（`test/JvmFuzzTest.kt`）：编译 fuzz 生成的随机程序在两个后端上各运行一次，退出码与输出必须一致；`-Plumos.fuzz.count=N` 扩大种子规模。fuzz 程序的运行时行为没有定义时（不终止、以信号结束、内存耗尽）跳过，差异落在 §5.5 的已知差异内时按通过计 |
 
@@ -138,7 +155,7 @@ java -jar tour.jar
 
 以下特性依赖目标平台（C ABI、裸机、链接脚本），JVM 表示里没有对应物。用到它们的程序在生成字节码时被拒绝，编译器的输出是`JVM 字节码后端不支持:…`：
 
-- ffi 函数（`@normal ffi fun`、`@normal ffi act`、`@symbol`）。
+- 没有带 JVM 绑定（`@jvmStatic`、`@jvmMethod`、`@jvmNew`）的 ffi 函数声明；带体的 ffi 函数（导出给 C 的定义）。
 - ffi val 导出常量，含 `@section` 放置。引用点虽然编译期内联，导出常量的语义是把符号实体化到产物的数据面，JVM 产物里没有数据面。
 - 指针与地址：`&x` 与 `with pin`、`*T`、`view`、`Volatile[T]`、`Atomic[T]` 与原子内建、`syscall`、`ffi struct`、函数取地址 `&f`。
 
@@ -150,6 +167,7 @@ java -jar tour.jar
 |---|---|
 | `src/jvm/JvmBackend.kt` | 编排：struct 与变体类、程序类与入口、函数值接口与适配器、lambda 类；非局部退出目标的预扫描 |
 | `src/jvm/BodyGen.kt` | 语句与表达式的生成 |
+| `src/jvm/JvmBindingGen.kt` | ffi 声明的 JVM 绑定：对 Java 方法的转发体（参数装载、边界换算、异常转 trap） |
 | `src/jvm/JvmUnits.kt` | 文件 → 生成单元（包与程序类）的划分；编译产物 `JvmOutput` |
 | `src/jvm/JvmTypes.kt` | 类型到描述符的映射、类名分配、函数签名规范化 |
 | `src/jvm/Asm.kt` | 类型化的 ASM 辅助（按描述符选指令） |
@@ -158,7 +176,8 @@ java -jar tour.jar
 | `src/jvm/JvmArtifact.kt` | 产物落盘（类目录、可执行 jar）与运行时类收集 |
 | `src/jvm/GeneratedRunner.kt` | 测试用：在本进程装载并运行生成的类 |
 | `src/jvm/rt/Rt.kt` | 运行时：输出与 `%g` 格式、整数回绕与归一化、字符串标量操作、`Res`、`Mut`、`Trap`、`Exit`、深相等、Map、宽整数 |
-| `src/entry/Compiler.kt` | 入口 `compileToJvm` |
+| `src/sema/CheckJvmBinding.kt` | `@jvmStatic` / `@jvmMethod` / `@jvmNew` 的解析与核对：实参形态、描述符与 lumos 签名逐项对应；按 `Check.backend` 分派 ffi 签名的类型域 |
+| `src/entry/Compiler.kt` | 入口 `compileToJvm`（以 `Backend.Jvm` 运行前端） |
 
 ## 未选择方案
 

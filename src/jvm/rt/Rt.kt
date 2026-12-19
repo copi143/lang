@@ -475,6 +475,28 @@ object Rt {
     @JvmStatic
     fun trap(message: String): Nothing = throw Trap(message)
 
+    /** JVM 绑定的转发点用：引用类型的返回值是 null（lumos 没有 null）——按 trap 报告；非 null 原样返回。 */
+    @JvmStatic
+    fun nonNull(v: Any?, what: String): Any = v ?: throw Trap("$what 返回了 null")
+
+    /** JVM 绑定的转发点用：lumos 的 char 是 Unicode 标量，Java 的 char 只有 16 位；超出范围在此 trap。 */
+    @JvmStatic
+    fun checkBmp(v: Int): Int {
+        if (v < 0 || v > 0xFFFF) throw Trap("char 超出 Java char 的范围(0..65535): $v")
+        return v
+    }
+
+    /** JVM 绑定的转发点用：Java 方法抛出的异常转成 trap（Trap 原样放行）。 */
+    @JvmStatic
+    fun trapOf(e: Throwable): Trap = if (e is Trap) e else Trap(failureOf(e))
+
+    /** Java 异常的一行说明：类名加消息；控制字符换成空格，过长截断（rt: <消息> 只报一行）。 */
+    private fun failureOf(e: Throwable): String {
+        val text = e.message?.let { "${e.javaClass.name}: $it" } ?: e.javaClass.name
+        val oneLine = text.map { if (it.isISOControl()) ' ' else it }.joinToString("")
+        return if (oneLine.length > 400) oneLine.take(400) + "…" else oneLine
+    }
+
     /** 入口用：lumos 的 main 返回后刷新输出并以返回码退出。 */
     @JvmStatic
     fun finish(code: Int) {

@@ -18,6 +18,7 @@ import lumos.shared.diag.*
 import lumos.shared.fs.FileSystem
 import lumos.shared.fs.RealFileSystem
 import lumos.shared.fs.TempDirs
+import lumos.shared.target.Backend
 import lumos.shared.target.Target
 import lumos.standard.ast.Program
 import lumos.standard.lowering.CoreEval
@@ -147,10 +148,11 @@ class Compiler(
         fileName: String,
         fs: FileSystem = RealFileSystem(),
         mergePrelude: Boolean = true,
+        backend: Backend = Backend.Native,
     ): PreparedCore {
         val diagnostics = DiagnosticBag()
         val program = Load.load(source, fileName, diagnostics, fs = fs, lint = lint)
-        return prepareFromProgram(program, diagnostics, mergePrelude)
+        return prepareFromProgram(program, diagnostics, mergePrelude, backend)
     }
 
     /** 清单模式入口:装载(依赖图 + 主 src)后走同一检查管线。 */
@@ -164,6 +166,7 @@ class Compiler(
         program0: Program,
         diagnostics: DiagnosticBag,
         mergePrelude: Boolean = true,
+        backend: Backend = Backend.Native,
     ): PreparedCore {
         var program = program0
         diagnostics.check()
@@ -171,7 +174,7 @@ class Compiler(
         // 依赖边;体检查完成后批量推进节点阶段(检查档根 = 全部用户声明)。
         val scheduler = lumos.pipeline.Scheduler(diagnostics)
         this.scheduler = scheduler
-        val checker = Check(diagnostics, lint, target, scheduler)
+        val checker = Check(diagnostics, lint, target, scheduler, backend)
         program = checker.check(program)
         scheduler.advanceAll(program.decls, lumos.pipeline.Phase.BodyChecked)
         // prelude 直连声明并入:Core 生成需携带函数体(物化符号 ↔ Core 函数对应)。
@@ -285,7 +288,8 @@ class Compiler(
         fileName: String = "<src>",
         fs: FileSystem = RealFileSystem(),
     ): lumos.jvm.JvmOutput {
-        val prepared = prepareCore(source, fileName, fs)
+        // ffi 声明的签名按 JVM 绑定的域核对(原生上按 C ABI)。
+        val prepared = prepareCore(source, fileName, fs, backend = Backend.Jvm)
         // 文件头的 @jvmPackage 在装载产物(FileModule)上:后端按它划分生成单元。
         return try {
             lumos.jvm.JvmBackend(finishLowering(prepared), fileModules = prepared.program.fileModules?.values ?: emptyList())

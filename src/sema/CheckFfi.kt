@@ -115,39 +115,58 @@ internal fun containsVolatileType(ty: SemaType): Boolean = when (ty) {
 }
 
 /** 检查类型是否可用于 FFI 参数/返回值：支持整数(i1~i64/u1~u64)、浮点(f32/f64)、bool、Unit(作为返回值)、指针(&T 安全 / *T 原始)。ffi 返回不能是 &T，只能是 *T 或标量。 */
+/** 类型在 C ABI 域外的原因(FFI 参数/返回值);可用返回 null。 */
+internal fun cAbiProblem(ty: SemaType, isReturn: Boolean = false): String? {
+    if (containsVolatileType(ty)) {
+        return "Volatile[T]/Atomic[T] 是语言内实际访问视图，暂不作为 FFI 签名类型"
+    }
+    return when (ty) {
+        SemaType.Unit, SemaType.Error -> null
+        is SemaType.Bits -> if (ty.width <= 64) null else "ffi 不支持位宽超过 64 位的整数类型：i${ty.width}/u${ty.width}"
+        // string 参数/返回放开:ABI 即 Obj*(与 struct 视图同级的指针形态)——
+        // 接收方须是 rt 感知的(.lm 内嵌运行时或 rt.c),任意 libc 函数不认识它。
+        // 普通 struct 走隐式视图(字段在 checkDecls 解析后校验);不透明外部类型是指针;Addr 是裸地址。
+        SemaType.Bool, SemaType.Str, is SemaType.FfiStruct, is SemaType.Struct, is SemaType.Opaque, is SemaType.Addr -> null
+        is SemaType.Ptr -> when {
+            // 动态界视图 &[T, n]:界由签名内长度参数承载,ABI 是瘦指针,返回位合法。
+            ty.elem is SemaType.Array && (ty.elem as SemaType.Array).dynBound != null -> null
+            isReturn -> "ffi 返回不能是 &T，请改用 *T 或动态界视图 &[T, n]"
+            else -> null
+        }
+        else -> "ffi 暂不支持类型：$ty"
+    }
+}
+
+/** 检查类型是否可用于 FFI 参数/返回值：支持整数(i1~i64/u1~u64)、浮点(f32/f64)、bool、Unit(作为返回值)、指针
+ *  (&T 安全 / *T 原始)、string、struct(隐式视图)、不透明外部类型。C ABI 域外的类型点名。 */
 internal fun Check.ffiTypeOk(ty: SemaType, span: Span, isReturn: Boolean = false): Boolean {
+    val problem = cAbiProblem(ty, isReturn) ?: return true
+    diagnostics.error(Category.Unimplemented, span, problem)
+    return false
+}
+
+/**
+ * ffi 声明签名位的类型域核对,按目标后端分派:
+ * - `Volatile[T]`/`Atomic[T]` 是语言内的实际访问视图,与后端无关,一律不进 ffi 签名;
+ * - JVM 后端:其余类型不在注册期核对——带绑定注解的声明在 jvmBindingOf 按绑定逐项核对,没有绑定的
+ *   声明由 JVM 后端点名拒绝(那里的消息指路怎么写绑定);
+ * - 原生后端:按 C ABI 核对;声明带 JVM 绑定而类型在 C ABI 域外时,指明这个签名只能用于 JVM 绑定。
+ */
+internal fun Check.ffiTypeOkFor(decl: FunDecl, ty: SemaType, span: Span, isReturn: Boolean = false): Boolean {
     if (containsVolatileType(ty)) {
         diagnostics.error(Category.Unimplemented, span, "Volatile[T]/Atomic[T] 是语言内实际访问视图，暂不作为 FFI 签名类型")
         return false
     }
-    return when (ty) {
-        SemaType.Unit, SemaType.Error -> true
-        is SemaType.Bits -> if (ty.width <= 64) true else {
-            diagnostics.error(Category.Unimplemented, span, "ffi 不支持位宽超过 64 的整数类型：i${ty.width}/u${ty.width}")
-            false
-        }
-        SemaType.Bool -> true
-        // string 参数/返回放开:ABI 即 Obj*(与 struct 视图同级的指针形态)——
-        // 接收方须是 rt 感知的(.lm 内嵌运行时或 rt.c),任意 libc 函数不认识它。
-        SemaType.Str -> true
-        is SemaType.FfiStruct -> true
-        is SemaType.Struct -> true // 隐式视图:checkDecls 字段解析后校验(此处字段可能未解析)
-        // 不透明外部类型:原生上是指针宽度的外来标记(C 那边是 `Name*`),JVM 上是对象引用。
-        is SemaType.Opaque -> true
-        is SemaType.Addr -> true
-        is SemaType.Ptr -> when {
-            // 动态界视图 &[T, n]:界由签名内长度参数承载,ABI 是瘦指针,返回位合法。
-            ty.elem is SemaType.Array && (ty.elem as SemaType.Array).dynBound != null -> true
-            isReturn -> {
-                diagnostics.error(Category.Unimplemented, span, "ffi 返回不能是 &T，请改用 *T 或动态界视图 &[T, n]")
-                false
-            }
-
-            else -> true
-        }
-        else -> {
-            diagnostics.error(Category.Unimplemented, span, "ffi 暂不支持类型：$ty")
-            false
-        }
+    if (backend == lumos.shared.target.Backend.Jvm) return true
+    val problem = cAbiProblem(ty, isReturn) ?: return true
+    if (decl.annotations.any { it.name in JVM_BINDING_ANNOTATIONS }) {
+        diagnostics.error(
+            Category.Type, span,
+            "带 JVM 绑定的 ffi 声明在原生上仍是一个 C 符号声明,签名要过 C ABI 的域($problem);" +
+                "只用 JVM 绑定的声明只能拿给 JVM 后端编译(--emit-jvm)",
+        )
+    } else {
+        diagnostics.error(Category.Unimplemented, span, problem)
     }
+    return false
 }

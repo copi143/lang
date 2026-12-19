@@ -22,16 +22,17 @@ import lumos.standard.ast.Program
 internal const val OPAQUE_EXTERN_HINT = "java.lang.StringBuilder"
 
 /**
- * 外部名的形态：Java 类名「包.类」（如 `java.util.ArrayList`），也可以只有类名。包名段是 Java
- * 标识符且不是 Java 关键字；类名段另允许 `$`（嵌套类的二进制名，如 `java.util.Map$Entry`）。
- * 返回 null 表示合法，否则是错误说明。
+ * Java 类名的二进制形态「包.类」（如 `java.util.ArrayList`），也可以只有类名——不透明类型的外部名与
+ * `@jvmStatic` / `@jvmNew` 的类名实参共用。包名段是 Java 标识符且不是 Java 关键字；类名段另允许 `$`
+ * （嵌套类的二进制名，如 `java.util.Map$Entry`）。返回 null 表示合法，否则是错误说明。
+ * [emptyProblem] 是空串时的错误说明（两种位置的措辞不同）。
  */
-internal fun opaqueExternNameProblem(name: String): String? {
+internal fun javaBinaryNameProblem(name: String, emptyProblem: String): String? {
     val segments = name.split('.')
     val simple = segments.last()
     val badPackage = segments.dropLast(1).firstOrNull { !isJavaNameSegment(it) }
     return when {
-        name.isEmpty() -> "不能为空；不需要外部名就省略 `= \"…\"`"
+        name.isEmpty() -> emptyProblem
         badPackage != null -> "不合法：包名段 `$badPackage` 要是 Java 标识符且不是 Java 关键字（如 \"$OPAQUE_EXTERN_HINT\"）"
         !javaClassNameSegment.matches(simple) || simple in javaKeywords ->
             "不合法：类名段 `$simple` 要是 Java 标识符且不是 Java 关键字（如 \"$OPAQUE_EXTERN_HINT\"）"
@@ -52,7 +53,7 @@ internal fun Check.registerOpaqueDecl(decl: OpaqueDecl, program: Program) {
         }
     }
     val ext = decl.externName ?: return
-    opaqueExternNameProblem(ext)?.let { problem ->
+    javaBinaryNameProblem(ext, "不能为空；不需要外部名就省略 `= \"…\"`")?.let { problem ->
         diagnostics.error(Category.Syntax, decl.span, "不透明类型 ${decl.name} 的外部名 \"$ext\" $problem")
         return
     }

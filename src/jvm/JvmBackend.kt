@@ -2,6 +2,7 @@ package lumos.jvm
 
 import lumos.ast.BindKind
 import lumos.ast.EnumDecl
+import lumos.ast.JvmBinding
 import lumos.ast.SemaType
 import lumos.ast.StructDecl
 import lumos.ast.VariantTypeDecl
@@ -116,8 +117,21 @@ class JvmBackend(
         for ((name, d) in structs) genStructClass(name, d)
         for ((name, v) in variants) if (!types.isFlatVariant(name)) genVariantClass(name, v)
         for (fn in program.functions) {
-            // ffi 函数是外部 C 符号,JVM 上没有实现:明确拒绝,不能静默跳过(否则调用点指向不存在的方法)。
-            if (fn.isFfi) throw JvmUnsupported("ffi 函数 `${fn.name}`(外部 C 符号,JVM 上没有对应实现)")
+            // ffi 函数在原生上是外部 C 符号;JVM 上按 @jvmStatic/@jvmMethod/@jvmNew 的绑定生成为对 Java 方法的转发。
+            // 没有绑定的明确拒绝,不能静默跳过(否则调用点指向不存在的方法)。
+            if (fn.isFfi) {
+                val binding = fn.jvmBinding
+                if (binding == null) {
+                    val what = if (fn.body.stmts.isEmpty()) {
+                        "外部 C 符号声明,JVM 上没有对应实现;给它写 @jvmStatic/@jvmMethod/@jvmNew 即可绑定到 Java 方法"
+                    } else {
+                        "带体的 ffi 函数,是导出给 C 的定义;JVM 产物没有对应的导出通道"
+                    }
+                    throw JvmUnsupported("ffi 函数 `${fn.name}`($what)")
+                }
+                genJvmBinding(fn, binding)
+                continue
+            }
             if (fn.genericParams.isNotEmpty()) continue
             genFunction(fn)
         }
@@ -381,6 +395,14 @@ class JvmBackend(
             ACC_PUBLIC or ACC_STATIC, methodName(fn.name), types.methodDesc(fn.params, fn.retType), null, null,
         )
         BodyGen(this, null, mv, fn, null, unit).generateFunction()
+    }
+
+    /** ffi 声明的 JVM 绑定:函数照常是所在单元的程序类上的 public static lm_<名字>,方法体是一条转发。 */
+    private fun genJvmBinding(fn: CoreFunction, binding: JvmBinding) {
+        val mv = programClassOf(units.ofName(fn.name)).visitMethod(
+            ACC_PUBLIC or ACC_STATIC, methodName(fn.name), types.methodDesc(fn.params, fn.retType), null, null,
+        )
+        JvmBindingGen(types, mv, fn, binding).generate()
     }
 
     private fun genLinkedConsts() {

@@ -17,6 +17,7 @@
 - **泛型与契约**：混合单态化通道，泛型 fun/act 与泛型 struct，契约定义需求集，方法式调用解析到唯一身份或 `default` 行指定的默认身份，其余身份用限定式。
 - **文件模块**：`use` 装载文件模块，支持别名 / 可见性（`prv` 只有本文件可见，什么都不写 = 包内可见，`pub` 对所有人可见）/ 通配 / 目录导入，`%%` 全路径恒可达。
 - **双后端**：原生后端（LLVM IR + 引用计数 C 运行时）与 JVM 字节码后端消费同一份 Core，可观察行为一致；`./gradlew jvmTest` 让同一套语义用例在两个后端上运行并逐字节比对输出，见 [JVM 字节码后端](docs/jvm-backend.md)。
+  `ffi` 声明可经 `@jvmStatic` / `@jvmMethod` / `@jvmNew` 绑定到 Java 方法（原生后端仍绑 C 符号），不透明外部类型 `opaque` 在两个后端上传送外部对象的句柄。
 
 ## 快速开始
 
@@ -185,7 +186,7 @@ act main -> i32 {
 | `lumos.core.lowering` | Core→Low 下降 | `CoreToLow.kt`, `LowerExpr.kt`, `LowerOwnership.kt`, `LowerLambda.kt` 等 |
 | `lumos.core.pipeline` | pass 编排与形态契约验证 | `CorePipeline.kt`, `CoreForm.kt`, `CoreVerifier.kt` |
 | `lumos.low` | Low 验证、Low→LLVM 翻译、ffi ABI 分类 | `LowCheck.kt`, `LowToLlvm.kt`, `FfiAbi.kt` |
-| `lumos.jvm` | JVM 字节码后端（Core → 类文件）与产物的运行时类 | `JvmBackend.kt`, `BodyGen.kt`, `JvmTypes.kt`, `JvmArtifact.kt`, `rt/Rt.kt` |
+| `lumos.jvm` | JVM 字节码后端（Core → 类文件）与产物的运行时类 | `JvmBackend.kt`, `BodyGen.kt`, `JvmBindingGen.kt`, `JvmTypes.kt`, `JvmArtifact.kt`, `rt/Rt.kt` |
 | `lumos.shared.emit` | LLVM C API 封装与运行时源清单 | `LlvmSupport.kt`, `LlvmJit.kt`, `RtSources.kt` |
 | `lumos.entry` | CLI 编译器入口、清单与 LSP 服务 | `Compiler.kt`, `Manifest.kt`, `lsp/` |
 | `lumos.pipeline` | 按需编译的节点账本与调度器 | `Demand.kt` |

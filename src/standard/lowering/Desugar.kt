@@ -150,6 +150,7 @@ class Desugar(
                 },
                 isFfi = decl.isFfi,
                 externName = decl.externName,
+                jvmBinding = decl.jvmBinding,
                 paramEscapes = paramEscapes.filterIndexed { i, _ -> sourceParams[i].type !is SemaType.Mark },
                 retEscape = decl.retAnnotations.firstOrNull { it.name in ESCAPE_MARKERS }?.name,
                 isVariadic = decl.isFfi && decl.variadic != VariadicSpec.None,

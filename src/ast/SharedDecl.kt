@@ -142,6 +142,34 @@ data class EnvDep(
     val slotName: String get() = bindName ?: "\$env\$$typeName"
 }
 
+/** ffi 声明在 JVM 后端上的绑定形态:静态方法、实例方法(第一个参数是接收者)、构造器。 */
+enum class JvmBindingKind { Static, Method, New }
+
+/**
+ * 无体 ffi 声明上的 `@jvmStatic` / `@jvmMethod` / `@jvmNew`:JVM 后端据此把这个 lumos 函数生成为对 Java
+ * 方法的转发;原生后端不读它,照旧绑 C 符号(两个绑定可以写在同一个声明上)。Check 核对实参的形态,
+ * 并把描述符与 lumos 签名逐项对上。
+ *
+ * @param owner 所属类的 JVM 内名(段之间是 `/`):@jvmStatic 与 @jvmNew 取自注解;@jvmMethod 取自接收者
+ *             的类型(string 是 java/lang/String,不透明类型是它的外部名)
+ * @param name Java 方法名;构造器绑定为 `<init>`
+ * @param descriptor Java 方法的描述符:实例方法的不含接收者,构造器的以 `V` 结尾(JVM 的写法)
+ * @param viaInterface @jvmMethod 的所属类是 Java 接口(发 invokeinterface)
+ * @param paramDescs 描述符里的参数类型,与 lumos 的值形参逐个对齐(实例方法不含接收者):转发体据此
+ *                   决定边界上的换算(描述符是 `C` 的 char 参数要查范围,是 `I` 的按码点原样传)
+ */
+data class JvmBinding(
+    val kind: JvmBindingKind,
+    val owner: String,
+    val name: String,
+    val descriptor: String,
+    val viaInterface: Boolean = false,
+    val paramDescs: List<String> = emptyList(),
+)
+
+/** Java 类的二进制名(`java.util.Map$Entry`,点分段)→ JVM 内名(`java/util/Map$Entry`,斜杠分段)。 */
+fun String.jvmInternalName(): String = replace('.', '/')
+
 data class FunDecl(
     val color: Color,
     override val name: String,
@@ -193,6 +221,8 @@ data class FunDecl(
     var implOwnerType: SemaType? = null,
     /** 返回位注解(逃逸标记 @own/@end/@borrow):仅 ffi 签名有意义,Check 点名。 */
     val retAnnotations: List<Modifier> = emptyList(),
+    /** JVM 绑定(Check 在无体 ffi 声明上按 @jvmStatic/@jvmMethod/@jvmNew 解析并回填);其余声明恒 null。 */
+    var jvmBinding: JvmBinding? = null,
     /** env 依赖集(Check 回填):声明位(@env)在先,推断位(传递闭包)在后按类型名排序。
      *  隐式 var 参数按此序追加进 Core 签名;空 = 零成本(与无 env 完全一致)。 */
     var envDeps: List<EnvDep> = emptyList(),

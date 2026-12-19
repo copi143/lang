@@ -750,6 +750,58 @@ opaque StringBuilder = "java.lang.StringBuilder"    // 外部名：JVM 后端用
 为 false（`src/core/lowering/CoreToLow.kt`）；JVM 侧 `JvmTypes.opaqueInternal`。
 覆盖测试：`test/OpaqueTypeTest.kt`。
 
+### ffi 声明的 JVM 绑定
+
+**当前状态：已实现（静态方法、实例方法、构造器）。**
+
+```lumos
+@normal                                        // 能力域照旧强制表态
+@symbol("c_abs")                               // 原生目标：C 符号（两个绑定可以写在同一个声明上）
+@jvmStatic("java.lang.Math", "abs", "(I)I")    // JVM 目标：静态方法（类、方法名、描述符）
+ffi fun c_abs(x: i32) -> i32
+
+@normal @jvmMethod("length", "()I")            // 实例方法：第一个参数是接收者，所属类取自它的类型
+ffi fun len(s: string) -> i32
+
+opaque StringBuilder = "java.lang.StringBuilder"
+@normal @jvmNew("java.lang.StringBuilder", "(Ljava/lang/String;)V")   // 构造器：描述符以 V 结尾
+ffi fun new_sb(s: string) -> StringBuilder
+@normal @jvmMethod("append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;")
+ffi fun append(sb: StringBuilder, s: string) -> StringBuilder
+```
+
+`ffi` 声明本身与目标无关，绑到哪个外部符号按后端取。原生后端照旧绑 C 符号（`@symbol` 或声明名）；JVM 后端
+按绑定把 lumos 函数生成为对 Java 方法的转发——函数的外形与普通函数相同（所在单元的程序类上的
+`public static lm_<名字>`），调用点、函数值、适配器照常。JVM 后端只接受带绑定的 ffi 声明。
+
+- **绑定写成显式的描述符**（Java 的重载靠它唯一确定）。Check 把它与 lumos 签名逐项对上；类名是 Java 类的
+  二进制名（嵌套类用 `$`），实例方法的描述符不含接收者，构造器的以 `V` 结尾。
+- **类型域**（参数与返回）：`bool`↔`Z`、`char`↔`C`、`i32`/`u32`↔`I`、`i64`/`u64`↔`J`、`f32`↔`F`、
+  `f64`↔`D`、`i128`/`u128`↔`Ljava/math/BigInteger;`、`string`↔`Ljava/lang/String;`、
+  不透明外部类型↔`L<它的外部名>;`；返回还可以是 unit↔`V`。参数位另放行两种 Java 惯用写法：`char` 对应 `I`
+  （码点形参，如 `String.indexOf(int)`），引用类型对应 `Ljava/lang/Object;`（如 `List.add(Object)`）。
+  其余引用类型只认精确的类：编译器不加载 Java 类，子类型关系（`CharSequence`、超类）的核对属于后续扩展条目。
+- **实例方法的所属类**取自接收者：`string` 是 `java.lang.String`，`i128`/`u128` 是 `java.math.BigInteger`，
+  不透明类型是它的外部名。所属类是 Java 接口时写 `@jvmMethod("size", "()I", interface = true)`
+  （`invokeinterface` 与 `invokevirtual` 在 JVM 上分属两类调用，由所属类决定）。
+- **边界上的换算**：描述符是 `C` 的 `char` 参数查 16 位范围（lumos 的 char 是 Unicode 标量），超出转 trap；
+  `i128`/`u128` 的返回值回绕到 lumos 的值域；`string` 与不透明类型的 null 返回转 trap。
+- **异常**：Java 方法抛出的 `Exception` 在转发点转成 trap（`rt: <类名>: <消息>`，退出码 134）。`Error`
+  （缺类、`NoSuchMethodError`、内存耗尽、栈溢出）与 Java 方法自己调用的 `System.exit` 直接按 JVM 的方式
+  结束进程。
+- **构造出的对象**归 lumos 侧声明的返回类型管：声明者保证它是该类型的实例（构造 `java.util.ArrayList`
+  而按 `java.util.List` 使用是常态）。
+- **签名的类型域按目标后端核对**：原生编译按 C ABI——`char`、超过 64 位的整数在 C ABI 域外，带 JVM 绑定而
+  类型在域外的声明得到指明原因的诊断；JVM 编译按绑定的域。LSP 与其余检查通道按原生核对。
+- 绑定只属于无体的 ffi 声明；参数只收 `val`。vararg 尾位、数组、指针、lumos 的 struct/variant/Result 与
+  `i8`/`i16`/`u8`/`u16`（用 `i32`）暂不支持，Check 点名；静态字段（如 `System.out`）与异常转 `Result`
+  属于后续扩展条目。
+
+实现通路：注解实参折常量（`literalizeDecl`）→ `Check.jvmBindingOf`（`src/sema/CheckJvmBinding.kt`，按
+`Check.backend` 分派签名域）→ `FunDecl.jvmBinding` → `CoreFunction.jvmBinding` → `JvmBindingGen`
+（`src/jvm/JvmBindingGen.kt`）；运行时辅助 `Rt.nonNull`、`Rt.checkBmp`、`Rt.trapOf`。
+覆盖测试：`test/JvmBindingTest.kt`。
+
 ## 指针与 pin
 
 `&T` 是指向一个有效元素的原始指针；所有权与可空性都不属于该类型。`*T` 是 native 地址，有效元素由调用方保证。`&x.field` 产生 `&U`，与 `*U` 的转换需要显式操作。
@@ -1001,7 +1053,8 @@ C 的 `size_t` 在包装层收窄为 i32（`as` 域检查），包装层本来�
 `return 0`；`-> i32` 的 main 返回值即进程出口码，缺 return 仍拒绝——Check 出口覆盖点名:函数体恒 Unit,尾表达式
 不是返回值,非 Unit 返回必须保证发散出口(显式 return/fail;循环与缺 else 的 if 不构成出口兜底;
 match 全臂发散且控制流落不到其后时同判——末臂无守卫且必中:通配/绑定名,或 scrutinee 是 Result/bool)）、
-FFI（`ffi fun`/`ffi act`/`ffi struct`/**vararg 尾位**（`...: T` 同型与裸 `...`）、**不透明外部类型 `opaque`**）、
+FFI（`ffi fun`/`ffi act`/`ffi struct`/**vararg 尾位**（`...: T` 同型与裸 `...`）、**不透明外部类型 `opaque`**、
+**ffi 声明的 JVM 绑定 `@jvmStatic`/`@jvmMethod`/`@jvmNew`**）、
 **能力域（ffi 声明 `@normal`/`@rawmem` 强制表态、直呼/操作门禁、能力域块）**、`with pin` 作用域、
 **env 隐式环境（`@env` 声明/传递闭包推导/`with XxxEnv` 遮蔽/act 入口纪律,穿参复用 var inout ABI）**、
 **括号律与 place**（`x[]` 取全体/`x[y]` 选一;`&T`/`&[T, N]`/`mut[T]` 句柄统一;原位写 act 门;FFI 数组视图）、

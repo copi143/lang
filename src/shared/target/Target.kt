@@ -9,6 +9,13 @@ package lumos.shared.target
  * thumbv7m 是 Cortex-M3 裸机目标(STM32F1):env = none,无 syscall,输出走
  * USART1,链接走 `-nostdlib` + 内置向量表/启动代码 + STM32F1 布局链接脚本。
  */
+/**
+ * 编译的目标后端。前端整体与后端无关,只有 ffi 声明的签名域按它核对:原生上按 C ABI 的域
+ * (`char`、超过 64 位的整数不收),JVM 上按 JVM 绑定的域(见 `sema.CheckJvmBinding`)。
+ * LSP 与其余检查通道不知道后端,按原生核对。
+ */
+enum class Backend { Native, Jvm }
+
 data class Target(
     val arch: Arch,
     val env: EnvSpec,

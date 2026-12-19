@@ -176,6 +176,9 @@ data class CoreFunction(
     /** ffi 签名的返回位逃逸标记(own=记录已逃逸;end=关闭逃逸窗口;
      *  borrow=显式默认)。非 ffi 恒 null。 */
     val retEscape: String? = null,
+    /** JVM 绑定(无体 ffi 声明上的 @jvmStatic/@jvmMethod/@jvmNew,Desugar 从 FunDecl 穿入):
+     *  JVM 后端据此生成转发;原生后端不读。 */
+    val jvmBinding: JvmBinding? = null,
     /** vararg 尾位(仅 ffi;Desugar 从 FunDecl 穿入,下降据此发 vararg 函数类型)。 */
     val isVariadic: Boolean = false,
     /** @runtime 协议函数:符号直译(不加 fn_ 前缀),签名走普通 ABI。 */

@@ -31,6 +31,8 @@ class Check(
     internal val target: lumos.shared.target.Target = lumos.shared.target.Target.host(),
     /** 需求驱动调度器(账本/依赖边;null = 纯检查通道不建账,行为同旧)。 */
     internal val scheduler: lumos.pipeline.Scheduler? = null,
+    /** 目标后端:ffi 声明的签名域按它核对(原生:C ABI;JVM:JVM 绑定)。默认原生。 */
+    internal val backend: lumos.shared.target.Backend = lumos.shared.target.Backend.Native,
 ) {
 
     internal val structs = mutableMapOf<String, StructSymbol>()
@@ -1310,7 +1312,7 @@ class Check(
             return
         }
         if (defOk) pendingAnnotatedDecls.remove(d) // 拉取路径已补折,主循环第二轮不再重折(防失败重复点名)
-        val valueAnns = setOf("when", "section", "symbol", "mem")
+        val valueAnns = setOf("when", "section", "symbol", "mem") + JVM_BINDING_ANNOTATIONS
         for (m in anns) {
             if (m.name !in valueAnns) continue
             m.values = m.values.map { e ->

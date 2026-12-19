@@ -114,17 +114,21 @@ internal fun Check.registerDecls(program: Program) {
                     // 不撞 libc 保留符号(与裸名 ffi 同一理由:LLVM 静默改名后无法链接)。
                     validateSymbolAnnotation(decl, program)
                     if (decl.isFfi) {
+                    // JVM 后端上带绑定注解的声明绑的是 Java 方法,不是 C 符号:名字的 C 标识符与 libc
+                    // 保留符号两条要求不适用(签名的域同理,见 ffiTypeOkFor)。
+                    val jvmBound = backend == lumos.shared.target.Backend.Jvm &&
+                        decl.annotations.any { it.name in JVM_BINDING_ANNOTATIONS }
                     // ffi 外部函数:拒绝泛型、契约实现位名;检查参数/返回类型;注册签名,不检查函数体。
                     if (decl.variadic != VariadicSpec.None) {
                         val tailTy = (decl.variadic as? VariadicSpec.Typed)?.type
                         if (tailTy != null) {
                             val resolved = resolveType(tailTy)
-                            ffiTypeOk(resolved, tailTy.span)
+                            ffiTypeOkFor(decl, resolved, tailTy.span)
                         }
                     }
                     if (decl.name.contains('.')) {
                         diagnostics.error(Category.Name, decl.span, "ffi 函数不支持契约实现位名: ${decl.name}")
-                    } else if (!C_IDENT_REGEX.matches(decl.name)) {
+                    } else if (!jvmBound && !C_IDENT_REGEX.matches(decl.name)) {
                         // 名字直译为 C 符号(链接期无转义通道),引号任意名在此收界。
                         diagnostics.error(
                             Category.Name, decl.span,
@@ -132,7 +136,7 @@ internal fun Check.registerDecls(program: Program) {
                         )
                     } else if (decl.genericParams.isNotEmpty()) {
                         diagnostics.error(Category.Unimplemented, decl.span, "ffi 函数不支持泛型")
-                    } else if (decl.name in BuiltinFuncs.ffiLibcReserved &&
+                    } else if (!jvmBound && decl.name in BuiltinFuncs.ffiLibcReserved &&
                         !isBuiltinRuntimeSource(program.declFiles[decl])
                     ) {
                         // 与后端固定声明的 libc 符号重名会被 LLVM 静默改名(puts -> puts.1)，
@@ -152,7 +156,7 @@ internal fun Check.registerDecls(program: Program) {
                         val (params, ret) = try {
                             val ps = decl.params.mapIndexed { i, p ->
                                 val ty = resolveType(p.type)
-                                ffiTypeOk(ty, p.span, isReturn = false)
+                                ffiTypeOkFor(decl, ty, p.span, isReturn = false)
                                 ty
                             }
                             val rt = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
@@ -160,7 +164,7 @@ internal fun Check.registerDecls(program: Program) {
                         } finally {
                             dynBoundParamScope = null
                         }
-                        ffiTypeOk(ret, decl.returnType?.let { it.span } ?: decl.span, isReturn = true)
+                        ffiTypeOkFor(decl, ret, decl.returnType?.let { it.span } ?: decl.span, isReturn = true)
                         decl.params.forEachIndexed { i, p ->
                             validateDynViewLinkage(params[i], params, p.span)
                         }
@@ -651,7 +655,12 @@ internal fun Check.checkDeclBody(decl: Decl) {
                             "ffi 返回类型 struct ${rt.name} 无法生成 C 视图：${ffiViewBlocker(rt.name) ?: "字段不可用 C 表示"}",
                         )
                     }
-                } else if (decl.genericParams.isEmpty()) checkFun(decl) else checkGenericFun(decl)
+                    // JVM 后端的绑定(@jvmStatic/@jvmMethod/@jvmNew):描述符与上面的签名逐项对上后回填到声明。
+                    decl.jvmBinding = jvmBindingOf(decl)
+                } else {
+                    rejectJvmBindings(decl.annotations, if (decl.isFfi) "带体的 ffi 声明" else "普通函数")
+                    if (decl.genericParams.isEmpty()) checkFun(decl) else checkGenericFun(decl)
+                }
                 is ConstDecl -> {
                     // 静态成员的登记可能已失败(owner 未知等,已点名):初值不再检查。
                     val sym = if (decl is StaticValDecl) constSymbolOf(decl) ?: return else null
@@ -1034,7 +1043,8 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
         if (a.origin != null && a.name !in blockCapable) {
             diagnostics.error(Category.Syntax, a.span, "注解 @${a.name} 不支持块形式(请标注在单个声明上)")
         }
-        if (a.named.isNotEmpty() && a.name != "section") {
+        // 命名参数:@section 的封段参数;@jvmMethod 的 interface = true(形态在 jvmBindingOf 核对)。
+        if (a.named.isNotEmpty() && a.name != "section" && a.name !in JVM_BINDING_ANNOTATIONS) {
             diagnostics.error(Category.Syntax, a.named.first().span, "注解 @${a.name} 不接受命名参数")
         }
         when (a.name) {
@@ -1055,6 +1065,9 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
             }
             // @symbol("c_name"):ffi 外部符号名覆盖;合法性校验在 validateSymbolAnnotation。
             "symbol" -> {}
+            // ffi 声明的 JVM 绑定:形态与描述符对应关系在 jvmBindingOf(无体 ffi 声明)核对,
+            // 出现在别的位置由 checkDeclBody / lambdaExpr 点名。
+            in JVM_BINDING_ANNOTATIONS -> {}
             // 能力域注解:语义校验在 validateFfiDomain/validateFunDomain。
             in capabilityDomains -> {}
             // env 注解:带参合法;语义校验在 parseEnvAnnotation。
