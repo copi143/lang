@@ -2,7 +2,7 @@
 
 一门实验性编译型语言：值语义 struct、tagged union（variant）、数据表 enum、`Result[T, E]` 错误处理、lambda 与非局部退出、显式所有权（`val` / `var` / `rw` 参数）、
 泛型与契约、use 文件模块（别名 / 可见性 prv·默认包内可见·pub / 通配 / 目录导入）。
-编译到 LLVM IR，自带小型 C 运行时（引用计数）。
+编译到 LLVM IR，自带小型 C 运行时（引用计数）；另一个后端直接生成 JVM 字节码（`--emit-jvm`）。
 
 > **事实源声明**：仓库当前实现、测试与 `LumosParser.g4`/`LumosLexer.g4` 是语言语义、语法、诊断、ABI、运行时与工具链的唯一事实源。版本之间保持最新实现的一致性，兼容性以当前实现为准。
 
@@ -16,6 +16,7 @@
 - **显式所有权**：`val` / `var` / `rw` 参数，写回与回滚，末次使用分析（LastUse）、失败回滚（FailOrder）、唯一性数据流（Uniq）。
 - **泛型与契约**：混合单态化通道，泛型 fun/act 与泛型 struct，契约定义需求集，方法式调用解析到唯一身份或 `default` 行指定的默认身份，其余身份用限定式。
 - **文件模块**：`use` 装载文件模块，支持别名 / 可见性（`prv` 只有本文件可见，什么都不写 = 包内可见，`pub` 对所有人可见）/ 通配 / 目录导入，`%%` 全路径恒可达。
+- **双后端**：原生后端（LLVM IR + 引用计数 C 运行时）与 JVM 字节码后端消费同一份 Core，可观察行为一致；`./gradlew jvmTest` 让同一套语义用例在两个后端上运行并逐字节比对输出，见 [JVM 字节码后端](docs/jvm-backend.md)。
 
 ## 快速开始
 
@@ -30,8 +31,9 @@
 ### 测试
 
 ```
-./gradlew test --offline        # 全量测试（含 examples 差分）
+./gradlew test --offline        # 全量测试（含 examples 差分与 JVM 后端的固定期望用例）
 ./gradlew build --offline       # 构建产物
+./gradlew jvmTest --offline     # JVM 字节码后端差分（语义用例改在 JVM 后端上运行，输出与原生期望比对）
 ./gradlew heavyTest --offline   # 重型测试（超时看门狗 / fuzz / 差分 / ASan，默认 test 不含）
 ```
 
@@ -46,11 +48,12 @@ build/install/lumos/bin/lumos examples/caesar.lm -o caesar
 ./caesar
 ```
 
-CLI 用法：`lumos [--emit-llvm] [--arch <key>] [--env <spec>] [--mode fast|full] [-Xno-verify] [-O0..-O3] [--lint <slug>=<level>] [-o out] <file>`。
-默认编译到二进制，`--emit-llvm` 输出 LLVM IR 文本；`--arch`/`--env` 声明目标（缺省宿主，见 [系统级编程](docs/system-programming.md) §2），
+CLI 用法：`lumos [--emit-llvm | --emit-jvm] [--arch <key>] [--env <spec>] [--mode fast|full] [-Xno-verify] [-O0..-O3] [--lint <slug>=<level>] [-o out] <file>`。
+默认编译到二进制，`--emit-llvm` 输出 LLVM IR 文本，`--emit-jvm` 生成 JVM 字节码（`-o x.jar` 可执行 jar，`java -jar` 直接运行；`-o 目录` 类目录；见 [JVM 字节码后端](docs/jvm-backend.md)）；`--arch`/`--env` 声明目标（缺省宿主，见 [系统级编程](docs/system-programming.md) §2），
 `--mode fast` 把代码生成档收缩为外部可达闭包（缺省 `full`，见 [编译管线](docs/pipeline.md)），`-Xno-verify` 关闭 Core 形态逐 pass 验证，`-O0..-O3` 是 clang 优化级别。
 清单模式：在含 `lumos.toml` 的目录下 `lumos`、`lumos run` 或 `lumos build`（不收参数），见 [项目清单规范](docs/manifest.md)。
 `--lint <slug>=error|warning|ignore` 按 slug 调整诊断级别（如 `--lint sibling-effect=error`）；slug 与默认级别见 [诊断编号索引](docs/diagnostics.md)。
+按文件的级别用文件头注解 `@file [ @lint("sibling-effect=error"), ]`，只作用于所在文件（见 [语言设计](docs/language-design.md)「文件头」）。
 
 示例源码：
 
@@ -81,6 +84,7 @@ act main -> i32 {
 │   ├── low/              # Low 验证、Low→LLVM 翻译与 ffi ABI
 │   ├── builtin/          # 内建名录（%% 树 / 预导入别名）
 │   ├── entry/            # CLI 编译器入口（Compiler.kt）与 LSP 服务（lsp/）
+│   ├── jvm/              # JVM 字节码后端（JvmBackend、BodyGen、JvmArtifact；rt/ 运行时类）
 │   ├── pipeline/         # 按需编译的节点账本与调度器
 │   └── shared/           # 跨层工具：诊断、emit/（LLVM C API 封装）、文件系统、目标三元组
 ├── test/                 # 编译器测试
@@ -113,6 +117,7 @@ act main -> i32 {
 | [docs/lambda.md](docs/lambda.md) | Lambda 与函数值规定 | 已实现 |
 | [docs/lsp.md](docs/lsp.md) | LSP 服务（lumos-lsp） | 已实现 |
 | [docs/low-level-ast.md](docs/low-level-ast.md) | Low-level AST 设计与实现 | 已实现 |
+| [docs/jvm-backend.md](docs/jvm-backend.md) | JVM 字节码后端：命令行、产物、值表示、语义对应与边界 | 已实现 |
 | [docs/object-model.md](docs/object-model.md) | 运行时对象模型与所有权 | 已实现 |
 | [docs/mem.md](docs/mem.md) | 内存契约与 @mem 分级 | 部分实现 |
 | [docs/versioning.md](docs/versioning.md) | 函数版本化与上下文敏感 ABI | 部分实现 |
@@ -180,6 +185,7 @@ act main -> i32 {
 | `lumos.core.lowering` | Core→Low 下降 | `CoreToLow.kt`, `LowerExpr.kt`, `LowerOwnership.kt`, `LowerLambda.kt` 等 |
 | `lumos.core.pipeline` | pass 编排与形态契约验证 | `CorePipeline.kt`, `CoreForm.kt`, `CoreVerifier.kt` |
 | `lumos.low` | Low 验证、Low→LLVM 翻译、ffi ABI 分类 | `LowCheck.kt`, `LowToLlvm.kt`, `FfiAbi.kt` |
+| `lumos.jvm` | JVM 字节码后端（Core → 类文件）与产物的运行时类 | `JvmBackend.kt`, `BodyGen.kt`, `JvmTypes.kt`, `JvmArtifact.kt`, `rt/Rt.kt` |
 | `lumos.shared.emit` | LLVM C API 封装与运行时源清单 | `LlvmSupport.kt`, `LlvmJit.kt`, `RtSources.kt` |
 | `lumos.entry` | CLI 编译器入口、清单与 LSP 服务 | `Compiler.kt`, `Manifest.kt`, `lsp/` |
 | `lumos.pipeline` | 按需编译的节点账本与调度器 | `Demand.kt` |
@@ -192,6 +198,7 @@ LowerFor → BoundsProve → Anf → LowerIf → FlattenBranches → LowerMatch 
 Monomorphize → Stackify → CallGraph → StackifyLambda → Versionize → SlotResolve → NoHeap →
 CoreLastUse → CoreFailOrder → CoreUniq     得到 Core（每个 pass 前后由 CoreVerifier 验证形态）
 CoreToLow → LowCheck → LowToLlvm            生成 LLVM IR
+JvmBackend（--emit-jvm）                   生成 JVM 字节码，见 docs/jvm-backend.md
 ```
 
 ## 开发

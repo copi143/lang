@@ -66,7 +66,9 @@ fun main(args: Array<String>) {
         }
     }
     val opts = Args.parse(args) ?: run {
-        System.err.println("usage: lumos [--emit-llvm] [--arch <key>] [--env <spec>] [--mode fast|full] [-Xno-verify] [-O0..-O3] [--lint <slug>=<level>] [-o out] <file>")
+        System.err.println("usage: lumos [--emit-llvm | --emit-jvm] [--arch <key>] [--env <spec>] [--mode fast|full] [-Xno-verify] [-O0..-O3] [--lint <slug>=<level>] [-o out] <file>")
+        System.err.println("  --emit-jvm                          生成 JVM 字节码:-o x.jar 可执行 jar(自带运行时类与 Kotlin 标准库,java -jar 即可运行),")
+        System.err.println("                                      -o 目录 输出类目录(含运行时类;类路径上另需 Kotlin 标准库);缺省写当前目录的 <stem>.jar")
         System.err.println("  --arch <amd64|arm64|ia32|thumbv7m>  编译目标(默认宿主;跨架构经交叉工具链链接,qemu 运行)")
         System.err.println("  --env <none|<os>+<runtime>>         软件环境(与 --arch 组合经登记表解析;决定 triple 与入口/链接通道)")
         System.err.println("  --lint short-circuit-effect=error|warning|ignore  (默认 error)")
@@ -81,7 +83,19 @@ fun main(args: Array<String>) {
     }
     try {
         val compiler = Compiler(opts.lint, verify = opts.verify, optLevel = opts.optLevel, target = opts.target, mode = opts.mode)
-        if (opts.emitLlvm) {
+        if (opts.emitJvm) {
+            // JVM 字节码后端:--arch/--env 对它没有意义(产物在 JVM 上运行,不经 LLVM 与链接器)。
+            // 缺省输出与原生产物同一约定:当前目录下的 <stem>(这里是 <stem>.jar)。
+            val out = opts.output ?: Path(opts.input.fileName.toString().removeSuffix(".lm") + ".jar")
+            val output = compiler.compileToJvmOutput(opts.input.toFile().readText(), opts.input.toString())
+            val runtime = lumos.jvm.JvmArtifact.runtimeClasses()
+            if (out.fileName.toString().endsWith(".jar")) {
+                // 可执行 jar 的 Main-Class 跟随入口类:入口文件写了 @jvmPackage 时它不在 Lm 包。
+                lumos.jvm.JvmArtifact.writeJar(out, output.classes, runtime + lumos.jvm.JvmArtifact.kotlinStdlibClasses(), output.mainClass)
+            } else {
+                lumos.jvm.JvmArtifact.writeDirectory(out, output.classes + runtime)
+            }
+        } else if (opts.emitLlvm) {
             // 只发射用户模块 IR 文本:内置 .lm 运行时(rt_fabs/rt_print_bool/rt_put_ascii)
             // 在对象级链接(见 Compiler.compileToBinary),文本侧只见 declare。
             val ir = compiler.emitLlvm(opts.input.toFile().readText(), opts.input.toString())
@@ -93,6 +107,9 @@ fun main(args: Array<String>) {
         for (w in compiler.warnings) System.err.println(w)
     } catch (e: CompileError) {
         System.err.println(e.message ?: "compile failed")
+        exitProcess(1)
+    } catch (e: lumos.jvm.JvmUnsupported) {
+        System.err.println("JVM 字节码后端不支持:${e.message}")
         exitProcess(1)
     }
 }
@@ -317,6 +334,7 @@ private data class Args(
     val input: Path,
     val output: Path?,
     val emitLlvm: Boolean,
+    val emitJvm: Boolean = false,
     val lint: LintSettings = LintSettings(),
     val verify: Boolean = true,
     val optLevel: Int = 0,
@@ -326,6 +344,7 @@ private data class Args(
     companion object {
         fun parse(args: Array<String>): Args? {
             var emitLlvm = false
+            var emitJvm = false
             var output: Path? = null
             var lint = LintSettings()
             var verify = true
@@ -338,6 +357,8 @@ private data class Args(
             while (i < args.size) {
                 when {
                     args[i] == "--emit-llvm" -> emitLlvm = true
+                    // --emit-jvm:经 JVM 字节码后端生成类(与原生路径并列,见 docs/jvm-backend.md)。
+                    args[i] == "--emit-jvm" -> emitJvm = true
                     // --mode <fast|full>:代码生成档(docs/pipeline.md §4)。full
                     // (缺省)全开——产物与全量管线一致;fast 收缩为外部可达集,
                     // 死代码不进产物(体检查仍全量,诊断不受影响)。
@@ -395,7 +416,8 @@ private data class Args(
                     System.err.println(it)
                 } ?: return null
             }
-            return Args(Path(rest[0]), output, emitLlvm, lint, verify, optLevel, target, mode)
+            if (emitLlvm && emitJvm) return null
+            return Args(Path(rest[0]), output, emitLlvm, emitJvm, lint, verify, optLevel, target, mode)
         }
     }
 }

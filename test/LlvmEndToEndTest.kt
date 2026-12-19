@@ -5,8 +5,8 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class LlvmEndToEndTest {
-    private val exampleOutputs = mapOf(
+/** 全部示例的固定期望输出:原生(LLVM)与 JVM 两个后端的端到端测试共用同一张表。 */
+internal val exampleOutputs: Map<String, String> = mapOf(
         "caesar.lm" to "uryyb\nB\n",
         "chars.lm" to "A\nz\n65\n122\n1\n1\n中\n0\n中\n1\n3\n20013\n",
         "cow.lm" to "1\n10\n",
@@ -38,6 +38,7 @@ class LlvmEndToEndTest {
         "walk.lm" to "10\n20\n30\n60\na\nb\n",
     )
 
+class LlvmEndToEndTest {
     @Test
     fun examplesMatchExpectedOutputs() {
         val files = Files.list(Path.of("examples")).use {

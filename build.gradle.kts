@@ -21,6 +21,8 @@ dependencies {
     implementation(libs.lwjgl)
     implementation(libs.lwjgl.llvm)
     implementation(libs.lsp4j)
+    // JVM 字节码后端:生成 .class(最新稳定版见 libs.versions.toml)。
+    implementation(libs.asm)
     runtimeOnly(variantOf(libs.lwjgl) { classifier("natives-linux") })
     runtimeOnly(variantOf(libs.lwjgl.llvm) { classifier("natives-linux") })
     testImplementation(kotlin("test"))
@@ -121,6 +123,21 @@ tasks.register<Test>("heavyTest") {
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform { includeTags("heavy") }
+    maxParallelForks = maxOf(1, Runtime.getRuntime().availableProcessors() / 2)
+}
+
+/**
+ * JVM 字节码后端差分:tag=dsl 的语义用例(LumosTest 家族)改在 JVM 字节码后端上执行,
+ * 输出必须与原生后端的固定期望一致;后端明确不支持(抛 JvmUnsupported)的用例按跳过计。
+ * 与 test/heavyTest 一样从 build/test-results/<任务名> 读结果。
+ */
+tasks.register<Test>("jvmTest") {
+    group = "verification"
+    description = "JVM 字节码后端差分(语义用例改走 JVM 后端;后端不支持的特性按跳过计)"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("dsl"); excludeTags("heavy") }
+    systemProperty("lumos.test.runOnJvm", "true")
     maxParallelForks = maxOf(1, Runtime.getRuntime().availableProcessors() / 2)
 }
 

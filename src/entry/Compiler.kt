@@ -270,6 +270,27 @@ class Compiler(
     }
 
     /** 默认发射路径：Core -> Low（LowCheck 校验）-> LowToLlvm。 */
+    /**
+     * JVM 字节码后端:完全下降的 CoreProgram → 一组类(内名 → 字节码)。落盘见 [lumos.jvm.JvmArtifact]。
+     * 遇到 JVM 表示不了的特性(ffi、指针、原子操作……)抛 [lumos.jvm.JvmUnsupported]。
+     * 入口文件没写 `@jvmPackage` 时入口类是 [lumos.jvm.PROGRAM_CLASS];写了的话在它的包里,
+     * 要入口类的调用方用 [compileToJvmOutput]。
+     */
+    fun compileToJvm(source: String, fileName: String = "<src>", fs: FileSystem = RealFileSystem()): Map<String, ByteArray> =
+        compileToJvmOutput(source, fileName, fs).classes
+
+    /** 同 [compileToJvm],连同 JVM 入口类一起返回(入口类随入口文件的 `@jvmPackage` 变)。 */
+    fun compileToJvmOutput(
+        source: String,
+        fileName: String = "<src>",
+        fs: FileSystem = RealFileSystem(),
+    ): lumos.jvm.JvmOutput {
+        val prepared = prepareCore(source, fileName, fs)
+        // 文件头的 @jvmPackage 在装载产物(FileModule)上:后端按它划分生成单元。
+        return lumos.jvm.JvmBackend(finishLowering(prepared), fileModules = prepared.program.fileModules?.values ?: emptyList())
+            .generateOutput()
+    }
+
     fun emitLlvm(source: String, fileName: String = "<src>", fs: FileSystem = RealFileSystem()): String {
         return emitLlvmViaLow(source, fileName, fs)
     }

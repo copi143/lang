@@ -341,6 +341,8 @@ class FileAnnotationTest : LumosTest() {
     @Test
     fun commentsAndBlankLinesMayPrecedeTheHeader() {
         compileOk("\n// 文件说明\n\n@file [\n    @rawmem, // 行尾注释\n]\n$pointerDecls\n$mainBody")
+        // 文件注解对两个后端一视同仁:JVM 后端同样吃到 @lint。
+        assertEquals("1\n", JvmTestSupport.run("@file [ @lint(\"var-never-written=ignore\"), ]\n$unwrittenVar"))
     }
 
     @Test

@@ -18,6 +18,7 @@ Full AST
 
 当前实现已落地 Standard AST（parse 直接产出的前端 AST,`lumos.ast.standard`）、Core AST 与 Low-level AST；
 LLVM 后端只消费 Low，经 `CoreToLow -> LowCheck -> LowToLlvm` 生成 IR；
+JVM 字节码后端直接消费完全下降的 Core（`lumos.jvm` 的 `JvmBackend`，见 [JVM 字节码后端](jvm-backend.md)）；
 独立的 Full AST（宏/DSL 展开层）处于未实施状态；DSL 词已作为它的入口形态落地——词法、文法与建树时的展开（内嵌处理器），见 [DSL 词](dsl.md)。
 
 ## 包结构与分层约定
@@ -29,6 +30,7 @@ LLVM 后端只消费 Low，经 `CoreToLow -> LowCheck -> LowToLlvm` 生成 IR；
 - `lumos.standard`（`src/standard/`）是前端：`parse` 把文法构造成前端 AST 并装载 `use` 闭包，`lowering` 负责去糖（`Desugar`）与 def 编译期求值（`CoreEval`）。
 - `lumos.core` 分三处：`lumos.core.passes`（`src/core/passes/`）为 Core 上的 pass，`lumos.core.lowering`（`src/core/lowering/`）为 Core→Low 下降，`lumos.core.pipeline`（`src/core/pipeline/`）为 pass 编排与形态契约验证。
 - `lumos.low`（`src/low/`）为 Low 层验证（`LowCheck`）、Low→LLVM 翻译（`LowToLlvm`）与 ffi ABI 分类（`FfiAbi`）。
+- `lumos.jvm`（`src/jvm/`）为 JVM 字节码后端：`JvmBackend` 编排、`BodyGen` 生成方法体、`JvmArtifact` 落盘，`rt/`（`lumos.jvm.rt`）是产物的运行时类；它消费 Core，与 `lumos.core.lowering` 起点相同（见 [JVM 字节码后端](jvm-backend.md)）。
 - `lumos.shared.emit`（`src/shared/emit/`）是 LLVM C API 封装（`LlvmSupport`、`LlvmJit`）与运行时源清单（`RtSources`），LowToLlvm 与测试共用。
 - 跨层共享的词汇（`SemaType`、`TypeAst` 族、`Symbol` 族、声明族、转换分类）在 `lumos.ast` 根部。
 - 按类别分文件：
@@ -223,7 +225,8 @@ Standard-like surface AST
        -> Stackify → CallGraph → StackifyLambda → Versionize → SlotResolve → NoHeap
        -> CoreLastUse / CoreFailOrder / CoreUniq
            （CoreUniq 输出边界验证最终 Analyzed）
-  -> CoreToLow -> LowCheck -> LowToLlvm
+  -> CoreToLow -> LowCheck -> LowToLlvm        原生：LLVM IR
+  -> JvmBackend                           JVM 字节码（--emit-jvm，见 jvm-backend.md）
 ```
 
 未实施项与路线：

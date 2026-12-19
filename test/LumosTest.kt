@@ -1,6 +1,9 @@
 package lumos
 
 import lumos.entry.Compiler
+import lumos.jvm.GeneratedRunner
+import lumos.jvm.JvmUnsupported
+import lumos.jvm.PROGRAM_CLASS
 import lumos.shared.diag.CompileError
 import lumos.shared.diag.LintSettings
 import lumos.shared.diag.Diagnostic
@@ -19,7 +22,11 @@ import kotlin.test.*
  * - runProgram：编译 + gcc + 运行，返回 stdout（编译或运行失败会抛错并带源码上下文）；
  * - expectTrap：程序以非零退出且输出 `rt: <msg>`（运行期不变量违规）；
  * - assertDiagnostic：编译期拒绝，返回匹配消息片段的第一条诊断（可继续断言 category/severity）。
+ *
+ * JVM 差分运行（`./gradlew jvmTest`）：`run`/`runProc` 改走 JVM 字节码后端，同一套语义用例在第二个
+ * 后端上必须给出同样的输出；后端明确不支持的特性（ffi、指针……）以 [Result.Unsupported] 跳过。
  */
+@org.junit.jupiter.api.Tag("dsl")
 abstract class LumosTest {
     protected fun occurrences(s: String, sub: String): Int = s.split(sub).size - 1
 
@@ -114,6 +121,9 @@ abstract class LumosTest {
         class Link(val output: String, val ir: String) : Result
         class Run(val code: Int, val output: String) : Result
 
+        /** 仅 JVM 差分运行:后端以 JvmUnsupported 明确拒绝的程序,期望断言据此跳过用例。 */
+        class Unsupported(val reason: String) : Result
+
         fun Throwable.printToString() = StringWriter().also {
             this.printStackTrace(PrintWriter(it))
         }.toString()
@@ -130,11 +140,19 @@ abstract class LumosTest {
                 is Compile -> "compile error:\n${exception.printToString().indent(4)}"
                 is Link -> "link error:\nclang:\n${output.indent(4)}\nir:\n${ir.indent(4)}"
                 is Run -> "exit code: $code\noutput:\n${output.indent(4)}"
+                is Unsupported -> "JVM 字节码后端不支持:$reason"
             }
+
+        /** JVM 差分运行里的跳过:后端明确拒绝的特性不在对照范围内(必须真的抛过 JvmUnsupported)。 */
+        private fun skipIfUnsupportedOnJvm() {
+            val unsupported = this as? Unsupported ?: return
+            org.junit.jupiter.api.Assumptions.assumeTrue(false, "JVM 字节码后端不支持:${unsupported.reason}")
+        }
 
         /** 断言代码运行结果为一个正常输出 */
         @OptIn(ExperimentalKotlinTestApi::class)
         infix fun expect(expect: String?) {
+            skipIfUnsupportedOnJvm()
             assertTrue(this is Run) { msg }
             assertEquals(0, code) { msg }
             if (expect == null) return
@@ -144,6 +162,7 @@ abstract class LumosTest {
         /** 断言代码运行结果为一个运行时错误 */
         @OptIn(ExperimentalKotlinTestApi::class)
         infix fun trap(trap: String?) {
+            skipIfUnsupportedOnJvm()
             assertTrue(this is Run) { msg }
             assertNotEquals(0, code) { msg }
             if (trap == null) return
@@ -181,6 +200,34 @@ abstract class LumosTest {
         private const val CLANG_TIMEOUT_SECONDS = 120L
         private const val RUN_TIMEOUT_SECONDS = 30L
 
+        /** JVM 差分运行(由 jvmTest 目标设置):run/runProc 改走 JVM 字节码后端而不是 LLVM。 */
+        private val runOnJvm = System.getProperty("lumos.test.runOnJvm") == "true"
+
+        /**
+         * 在 JVM 字节码后端上运行。后端以 JvmUnsupported 拒绝 → [Result.Unsupported](期望断言据此跳过);
+         * 生成的代码抛出的 Java 异常(verifier、空指针……)算作运行失败,带上异常栈以便定位。
+         */
+        private fun runOnJvmBackend(src: String, fileName: String): Result {
+            val r = try {
+                val classes = Compiler().compileToJvm(src, fileName)
+                try {
+                    GeneratedRunner.run(classes, PROGRAM_CLASS)
+                } catch (e: LinkageError) {
+                    // 装载/链接失败:带上类清单,分清是后端没生成被引用的类,还是装载器/环境的问题。
+                    return Result.Run(-1, "<JVM 装载失败 ${e::class.java.name}: ${e.message};原因:${e.cause}>\n生成的类:${classes.keys}\n" + e.stackTrace.take(6).joinToString("\n", prefix = "    at "))
+                }
+            } catch (e: JvmUnsupported) {
+                return Result.Unsupported(e.message ?: e::class.simpleName ?: "?")
+            } catch (e: java.lang.reflect.InvocationTargetException) {
+                val cause = e.targetException
+                return Result.Run(
+                    -1, "<JVM 运行期异常 ${cause::class.java.name}: ${cause.message?.take(300)}>\n" +
+                        cause.stackTrace.take(12).joinToString("\n", prefix = "    at "),
+                )
+            }
+            return Result.Run(r.code, r.merged)
+        }
+
         private fun lumos(src: String, fileName: String = "test.lm", pass: Pass = Pass.Run): Result {
             // 主 DSL 路径(this run/compile/fuzz…)与 runProgram 同纪律:
             // 临时目录 finally 删除 + clang/程序双超时 + 输出走文件重定向。
@@ -199,6 +246,8 @@ abstract class LumosTest {
                 Pass.Compile -> Compiler().emitLlvm(src, fileName)
                 else -> {}
             }
+            // JVM 差分运行:两个运行档都不经 LLVM,直接生成字节码并在本进程装载执行。
+            if (runOnJvm && (pass == Pass.Run || pass == Pass.RunProc)) return@runCatching runOnJvmBackend(src, fileName)
             // JIT 快速通道:正常退出的程序(exit code 任意)在进程内 MCJIT 执行,
             // 免 clang 编译与二进制进程往返。die()/lm_panic 的 trap 用例走 RunProc 进程路径。
             if (pass == Pass.Run) {
