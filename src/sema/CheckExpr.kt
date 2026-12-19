@@ -2155,6 +2155,9 @@ internal fun Check.blockValue(
 
 internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     validateAnnotations(expr.annotations)
+    expr.annotations.firstOrNull { it.name == "checked" }?.let {
+        diagnostics.error(Category.Unimplemented, it.span, "@checked 目前只支持 fun/act 声明，暂不支持 lambda")
+    }
     rejectJvmBindings(expr.annotations, "lambda 表达式")
     // 冗余箭头 lint:空参数哨兵({ -> } ≡ { })——带参写法是 { *x -> … }(* 引出参数表,-> 分隔参数与体)。
     if (expr.hasArrow && expr.params.isEmpty()) {

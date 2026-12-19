@@ -195,6 +195,8 @@ data class CoreFunction(
     /** env 依赖集(Desugar 从 FunDecl 穿入;参数已含 env 尾参,本字段供
      *  单态化给实例调用符号回填 envDeps、调用点域推断剥 env 尾参)。 */
     val envDeps: List<lumos.ast.EnvDep> = emptyList(),
+    /** @checked：对函数内 add/sub/mul 做值域证明，未证明的运算保留运行时 overflow 检查。 */
+    val checkedArithmetic: Boolean = false,
 )
 
 /** Core 分析 pass 的完成状态；每个标记只由对应 pass 写入。 */
@@ -660,6 +662,14 @@ data class CoreFailExpr(
     override val type: SemaType,
     override val span: Span,
 ) : CoreExpr()
+
+/** 编译器内部的无条件 trap；由 checked 转换生成，不对应用户函数调用。 */
+data class CoreTrapExpr(
+    val message: String,
+    override val span: Span,
+) : CoreExpr() {
+    override val type: SemaType get() = SemaType.Never
+}
 
 data class CoreLambdaExpr(
     val params: List<Pair<String, SemaType>>,

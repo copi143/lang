@@ -441,6 +441,7 @@ class Monomorphize(
                 e.type,
                 e.span,
             )
+            is CoreTrapExpr -> e
             is CoreIntLit -> {
                 val t = subst(e.type)
                 if (t is SemaType.Bits && t.arith != NumArith.Float) {

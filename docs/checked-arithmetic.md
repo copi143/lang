@@ -1,0 +1,84 @@
+# Checked Arithmetic：局部值域证明与检查消除
+
+**当前状态：首个纵切片已实现（opt-in）。**
+
+`@checked` 为 `fun/act` 声明开启局部算术值域分析。未标注的函数继续保持既有模 `2^N` 回绕语义，默认行为不变。
+
+## 1. 使用方式
+
+```lumos
+@checked
+fun inc(x: i32) -> i32 {
+    if x < 2147483647 {
+        return x + 1
+    }
+    return x
+}
+```
+
+编译器先建立 checked 运算，再进行值域证明：
+
+- 能证明结果位于目标类型值域内：消除 overflow 检查；
+- 不能证明：保留运行时检查，并在溢出时 trap；
+- 分析结果为 `Unknown` 时按未证明处理，不当作性质不成立。
+
+当前支持 `fun/act` 语言内函数；`def`、ffi 和 lambda 会明确拒绝 `@checked`。泛型函数在单态化后分析。
+
+## 2. 当前证明范围
+
+支持有符号和无符号整数的 `add/sub/mul`，包括自动生成的 `iN/uN` 位宽。区间使用任意精度 `BigInteger`，不依赖宿主 `Int/Long`。
+
+局部分析覆盖：
+
+- 字面量和局部绑定；
+- 参数与局部变量的类型全域；
+- `if`/多分支条件；
+- ANF 临时变量携带的比较关系；
+- `&&`/`||` 的受限路径收窄；
+- `add/sub/mul` 与一元负号的区间运算；
+- 分支出口的区间并集和作用域恢复。
+
+循环体和 lambda 默认保守：循环后相关事实放宽，lambda 不继承外层 checked 证明。当前不对除法、取模、移位、类型转换、函数调用摘要或通用内存访问做溢出/安全证明。浮点与 `NumArith.None` 不进入整数证明域。
+
+## 3. 证明基建
+
+`src/proof` 提供独立的 `Predicate`、`ProofRequest`、`ProofResult`、`ProofCertificate` 和 `ProofBackend`：
+
+```text
+Proven(certificate)
+Counterexample(model)
+Unknown(reason)
+```
+
+`ProofContext` 每次函数分析独立创建，没有跨编译的全局事实状态。`range-v1` 后端把表达式区间与 `iN/uN` 值域比较，并在不能证明时返回区间反例（若能给出）。
+
+`src/proof/range` 提供任意精度端点、区间交并、类型值域、加减乘和一元负号。Recast 的 `ProofObligation` 也实现统一的 `Predicate` 标记接口，但现有 Recast schema 与构建期证明流程不变。
+
+## 4. CorePipeline 与运行时检查
+
+顺序为：
+
+```text
+Monomorphize → RecastOptimize → CheckedArithmetic → Stackify → … → CoreUniq
+```
+
+Recast 当前只有 wrap 规则，因此会跳过 `@checked` 函数，避免把 checked 运算降级成 wrap 运算。
+
+未证明的运算先对左右操作数各求值一次，再计算 wrapped 结果并检测：
+
+- unsigned add：结果小于左操作数；
+- unsigned sub：左操作数小于右操作数；
+- unsigned mul：右操作数非零且 `result / right != left`；
+- signed add/sub：按操作数与结果符号检测；
+- signed mul：额外处理 `MIN * -1`，再检测 `result / right != left`。
+
+检查失败后使用内部 `CoreTrapExpr`。原生后端直接生成 `lm_panic("Add/Sub/Mul overflow")`，JVM 后端直接调用 `Rt.trap(...)`。该节点不对应用户函数，也不要求新增内建函数。
+
+## 5. 当前边界
+
+- `@checked` 是 opt-in，不改变默认 wrap 语义；
+- 只覆盖局部整数 `add/sub/mul`；
+- 不做跨函数值域摘要、通用循环归纳、指针/数组内存安全证明；
+- 未证明不是失败证明：始终保留检查或拒绝不支持的语义，不能静默放行。
+
+后续可复用同一 `Predicate` 和证明后端接口扩展 checked cast/shift、函数契约、循环不变量、数组下标和更完整的内存权限分析。

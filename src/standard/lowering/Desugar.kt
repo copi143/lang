@@ -159,6 +159,7 @@ class Desugar(
                 memStack = decl.memStack,
                 memRegion = decl.memRegion,
                 envDeps = decl.envDeps,
+                checkedArithmetic = decl.annotations.any { it.name == "checked" },
             )
         }
         return CoreProgram(

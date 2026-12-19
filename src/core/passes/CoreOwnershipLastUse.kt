@@ -113,7 +113,7 @@ internal fun CoreOwnership.luResolveExpr(e: CoreExpr) {
         is CoreDispatchCall -> e.args.forEach(::luResolveExpr)
 
         is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit,
-        is CoreZeroExpr, is CoreFnAddrExpr -> Unit
+        is CoreZeroExpr, is CoreFnAddrExpr, is CoreTrapExpr -> Unit
         is CoreMutNewExpr -> luResolveExpr(e.value)
 
         is CoreTagExpr -> luResolveExpr(e.value)
@@ -424,7 +424,7 @@ internal fun CoreOwnership.luExprB(e: CoreExpr) {
         is CoreMapLit -> e.entries.forEach { luExprB(it.first); luExprB(it.second) }
         is CoreNameExpr -> useIds[e]?.let { live += it }
         is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit, is CoreStringLit,
-        is CoreZeroExpr, is CoreFnAddrExpr -> Unit
+        is CoreZeroExpr, is CoreFnAddrExpr, is CoreTrapExpr -> Unit
 
         is CoreTagExpr -> luExprB(e.value)
         is CorePayloadExpr -> luExprB(e.value)

@@ -549,7 +549,7 @@ private class LenFlow(
         }
 
     override fun flowExpr(expr: CoreExpr, f: LenFacts): LenFacts = when (expr) {
-        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreZeroExpr, is CoreNameExpr, is CoreFnAddrExpr -> f
+        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreZeroExpr, is CoreNameExpr, is CoreFnAddrExpr, is CoreTrapExpr -> f
 
         is CoreTagExpr -> flowExpr(expr.value, f)
         is CorePayloadExpr -> flowExpr(expr.value, f)

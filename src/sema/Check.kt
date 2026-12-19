@@ -491,6 +491,9 @@ class Check(
 
     internal fun checkFun(decl: FunDecl) {
         validateAnnotations(decl.annotations)
+        if (decl.annotations.any { it.name == "checked" } && (decl.isFfi || decl.color == Color.Def)) {
+            diagnostics.error(Category.Unimplemented, decl.span, "@checked 目前只支持 fun/act 语言内函数")
+        }
         // 语境窗口(RFC 切片后拉取时序多样,窗口化保证恢复):全量快照、
         // finally 恢复——否则函数之后检查的 def 常量(fail/catch 判定)会
         // 读到上一个函数的返回类型;注解求值点拉取体检查时同理。

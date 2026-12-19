@@ -43,6 +43,7 @@ import lumos.ast.core.CoreResultExpr
 import lumos.ast.core.CoreScopeStmt
 import lumos.ast.core.CoreStmt
 import lumos.ast.core.CoreTagExpr
+import lumos.ast.core.CoreTrapExpr
 import lumos.ast.core.CoreUnaryMinus
 import lumos.ast.core.CoreWhileStmt
 import lumos.ast.core.ExitEffect
@@ -696,6 +697,13 @@ class BodyGen(
             is lumos.ast.core.CoreBoolLit -> Asm.const(mv, if (e.value) 1 else 0)
             is lumos.ast.core.CoreCharLit -> Asm.const(mv, e.value)
             is lumos.ast.core.CoreStringLit -> mv.visitLdcInsn(e.value)
+            is CoreTrapExpr -> {
+                mv.visitLdcInsn(e.message)
+                mv.visitMethodInsn(INVOKESTATIC, RT, "trap", "(Ljava/lang/String;)Ljava/lang/Void;", false)
+                // Kotlin Nothing 在 JVM 上是 java.lang.Void；实际总抛 Trap，pop 仅用于栈深平衡。
+                mv.visitInsn(POP)
+                terminated = true
+            }
             is lumos.ast.core.CoreZeroExpr -> if (!isStackless(e.type)) zeroOf(e.type)
             is CoreNameExpr -> name(e)
             is CoreBinaryExpr -> binary(e)

@@ -507,7 +507,7 @@ internal class RegionFactsFlow(private val model: RegionModel) :
         snap(expr, f)
         return when (expr) {
             is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
-            is CoreZeroExpr, is CoreNameExpr, is CoreTagExpr, is CoreFnAddrExpr -> f
+            is CoreZeroExpr, is CoreNameExpr, is CoreTagExpr, is CoreFnAddrExpr, is CoreTrapExpr -> f
 
             is CorePayloadExpr -> flowExpr(expr.value, f)
             is CoreUnaryMinus -> flowExpr(expr.inner, f)
@@ -725,7 +725,7 @@ private class RegionEscapeCheck(
     private fun checkExpr(expr: CoreExpr, f: RegionModel.Facts) {
         when (expr) {
             is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
-            is CoreZeroExpr, is CoreNameExpr, is CoreTagExpr, is CoreFnAddrExpr -> Unit
+            is CoreZeroExpr, is CoreNameExpr, is CoreTagExpr, is CoreFnAddrExpr, is CoreTrapExpr -> Unit
 
             is CorePayloadExpr -> checkExpr(expr.value, f)
             is CoreUnaryMinus -> checkExpr(expr.inner, f)

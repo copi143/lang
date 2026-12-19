@@ -17,6 +17,7 @@
 - **泛型与契约**：混合单态化通道，泛型 fun/act 与泛型 struct，契约定义需求集，方法式调用解析到唯一身份或 `default` 行指定的默认身份，其余身份用限定式。
 - **文件模块**：`use` 装载文件模块，支持别名 / 可见性（`prv` 只有本文件可见，什么都不写 = 包内可见，`pub` 对所有人可见）/ 通配 / 目录导入，`%%` 全路径恒可达。
 - **双后端**：原生后端（LLVM IR + 引用计数 C 运行时）与 JVM 字节码后端消费同一份 Core，可观察行为一致；`./gradlew jvmTest` 让同一套语义用例在两个后端上运行并逐字节比对输出，见 [JVM 字节码后端](docs/jvm-backend.md)。
+- **可选 checked arithmetic**：`@checked` 对局部整数 `add/sub/mul` 做值域证明，能证明则消除 overflow 检查，不能证明则保留运行时检查；默认 wrap 语义不变，见 [Checked Arithmetic](docs/checked-arithmetic.md)。
   `ffi` 声明可经 `@jvmStatic` / `@jvmMethod` / `@jvmNew` 绑定到 Java 方法（原生后端仍绑 C 符号），不透明外部类型 `opaque` 在两个后端上传送外部对象的句柄。
 
 ## 快速开始
@@ -168,6 +169,8 @@ act main -> i32 {
 | [docs/core-ast.md](docs/core-ast.md) | Core AST 与去糖 | Core AST、去糖与 def 求值 |
 | [docs/pipeline.md](docs/pipeline.md) | 编译管线：按需编译架构 | 部分实现（纵切片 1-4 已落地，切片 5 未实施） |
 | [docs/conversions.md](docs/conversions.md) | 类型转换体系 | 六类转换与属性矩阵 |
+| [docs/recast.md](docs/recast.md) | Recast 源码变换与受信 Core 等价重写 | 等价重写与参数化代数证明器已实现 |
+| [docs/checked-arithmetic.md](docs/checked-arithmetic.md) | `@checked` 局部值域证明与检查消除 | 首个 opt-in 纵切片已实现 |
 | [docs/diagnostics.md](docs/diagnostics.md) | 诊断编号索引 | 编号基建已落地，按大类扫尾中 |
 
 ## 编译器目录地图
@@ -185,6 +188,8 @@ act main -> i32 {
 | `lumos.core.passes` | Core 上的 pass：结构下降、单态化、栈化与版本化、所有权分析 | `LowerFor.kt`, `Anf.kt`, `LowerMatch.kt`, `LowerCatch.kt`, `Monomorphize.kt`, `Stackify.kt`, `Versionize.kt`, `SlotResolve.kt`, `NoHeap.kt`, `CoreOwnership.kt` |
 | `lumos.core.lowering` | Core→Low 下降 | `CoreToLow.kt`, `LowerExpr.kt`, `LowerOwnership.kt`, `LowerLambda.kt` 等 |
 | `lumos.core.pipeline` | pass 编排与形态契约验证 | `CorePipeline.kt`, `CoreForm.kt`, `CoreVerifier.kt` |
+| `lumos.recast.core` | 等价规则 DSL、构建期证明与已验证注册表 | `CoreRuleDsl.kt`, `CoreRuleProof.kt`, `SimpleTheoremProver.kt`, `ProofObligations.kt`, `VerifiedRuleRegistry.kt` |
+| `lumos.proof` | 统一证明请求、结果与值域分析 | `ProofApi.kt`, `range/Range.kt`, `range/RangeAnalysis.kt` |
 | `lumos.low` | Low 验证、Low→LLVM 翻译、ffi ABI 分类 | `LowCheck.kt`, `LowToLlvm.kt`, `FfiAbi.kt` |
 | `lumos.jvm` | JVM 字节码后端（Core → 类文件）与产物的运行时类 | `JvmBackend.kt`, `BodyGen.kt`, `JvmBindingGen.kt`, `JvmTypes.kt`, `JvmArtifact.kt`, `rt/Rt.kt` |
 | `lumos.shared.emit` | LLVM C API 封装与运行时源清单 | `LlvmSupport.kt`, `LlvmJit.kt`, `RtSources.kt` |
@@ -196,7 +201,7 @@ act main -> i32 {
 ```
 Parse → Load(use 闭包) → Check → Layout → Desugar → CoreEval →
 LowerFor → BoundsProve → Anf → LowerIf → FlattenBranches → LowerMatch → LowerCatch →
-Monomorphize → Stackify → CallGraph → StackifyLambda → Versionize → SlotResolve → NoHeap →
+Monomorphize → RecastOptimize → CheckedArithmetic → Stackify → CallGraph → StackifyLambda → Versionize → SlotResolve → NoHeap →
 CoreLastUse → CoreFailOrder → CoreUniq     得到 Core（每个 pass 前后由 CoreVerifier 验证形态）
 CoreToLow → LowCheck → LowToLlvm            生成 LLVM IR
 JvmBackend（--emit-jvm）                   生成 JVM 字节码，见 docs/jvm-backend.md

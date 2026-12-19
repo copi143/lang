@@ -87,6 +87,9 @@ internal fun Check.registerDecls(program: Program) {
                 }
 
                 is FunDecl -> {
+                    if (decl.isFfi && decl.annotations.any { it.name == "checked" }) {
+                        diagnostics.error(Category.Unimplemented, decl.span, "@checked 目前只支持 fun/act 语言内函数")
+                    }
                     // 体必需性(函数族统一文法后由 Check 裁决):ffi 外部声明与
                     // @runtime 协议函数可无体,其余声明必须带体(hasBody 区分显式空块)。
                     if (!decl.hasBody && !decl.isFfi && !decl.isRuntime) {
@@ -1054,6 +1057,8 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
             )
 
             "runtime" -> {}
+            // @checked:fun/act 的算术值域证明与检查消除；放置限制在 checkFun/lambdaExpr。
+            "checked" -> {}
             // @noautofail:fun 上禁用自动失败传播(放置校验在 checkFun/checkGenericFun)。
             "noautofail" -> {}
             // @when(条件):条件编译(§2);剪枝在 check() 入口,这里只查参数形态。

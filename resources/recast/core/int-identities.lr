@@ -1,0 +1,50 @@
+# 构建期证明的 Core 等价规则。编译器不读取本文件；recastProve 验证后只打包 schema 注册表。
+
+equiv int_add_zero {
+    match add(?x, 0)
+    where integer(?x)
+    replace ?x
+    proof int_add_zero
+}
+
+equiv int_sub_zero {
+    match sub(?x, 0)
+    where integer(?x)
+    replace ?x
+    proof int_sub_zero
+}
+
+equiv int_mul_one {
+    match mul(?x, 1)
+    where integer(?x)
+    replace ?x
+    proof int_mul_one
+}
+
+equiv int_mul_two_shl_one {
+    match mul(?x, 2)
+    where integer(?x)
+    replace shl(?x, 1)
+    proof int_mul_two_shl_one
+}
+
+equiv uint_div_two_shr_one {
+    match div(?x, 2)
+    where unsigned(?x)
+    replace shr(?x, 1)
+    proof uint_div_two_shr_one
+}
+
+equiv int_mul_pow2_shl {
+    match mul(?x, ?c)
+    where integer(?x) and pow2(?c)
+    replace shl(?x, log2(?c))
+    proof int_mul_pow2_shl
+}
+
+equiv uint_div_pow2_shr {
+    match div(?x, ?c)
+    where unsigned(?x) and pow2(?c)
+    replace shr(?x, log2(?c))
+    proof uint_div_pow2_shr
+}

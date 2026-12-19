@@ -13,6 +13,8 @@ import lumos.core.passes.FlattenBranches
 import lumos.core.passes.LowerMatch
 import lumos.core.passes.LowerCatch
 import lumos.core.passes.Monomorphize
+import lumos.core.passes.RecastOptimize
+import lumos.core.passes.CheckedArithmetic
 import lumos.core.passes.Stackify
 import lumos.core.passes.StackifyLambda
 import lumos.core.passes.BuildCallGraph
@@ -90,6 +92,8 @@ class CorePipeline(
     private val noStackify: Boolean = System.getProperty("lang.opt.stackify") == "false",
     /** 常量版本化开关(lang.opt.constver=false;差分测试的对照)。 */
     private val noConstVersion: Boolean = System.getProperty("lang.opt.constver") == "false",
+    /** 内建等价重写开关(lang.opt.recast=false;差分测试的对照)。 */
+    private val noRecast: Boolean = System.getProperty("lang.opt.recast") == "false",
     /** pass 前后形态验证开关(-Xno-verify;默认开——验证是 pass 契约的防线,
      *  关闭后破坏不变量会拖到 emitter 才暴露,仅在大项目求编译速度时关)。 */
     private val verify: Boolean = true,
@@ -123,6 +127,13 @@ class CorePipeline(
         },
         CorePassStep("Monomorphize", CoreForm.Structured, CoreForm.Monomorphic) { p ->
             Monomorphize(p, impls, genericConstraints, capabilitySets).lower()
+        },
+        CorePassStep("RecastOptimize", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            // 构建期已证明的内建规则；运行期只做模式与实例前提检查，不重新证明。
+            if (!noRecast) RecastOptimize(p).lower() else p
+        },
+        CorePassStep("CheckedArithmetic", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            CheckedArithmetic(p).lower()
         },
         CorePassStep("Stackify", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // 栈化决策(P1a):标记型 pass 不改结构;-Xno-stackify 可跳过

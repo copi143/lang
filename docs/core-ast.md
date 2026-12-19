@@ -28,6 +28,8 @@ Source
   -> LowerMatch（match -> CoreMultiBranch）
   -> LowerCatch（or / fail -> tag 检查 + CoreMultiBranch + CoreExitStmt(Fail)）
   -> Monomorphize（泛型模板 -> 实例体：深拷贝、类型替换、身份分派解析）
+  -> RecastOptimize（构建期已证明的内建等价规则，见 docs/recast.md）
+  -> CheckedArithmetic（@checked 局部值域证明与检查消除，见 docs/checked-arithmetic.md）
   -> Stackify / CallGraph / StackifyLambda / Versionize / SlotResolve / NoHeap（栈化决策、调用事实、版本化决策、绑定身份、@mem 契约验证；形态保持 Monomorphic）
   -> CoreLastUse（Core 上的末次使用分析）
   -> CoreFailOrder（Core 上的失败回滚分析）

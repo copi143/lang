@@ -53,6 +53,7 @@ internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (ex
     is CoreArrayLit -> lowerArrayLit(expr)
     is CoreLambdaExpr -> lowerLambdaCreate(expr)
     is CoreStringLit -> lowerStringLit(expr)
+    is CoreTrapExpr -> lowerTrap(expr)
     is CoreCastExpr -> lowerCast(expr)
     is CoreTagExpr -> lowerTag(expr)
     is CorePayloadExpr -> lowerPayload(expr)
@@ -1379,6 +1380,21 @@ internal fun plainCastKind(src: SemaType.Bits, dst: SemaType.Bits): LowCastKind 
 
     src.width > dst.width -> LowCastKind.Trunc
     else -> LowCastKind.BitCast
+}
+
+/** 无条件 trap：直接落到平台 panic 出口，并把当前低层块终结为不可达。 */
+internal fun CoreToLow.FunctionLowering.lowerTrap(expr: CoreTrapExpr): LV {
+    val globalName = ctx.stringGlobals.getOrPut(expr.message) { ".str.${ctx.stringCounter++}" }
+    val signature = LowType.Func(listOf(LowType.Ptr(null)), null)
+    builder.emit(
+        LowCall(
+            null,
+            LowFuncRef("lm_panic", signature),
+            listOf(LowGlobalRef(globalName, LowType.Ptr(null))),
+        ),
+    )
+    builder.terminate(LowUnreachable)
+    return LV(LowUnitValue, false)
 }
 
 /** 字符串字面量：静态 Obj 全局（rc 哨兵）直接引用——零分配共享,
