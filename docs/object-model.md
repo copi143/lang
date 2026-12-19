@@ -88,7 +88,7 @@ lowering 侧的 `isObjElem`、`boxedVariant` 的 `hasObj`、`readMixedPayload`�
 构造（`boxedVariant`）、tag 读（`lowerTag`）、载荷读（`lowerPayload`）、
 深比较全部按同一集合分派——**改判定必须四处同步**。
 
-MIXED 载荷槽的四种形态（构造与读取对称）：
+MIXED 载荷槽的五种形态（构造与读取对称）：
 
 | 载荷 | 存放 | 构造 | 读取 |
 |---|---|---|---|
@@ -96,6 +96,7 @@ MIXED 载荷槽的四种形态（构造与读取对称）：
 | 宽标量 i33..i64/u33..u64/f64 | 全 8 字节（f64 存位模式） | `rt_set_slot_i64` | `rt_slot_i64`（f64 BitCast 还原） |
 | >64 位标量 | 单元 1 起，按 8 字节栅格占 1..k 单元 | `rt_field_slot` + 类型化 store（align 8） | `rt_field_slot` + 类型化 load（align 8） |
 | 窄标量（≤32 位整）/bool/f32/char | 低 4 字节（f32 存位模式，高位恒 0） | `rt_set_slot_i32` | `rt_slot_i32`（按类型 Trunc/BitCast） |
+| 裸地址 `*T`（指针宽度的非对象值） | 按目标指针宽度整值（判据：`isObjSema` 为 false 且 `lowTypeOf` 是 `LowType.Ptr`） | 槽 1 地址 + 类型化 store（align = 指针宽度） | 槽 1 地址 + 类型化 load |
 
 掩码按**本次构造的载荷是否为对象**置位（`boxedVariant`：对象载荷 mask=2，
 标量载荷 mask=0），所以同类型不同变体的对象槽/标量槽在释放与深比较时各自

@@ -183,6 +183,15 @@ internal fun CoreToLow.FunctionLowering.readMixedPayload(
         LV(loaded, true)
     }
 
+    // 指针宽度的非对象载荷(裸地址 *T):槽 1 整值读出,与构造侧对称。
+    ctx.lowTypeOf(payloadType) is LowType.Ptr -> {
+        val payloadTy = ctx.lowTypeOf(payloadType)
+        val r = builder.temp(payloadTy)
+        builder.emit(LowLoad(r, mixedSlotAddr(v.value, 1), payloadTy, align = ctx.ptrBytes))
+        borrowReceiver(v, scrutType)
+        LV(r, false)
+    }
+
     payloadType is SemaType.Bits && payloadType.width > 64 -> {
         // 宽标量载荷(>64 位)：槽 1 起(槽 0 是 tag)，地址 + 类型化 load（真实宽度，无适配）。
         val payloadTy = ctx.lowTypeOf(payloadType)

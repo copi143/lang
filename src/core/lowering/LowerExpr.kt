@@ -1434,6 +1434,11 @@ internal fun CoreToLow.FunctionLowering.boxedVariant(
         if (payload != null && payloadType != null) {
             when {
                 hasObj -> callRt(null, "rt_set_slot_obj", listOf(obj, ctx.oneI32, payload))
+                // 指针宽度的非对象载荷(裸地址 *T):按目标指针宽度整值入槽
+                // (窄标量的 4 字节通道会截掉高位)。
+                ctx.lowTypeOf(payloadType) is LowType.Ptr ->
+                    builder.emit(LowStore(mixedSlotAddr(obj, 1), payload, align = ctx.ptrBytes))
+
                 payloadType is SemaType.Bits && payloadType.width > 64 -> {
                     // 宽标量载荷：槽 1 起(槽 0 是 tag)，地址 + 类型化 store（真实宽度，无适配）。
                     val payloadTy = ctx.lowTypeOf(payloadType)

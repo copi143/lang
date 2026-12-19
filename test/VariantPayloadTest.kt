@@ -23,6 +23,22 @@ class VariantPayloadTest : LumosTest() {
     }
     """ expect "1\n"
 
+    // 回归:裸地址 *T 是指针宽度的非对象载荷,原先落进窄标量的 4 字节通道,读出时高位被截掉;
+    // 现在按目标指针宽度整值存取。
+    @Test
+    fun pointerWidthPayloadsKeepTheirHighBits() = this run """
+    variant P {
+        addr(*i32),
+    }
+    @rawmem act main -> i32 {
+        val a = P.addr(4886718345'i64 bitcast *i32)
+        print(match a {
+            P.addr(p) => p bitcast i64
+        })
+        return 0
+    }
+    """ expect "4886718345\n"
+
     @Test
     fun widePayloadHighBitsParticipateInEquality() = this run """
     variant W {
