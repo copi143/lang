@@ -1069,7 +1069,12 @@ internal fun CoreToLow.FunctionLowering.lowerFlatCall(fnName: String, expr: Core
     }
     val result = flatSig.ret?.let { builder.temp(it) }
     val fnTy = LowType.Func(flatSig.params.map { it.type }, flatSig.ret)
-    builder.emit(LowCall(result, LowFuncRef("$fnName\$flat", fnTy), argValues))
+    builder.emit(
+        LowCall(
+            result, LowFuncRef("$fnName\$flat", fnTy), argValues,
+            resultOwned = coreFun.retType?.let { isObj(it) } ?: true,
+        ),
+    )
     return result?.let { LV(it, false) } ?: LV(LowUnitValue, false)
 }
 
@@ -1113,6 +1118,7 @@ internal fun CoreToLow.FunctionLowering.lowerIndirectCall(expr: CoreCallExpr): L
             fn = fnT,
             env = envT,
             args = argVs.map { it.value },
+            resultOwned = isObj(fnSema.ret),
         ),
     )
     val pend = argVs.zip(expr.args.map { it.type }).filter { it.first.owned && !ctx.isVoidType(it.second) }
@@ -1204,6 +1210,7 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
             result = result,
             callee = LowFuncRef(fnName, LowType.Func(sig.params.map { it.type }, sig.ret, sig.isVariadic)),
             args = expanded,
+            resultOwned = ctx.funByName[fnName]?.retType?.let { isObj(it) } ?: true,
         ),
     )
     // 传播路径上被丢弃的调用结果（ffi 调用的结果为块内存/标量，不可能

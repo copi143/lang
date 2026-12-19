@@ -119,10 +119,13 @@ data class LowSelect(
     val elseValue: LowValue,
 ) : LowInst
 
+/** [resultOwned]:指针型结果是否是需要释放的引用。按低层类型分不出来——裸地址 `*T`、不透明外部
+ *  类型与 string/数组等对象同为 ptr——由下降层按语义类型填(false = 非对象的指针值,不进引用账目)。 */
 data class LowCall(
     val result: LowTemp?,
     val callee: LowValue,
     val args: List<LowValue>,
+    val resultOwned: Boolean = true,
 ) : LowInst
 
 data class LowCallIndirect(
@@ -131,6 +134,8 @@ data class LowCallIndirect(
     /** 闭包调用时的环境。 */
     val env: LowValue?,
     val args: List<LowValue>,
+    /** 指针型结果是否是需要释放的引用(语义同 [LowCall.resultOwned])。 */
+    val resultOwned: Boolean = true,
 ) : LowInst
 
 /** 裸系统调用:args[0] 是调用号,其余是寄存器实参(≤6 个,均 64 位);

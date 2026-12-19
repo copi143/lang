@@ -410,8 +410,15 @@ class LowCheck(private val module: LowModule) {
                     }
                     if (result != null && !ffi && !borrow && calleeName?.name != "rt_retain") {
                         // 只有指针型结果计产出（Result 聚合的载荷账目在 cell 级，
-                        // 由 releaseResult 的派生释放排空）。
-                        if (result.type is LowType.Ptr) produce("t${result.id}")
+                        // 由 releaseResult 的派生释放排空）。裸地址、不透明外部类型这类
+                        // 非对象的指针值不持引用,下降层不会为它们发 release——按指令上的标志
+                        // 与下降层同判,否则被非局部退出丢弃的这类结果会被误报成泄漏。
+                        val owned = when (inst) {
+                            is LowCall -> inst.resultOwned
+                            is LowCallIndirect -> inst.resultOwned
+                            else -> true
+                        }
+                        if (result.type is LowType.Ptr && owned) produce("t${result.id}")
                     }
                 }
 

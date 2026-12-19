@@ -36,6 +36,21 @@ class LambdaTest : LumosTest() {
         return 0
     }""" expect "5\n0\n"
 
+    // 回归:lambda 返回地址(*T 是指针型的非对象值)且体内有 leave 时,调用点的结果不持引用;
+    // 低层检查曾按「指针型结果」把它记成未释放的引用,在非局部退出的传播路径上误报泄漏。
+    @Test
+    fun lambdaReturningAddressWithLeave() = this run """
+    @rawmem act main -> i32 {
+        val a: *i32 = 123'i64 bitcast *i32
+        val f = lambda { *x: i32 ->
+            if x > 0 { leave a }
+            a
+        }
+        print(f(1) bitcast i64)
+        return 0
+    }
+    """ expect "123\n"
+
     @Test
     fun lambdaReturnTypeUnitWhenNoValue() = this run "act main -> i32 { val f = lambda { *x: i32 -> print(x) }; f(1); return 0 }" expect "1\n"
 

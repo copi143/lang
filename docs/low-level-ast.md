@@ -355,6 +355,7 @@ data class LowCall(
     val result: LowTemp?,
     val callee: LowValue,
     val args: List<LowValue>,
+    val resultOwned: Boolean = true,   // 指针型结果是否是需要释放的引用(false = 非对象的指针值)
 ) : LowInst
 
 data class LowCallIndirect(
@@ -362,6 +363,7 @@ data class LowCallIndirect(
     val fn: LowValue,
     val env: LowValue?,          // 闭包调用时的环境
     val args: List<LowValue>,
+    val resultOwned: Boolean = true,   // 语义同 LowCall.resultOwned
 ) : LowInst
 
 /** 裸系统调用：args[0] 是调用号，其余是寄存器实参（≤6 个，均 64 位）；架构相关发射在 LowToLlvm，当前只支持 x86_64。 */
