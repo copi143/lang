@@ -78,6 +78,29 @@ Unknown(reason)
 
 下标判定统一收敛到 `proof/range/BoundsProof.kt`。`BoundsProve` 的常量/ValueFlow 区间、`RangeAnalysis` 的局部区间和 `CheckedArithmetic` 的动态长度事实都归约为同一内核；证明成功时设置 `CoreIndexExpr.boundsProven` 或 `CoreIndexLValue.boundsProven`，沿用既有免检查下降路径。未知下标保留原运行时边界检查。结构性 `for-in` 继续使用 `LowerFor` 已提供的安全性标记，普通 `while` 不做循环归纳。
 
+## 4.1 函数契约：`@requires` 前置条件
+
+`@checked` 函数可以声明 `@requires(cond)` 前置条件（可叠加多条，语义为合取）：
+
+```lumos
+@checked
+@requires(a >= 0 && b >= 0 && a <= 100 && b <= 100)
+fun add(a: i32, b: i32) -> i32 {
+    return a + b   // 前提收窄后 [0, 200] ⊆ i32,检查被证明消除
+}
+```
+
+语义闭环由两端共同保证：
+
+- **证明侧**：前置条件在函数入口收窄参数值域（复用 `RangeEnvironment.narrow`），函数体内的证明以收窄后的事实为前提；
+- **运行时侧**：函数入口对每条前置条件插检查，违反即 `requires violated` trap——体内证明引用的前提在运行时必然成立。
+
+放置限制：`@requires` 只能与 `@checked` 搭配（单独使用不检查也不传播，静默忽略违背 fail-closed，故点名拒绝）；`def`/ffi/lambda/泛型函数暂不支持。条件表达式在参数作用域内按 `Bool` 类型检查。
+
+信任模型说明：入口检查只属于 `@checked` 函数自身（opt-in 语义一致）——非 checked 调用方调用 checked 函数时，该函数的入口检查照常执行，与既有 overflow trap 行为一致；checked 调用方暂不利用被调方契约做调用点证明（`@ensures` 返回值传播是下一步）。
+
+实现细节：入口检查在函数体重写之后前置，条件单独经表达式重写 instrument——若走语句级重写，分支出口合并会把条件为假的路径并回全域，体内证明前提失效。
+
 ## 5. CorePipeline 与运行时检查
 
 顺序为：
@@ -106,7 +129,8 @@ Recast 当前只有 wrap 规则，因此会跳过 `@checked` 函数，避免把 
 
 - `@checked` 是 opt-in，不改变默认 wrap 语义；
 - 覆盖局部整数 `add/sub/mul/div/mod/shl/shr`、一元负号和整数 `to`/`bitcast` 转换；浮点转换、除零与移位量越界的 wrap 函数行为保持原样（除零与越界移位量本就是运行时未防护项）；
+- `@requires` 前置契约已实现（见 §4.1）；`@ensures` 返回值契约、调用点契约证明尚未实现；
 - 不做跨函数值域摘要、通用循环归纳、指针、生命周期和别名证明；
 - 未证明不是失败证明：始终保留检查或拒绝不支持的语义，不能静默放行。
 
-后续可复用同一 `Predicate` 和证明后端接口扩展函数契约、循环不变量和更完整的内存权限分析。
+后续可复用同一 `Predicate` 和证明后端接口扩展 `@ensures`、循环不变量和更完整的内存权限分析。

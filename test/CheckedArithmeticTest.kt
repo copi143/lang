@@ -282,6 +282,92 @@ class CheckedArithmeticTest : LumosTest() {
         }
     }
 
+    @Test
+    fun checkedRequiresEnablesBodyProof() {
+        val src = """
+            @checked
+            @requires(a >= 0 && b >= 0 && a <= 100 && b <= 100)
+            fun add(a: i32, b: i32) -> i32 { return a + b }
+            act main -> i32 {
+                print(add(3, 4))
+                print(add(100, 100))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // trap 恰好 1 个 = @requires 的入口检查;函数体 a + b 被前提证明,无 overflow 检查。
+        assertEquals(1, trapCount(core.functions.single { it.name == "add" }), "requires 前提应使函数体可证")
+        val expected = "7\n200\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedRequiresViolatedTrapsOnBothBackends() {
+        for ((source, message) in listOf(
+            // 前提在入口被验证:违反即 trap,体内运算不执行
+            // (前提收窄后 a + 2147483547 ∈ [2147483547, 2147483647] 可证,体内无检查)
+            """
+            @checked
+            @requires(a >= 0 && a <= 100)
+            fun add(a: i32) -> i32 { return a + 2147483547 }
+            act main -> i32 { print(add(101)); return 0 }
+            """ to "requires violated",
+            // 一元负号的前提:x >= 0 时 -x 只有 0 越界,requires 排除后可证
+            """
+            @checked
+            @requires(a >= 0)
+            fun neg(a: i32) -> i32 { return -a }
+            act main -> i32 { print(neg(0 - 1)); return 0 }
+            """ to "requires violated",
+        )) {
+            val src = source.trimIndent()
+            this runProc src trap message
+            val jvm = JvmTestSupport.runRaw(src)
+            assertTrue(jvm.code != 0, "$message should trap on JVM")
+            assertTrue(message in jvm.merged, "$message on JVM: ${jvm.merged}")
+        }
+    }
+
+    @Test
+    fun checkedRequiresMultipleClausesCompose() {
+        val src = """
+            @checked
+            @requires(a >= 0)
+            @requires(a <= 100)
+            fun f(a: i32) -> i32 { return a * 2 }
+            act main -> i32 { print(f(50)); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // trap 恰好 2 个 = 两条 @requires 的入口检查;函数体 a * 2 被组合前提证明。
+        assertEquals(2, trapCount(core.functions.single { it.name == "f" }))
+        assertEquals("100\n", runProgram(src))
+        assertEquals("100\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedRequiresPlacementAndTypeAreValidated() {
+        this run """
+            @requires(x >= 0)
+            fun f(x: i32) -> i32 { return x }
+        """.trimIndent() compile "@requires 只能与 @checked 搭配使用"
+        this run """
+            @checked
+            @requires(x >= 0)
+            def g(x: i32) -> i32 { return x }
+        """.trimIndent() compile "@requires 目前只支持 @checked 的 fun/act 语言内函数"
+        this run """
+            @checked
+            @requires(x)
+            fun h(x: i32) -> i32 { return x }
+        """.trimIndent() compile "@requires 的条件必须是 Bool"
+        this run """
+            @checked
+            @requires(y >= 0)
+            fun k(x: i32) -> i32 { return x }
+        """.trimIndent() compile "未定义"
+    }
+
     private fun trapCount(function: CoreFunction): Int {
         var count = 0
         object : CoreWalk() {
@@ -294,5 +380,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(11)
+    fun testCaseCount() = assertTestCaseCount(15)
 }

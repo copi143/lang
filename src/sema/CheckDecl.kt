@@ -1059,6 +1059,14 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
             "runtime" -> {}
             // @checked:fun/act 的算术值域证明与检查消除；放置限制在 checkFun/lambdaExpr。
             "checked" -> {}
+            // @requires(cond):@checked 的前置条件契约；恰一个布尔表达式,
+            // 类型与放置校验在 checkFun(需要参数作用域)。
+            "requires" -> if (a.values.size != 1) {
+                diagnostics.error(
+                    Category.Syntax, a.span,
+                    "@requires 需要恰一个布尔表达式(@requires(x >= 0 && x < 100))",
+                )
+            }
             // @noautofail:fun 上禁用自动失败传播(放置校验在 checkFun/checkGenericFun)。
             "noautofail" -> {}
             // @when(条件):条件编译(§2);剪枝在 check() 入口,这里只查参数形态。

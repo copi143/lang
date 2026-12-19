@@ -197,6 +197,12 @@ data class CoreFunction(
     val envDeps: List<lumos.ast.EnvDep> = emptyList(),
     /** @checked：对函数内 add/sub/mul 做值域证明，未证明的运算保留运行时 overflow 检查。 */
     val checkedArithmetic: Boolean = false,
+    /**
+     * @requires 前置条件（Desugar 从 FunDecl 穿入，仅 @checked 函数非空）：
+     * 函数体内证明把它们收窄进初始值域环境，入口处插运行时检查——违反即 trap，
+     * 使体内证明的前提在运行时成立。泛型函数暂不支持（Check 点名拒绝）。
+     */
+    val requires: List<CoreExpr> = emptyList(),
 )
 
 /** Core 分析 pass 的完成状态；每个标记只由对应 pass 写入。 */

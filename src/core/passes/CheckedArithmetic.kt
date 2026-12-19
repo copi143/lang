@@ -31,11 +31,34 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                 function
             } else {
                 environment = RangeEnvironment.initial(function)
+                // @requires 前置条件收窄参数值域:体内证明的前提。
+                for (req in function.requires) {
+                    environment = environment.narrow(req, truth = true)
+                }
                 inLoop = false
-                function.copy(body = rewriteBlock(function.body))
+                // 先按收窄后的前提重写函数体;入口检查在体重写后 prepend,
+                // 条件单独经 rewriteExpr instrument(它不动环境,保住前提收窄——
+                // 若入口检查走 rewriteStmt 的分支合并,条件为假的出口会并回
+                // 全域,体内证明前提全部失效)。
+                val body = rewriteBlock(function.body)
+                val entry = function.requires.map { requiresEntryCheck(it) }
+                function.copy(body = CoreBlock(entry + body.stmts, function.body.span))
             }
         },
     )
+
+    /** @requires 的入口运行时检查:条件为真跳过,否则 trap(前提已被体内证明引用)。 */
+    private fun requiresEntryCheck(req: CoreExpr): CoreMultiBranch {
+        val (pre, lowered) = rewriteExpr(req)
+        return CoreMultiBranch(
+            branches = listOf(CoreBranch(wrapPre(pre, lowered), CoreBlock(emptyList(), req.span), req.span)),
+            elseBlock = CoreBlock(
+                listOf(CoreExprStmt(CoreTrapExpr("requires violated", req.span), req.span)),
+                req.span,
+            ),
+            span = req.span,
+        )
+    }
 
     override fun rewriteStmt(stmt: CoreStmt): List<CoreStmt> = when (stmt) {
         is CoreBindStmt -> {

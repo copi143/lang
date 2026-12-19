@@ -494,6 +494,25 @@ class Check(
         if (decl.annotations.any { it.name == "checked" } && (decl.isFfi || decl.color == Color.Def)) {
             diagnostics.error(Category.Unimplemented, decl.span, "@checked 目前只支持 fun/act 语言内函数")
         }
+        // @requires 前置条件契约:只与 @checked 搭配(否则既不检查也不传播,
+        // 静默忽略违背 fail-closed);泛型暂不支持(单态化不重写注解表达式)。
+        val requiresAnnotations = decl.annotations.filter { it.name == "requires" }
+        if (requiresAnnotations.isNotEmpty()) {
+            when {
+                decl.isFfi || decl.color == Color.Def -> diagnostics.error(
+                    Category.Unimplemented, decl.span,
+                    "@requires 目前只支持 @checked 的 fun/act 语言内函数",
+                )
+                decl.annotations.none { it.name == "checked" } -> diagnostics.error(
+                    Category.Syntax, decl.span,
+                    "@requires 只能与 @checked 搭配使用",
+                )
+                decl.genericParams.isNotEmpty() -> diagnostics.error(
+                    Category.Unimplemented, decl.span,
+                    "@requires 暂不支持泛型函数",
+                )
+            }
+        }
         // 语境窗口(RFC 切片后拉取时序多样,窗口化保证恢复):全量快照、
         // finally 恢复——否则函数之后检查的 def 常量(fail/catch 判定)会
         // 读到上一个函数的返回类型;注解求值点拉取体检查时同理。
@@ -565,6 +584,21 @@ class Check(
                 for (dep in decl.envDeps) {
                     val bindName = dep.bindName ?: continue
                     define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
+                }
+                // @requires 条件在参数作用域内按 Bool 检查;回填给 Desugar
+                // 下降进 CoreFunction.requires(体内证明前提 + 入口运行时检查)。
+                decl.semaRequires = requiresAnnotations.mapNotNull { a ->
+                    val cond = a.values.single() as StandardExpr
+                    val type = expr(cond, expected = SemaType.Bool)
+                    if (type != SemaType.Bool && type != SemaType.Error) {
+                        diagnostics.error(
+                            Category.Type, cond.span,
+                            "@requires 的条件必须是 Bool,得到 $type",
+                        )
+                        null
+                    } else {
+                        cond
+                    }
                 }
                 funBody(decl.body, currentReturn)
                 // 函数体末尾兜底:未接触具体类型的整型伪值按值域梯子凝固
