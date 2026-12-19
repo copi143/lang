@@ -78,35 +78,14 @@ internal class RangeAnalysis(private val environment: RangeEnvironment) {
                     ),
                 )
             }
-            is Predicate.InBounds -> {
-                val indexRange = rangeOf(goal.index)
-                val lengthRange = arrayLengthOf(goal.receiver)
-                val indexLower = indexRange.lower as? lumos.proof.range.Bound.Finite
-                val indexUpper = indexRange.upper as? lumos.proof.range.Bound.Finite
-                val lengthLower = lengthRange.lower as? lumos.proof.range.Bound.Finite
-                if (indexLower != null && indexUpper != null && lengthLower != null &&
-                    indexLower.value.signum() >= 0 && indexUpper.value < lengthLower.value
-                ) {
-                    return ProofResult.Proven(
-                        ProofCertificate(
-                            id = "bounds-${goal.index.hashCode().toString(16)}",
-                            request = request,
-                            backend = "range-v1",
-                            factsHash = request.assumptions.hashCode().toString(16),
-                            derivation = listOf("index range = $indexRange", "length range = $lengthRange", "0 ≤ index < length"),
-                        ),
-                    )
-                }
-                return ProofResult.Counterexample(
-                    CounterexampleModel(
-                        values = mapOf(
-                            "indexRange" to indexRange.toString(),
-                            "lengthRange" to lengthRange.toString(),
-                            "example" to (indexUpper?.value?.toString() ?: "unknown"),
-                        ),
-                    ),
-                )
-            }
+            is Predicate.InBounds -> return BoundsProof.proveIndex(
+                goal.index,
+                goal.receiver,
+                rangeOf(goal.index),
+                arrayLengthOf(goal.receiver).lower.let { bound ->
+                    (bound as? Bound.Finite)?.value ?: BigInteger.ZERO
+                },
+            )
             else -> return ProofResult.Unknown("range-v1 只接受 InRange/InBounds 目标")
         }
     }

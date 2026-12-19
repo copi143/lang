@@ -52,7 +52,7 @@ Unknown(reason)
 
 `ProofContext` 每次函数分析独立创建，没有跨编译的全局事实状态。`range-v1` 后端把表达式区间与 `iN/uN` 值域比较，并在不能证明时返回区间反例（若能给出）。
 
-`src/proof/range` 提供任意精度端点、区间交并、类型值域、加减乘和一元负号。Recast 的 `ProofObligation` 也实现统一的 `Predicate` 标记接口，但现有 Recast schema 与构建期证明流程不变。
+`src/proof/range` 提供任意精度端点、区间交并、类型值域、加减乘和一元负号；`BoundsProof` 是数组下标的共享判定内核。Recast 的 `ProofObligation` 也实现统一的 `Predicate` 标记接口，但现有 Recast schema 与构建期证明流程不变。
 
 ## 4. 数组下标证明
 
@@ -63,7 +63,7 @@ Unknown(reason)
 - `array(n)` 的长度取 `n` 的当前区间；
 - 动态数组参数只有非负未知长度，不能据此证明具体下标安全。
 
-`CheckedArithmetic` 在证明成功时设置 `CoreIndexExpr.boundsProven` 或 `CoreIndexLValue.boundsProven`，沿用既有免检查下降路径；未知下标保留原运行时边界检查。结构性 `for-in` 继续使用 `LowerFor` 已提供的安全性标记，普通 `while` 不做循环归纳。
+下标判定统一收敛到 `proof/range/BoundsProof.kt`。`BoundsProve` 的常量/ValueFlow 区间、`RangeAnalysis` 的局部区间和 `CheckedArithmetic` 的动态长度事实都归约为同一内核；证明成功时设置 `CoreIndexExpr.boundsProven` 或 `CoreIndexLValue.boundsProven`，沿用既有免检查下降路径。未知下标保留原运行时边界检查。结构性 `for-in` 继续使用 `LowerFor` 已提供的安全性标记，普通 `while` 不做循环归纳。
 
 ## 5. CorePipeline 与运行时检查
 

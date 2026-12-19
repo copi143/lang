@@ -142,14 +142,14 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
 
     private fun provesBounds(index: CoreExpr, receiver: CoreNode): Boolean {
         val analysis = RangeAnalysis(environment)
-        val backend = RangeProofBackend(analysis)
-        val context = ProofContext(SemanticsVersion.CheckedArithmeticV1, backend)
-        val request = lumos.proof.ProofRequest(
-            goal = Predicate.InBounds(index, receiver),
-            assumptions = currentAssumptions(),
-            semantics = SemanticsVersion.CheckedArithmeticV1,
-        )
-        return context.prove(request) is ProofResult.Proven
+        val length = analysis.arrayLengthOf(receiver)
+        val lengthValue = (length.lower as? lumos.proof.range.Bound.Finite)?.value ?: BigInteger.ZERO
+        return lumos.proof.range.BoundsProof.proveIndex(
+            index,
+            receiver,
+            analysis.rangeOf(index),
+            lengthValue,
+        ) is ProofResult.Proven
     }
 
     private fun provesInRange(expr: CoreBinaryExpr): Boolean {

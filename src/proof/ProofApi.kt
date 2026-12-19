@@ -10,6 +10,7 @@ internal data class SemanticsVersion(val id: String) {
     companion object {
         val WrapV1 = SemanticsVersion("wrap-v1")
         val CheckedArithmeticV1 = SemanticsVersion("checked-arithmetic-v1")
+        val BoundsV1 = SemanticsVersion("bounds-v1")
     }
 }
 

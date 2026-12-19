@@ -8,6 +8,10 @@ import lumos.ast.BuiltinSymbol
 import lumos.ast.FunSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.*
+import lumos.proof.ProofResult
+import lumos.proof.range.BoundsProof
+import lumos.proof.range.Range
+import lumos.proof.range.RangeEnvironment
 
 /**
  * 边界证明(P2 第一批:结构化归纳变量 + len/常量事实追踪)。
@@ -290,7 +294,7 @@ class BoundsProve(private val program: CoreProgram) {
                         e.boundsProven = true
                     }
                     // 常量 / ValueFlow 区间下标（定长 [T, N]、mut([T, N])、array(k)、#[…] 或 F3-D trustedLen）。
-                    if (!indexRebindsXs && preLen != null && provesIndexInLen(e.index, e.indexRange, preLen)) {
+                    if (!indexRebindsXs && preLen != null && provesIndexInLen(e.index, e.receiver, e.indexRange, preLen)) {
                         e.boundsProven = true
                     }
                 }
@@ -368,7 +372,7 @@ class BoundsProve(private val program: CoreProgram) {
                         lv.boundsProven = true
                     }
                     // 常量 / ValueFlow 区间下标（定长 [T, N]、mut([T, N])、array(k)、#[…] 或 F3-D trustedLen）。
-                    if (!indexRebindsXs && preLen != null && provesIndexInLen(lv.index, lv.indexRange, preLen)) {
+                    if (!indexRebindsXs && preLen != null && provesIndexInLen(lv.index, lv.receiver, lv.indexRange, preLen)) {
                         lv.boundsProven = true
                     }
                 }
@@ -389,19 +393,30 @@ class BoundsProve(private val program: CoreProgram) {
             else -> null
         }
 
-        /** 下标可证落在 [0, len) 内：字面量 / ValueFlow 区间 / BoundsProve 已知局部事实。 */
+        /** 下标可证落在 [0, len) 内；判定式统一收敛到 proof/range 的 BoundsProof。 */
         private fun provesIndexInLen(
             index: CoreExpr,
+            receiver: CoreNode,
             indexRange: Pair<BigInteger, BigInteger>?,
             len: BigInteger,
         ): Boolean {
             if (len.signum() <= 0) return false
-            (index as? CoreIntLit)?.value?.let { k -> if (k.signum() >= 0 && k < len) return true }
-            if (indexRange != null && indexRange.first.signum() >= 0 && indexRange.second <= len) return true
-            return when (val f = factOf(index)) {
-                is ValueFact.Const -> f.v.signum() >= 0 && f.v < len
-                is ValueFact.Range -> f.lo.signum() >= 0 && f.hi <= len
-                else -> false
+            val range = indexRangeOf(index, indexRange)
+            return BoundsProof.proveIndex(index, receiver, range, len) is ProofResult.Proven
+        }
+
+        /** BoundsProve 的既有事实归约为统一 Range；未知值保持全域，由共享内核拒绝。 */
+        private fun indexRangeOf(index: CoreExpr, indexRange: Pair<BigInteger, BigInteger>?): Range {
+            indexRange?.let { (lo, hi) ->
+                return Range(lumos.proof.range.Bound.Finite(lo), lumos.proof.range.Bound.Finite(hi.dec()))
+            }
+            return when (val fact = factOf(index)) {
+                is ValueFact.Const -> Range.singleton(fact.v)
+                is ValueFact.Range -> Range(
+                    lumos.proof.range.Bound.Finite(fact.lo),
+                    lumos.proof.range.Bound.Finite(fact.hi.dec()),
+                )
+                else -> RangeEnvironment.fullRange(index.type)
             }
         }
 
