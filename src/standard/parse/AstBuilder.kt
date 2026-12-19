@@ -33,17 +33,57 @@ class AstBuilder internal constructor(private val dsl: DslHost) {
         val TABLE_ATTRS = setOf("unique", "repeatable", "index")
     }
 
-    /** 顶层声明逐条构建。Parse 的出错路径把"快路径已解析完的声明"与"全上下文重解析的尾部"
+    /** 文件头 `@file [ … ]` 里的注解,原样映射(名字与实参是否合法由 Check 裁决);没有文件头时为空。 */
+    fun headerAnnotations(header: LumosParser.FileAnnotationsContext?): List<Modifier> =
+        header?.let { annotations(it.annotation()) } ?: emptyList()
+
+    /**
+     * 顶层声明逐条构建。Parse 的出错路径把"快路径已解析完的声明"与"全上下文重解析的尾部"
      *  拼成一个列表传进来;span 取文件首 token(与整棵树的 program 上下文同位)。
-     *  DSL 处理器为某条声明里面的词产出的定义插在这条声明之前(见 DslHost)。 */
-    fun build(decls: List<LumosParser.DeclContext>, span: Span): Program {
+     *  DSL 处理器为某条声明里面的词产出的定义插在这条声明之前(见 DslHost)。
+     *
+     * 文件头的注解列表按名字分两路(名字的合法性不在这一层裁决):批量类([BATCH_ANNOTATIONS],与块头
+     *  同一集合)标上文件头身份后并入本文件的全部声明——含 DSL 处理器产出的定义;其余留在
+     *  `Program.fileAnnotations`,由 Check 裁决(描述文件自身的注解在那里生效)。
+     */
+    fun build(
+        decls: List<LumosParser.DeclContext>,
+        span: Span,
+        header: LumosParser.FileAnnotationsContext? = null,
+    ): Program {
+        val items = headerAnnotations(header)
+        val origin = header?.let { span(it) }
+        val batch = items.filter { it.name in BATCH_ANNOTATIONS }.map { it.copy(origin = origin) }
+        val fileLevel = items.filterNot { it.name in BATCH_ANNOTATIONS }
         val out = mutableListOf<Decl>()
         for (d in decls) {
             val (before, built) = dsl.topLevel { d.buildTopDecls() }
             out += before
             out += built
         }
-        return Program(out, span)
+        // 文件头的批量注解对没有注解位的声明(struct/variant/enum 等)不生效,原样保留。
+        val withBatch = if (batch.isEmpty()) out else out.map { withBatchAnnotations(it, batch) ?: it }
+        return Program(withBatch, span, fileAnnotations = fileLevel)
+    }
+
+    /**
+     * 批量注解(块头或文件头)并入一条声明:只作用于能携带注解的声明(fun/act/ffi/顶层 val),批量注解
+     *  开在声明级注解之前;并入后刷新由注解派生的 @mem 级别位。其余声明种类没有注解位,返回 null——
+     *  块内由此点名拒绝,文件头原样跳过。
+     */
+    private fun withBatchAnnotations(d: Decl, batch: List<Modifier>): Decl? = when (d) {
+        is FunDecl -> {
+            val merged = batch + d.annotations
+            d.copy(
+                annotations = merged,
+                memLocal = !d.isFfi && merged.any { it.name == "mem" && it.constString == "local" },
+                memStack = !d.isFfi && merged.any { it.name == "mem" && it.constString == "stack" },
+                memRegion = !d.isFfi && merged.any { it.name == "mem" && it.constString == "region" },
+            )
+        }
+        is DefConstDecl -> d.copy(modifiers = batch + d.modifiers)
+        is StaticValDecl -> d.copy(modifiers = batch + d.modifiers)
+        else -> null
     }
 
     /**
@@ -65,14 +105,11 @@ class AstBuilder internal constructor(private val dsl: DslHost) {
                         "<能力域块>", "impl 块不能嵌在注解块内(v1)", span(inner)
                     )
 
-                    else -> when (val d = inner.buildDecl()) {
-                        // 块注解与声明级注解取并集(块注解开前,span 指向块头)。
-                        is FunDecl -> d.copy(annotations = blockAnns + d.annotations)
-                        is DefConstDecl -> d.copy(modifiers = blockAnns + d.modifiers)
-                        is StaticValDecl -> d.copy(modifiers = blockAnns + d.modifiers)
-                        is UnsupportedDecl -> d
-                        // 结构性边界:块内声明必须能携带注解(其余声明类无注解位)。
-                        else -> UnsupportedDecl(
+                    else -> when (val built = inner.buildDecl()) {
+                        // 块内声明自己就有问题:保留它自己的说明。块注解与声明级注解取并集(块注解开前,span 指向块头)。
+                        is UnsupportedDecl -> built
+                        else -> withBatchAnnotations(built, blockAnns) ?: UnsupportedDecl(
+                            // 结构性边界:块内声明必须能携带注解(其余声明类无注解位)。
                             "<能力域块>",
                             "@${blockAnns.first().name} 块内只支持 fun/act/ffi/顶层 val 声明",
                             span(inner),

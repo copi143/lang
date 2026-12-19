@@ -31,5 +31,14 @@ data class LintSettings(val levels: Map<String, LintLevel> = emptyMap()) {
             "ignore" -> LintLevel.Ignore
             else -> null
         }
+
+        /**
+         * `"规则=级别"` 规格(@lint 的实参形态)的拆分:规则与级别文本。等号之前没有规则
+         * (没有等号,或等号在开头)时规则为空串,由调用方按非法形态处理。
+         */
+        fun splitSpec(spec: String): Pair<String, String> {
+            val eq = spec.indexOf('=')
+            return if (eq <= 0) "" to "" else spec.substring(0, eq) to spec.substring(eq + 1)
+        }
     }
 }

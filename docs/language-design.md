@@ -657,6 +657,7 @@ print(each(xs) { *x ->
 - 跨 lambda 退出的 lambda 必须被同步调用（与带非局部 `return` 的 lambda 同一逃逸限制）。
 - 声明与 lambda 可带前缀修饰：`@inline fun foo(...)` / `@inline { -> ... }`。
 - 注解名用普通标识符承载（不占用关键字）。已识别的注解：`inline`（强制内联策略）、`env`（隐式环境，见上节）、能力域 `normal`/`rawmem`/`syscall` 与运行时协议 `runtime`（见下文「能力域与底层通道」）、`mem`（内存契约）、`section`/`symbol`（`ffi val` 与 ffi 声明）、`when`（条件编译）、`noautofail`（禁用自动失败传播）、逃逸标记 `esc`/`own`/`end`/`borrow`（ffi 签名）；各注解的合法性由 Check 按种类核对。
+- 文件头注解列表（`@file [ @注解, … ]`，见下文「块语法」之后的「文件头」）另有 `lint`（按文件设置可调整诊断的级别）与 `jvmPackage`（JVM 后端把文件生成的类放进指定的 Java 包）。
 - `@inline` 写出即记录为强制内联策略（`InlinePolicy.ForceInline`）；
 - 强制内联（`InlineLambda` pass）处于未实施状态，`@inline` 以警告提示「本次未内联」，编译按普通调用/闭包处理。
 - 未知修饰（如 `@foo`）报错。
@@ -862,6 +863,25 @@ v1 块不可嵌套，块内只收 `fun`/`act`/`ffi` 声明。
     ffi act emit_byte(c: i32) -> i32   // 输出单字节(符号名自选;libc 保留名
                                        // 如 putchar 会被保留符号检查点名)
 }
+```
+
+**文件头**：`@file [ @注解, … ]`——只出现在文件开头（第一条声明或 `use` 之前，注释与空行可以在它前面），列表项带 `@`。
+
+- **批量类注解**（能力域、`mem`、`when`，与块头是同一个集合）作用于文件内的全部声明：规则与块相同（声明级注解与文件头取并集），没有注解位的声明（`struct`、`variant`、`enum` 等）原样保留。文件头只作用于所在文件，不随 `use` 传递给导入方。
+- **描述文件自身的注解**：
+  - `lint`——按文件设置可调整诊断的级别（规则与 slug 见 [诊断编号索引](diagnostics.md)），语法层与检查层的可调整诊断都按它报出。清单模式收不了 `--lint`，按文件的级别由它承担。
+  - `jvmPackage("com.acme.math")`——指定 JVM 字节码后端把这个文件生成的类放进哪个 Java 包（这个文件自成一类，类名按文件名取；见 [JVM 字节码后端](jvm-backend.md)「文件单元与 `@jvmPackage`」）。包名以点分隔、每段是 Java 标识符且在 Java 关键字之外，同一文件只出现一次；原生后端接受它而不改变产物。
+- **其余注解**在文件头出现时点名拒绝。文件头的形态（头部的名字、空列表、未闭合、位置）在语法分析之前核对，未闭合的列表报一条诊断后在第一条声明之前补齐再解析。
+
+```lumos
+@file [
+    @rawmem,                                   // 文件内全部声明的能力域
+    @when(%%manifest.arch != "thumbv7m"),      // 条件为假时文件内的声明整体排除
+    @lint("var-never-written=ignore", "sibling-effect=error"),
+    @jvmPackage("com.acme.demo"),
+]
+
+ffi fun test_buf() -> *i32
 ```
 
 - **`@rawmem` 语义**：非托管内存的构造与寿命通道——`&[T, N]` 视图的构造门禁（`bitcast` 构造位）、绝对地址、重解释、`malloc`/`free` 的分配与销毁。

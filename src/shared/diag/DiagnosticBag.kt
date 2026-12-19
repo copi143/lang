@@ -17,6 +17,16 @@ class DiagnosticBag {
 
     private fun resolveFile(fileName: String?): String? = fileName ?: fileStack.lastOrNull()
 
+    /** 按文件的诊断级别(`@file [ @lint(...) ]`):键是诊断来源文件;没有登记的文件用调用方给的基准级别。 */
+    private val fileLints = HashMap<String, LintSettings>()
+
+    fun setFileLint(fileName: String, settings: LintSettings) {
+        fileLints[fileName] = settings
+    }
+
+    /** 生效的级别设置:诊断所在文件([fileName],缺省取当前文件栈顶)有自己的 @lint 时用它,否则 [base]。 */
+    fun lintFor(base: LintSettings, fileName: String? = null): LintSettings = fileLints[resolveFile(fileName)] ?: base
+
     fun error(category: Category, span: Span, message: String, fileName: String? = null, code: String? = null) {
         all += Diagnostic(span, message, Severity.Error, category, resolveFile(fileName), code)
         hasErrors = true

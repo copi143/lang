@@ -272,6 +272,11 @@ object Parse {
         })
         // 先取满 token:错误路径上的修复要重排 token 序列。
         tokens.fill()
+        // 文件头的 @file [ … ] 没有闭合:诊断已报,在第一条声明之前补一个 ] 重新解析
+        // (未闭合的方括号会让词法吞掉其后的全部换行,原样解析只会得到一串错位的报错)。
+        FileHeader.check(source, tokens.tokens, diagnostics, fileName)?.let { at ->
+            return parse(source.substring(0, at) + "]" + source.substring(at), fileName, diagnostics, lenient, lint)
+        }
         // 解析器挂到当前代的预测缓存上(见 PredictionCache)。
         val generation = predictionCache
         val outcome: Outcome
@@ -281,6 +286,9 @@ object Parse {
         } finally {
             trimPredictionCache(generation)
         }
+        // 文件头的 @lint 对本文件生效:语法层的可调诊断(分隔纪律、布局纪律)与检查层同属这个文件。
+        val builder = AstBuilder(diagnostics, fileName)
+        val fileLint = lintOf(builder.headerAnnotations(outcome.header), lint)
         // 同一位置的同一条消息只报一次:ANTLR 会在同一个 token 上把一处错误报两遍
         // (预测处一次、恢复时 match 又一次;块内声明是 no viable alternative + missing '}')。
         val reported = mutableSetOf<Triple<Int, Int, String>>()
@@ -289,7 +297,7 @@ object Parse {
                 is SyntaxItem.Separator -> {
                     val message = "同一行的语句之间必须有分号(或换行分隔)"
                     if (reported.add(Triple(item.line, item.col, message))) {
-                        diagnostics.report(Diag.LayoutStmtSeparator, Span(item.line, item.col, item.col), message, lint)
+                        diagnostics.report(Diag.LayoutStmtSeparator, Span(item.line, item.col, item.col), message, fileLint)
                     }
                 }
                 is SyntaxItem.LexError -> {
@@ -303,12 +311,12 @@ object Parse {
             }
         }
         QuotedNameCheck.check(outcome.stream, diagnostics)
-        LayoutCheck.check(outcome.decls, outcome.stream, diagnostics, lint)
+        LayoutCheck.check(outcome.decls, outcome.stream, diagnostics, fileLint)
         checkMultiStrings(outcome.stream, diagnostics, fileName)
         checkDslWords(outcome.stream, diagnostics, fileName)
         if (!lenient) diagnostics.check()
         // 建树时 DSL 词交给展开层(DslHost):处理器产出的定义与诊断归属这个文件。
-        val program = AstBuilder(diagnostics, fileName).build(outcome.decls, spanOf(tokens.tokens.first()))
+        val program = builder.build(outcome.decls, spanOf(tokens.tokens.first()), outcome.header)
         // 初值被换行截断的顶层声明:初值只是修复补的占位,按"含语法错误"隔离(严格装载在上方已中止)。
         val cuts = outcome.items.filterIsInstance<SyntaxItem.CutDecl>()
         if (cuts.isEmpty()) return program
@@ -377,6 +385,8 @@ object Parse {
         val decls: List<LumosParser.DeclContext>,
         val stream: CommonTokenStream,
         val items: List<SyntaxItem>,
+        /** 文件头的注解列表(`@file [ … ]`);没有,或出错路径上它不在重解析的树里时为 null。 */
+        val header: LumosParser.FileAnnotationsContext? = null,
     )
 
     /**
@@ -393,7 +403,8 @@ object Parse {
         fast.interpreter.predictionMode = PredictionMode.SLL
         fast.errorHandler = BailErrorStrategy()
         try {
-            return Outcome(fast.program().decl(), tokens, emptyList())
+            val tree = fast.program()
+            return Outcome(tree.decl(), tokens, emptyList(), tree.fileAnnotations())
         } catch (e: ParseCancellationException) {
             // 出错时解析器规则调用栈上最外层的顶层声明;错误落在声明之外(顶层游离
             // token)则从出错的 token 起。它之前的声明都已解析完,原样保留。
@@ -406,7 +417,19 @@ object Parse {
             // 拼回整份 token:出错之前的原样 + 修复之后的尾部(布局检查要按下标回看 token)。
             // (取满 token:这条流没有解析器替它拉,布局检查却要按下标回看。)
             val stream = CommonTokenStream(ListTokenSource(head + repaired.tokens)).apply { fill() }
-            return Outcome(before + repaired.tree.decl(), stream, items)
+            // 重新解析的尾部是一份独立解析的程序:写在出错点之后的 `@file [ … ]` 会被它当成自己的
+            // 文件头而静默通过(紧跟第一个文件头的第二个同理)。尾部不是从文件开头起解析时,文件头
+            // 按位置点名,注解不带入程序。
+            var header = repaired.tree.fileAnnotations()
+            var reported = items
+            if (header != null && (split > 0 || before.isNotEmpty())) {
+                val at = repaired.tokens.first()
+                reported = (items + SyntaxItem.Error(
+                    RawError(at, at.line, at.charPositionInLine, "文件注解列表只能出现在文件开头(第一条声明或 use 之前)", null),
+                )).sortedWith(compareBy({ it.line }, { it.col }))
+                header = null
+            }
+            return Outcome(before + repaired.tree.decl(), stream, reported, header)
         }
     }
 

@@ -372,6 +372,25 @@ class Check(
     /** 最近一次泛型调用的期望通道是否绑定了此前未定的类型参数(同型 as 警告豁免依据)。 */
     internal var lastGenericExpectBound = false
 
+    /** 可用于文件头的注解名:批量类(建树时并入各声明)与描述文件自身的 `lint`、`jvmPackage`。 */
+    private val fileAnnotationNames = BATCH_ANNOTATIONS + setOf("lint", "jvmPackage")
+
+    /** Java 标识符:包名的每一段都要是它。 */
+    private val javaIdentifier = Regex("[A-Za-z_][A-Za-z0-9_]*")
+
+    /**
+     * Java 的关键字与字面量名。JVM 的类文件允许包名段叫这些名字,但 Java 源码里没法 import 或引用,
+     * @jvmPackage 的目标恰恰是从 Java 那边调用,所以在这里拒绝。
+     */
+    private val javaKeywords = setOf(
+        "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
+        "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float",
+        "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native",
+        "new", "package", "private", "protected", "public", "return", "short", "static", "strictfp", "super",
+        "switch", "synchronized", "this", "throw", "throws", "transient", "try", "void", "volatile", "while",
+        "true", "false", "null",
+    )
+
     fun check(p: Program): Program {
         fileModules = p.fileModules ?: emptyMap()
         declFiles = p.declFiles
@@ -379,6 +398,9 @@ class Check(
         fileManifest = p.fileManifest
         manifestPreludes = p.manifestPreludes
         manifestPreludeErrors = p.manifestPreludeErrors
+        // 文件头注解留在文件上的那部分在这里裁决(批量类已在建树时并入声明),@lint 登记为本文件的
+        // 诊断级别——先于任何声明,诊断从第一条起就按所在文件的级别报出。
+        for (fm in fileModules.values) registerFileAnnotations(fm.path, fm.annotations)
         // 注入内建错误 variant(名录派生;保留名,用户同名声明会被重复检查拦截)。
         val program = p.copy(
             decls = lumos.builtin.BuiltinErrors.all.map<lumos.builtin.BuiltinErrors.Decl, Decl> {
@@ -1112,9 +1134,9 @@ class Check(
         return null
     }
 
-    /** 诊断规则发射:按 --lint 覆盖解析生效级别(Ignore 不发射),编号随诊断透传。 */
+    /** 诊断规则发射:按 --lint 与所在文件的 @lint 解析生效级别(Ignore 不发射),编号随诊断透传。 */
     internal fun reportDiag(diag: Diag, span: Span, message: String): Boolean {
-        val level = lint.levelOf(diag)
+        val level = diagnostics.lintFor(lint).levelOf(diag)
         return when (level) {
             LintLevel.Ignore -> false
             LintLevel.Warning -> {
@@ -1125,6 +1147,87 @@ class Check(
                 diagnostics.error(diag.category, span, message, code = diag.code); true
             }
         }
+    }
+
+    /**
+     * 文件头里描述文件自身的注解:建树后只剩 @lint 与 @jvmPackage 可能出现,其余点名拒绝。
+     * `@lint("规则=级别", …)` 登记为本文件的诊断级别(多条合并,后写的覆盖先写的);
+     * `@jvmPackage("com.acme.math")` 指定 JVM 后端把本文件生成的类放进哪个 Java 包,值留在
+     * FileModule.annotations 上由后端读取,这里只核对形态。
+     */
+    private fun registerFileAnnotations(path: String, annotations: List<Modifier>) {
+        var fileLint: LintSettings? = null
+        var packageSeen = false
+        for (a in annotations) {
+            when (a.name) {
+                "lint" -> fileLint = registerFileLint(a, path, fileLint)
+                "jvmPackage" -> {
+                    val lit = a.values.singleOrNull() as? StringLit
+                    when {
+                        a.args.isNotEmpty() || a.named.isNotEmpty() || a.values.size != 1 || lit == null ->
+                            diagnostics.error(
+                                Category.Syntax, a.span,
+                                "注解 @jvmPackage 只接受一个包名字符串字面量(如 @jvmPackage(\"com.acme.math\"))",
+                                fileName = path,
+                            )
+                        packageSeen ->
+                            diagnostics.error(Category.Syntax, a.span, "注解 @jvmPackage 在同一文件只能出现一次", fileName = path)
+                        else -> validateJvmPackage(lit.value, a, path)
+                    }
+                    packageSeen = true
+                }
+                else -> diagnostics.error(
+                    Category.Syntax, a.span,
+                    "注解 @${a.name} 不支持文件形式(可用于文件头的注解:${fileAnnotationNames.joinToString("、")})",
+                    fileName = path,
+                )
+            }
+        }
+        fileLint?.let { diagnostics.setFileLint(path, it) }
+    }
+
+    /** `@lint` 的实参必须是 `"规则=级别"` 形态的字符串字面量,规则与级别都要认识;返回并入后的级别设置。 */
+    private fun registerFileLint(a: Modifier, path: String, fileLint: LintSettings?): LintSettings? {
+        val spec = "\"规则=级别\" 形态的字符串字面量(如 @lint(\"sibling-effect=error\"))"
+        if (a.args.isNotEmpty() || a.named.isNotEmpty()) {
+            diagnostics.error(Category.Syntax, a.span, "注解 @lint 只接受 $spec", fileName = path)
+            return fileLint
+        }
+        if (a.values.isEmpty()) {
+            diagnostics.error(Category.Syntax, a.span, "注解 @lint 至少给一条规则", fileName = path)
+        }
+        var acc = fileLint
+        for (v in a.values) {
+            val lit = v as? StringLit
+            val (slug, levelText) = lit?.let { LintSettings.splitSpec(it.value) } ?: ("" to "")
+            val level = LintSettings.parseLevel(levelText)
+            when {
+                lit == null || slug.isEmpty() ->
+                    diagnostics.error(Category.Syntax, v.span, "注解 @lint 的实参必须是 $spec", fileName = path)
+                Diag.bySlug(slug) == null ->
+                    diagnostics.error(
+                        Category.Syntax, v.span,
+                        "未知的诊断规则 `$slug`(规则与默认级别见 docs/diagnostics.md)",
+                        fileName = path,
+                    )
+                level == null ->
+                    diagnostics.error(Category.Syntax, v.span, "未知的诊断级别 `$levelText`(error、warning、ignore)", fileName = path)
+                else -> acc = (acc ?: lint).with(slug, level) ?: acc
+            }
+        }
+        return acc
+    }
+
+    /** 包名:非空、以点分隔、每段是 Java 标识符且不是 Java 关键字。 */
+    private fun validateJvmPackage(value: String, a: Modifier, path: String) {
+        val bad = value.split('.').firstOrNull { !javaIdentifier.matches(it) || it in javaKeywords }
+        val message = when {
+            value.isEmpty() -> "注解 @jvmPackage 的包名不能为空"
+            bad != null && bad in javaKeywords -> "注解 @jvmPackage 的包名段 `$bad` 是 Java 关键字,换一个名字"
+            bad != null -> "注解 @jvmPackage 的包名 `$value` 不合法:以点分隔的标识符段(如 com.acme.math)"
+            else -> null
+        }
+        message?.let { diagnostics.error(Category.Syntax, a.span, it, fileName = path) }
     }
 
     internal fun labelOf(color: Color): String = when (color) {

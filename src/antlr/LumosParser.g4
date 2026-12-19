@@ -4,7 +4,11 @@ options { tokenVocab = LumosLexer; }
 
 @header { package lumos.parse; }
 
-program: (decl | nl)* EOF;
+program: nl* fileAnnotations? (decl | nl)* EOF;
+
+// 文件注解列表(文件头):@file [ @xxx(...), @yyy, ]——只许出现在文件开头、第一条声明之前;
+// 方括号内的换行由词法忽略,列表项复用 annotation(带 @)。
+fileAnnotations: AT NAME LBRACK (annotation | COMMA)* RBRACK;
 
 decl
     : useDecl

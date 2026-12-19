@@ -13,6 +13,9 @@ sealed interface StandardNode : Node
 data class Program(
     val decls: List<Decl>,
     override val span: Span = Span.none,
+    /** 文件头 `@file [ … ]` 里描述文件自身的注解(批量类在建树时已并入各声明,不在此列)。
+     *  单文件解析结果上是本文件的;装载后的整程序经 [fileModules] 的 FileModule.annotations 按文件取。 */
+    val fileAnnotations: List<lumos.ast.Modifier> = emptyList(),
     /** 声明 -> 来源文件(Load 装载时回填；身份语义,LSP 跳转与诊断归属用)。 */
     val declFiles: MutableMap<Decl, String> = java.util.IdentityHashMap(),
     /** 类型名 -> 符号(Check 登记后填充;LSP 类型名悬停/跳转用)。 */

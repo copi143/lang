@@ -113,6 +113,15 @@ data class Modifier(
     val constPath: List<String>? get() = (values.firstOrNull() as? BuiltinPathExpr)?.segments
 }
 
+/** 能力域注解名(`runtime` 是运行时协议族,独立通道,不在此列)。 */
+val CAPABILITY_DOMAINS: Set<String> = setOf("normal", "rawmem", "syscall")
+
+/**
+ * 批量作用域注解:可经块头(`@rawmem { ... }`)或文件头(`@file [ @rawmem, ]`)作用于其中全部声明的
+ * 注解名。建树层按它决定文件头的哪些注解并入声明;Check 按它裁决块头的注解是否支持块形式。
+ */
+val BATCH_ANNOTATIONS: Set<String> = CAPABILITY_DOMAINS + setOf("mem", "when")
+
 /** 命名实参(`name = expr`):调用点与注解实参共用;节点在 standard.ast
  *  (StandardExpr 是 sealed),见 [lumos.standard.ast.NamedArgExpr]。
  *  引用处写全限定名——本包与 standard.ast 常被同文件通配导入,别名会歧义。 */

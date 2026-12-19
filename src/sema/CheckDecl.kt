@@ -1015,7 +1015,7 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
     // 块形式对注解逐一裁决:能力域、@mem 与 @when 支持块(语义即批量并入);
     // 其余注解来自块头(origin 非 null)时点名拒绝——块语法对所有注解开放,
     // 块适配性由各注解的校验负责。
-    val blockCapable = "${capabilityDomains}memwhen"
+    val blockCapable = BATCH_ANNOTATIONS
     for (a in annotations) {
         if (a.origin != null && a.name !in blockCapable) {
             diagnostics.error(Category.Syntax, a.span, "注解 @${a.name} 不支持块形式(请标注在单个声明上)")
@@ -1068,6 +1068,11 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
                     "未知的 @mem 级别 $mode(现有:local;规划:stack/region/scoped;实参是字符串字面量)",
                 )
             }
+            // 只属于文件头的注解写在声明上:指路,而不是报成未知。
+            "jvmPackage" -> diagnostics.error(
+                Category.Syntax, a.span,
+                "注解 @jvmPackage 只能写在文件头(@file [ @jvmPackage(\"com.acme.math\"), ])",
+            )
             else -> diagnostics.error(Category.Syntax, a.span, "未知的修饰 @${a.name}")
         }
         if (a.name != "env" && a.args.isNotEmpty()) {

@@ -114,7 +114,7 @@ enum class Diag(
 
 /** 诊断规则发射:按 --lint 覆盖解析生效级别(Ignore 不发射),编号随诊断透传。 */
 fun DiagnosticBag.report(diag: Diag, span: Span, message: String, lint: LintSettings): Boolean {
-    val level = lint.levelOf(diag)
+    val level = lintFor(lint).levelOf(diag)
     return when (level) {
         LintLevel.Ignore -> false
         LintLevel.Warning -> {

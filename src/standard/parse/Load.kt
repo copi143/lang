@@ -79,6 +79,8 @@ object Load {
         var submodules: Map<String, String> = emptyMap(),
         /** use :: 导入(别名 → 段)。 */
         var globalUses: Map<String, List<String>> = emptyMap(),
+        /** 文件头里描述文件自身的注解(批量类已在建树时并入声明)。 */
+        val fileAnnotations: List<Modifier> = emptyList(),
     ) {
         val shortNames = mutableMapOf<String, String>()
     }
@@ -216,7 +218,10 @@ object Load {
                 }
             }
 
-            val f = ParsedFile(key, index, isEntry, renamed, rawUses, ownExports, imports, reExports, ownPackageExports)
+            val f = ParsedFile(
+                key, index, isEntry, renamed, rawUses, ownExports, imports, reExports, ownPackageExports,
+                fileAnnotations = parsed.fileAnnotations,
+            )
             f.globSpecs += localGlobSpecs
             f.globalUses = localGlobalUses
             // 短名表:顶层名(含私有)→ 内部名;含点名(契约实现)不改不进短名表
@@ -453,6 +458,7 @@ object Load {
                     globPackageNames = globPackageMap[f.path] ?: emptyMap(),
                     submodules = submodulesOf[f.path] ?: emptyMap(),
                     globalUses = f.globalUses,
+                    annotations = f.fileAnnotations,
                 )
             }
             return out

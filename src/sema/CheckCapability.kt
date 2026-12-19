@@ -1,5 +1,6 @@
 package lumos.sema
 
+import lumos.ast.CAPABILITY_DOMAINS
 import lumos.ast.FunDecl
 import lumos.ast.SemaType
 import lumos.shared.diag.Category
@@ -15,7 +16,7 @@ import lumos.shared.diag.Span
 /** 能力域注解名（`runtime` 是运行时协议族，独立通道，不在此列）。
  *  `syscall` 只对 lumos 函数/lambda 有意义（裸系统调用的授予），
  *  ffi 声明的域表态仍限 `@normal`/`@rawmem`（见 [validateFfiDomain]）。 */
-internal val capabilityDomains = setOf("normal", "rawmem", "syscall")
+internal val capabilityDomains = CAPABILITY_DOMAINS
 
 /** 签名类型通道扫描：是否含 *T（无担保地址，受限极）。 */
 internal fun containsAddr(t: SemaType): Boolean = when (t) {
