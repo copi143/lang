@@ -63,6 +63,25 @@ internal data class Range(val lower: Bound, val upper: Bound) {
         else -> FULL
     }
 
+    /**
+     * 算术右移的数学语义：除以 2^[k] 并向下取整（有符号 AShr 与非负值上的 LShr 一致）。
+     * [divisor] 必须是 2 的幂且为正；结果不可能越出原区间，右移没有溢出形态。
+     */
+    fun shr(divisor: BigInteger): Range = when {
+        isEmpty || divisor.signum() <= 0 -> EMPTY
+        lower is Bound.Finite && upper is Bound.Finite ->
+            Range(Bound.Finite(floorDiv(lower.value, divisor)), Bound.Finite(floorDiv(upper.value, divisor)))
+        else -> FULL
+    }
+
+    /** 点值是否可能落在本区间内；开区间端点不存在，故按可能集判定。 */
+    operator fun contains(value: BigInteger): Boolean = when {
+        isEmpty -> false
+        lower is Bound.Finite && lower.value > value -> false
+        upper is Bound.Finite && value > upper.value -> false
+        else -> true
+    }
+
     /** 一个能证明本区间越出 [type] 的值；无法给出时返回 null。 */
     fun firstViolationOf(type: SemaType.Bits): BigInteger? {
         if (isEmpty) return null
@@ -100,6 +119,12 @@ internal data class Range(val lower: Bound, val upper: Bound) {
             else -> FULL
         }
     }
+}
+
+/** 向下取整除法（BigInteger 的 divide 是向零截断，与 AShr 语义不同）。 */
+private fun floorDiv(a: BigInteger, d: BigInteger): BigInteger {
+    val (quotient, remainder) = a.divideAndRemainder(d)
+    return if (remainder.signum() < 0) quotient - BigInteger.ONE else quotient
 }
 
 private fun minBound(a: Bound, b: Bound): Bound = when {

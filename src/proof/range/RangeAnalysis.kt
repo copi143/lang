@@ -30,11 +30,34 @@ internal class RangeAnalysis(private val environment: RangeEnvironment) {
             BinOp.Add -> rangeOf(expr.left).add(rangeOf(expr.right))
             BinOp.Sub -> rangeOf(expr.left).sub(rangeOf(expr.right))
             BinOp.Mul -> rangeOf(expr.left).mul(rangeOf(expr.right))
+            BinOp.Shl -> shiftRange(expr) { base, power -> base.mul(Range.singleton(power)) }
+            BinOp.Shr -> shiftRange(expr) { base, power -> base.shr(power) }
             else -> RangeEnvironment.fullRange(expr.type)
         }
         is CoreZeroExpr -> RangeEnvironment.fullRange(expr.type)
         is lumos.ast.core.CoreTrapExpr -> Range.EMPTY
         else -> RangeEnvironment.fullRange(expr.type)
+    }
+
+    /**
+     * 移位的区间：移位量是编译期常量且落在 `[0, width)` 内才给出精确结果
+     * （左移 = 乘 2^k，右移 = 除以 2^k 向下取整）；否则保守回退到类型全域。
+     */
+    private fun shiftRange(expr: CoreBinaryExpr, combine: (Range, BigInteger) -> Range): Range {
+        val type = expr.type as? SemaType.Bits ?: return RangeEnvironment.fullRange(expr.type)
+        val amount = constantOf(expr.right) ?: return RangeEnvironment.fullRange(type)
+        if (amount.signum() < 0 || amount >= BigInteger.valueOf(type.width.toLong())) {
+            return RangeEnvironment.fullRange(type)
+        }
+        return combine(rangeOf(expr.left), BigInteger.ONE.shiftLeft(amount.toInt()))
+    }
+
+    /** 区间两端重合时的唯一值；无法精确求值返回 null。 */
+    private fun constantOf(expr: CoreExpr): BigInteger? {
+        val range = rangeOf(expr)
+        val lower = range.lower as? Bound.Finite ?: return null
+        val upper = range.upper as? Bound.Finite ?: return null
+        return lower.value.takeIf { it == upper.value }
     }
 
     fun arrayLengthOf(expr: lumos.ast.core.CoreNode): Range {
@@ -52,33 +75,11 @@ internal class RangeAnalysis(private val environment: RangeEnvironment) {
     }
 
     fun prove(request: ProofRequest): ProofResult {
-        when (val goal = request.goal) {
-            is Predicate.InRange -> {
-                val range = rangeOf(goal.expression)
-                val domain = Range.ofBits(goal.type)
-                if (range.isSubsetOf(domain)) {
-                    return ProofResult.Proven(
-                        ProofCertificate(
-                            id = "range-${goal.expression.hashCode().toString(16)}",
-                            request = request,
-                            backend = "range-v1",
-                            factsHash = request.assumptions.hashCode().toString(16),
-                            derivation = listOf("expr range = $range", "target domain = $domain", "range ⊆ domain"),
-                        ),
-                    )
-                }
-                val violation = range.firstViolationOf(goal.type)
-                return ProofResult.Counterexample(
-                    CounterexampleModel(
-                        values = mapOf(
-                            "computedRange" to range.toString(),
-                            "targetDomain" to domain.toString(),
-                            "example" to (violation?.toString() ?: "unknown"),
-                        ),
-                    ),
-                )
-            }
-            is Predicate.InBounds -> return BoundsProof.proveIndex(
+        return when (val goal = request.goal) {
+            is Predicate.InRange -> proveSubset(request, goal.expression, Range.ofBits(goal.type))
+            is Predicate.InRangeOf -> proveSubset(request, goal.expression, goal.domain)
+            is Predicate.NotEqual -> proveNotEqual(request, goal.expression, goal.value)
+            is Predicate.InBounds -> BoundsProof.proveIndex(
                 goal.index,
                 goal.receiver,
                 rangeOf(goal.index),
@@ -86,8 +87,63 @@ internal class RangeAnalysis(private val environment: RangeEnvironment) {
                     (bound as? Bound.Finite)?.value ?: BigInteger.ZERO
                 },
             )
-            else -> return ProofResult.Unknown("range-v1 只接受 InRange/InBounds 目标")
+            else -> ProofResult.Unknown("range-v1 只接受 InRange/InRangeOf/NotEqual/InBounds 目标")
         }
+    }
+
+    /** 子集目标（InRange/InRangeOf）的公共证明形态：区间 ⊆ 目标域，否则给出越界点反例。 */
+    private fun proveSubset(request: ProofRequest, expression: CoreExpr, domain: Range): ProofResult {
+        val range = rangeOf(expression)
+        if (range.isSubsetOf(domain)) {
+            return ProofResult.Proven(
+                ProofCertificate(
+                    id = "range-${expression.hashCode().toString(16)}",
+                    request = request,
+                    backend = "range-v1",
+                    factsHash = request.assumptions.hashCode().toString(16),
+                    derivation = listOf("expr range = $range", "target domain = $domain", "range ⊆ domain"),
+                ),
+            )
+        }
+        val violation = when {
+            range.lower is Bound.Finite && domain.lower is Bound.Finite && range.lower.value < domain.lower.value -> range.lower.value
+            range.upper is Bound.Finite && domain.upper is Bound.Finite && range.upper.value > domain.upper.value -> range.upper.value
+            else -> null
+        }
+        return ProofResult.Counterexample(
+            CounterexampleModel(
+                values = mapOf(
+                    "computedRange" to range.toString(),
+                    "targetDomain" to domain.toString(),
+                    "example" to (violation?.toString() ?: "unknown"),
+                ),
+            ),
+        )
+    }
+
+    /** 点值排除目标（NotEqual）：区间与排除值不相交即可证。 */
+    private fun proveNotEqual(request: ProofRequest, expression: CoreExpr, value: BigInteger): ProofResult {
+        val range = rangeOf(expression)
+        if (value !in range) {
+            return ProofResult.Proven(
+                ProofCertificate(
+                    id = "neq-${expression.hashCode().toString(16)}",
+                    request = request,
+                    backend = "range-v1",
+                    factsHash = request.assumptions.hashCode().toString(16),
+                    derivation = listOf("expr range = $range", "excluded value = $value", "value ∉ range"),
+                ),
+            )
+        }
+        return ProofResult.Counterexample(
+            CounterexampleModel(
+                values = mapOf(
+                    "computedRange" to range.toString(),
+                    "excluded" to value.toString(),
+                    "example" to value.toString(),
+                ),
+            ),
+        )
     }
 }
 

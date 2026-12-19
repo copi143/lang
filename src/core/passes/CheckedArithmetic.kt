@@ -2,14 +2,18 @@ package lumos.core.passes
 
 import lumos.ast.BinOp
 import lumos.ast.BindKind
+import lumos.ast.ConversionKind
 import lumos.ast.LocalSymbol
 import lumos.ast.NumArith
 import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.proof.Predicate
 import lumos.proof.ProofContext
+import lumos.proof.ProofRequest
 import lumos.proof.ProofResult
 import lumos.proof.SemanticsVersion
+import lumos.proof.range.Bound
+import lumos.proof.range.Range
 import lumos.proof.range.RangeAnalysis
 import lumos.proof.range.RangeEnvironment
 import lumos.proof.range.RangeProofBackend
@@ -107,29 +111,18 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         return prefix + CoreMultiBranch(branches, elseBlock, stmt.span)
     }
 
-    override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> {
-        if (expr is CoreIndexExpr) {
-            val (pre, lowered) = super.rewriteExpr(expr)
-            if (lowered is CoreIndexExpr && !inLoop && provesBounds(lowered.index, lowered.receiver)) {
-                lowered.boundsProven = true
-            }
-            return pre to lowered
+    override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> = when (expr) {
+        is CoreIndexExpr -> rewriteIndex(expr)
+        is CoreLambdaExpr -> emptyList<CoreStmt>() to expr
+        is CoreUnaryMinus -> rewriteNeg(expr)
+        is CoreCastExpr -> rewriteCast(expr)
+        is CoreBinaryExpr -> when (expr.op) {
+            BinOp.Add, BinOp.Sub, BinOp.Mul -> rewriteOverflowBinary(expr)
+            BinOp.Div, BinOp.Mod -> rewriteDivision(expr)
+            BinOp.Shl, BinOp.Shr -> rewriteShift(expr)
+            else -> super.rewriteExpr(expr)
         }
-        if (expr is CoreLambdaExpr) return emptyList<CoreStmt>() to expr
-        if (expr !is CoreBinaryExpr || expr.op !in setOf(BinOp.Add, BinOp.Sub, BinOp.Mul)) {
-            return super.rewriteExpr(expr)
-        }
-        val (pre, loweredExpr) = super.rewriteExpr(expr)
-        val lowered = loweredExpr as CoreBinaryExpr
-        val type = lowered.type as? SemaType.Bits
-        if (type == null || (type.arith != NumArith.Signed && type.arith != NumArith.Unsigned)) {
-            return pre to lowered
-        }
-        if (pre.isNotEmpty() || inLoop || !provesInRange(lowered)) {
-            val (checkPre, result) = insertOverflowCheck(lowered)
-            return pre + checkPre to result
-        }
-        return pre to lowered
+        else -> super.rewriteExpr(expr)
     }
 
     override fun rewriteLValue(lvalue: CoreLValue): Pair<List<CoreStmt>, CoreLValue> {
@@ -140,10 +133,96 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         return pre to lowered
     }
 
+    private fun rewriteIndex(expr: CoreIndexExpr): Pair<List<CoreStmt>, CoreExpr> {
+        val (pre, lowered) = super.rewriteExpr(expr)
+        if (lowered is CoreIndexExpr && !inLoop && provesBounds(lowered.index, lowered.receiver)) {
+            lowered.boundsProven = true
+        }
+        return pre to lowered
+    }
+
+    private fun rewriteOverflowBinary(expr: CoreBinaryExpr): Pair<List<CoreStmt>, CoreExpr> {
+        val type = expr.type as? SemaType.Bits
+        if (type == null || (type.arith != NumArith.Signed && type.arith != NumArith.Unsigned)) {
+            return super.rewriteExpr(expr)
+        }
+        val (pre, loweredExpr) = super.rewriteExpr(expr)
+        val lowered = loweredExpr as CoreBinaryExpr
+        if (pre.isNotEmpty() || inLoop || !provesInRange(lowered)) {
+            val (checkPre, result) = insertOverflowCheck(lowered)
+            return pre + checkPre to result
+        }
+        return pre to lowered
+    }
+
+    private fun rewriteDivision(expr: CoreBinaryExpr): Pair<List<CoreStmt>, CoreExpr> {
+        val type = expr.type as? SemaType.Bits
+        // 无符号除/取模没有 MIN/-1 溢出形态；除零沿用既有运行时 trap。
+        if (type == null || type.arith != NumArith.Signed) {
+            return super.rewriteExpr(expr)
+        }
+        val (pre, loweredExpr) = super.rewriteExpr(expr)
+        val lowered = loweredExpr as CoreBinaryExpr
+        if (pre.isEmpty() && !inLoop && provesDivisionSafe(lowered, type)) {
+            return pre to lowered
+        }
+        val (checkPre, result) = insertDivisionCheck(lowered, type)
+        return pre + checkPre to result
+    }
+
+    private fun rewriteShift(expr: CoreBinaryExpr): Pair<List<CoreStmt>, CoreExpr> {
+        val type = expr.type as? SemaType.Bits
+        if (type == null || (type.arith != NumArith.Signed && type.arith != NumArith.Unsigned)) {
+            return super.rewriteExpr(expr)
+        }
+        val (pre, loweredExpr) = super.rewriteExpr(expr)
+        val lowered = loweredExpr as CoreBinaryExpr
+        if (pre.isEmpty() && !inLoop && provesShiftSafe(lowered, type)) {
+            return pre to lowered
+        }
+        val (checkPre, result) = insertShiftCheck(lowered, type)
+        return pre + checkPre to result
+    }
+
+    private fun rewriteNeg(expr: CoreUnaryMinus): Pair<List<CoreStmt>, CoreExpr> {
+        val type = expr.type as? SemaType.Bits
+        if (type == null || (type.arith != NumArith.Signed && type.arith != NumArith.Unsigned)) {
+            return super.rewriteExpr(expr)
+        }
+        val (pre, loweredExpr) = super.rewriteExpr(expr)
+        val lowered = loweredExpr as CoreUnaryMinus
+        if (pre.isEmpty() && !inLoop && provesNegSafe(lowered, type)) {
+            return pre to lowered
+        }
+        val (checkPre, result) = insertNegCheck(lowered, type)
+        return pre + checkPre to result
+    }
+
+    private fun rewriteCast(expr: CoreCastExpr): Pair<List<CoreStmt>, CoreExpr> {
+        val from = expr.inner.type as? SemaType.Bits
+        val to = expr.type as? SemaType.Bits
+        // 值保持转换的源域必然包含于目标域，永不越界；可失败 as? 自带值域检查；
+        // 浮点与其他数值域不进入整数证明，保持原样。
+        if (from == null || to == null || expr.fallible ||
+            expr.kind == ConversionKind.ValuePreserving ||
+            (from.arith != NumArith.Signed && from.arith != NumArith.Unsigned) ||
+            (to.arith != NumArith.Signed && to.arith != NumArith.Unsigned)
+        ) {
+            return super.rewriteExpr(expr)
+        }
+        val (pre, loweredExpr) = super.rewriteExpr(expr)
+        val lowered = loweredExpr as CoreCastExpr
+        if (pre.isEmpty() && !inLoop && proves(Predicate.InRangeOf(lowered.inner, Range.ofBits(to)))) {
+            return pre to lowered
+        }
+        val (checkPre, result) = insertCastCheck(lowered, from, to)
+        return pre + checkPre to result
+    }
+
     private fun provesBounds(index: CoreExpr, receiver: CoreNode): Boolean {
         val analysis = RangeAnalysis(environment)
         val length = analysis.arrayLengthOf(receiver)
-        val lengthValue = (length.lower as? lumos.proof.range.Bound.Finite)?.value ?: BigInteger.ZERO
+        val lengthValue = (length.lower as? Bound.Finite)?.value ?: BigInteger.ZERO
         return lumos.proof.range.BoundsProof.proveIndex(
             index,
             receiver,
@@ -154,11 +233,38 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
 
     private fun provesInRange(expr: CoreBinaryExpr): Boolean {
         val type = expr.type as? SemaType.Bits ?: return false
-        val analysis = RangeAnalysis(environment)
-        val backend = RangeProofBackend(analysis)
-        val context = ProofContext(SemanticsVersion.CheckedArithmeticV1, backend)
-        val request = lumos.proof.ProofRequest(
-            goal = Predicate.InRange(expr, type),
+        return proves(Predicate.InRange(expr, type))
+    }
+
+    /** 除法免检查：`left != MIN` 或 `right != -1` 至少一个可证（除零由运行时兜底）。 */
+    private fun provesDivisionSafe(expr: CoreBinaryExpr, type: SemaType.Bits): Boolean {
+        val min = BigInteger.ONE.shiftLeft(type.width - 1).negate()
+        return proves(Predicate.NotEqual(expr.left, min)) ||
+            proves(Predicate.NotEqual(expr.right, BigInteger.ONE.negate()))
+    }
+
+    /**
+     * 移位免检查：移位量必须落在 `[0, width)` 内（越界是底层 poison）；
+     * 左移还需要区间乘 2^k 后仍在值域内，右移没有溢出形态。
+     */
+    private fun provesShiftSafe(expr: CoreBinaryExpr, type: SemaType.Bits): Boolean {
+        val amountDomain = Range(Bound.Finite(BigInteger.ZERO), Bound.Finite(BigInteger.valueOf(type.width.toLong() - 1)))
+        if (!proves(Predicate.InRangeOf(expr.right, amountDomain))) {
+            return false
+        }
+        return expr.op != BinOp.Shl || proves(Predicate.InRange(expr, type))
+    }
+
+    /** 一元负号免检查：有符号要求操作数不取 `MIN`，无符号只有 0 的负号在值域内。 */
+    private fun provesNegSafe(expr: CoreUnaryMinus, type: SemaType.Bits): Boolean = when (type.arith) {
+        NumArith.Signed -> proves(Predicate.NotEqual(expr.inner, BigInteger.ONE.shiftLeft(type.width - 1).negate()))
+        else -> proves(Predicate.InRangeOf(expr.inner, Range.singleton(BigInteger.ZERO)))
+    }
+
+    private fun proves(predicate: Predicate): Boolean {
+        val context = ProofContext(SemanticsVersion.CheckedArithmeticV1, RangeProofBackend(RangeAnalysis(environment)))
+        val request = ProofRequest(
+            goal = predicate,
             assumptions = currentAssumptions(),
             semantics = SemanticsVersion.CheckedArithmeticV1,
         )
@@ -193,14 +299,95 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         val (rightStmt, right) = bindTemp(expr.right, "checked_right")
         val (resultStmt, result) = bindTemp(CoreBinaryExpr(expr.op, left, right, type, expr.span), "checked_result")
         val condition = overflowCondition(expr.op, left, right, result, type, expr.span)
-        val trap = CoreExprStmt(CoreTrapExpr("${expr.op.name} overflow", expr.span), expr.span)
-        val check = CoreMultiBranch(
-            listOf(CoreBranch(condition, CoreBlock(listOf(trap), expr.span), expr.span)),
-            elseBlock = null,
-            span = expr.span,
-        )
-        return listOf(leftStmt, rightStmt, resultStmt, check) to result
+        return listOf(leftStmt, rightStmt, resultStmt, trapBranch(condition, "${expr.op.name} overflow", expr.span)) to result
     }
+
+    /** 除法溢出只有 `MIN / -1`（取模同型）：先各自求值一次，再在执行除法前拦截。 */
+    private fun insertDivisionCheck(expr: CoreBinaryExpr, type: SemaType.Bits): Pair<List<CoreStmt>, CoreExpr> {
+        val span = expr.span
+        val (leftStmt, left) = bindTemp(expr.left, "checked_dividend")
+        val (rightStmt, right) = bindTemp(expr.right, "checked_divisor")
+        val min = int(BigInteger.ONE.shiftLeft(type.width - 1).negate(), type, span)
+        val minusOne = int(BigInteger.ONE.negate(), type, span)
+        val condition = and(cmp(BinOp.Eq, left, min, span), cmp(BinOp.Eq, right, minusOne, span), span)
+        return listOf(leftStmt, rightStmt, trapBranch(condition, "${expr.op.name} overflow", span)) to
+            CoreBinaryExpr(expr.op, left, right, type, span)
+    }
+
+    /**
+     * 移位检查：先拦移位量（`< 0 || >= width` 是底层 poison），移位执行之后
+     * 左移再用「回移不还原」检测丢位。检查在移位执行前 trap，poison 不会流进比较。
+     */
+    private fun insertShiftCheck(expr: CoreBinaryExpr, type: SemaType.Bits): Pair<List<CoreStmt>, CoreExpr> {
+        val span = expr.span
+        val (leftStmt, left) = bindTemp(expr.left, "checked_shift_base")
+        val (amountStmt, amount) = bindTemp(expr.right, "checked_shift_amount")
+        val amountType = expr.right.type as? SemaType.Bits ?: SemaType.I32
+        val amountInvalid = or(
+            cmp(BinOp.Lt, amount, int(BigInteger.ZERO, amountType, span), span),
+            cmp(BinOp.Ge, amount, int(BigInteger.valueOf(type.width.toLong()), amountType, span), span),
+            span,
+        )
+        val stmts = mutableListOf<CoreStmt>(leftStmt, amountStmt, trapBranch(amountInvalid, "shift amount out of range", span))
+        val shifted = CoreBinaryExpr(expr.op, left, amount, type, span)
+        if (expr.op != BinOp.Shl) {
+            return stmts to shifted
+        }
+        val (resultStmt, result) = bindTemp(shifted, "checked_shift_result")
+        stmts += resultStmt
+        val shiftedBack = CoreBinaryExpr(BinOp.Shr, result, amount, type, span)
+        stmts += trapBranch(cmp(BinOp.Ne, shiftedBack, left, span), "Shl overflow", span)
+        return stmts to result
+    }
+
+    /** 一元负号：`0 - x` 的下降形态不变，只在其前置入 `x == MIN`（有符号）或 `x != 0`（无符号）拦截。 */
+    private fun insertNegCheck(expr: CoreUnaryMinus, type: SemaType.Bits): Pair<List<CoreStmt>, CoreExpr> {
+        val span = expr.span
+        val (innerStmt, inner) = bindTemp(expr.inner, "checked_neg_operand")
+        val condition = when (type.arith) {
+            NumArith.Signed -> cmp(
+                BinOp.Eq,
+                inner,
+                int(BigInteger.ONE.shiftLeft(type.width - 1).negate(), type, span),
+                span,
+            )
+            else -> cmp(BinOp.Ne, inner, int(BigInteger.ZERO, type, span), span)
+        }
+        return listOf(innerStmt, trapBranch(condition, "Negation overflow", span)) to
+            CoreUnaryMinus(inner, type, span)
+    }
+
+    /**
+     * 转换检查：源数学值必须落在目标值域内（`Canonicalizing` 截断与 `Reinterpretation`
+     * 位重解释都会改值）。比较在源类型下进行，界值超出源表示的一侧恒不违反，无需发射。
+     */
+    private fun insertCastCheck(expr: CoreCastExpr, from: SemaType.Bits, to: SemaType.Bits): Pair<List<CoreStmt>, CoreExpr> {
+        val span = expr.span
+        val targetDomain = Range.ofBits(to)
+        val targetLower = (targetDomain.lower as Bound.Finite).value
+        val targetUpper = (targetDomain.upper as Bound.Finite).value
+        val sourceDomain = Range.ofBits(from)
+        val sourceLower = (sourceDomain.lower as Bound.Finite).value
+        val sourceUpper = (sourceDomain.upper as Bound.Finite).value
+        val lowerViolates = sourceLower < targetLower
+        val upperViolates = sourceUpper > targetUpper
+        if (!lowerViolates && !upperViolates) {
+            // 源值域整体包含于目标域：无论运行时取什么值都不可能越界。
+            return emptyList<CoreStmt>() to expr
+        }
+        val (srcStmt, src) = bindTemp(expr.inner, "checked_cast_source")
+        val condition = buildList {
+            if (lowerViolates) add(cmp(BinOp.Lt, src, int(targetLower, from, span), span))
+            if (upperViolates) add(cmp(BinOp.Gt, src, int(targetUpper, from, span), span))
+        }.reduce { left, right -> or(left, right, span) }
+        return listOf(srcStmt, trapBranch(condition, "Cast overflow", span)) to expr.copy(inner = src)
+    }
+
+    private fun trapBranch(condition: CoreExpr, message: String, span: Span): CoreMultiBranch = CoreMultiBranch(
+        listOf(CoreBranch(condition, CoreBlock(listOf(CoreExprStmt(CoreTrapExpr(message, span), span)), span), span)),
+        elseBlock = null,
+        span = span,
+    )
 
     private fun overflowCondition(
         op: BinOp,

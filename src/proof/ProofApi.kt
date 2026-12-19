@@ -4,6 +4,7 @@ import lumos.ast.SemaType
 import lumos.ast.core.CoreExpr
 import lumos.ast.core.CoreNode
 import lumos.proof.range.Range
+import java.math.BigInteger
 
 /** 证明语义版本；优化规则必须声明自己适用于哪一种算术语义。 */
 internal data class SemanticsVersion(val id: String) {
@@ -17,6 +18,12 @@ internal data class SemanticsVersion(val id: String) {
 /** 编译器各子系统共享的证明谓词。Recast 的 ProofObligation 也实现此接口。 */
 internal interface Predicate {
     data class InRange(val expression: CoreExpr, val type: SemaType.Bits) : Predicate
+
+    /** [expression] 的区间包含于任意给定的 [domain]（移位量界、cast 目标域等非类型值域目标）。 */
+    data class InRangeOf(val expression: CoreExpr, val domain: Range) : Predicate
+
+    /** [expression] 的区间不含 [value]（除法 `MIN / -1`、一元负号 `MIN` 等点值排除）。 */
+    data class NotEqual(val expression: CoreExpr, val value: BigInteger) : Predicate
     data class Equivalent(val left: CoreExpr, val right: CoreExpr) : Predicate
     data class InBounds(val index: CoreExpr, val receiver: CoreNode) : Predicate
     data class KnownRange(val expression: CoreExpr, val range: Range) : Predicate

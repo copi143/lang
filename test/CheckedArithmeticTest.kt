@@ -131,6 +131,157 @@ class CheckedArithmeticTest : LumosTest() {
         this run "fun f() { val g = lambda @checked { *x: i32 -> x + 1 } }" compile "@checked 目前只支持 fun/act 声明，暂不支持 lambda"
     }
 
+    @Test
+    fun checkedExtendedOpsRunOnBothBackends() {
+        val src = """
+            fun minI32() -> i32 { return -2147483647 - 1 }
+            @checked
+            fun neg(x: i32) -> i32 { return -x }
+            @checked
+            fun div2(x: i32) -> i32 { return x / 2 }
+            @checked
+            fun divm(x: i32, y: i32) -> i32 { return x / y }
+            @checked
+            fun modm(x: i32, y: i32) -> i32 { return x % y }
+            @checked
+            fun shl(x: i32, k: i32) -> i32 { return x << k }
+            @checked
+            fun shr(x: i32, k: i32) -> i32 { return x >> k }
+            @checked
+            fun toU8(x: i32) -> u8 { return x to u8 }
+            @checked
+            fun widen(x: u8) -> u32 { return x as u32 }
+            act main -> i32 {
+                print(neg(-5))
+                print(div2(7))
+                print(divm(7, 2))
+                print(modm(7, 3))
+                print(shl(1, 30))
+                print(shr(16, 2))
+                print(shr(minI32(), 31))
+                print(toU8(100))
+                print(widen(255))
+                return 0
+            }
+        """.trimIndent()
+        val expected = "5\n3\n3\n1\n1073741824\n4\n-1\n100\n255\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedExtendedOpsProvenSafeHaveNoTrap() {
+        val src = """
+            @checked
+            fun safeShl(x: i32) -> i32 {
+                if x >= 0 && x < 1000 { return x << 10 }
+                return 0
+            }
+            @checked
+            fun safeShr(x: i32, k: i32) -> i32 {
+                if k >= 0 && k < 32 { return x >> k }
+                return 0
+            }
+            @checked
+            fun safeCast(x: i32) -> u8 {
+                if x >= 0 && x <= 255 { return x to u8 }
+                return 0
+            }
+            @checked
+            fun widen(x: u8) -> u32 { return x as u32 }
+            @checked
+            fun safeDiv(x: i32) -> i32 { return x / 2 }
+            @checked
+            fun safeNeg(x: i32) -> i32 {
+                if x > -2147483647 - 1 { return -x }
+                return 0
+            }
+            act main -> i32 {
+                print(safeShl(999))
+                print(safeShr(16, 2))
+                print(safeShr(16, 99))
+                print(safeCast(255))
+                print(safeCast(300))
+                print(widen(255))
+                print(safeDiv(7))
+                print(safeNeg(-5))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        for (name in listOf("safeShl", "safeShr", "safeCast", "widen", "safeDiv", "safeNeg")) {
+            assertEquals(0, trapCount(core.functions.single { it.name == name }), "$name 应被证明安全")
+        }
+        val expected = "1022976\n4\n0\n255\n0\n255\n3\n5\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedExtendedOverflowTrapsOnBothBackends() {
+        for ((source, message) in listOf(
+            """
+            @checked
+            fun f(x: i32) -> u8 { return x to u8 }
+            act main -> i32 { print(f(300)); return 0 }
+            """ to "Cast overflow",
+            """
+            @checked
+            fun f(x: i32) -> u32 { return x bitcast u32 }
+            act main -> i32 { print(f(-1)); return 0 }
+            """ to "Cast overflow",
+            """
+            @checked
+            fun f(x: u32) -> i32 { return x bitcast i32 }
+            act main -> i32 { print(f(2147483648)); return 0 }
+            """ to "Cast overflow",
+            """
+            @checked
+            fun f(x: i32, k: i32) -> i32 { return x << k }
+            act main -> i32 { print(f(1, 31)); return 0 }
+            """ to "Shl overflow",
+            """
+            @checked
+            fun f(x: u8) -> u8 { return x << 4 }
+            act main -> i32 { print(f(255)); return 0 }
+            """ to "Shl overflow",
+            """
+            @checked
+            fun f(x: i32, k: i32) -> i32 { return x << k }
+            act main -> i32 { print(f(1, 32)); return 0 }
+            """ to "shift amount out of range",
+            """
+            @checked
+            fun f(x: i32, k: i32) -> i32 { return x >> k }
+            act main -> i32 { print(f(1, -1)); return 0 }
+            """ to "shift amount out of range",
+            """
+            fun minI32() -> i32 { return -2147483647 - 1 }
+            @checked
+            fun f(x: i32, y: i32) -> i32 { return x / y }
+            act main -> i32 { print(f(minI32(), -1)); return 0 }
+            """ to "Div overflow",
+            """
+            fun minI32() -> i32 { return -2147483647 - 1 }
+            @checked
+            fun f(x: i32, y: i32) -> i32 { return x % y }
+            act main -> i32 { print(f(minI32(), -1)); return 0 }
+            """ to "Mod overflow",
+            """
+            fun minI32() -> i32 { return -2147483647 - 1 }
+            @checked
+            fun f(x: i32) -> i32 { return -x }
+            act main -> i32 { print(f(minI32())); return 0 }
+            """ to "Negation overflow",
+        )) {
+            val src = source.trimIndent()
+            this runProc src trap message
+            val jvm = JvmTestSupport.runRaw(src)
+            assertTrue(jvm.code != 0, "$message should trap on JVM")
+            assertTrue(message in jvm.merged, "$message on JVM: ${jvm.merged}")
+        }
+    }
+
     private fun trapCount(function: CoreFunction): Int {
         var count = 0
         object : CoreWalk() {
@@ -143,5 +294,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(8)
+    fun testCaseCount() = assertTestCaseCount(11)
 }

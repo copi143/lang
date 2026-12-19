@@ -26,7 +26,7 @@ fun inc(x: i32) -> i32 {
 
 ## 2. 当前证明范围
 
-支持有符号和无符号整数的 `add/sub/mul`，包括自动生成的 `iN/uN` 位宽。区间使用任意精度 `BigInteger`，不依赖宿主 `Int/Long`。
+支持有符号和无符号整数的 `add/sub/mul/div/mod/shl/shr`、一元负号和整数类型转换，包括自动生成的 `iN/uN` 位宽。区间使用任意精度 `BigInteger`，不依赖宿主 `Int/Long`。
 
 局部分析覆盖：
 
@@ -36,9 +36,22 @@ fun inc(x: i32) -> i32 {
 - ANF 临时变量携带的比较关系；
 - `&&`/`||` 的受限路径收窄；
 - `add/sub/mul` 与一元负号的区间运算；
+- 常量移位量的精确区间（左移 = 乘 2^k，右移 = 除以 2^k 向下取整）；
 - 分支出口的区间并集和作用域恢复。
 
-循环体和 lambda 默认保守：循环后相关事实放宽，lambda 不继承外层 checked 证明。当前不对除法、取模、移位、类型转换、函数调用摘要或通用内存访问做溢出/安全证明。浮点与 `NumArith.None` 不进入整数证明域。
+各运算的检查点：
+
+| 运算 | 运行时检查 | 免检查条件 |
+|---|---|---|
+| `add/sub/mul` | wrapped 结果检测（同既有规则） | 结果区间 ⊆ 类型值域 |
+| `div/mod`（有符号） | `left == MIN && right == -1` | `left ≠ MIN` 或 `right ≠ -1` 可证；无符号没有此形态 |
+| `shl`/`shr` | 移位量 `< 0 || >= width`；`shl` 再检测回移不还原 | 移位量区间 ⊆ `[0, width)`；`shl` 还需 `区间 × 2^k ⊆ 值域` |
+| 一元负号 | `x == MIN`（有符号）；`x != 0`（无符号） | 操作数 ≠ `MIN`（无符号：操作数必为 0） |
+| `to`/`bitcast`（整→整） | 源值与目标值域边界比较 | 源区间 ⊆ 目标值域；值保持 `as` 永不越界，不插检查 |
+
+移位量越界是底层 poison（与除零同级的未防护项），因此 `shl/shr` 先拦移位量再谈溢出。除零沿用既有运行时 trap，`@checked` 不重复插检查。浮点与 `NumArith.None` 不进入整数证明域。
+
+循环体和 lambda 默认保守：循环后相关事实放宽、循环内不做归纳推理，检查照插；lambda 不继承外层 checked 证明。当前不对函数调用返回值做摘要、不做通用内存访问证明。
 
 ## 3. 证明基建
 
@@ -75,21 +88,25 @@ Monomorphize → RecastOptimize → CheckedArithmetic → Stackify → … → C
 
 Recast 当前只有 wrap 规则，因此会跳过 `@checked` 函数，避免把 checked 运算降级成 wrap 运算。
 
-未证明的运算先对左右操作数各求值一次，再计算 wrapped 结果并检测：
+未证明的运算先对操作数各求值一次，再计算 wrapped 结果并检测：
 
 - unsigned add：结果小于左操作数；
 - unsigned sub：左操作数小于右操作数；
 - unsigned mul：右操作数非零且 `result / right != left`；
 - signed add/sub：按操作数与结果符号检测；
-- signed mul：额外处理 `MIN * -1`，再检测 `result / right != left`。
+- signed mul：额外处理 `MIN * -1`，再检测 `result / right != left`；
+- signed div/mod：`left == MIN && right == -1`（除零仍走运行时既有 trap）；
+- shl/shr：先拦移位量，左移再检测 `result >> k != left`（移位量已拦，比较值良定义）；
+- 一元负号：`x == MIN` 或 `x != 0`；
+- `to`/`bitcast`：源值与目标值域边界比较，界值超出源表示的一侧恒不违反、不发射。
 
-检查失败后使用内部 `CoreTrapExpr`。原生后端直接生成 `lm_panic("Add/Sub/Mul overflow")`，JVM 后端直接调用 `Rt.trap(...)`。该节点不对应用户函数，也不要求新增内建函数。
+检查失败后使用内部 `CoreTrapExpr`。原生后端直接生成 `lm_panic("<Op> overflow")`，JVM 后端直接调用 `Rt.trap(...)`。该节点不对应用户函数，也不要求新增内建函数。
 
 ## 6. 当前边界
 
 - `@checked` 是 opt-in，不改变默认 wrap 语义；
-- 只覆盖局部整数 `add/sub/mul`；
+- 覆盖局部整数 `add/sub/mul/div/mod/shl/shr`、一元负号和整数 `to`/`bitcast` 转换；浮点转换、除零与移位量越界的 wrap 函数行为保持原样（除零与越界移位量本就是运行时未防护项）；
 - 不做跨函数值域摘要、通用循环归纳、指针、生命周期和别名证明；
 - 未证明不是失败证明：始终保留检查或拒绝不支持的语义，不能静默放行。
 
-后续可复用同一 `Predicate` 和证明后端接口扩展 checked cast/shift、函数契约、循环不变量和更完整的内存权限分析。
+后续可复用同一 `Predicate` 和证明后端接口扩展函数契约、循环不变量和更完整的内存权限分析。
