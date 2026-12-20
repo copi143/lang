@@ -1,5 +1,6 @@
 package lumos
 
+import lumos.ast.BinOp
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreTrapExpr
 import lumos.core.passes.CoreWalk
@@ -990,6 +991,98 @@ class CheckedArithmeticTest : LumosTest() {
         assertTrue("requires violated" in jvm.merged, "trusted 副本的 requires 验证: ${jvm.merged}")
     }
 
+    @Test
+    fun checkedActSupportsOverflowTraps() {
+        val src = """
+            @checked
+            act tryAdd(x: i32) -> i32 {
+                return x + 1
+            }
+            act main -> i32 {
+                print(tryAdd(2147483647))
+                return 0
+            }
+        """.trimIndent()
+        // @checked 承诺 fun/act 语言内函数:act 与 fun 同一管线,溢出 trap 行为一致
+        this runProc src trap "Add overflow"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "checked act 应在 JVM 上 trap")
+        val safeSrc = """
+            @checked
+            act tryAdd(x: i32) -> i32 {
+                return x + 1
+            }
+            act main -> i32 {
+                print(tryAdd(41))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(safeSrc)
+        assertEquals(1, trapCount(core.functions.single { it.name == "tryAdd" }), "act 的未证明运算保留检查")
+        assertEquals("42\n", runProgram(safeSrc))
+    }
+
+    @Test
+    fun checkedRequiresAndEnsuresComposeOnRecursion() {
+        val src = """
+            @checked
+            @requires(n >= 0 && n <= 100)
+            @ensures(result >= 0 && result <= n * n)
+            fun squareSum(n: i32) -> i32 {
+                if n == 0 { return 0 }
+                val rest = squareSum(n - 1)
+                return rest + n * 2 - 1
+            }
+            act main -> i32 {
+                print(squareSum(3))
+                print(squareSum(0))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        val fn = core.functions.single { it.name == "squareSum" }
+        // 恰 3 个 trap:requires 入口检查 1 个 + 每个成功出口的 ensures 验证 2 个;
+        // 递归调用的 ensures 事实收窄 rest,后续算术免溢出检查。
+        assertEquals(3, trapCount(fn), "requires 入口 + ensures 出口应各就各位")
+        // 数学闭环:1 + 3 + 5 = 9(平方和),递归调用点由 ensures 传播事实
+        val expected = "9\n0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun recastRulesSkipCheckedFunctions() {
+        val src = """
+            fun wrapMul(x: i32) -> i32 { return x * 2 }
+            @checked
+            fun checkedMul(x: i32) -> i32 { return x * 2 }
+            act main -> i32 {
+                print(wrapMul(21))
+                print(checkedMul(21))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // Recast 的 wrap 规则只作用于非 checked 函数:x * 2 → x << 1;
+        // @checked 函数保持 Mul(其检查插入基于 Add/Sub/Mul 形态,重写会脱节)。
+        fun shape(name: String): String {
+            val ops = mutableListOf<String>()
+            object : CoreWalk() {
+                override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                    if (expr is lumos.ast.core.CoreBinaryExpr && expr.op in listOf(BinOp.Mul, BinOp.Shl)) {
+                        ops += expr.op.name
+                    }
+                    super.walkExpr(expr)
+                }
+            }.walkBlock(core.functions.single { it.name == name }.body)
+            return ops.joinToString(",")
+        }
+        assertEquals("Shl", shape("wrapMul"), "wrap 函数应被 Recast 优化为移位")
+        assertEquals("Mul", shape("checkedMul"), "@checked 函数应保持乘法形态(Recast 跳过)")
+        assertEquals("42\n42\n", runProgram(src))
+        assertEquals("42\n42\n", JvmTestSupport.run(src))
+    }
+
     private fun trapCount(function: CoreFunction): Int {
         var count = 0
         object : CoreWalk() {
@@ -1002,5 +1095,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(33)
+    fun testCaseCount() = assertTestCaseCount(36)
 }
