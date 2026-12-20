@@ -144,8 +144,12 @@ class AliasFlowTest : LumosTest() {
         )
         // then 出口 a 的组 {a, c}、else 出口 a 的组 {a}——成员集分歧,保守移出;
         // c 在两臂的组也不同(then 与 a 共享、else 独占)——同样保守移出。
-        assertTrue(facts["a"] == null, "成员集分歧的别名组应保守移出: ${facts["a"]}")
-        assertTrue(facts["c"] == null, "c 的组分歧也应保守移出: ${facts["c"]}")
+        // 交集语义:then {a: {a, c}, c: {a, c}} ∩ else {a: {a}, c: {c}} =
+        // a 的成员集 {a}(沿共同成员收缩)、c 的成员集 {}(单侧名字消亡,组空即无事实)
+        assertEquals(setOf("a"), facts["a"], "合流取名字与成员集的交集: ${facts["a"]}")
+        // c 的成员集交集 {a,c} ∩ {c} = {c}(c 仍独占自己的盒——成员集收缩不改变
+        // 单成员组的独占语义);跨组关系的消亡由组间分离性陈述覆盖。
+        assertEquals(setOf("c"), facts["c"], "c 的成员集收缩: ${facts["c"]}")
     }
 
     @Test

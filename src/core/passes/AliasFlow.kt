@@ -65,7 +65,14 @@ internal class AliasFlow(private val program: CoreProgram) : StructuredFlow<Alia
                 acc = meet(acc, flowBlock(b.block, cf))
             }
             val ef = stmt.elseBlock?.let { flowBlock(it, f) } ?: f
-            meet(acc, ef)
+            val merged = meet(acc, ef)
+            // 分支内声明的绑定在出口消亡:消亡成员从别名组收缩——
+            // 组的关系对存活者仍成立(如 {a, inner} 在 inner 消亡后收缩为 {a})
+            merged.mapValues { (_, members) ->
+                val gone = stmt.branches.flatMap { declaredNames(it.block, f) } +
+                    (stmt.elseBlock?.let { declaredNames(it, f) } ?: emptySet())
+                members - gone
+            }
         }
 
         is CoreWhileStmt -> flowLoop(f, stmt.cond, stmt.body, stmt.step)
@@ -78,7 +85,7 @@ internal class AliasFlow(private val program: CoreProgram) : StructuredFlow<Alia
         }
 
         is CoreScopeStmt -> {
-            val declared = declaredNames(stmt.block)
+            val declared = declaredNames(stmt.block, f)
             val bf = flowBlock(stmt.block, f)
             // 消亡名字从组移除(组成员集收缩——a 的组 {a, b} 在 b 消亡后收缩为 {a})
             bf.mapValues { (_, members) -> members - declared }
@@ -200,12 +207,17 @@ internal class AliasFlow(private val program: CoreProgram) : StructuredFlow<Alia
         is CoreDerefLValue -> flowExpr(lv.expr, f)
     }
 
-    /** 分支合流(must):名字的成员集两分支一致才保留,分歧即移出。 */
+    /**
+     * 分支合流(must):名字取交集,成员集取交集——
+     * 「别名组的关系对交集内名字成立」(消亡成员与分歧成员随收缩消失,
+     * 与 MemoryFlow 的 Set 交集语义对齐;scope 出口的成员收缩亦同构)。
+     */
     private fun meet(a: AliasFacts?, b: AliasFacts): AliasFacts {
         val src = a ?: return b
         val out = LinkedHashMap<String, Set<String>>()
         for ((name, members) in src) {
-            if (b[name] == members) out[name] = members
+            val other = b[name] ?: continue
+            out[name] = members.intersect(other)
         }
         return out
     }
@@ -216,12 +228,13 @@ internal class AliasFlow(private val program: CoreProgram) : StructuredFlow<Alia
             if (hasBreakOrContinue(body)) emptyMap() else header
         }
 
-    /** 块内(含嵌套块)声明的绑定名:作用域出口的消亡对象。 */
-    private fun declaredNames(block: CoreBlock): Set<String> {
+    /** 块内(含嵌套块)新声明的绑定名(名字不在 [entry] 事实中)——作用域出口的消亡对象;
+     *  入口已有事实的名字是外层重绑(更新),不消亡。 */
+    private fun declaredNames(block: CoreBlock, entry: AliasFacts): Set<String> {
         val out = mutableSetOf<String>()
         object : CoreWalk() {
             override fun walkStmt(stmt: CoreStmt) {
-                if (stmt is CoreBindStmt) out += stmt.name
+                if (stmt is CoreBindStmt && stmt.name !in entry) out += stmt.name
                 super.walkStmt(stmt)
             }
         }.walkBlock(block)

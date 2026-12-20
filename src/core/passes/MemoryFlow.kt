@@ -27,13 +27,18 @@ internal class MemoryFlow(private val program: CoreProgram) : StructuredFlow<Set
 
     fun verify() {
         for (fn in program.functions) {
-            // mut[T] 参数恒已初始化(调用方必须传入构造好的盒)
-            var entry = emptySet<String>()
-            for (p in fn.params) {
-                if (p.type is SemaType.Mut) entry += p.name
-            }
-            flowBlock(fn.body, entry)
+            factsOf(fn)
         }
+    }
+
+    /** 单函数的出口事实快照(联合验证入口——与 AliasFlow 的 scan 同款形态)。 */
+    fun factsOf(fn: CoreFunction): Set<String> {
+        // mut[T] 参数恒已初始化(调用方必须传入构造好的盒)
+        var entry = emptySet<String>()
+        for (p in fn.params) {
+            if (p.type is SemaType.Mut) entry += p.name
+        }
+        return flowBlock(fn.body, entry)
     }
 
     private fun fail(expr: CoreExpr, name: String): Nothing = throw InternalCompilerError(
