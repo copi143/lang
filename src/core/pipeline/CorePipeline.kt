@@ -6,6 +6,7 @@ import lumos.ast.SemaType
 import lumos.core.passes.coreNeedsFailPlan
 import lumos.core.passes.coreNeedsUniqueVariant
 import lumos.core.passes.LowerFor
+import lumos.core.passes.MemoryFlow
 import lumos.core.passes.BoundsProve
 import lumos.core.passes.Anf
 import lumos.core.passes.LowerIf
@@ -156,6 +157,14 @@ class CorePipeline(
             // 栈化名集合为空,决策自然落空(与开关自洽)。常量版本化
             // (F3-A)有独立开关 lang.opt.constver(差分测试的对照)。
             if (!noConstVersion) Versionize(p).lower() else p
+        },
+        CorePassStep("MemoryFlow", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            // 盒初始化数据流验证(docs/pointer-safety.md §3.1 阶段 1):语言不变量的
+            // 机器检查契约。基建与单测就绪(MemoryFlowTest);管线默认不挂载——
+            // match 的下降形态(结果槽 zero 初值 + scope 内臂赋值收敛)尚需专门
+            // 识别,当前挂载会对合法程序误报。阶段 1 完成判据见 MemoryFlowTest。
+            if (System.getenv("LUMOS_MEMORYFLOW") != null) MemoryFlow(p).verify()
+            p
         },
         CorePassStep("SlotResolve", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // 绑定身份解析:名字键事实 → 槽身份键事实(影子绑定天然分离)。
