@@ -76,15 +76,22 @@ class BoundsProve(private val program: CoreProgram) {
      * [fn] 重跑一遍边界证明,**在树上打标**,返回该参数的全部下标节点
      * (`CoreIndexExpr` / `CoreIndexLValue`)集合——调用方据"是否全部
      * boundsProven"决定是否生成免检查版本。数组参数名 → 长度 k 的映射
-     * [arrayLens];调用方必须传 fn 的**副本**(判定同时在副本上打标,
-     * 原版树不受影响——原版的证明已由 lower() 完成,这里是叠加判定)。
+     * [arrayLens];[paramRanges] 是参数的区间前提(如 `@requires(i < len(xs))`
+     * 配合 len = k 收出的下标区间,Versionize 从契约谓词收窄得到),FnProve
+     * 把它作为参数初值事实参与下标证明;调用方必须传 fn 的**副本**(判定同时
+     * 在副本上打标,原版树不受影响——原版的证明已由 lower() 完成,这里是
+     * 叠加判定)。
      */
-    fun proveWith(fn: CoreFunction, arrayLens: Map<String, BigInteger>): Set<Any> {
+    fun proveWith(
+        fn: CoreFunction,
+        arrayLens: Map<String, BigInteger>,
+        paramRanges: Map<String, Pair<BigInteger, BigInteger>> = emptyMap(),
+    ): Set<Any> {
         if (arrayLens.isEmpty()) return emptySet()
         val nodes = mutableSetOf<Any>()
         val param = arrayLens.keys.singleOrNull() ?: error("BoundsProve: 边界可信一次只带一个参数的长度事实")
         val k = arrayLens.getValue(param)
-        val prove = FnProve(param, k)
+        val prove = FnProve(param, k, paramRanges)
         prove.run(fn)
         object : CoreWalk() {
             override fun walkExpr(e: CoreExpr) {
@@ -132,7 +139,11 @@ class BoundsProve(private val program: CoreProgram) {
         data class UpToConst(val idx: String, val bound: BigInteger) : Proof
     }
 
-    private inner class FnProve(private val trustedParam: String? = null, private val trustedLen: BigInteger? = null) {
+    private inner class FnProve(
+        private val trustedParam: String? = null,
+        private val trustedLen: BigInteger? = null,
+        private val paramRanges: Map<String, Pair<BigInteger, BigInteger>> = emptyMap(),
+    ) {
         private val scopes = ArrayDeque<MutableMap<String, Binding>>()
         private val proofs = ArrayDeque<Proof>()
 
@@ -143,7 +154,12 @@ class BoundsProve(private val program: CoreProgram) {
                 // 边界可信判定(F3-D):调用方带入的长度事实——该数组参数的
                 // arrayLen 就是 k,常量下标/UpToConst 循环由此可证。
                 val len = if (p.name == trustedParam) trustedLen else null
-                scopes.last()[p.name] = Binding(p.kind, p.type, ValueFact.Unknown, len)
+                // 契约区间前提(如 @requires(i < len(xs)) 收出的下标区间):
+                // ValueFact.Range 是半开 [lo, hi),闭区间入参转为 hi + 1。
+                val fact = paramRanges[p.name]?.let { (lo, hi) ->
+                    ValueFact.Range(lo, hi + BigInteger.ONE) as ValueFact
+                } ?: ValueFact.Unknown
+                scopes.last()[p.name] = Binding(p.kind, p.type, fact, len)
             }
             block(fn.body, scoped = false)
         }
@@ -405,17 +421,28 @@ class BoundsProve(private val program: CoreProgram) {
             return BoundsProof.proveIndex(index, receiver, range, len) is ProofResult.Proven
         }
 
-        /** BoundsProve 的既有事实归约为统一 Range；未知值保持全域，由共享内核拒绝。 */
+        /**
+         * BoundsProve 的既有事实归约为统一 Range；未知值保持全域，由共享内核拒绝。
+         * 两个来源都是真值域的超集:Check/ValueFlow 的 indexRange 与 proveWith
+         * 注入的参数区间前提(如 @requires 收窄)取交集——全域的 indexRange
+         * 不得压过更精确的契约前提。
+         */
         private fun indexRangeOf(index: CoreExpr, indexRange: Pair<BigInteger, BigInteger>?): Range {
-            indexRange?.let { (lo, hi) ->
-                return Range(lumos.proof.range.Bound.Finite(lo), lumos.proof.range.Bound.Finite(hi.dec()))
+            val fromIndexRange = indexRange?.let { (lo, hi) ->
+                Range(lumos.proof.range.Bound.Finite(lo), lumos.proof.range.Bound.Finite(hi.dec()))
             }
-            return when (val fact = factOf(index)) {
+            val fromFact = when (val fact = factOf(index)) {
                 is ValueFact.Const -> Range.singleton(fact.v)
                 is ValueFact.Range -> Range(
                     lumos.proof.range.Bound.Finite(fact.lo),
                     lumos.proof.range.Bound.Finite(fact.hi.dec()),
                 )
+                else -> null
+            }
+            return when {
+                fromIndexRange != null && fromFact != null -> fromIndexRange.intersect(fromFact)
+                fromIndexRange != null -> fromIndexRange
+                fromFact != null -> fromFact
                 else -> RangeEnvironment.fullRange(index.type)
             }
         }

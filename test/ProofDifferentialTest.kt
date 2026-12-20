@@ -158,6 +158,30 @@ class ProofDifferentialTest : LumosTest() {
         else -> i16
     }
 
+    @Test
+    fun checkedFunctionTrustedVersionKeepsOverflowChecks() {
+        // @checked 被调方的常量下标满足 trusted 版本化(实参 array(k) 的长度事实)。
+        // 版本副本拷贝的是 CheckedArithmetic 重写后的函数体(Versionize 位于其后),
+        // 溢出检查与 requires 入口验证随体继承——本测试锁定这一不变量,防止
+        // 管线重排或版本化排除逻辑变化时 @checked 的承诺被静默破坏。
+        val src = """
+            @checked
+            fun get3(xs: [i32], v: i32) -> i32 {
+                val s = v * 2
+                return xs[3] + s
+            }
+            act main -> i32 {
+                val arr = array(8)
+                print(get3(arr, 2000000000))
+                return 0
+            }
+        """.trimIndent()
+        this runProc src trap "Mul overflow"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "trusted 副本应在 JVM 上保持溢出检查")
+        assertTrue("Mul overflow" in jvm.merged, "trusted 副本的溢出检查: ${jvm.merged}")
+    }
+
     private fun trapCount(function: lumos.ast.core.CoreFunction): Int {
         var count = 0
         object : CoreWalk() {
@@ -170,5 +194,5 @@ class ProofDifferentialTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(3)
+    fun testCaseCount() = assertTestCaseCount(4)
 }

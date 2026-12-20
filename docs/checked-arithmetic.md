@@ -123,7 +123,7 @@ Unknown(reason)
 - 数组字面量提供元素数；
 - `array(n)` 的长度取 `n` 的当前区间；
 - `len(xs)` 调用的长度取 `xs` 的长度事实（`@requires` 谓词与循环条件可写 `len`）；
-- 动态数组参数只有非负未知长度，不能据此证明具体下标安全。
+- 动态数组参数在版本化（F3-D trusted 副本）下可证：调用点实参是 `array(k)` 构造时，`@requires(i < len(xs))` 收出的参数区间（配合 k）作为判定前提传入 `BoundsProve.proveWith`，版本副本的该下标免检查；副本由 CheckedArithmetic 重写后的函数体拷贝而来，溢出检查与 requires 入口验证随体继承。运行时 requires 验证通过则区间成立，免检查 sound。原版函数保持运行时边界检查（非版本化调用方语义不变）。
 
 下标判定统一收敛到 `proof/range/BoundsProof.kt`。`BoundsProve` 的常量/ValueFlow 区间、`RangeAnalysis` 的局部区间和 `CheckedArithmetic` 的动态长度事实都归约为同一内核；证明成功时设置 `CoreIndexExpr.boundsProven` 或 `CoreIndexLValue.boundsProven`，沿用既有免检查下降路径。未知下标保留原运行时边界检查。结构性 `for-in` 继续使用 `LowerFor` 已提供的安全性标记，普通 `while` 不做循环归纳。
 
@@ -194,6 +194,7 @@ Recast 当前只有 wrap 规则，因此会跳过 `@checked` 函数，避免把 
 - 覆盖局部整数 `add/sub/mul/div/mod/shl/shr`、一元负号和整数 `to`/`bitcast` 转换；浮点转换、除零与移位量越界的 wrap 函数行为保持原样（除零与越界移位量本就是运行时未防护项）；
 - `@requires`/`@ensures` 函数契约已实现（见 §4.1）；契约条件暂限于局部区间可表达的比较（不含跨函数摘要）；
 - 循环归纳（§2.1）已覆盖 for-in 与通用 while 的单调更新形态（增/减两方向、任意位置、任意正字面量步长、分支内更新、带非负前提的乘除更新）；方向错配、负系数、非字面量步长不识别、保守；指针/生命周期/别名证明不做；
+- 动态数组参数化长度的版本化已接入 @requires（§4 数组下标证明的 trusted 副本条目）；跨函数值域摘要的完整系统不做；
 - 未证明不是失败证明：始终保留检查或拒绝不支持的语义，不能静默放行。
 
 后续可复用同一 `Predicate` 和证明后端接口扩展非单调更新的区间收敛、更完整的循环不变量与内存权限分析。

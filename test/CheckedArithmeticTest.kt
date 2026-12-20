@@ -926,6 +926,70 @@ class CheckedArithmeticTest : LumosTest() {
         assertEquals(expected, JvmTestSupport.run(src))
     }
 
+    @Test
+    fun checkedRequiresLenPredicateEnablesTrustedVersion() {
+        val src = """
+            @checked
+            @requires(i >= 0 && i < len(xs))
+            fun get(xs: [i32], i: i32) -> i32 { return xs[i] }
+            act main -> i32 {
+                val v = array(8)
+                val idx = 3
+                print(get(v, idx))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 版本化判定把 @requires 的参数区间(经 len = k 收出的 i ∈ [0, k-1])
+        // 作为前提传给 BoundsProve——动态数组参数的下标在 trusted 副本内免检查
+        val trusted = core.functions.singleOrNull { it.name == "get\$trusted0" }
+        assertTrue(trusted != null, "requires + LEN_CONST 实参应触发 trusted 版本化")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreIndexExpr && (expr.receiver as? lumos.ast.core.CoreNameExpr)?.name == "xs") {
+                    proven += expr.boundsProven
+                }
+                super.walkExpr(expr)
+            }
+        }.walkBlock(trusted!!.body)
+        assertTrue(proven.isNotEmpty() && proven.all { it }, "trusted 副本的下标应被 requires 区间证明: $proven")
+        // 原版函数保持运行时边界检查(非 trusted 调用方语义不变)
+        val originalProven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreIndexExpr && (expr.receiver as? lumos.ast.core.CoreNameExpr)?.name == "xs") {
+                    originalProven += expr.boundsProven
+                }
+                super.walkExpr(expr)
+            }
+        }.walkBlock(core.functions.single { it.name == "get" }.body)
+        assertTrue(originalProven.any { !it }, "原版函数应保守保留运行时检查")
+        assertEquals("0\n", runProgram(src))
+        assertEquals("0\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedTrustedVersionStillValidatesRequires() {
+        val src = """
+            @checked
+            @requires(i >= 0 && i < len(xs))
+            fun get(xs: [i32], i: i32) -> i32 { return xs[i] }
+            act main -> i32 {
+                val v = array(8)
+                val bad = 9
+                print(get(v, bad))
+                return 0
+            }
+        """.trimIndent()
+        // trusted 副本继承 requires 入口检查(随 CheckedArithmetic 重写后的体拷贝):
+        // 违反即 trap,与版本化免检查的边界检查互补
+        this runProc src trap "requires violated"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "trusted 副本应在 JVM 上验证 requires")
+        assertTrue("requires violated" in jvm.merged, "trusted 副本的 requires 验证: ${jvm.merged}")
+    }
+
     private fun trapCount(function: CoreFunction): Int {
         var count = 0
         object : CoreWalk() {
@@ -938,5 +1002,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(31)
+    fun testCaseCount() = assertTestCaseCount(33)
 }
