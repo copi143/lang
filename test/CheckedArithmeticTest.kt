@@ -1083,6 +1083,73 @@ class CheckedArithmeticTest : LumosTest() {
         assertEquals("42\n42\n", JvmTestSupport.run(src))
     }
 
+    @Test
+    fun checkedContractDispatchPropagatesEnsures() {
+        // 单层直调:实现函数的 @ensures 事实传播到调用点——实参收窄后
+        // m ∈ [0, 100],m - a ⊆ i32 免溢出检查;无 ensures 的实现与泛型转发
+        // (跨两层需中间函数自带 @ensures)都保守插检查。
+        val src = """
+            contract Max {
+                max(a: Self, b: Self) -> Self
+                bare(a: Self, b: Self) -> Self
+            }
+            @checked
+            @ensures(result >= 0 && result >= a && result >= b)
+            fun Max.max(a: i32, b: i32) -> i32 {
+                if a >= b { return a }
+                return b
+            }
+            @checked
+            fun Max.bare(a: i32, b: i32) -> i32 {
+                if a >= b { return a }
+                return b
+            }
+            @checked
+            fun viaGeneric[T: Max](a: T, b: T) -> T {
+                return a.max(b)
+            }
+            @checked
+            fun useMax(a: i32, b: i32) -> i32 {
+                if a >= 0 && a <= 100 && b >= 0 && b <= 100 {
+                    val m = a.max(b)
+                    return m - a
+                }
+                return 0
+            }
+            @checked
+            fun useBare(a: i32, b: i32) -> i32 {
+                if a >= 0 && a <= 100 && b >= 0 && b <= 100 {
+                    val m = a.bare(b)
+                    return m - a
+                }
+                return 0
+            }
+            @checked
+            fun useViaGeneric(a: i32, b: i32) -> i32 {
+                if a >= 0 && a <= 100 && b >= 0 && b <= 100 {
+                    val m = viaGeneric(a, b)
+                    return m - a
+                }
+                return 0
+            }
+            act main -> i32 {
+                print(useMax(3, 7))
+                print(useBare(3, 7))
+                print(useViaGeneric(3, 7))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // useMax:契约 ensures 传播,m - a 免检查;
+        // useBare / useViaGeneric:无契约事实,m 事实全域,保守插检查(各 1 个)。
+        assertEquals(0, trapCount(core.functions.single { it.name == "useMax" }), "契约 ensures 应传播到调用点")
+        assertEquals(1, trapCount(core.functions.single { it.name == "useBare" }), "无 ensures 的实现应保守插检查")
+        assertEquals(1, trapCount(core.functions.single { it.name == "useViaGeneric" }), "跨两层转发需中间函数自带 ensures")
+        val expected = "4\n4\n4\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
     private fun trapCount(function: CoreFunction): Int {
         var count = 0
         object : CoreWalk() {
@@ -1095,5 +1162,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(36)
+    fun testCaseCount() = assertTestCaseCount(37)
 }
