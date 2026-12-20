@@ -156,34 +156,53 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     private data class InductionFact(val name: String, val type: SemaType, val range: Range)
 
     /**
-     * 归纳事实的识别与构造,自增有两个来源:
+     * 归纳事实的识别与构造,两个来源(循环条件与更新方向必须匹配):
      *  - LowerFor 产物(`step` 字段):`for i in lo..hi` → `while <Lt(i, hi)> { body } step { i = i + 1 }`;
-     *  - 通用 while 的 body 内自增:`while <Lt(i, n)> { ...; i = i + 1 }`。
-     * 区间 soundness 只依赖三件事:循环条件每轮求值(上界)、变量单调不减
-     * (body 与 step 内对变量的赋值全部是 `+k`,k ≥ 1 字面量,经 ANF 回溯)、
-     * 自增不溢出(自增表达式的检查在越界时 trap,赋值不执行)。自增位置与
-     * 步长无关——continue 停滞与分支内自增都保持单调,break 提前退出不影响。
-     * 变量被非单调改写(或初值/上界不可精确求值)时不给事实,保守走原路径。
+     *  - 通用 while 的 body 内更新:`while <Lt(i, n)> { ...; i = i + 2 }`、`var i = n; while <Gt(i, 0)> { ...; i = i - 1 }`。
+     * 区间 soundness 只依赖三件事:循环条件每轮求值(动方向上的界)、变量沿
+     * 条件方向单调(body 与 step 内对变量的赋值全部是条件方向的单调更新,经
+     * ANF 回溯)、更新不溢出(更新表达式的检查在越界时 trap,赋值不执行)。
+     * 增形态(Lt + Add k≥1)区间 [初值下界, 上界-1];减形态(Gt + Sub k≥1)
+     * 区间 [下界+1, 初值上界]。continue 停滞与分支内更新都保持单调,break
+     * 提前退出不影响。错配(Lt + Sub / Gt + Add 的发散形态)、乘法更新与非
+     * 字面量步长不识别,保守走原路径。
      */
     private fun inductionFact(stmt: CoreWhileStmt): InductionFact? {
         val cond = conditionOf(stmt.cond) as? CoreBinaryExpr ?: return null
-        if (cond.op != BinOp.Lt) return null
+        val increasing = when (cond.op) {
+            BinOp.Lt -> true
+            BinOp.Gt -> false
+            else -> return null
+        }
         val variable = cond.left as? CoreNameExpr ?: return null
-        if (stmt.step != null && !monotonicIncrementsOnly(stmt.step, variable.name)) return null
-        if (!monotonicIncrementsOnly(stmt.body, variable.name)) return null
-        // 上界:循环条件的右端值域(LowerFor 的快照 val,事实已固化);下界:变量初始绑定的下界。
-        val upper = (RangeAnalysis(environment).rangeOf(cond.right).upper as? Bound.Finite)?.value ?: return null
-        val lower = (environment[variable.name]?.range?.lower as? Bound.Finite)?.value ?: return null
-        if (lower > upper) return null
-        return InductionFact(variable.name, variable.type, Range(Bound.Finite(lower), Bound.Finite(upper.dec())))
+        if (stmt.step != null && !monotonicUpdatesOnly(stmt.step, variable.name, increasing)) return null
+        if (!monotonicUpdatesOnly(stmt.body, variable.name, increasing)) return null
+        val initial = environment[variable.name]?.range ?: return null
+        val bound = RangeAnalysis(environment).rangeOf(cond.right)
+        val range = if (increasing) {
+            // 增形态:v < hi → v ∈ [初值下界, hi 上界 - 1]
+            val upper = (bound.upper as? Bound.Finite)?.value ?: return null
+            val lower = (initial.lower as? Bound.Finite)?.value ?: return null
+            if (lower > upper.dec()) return null
+            Range(Bound.Finite(lower), Bound.Finite(upper.dec()))
+        } else {
+            // 减形态:v > lo → v ∈ [lo 下界 + 1, 初值上界]
+            val lower = (bound.lower as? Bound.Finite)?.value ?: return null
+            val upper = (initial.upper as? Bound.Finite)?.value ?: return null
+            if (lower >= upper) return null
+            Range(Bound.Finite(lower.inc()), Bound.Finite(upper))
+        }
+        return InductionFact(variable.name, variable.type, range)
     }
 
     /**
-     * 块内对 [variable] 的全部赋值是否都是单调自增 `v = v + k`(k ≥ 1 字面量,
-     * 经 ANF 临时绑定回溯;块内无赋值也算单调——变量恒为初值)。绑定映射跨
+     * 块内对 [variable] 的全部赋值是否都沿 [increasing] 方向单调更新
+     * (增:`v + k` 且 k ≥ 1;减:`v - k` 且 k ≥ 1;乘法更新不在此列,见
+     * [isPositiveUpdate]——乘法要求初值非负的前提,由调用方单独放宽)。
+     * 经 ANF 临时绑定回溯;块内无赋值也算单调——变量恒为初值。绑定映射跨
      * 嵌套块共享:ANF 临时名含 `$` 不可书写,不与用户名冲突,Val 绑定不可重赋。
      */
-    private fun monotonicIncrementsOnly(block: CoreBlock, variable: String): Boolean {
+    private fun monotonicUpdatesOnly(block: CoreBlock, variable: String, increasing: Boolean): Boolean {
         val locals = HashMap<String, CoreExpr>()
         var monotonic = true
         object : CoreWalk() {
@@ -196,7 +215,7 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                                 is CoreNameExpr -> locals[v.name] ?: v
                                 else -> v
                             }
-                            if (!isPositiveIncrement(value, variable)) monotonic = false
+                            if (!isPositiveUpdate(value, variable, increasing)) monotonic = false
                         }
                     }
                     else -> Unit
@@ -207,15 +226,19 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         return monotonic
     }
 
-    /** `v + k` 形态(k ≥ 1 字面量,两侧可交换);自增表达式的溢出由检查拦截。 */
-    private fun isPositiveIncrement(value: CoreExpr, variable: String): Boolean {
-        val added = value as? CoreBinaryExpr ?: return false
-        if (added.op != BinOp.Add) return false
-        val leftVar = (added.left as? CoreNameExpr)?.name == variable
-        val rightVar = (added.right as? CoreNameExpr)?.name == variable
+    /**
+     * 条件方向上的单调更新:增为 `v + k`、减为 `v - k`(k ≥ 1 字面量,两侧可
+     * 交换)。更新表达式的溢出由检查拦截(trap 后赋值不执行,不影响可达路径)。
+     */
+    private fun isPositiveUpdate(value: CoreExpr, variable: String, increasing: Boolean): Boolean {
+        val updated = value as? CoreBinaryExpr ?: return false
+        val expectedOp = if (increasing) BinOp.Add else BinOp.Sub
+        if (updated.op != expectedOp) return false
+        val leftVar = (updated.left as? CoreNameExpr)?.name == variable
+        val rightVar = (updated.right as? CoreNameExpr)?.name == variable
         val k = when {
-            leftVar -> (added.right as? CoreIntLit)?.value
-            rightVar -> (added.left as? CoreIntLit)?.value
+            leftVar -> (updated.right as? CoreIntLit)?.value
+            rightVar -> (updated.left as? CoreIntLit)?.value
             else -> null
         }
         return k != null && k.signum() >= 1

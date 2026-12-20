@@ -793,6 +793,41 @@ class CheckedArithmeticTest : LumosTest() {
         assertEquals(expected, JvmTestSupport.run(src))
     }
 
+    @Test
+    fun checkedDescendingLoopIsAutoInduced() {
+        val src = """
+            @checked
+            fun countdown(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n > 0 && n <= 10 {
+                    var i = n
+                    while i > 0 {
+                        b[i - 1] = i
+                        i = i - 1
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(countdown(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 减形态(Gt + Sub):i ∈ [1, n] → i - 1 ∈ [0, 9],下标在界可证、减法免检查
+        assertEquals(0, trapCount(core.functions.single { it.name == "countdown" }), "递减循环应被归纳证明")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "countdown" }.body)
+        assertTrue(proven.isNotEmpty() && proven.all { it }, "递减归纳下标应在界可证: $proven")
+        assertEquals("4\n", runProgram(src))
+        assertEquals("4\n", JvmTestSupport.run(src))
+    }
+
     private fun trapCount(function: CoreFunction): Int {
         var count = 0
         object : CoreWalk() {
@@ -805,5 +840,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(28)
+    fun testCaseCount() = assertTestCaseCount(29)
 }
