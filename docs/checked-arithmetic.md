@@ -122,9 +122,12 @@ Unknown(reason)
 - 定长数组类型 `[T, n]` 提供精确长度；
 - 数组字面量提供元素数；
 - `array(n)` 的长度取 `n` 的当前区间；
+- `len(xs)` 调用的长度取 `xs` 的长度事实（`@requires` 谓词与循环条件可写 `len`）；
 - 动态数组参数只有非负未知长度，不能据此证明具体下标安全。
 
 下标判定统一收敛到 `proof/range/BoundsProof.kt`。`BoundsProve` 的常量/ValueFlow 区间、`RangeAnalysis` 的局部区间和 `CheckedArithmetic` 的动态长度事实都归约为同一内核；证明成功时设置 `CoreIndexExpr.boundsProven` 或 `CoreIndexLValue.boundsProven`，沿用既有免检查下降路径。未知下标保留原运行时边界检查。结构性 `for-in` 继续使用 `LowerFor` 已提供的安全性标记，普通 `while` 不做循环归纳。
+
+`len(xs)` 内建调用参与区间求值：`rangeOf(len(xs))` 取实参的长度事实、`arrayLengthOf(len(xs))` 递归取值——`@requires(i < len(a))` 谓词（配合定长数组或 `array(k)` 的参数区间）与 `while j < len(v)` 条件由此可表达并可参与收窄；长度区间上界为无穷时（无前提的动态数组）收窄自然失败，保守回退运行时检查。
 
 ## 4.1 函数契约：`@requires` / `@ensures`
 

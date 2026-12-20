@@ -35,8 +35,16 @@ internal class RangeAnalysis(private val environment: RangeEnvironment) {
             else -> RangeEnvironment.fullRange(expr.type)
         }
         is CoreZeroExpr -> RangeEnvironment.fullRange(expr.type)
+        is lumos.ast.core.CoreCallExpr -> lenRangeOf(expr)
         is lumos.ast.core.CoreTrapExpr -> Range.EMPTY
         else -> RangeEnvironment.fullRange(expr.type)
+    }
+
+    /** `len(xs)` 内建调用的区间 = 实参数组长度的事实;其他调用保守回退全域。 */
+    private fun lenRangeOf(expr: lumos.ast.core.CoreCallExpr): Range {
+        val callee = expr.callee as? CoreNameExpr ?: return RangeEnvironment.fullRange(expr.type)
+        if (callee.name != "len" || expr.args.size != 1) return RangeEnvironment.fullRange(expr.type)
+        return arrayLengthOf(expr.args.single())
     }
 
     /**
@@ -68,7 +76,12 @@ internal class RangeAnalysis(private val environment: RangeEnvironment) {
             is lumos.ast.core.CoreArrayLit -> Range.singleton(BigInteger.valueOf(expr.elements.size.toLong()))
             is lumos.ast.core.CoreCallExpr -> {
                 val callee = expr.callee as? CoreNameExpr
-                if (callee?.name == "array" && expr.args.size == 1) rangeOf(expr.args.single()) else RangeEnvironment.fullNonnegative()
+                when {
+                    // len(xs) 的长度 = xs 的长度事实(外层调用 arrayLengthOf 递归取值)
+                    callee?.name == "len" && expr.args.size == 1 -> arrayLengthOf(expr.args.single())
+                    callee?.name == "array" && expr.args.size == 1 -> rangeOf(expr.args.single())
+                    else -> RangeEnvironment.fullNonnegative()
+                }
             }
             else -> RangeEnvironment.fullNonnegative()
         }
