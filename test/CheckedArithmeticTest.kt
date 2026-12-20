@@ -459,7 +459,7 @@ class CheckedArithmeticTest : LumosTest() {
                     var i = 0
                     while i < n {
                         b[i] = i * 2
-                        i = i + 2
+                        i = i + n
                     }
                 }
                 return b[3]
@@ -551,7 +551,7 @@ class CheckedArithmeticTest : LumosTest() {
                     var i = 0
                     while i < n {
                         b[i] = i * 2
-                        i = i + 2
+                        i = i + n
                     }
                 }
                 return b[3]
@@ -709,35 +709,88 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun checkedWhileIncrementFollowedByUseIsNotInduced() {
+    fun checkedWhileNonMonotonicUpdateIsNotInduced() {
         val src = """
             @checked
-            fun useAfter(a: [i32, 10], n: i32) -> i32 {
+            fun doubling(a: [i32, 10], n: i32) -> i32 {
                 var b = a
                 if n >= 0 && n <= 10 {
-                    var i = 0
+                    var i = 1
                     while i < n {
                         b[i] = i
-                        i = i + 1
-                        b[0] = i
+                        i = i * 2
                     }
                 }
                 return b[3]
             }
-            act main -> i32 { print(useAfter(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4)); return 0 }
+            act main -> i32 { print(doubling(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4)); return 0 }
         """.trimIndent()
         val core = Compiler().lowerToCore(src)
-        // 自增后仍有语句引用变量:值域会越过归纳区间,不识别(保守),下标不 proven
+        // i = i * 2 是乘法更新:单调不减但不属于加法自增形态,不识别(保守),下标不 proven
         val proven = mutableListOf<Boolean>()
         object : CoreWalk() {
             override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
                 if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
                 super.walkLValue(lvalue)
             }
-        }.walkBlock(core.functions.single { it.name == "useAfter" }.body)
-        assertTrue(proven.any { !it }, "自增后引用变量的循环不应被归纳: $proven")
-        assertEquals("3\n", runProgram(src))
-        assertEquals("3\n", JvmTestSupport.run(src))
+        }.walkBlock(core.functions.single { it.name == "doubling" }.body)
+        assertTrue(proven.any { !it }, "乘法更新的循环不应被归纳: $proven")
+        assertEquals("0\n", runProgram(src))
+        assertEquals("0\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedInductionCoversArbitraryStepAndBranch() {
+        val src = """
+            @checked
+            fun stepTwo(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i * 2
+                        i = i + 2
+                    }
+                }
+                return b[1]
+            }
+            @checked
+            fun branchInc(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i
+                        if i > 2 { i = i + 1 }
+                        i = i + 1
+                    }
+                }
+                return b[1]
+            }
+            act main -> i32 {
+                print(stepTwo(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(branchInc(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 步长 2 与分支内自增都保持单调不减:归纳覆盖。branchInc 的 b[i] = i 在
+        // 自增之前,使用归纳区间;自增后的出口合并会把 i 并到 [1, 10],其后若有
+        // 下标使用则正确地保守不证。
+        for (name in listOf("stepTwo", "branchInc")) {
+            assertEquals(0, trapCount(core.functions.single { it.name == name }), "$name 应被归纳证明")
+            val proven = mutableListOf<Boolean>()
+            object : CoreWalk() {
+                override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                    if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                    super.walkLValue(lvalue)
+                }
+            }.walkBlock(core.functions.single { it.name == name }.body)
+            assertTrue(proven.isNotEmpty() && proven.all { it }, "$name 下标应在界可证: $proven")
+        }
+        val expected = "0\n1\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
     }
 
     private fun trapCount(function: CoreFunction): Int {
@@ -752,5 +805,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(27)
+    fun testCaseCount() = assertTestCaseCount(28)
 }
