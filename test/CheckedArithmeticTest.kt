@@ -616,6 +616,63 @@ class CheckedArithmeticTest : LumosTest() {
         assertEquals("10\n", JvmTestSupport.run(src))
     }
 
+    @Test
+    fun checkedValFactsSurviveLoopWidening() {
+        val src = """
+            @checked
+            fun fillVal(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                val limit = 10
+                if n >= 0 && n <= limit {
+                    var i = 0
+                    while i < n {
+                        assert i >= 0 && i < limit
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun fillVar(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                var limit = unknownCap()
+                if n >= 0 && n <= limit {
+                    var i = 0
+                    while i < n {
+                        assert i >= 0 && i < limit
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+        fun unknownCap() -> i32 { return 10 }
+        act main -> i32 {
+            print(fillVal(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+            print(fillVar(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+            return 0
+        }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // val 边界:limit 事实跨宽化保留,assert 收窄生效——仅 assert 自身 1 个 trap,下标全 proven;
+        // var 边界:limit 被写后事实宽化,收窄失效——乘法检查与运行时边界检查保留。
+        // (从未被写的 var 由既有 effectivelyVal 优化降级为 val,同 val 行为。)
+        assertEquals(1, trapCount(core.functions.single { it.name == "fillVal" }), "val 边界的不变量应可收窄")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "fillVal" }.body)
+        assertTrue(proven.all { it }, "val 边界下标应在界可证: $proven")
+        assertTrue(trapCount(core.functions.single { it.name == "fillVar" }) > 1, "var 边界应保守保留检查")
+        val expected = "6\n6\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
     private fun trapCount(function: CoreFunction): Int {
         var count = 0
         object : CoreWalk() {
@@ -628,5 +685,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(24)
+    fun testCaseCount() = assertTestCaseCount(25)
 }

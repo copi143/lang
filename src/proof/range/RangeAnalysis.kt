@@ -152,6 +152,11 @@ internal data class RangeFact(
     val range: Range,
     val condition: CoreExpr? = null,
     val arrayLength: Range? = null,
+    /**
+     * 不可变绑定(val/参数):值域事实跨循环迭代稳定,宽化时保留——
+     * 使 `assert i < limit` 等 val 边界的不变量可参与收窄。
+     */
+    val immutable: Boolean = false,
 )
 
 internal class RangeEnvironment private constructor(
@@ -160,25 +165,38 @@ internal class RangeEnvironment private constructor(
     operator fun get(name: String): RangeFact? = facts[name]
     fun names(): Set<String> = facts.keys
 
-    fun with(name: String, type: SemaType, range: Range, condition: CoreExpr? = null, arrayLength: Range? = null): RangeEnvironment {
+    fun with(
+        name: String,
+        type: SemaType,
+        range: Range,
+        condition: CoreExpr? = null,
+        arrayLength: Range? = null,
+        immutable: Boolean = false,
+    ): RangeEnvironment {
         val next = HashMap(facts)
-        next[name] = RangeFact(type, range, condition, arrayLength)
+        next[name] = RangeFact(type, range, condition, arrayLength, immutable)
         return RangeEnvironment(next)
     }
 
     fun widen(name: String): RangeEnvironment {
         val current = facts[name] ?: return this
-        return with(name, current.type, fullRange(current.type), arrayLength = current.arrayLength)
+        return with(name, current.type, fullRange(current.type), arrayLength = current.arrayLength, immutable = current.immutable)
     }
 
     /**
      * 全部值域事实宽化(循环迭代间 var 事实不覆盖后续轮次)。数组长度事实
-     * 保留:长度随对象本身,赋值重绑有 [with] 覆盖,COW 副本长度不变——
-     * 循环内不因宽化而失效。
+     * 保留:长度随对象本身,赋值重绑有 [with] 覆盖,COW 副本长度不变;
+     * 不可变绑定(val/参数)的值域事实同样保留,循环内不失效。
      */
     fun widenAll(): RangeEnvironment {
         val next = HashMap<String, RangeFact>()
-        for ((name, fact) in facts) next[name] = RangeFact(fact.type, fullRange(fact.type), arrayLength = fact.arrayLength)
+        for ((name, fact) in facts) {
+            next[name] = if (fact.immutable) {
+                fact
+            } else {
+                RangeFact(fact.type, fullRange(fact.type), arrayLength = fact.arrayLength)
+            }
+        }
         return RangeEnvironment(next)
     }
 
@@ -194,7 +212,7 @@ internal class RangeEnvironment private constructor(
                     fact.arrayLength == null -> existing.arrayLength
                     else -> existing.arrayLength.union(fact.arrayLength)
                 }
-                RangeFact(fact.type, existing.range.union(fact.range), existing.condition?.takeIf { it == fact.condition }, length)
+                RangeFact(fact.type, existing.range.union(fact.range), existing.condition?.takeIf { it == fact.condition }, length, existing.immutable && fact.immutable)
             }
         }
         return RangeEnvironment(next)
@@ -212,7 +230,12 @@ internal class RangeEnvironment private constructor(
         fun initial(function: CoreFunction): RangeEnvironment {
             val facts = HashMap<String, RangeFact>()
             for (param in function.params) {
-                facts[param.name] = RangeFact(param.type, fullRange(param.type), arrayLength = (param.type as? SemaType.Array)?.let { fullNonnegative() })
+                facts[param.name] = RangeFact(
+                    param.type,
+                    fullRange(param.type),
+                    arrayLength = (param.type as? SemaType.Array)?.let { fullNonnegative() },
+                    immutable = param.kind == BindKind.Val,
+                )
             }
             return RangeEnvironment(facts)
         }
@@ -241,7 +264,7 @@ private fun narrowCondition(cond: CoreExpr, truth: Boolean, env: RangeEnvironmen
                         is CoreNameExpr -> scoped[value.name]?.condition
                         else -> null
                     }
-                    scoped = scoped.with(stmt.name, value.type, RangeAnalysis(scoped).rangeOf(value), condition)
+                    scoped = scoped.with(stmt.name, value.type, RangeAnalysis(scoped).rangeOf(value), condition, immutable = stmt.kind == BindKind.Val)
                 }
                 is lumos.ast.core.CoreExprStmt -> last = stmt.expr
                 else -> return env
@@ -279,7 +302,7 @@ private fun narrowCondition(cond: CoreExpr, truth: Boolean, env: RangeEnvironmen
         ) Range.EMPTY else current.range
         else -> current.range
     }
-    return env.with(name, current.type, narrowed.clampTo(current.type as? SemaType.Bits ?: return env), arrayLength = current.arrayLength)
+    return env.with(name, current.type, narrowed.clampTo(current.type as? SemaType.Bits ?: return env), arrayLength = current.arrayLength, immutable = current.immutable)
 }
 
 private fun BinOp.inverted(): BinOp? = when (this) {

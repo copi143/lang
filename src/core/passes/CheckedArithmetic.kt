@@ -79,7 +79,10 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                     else -> null
                 }
                 val arrayLength = (bind.value.type as? SemaType.Array)?.let { RangeAnalysis(environment).arrayLengthOf(bind.value) }
-                environment = environment.with(bind.name, bind.value.type, RangeAnalysis(environment).rangeOf(bind.value), condition, arrayLength)
+                environment = environment.with(
+                    bind.name, bind.value.type, RangeAnalysis(environment).rangeOf(bind.value),
+                    condition, arrayLength, immutable = bind.kind == BindKind.Val,
+                )
                 // @checked 被调方的 @ensures 契约收窄返回值事实(出口已被验证)。
                 for (ens in ensuresOf(bind.value)) {
                     val substituted = substituteResult(ens, bind.name, bind.value.type, bind.span)
@@ -94,7 +97,11 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             if (target != null) {
                 val type = environment[target.name]?.type ?: stmt.value.type
                 val arrayLength = (stmt.value.type as? SemaType.Array)?.let { RangeAnalysis(environment).arrayLengthOf(stmt.value) }
-                environment = environment.with(target.name, type, RangeAnalysis(environment).rangeOf(stmt.value), arrayLength = arrayLength)
+                // 赋值覆盖值域事实但绑定可变性不变(val 数组的 COW 写不改名字绑定)
+                environment = environment.with(
+                    target.name, type, RangeAnalysis(environment).rangeOf(stmt.value),
+                    arrayLength = arrayLength, immutable = environment[target.name]?.immutable ?: false,
+                )
             }
             lowered
         }
@@ -124,9 +131,6 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         val previous = inLoop
         inLoop = true
         val fact = inductionFact(stmt)
-        // body 证明环境保守化:循环前事实不覆盖后续轮次,全部宽化,
-        // 再恢复活跃归纳事实并收窄循环条件(每轮求值,事实可信)。
-        // 环境已保守化,inLoop 放开——检查消除交给证明,其余 unknown 照插。
         environment = environment.widenAll()
         for (active in inductionFacts) {
             environment = environment.with(active.name, active.type, active.range)
