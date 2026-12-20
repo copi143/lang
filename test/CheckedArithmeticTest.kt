@@ -439,6 +439,95 @@ class CheckedArithmeticTest : LumosTest() {
         """.trimIndent() compile "@ensures 的条件必须是 Bool"
     }
 
+    @Test
+    fun checkedInductionFactsEnableLoopProof() {
+        val src = """
+            @checked
+            fun fill(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    for i in 0..n {
+                        b[i] = i * 2
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun fillWhile(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fill(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(fillWhile(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // for 形态:下标与 i * 2 都被归纳事实证明,零检查;
+        // while 形态无归纳特征,循环变量事实不可信,检查保留。
+        assertEquals(0, trapCount(core.functions.single { it.name == "fill" }), "for 循环应被归纳事实证明")
+        assertTrue(trapCount(core.functions.single { it.name == "fillWhile" }) > 0, "while 循环应保守保留检查")
+        val expected = "6\n6\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedInductionFactsRequireUnmodifiedLoopVariable() {
+        val src = """
+            @checked
+            fun rewritten(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    for i in 0..n {
+                        i = i + 5
+                        b[i] = 1
+                    }
+                }
+                return 0
+            }
+            act main -> i32 { print(rewritten(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2)); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 循环变量被体内改写:归纳失效,a[i] 下标不 proven(运行时检查保留)。
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "rewritten" }.body)
+        assertTrue(proven.isNotEmpty() && proven.any { !it }, "改写循环变量后归纳事实应失效")
+        assertEquals("0\n", runProgram(src))
+        assertEquals("0\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedInductionLoopsRunOnBothBackends() {
+        val src = """
+            @checked
+            fun sumTo(n: i32) -> i32 {
+                var total = 0
+                for i in 0..n {
+                    total = total + i + 1
+                }
+                return total
+            }
+            act main -> i32 { print(sumTo(10)); print(sumTo(0)); return 0 }
+        """.trimIndent()
+        val expected = "55\n0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
     private fun trapCount(function: CoreFunction): Int {
         var count = 0
         object : CoreWalk() {
@@ -451,5 +540,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(18)
+    fun testCaseCount() = assertTestCaseCount(21)
 }

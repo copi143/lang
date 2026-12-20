@@ -105,16 +105,139 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             lowered
         }
         is CoreMultiBranch -> rewriteBranches(stmt)
-        is CoreWhileStmt -> {
-            val previous = inLoop
-            inLoop = true
+        is CoreWhileStmt -> rewriteWhile(stmt)
+        is CoreExitStmt -> rewriteExit(stmt)
+        else -> super.rewriteStmt(stmt)
+    }
+
+    /**
+     * 循环归纳事实:识别 LowerFor 的产物形态(`step` 字段只由 LowerFor 产生,
+     * surface while 不带 step),循环变量在 body 与 step 其余部分未被改写时,
+     * 其值在每轮 body 执行时落在 `[初值下界, 循环条件上界 - 1]`。
+     *
+     * body 证明环境 = 非循环变量事实全部宽化(它们可能被前几轮改写,循环前
+     * 事实不覆盖后续轮次)+ 活跃归纳事实(嵌套时外层事实保留——外层 body 已
+     * 验证未改写其循环变量)。环境本身已保守化,循环内的检查消除交给证明:
+     * 循环变量相关运算可证即免检查,其余事实为 unknown 自然保留检查。
+     */
+    private fun rewriteWhile(stmt: CoreWhileStmt): List<CoreStmt> {
+        val previous = inLoop
+        inLoop = true
+        val fact = inductionFact(stmt)
+        if (fact == null) {
             val lowered = super.rewriteStmt(stmt)
             inLoop = previous
             environment = environment.widenAll()
-            lowered
+            return lowered
         }
-        is CoreExitStmt -> rewriteExit(stmt)
-        else -> super.rewriteStmt(stmt)
+        inductionFacts += fact
+        environment = environment.widenAll()
+        for (active in inductionFacts) {
+            environment = environment.with(active.name, active.type, active.range)
+        }
+        inLoop = false
+        val lowered = super.rewriteStmt(stmt)
+        inductionFacts.removeAt(inductionFacts.lastIndex)
+        environment = environment.widenAll()
+        inLoop = previous
+        return lowered
+    }
+
+    /** 活跃归纳事实栈:嵌套 for-in 时外层循环变量的事实在内层 body 仍成立。 */
+    private val inductionFacts = mutableListOf<InductionFact>()
+
+    private data class InductionFact(val name: String, val type: SemaType, val range: Range)
+
+    /**
+     * 归纳事实的识别与构造。LowerFor 两种形态经 ANF 后:
+     * `for i in lo..hi` → `var i = lo; while <Lt(i, hi)> { body } step { t = i + 1; i = t }`;
+     * `for x in xs` → `var __for_i$ = 0; while <Lt(__for_i$, n)> { body } step { ... }`。
+     * 条件与自增都可能包着 ANF 临时绑定,按块内局部绑定回溯。循环变量被改写
+     * (或初值/上界不可精确求值)时不给事实,保守走原路径。
+     */
+    private fun inductionFact(stmt: CoreWhileStmt): InductionFact? {
+        val step = stmt.step ?: return null
+        val cond = conditionOf(stmt.cond) as? CoreBinaryExpr ?: return null
+        if (cond.op != BinOp.Lt) return null
+        val variable = cond.left as? CoreNameExpr ?: return null
+        incrementOf(step, variable.name) ?: return null
+        // 上界:循环条件的右端值域(LowerFor 的快照 val,事实已固化);下界:变量初始绑定的下界。
+        val upper = (RangeAnalysis(environment).rangeOf(cond.right).upper as? Bound.Finite)?.value ?: return null
+        val lower = (environment[variable.name]?.range?.lower as? Bound.Finite)?.value ?: return null
+        if (lower > upper) return null
+        // 循环变量被改写则初值事实不覆盖所有轮次,归纳不成立;
+        // step 里对变量的唯一赋值是自增本身,排除后再扫。
+        if (writesTo(variable.name, stmt.body)) return null
+        val stepWithoutIncrement = CoreBlock(
+            step.stmts.filterNot { s -> s is CoreAssignStmt && (s.target as? CoreNameLValue)?.name == variable.name },
+            step.span,
+        )
+        if (writesTo(variable.name, stepWithoutIncrement)) return null
+        return InductionFact(variable.name, variable.type, Range(Bound.Finite(lower), Bound.Finite(upper.dec())))
+    }
+
+    /**
+     * 条件表达式的回溯:ANF 把 while 条件包成 BlockExpr(临时绑定 + 名字引用),
+     * 名字再回溯到绑定值(块内局部优先,其次环境事实)。
+     */
+    private fun conditionOf(expr: CoreExpr): CoreExpr? = when (expr) {
+        is CoreBlockExpr -> {
+            val locals = HashMap<String, CoreExpr>()
+            var last: CoreExpr? = null
+            for (stmt in expr.block.stmts) {
+                when (stmt) {
+                    is CoreBindStmt -> locals[stmt.name] = stmt.value
+                    is CoreExprStmt -> last = stmt.expr
+                    else -> return null
+                }
+            }
+            last?.let { named(it, locals) }
+        }
+        is CoreNameExpr -> named(expr, emptyMap())
+        else -> expr
+    }
+
+    private fun named(expr: CoreExpr, locals: Map<String, CoreExpr>): CoreExpr? {
+        if (expr !is CoreNameExpr) return expr
+        return locals[expr.name]?.let { conditionOf(it) } ?: environment[expr.name]?.condition?.let { conditionOf(it) } ?: expr
+    }
+
+    /** step 块的自增识别:`v = v + 1`(或 ANF 形态 `t = v + 1; v = t`)。 */
+    private fun incrementOf(step: CoreBlock, variable: String): CoreBinaryExpr? {
+        val locals = HashMap<String, CoreExpr>()
+        var assign: CoreAssignStmt? = null
+        for (stmt in step.stmts) {
+            when (stmt) {
+                is CoreBindStmt -> locals[stmt.name] = stmt.value
+                is CoreAssignStmt -> if (assign != null) return null else assign = stmt
+                else -> return null
+            }
+        }
+        val target = (assign?.target as? CoreNameLValue) ?: return null
+        if (target.name != variable) return null
+        val value = when (val v = assign.value) {
+            is CoreNameExpr -> locals[v.name] ?: v
+            else -> v
+        }
+        val added = value as? CoreBinaryExpr ?: return null
+        if (added.op != BinOp.Add) return null
+        val leftVar = (added.left as? CoreNameExpr)?.name == variable
+        val rightOne = (added.right as? CoreIntLit)?.value == BigInteger.ONE
+        val swapped = (added.left as? CoreIntLit)?.value == BigInteger.ONE &&
+            (added.right as? CoreNameExpr)?.name == variable
+        return if ((leftVar && rightOne) || swapped) added else null
+    }
+
+    /** 循环变量名在块内是否被赋值改写(取址通道不存在:`&` 只取函数地址,mut 盒按值拷贝)。 */
+    private fun writesTo(name: String, block: CoreBlock): Boolean {
+        var found = false
+        object : CoreWalk() {
+            override fun walkLValue(lv: CoreLValue) {
+                if (lv is CoreNameLValue && lv.name == name) found = true
+                super.walkLValue(lv)
+            }
+        }.walkBlock(block)
+        return found
     }
 
     /**
