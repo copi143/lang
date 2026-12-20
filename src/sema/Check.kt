@@ -494,22 +494,24 @@ class Check(
         if (decl.annotations.any { it.name == "checked" } && (decl.isFfi || decl.color == Color.Def)) {
             diagnostics.error(Category.Unimplemented, decl.span, "@checked 目前只支持 fun/act 语言内函数")
         }
-        // @requires 前置条件契约:只与 @checked 搭配(否则既不检查也不传播,
+        // @requires/@ensures 契约:只与 @checked 搭配(否则既不检查也不传播,
         // 静默忽略违背 fail-closed);泛型暂不支持(单态化不重写注解表达式)。
         val requiresAnnotations = decl.annotations.filter { it.name == "requires" }
-        if (requiresAnnotations.isNotEmpty()) {
+        val ensuresAnnotations = decl.annotations.filter { it.name == "ensures" }
+        if (requiresAnnotations.isNotEmpty() || ensuresAnnotations.isNotEmpty()) {
+            val names = (requiresAnnotations + ensuresAnnotations).joinToString("、") { "@${it.name}" }
             when {
                 decl.isFfi || decl.color == Color.Def -> diagnostics.error(
                     Category.Unimplemented, decl.span,
-                    "@requires 目前只支持 @checked 的 fun/act 语言内函数",
+                    "$names 目前只支持 @checked 的 fun/act 语言内函数",
                 )
                 decl.annotations.none { it.name == "checked" } -> diagnostics.error(
                     Category.Syntax, decl.span,
-                    "@requires 只能与 @checked 搭配使用",
+                    "$names 只能与 @checked 搭配使用",
                 )
                 decl.genericParams.isNotEmpty() -> diagnostics.error(
                     Category.Unimplemented, decl.span,
-                    "@requires 暂不支持泛型函数",
+                    "$names 暂不支持泛型函数",
                 )
             }
         }
@@ -599,6 +601,26 @@ class Check(
                     } else {
                         cond
                     }
+                }
+                // @ensures 条件在「result: 返回类型」的独立作用域内按 Bool 检查
+                // (检查后立即 pop,不把 result 名字泄漏进函数体)。
+                if (ensuresAnnotations.isNotEmpty()) {
+                    push()
+                    define(ParamSymbol("result", currentReturn, BindKind.Val), decl.span)
+                    decl.semaEnsures = ensuresAnnotations.mapNotNull { a ->
+                        val cond = a.values.single() as StandardExpr
+                        val type = expr(cond, expected = SemaType.Bool)
+                        if (type != SemaType.Bool && type != SemaType.Error) {
+                            diagnostics.error(
+                                Category.Type, cond.span,
+                                "@ensures 的条件必须是 Bool,得到 $type",
+                            )
+                            null
+                        } else {
+                            cond
+                        }
+                    }
+                    pop()
                 }
                 funBody(decl.body, currentReturn)
                 // 函数体末尾兜底:未接触具体类型的整型伪值按值域梯子凝固

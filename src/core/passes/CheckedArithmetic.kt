@@ -24,6 +24,10 @@ import java.math.BigInteger
 internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     private lateinit var environment: RangeEnvironment
     private var inLoop = false
+    private var currentEnsures: List<CoreExpr> = emptyList()
+
+    /** 被调方契约表:@ensures 传播只在被调方是 @checked(出口被验证)时可信。 */
+    private val functionTable = program.functions.associateBy { it.name }
 
     override fun lower(): CoreProgram = program.copy(
         functions = program.functions.map { function ->
@@ -31,6 +35,7 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                 function
             } else {
                 environment = RangeEnvironment.initial(function)
+                currentEnsures = function.ensures
                 // @requires 前置条件收窄参数值域:体内证明的前提。
                 for (req in function.requires) {
                     environment = environment.narrow(req, truth = true)
@@ -50,15 +55,18 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     /** @requires 的入口运行时检查:条件为真跳过,否则 trap(前提已被体内证明引用)。 */
     private fun requiresEntryCheck(req: CoreExpr): CoreMultiBranch {
         val (pre, lowered) = rewriteExpr(req)
-        return CoreMultiBranch(
-            branches = listOf(CoreBranch(wrapPre(pre, lowered), CoreBlock(emptyList(), req.span), req.span)),
-            elseBlock = CoreBlock(
-                listOf(CoreExprStmt(CoreTrapExpr("requires violated", req.span), req.span)),
-                req.span,
-            ),
-            span = req.span,
-        )
+        return contractCheck(wrapPre(pre, lowered), "requires violated", req.span)
     }
+
+    /** 契约检查的公共形态:条件为真跳过,否则 trap。 */
+    private fun contractCheck(condition: CoreExpr, message: String, span: Span): CoreMultiBranch = CoreMultiBranch(
+        branches = listOf(CoreBranch(condition, CoreBlock(emptyList(), span), span)),
+        elseBlock = CoreBlock(
+            listOf(CoreExprStmt(CoreTrapExpr(message, span), span)),
+            span,
+        ),
+        span = span,
+    )
 
     override fun rewriteStmt(stmt: CoreStmt): List<CoreStmt> = when (stmt) {
         is CoreBindStmt -> {
@@ -72,6 +80,11 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                 }
                 val arrayLength = (bind.value.type as? SemaType.Array)?.let { RangeAnalysis(environment).arrayLengthOf(bind.value) }
                 environment = environment.with(bind.name, bind.value.type, RangeAnalysis(environment).rangeOf(bind.value), condition, arrayLength)
+                // @checked 被调方的 @ensures 契约收窄返回值事实(出口已被验证)。
+                for (ens in ensuresOf(bind.value)) {
+                    val substituted = substituteResult(ens, bind.name, bind.value.type, bind.span)
+                    environment = environment.narrow(substituted, truth = true)
+                }
             }
             lowered
         }
@@ -100,7 +113,51 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             environment = environment.widenAll()
             lowered
         }
+        is CoreExitStmt -> rewriteExit(stmt)
         else -> super.rewriteStmt(stmt)
+    }
+
+    /**
+     * @ensures 的出口验证:每个成功 return 的值求值一次绑定为临时,把条件里的
+     * `result` 名字替换为该临时后插检查,违反即 trap——调用点引用的返回值事实
+     * 在运行时成立。失败传播(fail)与循环跳转出口不受契约约束。
+     */
+    private fun rewriteExit(stmt: CoreExitStmt): List<CoreStmt> {
+        if (currentEnsures.isEmpty() || stmt.effect != ExitEffect.Success) {
+            return super.rewriteStmt(stmt)
+        }
+        val lowered = super.rewriteStmt(stmt)
+        val exit = lowered.lastOrNull() as? CoreExitStmt ?: return lowered
+        val value = exit.value ?: return lowered
+        val (resultStmt, result) = bindTemp(value, "ensures_result")
+        val checks = currentEnsures.map { ensures ->
+            val (pre, loweredCondition) = rewriteExpr(substituteResult(ensures, result.name, value.type, stmt.span))
+            contractCheck(wrapPre(pre, loweredCondition), "ensures violated", stmt.span)
+        }
+        return lowered.dropLast(1) + listOf(resultStmt) + checks + listOf(exit.copy(value = result))
+    }
+
+    /** 调用点的被调方 @ensures 契约;仅 @checked 被调方(出口被验证)可信。 */
+    private fun ensuresOf(value: CoreExpr): List<CoreExpr> {
+        val callee = (value as? CoreCallExpr)?.callee as? CoreNameExpr ?: return emptyList()
+        val fn = functionTable[callee.name] ?: return emptyList()
+        return if (fn.checkedArithmetic) fn.ensures else emptyList()
+    }
+
+    /** 把契约条件里的 `result` 名字替换为 [bindName](调用点绑定/出口临时)。 */
+    private fun substituteResult(expr: CoreExpr, bindName: String, type: SemaType, span: Span): CoreExpr = when (expr) {
+        is CoreNameExpr -> if (expr.name == "result") {
+            CoreNameExpr(bindName, LocalSymbol(bindName, type, BindKind.Val), type, move = false, span = span)
+        } else {
+            expr
+        }
+        is CoreBinaryExpr -> expr.copy(
+            left = substituteResult(expr.left, bindName, type, span),
+            right = substituteResult(expr.right, bindName, type, span),
+        )
+        is CoreUnaryMinus -> expr.copy(inner = substituteResult(expr.inner, bindName, type, span))
+        is CoreCastExpr -> expr.copy(inner = substituteResult(expr.inner, bindName, type, span))
+        else -> expr
     }
 
     private fun rewriteBranches(stmt: CoreMultiBranch): List<CoreStmt> {

@@ -368,6 +368,77 @@ class CheckedArithmeticTest : LumosTest() {
         """.trimIndent() compile "未定义"
     }
 
+    @Test
+    fun checkedEnsuresPropagatesFactsToCaller() {
+        val src = """
+            @checked
+            @ensures(result >= 0 && result <= 100)
+            fun bounded(x: i32) -> i32 {
+                if x >= 0 && x <= 100 { return x }
+                return 0
+            }
+            @checked
+            fun caller(x: i32) -> i32 {
+                val b = bounded(x)
+                return b * 2
+            }
+            act main -> i32 {
+                print(caller(50))
+                print(caller(0 - 5))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // caller 的 b * 2 被 ensures 契约证明:无检查。bounded 每个成功出口 1 条验证。
+        assertEquals(0, trapCount(core.functions.single { it.name == "caller" }), "ensures 契约应使调用点可证")
+        assertEquals(2, trapCount(core.functions.single { it.name == "bounded" }))
+        val expected = "100\n0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedEnsuresViolatedTrapsOnBothBackends() {
+        for ((source, message) in listOf(
+            // 单出口:返回值违反后置条件
+            """
+            @checked
+            @ensures(result >= 0)
+            fun broken(x: i32) -> i32 { return x }
+            act main -> i32 { print(broken(0 - 5)); return 0 }
+            """ to "ensures violated",
+            // 多出口:第二处 return 违反(契约对每个成功出口验证)
+            """
+            @checked
+            @ensures(result >= 0)
+            fun bad(x: i32) -> i32 {
+                if x > 0 { return x }
+                return x
+            }
+            act main -> i32 { print(bad(0 - 1)); return 0 }
+            """ to "ensures violated",
+        )) {
+            val src = source.trimIndent()
+            this runProc src trap message
+            val jvm = JvmTestSupport.runRaw(src)
+            assertTrue(jvm.code != 0, "$message should trap on JVM")
+            assertTrue(message in jvm.merged, "$message on JVM: ${jvm.merged}")
+        }
+    }
+
+    @Test
+    fun checkedEnsuresPlacementAndTypeAreValidated() {
+        this run """
+            @ensures(result >= 0)
+            fun f(x: i32) -> i32 { return x }
+        """.trimIndent() compile "@ensures 只能与 @checked 搭配使用"
+        this run """
+            @checked
+            @ensures(result)
+            fun g(x: i32) -> i32 { return x }
+        """.trimIndent() compile "@ensures 的条件必须是 Bool"
+    }
+
     private fun trapCount(function: CoreFunction): Int {
         var count = 0
         object : CoreWalk() {
@@ -380,5 +451,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(15)
+    fun testCaseCount() = assertTestCaseCount(18)
 }

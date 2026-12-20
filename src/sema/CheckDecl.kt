@@ -1067,6 +1067,14 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
                     "@requires 需要恰一个布尔表达式(@requires(x >= 0 && x < 100))",
                 )
             }
+            // @ensures(cond):@checked 的后置条件契约;result 名字指返回值,
+            // 类型与放置校验在 checkFun(需要 result:返回类型 作用域)。
+            "ensures" -> if (a.values.size != 1) {
+                diagnostics.error(
+                    Category.Syntax, a.span,
+                    "@ensures 需要恰一个布尔表达式(@ensures(result >= 0))",
+                )
+            }
             // @noautofail:fun 上禁用自动失败传播(放置校验在 checkFun/checkGenericFun)。
             "noautofail" -> {}
             // @when(条件):条件编译(§2);剪枝在 check() 入口,这里只查参数形态。

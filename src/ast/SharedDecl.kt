@@ -229,6 +229,9 @@ data class FunDecl(
     /** @requires 前置条件表达式(Check 按类型回填,仅 @checked 的 fun/act 非空):
      *  Desugar 下降进 CoreFunction.requires。 */
     var semaRequires: List<StandardExpr> = emptyList(),
+    /** @ensures 后置条件表达式(Check 在 result:返回类型 作用域内回填,仅 @checked 非空):
+     *  Desugar 下降进 CoreFunction.ensures。 */
+    var semaEnsures: List<StandardExpr> = emptyList(),
 ) : SharedDecl {
     /** `@symbol("c_name")` 的外部符号名(仅 ffi 合法,Check 点名);null = 用声明名。 */
     val externName: String? get() = annotations.firstOrNull { it.name == "symbol" }?.constString

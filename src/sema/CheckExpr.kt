@@ -2161,6 +2161,9 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     expr.annotations.firstOrNull { it.name == "requires" }?.let {
         diagnostics.error(Category.Unimplemented, it.span, "@requires 只支持 @checked 的 fun/act 声明，暂不支持 lambda")
     }
+    expr.annotations.firstOrNull { it.name == "ensures" }?.let {
+        diagnostics.error(Category.Unimplemented, it.span, "@ensures 只支持 @checked 的 fun/act 声明，暂不支持 lambda")
+    }
     rejectJvmBindings(expr.annotations, "lambda 表达式")
     // 冗余箭头 lint:空参数哨兵({ -> } ≡ { })——带参写法是 { *x -> … }(* 引出参数表,-> 分隔参数与体)。
     if (expr.hasArrow && expr.params.isEmpty()) {

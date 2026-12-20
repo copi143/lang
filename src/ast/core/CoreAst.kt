@@ -203,6 +203,12 @@ data class CoreFunction(
      * 使体内证明的前提在运行时成立。泛型函数暂不支持（Check 点名拒绝）。
      */
     val requires: List<CoreExpr> = emptyList(),
+    /**
+     * @ensures 后置条件（Desugar 从 FunDecl 穿入，仅 @checked 函数非空）：
+     * 条件里的 `result` 名字指返回值；每个成功 return 出口插运行时检查（违反即
+     * trap），@checked 调用点把契约收窄进返回值事实。泛型函数暂不支持。
+     */
+    val ensures: List<CoreExpr> = emptyList(),
 )
 
 /** Core 分析 pass 的完成状态；每个标记只由对应 pass 写入。 */

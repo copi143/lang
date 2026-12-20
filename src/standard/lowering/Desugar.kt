@@ -160,8 +160,11 @@ class Desugar(
                 memRegion = decl.memRegion,
                 envDeps = decl.envDeps,
                 checkedArithmetic = decl.annotations.any { it.name == "checked" },
-                // @requires 前置条件:在函数帧内下降(参数可见),形态与体表达式同一套。
+                // @requires/@ensures 契约:在函数帧内下降(参数与 result 可见),
+                // 形态与体表达式同一套;ensures 里的 result 名字原样保留,
+                // CheckedArithmetic 在出口/调用点按名字替换。
                 requires = decl.semaRequires.map { expr(it, frame, null) },
+                ensures = decl.semaEnsures.map { expr(it, frame, null) },
             )
         }
         return CoreProgram(
