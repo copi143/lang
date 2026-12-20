@@ -709,7 +709,38 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun checkedWhileNonMonotonicUpdateIsNotInduced() {
+    fun checkedWhileNegativeStartMultiplicationIsNotInduced() {
+        val src = """
+            @checked
+            fun negDoubling(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                var i = 0 - 1
+                while i < n {
+                    b[i] = i
+                    i = i * 2
+                }
+                return b[3]
+            }
+            act main -> i32 { print(negDoubling(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4)); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 负初值的乘法更新:负值翻倍更负,单调前提不成立,不识别(保守),下标保留运行时检查
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "negDoubling" }.body)
+        assertTrue(proven.any { !it }, "负初值乘法不应被归纳: $proven")
+        this runProc src trap "index out of bounds"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "negative index should trap on JVM")
+        assertTrue("index out of bounds" in jvm.merged, "negative index on JVM: ${jvm.merged}")
+    }
+
+    @Test
+    fun checkedMultiplicativeAndDivisiveLoopsAreInduced() {
         val src = """
             @checked
             fun doubling(a: [i32, 10], n: i32) -> i32 {
@@ -723,20 +754,40 @@ class CheckedArithmeticTest : LumosTest() {
                 }
                 return b[3]
             }
-            act main -> i32 { print(doubling(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4)); return 0 }
+            @checked
+            fun halving(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n > 0 && n <= 10 {
+                    var i = n
+                    while i > 0 {
+                        b[i - 1] = i
+                        i = i / 2
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(doubling(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(halving(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 8))
+                return 0
+            }
         """.trimIndent()
         val core = Compiler().lowerToCore(src)
-        // i = i * 2 是乘法更新:单调不减但不属于加法自增形态,不识别(保守),下标不 proven
-        val proven = mutableListOf<Boolean>()
-        object : CoreWalk() {
-            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
-                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
-                super.walkLValue(lvalue)
-            }
-        }.walkBlock(core.functions.single { it.name == "doubling" }.body)
-        assertTrue(proven.any { !it }, "乘法更新的循环不应被归纳: $proven")
-        assertEquals("0\n", runProgram(src))
-        assertEquals("0\n", JvmTestSupport.run(src))
+        // 乘法(非负初值)与除法(正条件下界)的更新都满足单调前提:归纳覆盖
+        for (name in listOf("doubling", "halving")) {
+            assertEquals(0, trapCount(core.functions.single { it.name == name }), "$name 应被归纳证明")
+            val proven = mutableListOf<Boolean>()
+            object : CoreWalk() {
+                override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                    if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                    super.walkLValue(lvalue)
+                }
+            }.walkBlock(core.functions.single { it.name == name }.body)
+            assertTrue(proven.isNotEmpty() && proven.all { it }, "$name 下标应在界可证: $proven")
+        }
+        val expected = "0\n4\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
     }
 
     @Test
@@ -840,5 +891,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(29)
+    fun testCaseCount() = assertTestCaseCount(30)
 }

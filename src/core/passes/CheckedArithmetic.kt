@@ -159,13 +159,13 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
      * 归纳事实的识别与构造,两个来源(循环条件与更新方向必须匹配):
      *  - LowerFor 产物(`step` 字段):`for i in lo..hi` → `while <Lt(i, hi)> { body } step { i = i + 1 }`;
      *  - 通用 while 的 body 内更新:`while <Lt(i, n)> { ...; i = i + 2 }`、`var i = n; while <Gt(i, 0)> { ...; i = i - 1 }`。
-     * 区间 soundness 只依赖三件事:循环条件每轮求值(动方向上的界)、变量沿
-     * 条件方向单调(body 与 step 内对变量的赋值全部是条件方向的单调更新,经
-     * ANF 回溯)、更新不溢出(更新表达式的检查在越界时 trap,赋值不执行)。
-     * 增形态(Lt + Add k≥1)区间 [初值下界, 上界-1];减形态(Gt + Sub k≥1)
-     * 区间 [下界+1, 初值上界]。continue 停滞与分支内更新都保持单调,break
-     * 提前退出不影响。错配(Lt + Sub / Gt + Add 的发散形态)、乘法更新与非
-     * 字面量步长不识别,保守走原路径。
+     * 区间 soundness 依据:循环条件每轮求值给出更新方向上的界、变量沿该方向
+     * 单调、更新表达式的溢出由检查拦截(trap 后赋值不执行)。线性更新(增
+     * `+k` / 减 `-k`,k ≥ 1 字面量)无条件单调;乘除更新(`*k` / `/k`)的单调
+     * 性依赖非负前提——负值翻倍更负、负值除法向零回移,故要求初值(增)或
+     * 条件界(减)非负。错配(Lt + Sub / Gt + Add 的发散形态)、负系数与非
+     * 字面量步长不识别,保守走原路径。continue 停滞与分支内更新都保持单调,
+     * break 提前退出不影响。
      */
     private fun inductionFact(stmt: CoreWhileStmt): InductionFact? {
         val cond = conditionOf(stmt.cond) as? CoreBinaryExpr ?: return null
@@ -175,10 +175,23 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             else -> return null
         }
         val variable = cond.left as? CoreNameExpr ?: return null
-        if (stmt.step != null && !monotonicUpdatesOnly(stmt.step, variable.name, increasing)) return null
-        if (!monotonicUpdatesOnly(stmt.body, variable.name, increasing)) return null
+        val bodyProfile = monotonicUpdatesOnly(stmt.body, variable.name, increasing)
+        val stepProfile = stmt.step?.let { monotonicUpdatesOnly(it, variable.name, increasing) } ?: UpdateProfile.Linear
+        val profile = when {
+            bodyProfile == UpdateProfile.NonMonotonic || stepProfile == UpdateProfile.NonMonotonic ->
+                UpdateProfile.NonMonotonic
+            bodyProfile == UpdateProfile.NeedsNonNeg || stepProfile == UpdateProfile.NeedsNonNeg ->
+                UpdateProfile.NeedsNonNeg
+            else -> UpdateProfile.Linear
+        }
         val initial = environment[variable.name]?.range ?: return null
         val bound = RangeAnalysis(environment).rangeOf(cond.right)
+        // 乘除的单调前提:增方向要求初值下界 ≥ 0(负值翻倍更负),减方向要求条件下界 ≥ 0(负值除法向零回移)
+        if (profile == UpdateProfile.NeedsNonNeg) {
+            val relevant = if (increasing) initial.lower else bound.lower
+            if (relevant !is Bound.Finite || relevant.value.signum() < 0) return null
+        }
+        if (profile == UpdateProfile.NonMonotonic) return null
         val range = if (increasing) {
             // 增形态:v < hi → v ∈ [初值下界, hi 上界 - 1]
             val upper = (bound.upper as? Bound.Finite)?.value ?: return null
@@ -195,16 +208,19 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         return InductionFact(variable.name, variable.type, range)
     }
 
+    /** 块内更新的单调性画像:线性单调 / 单调但依赖非负前提 / 存在破坏单调的更新。 */
+    private enum class UpdateProfile { Linear, NeedsNonNeg, NonMonotonic }
+
     /**
-     * 块内对 [variable] 的全部赋值是否都沿 [increasing] 方向单调更新
-     * (增:`v + k` 且 k ≥ 1;减:`v - k` 且 k ≥ 1;乘法更新不在此列,见
-     * [isPositiveUpdate]——乘法要求初值非负的前提,由调用方单独放宽)。
-     * 经 ANF 临时绑定回溯;块内无赋值也算单调——变量恒为初值。绑定映射跨
-     * 嵌套块共享:ANF 临时名含 `$` 不可书写,不与用户名冲突,Val 绑定不可重赋。
+     * 块内对 [variable] 的全部赋值沿 [increasing] 方向的单调性画像
+     * (增:`+k` 线性或 `*k` 非负前提;减:`-k` 线性或 `/k` 非负前提;k ≥ 1
+     * 字面量,经 ANF 临时绑定回溯;块内无赋值即变量恒为初值,线性)。绑定
+     * 映射跨嵌套块共享:ANF 临时名含 `$` 不可书写,不与用户名冲突,Val 绑定
+     * 不可重赋。
      */
-    private fun monotonicUpdatesOnly(block: CoreBlock, variable: String, increasing: Boolean): Boolean {
+    private fun monotonicUpdatesOnly(block: CoreBlock, variable: String, increasing: Boolean): UpdateProfile {
         val locals = HashMap<String, CoreExpr>()
-        var monotonic = true
+        var profile = UpdateProfile.Linear
         object : CoreWalk() {
             override fun walkStmt(stmt: CoreStmt) {
                 when (stmt) {
@@ -215,7 +231,7 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                                 is CoreNameExpr -> locals[v.name] ?: v
                                 else -> v
                             }
-                            if (!isPositiveUpdate(value, variable, increasing)) monotonic = false
+                            profile = combine(profile, updateProfile(value, variable, increasing))
                         }
                     }
                     else -> Unit
@@ -223,25 +239,36 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                 super.walkStmt(stmt)
             }
         }.walkBlock(block)
-        return monotonic
+        return profile
+    }
+
+    private fun combine(left: UpdateProfile, right: UpdateProfile): UpdateProfile = when {
+        left == UpdateProfile.NonMonotonic || right == UpdateProfile.NonMonotonic -> UpdateProfile.NonMonotonic
+        left == UpdateProfile.NeedsNonNeg || right == UpdateProfile.NeedsNonNeg -> UpdateProfile.NeedsNonNeg
+        else -> UpdateProfile.Linear
     }
 
     /**
-     * 条件方向上的单调更新:增为 `v + k`、减为 `v - k`(k ≥ 1 字面量,两侧可
-     * 交换)。更新表达式的溢出由检查拦截(trap 后赋值不执行,不影响可达路径)。
+     * 条件方向上的单调更新画像:线性(`+k`/`-k`,k ≥ 1 字面量,两侧可交换)、
+     * 乘除(`*k`/`/k`,单调但需非负前提)、其余(负系数、非字面量、错配)不单调。
      */
-    private fun isPositiveUpdate(value: CoreExpr, variable: String, increasing: Boolean): Boolean {
-        val updated = value as? CoreBinaryExpr ?: return false
-        val expectedOp = if (increasing) BinOp.Add else BinOp.Sub
-        if (updated.op != expectedOp) return false
+    private fun updateProfile(value: CoreExpr, variable: String, increasing: Boolean): UpdateProfile {
+        val updated = value as? CoreBinaryExpr ?: return UpdateProfile.NonMonotonic
         val leftVar = (updated.left as? CoreNameExpr)?.name == variable
         val rightVar = (updated.right as? CoreNameExpr)?.name == variable
         val k = when {
             leftVar -> (updated.right as? CoreIntLit)?.value
             rightVar -> (updated.left as? CoreIntLit)?.value
             else -> null
+        } ?: return UpdateProfile.NonMonotonic
+        if (k.signum() < 1) return UpdateProfile.NonMonotonic
+        return when {
+            increasing && updated.op == BinOp.Add -> UpdateProfile.Linear
+            !increasing && updated.op == BinOp.Sub -> UpdateProfile.Linear
+            updated.op == BinOp.Mul && increasing -> UpdateProfile.NeedsNonNeg
+            updated.op == BinOp.Div && !increasing -> UpdateProfile.NeedsNonNeg
+            else -> UpdateProfile.NonMonotonic
         }
-        return k != null && k.signum() >= 1
     }
 
     /**
