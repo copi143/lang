@@ -459,7 +459,7 @@ class CheckedArithmeticTest : LumosTest() {
                     var i = 0
                     while i < n {
                         b[i] = i * 2
-                        i = i + 1
+                        i = i + 2
                     }
                 }
                 return b[3]
@@ -472,10 +472,10 @@ class CheckedArithmeticTest : LumosTest() {
         """.trimIndent()
         val core = Compiler().lowerToCore(src)
         // for 形态:下标与 i * 2 都被归纳事实证明,零检查;
-        // while 形态无归纳特征,循环变量事实不可信,检查保留。
+        // while 形态步长 2 不匹配自增识别,无归纳特征,检查保留。
         assertEquals(0, trapCount(core.functions.single { it.name == "fill" }), "for 循环应被归纳事实证明")
         assertTrue(trapCount(core.functions.single { it.name == "fillWhile" }) > 0, "while 循环应保守保留检查")
-        val expected = "6\n6\n"
+        val expected = "6\n0\n"
         assertEquals(expected, runProgram(src))
         assertEquals(expected, JvmTestSupport.run(src))
     }
@@ -551,7 +551,7 @@ class CheckedArithmeticTest : LumosTest() {
                     var i = 0
                     while i < n {
                         b[i] = i * 2
-                        i = i + 1
+                        i = i + 2
                     }
                 }
                 return b[3]
@@ -582,7 +582,7 @@ class CheckedArithmeticTest : LumosTest() {
             }
         }.walkBlock(core.functions.single { it.name == "fillWhile" }.body)
         assertTrue(withoutAssert.any { !it }, "无 assert 的 while 下标应保守保留运行时检查")
-        val expected = "6\n6\n"
+        val expected = "6\n0\n"
         assertEquals(expected, runProgram(src))
         assertEquals(expected, JvmTestSupport.run(src))
     }
@@ -673,6 +673,73 @@ class CheckedArithmeticTest : LumosTest() {
         assertEquals(expected, JvmTestSupport.run(src))
     }
 
+    @Test
+    fun checkedWhileTrailingIncrementIsAutoInduced() {
+        val src = """
+            @checked
+            fun fill(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fill(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 通用 while 的末尾自增被自动归纳:无需 assert/for,下标与算术零检查
+        assertEquals(0, trapCount(core.functions.single { it.name == "fill" }), "while 末尾自增应被自动归纳")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "fill" }.body)
+        assertTrue(proven.isNotEmpty() && proven.all { it }, "自动归纳下标应在界可证: $proven")
+        assertEquals("6\n", runProgram(src))
+        assertEquals("6\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedWhileIncrementFollowedByUseIsNotInduced() {
+        val src = """
+            @checked
+            fun useAfter(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i
+                        i = i + 1
+                        b[0] = i
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 { print(useAfter(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4)); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 自增后仍有语句引用变量:值域会越过归纳区间,不识别(保守),下标不 proven
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "useAfter" }.body)
+        assertTrue(proven.any { !it }, "自增后引用变量的循环不应被归纳: $proven")
+        assertEquals("3\n", runProgram(src))
+        assertEquals("3\n", JvmTestSupport.run(src))
+    }
+
     private fun trapCount(function: CoreFunction): Int {
         var count = 0
         object : CoreWalk() {
@@ -685,5 +752,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(25)
+    fun testCaseCount() = assertTestCaseCount(27)
 }

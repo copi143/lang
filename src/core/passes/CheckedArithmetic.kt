@@ -156,31 +156,68 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     private data class InductionFact(val name: String, val type: SemaType, val range: Range)
 
     /**
-     * 归纳事实的识别与构造。LowerFor 两种形态经 ANF 后:
-     * `for i in lo..hi` → `var i = lo; while <Lt(i, hi)> { body } step { t = i + 1; i = t }`;
-     * `for x in xs` → `var __for_i$ = 0; while <Lt(__for_i$, n)> { body } step { ... }`。
-     * 条件与自增都可能包着 ANF 临时绑定,按块内局部绑定回溯。循环变量被改写
-     * (或初值/上界不可精确求值)时不给事实,保守走原路径。
+     * 归纳事实的识别与构造,自增有两个来源:
+     *  - LowerFor 产物(`step` 字段):`for i in lo..hi` → `while <Lt(i, hi)> { body } step { t = i + 1; i = t }`;
+     *  - 通用 while 的 body 末尾自增:`while <Lt(i, n)> { ...; i = i + 1 }`。
+     * 条件与自增都可能包着 ANF 临时绑定,按块内局部绑定回溯。归纳区间的
+     * soundness 只依赖三件事:循环条件每轮求值(上界)、变量自初值起单调不减
+     * (下界,body 除自增外不改写)、自增量不溢出(上界 ≤ MAX 时自增被条件排除)。
+     * continue 跳过自增只会停滞(区间仍覆盖),break 提前退出(不影响)。
+     * 变量被改写(或初值/上界不可精确求值)时不给事实,保守走原路径。
      */
     private fun inductionFact(stmt: CoreWhileStmt): InductionFact? {
-        val step = stmt.step ?: return null
         val cond = conditionOf(stmt.cond) as? CoreBinaryExpr ?: return null
         if (cond.op != BinOp.Lt) return null
         val variable = cond.left as? CoreNameExpr ?: return null
-        incrementOf(step, variable.name) ?: return null
+        val stepIncrement = stmt.step?.let { incrementOf(it, variable.name) }
+        if (stepIncrement == null && trailingIncrementOf(stmt.body, variable.name) == null) return null
         // 上界:循环条件的右端值域(LowerFor 的快照 val,事实已固化);下界:变量初始绑定的下界。
         val upper = (RangeAnalysis(environment).rangeOf(cond.right).upper as? Bound.Finite)?.value ?: return null
         val lower = (environment[variable.name]?.range?.lower as? Bound.Finite)?.value ?: return null
         if (lower > upper) return null
-        // 循环变量被改写则初值事实不覆盖所有轮次,归纳不成立;
-        // step 里对变量的唯一赋值是自增本身,排除后再扫。
-        if (writesTo(variable.name, stmt.body)) return null
-        val stepWithoutIncrement = CoreBlock(
-            step.stmts.filterNot { s -> s is CoreAssignStmt && (s.target as? CoreNameLValue)?.name == variable.name },
-            step.span,
-        )
-        if (writesTo(variable.name, stepWithoutIncrement)) return null
+        // 循环变量被改写则单调性不成立,归纳不成立;
+        // 自增赋值本身排除(step 或 body 末尾),其余语句不得写变量。
+        if (stepIncrement != null) {
+            // for 形态:自增在 step,body 直接扫
+            if (writesTo(variable.name, stmt.body)) return null
+            val stepWithoutIncrement = CoreBlock(
+                stmt.step.stmts.filterNot { s -> s is CoreAssignStmt && (s.target as? CoreNameLValue)?.name == variable.name },
+                stmt.step.span,
+            )
+            if (writesTo(variable.name, stepWithoutIncrement)) return null
+        } else {
+            // while 形态:末尾自增赋值排除后扫 body
+            val bodyWithoutIncrement = CoreBlock(stmt.body.stmts.dropLast(1), stmt.body.span)
+            if (writesTo(variable.name, bodyWithoutIncrement)) return null
+        }
         return InductionFact(variable.name, variable.type, Range(Bound.Finite(lower), Bound.Finite(upper.dec())))
+    }
+
+    /**
+     * 通用 while 的 body 末尾自增识别:`...; v = v + 1`(或 ANF 形态
+     * `t = v + 1; v = t`)必须是块的最后语句——自增之后的语句若引用变量,
+     * 其值域会越过归纳区间,不识别(保守)。
+     */
+    private fun trailingIncrementOf(body: CoreBlock, variable: String): CoreBinaryExpr? {
+        val assign = body.stmts.lastOrNull() as? CoreAssignStmt ?: return null
+        val target = assign.target as? CoreNameLValue ?: return null
+        if (target.name != variable) return null
+        val value = when (val v = assign.value) {
+            is CoreNameExpr -> {
+                // ANF 临时:向前找紧邻的绑定(atomic(v + 1) 恒紧邻其引用)
+                val bind = body.stmts.dropLast(1).lastOrNull() as? CoreBindStmt ?: return null
+                if (bind.name != v.name) return null
+                bind.value
+            }
+            else -> v
+        }
+        val added = value as? CoreBinaryExpr ?: return null
+        if (added.op != BinOp.Add) return null
+        val leftVar = (added.left as? CoreNameExpr)?.name == variable
+        val rightOne = (added.right as? CoreIntLit)?.value == BigInteger.ONE
+        val swapped = (added.left as? CoreIntLit)?.value == BigInteger.ONE &&
+            (added.right as? CoreNameExpr)?.name == variable
+        return if ((leftVar && rightOne) || swapped) added else null
     }
 
     /**
