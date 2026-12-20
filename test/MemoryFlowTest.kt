@@ -41,7 +41,7 @@ import kotlin.test.assertTrue
  *  - 控制流形态(分支内构造合流后解引用)通过。
  * 管线默认不挂载(match 的结果槽下降形态尚需专门识别),本单测锁定基建行为。
  */
-class MemoryFlowTest {
+class MemoryFlowTest : LumosTest() {
 
     private val i32 = SemaType.I32
     private val mutI32 = SemaType.Mut(i32, local = false)
@@ -209,9 +209,4 @@ class MemoryFlowTest {
 
     @Test
     fun testCaseCount() = assertTestCaseCount(9)
-
-    private fun assertTestCaseCount(expected: Int) {
-        val actual = javaClass.declaredMethods.count { m -> m.annotations.any { it.annotationClass.simpleName == "Test" } }
-        assertEquals(expected, actual, "MemoryFlowTest 的 @Test 用例数应为 $expected")
-    }
 }
