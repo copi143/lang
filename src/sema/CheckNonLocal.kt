@@ -193,6 +193,7 @@ private class LambdaPositionScan(private val check: Check, root: Block) {
                 stmt.value,
                 if (stmt.names == null && stmt.kind == BindKind.Val) LambdaPos.ValBind(stmt) else LambdaPos.Other,
             )
+            is AssertStmt -> scanExpr(stmt.cond, LambdaPos.Other)
             is AssignStmt -> {
                 scanLValue(stmt.target)
                 scanExpr(stmt.value, LambdaPos.Other)
@@ -422,6 +423,7 @@ private class EscapeScan(private val check: Check, private val paramName: String
             }
 
             is ExprStmt -> scanExpr(stmt.expr)
+            is AssertStmt -> if (containsParam(stmt.cond)) escaped = true else scanExpr(stmt.cond)
             is UnsupportedStmt, is DeclStmt -> Unit
         }
     }

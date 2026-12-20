@@ -295,6 +295,22 @@ class Desugar(
             ))
         }
 
+        is AssertStmt -> {
+            // assert 展开:条件真跳过,否则 trap。CheckedArithmetic 的发散感知
+            // 分支合并让条件事实保留给后续代码(循环体顶部断言即循环不变量)。
+            val cond = expr(stmt.cond, functionFrame, lambdaFrame)
+            listOf(
+                CoreMultiBranch(
+                    branches = listOf(CoreBranch(cond, CoreBlock(emptyList(), stmt.span), stmt.span)),
+                    elseBlock = CoreBlock(
+                        listOf(CoreExprStmt(CoreTrapExpr("assertion failed", stmt.span), stmt.span)),
+                        stmt.span,
+                    ),
+                    span = stmt.span,
+                ),
+            )
+        }
+
         is ExprStmt -> when (val inner = stmt.expr) {
             // 控制流单形态的语句位:解包降为 Core 语句节点(无值语义);
             // 跳转表达式(块尾/独立语句)同通道——表达式中间的跳转被

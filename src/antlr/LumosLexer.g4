@@ -190,6 +190,7 @@ ELSE: 'else';
 MATCH: 'match';
 FOR: 'for';
 WHILE: 'while';
+ASSERT: 'assert';
 
 AND: 'and'; // 保留字
 OR: 'or'; // 错误类型与错误处理

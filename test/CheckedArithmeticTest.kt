@@ -528,6 +528,94 @@ class CheckedArithmeticTest : LumosTest() {
         assertEquals(expected, JvmTestSupport.run(src))
     }
 
+    @Test
+    fun checkedAssertActsAsLoopInvariant() {
+        val src = """
+            @checked
+            fun fillAssert(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        assert i >= 0 && i < 10
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun fillWhile(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fillAssert(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(fillWhile(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // assert 条件事实让下标与算术可证:仅剩 assert 自身的 trap;
+        // 无 assert 的 while 形态下标不可证(运行时边界检查保留),乘法检查照插。
+        assertEquals(1, trapCount(core.functions.single { it.name == "fillAssert" }), "assert 事实应消除循环内检查")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "fillAssert" }.body)
+        assertTrue(proven.all { it }, "assert 后下标应在界可证: $proven")
+        val withoutAssert = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) withoutAssert += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "fillWhile" }.body)
+        assertTrue(withoutAssert.any { !it }, "无 assert 的 while 下标应保守保留运行时检查")
+        val expected = "6\n6\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedAssertViolationTrapsOnBothBackends() {
+        val src = """
+            @checked
+            fun bad(x: i32) -> i32 { assert x > 0; return x }
+            act main -> i32 { print(bad(0 - 1)); return 0 }
+        """.trimIndent()
+        this runProc src trap "assertion failed"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "assertion should trap on JVM")
+        assertTrue("assertion failed" in jvm.merged, "assertion on JVM: ${jvm.merged}")
+    }
+
+    @Test
+    fun checkedAssertNarrowsFactsOutsideLoops() {
+        val src = """
+            @checked
+            fun narrowed(x: i32) -> i32 {
+                assert x >= 0 && x <= 100
+                return x * 2
+            }
+            act main -> i32 { print(narrowed(5)); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        assertEquals(1, trapCount(core.functions.single { it.name == "narrowed" }), "assert 后 x * 2 应可证")
+        assertEquals("10\n", runProgram(src))
+        assertEquals("10\n", JvmTestSupport.run(src))
+    }
+
     private fun trapCount(function: CoreFunction): Int {
         var count = 0
         object : CoreWalk() {
@@ -540,5 +628,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(21)
+    fun testCaseCount() = assertTestCaseCount(24)
 }

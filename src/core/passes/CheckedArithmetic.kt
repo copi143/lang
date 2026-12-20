@@ -124,20 +124,23 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         val previous = inLoop
         inLoop = true
         val fact = inductionFact(stmt)
-        if (fact == null) {
-            val lowered = super.rewriteStmt(stmt)
-            inLoop = previous
-            environment = environment.widenAll()
-            return lowered
-        }
-        inductionFacts += fact
+        // body 证明环境保守化:循环前事实不覆盖后续轮次,全部宽化,
+        // 再恢复活跃归纳事实并收窄循环条件(每轮求值,事实可信)。
+        // 环境已保守化,inLoop 放开——检查消除交给证明,其余 unknown 照插。
         environment = environment.widenAll()
         for (active in inductionFacts) {
             environment = environment.with(active.name, active.type, active.range)
         }
+        environment = environment.narrow(stmt.cond, truth = true)
         inLoop = false
+        if (fact != null) {
+            inductionFacts += fact
+            environment = environment.with(fact.name, fact.type, fact.range)
+        }
         val lowered = super.rewriteStmt(stmt)
-        inductionFacts.removeAt(inductionFacts.lastIndex)
+        if (fact != null) {
+            inductionFacts.removeAt(inductionFacts.lastIndex)
+        }
         environment = environment.widenAll()
         inLoop = previous
         return lowered
@@ -297,21 +300,33 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             }
             environment = fallthrough.narrow(conditionWithPre, truth = true)
             val block = rewriteBlock(branch.block)
-            exits += environment
+            // 发散感知:以 trap/fail/return 结尾的臂出口不可达,其环境不参与合并——
+            // assert 展开的 else 臂是纯 trap,条件事实因此保留给后续代码。
+            if (!diverges(block)) exits += environment
             fallthrough = fallthrough.narrow(conditionWithPre, truth = false)
             branch.copy(cond = conditionWithPre, block = block)
         }
         val elseBlock = stmt.elseBlock?.let { original ->
             environment = fallthrough
             val lowered = rewriteBlock(original)
-            exits += environment
+            if (!diverges(lowered)) exits += environment
             lowered
         } ?: run {
             exits += fallthrough
             null
         }
-        environment = exits.reduce { left, right -> left.merge(right) }
+        if (exits.isNotEmpty()) {
+            environment = exits.reduce { left, right -> left.merge(right) }
+        }
+        // 全臂发散时后续不可达,环境保持当前值即可(不影响可达路径的证明)。
         return prefix + CoreMultiBranch(branches, elseBlock, stmt.span)
+    }
+
+    /** 块是否以确定发散的语句结尾(trap/fail 表达式或任何控制出口)。 */
+    private fun diverges(block: CoreBlock): Boolean = when (val last = block.stmts.lastOrNull()) {
+        is CoreExprStmt -> last.expr is CoreTrapExpr || last.expr is CoreFailExpr
+        is CoreExitStmt -> true
+        else -> false
     }
 
     override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> = when (expr) {

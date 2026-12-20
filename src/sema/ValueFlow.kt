@@ -1217,6 +1217,7 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block): LoopWrit
                     scanExpr(s.value, locals)
                 }
                 is ExprStmt -> scanExpr(s.expr, locals)
+                is AssertStmt -> scanExpr(s.cond, locals)
                 is UnsupportedStmt, is DeclStmt -> Unit
             }
         }
@@ -1610,6 +1611,7 @@ internal fun Check.markUnwrittenVarsEffectivelyVal(program: Program) {
                     walkExpr(s.value)
                 }
                 is ExprStmt -> walkExpr(s.expr)
+                is AssertStmt -> walkExpr(s.cond)
                 is UnsupportedStmt, is DeclStmt -> Unit
             }
         }

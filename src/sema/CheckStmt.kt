@@ -30,6 +30,15 @@ internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: Sema
             is BindStmt -> bindStmt(stmt)
             is AssignStmt -> assign(stmt)
 
+            is AssertStmt -> {
+                // 断言:条件必须 Bool。运行时验证违反即 trap;@checked 的证明层
+                // 把条件事实收窄进后续代码(循环体顶部的断言即循环不变量)。
+                val type = expr(stmt.cond, expected = SemaType.Bool)
+                if (type != SemaType.Bool && type != SemaType.Error) {
+                    diagnostics.error(Category.Type, stmt.cond.span, "assert 的条件必须是 Bool,得到 $type")
+                }
+            }
+
             is ExprStmt -> when (val inner = stmt.expr) {
                 // 控制流单形态的语句位:循环与跳转的检查直接调用(豁免
                 // expr() 主分派的 Void 门控——合法位置不点名)。

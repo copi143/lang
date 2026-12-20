@@ -168,12 +168,17 @@ internal class RangeEnvironment private constructor(
 
     fun widen(name: String): RangeEnvironment {
         val current = facts[name] ?: return this
-        return with(name, current.type, fullRange(current.type), arrayLength = current.arrayLength?.let { fullNonnegative() })
+        return with(name, current.type, fullRange(current.type), arrayLength = current.arrayLength)
     }
 
+    /**
+     * 全部值域事实宽化(循环迭代间 var 事实不覆盖后续轮次)。数组长度事实
+     * 保留:长度随对象本身,赋值重绑有 [with] 覆盖,COW 副本长度不变——
+     * 循环内不因宽化而失效。
+     */
     fun widenAll(): RangeEnvironment {
         val next = HashMap<String, RangeFact>()
-        for ((name, fact) in facts) next[name] = RangeFact(fact.type, fullRange(fact.type), arrayLength = fact.arrayLength?.let { fullNonnegative() })
+        for ((name, fact) in facts) next[name] = RangeFact(fact.type, fullRange(fact.type), arrayLength = fact.arrayLength)
         return RangeEnvironment(next)
     }
 

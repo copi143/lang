@@ -188,6 +188,12 @@ data class WithEnvExpr(
 
 data class ExprStmt(val expr: StandardExpr, override val span: Span) : Stmt
 
+/**
+ * `assert cond` 断言语句：运行时验证（违反即 trap），证明层把条件事实收窄进
+ * 后续代码——循环体顶部的断言即用户可标注的循环不变量。
+ */
+data class AssertStmt(val cond: StandardExpr, override val span: Span) : Stmt
+
 data class UnsupportedStmt(val reason: String, override val span: Span) : Stmt
 
 /**
