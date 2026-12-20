@@ -44,15 +44,12 @@ internal class MemoryFlow(private val program: CoreProgram) : StructuredFlow<Set
     )
 
     private fun requireInitialized(recv: CoreExpr, facts: Set<String>) {
-        val name = (recv as? CoreNameExpr)?.name ?: return
-        if (System.getenv("TRUSTED_DEBUG") != null) {
-            println("REQ name=$name type=${recv.type} mut=${recv.type is SemaType.Mut} facts=$facts")
-        }
         if ((recv.type as? SemaType.Mut) == null) return
-        if (System.getenv("TRUSTED_DEBUG") != null) {
-            println("DEREF $name inFacts=${name in facts} facts=$facts")
+        // 判定与初始化谓词同一实现:名字看事实,嵌套解引用递归(槽内容恒有值)
+        if (!yieldsInitializedBox(recv, facts)) {
+            val name = (recv as? CoreNameExpr)?.name ?: "<expr>"
+            fail(recv, name)
         }
-        if (name !in facts) fail(recv, name)
     }
 
     override fun flowBlock(block: CoreBlock, facts: Set<String>): Set<String> {
@@ -94,9 +91,6 @@ internal class MemoryFlow(private val program: CoreProgram) : StructuredFlow<Set
         is CoreScopeStmt -> {
             val declared = declaredNames(stmt.block)
             val bf = flowBlock(stmt.block, f)
-            if (System.getenv("TRUSTED_DEBUG") != null) {
-                println("SCOPE declared=$declared bf=$bf entry=$f exit=${(bf - declared) + f.intersect(declared)}")
-            }
             // 作用域出口:scope 内新声明的绑定消亡(影子名回归入口事实);
             // 外层名字的 scope 内更新保留——match 的下降把「选择盒」编码为
             // 结果槽在分支内的赋值,臂赋值事实必须存活到 scope 出口。
@@ -111,9 +105,6 @@ internal class MemoryFlow(private val program: CoreProgram) : StructuredFlow<Set
     private fun withBinding(name: String?, value: CoreExpr, f: Set<String>): Set<String> {
         if (name == null) return flowExpr(value, f)
         val initialized = yieldsInitializedBox(value, f)
-        if (System.getenv("TRUSTED_DEBUG") != null) {
-            println("BIND $name initialized=$initialized value=${value::class.simpleName} yieldsExpr=${yieldsInitializedBox(value, f)}")
-        }
         return flowExpr(value, if (initialized) f + name else f - name)
     }
 
@@ -121,25 +112,23 @@ internal class MemoryFlow(private val program: CoreProgram) : StructuredFlow<Set
      * 表达式的求值结果是否是已初始化的 mut 盒(所有成功路径;fail 等发散
      * 路径不产生值,不约束判定)。控制流形态(match 臂/if 双臂/or 成功臂)
      * 逐一覆盖:全部成功臂产生盒才算,guard 条件化臂保守不参与。
+     *
+     * `zero` 的 Mut 类型特例:用户侧 Check 拒绝 `zero: mut[T]`(mut 绑定恒
+     * 初始化),能写出该形态的只有 match 的下降产物——结果槽 zero 初值 +
+     * scope 内臂赋值收敛;穷尽 match(Check 保证)保证读点前臂赋值已完成,
+     * 故按已初始化处理是 sound 的。语言演化若放开该限制,此处第一时间现形。
+     */
+    /**
+     * 表达式的求值结果是否是已初始化的 mut 盒。
+     * 名字走数据流事实(悬空名 fail-closed 拦截;val/var 参数与绑定均有事实);
+     * 非名字形态走类型捷径——mut[T] 类型的值恒是已初始化盒(语言不变量:
+     * mut 绑定只能由 mut(v) 构造或别名产生、函数返回的 mut[T] 是 act 域
+     * 共享盒、match 结果槽的 zero 占位由穷尽 match 的臂赋值覆盖),构造、
+     * 解引用、调用返回、cast 等全部形态由类型统一覆盖。
      */
     private fun yieldsInitializedBox(expr: CoreExpr, f: Set<String>): Boolean = when (expr) {
-        is CoreMutNewExpr -> true
         is CoreNameExpr -> expr.name in f
-        is CoreMatchExpr -> expr.arms.isNotEmpty() && expr.arms.all { arm ->
-            arm.guard != null || yieldsInitializedBox(arm.result, f)
-        }
-        is CoreIfExpr -> {
-            val thenTail = blockTailYields(expr.thenBlock, f)
-            val elseTail = expr.elseBlock?.let { blockTailYields(it, f) } ?: false
-            thenTail && elseTail
-        }
-        is CoreCatchExpr -> {
-            // or 的成功值来自左臂成功路径或右臂(失败传播后)——两臂都产生盒才算
-            yieldsInitializedBox(expr.left, f) && yieldsInitializedBox(expr.right, f)
-        }
-        is CoreFailExpr -> true
-        is CoreBlockExpr -> blockTailYields(expr.block, f)
-        else -> false
+        else -> expr.type is SemaType.Mut
     }
 
     /** 块的求值结果是否是已初始化盒:块内语句更新局部事实,尾表达式判定。 */

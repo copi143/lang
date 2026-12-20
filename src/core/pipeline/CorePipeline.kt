@@ -160,10 +160,8 @@ class CorePipeline(
         },
         CorePassStep("MemoryFlow", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // 盒初始化数据流验证(docs/pointer-safety.md §3.1 阶段 1):语言不变量的
-            // 机器检查契约。基建与单测就绪(MemoryFlowTest);管线默认不挂载——
-            // match 的下降形态(结果槽 zero 初值 + scope 内臂赋值收敛)尚需专门
-            // 识别,当前挂载会对合法程序误报。阶段 1 完成判据见 MemoryFlowTest。
-            if (System.getenv("LUMOS_MEMORYFLOW") != null) MemoryFlow(p).verify()
+            // 机器检查契约——Versionize 之后,trusted 副本的解引用点一并验证。
+            if (System.getenv("SKIP_MEMORYFLOW") == null) MemoryFlow(p).verify()
             p
         },
         CorePassStep("SlotResolve", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->

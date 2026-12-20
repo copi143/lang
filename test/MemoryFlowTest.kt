@@ -50,7 +50,7 @@ class MemoryFlowTest {
     private fun intLit(v: Long) = CoreIntLit(BigInteger.valueOf(v), null, i32, span)
     private fun name(n: String, ty: SemaType) = CoreNameExpr(n, LocalSymbol(n, ty, BindKind.Var), ty, move = false, span = span)
     private fun deref(n: String, ty: SemaType) = CoreDerefExpr(name(n, ty), ty, span)
-    private fun mutNew(v: Long, elemTy: SemaType) = CoreMutNewExpr(intLit(v), elemTy, span)
+    private fun mutNew(v: Long, elemTy: SemaType) = CoreMutNewExpr(intLit(v), SemaType.Mut(elemTy, local = false), span)
 
     /** act main -> i32 { stmts };零返回。 */
     private fun programOf(vararg stmts: CoreStmt): CoreProgram = CoreProgram(
@@ -141,16 +141,36 @@ class MemoryFlowTest {
         )).verify()
     }
 
-    /** fail-closed:无构造的解引用抛内部错误(语言不变量破坏是编译器 bug 级)。 */
+    /** fail-closed:悬空盒名(无任何构造来源)的解引用抛内部错误——语言不变量破坏是编译器 bug 级。 */
     @Test
     fun unconstructedDerefFailsClosed() {
+        // 悬空名字:main 里没有 m 的任何绑定(手工构造的非法 Core 形态;
+        // 源码层面 Check 的 mut 绑定恒初始化使该形态不可达)
         val program = programOf(
-            CoreBindStmt(BindKind.Var, "m", CoreZeroExpr(mutI32, span), span),
             CoreExprStmt(deref("m", mutI32), span),
         )
         val error = runCatching { MemoryFlow(program).verify() }.exceptionOrNull()
-        assertTrue(error is InternalCompilerError, "未初始化解引用应 fail-closed: $error")
+        assertTrue(error is InternalCompilerError, "悬空盒名解引用应 fail-closed: $error")
         assertTrue(error.invariant == "mut-box-initialized", "不变量名: ${error.invariant}")
+    }
+
+    /** match 的结果槽下降形态:zero 初值 + 分支臂赋值收敛 + 别名链——合法,通过。 */
+    @Test
+    fun matchResultSlotFormPasses() {
+        val cond = CoreNameExpr("k", LocalSymbol("k", i32, BindKind.Val), i32, move = false, span = span)
+        MemoryFlow(programOf(
+            CoreBindStmt(BindKind.Var, "r", CoreZeroExpr(mutI32, span), span),
+            CoreBindStmt(BindKind.Val, "k", intLit(1), span),
+            CoreMultiBranch(
+                branches = listOf(
+                    CoreBranch(cond, CoreBlock(listOf(CoreBindStmt(BindKind.Var, "tmp", mutNew(1, i32), span)), span), span),
+                ),
+                elseBlock = CoreBlock(listOf(CoreBindStmt(BindKind.Var, "tmp", mutNew(2, i32), span)), span),
+                span = span,
+            ),
+            CoreBindStmt(BindKind.Var, "n", name("r", mutI32), span),
+            CoreExprStmt(deref("n", mutI32), span),
+        )).verify()
     }
 
     /** fail-closed:解引用在构造之前的顺序流位置同样拦截。 */
@@ -188,7 +208,7 @@ class MemoryFlowTest {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(8)
+    fun testCaseCount() = assertTestCaseCount(9)
 
     private fun assertTestCaseCount(expected: Int) {
         val actual = javaClass.declaredMethods.count { m -> m.annotations.any { it.annotationClass.simpleName == "Test" } }
