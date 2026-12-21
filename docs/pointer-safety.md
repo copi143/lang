@@ -50,6 +50,8 @@
   (`directCall`,CheckCall.kt)已落地;`@notAlias` 的数据流检查由 `FfiPermissionCheck`
   pass(作用于全部函数)在 ffi 调用点用 AliasFlow 事实检查实参别名组重叠——
   视图/Ptr 实参退化为符号同名检查(sema 层双保险),mut 实参用别名组精确判定;
+  与逃逸标记的组合一致性(返回指针有效期的整合)已校验——`@notAlias`+`@esc`/`@own`
+  冲突(逃逸后别名性承诺不可跨调用维持),`@readable`/`@writable` 与逃逸正交合法;
 - 验证:FFI 差分(权限注解与 C 侧行为的对照)——`FfiPermissionTest` 覆盖注解语法/位置/类型/互斥校验、
   `@writable` 实参可写匹配、`@notAlias` 符号别名检查;`FfiPermissionEndToEndTest` 确认权限不改变
   代码生成与运行行为(JIT + C 辅助);需 C 侧的读写对照测试基建(JIT 已就绪)。
@@ -78,7 +80,7 @@
 | 1 | 盒初始化数据流事实(恒真性质的基建) | **已完成**:`MemoryFlow` 管线默认挂载(Versionize 后,trusted 副本一并验证);判定 = 名字走数据流事实(悬空名 fail-closed)+ 非名字形态走类型捷径(mut[T] 类型恒是已初始化盒——类型即事实,覆盖构造/调用返回/嵌套盒/match 结果槽等全部形态);`MemoryFlowTest` 八形态单测 | 无 |
 | 3(前段) | 别名集数据流事实通道 | **已完成**:`AliasFlow`(StructuredFlow 同款纪律)——名字 → 别名组成员集;构造开新组、别名转移共享组(组内成员集同步扩张)、重绑先脱离旧组再加入新组、作用域出口同步删除局部键与成员引用、分支仅保留所有路径完全一致的完整组(分歧整组失效,不能逐成员取交集);消费面为写点的独占性与分离性陈述(`aliasOf(n).size == 1` / 组不相交);`AliasFlowTest` 九项单测(含数量锁)与 `MemoryJointTest` 真实 Core 对照;**mut 参数不建组**(调用方别名不可见,参数内独占假设 unsound) | 无 |
 | 3(后段) | 槽代际陈述(深层写的句柄代际契约) | 关系谓词或代数数据流——行为基线已锁定(值句柄快照/身份句柄指向) | 别名集通道、盒内复合值更新语义探索(§6,未裁决) |
-| 2 | FFI 指针权限契约 | 签名注解 + 调用点检查 | **前段已实现**:`@readable`/`@writable`/`@notAlias` 权限注解校验(sema)+ 调用点匹配(`@writable` 实参可写性、`@notAlias` 同符号别名);返回指针有效期陈述待续 | FFI 测试基建(已就绪) |
+| 2 | FFI 指针权限契约 | 签名注解 + 调用点检查 | **已实现**:`@readable`/`@writable`/`@notAlias` 权限注解校验(sema)+ 调用点匹配(`@writable` 实参可写性、`@notAlias` 符号别名)+ `FfiPermissionCheck` pass(数据流别名组,作用全部函数)+ 逃逸标记组合校验(返回指针有效期整合,`@notAlias`+`esc`/`own` 冲突拒绝) | FFI 测试基建(已就绪,端到端已跑) |
 
 每阶段保持既有纪律:未证明不是失败证明——静态不可达成的形态一律回退运行时检查或编译期点名,不静默放行。
 
