@@ -171,6 +171,7 @@ act main -> i32 {
 | [docs/conversions.md](docs/conversions.md) | 类型转换体系 | 六类转换与属性矩阵 |
 | [docs/recast.md](docs/recast.md) | Recast 源码变换与受信 Core 等价重写 | 等价重写与参数化代数证明器已实现 |
 | [docs/checked-arithmetic.md](docs/checked-arithmetic.md) | `@checked` 局部值域证明与检查消除 | 首个 opt-in 纵切片已实现 |
+| [docs/pointer-safety.md](docs/pointer-safety.md) | 指针与别名安全：证明方向 | 开发阶段（阶段 1 与阶段 3 前段已实现；盒内复合值更新语义见 §6 探索稿） |
 | [docs/diagnostics.md](docs/diagnostics.md) | 诊断编号索引 | 编号基建已落地，按大类扫尾中 |
 
 ## 编译器目录地图

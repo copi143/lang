@@ -91,6 +91,65 @@ class MemorySafetyBaselineTest : LumosTest() {
     }
     """ expect "1\n99\n"
 
+    // ---- 盒内复合值更新语义的行为锁定(docs/pointer-safety.md §3.3 前置探索)----
+    // 值元素续写当前一律被别名检查拒绝(fail-closed:box[] 读位是值快照,
+    // 无写回通道)。以下锁定拒绝诊断——语义演化(读改写下降/更新语法/维持
+    // 现状)时这些测试必须显式更新,行为不静默漂移。
+
+    // 槽写字段(box[].x = e):值元素字段写被拒——「只读副本不能写字段」。
     @Test
-    fun testCaseCount() = assertTestCaseCount(7)
+    fun slotFieldWriteOnValueStructIsRejected() = this run """
+    struct P { x: i32 }
+    act main -> i32 {
+        val box = mut(P#{ x: 1 })
+        box[].x = 99
+        return 0
+    }
+    """ compile "只读副本不能写字段"
+
+    // 嵌套字段写(box[].inner.v = e):同上,拒绝诊断同型。
+    @Test
+    fun nestedFieldWriteInBoxIsRejected() = this run """
+    struct Inner { v: i32 }
+    struct Outer { inner: Inner }
+    act main -> i32 {
+        val box = mut(Outer#{ inner: Inner#{ v: 1 } })
+        box[].inner.v = 99
+        return 0
+    }
+    """ compile "只读副本不能写字段"
+
+    // 槽字段内下标写(box[].arr[0] = e):拒绝诊断是「只读副本不能写下标」。
+    @Test
+    fun indexWriteUnderBoxSlotFieldIsRejected() = this run """
+    struct P { arr: [i32, 4] }
+    act main -> i32 {
+        val box = mut(P#{ arr: #[1, 2, 3, 4] })
+        box[].arr[0] = 99
+        return 0
+    }
+    """ compile "只读副本不能写下标"
+
+    // 对照:已支持的三条盒写通道行为不变——整槽写穿、身份元素字段直改、
+    // 盒内数组按位写(值元素续写被拒不波及这三条)。
+    @Test
+    fun supportedBoxWriteFormsKeepWorking() = this run """
+    struct P { x: i32 }
+    identity struct Q { v: i32 }
+    act main -> i32 {
+        val box = mut(P#{ x: 1 })
+        box[] = P#{ x: 42 }
+        val q = mut(Q#{ v: 1 })
+        q[].v = 9
+        val a = mut(#[1, 2, 3])
+        a[][0] = 99
+        print(box[].x)
+        print(q[].v)
+        print(a[][0])
+        return 0
+    }
+    """ expect "42\n9\n99\n"
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(11)
 }
