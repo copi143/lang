@@ -14,7 +14,20 @@ import lumos.standard.ast.BoolLit
 import lumos.shared.num.IeeeFormat
 import lumos.standard.ast.IntLit
 
-internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV = when (expr) {
+internal fun CoreToLow.FunctionLowering.lowerExpr(expr: CoreExpr): LV {
+    // L3 region 逃逸物化:表达式若在逃逸位(返回/参数/存储/闭包捕获/失败),
+    // 先按常规降下,再用 rt_region_materialize 把 region 对象拷贝到堆,
+    // 返回 rc=1 的堆副本,生存期独立于 region 帧。
+    if (ctx.regionMaterializePositions.contains(expr)) {
+        val lv = lowerExprMaterializeInner(expr)
+        val mat = builder.temp(LowType.Ptr(null))
+        callRt(mat, "rt_region_materialize", listOf(lv.value))
+        return LV(mat, true)
+    }
+    return lowerExprMaterializeInner(expr)
+}
+
+private fun CoreToLow.FunctionLowering.lowerExprMaterializeInner(expr: CoreExpr): LV = when (expr) {
     // ≤64 位:Long 位模式(负值补码/≥2^63 正值经包装，发射零扩展即正确模式);
     // 更宽:LowConstWide(发射层按小端 limb 拼装)。
     is CoreIntLit -> LV(

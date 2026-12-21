@@ -124,9 +124,10 @@ class MemRegionTest : LumosTest() {
     }
 
     @Test
-    fun regionConstructionPassedToFunIsRejected() {
-        // 构造值传给语言函数 = 可能被存储(v1 无法证明被调只读)——保守点名。
-        rejects(
+    fun regionConstructionPassedToFunIsMaterialized() {
+        // 标量元素数组可安全浅拷贝:region 数组传给语言函数时物化到堆,
+        // 被调拿到 heap 副本,生存期独立于 region 帧。
+        run(
             """
             fun take(a: [i32]) -> i32 { return a[0] }
             @mem("region")
@@ -139,9 +140,8 @@ class MemRegionTest : LumosTest() {
                 print(f(8))
                 return 0
             }
-            """,
-            "逃逸出函数域",
-        )
+            """
+        ) expect "8\n"
     }
 
     @Test

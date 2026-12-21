@@ -46,6 +46,10 @@ data class CoreProgram(
     val constFuns: Map<String, List<ConstVersion>> = emptyMap(),
     /** SlotResolve 已跑:全部值名字绑定/使用点已带 slotId(CoreVerifier 契约)。 */
     val slotsResolved: Boolean = false,
+
+    /** L3 region 逃逸物化:需在堆上复制的 CoreExpr 引用集(NoHeap 记录,CoreToLow
+     *  在降下该表达式时插入 rt_region_materialize 调用)。 */
+    val regionMaterializePositions: Set<CoreExpr> = emptySet(),
     /**
      * 边界可信版本计划(F3-D,Versionize pass 填充):函数名 → 版本列表。
      * 每个版本是**被调函数体的副本**(idx 参数位带调用方带入的长度事实

@@ -52,6 +52,32 @@ class NoHeap(private val program: CoreProgram) {
             violations += span to msg
         }
 
+        /** L3 region 逃逸物化:需在堆上复制的 CoreExpr 引用集。 */
+        val materializePositions = mutableSetOf<lumos.ast.core.CoreExpr>()
+
+        /** 类型是否可安全浅拷贝:标量直接拷贝;数组元素为标量则逐槽拷贝安全;其余对象类型需深拷贝(未实施)。 */
+        fun isShallowCopySafe(t: SemaType?): Boolean = when (t) {
+            null -> false
+            is SemaType.Array -> isShallowCopySafe(t.elem)
+            else -> !t.isObjTypeish
+        }
+
+        fun modelDesc(e: CoreExpr): String = when (e) {
+            is CoreNameExpr -> "构造 ${e.name}"
+            is CoreIndexExpr -> "构造(数组元素读出)"
+            is CoreFieldExpr -> "构造(字段 ${e.field} 读出)"
+            is CoreDerefExpr -> "构造(解引用读出)"
+            is CorePayloadExpr -> "构造(载荷读出)"
+            is CoreCastExpr -> "构造(转型值)"
+            else -> "构造值"
+        }
+
+        /** 记录表达式需物化(不再点名失败)。仅当该类型可安全做浅拷贝(标量或仅含标量元素的数组)时记录;对象元素的容器仍拒绝。 */
+        fun materialize(e: CoreExpr) {
+            if (isShallowCopySafe(e.type)) materializePositions.add(e)
+            else fail(e.span, "@mem(region):${modelDesc(e)} 逃逸出函数域(含对象元素,浅拷贝不安全,v1 仍不可逃逸)")
+        }
+
         // @mem(stack)(L1)的签名契约:参数全标量或可拆聚合(多聚合全拆),
         // 返回限标量——flat ABI 是唯一产物,函数体内不知道堆。
         for (fn in locals.filter { it.memStack }) {
@@ -134,10 +160,14 @@ class NoHeap(private val program: CoreProgram) {
         // 3. @mem(region)(L3)的验证:体内分配走 region(编译器装配,rt 层
         //    current region 分派),无需可达性验证;要拦的是**逃逸悬垂**——
         //    region 对象的 rc 是哨兵(release no-op),逃逸出函数后 region
-        //    整体释放即悬垂。v1:返回限标量 + 体内分配类构造走
-        //    LocalUseRules 白名单(逃逸物化是定稿语义,未实施)。
+        //    整体释放即悬垂。逃逸位不再点名失败,改记录为需物化位置,
+        //    由 CoreToLow 在降下时插入 rt_region_materialize 调用。
         for (fn in program.functions.filter { it.memRegion }) {
-            verifyRegion(fn) { span, msg -> fail(span, msg) }
+            verifyRegion(
+                fn = fn,
+                fail = { span: Span, msg: String -> fail(span, msg) },
+                materialize = { e: lumos.ast.core.CoreExpr -> materialize(e) },
+            )
         }
 
         if (violations.isNotEmpty()) {
@@ -148,7 +178,10 @@ class NoHeap(private val program: CoreProgram) {
             )
         }
 
-        return if (flatFuns.size != program.flatFuns.size) program.copy(flatFuns = flatFuns) else program
+        return program.copy(
+            flatFuns = if (flatFuns.size != program.flatFuns.size) flatFuns else program.flatFuns,
+            regionMaterializePositions = materializePositions.toMutableSet().toSet(),
+        )
     }
 
     /**
@@ -173,17 +206,22 @@ class NoHeap(private val program: CoreProgram) {
      * 外部数组的悬垂是已知边界)、`==`/`!=` 深比较、纯丢弃、Val 转名。
      * 其余使用点(返回位/语言函数实参位/赋值 RHS/闭包捕获)点名。
      */
-    private fun verifyRegion(fn: CoreFunction, fail: (Span, String) -> Unit) {
+    private fun verifyRegion(
+        fn: CoreFunction,
+        fail: (Span, String) -> Unit,
+        materialize: (CoreExpr) -> Unit,
+    ) {
         val ret = fn.retType
         if (ret != null && ret.isObjTypeish) {
             fail(fn.body.span, "@mem(region):函数 ${fn.name} 的返回类型必须标量(region 对象不可逃逸,物化未实施)")
         }
         // 逃逸判定两段式:RegionFactsFlow 计算 may-region 事实表(结构化
         // 前向数据流:合流并集、循环回边不动点、收敛后快照),RegionEscapeCheck
-        // 查表在逃逸位点名——合并规则错只暴露在事实表,逃逸位漏只暴露在诊断。
+        // 查表在逃逸位不再点名失败,改记录为需物化位置,由 CoreToLow 在降下时
+        // 插入 rt_region_materialize 调用。
         val model = RegionModel(program, fn, ::isAllocatingCtor) { span, msg -> fail(span, msg) }
         val table = RegionFactsFlow(model).compute(fn.body)
-        RegionEscapeCheck(model, table).run(fn.body)
+        RegionEscapeCheck(model, table, materialize).run(fn.body)
     }
 
 /**
@@ -645,6 +683,7 @@ internal class RegionFactsFlow(private val model: RegionModel) :
 private class RegionEscapeCheck(
     private val model: RegionModel,
     private val table: Map<kotlin.Any, RegionModel.Facts>,
+    private val materialize: (CoreExpr) -> Unit,
 ) {
     fun run(body: CoreBlock) {
         checkBlock(body, RegionModel.Facts.EMPTY)
@@ -662,8 +701,9 @@ private class RegionEscapeCheck(
                 if (model.mayBe(value, f) || model.mayHold(value, f)) {
                     val root = model.rootSlot(stmt.target)
                     // 目标是本地绑定 = 帧内重绑/帧内容器存储(不逃逸);参数/全局/
-                    // 解引用根 = 外部容器(逃逸)。
-                    if (root == null || root !in model.localSlots) model.failAt(value, model.descOf(value))
+                    // 解引用根 = 外部容器(逃逸):记录为需物化位置,由 CoreToLow
+                    // 在降下时插入 rt_region_materialize 调用。
+                    if (root == null || root !in model.localSlots) materialize(value)
                 }
                 checkLValue(stmt.target, f)
                 checkExpr(value, f)
@@ -695,14 +735,11 @@ private class RegionEscapeCheck(
             is CoreExprStmt -> checkExpr(stmt.expr, f)
 
             is CoreExitStmt ->
-                // 返回/失败位 = 逃逸位。
+                // 返回/失败位 = 逃逸位:记录为需物化位置。
                 stmt.value?.let { v ->
                     checkExpr(v, f)
                     if (model.mayBe(v, f) || model.mayHold(v, f)) {
-                        model.fail(
-                            v.span,
-                            "@mem(region):构造值经返回逃逸出函数域(悬垂风险;物化未实施,v1 不可逃逸)",
-                        )
+                        materialize(v)
                     }
                 }
 
@@ -760,7 +797,7 @@ private class RegionEscapeCheck(
                 for (a in expr.args) {
                     // 语言函数(及未解析)实参位 = 逃逸位;内建实参位是白名单(纯操作)。
                     if (!builtin && (model.mayBe(a, f) || model.mayHold(a, f))) {
-                        model.failAt(a, model.descOf(a))
+                        materialize(a)
                     }
                     checkExpr(a, f)
                 }
@@ -769,7 +806,7 @@ private class RegionEscapeCheck(
             // 分发调用的实现形参种类未知——实参位一律按逃逸位(保守)。
             is CoreDispatchCall ->
                 expr.args.forEach { a ->
-                    if (model.mayBe(a, f) || model.mayHold(a, f)) model.failAt(a, model.descOf(a))
+                    if (model.mayBe(a, f) || model.mayHold(a, f)) materialize(a)
                     checkExpr(a, f)
                 }
 
@@ -781,15 +818,12 @@ private class RegionEscapeCheck(
                 checkExpr(expr.right, f)
             }
 
-            // 失败值位 = 逃逸位。
+            // 失败值位 = 逃逸位:记录为需物化位置。
             is CoreFailExpr ->
                 expr.value?.let { v ->
                     checkExpr(v, f)
                     if (model.mayBe(v, f) || model.mayHold(v, f)) {
-                        model.fail(
-                            v.span,
-                            "@mem(region):构造值经失败逃逸出函数域(悬垂风险;物化未实施,v1 不可逃逸)",
-                        )
+                        materialize(v)
                     }
                 }
 
@@ -815,10 +849,7 @@ private class RegionEscapeCheck(
                 for (cap in expr.captures) {
                     val slot = cap.slotId
                     if (slot != null && (slot in f.be || model.holdsRegion(f, slot))) {
-                        model.fail(
-                            expr.span,
-                            "@mem(region):闭包捕获 ${cap.name} 逃逸出函数域(env 超过 region 帧,物化未实施,v1 不可逃逸)",
-                        )
+                        materialize(expr)
                     }
                 }
                 checkBlock(expr.body, f)

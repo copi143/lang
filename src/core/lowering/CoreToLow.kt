@@ -69,6 +69,9 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
     /** 身份 struct 名集:写入直改共享对象,不做 COW。 */
     internal var structIdentity: Set<String> = emptySet()
 
+    /** L3 region 逃逸物化:需在堆上复制的 CoreExpr 引用集(NoHeap 填充,lowerExpr 处消费)。 */
+    internal var regionMaterializePositions: Set<CoreExpr> = emptySet()
+
     /** 下降层的身份类型判定(`mut[T]` 盒或 identity struct)。 */
     internal fun isIdentitySema(t: SemaType?): Boolean = when (t) {
         is SemaType.Mut -> true
@@ -149,6 +152,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         void rt_region_push(ptr)
         void rt_region_pop(ptr)
         void rt_region_free(ptr)
+        ptr rt_region_materialize(ptr)
         i32 rt_chr(i32)
         ptr rt_bytes(ptr)
         void rt_print_i32(i32)

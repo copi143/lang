@@ -151,6 +151,19 @@ void rt_region_free(Region *r) {
     lm_free(r);
 }
 
+/* region 逃逸物化:把 region 对象拷贝到堆,返回持 rc=1 的堆副本。
+   被编译器在逃逸位(返回/参数/存储/闭包捕获/失败)插入,让 region 对象
+   跨越函数域边界时生存期独立于 region 帧(L3 escape 物化,v1 实施首版)。 */
+Obj *rt_region_materialize(Obj *o) {
+    if (!o) return NULL;
+    size_t total = sizeof(Obj) + (size_t)o->payload_size;
+    Obj *copy = lm_calloc(1, total);
+    if (!copy) die("oom");
+    memcpy(copy, o, total);
+    copy->rc = 1; /* 堆对象:rc=1,可 retain/release,生存期不受 region 帧约束 */
+    return copy;
+}
+
 static char *slot_ptr(Obj *o, int32_t i) {
     /* 裸 Obj* 槽(对象数组,RT_REFS)无 MIXED 的 8 字节掩码头。
        不能按 type_id==5 判定:struct/variant 与数组共享 id 空间,
