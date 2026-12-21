@@ -617,6 +617,7 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         is CoreLambdaExpr -> emptyList<CoreStmt>() to expr
         is CoreUnaryMinus -> rewriteNeg(expr)
         is CoreCastExpr -> rewriteCast(expr)
+        is CoreCallExpr -> rewriteCall(expr)
         is CoreBinaryExpr -> when (expr.op) {
             BinOp.Add, BinOp.Sub, BinOp.Mul -> rewriteOverflowBinary(expr)
             BinOp.Div, BinOp.Mod -> rewriteDivision(expr)
@@ -624,6 +625,26 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             else -> super.rewriteExpr(expr)
         }
         else -> super.rewriteExpr(expr)
+    }
+
+    /**
+     * 调用写回失效:传给 rw/var 形参的裸名实参被调方成功时写回(失败路径的
+     * 回滚静态不可分辨),值可任意变化——调用点即失效该名字的事实(值域全域、
+     * 长度与条件事实清除),陈旧事实会误证消除检查。保守纪律:不做跨函数
+     * 分析(不看被调方是否真写该形参),与 BoundsProve 的 callWrittenArgNames
+     * 同口径;归纳守卫(rebindsIn/单调画像)另行覆盖循环域。
+     */
+    private fun rewriteCall(expr: CoreCallExpr): Pair<List<CoreStmt>, CoreExpr> {
+        val (pre, lowered) = super.rewriteExpr(expr)
+        for (name in callWrittenArgNames(expr)) {
+            environment[name]?.let { fact ->
+                environment = environment.with(
+                    name, fact.type, RangeEnvironment.fullRange(fact.type),
+                    arrayLength = null, immutable = false,
+                )
+            }
+        }
+        return pre to lowered
     }
 
     override fun rewriteLValue(lvalue: CoreLValue): Pair<List<CoreStmt>, CoreLValue> {

@@ -1717,6 +1717,43 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(50)
+    fun checkedCallWritebackInvalidatesFacts() {
+        val src = """
+            fun flip(var x: i32) { x = 0 - x }
+            @checked
+            fun straightWriteback(a: [i32, 4]) -> i32 {
+                var k = 1
+                if k >= 0 && k <= 3 {
+                    flip(k)
+                    return a[k]
+                }
+                return 0
+            }
+            act main -> i32 { print(straightWriteback(#[10, 20, 30, 40])); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 直线流(非循环)的调用写回:flip(k) → k = -1,调用点必须失效 k 的
+        // 事实,a[k] 下标检查保留——越界 trap。(修复前:陈旧事实 k ∈ [1, 1]
+        // 消除检查,a[-1] 越界读读到 0 且无 trap——CLI 探针实证)
+        val flags = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreIndexExpr) flags += expr.boundsProven
+                super.walkExpr(expr)
+            }
+
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) flags += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "straightWriteback" }.body)
+        assertTrue(flags.isNotEmpty() && flags.any { !it }, "写回应失效事实并保留下标检查: $flags")
+        this runProc src trap "index out of bounds"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "直线流写回越界应在 JVM 上 trap")
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(51)
 }
 
