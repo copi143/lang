@@ -6,6 +6,7 @@ import lumos.core.passes.CoreRewrite
 import lumos.shared.num.FloatLiteral
 import lumos.shared.num.IeeeFormat
 import lumos.shared.num.IeeeValue
+import lumos.sema.TypeDisplay
 import lumos.core.passes.CoreWalk
 import lumos.shared.diag.Span
 import lumos.standard.ast.BoolLit
@@ -65,6 +66,9 @@ class CoreEval(private val program: CoreProgram) {
             // (体内的非常量内建调用会在折叠路径炸出无谓失败)。
             if (f.color != Color.Def && f.name in lumos.builtin.BuiltinPrelude.coreNames) {
                 f
+            } else if (f.phaseOnly) {
+                // 编译期专用 def 的形参只有在实际调用时才有值；保留原 body 供解释器执行。
+                f
             } else {
                 try {
                     f.copy(body = interpreter.rewriteBlock(f.body))
@@ -92,7 +96,29 @@ class CoreEval(private val program: CoreProgram) {
             val name = queue.removeFirst()
             rewritten.firstOrNull { it.name == name }?.let { fn -> collectRefs(fn.body) }
         }
-        val functions = rewritten.filter { it.color != Color.Def || it.name in kept }
+        val functions = rewritten.filter { !it.phaseOnly && (it.color != Color.Def || it.name in kept) }
+        // 阶段消去是源码语义保证，不依赖 -Xverify：残留一律转为用户诊断，禁止后端获得运行时解释。
+        fun residual(span: Span, what: String) {
+            failures += EvalFailure(span, "编译期整数未被求值/物化，不能进入运行时：$what")
+        }
+        for (fn in functions) {
+            fn.retType?.let { if (it.containsPhaseInt) residual(fn.body.span, TypeDisplay.type(it)) }
+            fn.params.forEach { if (it.type.containsPhaseInt) residual(fn.body.span, "参数 ${it.name}: ${TypeDisplay.type(it.type)}") }
+            object : CoreWalk() {
+                override fun walkExpr(e: CoreExpr) {
+                    if (e.type.containsPhaseInt) residual(e.span, TypeDisplay.type(e.type))
+                    val sym = (e as? CoreNameExpr)?.symbol as? FunSymbol
+                    if (sym?.type?.isPhaseOnly == true) residual(e.span, "编译期专用函数 ${sym.name} 的残留引用")
+                    super.walkExpr(e)
+                }
+            }.walkBlock(fn.body)
+        }
+        program.exportedConsts.forEach {
+            if (it.type is SemaType.PhaseInt) residual(it.span, "导出常量 ${it.name}")
+        }
+        program.linkedConsts.forEach {
+            if (it.type is SemaType.PhaseInt) residual(it.span, "链接期常量 ${it.name}")
+        }
         return program.copy(
             functions = functions,
             exportedConsts = program.exportedConsts.map { it.copy(init = exportedInits[it.name] ?: it.init) },
@@ -127,12 +153,21 @@ class CoreEval(private val program: CoreProgram) {
 
         override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> {
             val (pre, e) = super.rewriteExpr(expr)
+            if (e is CoreCastExpr && e.inner.type is SemaType.PhaseInt) {
+                // 子调用已先折叠；父级 as/to 在这里完成运行时边界物化。
+                return emptyList<CoreStmt>() to literalOf(evalExpr(e), e.type, e.span)
+            }
             val name = (e as? CoreCallExpr)?.let { directDefName(it.callee) }
             if (e is CoreCallExpr && name != null) {
                 // 实参全部是编译期常量才折叠;含运行时值则保留调用点,
                 // def 按普通纯函数运行时调用(纯度由 Check 保证)。
                 val args = e.args.map { tryEval(it) }
-                if (args.any { it == null }) return pre to e
+                if (args.any { it == null }) {
+                    if (defFns.getValue(name).phaseOnly) {
+                        throw abort(e.span, "编译期专用 def `$name` 的实参必须全部是编译期常量，不能回退到运行时调用")
+                    }
+                    return pre to e
+                }
                 // prelude 直连函数:不编译期折叠——调用点保留走运行时
                 // (体是运行时实现;解释执行由 def 通道的通用解释器覆盖)。
                 if (defFns.getValue(name).color != Color.Def) return pre to e
@@ -175,6 +210,9 @@ class CoreEval(private val program: CoreProgram) {
 
         private sealed class CVal {
             data class I(val v: BigInteger, val bits: SemaType.Bits) : CVal() {
+                override fun toString() = v.toString()
+            }
+            data class P(val v: BigInteger, val type: SemaType.PhaseInt) : CVal() {
                 override fun toString() = v.toString()
             }
             data class F(val v: IeeeValue) : CVal() {
@@ -337,16 +375,22 @@ class CoreEval(private val program: CoreProgram) {
         }
 
         private fun evalExpr(e: CoreExpr): CVal = when (e) {
-            is CoreIntLit -> CVal.I(e.value, e.type as? SemaType.Bits ?: bitsOf(e.type, e.span))
+            is CoreIntLit -> when (val type = e.type) {
+                is SemaType.PhaseInt -> CVal.P(e.value, type)
+                else -> CVal.I(e.value, type as? SemaType.Bits ?: bitsOf(type, e.span))
+            }
             is CoreFloatLit -> CVal.F(e.value.materialize(IeeeFormat.fromWidth(bitsOf(e.type, e.span).width)))
             is CoreBoolLit -> CVal.B(e.value)
             is CoreCharLit -> CVal.C(e.value)
-            is CoreZeroExpr -> {
-                val bits = bitsOf(e.type, e.span)
-                if (bits.arith == NumArith.Float) {
-                    CVal.F(IeeeValue.zero(IeeeFormat.fromWidth(bits.width)))
-                } else {
-                    CVal.I(BigInteger.ZERO, bits)
+            is CoreZeroExpr -> when (val type = e.type) {
+                is SemaType.PhaseInt -> CVal.P(BigInteger.ZERO, type)
+                else -> {
+                    val bits = bitsOf(type, e.span)
+                    if (bits.arith == NumArith.Float) {
+                        CVal.F(IeeeValue.zero(IeeeFormat.fromWidth(bits.width)))
+                    } else {
+                        CVal.I(BigInteger.ZERO, bits)
+                    }
                 }
             }
 
@@ -354,11 +398,28 @@ class CoreEval(private val program: CoreProgram) {
 
             is CoreUnaryMinus -> when (val v = evalExpr(e.inner)) {
                 is CVal.I -> CVal.I(wrap(v.v.negate(), v.bits, e.span), v.bits)
+                is CVal.P -> {
+                    if (v.type.sign == SemaType.PseudoSign.Unsigned) {
+                        throw abort(e.span, "def 求值：uint 不能取负")
+                    }
+                    CVal.P(v.v.negate(), v.type)
+                }
                 is CVal.F -> CVal.F(-v.v)
                 else -> throw abort(e.span, "def 求值：取负的操作数不是数值")
             }
 
-            is CoreBinaryExpr -> binary(e, evalExpr(e.left), evalExpr(e.right))
+            is CoreBinaryExpr -> when (e.op) {
+                BinOp.BoolAnd, BinOp.BoolOr -> {
+                    val left = evalExpr(e.left) as? CVal.B ?: throw abort(e.span, "def 求值：逻辑左操作数不是 bool")
+                    if ((e.op == BinOp.BoolAnd && !left.v) || (e.op == BinOp.BoolOr && left.v)) {
+                        CVal.B(if (e.op == BinOp.BoolOr) left.v else false)
+                    } else {
+                        binary(e, left, evalExpr(e.right))
+                    }
+                }
+
+                else -> binary(e, evalExpr(e.left), evalExpr(e.right))
+            }
 
             is CoreCastExpr -> cast(e, evalExpr(e.inner))
 
@@ -672,6 +733,7 @@ class CoreEval(private val program: CoreProgram) {
         private fun evalAbs(e: CoreCallExpr): CVal = when (val v = evalExpr(e.args[0])) {
             // 整数取负后回绕:INT_MIN 域取自身,与 rt 的 select(0-x) 一致。
             is CVal.I -> CVal.I(wrap(v.v.abs(), v.bits, e.span), v.bits)
+            is CVal.P -> phaseValue(v.v.abs(), v.type, e.span)
             is CVal.F -> CVal.F(v.v.abs())
             else -> throw abort(e.span, "def 求值：abs 的实参不是数值")
         }
@@ -680,6 +742,11 @@ class CoreEval(private val program: CoreProgram) {
             val span = e.span
             val a = evalExpr(e.args[0])
             val b = evalExpr(e.args[1])
+            if (a is CVal.P && b is CVal.P) {
+                if (a.type != b.type) throw abort(span, "def 求值：$op 的阶段整数类型不一致")
+                val takeA = if (op == "min") a.v < b.v else a.v > b.v
+                return if (takeA) a else b
+            }
             if (a is CVal.F && b is CVal.F) {
                 // 与 LowerBuiltin 一致：min(a,b)=a<b?a:b；max(a,b)=a<b?b:a。
                 // NaN 使比较为 false，signed zero 的选侧也因此保持一致。
@@ -791,6 +858,13 @@ class CoreEval(private val program: CoreProgram) {
         private fun bitsOf(type: SemaType, span: Span): SemaType.Bits =
             type as? SemaType.Bits ?: throw abort(span, "def 求值期望数值类型，实际 $type")
 
+        private fun phaseValue(v: BigInteger, type: SemaType.PhaseInt, span: Span): CVal.P {
+            if (type.sign == SemaType.PseudoSign.Unsigned && v.signum() < 0) {
+                throw abort(span, "def 求值：uint 运算产生负数 $v")
+            }
+            return CVal.P(v, type)
+        }
+
         /** 按宽度回绕到类型域:无符号 → [0, 2^w);有符号 → [-2^(w-1), 2^(w-1))(与运行时回绕一致)。 */
         private fun wrap(v: BigInteger, bits: SemaType.Bits, span: Span): BigInteger {
             val m = BigInteger.ONE.shiftLeft(bits.width)
@@ -829,7 +903,8 @@ class CoreEval(private val program: CoreProgram) {
             BinOp.Add -> if (l is CVal.S && r is CVal.S) CVal.S(l.v + r.v) else arith(e, l, r)
             BinOp.Sub, BinOp.Mul, BinOp.Div -> arith(e, l, r)
             BinOp.Mod -> {
-                if (l is CVal.I && r is CVal.I) CVal.I(l.v % r.v, l.bits)
+                if (l is CVal.P && r is CVal.P) arith(e, l, r)
+                else if (l is CVal.I && r is CVal.I) CVal.I(l.v % r.v, l.bits)
                 else throw abort(e.span, "def 求值:取模仅支持整数")
             }
 
@@ -851,6 +926,21 @@ class CoreEval(private val program: CoreProgram) {
         }
 
         private fun arith(e: CoreBinaryExpr, l: CVal, r: CVal): CVal {
+            if (l is CVal.P && r is CVal.P) {
+                if (l.type != r.type) throw abort(e.span, "def 求值：编译期整数两侧类型不一致")
+                if ((e.op == BinOp.Div || e.op == BinOp.Mod) && r.v.signum() == 0) {
+                    throw abort(e.span, "def 求值：编译期除零/取模零")
+                }
+                val raw = when (e.op) {
+                    BinOp.Add -> l.v + r.v
+                    BinOp.Sub -> l.v - r.v
+                    BinOp.Mul -> l.v * r.v
+                    BinOp.Div -> l.v / r.v
+                    BinOp.Mod -> l.v % r.v
+                    else -> throw abort(e.span, "def 求值：编译期整数不支持该算术")
+                }
+                return phaseValue(raw, l.type, e.span)
+            }
             if (l is CVal.F && r is CVal.F) {
                 if (l.v.format != r.v.format) throw abort(e.span, "def 求值：浮点两侧格式不一致")
                 return CVal.F(
@@ -882,6 +972,15 @@ class CoreEval(private val program: CoreProgram) {
         }
 
         private fun bitwise(e: CoreBinaryExpr, l: CVal, r: CVal): CVal {
+            if (l is CVal.P && r is CVal.P) {
+                if (l.type != r.type) throw abort(e.span, "def 求值：编译期整数两侧类型不一致")
+                val raw = when (e.op) {
+                    BinOp.BitAnd -> l.v.and(r.v)
+                    BinOp.BitOr -> l.v.or(r.v)
+                    else -> l.v.xor(r.v)
+                }
+                return phaseValue(raw, l.type, e.span)
+            }
             val a = l as? CVal.I ?: throw abort(e.span, "def 求值：按位操作数不是整数")
             val b = r as? CVal.I ?: throw abort(e.span, "def 求值：按位操作数不是整数")
             if (a.bits != b.bits) throw abort(e.span, "def 求值：按位两边宽度不一致")
@@ -919,6 +1018,10 @@ class CoreEval(private val program: CoreProgram) {
                     l.v.compareTo(r.v)
                 }
 
+                l is CVal.P && r is CVal.P -> {
+                    if (l.type != r.type) throw abort(e.span, "def 求值：编译期整数比较两侧类型不一致")
+                    l.v.compareTo(r.v)
+                }
                 l is CVal.F && r is CVal.F -> l.v.orderedCompare(r.v)
                 l is CVal.C && r is CVal.C -> l.v.compareTo(r.v)
                 else -> throw abort(e.span, "def 求值：比较操作数类型不匹配")
@@ -937,6 +1040,24 @@ class CoreEval(private val program: CoreProgram) {
 
         private fun cast(e: CoreCastExpr, v: CVal): CVal {
             val to = e.type as? SemaType.Bits ?: throw abort(e.span, "def 求值：转换目标不是数值类型 $e.type")
+            if (v is CVal.P) {
+                if (to.arith == NumArith.Float) throw abort(e.span, "def 求值：编译期整数第一版不能直接物化为浮点")
+                return when (e.kind) {
+                    ConversionKind.ValuePreserving -> {
+                        val unsigned = to.arith == NumArith.Unsigned
+                        val upper = BigInteger.ONE.shiftLeft(if (unsigned) to.width else to.width - 1)
+                        val min = if (unsigned) BigInteger.ZERO else upper.negate()
+                        val max = upper.subtract(BigInteger.ONE)
+                        if (v.v < min || v.v > max) {
+                            throw abort(e.span, "def 求值：编译期整数 ${v.v} 超出 i/u${to.width} 值域，as 不能保值物化")
+                        }
+                        CVal.I(v.v, to)
+                    }
+
+                    ConversionKind.Canonicalizing -> CVal.I(wrap(v.v, to, e.span), to)
+                    else -> throw abort(e.span, "def 求值：编译期整数只允许 as/to 物化")
+                }
+            }
             val targetIsFloat = to.arith == NumArith.Float
             if (e.kind == ConversionKind.Reinterpretation) {
                 when {
@@ -972,6 +1093,7 @@ class CoreEval(private val program: CoreProgram) {
 
         private fun literalOf(v: CVal, type: SemaType, span: Span): CoreExpr = when (v) {
             is CVal.I -> CoreIntLit(v.v, null, type, span)
+            is CVal.P -> CoreIntLit(v.v, null, v.type, span)
             is CVal.F -> CoreFloatLit(FloatLiteral.Raw(v.v), null, type, span)
             is CVal.B -> CoreBoolLit(v.v, type, span)
             is CVal.C -> CoreCharLit(v.v, type, span)

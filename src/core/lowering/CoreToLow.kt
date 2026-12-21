@@ -1627,6 +1627,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
     internal fun lowTypeOf(type: SemaType): LowType = when (type) {
         // 伪类型只存在于 Check 层;物化扫描保证不泄漏到这里(到达即 bug)。
         is SemaType.PseudoInt -> error("CoreToLow: 伪类型 ${if (type.unsigned) "uint" else "int"}(${type.value}) 未物化")
+        is SemaType.PhaseInt -> error("CoreToLow: 编译期整数 ${type.sign} 泄漏到运行时下降")
         // Var/AnyObj 只存在于泛型模板;单态化通道保证不泄漏到这里(到达即 bug)。
         is SemaType.Var -> error("CoreToLow: 泛型参数 ${type.name} 未单态化")
         // Self 只存在于契约身份签名;实现注册时已被具体类型替换(到达即 bug)。

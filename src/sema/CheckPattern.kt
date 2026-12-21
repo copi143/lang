@@ -98,7 +98,7 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
     var fieldDomAcc: Map<String, Domain>? = null
     var payloadDomAcc: PayloadDomains? = PayloadDomains(Domain.Empty, Domain.Empty)
     var payloadDomUnknown = false
-    var result: SemaType? = null
+    val armTypes = mutableListOf<Triple<StandardExpr, SemaType, Span>>()
 
     expr.arms.forEachIndexed { i, arm ->
         push()
@@ -177,22 +177,15 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
             restoreDomains(guardTrue)
         }
 
-        var t = withStatementEffects(
+        val t = withStatementEffects(
             arm.result.span,
             pipelineRoot = pipelineRoot(arm.result),
         ) { expr(arm.result, expected = expected) }
-        // 伪类型臂值按梯子即刻凝固(各臂不同值,不存在单一编译期值)。
-        t = settlePseudo(t) { materializeExpr(arm.result, it) }
         val armExits = isDivergingType(t) || exprNeverFallsThrough(arm.result)
+        armTypes += Triple(arm.result, t, arm.span)
         val armValDom = exprDomains[arm.result]
         val armFieldDom = exprFieldDomains[arm.result]
         val armPayDom = exprPayloads[arm.result]
-        // 发散臂不参与统一:match 的类型取其余臂(⊥ ∪ T = T)。发散 = never
-        // (fail 出口/空 match)与 VoidNever(臂尾跳转 return/leave——if 的
-        // 分支统一同例)。
-        if (result == null) result = t
-        else if (isDivergingType(result)) result = t
-        else if (!isDivergingType(t)) expect(arm.span, result, t)
         pop()
         val armOut = snapshotDomains()
 
@@ -217,6 +210,32 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
             remaining = if (m.all) Domain.Empty else subtract(remaining, m.set)
         }
     }
+
+    // 全部臂检查结束后统一类型：阶段臂优先吸附伪整数字面量臂，避免臂顺序决定默认宽度。
+    val phaseType = armTypes.firstNotNullOfOrNull { it.second as? SemaType.PhaseInt }
+    var result: SemaType? = null
+    for ((node, raw, span) in armTypes) {
+        var t = raw
+        val diverging = isDivergingType(t)
+        val exits = diverging || exprNeverFallsThrough(node)
+        if (exits && !diverging) {
+            // 不可达尾字面量不是正常结果类型，但仍须完成默认物化，不能留下 PseudoInt。
+            settlePseudo(t) { materializeExpr(node, it) }
+            continue
+        }
+        if (!exits) {
+            if (phaseType != null && t is SemaType.PseudoInt) {
+                materializePhaseExpr(node, phaseType)
+                t = phaseType
+            } else {
+                t = settlePseudo(t) { materializeExpr(node, it) }
+            }
+        }
+        if (result == null) result = t
+        else if (isDivergingType(result)) result = t
+        else if (!exits) expect(span, result, t)
+    }
+    if (result == null && armTypes.isNotEmpty()) result = SemaType.Never
 
     val exhaustive = scrutValid && expr.arms.last().guard == null && isEmpty(remaining)
     expr.exhaustive = exhaustive

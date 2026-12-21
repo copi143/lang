@@ -48,6 +48,9 @@ internal fun Check.registerContract(decl: ContractDecl, program: Program) {
             // 首参数 = 方法形态(方法式可用);其他参数位 = 限定式按该位实参定位;
             // 仅返回位 = 构造形态(限定式按期望类型定位)。
             val ret = sig.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
+            if (ret is SemaType.PhaseInt || params.any { it is SemaType.PhaseInt }) {
+                diagnostics.error(Category.Type, sig.span, "契约签名不能包含编译期整数 int/sint/uint")
+            }
             val hasSelf = params.any { containsSelf(it) } || containsSelf(ret)
             if (!hasSelf) {
                 diagnostics.error(

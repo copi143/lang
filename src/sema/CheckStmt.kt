@@ -114,6 +114,7 @@ internal fun Check.bindStmt(stmt: BindStmt) {
     }
     val valueTy = expr(stmt.value, expected = declaredTy)
     val ty = declaredTy ?: valueTy
+    validatePhaseBinding(ty, stmt.span)
     expect(stmt.value.span, ty, valueTy)
     requireMarkVal(stmt.kind, ty, stmt.span)
     val symbol = LocalSymbol(stmt.name, ty, stmt.kind)

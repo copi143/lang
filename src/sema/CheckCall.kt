@@ -533,18 +533,39 @@ internal fun Check.absMinMaxCall(name: String, expr: CallExpr, args: List<Standa
         args.forEach { expr(it) }
         return SemaType.Error
     }
-    val ts = args.map { e ->
-        var t = expr(e, expected = (expected as? SemaType.Bits))
-        // 伪值按梯子凝固(无期望时同型检查需要具体宽度)。
-        if (t is SemaType.PseudoInt) {
-            val target = ladderOf(t.value, t.sign)
-            materializeExpr(e, target)
-            t = target
+    val ts = mutableListOf<SemaType>()
+    args.forEachIndexed { i, e ->
+        val hint = when {
+            i > 0 -> ts[0].takeIf { it is SemaType.Bits || it is SemaType.PhaseInt }
+            else -> expected?.takeIf { it is SemaType.Bits || it is SemaType.PhaseInt }
         }
-        t
+        val t = expr(e, expected = hint)
+        ts += t
+    }
+    val common = ts.firstOrNull { it is SemaType.PhaseInt }
+        ?: ts[0].takeIf { it is SemaType.Bits && it.arith != NumArith.Float }
+    for (i in ts.indices) {
+        val pseudo = ts[i] as? SemaType.PseudoInt ?: continue
+        when (common) {
+            is SemaType.PhaseInt -> {
+                materializePhaseExpr(args[i], common)
+                ts[i] = common
+            }
+
+            is SemaType.Bits -> {
+                materializeExpr(args[i], common)
+                ts[i] = common
+            }
+
+            else -> {
+                val target = ladderOf(pseudo.value, pseudo.sign)
+                materializeExpr(args[i], target)
+                ts[i] = target
+            }
+        }
     }
     val t0 = ts[0]
-    if (t0 !is SemaType.Bits || t0.arith == NumArith.None) {
+    if ((t0 !is SemaType.Bits || t0.arith == NumArith.None) && t0 !is SemaType.PhaseInt) {
         diagnostics.error(Category.Type, args[0].span, "$name 只支持数值类型")
         return SemaType.Error
     }

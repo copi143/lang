@@ -1427,7 +1427,11 @@ class Check(
     ): ConstVal? = when (e) {
         is StringLit -> ConstVal.S(e.value)
         is BoolLit -> ConstVal.B(e.value)
-        is IntLit -> ConstVal.I(e.value)
+        is IntLit -> ConstVal.I(
+            e.value,
+            e.type as? SemaType.PhaseInt,
+            (e.type as? SemaType.Bits) ?: e.tag?.let { bitsTypeOf(it) },
+        )
         is BuiltinPathExpr -> {
             val lit = lumos.builtin.BuiltinValues.byPath[e.segments]
             if (lit != null) {
@@ -1530,6 +1534,8 @@ class Check(
             null
         }
 
+        is CastExpr -> constEvalCast(e, where, env, defOk)
+
         else -> {
             diagnostics.error(
                 Category.Unimplemented, e.span,
@@ -1537,6 +1543,36 @@ class Check(
             )
             null
         }
+    }
+
+    private fun constEvalCast(e: CastExpr, where: String, env: MutableMap<String, ConstVal>, defOk: Boolean): ConstVal? {
+        val value = constEval(e.inner, where, env, defOk) as? ConstVal.I ?: return null
+        val phase = value.phase ?: e.inner.type as? SemaType.PhaseInt
+        val target = resolveType(e.target) as? SemaType.Bits
+        if (phase == null || target == null || target.arith == NumArith.Float ||
+            (e.op != CastOp.As && e.op != CastOp.To)
+        ) {
+            diagnostics.error(Category.Type, e.span, "$where 仅支持编译期整数经 as/to 物化为定宽整数")
+            return null
+        }
+        val unsigned = target.arith == NumArith.Unsigned
+        val upper = java.math.BigInteger.ONE.shiftLeft(if (unsigned) target.width else target.width - 1)
+        val min = if (unsigned) java.math.BigInteger.ZERO else upper.negate()
+        val max = upper.subtract(java.math.BigInteger.ONE)
+        if (e.op == CastOp.As) {
+            if (value.v < min || value.v > max) {
+                diagnostics.error(Category.Type, e.span, "$where 的编译期整数 ${value.v} 超出目标值域，as 不能保值")
+                return null
+            }
+            return ConstVal.I(value.v, bits = target)
+        }
+        val modulus = java.math.BigInteger.ONE.shiftLeft(target.width)
+        val wrapped = if (unsigned) {
+            value.v.mod(modulus)
+        } else {
+            value.v.add(upper).mod(modulus).subtract(upper)
+        }
+        return ConstVal.I(wrapped, bits = target)
     }
 
     /**
@@ -1585,7 +1621,10 @@ class Check(
             )
             return null
         }
-        val bound = decl.params.withIndex().associate { (i, p) -> p.name to argVals[i]!! }
+        val bound = mutableMapOf<String, ConstVal>()
+        for ((i, p) in decl.params.withIndex()) {
+            bound[p.name] = coerceConstToDeclType(argVals[i]!!, decl.semaParams?.getOrNull(i), e.args[i].span) ?: return null
+        }
         return evalDefCall(decl, bound, "$where 的 def 调用")
     }
 
@@ -1593,7 +1632,40 @@ class Check(
     private fun constValMatches(v: ConstVal, t: SemaType?): Boolean = when (v) {
         is ConstVal.S -> t is SemaType.Str
         is ConstVal.B -> t == SemaType.Bool
-        is ConstVal.I -> t is SemaType.Bits || t is SemaType.PseudoInt
+        is ConstVal.I -> when (t) {
+            is SemaType.PhaseInt -> v.bits == null &&
+                phaseSignCompatible(v.phase?.sign ?: SemaType.PseudoSign.Undecided, t) &&
+                (t.sign != SemaType.PseudoSign.Unsigned || v.v.signum() >= 0)
+
+            is SemaType.Bits -> v.phase == null && (v.bits == null || v.bits == t) &&
+                (v.bits != null || constFitsBits(v.v, t))
+
+            else -> t is SemaType.PseudoInt && v.phase == null && v.bits == null
+        }
+    }
+
+    private fun constFitsBits(v: java.math.BigInteger, bits: SemaType.Bits): Boolean {
+        if (bits.arith == NumArith.Float) return false
+        val unsigned = bits.arith == NumArith.Unsigned
+        val upper = java.math.BigInteger.ONE.shiftLeft(if (unsigned) bits.width else bits.width - 1)
+        val min = if (unsigned) java.math.BigInteger.ZERO else upper.negate()
+        return v >= min && v < upper
+    }
+
+    private fun coerceConstToDeclType(v: ConstVal, t: SemaType?, span: Span): ConstVal? {
+        if (t is SemaType.Bits && t.arith != NumArith.Float) {
+            val i = v as? ConstVal.I ?: return null
+            if (i.phase != null || (i.bits != null && i.bits != t) || !constFitsBits(i.v, t)) return null
+            return ConstVal.I(i.v, bits = t)
+        }
+        if (t !is SemaType.PhaseInt) return v
+        val i = v as? ConstVal.I ?: return null
+        if (i.bits != null) return null
+        if (t.sign == SemaType.PseudoSign.Unsigned && i.v.signum() < 0) {
+            diagnostics.error(Category.Type, span, "uint 不能保存负数 ${i.v}")
+            return null
+        }
+        return ConstVal.I(i.v, t)
     }
 
     /**
@@ -1631,7 +1703,7 @@ class Check(
     private fun evalDefBody(fn: FunDecl, bound: Map<String, ConstVal>, where: String): ConstVal? {
         val env = bound.toMutableMap()
         return when (val flow = evalDefStmts(fn.body.stmts, env, where)) {
-            is DefFlow.Ret -> flow.v
+            is DefFlow.Ret -> coerceConstToDeclType(flow.v, fn.semaReturnType, fn.body.span)
             is DefFlow.Fall -> {
                 diagnostics.error(Category.Type, fn.body.span, "$where 的 def 函数 ${fn.name} 未 return 值(体自然结束)")
                 null
@@ -1786,9 +1858,14 @@ class Check(
     }
 
     private fun constEvalBinary(e: BinaryExpr, where: String, env: MutableMap<String, ConstVal>, defOk: Boolean): ConstVal? {
-        val l = constEval(e.left, where, env, defOk)
+        val l = constEval(e.left, where, env, defOk) ?: return null
+        if (e.op == BinOp.BoolAnd || e.op == BinOp.BoolOr) {
+            val lb = l as? ConstVal.B ?: return typeMismatch(e.span, where)
+            if (e.op == BinOp.BoolAnd && !lb.v) return ConstVal.B(false)
+            if (e.op == BinOp.BoolOr && lb.v) return ConstVal.B(true)
+        }
         val r = constEval(e.right, where, env, defOk)
-        if (l == null || r == null) return null
+        if (r == null) return null
         // 整数算术与位运算(def 求值域的数值面;除零点名,与 CoreEval 同纪律)。
         fun ints(op: String, f: (java.math.BigInteger, java.math.BigInteger) -> java.math.BigInteger): ConstVal? {
             val li = l as? ConstVal.I ?: return typeMismatch(e.span, where)
@@ -1797,7 +1874,23 @@ class Check(
                 diagnostics.error(Category.Type, e.span, "$where 的 $op 除零")
                 return null
             }
-            return ConstVal.I(f(li.v, ri.v))
+            var raw = f(li.v, ri.v)
+            val phase = e.type as? SemaType.PhaseInt ?: li.phase ?: ri.phase
+            val bits = if (phase == null) e.type as? SemaType.Bits ?: li.bits ?: ri.bits else null
+            if (phase?.sign == SemaType.PseudoSign.Unsigned && raw.signum() < 0) {
+                diagnostics.error(Category.Type, e.span, "$where 的 uint 运算产生负数 $raw")
+                return null
+            }
+            if (bits != null && bits.arith != NumArith.Float) {
+                val unsigned = bits.arith == NumArith.Unsigned
+                val upper = java.math.BigInteger.ONE.shiftLeft(if (unsigned) bits.width else bits.width - 1)
+                raw = if (unsigned) {
+                    raw.mod(java.math.BigInteger.ONE.shiftLeft(bits.width))
+                } else {
+                    raw.add(upper).mod(java.math.BigInteger.ONE.shiftLeft(bits.width)).subtract(upper)
+                }
+            }
+            return ConstVal.I(raw, phase, bits)
         }
 
         fun ordered(f: (Int) -> Boolean): ConstVal? = when {
@@ -1806,24 +1899,29 @@ class Check(
             else -> typeMismatch(e.span, where)
         }
 
+        fun valuesEqual(): Boolean = when {
+            l is ConstVal.I && r is ConstVal.I -> l.v == r.v
+            else -> l == r
+        }
+
         return when (e.op) {
             BinOp.Add -> when {
                 l is ConstVal.S && r is ConstVal.S -> ConstVal.S(l.v + r.v)
-                l is ConstVal.I && r is ConstVal.I -> ConstVal.I(l.v.add(r.v))
+                l is ConstVal.I && r is ConstVal.I -> ints("加法") { a, b -> a.add(b) }
                 else -> typeMismatch(e.span, where)
             }
 
             BinOp.Sub -> ints("减法", java.math.BigInteger::subtract)
             BinOp.Mul -> ints("乘法", java.math.BigInteger::multiply)
             BinOp.Div -> ints("除法", java.math.BigInteger::divide)
-            BinOp.Mod -> ints("取余", java.math.BigInteger::mod)
+            BinOp.Mod -> ints("取余") { a, b -> a.remainder(b) }
             BinOp.BitAnd -> ints("按位与", java.math.BigInteger::and)
             BinOp.BitOr -> ints("按位或", java.math.BigInteger::or)
             BinOp.BitXor -> ints("按位异或", java.math.BigInteger::xor)
             BinOp.Shl -> ints("左移") { a, b -> a.shiftLeft(b.intValueExact()) }
             BinOp.Shr -> ints("右移") { a, b -> a.shiftRight(b.intValueExact()) }
-            BinOp.Eq -> ConstVal.B(l == r)
-            BinOp.Ne -> ConstVal.B(l != r)
+            BinOp.Eq -> ConstVal.B(valuesEqual())
+            BinOp.Ne -> ConstVal.B(!valuesEqual())
             BinOp.Lt -> ordered { it < 0 }
             BinOp.Le -> ordered { it <= 0 }
             BinOp.Gt -> ordered { it > 0 }
@@ -1863,7 +1961,11 @@ class Check(
 internal sealed interface ConstVal {
     data class S(val v: String) : ConstVal
     data class B(val v: Boolean) : ConstVal
-    data class I(val v: java.math.BigInteger) : ConstVal
+    data class I(
+        val v: java.math.BigInteger,
+        val phase: SemaType.PhaseInt? = null,
+        val bits: SemaType.Bits? = null,
+    ) : ConstVal
 }
 
 /**

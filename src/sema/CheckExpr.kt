@@ -297,6 +297,15 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         recordExprDomain(expr, expected)
         return expected
     }
+    if (ty is SemaType.PseudoInt && expected is SemaType.PhaseInt) {
+        if (!phaseSignCompatible(ty.sign, expected)) {
+            diagnostics.error(Category.Type, expr.span, "整数值的显式符号与 ${TypeDisplay.type(expected)} 冲突")
+        }
+        validatePhaseValue(expr.span, ty.value, expected)
+        materializePhaseExpr(expr, expected)
+        expr.type = expected
+        return expected
+    }
     // 伪值 × 泛型参数:整棵字面量树吸收为 Var 类型(值域检查推迟到单态化替换)。
     if (ty is SemaType.PseudoInt && expected is SemaType.Var) {
         absorbPseudoIntoVar(expr, expected)
@@ -456,6 +465,12 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
                     "vararg ffi 函数只能直接调用,不能作为函数值(适配器是固定元数)",
                 )
                 SemaType.Error
+            } else if (s.type.isPhaseOnly) {
+                diagnostics.error(
+                    Category.Unimplemented, expr.span,
+                    "签名含 int/sint/uint 的 def 是编译期专用函数，只能直接调用，不能作为函数值",
+                )
+                SemaType.Error
             } else if (s.paramKinds.any { it != BindKind.Val }) {
                 diagnostics.error(Category.Unimplemented, expr.span, "带 var 参数的函数不能作为函数值")
                 SemaType.Error
@@ -598,7 +613,7 @@ internal fun Check.wrapExpr(expr: WrapExpr, expected: SemaType?): SemaType {
 internal fun Check.unaryMinus(expr: UnaryMinus, expected: SemaType?): SemaType {
     // 期望透传给内侧无后缀字面量(or -1 的 -1 适配 ok 类型);
     // 无符期望下取负仍由能力检查拒绝。
-    val t = expr(expr.inner, expected = expected?.takeIf { e -> e is SemaType.Bits })
+    val t = expr(expr.inner, expected = expected?.takeIf { e -> e is SemaType.Bits || e is SemaType.PhaseInt })
     // 元组逐元素取负。
     if (Tuples.isTuple(t)) {
         val elems = Tuples.elements((t as SemaType.Struct).name) ?: return SemaType.Error
@@ -613,6 +628,12 @@ internal fun Check.unaryMinus(expr: UnaryMinus, expected: SemaType?): SemaType {
     if (t is SemaType.PseudoInt) {
         expr.type = SemaType.PseudoInt(t.value.negate(), t.sign)
         return expr.type as SemaType.PseudoInt
+    }
+    if (t is SemaType.PhaseInt) {
+        return if (t.sign == SemaType.PseudoSign.Unsigned) {
+            diagnostics.error(Category.Type, expr.span, "uint 不能取负，请改用 sint/int")
+            SemaType.Error
+        } else t
     }
     // 取负要求算术能力(浮点/有符号整数;无符号取负无值语义)。
     return if (t !is SemaType.Bits || (t.arith != NumArith.Float && t.arith != NumArith.Signed)) {
@@ -747,6 +768,12 @@ internal fun Check.notExpr(expr: NotExpr, expected: SemaType?): SemaType {
         expr.type = folded
         return folded
     }
+    if (t is SemaType.PhaseInt) {
+        return if (t.sign == SemaType.PseudoSign.Unsigned) {
+            diagnostics.error(Category.Type, expr.span, "uint 的按位非会产生负数，请改用 sint/int")
+            SemaType.Error
+        } else t
+    }
     // 整数按位非要求 bitwise 能力（整数开、浮点关）。
     return if (t is SemaType.Bits && t.bitwise) {
         t
@@ -789,6 +816,23 @@ internal fun Check.castExpr(expr: CastExpr): SemaType {
         }
         expr.type = from
         return from
+    }
+    if (from is SemaType.PhaseInt) {
+        val target = to as? SemaType.Bits
+        if (target != null && target.arith != NumArith.Float &&
+            (expr.op == CastOp.As || expr.op == CastOp.To)
+        ) {
+            return to
+        }
+        diagnostics.error(
+            Category.Type, expr.span,
+            "编译期整数只能用 as/to 显式物化为 iN/uN（as 检查值保持，to 按目标宽度回绕）",
+        )
+        return SemaType.Error
+    }
+    if (to is SemaType.PhaseInt) {
+        diagnostics.error(Category.Type, expr.span, "运行时/定宽整数不能隐式升级为编译期整数，请使用编译期字面量或 def")
+        return SemaType.Error
     }
     // 伪源按值域梯子物化(不是转换目标!)——转换合法性由 cast 规则分类,
     // 例如 300 as u8 是 i32→u8 的域检查,而不是把 300 塞进 u8。
@@ -1123,7 +1167,11 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
     // 双侧字面量协同:无后缀字面量按对侧数值类型适配(a + 1、1 + a_i64 同样工作)。
     // 仅算术与按位——移位量恒 i32、比较走自身的提升规则、逻辑是 bool,都不参与。
     val literalCoOp = expr.op in ARITH_BIT_OPS
-    val rHint = (l0 as? SemaType.Bits)?.takeIf { literalCoOp && unsuffixedLiteral(expr.right) }
+    val rHint = when (val hint = l0) {
+        is SemaType.Bits -> hint.takeIf { literalCoOp && unsuffixedLiteral(expr.right) }
+        is SemaType.PhaseInt -> hint.takeIf { literalCoOp && unsuffixedLiteral(expr.right) }
+        else -> null
+    }
     val (rChecked, rEffects) = probeEffects { expr(expr.right, expected = rHint) }
     if (isLogic) {
         val afterRight = snapshotDomains()
@@ -1149,6 +1197,7 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
     if (literalCoOp && l0 != r && unsuffixedLiteral(expr.left) && r is SemaType.Bits) {
         adaptLiteral(expr.left, r)?.let { l = it }
     }
+    phaseBinary(expr, l, r)?.let { return it }
     // 伪类型(int)归一:移位量恒 i32;一侧伪一侧具体 → 物化到具体侧;
     // 双伪的算术/按位折叠出新伪值(带值传播),比较按值定型 Bool。
     if ((expr.op == BinOp.Shl || expr.op == BinOp.Shr || expr.op == BinOp.Rol || expr.op == BinOp.Ror) &&
@@ -2016,7 +2065,14 @@ internal fun Check.ifExpr(expr: IfExpr, expected: SemaType?): SemaType {
         else -> restoreDomains(mergeDomains(thenOut, elseOut))
     }
 
-    // 伪类型分支按值域梯子即刻凝固(分支各自物化;宽度不一由下方 expect 点名)。
+    if (thenTy is SemaType.PhaseInt && elseTy is SemaType.PseudoInt) {
+        materializePhaseBlockValue(expr.elseBlock, thenTy)
+        elseTy = thenTy
+    } else if (elseTy is SemaType.PhaseInt && thenTy is SemaType.PseudoInt) {
+        materializePhaseBlockValue(expr.thenBlock, elseTy)
+        thenTy = elseTy
+    }
+    // 其余伪类型分支按值域梯子即刻凝固(阶段分支已在上方吸附)。
     thenTy = settlePseudo(thenTy) { materializeBlockValue(expr.thenBlock, it) }
     elseTy = settlePseudo(elseTy) { materializeBlockValue(expr.elseBlock, it) }
     val valDom = unionOrNull(thenValDom, elseValDom)
@@ -2271,6 +2327,15 @@ internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     // lambda 的函数类型:返回类型是 T or E 且出口值经由立即处理型值(未收束的 or 链)时是立即处理型
     // (与具名函数同律:调用结果必须就地处理);否则返回的是普通值——即使值本身是 Result(as Result
     // 得到的),也不继承立即处理契约。
+    if (ret is SemaType.PhaseInt || paramTypes.any { it is SemaType.PhaseInt } ||
+        ctx.captureOrder.any { it.type is SemaType.PhaseInt }
+    ) {
+        diagnostics.error(
+            Category.Type, expr.span,
+            "lambda/函数值不能携带编译期整数参数、返回值或捕获，请使用编译期专用 def 并直接调用",
+        )
+        return SemaType.Error
+    }
     val funTy = SemaType.Fun(paramTypes, ret, ctx.color, immediate = ret is SemaType.Or && ctx.retImmediate)
     expr.inferredRetType = ret
     expr.inferredColor = ctx.color
@@ -2467,6 +2532,21 @@ internal fun Check.sameNumeric(expr: BinaryExpr, l: SemaType, r: SemaType): Sema
 
 /** 无后缀整数字面量在期望位置自适应期望类型(带值域检查);无期望时默认 i32。 */
 internal fun Check.intLitType(lit: IntLit, expected: SemaType? = null): SemaType {
+    if (expected is SemaType.PhaseInt) {
+        val sign = when (lit.tag) {
+            null -> SemaType.PseudoSign.Undecided
+            "i" -> SemaType.PseudoSign.Signed
+            "u" -> SemaType.PseudoSign.Unsigned
+            else -> null
+        }
+        if (sign != null) {
+            if (!phaseSignCompatible(sign, expected)) {
+                diagnostics.error(Category.Type, lit.span, "字面量符号与 ${TypeDisplay.type(expected)} 冲突")
+                return SemaType.Error
+            }
+            return if (validatePhaseValue(lit.span, lit.value, expected)) expected else SemaType.Error
+        }
+    }
     if (lit.tag == null) {
         val exp = expected as? SemaType.Bits
         if (exp != null && exp.arith != NumArith.Float) {

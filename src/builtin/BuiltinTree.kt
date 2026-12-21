@@ -19,7 +19,7 @@ object BuiltinTree {
         val m = mutableMapOf<List<String>, SemaType>()
         for ((name, sema) in BuiltinTypes.byName) {
             val segments = when (sema) {
-                is SemaType.Bits -> path("types.num.$name")
+                is SemaType.Bits, is SemaType.PhaseInt -> path("types.num.$name")
                 SemaType.Bool -> path("types.logic.bool")
                 SemaType.Char -> path("types.text.char")
                 SemaType.Str -> path("types.text.string")

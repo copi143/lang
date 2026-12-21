@@ -46,6 +46,9 @@ sealed interface SemaType {
         override fun hashCode(): Int = sign.hashCode() * 31 + PseudoInt::class.hashCode()
     }
 
+    /** 编译期整数：值由 BigInteger 承载，无运行时表示；int/sint/uint 分别对应三种符号约束。 */
+    data class PhaseInt(val sign: PseudoSign) : SemaType
+
     /** 泛型类型参数(泛型体的符号化检查里作为不透明类型流动;单态化时替换)。 */
     data class Var(val name: String) : SemaType
 
@@ -138,6 +141,9 @@ sealed interface SemaType {
         val USIZE = Bits(64, bitwise = true, shift = true, arith = NumArith.Unsigned)
         /** 指针偏移/索引差值(有符号,固定 64 位);ptr - ptr、负偏移等语义域。 */
         val ISIZE = Bits(64, bitwise = true, shift = true, arith = NumArith.Signed)
+        val INT = PhaseInt(PseudoSign.Undecided)
+        val SINT = PhaseInt(PseudoSign.Signed)
+        val UINT = PhaseInt(PseudoSign.Unsigned)
     }
 }
 
@@ -173,6 +179,27 @@ enum class NumArith { None, Signed, Unsigned, Float }
 
 /** 数值类型（Bits;arith 能力可为 None——仅按位类型也属于数值域）。 */
 val SemaType.isNumeric: Boolean get() = this is SemaType.Bits
+
+/** 阶段整数只存在于编译期求值域，不提供运行时数值表示。 */
+val SemaType.isPhaseInt: Boolean get() = this is SemaType.PhaseInt
+
+/** 防御性泄漏扫描：复合类型中的阶段整数同样没有运行时表示。 */
+val SemaType.containsPhaseInt: Boolean
+    get() = when (this) {
+        is SemaType.PhaseInt -> true
+        is SemaType.Array -> elem.containsPhaseInt
+        is SemaType.Map -> key.containsPhaseInt || value.containsPhaseInt
+        is SemaType.Or -> ok.containsPhaseInt || err.containsPhaseInt
+        is SemaType.Ptr -> elem.containsPhaseInt
+        is SemaType.Addr -> elem.containsPhaseInt
+        is SemaType.Mut -> elem.containsPhaseInt
+        is SemaType.Fun -> ret.containsPhaseInt || params.any { it.containsPhaseInt }
+        else -> false
+    }
+
+/** 签名直接携带阶段类型的 def 是编译期专用函数；容器/函数类型嵌套形态由 Check 另行拒绝。 */
+val SemaType.Fun.isPhaseOnly: Boolean
+    get() = color == Color.Def && (ret is SemaType.PhaseInt || params.any { it is SemaType.PhaseInt })
 
 /** 无符号整数（扩展/舍入/比较/除法选零扩展一侧）；char 是标量值，按非负处理。 */
 val SemaType.isUnsignedInt: Boolean get() = (this as? SemaType.Bits)?.arith == NumArith.Unsigned || this == SemaType.Char

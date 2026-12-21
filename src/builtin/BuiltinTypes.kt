@@ -73,6 +73,10 @@ object BuiltinTypes {
         for (w in intDisplayWidths) add(intDecl(w, NumArith.Signed))
         for (w in intDisplayWidths) add(intDecl(w, NumArith.Unsigned))
         for (w in floatDisplayWidths) add(floatDecl(w))
+        // —— 编译期整数(语义域：不参与定宽布局、字面量后缀或运行时 ABI) ——
+        add(Decl("int", SemaType.INT, "任意精度编译期整数(符号性未定)", semanticDomain = true))
+        add(Decl("sint", SemaType.SINT, "任意精度有符号编译期整数", semanticDomain = true))
+        add(Decl("uint", SemaType.UINT, "任意精度非负编译期整数", semanticDomain = true))
         // —— 语义域与非数值族(手写:名字/语义不进数值模板) ——
         add(Decl("bool", SemaType.Bool, "命题类型(逻辑与判等,无数值语义)", layoutScalar = true))
         add(Decl("char", SemaType.Char, "Unicode 标量值", layoutScalar = true))

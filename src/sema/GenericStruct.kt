@@ -21,6 +21,10 @@ internal fun mangleStruct(name: String, args: List<SemaType>): String =
 
 /** 实例化泛型 struct:字段 sema 替换、具体声明入表；同一实参集只生成一次。 */
 internal fun Check.instantiateStruct(decl: StructDecl, args: List<SemaType>, span: Span): SemaType {
+    if (args.any { it is SemaType.PhaseInt }) {
+        diagnostics.error(Category.Unimplemented, span, "编译期整数不能作为泛型 struct 类型实参，请先物化为定宽整数")
+        return SemaType.Error
+    }
     val mangled = mangleStruct(decl.name, args)
     if (mangled !in structs) {
         // 自足实例化：签名解析可能早于 checkDecls 的模板符号化——缺 sema 就地补

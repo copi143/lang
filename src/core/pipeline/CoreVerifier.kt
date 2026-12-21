@@ -527,8 +527,10 @@ class CoreVerifier(private val program: CoreProgram) {
                 // 分派):classify 只认类型对(给 Canonicalizing),此处豁免一致。
                 val bitcastFloatInt = expr.kind == ConversionKind.Reinterpretation &&
                     ConversionClassify.isFloatIntBitcastPair(expr.inner.type, target)
+                val phaseMaterialization = expr.inner.type is SemaType.PhaseInt && target is SemaType.Bits &&
+                    (expr.kind == ConversionKind.ValuePreserving || expr.kind == ConversionKind.Canonicalizing)
                 failIf(
-                    (expect == null || expr.kind != expect) && !bitcastFloatInt,
+                    (expect == null || expr.kind != expect) && !bitcastFloatInt && !phaseMaterialization,
                     stage,
                     "core-cast-kind",
                     expr.span,

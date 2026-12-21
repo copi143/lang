@@ -197,6 +197,11 @@ data class CoreFunction(
     val envDeps: List<lumos.ast.EnvDep> = emptyList(),
 )
 
+/** CoreEval 后必须消去的编译期专用 def；普通双模式 def 不受影响。 */
+val CoreFunction.phaseOnly: Boolean
+    get() = color == Color.Def &&
+        (retType is SemaType.PhaseInt || sourceParams.any { it.type is SemaType.PhaseInt })
+
 /** Core 分析 pass 的完成状态；每个标记只由对应 pass 写入。 */
 data class CoreAnalysisState(
     val lastUseComplete: Boolean = false,

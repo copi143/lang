@@ -923,6 +923,9 @@ class Desugar(
                 inner
             } else {
                 val kind = when {
+                    inner.type is SemaType.PhaseInt && target is SemaType.Bits ->
+                        if (expr.op == CastOp.As) ConversionKind.ValuePreserving else ConversionKind.Canonicalizing
+
                     // 同宽浮点↔整数位重解释(Check 的 castOpMatches 已放行):
                     // kind 穿到 Core,下降层按 Reinterpretation 出 BitCast。
                     expr.op == CastOp.Bitcast &&

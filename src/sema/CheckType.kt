@@ -81,7 +81,10 @@ internal fun Check.resolveType(
             val t = resolveType(f.type)
             Tuples.TupleField(f.label, t)
         }
-        if (fields.any { it.type is SemaType.Or }) {
+        if (fields.any { it.type is SemaType.PhaseInt }) {
+            diagnostics.error(Category.Type, ast.span, "元组不能存储编译期整数，请先物化为定宽整数")
+            SemaType.Error
+        } else if (fields.any { it.type is SemaType.Or }) {
             diagnostics.error(Category.Type, ast.span, "元组元素暂不支持 T or E")
             SemaType.Error
         } else if (fields.any { it.type == SemaType.Unit || it.type == SemaType.Never }) {
@@ -98,6 +101,11 @@ internal fun Check.resolveType(
             SemaType.Error
         }
 
+        is SemaType.PhaseInt -> {
+            diagnostics.error(Category.Type, ast.span, "mut[T] 不能存储编译期整数")
+            SemaType.Error
+        }
+
         SemaType.Unit, SemaType.Never -> {
             diagnostics.error(Category.Type, ast.span, "mut[T] 的元素不能是 unit/never(零大小槽位 v1 未开放)")
             SemaType.Error
@@ -111,7 +119,12 @@ internal fun Check.resolveType(
     is FunType -> {
         val params = ast.params.map { resolveType(it) }
         val ret = ast.ret?.let { resolveType(it) } ?: SemaType.Unit
-        SemaType.Fun(params, ret, ast.color, immediate = ast.ret?.unwrapped is OrType)
+        if (ret is SemaType.PhaseInt || params.any { it is SemaType.PhaseInt }) {
+            diagnostics.error(Category.Type, ast.span, "编译期专用 def 只能直接调用，不能构造函数值类型")
+            SemaType.Error
+        } else {
+            SemaType.Fun(params, ret, ast.color, immediate = ast.ret?.unwrapped is OrType)
+        }
     }
 
     is NamedType -> {
@@ -250,7 +263,10 @@ internal fun Check.resolveType(
                 } else {
                     val ok = resolveType(ast.args[0])
                     val err = resolveType(ast.args[1])
-                    if (ok is SemaType.Mark || err is SemaType.Mark) {
+                    if (ok is SemaType.PhaseInt || err is SemaType.PhaseInt) {
+                        diagnostics.error(Category.Result, ast.span, "Result 不能存储编译期整数，请先物化为定宽整数")
+                        SemaType.Error
+                    } else if (ok is SemaType.Mark || err is SemaType.Mark) {
                         diagnostics.error(Category.Result, ast.span, "标记不能出现在 Result 里")
                         SemaType.Error
                     } else if (ok == SemaType.Never || err == SemaType.Never) {
@@ -395,6 +411,11 @@ internal fun Check.resolveType(
     is PtrType -> when (val inner = resolveType(ast.inner)) {
         is SemaType.Error -> SemaType.Error
 
+        is SemaType.PhaseInt -> {
+            diagnostics.error(Category.Type, ast.span, "指针元素不能是编译期整数")
+            SemaType.Error
+        }
+
         // &T 承诺"存在一个有效元素";unit/never 是零大小/无值,元素无意义。
         // 裸地址(无内容主张)用 *never(承诺光谱最底极)。
         SemaType.Unit, SemaType.Never -> {
@@ -410,7 +431,11 @@ internal fun Check.resolveType(
 
     is AddrType -> {
         val inner = resolveType(ast.inner)
-        if (inner is SemaType.Error) SemaType.Error else SemaType.Addr(inner)
+        if (inner is SemaType.Error) SemaType.Error
+        else if (inner is SemaType.PhaseInt) {
+            diagnostics.error(Category.Type, ast.span, "裸地址元素不能是编译期整数")
+            SemaType.Error
+        } else SemaType.Addr(inner)
     }
 
     is ParenType -> {
@@ -476,7 +501,10 @@ internal fun Check.resolveType(
         )
         val ok = resolveType(ast.ok)
         val err = resolveType(ast.err)
-        if (ok is SemaType.Mark || err is SemaType.Mark) {
+        if (ok is SemaType.PhaseInt || err is SemaType.PhaseInt) {
+            diagnostics.error(Category.Result, ast.span, "T or E 不能携带编译期整数，请先物化为定宽整数")
+            SemaType.Error
+        } else if (ok is SemaType.Mark || err is SemaType.Mark) {
             diagnostics.error(Category.Result, ast.span, "标记不能出现在 T or E 里")
             SemaType.Error
         } else if (ok == SemaType.Never || err == SemaType.Never) {

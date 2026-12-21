@@ -302,6 +302,13 @@ internal fun Check.genericCall(
         unifyGeneric(substituteVars(retTy, bindings), expected, bindings)
         lastGenericExpectBound = decl.genericParams.count { it in bindings } > boundBefore
     }
+    if (bindings.values.any { it is SemaType.PhaseInt }) {
+        diagnostics.error(
+            Category.Unimplemented, expr.span,
+            "编译期整数第一版不能作为泛型类型实参，请先 as/to 物化为定宽整数",
+        )
+        return SemaType.Error
+    }
     val missing = decl.genericParams.filter { it !in bindings }
     if (missing.isNotEmpty()) {
         diagnostics.error(

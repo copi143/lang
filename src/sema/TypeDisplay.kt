@@ -11,6 +11,11 @@ object TypeDisplay {
         is SemaType.Mut -> "身份盒 mut[${type(t.elem)}]"
         SemaType.Self -> "Self"
         SemaType.AnyObj -> "任意对象"
+        is SemaType.PhaseInt -> when (t.sign) {
+            SemaType.PseudoSign.Undecided -> "int"
+            SemaType.PseudoSign.Signed -> "sint"
+            SemaType.PseudoSign.Unsigned -> "uint"
+        }
         is SemaType.Bits -> when (t.arith) {
             NumArith.Signed -> "i${t.width}"
             NumArith.Unsigned -> "u${t.width}"

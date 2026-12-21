@@ -165,6 +165,7 @@ internal fun Check.registerDecls(program: Program) {
                             dynBoundParamScope = null
                         }
                         ffiTypeOkFor(decl, ret, decl.returnType?.let { it.span } ?: decl.span, isReturn = true)
+                        validatePhaseSignature(decl, params, ret)
                         decl.params.forEachIndexed { i, p ->
                             validateDynViewLinkage(params[i], params, p.span)
                         }
@@ -226,6 +227,7 @@ internal fun Check.registerDecls(program: Program) {
                         val params = decl.params.map { it.type }.map { resolveType(it) }
                         val ret = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
                         rejectNeverReturn(ret, decl.returnType, decl.span)
+                        validatePhaseSignature(decl, params, ret)
                         decl.semaParams = params
                         decl.semaReturnType = ret
                         functions[decl.name] = FunSymbol(
@@ -272,6 +274,7 @@ internal fun Check.registerDecls(program: Program) {
                     val params = decl.params.map { resolveType(it.type) }
                     val ret = decl.returnType?.let { resolveType(it, returnPosition = true) } ?: SemaType.Unit
                     rejectNeverReturn(ret, decl.returnType, decl.span)
+                    validatePhaseSignature(decl, params, ret)
                     decl.semaReturnType = ret
                     decl.semaParams = params
                     functions[decl.name] = FunSymbol(
@@ -306,6 +309,7 @@ internal fun Check.registerDecls(program: Program) {
                     } finally {
                         genericTypeParams = saved
                     }
+                    validatePhaseSignature(decl, decl.semaParams.orEmpty(), decl.semaReturnType ?: SemaType.Unit)
                     // 泛型参数必须出现在参数或返回类型——否则任何约束位都够不着它。
                     for (p in decl.genericParams) {
                         val used = decl.semaParams.orEmpty().any { containsVarNamed(it, p) } ||
@@ -629,7 +633,12 @@ internal fun Check.checkDeclBody(decl: Decl) {
                         val saved = genericTypeParams
                         genericTypeParams = decl.genericParams.toSet()
                         try {
-                            decl.fields.forEach { it.sema = resolveType(it.type) }
+                            decl.fields.forEach {
+                                it.sema = resolveType(it.type)
+                                if (it.sema?.containsPhaseInt == true) {
+                                    diagnostics.error(Category.Type, it.span, "泛型 struct 模板字段不能包含编译期整数")
+                                }
+                            }
                         } finally {
                             genericTypeParams = saved
                         }
@@ -675,6 +684,12 @@ internal fun Check.checkDeclBody(decl: Decl) {
                         val saved = saveCtx()
                         val savedFlow = enterIsolatedFlow()
                         val constTy = sym?.type ?: constants[decl.name]!!.type
+                        if (constTy is SemaType.PhaseInt && (decl.isFfi || decl.linked)) {
+                            diagnostics.error(
+                                Category.Type, decl.span,
+                                "FFI/链接期常量不能使用编译期整数类型，请显式物化为定宽整数",
+                            )
+                        }
                         var ty: SemaType
                         try {
                             currentColor = Color.Def
