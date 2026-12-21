@@ -14,6 +14,8 @@ import java.math.BigInteger
 
 /** 逃逸标记注解名(ffi 签名的参数/返回位;语义见 docs/ownership.md §7)。 */
 private val ESCAPE_MARKERS = setOf("esc", "own", "end", "borrow")
+/** ffi 指针权限注解(阶段 2):readable/writable/notAlias 见 docs/pointer-safety.md §3.2。 */
+private val PERMISSION_MARKERS = setOf("readable", "writable", "notAlias")
 
 /**
  * Surface AST -> Core AST。
@@ -115,6 +117,11 @@ class Desugar(
             val paramEscapes = decl.params.map { p ->
                 p.annotations.firstOrNull { it.name in ESCAPE_MARKERS }?.name
             }
+            // 参数权限注解(ffi 指针权限,阶段 2):与 sourceParams 对齐,mark 擦除
+            // 后随 params 过滤。readable/writable/notAlias 见 docs/pointer-safety.md §3.2。
+            val paramPermissions = decl.params.map { p ->
+                p.annotations.firstOrNull { it.name in PERMISSION_MARKERS }?.name
+            }
             // env 依赖追加为隐式 var 参数(inout ABI:调用方传槽地址,返回时提交——
             // 嵌套调用的更新经逐级提交对调用方后续代码可见)。sourceParams 同步
             // 追加,保 projectRuntimeArguments 的三方对齐;调用点的隐式实参由
@@ -152,6 +159,7 @@ class Desugar(
                 externName = decl.externName,
                 jvmBinding = decl.jvmBinding,
                 paramEscapes = paramEscapes.filterIndexed { i, _ -> sourceParams[i].type !is SemaType.Mark },
+                paramPermissions = paramPermissions.filterIndexed { i, _ -> sourceParams[i].type !is SemaType.Mark },
                 retEscape = decl.retAnnotations.firstOrNull { it.name in ESCAPE_MARKERS }?.name,
                 isVariadic = decl.isFfi && decl.variadic != VariadicSpec.None,
                 isRuntime = decl.isRuntime,

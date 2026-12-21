@@ -16,6 +16,7 @@ import lumos.core.passes.LowerCatch
 import lumos.core.passes.Monomorphize
 import lumos.core.passes.RecastOptimize
 import lumos.core.passes.CheckedArithmetic
+import lumos.core.passes.FfiPermissionCheck
 import lumos.core.passes.Stackify
 import lumos.core.passes.StackifyLambda
 import lumos.core.passes.BuildCallGraph
@@ -135,6 +136,11 @@ class CorePipeline(
         },
         CorePassStep("CheckedArithmetic", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             CheckedArithmetic(p).lower()
+        },
+        // FFI 指针权限(阶段 2,notAlias 数据流检查):作用于全部函数(权限是内存
+        // 安全性质,不限 @checked),用 AliasFlow 事实在 ffi 调用点检查 notAlias 实参。
+        CorePassStep("FfiPermissionCheck", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            FfiPermissionCheck(p).lower()
         },
         CorePassStep("Stackify", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // 栈化决策(P1a):标记型 pass 不改结构;-Xno-stackify 可跳过

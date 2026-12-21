@@ -46,10 +46,13 @@
     `@readable` 与 `@writable` 互斥,`@notAlias` 可与访问模式并存(别名性正交);与逃逸标记正交可同标;
   - 权限是静态签名契约(陈述被调方如何访问实参指向的数据),不改变代码生成;
 - 证明形态:签名契约——与 `@requires/@ensures` 同构(参数权限 = 前置条件,返回指针的有效期 = 后置条件);
-- 实现状态:sema 校验(`validateFfiPermissionMarkers`,CheckDecl.kt)+ 调用点 `@writable` 匹配(`directCall`,CheckCall.kt)已落地;
-  `@notAlias` 的别名检查(AliasFlow 集成)待续;
-- 验证:FFI 差分(权限注解与 C 侧行为的对照)——`FfiPermissionTest` 覆盖注解语法/位置/类型/互斥校验与
-  `@writable` 实参可写匹配;需 C 侧的读写对照测试基建(JIT 已就绪)。
+- 实现状态:sema 校验(`validateFfiPermissionMarkers`,CheckDecl.kt)+ 调用点匹配
+  (`directCall`,CheckCall.kt)已落地;`@notAlias` 的数据流检查由 `FfiPermissionCheck`
+  pass(作用于全部函数)在 ffi 调用点用 AliasFlow 事实检查实参别名组重叠——
+  视图/Ptr 实参退化为符号同名检查(sema 层双保险),mut 实参用别名组精确判定;
+- 验证:FFI 差分(权限注解与 C 侧行为的对照)——`FfiPermissionTest` 覆盖注解语法/位置/类型/互斥校验、
+  `@writable` 实参可写匹配、`@notAlias` 符号别名检查;`FfiPermissionEndToEndTest` 确认权限不改变
+  代码生成与运行行为(JIT + C 辅助);需 C 侧的读写对照测试基建(JIT 已就绪)。
 
 ### 3.3 深层写的代际陈述(阶段 3 后段,别名模型)
 

@@ -942,6 +942,8 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                 )
             }
         }
+        // ffi 指针权限(阶段 2,notAlias 数据流检查)由 FfiPermissionCheck pass 统一处理
+        // (作用于全部函数,不只 @checked;本函数仅做算术值域证明)。
         return pre to lowered
     }
 
