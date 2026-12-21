@@ -29,6 +29,11 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     /** 被调方契约表:@ensures 传播只在被调方是 @checked(出口被验证)时可信。 */
     private val functionTable = program.functions.associateBy { it.name }
 
+    /** MemoryFlow 已初始化的 mut 盒名集合(本函数),作为 mut 数组下标证明的
+     *  fail-closed 前提:mut 数组下标访问除需值域证明在界外,还要求接收者盒
+     *  已由 MemoryFlow 标记为已初始化,避免对未构造盒消除边界检查。 */
+    private lateinit var currentInitializedBoxes: Set<String>
+
     override fun lower(): CoreProgram = program.copy(
         functions = program.functions.map { function ->
             if (!function.checkedArithmetic) {
@@ -36,6 +41,9 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             } else {
                 environment = RangeEnvironment.initial(function)
                 currentEnsures = function.ensures
+                // P1: MemoryFlow 集成——预计算本函数的已初始化 mut 盒名集合,
+                // 作为 mut 数组下标证明的 fail-closed 前提。
+                currentInitializedBoxes = MemoryFlow(program).factsOf(function)
                 // @requires 前置条件收窄参数值域:体内证明的前提。
                 for (req in function.requires) {
                     environment = environment.narrow(req, truth = true)
@@ -78,7 +86,11 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                     is CoreNameExpr -> environment[value.name]?.condition
                     else -> null
                 }
-                val arrayLength = (bind.value.type as? SemaType.Array)?.let { RangeAnalysis(environment).arrayLengthOf(bind.value) }
+                val arrayLength = when (val t = bind.value.type) {
+                    is SemaType.Array -> RangeAnalysis(environment).arrayLengthOf(bind.value)
+                    is SemaType.Mut -> (t.elem as? SemaType.Array)?.let { RangeAnalysis(environment).arrayLengthOf(bind.value) }
+                    else -> null
+                }
                 environment = environment.with(
                     bind.name, bind.value.type, RangeAnalysis(environment).rangeOf(bind.value),
                     condition, arrayLength, immutable = bind.kind == BindKind.Val,
@@ -96,7 +108,11 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             val target = stmt.target as? CoreNameLValue
             if (target != null) {
                 val type = environment[target.name]?.type ?: stmt.value.type
-                val arrayLength = (stmt.value.type as? SemaType.Array)?.let { RangeAnalysis(environment).arrayLengthOf(stmt.value) }
+                val arrayLength = when (val t = stmt.value.type) {
+                    is SemaType.Array -> RangeAnalysis(environment).arrayLengthOf(stmt.value)
+                    is SemaType.Mut -> (t.elem as? SemaType.Array)?.let { RangeAnalysis(environment).arrayLengthOf(stmt.value) }
+                    else -> null
+                }
                 // 赋值覆盖值域事实但绑定可变性不变(val 数组的 COW 写不改名字绑定)
                 environment = environment.with(
                     target.name, type, RangeAnalysis(environment).rangeOf(stmt.value),
@@ -495,12 +511,33 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         val analysis = RangeAnalysis(environment)
         val length = analysis.arrayLengthOf(receiver)
         val lengthValue = (length.lower as? Bound.Finite)?.value ?: BigInteger.ZERO
-        return lumos.proof.range.BoundsProof.proveIndex(
+        val proven = lumos.proof.range.BoundsProof.proveIndex(
             index,
             receiver,
             analysis.rangeOf(index),
             lengthValue,
         ) is ProofResult.Proven
+        if (!proven) return false
+        // P1: MemoryFlow 集成——mut 数组接收者必须已知已初始化(fail-closed 守卫)。
+        // 非 mut 接收者或非数组接收者不受此限制;mut 数组若未在 MemoryFlow
+        // 中标记为已初始化,即使值域证明在界也不消除边界检查。
+        val name = when (receiver) {
+            is CoreNameExpr -> receiver.name
+            is CoreNameLValue -> receiver.name
+            else -> null
+        }
+        if (name != null) {
+            val recvType = when (receiver) {
+                is CoreNameExpr -> receiver.type
+                is CoreNameLValue -> environment[name]?.type
+                else -> null
+            }
+            val elemType = (recvType as? SemaType.Mut)?.elem
+            if (elemType is SemaType.Array && !(name in currentInitializedBoxes)) {
+                return false
+            }
+        }
+        return true
     }
 
     private fun provesInRange(expr: CoreBinaryExpr): Boolean {

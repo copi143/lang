@@ -74,6 +74,7 @@ internal class RangeAnalysis(private val environment: RangeEnvironment) {
             is CoreNameExpr -> environment[expr.name]?.arrayLength ?: RangeEnvironment.fullNonnegative()
             is lumos.ast.core.CoreNameLValue -> environment[expr.name]?.arrayLength ?: RangeEnvironment.fullNonnegative()
             is lumos.ast.core.CoreArrayLit -> Range.singleton(BigInteger.valueOf(expr.elements.size.toLong()))
+            is lumos.ast.core.CoreMutNewExpr -> arrayLengthOf(expr.value)
             is lumos.ast.core.CoreCallExpr -> {
                 val callee = expr.callee as? CoreNameExpr
                 when {
