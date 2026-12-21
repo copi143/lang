@@ -1754,6 +1754,35 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(51)
-}
+    fun checkedNonMonotonicConvergingUpdateIsProven() {
+        val src = """
+            @checked
+            fun boundedLoop(a: [i32, 10]) -> i32 {
+                var b = a
+                var t = 0
+                var i = 0
+                while i < 10 {
+                    b[i] = t
+                    if t > 100 { t = 0 } else { t = t + 1 }
+                    i = i + 1
+                }
+                return b[0]
+            }
+            act main -> i32 {
+                print(boundedLoop(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 非单调但有界的更新(t 分支重置 + 自增,单变量多更新并集):单调画像
+        // 因含非单调子更新(t = 0)识别失败,但区间不动点收敛证明 t ∈ [0, 101]、
+        // i ∈ [0, 9]——a[i] 下标在界、t 累加免溢出、全函数零检查。
+        assertEquals(0, trapCount(core.functions.single { it.name == "boundedLoop" }), "分支重置更新应被区间不动点证明")
+        val expected = "0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
 
+    @Test
+    fun testCaseCount() = assertTestCaseCount(52)
+}

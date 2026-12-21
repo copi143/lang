@@ -167,7 +167,16 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         val previous = inLoop
         inLoop = true
         val fact = inductionFact(stmt)
+        // 区间不动点收敛补充:对循环域内被改写的整数变量做联合收敛(归纳
+        // 识别失败的形态——分支重置、多更新并集、非单调但有界),总是运行,
+        // 与归纳事实取并集(sound:二者区间都含全部可达值)。
+        val converged = convergedRanges(stmt)
         environment = environment.widenAll()
+        for ((name, range) in converged) {
+            val f = environment[name] ?: continue
+            val joined = environment[name]?.range?.let { it.union(range) } ?: range
+            environment = environment.with(name, f.type, joined, f.condition, f.arrayLength, f.immutable)
+        }
         for (active in inductionFacts) {
             environment = environment.with(active.name, active.type, active.range)
         }
@@ -297,6 +306,133 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     private enum class UpdateProfile { Linear, NeedsNonNeg, NonMonotonic }
 
     /**
+     * 归纳失败后的区间不动点收敛:非单调但有界的更新形态(如 `i = i / 2` 的
+     * 向下取整收敛、`i = (i + n) % m` 的模循环)单调画像不识别,但区间迭代
+     * 可以证明其有界。从入口值域出发,把 body/step 内的更新表达式视为转移
+     * 函数:每轮把变量的当前区间代入更新表达式求值(经临时环境),并集后与
+     * 循环条件界交集,直到不动点(区间不再扩大)或超过迭代上限。
+     *
+     * soundness:转移函数用区间求值覆盖"每轮 body 执行点变量的所有可达值",
+     * 循环条件每轮求值给出界,不动点区间包含全部可达值——用它作归纳事实
+     * 证明循环内运算是 sound 的。收敛判定要求区间有限(端点 finite),否则
+     * 全域无意义,保守放弃。更新操作数内的名字若在循环域内被改写,其区间
+     * 由联合迭代本身给出;但涉及调用写回的名字无法静态建模,整体放弃
+     * (沿用 rebindsIn 守卫)。
+     */
+    private fun convergedRanges(stmt: CoreWhileStmt): Map<String, Range> {
+        val cond = conditionOf(stmt.cond) as? CoreBinaryExpr ?: return emptyMap()
+        // 循环域内被改写的整数变量集合(循环变量 + 累积变量,排除 ANF 临时名)。
+        val updatesBy = LinkedHashMap<String, MutableList<CoreExpr>>()
+        val order = mutableListOf<String>()
+        val collect = object : CoreWalk() {
+            override fun walkStmt(s: CoreStmt) {
+                (s as? CoreAssignStmt)?.let {
+                    val target = (it.target as? CoreNameLValue)?.name
+                    if (target != null && !target.contains('$') && environment[target]?.type is SemaType.Bits) {
+                        updatesBy.getOrPut(target) { mutableListOf() }.add(it.value)
+                        if (target !in order) order += target
+                    }
+                }
+                super.walkStmt(s)
+            }
+        }
+        collect.walkBlock(stmt.body)
+        stmt.step?.let(collect::walkBlock)
+        if (updatesBy.isEmpty()) return emptyMap()
+        // 条件界名字在循环域内被改写则放弃:界被改写后每轮收窄基于不同界,
+        // 收敛区间失真(同归纳守卫的 rebindsIn 纪律)。
+        val rebinds = rebindsIn(stmt)
+        if (namesIn(cond).any { it in rebinds }) return emptyMap()
+        // 调用写回的名字无法静态建模(写回值任意),出现即整体放弃。
+        val writtenBack = mutableSetOf<String>()
+        val wb = object : CoreWalk() {
+            override fun walkExpr(e: CoreExpr) {
+                if (e is CoreCallExpr) writtenBack += callWrittenArgNames(e)
+                super.walkExpr(e)
+            }
+        }
+        wb.walkBlock(stmt.body)
+        stmt.step?.let(wb::walkBlock)
+        if (writtenBack.isNotEmpty()) return emptyMap()
+        // 入口各变量的当前事实。
+        val current = HashMap<String, Range>()
+        for (name in order) {
+            val fact = environment[name] ?: return emptyMap()
+            current[name] = fact.range
+        }
+        // 循环条件界(每轮交集收窄;不满足条件的值不可能出现在 body 执行点)。
+        // 用 narrow 精化而非 rangeOf:比较表达式的 rangeOf 是全域,须按条件收窄。
+        var converged = false
+        repeat(MAX_CONVERGENCE_ITERATIONS) {
+            var changed = false
+            for (name in order) {
+                val range = jointTransfer(name, current, updatesBy.getValue(name)) ?: return emptyMap()
+                // 以转移结果为该变量事实,收窄循环条件为真——不满足条件的值不可能在 body 执行点。
+                val fact = environment[name] ?: return emptyMap()
+                val narrowedEnv = environment.with(name, fact.type, range, fact.condition, fact.arrayLength, fact.immutable)
+                val bounded = narrowedEnv.narrow(cond, truth = true)[name]?.range ?: return emptyMap()
+                val next = current[name]!!.union(bounded)
+                if (next != current[name]) {
+                    current[name] = next
+                    changed = true
+                }
+            }
+            if (!changed) {
+                converged = true
+                return@repeat
+            }
+        }
+        if (!converged) return emptyMap()
+        // 全部收敛到有限区间才接受。
+        val out = LinkedHashMap<String, Range>()
+        for (name in order) {
+            val r = current[name] ?: return emptyMap()
+            if (r.lower !is Bound.Finite || r.upper !is Bound.Finite) return emptyMap()
+            if (r.isEmpty) return emptyMap()
+            out[name] = r
+        }
+        return out
+    }
+
+    /** 联合转移:把全部目标变量的当前区间代入更新表达式求值(并集该变量的全部更新)。 */
+    private fun jointTransfer(
+        name: String,
+        current: Map<String, Range>,
+        updates: List<CoreExpr>,
+    ): Range? {
+        var acc: Range? = null
+        for (update in updates) {
+            var local = environment
+            // 当前联合区间覆盖所有被跟踪目标;其余名字读循环前事实。
+            for ((n, r) in current) {
+                val f = environment[n] ?: continue
+                local = local.with(n, f.type, r, f.condition, f.arrayLength, f.immutable)
+            }
+            val range = RangeAnalysis(local).rangeOf(update)
+            if (range.isEmpty) return null
+            acc = if (acc == null) range else acc.union(range)
+        }
+        return acc
+    }
+
+    companion object {
+        /** 不动点收敛的迭代上限:线性更新 2-3 轮即收敛,模/整除收敛更快;上限防病态循环。 */
+        private const val MAX_CONVERGENCE_ITERATIONS = 16
+    }
+
+
+    /**
+     * 块内对某个变量的更新分析结果:单调性画像 + 更新表达式序列(顺序语义)。
+     * 序列供两层消费——归纳识别的单调画像,以及归纳失败后的区间不动点收敛
+     * (非单调但有界更新:如 `i = i / 2` 的向下取整收敛、`i = (i + n) % m`
+     * 的模循环,单调画像不识别,但区间迭代可以证明其有界)。
+     */
+    private class UpdateAnalysis(
+        val profile: UpdateProfile,
+        val updates: List<CoreExpr>,
+    )
+
+    /**
      * 块内对 [variable] 的全部赋值沿 [increasing] 方向的单调性画像
      * (增:`+k` 线性或 `*k` 非负前提;减:`-k` 线性或 `/k` 非负前提;k 为
      * 字面量或值域可证的表达式——单赋值绑定递归解析,见 [stepOperandBound];
@@ -311,7 +447,10 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
      * 在调用点变化而无赋值语句——写回名字计入 assigned(步长守卫),写回
      * 循环变量本身则单调性被任意跳跃破坏,直接 NonMonotonic。
      */
-    private fun monotonicUpdatesOnly(block: CoreBlock, variable: String, increasing: Boolean): UpdateProfile {
+    private fun monotonicUpdatesOnly(block: CoreBlock, variable: String, increasing: Boolean): UpdateProfile =
+        updatesOf(block, variable, increasing).profile
+
+    private fun updatesOf(block: CoreBlock, variable: String, increasing: Boolean): UpdateAnalysis {
         val locals = HashMap<String, CoreExpr>()
         val bindingCount = HashMap<String, Int>()
         val assigned = mutableSetOf<String>()
@@ -354,12 +493,12 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         for ((name, count) in bindingCount) {
             if (count == 1) resolvable[name] = locals.getValue(name) else ambiguous += name
         }
-        if (variableWrittenBack) return UpdateProfile.NonMonotonic
+        if (variableWrittenBack) return UpdateAnalysis(UpdateProfile.NonMonotonic, updates)
         var profile = UpdateProfile.Linear
         for (value in updates) {
             profile = combine(profile, updateProfile(value, variable, increasing, resolvable, ambiguous, assigned))
         }
-        return profile
+        return UpdateAnalysis(profile, updates)
     }
 
     private fun combine(left: UpdateProfile, right: UpdateProfile): UpdateProfile = when {
