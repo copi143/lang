@@ -3,6 +3,7 @@ package lumos.core.passes
 import lumos.ast.BinOp
 import lumos.ast.BindKind
 import lumos.ast.ConversionKind
+import lumos.ast.FunSymbol
 import lumos.ast.LocalSymbol
 import lumos.ast.NumArith
 import lumos.ast.SemaType
@@ -28,6 +29,25 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
 
     /** 被调方契约表:@ensures 传播只在被调方是 @checked(出口被验证)时可信。 */
     private val functionTable = program.functions.associateBy { it.name }
+
+    /** 函数名 → 各形参是否非 Val(rw / var 实参可写回重绑,归纳守卫按重绑对待)。 */
+    private val nonValParamFlags: Map<String, List<Boolean>> =
+        program.functions.associate { fn -> fn.name to fn.params.map { it.kind != BindKind.Val } }
+
+    /** 调用中传给 rw/var 形参的裸名实参(被调方成功时写回——值在调用点变化,
+     *  对归纳守卫计为重绑;与 BoundsProve 的 callWrittenArgNames 同口径)。 */
+    private fun callWrittenArgNames(call: CoreCallExpr): List<String> {
+        val callee = call.callee as? CoreNameExpr ?: return emptyList()
+        val flags = (callee.symbol as? FunSymbol)?.paramKinds?.map { it != BindKind.Val }
+            ?: nonValParamFlags[callee.name]
+            ?: return emptyList()
+        if (flags.none { it }) return emptyList()
+        val out = ArrayList<String>()
+        call.args.forEachIndexed { i, arg ->
+            if (flags.getOrNull(i) == true) (arg as? CoreNameExpr)?.name?.let(out::add)
+        }
+        return out
+    }
 
     /** MemoryFlow 已初始化的 mut 盒名集合(本函数),作为 mut 数组下标证明的
      *  fail-closed 前提:mut 数组下标访问除需值域证明在界外,还要求接收者盒
@@ -274,12 +294,17 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
      * 名字)在块内任意位置被改写都可能破坏跨迭代单调性。绑定映射跨嵌套块
      * 共享:恰好绑定一次的单赋值绑定(ANF 临时、块内 val)可递归解析到绑定
      * 值;同名多绑定(兄弟作用域遮蔽)无法归值,一律拒绝解析。
+     *
+     * 「改写」含调用写回:传给 rw/var 形参的裸名实参被调方成功时写回,值
+     * 在调用点变化而无赋值语句——写回名字计入 assigned(步长守卫),写回
+     * 循环变量本身则单调性被任意跳跃破坏,直接 NonMonotonic。
      */
     private fun monotonicUpdatesOnly(block: CoreBlock, variable: String, increasing: Boolean): UpdateProfile {
         val locals = HashMap<String, CoreExpr>()
         val bindingCount = HashMap<String, Int>()
         val assigned = mutableSetOf<String>()
         val updates = mutableListOf<CoreExpr>()
+        var variableWrittenBack = false
         object : CoreWalk() {
             override fun walkStmt(stmt: CoreStmt) {
                 when (stmt) {
@@ -301,12 +326,23 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                 }
                 super.walkStmt(stmt)
             }
+
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreCallExpr) {
+                    for (written in callWrittenArgNames(expr)) {
+                        assigned += written
+                        if (written == variable) variableWrittenBack = true
+                    }
+                }
+                super.walkExpr(expr)
+            }
         }.walkBlock(block)
         val resolvable = HashMap<String, CoreExpr>()
         val ambiguous = mutableSetOf<String>()
         for ((name, count) in bindingCount) {
             if (count == 1) resolvable[name] = locals.getValue(name) else ambiguous += name
         }
+        if (variableWrittenBack) return UpdateProfile.NonMonotonic
         var profile = UpdateProfile.Linear
         for (value in updates) {
             profile = combine(profile, updateProfile(value, variable, increasing, resolvable, ambiguous, assigned))
@@ -429,13 +465,20 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         else -> null
     }
 
-    /** 循环域(body 与 step,含嵌套块/分支)内被整体重绑(裸名赋值目标)的名字集合。 */
+    /** 循环域(body 与 step,含嵌套块/分支)内被整体重绑的名字集合:裸名赋值
+     *  目标,或调用写回(传给 rw/var 形参的裸名实参——被调方成功时写回,值
+     *  在调用点变化而无赋值语句)。条件界的稳定性守卫以此为准。 */
     private fun rebindsIn(stmt: CoreWhileStmt): Set<String> {
         val out = mutableSetOf<String>()
         val walker = object : CoreWalk() {
             override fun walkStmt(s: CoreStmt) {
                 (s as? CoreAssignStmt)?.let { (it.target as? CoreNameLValue)?.let { t -> out += t.name } }
                 super.walkStmt(s)
+            }
+
+            override fun walkExpr(e: CoreExpr) {
+                if (e is CoreCallExpr) out += callWrittenArgNames(e)
+                super.walkExpr(e)
             }
         }
         walker.walkBlock(stmt.body)

@@ -1574,6 +1574,113 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(46)
+    fun checkedInductionRejectsCallWriteback() {
+        val src = """
+            fun flip(var x: i32) { x = 0 - x }
+            @checked
+            fun unstableFlip(a: [i32, 4], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 4 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i
+                        i = i + 1
+                        flip(i)
+                    }
+                }
+                return b[0]
+            }
+            act main -> i32 { print(unstableFlip(#[1, 2, 3, 4], 4)); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 循环变量被调用写回(flip(i) → i = -i):单调性被任意跳跃破坏,归纳
+        // 必须失效——下标检查保留,第二轮 i = -1 越界 trap。
+        // (修复前:陈旧事实 i ∈ [0, 3] 消除检查,b[-1] 越界写且循环永不终止)
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "unstableFlip" }.body)
+        assertTrue(proven.isNotEmpty() && proven.any { !it }, "循环变量被调用写回应使归纳失效: $proven")
+        this runProc src trap "index out of bounds"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "调用写回越界应在 JVM 上 trap")
+    }
+
+    @Test
+    fun checkedInductionRejectsCallWritebackBound() {
+        val src = """
+            fun bump(var x: i32) { x = x + 2 }
+            @checked
+            fun unstableBoundCall(a: [i32, 4]) -> i32 {
+                var b = a
+                var n = 1
+                var i = 0
+                while i < n {
+                    b[i] = i
+                    i = i + 1
+                    bump(n)
+                }
+                return b[0]
+            }
+            act main -> i32 { print(unstableBoundCall(#[1, 2, 3, 4])); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 条件界 n 被调用写回(bump(n) → n += 2):循环前的界事实跨迭代失效
+        // (n 从 1 涨到 9,i 随之越过 3),归纳失效,下标检查保留——i = 4 越界
+        // trap。(修复前:陈旧事实 i ∈ [0, 0] 消除检查,越界写且循环永不终止)
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "unstableBoundCall" }.body)
+        assertTrue(proven.isNotEmpty() && proven.any { !it }, "条件界被调用写回应使归纳失效: $proven")
+        this runProc src trap "index out of bounds"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "条件界写回越界应在 JVM 上 trap")
+    }
+
+    @Test
+    fun checkedInductionRejectsCallWritebackStep() {
+        val src = """
+            fun flip(var x: i32) { x = 0 - x }
+            @checked
+            fun unstableStepWriteback(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                var k = 1
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i
+                        flip(k)
+                        i = i + k
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 { print(unstableStepWriteback(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4)); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 步长操作数 k 被调用写回(flip(k) → k 交替 ±1):跨迭代不恒定,
+        // 归纳失效,下标检查保留——第二轮 i = -1 越界 trap。
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "unstableStepWriteback" }.body)
+        assertTrue(proven.isNotEmpty() && proven.any { !it }, "步长被调用写回应使归纳失效: $proven")
+        this runProc src trap "index out of bounds"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "步长写回越界应在 JVM 上 trap")
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(49)
 }
 
