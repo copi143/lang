@@ -75,9 +75,26 @@ fun inc(x: i32) -> i32 {
 
 循环变量被体内改写、或初值/上界不可精确求值时，归纳失效，走原保守路径。lambda 不继承外层 checked 证明；函数调用返回值摘要与通用内存访问证明仍不做。
 
-## 2.2 `assert` 语句：用户可标注的循环不变量
+## 2.2 循环不变量：`invariant` 专用语法与 `assert` 语句
 
-`assert cond` 是语言级语句（所有函数可用）：运行时验证（违反即 `assertion failed` trap），`@checked` 上下文中条件事实收窄进后续代码。循环体顶部的断言即用户可标注的循环不变量，不依赖 for-in 的结构归纳：
+`while cond invariant(inv) { body }` 是循环不变量的专用语法：`inv` 须为 `Bool`（Check 点名），下降为循环体顶部的 `assert inv`（`src/standard/lowering/Desugar.kt`）——每轮迭代运行时验证（违反即 `assertion failed` trap），`@checked` 上下文中条件事实收窄进循环体证明环境。专用语法把「不变量」的意图与位置（循环体顶部）交给文法固定，`invariant` 是保留关键字。
+
+```lumos
+@checked
+fun fill(a: [i32, 10], n: i32) -> i32 {
+    var b = a
+    if n >= 0 && n <= 10 {
+        var i = 0
+        while i < n invariant(i >= 0 && i < 10) {
+            b[i] = i * 2              // 下标在界可证,算术免检查
+            i = i + 1
+        }
+    }
+    return b[3]
+}
+```
+
+`assert cond` 是语言级语句（所有函数可用）：运行时验证（违反即 `assertion failed` trap），`@checked` 上下文中条件事实收窄进后续代码。循环体顶部的断言即手写的循环不变量（与 `invariant` 专用语法等价），不依赖 for-in 的结构归纳：
 
 ```lumos
 @checked
