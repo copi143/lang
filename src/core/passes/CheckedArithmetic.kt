@@ -177,7 +177,9 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
      *  - LowerFor 产物(`step` 字段):`for i in lo..hi` → `while <Lt(i, hi)> { body } step { i = i + 1 }`;
      *  - 通用 while 的 body 内更新:`while <Lt(i, n)> { ...; i = i + 2 }`、`var i = n; while <Gt(i, 0)> { ...; i = i - 1 }`。
      * 区间 soundness 依据:循环条件每轮求值给出更新方向上的界、变量沿该方向
-     * 单调、更新表达式的溢出由检查拦截(trap 后赋值不执行)。线性更新(增
+     * 单调、更新表达式的溢出由检查拦截(trap 后赋值不执行)。条件界在循环域
+     * 内不得被重绑——界被改写后循环前的值域事实跨迭代失效(陈旧事实会误证
+     * 消除检查,见 [rebindsIn] 守卫)。线性更新(增
      * `+k` / 减 `-k`,k ≥ 0)无条件单调;乘除更新(`*k` / `/k`,k ≥ 1)的单调
      * 性依赖非负前提——负值翻倍更负、负值除法向零回移,故要求初值(增)或
      * 条件界(减)非负。步长 k 为字面量,或值域可证非负/正的表达式(单赋值
@@ -205,6 +207,11 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             else -> UpdateProfile.Linear
         }
         val initial = environment[variable.name]?.range ?: return null
+        // 循环域内重绑的名字集合:条件界不得在其中——界被改写后,循环前的
+        // 值域事实跨迭代失效(界可能沿更新方向无界增长,循环变量随之越过
+        // 陈旧事实的区间),陈旧事实会误证消除检查,故不识别(soundness)。
+        val rebinds = rebindsIn(stmt)
+        if (namesIn(cond.right).any { it in rebinds }) return null
         val bound = RangeAnalysis(environment).rangeOf(cond.right)
         // 乘除的单调前提:增方向要求初值下界 ≥ 0(负值翻倍更负),减方向要求条件下界 ≥ 0(负值除法向零回移)
         if (profile == UpdateProfile.NeedsNonNeg) {
@@ -387,6 +394,20 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             }
         }.walkExpr(expr)
         return names
+    }
+
+    /** 循环域(body 与 step,含嵌套块/分支)内被整体重绑(裸名赋值目标)的名字集合。 */
+    private fun rebindsIn(stmt: CoreWhileStmt): Set<String> {
+        val out = mutableSetOf<String>()
+        val walker = object : CoreWalk() {
+            override fun walkStmt(s: CoreStmt) {
+                (s as? CoreAssignStmt)?.let { (it.target as? CoreNameLValue)?.let { t -> out += t.name } }
+                super.walkStmt(s)
+            }
+        }
+        walker.walkBlock(stmt.body)
+        stmt.step?.let(walker::walkBlock)
+        return out
     }
 
     /**

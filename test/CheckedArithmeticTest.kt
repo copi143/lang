@@ -1487,6 +1487,41 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(44)
+    fun checkedInductionRejectsUnstableBound() {
+        val src = """
+            @checked
+            fun unstableBound(src: [i32, 4]) -> i32 {
+                var b = src
+                var n = 1
+                var i = 0
+                while i < n {
+                    b[i] = i
+                    n = n + 2
+                    i = i + 1
+                }
+                return b[0]
+            }
+            act main -> i32 { print(unstableBound(#[0, 0, 0, 0])); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 条件界 n 在体内被改写(沿更新方向无界增长):循环前的值域事实跨迭代
+        // 失效(n 从 1 涨到 9,i 随之越过 3),归纳必须失效——否则陈旧事实
+        // i ∈ [0, 0] 会消除 b[i] 的边界检查,造成越界写。
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "unstableBound" }.body)
+        assertTrue(proven.isNotEmpty() && proven.any { !it }, "条件界被体内改写时归纳应失效: $proven")
+        // 运行时行为:检查保留,i 涨到 4 时越界 trap
+        this runProc src trap "index out of bounds"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "不稳定界的越界应在 JVM 上 trap")
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(45)
 }
 
