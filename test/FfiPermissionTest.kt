@@ -176,4 +176,49 @@ class FfiPermissionTest {
             """,
         )
     }
+
+    @Test
+    fun notAliasWithEscRejected() {
+        // 逃逸后 C 侧可留存实参,@notAlias 的别名性承诺无法跨调用维持——点名拒绝。
+        rejects(
+            """
+            @normal ffi fun bad(@notAlias @esc p: &[i32, 4]) -> i32
+            act main -> i32 { return 0 }
+            """,
+            "@notAlias 与 @esc 冲突",
+        )
+    }
+
+    @Test
+    fun notAliasWithOwnRejected() {
+        rejects(
+            """
+            @normal ffi fun bad(@notAlias @own p: &[i32, 4]) -> i32
+            act main -> i32 { return 0 }
+            """,
+            "@notAlias 与 @own 冲突",
+        )
+    }
+
+    @Test
+    fun readableWithEscAccepted() {
+        // 只读 + 所有权转移:访问模式与所有权正交——合法组合。
+        accepts(
+            """
+            @normal ffi fun keep_ref(@readable @esc p: &[i32, 4]) -> i32
+            act main -> i32 { return 0 }
+            """,
+        )
+    }
+
+    @Test
+    fun writableWithOwnAccepted() {
+        // 可写 + 所有权转移:C 侧写后拥有——合法组合。
+        accepts(
+            """
+            @normal ffi fun consume_buf(@writable @own p: &[i32, 4]) -> i32
+            act main -> i32 { return 0 }
+            """,
+        )
+    }
 }

@@ -781,7 +781,10 @@ internal val PERMISSION_ANNOTATIONS = setOf("readable", "writable", "notAlias")
  * - 类型:只对指针通道(*T / &T)有意义——非指针参数无权权限;
  * - 互斥:readable 与 writable 冲突(同一槽只陈述一个访问模式);notAlias 可与
  *   readable/writable 并存(访问模式与别名性正交);
- * - 与逃逸标记并存:权限与逃逸正交,允许同时标注。
+ * - 与逃逸标记组合:readable/writable 与 esc/own/borrow 正交(访问模式 vs 所有权);
+ *   notAlias 与 esc/own **冲突**——逃逸(所有权转移)后 C 侧可长期留存实参,后续
+ *   可能与其他留存引用/后续调用实参别名,「本调用点不与其它实参别名」的承诺无法
+ *   跨调用静态维持,点名拒绝(未证明不是失败证明)。
  */
 internal fun Check.validateFfiPermissionMarkers(decl: FunDecl, params: List<SemaType>, ret: SemaType) {
     decl.params.forEachIndexed { i, p ->
@@ -802,6 +805,18 @@ internal fun Check.validateFfiPermissionMarkers(decl: FunDecl, params: List<Sema
                 Category.Type, modes[1].span,
                 "参数 ${p.name} 的 @readable 与 @writable 冲突(只能选一个访问模式)",
             )
+        }
+        // notAlias 与逃逸标记(esc/own 所有权转移)冲突:逃逸后 C 侧可留存实参,
+        // notAlias 的「不与其它实参别名」承诺无法跨调用维持,点名拒绝。
+        if (markers.any { it.name == "notAlias" }) {
+            val escape = p.annotations.firstOrNull { it.name == "esc" || it.name == "own" }
+            if (escape != null) {
+                diagnostics.error(
+                    Category.Type, escape.span,
+                    "参数 ${p.name} 的 @notAlias 与 @${escape.name} 冲突:逃逸后 C 侧可留存实参," +
+                        "别名性承诺无法跨调用维持(用 @borrow 保持借用语义)",
+                )
+            }
         }
     }
     val retMarkers = decl.retAnnotations.filter { it.name in PERMISSION_ANNOTATIONS }
