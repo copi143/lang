@@ -35,7 +35,7 @@ class FfiPermissionTest {
             @normal ffi fun buf_write(@writable p: &[i32, 4]) -> i32
             @normal ffi fun buf_noalias(@notAlias p: &[i32, 4]) -> i32
             @normal ffi fun buf_rw(@readable @notAlias p: &[i32, 4]) -> i32
-            act main -> i32 { return 0 }
+            @rawmem act main -> i32 { return 0 }
             """,
         )
     }
@@ -46,7 +46,7 @@ class FfiPermissionTest {
             """
             @rawmem ffi fun ptr_read(@readable p: *i32) -> i32
             @rawmem ffi fun ptr_write(@writable p: *i32) -> i32
-            act main -> i32 { return 0 }
+            @rawmem act main -> i32 { return 0 }
             """,
         )
     }
@@ -56,7 +56,7 @@ class FfiPermissionTest {
         rejects(
             """
             @normal ffi fun buf_rw(@readable @writable p: &[i32, 4]) -> i32
-            act main -> i32 { return 0 }
+            @rawmem act main -> i32 { return 0 }
             """,
             "@readable 与 @writable 冲突",
         )
@@ -67,7 +67,7 @@ class FfiPermissionTest {
         rejects(
             """
             @normal ffi fun bad(@readable x: i32) -> i32
-            act main -> i32 { return 0 }
+            @rawmem act main -> i32 { return 0 }
             """,
             "权限注解 @readable 只对指针通道",
         )
@@ -78,7 +78,7 @@ class FfiPermissionTest {
         rejects(
             """
             @normal ffi fun bad(x: i32) -> @readable &[i32, 4]
-            act main -> i32 { return 0 }
+            @rawmem act main -> i32 { return 0 }
             """,
             "权限注解 @readable 只对 ffi 参数位有意义",
         )
@@ -90,9 +90,62 @@ class FfiPermissionTest {
             """
             @checked
             fun bad(@readable p: &[i32, 4]) -> i32 { return 0 }
-            act main -> i32 { return 0 }
+            @rawmem act main -> i32 { return 0 }
             """,
             "参数/返回位注解(逃逸标记)只对 ffi 签名有意义",
+        )
+    }
+
+    @Test
+    fun writableCallArgMustBeWritable() {
+        rejects(
+            """
+            @normal ffi fun fill_buf(@writable p: &[i32, 4]) -> i32
+            @rawmem act main -> i32 {
+                val buf = view(#[0, 0, 0, 0], 4)
+                return fill_buf(buf)
+            }
+            """,
+            "@writable 实参必须是可写绑定",
+        )
+    }
+
+    @Test
+    fun writableCallArgAcceptsVar() {
+        accepts(
+            """
+            @normal ffi fun fill_buf(@writable p: &[i32, 4]) -> i32
+            @rawmem act main -> i32 {
+                var buf = view(#[0, 0, 0, 0], 4)
+                return fill_buf(buf)
+            }
+            """,
+        )
+    }
+
+    @Test
+    fun readableCallArgAcceptsVal() {
+        accepts(
+            """
+            @normal ffi fun read_buf(@readable p: &[i32, 4]) -> i32
+            @rawmem act main -> i32 {
+                val buf = view(#[0, 0, 0, 0], 4)
+                return read_buf(buf)
+            }
+            """,
+        )
+    }
+
+    @Test
+    fun notAliasCallArgAcceptsSingle() {
+        accepts(
+            """
+            @normal ffi fun scan_buf(@notAlias p: &[i32, 4]) -> i32
+            @rawmem act main -> i32 {
+                val buf = view(#[0, 0, 0, 0], 4)
+                return scan_buf(buf)
+            }
+            """,
         )
     }
 }

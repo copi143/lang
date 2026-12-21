@@ -772,7 +772,7 @@ private val ESCAPE_ANNOTATIONS = setOf("esc", "own", "end", "borrow")
 
 /** 指针权限注解名(ffi 签名参数位;语义见 docs/pointer-safety.md §3.2)。
  *  readable=被调方只读、writable=被调方可写(隐含 readable)、notAlias=实参不得与其他实参别名。 */
-private val PERMISSION_ANNOTATIONS = setOf("readable", "writable", "notAlias")
+internal val PERMISSION_ANNOTATIONS = setOf("readable", "writable", "notAlias")
 
 /**
  * ffi 签名的指针权限注解校验(阶段 2,签名契约):

@@ -865,7 +865,7 @@ internal fun Check.directCall(
     val previous = Access()
     // 实参兄弟效果计数(与 zip 对齐;循环后统一做并列检测)。
     val argEffectCounts = mutableListOf<Int>()
-    args.zip(fn.params.zip(kinds)).forEach { (arg, pk) ->
+    args.zip(fn.params.zip(kinds)).forEachIndexed { argIndex, (arg, pk) ->
         val (paramTy, paramKind) = pk
         val access = Access()
         argumentAccess.addLast(access)
@@ -900,6 +900,29 @@ internal fun Check.directCall(
             expect(arg.span, paramTy, argTy)
         }
         argumentAccess.removeLast()
+        // ffi 指针权限契约(阶段 2,调用点匹配):被调方参数位的 @writable 权限
+        // 要求实参必须可写绑定——被调方会写入实参指向的数据,val/常量不满足。
+        if (sym.isFfi) {
+            val ffiDecl = sym.decl as? FunDecl
+            val perm = ffiDecl?.params?.getOrNull(argIndex)?.annotations?.firstOrNull { it.name in PERMISSION_ANNOTATIONS }
+            if (perm?.name == "writable") {
+                var name = arg
+                while (name is GroupExpr) name = name.inner
+                val symbol = (name as? NameExpr)?.symbol
+                val writable = when (symbol) {
+                    is LocalSymbol -> symbol.kind != BindKind.Val
+                    is ParamSymbol -> symbol.kind != BindKind.Val
+                    else -> false
+                }
+                if (!writable) {
+                    val shown = (name as? NameExpr)?.name ?: arg.toString()
+                    diagnostics.error(
+                        Category.Alias, arg.span,
+                        "@writable 实参必须是可写绑定($shown 是 val/常量,被调方会写入其指向的数据)",
+                    )
+                }
+            }
+        }
         if (paramKind != BindKind.Val) {
             var name = arg
             while (name is GroupExpr) name = name.inner
