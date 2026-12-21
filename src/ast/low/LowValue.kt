@@ -35,6 +35,9 @@ data class LowConstStrObj(val value: String) : LowValue
 /** 常量数组初始化式(元素为标量常量或嵌套数组);仅用作 LowGlobal.init。 */
 data class LowConstArray(val elems: List<LowValue>) : LowValue
 
+/** 常量向量初始化式(元素为标量常量);仅用作 LowGlobal.init。 */
+data class LowConstVector(val elems: List<LowValue>) : LowValue
+
 data object LowUnitValue : LowValue
 
 /**
@@ -56,5 +59,6 @@ val LowValue.selfType: LowType?
         is LowConstString -> null
         is LowConstStrObj -> null
         is LowConstArray -> null
+        is LowConstVector -> null
         LowUnitValue -> null
     }

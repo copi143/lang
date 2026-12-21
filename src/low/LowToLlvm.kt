@@ -208,7 +208,7 @@ class LowToLlvm(
         is LowType.Func -> m.typeFunction(t.ret?.let { lowType(it) } ?: m.void, t.params.map { lowType(it) }, vararg = t.vararg)
         is LowType.Struct -> m.structType(t.fields.map { lowType(it) }) // 仅作 pointee/校验用
         is LowType.Array -> m.arrayType(lowType(t.elem), t.size)
-        is LowType.Vector -> error("LowToLlvm: 向量翻译未实现")
+        is LowType.Vector -> m.vecType(lowType(t.elem), t.lanes)
     }
 
     // --------------------------------------------------------------- preamble
@@ -222,6 +222,12 @@ class LowToLlvm(
             val elemT = (t as? LowType.Array)?.elem
                 ?: error("LowToLlvm: 数组常量初始化式的类型不是 Array: $t")
             m.constArray(lowType(elemT), v.elems.map { constValueOf(elemT, it) })
+        }
+        is LowConstVector -> {
+            val vecT = t as? LowType.Vector
+                ?: error("LowToLlvm: 向量常量初始化式的类型不是 Vector: $t")
+            val llvmElemTy = lowType(vecT.elem)
+            m.constVector(llvmElemTy, v.elems.map { constValueOf(vecT.elem, it) })
         }
         // 函数地址(&f):符号常量直接作初始化式元素(declareUserFunctions 已先跑)。
         is LowFuncRef -> llvmFns[v.name]?.first
@@ -255,6 +261,11 @@ class LowToLlvm(
                 }
 
                 is LowConstArray -> {
+                    val ty = lowType(g.type)
+                    m.addGlobal(g.name, ty, constValueOf(g.type, init), internal = !g.exported)
+                }
+
+                is LowConstVector -> {
                     val ty = lowType(g.type)
                     m.addGlobal(g.name, ty, constValueOf(g.type, init), internal = !g.exported)
                 }
@@ -556,6 +567,7 @@ class LowToLlvm(
             is LowConstString -> error("LowToLlvm: 字符串常量只出现在全局初始化")
             is LowConstStrObj -> error("LowToLlvm: 字符串常量只出现在全局初始化")
             is LowConstArray -> error("LowToLlvm: 数组常量只出现在全局初始化")
+            is LowConstVector -> error("LowToLlvm: 向量常量只出现在全局初始化")
             is LowGlobalRef -> globalValues[v.name] ?: error("LowToLlvm: 未知全局 ${v.name}")
             is LowConstWide -> {
                 // 负值先化为 2^w 无符号位模式,再按小端 64 位 limb 拼装常量。
@@ -571,6 +583,8 @@ class LowToLlvm(
         fun typeOf(v: LowValue): LowType = when (v) {
             is LowConstString -> LowType.Ptr(null)
             is LowConstStrObj -> LowType.Ptr(null)
+            is LowConstVector -> v.selfType
+                ?: error("LowToLlvm: 向量常量缺少类型信息")
             LowUnitValue -> LowI32
             else -> v.selfType!!
         }
@@ -656,12 +670,38 @@ class LowToLlvm(
                     temps[inst.result.id] = m.call(ty, fn, listOf(value(inst.ptr)), "cow")
                 }
 
-                // 向量族尚未由 CoreToLow 产生。
-                is LowVectorBin, is LowVectorCmp, is LowVectorSelect, is LowVectorSplat,
-                is LowVectorExtract, is LowVectorInsert, is LowVectorShuffle,
-                is LowVectorReduce, is LowVectorCast -> error(
-                    "LowToLlvm: 向量翻译未实现"
-                )
+                // 向量族：LLVM 指令对向量类型自动逐车道操作，无需专用 intrinsic。
+                is LowVectorBin -> temps[inst.result.id] = vecBin(inst)
+
+                is LowVectorCmp -> temps[inst.result.id] = vecCmp(inst)
+
+                is LowVectorSelect -> temps[inst.result.id] =
+                    m.select(value(inst.cond), value(inst.thenValue), value(inst.elseValue), "vsel")
+
+                is LowVectorSplat -> {
+                    val vecTy = lowType(inst.type)
+                    val splat = m.constVector(
+                        lowType(inst.type.elem), List(inst.type.lanes) { value(inst.scalar) }
+                    )
+                    temps[inst.result.id] = splat
+                }
+
+                is LowVectorExtract -> temps[inst.result.id] =
+                    m.extractElement(value(inst.vector), inst.index, "vext")
+
+                is LowVectorInsert -> temps[inst.result.id] =
+                    m.insertElement(value(inst.vector), value(inst.scalar), inst.index, "vins")
+
+                is LowVectorShuffle -> {
+                    val mask = inst.mask.map { if (it < 0) -1L else it.toLong() }
+                    temps[inst.result.id] = m.shuffleVector(
+                        value(inst.left), value(inst.right), mask, "vshuf"
+                    )
+                }
+
+                is LowVectorReduce -> temps[inst.result.id] = vecReduce(inst)
+
+                is LowVectorCast -> temps[inst.result.id] = vecCast(inst)
             }
         }
 
@@ -822,6 +862,134 @@ class LowToLlvm(
                     m.call(fnTy, fn, listOf(l, l, r))
                 }
             }
+        }
+
+        /** 向量逐车道二元运算：LLVM 指令对向量自动逐元素操作，只需区分浮点/整数元素。 */
+        private fun vecBin(inst: LowVectorBin): Long {
+            val l = value(inst.left)
+            val r = value(inst.right)
+            val elemTy = inst.type.elem
+            val isFloat = elemTy is LowType.Float
+            val raw = if (isFloat) {
+                when (inst.op) {
+                    LowBinOp.Add -> m.fAdd(l, r, "vbin")
+                    LowBinOp.Sub -> m.fSub(l, r, "vbin")
+                    LowBinOp.Mul -> m.fMul(l, r, "vbin")
+                    LowBinOp.SDiv, LowBinOp.UDiv -> m.fDiv(l, r, "vbin")
+                    else -> error("LowToLlvm: 浮点向量不支持 ${inst.op}")
+                }
+            } else {
+                when (inst.op) {
+                    LowBinOp.Add -> m.intAdd(l, r, "vbin")
+                    LowBinOp.Sub -> m.intSub(l, r, "vbin")
+                    LowBinOp.Mul -> m.intMul(l, r, "vbin")
+                    LowBinOp.SDiv -> m.intDiv(l, r, "vbin")
+                    LowBinOp.UDiv -> m.intUDiv(l, r, "vbin")
+                    LowBinOp.SRem -> m.intRem(l, r, "vbin")
+                    LowBinOp.URem -> m.intURem(l, r, "vbin")
+                    LowBinOp.Shl -> m.intShl(l, r, "vbin")
+                    LowBinOp.LShr -> m.intLShr(l, r, "vbin")
+                    LowBinOp.AShr -> m.intAShr(l, r, "vbin")
+                    LowBinOp.And -> m.intAnd(l, r, "vbin")
+                    LowBinOp.Or -> m.intOr(l, r, "vbin")
+                    LowBinOp.Xor -> m.intXor(l, r, "vbin")
+                    LowBinOp.FShl, LowBinOp.FShr -> {
+                        val width = LLVMCore.LLVMGetIntTypeWidth(LLVMCore.LLVMTypeOf(l))
+                        val intrinsic = if (inst.op == LowBinOp.FShl) "llvm.fshl" else "llvm.fshr"
+                        val fnTy = m.typeFunction(
+                            LLVMCore.LLVMTypeOf(l), listOf(LLVMCore.LLVMTypeOf(l), LLVMCore.LLVMTypeOf(l), LLVMCore.LLVMTypeOf(l))
+                        )
+                        val fn = rtFns.getOrPut("$intrinsic.v$width") {
+                            m.addFunction("$intrinsic.v$width", fnTy) to fnTy
+                        }.first
+                        m.call(fnTy, fn, listOf(l, l, r))
+                    }
+                    else -> error("LowToLlvm: 整数向量不支持 ${inst.op}")
+                }
+            }
+            return if (isFloat) canonicalFloat(raw, elemTy as LowType.Float) else raw
+        }
+
+        /** 向量逐车道比较：LLVM cmp 对向量自动逐元素操作。 */
+        private fun vecCmp(inst: LowVectorCmp): Long {
+            val l = value(inst.left)
+            val r = value(inst.right)
+            val elemTy = inst.type.elem
+            val isFloat = elemTy is LowType.Float
+            val pred = cmpPred(inst.pred, isFloat = isFloat)
+            return if (isFloat) m.fcmp(pred, l, r, "vcmp")
+            else m.icmp(pred, l, r, "vcmp")
+        }
+
+        /** 向量归约：按车道顺序提取并累加/累乘等。 */
+        private fun vecReduce(inst: LowVectorReduce): Long {
+            val vec = value(inst.vector)
+            val vecTy = inst.vector.selfType
+                ?: error("LowToLlvm: 向量归约的操作数缺少类型信息")
+            val vectorTy = vecTy as? LowType.Vector
+                ?: error("LowToLlvm: 向量归约的操作数不是向量类型")
+            val elemTy = vectorTy.elem
+            val lanes = vectorTy.lanes
+            if (lanes == 0) error("LowToLlvm: 空向量归约")
+            var acc = m.extractElement(vec, 0, "vred")
+            val isFloat = elemTy is LowType.Float
+            for (i in 1 until lanes) {
+                val elem = m.extractElement(vec, i, "vred")
+                acc = when (inst.kind) {
+                    LowVectorReduceKind.Add -> if (isFloat) m.fAdd(acc, elem, "vred") else m.intAdd(acc, elem, "vred")
+                    LowVectorReduceKind.Mul -> if (isFloat) m.fMul(acc, elem, "vred") else m.intMul(acc, elem, "vred")
+                    LowVectorReduceKind.And -> m.intAnd(acc, elem, "vred")
+                    LowVectorReduceKind.Or -> m.intOr(acc, elem, "vred")
+                    LowVectorReduceKind.Xor -> m.intXor(acc, elem, "vred")
+                    LowVectorReduceKind.Min, LowVectorReduceKind.Max -> {
+                        val pred = if (inst.kind == LowVectorReduceKind.Min) {
+                            if (isFloat) LlvmPred.Folt else LlvmPred.IntSlt
+                        } else {
+                            if (isFloat) LlvmPred.Fogt else LlvmPred.IntSgt
+                        }
+                        val cond = if (isFloat) m.fcmp(pred, elem, acc, "vred") else m.icmp(pred, elem, acc, "vred")
+                        m.select(cond, elem, acc, "vred")
+                    }
+                }
+            }
+            return acc
+        }
+
+        /** 向量转型：元素类型变化时逐车道提取/转型/插回；位宽相同则直接 bitcast。 */
+        private fun vecCast(inst: LowVectorCast): Long {
+            val from = value(inst.value)
+            val fromTy = inst.from
+            val toTy = inst.to
+            val fromElem = fromTy.elem
+            val toElem = toTy.elem
+            // 位宽相同且车道数相同：直接 bitcast
+            if (fromElem.effectiveBits == toElem.effectiveBits && fromTy.lanes == toTy.lanes) {
+                return m.bitcast(from, lowType(toTy), "vcast")
+            }
+            // 否则逐车道转型：extract → scalar cast → insert
+            val resultTy = lowType(toTy)
+            val undef = m.constNull(resultTy) // 用零初始化再插入(LLVM 无 undef 常量)
+            var result = undef
+            for (i in 0 until toTy.lanes) {
+                val srcIdx = if (i < fromTy.lanes) i else 0
+                val elem = m.extractElement(from, srcIdx, "vcast")
+                val casted = when (inst.kind) {
+                    LowCastKind.Trunc -> m.trunc(elem, lowType(toElem), "vcast")
+                    LowCastKind.ZExt -> m.zext(elem, lowType(toElem), "vcast")
+                    LowCastKind.SExt -> m.sext(elem, lowType(toElem), "vcast")
+                    LowCastKind.BitCast -> m.bitcast(elem, lowType(toElem), "vcast")
+                    LowCastKind.SIToFP -> m.siToFp(elem, lowType(toElem), "vcast")
+                    LowCastKind.UIToFP -> m.uiToFp(elem, lowType(toElem), "vcast")
+                    LowCastKind.FPToSI -> m.fpToSi(elem, lowType(toElem as LowType.Int), "vcast")
+                    LowCastKind.FPToUI -> m.fpToUi(elem, lowType(toElem as LowType.Int), "vcast")
+                    LowCastKind.FpExt -> canonicalFloat(m.fpExt(elem, lowType(toElem), "vcast"), toElem as LowType.Float)
+                    LowCastKind.FpTrunc -> canonicalFloat(m.fpTrunc(elem, lowType(toElem), "vcast"), toElem as LowType.Float)
+                    LowCastKind.PtrToInt, LowCastKind.IntToPtr -> error("LowToLlvm: 向量不支持 ${inst.kind}")
+                    else -> error("LowToLlvm: 向量不支持 ${inst.kind}")
+                }
+                result = m.insertElement(result, casted, i, "vcast")
+            }
+            return result
         }
 
         private fun cmpPred(pred: LowCmpPred, isFloat: Boolean): Int = if (isFloat) {

@@ -430,6 +430,32 @@ class LlvmModule(
     fun constTrue(): Long = constInt(i32, 1)
     fun constFalse(): Long = constInt(i32, 0)
 
+    // --------------------------------------------------------------- 向量类型
+
+    /** LLVM 向量类型 `<M x elemTy>`。 */
+    fun vecType(elemType: Long, lanes: Int): Long =
+        LLVMCore.LLVMVectorType(elemType, lanes)
+
+    // --------------------------------------------------------------- 向量常量与元素操作
+
+    /** 从标量常量列表构造向量常量。 */
+    fun constVector(elemType: Long, elems: List<Long>): Long =
+        LLVMCore.LLVMConstVector(buffer(elems))
+
+    /** 向量中插入标量：<M x T> = insert_element(vec, scalar, index)。index 为 i64。 */
+    fun insertElement(vec: Long, scalar: Long, index: Int, name: String = "") =
+        LLVMCore.LLVMBuildInsertElement(builder, vec, scalar, index.toLong(), name)
+
+    /** 向量中提取标量：T = extract_element(vec, index)。index 为 i64。 */
+    fun extractElement(vec: Long, index: Int, name: String = "") =
+        LLVMCore.LLVMBuildExtractElement(builder, vec, index.toLong(), name)
+
+    /** 向量洗牌：<M x T> = shuffle_vector(vec1, vec2, mask)。mask 负数表示 undef。 */
+    fun shuffleVector(vec1: Long, vec2: Long, mask: List<Long>, name: String = ""): Long {
+        val maskVec = LLVMCore.LLVMConstVector(buffer(mask))
+        return LLVMCore.LLVMBuildShuffleVector(builder, vec1, vec2, maskVec, name)
+    }
+
     fun globalString(value: String, name: String = ""): Long =
         LLVMCore.LLVMBuildGlobalString(builder, value, name)
 
