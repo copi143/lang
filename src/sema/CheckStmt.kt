@@ -342,6 +342,18 @@ private fun hasIndexLink(lv: LValue): Boolean = when (lv) {
 }
 
 /**
+ * 目标链是否根于解引用读位(mut 盒的 `box[]`)。在「只读副本」拒绝点使用时
+ * 接收者类型已非空(ptr 解引用读位定型为 null、调用点早已返回),故解引用
+ * 根必是 mut 盒——用于给拒绝诊断追加盒写回指引(docs/pointer-safety.md §6)。
+ */
+private fun hasDerefRoot(lv: LValue): Boolean = when (lv) {
+    is DerefLValue -> true
+    is FieldLValue -> hasDerefRoot(lv.receiver)
+    is IndexLValue -> hasDerefRoot(lv.receiver)
+    else -> false
+}
+
+/**
  * 赋值目标的 v1 边界:下标只能在链的最外层(x[i] = e)。下标取出的元素是
  * 临时值,续写它的字段或下标(x[i].f = e、x[i][j] = e)的写回通道未实施
  * (下降按绑定槽/字段槽定址,接收者是下标表达式即内部错误)——点名并给出
@@ -480,7 +492,12 @@ internal fun Check.assign(stmt: AssignStmt) {
                 expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
                 return
             }
-            if (!writable(t.receiver)) diagnostics.error(Category.Alias, t.span, "只读副本不能写字段")
+            if (!writable(t.receiver)) {
+                // 解引用根必是 mut 盒(见 hasDerefRoot):追加写回指引,与
+                // rejectIndexUnderTail 的诊断先例一致。
+                val hint = if (hasDerefRoot(t.receiver)) "(盒内值元素续写):先把盒值绑定到局部变量,改完再整体写回 box[] = b" else ""
+                diagnostics.error(Category.Alias, t.span, "只读副本不能写字段$hint")
+            }
             expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
             if (t.receiver is NameLValue) {
                 t.receiver.symbol?.let { sym ->
@@ -595,7 +612,9 @@ internal fun Check.assign(stmt: AssignStmt) {
                 // 经身份对象的下标写:绑定种类无关,act 门。
                 requireActForIdentityWrite(t.span, "身份链数组下标", site = t)
             } else if (!writable(t.receiver)) {
-                diagnostics.error(Category.Alias, t.span, "只读副本不能写下标")
+                // 解引用根必是 mut 盒(见 hasDerefRoot):追加写回指引。
+                val hint = if (hasDerefRoot(t.receiver)) "(盒内值元素续写):先把盒值绑定到局部变量,改完再整体写回 box[] = b" else ""
+                diagnostics.error(Category.Alias, t.span, "只读副本不能写下标$hint")
             }
             expect(t.index.span, SemaType.I32, expr(t.index, expected = SemaType.I32))
             if (recv is SemaType.Array && recv.dynBound == null) {

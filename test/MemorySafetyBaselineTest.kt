@@ -96,7 +96,8 @@ class MemorySafetyBaselineTest : LumosTest() {
     // 无写回通道)。以下锁定拒绝诊断——语义演化(读改写下降/更新语法/维持
     // 现状)时这些测试必须显式更新,行为不静默漂移。
 
-    // 槽写字段(box[].x = e):值元素字段写被拒——「只读副本不能写字段」。
+    // 槽写字段(box[].x = e):值元素字段写被拒——「只读副本不能写字段」+
+    // 盒写回指引(解引用根必是 mut 盒,指引限定盒形态)。
     @Test
     fun slotFieldWriteOnValueStructIsRejected() = this run """
     struct P { x: i32 }
@@ -105,9 +106,9 @@ class MemorySafetyBaselineTest : LumosTest() {
         box[].x = 99
         return 0
     }
-    """ compile "只读副本不能写字段"
+    """ compile "只读副本不能写字段(盒内值元素续写):先把盒值绑定到局部变量,改完再整体写回 box[] = b"
 
-    // 嵌套字段写(box[].inner.v = e):同上,拒绝诊断同型。
+    // 嵌套字段写(box[].inner.v = e):同上,拒绝诊断同型(含指引)。
     @Test
     fun nestedFieldWriteInBoxIsRejected() = this run """
     struct Inner { v: i32 }
@@ -117,9 +118,9 @@ class MemorySafetyBaselineTest : LumosTest() {
         box[].inner.v = 99
         return 0
     }
-    """ compile "只读副本不能写字段"
+    """ compile "只读副本不能写字段(盒内值元素续写):先把盒值绑定到局部变量,改完再整体写回 box[] = b"
 
-    // 槽字段内下标写(box[].arr[0] = e):拒绝诊断是「只读副本不能写下标」。
+    // 槽字段内下标写(box[].arr[0] = e):「只读副本不能写下标」+ 同款指引。
     @Test
     fun indexWriteUnderBoxSlotFieldIsRejected() = this run """
     struct P { arr: [i32, 4] }
@@ -128,7 +129,7 @@ class MemorySafetyBaselineTest : LumosTest() {
         box[].arr[0] = 99
         return 0
     }
-    """ compile "只读副本不能写下标"
+    """ compile "只读副本不能写下标(盒内值元素续写):先把盒值绑定到局部变量,改完再整体写回 box[] = b"
 
     // 对照:已支持的三条盒写通道行为不变——整槽写穿、身份元素字段直改、
     // 盒内数组按位写(值元素续写被拒不波及这三条)。
