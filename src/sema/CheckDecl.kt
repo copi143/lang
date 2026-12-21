@@ -174,6 +174,8 @@ internal fun Check.registerDecls(program: Program) {
                         validateDynViewLinkage(ret, params, decl.returnType?.span ?: decl.span)
                         // 逃逸标记注解:位置规则与指针通道限定(语义见 ownership.md §7)。
                         validateFfiEscapeMarkers(decl, params, ret)
+                        // 指针权限注解:readable/writable/notAlias(阶段 2 签名契约,见 pointer-safety.md §3.2)。
+                        validateFfiPermissionMarkers(decl, params, ret)
                         // 能力域强制表态:恰好一个域;@normal 签名禁含 *T(防撒谎)。
                         val domains = validateFfiDomain(decl, params, ret)
                         // 外部符号名查重(生效名 = @symbol 参数 ?: 声明名)。
@@ -768,6 +770,49 @@ internal fun Check.rejectNeverReturn(ret: SemaType, ast: TypeAst?, span: Span) {
 /** 逃逸标记注解名校验表(ffi 签名的参数/返回位;语义见 docs/ownership.md §7)。 */
 private val ESCAPE_ANNOTATIONS = setOf("esc", "own", "end", "borrow")
 
+/** 指针权限注解名(ffi 签名参数位;语义见 docs/pointer-safety.md §3.2)。
+ *  readable=被调方只读、writable=被调方可写(隐含 readable)、notAlias=实参不得与其他实参别名。 */
+private val PERMISSION_ANNOTATIONS = setOf("readable", "writable", "notAlias")
+
+/**
+ * ffi 签名的指针权限注解校验(阶段 2,签名契约):
+ * - 位置:权限只对 ffi 参数位有意义,返回位拒绝——权限陈述的是「被调方如何
+ *   访问实参指向的数据」,返回值没有这一维度;
+ * - 类型:只对指针通道(*T / &T)有意义——非指针参数无权权限;
+ * - 互斥:readable 与 writable 冲突(同一槽只陈述一个访问模式);notAlias 可与
+ *   readable/writable 并存(访问模式与别名性正交);
+ * - 与逃逸标记并存:权限与逃逸正交,允许同时标注。
+ */
+internal fun Check.validateFfiPermissionMarkers(decl: FunDecl, params: List<SemaType>, ret: SemaType) {
+    decl.params.forEachIndexed { i, p ->
+        val markers = p.annotations.filter { it.name in PERMISSION_ANNOTATIONS }
+        if (markers.isEmpty()) return@forEachIndexed
+        markers.filter { it.args.isNotEmpty() || it.values.isNotEmpty() }.forEach {
+            diagnostics.error(Category.Syntax, it.span, "权限注解 @${it.name} 不接受参数")
+        }
+        if (params[i] !is SemaType.Ptr && params[i] !is SemaType.Addr && params[i] !is SemaType.Error) {
+            diagnostics.error(
+                Category.Type, p.type.span,
+                "权限注解 @${markers.first().name} 只对指针通道(&T 或 *T)有意义:参数 ${p.name} 的类型是 ${TypeDisplay.type(params[i])}",
+            )
+        }
+        val modes = markers.filter { it.name == "readable" || it.name == "writable" }
+        if (modes.size > 1) {
+            diagnostics.error(
+                Category.Type, modes[1].span,
+                "参数 ${p.name} 的 @readable 与 @writable 冲突(只能选一个访问模式)",
+            )
+        }
+    }
+    val retMarkers = decl.retAnnotations.filter { it.name in PERMISSION_ANNOTATIONS }
+    if (retMarkers.isNotEmpty()) {
+        diagnostics.error(
+            Category.Type, retMarkers.first().span,
+            "权限注解 @${retMarkers.first().name} 只对 ffi 参数位有意义(返回位无被调方访问实参的概念;逃逸用 @own/@end/@borrow)",
+        )
+    }
+}
+
 /**
  * ffi 签名的逃逸标记校验(原类型携带形态的注解化):
  * - 参数位:esc(开 ESC 窗)/own(开 OWN 窗)/borrow(显式默认);end 只属返回位;
@@ -784,8 +829,8 @@ internal fun Check.validateFfiEscapeMarkers(decl: FunDecl, params: List<SemaType
         typeSpan: Span,
     ) {
         val markers = modifiers.filter { it.name in ESCAPE_ANNOTATIONS }
-        modifiers.filter { it.name !in ESCAPE_ANNOTATIONS }.forEach {
-            diagnostics.error(Category.Syntax, it.span, "未知的逃逸标记注解 @${it.name}(只有 esc/own/end/borrow)")
+        modifiers.filter { it.name !in ESCAPE_ANNOTATIONS && it.name !in PERMISSION_ANNOTATIONS }.forEach {
+            diagnostics.error(Category.Syntax, it.span, "未知的逃逸标记注解 @${it.name}(只有 esc/own/end/borrow;指针权限用 @readable/@writable/@notAlias)")
         }
         if (markers.size > 1) {
             diagnostics.error(

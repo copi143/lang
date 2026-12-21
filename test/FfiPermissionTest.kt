@@ -1,0 +1,98 @@
+package lumos
+
+import lumos.entry.Compiler
+import lumos.shared.diag.CompileError
+import lumos.shared.fs.TempDirs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * FFI 指针权限注解(阶段 2,签名契约,见 docs/pointer-safety.md §3.2):
+ * @readable/@writable/@notAlias 只对 ffi 指针参数位有意义,陈述被调方如何
+ * 访问实参指向的数据——语法/类型/互斥校验 + 返回位拒绝。纯静态契约校验,
+ * 不改变代码生成(权限是约定不是运行时检查)。
+ */
+class FfiPermissionTest {
+    private fun rejects(src: String, expect: String) {
+        val e = kotlin.test.assertFailsWith<CompileError> { Compiler().emitLlvm(src.trimIndent(), "test.lm") }
+        assertTrue(
+            e.diagnostics.any { expect in it.message },
+            "诊断应含「$expect」,实际:${e.diagnostics.map { it.message }}",
+        )
+    }
+
+    /** 合法的权限注解可编译(权限是静态契约,不影响代码生成)。 */
+    private fun accepts(src: String) {
+        Compiler().emitLlvm(src.trimIndent(), "test.lm")
+    }
+
+    @Test
+    fun permissionAnnotationsOnFfiPtrParamsCompile() {
+        accepts(
+            """
+            @normal ffi fun buf_read(@readable p: &[i32, 4]) -> i32
+            @normal ffi fun buf_write(@writable p: &[i32, 4]) -> i32
+            @normal ffi fun buf_noalias(@notAlias p: &[i32, 4]) -> i32
+            @normal ffi fun buf_rw(@readable @notAlias p: &[i32, 4]) -> i32
+            act main -> i32 { return 0 }
+            """,
+        )
+    }
+
+    @Test
+    fun permissionAnnotationsOnAddrParamsCompile() {
+        accepts(
+            """
+            @rawmem ffi fun ptr_read(@readable p: *i32) -> i32
+            @rawmem ffi fun ptr_write(@writable p: *i32) -> i32
+            act main -> i32 { return 0 }
+            """,
+        )
+    }
+
+    @Test
+    fun readableWritableConflictRejected() {
+        rejects(
+            """
+            @normal ffi fun buf_rw(@readable @writable p: &[i32, 4]) -> i32
+            act main -> i32 { return 0 }
+            """,
+            "@readable 与 @writable 冲突",
+        )
+    }
+
+    @Test
+    fun permissionOnNonPointerParamRejected() {
+        rejects(
+            """
+            @normal ffi fun bad(@readable x: i32) -> i32
+            act main -> i32 { return 0 }
+            """,
+            "权限注解 @readable 只对指针通道",
+        )
+    }
+
+    @Test
+    fun permissionOnReturnRejected() {
+        rejects(
+            """
+            @normal ffi fun bad(x: i32) -> @readable &[i32, 4]
+            act main -> i32 { return 0 }
+            """,
+            "权限注解 @readable 只对 ffi 参数位有意义",
+        )
+    }
+
+    @Test
+    fun permissionOnLumosFunctionRejected() {
+        rejects(
+            """
+            @checked
+            fun bad(@readable p: &[i32, 4]) -> i32 { return 0 }
+            act main -> i32 { return 0 }
+            """,
+            "参数/返回位注解(逃逸标记)只对 ffi 签名有意义",
+        )
+    }
+}
