@@ -17,7 +17,7 @@
 - **泛型与契约**：混合单态化通道，泛型 fun/act 与泛型 struct，契约定义需求集，方法式调用解析到唯一身份或 `default` 行指定的默认身份，其余身份用限定式。
 - **文件模块**：`use` 装载文件模块，支持别名 / 可见性（`prv` 只有本文件可见，什么都不写 = 包内可见，`pub` 对所有人可见）/ 通配 / 目录导入，`%%` 全路径恒可达。
 - **双后端**：原生后端（LLVM IR + 引用计数 C 运行时）与 JVM 字节码后端消费同一份 Core，可观察行为一致；`./gradlew jvmTest` 让同一套语义用例在两个后端上运行并逐字节比对输出，见 [JVM 字节码后端](docs/jvm-backend.md)。
-- **可选 checked arithmetic**：`@checked` 对局部整数 `add/sub/mul` 做值域证明，能证明则消除 overflow 检查，不能证明则保留运行时检查；固定/动态数组下标也可在可证时消除边界检查，默认 wrap 语义不变，见 [Checked Arithmetic](docs/checked-arithmetic.md)。
+- **可选 checked arithmetic**：`@checked` 对局部整数 `add/sub/mul/div/mod/shift/neg/cast` 做值域证明，能证明则消除 overflow 检查，不能证明则保留运行时检查；固定/动态数组下标也可在可证时消除边界检查——循环归纳（for-in/while，步长与条件界形态见文档 §2.1）、函数契约 `@requires`/`@ensures` 与循环不变量 `invariant(cond)` 都为证明提供事实；默认 wrap 语义不变，见 [Checked Arithmetic](docs/checked-arithmetic.md)。
   `ffi` 声明可经 `@jvmStatic` / `@jvmMethod` / `@jvmNew` 绑定到 Java 方法（原生后端仍绑 C 符号），不透明外部类型 `opaque` 在两个后端上传送外部对象的句柄。
 
 ## 快速开始
