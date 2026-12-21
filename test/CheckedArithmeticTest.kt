@@ -1681,6 +1681,42 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(49)
+    fun checkedNestedLoopOuterVariableStep() {
+        val src = """
+            @checked
+            fun gridWalk(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        var j = 0
+                        while j < i {
+                            b[j] = i
+                            j = j + i
+                        }
+                        i = i + 1
+                    }
+                }
+                return b[0]
+            }
+            act main -> i32 {
+                print(gridWalk(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(gridWalk(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 嵌套循环 + 外层循环变量作内层步长:外层归纳事实在内层环境恢复
+        // (i ∈ [0, 9]),步长下界 0 ≥ 0 且内层块未改写 i(内层执行期间恒定,
+        // sound)→ 内层归纳成立,j + i ∈ [0, 17] 免溢出、b[j] 下标在界可证,
+        // 全函数零检查。
+        assertEquals(0, trapCount(core.functions.single { it.name == "gridWalk" }), "嵌套 + 外变量步长应全被归纳证明")
+        val expected = "3\n0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(50)
 }
 

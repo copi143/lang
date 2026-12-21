@@ -172,6 +172,10 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             environment = environment.with(active.name, active.type, active.range)
         }
         environment = environment.narrow(stmt.cond, truth = true)
+        // 循环入口环境快照:本循环域内未被改写(赋值/调用写回)的变量值恒定,
+        // 入口事实在循环后仍成立——含外层归纳事实(迭代级不变量,内层循环
+        // 结束后对外层 body 后续语句仍有效)。
+        val entry = environment
         inLoop = false
         if (fact != null) {
             inductionFacts += fact
@@ -182,6 +186,14 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             inductionFacts.removeAt(inductionFacts.lastIndex)
         }
         environment = environment.widenAll()
+        // 按入口快照恢复:本循环域内被改写的名字事实已失效(实际值可能越出
+        // 入口区间),不恢复;ANF 临时名唯一不复用,不恢复。
+        val rebinds = rebindsIn(stmt)
+        for (name in entry.names()) {
+            if (name.contains('$') || name in rebinds) continue
+            val f = entry[name] ?: continue
+            environment = environment.with(name, f.type, f.range, f.condition, f.arrayLength, f.immutable)
+        }
         inLoop = previous
         return lowered
     }
@@ -465,9 +477,10 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         else -> null
     }
 
-    /** 循环域(body 与 step,含嵌套块/分支)内被整体重绑的名字集合:裸名赋值
-     *  目标,或调用写回(传给 rw/var 形参的裸名实参——被调方成功时写回,值
-     *  在调用点变化而无赋值语句)。条件界的稳定性守卫以此为准。 */
+    /** 循环域(cond、body 与 step,含嵌套块/分支)内被整体重绑的名字集合:裸名
+     *  赋值目标,或调用写回(传给 rw/var 形参的裸名实参——被调方成功时写回,
+     *  值在调用点变化而无赋值语句)。条件界的稳定性守卫与循环后的事实恢复
+     *  以此为准(cond 每轮求值,其中的写回同样使事实跨迭代失效)。 */
     private fun rebindsIn(stmt: CoreWhileStmt): Set<String> {
         val out = mutableSetOf<String>()
         val walker = object : CoreWalk() {
@@ -481,6 +494,7 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                 super.walkExpr(e)
             }
         }
+        walker.walkExpr(stmt.cond)
         walker.walkBlock(stmt.body)
         stmt.step?.let(walker::walkBlock)
         return out
