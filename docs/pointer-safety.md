@@ -38,9 +38,18 @@
 
 性质:`Ptr` 实参传给 FFI 后,被调方的读写范围不超出调用方声明的权限。
 
-- 机制:FFI 签名的权限注解(`readable`/`writable`/`notAlias` 一类的陈述位,语法层预留)+ 调用点的权限匹配检查;
+- 机制:FFI 签名的权限注解(`@readable`/`@writable`/`@notAlias`,语法层已落地)+ 调用点的权限匹配检查;
+  - `@readable`:被调方只读实参指向的数据(无额外实参约束);
+  - `@writable`:被调方可写(隐含 readable)——调用点要求实参必须可写绑定(`var`/`rw`),`val`/常量拒绝;
+  - `@notAlias`:实参不得与其他实参别名(别名性检查随别名通道引入);
+  - 位置规则:只对 ffi 参数位有意义,返回位拒绝(返回值的逃逸用 `@own`/`@end`/`@borrow`);
+    `@readable` 与 `@writable` 互斥,`@notAlias` 可与访问模式并存(别名性正交);与逃逸标记正交可同标;
+  - 权限是静态签名契约(陈述被调方如何访问实参指向的数据),不改变代码生成;
 - 证明形态:签名契约——与 `@requires/@ensures` 同构(参数权限 = 前置条件,返回指针的有效期 = 后置条件);
-- 验证:FFI 差分(权限注解与 C 侧行为的对照)——需要 FFI 测试基建,超出纯 Lumos 场景。
+- 实现状态:sema 校验(`validateFfiPermissionMarkers`,CheckDecl.kt)+ 调用点 `@writable` 匹配(`directCall`,CheckCall.kt)已落地;
+  `@notAlias` 的别名检查(AliasFlow 集成)待续;
+- 验证:FFI 差分(权限注解与 C 侧行为的对照)——`FfiPermissionTest` 覆盖注解语法/位置/类型/互斥校验与
+  `@writable` 实参可写匹配;需 C 侧的读写对照测试基建(JIT 已就绪)。
 
 ### 3.3 深层写的代际陈述(阶段 3 后段,别名模型)
 
