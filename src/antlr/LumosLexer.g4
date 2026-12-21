@@ -190,6 +190,7 @@ ELSE: 'else';
 MATCH: 'match';
 FOR: 'for';
 WHILE: 'while';
+INVARIANT: 'invariant';
 ASSERT: 'assert';
 
 AND: 'and'; // 保留字

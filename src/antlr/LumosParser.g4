@@ -232,7 +232,8 @@ elseBranch: braceBlock | freeExpr;
 // else 归最近的 if。
 // 循环标签:name@for / name@while。
 label: NAME AT;
-whileExpr: label? WHILE headExpr braceBlock;
+whileExpr: label? WHILE headExpr invariantExpr? braceBlock;
+invariantExpr: INVARIANT '(' freeExpr ')';
 forExpr: label? FOR NAME IN headExpr (DOTDOT headExpr)? braceBlock;
 
 // 表达式位两分:

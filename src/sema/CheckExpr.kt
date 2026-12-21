@@ -1888,6 +1888,10 @@ internal fun Check.whileExpr(expr: WhileExpr): SemaType {
     val beforeCond = snapshotDomains()
     val versionsBefore = snapshotVersions(beforeCond)
     expect(expr.cond.span, SemaType.Bool, expr(expr.cond))
+    // 循环不变量条件必须是 Bool(专用语法:while cond invariant(cond) { body })。
+    expr.invariant?.let { inv ->
+        expect(inv.span, SemaType.Bool, expr(inv))
+    }
     val afterCond = snapshotDomains()
     val cc = condStates[expr.cond]
     val trueEntry = cc?.whenTrue ?: afterCond

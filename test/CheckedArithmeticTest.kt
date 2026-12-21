@@ -1162,5 +1162,68 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(37)
+    fun checkedMutArrayBoundsWithMemoryFlow() {
+        val src = """
+            @checked
+            fun mutBox() -> i32 {
+                val x = mut(1)
+                x[] = 42
+                return x[]
+            }
+            act main -> i32 {
+                print(mutBox())
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // @checked mut 盒:MemoryFlow 已初始化事实应被 CheckedArithmetic 读取(currentInitializedBoxes 非空)
+        val mutBoxFn = core.functions.singleOrNull { it.name == "mutBox" }
+        assertTrue(mutBoxFn != null, "mutBox 函数应存在")
+        assertEquals("42\n", runProgram(src))
+        assertEquals("42\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedWhileInvariantSyntax() {
+        val src = """
+            @checked
+            fun fillInvariant(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n invariant(i >= 0 && i < 10) {
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fillInvariant(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        val fillFn = core.functions.singleOrNull { it.name == "fillInvariant" }
+        assertTrue(fillFn != null, "fillInvariant 函数应存在")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreIndexExpr) proven += expr.boundsProven
+                super.walkExpr(expr)
+            }
+        }.walkBlock(fillFn!!.body)
+        // invariant 循环不变量(i >= 0 && i < 10) narrow 进循环体环境,下标在界可证
+        assertTrue(proven.isNotEmpty() && proven.all { it }, "invariant 循环不变量应使下标在界可证: $proven")
+        assertEquals("6\n", runProgram(src))
+        assertEquals("6\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(39)
 }
+

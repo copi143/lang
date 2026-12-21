@@ -375,13 +375,22 @@ class Desugar(
                 inner.span,
             ))
 
-            is WhileExpr -> listOf(CoreWhileStmt(
-                expr(inner.cond, functionFrame, lambdaFrame),
-                block(inner.body, functionFrame, lambdaFrame),
-                inner.span,
-                label = inner.label,
-                loopId = loopFrame(inner.loopId),
-            ))
+            is WhileExpr -> {
+                // 循环不变量(专用语法:while cond invariant(cond) { body })下降为
+                // 循环体顶部的 assert,CheckedArithmetic 把其事实 narrow 进循环体环境。
+                val bodyStmts = inner.body.stmts.toMutableList()
+                if (inner.invariant != null) {
+                    bodyStmts.add(0, AssertStmt(inner.invariant!!, inner.invariant.span))
+                }
+                val newBody = Block(bodyStmts, inner.body.span)
+                listOf(CoreWhileStmt(
+                    expr(inner.cond, functionFrame, lambdaFrame),
+                    block(newBody, functionFrame, lambdaFrame),
+                    inner.span,
+                    label = inner.label,
+                    loopId = loopFrame(inner.loopId),
+                ))
+            }
 
             is ForExpr -> listOf(CoreForStmt(
                 inner.name,

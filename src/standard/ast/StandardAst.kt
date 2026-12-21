@@ -108,6 +108,9 @@ data class WhileExpr(
     val cond: StandardExpr,
     val body: Block,
     val label: String? = null,
+    /** 循环不变量条件(专用语法:`while cond invariant(cond) { body }`)。
+     *  Desugar 下降为循环体顶部的 assert,CheckedArithmetic 把其事实 narrow 进循环体环境。 */
+    val invariant: StandardExpr? = null,
     override val span: Span,
 ) : StandardExpr() {
     /** Check 回填:循环帧 id——跨 lambda 的 break/continue 据此定位目标(局部的仍按标签/结构定位)。 */
