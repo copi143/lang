@@ -473,9 +473,9 @@ class CheckedArithmeticTest : LumosTest() {
         """.trimIndent()
         val core = Compiler().lowerToCore(src)
         // for 形态:下标与 i * 2 都被归纳事实证明,零检查;
-        // while 形态步长 2 不匹配自增识别,无归纳特征,检查保留。
+        // while 形态步长是参数 n(值域 [0, 10] 可证非负、块内未改写),同样自动归纳。
         assertEquals(0, trapCount(core.functions.single { it.name == "fill" }), "for 循环应被归纳事实证明")
-        assertTrue(trapCount(core.functions.single { it.name == "fillWhile" }) > 0, "while 循环应保守保留检查")
+        assertEquals(0, trapCount(core.functions.single { it.name == "fillWhile" }), "命名步长应被自动归纳")
         val expected = "6\n0\n"
         assertEquals(expected, runProgram(src))
         assertEquals(expected, JvmTestSupport.run(src))
@@ -548,15 +548,17 @@ class CheckedArithmeticTest : LumosTest() {
             @checked
             fun fillWhile(a: [i32, 10], n: i32) -> i32 {
                 var b = a
+                var k = opaqueStep()
                 if n >= 0 && n <= 10 {
                     var i = 0
                     while i < n {
                         b[i] = i * 2
-                        i = i + n
+                        i = i + k
                     }
                 }
                 return b[3]
             }
+            fun opaqueStep() -> i32 { return 4 }
             act main -> i32 {
                 print(fillAssert(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
                 print(fillWhile(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
@@ -565,7 +567,8 @@ class CheckedArithmeticTest : LumosTest() {
         """.trimIndent()
         val core = Compiler().lowerToCore(src)
         // assert 条件事实让下标与算术可证:仅剩 assert 自身的 trap;
-        // 无 assert 的 while 形态下标不可证(运行时边界检查保留),乘法检查照插。
+        // 无 assert 的 while 形态:步长来自不透明调用(值域不可证非负),归纳
+        // 不识别,下标不可证(运行时边界检查保留),乘法检查照插。
         assertEquals(1, trapCount(core.functions.single { it.name == "fillAssert" }), "assert 事实应消除循环内检查")
         val proven = mutableListOf<Boolean>()
         object : CoreWalk() {
@@ -1293,6 +1296,83 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(41)
+    fun checkedWhileProvableNamedStepIsInduced() {
+        val src = """
+            @checked
+            fun fillNamedStep(a: [i32, 10], n: i32, step: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 && step >= 1 && step <= 4 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i * 2
+                        i = i + step
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun countdownStep(a: [i32, 10], n: i32, step: i32) -> i32 {
+                var b = a
+                if n > 0 && n <= 10 && step >= 1 && step <= 2 {
+                    var i = n
+                    while i > 0 {
+                        b[i - 1] = i
+                        i = i - step
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun unstableStep(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                var k = 1
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i
+                        if k > 4 { k = 1 }
+                        i = i + k
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fillNamedStep(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4, 1))
+                print(countdownStep(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 8, 2))
+                print(unstableStep(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 命名步长(参数值域可证非负/正、块内未绑定未改写):增(Add)减(Sub)
+        // 两形态都自动归纳,下标与算术零检查
+        for (name in listOf("fillNamedStep", "countdownStep")) {
+            assertEquals(0, trapCount(core.functions.single { it.name == name }), "$name 命名步长应被归纳")
+            val proven = mutableListOf<Boolean>()
+            object : CoreWalk() {
+                override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                    if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                    super.walkLValue(lvalue)
+                }
+            }.walkBlock(core.functions.single { it.name == name }.body)
+            assertTrue(proven.isNotEmpty() && proven.all { it }, "$name 下标应在界可证: $proven")
+        }
+        // 步长操作数在块内被改写(即使该分支运行时不执行):值跨迭代不恒定,
+        // 单调性不可证,归纳不识别,下标保守保留运行时检查
+        val unstable = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) unstable += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "unstableStep" }.body)
+        assertTrue(unstable.isNotEmpty() && unstable.any { !it }, "步长被体内改写不应被归纳: $unstable")
+        val expected = "6\n4\n3\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(42)
 }
 

@@ -177,11 +177,12 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
      *  - 通用 while 的 body 内更新:`while <Lt(i, n)> { ...; i = i + 2 }`、`var i = n; while <Gt(i, 0)> { ...; i = i - 1 }`。
      * 区间 soundness 依据:循环条件每轮求值给出更新方向上的界、变量沿该方向
      * 单调、更新表达式的溢出由检查拦截(trap 后赋值不执行)。线性更新(增
-     * `+k` / 减 `-k`,k ≥ 1 字面量)无条件单调;乘除更新(`*k` / `/k`)的单调
+     * `+k` / 减 `-k`,k ≥ 0)无条件单调;乘除更新(`*k` / `/k`,k ≥ 1)的单调
      * 性依赖非负前提——负值翻倍更负、负值除法向零回移,故要求初值(增)或
-     * 条件界(减)非负。错配(Lt + Sub / Gt + Add 的发散形态)、负系数与非
-     * 字面量步长不识别,保守走原路径。continue 停滞与分支内更新都保持单调,
-     * break 提前退出不影响。
+     * 条件界(减)非负。步长 k 为字面量,或值域可证非负/正的稳定名操作数
+     * (块内未被绑定/未被赋值,见 [stepOperandBound]);错配(Lt + Sub / Gt +
+     * Add 的发散形态)、负系数与不可证值域的步长不识别,保守走原路径。
+     * continue 停滞与分支内更新都保持单调,break 提前退出不影响。
      */
     private fun inductionFact(stmt: CoreWhileStmt): InductionFact? {
         val cond = conditionOf(stmt.cond) as? CoreBinaryExpr ?: return null
@@ -229,25 +230,34 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
 
     /**
      * 块内对 [variable] 的全部赋值沿 [increasing] 方向的单调性画像
-     * (增:`+k` 线性或 `*k` 非负前提;减:`-k` 线性或 `/k` 非负前提;k ≥ 1
-     * 字面量,经 ANF 临时绑定回溯;块内无赋值即变量恒为初值,线性)。绑定
-     * 映射跨嵌套块共享:ANF 临时名含 `$` 不可书写,不与用户名冲突,Val 绑定
-     * 不可重赋。
+     * (增:`+k` 线性或 `*k` 非负前提;减:`-k` 线性或 `/k` 非负前提;k 为
+     * 字面量或可证值域的稳定名操作数,经 ANF 临时绑定回溯;块内无赋值即
+     * 变量恒为初值,线性)。先一遍收集块内的绑定/赋值名字全集与更新序列
+     * (名字回溯在收集时点快照,保持顺序语义),再逐个画像:步长操作数的
+     * 稳定性守卫需要完整的赋值集合——操作数在块内任意位置被改写都可能
+     * 破坏跨迭代单调性。绑定映射跨嵌套块共享:ANF 临时名含 `$` 不可书写,
+     * 不与用户名冲突,Val 绑定不可重赋。
      */
     private fun monotonicUpdatesOnly(block: CoreBlock, variable: String, increasing: Boolean): UpdateProfile {
         val locals = HashMap<String, CoreExpr>()
-        var profile = UpdateProfile.Linear
+        val bound = mutableSetOf<String>()
+        val assigned = mutableSetOf<String>()
+        val updates = mutableListOf<CoreExpr>()
         object : CoreWalk() {
             override fun walkStmt(stmt: CoreStmt) {
                 when (stmt) {
-                    is CoreBindStmt -> locals[stmt.name] = stmt.value
+                    is CoreBindStmt -> {
+                        locals[stmt.name] = stmt.value
+                        bound += stmt.name
+                    }
                     is CoreAssignStmt -> {
-                        if ((stmt.target as? CoreNameLValue)?.name == variable) {
-                            val value = when (val v = stmt.value) {
-                                is CoreNameExpr -> locals[v.name] ?: v
-                                else -> v
+                        val target = (stmt.target as? CoreNameLValue)?.name
+                        if (target != null) {
+                            assigned += target
+                            if (target == variable) {
+                                val v = stmt.value
+                                updates += if (v is CoreNameExpr) locals[v.name] ?: v else v
                             }
-                            profile = combine(profile, updateProfile(value, variable, increasing))
                         }
                     }
                     else -> Unit
@@ -255,6 +265,10 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                 super.walkStmt(stmt)
             }
         }.walkBlock(block)
+        var profile = UpdateProfile.Linear
+        for (value in updates) {
+            profile = combine(profile, updateProfile(value, variable, increasing, assigned, bound))
+        }
         return profile
     }
 
@@ -265,19 +279,34 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     }
 
     /**
-     * 条件方向上的单调更新画像:线性(`+k`/`-k`,k ≥ 1 字面量,两侧可交换)、
-     * 乘除(`*k`/`/k`,单调但需非负前提)、其余(负系数、非字面量、错配)不单调。
+     * 条件方向上的单调更新画像:线性(`+k`/`-k`,k ≥ 0,两侧可交换)、
+     * 乘除(`*k`/`/k`,k ≥ 1,单调但需非负前提)、其余(负系数、不可证
+     * 值域的步长、错配)不单调。
      */
-    private fun updateProfile(value: CoreExpr, variable: String, increasing: Boolean): UpdateProfile {
+    private fun updateProfile(
+        value: CoreExpr,
+        variable: String,
+        increasing: Boolean,
+        assigned: Set<String>,
+        bound: Set<String>,
+    ): UpdateProfile {
         val updated = value as? CoreBinaryExpr ?: return UpdateProfile.NonMonotonic
         val leftVar = (updated.left as? CoreNameExpr)?.name == variable
         val rightVar = (updated.right as? CoreNameExpr)?.name == variable
-        val k = when {
-            leftVar -> (updated.right as? CoreIntLit)?.value
-            rightVar -> (updated.left as? CoreIntLit)?.value
-            else -> null
-        } ?: return UpdateProfile.NonMonotonic
-        if (k.signum() < 1) return UpdateProfile.NonMonotonic
+        val step = when {
+            leftVar -> updated.right
+            rightVar -> updated.left
+            else -> return UpdateProfile.NonMonotonic
+        }
+        // 单调门槛:加减步长 ≥ 0 即沿条件方向不回退(恒增/恒减);乘除要求
+        // ≥ 1(乘 0 会把值拉回 0 破坏下界不变量,除 0 是运行时 trap)。
+        val minStep = when (updated.op) {
+            BinOp.Add, BinOp.Sub -> BigInteger.ZERO
+            BinOp.Mul, BinOp.Div -> BigInteger.ONE
+            else -> return UpdateProfile.NonMonotonic
+        }
+        val stepBound = stepOperandBound(step, assigned, bound) ?: return UpdateProfile.NonMonotonic
+        if (stepBound < minStep) return UpdateProfile.NonMonotonic
         return when {
             increasing && updated.op == BinOp.Add -> UpdateProfile.Linear
             !increasing && updated.op == BinOp.Sub -> UpdateProfile.Linear
@@ -285,6 +314,26 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             updated.op == BinOp.Div && !increasing -> UpdateProfile.NeedsNonNeg
             else -> UpdateProfile.NonMonotonic
         }
+    }
+
+    /**
+     * 步长操作数的可证下界:字面量取其值;名字操作数须同时满足——非 ANF
+     * 临时(不含 `$`,值依赖块内绑定,不追溯)、块内未被绑定(避免同名遮蔽
+     * 读错事实)、块内未被赋值(值跨迭代恒定,下界在每个更新点都成立)——
+     * 且循环前环境的值域事实有有限下界。其余返回 null(保守不识别)。
+     * soundness:操作数恒定 ⇒ 更新表达式沿条件方向单调 ⇒ 归纳区间
+     * `[初值, 条件界]` 覆盖每轮 body 执行点的实际值。
+     */
+    private fun stepOperandBound(step: CoreExpr, assigned: Set<String>, bound: Set<String>): BigInteger? {
+        when (step) {
+            is CoreIntLit -> return step.value
+            is CoreNameExpr -> Unit
+            else -> return null
+        }
+        val name = step.name
+        if (name.contains('$') || name in assigned || name in bound) return null
+        val lower = environment[name]?.range?.lower as? Bound.Finite ?: return null
+        return lower.value
     }
 
     /**
