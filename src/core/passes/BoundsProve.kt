@@ -19,7 +19,7 @@ import lumos.proof.range.RangeEnvironment
  * 识别形态:
  *
  *   var i = init                // init 可证 >= 0
- *   while i < bound {           // 仅 Lt;Le 不在第一批
+ *   while i < bound {           // 仅 Lt;Le 不在第一批(翻向形态 bound > i 等价)
  *     ... xs[i] ...             // 读/写均打标
  *     i = i + 1                 // step 恰为该步进
  *   }
@@ -472,6 +472,10 @@ class BoundsProve(private val program: CoreProgram) {
         /**
          * 识别 while 归纳循环(不满足任一要素即 null)。
          *
+         * 循环变量在比较左侧;在右侧(左侧为非名字表达式,如 `len(xs) > i`)
+         * 等价翻向,翻向后仅认 `<`(与 CheckedArithmetic 的候选解释不同口径:
+         * 两侧皆名字的歧义形态保持保守拒绝)。
+         *
          * 归纳变量的写入约束分两形态:
          * - 带 step(LowerFor 产物):step 恰为 i = i + k(k ≥ 0 字面量或值域
          *   可证 ≥ 0 的稳定名,见 [matchStep]),body 无 i 旁写,证明覆盖 body 全程;
@@ -481,8 +485,20 @@ class BoundsProve(private val program: CoreProgram) {
          */
         private fun analyzeLoop(s: CoreWhileStmt): LoopProof? {
             val cond = s.cond as? CoreBinaryExpr ?: return null
-            if (cond.op != BinOp.Lt) return null
-            val i = (cond.left as? CoreNameExpr)?.name ?: return null
+            // 循环变量在比较左侧;在右侧(左侧为非名字表达式,如 len(xs) > i)
+            // 时等价翻向——翻向后仅认 <(≥ 翻成 ≤,不在第一批,与左侧形态同)。
+            // 两侧皆名字保持保守:左侧按变量解释,其 op 非 < 即放弃(歧义消解
+            // 交给界重绑守卫兜底,与 CheckedArithmetic 的候选解释不同口径)。
+            val leftName = cond.left as? CoreNameExpr
+            val i = when {
+                leftName != null -> {
+                    if (cond.op != BinOp.Lt) return null
+                    leftName.name
+                }
+                cond.op == BinOp.Gt -> (cond.right as? CoreNameExpr)?.name ?: return null
+                else -> return null
+            }
+            val boundExpr: CoreExpr = if (leftName != null) cond.right else cond.left
             val iBind = lookup(i) ?: return null
             if (!provablyNonNeg(iBind.initFact)) return null
             // 循环域内的重绑:先于 step 匹配计算——命名步长不得在循环域内被
@@ -511,9 +527,9 @@ class BoundsProve(private val program: CoreProgram) {
                 }
             }
 
-            val boundName = (cond.right as? CoreNameExpr)?.name
+            val boundName = (boundExpr as? CoreNameExpr)?.name
             if (boundName != null && boundName in rebinds) return null
-            val proofs = when (val bound = factOf(cond.right)) {
+            val proofs = when (val bound = factOf(boundExpr)) {
                 is ValueFact.LenOf -> {
                     val xsBind = lookup(bound.array) ?: return null
                     if (xsBind.type !is SemaType.Array) return null

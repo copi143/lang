@@ -208,6 +208,15 @@ class LowAstTest {
                 }
                 return t
             }
+            fun sumWhileFlipped(xs: [i32]) -> i32 {
+                var t = 0
+                var i = 0
+                while len(xs) > i {
+                    t = t + xs[i]
+                    i = i + 1
+                }
+                return t
+            }
             fun sumWhileObj(ss: [string]) -> i32 {
                 var n = 0
                 var i = 0
@@ -244,6 +253,8 @@ class LowAstTest {
         assertTrue("rt_array_slot" !in callNames("sumWhileStepTwo"))
         // val 命名步长(值域可证 ≥ 0 且循环域内未重绑):归纳命中。
         assertTrue("rt_array_slot" !in callNames("sumWhileValStep"))
+        // 翻向条件(len(xs) > i ≡ i < len(xs),左侧为非名字表达式):归纳命中。
+        assertTrue("rt_array_slot" !in callNames("sumWhileFlipped"))
         // 对象元素版:无 rt_obj_array_get。
         assertTrue("rt_obj_array_get" !in callNames("sumWhileObj"))
         // 写路径(xs[i] = i,COW 不改长度):无 rt_array_slot。
@@ -281,6 +292,25 @@ class LowAstTest {
                 while i < len(ys) {
                     t = t + ys[i]
                     ys = xs
+                    i = i + 1
+                }
+                return t
+            }
+            fun geBoundFlipped(xs: [i32]) -> i32 {
+                var t = 0
+                var i = 0
+                while len(xs) >= i {
+                    t = t + xs[i]
+                    i = i + 1
+                }
+                return t
+            }
+            fun ambiguousFlip(xs: [i32]) -> i32 {
+                val n = 0
+                var t = 0
+                var i = 0
+                while n > i {
+                    t = t + xs[i]
                     i = i + 1
                 }
                 return t
@@ -327,6 +357,10 @@ class LowAstTest {
         assertTrue("rt_array_slot" in callNames("sideWrite"))
         // Le 上界不在第一批:不证明。
         assertTrue("rt_array_slot" in callNames("leBound"))
+        // 翻向的 ≥(翻成 ≤)同样不在第一批:不证明(i ≤ len 不蕴含 i < len)。
+        assertTrue("rt_array_slot" in callNames("geBoundFlipped"))
+        // 两侧皆名字的歧义翻向(n > i):保守拒绝,不证明。
+        assertTrue("rt_array_slot" in callNames("ambiguousFlip"))
         // var xs 在循环域内被重绑,len 快照失真:不证明。
         assertTrue("rt_array_slot" in callNames("rebindXs"))
         // 命名步长在循环域内被重绑:值跨迭代不恒定,不证明。
