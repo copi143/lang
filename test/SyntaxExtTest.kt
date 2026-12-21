@@ -47,6 +47,17 @@ class SyntaxExtTest : LumosTest() {
         this run "act main -> i32 { if !1 { print(1) } ; return 0 }" compile "类型不匹配"
     }
 
+    // ----- bool 是命题类型(防混淆) -----
+
+    // bool 位于数值域之外:C/Java 里 bool 可参与按位/算术,这里必须拒绝——
+    // 防止其它语言背景的程序员把 true/false 当 1/0 直接参与数值运算。
+    @Test
+    fun boolPropositionRejectsBitwiseAndArithmetic() {
+        this run "act main -> i32 { val b = true & false ; return 0 }" compile "按位运算两边必须是同一支持按位的整数类型"
+        this run "act main -> i32 { val b = true + 1 ; return 0 }" compile "运算两边必须是同一数值类型"
+        this run "act main -> i32 { val b = false as i32 ; return 0 }" compile "只能在数值类型之间转换"
+    }
+
     // ----- 科学计数法 -----
 
     // p/n 即指数标记(正/负),+/- 在字面量内无特判恒为运算符。
