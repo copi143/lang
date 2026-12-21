@@ -179,10 +179,10 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
      * 单调、更新表达式的溢出由检查拦截(trap 后赋值不执行)。线性更新(增
      * `+k` / 减 `-k`,k ≥ 0)无条件单调;乘除更新(`*k` / `/k`,k ≥ 1)的单调
      * 性依赖非负前提——负值翻倍更负、负值除法向零回移,故要求初值(增)或
-     * 条件界(减)非负。步长 k 为字面量,或值域可证非负/正的稳定名操作数
-     * (块内未被绑定/未被赋值,见 [stepOperandBound]);错配(Lt + Sub / Gt +
-     * Add 的发散形态)、负系数与不可证值域的步长不识别,保守走原路径。
-     * continue 停滞与分支内更新都保持单调,break 提前退出不影响。
+     * 条件界(减)非负。步长 k 为字面量,或值域可证非负/正的表达式(单赋值
+     * 绑定递归解析、涉及名字块内未被改写,见 [stepOperandBound]);错配
+     * (Lt + Sub / Gt + Add 的发散形态)、负系数与不可证值域的步长不识别,
+     * 保守走原路径。continue 停滞与分支内更新都保持单调,break 提前退出不影响。
      */
     private fun inductionFact(stmt: CoreWhileStmt): InductionFact? {
         val cond = conditionOf(stmt.cond) as? CoreBinaryExpr ?: return null
@@ -231,16 +231,17 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     /**
      * 块内对 [variable] 的全部赋值沿 [increasing] 方向的单调性画像
      * (增:`+k` 线性或 `*k` 非负前提;减:`-k` 线性或 `/k` 非负前提;k 为
-     * 字面量或可证值域的稳定名操作数,经 ANF 临时绑定回溯;块内无赋值即
-     * 变量恒为初值,线性)。先一遍收集块内的绑定/赋值名字全集与更新序列
-     * (名字回溯在收集时点快照,保持顺序语义),再逐个画像:步长操作数的
-     * 稳定性守卫需要完整的赋值集合——操作数在块内任意位置被改写都可能
-     * 破坏跨迭代单调性。绑定映射跨嵌套块共享:ANF 临时名含 `$` 不可书写,
-     * 不与用户名冲突,Val 绑定不可重赋。
+     * 字面量或值域可证的表达式——单赋值绑定递归解析,见 [stepOperandBound];
+     * 块内无赋值即变量恒为初值,线性)。先一遍收集块内的绑定次数/赋值名字
+     * 全集与更新序列(顶层名字回溯在收集时点快照,保持顺序语义),再逐个
+     * 画像:步长操作数的稳定性守卫需要完整的赋值集合——操作数(或其内部
+     * 名字)在块内任意位置被改写都可能破坏跨迭代单调性。绑定映射跨嵌套块
+     * 共享:恰好绑定一次的单赋值绑定(ANF 临时、块内 val)可递归解析到绑定
+     * 值;同名多绑定(兄弟作用域遮蔽)无法归值,一律拒绝解析。
      */
     private fun monotonicUpdatesOnly(block: CoreBlock, variable: String, increasing: Boolean): UpdateProfile {
         val locals = HashMap<String, CoreExpr>()
-        val bound = mutableSetOf<String>()
+        val bindingCount = HashMap<String, Int>()
         val assigned = mutableSetOf<String>()
         val updates = mutableListOf<CoreExpr>()
         object : CoreWalk() {
@@ -248,7 +249,7 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                 when (stmt) {
                     is CoreBindStmt -> {
                         locals[stmt.name] = stmt.value
-                        bound += stmt.name
+                        bindingCount[stmt.name] = (bindingCount[stmt.name] ?: 0) + 1
                     }
                     is CoreAssignStmt -> {
                         val target = (stmt.target as? CoreNameLValue)?.name
@@ -265,9 +266,14 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                 super.walkStmt(stmt)
             }
         }.walkBlock(block)
+        val resolvable = HashMap<String, CoreExpr>()
+        val ambiguous = mutableSetOf<String>()
+        for ((name, count) in bindingCount) {
+            if (count == 1) resolvable[name] = locals.getValue(name) else ambiguous += name
+        }
         var profile = UpdateProfile.Linear
         for (value in updates) {
-            profile = combine(profile, updateProfile(value, variable, increasing, assigned, bound))
+            profile = combine(profile, updateProfile(value, variable, increasing, resolvable, ambiguous, assigned))
         }
         return profile
     }
@@ -287,8 +293,9 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         value: CoreExpr,
         variable: String,
         increasing: Boolean,
+        resolvable: Map<String, CoreExpr>,
+        ambiguous: Set<String>,
         assigned: Set<String>,
-        bound: Set<String>,
     ): UpdateProfile {
         val updated = value as? CoreBinaryExpr ?: return UpdateProfile.NonMonotonic
         val leftVar = (updated.left as? CoreNameExpr)?.name == variable
@@ -305,7 +312,7 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             BinOp.Mul, BinOp.Div -> BigInteger.ONE
             else -> return UpdateProfile.NonMonotonic
         }
-        val stepBound = stepOperandBound(step, assigned, bound) ?: return UpdateProfile.NonMonotonic
+        val stepBound = stepOperandBound(step, resolvable, ambiguous, assigned) ?: return UpdateProfile.NonMonotonic
         if (stepBound < minStep) return UpdateProfile.NonMonotonic
         return when {
             increasing && updated.op == BinOp.Add -> UpdateProfile.Linear
@@ -317,23 +324,64 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     }
 
     /**
-     * 步长操作数的可证下界:字面量取其值;名字操作数须同时满足——非 ANF
-     * 临时(不含 `$`,值依赖块内绑定,不追溯)、块内未被绑定(避免同名遮蔽
-     * 读错事实)、块内未被赋值(值跨迭代恒定,下界在每个更新点都成立)——
-     * 且循环前环境的值域事实有有限下界。其余返回 null(保守不识别)。
+     * 步长操作数的可证下界:字面量直接取值;其余形态先经单赋值绑定递归
+     * 解析到叶子形态([resolveThrough]),再求值域——名字读循环前环境的
+     * 值域事实,复合表达式交给 [RangeAnalysis]。解析全程涉及的名字都不得
+     * 在块内被赋值(值跨迭代恒定,下界在每个更新点都成立);同名多绑定
+     * 不追溯。任一环节不满足返回 null(保守不识别)。
      * soundness:操作数恒定 ⇒ 更新表达式沿条件方向单调 ⇒ 归纳区间
      * `[初值, 条件界]` 覆盖每轮 body 执行点的实际值。
      */
-    private fun stepOperandBound(step: CoreExpr, assigned: Set<String>, bound: Set<String>): BigInteger? {
-        when (step) {
-            is CoreIntLit -> return step.value
-            is CoreNameExpr -> Unit
-            else -> return null
+    private fun stepOperandBound(
+        step: CoreExpr,
+        resolvable: Map<String, CoreExpr>,
+        ambiguous: Set<String>,
+        assigned: Set<String>,
+    ): BigInteger? {
+        if (namesIn(step).any { it in assigned }) return null
+        val resolved = resolveThrough(step, resolvable, ambiguous, depth = 0) ?: return null
+        if (namesIn(resolved).any { it in assigned }) return null
+        val range = when (resolved) {
+            is CoreIntLit -> Range.singleton(resolved.value)
+            is CoreNameExpr -> environment[resolved.name]?.range ?: return null
+            else -> RangeAnalysis(environment).rangeOf(resolved)
         }
-        val name = step.name
-        if (name.contains('$') || name in assigned || name in bound) return null
-        val lower = environment[name]?.range?.lower as? Bound.Finite ?: return null
-        return lower.value
+        return (range.lower as? Bound.Finite)?.value
+    }
+
+    /**
+     * 单赋值绑定解析:名字递归替换为绑定值(ANF 临时、恰好绑定一次的块内
+     * val);同名多绑定(ambiguous)无法归值,整体返回 null。Val 绑定不可
+     * 重赋、无环,解析必然终止;深度上限防御病态绑定链。
+     */
+    private fun resolveThrough(expr: CoreExpr, resolvable: Map<String, CoreExpr>, ambiguous: Set<String>, depth: Int): CoreExpr? {
+        if (depth > 64) return null
+        return when (expr) {
+            is CoreNameExpr -> resolvable[expr.name]?.let { resolveThrough(it, resolvable, ambiguous, depth + 1) }
+                ?: if (expr.name in ambiguous) null else expr
+            is CoreBinaryExpr -> {
+                val left = resolveThrough(expr.left, resolvable, ambiguous, depth + 1) ?: return null
+                val right = resolveThrough(expr.right, resolvable, ambiguous, depth + 1) ?: return null
+                expr.copy(left = left, right = right)
+            }
+            is CoreUnaryMinus -> {
+                val inner = resolveThrough(expr.inner, resolvable, ambiguous, depth + 1) ?: return null
+                expr.copy(inner = inner)
+            }
+            else -> expr
+        }
+    }
+
+    /** 表达式内全部名字引用。 */
+    private fun namesIn(expr: CoreExpr): List<String> {
+        val names = mutableListOf<String>()
+        object : CoreWalk() {
+            override fun walkExpr(e: CoreExpr) {
+                if (e is CoreNameExpr) names += e.name
+                super.walkExpr(e)
+            }
+        }.walkExpr(expr)
+        return names
     }
 
     /**

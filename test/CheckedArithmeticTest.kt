@@ -1373,6 +1373,68 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(42)
+    fun checkedWhileInlineStepExpressionIsInduced() {
+        val src = """
+            @checked
+            fun fillExprStep(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 2 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i * 2
+                        i = i + (n - 2)
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun exprStepRewritten(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                var k = 2
+                if n >= 2 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i
+                        if k > 8 { k = 2 }
+                        i = i + (k - 1)
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fillExprStep(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(exprStepRewritten(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 内联步长表达式(n - 2,n ∈ [2, 10] ⇒ 值域 [0, 8] 可证非负,ANF 临时
+        // 绑定递归解析):自动归纳,下标与算术零检查
+        assertEquals(0, trapCount(core.functions.single { it.name == "fillExprStep" }), "内联步长表达式应被归纳")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "fillExprStep" }.body)
+        assertTrue(proven.isNotEmpty() && proven.all { it }, "fillExprStep 下标应在界可证: $proven")
+        // 步长表达式内的名字在块内被改写(即使该分支运行时不执行):跨迭代
+        // 恒定性不可证,归纳不识别,下标保守保留运行时检查
+        val unstable = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) unstable += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "exprStepRewritten" }.body)
+        assertTrue(unstable.isNotEmpty() && unstable.any { !it }, "步长表达式名字被体内改写不应被归纳: $unstable")
+        val expected = "0\n3\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(43)
 }
 
