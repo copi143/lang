@@ -1,8 +1,8 @@
 # 内存契约与 @mem 分级
 
 **当前状态：部分实现。** `@mem("stack")`（L1）与 `@mem("local")`（L2）已实现并
-由编译期验证（`NoHeap` pass）；`@mem("region")`（L3）部分实现（bump region 与逃逸
-验证已落地，逃逸物化未实施）；`@mem("scoped")`（L4）
+由编译期验证（`NoHeap` pass）；`@mem("region")`（L3）部分实现（bump region、逃逸
+验证与逃逸物化已落地）；`@mem("scoped")`（L4）
 为设计定稿未实施。分级体系、验证语义与未实施级别的精确语义由本文定义；
 堆分配/引用计数的运行时形态见 [object-model.md](object-model.md)，
 版本化的种类、触发与契约见 [versioning.md](versioning.md)，栈化与
@@ -118,9 +118,10 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
 分配器），退出时整体释放——释放位置由词法确定。**
 
 - region 内的分配（大数组/大聚合）走 bump 分配（分配 = 指针递增）；
-- region 对象**不得逃逸出函数**：逃逸位物化成 heap 形态（值拷贝），
-  拷贝成本显式可见（不可观察行为不变）；
-- 递归时每层一个 region（简单且正确）；
+- region 对象**不得逃逸出函数**：标量可浅拷贝的逃逸位物化成 heap 形态
+  （`rt_region_materialize`），拷贝成本显式可见（不可观察行为不变）；
+- 递归时每层一个 region（`rt_region_push` 按 `prev` 链恢复外层——内层
+  拆解后外层分配仍走 bump，不退回 heap）；
 - region 是**编译器实现策略**而非类型层概念——依赖数组类型的
   存储中立语义（见 `docs/array-semantics.md`）。
 
@@ -149,8 +150,10 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
   release 变 no-op 时 env 与捕获的 rc 账目都会漏（region × lambda
   NL 组合曾每次调用漏一块 chunk + env）。
 - **逃逸验证（NoHeap）**：返回限标量；逃逸判定走 **may-region 前向
-  数据流**（`RegionEscapeFlow`，与 LenFlow 同纪律的结构化数据流），
-  逃逸形态直接点名——**物化未实施，v1 不可逃逸**；
+  数据流**（`RegionEscapeFlow`，与 LenFlow 同纪律的结构化数据流）；
+  标量或标量元素数组可安全浅拷贝的逃逸位**物化到堆**
+  （`rt_region_materialize`——CoreToLow 在逃逸表达式处插入，生存期独立于
+  region 帧）；含对象元素的容器浅拷贝不安全，v1 仍点名拒绝（不可逃逸）；
 - **事实与合并**：按**绑定身份（slotId）**流三事实——`be`（值本身可能是 region 对象）、
   `holdBind`（值可能是持有 region 指针的容器，绑定/赋值来源）、
   `holdTaint`（同上，元素/字段写穿透来源）。分支合流/循环回边取

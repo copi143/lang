@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
  * 退出整体释放（释放位置词法确定）。体内一切 rt_alloc 族的堆分配自动
  * 进 region（rt 层 current region 分派，含 rt 内部构造 str_cat/push 等）；
  * region 对象的 rc 是哨兵（release no-op），逃逸即悬垂——NoHeap 编译期
- * 验证拦截（v1 无物化，逃逸直接点名）。
+ * 验证拦截：标量可浅拷贝的逃逸位经 rt_region_materialize 物化到堆。
  */
 class MemRegionTest : LumosTest() {
 
@@ -142,6 +142,23 @@ class MemRegionTest : LumosTest() {
             }
             """
         ) expect "8\n"
+        // IR 级断言:逃逸位的 region 数组必须真正物化(rt_region_materialize)。
+        // 此前 NoHeap 写入 program 的 regionMaterializePositions 从未被 CoreToLow
+        // 接收,该调用恒不发射——region 数组跨函数域传参即悬垂。修复:CoreToLow.lower
+        // 显式接收该集合(见 CoreToLow.kt)。
+        val body = ir(
+            """
+            fun take(a: [i32]) -> i32 { return a[0] }
+            @mem("region")
+            fun f(n: i32) -> i32 {
+                var xs = array(n)
+                xs[0] = n
+                return take(xs)
+            }
+            act main -> i32 { print(f(8)) ; return 0 }
+            """
+        ).substringAfter("fn_f").substringBefore("\n}")
+        assertTrue("rt_region_materialize" in body, "region 数组传给语言函数必须物化:$body")
     }
 
     @Test

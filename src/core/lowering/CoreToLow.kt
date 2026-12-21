@@ -356,6 +356,10 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         // def 函数:只被编译期消费的已被 CoreEval 删除;含运行时调用点的
         // def(常量实参折叠、运行时实参照常调用)保留在此,与 fun/act 同路发射。
         resetCounters()
+        // L3 region 逃逸物化:NoHeap 在 program 上记录的需物化表达式集合——
+        // 这里必须显式接收,否则 region 对象逃逸位(返回/实参/存储/闭包捕获)
+        // 不会插入 rt_region_materialize,region 释放后即悬垂。
+        regionMaterializePositions = program.regionMaterializePositions
         // 常量全局名预登记(函数体 lower 的引用点 load 先于全局生成查名)。
         program.exportedConsts.forEach { constGlobalNames[it.name] = it.externName ?: it.name }
         program.linkedConsts.forEach { constGlobalNames[it.name] = "const.${it.name}" }

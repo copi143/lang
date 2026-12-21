@@ -70,7 +70,13 @@ typedef struct RegionChunk {
     char base[];
 } RegionChunk;
 
-typedef struct Region { RegionChunk *head; } Region;
+typedef struct Region {
+    RegionChunk *head;
+    /* 调用方(外层)region:嵌套/递归的 region 函数各层各持一个 region,
+       push 时把当前 region 链到 prev,pop 时恢复——否则内层拆解后
+       外层后续 rt_alloc 会退回 heap(L3"体内零堆"承诺被打破)。 */
+    struct Region *prev;
+} Region;
 
 #define RT_REGION_CHUNK (1 << 16)
 
@@ -115,6 +121,7 @@ static Obj *rt_region_obj_alloc(Region *r, int32_t type_id, int32_t payload_size
 Region *rt_region_new(void) {
     Region *r = lm_alloc(sizeof(Region));
     if (!r) die("oom");
+    r->prev = NULL; /* push 时再链到外层;new 不初始化则 pop 恢复出野指针 */
     if (rt_chunk_pool) {
         r->head = rt_chunk_pool;
         rt_chunk_pool = r->head->next;
@@ -129,15 +136,60 @@ Region *rt_region_new(void) {
     return r;
 }
 
-void rt_region_push(Region *r) { rt_current_region = r; }
+void rt_region_push(Region *r) {
+    /* 嵌套 region 函数:新 region 的 prev 指向当前 region,调用链返回时
+       pop 按 prev 恢复外层——每层一个 region 的同时保持 current 指向
+       本层(递归/嵌套时不是 NULL,外层分配仍走 bump)。 */
+    r->prev = rt_current_region;
+    rt_current_region = r;
+}
+
+/* rt_region_free 需要的槽遍历辅助的前置声明(定义在文件后部)。 */
+static int32_t mixed_mask(Obj *o);
+static int32_t mixed_nslots(Obj *o);
+static void map_release_entries(Obj *m);
+Obj *rt_slot_obj(Obj *o, int32_t i);
+void rt_release(Obj *o);
 
 void rt_region_pop(Region *r) {
-    if (rt_current_region == r) rt_current_region = NULL;
+    /* 恢复调用方(外层)region:内层拆解不得把 current 清成 NULL。
+       push/pop 严格配对(编译器每条退出路径各发一次),current 在本层时
+       才动;防御性保护避免越层 pop 破坏链表。 */
+    if (rt_current_region == r) rt_current_region = r->prev;
 }
 
 void rt_region_free(Region *r) {
     RegionChunk *c = r->head;
     while (c) {
+        /* region 对象释放前,先递归释放槽内指向 **堆对象** 的引用(heap 值经
+           元素/字段写进入 region 容器时,rt_set_slot_obj 会 retain——region
+           整块 free 不跑 rt_free_obj,那个 retain 永不配对,泄漏)。指向 region
+           对象的引用由 rt_release 的 RT_RC_REGION 哨兵直接跳过(同生共死),
+           安全。对象按 8 字节对齐顺序遍历,payload 含部分写入的 0 槽安全。 */
+        size_t off = 0;
+        while (off < c->used) {
+            Obj *o = (Obj *)(c->base + off);
+            if (o->flags == RT_REFS) {
+                int n = o->payload_size / (int)sizeof(Obj *);
+                Obj **fields = (Obj **)o->payload;
+                for (int i = 0; i < n; i++) {
+                    if (fields[i]) rt_release(fields[i]);
+                }
+            } else if (o->flags == RT_MIXED) {
+                int32_t mask = mixed_mask(o);
+                int n = mixed_nslots(o);
+                for (int i = 0; i < n; i++) {
+                    if (mask & (1 << i)) {
+                        Obj *f = rt_slot_obj(o, i);
+                        if (f) rt_release(f);
+                    }
+                }
+            } else if (o->flags == RT_MAP) {
+                map_release_entries(o);
+            }
+            off += sizeof(Obj) + (size_t)o->payload_size;
+            off = (off + 7) & ~(size_t)7; /* 与 rt_region_obj_alloc 同对齐 */
+        }
         RegionChunk *n = c->next;
         if (c->cap == RT_REGION_CHUNK && rt_chunk_pool_len < RT_REGION_POOL_MAX) {
             c->next = rt_chunk_pool;
