@@ -1224,6 +1224,43 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(39)
+    fun checkedMultiLayerEnsuresPropagation() {
+        val src = """
+            @checked
+            @ensures(result >= a && result >= b)
+            fun bar(a: i32, b: i32) -> i32 {
+                if a >= b { return a }
+                return b
+            }
+            @checked
+            @ensures(result >= a && result >= b)
+            fun foo(a: i32, b: i32) -> i32 {
+                return bar(a, b)
+            }
+            @checked
+            fun useFoo(a: i32, b: i32) -> i32 {
+                if a >= 0 && a <= 100 && b >= 0 && b <= 100 {
+                    val m = foo(a, b)
+                    return m - a
+                }
+                return 0
+            }
+            act main -> i32 {
+                print(useFoo(3, 7))
+                print(useFoo(100, 0))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // foo 有 @ensures(result >= a && result >= b)，useFoo 调用 foo 时 m >= a 可证，
+        // m - a 免检查；bar 的 ensures 先传播到 foo，foo 的 ensures 再传播到 useFoo。
+        assertEquals(0, trapCount(core.functions.single { it.name == "useFoo" }), "中间函数自带 ensures 时外层调用应免检查")
+        val expected = "4\n0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(40)
 }
 
