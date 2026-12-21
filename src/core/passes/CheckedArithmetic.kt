@@ -173,7 +173,9 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
 
     /**
      * 归纳事实的识别与构造,两个来源(循环条件与更新方向必须匹配;条件边界
-     * 支持严格 `<`/`>` 与非严格 `≤`/`≥`,非严格形态的区间端点不收缩一格):
+     * 支持严格 `<`/`>` 与非严格 `≤`/`≥`,非严格形态的区间端点不收缩一格;
+     * 循环变量在比较任一侧——候选解释按「左侧原样、右侧翻向 `n > i` ≡
+     * `i < n`」序尝试,取第一个通过全部守卫的解释):
      *  - LowerFor 产物(`step` 字段):`for i in lo..hi` → `while <Lt(i, hi)> { body } step { i = i + 1 }`;
      *  - 通用 while 的 body 内更新:`while <Lt(i, n)> { ...; i = i + 2 }`、`var i = n; while <Gt(i, 0)> { ...; i = i - 1 }`。
      * 区间 soundness 依据:循环条件每轮求值给出更新方向上的界、变量沿该方向
@@ -189,14 +191,36 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
      */
     private fun inductionFact(stmt: CoreWhileStmt): InductionFact? {
         val cond = conditionOf(stmt.cond) as? CoreBinaryExpr ?: return null
-        val increasing = when (cond.op) {
+        // 候选解释:循环变量在左侧(op 原样)或在右侧(等价翻向,`n > i` ≡ `i < n`)。
+        // 两侧皆名字时按序尝试、取第一个通过全部守卫的候选——错误解释被既有
+        // 守卫拦截:它的界是被真实更新的循环变量(在重绑集内)或更新方向与
+        // 条件错配(画像 NonMonotonic)。
+        val candidates = buildList {
+            (cond.left as? CoreNameExpr)?.let { add(Triple(it, cond.op, cond.right)) }
+            (cond.right as? CoreNameExpr)?.let { right ->
+                flipComparison(cond.op)?.let { add(Triple(right, it, cond.left)) }
+            }
+        }
+        for ((variable, op, boundExpr) in candidates) {
+            inductionFactFor(stmt, variable, op, boundExpr)?.let { return it }
+        }
+        return null
+    }
+
+    /** 单个候选解释的归纳事实构造;任一守卫不命中即 null(保守放弃该解释)。 */
+    private fun inductionFactFor(
+        stmt: CoreWhileStmt,
+        variable: CoreNameExpr,
+        op: BinOp,
+        boundExpr: CoreExpr,
+    ): InductionFact? {
+        val increasing = when (op) {
             BinOp.Lt, BinOp.Le -> true
             BinOp.Gt, BinOp.Ge -> false
             else -> return null
         }
         // 严格边界(`<`/`>`)的区间端点要收缩一格;非严格(`≤`/`≥`)直接取条件界
-        val strict = cond.op == BinOp.Lt || cond.op == BinOp.Gt
-        val variable = cond.left as? CoreNameExpr ?: return null
+        val strict = op == BinOp.Lt || op == BinOp.Gt
         val bodyProfile = monotonicUpdatesOnly(stmt.body, variable.name, increasing)
         val stepProfile = stmt.step?.let { monotonicUpdatesOnly(it, variable.name, increasing) } ?: UpdateProfile.Linear
         val profile = when {
@@ -211,8 +235,8 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         // 值域事实跨迭代失效(界可能沿更新方向无界增长,循环变量随之越过
         // 陈旧事实的区间),陈旧事实会误证消除检查,故不识别(soundness)。
         val rebinds = rebindsIn(stmt)
-        if (namesIn(cond.right).any { it in rebinds }) return null
-        val bound = RangeAnalysis(environment).rangeOf(cond.right)
+        if (namesIn(boundExpr).any { it in rebinds }) return null
+        val bound = RangeAnalysis(environment).rangeOf(boundExpr)
         // 乘除的单调前提:增方向要求初值下界 ≥ 0(负值翻倍更负),减方向要求条件下界 ≥ 0(负值除法向零回移)
         if (profile == UpdateProfile.NeedsNonNeg) {
             val relevant = if (increasing) initial.lower else bound.lower
@@ -394,6 +418,15 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             }
         }.walkExpr(expr)
         return names
+    }
+
+    /** 比较方向的等价翻向:循环变量在条件右侧时 `n > i` ≡ `i < n`。 */
+    private fun flipComparison(op: BinOp): BinOp? = when (op) {
+        BinOp.Lt -> BinOp.Gt
+        BinOp.Le -> BinOp.Ge
+        BinOp.Gt -> BinOp.Lt
+        BinOp.Ge -> BinOp.Le
+        else -> null
     }
 
     /** 循环域(body 与 step,含嵌套块/分支)内被整体重绑(裸名赋值目标)的名字集合。 */
