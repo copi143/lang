@@ -183,8 +183,80 @@ object Rt {
     @JvmStatic
     fun rotrL(v: Long, n: Int, w: Int): Long = rotlL(v, w - n, w)
 
+    /** 浮点 → 整数:向零截断、越界/Inf 饱和到目标宽度、NaN→0(与原生 LowToLlvm 的
+     *  emitSaturatingFpToInt 同语义)。JVM 的 F2I/D2I 只饱和到 int/long 域,窄于 32 位的
+     *  目标(如 128.0'f32 to i8 应得 127)与宽于 64 位的目标(BIG)必须由这里精确裁决。
+     */
     @JvmStatic
-    fun bigFromDouble(v: Double): BigInteger = BigInteger.valueOf(v.toLong())
+    fun floatToSatInt(v: Float, w: Int, unsigned: Boolean): Int = satToInteger(v.toDouble(), w, unsigned).toInt()
+
+    @JvmStatic
+    fun doubleToSatInt(v: Double, w: Int, unsigned: Boolean): Int = satToInteger(v, w, unsigned).toInt()
+
+    @JvmStatic
+    fun floatToSatLong(v: Float, w: Int, unsigned: Boolean): Long = satToInteger(v.toDouble(), w, unsigned).toLong()
+
+    @JvmStatic
+    fun doubleToSatLong(v: Double, w: Int, unsigned: Boolean): Long = satToInteger(v, w, unsigned).toLong()
+
+    @JvmStatic
+    fun floatToSatBig(v: Float, w: Int, unsigned: Boolean): BigInteger = satToInteger(v.toDouble(), w, unsigned)
+
+    @JvmStatic
+    fun doubleToSatBig(v: Double, w: Int, unsigned: Boolean): BigInteger = satToInteger(v, w, unsigned)
+
+    /** 精确饱和:BigDecimal(v) 是该 double 的精确二进制展开,setScale(0, DOWN) 即向零截断。 */
+    private fun satToInteger(v: Double, w: Int, unsigned: Boolean): BigInteger {
+        if (v.isNaN()) return BigInteger.ZERO
+        val min = if (unsigned) BigInteger.ZERO else -(BigInteger.ONE.shiftLeft(w - 1))
+        val max = if (unsigned) BigInteger.ONE.shiftLeft(w).subtract(BigInteger.ONE) else BigInteger.ONE.shiftLeft(w - 1).subtract(BigInteger.ONE)
+        if (v.isInfinite()) return if (v > 0) max else min
+        val truncated = BigDecimal(v).setScale(0, RoundingMode.DOWN).toBigIntegerExact()
+        return if (truncated < min) min else if (truncated > max) max else truncated
+    }
+
+    /** 浮点 NaN 规范化:运算/转换的 NaN 结果统一为正 quiet-NaN(与原生 LowToLlvm 的
+     *  canonicalFloat 同语义)。JVM 的 FP 指令保留 NaN 的 payload 与符号,而 Lumos 语义
+     *  要求算术与格式转换的 NaN 结果收敛到唯一正 quiet-NaN;位字面量(f'7FC00000)与
+     *  bitcast 不经此通道。
+     */
+    @JvmStatic
+    fun canonF(v: Float): Float = if (v.isNaN()) Float.NaN else v
+
+    @JvmStatic
+    fun canonD(v: Double): Double = if (v.isNaN()) Double.NaN else v
+
+    /** 把 float 舍入到 f16 精度(半精度,11 位有效位)。JVM 端 f16 用 float 承载,
+     *  运算在 float 精度下进行,结果必须量化回 f16——否则 f16 语义(2048+1=2048)
+     *  被 float 的更高精度破坏。JDK 的 float16ToFloat/floatToFloat16 在 Kotlin
+     *  API 元数据里不可见,这里手写:float 尾数舍入到 10 位,再按 f16 位模式展开回 float。
+     */
+    @JvmStatic
+    fun roundF16(v: Float): Float {
+        if (v.isNaN() || v.isInfinite()) return v
+        val bits = v.toRawBits()
+        val sign = (bits ushr 16) and 0x8000
+        val exp = (bits ushr 23) and 0xFF
+        val mant = bits and 0x7FFFFF
+        val e = exp - 127 + 15 // f16 指数域(偏置 15;float 偏置 127)
+        if (e >= 0x1F) return if (sign != 0) Float.NEGATIVE_INFINITY else Float.POSITIVE_INFINITY
+        if (e <= 0) return if (sign != 0) -0.0f else 0.0f // 下溢(小于 f16 最小正规)
+        var m = mant ushr 13 // float 尾数 23 位 → f16 尾数 10 位
+        // round-to-nearest-even:第 13 位是舍入位。
+        if ((mant and (1 shl 12)) != 0 && ((mant and 0xFFF) != 0 || (m and 1) != 0)) m++
+        val f16: Short = if (m == 0x400) {
+            // 尾数进位溢出:指数 +1,尾数归零。
+            (sign or ((e + 1) shl 10)).toShort()
+        } else {
+            (sign or (e shl 10) or m).toShort()
+        }
+        // f16 位模式 → float:指数域偏置差 112(15-127),尾数左移 13 位对齐。
+        val fexp = (f16.toInt() ushr 10) and 0x1F
+        val fmant = (f16.toInt() and 0x3FF) shl 13
+        return java.lang.Float.intBitsToFloat(
+            ((if (f16.toInt() < 0) 1 else 0) shl 31) or ((fexp + 112) shl 23) or fmant,
+        )
+    }
 
     /** 宽整数除法的除零检查(JVM 的 BigInteger 会抛算术异常,这里换成 trap)。 */
     @JvmStatic

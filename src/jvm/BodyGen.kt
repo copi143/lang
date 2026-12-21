@@ -912,6 +912,9 @@ class BodyGen(
             }
         }
         val narrow = d == "I" && w < 32 || d == "J" && w < 64
+        // f16 用 float 承载(§5.1):运算在 float 精度下进行后必须舍回 f16 精度,
+        // 否则 (2048.0'f16 + 1.0'f16) 在 float 下得 2049 而 f16 语义是 2048。
+        val doF16 = r is SemaType.Bits && r.width == 16
         when (d) {
             "I" -> when (op) {
                 BinOp.Add -> mv.visitInsn(IADD)
@@ -943,20 +946,25 @@ class BodyGen(
                 BinOp.Ror -> rot("J", w, narrow, signed, left = false)
                 else -> throw JvmUnsupported("运算 $op")
             }
-            "F" -> when (op) {
-                BinOp.Add -> mv.visitInsn(FADD)
-                BinOp.Sub -> mv.visitInsn(FSUB)
-                BinOp.Mul -> mv.visitInsn(FMUL)
-                BinOp.Div -> mv.visitInsn(FDIV)
-                BinOp.Mod -> mv.visitInsn(FREM)
-                else -> throw JvmUnsupported("浮点上的 $op")
+            "F" -> {
+                // f16 用 float 承载(§5.1):运算在 float 精度下进行后必须舍回 f16 精度,
+                // 否则 (2048.0'f16 + 1.0'f16) 在 float 下得 2049 而 f16 语义是 2048。
+                val doF16 = r is SemaType.Bits && r.width == 16
+                when (op) {
+                    BinOp.Add -> { mv.visitInsn(FADD); callRt("canonF", "(F)F"); if (doF16) callRt("roundF16", "(F)F") }
+                    BinOp.Sub -> { mv.visitInsn(FSUB); callRt("canonF", "(F)F"); if (doF16) callRt("roundF16", "(F)F") }
+                    BinOp.Mul -> { mv.visitInsn(FMUL); callRt("canonF", "(F)F"); if (doF16) callRt("roundF16", "(F)F") }
+                    BinOp.Div -> { mv.visitInsn(FDIV); callRt("canonF", "(F)F"); if (doF16) callRt("roundF16", "(F)F") }
+                    BinOp.Mod -> { mv.visitInsn(FREM); callRt("canonF", "(F)F"); if (doF16) callRt("roundF16", "(F)F") }
+                    else -> throw JvmUnsupported("浮点上的 $op")
+                }
             }
             "D" -> when (op) {
-                BinOp.Add -> mv.visitInsn(DADD)
-                BinOp.Sub -> mv.visitInsn(DSUB)
-                BinOp.Mul -> mv.visitInsn(DMUL)
-                BinOp.Div -> mv.visitInsn(DDIV)
-                BinOp.Mod -> mv.visitInsn(DREM)
+                BinOp.Add -> { mv.visitInsn(DADD); callRt("canonD", "(D)D") }
+                BinOp.Sub -> { mv.visitInsn(DSUB); callRt("canonD", "(D)D") }
+                BinOp.Mul -> { mv.visitInsn(DMUL); callRt("canonD", "(D)D") }
+                BinOp.Div -> { mv.visitInsn(DDIV); callRt("canonD", "(D)D") }
+                BinOp.Mod -> { mv.visitInsn(DREM); callRt("canonD", "(D)D") }
                 else -> throw JvmUnsupported("浮点上的 $op")
             }
             else -> when (op) {
@@ -1228,22 +1236,28 @@ class BodyGen(
                 else mv.visitInsn(if (b == "F") L2F else L2D)
             }
             (a == "F" || a == "D") && b == "I" -> {
-                mv.visitInsn(if (a == "F") F2I else D2I)
-                normalize(to)
+                // 向零截断并饱和到目标宽度(原生 emitSaturatingFpToInt 同语义):JVM 的 F2I/D2I
+                // 只饱和到 int 域,窄于 32 位的目标(i8/i16/u8/u16)要按目标位宽 clamp。
+                val w = types.width(to) ?: 32
+                Asm.const(mv, w)
+                Asm.const(mv, if (to.isUnsignedInt) 1 else 0)
+                callRt(if (a == "F") "floatToSatInt" else "doubleToSatInt", if (a == "F") "(FIZ)I" else "(DIZ)I")
             }
             (a == "F" || a == "D") && b == "J" -> {
-                mv.visitInsn(if (a == "F") F2L else D2L)
-                normalize(to)
+                val w = types.width(to) ?: 64
+                Asm.const(mv, w)
+                Asm.const(mv, if (to.isUnsignedInt) 1 else 0)
+                callRt(if (a == "F") "floatToSatLong" else "doubleToSatLong", if (a == "F") "(FIZ)J" else "(DIZ)J")
             }
-            a == "F" && b == "D" -> mv.visitInsn(F2D)
-            a == "D" && b == "F" -> mv.visitInsn(D2F)
+            a == "F" && b == "D" -> { mv.visitInsn(F2D); callRt("canonD", "(D)D") }
+            a == "D" && b == "F" -> { mv.visitInsn(D2F); callRt("canonF", "(F)F") }
             a == "I" && b == BIG -> {
                 mv.visitInsn(I2L)
-                Asm.const(mv, if (u) 0 else 1)
+                Asm.const(mv, if (u) 1 else 0)
                 callRt("bigFromLong", "(JZ)$BIG")
             }
             a == "J" && b == BIG -> {
-                Asm.const(mv, if (u) 0 else 1)
+                Asm.const(mv, if (u) 1 else 0)
                 callRt("bigFromLong", "(JZ)$BIG")
             }
             a == BIG && b == "I" -> {
@@ -1258,8 +1272,12 @@ class BodyGen(
             a == BIG && b == "F" -> callRt("bigToFloat", "($BIG)F")
             a == BIG && b == "D" -> callRt("bigToDouble", "($BIG)D")
             (a == "F" || a == "D") && b == BIG -> {
-                if (a == "F") mv.visitInsn(F2D)
-                callRt("bigFromDouble", "(D)$BIG")
+                // 高精度浮点 → 宽整数:double 截断到 long 会丢精度(1p400'f128 to i128
+                // 期望 i128 max)。用 BigDecimal 精确展开 + 饱和。
+                val w = types.width(to) ?: 128
+                Asm.const(mv, w)
+                Asm.const(mv, if (to.isUnsignedInt) 1 else 0)
+                callRt(if (a == "F") "floatToSatBig" else "doubleToSatBig", if (a == "F") "(FIZ)$BIG" else "(DIZ)$BIG")
             }
             a == OBJ && b != OBJ -> Asm.checkcast(mv, b)
         }
