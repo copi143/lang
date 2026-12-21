@@ -1261,6 +1261,38 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(40)
+    fun checkedNestedLoopInduction() {
+        val src = """
+            @checked
+            fun nestedSum(n: i32) -> i32 {
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        i = i + 1
+                        var j = 0
+                        while j < i {
+                            j = j + 1
+                        }
+                    }
+                }
+                return 0
+            }
+            act main -> i32 {
+                print(nestedSum(5))
+                print(nestedSum(0))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 嵌套循环:外层 i 归纳事实在条件检查时有效，i = i + 1 在体首免检查；
+        // 内层 j 归纳事实保留外层 i 的范围，j = j + 1 亦免检查；nestedSum 零 trap
+        assertEquals(0, trapCount(core.functions.single { it.name == "nestedSum" }), "嵌套循环归纳事实栈应使循环变量自增免检查")
+        val expected = "0\n0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(41)
 }
 
