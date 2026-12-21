@@ -101,6 +101,8 @@ fun fill(a: [i32, 10], n: i32) -> i32 {
 }
 ```
 
+**归纳验证（消除运行时检查）**：`@checked` 上下文中，编译器对 `invariant` 做循环不变量归纳验证——**基例**（循环前环境 + 循环条件为真下 `inv` 成立）+ **归纳步**（从 entry 出发做区间不动点迭代：每轮「模拟 body 执行 + 收窄循环条件为真」，迭代到环境不再扩大，验证不动点环境满足 `inv`）。两步都证明通过则编译器已静态确认每轮不变式成立，**体首的运行时 assert 被消除**（`CoreWhileStmt.invariant` 字段保留条件，`CheckedArithmetic.verifyInvariant` 判定，`removeInvariantAssert` 删除）。单轮转移会漏多轮累积（如 `invariant(i < 5)` 配 `i = i + 1` 会误判成立），不动点迭代让变量增长到条件域，正确拒绝；不收敛或任一环节不可证则保守保留运行时 assert（未证明不是失败证明，语义不变）。
+
 `assert cond` 是语言级语句（所有函数可用）：运行时验证（违反即 `assertion failed` trap），`@checked` 上下文中条件事实收窄进后续代码。循环体顶部的断言即手写的循环不变量（与 `invariant` 专用语法等价），不依赖 for-in 的结构归纳：
 
 ```lumos

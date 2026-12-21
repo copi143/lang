@@ -1220,8 +1220,17 @@ class CheckedArithmeticTest : LumosTest() {
                 super.walkExpr(expr)
             }
         }.walkBlock(fillFn!!.body)
-        // invariant 循环不变量(i >= 0 && i < 10) narrow 进循环体环境,下标在界可证
+        // invariant 循环不变量(i >= 0 && i < 10) narrow 进循环体环境,下标在界可证;
+        // 归纳验证(入口保持 + 体执行保持)证明通过,体首运行时 assert 被消除。
         assertTrue(proven.isNotEmpty() && proven.all { it }, "invariant 循环不变量应使下标在界可证: $proven")
+        val assertTraps = mutableListOf<String>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreTrapExpr) assertTraps += expr.message
+                super.walkExpr(expr)
+            }
+        }.walkBlock(fillFn!!.body)
+        assertTrue("assertion failed" !in assertTraps, "可证明的 invariant 应被归纳验证并消除运行时 assert: $assertTraps")
         assertEquals("6\n", runProgram(src))
         assertEquals("6\n", JvmTestSupport.run(src))
     }
@@ -1784,5 +1793,42 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(52)
+    fun checkedUnprovableInvariantKeepsRuntimeAssert() {
+        val src = """
+            @checked
+            fun fillUnproven(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n invariant(i < 5) {
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fillUnproven(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        val fillFn = core.functions.singleOrNull { it.name == "fillUnproven" }
+        assertTrue(fillFn != null, "fillUnproven 函数应存在")
+        // invariant(i < 5) 在循环内被破坏(i 到 5 即越界):归纳验证失败,运行时
+        // assert 保留——未证明不是失败证明,语义不变。
+        val assertTraps = mutableListOf<String>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreTrapExpr) assertTraps += expr.message
+                super.walkExpr(expr)
+            }
+        }.walkBlock(fillFn!!.body)
+        assertTrue("assertion failed" in assertTraps, "不可证明的 invariant 应保留运行时 assert: $assertTraps")
+        assertEquals("6\n", runProgram(src))
+        assertEquals("6\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(53)
 }

@@ -163,7 +163,8 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
      * 验证未改写其循环变量)。环境本身已保守化,循环内的检查消除交给证明:
      * 循环变量相关运算可证即免检查,其余事实为 unknown 自然保留检查。
      */
-    private fun rewriteWhile(stmt: CoreWhileStmt): List<CoreStmt> {
+    private fun rewriteWhile(original: CoreWhileStmt): List<CoreStmt> {
+        var stmt = original
         val previous = inLoop
         inLoop = true
         val fact = inductionFact(stmt)
@@ -171,6 +172,9 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         // 识别失败的形态——分支重置、多更新并集、非单调但有界),总是运行,
         // 与归纳事实取并集(sound:二者区间都含全部可达值)。
         val converged = convergedRanges(stmt)
+        // 循环前入口环境(未 widenAll):基例验证与归纳步模拟的起点——i 的初值
+        // 事实(var i = 0)此时仍有效,循环内证明环境则用 widenAll 后的。
+        val preWiden = environment
         environment = environment.widenAll()
         for ((name, range) in converged) {
             val f = environment[name] ?: continue
@@ -181,6 +185,13 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             environment = environment.with(active.name, active.type, active.range)
         }
         environment = environment.narrow(stmt.cond, truth = true)
+        // 循环不变量归纳验证:验证「入口保持 + 体执行保持」两性质——证明通过则
+        // 编译器已静态确认每轮不变式成立,运行时 assert 检查可消除(替换为空)。
+        // 验证不通过保留原运行时检查。基例与模拟用循环前入口环境(preWiden)。
+        val provedInvariant = verifyInvariant(stmt, preWiden)
+        if (provedInvariant) {
+            stmt = stmt.copy(body = removeInvariantAssert(stmt.body))
+        }
         // 循环入口环境快照:本循环域内未被改写(赋值/调用写回)的变量值恒定,
         // 入口事实在循环后仍成立——含外层归纳事实(迭代级不变量,内层循环
         // 结束后对外层 body 后续语句仍有效)。
@@ -205,6 +216,154 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         }
         inLoop = previous
         return lowered
+    }
+
+    /**
+     * 循环不变量归纳验证:验证用户标注的 `invariant(inv)` 满足归纳性质——
+     * 基例(入口保持:循环条件与前置事实下 inv 成立)+ 归纳步(体保持:一轮
+     * body 执行后 inv 仍成立)。两步都证明通过则返回 true,调用方(rewriteWhile)
+     * 据此消除体首的运行时 assert。
+     *
+     * invariant 由 Desugar 保留在 CoreWhileStmt.invariant 字段。
+     *
+     * 归纳步的模拟:从入口环境(entry)出发做区间不动点迭代——每轮「模拟
+     * body 执行 + 收窄循环条件为真(回边后下一轮起点)」,迭代到环境不再
+     * 扩大(不动点)或超过迭代上限;验证不动点环境满足不变量。单轮转移会漏
+     * 多轮累积(如 `invariant(i < 5)` 配 `i = i + 1`,单轮 [0,0]→[1,1] 误判
+     * 成立),不动点迭代让 i 增长到条件域,正确拒绝;不收敛则保守保留运行时
+     * assert。区间并集覆盖全部可达路径。
+     *
+     * [entryEnv] 是循环前入口环境(未 widenAll):基例与模拟的起点,保留
+     * 循环变量初值事实(var i = 0),经 narrow 循环条件后即「首轮 body 起点」。
+     *
+     * 保守纪律:任一环节(基例不可证、体保持被破坏、模拟遇到无法建模的语句)
+     * 不通过即返回 false——保留运行时 assert,语义不变(未证明不是失败证明)。
+     */
+    private fun verifyInvariant(stmt: CoreWhileStmt, entryEnv: RangeEnvironment): Boolean {
+        val invariant = stmt.invariant ?: return false
+        val entry = entryEnv.narrow(stmt.cond, truth = true)
+        // 基例:循环前环境 + 循环条件为真下,不变量成立。
+        if (!provesInEnv(entry, invariant)) return false
+        // 归纳步:从 entry 出发做不动点迭代——每轮「模拟 body 执行 + 收窄循环
+        // 条件为真(回边后下一轮起点)」,迭代到环境不再扩大(不动点)或超过上限;
+        // 验证不动点环境满足不变量。单轮转移会漏多轮累积(如 invariant(i < 5)
+        // 配 i = i + 1,单轮 [0,0]→[1,1] 误判成立),不动点迭代则让 i 增长到
+        // 条件域,正确拒绝。迭代上限防御发散(不收敛则保守保留运行时 assert)。
+        val bodyStmts = stmt.body.stmts.dropWhile { it is CoreBindStmt && it.name.contains('$') }.drop(1)
+        var env = entry
+        var converged = false
+        repeat(MAX_CONVERGENCE_ITERATIONS) {
+            val afterBody = simulateBlock(bodyStmts, env) ?: return false
+            val next = afterBody.narrow(stmt.cond, truth = true)
+            val joined = mergeEnvs(env, next)
+            // RangeEnvironment 是普通 class,== 是引用比较;用结构相等判定收敛。
+            if (sameFacts(env, joined)) {
+                converged = true
+                return@repeat
+            }
+            env = joined
+        }
+        if (!converged) return false
+        return provesInEnv(env, invariant)
+    }
+
+    /** 两个环境的逐变量区间并集(取更宽区间)。 */
+    private fun mergeEnvs(a: RangeEnvironment, b: RangeEnvironment): RangeEnvironment {
+        var out = a
+        for (name in b.names()) {
+            val bf = b[name] ?: continue
+            val af = a[name]
+            val range = if (af == null) bf.range else af.range.union(bf.range)
+            out = out.with(name, bf.type, range, bf.condition, bf.arrayLength, af?.immutable == true && bf.immutable)
+        }
+        return out
+    }
+
+    /** 结构相等:两个环境的所有名字区间一致(RangeEnvironment 无 equals,须手比)。 */
+    private fun sameFacts(a: RangeEnvironment, b: RangeEnvironment): Boolean {
+        if (a.names() != b.names()) return false
+        return a.names().all { name ->
+            val af = a[name] ?: return false
+            val bf = b[name] ?: return false
+            af.range == bf.range && af.arrayLength == bf.arrayLength
+        }
+    }
+
+    /** 移除已证明的 invariant assert:跳过前置 ANF 临时绑定后删除首个断言语句。 */
+    private fun removeInvariantAssert(body: CoreBlock): CoreBlock {
+        val rest = body.stmts.dropWhile { it is CoreBindStmt && it.name.contains('$') }
+        return if (rest.firstOrNull() is CoreMultiBranch) {
+            CoreBlock(body.stmts.drop(body.stmts.size - rest.size + 1), body.span)
+        } else {
+            body
+        }
+    }
+
+    /**
+     * 在指定环境下证明布尔表达式恒真:经 narrow 收窄后,若涉及变量的区间
+     * 均未被收窄,则原环境已满足该表达式(恒真);任一区间被收窄说明存在
+     * 不满足的值,不能证明。BoolAnd 会分解收窄,正确覆盖合取式;BoolOr 的
+     * 收窄不受支持(恒真不可证),保守返回 false——保留运行时检查。
+     */
+    private fun provesInEnv(env: RangeEnvironment, expr: CoreExpr): Boolean {
+        val narrowed = env.narrow(expr, truth = true)
+        return namesIn(expr).all { name ->
+            narrowed[name]?.range == env[name]?.range
+        }
+    }
+
+    /** 轻量区间模拟:顺序应用一条语句对环境的更新;无法建模返回 null。 */
+    private fun simulateStmt(stmt: CoreStmt, env: RangeEnvironment): RangeEnvironment? = when (stmt) {
+        is CoreBindStmt -> {
+            val analysis = RangeAnalysis(env)
+            env.with(
+                stmt.name, stmt.value.type, analysis.rangeOf(stmt.value),
+                condition = (stmt.value as? CoreBinaryExpr),
+                arrayLength = (stmt.value.type as? SemaType.Array)?.let { analysis.arrayLengthOf(stmt.value) },
+                immutable = stmt.kind == BindKind.Val,
+            )
+        }
+        is CoreAssignStmt -> {
+            val target = stmt.target as? CoreNameLValue ?: return env
+            val type = env[target.name]?.type ?: stmt.value.type
+            env.with(
+                target.name, type, RangeAnalysis(env).rangeOf(stmt.value),
+                arrayLength = (stmt.value.type as? SemaType.Array)?.let { RangeAnalysis(env).arrayLengthOf(stmt.value) },
+                immutable = env[target.name]?.immutable ?: false,
+            )
+        }
+        is CoreMultiBranch -> {
+            var acc: RangeEnvironment? = null
+            var fallthrough = env
+            for (b in stmt.branches) {
+                val condEnv = fallthrough.narrow(b.cond, truth = true)
+                val blockEnv = simulateBlock(b.block.stmts, condEnv) ?: return null
+                acc = if (acc == null) blockEnv else acc.merge(blockEnv)
+                fallthrough = fallthrough.narrow(b.cond, truth = false)
+            }
+            val elseEnv = stmt.elseBlock?.let { simulateBlock(it.stmts, fallthrough) } ?: fallthrough
+            val result = if (acc == null) elseEnv else acc.merge(elseEnv)
+            result ?: env
+        }
+        is CoreScopeStmt -> {
+            val inner = simulateBlock(stmt.block.stmts, env) ?: return null
+            inner.restoreLocals(env)
+        }
+        is CoreWhileStmt -> {
+            // 嵌套循环:内部迭代不对外暴露(环境不变),但若其域内改写本层被模拟
+            // 的名字,区间转移失真——放弃验证(保守保留运行时 assert)。
+            val rebinds = rebindsIn(stmt)
+            if (env.names().any { it in rebinds && !it.contains('$') }) null else env
+        }
+        else -> env
+    }
+
+    private fun simulateBlock(stmts: List<CoreStmt>, env: RangeEnvironment): RangeEnvironment? {
+        var e = env
+        for (s in stmts) {
+            e = simulateStmt(s, e) ?: return null
+        }
+        return e
     }
 
     /** 活跃归纳事实栈:嵌套 for-in 时外层循环变量的事实在内层 body 仍成立。 */

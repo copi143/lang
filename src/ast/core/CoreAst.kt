@@ -291,6 +291,9 @@ data class CoreWhileStmt(
     val label: String? = null,
     /** 循环帧 id(跨 lambda 的 break/continue 的目标;程序内唯一,Desugar 自 WhileExpr.loopId 重编号)。 */
     val loopId: Int? = null,
+    /** 循环不变量条件(专用语法 `while cond invariant(inv)` 的下降);CheckedArithmetic
+     *  做归纳验证(入口保持 + 体执行保持),证明通过则消除体首运行时 assert。 */
+    val invariant: CoreExpr? = null,
 ) : CoreStmt
 
 data class CoreForStmt(

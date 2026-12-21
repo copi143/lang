@@ -377,7 +377,8 @@ class Desugar(
 
             is WhileExpr -> {
                 // 循环不变量(专用语法:while cond invariant(cond) { body })下降为
-                // 循环体顶部的 assert,CheckedArithmetic 把其事实 narrow 进循环体环境。
+                // 循环体顶部的 assert,CheckedArithmetic 把其事实 narrow 进循环体环境;
+                // invariant 字段同时保留条件本身,供归纳验证(入口保持 + 体执行保持)。
                 val bodyStmts = inner.body.stmts.toMutableList()
                 if (inner.invariant != null) {
                     bodyStmts.add(0, AssertStmt(inner.invariant!!, inner.invariant.span))
@@ -389,6 +390,7 @@ class Desugar(
                     inner.span,
                     label = inner.label,
                     loopId = loopFrame(inner.loopId),
+                    invariant = inner.invariant?.let { expr(it, functionFrame, lambdaFrame) },
                 ))
             }
 
