@@ -8,6 +8,7 @@ import lumos.ast.core.CoreDerefExpr
 import lumos.ast.core.CoreDerefLValue
 import lumos.ast.core.CoreExpr
 import lumos.ast.core.CoreFieldLValue
+import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreNameExpr
 import lumos.ast.core.CoreNameLValue
 import lumos.ast.core.CoreProgram
@@ -28,7 +29,9 @@ import lumos.ast.core.CoreStmt
  * 未改动的字段不需要拷贝的进一步优化(字段级写消除)留待字段敏感性分析,不在本 pass。
  */
 internal class FieldWriteFusion(private val program: CoreProgram) {
-    fun lower(): CoreProgram = program.copy(functions = program.functions.map { fn -> fn.copy(body = rewriteBlock(fn.body)) })
+    fun lower(): CoreProgram = program.copy(
+        functions = program.functions.map { fn -> fn.copy(body = rewriteBlock(fn.body)) },
+    )
 
     private fun rewriteBlock(block: CoreBlock): CoreBlock {
         val stmts = mutableListOf<CoreStmt>()
