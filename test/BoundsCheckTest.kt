@@ -212,6 +212,23 @@ class BoundsCheckTest : LumosTest() {
     }
     """ expect "40\n"
 
+    // P2:val 命名步长(值域可证 ≥ 0 且循环域内未重绑):打标与行为不变(10 + 30)。
+    @Test
+    fun inductionValStrideStillWorks() = this run """
+    act main() -> i32 {
+        val xs = #[10, 20, 30, 40]
+        val k = 2
+        var t = 0
+        var i = 0
+        while i < len(xs) {
+            t = t + xs[i]
+            i = i + k
+        }
+        print(t)
+        return 0
+    }
+    """ expect "40\n"
+
     // P2:归纳证明不影响越界语义——循环外越界访问仍 trap。
     @Test
     fun outOfBoundsAfterInductionStillTraps() = this runProc """

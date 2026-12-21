@@ -30,8 +30,9 @@ import lumos.proof.range.RangeEnvironment
  * LowerFor 下降后形态同构,自动命中(0..len(xs) 是典型)。
  *
  * 证明要素(保守纪律:任何一环不命中即放弃,保持运行期检查,语义不变):
- * - i 是 var,step 恰为 i = i + k(k ≥ 0 字面量,或 k + i;自增即 k = 1
- *   特例),body(含嵌套 lambda 体)内无对 i 的旁写;
+ * - i 是 var,step 恰为 i = i + k(k ≥ 0 字面量,或循环域内未被重绑且值域
+ *   可证 ≥ 0 的名字;或 k + i;自增即 k = 1 特例),body(含嵌套 lambda 体)
+ *   内无对 i 的旁写;
  * - bound 即 len(xs) 调用,或 val 名经事实表追到 len(xs),或常量 k
  *   (此时打标点要求接收者是定长 [T, n] 且 n >= k);
  * - xs 自 len 快照点到循环结束不被重绑:val 天然满足;var 的重绑点会把
@@ -472,11 +473,11 @@ class BoundsProve(private val program: CoreProgram) {
          * 识别 while 归纳循环(不满足任一要素即 null)。
          *
          * 归纳变量的写入约束分两形态:
-         * - 带 step(LowerFor 产物):step 恰为 i = i + k(k ≥ 0 字面量),
-         *   body 无 i 旁写,证明覆盖 body 全程;
+         * - 带 step(LowerFor 产物):step 恰为 i = i + k(k ≥ 0 字面量或值域
+         *   可证 ≥ 0 的稳定名,见 [matchStep]),body 无 i 旁写,证明覆盖 body 全程;
          * - 手写 while(step == null):body 内至多一次 i 写入,且必须是
-         *   尾部 i = i + k(k ≥ 0 字面量)——证明只覆盖该写入之前的语句
-         *   (其后的语句看到的已是新值);无写入则覆盖全程(只读循环 i 不变)。
+         *   尾部 i = i + k(同 [matchStep] 的步长口径)——证明只覆盖该写入
+         *   之前的语句(其后的语句看到的已是新值);无写入则覆盖全程(只读循环 i 不变)。
          */
         private fun analyzeLoop(s: CoreWhileStmt): LoopProof? {
             val cond = s.cond as? CoreBinaryExpr ?: return null
@@ -484,11 +485,15 @@ class BoundsProve(private val program: CoreProgram) {
             val i = (cond.left as? CoreNameExpr)?.name ?: return null
             val iBind = lookup(i) ?: return null
             if (!provablyNonNeg(iBind.initFact)) return null
+            // 循环域内的重绑:先于 step 匹配计算——命名步长不得在循环域内被
+            // 重绑(值跨迭代恒定);bound 自身若在循环内被改写(如 var n += 100),
+            // 以及 LenOf 来源的 xs 若被重绑,均放弃证明。
+            val rebinds = collectRebinds(s)
 
             val bodySize = s.body.stmts.size
             val prefix: Int = if (s.step != null) {
                 if (iBind.kind != BindKind.Var) return null
-                if (!matchStep(s.step, i)) return null
+                if (!matchStep(s.step, i, rebinds)) return null
                 // body(含嵌套 lambda)内对 i 的旁写会使归纳失效。
                 if (collectRebinds(s.body).contains(i)) return null
                 bodySize
@@ -498,16 +503,14 @@ class BoundsProve(private val program: CoreProgram) {
                 }
                 when {
                     writes.isEmpty() -> bodySize
-                    // 唯一写入在尾部且恰为自增:前缀生效。
+                    // 唯一写入在尾部且恰为步进:前缀生效。
                     iBind.kind == BindKind.Var && writes.size == 1 && writes[0] == bodySize - 1 &&
-                        matchStep(CoreBlock(listOf(s.body.stmts.last()), s.body.span), i) -> bodySize - 1
+                        matchStep(CoreBlock(listOf(s.body.stmts.last()), s.body.span), i, rebinds) -> bodySize - 1
 
                     else -> return null
                 }
             }
 
-            // 循环域内的重绑:bound 自身若在循环内被改写(如 var n += 100),以及 LenOf 来源的 xs 若被重绑,均放弃证明。
-            val rebinds = collectRebinds(s)
             val boundName = (cond.right as? CoreNameExpr)?.name
             if (boundName != null && boundName in rebinds) return null
             val proofs = when (val bound = factOf(cond.right)) {
@@ -527,16 +530,25 @@ class BoundsProve(private val program: CoreProgram) {
             return LoopProof(proofs, prefix)
         }
 
-        /** step 恰为 i = i + k(或 k + i),k 为 ≥ 0 字面量(自增即 k = 1 特例)。
-         *  单调性论证:k ≥ 0 ⇒ i 沿迭代不减 ⇒ init ≥ 0 的下界保持;上界始终由
-         *  每轮求值的循环条件给出,与 k 无关。 */
-        private fun matchStep(step: CoreBlock?, i: String): Boolean {
+        /** step 恰为 i = i + k(或 k + i):k 为 ≥ 0 字面量(自增即 k = 1 特例),
+         *  或循环域内未被重绑且值域可证 ≥ 0 的名字(常量 / ValueFlow 区间下界
+         *  ≥ 0 / len(...) 恒非负)。单调性论证:k 恒定且 ≥ 0 ⇒ i 沿迭代不减
+         *  ⇒ init ≥ 0 的下界保持;上界始终由每轮求值的循环条件给出,与 k 无关。
+         *  循环域内被重绑的名字值跨迭代不恒定(且可能为负),拒绝——与归纳
+         *  变量旁写排除同一纪律;循环变量自身也在重绑集内,`i = i + i` 拒绝。 */
+        private fun matchStep(step: CoreBlock?, i: String, rebinds: Set<String>): Boolean {
             val only = step?.stmts?.singleOrNull() as? CoreAssignStmt ?: return false
             val target = only.target as? CoreNameLValue ?: return false
             if (target.name != i) return false
             val add = only.value as? CoreBinaryExpr ?: return false
             if (add.op != BinOp.Add) return false
-            val isK = { e: CoreExpr -> (e as? CoreIntLit)?.value?.signum()?.let { it >= 0 } == true }
+            val isK = { e: CoreExpr ->
+                when (val v = e) {
+                    is CoreIntLit -> v.value.signum() >= 0
+                    is CoreNameExpr -> v.name !in rebinds && provablyNonNeg(factOf(v))
+                    else -> false
+                }
+            }
             val isI = { e: CoreExpr -> (e as? CoreNameExpr)?.name == i }
             return (isI(add.left) && isK(add.right)) || (isK(add.left) && isI(add.right))
         }

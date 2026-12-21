@@ -198,6 +198,16 @@ class LowAstTest {
                 }
                 return t
             }
+            fun sumWhileValStep(xs: [i32]) -> i32 {
+                val k = 2
+                var t = 0
+                var i = 0
+                while i < len(xs) {
+                    t = t + xs[i]
+                    i = i + k
+                }
+                return t
+            }
             fun sumWhileObj(ss: [string]) -> i32 {
                 var n = 0
                 var i = 0
@@ -232,6 +242,8 @@ class LowAstTest {
         assertTrue("rt_array_slot" !in callNames("sumRange"))
         // 步长泛化 i = i + k(k ≥ 0 字面量):步长 2 的归纳同样命中。
         assertTrue("rt_array_slot" !in callNames("sumWhileStepTwo"))
+        // val 命名步长(值域可证 ≥ 0 且循环域内未重绑):归纳命中。
+        assertTrue("rt_array_slot" !in callNames("sumWhileValStep"))
         // 对象元素版:无 rt_obj_array_get。
         assertTrue("rt_obj_array_get" !in callNames("sumWhileObj"))
         // 写路径(xs[i] = i,COW 不改长度):无 rt_array_slot。
@@ -273,6 +285,17 @@ class LowAstTest {
                 }
                 return t
             }
+            fun reboundStep(xs: [i32]) -> i32 {
+                var k = 1
+                var t = 0
+                var i = 0
+                while i < len(xs) {
+                    t = t + xs[i]
+                    k = k + 1
+                    i = i + k
+                }
+                return t
+            }
             fun dynConstBound(xs: [i32]) -> i32 {
                 var t = 0
                 var i = 0
@@ -306,6 +329,8 @@ class LowAstTest {
         assertTrue("rt_array_slot" in callNames("leBound"))
         // var xs 在循环域内被重绑,len 快照失真:不证明。
         assertTrue("rt_array_slot" in callNames("rebindXs"))
+        // 命名步长在循环域内被重绑:值跨迭代不恒定,不证明。
+        assertTrue("rt_array_slot" in callNames("reboundStep"))
         // 常量上界 + 动态数组接收者(长度编译期未知):不证明。
         assertTrue("rt_array_slot" in callNames("dynConstBound"))
         // 常量上界 + 定长接收者且 n >= k:证明命中。
