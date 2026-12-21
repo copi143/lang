@@ -17,6 +17,7 @@ import lumos.core.passes.Monomorphize
 import lumos.core.passes.RecastOptimize
 import lumos.core.passes.CheckedArithmetic
 import lumos.core.passes.FfiPermissionCheck
+import lumos.core.passes.FieldWriteFusion
 import lumos.core.passes.Stackify
 import lumos.core.passes.StackifyLambda
 import lumos.core.passes.BuildCallGraph
@@ -141,6 +142,11 @@ class CorePipeline(
         // 安全性质,不限 @checked),用 AliasFlow 事实在 ffi 调用点检查 notAlias 实参。
         CorePassStep("FfiPermissionCheck", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             FfiPermissionCheck(p).lower()
+        },
+        // 值元素续写的字段写融合(路线 A 的写消除):box[].x = e 下降产物三语句
+        // 融合为单字段写——纯代码生成优化,语义等价(见 FieldWriteFusion)。
+        CorePassStep("FieldWriteFusion", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            FieldWriteFusion(p).lower()
         },
         CorePassStep("Stackify", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // 栈化决策(P1a):标记型 pass 不改结构;-Xno-stackify 可跳过

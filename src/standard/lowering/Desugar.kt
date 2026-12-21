@@ -304,10 +304,11 @@ class Desugar(
             val tmp = "<rw@${stmt.span}>"
             val tmpSym = lumos.ast.LocalSymbol(tmp, mutElem, BindKind.Val)
             val tmpLv = NameLValue(tmp, stmt.span).also { it.symbol = tmpSym }
+            val boxCore = CoreDerefExpr(expr(boxExpr, functionFrame, lambdaFrame), mutElem, stmt.span)
             listOf(
                 CoreBindStmt(
                     BindKind.Val, tmp,
-                    expr(boxExpr, functionFrame, lambdaFrame),
+                    boxCore,
                     stmt.span,
                 ),
                 CoreAssignStmt(
