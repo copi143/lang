@@ -61,6 +61,36 @@ class MemorySafetyBaselineTest : LumosTest() {
     }
     """ expect "5\n6\n"
 
+    // 盒内数组元素的句柄代际(深层元素写):值句柄(h)绑定的是绑定时刻的
+    // 快照,深层槽写(box[][0])对最新读可见但不回写句柄——「句柄代际」的
+    // 行为对照基线(阶段 3 后段的代际陈述以此为可推理契约的目标行为)。
     @Test
-    fun testCaseCount() = assertTestCaseCount(5)
+    fun deepElementWriteKeepsValueHandleSnapshot() = this run """
+    act main -> i32 {
+        val box = mut(#[1, 2, 3])
+        val h = box[][0]
+        box[][0] = 99
+        print(h)
+        print(box[][0])
+        return 0
+    }
+    """ expect "1\n99\n"
+
+    // 盒内数组元素的共享句柄:对象元素句柄是引用语义,深层替换槽后
+    // 旧句柄保持旧对象、新槽指向新对象(身份与值的二分)。
+    @Test
+    fun deepElementReplacementKeepsIdentityHandle() = this run """
+    identity struct Tag { v: i32 }
+    act main -> i32 {
+        val box = mut(#[Tag#{ v: 1 }, Tag#{ v: 2 }])
+        val handle = box[][0]
+        box[][0] = Tag#{ v: 99 }
+        print(handle.v)
+        print(box[][0].v)
+        return 0
+    }
+    """ expect "1\n99\n"
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(7)
 }

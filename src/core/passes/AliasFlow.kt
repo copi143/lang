@@ -16,8 +16,8 @@ import lumos.ast.core.*
  *    同步扩为 {a, b}(共享写对双方可见的静态陈述);
  *  - `a = mut(v)` 重绑:a 脱离旧组开启新组 {a},旧组成员保持旧组;
  *  - 作用域出口:消亡名字从组移除(成员集收缩);
- *  - 分支合流:名字的成员集在两分支一致才保留,分歧即移出(must——
- *    分支选择不同盒时合流后的别名关系不可静态陈述)。
+ *  - 分支合流:名字的完整别名组在所有路径一致才保留,分歧即整组移出
+ *    (must——逐成员取交集会把单侧别名误证成独占/分离)。
  *
  * 消费面(本通道只产事实,不做检查——别名关系是语义陈述而非恒真性质):
  *  - 写点的独占性:`aliasOf(name).size == 1` 即独占写,无其他别名可见;
@@ -33,11 +33,10 @@ internal class AliasFlow(private val program: CoreProgram) : StructuredFlow<Alia
     fun scan(): Map<String, Map<String, Set<String>>> {
         val out = LinkedHashMap<String, Map<String, Set<String>>>()
         for (fn in program.functions) {
-            var entry: AliasFacts = emptyMap()
-            for (p in fn.params) {
-                if (p.type is SemaType.Mut) entry = entry + (p.name to setOf(p.name))
-            }
-            out[fn.name] = flowBlock(fn.body, entry)
+            // mut[T] 参数不建组:调用方实参可能携带本函数不可见的别名
+            // (take(a) 且 a 与调用方 b 共享——参数内独占假设 unsound),
+            // 参数的别名关系保守未知(aliasOf(param) = null)。
+            out[fn.name] = flowBlock(fn.body, emptyMap())
         }
         return out
     }
@@ -62,17 +61,16 @@ internal class AliasFlow(private val program: CoreProgram) : StructuredFlow<Alia
             var acc: AliasFacts? = null
             for (b in stmt.branches) {
                 val cf = flowExpr(b.cond, f)
-                acc = meet(acc, flowBlock(b.block, cf))
+                val bf = flowBlock(b.block, cf)
+                // 每条路径先结束自己的词法作用域,再合流:局部别名消亡不应
+                // 抹掉外层事实,分歧组也不能靠逐成员交集伪造成独占事实。
+                acc = meet(acc, leaveScope(b.block, cf, bf))
             }
-            val ef = stmt.elseBlock?.let { flowBlock(it, f) } ?: f
-            val merged = meet(acc, ef)
-            // 分支内声明的绑定在出口消亡:消亡成员从别名组收缩——
-            // 组的关系对存活者仍成立(如 {a, inner} 在 inner 消亡后收缩为 {a})
-            merged.mapValues { (_, members) ->
-                val gone = stmt.branches.flatMap { declaredNames(it.block, f) } +
-                    (stmt.elseBlock?.let { declaredNames(it, f) } ?: emptySet())
-                members - gone
-            }
+            val ef = stmt.elseBlock?.let {
+                val bf = flowBlock(it, f)
+                leaveScope(it, f, bf)
+            } ?: f
+            meet(acc, ef)
         }
 
         is CoreWhileStmt -> flowLoop(f, stmt.cond, stmt.body, stmt.step)
@@ -84,12 +82,7 @@ internal class AliasFlow(private val program: CoreProgram) : StructuredFlow<Alia
             flowLoop(sf - stmt.name, null, stmt.body, null)
         }
 
-        is CoreScopeStmt -> {
-            val declared = declaredNames(stmt.block, f)
-            val bf = flowBlock(stmt.block, f)
-            // 消亡名字从组移除(组成员集收缩——a 的组 {a, b} 在 b 消亡后收缩为 {a})
-            bf.mapValues { (_, members) -> members - declared }
-        }
+        is CoreScopeStmt -> leaveScope(stmt.block, f, flowBlock(stmt.block, f))
 
         is CoreExprStmt -> flowExpr(stmt.expr, f)
         is CoreExitStmt -> if (stmt.value != null) flowExpr(stmt.value, f) else f
@@ -102,35 +95,45 @@ internal class AliasFlow(private val program: CoreProgram) : StructuredFlow<Alia
      */
     private fun withBinding(name: String?, value: CoreExpr, f: AliasFacts): AliasFacts {
         if (name == null) return flowExpr(value, f)
-        when (value) {
-            // 新盒:脱离旧组(旧组其他成员的成员集收缩,移除本名)并开新组(构造即独占)
-            is CoreMutNewExpr -> {
-                var out = f
-                val oldMembers = f[name]
-                if (oldMembers != null && oldMembers != setOf(name)) {
-                    val shrunk = oldMembers - name
-                    for (m in shrunk) out = out + (m to shrunk)
-                }
-                return out + (name to setOf(name))
-            }
+        // RHS 先求值,再改变目标的别名关系(Core 的赋值求值顺序)。
+        val evaluated = flowExpr(value, f)
+        val detached = detach(name, evaluated)
+        return when (value) {
+            // 新盒:目标先脱离旧组,再以单成员组表示本地独占。
+            is CoreMutNewExpr -> detached + (name to setOf(name))
+
             is CoreNameExpr -> {
-                // mut 类型名字转移:b 加入 a 的组,组内全体成员的成员集同步扩张
-                val members = aliasOf(f, value.name) ?: return flowExpr(value, f) - name
+                // mut 类型名字转移:目标加入源组;若源事实未知(如 mut 参数),
+                // 只让目标失效,绝不由未知源构造独占组。
+                val members = aliasOf(evaluated, value.name) ?: return detached
                 val newMembers = members + name
-                var out = f
+                var out = detached
                 for (m in newMembers) out = out + (m to newMembers)
-                return out
+                out
             }
-            // 其他形态(非盒值)脱离别名事实
-            else -> return flowExpr(value, f) - name
+            // 其他形态(非盒值/未知盒表达式)脱离别名事实。
+            else -> detached
         }
     }
 
+    /** 目标重绑前脱离旧组:删除自己的键,并从其余成员集中删除自己。 */
+    private fun detach(name: String, f: AliasFacts): AliasFacts {
+        val out = LinkedHashMap<String, Set<String>>()
+        for ((other, members) in f) {
+            if (other == name) continue
+            val shrunk = members - name
+            // 防御不一致/空组事实:组必须含键自身,否则不可用于独占证明。
+            if (other in shrunk) out[other] = shrunk
+        }
+        return out
+    }
+
     override fun flowExpr(expr: CoreExpr, f: AliasFacts): AliasFacts = when (expr) {
-        is CoreMutNewExpr, is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit,
+        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit,
         is CoreBoolLit, is CoreZeroExpr, is CoreNameExpr, is CoreFnAddrExpr, is CoreTrapExpr,
         -> f
 
+        is CoreMutNewExpr -> flowExpr(expr.value, f)
         is CoreDerefExpr -> flowExpr(expr.receiver, f)
         is CoreIndexExpr -> flowExpr(expr.index, flowExpr(expr.receiver, f))
         is CoreFieldExpr -> flowExpr(expr.receiver, f)
@@ -181,8 +184,12 @@ internal class AliasFlow(private val program: CoreProgram) : StructuredFlow<Alia
         }
         is CoreIfExpr -> {
             val cf = flowExpr(expr.cond, f)
-            val tf = flowBlock(expr.thenBlock, cf)
-            val ef = expr.elseBlock?.let { flowBlock(it, cf) } ?: cf
+            val thenOut = flowBlock(expr.thenBlock, cf)
+            val tf = leaveScope(expr.thenBlock, cf, thenOut)
+            val ef = expr.elseBlock?.let {
+                val elseOut = flowBlock(it, cf)
+                leaveScope(it, cf, elseOut)
+            } ?: cf
             meet(tf, ef)
         }
         is CoreBlockExpr -> {
@@ -208,33 +215,59 @@ internal class AliasFlow(private val program: CoreProgram) : StructuredFlow<Alia
     }
 
     /**
-     * 分支合流(must):名字取交集,成员集取交集——
-     * 「别名组的关系对交集内名字成立」(消亡成员与分歧成员随收缩消失,
-     * 与 MemoryFlow 的 Set 交集语义对齐;scope 出口的成员收缩亦同构)。
+     * 分支合流(must):仅保留所有路径完全一致的完整别名组。
+     * 不能对成员集逐项取交集:若仅 then 路径有 a/c 同组,交集会错得
+     * a={a}、c={c},把可能别名误证成必然分离。组内任一成员分歧即整组失效。
      */
     private fun meet(a: AliasFacts?, b: AliasFacts): AliasFacts {
         val src = a ?: return b
         val out = LinkedHashMap<String, Set<String>>()
         for ((name, members) in src) {
-            val other = b[name] ?: continue
-            out[name] = members.intersect(other)
+            if (name !in members || b[name] != members) continue
+            if (members.any { src[it] != members || b[it] != members }) continue
+            out[name] = members
         }
         return out
     }
 
-    /** 循环:回边取交集(组身份一致才保留);break/continue 中间态保守整体失效。 */
+    /** 循环:回边仅保留完整一致组;break/continue 中间态保守整体失效。 */
     private fun flowLoop(entry: AliasFacts, cond: CoreExpr?, body: CoreBlock, step: CoreBlock?): AliasFacts =
         super.flowLoop(entry, cond, body, step, { a, b -> meet(a, b) }) { header, _, _ ->
             if (hasBreakOrContinue(body)) emptyMap() else header
         }
 
-    /** 块内(含嵌套块)新声明的绑定名(名字不在 [entry] 事实中)——作用域出口的消亡对象;
-     *  入口已有事实的名字是外层重绑(更新),不消亡。 */
-    private fun declaredNames(block: CoreBlock, entry: AliasFacts): Set<String> {
+    /**
+     * 结束词法作用域:局部键与其成员引用一起消亡;普通局部别名消亡后,
+     * 外层组可收缩(如 {a, inner} → {a})。名字可能被影子绑定复用,而本通道
+     * 尚未按 slotId 区分身份;若局部声明碰到入口已有组,无法区分「影子恢复」
+     * 与「外层重绑」,该组整体失效(fail-closed),不恢复可能过期的入口事实。
+     */
+    private fun leaveScope(block: CoreBlock, entry: AliasFacts, exit: AliasFacts): AliasFacts {
+        val declared = declaredNames(block)
+        if (declared.isEmpty()) return exit
+        val shadowed = buildSet {
+            for ((name, members) in entry) {
+                if (name in declared || members.any { it in declared }) {
+                    add(name)
+                    addAll(members)
+                }
+            }
+        }
+        val out = LinkedHashMap<String, Set<String>>()
+        for ((name, members) in exit) {
+            if (name in declared || name in shadowed || members.any { it in shadowed }) continue
+            val alive = members - declared
+            if (name in alive) out[name] = alive
+        }
+        return out
+    }
+
+    /** 块内(含嵌套块)声明的绑定名;外层重绑由 CoreAssignStmt 表示,不在此列。 */
+    private fun declaredNames(block: CoreBlock): Set<String> {
         val out = mutableSetOf<String>()
         object : CoreWalk() {
             override fun walkStmt(stmt: CoreStmt) {
-                if (stmt is CoreBindStmt && stmt.name !in entry) out += stmt.name
+                if (stmt is CoreBindStmt) out += stmt.name
                 super.walkStmt(stmt)
             }
         }.walkBlock(block)

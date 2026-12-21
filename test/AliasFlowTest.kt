@@ -3,18 +3,19 @@ package lumos
 import lumos.ast.BindKind
 import lumos.ast.Color
 import lumos.ast.SemaType
+import lumos.ast.core.CoreAssignStmt
 import lumos.ast.core.CoreBindStmt
 import lumos.ast.core.CoreBlock
 import lumos.ast.core.CoreBranch
-import lumos.ast.core.CoreDerefExpr
 import lumos.ast.core.CoreDerefLValue
 import lumos.ast.core.CoreExitStmt
-import lumos.ast.core.CoreExprStmt
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreIntLit
 import lumos.ast.core.CoreMultiBranch
 import lumos.ast.core.CoreMutNewExpr
 import lumos.ast.core.CoreNameExpr
+import lumos.ast.core.CoreNameLValue
+import lumos.ast.core.CoreParam
 import lumos.ast.core.CoreProgram
 import lumos.ast.core.CoreStmt
 import lumos.ast.core.CoreFrame
@@ -24,7 +25,7 @@ import lumos.shared.diag.Span
 import java.math.BigInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
+import kotlin.test.assertNull
 
 /**
  * 别名集数据流事实通道的阶段 3 单测(docs/pointer-safety.md §3.1):
@@ -41,12 +42,14 @@ class AliasFlowTest : LumosTest() {
     private fun intLit(v: Long) = CoreIntLit(BigInteger.valueOf(v), null, i32, span)
     private fun name(n: String, ty: SemaType) = CoreNameExpr(n, LocalSymbol(n, ty, BindKind.Var), ty, move = false, span = span)
     private fun mutNew(v: Long, elemTy: SemaType) = CoreMutNewExpr(intLit(v), SemaType.Mut(elemTy, local = false), span)
-    private fun deref(n: String, ty: SemaType) = CoreDerefExpr(name(n, ty), ty, span)
-    private fun derefWrite(n: String, ty: SemaType, v: Long): CoreStmt = lumos.ast.core.CoreAssignStmt(
-        lumos.ast.core.CoreDerefLValue(name(n, ty), span),
+    private fun derefWrite(n: String, ty: SemaType, v: Long): CoreStmt = CoreAssignStmt(
+        CoreDerefLValue(name(n, ty), span),
         intLit(v),
         span,
     )
+
+    private fun rebind(n: String, value: lumos.ast.core.CoreExpr): CoreStmt =
+        CoreAssignStmt(CoreNameLValue(n, null, span), value, span)
 
     private fun programOf(vararg stmts: CoreStmt): CoreProgram = CoreProgram(
         decls = emptyList(),
@@ -99,7 +102,7 @@ class AliasFlowTest : LumosTest() {
         val facts = exitFacts(
             CoreBindStmt(BindKind.Var, "a", mutNew(1, i32), span),
             CoreBindStmt(BindKind.Var, "b", name("a", mutI32), span),
-            CoreBindStmt(BindKind.Var, "a", mutNew(2, i32), span),
+            rebind("a", mutNew(2, i32)),
             derefWrite("a", mutI32, 10),
             derefWrite("b", mutI32, 20),
         )
@@ -110,9 +113,6 @@ class AliasFlowTest : LumosTest() {
     /** 作用域出口:消亡名字从组移除,成员集收缩。 */
     @Test
     fun scopeExitShrinksGroup() {
-        val src = """
-            contract noop
-        """.trimIndent()
         val facts = exitFacts(
             CoreBindStmt(BindKind.Var, "a", mutNew(1, i32), span),
             lumos.ast.core.CoreScopeStmt(
@@ -121,7 +121,9 @@ class AliasFlowTest : LumosTest() {
             ),
             derefWrite("a", mutI32, 10),
         )
-        // b 在 scope 内声明、scope 出口消亡——a 的成员集收缩回 {a}(独占性恢复)
+        // b 在 scope 内声明、scope 出口消亡——键与所有成员引用同步移除,
+        // a 的成员集收缩回 {a}(独占性恢复)。
+        assertEquals(setOf("a"), facts.keys, "scope 出口不得残留局部键")
         assertEquals(setOf("a"), facts["a"], "scope 出口后 a 的组应收缩")
     }
 
@@ -135,23 +137,65 @@ class AliasFlowTest : LumosTest() {
             CoreBindStmt(BindKind.Var, "c", mutNew(2, i32), span),
             CoreMultiBranch(
                 branches = listOf(
-                    CoreBranch(cond, CoreBlock(listOf(CoreBindStmt(BindKind.Var, "a", name("c", mutI32), span)), span), span),
+                    CoreBranch(cond, CoreBlock(listOf(rebind("a", name("c", mutI32))), span), span),
                 ),
                 elseBlock = CoreBlock(listOf(derefWrite("a", mutI32, 5)), span),
                 span = span,
             ),
             derefWrite("a", mutI32, 7),
         )
-        // then 出口 a 的组 {a, c}、else 出口 a 的组 {a}——成员集分歧,保守移出;
-        // c 在两臂的组也不同(then 与 a 共享、else 独占)——同样保守移出。
-        // 交集语义:then {a: {a, c}, c: {a, c}} ∩ else {a: {a}, c: {c}} =
-        // a 的成员集 {a}(沿共同成员收缩)、c 的成员集 {}(单侧名字消亡,组空即无事实)
-        assertEquals(setOf("a"), facts["a"], "合流取名字与成员集的交集: ${facts["a"]}")
-        // c 的成员集交集 {a,c} ∩ {c} = {c}(c 仍独占自己的盒——成员集收缩不改变
-        // 单成员组的独占语义);跨组关系的消亡由组间分离性陈述覆盖。
-        assertEquals(setOf("c"), facts["c"], "c 的成员集收缩: ${facts["c"]}")
+        // then 出口 a/c 同组 {a, c},else 出口二者各自独占。逐成员取交集会
+        // 错得 a={a}、c={c},把「可能同组」误证成「必分离」;必须整组失效。
+        assertNull(facts["a"], "仅单侧成立的别名关系不得收缩成独占事实")
+        assertNull(facts["c"], "c 也不能被误证为与 a 分离")
+    }
+
+    /** 重绑到另一组前必须脱离旧组:b 不得继续把已重绑的 a 当成别名。 */
+    @Test
+    fun rebindDetachesOldGroupBeforeJoiningNewGroup() {
+        val facts = exitFacts(
+            CoreBindStmt(BindKind.Var, "a", mutNew(1, i32), span),
+            CoreBindStmt(BindKind.Var, "b", name("a", mutI32), span),
+            CoreBindStmt(BindKind.Var, "c", mutNew(2, i32), span),
+            rebind("a", name("c", mutI32)),
+        )
+        assertEquals(setOf("a", "c"), facts["a"])
+        assertEquals(setOf("a", "c"), facts["c"])
+        assertEquals(setOf("b"), facts["b"], "旧组必须同步移除 a")
+    }
+
+    /** mut 参数可携带调用方别名,函数内不得据此宣称参数独占。 */
+    @Test
+    fun mutParameterDoesNotStartExclusiveGroup() {
+        val base = programOf(derefWrite("p", mutI32, 9))
+        val fn = base.functions.single().copy(params = listOf(CoreParam("p", mutI32, BindKind.Val)))
+        val facts = AliasFlow(base.copy(functions = listOf(fn))).scan().getValue("main")
+        assertNull(facts["p"], "调用方别名不可见,参数事实必须保守未知")
+    }
+
+    /** 分支局部别名在臂出口先消亡,不应抹掉两侧一致的外层独占事实。 */
+    @Test
+    fun branchLocalAliasDiesBeforeMeet() {
+        val cond = CoreNameExpr("k", LocalSymbol("k", i32, BindKind.Val), i32, move = false, span = span)
+        val facts = exitFacts(
+            CoreBindStmt(BindKind.Var, "k", intLit(1), span),
+            CoreBindStmt(BindKind.Var, "a", mutNew(1, i32), span),
+            CoreMultiBranch(
+                branches = listOf(
+                    CoreBranch(
+                        cond,
+                        CoreBlock(listOf(CoreBindStmt(BindKind.Val, "inner", name("a", mutI32), span)), span),
+                        span,
+                    ),
+                ),
+                elseBlock = CoreBlock(emptyList(), span),
+                span = span,
+            ),
+        )
+        assertEquals(setOf("a"), facts.keys)
+        assertEquals(setOf("a"), facts["a"], "inner 消亡后,a 在两臂均为独占")
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(6)
+    fun testCaseCount() = assertTestCaseCount(9)
 }

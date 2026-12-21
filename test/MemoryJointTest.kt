@@ -5,13 +5,15 @@ import lumos.core.passes.MemoryFlow
 import lumos.entry.Compiler
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
  * MemoryFlow × AliasFlow 的联合一致性验证:
- * 两个独立的数据流实现(初始化事实/别名组成员集)对同一程序的 mut 名字集合
- * 必须给出一致的出口快照——数据流实现的交叉检验(任一实现的覆盖缺口在
- * 差异处现形),并以「写点共享/独占的静态判定 == 运行行为」锁定消费语义。
+ * 两个独立的数据流实现(初始化事实/别名组成员集)在局部构造场景对同一程序的
+ * mut 名字集合给出一致出口快照——数据流实现的交叉检验(任一实现的覆盖缺口
+ * 在差异处现形),并以「写点共享/独占的静态判定 == 运行行为」锁定消费语义。
+ * mut 参数是刻意的例外:初始化已知,但调用方别名未知,不能要求两集合相同。
  */
 class MemoryJointTest : LumosTest() {
 
@@ -85,5 +87,55 @@ class MemoryJointTest : LumosTest() {
         assertEquals(setOf("a"), memory, "scope 内名字消亡后 MemoryFlow 只余 a")
         assertEquals(setOf("a"), alias.keys, "AliasFlow 同步收缩")
         assertEquals("9\n", runProgram(src))
+    }
+
+    /** 真实 Core 的分支分歧:单侧 a=c 后,合流不得把 a/c 误证为独占或分离。 */
+    @Test
+    fun branchDivergenceFailsClosedOnLoweredCore() {
+        val src = """
+            act main -> i32 {
+                var a = mut(1)
+                val c = mut(2)
+                val k = 1
+                if k == 1 {
+                    a = c
+                } else {
+                    a[] = 5
+                }
+                a[] = 7
+                print(a[])
+                print(c[])
+                return 0
+            }
+        """.trimIndent()
+        val (memory, alias) = joint(src)
+        assertEquals(setOf("a", "c"), memory)
+        assertNull(alias["a"], "then 的 a/c 同组只是可能关系")
+        assertNull(alias["c"], "else 的分离不能覆盖 then 路径")
+        assertEquals("7\n7\n", runProgram(src), "then 路径共享写")
+        assertEquals("7\n2\n", runProgram(src.replace("val k = 1", "val k = 0")), "else 路径写互不影响")
+    }
+
+    /** mut 参数:MemoryFlow 已知初始化,AliasFlow 对调用方别名必须未知。 */
+    @Test
+    fun mutParameterIsInitializedButNotExclusive() {
+        val src = """
+            act take(p: mut[i32]) -> i32 {
+                p[] = 99
+                return 0
+            }
+            act main -> i32 {
+                val a = mut(1)
+                var b: mut[i32] = a
+                take(a)
+                print(b[])
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        val take = core.functions.single { it.name == "take" }
+        assertTrue("p" in MemoryFlow(core).factsOf(take), "参数必然已初始化")
+        assertNull(AliasFlow(core).scan().getValue("take")["p"], "参数可能携带调用方别名")
+        assertEquals("99\n", runProgram(src), "调用方别名 b 可见参数写")
     }
 }
