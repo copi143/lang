@@ -30,8 +30,8 @@ import lumos.proof.range.RangeEnvironment
  * LowerFor 下降后形态同构,自动命中(0..len(xs) 是典型)。
  *
  * 证明要素(保守纪律:任何一环不命中即放弃,保持运行期检查,语义不变):
- * - i 是 var,step 恰为 i = i + 1(或 1 + i),body(含嵌套 lambda 体)内
- *   无对 i 的旁写;
+ * - i 是 var,step 恰为 i = i + k(k ≥ 0 字面量,或 k + i;自增即 k = 1
+ *   特例),body(含嵌套 lambda 体)内无对 i 的旁写;
  * - bound 即 len(xs) 调用,或 val 名经事实表追到 len(xs),或常量 k
  *   (此时打标点要求接收者是定长 [T, n] 且 n >= k);
  * - xs 自 len 快照点到循环结束不被重绑:val 天然满足;var 的重绑点会把
@@ -472,11 +472,11 @@ class BoundsProve(private val program: CoreProgram) {
          * 识别 while 归纳循环(不满足任一要素即 null)。
          *
          * 归纳变量的写入约束分两形态:
-         * - 带 step(LowerFor 产物):step 恰为 i = i + 1,body 无 i 旁写,
-         *   证明覆盖 body 全程;
+         * - 带 step(LowerFor 产物):step 恰为 i = i + k(k ≥ 0 字面量),
+         *   body 无 i 旁写,证明覆盖 body 全程;
          * - 手写 while(step == null):body 内至多一次 i 写入,且必须是
-         *   尾部 i = i + 1——证明只覆盖该写入之前的语句(其后的语句
-         *   看到的已是新值);无写入则覆盖全程(只读循环 i 不变)。
+         *   尾部 i = i + k(k ≥ 0 字面量)——证明只覆盖该写入之前的语句
+         *   (其后的语句看到的已是新值);无写入则覆盖全程(只读循环 i 不变)。
          */
         private fun analyzeLoop(s: CoreWhileStmt): LoopProof? {
             val cond = s.cond as? CoreBinaryExpr ?: return null
@@ -527,16 +527,18 @@ class BoundsProve(private val program: CoreProgram) {
             return LoopProof(proofs, prefix)
         }
 
-        /** step 恰为 i = i + 1(或 1 + i)。 */
+        /** step 恰为 i = i + k(或 k + i),k 为 ≥ 0 字面量(自增即 k = 1 特例)。
+         *  单调性论证:k ≥ 0 ⇒ i 沿迭代不减 ⇒ init ≥ 0 的下界保持;上界始终由
+         *  每轮求值的循环条件给出,与 k 无关。 */
         private fun matchStep(step: CoreBlock?, i: String): Boolean {
             val only = step?.stmts?.singleOrNull() as? CoreAssignStmt ?: return false
             val target = only.target as? CoreNameLValue ?: return false
             if (target.name != i) return false
             val add = only.value as? CoreBinaryExpr ?: return false
             if (add.op != BinOp.Add) return false
-            val isOne = { e: CoreExpr -> (e as? CoreIntLit)?.value == BigInteger.ONE }
+            val isK = { e: CoreExpr -> (e as? CoreIntLit)?.value?.signum()?.let { it >= 0 } == true }
             val isI = { e: CoreExpr -> (e as? CoreNameExpr)?.name == i }
-            return (isI(add.left) && isOne(add.right)) || (isOne(add.left) && isI(add.right))
+            return (isI(add.left) && isK(add.right)) || (isK(add.left) && isI(add.right))
         }
 
         /** init >= 0:常量非负 / len(...)(恒非负) / ValueFlow 证明下界 >= 0 的区间。 */

@@ -189,6 +189,15 @@ class LowAstTest {
                 }
                 return t
             }
+            fun sumWhileStepTwo(xs: [i32]) -> i32 {
+                var t = 0
+                var i = 0
+                while i < len(xs) {
+                    t = t + xs[i]
+                    i = i + 2
+                }
+                return t
+            }
             fun sumWhileObj(ss: [string]) -> i32 {
                 var n = 0
                 var i = 0
@@ -221,6 +230,8 @@ class LowAstTest {
         assertTrue("rt_array_slot" !in callNames("sumWhile"))
         // for i in 0..len(xs):LowerFor 产物同构,归纳证明命中。
         assertTrue("rt_array_slot" !in callNames("sumRange"))
+        // 步长泛化 i = i + k(k ≥ 0 字面量):步长 2 的归纳同样命中。
+        assertTrue("rt_array_slot" !in callNames("sumWhileStepTwo"))
         // 对象元素版:无 rt_obj_array_get。
         assertTrue("rt_obj_array_get" !in callNames("sumWhileObj"))
         // 写路径(xs[i] = i,COW 不改长度):无 rt_array_slot。

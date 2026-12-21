@@ -62,8 +62,8 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   freshName 与用户名字空间隔离),定长数组 `[T, n]` 的界内常量下标由 lowering
   就地判定(`constIndexProven`);
   **P2 归纳证明**(`BoundsProve` pass,LowerFor 与 Anf 之间):追踪 len/常量事实
-  与 val 链,识别 `var i = init; while i < bound { ...; i = i + 1 }` 归纳循环
-  (init >= 0 且 bound 追到 len(xs) 或常量 k、xs 循环域内无重绑、i 无旁写),
+  与 val 链,识别 `var i = init; while i < bound { ...; i = i + k }` 归纳循环
+  (k 为 >= 0 字面量、自增即 k = 1 特例;init >= 0 且 bound 追到 len(xs) 或常量 k、xs 循环域内无重绑、i 无旁写),
   给 body 内证明生效前缀中的 `xs[i]` 读/写就地置位;`for i in 0..len(xs)` 经
   LowerFor 下降后同构命中;越界语义不变,未证明位保持 rt 检查;
   string 下标 `rt_str_at`、标量长度 `rt_str_len`。

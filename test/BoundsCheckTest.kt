@@ -195,6 +195,23 @@ class BoundsCheckTest : LumosTest() {
     }
     """ expect "6\n"
 
+    // P2:步长泛化(i = i + k,k ≥ 0 字面量)后归纳证明与打标行为不变:
+    // 步长 2 遍历免边界检查,访问值与预期一致(10 + 30)。
+    @Test
+    fun inductionStrideStillWorks() = this run """
+    act main() -> i32 {
+        val xs = #[10, 20, 30, 40]
+        var t = 0
+        var i = 0
+        while i < len(xs) {
+            t = t + xs[i]
+            i = i + 2
+        }
+        print(t)
+        return 0
+    }
+    """ expect "40\n"
+
     // P2:归纳证明不影响越界语义——循环外越界访问仍 trap。
     @Test
     fun outOfBoundsAfterInductionStillTraps() = this runProc """
