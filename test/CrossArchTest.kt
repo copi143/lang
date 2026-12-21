@@ -168,8 +168,11 @@ class CrossArchTest : LumosTest() {
 
     @Test
     fun crossBinaryProducesAarch64Elf() {
-        // 交叉链接依赖目标 sysroot(Debian 交叉包布局);缺席即跳过。
-        assumeTrue(Files.isDirectory(java.nio.file.Path.of("/usr/aarch64-linux-gnu")), "需要 aarch64 交叉工具链")
+        // 交叉链接依赖目标 sysroot(Debian 交叉包布局):需要 /usr/aarch64-linux-gnu
+        // 且其中含 include/ 头文件目录,缺席任一即跳过。
+        val sysroot = java.nio.file.Path.of("/usr/aarch64-linux-gnu")
+        assumeTrue(Files.isDirectory(sysroot), "需要 aarch64 交叉工具链目录")
+        assumeTrue(Files.isDirectory(sysroot.resolve("include")), "需要 aarch64 目标头文件(include/)")
         val d = TempDirs.create("lumos-cross-arch")
         val src = d.resolve("main.lm")
         src.writeText("act main() -> i32 { return 0 }")

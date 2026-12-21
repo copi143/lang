@@ -404,9 +404,13 @@ class Compiler(
     private fun sha256(text: String): String =
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
-    /** 显式目标时的 clang 参数(规范三元组);宿主缺省为空,与历史调用一致。 */
+    /** 显式目标时的 clang 参数(规范三元组 + sysroot);宿主缺省为空,与历史调用一致。 */
     private val clangTargetArgs: List<String>
-        get() = target.tripleOverride?.let { listOf("--target=$it") } ?: emptyList()
+        get() = target.tripleOverride?.let { triple ->
+            val args = mutableListOf("--target=$triple")
+            target.sysroot?.let { args += "--sysroot=$it" }
+            args
+        } ?: emptyList()
 
     /** 对象缓存键的目标段:显式目标按 arch×env 分槽(同 arch 不同 env 的
      *  通道旗标与分段发射不同,产物不同),宿主缺省与既有缓存同键。 */

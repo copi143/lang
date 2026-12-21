@@ -21,6 +21,8 @@ data class Target(
     val env: EnvSpec,
     /** 缺省 null = LLVM 宿主默认三元组(历史行为);显式声明取登记表规范值。 */
     val tripleOverride: String? = null,
+    /** 交叉编译 sysroot(缺省 null = 宿主编译);按 triple 推导为 /usr/<triple>，由 resolve() 填充。 */
+    val sysroot: String? = null,
 ) {
     /** 裸机(env = none):内置向量表入口,静态重定位(无动态链接器填 GOT)。 */
     val bareMetal: Boolean get() = env.bareMetal
@@ -68,7 +70,18 @@ data class Target(
                 }
                 return null
             }
-            return Target(arch, env, triple)
+            // 交叉编译 sysroot:Debian 多架构布局下为 /usr/<cpu>-linux-gnu，
+            // 其中 <cpu> 是 triple 的首段(如 aarch64-unknown-linux-gnu → aarch64)。
+            // 目录存在时启用；裸机/none 目标不设 sysroot。
+            val sysroot = when {
+                triple != null && env.bareMetal.not() -> {
+                    val cpu = triple.substringBefore('-')
+                    val candidate = java.io.File("/usr/$cpu-linux-gnu")
+                    if (candidate.isDirectory) candidate.absolutePath else null
+                }
+                else -> null
+            }
+            return Target(arch, env, triple, sysroot)
         }
 
         /** 按键解析(缺省 env);未登记返回 null,由调用方点名。 */
