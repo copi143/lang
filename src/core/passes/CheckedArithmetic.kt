@@ -172,7 +172,8 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     private data class InductionFact(val name: String, val type: SemaType, val range: Range)
 
     /**
-     * 归纳事实的识别与构造,两个来源(循环条件与更新方向必须匹配):
+     * 归纳事实的识别与构造,两个来源(循环条件与更新方向必须匹配;条件边界
+     * 支持严格 `<`/`>` 与非严格 `≤`/`≥`,非严格形态的区间端点不收缩一格):
      *  - LowerFor 产物(`step` 字段):`for i in lo..hi` → `while <Lt(i, hi)> { body } step { i = i + 1 }`;
      *  - 通用 while 的 body 内更新:`while <Lt(i, n)> { ...; i = i + 2 }`、`var i = n; while <Gt(i, 0)> { ...; i = i - 1 }`。
      * 区间 soundness 依据:循环条件每轮求值给出更新方向上的界、变量沿该方向
@@ -187,10 +188,12 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     private fun inductionFact(stmt: CoreWhileStmt): InductionFact? {
         val cond = conditionOf(stmt.cond) as? CoreBinaryExpr ?: return null
         val increasing = when (cond.op) {
-            BinOp.Lt -> true
-            BinOp.Gt -> false
+            BinOp.Lt, BinOp.Le -> true
+            BinOp.Gt, BinOp.Ge -> false
             else -> return null
         }
+        // 严格边界(`<`/`>`)的区间端点要收缩一格;非严格(`≤`/`≥`)直接取条件界
+        val strict = cond.op == BinOp.Lt || cond.op == BinOp.Gt
         val variable = cond.left as? CoreNameExpr ?: return null
         val bodyProfile = monotonicUpdatesOnly(stmt.body, variable.name, increasing)
         val stepProfile = stmt.step?.let { monotonicUpdatesOnly(it, variable.name, increasing) } ?: UpdateProfile.Linear
@@ -210,17 +213,19 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         }
         if (profile == UpdateProfile.NonMonotonic) return null
         val range = if (increasing) {
-            // 增形态:v < hi → v ∈ [初值下界, hi 上界 - 1]
+            // 增形态:v < hi(v ≤ hi)→ v ∈ [初值下界, hi 上界 - 1(上界)]
             val upper = (bound.upper as? Bound.Finite)?.value ?: return null
             val lower = (initial.lower as? Bound.Finite)?.value ?: return null
-            if (lower > upper.dec()) return null
-            Range(Bound.Finite(lower), Bound.Finite(upper.dec()))
+            val limit = if (strict) upper.dec() else upper
+            if (lower > limit) return null
+            Range(Bound.Finite(lower), Bound.Finite(limit))
         } else {
-            // 减形态:v > lo → v ∈ [lo 下界 + 1, 初值上界]
+            // 减形态:v > lo(v ≥ lo)→ v ∈ [lo 下界 + 1(下界), 初值上界]
             val lower = (bound.lower as? Bound.Finite)?.value ?: return null
             val upper = (initial.upper as? Bound.Finite)?.value ?: return null
-            if (lower >= upper) return null
-            Range(Bound.Finite(lower.inc()), Bound.Finite(upper))
+            val start = if (strict) lower.inc() else lower
+            if (start > upper) return null
+            Range(Bound.Finite(start), Bound.Finite(upper))
         }
         return InductionFact(variable.name, variable.type, range)
     }

@@ -1435,6 +1435,58 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(43)
+    fun checkedWhileInclusiveBoundsAreInduced() {
+        val src = """
+            @checked
+            fun fillLe(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n < 10 {
+                    var i = 0
+                    while i <= n {
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun countdownGe(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n > 0 && n <= 10 {
+                    var i = n
+                    while i >= 1 {
+                        b[i - 1] = i
+                        i = i - 1
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fillLe(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(countdownGe(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 非严格边界(≤/≥)条件 + 单调更新:归纳区间 [初值, 条件界](端点不
+        // 收缩一格),增/减两形态零检查、下标在界可证
+        for (name in listOf("fillLe", "countdownGe")) {
+            assertEquals(0, trapCount(core.functions.single { it.name == name }), "$name 非严格边界应被归纳证明")
+            val proven = mutableListOf<Boolean>()
+            object : CoreWalk() {
+                override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                    if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                    super.walkLValue(lvalue)
+                }
+            }.walkBlock(core.functions.single { it.name == name }.body)
+            assertTrue(proven.isNotEmpty() && proven.all { it }, "$name 下标应在界可证: $proven")
+        }
+        val expected = "6\n4\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(44)
 }
 
