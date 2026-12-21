@@ -294,6 +294,34 @@ class Desugar(
                 )
             }
             listOf(tmpBind) + writes
+        } else if (stmt.readModifyWrite) {
+            // 盒内值元素续写(路线 A,读改写下降):box[].x = e(或 box[].arr[0] = e)
+            // 降为 val t = box[]; t.x = e; box[] = t——语义与整槽替换同构(COW 单引用
+            // 优化保证零额外拷贝)。Check 已判定并置位 readModifyWrite。
+            val root = derefRootOf(stmt.target)!!
+            val boxExpr = root.expr
+            val mutElem = (boxExpr.type as? SemaType.Mut)?.elem ?: SemaType.Error
+            val tmp = "<rw@${stmt.span}>"
+            val tmpSym = lumos.ast.LocalSymbol(tmp, mutElem, BindKind.Val)
+            val tmpLv = NameLValue(tmp, stmt.span).also { it.symbol = tmpSym }
+            listOf(
+                CoreBindStmt(
+                    BindKind.Val, tmp,
+                    expr(boxExpr, functionFrame, lambdaFrame),
+                    stmt.span,
+                ),
+                CoreAssignStmt(
+                    lvalue(replaceRootReceiver(stmt.target, tmpLv), functionFrame, lambdaFrame),
+                    expr(stmt.value, functionFrame, lambdaFrame),
+                    stmt.span,
+                    provenRange = stmt.valueRange,
+                ),
+                CoreAssignStmt(
+                    CoreDerefLValue(expr(boxExpr, functionFrame, lambdaFrame), stmt.span),
+                    CoreNameExpr(tmp, tmpSym, mutElem, false, stmt.span),
+                    stmt.span,
+                ),
+            )
         } else {
             listOf(CoreAssignStmt(
                 lvalue(stmt.target, functionFrame, lambdaFrame),
@@ -458,6 +486,23 @@ class Desugar(
         )
 
         is DerefLValue -> CoreDerefLValue(expr(lvalue.expr, functionFrame, lambdaFrame), lvalue.span)
+    }
+
+    /** 目标链的根 DerefLValue(链上最深处的解引用);非解引用根返回 null。 */
+    private fun derefRootOf(lv: LValue): DerefLValue? = when (lv) {
+        is DerefLValue -> lv
+        is FieldLValue -> derefRootOf(lv.receiver)
+        is IndexLValue -> derefRootOf(lv.receiver)
+        else -> null
+    }
+
+    /** 把目标链的根接收者替换为 [replacement](读改写下降的临时绑定)。 */
+    private fun replaceRootReceiver(lv: LValue, replacement: LValue): LValue = when (lv) {
+        is NameLValue -> lv
+        is TupleLValue -> lv
+        is DerefLValue -> replacement // 根解引用替换为临时名绑定
+        is FieldLValue -> FieldLValue(replaceRootReceiver(lv.receiver, replacement), lv.field, lv.span)
+        is IndexLValue -> IndexLValue(replaceRootReceiver(lv.receiver, replacement), lv.index, lv.span)
     }
 
     /**

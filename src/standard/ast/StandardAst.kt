@@ -97,6 +97,13 @@ data class AssignStmt(
 ) : Stmt {
     /** Check 回填:ValueFlow 证明的右值非空整数半开区间 [lo, hi)，供 BoundsProve 消费。 */
     var valueRange: Pair<BigInteger, BigInteger>? = null
+
+    /**
+     * Check 回填:值元素续写(路线 A,读改写下降)——box[].x = e / box[].arr[0] = e
+     * 的根解引用非身份元素时置位,Desugar 据此降为 val t = box[]; t.x = e; box[] = t。
+     * 裸整槽写(box[] = e)、身份元素字段直改、盒内数组按位写(box[][0])不置位。
+     */
+    var readModifyWrite: Boolean = false
 }
 
 /** 控制流统一形态(braceBlock 统一模型的收尾):if/while/for 单一节点,

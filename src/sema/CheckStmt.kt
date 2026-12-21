@@ -493,10 +493,14 @@ internal fun Check.assign(stmt: AssignStmt) {
                 return
             }
             if (!writable(t.receiver)) {
-                // 解引用根必是 mut 盒(见 hasDerefRoot):追加写回指引,与
-                // rejectIndexUnderTail 的诊断先例一致。
-                val hint = if (hasDerefRoot(t.receiver)) "(盒内值元素续写):先把盒值绑定到局部变量,改完再整体写回 box[] = b" else ""
-                diagnostics.error(Category.Alias, t.span, "只读副本不能写字段$hint")
+                if (hasDerefRoot(t.receiver) && stmt.target !is DerefLValue) {
+                    // 盒内值元素续写(路线 A,读改写下降):box[].x = e 由 Desugar
+                    // 降为 val t = box[]; t.x = e; box[] = t——语义与整槽替换同构。
+                    stmt.readModifyWrite = true
+                } else {
+                    val hint = if (hasDerefRoot(t.receiver)) "(盒内值元素续写):先把盒值绑定到局部变量,改完再整体写回 box[] = b" else ""
+                    diagnostics.error(Category.Alias, t.span, "只读副本不能写字段$hint")
+                }
             }
             expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
             if (t.receiver is NameLValue) {
@@ -586,7 +590,12 @@ internal fun Check.assign(stmt: AssignStmt) {
                         return
                     }
                     if (!writable(t.receiver)) {
-                        diagnostics.error(Category.Alias, t.span, "只读副本不能写下标")
+                        if (hasDerefRoot(t.receiver) && stmt.target !is DerefLValue) {
+                            // 盒内值元素续写(路线 A,读改写下降):box[].arr[0] = e 由 Desugar 下降。
+                            stmt.readModifyWrite = true
+                        } else {
+                            diagnostics.error(Category.Alias, t.span, "只读副本不能写下标")
+                        }
                     }
                     expect(t.index.span, recv.key, expr(t.index, expected = recv.key))
                     expect(stmt.value.span, recv.value, expr(stmt.value, expected = recv.value))
@@ -612,9 +621,13 @@ internal fun Check.assign(stmt: AssignStmt) {
                 // 经身份对象的下标写:绑定种类无关,act 门。
                 requireActForIdentityWrite(t.span, "身份链数组下标", site = t)
             } else if (!writable(t.receiver)) {
-                // 解引用根必是 mut 盒(见 hasDerefRoot):追加写回指引。
-                val hint = if (hasDerefRoot(t.receiver)) "(盒内值元素续写):先把盒值绑定到局部变量,改完再整体写回 box[] = b" else ""
-                diagnostics.error(Category.Alias, t.span, "只读副本不能写下标$hint")
+                if (hasDerefRoot(t.receiver) && stmt.target !is DerefLValue) {
+                    // 盒内值元素续写(路线 A):box[].arr[0] = e 由 Desugar 读改写下降。
+                    stmt.readModifyWrite = true
+                } else {
+                    val hint = if (hasDerefRoot(t.receiver)) "(盒内值元素续写):先把盒值绑定到局部变量,改完再整体写回 box[] = b" else ""
+                    diagnostics.error(Category.Alias, t.span, "只读副本不能写下标$hint")
+                }
             }
             expect(t.index.span, SemaType.I32, expr(t.index, expected = SemaType.I32))
             if (recv is SemaType.Array && recv.dynBound == null) {
