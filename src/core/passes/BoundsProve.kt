@@ -19,7 +19,7 @@ import lumos.proof.range.RangeEnvironment
  * 识别形态:
  *
  *   var i = init                // init 可证 >= 0
- *   while i < bound {           // 仅 Lt;Le 不在第一批(翻向形态 bound > i 等价)
+ *   while i < bound {           // Lt;Le 仅限常量/区间界(len 界拒绝 Le);翻向 bound > i 等价
  *     ... xs[i] ...             // 读/写均打标
  *     i = i + 1                 // step 恰为该步进
  *   }
@@ -476,6 +476,9 @@ class BoundsProve(private val program: CoreProgram) {
          * 等价翻向,翻向后仅认 `<`(与 CheckedArithmetic 的候选解释不同口径:
          * 两侧皆名字的歧义形态保持保守拒绝)。
          *
+         * 条件界支持 `<` 与 `≤`:`≤` 仅限常量/区间界(`i ≤ v` ⇒ `i < v + 1`),
+         * `len(...)` 界拒绝 `≤`(`i ≤ len` 不蕴含 `i < len`,i = len 即越界)。
+         *
          * 归纳变量的写入约束分两形态:
          * - 带 step(LowerFor 产物):step 恰为 i = i + k(k ≥ 0 字面量或值域
          *   可证 ≥ 0 的稳定名,见 [matchStep]),body 无 i 旁写,证明覆盖 body 全程;
@@ -490,12 +493,18 @@ class BoundsProve(private val program: CoreProgram) {
             // 两侧皆名字保持保守:左侧按变量解释,其 op 非 < 即放弃(歧义消解
             // 交给界重绑守卫兜底,与 CheckedArithmetic 的候选解释不同口径)。
             val leftName = cond.left as? CoreNameExpr
-            val i = when {
+            val op: BinOp
+            val i: String
+            when {
                 leftName != null -> {
-                    if (cond.op != BinOp.Lt) return null
-                    leftName.name
+                    if (cond.op != BinOp.Lt && cond.op != BinOp.Le) return null
+                    op = cond.op
+                    i = leftName.name
                 }
-                cond.op == BinOp.Gt -> (cond.right as? CoreNameExpr)?.name ?: return null
+                cond.op == BinOp.Gt -> {
+                    op = BinOp.Lt
+                    i = (cond.right as? CoreNameExpr)?.name ?: return null
+                }
                 else -> return null
             }
             val boundExpr: CoreExpr = if (leftName != null) cond.right else cond.left
@@ -531,16 +540,22 @@ class BoundsProve(private val program: CoreProgram) {
             if (boundName != null && boundName in rebinds) return null
             val proofs = when (val bound = factOf(boundExpr)) {
                 is ValueFact.LenOf -> {
+                    // Le 配 LenOf 不健全:i ≤ len 不蕴含 i < len(i = len 即越界),仅认 Lt。
+                    if (op != BinOp.Lt) return null
                     val xsBind = lookup(bound.array) ?: return null
                     if (xsBind.type !is SemaType.Array) return null
                     if (rebinds.contains(bound.array)) return null
                     listOf(Proof.UpToLen(i, bound.array))
                 }
 
-                is ValueFact.Const -> listOf(Proof.UpToConst(i, bound.v))
-                // ValueFlow 证明 bound < hi（即 bound <= hi - 1），则 i < bound 蕴含 i < hi - 1。
+                // UpToConst 语义是 i < bound:Le 界收缩一格(i ≤ v ⇒ i < v + 1)。
+                is ValueFact.Const -> listOf(
+                    Proof.UpToConst(i, bound.v + if (op == BinOp.Le) BigInteger.ONE else BigInteger.ZERO),
+                )
+                // ValueFlow 证明 bound < hi（即 bound <= hi - 1）:
+                // Lt → i < bound ≤ hi - 1 蕴含 i < hi - 1;Le → i ≤ bound < hi 蕴含 i < hi。
                 is ValueFact.Range if bound.hi > BigInteger.ZERO ->
-                    listOf(Proof.UpToConst(i, bound.hi - BigInteger.ONE))
+                    listOf(Proof.UpToConst(i, if (op == BinOp.Le) bound.hi else bound.hi - BigInteger.ONE))
                 else -> return null
             }
             return LoopProof(proofs, prefix)

@@ -217,6 +217,15 @@ class LowAstTest {
                 }
                 return t
             }
+            fun leConstBound(a: [i32, 4]) -> i32 {
+                var t = 0
+                var i = 0
+                while i <= 3 {
+                    t = t + a[i]
+                    i = i + 1
+                }
+                return t
+            }
             fun sumWhileObj(ss: [string]) -> i32 {
                 var n = 0
                 var i = 0
@@ -255,6 +264,8 @@ class LowAstTest {
         assertTrue("rt_array_slot" !in callNames("sumWhileValStep"))
         // 翻向条件(len(xs) > i ≡ i < len(xs),左侧为非名字表达式):归纳命中。
         assertTrue("rt_array_slot" !in callNames("sumWhileFlipped"))
+        // Le 常量界(i <= 3 ⇒ i < 4 ≤ 容量 4):归纳命中。
+        assertTrue("rt_array_slot" !in callNames("leConstBound"))
         // 对象元素版:无 rt_obj_array_get。
         assertTrue("rt_obj_array_get" !in callNames("sumWhileObj"))
         // 写路径(xs[i] = i,COW 不改长度):无 rt_array_slot。
@@ -301,6 +312,15 @@ class LowAstTest {
                 var i = 0
                 while len(xs) >= i {
                     t = t + xs[i]
+                    i = i + 1
+                }
+                return t
+            }
+            fun leConstOverflow(a: [i32, 4]) -> i32 {
+                var t = 0
+                var i = 0
+                while i <= 4 {
+                    t = t + a[i]
                     i = i + 1
                 }
                 return t
@@ -359,6 +379,8 @@ class LowAstTest {
         assertTrue("rt_array_slot" in callNames("leBound"))
         // 翻向的 ≥(翻成 ≤)同样不在第一批:不证明(i ≤ len 不蕴含 i < len)。
         assertTrue("rt_array_slot" in callNames("geBoundFlipped"))
+        // Le 常量界越界形态(i <= 4 ⇒ i < 5 > 容量 4):不证明。
+        assertTrue("rt_array_slot" in callNames("leConstOverflow"))
         // 两侧皆名字的歧义翻向(n > i):保守拒绝,不证明。
         assertTrue("rt_array_slot" in callNames("ambiguousFlip"))
         // var xs 在循环域内被重绑,len 快照失真:不证明。
