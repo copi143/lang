@@ -210,6 +210,7 @@ class FnAddrTest : LumosTest() {
 
     @Test
     fun nonFunctionAddressRejected() {
+        // & 对值对象报针对性引导(不得取地址,拷贝即独立副本;要共享可变用身份对象)。
         rejects(
             """
             val X: i32 = 1
@@ -218,7 +219,7 @@ class FnAddrTest : LumosTest() {
                 return 0
             }
             """,
-            "不是函数",
+            "不得对值对象取地址/引用",
         )
     }
 

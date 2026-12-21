@@ -373,7 +373,27 @@ internal fun Check.fnAddrExpr(expr: FnAddrExpr): SemaType {
     fn?.decl?.let { scheduler?.genRoots?.add(it) }
     when {
         fn == null -> {
-            diagnostics.error(Category.Type, target.span, "& 的操作数是 ffi 函数名:${target.name} 不是函数")
+            // & 只能作用于 ffi 函数名;对变量/字段取地址的常见误解(来自 C 的 &x)
+            // 按对象类别给针对性引导:值对象与身份对象的共享方式不同。
+            val sym = lookupScoped(target.name, target.span)?.first
+            when (sym?.type) {
+                is SemaType.Mut ->
+                    diagnostics.error(
+                        Category.Type, target.span,
+                        "身份对象本身就是对共享内容的引用,无法取地址/引用:" +
+                            "${target.name} 是 mut 盒,读写穿 `[]` 操作的是同一个盒",
+                    )
+                // 内建函数(type 是 Fun)不是 ffi 函数,不能取地址。
+                is SemaType.Fun ->
+                    diagnostics.error(Category.Type, target.span, "& 的操作数是 ffi 函数名:${target.name} 不是函数")
+                null -> diagnostics.error(Category.Type, target.span, "& 的操作数是 ffi 函数名:${target.name} 不是函数")
+                else ->
+                    diagnostics.error(
+                        Category.Type, target.span,
+                        "不得对值对象取地址/引用:${target.name} 是值类型 ${sym!!.type}," +
+                            "拷贝即产生独立副本;要共享可变内容,改用身份对象(mut 盒)包裹或引用 identity struct",
+                    )
+            }
             return SemaType.Error
         }
         fn.isRuntime -> {
