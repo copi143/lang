@@ -148,4 +148,32 @@ class FfiPermissionTest {
             """,
         )
     }
+
+    @Test
+    fun notAliasArgAliasedWithOtherArgRejected() {
+        rejects(
+            """
+            @normal ffi fun scan2(@notAlias p: &[i32, 4], q: &[i32, 4]) -> i32
+            @rawmem act main -> i32 {
+                val buf = view(#[0, 0, 0, 0], 4)
+                return scan2(buf, buf)
+            }
+            """,
+            "@notAlias 实参 buf 与其他指针实参别名",
+        )
+    }
+
+    @Test
+    fun notAliasDistinctArgsAccepted() {
+        accepts(
+            """
+            @normal ffi fun scan2(@notAlias p: &[i32, 4], q: &[i32, 4]) -> i32
+            @rawmem act main -> i32 {
+                val a = view(#[0, 0, 0, 0], 4)
+                val b = view(#[0, 0, 0, 0], 4)
+                return scan2(a, b)
+            }
+            """,
+        )
+    }
 }
