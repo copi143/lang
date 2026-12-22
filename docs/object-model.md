@@ -226,6 +226,11 @@ upper/lower/trim、chr/codepoint/is_ascii、str），否则 def 内调用以
 判定）→ 下降适配（构造/字段访问/深比较/释放按免装箱形态）。测试沿用行为基线
 （`MemorySafetyBaselineTest`）+ 新增免装箱 IR 断言（无 `rt_new_record`/`rt_release`）。
 
+**实现状态**：逃逸分析 pass 已落地（`EscapeAnalysis`，档 A 第一步）——纯分析输出
+`nonEscaping` 集合（不逃逸的构造点 span），判定逃逸位置（存盒/数组/Map 元素/调用
+实参/字段值/返回/var 重绑），`EscapeAnalysisTest` 3 例验证。免装箱下降（构造点消费
+`nonEscaping` 做栈上平铺）是下一步。
+
 **未决项（设计评审）**：免装箱值 struct 与盒内槽写（路线 A 读改写下降）的交互——
 `box[].x = e` 中 e 若是免装箱 struct，写回盒内需物化；对象字段的 rc 语义在免装箱
 形态下的释放责任。
