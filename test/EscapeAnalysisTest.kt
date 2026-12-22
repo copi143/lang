@@ -87,4 +87,30 @@ class EscapeAnalysisTest {
         val nonEsc = EscapeAnalysis(prog).analyze()
         assertFalse(s in nonEsc, "返回的构造应判逃逸: $nonEsc")
     }
+
+    @Test
+    fun smallObjectGoesStack() {
+        // 小对象(单 i32 字段,4 字节)且不逃逸:判入 stackAllocated。
+        val s = Span.none
+        val prog = programWith(listOf(CoreBindStmt(BindKind.Val, "p", newPoint(s), span)))
+        val ea = EscapeAnalysis(prog)
+        ea.analyze()
+        assertTrue(s in ea.stackAllocated(), "小对象不逃逸应判栈上: " + ea.stackAllocated())
+        assertTrue(s !in ea.heapAllocated(), "小对象不应判堆上")
+    }
+
+    @Test
+    fun escapedGoesHeap() {
+        // 存盒(逃逸)的构造:不判栈上(保持堆对象)。
+        val s = Span.none
+        val prog = programWith(
+            listOf(
+                CoreBindStmt(BindKind.Val, "p", newPoint(s), span),
+                CoreBindStmt(BindKind.Val, "box", CoreMutNewExpr(name("p", i32), SemaType.Mut(i32, local = false), span), span),
+            ),
+        )
+        val ea = EscapeAnalysis(prog)
+        ea.analyze()
+        assertTrue(s !in ea.stackAllocated(), "逃逸构造不应判栈上: " + ea.stackAllocated())
+    }
 }

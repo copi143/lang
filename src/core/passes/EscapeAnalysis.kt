@@ -1,6 +1,7 @@
 package lumos.core.passes
 
 import lumos.ast.BindKind
+import lumos.ast.SemaType
 import lumos.ast.core.CoreArrayLit
 import lumos.ast.core.CoreBindStmt
 import lumos.ast.core.CoreBlock
@@ -30,7 +31,11 @@ import lumos.shared.diag.Span
  * 输出:不逃逸的构造点 span 集合。纯分析,不改变代码生成——证据先于决策。
  */
 internal class EscapeAnalysis(private val program: CoreProgram) {
+    /** 小对象阈值(字节):<= 阈值判「小对象栈上」,> 阈值判「大对象堆上」。 */
+    private val SMALL_OBJECT_BYTES = 64
     private val nonEscaping = HashSet<Span>()
+    private val smallStack = HashSet<Span>()
+    private val largeHeap = HashSet<Span>()
 
     fun analyze(): Set<Span> {
         for (fn in program.functions) {
@@ -39,19 +44,46 @@ internal class EscapeAnalysis(private val program: CoreProgram) {
         return nonEscaping.toSet()
     }
 
+    /** 小对象(<= 阈值)且不逃逸的构造点:可栈上分配。 */
+    fun stackAllocated(): Set<Span> = smallStack.toSet()
+
+    /** 大对象(> 阈值)且不逃逸的构造点:仍在堆上(连续空间),按堆分配。 */
+    fun heapAllocated(): Set<Span> = largeHeap.toSet()
+
     private fun analyzeFunction(fn: CoreFunction) {
-        val newToName = HashMap<Span, String>()
+        val newToName = HashMap<Span, Pair<String, CoreNewExpr>>()
         object : CoreWalk() {
             override fun walkStmt(stmt: CoreStmt) {
                 if (stmt is CoreBindStmt && stmt.value is CoreNewExpr && stmt.kind == BindKind.Val) {
-                    newToName[stmt.value.span] = stmt.name
+                    newToName[stmt.value.span] = stmt.name to (stmt.value as CoreNewExpr)
                 }
                 super.walkStmt(stmt)
             }
         }.walkBlock(fn.body)
-        for ((span, name) in newToName) {
-            if (!isEscapedName(fn, name)) nonEscaping += span
+        for ((span, pair) in newToName) {
+            val (name, newExpr) = pair
+            if (!isEscapedName(fn, name)) {
+                nonEscaping += span
+                val size = sizeOfNewExpr(newExpr)
+                if (size <= SMALL_OBJECT_BYTES) smallStack += span else largeHeap += span
+            }
         }
+    }
+
+    /** 构造点 payload 大小估算:字段类型字节和(对象字段按指针宽 8)。 */
+    private fun sizeOfNewExpr(expr: CoreNewExpr): Int {
+        var total = 0
+        for ((_, v) in expr.fields) total += sizeOfType(v.type)
+        return total
+    }
+
+    private fun sizeOfType(t: SemaType): Int = when (t) {
+        is SemaType.Bits -> (t.width + 7) / 8
+        is SemaType.Str, is SemaType.Array, is SemaType.Mut, is SemaType.Map, is SemaType.Fun, is SemaType.AnyObj -> 8
+        is SemaType.Struct -> 8 // 嵌套 struct 字段是对象引用(8 字节);内部大小未知,按对象槽估
+        is SemaType.Bool -> 4
+        is SemaType.Char -> 4
+        else -> 8
     }
 
     private fun isEscapedName(fn: CoreFunction, name: String): Boolean {
