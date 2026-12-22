@@ -273,17 +273,17 @@ internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
             noteCapture(sym, found.second, target.span)
             when (sym) {
                 is LocalSymbol -> if (sym.kind == BindKind.Val) {
-                    diagnostics.error(Category.Alias, target.span, "val 绑定不可重绑定")
+                    reportDiag(Diag.ValRebind, target.span, "val 绑定不可重绑定")
                 }
 
                 is ParamSymbol -> if (sym.kind == BindKind.Val) {
-                    diagnostics.error(Category.Alias, target.span, "val 参数不可重绑定")
+                    reportDiag(Diag.ValRebind, target.span, "val 参数不可重绑定")
                 }
 
                 else -> diagnostics.error(Category.Alias, target.span, "不能赋值给 ${target.name}")
             }
             if (sym in pinned) {
-                diagnostics.error(Category.Alias, target.span, "pin 作用域内禁止对 pinned 变量赋值")
+                reportDiag(Diag.PinAssign, target.span, "pin 作用域内禁止对 pinned 变量赋值")
             }
             expect(target.span, sym.type, elemTy)
         }
@@ -293,7 +293,7 @@ internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
             val recv = lvalueType(target.receiver) ?: return
             val fieldTy = fieldType(recv, target.field, target.span) ?: return
             if (!writable(target.receiver)) {
-                diagnostics.error(Category.Alias, target.span, "只读副本不能写字段")
+                reportDiag(Diag.ReadonlyWrite, target.span, "只读副本不能写字段")
             }
             expect(target.span, fieldTy, elemTy)
         }
@@ -309,7 +309,7 @@ internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
             if (writesThroughIdentity(target.receiver)) {
                 requireActForIdentityWrite(target.span, "身份链数组下标", site = target)
             } else if (!writable(target.receiver)) {
-                diagnostics.error(Category.Alias, target.span, "只读副本不能写下标")
+                reportDiag(Diag.ReadonlyWrite, target.span, "只读副本不能写下标")
             }
             expect(target.index.span, SemaType.I32, expr(target.index, expected = SemaType.I32))
             if (recv is SemaType.Array && recv.dynBound == null) {
@@ -431,14 +431,14 @@ internal fun Check.assign(stmt: AssignStmt) {
             }
             when (sym) {
                 is LocalSymbol -> if (sym.kind == BindKind.Val) {
-                    diagnostics.error(
-                        Category.Alias, t.span, "val 绑定不可重绑定"
+                    reportDiag(
+                        Diag.ValRebind, t.span, "val 绑定不可重绑定"
                     )
                 }
 
                 is ParamSymbol -> if (sym.kind == BindKind.Val) {
-                    diagnostics.error(
-                        Category.Alias, t.span, "val 参数不可重绑定"
+                    reportDiag(
+                        Diag.ValRebind, t.span, "val 参数不可重绑定"
                     )
                 }
 
@@ -472,7 +472,7 @@ internal fun Check.assign(stmt: AssignStmt) {
                 expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
                 return
             }
-            if (!writable(t.receiver)) diagnostics.error(Category.Alias, t.span, "只读副本不能写字段")
+            if (!writable(t.receiver)) reportDiag(Diag.ReadonlyWrite, t.span, "只读副本不能写字段")
             expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
             if (t.receiver is NameLValue) {
                 t.receiver.symbol?.let { sym ->
@@ -561,7 +561,7 @@ internal fun Check.assign(stmt: AssignStmt) {
                         return
                     }
                     if (!writable(t.receiver)) {
-                        diagnostics.error(Category.Alias, t.span, "只读副本不能写下标")
+                        reportDiag(Diag.ReadonlyWrite, t.span, "只读副本不能写下标")
                     }
                     expect(t.index.span, recv.key, expr(t.index, expected = recv.key))
                     expect(stmt.value.span, recv.value, expr(stmt.value, expected = recv.value))
@@ -587,7 +587,7 @@ internal fun Check.assign(stmt: AssignStmt) {
                 // 经身份对象的下标写:绑定种类无关,act 门。
                 requireActForIdentityWrite(t.span, "身份链数组下标", site = t)
             } else if (!writable(t.receiver)) {
-                diagnostics.error(Category.Alias, t.span, "只读副本不能写下标")
+                reportDiag(Diag.ReadonlyWrite, t.span, "只读副本不能写下标")
             }
             expect(t.index.span, SemaType.I32, expr(t.index, expected = SemaType.I32))
             if (recv is SemaType.Array && recv.dynBound == null) {

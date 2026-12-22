@@ -79,6 +79,26 @@ enum class Diag(
         Category.Alias, 1, "var-never-written", LintLevel.Warning,
         "var 绑定在其作用域内从未被写入(赋值/inout 实参/pin);如无写回需要,声明为 val 即可",
     ),
+    // 只读绑定/参数不可重绑定(赋值目标);默认 Error 维持拦截,可 --lint 降级观察。
+    ValRebind(
+        Category.Alias, 2, "val-rebind", LintLevel.Error,
+        "只读绑定不可重绑定:val 绑定/参数在其作用域内不能赋值;需要可写重绑请声明为 var,需要改内容请用 mut 盒",
+    ),
+    // 只读副本不能写字段/下标(经 var 的字段/下标写要求根绑定可写)。
+    ReadonlyWrite(
+        Category.Alias, 3, "readonly-write", LintLevel.Error,
+        "只读副本不能写:对只读绑定的字段/下标写入被拒绝;要原地修改请用 var 绑定或可变根",
+    ),
+    // pin 作用域内禁止对 pinned 变量赋值(地址稳定性承诺)。
+    PinAssign(
+        Category.Alias, 4, "pin-assign", LintLevel.Error,
+        "pin 作用域内禁止对 pinned 变量赋值:pin 保证地址稳定,重绑定会破坏该承诺",
+    ),
+    // mark(编译期擦除的标记类型)只能经 val 传递,不能做字段。
+    MarkValOnly(
+        Category.Alias, 5, "mark-val-only", LintLevel.Error,
+        "mark 只能用 val 传递(编译期擦除的零尺寸类型);做字段或经其他绑定会破坏擦除语义",
+    ),
     // ---- 名称(NAM):遮蔽(内层遮蔽外层是合法机制;纪律由 --lint 自选,默认全关) ----
     ShadowBuiltin(
         Category.Name, 1, "shadow-builtin", LintLevel.Ignore,

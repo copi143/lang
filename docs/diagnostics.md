@@ -49,6 +49,10 @@
 | EFF-003 | statement-effect | Warning | 一个顺序语句包含多个副作用;建议拆成多个语句,Atomic 读改写应改用单个 RMW |
 | EFF-004 | pipeline-effect | Ignore | 线性数据流管道包含多个副作用;只能与 statement-effect 同级或更宽松,更严格的配置被收敛 |
 | ALI-001 | var-never-written | Warning | var 绑定在其作用域内从未被写入(赋值/inout 实参/pin);如无写回需要,声明为 val 即可 |
+| ALI-002 | val-rebind | Error | 只读绑定不可重绑定:val 绑定/参数在其作用域内不能赋值;需要可写重绑请声明为 var,需要改内容请用 mut 盒 |
+| ALI-003 | readonly-write | Error | 只读副本不能写:对只读绑定的字段/下标写入被拒绝;要原地修改请用 var 绑定或可变根 |
+| ALI-004 | pin-assign | Error | pin 作用域内禁止对 pinned 变量赋值:pin 保证地址稳定,重绑定会破坏该承诺 |
+| ALI-005 | mark-val-only | Error | mark 只能用 val 传递(编译期擦除的零尺寸类型);做字段或经其他绑定会破坏擦除语义 |
 | TYP-001 | mixed-width-bitwise | Error | 按位运算的操作数宽度不一致;窄侧按符号性值保持扩展参与(逐位结果一致,下降层出 zext/sext),算术运算仍要求同型 |
 | TYP-002 | unreachable-match-arm | Warning | match 分支不可达:模式与 scrutinee 的静态可能性集合无交集,或前面的分支已覆盖全部情况 |
 | TYP-004 | unreachable-or-tail | Warning | or 处理链的错误已被前面的处理块全部处理,其后的 or 不可达(死代码;兜底可留作日后新增错误类型的默认处理) |

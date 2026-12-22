@@ -2466,7 +2466,7 @@ internal fun Check.resultExpr(e: ResultExpr, expected: SemaType?): SemaType {
 
 internal fun Check.requireMarkVal(kind: BindKind, ty: SemaType, span: Span) {
     if (ty is SemaType.Mark && kind != BindKind.Val) {
-        diagnostics.error(Category.Alias, span, "标记只能用 val 传递")
+        reportDiag(Diag.MarkValOnly, span, "标记只能用 val 传递")
     }
 }
 
@@ -2508,7 +2508,7 @@ internal fun Check.fieldType(recv: SemaType, name: String, span: Span): SemaType
     // 泛型实例化声明的字段 TypeAst 是模板原文(T),必须用 Check 回填的 sema。
     val ty = field.sema ?: resolveType(field.type)
     if (ty is SemaType.Mark) {
-        diagnostics.error(Category.Alias, span, "标记不能做字段，请用 val 参数传递")
+        reportDiag(Diag.MarkValOnly, span, "标记不能做字段，请用 val 参数传递")
         return SemaType.Error
     }
     return ty
