@@ -196,3 +196,36 @@ upper/lower/trim、chr/codepoint/is_ascii、str），否则 def 内调用以
 - 闭包与闭包载荷的 `==` 是身份比较。
 - `CoreEval`（def 求值）值域：**任意宽度整数（BigInteger）**、浮点、bool、char、string、
   数组；字符串 len/下标按码点序，与运行时一致。
+
+## 值对象 per-use-site 堆表示优化（设计分析）
+
+**问题**：值 struct（普通 struct）当前统一以 rt 对象表示（引用计数；payload 按
+`isObjSema` 类型级分 MIXED/BLOB）。用户提出：若**身份对象**保持统一运行时对象结构，
+值对象能否按**每处使用需求**优化堆上表示——即同一值类型在不同使用点可有不同表示，
+由编译期静态选择而非运行时统一。
+
+**现状基础（已存在，可复用）**：
+- `flatStructs`/`flatVariants`（F3）：flat variant 已按标量嵌入（非 rt 对象）；
+- `flatFuns`（Versionize F3 v1）：同签名函数按调用上下文分裂 flat 版本（struct 参数
+  拆字段传递）——**per-use-site 表示选择的雏形已存在于函数边界**；
+- `isObjSema` 是表示决策的唯一落点（rc/掩码/MIXED vs record），改判定须同步
+  variantMixed/flatVariants/数组元素域等全部消费点（文档前述）。
+
+**per-use-site 优化空间**：不逃逸的值 struct 可免堆对象化（栈上/inline），逃逸处物化。
+三档方案：
+
+| 档 | 内容 | 成本 | 收益 | 风险 |
+|---|---|---|---|---|
+| A 逃逸分析 + 免装箱 | 值 struct 构造后不逃逸（未存盒/未返回/未入数组/未捕获）即栈上平铺，免 `rt_new_record`/rc | 逃逸分析 pass（点集传播）+ 下降适配 | 中等：常见临时值免堆分配 | 需证明不逃逸；别名纪律（值拷贝）保证安全 |
+| B 使用点 ABI 表示 | 同一 struct 在不同调用点按需 flat/boxed 传递（承接 flatFuns 扩展到更广） | 调用点适配（拆/装字段）+ 代价模型 | 高：热路径免装箱 | 需 F4 代价模型扩展 |
+| C 运行时多表示 | 对象带表示标签，读写分派 | 低（现有 MIXED 掩码机制扩展） | 低：运行时仍黑盒 | 违背"减少运行时黑盒"目标 |
+
+**推荐路线**：档 A（逃逸分析免装箱）契合"减少运行时黑盒"——把"是否堆对象化"从
+运行时默认提升为编译期证明。`flatFuns` 提供调用边界先例，`isObjSema` 是改造落点
+（免装箱形态的 struct 不再走引用语义路径）。实现分两步：逃逸分析 pass（栈化值 struct
+判定）→ 下降适配（构造/字段访问/深比较/释放按免装箱形态）。测试沿用行为基线
+（`MemorySafetyBaselineTest`）+ 新增免装箱 IR 断言（无 `rt_new_record`/`rt_release`）。
+
+**未决项（设计评审）**：免装箱值 struct 与盒内槽写（路线 A 读改写下降）的交互——
+`box[].x = e` 中 e 若是免装箱 struct，写回盒内需物化；对象字段的 rc 语义在免装箱
+形态下的释放责任。
