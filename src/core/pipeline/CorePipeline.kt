@@ -18,6 +18,7 @@ import lumos.core.passes.RecastOptimize
 import lumos.core.passes.CheckedArithmetic
 import lumos.core.passes.FfiPermissionCheck
 import lumos.core.passes.FieldWriteFusion
+import lumos.core.passes.EscapeAnalysis
 import lumos.core.passes.Stackify
 import lumos.core.passes.StackifyLambda
 import lumos.core.passes.BuildCallGraph
@@ -147,6 +148,12 @@ class CorePipeline(
         // 融合为单字段写——纯代码生成优化,语义等价(见 FieldWriteFusion)。
         CorePassStep("FieldWriteFusion", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             FieldWriteFusion(p).lower()
+        },
+        // 逃逸分析(档 A):判定值 struct 构造点是否逃逸并按大小分层——小对象写回
+        // stackPlaced(栈上 alloca,免 rc),大对象仍堆上连续空间。值对象编译器决定
+        // 最紧凑结构,身份对象逃逸才统一堆对象结构。
+        CorePassStep("EscapeAnalysis", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            EscapeAnalysis(p).lower()
         },
         CorePassStep("Stackify", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // 栈化决策(P1a):标记型 pass 不改结构;-Xno-stackify 可跳过

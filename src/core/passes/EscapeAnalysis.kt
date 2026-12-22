@@ -44,6 +44,14 @@ internal class EscapeAnalysis(private val program: CoreProgram) {
         return nonEscaping.toSet()
     }
 
+    /** 免装箱下降(档 A 第二步):分析后写回 CoreProgram.stackPlaced(小对象栈上构造点)。 */
+    fun lower(): CoreProgram {
+        for (fn in program.functions) {
+            analyzeFunction(fn)
+        }
+        return program.copy(stackPlaced = smallStack.toSet())
+    }
+
     /** 小对象(<= 阈值)且不逃逸的构造点:可栈上分配。 */
     fun stackAllocated(): Set<Span> = smallStack.toSet()
 

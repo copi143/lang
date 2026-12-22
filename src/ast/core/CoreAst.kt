@@ -26,6 +26,9 @@ data class CoreProgram(
     val linkedConsts: List<LinkedConst> = emptyList(),
     val flat: Set<String> = emptySet(),
     val flatVariants: Set<String> = emptySet(),
+    /** 免装箱小对象的构造点 span 集合(EscapeAnalysis 填充):栈上 alloca 平铺,
+     *  免 rt_new_record/rc——值对象编译器决定最紧凑结构。 */
+    val stackPlaced: Set<Span> = emptySet(),
     /** 所有权决策(LSP hover/调试用;CoreOwnership 填充)。 */
     val ownershipDecisions: List<OwnershipDecision> = emptyList(),
     /** 程序级调用事实(F2 IPO 基建;BuildCallGraph pass 填充,F3/F4 消费)。 */
