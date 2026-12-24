@@ -353,6 +353,7 @@ class Versionize(private val program: CoreProgram) {
         is CoreIntLit -> "i" to (e.value to e.tag)
         is CoreFloatLit -> "f" to e.value
         is CoreBoolLit -> "b" to e.value
+        is CoreTriboolLit -> "t" to e.value
         is CoreCharLit -> "c" to e.value
         else -> null
     }
@@ -549,7 +550,7 @@ private class LenFlow(
         }
 
     override fun flowExpr(expr: CoreExpr, f: LenFacts): LenFacts = when (expr) {
-        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreZeroExpr, is CoreNameExpr, is CoreFnAddrExpr -> f
+        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreTriboolLit, is CoreZeroExpr, is CoreNameExpr, is CoreFnAddrExpr -> f
 
         is CoreTagExpr -> flowExpr(expr.value, f)
         is CorePayloadExpr -> flowExpr(expr.value, f)

@@ -200,7 +200,7 @@ internal fun Check.exprStmt(
 /** 无副作用的纯叶子表达式:字面量/名字/分组/一元与转换(内部递归到纯叶子才算)。
  *  只用于语句位未使用值点名;保守集合,漏判不产生误导。 */
 private fun pureLeaf(e: StandardExpr): Boolean = when (e) {
-    is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit -> true
+    is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit, is TriboolLit -> true
     is NameExpr -> true
     is GroupExpr -> pureLeaf(e.inner)
     is UnaryMinus -> pureLeaf(e.inner)
@@ -709,7 +709,7 @@ internal fun Check.compoundIndexesPure(lv: LValue): Boolean = when (lv) {
 
 /** 表达式里不含任何调用(保守:fun 纯也不放行,教导先绑定下标)。 */
 internal fun exprHasNoCall(e: StandardExpr): Boolean = when (e) {
-    is NameExpr, is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit -> true
+    is NameExpr, is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit, is TriboolLit -> true
     is GroupExpr -> exprHasNoCall(e.inner)
     is BinaryExpr -> exprHasNoCall(e.left) && exprHasNoCall(e.right)
     is UnaryMinus -> exprHasNoCall(e.inner)

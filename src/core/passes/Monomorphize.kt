@@ -459,7 +459,7 @@ class Monomorphize(
             }
 
             is CoreFloatLit -> CoreFloatLit(e.value, e.tag, subst(e.type) ?: e.type, e.span)
-            is CoreBoolLit -> e
+            is CoreBoolLit, is CoreTriboolLit -> e
             is CoreCharLit -> e
             is CoreStringLit -> e
             is CoreZeroExpr -> CoreZeroExpr(subst(e.type) ?: e.type, e.span)

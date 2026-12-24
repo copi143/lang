@@ -70,7 +70,7 @@ class FloatLadderTest : LumosTest() {
     @Test
     fun layoutScalarsSurviveGeneration() {
         assertEquals(
-            setOf("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f64", "bool", "char", "usize", "isize"),
+            setOf("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f64", "bool", "tribool", "char", "usize", "isize"),
             BuiltinTypes.layoutScalars,
         )
     }

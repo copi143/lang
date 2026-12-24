@@ -76,6 +76,16 @@ internal fun CoreToLow.FunctionLowering.tableCellValue(
             if (v.value.bitLength() <= 64) LowConstInt(v.value.toLong(), t) else LowConstWide(v.value, t)
         }
         is BoolLit -> LowConstInt(if (v.value) 1L else 0L, if (sema == SemaType.Bool) LowI1 else LowI32)
+        is TriboolLit -> LowConstInt(v.value.code.toLong(), LowI32)
+        is NameExpr -> LowConstInt(
+            when (v.name) {
+                "true" -> 1L
+                "false" -> 0L
+                "unknown" -> 2L
+                else -> error("CoreToLow: 表列值 ${v.name} 不是 tribool 字面量")
+            },
+            LowI32,
+        )
         is CharLit -> LowConstInt(v.value.toLong(), LowI32)
         is FloatLit -> {
             val t = ctx.lowTypeOf(sema) as? LowType.Float ?: LowF64

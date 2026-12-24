@@ -48,7 +48,7 @@ object BuiltinTypes {
 
     /** 布局层第一版开放的标量域(名字级决策;i128/u128/f16/f32 不开——与旧逐条名单一致)。 */
     private val layoutScalarNames = setOf(
-        "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f64", "bool", "char", "usize", "isize",
+        "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f64", "bool", "tribool", "char", "usize", "isize",
     )
 
     private fun signed(w: Int) = SemaType.Bits(w, bitwise = true, shift = true, arith = NumArith.Signed)
@@ -79,6 +79,7 @@ object BuiltinTypes {
         add(Decl("uint", SemaType.UINT, "任意精度非负编译期整数", semanticDomain = true))
         // —— 语义域与非数值族(手写:名字/语义不进数值模板) ——
         add(Decl("bool", SemaType.Bool, "命题类型(逻辑与判等,无数值语义)", layoutScalar = true))
+        add(Decl("tribool", SemaType.Tribool, "三值逻辑类型(true/false/unknown)", layoutScalar = true))
         add(Decl("char", SemaType.Char, "Unicode 标量值", layoutScalar = true))
         add(Decl("string", SemaType.Str, "UTF-8 文本(引用计数对象;字面量静态后备零分配)"))
         add(Decl("usize", SemaType.USIZE, "机器字宽无符号整数(对象大小/长度/字节计数)", layoutScalar = true, semanticDomain = true))

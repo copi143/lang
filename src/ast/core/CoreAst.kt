@@ -453,6 +453,12 @@ data class CoreBoolLit(
     override val span: Span,
 ) : CoreExpr()
 
+data class CoreTriboolLit(
+    val value: Tribool,
+    override val type: SemaType,
+    override val span: Span,
+) : CoreExpr()
+
 /** 未初始化的临时槽位，用于 if/block 下降时先声明再在分支中赋值。 */
 data class CoreZeroExpr(
     override val type: SemaType,
@@ -715,7 +721,7 @@ data class CoreResultExpr(
  * 做防御性分派;验证器与 Anf 用全量口径。
  */
 fun CoreExpr.isAtomicAnf(includeTagPayload: Boolean = true): Boolean = when (this) {
-    is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
+    is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreTriboolLit,
     is CoreZeroExpr, is CoreNameExpr, is CoreLambdaExpr -> true
 
     is CoreTagExpr, is CorePayloadExpr -> includeTagPayload

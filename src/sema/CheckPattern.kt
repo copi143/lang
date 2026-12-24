@@ -61,6 +61,17 @@ private fun Check.normalizeTyped(p: Pattern, scrut: SemaType, top: Boolean): Pat
  * 穷尽性判定（按 scrutinee 的静态可能性集合，见 MatchDomain）与 [bindPattern] 的模式绑定树
  * 遍历（变体/Result/struct/元组模式）。类壳见 Check.kt。
  */
+/** 语法上可确定为 bool 字面量常量的表达式(用于 tribool match 臂的结果自适应)。 */
+private fun Check.isBoolLiteralSyntax(e: StandardExpr): Boolean = when (val u = unwrapGroup(e)) {
+    is BoolLit -> true
+    is NameExpr -> {
+        val s = lookupQuiet(u.name)
+        s is ConstSymbol && s.type == SemaType.Bool && s.value is BoolLit
+    }
+    is NotExpr -> isBoolLiteralSyntax(u.inner)
+    else -> false
+}
+
 internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
     var scrut = expr(expr.scrutinee)
     // 伪类型 scrutinee 按梯子凝固后再走模式检查。
@@ -177,10 +188,13 @@ internal fun Check.matchExpr(expr: MatchExpr, expected: SemaType?): SemaType {
             restoreDomains(guardTrue)
         }
 
+        val armExpected = expected ?: if (scrut == SemaType.Tribool && isBoolLiteralSyntax(arm.result)) {
+            SemaType.Tribool
+        } else null
         val t = withStatementEffects(
             arm.result.span,
             pipelineRoot = pipelineRoot(arm.result),
-        ) { expr(arm.result, expected = expected) }
+        ) { expr(arm.result, expected = armExpected) }
         val armExits = isDivergingType(t) || exprNeverFallsThrough(arm.result)
         armTypes += Triple(arm.result, t, arm.span)
         val armValDom = exprDomains[arm.result]
@@ -300,6 +314,8 @@ private fun Check.checkMatchCoverage(
                 diagnostics.error(Category.Result, expr.span, "Result match 必须覆盖 ok 和 err:$why")
             scrut == SemaType.Bool ->
                 diagnostics.error(Category.Type, expr.span, "bool match 必须覆盖 true 和 false:$why(或用 _ 兜底)")
+            scrut == SemaType.Tribool ->
+                diagnostics.error(Category.Type, expr.span, "tribool match 必须覆盖 true、false 和 unknown:$why(或用 _ 兜底)")
             result != SemaType.Error -> {
                 val hint = if (result == null || result == SemaType.Unit || isDivergingType(result)) {
                     "补全分支或用 _ => () 兜底"
@@ -430,7 +446,15 @@ internal fun Check.bindPattern(pattern: Pattern, scrut: SemaType, kind: BindKind
             }
         }
 
-        is Pattern.Bool -> expect(pattern.span, SemaType.Bool, scrut)
+        is Pattern.Bool -> if (scrut != SemaType.Bool && scrut != SemaType.Tribool) {
+            expect(pattern.span, SemaType.Bool, scrut)
+        }
+        is Pattern.TriboolLit -> if (scrut != SemaType.Tribool) {
+            diagnostics.error(
+                Category.Type, pattern.span,
+                "tribool 模式 ${pattern.value.label} 只能匹配 tribool(这里是 ${TypeDisplay.type(scrut)})",
+            )
+        }
         is Pattern.Char -> expect(pattern.span, SemaType.Char, scrut)
         is Pattern.Range -> {
             if (pattern.lo >= pattern.hi) {

@@ -111,7 +111,7 @@ private fun CoreToLow.FunctionLowering.lowerKeys(arg: CoreExpr): LV {
     val elemIsObj = mapTy.key == SemaType.Str
     val elemBytes = when (val k = mapTy.key) {
         is SemaType.Bits -> if (k.width <= 64) 8 else error("CoreToLow: 键宽 ≤64 已在 Check 限制")
-        SemaType.Bool, SemaType.Char -> 4
+        SemaType.Bool, SemaType.Tribool, SemaType.Char -> 4
         else -> 8
     }
     val t = builder.temp(objPtr)
@@ -401,6 +401,7 @@ internal fun CoreToLow.FunctionLowering.printTarget(ty: SemaType): String = when
     ty is SemaType.Bits && ty.arith != NumArith.Float -> bitsPrintName(ty)
     ty is SemaType.Bits -> "lm_f64_g6"
     ty == SemaType.Bool -> "rt_print_bool"
+    ty == SemaType.Tribool -> "rt_print_tribool"
     ty == SemaType.Char -> "rt_print_char"
     ty == SemaType.Str -> "rt_print_str"
     else -> error("CoreToLow: print 不支持 $ty")

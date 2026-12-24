@@ -14,6 +14,7 @@ sealed interface Pattern : SharedNode {
     data class Wildcard(override val span: Span) : Pattern
     data class Int(val value: BigInteger, override val span: Span) : Pattern
     data class Bool(val value: Boolean, override val span: Span) : Pattern
+    data class TriboolLit(val value: Tribool, override val span: Span) : Pattern
     data class Char(val value: kotlin.Int, override val span: Span) : Pattern
 
     /** 范围模式 lo..hi:上界开区间,与 for 的 start..end 语义一致。 */

@@ -44,7 +44,7 @@ class Layout(private val program: Program) {
                 isScalarAst(
                     it.type
                 ) || isFlatVariantAst(it.type, flatVariants) ||
-                        it.sema is SemaType.Bits || it.sema == SemaType.Bool || it.sema == SemaType.Char
+                        it.sema is SemaType.Bits || it.sema == SemaType.Bool || it.sema == SemaType.Tribool || it.sema == SemaType.Char
             }
         }.mapTo(linkedSetOf()) { it.name }
 

@@ -1261,8 +1261,10 @@ class AstBuilder internal constructor(private val dsl: DslHost) {
                     val n = names[0]
                     when {
                         n == "_" && this.pattern() == null -> Pattern.Wildcard(span(this))
-                        // 模式位的 true/false 恒为 bool 字面量(与 3 是整数字面量拼写同理)。
+                        // 模式位的 true/false 恒为 bool 字面量(与 3 是整数字面量拼写同理);
+                        // unknown 是三值逻辑字面量模式。
                         (n == "true" || n == "false") && this.pattern() == null -> Pattern.Bool(n == "true", span(this))
+                        n == "unknown" && this.pattern() == null -> Pattern.TriboolLit(Tribool.Unknown, span(this))
                         else -> Pattern.Name(n, this.pattern()?.build(), span(this))
                     }
                 }

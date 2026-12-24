@@ -524,7 +524,8 @@ private fun Check.computeExprDomain(e: StandardExpr, ty: SemaType): Domain? {
             else -> null
         }
         is CharLit -> if (ty == SemaType.Char) point(BigInteger.valueOf(e.value.toLong())) else null
-        is BoolLit -> if (ty == SemaType.Bool) single(if (e.value) "true" else "false") else null
+        is BoolLit -> if (ty == SemaType.Bool || ty == SemaType.Tribool) single(if (e.value) "true" else "false") else null
+        is TriboolLit -> if (ty == SemaType.Tribool) single(e.value.label) else null
         is ResultExpr ->
             if (ty is SemaType.Or && (e.variant == "ok" || e.variant == "err")) single(e.variant) else null
         is UnaryMinus -> {
@@ -547,6 +548,17 @@ private fun Check.computeExprDomain(e: StandardExpr, ty: SemaType): Domain? {
                 val inner = exprDomains[e.inner] as? Domain.Ctor ?: return null
                 val names = inner.names ?: return null
                 Domain.Ctor(names.mapNotNullTo(LinkedHashSet()) { if (it == "true") "false" else if (it == "false") "true" else null })
+            }
+            ty == SemaType.Tribool -> {
+                val inner = exprDomains[e.inner] as? Domain.Ctor ?: return null
+                val names = inner.names ?: return null
+                Domain.Ctor(names.mapTo(LinkedHashSet()) {
+                    when (it) {
+                        "true" -> "false"
+                        "false" -> "true"
+                        else -> "unknown"
+                    }
+                })
             }
             isIntBits(ty) -> {
                 val inner = exprDomains[e.inner] as? Domain.Ints ?: return null
@@ -648,7 +660,8 @@ internal fun Check.constDomain(e: StandardExpr, ty: SemaType, depth: Int): Domai
             else -> null
         }
         is CharLit -> if (ty == SemaType.Char) point(BigInteger.valueOf(e.value.toLong())) else null
-        is BoolLit -> if (ty == SemaType.Bool) single(if (e.value) "true" else "false") else null
+        is BoolLit -> if (ty == SemaType.Bool || ty == SemaType.Tribool) single(if (e.value) "true" else "false") else null
+        is TriboolLit -> if (ty == SemaType.Tribool) single(e.value.label) else null
         is UnaryMinus -> {
             val lit = unwrapGroup(e.inner) as? IntLit
             if (lit != null && (isIntBits(ty) || ty is SemaType.PseudoInt)) {
@@ -1001,7 +1014,7 @@ private fun compareIntConstraints(
 private fun Check.canSubtractCtor(ty: SemaType, names: Set<String>): Boolean {
     if (names.size != 1) return false
     return when (ty) {
-        SemaType.Bool -> true
+        SemaType.Bool, SemaType.Tribool -> true
         is SemaType.Variant -> variantOf(ty.name, names.first())?.payload == null
         else -> false
     }
@@ -1273,7 +1286,7 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block): LoopWrit
 
         fun scanExpr(e: StandardExpr, locals: MutableMap<String, StandardExpr?>) {
             when (e) {
-                is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit,
+                is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit, is TriboolLit,
                 is NameExpr, is GlobalPathExpr, is BuiltinPathExpr,
                 is BreakExpr, is ContinueExpr, is UnsupportedExpr, is DslWordExpr -> Unit
                 is GroupExpr -> scanExpr(e.inner, locals)
@@ -1409,7 +1422,7 @@ internal fun Check.invalidateLoopWrites(writes: LoopWrites): IdentityHashMap<Sym
             continue
         }
         if (sym.name !in writes.simpleAssigns) continue
-        val closedType = sym.type is SemaType.Variant || sym.type == SemaType.Bool
+        val closedType = sym.type is SemaType.Variant || sym.type == SemaType.Bool || sym.type == SemaType.Tribool
         if (closedType && dom is Domain.Ctor && dom.names != null) {
             ctorVars += sym
             cur[sym] = dom

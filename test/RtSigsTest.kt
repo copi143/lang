@@ -20,7 +20,7 @@ class RtSigsTest {
     /** 已由 .lm 内嵌运行时接管的函数(rt.c 已删,rtSigs 保留供 callRt 发 declare)。
      *  rt_str_find/rt_str_transform 族已迁为 prelude 直连内建(@runtime(%%path)),
      *  名字与签名随 fun 声明走——不再在此列。 */
-    private val lmOwned = setOf("rt_fabs")
+    private val lmOwned = setOf("rt_fabs", "rt_print_tribool")
 
     /** LowToLlvm.generateSimpleRuntime 的 IR 生成族(rt.c 无定义,
      *  定义由主模块 IR 生成;skipSimpleRuntime 时由 .lm 段提供同职责定义)。 */

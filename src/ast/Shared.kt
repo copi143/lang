@@ -12,6 +12,19 @@ package lumos.ast
  * TypeAst -> SemaType 解析。纯前端节点留在 Ast.kt。
  */
 
+/** 三值逻辑值:false=0 / true=1 / unknown=2(与 bool 的 0/1 对齐,便于共享 tag 视图)。 */
+enum class Tribool(val code: Int, val label: String) {
+    False(0, "false"),
+    True(1, "true"),
+    Unknown(2, "unknown"),
+    ;
+
+    companion object {
+        fun fromBool(v: Boolean): Tribool = if (v) True else False
+        fun fromCode(code: Int): Tribool = entries.firstOrNull { it.code == code } ?: Unknown
+    }
+}
+
 enum class Signedness(val label: String) {
     Signed("signed"), Unsigned("unsigned");
 

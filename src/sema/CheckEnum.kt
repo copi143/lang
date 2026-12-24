@@ -14,7 +14,7 @@ import kotlin.collections.*
 /** 表 enum 的合法列类型；name 类型随列访问一起实现。 */
 private val tableColumnTypes = setOf(
     SemaType.I32, SemaType.I64, SemaType.U8, SemaType.F64,
-    SemaType.Bool, SemaType.Char, SemaType.Str,
+    SemaType.Bool, SemaType.Tribool, SemaType.Char, SemaType.Str,
 )
 
 /** 表 enum 声明检查；行注册为无载荷 VariantSymbol，tag 即行号，复用 flat variant 通道。 */
@@ -60,7 +60,9 @@ internal fun Check.checkColumnValue(row: TableRowDecl, col: TableColumnDecl, val
             value.type = actual
             actual == ty
         }
-        is BoolLit -> ty == SemaType.Bool
+        is BoolLit -> ty == SemaType.Bool || ty == SemaType.Tribool
+        is TriboolLit -> ty == SemaType.Tribool
+        is NameExpr -> ty == SemaType.Tribool && value.name in setOf("true", "false", "unknown")
         is CharLit -> ty == SemaType.Char
         is StringLit -> ty == SemaType.Str
         else -> false
@@ -89,6 +91,13 @@ internal fun Check.literalKey(value: Expr): Any? = when (value) {
     is IntLit -> value.value
     is FloatLit -> value.value
     is BoolLit -> value.value
+    is TriboolLit -> value.value.label
+    is NameExpr -> when (value.name) {
+        "true" -> true
+        "false" -> false
+        "unknown" -> "unknown"
+        else -> null
+    }
     is CharLit -> value.value
     is StringLit -> value.value
     else -> null

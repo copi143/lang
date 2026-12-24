@@ -59,6 +59,8 @@ sealed interface SemaType {
     data object AnyObj : SemaType
 
     data object Bool : SemaType
+    /** 三值逻辑类型:true / false / unknown(Kleene 三值逻辑)。 */
+    data object Tribool : SemaType
     data object Char : SemaType
     /** 单值类型(⊤):唯一值 ()。0 元组——元组谱系的 arity 0 端;零大小。 */
     data object Unit : SemaType

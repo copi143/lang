@@ -218,6 +218,7 @@ data class ContractIdentity(
         is SemaType.Bits -> "${if (t.arith == lumos.ast.NumArith.Unsigned) "u" else "i"}${t.width}"
         SemaType.Str -> "string"
         SemaType.Bool -> "bool"
+        SemaType.Tribool -> "tribool"
         SemaType.Char -> "char"
         is SemaType.Struct -> t.name
         is SemaType.Variant -> t.name

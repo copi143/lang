@@ -32,6 +32,90 @@ class Desugar(
     private val flatVariants: Set<String>,
 ) {
     private var nextFrameId = 0
+    private var nextTriboolTemp = 0
+
+    private fun triboolLit(v: Tribool, span: Span): CoreExpr = CoreTriboolLit(v, SemaType.Tribool, span)
+
+    private fun triboolMatch(scrut: CoreExpr, arms: List<Pair<Pattern, CoreExpr>>, span: Span): CoreMatchExpr =
+        CoreMatchExpr(
+            scrut,
+            arms.map { (p, r) -> CoreMatchArm(p, r, span, null) },
+            SemaType.Tribool,
+            span,
+            exhaustive = true,
+        )
+
+    private fun lowerTriboolNot(inner: CoreExpr, span: Span): CoreExpr = triboolMatch(
+        inner,
+        listOf(
+            Pattern.TriboolLit(Tribool.True, span) to triboolLit(Tribool.False, span),
+            Pattern.TriboolLit(Tribool.False, span) to triboolLit(Tribool.True, span),
+            Pattern.TriboolLit(Tribool.Unknown, span) to triboolLit(Tribool.Unknown, span),
+        ),
+        span,
+    )
+
+    /** Kleene && / ||:左操作数绑定临时名后按三值分支;右操作数只在需要时求值一次(短路)。 */
+    private fun lowerTriboolLogic(op: BinOp, left: CoreExpr, right: CoreExpr, span: Span): CoreExpr {
+        val tmp = "<tribool@${nextTriboolTemp++}>"
+        val sym = LocalSymbol(tmp, SemaType.Tribool, BindKind.Val)
+        val ref = CoreNameExpr(tmp, sym, SemaType.Tribool, span = span)
+        val bind = CoreBindStmt(BindKind.Val, tmp, left, span)
+        val body = if (op == BinOp.BoolAnd) {
+            triboolMatch(
+                ref,
+                listOf(
+                    Pattern.TriboolLit(Tribool.False, span) to triboolLit(Tribool.False, span),
+                    Pattern.Wildcard(span) to triboolMatch(
+                        right,
+                        listOf(
+                            Pattern.TriboolLit(Tribool.False, span) to triboolLit(Tribool.False, span),
+                            Pattern.TriboolLit(Tribool.True, span) to triboolMatch(
+                                ref,
+                                listOf(
+                                    Pattern.TriboolLit(Tribool.True, span) to triboolLit(Tribool.True, span),
+                                    Pattern.Wildcard(span) to triboolLit(Tribool.Unknown, span),
+                                ),
+                                span,
+                            ),
+                            Pattern.TriboolLit(Tribool.Unknown, span) to triboolLit(Tribool.Unknown, span),
+                        ),
+                        span,
+                    ),
+                ),
+                span,
+            )
+        } else {
+            triboolMatch(
+                ref,
+                listOf(
+                    Pattern.TriboolLit(Tribool.True, span) to triboolLit(Tribool.True, span),
+                    Pattern.Wildcard(span) to triboolMatch(
+                        right,
+                        listOf(
+                            Pattern.TriboolLit(Tribool.True, span) to triboolLit(Tribool.True, span),
+                            Pattern.TriboolLit(Tribool.False, span) to triboolMatch(
+                                ref,
+                                listOf(
+                                    Pattern.TriboolLit(Tribool.False, span) to triboolLit(Tribool.False, span),
+                                    Pattern.Wildcard(span) to triboolLit(Tribool.Unknown, span),
+                                ),
+                                span,
+                            ),
+                            Pattern.TriboolLit(Tribool.Unknown, span) to triboolLit(Tribool.Unknown, span),
+                        ),
+                        span,
+                    ),
+                ),
+                span,
+            )
+        }
+        return CoreBlockExpr(
+            CoreBlock(listOf(bind, CoreExprStmt(body, span)), span),
+            SemaType.Tribool,
+            span,
+        )
+    }
 
     /** 正在下降的具名函数的返回类型(裸 fail 的失败值加宽需要函数的错误类型)。 */
     private var currentReturnType: SemaType? = null
@@ -791,7 +875,12 @@ class Desugar(
         is FloatLit -> CoreFloatLit(expr.value, expr.tag, expr.type, expr.span)
         is StringLit -> CoreStringLit(expr.value, expr.type, expr.span)
         is CharLit -> CoreCharLit(expr.value, expr.type, expr.span)
-        is BoolLit -> CoreBoolLit(expr.value, expr.type, expr.span)
+        is BoolLit -> if (expr.type == SemaType.Tribool) {
+            CoreTriboolLit(Tribool.fromBool(expr.value), expr.type, expr.span)
+        } else {
+            CoreBoolLit(expr.value, expr.type, expr.span)
+        }
+        is TriboolLit -> CoreTriboolLit(expr.value, expr.type, expr.span)
         is GlobalPathExpr -> expr.replacement?.let { expr(it, functionFrame, lambdaFrame) }
             ?: error("Desugar: :: 路径表达式应已在 Check 重写(到达即 bug)")
         is BuiltinPathExpr -> expr.replacement?.let { expr(it, functionFrame, lambdaFrame) }
@@ -804,7 +893,14 @@ class Desugar(
             span = expr.span,
         )
 
-        is BinaryExpr -> if (lumos.sema.Tuples.isTuple(expr.type)) {
+        is BinaryExpr -> if (expr.type == SemaType.Tribool && (expr.op == BinOp.BoolAnd || expr.op == BinOp.BoolOr)) {
+            lowerTriboolLogic(
+                expr.op,
+                expr(expr.left, functionFrame, lambdaFrame),
+                expr(expr.right, functionFrame, lambdaFrame),
+                expr.span,
+            )
+        } else if (lumos.sema.Tuples.isTuple(expr.type)) {
             // 元组逐元素提升:Check 已定型并校验(元数/广播/移位/比较掩码规则);此处按
             // 结果元素型装配——元组侧逐位字段读,标量侧整用(广播)。
             val elems = lumos.sema.Tuples.elements((expr.type as SemaType.Struct).name) ?: emptyList()
@@ -891,7 +987,9 @@ class Desugar(
         // （有符号类型取 -1、无符号类型取 2^w-1，均落在目标类型值域内）。
         is NotExpr -> {
             val inner = expr(expr.inner, functionFrame, lambdaFrame)
-            if (inner.type == SemaType.Bool) {
+            if (inner.type == SemaType.Tribool) {
+                lowerTriboolNot(inner, expr.span)
+            } else if (inner.type == SemaType.Bool) {
                 CoreBinaryExpr(
                     BinOp.Eq,
                     inner,

@@ -1,6 +1,7 @@
 package lumos.sema
 
 import lumos.builtin.BuiltinTypes
+import lumos.builtin.withSpan
 import lumos.ast.*
 import lumos.pipeline.Phase
 import lumos.standard.ast.*
@@ -977,6 +978,20 @@ class Check(
             return
         }
         if (expected == actual) return
+        if (expected == SemaType.Bool && actual == SemaType.Tribool) {
+            diagnostics.error(
+                Category.Type, span,
+                "tribool 不能直接作条件:请用 match 或 == true 收窄(unknown 不是 false)",
+            )
+            return
+        }
+        if (expected == SemaType.Tribool && actual == SemaType.Bool) {
+            diagnostics.error(
+                Category.Type, span,
+                "bool 不能隐式转为 tribool:true/false 字面量可直接使用,变量请用 match 或显式构造",
+            )
+            return
+        }
         if (expected is SemaType.Fun && actual is SemaType.Fun) {
             if (expected.params == actual.params && expected.ret == actual.ret && expected.immediate == actual.immediate) {
                 // 颜色单调放宽：def ⊆ fun ⊆ act（更纯的函数值可传入更宽松的函数类型位）。
@@ -1324,6 +1339,7 @@ class Check(
                         is ConstVal.S -> StringLit(it.v, e.span)
                         is ConstVal.B -> BoolLit(it.v, e.span)
                         is ConstVal.I -> IntLit(it.v, null, e.span)
+                        is ConstVal.T -> e
                     }
                 } ?: e
             }
@@ -1333,6 +1349,7 @@ class Check(
                         is ConstVal.S -> na.value = StringLit(it.v, na.value.span)
                         is ConstVal.B -> na.value = BoolLit(it.v, na.value.span)
                         is ConstVal.I -> na.value = IntLit(it.v, null, na.value.span)
+                        is ConstVal.T -> na.value
                     }
                 }
             }
@@ -1427,6 +1444,7 @@ class Check(
     ): ConstVal? = when (e) {
         is StringLit -> ConstVal.S(e.value)
         is BoolLit -> ConstVal.B(e.value)
+        is TriboolLit -> ConstVal.T(e.value)
         is IntLit -> ConstVal.I(
             e.value,
             e.type as? SemaType.PhaseInt,
@@ -1435,7 +1453,7 @@ class Check(
         is BuiltinPathExpr -> {
             val lit = lumos.builtin.BuiltinValues.byPath[e.segments]
             if (lit != null) {
-                constEval(lit.copy(span = e.span), where, env, defOk)
+                constEval(lit.withSpan(e.span), where, env, defOk)
             } else {
                 manifestFieldValue(e.segments)?.let { ConstVal.S(it) } ?: run {
                     diagnostics.error(
@@ -1631,7 +1649,8 @@ class Check(
     /** 常量值种类与 def 形参声明类型的大类对齐(semaParams 由体检查回填)。 */
     private fun constValMatches(v: ConstVal, t: SemaType?): Boolean = when (v) {
         is ConstVal.S -> t is SemaType.Str
-        is ConstVal.B -> t == SemaType.Bool
+        is ConstVal.B -> t == SemaType.Bool || t == SemaType.Tribool
+        is ConstVal.T -> t == SemaType.Tribool
         is ConstVal.I -> when (t) {
             is SemaType.PhaseInt -> v.bits == null &&
                 phaseSignCompatible(v.phase?.sign ?: SemaType.PseudoSign.Undecided, t) &&
@@ -1653,6 +1672,8 @@ class Check(
     }
 
     private fun coerceConstToDeclType(v: ConstVal, t: SemaType?, span: Span): ConstVal? {
+        if (v is ConstVal.T) return if (t == SemaType.Tribool) v else null
+        if (v is ConstVal.B && t == SemaType.Tribool) return ConstVal.T(Tribool.fromBool(v.v))
         if (t is SemaType.Bits && t.arith != NumArith.Float) {
             val i = v as? ConstVal.I ?: return null
             if (i.phase != null || (i.bits != null && i.bits != t) || !constFitsBits(i.v, t)) return null
@@ -1860,9 +1881,14 @@ class Check(
     private fun constEvalBinary(e: BinaryExpr, where: String, env: MutableMap<String, ConstVal>, defOk: Boolean): ConstVal? {
         val l = constEval(e.left, where, env, defOk) ?: return null
         if (e.op == BinOp.BoolAnd || e.op == BinOp.BoolOr) {
-            val lb = l as? ConstVal.B ?: return typeMismatch(e.span, where)
-            if (e.op == BinOp.BoolAnd && !lb.v) return ConstVal.B(false)
-            if (e.op == BinOp.BoolOr && lb.v) return ConstVal.B(true)
+            if (l is ConstVal.T) {
+                if (e.op == BinOp.BoolAnd && l.v == Tribool.False) return ConstVal.T(Tribool.False)
+                if (e.op == BinOp.BoolOr && l.v == Tribool.True) return ConstVal.T(Tribool.True)
+            } else {
+                val lb = l as? ConstVal.B ?: return typeMismatch(e.span, where)
+                if (e.op == BinOp.BoolAnd && !lb.v) return ConstVal.B(false)
+                if (e.op == BinOp.BoolOr && lb.v) return ConstVal.B(true)
+            }
         }
         val r = constEval(e.right, where, env, defOk)
         if (r == null) return null
@@ -1926,16 +1952,28 @@ class Check(
             BinOp.Le -> ordered { it <= 0 }
             BinOp.Gt -> ordered { it > 0 }
             BinOp.Ge -> ordered { it >= 0 }
-            BinOp.BoolAnd -> {
-                val lb = l as? ConstVal.B ?: return typeMismatch(e.span, where)
-                val rb = r as? ConstVal.B ?: return typeMismatch(e.span, where)
-                ConstVal.B(lb.v && rb.v)
+            BinOp.BoolAnd -> when {
+                l is ConstVal.T || r is ConstVal.T -> {
+                    val a = (l as? ConstVal.T)?.v ?: (l as? ConstVal.B)?.let { Tribool.fromBool(it.v) }
+                        ?: return typeMismatch(e.span, where)
+                    val b = (r as? ConstVal.T)?.v ?: (r as? ConstVal.B)?.let { Tribool.fromBool(it.v) }
+                        ?: return typeMismatch(e.span, where)
+                    ConstVal.T(kleeneAnd(a, b))
+                }
+                l is ConstVal.B && r is ConstVal.B -> ConstVal.B(l.v && r.v)
+                else -> typeMismatch(e.span, where)
             }
 
-            BinOp.BoolOr -> {
-                val lb = l as? ConstVal.B ?: return typeMismatch(e.span, where)
-                val rb = r as? ConstVal.B ?: return typeMismatch(e.span, where)
-                ConstVal.B(lb.v || rb.v)
+            BinOp.BoolOr -> when {
+                l is ConstVal.T || r is ConstVal.T -> {
+                    val a = (l as? ConstVal.T)?.v ?: (l as? ConstVal.B)?.let { Tribool.fromBool(it.v) }
+                        ?: return typeMismatch(e.span, where)
+                    val b = (r as? ConstVal.T)?.v ?: (r as? ConstVal.B)?.let { Tribool.fromBool(it.v) }
+                        ?: return typeMismatch(e.span, where)
+                    ConstVal.T(kleeneOr(a, b))
+                }
+                l is ConstVal.B && r is ConstVal.B -> ConstVal.B(l.v || r.v)
+                else -> typeMismatch(e.span, where)
             }
 
             BinOp.Rol, BinOp.Ror -> {
@@ -1950,6 +1988,18 @@ class Check(
         }
     }
 
+    private fun kleeneAnd(a: Tribool, b: Tribool): Tribool = when {
+        a == Tribool.False || b == Tribool.False -> Tribool.False
+        a == Tribool.True && b == Tribool.True -> Tribool.True
+        else -> Tribool.Unknown
+    }
+
+    private fun kleeneOr(a: Tribool, b: Tribool): Tribool = when {
+        a == Tribool.True || b == Tribool.True -> Tribool.True
+        a == Tribool.False && b == Tribool.False -> Tribool.False
+        else -> Tribool.Unknown
+    }
+
     private fun typeMismatch(span: Span, where: String): ConstVal? {
         diagnostics.error(Category.Type, span, "$where 的运算两侧种类不匹配")
         return null
@@ -1961,6 +2011,7 @@ class Check(
 internal sealed interface ConstVal {
     data class S(val v: String) : ConstVal
     data class B(val v: Boolean) : ConstVal
+    data class T(val v: Tribool) : ConstVal
     data class I(
         val v: java.math.BigInteger,
         val phase: SemaType.PhaseInt? = null,

@@ -2,6 +2,7 @@ package lumos.sema
 
 import lumos.ast.*
 import lumos.builtin.BuiltinTree
+import lumos.builtin.withSpan
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
 import lumos.shared.diag.Diag
@@ -66,6 +67,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
 
         is IntLit -> intLitType(expr, expected)
         is BoolLit -> SemaType.Bool
+        is TriboolLit -> SemaType.Tribool
         is FloatLit -> floatLitType(expr, expected)
         is StringLit -> SemaType.Str
         is CharLit -> SemaType.Char
@@ -119,7 +121,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
             // 实体);其余点名不存在。
             val lit = lumos.builtin.BuiltinValues.byPath[expr.segments]
             if (lit != null) {
-                expr.replacement = lit.copy(span = expr.span)
+                expr.replacement = lit.withSpan(expr.span)
                 val t = expr(expr.replacement!!, allowImmediate, expected)
                 expr.type = t
                 recordExprDomain(expr, t)
@@ -160,7 +162,7 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
 
         is CastExpr -> castExpr(expr)
 
-        is BinaryExpr -> binary(expr)
+        is BinaryExpr -> binary(expr, expected)
         is FieldExpr -> {
             // Check 已重写的名字引用(模块常量 alias.E / 类型成员 / 静态成员 A.a):
             // 重写不是幂等的——再按字段访问解析会落到「只能对结构体取字段」,重查
@@ -319,6 +321,10 @@ internal fun Check.expr(expr: StandardExpr, allowImmediate: Boolean = false, exp
         ty = widened
         expr.type = ty
         return ty
+    }
+    if (ty == SemaType.Bool && expected == SemaType.Tribool && isBoolLiteralConst(expr)) {
+        adaptBoolLiteralToTribool(expr)
+        ty = SemaType.Tribool
     }
     expr.type = ty
     // 禁止使用标记门控:Void 值(while/for 表达式产出)的任何使用点名——
@@ -668,7 +674,7 @@ internal fun Check.unaryMinus(expr: UnaryMinus, expected: SemaType?): SemaType {
 internal fun parenWrapIsRedundant(inner: StandardExpr): Boolean = when (inner) {
     // BISECT-2b:仅字面量臂
     is GroupExpr -> true
-    is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit -> true
+    is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit, is TriboolLit -> true
     else -> false
 }
 
@@ -773,15 +779,45 @@ internal fun Check.liftTupleBinary(
     return t
 }
 
+/** 语法/符号上可确定为 bool 字面量常量的表达式(true/false 内建或值恰为 bool 字面量的常量)。 */
+internal fun Check.isBoolLiteralConst(e: StandardExpr): Boolean = when (val u = unwrapGroup(e)) {
+    is BoolLit -> true
+    is NameExpr -> {
+        val s = u.symbol
+        s is ConstSymbol && s.type == SemaType.Bool && s.value is BoolLit
+    }
+    is GlobalPathExpr -> u.replacement?.let { isBoolLiteralConst(it) } == true
+    is BuiltinPathExpr -> u.replacement?.let { isBoolLiteralConst(it) } == true
+    is FieldExpr -> if (u.asNameRef) {
+        val s = (u.receiver as? NameExpr)?.symbol
+        s is ConstSymbol && s.type == SemaType.Bool && s.value is BoolLit
+    } else false
+    else -> false
+}
+
+/** 把 bool 字面量常量节点改写为 tribool 类型(值 true/false 编码与 tribool 对齐)。 */
+internal fun Check.adaptBoolLiteralToTribool(e: StandardExpr) {
+    when (val u = unwrapGroup(e)) {
+        is BoolLit -> u.type = SemaType.Tribool
+        is NameExpr -> u.type = SemaType.Tribool
+        is GlobalPathExpr -> u.replacement?.let { adaptBoolLiteralToTribool(it) }
+        is BuiltinPathExpr -> u.replacement?.let { adaptBoolLiteralToTribool(it) }
+        is FieldExpr -> if (u.asNameRef) (u.receiver as? NameExpr)?.let { it.type = SemaType.Tribool }
+        else -> {}
+    }
+    e.type = SemaType.Tribool
+}
+
 /** 逻辑非 / 按位非（`!x`）：bool 走逻辑非；支持按位的整数或整型伪值走按位非（补码 `!x = -x - 1`）。 */
 internal fun Check.notExpr(expr: NotExpr, expected: SemaType?): SemaType {
     val exp = when {
         expected == SemaType.Bool -> SemaType.Bool
+        expected == SemaType.Tribool -> SemaType.Tribool
         expected is SemaType.Bits && expected.bitwise -> expected
         else -> null
     }
     val t = expr(expr.inner, expected = exp)
-    if (t == SemaType.Bool || t == SemaType.Error) return t
+    if (t == SemaType.Bool || t == SemaType.Tribool || t == SemaType.Error) return t
     // 伪值折叠：!x = -x - 1（补码恒等式，物化后与运行期一致）。
     if (t is SemaType.PseudoInt) {
         val folded = SemaType.PseudoInt(t.value.negate().subtract(BigInteger.ONE), t.sign)
@@ -1148,7 +1184,7 @@ internal fun Check.adaptLiteral(e: StandardExpr, target: SemaType.Bits): SemaTyp
  *  加标量回退(数值对通常已走 promoteCompare,此处的标量是同型兜底)。 */
 internal fun Check.comparableByContent(t: SemaType): Boolean =
     t is SemaType.Map ||
-    t == SemaType.Bool || t == SemaType.Str || t == SemaType.Unit ||
+    t == SemaType.Bool || t == SemaType.Tribool || t == SemaType.Str || t == SemaType.Unit ||
             (t is SemaType.Array && !identityType(t.elem) && comparableByContent(t.elem)) ||
             (t is SemaType.Struct && !hasIdentityField(t) && !identityType(t)) ||
             t is SemaType.Variant ||
@@ -1167,9 +1203,10 @@ private fun Check.materializePseudoSide(pseudo: SemaType.PseudoInt, side: Standa
     return target
 }
 
-internal fun Check.binary(expr: BinaryExpr): SemaType {
-    val (l0, lEffects) = probeEffects { expr(expr.left) }
+internal fun Check.binary(expr: BinaryExpr, expected: SemaType? = null): SemaType {
     val isLogic = expr.op in LOGIC_OPS
+    val logicExpected = isLogic && expected == SemaType.Tribool
+    val (l0, lEffects) = probeEffects { expr(expr.left, expected = if (logicExpected) SemaType.Tribool else null) }
     val isCompare = expr.op in COMPARE_OPS
     // 比较运算在求值右操作数前记下左侧根绑定的写入版本号：若右侧改写了该绑定，放弃左侧细化。
     val leftTarget = if (isCompare) refineTargetOf(expr.left) else null
@@ -1187,13 +1224,16 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
     // 双侧字面量协同:无后缀字面量按对侧数值类型适配(a + 1、1 + a_i64 同样工作)。
     // 仅算术与按位——移位量恒 i32、比较走自身的提升规则、逻辑是 bool,都不参与。
     val literalCoOp = expr.op in ARITH_BIT_OPS
-    val rHint = when (val hint = l0) {
-        is SemaType.Bits -> hint.takeIf { literalCoOp && unsuffixedLiteral(expr.right) }
-        is SemaType.PhaseInt -> hint.takeIf { literalCoOp && unsuffixedLiteral(expr.right) }
-        else -> null
+    val rHint = when {
+        isLogic && (l0 == SemaType.Tribool || expected == SemaType.Tribool) -> SemaType.Tribool
+        else -> when (val hint = l0) {
+            is SemaType.Bits -> hint.takeIf { literalCoOp && unsuffixedLiteral(expr.right) }
+            is SemaType.PhaseInt -> hint.takeIf { literalCoOp && unsuffixedLiteral(expr.right) }
+            else -> null
+        }
     }
     val (rChecked, rEffects) = probeEffects { expr(expr.right, expected = rHint) }
-    if (isLogic) {
+    if (isLogic && l0 == SemaType.Bool) {
         val afterRight = snapshotDomains()
         val rc = condStates[expr.right]
         val rightTrue = rc?.whenTrue ?: afterRight
@@ -1205,6 +1245,8 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
             condStates[expr] = CondStates(mergeDomains(logicLeftTrue!!, rightTrue), rightFalse)
             restoreDomains(mergeDomains(logicLeftTrue, afterRight))
         }
+    } else if (isLogic) {
+        condStates.remove(expr)
     }
     var r = rChecked
     var l = l0
@@ -1267,6 +1309,23 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
         }
 
         BinOp.Eq, BinOp.Ne -> {
+            if (l == SemaType.Tribool || r == SemaType.Tribool) {
+                if (l == SemaType.Bool && isBoolLiteralConst(expr.left)) {
+                    adaptBoolLiteralToTribool(expr.left)
+                    l = SemaType.Tribool
+                }
+                if (r == SemaType.Bool && isBoolLiteralConst(expr.right)) {
+                    adaptBoolLiteralToTribool(expr.right)
+                    r = SemaType.Tribool
+                }
+                if (l == SemaType.Tribool && r == SemaType.Tribool) {
+                    recordCompareCond(expr, l, r, leftTarget, leftVerBeforeRight)
+                    return SemaType.Bool
+                }
+                if (l == SemaType.Tribool) expect(expr.right.span, SemaType.Tribool, r)
+                else expect(expr.left.span, SemaType.Tribool, l)
+                return SemaType.Error
+            }
             val res = if (promoteCompare(l, r) != null) SemaType.Bool
             else {
                 // 数组的内容比较按运行时长度与元素(定长×动态字面量可比较;
@@ -1308,6 +1367,33 @@ internal fun Check.binary(expr: BinaryExpr): SemaType {
         }
 
         BinOp.BoolAnd, BinOp.BoolOr -> {
+            if (l == SemaType.Tribool || r == SemaType.Tribool || expected == SemaType.Tribool) {
+                if (l == SemaType.Bool && isBoolLiteralConst(expr.left)) {
+                    adaptBoolLiteralToTribool(expr.left)
+                    l = SemaType.Tribool
+                }
+                if (r == SemaType.Bool && isBoolLiteralConst(expr.right)) {
+                    adaptBoolLiteralToTribool(expr.right)
+                    r = SemaType.Tribool
+                }
+                if (l != SemaType.Tribool || r != SemaType.Tribool) {
+                    if (l != SemaType.Tribool) expect(expr.left.span, SemaType.Tribool, l)
+                    if (r != SemaType.Tribool) expect(expr.right.span, SemaType.Tribool, r)
+                    return SemaType.Error
+                }
+                if (rEffects > 0 && actEffectsLegal) {
+                    statementEffectFrames.lastOrNull()?.nonLinear = true
+                    val fired = reportDiag(
+                        Diag.ShortCircuitEffect, expr.right.span,
+                        "&&/|| 的右操作数含副作用,可能被短路跳过;条件副作用请写成 if 形态(如 val x = if (c) b() else false)",
+                    )
+                    if (fired) {
+                        statementEffectFrames.lastOrNull()?.diagnosed = true
+                        if (effectProbe.isNotEmpty()) effectProbe[effectProbe.size - 1] -= rEffects
+                    }
+                }
+                return SemaType.Tribool
+            }
             expect(expr.left.span, SemaType.Bool, l)
             expect(expr.right.span, SemaType.Bool, r)
             // 短路门:右操作数含副作用可能被短路跳过(act 语境;fun/def 语境的

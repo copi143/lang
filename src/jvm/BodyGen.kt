@@ -722,6 +722,7 @@ class BodyGen(
             is lumos.ast.core.CoreIntLit -> pushInt(e.value, e.type)
             is lumos.ast.core.CoreFloatLit -> pushFloat(e.value, e.type)
             is lumos.ast.core.CoreBoolLit -> Asm.const(mv, if (e.value) 1 else 0)
+            is lumos.ast.core.CoreTriboolLit -> Asm.const(mv, e.value.code)
             is lumos.ast.core.CoreCharLit -> Asm.const(mv, e.value)
             is lumos.ast.core.CoreStringLit -> mv.visitLdcInsn(e.value)
             is lumos.ast.core.CoreZeroExpr -> if (!isStackless(e.type)) zeroOf(e.type)
@@ -825,6 +826,7 @@ class BodyGen(
             is lumos.standard.ast.FloatLit -> pushFloat(x.value, type)
             is lumos.standard.ast.StringLit -> mv.visitLdcInsn(x.value)
             is lumos.standard.ast.BoolLit -> Asm.const(mv, if (x.value) 1 else 0)
+            is lumos.standard.ast.TriboolLit -> Asm.const(mv, x.value.code)
             is lumos.standard.ast.CharLit -> Asm.const(mv, x.value)
             else -> throw JvmUnsupported("常量初值 ${x?.let { it::class.simpleName }}(编译期未折叠)")
         }
@@ -1407,6 +1409,13 @@ class BodyGen(
             is lumos.standard.ast.FloatLit -> pushFloat(x.value, type)
             is lumos.standard.ast.StringLit -> mv.visitLdcInsn(x.value)
             is lumos.standard.ast.BoolLit -> Asm.const(mv, if (x.value) 1 else 0)
+            is lumos.standard.ast.TriboolLit -> Asm.const(mv, x.value.code)
+            is lumos.standard.ast.NameExpr -> Asm.const(mv, when (x.name) {
+                "true" -> 1
+                "false" -> 0
+                "unknown" -> 2
+                else -> throw JvmUnsupported("enum 表的列值 ${x.name}")
+            })
             is lumos.standard.ast.CharLit -> Asm.const(mv, x.value)
             null -> zeroOf(type)
             else -> throw JvmUnsupported("enum 表的列值 ${x::class.simpleName}")
@@ -2109,6 +2118,10 @@ class BodyGen(
             t is SemaType.Bool -> {
                 expr(a)
                 callRt("printBool", "(I)V")
+            }
+            t is SemaType.Tribool -> {
+                expr(a)
+                callRt("printTribool", "(I)V")
             }
             t is SemaType.Bits && types.isFloat(t) -> {
                 expr(a)

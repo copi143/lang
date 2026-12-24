@@ -58,6 +58,18 @@ object Rt {
         nl()
     }
 
+    @JvmStatic
+    fun printTribool(v: Int) {
+        out.print(
+            when (v) {
+                1 -> "true"
+                0 -> "false"
+                else -> "unknown"
+            },
+        )
+        nl()
+    }
+
     /** char 按标量值输出 UTF-8（CodePoint → String，代理区/超界在构造时已 trap）。 */
     @JvmStatic
     fun printChar(cp: Int) {

@@ -215,7 +215,7 @@ internal fun CoreOwnership.expr(e: CoreExpr): Set<String>? = when (e) {
     is CoreMapLit -> e.entries.flatMap { listOf(expr(it.first), expr(it.second)) }.reduceOrNull { a, b ->
         if (a == null || b == null) null else a + b
     } ?: emptySet()
-    is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreCharLit -> emptySet()
+    is CoreIntLit, is CoreFloatLit, is CoreBoolLit, is CoreTriboolLit, is CoreCharLit -> emptySet()
     is CoreStringLit -> emptySet()
     is CoreZeroExpr -> emptySet()
     is CoreFnAddrExpr -> emptySet()

@@ -337,6 +337,7 @@ private fun semaTypeOf(t: String): SemaType {
         trimmed == "char" -> SemaType.Char
         trimmed == "i32" -> SemaType.I32
         trimmed == "bool" -> SemaType.Bool
+        trimmed == "tribool" -> SemaType.Tribool
         trimmed == "str" -> SemaType.Str
         trimmed.startsWith("array(") && trimmed.endsWith(")") -> {
             val inner = trimmed.substringAfter('(').substringBeforeLast(')')
@@ -505,7 +506,7 @@ internal fun Check.printCall(expr: CallExpr, args: List<StandardExpr>): SemaType
                 diagnostics.error(Category.Type, args[0].span, "仅按位类型没有值语义,不能 print")
 
             // 允许域:数值(非 None)/string/char/bool;Error 是上游已报的透传。
-            is SemaType.Bits, SemaType.Str, SemaType.Char, SemaType.Error, SemaType.Bool -> {}
+            is SemaType.Bits, SemaType.Str, SemaType.Char, SemaType.Error, SemaType.Bool, SemaType.Tribool -> {}
 
             is SemaType.Opaque -> diagnostics.error(
                 Category.Type, args[0].span,

@@ -1,0 +1,28 @@
+/* rt_print_tribool: i32 -> void - 输出 "true\n" / "false\n" / "unknown\n" */
+@normal ffi act rt_put_ascii(c: i32)
+
+@runtime act rt_print_tribool(v: i32) {
+    if v == 1 {
+        rt_put_ascii(116)
+        rt_put_ascii(114)
+        rt_put_ascii(117)
+        rt_put_ascii(101)
+    } else {
+        if v == 0 {
+            rt_put_ascii(102)
+            rt_put_ascii(97)
+            rt_put_ascii(108)
+            rt_put_ascii(115)
+            rt_put_ascii(101)
+        } else {
+            rt_put_ascii(117)
+            rt_put_ascii(110)
+            rt_put_ascii(107)
+            rt_put_ascii(110)
+            rt_put_ascii(111)
+            rt_put_ascii(119)
+            rt_put_ascii(110)
+        }
+    }
+    rt_put_ascii(10)
+}

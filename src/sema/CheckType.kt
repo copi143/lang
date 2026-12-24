@@ -44,22 +44,22 @@ internal fun Check.warnRedundantParenType(ast: ParenType) {
  *  浮点键因位型相等歧义拒绝,结构化键待后续)。 */
 internal fun isMapKeySema(t: SemaType): Boolean = when (t) {
     is SemaType.Bits -> t.arith != NumArith.Float
-    SemaType.Bool, SemaType.Char, SemaType.Str -> true
+    SemaType.Bool, SemaType.Tribool, SemaType.Char, SemaType.Str -> true
     else -> false
 }
 
 /** Map 值域(v1 = ≤64 位整型标量/string/对象;浮点值与 i128 值待 or 消费对齐)。 */
 internal fun isMapValueSema(t: SemaType): Boolean = when (t) {
     is SemaType.Bits -> t.arith != NumArith.Float && t.width <= 64
-    SemaType.Str -> true
+    SemaType.Tribool, SemaType.Str -> true
     else -> t.isObjType
 }
 
 /** Volatile[T] 第一版的物理内存域：标量或定长标量数组。 */
 private fun volatileMemoryOk(t: SemaType): Boolean = when (t) {
-    is SemaType.Bits, SemaType.Bool, SemaType.Char -> true
+    is SemaType.Bits, SemaType.Bool, SemaType.Tribool, SemaType.Char -> true
     is SemaType.Array -> t.size != null && t.dynBound == null &&
-        (t.elem is SemaType.Bits || t.elem == SemaType.Bool || t.elem == SemaType.Char)
+        (t.elem is SemaType.Bits || t.elem == SemaType.Bool || t.elem == SemaType.Tribool || t.elem == SemaType.Char)
     else -> false
 }
 

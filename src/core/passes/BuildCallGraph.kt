@@ -58,7 +58,7 @@ class BuildCallGraph(private val program: CoreProgram) {
 
     private fun argForm(arg: CoreExpr, stackNames: Set<String>): ArgForm = when {
         arg is CoreNameExpr && arg.name in stackNames -> ArgForm.STACKED
-        arg is CoreIntLit || arg is CoreFloatLit || arg is CoreBoolLit ||
+        arg is CoreIntLit || arg is CoreFloatLit || arg is CoreBoolLit || arg is CoreTriboolLit ||
                 arg is CoreCharLit || arg is CoreStringLit || arg is CoreZeroExpr -> ArgForm.CONST
 
         // array(k) 构造(k 字面量):数组长度编译期可知(F3-D 边界可信版本化的

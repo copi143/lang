@@ -24,6 +24,7 @@ object TypeDisplay {
         }
 
         SemaType.Bool -> "bool"
+        SemaType.Tribool -> "tribool"
         SemaType.Char -> "char"
         SemaType.Str -> "string"
 

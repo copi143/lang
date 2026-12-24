@@ -353,6 +353,7 @@ class Compiler(
         "rt_fabs.lm",
         "rt_put_ascii.lm",
         "rt_print_bool.lm",
+        "rt_print_tribool.lm",
         "rt_print_f64.lm",
     )
 

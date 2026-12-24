@@ -249,6 +249,8 @@ data class CharLit(val value: Int, override val span: Span) : StandardExpr()
 
 data class BoolLit(val value: Boolean, override val span: Span) : StandardExpr()
 
+data class TriboolLit(val value: Tribool, override val span: Span) : StandardExpr()
+
 data class NameExpr(val name: String, override val span: Span) : StandardExpr() {
     var symbol: Symbol? = null
 }

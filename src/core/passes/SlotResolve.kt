@@ -229,7 +229,7 @@ class SlotResolve(private val program: CoreProgram) {
             is CoreLambdaExpr -> resolveLambda(expr, fs)
 
             is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit,
-            is CoreBoolLit, is CoreZeroExpr -> Unit
+            is CoreBoolLit, is CoreTriboolLit, is CoreZeroExpr -> Unit
         }
     }
 

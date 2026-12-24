@@ -230,6 +230,7 @@ private fun ctorMatched(p: Pattern): Matched = when (p) {
     is Pattern.Result ->
         if (p.qualifier == "Result") exact(p.variant) else p.resolvedVariant?.let { exact(it.name) } ?: Matched.NONE
     is Pattern.Bool -> exact(if (p.value) "true" else "false")
+    is Pattern.TriboolLit -> exact(p.value.label)
     is Pattern.Or -> orMatched(p, ::ctorMatched)
     // 整数字面量 / 范围 / 结构模式与 scrutinee 类型不符（Check 已点名）：什么都匹配不了。
     else -> Matched.NONE
@@ -272,7 +273,7 @@ private fun orMatched(p: Pattern.Or, one: (Pattern) -> Matched): Matched {
 }
 
 internal fun matchedOf(p: Pattern, scrut: SemaType): Matched {
-    val ctor = scrut is SemaType.Variant || scrut is SemaType.Or || scrut == SemaType.Bool
+    val ctor = scrut is SemaType.Variant || scrut is SemaType.Or || scrut == SemaType.Bool || scrut == SemaType.Tribool
     if (ctor) return ctorMatched(p)
     if (isIntBits(scrut) || scrut == SemaType.Char) return intsMatched(p, scrut)
     // 其余类型：只有不可驳的模式才算覆盖；可驳的结构模式匹配到哪些值无法枚举。
@@ -327,13 +328,14 @@ internal fun Check.fullDomain(scrut: SemaType): Domain = when {
     )
     scrut is SemaType.Or -> Domain.Ctor(setOf("ok", "err"))
     scrut == SemaType.Bool -> Domain.Ctor(setOf("true", "false"))
+    scrut == SemaType.Tribool -> Domain.Ctor(setOf("true", "false", "unknown"))
     else -> intBoundsOf(scrut)?.let { (lo, hi) -> Domain.Ints(listOf(Iv(lo, hi))) } ?: Domain.Open
 }
 
 internal enum class Kind { CTOR, INTS }
 
 internal fun kindOf(ty: SemaType): Kind? = when {
-    ty is SemaType.Variant || ty is SemaType.Or || ty == SemaType.Bool -> Kind.CTOR
+    ty is SemaType.Variant || ty is SemaType.Or || ty == SemaType.Bool || ty == SemaType.Tribool -> Kind.CTOR
     isIntBits(ty) || ty is SemaType.PseudoInt || ty == SemaType.Char -> Kind.INTS
     else -> null
 }

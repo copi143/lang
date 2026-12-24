@@ -275,7 +275,7 @@ class BoundsProve(private val program: CoreProgram) {
 
         private fun expr(e: CoreExpr) {
             when (e) {
-                is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
+                is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreTriboolLit,
                 is CoreZeroExpr, is CoreNameExpr, is CoreFnAddrExpr -> {}
 
                 is CoreIndexExpr -> {

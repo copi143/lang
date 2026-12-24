@@ -66,7 +66,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         is Pattern.Invalid -> error("CoreToLow: 不合法的模式字面量应已在 Check 拒绝")
         is Pattern.Typed -> error("LowerMatch: 带类型的绑定应已在 Check 归一为成员构造器模式")
         is Pattern.Wildcard, is Pattern.Struct, is Pattern.Tuple -> false
-        is Pattern.Int, is Pattern.Result, is Pattern.Bool, is Pattern.Char, is Pattern.Range -> true
+        is Pattern.Int, is Pattern.Result, is Pattern.Bool, is Pattern.TriboolLit, is Pattern.Char, is Pattern.Range -> true
         is Pattern.Or -> pattern.alternatives.any(::patternUsesTag)
         is Pattern.Name -> pattern.resolvedVariant != null || variantTags[pattern.name] != null
     }
@@ -82,6 +82,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         }
         // bool/char 的 tag 由 lowerTag 统一为 i32 视图(bool 加宽 0/1,char 即码点)。
         is Pattern.Bool -> tagEq(tagName!!, if (pattern.value) 1 else 0, pattern.span)
+        is Pattern.TriboolLit -> tagEq(tagName!!, pattern.value.code.toLong(), pattern.span)
         is Pattern.Char -> tagEq(tagName!!, pattern.value.toLong(), pattern.span)
         is Pattern.Range -> {
             // 上界开区间,与 for 的 start..end 一致:lo <= x && x < hi。
@@ -218,8 +219,19 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
         is Pattern.Int -> CoreBinaryExpr(
             BinOp.Eq, value, CoreIntLit(pattern.value, null, value.type, pattern.span), SemaType.Bool, pattern.span,
         )
-        is Pattern.Bool -> CoreBinaryExpr(
-            BinOp.Eq, value, CoreBoolLit(pattern.value, SemaType.Bool, pattern.span), SemaType.Bool, pattern.span,
+        is Pattern.Bool -> if (value.type == SemaType.Tribool) {
+            CoreBinaryExpr(
+                BinOp.Eq, value, CoreTriboolLit(Tribool.fromBool(pattern.value), SemaType.Tribool, pattern.span),
+                SemaType.Bool, pattern.span,
+            )
+        } else {
+            CoreBinaryExpr(
+                BinOp.Eq, value, CoreBoolLit(pattern.value, SemaType.Bool, pattern.span), SemaType.Bool, pattern.span,
+            )
+        }
+
+        is Pattern.TriboolLit -> CoreBinaryExpr(
+            BinOp.Eq, value, CoreTriboolLit(pattern.value, SemaType.Tribool, pattern.span), SemaType.Bool, pattern.span,
         )
 
         is Pattern.Char -> CoreBinaryExpr(

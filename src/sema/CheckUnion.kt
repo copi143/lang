@@ -135,6 +135,7 @@ private fun unionPayloadAst(m: SemaType, span: Span): TypeAst = when (m) {
     is SemaType.Opaque -> NamedType(m.name, emptyList(), span)
     is SemaType.Bits -> NamedType(TypeDisplay.type(m), emptyList(), span)
     SemaType.Bool -> NamedType("bool", emptyList(), span)
+    SemaType.Tribool -> NamedType("tribool", emptyList(), span)
     SemaType.Char -> NamedType("char", emptyList(), span)
     SemaType.Str -> NamedType("string", emptyList(), span)
     // 复合成员(数组/函数/地址):非 NamedType 即按 MIXED 槽形态处理,类型权威在 semaPayload。

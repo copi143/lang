@@ -10,6 +10,7 @@ import lumos.sema.TypeDisplay
 import lumos.core.passes.CoreWalk
 import lumos.shared.diag.Span
 import lumos.standard.ast.BoolLit
+import lumos.standard.ast.TriboolLit
 import java.math.BigInteger
 
 /**
@@ -186,6 +187,9 @@ class CoreEval(private val program: CoreProgram) {
                 (e.symbol.value as? BoolLit)?.let {
                     return emptyList<CoreStmt>() to literalOf(CVal.B(it.value), e.type, e.span)
                 }
+                (e.symbol.value as? TriboolLit)?.let {
+                    return emptyList<CoreStmt>() to literalOf(CVal.T(it.value), e.type, e.span)
+                }
                 val fn =
                     defFns["def.const.${e.symbol.name}"] ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
                 return emptyList<CoreStmt>() to literalOf(invoke(fn, emptyList(), e.span), e.type, e.span)
@@ -220,6 +224,9 @@ class CoreEval(private val program: CoreProgram) {
             }
             data class B(val v: Boolean) : CVal() {
                 override fun toString() = v.toString()
+            }
+            data class T(val v: Tribool) : CVal() {
+                override fun toString() = v.label
             }
             data class C(val v: Int) : CVal() {
                 override fun toString() = "'${Character.toChars(v).joinToString("")}'"
@@ -381,9 +388,11 @@ class CoreEval(private val program: CoreProgram) {
             }
             is CoreFloatLit -> CVal.F(e.value.materialize(IeeeFormat.fromWidth(bitsOf(e.type, e.span).width)))
             is CoreBoolLit -> CVal.B(e.value)
+            is CoreTriboolLit -> CVal.T(e.value)
             is CoreCharLit -> CVal.C(e.value)
             is CoreZeroExpr -> when (val type = e.type) {
                 is SemaType.PhaseInt -> CVal.P(BigInteger.ZERO, type)
+                SemaType.Tribool -> CVal.T(Tribool.False)
                 else -> {
                     val bits = bitsOf(type, e.span)
                     if (bits.arith == NumArith.Float) {
@@ -513,6 +522,7 @@ class CoreEval(private val program: CoreProgram) {
         private fun evalName(e: CoreNameExpr): CVal = when {
             e.symbol is ConstSymbol -> {
                 (e.symbol.value as? BoolLit)?.let { return CVal.B(it.value) }
+                (e.symbol.value as? TriboolLit)?.let { return CVal.T(it.value) }
                 val fn =
                     defFns["def.const.${e.symbol.name}"] ?: throw abort(e.span, "def 常量 ${e.name} 没有可求值的定义")
                 invoke(fn, emptyList(), e.span)
@@ -660,7 +670,12 @@ class CoreEval(private val program: CoreProgram) {
             is Pattern.Typed -> throw abort(p.span, "def 求值：带类型的绑定应已在 Check 归一")
             is Pattern.Wildcard -> true
             is Pattern.Int -> v is CVal.I && v.v == p.value
-            is Pattern.Bool -> v is CVal.B && v.v == p.value
+            is Pattern.Bool -> when (v) {
+                is CVal.B -> v.v == p.value
+                is CVal.T -> v.v == Tribool.fromBool(p.value)
+                else -> false
+            }
+            is Pattern.TriboolLit -> v is CVal.T && v.v == p.value
             is Pattern.Char -> v is CVal.C && v.v == p.value
             is Pattern.Range -> v is CVal.I && p.lo <= v.v && v.v < p.hi
             is Pattern.Or -> p.alternatives.any { matchPattern(it, v) }
@@ -888,7 +903,7 @@ class CoreEval(private val program: CoreProgram) {
                     if (field.second != other.second) return@all false
                     when (field.second) {
                         // structEq 对标量字段做类型化比较，浮点字段因此采用 IEEE。
-                        is SemaType.Bits, SemaType.Bool, SemaType.Char, SemaType.Unit ->
+                        is SemaType.Bits, SemaType.Bool, SemaType.Tribool, SemaType.Char, SemaType.Unit ->
                             valueEquals(field.first, other.first)
 
                         // 对象槽走 rt_deep_eq，嵌套聚合遵循其表示级深比较。
@@ -918,10 +933,24 @@ class CoreEval(private val program: CoreProgram) {
             BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> compare(e, l, r)
             BinOp.Rol, BinOp.Ror -> throw abort(e.span, "def 求值:循环移位的宽度语义未及")
 
-            BinOp.BoolAnd, BinOp.BoolOr -> {
-                val a = l as? CVal.B ?: throw abort(e.span, "def 求值：逻辑运算操作数不是 bool")
-                val b = r as? CVal.B ?: throw abort(e.span, "def 求值：逻辑运算操作数不是 bool")
-                CVal.B(if (e.op == BinOp.BoolAnd) a.v && b.v else a.v || b.v)
+            BinOp.BoolAnd, BinOp.BoolOr -> when {
+                l is CVal.T && r is CVal.T -> CVal.T(
+                    if (e.op == BinOp.BoolAnd) {
+                        when {
+                            l.v == Tribool.False || r.v == Tribool.False -> Tribool.False
+                            l.v == Tribool.True && r.v == Tribool.True -> Tribool.True
+                            else -> Tribool.Unknown
+                        }
+                    } else {
+                        when {
+                            l.v == Tribool.True || r.v == Tribool.True -> Tribool.True
+                            l.v == Tribool.False && r.v == Tribool.False -> Tribool.False
+                            else -> Tribool.Unknown
+                        }
+                    },
+                )
+                l is CVal.B && r is CVal.B -> CVal.B(if (e.op == BinOp.BoolAnd) l.v && r.v else l.v || r.v)
+                else -> throw abort(e.span, "def 求值：逻辑运算操作数不是 bool/tribool")
             }
         }
 
@@ -1095,7 +1124,12 @@ class CoreEval(private val program: CoreProgram) {
             is CVal.I -> CoreIntLit(v.v, null, type, span)
             is CVal.P -> CoreIntLit(v.v, null, v.type, span)
             is CVal.F -> CoreFloatLit(FloatLiteral.Raw(v.v), null, type, span)
-            is CVal.B -> CoreBoolLit(v.v, type, span)
+            is CVal.B -> if (type == SemaType.Tribool) {
+                CoreTriboolLit(Tribool.fromBool(v.v), type, span)
+            } else {
+                CoreBoolLit(v.v, type, span)
+            }
+            is CVal.T -> CoreTriboolLit(v.v, type, span)
             is CVal.C -> CoreCharLit(v.v, type, span)
             is CVal.S -> CoreStringLit(v.v, type, span)
             is CVal.A -> CoreArrayLit(v.elems.map { literalOf(it, v.elemType, span) }, type, span)

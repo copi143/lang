@@ -11,6 +11,7 @@ import lumos.ast.*
 import lumos.ast.core.*
 import lumos.ast.low.*
 import lumos.standard.ast.BoolLit
+import lumos.standard.ast.TriboolLit
 import lumos.shared.num.IeeeFormat
 import lumos.standard.ast.IntLit
 
@@ -39,7 +40,12 @@ private fun CoreToLow.FunctionLowering.lowerExprMaterializeInner(expr: CoreExpr)
         val type = ctx.requireFloat(expr.type)
         LV(LowConstFloat(expr.value.materialize(IeeeFormat.fromWidth(type.width)), type), false)
     }
-    is CoreBoolLit -> LV(LowConstInt(if (expr.value) 1L else 0L, LowI1), false)
+    is CoreBoolLit -> if (expr.type == SemaType.Tribool) {
+        LV(LowConstInt(if (expr.value) 1L else 0L, LowI32), false)
+    } else {
+        LV(LowConstInt(if (expr.value) 1L else 0L, LowI1), false)
+    }
+    is CoreTriboolLit -> LV(LowConstInt(expr.value.code.toLong(), LowI32), false)
     is CoreCharLit -> LV(LowConstInt(expr.value.toLong(), ctx.requireInt(expr.type)), false)
 
     is CoreZeroExpr -> LV(zeroValue(ctx.lowTypeOf(expr.type)), false)
@@ -316,7 +322,7 @@ internal fun CoreToLow.FunctionLowering.boxKey(lv: LV, keySema: SemaType): LV {
             LV(t, true)
         }
 
-        SemaType.Bool -> {
+        SemaType.Bool, SemaType.Tribool -> {
             val b64 = builder.temp(LowI64)
             builder.emit(LowCast(b64, lv.value, LowI64, LowCastKind.ZExt))
             val t = builder.temp(objPtr)
@@ -343,7 +349,7 @@ internal fun CoreToLow.FunctionLowering.boxKey(lv: LV, keySema: SemaType): LV {
     // 标量键:值经 i64 参数拷入盒(无引用);string 键:盒持引用——源引用转交(释放)。
     when (keySema) {
         SemaType.Str -> if (owned) release(lv.value, objPtr)
-        is SemaType.Bits, SemaType.Bool, SemaType.Char -> Unit
+        is SemaType.Bits, SemaType.Bool, SemaType.Tribool, SemaType.Char -> Unit
     }
     return box
 }
@@ -690,9 +696,16 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
             )
         }
         if (v is BoolLit) {
-            return LV(LowConstInt(if (v.value) 1L else 0L, LowI1), false)
+            return if (symbol.type == SemaType.Tribool) {
+                LV(LowConstInt(if (v.value) 1L else 0L, LowI32), false)
+            } else {
+                LV(LowConstInt(if (v.value) 1L else 0L, LowI1), false)
+            }
         }
-        error("CoreToLow: def 常量 ${expr.name} 的值暂只支持整型/bool 字面量")
+        if (v is TriboolLit) {
+            return LV(LowConstInt(v.value.code.toLong(), LowI32), false)
+        }
+        error("CoreToLow: def 常量 ${expr.name} 的值暂只支持整型/bool/tribool 字面量")
     }
     // 非值名字(mark/函数名等)没有绑定身份(slotId 为 null)——与旧名字键
     // 实现的"查不到槽"同路:void 类型走 Unit 值,其余才是未知绑定违宪。

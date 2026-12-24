@@ -96,7 +96,7 @@ class JvmTypes(val program: CoreProgram, val units: JvmUnits = JvmUnits(emptyMap
                 else -> BIG
             }
         }
-        is SemaType.Bool, is SemaType.Char, is SemaType.Unit, is SemaType.Never, is SemaType.VoidNever -> "I"
+        is SemaType.Bool, is SemaType.Tribool, is SemaType.Char, is SemaType.Unit, is SemaType.Never, is SemaType.VoidNever -> "I"
         is SemaType.Str -> STRING
         // 对象域的数组一律是 Object[]:泛型的对象域代码是共享的擦除版本(如 singleton$Obj 给所有
         // 对象类型用),它建出来的数组不知道具体元素类型——与原生「对象元素槽统一是 Obj*」对齐。

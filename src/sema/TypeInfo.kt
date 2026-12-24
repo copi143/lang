@@ -10,7 +10,7 @@ internal val scalarTypeNames: Set<String> = BuiltinTypes.layoutScalars
 
 /** 数组第一版允许的标量元素：任意数值(Bits)与 bool/char;name 是静态指针、string/struct 是对象，均不在内。 */
 internal val SemaType.isArrayElemScalar: Boolean
-    get() = this is SemaType.Bits || this == SemaType.Bool || this == SemaType.Char
+    get() = this is SemaType.Bits || this == SemaType.Bool || this == SemaType.Tribool || this == SemaType.Char
 
 /** 数组允许的元素类型：数值标量/bool/char,或对象(string/嵌套数组/struct/variant/闭包);
  *  Addr 是 8 字节非托管地址,与标量同处理(中断表等地址数组的落点)。 */

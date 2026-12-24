@@ -21,6 +21,7 @@ object BuiltinTree {
             val segments = when (sema) {
                 is SemaType.Bits, is SemaType.PhaseInt -> path("types.num.$name")
                 SemaType.Bool -> path("types.logic.bool")
+                SemaType.Tribool -> path("types.logic.tribool")
                 SemaType.Char -> path("types.text.char")
                 SemaType.Str -> path("types.text.string")
                 SemaType.Unit -> path("types.unit")
@@ -62,6 +63,7 @@ object BuiltinTree {
                 when {
                     decl?.semanticDomain == true -> alias(decl.name, segments)
                     sema is SemaType.Bool -> alias("bool", segments)
+                    sema == SemaType.Tribool -> alias("tribool", segments)
                     sema is SemaType.Char -> alias("char", segments)
                     sema is SemaType.Str -> alias("string", segments)
                     sema == SemaType.Unit -> alias("unit", segments)

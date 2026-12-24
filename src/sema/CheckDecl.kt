@@ -617,7 +617,7 @@ internal fun Check.checkDeclBody(decl: Decl) {
                             // 标量字段域:所有数值类型(i2..u65536 / f32/f64)、char/bool、
                             // ffi struct(内联 C 字节)与不透明外部类型(指针宽度的外来标记)平等合法;
                             // 对象字段另行处理。
-                            val scalarFieldOk = t == SemaType.Char || t == SemaType.Bool ||
+                            val scalarFieldOk = t == SemaType.Char || t == SemaType.Bool || t == SemaType.Tribool ||
                                 t is SemaType.Bits || t is SemaType.FfiStruct || t is SemaType.Opaque
                             if (!scalarFieldOk && !t.isObjType && t !is SemaType.Error &&
                                 t !is SemaType.Or
@@ -868,7 +868,7 @@ internal fun Check.validateSymbolAnnotation(decl: FunDecl, program: Program) {
 internal fun Check.validateLinkedConstShape(decl: ConstDecl, e: Expr) {
     val ok = when (e) {
         is FnAddrExpr -> true
-        is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit -> true
+        is IntLit, is FloatLit, is BoolLit, is TriboolLit, is CharLit, is StringLit -> true
         is ArrayLit -> e.elements.all { linkedConstShapeOk(it) }
         is GroupExpr -> linkedConstShapeOk(e.inner)
         else -> linkedConstRef(e)
@@ -883,7 +883,7 @@ internal fun Check.validateLinkedConstShape(decl: ConstDecl, e: Expr) {
 
 private fun linkedConstShapeOk(e: Expr): Boolean = when (e) {
     is FnAddrExpr -> true
-    is IntLit, is FloatLit, is BoolLit, is CharLit, is StringLit -> true
+    is IntLit, is FloatLit, is BoolLit, is TriboolLit, is CharLit, is StringLit -> true
     is ArrayLit -> e.elements.all { linkedConstShapeOk(it) }
     is GroupExpr -> linkedConstShapeOk(e.inner)
     else -> linkedConstRef(e)
@@ -903,7 +903,7 @@ private fun linkedConstRef(e: Expr): Boolean {
 /** `@section` 常量的元素类型:整/浮/bool/char 标量、函数地址(`*fn`,
  *  链接期档),或定长数组嵌套(同规则)。 */
 private fun sectionConstElemOk(t: SemaType): Boolean = when (t) {
-    is SemaType.Bits, is SemaType.Bool, is SemaType.Char -> true
+    is SemaType.Bits, is SemaType.Bool, is SemaType.Tribool, is SemaType.Char -> true
     is SemaType.Addr -> t.elem is SemaType.Fun
     is SemaType.Array -> t.size != null && t.dynBound == null && sectionConstElemOk(t.elem)
     else -> false
@@ -913,7 +913,7 @@ private fun sectionConstElemOk(t: SemaType): Boolean = when (t) {
  *  或定长数组(元素过 sectionConstElemOk)。 */
 private fun sectionConstTypeOk(t: SemaType): Boolean = when {
     t is SemaType.Error -> true // 错误已报,不再追加诊断
-    t is SemaType.Bits || t is SemaType.Bool || t is SemaType.Char || t is SemaType.Str -> true
+    t is SemaType.Bits || t is SemaType.Bool || t is SemaType.Tribool || t is SemaType.Char || t is SemaType.Str -> true
     t is SemaType.Addr -> t.elem is SemaType.Fun
     t is SemaType.Array -> t.size != null && t.dynBound == null && sectionConstElemOk(t.elem)
     else -> false

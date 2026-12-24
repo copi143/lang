@@ -160,6 +160,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         void rt_print_f64(f64)
         void lm_f64_g6(f64)
         void rt_print_bool(i32)
+        void rt_print_tribool(i32)
         void rt_print_char(i32)
         void rt_print_str(ptr)
     """.trimIndent()
@@ -482,7 +483,12 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
             check(t is LowType.Float) { "CoreToLow: @section 浮点常量 $name 的低层类型不是 Float: $t" }
             t to LowConstFloat(lit.value.materialize(IeeeFormat.fromWidth(t.width)), t)
         }
-        lit is CoreBoolLit -> LowI1 to LowConstInt(if (lit.value) 1L else 0L, LowI1)
+        lit is CoreBoolLit -> if (ty == SemaType.Tribool) {
+            LowI32 to LowConstInt(if (lit.value) 1L else 0L, LowI32)
+        } else {
+            LowI1 to LowConstInt(if (lit.value) 1L else 0L, LowI1)
+        }
+        lit is CoreTriboolLit -> LowI32 to LowConstInt(lit.value.code.toLong(), LowI32)
         lit is CoreCharLit -> LowI32 to LowConstInt(lit.value.toLong(), LowI32)
         lit is CoreStringLit -> LowType.Ptr(null) to LowConstStrObj(lit.value)
         else -> error("CoreToLow: @section 常量 $name 的初始化式不是字面量: ${lit::class.simpleName}")
@@ -540,7 +546,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
                 val n = (p as? NamedType)?.name ?: return@any true
                 // flat variant 载荷是纯值(i32 tag):record 形态的 i32 槽即可,
                 // 无需 MIXED 的引用槽机制。
-                n != "i32" && n != "bool" && n !in flatVariants
+                n != "i32" && n != "bool" && n != "tribool" && n !in flatVariants
             }
         }.keys
         variantSlotCount = variantDecls.mapValues { (_, d) ->
@@ -713,7 +719,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
     /** 标量字段的 (字节数, 对齐)。bool 沿用 i32 槽约定(4/4);ffi struct 内联 C 字节;
      *  flat variant 是纯值(tag 即 i32),字段按 i32 槽排布。 */
     private fun scalarSlotShape(sema: SemaType): Pair<Int, Int> = when {
-        sema == SemaType.Bool || sema == SemaType.Char -> 4 to 4
+        sema == SemaType.Bool || sema == SemaType.Tribool || sema == SemaType.Char -> 4 to 4
         sema is SemaType.Variant && sema.name in flatVariants -> 4 to 4
         sema is SemaType.Bits -> {
             val bytes = (sema.width + 7) / 8
@@ -1216,7 +1222,12 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
                 val t = requireFloat(sema)
                 LowConstFloat(lit.value.materialize(IeeeFormat.fromWidth(t.width)), t)
             }
-            is CoreBoolLit -> LowConstInt(if (lit.value) 1L else 0L, LowI1)
+            is CoreBoolLit -> if (sema == SemaType.Tribool) {
+                LowConstInt(if (lit.value) 1L else 0L, LowI32)
+            } else {
+                LowConstInt(if (lit.value) 1L else 0L, LowI1)
+            }
+            is CoreTriboolLit -> LowConstInt(lit.value.code.toLong(), LowI32)
             is CoreCharLit -> LowConstInt(lit.value.toLong(), requireInt(sema))
             else -> error("CoreToLow: 常量版本参数必须是标量字面量,实为 ${lit::class.simpleName}")
         }
@@ -1654,6 +1665,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         is SemaType.Bits -> if (type.arith == NumArith.Float) LowType.Float(type.width) else LowType.Int(type.width)
 
         SemaType.Bool -> LowI1
+        SemaType.Tribool -> LowI32
         SemaType.Char -> LowI32
         SemaType.Unit -> LowI32
         // never(⊥)无值:发散表达式的产出路径必然已终止,到达这里的只是

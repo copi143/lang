@@ -32,10 +32,10 @@ internal class OrEval(
 )
 
 private fun isClosedCtorType(ty: SemaType?): Boolean =
-    ty is SemaType.Variant || ty == SemaType.Bool || ty is SemaType.Or
+    ty is SemaType.Variant || ty == SemaType.Bool || ty == SemaType.Tribool || ty is SemaType.Or
 
 private fun isSimpleClosedCtorType(ty: SemaType?): Boolean =
-    ty is SemaType.Variant || ty == SemaType.Bool
+    ty is SemaType.Variant || ty == SemaType.Bool || ty == SemaType.Tribool
 
 private fun unionCtor(a: Domain.Ctor?, b: Domain.Ctor?): Domain.Ctor? {
     if (a == null || b == null) return null
@@ -608,7 +608,7 @@ private fun Check.analyzeFunDeclReturns(
 
 /** 判别表达式是否可能产出一个 Or/Result 值（用于区分 `return T` 与 `return Result`）。 */
 private fun Check.couldBeOrExpr(e: StandardExpr, ret: SemaType.Or): Boolean = when (val u = unwrapGroup(e)) {
-    is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit, is NewExpr, is TupleExpr, is ArrayLit, is MapLit,
+    is IntLit, is FloatLit, is StringLit, is CharLit, is BoolLit, is TriboolLit, is NewExpr, is TupleExpr, is ArrayLit, is MapLit,
     is BinaryExpr, is UnaryMinus, is NotExpr, is LambdaExpr, is FnAddrExpr -> false
     is ResultExpr, is WrapExpr -> true
     is CallExpr -> {
@@ -737,11 +737,23 @@ internal fun Check.evalStaticCtor(
     }
     return when (val u = unwrapGroup(e)) {
         is ReturnExpr, is FailExpr, is BreakExpr, is ContinueExpr, is LeaveExpr -> Domain.Ctor(emptySet())
-        is BoolLit -> if (ty == SemaType.Bool) single(if (u.value) "true" else "false") else null
+        is BoolLit -> if (ty == SemaType.Bool || ty == SemaType.Tribool) single(if (u.value) "true" else "false") else null
+        is TriboolLit -> if (ty == SemaType.Tribool) single(u.value.label) else null
         is NotExpr -> {
-            if (ty != SemaType.Bool) return null
+            if (ty != SemaType.Bool && ty != SemaType.Tribool) return null
             val inner = evalStaticCtor(u.inner, ty, locals, lookupSummary, depth + 1)?.names ?: return null
-            Domain.Ctor(inner.mapNotNullTo(LinkedHashSet()) { if (it == "true") "false" else if (it == "false") "true" else null })
+            Domain.Ctor(inner.mapNotNullTo(LinkedHashSet()) {
+                when {
+                    ty == SemaType.Tribool -> when (it) {
+                        "true" -> "false"
+                        "false" -> "true"
+                        else -> "unknown"
+                    }
+                    it == "true" -> "false"
+                    it == "false" -> "true"
+                    else -> null
+                }
+            })
         }
         is NameExpr -> {
             if (u.name in locals) return locals[u.name]
