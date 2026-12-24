@@ -470,6 +470,26 @@ class DefEvalTest : LumosTest() {
     """ compile "def 求值"
 
     @Test
+    fun assertFailureInDefReportsAssertionFailed() {
+        // assert 在 def 域下降为 CoreTrapExpr:失败应报断言失败诊断,
+        // 而不是"暂不支持表达式 CoreTrapExpr"的未实现错误。
+        this run """
+        def f(x: i32) -> i32 {
+            assert x > 0
+            return x
+        }
+        act main -> i32 { print(f(0)) ; return 0 }
+        """ compile "def 求值：assertion failed"
+        this run """
+        def f(x: i32) -> i32 {
+            assert x > 0
+            return x
+        }
+        act main -> i32 { print(f(5)) ; return 0 }
+        """ expect "5\n"
+    }
+
+    @Test
     fun indexOutOfBoundsIsReported() {
         this run "def f() -> i32 { return #[1, 2, 3][5] }\nact main -> i32 { print(f()) ; return 0 }" compile "def 求值：下标越界 5"
         this run "def f() -> i32 { return codepoint(\"abc\"[3]) }\nact main -> i32 { print(f()) ; return 0 }" compile "def 求值：下标越界 3"

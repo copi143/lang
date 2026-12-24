@@ -51,7 +51,8 @@ data class CoreProgram(
     val slotsResolved: Boolean = false,
 
     /** L3 region 逃逸物化:需在堆上复制的 CoreExpr 引用集(NoHeap 记录,CoreToLow
-     *  在降下该表达式时插入 rt_region_materialize 调用)。 */
+     *  在降下该表达式时插入 rt_region_materialize 调用)。按引用身份匹配——
+     *  CoreOwnershipLastUse 会改写 CoreNameExpr.move 等字段,不能用 data class 哈希。 */
     val regionMaterializePositions: Set<CoreExpr> = emptySet(),
     /**
      * 边界可信版本计划(F3-D,Versionize pass 填充):函数名 → 版本列表。

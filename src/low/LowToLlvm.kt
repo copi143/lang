@@ -680,10 +680,7 @@ class LowToLlvm(
 
                 is LowVectorSplat -> {
                     val vecTy = lowType(inst.type)
-                    val splat = m.constVector(
-                        lowType(inst.type.elem), List(inst.type.lanes) { value(inst.scalar) }
-                    )
-                    temps[inst.result.id] = splat
+                    temps[inst.result.id] = m.splatVector(value(inst.scalar), vecTy, inst.type.lanes, "vsplat")
                 }
 
                 is LowVectorExtract -> temps[inst.result.id] =
@@ -894,13 +891,15 @@ class LowToLlvm(
                     LowBinOp.Or -> m.intOr(l, r, "vbin")
                     LowBinOp.Xor -> m.intXor(l, r, "vbin")
                     LowBinOp.FShl, LowBinOp.FShr -> {
-                        val width = LLVMCore.LLVMGetIntTypeWidth(LLVMCore.LLVMTypeOf(l))
+                        val elem = inst.type.elem as? LowType.Int
+                            ?: error("LowToLlvm: 向量循环移位要求整数元素")
+                        val vecTy = LLVMCore.LLVMTypeOf(l)
                         val intrinsic = if (inst.op == LowBinOp.FShl) "llvm.fshl" else "llvm.fshr"
-                        val fnTy = m.typeFunction(
-                            LLVMCore.LLVMTypeOf(l), listOf(LLVMCore.LLVMTypeOf(l), LLVMCore.LLVMTypeOf(l), LLVMCore.LLVMTypeOf(l))
-                        )
-                        val fn = rtFns.getOrPut("$intrinsic.v$width") {
-                            m.addFunction("$intrinsic.v$width", fnTy) to fnTy
+                        // intrinsic 按重载类型命名:标量 llvm.fshl.i32,向量 llvm.fshl.v4i32。
+                        val suffix = "v${inst.type.lanes}i${elem.width}"
+                        val fnTy = m.typeFunction(vecTy, listOf(vecTy, vecTy, vecTy))
+                        val fn = rtFns.getOrPut("$intrinsic.$suffix") {
+                            m.addFunction("$intrinsic.$suffix", fnTy) to fnTy
                         }.first
                         m.call(fnTy, fn, listOf(l, l, r))
                     }
@@ -914,7 +913,9 @@ class LowToLlvm(
         private fun vecCmp(inst: LowVectorCmp): Long {
             val l = value(inst.left)
             val r = value(inst.right)
-            val elemTy = inst.type.elem
+            // inst.type 是结果掩码向量(i1),浮点判定必须看操作数元素类型。
+            val elemTy = (inst.left.selfType as? LowType.Vector)?.elem
+                ?: error("LowToLlvm: 向量比较的操作数缺少向量类型")
             val isFloat = elemTy is LowType.Float
             val pred = cmpPred(inst.pred, isFloat = isFloat)
             return if (isFloat) m.fcmp(pred, l, r, "vcmp")
@@ -970,9 +971,8 @@ class LowToLlvm(
             val resultTy = lowType(toTy)
             val undef = m.constNull(resultTy) // 用零初始化再插入(LLVM 无 undef 常量)
             var result = undef
-            for (i in 0 until toTy.lanes) {
-                val srcIdx = if (i < fromTy.lanes) i else 0
-                val elem = m.extractElement(from, srcIdx, "vcast")
+            for (i in 0 until minOf(fromTy.lanes, toTy.lanes)) {
+                val elem = m.extractElement(from, i, "vcast")
                 val casted = when (inst.kind) {
                     LowCastKind.Trunc -> m.trunc(elem, lowType(toElem), "vcast")
                     LowCastKind.ZExt -> m.zext(elem, lowType(toElem), "vcast")

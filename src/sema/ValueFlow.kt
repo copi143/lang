@@ -1128,7 +1128,7 @@ internal class LoopWrites(
 }
 
 /** 进循环前扫描所有可能的写点：区分普通整变量赋值与 rw / pin / 复合 / 并行 / 字段写。 */
-internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block): LoopWrites {
+internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block, invariant: StandardExpr? = null): LoopWrites {
     val simpleAssigns = HashMap<String, MutableList<LoopAssign>>()
     val hardWrites = HashSet<String>()
     val fieldWrites = HashSet<String>()
@@ -1333,6 +1333,7 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block): LoopWrit
                 }
                 is WhileExpr -> {
                     scanExpr(e.cond, locals)
+                    e.invariant?.let { scanExpr(it, locals) }
                     scanBlock(e.body, locals)
                 }
                 is ForExpr -> {
@@ -1368,6 +1369,7 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block): LoopWrit
 
     val topLocals = HashMap<String, StandardExpr?>()
     cond?.let { scanner.scanExpr(it, topLocals) }
+    invariant?.let { scanner.scanExpr(it, topLocals) }
     scanner.scanBlock(body, topLocals)
     return LoopWrites(simpleAssigns, hardWrites, fieldWrites, pinnedNames)
 }
@@ -1669,7 +1671,7 @@ internal fun Check.markUnwrittenVarsEffectivelyVal(program: Program) {
                     walkBlock(e.thenBlock)
                     e.elseBlock?.let(::walkBlock)
                 }
-                is WhileExpr -> { walkExpr(e.cond); walkBlock(e.body) }
+                is WhileExpr -> { walkExpr(e.cond); e.invariant?.let(::walkExpr); walkBlock(e.body) }
                 is ForExpr -> {
                     walkExpr(e.start)
                     e.end?.let(::walkExpr)

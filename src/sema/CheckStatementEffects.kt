@@ -181,7 +181,11 @@ private fun childrenOf(node: Any): List<Any> = when (node) {
     is FnAddrExpr -> listOf(node.operand)
     is ReturnExpr -> listOfNotNull(node.value)
     is LeaveExpr -> listOfNotNull(node.value)
-    is WhileExpr -> listOf(node.cond, node.body)
+    is WhileExpr -> buildList {
+        add(node.cond)
+        node.invariant?.let(::add)
+        add(node.body)
+    }
     is ForExpr -> buildList {
         add(node.start)
         node.end?.let(::add)

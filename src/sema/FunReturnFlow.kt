@@ -270,7 +270,7 @@ private fun Check.analyzeFunDeclReturns(
                     walkBlock(e.thenBlock)
                     e.elseBlock?.let(::walkBlock)
                 }
-                is WhileExpr -> { walkExpr(e.cond); walkBlock(e.body) }
+                is WhileExpr -> { walkExpr(e.cond); e.invariant?.let(::walkExpr); walkBlock(e.body) }
                 is ForExpr -> {
                     bindCounts[e.name] = (bindCounts[e.name] ?: 0) + 1
                     taintedLocals += e.name
@@ -565,6 +565,7 @@ private fun Check.analyzeFunDeclReturns(
                 }
                 is WhileExpr -> {
                     walkExpr(e.cond, inLambda, caught = false)
+                    e.invariant?.let { walkExpr(it, inLambda, caught = false) }
                     walkBlock(e.body, inLambda)
                 }
                 is ForExpr -> {

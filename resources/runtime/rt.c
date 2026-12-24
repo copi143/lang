@@ -235,6 +235,15 @@ Obj *rt_alloc(int32_t type_id, int32_t payload_size, int32_t flags) {
     return o;
 }
 
+/* 强制堆分配(绕开 current region):克隆堆对象时使用——region 函数内的
+   COW 克隆若落进 region,经 rw 写回/外部存储逃逸后随 region 释放悬垂。 */
+static Obj *rt_alloc_heap(int32_t type_id, int32_t payload_size, int32_t flags) {
+    Obj *o = lm_calloc(1, sizeof(Obj) + (size_t)payload_size);
+    if (!o) die("oom");
+    rt_obj_init(o, type_id, payload_size, flags);
+    return o;
+}
+
 Obj *rt_retain(Obj *o) {
     if (o && o->rc != RT_RC_STATIC && o->rc != RT_RC_REGION) o->rc++;
     return o;
@@ -333,7 +342,11 @@ Obj *rt_clone(Obj *o) {
         rt_retain(o);
         return o;
     }
-    Obj *n = rt_alloc(o->type_id, o->payload_size, o->flags);
+    // 克隆保持源对象的存储类别:region 对象留在 region(同生共死),
+    // 堆对象(含 region 函数内 COW 的 rw 参数/外部容器)必须回堆分配。
+    Obj *n = o->rc == RT_RC_REGION
+        ? rt_alloc(o->type_id, o->payload_size, o->flags)
+        : rt_alloc_heap(o->type_id, o->payload_size, o->flags);
     memcpy(n->payload, o->payload, (size_t)o->payload_size);
     if (o->flags == RT_REFS) {
         int nfields = o->payload_size / (int)sizeof(Obj *);

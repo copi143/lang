@@ -241,33 +241,92 @@ object Rt {
     /** 把 float 舍入到 f16 精度(半精度,11 位有效位)。JVM 端 f16 用 float 承载,
      *  运算在 float 精度下进行,结果必须量化回 f16——否则 f16 语义(2048+1=2048)
      *  被 float 的更高精度破坏。JDK 的 float16ToFloat/floatToFloat16 在 Kotlin
-     *  API 元数据里不可见,这里手写:float 尾数舍入到 10 位,再按 f16 位模式展开回 float。
+     *  API 元数据里不可见,这里手写:按 IEEE 754 binary16 的 round-to-nearest-even
+     *  舍入(含次正规数、次正规进位到最小正规、溢出到无穷),再展开回 float。
      */
     @JvmStatic
-    fun roundF16(v: Float): Float {
-        if (v.isNaN() || v.isInfinite()) return v
+    fun roundF16(v: Float): Float = halfBitsToFloat(floatToHalfBits(v))
+
+    /** double → f16 精度(用于 f64/f128 到 f16 的收缩转换,避免经 float 的二次舍入)。 */
+    @JvmStatic
+    fun roundF16D(v: Double): Float = halfBitsToFloat(doubleToHalfBits(v))
+
+    private fun floatToHalfBits(v: Float): Int {
         val bits = v.toRawBits()
         val sign = (bits ushr 16) and 0x8000
         val exp = (bits ushr 23) and 0xFF
         val mant = bits and 0x7FFFFF
-        val e = exp - 127 + 15 // f16 指数域(偏置 15;float 偏置 127)
-        if (e >= 0x1F) return if (sign != 0) Float.NEGATIVE_INFINITY else Float.POSITIVE_INFINITY
-        if (e <= 0) return if (sign != 0) -0.0f else 0.0f // 下溢(小于 f16 最小正规)
-        var m = mant ushr 13 // float 尾数 23 位 → f16 尾数 10 位
-        // round-to-nearest-even:第 13 位是舍入位。
-        if ((mant and (1 shl 12)) != 0 && ((mant and 0xFFF) != 0 || (m and 1) != 0)) m++
-        val f16: Short = if (m == 0x400) {
-            // 尾数进位溢出:指数 +1,尾数归零。
-            (sign or ((e + 1) shl 10)).toShort()
-        } else {
-            (sign or (e shl 10) or m).toShort()
+        if (exp == 0xFF) return if (mant != 0) 0x7E00 else (sign or 0x7C00)
+        if (exp == 0) return sign // float 零/次正规远小于 f16 最小次正规 2^-24
+        val unbiased = exp - 127
+        if (unbiased > 15) return sign or 0x7C00
+        if (unbiased >= -14) {
+            var m = mant ushr 13
+            val rem = mant and 0x1FFF
+            if (rem > 0x1000 || (rem == 0x1000 && (m and 1) != 0)) m++
+            var he = unbiased + 15
+            if (m == 0x400) { m = 0; he++ }
+            if (he >= 0x1F) return sign or 0x7C00
+            return sign or (he shl 10) or m
         }
-        // f16 位模式 → float:指数域偏置差 112(15-127),尾数左移 13 位对齐。
-        val fexp = (f16.toInt() ushr 10) and 0x1F
-        val fmant = (f16.toInt() and 0x3FF) shl 13
-        return java.lang.Float.intBitsToFloat(
-            ((if (f16.toInt() < 0) 1 else 0) shl 31) or ((fexp + 112) shl 23) or fmant,
-        )
+        if (unbiased >= -25) {
+            val full = 0x800000 or mant
+            val shift = -unbiased - 1 // 14..24
+            var m = full ushr shift
+            val rem = full and ((1 shl shift) - 1)
+            val half = 1 shl (shift - 1)
+            if (rem > half || (rem == half && (m and 1) != 0)) m++
+            // m == 0x400 时 sign|0x400 恰为最小正规(exp=1, mant=0)。
+            return sign or m
+        }
+        return sign
+    }
+
+    private fun doubleToHalfBits(v: Double): Int {
+        val bits = v.toRawBits()
+        val sign = ((bits ushr 48) and 0x8000L).toInt()
+        val exp = ((bits ushr 52) and 0x7FFL).toInt()
+        val mant = bits and 0xFFFFFFFFFFFFFL
+        if (exp == 0x7FF) return if (mant != 0L) 0x7E00 else (sign or 0x7C00)
+        if (exp == 0) return sign
+        val unbiased = exp - 1023
+        if (unbiased > 15) return sign or 0x7C00
+        if (unbiased >= -14) {
+            var m = (mant ushr 42).toInt()
+            val rem = mant and ((1L shl 42) - 1)
+            val half = 1L shl 41
+            if (rem > half || (rem == half && (m and 1) != 0)) m++
+            var he = unbiased + 15
+            if (m == 0x400) { m = 0; he++ }
+            if (he >= 0x1F) return sign or 0x7C00
+            return sign or (he shl 10) or m
+        }
+        if (unbiased >= -25) {
+            val full = (1L shl 52) or mant
+            val shift = 28 - unbiased // 43..53
+            var m = (full ushr shift).toInt()
+            val rem = full and ((1L shl shift) - 1)
+            val half = 1L shl (shift - 1)
+            if (rem > half || (rem == half && (m and 1) != 0)) m++
+            return sign or m
+        }
+        return sign
+    }
+
+    private fun halfBitsToFloat(h: Int): Float {
+        val sign = (h and 0x8000) shl 16
+        val exp = (h ushr 10) and 0x1F
+        val mant = h and 0x3FF
+        if (exp == 0) {
+            if (mant == 0) return java.lang.Float.intBitsToFloat(sign)
+            var m = mant
+            var e = -14
+            while ((m and 0x400) == 0) { m = m shl 1; e-- }
+            m = m and 0x3FF
+            return java.lang.Float.intBitsToFloat(sign or ((e + 127) shl 23) or (m shl 13))
+        }
+        if (exp == 0x1F) return java.lang.Float.intBitsToFloat(sign or 0x7F800000 or (mant shl 13))
+        return java.lang.Float.intBitsToFloat(sign or ((exp + 112) shl 23) or (mant shl 13))
     }
 
     /** 宽整数除法的除零检查(JVM 的 BigInteger 会抛算术异常,这里换成 trap)。 */

@@ -442,18 +442,26 @@ class LlvmModule(
     fun constVector(elemType: Long, elems: List<Long>): Long =
         LLVMCore.LLVMConstVector(buffer(elems))
 
-    /** 向量中插入标量：<M x T> = insert_element(vec, scalar, index)。index 为 i64。 */
-    fun insertElement(vec: Long, scalar: Long, index: Int, name: String = "") =
-        LLVMCore.LLVMBuildInsertElement(builder, vec, scalar, index.toLong(), name)
+    /** 向量中插入标量：<M x T> = insert_element(vec, scalar, index)。index 是 i32 常量值。 */
+    fun insertElement(vec: Long, scalar: Long, index: Int, name: String = ""): Long =
+        LLVMCore.LLVMBuildInsertElement(builder, vec, scalar, constInt(i32, index.toLong()), name)
 
-    /** 向量中提取标量：T = extract_element(vec, index)。index 为 i64。 */
-    fun extractElement(vec: Long, index: Int, name: String = "") =
-        LLVMCore.LLVMBuildExtractElement(builder, vec, index.toLong(), name)
+    /** 向量中提取标量：T = extract_element(vec, index)。index 是 i32 常量值。 */
+    fun extractElement(vec: Long, index: Int, name: String = ""): Long =
+        LLVMCore.LLVMBuildExtractElement(builder, vec, constInt(i32, index.toLong()), name)
 
     /** 向量洗牌：<M x T> = shuffle_vector(vec1, vec2, mask)。mask 负数表示 undef。 */
     fun shuffleVector(vec1: Long, vec2: Long, mask: List<Long>, name: String = ""): Long {
-        val maskVec = LLVMCore.LLVMConstVector(buffer(mask))
+        val maskVec = LLVMCore.LLVMConstVector(buffer(mask.map { constInt(i32, it) }))
         return LLVMCore.LLVMBuildShuffleVector(builder, vec1, vec2, maskVec, name)
+    }
+
+    /** 标量广播成向量：insertelement undef, scalar, 0 后 shufflevector 全 0 mask。 */
+    fun splatVector(scalar: Long, vecType: Long, lanes: Int, name: String = ""): Long {
+        val undef = LLVMCore.LLVMGetUndef(vecType)
+        val ins = insertElement(undef, scalar, 0, "$name.ins")
+        val mask = LLVMCore.LLVMConstVector(buffer(List(lanes) { constInt(i32, 0) }))
+        return LLVMCore.LLVMBuildShuffleVector(builder, ins, undef, mask, name)
     }
 
     fun globalString(value: String, name: String = ""): Long =

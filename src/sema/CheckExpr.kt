@@ -2040,7 +2040,7 @@ internal fun Check.continueExpr(expr: ContinueExpr): SemaType {
 
 internal fun Check.whileExpr(expr: WhileExpr): SemaType {
     // 循环存在回边：进循环前对闭域构造器 var 求有限集不动点，其余循环写点保守失效。
-    val writes = collectLoopWrites(expr.cond, expr.body)
+    val writes = collectLoopWrites(expr.cond, expr.body, expr.invariant)
     val loopInvariants = invalidateLoopWrites(writes)
     val beforeCond = snapshotDomains()
     val versionsBefore = snapshotVersions(beforeCond)
@@ -2278,7 +2278,9 @@ private fun exprMentionsIt(expr: StandardExpr): Boolean = when (expr) {
     is IfExpr ->
         exprMentionsIt(expr.cond) || mentionsImplicitIt(expr.thenBlock) ||
             (expr.elseBlock?.let { mentionsImplicitIt(it) } == true)
-    is WhileExpr -> exprMentionsIt(expr.cond) || mentionsImplicitIt(expr.body)
+    is WhileExpr ->
+        exprMentionsIt(expr.cond) || (expr.invariant?.let { exprMentionsIt(it) } == true) ||
+            mentionsImplicitIt(expr.body)
     is ForExpr ->
         exprMentionsIt(expr.start) || (expr.end?.let { exprMentionsIt(it) } == true) ||
             mentionsImplicitIt(expr.body)

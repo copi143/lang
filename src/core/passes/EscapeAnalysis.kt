@@ -3,16 +3,23 @@ package lumos.core.passes
 import lumos.ast.BindKind
 import lumos.ast.SemaType
 import lumos.ast.core.CoreArrayLit
+import lumos.ast.core.CoreAssignStmt
 import lumos.ast.core.CoreBindStmt
 import lumos.ast.core.CoreBlock
+import lumos.ast.core.CoreBlockExpr
 import lumos.ast.core.CoreCallExpr
+import lumos.ast.core.CoreDispatchCall
 import lumos.ast.core.CoreExitStmt
 import lumos.ast.core.CoreExpr
+import lumos.ast.core.CoreExprStmt
+import lumos.ast.core.CoreFailExpr
+import lumos.ast.core.CoreLambdaExpr
 import lumos.ast.core.CoreMapLit
 import lumos.ast.core.CoreMutNewExpr
 import lumos.ast.core.CoreNameExpr
 import lumos.ast.core.CoreNewExpr
 import lumos.ast.core.CoreProgram
+import lumos.ast.core.CoreResultExpr
 import lumos.ast.core.CoreStmt
 import lumos.ast.core.CoreFunction
 import lumos.shared.diag.Span
@@ -21,12 +28,15 @@ import lumos.shared.diag.Span
  * 逃逸分析(值对象 per-use-site 表示优化,档 A 的静态证明,纯分析不改代码生成):
  *
  * 判定每个值 struct 构造点(`CoreNewExpr`)的结果是否逃逸。逃逸位置 = 名字引用
- * 出现在:mut 盒构造值、数组/Map 元素、调用实参、struct 字段值、函数出口返回值。
- * 名字在任一处逃逸位置出现即判该构造逃逸;不逃逸者免堆对象化(栈上平铺,零 rc)。
+ * 出现在:mut 盒构造值、数组/Map 元素、调用/分发调用实参、Result 构造实参、
+ * struct 字段值、赋值 RHS、失败值、函数出口返回值、lambda 捕获(env 生命周期
+ * 超过本帧)。名字在任一处逃逸位置出现即判该构造逃逸;不逃逸者免堆对象化
+ * (栈上平铺,零 rc)。
  *
- * 实现:构造点绑定名 → 收集函数内所有逃逸容器(MutNew/ArrayLit/MapLit/Call 实参/
- * New 字段/Exit 值),任一容器子树含该名字即逃逸。名字绑定为 var(可重绑)也判逃逸。
- * 保守:闭包捕获(env)未建模,涉及闭包的构造在 Core 形态少见,保守不判(保持堆对象)。
+ * 实现:构造点绑定名(含 `val q = p` 别名链)→ 收集函数内所有逃逸容器
+ * (MutNew/ArrayLit/MapLit/Call/DispatchCall 实参/Result 实参/New 字段/
+ * Assign RHS/Fail 值/Exit 值/Block 尾值/lambda 捕获),任一容器子树含该名字
+ * 即逃逸。名字绑定为 var(可重绑)也判逃逸。
  *
  * 输出:不逃逸的构造点 span 集合。纯分析,不改变代码生成——证据先于决策。
  */
@@ -59,18 +69,41 @@ internal class EscapeAnalysis(private val program: CoreProgram) {
     fun heapAllocated(): Set<Span> = largeHeap.toSet()
 
     private fun analyzeFunction(fn: CoreFunction) {
-        val newToName = HashMap<Span, Pair<String, CoreNewExpr>>()
+        val newBindings = ArrayList<Pair<Span, Pair<String, CoreNewExpr>>>()
         object : CoreWalk() {
             override fun walkStmt(stmt: CoreStmt) {
                 if (stmt is CoreBindStmt && stmt.value is CoreNewExpr && stmt.kind == BindKind.Val) {
-                    newToName[stmt.value.span] = stmt.name to (stmt.value as CoreNewExpr)
+                    newBindings += stmt.value.span to (stmt.name to stmt.value)
                 }
                 super.walkStmt(stmt)
             }
         }.walkBlock(fn.body)
-        for ((span, pair) in newToName) {
+        // 别名链:val q = p 让 q 与 p 指向同一对象;q 的逃逸即 p 的逃逸。
+        val aliasesOf = HashMap<String, MutableSet<String>>()
+        for ((_, pair) in newBindings) aliasesOf[pair.first] = mutableSetOf(pair.first)
+        var changed = true
+        while (changed) {
+            changed = false
+            object : CoreWalk() {
+                override fun walkStmt(stmt: CoreStmt) {
+                    if (stmt is CoreBindStmt) {
+                        val v = stmt.value
+                        if (v is CoreNameExpr) {
+                            for (names in aliasesOf.values) {
+                                if (v.name in names && stmt.name !in names) {
+                                    names += stmt.name
+                                    changed = true
+                                }
+                            }
+                        }
+                    }
+                    super.walkStmt(stmt)
+                }
+            }.walkBlock(fn.body)
+        }
+        for ((span, pair) in newBindings) {
             val (name, newExpr) = pair
-            if (!isEscapedName(fn, name)) {
+            if (!isEscaped(fn, aliasesOf.getValue(name))) {
                 nonEscaping += span
                 val size = sizeOfNewExpr(newExpr)
                 if (size <= SMALL_OBJECT_BYTES) smallStack += span else largeHeap += span
@@ -94,19 +127,20 @@ internal class EscapeAnalysis(private val program: CoreProgram) {
         else -> 8
     }
 
-    private fun isEscapedName(fn: CoreFunction, name: String): Boolean {
+    private fun isEscaped(fn: CoreFunction, names: Set<String>): Boolean {
         var escaped = false
-        // var 重绑判逃逸(保守)。
+        // var 重绑判逃逸(保守):同名绑定有非 Val 声明。
         object : CoreWalk() {
             override fun walkStmt(stmt: CoreStmt) {
-                if (stmt is CoreBindStmt && stmt.name == name && stmt.kind != BindKind.Val) escaped = true
+                if (stmt is CoreBindStmt && stmt.name in names && stmt.kind != BindKind.Val) escaped = true
                 super.walkStmt(stmt)
             }
         }.walkBlock(fn.body)
+        if (escaped) return true
         // 逃逸容器子树含该名字即逃逸。
         val contains = object : CoreWalk() {
             override fun walkExpr(expr: CoreExpr) {
-                if (expr is CoreNameExpr && expr.name == name) escaped = true
+                if (expr is CoreNameExpr && expr.name in names) escaped = true
                 super.walkExpr(expr)
             }
         }
@@ -117,13 +151,27 @@ internal class EscapeAnalysis(private val program: CoreProgram) {
                     is CoreArrayLit -> expr.elements.forEach { contains.walkExpr(it) }
                     is CoreMapLit -> expr.entries.forEach { (k, v) -> contains.walkExpr(k); contains.walkExpr(v) }
                     is CoreCallExpr -> expr.args.forEach { contains.walkExpr(it) }
+                    is CoreDispatchCall -> expr.args.forEach { contains.walkExpr(it) }
+                    is CoreResultExpr -> expr.args.forEach { contains.walkExpr(it) }
                     is CoreNewExpr -> expr.fields.forEach { (_, v) -> contains.walkExpr(v) }
+                    is CoreFailExpr -> expr.value?.let { contains.walkExpr(it) }
+                    is CoreBlockExpr -> {
+                        val tail = expr.block.stmts.lastOrNull()
+                        if (tail is CoreExprStmt) contains.walkExpr(tail.expr)
+                    }
+                    is CoreLambdaExpr -> {
+                        if (expr.captures.any { it.name in names }) escaped = true
+                    }
                     else -> Unit
                 }
                 super.walkExpr(expr)
             }
             override fun walkStmt(stmt: CoreStmt) {
-                if (stmt is CoreExitStmt && stmt.value != null) contains.walkExpr(stmt.value)
+                when (stmt) {
+                    is CoreExitStmt -> stmt.value?.let { contains.walkExpr(it) }
+                    is CoreAssignStmt -> contains.walkExpr(stmt.value)
+                    else -> Unit
+                }
                 super.walkStmt(stmt)
             }
         }.walkBlock(fn.body)

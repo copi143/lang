@@ -651,6 +651,23 @@ class EffectLintTest {
         assertTrue(ds.none { it.code == "SYN-003" }, ds.joinToString("\n") { it.toString() })
     }
 
+    @Test
+    fun whileInvariantEffectsParticipateInStatementEffectCount() {
+        // invariant 是 while 语句的一部分(Desugar 插入循环体首的 assert):
+        // 条件与 invariant 各含一个副作用时,同一语句应计 2 个副作用。
+        val ds = diagnosticsOf(
+            """
+            act cond() -> bool { return true }
+            act inv() -> bool { return true }
+            act main -> i32 {
+                while cond() invariant(inv()) { }
+                return 0
+            }
+            """,
+        )
+        assertEquals(1, ds.count { it.code == "EFF-003" }, ds.joinToString("\n") { it.toString() })
+    }
+
     // 规则独立开关:关掉尾逗号不影响分隔纪律的默认报错。
     @Test
     fun layoutRulesIndependent() {

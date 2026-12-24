@@ -276,6 +276,7 @@ private class LambdaPositionScan(private val check: Check, root: Block) {
             }
             is WhileExpr -> {
                 scanExpr(e.cond, other)
+                e.invariant?.let { scanExpr(it, other) }
                 scanBlock(e.body)
             }
             is ForExpr -> {
@@ -508,6 +509,7 @@ private class EscapeScan(private val check: Check, private val paramName: String
 
             is WhileExpr -> {
                 scanExpr(expr.cond)
+                expr.invariant?.let { scanExpr(it) }
                 scanBlock(expr.body)
             }
 

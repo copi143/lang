@@ -511,6 +511,10 @@ class CoreEval(private val program: CoreProgram) {
                 throw abort(e.span, "def 求值：fail")
             }
 
+            is CoreTrapExpr -> {
+                throw abort(e.span, "def 求值：${e.message}")
+            }
+
             is CoreFnAddrExpr ->
                 throw abort(e.span, "函数地址(&${e.fnName})是链接期常量,编译期不可求值")
 

@@ -74,6 +74,35 @@ class JvmBackendTest {
     )
 
     @Test
+    fun f16SubnormalsAndRoundingMatchNative() = check(
+        "3.05176e-05\n6.10352e-05\n1.52588e-05\n7.62939e-06\n3.8147e-06\n" +
+            "5.96046e-08\n0\n65504\ninf\n-inf\n1\n1.00195\n2048\n2050\n6.10352e-05\n0.333252\n-0\nnan\n",
+        main(
+            """
+            val a = 1.0'f16 / 32768.0'f16
+            print(a)
+            print(a * 2.0'f16)
+            print(a / 2.0'f16)
+            print(a / 4.0'f16)
+            print(a / 8.0'f16)
+            print(a / 512.0'f16)
+            print(a / 1024.0'f16)
+            print(65519.0'f32 to f16)
+            print(65520.0'f32 to f16)
+            print((-65520.0'f32) to f16)
+            print(1.00048828125'f32 to f16)
+            print(1.00146484375'f32 to f16)
+            print(2048.0'f16 + 1.0'f16)
+            print(2048.0'f16 + 2.0'f16)
+            print(a + a)
+            print(1.0'f16 / 3.0'f16)
+            print((-0.0'f16))
+            print(0.0'f16 / 0.0'f16)
+            """,
+        ),
+    )
+
+    @Test
     fun wideIntegersWrapWithinTheirWidth() = check(
         "170141183460469231731687303715884105727\n170141183460469231731687303715884105725\n340282366920938463463374607431768211455\n" +
             "-1\n0\n1\n0\n2\n",

@@ -722,6 +722,27 @@ class LambdaTest : LumosTest() {
         """ compile "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
     }
 
+    // while invariant 里的 lambda 同样受非局部退出位置检查约束。
+    @Test
+    fun nonLocalLambdaInsideWhileInvariantRejected() {
+        this run """
+        act keep(f: act() -> unit) -> bool {
+            val b = f
+            return true
+        }
+        act pick(x: i32) -> i32 {
+            while x < 10 invariant(keep(lambda { -> return 3 })) {
+                x = x + 1
+            }
+            return 0
+        }
+        act main -> i32 {
+            print(pick(0))
+            return 0
+        }
+        """ compile "带非局部 return/fail 的 lambda 只能直接传给不会保存该回调的具名函数"
+    }
+
     // 转交给间接被调方(函数值形参 cb):被调方未知,按逃逸处理。
     @Test
     fun callbackForwardedToIndirectCalleeRejected() {

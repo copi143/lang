@@ -588,6 +588,55 @@ class MemRegionTest : LumosTest() {
         assertTrue(!outerTainted, "外层绑定不得被影子绑定的写入污染(名字键实现的旧误报)")
     }
 
+    @Test
+    fun regionMultipleMaterializePositionsAllMaterialized() {
+        // 回归:物化位置集合曾用 data class 哈希的 LinkedHashSet,CoreOwnershipLastUse
+        // 改写 CoreNameExpr.move 后 hashCode 变化,集合大小 >=2 时 contains 恒 false,
+        // rt_region_materialize 不发射 → 外部容器拿到悬垂 region 指针。
+        val src = """
+            @mem("region")
+            fun fill(rw out: [[i32]], n: i32) -> i32 {
+                var xs = array(n)
+                xs[0] = n
+                var ys = array(n)
+                ys[0] = n + 1
+                out[0] = xs
+                out[1] = ys
+                return 0
+            }
+            act main -> i32 {
+                var out: [[i32]] = array(2)
+                fill(out, 4)
+                print(out[0][0])
+                print(out[1][0])
+                return 0
+            }
+        """.trimIndent()
+        run(src) expect "4\n5\n"
+        val body = ir(src).substringAfter("fn_fill").substringBefore("\n}")
+        val count = Regex("call .*@rt_region_materialize").findAll(body).count()
+        assertTrue(count >= 2, "两个物化位点都应发射 rt_region_materialize(实际 $count):$body")
+    }
+
+    @Test
+    fun regionNestedArrayEscapeIsRejected() {
+        // 回归:isShallowCopySafe 曾对 Array 递归,嵌套数组被判可浅拷贝;
+        // rt_region_materialize 只 memcpy 外层,内层指针仍指向 region → 悬垂。
+        rejects(
+            """
+            fun take(a: [[i32]]) -> i32 { return a[0][0] }
+            @mem("region")
+            fun f(n: i32) -> i32 {
+                var xs: [[i32]] = array(1)
+                xs[0] = array(n)
+                return take(xs)
+            }
+            act main -> i32 { print(f(4)) ; return 0 }
+            """,
+            "浅拷贝不安全",
+        )
+    }
+
     private fun collectBinds(block: lumos.ast.core.CoreBlock): List<lumos.ast.core.CoreBindStmt> {
         val out = mutableListOf<lumos.ast.core.CoreBindStmt>()
         object : lumos.core.passes.CoreWalk() {
@@ -616,7 +665,7 @@ class MemRegionTest : LumosTest() {
         // 用例数核对(见 LumosTest.assertTestCaseCount):本类新增测试必须同步
         // +1——被误嵌进上一个方法体的局部函数不会被 JUnit 发现(曾让两个
         // map_grow 回归"绿"而从未执行,BUILD SUCCESSFUL 是假象)。
-        assertTestCaseCount(21)
+        assertTestCaseCount(23)
     }
 }
 

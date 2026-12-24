@@ -1204,6 +1204,9 @@ class BodyGen(
 
     private val NumArithFloat get() = lumos.ast.NumArith.Float
 
+    private fun isF16(t: SemaType): Boolean =
+        t is SemaType.Bits && t.arith == NumArithFloat && t.width == 16
+
     /** 不占栈位的值:Unit 与 mark(mark 是只存在于类型层面的零尺寸值)。 */
     private fun isStackless(t: SemaType) = t is SemaType.Unit || t is SemaType.Mark
 
@@ -1213,6 +1216,7 @@ class BodyGen(
         val b = types.desc(to)
         if (a == b) {
             if (a == "I" || a == "J") normalize(to)
+            else if (a == "F" && isF16(to) && !isF16(from)) callRt("roundF16", "(F)F")
             return
         }
         val u = from.isUnsignedInt
@@ -1240,10 +1244,12 @@ class BodyGen(
                 } else {
                     mv.visitInsn(if (b == "F") I2F else I2D)
                 }
+                if (b == "F" && isF16(to)) callRt("roundF16", "(F)F")
             }
             a == "J" && (b == "F" || b == "D") -> {
                 if (u) callRt(if (b == "F") "u64ToFloat" else "u64ToDouble", if (b == "F") "(J)F" else "(J)D")
                 else mv.visitInsn(if (b == "F") L2F else L2D)
+                if (b == "F" && isF16(to)) callRt("roundF16", "(F)F")
             }
             (a == "F" || a == "D") && b == "I" -> {
                 // 向零截断并饱和到目标宽度(原生 emitSaturatingFpToInt 同语义):JVM 的 F2I/D2I
@@ -1260,7 +1266,10 @@ class BodyGen(
                 callRt(if (a == "F") "floatToSatLong" else "doubleToSatLong", if (a == "F") "(FIZ)J" else "(DIZ)J")
             }
             a == "F" && b == "D" -> { mv.visitInsn(F2D); callRt("canonD", "(D)D") }
-            a == "D" && b == "F" -> { mv.visitInsn(D2F); callRt("canonF", "(F)F") }
+            a == "D" && b == "F" -> {
+                if (isF16(to)) callRt("roundF16D", "(D)F")
+                else { mv.visitInsn(D2F); callRt("canonF", "(F)F") }
+            }
             a == "I" && b == BIG -> {
                 mv.visitInsn(I2L)
                 Asm.const(mv, if (u) 1 else 0)
@@ -1279,7 +1288,10 @@ class BodyGen(
                 callRt("bigToLong", "($BIG)J")
                 normalize(to)
             }
-            a == BIG && b == "F" -> callRt("bigToFloat", "($BIG)F")
+            a == BIG && b == "F" -> {
+                callRt("bigToFloat", "($BIG)F")
+                if (isF16(to)) callRt("roundF16", "(F)F")
+            }
             a == BIG && b == "D" -> callRt("bigToDouble", "($BIG)D")
             (a == "F" || a == "D") && b == BIG -> {
                 // 高精度浮点 → 宽整数:double 截断到 long 会丢精度(1p400'f128 to i128

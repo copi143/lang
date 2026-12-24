@@ -405,13 +405,13 @@ class Compiler(
     private fun sha256(text: String): String =
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
-    /** 显式目标时的 clang 参数(规范三元组 + sysroot);宿主缺省为空,与历史调用一致。 */
+    /** 显式目标时的 clang 参数(规范三元组);宿主缺省为空,与历史调用一致。
+     *  不追加 --sysroot:Debian 交叉包的 libc.so 链接脚本用绝对路径
+     *  (/usr/<triple>/lib/...),带 --sysroot 会被 ld 二次加前缀而找不到库,
+     *  且 clang 会退回宿主 /usr/bin/ld(不支持目标仿真);clang 的交叉
+     *  gcc 工具链探测本身已能找到目标头文件与库。 */
     private val clangTargetArgs: List<String>
-        get() = target.tripleOverride?.let { triple ->
-            val args = mutableListOf("--target=$triple")
-            target.sysroot?.let { args += "--sysroot=$it" }
-            args
-        } ?: emptyList()
+        get() = target.tripleOverride?.let { triple -> listOf("--target=$triple") } ?: emptyList()
 
     /** 对象缓存键的目标段:显式目标按 arch×env 分槽(同 arch 不同 env 的
      *  通道旗标与分段发射不同,产物不同),宿主缺省与既有缓存同键。 */

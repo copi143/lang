@@ -52,13 +52,17 @@ class NoHeap(private val program: CoreProgram) {
             violations += span to msg
         }
 
-        /** L3 region 逃逸物化:需在堆上复制的 CoreExpr 引用集。 */
-        val materializePositions = mutableSetOf<lumos.ast.core.CoreExpr>()
+        /** L3 region 逃逸物化:需在堆上复制的 CoreExpr 引用集。
+         *  按引用身份匹配:CoreOwnershipLastUse 之后会改写 CoreNameExpr.move 等字段,
+         *  data class 的 hashCode 随之变化,普通 HashSet 的 contains 会失效。 */
+        val materializePositions: MutableSet<CoreExpr> =
+            java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
 
-        /** 类型是否可安全浅拷贝:标量直接拷贝;数组元素为标量则逐槽拷贝安全;其余对象类型需深拷贝(未实施)。 */
+        /** 类型是否可安全浅拷贝:标量直接拷贝;数组仅当元素为标量时逐槽拷贝安全
+         *  (嵌套数组/对象元素数组的槽里是指针,memcpy 后仍指向 region 内部,悬垂)。 */
         fun isShallowCopySafe(t: SemaType?): Boolean = when (t) {
             null -> false
-            is SemaType.Array -> isShallowCopySafe(t.elem)
+            is SemaType.Array -> !t.elem.isObjTypeish
             else -> !t.isObjTypeish
         }
 
@@ -180,7 +184,7 @@ class NoHeap(private val program: CoreProgram) {
 
         return program.copy(
             flatFuns = if (flatFuns.size != program.flatFuns.size) flatFuns else program.flatFuns,
-            regionMaterializePositions = materializePositions.toMutableSet().toSet(),
+            regionMaterializePositions = java.util.Collections.unmodifiableSet(materializePositions),
         )
     }
 

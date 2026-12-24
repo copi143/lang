@@ -364,7 +364,11 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         // L3 region 逃逸物化:NoHeap 在 program 上记录的需物化表达式集合——
         // 这里必须显式接收,否则 region 对象逃逸位(返回/实参/存储/闭包捕获)
         // 不会插入 rt_region_materialize,region 释放后即悬垂。
-        regionMaterializePositions = program.regionMaterializePositions
+        // 按引用身份建集合:CoreOwnershipLastUse 会改写 CoreNameExpr.move 等字段,
+        // data class 的 hashCode 不再稳定,普通 Set.contains 会漏掉物化位点。
+        regionMaterializePositions = java.util.Collections.newSetFromMap(
+            java.util.IdentityHashMap<CoreExpr, Boolean>()
+        ).apply { addAll(program.regionMaterializePositions) }
         // 常量全局名预登记(函数体 lower 的引用点 load 先于全局生成查名)。
         program.exportedConsts.forEach { constGlobalNames[it.name] = it.externName ?: it.name }
         program.linkedConsts.forEach { constGlobalNames[it.name] = "const.${it.name}" }
