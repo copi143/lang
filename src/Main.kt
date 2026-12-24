@@ -2,7 +2,7 @@ package lumos
 
 import lumos.entry.Compiler
 import lumos.entry.CompilerMode
-import lumos.entry.Manifest
+import lumos.project.Manifest
 import lumos.entry.lsp.MatchWalker
 import lumos.entry.lsp.applyRuleToText
 import lumos.entry.lsp.tryFrontend
@@ -18,19 +18,42 @@ import kotlin.io.path.writeText
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
-    // 清单模式:lumos(无参)/ lumos run / lumos build——发现清单并按 src 工作。
+    // 清单模式:lumos(无参)/ lumos run / lumos build [--manifest <path>]——发现或显式指定清单并按 src 工作。
     when (args.firstOrNull()) {
-        null, "run", "build" -> {
-            if (args.size > 1) {
-                System.err.println("usage: lumos [run | build](清单模式不收参数)")
-                exitProcess(2)
+        null, "run", "build", "--manifest" -> {
+            val mode = args.firstOrNull()
+            var manifestArg: String? = null
+            var i = if (mode == "run" || mode == "build") 1 else 0
+            while (i < args.size) {
+                when (args[i]) {
+                    "--manifest" -> {
+                        if (i + 1 >= args.size) {
+                            System.err.println("usage: lumos [run | build] [--manifest <path>]")
+                            exitProcess(2)
+                        }
+                        manifestArg = args[++i]
+                    }
+                    else -> {
+                        System.err.println("usage: lumos [run | build] [--manifest <path>]")
+                        exitProcess(2)
+                    }
+                }
+                i++
             }
-            val manifestFile = Manifest.find(Path(".").toAbsolutePath().normalize())
-            if (manifestFile == null) {
-                System.err.println("找不到 ${Manifest.FILE_NAME}(自当前目录向上);直接编译请给 .lm 文件")
-                exitProcess(1)
+            val manifestFile = if (manifestArg != null) {
+                val p = Path(manifestArg).toAbsolutePath().normalize()
+                if (!java.nio.file.Files.isRegularFile(p)) {
+                    System.err.println("清单不存在:$p")
+                    exitProcess(1)
+                }
+                p
+            } else {
+                Manifest.find(Path(".").toAbsolutePath().normalize()) ?: run {
+                    System.err.println("找不到 ${Manifest.FILE_NAME}(自当前目录向上);直接编译请给 .lm 文件")
+                    exitProcess(1)
+                }
             }
-            runManifest(manifestFile, build = args.firstOrNull() == "build")
+            runManifest(manifestFile, build = mode == "build")
             return
         }
         "recast" -> {
@@ -122,16 +145,6 @@ private fun runManifest(manifestFile: Path, build: Boolean) {
         if (manifest == null) {
             errs.forEach(System.err::println)
             exitProcess(1)
-        }
-        // lumos 版本门:检查语义自 0.1 起。本编译器是 0.1 前的开发版
-        // (完全不保证兼容),因此 >= 0.1 的声明一律拒绝;更低的忽略。
-        manifest.lumos?.let { v ->
-            val major = v.substringBefore('.').toIntOrNull() ?: 0
-            val minor = v.substringAfter('.', "").substringBefore('.').toIntOrNull() ?: 0
-            if (major > 0 || minor >= 1) {
-                System.err.println("本编译器早于 lumos 0.1(开发版),不满足清单声明 lumos = \"$v\"")
-                exitProcess(1)
-            }
         }
         val outDir = manifest.path.parent.resolve("build/bin")
         java.nio.file.Files.createDirectories(outDir)

@@ -12,6 +12,8 @@ import lumos.core.pipeline.CorePipeline
 import lumos.core.pipeline.CoreVerifier
 import lumos.low.LowCheck
 import lumos.low.LowToLlvm
+import lumos.project.Manifest
+import lumos.project.loader.ProjectLoader
 import lumos.sema.Check
 import lumos.sema.Layout
 import lumos.shared.diag.*
@@ -23,8 +25,6 @@ import lumos.shared.target.Target
 import lumos.standard.ast.Program
 import lumos.standard.lowering.CoreEval
 import lumos.standard.lowering.Desugar
-import lumos.standard.parse.GlobalRootLoader
-import lumos.standard.parse.Load
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
@@ -68,79 +68,12 @@ class Compiler(
     internal var scheduler: lumos.pipeline.Scheduler? = null
         private set
 
-    /** 清单模式装载:依赖图 + 主 src;全局根与清单归属随 Program 传递。 */
+    /** 清单模式装载:依赖图 + 主 src;项目语境随 Program 传递。 */
     internal fun loadManifestProgram(manifest: Manifest, fs: FileSystem = RealFileSystem()): Program {
         val diagnostics = DiagnosticBag()
-        // 清单归属(包成员关系):文件在哪个清单所在的目录之下就归属哪个——最长前缀优先
-        // (嵌套清单取内层)。可见性按包取舍(name-system.md §8.1):装载器合并可见面时就要
-        // 知道(目录合并在装载期进行),所以先于一切装载设好。此前按清单的 src 前缀算,src 是
-        // 文件时同目录的其它文件算无归属;不在任何清单目录下的文件无归属(同属匿名包)。
-        val manifests = listOf(manifest) + collectDepManifests(manifest, fs)
-        val manifestDirs = manifests.map { m -> m to fs.toAbsoluteNormalized(m.path).parent?.toString() }
-        fun ownerOf(fileKey: String): Manifest? = manifestDirs
-            .filter { (_, dir) -> dir != null && (fileKey == dir || fileKey.startsWith("$dir/")) }
-            .maxByOrNull { it.second!!.length }
-            ?.first
-        fun manifestKey(m: Manifest) = fs.toAbsoluteNormalized(m.path).toString()
-        val ctx = Load.Loader(diagnostics, false, fs)
-        ctx.packageOf = { key -> ownerOf(key)?.let { manifestKey(it) } }
-        val roots = GlobalRootLoader.loadDeps(
-            manifest.path, { p ->
-                val errs = mutableListOf<String>()
-                val loaded = Manifest.load(p, { errs += it }, fs)
-                if (loaded == null) errs.forEach { e -> diagnostics.error(Category.Name, Span.none, e) }
-                loaded
-            }, ctx, diagnostics, fs = fs
-        ).roots
-        if (fs.open(manifest.src)?.isDir ?: false) {
-            ctx.directory(manifest.src, Span.none, entryStem = "main")
-        } else {
-            // src 是文件:按入口装载(不前缀;磁盘读取,与 Load.load 的单文件分支对齐)。
-            ctx.file(null, manifest.src, Span.none, isEntry = true, parentKey = null)
-        }
-        val program = ctx.finishProgram()
+        val loaded = ProjectLoader(fs, lint = lint).loadManifest(manifest, diagnostics)
         diagnostics.check()
-        // 清单归属随 Program 传递(`::` 与预导入按文件的清单语境解析;可见性的同包判定同用)。
-        val fileManifest = HashMap<String, String>()
-        for (fm in program.fileModules.orEmpty().keys) ownerOf(fm)?.let { fileManifest[fm] = manifestKey(it) }
-        // per-manifest prelude 配置(含依赖库各自的)。
-        val manifestPreludes = HashMap<String, Any?>()
-        val manifestPreludeErrors = HashMap<String, Any?>()
-        for (m in manifests) {
-            val key = manifestKey(m)
-            manifestPreludes[key] = m.prelude
-            manifestPreludeErrors[key] = m.preludeErrors
-        }
-        return program.copy(
-            globalRoots = roots,
-            fileManifest = fileManifest,
-            manifestPreludes = manifestPreludes,
-            manifestPreludeErrors = manifestPreludeErrors,
-        )
-    }
-
-    /** 递归收集 path 依赖的清单(归属计算用;环由装载期拒绝)。 */
-    private fun collectDepManifests(m: Manifest, fs: FileSystem = RealFileSystem()): List<Manifest> {
-        val out = mutableListOf<Manifest>()
-        val seen = mutableSetOf(fs.toAbsoluteNormalized(m.path).toString())
-        fun walk(cur: Manifest) {
-            for (dep in cur.deps.values) {
-                if (dep is Manifest.Dep.Local) {
-                    val p = fs.resolve(dep.dir, Manifest.FILE_NAME)
-                    val key = fs.toAbsoluteNormalized(p).toString()
-                    if (key !in seen) {
-                        val sub = Manifest.load(p, { }, fs)
-                        if (sub != null) {
-                            seen += key
-                            out += sub
-                            walk(sub)
-                        }
-                    }
-                }
-            }
-        }
-        walk(m)
-        return out
+        return loaded.program
     }
 
     private fun prepareCore(
@@ -151,15 +84,15 @@ class Compiler(
         backend: Backend = Backend.Native,
     ): PreparedCore {
         val diagnostics = DiagnosticBag()
-        val program = Load.load(source, fileName, diagnostics, fs = fs, lint = lint)
-        return prepareFromProgram(program, diagnostics, mergePrelude, backend)
+        val loaded = ProjectLoader(fs, lint = lint).loadFile(source, fileName, diagnostics)
+        return prepareFromProgram(loaded.program, diagnostics, mergePrelude, backend)
     }
 
     /** 清单模式入口:装载(依赖图 + 主 src)后走同一检查管线。 */
     internal fun prepareFromManifest(manifest: Manifest, fs: FileSystem = RealFileSystem()): PreparedCore {
         val diagnostics = DiagnosticBag()
-        val program = loadManifestProgram(manifest, fs)
-        return prepareFromProgram(program, diagnostics)
+        val loaded = ProjectLoader(fs, lint = lint).loadManifest(manifest, diagnostics)
+        return prepareFromProgram(loaded.program, diagnostics)
     }
 
     private fun prepareFromProgram(

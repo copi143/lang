@@ -1,11 +1,15 @@
 package lumos.entry.lsp
 
+import lumos.project.Manifest
+import lumos.project.loader.ProjectLoader
 import lumos.sema.Check
+import lumos.shared.diag.Category
 import lumos.shared.diag.DiagnosticBag
+import lumos.shared.diag.Span
 import lumos.shared.fs.FileSystem
 import lumos.shared.fs.InMemoryFileSystem
 import lumos.standard.ast.Program
-import lumos.standard.parse.Load
+import java.nio.file.Path
 
 /**
  * LSP 尽力前端:装载 + 类型检查,残缺代码不致命。
@@ -36,7 +40,20 @@ internal fun tryFrontend(
     fs: FileSystem = InMemoryFileSystem(), // 默认纯内存(无磁盘回落);LSP 显式传分层 FS
 ): FrontendOutcome {
     val program = try {
-        Load.load(text, fileName, bag, lenient, fs)
+        val entryPath = Path.of(fileName).toAbsolutePath().normalize()
+        val manifestPath = Manifest.find(entryPath.parent ?: Path.of("."), fs)
+        if (manifestPath != null) {
+            val errs = mutableListOf<String>()
+            val manifest = Manifest.load(manifestPath, { errs += it }, fs)
+            if (manifest == null) {
+                errs.forEach { bag.error(Category.Name, Span.none, it) }
+                null
+            } else {
+                ProjectLoader(fs, lenient = lenient).loadManifest(manifest, bag, entryFile = entryPath).program
+            }
+        } else {
+            ProjectLoader(fs, lenient = lenient).loadFile(text, fileName, bag).program
+        }
     } catch (t: Exception) {
         System.err.println("lumos-lsp: load failed for $fileName: $t")
         null

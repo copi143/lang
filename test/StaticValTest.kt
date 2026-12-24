@@ -2,7 +2,7 @@ package lumos
 
 import lumos.entry.Compiler
 import lumos.entry.CompilerMode
-import lumos.entry.Manifest
+import lumos.project.Manifest
 import lumos.entry.lsp.Completion
 import lumos.entry.lsp.SymbolQuery
 import lumos.shared.diag.CompileError

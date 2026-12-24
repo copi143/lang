@@ -4,6 +4,7 @@ import lumos.builtin.BuiltinTypes
 import lumos.builtin.withSpan
 import lumos.ast.*
 import lumos.pipeline.Phase
+import lumos.project.ProjectContext
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
 import lumos.shared.diag.Diag
@@ -389,10 +390,7 @@ class Check(
     fun check(p: Program): Program {
         fileModules = p.fileModules ?: emptyMap()
         declFiles = p.declFiles
-        globalRoots = p.globalRoots
-        fileManifest = p.fileManifest
-        manifestPreludes = p.manifestPreludes
-        manifestPreludeErrors = p.manifestPreludeErrors
+        project = p.project ?: ProjectContext.EMPTY
         // 文件头注解留在文件上的那部分在这里裁决(批量类已在建树时并入声明),@lint 登记为本文件的
         // 诊断级别——先于任何声明,诊断从第一条起就按所在文件的级别报出。
         for (fm in fileModules.values) registerFileAnnotations(fm.path, fm.annotations)
@@ -829,18 +827,14 @@ class Check(
     internal val escapeFacts = HashMap<ParamKey, EscapeFacts>()
     internal val paramEscapesMemo = HashMap<ParamKey, Boolean>()
 
-    // ---- 全局根语境(期 3a-2:清单依赖别名,按文件的清单归属分表) ----
-    internal var globalRoots: Map<String, Map<String, String>> = emptyMap()
-    internal var fileManifest: Map<String, String> = emptyMap()
+    // ---- 项目语境(清单模式:包图/全局根/预导入;纯文件模式为空语境) ----
+    internal var project: ProjectContext = ProjectContext.EMPTY
     /** 顶层声明的内部名 → 声明(可见性 lint 由类型名回查声明;见 CheckVisibility.kt)。 */
     internal val declsByInternalName = mutableMapOf<String, Decl>()
-    internal var manifestPreludes: Map<String, Any?> = emptyMap()
-    internal var manifestPreludeErrors: Map<String, Any?> = emptyMap()
 
     /** 当前文件的 [prelude] 配置(按清单归属;无清单 = 空)。 */
-    @Suppress("UNCHECKED_CAST")
-    internal fun currentPrelude(): lumos.entry.Manifest.Prelude? =
-        currentFileKey?.let { fileManifest[it] }?.let { manifestPreludes[it] as? lumos.entry.Manifest.Prelude }
+    internal fun currentPrelude(): lumos.project.Manifest.Prelude? =
+        project.preludeFor(currentFileKey)
 
     /** 预导入别名注入(裸名 → :: 路径):清单配置的别名表。 */
     internal fun preludeAlias(name: String): List<String>? =
@@ -854,13 +848,8 @@ class Check(
      * 预导入错误规则(两阶段查询的末端:名字已注定未定义,规则只为选择报什么)。
      * 返回 null = 无规则命中(走通用未定义诊断+编辑距离建议)。
      */
-    @Suppress("UNCHECKED_CAST")
-    internal fun preludeErrorFor(name: String): String? {
-        val rules = currentFileKey?.let { fileManifest[it] }
-            ?.let { manifestPreludeErrors[it] as? List<lumos.entry.Manifest.PreludeError> }
-            ?: return null
-        return rules.firstOrNull { it.matches(name) }?.message
-    }
+    internal fun preludeErrorFor(name: String): String? =
+        project.preludeErrorsFor(currentFileKey).firstOrNull { it.matches(name) }?.message
 
     /** 身份类型判定:mut[T] 盒、identity struct 或不透明外部类型(类型层的共享语义)。 */
     internal fun identityType(t: SemaType?): Boolean = when (t) {
@@ -948,8 +937,7 @@ class Check(
     }
 
     /** 当前文件的清单 → 别名 → 模块。 */
-    internal fun currentRoot(): Map<String, String> =
-        currentFileKey?.let { fileManifest[it] }?.let { globalRoots[it] } ?: emptyMap()
+    internal fun currentRoot(): Map<String, lumos.project.ModuleId> = project.rootsFor(currentFileKey)
 
     /**
      * 全局根路径解析(::alias.a.b):段[0] = 别名(当前清单),余段子模块导航,
@@ -957,7 +945,7 @@ class Check(
      */
     internal fun globalResolve(path: List<String>): String? {
         if (path.isEmpty()) return null
-        val moduleKey = currentRoot()[path[0]] ?: return null
+        val moduleKey = currentRoot()[path[0]]?.key ?: return null
         var module = fileModules[moduleKey] ?: return null
         for (i in 1 until path.size - 1) {
             val nextKey = module.submodules[path[i]] ?: return null
@@ -1425,7 +1413,16 @@ class Check(
     internal fun ensureBodyChecked(decl: Decl) {
         val sched = scheduler
         if (sched == null) {
-            checkDeclBody(decl)
+            val savedFile = currentFileKey
+            val file = declFiles[decl]
+            if (file != null) diagnostics.pushFile(file)
+            currentFileKey = file
+            try {
+                checkDeclBody(decl)
+            } finally {
+                if (file != null) diagnostics.popFile()
+                currentFileKey = savedFile
+            }
             return
         }
         val st = sched.state(decl)
@@ -1436,12 +1433,15 @@ class Check(
         }
         sched.enter(decl, Phase.BodyChecked)
         try {
-            diagnostics.pushFile(declFiles[decl])
-            currentFileKey = declFiles[decl]
+            val savedFile = currentFileKey
+            val file = declFiles[decl]
+            if (file != null) diagnostics.pushFile(file)
+            currentFileKey = file
             try {
                 checkDeclBody(decl)
             } finally {
-                diagnostics.popFile()
+                if (file != null) diagnostics.popFile()
+                currentFileKey = savedFile
             }
         } finally {
             sched.leave(decl, Phase.BodyChecked)

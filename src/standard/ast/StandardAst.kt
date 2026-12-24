@@ -22,14 +22,8 @@ data class Program(
     val typeSymbols: MutableMap<String, Symbol> = mutableMapOf(),
     /** 文件根装载产物(文件键 → 模块信息;Check 的文件语境解析用)。多文件为非空。 */
     val fileModules: Map<String, lumos.standard.parse.FileModule>? = null,
-    /** 全局根(清单键 → 别名 → 模块键;`::` 前缀路径解析用;期 3a-2)。 */
-    val globalRoots: Map<String, Map<String, String>> = emptyMap(),
-    /** 文件的清单归属(文件键 → 清单键;库文件体内的 :: 按其清单解析)。 */
-    val fileManifest: Map<String, String> = emptyMap(),
-    /** per-manifest 预导入配置(清单键 → 配置;期 4)。Any = lumos.entry.Manifest.Prelude。 */
-    val manifestPreludes: Map<String, Any?> = emptyMap(),
-    /** per-manifest 错误规则(清单键 → 规则表;期 4)。Any = List<lumos.entry.Manifest.PreludeError>。 */
-    val manifestPreludeErrors: Map<String, Any?> = emptyMap(),
+    /** 项目语境(清单模式:包图/全局根/预导入;纯文件模式为 null)。 */
+    val project: lumos.project.ProjectContext? = null,
 ) : StandardNode
 
 data class UseDecl(

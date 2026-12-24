@@ -27,6 +27,7 @@ JVM 字节码后端直接消费完全下降的 Core（`lumos.jvm` 的 `JvmBacken
 
 - 三层 IR 的**节点定义**统一放在 `lumos.ast` 子树（`lumos.ast.standard` / `lumos.ast.core` / `lumos.ast.low`，目录 `src/ast/...`）。
 - 对 IR 的**变换与分析**放在顶层包。
+- `lumos.project`（`src/project/`）是项目层：清单模型（`Manifest`）、依赖图与类型化项目语境（`ProjectGraph`/`ProjectContext`）、`ProjectLoader`（单次依赖遍历、path 依赖、全局根与预导入配置）；`lumos.project.loader` 依赖 `lumos.standard.parse` 装载源码，`lumos.standard.parse` 只依赖 `lumos.project` 的模型类型，避免与 `entry` 层倒置。
 - `lumos.standard`（`src/standard/`）是前端：`parse` 把文法构造成前端 AST 并装载 `use` 闭包，`lowering` 负责去糖（`Desugar`）与 def 编译期求值（`CoreEval`）。
 - `lumos.core` 分三处：`lumos.core.passes`（`src/core/passes/`）为 Core 上的 pass，`lumos.core.lowering`（`src/core/lowering/`）为 Core→Low 下降，`lumos.core.pipeline`（`src/core/pipeline/`）为 pass 编排与形态契约验证。
 - `lumos.low`（`src/low/`）为 Low 层验证（`LowCheck`）、Low→LLVM 翻译（`LowToLlvm`）与 ffi ABI 分类（`FfiAbi`）。

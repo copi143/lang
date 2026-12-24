@@ -208,8 +208,9 @@ class AstBuilder internal constructor(private val dsl: DslHost) {
                     if (qn.CC() == null) {
                         return UnsupportedDecl("<use>", "use 路径必须是字符串或全局根路径(::模块):${qn.text}", span(u))
                     }
+                    val glob = t.DOT() != null && t.STAR() != null
                     UseDecl(
-                        "::${pathDotted(qn)}",
+                        "::${pathDotted(qn)}" + if (glob) ".*" else "",
                         u.span,
                         alias = alias,
                         visibility = u.vis()?.visibility() ?: Visibility.Package,

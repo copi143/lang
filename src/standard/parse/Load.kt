@@ -1,6 +1,9 @@
 package lumos.standard.parse
 
 import lumos.ast.*
+import lumos.project.ModuleId
+import lumos.project.PackageId
+import lumos.project.samePackageOf
 import lumos.shared.diag.Category
 import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.LintSettings
@@ -79,6 +82,10 @@ object Load {
         var submodules: Map<String, String> = emptyMap(),
         /** use :: 导入(别名 → 段)。 */
         var globalUses: Map<String, List<String>> = emptyMap(),
+        /** use ::alias.* 通配(声明, 目标模块段);finish 二遍展开。 */
+        val globalGlobSpecs: MutableList<Pair<UseDecl, List<String>>> = mutableListOf(),
+        /** pub use :: 转发(声明, 目标路径段);computeFaces 并入导出面。 */
+        val globalReExports: MutableList<Pair<UseDecl, List<String>>> = mutableListOf(),
         /** 文件头里描述文件自身的注解(批量类已在建树时并入声明)。 */
         val fileAnnotations: List<Modifier> = emptyList(),
     ) {
@@ -95,11 +102,14 @@ object Load {
         private val visiting = mutableSetOf<String>()
         private var nextIndex = 1 // 入口 0 不占号
 
-        /** 文件键 → 它的包(清单键);null = 无归属。须在装载任何文件之前设好(目录合并在装载期进行)。 */
-        internal var packageOf: (String) -> String? = { null }
+        /** 文件键 → 它的包;null = 无归属。须在装载任何文件之前设好(目录合并在装载期进行)。 */
+        internal var packageOf: (String?) -> PackageId? = { null }
+
+        /** 每包的全局根(别名 → 模块身份);finish 解析 use :: 通配/转发时使用。 */
+        internal var globalRoots: Map<PackageId, Map<String, ModuleId>> = emptyMap()
 
         /** 两个文件是否同包(无归属的文件彼此同包 = 匿名包)。 */
-        private fun samePackage(a: String?, b: String?): Boolean = packageOf(a ?: "") == packageOf(b ?: "")
+        private fun samePackage(a: String?, b: String?): Boolean = samePackageOf(packageOf, a, b)
 
         fun file(source: String?, path: Path, span: Span, isEntry: Boolean, parentKey: String?): ParsedFile? {
             val key = fs.toAbsoluteNormalized(path).toString()
@@ -139,6 +149,8 @@ object Load {
             val ownPackageExports = mutableMapOf<String, String>()
             val localGlobSpecs = mutableListOf<Pair<String?, String>>()
             val localGlobalUses = mutableMapOf<String, List<String>>()
+            val localGlobalGlobSpecs = mutableListOf<Pair<UseDecl, List<String>>>()
+            val localGlobalReExports = mutableListOf<Pair<UseDecl, List<String>>>()
             val rawUses = mutableListOf<UseDecl>()
             val renamed = mutableListOf<Decl>()
             for (d in parsed.decls) {
@@ -146,17 +158,36 @@ object Load {
                     is UseDecl -> {
                         rawUses += d
                         if (d.path.startsWith("::")) {
-                            // use vec = ::std.x.y:记录(别名 → 段),Check 按清单语境注入文件根。
-                            val segs = d.path.removePrefix("::").split('.')
+                            // use vec = ::std.x.y / use ::std.* / pub use ::std.x:
+                            // 单名记录(别名 → 段)供 Check 注入文件根;通配与转发在 finish 展开。
+                            val raw = d.path.removePrefix("::")
+                            val isGlob = raw.endsWith(".*")
+                            val pathPart = if (isGlob) raw.dropLast(2) else raw
+                            val segs = pathPart.split('.')
                             if (segs.any { it.isEmpty() }) {
                                 diagnostics.error(Category.Name, d.span, "use :: 路径非法:${d.path}")
                                 continue
                             }
+                            if (isGlob) {
+                                val pattern = d.alias
+                                if (pattern != null && pattern.count { it == '*' } != 1) {
+                                    diagnostics.error(
+                                        Category.Name, d.span,
+                                        "通配改名的别名必须恰含一个 *:$pattern",
+                                    )
+                                    continue
+                                }
+                                localGlobalGlobSpecs += d to segs
+                                if (d.visibility == Visibility.Public) localGlobalReExports += d to segs
+                                continue
+                            }
                             val alias = d.alias ?: segs.last()
-                            if (alias in localGlobalUses) {
+                            if (alias in imports || alias in localGlobalUses) {
                                 diagnostics.error(Category.Name, d.span, "重复的别名 $alias")
+                                continue
                             }
                             localGlobalUses[alias] = segs
+                            if (d.visibility == Visibility.Public) localGlobalReExports += d to segs
                             continue
                         }
                         // 通配形态:路径以 .* 结尾;目标可为文件或目录。
@@ -192,7 +223,7 @@ object Load {
                             continue
                         }
                         val alias = d.alias ?: stem
-                        if (alias in imports) {
+                        if (alias in imports || alias in localGlobalUses) {
                             diagnostics.error(Category.Name, d.span, "重复的别名 $alias")
                             continue
                         }
@@ -224,6 +255,8 @@ object Load {
             )
             f.globSpecs += localGlobSpecs
             f.globalUses = localGlobalUses
+            f.globalGlobSpecs += localGlobalGlobSpecs
+            f.globalReExports += localGlobalReExports
             // 短名表:顶层名(含私有)→ 内部名;含点名(契约实现)不改不进短名表
             // (Check 按文件语境解析其段)。判定按点而非标识符字符:引号名字
             // (可含空格等任意字符)也是单段名,必须进表并前缀化。静态成员常量
@@ -255,7 +288,7 @@ object Load {
 
         /** 文件作为库模块装载(pub 面即库面;[Load.Loader] 的公开封装)。 */
         fun filePublic(path: Path, span: Span): ParsedFile? =
-            file(null, path.toAbsolutePath().normalize(), span, isEntry = false, parentKey = null)
+            file(null, fs.toAbsoluteNormalized(path), span, isEntry = false, parentKey = null)
 
         /**
          * 目录导入(§6.1):扫描生成虚拟模块——只含 use 的合成命名空间。
@@ -287,7 +320,7 @@ object Load {
             for (m in members) {
                 val name = m.fileName.toString()
                 if (name.startsWith(".")) continue // 隐藏排除
-                if (name == lumos.entry.Manifest.FILE_NAME) continue // 清单文件不是目录成员(src = "." 布局)
+                if (name == lumos.project.Manifest.FILE_NAME) continue // 清单文件不是目录成员(src = "." 布局)
                 val stem: String
                 if (fs.open(m)?.isDir ?: false) {
                     val s = validateStem(name)
@@ -396,6 +429,28 @@ object Load {
                     )
                 }
             }
+            val reportedGlobal = mutableSetOf<String>()
+            fun reportGlobal(use: UseDecl, path: String) {
+                val key = "${use.span.line}:${use.span.left}:$path"
+                if (reportedGlobal.add(key)) {
+                    diagnostics.error(Category.Name, use.span, ":: 路径不可达:$path")
+                }
+            }
+            fun renamed(pattern: String?, short: String): String {
+                val star = pattern?.indexOf('*') ?: return short
+                return pattern.substring(0, star) + short + pattern.substring(star + 1)
+            }
+            fun resolveGlobalModule(filePath: String, segs: List<String>): ParsedFile? {
+                if (segs.isEmpty()) return null
+                val roots = packageOf(filePath)?.let { globalRoots[it] } ?: return null
+                val firstKey = roots[segs[0]]?.key ?: return null
+                var module = done[firstKey] ?: return null
+                for (i in 1 until segs.size) {
+                    val next = module.submodules[segs[i]] ?: return null
+                    module = done[next] ?: return null
+                }
+                return module
+            }
             /** 计算 f 的两册可见面;f 在转发环上(折返)时返回 false,调用方不并入。 */
             fun computeFaces(f: ParsedFile, resolving: MutableSet<String>): Boolean {
                 if (f.path in computed) return true
@@ -412,6 +467,34 @@ object Load {
                         }
                     }
                 }
+                for ((use, segs) in f.globalReExports) {
+                    if (use.path.endsWith(".*")) {
+                        val target = resolveGlobalModule(f.path, segs)
+                        if (target == null) {
+                            reportGlobal(use, "${segs.joinToString(".")}.*")
+                            continue
+                        }
+                        if (!computeFaces(target, resolving)) continue
+                        val pattern = use.alias
+                        for ((short, internal) in target.ownExports) {
+                            absorb(f, f.ownExports, renamed(pattern, short), internal, use.name, use)
+                        }
+                    } else {
+                        val target = resolveGlobalModule(f.path, segs.dropLast(1))
+                        if (target == null) {
+                            reportGlobal(use, segs.joinToString("."))
+                            continue
+                        }
+                        if (!computeFaces(target, resolving)) continue
+                        val member = segs.last()
+                        val internal = target.ownExports[member]
+                        if (internal == null) {
+                            reportGlobal(use, segs.joinToString("."))
+                            continue
+                        }
+                        absorb(f, f.ownExports, member, internal, use.name, use)
+                    }
+                }
                 resolving.remove(f.path)
                 computed.add(f.path)
                 return true
@@ -425,24 +508,28 @@ object Load {
             for (f in done.values) {
                 val names = globMap.getOrPut(f.path) { HashMap() }
                 val packageNames = globPackageMap.getOrPut(f.path) { HashMap() }
-                for ((pattern, targetKey) in f.globSpecs) {
-                    val target = done[targetKey] ?: continue
-                    val star = pattern?.indexOf('*')
-                    fun renamed(short: String): String =
-                        if (pattern == null || star == null) short
-                        else pattern.substring(0, star) + short + pattern.substring(star + 1)
-                    fun collect(face: Map<String, String>, into: HashMap<String, String>) {
-                        for ((short, internal) in face) {
-                            val name = renamed(short)
-                            when (into[name]) {
-                                null -> into[name] = internal
-                                FileModule.GLOB_CONFLICT -> {}
-                                else -> if (into[name] != internal) into[name] = FileModule.GLOB_CONFLICT
-                            }
+                fun collect(face: Map<String, String>, into: HashMap<String, String>, pattern: String?) {
+                    for ((short, internal) in face) {
+                        val name = renamed(pattern, short)
+                        when (into[name]) {
+                            null -> into[name] = internal
+                            FileModule.GLOB_CONFLICT -> {}
+                            else -> if (into[name] != internal) into[name] = FileModule.GLOB_CONFLICT
                         }
                     }
-                    collect(target.ownExports, names)
-                    if (samePackage(f.path, target.path)) collect(target.ownPackageExports, packageNames)
+                }
+                for ((pattern, targetKey) in f.globSpecs) {
+                    val target = done[targetKey] ?: continue
+                    collect(target.ownExports, names, pattern)
+                    if (samePackage(f.path, target.path)) collect(target.ownPackageExports, packageNames, pattern)
+                }
+                for ((use, segs) in f.globalGlobSpecs) {
+                    val target = resolveGlobalModule(f.path, segs)
+                    if (target == null) {
+                        reportGlobal(use, "${segs.joinToString(".")}.*")
+                        continue
+                    }
+                    collect(target.ownExports, names, use.alias)
                 }
             }
             for (f in done.values) {

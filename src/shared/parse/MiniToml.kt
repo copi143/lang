@@ -58,8 +58,9 @@ object MiniToml {
                     val isBare = key.all { it.isLetterOrDigit() || it == '_' || it == '-' }
                     val isRegexKey = currentTable == "prelude.errors" &&
                         key.startsWith("/") && key.endsWith("/") && key.length >= 2
-                    if (key.isEmpty() || (!isBare && !isRegexKey)) {
-                        throw TomlException(no, "键必须是裸字(或 [prelude.errors] 的 /正则/):$key")
+                    val isPreludePlus = currentTable == "prelude" && key == "+"
+                    if (key.isEmpty() || (!isBare && !isRegexKey && !isPreludePlus)) {
+                        throw TomlException(no, "键必须是裸字(或 [prelude] + / [prelude.errors] 的 /正则/):$key")
                     }
                     if (key in current) throw TomlException(no, "重复的键 $key")
                     val valueText = line.substring(eq + 1).trim()

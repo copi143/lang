@@ -1,6 +1,6 @@
 package lumos
 
-import lumos.entry.Manifest
+import lumos.project.Manifest
 import lumos.shared.fs.TempDirs
 import java.nio.file.Files
 import kotlin.io.path.writeText

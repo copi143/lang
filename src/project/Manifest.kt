@@ -1,4 +1,4 @@
-package lumos.entry
+package lumos.project
 
 import lumos.shared.fs.FileSystem
 import lumos.shared.fs.RealFileSystem
@@ -12,7 +12,8 @@ import java.nio.file.Path
  *
  * 层 1 语义:版本引用只支持精确(区间是层 2);`path` 依赖装载本地目录;
  * `[prelude]`/`[prelude.errors]` 是期 4(解析容忍、暂不生效);lock 不存在
- * (全精确版本,装载零决策)。`lumos` 字段自 0.1 起检查,此前忽略。
+ * (全精确版本,装载零决策)。`lumos` 字段由 [lumos.project.loader.ProjectLoader]
+ * 在项目装载时统一检查(主清单与依赖清单同门),此前忽略。
  */
 data class Manifest(
     /** 清单文件的绝对路径(包根定位基准)。 */
@@ -71,8 +72,9 @@ data class Manifest(
             error: (String) -> Unit,
             fs: FileSystem = RealFileSystem(),
         ): Manifest? {
-            val text = fs.open(file)?.asFile?.readText() ?: run {
-                error("清单不可读:${fs.toAbsoluteNormalized(file)}")
+            val fileNorm = fs.toAbsoluteNormalized(file)
+            val text = fs.open(fileNorm)?.asFile?.readText() ?: run {
+                error("清单不可读:$fileNorm")
                 return@load null
             }
             val doc = try {
@@ -81,7 +83,8 @@ data class Manifest(
                 error("清单语法错误(第 ${e.line} 行):${e.message?.substringAfter(": ")}")
                 return null
             }
-            val root = fs.open(file)?.parent ?: Path.of(".")
+            val root = fs.open(fileNorm)?.parent ?: Path.of(".")
+            val rootNorm = fs.toAbsoluteNormalized(root)
             var ok = true
             val pkg = doc.tables["package"] ?: emptyMap()
             val name = (pkg["name"] as? MiniToml.Value.Str)?.text
@@ -106,9 +109,14 @@ data class Manifest(
                 error("清单缺 src 字段(文件或目录)")
                 return null
             }
-            val src = fs.resolve(root, srcRaw)
+            val src = fs.resolve(rootNorm, srcRaw)
+            val srcKey = fs.toAbsoluteNormalized(src).toString()
+            if (!within(rootNorm.toString(), srcKey)) {
+                error("src 必须位于包根目录内:$srcRaw(相对 $rootNorm)")
+                return null
+            }
             if (!fs.exists(src)) {
-                error("src 不存在:$srcRaw(相对 ${root})")
+                error("src 不存在:$srcRaw(相对 $rootNorm)")
                 return null
             }
 
@@ -139,6 +147,10 @@ data class Manifest(
 
             val deps = LinkedHashMap<String, Dep>()
             for ((alias, v) in doc.tables["deps"] ?: emptyMap()) {
+                if (!validAlias(alias)) {
+                    error("[deps] 别名必须是标识符形态:$alias")
+                    ok = false; continue
+                }
                 when (v) {
                     is MiniToml.Value.Str -> {
                         // 省略写法("0.4" = 别名即库名)/ 显式("lib:1.0")。
@@ -159,10 +171,6 @@ data class Manifest(
                                     error("[deps] $alias 版本非法:$spec(期望 X.Y 或 库名:X.Y)")
                                     ok = false; continue
                                 }
-                                if (alias.any { !it.isLetterOrDigit() && it != '_' && it != '-' }) {
-                                    error("[deps] 别名必须是标识符形态:$alias")
-                                    ok = false; continue
-                                }
                                 Dep.Registry(alias, spec)
                             }
                         }
@@ -175,7 +183,7 @@ data class Manifest(
                             error("[deps] $alias 内联表只支持 { path = \"…\" }(层 1)")
                             ok = false; continue
                         }
-                        deps[alias] = Dep.Local(root.resolve(p).normalize())
+                        deps[alias] = Dep.Local(fs.resolve(rootNorm, p))
                     }
 
                     else -> {
@@ -198,20 +206,30 @@ data class Manifest(
             for ((t, _) in doc.tables) if (t !in knownTables) {
                 error("未知清单表:[$t](保留字段见 docs/manifest.md §8)"); ok = false
             }
+            // 留位表只允许空表:非空显式报"尚未实施",避免静默忽略。
+            for (t in listOf("build", "dev-dependencies", "workspace")) {
+                if (!doc.tables[t].isNullOrEmpty()) {
+                    error("[$t] 尚未实施(当前版本只支持空表)"); ok = false
+                }
+            }
             if (!ok) return null
             // [prelude]/[prelude.errors](期 4):解析并生效。
             var prelude = Prelude()
             for ((k, v) in doc.tables["prelude"] ?: emptyMap()) {
                 when {
-                    k == "+" -> prelude = prelude.copy(
-                        adopt = prelude.adopt + when (v) {
+                    k == "+" -> {
+                        val items = when (v) {
                             is MiniToml.Value.Str -> listOf(v.text)
                             is MiniToml.Value.StrList -> v.items
                             else -> {
                                 error("[prelude] + 必须是字符串或字符串数组"); ok = false; continue
                             }
-                        },
-                    )
+                        }
+                        if (items.isNotEmpty()) {
+                            error("[prelude] + 收编尚未实施(随 registry 落地)"); ok = false
+                        }
+                        prelude = prelude.copy(adopt = prelude.adopt + items)
+                    }
 
                     k == "-" -> prelude = prelude.copy(
                         removed = prelude.removed + when (v) {
@@ -258,7 +276,7 @@ data class Manifest(
             }
             if (!ok) return null
             return Manifest(
-                path = file.toAbsolutePath().normalize(),
+                path = fileNorm,
                 name = name,
                 version = version,
                 lumos = lumos,
@@ -270,6 +288,13 @@ data class Manifest(
                 preludeErrors = preludeErrors,
             )
         }
+
+        private fun within(root: String, path: String): Boolean =
+            path == root || path.startsWith(if (root.endsWith("/")) root else "$root/")
+
+        private fun validAlias(alias: String): Boolean =
+            alias.isNotEmpty() && !alias.startsWith('-') && !alias.endsWith('-') &&
+                alias.all { it.isLetterOrDigit() || it == '_' || it == '-' }
 
         private val VERSION = Regex("""\d+\.\d+(\.\d+)?""")
     }

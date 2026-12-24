@@ -63,8 +63,9 @@ object Completion {
         while (start > 0 && text[start - 1].let { it.isLetterOrDigit() || it == '_' }) start--
         val prefix = text.substring(start, offset)
         val before = text.substring(0, start)
+        val globalPath = globalPathBefore(before)
         val context = when {
-            before.endsWith("::") -> Context.ColonColon(identBefore(before.dropLast(2)))
+            globalPath != null -> Context.ColonColon(globalPath)
             before.endsWith(".") -> Context.Dot(identBefore(before.dropLast(1)))
             else -> Context.Plain
         }
@@ -92,7 +93,7 @@ object Completion {
             }
 
             is Context.Dot -> dotCandidates(program, checker, context.receiver, line0, colU16)
-            is Context.ColonColon -> colonColonCandidates(context.qualifier)
+            is Context.ColonColon -> colonColonCandidates(program, fileName, context.path)
         }
         return raw
             .filter { item ->
@@ -107,7 +108,30 @@ object Completion {
     private sealed interface Context {
         data object Plain : Context
         data class Dot(val receiver: String?) : Context
-        data class ColonColon(val qualifier: String?) : Context
+        data class ColonColon(val path: List<String>) : Context
+    }
+
+    private fun isIdentChar(c: Char): Boolean = c.isLetterOrDigit() || c == '_'
+
+    /** 光标前是否处于 `::` 全局路径中;返回分隔符之前的路径段(根处为空表),否则 null。 */
+    private fun globalPathBefore(before: String): List<String>? {
+        if (before.endsWith("::")) {
+            val prev = before.dropLast(2)
+            return if (prev.isEmpty() || !isIdentChar(prev.last())) emptyList() else null
+        }
+        if (!before.endsWith(".")) return null
+        val end = before.length - 1
+        var i = end
+        while (i > 0 && (isIdentChar(before[i - 1]) || before[i - 1] == '.')) i--
+        val chain = before.substring(i, end)
+        val prefix = before.substring(0, i)
+        if (!prefix.endsWith("::")) return null
+        val beforeColon = prefix.dropLast(2)
+        if (beforeColon.isNotEmpty() && isIdentChar(beforeColon.last())) return null
+        if (chain.isEmpty()) return null
+        val segs = chain.split('.')
+        if (segs.any { it.isEmpty() }) return null
+        return segs
     }
 
     // ---------------------------------------------------------------- 候选
@@ -238,15 +262,24 @@ object Completion {
         return items
     }
 
-    private fun colonColonCandidates(qualifier: String?): List<Item> =
-        if (qualifier == "Result") {
-            listOf(
-                Item("ok", CompletionItemKind.EnumMember, "Result 构造:成功"),
-                Item("err", CompletionItemKind.EnumMember, "Result 构造:错误"),
-            )
-        } else {
-            emptyList()
+    private fun colonColonCandidates(program: Program?, fileName: String, path: List<String>): List<Item> {
+        if (program == null) return emptyList()
+        val project = program.project ?: return emptyList()
+        val roots = project.rootsFor(fileName)
+        if (path.isEmpty()) {
+            return roots.keys.map { Item(it, CompletionItemKind.Module, "依赖别名") }
         }
+        val firstKey = roots[path[0]]?.key ?: return emptyList()
+        var module = program.fileModules?.get(firstKey) ?: return emptyList()
+        for (seg in path.drop(1)) {
+            val nextKey = module.submodules[seg] ?: return emptyList()
+            module = program.fileModules?.get(nextKey) ?: return emptyList()
+        }
+        val items = mutableListOf<Item>()
+        module.submodules.keys.forEach { items += Item(it, CompletionItemKind.Module, "子模块") }
+        module.exports.keys.forEach { items += Item(it, CompletionItemKind.Function, "导出") }
+        return items
+    }
 
     // ---------------------------------------------------------------- 类型位与候选分派
 

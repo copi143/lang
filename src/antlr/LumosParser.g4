@@ -48,7 +48,7 @@ useDecl
 
 useName: NAME; // 别名
 usePattern: NAME? STAR NAME?; // 通配别名，My* / *Vec / My*Vec
-useTarget: STRING | qualifiedName (STAR NAME?)?;
+useTarget: STRING | qualifiedName (DOT STAR | STAR NAME?)?;
 
 markDecl
     : annotations? vis?

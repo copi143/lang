@@ -1,6 +1,7 @@
 package lumos.sema
 
 import lumos.ast.*
+import lumos.project.PackageId
 import lumos.shared.diag.Diag
 import lumos.shared.diag.Span
 import lumos.standard.ast.Program
@@ -14,18 +15,18 @@ import lumos.standard.parse.FileModule
  * 导出面,FileModule.packageExports 是包面);装载器合并可见面(转发、目录、通配)时已按
  * 包过滤,别名 / 目录访问的"访问者是否与目标同包"在这里判。
  *
- * - **包** = 清单所在的目录(文件的清单归属按最长路径前缀计算,见 Compiler.loadManifestProgram);
+ * - **包** = 清单所在的目录(文件的清单归属按最长路径前缀计算,见 ProjectLoader);
  *   没有任何清单覆盖的文件同属一个匿名包。嵌套不放大可见性:子包与父包是两个包。
  * - 判定只有两条:名字对某文件可见,当且仅当它在该文件里声明,或经 use / 目录互见 /
  *   转发到达它且级别允许;转发不提升可见性(级别随名字走)。
  * - 同包访问(匿名包内亦然):导出面与包面都看得到;跨包:只看得到导出面。
  */
 
-/** 文件的包(清单键);null = 没有清单覆盖(匿名包——所有无归属文件同包)。 */
-internal fun Check.packageOf(fileKey: String?): String? = fileKey?.let { fileManifest[it] }
+/** 文件的包;null = 没有清单覆盖(匿名包——所有无归属文件同包)。 */
+internal fun Check.packageOf(fileKey: String?): PackageId? = project.packageOf(fileKey)
 
 /** 两个文件是否同包。 */
-internal fun Check.samePackage(a: String?, b: String?): Boolean = packageOf(a) == packageOf(b)
+internal fun Check.samePackage(a: String?, b: String?): Boolean = project.samePackage(a, b)
 
 /** 经导入别名 / 目录访问目标模块某成员的结果。 */
 internal sealed interface ModuleMember {
@@ -116,7 +117,7 @@ internal fun Check.visibleGlobPackageNames(fm: FileModule): Set<String> = fm.glo
 internal fun Check.globalPathMessage(path: List<String>): String {
     val base = ":: 路径不可达:${path.joinToString(".")}(别名/子模块/导出名不存在)"
     if (path.size < 2) return base
-    var module = currentRoot()[path[0]]?.let { fileModules[it] } ?: return base
+    var module = currentRoot()[path[0]]?.key?.let { fileModules[it] } ?: return base
     for (i in 1 until path.size - 1) {
         module = fileModules[module.submodules[path[i]] ?: return base] ?: return base
     }

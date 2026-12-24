@@ -2,7 +2,7 @@ package lumos
 
 import lumos.core.lowering.CoreToLow
 import lumos.entry.Compiler
-import lumos.entry.Manifest
+import lumos.project.Manifest
 import lumos.low.LowCheck
 import lumos.low.LowToLlvm
 import lumos.shared.diag.CompileError
