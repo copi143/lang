@@ -1,11 +1,13 @@
 package lumos.core.passes
 
+import lumos.ast.BuiltinSymbol
 import lumos.ast.FunSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.CoreBlock
 import lumos.ast.core.CoreCallExpr
 import lumos.ast.core.CoreExpr
 import lumos.ast.core.CoreFunction
+import lumos.ast.core.CoreMutNewExpr
 import lumos.ast.core.CoreNameExpr
 import lumos.ast.core.CoreProgram
 import lumos.shared.diag.Category
@@ -46,18 +48,30 @@ internal class FfiPermissionCheck(private val program: CoreProgram) {
             t is SemaType.Ptr || t is SemaType.Addr || t is SemaType.Mut
         }
         if (pointerIndices.size < 2) return
+        // 每个指针实参的别名组:名字查 AliasFlow;view/mut 构造每次求值都是
+        // 新分配,视为独立组;其他非名字表达式未知(保守视为可能重叠)。
+        val freshIndices = pointerIndices.filter { isFreshPointerExpr(expr.args[it]) }.toSet()
+        val groups = pointerIndices.associateWith { i ->
+            val arg = expr.args[i]
+            when {
+                arg is CoreNameExpr -> fnFacts[arg.name]
+                i in freshIndices -> setOf("<fresh#$i>")
+                else -> null
+            }
+        }
         for (i in pointerIndices) {
             if ("notAlias" !in permissions.getOrNull(i).orEmpty()) continue
-            val name = (expr.args[i] as? CoreNameExpr)?.name ?: continue
-            val group = fnFacts[name]
+            val group = groups[i]
             val overlap = pointerIndices.any { j ->
                 if (j == i) return@any false
-                val otherName = (expr.args[j] as? CoreNameExpr)?.name ?: return@any false
-                val otherGroup = fnFacts[otherName]
+                // 新分配表达式(view/mut 构造)不可能与任何其他实参别名。
+                if (i in freshIndices || j in freshIndices) return@any false
+                val otherGroup = groups[j]
                 // 未知指针(参数/非 view 调用结果)可能携带任意别名:保守视为重叠。
                 if (group == null || otherGroup == null) true else group.any { it in otherGroup }
             }
             if (overlap) {
+                val name = (expr.args[i] as? CoreNameExpr)?.name ?: "<expr>"
                 throw CompileError(
                     listOf(
                         Diagnostic(
@@ -70,5 +84,16 @@ internal class FfiPermissionCheck(private val program: CoreProgram) {
                 )
             }
         }
+    }
+
+    /** 每次求值都产生新物理对象的指针表达式:与任何其他实参都不别名。 */
+    private fun isFreshPointerExpr(expr: CoreExpr): Boolean = when (expr) {
+        is CoreMutNewExpr -> true
+        is CoreCallExpr -> {
+            val callee = expr.callee as? CoreNameExpr
+            callee?.name == "view" && callee.symbol is BuiltinSymbol &&
+                (expr.type is SemaType.Ptr || expr.type is SemaType.Addr)
+        }
+        else -> false
     }
 }

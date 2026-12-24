@@ -228,9 +228,9 @@ class FfiPermissionTest {
     }
 
     @Test
-    fun notAliasRejectsViewsOfSameArray() {
-        // 同一数组的两个 view 指向同一存储,不能当作独立实参。
-        rejects(
+    fun notAliasAcceptsViewsOfSameArray() {
+        // view 每次物化都分配并拷贝到新的连续缓冲:同一数组的两个 view 不别名。
+        accepts(
             """
             @normal ffi fun scan2(@notAlias p: &[i32, 4], q: &[i32, 4]) -> i32
             @rawmem act main -> i32 {
@@ -240,7 +240,20 @@ class FfiPermissionTest {
                 return scan2(a, b)
             }
             """,
-            "@notAlias 实参 a 与其他指针实参别名",
+        )
+    }
+
+    @Test
+    fun notAliasAcceptsDirectViewExpressions() {
+        // 直接传入的两个 view 调用各自新分配,互不别名。
+        accepts(
+            """
+            @normal ffi fun scan2(@notAlias p: &[i32, 4], q: &[i32, 4]) -> i32
+            @rawmem act main -> i32 {
+                val arr = #[1, 2, 3, 4]
+                return scan2(view(arr, 4), view(arr, 4))
+            }
+            """,
         )
     }
 
@@ -272,6 +285,39 @@ class FfiPermissionTest {
             @rawmem act main -> i32 {
                 val a = view(#[1, 2, 3, 4], 4)
                 return scan2(a, a)
+            }
+            """,
+            "@notAlias 实参 a 与其他指针实参别名",
+        )
+    }
+
+    @Test
+    fun notAliasInsideLambdaWithCapturedDistinctViewsAccepted() {
+        // lambda 捕获的独立 view 事实应带入 lambda 体,不能因空事实误报别名。
+        accepts(
+            """
+            @normal ffi fun scan2(@notAlias p: &[i32, 4], q: &[i32, 4]) -> i32
+            @rawmem act main -> i32 {
+                val a = view(#[1, 2, 3, 4], 4)
+                val b = view(#[5, 6, 7, 8], 4)
+                val f = lambda { -> scan2(a, b) }
+                return f()
+            }
+            """,
+        )
+    }
+
+    @Test
+    fun notAliasInsideLambdaWithCapturedAliasedViewsRejected() {
+        // 捕获的别名 view 在 lambda 体内仍应被识别为同组。
+        rejects(
+            """
+            @normal ffi fun scan2(@notAlias p: &[i32, 4], q: &[i32, 4]) -> i32
+            @rawmem act main -> i32 {
+                val a = view(#[1, 2, 3, 4], 4)
+                val b = a
+                val f = lambda { -> scan2(a, b) }
+                return f()
             }
             """,
             "@notAlias 实参 a 与其他指针实参别名",

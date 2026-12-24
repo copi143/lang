@@ -105,6 +105,41 @@ class FfiPermissionCheckTest {
     }
 
     @Test
+    fun unknownPointerExpressionRejected() {
+        // 非名字指针表达式(非 view/mut 新分配)无法证明不与 @notAlias 实参别名。
+        val makeTy = SemaType.Fun(emptyList(), mutI32, Color.Fun)
+        val make = CoreCallExpr(
+            CoreNameExpr("make", FunSymbol("make", makeTy, Color.Fun), makeTy, move = false, span),
+            emptyList(),
+            mutI32,
+            span,
+        )
+        val prog = programWith(
+            listOf(
+                CoreBindStmt(BindKind.Var, "a", CoreFlowTestUtils.mutNew(1, i32), span),
+                callScan2(name("a", mutI32), make),
+            ),
+        )
+        val e = assertFailsWith<CompileError> { FfiPermissionCheck(prog).lower() }
+        assertTrue(
+            e.diagnostics.any { "@notAlias 实参 a 与其他指针实参别名(AliasFlow 组重叠)" in it.message },
+            "应报未知指针表达式重叠,实际:${e.diagnostics.map { it.message }}",
+        )
+    }
+
+    @Test
+    fun freshMutNewArgAccepted() {
+        // mut(v) 每次求值都是新盒,与已有实参不别名。
+        val prog = programWith(
+            listOf(
+                CoreBindStmt(BindKind.Var, "a", CoreFlowTestUtils.mutNew(1, i32), span),
+                callScan2(name("a", mutI32), CoreFlowTestUtils.mutNew(2, i32)),
+            ),
+        )
+        FfiPermissionCheck(prog).lower()
+    }
+
+    @Test
     fun aliasedMutArgsRejected() {
         // val b = a:同组(AliasFlow 别名组重叠),@notAlias 实参 a 与其他实参 b 别名。
         val prog = programWith(
