@@ -57,8 +57,10 @@ internal class FieldWriteFusion(private val program: CoreProgram) {
 
     /** 三语句模式匹配:val t = box[]; t.x = e; box[] = t → box[].x = e。 */
     private fun fuseIfMatch(bind: CoreBindStmt, mid: CoreAssignStmt, last: CoreAssignStmt, block: List<CoreStmt>): CoreAssignStmt? {
-        // 1) t 绑定盒读(DerefExpr),名字必须匹配。ANF 可能把 DerefExpr 再绑成 __anf$N,
-        //    解析名字链到叶子(DerefExpr 的 box 名)。
+        // 1) 只融合 Desugar 为路线 A 读改写生成的临时绑定（`<rw@span>`）。
+        //    用户手写的同形三语句 `val t = box[]; t.x = e; box[] = t` 可能有后续
+        //    对 t 的引用；融合删掉绑定会让后续引用悬空并破坏可观察语义。
+        if (!bind.name.startsWith("<rw@")) return null
         if (bind.kind != BindKind.Val) return null
         val boxName = resolveToBoxName(bind.value, block) ?: return null
         // 2) 中间写是 t 的字段写。

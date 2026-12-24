@@ -32,6 +32,14 @@ class FieldWriteFusionTest : LumosTest() {
     }
 
     @Test
+    fun userHandwrittenThreeStatementsNotFused() {
+        // 用户手写的同形三语句不能融合：融合会删掉 t 绑定，使后续 t.v 悬空。
+        // 仅 Desugar 生成的 `<rw@...>` 临时绑定允许融合。
+        val src = "identity struct Q { v: i32 }\nact main -> i32 {\n    val box = mut(Q#{ v: 1 })\n    val t = box[]\n    t.v = 2\n    box[] = t\n    print(t.v)\n    return 0\n}\n"
+        assertEquals("2\n", runProgram(src))
+    }
+
+    @Test
     fun objectFieldWritePreservesBehavior() {
         // 对象字段写:identity 字段直取槽对象,行为与整槽替换同构。
         val src = "identity struct Tag { v: i32 }\nstruct P { x: Tag, y: i32 }\nact main -> i32 {\n    val box = mut(P#{ x: Tag#{ v: 1 }, y: 2 })\n    box[].x = Tag#{ v: 99 }\n    print(box[].x.v)\n    print(box[].y)\n    return 0\n}\n"
