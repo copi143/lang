@@ -436,7 +436,7 @@ sealed 语义：
 与 `modifiers` → `CoreProgram.exportedConsts`（Desugar 登记、CoreEval 回填
 字面量）→ `LowGlobal.exported`/`section`（CoreToLow 实体化）→
 `LlvmModule.setSection` / `addUsed`（LowToLlvm）。
-覆盖测试：`test/SectionTest.kt`、`examples/section.lm`。
+覆盖测试：`test/SectionTest.kt`、`examples/no-manifest/memory-ffi/section.lm`。
 
 ### 7.2 `@symbol`：外部符号名与带体 ffi 保留
 
@@ -547,7 +547,7 @@ LowToLlvm `emitSyscall` 经 `LlvmModule.inlineAsm` 发 `LLVMGetInlineAsm`
 `linkedConsts`（internal 档，CoreEval 回填原体）→ `constInitOf`
 符号引用与别名展开（CoreToLow）→ 全局 init 的函数符号常量与
 下标直达 GEP（LowToLlvm）。
-覆盖测试：`test/FnAddrTest.kt`、`examples/vectors.lm`。
+覆盖测试：`test/FnAddrTest.kt`、`examples/no-manifest/memory-ffi/vectors.lm`。
 
 ## 7.5 `Volatile[T]`：volatile 内存视图
 

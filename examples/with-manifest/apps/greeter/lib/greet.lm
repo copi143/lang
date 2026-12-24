@@ -1,0 +1,2 @@
+pub fun greet(name: string) -> string = "Hello, " + name + "!"
+pub val VERSION: string = "0.1.0"

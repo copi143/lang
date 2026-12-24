@@ -88,10 +88,9 @@ class CoreOwnershipDiffTest {
 
     @Test
     fun examplesProjectionsMatch() {
-        val dir = java.io.File("examples")
-        val files = dir.listFiles { f -> f.name.endsWith(".lm") }?.sortedBy { it.name }
-            ?: error("examples 目录为空")
-        for (f in files) assertSame(f.readText(), "examples/${f.name}", f.path)
+        val files = ExamplesSupport.noManifestFiles()
+        check(files.isNotEmpty()) { "examples/no-manifest 为空" }
+        for (f in files) assertSame(f.toFile().readText(), ExamplesSupport.key(f), f.toString())
     }
 
     @Test

@@ -1,0 +1,3 @@
+pub use ::greeter.VERSION
+
+pub fun versionLabel() -> string = "v" + VERSION

@@ -1,7 +1,5 @@
 package lumos
 
-import java.nio.file.Files
-import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -16,22 +14,21 @@ import lumos.jvm.JvmUnsupported
 class JvmEndToEndTest {
     /** 示例 → 编译失败信息里必须出现的原因。日后支持了某项特性,把对应示例移回逐字节对照。 */
     private val unsupported = mapOf(
-        "ffi.lm" to "ffi 函数",
-        "section.lm" to "ffi val 导出常量",
+        "no-manifest/memory-ffi/ffi.lm" to "ffi 函数",
+        "no-manifest/memory-ffi/section.lm" to "ffi val 导出常量",
         // vectors.lm 还用了 `ffi act`、指针类型 `*T` 与 bitcast;导出常量检查最先命中。
-        "vectors.lm" to "ffi val 导出常量",
+        "no-manifest/memory-ffi/vectors.lm" to "ffi val 导出常量",
     )
 
     @Test
     fun examplesMatchNativeOutputs() {
-        val files = Files.list(Path.of("examples")).use {
-            it.filter { p -> p.toString().endsWith(".lm") }.toList().sorted()
-        }
-        check(files.isNotEmpty())
+        val cases = ExamplesSupport.noManifestCases()
+        check(cases.isNotEmpty())
         val failures = mutableListOf<String>()
         var passed = 0
-        for (file in files) {
-            val name = file.fileName.toString()
+        for (case in cases) {
+            val name = case.key
+            val file = case.path
             val src = file.toFile().readText()
             if (unsupported.containsKey(name)) {
                 val e = assertFailsWith<JvmUnsupported>("$name 应当以 JvmUnsupported 失败") {
@@ -60,7 +57,7 @@ class JvmEndToEndTest {
     @Test
     fun unsupportedListHasNoStaleEntries() {
         // 清单里的每个示例都必须真实存在:改名或删除后不要留下过时的豁免。
-        val names = Files.list(Path.of("examples")).use { it.map { p -> p.fileName.toString() }.toList() }
+        val names = ExamplesSupport.noManifestCases().map { it.key }.toSet()
         for (name in unsupported.keys) assertTrue(name in names, "examples/$name 不存在,unsupported 里的条目过时了")
     }
 

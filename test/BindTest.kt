@@ -11,14 +11,14 @@ import kotlin.test.assertTrue
 class BindTest : LumosTest() {
     @Test
     fun cowSplitsOnWrite() {
-        val src = javaClass.getResource("/cow.lm")?.readText() ?: java.io.File("examples/cow.lm").readText()
+        val src = javaClass.getResource("/cow.lm")?.readText() ?: java.io.File("examples/no-manifest/memory-ffi/cow.lm").readText()
         val out = runProgram(src)
         assertEquals("1\n10\n", out)
     }
 
     @Test
     fun mutAliasesInPlace() {
-        val out = runProgram(java.io.File("examples/mut.lm").readText())
+        val out = runProgram(java.io.File("examples/no-manifest/types/mut.lm").readText())
         assertEquals("10\n10\n", out)
     }
 

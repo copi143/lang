@@ -32,11 +32,11 @@ lumos --emit-jvm [-o out] <file>
 
 ```bash
 ./gradlew installDist --offline
-build/install/lumos/bin/lumos --emit-jvm -o tour.jar examples/tour.lm
+build/install/lumos/bin/lumos --emit-jvm -o tour.jar examples/no-manifest/types/tour.lm
 java -jar tour.jar
 ```
 
-`tour.jar` 的输出与 `examples/tour.lm` 的原生可执行文件逐字节一致；`test/JvmEndToEndTest.kt` 对全部示例做这项比对。
+`tour.jar` 的输出与 `examples/no-manifest/types/tour.lm` 的原生可执行文件逐字节一致；`test/JvmEndToEndTest.kt` 对全部无清单示例做这项比对。
 
 ## 3. 产物形态
 

@@ -1,0 +1,8 @@
+src = "app"
+
+[package]
+name = "greeter-app"
+version = "0.1.0"
+
+[deps]
+greeter = { path = "lib" }

@@ -35,7 +35,12 @@ class LowOwnershipCheckTest {
 
     @Test
     fun realProgramsPassPairing() {
-        val files = listOf("examples/rich.lm", "examples/mut.lm", "examples/patterns.lm", "examples/errors.lm")
+        val files = listOf(
+            "examples/no-manifest/basics/rich.lm",
+            "examples/no-manifest/types/mut.lm",
+            "examples/no-manifest/misc/patterns.lm",
+            "examples/no-manifest/errors/errors.lm",
+        )
         for (f in files) {
             LowCheck(lower(java.io.File(f).readText())).check()
         }
@@ -43,7 +48,7 @@ class LowOwnershipCheckTest {
 
     @Test
     fun droppedReleaseIsCaught() {
-        val low = lower(java.io.File("examples/rich.lm").readText())
+        val low = lower(java.io.File("examples/no-manifest/basics/rich.lm").readText())
         val sites = low.functions.flatMapIndexed { fi, fn ->
             fn.blocks.flatMapIndexed { bi, b ->
                 b.instructions.mapIndexedNotNull { ii, inst ->
@@ -62,7 +67,7 @@ class LowOwnershipCheckTest {
 
     @Test
     fun doubleReleaseIsCaught() {
-        val low = lower(java.io.File("examples/rich.lm").readText())
+        val low = lower(java.io.File("examples/no-manifest/basics/rich.lm").readText())
         val site = low.functions.flatMapIndexed { fi, fn ->
             fn.blocks.flatMapIndexed { bi, b ->
                 b.instructions.mapIndexedNotNull { ii, inst ->
@@ -77,7 +82,7 @@ class LowOwnershipCheckTest {
 
     @Test
     fun releaseOfBorrowIsCaught() {
-        val low = lower(java.io.File("examples/rich.lm").readText())
+        val low = lower(java.io.File("examples/no-manifest/basics/rich.lm").readText())
         // 找一个二元运算结果（纯借用值），在其后注入 release。
         val fnIdx = low.functions.indexOfFirst { f ->
             f.blocks.any { b -> b.instructions.any { it is LowBin } }

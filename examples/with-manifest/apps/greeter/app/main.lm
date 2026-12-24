@@ -1,0 +1,9 @@
+use ::greeter.*
+use fmt = "format.lm"
+
+act main() -> i32 {
+    print(greet("Lumos"))
+    print(fmt.versionLabel())
+    print(fmt.VERSION)
+    return 0
+}

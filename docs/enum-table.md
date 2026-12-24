@@ -32,7 +32,7 @@
 - `e.列名` 按列类型读取（标量直接 load，bool 按位存 i32）；
 - `string` 列存静态 C 串，访问时经 `rt_str_from_cstr` 构造新值；
 - `str(string)` 恒等直通。
-- 列访问下降：列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽（`name` 列是静态字符串 Obj 全局，零分配共享；`string` 列在行块内构造新值）；示例 `examples/status.lm` 已纳入端到端与 ASan 验证。
+- 列访问下降：列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽（`name` 列是静态字符串 Obj 全局，零分配共享；`string` 列在行块内构造新值）；示例 `examples/no-manifest/misc/status.lm` 已纳入端到端与 ASan 验证。
 
 范围之外：`index` 反查（`by_code`）、`def` 常量列值（列值限定为字面量）。路线见 §未选择方案。
 

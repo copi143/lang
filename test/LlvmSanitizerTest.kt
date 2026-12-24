@@ -3,7 +3,6 @@ package lumos
 import lumos.entry.Compiler
 import lumos.shared.fs.TempDirs
 import org.junit.jupiter.api.Assumptions.assumeTrue
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -28,11 +27,9 @@ class LlvmSanitizerTest {
     @Test
     fun examplesRunCleanUnderAsan() {
         requireSanitizerToolchain()
-        val files = Files.list(Path.of("examples")).use {
-            it.filter { p -> p.toString().endsWith(".lm") }.toList()
-        }
+        val files = ExamplesSupport.noManifestFiles()
         check(files.isNotEmpty())
-        for (file in files.sorted()) {
+        for (file in files) {
             runUnderAsan(file.toFile().readText(), file.toString())
         }
     }

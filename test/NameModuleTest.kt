@@ -71,7 +71,7 @@ class NameModuleTest : LumosTest() {
     """ expect "1\n"
 
     @Test
-    fun useImportsDecls() = this fileName "examples/user.lm" run """
+    fun useImportsDecls() = this fileName "examples/no-manifest/algorithms/user.lm" run """
     use list = "list.lm"
     act main -> i32 {
         var xs = list.ListI32#{ buf: array(2), len: 0 }
@@ -89,7 +89,7 @@ class NameModuleTest : LumosTest() {
             use list = "list.lm"
             act main -> i32 { val x = list.helper(1) ; return 0 }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src, "examples/user.lm") }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src, "examples/no-manifest/algorithms/user.lm") }
         assertTrue(err.diagnostics.any { it.message.contains("未导出") })
     }
 
@@ -238,7 +238,7 @@ act main() -> i32 { print(mymod.h()) ; return 0 }
             use "nope.lm"
             act main -> i32 { return 0 }
         """.trimIndent()
-        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src, "examples/user.lm") }
+        val err = assertFailsWith<CompileError> { Compiler().emitLlvm(src, "examples/no-manifest/algorithms/user.lm") }
         assertTrue(err.diagnostics.any { it.message.contains("找不到文件") })
     }
 

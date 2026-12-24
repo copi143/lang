@@ -1,0 +1,5 @@
+src = "greet.lm"
+
+[package]
+name = "greeter"
+version = "0.1.0"
