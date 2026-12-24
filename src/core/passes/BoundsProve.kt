@@ -52,7 +52,7 @@ class BoundsProve(private val program: CoreProgram) {
     /** 一次调用中被传给 rw/var 形参的裸名实参列表（可能被被调方重绑）。 */
     private fun callWrittenArgNames(call: CoreCallExpr): List<String> {
         val callee = call.callee as? CoreNameExpr ?: return emptyList()
-        val flags = (callee.symbol as? FunSymbol)?.paramKinds?.map { it != BindKind.Val }
+        val flags = (callee.symbol as? FunSymbol)?.paramKinds?.takeIf { it.isNotEmpty() }?.map { it != BindKind.Val }
             ?: nonValParamFlags[callee.name]
             ?: return emptyList()
         if (flags.none { it }) return emptyList()

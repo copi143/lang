@@ -1,12 +1,17 @@
 package lumos
 
 import lumos.ast.BindKind
+import lumos.ast.Color
+import lumos.ast.FunSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.CoreAssignStmt
 import lumos.ast.core.CoreBindStmt
 import lumos.ast.core.CoreBlock
 import lumos.ast.core.CoreBranch
+import lumos.ast.core.CoreCallExpr
 import lumos.ast.core.CoreDerefLValue
+import lumos.ast.core.CoreExpr
+import lumos.ast.core.CoreExprStmt
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreMultiBranch
 import lumos.ast.core.CoreNameExpr
@@ -165,6 +170,45 @@ class AliasFlowTest : LumosTest() {
         assertEquals(setOf("a"), facts["a"], "inner 消亡后,a 在两臂均为独占")
     }
 
+    private fun callStmt(name: String, paramKinds: List<BindKind>, args: List<CoreExpr>, ret: SemaType = CoreFlowTestUtils.i32): CoreStmt {
+        val fnTy = SemaType.Fun(args.map { it.type }, ret, Color.Fun)
+        val callee = CoreNameExpr(name, FunSymbol(name, fnTy, Color.Fun, paramKinds), fnTy, move = false, span = CoreFlowTestUtils.span)
+        return CoreExprStmt(CoreCallExpr(callee, args, ret, CoreFlowTestUtils.span), CoreFlowTestUtils.span)
+    }
+
     @Test
-    fun testCaseCount() = assertTestCaseCount(9)
+    fun callWritebackInvalidatesAliasFacts() {
+        // var 指针/盒实参写回可能把调用方变量重绑到任意对象(甚至别名到其他
+        // 实参),调用后不能继续宣称任何精确别名组。
+        val facts = exitFacts(
+            CoreBindStmt(BindKind.Var, "a", CoreFlowTestUtils.mutNew(1, CoreFlowTestUtils.i32), CoreFlowTestUtils.span),
+            CoreBindStmt(BindKind.Var, "b", CoreFlowTestUtils.mutNew(2, CoreFlowTestUtils.i32), CoreFlowTestUtils.span),
+            callStmt(
+                "replace",
+                listOf(BindKind.Var, BindKind.Val),
+                listOf(
+                    CoreFlowTestUtils.name("a", CoreFlowTestUtils.mutI32),
+                    CoreFlowTestUtils.name("b", CoreFlowTestUtils.mutI32),
+                ),
+            ),
+        )
+        assertNull(facts["a"], "写回实参 a 的别名关系未知")
+        assertNull(facts["b"], "b 可能被写回后的 a 别名,不能继续独占")
+    }
+
+    @Test
+    fun scalarVarCallKeepsAliasFacts() {
+        // 标量 var 参数写回不改变指针/盒别名关系,不应误清空事实。
+        val facts = exitFacts(
+            CoreBindStmt(BindKind.Var, "a", CoreFlowTestUtils.mutNew(1, CoreFlowTestUtils.i32), CoreFlowTestUtils.span),
+            CoreBindStmt(BindKind.Var, "b", CoreFlowTestUtils.mutNew(2, CoreFlowTestUtils.i32), CoreFlowTestUtils.span),
+            CoreBindStmt(BindKind.Var, "k", CoreFlowTestUtils.intLit(0), CoreFlowTestUtils.span),
+            callStmt("bump", listOf(BindKind.Var), listOf(CoreFlowTestUtils.name("k", CoreFlowTestUtils.i32))),
+        )
+        assertEquals(setOf("a"), facts["a"])
+        assertEquals(setOf("b"), facts["b"])
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(11)
 }

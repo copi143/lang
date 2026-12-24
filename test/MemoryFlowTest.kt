@@ -5,6 +5,7 @@ import lumos.ast.BindKind
 import lumos.ast.BuiltinSymbol
 import lumos.ast.Color
 import lumos.ast.SemaType
+import lumos.ast.core.CoreAssignStmt
 import lumos.ast.core.CoreBindStmt
 import lumos.ast.core.CoreBlock
 import lumos.ast.core.CoreBranch
@@ -15,6 +16,7 @@ import lumos.ast.core.CoreFrame
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreMultiBranch
 import lumos.ast.core.CoreNameExpr
+import lumos.ast.core.CoreNameLValue
 import lumos.ast.core.CoreProgram
 import lumos.ast.core.CoreStmt
 import lumos.ast.core.CoreZeroExpr
@@ -91,7 +93,27 @@ class MemoryFlowTest : LumosTest() {
     @Test
     fun branchConvergencePasses() {
         val cond = CoreNameExpr("k", LocalSymbol("k", CoreFlowTestUtils.i32, BindKind.Val), CoreFlowTestUtils.i32, move = false, span = CoreFlowTestUtils.span)
+        val mTarget = CoreNameLValue("m", null, CoreFlowTestUtils.span)
         MemoryFlow(CoreFlowTestUtils.programOf(
+            CoreBindStmt(BindKind.Val, "k", CoreFlowTestUtils.intLit(1), CoreFlowTestUtils.span),
+            // 外层 m 初始未初始化(未知来源),两分支都把它重绑成新盒后合流。
+            CoreBindStmt(BindKind.Var, "m", CoreFlowTestUtils.name("missing", CoreFlowTestUtils.mutI32), CoreFlowTestUtils.span),
+            CoreMultiBranch(
+                branches = listOf(
+                    CoreBranch(cond, CoreBlock(listOf(CoreAssignStmt(mTarget, CoreFlowTestUtils.mutNew(1, CoreFlowTestUtils.i32), CoreFlowTestUtils.span)), CoreFlowTestUtils.span), CoreFlowTestUtils.span),
+                ),
+                elseBlock = CoreBlock(listOf(CoreAssignStmt(mTarget, CoreFlowTestUtils.mutNew(2, CoreFlowTestUtils.i32), CoreFlowTestUtils.span)), CoreFlowTestUtils.span),
+                span = CoreFlowTestUtils.span,
+            ),
+            CoreExprStmt(CoreFlowTestUtils.deref("m", CoreFlowTestUtils.mutI32), CoreFlowTestUtils.span),
+        )).verify()
+    }
+
+    @Test
+    fun branchLocalBindingDoesNotLeak() {
+        // 分支块内新声明的局部盒在出口消亡,不能泄漏成外层已初始化事实。
+        val cond = CoreNameExpr("k", LocalSymbol("k", CoreFlowTestUtils.i32, BindKind.Val), CoreFlowTestUtils.i32, move = false, span = CoreFlowTestUtils.span)
+        val program = CoreFlowTestUtils.programOf(
             CoreBindStmt(BindKind.Val, "k", CoreFlowTestUtils.intLit(1), CoreFlowTestUtils.span),
             CoreMultiBranch(
                 branches = listOf(
@@ -101,7 +123,9 @@ class MemoryFlowTest : LumosTest() {
                 span = CoreFlowTestUtils.span,
             ),
             CoreExprStmt(CoreFlowTestUtils.deref("m", CoreFlowTestUtils.mutI32), CoreFlowTestUtils.span),
-        )).verify()
+        )
+        val error = runCatching { MemoryFlow(program).verify() }.exceptionOrNull()
+        assertTrue(error is InternalCompilerError, "分支局部绑定不得泄漏到分支外: $error")
     }
 
     /** fail-closed:悬空盒名(无任何构造来源)的解引用抛内部错误——语言不变量破坏是编译器 bug 级。 */
@@ -233,5 +257,19 @@ class MemoryFlowTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(11)
+    fun lambdaMutParamIsInitialized() {
+        // lambda 的 mut 形参按语言不变量恒已初始化,不能因未登记事实而 fail-closed。
+        val src = """
+            act main -> i32 {
+                val f = lambda { *x: mut[i32] -> x[] }
+                val a = mut(5)
+                print(f(a))
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("5\n", runProgram(src))
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(13)
 }

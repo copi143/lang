@@ -76,19 +76,15 @@ internal class MemoryFlow(private val program: CoreProgram) : StructuredFlow<Set
 
         is CoreMultiBranch -> {
             var acc: Set<String>? = null
-            // 分支内 bind 是分支局部(影子)绑定:若外层已有同名绑定,出口恢复
-            // 外层入口事实(否则内层非盒影子会把外层盒名的事实抹掉)。
+            var fallthrough = f
+            // 分支块是词法作用域:新局部在出口消亡,同名影子恢复入口事实;
+            // 条件求值本身可能有副作用,后续分支与 else 从条件后事实出发。
             for (b in stmt.branches) {
-                val cf = flowExpr(b.cond, f)
-                val bf = flowBlock(b.block, cf)
-                val shadowed = directDeclaredNames(b.block).intersect(f)
-                acc = meet(acc, (bf - shadowed) + f.intersect(shadowed))
+                val cf = flowExpr(b.cond, fallthrough)
+                acc = meet(acc, flowScopedBlock(b.block, cf))
+                fallthrough = cf
             }
-            val ef = stmt.elseBlock?.let { block ->
-                val bf = flowBlock(block, f)
-                val shadowed = directDeclaredNames(block).intersect(f)
-                (bf - shadowed) + f.intersect(shadowed)
-            } ?: f
+            val ef = stmt.elseBlock?.let { flowScopedBlock(it, fallthrough) } ?: fallthrough
             meet(acc, ef)
         }
 
@@ -205,18 +201,26 @@ internal class MemoryFlow(private val program: CoreProgram) : StructuredFlow<Set
         }
         is CoreLambdaExpr -> {
             // 捕获是值快照:捕获的盒已初始化,外层事实可继承(体内只读捕获盒,
-            // 不能重绑外层绑定);体内构造的初始化是局部的,出 lambda 消亡。
-            val bf = flowBlock(expr.body, f)
+            // 不能重绑外层绑定);lambda 形参遮蔽同名外层绑定,且 mut 形参按
+            // 语言不变量恒已初始化。体内构造的初始化是局部的,出 lambda 消亡。
+            var entry = f
+            for ((pname, ptype) in expr.params) {
+                entry = entry - pname
+                if (ptype is SemaType.Mut) entry = entry + pname
+            }
+            val bf = flowBlock(expr.body, entry)
             if (expr.tailExpr != null) flowExpr(expr.tailExpr, bf)
             f
         }
         is CoreMatchExpr -> {
-            var s = flowExpr(expr.scrutinee, f)
+            var fallthrough = flowExpr(expr.scrutinee, f)
+            var acc: Set<String>? = null
             for (arm in expr.arms) {
-                val gf = arm.guard?.let { flowExpr(it, s) } ?: s
-                s = flowExpr(arm.result, gf)
+                val gf = arm.guard?.let { flowExpr(it, fallthrough) } ?: fallthrough
+                acc = meet(acc, flowExpr(arm.result, gf))
+                fallthrough = gf
             }
-            s
+            acc ?: fallthrough
         }
         is CoreIfExpr -> {
             val cf = flowExpr(expr.cond, f)
@@ -231,7 +235,7 @@ internal class MemoryFlow(private val program: CoreProgram) : StructuredFlow<Set
             for (a in expr.args) s = flowExpr(a, s)
             s
         }
-        is CoreCatchExpr -> flowExpr(expr.right, flowExpr(expr.left, f))
+        is CoreCatchExpr -> meet(flowExpr(expr.left, f), flowExpr(expr.right, f))
         is CoreTagExpr -> flowExpr(expr.value, f)
         is CorePayloadExpr -> flowExpr(expr.value, f)
         is CoreDispatchCall -> {

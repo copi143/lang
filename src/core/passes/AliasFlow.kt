@@ -1,6 +1,8 @@
 package lumos.core.passes
 
+import lumos.ast.BindKind
 import lumos.ast.BuiltinSymbol
+import lumos.ast.FunSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.*
 
@@ -34,6 +36,27 @@ internal class AliasFlow(
     private val onCall: ((CoreCallExpr, AliasFacts) -> Unit)? = null,
 ) : StructuredFlow<AliasFacts>(maxRounds = 8) {
 
+    /** 函数名 → 各形参是否非 Val(var/rw 实参写回可能改变调用方别名关系)。 */
+    private val nonValParamFlags: Map<String, List<Boolean>> =
+        program.functions.associate { fn -> fn.name to fn.params.map { it.kind != BindKind.Val } }
+
+    private fun callWrittenArgIndices(call: CoreCallExpr): List<Int> {
+        val callee = call.callee as? CoreNameExpr ?: return emptyList()
+        val flags = when (val sym = callee.symbol) {
+            is FunSymbol -> sym.paramKinds.takeIf { it.isNotEmpty() }?.map { it != BindKind.Val }
+                ?: nonValParamFlags[callee.name] ?: return emptyList()
+            null -> nonValParamFlags[callee.name] ?: return emptyList()
+            else -> return emptyList()
+        }
+        if (flags.none { it }) return emptyList()
+        return call.args.indices.filter { i ->
+            flags.getOrNull(i) == true && call.args[i] is CoreNameExpr
+        }
+    }
+
+    private fun aliasRelevant(type: SemaType): Boolean =
+        type is SemaType.Mut || type is SemaType.Ptr || type is SemaType.Addr || type is SemaType.Array
+
     /** 逐函数扫描并返回出口事实快照:函数名 → (名字 → 别名组成员集)。 */
     fun scan(): Map<String, Map<String, Set<String>>> {
         val out = LinkedHashMap<String, Map<String, Set<String>>>()
@@ -64,17 +87,20 @@ internal class AliasFlow(
 
         is CoreMultiBranch -> {
             var acc: AliasFacts? = null
+            var fallthrough = f
             for (b in stmt.branches) {
-                val cf = flowExpr(b.cond, f)
+                val cf = flowExpr(b.cond, fallthrough)
                 val bf = flowBlock(b.block, cf)
                 // 每条路径先结束自己的词法作用域,再合流:局部别名消亡不应
                 // 抹掉外层事实,分歧组也不能靠逐成员交集伪造成独占事实。
                 acc = meet(acc, leaveScope(b.block, cf, bf))
+                // 条件求值本身可能有写回/副作用,后续分支与 else 都从条件后事实出发。
+                fallthrough = cf
             }
             val ef = stmt.elseBlock?.let {
-                val bf = flowBlock(it, f)
-                leaveScope(it, f, bf)
-            } ?: f
+                val bf = flowBlock(it, fallthrough)
+                leaveScope(it, fallthrough, bf)
+            } ?: fallthrough
             meet(acc, ef)
         }
 
@@ -118,18 +144,10 @@ internal class AliasFlow(
                 val callee = value.callee as? CoreNameExpr
                 val isView = callee?.name == "view" && callee.symbol is BuiltinSymbol &&
                     (value.type is SemaType.Ptr || value.type is SemaType.Addr)
+                // view 每次物化都分配并拷贝到新的连续缓冲:结果是新的独占指针,
+                // 与源数组/其他 view 调用都不别名(只有后续名字转移才共享组)。
                 if (!isView) return detached
-                when (val base = value.args.firstOrNull()) {
-                    // 同一数组名物化出的视图共享底层存储:以数组名为组锚点。
-                    is CoreNameExpr -> {
-                        val members = aliasOf(evaluated, base.name) ?: setOf(base.name)
-                        joinGroup(detached, name, members)
-                    }
-                    // 数组字面量每次求值都是新数组:视图独占。
-                    is CoreArrayLit -> detached + (name to setOf(name))
-                    // 其他基址表达式可能重复指向同一存储:保守未知。
-                    else -> detached
-                }
+                detached + (name to setOf(name))
             }
             // 其他形态(非盒值/未知盒表达式)脱离别名事实。
             else -> detached
@@ -189,6 +207,12 @@ internal class AliasFlow(
             var s = flowExpr(expr.callee, f)
             for (a in expr.args) s = flowExpr(a, s)
             if (recording) onCall?.invoke(expr, s)
+            // var/rw 实参写回可能把调用方变量重绑到任意盒/指针(甚至别名到
+            // 其他实参),调用后无法再维持任何精确别名组:整体保守失效。
+            val written = callWrittenArgIndices(expr)
+            if (written.any { aliasRelevant(expr.args[it].type) }) {
+                s = emptyMap()
+            }
             s
         }
         is CoreDispatchCall -> {
@@ -197,18 +221,24 @@ internal class AliasFlow(
             s
         }
         is CoreLambdaExpr -> {
-            // 捕获是值快照:别名组不跨 lambda 传递(体内别名关系独立陈述)
-            flowBlock(expr.body, emptyMap())
-            if (expr.tailExpr != null) flowExpr(expr.tailExpr, emptyMap())
+            // 捕获是值快照:只把被捕获名字的别名事实带进 lambda 体;
+            // lambda 形参遮蔽同名外层绑定,不得继承外层事实。
+            val captured = LinkedHashMap<String, Set<String>>()
+            for (cap in expr.captures) f[cap.name]?.let { captured[cap.name] = it }
+            for ((pname, _) in expr.params) captured.remove(pname)
+            val bf = flowBlock(expr.body, captured)
+            if (expr.tailExpr != null) flowExpr(expr.tailExpr, bf)
             f
         }
         is CoreMatchExpr -> {
-            var s = flowExpr(expr.scrutinee, f)
+            var fallthrough = flowExpr(expr.scrutinee, f)
+            var acc: AliasFacts? = null
             for (arm in expr.arms) {
-                val gf = arm.guard?.let { flowExpr(it, s) } ?: s
-                s = flowExpr(arm.result, gf)
+                val gf = arm.guard?.let { flowExpr(it, fallthrough) } ?: fallthrough
+                acc = meet(acc, flowExpr(arm.result, gf))
+                fallthrough = gf
             }
-            s
+            acc ?: fallthrough
         }
         is CoreIfExpr -> {
             val cf = flowExpr(expr.cond, f)
@@ -230,7 +260,7 @@ internal class AliasFlow(
             for (a in expr.args) s = flowExpr(a, s)
             s
         }
-        is CoreCatchExpr -> flowExpr(expr.right, flowExpr(expr.left, f))
+        is CoreCatchExpr -> meet(flowExpr(expr.left, f), flowExpr(expr.right, f))
         is CoreTagExpr -> flowExpr(expr.value, f)
         is CorePayloadExpr -> flowExpr(expr.value, f)
     }
