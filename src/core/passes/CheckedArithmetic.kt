@@ -20,6 +20,7 @@ import lumos.proof.range.RangeAnalysis
 import lumos.proof.range.RangeEnvironment
 import lumos.proof.range.RangeFact
 import lumos.proof.range.RangeProofBackend
+import lumos.proof.range.hasSideEffects
 import lumos.shared.diag.Span
 import java.math.BigInteger
 
@@ -44,7 +45,8 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     private fun callWrittenArgNames(call: CoreCallExpr): List<String> {
         val callee = call.callee as? CoreNameExpr ?: return emptyList()
         val flags = when (val sym = callee.symbol) {
-            is FunSymbol -> sym.paramKinds.map { it != BindKind.Val }
+            is FunSymbol -> sym.paramKinds.takeIf { it.isNotEmpty() }?.map { it != BindKind.Val }
+                ?: nonValParamFlags[callee.name] ?: return emptyList()
             null -> nonValParamFlags[callee.name] ?: return emptyList()
             else -> return emptyList()
         }
@@ -54,6 +56,42 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             if (flags.getOrNull(i) == true) (arg as? CoreNameExpr)?.name?.let(out::add)
         }
         return out
+    }
+
+    /** 调用实参中类型为 mut 盒的裸名:被调方即使形参是 Val 也能写盒内容
+     *  (如把盒内数组换成更短的),调用后所有 mut 盒的数组长度事实必须失效。 */
+    private fun callMutArgNames(call: CoreCallExpr): List<String> =
+        call.args.mapNotNull { arg ->
+            (arg as? CoreNameExpr)?.takeIf { it.type is SemaType.Mut }?.name
+        }
+
+    private fun hasMutCallArg(stmt: CoreWhileStmt): Boolean {
+        var found = false
+        object : CoreWalk() {
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreCallExpr && expr.args.any { it.type is SemaType.Mut }) found = true
+                super.walkExpr(expr)
+            }
+        }.apply {
+            walkExpr(stmt.cond)
+            walkBlock(stmt.body)
+            stmt.step?.let(::walkBlock)
+        }
+        return found
+    }
+
+    private fun invalidateMutBoxFacts(env: RangeEnvironment): RangeEnvironment {
+        var e = env
+        for (name in env.names()) {
+            val f = env[name] ?: continue
+            if (f.type is SemaType.Mut) {
+                e = e.with(
+                    name, f.type, RangeEnvironment.fullRange(f.type),
+                    arrayLength = null, immutable = f.immutable, fresh = true,
+                )
+            }
+        }
+        return e
     }
 
     /** MemoryFlow 已初始化的 mut 盒名集合(本函数),作为 mut 数组下标证明的
@@ -211,7 +249,12 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         val converged = convergedRanges(stmt)
         // 循环域内被赋值/调用写回的名字:循环体内跨迭代事实失效(数组长度清空、
         // 换 epoch 使引用它的条件事实失效),循环后也按入口快照重置。
-        val rebinds = rebindsIn(stmt)
+        val rebinds = rebindsIn(stmt).toMutableSet()
+        if (hasMutCallArg(stmt)) {
+            for (name in environment.names()) {
+                if (environment[name]?.type is SemaType.Mut) rebinds += name
+            }
+        }
         // 循环前入口环境(未 widenAll):基例验证与归纳步模拟的起点——i 的初值
         // 事实(var i = 0)此时仍有效,循环内证明环境则用 widenAll 后的。
         val preWiden = environment
@@ -225,10 +268,9 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         }
         for ((name, range) in converged) {
             val f = environment[name] ?: continue
-            val joined = environment[name]?.range?.let { it.union(range) } ?: range
+            val clamped = (f.type as? SemaType.Bits)?.let { range.clampTo(it) } ?: continue
             environment = environment.with(
-                name, f.type, joined, environment.validCondition(name), f.arrayLength, f.immutable,
-                conditionDeps = environment.conditionDeps(name),
+                name, f.type, clamped, arrayLength = f.arrayLength, immutable = f.immutable, fresh = true,
             )
         }
         for (active in inductionFacts) {
@@ -298,6 +340,9 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
      */
     private fun verifyInvariant(stmt: CoreWhileStmt, entryEnv: RangeEnvironment): Boolean {
         val invariant = stmt.invariant ?: return false
+        // 循环条件里的调用写回/赋值每轮都会改变变量事实,当前模拟未建模其
+        // 副作用,保守不证明(保留运行时 assert)。
+        if (hasSideEffects(stmt.cond)) return false
         val entry = entryEnv.narrow(stmt.cond, truth = true)
         // 基例:循环前环境 + 循环条件为真下,不变量成立。
         if (!provesInEnv(entry, invariant)) return false
@@ -513,8 +558,9 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             if (env.names().any { it in rebinds && !it.contains('$') }) null else env
         }
         is CoreExprStmt -> simulateExprEffects(stmt.expr, env)
-        is CoreExitStmt -> stmt.value?.let { simulateExprEffects(it, env) } ?: env
-        is CoreBreakStmt, is CoreContinueStmt -> env
+        // 控制流出口/跳转后的语句不可达:不能继续模拟(否则 continue 后的
+        // 不可达赋值会覆盖真实回边状态,使 invariant 被错误证明)。
+        is CoreExitStmt, is CoreBreakStmt, is CoreContinueStmt -> null
         is CoreForStmt -> null
     }
 
@@ -539,7 +585,8 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     /** 表达式求值对环境的副作用:调用写回与块内赋值;无法建模返回 null。 */
     private fun simulateExprEffects(expr: CoreExpr, env: RangeEnvironment): RangeEnvironment? = when (expr) {
         is CoreNameExpr, is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
-        is CoreZeroExpr, is CoreFnAddrExpr, is CoreTrapExpr -> env
+        is CoreZeroExpr, is CoreFnAddrExpr -> env
+        is CoreTrapExpr -> null
         is CoreTagExpr -> simulateExprEffects(expr.value, env)
         is CorePayloadExpr -> simulateExprEffects(expr.value, env)
         is CoreUnaryMinus -> simulateExprEffects(expr.inner, env)
@@ -592,7 +639,7 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             e
         }
         is CoreBlockExpr -> simulateScopedBlock(expr.block, env)
-        is CoreFailExpr -> expr.value?.let { simulateExprEffects(it, env) } ?: env
+        is CoreFailExpr -> null
         is CoreLambdaExpr -> env
         is CoreIfExpr, is CoreMatchExpr, is CoreCatchExpr -> null
     }
@@ -606,6 +653,7 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                 arrayLength = null, immutable = false, fresh = true,
             )
         }
+        if (call.args.any { it.type is SemaType.Mut }) e = invalidateMutBoxFacts(e)
         return e
     }
 
@@ -633,6 +681,8 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
      * 保守走原路径。continue 停滞与分支内更新都保持单调,break 提前退出不影响。
      */
     private fun inductionFact(stmt: CoreWhileStmt): InductionFact? {
+        // 调用收到 mut 盒实参可能改写盒内数组长度等事实,归纳前提不再稳定。
+        if (hasMutCallArg(stmt)) return null
         val cond = conditionOf(stmt.cond) as? CoreBinaryExpr ?: return null
         // 候选解释:循环变量在左侧(op 原样)或在右侧(等价翻向,`n > i` ≡ `i < n`)。
         // 两侧皆名字时按序尝试、取第一个通过全部守卫的候选——错误解释被既有
@@ -722,29 +772,63 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
      * (沿用 rebindsIn 守卫)。
      */
     private fun convergedRanges(stmt: CoreWhileStmt): Map<String, Range> {
+        if (hasMutCallArg(stmt)) return emptyMap()
         val cond = conditionOf(stmt.cond) as? CoreBinaryExpr ?: return emptyMap()
         // 循环域内被改写的整数变量集合(循环变量 + 累积变量,排除 ANF 临时名)。
         val updatesBy = LinkedHashMap<String, MutableList<CoreExpr>>()
         val order = mutableListOf<String>()
+        val locals = HashMap<String, CoreExpr>()
+        val bindingCount = HashMap<String, Int>()
+        var nestedLoop = false
         val collect = object : CoreWalk() {
             override fun walkStmt(s: CoreStmt) {
-                (s as? CoreAssignStmt)?.let {
-                    val target = (it.target as? CoreNameLValue)?.name
-                    if (target != null && !target.contains('$') && environment[target]?.type is SemaType.Bits) {
-                        updatesBy.getOrPut(target) { mutableListOf() }.add(it.value)
-                        if (target !in order) order += target
+                when (s) {
+                    is CoreBindStmt -> {
+                        locals[s.name] = s.value
+                        bindingCount[s.name] = (bindingCount[s.name] ?: 0) + 1
                     }
+                    is CoreAssignStmt -> {
+                        val target = (s.target as? CoreNameLValue)?.name
+                        if (target != null && !target.contains('$') && environment[target]?.type is SemaType.Bits) {
+                            updatesBy.getOrPut(target) { mutableListOf() }.add(s.value)
+                            if (target !in order) order += target
+                        }
+                    }
+                    is CoreWhileStmt, is CoreForStmt -> nestedLoop = true
+                    else -> Unit
                 }
                 super.walkStmt(s)
             }
         }
         collect.walkBlock(stmt.body)
         stmt.step?.let(collect::walkBlock)
+        // 嵌套循环内赋值可能每轮重复任意次,单次转移会低估;整体放弃。
+        if (nestedLoop) return emptyMap()
         if (updatesBy.isEmpty()) return emptyMap()
+        // ANF 把更新表达式先绑到临时名(`i = __anf$1`):解析单赋值绑定,
+        // 否则转移函数只看到未知临时名而退化为全域。
+        val resolvable = HashMap<String, CoreExpr>()
+        val ambiguous = mutableSetOf<String>()
+        for ((name, count) in bindingCount) {
+            if (count == 1) resolvable[name] = locals.getValue(name) else ambiguous += name
+        }
+        for ((name, updates) in updatesBy) {
+            updatesBy[name] = updates.map { update ->
+                resolveThrough(update, resolvable, ambiguous, depth = 0) ?: return emptyMap()
+            }.toMutableList()
+        }
         // 条件界名字在循环域内被改写则放弃:界被改写后每轮收窄基于不同界,
         // 收敛区间失真(同归纳守卫的 rebindsIn 纪律)。
         val rebinds = rebindsIn(stmt)
-        if (namesIn(cond).any { it in rebinds }) return emptyMap()
+        // 条件/更新表达式引用了循环域内被改写、但不在联合迭代跟踪集内的名字
+        // (如条件里的写回、$ 临时或非整数变量):其值跨迭代不可建模,放弃。
+        val untracked = rebinds - updatesBy.keys
+        if (namesIn(cond).any { it in untracked }) return emptyMap()
+        for (updates in updatesBy.values) {
+            for (update in updates) {
+                if (namesIn(update).any { it in untracked }) return emptyMap()
+            }
+        }
         // 调用写回的名字无法静态建模(写回值任意),出现即整体放弃。
         val writtenBack = mutableSetOf<String>()
         val wb = object : CoreWalk() {
@@ -753,6 +837,7 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                 super.walkExpr(e)
             }
         }
+        wb.walkExpr(stmt.cond)
         wb.walkBlock(stmt.body)
         stmt.step?.let(wb::walkBlock)
         if (writtenBack.isNotEmpty()) return emptyMap()
@@ -770,8 +855,14 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             for (name in order) {
                 val range = jointTransfer(name, current, updatesBy.getValue(name)) ?: return emptyMap()
                 // 以转移结果为该变量事实,收窄循环条件为真——不满足条件的值不可能在 body 执行点。
-                val fact = environment[name] ?: return emptyMap()
-                val narrowedEnv = environment.with(name, fact.type, range, fact.condition, fact.arrayLength, fact.immutable)
+                // 收窄必须看到全部被跟踪变量的当前联合区间(不能只看单变量+循环前事实)。
+                var local = environment
+                for ((n, r) in current) {
+                    val f = environment[n] ?: continue
+                    local = local.with(n, f.type, r, f.condition, f.arrayLength, f.immutable, fresh = true)
+                }
+                val fact = local[name] ?: return emptyMap()
+                val narrowedEnv = local.with(name, fact.type, range, fact.condition, fact.arrayLength, fact.immutable, fresh = true)
                 val bounded = narrowedEnv.narrow(cond, truth = true)[name]?.range ?: return emptyMap()
                 val next = current[name]!!.union(bounded)
                 if (next != current[name]) {
@@ -1247,6 +1338,7 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                 )
             }
         }
+        if (expr.args.any { it.type is SemaType.Mut }) environment = invalidateMutBoxFacts(environment)
         // ffi 指针权限(阶段 2,notAlias 数据流检查)由 FfiPermissionCheck pass 统一处理
         // (作用于全部函数,不只 @checked;本函数仅做算术值域证明)。
         return pre to lowered

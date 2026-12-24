@@ -2,6 +2,8 @@ package lumos.proof.range
 
 import lumos.ast.BinOp
 import lumos.ast.BindKind
+import lumos.ast.BuiltinSymbol
+import lumos.ast.FunSymbol
 import lumos.ast.LocalSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.*
@@ -437,30 +439,98 @@ internal class RangeProofBackend(private val analysis: RangeAnalysis) : ProofBac
     override fun prove(request: ProofRequest): ProofResult = analysis.prove(request)
 }
 
+/** 条件求值是否可能改变变量事实:调用写回或赋值。 */
+internal fun hasSideEffects(expr: CoreExpr): Boolean = when (expr) {
+    is CoreCallExpr -> callMayWriteBack(expr) || hasSideEffects(expr.callee) || expr.args.any(::hasSideEffects)
+    is CoreBinaryExpr -> hasSideEffects(expr.left) || hasSideEffects(expr.right)
+    is CoreUnaryMinus -> hasSideEffects(expr.inner)
+    is CoreCastExpr -> hasSideEffects(expr.inner) || (expr.dynBound?.let(::hasSideEffects) ?: false)
+    is CoreFieldExpr -> hasSideEffects(expr.receiver)
+    is CoreIndexExpr -> hasSideEffects(expr.receiver) || hasSideEffects(expr.index)
+    is CoreDerefExpr -> hasSideEffects(expr.receiver)
+    is CoreMutNewExpr -> hasSideEffects(expr.value)
+    is CoreTagExpr -> hasSideEffects(expr.value)
+    is CorePayloadExpr -> hasSideEffects(expr.value)
+    is CoreArrayLit -> expr.elements.any(::hasSideEffects)
+    is CoreMapLit -> expr.entries.any { hasSideEffects(it.first) || hasSideEffects(it.second) }
+    is CoreNewExpr -> expr.fields.any { hasSideEffects(it.second) }
+    is CoreResultExpr -> expr.args.any(::hasSideEffects)
+    is CoreDispatchCall -> true
+    is CoreIfExpr -> hasSideEffects(expr.cond) || blockHasSideEffects(expr.thenBlock) ||
+        (expr.elseBlock?.let(::blockHasSideEffects) ?: false)
+    is CoreBlockExpr -> blockHasSideEffects(expr.block)
+    is CoreMatchExpr -> hasSideEffects(expr.scrutinee) || expr.arms.any {
+        (it.guard?.let(::hasSideEffects) ?: false) || hasSideEffects(it.result)
+    }
+    is CoreCatchExpr -> hasSideEffects(expr.left) || hasSideEffects(expr.right)
+    is CoreFailExpr -> expr.value?.let(::hasSideEffects) ?: false
+    is CoreLambdaExpr -> false
+    else -> false
+}
+
+private fun callMayWriteBack(expr: CoreCallExpr): Boolean {
+    if (expr.args.isEmpty()) return false
+    // mut 盒实参即使形参是 Val 也能被写盒内容(数组长度等事实可能变化)。
+    if (expr.args.any { it.type is SemaType.Mut }) return true
+    val callee = expr.callee as? CoreNameExpr
+    return when (val sym = callee?.symbol) {
+        is BuiltinSymbol -> false
+        is FunSymbol -> sym.paramKinds.isEmpty() || sym.paramKinds.any { it != BindKind.Val }
+        else -> true
+    }
+}
+
+private fun blockHasSideEffects(block: CoreBlock): Boolean = block.stmts.any(::stmtHasSideEffects)
+
+private fun stmtHasSideEffects(stmt: CoreStmt): Boolean = when (stmt) {
+    is CoreAssignStmt -> true
+    is CoreBindStmt -> hasSideEffects(stmt.value)
+    is CoreExprStmt -> hasSideEffects(stmt.expr)
+    is CoreExitStmt -> stmt.value?.let(::hasSideEffects) ?: false
+    is CoreMultiBranch -> stmt.branches.any { hasSideEffects(it.cond) || blockHasSideEffects(it.block) } ||
+        (stmt.elseBlock?.let(::blockHasSideEffects) ?: false)
+    is CoreWhileStmt -> hasSideEffects(stmt.cond) || blockHasSideEffects(stmt.body) ||
+        (stmt.step?.let(::blockHasSideEffects) ?: false)
+    is CoreForStmt -> hasSideEffects(stmt.start) || (stmt.end?.let(::hasSideEffects) ?: false) ||
+        blockHasSideEffects(stmt.body)
+    is CoreScopeStmt -> blockHasSideEffects(stmt.block)
+    is CoreBreakStmt, is CoreContinueStmt -> false
+}
+
 private fun narrowCondition(cond: CoreExpr, truth: Boolean, env: RangeEnvironment): RangeEnvironment {
     if (cond is lumos.ast.core.CoreBlockExpr) {
+        val parent = env
         var scoped = env
+        val shadows = HashMap<String, RangeFact?>()
         var last: CoreExpr? = null
         for (stmt in cond.block.stmts) {
             when (stmt) {
                 is lumos.ast.core.CoreBindStmt -> {
                     val value = stmt.value
+                    // 条件块内的调用写回/赋值会改变外层事实,不能按纯绑定收窄。
+                    if (hasSideEffects(value)) return env
                     val condition = when (value) {
                         is CoreBinaryExpr -> value
                         is CoreNameExpr -> scoped.validCondition(value.name)
                         else -> null
                     }
                     val deps = if (condition != null && value is CoreNameExpr) scoped.conditionDeps(value.name) else null
+                    if (stmt.name !in shadows) shadows[stmt.name] = scoped[stmt.name]
                     scoped = scoped.with(
                         stmt.name, value.type, RangeAnalysis(scoped).rangeOf(value), condition,
                         immutable = stmt.kind == BindKind.Val, fresh = true, conditionDeps = deps,
                     )
                 }
-                is lumos.ast.core.CoreExprStmt -> last = stmt.expr
+                is lumos.ast.core.CoreExprStmt -> {
+                    if (hasSideEffects(stmt.expr)) return env
+                    last = stmt.expr
+                }
                 else -> return env
             }
         }
-        return last?.let { narrowCondition(it, truth, scoped) } ?: env
+        val narrowed = last?.let { narrowCondition(it, truth, scoped) } ?: scoped
+        val declared = cond.block.stmts.filterIsInstance<CoreBindStmt>().map { it.name }.toSet()
+        return narrowed.restoreScope(parent, declared, shadows)
     }
     if (cond is CoreNameExpr) {
         val nested = env.validCondition(cond.name) ?: return env

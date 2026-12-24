@@ -1339,7 +1339,7 @@ class CheckedArithmeticTest : LumosTest() {
                     var i = 0
                     while i < n {
                         b[i] = i
-                        if k > 4 { k = 1 }
+                        if k > 4 { k = k + 1 }
                         i = i + k
                     }
                 }
@@ -1404,7 +1404,7 @@ class CheckedArithmeticTest : LumosTest() {
                     var i = 0
                     while i < n {
                         b[i] = i
-                        if k > 8 { k = 2 }
+                        if k > 8 { k = k + 1 }
                         i = i + (k - 1)
                     }
                 }
@@ -2256,5 +2256,121 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(64)
+    fun checkedConvergedRangesProveNonMonotonicLoop() {
+        // 非单调但有界更新(i = 10 - i):归纳画像拒绝,区间不动点收敛应证明
+        // body 执行点 i 恒为 0,从而消除 b[i] 边界检查与 10 - i 溢出检查。
+        val src = """
+            @checked
+            fun f(a: [i32, 10]) -> i32 {
+                var b = a
+                var i = 0
+                while i < 10 {
+                    b[i] = i
+                    i = 10 - i
+                }
+                return b[0]
+            }
+            act main -> i32 { print(f(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0])); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        assertEquals(0, trapCount(core.functions.single { it.name == "f" }), "非单调但有界循环应由区间不动点证明")
+        assertEquals("0\n", runProgram(src))
+        assertEquals("0\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedInvariantRejectsUnreachableContinueState() {
+        // continue 之后的不可达赋值不得覆盖真实回边状态,否则 invariant 会被
+        // 错误证明并删除运行时 assert。
+        val src = """
+            @checked
+            fun f() -> i32 {
+                var i = 0
+                var first = true
+                var n = 0
+                while i < 20 invariant(i < 5) {
+                    i = 10
+                    if first {
+                        first = false
+                        continue
+                    }
+                    i = 0
+                    n = n + 1
+                    if n >= 2 { return 0 }
+                }
+                return 0
+            }
+            act main -> i32 { print(f()); return 0 }
+        """.trimIndent()
+        this runProc src trap "assertion failed"
+        val core = Compiler().lowerToCore(src)
+        assertTrue(trapCount(core.functions.single { it.name == "f" }) > 0, "含 continue 的 invariant 不可证明时必须保留运行时 assert")
+    }
+
+    @Test
+    fun checkedInvariantRejectsConditionCallWriteback() {
+        // 循环条件里的调用写回每轮都会改变变量,invariant 证明必须保守保留 assert。
+        val src = """
+            fun flip(var x: i32) -> bool { x = 10; return true }
+            @checked
+            fun f() -> i32 {
+                var x = 0
+                while flip(x) && x < 20 invariant(x < 5) {
+                }
+                return 0
+            }
+            act main -> i32 { print(f()); return 0 }
+        """.trimIndent()
+        this runProc src trap "assertion failed"
+        val core = Compiler().lowerToCore(src)
+        assertTrue(trapCount(core.functions.single { it.name == "f" }) > 0, "循环条件写回时 invariant 必须保留运行时 assert")
+    }
+
+    @Test
+    fun checkedMutBoxCallInvalidatesArrayLength() {
+        // mut 盒实参即使形参是 Val,被调方也能写盒内容(把数组换短);
+        // 调用后盒的数组长度事实必须失效,不能消除 box[4] 的边界检查。
+        val sources = listOf(
+            """
+            act shrink(p: mut[[i32]]) { p[] = array(2) }
+            @checked
+            act f() -> i32 {
+                var box = mut(array(5))
+                shrink(box)
+                return box[4]
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+            """
+            act shrink(p: mut[[i32]]) { p[] = array(2) }
+            @checked
+            act f() -> i32 {
+                var box = mut(array(5))
+                val alias = box
+                shrink(alias)
+                return box[4]
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+        )
+        for (src in sources) {
+            this runProc src.trimIndent() trap "index out of bounds"
+            val core = Compiler().lowerToCore(src.trimIndent())
+            val proven = mutableListOf<Boolean>()
+            object : CoreWalk() {
+                override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                    if (expr is lumos.ast.core.CoreIndexExpr) proven += expr.boundsProven
+                    super.walkExpr(expr)
+                }
+                override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                    if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                    super.walkLValue(lvalue)
+                }
+            }.walkBlock(core.functions.single { it.name == "f" }.body)
+            assertTrue(proven.isNotEmpty() && proven.any { !it }, "mut 盒调用后数组长度事实必须失效: $proven")
+        }
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(68)
 }
