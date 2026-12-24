@@ -152,6 +152,95 @@ class SlotResolveTest : LumosTest() {
     }
 
     @Test
+    fun paramSymbolUseResolvesToParamSlotDespiteShadowingLocal() {
+        // 签名语境(如 @ensures)对形参的引用带 ParamSymbol:函数体内同名局部
+        // 影子绑定不得把形参引用吞到局部槽——否则出口检查会读错值(ensures
+        // 可能被局部值静默满足/违反)。
+        val src = """
+            @checked
+            @ensures(result >= param)
+            fun f(param: i32) -> i32 {
+                val param = 0
+                return 0
+            }
+            act main -> i32 { print(f(5)); return 0 }
+        """.trimIndent()
+        val fn = toCore(src).functions.single { it.name == "f" }
+        val paramSlot = fn.params.single().slotId
+        assertNotNull(paramSlot)
+        val shadowBind = binds(fn.body).single { it.name == "param" }
+        assertTrue(shadowBind.slotId != paramSlot, "局部影子绑定不得复用形参槽")
+        // ensures 编辑后的条件里对 param 的引用应解析到形参槽(而非影子绑定)。
+        val rhsUses = uses(fn.body, "param").filter { it.slotId == paramSlot }
+        assertTrue(rhsUses.isNotEmpty(), "ensures 中的 param 引用应解析到形参槽")
+    }
+
+    @Test
+    fun lambdaCaptureResolvesToShadowingLocalNotParam() {
+        // 形参 x 被同名局部 val x 遮蔽后,lambda 捕获必须落到局部绑定,
+        // 不能按名字回退到形参槽。
+        val src = """
+            fun f(x: i32) -> i32 {
+                val x = 5
+                val g = lambda { -> x }
+                return g()
+            }
+            act main -> i32 { print(f(1)); return 0 }
+        """.trimIndent()
+        val fn = toCore(src).functions.single { it.name == "f" }
+        val paramSlot = fn.params.single().slotId
+        val shadowBind = binds(fn.body).single { it.name == "x" }
+        val lambda = object : CoreWalk() {
+            var found: CoreLambdaExpr? = null
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreLambdaExpr && found == null) found = expr
+                super.walkExpr(expr)
+            }
+        }.also { it.walkBlock(fn.body) }.found ?: error("未找到 lambda")
+        val capture = lambda.captures.single()
+        assertEquals(shadowBind.slotId, capture.slotId, "捕获应解析到同名局部影子绑定")
+        assertTrue(capture.slotId != paramSlot, "捕获不得回退到形参槽")
+        assertEquals("5\n", runProgram(src))
+    }
+
+    @Test
+    fun nestedLambdaCaptureResolvesToEnclosingLambdaParam() {
+        // 内层 lambda 捕获的 x 是外层 lambda 的形参,不是函数形参或伪造符号。
+        val src = """
+            fun f(x: i32) -> i32 {
+                val g = lambda { *x: i32 -> lambda { -> x } }
+                return g(7)()
+            }
+            act main -> i32 { print(f(1)); return 0 }
+        """.trimIndent()
+        val fn = toCore(src).functions.single { it.name == "f" }
+        val lambdas = mutableListOf<CoreLambdaExpr>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreLambdaExpr) lambdas += expr
+                super.walkExpr(expr)
+            }
+        }.walkBlock(fn.body)
+        assertEquals(2, lambdas.size, "应有两个嵌套 lambda")
+        val outer = lambdas[0]
+        val inner = lambdas[1]
+        val outerParam = outer.lambdaParamSlotIds!!.single()
+        assertEquals(outerParam, inner.captures.single().slotId, "内层捕获应解析到外层 lambda 形参槽")
+        val innerUses = mutableListOf<CoreNameExpr>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: CoreExpr) {
+                if (expr is CoreNameExpr && expr.name == "x") innerUses += expr
+                super.walkExpr(expr)
+            }
+        }.apply {
+            walkBlock(inner.body)
+            inner.tailExpr?.let(::walkExpr)
+        }
+        assertEquals(outerParam, innerUses.single().slotId, "内层体内引用应使用同一槽")
+        assertEquals("7\n", runProgram(src))
+    }
+
+    @Test
     fun unreachableNeverUseStillGetsPhantomId() {
         // 幻影通道本身保留为安全网:绑定已被撤下而使用点仍在的 Core(Never 型
         // 名字无可见绑定),解析不得硬错,也不得与正常 id 命名空间混淆(负数)。
