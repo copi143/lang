@@ -4,6 +4,7 @@ import lumos.ast.Decl
 import lumos.shared.diag.Category
 import lumos.shared.diag.DiagnosticBag
 import java.util.IdentityHashMap
+import lumos.shared.identitySet
 
 /**
  * 需求驱动编译的节点阶段(docs/pipeline.md §2)。序即依赖方向:拉取只能
@@ -71,11 +72,11 @@ class Scheduler(private val diagnostics: DiagnosticBag) {
      * 代码生成档根(RFC §3):main、ffi/导出面、@section 保留段、取地址面
      * ——Check 登记期间顺路标记(边信息在注册点现成,无需事后扫树)。
      */
-    val genRoots = java.util.Collections.newSetFromMap(IdentityHashMap<Decl, Boolean>())
+    val genRoots = identitySet<Decl>()
 
     /** 代码生成档可达闭包:根沿依赖边深度优先(快速模式的 Desugar 输入)。 */
     fun reachableClosure(): Set<Decl> {
-        val out = java.util.Collections.newSetFromMap(IdentityHashMap<Decl, Boolean>())
+        val out = identitySet<Decl>()
         val work = ArrayDeque(genRoots)
         out.addAll(genRoots)
         while (work.isNotEmpty()) {
@@ -92,7 +93,7 @@ class Scheduler(private val diagnostics: DiagnosticBag) {
     /** 体级引用边登记(from 的体引用 to;from 为 null=账本外语境,略)。 */
     fun edge(from: Decl?, to: Decl?) {
         if (from == null || to == null || from === to) return
-        deps.computeIfAbsent(from) { java.util.Collections.newSetFromMap(IdentityHashMap()) }.add(to)
+        deps.computeIfAbsent(from) { identitySet() }.add(to)
     }
 
     /** 节点为达到 [target] 入栈:登记服务阶段与处理中标记。 */

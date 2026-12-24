@@ -6,8 +6,7 @@ import lumos.core.pipeline.projectRuntimeArguments
 import lumos.sema.isObjType
 import lumos.sema.resultParts
 import lumos.core.passes.CoreOwnership.State
-import java.util.Collections
-import java.util.IdentityHashMap
+import lumos.shared.identitySet
 
 /**
  * CoreOwnership 的唯一性投影（Uniq）：值格状态机上的前向遍历。
@@ -450,8 +449,8 @@ internal fun CoreOwnership.call(e: CoreCallExpr): Set<String>? {
     }
 }
 internal fun CoreOwnership.analyzeVariant(coreFun: CoreFunction, varParamsUnique: Boolean): CoreFnAnalysis {
-    skip = Collections.newSetFromMap(IdentityHashMap())
-    uniqueCalls = Collections.newSetFromMap(IdentityHashMap())
+    skip = identitySet()
+    uniqueCalls = identitySet()
     analyzeFun(coreFun, varParamsUnique)
     return CoreFnAnalysis(skip, uniqueCalls)
 }

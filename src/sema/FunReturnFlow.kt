@@ -197,9 +197,8 @@ private fun Check.analyzeFunDeclReturns(
         }
     }
 
-    val collector = object {
-        fun walkBlock(b: Block) = b.stmts.forEach(::walkStmt)
-        fun walkStmt(s: Stmt) {
+    val collector = object : StandardExprWalker() {
+        override fun walkStmt(s: Stmt) {
             when (s) {
                 is BindStmt -> {
                     if (s.names != null) {
@@ -225,52 +224,16 @@ private fun Check.analyzeFunDeclReturns(
                     }
                     walkExpr(s.value)
                 }
-                is ExprStmt -> walkExpr(s.expr)
-                is AssertStmt -> walkExpr(s.cond)
-                is UnsupportedStmt, is DeclStmt -> Unit
+                else -> super.walkStmt(s)
             }
         }
-        fun walkExpr(e: StandardExpr) {
+
+        override fun walkExpr(e: StandardExpr) {
             when (e) {
-                is GroupExpr -> walkExpr(e.inner)
-                is UnaryMinus -> walkExpr(e.inner)
-                is NotExpr -> walkExpr(e.inner)
-                is CastExpr -> walkExpr(e.inner)
-                is FieldExpr -> walkExpr(e.receiver)
-                is DerefExpr -> walkExpr(e.receiver)
-                is MutNewExpr -> walkExpr(e.value)
-                is WrapExpr -> walkExpr(e.inner)
-                is FnAddrExpr -> walkExpr(e.operand)
-                is NamedArgExpr -> walkExpr(e.value)
-                is BinaryExpr -> { walkExpr(e.left); walkExpr(e.right) }
-                is IndexExpr -> { walkExpr(e.receiver); walkExpr(e.index) }
-                is OrChain -> {
-                    walkExpr(e.head)
-                    e.links.forEach { walkExpr(it.expr) }
-                }
-                is ArrayLit -> e.elements.forEach(::walkExpr)
-                is TupleExpr -> e.elements.forEach { walkExpr(it.expr) }
-                is NewExpr -> e.fields.forEach { walkExpr(it.second) }
-                is MapLit -> e.entries.forEach { (k, v) -> walkExpr(k); walkExpr(v) }
-                is ResultExpr -> e.args.forEach(::walkExpr)
-                is ReturnExpr -> e.value?.let(::walkExpr)
-                is LeaveExpr -> e.value?.let(::walkExpr)
-                is FailExpr -> e.value?.let(::walkExpr)
-                is BlockExpr -> walkBlock(e.block)
                 is PinExpr -> {
                     taintedLocals += e.name
                     walkBlock(e.body)
                 }
-                is WithEnvExpr -> {
-                    walkExpr(e.value)
-                    walkBlock(e.body)
-                }
-                is IfExpr -> {
-                    walkExpr(e.cond)
-                    walkBlock(e.thenBlock)
-                    e.elseBlock?.let(::walkBlock)
-                }
-                is WhileExpr -> { walkExpr(e.cond); e.invariant?.let(::walkExpr); walkBlock(e.body) }
                 is ForExpr -> {
                     bindCounts[e.name] = (bindCounts[e.name] ?: 0) + 1
                     taintedLocals += e.name
@@ -314,7 +277,7 @@ private fun Check.analyzeFunDeclReturns(
                         }
                     }
                 }
-                else -> Unit
+                else -> super.walkExpr(e)
             }
         }
     }

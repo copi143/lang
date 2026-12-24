@@ -71,17 +71,6 @@ class BuildCallGraph(private val program: CoreProgram) {
     }
 
     /** 函数内 stackSlot 绑定名集合（anf 保证 bind 序；含转名成员）。 */
-    private fun stackNamesOf(fn: CoreFunction): Set<String> {
-        val names = mutableSetOf<String>()
-        object : CoreWalk() {
-            override fun walkStmt(stmt: CoreStmt) {
-                if (stmt is CoreBindStmt && stmt.stackSlot) names += stmt.name
-                super.walkStmt(stmt)
-            }
-        }.walkBlock(fn.body)
-        return names
-    }
-
     // ----- 参数使用归类 -----
 
     private fun analyzeParams(fn: CoreFunction): List<ParamUses> {

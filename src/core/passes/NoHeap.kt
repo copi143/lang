@@ -13,6 +13,7 @@ import lumos.shared.diag.Diagnostic
 import lumos.shared.diag.InternalCompilerError
 import lumos.shared.diag.Severity
 import lumos.shared.diag.Span
+import lumos.shared.identitySet
 
 /**
  * `@mem(local)`（L2 内存契约）的编译期验证：**借入产栈**——参数可借堆上
@@ -56,7 +57,7 @@ class NoHeap(private val program: CoreProgram) {
          *  按引用身份匹配:CoreOwnershipLastUse 之后会改写 CoreNameExpr.move 等字段,
          *  data class 的 hashCode 随之变化,普通 HashSet 的 contains 会失效。 */
         val materializePositions: MutableSet<CoreExpr> =
-            java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+            identitySet()
 
         /** 类型是否可安全浅拷贝:标量直接拷贝;数组仅当元素为标量时逐槽拷贝安全
          *  (嵌套数组/对象元素数组的槽里是指针,memcpy 后仍指向 region 内部,悬垂)。 */
@@ -899,17 +900,6 @@ private class RegionEscapeCheck(
         return null
     }
 
-    private fun stackNamesOf(fn: CoreFunction): Set<String> {
-        val names = mutableSetOf<String>()
-        object : CoreWalk() {
-            override fun walkStmt(stmt: CoreStmt) {
-                if (stmt is CoreBindStmt && stmt.stackSlot) names += stmt.name
-                super.walkStmt(stmt)
-            }
-        }.walkBlock(fn.body)
-        return names
-    }
-
     // ----- 分配可达性验证 -----
 
     private fun verifyNoHeap(
@@ -934,9 +924,7 @@ private class RegionEscapeCheck(
 
         // 已栈化的 lambda bind(F1c):创建走栈闭包(零堆)——"闭包创建"
         // 的违规裁决放行这批节点(其余 lambda 仍点名)。
-        val stackLambdas = java.util.Collections.newSetFromMap(
-            java.util.IdentityHashMap<CoreLambdaExpr, Boolean>()
-        )
+        val stackLambdas = identitySet<CoreLambdaExpr>()
         object : CoreWalk() {
             override fun walkStmt(stmt: CoreStmt) {
                 if (stmt is CoreBindStmt && stmt.stackSlot && stmt.value is CoreLambdaExpr) {

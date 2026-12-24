@@ -503,39 +503,40 @@ private fun isRunCall(expr: StandardExpr): Boolean {
     return (callee.symbol as? BuiltinSymbol)?.name == "run" && expr.args.size == 1 && expr.args[0] is LambdaExpr
 }
 
+private fun singleCtor(name: String) = Domain.Ctor(setOf(name))
+private fun pointDomain(v: BigInteger) = Domain.Ints(listOf(Iv(v, v + BigInteger.ONE)))
+
 private fun Check.computeExprDomain(e: StandardExpr, ty: SemaType): Domain? {
-    fun single(name: String) = Domain.Ctor(setOf(name))
-    fun point(v: BigInteger) = Domain.Ints(listOf(Iv(v, v + BigInteger.ONE)))
     fun unitMember(s: Symbol?): Domain? =
         if (s is VariantSymbol && ty is SemaType.Variant && s.variantTypeName == ty.name && s.payload == null) {
-            single(s.name)
+            singleCtor(s.name)
         } else null
     fun anyMember(s: Symbol?): Domain? =
         if (s is VariantSymbol && ty is SemaType.Variant && s.variantTypeName == ty.name) {
-            single(s.name)
+            singleCtor(s.name)
         } else null
 
     return when (e) {
         is GroupExpr -> exprDomains[e.inner]
         is WrapExpr -> exprDomains[e.inner]
         is IntLit -> when {
-            ty is SemaType.PseudoInt -> point(e.value)
-            isIntBits(ty) && fitsBigIntInBits(e.value, ty as SemaType.Bits) -> point(e.value)
+            ty is SemaType.PseudoInt -> pointDomain(e.value)
+            isIntBits(ty) && fitsBigIntInBits(e.value, ty as SemaType.Bits) -> pointDomain(e.value)
             else -> null
         }
-        is CharLit -> if (ty == SemaType.Char) point(BigInteger.valueOf(e.value.toLong())) else null
-        is BoolLit -> if (ty == SemaType.Bool || ty == SemaType.Tribool) single(if (e.value) "true" else "false") else null
-        is TriboolLit -> if (ty == SemaType.Tribool) single(e.value.label) else null
+        is CharLit -> if (ty == SemaType.Char) pointDomain(BigInteger.valueOf(e.value.toLong())) else null
+        is BoolLit -> if (ty == SemaType.Bool || ty == SemaType.Tribool) singleCtor(if (e.value) "true" else "false") else null
+        is TriboolLit -> if (ty == SemaType.Tribool) singleCtor(e.value.label) else null
         is ResultExpr ->
-            if (ty is SemaType.Or && (e.variant == "ok" || e.variant == "err")) single(e.variant) else null
+            if (ty is SemaType.Or && (e.variant == "ok" || e.variant == "err")) singleCtor(e.variant) else null
         is UnaryMinus -> {
             if (!isIntBits(ty) && ty !is SemaType.PseudoInt) return null
             val lit = unwrapGroup(e.inner) as? IntLit
             if (lit != null) {
                 val neg = lit.value.negate()
                 return when {
-                    ty is SemaType.PseudoInt -> point(neg)
-                    isIntBits(ty) && fitsBigIntInBits(neg, ty as SemaType.Bits) -> point(neg)
+                    ty is SemaType.PseudoInt -> pointDomain(neg)
+                    isIntBits(ty) && fitsBigIntInBits(neg, ty as SemaType.Bits) -> pointDomain(neg)
                     else -> null
                 }
             }
@@ -609,7 +610,7 @@ private fun Check.computeExprDomain(e: StandardExpr, ty: SemaType): Domain? {
         is CallExpr -> {
             val calleeSym = directCalleeSymbol(e)
             when {
-                (e.resultCtor == "ok" || e.resultCtor == "err") && ty is SemaType.Or -> single(e.resultCtor!!)
+                (e.resultCtor == "ok" || e.resultCtor == "err") && ty is SemaType.Or -> singleCtor(e.resultCtor!!)
                 calleeSym is VariantSymbol -> anyMember(calleeSym)
                 calleeSym is BuiltinSymbol && isIntBits(ty) -> builtinIntDomain(calleeSym.name, e.args, ty as SemaType.Bits)
                 calleeSym is FunSymbol -> {
@@ -650,25 +651,23 @@ private fun Check.computeCastDomain(e: CastExpr, ty: SemaType): Domain? {
 internal fun Check.constDomain(e: StandardExpr, ty: SemaType, depth: Int): Domain? {
     if (depth > MAX_DOMAIN_DEPTH || kindOf(ty) == null) return null
     exprDomains[e]?.let { return domainForType(it, ty) }
-    fun single(name: String) = Domain.Ctor(setOf(name))
-    fun point(v: BigInteger) = Domain.Ints(listOf(Iv(v, v + BigInteger.ONE)))
     return when (e) {
         is GroupExpr -> constDomain(e.inner, ty, depth + 1)
         is IntLit -> when {
-            ty is SemaType.PseudoInt -> point(e.value)
-            isIntBits(ty) && fitsBigIntInBits(e.value, ty as SemaType.Bits) -> point(e.value)
+            ty is SemaType.PseudoInt -> pointDomain(e.value)
+            isIntBits(ty) && fitsBigIntInBits(e.value, ty as SemaType.Bits) -> pointDomain(e.value)
             else -> null
         }
-        is CharLit -> if (ty == SemaType.Char) point(BigInteger.valueOf(e.value.toLong())) else null
-        is BoolLit -> if (ty == SemaType.Bool || ty == SemaType.Tribool) single(if (e.value) "true" else "false") else null
-        is TriboolLit -> if (ty == SemaType.Tribool) single(e.value.label) else null
+        is CharLit -> if (ty == SemaType.Char) pointDomain(BigInteger.valueOf(e.value.toLong())) else null
+        is BoolLit -> if (ty == SemaType.Bool || ty == SemaType.Tribool) singleCtor(if (e.value) "true" else "false") else null
+        is TriboolLit -> if (ty == SemaType.Tribool) singleCtor(e.value.label) else null
         is UnaryMinus -> {
             val lit = unwrapGroup(e.inner) as? IntLit
             if (lit != null && (isIntBits(ty) || ty is SemaType.PseudoInt)) {
                 val neg = lit.value.negate()
                 when {
-                    ty is SemaType.PseudoInt -> point(neg)
-                    isIntBits(ty) && fitsBigIntInBits(neg, ty as SemaType.Bits) -> point(neg)
+                    ty is SemaType.PseudoInt -> pointDomain(neg)
+                    isIntBits(ty) && fitsBigIntInBits(neg, ty as SemaType.Bits) -> pointDomain(neg)
                     else -> null
                 }
             } else {
@@ -677,14 +676,14 @@ internal fun Check.constDomain(e: StandardExpr, ty: SemaType, depth: Int): Domai
         }
         is NameExpr -> when (val s = e.symbol) {
             is VariantSymbol ->
-                if (ty is SemaType.Variant && s.variantTypeName == ty.name && s.payload == null) single(s.name) else null
+                if (ty is SemaType.Variant && s.variantTypeName == ty.name && s.payload == null) singleCtor(s.name) else null
             is ConstSymbol -> (s.value as? StandardExpr)?.let { constDomain(it, ty, depth + 1) }
             else -> null
         }
         is FieldExpr -> if (e.asNameRef) {
             when (val s = (e.receiver as? NameExpr)?.symbol) {
                 is VariantSymbol ->
-                    if (ty is SemaType.Variant && s.variantTypeName == ty.name && s.payload == null) single(s.name) else null
+                    if (ty is SemaType.Variant && s.variantTypeName == ty.name && s.payload == null) singleCtor(s.name) else null
                 is ConstSymbol -> (s.value as? StandardExpr)?.let { constDomain(it, ty, depth + 1) }
                 else -> null
             }
@@ -1610,9 +1609,8 @@ internal fun Check.provenIntRangeOf(e: StandardExpr): Pair<BigInteger, BigIntege
  * 必须在全部函数体与常量检查结束后调用（确保 [Check.writtenSymbols] 完整）。
  */
 internal fun Check.markUnwrittenVarsEffectivelyVal(program: Program) {
-    val walker = object {
-        fun walkBlock(b: Block) = b.stmts.forEach(::walkStmt)
-        fun walkStmt(s: Stmt) {
+    val walker = object : StandardExprWalker() {
+        override fun walkStmt(s: Stmt) {
             when (s) {
                 is BindStmt -> {
                     val sym = s.symbol
@@ -1621,78 +1619,15 @@ internal fun Check.markUnwrittenVarsEffectivelyVal(program: Program) {
                     }
                     walkExpr(s.value)
                 }
-                is AssignStmt -> {
-                    walkLValue(s.target)
-                    walkExpr(s.value)
-                }
-                is ExprStmt -> walkExpr(s.expr)
-                is AssertStmt -> walkExpr(s.cond)
-                is UnsupportedStmt, is DeclStmt -> Unit
+                else -> super.walkStmt(s)
             }
         }
-        fun walkLValue(lv: LValue) {
-            when (lv) {
-                is NameLValue -> Unit
-                is TupleLValue -> lv.targets.forEach(::walkLValue)
-                is FieldLValue -> walkLValue(lv.receiver)
-                is IndexLValue -> { walkLValue(lv.receiver); walkExpr(lv.index) }
-                is DerefLValue -> walkExpr(lv.expr)
-            }
-        }
-        fun walkExpr(e: StandardExpr) {
+
+        override fun walkExpr(e: StandardExpr) {
             when (e) {
-                is GroupExpr -> walkExpr(e.inner)
-                is UnaryMinus -> walkExpr(e.inner)
-                is NotExpr -> walkExpr(e.inner)
-                is CastExpr -> walkExpr(e.inner)
-                is FieldExpr -> walkExpr(e.receiver)
-                is DerefExpr -> walkExpr(e.receiver)
-                is MutNewExpr -> walkExpr(e.value)
-                is WrapExpr -> walkExpr(e.inner)
-                is FnAddrExpr -> walkExpr(e.operand)
-                is NamedArgExpr -> walkExpr(e.value)
-                is BinaryExpr -> { walkExpr(e.left); walkExpr(e.right) }
-                is IndexExpr -> { walkExpr(e.receiver); walkExpr(e.index) }
-                is OrChain -> {
-                    walkExpr(e.head)
-                    e.links.forEach { walkExpr(it.expr) }
-                }
-                is ArrayLit -> e.elements.forEach(::walkExpr)
-                is TupleExpr -> e.elements.forEach { walkExpr(it.expr) }
-                is NewExpr -> e.fields.forEach { walkExpr(it.second) }
-                is MapLit -> e.entries.forEach { (k, v) -> walkExpr(k); walkExpr(v) }
-                is ResultExpr -> e.args.forEach(::walkExpr)
-                is ReturnExpr -> e.value?.let(::walkExpr)
-                is LeaveExpr -> e.value?.let(::walkExpr)
-                is FailExpr -> e.value?.let(::walkExpr)
-                is BlockExpr -> walkBlock(e.block)
-                is IfExpr -> {
-                    walkExpr(e.cond)
-                    walkBlock(e.thenBlock)
-                    e.elseBlock?.let(::walkBlock)
-                }
-                is WhileExpr -> { walkExpr(e.cond); e.invariant?.let(::walkExpr); walkBlock(e.body) }
-                is ForExpr -> {
-                    walkExpr(e.start)
-                    e.end?.let(::walkExpr)
-                    walkBlock(e.body)
-                }
-                is MatchExpr -> {
-                    walkExpr(e.scrutinee)
-                    for (arm in e.arms) {
-                        arm.guard?.let(::walkExpr)
-                        walkExpr(arm.result)
-                    }
-                }
-                is LambdaExpr -> {
-                    walkBlock(e.body)
-                    e.tailExpr?.let(::walkExpr)
-                }
-                is CallExpr -> {
-                    walkExpr(e.callee)
-                    e.args.forEach(::walkExpr)
-                }
-                else -> Unit
+                // 与旧遍历保持一致：pin / with 块内的绑定不参与自动 val 化。
+                is PinExpr, is WithEnvExpr -> Unit
+                else -> super.walkExpr(e)
             }
         }
     }

@@ -179,7 +179,7 @@ data class RationalNumber private constructor(
         if (exponent > bias) return signBit or (expMax.toLong() shl significandBits)
 
         if (exponent >= 1 - bias) {
-            val (scaledNum, scaledDen) = scaleForIeee(n, d, significandBits - exponent)
+            val (scaledNum, scaledDen) = scaleByPowerOfTwo(n, d, significandBits - exponent)
             var significand = divideAndRound(scaledNum, scaledDen)
             var biased = exponent + bias
             if (significand == implicitBit.shiftLeft(1)) {
@@ -191,31 +191,12 @@ data class RationalNumber private constructor(
             return signBit or (biased.toLong() shl significandBits) or fraction.toLong()
         }
 
-        val (scaledNum, scaledDen) = scaleForIeee(n, d, subnormalShift)
+        val (scaledNum, scaledDen) = scaleByPowerOfTwo(n, d, subnormalShift)
         val significand = divideAndRound(scaledNum, scaledDen)
         return if (significand >= implicitBit) {
             signBit or (1L shl significandBits)
         } else {
             signBit or significand.toLong()
-        }
-    }
-
-    private fun compareToPowerOfTwo(n: BigInteger, d: BigInteger, exponent: Int): Int =
-        if (exponent >= 0) n.compareTo(d.shiftLeft(exponent)) else n.shiftLeft(-exponent).compareTo(d)
-
-    private fun scaleForIeee(n: BigInteger, d: BigInteger, shift: Int): Pair<BigInteger, BigInteger> =
-        if (shift >= 0) n.shiftLeft(shift) to d else n to d.shiftLeft(-shift)
-
-    /** 非负整数除法，恰好半值时取偶数。 */
-    private fun divideAndRound(n: BigInteger, d: BigInteger): BigInteger {
-        val (quotient, remainder) = n.divideAndRemainder(d)
-        if (remainder.signum() == 0) return quotient
-        val cmp = remainder.shiftLeft(1).compareTo(d)
-        return when {
-            cmp < 0 -> quotient
-            cmp > 0 -> quotient + BigInteger.ONE
-            quotient.testBit(0) -> quotient + BigInteger.ONE
-            else -> quotient
         }
     }
 

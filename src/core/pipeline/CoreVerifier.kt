@@ -19,8 +19,7 @@ import lumos.shared.diag.InternalCompilerError
 import lumos.shared.diag.Span
 import lumos.sema.isDivergingType
 import lumos.sema.isObjType
-import java.util.Collections
-import java.util.IdentityHashMap
+import lumos.shared.identitySet
 
 /**
  * Core AST 的分阶段内部不变量检查器。
@@ -1149,6 +1148,4 @@ class CoreVerifier(private val program: CoreProgram) {
     private fun fail(stage: String, invariant: String, span: Span, detail: String): Nothing {
         throw InternalCompilerError(stage, invariant, span, detail)
     }
-
-    private fun <T> identitySet(): MutableSet<T> = Collections.newSetFromMap(IdentityHashMap<T, Boolean>())
 }

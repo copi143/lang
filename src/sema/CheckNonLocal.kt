@@ -4,9 +4,9 @@ import lumos.ast.*
 import lumos.standard.ast.*
 import lumos.shared.diag.Category
 import lumos.shared.diag.Span
-import java.util.Collections.newSetFromMap
 import java.util.IdentityHashMap
 import kotlin.collections.*
+import lumos.shared.identitySet
 
 /**
  * 非局部退出的位置检查（从 CheckDecl 迁出的自封闭分析）。
@@ -112,10 +112,10 @@ private class LambdaPositionScan(private val check: Check, root: Block) {
     private val posOf = IdentityHashMap<LambdaExpr, LambdaPos>()
     private val chain = ArrayList<LambdaExpr>()
     private val bindChains = IdentityHashMap<BindStmt, List<LambdaExpr>>()
-    private val candidateSymbols = newSetFromMap(IdentityHashMap<LocalSymbol, Boolean>())
+    private val candidateSymbols = identitySet<LocalSymbol>()
     private val uses = IdentityHashMap<LocalSymbol, MutableList<Use>>()
     private val syncMemo = IdentityHashMap<LambdaExpr, Boolean>()
-    private val evaluating = newSetFromMap(IdentityHashMap<LambdaExpr, Boolean>())
+    private val evaluating = identitySet<LambdaExpr>()
 
     init {
         scanBlock(root)

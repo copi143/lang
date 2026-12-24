@@ -188,7 +188,7 @@ data class IeeeValue(val format: IeeeFormat, val bits: BigInteger) {
             if (exponent > format.bias) return IeeeValue(format, sign.or(format.infinityBits))
 
             if (exponent >= 1 - format.bias) {
-                val (scaledNum, scaledDen) = scale(n, d, format.fractionBits - exponent)
+                val (scaledNum, scaledDen) = scaleByPowerOfTwo(n, d, format.fractionBits - exponent)
                 var significand = divideAndRound(scaledNum, scaledDen)
                 var biased = exponent + format.bias
                 if (significand == implicit.shiftLeft(1)) {
@@ -201,7 +201,7 @@ data class IeeeValue(val format: IeeeFormat, val bits: BigInteger) {
                 return IeeeValue(format, sign.or(biasedBits).or(fraction))
             }
 
-            val (scaledNum, scaledDen) = scale(n, d, format.subnormalShift)
+            val (scaledNum, scaledDen) = scaleByPowerOfTwo(n, d, format.subnormalShift)
             val significand = divideAndRound(scaledNum, scaledDen)
             return if (significand >= implicit) {
                 // 最大次正规数与最小正规数之间的舍入进位。
@@ -216,24 +216,6 @@ data class IeeeValue(val format: IeeeFormat, val bits: BigInteger) {
 
         private fun maxExponent(format: IeeeFormat): Int = (1 shl format.exponentBits) - 1
 
-        private fun compareToPowerOfTwo(n: BigInteger, d: BigInteger, exponent: Int): Int =
-            if (exponent >= 0) n.compareTo(d.shiftLeft(exponent)) else n.shiftLeft(-exponent).compareTo(d)
-
-        private fun scale(n: BigInteger, d: BigInteger, shift: Int): Pair<BigInteger, BigInteger> =
-            if (shift >= 0) n.shiftLeft(shift) to d else n to d.shiftLeft(-shift)
-
-        /** 非负整数除法，恰好半值时取偶数。 */
-        private fun divideAndRound(n: BigInteger, d: BigInteger): BigInteger {
-            val (quotient, remainder) = n.divideAndRemainder(d)
-            if (remainder.signum() == 0) return quotient
-            val cmp = remainder.shiftLeft(1).compareTo(d)
-            return when {
-                cmp < 0 -> quotient
-                cmp > 0 -> quotient + BigInteger.ONE
-                quotient.testBit(0) -> quotient + BigInteger.ONE
-                else -> quotient
-            }
-        }
     }
 }
 

@@ -3,10 +3,8 @@ package lumos.core.passes
 import lumos.ast.*
 import lumos.ast.core.*
 import lumos.core.pipeline.projectRuntimeArguments
-import lumos.sema.isObjType
-import lumos.sema.resultParts
-import java.util.Collections
 import java.util.IdentityHashMap
+import lumos.shared.identitySet
 
 /**
  * Core AST 上的统一所有权数据流分析（docs/ownership.md §9 期 2/3）。
@@ -97,14 +95,13 @@ class CoreOwnership(internal val program: CoreProgram) {
     internal val variantNames = (program.decls.filterIsInstance<VariantTypeDecl>()
         .flatMap { it.variants.map { v -> v.name } } +
             program.decls.filterIsInstance<EnumDecl>().flatMap { it.rows.map { r -> r.name } }).toSet()
-    private val markNames = program.decls.filterIsInstance<MarkDecl>().map { it.name }.toSet()
     internal val scopes = CoreScopes<State>()
     internal val breaks = ArrayDeque<MutableList<Map<String, State>>>()
     internal val continues = ArrayDeque<MutableList<Map<String, State>>>()
     internal val loopLabels = ArrayDeque<String?>()
 
-    internal var skip = Collections.newSetFromMap(IdentityHashMap<CoreAssignStmt, Boolean>())
-    internal var uniqueCalls = Collections.newSetFromMap(IdentityHashMap<CoreCallExpr, Boolean>())
+    internal var skip = identitySet<CoreAssignStmt>()
+    internal var uniqueCalls = identitySet<CoreCallExpr>()
 
     // ---------------------------------------- 末次使用投影（原 CoreLastUse）
 

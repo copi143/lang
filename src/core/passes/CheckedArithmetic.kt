@@ -6,7 +6,6 @@ import lumos.ast.ConversionKind
 import lumos.ast.FunSymbol
 import lumos.ast.LocalSymbol
 import lumos.ast.NumArith
-import lumos.ast.ParamSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.proof.Predicate
@@ -57,13 +56,6 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         }
         return out
     }
-
-    /** 调用实参中类型为 mut 盒的裸名:被调方即使形参是 Val 也能写盒内容
-     *  (如把盒内数组换成更短的),调用后所有 mut 盒的数组长度事实必须失效。 */
-    private fun callMutArgNames(call: CoreCallExpr): List<String> =
-        call.args.mapNotNull { arg ->
-            (arg as? CoreNameExpr)?.takeIf { it.type is SemaType.Mut }?.name
-        }
 
     private fun hasMutCallArg(stmt: CoreWhileStmt): Boolean {
         var found = false

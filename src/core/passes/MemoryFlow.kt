@@ -3,7 +3,6 @@ package lumos.core.passes
 import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.shared.diag.InternalCompilerError
-import lumos.shared.diag.Span
 
 /**
  * 盒初始化数据流验证(docs/pointer-safety.md §3.1 阶段 1)。
@@ -131,31 +130,6 @@ internal class MemoryFlow(private val program: CoreProgram) : StructuredFlow<Set
     private fun yieldsInitializedBox(expr: CoreExpr, f: Set<String>): Boolean = when (expr) {
         is CoreNameExpr -> expr.name in f
         else -> expr.type is SemaType.Mut
-    }
-
-    /** 块的求值结果是否是已初始化盒:块内语句更新局部事实,尾表达式判定。 */
-    private fun blockTailYields(block: CoreBlock, f: Set<String>): Boolean {
-        var g = f
-        val stmts = block.stmts
-        for (idx in 0 until stmts.size - 1) {
-            val stmt = stmts[idx]
-            when (stmt) {
-                is CoreBindStmt -> g = withBinding(stmt.name, stmt.value, g)
-                is CoreAssignStmt -> {
-                    val name = (stmt.target as? CoreNameLValue)?.name
-                    if (name != null) {
-                        g = withBinding(name, stmt.value, g)
-                    }
-                }
-                is CoreExprStmt -> g = flowExpr(stmt.expr, g)
-                else -> return false
-            }
-        }
-        return when (val last = stmts.lastOrNull()) {
-            is CoreExprStmt -> yieldsInitializedBox(last.expr, g)
-            is CoreBindStmt -> yieldsInitializedBox(last.value, g)
-            else -> false
-        }
     }
 
     override fun flowExpr(expr: CoreExpr, f: Set<String>): Set<String> = when (expr) {

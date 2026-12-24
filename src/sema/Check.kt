@@ -15,6 +15,7 @@ import lumos.shared.diag.Severity
 import lumos.shared.diag.Span
 import java.util.*
 import kotlin.collections.*
+import lumos.shared.identitySet
 
 /**
  * Surface 语义检查(名字/类型/效果/错误处理/别名/字符)。
@@ -197,7 +198,7 @@ class Check(
 
     /** 体检查带错的 def(注解求值禁入;错误已在历史里,增量判定对后续
      *  调用失效——第二次调用会拿不到增量而放行解释,产生次生噪音)。 */
-    private val defEvalBlocked = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Decl, Boolean>())
+    private val defEvalBlocked = identitySet<Decl>()
 
     /** 顶层常量的编译期值缓存(注解求值域;null = 求值失败已点名,不再重试)。 */
     private val defConstValCache = HashMap<String, ConstVal?>()
@@ -230,12 +231,12 @@ class Check(
 
     /** lambda 隐式参数绑定 it 的符号登记与被使用集合(按实例身份;
      *  Desugar 据此为元数 ≥2 的 lambda 决定是否合成元组绑定)。 */
-    internal val implicitItSymbols: MutableSet<Symbol> = Collections.newSetFromMap(IdentityHashMap())
-    internal val implicitItUsed: MutableSet<Symbol> = Collections.newSetFromMap(IdentityHashMap())
+    internal val implicitItSymbols: MutableSet<Symbol> = identitySet()
+    internal val implicitItUsed: MutableSet<Symbol> = identitySet()
 
     /** 当前处于 pin 作用域内的变量符号（按对象身份）：被 pin 的变量禁止 mut 赋值、移动、
      *  释放、传给 mut 函数、返回。按身份而非名字——内层同名新绑定不受外层 pin 影响。 */
-    internal val pinned: MutableSet<Symbol> = Collections.newSetFromMap(IdentityHashMap())
+    internal val pinned: MutableSet<Symbol> = identitySet()
 
     internal val lambdaCtxs = ArrayDeque<LambdaCtx>()
 
@@ -243,7 +244,7 @@ class Check(
      * 立即处理型节点(Check 回填):返回 T or E 的立即处理型调用,以及由它起头且未收束的 or 链。
      * 它们的 T or E 值只能就地处理(见 [orValueDepth] 与 CheckExpr.orChain 的门禁)。
      */
-    internal val immediateNodes = Collections.newSetFromMap(IdentityHashMap<StandardExpr, Boolean>())
+    internal val immediateNodes = identitySet<StandardExpr>()
 
     /**
      * 正在检查「T or E 值的合法位置」的深度:return 的值、lambda 的出口值、as Result 的内侧、or 链
@@ -287,7 +288,7 @@ class Check(
     internal val varBindsToCheck = ArrayList<LocalSymbol>()
 
     /** 本编译单元内被写过的绑定(身份集;写路径:赋值目标根、inout 实参、pin 取址)。 */
-    internal val writtenSymbols: MutableSet<Symbol> = Collections.newSetFromMap(IdentityHashMap())
+    internal val writtenSymbols: MutableSet<Symbol> = identitySet()
 
     /** var 未写警告的去重键(泛型多次实例化/双遍检查不重复点名)。 */
     internal val varNeverWrittenWarned = HashSet<String>()
@@ -2157,6 +2158,6 @@ internal class LambdaCtx(
 
 /** 参数读写追踪(别名/逃逸分析的现场)。 */
 internal class Access {
-    val reads: MutableSet<Symbol> = Collections.newSetFromMap(IdentityHashMap())
-    val writes: MutableSet<Symbol> = Collections.newSetFromMap(IdentityHashMap())
+    val reads: MutableSet<Symbol> = identitySet()
+    val writes: MutableSet<Symbol> = identitySet()
 }

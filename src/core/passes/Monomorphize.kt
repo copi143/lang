@@ -37,7 +37,7 @@ class Monomorphize(
         computeEffectiveConstraintDemands()
     }
     private val generated = LinkedHashMap<String, CoreFunction>()
-    private var nextFrameId = firstAvailableFrameId()
+    private var nextFrameId = firstAvailableFrameId(program)
 
     fun lower(): CoreProgram {
         // 展开:具体函数的调用点重指(rewriteFun)会在发现泛型调用时经
@@ -332,20 +332,6 @@ class Monomorphize(
     }
 
     /** 函数帧与 lambda 帧都来自同一编号空间；实例化必须从所有现有帧之后取号。 */
-    private fun firstAvailableFrameId(): Int {
-        var max = -1
-        for (fn in program.functions) max = maxOf(max, fn.frameId)
-        object : CoreWalk() {
-            override fun walkExpr(expr: CoreExpr) {
-                if (expr is CoreLambdaExpr) max = maxOf(max, expr.frameId)
-                super.walkExpr(expr)
-            }
-        }.also { walker ->
-            program.functions.forEach { walker.walkBlock(it.body) }
-        }
-        return max + 1
-    }
-
     // ---------- 深拷贝 + 替换 ----------
 
     private inner class Inst(

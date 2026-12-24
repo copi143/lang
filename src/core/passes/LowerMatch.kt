@@ -345,19 +345,7 @@ class LowerMatch(program: CoreProgram) : CoreRewrite(program) {
     }
 
     /** 拷贝专用的新帧号:函数帧与 lambda 帧共用编号空间,从所有现有帧之后取号。 */
-    private var nextFrameId: Int = firstAvailableFrameId()
-
-    private fun firstAvailableFrameId(): Int {
-        var max = -1
-        for (fn in program.functions) max = maxOf(max, fn.frameId)
-        object : CoreWalk() {
-            override fun walkExpr(expr: CoreExpr) {
-                if (expr is CoreLambdaExpr) max = maxOf(max, expr.frameId)
-                super.walkExpr(expr)
-            }
-        }.also { walker -> program.functions.forEach { walker.walkBlock(it.body) } }
-        return max + 1
-    }
+    private var nextFrameId: Int = firstAvailableFrameId(program)
 
     /**
      * 臂链下降:守卫臂的失败路径把余下臂折入本臂块内续试(嵌套展开)。

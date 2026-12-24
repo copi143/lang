@@ -2,10 +2,9 @@ package lumos.core.passes
 
 import lumos.ast.*
 import lumos.ast.core.*
-import lumos.proof.range.RangeAnalysis
 import lumos.proof.range.RangeEnvironment
-import lumos.shared.diag.Span
 import java.math.BigInteger
+import lumos.shared.identitySet
 
 /**
  * 函数版本化决策（F3 v1：flat 版本——同签名函数按调用上下文分裂 ABI）。
@@ -46,9 +45,7 @@ class Versionize(private val program: CoreProgram) {
     fun lower(): CoreProgram {
         val facts = program.callFacts ?: return program
         val flatFuns = linkedMapOf<String, List<Int>>()
-        val flatCalls = java.util.Collections.newSetFromMap(
-            java.util.IdentityHashMap<CoreCallExpr, Boolean>()
-        )
+        val flatCalls = identitySet<CoreCallExpr>()
 
         for (fn in program.functions) {
             val idxs = flatCandidateIdxs(fn, facts)
@@ -440,20 +437,7 @@ class Versionize(private val program: CoreProgram) {
     private fun isStackedName(arg: CoreExpr, stackNames: Set<String>): Boolean =
         arg is CoreNameExpr && arg.name in stackNames
 
-    private fun stackNamesOf(fn: CoreFunction): Set<String> {
-        val names = mutableSetOf<String>()
-        object : CoreWalk() {
-            override fun walkStmt(stmt: CoreStmt) {
-                if (stmt is CoreBindStmt && stmt.stackSlot) names += stmt.name
-                super.walkStmt(stmt)
-            }
-        }.walkBlock(fn.body)
-        return names
-    }
 }
-
-/** 调用点来源(span 供诊断/审计)。 */
-private fun Span.human(): String = "$line:$left"
 
 // ----- F3-D 调用方长度事实流 -----
 

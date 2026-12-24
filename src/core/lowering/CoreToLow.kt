@@ -8,9 +8,11 @@ import lumos.low.FfiArgPlan
 import lumos.low.FfiSigPlan
 import lumos.low.ffiSigPlanOf
 import lumos.low.ffiViewLowType
+import lumos.low.ffiViewShape
 import lumos.shared.diag.Span
 import lumos.shared.target.Arch
 import lumos.shared.num.IeeeFormat
+import lumos.shared.identitySet
 
 /**
  * Core AST -> Low-level AST 的入口。
@@ -366,9 +368,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         // 不会插入 rt_region_materialize,region 释放后即悬垂。
         // 按引用身份建集合:CoreOwnershipLastUse 会改写 CoreNameExpr.move 等字段,
         // data class 的 hashCode 不再稳定,普通 Set.contains 会漏掉物化位点。
-        regionMaterializePositions = java.util.Collections.newSetFromMap(
-            java.util.IdentityHashMap<CoreExpr, Boolean>()
-        ).apply { addAll(program.regionMaterializePositions) }
+        regionMaterializePositions = identitySet<CoreExpr>().apply { addAll(program.regionMaterializePositions) }
         // 常量全局名预登记(函数体 lower 的引用点 load 先于全局生成查名)。
         program.exportedConsts.forEach { constGlobalNames[it.name] = it.externName ?: it.name }
         program.linkedConsts.forEach { constGlobalNames[it.name] = "const.${it.name}" }
@@ -632,21 +632,8 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
             Triple(ffiSizesM.getValue(sema.name), ffiAlignsM.getValue(sema.name), ffiTypesM.getValue(sema.name))
         }
 
-        sema is SemaType.Struct -> {
-            // 普通 struct 的隐式视图：C 形态内联展开(bool=1 字节,整数=C 宽度)。
-            val flat = ffiViewFlatFields(sema.name)
-            var cursor = 0
-            var maxAlign = 1
-            val lowFields = mutableListOf<LowType>()
-            for ((bytes, align, lowTy) in flat) {
-                cursor = (cursor + align - 1) / align * align
-                lowFields += lowTy
-                cursor += bytes
-                if (align > maxAlign) maxAlign = align
-            }
-            val total = (cursor + maxAlign - 1) / maxAlign * maxAlign
-            Triple(total, maxAlign, LowType.Struct("${sema.name}.view", lowFields))
-        }
+        // 普通 struct 的隐式视图：C 形态内联展开(bool=1 字节,整数=C 宽度)。
+        sema is SemaType.Struct -> ffiViewShape(sema)
 
         // 不透明外部类型在 C 视图里是指针(`Name *`):指针宽度、指针对齐。
         sema is SemaType.Opaque -> Triple(ptrBytes, ptrBytes, LowType.Ptr(null))

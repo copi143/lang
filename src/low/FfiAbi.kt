@@ -127,39 +127,37 @@ fun CoreToLow.ffiLeavesOf(sema: SemaType, base: Int, out: MutableList<FfiLeaf>):
     else -> error("FfiAbi: 聚合参数域外的类型 $sema")
 }
 
+/** 扁平字段序列的 (总大小, 总对齐, 字段 Low 类型)。 */
+private fun viewLayout(flat: List<Triple<Int, Int, LowType>>): Triple<Int, Int, List<LowType>> {
+    var cursor = 0
+    var maxAlign = 1
+    val lowFields = mutableListOf<LowType>()
+    for ((bytes, align, lowTy) in flat) {
+        cursor = (cursor + align - 1) / align * align
+        lowFields += lowTy
+        cursor += bytes
+        if (align > maxAlign) maxAlign = align
+    }
+    return Triple((cursor + maxAlign - 1) / maxAlign * maxAlign, maxAlign, lowFields)
+}
+
+/** 普通 struct 视图的 (总大小, 总对齐, Low 类型)。 */
+fun CoreToLow.ffiViewShape(sema: SemaType): Triple<Int, Int, LowType> {
+    val (total, align, lowFields) = viewLayout(ffiViewFlatFields((sema as SemaType.Struct).name))
+    return Triple(total, align, LowType.Struct("${sema.name}.view", lowFields))
+}
+
 /** 聚合参数的 C 视图 Low 类型(物化 alloca 的类型)。 */
 fun CoreToLow.ffiViewLowType(sema: SemaType): LowType = when (sema) {
     is SemaType.FfiStruct -> ffiStructTypes.getValue(sema.name)
-    is SemaType.Struct -> {
-        val flat = ffiViewFlatFields(sema.name)
-        var cursor = 0
-        var maxAlign = 1
-        val lowFields = mutableListOf<LowType>()
-        for ((bytes, align, lowTy) in flat) {
-            cursor = (cursor + align - 1) / align * align
-            lowFields += lowTy
-            cursor += bytes
-            if (align > maxAlign) maxAlign = align
-        }
-        LowType.Struct("${sema.name}.view", lowFields)
-    }
-
+    is SemaType.Struct -> ffiViewShape(sema).third
     else -> error("FfiAbi: 聚合类型 $sema")
 }
 
 /** 聚合类型的 C 尺寸。 */
 fun CoreToLow.ffiAggregateSize(sema: SemaType): Int = when (sema) {
     is SemaType.FfiStruct -> ffiStructSizes.getValue(sema.name)
-    is SemaType.Struct -> {
-        var cursor = 0
-        var maxAlign = 1
-        for ((bytes, align, _) in ffiViewFlatFields(sema.name)) {
-            cursor = (cursor + align - 1) / align * align + bytes
-            if (align > maxAlign) maxAlign = align
-        }
-        (cursor + maxAlign - 1) / maxAlign * maxAlign
-    }
-
+    is SemaType.Struct -> ffiViewShape(sema).first
     else -> error("FfiAbi: 聚合类型 $sema")
 }
 
@@ -316,7 +314,6 @@ internal fun CoreToLow.ffiSigPlanSysV(coreFun: CoreFunction): FfiSigPlan {
 fun CoreToLow.isFfiAggregate(sema: SemaType): Boolean = sema is SemaType.FfiStruct || sema is SemaType.Struct
 
 private fun viewNameOf(sema: SemaType): String? = (sema as? SemaType.Struct)?.name
-private fun materializeNameOf(sema: SemaType): String? = (sema as? SemaType.Struct)?.name
 
 /** 展开后的 Sig.ret:单块裸类型 / 多块字面结构体 / sret 时 null(结果经首个指针参数)。 */
 fun CoreToLow.ffiRetLowType(plan: FfiRetPlan, retSema: SemaType?): LowType? = when {

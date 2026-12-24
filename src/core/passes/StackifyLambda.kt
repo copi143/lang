@@ -4,6 +4,7 @@ import lumos.ast.BindKind
 import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.sema.isObjType
+import lumos.shared.identitySet
 
 /**
  * lambda 栈化判定（F1c，独立 pass——在 CallGraph 之后：白名单的"被调同帧
@@ -48,9 +49,7 @@ class StackifyLambda(private val program: CoreProgram) {
     /** 判定集（纯读，CoreVerifier 契约的单一事实源；无 callFacts 时为空）。 */
     fun decide(): Set<CoreBindStmt> {
         val facts = program.callFacts ?: return emptySet()
-        val marked = java.util.Collections.newSetFromMap(
-            java.util.IdentityHashMap<CoreBindStmt, Boolean>()
-        )
+        val marked = identitySet<CoreBindStmt>()
 
         for (fn in program.functions) {
             // 收集 lambda 构造 bind + 转名边(别名 bind → 源名;anf 保证 bind 序,
@@ -162,9 +161,7 @@ class StackifyLambda(private val program: CoreProgram) {
         names: Set<String>,
         facts: lumos.ast.core.CallFacts,
     ): CoreNameExpr? {
-        val exempted = java.util.Collections.newSetFromMap(
-            java.util.IdentityHashMap<CoreNameExpr, Boolean>()
-        )
+        val exempted = identitySet<CoreNameExpr>()
         var lambdaDepth = 0
         fun exempt(e: CoreExpr?) {
             // 豁免仅在构造点的栈帧内有效:lambda 体(捕获后延迟执行)内的使用

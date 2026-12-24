@@ -9,6 +9,7 @@ import lumos.ast.VariantTypeDecl
 import lumos.ast.VariantSymbol
 import lumos.ast.core.*
 import lumos.sema.isObjType
+import lumos.shared.identitySet
 
 /**
  * 栈化决策 pass（P1a，决策在 Core 层/执行在 Low 层）。
@@ -57,8 +58,8 @@ class Stackify(private val program: CoreProgram) {
     )
 
     fun decide(): StackPlan {
-        val marked = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<CoreBindStmt, Boolean>())
-        val escapePoints = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<CoreNameExpr, Boolean>())
+        val marked = identitySet<CoreBindStmt>()
+        val escapePoints = identitySet<CoreNameExpr>()
         program.functions.forEach { fn ->
             val candidates = collectCandidates(fn.body) ?: return@forEach
             val nameCount = collectBindNames(fn.body)
@@ -226,7 +227,7 @@ internal object LocalUseRules {
         }.walkBlock(body)
         if (uses.isEmpty()) return Usage(allLocal = false, escapes = emptyList()) // 无使用:构造即弃,保留 Obj 路径(丢弃语义)。
 
-        val exempted = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<CoreNameExpr, Boolean>())
+        val exempted = identitySet<CoreNameExpr>()
         var ok = true
         var lambdaDepth = 0
         val escapes = mutableListOf<CoreNameExpr>()
