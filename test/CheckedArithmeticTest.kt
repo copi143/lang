@@ -1830,5 +1830,431 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(53)
+    fun checkedInvariantOnlyProvesBoundaryComparisons() {
+        // 不可由区间判定的 invariant 必须保留运行时 assert:
+        // false / 算术比较不在已证明的边界事实内 / 右端无有限界(i < n, n=-5 时失败)。
+        val src = """
+            @checked
+            fun constFalse() -> i32 {
+                var i = 0
+                while i < 3 invariant(false) { i = i + 1 }
+                return i
+            }
+            @checked
+            fun exprInvariant() -> i32 {
+                var i = 0
+                while i < 3 invariant(i + 1 > 100) { i = i + 1 }
+                return i
+            }
+            @checked
+            fun unboundedBound(n: i32) -> i32 {
+                var i = 0
+                while i < 10 invariant(i < n) { i = i + 1 }
+                return i
+            }
+            act main -> i32 { return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        for (name in listOf("constFalse", "exprInvariant", "unboundedBound")) {
+            val fn = core.functions.single { it.name == name }
+            val traps = mutableListOf<String>()
+            object : CoreWalk() {
+                override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                    if (expr is CoreTrapExpr) traps += expr.message
+                    super.walkExpr(expr)
+                }
+            }.walkBlock(fn.body)
+            assertTrue("assertion failed" in traps, "$name 的不可证 invariant 必须保留运行时 assert: $traps")
+        }
+    }
+
+    @Test
+    fun checkedEnsuresMapsCalleeParamsToCallArgs() {
+        // 调用点传播必须把被调形参名映射到实参：调用方同名局部 `a` 不能被
+        // 被调 @ensures(result >= a && result <= a) 误收窄，否则 r + 2147483647
+        // 的溢出检查会被错误消除。
+        val src = """
+            @checked
+            @ensures(result >= a && result <= a)
+            fun id(a: i32) -> i32 { return a }
+            @checked
+            fun caller() -> i32 {
+                val a = 5
+                val r = id(1)
+                return r + 2147483647
+            }
+            @checked
+            @ensures(result >= a)
+            fun bounded(a: i32) -> i32 {
+                if a < 0 { return 0 }
+                return a
+            }
+            @checked
+            fun caller2() -> i32 {
+                val a = 2147483600
+                val r = bounded(1)
+                return a + 100
+            }
+            act main -> i32 { return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        assertTrue(trapCount(core.functions.single { it.name == "caller" }) > 0, "r + 2147483647 的溢出检查应保留")
+        assertTrue(trapCount(core.functions.single { it.name == "caller2" }) > 0, "a + 100 的溢出检查应保留")
+        val callSrc = """
+            @checked
+            @ensures(result >= a && result <= a)
+            fun id(a: i32) -> i32 { return a }
+            @checked
+            fun caller() -> i32 {
+                val a = 5
+                val r = id(1)
+                return r + 2147483647
+            }
+            act main -> i32 { print(caller()); return 0 }
+        """.trimIndent()
+        this runProc callSrc trap "Add overflow"
+    }
+
+    @Test
+    fun checkedBranchElseConditionRewrittenFromEntryEnv() {
+        // 第二分支条件重写必须从上一分支的 fallthrough 环境出发:否则第一分支
+        // 内 assert 的收窄(a > -100)会泄漏到 else if 的 a*a 证明,错误消除
+        // Mul overflow 检查。
+        val src = """
+            @checked
+            fun f(a: i32) -> i32 {
+                if a < 0 {
+                    assert a > -100
+                } else if a * a > 0 {
+                    return 1
+                }
+                return 0
+            }
+            act main -> i32 {
+                print(f(2147483647))
+                return 0
+            }
+        """.trimIndent()
+        this runProc src trap "Mul overflow"
+    }
+
+    @Test
+    fun checkedLoopExitResetsReboundArrayLengthAndConditionFacts() {
+        // 循环内重绑数组后,循环后的数组长度事实必须以入口为准并清除被重绑
+        // 名字的长度/值域事实:不能保留 `arr = array(5)` 的长度事实误证 arr[3]
+        // 在界;也不能把循环条件 `n < 10` 当循环后的普适事实。
+        val src = """
+            @checked
+            fun f(c: bool) -> i32 {
+                var arr = array(2)
+                while c {
+                    arr = array(5)
+                    break
+                }
+                return arr[3]
+            }
+            @checked
+            fun g(n: i32) -> i32 {
+                while n < 10 { break }
+                return n + 100
+            }
+            act main -> i32 { return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        val g = core.functions.single { it.name == "g" }
+        assertTrue(trapCount(g) > 0, "循环后 n + 100 必须保留溢出检查")
+        val arrSrc = """
+            @checked
+            fun f(c: bool) -> i32 {
+                var arr = array(2)
+                while c {
+                    arr = array(5)
+                    break
+                }
+                return arr[3]
+            }
+            act main -> i32 { print(f(false)); return 0 }
+        """.trimIndent()
+        this runProc arrSrc trap "index out of bounds"
+    }
+
+    @Test
+    fun checkedShadowedLocalDoesNotReplaceOuterRangeFact() {
+        // 作用域/分支/run 块内同名影子绑定不得覆盖外层同名变量的值域事实:
+        // 外层 x=2147483647 的 x+1 必须保留溢出检查。
+        val src = """
+            @checked
+            fun scopeShadow() -> i32 {
+                var x = 2147483647
+                val y = run {
+                    val x = 0
+                    x
+                }
+                return x + 1
+            }
+            @checked
+            fun branchShadow(c: bool) -> i32 {
+                var x = 2147483647
+                if c {
+                    val x = 0
+                } else {
+                    val x = 0
+                }
+                return x + 1
+            }
+            act main -> i32 { return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        for (name in listOf("scopeShadow", "branchShadow")) {
+            assertTrue(trapCount(core.functions.single { it.name == name }) > 0, "$name 的 x + 1 必须保留溢出检查")
+        }
+        val runSrc = """
+            @checked
+            fun scopeShadow() -> i32 {
+                var x = 2147483647
+                val y = run {
+                    val x = 0
+                    x
+                }
+                return x + 1
+            }
+            act main -> i32 { print(scopeShadow()); return 0 }
+        """.trimIndent()
+        this runProc runSrc trap "Add overflow"
+    }
+
+    @Test
+    fun checkedStaleBooleanConditionInvalidatedOnRebind() {
+        // val old = x < 5 保存的条件事实在 x 重绑后失效:`if old` 不能用来把
+        // 当前 x 收窄成 [.., 4],否则 x=10 的下标/算术检查会被错误消除。
+        val src = """
+            @checked
+            fun get(a: [i32, 5], c: bool) -> i32 {
+                var x = 0
+                val old = x < 5
+                x = if c { 2 } else { 10 }
+                if old {
+                    return a[x]
+                }
+                return 0
+            }
+            @checked
+            fun arith(c: bool) -> i32 {
+                var x = 0
+                val old = x < 5
+                x = if c { 2 } else { 2147483640 }
+                if old {
+                    return x + 100
+                }
+                return 0
+            }
+            act main -> i32 {
+                print(get(#[1, 2, 3, 4, 5], false))
+                return 0
+            }
+        """.trimIndent()
+        this runProc src trap "index out of bounds"
+        val core = Compiler().lowerToCore(src.substringBefore("act main").trimEnd() + "\nact main -> i32 { return 0 }\n")
+        assertTrue(trapCount(core.functions.single { it.name == "arith" }) > 0, "x + 100 必须保留溢出检查")
+    }
+
+    @Test
+    fun checkedInvariantCallWritebackAndShadowRejected() {
+        // invariant 模拟必须看到调用写回与作用域影子:否则循环体把 x 改大后
+        // 仍按旧事实判定 invariant 成立,断言被错误消除。
+        val sources = listOf(
+            """
+            fun inc(var x: i32) { x = x + 1 }
+            @checked
+            fun f() -> i32 {
+                var x = 0
+                while x < 3 invariant(x < 2) {
+                    inc(x)
+                }
+                return 0
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+            """
+            fun inc(var x: i32) -> i32 { x = x + 1; return x }
+            @checked
+            fun f() -> i32 {
+                var x = 0
+                while x < 3 invariant(x < 2) {
+                    val y = inc(x)
+                }
+                return 0
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+            """
+            @checked
+            fun f() -> i32 {
+                var x = 0
+                var i = 0
+                while i < 2 invariant(x < 5) {
+                    x = 10
+                    val x = 0
+                    i = i + 1
+                }
+                return 0
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+        )
+        for (src in sources) {
+            this runProc src.trimIndent() trap "assertion failed"
+        }
+    }
+
+    @Test
+    fun checkedBranchConditionWritebackInvalidatesNarrowing() {
+        // else-if 条件调用写回 x=10 后,条件为真分支里 x 不再是 [.., 4]。
+        val src = """
+            fun bump(var x: i32) -> bool { x = 10; return true }
+            @checked
+            fun f(a: [i32, 5], c: bool) -> i32 {
+                var x = 0
+                if c {
+                    return 0
+                } else if bump(x) {
+                    return a[x]
+                }
+                return 0
+            }
+            act main -> i32 { print(f(#[1, 2, 3, 4, 5], false)); return 0 }
+        """.trimIndent()
+        this runProc src trap "index out of bounds"
+    }
+
+    @Test
+    fun checkedLoopAndMergeStaleFactsRejected() {
+        // 循环体/循环条件/分支合流后的数组长度与条件事实必须随写回失效。
+        val sources = listOf(
+            """
+            @checked
+            fun f() -> i32 {
+                var arr = array(5)
+                var i = 0
+                var s = 0
+                while i < 2 {
+                    s = s + arr[4]
+                    arr = array(2)
+                    i = i + 1
+                }
+                return s
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+            """
+            fun flip(var x: i32) -> bool { x = 10; return true }
+            @checked
+            fun f(a: [i32, 5]) -> i32 {
+                var x = 0
+                val old = x >= 0 && x < 5
+                while flip(x) {
+                    if old { return a[x] }
+                }
+                return 0
+            }
+            act main -> i32 { print(f(#[1, 2, 3, 4, 5])); return 0 }
+            """,
+            """
+            fun shrink(var arr: [i32]) { arr = array(2) }
+            @checked
+            fun f(c: bool) -> i32 {
+                var arr = array(5)
+                if c { shrink(arr) }
+                return arr[4]
+            }
+            act main -> i32 { print(f(true)); return 0 }
+            """,
+        )
+        for (src in sources) {
+            this runProc src.trimIndent() trap "index out of bounds"
+        }
+    }
+
+    @Test
+    fun checkedStaleConditionAfterCallAndShadowRejected() {
+        // 保存的布尔条件在调用写回或同名影子绑定后失效,不能继续收窄当前 x。
+        val sources = listOf(
+            """
+            fun flip(var x: i32) { x = 10 }
+            @checked
+            fun f(a: [i32, 5]) -> i32 {
+                var x = 0
+                val old = x >= 0 && x < 5
+                flip(x)
+                if old { return a[x] }
+                return 0
+            }
+            act main -> i32 { print(f(#[1, 2, 3, 4, 5])); return 0 }
+            """,
+            """
+            @checked
+            fun f(a: [i32, 5], v: i32, c: bool) -> i32 {
+                var x = 0
+                val old = x >= 0 && x < 5
+                if c {
+                    val x = v
+                    if old { return a[x] }
+                }
+                return 0
+            }
+            act main -> i32 { print(f(#[1, 2, 3, 4, 5], 10, true)); return 0 }
+            """,
+            """
+            @checked
+            fun f(a: [i32, 5], v: i32) -> i32 {
+                var x = 0
+                val old = x >= 0 && x < 5
+                val y = run {
+                    val x = v
+                    if old { a[x] } else { 0 }
+                }
+                return y
+            }
+            act main -> i32 { print(f(#[1, 2, 3, 4, 5], 10)); return 0 }
+            """,
+            """
+            @checked
+            fun f(a: [i32, 5]) -> i32 {
+                var x = 0
+                run {
+                    x = 10
+                    val x = 0
+                }
+                return a[x]
+            }
+            act main -> i32 { print(f(#[1, 2, 3, 4, 5])); return 0 }
+            """,
+        )
+        for (src in sources) {
+            this runProc src.trimIndent() trap "index out of bounds"
+        }
+    }
+
+    @Test
+    fun checkedEnsuresNotAppliedToShadowingLocalLambda() {
+        // 调用点按名字查到全局 f 的 @ensures 时,不能套到同名局部 lambda 的返回值上。
+        val src = """
+            @checked
+            @ensures(result <= 0)
+            fun f(x: i32) -> i32 { return 0 - x }
+            @checked
+            fun caller() -> i32 {
+                val f = lambda { *x: i32 -> 1 }
+                val r = f(1)
+                return r + 2147483647
+            }
+            act main -> i32 { print(caller()); return 0 }
+        """.trimIndent()
+        this runProc src trap "Add overflow"
+        val core = Compiler().lowerToCore(src.substringBefore("act main").trimEnd() + "\nact main -> i32 { return 0 }\n")
+        assertTrue(trapCount(core.functions.single { it.name == "caller" }) > 0, "局部 lambda 调用后的 r + 2147483647 必须保留溢出检查")
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(64)
 }

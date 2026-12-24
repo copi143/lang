@@ -4,13 +4,7 @@ import lumos.ast.BinOp
 import lumos.ast.BindKind
 import lumos.ast.LocalSymbol
 import lumos.ast.SemaType
-import lumos.ast.core.CoreBinaryExpr
-import lumos.ast.core.CoreExpr
-import lumos.ast.core.CoreFunction
-import lumos.ast.core.CoreIntLit
-import lumos.ast.core.CoreNameExpr
-import lumos.ast.core.CoreUnaryMinus
-import lumos.ast.core.CoreZeroExpr
+import lumos.ast.core.*
 import lumos.proof.CounterexampleModel
 import lumos.proof.Predicate
 import lumos.proof.ProofBackend
@@ -171,13 +165,32 @@ internal data class RangeFact(
      * 使 `assert i < limit` 等 val 边界的不变量可参与收窄。
      */
     val immutable: Boolean = false,
+    /** 绑定/值版本:重绑、赋值、调用写回、影子声明都会换新 epoch。 */
+    val epoch: Long = 0L,
+    /** condition 记录时各引用名字的 epoch;任一名字 epoch 变化即条件事实失效。 */
+    val conditionDeps: Map<String, Long> = emptyMap(),
 )
 
 internal class RangeEnvironment private constructor(
     private val facts: MutableMap<String, RangeFact>,
+    private val nextEpoch: Long = 0L,
 ) {
     operator fun get(name: String): RangeFact? = facts[name]
     fun names(): Set<String> = facts.keys
+
+    /** 条件事实在当前环境仍有效时返回条件表达式;引用名字已换绑则返回 null。 */
+    fun validCondition(name: String): CoreExpr? {
+        val fact = facts[name] ?: return null
+        val cond = fact.condition ?: return null
+        for ((dep, epoch) in fact.conditionDeps) {
+            if ((facts[dep]?.epoch ?: -1L) != epoch) return null
+        }
+        return cond
+    }
+
+    /** 有效条件事实的依赖快照;条件已失效返回空表。 */
+    fun conditionDeps(name: String): Map<String, Long> =
+        facts[name]?.takeIf { validCondition(name) != null }?.conditionDeps ?: emptyMap()
 
     fun with(
         name: String,
@@ -186,10 +199,19 @@ internal class RangeEnvironment private constructor(
         condition: CoreExpr? = null,
         arrayLength: Range? = null,
         immutable: Boolean = false,
+        /** true = 新绑定/新值(换 epoch,使引用该名字的旧条件事实失效)。 */
+        fresh: Boolean = false,
+        /** 从其他事实复制 condition 时沿用其依赖快照,避免按当前 epoch 重算。 */
+        conditionDeps: Map<String, Long>? = null,
     ): RangeEnvironment {
+        val existing = facts[name]
+        val newBinding = fresh || existing == null
+        val epoch = if (newBinding) nextEpoch else existing!!.epoch
+        val nextCounter = if (newBinding) nextEpoch + 1 else nextEpoch
+        val deps = if (condition == null) emptyMap() else conditionDeps ?: depsOf(condition, facts)
         val next = HashMap(facts)
-        next[name] = RangeFact(type, range, condition, arrayLength, immutable)
-        return RangeEnvironment(next)
+        next[name] = RangeFact(type, range, condition, arrayLength, immutable, epoch, deps)
+        return RangeEnvironment(next, nextCounter)
     }
 
     fun widen(name: String): RangeEnvironment {
@@ -201,6 +223,7 @@ internal class RangeEnvironment private constructor(
      * 全部值域事实宽化(循环迭代间 var 事实不覆盖后续轮次)。数组长度事实
      * 保留:长度随对象本身,赋值重绑有 [with] 覆盖,COW 副本长度不变;
      * 不可变绑定(val/参数)的值域事实同样保留,循环内不失效。
+     * 循环域内被重绑的名字由调用方在宽化后单独清空长度/换 epoch。
      */
     fun widenAll(): RangeEnvironment {
         val next = HashMap<String, RangeFact>()
@@ -208,34 +231,70 @@ internal class RangeEnvironment private constructor(
             next[name] = if (fact.immutable) {
                 fact
             } else {
-                RangeFact(fact.type, fullRange(fact.type), arrayLength = fact.arrayLength)
+                RangeFact(fact.type, fullRange(fact.type), arrayLength = fact.arrayLength, epoch = fact.epoch)
             }
         }
-        return RangeEnvironment(next)
+        return RangeEnvironment(next, nextEpoch)
     }
 
     fun merge(other: RangeEnvironment): RangeEnvironment {
         val next = HashMap(facts)
+        var counter = maxOf(nextEpoch, other.nextEpoch)
         for ((name, fact) in other.facts) {
             val existing = facts[name]
             next[name] = if (existing == null) {
                 fact
             } else {
+                val sameEpoch = existing.epoch == fact.epoch
+                val epoch = if (sameEpoch) existing.epoch else counter++
                 val length = when {
-                    existing.arrayLength == null -> fact.arrayLength
-                    fact.arrayLength == null -> existing.arrayLength
+                    existing.arrayLength == null || fact.arrayLength == null -> null
                     else -> existing.arrayLength.union(fact.arrayLength)
                 }
-                RangeFact(fact.type, existing.range.union(fact.range), existing.condition?.takeIf { it == fact.condition }, length, existing.immutable && fact.immutable)
+                val sameCondition = existing.condition == fact.condition && existing.conditionDeps == fact.conditionDeps
+                RangeFact(
+                    fact.type,
+                    existing.range.union(fact.range),
+                    if (sameCondition) existing.condition else null,
+                    length,
+                    existing.immutable && fact.immutable,
+                    epoch,
+                    if (sameCondition) existing.conditionDeps else emptyMap(),
+                )
             }
         }
-        return RangeEnvironment(next)
+        for ((name, fact) in next.toList()) {
+            if (fact.condition == null) continue
+            val valid = fact.conditionDeps.all { (dep, epoch) -> (next[dep]?.epoch ?: -1L) == epoch }
+            if (!valid) next[name] = fact.copy(condition = null, conditionDeps = emptyMap())
+        }
+        return RangeEnvironment(next, counter)
     }
 
     fun restoreLocals(parent: RangeEnvironment): RangeEnvironment {
         val next = HashMap(facts)
         next.keys.retainAll(parent.names())
-        return RangeEnvironment(next)
+        return RangeEnvironment(next, maxOf(nextEpoch, parent.nextEpoch))
+    }
+
+    /**
+     * 作用域出口恢复:移除子树内新声明的局部名,并把被同名影子遮蔽的外层
+     * 名字事实恢复为入口(parent)事实;未被影子声明遮蔽的外层名字保留
+     * scope 内更新(赋值等)。恢复外层事实同时恢复其 epoch,使引用该名字的
+     * 外层条件事实重新有效。
+     */
+    fun restoreScope(
+        parent: RangeEnvironment,
+        declared: Set<String>,
+        shadowed: Map<String, RangeFact?> = emptyMap(),
+    ): RangeEnvironment {
+        val next = HashMap(facts)
+        next.keys.retainAll(parent.names())
+        for (name in declared) {
+            val outer = if (name in shadowed) shadowed[name] else parent[name]
+            if (outer != null) next[name] = outer else next.remove(name)
+        }
+        return RangeEnvironment(next, maxOf(nextEpoch, parent.nextEpoch))
     }
 
     fun narrow(cond: CoreExpr, truth: Boolean): RangeEnvironment = narrowCondition(cond, truth, this)
@@ -243,20 +302,133 @@ internal class RangeEnvironment private constructor(
     companion object {
         fun initial(function: CoreFunction): RangeEnvironment {
             val facts = HashMap<String, RangeFact>()
+            var epoch = 0L
             for (param in function.params) {
                 facts[param.name] = RangeFact(
                     param.type,
                     fullRange(param.type),
                     arrayLength = (param.type as? SemaType.Array)?.let { fullNonnegative() },
                     immutable = param.kind == BindKind.Val,
+                    epoch = epoch++,
                 )
             }
-            return RangeEnvironment(facts)
+            return RangeEnvironment(facts, epoch)
         }
 
         fun fullNonnegative(): Range = Range(Bound.Finite(BigInteger.ZERO), Bound.PositiveInfinity)
 
         fun fullRange(type: SemaType): Range = (type as? SemaType.Bits)?.let(Range::ofBits) ?: Range.FULL
+    }
+}
+
+private fun depsOf(condition: CoreExpr, facts: Map<String, RangeFact>): Map<String, Long> {
+    val names = LinkedHashSet<String>()
+    collectNames(condition, names)
+    return names.associateWith { facts[it]?.epoch ?: -1L }
+}
+
+private fun collectNames(expr: CoreExpr, out: MutableSet<String>) {
+    when (expr) {
+        is CoreNameExpr -> out += expr.name
+        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
+        is CoreZeroExpr, is CoreFnAddrExpr, is CoreTrapExpr -> {}
+        is CoreTagExpr -> collectNames(expr.value, out)
+        is CorePayloadExpr -> collectNames(expr.value, out)
+        is CoreUnaryMinus -> collectNames(expr.inner, out)
+        is CoreCastExpr -> {
+            collectNames(expr.inner, out)
+            expr.dynBound?.let { collectNames(it, out) }
+        }
+        is CoreFieldExpr -> collectNames(expr.receiver, out)
+        is CoreIndexExpr -> {
+            collectNames(expr.receiver, out)
+            collectNames(expr.index, out)
+        }
+        is CoreDerefExpr -> collectNames(expr.receiver, out)
+        is CoreMutNewExpr -> collectNames(expr.value, out)
+        is CoreBinaryExpr -> {
+            collectNames(expr.left, out)
+            collectNames(expr.right, out)
+        }
+        is CoreCallExpr -> {
+            collectNames(expr.callee, out)
+            expr.args.forEach { collectNames(it, out) }
+        }
+        is CoreDispatchCall -> expr.args.forEach { collectNames(it, out) }
+        is CoreNewExpr -> expr.fields.forEach { collectNames(it.second, out) }
+        is CoreMapLit -> expr.entries.forEach {
+            collectNames(it.first, out)
+            collectNames(it.second, out)
+        }
+        is CoreArrayLit -> expr.elements.forEach { collectNames(it, out) }
+        is CoreResultExpr -> expr.args.forEach { collectNames(it, out) }
+        is CoreMatchExpr -> {
+            collectNames(expr.scrutinee, out)
+            expr.arms.forEach { arm ->
+                arm.guard?.let { collectNames(it, out) }
+                collectNames(arm.result, out)
+            }
+        }
+        is CoreCatchExpr -> {
+            collectNames(expr.left, out)
+            collectNames(expr.right, out)
+        }
+        is CoreIfExpr -> {
+            collectNames(expr.cond, out)
+            collectBlockNames(expr.thenBlock, out)
+            expr.elseBlock?.let { collectBlockNames(it, out) }
+        }
+        is CoreBlockExpr -> collectBlockNames(expr.block, out)
+        is CoreFailExpr -> expr.value?.let { collectNames(it, out) }
+        is CoreLambdaExpr -> {
+            collectBlockNames(expr.body, out)
+            expr.tailExpr?.let { collectNames(it, out) }
+        }
+    }
+}
+
+private fun collectBlockNames(block: CoreBlock, out: MutableSet<String>) {
+    for (stmt in block.stmts) {
+        when (stmt) {
+            is CoreBindStmt -> collectNames(stmt.value, out)
+            is CoreAssignStmt -> {
+                collectLValueNames(stmt.target, out)
+                collectNames(stmt.value, out)
+            }
+            is CoreExprStmt -> collectNames(stmt.expr, out)
+            is CoreExitStmt -> stmt.value?.let { collectNames(it, out) }
+            is CoreMultiBranch -> {
+                stmt.branches.forEach {
+                    collectNames(it.cond, out)
+                    collectBlockNames(it.block, out)
+                }
+                stmt.elseBlock?.let { collectBlockNames(it, out) }
+            }
+            is CoreWhileStmt -> {
+                collectNames(stmt.cond, out)
+                collectBlockNames(stmt.body, out)
+                stmt.step?.let { collectBlockNames(it, out) }
+            }
+            is CoreForStmt -> {
+                collectNames(stmt.start, out)
+                stmt.end?.let { collectNames(it, out) }
+                collectBlockNames(stmt.body, out)
+            }
+            is CoreScopeStmt -> collectBlockNames(stmt.block, out)
+            is CoreBreakStmt, is CoreContinueStmt -> {}
+        }
+    }
+}
+
+private fun collectLValueNames(lv: CoreLValue, out: MutableSet<String>) {
+    when (lv) {
+        is CoreNameLValue -> out += lv.name
+        is CoreFieldLValue -> collectLValueNames(lv.receiver, out)
+        is CoreIndexLValue -> {
+            collectLValueNames(lv.receiver, out)
+            collectNames(lv.index, out)
+        }
+        is CoreDerefLValue -> collectNames(lv.expr, out)
     }
 }
 
@@ -275,10 +447,14 @@ private fun narrowCondition(cond: CoreExpr, truth: Boolean, env: RangeEnvironmen
                     val value = stmt.value
                     val condition = when (value) {
                         is CoreBinaryExpr -> value
-                        is CoreNameExpr -> scoped[value.name]?.condition
+                        is CoreNameExpr -> scoped.validCondition(value.name)
                         else -> null
                     }
-                    scoped = scoped.with(stmt.name, value.type, RangeAnalysis(scoped).rangeOf(value), condition, immutable = stmt.kind == BindKind.Val)
+                    val deps = if (condition != null && value is CoreNameExpr) scoped.conditionDeps(value.name) else null
+                    scoped = scoped.with(
+                        stmt.name, value.type, RangeAnalysis(scoped).rangeOf(value), condition,
+                        immutable = stmt.kind == BindKind.Val, fresh = true, conditionDeps = deps,
+                    )
                 }
                 is lumos.ast.core.CoreExprStmt -> last = stmt.expr
                 else -> return env
@@ -287,7 +463,7 @@ private fun narrowCondition(cond: CoreExpr, truth: Boolean, env: RangeEnvironmen
         return last?.let { narrowCondition(it, truth, scoped) } ?: env
     }
     if (cond is CoreNameExpr) {
-        val nested = env[cond.name]?.condition ?: return env
+        val nested = env.validCondition(cond.name) ?: return env
         return narrowCondition(nested, truth, env)
     }
     if (cond !is CoreBinaryExpr) return env

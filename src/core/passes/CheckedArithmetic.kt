@@ -6,6 +6,7 @@ import lumos.ast.ConversionKind
 import lumos.ast.FunSymbol
 import lumos.ast.LocalSymbol
 import lumos.ast.NumArith
+import lumos.ast.ParamSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.proof.Predicate
@@ -17,6 +18,7 @@ import lumos.proof.range.Bound
 import lumos.proof.range.Range
 import lumos.proof.range.RangeAnalysis
 import lumos.proof.range.RangeEnvironment
+import lumos.proof.range.RangeFact
 import lumos.proof.range.RangeProofBackend
 import lumos.shared.diag.Span
 import java.math.BigInteger
@@ -26,6 +28,9 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     private lateinit var environment: RangeEnvironment
     private var inLoop = false
     private var currentEnsures: List<CoreExpr> = emptyList()
+
+    /** 当前作用域栈:每个作用域记录被影子声明遮蔽前的名字事实(含遮蔽前的赋值)。 */
+    private val shadowScopes = ArrayDeque<MutableMap<String, RangeFact?>>()
 
     /** 被调方契约表:@ensures 传播只在被调方是 @checked(出口被验证)时可信。 */
     private val functionTable = program.functions.associateBy { it.name }
@@ -38,9 +43,11 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
      *  对归纳守卫计为重绑;与 BoundsProve 的 callWrittenArgNames 同口径)。 */
     private fun callWrittenArgNames(call: CoreCallExpr): List<String> {
         val callee = call.callee as? CoreNameExpr ?: return emptyList()
-        val flags = (callee.symbol as? FunSymbol)?.paramKinds?.map { it != BindKind.Val }
-            ?: nonValParamFlags[callee.name]
-            ?: return emptyList()
+        val flags = when (val sym = callee.symbol) {
+            is FunSymbol -> sym.paramKinds.map { it != BindKind.Val }
+            null -> nonValParamFlags[callee.name] ?: return emptyList()
+            else -> return emptyList()
+        }
         if (flags.none { it }) return emptyList()
         val out = ArrayList<String>()
         call.args.forEachIndexed { i, arg ->
@@ -69,11 +76,14 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                     environment = environment.narrow(req, truth = true)
                 }
                 inLoop = false
+                shadowScopes.clear()
+                shadowScopes.addLast(HashMap())
                 // 先按收窄后的前提重写函数体;入口检查在体重写后 prepend,
                 // 条件单独经 rewriteExpr instrument(它不动环境,保住前提收窄——
                 // 若入口检查走 rewriteStmt 的分支合并,条件为假的出口会并回
                 // 全域,体内证明前提全部失效)。
                 val body = rewriteBlock(function.body)
+                shadowScopes.clear()
                 val entry = function.requires.map { requiresEntryCheck(it) }
                 function.copy(body = CoreBlock(entry + body.stmts, function.body.span))
             }
@@ -103,22 +113,29 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             if (bind != null) {
                 val condition = when (val value = bind.value) {
                     is CoreBinaryExpr -> value
-                    is CoreNameExpr -> environment[value.name]?.condition
+                    is CoreNameExpr -> environment.validCondition(value.name)
                     else -> null
+                }
+                val conditionDeps = if (condition != null && bind.value is CoreNameExpr) {
+                    environment.conditionDeps((bind.value as CoreNameExpr).name)
+                } else {
+                    null
                 }
                 val arrayLength = when (val t = bind.value.type) {
                     is SemaType.Array -> RangeAnalysis(environment).arrayLengthOf(bind.value)
                     is SemaType.Mut -> (t.elem as? SemaType.Array)?.let { RangeAnalysis(environment).arrayLengthOf(bind.value) }
                     else -> null
                 }
+                recordShadow(bind.name)
                 environment = environment.with(
                     bind.name, bind.value.type, RangeAnalysis(environment).rangeOf(bind.value),
                     condition, arrayLength, immutable = bind.kind == BindKind.Val,
+                    fresh = true, conditionDeps = conditionDeps,
                 )
                 // @checked 被调方的 @ensures 契约收窄返回值事实(出口已被验证)。
-                for (ens in ensuresOf(bind.value)) {
-                    val substituted = substituteResult(ens, bind.name, bind.value.type, bind.span)
-                    environment = environment.narrow(substituted, truth = true)
+                // 形参名必须映射到调用点实参,否则调用方同名变量会被误收窄。
+                for (ens in ensuresAtCall(bind.value, bind.name, bind.span)) {
+                    environment = environment.narrow(ens, truth = true)
                 }
             }
             lowered
@@ -137,20 +154,40 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
                 environment = environment.with(
                     target.name, type, RangeAnalysis(environment).rangeOf(stmt.value),
                     arrayLength = arrayLength, immutable = environment[target.name]?.immutable ?: false,
+                    fresh = true,
                 )
             }
             lowered
         }
-        is CoreScopeStmt -> {
-            val parent = environment
-            val lowered = super.rewriteStmt(stmt)
-            environment = environment.restoreLocals(parent)
-            lowered
-        }
+        is CoreScopeStmt -> listOf(CoreScopeStmt(rewriteScopedBlock(stmt.block), stmt.span))
         is CoreMultiBranch -> rewriteBranches(stmt)
         is CoreWhileStmt -> rewriteWhile(stmt)
         is CoreExitStmt -> rewriteExit(stmt)
         else -> super.rewriteStmt(stmt)
+    }
+
+    /** 本块直接声明的绑定名(嵌套作用域由其自身处理)。 */
+    private fun scopeDeclaredNames(block: CoreBlock): Set<String> =
+        block.stmts.filterIsInstance<CoreBindStmt>().map { it.name }.toSet()
+
+    /** 记录当前作用域内名字被影子声明遮蔽前的外层事实(含遮蔽前的赋值)。 */
+    private fun recordShadow(name: String) {
+        val scope = shadowScopes.lastOrNull() ?: return
+        if (name !in scope) scope[name] = environment[name]
+    }
+
+    /** 重写一个词法作用域块:出口按遮蔽前快照恢复外层事实,新局部消亡。 */
+    private fun rewriteScopedBlock(block: CoreBlock): CoreBlock {
+        val parent = environment
+        val shadows = HashMap<String, RangeFact?>()
+        shadowScopes.addLast(shadows)
+        val lowered = try {
+            rewriteBlock(block)
+        } finally {
+            shadowScopes.removeLast()
+        }
+        environment = environment.restoreScope(parent, scopeDeclaredNames(block), shadows)
+        return lowered
     }
 
     /**
@@ -172,14 +209,27 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         // 识别失败的形态——分支重置、多更新并集、非单调但有界),总是运行,
         // 与归纳事实取并集(sound:二者区间都含全部可达值)。
         val converged = convergedRanges(stmt)
+        // 循环域内被赋值/调用写回的名字:循环体内跨迭代事实失效(数组长度清空、
+        // 换 epoch 使引用它的条件事实失效),循环后也按入口快照重置。
+        val rebinds = rebindsIn(stmt)
         // 循环前入口环境(未 widenAll):基例验证与归纳步模拟的起点——i 的初值
         // 事实(var i = 0)此时仍有效,循环内证明环境则用 widenAll 后的。
         val preWiden = environment
         environment = environment.widenAll()
+        for (name in rebinds) {
+            val f = environment[name] ?: continue
+            environment = environment.with(
+                name, f.type, RangeEnvironment.fullRange(f.type),
+                arrayLength = null, immutable = false, fresh = true,
+            )
+        }
         for ((name, range) in converged) {
             val f = environment[name] ?: continue
             val joined = environment[name]?.range?.let { it.union(range) } ?: range
-            environment = environment.with(name, f.type, joined, f.condition, f.arrayLength, f.immutable)
+            environment = environment.with(
+                name, f.type, joined, environment.validCondition(name), f.arrayLength, f.immutable,
+                conditionDeps = environment.conditionDeps(name),
+            )
         }
         for (active in inductionFacts) {
             environment = environment.with(active.name, active.type, active.range)
@@ -192,27 +242,34 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         if (provedInvariant) {
             stmt = stmt.copy(body = removeInvariantAssert(stmt.body))
         }
-        // 循环入口环境快照:本循环域内未被改写(赋值/调用写回)的变量值恒定,
-        // 入口事实在循环后仍成立——含外层归纳事实(迭代级不变量,内层循环
-        // 结束后对外层 body 后续语句仍有效)。
-        val entry = environment
+        // 循环入口环境快照:必须在归纳/条件收窄之前取(preWiden 是循环前真实
+        // 入口环境;此前误用已应用条件收窄与归纳事实的 environment 当入口,
+        // 导致循环后把条件/归纳边界当作普适事实恢复,误证死循环外的事实)。
+        // 本循环域内未被改写(赋值/调用写回)的变量值恒定,入口事实在循环后仍成立。
+        val entry = preWiden
         inLoop = false
         if (fact != null) {
             inductionFacts += fact
             environment = environment.with(fact.name, fact.type, fact.range)
         }
-        val lowered = super.rewriteStmt(stmt)
+        val (condPre, cond) = rewriteExpr(stmt.cond)
+        val body = rewriteScopedBlock(stmt.body)
+        val step = stmt.step?.let { rewriteScopedBlock(it) }
+        val lowered = listOf(stmt.copy(cond = wrapPre(condPre, cond), body = body, step = step))
         if (fact != null) {
             inductionFacts.removeAt(inductionFacts.lastIndex)
         }
-        environment = environment.widenAll()
-        // 按入口快照恢复:本循环域内被改写的名字事实已失效(实际值可能越出
-        // 入口区间),不恢复;ANF 临时名唯一不复用,不恢复。
-        val rebinds = rebindsIn(stmt)
-        for (name in entry.names()) {
-            if (name.contains('$') || name in rebinds) continue
+        // 循环后环境从真实入口快照重建:未被循环域重绑的名字事实恒定;被赋值/
+        // 调用写回的名字(rebinds)值可任意变化,重置为全域并清空长度/条件事实
+        // (否则循环体内 `arr = array(5)` 的长度事实会残留,误证循环后 arr[3] 在界)。
+        // 循环体内新声明的局部名/ANF 临时不泄漏到循环外(作用域仅限循环体)。
+        environment = entry
+        for (name in rebinds) {
             val f = entry[name] ?: continue
-            environment = environment.with(name, f.type, f.range, f.condition, f.arrayLength, f.immutable)
+            environment = environment.with(
+                name, f.type, RangeEnvironment.fullRange(f.type),
+                arrayLength = null, immutable = false, fresh = true,
+            )
         }
         inLoop = previous
         return lowered
@@ -249,15 +306,16 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         // 验证不动点环境满足不变量。单轮转移会漏多轮累积(如 invariant(i < 5)
         // 配 i = i + 1,单轮 [0,0]→[1,1] 误判成立),不动点迭代则让 i 增长到
         // 条件域,正确拒绝。迭代上限防御发散(不收敛则保守保留运行时 assert)。
-        val bodyStmts = stmt.body.stmts.dropWhile { it is CoreBindStmt && it.name.contains('$') }.drop(1)
+        val bodyStmts = invariantBodyWithoutAssert(stmt.body) ?: return false
         var env = entry
         var converged = false
         repeat(MAX_CONVERGENCE_ITERATIONS) {
-            val afterBody = simulateBlock(bodyStmts, env) ?: return false
+            val afterBody = simulateScopedBlock(CoreBlock(bodyStmts, stmt.body.span), env) ?: return false
             val next = afterBody.narrow(stmt.cond, truth = true)
-            val joined = mergeEnvs(env, next)
+            val joined = env.merge(next)
             // RangeEnvironment 是普通 class,== 是引用比较;用结构相等判定收敛。
             if (sameFacts(env, joined)) {
+                env = joined
                 converged = true
                 return@repeat
             }
@@ -267,101 +325,286 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         return provesInEnv(env, invariant)
     }
 
-    /** 两个环境的逐变量区间并集(取更宽区间)。 */
-    private fun mergeEnvs(a: RangeEnvironment, b: RangeEnvironment): RangeEnvironment {
-        var out = a
-        for (name in b.names()) {
-            val bf = b[name] ?: continue
-            val af = a[name]
-            val range = if (af == null) bf.range else af.range.union(bf.range)
-            out = out.with(name, bf.type, range, bf.condition, bf.arrayLength, af?.immutable == true && bf.immutable)
-        }
-        return out
-    }
-
-    /** 结构相等:两个环境的所有名字区间一致(RangeEnvironment 无 equals,须手比)。 */
+    /** 结构相等:区间/长度/不可变性与有效条件一致(epoch 是内部版本号,不参与收敛判定)。 */
     private fun sameFacts(a: RangeEnvironment, b: RangeEnvironment): Boolean {
         if (a.names() != b.names()) return false
         return a.names().all { name ->
             val af = a[name] ?: return false
             val bf = b[name] ?: return false
-            af.range == bf.range && af.arrayLength == bf.arrayLength
+            af.range == bf.range && af.arrayLength == bf.arrayLength && af.immutable == bf.immutable &&
+                a.validCondition(name) == b.validCondition(name)
         }
+    }
+
+    /** invariant 体去掉体首 assert 后的语句表;形态不符返回 null(保守不证明)。 */
+    private fun invariantBodyWithoutAssert(body: CoreBlock): List<CoreStmt>? {
+        val prefix = body.stmts.takeWhile { it is CoreBindStmt && it.name.contains('$') }
+        val rest = body.stmts.drop(prefix.size)
+        val first = rest.firstOrNull() as? CoreMultiBranch ?: return null
+        if (!isAssertShape(first)) return null
+        return prefix + rest.drop(1)
     }
 
     /** 移除已证明的 invariant assert:跳过前置 ANF 临时绑定后删除首个断言语句。 */
     private fun removeInvariantAssert(body: CoreBlock): CoreBlock {
-        val rest = body.stmts.dropWhile { it is CoreBindStmt && it.name.contains('$') }
-        return if (rest.firstOrNull() is CoreMultiBranch) {
-            CoreBlock(body.stmts.drop(body.stmts.size - rest.size + 1), body.span)
-        } else {
-            body
+        val stmts = invariantBodyWithoutAssert(body) ?: return body
+        return CoreBlock(stmts, body.span)
+    }
+
+    private fun isAssertShape(stmt: CoreMultiBranch): Boolean {
+        if (stmt.branches.size != 1) return false
+        if (stmt.branches.single().block.stmts.isNotEmpty()) return false
+        val elseStmts = stmt.elseBlock?.stmts ?: return false
+        val only = elseStmts.singleOrNull() as? CoreExprStmt ?: return false
+        return (only.expr as? CoreTrapExpr)?.message == "assertion failed"
+    }
+
+    /**
+     * 在指定环境下证明布尔表达式恒真:仅接受区间可精确判定的比较与逻辑连接,
+     * 无法建模的表达式(算术溢出可能、函数调用、逐位运算等)一律保守返回
+     * false——未证明不是已证明,必须保留运行时 assert。
+     *
+     * 旧实现按「narrow 后变量区间未变即视为恒真」判定,对无法窄化的条件
+     * (如 `i + 1 > 100`、`false`,或右端无有限界的比较)会原样返回环境并
+     * 误判为已证明,导致 invariant 断言被错误消除。
+     */
+    private fun provesInEnv(env: RangeEnvironment, expr: CoreExpr): Boolean =
+        provesTrue(env, expr, mutableSetOf())
+
+    private fun provesTrue(env: RangeEnvironment, expr: CoreExpr, seen: MutableSet<String>): Boolean = when (expr) {
+        is CoreBoolLit -> expr.value
+        is CoreNameExpr -> {
+            val cond = env.validCondition(expr.name) ?: return false
+            if (!seen.add(expr.name)) false
+            else {
+                val result = provesTrue(env, cond, seen)
+                seen.remove(expr.name)
+                result
+            }
+        }
+        is CoreBinaryExpr -> when (expr.op) {
+            BinOp.BoolAnd -> provesTrue(env, expr.left, seen) && provesTrue(env, expr.right, seen)
+            BinOp.BoolOr -> provesTrue(env, expr.left, seen) || provesTrue(env, expr.right, seen)
+            BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge, BinOp.Eq, BinOp.Ne ->
+                provesComparison(env, expr.op, expr.left, expr.right)
+            else -> false
+        }
+        else -> false
+    }
+
+    private fun provesComparison(env: RangeEnvironment, op: BinOp, left: CoreExpr, right: CoreExpr): Boolean {
+        val l = safeRangeOf(env, left) ?: return false
+        val r = safeRangeOf(env, right) ?: return false
+        if (l.isEmpty || r.isEmpty) return false
+        return when (op) {
+            BinOp.Lt -> boundLess(l.upper, r.lower)
+            BinOp.Le -> boundLessOrEqual(l.upper, r.lower)
+            BinOp.Gt -> boundLess(r.upper, l.lower)
+            BinOp.Ge -> boundLessOrEqual(r.upper, l.lower)
+            BinOp.Eq -> l.lower == l.upper && r.lower == r.upper && l.lower == r.lower
+            BinOp.Ne -> boundLess(l.upper, r.lower) || boundLess(r.upper, l.lower)
+            else -> false
         }
     }
 
     /**
-     * 在指定环境下证明布尔表达式恒真:经 narrow 收窄后,若涉及变量的区间
-     * 均未被收窄,则原环境已满足该表达式(恒真);任一区间被收窄说明存在
-     * 不满足的值,不能证明。BoolAnd 会分解收窄,正确覆盖合取式;BoolOr 的
-     * 收窄不受支持(恒真不可证),保守返回 false——保留运行时检查。
+     * 仅对「无 trap 风险且区间可精确求值」的算术子表达式给出区间:字面量、
+     * 已记录区间的名字、以及结果不可能越出类型域的一元负/四则运算。
+     * 溢出可能、除法/移位/调用等返回 null,不参与证明。
      */
-    private fun provesInEnv(env: RangeEnvironment, expr: CoreExpr): Boolean {
-        val narrowed = env.narrow(expr, truth = true)
-        return namesIn(expr).all { name ->
-            narrowed[name]?.range == env[name]?.range
+    private fun safeRangeOf(env: RangeEnvironment, expr: CoreExpr): Range? = when (expr) {
+        is CoreIntLit -> Range.singleton(expr.value)
+        is CoreNameExpr -> env[expr.name]?.range
+        is CoreUnaryMinus -> {
+            val inner = safeRangeOf(env, expr.inner) ?: return null
+            val result = inner.negate()
+            if (result.isSubsetOf(RangeEnvironment.fullRange(expr.type))) result else null
         }
+        is CoreBinaryExpr -> {
+            if (expr.type !is SemaType.Bits) return null
+            val l = safeRangeOf(env, expr.left) ?: return null
+            val r = safeRangeOf(env, expr.right) ?: return null
+            val result = when (expr.op) {
+                BinOp.Add -> l.add(r)
+                BinOp.Sub -> l.sub(r)
+                BinOp.Mul -> l.mul(r)
+                else -> return null
+            }
+            if (result.isSubsetOf(RangeEnvironment.fullRange(expr.type))) result else null
+        }
+        else -> null
     }
 
+    private fun boundLess(a: Bound, b: Bound): Boolean = when {
+        a == Bound.NegativeInfinity -> b != Bound.NegativeInfinity
+        b == Bound.PositiveInfinity -> a != Bound.PositiveInfinity
+        a is Bound.Finite && b is Bound.Finite -> a.value < b.value
+        else -> false
+    }
+
+    private fun boundLessOrEqual(a: Bound, b: Bound): Boolean = a == b || boundLess(a, b)
+
     /** 轻量区间模拟:顺序应用一条语句对环境的更新;无法建模返回 null。 */
-    private fun simulateStmt(stmt: CoreStmt, env: RangeEnvironment): RangeEnvironment? = when (stmt) {
+    private fun simulateStmt(
+        stmt: CoreStmt,
+        env: RangeEnvironment,
+        shadows: MutableMap<String, RangeFact?>,
+    ): RangeEnvironment? = when (stmt) {
         is CoreBindStmt -> {
-            val analysis = RangeAnalysis(env)
-            env.with(
-                stmt.name, stmt.value.type, analysis.rangeOf(stmt.value),
-                condition = (stmt.value as? CoreBinaryExpr),
-                arrayLength = (stmt.value.type as? SemaType.Array)?.let { analysis.arrayLengthOf(stmt.value) },
+            val e = simulateExprEffects(stmt.value, env) ?: return null
+            if (stmt.name !in shadows) shadows[stmt.name] = e[stmt.name]
+            val condition = when (val value = stmt.value) {
+                is CoreBinaryExpr -> value
+                is CoreNameExpr -> e.validCondition(value.name)
+                else -> null
+            }
+            val deps = if (condition != null && stmt.value is CoreNameExpr) {
+                e.conditionDeps((stmt.value as CoreNameExpr).name)
+            } else {
+                null
+            }
+            val arrayLength = when (val t = stmt.value.type) {
+                is SemaType.Array -> RangeAnalysis(e).arrayLengthOf(stmt.value)
+                is SemaType.Mut -> (t.elem as? SemaType.Array)?.let { RangeAnalysis(e).arrayLengthOf(stmt.value) }
+                else -> null
+            }
+            e.with(
+                stmt.name, stmt.value.type, RangeAnalysis(e).rangeOf(stmt.value),
+                condition = condition,
+                arrayLength = arrayLength,
                 immutable = stmt.kind == BindKind.Val,
+                fresh = true,
+                conditionDeps = deps,
             )
         }
         is CoreAssignStmt -> {
-            val target = stmt.target as? CoreNameLValue ?: return env
-            val type = env[target.name]?.type ?: stmt.value.type
-            env.with(
-                target.name, type, RangeAnalysis(env).rangeOf(stmt.value),
-                arrayLength = (stmt.value.type as? SemaType.Array)?.let { RangeAnalysis(env).arrayLengthOf(stmt.value) },
-                immutable = env[target.name]?.immutable ?: false,
+            val e = simulateExprEffects(stmt.value, env) ?: return null
+            val target = stmt.target as? CoreNameLValue ?: return e
+            val type = e[target.name]?.type ?: stmt.value.type
+            val arrayLength = when (val t = stmt.value.type) {
+                is SemaType.Array -> RangeAnalysis(e).arrayLengthOf(stmt.value)
+                is SemaType.Mut -> (t.elem as? SemaType.Array)?.let { RangeAnalysis(e).arrayLengthOf(stmt.value) }
+                else -> null
+            }
+            e.with(
+                target.name, type, RangeAnalysis(e).rangeOf(stmt.value),
+                arrayLength = arrayLength, immutable = e[target.name]?.immutable ?: false,
+                fresh = true,
             )
         }
         is CoreMultiBranch -> {
             var acc: RangeEnvironment? = null
             var fallthrough = env
             for (b in stmt.branches) {
-                val condEnv = fallthrough.narrow(b.cond, truth = true)
-                val blockEnv = simulateBlock(b.block.stmts, condEnv) ?: return null
-                acc = if (acc == null) blockEnv else acc.merge(blockEnv)
-                fallthrough = fallthrough.narrow(b.cond, truth = false)
+                val condEnv = simulateExprEffects(b.cond, fallthrough) ?: return null
+                val branchEnv = condEnv.narrow(b.cond, truth = true)
+                val blockEnv = simulateScopedBlock(b.block, branchEnv) ?: return null
+                acc = acc?.merge(blockEnv) ?: blockEnv
+                fallthrough = condEnv.narrow(b.cond, truth = false)
             }
-            val elseEnv = stmt.elseBlock?.let { simulateBlock(it.stmts, fallthrough) } ?: fallthrough
-            val result = if (acc == null) elseEnv else acc.merge(elseEnv)
-            result ?: env
+            val elseEnv = stmt.elseBlock?.let { simulateScopedBlock(it, fallthrough) ?: return null } ?: fallthrough
+            acc?.merge(elseEnv) ?: elseEnv
         }
-        is CoreScopeStmt -> {
-            val inner = simulateBlock(stmt.block.stmts, env) ?: return null
-            inner.restoreLocals(env)
-        }
+        is CoreScopeStmt -> simulateScopedBlock(stmt.block, env)
         is CoreWhileStmt -> {
             // 嵌套循环:内部迭代不对外暴露(环境不变),但若其域内改写本层被模拟
             // 的名字,区间转移失真——放弃验证(保守保留运行时 assert)。
             val rebinds = rebindsIn(stmt)
             if (env.names().any { it in rebinds && !it.contains('$') }) null else env
         }
-        else -> env
+        is CoreExprStmt -> simulateExprEffects(stmt.expr, env)
+        is CoreExitStmt -> stmt.value?.let { simulateExprEffects(it, env) } ?: env
+        is CoreBreakStmt, is CoreContinueStmt -> env
+        is CoreForStmt -> null
     }
 
-    private fun simulateBlock(stmts: List<CoreStmt>, env: RangeEnvironment): RangeEnvironment? {
+    private fun simulateScopedBlock(block: CoreBlock, env: RangeEnvironment): RangeEnvironment? {
+        val shadows = HashMap<String, RangeFact?>()
+        val inner = simulateBlock(block.stmts, env, shadows) ?: return null
+        return inner.restoreScope(env, scopeDeclaredNames(block), shadows)
+    }
+
+    private fun simulateBlock(
+        stmts: List<CoreStmt>,
+        env: RangeEnvironment,
+        shadows: MutableMap<String, RangeFact?>,
+    ): RangeEnvironment? {
         var e = env
         for (s in stmts) {
-            e = simulateStmt(s, e) ?: return null
+            e = simulateStmt(s, e, shadows) ?: return null
+        }
+        return e
+    }
+
+    /** 表达式求值对环境的副作用:调用写回与块内赋值;无法建模返回 null。 */
+    private fun simulateExprEffects(expr: CoreExpr, env: RangeEnvironment): RangeEnvironment? = when (expr) {
+        is CoreNameExpr, is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit,
+        is CoreZeroExpr, is CoreFnAddrExpr, is CoreTrapExpr -> env
+        is CoreTagExpr -> simulateExprEffects(expr.value, env)
+        is CorePayloadExpr -> simulateExprEffects(expr.value, env)
+        is CoreUnaryMinus -> simulateExprEffects(expr.inner, env)
+        is CoreCastExpr -> {
+            val e = simulateExprEffects(expr.inner, env) ?: return null
+            expr.dynBound?.let { simulateExprEffects(it, e) } ?: e
+        }
+        is CoreFieldExpr -> simulateExprEffects(expr.receiver, env)
+        is CoreIndexExpr -> {
+            val e = simulateExprEffects(expr.receiver, env) ?: return null
+            simulateExprEffects(expr.index, e)
+        }
+        is CoreDerefExpr -> simulateExprEffects(expr.receiver, env)
+        is CoreMutNewExpr -> simulateExprEffects(expr.value, env)
+        is CoreBinaryExpr -> {
+            val e = simulateExprEffects(expr.left, env) ?: return null
+            simulateExprEffects(expr.right, e)
+        }
+        is CoreCallExpr -> {
+            var e = simulateExprEffects(expr.callee, env) ?: return null
+            for (arg in expr.args) e = simulateExprEffects(arg, e) ?: return null
+            applyCallWritebacks(e, expr)
+        }
+        is CoreDispatchCall -> {
+            var e = env
+            for (arg in expr.args) e = simulateExprEffects(arg, e) ?: return null
+            e
+        }
+        is CoreNewExpr -> {
+            var e = env
+            for ((_, v) in expr.fields) e = simulateExprEffects(v, e) ?: return null
+            e
+        }
+        is CoreMapLit -> {
+            var e = env
+            for ((k, v) in expr.entries) {
+                e = simulateExprEffects(k, e) ?: return null
+                e = simulateExprEffects(v, e) ?: return null
+            }
+            e
+        }
+        is CoreArrayLit -> {
+            var e = env
+            for (el in expr.elements) e = simulateExprEffects(el, e) ?: return null
+            e
+        }
+        is CoreResultExpr -> {
+            var e = env
+            for (a in expr.args) e = simulateExprEffects(a, e) ?: return null
+            e
+        }
+        is CoreBlockExpr -> simulateScopedBlock(expr.block, env)
+        is CoreFailExpr -> expr.value?.let { simulateExprEffects(it, env) } ?: env
+        is CoreLambdaExpr -> env
+        is CoreIfExpr, is CoreMatchExpr, is CoreCatchExpr -> null
+    }
+
+    private fun applyCallWritebacks(env: RangeEnvironment, call: CoreCallExpr): RangeEnvironment {
+        var e = env
+        for (name in callWrittenArgNames(call)) {
+            val fact = e[name] ?: continue
+            e = e.with(
+                name, fact.type, RangeEnvironment.fullRange(fact.type),
+                arrayLength = null, immutable = false, fresh = true,
+            )
         }
         return e
     }
@@ -821,7 +1064,7 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
 
     private fun named(expr: CoreExpr, locals: Map<String, CoreExpr>): CoreExpr? {
         if (expr !is CoreNameExpr) return expr
-        return locals[expr.name]?.let { conditionOf(it) } ?: environment[expr.name]?.condition?.let { conditionOf(it) } ?: expr
+        return locals[expr.name]?.let { conditionOf(it) } ?: environment.validCondition(expr.name)?.let { conditionOf(it) } ?: expr
     }
 
     /**
@@ -845,13 +1088,65 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     }
 
     /** 调用点的被调方 @ensures 契约;仅 @checked 被调方(出口被验证)可信。 */
-    private fun ensuresOf(value: CoreExpr): List<CoreExpr> {
-        val callee = (value as? CoreCallExpr)?.callee as? CoreNameExpr ?: return emptyList()
+    private fun ensuresAtCall(value: CoreExpr, bindName: String, span: Span): List<CoreExpr> {
+        val call = value as? CoreCallExpr ?: return emptyList()
+        val callee = call.callee as? CoreNameExpr ?: return emptyList()
+        // 只认具名函数调用:局部函数值同名遮蔽顶层函数时不得套用顶层 @ensures。
+        if (callee.symbol !is FunSymbol) return emptyList()
         val fn = functionTable[callee.name] ?: return emptyList()
-        return if (fn.checkedArithmetic) fn.ensures else emptyList()
+        if (!fn.checkedArithmetic) return emptyList()
+        if (call.args.size != fn.params.size) return emptyList()
+        val paramSubst = HashMap<String, CoreExpr>()
+        for ((i, param) in fn.params.withIndex()) {
+            val arg = call.args[i]
+            // ANF 保证实参为原子(名字/字面量);非原子表达式替换后可能重复求值,
+            // 保守放弃该条传播(运行时检查仍照常执行)。
+            if (!isAtomicArg(arg)) return emptyList()
+            paramSubst[param.name] = arg
+        }
+        return fn.ensures.mapNotNull { ensures ->
+            substituteEnsures(ensures, bindName, call.type, span, paramSubst)
+        }
     }
 
-    /** 把契约条件里的 `result` 名字替换为 [bindName](调用点绑定/出口临时)。 */
+    private fun isAtomicArg(expr: CoreExpr): Boolean = when (expr) {
+        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit -> true
+        is CoreNameExpr -> true
+        else -> false
+    }
+
+    /**
+     * 调用点契约条件替换:`result` → [bindName],被调形参名 → 实参(由 [paramSubst]
+     * 给出);未映射的自由名字返回 null(安全放弃该条件传播)。
+     */
+    private fun substituteEnsures(
+        expr: CoreExpr,
+        bindName: String,
+        type: SemaType,
+        span: Span,
+        paramSubst: Map<String, CoreExpr>,
+    ): CoreExpr? = when (expr) {
+        is CoreNameExpr -> when {
+            expr.name == "result" ->
+                CoreNameExpr(bindName, LocalSymbol(bindName, type, BindKind.Val), type, move = false, span = span)
+            expr.name in paramSubst -> paramSubst[expr.name]
+            else -> null
+        }
+        is CoreBinaryExpr -> {
+            val left = substituteEnsures(expr.left, bindName, type, span, paramSubst) ?: return null
+            val right = substituteEnsures(expr.right, bindName, type, span, paramSubst) ?: return null
+            expr.copy(left = left, right = right)
+        }
+        is CoreUnaryMinus -> substituteEnsures(expr.inner, bindName, type, span, paramSubst)
+            ?.let { expr.copy(inner = it) }
+        is CoreCastExpr -> substituteEnsures(expr.inner, bindName, type, span, paramSubst)
+            ?.let { expr.copy(inner = it) }
+        is CoreBoolLit -> expr
+        is CoreIntLit -> expr
+        else -> null
+    }
+
+    /** 出口验证:仅把 `result` 替换为出口临时名,形参引用保留(由 SlotResolve 解析)。 */
     private fun substituteResult(expr: CoreExpr, bindName: String, type: SemaType, span: Span): CoreExpr = when (expr) {
         is CoreNameExpr -> if (expr.name == "result") {
             CoreNameExpr(bindName, LocalSymbol(bindName, type, BindKind.Val), type, move = false, span = span)
@@ -872,6 +1167,10 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         var fallthrough = environment
         val exits = mutableListOf<RangeEnvironment>()
         val branches = stmt.branches.mapIndexed { index, branch ->
+            // 条件重写必须使用该分支的 fallthrough 环境:上一分支块重写后
+            // environment 停在分支体内(如 assert 收窄),直接复用会污染后续
+            // 分支条件的越界检查证明(误删 Mul/Add overflow 检查)。
+            environment = fallthrough
             val (pre, condition) = rewriteExpr(branch.cond)
             val conditionWithPre = if (index == 0) {
                 prefix += pre
@@ -879,17 +1178,22 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             } else {
                 wrapPre(pre, condition)
             }
-            environment = fallthrough.narrow(conditionWithPre, truth = true)
-            val block = rewriteBlock(branch.block)
+            // 条件重写可能含调用写回(else-if 的惰性块):以重写后的环境为
+            // 分支入口/后续 fallthrough 的基,不能丢弃写回失效。
+            val condEnv = environment
+            val branchEntry = condEnv.narrow(conditionWithPre, truth = true)
+            environment = branchEntry
+            val block = rewriteScopedBlock(branch.block)
             // 发散感知:以 trap/fail/return 结尾的臂出口不可达,其环境不参与合并——
             // assert 展开的 else 臂是纯 trap,条件事实因此保留给后续代码。
             if (!diverges(block)) exits += environment
-            fallthrough = fallthrough.narrow(conditionWithPre, truth = false)
+            fallthrough = condEnv.narrow(conditionWithPre, truth = false)
             branch.copy(cond = conditionWithPre, block = block)
         }
         val elseBlock = stmt.elseBlock?.let { original ->
-            environment = fallthrough
-            val lowered = rewriteBlock(original)
+            val elseEntry = fallthrough
+            environment = elseEntry
+            val lowered = rewriteScopedBlock(original)
             if (!diverges(lowered)) exits += environment
             lowered
         } ?: run {
@@ -913,6 +1217,7 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> = when (expr) {
         is CoreIndexExpr -> rewriteIndex(expr)
         is CoreLambdaExpr -> emptyList<CoreStmt>() to expr
+        is CoreBlockExpr -> emptyList<CoreStmt>() to expr.copy(block = rewriteScopedBlock(expr.block))
         is CoreUnaryMinus -> rewriteNeg(expr)
         is CoreCastExpr -> rewriteCast(expr)
         is CoreCallExpr -> rewriteCall(expr)
@@ -938,7 +1243,7 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             environment[name]?.let { fact ->
                 environment = environment.with(
                     name, fact.type, RangeEnvironment.fullRange(fact.type),
-                    arrayLength = null, immutable = false,
+                    arrayLength = null, immutable = false, fresh = true,
                 )
             }
         }
