@@ -176,10 +176,10 @@ data class CoreFunction(
     /** ffi 签名的参数逃逸标记(Desugar 从参数注解穿入,与 params 对齐;
      *  esc/own 开逃逸窗口,borrow 显式默认)。非 ffi 恒空。 */
     val paramEscapes: List<String?> = emptyList(),
-    /** ffi 签名的参数权限注解(Desugar 从参数注解穿入,与 params 对齐;
-     *  readable/writable/notAlias;FfiPermissionCheck pass 按 AliasFlow 别名事实
-     *  检查 notAlias 实参,@writable 实参匹配在 sema)。非 ffi 恒空。 */
-    val paramPermissions: List<String?> = emptyList(),
+    /** ffi 签名的参数权限注解集合(Desugar 从参数注解穿入,与 params 对齐;
+     *  readable/writable/notAlias 可并存;FfiPermissionCheck pass 按 AliasFlow
+     *  别名事实检查 notAlias 实参,@writable 实参匹配在 sema)。非 ffi 恒空。 */
+    val paramPermissions: List<Set<String>> = emptyList(),
     /** ffi 签名的返回位逃逸标记(own=记录已逃逸;end=关闭逃逸窗口;
      *  borrow=显式默认)。非 ffi 恒 null。 */
     val retEscape: String? = null,

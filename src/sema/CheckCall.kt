@@ -907,9 +907,13 @@ internal fun Check.directCall(
         // @notAlias 实参收集到 [ptrArgs],循环后统一做别名比对。
         if (sym.isFfi && (paramTy is SemaType.Ptr || paramTy is SemaType.Addr)) {
             val ffiDecl = sym.decl as? FunDecl
-            val perm = ffiDecl?.params?.getOrNull(argIndex)?.annotations?.firstOrNull { it.name in PERMISSION_ANNOTATIONS }
-            ptrArgs += arg to (perm?.name == "notAlias")
-            if (perm?.name == "writable") {
+            val perms = ffiDecl?.params?.getOrNull(argIndex)?.annotations
+                ?.filter { it.name in PERMISSION_ANNOTATIONS }
+                ?.map { it.name }
+                ?.toSet()
+                ?: emptySet()
+            ptrArgs += arg to ("notAlias" in perms)
+            if ("writable" in perms) {
                 var name = arg
                 while (name is GroupExpr) name = name.inner
                 val symbol = (name as? NameExpr)?.symbol

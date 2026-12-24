@@ -120,7 +120,7 @@ class Desugar(
             // 参数权限注解(ffi 指针权限,阶段 2):与 sourceParams 对齐,mark 擦除
             // 后随 params 过滤。readable/writable/notAlias 见 docs/pointer-safety.md §3.2。
             val paramPermissions = decl.params.map { p ->
-                p.annotations.firstOrNull { it.name in PERMISSION_MARKERS }?.name
+                p.annotations.filter { it.name in PERMISSION_MARKERS }.map { it.name }.toSet()
             }
             // env 依赖追加为隐式 var 参数(inout ABI:调用方传槽地址,返回时提交——
             // 嵌套调用的更新经逐级提交对调用方后续代码可见)。sourceParams 同步

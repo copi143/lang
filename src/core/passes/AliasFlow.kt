@@ -1,5 +1,6 @@
 package lumos.core.passes
 
+import lumos.ast.BuiltinSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.*
 
@@ -27,7 +28,11 @@ import lumos.ast.core.*
 /** 别名事实:mut[T] 类型名字 → 所属别名组的成员集(含自身)。 */
 internal typealias AliasFacts = Map<String, Set<String>>
 
-internal class AliasFlow(private val program: CoreProgram) : StructuredFlow<AliasFacts>(maxRounds = 8) {
+internal class AliasFlow(
+    private val program: CoreProgram,
+    /** 收敛后记录遍的调用点回调(实参别名事实按调用点当前状态给出)。 */
+    private val onCall: ((CoreCallExpr, AliasFacts) -> Unit)? = null,
+) : StructuredFlow<AliasFacts>(maxRounds = 8) {
 
     /** 逐函数扫描并返回出口事实快照:函数名 → (名字 → 别名组成员集)。 */
     fun scan(): Map<String, Map<String, Set<String>>> {
@@ -103,17 +108,39 @@ internal class AliasFlow(private val program: CoreProgram) : StructuredFlow<Alia
             is CoreMutNewExpr -> detached + (name to setOf(name))
 
             is CoreNameExpr -> {
-                // mut 类型名字转移:目标加入源组;若源事实未知(如 mut 参数),
+                // 盒/指针名字转移:目标加入源组;若源事实未知(如参数),
                 // 只让目标失效,绝不由未知源构造独占组。
                 val members = aliasOf(evaluated, value.name) ?: return detached
-                val newMembers = members + name
-                var out = detached
-                for (m in newMembers) out = out + (m to newMembers)
-                out
+                joinGroup(detached, name, members)
+            }
+
+            is CoreCallExpr -> {
+                val callee = value.callee as? CoreNameExpr
+                val isView = callee?.name == "view" && callee.symbol is BuiltinSymbol &&
+                    (value.type is SemaType.Ptr || value.type is SemaType.Addr)
+                if (!isView) return detached
+                when (val base = value.args.firstOrNull()) {
+                    // 同一数组名物化出的视图共享底层存储:以数组名为组锚点。
+                    is CoreNameExpr -> {
+                        val members = aliasOf(evaluated, base.name) ?: setOf(base.name)
+                        joinGroup(detached, name, members)
+                    }
+                    // 数组字面量每次求值都是新数组:视图独占。
+                    is CoreArrayLit -> detached + (name to setOf(name))
+                    // 其他基址表达式可能重复指向同一存储:保守未知。
+                    else -> detached
+                }
             }
             // 其他形态(非盒值/未知盒表达式)脱离别名事实。
             else -> detached
         }
+    }
+
+    private fun joinGroup(f: AliasFacts, name: String, members: Set<String>): AliasFacts {
+        val newMembers = members + name
+        var out = f
+        for (m in newMembers) out = out + (m to newMembers)
+        return out
     }
 
     /** 目标重绑前脱离旧组:删除自己的键,并从其余成员集中删除自己。 */
@@ -161,6 +188,7 @@ internal class AliasFlow(private val program: CoreProgram) : StructuredFlow<Alia
         is CoreCallExpr -> {
             var s = flowExpr(expr.callee, f)
             for (a in expr.args) s = flowExpr(a, s)
+            if (recording) onCall?.invoke(expr, s)
             s
         }
         is CoreDispatchCall -> {

@@ -212,6 +212,73 @@ class FfiPermissionTest {
     }
 
     @Test
+    fun notAliasRejectsAliasedValBinding() {
+        // val b = a 建立别名组,调用点两个实参同组。
+        rejects(
+            """
+            @normal ffi fun scan2(@notAlias p: &[i32, 4], q: &[i32, 4]) -> i32
+            @rawmem act main -> i32 {
+                val a = view(#[1, 2, 3, 4], 4)
+                val b = a
+                return scan2(a, b)
+            }
+            """,
+            "@notAlias 实参 a 与其他指针实参别名",
+        )
+    }
+
+    @Test
+    fun notAliasRejectsViewsOfSameArray() {
+        // 同一数组的两个 view 指向同一存储,不能当作独立实参。
+        rejects(
+            """
+            @normal ffi fun scan2(@notAlias p: &[i32, 4], q: &[i32, 4]) -> i32
+            @rawmem act main -> i32 {
+                val arr = #[1, 2, 3, 4]
+                val a = view(arr, 4)
+                val b = view(arr, 4)
+                return scan2(a, b)
+            }
+            """,
+            "@notAlias 实参 a 与其他指针实参别名",
+        )
+    }
+
+    @Test
+    fun notAliasRejectsAliasedCallSiteEvenIfReboundLater() {
+        // 调用点 b 与 a 同组,调用后 b 重绑不能洗掉调用点的别名事实。
+        rejects(
+            """
+            @normal ffi fun scan2(@notAlias p: &[i32, 4], q: &[i32, 4]) -> i32
+            @rawmem act main -> i32 {
+                val a = view(#[1, 2, 3, 4], 4)
+                var b = view(#[5, 6, 7, 8], 4)
+                b = a
+                val r = scan2(a, b)
+                b = view(#[9, 9, 9, 9], 4)
+                return r
+            }
+            """,
+            "@notAlias 实参 a 与其他指针实参别名",
+        )
+    }
+
+    @Test
+    fun notAliasPermissionOrderIndependent() {
+        // 权限注解顺序不影响 @notAlias 判定(不能只取第一个注解)。
+        rejects(
+            """
+            @normal ffi fun scan2(@readable @notAlias p: &[i32, 4], q: &[i32, 4]) -> i32
+            @rawmem act main -> i32 {
+                val a = view(#[1, 2, 3, 4], 4)
+                return scan2(a, a)
+            }
+            """,
+            "@notAlias 实参 a 与其他指针实参别名",
+        )
+    }
+
+    @Test
     fun writableWithOwnAccepted() {
         // 可写 + 所有权转移:C 侧写后拥有——合法组合。
         accepts(

@@ -1,5 +1,6 @@
 package lumos.core.passes
 
+import lumos.ast.FunSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.CoreBlock
 import lumos.ast.core.CoreCallExpr
@@ -26,39 +27,35 @@ import lumos.shared.diag.Severity
 internal class FfiPermissionCheck(private val program: CoreProgram) {
     private val functionsByName = program.functions.associateBy { it.name }
 
-    /** 别名事实(函数名 → 名字 → 别名组成员集);对每个函数的 body 逐函数扫描。 */
-    private val aliasFacts = AliasFlow(program).scan()
-
     fun lower(): CoreProgram {
-        for (fn in program.functions) {
-            checkFunction(fn)
-        }
+        // 别名事实按调用点当前状态检查(不能拿函数出口快照:调用点后的重绑
+        // 会改变出口组,既可能漏报也可能误报)。
+        AliasFlow(program) { call, facts -> checkCall(call, facts) }.scan()
         return program
     }
 
-    private fun checkFunction(fn: CoreFunction) {
-        val fnFacts = aliasFacts[fn.name] ?: emptyMap()
-        object : CoreWalk() {
-            override fun walkExpr(expr: CoreExpr) {
-                if (expr is CoreCallExpr) {
-                    checkCall(expr, fnFacts)
-                }
-                super.walkExpr(expr)
-            }
-        }.walkBlock(fn.body)
-    }
-
     private fun checkCall(expr: CoreCallExpr, fnFacts: Map<String, Set<String>>) {
-        val calleeName = (expr.callee as? CoreNameExpr)?.name ?: return
-        val permissions = functionsByName[calleeName]?.paramPermissions ?: return
-        if (permissions.none { it == "notAlias" }) return
-        val argNames = expr.args.mapNotNull { (it as? CoreNameExpr)?.name }
-        expr.args.forEachIndexed { i, arg ->
-            if (permissions.getOrNull(i) != "notAlias") return@forEachIndexed
-            val name = (arg as? CoreNameExpr)?.name ?: return@forEachIndexed
-            val group = fnFacts[name] ?: setOf(name)
-            val overlap = argNames.filter { it != name }.any { other ->
-                (fnFacts[other] ?: setOf(other)).any { it in group }
+        val callee = expr.callee as? CoreNameExpr ?: return
+        if (callee.symbol !is FunSymbol) return
+        val fn = functionsByName[callee.name] ?: return
+        if (!fn.isFfi) return
+        val permissions = fn.paramPermissions
+        if (permissions.none { "notAlias" in it }) return
+        val pointerIndices = expr.args.indices.filter { i ->
+            val t = fn.params.getOrNull(i)?.type
+            t is SemaType.Ptr || t is SemaType.Addr || t is SemaType.Mut
+        }
+        if (pointerIndices.size < 2) return
+        for (i in pointerIndices) {
+            if ("notAlias" !in permissions.getOrNull(i).orEmpty()) continue
+            val name = (expr.args[i] as? CoreNameExpr)?.name ?: continue
+            val group = fnFacts[name]
+            val overlap = pointerIndices.any { j ->
+                if (j == i) return@any false
+                val otherName = (expr.args[j] as? CoreNameExpr)?.name ?: return@any false
+                val otherGroup = fnFacts[otherName]
+                // 未知指针(参数/非 view 调用结果)可能携带任意别名:保守视为重叠。
+                if (group == null || otherGroup == null) true else group.any { it in otherGroup }
             }
             if (overlap) {
                 throw CompileError(

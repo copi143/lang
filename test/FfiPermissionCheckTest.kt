@@ -2,7 +2,9 @@ package lumos
 
 import lumos.ast.BindKind
 import lumos.ast.Color
+import lumos.ast.FunSymbol
 import lumos.ast.SemaType
+import lumos.ast.core.CoreAssignStmt
 import lumos.ast.core.CoreBlock
 import lumos.ast.core.CoreBindStmt
 import lumos.ast.core.CoreCallExpr
@@ -11,6 +13,7 @@ import lumos.ast.core.CoreExpr
 import lumos.ast.core.CoreFrame
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreNameExpr
+import lumos.ast.core.CoreNameLValue
 import lumos.ast.core.CoreParam
 import lumos.ast.core.CoreProgram
 import lumos.ast.core.CoreStmt
@@ -47,7 +50,7 @@ class FfiPermissionCheckTest {
         ),
         frameId = 0,
         isFfi = true,
-        paramPermissions = listOf("notAlias", null),
+        paramPermissions = listOf(setOf("notAlias"), emptySet()),
     )
 
     private fun programWith(stmts: List<CoreStmt>): CoreProgram {
@@ -62,9 +65,11 @@ class FfiPermissionCheckTest {
         return CoreProgram(decls = emptyList(), functions = listOf(ffiFn, caller))
     }
 
-    private fun callScan2(a: CoreExpr, b: CoreExpr): CoreStmt = CoreBindStmt(
-        BindKind.Val, "r", CoreCallExpr(name("scan2", SemaType.Fun(listOf(mutI32, mutI32), i32, Color.Fun)), listOf(a, b), i32, span), span,
-    )
+    private fun callScan2(a: CoreExpr, b: CoreExpr): CoreStmt {
+        val funTy = SemaType.Fun(listOf(mutI32, mutI32), i32, Color.Fun)
+        val callee = CoreNameExpr("scan2", FunSymbol("scan2", funTy, Color.Fun), funTy, move = false, span)
+        return CoreBindStmt(BindKind.Val, "r", CoreCallExpr(callee, listOf(a, b), i32, span), span)
+    }
 
     @Test
     fun distinctMutArgsAccepted() {
@@ -77,6 +82,26 @@ class FfiPermissionCheckTest {
             ),
         )
         FfiPermissionCheck(prog).lower()
+    }
+
+    @Test
+    fun callSiteFactsUsedBeforeLaterRebind() {
+        // 调用点 b 与 a 同组,调用后 b 重绑到新盒——检查必须使用调用点事实,
+        // 不能用函数出口事实漏报。
+        val prog = programWith(
+            listOf(
+                CoreBindStmt(BindKind.Var, "a", CoreFlowTestUtils.mutNew(1, i32), span),
+                CoreBindStmt(BindKind.Var, "b", CoreFlowTestUtils.mutNew(2, i32), span),
+                CoreAssignStmt(CoreNameLValue("b", null, span), name("a", mutI32), span),
+                callScan2(name("a", mutI32), name("b", mutI32)),
+                CoreAssignStmt(CoreNameLValue("b", null, span), CoreFlowTestUtils.mutNew(3, i32), span),
+            ),
+        )
+        val e = assertFailsWith<CompileError> { FfiPermissionCheck(prog).lower() }
+        assertTrue(
+            e.diagnostics.any { "@notAlias 实参 a 与其他指针实参别名(AliasFlow 组重叠)" in it.message },
+            "应报调用点 @notAlias 组重叠,实际:${e.diagnostics.map { it.message }}",
+        )
     }
 
     @Test
