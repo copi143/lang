@@ -76,31 +76,32 @@ internal class MemoryFlow(private val program: CoreProgram) : StructuredFlow<Set
 
         is CoreMultiBranch -> {
             var acc: Set<String>? = null
+            // 分支内 bind 是分支局部(影子)绑定:若外层已有同名绑定,出口恢复
+            // 外层入口事实(否则内层非盒影子会把外层盒名的事实抹掉)。
             for (b in stmt.branches) {
                 val cf = flowExpr(b.cond, f)
-                acc = meet(acc, flowBlock(b.block, cf))
+                val bf = flowBlock(b.block, cf)
+                val shadowed = directDeclaredNames(b.block).intersect(f)
+                acc = meet(acc, (bf - shadowed) + f.intersect(shadowed))
             }
-            val ef = stmt.elseBlock?.let { flowBlock(it, f) } ?: f
+            val ef = stmt.elseBlock?.let { block ->
+                val bf = flowBlock(block, f)
+                val shadowed = directDeclaredNames(block).intersect(f)
+                (bf - shadowed) + f.intersect(shadowed)
+            } ?: f
             meet(acc, ef)
         }
 
-        is CoreWhileStmt -> flowLoop(f, stmt.cond, stmt.body, stmt.step)
+        is CoreWhileStmt -> flowLoopScoped(f, stmt.cond, stmt.body, stmt.step)
 
         // for 已过 LowerFor;防御性递归(链序变动时不静默漏扫)。
         is CoreForStmt -> {
             val sf = flowExpr(stmt.start, f)
             stmt.end?.let { flowExpr(it, sf) }
-            flowLoop(sf - stmt.name, null, stmt.body, null)
+            flowLoopScoped(sf - stmt.name, null, stmt.body, null)
         }
 
-        is CoreScopeStmt -> {
-            val declared = declaredNames(stmt.block)
-            val bf = flowBlock(stmt.block, f)
-            // 作用域出口:scope 内新声明的绑定消亡(影子名回归入口事实);
-            // 外层名字的 scope 内更新保留——match 的下降把「选择盒」编码为
-            // 结果槽在分支内的赋值,臂赋值事实必须存活到 scope 出口。
-            (bf - declared) + f.intersect(declared)
-        }
+        is CoreScopeStmt -> flowScopedBlock(stmt.block, f)
 
         is CoreExprStmt -> flowExpr(stmt.expr, f)
         is CoreExitStmt -> if (stmt.value != null) flowExpr(stmt.value, f) else f
@@ -219,14 +220,11 @@ internal class MemoryFlow(private val program: CoreProgram) : StructuredFlow<Set
         }
         is CoreIfExpr -> {
             val cf = flowExpr(expr.cond, f)
-            val tf = flowBlock(expr.thenBlock, cf)
-            val ef = expr.elseBlock?.let { flowBlock(it, cf) } ?: cf
+            val tf = flowScopedBlock(expr.thenBlock, cf)
+            val ef = expr.elseBlock?.let { flowScopedBlock(it, cf) } ?: cf
             meet(tf, ef)
         }
-        is CoreBlockExpr -> {
-            val bf = flowBlock(expr.block, f)
-            meet(bf, f)
-        }
+        is CoreBlockExpr -> flowScopedBlock(expr.block, f)
         is CoreFailExpr -> if (expr.value != null) flowExpr(expr.value, f) else f
         is CoreResultExpr -> {
             var s = f
@@ -257,21 +255,31 @@ internal class MemoryFlow(private val program: CoreProgram) : StructuredFlow<Set
     /** 分支合流取交集(must):分支内构造不覆盖另一分支。 */
     private fun meet(a: Set<String>?, b: Set<String>): Set<String> = a?.intersect(b) ?: b
 
-    /** 块内(含嵌套块)声明的绑定名:作用域出口消亡的对象。 */
-    private fun declaredNames(block: CoreBlock): Set<String> {
-        val out = mutableSetOf<String>()
-        object : CoreWalk() {
-            override fun walkStmt(stmt: CoreStmt) {
-                if (stmt is CoreBindStmt) out += stmt.name
-                super.walkStmt(stmt)
-            }
-        }.walkBlock(block)
-        return out
+    /**
+     * 作用域块流转:块内新声明的绑定在出口消亡;阴影名出口恢复入口(外层)事实;
+     * 外层非阴影名的 scope 内更新保留(match 结果槽等臂赋值需存活)。
+     *
+     * 关键:内层声明某个名字后,该名字的内层状态(无论盒与否)不得泄漏成
+     * 外层同名事实;内层真正重绑的是内层绑定,出口恢复入口事实。
+     */
+    private fun flowScopedBlock(block: CoreBlock, f: Set<String>): Set<String> {
+        val declared = directDeclaredNames(block)
+        val bf = flowBlock(block, f)
+        return (bf - declared) + f.intersect(declared)
     }
 
-    /** 循环:回边取交集;break/continue 的中间态保守整体失效(LenFlow 同款)。 */
-    private fun flowLoop(entry: Set<String>, cond: CoreExpr?, body: CoreBlock, step: CoreBlock?): Set<String> =
-        super.flowLoop(entry, cond, body, step, { a, b -> a.intersect(b) }) { header, _, _ ->
-            if (hasBreakOrContinue(body)) emptySet() else header
-        }
+    /**
+     * 循环体也是作用域:直接声明的名字在出口恢复入口事实(影子)或消亡(新局部);
+     * 外层盒的重绑由 withBinding 保持已初始化事实(类型系统保证 mut 重绑仍是盒),
+     * 嵌套块内的影子由内层 flowScopedBlock 自行恢复,不能把外层事实一并抹掉。
+     */
+    private fun flowLoopScoped(entry: Set<String>, cond: CoreExpr?, body: CoreBlock, step: CoreBlock?): Set<String> {
+        val declared = directDeclaredNames(body) + (step?.let(::directDeclaredNames) ?: emptySet())
+        val out = super.flowLoop(entry, cond, body, step, { a, b -> a.intersect(b) }) { header, _, _ -> header }
+        return (out - declared) + entry.intersect(declared)
+    }
+
+    /** 本块直接声明的绑定名(嵌套块由内层自己处理)。 */
+    private fun directDeclaredNames(block: CoreBlock): Set<String> =
+        block.stmts.filterIsInstance<CoreBindStmt>().map { it.name }.toSet()
 }

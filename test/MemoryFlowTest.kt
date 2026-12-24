@@ -171,5 +171,67 @@ class MemoryFlowTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(9)
+    fun shadowedLocalAndBreakPreserveOuterBoxFacts() {
+        // 分支/run 块内同名影子绑定、以及含 break 的循环都不得抹掉外层已初始化
+        // 盒事实(否则正常解引用被误报 MemoryFlow/mut-box-initialized ICE)。
+        val src = """
+            act main -> i32 {
+                val a = mut(1)
+                val c = true
+                if c {
+                    val a = 5
+                    print(a)
+                }
+                run {
+                    val a = 7
+                    print(a)
+                }
+                print(a[])
+                val box = mut(2)
+                var i = 0
+                while i < 2 { break }
+                print(box[])
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("5\n7\n1\n2\n", runProgram(src))
+    }
+
+    @Test
+    fun loopRebindAndNestedShadowPreserveFacts() {
+        // 循环体内重绑盒变量后,循环出口仍应视为已初始化;循环体内层同名
+        // 影子绑定不得抹掉外层盒事实。
+        val rebindSrc = """
+            act main -> i32 {
+                var a = mut(1)
+                var i = 0
+                while i < 2 {
+                    a = mut(2)
+                    i = i + 1
+                }
+                print(a[])
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("2\n", runProgram(rebindSrc))
+        val shadowSrc = """
+            act main -> i32 {
+                val a = mut(1)
+                var i = 0
+                while i < 2 {
+                    if i == 0 {
+                        val a = 5
+                        print(a)
+                    }
+                    i = i + 1
+                }
+                print(a[])
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("5\n1\n", runProgram(shadowSrc))
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(11)
 }
