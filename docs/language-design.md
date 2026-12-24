@@ -673,6 +673,7 @@ print(each(xs) { *x ->
   判定只有 Check 一处:出口覆盖(全臂发散)与下降层的链闭合(LowerMatch 让末臂条件恒真)共用
   `MatchExpr.exhaustive`。
 - 循环可带标签：`name@for ...` / `name@while ...`；
+- `while` 可带循环不变量：`while cond invariant(inv) { body }`——`inv` 须为 `Bool`，每轮迭代在循环体顶部运行时验证，等价于在循环体顶部手写 `assert inv`（`invariant` 是保留关键字；证明体系的用法见 [Checked Arithmetic](checked-arithmetic.md) §2.2）；
 - `break` / `continue` 无标签作用最内层循环，`break@name` / `continue@name` 跳到最近的同名外层循环。目标是**词法上**最近的循环——lambda 不是边界，回调里的 `break`/`continue` 可以穿出任意层 lambda 回到外层循环；具名函数是硬边界（具名函数体内没有词法外围循环时点名「只能用在循环里」）。跨 lambda 的跳转要求回调不逃逸（同非局部 `return` 的位置纪律，见 [lambda.md](lambda.md)）。
 - 嵌套出现同名标签直接报错；标签作用域同样跨 lambda（lambda 里的循环不能与 lambda 之外的循环同名）。
 - `continue` 在 `for` 里跳到本轮步进（递增语句），不会跳过递增。

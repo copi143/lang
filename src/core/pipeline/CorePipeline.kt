@@ -6,6 +6,7 @@ import lumos.ast.SemaType
 import lumos.core.passes.coreNeedsFailPlan
 import lumos.core.passes.coreNeedsUniqueVariant
 import lumos.core.passes.LowerFor
+import lumos.core.passes.MemoryFlow
 import lumos.core.passes.BoundsProve
 import lumos.core.passes.Anf
 import lumos.core.passes.LowerIf
@@ -13,6 +14,11 @@ import lumos.core.passes.FlattenBranches
 import lumos.core.passes.LowerMatch
 import lumos.core.passes.LowerCatch
 import lumos.core.passes.Monomorphize
+import lumos.core.passes.RecastOptimize
+import lumos.core.passes.CheckedArithmetic
+import lumos.core.passes.FfiPermissionCheck
+import lumos.core.passes.FieldWriteFusion
+import lumos.core.passes.EscapeAnalysis
 import lumos.core.passes.Stackify
 import lumos.core.passes.StackifyLambda
 import lumos.core.passes.BuildCallGraph
@@ -90,6 +96,8 @@ class CorePipeline(
     private val noStackify: Boolean = System.getProperty("lang.opt.stackify") == "false",
     /** 常量版本化开关(lang.opt.constver=false;差分测试的对照)。 */
     private val noConstVersion: Boolean = System.getProperty("lang.opt.constver") == "false",
+    /** 内建等价重写开关(lang.opt.recast=false;差分测试的对照)。 */
+    private val noRecast: Boolean = System.getProperty("lang.opt.recast") == "false",
     /** pass 前后形态验证开关(-Xno-verify;默认开——验证是 pass 契约的防线,
      *  关闭后破坏不变量会拖到 emitter 才暴露,仅在大项目求编译速度时关)。 */
     private val verify: Boolean = true,
@@ -124,6 +132,29 @@ class CorePipeline(
         CorePassStep("Monomorphize", CoreForm.Structured, CoreForm.Monomorphic) { p ->
             Monomorphize(p, impls, genericConstraints, capabilitySets).lower()
         },
+        CorePassStep("RecastOptimize", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            // 构建期已证明的内建规则；运行期只做模式与实例前提检查，不重新证明。
+            if (!noRecast) RecastOptimize(p).lower() else p
+        },
+        CorePassStep("CheckedArithmetic", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            CheckedArithmetic(p).lower()
+        },
+        // FFI 指针权限(阶段 2,notAlias 数据流检查):作用于全部函数(权限是内存
+        // 安全性质,不限 @checked),用 AliasFlow 事实在 ffi 调用点检查 notAlias 实参。
+        CorePassStep("FfiPermissionCheck", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            FfiPermissionCheck(p).lower()
+        },
+        // 值元素续写的字段写融合(路线 A 的写消除):box[].x = e 下降产物三语句
+        // 融合为单字段写——纯代码生成优化,语义等价(见 FieldWriteFusion)。
+        CorePassStep("FieldWriteFusion", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            FieldWriteFusion(p).lower()
+        },
+        // 逃逸分析(档 A):判定值 struct 构造点是否逃逸并按大小分层——小对象写回
+        // stackPlaced(栈上 alloca,免 rc),大对象仍堆上连续空间。值对象编译器决定
+        // 最紧凑结构,身份对象逃逸才统一堆对象结构。
+        CorePassStep("EscapeAnalysis", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            EscapeAnalysis(p).lower()
+        },
         CorePassStep("Stackify", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // 栈化决策(P1a):标记型 pass 不改结构;-Xno-stackify 可跳过
             // (差分测试的对照开关)。逃逸白名单的契约检查在 CoreVerifier。
@@ -145,6 +176,12 @@ class CorePipeline(
             // 栈化名集合为空,决策自然落空(与开关自洽)。常量版本化
             // (F3-A)有独立开关 lang.opt.constver(差分测试的对照)。
             if (!noConstVersion) Versionize(p).lower() else p
+        },
+        CorePassStep("MemoryFlow", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            // 盒初始化数据流验证(docs/pointer-safety.md §3.1 阶段 1):语言不变量的
+            // 机器检查契约——Versionize 之后,trusted 副本的解引用点一并验证。
+            if (System.getenv("SKIP_MEMORYFLOW") == null) MemoryFlow(p).verify()
+            p
         },
         CorePassStep("SlotResolve", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // 绑定身份解析:名字键事实 → 槽身份键事实(影子绑定天然分离)。

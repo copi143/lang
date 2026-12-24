@@ -30,6 +30,15 @@ internal fun Check.stmt(stmt: Stmt, resultValue: Boolean = false, expected: Sema
             is BindStmt -> bindStmt(stmt)
             is AssignStmt -> assign(stmt)
 
+            is AssertStmt -> {
+                // 断言:条件必须 Bool。运行时验证违反即 trap;@checked 的证明层
+                // 把条件事实收窄进后续代码(循环体顶部的断言即循环不变量)。
+                val type = expr(stmt.cond, expected = SemaType.Bool)
+                if (type != SemaType.Bool && type != SemaType.Error) {
+                    diagnostics.error(Category.Type, stmt.cond.span, "assert 的条件必须是 Bool,得到 $type")
+                }
+            }
+
             is ExprStmt -> when (val inner = stmt.expr) {
                 // 控制流单形态的语句位:循环与跳转的检查直接调用(豁免
                 // expr() 主分派的 Void 门控——合法位置不点名)。
@@ -334,6 +343,18 @@ private fun hasIndexLink(lv: LValue): Boolean = when (lv) {
 }
 
 /**
+ * 目标链是否根于解引用读位(mut 盒的 `box[]`)。在「只读副本」拒绝点使用时
+ * 接收者类型已非空(ptr 解引用读位定型为 null、调用点早已返回),故解引用
+ * 根必是 mut 盒——用于给拒绝诊断追加盒写回指引(docs/pointer-safety.md §6)。
+ */
+private fun hasDerefRoot(lv: LValue): Boolean = when (lv) {
+    is DerefLValue -> true
+    is FieldLValue -> hasDerefRoot(lv.receiver)
+    is IndexLValue -> hasDerefRoot(lv.receiver)
+    else -> false
+}
+
+/**
  * 赋值目标的 v1 边界:下标只能在链的最外层(x[i] = e)。下标取出的元素是
  * 临时值,续写它的字段或下标(x[i].f = e、x[i][j] = e)的写回通道未实施
  * (下降按绑定槽/字段槽定址,接收者是下标表达式即内部错误)——点名并给出
@@ -472,7 +493,16 @@ internal fun Check.assign(stmt: AssignStmt) {
                 expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
                 return
             }
-            if (!writable(t.receiver)) reportDiag(Diag.ReadonlyWrite, t.span, "只读副本不能写字段")
+            if (!writable(t.receiver)) {
+                if (hasDerefRoot(t.receiver) && stmt.target !is DerefLValue) {
+                    // 盒内值元素续写(路线 A,读改写下降):box[].x = e 由 Desugar
+                    // 降为 val t = box[]; t.x = e; box[] = t——语义与整槽替换同构。
+                    stmt.readModifyWrite = true
+                } else {
+                    val hint = if (hasDerefRoot(t.receiver)) "(盒内值元素续写):先把盒值绑定到局部变量,改完再整体写回 box[] = b" else ""
+                    reportDiag(Diag.ReadonlyWrite, t.span, "只读副本不能写字段$hint")
+                }
+            }
             expect(stmt.value.span, fieldTy, expr(stmt.value, expected = fieldTy))
             if (t.receiver is NameLValue) {
                 t.receiver.symbol?.let { sym ->
@@ -561,7 +591,12 @@ internal fun Check.assign(stmt: AssignStmt) {
                         return
                     }
                     if (!writable(t.receiver)) {
-                        reportDiag(Diag.ReadonlyWrite, t.span, "只读副本不能写下标")
+                        if (hasDerefRoot(t.receiver) && stmt.target !is DerefLValue) {
+                            // 盒内值元素续写(路线 A,读改写下降):box[].arr[0] = e 由 Desugar 下降。
+                            stmt.readModifyWrite = true
+                        } else {
+                            reportDiag(Diag.ReadonlyWrite, t.span, "只读副本不能写下标")
+                        }
                     }
                     expect(t.index.span, recv.key, expr(t.index, expected = recv.key))
                     expect(stmt.value.span, recv.value, expr(stmt.value, expected = recv.value))
@@ -587,7 +622,13 @@ internal fun Check.assign(stmt: AssignStmt) {
                 // 经身份对象的下标写:绑定种类无关,act 门。
                 requireActForIdentityWrite(t.span, "身份链数组下标", site = t)
             } else if (!writable(t.receiver)) {
-                reportDiag(Diag.ReadonlyWrite, t.span, "只读副本不能写下标")
+                if (hasDerefRoot(t.receiver) && stmt.target !is DerefLValue) {
+                    // 盒内值元素续写(路线 A):box[].arr[0] = e 由 Desugar 读改写下降。
+                    stmt.readModifyWrite = true
+                } else {
+                    val hint = if (hasDerefRoot(t.receiver)) "(盒内值元素续写):先把盒值绑定到局部变量,改完再整体写回 box[] = b" else ""
+                    reportDiag(Diag.ReadonlyWrite, t.span, "只读副本不能写下标$hint")
+                }
             }
             expect(t.index.span, SemaType.I32, expr(t.index, expected = SemaType.I32))
             if (recv is SemaType.Array && recv.dynBound == null) {

@@ -187,6 +187,7 @@ fnBody: braceBlock | ASSIGN freeExpr;
 stmt
     : bindStmt
     | assignStmt
+    | assertStmt
     | freeExpr
     // 语句块里的函数声明(嵌套函数):文法已开放,Check 报未实现。只有 braceBlock 是语句块
     // (函数体/if·else·while·for 体/lambda 体/run 块/or 右侧块/match 臂块);struct 体、
@@ -196,6 +197,10 @@ stmt
     ;
 
 bindStmt: (VAL | VAR) bindPattern (COLON type)? ASSIGN freeExpr;
+
+// 断言语句:运行时验证 + 证明事实(@checked 的 checked 上下文中条件事实
+// 对后续代码可用;违反即 trap)。
+assertStmt: ASSERT freeExpr;
 
 // 绑定模式:名字("_" = 通配)或嵌套元组(至少两元,单元素括号位不构成解构)。
 bindPattern: NAME | LPAREN bindPattern (COMMA bindPattern)+ RPAREN;
@@ -227,7 +232,8 @@ elseBranch: braceBlock | freeExpr;
 // else 归最近的 if。
 // 循环标签:name@for / name@while。
 label: NAME AT;
-whileExpr: label? WHILE headExpr braceBlock;
+whileExpr: label? WHILE headExpr invariantExpr? braceBlock;
+invariantExpr: INVARIANT '(' freeExpr ')';
 forExpr: label? FOR NAME IN headExpr (DOTDOT headExpr)? braceBlock;
 
 // 表达式位两分:

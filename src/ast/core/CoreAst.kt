@@ -26,6 +26,9 @@ data class CoreProgram(
     val linkedConsts: List<LinkedConst> = emptyList(),
     val flat: Set<String> = emptySet(),
     val flatVariants: Set<String> = emptySet(),
+    /** 免装箱小对象的构造点 span 集合(EscapeAnalysis 填充):栈上 alloca 平铺,
+     *  免 rt_new_record/rc——值对象编译器决定最紧凑结构。 */
+    val stackPlaced: Set<Span> = emptySet(),
     /** 所有权决策(LSP hover/调试用;CoreOwnership 填充)。 */
     val ownershipDecisions: List<OwnershipDecision> = emptyList(),
     /** 程序级调用事实(F2 IPO 基建;BuildCallGraph pass 填充,F3/F4 消费)。 */
@@ -177,6 +180,10 @@ data class CoreFunction(
     /** ffi 签名的参数逃逸标记(Desugar 从参数注解穿入,与 params 对齐;
      *  esc/own 开逃逸窗口,borrow 显式默认)。非 ffi 恒空。 */
     val paramEscapes: List<String?> = emptyList(),
+    /** ffi 签名的参数权限注解集合(Desugar 从参数注解穿入,与 params 对齐;
+     *  readable/writable/notAlias 可并存;FfiPermissionCheck pass 按 AliasFlow
+     *  别名事实检查 notAlias 实参,@writable 实参匹配在 sema)。非 ffi 恒空。 */
+    val paramPermissions: List<Set<String>> = emptyList(),
     /** ffi 签名的返回位逃逸标记(own=记录已逃逸;end=关闭逃逸窗口;
      *  borrow=显式默认)。非 ffi 恒 null。 */
     val retEscape: String? = null,
@@ -199,6 +206,20 @@ data class CoreFunction(
     /** env 依赖集(Desugar 从 FunDecl 穿入;参数已含 env 尾参,本字段供
      *  单态化给实例调用符号回填 envDeps、调用点域推断剥 env 尾参)。 */
     val envDeps: List<lumos.ast.EnvDep> = emptyList(),
+    /** @checked：对函数内 add/sub/mul 做值域证明，未证明的运算保留运行时 overflow 检查。 */
+    val checkedArithmetic: Boolean = false,
+    /**
+     * @requires 前置条件（Desugar 从 FunDecl 穿入，仅 @checked 函数非空）：
+     * 函数体内证明把它们收窄进初始值域环境，入口处插运行时检查——违反即 trap，
+     * 使体内证明的前提在运行时成立。泛型函数暂不支持（Check 点名拒绝）。
+     */
+    val requires: List<CoreExpr> = emptyList(),
+    /**
+     * @ensures 后置条件（Desugar 从 FunDecl 穿入，仅 @checked 函数非空）：
+     * 条件里的 `result` 名字指返回值；每个成功 return 出口插运行时检查（违反即
+     * trap），@checked 调用点把契约收窄进返回值事实。泛型函数暂不支持。
+     */
+    val ensures: List<CoreExpr> = emptyList(),
 )
 
 /** CoreEval 后必须消去的编译期专用 def；普通双模式 def 不受影响。 */
@@ -286,6 +307,9 @@ data class CoreWhileStmt(
     val label: String? = null,
     /** 循环帧 id(跨 lambda 的 break/continue 的目标;程序内唯一,Desugar 自 WhileExpr.loopId 重编号)。 */
     val loopId: Int? = null,
+    /** 循环不变量条件(专用语法 `while cond invariant(inv)` 的下降);CheckedArithmetic
+     *  做归纳验证(入口保持 + 体执行保持),证明通过则消除体首运行时 assert。 */
+    val invariant: CoreExpr? = null,
 ) : CoreStmt
 
 data class CoreForStmt(
@@ -675,6 +699,14 @@ data class CoreFailExpr(
     override val type: SemaType,
     override val span: Span,
 ) : CoreExpr()
+
+/** 编译器内部的无条件 trap；由 checked 转换生成，不对应用户函数调用。 */
+data class CoreTrapExpr(
+    val message: String,
+    override val span: Span,
+) : CoreExpr() {
+    override val type: SemaType get() = SemaType.Never
+}
 
 data class CoreLambdaExpr(
     val params: List<Pair<String, SemaType>>,

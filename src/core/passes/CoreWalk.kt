@@ -118,6 +118,7 @@ open class CoreWalk {
         }
 
         is CoreBlockExpr -> walkBlock(expr.block)
+        is CoreTrapExpr -> Unit
         is CoreFailExpr -> expr.value?.let(::walkExpr) ?: Unit
         is CoreResultExpr -> expr.args.forEach(::walkExpr)
         is CoreLambdaExpr -> {

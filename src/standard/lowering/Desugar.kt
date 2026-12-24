@@ -14,6 +14,8 @@ import java.math.BigInteger
 
 /** 逃逸标记注解名(ffi 签名的参数/返回位;语义见 docs/ownership.md §7)。 */
 private val ESCAPE_MARKERS = setOf("esc", "own", "end", "borrow")
+/** ffi 指针权限注解(阶段 2):readable/writable/notAlias 见 docs/pointer-safety.md §3.2。 */
+private val PERMISSION_MARKERS = setOf("readable", "writable", "notAlias")
 
 /**
  * Surface AST -> Core AST。
@@ -199,6 +201,11 @@ class Desugar(
             val paramEscapes = decl.params.map { p ->
                 p.annotations.firstOrNull { it.name in ESCAPE_MARKERS }?.name
             }
+            // 参数权限注解(ffi 指针权限,阶段 2):与 sourceParams 对齐,mark 擦除
+            // 后随 params 过滤。readable/writable/notAlias 见 docs/pointer-safety.md §3.2。
+            val paramPermissions = decl.params.map { p ->
+                p.annotations.filter { it.name in PERMISSION_MARKERS }.map { it.name }.toSet()
+            }
             // env 依赖追加为隐式 var 参数(inout ABI:调用方传槽地址,返回时提交——
             // 嵌套调用的更新经逐级提交对调用方后续代码可见)。sourceParams 同步
             // 追加,保 projectRuntimeArguments 的三方对齐;调用点的隐式实参由
@@ -236,6 +243,7 @@ class Desugar(
                 externName = decl.externName,
                 jvmBinding = decl.jvmBinding,
                 paramEscapes = paramEscapes.filterIndexed { i, _ -> sourceParams[i].type !is SemaType.Mark },
+                paramPermissions = paramPermissions.filterIndexed { i, _ -> sourceParams[i].type !is SemaType.Mark },
                 retEscape = decl.retAnnotations.firstOrNull { it.name in ESCAPE_MARKERS }?.name,
                 isVariadic = decl.isFfi && decl.variadic != VariadicSpec.None,
                 isRuntime = decl.isRuntime,
@@ -243,6 +251,12 @@ class Desugar(
                 memStack = decl.memStack,
                 memRegion = decl.memRegion,
                 envDeps = decl.envDeps,
+                checkedArithmetic = decl.annotations.any { it.name == "checked" },
+                // @requires/@ensures 契约:在函数帧内下降(参数与 result 可见),
+                // 形态与体表达式同一套;ensures 里的 result 名字原样保留,
+                // CheckedArithmetic 在出口/调用点按名字替换。
+                requires = decl.semaRequires.map { expr(it, frame, null) },
+                ensures = decl.semaEnsures.map { expr(it, frame, null) },
             )
         }
         return CoreProgram(
@@ -364,6 +378,35 @@ class Desugar(
                 )
             }
             listOf(tmpBind) + writes
+        } else if (stmt.readModifyWrite) {
+            // 盒内值元素续写(路线 A,读改写下降):box[].x = e(或 box[].arr[0] = e)
+            // 降为 val t = box[]; t.x = e; box[] = t——语义与整槽替换同构(COW 单引用
+            // 优化保证零额外拷贝)。Check 已判定并置位 readModifyWrite。
+            val root = derefRootOf(stmt.target)!!
+            val boxExpr = root.expr
+            val mutElem = (boxExpr.type as? SemaType.Mut)?.elem ?: SemaType.Error
+            val tmp = "<rw@${stmt.span}>"
+            val tmpSym = lumos.ast.LocalSymbol(tmp, mutElem, BindKind.Val)
+            val tmpLv = NameLValue(tmp, stmt.span).also { it.symbol = tmpSym }
+            val boxCore = CoreDerefExpr(expr(boxExpr, functionFrame, lambdaFrame), mutElem, stmt.span)
+            listOf(
+                CoreBindStmt(
+                    BindKind.Val, tmp,
+                    boxCore,
+                    stmt.span,
+                ),
+                CoreAssignStmt(
+                    lvalue(replaceRootReceiver(stmt.target, tmpLv), functionFrame, lambdaFrame),
+                    expr(stmt.value, functionFrame, lambdaFrame),
+                    stmt.span,
+                    provenRange = stmt.valueRange,
+                ),
+                CoreAssignStmt(
+                    CoreDerefLValue(expr(boxExpr, functionFrame, lambdaFrame), stmt.span),
+                    CoreNameExpr(tmp, tmpSym, mutElem, false, stmt.span),
+                    stmt.span,
+                ),
+            )
         } else {
             listOf(CoreAssignStmt(
                 lvalue(stmt.target, functionFrame, lambdaFrame),
@@ -371,6 +414,22 @@ class Desugar(
                 stmt.span,
                 provenRange = stmt.valueRange,
             ))
+        }
+
+        is AssertStmt -> {
+            // assert 展开:条件真跳过,否则 trap。CheckedArithmetic 的发散感知
+            // 分支合并让条件事实保留给后续代码(循环体顶部断言即循环不变量)。
+            val cond = expr(stmt.cond, functionFrame, lambdaFrame)
+            listOf(
+                CoreMultiBranch(
+                    branches = listOf(CoreBranch(cond, CoreBlock(emptyList(), stmt.span), stmt.span)),
+                    elseBlock = CoreBlock(
+                        listOf(CoreExprStmt(CoreTrapExpr("assertion failed", stmt.span), stmt.span)),
+                        stmt.span,
+                    ),
+                    span = stmt.span,
+                ),
+            )
         }
 
         is ExprStmt -> when (val inner = stmt.expr) {
@@ -437,13 +496,24 @@ class Desugar(
                 inner.span,
             ))
 
-            is WhileExpr -> listOf(CoreWhileStmt(
-                expr(inner.cond, functionFrame, lambdaFrame),
-                block(inner.body, functionFrame, lambdaFrame),
-                inner.span,
-                label = inner.label,
-                loopId = loopFrame(inner.loopId),
-            ))
+            is WhileExpr -> {
+                // 循环不变量(专用语法:while cond invariant(cond) { body })下降为
+                // 循环体顶部的 assert,CheckedArithmetic 把其事实 narrow 进循环体环境;
+                // invariant 字段同时保留条件本身,供归纳验证(入口保持 + 体执行保持)。
+                val bodyStmts = inner.body.stmts.toMutableList()
+                if (inner.invariant != null) {
+                    bodyStmts.add(0, AssertStmt(inner.invariant!!, inner.invariant.span))
+                }
+                val newBody = Block(bodyStmts, inner.body.span)
+                listOf(CoreWhileStmt(
+                    expr(inner.cond, functionFrame, lambdaFrame),
+                    block(newBody, functionFrame, lambdaFrame),
+                    inner.span,
+                    label = inner.label,
+                    loopId = loopFrame(inner.loopId),
+                    invariant = inner.invariant?.let { expr(it, functionFrame, lambdaFrame) },
+                ))
+            }
 
             is ForExpr -> listOf(CoreForStmt(
                 inner.name,
@@ -501,6 +571,23 @@ class Desugar(
         )
 
         is DerefLValue -> CoreDerefLValue(expr(lvalue.expr, functionFrame, lambdaFrame), lvalue.span)
+    }
+
+    /** 目标链的根 DerefLValue(链上最深处的解引用);非解引用根返回 null。 */
+    private fun derefRootOf(lv: LValue): DerefLValue? = when (lv) {
+        is DerefLValue -> lv
+        is FieldLValue -> derefRootOf(lv.receiver)
+        is IndexLValue -> derefRootOf(lv.receiver)
+        else -> null
+    }
+
+    /** 把目标链的根接收者替换为 [replacement](读改写下降的临时绑定)。 */
+    private fun replaceRootReceiver(lv: LValue, replacement: LValue): LValue = when (lv) {
+        is NameLValue -> lv
+        is TupleLValue -> lv
+        is DerefLValue -> replacement // 根解引用替换为临时名绑定
+        is FieldLValue -> FieldLValue(replaceRootReceiver(lv.receiver, replacement), lv.field, lv.span)
+        is IndexLValue -> IndexLValue(replaceRootReceiver(lv.receiver, replacement), lv.index, lv.span)
     }
 
     /**

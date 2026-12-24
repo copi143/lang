@@ -1,0 +1,2376 @@
+package lumos
+
+import lumos.ast.BinOp
+import lumos.ast.core.CoreFunction
+import lumos.ast.core.CoreTrapExpr
+import lumos.core.passes.CoreWalk
+import lumos.entry.Compiler
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class CheckedArithmeticTest : LumosTest() {
+    private val safeSource = """
+        @checked
+        fun safeInc(x: i32) -> i32 {
+            if x < 2147483647 { return x + 1 }
+            return x
+        }
+        @checked
+        fun safeAdd(x: i32, y: i32) -> i32 {
+            if x >= 0 && y >= 0 && x <= 100 && y <= 100 { return x + y }
+            return 0
+        }
+        @checked
+        fun safeUnsigned(x: u8) -> u8 {
+            if x < 255 { return x + 1 }
+            return x
+        }
+        @checked
+        fun safeOddWidth(x: i24) -> i24 {
+            if x < 8388607 { return x + 1 }
+            return x
+        }
+        act main -> i32 {
+            print(safeInc(4))
+            print(safeInc(2147483647))
+            print(safeAdd(5, 6))
+            print(safeUnsigned(3))
+            print(safeUnsigned(255))
+            print(safeOddWidth(41))
+            print(safeOddWidth(8388607))
+            return 0
+        }
+    """.trimIndent()
+
+    @Test
+    fun checkedSafeOperationsHaveNoTrapAndRunOnBothBackends() {
+        val expected = "5\n2147483647\n11\n4\n255\n42\n8388607\n"
+        val core = Compiler().lowerToCore(safeSource)
+        for (name in listOf("safeInc", "safeAdd", "safeUnsigned", "safeOddWidth")) {
+            assertEquals(0, trapCount(core.functions.single { it.name == name }))
+        }
+        assertEquals(expected, runProgram(safeSource))
+        assertEquals(expected, JvmTestSupport.run(safeSource))
+    }
+
+    @Test
+    fun checkedOverflowTrapsOnBothBackends() {
+        for ((source, message) in listOf(
+            """
+            @checked
+            fun f(x: i32) -> i32 { return x + 1 }
+            act main -> i32 { print(f(2147483647)); return 0 }
+            """ to "Add overflow",
+            """
+            @checked
+            fun f(x: i32, y: i32) -> i32 { return x * y }
+            act main -> i32 { print(f(50000, 50000)); return 0 }
+            """ to "Mul overflow",
+            """
+            @checked
+            fun f(x: i32) -> i32 { return x - 1 }
+            act main -> i32 { print(f(-2147483647 - 1)); return 0 }
+            """ to "Sub overflow",
+        )) {
+            val src = source.trimIndent()
+            this runProc src trap message
+            val jvm = JvmTestSupport.runRaw(src)
+            assertTrue(jvm.code != 0, "$message should trap on JVM")
+            assertTrue(message in jvm.merged, "$message on JVM: ${jvm.merged}")
+        }
+    }
+
+    @Test
+    fun rawWrapFunctionsRemainUnchanged() {
+        val src = """
+            fun rawInc(x: i32) -> i32 { return x + 1 }
+            act main -> i32 { print(rawInc(2147483647)); return 0 }
+        """.trimIndent()
+        assertEquals("-2147483648\n", runProgram(src))
+        assertEquals("-2147483648\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedStructureMatchesProof() {
+        val src = """
+            @checked
+            fun safe(x: i32) -> i32 {
+                if x < 2147483647 { return x + 1 }
+                return x
+            }
+            @checked
+            fun unsafe(x: i32) -> i32 { return x + 1 }
+            act main -> i32 { return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        assertEquals(0, trapCount(core.functions.single { it.name == "safe" }))
+        assertTrue(trapCount(core.functions.single { it.name == "unsafe" }) > 0)
+    }
+
+    @Test
+    fun checkedOnlyHandlesIntegerOperations() {
+        val src = """
+            @checked
+            fun f(x: f64) -> f64 { return x + 1.0 }
+            act main -> i32 { print(f(1.5)); return 0 }
+        """.trimIndent()
+        assertEquals("2.5\n", runProgram(src))
+        assertEquals("2.5\n", JvmTestSupport.run(src))
+        val core = Compiler().lowerToCore(src)
+        assertEquals(0, trapCount(core.functions.single { it.name == "f" }))
+    }
+
+    @Test
+    fun checkedAnnotationRejectsDefAndFfi() {
+        this run "@checked def f(x: i32) -> i32 { return x + 1 }" compile "@checked 目前只支持 fun/act 语言内函数"
+        this run "@checked @normal ffi fun f(x: i32) -> i32" compile "@checked 目前只支持 fun/act 语言内函数"
+    }
+
+    @Test
+    fun checkedLambdaIsRejected() {
+        this run "fun f() { val g = lambda @checked { *x: i32 -> x + 1 } }" compile "@checked 目前只支持 fun/act 声明，暂不支持 lambda"
+    }
+
+    @Test
+    fun checkedExtendedOpsRunOnBothBackends() {
+        val src = """
+            fun minI32() -> i32 { return -2147483647 - 1 }
+            @checked
+            fun neg(x: i32) -> i32 { return -x }
+            @checked
+            fun div2(x: i32) -> i32 { return x / 2 }
+            @checked
+            fun divm(x: i32, y: i32) -> i32 { return x / y }
+            @checked
+            fun modm(x: i32, y: i32) -> i32 { return x % y }
+            @checked
+            fun shl(x: i32, k: i32) -> i32 { return x << k }
+            @checked
+            fun shr(x: i32, k: i32) -> i32 { return x >> k }
+            @checked
+            fun toU8(x: i32) -> u8 { return x to u8 }
+            @checked
+            fun widen(x: u8) -> u32 { return x as u32 }
+            act main -> i32 {
+                print(neg(-5))
+                print(div2(7))
+                print(divm(7, 2))
+                print(modm(7, 3))
+                print(shl(1, 30))
+                print(shr(16, 2))
+                print(shr(minI32(), 31))
+                print(toU8(100))
+                print(widen(255))
+                return 0
+            }
+        """.trimIndent()
+        val expected = "5\n3\n3\n1\n1073741824\n4\n-1\n100\n255\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedExtendedOpsProvenSafeHaveNoTrap() {
+        val src = """
+            @checked
+            fun safeShl(x: i32) -> i32 {
+                if x >= 0 && x < 1000 { return x << 10 }
+                return 0
+            }
+            @checked
+            fun safeShr(x: i32, k: i32) -> i32 {
+                if k >= 0 && k < 32 { return x >> k }
+                return 0
+            }
+            @checked
+            fun safeCast(x: i32) -> u8 {
+                if x >= 0 && x <= 255 { return x to u8 }
+                return 0
+            }
+            @checked
+            fun widen(x: u8) -> u32 { return x as u32 }
+            @checked
+            fun safeDiv(x: i32) -> i32 { return x / 2 }
+            @checked
+            fun safeNeg(x: i32) -> i32 {
+                if x > -2147483647 - 1 { return -x }
+                return 0
+            }
+            act main -> i32 {
+                print(safeShl(999))
+                print(safeShr(16, 2))
+                print(safeShr(16, 99))
+                print(safeCast(255))
+                print(safeCast(300))
+                print(widen(255))
+                print(safeDiv(7))
+                print(safeNeg(-5))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        for (name in listOf("safeShl", "safeShr", "safeCast", "widen", "safeDiv", "safeNeg")) {
+            assertEquals(0, trapCount(core.functions.single { it.name == name }), "$name 应被证明安全")
+        }
+        val expected = "1022976\n4\n0\n255\n0\n255\n3\n5\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedExtendedOverflowTrapsOnBothBackends() {
+        for ((source, message) in listOf(
+            """
+            @checked
+            fun f(x: i32) -> u8 { return x to u8 }
+            act main -> i32 { print(f(300)); return 0 }
+            """ to "Cast overflow",
+            """
+            @checked
+            fun f(x: i32) -> u32 { return x bitcast u32 }
+            act main -> i32 { print(f(-1)); return 0 }
+            """ to "Cast overflow",
+            """
+            @checked
+            fun f(x: u32) -> i32 { return x bitcast i32 }
+            act main -> i32 { print(f(2147483648)); return 0 }
+            """ to "Cast overflow",
+            """
+            @checked
+            fun f(x: i32, k: i32) -> i32 { return x << k }
+            act main -> i32 { print(f(1, 31)); return 0 }
+            """ to "Shl overflow",
+            """
+            @checked
+            fun f(x: u8) -> u8 { return x << 4 }
+            act main -> i32 { print(f(255)); return 0 }
+            """ to "Shl overflow",
+            """
+            @checked
+            fun f(x: i32, k: i32) -> i32 { return x << k }
+            act main -> i32 { print(f(1, 32)); return 0 }
+            """ to "shift amount out of range",
+            """
+            @checked
+            fun f(x: i32, k: i32) -> i32 { return x >> k }
+            act main -> i32 { print(f(1, -1)); return 0 }
+            """ to "shift amount out of range",
+            """
+            fun minI32() -> i32 { return -2147483647 - 1 }
+            @checked
+            fun f(x: i32, y: i32) -> i32 { return x / y }
+            act main -> i32 { print(f(minI32(), -1)); return 0 }
+            """ to "Div overflow",
+            """
+            fun minI32() -> i32 { return -2147483647 - 1 }
+            @checked
+            fun f(x: i32, y: i32) -> i32 { return x % y }
+            act main -> i32 { print(f(minI32(), -1)); return 0 }
+            """ to "Mod overflow",
+            """
+            fun minI32() -> i32 { return -2147483647 - 1 }
+            @checked
+            fun f(x: i32) -> i32 { return -x }
+            act main -> i32 { print(f(minI32())); return 0 }
+            """ to "Negation overflow",
+        )) {
+            val src = source.trimIndent()
+            this runProc src trap message
+            val jvm = JvmTestSupport.runRaw(src)
+            assertTrue(jvm.code != 0, "$message should trap on JVM")
+            assertTrue(message in jvm.merged, "$message on JVM: ${jvm.merged}")
+        }
+    }
+
+    @Test
+    fun checkedRequiresEnablesBodyProof() {
+        val src = """
+            @checked
+            @requires(a >= 0 && b >= 0 && a <= 100 && b <= 100)
+            fun add(a: i32, b: i32) -> i32 { return a + b }
+            act main -> i32 {
+                print(add(3, 4))
+                print(add(100, 100))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // trap 恰好 1 个 = @requires 的入口检查;函数体 a + b 被前提证明,无 overflow 检查。
+        assertEquals(1, trapCount(core.functions.single { it.name == "add" }), "requires 前提应使函数体可证")
+        val expected = "7\n200\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedRequiresViolatedTrapsOnBothBackends() {
+        for ((source, message) in listOf(
+            // 前提在入口被验证:违反即 trap,体内运算不执行
+            // (前提收窄后 a + 2147483547 ∈ [2147483547, 2147483647] 可证,体内无检查)
+            """
+            @checked
+            @requires(a >= 0 && a <= 100)
+            fun add(a: i32) -> i32 { return a + 2147483547 }
+            act main -> i32 { print(add(101)); return 0 }
+            """ to "requires violated",
+            // 一元负号的前提:x >= 0 时 -x 只有 0 越界,requires 排除后可证
+            """
+            @checked
+            @requires(a >= 0)
+            fun neg(a: i32) -> i32 { return -a }
+            act main -> i32 { print(neg(0 - 1)); return 0 }
+            """ to "requires violated",
+        )) {
+            val src = source.trimIndent()
+            this runProc src trap message
+            val jvm = JvmTestSupport.runRaw(src)
+            assertTrue(jvm.code != 0, "$message should trap on JVM")
+            assertTrue(message in jvm.merged, "$message on JVM: ${jvm.merged}")
+        }
+    }
+
+    @Test
+    fun checkedRequiresMultipleClausesCompose() {
+        val src = """
+            @checked
+            @requires(a >= 0)
+            @requires(a <= 100)
+            fun f(a: i32) -> i32 { return a * 2 }
+            act main -> i32 { print(f(50)); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // trap 恰好 2 个 = 两条 @requires 的入口检查;函数体 a * 2 被组合前提证明。
+        assertEquals(2, trapCount(core.functions.single { it.name == "f" }))
+        assertEquals("100\n", runProgram(src))
+        assertEquals("100\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedRequiresPlacementAndTypeAreValidated() {
+        this run """
+            @requires(x >= 0)
+            fun f(x: i32) -> i32 { return x }
+        """.trimIndent() compile "@requires 只能与 @checked 搭配使用"
+        this run """
+            @checked
+            @requires(x >= 0)
+            def g(x: i32) -> i32 { return x }
+        """.trimIndent() compile "@requires 目前只支持 @checked 的 fun/act 语言内函数"
+        this run """
+            @checked
+            @requires(x)
+            fun h(x: i32) -> i32 { return x }
+        """.trimIndent() compile "@requires 的条件必须是 Bool"
+        this run """
+            @checked
+            @requires(y >= 0)
+            fun k(x: i32) -> i32 { return x }
+        """.trimIndent() compile "未定义"
+    }
+
+    @Test
+    fun checkedEnsuresPropagatesFactsToCaller() {
+        val src = """
+            @checked
+            @ensures(result >= 0 && result <= 100)
+            fun bounded(x: i32) -> i32 {
+                if x >= 0 && x <= 100 { return x }
+                return 0
+            }
+            @checked
+            fun caller(x: i32) -> i32 {
+                val b = bounded(x)
+                return b * 2
+            }
+            act main -> i32 {
+                print(caller(50))
+                print(caller(0 - 5))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // caller 的 b * 2 被 ensures 契约证明:无检查。bounded 每个成功出口 1 条验证。
+        assertEquals(0, trapCount(core.functions.single { it.name == "caller" }), "ensures 契约应使调用点可证")
+        assertEquals(2, trapCount(core.functions.single { it.name == "bounded" }))
+        val expected = "100\n0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedEnsuresViolatedTrapsOnBothBackends() {
+        for ((source, message) in listOf(
+            // 单出口:返回值违反后置条件
+            """
+            @checked
+            @ensures(result >= 0)
+            fun broken(x: i32) -> i32 { return x }
+            act main -> i32 { print(broken(0 - 5)); return 0 }
+            """ to "ensures violated",
+            // 多出口:第二处 return 违反(契约对每个成功出口验证)
+            """
+            @checked
+            @ensures(result >= 0)
+            fun bad(x: i32) -> i32 {
+                if x > 0 { return x }
+                return x
+            }
+            act main -> i32 { print(bad(0 - 1)); return 0 }
+            """ to "ensures violated",
+        )) {
+            val src = source.trimIndent()
+            this runProc src trap message
+            val jvm = JvmTestSupport.runRaw(src)
+            assertTrue(jvm.code != 0, "$message should trap on JVM")
+            assertTrue(message in jvm.merged, "$message on JVM: ${jvm.merged}")
+        }
+    }
+
+    @Test
+    fun checkedEnsuresPlacementAndTypeAreValidated() {
+        this run """
+            @ensures(result >= 0)
+            fun f(x: i32) -> i32 { return x }
+        """.trimIndent() compile "@ensures 只能与 @checked 搭配使用"
+        this run """
+            @checked
+            @ensures(result)
+            fun g(x: i32) -> i32 { return x }
+        """.trimIndent() compile "@ensures 的条件必须是 Bool"
+    }
+
+    @Test
+    fun checkedInductionFactsEnableLoopProof() {
+        val src = """
+            @checked
+            fun fill(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    for i in 0..n {
+                        b[i] = i * 2
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun fillWhile(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i * 2
+                        i = i + n
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fill(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(fillWhile(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // for 形态:下标与 i * 2 都被归纳事实证明,零检查;
+        // while 形态步长是参数 n(值域 [0, 10] 可证非负、块内未改写),同样自动归纳。
+        assertEquals(0, trapCount(core.functions.single { it.name == "fill" }), "for 循环应被归纳事实证明")
+        assertEquals(0, trapCount(core.functions.single { it.name == "fillWhile" }), "命名步长应被自动归纳")
+        val expected = "6\n0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedInductionFactsRequireUnmodifiedLoopVariable() {
+        val src = """
+            @checked
+            fun rewritten(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    for i in 0..n {
+                        i = i + 5
+                        b[i] = 1
+                    }
+                }
+                return 0
+            }
+            act main -> i32 { print(rewritten(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2)); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 循环变量被体内改写:归纳失效,a[i] 下标不 proven(运行时检查保留)。
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "rewritten" }.body)
+        assertTrue(proven.isNotEmpty() && proven.any { !it }, "改写循环变量后归纳事实应失效")
+        assertEquals("0\n", runProgram(src))
+        assertEquals("0\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedInductionLoopsRunOnBothBackends() {
+        val src = """
+            @checked
+            fun sumTo(n: i32) -> i32 {
+                var total = 0
+                for i in 0..n {
+                    total = total + i + 1
+                }
+                return total
+            }
+            act main -> i32 { print(sumTo(10)); print(sumTo(0)); return 0 }
+        """.trimIndent()
+        val expected = "55\n0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedAssertActsAsLoopInvariant() {
+        val src = """
+            @checked
+            fun fillAssert(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        assert i >= 0 && i < 10
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun fillWhile(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                var k = opaqueStep()
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i * 2
+                        i = i + k
+                    }
+                }
+                return b[3]
+            }
+            fun opaqueStep() -> i32 { return 4 }
+            act main -> i32 {
+                print(fillAssert(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(fillWhile(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // assert 条件事实让下标与算术可证:仅剩 assert 自身的 trap;
+        // 无 assert 的 while 形态:步长来自不透明调用(值域不可证非负),归纳
+        // 不识别,下标不可证(运行时边界检查保留),乘法检查照插。
+        assertEquals(1, trapCount(core.functions.single { it.name == "fillAssert" }), "assert 事实应消除循环内检查")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "fillAssert" }.body)
+        assertTrue(proven.all { it }, "assert 后下标应在界可证: $proven")
+        val withoutAssert = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) withoutAssert += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "fillWhile" }.body)
+        assertTrue(withoutAssert.any { !it }, "无 assert 的 while 下标应保守保留运行时检查")
+        val expected = "6\n0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedAssertViolationTrapsOnBothBackends() {
+        val src = """
+            @checked
+            fun bad(x: i32) -> i32 { assert x > 0; return x }
+            act main -> i32 { print(bad(0 - 1)); return 0 }
+        """.trimIndent()
+        this runProc src trap "assertion failed"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "assertion should trap on JVM")
+        assertTrue("assertion failed" in jvm.merged, "assertion on JVM: ${jvm.merged}")
+    }
+
+    @Test
+    fun checkedAssertNarrowsFactsOutsideLoops() {
+        val src = """
+            @checked
+            fun narrowed(x: i32) -> i32 {
+                assert x >= 0 && x <= 100
+                return x * 2
+            }
+            act main -> i32 { print(narrowed(5)); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        assertEquals(1, trapCount(core.functions.single { it.name == "narrowed" }), "assert 后 x * 2 应可证")
+        assertEquals("10\n", runProgram(src))
+        assertEquals("10\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedValFactsSurviveLoopWidening() {
+        val src = """
+            @checked
+            fun fillVal(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                val limit = 10
+                if n >= 0 && n <= limit {
+                    var i = 0
+                    while i < n {
+                        assert i >= 0 && i < limit
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun fillVar(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                var limit = unknownCap()
+                if n >= 0 && n <= limit {
+                    var i = 0
+                    while i < n {
+                        assert i >= 0 && i < limit
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+        fun unknownCap() -> i32 { return 10 }
+        act main -> i32 {
+            print(fillVal(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+            print(fillVar(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+            return 0
+        }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // val 边界:limit 事实跨宽化保留,assert 收窄生效——仅 assert 自身 1 个 trap,下标全 proven;
+        // var 边界:limit 被写后事实宽化,收窄失效——乘法检查与运行时边界检查保留。
+        // (从未被写的 var 由既有 effectivelyVal 优化降级为 val,同 val 行为。)
+        assertEquals(1, trapCount(core.functions.single { it.name == "fillVal" }), "val 边界的不变量应可收窄")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "fillVal" }.body)
+        assertTrue(proven.all { it }, "val 边界下标应在界可证: $proven")
+        assertTrue(trapCount(core.functions.single { it.name == "fillVar" }) > 1, "var 边界应保守保留检查")
+        val expected = "6\n6\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedWhileTrailingIncrementIsAutoInduced() {
+        val src = """
+            @checked
+            fun fill(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fill(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 通用 while 的末尾自增被自动归纳:无需 assert/for,下标与算术零检查
+        assertEquals(0, trapCount(core.functions.single { it.name == "fill" }), "while 末尾自增应被自动归纳")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "fill" }.body)
+        assertTrue(proven.isNotEmpty() && proven.all { it }, "自动归纳下标应在界可证: $proven")
+        assertEquals("6\n", runProgram(src))
+        assertEquals("6\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedWhileNegativeStartMultiplicationIsNotInduced() {
+        val src = """
+            @checked
+            fun negDoubling(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                var i = 0 - 1
+                while i < n {
+                    b[i] = i
+                    i = i * 2
+                }
+                return b[3]
+            }
+            act main -> i32 { print(negDoubling(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4)); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 负初值的乘法更新:负值翻倍更负,单调前提不成立,不识别(保守),下标保留运行时检查
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "negDoubling" }.body)
+        assertTrue(proven.any { !it }, "负初值乘法不应被归纳: $proven")
+        this runProc src trap "index out of bounds"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "negative index should trap on JVM")
+        assertTrue("index out of bounds" in jvm.merged, "negative index on JVM: ${jvm.merged}")
+    }
+
+    @Test
+    fun checkedMultiplicativeAndDivisiveLoopsAreInduced() {
+        val src = """
+            @checked
+            fun doubling(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 1
+                    while i < n {
+                        b[i] = i
+                        i = i * 2
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun halving(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n > 0 && n <= 10 {
+                    var i = n
+                    while i > 0 {
+                        b[i - 1] = i
+                        i = i / 2
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(doubling(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(halving(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 8))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 乘法(非负初值)与除法(正条件下界)的更新都满足单调前提:归纳覆盖
+        for (name in listOf("doubling", "halving")) {
+            assertEquals(0, trapCount(core.functions.single { it.name == name }), "$name 应被归纳证明")
+            val proven = mutableListOf<Boolean>()
+            object : CoreWalk() {
+                override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                    if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                    super.walkLValue(lvalue)
+                }
+            }.walkBlock(core.functions.single { it.name == name }.body)
+            assertTrue(proven.isNotEmpty() && proven.all { it }, "$name 下标应在界可证: $proven")
+        }
+        val expected = "0\n4\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedInductionCoversArbitraryStepAndBranch() {
+        val src = """
+            @checked
+            fun stepTwo(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i * 2
+                        i = i + 2
+                    }
+                }
+                return b[1]
+            }
+            @checked
+            fun branchInc(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i
+                        if i > 2 { i = i + 1 }
+                        i = i + 1
+                    }
+                }
+                return b[1]
+            }
+            act main -> i32 {
+                print(stepTwo(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(branchInc(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 步长 2 与分支内自增都保持单调不减:归纳覆盖。branchInc 的 b[i] = i 在
+        // 自增之前,使用归纳区间;自增后的出口合并会把 i 并到 [1, 10],其后若有
+        // 下标使用则正确地保守不证。
+        for (name in listOf("stepTwo", "branchInc")) {
+            assertEquals(0, trapCount(core.functions.single { it.name == name }), "$name 应被归纳证明")
+            val proven = mutableListOf<Boolean>()
+            object : CoreWalk() {
+                override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                    if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                    super.walkLValue(lvalue)
+                }
+            }.walkBlock(core.functions.single { it.name == name }.body)
+            assertTrue(proven.isNotEmpty() && proven.all { it }, "$name 下标应在界可证: $proven")
+        }
+        val expected = "0\n1\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedDescendingLoopIsAutoInduced() {
+        val src = """
+            @checked
+            fun countdown(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n > 0 && n <= 10 {
+                    var i = n
+                    while i > 0 {
+                        b[i - 1] = i
+                        i = i - 1
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(countdown(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 减形态(Gt + Sub):i ∈ [1, n] → i - 1 ∈ [0, 9],下标在界可证、减法免检查
+        assertEquals(0, trapCount(core.functions.single { it.name == "countdown" }), "递减循环应被归纳证明")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "countdown" }.body)
+        assertTrue(proven.isNotEmpty() && proven.all { it }, "递减归纳下标应在界可证: $proven")
+        assertEquals("4\n", runProgram(src))
+        assertEquals("4\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedRequiresWithLenPredicateProvesParameterIndex() {
+        val src = """
+            @checked
+            @requires(i >= 0 && i < len(a))
+            fun get(a: [i32, 10], i: i32) -> i32 { return a[i] }
+            @checked
+            fun bounded(k: i32) -> i32 {
+                var v = array(k)
+                if k > 0 && k <= 10 {
+                    var j = 0
+                    while j < len(v) {
+                        assert j >= 0 && j < len(v)
+                        v[j] = j
+                        j = j + 1
+                    }
+                }
+                return v[3]
+            }
+            act main -> i32 {
+                print(get(#[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 3))
+                print(bounded(8))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // len 谓词参与收窄:get 的参数下标被 requires 证明——
+        // 恰 1 个 trap 即 @requires 的入口检查,a[i] 无运行时边界检查;
+        // bounded 的 len(v) 事实来自 array(k) 的参数区间,配合 assert 可证。
+        assertEquals(1, trapCount(core.functions.single { it.name == "get" }), "仅剩 requires 入口检查,参数下标应可证")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreIndexExpr) proven += expr.boundsProven
+                super.walkExpr(expr)
+            }
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "get" }.body)
+        assertTrue(proven.isNotEmpty() && proven.all { it }, "len 谓词下标应在界可证: $proven")
+        val expected = "4\n3\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedRequiresLenPredicateEnablesTrustedVersion() {
+        val src = """
+            @checked
+            @requires(i >= 0 && i < len(xs))
+            fun get(xs: [i32], i: i32) -> i32 { return xs[i] }
+            act main -> i32 {
+                val v = array(8)
+                val idx = 3
+                print(get(v, idx))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 版本化判定把 @requires 的参数区间(经 len = k 收出的 i ∈ [0, k-1])
+        // 作为前提传给 BoundsProve——动态数组参数的下标在 trusted 副本内免检查
+        val trusted = core.functions.singleOrNull { it.name == "get\$trusted0" }
+        assertTrue(trusted != null, "requires + LEN_CONST 实参应触发 trusted 版本化")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreIndexExpr && (expr.receiver as? lumos.ast.core.CoreNameExpr)?.name == "xs") {
+                    proven += expr.boundsProven
+                }
+                super.walkExpr(expr)
+            }
+        }.walkBlock(trusted!!.body)
+        assertTrue(proven.isNotEmpty() && proven.all { it }, "trusted 副本的下标应被 requires 区间证明: $proven")
+        // 原版函数保持运行时边界检查(非 trusted 调用方语义不变)
+        val originalProven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreIndexExpr && (expr.receiver as? lumos.ast.core.CoreNameExpr)?.name == "xs") {
+                    originalProven += expr.boundsProven
+                }
+                super.walkExpr(expr)
+            }
+        }.walkBlock(core.functions.single { it.name == "get" }.body)
+        assertTrue(originalProven.any { !it }, "原版函数应保守保留运行时检查")
+        assertEquals("0\n", runProgram(src))
+        assertEquals("0\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedTrustedVersionStillValidatesRequires() {
+        val src = """
+            @checked
+            @requires(i >= 0 && i < len(xs))
+            fun get(xs: [i32], i: i32) -> i32 { return xs[i] }
+            act main -> i32 {
+                val v = array(8)
+                val bad = 9
+                print(get(v, bad))
+                return 0
+            }
+        """.trimIndent()
+        // trusted 副本继承 requires 入口检查(随 CheckedArithmetic 重写后的体拷贝):
+        // 违反即 trap,与版本化免检查的边界检查互补
+        this runProc src trap "requires violated"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "trusted 副本应在 JVM 上验证 requires")
+        assertTrue("requires violated" in jvm.merged, "trusted 副本的 requires 验证: ${jvm.merged}")
+    }
+
+    @Test
+    fun checkedActSupportsOverflowTraps() {
+        val src = """
+            @checked
+            act tryAdd(x: i32) -> i32 {
+                return x + 1
+            }
+            act main -> i32 {
+                print(tryAdd(2147483647))
+                return 0
+            }
+        """.trimIndent()
+        // @checked 承诺 fun/act 语言内函数:act 与 fun 同一管线,溢出 trap 行为一致
+        this runProc src trap "Add overflow"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "checked act 应在 JVM 上 trap")
+        val safeSrc = """
+            @checked
+            act tryAdd(x: i32) -> i32 {
+                return x + 1
+            }
+            act main -> i32 {
+                print(tryAdd(41))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(safeSrc)
+        assertEquals(1, trapCount(core.functions.single { it.name == "tryAdd" }), "act 的未证明运算保留检查")
+        assertEquals("42\n", runProgram(safeSrc))
+    }
+
+    @Test
+    fun checkedRequiresAndEnsuresComposeOnRecursion() {
+        val src = """
+            @checked
+            @requires(n >= 0 && n <= 100)
+            @ensures(result >= 0 && result <= n * n)
+            fun squareSum(n: i32) -> i32 {
+                if n == 0 { return 0 }
+                val rest = squareSum(n - 1)
+                return rest + n * 2 - 1
+            }
+            act main -> i32 {
+                print(squareSum(3))
+                print(squareSum(0))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        val fn = core.functions.single { it.name == "squareSum" }
+        // 恰 3 个 trap:requires 入口检查 1 个 + 每个成功出口的 ensures 验证 2 个;
+        // 递归调用的 ensures 事实收窄 rest,后续算术免溢出检查。
+        assertEquals(3, trapCount(fn), "requires 入口 + ensures 出口应各就各位")
+        // 数学闭环:1 + 3 + 5 = 9(平方和),递归调用点由 ensures 传播事实
+        val expected = "9\n0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun recastRulesSkipCheckedFunctions() {
+        val src = """
+            fun wrapMul(x: i32) -> i32 { return x * 2 }
+            @checked
+            fun checkedMul(x: i32) -> i32 { return x * 2 }
+            act main -> i32 {
+                print(wrapMul(21))
+                print(checkedMul(21))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // Recast 的 wrap 规则只作用于非 checked 函数:x * 2 → x << 1;
+        // @checked 函数保持 Mul(其检查插入基于 Add/Sub/Mul 形态,重写会脱节)。
+        fun shape(name: String): String {
+            val ops = mutableListOf<String>()
+            object : CoreWalk() {
+                override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                    if (expr is lumos.ast.core.CoreBinaryExpr && expr.op in listOf(BinOp.Mul, BinOp.Shl)) {
+                        ops += expr.op.name
+                    }
+                    super.walkExpr(expr)
+                }
+            }.walkBlock(core.functions.single { it.name == name }.body)
+            return ops.joinToString(",")
+        }
+        assertEquals("Shl", shape("wrapMul"), "wrap 函数应被 Recast 优化为移位")
+        assertEquals("Mul", shape("checkedMul"), "@checked 函数应保持乘法形态(Recast 跳过)")
+        assertEquals("42\n42\n", runProgram(src))
+        assertEquals("42\n42\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedContractDispatchPropagatesEnsures() {
+        // 单层直调:实现函数的 @ensures 事实传播到调用点——实参收窄后
+        // m ∈ [0, 100],m - a ⊆ i32 免溢出检查;无 ensures 的实现与泛型转发
+        // (跨两层需中间函数自带 @ensures)都保守插检查。
+        val src = """
+            contract Max {
+                max(a: Self, b: Self) -> Self
+                bare(a: Self, b: Self) -> Self
+            }
+            @checked
+            @ensures(result >= 0 && result >= a && result >= b)
+            fun Max.max(a: i32, b: i32) -> i32 {
+                if a >= b { return a }
+                return b
+            }
+            @checked
+            fun Max.bare(a: i32, b: i32) -> i32 {
+                if a >= b { return a }
+                return b
+            }
+            @checked
+            fun viaGeneric[T: Max](a: T, b: T) -> T {
+                return a.max(b)
+            }
+            @checked
+            fun useMax(a: i32, b: i32) -> i32 {
+                if a >= 0 && a <= 100 && b >= 0 && b <= 100 {
+                    val m = a.max(b)
+                    return m - a
+                }
+                return 0
+            }
+            @checked
+            fun useBare(a: i32, b: i32) -> i32 {
+                if a >= 0 && a <= 100 && b >= 0 && b <= 100 {
+                    val m = a.bare(b)
+                    return m - a
+                }
+                return 0
+            }
+            @checked
+            fun useViaGeneric(a: i32, b: i32) -> i32 {
+                if a >= 0 && a <= 100 && b >= 0 && b <= 100 {
+                    val m = viaGeneric(a, b)
+                    return m - a
+                }
+                return 0
+            }
+            act main -> i32 {
+                print(useMax(3, 7))
+                print(useBare(3, 7))
+                print(useViaGeneric(3, 7))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // useMax:契约 ensures 传播,m - a 免检查;
+        // useBare / useViaGeneric:无契约事实,m 事实全域,保守插检查(各 1 个)。
+        assertEquals(0, trapCount(core.functions.single { it.name == "useMax" }), "契约 ensures 应传播到调用点")
+        assertEquals(1, trapCount(core.functions.single { it.name == "useBare" }), "无 ensures 的实现应保守插检查")
+        assertEquals(1, trapCount(core.functions.single { it.name == "useViaGeneric" }), "跨两层转发需中间函数自带 ensures")
+        val expected = "4\n4\n4\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    private fun trapCount(function: CoreFunction): Int {
+        var count = 0
+        object : CoreWalk() {
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is CoreTrapExpr) count++
+                super.walkExpr(expr)
+            }
+        }.walkBlock(function.body)
+        return count
+    }
+
+    @Test
+    fun checkedMutArrayBoundsWithMemoryFlow() {
+        val src = """
+            @checked
+            fun mutBox() -> i32 {
+                val x = mut(1)
+                x[] = 42
+                return x[]
+            }
+            act main -> i32 {
+                print(mutBox())
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // @checked mut 盒:MemoryFlow 已初始化事实应被 CheckedArithmetic 读取(currentInitializedBoxes 非空)
+        val mutBoxFn = core.functions.singleOrNull { it.name == "mutBox" }
+        assertTrue(mutBoxFn != null, "mutBox 函数应存在")
+        assertEquals("42\n", runProgram(src))
+        assertEquals("42\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedWhileInvariantSyntax() {
+        val src = """
+            @checked
+            fun fillInvariant(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n invariant(i >= 0 && i < 10) {
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fillInvariant(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        val fillFn = core.functions.singleOrNull { it.name == "fillInvariant" }
+        assertTrue(fillFn != null, "fillInvariant 函数应存在")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreIndexExpr) proven += expr.boundsProven
+                super.walkExpr(expr)
+            }
+        }.walkBlock(fillFn!!.body)
+        // invariant 循环不变量(i >= 0 && i < 10) narrow 进循环体环境,下标在界可证;
+        // 归纳验证(入口保持 + 体执行保持)证明通过,体首运行时 assert 被消除。
+        assertTrue(proven.isNotEmpty() && proven.all { it }, "invariant 循环不变量应使下标在界可证: $proven")
+        val assertTraps = mutableListOf<String>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreTrapExpr) assertTraps += expr.message
+                super.walkExpr(expr)
+            }
+        }.walkBlock(fillFn!!.body)
+        assertTrue("assertion failed" !in assertTraps, "可证明的 invariant 应被归纳验证并消除运行时 assert: $assertTraps")
+        assertEquals("6\n", runProgram(src))
+        assertEquals("6\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedMultiLayerEnsuresPropagation() {
+        val src = """
+            @checked
+            @ensures(result >= a && result >= b)
+            fun bar(a: i32, b: i32) -> i32 {
+                if a >= b { return a }
+                return b
+            }
+            @checked
+            @ensures(result >= a && result >= b)
+            fun foo(a: i32, b: i32) -> i32 {
+                return bar(a, b)
+            }
+            @checked
+            fun useFoo(a: i32, b: i32) -> i32 {
+                if a >= 0 && a <= 100 && b >= 0 && b <= 100 {
+                    val m = foo(a, b)
+                    return m - a
+                }
+                return 0
+            }
+            act main -> i32 {
+                print(useFoo(3, 7))
+                print(useFoo(100, 0))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // foo 有 @ensures(result >= a && result >= b)，useFoo 调用 foo 时 m >= a 可证，
+        // m - a 免检查；bar 的 ensures 先传播到 foo，foo 的 ensures 再传播到 useFoo。
+        assertEquals(0, trapCount(core.functions.single { it.name == "useFoo" }), "中间函数自带 ensures 时外层调用应免检查")
+        val expected = "4\n0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedNestedLoopInduction() {
+        val src = """
+            @checked
+            fun nestedSum(n: i32) -> i32 {
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        i = i + 1
+                        var j = 0
+                        while j < i {
+                            j = j + 1
+                        }
+                    }
+                }
+                return 0
+            }
+            act main -> i32 {
+                print(nestedSum(5))
+                print(nestedSum(0))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 嵌套循环:外层 i 归纳事实在条件检查时有效，i = i + 1 在体首免检查；
+        // 内层 j 归纳事实保留外层 i 的范围，j = j + 1 亦免检查；nestedSum 零 trap
+        assertEquals(0, trapCount(core.functions.single { it.name == "nestedSum" }), "嵌套循环归纳事实栈应使循环变量自增免检查")
+        val expected = "0\n0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedWhileProvableNamedStepIsInduced() {
+        val src = """
+            @checked
+            fun fillNamedStep(a: [i32, 10], n: i32, step: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 && step >= 1 && step <= 4 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i * 2
+                        i = i + step
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun countdownStep(a: [i32, 10], n: i32, step: i32) -> i32 {
+                var b = a
+                if n > 0 && n <= 10 && step >= 1 && step <= 2 {
+                    var i = n
+                    while i > 0 {
+                        b[i - 1] = i
+                        i = i - step
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun unstableStep(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                var k = 1
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i
+                        if k > 4 { k = k + 1 }
+                        i = i + k
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fillNamedStep(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4, 1))
+                print(countdownStep(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 8, 2))
+                print(unstableStep(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 命名步长(参数值域可证非负/正、块内未绑定未改写):增(Add)减(Sub)
+        // 两形态都自动归纳,下标与算术零检查
+        for (name in listOf("fillNamedStep", "countdownStep")) {
+            assertEquals(0, trapCount(core.functions.single { it.name == name }), "$name 命名步长应被归纳")
+            val proven = mutableListOf<Boolean>()
+            object : CoreWalk() {
+                override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                    if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                    super.walkLValue(lvalue)
+                }
+            }.walkBlock(core.functions.single { it.name == name }.body)
+            assertTrue(proven.isNotEmpty() && proven.all { it }, "$name 下标应在界可证: $proven")
+        }
+        // 步长操作数在块内被改写(即使该分支运行时不执行):值跨迭代不恒定,
+        // 单调性不可证,归纳不识别,下标保守保留运行时检查
+        val unstable = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) unstable += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "unstableStep" }.body)
+        assertTrue(unstable.isNotEmpty() && unstable.any { !it }, "步长被体内改写不应被归纳: $unstable")
+        val expected = "6\n4\n3\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedWhileInlineStepExpressionIsInduced() {
+        val src = """
+            @checked
+            fun fillExprStep(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 2 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i * 2
+                        i = i + (n - 2)
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun exprStepRewritten(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                var k = 2
+                if n >= 2 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i
+                        if k > 8 { k = k + 1 }
+                        i = i + (k - 1)
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fillExprStep(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(exprStepRewritten(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 内联步长表达式(n - 2,n ∈ [2, 10] ⇒ 值域 [0, 8] 可证非负,ANF 临时
+        // 绑定递归解析):自动归纳,下标与算术零检查
+        assertEquals(0, trapCount(core.functions.single { it.name == "fillExprStep" }), "内联步长表达式应被归纳")
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "fillExprStep" }.body)
+        assertTrue(proven.isNotEmpty() && proven.all { it }, "fillExprStep 下标应在界可证: $proven")
+        // 步长表达式内的名字在块内被改写(即使该分支运行时不执行):跨迭代
+        // 恒定性不可证,归纳不识别,下标保守保留运行时检查
+        val unstable = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) unstable += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "exprStepRewritten" }.body)
+        assertTrue(unstable.isNotEmpty() && unstable.any { !it }, "步长表达式名字被体内改写不应被归纳: $unstable")
+        val expected = "0\n3\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedWhileInclusiveBoundsAreInduced() {
+        val src = """
+            @checked
+            fun fillLe(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n < 10 {
+                    var i = 0
+                    while i <= n {
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun countdownGe(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n > 0 && n <= 10 {
+                    var i = n
+                    while i >= 1 {
+                        b[i - 1] = i
+                        i = i - 1
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fillLe(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(countdownGe(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 非严格边界(≤/≥)条件 + 单调更新:归纳区间 [初值, 条件界](端点不
+        // 收缩一格),增/减两形态零检查、下标在界可证
+        for (name in listOf("fillLe", "countdownGe")) {
+            assertEquals(0, trapCount(core.functions.single { it.name == name }), "$name 非严格边界应被归纳证明")
+            val proven = mutableListOf<Boolean>()
+            object : CoreWalk() {
+                override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                    if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                    super.walkLValue(lvalue)
+                }
+            }.walkBlock(core.functions.single { it.name == name }.body)
+            assertTrue(proven.isNotEmpty() && proven.all { it }, "$name 下标应在界可证: $proven")
+        }
+        val expected = "6\n4\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedInductionRejectsUnstableBound() {
+        val src = """
+            @checked
+            fun unstableBound(src: [i32, 4]) -> i32 {
+                var b = src
+                var n = 1
+                var i = 0
+                while i < n {
+                    b[i] = i
+                    n = n + 2
+                    i = i + 1
+                }
+                return b[0]
+            }
+            act main -> i32 { print(unstableBound(#[0, 0, 0, 0])); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 条件界 n 在体内被改写(沿更新方向无界增长):循环前的值域事实跨迭代
+        // 失效(n 从 1 涨到 9,i 随之越过 3),归纳必须失效——否则陈旧事实
+        // i ∈ [0, 0] 会消除 b[i] 的边界检查,造成越界写。
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "unstableBound" }.body)
+        assertTrue(proven.isNotEmpty() && proven.any { !it }, "条件界被体内改写时归纳应失效: $proven")
+        // 运行时行为:检查保留,i 涨到 4 时越界 trap
+        this runProc src trap "index out of bounds"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "不稳定界的越界应在 JVM 上 trap")
+    }
+
+    @Test
+    fun checkedWhileFlippedConditionIsInduced() {
+        val src = """
+            @checked
+            fun fillFlipped(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while n > i {
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            @checked
+            fun countdownFlipped(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n > 0 && n <= 10 {
+                    var i = n
+                    while 0 < i {
+                        b[i - 1] = i
+                        i = i - 1
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fillFlipped(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(countdownFlipped(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 循环变量在条件右侧(n > i ≡ i < n、0 < i ≡ i > 0,比较符等价翻向):
+        // 增/减两形态同样自动归纳,下标与算术零检查
+        for (name in listOf("fillFlipped", "countdownFlipped")) {
+            assertEquals(0, trapCount(core.functions.single { it.name == name }), "$name 翻向条件应被归纳证明")
+            val proven = mutableListOf<Boolean>()
+            object : CoreWalk() {
+                override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                    if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                    super.walkLValue(lvalue)
+                }
+            }.walkBlock(core.functions.single { it.name == name }.body)
+            assertTrue(proven.isNotEmpty() && proven.all { it }, "$name 下标应在界可证: $proven")
+        }
+        val expected = "6\n4\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedInductionRejectsCallWriteback() {
+        val src = """
+            fun flip(var x: i32) { x = 0 - x }
+            @checked
+            fun unstableFlip(a: [i32, 4], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 4 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i
+                        i = i + 1
+                        flip(i)
+                    }
+                }
+                return b[0]
+            }
+            act main -> i32 { print(unstableFlip(#[1, 2, 3, 4], 4)); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 循环变量被调用写回(flip(i) → i = -i):单调性被任意跳跃破坏,归纳
+        // 必须失效——下标检查保留,第二轮 i = -1 越界 trap。
+        // (修复前:陈旧事实 i ∈ [0, 3] 消除检查,b[-1] 越界写且循环永不终止)
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "unstableFlip" }.body)
+        assertTrue(proven.isNotEmpty() && proven.any { !it }, "循环变量被调用写回应使归纳失效: $proven")
+        this runProc src trap "index out of bounds"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "调用写回越界应在 JVM 上 trap")
+    }
+
+    @Test
+    fun checkedInductionRejectsCallWritebackBound() {
+        val src = """
+            fun bump(var x: i32) { x = x + 2 }
+            @checked
+            fun unstableBoundCall(a: [i32, 4]) -> i32 {
+                var b = a
+                var n = 1
+                var i = 0
+                while i < n {
+                    b[i] = i
+                    i = i + 1
+                    bump(n)
+                }
+                return b[0]
+            }
+            act main -> i32 { print(unstableBoundCall(#[1, 2, 3, 4])); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 条件界 n 被调用写回(bump(n) → n += 2):循环前的界事实跨迭代失效
+        // (n 从 1 涨到 9,i 随之越过 3),归纳失效,下标检查保留——i = 4 越界
+        // trap。(修复前:陈旧事实 i ∈ [0, 0] 消除检查,越界写且循环永不终止)
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "unstableBoundCall" }.body)
+        assertTrue(proven.isNotEmpty() && proven.any { !it }, "条件界被调用写回应使归纳失效: $proven")
+        this runProc src trap "index out of bounds"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "条件界写回越界应在 JVM 上 trap")
+    }
+
+    @Test
+    fun checkedInductionRejectsCallWritebackStep() {
+        val src = """
+            fun flip(var x: i32) { x = 0 - x }
+            @checked
+            fun unstableStepWriteback(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                var k = 1
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        b[i] = i
+                        flip(k)
+                        i = i + k
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 { print(unstableStepWriteback(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4)); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 步长操作数 k 被调用写回(flip(k) → k 交替 ±1):跨迭代不恒定,
+        // 归纳失效,下标检查保留——第二轮 i = -1 越界 trap。
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "unstableStepWriteback" }.body)
+        assertTrue(proven.isNotEmpty() && proven.any { !it }, "步长被调用写回应使归纳失效: $proven")
+        this runProc src trap "index out of bounds"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "步长写回越界应在 JVM 上 trap")
+    }
+
+    @Test
+    fun checkedNestedLoopOuterVariableStep() {
+        val src = """
+            @checked
+            fun gridWalk(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n {
+                        var j = 0
+                        while j < i {
+                            b[j] = i
+                            j = j + i
+                        }
+                        i = i + 1
+                    }
+                }
+                return b[0]
+            }
+            act main -> i32 {
+                print(gridWalk(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                print(gridWalk(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 嵌套循环 + 外层循环变量作内层步长:外层归纳事实在内层环境恢复
+        // (i ∈ [0, 9]),步长下界 0 ≥ 0 且内层块未改写 i(内层执行期间恒定,
+        // sound)→ 内层归纳成立,j + i ∈ [0, 17] 免溢出、b[j] 下标在界可证,
+        // 全函数零检查。
+        assertEquals(0, trapCount(core.functions.single { it.name == "gridWalk" }), "嵌套 + 外变量步长应全被归纳证明")
+        val expected = "3\n0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedCallWritebackInvalidatesFacts() {
+        val src = """
+            fun flip(var x: i32) { x = 0 - x }
+            @checked
+            fun straightWriteback(a: [i32, 4]) -> i32 {
+                var k = 1
+                if k >= 0 && k <= 3 {
+                    flip(k)
+                    return a[k]
+                }
+                return 0
+            }
+            act main -> i32 { print(straightWriteback(#[10, 20, 30, 40])); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 直线流(非循环)的调用写回:flip(k) → k = -1,调用点必须失效 k 的
+        // 事实,a[k] 下标检查保留——越界 trap。(修复前:陈旧事实 k ∈ [1, 1]
+        // 消除检查,a[-1] 越界读读到 0 且无 trap——CLI 探针实证)
+        val flags = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreIndexExpr) flags += expr.boundsProven
+                super.walkExpr(expr)
+            }
+
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) flags += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "straightWriteback" }.body)
+        assertTrue(flags.isNotEmpty() && flags.any { !it }, "写回应失效事实并保留下标检查: $flags")
+        this runProc src trap "index out of bounds"
+        val jvm = JvmTestSupport.runRaw(src)
+        assertTrue(jvm.code != 0, "直线流写回越界应在 JVM 上 trap")
+    }
+
+    @Test
+    fun checkedNonMonotonicConvergingUpdateIsProven() {
+        val src = """
+            @checked
+            fun boundedLoop(a: [i32, 10]) -> i32 {
+                var b = a
+                var t = 0
+                var i = 0
+                while i < 10 {
+                    b[i] = t
+                    if t > 100 { t = 0 } else { t = t + 1 }
+                    i = i + 1
+                }
+                return b[0]
+            }
+            act main -> i32 {
+                print(boundedLoop(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 非单调但有界的更新(t 分支重置 + 自增,单变量多更新并集):单调画像
+        // 因含非单调子更新(t = 0)识别失败,但区间不动点收敛证明 t ∈ [0, 101]、
+        // i ∈ [0, 9]——a[i] 下标在界、t 累加免溢出、全函数零检查。
+        assertEquals(0, trapCount(core.functions.single { it.name == "boundedLoop" }), "分支重置更新应被区间不动点证明")
+        val expected = "0\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedUnprovableInvariantKeepsRuntimeAssert() {
+        val src = """
+            @checked
+            fun fillUnproven(a: [i32, 10], n: i32) -> i32 {
+                var b = a
+                if n >= 0 && n <= 10 {
+                    var i = 0
+                    while i < n invariant(i < 5) {
+                        b[i] = i * 2
+                        i = i + 1
+                    }
+                }
+                return b[3]
+            }
+            act main -> i32 {
+                print(fillUnproven(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4))
+                return 0
+            }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        val fillFn = core.functions.singleOrNull { it.name == "fillUnproven" }
+        assertTrue(fillFn != null, "fillUnproven 函数应存在")
+        // invariant(i < 5) 在循环内被破坏(i 到 5 即越界):归纳验证失败,运行时
+        // assert 保留——未证明不是失败证明,语义不变。
+        val assertTraps = mutableListOf<String>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreTrapExpr) assertTraps += expr.message
+                super.walkExpr(expr)
+            }
+        }.walkBlock(fillFn!!.body)
+        assertTrue("assertion failed" in assertTraps, "不可证明的 invariant 应保留运行时 assert: $assertTraps")
+        assertEquals("6\n", runProgram(src))
+        assertEquals("6\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedInvariantOnlyProvesBoundaryComparisons() {
+        // 不可由区间判定的 invariant 必须保留运行时 assert:
+        // false / 算术比较不在已证明的边界事实内 / 右端无有限界(i < n, n=-5 时失败)。
+        val src = """
+            @checked
+            fun constFalse() -> i32 {
+                var i = 0
+                while i < 3 invariant(false) { i = i + 1 }
+                return i
+            }
+            @checked
+            fun exprInvariant() -> i32 {
+                var i = 0
+                while i < 3 invariant(i + 1 > 100) { i = i + 1 }
+                return i
+            }
+            @checked
+            fun unboundedBound(n: i32) -> i32 {
+                var i = 0
+                while i < 10 invariant(i < n) { i = i + 1 }
+                return i
+            }
+            act main -> i32 { return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        for (name in listOf("constFalse", "exprInvariant", "unboundedBound")) {
+            val fn = core.functions.single { it.name == name }
+            val traps = mutableListOf<String>()
+            object : CoreWalk() {
+                override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                    if (expr is CoreTrapExpr) traps += expr.message
+                    super.walkExpr(expr)
+                }
+            }.walkBlock(fn.body)
+            assertTrue("assertion failed" in traps, "$name 的不可证 invariant 必须保留运行时 assert: $traps")
+        }
+    }
+
+    @Test
+    fun checkedEnsuresMapsCalleeParamsToCallArgs() {
+        // 调用点传播必须把被调形参名映射到实参：调用方同名局部 `a` 不能被
+        // 被调 @ensures(result >= a && result <= a) 误收窄，否则 r + 2147483647
+        // 的溢出检查会被错误消除。
+        val src = """
+            @checked
+            @ensures(result >= a && result <= a)
+            fun id(a: i32) -> i32 { return a }
+            @checked
+            fun caller() -> i32 {
+                val a = 5
+                val r = id(1)
+                return r + 2147483647
+            }
+            @checked
+            @ensures(result >= a)
+            fun bounded(a: i32) -> i32 {
+                if a < 0 { return 0 }
+                return a
+            }
+            @checked
+            fun caller2() -> i32 {
+                val a = 2147483600
+                val r = bounded(1)
+                return a + 100
+            }
+            act main -> i32 { return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        assertTrue(trapCount(core.functions.single { it.name == "caller" }) > 0, "r + 2147483647 的溢出检查应保留")
+        assertTrue(trapCount(core.functions.single { it.name == "caller2" }) > 0, "a + 100 的溢出检查应保留")
+        val callSrc = """
+            @checked
+            @ensures(result >= a && result <= a)
+            fun id(a: i32) -> i32 { return a }
+            @checked
+            fun caller() -> i32 {
+                val a = 5
+                val r = id(1)
+                return r + 2147483647
+            }
+            act main -> i32 { print(caller()); return 0 }
+        """.trimIndent()
+        this runProc callSrc trap "Add overflow"
+    }
+
+    @Test
+    fun checkedBranchElseConditionRewrittenFromEntryEnv() {
+        // 第二分支条件重写必须从上一分支的 fallthrough 环境出发:否则第一分支
+        // 内 assert 的收窄(a > -100)会泄漏到 else if 的 a*a 证明,错误消除
+        // Mul overflow 检查。
+        val src = """
+            @checked
+            fun f(a: i32) -> i32 {
+                if a < 0 {
+                    assert a > -100
+                } else if a * a > 0 {
+                    return 1
+                }
+                return 0
+            }
+            act main -> i32 {
+                print(f(2147483647))
+                return 0
+            }
+        """.trimIndent()
+        this runProc src trap "Mul overflow"
+    }
+
+    @Test
+    fun checkedLoopExitResetsReboundArrayLengthAndConditionFacts() {
+        // 循环内重绑数组后,循环后的数组长度事实必须以入口为准并清除被重绑
+        // 名字的长度/值域事实:不能保留 `arr = array(5)` 的长度事实误证 arr[3]
+        // 在界;也不能把循环条件 `n < 10` 当循环后的普适事实。
+        val src = """
+            @checked
+            fun f(c: bool) -> i32 {
+                var arr = array(2)
+                while c {
+                    arr = array(5)
+                    break
+                }
+                return arr[3]
+            }
+            @checked
+            fun g(n: i32) -> i32 {
+                while n < 10 { break }
+                return n + 100
+            }
+            act main -> i32 { return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        val g = core.functions.single { it.name == "g" }
+        assertTrue(trapCount(g) > 0, "循环后 n + 100 必须保留溢出检查")
+        val arrSrc = """
+            @checked
+            fun f(c: bool) -> i32 {
+                var arr = array(2)
+                while c {
+                    arr = array(5)
+                    break
+                }
+                return arr[3]
+            }
+            act main -> i32 { print(f(false)); return 0 }
+        """.trimIndent()
+        this runProc arrSrc trap "index out of bounds"
+    }
+
+    @Test
+    fun checkedShadowedLocalDoesNotReplaceOuterRangeFact() {
+        // 作用域/分支/run 块内同名影子绑定不得覆盖外层同名变量的值域事实:
+        // 外层 x=2147483647 的 x+1 必须保留溢出检查。
+        val src = """
+            @checked
+            fun scopeShadow() -> i32 {
+                var x = 2147483647
+                val y = run {
+                    val x = 0
+                    x
+                }
+                return x + 1
+            }
+            @checked
+            fun branchShadow(c: bool) -> i32 {
+                var x = 2147483647
+                if c {
+                    val x = 0
+                } else {
+                    val x = 0
+                }
+                return x + 1
+            }
+            act main -> i32 { return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        for (name in listOf("scopeShadow", "branchShadow")) {
+            assertTrue(trapCount(core.functions.single { it.name == name }) > 0, "$name 的 x + 1 必须保留溢出检查")
+        }
+        val runSrc = """
+            @checked
+            fun scopeShadow() -> i32 {
+                var x = 2147483647
+                val y = run {
+                    val x = 0
+                    x
+                }
+                return x + 1
+            }
+            act main -> i32 { print(scopeShadow()); return 0 }
+        """.trimIndent()
+        this runProc runSrc trap "Add overflow"
+    }
+
+    @Test
+    fun checkedStaleBooleanConditionInvalidatedOnRebind() {
+        // val old = x < 5 保存的条件事实在 x 重绑后失效:`if old` 不能用来把
+        // 当前 x 收窄成 [.., 4],否则 x=10 的下标/算术检查会被错误消除。
+        val src = """
+            @checked
+            fun get(a: [i32, 5], c: bool) -> i32 {
+                var x = 0
+                val old = x < 5
+                x = if c { 2 } else { 10 }
+                if old {
+                    return a[x]
+                }
+                return 0
+            }
+            @checked
+            fun arith(c: bool) -> i32 {
+                var x = 0
+                val old = x < 5
+                x = if c { 2 } else { 2147483640 }
+                if old {
+                    return x + 100
+                }
+                return 0
+            }
+            act main -> i32 {
+                print(get(#[1, 2, 3, 4, 5], false))
+                return 0
+            }
+        """.trimIndent()
+        this runProc src trap "index out of bounds"
+        val core = Compiler().lowerToCore(src.substringBefore("act main").trimEnd() + "\nact main -> i32 { return 0 }\n")
+        assertTrue(trapCount(core.functions.single { it.name == "arith" }) > 0, "x + 100 必须保留溢出检查")
+    }
+
+    @Test
+    fun checkedInvariantCallWritebackAndShadowRejected() {
+        // invariant 模拟必须看到调用写回与作用域影子:否则循环体把 x 改大后
+        // 仍按旧事实判定 invariant 成立,断言被错误消除。
+        val sources = listOf(
+            """
+            fun inc(var x: i32) { x = x + 1 }
+            @checked
+            fun f() -> i32 {
+                var x = 0
+                while x < 3 invariant(x < 2) {
+                    inc(x)
+                }
+                return 0
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+            """
+            fun inc(var x: i32) -> i32 { x = x + 1; return x }
+            @checked
+            fun f() -> i32 {
+                var x = 0
+                while x < 3 invariant(x < 2) {
+                    val y = inc(x)
+                }
+                return 0
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+            """
+            @checked
+            fun f() -> i32 {
+                var x = 0
+                var i = 0
+                while i < 2 invariant(x < 5) {
+                    x = 10
+                    val x = 0
+                    i = i + 1
+                }
+                return 0
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+        )
+        for (src in sources) {
+            this runProc src.trimIndent() trap "assertion failed"
+        }
+    }
+
+    @Test
+    fun checkedBranchConditionWritebackInvalidatesNarrowing() {
+        // else-if 条件调用写回 x=10 后,条件为真分支里 x 不再是 [.., 4]。
+        val src = """
+            fun bump(var x: i32) -> bool { x = 10; return true }
+            @checked
+            fun f(a: [i32, 5], c: bool) -> i32 {
+                var x = 0
+                if c {
+                    return 0
+                } else if bump(x) {
+                    return a[x]
+                }
+                return 0
+            }
+            act main -> i32 { print(f(#[1, 2, 3, 4, 5], false)); return 0 }
+        """.trimIndent()
+        this runProc src trap "index out of bounds"
+    }
+
+    @Test
+    fun checkedLoopAndMergeStaleFactsRejected() {
+        // 循环体/循环条件/分支合流后的数组长度与条件事实必须随写回失效。
+        val sources = listOf(
+            """
+            @checked
+            fun f() -> i32 {
+                var arr = array(5)
+                var i = 0
+                var s = 0
+                while i < 2 {
+                    s = s + arr[4]
+                    arr = array(2)
+                    i = i + 1
+                }
+                return s
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+            """
+            fun flip(var x: i32) -> bool { x = 10; return true }
+            @checked
+            fun f(a: [i32, 5]) -> i32 {
+                var x = 0
+                val old = x >= 0 && x < 5
+                while flip(x) {
+                    if old { return a[x] }
+                }
+                return 0
+            }
+            act main -> i32 { print(f(#[1, 2, 3, 4, 5])); return 0 }
+            """,
+            """
+            fun shrink(var arr: [i32]) { arr = array(2) }
+            @checked
+            fun f(c: bool) -> i32 {
+                var arr = array(5)
+                if c { shrink(arr) }
+                return arr[4]
+            }
+            act main -> i32 { print(f(true)); return 0 }
+            """,
+        )
+        for (src in sources) {
+            this runProc src.trimIndent() trap "index out of bounds"
+        }
+    }
+
+    @Test
+    fun checkedStaleConditionAfterCallAndShadowRejected() {
+        // 保存的布尔条件在调用写回或同名影子绑定后失效,不能继续收窄当前 x。
+        val sources = listOf(
+            """
+            fun flip(var x: i32) { x = 10 }
+            @checked
+            fun f(a: [i32, 5]) -> i32 {
+                var x = 0
+                val old = x >= 0 && x < 5
+                flip(x)
+                if old { return a[x] }
+                return 0
+            }
+            act main -> i32 { print(f(#[1, 2, 3, 4, 5])); return 0 }
+            """,
+            """
+            @checked
+            fun f(a: [i32, 5], v: i32, c: bool) -> i32 {
+                var x = 0
+                val old = x >= 0 && x < 5
+                if c {
+                    val x = v
+                    if old { return a[x] }
+                }
+                return 0
+            }
+            act main -> i32 { print(f(#[1, 2, 3, 4, 5], 10, true)); return 0 }
+            """,
+            """
+            @checked
+            fun f(a: [i32, 5], v: i32) -> i32 {
+                var x = 0
+                val old = x >= 0 && x < 5
+                val y = run {
+                    val x = v
+                    if old { a[x] } else { 0 }
+                }
+                return y
+            }
+            act main -> i32 { print(f(#[1, 2, 3, 4, 5], 10)); return 0 }
+            """,
+            """
+            @checked
+            fun f(a: [i32, 5]) -> i32 {
+                var x = 0
+                run {
+                    x = 10
+                    val x = 0
+                }
+                return a[x]
+            }
+            act main -> i32 { print(f(#[1, 2, 3, 4, 5])); return 0 }
+            """,
+        )
+        for (src in sources) {
+            this runProc src.trimIndent() trap "index out of bounds"
+        }
+    }
+
+    @Test
+    fun checkedEnsuresNotAppliedToShadowingLocalLambda() {
+        // 调用点按名字查到全局 f 的 @ensures 时,不能套到同名局部 lambda 的返回值上。
+        val src = """
+            @checked
+            @ensures(result <= 0)
+            fun f(x: i32) -> i32 { return 0 - x }
+            @checked
+            fun caller() -> i32 {
+                val f = lambda { *x: i32 -> 1 }
+                val r = f(1)
+                return r + 2147483647
+            }
+            act main -> i32 { print(caller()); return 0 }
+        """.trimIndent()
+        this runProc src trap "Add overflow"
+        val core = Compiler().lowerToCore(src.substringBefore("act main").trimEnd() + "\nact main -> i32 { return 0 }\n")
+        assertTrue(trapCount(core.functions.single { it.name == "caller" }) > 0, "局部 lambda 调用后的 r + 2147483647 必须保留溢出检查")
+    }
+
+    @Test
+    fun checkedConvergedRangesProveNonMonotonicLoop() {
+        // 非单调但有界更新(i = 10 - i):归纳画像拒绝,区间不动点收敛应证明
+        // body 执行点 i 恒为 0,从而消除 b[i] 边界检查与 10 - i 溢出检查。
+        val src = """
+            @checked
+            fun f(a: [i32, 10]) -> i32 {
+                var b = a
+                var i = 0
+                while i < 10 {
+                    b[i] = i
+                    i = 10 - i
+                }
+                return b[0]
+            }
+            act main -> i32 { print(f(#[0, 0, 0, 0, 0, 0, 0, 0, 0, 0])); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        assertEquals(0, trapCount(core.functions.single { it.name == "f" }), "非单调但有界循环应由区间不动点证明")
+        assertEquals("0\n", runProgram(src))
+        assertEquals("0\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedInvariantRejectsUnreachableContinueState() {
+        // continue 之后的不可达赋值不得覆盖真实回边状态,否则 invariant 会被
+        // 错误证明并删除运行时 assert。
+        val src = """
+            @checked
+            fun f() -> i32 {
+                var i = 0
+                var first = true
+                var n = 0
+                while i < 20 invariant(i < 5) {
+                    i = 10
+                    if first {
+                        first = false
+                        continue
+                    }
+                    i = 0
+                    n = n + 1
+                    if n >= 2 { return 0 }
+                }
+                return 0
+            }
+            act main -> i32 { print(f()); return 0 }
+        """.trimIndent()
+        this runProc src trap "assertion failed"
+        val core = Compiler().lowerToCore(src)
+        assertTrue(trapCount(core.functions.single { it.name == "f" }) > 0, "含 continue 的 invariant 不可证明时必须保留运行时 assert")
+    }
+
+    @Test
+    fun checkedInvariantRejectsConditionCallWriteback() {
+        // 循环条件里的调用写回每轮都会改变变量,invariant 证明必须保守保留 assert。
+        val src = """
+            fun flip(var x: i32) -> bool { x = 10; return true }
+            @checked
+            fun f() -> i32 {
+                var x = 0
+                while flip(x) && x < 20 invariant(x < 5) {
+                }
+                return 0
+            }
+            act main -> i32 { print(f()); return 0 }
+        """.trimIndent()
+        this runProc src trap "assertion failed"
+        val core = Compiler().lowerToCore(src)
+        assertTrue(trapCount(core.functions.single { it.name == "f" }) > 0, "循环条件写回时 invariant 必须保留运行时 assert")
+    }
+
+    @Test
+    fun checkedMutBoxCallInvalidatesArrayLength() {
+        // mut 盒实参即使形参是 Val,被调方也能写盒内容(把数组换短);
+        // 调用后盒的数组长度事实必须失效,不能消除 box[4] 的边界检查。
+        val sources = listOf(
+            """
+            act shrink(p: mut[[i32]]) { p[] = array(2) }
+            @checked
+            act f() -> i32 {
+                var box = mut(array(5))
+                shrink(box)
+                return box[4]
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+            """
+            act shrink(p: mut[[i32]]) { p[] = array(2) }
+            @checked
+            act f() -> i32 {
+                var box = mut(array(5))
+                val alias = box
+                shrink(alias)
+                return box[4]
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+        )
+        for (src in sources) {
+            this runProc src.trimIndent() trap "index out of bounds"
+            val core = Compiler().lowerToCore(src.trimIndent())
+            val proven = mutableListOf<Boolean>()
+            object : CoreWalk() {
+                override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                    if (expr is lumos.ast.core.CoreIndexExpr) proven += expr.boundsProven
+                    super.walkExpr(expr)
+                }
+                override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                    if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                    super.walkLValue(lvalue)
+                }
+            }.walkBlock(core.functions.single { it.name == "f" }.body)
+            assertTrue(proven.isNotEmpty() && proven.any { !it }, "mut 盒调用后数组长度事实必须失效: $proven")
+        }
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(68)
+}

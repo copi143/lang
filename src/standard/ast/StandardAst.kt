@@ -97,6 +97,13 @@ data class AssignStmt(
 ) : Stmt {
     /** Check 回填:ValueFlow 证明的右值非空整数半开区间 [lo, hi)，供 BoundsProve 消费。 */
     var valueRange: Pair<BigInteger, BigInteger>? = null
+
+    /**
+     * Check 回填:值元素续写(路线 A,读改写下降)——box[].x = e / box[].arr[0] = e
+     * 的根解引用非身份元素时置位,Desugar 据此降为 val t = box[]; t.x = e; box[] = t。
+     * 裸整槽写(box[] = e)、身份元素字段直改、盒内数组按位写(box[][0])不置位。
+     */
+    var readModifyWrite: Boolean = false
 }
 
 /** 控制流统一形态(braceBlock 统一模型的收尾):if/while/for 单一节点,
@@ -108,6 +115,9 @@ data class WhileExpr(
     val cond: StandardExpr,
     val body: Block,
     val label: String? = null,
+    /** 循环不变量条件(专用语法:`while cond invariant(cond) { body }`)。
+     *  Desugar 下降为循环体顶部的 assert,CheckedArithmetic 把其事实 narrow 进循环体环境。 */
+    val invariant: StandardExpr? = null,
     override val span: Span,
 ) : StandardExpr() {
     /** Check 回填:循环帧 id——跨 lambda 的 break/continue 据此定位目标(局部的仍按标签/结构定位)。 */
@@ -187,6 +197,12 @@ data class WithEnvExpr(
 ) : StandardExpr()
 
 data class ExprStmt(val expr: StandardExpr, override val span: Span) : Stmt
+
+/**
+ * `assert cond` 断言语句：运行时验证（违反即 trap），证明层把条件事实收窄进
+ * 后续代码——循环体顶部的断言即用户可标注的循环不变量。
+ */
+data class AssertStmt(val cond: StandardExpr, override val span: Span) : Stmt
 
 data class UnsupportedStmt(val reason: String, override val span: Span) : Stmt
 

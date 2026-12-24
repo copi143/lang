@@ -887,7 +887,10 @@ internal fun Check.directCall(
     val previous = Access()
     // 实参兄弟效果计数(与 zip 对齐;循环后统一做并列检测)。
     val argEffectCounts = mutableListOf<Int>()
-    args.zip(fn.params.zip(kinds)).forEach { (arg, pk) ->
+    // ffi 指针实参收集(表达式 + 该参数是否 @notAlias):循环后统一做别名比对——
+    // notAlias 实参不得与其它指针实参别名(符号相等即别名,保守精确)。
+    val ptrArgs = mutableListOf<Pair<StandardExpr, Boolean>>()
+    args.zip(fn.params.zip(kinds)).forEachIndexed { argIndex, (arg, pk) ->
         val (paramTy, paramKind) = pk
         val access = Access()
         argumentAccess.addLast(access)
@@ -922,6 +925,34 @@ internal fun Check.directCall(
             expect(arg.span, paramTy, argTy)
         }
         argumentAccess.removeLast()
+        // ffi 指针权限契约(阶段 2,调用点匹配):@writable 要求实参可写绑定;
+        // @notAlias 实参收集到 [ptrArgs],循环后统一做别名比对。
+        if (sym.isFfi && (paramTy is SemaType.Ptr || paramTy is SemaType.Addr)) {
+            val ffiDecl = sym.decl as? FunDecl
+            val perms = ffiDecl?.params?.getOrNull(argIndex)?.annotations
+                ?.filter { it.name in PERMISSION_ANNOTATIONS }
+                ?.map { it.name }
+                ?.toSet()
+                ?: emptySet()
+            ptrArgs += arg to ("notAlias" in perms)
+            if ("writable" in perms) {
+                var name = arg
+                while (name is GroupExpr) name = name.inner
+                val symbol = (name as? NameExpr)?.symbol
+                val writable = when (symbol) {
+                    is LocalSymbol -> symbol.kind != BindKind.Val
+                    is ParamSymbol -> symbol.kind != BindKind.Val
+                    else -> false
+                }
+                if (!writable) {
+                    val shown = (name as? NameExpr)?.name ?: arg.toString()
+                    diagnostics.error(
+                        Category.Alias, arg.span,
+                        "@writable 实参必须是可写绑定($shown 是 val/常量,被调方会写入其指向的数据)",
+                    )
+                }
+            }
+        }
         if (paramKind != BindKind.Val) {
             var name = arg
             while (name is GroupExpr) name = name.inner
@@ -959,6 +990,33 @@ internal fun Check.directCall(
         }
         previous.reads.addAll(access.reads)
         previous.writes.addAll(access.writes)
+    }
+    // @notAlias 别名比对:notAlias 实参的符号不得与其它指针实参的符号相同——
+    // 同符号即别名(保守精确,同变量必是别名);非名字实参(表达式)视为未知,
+    // 不判(不误报)。
+    val notAliasArgs = ptrArgs.filter { it.second }
+    if (notAliasArgs.isNotEmpty()) {
+        val symbolCounts = HashMap<Symbol, Int>()
+        val symbolNames = HashMap<Symbol, String>()
+        for ((arg, _) in ptrArgs) {
+            var name = arg
+            while (name is GroupExpr) name = name.inner
+            val symbol = (name as? NameExpr)?.symbol ?: continue
+            symbolCounts[symbol] = (symbolCounts[symbol] ?: 0) + 1
+            symbolNames.putIfAbsent(symbol, (name as NameExpr).name)
+        }
+        for ((arg, _) in notAliasArgs) {
+            var name = arg
+            while (name is GroupExpr) name = name.inner
+            val symbol = (name as? NameExpr)?.symbol ?: continue
+            val count = symbolCounts[symbol] ?: continue
+            if (count > 1) {
+                diagnostics.error(
+                    Category.Alias, arg.span,
+                    "@notAlias 实参 ${(name as NameExpr).name} 与其他指针实参别名(同一变量出现 $count 次),违反别名性权限",
+                )
+            }
+        }
     }
     // 实参兄弟效果:≥2 个含副作用的实参并列 → 建议一行一个(先 val 绑定再传参)。
     if (argEffectCounts.count { it >= 1 } >= 2) {

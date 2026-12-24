@@ -8,6 +8,7 @@ import lumos.low.FfiArgPlan
 import lumos.low.FfiSigPlan
 import lumos.low.ffiSigPlanOf
 import lumos.low.ffiViewLowType
+import lumos.shared.diag.Span
 import lumos.shared.target.Arch
 import lumos.shared.num.IeeeFormat
 
@@ -63,6 +64,9 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
     /** rt_new_record / rt_new_mixed 的 payload_size（字节）。 */
     internal var structPayloadSizes: Map<String, Int> = emptyMap()
     internal var flatVariants: Set<String> = emptySet()
+
+    /** 免装箱小对象构造点 span(EscapeAnalysis 填充):lowerNew 栈上 alloca 平铺。 */
+    internal var stackPlaced: Set<Span> = emptySet()
     internal var flatStructs: Set<String> = emptySet()
     internal var structIds: Map<String, Int> = emptyMap()
 
@@ -524,6 +528,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
     private fun buildTypeTables(program: CoreProgram) {
         flatVariants = program.flatVariants
         flatStructs = program.flat
+        stackPlaced = program.stackPlaced
         structDecls =
             program.decls.filterIsInstance<StructDecl>().filter { it.genericParams.isEmpty() }.associateBy { it.name }
         variantDecls = program.decls.filterIsInstance<VariantTypeDecl>().associateBy { it.name }

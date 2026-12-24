@@ -2045,6 +2045,10 @@ internal fun Check.whileExpr(expr: WhileExpr): SemaType {
     val beforeCond = snapshotDomains()
     val versionsBefore = snapshotVersions(beforeCond)
     expect(expr.cond.span, SemaType.Bool, expr(expr.cond))
+    // 循环不变量条件必须是 Bool(专用语法:while cond invariant(cond) { body })。
+    expr.invariant?.let { inv ->
+        expect(inv.span, SemaType.Bool, expr(inv))
+    }
     val afterCond = snapshotDomains()
     val cc = condStates[expr.cond]
     val trueEntry = cc?.whenTrue ?: afterCond
@@ -2319,6 +2323,15 @@ internal fun Check.blockValue(
 
 internal fun Check.lambdaExpr(expr: LambdaExpr, expected: SemaType?): SemaType {
     validateAnnotations(expr.annotations)
+    expr.annotations.firstOrNull { it.name == "checked" }?.let {
+        diagnostics.error(Category.Unimplemented, it.span, "@checked 目前只支持 fun/act 声明，暂不支持 lambda")
+    }
+    expr.annotations.firstOrNull { it.name == "requires" }?.let {
+        diagnostics.error(Category.Unimplemented, it.span, "@requires 只支持 @checked 的 fun/act 声明，暂不支持 lambda")
+    }
+    expr.annotations.firstOrNull { it.name == "ensures" }?.let {
+        diagnostics.error(Category.Unimplemented, it.span, "@ensures 只支持 @checked 的 fun/act 声明，暂不支持 lambda")
+    }
     rejectJvmBindings(expr.annotations, "lambda 表达式")
     // 冗余箭头 lint:空参数哨兵({ -> } ≡ { })——带参写法是 { *x -> … }(* 引出参数表,-> 分隔参数与体)。
     if (expr.hasArrow && expr.params.isEmpty()) {

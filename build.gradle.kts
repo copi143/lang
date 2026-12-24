@@ -69,10 +69,15 @@ tasks.named<AntlrTask>("generateGrammarSource") {
     }
 }
 
+val recastVerifiedRoot = layout.buildDirectory.dir("generated/recast/resources")
+val recastVerifiedRegistry = layout.buildDirectory.file("generated/recast/resources/META-INF/lumos/recast/verified-rules.bin")
+val recastProofReport = layout.buildDirectory.file("reports/recast/proof-report.txt")
+
 sourceSets.main {
     java.setSrcDirs(listOf(layout.buildDirectory.dir("generated/sources/antlr")))
     kotlin.setSrcDirs(listOf(layout.buildDirectory.dir("generated/sources/antlr"), "src"))
     resources.setSrcDirs(listOf("resources"))
+    resources.srcDir(recastVerifiedRoot)
     extensions.configure<AntlrSourceDirectorySet>("antlr") {
         setSrcDirs(listOf("src/antlr"))
     }
@@ -82,6 +87,37 @@ sourceSets.test {
     java.setSrcDirs(emptyList<String>())
     kotlin.setSrcDirs(listOf("test"))
     resources.setSrcDirs(emptyList<String>())
+}
+
+/**
+ * 内建 Core 等价规则只在构建期证明。输出是仅含 rule/schema 的二进制注册表，
+ * 编译器运行时不读取原始 .lr、不运行证明器；原始规则不会直接打进 jar。
+ */
+val recastProve = tasks.register<JavaExec>("recastProve") {
+    group = "verification"
+    description = "证明 resources/recast/core 的内建等价规则并生成运行期受信注册表"
+    dependsOn("compileKotlin", "compileJava")
+    classpath = files(sourceSets.main.get().output.classesDirs, configurations.runtimeClasspath)
+    mainClass.set("lumos.recast.core.RecastProofMainKt")
+    val ruleFiles = fileTree("resources/recast/core") { include("**/*.lr") }
+    inputs.files(ruleFiles).withPropertyName("recastCoreRules").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.property("recastRegistryFormat", 1)
+    outputs.file(recastVerifiedRegistry)
+    outputs.file(recastProofReport)
+    args(
+        file("resources/recast/core").absolutePath,
+        recastVerifiedRegistry.get().asFile.absolutePath,
+        recastProofReport.get().asFile.absolutePath,
+    )
+}
+
+tasks.named<ProcessResources>("processResources") {
+    dependsOn(recastProve)
+    exclude("recast/core/**")
+}
+
+tasks.named("check") {
+    dependsOn(recastProve)
 }
 
 kover {

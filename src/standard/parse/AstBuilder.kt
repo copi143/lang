@@ -685,6 +685,7 @@ class AstBuilder internal constructor(private val dsl: DslHost) {
             }
         }
 
+        this.assertStmt() != null -> AssertStmt(freeExpr(this.assertStmt()!!.freeExpr()), span(this))
         this.freeExpr() != null -> ExprStmt(freeExpr(this.freeExpr()), span(this))
         else -> UnsupportedStmt("未知语句", span(this))
     }
@@ -1119,6 +1120,7 @@ class AstBuilder internal constructor(private val dsl: DslHost) {
             headExpr(this.whileExpr().headExpr()),
             this.whileExpr().braceBlock()!!.build(),
             this.whileExpr().label()?.NAME()?.text,
+            this.whileExpr().invariantExpr()?.freeExpr()?.let { freeExpr(it) },
             span(this),
         )
 

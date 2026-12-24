@@ -2,6 +2,7 @@ package lumos.jvm
 
 import java.net.JarURLConnection
 import java.nio.file.Files
+import java.util.jar.JarFile
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.jar.Attributes
@@ -76,7 +77,13 @@ object JvmArtifact {
             mainAttributes[Attributes.Name.MAIN_CLASS] = mainClass.replace('/', '.')
         }
         file.parent?.let { Files.createDirectories(it) }
-        JarOutputStream(Files.newOutputStream(file, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE), manifest).use { jar ->
+        // manifest 条目手工写入并固定时间戳:构造器自动写入的 MANIFEST.MF
+        // 取当前时间(zip 2 秒粒度),两次落盘跨边界即字节不同,破坏可复现性。
+        JarOutputStream(Files.newOutputStream(file, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)).use { jar ->
+            val manifestEntry = JarEntry(JarFile.MANIFEST_NAME).apply { time = FIXED_TIME }
+            jar.putNextEntry(manifestEntry)
+            manifest.write(jar)
+            jar.closeEntry()
             for ((name, bytes) in extra + classes) {
                 val entry = JarEntry(name + ".class")
                 entry.time = FIXED_TIME

@@ -226,6 +226,7 @@ private fun Check.analyzeFunDeclReturns(
                     walkExpr(s.value)
                 }
                 is ExprStmt -> walkExpr(s.expr)
+                is AssertStmt -> walkExpr(s.cond)
                 is UnsupportedStmt, is DeclStmt -> Unit
             }
         }
@@ -447,6 +448,7 @@ private fun Check.analyzeFunDeclReturns(
                     walkExpr(s.value, inLambda, caught = false)
                 }
                 is ExprStmt -> walkExpr(s.expr, inLambda, caught = false)
+                is AssertStmt -> walkExpr(s.cond, inLambda, caught = false)
                 is UnsupportedStmt, is DeclStmt -> Unit
             }
         }

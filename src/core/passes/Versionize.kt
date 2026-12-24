@@ -2,6 +2,8 @@ package lumos.core.passes
 
 import lumos.ast.*
 import lumos.ast.core.*
+import lumos.proof.range.RangeAnalysis
+import lumos.proof.range.RangeEnvironment
 import lumos.shared.diag.Span
 import java.math.BigInteger
 
@@ -199,8 +201,12 @@ class Versionize(private val program: CoreProgram) {
                     // 判定副本(结构拷贝;exit 目标保持原帧——不进树,自洽
                     // 无虑)——proveWith 在副本上打 boundsProven,原版树不动。
                     val judgeBody = TrustedCopy(program, null, null).rewriteBlock(fn.body)
+                    // @requires 契约谓词的参数区间(如 i < len(xs) 配合 len = k
+                    // 收出的下标区间)作为判定前提——运行时入口检查验证 requires
+                    // 后区间成立,版本副本的下标免检查由此 sound。
+                    val paramRanges = requiresRanges(fn, mapOf(paramName to k))
                     val nodes = BoundsProve(program).proveWith(
-                        fn.copy(body = judgeBody), mapOf(paramName to k)
+                        fn.copy(body = judgeBody), mapOf(paramName to k), paramRanges
                     )
                     if (nodes.isEmpty()) continue
                     val allProven = nodes.all { n ->
@@ -215,6 +221,32 @@ class Versionize(private val program: CoreProgram) {
             if (versions.isNotEmpty()) funs[fn.name] = versions
         }
         return TrustedPlan(funs, callVersions)
+    }
+
+    /**
+     * @requires 契约谓词的参数区间:参数全域环境注入版本化的数组长度事实
+     * (数组参数 → 调用方实参的 k),再逐条收窄 requires——两端有限的区间
+     * 作为判定前提传给 BoundsProve.proveWith。运行时入口检查验证 requires
+     * 后这些区间成立,版本副本的下标免检查由此 sound。
+     */
+    private fun requiresRanges(fn: CoreFunction, arrayLens: Map<String, BigInteger>): Map<String, Pair<BigInteger, BigInteger>> {
+        if (fn.requires.isEmpty()) return emptyMap()
+        var env = RangeEnvironment.initial(fn)
+        for ((param, k) in arrayLens) {
+            val fact = env[param] ?: continue
+            env = env.with(param, fact.type, fact.range, arrayLength = lumos.proof.range.Range.singleton(k))
+        }
+        for (req in fn.requires) {
+            env = env.narrow(req, truth = true)
+        }
+        val out = LinkedHashMap<String, Pair<BigInteger, BigInteger>>()
+        for (name in env.names()) {
+            val range = env[name]?.range ?: continue
+            val lo = range.lower as? lumos.proof.range.Bound.Finite ?: continue
+            val hi = range.upper as? lumos.proof.range.Bound.Finite ?: continue
+            out[name] = lo.value to hi.value
+        }
+        return out
     }
 
     /** 函数体的结构拷贝(F3-D 的判定/落地载体):CoreRewrite 的默认重建 +
@@ -550,7 +582,7 @@ private class LenFlow(
         }
 
     override fun flowExpr(expr: CoreExpr, f: LenFacts): LenFacts = when (expr) {
-        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreTriboolLit, is CoreZeroExpr, is CoreNameExpr, is CoreFnAddrExpr -> f
+        is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreTriboolLit, is CoreZeroExpr, is CoreNameExpr, is CoreFnAddrExpr, is CoreTrapExpr -> f
 
         is CoreTagExpr -> flowExpr(expr.value, f)
         is CorePayloadExpr -> flowExpr(expr.value, f)

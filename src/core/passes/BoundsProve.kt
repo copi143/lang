@@ -8,6 +8,10 @@ import lumos.ast.BuiltinSymbol
 import lumos.ast.FunSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.*
+import lumos.proof.ProofResult
+import lumos.proof.range.BoundsProof
+import lumos.proof.range.Range
+import lumos.proof.range.RangeEnvironment
 
 /**
  * 边界证明(P2 第一批:结构化归纳变量 + len/常量事实追踪)。
@@ -15,7 +19,7 @@ import lumos.ast.core.*
  * 识别形态:
  *
  *   var i = init                // init 可证 >= 0
- *   while i < bound {           // 仅 Lt;Le 不在第一批
+ *   while i < bound {           // Lt;Le 仅限常量/区间界(len 界拒绝 Le);翻向 bound > i 等价
  *     ... xs[i] ...             // 读/写均打标
  *     i = i + 1                 // step 恰为该步进
  *   }
@@ -26,8 +30,9 @@ import lumos.ast.core.*
  * LowerFor 下降后形态同构,自动命中(0..len(xs) 是典型)。
  *
  * 证明要素(保守纪律:任何一环不命中即放弃,保持运行期检查,语义不变):
- * - i 是 var,step 恰为 i = i + 1(或 1 + i),body(含嵌套 lambda 体)内
- *   无对 i 的旁写;
+ * - i 是 var,step 恰为 i = i + k(k ≥ 0 字面量,或循环域内未被重绑且值域
+ *   可证 ≥ 0 的名字;或 k + i;自增即 k = 1 特例),body(含嵌套 lambda 体)
+ *   内无对 i 的旁写;
  * - bound 即 len(xs) 调用,或 val 名经事实表追到 len(xs),或常量 k
  *   (此时打标点要求接收者是定长 [T, n] 且 n >= k);
  * - xs 自 len 快照点到循环结束不被重绑:val 天然满足;var 的重绑点会把
@@ -47,7 +52,7 @@ class BoundsProve(private val program: CoreProgram) {
     /** 一次调用中被传给 rw/var 形参的裸名实参列表（可能被被调方重绑）。 */
     private fun callWrittenArgNames(call: CoreCallExpr): List<String> {
         val callee = call.callee as? CoreNameExpr ?: return emptyList()
-        val flags = (callee.symbol as? FunSymbol)?.paramKinds?.map { it != BindKind.Val }
+        val flags = (callee.symbol as? FunSymbol)?.paramKinds?.takeIf { it.isNotEmpty() }?.map { it != BindKind.Val }
             ?: nonValParamFlags[callee.name]
             ?: return emptyList()
         if (flags.none { it }) return emptyList()
@@ -72,15 +77,22 @@ class BoundsProve(private val program: CoreProgram) {
      * [fn] 重跑一遍边界证明,**在树上打标**,返回该参数的全部下标节点
      * (`CoreIndexExpr` / `CoreIndexLValue`)集合——调用方据"是否全部
      * boundsProven"决定是否生成免检查版本。数组参数名 → 长度 k 的映射
-     * [arrayLens];调用方必须传 fn 的**副本**(判定同时在副本上打标,
-     * 原版树不受影响——原版的证明已由 lower() 完成,这里是叠加判定)。
+     * [arrayLens];[paramRanges] 是参数的区间前提(如 `@requires(i < len(xs))`
+     * 配合 len = k 收出的下标区间,Versionize 从契约谓词收窄得到),FnProve
+     * 把它作为参数初值事实参与下标证明;调用方必须传 fn 的**副本**(判定同时
+     * 在副本上打标,原版树不受影响——原版的证明已由 lower() 完成,这里是
+     * 叠加判定)。
      */
-    fun proveWith(fn: CoreFunction, arrayLens: Map<String, BigInteger>): Set<Any> {
+    fun proveWith(
+        fn: CoreFunction,
+        arrayLens: Map<String, BigInteger>,
+        paramRanges: Map<String, Pair<BigInteger, BigInteger>> = emptyMap(),
+    ): Set<Any> {
         if (arrayLens.isEmpty()) return emptySet()
         val nodes = mutableSetOf<Any>()
         val param = arrayLens.keys.singleOrNull() ?: error("BoundsProve: 边界可信一次只带一个参数的长度事实")
         val k = arrayLens.getValue(param)
-        val prove = FnProve(param, k)
+        val prove = FnProve(param, k, paramRanges)
         prove.run(fn)
         object : CoreWalk() {
             override fun walkExpr(e: CoreExpr) {
@@ -128,7 +140,11 @@ class BoundsProve(private val program: CoreProgram) {
         data class UpToConst(val idx: String, val bound: BigInteger) : Proof
     }
 
-    private inner class FnProve(private val trustedParam: String? = null, private val trustedLen: BigInteger? = null) {
+    private inner class FnProve(
+        private val trustedParam: String? = null,
+        private val trustedLen: BigInteger? = null,
+        private val paramRanges: Map<String, Pair<BigInteger, BigInteger>> = emptyMap(),
+    ) {
         private val scopes = ArrayDeque<MutableMap<String, Binding>>()
         private val proofs = ArrayDeque<Proof>()
 
@@ -139,7 +155,12 @@ class BoundsProve(private val program: CoreProgram) {
                 // 边界可信判定(F3-D):调用方带入的长度事实——该数组参数的
                 // arrayLen 就是 k,常量下标/UpToConst 循环由此可证。
                 val len = if (p.name == trustedParam) trustedLen else null
-                scopes.last()[p.name] = Binding(p.kind, p.type, ValueFact.Unknown, len)
+                // 契约区间前提(如 @requires(i < len(xs)) 收出的下标区间):
+                // ValueFact.Range 是半开 [lo, hi),闭区间入参转为 hi + 1。
+                val fact = paramRanges[p.name]?.let { (lo, hi) ->
+                    ValueFact.Range(lo, hi + BigInteger.ONE) as ValueFact
+                } ?: ValueFact.Unknown
+                scopes.last()[p.name] = Binding(p.kind, p.type, fact, len)
             }
             block(fn.body, scoped = false)
         }
@@ -276,7 +297,7 @@ class BoundsProve(private val program: CoreProgram) {
         private fun expr(e: CoreExpr) {
             when (e) {
                 is CoreIntLit, is CoreFloatLit, is CoreStringLit, is CoreCharLit, is CoreBoolLit, is CoreTriboolLit,
-                is CoreZeroExpr, is CoreNameExpr, is CoreFnAddrExpr -> {}
+                is CoreZeroExpr, is CoreNameExpr, is CoreFnAddrExpr, is CoreTrapExpr -> {}
 
                 is CoreIndexExpr -> {
                     expr(e.receiver)
@@ -290,7 +311,7 @@ class BoundsProve(private val program: CoreProgram) {
                         e.boundsProven = true
                     }
                     // 常量 / ValueFlow 区间下标（定长 [T, N]、mut([T, N])、array(k)、#[…] 或 F3-D trustedLen）。
-                    if (!indexRebindsXs && preLen != null && provesIndexInLen(e.index, e.indexRange, preLen)) {
+                    if (!indexRebindsXs && preLen != null && provesIndexInLen(e.index, e.receiver, e.indexRange, preLen)) {
                         e.boundsProven = true
                     }
                 }
@@ -368,7 +389,7 @@ class BoundsProve(private val program: CoreProgram) {
                         lv.boundsProven = true
                     }
                     // 常量 / ValueFlow 区间下标（定长 [T, N]、mut([T, N])、array(k)、#[…] 或 F3-D trustedLen）。
-                    if (!indexRebindsXs && preLen != null && provesIndexInLen(lv.index, lv.indexRange, preLen)) {
+                    if (!indexRebindsXs && preLen != null && provesIndexInLen(lv.index, lv.receiver, lv.indexRange, preLen)) {
                         lv.boundsProven = true
                     }
                 }
@@ -389,19 +410,41 @@ class BoundsProve(private val program: CoreProgram) {
             else -> null
         }
 
-        /** 下标可证落在 [0, len) 内：字面量 / ValueFlow 区间 / BoundsProve 已知局部事实。 */
+        /** 下标可证落在 [0, len) 内；判定式统一收敛到 proof/range 的 BoundsProof。 */
         private fun provesIndexInLen(
             index: CoreExpr,
+            receiver: CoreNode,
             indexRange: Pair<BigInteger, BigInteger>?,
             len: BigInteger,
         ): Boolean {
             if (len.signum() <= 0) return false
-            (index as? CoreIntLit)?.value?.let { k -> if (k.signum() >= 0 && k < len) return true }
-            if (indexRange != null && indexRange.first.signum() >= 0 && indexRange.second <= len) return true
-            return when (val f = factOf(index)) {
-                is ValueFact.Const -> f.v.signum() >= 0 && f.v < len
-                is ValueFact.Range -> f.lo.signum() >= 0 && f.hi <= len
-                else -> false
+            val range = indexRangeOf(index, indexRange)
+            return BoundsProof.proveIndex(index, receiver, range, len) is ProofResult.Proven
+        }
+
+        /**
+         * BoundsProve 的既有事实归约为统一 Range；未知值保持全域，由共享内核拒绝。
+         * 两个来源都是真值域的超集:Check/ValueFlow 的 indexRange 与 proveWith
+         * 注入的参数区间前提(如 @requires 收窄)取交集——全域的 indexRange
+         * 不得压过更精确的契约前提。
+         */
+        private fun indexRangeOf(index: CoreExpr, indexRange: Pair<BigInteger, BigInteger>?): Range {
+            val fromIndexRange = indexRange?.let { (lo, hi) ->
+                Range(lumos.proof.range.Bound.Finite(lo), lumos.proof.range.Bound.Finite(hi.dec()))
+            }
+            val fromFact = when (val fact = factOf(index)) {
+                is ValueFact.Const -> Range.singleton(fact.v)
+                is ValueFact.Range -> Range(
+                    lumos.proof.range.Bound.Finite(fact.lo),
+                    lumos.proof.range.Bound.Finite(fact.hi.dec()),
+                )
+                else -> null
+            }
+            return when {
+                fromIndexRange != null && fromFact != null -> fromIndexRange.intersect(fromFact)
+                fromIndexRange != null -> fromIndexRange
+                fromFact != null -> fromFact
+                else -> RangeEnvironment.fullRange(index.type)
             }
         }
 
@@ -429,24 +472,53 @@ class BoundsProve(private val program: CoreProgram) {
         /**
          * 识别 while 归纳循环(不满足任一要素即 null)。
          *
+         * 循环变量在比较左侧;在右侧(左侧为非名字表达式,如 `len(xs) > i`)
+         * 等价翻向,翻向后仅认 `<`(与 CheckedArithmetic 的候选解释不同口径:
+         * 两侧皆名字的歧义形态保持保守拒绝)。
+         *
+         * 条件界支持 `<` 与 `≤`:`≤` 仅限常量/区间界(`i ≤ v` ⇒ `i < v + 1`),
+         * `len(...)` 界拒绝 `≤`(`i ≤ len` 不蕴含 `i < len`,i = len 即越界)。
+         *
          * 归纳变量的写入约束分两形态:
-         * - 带 step(LowerFor 产物):step 恰为 i = i + 1,body 无 i 旁写,
-         *   证明覆盖 body 全程;
+         * - 带 step(LowerFor 产物):step 恰为 i = i + k(k ≥ 0 字面量或值域
+         *   可证 ≥ 0 的稳定名,见 [matchStep]),body 无 i 旁写,证明覆盖 body 全程;
          * - 手写 while(step == null):body 内至多一次 i 写入,且必须是
-         *   尾部 i = i + 1——证明只覆盖该写入之前的语句(其后的语句
-         *   看到的已是新值);无写入则覆盖全程(只读循环 i 不变)。
+         *   尾部 i = i + k(同 [matchStep] 的步长口径)——证明只覆盖该写入
+         *   之前的语句(其后的语句看到的已是新值);无写入则覆盖全程(只读循环 i 不变)。
          */
         private fun analyzeLoop(s: CoreWhileStmt): LoopProof? {
             val cond = s.cond as? CoreBinaryExpr ?: return null
-            if (cond.op != BinOp.Lt) return null
-            val i = (cond.left as? CoreNameExpr)?.name ?: return null
+            // 循环变量在比较左侧;在右侧(左侧为非名字表达式,如 len(xs) > i)
+            // 时等价翻向——翻向后仅认 <(≥ 翻成 ≤,不在第一批,与左侧形态同)。
+            // 两侧皆名字保持保守:左侧按变量解释,其 op 非 < 即放弃(歧义消解
+            // 交给界重绑守卫兜底,与 CheckedArithmetic 的候选解释不同口径)。
+            val leftName = cond.left as? CoreNameExpr
+            val op: BinOp
+            val i: String
+            when {
+                leftName != null -> {
+                    if (cond.op != BinOp.Lt && cond.op != BinOp.Le) return null
+                    op = cond.op
+                    i = leftName.name
+                }
+                cond.op == BinOp.Gt -> {
+                    op = BinOp.Lt
+                    i = (cond.right as? CoreNameExpr)?.name ?: return null
+                }
+                else -> return null
+            }
+            val boundExpr: CoreExpr = if (leftName != null) cond.right else cond.left
             val iBind = lookup(i) ?: return null
             if (!provablyNonNeg(iBind.initFact)) return null
+            // 循环域内的重绑:先于 step 匹配计算——命名步长不得在循环域内被
+            // 重绑(值跨迭代恒定);bound 自身若在循环内被改写(如 var n += 100),
+            // 以及 LenOf 来源的 xs 若被重绑,均放弃证明。
+            val rebinds = collectRebinds(s)
 
             val bodySize = s.body.stmts.size
             val prefix: Int = if (s.step != null) {
                 if (iBind.kind != BindKind.Var) return null
-                if (!matchStep(s.step, i)) return null
+                if (!matchStep(s.step, i, rebinds)) return null
                 // body(含嵌套 lambda)内对 i 的旁写会使归纳失效。
                 if (collectRebinds(s.body).contains(i)) return null
                 bodySize
@@ -456,45 +528,60 @@ class BoundsProve(private val program: CoreProgram) {
                 }
                 when {
                     writes.isEmpty() -> bodySize
-                    // 唯一写入在尾部且恰为自增:前缀生效。
+                    // 唯一写入在尾部且恰为步进:前缀生效。
                     iBind.kind == BindKind.Var && writes.size == 1 && writes[0] == bodySize - 1 &&
-                        matchStep(CoreBlock(listOf(s.body.stmts.last()), s.body.span), i) -> bodySize - 1
+                        matchStep(CoreBlock(listOf(s.body.stmts.last()), s.body.span), i, rebinds) -> bodySize - 1
 
                     else -> return null
                 }
             }
 
-            // 循环域内的重绑:bound 自身若在循环内被改写(如 var n += 100),以及 LenOf 来源的 xs 若被重绑,均放弃证明。
-            val rebinds = collectRebinds(s)
-            val boundName = (cond.right as? CoreNameExpr)?.name
+            val boundName = (boundExpr as? CoreNameExpr)?.name
             if (boundName != null && boundName in rebinds) return null
-            val proofs = when (val bound = factOf(cond.right)) {
+            val proofs = when (val bound = factOf(boundExpr)) {
                 is ValueFact.LenOf -> {
+                    // Le 配 LenOf 不健全:i ≤ len 不蕴含 i < len(i = len 即越界),仅认 Lt。
+                    if (op != BinOp.Lt) return null
                     val xsBind = lookup(bound.array) ?: return null
                     if (xsBind.type !is SemaType.Array) return null
                     if (rebinds.contains(bound.array)) return null
                     listOf(Proof.UpToLen(i, bound.array))
                 }
 
-                is ValueFact.Const -> listOf(Proof.UpToConst(i, bound.v))
-                // ValueFlow 证明 bound < hi（即 bound <= hi - 1），则 i < bound 蕴含 i < hi - 1。
+                // UpToConst 语义是 i < bound:Le 界收缩一格(i ≤ v ⇒ i < v + 1)。
+                is ValueFact.Const -> listOf(
+                    Proof.UpToConst(i, bound.v + if (op == BinOp.Le) BigInteger.ONE else BigInteger.ZERO),
+                )
+                // ValueFlow 证明 bound < hi（即 bound <= hi - 1）:
+                // Lt → i < bound ≤ hi - 1 蕴含 i < hi - 1;Le → i ≤ bound < hi 蕴含 i < hi。
                 is ValueFact.Range if bound.hi > BigInteger.ZERO ->
-                    listOf(Proof.UpToConst(i, bound.hi - BigInteger.ONE))
+                    listOf(Proof.UpToConst(i, if (op == BinOp.Le) bound.hi else bound.hi - BigInteger.ONE))
                 else -> return null
             }
             return LoopProof(proofs, prefix)
         }
 
-        /** step 恰为 i = i + 1(或 1 + i)。 */
-        private fun matchStep(step: CoreBlock?, i: String): Boolean {
+        /** step 恰为 i = i + k(或 k + i):k 为 ≥ 0 字面量(自增即 k = 1 特例),
+         *  或循环域内未被重绑且值域可证 ≥ 0 的名字(常量 / ValueFlow 区间下界
+         *  ≥ 0 / len(...) 恒非负)。单调性论证:k 恒定且 ≥ 0 ⇒ i 沿迭代不减
+         *  ⇒ init ≥ 0 的下界保持;上界始终由每轮求值的循环条件给出,与 k 无关。
+         *  循环域内被重绑的名字值跨迭代不恒定(且可能为负),拒绝——与归纳
+         *  变量旁写排除同一纪律;循环变量自身也在重绑集内,`i = i + i` 拒绝。 */
+        private fun matchStep(step: CoreBlock?, i: String, rebinds: Set<String>): Boolean {
             val only = step?.stmts?.singleOrNull() as? CoreAssignStmt ?: return false
             val target = only.target as? CoreNameLValue ?: return false
             if (target.name != i) return false
             val add = only.value as? CoreBinaryExpr ?: return false
             if (add.op != BinOp.Add) return false
-            val isOne = { e: CoreExpr -> (e as? CoreIntLit)?.value == BigInteger.ONE }
+            val isK = { e: CoreExpr ->
+                when (val v = e) {
+                    is CoreIntLit -> v.value.signum() >= 0
+                    is CoreNameExpr -> v.name !in rebinds && provablyNonNeg(factOf(v))
+                    else -> false
+                }
+            }
             val isI = { e: CoreExpr -> (e as? CoreNameExpr)?.name == i }
-            return (isI(add.left) && isOne(add.right)) || (isOne(add.left) && isI(add.right))
+            return (isI(add.left) && isK(add.right)) || (isK(add.left) && isI(add.right))
         }
 
         /** init >= 0:常量非负 / len(...)(恒非负) / ValueFlow 证明下界 >= 0 的区间。 */

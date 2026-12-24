@@ -388,7 +388,7 @@ class Monomorphize(
             is CoreAssignStmt -> CoreAssignStmt(lvalue(s.target), expr(s.value), s.span, s.provenRange)
             is CoreExprStmt -> CoreExprStmt(expr(s.expr), s.span)
             is CoreScopeStmt -> CoreScopeStmt(block(s.block), s.span)
-            is CoreWhileStmt -> CoreWhileStmt(expr(s.cond), block(s.body), s.span, s.step?.let(::block), s.label, s.loopId)
+            is CoreWhileStmt -> CoreWhileStmt(expr(s.cond), block(s.body), s.span, s.step?.let(::block), s.label, s.loopId, s.invariant?.let(::expr))
             is CoreExitStmt -> CoreExitStmt(
                 mapFrame(s.target),
                 s.effect,
@@ -441,6 +441,7 @@ class Monomorphize(
                 e.type,
                 e.span,
             )
+            is CoreTrapExpr -> e
             is CoreIntLit -> {
                 val t = subst(e.type)
                 if (t is SemaType.Bits && t.arith != NumArith.Float) {

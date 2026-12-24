@@ -41,10 +41,18 @@ class SlotResolve(private val program: CoreProgram) {
         val scopes = CoreScopes<Int>()
         var nextId = 0
         var phantomSeq = 0
+        /** 函数形参名 → 参数槽 id:ParamSymbol 使用点始终指形参,不被同名局部遮蔽。 */
+        val paramSlots = HashMap<String, Int>()
 
         fun define(name: String): Int {
             val id = nextId++
             scopes.define(name, id)
+            return id
+        }
+
+        fun defineParam(name: String): Int {
+            val id = define(name)
+            paramSlots[name] = id
             return id
         }
 
@@ -54,6 +62,12 @@ class SlotResolve(private val program: CoreProgram) {
             // mark 参数是能力约束参数,运行时已被 Monomorphize 擦除(Monomorphize
             // 在边界处擦除),无运行时槽——按非值名字处理。
             if (symbol is ParamSymbol && symbol.type is SemaType.Mark) return null
+            // 形参引用按符号身份解析到参数槽:函数体内同名局部绑定(Z.val 或
+            // lambda 形参)会遮蔽词法查找,但 ensures 等签名语境对形参的引用
+            // 仍带 ParamSymbol,不能落到同名局部槽。
+            if (symbol is ParamSymbol) {
+                paramSlots[name]?.let { return it }
+            }
             val found = scopes.lookup(name)
             if (found != null) return found
             // LowerCatch 把"绑定值是 fail"的 bind 整条替换成 fail exit——绑定
@@ -82,7 +96,7 @@ class SlotResolve(private val program: CoreProgram) {
         fs.scopes.push()
         try {
             fn.params.forEach { p ->
-                p.slotId = fs.define(p.name)
+                p.slotId = fs.defineParam(p.name)
             }
             resolveBlock(fn.body, fs)
         } finally {
@@ -157,7 +171,7 @@ class SlotResolve(private val program: CoreProgram) {
     private fun resolveExpr(expr: CoreExpr, fs: FunScope) {
         when (expr) {
             is CoreNameExpr -> expr.slotId = fs.resolve(expr.name, expr.symbol)
-            is CoreFnAddrExpr -> Unit // 非值名字(函数符号),无绑定身份
+            is CoreFnAddrExpr, is CoreTrapExpr -> Unit // 非值名字(函数符号),无绑定身份
 
             is CoreTagExpr -> resolveExpr(expr.value, fs)
             is CorePayloadExpr -> resolveExpr(expr.value, fs)
@@ -242,7 +256,9 @@ class SlotResolve(private val program: CoreProgram) {
         fs.scoped {
             lambda.lambdaParamSlotIds = lambda.params.map { (pname, _) -> fs.define(pname) }
             for (cap in lambda.captures) {
-                cap.slotId = fs.resolve(cap.name, outerSymbol(cap.name, fs))
+                // 捕获是外层词法绑定:直接查词法作用域,不能伪造 ParamSymbol
+                // 走 paramSlots(否则同名局部/外层 lambda 形参会被误解析到函数形参槽)。
+                cap.slotId = fs.scopes.lookup(cap.name)
                     ?: error("SlotResolve: lambda 捕获 ${cap.name} 无可见外层绑定")
                 // 体内对捕获名的引用落到外层 id(与 CoreCapture.slotId 同一实体)。
                 fs.scopes.define(cap.name, cap.slotId!!)
@@ -252,17 +268,6 @@ class SlotResolve(private val program: CoreProgram) {
         }
     }
 
-    /**
-     * 捕获名的符号查问:CoreCapture 不带 symbol,而 resolve() 需要它判定
-     * "是不是值名字"。词法上能查到就是值绑定(函数名不进词法作用域栈),
-     * 这里用本地符号恒真判定——捕获对象本就是外层绑定(v1 lambda 只能
-     * 捕获 val 绑定,Check 已拒 var)。
-     */
-    private fun outerSymbol(name: String, fs: FunScope): Symbol {
-        // 查不到就报错(resolve 的错误信息更可读),这里造一个 ParamSymbol 占位
-        // 让 resolve 走词法查找路径。
-        return ParamSymbol(name, lumos.ast.SemaType.AnyObj, BindKind.Val)
-    }
     private fun dumpBlock(b: CoreBlock): String =
         b.stmts.joinToString("\n") { stmt ->
             val self = "${stmt::class.simpleName} ${when (stmt) {
