@@ -143,6 +143,12 @@ act main -> i32 {
 | [docs/language-design.md](docs/language-design.md) | 语言设计 | 开发阶段 |
 | [docs/system-programming.md](docs/system-programming.md) | 系统级编程：目标环境与编译断言 | 开发阶段（arch、ffi val/@section、@symbol、syscall、&f、Volatile[T]、Atomic[T]、lm_alloc/TLSF、lm_write/lm_panic、memcpy 系自备已实现） |
 
+### 设计阶段
+
+| 文档 | 主题 | 状态 |
+|---|---|---|
+| [docs/flags.md](docs/flags.md) | 位标志与多状态字段（flags） | 设计阶段 |
+
 ### 部分实现
 
 | 文档 | 主题 | 状态 |
