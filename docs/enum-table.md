@@ -1,7 +1,6 @@
 # enum 数据表
 
-**当前状态：已实现。
-** enum 是静态关联数据表：每个 variant 关联一组**编译期已知**的列数据，第一列 `name` 是主键。
+**当前状态：已实现。** enum 是静态关联数据表：每个 variant 关联一组**编译期已知**的列数据，第一列 `name` 是主键。
 它表达「状态码、错误码、配置项、维表」这类所有数据在编译期完全确定的场景；
 载荷在运行时产生、逐成员类型不同的和类型用 `variant` 关键字；
 `enum` 关键字专属表形态。
@@ -29,7 +28,7 @@
 - `LowerMatch` / `CoreLastUse` / `CoreUniq` / `Layout` 的变体收集已包含表行。
 - 列访问：`e.name` 返回 `string`（静态字符串 Obj 后备，零分配共享——与字符串字面量同一通道，见 docs/object-model.md 静态对象哨兵）；
 - 普通 variant 同样支持 `.name`（变体名，同一静态后备通道：flat 值本身即 tag，boxed 读槽 0 tag 后按 LowSwitch 分派）；
-- `e.列名` 按列类型读取（标量直接 load，bool 按位存 i32）；
+- `e.列名` 按列类型读取（标量直接 load，bool 按位存 i32，tribool 存编码 0/1/2）；
 - `string` 列存静态 C 串，访问时经 `rt_str_from_cstr` 构造新值；
 - `str(string)` 恒等直通。
 - 列访问下降：列值编译期已知，按行号 `LowSwitch` 分派到各行块写入结果槽（`name` 列是静态字符串 Obj 全局，零分配共享；`string` 列在行块内构造新值）；示例 `examples/no-manifest/misc/status.lm` 已纳入端到端与 ASan 验证。
@@ -78,7 +77,7 @@ act describe(status: HttpStatus) -> i32 {
 - 全部同一行则**禁止尾逗号**。
 - 文法保持换行不敏感，规则由解析后的布局检查(LayoutCheck)用 token 行号裁决。
 - 列对齐排版是纯视觉的，语法只认逗号。
-- 数据列类型第一版限 `i32`/`i64`/`u8`/`f64`/`bool`/`char`/`string`；列值限定为匹配类型的编译期字面量。
+- 数据列类型第一版限 `i32`/`i64`/`u8`/`f64`/`bool`/`tribool`/`char`/`string`；列值限定为匹配类型的编译期字面量。
 
 ## 成员访问
 

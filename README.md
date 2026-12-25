@@ -16,6 +16,7 @@
 - **lambda 与非局部退出**：捕获快照、颜色推断（fun/act）、`leave` 关键字、函数值存储/传参/返回/调用、非局部 `return`。
 - **显式所有权**：`val` / `var` / `rw` 参数，写回与回滚，末次使用分析（LastUse）、失败回滚（FailOrder）、唯一性数据流（Uniq）。
 - **编译期整数**：`int` / `sint` / `uint` 提供任意精度阶段计算；签名含这些类型的 `def` 强制编译期执行并消去，`as/to` 显式物化为定宽整数。
+- **三值逻辑**：`tribool` 取 `true` / `false` / `unknown`，`!`、`&&`、`||` 按 Kleene 三值逻辑运算，`match` 须覆盖全部三个值，见 [语言设计](docs/language-design.md)「类型与表达式」。
 - **泛型与契约**：混合单态化通道，泛型 fun/act 与泛型 struct，契约定义需求集，方法式调用解析到唯一身份或 `default` 行指定的默认身份，其余身份用限定式。
 - **文件模块**：`use` 装载文件模块，支持别名 / 可见性（`prv` 只有本文件可见，什么都不写 = 包内可见，`pub` 对所有人可见）/ 通配 / 目录导入，`%%` 全路径恒可达。
 - **双后端**：原生后端（LLVM IR + 引用计数 C 运行时）与 JVM 字节码后端消费同一份 Core，可观察行为一致；`./gradlew jvmTest` 让同一套语义用例在两个后端上运行并逐字节比对输出，见 [JVM 字节码后端](docs/jvm-backend.md)。
@@ -85,6 +86,8 @@ act main -> i32 {
 ├── README.md             # 项目概览与文档索引（本文件）
 ├── docs/                 # 语言设计与实现文档
 ├── examples/             # 可运行示例：no-manifest/（无清单）与 with-manifest/（有清单）
+├── resources/baremetal   # 裸机目标（thumbv7m）的链接脚本、向量表与头文件垫片
+├── resources/recast      # 内建 Core 等价规则（core/*.lr），构建期证明后打包为受信注册表
 ├── resources/runtime     # C 运行时（rt.c：引用计数 / 字符串 / 数组 / Map）与 .lm 内置运行时
 ├── resources/std         # 随编译器分发的标准库包（std = "default"）
 ├── src/                  # Kotlin 编译器源码
@@ -93,13 +96,17 @@ act main -> i32 {
 │   ├── ast/              # IR 节点定义（standard / core / low）
 │   ├── sema/             # 类型检查、泛型/契约解析、布局
 │   ├── core/             # Core 上的 pass（passes/）、Core→Low 下降（lowering/）、管线与验证（pipeline/）
+│   ├── dsl/              # DSL 展开层（处理器接口与内嵌 regmap 处理器）
 │   ├── low/              # Low 验证、Low→LLVM 翻译与 ffi ABI
 │   ├── builtin/          # 内建名录（%% 树 / 预导入别名）
 │   ├── entry/            # CLI 编译器入口（Compiler.kt）与 LSP 服务（lsp/）
+│   ├── project/          # 项目层：清单校验、依赖图遍历（loader/）、随编译器分发的 std 包
+│   ├── proof/            # 证明请求与结果；值域分析（range/：区间运算、局部值域分析与下标证明内核）
+│   ├── recast/           # Recast 源码变换与 Core 等价规则（core/：规则 DSL、构建期证明、受信注册表）
 │   ├── jvm/              # JVM 字节码后端（JvmBackend、BodyGen、JvmArtifact；rt/ 运行时类）
 │   ├── pipeline/         # 按需编译的节点账本与调度器
 │   └── shared/           # 跨层工具：诊断、emit/（LLVM C API 封装）、文件系统、目标三元组
-├── test/                 # 编译器测试
+├── test/                 # 编译器测试（按主题分目录，见 test/README.md）
 ├── build.gradle.kts      # Gradle 构建脚本
 ├── settings.gradle.kts
 └── gradlew               # Gradle 包装器
@@ -107,17 +114,7 @@ act main -> i32 {
 
 ## 文档索引
 
-所有文档遵循 `docs/README.md` 的写作规范。状态标注含义：
-
-| 状态 | 含义 |
-|---|---|
-| 已实现 | 规则由当前代码与测试覆盖 |
-| 部分实现 | 一部分规则已落地，其余逐项标注 |
-| 设计定稿，未实施 | 语义已定，代码未落地 |
-| 设计阶段 | 语义存在未选择方案 |
-| 研究提案 | 跨语言比较与候选方案 |
-| 开发阶段 | 文档同时覆盖已实现与未实施部分 |
-| 已裁决 | 已做出设计裁决，不再引入 |
+所有文档遵循 [`docs/README.md`](docs/README.md) 的写作规范；下表「状态」一栏的取值与含义见该规范 §3。
 
 ### 已实现
 
@@ -186,8 +183,8 @@ act main -> i32 {
 | [docs/pipeline.md](docs/pipeline.md) | 编译管线：按需编译架构 | 部分实现（纵切片 1-4 已落地，切片 5 未实施） |
 | [docs/conversions.md](docs/conversions.md) | 类型转换体系 | 六类转换与属性矩阵 |
 | [docs/recast.md](docs/recast.md) | Recast 源码变换与受信 Core 等价重写 | 等价重写与参数化代数证明器已实现 |
-| [docs/checked-arithmetic.md](docs/checked-arithmetic.md) | `@checked` 局部值域证明与检查消除 | 首个 opt-in 纵切片已实现 |
-| [docs/pointer-safety.md](docs/pointer-safety.md) | 指针与别名安全：证明方向 | 开发阶段（阶段 1 与阶段 3 前段已实现；盒内复合值更新语义见 §6 探索稿） |
+| [docs/checked-arithmetic.md](docs/checked-arithmetic.md) | `@checked` 值域证明与检查消除：`assert`、`invariant`、`@requires`/`@ensures`、下标证明与循环归纳 | 已实现（opt-in） |
+| [docs/pointer-safety.md](docs/pointer-safety.md) | 指针与别名安全：证明方向 | 开发阶段（阶段 1、阶段 2 与阶段 3 前段已实现；阶段 3 后段的槽代际陈述未实施） |
 | [docs/diagnostics.md](docs/diagnostics.md) | 诊断编号索引 | 编号基建已落地，按大类扫尾中 |
 
 ## 编译器目录地图
@@ -196,21 +193,24 @@ act main -> i32 {
 |---|---|---|
 | `lumos.standard.parse` | 文法到前端 AST、`use` 装载图与可见面 | `Parse.kt`, `AstBuilder.kt`, `Load.kt`, `FileModule.kt`, `GlobalRootLoader.kt`, `LayoutCheck.kt` |
 | `lumos.standard.lowering` | 去糖（surface AST → Core）与 def 编译期求值 | `Desugar.kt`, `CoreEval.kt` |
-| `lumos.sema` | 类型检查、泛型/契约解析、布局 | `Check.kt`, `CheckDecl.kt`, `CheckStmt.kt`, `CheckExpr.kt`, `CheckCall.kt`, `CheckType.kt`, `GenericCall.kt`, `GenericStruct.kt`, `Layout.kt` |
+| `lumos.sema` | 类型检查、泛型/契约解析、编译期整数、ffi 声明的 JVM 绑定核对、布局 | `Check.kt`, `CheckDecl.kt`, `CheckStmt.kt`, `CheckExpr.kt`, `CheckCall.kt`, `CheckType.kt`, `GenericCall.kt`, `GenericStruct.kt`, `PhaseInt.kt`, `CheckJvmBinding.kt`, `Layout.kt` |
 | `lumos.builtin` | 内建名录（%% 树 / 预导入别名 / 表驱动检查） | `BuiltinTypes.kt`, `BuiltinFuncs.kt`, `BuiltinTree.kt` |
 | `lumos.ast` | IR 数据定义与跨层词汇 | `Shared.kt`, `TypeAst.kt`, `SemaType.kt`, `Symbol.kt`, `SharedDecl.kt`, `Pattern.kt`, `Conversion.kt`, `ConversionKind.kt` |
 | `lumos.ast.standard` | 前端 AST 节点 | `StandardAst.kt` |
 | `lumos.ast.core` | Core AST 节点（去糖后的核心） | `CoreAst.kt` |
 | `lumos.ast.low` | Low AST 节点（接近 LLVM IR） | `LowType.kt`, `LowValue.kt`, `LowAst.kt`, `LowTerminator.kt` |
-| `lumos.core.passes` | Core 上的 pass：结构下降、单态化、栈化与版本化、所有权分析 | `LowerFor.kt`, `Anf.kt`, `LowerMatch.kt`, `LowerCatch.kt`, `Monomorphize.kt`, `Stackify.kt`, `Versionize.kt`, `SlotResolve.kt`, `NoHeap.kt`, `CoreOwnership.kt` |
+| `lumos.core.passes` | Core 上的 pass：结构下降、单态化、等价重写、证明与检查消除、内存与别名的数据流事实、逃逸分析、栈化与版本化、所有权分析 | `LowerFor.kt`, `Anf.kt`, `LowerMatch.kt`, `LowerCatch.kt`, `Monomorphize.kt`, `RecastOptimize.kt`, `CheckedArithmetic.kt`, `MemoryFlow.kt`, `AliasFlow.kt`, `FfiPermissionCheck.kt`, `FieldWriteFusion.kt`, `EscapeAnalysis.kt`, `Stackify.kt`, `Versionize.kt`, `SlotResolve.kt`, `NoHeap.kt`, `CoreOwnership.kt` |
 | `lumos.core.lowering` | Core→Low 下降 | `CoreToLow.kt`, `LowerExpr.kt`, `LowerOwnership.kt`, `LowerLambda.kt` 等 |
 | `lumos.core.pipeline` | pass 编排与形态契约验证 | `CorePipeline.kt`, `CoreForm.kt`, `CoreVerifier.kt` |
-| `lumos.recast.core` | 等价规则 DSL、构建期证明与已验证注册表 | `CoreRuleDsl.kt`, `CoreRuleProof.kt`, `SimpleTheoremProver.kt`, `ProofObligations.kt`, `VerifiedRuleRegistry.kt` |
-| `lumos.proof` | 统一证明请求、结果与值域分析 | `ProofApi.kt`, `range/Range.kt`, `range/RangeAnalysis.kt` |
+| `lumos.dsl` | DSL 展开层：处理器接口与内嵌 regmap 处理器 | `DslApi.kt`, `BuiltinDsl.kt`, `RegMapDsl.kt` |
+| `lumos.recast` | Recast 源码变换：规则文件的解析与文本编辑（`lumos recast`，不进入编译管线） | `DslAst.kt`, `DslVisitor.kt`, `RecastRunner.kt`, `FactStore.kt`, `SemanticFact.kt` |
+| `lumos.recast.core` | Core 等价重写：规则应用、规则 DSL、构建期证明与已验证注册表 | `CoreRewriteRules.kt`, `CoreRuleDsl.kt`, `CoreRuleProof.kt`, `SimpleTheoremProver.kt`, `ProofObligations.kt`, `VerifiedRuleRegistry.kt` |
+| `lumos.proof` | 统一证明请求与结果；区间运算、局部值域分析与数组下标证明内核 | `ProofApi.kt`, `range/Range.kt`, `range/RangeAnalysis.kt`, `range/BoundsProof.kt` |
 | `lumos.low` | Low 验证、Low→LLVM 翻译、ffi ABI 分类 | `LowCheck.kt`, `LowToLlvm.kt`, `FfiAbi.kt` |
 | `lumos.jvm` | JVM 字节码后端（Core → 类文件）与产物的运行时类 | `JvmBackend.kt`, `BodyGen.kt`, `JvmBindingGen.kt`, `JvmTypes.kt`, `JvmArtifact.kt`, `rt/Rt.kt` |
 | `lumos.shared.emit` | LLVM C API 封装与运行时源清单 | `LlvmSupport.kt`, `LlvmJit.kt`, `RtSources.kt` |
-| `lumos.entry` | CLI 编译器入口、清单与 LSP 服务 | `Compiler.kt`, `Manifest.kt`, `lsp/` |
+| `lumos.project` | 项目层：清单校验、依赖图的单次遍历（缓存、去重、环检测）、随编译器分发的 std 包 | `Manifest.kt`, `ProjectModel.kt`, `loader/ProjectLoader.kt`, `BundledStd.kt` |
+| `lumos.entry` | CLI 编译器入口与 LSP 服务 | `Compiler.kt`, `lsp/` |
 | `lumos.pipeline` | 按需编译的节点账本与调度器 | `Demand.kt` |
 
 ### 一段源码的旅程
@@ -218,7 +218,8 @@ act main -> i32 {
 ```
 Parse → Load(use 闭包) → Check → Layout → Desugar → CoreEval →
 LowerFor → BoundsProve → Anf → LowerIf → FlattenBranches → LowerMatch → LowerCatch →
-Monomorphize → RecastOptimize → CheckedArithmetic → Stackify → CallGraph → StackifyLambda → Versionize → SlotResolve → NoHeap →
+Monomorphize → RecastOptimize → CheckedArithmetic → FfiPermissionCheck → FieldWriteFusion → EscapeAnalysis
+→ Stackify → CallGraph → StackifyLambda → Versionize → MemoryFlow → SlotResolve → NoHeap →
 CoreLastUse → CoreFailOrder → CoreUniq     得到 Core（每个 pass 前后由 CoreVerifier 验证形态）
 CoreToLow → LowCheck → LowToLlvm            生成 LLVM IR
 JvmBackend（--emit-jvm）                   生成 JVM 字节码，见 docs/jvm-backend.md

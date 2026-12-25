@@ -85,7 +85,7 @@ myux = { path = "../myutils" }  # 本地路径依赖(开发期)
 [prelude]
 + = "::std"            # 收编包候选预导入(显式开启;当前非空报"尚未实施",随 registry 落地)
 - = ["print"]          # 删默认名
-vec = "::std.collections.vec"
+total = "::std.collections.sum"
 
 [prelude.errors]
 i032 = "拼错了?i32 = %%types.num.i32"

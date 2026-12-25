@@ -121,7 +121,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 
 - `CoreUniq` 的 uniqueCalls 调用特化未下降（skip 收敛后不再需要它维持正确性，属优化项）；
 - 非局部传播路径丢弃中间帧 `var` 写回；
-- 向量族节点已定义、下降方待接入；`InlineLambda` pass（强制内联与块复制重写）处于未实施状态。
+- 向量族节点已定义，`LowCheck` 校验与 `LowToLlvm` 翻译已实现；Core→Low 下降尚未产生向量指令（覆盖测试：`test/backend/VectorLoweringTest.kt`）。`InlineLambda` pass（强制内联与块复制重写）处于未实施状态。
 
 ## 目标
 

@@ -1,7 +1,6 @@
 # or、Result 与 as Result：当前实现
 
-**当前状态：已实现。
-** `T or E` 是函数返回契约：调用结果必须立即由 `or` 处理，或通过 `as Result` 转成普通 `Result[T,E]`。
+**当前状态：已实现。** `T or E` 是函数返回契约：调用结果必须立即由 `or` 处理，或通过 `as Result` 转成普通 `Result[T,E]`。
 `Result[T,E]` 可以保存在局部变量中、作为参数传递、返回、复制、重新赋值或稍后处理。
 
 这一区别适用于 fun 和 act。act 可以返回上述两种结果，但 fun 仍不能调用 act。两种返回形式共用 C 结果结构；立即处理要求保存在函数类型的 `immediate` 标记中，由类型检查执行。
@@ -179,4 +178,4 @@ act main() {
 - 通用容器处于未实施状态；函数类型语法、函数值与 lambda 已实现（见 [Lambda 与函数值规定](lambda.md)）。
 - 失败传播的消费方式：`or fail`、`as Result`，或**在返回 `T or E` 的 `fun` 内自动传播**（签名即授权，Check 合成 `or fail`；err 类型不匹配点名，`@noautofail` 可禁用）；`act` 与 lambda 内保持显式——裸调用必须 `or fail` 或 `as Result`。处理链的链站（`or` 右侧返回同一 `T or E` 的调用）在三种颜色下同律透传，不参与自动传播。`as Result` 复用转换中缀 `as` 与内建类型名 `Result`，不是独立关键字。
 
-验证：`./gradlew --offline test`。`test/ResultTest.kt` 覆盖静态拒绝规则和运行行为；运行用例经 clang 编译并链接对象级运行时（或经 MCJIT 进程内执行），临时产物在 `${java.io.tmpdir}/lumos/` 下创建并清理。ASan 覆盖由重型测试 `test/LlvmSanitizerTest.kt` 承担（`./gradlew heavyTest --offline`）。
+验证：`./gradlew --offline test`。`test/sema/ResultTest.kt` 覆盖静态拒绝规则和运行行为；运行用例经 clang 编译并链接对象级运行时（或经 MCJIT 进程内执行），临时产物在 `${java.io.tmpdir}/lumos/` 下创建并清理。ASan 覆盖由重型测试 `test/backend/LlvmSanitizerTest.kt` 承担（`./gradlew heavyTest --offline`）。

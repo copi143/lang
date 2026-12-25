@@ -111,7 +111,7 @@ MIXED 载荷槽的五种形态（构造与读取对称）：
 | 宽标量 i33..i64/u33..u64/f64 | 全 8 字节（f64 存位模式） | `rt_set_slot_i64` | `rt_slot_i64`（f64 BitCast 还原） |
 | >64 位标量 | 单元 1 起，按 8 字节栅格占 1..k 单元 | `rt_field_slot` + 类型化 store（align 8） | `rt_field_slot` + 类型化 load（align 8） |
 | 窄标量（≤32 位整）/bool/f32/char | 低 4 字节（f32 存位模式，高位恒 0） | `rt_set_slot_i32` | `rt_slot_i32`（按类型 Trunc/BitCast） |
-| 裸地址 `*T`（指针宽度的非对象值） | 按目标指针宽度整值（判据：`isObjSema` 为 false 且 `lowTypeOf` 是 `LowType.Ptr`） | 槽 1 地址 + 类型化 store（align = 指针宽度） | 槽 1 地址 + 类型化 load |
+| 裸地址 `*T` 与不透明外部类型（指针宽度的非对象值） | 按目标指针宽度整值（判据：`isObjSema` 为 false 且 `lowTypeOf` 是 `LowType.Ptr`） | 槽 1 地址 + 类型化 store（align = 指针宽度） | 槽 1 地址 + 类型化 load |
 
 掩码按**本次构造的载荷是否为对象**置位（`boxedVariant`：对象载荷 mask=2，
 标量载荷 mask=0），所以同类型不同变体的对象槽/标量槽在释放与深比较时各自
@@ -188,7 +188,7 @@ upper/lower/trim、chr/codepoint/is_ascii、str），否则 def 内调用以
 
 ## 范围边界（已定案，改动需另行决策）
 
-- 变体载荷：数值标量（任意宽度）、`bool`、`char` 与对象（string/数组/struct/variant/闭包）；
+- 变体载荷：数值标量（任意宽度）、`bool`、`tribool`、`char`、不透明外部类型与裸地址 `*T`（后两者按指针宽度整值占 MIXED 的一个槽），以及对象（string/数组/struct/variant/闭包）；
 - ffi struct、`name`、`Result` 载荷点名拒绝。
 - **flat variant（无载荷纯值）作载荷/字段/数组元素时按标量嵌入**：值即 i32 tag，走 record i32 槽 / flat struct 标量槽 / 标量数组，不进 MIXED 对象掩码，无 rc 动作（深比较 memcmp 天然正确）。
 - `name`/`Result`/mark 字段：Check 点名拒绝（字段域尚未实现）。
@@ -229,10 +229,14 @@ upper/lower/trim、chr/codepoint/is_ascii、str），否则 def 内调用以
 判定）→ 下降适配（构造/字段访问/深比较/释放按免装箱形态）。测试沿用行为基线
 （`MemorySafetyBaselineTest`）+ 新增免装箱 IR 断言（无 `rt_new_record`/`rt_release`）。
 
-**实现状态**：逃逸分析 pass 已落地（`EscapeAnalysis`，档 A 第一步）——纯分析输出
-`nonEscaping` 集合（不逃逸的构造点 span），判定逃逸位置（存盒/数组/Map 元素/调用
-实参/字段值/返回/var 重绑），`EscapeAnalysisTest` 3 例验证。免装箱下降（构造点消费
-`nonEscaping` 做栈上平铺）是下一步。
+**实现状态**：`EscapeAnalysis` pass（`src/core/passes/EscapeAnalysis.kt`）已挂载管线
+（`Monomorphize` 之后），当前是纯分析。它为每个以 `val` 绑定的值 struct 构造点判定是否逃逸：
+名字出现在 mut 盒构造值、数组/Map 元素、调用与分派调用实参、`Result` 构造实参、struct 字段值、
+赋值右侧、失败值、返回值、块尾值或 lambda 捕获中即判逃逸，`val q = p` 的别名链传递逃逸，
+同名绑定带 `var` 声明也判逃逸。不逃逸的构造点按 payload 大小分层：估算不超过 64 字节的
+记为栈上候选并写入 `CoreProgram.stackPlaced`，更大的记为堆上。`CoreToLow` 接收
+`stackPlaced` 但尚未读取它：构造仍生成 rt 对象，栈上平铺的下降未实施。
+覆盖测试：`test/core/EscapeAnalysisTest.kt`（分析集合的判定）。
 
 **未决项（设计评审）**：免装箱值 struct 与盒内槽写（路线 A 读改写下降）的交互——
 `box[].x = e` 中 e 若是免装箱 struct，写回盒内需物化；对象字段的 rc 语义在免装箱

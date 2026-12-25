@@ -306,7 +306,8 @@ error: 断言 alloc = "none" 失败
 ### 6.1 划分规则
 
 留在内建的设施满足两个条件之一：编译器必须亲自生成其代码；lumos 语言
-表达能力覆盖不了它。已入内建名录的设施保留在内建，std 只承载内建之外的标准设施。
+表达能力覆盖不了它。已入内建名录的设施保留在内建（`print`、text/num/array 等函数
+只有内建这一份实现），std 只承载内建之外的标准设施。
 
 | 留在内建 | std 或普通库 |
 |---|---|
@@ -317,14 +318,7 @@ error: 断言 alloc = "none" 失败
 | 算术、比较、内存原语调用 | 文件、线程、网络（libc 系 env 专属） |
 | `ffi` 机制本身 | — |
 
-### 6.2 内建与 std 的边界
-
-该内建的永远留在内建：已入内建名录的函数（`print`、text/num/array 等）不在 std
-重复实现，也不做“迁出内建名录”的迁移。std 只承载内建之外的标准设施；当前已落地
-`resources/std`（`std = "default"`），提供 syscall、I/O、文件、时间、文本、数学、
-集合、路径、格式化与随机数模块。
-
-### 6.3 std 的分发与声明
+### 6.2 std 的分发与声明
 
 - std 是普通依赖，经 `[deps]` 声明（语法见 [项目清单规范](manifest.md) §4）：
 
@@ -354,7 +348,7 @@ std = "default"          # 随编译器分发的版本
   并点名清单位置；解析到未声明依赖的全局根前缀时，诊断提示在
   `[deps]` 中补充对应条目。
 
-### 6.4 std 的库内分层
+### 6.3 std 的库内分层
 
 std 按原语依赖分三层组织；分层是库代码的约定，编译器无感知（当前包为扁平模块，
 已包含上述模块；三层是后续目录整理约定）：
@@ -389,6 +383,7 @@ std/
 | `@section` | 段放置（纯放置修饰，ffi val/函数用） | 全 env | 部分实现（§7.1） |
 | `arch` | 目标架构声明（清单键 / `--arch`） | 全 env | 已实现，amd64/arm64/ia32/thumbv7m（§2） |
 | `@symbol` | ffi 外部符号名覆盖；带体 ffi 保留 | 全 env | 已实现（§7.2） |
+| `@readable`/`@writable`/`@notAlias` | ffi 指针形参的权限契约：只读、可写、不与其他实参别名 | 全 env | 已实现（§7.7） |
 | `syscall` | 裸系统调用（`@syscall` 能力授予） | 全 env，arch 门另计 | 已实现，x86_64（§7.3） |
 | `&f` | 函数地址、链接期常量（中断表） | 全 env | 已实现（§7.4） |
 | 原子操作 | `Atomic[T]` 默认 SeqCst 的 load/store/fetch_add | 全 env，按目标原子宽度 | 部分实现（§7.6） |
@@ -452,7 +447,7 @@ sealed 语义：
 与 `modifiers` → `CoreProgram.exportedConsts`（Desugar 登记、CoreEval 回填
 字面量）→ `LowGlobal.exported`/`section`（CoreToLow 实体化）→
 `LlvmModule.setSection` / `addUsed`（LowToLlvm）。
-覆盖测试：`test/SectionTest.kt`、`examples/no-manifest/memory-ffi/section.lm`。
+覆盖测试：`test/backend/SectionTest.kt`、`examples/no-manifest/memory-ffi/section.lm`。
 
 ### 7.2 `@symbol`：外部符号名与带体 ffi 保留
 
@@ -480,7 +475,7 @@ sealed 语义：
 `validateSymbolAnnotation` + `ffiExternNames` 查重（`src/sema/CheckDecl.kt`）
 → `CoreFunction.externName` → `LowFunction.externName` →
 LowToLlvm 命名覆盖与 `LlvmModule.addUsed`。
-覆盖测试：`test/FfiSymbolTest.kt`。
+覆盖测试：`test/backend/FfiSymbolTest.kt`。
 
 ### 7.3 `syscall`：裸系统调用
 
@@ -518,7 +513,7 @@ LowToLlvm 命名覆盖与 `LlvmModule.addUsed`。
 `src/sema/CheckCapability.kt`）→ `LowSyscall`（`src/ast/low/LowAst.kt`）→
 LowToLlvm `emitSyscall` 经 `LlvmModule.inlineAsm` 发 `LLVMGetInlineAsm`
 （X86 AsmParser 随目标初始化登记）。
-覆盖测试：`test/SyscallTest.kt`。
+覆盖测试：`test/stdlib/SyscallTest.kt`。
 
 ### 7.4 `&f`：函数地址与链接期常量
 
@@ -563,7 +558,7 @@ LowToLlvm `emitSyscall` 经 `LlvmModule.inlineAsm` 发 `LLVMGetInlineAsm`
 `linkedConsts`（internal 档，CoreEval 回填原体）→ `constInitOf`
 符号引用与别名展开（CoreToLow）→ 全局 init 的函数符号常量与
 下标直达 GEP（LowToLlvm）。
-覆盖测试：`test/FnAddrTest.kt`、`examples/no-manifest/memory-ffi/vectors.lm`。
+覆盖测试：`test/backend/FnAddrTest.kt`、`examples/no-manifest/memory-ffi/vectors.lm`。
 
 ## 7.5 `Volatile[T]`：volatile 内存视图
 
@@ -606,7 +601,7 @@ LLVM 负责保证 volatile 访问不被删除、合并或改写成普通访问�
 
 实现通路：`NamedType("Volatile")` → `SemaType.Ptr(elem, volatile = true)` → Check 的读写/效果/边界检查 → `LowLoad`/`LowStore` 的 volatile 标记 → `LLVMSetVolatile`。普通指针访问使用默认的 `volatile = false`。
 
-覆盖测试：`test/VolatileTest.kt`（IR 指令计数、C 侧真实内存读写、`-O2` 优化后运行、lambda、并行赋值、分块顺序与重叠复制）；`test/VolatileFfiBoundaryTest.kt` 覆盖签名树与 FFI 适配；`test/VolatileGenericBoundaryTest.kt` 覆盖实例化后的类型域复查；`test/LlvmSanitizerTest.kt` 的 `volatileWholeBlockSnapshotIsCleanUnderAsan` 覆盖快照所有权；`test/IdentityAnalysisTest.kt` 将 volatile 视图保守归为 `Unknown`。
+覆盖测试：`test/backend/VolatileTest.kt`（IR 指令计数、C 侧真实内存读写、`-O2` 优化后运行、lambda、并行赋值、分块顺序与重叠复制）；`test/backend/VolatileFfiBoundaryTest.kt` 覆盖签名树与 FFI 适配；`test/backend/VolatileGenericBoundaryTest.kt` 覆盖实例化后的类型域复查；`test/backend/LlvmSanitizerTest.kt` 的 `volatileWholeBlockSnapshotIsCleanUnderAsan` 覆盖快照所有权；`test/core/IdentityAnalysisTest.kt` 将 volatile 视图保守归为 `Unknown`。
 
 ## 7.6 `Atomic[T]`：默认 SeqCst 的原子内存视图
 
@@ -645,7 +640,29 @@ LLVM 负责保证 volatile 访问不被删除、合并或改写成普通访问�
 
 实现通路：`NamedType("Atomic")` → `SemaType.Ptr(elem, volatile = true, atomic = true)` → `CheckAtomic` 或 `a[]` 读写检查 → `LowerBuiltin` → `LowLoad`/`LowStore` 的 SeqCst 原子标记或 `LowAtomicRmw` → LLVM `seq_cst` + `volatile`。`LowerExpr`/`LowerControl` 的 `a[]` 形式直接复用 `lowerAtomicLoad`/`lowerAtomicStore`，不存在另一套访问语义。LowCheck 验证原子访问同时保留 volatile，并检查 RMW 的整数类型与指针目标。
 
-覆盖测试：`test/AtomicTest.kt` 覆盖 IR、运行行为、旧值语义、lambda、操作域、目标宽度、泛型标志和 FFI 边界；`test/IdentityAnalysisTest.kt` 将 Atomic 视图保守归为 `Unknown`。
+覆盖测试：`test/backend/AtomicTest.kt` 覆盖 IR、运行行为、旧值语义、lambda、操作域、目标宽度、泛型标志和 FFI 边界；`test/core/IdentityAnalysisTest.kt` 将 Atomic 视图保守归为 `Unknown`。
+
+## 7.7 `@readable` / `@writable` / `@notAlias`：ffi 指针形参的权限契约
+
+**当前状态：已实现。**
+
+权限注解写在 ffi 声明的参数位，陈述被调方如何访问指针实参指向的数据。权限是静态的签名契约：编译器据此检查声明与调用点，代码生成与没有注解时相同。
+
+```lumos
+// 被调方只读 src、可写 dst;两个实参互不别名。
+@rawmem ffi act copy(@readable @notAlias src: *[u8, n], @writable @notAlias dst: *[u8, n], n: i32)
+```
+
+- **位置**：权限只对 ffi 声明的指针形参（`&T` 或 `*T`）有意义。lumos 函数的参数、非指针形参与返回位上的权限注解被点名拒绝；返回值的有效期由逃逸标记表达（见[所有权语义](ownership.md) §7）。注解不带实参。
+- **`@readable`**：被调方只读实参指向的数据；调用点对实参没有额外要求。
+- **`@writable`**：被调方可写实参指向的数据，隐含只读；与 `@readable` 互斥。调用点的实参须是可写绑定（`var` 绑定，或 `var`/`rw` 形参），`val` 绑定、常量与非名字表达式被拒绝。
+- **`@notAlias`**：实参在本次调用中不与其他指针实参别名。检查分两层：检查层按符号判定，同一个绑定出现在两个指针实参位即拒绝；`FfiPermissionCheck` pass 在 Core 上用 `AliasFlow` 的别名组判定，`val b = a` 一类的别名链使 `a` 与 `b` 同组，组重叠即拒绝。每次求值产生新对象的指针表达式（`mut(v)` 构造、`view(...)`）与其余实参互不别名；其余非名字表达式按重叠判定。
+- **与逃逸标记的组合**：`@readable`/`@writable` 与逃逸标记正交，可写在同一个形参上；`@notAlias` 与 `@esc`/`@own` 冲突——实参逃逸后被调方可长期留存它，「本调用点不与其它实参别名」无法跨调用维持，点名拒绝，借用语义用 `@borrow` 表达。
+- **作用范围**：`FfiPermissionCheck` 作用于全部函数，与 `@checked` 无关（权限是内存安全性质）。
+
+实现通路：`PERMISSION_ANNOTATIONS` → `validateFfiPermissionMarkers`（`src/sema/CheckDecl.kt`）→ 调用点匹配（`directCall`，`src/sema/CheckCall.kt`）→ `FfiPermissionCheck`（`src/core/passes/FfiPermissionCheck.kt`，消费 `AliasFlow` 事实）。证明方向的定位与后续阶段见[指针与别名安全](pointer-safety.md) §3.2。
+
+覆盖测试：`test/backend/FfiPermissionTest.kt`（注解的位置、类型、互斥、调用点匹配与逃逸组合）、`test/backend/FfiPermissionCheckTest.kt`（别名组的重叠判定）、`test/backend/FfiPermissionEndToEndTest.kt`（权限不改变代码生成与运行行为）。
 
 ## 8. 未选择方案
 

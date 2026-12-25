@@ -36,7 +36,7 @@ build/install/lumos/bin/lumos --emit-jvm -o tour.jar examples/no-manifest/types/
 java -jar tour.jar
 ```
 
-`tour.jar` 的输出与 `examples/no-manifest/types/tour.lm` 的原生可执行文件逐字节一致；`test/JvmEndToEndTest.kt` 对全部无清单示例做这项比对。
+`tour.jar` 的输出与 `examples/no-manifest/types/tour.lm` 的原生可执行文件逐字节一致；`test/backend/JvmEndToEndTest.kt` 对全部无清单示例做这项比对。
 
 ## 3. 产物形态
 
@@ -71,6 +71,7 @@ java -jar tour.jar
 | `bool`、`char`、宽度 ≤ 32 的整数 | `int`；窄宽度在运算后按位宽与符号归一化 |
 | 宽度 33..64 的整数 | `long` |
 | 宽度 > 64 的整数 | `java.math.BigInteger`；槽内恒为该类型的数学值（有符号可为负，无符号非负），运算后由 `Rt.bigNorm` 归一化 |
+| `tribool` | `int`，值为编码 `0`/`1`/`2`（`false`/`true`/`unknown`，与 `bool` 的 `0`/`1` 对齐） |
 | `f16`、`f32` | `float` |
 | `f64`、`f128` | `double` |
 | `string` | `java.lang.String`；下标、`len` 与迭代按 Unicode 标量 |
@@ -86,6 +87,7 @@ java -jar tour.jar
 
 - 函数接口的签名规范化：对象域的参数与返回类型在签名里一律擦成 `Object`。同一个函数值在具体型（`fun(Pair) -> i32`）与擦除型（`fun(Object) -> i32`）下对应同一个接口；进入适配器或 lambda 时 `checkcast` 回具体类型。标量按位宽单态化，签名保持原形态。
 - 泛型的对象域代码是共享的擦除版本（如 `singleton$Obj` 服务全部对象类型），它创建的数组是 `Object[]`；数组表示与函数签名因此采用同一条擦除规则。
+- 浮点语义与原生一致，边界上的换算由 `lumos.jvm.rt.Rt` 的静态辅助承担：浮→整转换向零截断，越界与无穷饱和到目标整数域，NaN 转 0（`floatToSatInt` 一族）；算术与转换产生的 NaN 规范化为正的 quiet-NaN（`canonF`、`canonD`）；`f16` 以 `float` 承载，每次算术运算之后与每次收缩转换时舍入到半精度（`roundF16`；从 `double` 收缩时用 `roundF16D`）；`u64` 转 `BigInteger` 按无符号解释（`bigFromLong`）。规则本身见[类型转换体系](conversions.md)。
 
 ## 5. 语义对应与可观察行为
 
@@ -109,8 +111,9 @@ java -jar tour.jar
 
 ### 5.4 输出与 trap
 
-- `print` 的格式与原生运行时一致：浮点按 C 的 `%g`（默认精度 6，舍入 half-even），`u32`、`u64` 与更宽的无符号整数按无符号打印，`bool` 打印 `0` 或 `1`，`char` 按 UTF-8 标量输出。
+- `print` 的格式与原生运行时一致：浮点按 C 的 `%g`（默认精度 6，舍入 half-even），`u32`、`u64` 与更宽的无符号整数按无符号打印，`bool` 打印 `0` 或 `1`，`tribool` 打印 `true`、`false` 或 `unknown`，`char` 按 UTF-8 标量输出。
 - 运行期不变量违规按 rt 的方式报告：标准错误输出 `rt: <消息>`，退出码 134。消息含下标越界（`index out of bounds`）、空对象（`null obj`）、子串越界（`substring bounds`）、切片越界（`slice bounds`）、除零（`division by zero`）、非法标量（`invalid codepoint`、`invalid utf8`）。
+- `@checked` 函数的溢出检查、`@requires`/`@ensures` 契约检查与 `assert` 语句在失败时调用 `Rt.trap`，同样报 `rt: <消息>`、退出码 134；消息取自检查点，如 `Add overflow`、`Cast overflow`、`requires violated`、`assertion failed`（见 [Checked Arithmetic](checked-arithmetic.md)）。
 - 入口兜底：生成的代码对空对象取字段、取长度或调方法时 JVM 抛出的 `NullPointerException`，以及越过已省略检查的数组越界，按 `null obj` 与 `index out of bounds` 报告成同样的 trap。
 - 下标免检的判定与原生是同一条：访问已证明在界（`boundsProven`），或定长数组上的常量下标确实在界内；其余访问都带检查。
 
@@ -122,7 +125,7 @@ java -jar tour.jar
 | 运行期整数除零 | `rt: division by zero`，退出码 134；[语法核心修订提案](core-revision.md) 把除零定义为 trap | 以 SIGFPE 结束进程，退出码 136，没有输出 |
 | 浮点 `%g` 的平局舍入与进位 | 与 glibc 一致：平局取偶，进位扩展有效位 | 平局舍入的结果与 glibc 有出入；进位超出 6 位有效数字时丢高位 |
 | 内存耗尽 | `java.lang.OutOfMemoryError`，进程以非零码结束；上限取决于 JVM 的堆大小 | 分配池有定长上限，报 `rt: oom`，退出码 134 |
-| `f128` 算术与转换精度 | 用 `double` 承载（§5.1）：`1.0'f128 + 2⁻⁶⁰` 在 `double` 精度下舍回 `1.0`，`1p400'f128 to i128` 饱和值正确但精度为 `double` 级 | 真 `fp128`：113 位精度，`1.0'f128 + 2⁻⁶⁰` 可表示，宽整数转换按 `fp128` 精确展开 |
+| `f128` 算术与转换精度 | 用 `double` 承载（§4）：`1.0'f128 + 2⁻⁶⁰` 在 `double` 精度下舍回 `1.0`，`1p400'f128 to i128` 饱和值正确但精度为 `double` 级 | 真 `fp128`：113 位精度，`1.0'f128 + 2⁻⁶⁰` 可表示，宽整数转换按 `fp128` 精确展开 |
 
 ### 5.6 ffi 声明的 JVM 绑定
 
@@ -145,9 +148,9 @@ JVM 绑定」；本节列出产物与运行期的事实。
 
 | 命令 | 内容 |
 |---|---|
-| `./gradlew test --offline` | 默认套件含 JVM 后端的七组用例：生成与装载运行的基础用例（`test/JvmInfraTest.kt`）、按特性分组的固定期望用例（`test/JvmBackendTest.kt`）、全部示例的逐字节比对（`test/JvmEndToEndTest.kt`）、产物的自包含性与在纯 `java` 上运行（`test/JvmArtifactTest.kt`）、浮点格式对照（`test/JvmRuntimeFormatTest.kt`）、`@jvmPackage` 的文件单元（`test/JvmPackageTest.kt`）、ffi 声明的 JVM 绑定（`test/JvmBindingTest.kt`） |
+| `./gradlew test --offline` | 默认套件含 JVM 后端的七组用例：生成与装载运行的基础用例（`test/backend/JvmInfraTest.kt`）、按特性分组的固定期望用例（`test/backend/JvmBackendTest.kt`）、全部示例的逐字节比对（`test/backend/JvmEndToEndTest.kt`）、产物的自包含性与在纯 `java` 上运行（`test/backend/JvmArtifactTest.kt`）、浮点格式对照（`test/backend/JvmRuntimeFormatTest.kt`）、`@jvmPackage` 的文件单元（`test/backend/JvmPackageTest.kt`）、ffi 声明的 JVM 绑定（`test/backend/JvmBindingTest.kt`） |
 | `./gradlew jvmTest --offline` | 差分：`LumosTest` 家族的语义用例改在 JVM 后端上执行（测试 JVM 带 `-Dlumos.test.runOnJvm=true`），输出必须与原生后端的固定期望一致；后端以 `JvmUnsupported` 拒绝的用例按跳过计，跳过原因即 §7 的边界 |
-| `./gradlew heavyTest --offline` | 重型套件含 JVM 差分 fuzz（`test/JvmFuzzTest.kt`）：编译 fuzz 生成的随机程序在两个后端上各运行一次，退出码与输出必须一致；`-Plumos.fuzz.count=N` 扩大种子规模。fuzz 程序的运行时行为没有定义时（不终止、以信号结束、内存耗尽）跳过，差异落在 §5.5 的已知差异内时按通过计 |
+| `./gradlew heavyTest --offline` | 重型套件含 JVM 差分 fuzz（`test/fuzz/JvmFuzzTest.kt`）：编译 fuzz 生成的随机程序在两个后端上各运行一次，退出码与输出必须一致；`-Plumos.fuzz.count=N` 扩大种子规模。fuzz 程序的运行时行为没有定义时（不终止、以信号结束、内存耗尽）跳过，差异落在 §5.5 的已知差异内时按通过计 |
 
 - 调试开关 `-Dlumos.jvm.noframes=true` 让生成的类只计算最大栈、使用 class 文件版本 49：栈深不一致时 ASM 只抛数组越界，这个开关把类落盘（`JvmTestSupport.dump`），由旧式验证器给出出错的指令偏移。
 - `src/jvm/StackDepthCheck.kt` 是后端的栈深自检：生成过程中 ASM 因汇合点栈深不一致失败时，后端重新生成一遍并报出类、方法与指令，形式为内部错误 `JVM 后端生成了栈深不一致的字节码:…`。
@@ -176,7 +179,7 @@ JVM 绑定」；本节列出产物与运行期的事实。
 | `src/jvm/StackDepthCheck.kt` | 栈深自检 |
 | `src/jvm/JvmArtifact.kt` | 产物落盘（类目录、可执行 jar）与运行时类收集 |
 | `src/jvm/GeneratedRunner.kt` | 测试用：在本进程装载并运行生成的类 |
-| `src/jvm/rt/Rt.kt` | 运行时：输出与 `%g` 格式、整数回绕与归一化、字符串标量操作、`Res`、`Mut`、`Trap`、`Exit`、深相等、Map、宽整数 |
+| `src/jvm/rt/Rt.kt` | 运行时：输出与 `%g` 格式、整数回绕与归一化、浮点边界换算（饱和转换、NaN 规范化、f16 舍入）、字符串标量操作、`tribool` 打印、`Res`、`Mut`、`Trap`、`Exit`、深相等、Map、宽整数 |
 | `src/sema/CheckJvmBinding.kt` | `@jvmStatic` / `@jvmMethod` / `@jvmNew` 的解析与核对：实参形态、描述符与 lumos 签名逐项对应；按 `Check.backend` 分派 ffi 签名的类型域 |
 | `src/entry/Compiler.kt` | 入口 `compileToJvm`（以 `Backend.Jvm` 运行前端） |
 

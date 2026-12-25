@@ -143,7 +143,7 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
 - **chunk 池有上限**（`RT_REGION_POOL_MAX`）：region 链内的标准块
   全部还池、`rt_region_new` 每次只取一块——不封顶时"链内非首块"
   的标准块每次调用净增 64KB（分配超一个 chunk 的 region 函数即泄漏）；
-  峰值并发之外的块直接 free（`test/MemRegionTest.kt` 的 ulimit
+  峰值并发之外的块直接 free（`test/core/MemRegionTest.kt` 的 ulimit
   回归锁定）；
 - **闭包对象恒走堆**（`rt_new_closure` 绕开 region 分派）：闭包是
   rc 对象，释放要跑 `drop_env` 并 `free(env)`——`RT_RC_REGION` 让
@@ -177,7 +177,7 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
 - **已知边界**：`push` 到参数传入的外部数组不点名（目标数组的存储
   类别追踪留待物化实施）。（名字制事实的影子混淆已随 SlotResolve 消除：
   事实按 slotId 键，块内 BindStmt 是新实体，污染/回归天然隔离——
-  `test/MemRegionTest.kt` 的 regionFactsTaintLandsOnTheSlotThatWasWritten
+  `test/core/MemRegionTest.kt` 的 regionFactsTaintLandsOnTheSlotThatWasWritten
   锁这一点。）
 
 ## 6. L4：`@mem("scoped")`——词法所有权域（设计定稿，未实施）

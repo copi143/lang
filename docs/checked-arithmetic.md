@@ -1,6 +1,6 @@
 # Checked Arithmetic：局部值域证明与检查消除
 
-**当前状态：首个纵切片已实现（opt-in）。**
+**当前状态：已实现（opt-in）。**
 
 `@checked` 为 `fun/act` 声明开启局部算术值域分析。未标注的函数继续保持既有模 `2^N` 回绕语义，默认行为不变。
 
@@ -211,7 +211,7 @@ Recast 当前只有 wrap 规则，因此会跳过 `@checked` 函数，避免把 
 
 ## 6. 差分等价验证
 
-`test/ProofDifferentialTest.kt` 是证明体系的 soundness 网：同一表达式在 wrap 与 `@checked` 两种语义下运行，与测试内独立计算的数学模型三方对照——
+`test/core/ProofDifferentialTest.kt` 是证明体系的 soundness 网：同一表达式在 wrap 与 `@checked` 两种语义下运行，与测试内独立计算的数学模型三方对照——
 
 - 数学值落在目标值域内：wrap 输出 == checked 输出 == 数学值（检查消除不得改变可达路径语义）；
 - 数学值越出值域：`@checked` 必须 trap，wrap 输出等于目标域回绕表示。

@@ -153,8 +153,8 @@ act main -> i32 {
 - `src/sema/CheckExpr.kt`：留在树里的词按上表点名、类型凝固为 Error；`Desugar` 对它不可达。
 - 内嵌处理器：`src/dsl/RegMapDsl.kt`，登记表在 `src/dsl/BuiltinDsl.kt`。
 - `src/entry/lsp/SemanticHighlight.kt`、`Completion.kt`、`StandardWalker.kt`：登记与钩子。
-- 测试：`test/DslWordTest.kt`（解码器、词法器、文法位置、词法诊断、LSP）、
-  `test/DslExpandTest.kt`（接口、regmap、插入位置、诊断归属、多文件）。
+- 测试：`test/syntax/DslWordTest.kt`（解码器、词法器、文法位置、词法诊断、LSP）、
+  `test/syntax/DslExpandTest.kt`（接口、regmap、插入位置、诊断归属、多文件）。
 
 ## 路线
 

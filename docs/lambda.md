@@ -1,6 +1,6 @@
 # Lambda 与函数值规定（已实现）
 
-lambda 与函数值为核心修订（core-revision §4.8、§4.5.3）的一部分；
+**当前状态：已实现。** lambda 与函数值为核心修订（core-revision §4.8、§4.5.3）的一部分；
 本文是按该修订整理后的现行规定。
 当前实现已覆盖函数类型语法、具名函数值、lambda、捕获、`leave`、颜色推断以及非局部 `return`/`fail`；
 具体实现策略与已知限制见文末「实现备注」。
@@ -214,21 +214,21 @@ lambda 不是循环跳转的边界，具名函数才是：
 - 具名函数值通过生成的适配器转换成同一 `(void* env, params...)` ABI。带 `var` 参数或带 `mark` 的函数不能作为值。
 - LLVM 后端的非局部出口使用目标函数栈上的 `NlRet` 帧和模块内 pending 标记；调用点检查后沿调用链返回零值，目标帧消费真实结果并完成清理与写回。
 - 跨 lambda 的 `break`/`continue` 复用同一通道：目标循环所在帧为被指向的循环在入口分配控制帧 `{pending, kind}`，指针经各层 lambda 的 env 转发（`CoreLambdaExpr.forwardLoops` 列出要转发的循环，`CoreWhileStmt.loopId` 标识循环）；调用点的接力检查先查本帧活动循环的控制帧（由内向外），命中则释放并跳到出口/步进。没有被跨 lambda 指向的循环不分配控制帧，调用点也不生成对应分支（零开销）；局部 `break`/`continue` 仍是结构化跳转，不经过这条通道。
-- `test/LambdaTest.kt` 覆盖语法、类型、捕获、颜色、存储、返回、`leave`、非局部 `return`/`fail`、非局部退出的位置纪律（具名函数实参 / 回调在具名函数之间的转交 / 只被直接调用的局部 `val` / 逃逸拒绝）与诊断拒绝；
-- `test/ClosureCaptureTest.kt` 覆盖捕获的 env 布局（`Result` / 128 位 / 动态界视图、载荷所有权、栈闭包、捕获顺序确定），`test/LowClosureTest.kt` 断言 Low 层的槽位与 drop 结构；
-- `test/LoopLabelTest.kt` 覆盖跨 lambda 的 `break`/`continue`（多层数、带标签、目标循环在外层 lambda 内、`while true` 的发散性）；
-- `test/LlvmNonLocalExitTest.kt` 覆盖 LLVM 后端的非局部出口清理、目标 `var` 参数提交/回滚，以及被展开的中间函数不提交 `var` 写回；
-- `test/ResultTest.kt` 覆盖立即处理契约随函数值保留。
-- `test/ParseRecoveryTest.kt` 覆盖块内函数声明：各语句块位置与 `fun`/`def`/`act` 恰报一条未实现诊断（无语法错误、无级联）、非函数声明仍是「声明不能出现在块内」、lenient 装载保留 `DeclStmt` 与外层函数体。
-- `test/LlvmEndToEndTest.kt` 使用固定期望输出运行全部示例；
-- `test/LlvmSemanticsTest.kt` 补充 LLVM 端到端语义用例。
-- `test/LlvmSanitizerTest.kt` 用 LLVM ASan pass 插桩 IR，再链接 gcc 的 ASan 运行时，覆盖全部示例以及 COW、可失败 `var` 回滚
+- `test/sema/LambdaTest.kt` 覆盖语法、类型、捕获、颜色、存储、返回、`leave`、非局部 `return`/`fail`、非局部退出的位置纪律（具名函数实参 / 回调在具名函数之间的转交 / 只被直接调用的局部 `val` / 逃逸拒绝）与诊断拒绝；
+- `test/sema/ClosureCaptureTest.kt` 覆盖捕获的 env 布局（`Result` / 128 位 / 动态界视图、载荷所有权、栈闭包、捕获顺序确定），`test/backend/LowClosureTest.kt` 断言 Low 层的槽位与 drop 结构；
+- `test/sema/LoopLabelTest.kt` 覆盖跨 lambda 的 `break`/`continue`（多层数、带标签、目标循环在外层 lambda 内、`while true` 的发散性）；
+- `test/backend/LlvmNonLocalExitTest.kt` 覆盖 LLVM 后端的非局部出口清理、目标 `var` 参数提交/回滚，以及被展开的中间函数不提交 `var` 写回；
+- `test/sema/ResultTest.kt` 覆盖立即处理契约随函数值保留。
+- `test/syntax/ParseRecoveryTest.kt` 覆盖块内函数声明：各语句块位置与 `fun`/`def`/`act` 恰报一条未实现诊断（无语法错误、无级联）、非函数声明仍是「声明不能出现在块内」、lenient 装载保留 `DeclStmt` 与外层函数体。
+- `test/backend/LlvmEndToEndTest.kt` 使用固定期望输出运行全部示例；
+- `test/backend/LlvmSemanticsTest.kt` 补充 LLVM 端到端语义用例。
+- `test/backend/LlvmSanitizerTest.kt` 用 LLVM ASan pass 插桩 IR，再链接 gcc 的 ASan 运行时，覆盖全部示例以及 COW、可失败 `var` 回滚
 - Result/`or`/`match`、闭包捕获和非局部出口；
 - 缺少 `opt`/clang/gcc ASan 工具链时跳过。
 - `or` 的所选载荷所有权归属表达式结果，Obj/Res 结果会在使用点释放，避免成功值和 fallback 泄漏。
-- `test/CoreAstTest.kt` 检查 surface AST 到 Core AST 的去糖边界、lambda 元数据/捕获保留、声明与函数体分离、CoreLastUse 的 move 判定
+- `test/core/CoreAstTest.kt` 检查 surface AST 到 Core AST 的去糖边界、lambda 元数据/捕获保留、声明与函数体分离、CoreLastUse 的 move 判定
 - 以及 CoreVerifier 对未解析名字的拒绝；
-- `test/CoreLastUseTest.kt` / `test/CoreFailOrderTest.kt` / `test/CoreUniqTest.kt` 断言 Core 分析结果和唯一变体生成。
+- `test/core/CoreLastUseTest.kt` / `test/core/CoreFailOrderTest.kt` / `test/core/CoreUniqTest.kt` 断言 Core 分析结果和唯一变体生成。
 - LLVM 后端只消费 Low（经 `CoreToLow`），CoreLastUse/CoreFailOrder/CoreUniq 在下降前运行。
 - 整体流程见 [Core AST 与去糖](core-ast.md)。
 

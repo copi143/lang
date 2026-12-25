@@ -30,7 +30,12 @@ Source
   -> Monomorphize（泛型模板 -> 实例体：深拷贝、类型替换、身份分派解析）
   -> RecastOptimize（构建期已证明的内建等价规则，见 docs/recast.md）
   -> CheckedArithmetic（@checked 局部值域与数组下标证明及检查消除，见 docs/checked-arithmetic.md）
-  -> Stackify / CallGraph / StackifyLambda / Versionize / SlotResolve / NoHeap（栈化决策、调用事实、版本化决策、绑定身份、@mem 契约验证；形态保持 Monomorphic）
+  -> FfiPermissionCheck（ffi 调用点的 @notAlias 实参按 AliasFlow 别名组检查，见 docs/pointer-safety.md §3.2）
+  -> FieldWriteFusion（盒内值元素续写的三语句下降产物融合为单字段写）
+  -> EscapeAnalysis（值 struct 构造点的逃逸判定与小对象分层，结果写入 CoreProgram.stackPlaced；下降层尚未消费）
+  -> Stackify / CallGraph / StackifyLambda / Versionize（栈化决策、调用事实、版本化决策；形态保持 Monomorphic）
+  -> MemoryFlow（盒初始化数据流验证，见 docs/pointer-safety.md §3.1）
+  -> SlotResolve / NoHeap（绑定身份、@mem 契约验证）
   -> CoreLastUse（Core 上的末次使用分析）
   -> CoreFailOrder（Core 上的失败回滚分析）
   -> CoreUniq（Core 上的唯一性数据流分析；输出边界验证最终 Analyzed）
@@ -107,6 +112,9 @@ CoreEval 结束后递归扫描表达式、函数签名、函数值引用及导�
 - 顶层函数声明、struct/variant/const/mark 声明继续复用 surface 声明和类型节点
 - lambda 的颜色、返回类型和函数类型复制到 `CoreLambdaExpr`；捕获转成显式 `CoreCapture`，并分配稳定 `frameId`，同时记录 `exitTarget` 和 `inlinePolicy`
 - `CoreFunction.immediate` 保留 `T or E` 必须立即处理与可存储普通 `Result` 的区别，不能只从擦平后的 `SemaType.Or` 反推
+- `assert cond` 下降为 `CoreMultiBranch`：条件为真的一臂为空，另一臂是 `CoreTrapExpr("assertion failed")`；后端把它生成为 trap
+- `while cond invariant(inv) { … }` 把 `inv` 存入 `CoreWhileStmt.invariant`，并在循环体顶部插入同一条 `assert`；`@checked` 上下文里归纳验证通过后，`CheckedArithmetic` 删除这条断言
+- 盒内值元素的续写（`box[].x = e`）下降为读改写三语句：`val t = box[]`、`t.x = e`、`box[] = t`（临时名形如 `<rw@…>`，Check 已置 `readModifyWrite`）；其后的 `FieldWriteFusion` 把这三语句融合为单字段写
 - 作用域内从未被写入（无赋值 / 无 `rw` 实参 / 无 `with pin`）的普通 `var` 绑定由 Check 标记 `effectivelyVal`，Desugar 降级为 `BindKind.Val`，让 `Stackify` / `StackifyLambda` / `BoundsProve` / `NoHeap` 直接受益
 - Check/ValueFlow 证明的整数半开区间 `[lo, hi)` 经 `provenRange` / `indexRange` / `startRange` / `endRange` 透传到 Core（`LowerFor` 与 `Monomorphize` 同步保留），由 `BoundsProve`（含 `Versionize` F3-D 可信版本判定）消费以消除定长数组、`array(k)`、数组字面量及非负起点归纳循环的边界检查（循环/分支/下标子式重绑与 `rw` 实参均保守失效）
 
@@ -232,20 +240,20 @@ verify(outputForm, "after <pass>")
 
 ## 测试
 
-- `test/CoreAstTest.kt`：验证表达式包装被去掉、lambda 元数据保留、声明和函数体分离、CoreLastUse 的 move 判定、CoreVerifier 能拒绝未解析名字。
-- `test/AnfTest.kt`：验证嵌套调用参数被拆成原子、`&&` 右侧保持条件求值、`while` 条件不被提升到循环外。
-- `test/LowerIfTest.kt`：验证 `if` 表达式下降成零初始化临时变量 + `CoreMultiBranch`。
-- `test/LowerForTest.kt`：验证范围 for 和 for-in 下降成 `CoreScopeStmt` + `CoreWhileStmt`。
-- `test/MultiBranchTest.kt`：验证连续 `if / else if / else` 合并成 `CoreMultiBranch`。
-- `test/MatchLowerTest.kt`：验证 `match` 下降成 `CoreMultiBranch`，并生成 tag 和借用载荷绑定。
-- `test/LowerCatchTest.kt`：验证 `or` 下降成 err tag 检查、`or fail` 重抛错误载荷，以及 `fail` 变成 `CoreExitStmt(Fail)`。
-- `test/CoreLastUseTest.kt`、`test/CoreFailOrderTest.kt`、`test/CoreUniqTest.kt`：
+- `test/core/CoreAstTest.kt`：验证表达式包装被去掉、lambda 元数据保留、声明和函数体分离、CoreLastUse 的 move 判定、CoreVerifier 能拒绝未解析名字。
+- `test/core/AnfTest.kt`：验证嵌套调用参数被拆成原子、`&&` 右侧保持条件求值、`while` 条件不被提升到循环外。
+- `test/core/LowerIfTest.kt`：验证 `if` 表达式下降成零初始化临时变量 + `CoreMultiBranch`。
+- `test/core/LowerForTest.kt`：验证范围 for 和 for-in 下降成 `CoreScopeStmt` + `CoreWhileStmt`。
+- `test/syntax/MultiBranchTest.kt`：验证连续 `if / else if / else` 合并成 `CoreMultiBranch`。
+- `test/core/MatchLowerTest.kt`：验证 `match` 下降成 `CoreMultiBranch`，并生成 tag 和借用载荷绑定。
+- `test/core/LowerCatchTest.kt`：验证 `or` 下降成 err tag 检查、`or fail` 重抛错误载荷，以及 `fail` 变成 `CoreExitStmt(Fail)`。
+- `test/core/CoreLastUseTest.kt`、`test/core/CoreFailOrderTest.kt`、`test/core/CoreUniqTest.kt`：
   在样本上断言 move 数量、violation、`skip` / `uniqueCalls`。
 - 和唯一变体生成。
 - 显式 mark 与 `T = mark` 的擦除不会造成运行时实参错位。
-- `test/CorePipelineTest.kt`：验证 pass 输出违反形态契约、相邻形态不连续、三个分析完成标记分别缺失、FailOrder / Uniq 结果缺项或多余。
+- `test/core/CorePipelineTest.kt`：验证 pass 输出违反形态契约、相邻形态不连续、三个分析完成标记分别缺失、FailOrder / Uniq 结果缺项或多余。
 - 非法帧词法归属、损坏的具体调用签名、残留身份分派与 ANF 复合操作数时，verifier 会以稳定不变量名拒绝。
-- `test/GenericTest.kt`：验证泛型实例的数组、`Result`、函数与指针复合形参推导、同键递归占位。
+- `test/sema/GenericTest.kt`：验证泛型实例的数组、`Result`、函数与指针复合形参推导、同键递归占位。
 - 显式 mark 与 `T = mark` 的边界擦除、对象域共享体及调用点具体类型恢复，以及泛型模板内 lambda 帧和词法退出目标的重映射。
-- `test/ContractTest.kt`：验证嵌套泛型调用在具体化后重新校验约束需求，且需求可沿未约束的外层模板传递，不能绕过契约能力检查。
+- `test/sema/ContractTest.kt`：验证嵌套泛型调用在具体化后重新校验约束需求，且需求可沿未约束的外层模板传递，不能绕过契约能力检查。
 - 现有 LLVM 语义、IR、非局部出口、示例和 ASan 测试覆盖 Core -> LLVM 的端到端行为。

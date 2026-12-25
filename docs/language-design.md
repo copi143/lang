@@ -509,9 +509,18 @@ struct 字段的 unit/never 元素（**零大小槽位未实施**——布局层
 ## 类型与表达式
 
 - 静态类型；
-  内建标量包括整数、浮点、布尔和字符，另有字符串、数组、struct、variant、函数及 `T or E`。
+  内建标量包括整数、浮点、布尔、三值逻辑 `tribool` 和字符，另有字符串、数组、struct、variant、函数及 `T or E`。
   数值类型为"N 位二进制数据 + 运算能力集"（按位/移位/算术三类，`==`/`!=` 永远可用）;**bool 是命题类型**,位于数值域之外:按位/移位/算术与数值转换一律拒绝数值解释(`true & false`、
   `true as i32` 均为类型错误),`&&`/`||` 是逻辑短路,`==`/`!=` 判等照常;表示统一在 Low 层完成(存储 i1,打印与 struct 字段槽按 i32 加宽)。
+  **tribool 是三值逻辑类型**：取值 `true`、`false`、`unknown`（`unknown` 的内建路径是 `%%logic.unknown`），位于数值域之外。
+  `!`、`&&`、`||` 按 Kleene 三值逻辑运算：`false && unknown` 得 `false`，`true || unknown` 得 `true`，`unknown` 参与其余组合时结果保持 `unknown`；
+  `&&`/`||` 短路，右操作数含副作用的诊断与 `bool` 是同一条；`==`/`!=` 产出 `bool`。
+  `tribool` 作 `match` 的 scrutinee 时以三个字面量为模式，穷尽性要求覆盖全部三个值（或模式与通配照常），`unknown` 模式只匹配 `tribool`。
+  `tribool` 直接作条件（`if`、`while`）被拒绝，条件写成 `t == true` 一类的比较。
+  `bool` 字面量常量在期望 `tribool` 的位置按值适配；`bool` 变量的隐式转换、数值转换（`as`/`to`/`bitcast`）与次序比较被拒绝。
+  `tribool` 是布局标量：可作 struct 字段、数组元素、`Map` 键、变体载荷、联合成员、泛型实参与 enum 表的列；
+  表示是 32 位整数编码 `0`/`1`/`2`（与 `bool` 的 `0`/`1` 对齐），`print` 输出 `true`、`false`、`unknown`。
+  覆盖测试：`test/sema/TriboolTest.kt`。
   类型转换在 Core 层按语义六分类(值保持/规范化/重解释/视图/无保证 + 正交的可失败维度),数值域规则与属性矩阵见 [类型转换体系](conversions.md)；
   整数为**任意宽度**（i2..i65536 / u2..u65536 全部平等——合法化/对齐/打印下沉给 LLVM;>64 位打印走按需生成的 `__print_bits{N}`;
   **数组元素按 2 的幂字节槽对齐**,i24 → 4 字节槽,元素位宽 >128 按 8 字节栅格存储（带显式对齐的宽访问）;
@@ -683,7 +692,11 @@ print(each(xs) { *x ->
 - 嵌套出现同名 lambda 标签直接报错。
 - 跨 lambda 退出的 lambda 必须被同步调用（与带非局部 `return` 的 lambda 同一逃逸限制）。
 - 声明与 lambda 可带前缀修饰：`@inline fun foo(...)` / `@inline { -> ... }`。
-- 注解名用普通标识符承载（不占用关键字）。已识别的注解：`inline`（强制内联策略）、`env`（隐式环境，见上节）、能力域 `normal`/`rawmem`/`syscall` 与运行时协议 `runtime`（见下文「能力域与底层通道」）、`mem`（内存契约）、`section`/`symbol`（`ffi val` 与 ffi 声明）、`when`（条件编译）、`noautofail`（禁用自动失败传播）、逃逸标记 `esc`/`own`/`end`/`borrow`（ffi 签名）；各注解的合法性由 Check 按种类核对。
+- 注解名用普通标识符承载（不占用关键字）。已识别的注解：`inline`（强制内联策略）、`env`（隐式环境，见上节）、能力域 `normal`/`rawmem`/`syscall` 与运行时协议 `runtime`（见下文「能力域与底层通道」）、`mem`（内存契约）、`section`/`symbol`（`ffi val` 与 ffi 声明）、`when`（条件编译）、`noautofail`（禁用自动失败传播）、逃逸标记 `esc`/`own`/`end`/`borrow`（ffi 签名）、
+  ffi 指针形参的权限注解 `readable`/`writable`/`notAlias`（见 [系统级编程](system-programming.md) §7.7）、
+  证明体系的 `checked`/`requires`/`ensures`（见 [Checked Arithmetic](checked-arithmetic.md)）、
+  JVM 后端的 `jvmPackage`（文件头）与 `jvmStatic`/`jvmMethod`/`jvmNew`（无体 ffi 声明，见下文 §FFI）、
+  文件头的 `lint`（按文件设置诊断级别，见下文「文件头」）；各注解的合法性由 Check 按种类核对。
 - 文件头注解列表（`@file [ @注解, … ]`，见下文「块语法」之后的「文件头」）另有 `lint`（按文件设置可调整诊断的级别）与 `jvmPackage`（JVM 后端把文件生成的类放进指定的 Java 包）。
 - `@inline` 写出即记录为强制内联策略（`InlinePolicy.ForceInline`）；
 - 强制内联（`InlineLambda` pass）处于未实施状态，`@inline` 以警告提示「本次未内联」，编译按普通调用/闭包处理。
@@ -711,7 +724,7 @@ print(each(xs) { *x ->
   点名拒绝：owner 未在本文件先声明（`未知的类型 …:静态成员的 owner 必须是本文件先声明的 struct 或 mark`）、成员重名或与实例字段同名（`重复的成员`）、
   身份类型的值（`静态成员是编译期常量,身份类型…是运行时对象`）、mark 类型的值（`标记不能作为静态成员值`）、
   省略类型成员之间的前向/自引用（`常量 A.b 在引用点尚未声明`）。静态成员与顶层常量一样不作 match 模式常量（模式只认字面量/变体/绑定）。
-  覆盖测试：`test/StaticValTest.kt`。
+  覆盖测试：`test/backend/StaticValTest.kt`。
 
 ## FFI
 
@@ -775,7 +788,7 @@ opaque StringBuilder = "java.lang.StringBuilder"    // 外部名：JVM 后端用
 实现通路：`opaqueDecl`（`LumosParser.g4`）→ `OpaqueDecl`（`src/ast/SharedDecl.kt`）→ `registerOpaqueDecl`
 （`src/sema/CheckOpaque.kt`，类型 `SemaType.Opaque`）→ `lowTypeOf` 得 `LowType.Ptr(null)`、`isObjSema`
 为 false（`src/core/lowering/CoreToLow.kt`）；JVM 侧 `JvmTypes.opaqueInternal`。
-覆盖测试：`test/OpaqueTypeTest.kt`。
+覆盖测试：`test/backend/OpaqueTypeTest.kt`。
 
 ### ffi 声明的 JVM 绑定
 
@@ -827,7 +840,7 @@ ffi fun append(sb: StringBuilder, s: string) -> StringBuilder
 实现通路：注解实参折常量（`literalizeDecl`）→ `Check.jvmBindingOf`（`src/sema/CheckJvmBinding.kt`，按
 `Check.backend` 分派签名域）→ `FunDecl.jvmBinding` → `CoreFunction.jvmBinding` → `JvmBindingGen`
 （`src/jvm/JvmBindingGen.kt`）；运行时辅助 `Rt.nonNull`、`Rt.checkBmp`、`Rt.trapOf`。
-覆盖测试：`test/JvmBindingTest.kt`。
+覆盖测试：`test/backend/JvmBindingTest.kt`。
 
 ## 指针与 pin
 
@@ -926,7 +939,8 @@ lumos 的 `[]` 是括号律的"取全体"实例、`[y]` 是"选一"——语言�
 ## 能力域与底层通道
 
 > 设计定稿；`@normal`/`@rawmem` 的强制表态、一致性校验、直呼/操作门禁与块语法已实现（`@runtime` 为运行时协议族，独立通道）。
-> `@syscall`（裸系统调用授予）已实现，见 [系统级编程](system-programming.md) §7.3。`@provides`/`@requires`/manifest 追踪仍未实施。
+> `@syscall`（裸系统调用授予）已实现，见 [系统级编程](system-programming.md) §7.3。`@provides`/`@requires`/manifest 追踪仍未实施
+（这里的能力域 `@requires` 与证明体系的前置条件契约 `@requires(cond)` 同名异义：后者已实现，只与 `@checked` 搭配，见 [Checked Arithmetic](checked-arithmetic.md) §4.1）。
 
 lumos 拒绝 Rust 式单一 `unsafe` 关键字——模糊 unsafe 下审计不可 grep、模块级保证不可追踪。
 替代方案是**具名能力域**：每个底层通道是一个独立的注解域，授予谁、谁使用、保证什么，全部可检索。
@@ -1067,7 +1081,7 @@ C 的 `size_t` 在包装层收窄为 i32（`as` 域检查），包装层本来�
 
 当前编译器实现核心子集；
 完整设计以本文档与各专题文档的定义为准。
-已支持 `fun`/`act`、`val`/`var` 绑定（身份机制见 §身份类型）、标量（任意宽度整数/浮点/bool/char）、
+已支持 `fun`/`act`、`val`/`var` 绑定（身份机制见 §身份类型）、标量（任意宽度整数/浮点/bool/tribool/char）、
 **unit(⊤)与 never(⊥)**（发散定型/分支统一/空 match/`*never`,见 §单位类型与空类型）、
 数组（动态与定长）、struct 与 **identity struct**、`mut[T]` 身份盒与元组（含逐元素提升与广播）、variant、**enum 数据表**、
 **struct/mark 静态成员常量（`val A.a` 与 `impl` 块；当前边界见「类型与表达式」）**、
@@ -1081,12 +1095,23 @@ C 的 `size_t` 在包装层收窄为 i32（`as` 域检查），包装层本来�
 不是返回值,非 Unit 返回必须保证发散出口(显式 return/fail;循环与缺 else 的 if 不构成出口兜底;
 match 全臂发散且控制流落不到其后时同判——末臂无守卫且必中:通配/绑定名,或 scrutinee 是 Result/bool)）、
 FFI（`ffi fun`/`ffi act`/`ffi struct`/**vararg 尾位**（`...: T` 同型与裸 `...`）、**不透明外部类型 `opaque`**、
-**ffi 声明的 JVM 绑定 `@jvmStatic`/`@jvmMethod`/`@jvmNew`**）、
+**ffi 声明的 JVM 绑定 `@jvmStatic`/`@jvmMethod`/`@jvmNew`**、
+**ffi 指针形参的权限注解 `@readable`/`@writable`/`@notAlias`**）、
 **能力域（ffi 声明 `@normal`/`@rawmem` 强制表态、直呼/操作门禁、能力域块）**、`with pin` 作用域、
 **env 隐式环境（`@env` 声明/传递闭包推导/`with XxxEnv` 遮蔽/act 入口纪律,穿参复用 var inout ABI）**、
 **括号律与 place**（`x[]` 取全体/`x[y]` 选一;`&T`/`&[T, N]`/`mut[T]` 句柄统一;原位写 act 门;FFI 数组视图）、
-**清单模式 CLI（run/build,build/bin 产物;rt.o 内容寻址缓存）**，
-以及 LLVM IR 后端。
+**项目层与标准库**（`lumos.project` 的清单装载与依赖图、`--manifest`、`use ::alias.*` 通配与 `pub use ::` 转发，
+见[项目清单规范](manifest.md)与[名字体系](name-system.md)；随编译器分发的 `resources/std`，清单写 `std = "default"`，
+见[系统级编程](system-programming.md) §6）、
+**清单模式 CLI（run/build,build/bin 产物;rt.o 内容寻址缓存）**、
+**编译期整数**（`int`/`sint`/`uint` 与编译期专用 `def`，见 §函数效果与调用「编译期整数与编译期专用 `def`」）、
+**证明体系**（`@checked` 局部值域证明与检查消除、`assert` 语句、`invariant` 循环不变量、`@requires`/`@ensures` 契约、
+数组下标边界证明与循环归纳，见 [Checked Arithmetic](checked-arithmetic.md)）、
+**Recast**（构建期证明的内建 Core 等价重写，见 [Recast](recast.md)）、
+**内存与别名的数据流事实**（`MemoryFlow` 盒初始化验证、`AliasFlow` 别名集，见[指针与别名安全](pointer-safety.md)）、
+**盒内值元素续写**（`box[].x = e` 下降为读改写，再由 `FieldWriteFusion` 融合为单字段写）、
+**IEEE 浮点值模型**（字面量、`def` 求值、运行时与两个后端执行同一套舍入、饱和与 NaN 规范化规则，见[类型转换体系](conversions.md)；JVM 上 `f128` 以 `double` 承载），
+以及 LLVM IR 后端与 JVM 字节码后端（`--emit-jvm`，见 [JVM 字节码后端](jvm-backend.md)）。
 
 **运行时驻留分层**：`resources/runtime` 的四象限——**`@runtime fun/act`**（运行时协议函数：符号直译供 callRt 直呼、
 类型域为完整 lumos 域（内部 ABI 是 `Obj*`）、不导出、
@@ -1099,7 +1124,7 @@ rt_fabs/rt_put_ascii/rt_print_bool/rt_print_f64 族）；
 `@symbol("c_name")` 覆盖外部符号名，导入/导出同一通道——见 [系统级编程](system-programming.md) §7.2）。
 装载层：IR 前置拼接，`@global` 字符串常量按资源重命名，declare 全文去重（LLVM 拒绝重复 declare，与 C 不同）。
 rt.c 的 C 永驻层收缩为对象模型账本（alloc/rc/COW/构造原语/deep_eq）；
-泛型容器库待 `::std` 装载接线。
+集合类设施由随编译器分发的 `::std` 承担（`std.collections`，见[系统级编程](system-programming.md) §6），语言与内建名录保持不含通用容器。
 `.lm` 段与 rt.c 的同名接管由 rtSigs 对照测试锁定（双向完备，漂移即红）。
 具体限制以编译器诊断、测试和 `LumosParser.g4`/`LumosLexer.g4` 为准。
 
@@ -1107,7 +1132,10 @@ rt.c 的 C 永驻层收缩为对象模型账本（alloc/rc/COW/构造原语/deep
 `CoreEval` 解释执行 def 的编译期调用点/常量引用，`LowerFor` 把 `for` 下降成带作用域的 `while`，`Anf` 做 let 规范化并显式化值流，
 `LowerIf` 把表达式形式的 `if` 下降成临时变量和 `CoreMultiBranch`，`FlattenBranches` 把嵌套的多分支链合并成扁平结构，
 `LowerMatch` 把 `match` 也下降成 `CoreMultiBranch`，`LowerCatch` 把 `or` / `fail` 下降成显式 tag 检查和失败出口，
-`Monomorphize` 展开泛型模板并解析契约身份分派，`Stackify` 做栈化决策（不逃逸的纯标量聚合打 `stackSlot` 标记，JVM 系统属性 `lang.opt.stackify=false` 可关；
+`Monomorphize` 展开泛型模板并解析契约身份分派，
+`RecastOptimize` 应用构建期已证明的内建等价规则，`CheckedArithmetic` 为 `@checked` 函数插入运行时检查并消除可证的检查，
+`FfiPermissionCheck` 用别名事实检查 ffi 调用点的 `@notAlias` 实参，`FieldWriteFusion` 把盒内值元素续写融合为单字段写，
+`EscapeAnalysis` 判定值 struct 构造点是否逃逸，`Stackify` 做栈化决策（不逃逸的纯标量聚合打 `stackSlot` 标记，JVM 系统属性 `lang.opt.stackify=false` 可关；
 逃逸白名单由 CoreVerifier 契约验证，栈化开关两态的差分锁定行为等价），`SlotResolve` 给每个值绑定发函数内唯一的绑定身份（slotId）并把名字使用点解析到绑定——全管线的分析表与发射槽表都按身份键而非名字键（影子绑定同名不同槽，按名字键会混用内外层）；`CoreOwnership` 在 Core 上统一执行末次使用、失败回滚与唯一性分析（三投影共享宿主状态，解析复用 SlotResolve 的身份），
 `CoreVerifier` 按阶段契约验证内部不变量，LLVM 后端只消费 Low（经 `CoreToLow -> LowCheck -> LowToLlvm`；
 栈化执行与字段访问的布局透明化内联都在 CoreToLow）。
@@ -1132,13 +1160,13 @@ mark 已有运行时擦除和只能 val 使用的测试。
   、一般容器
   、进程退出清理模式
   、**能力域的 `@provides`/`@requires`/manifest 追踪（`@normal`/`@rawmem` 的强制表态
-  、门禁与块语法已实现；`@abi` 留位未注册
+  、门禁与块语法已实现；`@abi` 留位未注册；能力域 `@requires` 与已实现的证明体系契约 `@requires(cond)` 同名异义，见 §能力域与底层通道）
   ），
   
   **env 的 LSP 推导结果显示与 lambda/契约实现的 env 支持（核心机制已实现：@env 声明/推导/with 遮蔽/act 入口纪律/泛型）**、
   **unit/never 的零大小槽位（struct 字段/数组元素/元组元素/mut[T] 元素,当前点名拒绝）
   与 `-> never` 声明位（函数值类型合法,声明位拒绝）**；
-  状态与路线见 §实现边界。变体载荷（任意宽度数值标量、bool、char 与对象元素）与对象数组均已实现，运行时存储形态见 [运行时对象模型](object-model.md)。
+  状态与路线见 §实现边界。变体载荷（任意宽度数值标量、bool、tribool、char、不透明外部类型与对象元素）与对象数组均已实现，运行时存储形态见 [运行时对象模型](object-model.md)。
 
 ## 已确立的语义基础
 

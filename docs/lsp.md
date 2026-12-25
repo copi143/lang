@@ -98,7 +98,7 @@ VS Code:任选一个通用 LSP 客户端扩展(如 `marioslab.vscode-lsp` 类),s
 - (已解决)常量初值被换行截断拖垮后续声明:`val N: i32 =` 之后直接换行、下一行起头一条声明时,
   解析器会把那条声明吞进初值、语法树从此脱轨。修复通道在等号后补占位值让声明就地收束
   (只报"表达式在换行处被中断"一条),lenient 装载下被截断的声明隔离为 UnsupportedDecl
-  (报"声明包含语法错误,已跳过该声明的检查"),其后的顶层声明照常检查(`test/LspTest.kt`
+  (报"声明包含语法错误,已跳过该声明的检查"),其后的顶层声明照常检查(`test/tooling/LspTest.kt`
   `brokenConstValueDoesNotAbortCheck`)。
 - 悬停/跳转的覆盖范围:引用面已覆盖,声明名本身的悬停不在当前范围;类型名(类型位置与
   构造点 `S#{...}`)的悬停/跳转经 Check 暴露的类型表(Program.typeSymbols)工作,
@@ -113,21 +113,21 @@ VS Code:任选一个通用 LSP 客户端扩展(如 `marioslab.vscode-lsp` 类),s
 
 ## 测试
 
-- `test/LspTest.kt`:录制客户端断言发布行为——打开/修改/关闭、UTF-16 换算(😀 同行
+- `test/tooling/LspTest.kt`:录制客户端断言发布行为——打开/修改/关闭、UTF-16 换算(😀 同行
   差 1)、依赖内存覆盖、依赖修改的跨文件失效、错误修复清空。
-- `test/CompletionTest.kt`:三上下文(普通/`.` 之后/`::` 之后)、前缀过滤、
+- `test/tooling/CompletionTest.kt`:三上下文(普通/`.` 之后/`::` 之后)、前缀过滤、
   sema 失败不阻断、字符串与注释内不补全、lambda 参数与 match 臂绑定可见。
-- `test/ProjectTest.kt`:项目层(单次依赖遍历/diamond/环/严格清单/版本门)、
+- `test/tooling/ProjectTest.kt`:项目层(单次依赖遍历/diamond/环/严格清单/版本门)、
   `use ::alias.*` 通配与模式改名、`pub use ::` 转发、LSP 清单模式与 `::` 补全。
-- `test/SemanticTokensTest.kt`:词法层在残缺代码上可用、函数声明/调用/内建、局部
+- `test/tooling/SemanticTokensTest.kt`:词法层在残缺代码上可用、函数声明/调用/内建、局部
   遮蔽内建仍标 variable、参数/类型注解/构造点/变体与 match 模式、UTF-16 列换算、
   delta 编码良构。
-- `test/SymbolQueryTest.kt`:悬停的结构化块、内建类型、局部/参数/函数/常量悬停、
+- `test/tooling/SymbolQueryTest.kt`:悬停的结构化块、内建类型、局部/参数/函数/常量悬停、
   跳转落点、类型名悬停与跳转、残缺代码不猜测、遮蔽取最内层。
-- `test/OwnershipHoverTest.kt`:函数局部绑定悬停显示 move 决策;函数名调用点无所有权段。
-- `test/ContractLspTest.kt`:契约引用位、身份分派调用点、限定式实现调用与泛型调用点的
+- `test/tooling/OwnershipHoverTest.kt`:函数局部绑定悬停显示 move 决策;函数名调用点无所有权段。
+- `test/tooling/ContractLspTest.kt`:契约引用位、身份分派调用点、限定式实现调用与泛型调用点的
   悬停与跳转。
-- `test/StaticValTest.kt` 的 `lspHoverDefinitionAndCompletion`:静态成员的悬停、跳转、
+- `test/backend/StaticValTest.kt` 的 `lspHoverDefinitionAndCompletion`:静态成员的悬停、跳转、
   类型名之后的成员补全与 `impl` 关键字。
 - 协议冒烟(python 构帧,stdin/stdout):initialize 握手 → didOpen 出诊断 →
   didChange 清空 → shutdown/exit 退出码 0;semanticTokens/full 端到端解码校验。

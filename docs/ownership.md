@@ -1,10 +1,10 @@
 # 所有权语义与求解器（部分实现）
 
-**当前状态：部分实现。
-** 本文规定语言级所有权契约与所有权求解器规格：所有权身份、所有权格、传递规则、求解器接口、诊断分层与 FFI 逃逸签名属设计定稿；
-`CoreLastUse`/`CoreUniq`/`CoreFailOrder` 三分析（`src/core/passes/`）与 Low 层 `LV(value, owned)`
+**当前状态：部分实现。** 本文规定语言级所有权契约与所有权求解器规格：所有权身份、所有权格、传递规则、求解器接口、诊断分层与 FFI 逃逸签名属设计定稿；
+`CoreLastUse`/`CoreUniq`/`CoreFailOrder` 三分析（`src/core/passes/`，合并为 `CoreOwnership`）与 Low 层 `LV(value, owned)`
 契约（`src/core/lowering/`）属已实现部分；
-所有权求解器、Low 层配对检查与 FFI 逃逸标记属未实施部分。
+Low 层 `retain`/`release` 配对检查（`src/low/LowCheck.kt`）与 FFI 逃逸标记（§7）已实现，各期的验收状态见 §9；
+循环携带变量的抬升（§5）属未实施部分。
 当前实现的引用计数、存储形态与所有权约定见 [运行时对象模型与所有权](object-model.md)；
 语言对内存机制的独立性承诺见 [语言设计](language-design.md)「内存与优化边界」。
 
@@ -146,6 +146,8 @@ LSP 悬停显示所有权决策（已实现，见 §7 末尾）。
 标记只对指针通道 `&T`/`*T` 有意义、每槽至多一个）。返回借用指定源参数
 的 `borrow(src)` 形态属未实现设计。
 
+同一参数位上另有指针权限注解 `@readable`/`@writable`/`@notAlias`，陈述被调方对实参指向数据的访问方式与别名性；其中 `@notAlias` 与 `@esc`/`@own` 互斥。规则见[系统级编程](system-programming.md) §7.7。
+
 ### 7.2 逃逸窗口与结束调用
 
 1. 逃逸窗口由开窗动作（`@esc` 传参或 `@own` 传参）与关窗动作（结束调用）括成。
@@ -207,13 +209,13 @@ Low 层的 `retain`/`release` 配对检查（§9 期 1）是上述义务的下�
 
 | 期 | 内容 | 验收标准 |
 |---|---|---|
-| 1 | `LowCheck`（`src/low/LowCheck.kt`）补 `retain`/`release` 配对与支配粗检 | 注入漏释放的测试 pass 被配对检查捕获；全量测试三轮通过。状态：已实现（测试 `test/LowOwnershipCheckTest.kt`） |
+| 1 | `LowCheck`（`src/low/LowCheck.kt`）补 `retain`/`release` 配对与支配粗检 | 注入漏释放的测试 pass 被配对检查捕获；全量测试三轮通过。状态：已实现（测试 `test/backend/LowOwnershipCheckTest.kt`） |
 | 2 | 三分析合并为统一数据流 | 三个投影与现有分析行为一致；examples 差分零变化。状态：已实现：`CoreOwnership` 合并 CoreLastUse/CoreUniq/CoreFailOrder 三投影，差分测试锁定一致；`CoreScopes` 共享作用域骨架 |
 | 3 | `已取址` 格与禁写规则；决策链转储（`lang.dump.ownership=true`） | `pin` 违规由分析判定；借用期间禁 COW skip；decision log 输出。状态：已实现：`CoreOwnership` 引入 `State.Borrowed` 格，`pin`/`deref` 产生借用，`writePoint` 禁 COW skip，决策链转储输出 |
 | 4 | FFI 逃逸标记与窗口配对；环路径警告 | FFI escapeMarker(borrow/esc/own/end) 语法/类型/语义/签名计划/校验已实现；逃逸窗口配对与环路径警告已集成进 CoreOwnership。状态：已实现 |
 | 5 | 显式 `move`/`borrow` 语法提案 | 已裁决：不引入，详见 docs/move-borrow-syntax.md |
 
-现有验证通道：examples 差分（`test/ExamplesBehaviorTest.kt`）、ASan/LSan（`test/LlvmSanitizerTest.kt`，重型测试，工具链缺失时跳过）。
+现有验证通道：examples 差分（`test/examples/ExamplesBehaviorTest.kt`）、ASan/LSan（`test/backend/LlvmSanitizerTest.kt`，重型测试，工具链缺失时跳过）。
 
 
 ## 10. 未选择方案

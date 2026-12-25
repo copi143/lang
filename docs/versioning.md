@@ -6,7 +6,7 @@
 形参穿的写在被调内按值域语义发 `rt_cow`——调用方唯一时 rt 内部直通
 （仅不透明调用开销），共享时是语义必需物；彻底消除需要把调用点的唯一性
 证明传进被调（unique 版本 + 实参引用转移），与 flat/const/trusted 并列
-的候选（`test/RcDumbCodeTest.kt` 锁现状语义：局部唯一写已跳过、共享写
+的候选（`test/regression/RcDumbCodeTest.kt` 锁现状语义：局部唯一写已跳过、共享写
 保留、var 穿写行为正确）。`@mem` 契约对版本化的约束（L1 强制 flat、L2 约束
 驱动 flat）见 [mem.md](mem.md)；栈化（版本的实参侧前提）见
 `src/core/passes/Stackify.kt`。
@@ -63,6 +63,14 @@ struct 参数按字段拆标量传递——**装箱点变分派点**。
 
 与 flat/常量版本同属“一函数一套版本机制”，三者互斥（v1 不叠加）。
 
+另一条进入判定的前提来自 `@checked` 函数的 `@requires` 前置条件：
+`Versionize.requiresRanges` 在注入了版本化长度事实（数组参数 → 调用方实参的 `k`）
+的环境里逐条收窄前置条件，两端有限的区间作为参数区间前提传给
+`BoundsProve.proveWith`（如 `@requires(i < len(xs))` 收出 `i` 的下标区间）；
+运行时的入口检查验证前置条件，前提成立的路径上免检查由此成立。可信副本取自
+`CheckedArithmetic` 重写之后的函数体（它在管线里先于 `Versionize`），溢出检查与
+入口验证随体继承。见 [Checked Arithmetic](checked-arithmetic.md) §4。
+
 **候选排除：函数体含 lambda 不生成 trusted 版本**——判定载体是函数体
 副本（`TrustedCopy` 逐节点拷贝），lambda 的 frameId（NL 帧标识、CoreVerifier
 的 `core-unique-lambda-frame` 不变量）原样保留会撞帧 id 重复（ICE）；remap
@@ -72,7 +80,7 @@ flat 的“函数体无 lambda”同纪律）。
 ### 3.1 长度事实流：合流不误证（流安全）
 
 顺序遍历快照会误证（早期实现的真实漏洞，全部以"免检越界"收尾，
-`test/TrustedFlowSafetyTest.kt` 锁定）：分支合流点保留**后遍历分支**
+`test/regression/TrustedFlowSafetyTest.kt` 锁定）：分支合流点保留**后遍历分支**
 的长度、循环回边被忽略（第二轮迭代用首轮的事实）、分支内**影子绑定**
 （`if c { var xs = array(9) }`——外层 xs 不受影响）的事实泄漏出作用域、
 inout 重绑后事实不发失效（实测 `rebind(var xs)` 传播到调用方）。
@@ -128,10 +136,10 @@ F4 代价模型的第一块——后续把硬上限换成热度驱动的调度�
 | `trustedCallee` 标记不在判定集内 | `core-trusted-callee-local` | 边界可信调用点不在 Versionize 判定集内（实参非 array(k) 或下标不可证） |
 
 差分测试（开关两态行为一致）锁定等价性：栈化用
-`lang.opt.stackify=false`（`test/StackifyDiffTest.kt`），常量版本用
+`lang.opt.stackify=false`（`test/regression/StackifyDiffTest.kt`），常量版本用
 `lang.opt.constver=false`（关整个 Versionize——flat/常量/可信三家族，
-`test/ConstVersionTest.kt`、`test/TrustedVersionTest.kt` 与
-`test/TrustedFlowSafetyTest.kt` 的差分组）。
+`test/core/ConstVersionTest.kt`、`test/regression/TrustedVersionTest.kt` 与
+`test/regression/TrustedFlowSafetyTest.kt` 的差分组）。
 
 ## 7. 未选择方案
 

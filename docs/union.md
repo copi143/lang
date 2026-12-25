@@ -32,7 +32,7 @@ act main -> i32 {
   成员是集合，同一类型只出现一次——同一类型要表达两种含义请用具名 `variant`。
   重复写法 `(A | A | B)` 去重并由 lint `duplicate-union-member`（TYP-003，默认 Warning）提示；
   `(A | A)` 去重后不成联合，类型退化为 `A`（同一条 lint）。
-- **成员域**与变体载荷同域：数值标量（任意宽度）/bool/char，或对象（string/数组/struct/variant/闭包）。
+- **成员域**与变体载荷同域：数值标量（任意宽度）/bool/tribool/char，或对象（string/数组/struct/variant/闭包）。
   类型参数、`T or E`/`Result`、unit/never、mark、指针、身份盒不能作成员（第一版）。
 - **隐式加宽**：成员类型的值在期望联合处直接合法——下降为成员构造器调用，所有权与移动规则
   和显式构造一致。子联合的值可以给超联合（`(A | B)` 的值给 `(A | B | C)`，按成员重标记）。
@@ -101,5 +101,5 @@ act main -> i32 {
 - 成员本身是具名 variant 时按两级匹配：先按类型（`x: Io => …`），再按该 variant 的构造器。
 - `val`/`var` 绑定与参数位写 `T or E` 的既有纪律不变（RES-001 与硬错误），联合不受影响。
 
-验证：`./gradlew --offline test`。`test/UnionTypeTest.kt` 覆盖上述规则与运行行为；
+验证：`./gradlew --offline test`。`test/sema/UnionTypeTest.kt` 覆盖上述规则与运行行为；
 ASan 覆盖见重型测试 `LlvmSanitizerTest.unionWideningIsCleanUnderAsan`（`./gradlew heavyTest --offline`）。
