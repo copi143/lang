@@ -505,6 +505,15 @@ object Load {
             val globMap = HashMap<String, HashMap<String, String>>()
             val globPackageMap = HashMap<String, HashMap<String, String>>()
             val submodulesOf = done.values.associate { it.path to it.submodules }
+            val globalModuleImportsOf = HashMap<String, Map<String, String>>()
+            for (f in done.values) {
+                val moduleImports = LinkedHashMap<String, String>()
+                for ((alias, segs) in f.globalUses) {
+                    val target = resolveGlobalModule(f.path, segs)
+                    if (target != null) moduleImports[alias] = target.path
+                }
+                globalModuleImportsOf[f.path] = moduleImports
+            }
             for (f in done.values) {
                 val names = globMap.getOrPut(f.path) { HashMap() }
                 val packageNames = globPackageMap.getOrPut(f.path) { HashMap() }
@@ -545,6 +554,7 @@ object Load {
                     globPackageNames = globPackageMap[f.path] ?: emptyMap(),
                     submodules = submodulesOf[f.path] ?: emptyMap(),
                     globalUses = f.globalUses,
+                    globalModuleImports = globalModuleImportsOf[f.path] ?: emptyMap(),
                     annotations = f.fileAnnotations,
                 )
             }

@@ -911,6 +911,7 @@ class Check(
         val names = mutableSetOf<String>()
         names += fm.shortNames.keys
         fm.globalUses.forEach { (alias, path) -> if (globalResolve(path) != null) names += alias }
+        names += fm.globalModuleImports.keys
         names += fm.globNames.keys
         names += visibleGlobPackageNames(fm)
         currentPrelude()?.aliases?.forEach { (alias, path) -> if (globalResolve(path) != null) names += alias }
@@ -974,7 +975,11 @@ class Check(
 
     /** 当前文件的导入别名 → 目标模块;非别名返回 null。 */
     internal fun fileImport(alias: String): lumos.standard.parse.FileModule? =
-        currentFileKey?.let { k -> fileModules[k]?.imports?.get(alias)?.let { fileModules[it] } }
+        currentFileKey?.let { k ->
+            val fm = fileModules[k]
+            fm?.imports?.get(alias)?.let { fileModules[it] }
+                ?: fm?.globalModuleImports?.get(alias)?.let { fileModules[it] }
+        }
 
     /** 内部名的归属文件键(mN$x 按 N 找装载文件;入口名归入口)。 */
     internal fun ownerFileOf(name: String): String? {

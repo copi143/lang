@@ -51,6 +51,9 @@ data class Manifest(
 
         /** 本地路径依赖(相对清单目录)。 */
         data class Local(val dir: Path) : Dep
+
+        /** 随编译器分发的内建包（当前仅 std = "default"）。 */
+        data object Bundled : Dep
     }
 
     companion object {
@@ -153,8 +156,12 @@ data class Manifest(
                 }
                 when (v) {
                     is MiniToml.Value.Str -> {
-                        // 省略写法("0.4" = 别名即库名)/ 显式("lib:1.0")。
+                        // 省略写法("0.4" = 别名即库名)/ 显式("lib:1.0")/ 随编译器分发的 std。
                         val spec = v.text
+                        if (spec == "default") {
+                            deps[alias] = Dep.Bundled
+                            continue
+                        }
                         val dep = when {
                             spec.contains(':') -> {
                                 val lib = spec.substringBefore(':')

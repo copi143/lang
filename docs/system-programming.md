@@ -306,21 +306,22 @@ error: 断言 alloc = "none" 失败
 ### 6.1 划分规则
 
 留在内建的设施满足两个条件之一：编译器必须亲自生成其代码；lumos 语言
-表达能力覆盖不了它。其余设施一律出库。
+表达能力覆盖不了它。已入内建名录的设施保留在内建，std 只承载内建之外的标准设施。
 
-| 留在内建 | 出库到 std 或普通库 |
+| 留在内建 | std 或普通库 |
 |---|---|
-| RC 运行时（编译器生成其调用） | `print`、`format`（经 `ffi` 调 `lm_write`） |
-| `*T`、volatile 读写、`@mem`/`@rawmem` 检查 | 字符串格式化、IO 包装 |
-| `Result`/`or`/`fail`/`check` 机制 | 集合、算法 |
-| 算术、比较、内存原语调用 | 日志（经 `ffi` 调 `lm_dbgmsg`） |
-| `ffi` 机制本身 | 文件、线程、网络（libc 系 env 专属） |
+| RC 运行时（编译器生成其调用） | `format`（经 `ffi` 调 `lm_write`） |
+| `print`、text/num/array 等已入内建名录的函数 | 字符串格式化、IO 包装 |
+| `*T`、volatile 读写、`@mem`/`@rawmem` 检查 | 集合、算法 |
+| `Result`/`or`/`fail`/`check` 机制 | 日志（经 `ffi` 调 `lm_dbgmsg`） |
+| 算术、比较、内存原语调用 | 文件、线程、网络（libc 系 env 专属） |
+| `ffi` 机制本身 | — |
 
-### 6.2 迁移标注约定
+### 6.2 内建与 std 的边界
 
-出库候选以机器可检的注释标记 `// [std-migrate]` 标注在声明处（当前：
-`BuiltinFuncs.kt` 的 text/num/array 纯库函数群），std 包落地时按标记
-逐批迁出并更新引用面。标注只登记意向，不改变任何现行行为。
+该内建的永远留在内建：已入内建名录的函数（`print`、text/num/array 等）不在 std
+重复实现，也不做“迁出内建名录”的迁移。std 只承载内建之外的标准设施；当前已落地
+`resources/std`（`std = "default"`），初始模块 `std.sys` 提供 syscall 封装。
 
 ### 6.3 std 的分发与声明
 
@@ -333,15 +334,23 @@ std = "default"          # 随编译器分发的版本
 # std = { path = "../std" }  # 本地目录
 ```
 
-- `"default"` 解析到编译器安装目录下的 `lib/std`，版本与编译器锁定。
+- `"default"` 解析到随编译器分发的 `resources/std` 包（打包进编译器资源），版本与编译器锁定；
+  当前初始模块为 `std.sys`（Linux x86_64 syscall 封装，按 `%%manifest.arch` 门控）。
 - 程序不声明 std 即零 std；无 std 的程序照常使用内建与 `@mem` 分级。
+- 当前 `std.sys` 封装 `syscall` 内建：提供 `raw`、`isError`/`errnoOf`/`errorCode`、
+  `SysError.errno(code)`，以及 `read`/`write`/`open`/`openat`/`close`、
+  `mmap`/`munmap`、`getpid`/`getuid` 等进程与身份查询、`nanosleep`/`clock_gettime`/
+  `getrandom`、`socket`/`bind`/`listen`/`accept`/`connect` 等常用调用；
+  失败统一翻译为 `SysError`，成功返回原始结果值。封装按 `%%manifest.arch == "amd64"`
+  门控（与 `syscall` 内建当前支持范围一致）。
 - 依赖引用审计：声明的依赖在装载闭包中零符号引用时，审计报 warning
   并点名清单位置；解析到未声明依赖的全局根前缀时，诊断提示在
   `[deps]` 中补充对应条目。
 
-### 6.3 std 的库内分层
+### 6.4 std 的库内分层
 
-std 按原语依赖分三层组织；分层是库代码的约定，编译器无感知：
+std 按原语依赖分三层组织；分层是库代码的约定，编译器无感知（当前初始包为扁平模块
+`std.sys`，后续按层扩展）：
 
 ```text
 std/

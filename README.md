@@ -85,6 +85,7 @@ act main -> i32 {
 ├── docs/                 # 语言设计与实现文档
 ├── examples/             # 可运行示例：no-manifest/（无清单）与 with-manifest/（有清单）
 ├── resources/runtime     # C 运行时（rt.c：引用计数 / 字符串 / 数组 / Map）与 .lm 内置运行时
+├── resources/std         # 随编译器分发的标准库包（std = "default"）
 ├── src/                  # Kotlin 编译器源码
 │   ├── antlr/            # ANTLR 文法（LumosParser.g4 / LumosLexer.g4）
 │   ├── standard/         # 前端：parse/（文法到前端 AST、use 装载图）、lowering/（去糖与 def 求值）

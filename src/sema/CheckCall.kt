@@ -139,8 +139,10 @@ internal fun Check.call(expr: CallExpr, allowImmediate: Boolean, expected: SemaT
         // receiver 是类型名(类型符号或 Result,无值/函数绑定遮蔽)时接管;
         // 否则落回模块别名/契约/UFCS 路径。
         val recvName = (direct.receiver as? NameExpr)?.name
-        if (recvName != null && isQualifiedTypeName(recvName, lookupQuiet(recvName))) {
-            typeQualifiedCall(recvName, direct.field, expr, expected)?.let { return it }
+        val recvSym = recvName?.let { lookupQuiet(it) }
+        if (recvName != null && isQualifiedTypeName(recvName, recvSym)) {
+            val typeName = (recvSym as? VariantTypeSymbol)?.name ?: recvName
+            typeQualifiedCall(typeName, direct.field, expr, expected)?.let { return it }
         }
         // 模块别名限定式:util.f(x) —— util 是当前文件的导入别名且无值名遮蔽。
         if (recvName != null && fileImport(recvName) != null) {

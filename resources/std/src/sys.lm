@@ -1,0 +1,209 @@
+/* std.sys: Linux x86_64 裸系统调用封装（syscall 内建之上的类型化/错误翻译层）。 */
+
+pub variant SysError {
+    errno(i32),
+}
+
+pub val O_RDONLY: i32 = 0
+pub val O_WRONLY: i32 = 1
+pub val O_RDWR: i32 = 2
+pub val O_CREAT: i32 = 64
+pub val O_TRUNC: i32 = 512
+pub val O_APPEND: i32 = 1024
+pub val O_CLOEXEC: i32 = 524288
+pub val AT_FDCWD: i32 = -100
+pub val PROT_READ: i32 = 1
+pub val PROT_WRITE: i32 = 2
+pub val MAP_PRIVATE: i32 = 2
+pub val MAP_ANONYMOUS: i32 = 32
+pub val CLOCK_REALTIME: i32 = 0
+pub val CLOCK_MONOTONIC: i32 = 1
+
+pub fun isError(r: u64) -> bool = r >= h'FFFF_FFFF_FFFF_F001
+
+pub fun errnoOf(r: u64) -> i32 = (0 - (r bitcast i64)) to i32
+
+pub fun errorCode(e: SysError) -> i32 {
+    return match e {
+        errno(code) => code
+    }
+}
+
+@when(%%manifest.arch == "amd64") {
+    @syscall pub act raw(n: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
+        return syscall(n, a0, a1, a2, a3, a4, a5)
+    }
+
+    prv act checked(n: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 or SysError {
+        val r = raw(n, a0, a1, a2, a3, a4, a5)
+        if isError(r) {
+            fail SysError.errno(errnoOf(r))
+        }
+        return r
+    }
+
+    pub act read(fd: i32, buf: u64, count: u64) -> u64 or SysError {
+        return checked(0, fd to u64, buf, count, 0, 0, 0) or fail
+    }
+
+    pub act write(fd: i32, buf: u64, count: u64) -> u64 or SysError {
+        return checked(1, fd to u64, buf, count, 0, 0, 0) or fail
+    }
+
+    pub act open(path: u64, flags: i32, mode: i32) -> i32 or SysError {
+        val r = checked(2, path, flags to u64, mode to u64, 0, 0, 0) or fail
+        return r to i32
+    }
+
+    pub act openat(dirfd: i32, path: u64, flags: i32, mode: i32) -> i32 or SysError {
+        val r = checked(257, dirfd to u64, path, flags to u64, mode to u64, 0, 0) or fail
+        return r to i32
+    }
+
+    pub act close(fd: i32) -> u64 or SysError {
+        return checked(3, fd to u64, 0, 0, 0, 0, 0) or fail
+    }
+
+    pub act dup2(oldfd: i32, newfd: i32) -> i32 or SysError {
+        val r = checked(33, oldfd to u64, newfd to u64, 0, 0, 0, 0) or fail
+        return r to i32
+    }
+
+    pub act pipe(fds: u64) -> u64 or SysError {
+        return checked(22, fds, 0, 0, 0, 0, 0) or fail
+    }
+
+    pub act fcntl(fd: i32, cmd: i32, arg: u64) -> u64 or SysError {
+        return checked(72, fd to u64, cmd to u64, arg, 0, 0, 0) or fail
+    }
+
+    pub act ioctl(fd: i32, req: u64, arg: u64) -> u64 or SysError {
+        return checked(16, fd to u64, req, arg, 0, 0, 0) or fail
+    }
+
+    pub act getcwd(buf: u64, size: u64) -> u64 or SysError {
+        return checked(79, buf, size, 0, 0, 0, 0) or fail
+    }
+
+    pub act chdir(path: u64) -> u64 or SysError {
+        return checked(80, path, 0, 0, 0, 0, 0) or fail
+    }
+
+    pub act mkdir(path: u64, mode: i32) -> u64 or SysError {
+        return checked(83, path, mode to u64, 0, 0, 0, 0) or fail
+    }
+
+    pub act unlink(path: u64) -> u64 or SysError {
+        return checked(87, path, 0, 0, 0, 0, 0) or fail
+    }
+
+    pub act readlink(path: u64, buf: u64, size: u64) -> u64 or SysError {
+        return checked(89, path, buf, size, 0, 0, 0) or fail
+    }
+
+    pub act stat(path: u64, buf: u64) -> u64 or SysError {
+        return checked(4, path, buf, 0, 0, 0, 0) or fail
+    }
+
+    pub act fstat(fd: i32, buf: u64) -> u64 or SysError {
+        return checked(5, fd to u64, buf, 0, 0, 0, 0) or fail
+    }
+
+    pub act getpid() -> u64 {
+        return raw(39, 0, 0, 0, 0, 0, 0)
+    }
+
+    pub act getppid() -> u64 {
+        return raw(110, 0, 0, 0, 0, 0, 0)
+    }
+
+    pub act gettid() -> u64 {
+        return raw(186, 0, 0, 0, 0, 0, 0)
+    }
+
+    pub act getuid() -> u64 {
+        return raw(102, 0, 0, 0, 0, 0, 0)
+    }
+
+    pub act geteuid() -> u64 {
+        return raw(107, 0, 0, 0, 0, 0, 0)
+    }
+
+    pub act getgid() -> u64 {
+        return raw(104, 0, 0, 0, 0, 0, 0)
+    }
+
+    pub act getegid() -> u64 {
+        return raw(108, 0, 0, 0, 0, 0, 0)
+    }
+
+    pub act kill(pid: i32, sig: i32) -> u64 or SysError {
+        return checked(62, pid to u64, sig to u64, 0, 0, 0, 0) or fail
+    }
+
+    pub act sched_yield() -> u64 or SysError {
+        return checked(24, 0, 0, 0, 0, 0, 0) or fail
+    }
+
+    pub act exitGroup(code: i32) -> u64 or SysError {
+        return checked(231, code to u64, 0, 0, 0, 0, 0) or fail
+    }
+
+    pub act mmap(addr: u64, length: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> u64 or SysError {
+        return checked(9, addr, length, prot to u64, flags to u64, fd to u64, offset) or fail
+    }
+
+    pub act munmap(addr: u64, length: u64) -> u64 or SysError {
+        return checked(11, addr, length, 0, 0, 0, 0) or fail
+    }
+
+    pub act nanosleep(req: u64, rem: u64) -> u64 or SysError {
+        return checked(35, req, rem, 0, 0, 0, 0) or fail
+    }
+
+    pub act clock_gettime(clk: i32, ts: u64) -> u64 or SysError {
+        return checked(228, clk to u64, ts, 0, 0, 0, 0) or fail
+    }
+
+    pub act getrandom(buf: u64, len: u64, flags: i32) -> u64 or SysError {
+        return checked(318, buf, len, flags to u64, 0, 0, 0) or fail
+    }
+
+    pub act uname(buf: u64) -> u64 or SysError {
+        return checked(63, buf, 0, 0, 0, 0, 0) or fail
+    }
+
+    pub act socket(domain: i32, type: i32, protocol: i32) -> i32 or SysError {
+        val r = checked(41, domain to u64, type to u64, protocol to u64, 0, 0, 0) or fail
+        return r to i32
+    }
+
+    pub act bind(fd: i32, addr: u64, len: u64) -> u64 or SysError {
+        return checked(49, fd to u64, addr, len, 0, 0, 0) or fail
+    }
+
+    pub act listen(fd: i32, backlog: i32) -> u64 or SysError {
+        return checked(50, fd to u64, backlog to u64, 0, 0, 0, 0) or fail
+    }
+
+    pub act accept(fd: i32, addr: u64, len: u64) -> i32 or SysError {
+        val r = checked(43, fd to u64, addr, len, 0, 0, 0) or fail
+        return r to i32
+    }
+
+    pub act connect(fd: i32, addr: u64, len: u64) -> u64 or SysError {
+        return checked(42, fd to u64, addr, len, 0, 0, 0) or fail
+    }
+
+    pub act shutdown(fd: i32, how: i32) -> u64 or SysError {
+        return checked(48, fd to u64, how to u64, 0, 0, 0, 0) or fail
+    }
+
+    pub act sendto(fd: i32, buf: u64, len: u64, flags: i32, addr: u64, addrlen: u64) -> u64 or SysError {
+        return checked(44, fd to u64, buf, len, flags to u64, addr, addrlen) or fail
+    }
+
+    pub act recvfrom(fd: i32, buf: u64, len: u64, flags: i32, addr: u64, addrlen: u64) -> u64 or SysError {
+        return checked(45, fd to u64, buf, len, flags to u64, addr, addrlen) or fail
+    }
+}

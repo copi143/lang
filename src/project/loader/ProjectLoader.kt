@@ -1,5 +1,6 @@
 package lumos.project.loader
 
+import lumos.project.BundledStd
 import lumos.project.Manifest
 import lumos.project.ModuleId
 import lumos.project.PackageId
@@ -89,6 +90,17 @@ class ProjectLoader(
                             manifestCache[depKey]
                         } else {
                             loadManifestFile(depManifestPath, diagnostics).also { manifestCache[depKey] = it }
+                        } ?: continue
+                        depIds[alias] = visit(sub)
+                    }
+
+                    is Manifest.Dep.Bundled -> {
+                        val bundledManifest = BundledStd.materialize(fs)
+                        val depKey = fs.toAbsoluteNormalized(bundledManifest).toString()
+                        val sub = if (manifestCache.containsKey(depKey)) {
+                            manifestCache[depKey]
+                        } else {
+                            loadManifestFile(bundledManifest, diagnostics).also { manifestCache[depKey] = it }
                         } ?: continue
                         depIds[alias] = visit(sub)
                     }

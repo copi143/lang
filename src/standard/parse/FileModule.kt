@@ -49,6 +49,8 @@ data class FileModule(
     val submodules: Map<String, String> = emptyMap(),
     /** use :: 导入(本地别名 → :: 路径段;Check 解析时按清单语境注入)。 */
     val globalUses: Map<String, List<String>> = emptyMap(),
+    /** use :: 指向子模块时的模块别名(本地别名 → 目标模块键)。 */
+    val globalModuleImports: Map<String, String> = emptyMap(),
     /**
      * 文件头 `@file [ … ]` 里描述文件自身的注解(lumos.ast.Modifier)。批量类(能力域、@mem、@when)
      * 在建树时已并入各声明,不在此列;名字与实参由 Check 裁决,@lint 登记为本文件的诊断级别。
