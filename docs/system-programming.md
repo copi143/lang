@@ -321,7 +321,8 @@ error: 断言 alloc = "none" 失败
 
 该内建的永远留在内建：已入内建名录的函数（`print`、text/num/array 等）不在 std
 重复实现，也不做“迁出内建名录”的迁移。std 只承载内建之外的标准设施；当前已落地
-`resources/std`（`std = "default"`），初始模块 `std.sys` 提供 syscall 封装。
+`resources/std`（`std = "default"`），提供 syscall、I/O、文件、时间、文本、数学、
+集合、路径、格式化与随机数模块。
 
 ### 6.3 std 的分发与声明
 
@@ -335,12 +336,18 @@ std = "default"          # 随编译器分发的版本
 ```
 
 - `"default"` 解析到随编译器分发的 `resources/std` 包（打包进编译器资源），版本与编译器锁定；
-  当前初始模块为 `std.sys`（Linux x86_64 syscall 封装，按 `%%manifest.arch` 门控）。
+  当前模块：`std.sys`（Linux x86_64 syscall 封装，按 `%%manifest.arch` 门控）、
+  `std.io`（fd 字符串读写）、`std.fs`（文件与目录）、`std.time`（时钟与睡眠）、
+  `std.text`（文本处理）、`std.math`（整数数学）、`std.collections`（动态整数列表与数组算法）、
+  `std.path`（纯路径操作）、`std.fmt`（标量格式化）、`std.random`（确定性伪随机数）。
+  `std.io`/`std.fs`/`std.time` 依赖 `std.sys`，同样按 `%%manifest.arch == "amd64"` 门控；
+  其余模块为纯 Lumos 代码。
 - 程序不声明 std 即零 std；无 std 的程序照常使用内建与 `@mem` 分级。
 - 当前 `std.sys` 封装 `syscall` 内建：提供 `raw`、`isError`/`errnoOf`/`errorCode`、
   `SysError.errno(code)`，以及 `read`/`write`/`open`/`openat`/`close`、
   `mmap`/`munmap`、`getpid`/`getuid` 等进程与身份查询、`nanosleep`/`clock_gettime`/
-  `getrandom`、`socket`/`bind`/`listen`/`accept`/`connect` 等常用调用；
+  `getrandom`、`socket`/`bind`/`listen`/`accept`/`connect`、`rmdir`/`rename`/`lseek`/
+  `ftruncate` 等常用调用；
   失败统一翻译为 `SysError`，成功返回原始结果值。封装按 `%%manifest.arch == "amd64"`
   门控（与 `syscall` 内建当前支持范围一致）。
 - 依赖引用审计：声明的依赖在装载闭包中零符号引用时，审计报 warning
@@ -349,8 +356,8 @@ std = "default"          # 随编译器分发的版本
 
 ### 6.4 std 的库内分层
 
-std 按原语依赖分三层组织；分层是库代码的约定，编译器无感知（当前初始包为扁平模块
-`std.sys`，后续按层扩展）：
+std 按原语依赖分三层组织；分层是库代码的约定，编译器无感知（当前包为扁平模块，
+已包含上述模块；三层是后续目录整理约定）：
 
 ```text
 std/

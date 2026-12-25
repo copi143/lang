@@ -1,0 +1,77 @@
+/* std.fmt: 标量到字符串的格式化（print 内建之外的字符串构造）。 */
+
+pub fun boolToString(b: bool) -> string = if b { "true" } else { "false" }
+
+pub fun u64ToString(n: u64) -> string {
+    if n == 0'u64 {
+        return "0"
+    }
+    var v = n
+    var r = ""
+    while v > 0'u64 {
+        val d = (v % 10'u64) to i32
+        r = str(chr(48 + d)) + r
+        v = v / 10'u64
+    }
+    return r
+}
+
+pub fun i64ToString(n: i64) -> string {
+    if n == 0'i64 {
+        return "0"
+    }
+    val neg = n < 0'i64
+    val mag: u64 = if neg { 0'u64 - (n bitcast u64) } else { n bitcast u64 }
+    val r = u64ToString(mag)
+    if neg {
+        return "-" + r
+    }
+    return r
+}
+
+pub fun i32ToString(n: i32) -> string = i64ToString(n as i64)
+
+pub fun hexU64(n: u64) -> string {
+    if n == 0'u64 {
+        return "0"
+    }
+    var v = n
+    var r = ""
+    while v > 0'u64 {
+        val d = (v & 15'u64) to i32
+        val c = if d < 10 { 48 + d } else { 87 + d }
+        r = str(chr(c)) + r
+        v = v >> 4
+    }
+    return r
+}
+
+pub fun hexU32(n: u32) -> string = hexU64(n as u64)
+
+pub fun binU64(n: u64) -> string {
+    if n == 0'u64 {
+        return "0"
+    }
+    var v = n
+    var r = ""
+    while v > 0'u64 {
+        val d = (v & 1'u64) to i32
+        r = str(chr(48 + d)) + r
+        v = v >> 1
+    }
+    return r
+}
+
+pub fun octU64(n: u64) -> string {
+    if n == 0'u64 {
+        return "0"
+    }
+    var v = n
+    var r = ""
+    while v > 0'u64 {
+        val d = (v & 7'u64) to i32
+        r = str(chr(48 + d)) + r
+        v = v >> 3
+    }
+    return r
+}

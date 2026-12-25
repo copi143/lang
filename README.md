@@ -11,6 +11,7 @@
 - **值语义 struct**：字段直比，`==` 内容相等，拷贝产生独立值。
 - **tagged union**：variant 带标签的和类型，支持限定名构造与穷尽 match。
 - **数据表 enum**：编译期固定的行列表，首列 `name` 为主键，零载荷变体复用 flat variant 通道。
+- **标准库 std**：随编译器分发的普通依赖包，提供 syscall、I/O、文件、时间、文本、数学、集合、路径、格式化与随机数模块，见 [系统级编程](docs/system-programming.md) §6。
 - **错误处理**：`Result[T, E]` 可存储数据类型，返回位置的 `T or E` 要求调用方立即处理，`or`/`fail`/`as Result` 构成立即处理契约。
 - **lambda 与非局部退出**：捕获快照、颜色推断（fun/act）、`leave` 关键字、函数值存储/传参/返回/调用、非局部 `return`。
 - **显式所有权**：`val` / `var` / `rw` 参数，写回与回滚，末次使用分析（LastUse）、失败回滚（FailOrder）、唯一性数据流（Uniq）。

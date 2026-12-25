@@ -1,0 +1,184 @@
+/* std.text: 字符串组合工具（内建 len/substr/find/contains/upper/lower/trim 等之外的文本处理）。 */
+
+pub fun is_empty(s: string) -> bool = len(s) == 0
+
+pub fun trim_start(s: string) -> string {
+    val n = len(s)
+    var i = 0
+    while i < n {
+        val c = codepoint(s[i])
+        if c != 32 && !(c >= 9 && c <= 13) {
+            break
+        }
+        i += 1
+    }
+    return substr(s, i, n - i)
+}
+
+pub fun trim_end(s: string) -> string {
+    val n = len(s)
+    var e = n
+    while e > 0 {
+        val c = codepoint(s[e - 1])
+        if c != 32 && !(c >= 9 && c <= 13) {
+            break
+        }
+        e -= 1
+    }
+    return substr(s, 0, e)
+}
+
+pub fun split(s: string, sep: string) -> [string] {
+    var out: [string] = array(0)
+    if len(sep) == 0 {
+        return push(out, s)
+    }
+    var start = 0
+    var i = 0
+    while i <= len(s) - len(sep) {
+        if substr(s, i, len(sep)) == sep {
+            out = push(out, substr(s, start, i - start))
+            i += len(sep)
+            start = i
+        } else {
+            i += 1
+        }
+    }
+    out = push(out, substr(s, start, len(s) - start))
+    return out
+}
+
+pub fun lines(s: string) -> [string] {
+    val parts = split(s, "\n")
+    var out: [string] = array(0)
+    var i = 0
+    while i < len(parts) {
+        if i == len(parts) - 1 && parts[i] == "" {
+            break
+        }
+        var line = parts[i]
+        if len(line) > 0 && line[len(line) - 1] == \'0D {
+            line = substr(line, 0, len(line) - 1)
+        }
+        out = push(out, line)
+        i += 1
+    }
+    return out
+}
+
+pub fun joinStrings(parts: [string], sep: string) -> string {
+    var r = ""
+    var i = 0
+    while i < len(parts) {
+        if i > 0 {
+            r = r + sep
+        }
+        r = r + parts[i]
+        i += 1
+    }
+    return r
+}
+
+pub fun replace(s: string, old: string, new: string) -> string {
+    if len(old) == 0 {
+        return s
+    }
+    var r = ""
+    var start = 0
+    var i = 0
+    while i <= len(s) - len(old) {
+        if substr(s, i, len(old)) == old {
+            r = r + substr(s, start, i - start) + new
+            i += len(old)
+            start = i
+        } else {
+            i += 1
+        }
+    }
+    return r + substr(s, start, len(s) - start)
+}
+
+pub fun repeat(s: string, n: i32) -> string {
+    var r = ""
+    var i = 0
+    while i < n {
+        r = r + s
+        i += 1
+    }
+    return r
+}
+
+pub fun pad_left(s: string, width: i32, pad: char) -> string {
+    val n = len(s)
+    if n >= width {
+        return s
+    }
+    return repeat(str(pad), width - n) + s
+}
+
+pub fun pad_right(s: string, width: i32, pad: char) -> string {
+    val n = len(s)
+    if n >= width {
+        return s
+    }
+    return s + repeat(str(pad), width - n)
+}
+
+pub fun count(s: string, sub: string) -> i32 {
+    if len(sub) == 0 {
+        return 0
+    }
+    var c = 0
+    var i = 0
+    while i <= len(s) - len(sub) {
+        if substr(s, i, len(sub)) == sub {
+            c += 1
+            i += len(sub)
+        } else {
+            i += 1
+        }
+    }
+    return c
+}
+
+pub fun is_digit(c: char) -> bool {
+    val v = codepoint(c)
+    return v >= 48 && v <= 57
+}
+
+pub fun is_alpha(c: char) -> bool {
+    val v = codepoint(c)
+    return (v >= 65 && v <= 90) || (v >= 97 && v <= 122)
+}
+
+pub fun is_alnum(c: char) -> bool {
+    return is_digit(c) || is_alpha(c)
+}
+
+pub fun is_space(c: char) -> bool {
+    val v = codepoint(c)
+    return v == 32 || (v >= 9 && v <= 13)
+}
+
+pub fun compare(a: string, b: string) -> i32 {
+    val n = if len(a) < len(b) { len(a) } else { len(b) }
+    var i = 0
+    while i < n {
+        val ca = codepoint(a[i])
+        val cb = codepoint(b[i])
+        if ca < cb {
+            return -1
+        }
+        if ca > cb {
+            return 1
+        }
+        i += 1
+    }
+    if len(a) < len(b) {
+        return -1
+    }
+    if len(a) > len(b) {
+        return 1
+    }
+    return 0
+}

@@ -1,0 +1,55 @@
+/* std.time: 基于 std.sys 的时钟与睡眠封装（Linux x86_64）。 */
+
+use sys = "sys.lm"
+
+@when(%%manifest.arch == "amd64") {
+    @rawmem prv act allocPage() -> u64 or sys.SysError {
+        return sys.mmap(0, 4096, sys.PROT_READ | sys.PROT_WRITE, sys.MAP_PRIVATE | sys.MAP_ANONYMOUS, -1, 0) or fail
+    }
+
+    @rawmem prv act freePage(addr: u64) -> unit or sys.SysError {
+        sys.munmap(addr, 4096) or fail
+        return ()
+    }
+
+    @rawmem pub act nowNanos() -> i64 or sys.SysError {
+        val addr = allocPage() or fail
+        val p = (addr bitcast *u8) bitcast &[i64, 2]
+        sys.clock_gettime(sys.CLOCK_REALTIME, addr) or fail
+        val sec = p[0]
+        val nsec = p[1]
+        freePage(addr) or fail
+        return sec * 1000000000'i64 + nsec
+    }
+
+    @rawmem pub act monotonicNanos() -> i64 or sys.SysError {
+        val addr = allocPage() or fail
+        val p = (addr bitcast *u8) bitcast &[i64, 2]
+        sys.clock_gettime(sys.CLOCK_MONOTONIC, addr) or fail
+        val sec = p[0]
+        val nsec = p[1]
+        freePage(addr) or fail
+        return sec * 1000000000'i64 + nsec
+    }
+
+    pub act nowMillis() -> i64 or sys.SysError {
+        return (nowNanos() or fail) / 1000000'i64
+    }
+
+    pub act monotonicMillis() -> i64 or sys.SysError {
+        return (monotonicNanos() or fail) / 1000000'i64
+    }
+
+    @rawmem pub act sleepMillis(ms: i64) -> unit or sys.SysError {
+        if ms <= 0'i64 {
+            return ()
+        }
+        val addr = allocPage() or fail
+        val p = (addr bitcast *u8) bitcast &[i64, 2]
+        p[0] = ms / 1000'i64
+        p[1] = (ms % 1000'i64) * 1000000'i64
+        sys.nanosleep(addr, 0'u64) or fail
+        freePage(addr) or fail
+        return ()
+    }
+}

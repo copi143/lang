@@ -1,0 +1,131 @@
+/* std.fs: 基于 std.sys/std.io 的文件与目录封装（Linux x86_64）。 */
+
+use sys = "sys.lm"
+use io = "io.lm"
+
+@when(%%manifest.arch == "amd64") {
+    @rawmem prv act allocPage() -> u64 or sys.SysError {
+        return sys.mmap(0, 4096, sys.PROT_READ | sys.PROT_WRITE, sys.MAP_PRIVATE | sys.MAP_ANONYMOUS, -1, 0) or fail
+    }
+
+    @rawmem prv act putPath(addr: u64, path: string) {
+        val p = (addr bitcast *u8) bitcast &[u8, 4096]
+        val bs = bytes(path)
+        var i = 0
+        while i < len(bs) {
+            p[i] = bs[i] to u8
+            i += 1
+        }
+        p[len(bs)] = 0'u8
+    }
+
+    @rawmem pub act readFile(path: string) -> string or sys.SysError {
+        val pathAddr = allocPage() or fail
+        putPath(pathAddr, path)
+        val fd = sys.open(pathAddr, sys.O_RDONLY, 0) or fail
+        var out = ""
+        while true {
+            val chunk = io.readString(fd, 4096) or fail
+            if len(chunk) == 0 {
+                break
+            }
+            out = out + chunk
+        }
+        sys.close(fd) or fail
+        sys.munmap(pathAddr, 4096) or fail
+        return out
+    }
+
+    @rawmem pub act writeFile(path: string, data: string) -> unit or sys.SysError {
+        val pathAddr = allocPage() or fail
+        putPath(pathAddr, path)
+        val fd = sys.open(pathAddr, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 420) or fail
+        io.writeString(fd, data) or fail
+        sys.close(fd) or fail
+        sys.munmap(pathAddr, 4096) or fail
+        return ()
+    }
+
+    @rawmem pub act appendFile(path: string, data: string) -> unit or sys.SysError {
+        val pathAddr = allocPage() or fail
+        putPath(pathAddr, path)
+        val fd = sys.open(pathAddr, sys.O_WRONLY | sys.O_CREAT | sys.O_APPEND, 420) or fail
+        io.writeString(fd, data) or fail
+        sys.close(fd) or fail
+        sys.munmap(pathAddr, 4096) or fail
+        return ()
+    }
+
+    @rawmem pub act exists(path: string) -> bool {
+        val pathAddr = allocPage() or 0'u64
+        if pathAddr == 0'u64 {
+            return false
+        }
+        putPath(pathAddr, path)
+        val fd = sys.open(pathAddr, sys.O_RDONLY, 0) or -1
+        sys.munmap(pathAddr, 4096) or 0'u64
+        if fd >= 0 {
+            sys.close(fd) or 0'u64
+            return true
+        }
+        return false
+    }
+
+    @rawmem pub act makeDir(path: string, mode: i32) -> unit or sys.SysError {
+        val pathAddr = allocPage() or fail
+        putPath(pathAddr, path)
+        sys.mkdir(pathAddr, mode) or fail
+        sys.munmap(pathAddr, 4096) or fail
+        return ()
+    }
+
+    @rawmem pub act remove(path: string) -> unit or sys.SysError {
+        val pathAddr = allocPage() or fail
+        putPath(pathAddr, path)
+        sys.unlink(pathAddr) or fail
+        sys.munmap(pathAddr, 4096) or fail
+        return ()
+    }
+
+    @rawmem pub act removeDir(path: string) -> unit or sys.SysError {
+        val pathAddr = allocPage() or fail
+        putPath(pathAddr, path)
+        sys.rmdir(pathAddr) or fail
+        sys.munmap(pathAddr, 4096) or fail
+        return ()
+    }
+
+    @rawmem pub act renamePath(oldPath: string, newPath: string) -> unit or sys.SysError {
+        val oldAddr = allocPage() or fail
+        putPath(oldAddr, oldPath)
+        val newAddr = allocPage() or fail
+        putPath(newAddr, newPath)
+        sys.rename(oldAddr, newAddr) or fail
+        sys.munmap(oldAddr, 4096) or fail
+        sys.munmap(newAddr, 4096) or fail
+        return ()
+    }
+
+    @rawmem pub act changeDir(path: string) -> unit or sys.SysError {
+        val pathAddr = allocPage() or fail
+        putPath(pathAddr, path)
+        sys.chdir(pathAddr) or fail
+        sys.munmap(pathAddr, 4096) or fail
+        return ()
+    }
+
+    @rawmem pub act cwd() -> string or sys.SysError {
+        val addr = allocPage() or fail
+        val n = sys.getcwd(addr, 4096) or fail
+        val p = (addr bitcast *u8) bitcast &[u8, 4096]
+        var out: [i32] = array(0)
+        val count = if n > 0'u64 { (n - 1'u64) to i32 } else { 0 }
+        var i = 0
+        while i < count {
+            out = push(out, p[i] as i32)
+            i += 1
+        }
+        sys.munmap(addr, 4096) or fail
+        return str(out)
+    }
+}

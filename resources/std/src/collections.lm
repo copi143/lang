@@ -1,0 +1,170 @@
+/* std.collections: 动态整数列表与数组算法（数组原语 push/slice/concat 之外的组合）。 */
+
+pub variant ListError {
+    empty(i32),
+    outOfBounds(i32),
+}
+
+pub struct ListI32 {
+    buf: [i32],
+    len: i32,
+}
+
+pub fun newList() -> ListI32 {
+    return ListI32#{ buf: array(0), len: 0 }
+}
+
+pub fun listSize(xs: ListI32) -> i32 = xs.len
+
+pub fun listIsEmpty(xs: ListI32) -> bool = xs.len == 0
+
+pub fun listPush(rw xs: ListI32, x: i32) {
+    val cap = len(xs.buf)
+    if xs.len >= cap {
+        val n = if cap == 0 { 4 } else { cap * 2 }
+        var nbuf: [i32] = array(n)
+        for i in 0..xs.len {
+            nbuf[i] = xs.buf[i]
+        }
+        xs.buf = nbuf
+    }
+    xs.buf[xs.len] = x
+    xs.len = xs.len + 1
+}
+
+pub fun listPop(rw xs: ListI32) -> i32 or ListError {
+    if xs.len == 0 {
+        fail ListError.empty(0)
+    }
+    xs.len = xs.len - 1
+    return xs.buf[xs.len]
+}
+
+pub fun listGet(xs: ListI32, i: i32) -> i32 or ListError {
+    if i < 0 || i >= xs.len {
+        fail ListError.outOfBounds(0)
+    }
+    return xs.buf[i]
+}
+
+pub fun listSet(rw xs: ListI32, i: i32, x: i32) -> unit or ListError {
+    if i < 0 || i >= xs.len {
+        fail ListError.outOfBounds(0)
+    }
+    xs.buf[i] = x
+    return ()
+}
+
+pub fun listClear(rw xs: ListI32) {
+    xs.len = 0
+}
+
+pub fun listToArray(xs: ListI32) -> [i32] {
+    return slice(xs.buf, 0, xs.len)
+}
+
+pub fun listFromArray(xs: [i32]) -> ListI32 {
+    return ListI32#{ buf: slice(xs, 0, len(xs)), len: len(xs) }
+}
+
+pub fun listContains(xs: ListI32, x: i32) -> bool {
+    var i = 0
+    while i < xs.len {
+        if xs.buf[i] == x {
+            return true
+        }
+        i += 1
+    }
+    return false
+}
+
+pub fun listIndexOf(xs: ListI32, x: i32) -> i32 {
+    var i = 0
+    while i < xs.len {
+        if xs.buf[i] == x {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+pub fun listReverse(rw xs: ListI32) {
+    var i = 0
+    var j = xs.len - 1
+    while i < j {
+        val t = xs.buf[i]
+        xs.buf[i] = xs.buf[j]
+        xs.buf[j] = t
+        i += 1
+        j -= 1
+    }
+}
+
+pub fun listSort(rw xs: ListI32) {
+    var i = 1
+    while i < xs.len {
+        val key = xs.buf[i]
+        var j = i - 1
+        while j >= 0 && xs.buf[j] > key {
+            xs.buf[j + 1] = xs.buf[j]
+            j -= 1
+        }
+        xs.buf[j + 1] = key
+        i += 1
+    }
+}
+
+pub fun sum(xs: [i32]) -> i32 {
+    var r = 0
+    for x in xs {
+        r += x
+    }
+    return r
+}
+
+pub fun contains(xs: [i32], x: i32) -> bool {
+    for v in xs {
+        if v == x {
+            return true
+        }
+    }
+    return false
+}
+
+pub fun indexOf(xs: [i32], x: i32) -> i32 {
+    var i = 0
+    while i < len(xs) {
+        if xs[i] == x {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+pub fun reverse(xs: [i32]) -> [i32] {
+    var out: [i32] = array(len(xs))
+    var i = 0
+    while i < len(xs) {
+        out[i] = xs[len(xs) - 1 - i]
+        i += 1
+    }
+    return out
+}
+
+pub fun sort(xs: [i32]) -> [i32] {
+    var out = slice(xs, 0, len(xs))
+    var i = 1
+    while i < len(out) {
+        val key = out[i]
+        var j = i - 1
+        while j >= 0 && out[j] > key {
+            out[j + 1] = out[j]
+            j -= 1
+        }
+        out[j + 1] = key
+        i += 1
+    }
+    return out
+}

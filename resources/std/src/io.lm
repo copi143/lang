@@ -1,0 +1,88 @@
+/* std.io: 基于 std.sys 的字符串读写封装（print 内建之外的显式 fd I/O）。 */
+
+use sys = "sys.lm"
+
+@when(%%manifest.arch == "amd64") {
+    @rawmem prv act allocPage() -> u64 or sys.SysError {
+        return sys.mmap(0, 4096, sys.PROT_READ | sys.PROT_WRITE, sys.MAP_PRIVATE | sys.MAP_ANONYMOUS, -1, 0) or fail
+    }
+
+    @rawmem prv act freePage(addr: u64) -> unit or sys.SysError {
+        sys.munmap(addr, 4096) or fail
+        return ()
+    }
+
+    @rawmem pub act writeString(fd: i32, s: string) -> unit or sys.SysError {
+        val addr = allocPage() or fail
+        val p = (addr bitcast *u8) bitcast &[u8, 4096]
+        val bs = bytes(s)
+        var off = 0
+        while off < len(bs) {
+            var chunk = len(bs) - off
+            if chunk > 4096 {
+                chunk = 4096
+            }
+            var i = 0
+            while i < chunk {
+                p[i] = bs[off + i] to u8
+                i += 1
+            }
+            var written: u64 = 0
+            while written < (chunk to u64) {
+                val n = sys.write(fd, addr + written, (chunk to u64) - written) or fail
+                if n == 0'u64 {
+                    break
+                }
+                written += n
+            }
+            off += chunk
+        }
+        freePage(addr) or fail
+        return ()
+    }
+
+    @rawmem pub act writeLine(fd: i32, s: string) -> unit or sys.SysError {
+        writeString(fd, s) or fail
+        writeString(fd, "\n") or fail
+        return ()
+    }
+
+    @rawmem pub act readString(fd: i32, max: i32) -> string or sys.SysError {
+        if max <= 0 {
+            return ""
+        }
+        val limit = if max > 4096 { 4096 } else { max }
+        val addr = allocPage() or fail
+        val n = sys.read(fd, addr, limit to u64) or fail
+        val p = (addr bitcast *u8) bitcast &[u8, 4096]
+        var out: [i32] = array(0)
+        var i = 0
+        while i < (n to i32) {
+            out = push(out, p[i] as i32)
+            i += 1
+        }
+        freePage(addr) or fail
+        return str(out)
+    }
+
+    @rawmem pub act readLine(fd: i32) -> string or sys.SysError {
+        val addr = allocPage() or fail
+        val p = (addr bitcast *u8) bitcast &[u8, 4096]
+        var out: [i32] = array(0)
+        while true {
+            val n = sys.read(fd, addr, 1'u64) or fail
+            if n == 0'u64 {
+                break
+            }
+            val b = p[0] as i32
+            if b == 10 {
+                break
+            }
+            if b != 13 {
+                out = push(out, b)
+            }
+        }
+        freePage(addr) or fail
+        return str(out)
+    }
+}

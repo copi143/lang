@@ -97,6 +97,23 @@ pub fun errorCode(e: SysError) -> i32 {
         return checked(87, path, 0, 0, 0, 0, 0) or fail
     }
 
+    pub act rmdir(path: u64) -> u64 or SysError {
+        return checked(84, path, 0, 0, 0, 0, 0) or fail
+    }
+
+    pub act rename(oldPath: u64, newPath: u64) -> u64 or SysError {
+        return checked(82, oldPath, newPath, 0, 0, 0, 0) or fail
+    }
+
+    pub act lseek(fd: i32, offset: i64, whence: i32) -> i64 or SysError {
+        val r = checked(8, fd to u64, offset bitcast u64, whence to u64, 0, 0, 0) or fail
+        return r bitcast i64
+    }
+
+    pub act ftruncate(fd: i32, length: u64) -> u64 or SysError {
+        return checked(77, fd to u64, length, 0, 0, 0, 0) or fail
+    }
+
     pub act readlink(path: u64, buf: u64, size: u64) -> u64 or SysError {
         return checked(89, path, buf, size, 0, 0, 0) or fail
     }

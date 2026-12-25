@@ -345,7 +345,8 @@ prelude 层承担；`use "."` 由真实聚合文件替代。目录布局不规�
    路径前缀计算，嵌套清单取内层，
    库文件体内的 `::` 按库自己的清单解析）、registry 引用点名「随后」。
    `::std` 即普通别名（无特权）；随编译器分发的 `resources/std` 包已落地
-   （`std = "default"`，初始模块 `std.sys`：syscall 封装）。
+   （`std = "default"`，包含 `std.sys`、`std.io`、`std.fs`、`std.time`、`std.text`、
+   `std.math`、`std.collections`、`std.path`、`std.fmt`、`std.random` 模块）。
    `use vec = ::std.x.y` 导入形态已实现（`use ::std.sys` 指向子模块时得到模块别名）
    （装载记录别名 → 路径段,Check 解析时按清单语境注入文件根——优先级在
    显式短名之后、通导之前;函数/类型/构造三面）；`use ::alias.*` 通配/模式改名与
