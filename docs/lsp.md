@@ -33,7 +33,8 @@ VS Code:任选一个通用 LSP 客户端扩展(如 `marioslab.vscode-lsp` 类),s
 - **文档同步 Full**:每次 didOpen/didChange 编辑器推送全文,防抖 250ms 后全量
   `Load + Check`(文件小,单次检查毫秒级,增量解析不在当前范围)。
 - **语义高亮**(textDocument/semanticTokens/full):两层合成——词法层永远可用
-  (关键字/字符串/数字/注释 + 前驱 token 规则定位声明名与 `.field`/`::member`),
+  (关键字/字符串/数字/注释 + 前驱 token 规则定位声明名与 `.field`/`::member`;
+  关键字按词法保留词全集着色，含留给以后的 `and`/`by`)，
   Check 成功时叠加语义层(`NameExpr.symbol` 精确分类引用,天然处理遮蔽;NamedType
   覆盖类型位置;NewExpr/ResultExpr/match 模式覆盖构造点)。类别:comment/keyword/
   string/number/type/function/variable/parameter/property/enumMember,修饰
@@ -63,7 +64,9 @@ VS Code:任选一个通用 LSP 客户端扩展(如 `marioslab.vscode-lsp` 类),s
   常态,补全在残缺代码上照常提供候选——lenient 解析(ANTLR 错误恢复产出残缺树,
   use 依赖照常展开)+ 尽力 Check(顺带回填符号与内建名录)。三个上下文:
   - 普通位置:局部绑定(声明位置在光标前,同名取最晚≈内层遮蔽)+ 全局声明
-    (函数/struct/variant 及成员/enum 表及行/常量/mark)+ 内建函数 + 关键字;
+    (函数/struct/variant 及成员/enum 表及行/常量/mark)+ 内建函数 + 关键字
+    (文法使用的保留字；`and`/`by` 留作保留，不补全。着色表、补全表与词法保留词表的同步由
+    `test/tooling/KeywordSyncTest.kt` 锁定);
     **内建类型组(含 Result)只在类型位出现**——类型位按词法回扫判定
     (`:` 注解位、`as`/`as?`/`to`/`bitcast` 转换位、`->` 返回位(紧前是 `)`,lambda 体排除)、
     `[` 链(`[T]`/`[T, N]` 嵌套与 `Name[T]` 泛型实参——紧前标识符是类型名,

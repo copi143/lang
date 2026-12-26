@@ -41,11 +41,14 @@ object Completion {
 
     data class Item(val label: String, val kind: CompletionItemKind, val detail: String?)
 
-    /** 文法关键字(含 true/false 字面量；手工维护,须与 LumosLexer.g4 的保留词表同步)。 */
+    /**
+     * 文法关键字(含 true/false 字面量；手工维护,须与 LumosLexer.g4 的保留词表同步,
+     * 由 KeywordSyncTest 对照锁定)。`and`/`by` 是留给以后的保留字,文法未使用,不进补全。
+     */
     private val keywords = listOf(
-        "act", "as", "bitcast", "break", "continue", "def", "else", "enum", "fail", "false",
-        "contract", "ffi", "for", "fun", "identity", "if", "impl", "in", "leave", "mark", "match",
-        "opaque",
+        "act", "as", "assert", "bitcast", "break", "continue", "def", "else", "enum", "fail", "false",
+        "contract", "ffi", "for", "fun", "identity", "if", "impl", "in", "invariant", "leave", "mark",
+        "match", "opaque",
         "mut", "or", "pin", "prv", "pub", "return", "struct", "to", "true", "use", "val", "var",
         "variant", "while", "with",
     )

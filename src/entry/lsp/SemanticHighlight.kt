@@ -196,7 +196,10 @@ object SemanticHighlight {
         return names
     }
 
+    /** 词法层着 keyword 色的记号:词法保留词全集(含留给以后的 and/by,由 KeywordSyncTest 对照锁定)与运算字。 */
     private val KEYWORDS = setOf(
+        LumosLexer.PUB, LumosLexer.PRV, LumosLexer.FFI, LumosLexer.IDENTITY, LumosLexer.IMPL,
+        LumosLexer.ASSERT, LumosLexer.INVARIANT, LumosLexer.AND, LumosLexer.BY,
         LumosLexer.USE, LumosLexer.DEF, LumosLexer.FUN, LumosLexer.ACT,
         LumosLexer.VAL, LumosLexer.VAR, LumosLexer.MUT,
         LumosLexer.STRUCT, LumosLexer.VARIANT, LumosLexer.ENUM, LumosLexer.MARK, LumosLexer.OPAQUE,
