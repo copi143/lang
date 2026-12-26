@@ -76,7 +76,9 @@ internal class RangeAnalysis(private val environment: RangeEnvironment) {
                 when {
                     // len(xs) 的长度 = xs 的长度事实(外层调用 arrayLengthOf 递归取值)
                     callee?.name == "len" && expr.args.size == 1 -> arrayLengthOf(expr.args.single())
-                    callee?.name == "array" && expr.args.size == 1 -> rangeOf(expr.args.single())
+                    // 负长度在运行期直接终止(rt_new_array: negative array),构造之后的长度事实按非负记录。
+                    callee?.name == "array" && expr.args.size == 1 ->
+                        rangeOf(expr.args.single()).intersect(RangeEnvironment.fullNonnegative())
                     else -> RangeEnvironment.fullNonnegative()
                 }
             }
@@ -96,8 +98,8 @@ internal class RangeAnalysis(private val environment: RangeEnvironment) {
                     goal.receiver,
                     rangeOf(goal.index),
                     (length.lower as? Bound.Finite)?.value ?: BigInteger.ZERO,
-                    // 证出为假只认类型级长度(定长数组);动态数组的长度事实只用于证明在界。
-                    ((goal.receiver as? CoreExpr)?.type as? SemaType.Array)?.size?.toBigInteger(),
+                    // 长度上界定长数组取自类型、动态数组取自长度事实:证出为假只认它。
+                    (length.upper as? Bound.Finite)?.value,
                 )
             }
             else -> ProofResult.Unknown("range-v1 只接受 InRange/InRangeOf/NotEqual/InBounds 目标")

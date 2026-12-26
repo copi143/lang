@@ -86,5 +86,110 @@ class CheckedBoundsTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(3)
+    fun lenGuardProvesBoundsInAllFunctions() {
+        // 分支守卫 i >= 0 && i < len(a)(翻向、i <= len(a) - 1、assert 形态同构):所有函数里
+        // 守卫块内的下标读写都证明在界,两个后端都免掉边界检查。
+        val src = """
+            fun guarded(a: [i32], i: i32) -> i32 {
+                if i >= 0 && i < len(a) { return a[i] }
+                return 0
+            }
+            fun flipped(a: [i32], i: i32) -> i32 {
+                if len(a) > i && i >= 0 { return a[i] }
+                return 0
+            }
+            fun halfOpen(a: [i32], i: i32) -> i32 {
+                if i >= 0 && i <= len(a) - 1 { return a[i] }
+                return 0
+            }
+            fun asserted(a: [i32], i: i32) -> i32 {
+                assert i >= 0 && i < len(a)
+                return a[i]
+            }
+            fun writes(i: i32) -> i32 {
+                var a = array(3)
+                if i >= 0 && i < len(a) { a[i] = 7 }
+                return a[i]
+            }
+            act main -> i32 {
+                print(guarded(#[1, 2, 3], 1))
+                print(guarded(#[1, 2, 3], 5))
+                print(flipped(#[1, 2, 3], 2))
+                print(halfOpen(#[1, 2, 3], 0))
+                print(asserted(#[1, 2, 3], 2))
+                print(writes(1))
+                return 0
+            }
+        """.trimIndent()
+        val expected = "2\n0\n3\n1\n3\n7\n"
+        assertEquals(expected, runProgram(src))
+        assertEquals(expected, JvmTestSupport.run(src))
+        val core = Compiler().lowerToCore(src)
+        for (name in listOf("guarded", "flipped", "halfOpen", "asserted")) {
+            assertEquals(listOf(true), indexFlags(core.functions.single { it.name == name }), name)
+        }
+        // 写在守卫内证明在界;守卫块之后的读没有非负保证,保留检查
+        assertEquals(listOf(true, false), indexFlags(core.functions.single { it.name == "writes" }))
+    }
+
+    @Test
+    fun unsoundLenGuardsKeepRuntimeBoundsCheck() {
+        // 这些形态不蕴含在界,一律保留运行时检查
+        for ((src, expected) in listOf(
+            // 有符号下标只有 i < len(a):非负未知
+            """
+            fun f(a: [i32], i: i32) -> i32 {
+                if i < len(a) { return a[i] }
+                return 0
+            }
+            """ to listOf(false),
+            // i <= len(a):i == len 即越界
+            """
+            fun f(a: [i32], i: i32) -> i32 {
+                if i >= 0 && i <= len(a) { return a[i] }
+                return 0
+            }
+            """ to listOf(false),
+            // 守卫块内重绑数组
+            """
+            fun f(i: i32) -> i32 {
+                var a = array(3)
+                if i >= 0 && i < len(a) {
+                    a = array(0)
+                    return a[i]
+                }
+                return 0
+            }
+            """ to listOf(false),
+            // 分支里的 assert 不带出分支
+            """
+            fun f(a: [i32], i: i32, c: bool) -> i32 {
+                if c { assert i >= 0 && i < len(a) }
+                return a[i]
+            }
+            """ to listOf(false),
+            // assert 之后重绑下标
+            """
+            fun f(a: [i32], i: i32) -> i32 {
+                var j = i
+                assert j >= 0 && j < len(a)
+                j = j + 1
+                return a[j]
+            }
+            """ to listOf(false),
+            // 守卫的是另一个数组
+            """
+            fun f(a: [i32], b: [i32], i: i32) -> i32 {
+                if i >= 0 && i < len(b) { return a[i] }
+                return 0
+            }
+            """ to listOf(false),
+        )) {
+            val core = Compiler().lowerToCore(src.trimIndent())
+            assertEquals(expected, indexFlags(core.functions.single { it.name == "f" }), src)
+        }
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(5)
 }

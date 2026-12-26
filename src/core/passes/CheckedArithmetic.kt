@@ -1621,7 +1621,10 @@ internal class CheckedArithmetic(
         return pre + checkPre to result
     }
 
-    /** 下标证明;证出为假时登记(只认类型级长度,见 [BoundsProof.proveIndex]),成立且盒已知初始化才消除检查。 */
+    /**
+     * 下标证明的三态分流:成立且盒已知初始化才消除检查;证出为假时登记——长度上界来自类型(定长数组)
+     * 或长度事实(动态数组:换绑与盒内容替换都让事实失效),见 [BoundsProof.proveIndex]。
+     */
     private fun provesBounds(index: CoreExpr, receiver: CoreNode): Boolean {
         val analysis = RangeAnalysis(environment)
         val length = analysis.arrayLengthOf(receiver)
@@ -1631,13 +1634,17 @@ internal class CheckedArithmetic(
             receiver,
             analysis.rangeOf(index),
             lengthValue,
-            typeLevelLengthOf(receiver),
+            (length.upper as? Bound.Finite)?.value,
         )
         if (result is ProofResult.Refuted) {
+            val size = if ("arrayLength" in result.model.values) {
+                "数组长度 ${result.text("arrayLength")}"
+            } else {
+                "数组长度至多 ${result.text("arrayLengthAtMost")}"
+            }
             refuted(
                 index.span,
-                "下标必然越界(下标值域 ${result.text("computedRange")},合法下标 ${result.text("targetDomain")}," +
-                    "数组长度 ${result.text("arrayLength")})",
+                "下标必然越界(下标值域 ${result.text("computedRange")},合法下标 ${result.text("targetDomain")},$size)",
             )
         }
         if (result !is ProofResult.Proven) return false
@@ -1661,16 +1668,6 @@ internal class CheckedArithmetic(
             }
         }
         return true
-    }
-
-    /** 类型自带长度的数组(定长数组)的长度;动态数组、盒内数组等没有类型级长度,返回 null。 */
-    private fun typeLevelLengthOf(receiver: CoreNode): BigInteger? {
-        val type = when (receiver) {
-            is CoreExpr -> receiver.type
-            is CoreNameLValue -> environment[receiver.name]?.type
-            else -> null
-        }
-        return (type as? SemaType.Array)?.size?.toBigInteger()
     }
 
     private fun provesCast(expr: CoreCastExpr, to: SemaType.Bits): Boolean =

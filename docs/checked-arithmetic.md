@@ -157,7 +157,9 @@ Unknown(reason)
 - `len(xs)` 调用的长度取 `xs` 的长度事实（`@requires` 谓词与循环条件可写 `len`）；
 - 动态数组参数在版本化（F3-D trusted 副本）下可证：调用点实参是 `array(k)` 构造时，`@requires(i < len(xs))` 收出的参数区间（配合 k）作为判定前提传入 `BoundsProve.proveWith`，版本副本的该下标免检查；副本由 CheckedArithmetic 重写后的函数体拷贝而来，溢出检查与 requires 入口验证随体继承。运行时 requires 验证通过则区间成立，免检查 sound。原版函数保持运行时边界检查（非版本化调用方语义不变）。
 
-下标判定统一收敛到 `proof/range/BoundsProof.kt`。`BoundsProve` 的常量/ValueFlow 区间、`RangeAnalysis` 的局部区间和 `CheckedArithmetic` 的动态长度事实都归约为同一内核；证明成功时设置 `CoreIndexExpr.boundsProven` 或 `CoreIndexLValue.boundsProven`，沿用既有免检查下降路径。未知下标保留原运行时边界检查。`BoundsProof.proveIndex` 用长度下界证明在界；证出为假只认类型自带长度的定长数组（长度上界取自类型），动态数组的长度事实不参与。结构性 `for-in` 继续使用 `LowerFor` 已提供的安全性标记，普通 `while` 不做循环归纳。
+下标判定统一收敛到 `proof/range/BoundsProof.kt`。`BoundsProve` 的常量/ValueFlow 区间、`RangeAnalysis` 的局部区间和 `CheckedArithmetic` 的动态长度事实都归约为同一内核；证明成功时设置 `CoreIndexExpr.boundsProven` 或 `CoreIndexLValue.boundsProven`，沿用既有免检查下降路径。未知下标保留原运行时边界检查。`BoundsProof.proveIndex` 是三态判定：下标区间落在 `[0, 长度下界)` 内即证明在界；长度上界已知且下标区间与 `[0, 长度上界)` 完全不相交即证出为假（`@checked` 下报 `[TYP-005]`，长度恰为上界时写「数组长度 N」，只有上界时写「至多 N」）；其余保留运行时检查。长度上界对定长数组取自类型，对动态数组取自长度事实。长度事实非负，来源只有 `array(k)` 的 `k` 值域、数组字面量与分支出口的并集；换绑、调用写回与盒内容替换（整体替换写、改动盒的调用）都让事实失效，上界因此可靠。覆盖测试：`test/core/CheckedArithmeticTest.kt` 的 `checkedRefutedDynamicIndexIsCompileError` 与 `checkedDynamicIndexWithStraddlingOrGrownLengthIsNotRefuted`。
+
+**分支守卫**（`BoundsProve`，所有函数）：`if i >= 0 && i < len(a) { … a[i] … }` 的守卫块内，下标读写证明在界；翻向 `len(a) > i` 与 `i <= len(a) - 1` 等价，`assert i >= 0 && i < len(a)` 之后到作用域出口同样成立。下标非负须由同一条件的合取项、绑定事实或无符号类型给出；`i <= len(a)`（`i == len` 即越界）不识别。证明按判定守卫时两个名字的绑定实例匹配，块内重绑 `i` 或 `a` 即失效；守卫块之后的读取没有保证。覆盖测试：`test/core/CheckedBoundsTest.kt` 的 `lenGuardProvesBoundsInAllFunctions` 与 `unsoundLenGuardsKeepRuntimeBoundsCheck`。结构性 `for-in` 继续使用 `LowerFor` 已提供的安全性标记，普通 `while` 不做循环归纳。
 
 `len(xs)` 内建调用参与区间求值：`rangeOf(len(xs))` 取实参的长度事实、`arrayLengthOf(len(xs))` 递归取值——`@requires(i < len(a))` 谓词（配合定长数组或 `array(k)` 的参数区间）与 `while j < len(v)` 条件由此可表达并可参与收窄；长度区间上界为无穷时（无前提的动态数组）收窄自然失败，保守回退运行时检查。
 
@@ -231,7 +233,7 @@ Recast 当前只有 wrap 规则，因此会跳过 `@checked` 函数，避免把 
 - 动态数组参数化长度的版本化已接入 @requires（§4 数组下标证明的 trusted 副本条目）；跨函数值域摘要的完整系统不做；
 - 调用写回在调用点失效事实（`rw`/`var` 形参的裸名实参）；不做跨函数分析——不看被调方是否真写该形参，失效率以调用形态为准；
 - 证出为假与证明成立用同一套值域事实，判定条件更严：值域非空（该点可达）且与合法范围完全不相交。不可达路径（空值域）与部分相交都按未证明处理，不报错；
-- 下标的证出为假只认类型自带长度的定长数组；动态数组的长度事实只用于证明在界；
+- 下标的证出为假认长度上界：定长数组取自类型，动态数组取自长度事实；长度上界未知（形参数组、函数返回值）时只证明在界，不判定证出为假；
 - 循环不变量只在入口环境判定证出为假；归纳步失败仍按未证明保留运行时 assert；
 - 未证明时始终保留检查或拒绝不支持的语义，不静默放行；报错只在证出为假时发生。
 

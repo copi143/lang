@@ -6,6 +6,7 @@ import lumos.ast.BinOp
 import lumos.ast.BindKind
 import lumos.ast.BuiltinSymbol
 import lumos.ast.FunSymbol
+import lumos.ast.NumArith
 import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.proof.ProofResult
@@ -38,6 +39,15 @@ import lumos.proof.range.RangeEnvironment
  * - xs 自 len 快照点到循环结束不被重绑:val 天然满足;var 的重绑点会把
  *   所有 LenOf(xs) 事实失效(顺序流),循环体/步进内的重绑在证明时点名排除;
  * - init >= 0:常量 >= 0 / val 链到常量 >= 0 / len(...)(恒非负)。
+ *
+ * 分支守卫(所有函数;下标非负须由同一条件的合取项、绑定事实或无符号类型给出):
+ *
+ *   if i >= 0 && i < len(a) { … a[i] … }    // 读与写均打标;翻向 len(a) > i 等价
+ *   if i >= 0 && i <= len(a) - 1 { … }      // i <= len(a) 不蕴含在界(i == len 即越界),不识别
+ *   assert i >= 0 && i < len(a)             // assert 之后到作用域出口
+ *
+ * 证明只在守卫为真的分支块内生效(assert 形态保持到作用域出口),按判定守卫时两个名字的
+ * 绑定实例匹配:块内重绑 i 或 a 即不再命中。
  *
  * 管线位置:LowerFor 之后、Anf 之前——cond 仍是源表达式树(Anf 会把
  * 比较拆成临时绑定并包 BlockExpr,模式匹配将失真)。标记型 pass:
@@ -138,6 +148,19 @@ class BoundsProve(private val program: CoreProgram) {
 
         /** bound 是常量 k:打标点要求接收者是定长 [T, n] 且 n >= k。 */
         data class UpToConst(val idx: String, val bound: BigInteger) : Proof
+
+        /**
+         * 分支守卫 `idx < len(array)` 在该分支块内成立。[idxBind]/[arrayBind] 是判定守卫时两个名字
+         * 的绑定,任一被重绑(绑定换新实例)即不再匹配;下标非负由同一条件的合取项给出时
+         * [nonNegByGuard] 为 true,否则按绑定事实或无符号类型判定。
+         */
+        data class GuardUpToLen(
+            val idx: String,
+            val array: String,
+            val idxBind: Binding?,
+            val arrayBind: Binding?,
+            val nonNegByGuard: Boolean,
+        ) : Proof
     }
 
     private inner class FnProve(
@@ -174,7 +197,10 @@ class BoundsProve(private val program: CoreProgram) {
 
         private fun block(b: CoreBlock, scoped: Boolean = true) {
             if (scoped) scopes.addLast(mutableMapOf())
+            // assert 保持的守卫证明只在本块内有效,出口即撤。
+            val base = proofs.size
             for (s in b.stmts) stmt(s)
+            while (proofs.size > base) proofs.removeLast()
             if (scoped) scopes.removeLast()
         }
 
@@ -222,9 +248,14 @@ class BoundsProve(private val program: CoreProgram) {
                 is CoreScopeStmt -> block(s.block)
 
                 is CoreMultiBranch -> {
+                    // assert 展开(单臂空块、else 为纯 trap):守卫为假即已发散,守卫证明保持到作用域出口。
+                    val keepsGuards = isAssertShape(s)
                     for (b in s.branches) {
                         expr(b.cond)
+                        val guards = lenGuardProofs(b.cond, b.block)
+                        proofs.addAll(guards)
                         block(b.block)
+                        if (!keepsGuards) repeat(guards.size) { proofs.removeLast() }
                     }
                     s.elseBlock?.let(::block)
                     // 分支内被重绑的名字在合并后事实失效(保守:不区分分支命中)。
@@ -259,6 +290,7 @@ class BoundsProve(private val program: CoreProgram) {
             expr(s.cond)
             // 手工拆 block 的遍历:证明只在 body 的前缀语句生效,作用域仍包全程。
             scopes.addLast(mutableMapOf())
+            val base = proofs.size
             var idx = 0
             if (loop != null) {
                 proofs.addAll(loop.proofs)
@@ -275,6 +307,87 @@ class BoundsProve(private val program: CoreProgram) {
             scopes.removeLast()
             s.step?.let { block(it) }
             for (name in rebinds) invalidate(name)
+            // 循环体内 assert 保持的守卫证明不带出循环。
+            while (proofs.size > base) proofs.removeLast()
+        }
+
+        /** assert 展开形态:单臂、臂内为空、else 是单条 trap 语句(else 缺省时守卫为假直接落到后续代码,不能保持)。 */
+        private fun isAssertShape(s: CoreMultiBranch): Boolean =
+            s.branches.size == 1 && s.branches.single().block.stmts.isEmpty() &&
+                ((s.elseBlock?.stmts?.singleOrNull() as? CoreExprStmt)?.expr is CoreTrapExpr)
+
+        /** 条件的合取项(`a && b && c` 展平;其他形态是单项)。 */
+        private fun conjuncts(cond: CoreExpr?): List<CoreExpr> {
+            val b = cond as? CoreBinaryExpr ?: return listOfNotNull(cond)
+            if (b.op != BinOp.BoolAnd) return listOf(cond)
+            return conjuncts(b.left) + conjuncts(b.right)
+        }
+
+        /** 合取项是否给出 `i >= 0`(`i >= 0` 或 `0 <= i`)。 */
+        private fun nonNegGuardName(part: CoreExpr): String? {
+            val b = part as? CoreBinaryExpr ?: return null
+            if (b.op == BinOp.Ge) {
+                val name = (b.left as? CoreNameExpr)?.name
+                if (name != null && (factOf(b.right) as? ValueFact.Const)?.v == BigInteger.ZERO) return name
+            }
+            if (b.op == BinOp.Le) {
+                val name = (b.right as? CoreNameExpr)?.name
+                if (name != null && (factOf(b.left) as? ValueFact.Const)?.v == BigInteger.ZERO) return name
+            }
+            return null
+        }
+
+        /**
+         * `i < B`(或 `i <= B`)是否蕴含 `i < len(数组)`:B 是 `len(数组)` 时仅 `<` 成立
+         * (`i <= len` 允许 i == len,即越界);B 是 `len(数组) - k`(k ≥ 1)时两者皆成立。
+         */
+        private fun impliedByLen(op: BinOp, bound: CoreExpr): String? {
+            (factOf(bound) as? ValueFact.LenOf)?.let { return if (op == BinOp.Lt) it.array else null }
+            val sub = bound as? CoreBinaryExpr ?: return null
+            if (sub.op != BinOp.Sub) return null
+            val array = (factOf(sub.left) as? ValueFact.LenOf)?.array ?: return null
+            val k = (sub.right as? CoreIntLit)?.value ?: return null
+            return when {
+                k.signum() >= 1 -> array
+                k.signum() == 0 && op == BinOp.Lt -> array
+                else -> null
+            }
+        }
+
+        /** 合取项是否形如 `i < len(a)`、`i <= len(a) - 1` 或其翻向 `len(a) > i`;返回 (下标名, 数组名)。 */
+        private fun lenUpperBoundOf(part: CoreExpr): Pair<String, String>? {
+            val b = part as? CoreBinaryExpr ?: return null
+            when (b.op) {
+                BinOp.Lt -> (b.left as? CoreNameExpr)?.name?.let { i -> impliedByLen(BinOp.Lt, b.right)?.let { return i to it } }
+                BinOp.Le -> (b.left as? CoreNameExpr)?.name?.let { i -> impliedByLen(BinOp.Le, b.right)?.let { return i to it } }
+                // 翻向:len(a) > i 即 i < len(a);len(a) >= i 即 i <= len(a)。
+                BinOp.Gt -> (b.right as? CoreNameExpr)?.name?.let { i -> impliedByLen(BinOp.Lt, b.left)?.let { return i to it } }
+                BinOp.Ge -> (b.right as? CoreNameExpr)?.name?.let { i -> impliedByLen(BinOp.Le, b.left)?.let { return i to it } }
+                else -> Unit
+            }
+            return null
+        }
+
+        /**
+         * 分支守卫给出的 `i < len(a)` 证明。下标非负须由同一条件的合取项、绑定事实(常量/len/区间下界)
+         * 或无符号类型给出;分支块内重绑 i 或 a 则放弃(证明按绑定实例匹配,这里提前排除)。
+         */
+        private fun lenGuardProofs(cond: CoreExpr?, block: CoreBlock): List<Proof> {
+            val parts = conjuncts(cond)
+            val nonNegNames = parts.mapNotNull(::nonNegGuardName).toSet()
+            val rebinds = collectRebinds(block)
+            val out = mutableListOf<Proof>()
+            for (part in parts) {
+                val (i, xs) = lenUpperBoundOf(part) ?: continue
+                val iBind = lookup(i)
+                if (i in rebinds || xs in rebinds) continue
+                val byGuard = i in nonNegNames
+                val byType = (iBind?.type as? SemaType.Bits)?.arith == NumArith.Unsigned
+                val byFact = provablyNonNeg(iBind?.initFact ?: ValueFact.Unknown)
+                if (!byGuard && !byType && !byFact) continue
+                out += Proof.GuardUpToLen(i, xs, iBind, lookup(xs), byGuard)
+            }
+            return out
         }
 
         /** 重绑失效:该名的事实归零;所有 LenOf(该名) 事实一并归零
@@ -466,6 +579,12 @@ class BoundsProve(private val program: CoreProgram) {
                         else -> false
                     }
                 }
+
+                // 分支守卫:下标与数组都还是守卫判定时的那个绑定(未被重绑),下标非负成立。
+                is Proof.GuardUpToLen ->
+                    p.idx == i && p.array == xs && lookup(i) === p.idxBind && lookup(xs) === p.arrayBind &&
+                        (p.nonNegByGuard || (lookup(i)?.type as? SemaType.Bits)?.arith == NumArith.Unsigned ||
+                            provablyNonNeg(lookup(i)?.initFact ?: ValueFact.Unknown))
             }
         }
 

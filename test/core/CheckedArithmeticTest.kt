@@ -2502,16 +2502,90 @@ class CheckedArithmeticTest : LumosTest() {
                 return a[0]
             }
         """.trimIndent() compile "证出为假:下标必然越界"
-        // 动态数组的长度事实只用于证明在界,不用于证出为假:照常保留运行时检查
-        val dynamic = """
+    }
+
+    @Test
+    fun checkedRefutedDynamicIndexIsCompileError() {
+        // 动态数组的长度上界来自长度事实:array(k) 的 k 值域、数组字面量、分支出口的并集。
+        // 下标与 [0, 上界) 不相交即证出为假;长度恰为上界时写「数组长度 N」,只有上界时写「至多 N」。
+        for ((src, message) in listOf(
+            """
             @checked
-            fun h() -> i32 {
+            fun f() -> i32 {
+                val a = #[1, 2, 3]
+                return a[3]
+            }
+            """ to "下标必然越界(下标值域 [3, 3],合法下标 [0, 2],数组长度 3)",
+            """
+            @checked
+            fun f() -> i32 {
                 val a = array(2)
                 return a[4]
             }
-            act main -> i32 { print(h()); return 0 }
+            """ to "下标必然越界(下标值域 [4, 4],合法下标 [0, 1],数组长度 2)",
+            """
+            @checked
+            fun g(n: i32) -> i32 {
+                val a = array(n)
+                return a[0 - 1]
+            }
+            """ to "下标必然越界(下标值域 [-1, -1],合法下标 [0, 2147483646],数组长度至多 2147483647)",
+            """
+            @checked
+            fun g(c: bool) -> i32 {
+                var a = array(5)
+                if c { a = array(2) }
+                return a[5]
+            }
+            """ to "下标必然越界(下标值域 [5, 5],合法下标 [0, 4],数组长度至多 5)",
+            """
+            @checked
+            fun f() -> i32 {
+                val a = array(0)
+                return a[0]
+            }
+            """ to "下标必然越界(下标值域 [0, 0],合法下标 不存在,数组长度 0)",
+        )) {
+            this run src.trimIndent() compile message
+        }
+    }
+
+    @Test
+    fun checkedDynamicIndexWithStraddlingOrGrownLengthIsNotRefuted() {
+        // 长度只有上界、下标可能落在 [下界, 上界) 之内:未证明,保留运行时检查
+        val straddle = """
+            @checked
+            fun g(c: bool) -> i32 {
+                var a = array(5)
+                if c { a = array(2) }
+                return a[4]
+            }
+            act main -> i32 { print(g(false)); return 0 }
         """.trimIndent()
-        this runProc dynamic trap "index out of bounds"
+        assertEquals("0\n", runProgram(straddle))
+        this runProc straddle.replace("g(false)", "g(true)") trap "index out of bounds"
+        // 盒内容替换变长:旧长度的上界已随替换失效,不得按 [0, 2) 误报
+        val grown = """
+            @checked
+            act f() -> i32 {
+                var box = mut(array(2))
+                box[] = array(5)
+                box[4] = 9
+                return box[4]
+            }
+            act main -> i32 { print(f()); return 0 }
+        """.trimIndent()
+        assertEquals("9\n", runProgram(grown))
+        assertEquals("9\n", JvmTestSupport.run(grown))
+        // 证出为假是 @checked 的规则:未标注的函数照常编译,运行期 trap
+        val plain = """
+            fun f() -> i32 {
+                val a = #[1, 2, 3]
+                return a[3]
+            }
+            act main -> i32 { print(f()); return 0 }
+        """.trimIndent()
+        this runProc plain trap "index out of bounds"
     }
 
     @Test
@@ -2750,5 +2824,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(76)
+    fun testCaseCount() = assertTestCaseCount(78)
 }

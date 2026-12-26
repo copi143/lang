@@ -21,7 +21,7 @@ Source
   -> Desugar（保留符号/类型/声明级信息；def 常量合成为零参 def 函数 def.const.<名>；struct/mark 静态成员常量 `val A.a` 合成为 def.const.<owner>.<成员>）
   -> CoreEval（def 的编译期求值：def 函数调用点与 def 常量引用点解释执行并替换为字面量；失败转诊断，定义即求值；详见下文）
   -> LowerFor（for -> while + 显式索引；循环体的递增放进 CoreWhileStmt.step，供 continue 跳转）
-  -> BoundsProve（归纳循环的 len/常量事实追踪 + Check/ValueFlow 区间接入，给可证在界的下标置 boundsProven；标记型 pass）
+  -> BoundsProve（归纳循环的 len/常量事实追踪 + 分支守卫 `i < len(a)` + Check/ValueFlow 区间接入，给可证在界的下标置 boundsProven；标记型 pass）
   -> Anf（let 规范化 / 值流显式化）
   -> LowerIf（if 表达式 -> MultiBranch + 临时变量）
   -> FlattenBranches（嵌套 MultiBranch -> 扁平 MultiBranch）
