@@ -103,6 +103,7 @@ fun main(args: Array<String>) {
         System.err.println("  --lint duplicate-union-member=error|warning|ignore  (默认 warning;联合类型成员重复)")
         System.err.println("  --lint unreachable-or-tail=error|warning|ignore     (默认 warning;or 处理链的错误已被全部处理,其后的 or 不可达)")
         System.err.println("  --lint unreachable-assert=error|warning|ignore     (默认 warning;不可达路径上的断言)")
+        System.err.println("  --lint unreachable-code=error|warning|ignore       (默认 warning;不可达路径上的代码,不判定证出为假)")
         exitProcess(2)
     }
     try {

@@ -23,7 +23,7 @@ fun inc(x: i32) -> i32 {
 - 不能证明：保留运行时检查，并在溢出时 trap；
 - 分析结果为 `Unknown` 时按未证明处理，不当作性质不成立。
 
-证出为假对 `@checked` 的全部运行时检查一视同仁：断言、数组下标、各运算检查、`@requires` 的入口检查、`@ensures` 的出口检查与循环不变量。例如 `if x > 10 { assert x < 5 … }` 报 `@checked 证出为假:断言必然失败(比较 < 恒不成立(左值域 [11, 2147483647],右值域 [5, 5]))`。这条诊断可调整：`--lint checked-refuted=warning` 或 `ignore` 时不阻断编译，运行时检查照常保留。不可达路径（空值域）上的断言不按证出为假处理，而是单独提示 `unreachable-assert`（TYP-006，默认 Warning，与其余死代码 lint 同级）；`--lint unreachable-assert=warning|ignore` 可降级或忽略，运行时断言照常保留。覆盖测试：`test/core/CheckedArithmeticTest.kt` 的 `checkedRefuted*` 用例与 `test/core/BoundsProofTest.kt`。
+证出为假对 `@checked` 的全部运行时检查一视同仁：断言、数组下标、各运算检查、`@requires` 的入口检查、`@ensures` 的出口检查与循环不变量。例如 `if x > 10 { assert x < 5 … }` 报 `@checked 证出为假:断言必然失败(比较 < 恒不成立(左值域 [11, 2147483647],右值域 [5, 5]))`。这条诊断可调整：`--lint checked-refuted=warning` 或 `ignore` 时不阻断编译，运行时检查照常保留。不可达路径（空值域）上的断言不按证出为假处理，而是单独提示 `unreachable-assert`（TYP-006，默认 Warning，与其余死代码 lint 同级）；`--lint unreachable-assert=warning|ignore` 可降级或忽略，运行时断言照常保留。不可达路径上的其他检查（如下标）同样不判定证出为假，按 `unreachable-code`（TYP-007，默认 Warning）提示死代码，运行时检查照常保留。覆盖测试：`test/core/CheckedArithmeticTest.kt` 的 `checkedRefuted*` 用例与 `test/core/BoundsProofTest.kt`。
 
 当前支持 `fun/act` 语言内函数；`def`、ffi 和 lambda 会明确拒绝 `@checked`。泛型函数在单态化后分析。
 
@@ -157,7 +157,7 @@ Unknown(reason)
 - `len(xs)` 调用的长度取 `xs` 的长度事实（`@requires` 谓词与循环条件可写 `len`）；
 - 动态数组参数在版本化（F3-D trusted 副本）下可证：调用点实参是 `array(k)` 构造时，`@requires(i < len(xs))` 收出的参数区间（配合 k）作为判定前提传入 `BoundsProve.proveWith`，版本副本的该下标免检查；副本由 CheckedArithmetic 重写后的函数体拷贝而来，溢出检查与 requires 入口验证随体继承。运行时 requires 验证通过则区间成立，免检查 sound。原版函数保持运行时边界检查（非版本化调用方语义不变）。
 
-下标判定统一收敛到 `proof/range/BoundsProof.kt`。`BoundsProve` 的常量/ValueFlow 区间、`RangeAnalysis` 的局部区间和 `CheckedArithmetic` 的动态长度事实都归约为同一内核；证明成功时设置 `CoreIndexExpr.boundsProven` 或 `CoreIndexLValue.boundsProven`，沿用既有免检查下降路径。未知下标保留原运行时边界检查。`BoundsProof.proveIndex` 是三态判定：下标区间落在 `[0, 长度下界)` 内即证明在界；长度上界已知且下标区间与 `[0, 长度上界)` 完全不相交即证出为假（`@checked` 下报 `[TYP-005]`，长度恰为上界时写「数组长度 N」，只有上界时写「至多 N」）；其余保留运行时检查。长度上界对定长数组取自类型，对动态数组取自长度事实。长度事实非负，来源只有 `array(k)` 的 `k` 值域、数组字面量与分支出口的并集；换绑、调用写回与盒内容替换（整体替换写、改动盒的调用）都让事实失效，上界因此可靠。覆盖测试：`test/core/CheckedArithmeticTest.kt` 的 `checkedRefutedDynamicIndexIsCompileError` 与 `checkedDynamicIndexWithStraddlingOrGrownLengthIsNotRefuted`。
+下标判定统一收敛到 `proof/range/BoundsProof.kt`。`BoundsProve` 的常量/ValueFlow 区间、`RangeAnalysis` 的局部区间和 `CheckedArithmetic` 的动态长度事实都归约为同一内核；证明成功时设置 `CoreIndexExpr.boundsProven` 或 `CoreIndexLValue.boundsProven`，沿用既有免检查下降路径。未知下标保留原运行时边界检查。`BoundsProof.proveIndex` 是三态判定：下标区间落在 `[0, 长度下界)` 内即证明在界；长度上界已知且下标区间与 `[0, 长度上界)` 完全不相交即证出为假（`@checked` 下报 `[TYP-005]`，长度恰为上界时写「数组长度 N」，只有上界时写「至多 N」）；不可达路径上的下标不判定越界，按 `unreachable-code`（TYP-007，默认 Warning）提示死代码；其余保留运行时检查。长度上界对定长数组取自类型，对动态数组取自长度事实。长度事实非负，来源只有 `array(k)` 的 `k` 值域、数组字面量与分支出口的并集；换绑、调用写回与盒内容替换（整体替换写、改动盒的调用）都让事实失效，上界因此可靠。覆盖测试：`test/core/CheckedArithmeticTest.kt` 的 `checkedRefutedDynamicIndexIsCompileError` 与 `checkedDynamicIndexWithStraddlingOrGrownLengthIsNotRefuted`。
 
 **分支守卫**（`BoundsProve`，所有函数）：`if i >= 0 && i < len(a) { … a[i] … }` 的守卫块内，下标读写证明在界；翻向 `len(a) > i` 与 `i <= len(a) - 1` 等价，`assert i >= 0 && i < len(a)` 之后到作用域出口同样成立。下标非负须由同一条件的合取项、绑定事实或无符号类型给出；`i <= len(a)`（`i == len` 即越界）不识别。证明按判定守卫时两个名字的绑定实例匹配，块内重绑 `i` 或 `a` 即失效；守卫块之后的读取没有保证。覆盖测试：`test/core/CheckedBoundsTest.kt` 的 `lenGuardProvesBoundsInAllFunctions` 与 `unsoundLenGuardsKeepRuntimeBoundsCheck`。结构性 `for-in` 继续使用 `LowerFor` 已提供的安全性标记，普通 `while` 不做循环归纳。
 
@@ -232,7 +232,7 @@ Recast 当前只有 wrap 规则，因此会跳过 `@checked` 函数，避免把 
 - 循环归纳（§2.1）已覆盖 for-in 与通用 while 的单调更新形态（增/减两方向、严格与非严格边界 `<`/`≤`/`>`/`≥`、变量在比较任一侧——右侧等价翻向、任意位置、字面量或值域可证表达式步长——加减可证非负、乘除可证 ≥ 1、单赋值绑定递归解析、分支内更新、带非负前提的乘除更新）；方向错配、负系数、涉及块内被改写名字（含调用写回）的步长表达式、循环域内被改写（含调用写回）的条件界、循环变量本身被调用写回与同名多绑定不识别、保守；**区间不动点收敛**补充单调画像不识别的有界非单调更新（分支重置/多更新并集/向下取整收敛等，联合变量迭代，涉及调用写回整体放弃，未收敛或区间无限保守走原路径）；指针/生命周期/别名证明不做；
 - 动态数组参数化长度的版本化已接入 @requires（§4 数组下标证明的 trusted 副本条目）；跨函数值域摘要的完整系统不做；
 - 调用写回在调用点失效事实（`rw`/`var` 形参的裸名实参）；不做跨函数分析——不看被调方是否真写该形参，失效率以调用形态为准；
-- 证出为假与证明成立用同一套值域事实，判定条件更严：值域非空（该点可达）且与合法范围完全不相交。不可达路径（空值域）上的断言按 `unreachable-assert`（TYP-006，默认 Warning）单独提示，不判定为证出为假；部分相交按未证明处理，不报错；
+- 证出为假与证明成立用同一套值域事实，判定条件更严：值域非空（该点可达）且与合法范围完全不相交。不可达路径（空值域）上的断言按 `unreachable-assert`（TYP-006，默认 Warning）单独提示，其他检查（如下标）按 `unreachable-code`（TYP-007，默认 Warning）提示死代码，均不判定为证出为假；部分相交按未证明处理，不报错；
 - 下标的证出为假认长度上界：定长数组取自类型，动态数组取自长度事实；长度上界未知（形参数组、函数返回值）时只证明在界，不判定证出为假；
 - 循环不变量只在入口环境判定证出为假；归纳步失败仍按未证明保留运行时 assert；
 - 未证明时始终保留检查或拒绝不支持的语义，不静默放行；报错只在证出为假时发生。

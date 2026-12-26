@@ -2535,6 +2535,44 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
+    fun unreachableIndexIsDeadCodeNotOutOfBounds() {
+        val src = """
+            @checked
+            fun f(x: i32, a: [i32, 4]) -> i32 {
+                if x > 10 {
+                    if x < 5 {
+                        return a[7]
+                    }
+                }
+                return 0
+            }
+        """.trimIndent()
+        val compiler = Compiler()
+        val core = compiler.lowerToCore(src)
+        assertTrue(compiler.warnings.none { it.code == "TYP-005" }, compiler.warnings.joinToString { it.message })
+        val warning = compiler.warnings.single { it.code == "TYP-007" }
+        assertEquals(Severity.Warning, warning.severity)
+        assertTrue("死代码" in warning.message, warning.message)
+        assertTrue("不判定越界" in warning.message, warning.message)
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreIndexExpr) proven += expr.boundsProven
+                super.walkExpr(expr)
+            }
+
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == "f" }.body)
+        assertTrue(proven.isNotEmpty() && proven.any { !it }, "不可达路径下标不得被证明在界: $proven")
+        val ignored = Compiler(lint = LintSettings(mapOf("unreachable-code" to LintLevel.Ignore)))
+        ignored.lowerToCore(src)
+        assertTrue(ignored.warnings.none { it.code == "TYP-007" })
+    }
+
+    @Test
     fun checkedRefutedIndexIsCompileError() {
         val diagnostic = this run """
             @checked
@@ -2873,5 +2911,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(79)
+    fun testCaseCount() = assertTestCaseCount(80)
 }

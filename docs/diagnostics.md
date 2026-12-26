@@ -59,6 +59,7 @@
 | TYP-003 | duplicate-union-member | Warning | 联合类型 `(A \| B)` 的成员重复(含嵌套展平后的重复);成员是集合,重复项去重后照常成立,去重后只剩一个成员时类型退化为该成员 |
 | TYP-005 | checked-refuted | Error | `@checked` 的检查被证出为假:断言、下标、溢出、前置/后置条件与循环不变量的值域和合法范围完全不相交,到达该处的每次执行都必然失败 |
 | TYP-006 | unreachable-assert | Warning | 不可达路径上的断言:到达该断言的路径已被值域事实排除(死代码),断言不会执行 |
+| TYP-007 | unreachable-code | Warning | 不可达路径上的代码(死代码):到达该处的路径已被值域事实排除,不判定为证出为假 |
 | NAM-001 | shadow-builtin | Ignore | 局部绑定/参数遮蔽内建与预导入名(如 true/print/find);作用域内裸名指向新绑定,真内建经 %% 路径恒可达 |
 | NAM-002 | shadow-global | Ignore | 局部绑定/参数遮蔽全局函数或常量;作用域内同名引用不再指全局声明 |
 | NAM-003 | shadow-local | Ignore | 局部绑定/参数遮蔽外层局部绑定(含 lambda 参数);内层优先,同名不同物 |

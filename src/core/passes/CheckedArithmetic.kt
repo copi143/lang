@@ -196,8 +196,19 @@ internal class CheckedArithmetic(
 
     /** 登记一处「证出为假」;[detail] 说明哪项检查必然失败与依据(值域)。 */
     private fun refuted(span: Span, detail: String) {
+        if (environment.unreachable) {
+            deadCode(span)
+            return
+        }
         if (reported.add(span)) {
             diagnostics.report(Diag.CheckedRefuted, span, "@checked 证出为假:$detail", lint)
+        }
+    }
+
+    /** 登记一处不可达路径上的代码(死代码):不判定为证出为假。 */
+    private fun deadCode(span: Span, detail: String = "到达该处的路径已被值域事实排除") {
+        if (reported.add(span)) {
+            diagnostics.report(Diag.UnreachableCode, span, "不可达路径上的代码(死代码):$detail", lint)
         }
     }
 
@@ -1655,6 +1666,10 @@ internal class CheckedArithmetic(
             (length.upper as? Bound.Finite)?.value,
         )
         if (result is ProofResult.Refuted) {
+            if (environment.unreachable) {
+                deadCode(index.span, "下标检查位于不可达路径,不判定越界")
+                return false
+            }
             val size = if ("arrayLength" in result.model.values) {
                 "数组长度 ${result.text("arrayLength")}"
             } else {

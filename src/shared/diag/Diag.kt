@@ -88,6 +88,11 @@ enum class Diag(
         Category.Type, 6, "unreachable-assert", LintLevel.Warning,
         "不可达路径上的断言:到达该断言的路径已被值域事实排除(死代码),断言不会执行",
     ),
+    // 不可达路径上的其他检查(如下标):不判定证出为假,只提示死代码。
+    UnreachableCode(
+        Category.Type, 7, "unreachable-code", LintLevel.Warning,
+        "不可达路径上的代码(死代码):到达该处的路径已被值域事实排除,不判定为证出为假",
+    ),
     // ---- 别名(ALI):val/var/COW 写回 ----
     VarNeverWritten(
         Category.Alias, 1, "var-never-written", LintLevel.Warning,
