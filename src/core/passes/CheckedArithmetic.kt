@@ -201,6 +201,17 @@ internal class CheckedArithmetic(
         }
     }
 
+    /** 登记一处不可达路径上的断言:与证出为假分开,默认 Warning(与其余死代码 lint 同级)。 */
+    private fun unreachableAssert(span: Span) {
+        if (reported.add(span)) {
+            diagnostics.report(
+                Diag.UnreachableAssert, span,
+                "不可达路径上的断言(死代码):到达该断言的路径已被值域事实排除,断言不会执行",
+                lint,
+            )
+        }
+    }
+
     /** @requires 的入口运行时检查:条件为真跳过,否则 trap(前提已被体内证明引用)。 */
     private fun requiresEntryCheck(req: CoreExpr): CoreMultiBranch {
         val (pre, lowered) = rewriteExpr(req)
@@ -420,6 +431,8 @@ internal class CheckedArithmetic(
         // 副作用,保守不证明(保留运行时 assert)。
         if (hasSideEffects(stmt.cond)) return false
         val entry = entryEnv.narrow(stmt.cond, truth = true)
+        // 循环体入口已不可达:不变量断言是死代码,留给体首断言重写按 unreachable-assert 登记。
+        if (entry.unreachable) return false
         // 证出为假:循环条件为真的入口环境下不变量恒不成立——体首的运行时 assert 在首轮即失败。
         refutesInEnv(entry, invariant)?.let {
             refuted(invariant.span, "循环不变量在入口必然不成立($it)")
@@ -452,6 +465,7 @@ internal class CheckedArithmetic(
 
     /** 结构相等:区间/长度/不可变性与有效条件一致(epoch 是内部版本号,不参与收敛判定)。 */
     private fun sameFacts(a: RangeEnvironment, b: RangeEnvironment): Boolean {
+        if (a.unreachable != b.unreachable) return false
         if (a.names() != b.names()) return false
         return a.names().all { name ->
             val af = a[name] ?: return false
@@ -1416,7 +1430,11 @@ internal class CheckedArithmetic(
         // assert 语句证出为假:分支入口环境下条件恒不成立,运行时 assert 必然 trap。
         // 循环不变量的体首断言先由 verifyInvariant 按循环入口环境判定,同一处只报一条。
         if (isAssertShape(stmt)) {
-            refutesInEnv(environment, stmt.branches.single().cond)?.let { refuted(stmt.span, "断言必然失败($it)") }
+            if (environment.unreachable) {
+                unreachableAssert(stmt.span)
+            } else {
+                refutesInEnv(environment, stmt.branches.single().cond)?.let { refuted(stmt.span, "断言必然失败($it)") }
+            }
         }
         val prefix = mutableListOf<CoreStmt>()
         var fallthrough = environment

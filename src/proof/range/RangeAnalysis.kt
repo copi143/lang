@@ -207,9 +207,15 @@ internal data class RangeFact(
 internal class RangeEnvironment private constructor(
     private val facts: MutableMap<String, RangeFact>,
     private val nextEpoch: Long = 0L,
+    /** 路径已被值域事实排除(不可达):空值域收窄、常量假条件或矛盾条件。 */
+    val unreachable: Boolean = false,
 ) {
     operator fun get(name: String): RangeFact? = facts[name]
     fun names(): Set<String> = facts.keys
+
+    /** 标记当前路径不可达;已不可达时保持原环境。 */
+    fun markUnreachable(): RangeEnvironment =
+        if (unreachable) this else RangeEnvironment(HashMap(facts), nextEpoch, true)
 
     /** 条件事实在当前环境仍有效时返回条件表达式;引用名字已换绑则返回 null。 */
     fun validCondition(name: String): CoreExpr? {
@@ -244,7 +250,7 @@ internal class RangeEnvironment private constructor(
         val deps = if (condition == null) emptyMap() else conditionDeps ?: depsOf(condition, facts)
         val next = HashMap(facts)
         next[name] = RangeFact(type, range, condition, arrayLength, immutable, epoch, deps)
-        return RangeEnvironment(next, nextCounter)
+        return RangeEnvironment(next, nextCounter, unreachable || range.isEmpty)
     }
 
     fun widen(name: String): RangeEnvironment {
@@ -267,10 +273,13 @@ internal class RangeEnvironment private constructor(
                 RangeFact(fact.type, fullRange(fact.type), arrayLength = fact.arrayLength, epoch = fact.epoch)
             }
         }
-        return RangeEnvironment(next, nextEpoch)
+        return RangeEnvironment(next, nextEpoch, unreachable)
     }
 
     fun merge(other: RangeEnvironment): RangeEnvironment {
+        // 不可达路径不参与合并:只有可达一侧的事实约束后续代码。
+        if (unreachable && !other.unreachable) return other
+        if (!unreachable && other.unreachable) return this
         val next = HashMap(facts)
         var counter = maxOf(nextEpoch, other.nextEpoch)
         for ((name, fact) in other.facts) {
@@ -301,13 +310,13 @@ internal class RangeEnvironment private constructor(
             val valid = fact.conditionDeps.all { (dep, epoch) -> (next[dep]?.epoch ?: -1L) == epoch }
             if (!valid) next[name] = fact.copy(condition = null, conditionDeps = emptyMap())
         }
-        return RangeEnvironment(next, counter)
+        return RangeEnvironment(next, counter, unreachable)
     }
 
     fun restoreLocals(parent: RangeEnvironment): RangeEnvironment {
         val next = HashMap(facts)
         next.keys.retainAll(parent.names())
-        return RangeEnvironment(next, maxOf(nextEpoch, parent.nextEpoch))
+        return RangeEnvironment(next, maxOf(nextEpoch, parent.nextEpoch), unreachable || parent.unreachable)
     }
 
     /**
@@ -327,7 +336,7 @@ internal class RangeEnvironment private constructor(
             val outer = if (name in shadowed) shadowed[name] else parent[name]
             if (outer != null) next[name] = outer else next.remove(name)
         }
-        return RangeEnvironment(next, maxOf(nextEpoch, parent.nextEpoch))
+        return RangeEnvironment(next, maxOf(nextEpoch, parent.nextEpoch), unreachable || parent.unreachable)
     }
 
     fun narrow(cond: CoreExpr, truth: Boolean): RangeEnvironment = narrowCondition(cond, truth, this)
@@ -529,6 +538,8 @@ private fun stmtHasSideEffects(stmt: CoreStmt): Boolean = when (stmt) {
 }
 
 private fun narrowCondition(cond: CoreExpr, truth: Boolean, env: RangeEnvironment): RangeEnvironment {
+    if (env.unreachable) return env
+    if (cond is CoreBoolLit) return if (cond.value == truth) env else env.markUnreachable()
     if (cond is lumos.ast.core.CoreBlockExpr) {
         val parent = env
         var scoped = env
@@ -574,6 +585,9 @@ private fun narrowCondition(cond: CoreExpr, truth: Boolean, env: RangeEnvironmen
         val left = narrowCondition(cond.left, truth, env)
         return narrowCondition(cond.right, truth, left)
     }
+    constantComparison(cond, env)?.let { result ->
+        return if (result == truth) env else env.markUnreachable()
+    }
     val operation = if (truth) cond.op else cond.op.inverted() ?: return env
     val name = (cond.left as? CoreNameExpr)?.name ?: return env
     val current = env[name] ?: return env
@@ -594,6 +608,23 @@ private fun narrowCondition(cond: CoreExpr, truth: Boolean, env: RangeEnvironmen
         else -> current.range
     }
     return env.with(name, current.type, narrowed.clampTo(current.type as? SemaType.Bits ?: return env), arrayLength = current.arrayLength, immutable = current.immutable)
+}
+
+/** 两侧值域都是单点时直接求比较结果;无法精确求值返回 null。 */
+private fun constantComparison(cond: CoreBinaryExpr, env: RangeEnvironment): Boolean? {
+    val left = RangeAnalysis(env).rangeOf(cond.left)
+    val right = RangeAnalysis(env).rangeOf(cond.right)
+    val l = (left.lower as? Bound.Finite)?.value?.takeIf { left.lower == left.upper } ?: return null
+    val r = (right.lower as? Bound.Finite)?.value?.takeIf { right.lower == right.upper } ?: return null
+    return when (cond.op) {
+        BinOp.Lt -> l < r
+        BinOp.Le -> l <= r
+        BinOp.Gt -> l > r
+        BinOp.Ge -> l >= r
+        BinOp.Eq -> l == r
+        BinOp.Ne -> l != r
+        else -> null
+    }
 }
 
 private fun BinOp.inverted(): BinOp? = when (this) {

@@ -102,6 +102,7 @@ fun main(args: Array<String>) {
         System.err.println("  --lint or-bind-type=error|warning|ignore         (默认 error;val/var 手动标注 T or E)")
         System.err.println("  --lint duplicate-union-member=error|warning|ignore  (默认 warning;联合类型成员重复)")
         System.err.println("  --lint unreachable-or-tail=error|warning|ignore     (默认 warning;or 处理链的错误已被全部处理,其后的 or 不可达)")
+        System.err.println("  --lint unreachable-assert=error|warning|ignore     (默认 warning;不可达路径上的断言)")
         exitProcess(2)
     }
     try {

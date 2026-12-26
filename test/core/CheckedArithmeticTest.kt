@@ -10,6 +10,7 @@ import lumos.shared.diag.LintLevel
 import lumos.shared.diag.LintSettings
 import lumos.shared.diag.Severity
 import lumos.shared.diag.CompileError
+import lumos.shared.diag.Diag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -2456,7 +2457,8 @@ class CheckedArithmeticTest : LumosTest() {
 
     @Test
     fun checkedRefutationNeedsNonEmptyOverlappingFacts() {
-        // 空值域(不可达路径)不判定证出为假:断言照常保留,程序可编译运行
+        // 空值域(不可达路径)不判定证出为假:断言按 unreachable-assert 单独提示(默认 Warning),
+        // 断言照常保留,程序可编译运行
         val unreachable = """
             @checked
             fun f(x: i32) -> i32 {
@@ -2470,19 +2472,66 @@ class CheckedArithmeticTest : LumosTest() {
             }
             act main -> i32 { print(f(20)); return 0 }
         """.trimIndent()
+        val compiler = Compiler()
+        val core = compiler.lowerToCore(unreachable)
+        assertTrue(compiler.warnings.none { it.code == "TYP-005" }, compiler.warnings.joinToString { it.message })
+        val warning = compiler.warnings.single { it.code == "TYP-006" }
+        assertEquals(Severity.Warning, warning.severity)
+        assertEquals(LintLevel.Warning, Diag.bySlug("unreachable-assert")?.default)
+        assertTrue(trapCount(core.functions.single { it.name == "f" }) > 0, "不可达路径上的断言照常保留")
         assertEquals("0\n", runProgram(unreachable))
         assertEquals("0\n", JvmTestSupport.run(unreachable))
-        // 值域与条件部分相交:未证明,保留运行时检查,合法输入照常通过
-        val partial = """
+        // 提级为 error:按不可达断言拒绝,不混入 checked-refuted
+        val strict = LintSettings(mapOf("unreachable-assert" to LintLevel.Error))
+        val diagnostic = assertFailsWith<CompileError> { Compiler(lint = strict).lowerToCore(unreachable) }
+            .diagnostics.single { it.code == "TYP-006" }
+        assertEquals(Severity.Error, diagnostic.severity)
+    }
+
+    @Test
+    fun unreachableAssertIsSeparateLint() {
+        // 不可达路径上的断言(含常量假断言、常量假分支):按 unreachable-assert 提示,不混入 checked-refuted
+        val constFalse = """
             @checked
-            fun g(x: i32) -> i32 {
-                assert x < 10
-                return x
+            fun f(x: i32) -> i32 {
+                if x > 10 {
+                    if x < 5 {
+                        assert 1 > 2
+                        return 1
+                    }
+                }
+                return 0
             }
-            act main -> i32 { print(g(3)); print(g(20)); return 0 }
         """.trimIndent()
-        this runProc partial trap "assertion failed"
-        assertEquals("3\n", runProgram(partial.replace("print(g(20)); ", "")))
+        val falseBranch = """
+            @checked
+            fun f() -> i32 {
+                if false {
+                    assert 1 > 2
+                    return 1
+                }
+                return 0
+            }
+        """.trimIndent()
+        for (src in listOf(constFalse, falseBranch)) {
+            val compiler = Compiler()
+            val core = compiler.lowerToCore(src.trimIndent())
+            val warning = compiler.warnings.single { it.code == "TYP-006" }
+            assertEquals(Severity.Warning, warning.severity)
+            assertTrue("证出为假" !in warning.message, warning.message)
+            assertTrue("死代码" in warning.message, warning.message)
+            assertTrue(compiler.warnings.none { it.code == "TYP-005" }, compiler.warnings.joinToString { it.message })
+            assertTrue(trapCount(core.functions.single { it.name == "f" }) > 0, "断言的运行时检查必须保留")
+        }
+        // 提级为 error:编译失败
+        val strict = assertFailsWith<CompileError> {
+            Compiler(lint = LintSettings(mapOf("unreachable-assert" to LintLevel.Error))).lowerToCore(constFalse)
+        }.diagnostics.single { it.code == "TYP-006" }
+        assertEquals(Severity.Error, strict.severity)
+        // 忽略:不出提示
+        val ignored = Compiler(lint = LintSettings(mapOf("unreachable-assert" to LintLevel.Ignore)))
+        ignored.lowerToCore(constFalse)
+        assertTrue(ignored.warnings.none { it.code == "TYP-006" })
     }
 
     @Test
@@ -2824,5 +2873,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(78)
+    fun testCaseCount() = assertTestCaseCount(79)
 }

@@ -80,6 +80,14 @@ enum class Diag(
         Category.Type, 5, "checked-refuted", LintLevel.Error,
         "@checked 的检查被证出为假:断言、下标、溢出、前置/后置条件与循环不变量的值域和合法范围完全不相交,到达该处的每次执行都必然失败",
     ),
+    // 不可达路径上的断言:到达断言的路径已被值域事实排除(死代码),断言不会执行。
+    // 与 checked-refuted 分开:检查并未被证出为假,只是该点不可达。默认 Warning——
+    // 与 unreachable-code 及其余死代码 lint 同级;死代码里的断言(含从不执行的循环上的
+    // invariant)不会让程序编译失败。
+    UnreachableAssert(
+        Category.Type, 6, "unreachable-assert", LintLevel.Warning,
+        "不可达路径上的断言:到达该断言的路径已被值域事实排除(死代码),断言不会执行",
+    ),
     // ---- 别名(ALI):val/var/COW 写回 ----
     VarNeverWritten(
         Category.Alias, 1, "var-never-written", LintLevel.Warning,
