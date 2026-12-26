@@ -49,6 +49,8 @@ data class FileModule(
     val submodules: Map<String, String> = emptyMap(),
     /** use :: 导入(本地别名 → :: 路径段;Check 解析时按清单语境注入)。 */
     val globalUses: Map<String, List<String>> = emptyMap(),
+    /** 具名 `use ::` 导入的声明位置(本地别名 → `use` 所在 Span;`pub use ::` 转发由装载期点名,不在此列)。 */
+    val globalUseSpans: Map<String, Span> = emptyMap(),
     /** use :: 指向子模块时的模块别名(本地别名 → 目标模块键)。 */
     val globalModuleImports: Map<String, String> = emptyMap(),
     /**

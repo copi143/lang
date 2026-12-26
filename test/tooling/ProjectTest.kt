@@ -315,4 +315,83 @@ class ProjectTest {
         assertTrue("answer" in completeAfter("::mathlib.collections.vec."), ":: 多段子模块导出补全")
         assertTrue("double" in completeAfter("::mathlib.dou"), ":: 前缀过滤")
     }
+
+    @Test
+    fun namedGlobalImportsResolveAtDecl() {
+        // 具名 :: 导入在声明处解析:模块别名、成员别名与 pub use 转发可达时照常编译运行。
+        val d = project(
+            "lumos.toml" to "src = \"app\"\n[deps]\nstd = \"default\"\n",
+            "app/main.lm" to """
+                use ::std.text
+                use c = ::std.collections
+                use trim = ::std.text.trim_start
+                pub use gcd = ::std.math.gcd
+                act main() -> i32 {
+                    print(c.sum(#[1, 2, 3]))
+                    print(gcd(12, 18))
+                    return 0
+                }
+            """.trimIndent() + "\n",
+        )
+        assertEquals("6\n6\n", runManifest(loadManifest(d), d))
+    }
+
+    @Test
+    fun unreachableNamedGlobalImportsAreReportedAtDecl() {
+        // 没被使用的别名同样在 use 处点名(此前要等到使用处才以「未定义的名字」出现):
+        // 不存在的模块、不存在的成员、没声明的依赖别名、跨包指向 prv 成员。
+        for ((body, path) in listOf(
+            "use ::std.nosuch" to "std.nosuch",
+            "use t = ::std.text.nosuch" to "std.text.nosuch",
+            "use t = ::nosuchdep.thing" to "nosuchdep.thing",
+        )) {
+            val d = project(
+                "lumos.toml" to "src = \"app\"\n[deps]\nstd = \"default\"\n",
+                "app/main.lm" to "$body\nact main() -> i32 { return 0 }\n",
+            )
+            val errors = assertFailsWith<CompileError> { Compiler().emitLlvmFromManifest(loadManifest(d)) }.diagnostics
+                .filter { it.severity == lumos.shared.diag.Severity.Error }
+            val hit = errors.single { ":: 路径不可达:$path" in it.message }
+            assertEquals(1, hit.span.line, "在 use 声明所在行点名:$path → ${errors.map { it.message }}")
+        }
+        // 跨包指向 prv 成员:原因写明级别
+        val prv = project(
+            "lumos.toml" to "src = \"app\"\n[deps]\nstd = \"default\"\n",
+            "app/main.lm" to "use a = ::std.io.allocPage\nact main() -> i32 { return 0 }\n",
+        )
+        val prvError = compileErrors(loadManifest(prv)).single()
+        assertTrue(":: 路径不可达:std.io.allocPage" in prvError && "文件私有" in prvError, prvError)
+        // 编辑器里同样在 use 行出诊断
+        val f = LspTestFixture("project-lsp-imports")
+        Files.createDirectories(f.dir.resolve("app"))
+        f.dir.resolve("lumos.toml").writeText("src = \"app\"\n[deps]\nstd = \"default\"\n")
+        f.open("app/main.lm", "use t = ::std.text.nosuch\nact main() -> i32 { return 0 }\n")
+        f.flush()
+        val diags = f.lastFor(f.uri("app/main.lm"))?.diagnostics.orEmpty()
+        assertTrue(
+            diags.any { it.range.start.line == 0 && (it.message.left ?: "").contains(":: 路径不可达:std.text.nosuch") },
+            diags.joinToString { it.message.left },
+        )
+    }
+
+    @Test
+    fun unreachableImportsInDependenciesAndPreludeAreReported() {
+        // 依赖库文件里的悬空导入:入口没有使用任何相关名字,同样点名
+        val lib = project(
+            "lib/lumos.toml" to "src = \"math.lm\"\n[package]\nname = \"mathlib\"\n",
+            "lib/math.lm" to "use x = ::std.nosuch\npub fun double(x: i32) -> i32 = x * 2\n",
+            "lumos.toml" to "src = \"app\"\n[deps]\nmathlib = { path = \"lib\" }\n",
+            "app/main.lm" to "use d = ::mathlib.double\nact main() -> i32 { print(d(21)); return 0 }\n",
+        )
+        val libErrors = assertFailsWith<CompileError> { Compiler().emitLlvmFromManifest(loadManifest(lib)) }.diagnostics
+            .filter { it.severity == lumos.shared.diag.Severity.Error }
+        assertTrue(libErrors.any { ":: 路径不可达:std.nosuch" in it.message }, libErrors.joinToString { it.message })
+        // 清单 [prelude] 的别名是同一条规则:目标不可达即点名
+        val prelude = project(
+            "lumos.toml" to "src = \"app\"\n[deps]\nstd = \"default\"\n[prelude]\ntotal = \"::std.collections.nosuch\"\n",
+            "app/main.lm" to "act main() -> i32 { return 0 }\n",
+        )
+        val preludeError = compileErrors(loadManifest(prelude)).single()
+        assertTrue("清单 [prelude] 的别名 total 不可达:std.collections.nosuch" in preludeError, preludeError)
+    }
 }

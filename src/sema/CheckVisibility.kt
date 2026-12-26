@@ -110,20 +110,34 @@ internal fun Check.globSymbolName(fm: FileModule, name: String): String? {
 /** 当前文件经通配看得到的包内可见名字(建议候选池用)。 */
 internal fun Check.visibleGlobPackageNames(fm: FileModule): Set<String> = fm.globPackageNames.keys
 
+/** `::` 路径不可达的通用原因。 */
+private const val GLOBAL_PATH_GENERIC_REASON = "(别名/子模块/导出名不存在)"
+
 /**
- * `::` 路径不可达的诊断文案:末段所在模块可达、但名字级别不够(没写 pub / prv)时说明级别——
- * `::` 恒为跨包边,只到 pub。其余情形沿用通用文案。
+ * 末段所在模块可达、但名字级别不够(没写 pub / prv)时的级别说明——`::` 恒为跨包边,只到 pub;
+ * 其余情形(别名、子模块或导出名不存在)返回 null。
  */
-internal fun Check.globalPathMessage(path: List<String>): String {
-    val base = ":: 路径不可达:${path.joinToString(".")}(别名/子模块/导出名不存在)"
-    if (path.size < 2) return base
-    var module = currentRoot()[path[0]]?.key?.let { fileModules[it] } ?: return base
+internal fun Check.globalAccessReason(path: List<String>): String? {
+    if (path.size < 2) return null
+    var module = currentRoot()[path[0]]?.key?.let { fileModules[it] } ?: return null
     for (i in 1 until path.size - 1) {
-        module = fileModules[module.submodules[path[i]] ?: return base] ?: return base
+        module = fileModules[module.submodules[path[i]] ?: return null] ?: return null
     }
-    if (moduleMember(module, path.last()) is ModuleMember.Visible) return base
+    if (moduleMember(module, path.last()) is ModuleMember.Visible) return null
     return moduleAccessMessage(path.first(), module, path.last(), "名称") + "(:: 路径只到 pub)"
 }
+
+/** 使用点的 `::` 路径不可达文案:模块或名字不存在给通用文案,名字级别不够时说明级别。 */
+internal fun Check.globalPathMessage(path: List<String>): String =
+    globalAccessReason(path) ?: ":: 路径不可达:${path.joinToString(".")}$GLOBAL_PATH_GENERIC_REASON"
+
+/** 声明处文案的路径与原因(括号里):具名 `use ::` 导入与清单 `[prelude]` 别名共用。 */
+internal fun Check.declaredPathDetail(path: List<String>): String =
+    path.joinToString(".") + (globalAccessReason(path)?.let { "($it)" } ?: GLOBAL_PATH_GENERIC_REASON)
+
+/** 具名 `use ::` 导入在声明处的 `::` 路径不可达文案。 */
+internal fun Check.globalDeclPathMessage(path: List<String>): String =
+    ":: 路径不可达:" + declaredPathDetail(path)
 
 /**
  * pub 声明的签名里引用了没写 pub 的用户类型:包外拿得到值却写不出这个类型。点名(可调:

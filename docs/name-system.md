@@ -140,6 +140,15 @@ use util = "util.lm"                # 文件模块引用（路径相对本文件
 use "util.lm"                       # 省略别名：文件名 stem 即别名(util)
 ```
 
+**解析时机**：四种形式都在声明处解析。文件引用与目录导入在装载期定位目标，通配在装载期
+展开为名字集（见下）；具名 `::` 导入指向模块时登记为模块别名，指向名字时按所在清单的
+全局根解析。目标不可达（文件不存在；`::` 路径的别名、子模块或导出名不存在；名字级别
+不够）都在 `use` 处报错，与别名是否被使用无关；`pub use ::` 转发在装载期点名。清单
+`[prelude]` 的别名是同一条规则（见 [项目清单](manifest.md) §5）。覆盖测试：
+`test/tooling/ProjectTest.kt` 的 `namedGlobalImportsResolveAtDecl`、
+`unreachableNamedGlobalImportsAreReportedAtDecl` 与
+`unreachableImportsInDependenciesAndPreludeAreReported`。
+
 **文件路径规则（强制规范形）**：
 - 后缀必须是 `.lm`；文件名 stem 必须是有效标识符字符（`-` 为唯一例外，
   生成默认别名时格式化为 `_`，如 `my-utils.lm` → `my_utils`）。

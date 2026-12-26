@@ -394,6 +394,10 @@ class Check(
         // 文件头注解留在文件上的那部分在这里裁决(批量类已在建树时并入声明),@lint 登记为本文件的
         // 诊断级别——先于任何声明,诊断从第一条起就按所在文件的级别报出。
         for (fm in fileModules.values) registerFileAnnotations(fm.path, fm.annotations)
+        // 具名 use :: 导入与清单 [prelude] 别名在声明处解析(文件引用、通配导入、pub use :: 转发
+        // 已在装载期点名,这里是同一条纪律的另一半):目标不可达与是否被使用无关。
+        for (fm in fileModules.values) validateGlobalUses(fm)
+        validatePreludeAliases()
         // 注入内建错误 variant(名录派生;保留名,用户同名声明会被重复检查拦截)。
         val program = p.copy(
             decls = lumos.builtin.BuiltinErrors.all.map<lumos.builtin.BuiltinErrors.Decl, Decl> {
@@ -935,6 +939,47 @@ class Check(
             .take(3).map { (n, _) -> n }.toList()
         val hint = if (candidates.isEmpty()) "" else "(最接近:${candidates.joinToString(", ")})"
         diagnostics.error(Category.Name, span, "未定义的$what $name$hint")
+    }
+
+    /**
+     * [fm] 的具名 `use ::` 导入逐条解析:指向模块的已由装载期登记为模块别名([FileModule.globalModuleImports]),
+     * 其余按本文件清单的全局根解析;不可达的在 `use` 处报 `::` 路径不可达。
+     */
+    private fun validateGlobalUses(fm: lumos.standard.parse.FileModule) {
+        if (fm.globalUseSpans.isEmpty()) return
+        val savedFile = currentFileKey
+        currentFileKey = fm.path
+        try {
+            for ((alias, span) in fm.globalUseSpans) {
+                val path = fm.globalUses[alias] ?: continue
+                if (alias !in fm.globalModuleImports && globalResolve(path) == null) {
+                    diagnostics.error(Category.Name, span, globalDeclPathMessage(path), fileName = fm.path)
+                }
+            }
+        } finally {
+            currentFileKey = savedFile
+        }
+    }
+
+    /** 清单 `[prelude]` 的别名逐条解析(每个包一次);不可达的点名——别名只是裸名到 `::` 路径的映射,规则同具名导入。 */
+    private fun validatePreludeAliases() {
+        val savedFile = currentFileKey
+        try {
+            for ((pkg, prelude) in project.packagePreludes) {
+                // 全局根按包解析:取该包任一已装载文件定位清单语境。
+                currentFileKey = project.filePackage.entries.firstOrNull { it.value == pkg }?.key ?: continue
+                for ((alias, path) in prelude.aliases) {
+                    if (globalResolve(path) == null) {
+                        diagnostics.error(
+                            Category.Name, Span.none,
+                            "清单 [prelude] 的别名 $alias 不可达:" + declaredPathDetail(path),
+                        )
+                    }
+                }
+            }
+        } finally {
+            currentFileKey = savedFile
+        }
     }
 
     /** 当前文件的清单 → 别名 → 模块。 */

@@ -82,6 +82,8 @@ object Load {
         var submodules: Map<String, String> = emptyMap(),
         /** use :: 导入(别名 → 段)。 */
         var globalUses: Map<String, List<String>> = emptyMap(),
+        /** 具名 use :: 导入的声明位置(别名 → Span;pub use :: 转发除外)。 */
+        var globalUseSpans: Map<String, Span> = emptyMap(),
         /** use ::alias.* 通配(声明, 目标模块段);finish 二遍展开。 */
         val globalGlobSpecs: MutableList<Pair<UseDecl, List<String>>> = mutableListOf(),
         /** pub use :: 转发(声明, 目标路径段);computeFaces 并入导出面。 */
@@ -149,6 +151,7 @@ object Load {
             val ownPackageExports = mutableMapOf<String, String>()
             val localGlobSpecs = mutableListOf<Pair<String?, String>>()
             val localGlobalUses = mutableMapOf<String, List<String>>()
+            val localGlobalUseSpans = mutableMapOf<String, Span>()
             val localGlobalGlobSpecs = mutableListOf<Pair<UseDecl, List<String>>>()
             val localGlobalReExports = mutableListOf<Pair<UseDecl, List<String>>>()
             val rawUses = mutableListOf<UseDecl>()
@@ -187,7 +190,8 @@ object Load {
                                 continue
                             }
                             localGlobalUses[alias] = segs
-                            if (d.visibility == Visibility.Public) localGlobalReExports += d to segs
+                            // pub use :: 转发由 computeFaces 在装载期点名;其余留给 Check 在声明处解析。
+                            if (d.visibility == Visibility.Public) localGlobalReExports += d to segs else localGlobalUseSpans[alias] = d.span
                             continue
                         }
                         // 通配形态:路径以 .* 结尾;目标可为文件或目录。
@@ -255,6 +259,7 @@ object Load {
             )
             f.globSpecs += localGlobSpecs
             f.globalUses = localGlobalUses
+            f.globalUseSpans = localGlobalUseSpans
             f.globalGlobSpecs += localGlobalGlobSpecs
             f.globalReExports += localGlobalReExports
             // 短名表:顶层名(含私有)→ 内部名;含点名(契约实现)不改不进短名表
@@ -554,6 +559,7 @@ object Load {
                     globPackageNames = globPackageMap[f.path] ?: emptyMap(),
                     submodules = submodulesOf[f.path] ?: emptyMap(),
                     globalUses = f.globalUses,
+                    globalUseSpans = f.globalUseSpans,
                     globalModuleImports = globalModuleImportsOf[f.path] ?: emptyMap(),
                     annotations = f.fileAnnotations,
                 )
