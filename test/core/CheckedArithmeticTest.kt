@@ -3061,5 +3061,33 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(85)
+    fun checkedRefutedNestedCheckInContractConditionIsCompileError() {
+        // 契约条件不经过 Anf 拍平:内层运算带检查时,外层运算的前置语句非空。
+        // 回归:此前 proves* 排在 `pre.isNotEmpty()` 之后短路,外层「移位量必然越界」
+        // 只留运行时检查、不报 TYP-005;同一个表达式写在函数体里(经 Anf 拍平)照常报错。
+        for (contract in listOf("@requires(((y * 2) << 40) == 0)", "@ensures(result == ((y * 2) << 40))")) {
+            val diagnostic = this run """
+                @checked
+                $contract
+                fun f(y: i32) -> i32 { return y }
+                act main -> i32 { print(f(1)); return 0 }
+            """.trimIndent() compileDiagnostic "证出为假:移位量必然越界(值域 [40, 40],合法范围 [0, 31])"
+            assertEquals("TYP-005", diagnostic.code)
+            assertEquals(Severity.Error, diagnostic.severity)
+        }
+        // 对照:移位量在界,外层未证明——不报错,内层与外层的运行时检查都保留
+        val src = """
+            @checked
+            @requires(((y * 2) << 1) == 0)
+            fun f(y: i32) -> i32 { return y }
+            act main -> i32 { print(f(0)); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // 4 个 trap = 入口检查 + y * 2 的溢出检查 + 左移的移位量检查与丢位检查
+        assertEquals(4, trapCount(core.functions.single { it.name == "f" }))
+        this run src expect "0\n"
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(86)
 }

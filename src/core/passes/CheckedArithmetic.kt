@@ -47,7 +47,6 @@ internal class CheckedArithmetic(
     private val diagnostics: DiagnosticBag = DiagnosticBag(),
 ) : CoreRewrite(program) {
     private lateinit var environment: RangeEnvironment
-    private var inLoop = false
     private var currentEnsures: List<CoreExpr> = emptyList()
 
     /** 当前作用域栈:每个作用域记录被影子声明遮蔽前的名字事实(含遮蔽前的赋值)。 */
@@ -182,7 +181,6 @@ internal class CheckedArithmetic(
                         }
                         environment = environment.narrow(req, truth = true)
                     }
-                    inLoop = false
                     shadowScopes.clear()
                     shadowScopes.addLast(HashMap())
                     // 先按收窄后的前提重写函数体;入口检查在体重写后 prepend,
@@ -344,8 +342,6 @@ internal class CheckedArithmetic(
      */
     private fun rewriteWhile(original: CoreWhileStmt): List<CoreStmt> {
         var stmt = original
-        val previous = inLoop
-        inLoop = true
         val fact = inductionFact(stmt)
         // 区间不动点收敛补充:对循环域内被改写的整数变量做联合收敛(归纳
         // 识别失败的形态——分支重置、多更新并集、非单调但有界),总是运行,
@@ -393,7 +389,6 @@ internal class CheckedArithmetic(
         // 导致循环后把条件/归纳边界当作普适事实恢复,误证死循环外的事实)。
         // 本循环域内未被改写(赋值/调用写回)的变量值恒定,入口事实在循环后仍成立。
         val entry = preWiden
-        inLoop = false
         if (fact != null) {
             inductionFacts += fact
             environment = environment.with(fact.name, fact.type, fact.range)
@@ -417,7 +412,6 @@ internal class CheckedArithmetic(
                 arrayLength = null, immutable = false, fresh = true,
             )
         }
-        inLoop = previous
         return lowered
     }
 
@@ -1564,7 +1558,7 @@ internal class CheckedArithmetic(
 
     override fun rewriteLValue(lvalue: CoreLValue): Pair<List<CoreStmt>, CoreLValue> {
         val (pre, lowered) = super.rewriteLValue(lvalue)
-        if (lowered is CoreIndexLValue && !inLoop && provesBounds(lowered.index, lowered.receiver)) {
+        if (lowered is CoreIndexLValue && provesBounds(lowered.index, lowered.receiver)) {
             lowered.boundsProven = true
         }
         return pre to lowered
@@ -1572,12 +1566,19 @@ internal class CheckedArithmetic(
 
     private fun rewriteIndex(expr: CoreIndexExpr): Pair<List<CoreStmt>, CoreExpr> {
         val (pre, lowered) = super.rewriteExpr(expr)
-        if (lowered is CoreIndexExpr && !inLoop && provesBounds(lowered.index, lowered.receiver)) {
+        if (lowered is CoreIndexExpr && provesBounds(lowered.index, lowered.receiver)) {
             lowered.boundsProven = true
         }
         return pre to lowered
     }
 
+    /**
+     * 运算检查重写的共同纪律(以下五个 rewrite*):[proves*] 总是求值——它既判定能否
+     * 消除检查,也负责登记「证出为假」。`pre` 非空只说明内层运算带了检查(嵌套表达式,
+     * 只见于不经 Anf 拍平的契约条件),因此不用证明消除外层检查,但不跳过判定。此前
+     * 证明排在 `pre.isNotEmpty()` 之后短路,`@requires(((y * 2) << 40) == 0)` 里外层
+     * 「移位量必然越界」只留运行时检查、不报 TYP-005。
+     */
     private fun rewriteOverflowBinary(expr: CoreBinaryExpr): Pair<List<CoreStmt>, CoreExpr> {
         val type = expr.type as? SemaType.Bits
         if (type == null || (type.arith != NumArith.Signed && type.arith != NumArith.Unsigned)) {
@@ -1585,7 +1586,8 @@ internal class CheckedArithmetic(
         }
         val (pre, loweredExpr) = super.rewriteExpr(expr)
         val lowered = loweredExpr as CoreBinaryExpr
-        if (pre.isNotEmpty() || inLoop || !provesInRange(lowered)) {
+        val proven = provesInRange(lowered)
+        if (pre.isNotEmpty() || !proven) {
             val (checkPre, result) = insertOverflowCheck(lowered)
             return pre + checkPre to result
         }
@@ -1600,7 +1602,8 @@ internal class CheckedArithmetic(
         }
         val (pre, loweredExpr) = super.rewriteExpr(expr)
         val lowered = loweredExpr as CoreBinaryExpr
-        if (pre.isEmpty() && !inLoop && provesDivisionSafe(lowered, type)) {
+        val safe = provesDivisionSafe(lowered, type)
+        if (pre.isEmpty() && safe) {
             return pre to lowered
         }
         val (checkPre, result) = insertDivisionCheck(lowered, type)
@@ -1614,7 +1617,8 @@ internal class CheckedArithmetic(
         }
         val (pre, loweredExpr) = super.rewriteExpr(expr)
         val lowered = loweredExpr as CoreBinaryExpr
-        if (pre.isEmpty() && !inLoop && provesShiftSafe(lowered, type)) {
+        val safe = provesShiftSafe(lowered, type)
+        if (pre.isEmpty() && safe) {
             return pre to lowered
         }
         val (checkPre, result) = insertShiftCheck(lowered, type)
@@ -1628,7 +1632,8 @@ internal class CheckedArithmetic(
         }
         val (pre, loweredExpr) = super.rewriteExpr(expr)
         val lowered = loweredExpr as CoreUnaryMinus
-        if (pre.isEmpty() && !inLoop && provesNegSafe(lowered, type)) {
+        val safe = provesNegSafe(lowered, type)
+        if (pre.isEmpty() && safe) {
             return pre to lowered
         }
         val (checkPre, result) = insertNegCheck(lowered, type)
@@ -1649,7 +1654,8 @@ internal class CheckedArithmetic(
         }
         val (pre, loweredExpr) = super.rewriteExpr(expr)
         val lowered = loweredExpr as CoreCastExpr
-        if (pre.isEmpty() && !inLoop && provesCast(lowered, to)) {
+        val safe = provesCast(lowered, to)
+        if (pre.isEmpty() && safe) {
             return pre to lowered
         }
         val (checkPre, result) = insertCastCheck(lowered, from, to)
