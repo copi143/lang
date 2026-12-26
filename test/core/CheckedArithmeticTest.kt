@@ -2616,6 +2616,139 @@ class CheckedArithmeticTest : LumosTest() {
         assertTrue(ignored.warnings.none { it.code == "TYP-005" })
     }
 
+    /** [fnName] 函数体里全部下标节点(读与写)的 boundsProven,按出现顺序。 */
+    private fun indexProofs(core: lumos.ast.core.CoreProgram, fnName: String): List<Boolean> {
+        val proven = mutableListOf<Boolean>()
+        object : CoreWalk() {
+            override fun walkExpr(expr: lumos.ast.core.CoreExpr) {
+                if (expr is lumos.ast.core.CoreIndexExpr) proven += expr.boundsProven
+                super.walkExpr(expr)
+            }
+
+            override fun walkLValue(lvalue: lumos.ast.core.CoreLValue) {
+                if (lvalue is lumos.ast.core.CoreIndexLValue) proven += lvalue.boundsProven
+                super.walkLValue(lvalue)
+            }
+        }.walkBlock(core.functions.single { it.name == fnName }.body)
+        return proven
+    }
+
     @Test
-    fun testCaseCount() = assertTestCaseCount(74)
+    fun checkedMutBoxLengthFactsDieOnContentReplacement() {
+        // 盒内数组的整体替换写(直接、经别名、在分支或循环里、经 lambda 捕获)之后,旧长度事实
+        // 必须失效:否则 box[4] 会被误证在界、边界检查被消除,读到越界内存。
+        for (src in listOf(
+            // 直接替换
+            """
+            @checked
+            act f() -> i32 {
+                var box = mut(array(5))
+                box[] = array(2)
+                return box[4]
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+            // 经别名替换
+            """
+            @checked
+            act f() -> i32 {
+                var box = mut(array(5))
+                val alias = box
+                alias[] = array(2)
+                return box[4]
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+            // 分支内替换,合并后读取
+            """
+            @checked
+            act f(c: bool) -> i32 {
+                var box = mut(array(5))
+                if c { box[] = array(2) }
+                return box[4]
+            }
+            act main -> i32 { print(f(true)); return 0 }
+            """,
+            // 循环尾部替换,循环后读取
+            """
+            @checked
+            act f() -> i32 {
+                var box = mut(array(8))
+                var i = 0
+                while i < 4 {
+                    box[] = array(i + 1)
+                    i = i + 1
+                }
+                return box[7]
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+            // 循环体首读取、尾部替换:第二轮起读到的是更短的数组
+            """
+            @checked
+            act f() -> i32 {
+                var box = mut(array(8))
+                var i = 0
+                var acc = 0
+                while i < 4 {
+                    acc = acc + box[7]
+                    box[] = array(i + 1)
+                    i = i + 1
+                }
+                return acc
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+            // lambda 捕获的盒被闭包替换
+            """
+            @checked
+            act f() -> i32 {
+                val box = mut(array(5))
+                val g = lambda { ->
+                    box[] = array(2)
+                }
+                g()
+                return box[4]
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+            // 闭包经参数转手后被调用
+            """
+            act run(h: act() -> unit) { h() }
+            @checked
+            act f() -> i32 {
+                val box = mut(array(5))
+                val g = lambda { ->
+                    box[] = array(2)
+                }
+                run(g)
+                return box[4]
+            }
+            act main -> i32 { print(f()); return 0 }
+            """,
+        )) {
+            val body = src.trimIndent()
+            assertTrue(indexProofs(Compiler().lowerToCore(body), "f").none { it }, "替换后的下标不得被证明在界")
+            this runProc body trap "index out of bounds"
+        }
+    }
+
+    @Test
+    fun checkedMutBoxLengthFactsSurviveWhenUntouched() {
+        // 盒只做元素读写、未被整体替换:长度事实仍可用于证明在界,检查照常消除
+        val src = """
+            @checked
+            act f() -> i32 {
+                val box = mut(array(5))
+                box[2] = 9
+                return box[2]
+            }
+            act main -> i32 { print(f()); return 0 }
+        """.trimIndent()
+        assertEquals(listOf(true, true), indexProofs(Compiler().lowerToCore(src), "f"))
+        assertEquals("9\n", runProgram(src))
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(76)
 }

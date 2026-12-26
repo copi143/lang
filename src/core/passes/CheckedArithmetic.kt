@@ -77,12 +77,23 @@ internal class CheckedArithmetic(
         return out
     }
 
-    private fun hasMutCallArg(stmt: CoreWhileStmt): Boolean {
+    /**
+     * 循环域内是否有会改动盒内容的操作(调用传盒或传闭包、间接调用、分派调用,或对解引用
+     * 左值的整体替换写):有则全部盒名在循环入口与出口都按重绑处理——盒内容可在任意一轮
+     * 被换成别的长度,循环前记录的长度事实不覆盖后续轮次,也不覆盖循环之后。
+     */
+    private fun mutatesMutBox(stmt: CoreWhileStmt): Boolean {
         var found = false
         object : CoreWalk() {
             override fun walkExpr(expr: CoreExpr) {
-                if (expr is CoreCallExpr && expr.args.any { it.type is SemaType.Mut }) found = true
+                if (expr is CoreCallExpr && callMayTouchMutBox(expr)) found = true
+                if (expr is CoreDispatchCall && expr.args.any { mayCarryBox(it.type) }) found = true
                 super.walkExpr(expr)
+            }
+
+            override fun walkStmt(s: CoreStmt) {
+                if (s is CoreAssignStmt && containsDerefWrite(s.target)) found = true
+                super.walkStmt(s)
             }
         }.apply {
             walkExpr(stmt.cond)
@@ -90,6 +101,38 @@ internal class CheckedArithmetic(
             stmt.step?.let(::walkBlock)
         }
         return found
+    }
+
+    /**
+     * 调用是否会改动盒内容:实参携带盒(mut 盒,或含盒、闭包的值),或被调不是静态已知的
+     * 函数(lambda / 函数值的间接调用可改写它捕获的盒)。
+     */
+    private fun callMayTouchMutBox(call: CoreCallExpr): Boolean {
+        if ((call.callee as? CoreNameExpr)?.symbol !is FunSymbol) return true
+        return call.args.any { mayCarryBox(it.type) }
+    }
+
+    /**
+     * 值里是否可能带着盒或闭包:标量、字符串、mark、不透明类型与 ffi struct 不会;数组按元素、
+     * Map 与 or 按两侧递归;其余类型(mut、函数、struct、变体、指针等)按可能携带处理。
+     * 值类型容器当前装不下盒;放开这项限制时这里要跟着放宽。
+     */
+    private fun mayCarryBox(type: SemaType?): Boolean = when (type) {
+        is SemaType.Bits, is SemaType.PseudoInt, is SemaType.PhaseInt, is SemaType.Bool, is SemaType.Tribool,
+        is SemaType.Char, is SemaType.Unit, is SemaType.Str, is SemaType.Mark, is SemaType.FfiStruct,
+        is SemaType.Opaque -> false
+        is SemaType.Array -> mayCarryBox(type.elem)
+        is SemaType.Map -> mayCarryBox(type.key) || mayCarryBox(type.value)
+        is SemaType.Or -> mayCarryBox(type.ok) || mayCarryBox(type.err)
+        else -> true
+    }
+
+    /** 赋值目标是否含解引用左值(盒内容的整体替换写,含经字段):数组长度可能已变。 */
+    private fun containsDerefWrite(target: CoreLValue): Boolean = when (target) {
+        is CoreDerefLValue -> true
+        is CoreFieldLValue -> containsDerefWrite(target.receiver)
+        is CoreIndexLValue -> containsDerefWrite(target.receiver)
+        is CoreNameLValue -> false
     }
 
     private fun invalidateMutBoxFacts(env: RangeEnvironment): RangeEnvironment {
@@ -225,6 +268,9 @@ internal class CheckedArithmetic(
                     fresh = true,
                 )
             }
+            // 盒内容的整体替换写(box[] = …,含经别名或字段):全部盒名的长度与值域事实失效。
+            // 别名图未知,按「调用传盒」同一保守口径处理——数组长度可能已经变了。
+            if (containsDerefWrite(stmt.target)) environment = invalidateMutBoxFacts(environment)
             lowered
         }
         is CoreScopeStmt -> listOf(CoreScopeStmt(rewriteScopedBlock(stmt.block), stmt.span))
@@ -280,7 +326,7 @@ internal class CheckedArithmetic(
         // 循环域内被赋值/调用写回的名字:循环体内跨迭代事实失效(数组长度清空、
         // 换 epoch 使引用它的条件事实失效),循环后也按入口快照重置。
         val rebinds = rebindsIn(stmt).toMutableSet()
-        if (hasMutCallArg(stmt)) {
+        if (mutatesMutBox(stmt)) {
             for (name in environment.names()) {
                 if (environment[name]?.type is SemaType.Mut) rebinds += name
             }
@@ -783,8 +829,8 @@ internal class CheckedArithmetic(
      * 保守走原路径。continue 停滞与分支内更新都保持单调,break 提前退出不影响。
      */
     private fun inductionFact(stmt: CoreWhileStmt): InductionFact? {
-        // 调用收到 mut 盒实参可能改写盒内数组长度等事实,归纳前提不再稳定。
-        if (hasMutCallArg(stmt)) return null
+        // 循环域内有改动盒内容的操作(传盒调用、间接调用、盒内容替换写),归纳前提不再稳定。
+        if (mutatesMutBox(stmt)) return null
         val cond = conditionOf(stmt.cond) as? CoreBinaryExpr ?: return null
         // 候选解释:循环变量在左侧(op 原样)或在右侧(等价翻向,`n > i` ≡ `i < n`)。
         // 两侧皆名字时按序尝试、取第一个通过全部守卫的候选——错误解释被既有
@@ -874,7 +920,7 @@ internal class CheckedArithmetic(
      * (沿用 rebindsIn 守卫)。
      */
     private fun convergedRanges(stmt: CoreWhileStmt): Map<String, Range> {
-        if (hasMutCallArg(stmt)) return emptyMap()
+        if (mutatesMutBox(stmt)) return emptyMap()
         val cond = conditionOf(stmt.cond) as? CoreBinaryExpr ?: return emptyMap()
         // 循环域内被改写的整数变量集合(循环变量 + 累积变量,排除 ANF 临时名)。
         val updatesBy = LinkedHashMap<String, MutableList<CoreExpr>>()
@@ -1430,6 +1476,7 @@ internal class CheckedArithmetic(
         is CoreUnaryMinus -> rewriteNeg(expr)
         is CoreCastExpr -> rewriteCast(expr)
         is CoreCallExpr -> rewriteCall(expr)
+        is CoreDispatchCall -> rewriteDispatch(expr)
         is CoreBinaryExpr -> when (expr.op) {
             BinOp.Add, BinOp.Sub, BinOp.Mul -> rewriteOverflowBinary(expr)
             BinOp.Div, BinOp.Mod -> rewriteDivision(expr)
@@ -1456,9 +1503,27 @@ internal class CheckedArithmetic(
                 )
             }
         }
-        if (expr.args.any { it.type is SemaType.Mut }) environment = invalidateMutBoxFacts(environment)
+        if (callMayTouchMutBox(expr)) environment = invalidateMutBoxFacts(environment)
         // ffi 指针权限(阶段 2,notAlias 数据流检查)由 FfiPermissionCheck pass 统一处理
         // (作用于全部函数,不只 @checked;本函数仅做算术值域证明)。
+        return pre to lowered
+    }
+
+    /**
+     * 分派调用:目标的形参种类在这里不可见——裸名实参按可能被写回处理(值域事实失效),
+     * 实参携带盒或闭包时全部盒事实失效,口径与直接调用一致。
+     */
+    private fun rewriteDispatch(expr: CoreDispatchCall): Pair<List<CoreStmt>, CoreExpr> {
+        val (pre, lowered) = super.rewriteExpr(expr)
+        for (arg in expr.args) {
+            val name = (arg as? CoreNameExpr)?.name ?: continue
+            val fact = environment[name] ?: continue
+            environment = environment.with(
+                name, fact.type, RangeEnvironment.fullRange(fact.type),
+                arrayLength = null, immutable = fact.immutable, fresh = true,
+            )
+        }
+        if (expr.args.any { mayCarryBox(it.type) }) environment = invalidateMutBoxFacts(environment)
         return pre to lowered
     }
 
