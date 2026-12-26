@@ -4,6 +4,7 @@ import lumos.ast.*
 import lumos.ast.core.*
 import lumos.ast.low.*
 import lumos.core.passes.CoreWalk
+import lumos.core.passes.isManagedObj
 import lumos.low.FfiArgPlan
 import lumos.low.FfiSigPlan
 import lumos.low.ffiSigPlanOf
@@ -67,7 +68,8 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
     internal var structPayloadSizes: Map<String, Int> = emptyMap()
     internal var flatVariants: Set<String> = emptySet()
 
-    /** 免装箱小对象构造点 span(EscapeAnalysis 填充):lowerNew 栈上 alloca 平铺。 */
+    /** 不逃逸小对象构造点 span(EscapeAnalysis 填充):Stackify 的 MIXED 栈化候选据此判定,
+     *  执行见 LowerStackify.lowerStackMixedRecord。 */
     internal var stackPlaced: Set<Span> = emptySet()
     internal var flatStructs: Set<String> = emptySet()
     internal var structIds: Map<String, Int> = emptyMap()
@@ -738,22 +740,14 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
     private fun roundUp(v: Int, align: Int): Int = (v + align - 1) / align * align
 
     /** 托管对象类型判定（CoreToLow 级；FunctionLowering.isObj 委托到此）。
-     *  与 sema 的 isObjType 分工:此处含 Mut 身份盒、按 flatVariants 排除
-     *  flat variant(flat 是纯值语义,tag 编码进值,无 rc)——两者在 flat
-     *  variant 上结论相反,不可互换。
-     *  **表示决策的唯一入口**:类型→「引用 or 纯值」的判定都应走这里
+     *  判据本体是 [isManagedObj]——与 Stackify 的 MIXED 栈化判定共用同一份(含 Mut
+     *  身份盒、按 flatVariants 排除 flat variant;与 sema 的 isObjType 在这两者上
+     *  结论相反,不可互换)。
+     * **表示决策的唯一入口**:类型→「引用 or 纯值」的判定都应走这里
      *  (isObjElem/boxedVariant.hasObj/readMixedPayload/scalarSlotShape/
      *  variantMixed/variantPayloadUnits 均由此分派)。将来的装箱清理 pass
      *  (把无引用语义的聚合降级)只需改本判定及其 flat 输入。 */
-    internal fun isObjSema(type: SemaType): Boolean = when (type) {
-        SemaType.Str, is SemaType.Array, is SemaType.Mut, is SemaType.Map -> true
-        is SemaType.Struct -> true
-        is SemaType.Fun -> true // 闭包是 rt 堆对象（RT_CLOSURE 的 free 自带 env 回收）
-        is SemaType.Variant -> type.name !in flatVariants
-        SemaType.AnyObj -> true // 泛型擦除体里 T 的定型:统一 rt 对象表示
-        is SemaType.Or -> false
-        else -> false
-    }
+    internal fun isObjSema(type: SemaType): Boolean = isManagedObj(type, flatVariants)
 
     /** 字段槽（按字段名）。 */
     internal fun fieldSlot(structName: String, field: String): FieldSlot =
@@ -1052,10 +1046,11 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
             get() = if (lambdaCtx != null) lambdaCtx.retType else sig.ret
 
         /**
-         * owned 绑定的作用域栈（对象与带载荷的 Result）；帧内按绑定序逆序释放。
+         * owned 作用域栈（对象与带载荷的 Result 的 owned 绑定,以及栈上 MIXED 记录的
+         * 对象字段释放责任,见 [OwnedEntry]）；帧内按登记序逆序释放。
          * 参数是借用（borrow ABI），不登记。
          */
-        internal val ownedScopes = ArrayDeque<MutableList<Triple<Int, LowType, SemaType>>>()
+        internal val ownedScopes = ArrayDeque<MutableList<OwnedEntry>>()
 
         /** var 参数的回写计划登记（见外层 InoutParam）。 */
         internal val inoutParams = mutableListOf<InoutParam>()

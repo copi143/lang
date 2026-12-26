@@ -118,10 +118,7 @@ internal fun CoreToLow.FunctionLowering.lowerNew(expr: CoreNewExpr): LV {
         )
     } else {
         // MIXED：掩码按 8 字节单元标记对象槽（clone/深比较按单元遍历）。
-        var mask = 0
-        slots.forEachIndexed { i, s ->
-            if (isObj(fieldSema[decl.fields[i].name] ?: SemaType.Unit)) mask = mask or (1 shl s.unit)
-        }
+        val mask = mixedMask(expr.typeName, fieldSema)
         val t = builder.temp(objPtr)
         callRt(
             t, "rt_new_mixed",
@@ -159,6 +156,18 @@ internal fun CoreToLow.FunctionLowering.lowerNew(expr: CoreNewExpr): LV {
         }
     }
     return LV(obj, true)
+}
+
+/** MIXED 记录的对象槽掩码:按 8 字节单元标记对象槽（clone/深比较按单元遍历）。
+ *  堆路径(rt_new_mixed 的实参)与栈上记录(payload 头)共用,两处写入的掩码不会分叉。 */
+internal fun CoreToLow.FunctionLowering.mixedMask(typeName: String, fieldSema: Map<String, SemaType>): Int {
+    val decl = ctx.structDecls.getValue(typeName)
+    val slots = ctx.structFieldSlots.getValue(typeName)
+    var mask = 0
+    slots.forEachIndexed { i, s ->
+        if (isObj(fieldSema[decl.fields[i].name] ?: SemaType.Unit)) mask = mask or (1 shl s.unit)
+    }
+    return mask
 }
 
 /** 数组字面量下降：先按书写顺序求值全部元素（标量 copy），后分配并逐槽写入——

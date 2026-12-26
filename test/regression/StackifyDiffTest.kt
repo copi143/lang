@@ -203,6 +203,39 @@ class StackifyDiffTest : LumosTest() {
                 return 0
             }
         """,
+        // 带对象字段的值 struct(MIXED 记录):不逃逸的本地构造走栈槽,对象字段帧尾释放。
+        "mixed-record" to """
+            struct Name { first: string, last: string, hits: i32 }
+            act main -> i32 {
+                val n = Name#{ first: "Ada", last: "Lovelace", hits: 3 }
+                val m = n
+                print(m.first + " " + n.last)
+                print(m.hits)
+                return 0
+            }
+        """,
+        // MIXED 记录在循环里构造,continue/break 提前离开作用域(两态的释放路径必须等价)。
+        "mixed-record-loop" to """
+            struct Name { first: string, last: string, hits: i32 }
+            act main -> i32 {
+                var total = 0
+                var i = 0
+                while i < 6 {
+                    val outer = Name#{ first: "o", last: "O", hits: i * 100 }
+                    var j = 0
+                    while j < 6 {
+                        val inner = Name#{ first: "i", last: "I", hits: j }
+                        if (i + j) % 4 == 0 { j = j + 1 ; continue }
+                        if j == 5 { total = total + outer.hits ; break }
+                        total = total + inner.hits
+                        j = j + 1
+                    }
+                    i = i + 1
+                }
+                print(total)
+                return 0
+            }
+        """,
     )
 
     @Test

@@ -230,14 +230,30 @@ upper/lower/trim、chr/codepoint/is_ascii、str），否则 def 内调用以
 （`MemorySafetyBaselineTest`）+ 新增免装箱 IR 断言（无 `rt_new_record`/`rt_release`）。
 
 **实现状态**：`EscapeAnalysis` pass（`src/core/passes/EscapeAnalysis.kt`）已挂载管线
-（`Monomorphize` 之后），当前是纯分析。它为每个以 `val` 绑定的值 struct 构造点判定是否逃逸：
+（`Monomorphize` 之后）。它为每个以 `val` 绑定的值 struct 构造点判定是否逃逸：
 名字出现在 mut 盒构造值、数组/Map 元素、调用与分派调用实参、`Result` 构造实参、struct 字段值、
 赋值右侧、失败值、返回值、块尾值或 lambda 捕获中即判逃逸，`val q = p` 的别名链传递逃逸，
 同名绑定带 `var` 声明也判逃逸。不逃逸的构造点按 payload 大小分层：估算不超过 64 字节的
-记为栈上候选并写入 `CoreProgram.stackPlaced`，更大的记为堆上。`CoreToLow` 接收
-`stackPlaced` 但尚未读取它：构造仍生成 rt 对象，栈上平铺的下降未实施。
-覆盖测试：`test/core/EscapeAnalysisTest.kt`（分析集合的判定）。
+记为栈上候选并写入 `CoreProgram.stackPlaced`，更大的记为堆上。
 
-**未决项（设计评审）**：免装箱值 struct 与盒内槽写（路线 A 读改写下降）的交互——
-`box[].x = e` 中 e 若是免装箱 struct，写回盒内需物化；对象字段的 rc 语义在免装箱
-形态下的释放责任。
+**逃逸分析结果的消费**：`stackPlaced` 由 `Stackify` 读取，是带对象字段的值 struct（MIXED 记录）
+进入栈化候选的必要条件。决定能否栈化的依据是 `Stackify` 的使用白名单：MIXED 记录只允许
+字段读、纯丢弃与 `Val` 转名；`==`/`!=` 走 rt 深比较，需要真实的对象头，按逃逸处理。
+执行在 `LowerStackify.lowerStackMixedRecord`：槽是入口块的 `alloca`（`[i128 伪头, payload]`，
+payload 头写对象槽掩码），登记为不透明句柄，字段读写与堆记录同布局、同寻址。对象字段的
+所有权与堆记录逐条对应——借用的字段值 retain 一份由记录接管，owned 的字段值直接转移；
+释放时机与堆记录被 release 的时机相同，即记录所属的词法帧的每条出口路径（块尾、`break`、
+`continue`、`return`、`fail`）上逐字段 `rt_release` 一次，记录本体不释放。全标量字段的
+struct 沿用原有路径；`var` 绑定、identity struct、超过阈值的记录与任何逃逸形态都生成
+rt 对象。档 A 的其余部分（逃逸处物化、按使用点拆装字段）未实施。
+覆盖测试：`test/core/EscapeAnalysisTest.kt`（分析集合的判定）、
+`test/core/StackMixedRecordTest.kt`（判定与标记、每条出口路径的字段释放计数、开关两态、
+`@mem("local")`）、`test/regression/StackifyDiffTest.kt` 的 `mixed-record` 与
+`mixed-record-loop`。
+
+**未选择方案**：
+
+- 栈上 MIXED 记录写入盒内槽：`box[].x = e` 中 `e` 是带对象字段的值 struct 时，写回盒内
+  需要把栈上记录物化成 rt 对象并逐字段 retain。
+  路线 A：在写回点装箱，同全标量记录的单逃逸装箱（`boxStackSlot`），对象字段各 retain 一份；
+  路线 B：维持现状，赋值右侧的名字按逃逸处理，记录留在堆上（当前行为）。

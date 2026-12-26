@@ -82,10 +82,39 @@ internal fun CoreToLow.FunctionLowering.releaseBinding(slotId: Int, type: LowTyp
     }
 }
 
-/** 弹出并逆序释放当前帧的 owned 绑定。 */
+/** owned 帧里的一条释放责任。 */
+internal sealed interface OwnedEntry {
+    /** owned 绑定:释放槽内的值(对象,或带载荷的 Result)。 */
+    data class Binding(val slotId: Int, val type: LowType, val sema: SemaType) : OwnedEntry
+
+    /**
+     * 栈上 MIXED 记录(LowerStackify.lowerStackMixedRecord):记录本体是 alloca,不释放;
+     * [objFieldOffsets] 是它接管的对象字段(记录内字节偏移),各 release 一次——
+     * 即 rt_free_obj 对 RT_MIXED 所做的那段循环。
+     */
+    class StackRecord(val slot: LowTemp, val objFieldOffsets: List<Int>) : OwnedEntry
+}
+
+private fun CoreToLow.FunctionLowering.releaseOwned(entry: OwnedEntry) {
+    when (entry) {
+        is OwnedEntry.Binding -> releaseBinding(entry.slotId, entry.type, entry.sema)
+        is OwnedEntry.StackRecord -> releaseStackRecord(entry)
+    }
+}
+
+/** 栈上 MIXED 记录的帧释放:逐对象字段 load + release。字段读取恒为借用、不会被移走,这些引用自始至终由记录持有。 */
+private fun CoreToLow.FunctionLowering.releaseStackRecord(record: OwnedEntry.StackRecord) {
+    for (offset in record.objFieldOffsets) {
+        val field = builder.temp(objPtr)
+        builder.emit(LowLoad(field, objFieldSlot(record.slot, offset), objPtr, align = 8))
+        release(field, objPtr)
+    }
+}
+
+/** 弹出并逆序释放当前帧的 owned 条目(owned 绑定与栈上 MIXED 记录的对象字段)。 */
 internal fun CoreToLow.FunctionLowering.releaseFrame() {
     val frame = ownedScopes.removeLast()
-    for ((slotId, ty, sema) in frame.asReversed()) releaseBinding(slotId, ty, sema)
+    for (entry in frame.asReversed()) releaseOwned(entry)
 }
 
 /**
@@ -97,7 +126,7 @@ internal fun CoreToLow.FunctionLowering.releaseFrame() {
  */
 internal fun CoreToLow.FunctionLowering.releaseScopesDownTo(depth: Int) {
     for (i in ownedScopes.size - 1 downTo depth) {
-        for ((slotId, ty, sema) in ownedScopes[i].asReversed()) releaseBinding(slotId, ty, sema)
+        for (entry in ownedScopes[i].asReversed()) releaseOwned(entry)
     }
 }
 

@@ -1135,7 +1135,7 @@ rt.c 的 C 永驻层收缩为对象模型账本（alloc/rc/COW/构造原语/deep
 `Monomorphize` 展开泛型模板并解析契约身份分派，
 `RecastOptimize` 应用构建期已证明的内建等价规则，`CheckedArithmetic` 为 `@checked` 函数插入运行时检查、消除可证的检查，并对证出为假的检查报错，
 `FfiPermissionCheck` 用别名事实检查 ffi 调用点的 `@notAlias` 实参，`FieldWriteFusion` 把盒内值元素续写融合为单字段写，
-`EscapeAnalysis` 判定值 struct 构造点是否逃逸，`Stackify` 做栈化决策（不逃逸的纯标量聚合打 `stackSlot` 标记，JVM 系统属性 `lang.opt.stackify=false` 可关；
+`EscapeAnalysis` 判定值 struct 构造点是否逃逸（不逃逸的小对象写入 `CoreProgram.stackPlaced`），`Stackify` 做栈化决策（不逃逸的纯标量聚合，以及经逃逸分析判为不逃逸小对象的带对象字段 struct，打 `stackSlot` 标记；JVM 系统属性 `lang.opt.stackify=false` 可关；
 逃逸白名单由 CoreVerifier 契约验证，栈化开关两态的差分锁定行为等价），`SlotResolve` 给每个值绑定发函数内唯一的绑定身份（slotId）并把名字使用点解析到绑定——全管线的分析表与发射槽表都按身份键而非名字键（影子绑定同名不同槽，按名字键会混用内外层）；`CoreOwnership` 在 Core 上统一执行末次使用、失败回滚与唯一性分析（三投影共享宿主状态，解析复用 SlotResolve 的身份），
 `CoreVerifier` 按阶段契约验证内部不变量，LLVM 后端只消费 Low（经 `CoreToLow -> LowCheck -> LowToLlvm`；
 栈化执行与字段访问的布局透明化内联都在 CoreToLow）。
@@ -1209,7 +1209,7 @@ mark 已有运行时擦除和只能 val 使用的测试。
 路线 B，提供结构相等内建并按深度计费。
 6. **所有权优化正确性。
 ** move、局部借用、unique 特化、写回与失败回滚共同决定程序行为，正确性属于可验证属性。
-状态：`CoreOwnership`（末次使用/失败回滚/唯一性三投影）与 `Stackify`（栈化决策，`lang.opt.stackify=false` 开关 + 两态差分 `StackifyDiffTest`）已实现；
+状态：`CoreOwnership`（末次使用/失败回滚/唯一性三投影）与 `Stackify`（栈化决策，含逃逸分析放行的带对象字段 struct；`lang.opt.stackify=false` 开关 + 两态差分 `StackifyDiffTest`，字段释放计数 `StackMixedRecordTest`）已实现；
 其余优化的开关与对照基准集属于待建项。
 未选择方案：路线 A，为每项优化建立开关与差分基准；
 路线 B，只保留已验证的优化组合，其余组合固定在关闭状态。

@@ -10,7 +10,7 @@
 - **mut 绑定恒初始化**:`mut[T]` 绑定必须由 `mut(v)` 构造或别名转移,不存在未初始化盒(`zero` 不覆盖 mut 类型,Check 拒绝);
 - **COW 值语义**:`var` 的对象写走写时复制(`rt_cow_slot`),别名双方在写后各自持有独立副本——值语义别名不会互相破坏;
 - **所有权移动**:对象赋值/传参的移动语义由 CoreOwnership(Uniq 投影 + failPlan)分析,双重释放与释放后使用在编译期点名;
-- **栈化逃逸白名单**:Stackify(P1a)把不逃逸的对象绑定落到栈槽,其全部使用点受 CoreVerifier 的白名单契约约束——悬垂栈引用在编译期被拒;
+- **栈化逃逸白名单**:Stackify(P1a)把不逃逸的对象绑定落到栈槽(带对象字段的 struct 另须先经 EscapeAnalysis 判为不逃逸的小对象),其全部使用点受 CoreVerifier 的白名单契约约束——悬垂栈引用在编译期被拒;
 - **region 生命周期**:L3 的 bump region 由 NoHeap 验证「构造不得逃逸出 region」,释放位置词法确定。
 
 ## 2. 剩余威胁面

@@ -21,7 +21,11 @@ import lumos.shared.identitySet
  * v1 保守边界（与执行侧契约一致）：
  * - Val 绑定、函数内名字唯一（遮蔽跳过）；
  * - 全标量字段的非 identity struct（BLOB record）与 record 形态变体
- *   （载荷 i32 槽族；MIXED/flat 不栈化）；
+ *   （载荷 i32 槽族；MIXED 变体/flat 不栈化）；
+ * - 带对象字段的非 identity struct（MIXED 记录）:须先经逃逸分析证明不逃逸且不超过
+ *   小对象阈值（[CoreProgram.stackPlaced],EscapeAnalysis 填充）——这是逃逸分析结果
+ *   进入代码生成的通道;对象字段的所有权由帧尾逐字段释放接管
+ *   （LowerStackify.lowerStackMixedRecord）,不支持单逃逸装箱;
  * - 使用白名单见 [LocalUseRules]——判定与 CoreVerifier 的契约检查共享它。
  */
 class Stackify(private val program: CoreProgram) {
@@ -83,8 +87,10 @@ class Stackify(private val program: CoreProgram) {
                 // v0 代价模型:全本地栈化;或唯一逃逸点为值拷贝语义(struct/
                 // variant,非 Addr/Ptr 改写位——mut 的别名语义不装箱)时,
                 // 栈化 + 逃点装箱(Val 不可变保证栈原值与装箱副本不分叉)。
+                // MIXED 记录不做单逃逸装箱(装箱要复制对象字段并逐个 retain)。
                 val stackable = usage.allLocal || (
                         usage.escapes.size == 1 && kind != LocalUseKind.MUT_BOX &&
+                                kind != LocalUseKind.MIXED_STRUCT &&
                                 usage.escapes.single().let { it.type !is SemaType.Addr && it.type !is SemaType.Ptr }
                         )
                 if (stackable) {
@@ -155,15 +161,10 @@ class Stackify(private val program: CoreProgram) {
         return aliases
     }
 
-    /** 候选构造形态:全标量字段的非 identity struct、record 形态变体构造(含无载荷引用)、
-     *  或标量元素的 mut[T] 盒构造(单别名下盒是多余的可变单元)。 */
+    /** 候选构造形态:全标量字段的非 identity struct、带对象字段的小对象 struct(逃逸分析证明不逃逸)、
+     *  record 形态变体构造(含无载荷引用)、或标量元素的 mut[T] 盒构造(单别名下盒是多余的可变单元)。 */
     private fun isStackableCtor(value: CoreExpr): Boolean = when (value) {
-        is CoreNewExpr -> value.type !is SemaType.FfiStruct && value.typeName !in identityStructs &&
-                (program.decls.filterIsInstance<StructDecl>().firstOrNull { it.name == value.typeName }
-                    ?.fields?.all { f ->
-                        val s = f.sema ?: SemaType.Unit
-                        !s.isObjType && s !is SemaType.FfiStruct
-                    } ?: false)
+        is CoreNewExpr -> isScalarStructCtor(value) || isMixedStructCtor(value)
 
         is CoreCallExpr -> {
             val sym = (value.callee as? CoreNameExpr)?.symbol
@@ -188,9 +189,44 @@ class Stackify(private val program: CoreProgram) {
         else -> false
     }
 
+    private fun structDeclOf(value: CoreNewExpr): StructDecl? =
+        program.decls.filterIsInstance<StructDecl>().firstOrNull { it.name == value.typeName }
+
+    /** 全标量字段的非 identity struct(BLOB record)。 */
+    private fun isScalarStructCtor(value: CoreNewExpr): Boolean =
+        value.type !is SemaType.FfiStruct && value.typeName !in identityStructs &&
+                (structDeclOf(value)?.fields?.all { f ->
+                    val s = f.sema ?: SemaType.Unit
+                    !s.isObjType && s !is SemaType.FfiStruct
+                } ?: false)
+
+    /**
+     * 带对象字段的非 identity struct(MIXED 记录),同时满足才是候选:
+     * - 逃逸分析证明不逃逸且不超过小对象阈值([CoreProgram.stackPlaced])——
+     *   逃逸分析按源码位置记结果,泛型实例化共享位置时只会少栈化,不会多栈化;
+     * - 非 identity struct(真引用语义不栈化);
+     * - 其余字段都是普通标量(与全标量路径同一口径;内联 ffi struct 等不走此路径)。
+     * 安全性由使用白名单([LocalUseKind.MIXED_STRUCT])保证,逃逸分析是额外的必要条件。
+     */
+    private fun isMixedStructCtor(value: CoreNewExpr): Boolean {
+        if (value.type is SemaType.FfiStruct || value.typeName in identityStructs) return false
+        if (value.span !in program.stackPlaced) return false
+        val decl = structDeclOf(value) ?: return false
+        var hasObj = false
+        for (f in decl.fields) {
+            val s = f.sema ?: SemaType.Unit
+            if (isManagedObj(s, program.flatVariants)) hasObj = true
+            else if (s.isObjType || s is SemaType.FfiStruct) return false
+        }
+        return hasObj
+    }
+
+    private fun hasObjFields(value: CoreNewExpr): Boolean =
+        structDeclOf(value)?.fields?.any { isManagedObj(it.sema ?: SemaType.Unit, program.flatVariants) } ?: false
+
     /** 候选的使用白名单形态。 */
     private fun localUseKind(value: CoreExpr): LocalUseKind = when (value) {
-        is CoreNewExpr -> LocalUseKind.STRUCT
+        is CoreNewExpr -> if (hasObjFields(value)) LocalUseKind.MIXED_STRUCT else LocalUseKind.STRUCT
         is CoreMutNewExpr -> LocalUseKind.MUT_BOX
         else -> LocalUseKind.VARIANT
     }
@@ -202,12 +238,14 @@ class Stackify(private val program: CoreProgram) {
  *
  * 白名单按候选形态分派（LocalUseKind）：
  * - STRUCT：字段读、struct 的 ==/!=（字段比较纯读）；
+ * - MIXED_STRUCT：只有字段读、纯丢弃与 Val 转名——带对象字段的 ==/!= 走 rt 深比较,
+ *   需要真实的对象头与 rc 账目,不在列;
  * - VARIANT：tag/payload 读、match scrutinee（== 走 rt 深比较,不在列）；
  * - MUT_BOX：`x[]` 读（DerefExpr）与 `x[] = v` 写（DerefLValue）——单别名
  *   的可变单元,身份语义在单别名下退化,盒可消除。
  * 共通：纯丢弃、Val 转名。
  */
-internal enum class LocalUseKind { STRUCT, VARIANT, MUT_BOX }
+internal enum class LocalUseKind { STRUCT, MIXED_STRUCT, VARIANT, MUT_BOX }
 
 internal object LocalUseRules {
 
@@ -259,7 +297,7 @@ internal object LocalUseRules {
                         }
                     }
 
-                    is CoreFieldExpr -> if (kind == LocalUseKind.STRUCT) {
+                    is CoreFieldExpr -> if (kind == LocalUseKind.STRUCT || kind == LocalUseKind.MIXED_STRUCT) {
                         exempt(expr.receiver)
                         super.walkExpr(expr)
                     } else {
@@ -296,7 +334,7 @@ internal object LocalUseRules {
                     }
 
                     is CoreBinaryExpr -> if ((expr.op == BinOp.Eq || expr.op == BinOp.Ne) && kind == LocalUseKind.STRUCT) {
-                        // struct 的 ==/!= 是字段比较(纯读);变体的 == 走 rt 深比较,逃逸。
+                        // struct 的 ==/!= 是字段比较(纯读);变体与 MIXED 记录的 == 走 rt 深比较,逃逸。
                         exempt(expr.left)
                         exempt(expr.right)
                         super.walkExpr(expr)

@@ -18,7 +18,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   `LowerLambda.kt` / `LowerBuiltin.kt` / `LowerVariant.kt`（变体构造与 tag/载荷读写、
   两形态 boxed 布局）/ `LowerTable.kt`（表 enum 列访问）/ `LowerFfi.kt`（ffi struct 值模型
   与跨边界装填）/ `LowerInlineAccess.kt`（字段与 tag 读写的布局透明内联）/ `LowerStackify.kt`
-  （栈化槽的构造与寻址）（均以
+  （栈化槽的构造与寻址；带对象字段的记录另含帧尾的逐字段释放）（均以
   `fun CoreToLow.FunctionLowering.xxx` 扩展承载；扩展访问 outer 成员经壳内转发层，构造嵌套下降实例经
   `newLambdaLowering` / `newAdapterLowering` 工厂）。
 - `src/low/FfiAbi.kt`：ffi ABI 分类与展开计划——SysV x86-64（amd64，arm64 暂复用）、i386 cdecl、AAPCS soft（thumbv7m）三套目标 ABI 的参数/返回分类。

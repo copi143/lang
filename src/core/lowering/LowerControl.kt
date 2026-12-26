@@ -101,7 +101,7 @@ internal fun CoreToLow.FunctionLowering.lowerBindStmt(stmt: CoreBindStmt) {
         val slot = builder.alloca(ctx.lowTypeOf(sema), stmt.name)
         defineSlot(stmt.slotId!!, slot)
         if (stmt.owned && (isObj(sema) || sema is SemaType.Or)) {
-            ownedScopes.last() += Triple(stmt.slotId!!, ctx.lowTypeOf(sema), sema)
+            ownedScopes.last() += OwnedEntry.Binding(stmt.slotId!!, ctx.lowTypeOf(sema), sema)
         }
         builder.emit(LowStore(slot, value))
     }

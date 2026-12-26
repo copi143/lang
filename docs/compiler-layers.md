@@ -100,7 +100,7 @@ Surface -> ForLowered -> Anf -> IfLowered -> FlatBranches
 | `CoreLastUse` / `CoreFailOrder` | `Monomorphic` | `Monomorphic` |
 | `CoreUniq` | `Monomorphic` | `Analyzed` |
 
-形态不变（`Monomorphic` → `Monomorphic`）的 pass 分三类。标记型或分析型：`BoundsProve` 给可证在界的下标置 `boundsProven`，`Stackify`/`StackifyLambda` 做栈化决策，`CallGraph` 采集调用事实，`Versionize` 做版本化决策，`SlotResolve` 发绑定身份，`EscapeAnalysis` 记录不逃逸的小对象构造点，`NoHeap` 验证 `@mem` 契约（违规抛 `CompileError`）。改写函数体的：`RecastOptimize` 应用构建期已证明的内建等价规则，`CheckedArithmetic` 为 `@checked` 函数插入运行时检查并消除可证的检查，`FieldWriteFusion` 把盒内值元素续写融合为单字段写。只做验证的：`FfiPermissionCheck` 检查 ffi 调用点的 `@notAlias` 实参（违例抛 `CompileError`），`MemoryFlow` 验证盒初始化不变量（违例抛 `InternalCompilerError`）。各 pass 的语义见对应专题文档。
+形态不变（`Monomorphic` → `Monomorphic`）的 pass 分三类。标记型或分析型：`BoundsProve` 给可证在界的下标置 `boundsProven`，`Stackify`/`StackifyLambda` 做栈化决策，`CallGraph` 采集调用事实，`Versionize` 做版本化决策，`SlotResolve` 发绑定身份，`EscapeAnalysis` 记录不逃逸的小对象构造点（`Stackify` 据此放行带对象字段的 struct 的栈化），`NoHeap` 验证 `@mem` 契约（违规抛 `CompileError`）。改写函数体的：`RecastOptimize` 应用构建期已证明的内建等价规则，`CheckedArithmetic` 为 `@checked` 函数插入运行时检查并消除可证的检查，`FieldWriteFusion` 把盒内值元素续写融合为单字段写。只做验证的：`FfiPermissionCheck` 检查 ffi 调用点的 `@notAlias` 实参（违例抛 `CompileError`），`MemoryFlow` 验证盒初始化不变量（违例抛 `InternalCompilerError`）。各 pass 的语义见对应专题文档。
 
 形态由两类约束组成：
 

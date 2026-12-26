@@ -38,7 +38,11 @@ import lumos.shared.diag.Span
  * Assign RHS/Fail 值/Exit 值/Block 尾值/lambda 捕获),任一容器子树含该名字
  * 即逃逸。名字绑定为 var(可重绑)也判逃逸。
  *
- * 输出:不逃逸的构造点 span 集合。纯分析,不改变代码生成——证据先于决策。
+ * 输出:不逃逸的构造点 span 集合。[lower] 把其中估算不超过 [SMALL_OBJECT_BYTES] 的写入
+ * [CoreProgram.stackPlaced],由 [Stackify] 消费:带对象字段的 struct(MIXED 记录)只有
+ * 在这里判为「不逃逸的小对象」才进入栈化候选。本分析枚举逃逸位置、其余一律算不逃逸,
+ * 且按源码位置记结果——它只是栈化的必要条件;决定代码生成是否安全的依据是 Stackify
+ * 的使用白名单与 CoreVerifier 的契约检查(不在白名单里的使用形态一律按逃逸处理)。
  */
 internal class EscapeAnalysis(private val program: CoreProgram) {
     /** 小对象阈值(字节):<= 阈值判「小对象栈上」,> 阈值判「大对象堆上」。 */
@@ -54,7 +58,7 @@ internal class EscapeAnalysis(private val program: CoreProgram) {
         return nonEscaping.toSet()
     }
 
-    /** 免装箱下降(档 A 第二步):分析后写回 CoreProgram.stackPlaced(小对象栈上构造点)。 */
+    /** 分析后写回 CoreProgram.stackPlaced(不逃逸的小对象构造点);Stackify 据此放行 MIXED 栈化候选。 */
     fun lower(): CoreProgram {
         for (fn in program.functions) {
             analyzeFunction(fn)

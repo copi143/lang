@@ -22,6 +22,11 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
         is CoreNewExpr -> {
             val decl = ctx.structDecls.getValue(ctor.typeName)
             val fieldSema = ctor.fields.associate { (name, e) -> name to e.type }
+            // 带对象字段的 MIXED 记录:对象字段有所有权账目,走单独路径(帧尾逐字段释放)。
+            if (decl.fields.any { isObj(fieldSema.getValue(it.name)) }) {
+                lowerStackMixedRecord(stmt, ctor, fieldSema)
+                return
+            }
             // 求值全部字段(候选保证全标量,无接管/复制语义)。
             val values = LinkedHashMap<String, LowValue>()
             for ((name, e) in ctor.fields) values[name] = lowerExpr(e).value
@@ -158,8 +163,76 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
     }
 }
 
+/**
+ * 栈上 MIXED 记录(带对象字段的值 struct;判定见 Stackify.isMixedStructCtor):槽 =
+ * [伪头, MIXED payload(8 字节掩码头 + 字段)],登记为不透明句柄——字段读
+ * (rt_slot_obj)与寻址同堆记录。对象字段的所有权与堆记录逐条对应:构造时
+ * rt_set_slot_obj 的「retain 新值 / owned 转移」在此内联为 store + 借用 retain
+ * (rt_set_slot_obj 还会 release 槽内旧值,栈槽初值未定义,不能直接调它);释放时机
+ * 与堆记录被 release 的时机相同(记录所属的词法帧:块尾、break/continue/return/
+ * fail 的提前释放),只是记录本体不 free,改为逐对象字段 release
+ * (OwnedEntry.StackRecord → releaseStackRecord,即 rt_free_obj 的 RT_MIXED 分支)。
+ */
+internal fun CoreToLow.FunctionLowering.lowerStackMixedRecord(
+    stmt: CoreBindStmt,
+    ctor: CoreNewExpr,
+    fieldSema: Map<String, SemaType>,
+) {
+    val decl = ctx.structDecls.getValue(ctor.typeName)
+    // 求值全部字段(顺序同堆路径;全部写完才登记帧释放——字段求值的失败路径不留半成品)。
+    val values = LinkedHashMap<String, LowValue>()
+    val ownedFields = HashMap<String, Boolean>()
+    for ((name, e) in ctor.fields) {
+        val v = lowerExpr(e)
+        values[name] = v.value
+        ownedFields[name] = v.owned
+    }
+    val payloadSize = ctx.structPayloadSizes.getValue(ctor.typeName)
+    val slots = ctx.structFieldSlots.getValue(ctor.typeName)
+    // 栈槽必须装下每个字段:偏移与 payload 大小出自同一张布局表(buildStructLayouts),
+    // 字段末端超出 payload 意味着两者失配——此后每次字段访问都会越出 alloca。
+    slots.forEachIndexed { i, s ->
+        check(s.offset + s.size <= payloadSize) {
+            "CoreToLow: MIXED 记录 ${ctor.typeName} 的字段 ${decl.fields[i].name} 超出 payload" +
+                "(偏移 ${s.offset} + ${s.size} 字节 > $payloadSize)"
+        }
+    }
+    val slot = builder.alloca(stackMixedSlotTy(ctor.typeName, payloadSize), stmt.name)
+    // MIXED payload 头:低 4 字节是对象槽掩码(与 rt_new_mixed 写入的一致),其余清零。
+    inlineI32Store(objFieldSlot(slot, 0), LowConstInt(mixedMask(ctor.typeName, fieldSema).toLong(), LowI32))
+    inlineI32Store(objFieldSlot(slot, 4), ctx.zeroI32)
+    val objFieldOffsets = mutableListOf<Int>()
+    decl.fields.forEachIndexed { i, f ->
+        val fs = fieldSema.getValue(f.name)
+        val s = slots[i]
+        val addr = objFieldSlot(slot, s.offset)
+        if (isObj(fs)) {
+            val v = values[f.name] ?: zeroValue(objPtr)
+            builder.emit(LowStore(addr, v, align = 8))
+            if (ownedFields[f.name] != true) retain(v, objPtr)
+            objFieldOffsets += s.offset
+        } else {
+            var v = values[f.name] ?: zeroValue(LowI32)
+            if (fs == SemaType.Bool) v = widenBoolToI32(v)
+            builder.emit(LowStore(addr, v, align = s.align))
+        }
+    }
+    val handle = builder.temp(objPtr)
+    builder.emit(LowCast(handle, slot, objPtr, LowCastKind.BitCast))
+    defineSlot(stmt.slotId!!, handle)
+    ownedScopes.last() += OwnedEntry.StackRecord(handle, objFieldOffsets)
+}
+
 /** 伪头 i128:16 字节,对齐 16——与 Obj 头同宽,字段偏移整体后移 16。 */
 private val STACK_HEADER = LowType.Int(128)
+
+/**
+ * MIXED 记录的栈槽类型:[伪头, payloadSize/8 × i64]——MIXED payload 以 8 字节掩码头
+ * 起、按 8 字节取整;字段经 objFieldSlot 的字节偏移与显式对齐访问,槽类型只需总大小
+ * 与对齐(不小于 8)正确。
+ */
+private fun stackMixedSlotTy(name: String, payloadSize: Int): LowType.Struct =
+    LowType.Struct("$name\$stk", listOf(STACK_HEADER) + List(payloadSize / 8) { LowI64 })
 
 /**
  * 单逃逸装箱(F1b):栈槽拷贝成 rt 对象——struct 逐字段(候选保证全标量)、

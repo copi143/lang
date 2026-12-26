@@ -1,5 +1,6 @@
 package lumos.core.passes
 
+import lumos.ast.SemaType
 import lumos.ast.core.*
 
 /**
@@ -42,4 +43,24 @@ internal fun firstAvailableFrameId(program: CoreProgram): Int {
         }
     }.also { walker -> program.functions.forEach { walker.walkBlock(it.body) } }
     return max + 1
+}
+
+/**
+ * 托管对象判定(引用语义,进入 rc 世界):类型 → 「引用 or 纯值」的唯一判据。
+ * CoreToLow.isObjSema(表示决策)与 Stackify 的 MIXED 候选判定都走这里——栈化判定与
+ * 下降执行必须对「哪些字段是对象槽」得出同一结论,两边各写一份就会分叉。
+ *
+ * 与 sema 的 isObjType 分工:此处含 Mut 身份盒、按 flatVariants 排除 flat variant
+ * (flat 是纯值语义,tag 编码进值,无 rc),两者在 flat variant 与 Mut 上结论相反,
+ * 不可互换。闭包(SemaType.Fun)是 rt 堆对象;AnyObj 是泛型擦除体里 T 的定型,
+ * 统一 rt 对象表示。
+ */
+internal fun isManagedObj(type: SemaType, flatVariants: Set<String>): Boolean = when (type) {
+    SemaType.Str, is SemaType.Array, is SemaType.Mut, is SemaType.Map -> true
+    is SemaType.Struct -> true
+    is SemaType.Fun -> true
+    is SemaType.Variant -> type.name !in flatVariants
+    SemaType.AnyObj -> true
+    is SemaType.Or -> false
+    else -> false
 }
