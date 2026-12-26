@@ -38,4 +38,25 @@ class BoundsProofTest {
         val empty = BoundsProof.proveIndex(index(0), index(0), Range.EMPTY, BigInteger.valueOf(3))
         assertTrue(empty is ProofResult.Counterexample)
     }
+
+    @Test
+    fun knownMaxLengthRefutesDisjointRange() {
+        val four = BigInteger.valueOf(4)
+        // 长度上界已知(定长数组):下标区间与 [0, 4) 完全不相交,证出为假
+        val above = BoundsProof.proveIndex(index(7), index(7), Range.singleton(BigInteger.valueOf(7)), four, four)
+        assertTrue(above is ProofResult.Refuted)
+        val negative = BoundsProof.proveIndex(
+            index(0), index(0),
+            Range(Bound.Finite(BigInteger.valueOf(-2)), Bound.Finite(BigInteger.valueOf(-1))), four, four,
+        )
+        assertTrue(negative is ProofResult.Refuted)
+        // 部分相交仍是未证明;长度上界未知(动态数组)不判定证出为假
+        val overlap = BoundsProof.proveIndex(
+            index(5), index(5),
+            Range(Bound.Finite(BigInteger.TWO), Bound.Finite(BigInteger.valueOf(5))), four, four,
+        )
+        assertTrue(overlap is ProofResult.Counterexample)
+        val unknownMax = BoundsProof.proveIndex(index(7), index(7), Range.singleton(BigInteger.valueOf(7)), four)
+        assertTrue(unknownMax is ProofResult.Counterexample)
+    }
 }

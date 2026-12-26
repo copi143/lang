@@ -48,8 +48,20 @@ internal data class CounterexampleModel(
     val path: List<String> = emptyList(),
 )
 
+/**
+ * 证明结果的三态:成立 / 证出为假 / 未证明。
+ *
+ * - [Proven]:目标在全部前提下成立,检查可以消除;
+ * - [Refuted]:目标必然不成立(表达式的值域非空且与目标域完全不相交),到达该点的每次执行都违反目标;
+ * - [Counterexample] / [Unknown]:未能证明——目标可能成立也可能不成立,运行时检查必须保留。
+ */
 internal sealed interface ProofResult {
     data class Proven(val certificate: ProofCertificate) : ProofResult
+
+    /** 证出为假;[model] 的 `computedRange` 与 `targetDomain` 给出互相排斥的两个值域。 */
+    data class Refuted(val model: CounterexampleModel) : ProofResult
+
+    /** 未证明;[model] 是值域里一个可能违反目标的见证值,不表示目标必然不成立。 */
     data class Counterexample(val model: CounterexampleModel) : ProofResult
     data class Unknown(val reason: String) : ProofResult
 }

@@ -19,8 +19,11 @@ fun inc(x: i32) -> i32 {
 编译器先建立 checked 运算，再进行值域证明：
 
 - 能证明结果位于目标类型值域内：消除 overflow 检查；
+- 证出为假（结果值域非空且与目标值域完全不相交）：编译错误 `[TYP-005]`，消息指出哪项检查必然失败与依据的两个值域；
 - 不能证明：保留运行时检查，并在溢出时 trap；
 - 分析结果为 `Unknown` 时按未证明处理，不当作性质不成立。
+
+证出为假对 `@checked` 的全部运行时检查一视同仁：断言、数组下标、各运算检查、`@requires` 的入口检查、`@ensures` 的出口检查与循环不变量。例如 `if x > 10 { assert x < 5 … }` 报 `@checked 证出为假:断言必然失败(比较 < 恒不成立(左值域 [11, 2147483647],右值域 [5, 5]))`。这条诊断可调整：`--lint checked-refuted=warning` 或 `ignore` 时不阻断编译，运行时检查照常保留。覆盖测试：`test/core/CheckedArithmeticTest.kt` 的 `checkedRefuted*` 用例与 `test/core/BoundsProofTest.kt`。
 
 当前支持 `fun/act` 语言内函数；`def`、ffi 和 lambda 会明确拒绝 `@checked`。泛型函数在单态化后分析。
 
@@ -101,7 +104,7 @@ fun fill(a: [i32, 10], n: i32) -> i32 {
 }
 ```
 
-**归纳验证（消除运行时检查）**：`@checked` 上下文中，编译器对 `invariant` 做循环不变量归纳验证——**基例**（循环前环境 + 循环条件为真下 `inv` 成立）+ **归纳步**（从 entry 出发做区间不动点迭代：每轮「模拟 body 执行 + 收窄循环条件为真」，迭代到环境不再扩大，验证不动点环境满足 `inv`）。两步都证明通过则编译器已静态确认每轮不变式成立，**体首的运行时 assert 被消除**（`CoreWhileStmt.invariant` 字段保留条件，`CheckedArithmetic.verifyInvariant` 判定，`removeInvariantAssert` 删除）。单轮转移会漏多轮累积（如 `invariant(i < 5)` 配 `i = i + 1` 会误判成立），不动点迭代让变量增长到条件域，正确拒绝；不收敛或任一环节不可证则保守保留运行时 assert（未证明不是失败证明，语义不变）。
+**归纳验证（消除运行时检查）**：`@checked` 上下文中，编译器对 `invariant` 做循环不变量归纳验证——**基例**（循环前环境 + 循环条件为真下 `inv` 成立）+ **归纳步**（从 entry 出发做区间不动点迭代：每轮「模拟 body 执行 + 收窄循环条件为真」，迭代到环境不再扩大，验证不动点环境满足 `inv`）。两步都证明通过则编译器已静态确认每轮不变式成立，**体首的运行时 assert 被消除**（`CoreWhileStmt.invariant` 字段保留条件，`CheckedArithmetic.verifyInvariant` 判定，`removeInvariantAssert` 删除）。单轮转移会漏多轮累积（如 `invariant(i < 5)` 配 `i = i + 1` 会误判成立），不动点迭代让变量增长到条件域，正确拒绝；不收敛或任一环节不可证则保守保留运行时 assert（未证明时语义不变）。入口环境（循环条件为真）下不变量恒不成立时，编译器按证出为假报 `[TYP-005]`，不把这条断言留到运行期。
 
 `assert cond` 是语言级语句（所有函数可用）：运行时验证（违反即 `assertion failed` trap），`@checked` 上下文中条件事实收窄进后续代码。循环体顶部的断言即手写的循环不变量（与 `invariant` 专用语法等价），不依赖 for-in 的结构归纳：
 
@@ -135,11 +138,12 @@ fun fill(a: [i32, 10], n: i32) -> i32 {
 
 ```text
 Proven(certificate)
+Refuted(model)
 Counterexample(model)
 Unknown(reason)
 ```
 
-`ProofContext` 每次函数分析独立创建，没有跨编译的全局事实状态。`range-v1` 后端把表达式区间与 `iN/uN` 值域比较，并在不能证明时返回区间反例（若能给出）。
+三态分别是证明成立、证出为假与未证明。`ProofContext` 每次函数分析独立创建，没有跨编译的全局事实状态。`range-v1` 后端把表达式区间与 `iN/uN` 值域比较：区间包含于目标值域即 `Proven`；区间非空且与目标值域完全不相交即 `Refuted`，`model` 给出互相排斥的两个值域；其余是未证明——`Counterexample` 的 `model` 给出区间端点上的越界候选值，此时性质成立与否未定；`Unknown` 附原因。断言与循环不变量不经过后端请求，由 `CheckedArithmetic` 的 `refutesInEnv`（`provesTrue` 的对偶）在同一套可精确求值的比较上直接判定。
 
 `src/proof/range` 提供任意精度端点、区间交并、类型值域、加减乘和一元负号；`BoundsProof` 是数组下标的共享判定内核。Recast 的 `ProofObligation` 也实现统一的 `Predicate` 标记接口，但现有 Recast schema 与构建期证明流程不变。
 
@@ -153,7 +157,7 @@ Unknown(reason)
 - `len(xs)` 调用的长度取 `xs` 的长度事实（`@requires` 谓词与循环条件可写 `len`）；
 - 动态数组参数在版本化（F3-D trusted 副本）下可证：调用点实参是 `array(k)` 构造时，`@requires(i < len(xs))` 收出的参数区间（配合 k）作为判定前提传入 `BoundsProve.proveWith`，版本副本的该下标免检查；副本由 CheckedArithmetic 重写后的函数体拷贝而来，溢出检查与 requires 入口验证随体继承。运行时 requires 验证通过则区间成立，免检查 sound。原版函数保持运行时边界检查（非版本化调用方语义不变）。
 
-下标判定统一收敛到 `proof/range/BoundsProof.kt`。`BoundsProve` 的常量/ValueFlow 区间、`RangeAnalysis` 的局部区间和 `CheckedArithmetic` 的动态长度事实都归约为同一内核；证明成功时设置 `CoreIndexExpr.boundsProven` 或 `CoreIndexLValue.boundsProven`，沿用既有免检查下降路径。未知下标保留原运行时边界检查。结构性 `for-in` 继续使用 `LowerFor` 已提供的安全性标记，普通 `while` 不做循环归纳。
+下标判定统一收敛到 `proof/range/BoundsProof.kt`。`BoundsProve` 的常量/ValueFlow 区间、`RangeAnalysis` 的局部区间和 `CheckedArithmetic` 的动态长度事实都归约为同一内核；证明成功时设置 `CoreIndexExpr.boundsProven` 或 `CoreIndexLValue.boundsProven`，沿用既有免检查下降路径。未知下标保留原运行时边界检查。`BoundsProof.proveIndex` 用长度下界证明在界；证出为假只认类型自带长度的定长数组（长度上界取自类型），动态数组的长度事实不参与。结构性 `for-in` 继续使用 `LowerFor` 已提供的安全性标记，普通 `while` 不做循环归纳。
 
 `len(xs)` 内建调用参与区间求值：`rangeOf(len(xs))` 取实参的长度事实、`arrayLengthOf(len(xs))` 递归取值——`@requires(i < len(a))` 谓词（配合定长数组或 `array(k)` 的参数区间）与 `while j < len(v)` 条件由此可表达并可参与收窄；长度区间上界为无穷时（无前提的动态数组）收窄自然失败，保守回退运行时检查。
 
@@ -226,6 +230,9 @@ Recast 当前只有 wrap 规则，因此会跳过 `@checked` 函数，避免把 
 - 循环归纳（§2.1）已覆盖 for-in 与通用 while 的单调更新形态（增/减两方向、严格与非严格边界 `<`/`≤`/`>`/`≥`、变量在比较任一侧——右侧等价翻向、任意位置、字面量或值域可证表达式步长——加减可证非负、乘除可证 ≥ 1、单赋值绑定递归解析、分支内更新、带非负前提的乘除更新）；方向错配、负系数、涉及块内被改写名字（含调用写回）的步长表达式、循环域内被改写（含调用写回）的条件界、循环变量本身被调用写回与同名多绑定不识别、保守；**区间不动点收敛**补充单调画像不识别的有界非单调更新（分支重置/多更新并集/向下取整收敛等，联合变量迭代，涉及调用写回整体放弃，未收敛或区间无限保守走原路径）；指针/生命周期/别名证明不做；
 - 动态数组参数化长度的版本化已接入 @requires（§4 数组下标证明的 trusted 副本条目）；跨函数值域摘要的完整系统不做；
 - 调用写回在调用点失效事实（`rw`/`var` 形参的裸名实参）；不做跨函数分析——不看被调方是否真写该形参，失效率以调用形态为准；
-- 未证明不是失败证明：始终保留检查或拒绝不支持的语义，不能静默放行。
+- 证出为假与证明成立用同一套值域事实，判定条件更严：值域非空（该点可达）且与合法范围完全不相交。不可达路径（空值域）与部分相交都按未证明处理，不报错；
+- 下标的证出为假只认类型自带长度的定长数组；动态数组的长度事实只用于证明在界；
+- 循环不变量只在入口环境判定证出为假；归纳步失败仍按未证明保留运行时 assert；
+- 未证明时始终保留检查或拒绝不支持的语义，不静默放行；报错只在证出为假时发生。
 
 后续可复用同一 `Predicate` 和证明后端接口扩展非单调更新的区间收敛、更完整的循环不变量与内存权限分析。

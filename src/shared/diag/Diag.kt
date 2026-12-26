@@ -74,6 +74,12 @@ enum class Diag(
         Category.Type, 3, "duplicate-union-member", LintLevel.Warning,
         "联合类型 (A | B) 的成员重复(含嵌套展平后的重复);成员是集合,重复项去重后照常成立,去重后只剩一个成员时类型退化为该成员",
     ),
+    // @checked 的检查被证出为假(断言、下标、溢出、契约等):值域与合法范围完全不相交,
+    // 到达该处的每次执行都必然失败。默认 Error;降级后运行时检查照常保留。
+    CheckedRefuted(
+        Category.Type, 5, "checked-refuted", LintLevel.Error,
+        "@checked 的检查被证出为假:断言、下标、溢出、前置/后置条件与循环不变量的值域和合法范围完全不相交,到达该处的每次执行都必然失败",
+    ),
     // ---- 别名(ALI):val/var/COW 写回 ----
     VarNeverWritten(
         Category.Alias, 1, "var-never-written", LintLevel.Warning,

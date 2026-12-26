@@ -2,6 +2,7 @@ package lumos.core.passes
 
 import lumos.ast.BinOp
 import lumos.ast.BindKind
+import lumos.ast.ConstSymbol
 import lumos.ast.ConversionKind
 import lumos.ast.FunSymbol
 import lumos.ast.LocalSymbol
@@ -14,17 +15,36 @@ import lumos.proof.ProofRequest
 import lumos.proof.ProofResult
 import lumos.proof.SemanticsVersion
 import lumos.proof.range.Bound
+import lumos.proof.range.BoundsProof
 import lumos.proof.range.Range
 import lumos.proof.range.RangeAnalysis
 import lumos.proof.range.RangeEnvironment
 import lumos.proof.range.RangeFact
 import lumos.proof.range.RangeProofBackend
 import lumos.proof.range.hasSideEffects
+import lumos.sema.TypeDisplay
+import lumos.shared.diag.CompileError
+import lumos.shared.diag.Diag
+import lumos.shared.diag.DiagnosticBag
+import lumos.shared.diag.LintSettings
 import lumos.shared.diag.Span
+import lumos.shared.diag.report
+import lumos.standard.ast.BoolLit
 import java.math.BigInteger
 
-/** @checked 的局部值域证明与检查插入。默认 wrap 的函数完全不走此转换。 */
-internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
+/**
+ * @checked 的局部值域证明与检查插入。默认 wrap 的函数完全不走此转换。
+ *
+ * 证明结果三态分流:成立则消除运行时检查;未证明则保留检查;证出为假(值域与合法
+ * 范围完全不相交,到达该处的每次执行都必然失败)按 [Diag.CheckedRefuted] 登记——
+ * 默认 Error,在本 pass 收尾抛出;`--lint checked-refuted=warning` 降级后诊断
+ * 经 [diagnostics] 交给调用方,运行时检查照常保留。
+ */
+internal class CheckedArithmetic(
+    program: CoreProgram,
+    private val lint: LintSettings = LintSettings(),
+    private val diagnostics: DiagnosticBag = DiagnosticBag(),
+) : CoreRewrite(program) {
     private lateinit var environment: RangeEnvironment
     private var inLoop = false
     private var currentEnsures: List<CoreExpr> = emptyList()
@@ -91,34 +111,52 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
      *  已由 MemoryFlow 标记为已初始化,避免对未构造盒消除边界检查。 */
     private lateinit var currentInitializedBoxes: Set<String>
 
-    override fun lower(): CoreProgram = program.copy(
-        functions = program.functions.map { function ->
-            if (!function.checkedArithmetic) {
-                function
-            } else {
-                environment = RangeEnvironment.initial(function)
-                currentEnsures = function.ensures
-                // P1: MemoryFlow 集成——预计算本函数的已初始化 mut 盒名集合,
-                // 作为 mut 数组下标证明的 fail-closed 前提。
-                currentInitializedBoxes = MemoryFlow(program).factsOf(function)
-                // @requires 前置条件收窄参数值域:体内证明的前提。
-                for (req in function.requires) {
-                    environment = environment.narrow(req, truth = true)
+    /** 已登记「证出为假」的位置:同一处只报一条(嵌套表达式可多处同时证出为假)。 */
+    private val reported = HashSet<Span>()
+
+    override fun lower(): CoreProgram {
+        val lowered = program.copy(
+            functions = program.functions.map { function ->
+                if (!function.checkedArithmetic) {
+                    function
+                } else {
+                    environment = RangeEnvironment.initial(function)
+                    currentEnsures = function.ensures
+                    // P1: MemoryFlow 集成——预计算本函数的已初始化 mut 盒名集合,
+                    // 作为 mut 数组下标证明的 fail-closed 前提。
+                    currentInitializedBoxes = MemoryFlow(program).factsOf(function)
+                    // @requires 前置条件收窄参数值域:体内证明的前提。
+                    for (req in function.requires) {
+                        // 证出为假:此前的条件(或参数值域)下这条前置条件必然不满足,入口检查必然 trap。
+                        refutesInEnv(environment, req)?.let {
+                            refuted(req.span, "@requires 的前置条件在入口必然不满足($it)")
+                        }
+                        environment = environment.narrow(req, truth = true)
+                    }
+                    inLoop = false
+                    shadowScopes.clear()
+                    shadowScopes.addLast(HashMap())
+                    // 先按收窄后的前提重写函数体;入口检查在体重写后 prepend,
+                    // 条件单独经 rewriteExpr instrument(它不动环境,保住前提收窄——
+                    // 若入口检查走 rewriteStmt 的分支合并,条件为假的出口会并回
+                    // 全域,体内证明前提全部失效)。
+                    val body = rewriteBlock(function.body)
+                    shadowScopes.clear()
+                    val entry = function.requires.map { requiresEntryCheck(it) }
+                    function.copy(body = CoreBlock(entry + body.stmts, function.body.span))
                 }
-                inLoop = false
-                shadowScopes.clear()
-                shadowScopes.addLast(HashMap())
-                // 先按收窄后的前提重写函数体;入口检查在体重写后 prepend,
-                // 条件单独经 rewriteExpr instrument(它不动环境,保住前提收窄——
-                // 若入口检查走 rewriteStmt 的分支合并,条件为假的出口会并回
-                // 全域,体内证明前提全部失效)。
-                val body = rewriteBlock(function.body)
-                shadowScopes.clear()
-                val entry = function.requires.map { requiresEntryCheck(it) }
-                function.copy(body = CoreBlock(entry + body.stmts, function.body.span))
-            }
-        },
-    )
+            },
+        )
+        if (diagnostics.hasErrors) throw CompileError(diagnostics.all)
+        return lowered
+    }
+
+    /** 登记一处「证出为假」;[detail] 说明哪项检查必然失败与依据(值域)。 */
+    private fun refuted(span: Span, detail: String) {
+        if (reported.add(span)) {
+            diagnostics.report(Diag.CheckedRefuted, span, "@checked 证出为假:$detail", lint)
+        }
+    }
 
     /** @requires 的入口运行时检查:条件为真跳过,否则 trap(前提已被体内证明引用)。 */
     private fun requiresEntryCheck(req: CoreExpr): CoreMultiBranch {
@@ -336,6 +374,10 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         // 副作用,保守不证明(保留运行时 assert)。
         if (hasSideEffects(stmt.cond)) return false
         val entry = entryEnv.narrow(stmt.cond, truth = true)
+        // 证出为假:循环条件为真的入口环境下不变量恒不成立——体首的运行时 assert 在首轮即失败。
+        refutesInEnv(entry, invariant)?.let {
+            refuted(invariant.span, "循环不变量在入口必然不成立($it)")
+        }
         // 基例:循环前环境 + 循环条件为真下,不变量成立。
         if (!provesInEnv(entry, invariant)) return false
         // 归纳步:从 entry 出发做不动点迭代——每轮「模拟 body 执行 + 收窄循环
@@ -443,6 +485,73 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
             BinOp.Ne -> boundLess(l.upper, r.lower) || boundLess(r.upper, l.lower)
             else -> false
         }
+    }
+
+    /**
+     * [provesInEnv] 的对偶:在指定环境下证明布尔表达式恒假,返回依据文本;无法判定
+     * (含无法建模的表达式、空值域的不可达路径)返回 null——未证明不是证出为假。
+     * 可建模的子集与 [provesTrue] 一致:常量、记录了条件的名字、逻辑连接与区间比较。
+     */
+    private fun refutesInEnv(env: RangeEnvironment, expr: CoreExpr): String? =
+        refutesTrue(env, expr, mutableSetOf())
+
+    private fun refutesTrue(env: RangeEnvironment, expr: CoreExpr, seen: MutableSet<String>): String? = when (expr) {
+        is CoreBoolLit -> if (expr.value) null else "条件是常量 false"
+        is CoreTriboolLit -> null
+        is CoreNameExpr -> {
+            // 不变量字段把 true/false 保留为常量名引用:按其字面量判定。
+            val constant = expr.symbol as? ConstSymbol
+            if (constant != null && !constant.linked) {
+                (constant.value as? BoolLit)?.let { return if (it.value) null else "条件是常量 false" }
+            }
+            val cond = env.validCondition(expr.name) ?: return null
+            if (!seen.add(expr.name)) {
+                null
+            } else {
+                val result = refutesTrue(env, cond, seen)
+                seen.remove(expr.name)
+                result
+            }
+        }
+        is CoreBinaryExpr -> when (expr.op) {
+            BinOp.BoolAnd -> refutesTrue(env, expr.left, seen) ?: refutesTrue(env, expr.right, seen)
+            BinOp.BoolOr -> refutesTrue(env, expr.left, seen)?.let { left ->
+                refutesTrue(env, expr.right, seen)?.let { right -> "$left;另一侧($right)" }
+            }
+            BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge, BinOp.Eq, BinOp.Ne ->
+                refutesComparison(env, expr.op, expr.left, expr.right)
+            else -> null
+        }
+        else -> null
+    }
+
+    /**
+     * 比较恒假的区间判定:操作数与 [provesComparison] 用同一套可精确求值的子集;
+     * 任一侧值域为空(路径不可达)不判定。成立条件是 [provesComparison] 的逐项否定。
+     */
+    private fun refutesComparison(env: RangeEnvironment, op: BinOp, left: CoreExpr, right: CoreExpr): String? {
+        val l = safeRangeOf(env, left) ?: return null
+        val r = safeRangeOf(env, right) ?: return null
+        if (l.isEmpty || r.isEmpty) return null
+        val refuted = when (op) {
+            BinOp.Lt -> boundLessOrEqual(r.upper, l.lower)
+            BinOp.Le -> boundLess(r.upper, l.lower)
+            BinOp.Gt -> boundLessOrEqual(l.upper, r.lower)
+            BinOp.Ge -> boundLess(l.upper, r.lower)
+            BinOp.Eq -> boundLess(l.upper, r.lower) || boundLess(r.upper, l.lower)
+            BinOp.Ne -> l.lower == l.upper && r.lower == r.upper && l.lower == r.lower
+            else -> false
+        }
+        if (!refuted) return null
+        val symbol = when (op) {
+            BinOp.Lt -> "<"
+            BinOp.Le -> "<="
+            BinOp.Gt -> ">"
+            BinOp.Ge -> ">="
+            BinOp.Eq -> "=="
+            else -> "!="
+        }
+        return "比较 $symbol 恒不成立(左值域 ${l.describe()},右值域 ${r.describe()})"
     }
 
     /**
@@ -1164,6 +1273,16 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         val exit = lowered.lastOrNull() as? CoreExitStmt ?: return lowered
         val value = exit.value ?: return lowered
         val (resultStmt, result) = bindTemp(value, "ensures_result")
+        // 证出为假:这个出口的返回值值域下,后置条件恒不满足,出口检查必然 trap。
+        // 判定用的条件与下方生成的检查同构(result → 出口临时名),形参名沿用当前事实。
+        val exitEnv = environment.with(
+            result.name, value.type, RangeAnalysis(environment).rangeOf(value), immutable = true, fresh = true,
+        )
+        for (ensures in currentEnsures) {
+            refutesInEnv(exitEnv, substituteResult(ensures, result.name, value.type, stmt.span))?.let {
+                refuted(stmt.span, "@ensures 的后置条件在这个出口必然不满足($it)")
+            }
+        }
         val checks = currentEnsures.map { ensures ->
             val (pre, loweredCondition) = rewriteExpr(substituteResult(ensures, result.name, value.type, stmt.span))
             contractCheck(wrapPre(pre, loweredCondition), "ensures violated", stmt.span)
@@ -1248,6 +1367,11 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
     }
 
     private fun rewriteBranches(stmt: CoreMultiBranch): List<CoreStmt> {
+        // assert 语句证出为假:分支入口环境下条件恒不成立,运行时 assert 必然 trap。
+        // 循环不变量的体首断言先由 verifyInvariant 按循环入口环境判定,同一处只报一条。
+        if (isAssertShape(stmt)) {
+            refutesInEnv(environment, stmt.branches.single().cond)?.let { refuted(stmt.span, "断言必然失败($it)") }
+        }
         val prefix = mutableListOf<CoreStmt>()
         var fallthrough = environment
         val exits = mutableListOf<RangeEnvironment>()
@@ -1425,24 +1549,33 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         }
         val (pre, loweredExpr) = super.rewriteExpr(expr)
         val lowered = loweredExpr as CoreCastExpr
-        if (pre.isEmpty() && !inLoop && proves(Predicate.InRangeOf(lowered.inner, Range.ofBits(to)))) {
+        if (pre.isEmpty() && !inLoop && provesCast(lowered, to)) {
             return pre to lowered
         }
         val (checkPre, result) = insertCastCheck(lowered, from, to)
         return pre + checkPre to result
     }
 
+    /** 下标证明;证出为假时登记(只认类型级长度,见 [BoundsProof.proveIndex]),成立且盒已知初始化才消除检查。 */
     private fun provesBounds(index: CoreExpr, receiver: CoreNode): Boolean {
         val analysis = RangeAnalysis(environment)
         val length = analysis.arrayLengthOf(receiver)
         val lengthValue = (length.lower as? Bound.Finite)?.value ?: BigInteger.ZERO
-        val proven = lumos.proof.range.BoundsProof.proveIndex(
+        val result = BoundsProof.proveIndex(
             index,
             receiver,
             analysis.rangeOf(index),
             lengthValue,
-        ) is ProofResult.Proven
-        if (!proven) return false
+            typeLevelLengthOf(receiver),
+        )
+        if (result is ProofResult.Refuted) {
+            refuted(
+                index.span,
+                "下标必然越界(下标值域 ${result.text("computedRange")},合法下标 ${result.text("targetDomain")}," +
+                    "数组长度 ${result.text("arrayLength")})",
+            )
+        }
+        if (result !is ProofResult.Proven) return false
         // P1: MemoryFlow 集成——mut 数组接收者必须已知已初始化(fail-closed 守卫)。
         // 非 mut 接收者或非数组接收者不受此限制;mut 数组若未在 MemoryFlow
         // 中标记为已初始化,即使值域证明在界也不消除边界检查。
@@ -1465,16 +1598,42 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
         return true
     }
 
+    /** 类型自带长度的数组(定长数组)的长度;动态数组、盒内数组等没有类型级长度,返回 null。 */
+    private fun typeLevelLengthOf(receiver: CoreNode): BigInteger? {
+        val type = when (receiver) {
+            is CoreExpr -> receiver.type
+            is CoreNameLValue -> environment[receiver.name]?.type
+            else -> null
+        }
+        return (type as? SemaType.Array)?.size?.toBigInteger()
+    }
+
+    private fun provesCast(expr: CoreCastExpr, to: SemaType.Bits): Boolean =
+        proves(Predicate.InRangeOf(expr.inner, Range.ofBits(to)), expr.span) { r ->
+            "转型必然越界(值域 ${r.text("computedRange")},目标 ${TypeDisplay.type(to)} 的值域 ${r.text("targetDomain")})"
+        }
+
     private fun provesInRange(expr: CoreBinaryExpr): Boolean {
         val type = expr.type as? SemaType.Bits ?: return false
-        return proves(Predicate.InRange(expr, type))
+        return proves(Predicate.InRange(expr, type), expr.span) { r ->
+            "运算必然溢出 ${TypeDisplay.type(type)}(结果值域 ${r.text("computedRange")})"
+        }
     }
 
     /** 除法免检查：`left != MIN` 或 `right != -1` 至少一个可证（除零由运行时兜底）。 */
     private fun provesDivisionSafe(expr: CoreBinaryExpr, type: SemaType.Bits): Boolean {
         val min = BigInteger.ONE.shiftLeft(type.width - 1).negate()
-        return proves(Predicate.NotEqual(expr.left, min)) ||
-            proves(Predicate.NotEqual(expr.right, BigInteger.ONE.negate()))
+        val left = prove(Predicate.NotEqual(expr.left, min))
+        val right = prove(Predicate.NotEqual(expr.right, BigInteger.ONE.negate()))
+        if (left is ProofResult.Proven || right is ProofResult.Proven) return true
+        if (left is ProofResult.Refuted && right is ProofResult.Refuted) {
+            refuted(
+                expr.span,
+                "除法或取余必然溢出 ${TypeDisplay.type(type)}(左操作数必然是 ${left.text("excluded")}," +
+                    "右操作数必然是 ${right.text("excluded")})",
+            )
+        }
+        return false
     }
 
     /**
@@ -1483,28 +1642,60 @@ internal class CheckedArithmetic(program: CoreProgram) : CoreRewrite(program) {
      */
     private fun provesShiftSafe(expr: CoreBinaryExpr, type: SemaType.Bits): Boolean {
         val amountDomain = Range(Bound.Finite(BigInteger.ZERO), Bound.Finite(BigInteger.valueOf(type.width.toLong() - 1)))
-        if (!proves(Predicate.InRangeOf(expr.right, amountDomain))) {
+        val amount = prove(Predicate.InRangeOf(expr.right, amountDomain))
+        if (amount !is ProofResult.Proven) {
+            if (amount is ProofResult.Refuted) {
+                refuted(
+                    expr.span,
+                    "移位量必然越界(值域 ${amount.text("computedRange")},合法范围 ${amount.text("targetDomain")})",
+                )
+            }
             return false
         }
-        return expr.op != BinOp.Shl || proves(Predicate.InRange(expr, type))
+        return expr.op != BinOp.Shl || proves(Predicate.InRange(expr, type), expr.span) { r ->
+            "左移必然溢出 ${TypeDisplay.type(type)}(结果值域 ${r.text("computedRange")})"
+        }
     }
 
     /** 一元负号免检查：有符号要求操作数不取 `MIN`，无符号只有 0 的负号在值域内。 */
     private fun provesNegSafe(expr: CoreUnaryMinus, type: SemaType.Bits): Boolean = when (type.arith) {
-        NumArith.Signed -> proves(Predicate.NotEqual(expr.inner, BigInteger.ONE.shiftLeft(type.width - 1).negate()))
-        else -> proves(Predicate.InRangeOf(expr.inner, Range.singleton(BigInteger.ZERO)))
+        NumArith.Signed -> proves(
+            Predicate.NotEqual(expr.inner, BigInteger.ONE.shiftLeft(type.width - 1).negate()), expr.span,
+        ) { r ->
+            "取负必然溢出 ${TypeDisplay.type(type)}(操作数必然是 ${r.text("excluded")})"
+        }
+        else -> proves(Predicate.InRangeOf(expr.inner, Range.singleton(BigInteger.ZERO)), expr.span) { r ->
+            "无符号取负必然溢出 ${TypeDisplay.type(type)}(操作数值域 ${r.text("computedRange")},不含 0)"
+        }
     }
 
-    private fun proves(predicate: Predicate): Boolean {
+    /** 一次证明请求:交给证明后端,返回成立 / 证出为假 / 未证明三态之一。 */
+    private fun prove(predicate: Predicate): ProofResult {
         val context = ProofContext(SemanticsVersion.CheckedArithmeticV1, RangeProofBackend(RangeAnalysis(environment)))
         val request = ProofRequest(
             goal = predicate,
             assumptions = currentAssumptions(),
             semantics = SemanticsVersion.CheckedArithmeticV1,
         )
-        return context.prove(request) is ProofResult.Proven
+        return context.prove(request)
     }
 
+    /**
+     * 证明目标的三态分流:成立返回 true(消除运行时检查);未证明返回 false(保留检查);
+     * 证出为假时在 [span] 登记 [Diag.CheckedRefuted],[violation] 把互相排斥的两个值域
+     * 写成「哪项检查必然失败」,返回 false。
+     */
+    private fun proves(predicate: Predicate, span: Span, violation: (ProofResult.Refuted) -> String): Boolean =
+        when (val result = prove(predicate)) {
+            is ProofResult.Proven -> true
+            is ProofResult.Refuted -> {
+                refuted(span, violation(result))
+                false
+            }
+            else -> false
+        }
+
+    private fun ProofResult.Refuted.text(key: String): String = model.values[key] ?: "?"
     private fun currentAssumptions(): List<Predicate> = environment.names().sorted().flatMap { name ->
         val fact = environment[name]!!
         buildList {

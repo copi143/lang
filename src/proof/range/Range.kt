@@ -95,6 +95,14 @@ internal data class Range(val lower: Bound, val upper: Bound) {
         return null
     }
 
+    /** 诊断用文本:`[下界, 上界]`;无穷端点写作 `-inf` / `+inf`,空区间写作 `空`。 */
+    fun describe(): String {
+        if (isEmpty) return "空"
+        val low = (lower as? Bound.Finite)?.value?.toString() ?: "-inf"
+        val high = (upper as? Bound.Finite)?.value?.toString() ?: "+inf"
+        return "[$low, $high]"
+    }
+
     private fun binary(other: Range, operation: (BigInteger, BigInteger) -> BigInteger): Range = when {
         isEmpty || other.isEmpty -> EMPTY
         lower is Bound.Finite && upper is Bound.Finite &&

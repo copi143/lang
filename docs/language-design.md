@@ -1133,7 +1133,7 @@ rt.c 的 C 永驻层收缩为对象模型账本（alloc/rc/COW/构造原语/deep
 `LowerIf` 把表达式形式的 `if` 下降成临时变量和 `CoreMultiBranch`，`FlattenBranches` 把嵌套的多分支链合并成扁平结构，
 `LowerMatch` 把 `match` 也下降成 `CoreMultiBranch`，`LowerCatch` 把 `or` / `fail` 下降成显式 tag 检查和失败出口，
 `Monomorphize` 展开泛型模板并解析契约身份分派，
-`RecastOptimize` 应用构建期已证明的内建等价规则，`CheckedArithmetic` 为 `@checked` 函数插入运行时检查并消除可证的检查，
+`RecastOptimize` 应用构建期已证明的内建等价规则，`CheckedArithmetic` 为 `@checked` 函数插入运行时检查、消除可证的检查，并对证出为假的检查报错，
 `FfiPermissionCheck` 用别名事实检查 ffi 调用点的 `@notAlias` 实参，`FieldWriteFusion` 把盒内值元素续写融合为单字段写，
 `EscapeAnalysis` 判定值 struct 构造点是否逃逸，`Stackify` 做栈化决策（不逃逸的纯标量聚合打 `stackSlot` 标记，JVM 系统属性 `lang.opt.stackify=false` 可关；
 逃逸白名单由 CoreVerifier 契约验证，栈化开关两态的差分锁定行为等价），`SlotResolve` 给每个值绑定发函数内唯一的绑定身份（slotId）并把名字使用点解析到绑定——全管线的分析表与发射槽表都按身份键而非名字键（影子绑定同名不同槽，按名字键会混用内外层）；`CoreOwnership` 在 Core 上统一执行末次使用、失败回滚与唯一性分析（三投影共享宿主状态，解析复用 SlotResolve 的身份），

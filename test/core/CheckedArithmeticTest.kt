@@ -5,8 +5,14 @@ import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreTrapExpr
 import lumos.core.passes.CoreWalk
 import lumos.entry.Compiler
+import lumos.shared.diag.Category
+import lumos.shared.diag.LintLevel
+import lumos.shared.diag.LintSettings
+import lumos.shared.diag.Severity
+import lumos.shared.diag.CompileError
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class CheckedArithmeticTest : LumosTest() {
@@ -1832,18 +1838,12 @@ class CheckedArithmeticTest : LumosTest() {
     @Test
     fun checkedInvariantOnlyProvesBoundaryComparisons() {
         // 不可由区间判定的 invariant 必须保留运行时 assert:
-        // false / 算术比较不在已证明的边界事实内 / 右端无有限界(i < n, n=-5 时失败)。
+        // 算术比较的右端没有有限界(n 未知)。
         val src = """
             @checked
-            fun constFalse() -> i32 {
+            fun arithUnknown(n: i32) -> i32 {
                 var i = 0
-                while i < 3 invariant(false) { i = i + 1 }
-                return i
-            }
-            @checked
-            fun exprInvariant() -> i32 {
-                var i = 0
-                while i < 3 invariant(i + 1 > 100) { i = i + 1 }
+                while i < 10 invariant(i + 1 > n) { i = i + 1 }
                 return i
             }
             @checked
@@ -1855,7 +1855,7 @@ class CheckedArithmeticTest : LumosTest() {
             act main -> i32 { return 0 }
         """.trimIndent()
         val core = Compiler().lowerToCore(src)
-        for (name in listOf("constFalse", "exprInvariant", "unboundedBound")) {
+        for (name in listOf("arithUnknown", "unboundedBound")) {
             val fn = core.functions.single { it.name == name }
             val traps = mutableListOf<String>()
             object : CoreWalk() {
@@ -1866,13 +1866,32 @@ class CheckedArithmeticTest : LumosTest() {
             }.walkBlock(fn.body)
             assertTrue("assertion failed" in traps, "$name 的不可证 invariant 必须保留运行时 assert: $traps")
         }
+        // 可由区间判定为恒假的 invariant(常量 false、算术比较与入口值域不相交)是证出为假:
+        // 编译期点名,不再进入运行期。
+        this run """
+            @checked
+            fun constFalse() -> i32 {
+                var i = 0
+                while i < 3 invariant(false) { i = i + 1 }
+                return i
+            }
+        """.trimIndent() compile "证出为假:循环不变量在入口必然不成立(条件是常量 false)"
+        this run """
+            @checked
+            fun exprInvariant() -> i32 {
+                var i = 0
+                while i < 3 invariant(i + 1 > 100) { i = i + 1 }
+                return i
+            }
+        """.trimIndent() compile "证出为假:循环不变量在入口必然不成立(比较 > 恒不成立(左值域 [1, 1],右值域 [100, 100]))"
     }
-
     @Test
     fun checkedEnsuresMapsCalleeParamsToCallArgs() {
-        // 调用点传播必须把被调形参名映射到实参：调用方同名局部 `a` 不能被
-        // 被调 @ensures(result >= a && result <= a) 误收窄，否则 r + 2147483647
-        // 的溢出检查会被错误消除。
+        // 调用点传播必须把被调形参名映射到实参:调用方同名局部 `a` 不能被
+        // 被调 @ensures 误收窄。两个方向都由证出为假的值域坐实:
+        // - caller:r 的值域取自实参 1(不是调用方的 a = 5),r + 2147483647 = 2147483648;
+        // - caller2:调用方 a 的值域 [2147483600, 2147483600] 未被 bounded 的契约触碰,
+        //   a + 100 = 2147483700。
         val src = """
             @checked
             @ensures(result >= a && result <= a)
@@ -1897,10 +1916,14 @@ class CheckedArithmeticTest : LumosTest() {
             }
             act main -> i32 { return 0 }
         """.trimIndent()
-        val core = Compiler().lowerToCore(src)
-        assertTrue(trapCount(core.functions.single { it.name == "caller" }) > 0, "r + 2147483647 的溢出检查应保留")
-        assertTrue(trapCount(core.functions.single { it.name == "caller2" }) > 0, "a + 100 的溢出检查应保留")
+        val diagnostics = assertFailsWith<CompileError> { Compiler().lowerToCore(src) }.diagnostics
+        val messages = diagnostics.joinToString { it.message }
+        assertTrue(diagnostics.any { "结果值域 [2147483648, 2147483648]" in it.message }, messages)
+        assertTrue(diagnostics.any { "结果值域 [2147483700, 2147483700]" in it.message }, messages)
+
+        // 加数值域未知时证不出为假:溢出检查保留,运行期 trap
         val callSrc = """
+            fun maxI32() -> i32 { return 2147483647 }
             @checked
             @ensures(result >= a && result <= a)
             fun id(a: i32) -> i32 { return a }
@@ -1908,13 +1931,12 @@ class CheckedArithmeticTest : LumosTest() {
             fun caller() -> i32 {
                 val a = 5
                 val r = id(1)
-                return r + 2147483647
+                return r + maxI32()
             }
             act main -> i32 { print(caller()); return 0 }
         """.trimIndent()
         this runProc callSrc trap "Add overflow"
     }
-
     @Test
     fun checkedBranchElseConditionRewrittenFromEntryEnv() {
         // 第二分支条件重写必须从上一分支的 fallthrough 环境出发:否则第一分支
@@ -1980,8 +2002,10 @@ class CheckedArithmeticTest : LumosTest() {
 
     @Test
     fun checkedShadowedLocalDoesNotReplaceOuterRangeFact() {
-        // 作用域/分支/run 块内同名影子绑定不得覆盖外层同名变量的值域事实:
-        // 外层 x=2147483647 的 x+1 必须保留溢出检查。
+        // 作用域/分支/run 块内同名影子绑定不得覆盖外层同名变量的值域事实。
+        // 外层 x 的值域 [2147483647, 2147483647] 在块退出后恢复:x + 1 的结果值域是
+        // [2147483648, 2147483648],编译器把它证出为假(若被影子的 0 覆盖,值域会是
+        // [1, 1] 并被证明安全、不报任何诊断)——错误信息里的值域即外层事实被恢复的证据。
         val src = """
             @checked
             fun scopeShadow() -> i32 {
@@ -2004,14 +2028,45 @@ class CheckedArithmeticTest : LumosTest() {
             }
             act main -> i32 { return 0 }
         """.trimIndent()
-        val core = Compiler().lowerToCore(src)
+        val diagnostics = assertFailsWith<CompileError> { Compiler().lowerToCore(src) }.diagnostics
+        assertEquals(2, diagnostics.size, diagnostics.joinToString { it.message })
+        for (diagnostic in diagnostics) {
+            assertTrue("结果值域 [2147483648, 2147483648]" in diagnostic.message, diagnostic.message)
+        }
+
+        // 初值来自调用(值域未知)时既证明不了也证不出为假:溢出检查必须保留,运行期 trap。
+        val opaque = """
+            fun maxI32() -> i32 { return 2147483647 }
+            @checked
+            fun scopeShadow() -> i32 {
+                var x = maxI32()
+                val y = run {
+                    val x = 0
+                    x
+                }
+                return x + 1
+            }
+            @checked
+            fun branchShadow(c: bool) -> i32 {
+                var x = maxI32()
+                if c {
+                    val x = 0
+                } else {
+                    val x = 0
+                }
+                return x + 1
+            }
+            act main -> i32 { return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(opaque)
         for (name in listOf("scopeShadow", "branchShadow")) {
             assertTrue(trapCount(core.functions.single { it.name == name }) > 0, "$name 的 x + 1 必须保留溢出检查")
         }
         val runSrc = """
+            fun maxI32() -> i32 { return 2147483647 }
             @checked
             fun scopeShadow() -> i32 {
-                var x = 2147483647
+                var x = maxI32()
                 val y = run {
                     val x = 0
                     x
@@ -2022,7 +2077,6 @@ class CheckedArithmeticTest : LumosTest() {
         """.trimIndent()
         this runProc runSrc trap "Add overflow"
     }
-
     @Test
     fun checkedStaleBooleanConditionInvalidatedOnRebind() {
         // val old = x < 5 保存的条件事实在 x 重绑后失效:`if old` 不能用来把
@@ -2177,7 +2231,8 @@ class CheckedArithmeticTest : LumosTest() {
 
     @Test
     fun checkedStaleConditionAfterCallAndShadowRejected() {
-        // 保存的布尔条件在调用写回或同名影子绑定后失效,不能继续收窄当前 x。
+        // 保存的布尔条件在调用写回或同名影子绑定后失效,不能继续收窄当前 x:
+        // 运行期越界,运行时检查必须还在。
         val sources = listOf(
             """
             fun flip(var x: i32) { x = 10 }
@@ -2217,7 +2272,13 @@ class CheckedArithmeticTest : LumosTest() {
             }
             act main -> i32 { print(f(#[1, 2, 3, 4, 5], 10)); return 0 }
             """,
-            """
+        )
+        for (src in sources) {
+            this runProc src.trimIndent() trap "index out of bounds"
+        }
+        // 块内先赋值再被同名影子遮蔽:退出块后外层 x 的值域恢复为 [10, 10](不是影子的 0),
+        // a[x] 必然越界——错误信息里的下标值域即「赋值事实恢复、影子不泄漏」的证据。
+        this run """
             @checked
             fun f(a: [i32, 5]) -> i32 {
                 var x = 0
@@ -2227,14 +2288,8 @@ class CheckedArithmeticTest : LumosTest() {
                 }
                 return a[x]
             }
-            act main -> i32 { print(f(#[1, 2, 3, 4, 5])); return 0 }
-            """,
-        )
-        for (src in sources) {
-            this runProc src.trimIndent() trap "index out of bounds"
-        }
+        """.trimIndent() compile "证出为假:下标必然越界(下标值域 [10, 10],合法下标 [0, 4],数组长度 5)"
     }
-
     @Test
     fun checkedEnsuresNotAppliedToShadowingLocalLambda() {
         // 调用点按名字查到全局 f 的 @ensures 时,不能套到同名局部 lambda 的返回值上。
@@ -2372,5 +2427,195 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(68)
+    fun checkedRefutedAssertionIsCompileError() {
+        // 收窄后的值域与断言条件完全不相交:到达断言的每次执行都必然失败
+        val diagnostic = this run """
+            @checked
+            fun f(x: i32) -> i32 {
+                if x > 10 {
+                    assert x < 5
+                    return 1
+                }
+                return 0
+            }
+        """.trimIndent() compileDiagnostic "证出为假:断言必然失败"
+        assertEquals("TYP-005", diagnostic.code)
+        assertEquals(Category.Type, diagnostic.category)
+        assertEquals(Severity.Error, diagnostic.severity)
+        assertTrue("左值域 [11, 2147483647]" in diagnostic.message, diagnostic.message)
+        assertTrue("右值域 [5, 5]" in diagnostic.message, diagnostic.message)
+        // 常量为假的条件同样证出为假
+        this run """
+            @checked
+            fun f() -> i32 {
+                assert 1 > 2
+                return 0
+            }
+        """.trimIndent() compile "证出为假:断言必然失败"
+    }
+
+    @Test
+    fun checkedRefutationNeedsNonEmptyOverlappingFacts() {
+        // 空值域(不可达路径)不判定证出为假:断言照常保留,程序可编译运行
+        val unreachable = """
+            @checked
+            fun f(x: i32) -> i32 {
+                if x > 10 {
+                    if x < 5 {
+                        assert x > 100
+                        return 1
+                    }
+                }
+                return 0
+            }
+            act main -> i32 { print(f(20)); return 0 }
+        """.trimIndent()
+        assertEquals("0\n", runProgram(unreachable))
+        assertEquals("0\n", JvmTestSupport.run(unreachable))
+        // 值域与条件部分相交:未证明,保留运行时检查,合法输入照常通过
+        val partial = """
+            @checked
+            fun g(x: i32) -> i32 {
+                assert x < 10
+                return x
+            }
+            act main -> i32 { print(g(3)); print(g(20)); return 0 }
+        """.trimIndent()
+        this runProc partial trap "assertion failed"
+        assertEquals("3\n", runProgram(partial.replace("print(g(20)); ", "")))
+    }
+
+    @Test
+    fun checkedRefutedIndexIsCompileError() {
+        val diagnostic = this run """
+            @checked
+            fun g(a: [i32, 4]) -> i32 { return a[7] }
+        """.trimIndent() compileDiagnostic "证出为假:下标必然越界"
+        assertTrue("下标值域 [7, 7]" in diagnostic.message, diagnostic.message)
+        assertTrue("合法下标 [0, 3]" in diagnostic.message, diagnostic.message)
+        assertTrue("数组长度 4" in diagnostic.message, diagnostic.message)
+        this run """
+            @checked
+            fun g() -> i32 {
+                var a: [i32, 4] = #[1, 2, 3, 4]
+                a[0 - 2] = 9
+                return a[0]
+            }
+        """.trimIndent() compile "证出为假:下标必然越界"
+        // 动态数组的长度事实只用于证明在界,不用于证出为假:照常保留运行时检查
+        val dynamic = """
+            @checked
+            fun h() -> i32 {
+                val a = array(2)
+                return a[4]
+            }
+            act main -> i32 { print(h()); return 0 }
+        """.trimIndent()
+        this runProc dynamic trap "index out of bounds"
+    }
+
+    @Test
+    fun checkedRefutedArithmeticChecksAreCompileErrors() {
+        for ((source, message) in listOf(
+            """
+            @checked
+            fun f(x: i32) -> i32 {
+                if x > 2147483640 { return x + 100 }
+                return 0
+            }
+            """ to "运算必然溢出 i32(结果值域 [2147483741, 2147483747])",
+            """
+            @checked
+            fun f(x: i32) -> u8 {
+                if x > 300 { return x to u8 }
+                return 0
+            }
+            """ to "转型必然越界(值域 [301, 2147483647],目标 u8 的值域 [0, 255])",
+            """
+            @checked
+            fun f(k: i32) -> i32 {
+                if k > 40 { return 1 << k }
+                return 0
+            }
+            """ to "移位量必然越界(值域 [41, 2147483647],合法范围 [0, 31])",
+            """
+            @checked
+            fun f(x: i32) -> i32 {
+                if x > 1000000000 { return x << 4 }
+                return 0
+            }
+            """ to "左移必然溢出 i32(结果值域 [16000000016, 34359738352])",
+            """
+            @checked
+            fun f(x: i32, y: i32) -> i32 {
+                if x == 0 - 2147483647 - 1 && y == 0 - 1 { return x / y }
+                return 0
+            }
+            """ to "除法或取余必然溢出 i32(左操作数必然是 -2147483648,右操作数必然是 -1)",
+            """
+            @checked
+            fun f(x: i32) -> i32 {
+                if x == 0 - 2147483647 - 1 { return -x }
+                return 0
+            }
+            """ to "取负必然溢出 i32(操作数必然是 -2147483648)",
+        )) {
+            this run source.trimIndent() compile message
+        }
+    }
+
+    @Test
+    fun checkedRefutedContractsAreCompileErrors() {
+        this run """
+            @checked
+            @requires(x > 0)
+            @requires(x < 0)
+            fun f(x: i32) -> i32 { return x }
+        """.trimIndent() compile "证出为假:@requires 的前置条件在入口必然不满足"
+        // 负分支的出口:返回值值域 [MIN, -1] 与 result > 0 不相交
+        this run """
+            @checked
+            @ensures(result > 0)
+            fun f(x: i32) -> i32 {
+                if x < 0 { return x }
+                return 1
+            }
+        """.trimIndent() compile "证出为假:@ensures 的后置条件在这个出口必然不满足"
+        // 入口 i = 0,循环条件收窄后值域 [0, 0],与 i > 15 不相交
+        this run """
+            @checked
+            fun f() -> i32 {
+                var i = 0
+                while i < 10 invariant(i > 15) { i = i + 1 }
+                return i
+            }
+        """.trimIndent() compile "证出为假:循环不变量在入口必然不成立"
+    }
+
+    @Test
+    fun checkedRefutedLevelFollowsLint() {
+        val src = """
+            @checked
+            fun f(x: i32) -> i32 {
+                if x > 10 {
+                    assert x < 5
+                    return 1
+                }
+                return 0
+            }
+        """.trimIndent()
+        // 降为警告:编译通过,诊断经 Compiler.warnings 交出,运行时检查保留
+        val warned = Compiler(lint = LintSettings(mapOf("checked-refuted" to LintLevel.Warning)))
+        val core = warned.lowerToCore(src)
+        assertTrue(trapCount(core.functions.single { it.name == "f" }) > 0, "降级后断言的运行时检查必须保留")
+        val warning = warned.warnings.single { it.code == "TYP-005" }
+        assertEquals(Severity.Warning, warning.severity)
+        // 忽略:既不报错也不出警告
+        val ignored = Compiler(lint = LintSettings(mapOf("checked-refuted" to LintLevel.Ignore)))
+        ignored.lowerToCore(src)
+        assertTrue(ignored.warnings.none { it.code == "TYP-005" })
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(74)
 }

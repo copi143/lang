@@ -29,7 +29,9 @@ import lumos.core.passes.CoreOwnership
 import lumos.core.passes.analyzeLastUse
 import lumos.ast.core.CoreFunction
 import lumos.ast.core.CoreProgram
+import lumos.shared.diag.DiagnosticBag
 import lumos.shared.diag.InternalCompilerError
+import lumos.shared.diag.LintSettings
 import lumos.shared.diag.Span
 
 /**
@@ -101,6 +103,10 @@ class CorePipeline(
     /** pass 前后形态验证开关(-Xno-verify;默认开——验证是 pass 契约的防线,
      *  关闭后破坏不变量会拖到 emitter 才暴露,仅在大项目求编译速度时关)。 */
     private val verify: Boolean = true,
+    /** 可调整诊断的生效级别(--lint / @lint):Core 层发出的可调整诊断按它取级别。 */
+    private val lint: LintSettings = LintSettings(),
+    /** Core 层 pass 的诊断去向:降级为警告的诊断经此交还调用方(Error 级由各 pass 自行抛出)。 */
+    private val diagnostics: DiagnosticBag = DiagnosticBag(),
 ) {
     fun lower(program: CoreProgram): CoreProgram = CorePassRunner(steps(), verify).lower(program)
 
@@ -136,8 +142,10 @@ class CorePipeline(
             // 构建期已证明的内建规则；运行期只做模式与实例前提检查，不重新证明。
             if (!noRecast) RecastOptimize(p).lower() else p
         },
+        // 证明结果三态分流:成立消除检查,未证明保留检查,证出为假按 lint 登记
+        // (默认 Error,pass 内抛出;降级后经管线诊断交还调用方)。
         CorePassStep("CheckedArithmetic", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
-            CheckedArithmetic(p).lower()
+            CheckedArithmetic(p, lint, diagnostics).lower()
         },
         // FFI 指针权限(阶段 2,notAlias 数据流检查):作用于全部函数(权限是内存
         // 安全性质,不限 @checked),用 AliasFlow 事实在 ffi 调用点检查 notAlias 实参。

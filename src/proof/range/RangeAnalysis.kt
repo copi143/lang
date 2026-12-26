@@ -89,19 +89,25 @@ internal class RangeAnalysis(private val environment: RangeEnvironment) {
             is Predicate.InRange -> proveSubset(request, goal.expression, Range.ofBits(goal.type))
             is Predicate.InRangeOf -> proveSubset(request, goal.expression, goal.domain)
             is Predicate.NotEqual -> proveNotEqual(request, goal.expression, goal.value)
-            is Predicate.InBounds -> BoundsProof.proveIndex(
-                goal.index,
-                goal.receiver,
-                rangeOf(goal.index),
-                arrayLengthOf(goal.receiver).lower.let { bound ->
-                    (bound as? Bound.Finite)?.value ?: BigInteger.ZERO
-                },
-            )
+            is Predicate.InBounds -> {
+                val length = arrayLengthOf(goal.receiver)
+                BoundsProof.proveIndex(
+                    goal.index,
+                    goal.receiver,
+                    rangeOf(goal.index),
+                    (length.lower as? Bound.Finite)?.value ?: BigInteger.ZERO,
+                    // 证出为假只认类型级长度(定长数组);动态数组的长度事实只用于证明在界。
+                    ((goal.receiver as? CoreExpr)?.type as? SemaType.Array)?.size?.toBigInteger(),
+                )
+            }
             else -> ProofResult.Unknown("range-v1 只接受 InRange/InRangeOf/NotEqual/InBounds 目标")
         }
     }
 
-    /** 子集目标（InRange/InRangeOf）的公共证明形态：区间 ⊆ 目标域，否则给出越界点反例。 */
+    /**
+     * 子集目标（InRange/InRangeOf）的公共证明形态：区间 ⊆ 目标域即成立；区间非空
+     * 且与目标域完全不相交即证出为假；其余是未证明，附区间端点上的可能越界值。
+     */
     private fun proveSubset(request: ProofRequest, expression: CoreExpr, domain: Range): ProofResult {
         val range = rangeOf(expression)
         if (range.isSubsetOf(domain)) {
@@ -112,6 +118,16 @@ internal class RangeAnalysis(private val environment: RangeEnvironment) {
                     backend = "range-v1",
                     factsHash = request.assumptions.hashCode().toString(16),
                     derivation = listOf("expr range = $range", "target domain = $domain", "range ⊆ domain"),
+                ),
+            )
+        }
+        if (!range.isEmpty && range.intersect(domain).isEmpty) {
+            return ProofResult.Refuted(
+                CounterexampleModel(
+                    values = mapOf(
+                        "computedRange" to range.describe(),
+                        "targetDomain" to domain.describe(),
+                    ),
                 ),
             )
         }
@@ -131,9 +147,22 @@ internal class RangeAnalysis(private val environment: RangeEnvironment) {
         )
     }
 
-    /** 点值排除目标（NotEqual）：区间与排除值不相交即可证。 */
+    /**
+     * 点值排除目标（NotEqual）：区间与排除值不相交即可证；区间恰为这个点即证出为假
+     * （表达式必然取到被排除的值）；其余是未证明。
+     */
     private fun proveNotEqual(request: ProofRequest, expression: CoreExpr, value: BigInteger): ProofResult {
         val range = rangeOf(expression)
+        if (!range.isEmpty && range.lower == range.upper && value in range) {
+            return ProofResult.Refuted(
+                CounterexampleModel(
+                    values = mapOf(
+                        "computedRange" to range.describe(),
+                        "excluded" to value.toString(),
+                    ),
+                ),
+            )
+        }
         if (value !in range) {
             return ProofResult.Proven(
                 ProofCertificate(

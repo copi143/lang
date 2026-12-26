@@ -201,7 +201,18 @@ class Compiler(
         if (verify) CoreVerifier(core).verify(CoreForm.Surface, "CoreEval")
         scheduler?.advanceAll(p.program.decls, lumos.pipeline.Phase.DefEvaled)
         // 结构下降与分析由阶段契约驱动；每个 pass 前后都验证对应 CoreForm。
-        core = CorePipeline(p.impls, p.genericConstraints, p.capabilitySets, verify = verify).lower(core)
+        // Core 层降级为警告的可调整诊断(如 --lint checked-refuted=warning)并入本次编译的警告;
+        // Error 级由 pass 自己抛出。
+        val coreDiagnostics = DiagnosticBag()
+        core = CorePipeline(
+            p.impls,
+            p.genericConstraints,
+            p.capabilitySets,
+            verify = verify,
+            lint = lint,
+            diagnostics = coreDiagnostics,
+        ).lower(core)
+        if (coreDiagnostics.all.isNotEmpty()) warnings = warnings + coreDiagnostics.all
         return core
     }
 
