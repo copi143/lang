@@ -36,8 +36,12 @@ import lumos.proof.range.RangeEnvironment
  *   内无对 i 的旁写;
  * - bound 即 len(xs) 调用,或 val 名经事实表追到 len(xs),或常量 k
  *   (此时打标点要求接收者是定长 [T, n] 且 n >= k);
- * - xs 自 len 快照点到循环结束不被重绑:val 天然满足;var 的重绑点会把
- *   所有 LenOf(xs) 事实失效(顺序流),循环体/步进内的重绑在证明时点名排除;
+ * - xs 自 len 快照点到循环结束不被重绑:val 天然满足;var 的任何重绑都先让旧事实
+ *   失效(含别的名字里 len(xs) 的快照),循环体/步进内的重绑在证明时点名排除;
+ * - len 快照与循环证明都按**绑定实例**关联(不是按名字):下标或数组在证明生效的
+ *   区间里被重绑、或被内层作用域的同名声明遮蔽,当前可见的绑定就不是证明时的
+ *   那一个,证明不再命中。按名字匹配时,`val n = len(a)` 之后的 `a = array(2)`、
+ *   以及循环体里的 `val i = 100`,都会让证明套到另一个数组或另一个变量上。
  * - init >= 0:常量 >= 0 / val 链到常量 >= 0 / len(...)(恒非负)。
  *
  * 分支守卫(所有函数;下标非负须由同一条件的合取项、绑定事实或无符号类型给出):
@@ -121,7 +125,10 @@ class BoundsProve(private val program: CoreProgram) {
     /** 绑定的值事实(仅 val 绑定与 init 时刻的 var 有意义)。 */
     private sealed interface ValueFact {
         data class Const(val v: BigInteger) : ValueFact
-        data class LenOf(val array: String) : ValueFact
+
+        /** 取快照时 [array] 这个名字指着的数组的长度;[binding] 是当时的绑定实例,
+         *  该名之后被重绑或被遮蔽,快照就不再描述当前可见的数组。 */
+        data class LenOf(val array: String, val binding: Binding?) : ValueFact
         /** Check/ValueFlow 证明的非空半开整数区间 [lo, hi)。 */
         data class Range(val lo: BigInteger, val hi: BigInteger) : ValueFact
         data object Unknown : ValueFact
@@ -141,13 +148,21 @@ class BoundsProve(private val program: CoreProgram) {
     /** 循环证明结果:生效证明 + body 内证明生效的前缀语句数。 */
     private data class LoopProof(val proofs: List<Proof>, val prefix: Int)
 
-    /** 循环归纳证明的生效项:下标变量 -> 上界来源。 */
+    /**
+     * 循环归纳证明的生效项:下标变量 -> 上界来源。证明记着判定时下标(与数组)名字的绑定实例,
+     * 打标点按实例匹配:区间内该名被重绑、或被内层作用域的同名声明遮蔽,可见的绑定就换了,
+     * 证明不再命中。[idxBind] 为 null 表示判定时该名字不可见,同样不命中。
+     */
     private sealed interface Proof {
-        /** bound 追到 len(array):打标点要求接收者就是该数组名。 */
-        data class UpToLen(val idx: String, val array: String) : Proof
+        /** bound 追到 len(array):打标点要求接收者就是该数组当时的绑定。 */
+        data class UpToLen(val idx: String, val array: String, val idxBind: Binding? = null, val arrayBind: Binding? = null) : Proof {
+            override fun resolve(lookup: (String) -> Binding?): Proof = copy(idxBind = lookup(idx), arrayBind = lookup(array))
+        }
 
         /** bound 是常量 k:打标点要求接收者是定长 [T, n] 且 n >= k。 */
-        data class UpToConst(val idx: String, val bound: BigInteger) : Proof
+        data class UpToConst(val idx: String, val bound: BigInteger, val idxBind: Binding? = null) : Proof {
+            override fun resolve(lookup: (String) -> Binding?): Proof = copy(idxBind = lookup(idx))
+        }
 
         /**
          * 分支守卫 `idx < len(array)` 在该分支块内成立。[idxBind]/[arrayBind] 是判定守卫时两个名字
@@ -160,7 +175,12 @@ class BoundsProve(private val program: CoreProgram) {
             val idxBind: Binding?,
             val arrayBind: Binding?,
             val nonNegByGuard: Boolean,
-        ) : Proof
+        ) : Proof {
+            override fun resolve(lookup: (String) -> Binding?): Proof = this
+        }
+
+        /** 把只带名字的循环证明对应到此刻可见的绑定实例。 */
+        fun resolve(lookup: (String) -> Binding?): Proof
     }
 
     private inner class FnProve(
@@ -193,6 +213,17 @@ class BoundsProve(private val program: CoreProgram) {
             return null
         }
 
+        /** 赋值更新名字当前可见的绑定:外层变量在块内赋值也更新外层,不制造内层影子。 */
+        private fun assignBinding(name: String, binding: Binding) {
+            for (s in scopes.asReversed()) {
+                if (name in s) {
+                    s[name] = binding
+                    return
+                }
+            }
+            scopes.last()[name] = binding
+        }
+
         // ---------------------------------------------------------------- 语句
 
         private fun block(b: CoreBlock, scoped: Boolean = true) {
@@ -214,29 +245,39 @@ class BoundsProve(private val program: CoreProgram) {
                 is CoreAssignStmt -> {
                     lvalue(s.target)
                     expr(s.value)
-                    // 裸名字赋值是重绑:RHS 事实可证则更新(如循环计数重置
-                    // i = 0——读循环的归纳变量初值由此可证),不可证才失效。
+                    // 裸名字赋值是重绑:先让旧事实失效,再按 RHS 可证的程度写新事实(如循环
+                    // 计数重置 i = 0——读循环的归纳变量初值由此可证),不可证就停在失效。
+                    // 失效对每个分支都要做:名字换到了新值,别的名字里 len(该名) 的快照
+                    // (val n = len(a) 之后 a = array(2))不再描述它——只更新不失效时,
+                    // 旧快照会被当成新数组的长度用于循环证明。
                     // 下标/字段写不改长度,不算重绑。
                     (s.target as? CoreNameLValue)?.let { t ->
                         val fact = factWithRange(s.value, s.provenRange)
                         val len = arrayLenOf(s.value)
                         val cur = lookup(t.name)
+                        invalidate(t.name)
                         when {
                             fact != ValueFact.Unknown ->
-                                scopes.last()[t.name] = Binding(
-                                    cur?.kind ?: BindKind.Var,
-                                    cur?.type ?: s.value.type,
-                                    fact,
-                                    len,
+                                assignBinding(
+                                    t.name,
+                                    Binding(
+                                        cur?.kind ?: BindKind.Var,
+                                        cur?.type ?: s.value.type,
+                                        fact,
+                                        len,
+                                    ),
                                 )
                             // array(k) 赋值:factOf 不认构造调用(值事实
                             // Unknown),但长度事实可证——保留长度、失效值。
                             len != null ->
-                                scopes.last()[t.name] = Binding(
-                                    cur?.kind ?: BindKind.Var,
-                                    cur?.type ?: s.value.type,
-                                    ValueFact.Unknown,
-                                    len,
+                                assignBinding(
+                                    t.name,
+                                    Binding(
+                                        cur?.kind ?: BindKind.Var,
+                                        cur?.type ?: s.value.type,
+                                        ValueFact.Unknown,
+                                        len,
+                                    ),
                                 )
                             else -> invalidate(t.name)
                         }
@@ -293,7 +334,8 @@ class BoundsProve(private val program: CoreProgram) {
             val base = proofs.size
             var idx = 0
             if (loop != null) {
-                proofs.addAll(loop.proofs)
+                // 绑定实例在重绑失效之后取:循环变量自己就在失效名单里,失效会换新实例。
+                proofs.addAll(loop.proofs.map { it.resolve(::lookup) })
                 while (idx < loop.prefix) {
                     stmt(s.body.stmts[idx])
                     idx++
@@ -342,10 +384,12 @@ class BoundsProve(private val program: CoreProgram) {
          * (`i <= len` 允许 i == len,即越界);B 是 `len(数组) - k`(k ≥ 1)时两者皆成立。
          */
         private fun impliedByLen(op: BinOp, bound: CoreExpr): String? {
-            (factOf(bound) as? ValueFact.LenOf)?.let { return if (op == BinOp.Lt) it.array else null }
+            (factOf(bound) as? ValueFact.LenOf)?.let {
+                return if (op == BinOp.Lt && liveLenSource(it) != null) it.array else null
+            }
             val sub = bound as? CoreBinaryExpr ?: return null
             if (sub.op != BinOp.Sub) return null
-            val array = (factOf(sub.left) as? ValueFact.LenOf)?.array ?: return null
+            val array = (factOf(sub.left) as? ValueFact.LenOf)?.takeIf { liveLenSource(it) != null }?.array ?: return null
             val k = (sub.right as? CoreIntLit)?.value ?: return null
             return when {
                 k.signum() >= 1 -> array
@@ -404,6 +448,10 @@ class BoundsProve(private val program: CoreProgram) {
                 }
             }
         }
+
+        /** len 快照此刻仍描述的名字对应的可见绑定;快照之后该名被重绑或被遮蔽则返回 null。 */
+        private fun liveLenSource(snapshot: ValueFact.LenOf): Binding? =
+            lookup(snapshot.array)?.takeIf { it === snapshot.binding }
 
         // ---------------------------------------------------------------- 表达式
 
@@ -561,13 +609,13 @@ class BoundsProve(private val program: CoreProgram) {
             }
         }
 
-        /** 证明命中判定:下标变量匹配,且按上界来源核对数组(名 / 定长容量 /
-         *  array(k) 构造的长度事实)。 */
+        /** 证明命中判定:下标与数组都还是证明时的那个绑定(未被重绑、未被同名遮蔽),
+         *  且按上界来源核对数组(定长容量 / array(k) 构造的长度事实)。 */
         private fun matchProof(xs: String, i: String, bind: Binding?): Boolean = proofs.any { p ->
             when (p) {
-                is Proof.UpToLen -> p.idx == i && p.array == xs
+                is Proof.UpToLen -> p.idx == i && p.array == xs && lookup(i) === p.idxBind && lookup(xs) === p.arrayBind
                 is Proof.UpToConst -> {
-                    p.idx == i && p.bound.signum() >= 0 && when {
+                    p.idx == i && lookup(i) === p.idxBind && p.bound.signum() >= 0 && when {
                         // 定长 [T, n]:容量 >= bound。
                         (bind?.type as? SemaType.Array)?.size != null -> {
                             val size = (bind.type as SemaType.Array).size!!
@@ -661,7 +709,8 @@ class BoundsProve(private val program: CoreProgram) {
                 is ValueFact.LenOf -> {
                     // Le 配 LenOf 不健全:i ≤ len 不蕴含 i < len(i = len 即越界),仅认 Lt。
                     if (op != BinOp.Lt) return null
-                    val xsBind = lookup(bound.array) ?: return null
+                    // 快照之后该名已被重绑:它描述的是旧数组,不能当作当前数组的长度。
+                    val xsBind = liveLenSource(bound) ?: return null
                     if (xsBind.type !is SemaType.Array) return null
                     if (rebinds.contains(bound.array)) return null
                     listOf(Proof.UpToLen(i, bound.array))
@@ -744,7 +793,7 @@ class BoundsProve(private val program: CoreProgram) {
                 val callee = e.callee as? CoreNameExpr
                 if (callee?.name == "len" && callee.symbol is BuiltinSymbol) {
                     val arg = e.args.singleOrNull() as? CoreNameExpr
-                    if (arg != null) ValueFact.LenOf(arg.name) else ValueFact.Unknown
+                    if (arg != null) ValueFact.LenOf(arg.name, lookup(arg.name)) else ValueFact.Unknown
                 } else {
                     ValueFact.Unknown
                 }

@@ -65,7 +65,11 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   与 val 链,识别 `var i = init; while i < bound { ...; i = i + k }` 归纳循环
   (`<=` 界仅限常量/区间界——`i <= v` 收缩为 `i < v + 1`;`i <= len` 不蕴含 `i < len`,len 界拒绝 `<=`;bound 为非名字表达式时等价接受翻向形态 `while bound > i`;k 为 >= 0 字面量或循环域内未被重绑且值域可证 >= 0 的名字——常量/ValueFlow 区间下界/len 链,自增即 k = 1 特例;init >= 0 且 bound 追到 len(xs) 或常量 k、xs 循环域内无重绑、i 无旁写),
   给 body 内证明生效前缀中的 `xs[i]` 读/写就地置位;`for i in 0..len(xs)` 经
-  LowerFor 下降后同构命中;越界语义不变,未证明位保持 rt 检查;
+  LowerFor 下降后同构命中;`len` 快照与循环证明按绑定实例关联——名字在证明区间内
+  被重绑(重绑一律先让旧事实失效,含别的名字里 `len` 的快照)或被内层同名声明遮蔽,
+  证明不命中(覆盖测试:`test/core/CheckedBoundsTest.kt` 的
+  `rebindAndShadowingInvalidateLenSnapshotsAndLoopProofs`);越界语义不变,
+  未证明位保持 rt 检查;
   string 下标 `rt_str_at`、标量长度 `rt_str_len`。
 - **struct 与 FFI**：普通 struct 的标量字段按声明序 + 自然对齐排布，槽为真实宽度
   （任意 2..65536 位整型、`f32`/`f64`、`char`、`bool` 按 i32 约定、ffi struct 内联 C 字节），
