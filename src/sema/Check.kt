@@ -551,12 +551,14 @@ class Check(
             }
             push()
             val savedVarBinds = enterBodyVarScope()
+            val contractParams = mutableListOf<Pair<Param, SemaType>>()
             try {
                 for (p in decl.params) {
                     if (decl.color == Color.Def && p.kind != BindKind.Val) {
                         diagnostics.error(Category.Effect, p.span, "def 只接受 val 参数")
                     }
                     val pty = resolveType(p.type)
+                    contractParams += p to pty
                     // 身份类型的参数边界:只收 val——传递即共享;
                     // var 的事务性回滚对共享对象不成立;rw 的写回对共享对象也不成立。
                     if (identityType(pty) && p.kind != BindKind.Val) {
@@ -594,39 +596,62 @@ class Check(
                     val bindName = dep.bindName ?: continue
                     define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
                 }
-                // @requires 条件在参数作用域内按 Bool 检查;回填给 Desugar
-                // 下降进 CoreFunction.requires(体内证明前提 + 入口运行时检查)。
-                decl.semaRequires = requiresAnnotations.mapNotNull { a ->
-                    val cond = a.values.single() as StandardExpr
-                    val type = expr(cond, expected = SemaType.Bool)
-                    if (type != SemaType.Bool && type != SemaType.Error) {
-                        diagnostics.error(
-                            Category.Type, cond.span,
-                            "@requires 的条件必须是 Bool,得到 $type",
-                        )
-                        null
-                    } else {
-                        cond
+                // 契约条件作用域:参数全部按 val 绑定——条件只读,不能把参数传给
+                // rw/var 形参(现有可写绑定检查直接拒绝);独立作用域不影响函数体。
+                // 条件当作 fun 体内的表达式检查(所属函数是 act 时也一样):调用 act、写身份
+                // 对象、写指针目标都按 fun 的效果规则拒绝——条件在入口/出口检查时求值,
+                // 里面的副作用会真的发生(改掉调用方的变量、打印、改掉参数盒的内容)。
+                push()
+                val savedColor = currentColor
+                currentColor = Color.Fun
+                inContractCondition = true
+                try {
+                    for ((p, pty) in contractParams) {
+                        defineContractParam(ParamSymbol(p.name, pty, BindKind.Val), p.span)
                     }
-                }
-                // @ensures 条件在「result: 返回类型」的独立作用域内按 Bool 检查
-                // (检查后立即 pop,不把 result 名字泄漏进函数体)。
-                if (ensuresAnnotations.isNotEmpty()) {
-                    push()
-                    define(ParamSymbol("result", currentReturn, BindKind.Val), decl.span)
-                    decl.semaEnsures = ensuresAnnotations.mapNotNull { a ->
+                    for (dep in decl.envDeps) {
+                        val bindName = dep.bindName ?: continue
+                        defineContractParam(
+                            ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Val),
+                            decl.span,
+                        )
+                    }
+                    // @requires 条件在参数作用域内按 Bool 检查;回填给 Desugar
+                    // 下降进 CoreFunction.requires(体内证明前提 + 入口运行时检查)。
+                    decl.semaRequires = requiresAnnotations.mapNotNull { a ->
                         val cond = a.values.single() as StandardExpr
                         val type = expr(cond, expected = SemaType.Bool)
                         if (type != SemaType.Bool && type != SemaType.Error) {
                             diagnostics.error(
                                 Category.Type, cond.span,
-                                "@ensures 的条件必须是 Bool,得到 $type",
+                                "@requires 的条件必须是 Bool,得到 $type",
                             )
                             null
                         } else {
                             cond
                         }
                     }
+                    // @ensures 条件在「result: 返回类型」的独立作用域内按 Bool 检查
+                    // (检查后立即 pop,不把 result 名字泄漏进函数体)。
+                    if (ensuresAnnotations.isNotEmpty()) {
+                        defineContractParam(ParamSymbol("result", currentReturn, BindKind.Val), decl.span)
+                        decl.semaEnsures = ensuresAnnotations.mapNotNull { a ->
+                            val cond = a.values.single() as StandardExpr
+                            val type = expr(cond, expected = SemaType.Bool)
+                            if (type != SemaType.Bool && type != SemaType.Error) {
+                                diagnostics.error(
+                                    Category.Type, cond.span,
+                                    "@ensures 的条件必须是 Bool,得到 $type",
+                                )
+                                null
+                            } else {
+                                cond
+                            }
+                        }
+                    }
+                } finally {
+                    inContractCondition = false
+                    currentColor = savedColor
                     pop()
                 }
                 funBody(decl.body, currentReturn)
@@ -720,6 +745,27 @@ class Check(
             reportShadowing(symbol, span)
         }
         scope[symbol.name] = symbol
+    }
+
+    /** 契约条件(@requires/@ensures)检查期间为 true:条件按 fun 语境检查,效果错误的文案点明只读。 */
+    private var inContractCondition = false
+
+    /**
+     * 效果门的错误文案。契约条件按 fun 语境检查,但所属函数可以是 act——此时「fun 不能…」
+     * 会让人对不上号,改写成明说契约条件只读。
+     */
+    private fun effectError(span: Span, message: String) {
+        if (inContractCondition) {
+            diagnostics.error(Category.Effect, span, "契约条件只读(按 fun 语境检查):" + message.removePrefix("fun "))
+        } else {
+            diagnostics.error(Category.Effect, span, message)
+        }
+    }
+
+    /** 契约条件作用域的参数绑定:按 val 写入当前作用域,不触发遮蔽 lint。 */
+    private fun defineContractParam(symbol: Symbol, span: Span) {
+        symbol.declSpan = span
+        scopes.last()[symbol.name] = symbol
     }
 
     /**
@@ -868,8 +914,8 @@ class Check(
     internal fun requireActForPtrWrite(span: lumos.shared.diag.Span, site: Any? = null) {
         recordStatementEffect(span, site = site)
         if (currentColor != Color.Act) {
-            diagnostics.error(
-                Category.Effect, span,
+            effectError(
+                span,
                 "fun 不能写指针目标(p[]/q[y] 原位写):写入是外部可见的副作用",
             )
         }
@@ -890,7 +936,7 @@ class Check(
         // 共享身份对象(参数/act 来源)的写入是外部可见副作用,act 门。
         if (!localBox) recordStatementEffect(span, site = site)
         if (currentColor != Color.Act && !localBox) {
-            diagnostics.error(Category.Effect, span, "fun 不能写身份对象($what):写入是外部可见的副作用")
+            effectError(span, "fun 不能写身份对象($what):写入是外部可见的副作用")
         }
     }
 
@@ -1141,7 +1187,7 @@ class Check(
         recordStatementEffect(span, kind, atomicPlace, site)
         val ctx = lambdaCtxs.lastOrNull()
         if (ctx != null) ctx.color = Color.Act
-        else if (currentColor != Color.Act) diagnostics.error(Category.Effect, span, message)
+        else if (currentColor != Color.Act) effectError(span, message)
     }
 
     /** 效果探针计数栈(noteActEffect 累加栈顶;probeEffects 压/弹并向上累加)。 */

@@ -185,7 +185,7 @@ fun add(a: i32, b: i32) -> i32 {
 
 多层传播：若中间函数显式声明 `@ensures` 引用被调方的返回值，其返回值事实可透过多层调用继续向外传播。编译器不会自动推导未声明 `@ensures` 的中间函数的返回值事实（跨函数值域摘要的完整系统仍不做），此类场景保守保留运行时检查。
 
-放置限制：`@requires`/`@ensures` 只能与 `@checked` 搭配（单独使用不检查也不传播，静默忽略违背 fail-closed，故点名拒绝）；`def`/ffi/lambda/泛型函数暂不支持。条件表达式按 `Bool` 类型检查（`@ensures` 在 `result: 返回类型` 的独立作用域内，检查后该作用域关闭，不泄漏进函数体）。
+放置限制：`@requires`/`@ensures` 只能与 `@checked` 搭配（单独使用不检查也不传播，静默忽略违背 fail-closed，故点名拒绝）；`def`/ffi/lambda/泛型函数暂不支持。条件表达式按 `Bool` 类型检查（`@ensures` 在 `result: 返回类型` 的独立作用域内，检查后该作用域关闭，不泄漏进函数体）。契约条件在独立作用域内按 `fun` 体内的表达式检查，参数与 `result` 全部按 `val` 绑定：条件只读，把参数传给 `rw`/`var` 形参会被现有可写绑定检查直接拒绝；所属函数是 `act` 时条件同样不得调用 `act`、写身份对象或写指针目标——条件在入口与出口检查时求值，里面的副作用会真的发生（诊断写作`契约条件只读(按 fun 语境检查):…`）；函数体内参数与效果规则保持不变。覆盖测试：`test/core/CheckedArithmeticTest.kt` 的 `contractConditionsBindParamsAsVal` 与 `contractConditionsAreCheckedAsFunContext`。
 
 信任模型说明：入口检查只属于 `@checked` 函数自身（opt-in 语义一致）——非 checked 调用方调用 checked 函数时，该函数的入口与出口检查照常执行，与既有 overflow trap 行为一致。
 

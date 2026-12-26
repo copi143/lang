@@ -377,6 +377,83 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
+    fun contractConditionsBindParamsAsVal() {
+        // @requires/@ensures 条件内参数按 val 绑定:传给 rw/var 形参被现有可写绑定检查拒绝
+        val bump = "fun bump(rw x: i32) -> i32 { x = x + 1; return x }"
+        this run """
+            $bump
+            @checked
+            @requires(bump(x) >= 0)
+            fun f(rw x: i32) -> i32 { return x }
+        """.trimIndent() compile "var 实参必须是可写绑定"
+        this run """
+            $bump
+            @checked
+            @ensures(bump(x) >= 0)
+            fun f(rw x: i32) -> i32 { return x }
+        """.trimIndent() compile "var 实参必须是可写绑定"
+        // 纯条件照常通过,函数体内 rw 参数仍可写
+        val ok = """
+            $bump
+            @checked
+            @requires(x >= 0)
+            @ensures(result >= x)
+            fun f(rw x: i32) -> i32 { x = bump(x); return x }
+            act main -> i32 { var v = 1; print(f(v)); return 0 }
+        """.trimIndent()
+        assertEquals("2\n", runProgram(ok))
+        assertEquals("2\n", JvmTestSupport.run(ok))
+    }
+
+    @Test
+    fun contractConditionsAreCheckedAsFunContext() {
+        // 契约条件当作 fun 体内的表达式检查:所属函数是 act 时也一样,条件里的 act 调用、身份对象
+        // 写入按效果规则拒绝——条件在入口/出口检查时求值,副作用会真的发生
+        val noise = "act noise(x: i32) -> i32 { print(x); return x }"
+        this run """
+            $noise
+            @checked
+            @requires(noise(x) >= 0)
+            act f(x: i32) -> i32 { return x }
+        """.trimIndent() compile "契约条件只读(按 fun 语境检查):不能调用 act（noise）"
+        this run """
+            $noise
+            @checked
+            @ensures(noise(result) >= 0)
+            act f(x: i32) -> i32 { return x }
+        """.trimIndent() compile "契约条件只读(按 fun 语境检查):不能调用 act（noise）"
+        // 经 mut 盒:把参数盒传给改写它的 act
+        this run """
+            act bumpBox(b: mut[i32]) { b[] = b[] + 1 }
+            @checked
+            @requires((run { -> bumpBox(b); b[] }) >= 0)
+            act f(b: mut[i32]) -> i32 { return b[] }
+        """.trimIndent() compile "契约条件只读(按 fun 语境检查):不能调用 act（bumpBox）"
+        // 条件里直接写参数盒的内容
+        this run """
+            @checked
+            @requires((run { -> b[] = 5; true }))
+            act f(b: mut[i32]) -> i32 { return b[] }
+        """.trimIndent() compile "契约条件只读(按 fun 语境检查):不能写身份对象"
+        // 纯条件照常通过:act 的契约条件可以调用 fun 与 def;函数体内的效果规则不变
+        val ok = """
+            fun pure(x: i32) -> i32 { return x * 2 }
+            def limit() -> i32 = 100
+            act noise(x: i32) -> i32 { print(x); return x }
+            @checked
+            @requires(pure(x) >= 0 && x < limit())
+            @ensures(result >= x)
+            act f(x: i32) -> i32 {
+                noise(x)
+                return x + 1
+            }
+            act main -> i32 { print(f(3)); return 0 }
+        """.trimIndent()
+        assertEquals("3\n4\n", runProgram(ok))
+        assertEquals("3\n4\n", JvmTestSupport.run(ok))
+    }
+
+    @Test
     fun checkedEnsuresPropagatesFactsToCaller() {
         val src = """
             @checked
@@ -2911,5 +2988,5 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(80)
+    fun testCaseCount() = assertTestCaseCount(82)
 }
