@@ -2988,5 +2988,78 @@ class CheckedArithmeticTest : LumosTest() {
     }
 
     @Test
-    fun testCaseCount() = assertTestCaseCount(82)
+    fun checkedBuiltinCallsAreTransparentToMutBoxFacts() {
+        // 内建(print/len/abs/array 等)没有写回,也不替换盒内容:不丢盒的长度与值域事实。
+        // 回归:修复盒内数组整体替换的漏洞时,内建曾被「非具名函数一律可能改盒」兜了进去,
+        // 两次读之间的 print 让第二次读失去证明。
+        val src = """
+            @checked
+            act f() -> i32 {
+                val box = mut(array(5))
+                val x = box[2]
+                print(x)
+                print(1)
+                val y = abs(x)
+                val l = len(#[1, 2])
+                val a = array(3)
+                return box[2] + box[1] + x + y + l + len(a) - x - y - l - len(a)
+            }
+            act main -> i32 { print(f()); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        assertEquals(listOf(true, true, true), indexProofs(core, "f"))
+        // 输出依次是 print(x)、print(1) 与 main 里的 print(f());f 的返回值里其余各项相消
+        assertEquals("0\n1\n0\n", runProgram(src))
+        assertEquals("0\n1\n0\n", JvmTestSupport.run(src))
+    }
+
+    @Test
+    fun checkedBuiltinCallsInLoopsKeepInductionFacts() {
+        // 循环体里的内建调用不改动盒,循环归纳照常:初值非负被保持,i to u8 可证。
+        // 回归:此前含内建调用的循环被整体判为「改动盒」,inductionFact/convergedRanges 放弃。
+        for (body in listOf("print(i)", "val l = len(#[1, 2])", "val y = abs(i)")) {
+            val src = """
+                @checked
+                act g() -> i32 {
+                    var i = 0
+                    var last = 0
+                    while i < 200 {
+                        $body
+                        val b = i to u8
+                        last = i + 0
+                        i = i + 1
+                    }
+                    return last
+                }
+                act main -> i32 { print(g()); return 0 }
+            """.trimIndent()
+            val core = Compiler().lowerToCore(src)
+            assertEquals(0, trapCount(core.functions.single { it.name == "g" }), "循环体里的 `$body` 不应让归纳失效")
+            // print(i) 那一组每轮多打印一行
+            val expected = (if (body == "print(i)") (0 until 200).joinToString("") { "$it\n" } else "") + "199\n"
+            assertEquals(expected, runProgram(src))
+        }
+    }
+
+    @Test
+    fun checkedBuiltinReadingBoxContentIsTransparent() {
+        // 内建读到的是盒里的数组值(box[] 解引用读出,按值传递),不是盒本身:对盒事实透明。
+        // 内建的签名里没有 mut 盒形参,实参携带盒的分支由上面的 mayCarryBox 检查兜底。
+        val src = """
+            @checked
+            act f() -> i32 {
+                val box = mut(array(5))
+                val x = box[2]
+                print(len(box[]))
+                return box[2] + box[1] + x - x
+            }
+            act main -> i32 { print(f()); return 0 }
+        """.trimIndent()
+        val core = Compiler().lowerToCore(src)
+        // box[] 是解引用读出的数组值(不携带盒):内建调用对盒事实透明
+        assertEquals(listOf(true, true, true), indexProofs(core, "f"))
+    }
+
+    @Test
+    fun testCaseCount() = assertTestCaseCount(85)
 }

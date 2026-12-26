@@ -2,6 +2,7 @@ package lumos.core.passes
 
 import lumos.ast.BinOp
 import lumos.ast.BindKind
+import lumos.ast.BuiltinSymbol
 import lumos.ast.ConstSymbol
 import lumos.ast.ConversionKind
 import lumos.ast.FunSymbol
@@ -104,11 +105,16 @@ internal class CheckedArithmetic(
     }
 
     /**
-     * 调用是否会改动盒内容:实参携带盒(mut 盒,或含盒、闭包的值),或被调不是静态已知的
-     * 函数(lambda / 函数值的间接调用可改写它捕获的盒)。
+     * 调用是否会改动盒内容:被调不是静态已知的具名函数(lambda / 函数值的间接调用可改写
+     * 它捕获的盒),或实参携带盒(mut 盒,或含盒、闭包的值)。
+     *
+     * 内建(print/len/array 等)与具名函数同一口径:内建没有写回,也不替换盒内容——盒内容的
+     * 整体替换是赋值语句,由 [containsDerefWrite] 单独覆盖。把内建一律当成「可能改盒」会让
+     * 每一次 print/len 都丢掉全部盒事实,含内建调用的循环还会整体放弃归纳。
      */
     private fun callMayTouchMutBox(call: CoreCallExpr): Boolean {
-        if ((call.callee as? CoreNameExpr)?.symbol !is FunSymbol) return true
+        val symbol = (call.callee as? CoreNameExpr)?.symbol
+        if (symbol !is FunSymbol && symbol !is BuiltinSymbol) return true
         return call.args.any { mayCarryBox(it.type) }
     }
 
