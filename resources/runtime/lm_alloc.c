@@ -56,6 +56,26 @@ static LmArena *lm_arena_new(size_t min) {
     return a;
 }
 #else
+/* 二级桶个数的 log2,与 tlsf.c 的 SL_SHIFT 同源:桶内线性分桶,桶间按 2^(⌊log2⌋-SL_SHIFT) 取整。 */
+#define LM_SL_BITS 5
+TLSF_STATIC_ASSERT((unsigned) _TLSF_SL_COUNT == 1u << LM_SL_BITS,
+                   "lm_alloc: 二级桶个数变化时同步 LM_SL_BITS");
+
+/* 一次请求在新区里实际占用的字节数:TLSF 先把请求按对齐与最小块调整,再向上取整到所在
+ * 二级桶的边界(tlsf.c 的 adjust_size 与 round_block_size:大块的粒度是
+ * 2^(⌊log2⌋ - LM_SL_BITS),最坏比请求多出约 1/32),块自身还有头与哨兵。按请求量定大小
+ * 的区(首区,或请求超过上一区 4 倍时)必须按这个量留余量:只多留两页时,取整后的块装不进
+ * 为它建的区——进程的第一次分配超过 1 MiB 即 oom。 */
+static size_t lm_request_span(size_t min) {
+    /* 块头、哨兵、对齐与最小块调整的合计远小于一个桶步长,按 64 字节计。 */
+    size_t size = min + 64;
+    uint32_t lg = (uint32_t) (sizeof(size_t) * 8) - 1u - (uint32_t) __builtin_clzl(size);
+    if (lg < _TLSF_FL_SHIFT) return size; /* 小块在桶内线性分桶,不取整 */
+    size_t step = (size_t) 1 << (lg - LM_SL_BITS);
+    if (size > SIZE_MAX - step) return SIZE_MAX;
+    return (size + step - 1) & ~(step - 1);
+}
+
 /* 开新区:容量按几何步长与请求量取大,页对齐;池初始化失败即放弃该区。 */
 static LmArena *lm_arena_new(size_t min) {
     if (lm_arena_count >= LM_MAX_ARENAS) return NULL;
@@ -65,7 +85,9 @@ static LmArena *lm_arena_new(size_t min) {
         size_t prev = lm_arenas[lm_arena_count - 1].size;
         size = prev * 4 < LM_MAX_ARENA_CHUNK ? prev * 4 : LM_MAX_ARENA_CHUNK;
     }
-    size_t want = min + 2 * LM_PAGE; /* TLSF 元数据与对齐余量 */
+    size_t want = lm_request_span(min); /* 这次请求取整后的块大小 */
+    if (want > SIZE_MAX - 2 * LM_PAGE) return NULL;
+    want += 2 * LM_PAGE; /* TLSF 元数据与对齐余量 */
     if (want > size) size = want;
     size = (size + LM_PAGE - 1) & ~(size_t) (LM_PAGE - 1);
     void *base = lm_mmap(size);
