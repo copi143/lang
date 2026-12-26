@@ -2,6 +2,7 @@ package lumos
 
 import lumos.entry.Compiler
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -577,5 +578,29 @@ class DefEvalTest : LumosTest() {
         fun takeDef(f: def(i32) -> i32) -> i32 { return f(1) }
         act main -> i32 { print(takeDef(side)) ; return 0 }
         """ compile "def 不能调用 act：act 函数值不能用于 def 位置"
+    }
+
+    // 契约条件(@requires/@ensures)与函数体走同一条编译期求值:条件里的 def 调用与 def 常量
+    // 引用同样折叠。回归:此前条件不参与求值,被引用的 def 按「只被编译期消费」删除,
+    // 留下的调用点让编译器抛出未捕获的内部错误。
+    @Test
+    fun defCallsInContractConditionsAreFolded() {
+        val src = """
+            def limit() -> i32 = 100
+            def twice(n: i32) -> i32 = n * 2
+            val Bound: i32 = 50
+            @checked
+            @requires(x < limit() && x < twice(30) && x < Bound)
+            @ensures(result < limit())
+            fun f(x: i32) -> i32 { return x + 1 }
+            act main -> i32 {
+                print(f(3))
+                return 0
+            }
+        """.trimIndent()
+        assertEquals("4\n", runProgram(src))
+        assertEquals("4\n", JvmTestSupport.run(src))
+        // 折叠后的前置条件在入口验证:违反即 trap
+        this runProc src.replace("f(3)", "f(120)") trap "requires violated"
     }
 }

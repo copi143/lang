@@ -72,7 +72,15 @@ class CoreEval(private val program: CoreProgram) {
                 f
             } else {
                 try {
-                    f.copy(body = interpreter.rewriteBlock(f.body))
+                    f.copy(
+                        body = interpreter.rewriteBlock(f.body),
+                        // 契约条件(@requires/@ensures)与函数体走同一条编译期重写:条件里的 def
+                        // 调用、def 常量引用同样折叠。CheckedArithmetic 在此之后才把条件降进
+                        // 函数体,不在这里折叠的话,被引用的 def 会按「只被编译期消费」删除,
+                        // 留下的调用点在 Core 形态验证处成为内部错误。
+                        requires = f.requires.map(interpreter::rewriteCondition),
+                        ensures = f.ensures.map(interpreter::rewriteCondition),
+                    )
                 } catch (a: Abort) {
                     f
                 }
@@ -92,7 +100,13 @@ class CoreEval(private val program: CoreProgram) {
                 }
             }.walkBlock(block)
         }
-        rewritten.filter { it.color != Color.Def }.forEach { collectRefs(it.body) }
+        fun collectConditionRefs(fn: CoreFunction) {
+            for (cond in fn.requires + fn.ensures) collectRefs(CoreBlock(listOf(CoreExprStmt(cond, cond.span)), cond.span))
+        }
+        rewritten.filter { it.color != Color.Def }.forEach {
+            collectRefs(it.body)
+            collectConditionRefs(it)
+        }
         while (queue.isNotEmpty()) {
             val name = queue.removeFirst()
             rewritten.firstOrNull { it.name == name }?.let { fn -> collectRefs(fn.body) }
@@ -112,7 +126,11 @@ class CoreEval(private val program: CoreProgram) {
                     if (sym?.type?.isPhaseOnly == true) residual(e.span, "编译期专用函数 ${sym.name} 的残留引用")
                     super.walkExpr(e)
                 }
-            }.walkBlock(fn.body)
+            }.apply {
+                walkBlock(fn.body)
+                // 契约条件会降进函数体,阶段整数与编译期专用 def 的残留同样不许进入运行时。
+                (fn.requires + fn.ensures).forEach(::walkExpr)
+            }
         }
         program.exportedConsts.forEach {
             if (it.type is SemaType.PhaseInt) residual(it.span, "导出常量 ${it.name}")
@@ -151,6 +169,12 @@ class CoreEval(private val program: CoreProgram) {
                 .associate { sd ->
                     sd.name to sd.fields.associate { fd -> fd.name to (fd.sema ?: SemaType.Error) }
                 }
+
+        /** 契约条件是裸表达式:子表达式重写产生的前置语句包成块表达式(条件位置一律支持块条件)。 */
+        fun rewriteCondition(expr: CoreExpr): CoreExpr {
+            val (pre, e) = rewriteExpr(expr)
+            return wrapPre(pre, e)
+        }
 
         override fun rewriteExpr(expr: CoreExpr): Pair<List<CoreStmt>, CoreExpr> {
             val (pre, e) = super.rewriteExpr(expr)
