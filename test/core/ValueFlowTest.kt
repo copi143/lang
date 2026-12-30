@@ -635,7 +635,7 @@ class ValueFlowTest : LumosTest() {
 
     // ========== 4. 可靠性红线（rw / pin / 表达式内改写 / 溢出 / 混合宽度） ==========
 
-    // rw 实参（直线 / 循环内 / UFCS / 泛型）与 with pin 必须令值域失效。
+    // rw 实参（直线 / 循环内 / UFCS / 泛型）与 pin 必须令值域失效。
     @Test
     fun rwArgAndPinInvalidateDomain() {
         this run """
@@ -686,7 +686,7 @@ class ValueFlowTest : LumosTest() {
         this run """
         act main -> i32 {
             var x = 1
-            with pin x {
+            pin x {
                 ()
             }
             print(match x {

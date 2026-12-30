@@ -1254,11 +1254,26 @@ class Desugar(
 
         is BlockExpr -> CoreBlockExpr(valueBlock(expr.block, functionFrame, lambdaFrame), expr.type, expr.span)
 
-        is PinExpr -> CoreBlockExpr(
-            valueBlock(expr.body, functionFrame, lambdaFrame),
-            expr.type,
-            expr.span,
-        )
+        is PinExpr -> {
+            val body = valueBlock(expr.body, functionFrame, lambdaFrame)
+            val value = expr.value
+            if (value == null) {
+                CoreBlockExpr(body, expr.type, expr.span)
+            } else {
+                // pin x = expr：外层求值一次后绑定为块级新局部；Check 已把块内 x 引用改写为指针视图。
+                val bind = CoreBindStmt(
+                    BindKind.Val,
+                    expr.name,
+                    expr(value, functionFrame, lambdaFrame),
+                    expr.span,
+                )
+                CoreBlockExpr(
+                    CoreBlock(listOf(bind) + body.stmts, body.span),
+                    expr.type,
+                    expr.span,
+                )
+            }
+        }
 
         is WithEnvExpr -> {
             // env 遮蔽:值在外层语境求值,块级新局部槽(更新不外泄)。块值取自 body 末尾表达式语句(Check 已回填 expr.type)。

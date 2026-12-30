@@ -1315,6 +1315,7 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block, invariant
                 is FailExpr -> e.value?.let { scanExpr(it, locals) }
                 is BlockExpr -> scanBlock(e.block, locals)
                 is PinExpr -> {
+                    e.value?.let { scanExpr(it, locals) }
                     if (e.name !in locals) {
                         pinnedNames += e.name
                         hardWrites += e.name

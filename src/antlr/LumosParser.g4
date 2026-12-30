@@ -290,14 +290,18 @@ postfixOp
 primary
     : primaryAtom
     | ifExpr
+    | pinExpr
     | withExpr
     | braceBlock
     ;
 
+pinExpr
+    : PIN NAME braceBlock // 将已有绑定钉在稳定地址
+    | PIN NAME ASSIGN headExpr braceBlock // 求值并绑定到新的稳定地址槽
+    ;
+
 withExpr
-    : WITH PIN NAME braceBlock // 将值从托管域取出
-	| WITH NAME ASSIGN PIN headExpr braceBlock // 将值从托管域取出
-    | WITH headExpr braceBlock // 设定环境变量
+    : WITH headExpr braceBlock // 设定环境变量
     ;
 
 primaryAtom

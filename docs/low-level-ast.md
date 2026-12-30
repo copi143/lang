@@ -78,7 +78,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   LLVM 侧以 byval/sret 属性传递；`ffi fun`/`ffi act` 名字直译（不加 `fn_` 前缀），
   `ffi` 调用与普通调用的整型实参按签名宽度适配。
 - **指针与 pin**：`ptr[]` 下降为 `CoreDerefExpr` -> `LowLoad`（只接受 `&T`，`*T` 须先显式转换）；
-  `with pin x` 内的 `x` 在 Check 改写引用类型为 `&T`，下降时名字直接取绑定槽地址而不加载，
+  `pin x` / `pin x = expr` 内的 `x` 在 Check 改写引用类型为 `&T`，下降时名字直接取绑定槽地址而不加载，
   保证指针指向被钉对象的稳定存储。
 - **所有权**（详见下节不变量）：owned 按值语义接管、borrow 走 `LowRetain`、
   `CoreLastUse` move 位点直接转移；变异点按需 `LowCow`（`CoreUniq` skip 命中即免

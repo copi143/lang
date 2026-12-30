@@ -152,7 +152,7 @@ act main -> i32 {
 | 文档 | 主题 | 状态 |
 |---|---|---|
 | [docs/ownership.md](docs/ownership.md) | 所有权语义与求解器 | 部分实现 |
-| [docs/resource-scope.md](docs/resource-scope.md) | 资源作用域与清理（with） | 设计定稿，部分实现（`with pin`、`with env` 已实现） |
+| [docs/resource-scope.md](docs/resource-scope.md) | 资源作用域与清理（with） | 设计定稿，部分实现（`pin`、`with env` 已实现） |
 
 ### 设计定稿，未实施
 

@@ -285,7 +285,10 @@ private class LambdaPositionScan(private val check: Check, root: Block) {
                 scanBlock(e.body)
             }
             is BlockExpr -> scanBlock(e.block)
-            is PinExpr -> scanBlock(e.body)
+            is PinExpr -> {
+                e.value?.let { scanExpr(it, other) }
+                scanBlock(e.body)
+            }
             is WithEnvExpr -> {
                 scanExpr(e.value, other)
                 scanBlock(e.body)
@@ -520,7 +523,10 @@ private class EscapeScan(private val check: Check, private val paramName: String
             }
 
             is BlockExpr -> scanBlock(expr.block)
-            is PinExpr -> scanBlock(expr.body)
+            is PinExpr -> {
+                expr.value?.let { scanExpr(it) }
+                scanBlock(expr.body)
+            }
             is WithEnvExpr -> {
                 scanExpr(expr.value)
                 scanBlock(expr.body)

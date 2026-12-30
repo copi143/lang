@@ -164,8 +164,9 @@ data class ContinueExpr(val label: String?, override val span: Span) : StandardE
     var crossesLambda: Boolean = false
 }
 
-/** `with pin x { ... }`：x 在块内冻结，禁止 mut 赋值/移动/释放/传给 mut 函数/返回。
- * `&x.field` 产生 `[U]`，仅在 pin 块内有效，不可逃逸。
+/** `pin x { ... }` / `pin x = expr { ... }`：x 在块内冻结，禁止赋值/移动/释放/传给 var 参数/返回。
+ * `pin x` 钉住已有本地绑定或参数；`pin x = expr` 先在外层求值 expr，再新建块级绑定 x 并钉住其槽。
+ * 块内 `x` 以指针视图使用，`&x.field` 仅在 pin 块内有效，不可逃逸。
  * 表达式值 = 块最后一条表达式语句的值（tailExpr），无则为 Unit。 */
 data class PinExpr(
     val name: String,
@@ -173,6 +174,8 @@ data class PinExpr(
     override val span: Span,
     /** 块末尾表达式语句的值(表达式位取该值;语句位经 ExprStmt 包装后值被丢弃)。 */
     val tailExpr: StandardExpr? = null,
+    /** `pin x = expr` 的初值表达式；null 表示 `pin x`（钉住已有绑定）。 */
+    val value: StandardExpr? = null,
 ) : StandardExpr()
 
 /** `with RngEnv#{seed: 42} { ... }`：env 遮蔽——value 的 struct 类型决定遮蔽的

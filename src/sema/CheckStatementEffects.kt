@@ -192,6 +192,7 @@ private fun childrenOf(node: Any): List<Any> = when (node) {
         add(node.body)
     }
     is PinExpr -> buildList {
+        node.value?.let(::add)
         add(node.body)
         node.tailExpr?.let(::add)
     }

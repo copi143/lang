@@ -580,7 +580,7 @@ class JvmBackendTest {
         }
         assertTrue("ffi 函数" in ffi.message.orEmpty(), ffi.message)
         val pointer = assertFailsWith<JvmUnsupported> {
-            JvmTestSupport.run("act main -> i32 {\n    var x: i32 = 1\n    with pin x {\n        x[] = 2\n    }\n    return 0\n}")
+            JvmTestSupport.run("act main -> i32 {\n    var x: i32 = 1\n    pin x {\n        x[] = 2\n    }\n    return 0\n}")
         }
         assertTrue("指针" in pointer.message.orEmpty(), pointer.message)
     }

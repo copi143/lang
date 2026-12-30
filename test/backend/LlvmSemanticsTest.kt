@@ -558,7 +558,7 @@ class LlvmSemanticsTest {
         val src = """
             act main -> i32 {
                 var x: i32 = 42
-                with pin x {
+                pin x {
                     val y: i32 = x[]
                     print(y)
                     return 0
@@ -576,7 +576,7 @@ class LlvmSemanticsTest {
                 """
                 act main -> i32 {
                     var x: i32 = 42
-                    with pin x {
+                    pin x {
                         x = 99
                         return 0
                     }
@@ -598,7 +598,7 @@ class LlvmSemanticsTest {
                 fun setVar(rw n: i32) { n = 99 }
                 act main -> i32 {
                     var x: i32 = 42
-                    with pin x {
+                    pin x {
                         setVar(x)
                         return 0
                     }
@@ -619,7 +619,7 @@ class LlvmSemanticsTest {
                 """
                 act main -> i32 {
                     var x: i32 = 42
-                    with pin x {
+                    pin x {
                         return x
                     }
                 }
@@ -629,6 +629,63 @@ class LlvmSemanticsTest {
         }
         val msgs = err.diagnostics.map { it.message }.joinToString("\n")
         assertTrue(msgs.contains("pin 作用域内禁止返回"), "消息: $msgs")
+    }
+
+    @Test
+    fun pinValueBindingEvaluatesOnceAndIsFrozen() {
+        runs(
+            """
+            act main -> i32 {
+                var n = 41
+                pin x = n + 1 {
+                    n = 10
+                    print(x[])
+                    x[] = 7
+                    print(x[])
+                    print(pin y = x[] + 1 { y[] })
+                }
+                print(n)
+                return 0
+            }
+            """.trimIndent(),
+            "42\n7\n8\n10\n",
+        )
+    }
+
+    @Test
+    fun pinValueBindingPassesAddressToFfi() {
+        runs(
+            """
+            @rawmem ffi fun memset(s: *i32, c: i32, n: i64) -> *i8
+            @rawmem act main -> i32 {
+                pin x = 42 {
+                    memset(x bitcast *i32, 0, 4)
+                    print(x[])
+                    return 0
+                }
+            }
+            """.trimIndent(),
+            "0\n",
+        )
+    }
+
+    @Test
+    fun pinValueBindingCannotRebind() {
+        val err = assertFailsWith<CompileError> {
+            Compiler().emitLlvm(
+                """
+                act main -> i32 {
+                    pin x = 42 {
+                        x = 99
+                        return 0
+                    }
+                }
+                """.trimIndent(),
+                "test.lm",
+            )
+        }
+        val msgs = err.diagnostics.map { it.message }.joinToString("\n")
+        assertTrue(msgs.contains("pin 作用域内禁止对"), "消息: $msgs")
     }
 
     @Test
@@ -760,7 +817,7 @@ class LlvmSemanticsTest {
             @rawmem ffi fun memset(s: *i32, c: i32, n: i64) -> *i8
             @rawmem act main -> i32 {
                 var x: i32 = 42
-                with pin x {
+                pin x {
                     memset(x bitcast *i32, 0, 4)
                     print(x[])
                     return 0
@@ -778,7 +835,7 @@ class LlvmSemanticsTest {
             """
             act main -> i32 {
                 var x: i32 = 1
-                with pin x {
+                pin x {
                     val x: i32 = 2
                     print(x)
                     return 0
@@ -800,7 +857,7 @@ class LlvmSemanticsTest {
                 return 0
             }
             @rawmem fun clear(v: i32) -> i32 {
-                with pin v {
+                pin v {
                     memset(v bitcast *i32, 0, 4)
                     return v[]
                 }

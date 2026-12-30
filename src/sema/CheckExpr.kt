@@ -2109,9 +2109,25 @@ internal fun Check.forExpr(expr: ForExpr): SemaType {
     return loopDivergence(expr.start, loop)
 }
 
-/** `with pin x { ... }`：x 在块内冻结，禁止 mut 赋值/移动/释放/传给 mut 函数/返回。
+/** `pin x { ... }` / `pin x = expr { ... }`：x 在块内冻结，禁止 mut 赋值/移动/释放/传给 mut 函数/返回。
+ *  `pin x` 钉住已有本地绑定或参数；`pin x = expr` 先在外层求值 expr，再新建块级绑定 x 并钉住其槽。
  *  表达式值为块值。 */
 internal fun Check.pinExpr(expr: PinExpr): SemaType {
+    val value = expr.value
+    if (value != null) {
+        var ty = expr(value)
+        ty = settlePseudo(ty) { t -> materializeExpr(value, t) }
+        validatePhaseBinding(ty, expr.span)
+        requireMarkVal(BindKind.Val, ty, expr.span)
+        push()
+        val sym = LocalSymbol(expr.name, ty, BindKind.Val)
+        define(sym, expr.span)
+        pinned += sym
+        val bodyTy = blockValue(expr.body)
+        pinned -= sym
+        pop()
+        return bodyTy
+    }
     val sym = lookup(expr.name, expr.span) ?: return SemaType.Error
     // 检查 x 是否可被 pin：只允许 val/var 绑定的本地变量或参数
     when (sym) {
@@ -2273,7 +2289,7 @@ private fun exprMentionsIt(expr: StandardExpr): Boolean = when (expr) {
     is LeaveExpr -> expr.value?.let { exprMentionsIt(it) } == true
     is ResultExpr -> expr.args.any { exprMentionsIt(it) }
     is BlockExpr -> mentionsImplicitIt(expr.block)
-    is PinExpr -> mentionsImplicitIt(expr.body)
+    is PinExpr -> (expr.value?.let { exprMentionsIt(it) } == true) || mentionsImplicitIt(expr.body)
     is WithEnvExpr -> exprMentionsIt(expr.value) || mentionsImplicitIt(expr.body)
     is IfExpr ->
         exprMentionsIt(expr.cond) || mentionsImplicitIt(expr.thenBlock) ||

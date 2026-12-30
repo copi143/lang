@@ -70,7 +70,10 @@ internal open class StandardExprWalker {
             is LeaveExpr -> e.value?.let(::walkExpr)
             is FailExpr -> e.value?.let(::walkExpr)
             is BlockExpr -> walkBlock(e.block)
-            is PinExpr -> walkBlock(e.body)
+            is PinExpr -> {
+                e.value?.let(::walkExpr)
+                walkBlock(e.body)
+            }
             is WithEnvExpr -> {
                 walkExpr(e.value)
                 walkBlock(e.body)

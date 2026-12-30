@@ -231,6 +231,7 @@ private fun Check.analyzeFunDeclReturns(
         override fun walkExpr(e: StandardExpr) {
             when (e) {
                 is PinExpr -> {
+                    e.value?.let(::walkExpr)
                     taintedLocals += e.name
                     walkBlock(e.body)
                 }
@@ -516,7 +517,10 @@ private fun Check.analyzeFunDeclReturns(
                     e.tailExpr?.let { walkExpr(it, inLambda = true, caught = false) }
                 }
                 is BlockExpr -> walkBlock(e.block, inLambda)
-                is PinExpr -> walkBlock(e.body, inLambda)
+                is PinExpr -> {
+                    e.value?.let { walkExpr(it, inLambda, caught = false) }
+                    walkBlock(e.body, inLambda)
+                }
                 is WithEnvExpr -> {
                     walkExpr(e.value, inLambda, caught = false)
                     walkBlock(e.body, inLambda)

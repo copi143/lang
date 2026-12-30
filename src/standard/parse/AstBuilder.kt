@@ -878,7 +878,7 @@ class AstBuilder internal constructor(private val dsl: DslHost) {
     /** 自由表达式(非头部的一切位置):or-catch 链,右端绑定隐式的 e。 */
     private fun freeExpr(ctx: ParserRuleContext): StandardExpr = catchChain(ctx)
 
-    /** 控制结构头部的表达式(if/while/for/match/with 的条件位):同样是 or-catch 链,链里没有尾随 lambda。 */
+    /** 控制结构头部的表达式(if/while/for/match/pin/with 的条件位):同样是 or-catch 链,链里没有尾随 lambda。 */
     private fun headExpr(ctx: ParserRuleContext): StandardExpr = catchChain(ctx)
 
     /**
@@ -1036,6 +1036,7 @@ class AstBuilder internal constructor(private val dsl: DslHost) {
         is LumosParser.PrimaryContext -> when {
             ctx.primaryAtom() != null -> ctx.primaryAtom().build()
             ctx.ifExpr() != null -> ctx.ifExpr().build()
+            ctx.pinExpr() != null -> ctx.pinExpr()!!.build()
             ctx.withExpr() != null -> ctx.withExpr()!!.build()
             // 裸块(不绑定任何语法结构):Check 点名拒绝——立即求值块走 run { -> ... }。
             ctx.braceBlock() != null -> BlockExpr(ctx.braceBlock()!!.build(), span(ctx), bare = true)
@@ -1045,25 +1046,18 @@ class AstBuilder internal constructor(private val dsl: DslHost) {
         else -> UnsupportedExpr("未知表达式", span(ctx))
     }
 
-    /** `withExpr` 构建:把与语句位的 `with` 对齐,但产出表达式;值取块体
-     *  最后一条表达式语句的值(无则为 Unit),即"返回最后一条语句"。 */
-    private fun LumosParser.WithExprContext.build(): StandardExpr = when {
-        this.PIN() != null -> {
-            // with pin x { ... }
-            val name = this.NAME().text
-            val body = this.braceBlock()!!.build()
-            PinExpr(name, body, span(this), tailExpr = lastExprOf(body))
-        }
+    /** `pinExpr` 构建:`pin x { ... }` / `pin x = expr { ... }`;值取块体最后一条表达式语句。 */
+    private fun LumosParser.PinExprContext.build(): StandardExpr {
+        val name = this.NAME().text
+        val body = this.braceBlock()!!.build()
+        val value = this.headExpr()?.let { headExpr(it) }
+        return PinExpr(name, body, span(this), tailExpr = lastExprOf(body), value = value)
+    }
 
-        this.ASSIGN() != null ->
-            // with x = pin expr { ... } - 第一版暂不支持
-            UnsupportedExpr("with x = pin expr 第一版未实现", span(this))
-
-        else -> {
-            // with RngEnv#{seed = 42} { ... } —— env 遮蔽
-            val body = this.braceBlock()!!.build()
-            WithEnvExpr(headExpr(this.headExpr()), body, span(this), tailExpr = lastExprOf(body))
-        }
+    /** `withExpr` 构建:`with <expr> { ... }` env 遮蔽;值取块体最后一条表达式语句。 */
+    private fun LumosParser.WithExprContext.build(): StandardExpr {
+        val body = this.braceBlock()!!.build()
+        return WithEnvExpr(headExpr(this.headExpr()), body, span(this), tailExpr = lastExprOf(body))
     }
 
     /** 块末尾若为表达式语句则取其值(块值语义),否则 null(定型为 Unit)。 */

@@ -174,7 +174,10 @@ internal abstract class StandardWalker {
             block(se.body)
         }
 
-        is PinExpr -> block(se.body)
+        is PinExpr -> {
+            se.value?.let(::expr)
+            block(se.body)
+        }
 
         is WithEnvExpr -> {
             expr(se.value)

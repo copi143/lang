@@ -115,7 +115,7 @@ CoreEval 结束后递归扫描表达式、函数签名、函数值引用及导�
 - `assert cond` 下降为 `CoreMultiBranch`：条件为真的一臂为空，另一臂是 `CoreTrapExpr("assertion failed")`；后端把它生成为 trap
 - `while cond invariant(inv) { … }` 把 `inv` 存入 `CoreWhileStmt.invariant`，并在循环体顶部插入同一条 `assert`；`@checked` 上下文里归纳验证通过后，`CheckedArithmetic` 删除这条断言
 - 盒内值元素的续写（`box[].x = e`）下降为读改写三语句：`val t = box[]`、`t.x = e`、`box[] = t`（临时名形如 `<rw@…>`，Check 已置 `readModifyWrite`）；其后的 `FieldWriteFusion` 把这三语句融合为单字段写
-- 作用域内从未被写入（无赋值 / 无 `rw` 实参 / 无 `with pin`）的普通 `var` 绑定由 Check 标记 `effectivelyVal`，Desugar 降级为 `BindKind.Val`，让 `Stackify` / `StackifyLambda` / `BoundsProve` / `NoHeap` 直接受益
+- 作用域内从未被写入（无赋值 / 无 `rw` 实参 / 无 `pin`）的普通 `var` 绑定由 Check 标记 `effectivelyVal`，Desugar 降级为 `BindKind.Val`，让 `Stackify` / `StackifyLambda` / `BoundsProve` / `NoHeap` 直接受益
 - Check/ValueFlow 证明的整数半开区间 `[lo, hi)` 经 `provenRange` / `indexRange` / `startRange` / `endRange` 透传到 Core（`LowerFor` 与 `Monomorphize` 同步保留），由 `BoundsProve`（含 `Versionize` F3-D 可信版本判定）消费以消除定长数组、`array(k)`、数组字面量及非负起点归纳循环的边界检查（循环/分支/下标子式重绑与 `rw` 实参均保守失效）
 
 `src/core/passes/LowerFor.kt` 把 `for` 下降成 `CoreScopeStmt` + `CoreWhileStmt`：

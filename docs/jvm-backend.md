@@ -161,7 +161,7 @@ JVM 绑定」；本节列出产物与运行期的事实。
 
 - 没有带 JVM 绑定（`@jvmStatic`、`@jvmMethod`、`@jvmNew`）的 ffi 函数声明；带体的 ffi 函数（导出给 C 的定义）。
 - ffi val 导出常量，含 `@section` 放置。引用点虽然编译期内联，导出常量的语义是把符号实体化到产物的数据面，JVM 产物里没有数据面。
-- 指针与地址：`&x` 与 `with pin`、`*T`、`view`、`Volatile[T]`、`Atomic[T]` 与原子内建、`syscall`、`ffi struct`、函数取地址 `&f`。
+- 指针与地址：`&x` 与 `pin`、`*T`、`view`、`Volatile[T]`、`Atomic[T]` 与原子内建、`syscall`、`ffi struct`、函数取地址 `&f`。
 
 不透明外部类型（`opaque`）在两个后端上都支持。JVM 后端要求用到的不透明类型带外部名（Java 类名）：用到没有外部名的类型时，编译器按声明的位置报`不透明类型 … 没有 JVM 绑定`。只声明、未使用的类型在没有外部名时照常通过。
 

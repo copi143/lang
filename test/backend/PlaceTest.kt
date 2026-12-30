@@ -53,7 +53,7 @@ class PlaceTest : LumosTest() {
     fun pinScalarDerefReadWrite() = this run """
         act main() -> i32 {
             var x: i32 = 1
-            with pin x {
+            pin x {
                 x[] = 99
                 print(x[])
             }
@@ -66,7 +66,7 @@ class PlaceTest : LumosTest() {
     fun pinScalarIndexZeroIsDeref() = this run """
         act main() -> i32 {
             var x: i32 = 7
-            with pin x {
+            pin x {
                 print(x[0])
                 x[0] = 8
             }
@@ -79,7 +79,7 @@ class PlaceTest : LumosTest() {
     fun singleElemIndexBeyondZeroRejected() = this run """
         act main() -> i32 {
             var x: i32 = 1
-            with pin x {
+            pin x {
                 print(x[1])
             }
             return 0
