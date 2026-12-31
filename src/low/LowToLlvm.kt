@@ -383,12 +383,538 @@ class LowToLlvm(
         val called = module.functions.asSequence()
             .flatMap { it.blocks.asSequence() }
             .flatMap { it.instructions.asSequence() }
-            .filterIsInstance<LowCall>()
-            .mapNotNull { (it.callee as? LowFuncRef)?.name }
+            .flatMap { inst ->
+                when (inst) {
+                    is LowCall -> listOfNotNull((inst.callee as? LowFuncRef)?.name)
+                    is LowRetain -> listOf("rt_retain")
+                    is LowRelease -> listOf("rt_release")
+                    is LowCow -> listOf("rt_cow")
+                    else -> emptyList()
+                }
+            }
             .toSet()
 
         // rt_print_str: void (Obj*) - 空指针 lm_panic("null obj");否则 lm_write(1, payload, size) + lm_putc('\n')
         if ("rt_print_str" in called) generatePrintStr("rt_print_str")
+        generateInlineRuntime(called)
+    }
+
+    // ------------------------------------------------------ inline runtime helpers
+    //
+    // 热路径运行时小函数在模块内生成 internal 定义，由 LLVM 优化管线内联/折叠；
+    // 名字与 rt.c 的导出符号相同，但 internal 链接只作用于本模块（ELF 局部符号
+    // 与 rt.o 的全局符号同名不冲突），文本 IR 中的 @rt_* 调用形态保持不变。
+    // 冷路径（真正释放对象、克隆共享对象）回调 rt.c 的 lm_*_slow 包装，保持与
+    // 运行时逐条一致的释放/克隆语义；空指针/越界仍经 lm_panic 以原错误串终止。
+
+    private val inlineRtDeps: Map<String, List<String>> = mapOf(
+        "rt_set_slot_obj" to listOf("rt_retain", "rt_release"),
+        "rt_set_slot_obj_raw" to listOf("rt_retain", "rt_release"),
+        "rt_obj_array_set" to listOf("rt_retain", "rt_release"),
+        "rt_release" to listOf("lm_release_slow"),
+        "rt_cow" to listOf("lm_cow_slow"),
+        "rt_cow_slot" to listOf("lm_cow_slot_slow"),
+        "rt_cow_slot_raw" to listOf("lm_cow_slot_raw_slow"),
+        "rt_map_cow" to listOf("lm_map_cow_slow"),
+        "rt_str_len" to listOf("lm_str_len_slow"),
+    )
+
+    private val inlineRtTypes: Map<String, LowType.Func> = mapOf(
+        "rt_retain" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_release" to LowType.Func(listOf(LowType.Ptr(null)), null),
+        "rt_cow" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_len_es" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowI32),
+        "rt_array_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32), LowType.Ptr(null)),
+        "rt_ptr_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowI32, LowI32), LowType.Ptr(null)),
+        "rt_field_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_slot_obj" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_set_slot_obj" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowType.Ptr(null)), null),
+        "rt_slot_obj_raw" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_set_slot_obj_raw" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowType.Ptr(null)), null),
+        "rt_obj_array_get" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_obj_array_set" to LowType.Func(listOf(LowType.Ptr(null), LowI32, LowType.Ptr(null)), null),
+        "rt_cow_slot" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_cow_slot_raw" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "rt_map_cow" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "rt_map_len" to LowType.Func(listOf(LowType.Ptr(null)), LowI32),
+        "rt_str_len" to LowType.Func(listOf(LowType.Ptr(null)), LowI32),
+        // 外部包装声明也在此登记，避免与内联定义重名；实际调用由 helper 体发出。
+        "lm_release_slow" to LowType.Func(listOf(LowType.Ptr(null)), null),
+        "lm_cow_slow" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "lm_cow_slot_slow" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "lm_cow_slot_raw_slow" to LowType.Func(listOf(LowType.Ptr(null), LowI32), LowType.Ptr(null)),
+        "lm_map_cow_slow" to LowType.Func(listOf(LowType.Ptr(null)), LowType.Ptr(null)),
+        "lm_str_len_slow" to LowType.Func(listOf(LowType.Ptr(null)), LowI32),
+    )
+
+    private val inlineRtExternalWrappers = setOf(
+        "lm_release_slow", "lm_cow_slow", "lm_cow_slot_slow",
+        "lm_cow_slot_raw_slow", "lm_map_cow_slow", "lm_str_len_slow",
+    )
+
+    private val panicMsgGlobals = mutableMapOf<String, Long>()
+    private var panicMsgCounter = 0
+
+    private fun panicMsgGlobal(msg: String): Long = panicMsgGlobals.getOrPut(msg) {
+        m.addCstringGlobal(msg, ".rt.msg.${panicMsgCounter++}")
+    }
+
+    private fun panicFn(): Pair<Long, Long> =
+        rtFns.getOrPut("lm_panic") {
+            val ty = m.typeFunction(m.void, listOf(m.ptr))
+            m.addFunction("lm_panic", ty) to ty
+        }
+
+    /** 在当前块尾发出致命终止：call lm_panic + unreachable。 */
+    private fun emitRuntimePanic(msg: String) {
+        val (fn, ty) = panicFn()
+        m.call(ty, fn, listOf(panicMsgGlobal(msg)))
+        m.unreachable()
+    }
+
+    private fun ptrAlign(): Int = target.arch.pointerBytes
+
+    private fun objFieldPtr(obj: Long, offset: Long, name: String = ""): Long =
+        m.gep(m.i8, obj, listOf(m.constInt(m.i64, offset)), name)
+
+    private fun loadI32(ptr: Long, name: String = ""): Long = m.load(m.i32, ptr, name, align = 4)
+    private fun storeI32(value: Long, ptr: Long) {
+        m.store(value, ptr, align = 4)
+    }
+
+    private fun loadPtr(ptr: Long, name: String = ""): Long =
+        m.load(m.ptr, ptr, name, align = ptrAlign())
+
+    private fun storePtr(value: Long, ptr: Long) {
+        m.store(value, ptr, align = ptrAlign())
+    }
+
+    private fun callInlineHelper(name: String, args: List<Long>, hint: String = ""): Long {
+        val (fn, ty) = rtFns.getValue(name)
+        return m.call(ty, fn, args, hint)
+    }
+
+    private fun generateInlineRuntime(called: Set<String>) {
+        val needed = mutableSetOf<String>()
+        fun need(name: String) {
+            if (!needed.add(name)) return
+            if (name in inlineRtTypes && name !in inlineRtExternalWrappers) {
+                inlineRtDeps[name]?.forEach(::need)
+            }
+        }
+        called.filter { it in inlineRtTypes && it !in inlineRtExternalWrappers }.forEach(::need)
+        if (needed.isEmpty()) return
+
+        // 先建全部函数壳并登记 rtFns，helper 体内可互相引用；外部包装只声明不生成体。
+        for (name in needed) {
+            val type = inlineRtTypes.getValue(name)
+            val fnTy = lowType(type)
+            val fn = m.addFunction(name, fnTy)
+            if (name in inlineRtExternalWrappers) {
+                rtFns[name] = fn to fnTy
+            } else {
+                LLVMCore.LLVMSetLinkage(fn, LLVMCore.LLVMInternalLinkage)
+                m.markFunctionSectioned(fn, name)
+                rtFns[name] = fn to fnTy
+            }
+        }
+        for (name in needed) {
+            if (name in inlineRtExternalWrappers) continue
+            val (fn, _) = rtFns.getValue(name)
+            generateInlineRuntimeBody(name, fn)
+        }
+    }
+
+    /** helper 的公共形状：Obj 头四字段偏移（与 rt.c 的 Obj/_Static_assert 锁定）。 */
+    private val objRcOffset = 0L
+    private val objPayloadSizeOffset = 8L
+    private val objFlagsOffset = 12L
+    private val objPayloadOffset = 16L
+    private val rtRefsFlag = 1L
+    private val rcStatic = 0x7FFFFFFFL
+    private val rcRegion = 0x7FFFFFFEL
+
+    private fun emitNullCheckOrPanic(o: Long, fn: Long, msg: String, contName: String): Long {
+        val bad = m.appendBlock(fn, "bad")
+        val cont = m.appendBlock(fn, contName)
+        val isNull = m.icmp(LlvmPred.IntEq, o, m.constNull(m.ptr), "isnull")
+        m.condBr(isNull, bad, cont)
+        m.positionAtEnd(bad)
+        emitRuntimePanic(msg)
+        m.positionAtEnd(cont)
+        return cont
+    }
+
+    /** 计算 slot_ptr(o, i) 的地址：flags==RT_REFS 无掩码头，否则 payload+8 起。 */
+    private fun emitSlotObjAddr(o: Long, i: Long, name: String = "slot"): Long {
+        val flags = loadI32(objFieldPtr(o, objFlagsOffset), "flags")
+        val isRefs = m.icmp(LlvmPred.IntEq, flags, m.constInt(m.i32, rtRefsFlag), "isrefs")
+        val base = m.select(isRefs, m.constInt(m.i64, 0), m.constInt(m.i64, 8), "base")
+        val idx64 = m.sext(i, m.i64, "i64")
+        val idx8 = m.intMul(idx64, m.constInt(m.i64, 8), "i8")
+        val off = m.intAdd(idx8, base, "off")
+        val total = m.intAdd(off, m.constInt(m.i64, objPayloadOffset), "total")
+        return m.gep(m.i8, o, listOf(total), name)
+    }
+
+    /** 计算 raw 无头槽地址 base + i*8（无空指针检查由调用方做）。 */
+    private fun emitRawSlotAddr(base: Long, i: Long, name: String = "raw.slot"): Long {
+        val idx64 = m.sext(i, m.i64, "i64")
+        val off = m.intMul(idx64, m.constInt(m.i64, 8), "off")
+        return m.gep(m.i8, base, listOf(off), name)
+    }
+
+    private fun emitBoundsCheck(i: Long, n: Long, fn: Long, contName: String) {
+        val bad = m.appendBlock(fn, "oob")
+        val cont = m.appendBlock(fn, contName)
+        val neg = m.icmp(LlvmPred.IntSlt, i, m.constInt(m.i32, 0), "neg")
+        val ge = m.icmp(LlvmPred.IntSge, i, n, "ge")
+        val oob = m.intOr(neg, ge, "oob")
+        m.condBr(oob, bad, cont)
+        m.positionAtEnd(bad)
+        emitRuntimePanic("index out of bounds")
+        m.positionAtEnd(cont)
+    }
+
+    private fun emitIntParamCheck(v: Long, fn: Long, msg: String, contName: String) {
+        val bad = m.appendBlock(fn, "bad")
+        val cont = m.appendBlock(fn, contName)
+        val ok = m.icmp(LlvmPred.IntSgt, v, m.constInt(m.i32, 0), "positive")
+        m.condBr(ok, cont, bad)
+        m.positionAtEnd(bad)
+        emitRuntimePanic(msg)
+        m.positionAtEnd(cont)
+    }
+
+    private fun generateInlineRuntimeBody(name: String, fn: Long) {
+        val entry = m.appendBlock(fn, "entry")
+        m.positionAtEnd(entry)
+        when (name) {
+            "rt_retain" -> generateRetain(fn, entry)
+            "rt_release" -> generateRelease(fn, entry)
+            "rt_cow" -> generateCow(fn, entry)
+            "rt_len_es" -> generateLenEs(fn, entry)
+            "rt_array_slot" -> generateArraySlot(fn, entry)
+            "rt_ptr_slot" -> generatePtrSlot(fn, entry)
+            "rt_field_slot" -> generateFieldSlot(fn, entry)
+            "rt_slot_obj" -> generateSlotObj(fn, entry)
+            "rt_set_slot_obj" -> generateSetSlotObj(fn, entry)
+            "rt_slot_obj_raw" -> generateSlotObjRaw(fn, entry)
+            "rt_set_slot_obj_raw" -> generateSetSlotObjRaw(fn, entry)
+            "rt_obj_array_get" -> generateObjArrayGet(fn, entry)
+            "rt_obj_array_set" -> generateObjArraySet(fn, entry)
+            "rt_cow_slot" -> generateCowSlot(fn, entry)
+            "rt_cow_slot_raw" -> generateCowSlotRaw(fn, entry)
+            "rt_map_cow" -> generateMapCow(fn, entry)
+            "rt_map_len" -> generateMapLen(fn, entry)
+            "rt_str_len" -> generateStrLen(fn, entry)
+            else -> error("LowToLlvm: 未知内联运行时 helper $name")
+        }
+    }
+
+    private fun generateRetain(fn: Long, entry: Long) {
+        val o = m.param(fn, 0)
+        val check = m.appendBlock(fn, "check")
+        val inc = m.appendBlock(fn, "inc")
+        val done = m.appendBlock(fn, "done")
+        val isNull = m.icmp(LlvmPred.IntEq, o, m.constNull(m.ptr), "isnull")
+        m.condBr(isNull, done, check)
+        m.positionAtEnd(check)
+        val rc = loadI32(objFieldPtr(o, objRcOffset), "rc")
+        val isStatic = m.icmp(LlvmPred.IntEq, rc, m.constInt(m.i32, rcStatic), "isstatic")
+        val isRegion = m.icmp(LlvmPred.IntEq, rc, m.constInt(m.i32, rcRegion), "isregion")
+        val skip = m.intOr(isStatic, isRegion, "rcskip")
+        m.condBr(skip, done, inc)
+        m.positionAtEnd(inc)
+        storeI32(m.intAdd(rc, m.constInt(m.i32, 1), "rc1"), objFieldPtr(o, objRcOffset))
+        m.br(done)
+        m.positionAtEnd(done)
+        m.ret(o)
+    }
+
+    private fun generateRelease(fn: Long, entry: Long) {
+        val o = m.param(fn, 0)
+        val check = m.appendBlock(fn, "check")
+        val decide = m.appendBlock(fn, "decide")
+        val fast = m.appendBlock(fn, "fast")
+        val slow = m.appendBlock(fn, "slow")
+        val done = m.appendBlock(fn, "done")
+        val isNull = m.icmp(LlvmPred.IntEq, o, m.constNull(m.ptr), "isnull")
+        m.condBr(isNull, done, check)
+        m.positionAtEnd(check)
+        val rc = loadI32(objFieldPtr(o, objRcOffset), "rc")
+        val isStatic = m.icmp(LlvmPred.IntEq, rc, m.constInt(m.i32, rcStatic), "isstatic")
+        val isRegion = m.icmp(LlvmPred.IntEq, rc, m.constInt(m.i32, rcRegion), "isregion")
+        val skip = m.intOr(isStatic, isRegion, "rcskip")
+        m.condBr(skip, done, decide)
+        m.positionAtEnd(decide)
+        val gt1 = m.icmp(LlvmPred.IntSgt, rc, m.constInt(m.i32, 1), "gt1")
+        m.condBr(gt1, fast, slow)
+        m.positionAtEnd(fast)
+        storeI32(m.intSub(rc, m.constInt(m.i32, 1), "rc1"), objFieldPtr(o, objRcOffset))
+        m.br(done)
+        m.positionAtEnd(slow)
+        callInlineHelper("lm_release_slow", listOf(o))
+        m.br(done)
+        m.positionAtEnd(done)
+        m.retVoid()
+    }
+
+    private fun generateCow(fn: Long, entry: Long) {
+        val o = m.param(fn, 0)
+        val bad = m.appendBlock(fn, "bad")
+        val check = m.appendBlock(fn, "check")
+        val fast = m.appendBlock(fn, "fast")
+        val slow = m.appendBlock(fn, "slow")
+        val isNull = m.icmp(LlvmPred.IntEq, o, m.constNull(m.ptr), "isnull")
+        m.condBr(isNull, bad, check)
+        m.positionAtEnd(bad)
+        emitRuntimePanic("cow null")
+        m.positionAtEnd(check)
+        val rc = loadI32(objFieldPtr(o, objRcOffset), "rc")
+        val uniq = m.icmp(LlvmPred.IntEq, rc, m.constInt(m.i32, 1), "uniq")
+        m.condBr(uniq, fast, slow)
+        m.positionAtEnd(fast)
+        m.ret(o)
+        m.positionAtEnd(slow)
+        m.ret(callInlineHelper("lm_cow_slow", listOf(o), "cow.slow"))
+    }
+
+    private fun generateLenEs(fn: Long, entry: Long) {
+        val o = m.param(fn, 0)
+        val es = m.param(fn, 1)
+        emitNullCheckOrPanic(o, fn, "null obj", "check.es")
+        emitIntParamCheck(es, fn, "bad elem size", "body")
+        val ps = loadI32(objFieldPtr(o, objPayloadSizeOffset), "payload_size")
+        m.ret(m.intDiv(ps, es, "len"))
+    }
+
+    private fun generateArraySlot(fn: Long, entry: Long) {
+        val o = m.param(fn, 0)
+        val i = m.param(fn, 1)
+        val es = m.param(fn, 2)
+        emitNullCheckOrPanic(o, fn, "null obj", "check.es")
+        emitIntParamCheck(es, fn, "bad elem size", "body")
+        val ps = loadI32(objFieldPtr(o, objPayloadSizeOffset), "payload_size")
+        val n = m.intDiv(ps, es, "n")
+        emitBoundsCheck(i, n, fn, "ok")
+        val i64 = m.sext(i, m.i64, "i64")
+        val es64 = m.sext(es, m.i64, "es64")
+        val off = m.intMul(i64, es64, "off")
+        val payload = objFieldPtr(o, objPayloadOffset, "payload")
+        m.ret(m.gep(m.i8, payload, listOf(off), "slot"))
+    }
+
+    private fun generatePtrSlot(fn: Long, entry: Long) {
+        val base = m.param(fn, 0)
+        val i = m.param(fn, 1)
+        val n = m.param(fn, 2)
+        val es = m.param(fn, 3)
+        emitBoundsCheck(i, n, fn, "ok")
+        val i64 = m.sext(i, m.i64, "i64")
+        val es64 = m.sext(es, m.i64, "es64")
+        val off = m.intMul(i64, es64, "off")
+        m.ret(m.gep(m.i8, base, listOf(off), "slot"))
+    }
+
+    private fun generateFieldSlot(fn: Long, entry: Long) {
+        val o = m.param(fn, 0)
+        val off32 = m.param(fn, 1)
+        emitNullCheckOrPanic(o, fn, "null obj", "body")
+        val off64 = m.sext(off32, m.i64, "off64")
+        val payload = objFieldPtr(o, objPayloadOffset, "payload")
+        m.ret(m.gep(m.i8, payload, listOf(off64), "field"))
+    }
+
+    private fun generateSlotObj(fn: Long, entry: Long) {
+        val o = m.param(fn, 0)
+        val i = m.param(fn, 1)
+        emitNullCheckOrPanic(o, fn, "null obj", "body")
+        val slot = emitSlotObjAddr(o, i)
+        m.ret(loadPtr(slot, "v"))
+    }
+
+    private fun generateSetSlotObj(fn: Long, entry: Long) {
+        val o = m.param(fn, 0)
+        val i = m.param(fn, 1)
+        val v = m.param(fn, 2)
+        emitNullCheckOrPanic(o, fn, "null obj", "body")
+        val slot = emitSlotObjAddr(o, i)
+        val old = loadPtr(slot, "old")
+        callInlineHelper("rt_retain", listOf(v), "retain")
+        storePtr(v, slot)
+        callInlineHelper("rt_release", listOf(old), "release")
+        m.retVoid()
+    }
+
+    private fun generateSlotObjRaw(fn: Long, entry: Long) {
+        val base = m.param(fn, 0)
+        val i = m.param(fn, 1)
+        emitNullCheckOrPanic(base, fn, "null raw obj", "body")
+        val slot = emitRawSlotAddr(base, i)
+        m.ret(loadPtr(slot, "v"))
+    }
+
+    private fun generateSetSlotObjRaw(fn: Long, entry: Long) {
+        val base = m.param(fn, 0)
+        val i = m.param(fn, 1)
+        val v = m.param(fn, 2)
+        emitNullCheckOrPanic(base, fn, "null raw obj", "body")
+        val slot = emitRawSlotAddr(base, i)
+        val old = loadPtr(slot, "old")
+        callInlineHelper("rt_retain", listOf(v), "retain")
+        storePtr(v, slot)
+        callInlineHelper("rt_release", listOf(old), "release")
+        m.retVoid()
+    }
+
+    private fun emitObjArrayChecks(fn: Long, entry: Long, o: Long, i: Long): Long {
+        emitNullCheckOrPanic(o, fn, "null obj", "check.flags")
+        val flags = loadI32(objFieldPtr(o, objFlagsOffset), "flags")
+        val okFlags = m.icmp(LlvmPred.IntEq, flags, m.constInt(m.i32, rtRefsFlag), "isrefs")
+        val bad = m.appendBlock(fn, "bad.flags")
+        val body = m.appendBlock(fn, "body")
+        m.condBr(okFlags, body, bad)
+        m.positionAtEnd(bad)
+        emitRuntimePanic("bad obj array")
+        m.positionAtEnd(body)
+        val ps = loadI32(objFieldPtr(o, objPayloadSizeOffset), "payload_size")
+        val n = m.intDiv(ps, m.constInt(m.i32, ptrAlign().toLong()), "n")
+        emitBoundsCheck(i, n, fn, "ok")
+        val i64 = m.sext(i, m.i64, "i64")
+        val off = m.intMul(i64, m.constInt(m.i64, ptrAlign().toLong()), "off")
+        val payload = objFieldPtr(o, objPayloadOffset, "payload")
+        return m.gep(m.i8, payload, listOf(off), "slot")
+    }
+
+    private fun generateObjArrayGet(fn: Long, entry: Long) {
+        val o = m.param(fn, 0)
+        val i = m.param(fn, 1)
+        val slot = emitObjArrayChecks(fn, entry, o, i)
+        m.ret(loadPtr(slot, "v"))
+    }
+
+    private fun generateObjArraySet(fn: Long, entry: Long) {
+        val o = m.param(fn, 0)
+        val i = m.param(fn, 1)
+        val v = m.param(fn, 2)
+        val slot = emitObjArrayChecks(fn, entry, o, i)
+        val old = loadPtr(slot, "old")
+        callInlineHelper("rt_retain", listOf(v), "retain")
+        storePtr(v, slot)
+        callInlineHelper("rt_release", listOf(old), "release")
+        m.retVoid()
+    }
+
+    private fun generateCowSlot(fn: Long, entry: Long) {
+        val o = m.param(fn, 0)
+        val i = m.param(fn, 1)
+        emitNullCheckOrPanic(o, fn, "null obj", "body")
+        val slot = emitSlotObjAddr(o, i)
+        val cur = loadPtr(slot, "cur")
+        val isNull = m.icmp(LlvmPred.IntEq, cur, m.constNull(m.ptr), "cur.null")
+        val bad = m.appendBlock(fn, "bad.cow")
+        val checkRc = m.appendBlock(fn, "check.rc")
+        m.condBr(isNull, bad, checkRc)
+        m.positionAtEnd(bad)
+        emitRuntimePanic("cow null slot")
+        m.positionAtEnd(checkRc)
+        val rc = loadI32(objFieldPtr(cur, objRcOffset), "rc")
+        val uniq = m.icmp(LlvmPred.IntEq, rc, m.constInt(m.i32, 1), "uniq")
+        val fast = m.appendBlock(fn, "fast")
+        val slow = m.appendBlock(fn, "slow")
+        m.condBr(uniq, fast, slow)
+        m.positionAtEnd(fast)
+        m.ret(cur)
+        m.positionAtEnd(slow)
+        m.ret(callInlineHelper("lm_cow_slot_slow", listOf(o, i), "cow.slow"))
+    }
+
+    private fun generateCowSlotRaw(fn: Long, entry: Long) {
+        val base = m.param(fn, 0)
+        val i = m.param(fn, 1)
+        emitNullCheckOrPanic(base, fn, "null raw obj", "body")
+        val slot = emitRawSlotAddr(base, i)
+        val cur = loadPtr(slot, "cur")
+        val isNull = m.icmp(LlvmPred.IntEq, cur, m.constNull(m.ptr), "cur.null")
+        val bad = m.appendBlock(fn, "bad.cow")
+        val checkRc = m.appendBlock(fn, "check.rc")
+        m.condBr(isNull, bad, checkRc)
+        m.positionAtEnd(bad)
+        emitRuntimePanic("cow null slot")
+        m.positionAtEnd(checkRc)
+        val rc = loadI32(objFieldPtr(cur, objRcOffset), "rc")
+        val uniq = m.icmp(LlvmPred.IntEq, rc, m.constInt(m.i32, 1), "uniq")
+        val fast = m.appendBlock(fn, "fast")
+        val slow = m.appendBlock(fn, "slow")
+        m.condBr(uniq, fast, slow)
+        m.positionAtEnd(fast)
+        m.ret(cur)
+        m.positionAtEnd(slow)
+        m.ret(callInlineHelper("lm_cow_slot_raw_slow", listOf(base, i), "cow.slow"))
+    }
+
+    private fun generateMapCow(fn: Long, entry: Long) {
+        val map = m.param(fn, 0)
+        emitNullCheckOrPanic(map, fn, "null map", "check")
+        val rc = loadI32(objFieldPtr(map, objRcOffset), "rc")
+        val le1 = m.icmp(LlvmPred.IntSle, rc, m.constInt(m.i32, 1), "le1")
+        val fast = m.appendBlock(fn, "fast")
+        val slow = m.appendBlock(fn, "slow")
+        m.condBr(le1, fast, slow)
+        m.positionAtEnd(fast)
+        m.ret(map)
+        m.positionAtEnd(slow)
+        m.ret(callInlineHelper("lm_map_cow_slow", listOf(map), "cow.slow"))
+    }
+
+    private fun generateMapLen(fn: Long, entry: Long) {
+        val map = m.param(fn, 0)
+        emitNullCheckOrPanic(map, fn, "null map", "body")
+        // Map 表头: payload + 4 为 count（MAP_OFF_COUNT=4，Obj 头后偏移 16）。
+        val countPtr = objFieldPtr(map, objPayloadOffset + 4, "count.ptr")
+        m.ret(loadI32(countPtr, "count"))
+    }
+
+    /** 字符串长度：ASCII 快路径逐字节计数；遇非 ASCII 字节回退运行时完整
+     * UTF-8 校验/计数（返回整串长度，结果与 rt_str_len 完全一致）。 */
+    private fun generateStrLen(fn: Long, entry: Long) {
+        val o = m.param(fn, 0)
+        val payloadBlock = emitNullCheckOrPanic(o, fn, "null obj", "payload")
+        val ps = loadI32(objFieldPtr(o, objPayloadSizeOffset), "payload_size")
+        val ps64 = m.sext(ps, m.i64, "ps64")
+        val payload = objFieldPtr(o, objPayloadOffset, "payload.ptr")
+        val loop = m.appendBlock(fn, "loop")
+        val body = m.appendBlock(fn, "body")
+        val cont = m.appendBlock(fn, "cont")
+        val slow = m.appendBlock(fn, "slow")
+        val done = m.appendBlock(fn, "done")
+        m.br(loop)
+
+        m.positionAtEnd(loop)
+        val idx = m.phi(m.i64, "idx")
+        val cnt = m.phi(m.i32, "cnt")
+        val more = m.icmp(LlvmPred.IntSlt, idx, ps64, "more")
+        m.condBr(more, body, done)
+
+        m.positionAtEnd(body)
+        val bytePtr = m.gep(m.i8, payload, listOf(idx), "byte.ptr")
+        val byte = m.load(m.i8, bytePtr, "byte", align = 1)
+        val ascii = m.icmp(LlvmPred.IntUlt, byte, m.constInt(m.i8, 0x80), "ascii")
+        m.condBr(ascii, cont, slow)
+
+        m.positionAtEnd(cont)
+        val idxNext = m.intAdd(idx, m.constInt(m.i64, 1), "idx.next")
+        val cntNext = m.intAdd(cnt, m.constInt(m.i32, 1), "cnt.next")
+        m.addIncoming(idx, listOf(m.constInt(m.i64, 0), idxNext), listOf(payloadBlock, cont))
+        m.addIncoming(cnt, listOf(m.constInt(m.i32, 0), cntNext), listOf(payloadBlock, cont))
+        m.br(loop)
+
+        m.positionAtEnd(slow)
+        m.ret(callInlineHelper("lm_str_len_slow", listOf(o), "str.len.slow"))
+
+        m.positionAtEnd(done)
+        m.ret(cnt)
     }
 
     /** rt_print_str: Obj* -> 空指针即 lm_panic("null obj")(与 rt_str_len 等 Obj 入口同律);

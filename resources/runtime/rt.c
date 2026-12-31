@@ -296,6 +296,11 @@ void rt_release(Obj *o) {
     if (o->rc == 0) rt_free_obj(o);
 }
 
+/* LLVM IR 内联 rt_release 快路径的冷路径入口：rc<=1 时交回完整释放逻辑。 */
+void lm_release_slow(Obj *o) {
+    rt_release(o);
+}
+
 Obj *rt_slot_obj(Obj *o, int32_t i) {
     if (!o) die("null obj");
     Obj *v;
@@ -353,6 +358,11 @@ Obj *rt_cow(Obj *o) {
     return n;
 }
 
+/* LLVM IR 内联 rt_cow 快路径的冷路径入口：共享对象克隆。 */
+Obj *lm_cow_slow(Obj *o) {
+    return rt_cow(o);
+}
+
 Obj *rt_cow_slot(Obj *o, int32_t i) {
     Obj *cur = rt_slot_obj(o, i);
     if (!cur) die("cow null slot");
@@ -361,6 +371,11 @@ Obj *rt_cow_slot(Obj *o, int32_t i) {
     rt_set_slot_obj(o, i, n);
     rt_release(n);
     return rt_slot_obj(o, i);
+}
+
+/* LLVM IR 内联 rt_cow_slot 快路径的冷路径入口。 */
+Obj *lm_cow_slot_slow(Obj *o, int32_t i) {
+    return rt_cow_slot(o, i);
 }
 
 /* ---- 无头版本：栈化/无头布局对象的槽访问 ----
@@ -393,6 +408,11 @@ Obj *rt_cow_slot_raw(void *base, int32_t i) {
     rt_set_slot_obj_raw(base, i, n);
     rt_release(n);
     return rt_slot_obj_raw(base, i);
+}
+
+/* LLVM IR 内联 rt_cow_slot_raw 快路径的冷路径入口。 */
+Obj *lm_cow_slot_raw_slow(void *base, int32_t i) {
+    return rt_cow_slot_raw(base, i);
 }
 
 void (*rt_closure_fn_raw(void *o))(void) {
@@ -838,6 +858,11 @@ int32_t rt_str_len(Obj *o) {
     return count;
 }
 
+/* LLVM IR 内联 rt_str_len ASCII 快路径的回退入口：非 ASCII 时完整校验/计数。 */
+int32_t lm_str_len_slow(Obj *o) {
+    return rt_str_len(o);
+}
+
 /* s[i]：第 i 个标量的码点 */
 uint32_t rt_str_at(Obj *o, int32_t i) {
     if (!o) die("null obj");
@@ -1109,6 +1134,11 @@ Obj *rt_map_cow(Obj *m) {
     Obj *n = rt_map_clone(m);
     rt_release(m);
     return n;
+}
+
+/* LLVM IR 内联 rt_map_cow 快路径的冷路径入口。 */
+Obj *lm_map_cow_slow(Obj *m) {
+    return rt_map_cow(m);
 }
 
 Obj *rt_map_box_i(int32_t kind, int32_t width, int64_t v) {

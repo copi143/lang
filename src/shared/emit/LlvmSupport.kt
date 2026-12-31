@@ -391,6 +391,19 @@ class LlvmModule(
     fun select(cond: Long, ifTrue: Long, ifFalse: Long, name: String = "") =
         LLVMCore.LLVMBuildSelect(builder, cond, ifTrue, ifFalse, name)
 
+    fun phi(type: Long, name: String = ""): Long = LLVMCore.LLVMBuildPhi(builder, type, name)
+
+    fun addIncoming(phi: Long, values: List<Long>, blocks: List<Long>) {
+        require(values.size == blocks.size) { "phi incoming 值/块数量不一致" }
+        val v = PointerBuffer.allocateDirect(values.size)
+        for (x in values) v.put(x)
+        v.flip()
+        val b = PointerBuffer.allocateDirect(blocks.size)
+        for (x in blocks) b.put(x)
+        b.flip()
+        LLVMCore.LLVMAddIncoming(phi, v, b)
+    }
+
     fun zext(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildZExt(builder, value, to, name)
     fun sext(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildSExt(builder, value, to, name)
     fun trunc(value: Long, to: Long, name: String = "") = LLVMCore.LLVMBuildTrunc(builder, value, to, name)
