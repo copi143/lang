@@ -1135,7 +1135,7 @@ FFI（`ffi fun`/`ffi act`/`ffi struct`/**vararg 尾位**（`...: T` 同型与裸
 类型域为完整 lumos 域（内部 ABI 是 `Obj*`）、不导出、
 不能作为函数值；
 无体=协议声明，带体=协议实现；
-rt_fabs/rt_put_ascii/rt_print_bool/rt_print_f64 族）；
+rt_fabs/rt_put_ascii/rt_print_bool/rt_print_tribool/rt_print_int/rt_print_char/rt_print_f64 族）；
 **runtime 目录无注解普通函数**（内部 helper，实现细节）；
 **`ffi` 无体**（导入：外部 C 函数声明）；
 **`ffi` 带体**（导出：lumos 实现按 C ABI 直译符号并设定为保留（`llvm.used`），留给其它语言调用 lumos；

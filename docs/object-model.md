@@ -108,9 +108,9 @@ MIXED 载荷槽的五种形态（构造与读取对称）：
 | 载荷 | 存放 | 构造 | 读取 |
 |---|---|---|---|
 | 对象（string/数组/struct/variant/闭包） | `Obj*` 全 8 字节 | `rt_set_slot_obj`（retain） | `rt_slot_obj` + `rt_retain`（读出即独立引用） |
-| 宽标量 i33..i64/u33..u64/f64 | 全 8 字节（f64 存位模式） | `rt_set_slot_i64` | `rt_slot_i64`（f64 BitCast 还原） |
+| 宽标量 i33..i64/u33..u64/f64 | 全 8 字节（f64 存位模式） | 布局透明化内联 8B store | 布局透明化内联 8B load（f64 BitCast 还原） |
 | >64 位标量 | 单元 1 起，按 8 字节栅格占 1..k 单元 | `rt_field_slot` + 类型化 store（align 8） | `rt_field_slot` + 类型化 load（align 8） |
-| 窄标量（≤32 位整）/bool/f32/char | 低 4 字节（f32 存位模式，高位恒 0） | `rt_set_slot_i32` | `rt_slot_i32`（按类型 Trunc/BitCast） |
+| 窄标量（≤32 位整）/bool/f32/char | 低 4 字节（f32 存位模式，高位恒 0） | 布局透明化内联 4B store | 布局透明化内联 4B load（按类型 Trunc/BitCast） |
 | 裸地址 `*T` 与不透明外部类型（指针宽度的非对象值） | 按目标指针宽度整值（判据：`isObjSema` 为 false 且 `lowTypeOf` 是 `LowType.Ptr`） | 槽 1 地址 + 类型化 store（align = 指针宽度） | 槽 1 地址 + 类型化 load |
 
 掩码按**本次构造的载荷是否为对象**置位（`boxedVariant`：对象载荷 mask=2，
@@ -173,10 +173,10 @@ struct 的标量浮点字段仍按类型化 IEEE 比较；`def` 的聚合判等�
 2. `Check.builtinCall` 中非表驱动的检查分支（实参数/类型/期望类型透传、域检查）；
    类型完全固定的内建优先写进 `SimpleSpec`。
 3. `LowerBuiltin` 的下降分支（owned 语义、释放顺序）。
-4. `CoreToLow.rtSigs` 签名表（与 rt.c / 生成的运行时函数对照）；部分包装由
-   `LowToLlvm` 直接生成（`rt_print_i32`/`rt_print_i64`/`rt_print_f64`/`rt_print_char`/
-   `rt_print_str` 与按需生成的 `__print_bits{N}_{s|u}`），另有 `rt_fabs`、`rt_put_ascii`、
-   `rt_print_bool` 与 f64 打印以 `@runtime` 协议函数写在 `resources/runtime/rt_*.lm`——
+4. `CoreToLow.rtSigs` 签名表（与 rt.c / 生成的运行时函数对照）；`rt_print_str` 与按需
+   生成的 `__print_bits{N}_{s|u}` 由 `LowToLlvm` 直接生成，另有 `rt_fabs`、`rt_put_ascii`、
+   `rt_print_bool`/`rt_print_tribool`/`rt_print_i32`/`rt_print_i64`/`rt_print_char` 与 f64
+   打印（`lm_f64_g6`）以 `@runtime` 协议函数写在 `resources/runtime/rt_*.lm`——
    均不在 `rt.c` 中定义。
 5. `rt.c` 的实现（trap 语义、retain/release 平衡）；若运行时函数已由 `LowToLlvm` 生成，
    则改在那里维护。

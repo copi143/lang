@@ -298,6 +298,8 @@ class Compiler(
         "rt_put_ascii.lm",
         "rt_print_bool.lm",
         "rt_print_tribool.lm",
+        "rt_print_int.lm",
+        "rt_print_char.lm",
         "rt_print_f64.lm",
     )
 
@@ -438,7 +440,7 @@ class Compiler(
                 lumos.shared.target.EnvSpec.Channel.Syscall -> {
                     // linux+syscall / unknown+syscall:无 crt,入口 = rt 的 lm_start.o
                     // (_start:call main → exit_group);-static -nostdlib + --gc-sections
-                    // 裁掉未引用的 rt 节(含 Ryu 包装的 malloc 引用),全程零 libc。
+                    // 裁掉未引用的 rt 节,全程零 libc。
                     val cmd = mutableListOf("clang", "-static", "-nostdlib", "-Wl,--gc-sections")
                     cmd += clangTargetArgs
                     cmd += listOf("-o", output.toString())
@@ -490,8 +492,7 @@ class Compiler(
                 )
                 cmd += clangTargetArgs
                 // 全部通道函数与数据双分段:链接侧 --gc-sections 才能把未被引用的
-                // rt.c / 内置 .lm 函数逐函数裁掉(含 lm_fmt_f64→Ryu 大查表,
-                // POW10_SPLIT 系 ~100KB);libc 通道同样受益。
+                // rt.c / 内置 .lm 函数逐函数裁掉;libc 通道同样受益。
                 cmd += listOf("-ffunction-sections", "-fdata-sections")
                 cmd += when (channel) {
                     // freestanding 系通道(-nostdlib 链接):不依赖任何 libc 运行时。

@@ -1,0 +1,25 @@
+/* rt_print_i32 / rt_print_i64: i32/i64 -> void — 十进制 + 换行，逐字符
+ * lm_putc（纯 Lumos 实现，无格式化缓冲/无 C 依赖；裸机通道全可用）。 */
+@normal ffi act lm_putc(c: i32)
+
+/* 无符号十进制数字：递归展开高位到低位（u64 全域，含 >= 2^63 的值）。 */
+@runtime act rt_print_u64_digits(u: u64) {
+    if u >= 10'u64 {
+        rt_print_u64_digits(u / 10'u64)
+    }
+    lm_putc(48 + ((u % 10'u64) to i32))
+}
+
+@runtime act rt_print_i64(v: i64) {
+    if v < 0 {
+        lm_putc(45)
+        rt_print_u64_digits(0'u64 - (v bitcast u64))
+    } else {
+        rt_print_u64_digits(v bitcast u64)
+    }
+    lm_putc(10)
+}
+
+@runtime act rt_print_i32(v: i32) {
+    rt_print_i64(v as i64)
+}

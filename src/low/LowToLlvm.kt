@@ -376,10 +376,9 @@ class LowToLlvm(
         }
     }
 
-    /** 生成简易运行时函数的 IR 定义：打印系列。
+    /** 生成简易运行时函数的 IR 定义：仅剩 `rt_print_str`（需读 Obj 头/payload）。
      * 按模块实际引用按需生成（与 generateBitsPrinters 同纪律）——未用到的
-     * 打印包装不进入模块，也不会把 lm_print_f64→Ryu 链带进产物。
-     * rt_put_ascii / rt_print_bool / rt_fabs 已迁移到 .lm，不在此处生成。 */
+     * 包装不进入模块；其余打印族已在 `resources/runtime/rt_print_*.lm` 实现。 */
     private fun generateSimpleRuntime() {
         val called = module.functions.asSequence()
             .flatMap { it.blocks.asSequence() }
@@ -388,124 +387,8 @@ class LowToLlvm(
             .mapNotNull { (it.callee as? LowFuncRef)?.name }
             .toSet()
 
-        // 1) rt_print_i32: void (i32) - sext 后 lm_print_i64
-        if ("rt_print_i32" in called) generatePrintViaLm("rt_print_i32", m.i32, "lm_print_i64")
-
-        // 2) rt_print_i64: void (i64) - lm_print_i64
-        if ("rt_print_i64" in called) generatePrintViaLm("rt_print_i64", m.i64, "lm_print_i64")
-
-        // 3) rt_print_f64: void (double) - lm_print_f64(%g 兼容,默认精度 6)
-        if ("rt_print_f64" in called) generatePrintViaLm("rt_print_f64", m.f64, "lm_print_f64")
-
-        // 5) rt_print_char: void (i32 codepoint) - UTF-8 编码后写入
-        if ("rt_print_char" in called) generatePrintChar("rt_print_char")
-
-        // 6) rt_print_str: void (Obj*) - 空指针 lm_panic("null obj");否则 lm_write(1, payload, size) + lm_putc('\n')
+        // rt_print_str: void (Obj*) - 空指针 lm_panic("null obj");否则 lm_write(1, payload, size) + lm_putc('\n')
         if ("rt_print_str" in called) generatePrintStr("rt_print_str")
-    }
-
-    /** rt_print_i32/i64/f64:参数(i32 先 sext)转发 lm_print_* 原语(rt 运行时 C 侧,
-     *  linux+syscall 裸 write,无 stdio 中介);声明经 rtFns 复用。 */
-    private fun generatePrintViaLm(name: String, argTy: Long, callee: String) {
-        val fnTy = m.typeFunction(m.void, listOf(argTy))
-        val fn = m.addFunction(name, fnTy)
-        m.markFunctionSectioned(fn, name)
-        rtFns[name] = fn to fnTy
-        val param = LLVMCore.LLVMGetFirstParam(fn)
-        val entry = m.appendBlock(fn, "entry")
-        m.positionAtEnd(entry)
-        val calleeArgTy = if (callee == "lm_print_f64") m.f64 else m.i64
-        val calleeTy = m.typeFunction(m.void, listOf(calleeArgTy))
-        val calleeFn = rtFns.getOrPut(callee) { m.addFunction(callee, calleeTy) to calleeTy }
-        val arg = if (argTy == m.i32) m.sext(param, m.i64, "widen") else param
-        m.call(calleeTy, calleeFn.first, listOf(arg))
-        m.retVoid()
-    }
-
-    /** rt_print_char: codepoint -> UTF-8 编码 -> lm_putc 序列 + lm_putc('\n')。 */
-    private fun generatePrintChar(name: String) {
-        val fnTy = m.typeFunction(m.void, listOf(m.i32))
-        val fn = m.addFunction(name, fnTy)
-        m.markFunctionSectioned(fn, name)
-        rtFns[name] = fn to fnTy
-        val param = LLVMCore.LLVMGetFirstParam(fn)
-        val entry = m.appendBlock(fn, "entry")
-        m.positionAtEnd(entry)
-
-        val putcTy = m.typeFunction(m.void, listOf(m.i32))
-        val putc = rtFns.getOrPut("lm_putc") { m.addFunction("lm_putc", putcTy) to putcTy }.first
-        val cp = param
-
-        // UTF-8 编码逻辑：
-        // cp < 0x80: 1 字节
-        // cp < 0x800: 2 字节
-        // cp < 0x10000: 3 字节
-        // else: 4 字节
-
-        val lt128 = m.icmp(LlvmPred.IntUlt, cp, m.constInt(m.i32, 0x80), "lt128")
-        val lt800 = m.icmp(LlvmPred.IntUlt, cp, m.constInt(m.i32, 0x800), "lt800")
-        val lt10000 = m.icmp(LlvmPred.IntUlt, cp, m.constInt(m.i32, 0x10000), "lt10000")
-
-        val enc1 = m.appendBlock(fn, "enc1")
-        val check2 = m.appendBlock(fn, "check2")
-        val enc2 = m.appendBlock(fn, "enc2")
-        val check3 = m.appendBlock(fn, "check3")
-        val enc3 = m.appendBlock(fn, "enc3")
-        val enc4 = m.appendBlock(fn, "enc4")
-        val cont = m.appendBlock(fn, "cont")
-
-        // cp < 128 -> 1 字节
-        m.condBr(lt128, enc1, check2)
-
-        // 1 字节: lm_putc(cp); lm_putc('\n')
-        m.positionAtEnd(enc1)
-        m.call(putcTy, putc, listOf(cp))
-        m.call(putcTy, putc, listOf(m.constInt(m.i32, 10)))
-        m.br(cont)
-
-        // cp < 0x800 -> 2 字节
-        m.positionAtEnd(check2)
-        m.condBr(lt800, enc2, check3)
-
-        // 2 字节: 0xC0 | (cp >> 6), 0x80 | (cp & 0x3F)
-        m.positionAtEnd(enc2)
-        val b1_2 = m.intOr(m.constInt(m.i32, 0xC0), m.intLShr(cp, m.constInt(m.i32, 6)), "b1_2")
-        val b2_2 = m.intOr(m.constInt(m.i32, 0x80), m.intAnd(cp, m.constInt(m.i32, 0x3F)), "b2_2")
-        m.call(putcTy, putc, listOf(b1_2))
-        m.call(putcTy, putc, listOf(b2_2))
-        m.call(putcTy, putc, listOf(m.constInt(m.i32, 10)))
-        m.br(cont)
-
-        // cp < 0x10000 -> 3 字节
-        m.positionAtEnd(check3)
-        m.condBr(lt10000, enc3, enc4)
-
-        // 3 字节: 0xE0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F)
-        m.positionAtEnd(enc3)
-        val b1_3 = m.intOr(m.constInt(m.i32, 0xE0), m.intLShr(cp, m.constInt(m.i32, 12)), "b1_3")
-        val b2_3 = m.intOr(m.constInt(m.i32, 0x80), m.intAnd(m.intLShr(cp, m.constInt(m.i32, 6)), m.constInt(m.i32, 0x3F)), "b2_3")
-        val b3_3 = m.intOr(m.constInt(m.i32, 0x80), m.intAnd(cp, m.constInt(m.i32, 0x3F)), "b3_3")
-        m.call(putcTy, putc, listOf(b1_3))
-        m.call(putcTy, putc, listOf(b2_3))
-        m.call(putcTy, putc, listOf(b3_3))
-        m.call(putcTy, putc, listOf(m.constInt(m.i32, 10)))
-        m.br(cont)
-
-        // 4 字节: 0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3F), 0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F)
-        m.positionAtEnd(enc4)
-        val b1_4 = m.intOr(m.constInt(m.i32, 0xF0), m.intLShr(cp, m.constInt(m.i32, 18)), "b1_4")
-        val b2_4 = m.intOr(m.constInt(m.i32, 0x80), m.intAnd(m.intLShr(cp, m.constInt(m.i32, 12)), m.constInt(m.i32, 0x3F)), "b2_4")
-        val b3_4 = m.intOr(m.constInt(m.i32, 0x80), m.intAnd(m.intLShr(cp, m.constInt(m.i32, 6)), m.constInt(m.i32, 0x3F)), "b3_4")
-        val b4_4 = m.intOr(m.constInt(m.i32, 0x80), m.intAnd(cp, m.constInt(m.i32, 0x3F)), "b4_4")
-        m.call(putcTy, putc, listOf(b1_4))
-        m.call(putcTy, putc, listOf(b2_4))
-        m.call(putcTy, putc, listOf(b3_4))
-        m.call(putcTy, putc, listOf(b4_4))
-        m.call(putcTy, putc, listOf(m.constInt(m.i32, 10)))
-        m.br(cont)
-
-        m.positionAtEnd(cont)
-        m.retVoid()
     }
 
     /** rt_print_str: Obj* -> 空指针即 lm_panic("null obj")(与 rt_str_len 等 Obj 入口同律);

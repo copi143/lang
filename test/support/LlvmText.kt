@@ -10,14 +10,14 @@ package lumos
  * 尾随注释，`^label:` 锚点是唯一可靠边界。
  *
  * 规则（写新锁时遵守）：
- * - 函数体按 **define 行**定位（`\ndefine ` 或 EOF 收尾），不做
+ * - 函数体按 **define 行**定位（下一个顶层 `define`/`declare` 或 EOF 收尾），不做
  *   substringAfter（函数名 quoting 不一致：无 `$` 常无引号、含 `$` 带引号）；
  * - 块按**标签行**锚定（`^label:` 到下一个 `^label:` 或函数尾 `^}`）；
  * - 计数断言给精确值（"剩 2 次"），不给存在性（"有 release"）。
  */
 object LlvmText {
 
-    /** 函数定义体（define 行到下一个 define 或文本尾;含 define 行本身）。 */
+    /** 函数定义体（define 行到下一个顶层 define/declare 或文本尾;含 define 行本身）。 */
     fun function(text: String, name: String): String {
         val start = text.indexOf("define ")
         if (start < 0) error("IR 无 define:$text")
@@ -63,10 +63,12 @@ object LlvmText {
         return (calls["rt_retain"] ?: 0) + (calls["rt_release"] ?: 0)
     }
 
-    /** nextDefine:从 from 起找下一个函数定义行;\-1 表示没有。 */
+    /** nextTopLevel:从 from 起找下一个顶层 define/declare 行;\-1 表示没有。 */
     private fun nextDefine(text: String, from: Int): Int {
-        val i = text.indexOf("\ndefine ", from - 1)
-        return if (i < 0) -1 else i + 1
+        val define = text.indexOf("\ndefine ", from - 1)
+        val declare = text.indexOf("\ndeclare ", from - 1)
+        val i = listOf(define, declare).filter { it >= 0 }.minOrNull() ?: return -1
+        return i + 1
     }
 
     /**

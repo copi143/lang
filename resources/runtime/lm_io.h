@@ -29,14 +29,3 @@ void lm_putc(int c);
  * 134 = 128 + SIGABRT，数值与历史 abort() 路径的 shell 退出码一致；
  * 死亡形态由信号改为直接退出（无 core dump）。 */
 __attribute__((noreturn)) void lm_panic(const char *msg);
-
-/* 打印原语：十进制/%g 兼容形态 + 换行，写 stdout。 */
-void lm_print_i64(int64_t v);
-void lm_print_f64(double v);
-
-/* 格式化到调用方缓冲（返回长度，不写 NUL）。
- * lm_fmt_i64/u64：out 至少 24 字节；lm_fmt_f64：至少 32 字节。
- * f64 形态与 glibc printf("%g") 默认精度 6 逐字节一致（含 inf/nan/-0）。 */
-int lm_fmt_i64(char *out, int64_t v);
-int lm_fmt_u64(char *out, uint64_t v);
-int lm_fmt_f64(char *out, double v);

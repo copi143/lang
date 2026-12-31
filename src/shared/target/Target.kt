@@ -27,8 +27,7 @@ data class Target(
 
     /** 逐函数分段(未引用节可被 --gc-sections 裁剪):全部通道统一启用,
      *  使产物只链接程序实际引用到的 rt / 内置 .lm 运行时函数(裸机与 syscall
-     *  通道同时依赖它裁掉未引用的 rt_print_f64→Ryu 链,避免 -nostdlib 下
-     *  malloc 引用悬空)。 */
+     *  通道同样受益,避免 -nostdlib 下无关引用悬空)。 */
     val sectioned: Boolean get() = true
 
     /** 目标是宿主机(产物与默认一致,链接照常)。显式声明宿主架构也算。 */

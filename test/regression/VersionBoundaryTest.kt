@@ -15,17 +15,8 @@ class VersionBoundaryTest : LumosTest() {
 
     private fun ir(src: String): String = Compiler().emitLlvm(src.trimIndent(), "test.lm")
 
-    /** 抽 IR 里某个函数 define 的函数体(define 行到下一个 define 前)。
-     *  名字 quoting 不一致(无 $ 名常无引号,含 $ 名带引号),两种都认。 */
-    private fun fnBody(text: String, name: String): String {
-        val lines = text.lines()
-        val start = lines.indexOfFirst {
-            it.startsWith("define") && (it.contains("@\"$name\"(") || it.contains("@$name("))
-        }
-        check(start >= 0) { "IR 不含 $name 的 define" }
-        val end = ((start + 1) until lines.size).firstOrNull { lines[it].startsWith("define") } ?: lines.size
-        return lines.subList(start, end).joinToString("\n")
-    }
+    /** 抽 IR 里某个函数 define 的函数体(define 行到下一个顶层 define/declare 前)。 */
+    private fun fnBody(text: String, name: String): String = LlvmText.function(text, name)
 
     // ----- flat:多聚合 × 堆实参混合 -----
 
@@ -48,7 +39,7 @@ class VersionBoundaryTest : LumosTest() {
         """.trimIndent()
         val text = ir(src)
         assertTrue("fn_dot\$flat" in text, "应生成 flat 版(一位实参是栈化名):$text")
-        val main = text.substringAfter("fn_main").substringBefore("\ndefine ")
+        val main = fnBody(text, "fn_main")
         assertTrue("fn_dot\$flat" in main, "调用点应分派 flat 版:$main")
         run(src) expect "17\n"
     }
@@ -186,7 +177,7 @@ class VersionBoundaryTest : LumosTest() {
             }
         """.trimIndent()
         val text = ir(src)
-        val body = text.substringAfter("fn_usePoint").substringBefore("\ndefine ")
+        val body = fnBody(text, "fn_usePoint")
         assertTrue("rt_new_closure" in body, "对象捕获的 lambda 不应栈化(堆闭包):$body")
         run(src) expect "7\n"
     }

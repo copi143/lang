@@ -303,16 +303,11 @@ Obj *rt_slot_obj(Obj *o, int32_t i) {
     return v;
 }
 
-int64_t rt_slot_i64(Obj *o, int32_t i) {
+static int64_t rt_slot_i64(Obj *o, int32_t i) {
     if (!o) die("null obj");
     int64_t v;
     memcpy(&v, slot_ptr(o, i), sizeof(int64_t));
     return v;
-}
-
-void rt_set_slot_i64(Obj *o, int32_t i, int64_t v) {
-    if (!o) die("null obj");
-    memcpy(slot_ptr(o, i), &v, sizeof(int64_t));
 }
 
 void rt_set_slot_obj(Obj *o, int32_t i, Obj *v) {
@@ -320,18 +315,6 @@ void rt_set_slot_obj(Obj *o, int32_t i, Obj *v) {
     rt_retain(v);
     memcpy(slot_ptr(o, i), &v, sizeof(Obj *));
     rt_release(old);
-}
-
-int32_t rt_slot_i32(Obj *o, int32_t i) {
-    if (!o) die("null obj");
-    int32_t v;
-    memcpy(&v, slot_ptr(o, i), 4);
-    return v;
-}
-
-void rt_set_slot_i32(Obj *o, int32_t i, int32_t v) {
-    if (!o) die("null obj");
-    memcpy(slot_ptr(o, i), &v, 4);
 }
 
 Obj *rt_clone(Obj *o) {
@@ -690,14 +673,14 @@ int32_t rt_array_eq(Obj *a, Obj *b) {
 }
 
 
-int32_t rt_i32_field(Obj *o, int32_t i) {
+static int32_t rt_i32_field(Obj *o, int32_t i) {
     if (!o) die("null obj");
     int32_t v;
     memcpy(&v, o->payload + (size_t)i * sizeof(int32_t), sizeof(int32_t));
     return v;
 }
 
-void rt_set_i32_field(Obj *o, int32_t i, int32_t v) {
+static void rt_set_i32_field(Obj *o, int32_t i, int32_t v) {
     if (!o) die("null obj");
     memcpy(o->payload + (size_t)i * sizeof(int32_t), &v, sizeof(int32_t));
 }

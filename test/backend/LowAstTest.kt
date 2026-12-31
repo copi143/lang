@@ -707,13 +707,13 @@ class LowAstTest {
             .filterIsInstance<LowCall>()
             .map { (it.callee as? LowFuncRef)?.name }
         // 带载荷构造走 rt record；tag/payload 的 i32 槽写入已布局透明化
-        // (recordI32Slot 内联 GEP,rt_set_i32_field 消除)。
+        // (recordI32Slot 内联 GEP,i32 字段写已内联消除)。
         assertTrue("rt_new_record" in calls)
         val writes = main.blocks.flatMap { it.instructions }
             .filterIsInstance<LowStore>()
         assertTrue(writes.size >= 3)
 
-        // match 的 tag 读取在 i32 槽 0(布局透明化,rt_i32_field 消除)。
+        // match 的 tag 读取在 i32 槽 0(布局透明化,i32 字段读已内联消除)。
         val unwrap = low.functions.single { it.name == "unwrap" }
         val unwrapInsts = unwrap.blocks.flatMap { it.instructions }
         assertTrue(unwrapInsts.filterIsInstance<LowCall>().none { (it.callee as? LowFuncRef)?.name == "rt_i32_field" })

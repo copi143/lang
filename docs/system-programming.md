@@ -87,8 +87,8 @@ env  = "none"           # 无 OS(裸机):无 OS 即无 runtime,不带 + 段
   实际引用的 rt 与内置 `.lm` 运行时函数。
 - **`syscall`**：入口 = rt 的 `lm_start.c`（naked `_start`：`call main`
   → `exit_group`，返回值即退出码）；链接 `-static -nostdlib
-  -Wl,--gc-sections`，rt 与生成代码全程零 libc 依赖（未引用的
-  `lm_fmt_f64`→Ryu 链由逐函数分段裁掉，其 malloc 引用随之消失）。
+  -Wl,--gc-sections`，rt 与生成代码全程零 libc 依赖（未引用的 rt /
+  内置 `.lm` 函数由逐函数分段裁掉）。
 
 ### 2.1 条件编译：`%%manifest` 路径与 `@when`
 
@@ -178,10 +178,10 @@ act uart_isr() { ... }
 .lm）按 `env = "linux+syscall"` 的依赖面实现：分配经 `lm_alloc`/`lm_free`
 （TLSF），输出/终止经 `lm_write`/`lm_panic`（裸 write + exit_group(134)），
 内存调用 memcpy/memmove/memset/memcmp/strlen 由 `lm_string.c` 自备标准名符号，
-f64 打印走 `rt_print_f64.lm`（**纯 Lumos 实现**：%g 六位有效数字，逐字符
-`lm_putc`，无 malloc/无 Ryu 大表——裸机通道全可用；归一带累计舍入，末位
-可能差 1，与 glibc `%g` 的逐字节一致是 d2exp 精确化的后续目标；C 版
-`lm_fmt_f64` 保留为 libc 通道的死代码）；syscall 经裸指令包装（x86_64/aarch64；rt 侧
+整数、字符与 f64 打印走 `rt_print_*.lm`（**纯 Lumos 实现**，逐字符 `lm_putc`：
+`rt_print_int.lm` 十进制、`rt_print_char.lm` UTF-8 编码、`rt_print_f64.lm` %g
+六位有效数字；无 malloc/无格式化缓冲——裸机通道全可用；f64 归一带累计舍入，
+末位可能差 1，精确舍入为后续目标）；syscall 经裸指令包装（x86_64/aarch64；rt 侧
 `lm_platform.h` 另备 i386 的 `int $0x80` 五寄存器形态，mmap 走
 `old_mmap`(90) 单指针形态——i386 的第 6 参寄存器被 PIC 基址与帧指针
 占用）。裸机（`thumbv7m`）的输出/终止原语由编译器内置提供：
@@ -190,8 +190,7 @@ qemu `stm32vldiscovery` 与真板串口字节一致），`lm_panic` 打印后 WF
 停机；分配器经 `LM_ALLOC_STATIC_POOL` 把链接脚本划定的静态池喂给
 同一个 TLSF（默认 2 KiB，`LM_ALLOC_STATIC_POOL_BYTES` 编译期指定）。
 rt 运行时对象的
-未定义符号仅剩 TU 间互引（lm_*/tlsf_*/d2exp_buffered_n）与步 5 由
-`-Wl,--gc-sections` 裁掉的 Ryu 包装函数 malloc 引用。**步 5 已落地
+未定义符号仅剩 TU 间互引（lm_*/tlsf_*）。**步 5 已落地
 （amd64 的 syscall 通道）**：`linux+syscall`/`unknown+syscall` 的产物
 经 `-static -nostdlib -Wl,--gc-sections` 链接，入口为 rt 的
 `lm_start.c`（naked `_start`：`call main` → `exit_group`），全程零

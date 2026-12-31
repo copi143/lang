@@ -32,7 +32,7 @@ object Rt {
         fun exit(code: Int)
     }
 
-    // ---------- 输出（与 rt_print_* / lm_print_* 对齐） ----------
+    // ---------- 输出（与 rt_print_* / lm_* 对齐） ----------
 
     @JvmStatic
     fun printI32(v: Int) {
@@ -83,7 +83,7 @@ object Rt {
         nl()
     }
 
-    /** 浮点统一走 f64 通道：C 的 `%g`，默认精度 6（与 lm_fmt_f64 对齐，见 [formatF64]）。 */
+    /** 浮点统一走 f64 通道：`%g` 六位有效数字（与原生 `lm_f64_g6` 对齐，见 [formatF64]）。 */
     @JvmStatic
     fun printF64(v: Double) {
         out.print(formatF64(v))

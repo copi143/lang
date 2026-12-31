@@ -22,7 +22,7 @@ class LowEndToEndTest : LumosTest() {
                 listOf(
                     "clang", "-std=c11", "-O0", "-Wno-override-module",
                     "-I", dir.toString(), "-o", bin.toString(), irFile.toString(),
-                ) + rt.map { it.toString() },
+                ) + rt.map { it.toString() } + LlvmTestSupport.builtinObjects.map { it.toString() },
             ).redirectErrorStream(true).start()
             val out = clang.inputStream.readBytes().decodeToString()
             check(clang.waitFor() == 0) { "clang failed:\n$out\n$ir" }

@@ -445,7 +445,7 @@ class CrossArchTest : LumosTest() {
     @Test
     fun thumbv7mHeapAndClosureViaQemuSystem() {
         // 裸机堆面:LM_ALLOC_STATIC_POOL(2KiB 静态池)喂 TLSF + 闭包 env
-        // 8 字节槽。f64 打印会拖入 Ryu 大查表(64K FLASH 装不下),故不打印。
+        // 8 字节槽。
         val out = LlvmTestSupport.bareMetalRun(
             """
             fun maker(n: i64) -> fun(i64) -> i64 {

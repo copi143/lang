@@ -8,10 +8,9 @@ import kotlin.test.assertTrue
 
 /**
  * 浮点打印(纯 Lumos 实现):`rt_print_f64.lm` 的 %g 六位有效数字——逐字符
- * lm_putc,无 malloc/无 Ryu 大表,裸机通道全可用(print(f64) 不再引用
- * lm_fmt.c 的 malloc 链)。f32 经 FpExt 到 f64 复用同通道。
+ * lm_putc,无 malloc/无格式化缓冲,裸机通道全可用。f32 经 FpExt 到 f64 复用同通道。
  * 精度:归一循环带 f64 累计舍入,末位可能差 1(与 glibc %g 的逐字节一致
- * 是 d2exp 精确化的后续目标)。
+ * 是精确舍入的后续目标)。
  */
 class FloatPrintTest : LumosTest() {
 
@@ -47,8 +46,7 @@ class FloatPrintTest : LumosTest() {
 
     @Test
     fun bareMetalFloatPrintLinksAndRuns() {
-        // 裸机端到端:print(f64) 曾因 lm_fmt.c 的 malloc 链直接链失败;
-        // lumos 版逐字符输出后全通道可用(qemu-system 或工具链缺席即跳过)。
+        // 裸机端到端:纯 Lumos 逐字符输出,全通道可用(qemu-system 或工具链缺席即跳过)。
         val src = """
             act main -> i32 {
                 print(1.5)

@@ -1,0 +1,26 @@
+/* rt_print_char: i32 codepoint -> void — UTF-8 编码 + 换行，逐字符 lm_putc
+ * （纯 Lumos 实现；与 rt_print_iN 的换行语义一致）。 */
+@normal ffi act lm_putc(c: i32)
+
+@runtime act rt_print_char(c: i32) {
+    if c < 128 {
+        lm_putc(c)
+    } else {
+        if c < 2048 {
+            lm_putc(192 | (c >> 6))
+            lm_putc(128 | (c & 63))
+        } else {
+            if c < 65536 {
+                lm_putc(224 | (c >> 12))
+                lm_putc(128 | ((c >> 6) & 63))
+                lm_putc(128 | (c & 63))
+            } else {
+                lm_putc(240 | (c >> 18))
+                lm_putc(128 | ((c >> 12) & 63))
+                lm_putc(128 | ((c >> 6) & 63))
+                lm_putc(128 | (c & 63))
+            }
+        }
+    }
+    lm_putc(10)
+}

@@ -150,8 +150,8 @@ class LlvmModule(
     fun addFunction(name: String, type: Long): Long = LLVMCore.LLVMAddFunction(module, name, type)
 
     /** 逐函数分段:让链接器 --gc-sections 能按函数裁剪带体定义。
-     *  否则单文件模式下 prelude 与简易运行时(rt_print_f64→Ryu 100KB 级查表)
-     *  整体落在一个 .text,任何一处被引用即全量进镜像(裸机 64K FLASH 装不下)。
+     *  否则单文件模式下 prelude 与运行时包装整体落在一个 .text,
+     *  任何一处被引用即全量进镜像(裸机 64K FLASH 装不下)。
      *  通道用显式段名(LLVMSetSection),不用 function-sections 函数属性——
      *  进程内 TargetMachine 与 llc 实测均忽略该属性,只有 clang 命令行旗标生效。 */
     fun markFunctionSectioned(fn: Long, name: String) {

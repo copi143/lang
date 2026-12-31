@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
 
 /**
  * rtSigs 对照测试:CoreToLow.rtSigs 手工表与 resources/runtime/rt.c 的
- * 导出函数签名必须一致(与 .lm 接管名单互斥)。
+ * 导出函数签名必须一致(与 .lm 接管/IR 生成名单互斥)。
  *
  * 治理动机:双边手工同步靠纪律——Map 轮的 value_bytes 栈粉碎就是这类债
  * (Kotlin 侧的槽宽假设与 C 侧实际布局漂移)。此测试把漂移变成编译红线。
@@ -20,15 +20,17 @@ class RtSigsTest {
     /** 已由 .lm 内嵌运行时接管的函数(rt.c 已删,rtSigs 保留供 callRt 发 declare)。
      *  rt_str_find/rt_str_transform 族已迁为 prelude 直连内建(@runtime(%%path)),
      *  名字与签名随 fun 声明走——不再在此列。 */
-    private val lmOwned = setOf("rt_fabs", "rt_print_tribool")
+    private val lmOwned = setOf(
+        "rt_fabs", "rt_print_bool", "rt_print_tribool",
+        "rt_print_i32", "rt_print_i64", "rt_print_char",
+    )
 
     /** LowToLlvm.generateSimpleRuntime 的 IR 生成族(rt.c 无定义,
      *  定义由主模块 IR 生成;skipSimpleRuntime 时由 .lm 段提供同职责定义)。 */
-    private val irGenerated = setOf(
-        "rt_print_char", "rt_print_f64",
-        "rt_print_i32", "rt_print_i64", "rt_print_str",
-        "rt_print_bool", "rt_closure_fn",
-    )
+    private val irGenerated = setOf("rt_print_str")
+
+    /** rt.c 有定义但返回形态超出签名解析正则(函数指针返回):rt_closure_fn。 */
+    private val complexCReturn = setOf("rt_closure_fn")
 
     /** rt.c 有定义但无 callRt(rtSigs)调用,各走旁路:
      *  - rt.c 内部自用:rt_alloc/rt_free_obj/rt_map_clone/rt_len/rt_new_str(子串/拼接内部构造)
@@ -103,9 +105,9 @@ class RtSigsTest {
             )
             assertEquals(cSig.first, k.ret, "$name 的返回形态")
         }
-        // rtSigs 的每个 rt_ 函数要么在 rt.c,要么是 .lm 接管。
+        // rtSigs 的每个 rt_ 函数要么在 rt.c,要么是 .lm 接管/IR 生成。
         for (name in rtPrefixed.keys) {
-            assertTrue(name in rtFuncs || name in lmOwned || name in irGenerated) {
+            assertTrue(name in rtFuncs || name in lmOwned || name in irGenerated || name in complexCReturn) {
                 "rtSigs 有 $name 但 rt.c 无定义且不在 .lm 接管/IR 生成名单"
             }
         }

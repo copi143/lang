@@ -41,9 +41,8 @@ class MemStackTest : LumosTest() {
         // 唯一产物是 flat 版:签名按字段展开(i32,i32,i32,i32),无 Obj 版。
         assertTrue("\"fn_dot\$flat\"" in ir, "应有 fn_dot\$flat")
         assertTrue("define i32 @\"fn_dot\"(i32" !in ir, "无 Obj 版(fn_dot 只有 flat 形态)")
-        // 体内零堆(flat 函数定义到下一个 define 为止)。
-        val flatDef = ir.substringAfter("define i32 @\"fn_dot\$flat\"")
-        val body = flatDef.substringBefore("\ndefine ")
+        // 体内零堆(flat 函数定义到下一个顶层 define/declare 为止)。
+        val body = LlvmText.function(ir, "fn_dot\$flat")
         assertTrue(
             listOf("rt_new_", "rt_retain", "rt_release", "rt_slot_obj", "rt_cow").none { it in body },
             "dot\$flat 体内不应有堆/引用交互:$body",
