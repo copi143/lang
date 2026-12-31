@@ -1121,7 +1121,7 @@ FFI（`ffi fun`/`ffi act`/`ffi struct`/**vararg 尾位**（`...: T` 同型与裸
 **项目层与标准库**（`lumos.project` 的清单装载与依赖图、`--manifest`、`use ::alias.*` 通配与 `pub use ::` 转发，
 见[项目清单规范](manifest.md)与[名字体系](name-system.md)；随编译器分发的 `resources/std`，清单写 `std = "default"`，
 见[系统级编程](system-programming.md) §6）、
-**清单模式 CLI（run/build,build/bin 产物;rt.o 内容寻址缓存）**、
+**清单模式 CLI（run/build,build/bin 产物;rt.o 内容寻址缓存；全通道逐函数分段 + `--gc-sections` 裁剪未引用的 rt / 内置 `.lm` 函数）**、
 **编译期整数**（`int`/`sint`/`uint` 与编译期专用 `def`，见 §函数效果与调用「编译期整数与编译期专用 `def`」）、
 **证明体系**（`@checked` 局部值域证明与检查消除、`assert` 语句、`invariant` 循环不变量、`@requires`/`@ensures` 契约、
 数组下标边界证明与循环归纳，见 [Checked Arithmetic](checked-arithmetic.md)）、

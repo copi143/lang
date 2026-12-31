@@ -82,7 +82,9 @@ env  = "none"           # 无 OS(裸机):无 OS 即无 runtime,不带 + 段
 - **`none`（裸机）**：入口 = 内置向量表/启动代码（资源
   `baremetal/arm/thumbv7m_vectors.S`），启动代码清 `.bss`、拷 `.data`
   后调 `main`，返回后 WFI 停机；链接 `-nostdlib` + 布局链接脚本。
-- **libc 系（glibc/musl/ucrt）**：入口 = crt → C `main`，常规链接。
+- **libc 系（glibc/musl/ucrt）**：入口 = crt → C `main`，常规链接；
+  与其余通道一样按函数/数据分段并启用 `-Wl,--gc-sections`，只保留程序
+  实际引用的 rt 与内置 `.lm` 运行时函数。
 - **`syscall`**：入口 = rt 的 `lm_start.c`（naked `_start`：`call main`
   → `exit_group`，返回值即退出码）；链接 `-static -nostdlib
   -Wl,--gc-sections`，rt 与生成代码全程零 libc 依赖（未引用的

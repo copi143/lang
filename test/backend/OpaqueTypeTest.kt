@@ -12,7 +12,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -411,10 +410,8 @@ class OpaqueTypeTest : LumosTest() {
             ),
         )
         // main 里只有句柄与整数:一次引用计数都不该有(对象的程序在别处照常计数)。
-        val mainBody = Regex("""(?s)define [^\n]*@fn_main\([^)]*\) \{(.*?)\n\}""").find(ir)?.groupValues?.get(1)
-        val passBody = Regex("""(?s)define [^\n]*@fn_pass\([^)]*\) \{(.*?)\n\}""").find(ir)?.groupValues?.get(1)
-        assertNotNull(mainBody)
-        assertNotNull(passBody)
+        val mainBody = LlvmText.function(ir, "fn_main")
+        val passBody = LlvmText.function(ir, "fn_pass")
         for ((name, body) in listOf("main" to mainBody, "pass" to passBody)) {
             assertFalse(Regex("rt_retain|rt_release").containsMatchIn(body), "$name:\n$body")
         }

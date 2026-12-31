@@ -45,7 +45,9 @@ class LowToLlvm(
 ) {
     private val m = LlvmModule(
         "lang_low", jitContext, target.tripleOverride, target.arch.cpu,
-        target.sectioned, target.bareMetal,
+        // 分段只服务对象文件链接的 --gc-sections;MCJIT 进程内执行不按段回收,
+        // 且带段函数在 MCJIT 下会让闭包函数指针解析异常(lambda 用例实测崩溃)。
+        target.sectioned && jitContext == 0L, target.bareMetal,
     )
 
     /** 用户级函数：Low 名 -> (LLVM 函数, LLVM 类型)。 */
@@ -129,6 +131,7 @@ class LowToLlvm(
 
         if (kind == "uc") {
             val fn = m.addFunction(name, fnTy)
+            m.markFunctionSectioned(fn, name)
             rtFns[name] = fn to fnTy
             val param = LLVMCore.LLVMGetFirstParam(fn)
             val entry = m.appendBlock(fn, "entry")
@@ -155,6 +158,7 @@ class LowToLlvm(
         generateBitsPrinter("__print_bits${width}_uc")
         val core = rtFns.getValue("__print_bits${width}_uc").first
         val fn = m.addFunction(name, fnTy)
+        m.markFunctionSectioned(fn, name)
         rtFns[name] = fn to fnTy
         val param = LLVMCore.LLVMGetFirstParam(fn)
         if (kind == "s") {
@@ -313,6 +317,7 @@ class LowToLlvm(
             // @symbol("c_name") 覆盖全部命名规则(导入/导出同一通道)。
             val llvmName = fn.externName ?: if (fn.isFfi || fn.isRuntime) fn.name else "fn_${fn.name}"
             val llvmFn = m.addFunction(llvmName, ty) to ty
+            if (fn.blocks.isNotEmpty()) m.markFunctionSectioned(llvmFn.first, llvmName)
             llvmFns[fn.name] = llvmFn
             if (fn.isFfi) applyFfiParamAttributes(llvmFn.first, fn)
         }
@@ -356,6 +361,7 @@ class LowToLlvm(
         if (main.params.isNotEmpty() || main.ret != null && main.ret != LowI32) return
         val ty = m.typeFunction(m.i32, emptyList())
         val fn = m.addFunction("main", ty)
+        m.markFunctionSectioned(fn, "main")
         val entry = m.appendBlock(fn, "entry")
         m.positionAtEnd(entry)
         val (userFn, userTy) = llvmFns.getValue("main")
@@ -371,22 +377,31 @@ class LowToLlvm(
     }
 
     /** 生成简易运行时函数的 IR 定义：打印系列。
+     * 按模块实际引用按需生成（与 generateBitsPrinters 同纪律）——未用到的
+     * 打印包装不进入模块，也不会把 lm_print_f64→Ryu 链带进产物。
      * rt_put_ascii / rt_print_bool / rt_fabs 已迁移到 .lm，不在此处生成。 */
     private fun generateSimpleRuntime() {
+        val called = module.functions.asSequence()
+            .flatMap { it.blocks.asSequence() }
+            .flatMap { it.instructions.asSequence() }
+            .filterIsInstance<LowCall>()
+            .mapNotNull { (it.callee as? LowFuncRef)?.name }
+            .toSet()
+
         // 1) rt_print_i32: void (i32) - sext 后 lm_print_i64
-        generatePrintViaLm("rt_print_i32", m.i32, "lm_print_i64")
+        if ("rt_print_i32" in called) generatePrintViaLm("rt_print_i32", m.i32, "lm_print_i64")
 
         // 2) rt_print_i64: void (i64) - lm_print_i64
-        generatePrintViaLm("rt_print_i64", m.i64, "lm_print_i64")
+        if ("rt_print_i64" in called) generatePrintViaLm("rt_print_i64", m.i64, "lm_print_i64")
 
         // 3) rt_print_f64: void (double) - lm_print_f64(%g 兼容,默认精度 6)
-        generatePrintViaLm("rt_print_f64", m.f64, "lm_print_f64")
+        if ("rt_print_f64" in called) generatePrintViaLm("rt_print_f64", m.f64, "lm_print_f64")
 
         // 5) rt_print_char: void (i32 codepoint) - UTF-8 编码后写入
-        generatePrintChar("rt_print_char")
+        if ("rt_print_char" in called) generatePrintChar("rt_print_char")
 
         // 6) rt_print_str: void (Obj*) - 空指针 lm_panic("null obj");否则 lm_write(1, payload, size) + lm_putc('\n')
-        generatePrintStr("rt_print_str")
+        if ("rt_print_str" in called) generatePrintStr("rt_print_str")
     }
 
     /** rt_print_i32/i64/f64:参数(i32 先 sext)转发 lm_print_* 原语(rt 运行时 C 侧,
@@ -394,6 +409,7 @@ class LowToLlvm(
     private fun generatePrintViaLm(name: String, argTy: Long, callee: String) {
         val fnTy = m.typeFunction(m.void, listOf(argTy))
         val fn = m.addFunction(name, fnTy)
+        m.markFunctionSectioned(fn, name)
         rtFns[name] = fn to fnTy
         val param = LLVMCore.LLVMGetFirstParam(fn)
         val entry = m.appendBlock(fn, "entry")
@@ -410,6 +426,7 @@ class LowToLlvm(
     private fun generatePrintChar(name: String) {
         val fnTy = m.typeFunction(m.void, listOf(m.i32))
         val fn = m.addFunction(name, fnTy)
+        m.markFunctionSectioned(fn, name)
         rtFns[name] = fn to fnTy
         val param = LLVMCore.LLVMGetFirstParam(fn)
         val entry = m.appendBlock(fn, "entry")
@@ -497,6 +514,7 @@ class LowToLlvm(
         val objPtr = m.ptr
         val fnTy = m.typeFunction(m.void, listOf(objPtr))
         val fn = m.addFunction(name, fnTy)
+        m.markFunctionSectioned(fn, name)
         rtFns[name] = fn to fnTy
         val obj = LLVMCore.LLVMGetFirstParam(fn)
         val entry = m.appendBlock(fn, "entry")

@@ -145,15 +145,17 @@ class LlvmModule(
     fun typeFunction(ret: Long, params: List<Long>, vararg: Boolean = false): Long =
         LLVMCore.LLVMFunctionType(ret, buffer(params), vararg)
 
-    /** 逐函数分段:让链接器 --gc-sections 能按函数裁剪。
+    /** 新建 LLVM 函数(声明或待填体的定义)。分段不在此处设置:
+     *  只有带体的定义才应进独立 .text 段(见 [markFunctionSectioned]),声明不得带段。 */
+    fun addFunction(name: String, type: Long): Long = LLVMCore.LLVMAddFunction(module, name, type)
+
+    /** 逐函数分段:让链接器 --gc-sections 能按函数裁剪带体定义。
      *  否则单文件模式下 prelude 与简易运行时(rt_print_f64→Ryu 100KB 级查表)
      *  整体落在一个 .text,任何一处被引用即全量进镜像(裸机 64K FLASH 装不下)。
      *  通道用显式段名(LLVMSetSection),不用 function-sections 函数属性——
      *  进程内 TargetMachine 与 llc 实测均忽略该属性,只有 clang 命令行旗标生效。 */
-    fun addFunction(name: String, type: Long): Long {
-        val fn = LLVMCore.LLVMAddFunction(module, name, type)
+    fun markFunctionSectioned(fn: Long, name: String) {
         if (sectioned) LLVMCore.LLVMSetSection(fn, ".text.$name")
-        return fn
     }
 
     /** inline asm 值(ATT 方言、有副作用、不可 unwind);裸 syscall 等特权指令的通道。 */

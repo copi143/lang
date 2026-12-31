@@ -453,7 +453,8 @@ class Compiler(
             }
             val cmd = mutableListOf("clang", "-O$optLevel")
             cmd += clangTargetArgs
-            cmd += listOf("-o", output.toString())
+            // 逐函数/数据分段 + --gc-sections:只链接实际引用的 rt / 内置 .lm 函数。
+            cmd += listOf("-Wl,--gc-sections", "-o", output.toString())
             cmd += objs
             val proc = ProcessBuilder(cmd).inheritIO().start()
             val code = proc.waitFor()
@@ -470,9 +471,9 @@ class Compiler(
     internal fun cachedRtObjects(): List<Path> {
         val channel = target.env.channel
         val rt = lumos.shared.emit.RtSources
-        // 键纳入全部影响产物的入量:内容 + 优化级别 + 目标 + freestanding 旗标版本。
+        // 键纳入全部影响产物的入量:内容 + 优化级别 + 目标 + 分段旗标版本。
         val keyMaterial =
-            "${rt.contentMaterial(channel)}\u0000-O$optLevel$cacheTargetTag${if (channel == lumos.shared.target.EnvSpec.Channel.Libc) "" else "\u0000rtflags:freestanding-sections-v1"}"
+            "${rt.contentMaterial(channel)}\u0000-O$optLevel$cacheTargetTag\u0000rtflags:sections-v2"
         val hash = sha256(keyMaterial)
         val cacheRoot = cacheDir("rt")
         val objNames = rt.objNamesFor(channel)
@@ -488,26 +489,21 @@ class Compiler(
                     "-I", tmpDir.toString(),
                 )
                 cmd += clangTargetArgs
+                // 全部通道函数与数据双分段:链接侧 --gc-sections 才能把未被引用的
+                // rt.c / 内置 .lm 函数逐函数裁掉(含 lm_fmt_f64→Ryu 大查表,
+                // POW10_SPLIT 系 ~100KB);libc 通道同样受益。
+                cmd += listOf("-ffunction-sections", "-fdata-sections")
                 cmd += when (channel) {
                     // freestanding 系通道(-nostdlib 链接):不依赖任何 libc 运行时。
-                    // 函数与数据双分段:--gc-sections 才能把未被引用的
-                    // lm_fmt_f64→Ryu 大查表(POW10_SPLIT 系,~100KB)整链裁掉;
-                    // 不分段时 user.o 里未引用路径的 malloc 引用会让链接失败。
                     // -fno-stack-protector:Debian clang 默认 strong,守卫失败
                     // 路径引用 __stack_chk_fail(属 libc),-nostdlib 下无定义。
                     lumos.shared.target.EnvSpec.Channel.BareMetal -> listOf(
                         "-mcpu=cortex-m3", "-ffreestanding", "-fno-stack-protector",
-                        "-ffunction-sections", "-fdata-sections",
                         "-I", tmpDir.resolve("shim").toString(),
                     )
 
                     lumos.shared.target.EnvSpec.Channel.Syscall -> buildList {
-                        addAll(
-                            listOf(
-                                "-ffreestanding", "-fno-stack-protector",
-                                "-ffunction-sections", "-fdata-sections",
-                            )
-                        )
+                        addAll(listOf("-ffreestanding", "-fno-stack-protector"))
                         // none-triple(unknown+syscall)无系统头:libc 头走 shim 替身;
                         // linux-gnu triple 有系统头,直接用。
                         if (target.tripleOverride?.endsWith("-none") == true) {
