@@ -116,8 +116,7 @@ internal fun CoreToLow.FunctionLowering.materializeFfiView(name: String, record:
             isObj(sema) -> error("CoreToLow: 视图字段域外的对象字段 ${f.name}")
             sema is SemaType.Struct -> {
                 // 嵌套托管 struct:取记录槽里的记录指针,递归物化,内联进视图。
-                val sub = builder.temp(objPtr)
-                callRt(sub, "rt_slot_obj", listOf(record, LowConstInt(partA.unit.toLong(), LowI32)))
+                val sub = slotObjRead(record, partA.unit)
                 val subView = materializeFfiView(sema.name, sub)
                 copyFfiBytes(viewTy.fields[i] as LowType.Struct, subView, fp)
             }

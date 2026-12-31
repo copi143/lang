@@ -11,7 +11,7 @@ import lumos.ast.low.*
  * 栈槽 = `[原布局]` 的 alloca——无对象头、无伪头；字段从槽基址 0 起按无头布局
  * 寻址（MIXED 也没有堆 payload 的 8 字节掩码头），槽即对象本体（lowerName 对栈名
  * 直接返回槽地址，不 load）。需要对象布局语义的访问走无头通道（LowerInlineAccess
- * 的 objFieldSlot/fieldAddr/slotObj* 与 rt_*_raw 运行时版本）。
+ * 的 objFieldSlot/fieldAddr/slotObj* 固定偏移内联，COW 走 rt_cow_slot_raw）。
  *
  * rc 消除是结构性的：栈名 LV.owned 恒 false——borrowReceiver/dropOwnedTemp
  * 的 owned 守卫天然 no-op；栈名不登记 ownedScopes（无帧释放）。逃逸白名单
@@ -77,7 +77,7 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
         is CoreLambdaExpr -> {
             // lambda 栈化(F1c,StackifyLambda 判定):{fn, env, drop} 三字段
             // 值放无头栈槽(零堆零 rc)——无头布局与堆闭包 payload 同偏移但无
-            // Obj 头；间接调用侧按句柄是否无头分派 rt_closure_fn_raw/env_raw。
+            // Obj 头；间接调用侧按句柄是否无头选择无头/堆偏移内联拆解 fn/env。
             // v1 候选保证全标量捕获(env = 捕获槽数组,无 drop 函数)且无非局部
             // 退出(env 无 nl/转发槽——布局与 runLambda 的 capBase=0 对齐)。
             val lam = ctor
@@ -169,7 +169,7 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
 /**
  * 栈上 MIXED 记录(带对象字段的值 struct;判定见 Stackify.isMixedStructCtor):槽 =
  * 无头布局 [字段]（无 Obj 头、无 8 字节掩码头），登记为不透明句柄——字段寻址走
- * 无头偏移，对象字段读写走 rt_*_raw 版本。对象字段的所有权与堆记录逐条对应:
+ * 无头偏移，对象字段读写按无头固定偏移内联。对象字段的所有权与堆记录逐条对应:
  * 构造时 rt_set_slot_obj 的「retain 新值 / owned 转移」在此内联为 store + 借用 retain
  * (rt_set_slot_obj 还会 release 槽内旧值,栈槽初值未定义,不能直接调它);释放时机
  * 与堆记录被 release 的时机相同(记录所属的词法帧:块尾、break/continue/return/

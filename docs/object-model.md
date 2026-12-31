@@ -38,9 +38,10 @@ typedef struct Obj { int32_t rc, type_id, payload_size, flags; char payload[]; }
 - 读写经 `rt_field_slot` + 显式对齐的类型化 load/store。
 - 纯标量 record 不留 MIXED 头，payload 大小精确到字段排布。
 - MIXED struct：任一字段是对象（string/数组/struct/variant/闭包）即整体
-  MIXED；掩码位 i = 槽 i 是 `Obj*`。对象字段读写走 `rt_slot_obj` /
-  `rt_set_slot_obj`（内部 retain 新值、release 旧值），标量字段与 record
-  struct 同款，经 `rt_field_slot` + 类型化 load/store 访问真实宽度。
+  MIXED；掩码位 i = 槽 i 是 `Obj*`。对象字段的固定槽序读写内联为 GEP + load/store
+  （写路径展开为读旧值、retain 新值、写槽、release 旧值）；构造与部分批量路径仍走
+  `rt_slot_obj` / `rt_set_slot_obj`。标量字段与 record struct 同款，经
+  `rt_field_slot` + 类型化 load/store 访问真实宽度。
 - 释放/克隆/深比较都按 flags 分派：REFS 逐槽递归；MIXED 按**本对象**的掩码
   逐槽处理；CLOSURE 经 `drop_env` 清环境（克隆=共享 retain，绝不 memcpy）；
   MAP 逐条目释放键与对象值（克隆按键值逐槽 retain）。
@@ -107,7 +108,7 @@ MIXED 载荷槽的五种形态（构造与读取对称）：
 
 | 载荷 | 存放 | 构造 | 读取 |
 |---|---|---|---|
-| 对象（string/数组/struct/variant/闭包） | `Obj*` 全 8 字节 | `rt_set_slot_obj`（retain） | `rt_slot_obj` + `rt_retain`（读出即独立引用） |
+| 对象（string/数组/struct/variant/闭包） | `Obj*` 全 8 字节 | `rt_set_slot_obj`（retain） | 固定槽内联 load + `rt_retain`（读出即独立引用） |
 | 宽标量 i33..i64/u33..u64/f64 | 全 8 字节（f64 存位模式） | 布局透明化内联 8B store | 布局透明化内联 8B load（f64 BitCast 还原） |
 | >64 位标量 | 单元 1 起，按 8 字节栅格占 1..k 单元 | `rt_field_slot` + 类型化 store（align 8） | `rt_field_slot` + 类型化 load（align 8） |
 | 窄标量（≤32 位整）/bool/f32/char | 低 4 字节（f32 存位模式，高位恒 0） | 布局透明化内联 4B store | 布局透明化内联 4B load（按类型 Trunc/BitCast） |
@@ -243,8 +244,8 @@ MIXED 记录只允许字段读、纯丢弃与 `Val` 转名；`==`/`!=` 走 rt �
 struct 为 `[字段]`，MIXED 记录为 `[字段]`（无 16B Obj 头、无 8B 掩码头，字段偏移整体前移 8），
 variant 为 `[tag, payload...]`，消除后的 `mut[T]` 盒为 `[T]`，栈闭包为 `[fn, env, drop]`，
 flat 版本参数槽同样是 `[字段]`；槽即对象本体，字段地址从槽基址 0 起按无头布局计算。
-MIXED 记录登记为不透明句柄，对象字段读/写/COW 走无头运行时版本
-`rt_slot_obj_raw`/`rt_set_slot_obj_raw`/`rt_cow_slot_raw`；对象字段的所有权与堆记录逐条对应——
+MIXED 记录登记为不透明句柄，对象字段读/写按无头固定偏移内联（读 GEP + load；
+写 load 旧值 + retain 新值 + store + release 旧值），COW 仍走 `rt_cow_slot_raw`；对象字段的所有权与堆记录逐条对应——
 借用的字段值 retain 一份由记录接管，owned 的字段值直接转移；释放时机与堆记录被 release 的
 时机相同，即记录所属的词法帧的每条出口路径（块尾、`break`、`continue`、`return`、`fail`）上
 逐字段 `rt_release` 一次，记录本体不释放。
@@ -255,13 +256,13 @@ MIXED 记录登记为不透明句柄，对象字段读/写/COW 走无头运行�
 计算无头安全集（字段读写/`same`/丢弃/Val 转名/转发给另一个无头候选；fun 参数另允许帧内
 同步间接调用），`Versionize` 按调用点实际出现的无头实参集合为被调生成对应的 `f$raw` 版本
 （同一函数多个无头参数子集各一个版本），`CoreToLow` 把 raw 参数按裸指针传入并在体内走
-无头字段偏移/无头闭包拆解（`rt_closure_fn_raw`/`rt_closure_env_raw`）；调用点只在实参确实是
+无头字段偏移与闭包拆解（闭包 fn/env 按固定偏移内联 load）；调用点只在实参确实是
 无头句柄时选择匹配的 `f$raw` 版本，普通堆对象调用仍走原版。`var` 绑定、逃逸的 identity
 struct、超过阈值的记录与任何逃逸形态仍生成带标准 Obj 头的 rt 堆对象。档 A 的其余部分
 （逃逸处物化、按使用点拆装字段）未实施。
 覆盖测试：`test/core/EscapeAnalysisTest.kt`（分析集合的判定）、
 `test/core/StackMixedRecordTest.kt`（判定与标记、每条出口路径的字段释放计数、开关两态、
-`@mem("local")`）、`test/core/StackIdentityTest.kt`（非逃逸 identity 无头栈槽、无头运行时、
+`@mem("local")`）、`test/core/StackIdentityTest.kt`（非逃逸 identity 无头栈槽、无头内联访问、
 `f$raw` 版本与逃逸回堆）、`test/core/StackLambdaTest.kt`（栈闭包无头布局与无头转发链）、
 `test/regression/StackifyDiffTest.kt` 的 `mixed-record`、`mixed-record-loop`、
 `identity-local` 与 `identity-mixed-local`。

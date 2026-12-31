@@ -291,7 +291,7 @@ internal fun CoreToLow.FunctionLowering.commitInout(success: Boolean) {
 internal fun CoreToLow.FunctionLowering.mutationBase(recv: CoreLValue, assign: CoreAssignStmt): LowValue {
     if (recv is CoreFieldLValue) {
         val outer = mutationBase(recv.receiver, assign)
-        // 槽读写按 8 字节槽序定址（被嵌套变异的字段必为对象槽）；无头对象走 raw 版本。
+        // 槽读写按 8 字节槽序定址（被嵌套变异的字段必为对象槽）；无头/堆按各自偏移。
         val structName = structNameOf(recv.receiver) ?: error("CoreToLow: 变异接收者不是 struct")
         val unit = ctx.fieldUnitOf(structName, recv.field)
         if (ctx.isIdentitySema(fieldSemaOf(recv.receiver, recv.field))) {

@@ -44,9 +44,9 @@ struct 参数按字段拆标量传递——**装箱点变分派点**。
 ## 3. 无头版本（f$raw，已实现）
 
 栈化的 identity struct 与 fun 闭包没有对象头；把它们借给用户函数时，被调必须有
-不需要对象头的版本——**参数是裸 payload/闭包指针，体内字段偏移从 0 起，槽访问与
-闭包拆解走 `rt_slot_obj_raw`/`rt_set_slot_obj_raw`/`rt_cow_slot_raw`/
-`rt_closure_fn_raw`/`rt_closure_env_raw`**。
+不需要对象头的版本——**参数是裸 payload/闭包指针，体内字段偏移从 0 起，槽读写与
+闭包拆解内联为固定偏移 GEP + load/store（写配合 retain/release），COW 仍走
+`rt_cow_slot_raw`**。
 
 - 候选（纯读安全集，`IdentityRawAnalysis`）：identity struct 参数允许字段读/写、
   `same`、纯丢弃、`Val` 转名、转发给另一个无头候选的对应参数；fun 参数允许
@@ -59,7 +59,7 @@ struct 参数按字段拆标量传递——**装箱点变分派点**。
   调用不产生版本、仍走原版；
 - 执行（`CoreToLow`）：`CoreProgram.rawFuns` 记录函数名 → `RawVersion` 列表；
   每个版本的 raw 参数签名换成 opaque 指针，`runRaw` 把对应绑定标成无头；体内
-  字段访问、MIXED 槽读写/COW、闭包拆解与调用点分派全部按无头通道下降；
+  字段访问、MIXED 槽读写/COW、闭包拆解与调用点分派全部按无头布局下降；
 - 分派：`lowerNamedCall` 根据实参中哪些无头类型位确实拿到无头句柄，匹配
   `indices` 完全相同的 `f$raw` 版本；无头实参集合与任何版本不匹配是编译期错误
   （判定与执行必须同源）。

@@ -176,8 +176,7 @@ internal fun CoreToLow.FunctionLowering.readMixedPayload(
 ): LV = when {
     // 引用判定走 isObjSema:flat variant 载荷是纯值,按标量槽读(下方分支)。
     ctx.isObjSema(payloadType) -> {
-        val loaded = builder.temp(objPtr)
-        callRt(loaded, "rt_slot_obj", listOf(v.value, ctx.oneI32))
+        val loaded = slotObjRead(v.value, 1)
         callRt(null, "rt_retain", listOf(loaded))
         borrowReceiver(v, scrutType)
         LV(loaded, true)

@@ -91,8 +91,7 @@ class LowClosureTest {
         )
         val main = fns.single { it.name == "main" }
         val cs = calls(main)
-        assertTrue("rt_closure_fn_raw" in cs)
-        assertTrue("rt_closure_env_raw" in cs)
+        assertTrue(cs.none { it?.startsWith("rt_closure_") == true }, "闭包 fn/env 应内联拆解:$cs")
         assertTrue(
             main.blocks.flatMap { it.instructions }.any { it is LowCallIndirect },
             "函数值调用应经 LowCallIndirect",

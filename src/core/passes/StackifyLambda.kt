@@ -11,8 +11,8 @@ import lumos.shared.identitySet
  * 调用"证明需要 CallFacts 的 CALL 画像；执行在 CoreToLow 的 lowerStackBind
  * CoreLambdaExpr 分支，标记同 [CoreBindStmt.stackSlot]）。
  *
- * 语义前提（无头栈闭包 `[fn, env, drop]`，无 Obj 头/伪头）：本帧间接调用走
- * rt_closure_fn_raw/env_raw；传给用户函数时走被调的 f$raw 无头版本。
+ * 语义前提（无头栈闭包 `[fn, env, drop]`，无 Obj 头/伪头）：本帧间接调用按
+ * 固定偏移内联拆出 fn/env；传给用户函数时走被调的 f$raw 无头版本。
  * 生存期：栈闭包在函数帧内，lambda 必须在当前帧存活期内被同步调用——使用白名单：
  * - 纯丢弃（表达式语句）；
  * - Val 转名 bind（槽直通，转名成员一并入集——别名经名字集合传递，

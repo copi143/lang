@@ -279,7 +279,7 @@ internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
         builder.emit(LowCast(typed, raw, LowType.Ptr(structTy), LowCastKind.BitCast))
         LV(typed, false)
     } else if (isObj(expr.type)) {
-        // obj 字段读取是借用；无头对象走 rt_slot_obj_raw。
+        // obj 字段读取是借用；无头/堆 MIXED 槽均内联 load。
         LV(slotObjRead(recv.value, slot.unit), false)
     } else {
         // 标量字段：按布局偏移取字段地址，类型化 load（真实宽度，无适配）。
@@ -557,7 +557,7 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
 internal fun CoreToLow.FunctionLowering.lowerDeref(expr: CoreDerefExpr): LV {
     val recvTy = expr.receiver.type
     if (recvTy is SemaType.Mut) {
-        // 身份盒读穿:单槽借用(标量按偏移取槽,obj 槽经 rt_slot_obj)。
+        // 身份盒读穿:单槽借用(标量按偏移取槽,obj 槽内联 load)。
         return boxSlotRead(lowerExpr(expr.receiver).value, recvTy.elem)
     }
     val ptrTy = recvTy as? SemaType.Ptr ?: error("CoreToLow: x[] 的接收者应已在 Check 限定为句柄")
@@ -1140,15 +1140,16 @@ internal fun CoreToLow.FunctionLowering.lowerTrustedCall(fnName: String, expr: C
     return lowerNamedCall(v.name, expr.args)
 }
 
-/** 函数值调用：闭包对象经运行时拆出 fn / env 后间接调用。 */
+/** 函数值调用：闭包对象按布局内联拆出 fn / env 后间接调用（无头栈闭包偏移 0/ptrBytes，
+ *  堆闭包在 Obj 头 16B 后的 payload 内，objFieldSlot 统一处理头偏移）。 */
 internal fun CoreToLow.FunctionLowering.lowerIndirectCall(expr: CoreCallExpr): LV {
     val fnSema = expr.callee.type as? SemaType.Fun ?: error("CoreToLow: 被调者不是函数：${expr.callee.type}")
     val closure = lowerExpr(expr.callee)
     val argVs = expr.args.map { lowerExpr(it) }
     val fnT = builder.temp(LowType.Ptr(null))
-    callRt(fnT, if (isHeaderless(closure.value)) "rt_closure_fn_raw" else "rt_closure_fn", listOf(closure.value))
+    builder.emit(LowLoad(fnT, objFieldSlot(closure.value, 0), LowType.Ptr(null), align = ctx.ptrBytes))
     val envT = builder.temp(LowType.Ptr(null))
-    callRt(envT, if (isHeaderless(closure.value)) "rt_closure_env_raw" else "rt_closure_env", listOf(closure.value))
+    builder.emit(LowLoad(envT, objFieldSlot(closure.value, ctx.ptrBytes), LowType.Ptr(null), align = ctx.ptrBytes))
     val retTy = ctx.lowTypeOf(fnSema.ret).takeUnless { it == LowI32 && fnSema.ret == SemaType.Unit }
     val result = retTy?.let { builder.temp(it) }
     builder.emit(

@@ -6,8 +6,8 @@ import kotlin.test.assertTrue
 
 /**
  * 非逃逸 identity struct 的栈化：身份语义（别名共享、字段写穿、same）在无头栈槽上
- * 与堆对象一致；传给用户函数时走被调的无头版本（f$raw），字段访问与相关运行时
- * 调用走无头布局/无头运行时版本；真正逃逸（返回/存储）的构造仍走标准 rt 堆对象。
+ * 与堆对象一致；传给用户函数时走被调的无头版本（f$raw），字段访问与闭包拆解按
+ * 无头布局内联（GEP/load/store + retain/release）；真正逃逸（返回/存储）的构造仍走标准 rt 堆对象。
  */
 class StackIdentityTest : LumosTest() {
     private fun llvm(src: String): String = Compiler().emitLlvm(src.trimIndent(), "test.lm")
@@ -56,8 +56,9 @@ class StackIdentityTest : LumosTest() {
         val body = mainBody(src)
         assertTrue("rt_new_mixed" !in body && "rt_new_record" !in body, "非逃逸 identity struct 不应堆分配:$body")
         assertTrue("i128" !in body, "栈化 MIXED identity struct 不应有伪头/对象头:$body")
-        assertTrue("rt_slot_obj_raw" in body, "无头对象字段读应走无头运行时版本:$body")
-        assertTrue("@rt_slot_obj(" !in body, "无头对象不应调用带对象头的 rt_slot_obj:$body")
+        assertTrue("rt_slot_obj" !in body && "rt_set_slot_obj" !in body, "字段读写应内联，不应调用槽访问运行时:$body")
+        assertTrue("getelementptr" in body, "无头字段访问应按固定偏移内联定址:$body")
+        assertTrue("@rt_retain(" in body && "@rt_release(" in body, "字段写应保留 retain/release 所有权动作:$body")
         this run src expect "1\ny\ny!\n"
     }
 
@@ -142,7 +143,7 @@ class StackIdentityTest : LumosTest() {
     }
 
     @Test
-    fun mixedIdentityPassedToFunctionUsesHeaderlessRuntime() {
+    fun mixedIdentityPassedToFunctionUsesHeaderlessLayout() {
         val src = """
             identity struct Tag { name: string }
             fun tagName(t: Tag) -> string { return t.name }
@@ -161,9 +162,10 @@ class StackIdentityTest : LumosTest() {
         val rename = LlvmText.function(ir, "fn_rename\$raw")
         assertTrue("rt_new_mixed" !in main && "i128" !in main, "无头 identity struct 不应堆分配/带对象头:$main")
         assertTrue("fn_tagName\$raw" in main && "fn_rename\$raw" in main, main)
-        assertTrue("rt_slot_obj_raw" in tagName, "无头读应走 rt_slot_obj_raw:$tagName")
-        assertTrue("rt_set_slot_obj_raw" in rename, "无头写应走 rt_set_slot_obj_raw:$rename")
-        assertTrue("@rt_slot_obj(" !in tagName && "@rt_set_slot_obj(" !in rename, "不应调用带对象头版本")
+        assertTrue("rt_slot_obj" !in tagName && "rt_set_slot_obj" !in tagName, "无头读应内联 load:$tagName")
+        assertTrue("rt_slot_obj" !in rename && "rt_set_slot_obj" !in rename, "无头写应内联 load/store:$rename")
+        assertTrue("getelementptr" in tagName && "getelementptr" in rename, "字段访问应按无头固定偏移定址")
+        assertTrue("@rt_retain(" in rename && "@rt_release(" in rename, "字段写应保留 retain/release:$rename")
         this run src expect "x\n5\nhello\n"
     }
 
@@ -220,7 +222,8 @@ class StackIdentityTest : LumosTest() {
         assertTrue("rt_new_record" !in main && "rt_new_closure" !in main && "i128" !in main, main)
         assertTrue("fn_apply\$raw0_1" in main, "identity 与栈闭包实参应共用双无头版本:$main")
         val apply = LlvmText.function(ir, "fn_apply\$raw0_1")
-        assertTrue("rt_closure_fn_raw" in apply && "rt_closure_env_raw" in apply, apply)
+        assertTrue("@rt_closure_fn" !in apply && "@rt_closure_env" !in apply, "闭包拆解应内联为固定偏移 load:$apply")
+        assertTrue("getelementptr" in apply, apply)
         this run src expect "6\n"
     }
 

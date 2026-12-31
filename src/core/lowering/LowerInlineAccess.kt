@@ -14,10 +14,11 @@ import lumos.ast.low.*
  * - MIXED 有 8B 头（低 4 位掩码），槽自 payload+8 起 8B 栅格；
  * - record 变体的 tag/payload 是 payload 内 i32 槽（4i）。
  *
- * 不在此列（rc 语义保留在 rt）：引用槽 rt_slot_obj/rt_set_slot_obj
- * （槽内 retain/release）、COW 族、clone/deep_eq。Obj* 恒非 null
+ * 常量槽序的 MIXED 对象槽读写也在此内联（无头对象槽在 base+unit*8，堆 MIXED
+ * 在 Obj 头+8B 掩码头后；写路径展开为 load 旧值 + retain + store + release）；
+ * COW 族、clone/deep_eq 与动态下标的数组访问仍走 rt。Obj* 恒非 null
  * （语言无空对象，C 侧 null 检查是防御），GEP 化不改变语言语义；
- * 收益是每次字段/tag 读写省一次 call，且 LLVM 的内存优化
+ * 收益是每次字段/tag/闭包访问省一次 call，且 LLVM 的内存优化
  * （CSE/SROA/load 拆分）从此可见载荷内存。
  */
 
@@ -45,24 +46,28 @@ internal fun CoreToLow.FunctionLowering.objFieldSlot(obj: LowValue, byteOffset: 
 internal fun CoreToLow.FunctionLowering.fieldAddr(obj: LowValue, structName: String, slot: FieldSlot): LowValue =
     objFieldSlot(obj, if (isHeaderless(obj)) ctx.stackFieldOffset(structName, slot) else slot.offset)
 
-/** 对象槽读：无头对象走 rt_slot_obj_raw（裸槽栅格，无掩码头）。 */
+/** MIXED 对象槽地址（常量槽序）：无头对象槽在 base+unit*8；堆 MIXED 槽在
+ *  Obj 头 16B + 8B 掩码头之后（payload+8+unit*8）。 */
+private fun CoreToLow.FunctionLowering.slotObjAddr(obj: LowValue, unit: Int): LowValue =
+    objFieldSlot(obj, if (isHeaderless(obj)) unit * 8 else 8 + unit * 8)
+
+/** 对象槽读（常量槽序）：直接 load 槽内 Obj*（借用，不 retain）。 */
 internal fun CoreToLow.FunctionLowering.slotObjRead(obj: LowValue, unit: Int): LowValue {
+    val addr = slotObjAddr(obj, unit)
     val t = builder.temp(objPtr)
-    if (isHeaderless(obj)) {
-        callRt(t, "rt_slot_obj_raw", listOf(obj, LowConstInt(unit.toLong(), LowI32)))
-    } else {
-        callRt(t, "rt_slot_obj", listOf(obj, LowConstInt(unit.toLong(), LowI32)))
-    }
+    builder.emit(LowLoad(t, addr, objPtr, align = ctx.ptrBytes))
     return t
 }
 
-/** 对象槽写：无头对象走 rt_set_slot_obj_raw（retain 新值 / release 旧值）。 */
+/** 对象槽写（常量槽序）：内联等价于 rt_set_slot_obj(_raw)——读旧值、retain 新值、
+ *  写槽、release 旧值。 */
 internal fun CoreToLow.FunctionLowering.slotObjSet(obj: LowValue, unit: Int, v: LowValue) {
-    if (isHeaderless(obj)) {
-        callRt(null, "rt_set_slot_obj_raw", listOf(obj, LowConstInt(unit.toLong(), LowI32), v))
-    } else {
-        callRt(null, "rt_set_slot_obj", listOf(obj, LowConstInt(unit.toLong(), LowI32), v))
-    }
+    val addr = slotObjAddr(obj, unit)
+    val old = builder.temp(objPtr)
+    builder.emit(LowLoad(old, addr, objPtr, align = ctx.ptrBytes))
+    retain(v, objPtr)
+    builder.emit(LowStore(addr, v, align = ctx.ptrBytes))
+    release(old, objPtr)
 }
 
 /** 对象槽 COW：无头对象走 rt_cow_slot_raw。 */

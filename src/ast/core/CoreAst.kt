@@ -68,7 +68,7 @@ data class CoreProgram(
      * 无头版本计划(identity struct / fun 闭包栈化配套;Versionize pass 填充):
      * 函数名 → 无头版本列表（每个版本记录哪些参数按无头布局传入）。CoreToLow
      * 为每个版本产生 `f$raw` 形态的函数(无头参数传裸 payload/闭包指针;函数体内
-     * 字段访问、闭包拆解与相关运行时调用走无头通道)。调用点由 lowerNamedCall
+     * 字段访问与闭包拆解按无头固定偏移内联)。调用点由 lowerNamedCall
      * 按实参的无头集合匹配对应版本。
      */
     val rawFuns: Map<String, List<RawVersion>> = emptyMap(),

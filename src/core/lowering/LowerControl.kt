@@ -300,8 +300,9 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
     }
 }
 
-/** struct 字段写:ffi struct 接收者走 GEP(无 COW);托管 struct 的对象字段经
- *  rt_set_slot_obj(8 字节槽序),ffi 字段逐字节复制,标量字段按布局偏移类型化 store。 */
+/** struct 字段写:ffi struct 接收者走 GEP(无 COW);托管 struct 的对象字段按
+ *  8 字节槽序固定偏移内联读写(写展开 retain/release),ffi 字段逐字节复制,
+ *  标量字段按布局偏移类型化 store。 */
 private fun CoreToLow.FunctionLowering.assignField(t: CoreFieldLValue, stmt: CoreAssignStmt) {
     val recvSema = lvalueSemaType(t.receiver)
     if (recvSema is SemaType.FfiStruct) {

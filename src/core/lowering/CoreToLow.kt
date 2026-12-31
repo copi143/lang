@@ -793,7 +793,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
     internal fun fieldSlot(structName: String, field: String): FieldSlot =
         structFieldSlots.getValue(structName)[structFieldIndex.getValue(structName).getValue(field)]
 
-    /** 对象字段在其 8 字节槽栅格中的槽序（掩码位序；rt_cow_slot / rt_slot_obj 用）。 */
+    /** 对象字段在其 8 字节槽栅格中的槽序（掩码位序；COW 与内联槽访问共用）。 */
     internal fun fieldUnitOf(structName: String, field: String): Int = fieldSlot(structName, field).unit
 
     /** MIXED 变体载荷占用的 8 字节单元数：对象 1；≤64 位标量 1；>64 位标量按 8 字节栅格取整。 */

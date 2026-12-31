@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
 /**
  * lambda 栈化（F1c，StackifyLambda 判定 + lowerStackBind 的 CoreLambdaExpr
  * 分支执行）：构造即被同帧调用的 lambda 走无头栈闭包（`[fn, env, drop]`，
- * 无对象头/伪头——间接调用走 rt_closure_*_raw，传给函数走 f$raw 无头版本）。
+ * 无对象头/伪头——间接调用按固定偏移内联拆出 fn/env，传给函数走 f$raw 无头版本）。
  * 零 rt_new_closure/calloc，零 rc 账目。同帧调用的两种形态：
  * - 本帧 callee 位直接调用（生存期安全的核心依据）；
  * - 实参传给 CALL 位被调（CallFacts 画像 ⊆ {CALL, DROPPED}——被调在
@@ -475,7 +475,8 @@ class StackLambdaTest : LumosTest() {
         val run = bodyOf(ir, "run\$raw")
         assertTrue("fn_apply\$raw" in run, run)
         val apply = bodyOf(ir, "apply\$raw")
-        assertTrue("rt_closure_fn_raw" in apply && "rt_closure_env_raw" in apply, apply)
+        assertTrue("@rt_closure_fn" !in apply && "@rt_closure_env" !in apply, "闭包拆解应内联为固定偏移 load:$apply")
+        assertTrue("getelementptr" in apply, apply)
         this run src expect "6\n"
     }
 }

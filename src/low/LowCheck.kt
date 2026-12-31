@@ -220,18 +220,25 @@ class LowCheck(private val module: LowModule) {
         else -> null
     }
 
-    /** alloca 槽寻址根：gep/cast 链归约到 alloca 结果 temp；参数根与对象 payload 根区分。 */
+    /** 槽寻址根：gep/cast/load 链归约到 alloca 槽或参数；基址无法归约的 gep
+     *  视为对象字段地址（COW 结果、调用返回的对象句柄等），其槽内引用由对象持有。 */
     private sealed interface SlotRoot {
         data class Slot(val pos: String) : SlotRoot
         data object Param : SlotRoot
+        data object Field : SlotRoot
         data object None : SlotRoot
     }
 
     private fun slotRootOf(v: LowValue, defInst: Map<Int, LowInst>): SlotRoot = when (v) {
         is LowTemp -> when (val d = defInst[v.id]) {
             is LowAlloca -> SlotRoot.Slot("t${v.id}")
-            is LowGep -> slotRootOf(d.base, defInst)
+            is LowGep -> when (val base = slotRootOf(d.base, defInst)) {
+                SlotRoot.None -> SlotRoot.Field
+                else -> base
+            }
             is LowCast -> slotRootOf(d.value, defInst)
+            // 槽内指针值再取字段/载荷地址（对象槽内联读写）：根的引用账目仍在槽侧。
+            is LowLoad -> slotRootOf(d.ptr, defInst)
             else -> SlotRoot.None
         }
 
@@ -244,7 +251,8 @@ class LowCheck(private val module: LowModule) {
      *
      * 产出位：`LowRetain` 目标、`LowClone`/`LowCow` 结果、返回指针/Result 的
      * 非借用调用（含间接调用）结果。派生位：alloca/inout 槽 load、env load、
-     * 函数参数。逃逸：store、env store、闭包捕获、br 实参、返回值。
+     * 函数参数，以及从槽内指针值经固定偏移 load 出的字段引用（对象槽内联写）。
+     * 逃逸：store、env store、闭包捕获、br 实参、返回值。
      *
      * 违规：release 无产出（借用释放）、同一路径二次释放、退出时仍有未逃逸
      * 产出位（泄漏）。槽级计数与支配树精确分析不在此范围。
@@ -433,7 +441,7 @@ class LowCheck(private val module: LowModule) {
                 is LowEnvStore -> escape(inst.value)
                 is LowStore -> escape(inst.value)
                 is LowLoad -> when (slotRootOf(inst.ptr, defInst)) {
-                    is SlotRoot.Slot, is SlotRoot.Param -> s.derived += "t${inst.result.id}"
+                    is SlotRoot.Slot, is SlotRoot.Param, is SlotRoot.Field -> s.derived += "t${inst.result.id}"
                     SlotRoot.None -> {}
                 }
 

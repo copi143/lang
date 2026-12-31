@@ -107,7 +107,7 @@ lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白
 （本帧 callee 位 / 无头 fun 参数位实参 / 纯丢弃 / 转名 / 转发给另一个无头
 fun 参数位）见 `src/core/passes/StackifyLambda.kt`；栈闭包是**无头**布局
 `[fn, env, drop]`（无 Obj 头/伪头，按指针宽度排列，32 位目标上偏移 0/4/8、
-块共 12 字节），本帧间接调用走 `rt_closure_fn_raw`/`rt_closure_env_raw`，
+块共 12 字节），本帧间接调用按固定偏移内联拆出 fn/env（GEP + load），
 传给函数时走被调的 `f$raw` 无头版本；v1 边界：全标量捕获（不含 `Result`——
 它带载荷引用，需要 drop 函数）、无非局部退出。栈上的 env 是与堆闭包同一布局的
 8 字节槽栅格。
