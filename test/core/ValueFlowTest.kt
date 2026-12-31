@@ -9,7 +9,7 @@ import kotlin.test.Test
  * 1. 比较与逻辑条件后的隐式版本收窄（if 早返回、then/else、&& / || / !、break / continue、
  *    变量与字面量双向比较、变量间比较、char / bool / 变体、派生 val 与 lambda 捕获）；
  * 2. var 在无循环直线与分支流里的自动 val 化（未改写、复合赋值链、算术/位运算、分支汇合、
- *    clamp、并行赋值），以及进入循环 / rw 实参 / pin / 未知赋值后的保守失效；
+ *    clamp、并行赋值），以及进入循环 / inout 实参 / pin / 未知赋值后的保守失效；
  * 3. 可靠性红线（条件内副作用改写、match 臂/守卫改写、载荷变体的 !=、整数溢出、带 break
  *    的 while、循环体写 for 循环变量、混合宽度比较、无约束取模的负余数）。
  */
@@ -633,13 +633,13 @@ class ValueFlowTest : LumosTest() {
         """ compile "match 表达式需要穷尽:未覆盖其余取值"
     }
 
-    // ========== 4. 可靠性红线（rw / pin / 表达式内改写 / 溢出 / 混合宽度） ==========
+    // ========== 4. 可靠性红线（inout / pin / 表达式内改写 / 溢出 / 混合宽度） ==========
 
-    // rw 实参（直线 / 循环内 / UFCS / 泛型）与 pin 必须令值域失效。
+    // inout 实参（直线 / 循环内 / UFCS / 泛型）与 pin 必须令值域失效。
     @Test
     fun rwArgAndPinInvalidateDomain() {
         this run """
-        act bump(rw n: i32) { n = n + 1 }
+        act bump(inout n: i32) { n = n + 1 }
         act main -> i32 {
             var x = 1
             bump(x)
@@ -651,7 +651,7 @@ class ValueFlowTest : LumosTest() {
         """ compile "match 表达式需要穷尽:未覆盖其余取值"
 
         this run """
-        act bump(rw n: i32) { n = n + 1 }
+        act bump(inout n: i32) { n = n + 1 }
         act f(n: i32) -> i32 {
             var x = 1
             var i = 0
@@ -672,7 +672,7 @@ class ValueFlowTest : LumosTest() {
         """ compile "match 表达式需要穷尽:未覆盖其余取值"
 
         this run """
-        act reset[T](rw a: T, v: T) { a = v }
+        act reset[T](inout a: T, v: T) { a = v }
         act main -> i32 {
             var x = 1
             reset(x, 2)

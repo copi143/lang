@@ -67,7 +67,7 @@ data class LowBlock(
 
 sealed interface LowInst
 
-/** 只在需要取地址、可变参数（var）或环境字段时使用。 */
+/** 只在需要取地址、可变局部（var）或环境字段时使用。 */
 data class LowAlloca(val result: LowTemp, val type: LowType, val name: String?) : LowInst
 enum class LowAtomicOrdering { Relaxed, Acquire, Release, AcqRel, SeqCst }
 enum class LowAtomicRmwOp { Xchg, Add, Sub }

@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
  * ValueFlow 桥接到 Core 层优化的端到端与 IR 锁定测试：
  * 1. 未写入的 var 在 Core 层自动降级为 Val（触发 Stackify / StackifyLambda / BoundsProve / @mem("stack")）；
  * 2. ValueFlow 区间接入 BoundsProve 消除定长数组 / array(k) / 数组字面量 / 归纳循环 / F3-D trusted 版本的边界检查；
- * 3. 可靠性红线：循环内重绑 var 数组、rw 实参缩容数组、下标子式重绑数组、mut([T]) 与上界超长下标均必须保留检查并 trap。
+ * 3. 可靠性红线：循环内重绑 var 数组、inout 实参缩容数组、下标子式重绑数组、mut([T]) 与上界超长下标均必须保留检查并 trap。
  */
 class ValueFlowCoreOptTest : LumosTest() {
 
@@ -72,10 +72,10 @@ class ValueFlowCoreOptTest : LumosTest() {
         this run src expect "7\n3\n11\n7\n10\n"
     }
 
-    // 通过泛型 rw 参数写入的 var 不得误降级为 Val。
+    // 通过泛型 inout 参数写入的 var 不得误降级为 Val。
     @Test
     fun genericRwWrittenVarStaysMutable() = this run """
-        act swap[T](rw a: T, rw b: T) {
+        act swap[T](inout a: T, inout b: T) {
             val t = a
             a = b
             b = t
@@ -243,9 +243,9 @@ class ValueFlowCoreOptTest : LumosTest() {
         }
         """ trap "index out of bounds"
 
-        // rw 实参把数组缩容：之后 xs[3] 必须 trap。
+        // inout 实参把数组缩容：之后 xs[3] 必须 trap。
         this runProc """
-        act shrink(rw a: [i32]) { a = array(1) }
+        act shrink(inout a: [i32]) { a = array(1) }
         act main -> i32 {
             var xs: [i32] = array(4)
             shrink(xs)

@@ -72,11 +72,11 @@ const val PROGRAM_CLASS = "Lm/Program"
 const val EQ = "lumos/jvm/rt/LmEq"
 
 /**
- * 写回参数:`rw`(inout)与 `var` 前缀的形参在运行时同律——调用方传单元素数组,被调方成功出口写回、
- * 失败出口丢弃(见 docs/result.md「运行时与回滚」)。
+ * 写回参数:`inout` 形参——调用方传单元素数组,被调方成功出口写回、
+ * 失败出口丢弃(见 docs/result.md「运行时与回滚」)。`var` 是局部副本，按普通值传递。
  */
 fun lumos.ast.core.CoreParam.writesBack(): Boolean =
-    kind == lumos.ast.BindKind.Inout || kind == lumos.ast.BindKind.Var
+    kind == lumos.ast.BindKind.Inout
 
 /** 函数接口签名与数组元素保持原样的基本形态(其余一律擦成 Object)。 */
 private val PRIMITIVES = hashSetOf("I", "J", "F", "D")
@@ -174,7 +174,7 @@ class JvmTypes(val program: CoreProgram, val units: JvmUnits = JvmUnits(emptyMap
 
     fun sigRet(t: SemaType?): String = if (retDesc(t) == "V") "V" else sigSlot(t!!)
 
-    /** 核心函数的 JVM 方法描述符：rw（inout）参数是调用方传入的单元素数组（事务性写回的单元）。 */
+    /** 核心函数的 JVM 方法描述符：inout 参数是调用方传入的单元素数组（事务性写回的单元）。 */
     fun methodDesc(params: List<lumos.ast.core.CoreParam>, ret: SemaType?): String {
         val sb = StringBuilder("(")
         for (p in params) {

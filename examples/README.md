@@ -13,7 +13,7 @@
 | `caesar.lm` | 函数、循环、字符串操作（凯撒加密） |
 | `chars.lm` | char 类型、码点、大小写转换 |
 | `compiletime.lm` | def 域编译期求值、顶层常量、内建纯函数 |
-| `infix.lm` | 中缀表达式求值器：struct 游标与 `rw` 参数、递归下降处理运算符优先级、`T or E` 错误恢复 |
+| `infix.lm` | 中缀表达式求值器：struct 游标与 `inout` 参数、递归下降处理运算符优先级、`T or E` 错误恢复 |
 | `rich.lm` | variant 声明与带载荷构造、match 模式、递归函数、bool 条件 |
 | `stats.lm` | 泛化数组 `[f64]`/`[char]`/`[bool]`：统计、词表、标志位 |
 | `walk.lm` | for-in 遍历：数组元素与 string 标量 |
@@ -42,7 +42,7 @@
 ### algorithms/ 算法与数据结构
 | 文件 | 特性 |
 |------|------|
-| `list.lm` | 手写列表 `ListI32`：`pub` 声明、`rw` 参数写回、方法式（UFCS）调用、值语义（拷贝后写入不外泄）、`prv` 私有函数 |
+| `list.lm` | 手写列表 `ListI32`：`pub` 声明、`inout` 参数写回、方法式（UFCS）调用、值语义（拷贝后写入不外泄）、`prv` 私有函数 |
 | `pal.lm` | 回文判断 |
 | `rpn.lm` | 逆波兰表达式求值 |
 | `search.lm` | 查找算法 |

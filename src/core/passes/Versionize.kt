@@ -312,7 +312,7 @@ class Versionize(private val program: CoreProgram) {
         for (fn in program.functions) {
             if (fn.isFfi || fn.memStack || fn.memLocal || fn.memRegion || '$' in fn.name) continue
             if (fn.name in flatNames) continue
-            // 全 Val(常量位 beta 归约的前提;var 位有回写/克隆语义不参与)。
+            // 全 Val(常量位 beta 归约的前提;inout 写回 / var 可变副本不参与)。
             if (fn.params.any { it.kind != BindKind.Val }) continue
 
             // 收集该函数全部调用点的常量实参(参数位 → 字面量列表)。
@@ -398,7 +398,7 @@ class Versionize(private val program: CoreProgram) {
         // lambda 体(NL/捕获)v1 排除。
         if (fn.containsLambda()) return emptyList()
 
-        // 全 Val(拆字段后无写回通道)。
+        // 全 Val(拆字段后无写回/可变副本通道)。
         if (fn.params.any { it.kind != BindKind.Val }) return emptyList()
         // 聚合参数与标量参数的分界。
         val idxs = mutableListOf<Int>()
@@ -476,7 +476,7 @@ private fun bindLen(value: CoreExpr, facts: LenFacts): BigInteger? =
  *   记录用收敛后的状态(不动点轮次静默记录,防未收敛状态误证)。体内有
  *   break/continue 时退出状态整体失效——break/continue 的中间态无法
  *   静态合并,v1 保守(循环内调用仍正常记录);
- * - **调用副作用**:实参名位于被调 **var(inout)形参**位 → 该名字事实
+ * - **调用副作用**:实参名位于被调 **inout 形参**位 → 该名字事实
  *   失效(被调可能重绑——实测 rebind 传播到调用方);未解析到本 program
  *   的被调(跨模块)与分发调用 → 全部名字实参失效;内置调用(print/len/
  *   array…)全 Val,无重绑通道,不失效;
@@ -686,7 +686,7 @@ private class LenFlow(
             val name = (arg as? CoreNameExpr)?.name ?: return@forEachIndexed
             // 未解析被调(跨模块)→ 该位一律按 inout 处理(保守)。
             val inout =
-                calleeFn == null || (calleeFn.params.getOrNull(i)?.kind == BindKind.Var || calleeFn.params.getOrNull(i)?.kind == BindKind.Inout)
+                calleeFn == null || calleeFn.params.getOrNull(i)?.kind == BindKind.Inout
             if (inout) out = out - name
         }
         return out

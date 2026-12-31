@@ -264,8 +264,8 @@ internal fun CoreToLow.FunctionLowering.releaseInoutLocalRefs() {
 }
 
 /**
- * var / mut 参数的提交：提交时释放调用方槽旧值并把本地当前值转移过去；
- * 不提交（var 的失败路径）则归还本地副本的引用。mut 的修改总是提交。
+ * inout 参数的提交：提交时释放调用方槽旧值并把本地当前值转移过去；
+ * 不提交（inout 的失败路径）则归还本地副本的引用。
  */
 internal fun CoreToLow.FunctionLowering.commitInout(success: Boolean) {
     for (p in inoutParams) {

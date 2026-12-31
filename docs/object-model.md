@@ -154,8 +154,8 @@ struct 的标量浮点字段仍按类型化 IEEE 比较；`def` 的聚合判等�
   retain 过的读出、move 出的槽值），用完负责 release；owned=false 是借用，
   生存期由持有者保证，不得 release。
 - 传参 borrow ABI：普通实参借用进被调方，owned 临时由**调用方**在调用后
-  release；var 参数传绑定槽地址（inout），被调方入口克隆（可失败）或 retain、
-  出口按失败/成功策略写回。
+  release；`inout` 参数传绑定槽地址（inout ABI），被调方入口克隆（可失败）或 retain、
+  出口按失败/成功策略写回；`var` 参数是局部副本，入口持有引用并按 COW 隔离，不写回。
 - 规则化模式（内建下降反复出现）：`rt_*_obj` 系内部 retain 新值 →
   owned 临时入槽后把多余的一份 release；终结块（terminate）之前先完成
   本块全部 release；跨基本块的值经 alloca 槽汇合（parse / as? 的

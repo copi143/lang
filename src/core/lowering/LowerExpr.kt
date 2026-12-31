@@ -1183,9 +1183,9 @@ internal fun CoreToLow.FunctionLowering.lowerIndirectCall(expr: CoreCallExpr): L
 }
 
 /**
- * 具名函数调用（含 UFCS）。inout 位传绑定槽地址（不求值）；普通位按 borrow ABI，
- * owned 临时在调用完成后释放（Result 走分支释放）。`recv` 为 UFCS 预求值的接收者
- * （完整 LV,pend 登记以它为准,不再二次求值实参表达式）。
+ * 具名函数调用（含 UFCS）。inout 位传绑定槽地址（不求值）；val/var 位按值
+ * （borrow ABI）求值，owned 临时在调用完成后释放（Result 走分支释放）。
+ * `recv` 为 UFCS 预求值的接收者（完整 LV,pend 登记以它为准,不再二次求值实参表达式）。
  */
 internal fun CoreToLow.FunctionLowering.lowerNamedCall(
     fnName: String,
@@ -1203,7 +1203,7 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
         } else {
             val p = sig.params.getOrNull(i)
             if (p != null && p.ownership == Ownership.Inout) {
-                val nameExpr = arg as? CoreNameExpr ?: error("CoreToLow: var/mut 实参必须是绑定")
+                val nameExpr = arg as? CoreNameExpr ?: error("CoreToLow: inout 实参必须是绑定")
                 slots[nameExpr.bindingSlot()] ?: error("CoreToLow: 未知绑定 ${nameExpr.name}")
             } else {
                 val v = lowerExpr(arg)

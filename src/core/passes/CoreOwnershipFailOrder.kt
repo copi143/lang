@@ -10,17 +10,17 @@ import java.util.IdentityHashMap
 /**
  * CoreOwnership 的失败回滚偏序投影（FailOrder）。
  *
- * 对每个返回 Result 且接收可写对象参数的 CoreFunction，判定写点与失败点
- * 的偏序：hasWrite（写 var 对象参数）/ hasFail / violation（写之后仍可能
+ * 对每个返回 Result 且接收 inout 对象参数的 CoreFunction，判定写点与失败点
+ * 的偏序：hasWrite（写 inout 对象参数）/ hasFail / violation（写之后仍可能
  * 失败的路径）。Acc 与共享工具在宿主 [CoreOwnership] 上。
  */
-/** 逐函数失败回滚计划：返回 Result 且接收可写对象参数的函数集。 */
+/** 逐函数失败回滚计划：返回 Result 且接收 inout 对象参数的函数集。 */
 internal fun CoreOwnership.failPlans(): Map<CoreFunction, Boolean> {
     val plans = IdentityHashMap<CoreFunction, Boolean>()
     for (coreFun in program.functions) {
         if (!coreNeedsFailPlan(coreFun, program.flat)) continue
         varObjParams =
-            coreFun.params.filter { (it.kind == BindKind.Var || it.kind == BindKind.Inout) && it.type.isObjType && !isFlatSema(it.type) }
+            coreFun.params.filter { it.kind == BindKind.Inout && it.type.isObjType && !isFlatSema(it.type) }
                 .map { it.name }.toSet()
         val acc = Acc()
         failBlock(coreFun.body, acc)
@@ -195,9 +195,9 @@ internal fun CoreOwnership.failCall(e: CoreCallExpr, acc: Acc) {
     if (fromSlot) return // 间接调用:实参已处理,不按全局函数投影(名字可能遮蔽同名全局函数)
     val fn = funDecls[name] ?: return
     val runtimeArgs = projectRuntimeArguments(fn, args, "CoreFailOrder")
-    // 把 var 对象参数传给其它函数的 var/mut 对象参数 = 对它的写
+    // 把 inout 对象参数传给其它函数的 inout 对象参数 = 对它的写
     fn.params.forEachIndexed { i, p ->
-        if (i >= runtimeArgs.size || p.kind == BindKind.Val || !p.type.isObjType || isFlatSema(p.type)) {
+        if (i >= runtimeArgs.size || p.kind != BindKind.Inout || !p.type.isObjType || isFlatSema(p.type)) {
             return@forEachIndexed
         }
         val a = unwrapCoreName(runtimeArgs[i].expr)

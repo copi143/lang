@@ -387,7 +387,7 @@ class JvmBackend(
     // ---------- 函数 ----------
 
     private fun genFunction(fn: CoreFunction) {
-        // env 隐式依赖在 Core 里已经是追加的 var 参数与调用点的隐式实参(与 rw 同一套写回 ABI),无需特殊处理。
+        // env 隐式依赖在 Core 里已经是追加的 inout 参数与调用点的隐式实参(同一套写回 ABI),无需特殊处理。
         // 函数进它所在文件的单元的程序类;体内的 lambda 类也落在那个单元。
         val unit = units.ofName(fn.name)
         val mv = programClassOf(unit).visitMethod(
@@ -481,8 +481,8 @@ class JvmBackend(
     /** 压入具名函数的函数值：适配器单例（接口类型引用）。 */
     fun adapterRef(mv: MethodVisitor, fnName: String, funType: SemaType.Fun) {
         val callee = functions[fnName] ?: throw JvmUnsupported("函数 `$fnName` 没有 JVM 实现（ffi 或运行时模块）")
-        if (callee.params.any { it.writesBack() }) throw JvmUnsupported("带 rw/var 参数的函数 `$fnName` 不能作为值")
-        // 带 env 依赖的函数作值同样不可(它有隐式的 var 参数,见上)。
+        if (callee.params.any { it.writesBack() }) throw JvmUnsupported("带 inout 参数的函数 `$fnName` 不能作为值")
+        // 带 env 依赖的函数作值同样不可(它有隐式的 inout 参数,见上)。
         val signature = types.funSignature(funType)
         val iface = fnInterface(signature)
         val internal = adapters.getOrPut(fnName) {

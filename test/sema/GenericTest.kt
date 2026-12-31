@@ -204,7 +204,7 @@ class GenericTest : LumosTest() {
         val core = Compiler().lowerToCore(
             """
             variant Err {bad}
-            fun choose[T](rw x: T) -> T or Err { return x }
+            fun choose[T](inout x: T) -> T or Err { return x }
             act main -> i32 {
                 var value = 5
                 print(choose(value) or 0)

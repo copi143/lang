@@ -80,7 +80,7 @@ flat 版本化的实现见 `src/core/passes/Stackify.kt` 与
 - 参数可借堆上对象（borrow 语义，读字段合法）；
 - 函数内新产生的一切在栈上：本地构造栈化（`Stackify`；带对象字段的 struct 经 `EscapeAnalysis` 判为不逃逸的小对象时同样栈化，对象字段在帧尾释放）、构造即传参
   走 flat 分派；
-- `var`/`rw` 对象参数的入口克隆是堆分配——点名拒绝。
+- `var`/`inout` 对象参数的入口克隆/COW 分配是堆分配——点名拒绝。
 
 ### 调用传播：约束驱动版本化
 
@@ -100,7 +100,7 @@ L_n 函数调用任何函数 g 时，**g 必须存在满足 L_n 约束的版本*
 被 flat 消解✓、**栈化 lambda**✓（F1c——本帧 callee 位调用或实参传给
 CALL 位被调的 lambda 走栈闭包，创建零堆）；未栈化构造、数组/Map 字面
 量、分配类内建（array/str/concat/push 等）、**逃逸 lambda**（白名单外
-的堆闭包）、未标注被调的普通调用、var 对象参数——全部✗点名。
+的堆闭包）、未标注被调的普通调用、`var`/`inout` 对象参数——全部✗点名。
 
 lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白名单
 （本帧 callee 位 / CALL 位实参 / 纯丢弃 / 转名）见

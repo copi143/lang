@@ -497,8 +497,8 @@ internal fun Check.nameExpr(expr: NameExpr): SemaType {
                     "签名含 int/sint/uint 的 def 是编译期专用函数，只能直接调用，不能作为函数值",
                 )
                 SemaType.Error
-            } else if (s.paramKinds.any { it != BindKind.Val }) {
-                diagnostics.error(Category.Unimplemented, expr.span, "带 var 参数的函数不能作为函数值")
+            } else if (s.paramKinds.any { it == BindKind.Inout }) {
+                diagnostics.error(Category.Unimplemented, expr.span, "带 inout 参数的函数不能作为函数值")
                 SemaType.Error
             } else if (s.type.params.any { it is SemaType.Mark } || s.type.ret is SemaType.Mark) {
                 diagnostics.error(Category.Unimplemented, expr.span, "带 mark 的函数不能作为函数值")

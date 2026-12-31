@@ -537,7 +537,7 @@ class AstBuilder internal constructor(
         }
         val paramName = names.last().text
         val (kind, explicitVal) = when (prefixName) {
-            "rw" -> BindKind.Inout to false
+            "inout" -> BindKind.Inout to false
             "var" -> BindKind.Var to false
             "val" -> BindKind.Val to true
             "ro", "wo" -> BindKind.Val to false

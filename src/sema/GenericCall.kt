@@ -18,6 +18,7 @@ import lumos.ast.Color
 import lumos.ast.ContractIdentity
 import lumos.ast.FunDecl
 import lumos.ast.FunSymbol
+import lumos.ast.LocalSymbol
 import lumos.ast.OrType
 import lumos.ast.ParamSymbol
 import lumos.ast.SemaType
@@ -194,10 +195,10 @@ internal fun Check.checkGenericFun(decl: FunDecl) {
                 val pty = decl.semaParams?.getOrNull(decl.params.indexOf(p)) ?: SemaType.Error
                 define(ParamSymbol(p.name, pty, p.kind), p.span)
             }
-            // env 声明位(@env):隐式可变参数,与具体函数同规则(checkFun 对称)。
+            // env 声明位(@env):隐式 inout 参数,与具体函数同规则(checkFun 对称)。
             for (dep in decl.envDeps) {
                 val bindName = dep.bindName ?: continue
-                define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
+                define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Inout), decl.span)
             }
             funBody(decl.body, currentReturn)
             materializePending()
@@ -344,11 +345,31 @@ internal fun Check.genericCall(
         ).also { it.declSpan = decl.span }
     }
     expr.args = args
-    // 非 val（rw/var）实参可能被被调方改写：令其值域失效并递增版本号。
+    // inout 实参可能被被调方写回：校验可写位置，令其值域失效并递增版本号。
+    // var 参数只是函数内局部副本，实参按普通表达式求值，不写回调用方。
     decl.params.forEachIndexed { i, p ->
-        if (p.kind != BindKind.Val) {
-            val arg = args.getOrNull(i)?.let(::unwrapGroup)
-            val sym = (arg as? NameExpr)?.symbol
+        if (p.kind == BindKind.Inout) {
+            val arg = args.getOrNull(i) ?: return@forEachIndexed
+            val name = unwrapGroup(arg)
+            if (name !is NameExpr) {
+                diagnostics.error(Category.Alias, arg.span, "inout 参数必须是变量名")
+                return@forEachIndexed
+            }
+            val sym = name.symbol
+            val writable = when (sym) {
+                is LocalSymbol -> sym.kind != BindKind.Val
+                is ParamSymbol -> sym.kind != BindKind.Val
+                else -> false
+            }
+            if (!writable) {
+                diagnostics.error(Category.Alias, arg.span, "inout 实参必须是可写绑定，不能传入 val 或常量")
+            }
+            if (sym != null && sym in pinned) {
+                diagnostics.error(
+                    Category.Alias, arg.span,
+                    "pin 作用域内禁止将 '${name.name}' 传给 inout 参数：地址必须保持稳定",
+                )
+            }
             if (sym != null) {
                 writtenSymbols += sym
                 invalidateSymbolFlow(sym)

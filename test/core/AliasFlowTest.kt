@@ -178,14 +178,14 @@ class AliasFlowTest : LumosTest() {
 
     @Test
     fun callWritebackInvalidatesAliasFacts() {
-        // var 指针/盒实参写回可能把调用方变量重绑到任意对象(甚至别名到其他
+        // inout 指针/盒实参写回可能把调用方变量重绑到任意对象(甚至别名到其他
         // 实参),调用后不能继续宣称任何精确别名组。
         val facts = exitFacts(
             CoreBindStmt(BindKind.Var, "a", CoreFlowTestUtils.mutNew(1, CoreFlowTestUtils.i32), CoreFlowTestUtils.span),
             CoreBindStmt(BindKind.Var, "b", CoreFlowTestUtils.mutNew(2, CoreFlowTestUtils.i32), CoreFlowTestUtils.span),
             callStmt(
                 "replace",
-                listOf(BindKind.Var, BindKind.Val),
+                listOf(BindKind.Inout, BindKind.Val),
                 listOf(
                     CoreFlowTestUtils.name("a", CoreFlowTestUtils.mutI32),
                     CoreFlowTestUtils.name("b", CoreFlowTestUtils.mutI32),
@@ -197,13 +197,13 @@ class AliasFlowTest : LumosTest() {
     }
 
     @Test
-    fun scalarVarCallKeepsAliasFacts() {
-        // 标量 var 参数写回不改变指针/盒别名关系,不应误清空事实。
+    fun scalarInoutCallKeepsAliasFacts() {
+        // 标量 inout 参数写回不改变指针/盒别名关系,不应误清空事实。
         val facts = exitFacts(
             CoreBindStmt(BindKind.Var, "a", CoreFlowTestUtils.mutNew(1, CoreFlowTestUtils.i32), CoreFlowTestUtils.span),
             CoreBindStmt(BindKind.Var, "b", CoreFlowTestUtils.mutNew(2, CoreFlowTestUtils.i32), CoreFlowTestUtils.span),
             CoreBindStmt(BindKind.Var, "k", CoreFlowTestUtils.intLit(0), CoreFlowTestUtils.span),
-            callStmt("bump", listOf(BindKind.Var), listOf(CoreFlowTestUtils.name("k", CoreFlowTestUtils.i32))),
+            callStmt("bump", listOf(BindKind.Inout), listOf(CoreFlowTestUtils.name("k", CoreFlowTestUtils.i32))),
         )
         assertEquals(setOf("a"), facts["a"])
         assertEquals(setOf("b"), facts["b"])

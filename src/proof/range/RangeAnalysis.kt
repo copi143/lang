@@ -515,7 +515,7 @@ private fun callMayWriteBack(expr: CoreCallExpr): Boolean {
     val callee = expr.callee as? CoreNameExpr
     return when (val sym = callee?.symbol) {
         is BuiltinSymbol -> false
-        is FunSymbol -> sym.paramKinds.isEmpty() || sym.paramKinds.any { it != BindKind.Val }
+        is FunSymbol -> sym.paramKinds.isEmpty() || sym.paramKinds.any { it == BindKind.Inout }
         else -> true
     }
 }

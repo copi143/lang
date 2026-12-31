@@ -845,8 +845,9 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         return Sig(
             params = coreFun.params.map { param ->
                 val ty = lowTypeOf(param.type)
-                // 普通 fun/act 的 var 参数传绑定槽地址（inout ABI：本地副本 + 条件回写）。
-                val effective = if (param.kind == BindKind.Var || param.kind == BindKind.Inout) LowType.Ptr(ty) else ty
+                // inout 参数传绑定槽地址（inout ABI：本地副本 + 条件回写）；
+                // var 是函数内局部副本，按普通值 ABI 传入。
+                val effective = if (param.kind == BindKind.Inout) LowType.Ptr(ty) else ty
                 LowParam(
                     name = param.name,
                     type = effective,
@@ -1052,7 +1053,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
          */
         internal val ownedScopes = ArrayDeque<MutableList<OwnedEntry>>()
 
-        /** var 参数的回写计划登记（见外层 InoutParam）。 */
+        /** inout 参数的回写计划登记（见外层 InoutParam）。 */
         internal val inoutParams = mutableListOf<InoutParam>()
 
         /*
@@ -1240,6 +1241,8 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
                 )
             }
             builder.position(builder.newLabel("entry"))
+            // 参数根的 owned 帧:var 参数按值副本持有的引用随函数退出释放。
+            ownedScopes.addLast(mutableListOf())
             coreFun.params.forEachIndexed(::prologueParam)
             // 推迟的 ffi 动态界视图参数:瘦指针参数包装成胖视图(界取链接参数槽)。
             deferredDynViewParams.forEach { (index, param) -> wrapDynViewParam(index, param) }
@@ -1285,8 +1288,10 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         /**
          * 单个具名函数参数的入口序言：
          * - `val` 参数按 borrow ABI 存入本地槽；
-         * - `var`/`mut` 参数是 inout——实参为调用方槽地址：本地槽装载后按
-         *   可失败 var 克隆 / 其余对象 retain 的规则接管，出口按失败/成功
+         * - `var` 参数按值 ABI 传入，在本地槽持有独立副本（对象/Result retain，
+         *   随函数退出释放；变异点经 COW 隔离调用方），不写回；
+         * - `inout` 参数——实参为调用方槽地址：本地槽装载后按
+         *   可失败 inout 克隆 / 其余对象 retain 的规则接管，出口按失败/成功
          *   策略写回（登记进 [inoutParams]）。
          * - ffi 带体(.lm 内嵌实现)的动态界视图参数 `&[T, n]` 推迟登记:ABI 瘦
          *   指针须在全体参数落槽后包装成胖视图(界取链接的长度参数槽)。
@@ -1301,22 +1306,30 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
                 return
             }
             val ty = lowTypeOf(param.type)
-            if (param.kind == BindKind.Val) {
+            if (param.kind == BindKind.Val || param.kind == BindKind.Var) {
                 val slot = builder.alloca(ty, param.name)
                 defineSlot(param.slotId!!, slot)
                 if (param.type is SemaType.FfiStruct) {
-                    // ffi struct val 参数按值语义快照:复制到本帧 alloca。
+                    // ffi struct 值参数按值语义快照:复制到本帧 alloca。
                     val structTy = (ty as LowType.Ptr).pointee as LowType.Struct
                     val mem = builder.alloca(structTy, "${param.name}.mem")
                     copyFfiBytes(structTy, LowParamRef(index, ty), mem)
                     builder.emit(LowStore(slot, mem))
+                } else if (param.kind == BindKind.Var) {
+                    // var 局部副本：按值语义持有传入引用（对象/Result retain），
+                    // 随函数退出释放；不写回调用方。
+                    val v = takeOwnership(LV(LowParamRef(index, ty), false), param.type)
+                    builder.emit(LowStore(slot, v))
+                    if (isObj(param.type) || param.type is SemaType.Or) {
+                        ownedScopes.last() += OwnedEntry.Binding(param.slotId!!, ty, param.type)
+                    }
                 } else {
                     builder.emit(LowStore(slot, LowParamRef(index, ty)))
                 }
                 return
             }
-            // 可失败函数的 var 对象参数入口克隆（变异独立于调用方，失败即丢弃，
-            // 这是 skip 免 COW 的前提）；其余对象参数 retain 共享（身份类型的写入经共享对象可见）。
+            // inout 参数：实参为调用方槽地址。可失败函数入口克隆对象（变异独立于
+            // 调用方，失败即丢弃，这是 skip 免 COW 的前提）；其余对象 retain 共享。
             val callerAddr = LowParamRef(index, LowType.Ptr(ty))
             val local = builder.alloca(ty, param.name)
             defineSlot(param.slotId!!, local)
@@ -1324,7 +1337,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
             builder.emit(LowLoad(loaded, callerAddr, ty))
             var v: LowValue = loaded
             if (isObj(param.type)) {
-                if ((param.kind == BindKind.Var || param.kind == BindKind.Inout) && sig.ret is LowType.Result) {
+                if (sig.ret is LowType.Result) {
                     val cloned = builder.temp(ty)
                     builder.emit(LowClone(cloned, loaded, ty))
                     v = cloned
@@ -1595,8 +1608,8 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
     }
 
     internal fun ownershipOf(kind: BindKind): Ownership = when (kind) {
-        BindKind.Val -> Ownership.Borrowed
-        BindKind.Var, BindKind.Inout -> Ownership.Inout
+        BindKind.Val, BindKind.Var -> Ownership.Borrowed
+        BindKind.Inout -> Ownership.Inout
     }
 
     internal fun isVoidType(type: SemaType): Boolean = type == SemaType.Unit || type is SemaType.Mark
@@ -1737,7 +1750,7 @@ internal class LoopFrame(
     var ctl: LowTemp? = null,
 )
 
-/** var 参数的回写计划：本地槽、调用方槽地址与提交策略。 */
+/** inout 参数的回写计划：本地槽、调用方槽地址与提交策略。 */
 internal class InoutParam(
     val name: String,
     /** 登记时的本地槽（shadowed 绑定不得干扰写回）。 */
@@ -1745,7 +1758,7 @@ internal class InoutParam(
     val callerAddr: LowValue,
     val ty: LowType,
     val sema: SemaType?,
-    /** mut 的修改在失败路径也提交；var 失败不提交。 */
+    /** mut 的修改在失败路径也提交；inout 失败不提交。 */
     val alwaysCommit: Boolean,
 )
 

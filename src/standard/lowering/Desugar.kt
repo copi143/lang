@@ -206,12 +206,12 @@ class Desugar(
             val paramPermissions = decl.params.map { p ->
                 p.annotations.filter { it.name in PERMISSION_MARKERS }.map { it.name }.toSet()
             }
-            // env 依赖追加为隐式 var 参数(inout ABI:调用方传槽地址,返回时提交——
+            // env 依赖追加为隐式 inout 参数(inout ABI:调用方传槽地址,返回时提交——
             // 嵌套调用的更新经逐级提交对调用方后续代码可见)。sourceParams 同步
             // 追加,保 projectRuntimeArguments 的三方对齐;调用点的隐式实参由
             // Check 回填在 CallExpr.envArgs。
             val envParams = decl.envDeps.map {
-                CoreParam(it.slotName, it.sema ?: SemaType.Struct(it.typeName), BindKind.Var)
+                CoreParam(it.slotName, it.sema ?: SemaType.Struct(it.typeName), BindKind.Inout)
             }
             CoreFunction(
                 genericParams = decl.genericParams,
@@ -1184,7 +1184,7 @@ class Desugar(
         } else CoreCallExpr(
             expr(expr.callee, functionFrame, lambdaFrame),
             // env 隐式实参(Check 推导 pass 回填):提供方槽按被调方 envDeps 序追加尾部,
-            // 与被调方签名追加的隐式 var 参数对齐。
+            // 与被调方签名追加的隐式 inout 参数对齐。
             expr.args.map { expr(it, functionFrame, lambdaFrame) } +
                 (expr.envArgs?.map { (slot, ty) ->
                     CoreNameExpr(slot, LocalSymbol(slot, ty, BindKind.Var), ty, false, expr.span)

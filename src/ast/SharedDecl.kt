@@ -242,7 +242,7 @@ data class FunDecl(
     /** JVM 绑定(Check 在无体 ffi 声明上按 @jvmStatic/@jvmMethod/@jvmNew 解析并回填);其余声明恒 null。 */
     var jvmBinding: JvmBinding? = null,
     /** env 依赖集(Check 回填):声明位(@env)在先,推断位(传递闭包)在后按类型名排序。
-     *  隐式 var 参数按此序追加进 Core 签名;空 = 零成本(与无 env 完全一致)。 */
+     *  隐式 inout 参数按此序追加进 Core 签名;空 = 零成本(与无 env 完全一致)。 */
     var envDeps: List<EnvDep> = emptyList(),
     /** @requires 前置条件表达式(Check 按类型回填,仅 @checked 的 fun/act 非空):
      *  Desugar 下降进 CoreFunction.requires。 */
@@ -300,7 +300,7 @@ data class Param(
     val annotations: List<Modifier> = emptyList(),
     /** 显式书写了 val 前缀(默认即 val,冗余),Check 阶段输出冗余警告。 */
     val explicitVal: Boolean = false,
-    /** 参数可变性前缀文本("rw"/"var"/"val"/"ro"/"wo"),用于 Check 阶段报错。 */
+    /** 参数可变性前缀文本("inout"/"var"/"val"/"ro"/"wo"),用于 Check 阶段报错。 */
     val paramPrefix: String? = null,
 ) : Node
 

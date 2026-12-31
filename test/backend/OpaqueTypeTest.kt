@@ -61,7 +61,7 @@ class OpaqueTypeTest : LumosTest() {
             // == 没有内容相等,只有 same。
             "fun f(a: Handle, b: Handle) -> bool {\n    return a == b\n}" to "身份类型没有内容相等:用 same(a, b) 比较是否同一对象",
             // 只收 val 参数:共享句柄的副本回写没有意义。
-            "fun f(rw h: Handle) {\n}" to "身份类型参数只收 val",
+            "fun f(inout h: Handle) {\n}" to "身份类型参数只收 val",
             // 编译期常量装不下运行期的句柄。
             "val h: Handle = Handle#{}" to "顶层 val 是编译期常量,身份类型(Handle)是运行时对象",
             // same 的两个实参必须是同一个不透明类型。

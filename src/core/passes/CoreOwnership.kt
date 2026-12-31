@@ -124,7 +124,7 @@ class CoreOwnership(internal val program: CoreProgram) {
     internal val loopExits = ArrayDeque<Pair<String?, Set<Int>>>()
     internal var loopDepth = 0
 
-    /** 失败计划所需的 var 对象参数名集（逐函数切换，原 CoreFailOrder 的通道）。 */
+    /** 失败计划所需的 inout 对象参数名集（逐函数切换，原 CoreFailOrder 的通道）。 */
     internal var varObjParams = setOf<String>()
 
     internal fun isFlatSema(ty: SemaType): Boolean = (ty as? SemaType.Struct)?.name in program.flat
@@ -391,12 +391,12 @@ class CoreOwnership(internal val program: CoreProgram) {
     // flat struct 是纯值，无 rc，不属于对象世界
     internal fun isTrackable(ty: SemaType): Boolean = isCoreTrackableType(ty, program.flat)
 
-    // 非 failable 收 var 对象参数的函数直接克隆；
+    // 非 failable 收 inout 对象参数的函数直接克隆；
     // failable 只有在「写之后不会失败」（无回滚压力）时才克隆唯一版本
     internal fun needsUniqueVariant(coreFun: CoreFunction): Boolean =
         coreNeedsUniqueVariant(coreFun, program.flat)
 
-    // 普通变体里 failable 的 var 对象参数：violation → 入口 rt_clone（天然唯一）；
+    // 普通变体里 failable 的 inout 对象参数：violation → 入口 rt_clone（天然唯一）；
     // 否则入口 rt_retain（共享计数以保失败时原对象不动）
     internal fun cloneAtEntry(coreFun: CoreFunction): Boolean =
         coreFun.failPlanViolation != false

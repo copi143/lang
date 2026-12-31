@@ -82,8 +82,9 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
   保证指针指向被钉对象的稳定存储。
 - **所有权**（详见下节不变量）：owned 按值语义接管、borrow 走 `LowRetain`、
   `CoreLastUse` move 位点直接转移；变异点按需 `LowCow`（`CoreUniq` skip 命中即免
-  复制）；`var`/`rw` 参数 inout ABI 传绑定槽地址（`LowType.Ptr(T)`），可失败 var 对象
-  参数入口 `LowClone`，成功提交 / 失败回滚按最外层 tag 决定。
+  复制）；`inout` 参数 inout ABI 传绑定槽地址（`LowType.Ptr(T)`），可失败 `inout` 对象
+  参数入口 `LowClone`，成功提交 / 失败回滚按最外层 tag 决定；`var` 参数是局部副本，
+  普通按值 ABI 传参，不写回。
 - **闭包**：lambda lifting 成独立低层函数（`env` 在 0 号参数），统一 `(env, params...)`
   ABI；entry 把捕获经 `LowEnvLoad` 快照进本地槽，嵌套捕获沿 entry 快照传递；创建点
   `LowClosureCreate`（对象捕获与 Result 载荷 retain，带引用的 lambda 生成 `drop(env)`）。
@@ -124,7 +125,7 @@ Core AST -> CoreToLow -> LowCheck -> LowToLlvm -> LLVM IR
 ## 当前边界
 
 - `CoreUniq` 的 uniqueCalls 调用特化未下降（skip 收敛后不再需要它维持正确性，属优化项）；
-- 非局部传播路径丢弃中间帧 `var` 写回；
+- 非局部传播路径丢弃中间帧 `inout` 写回；
 - 向量族节点已定义，`LowCheck` 校验与 `LowToLlvm` 翻译已实现；Core→Low 下降尚未产生向量指令（覆盖测试：`test/backend/VectorLoweringTest.kt`）。`InlineLambda` pass（强制内联与块复制重写）处于未实施状态。
 
 ## 目标
@@ -344,7 +345,7 @@ data object LowUnitValue : LowValue
 ```kotlin
 sealed interface LowInst
 
-/** 只在需要取地址、可变参数（var）、或环境字段时使用。 */
+/** 只在需要取地址、可变局部（var）、或环境字段时使用。 */
 data class LowAlloca(val result: LowTemp, val type: LowType, val name: String?) : LowInst
 data class LowLoad(val result: LowTemp, val ptr: LowValue, val type: LowType, val align: Int? = null) : LowInst
 data class LowStore(val ptr: LowValue, val value: LowValue, val align: Int? = null) : LowInst

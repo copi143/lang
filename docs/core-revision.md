@@ -108,28 +108,28 @@ b.x = 9
 
 ### 4.3 写回参数
 
-沿用 `var` 参数，调用点同步标注：
+写回参数使用 `inout` 前缀，调用点直接传绑定名（不加调用点标注）：
 
 ```text
-fun increment(var x: i32) -> Unit {
+fun increment(inout x: i32) -> Unit {
     x = x + 1
 }
 
 var n = 1
-increment(var n)
+increment(n)
 ```
 
-这是一个写回协议：读取调用前值、计算新值、正常成功返回时提交。不规定先复制还是原地执行。
+`var` 参数是函数内可重绑定的局部副本，不写回调用方；写回由 `inout` 承担。这是一个写回协议：读取调用前值、计算新值、正常成功返回时提交。不规定先复制还是原地执行。
 
 第一阶段只允许可静态识别的局部根绑定作为写回实参；字段和索引写回以路径不重叠证明为开放条件。
-`f(var x, var x)` 一律拒绝。同一根同时作为普通实参和写回实参同样拒绝，以简化借用保活规则。
-显式 `val old = x; f(old, var x)` 表达读取旧副本的意图。
+同一绑定重复作为 `inout` 实参（`f(x, x)`）一律拒绝。同一根同时作为普通实参和写回实参同样拒绝，以简化借用保活规则。
+显式 `val old = x; f(old, x)` 表达读取旧副本的意图。
 
 调用的普通实参从左到右求值，每个一次；发现与已保留写回位置冲突的实参计算，报错。
 整个调用包含实参求值、函数执行及提交，分析范围覆盖 callee 函数体与调用点求值。
 运行时 COW 缓冲相同与源语言中同一写回位置是两件事。
 
-当返回契约为 `T or E` 或返回类型为 `Result[T,E]` 时，所有 `var` 参数在外层 `ok` 路径一起提交，在外层 `err` 路径全部不提交。
+当返回契约为 `T or E` 或返回类型为 `Result[T,E]` 时，所有 `inout` 参数在外层 `ok` 路径一起提交，在外层 `err` 路径全部不提交。
 回滚范围是直接参数的浅层字段写入；经身份类型句柄的写入、I/O 与外部状态属于非事务性效果，准确边界见 [Result 使用说明](result.md)。
 此保证统一适用于 `fun`/`act`，与已经发生的身份写入或 I/O 效果相互独立。
 嵌套 Result 不自动压平，内部错误不改变外层成功判定。
@@ -141,11 +141,11 @@ increment(var n)
 
 | 函数 | 允许的可观察变化 | 允许返回 `T or E` / Result |
 |---|---|---|
-| `fun` | 仅签名明确列出的 `var` 输出，以及返回值 | 是 |
+| `fun` | 仅签名明确列出的 `inout` 输出，以及返回值 | 是 |
 | `act` | 上述变化，加 I/O、共享状态访问等外部效果 | 是 |
 
 `fun` 可以分配、修改局部普通值、递归及失败；`fun` 禁止读取时钟、随机源、可变全局状态或共享状态。
-`fun` 的签名列出全部可观察变化；带 `var` 的 `fun` 按签名约定写回，不带外部写回的 `fun` 按输入快照构成纯计算。
+`fun` 的签名列出全部可观察变化；带 `inout` 的 `fun` 按签名约定写回，不带外部写回的 `fun` 按输入快照构成纯计算。`var` 参数是局部副本，不属于外部输出。
 终止与 trap 行为由运行时契约定义。
 
 `fun` 可提升为相同参数模式和结果类型的 `act` 函数值；反向提升拒绝。提升保持写回保证。
@@ -250,7 +250,7 @@ Vec[i32 or ParseError]                      // 非法，改用 Vec[Result[...]]
 
 #### 4.5.4 回滚、效果与未处理结果
 
-`val r = wrap update(var data)` 中，update 失败仍不提交其 var 输出；wrap 只接住错误，不把失败变成成功。此后调用方恢复、传播或保存该 Result，都不重新决定这次调用的提交状态。
+`val r = wrap update(data)` 中，update 失败仍不提交其 `inout` 输出；wrap 只接住错误，不把失败变成成功。此后调用方恢复、传播或保存该 Result，都不重新决定这次调用的提交状态。
 
 Result 必须被消费：匹配、恢复、传播或显式交给处理函数；函数退出前未使用的 Result 是诊断。最外层无错误返回的 `main` 将错误映射为输出/退出码。这里“必须处理”是静态使用约束，业务正确性由程序逻辑保证。
 
@@ -322,7 +322,7 @@ lambda 参数显式标注类型，返回类型由所有 return 路径与尾表�
 - 非局部 return 的静态前提是**目标帧必然存活**：带 `return` 的 lambda 只能作为实参传给具名高阶函数（且该形参不得逃逸），或绑定到只被直接调用的局部 `val`；
 设计上可由调用点完整内联实现，展开后 return 即外层 return。
 lambda 可被存储（struct 字段、作为返回值、跨文件等）时构成独立函数体，只能 `leave` 退出，写 `return` 报编译错误。
-默认 LLVM 后端以静态逃逸检查加显式结果传播实现同一可观察语义，并在传播路径上完成清理和目标 `var` 参数写回；
+默认 LLVM 后端以静态逃逸检查加显式结果传播实现同一可观察语义，并在传播路径上完成清理和目标 `inout` 参数写回；
 当前唯一的 LLVM 后端即按此实现，其边界行为见 [Lambda 与函数值规定](lambda.md)。
 - 语法骨架相应增补：`statement ::= ... | "leave" [expr] SEP`。
 
@@ -358,7 +358,7 @@ RC 释放内存不等于在正确时间关闭文件、释放锁。
 `&T` 专门表示非空有效指针。低层原始地址使用 `*T`，读写经 unsafe/FFI 扩展；安全视图携带作用域和只读/可写能力。
 
 pin 只保证地址稳定，不能单独证明对象存活、对齐、初始化和无冲突访问。取得可写地址前必须建立普通值的独立性；
-作用域内禁止 COW 替换、扩容、移动、释放及地址逃逸。只允许已审查的 FFI 包装调用，不能因为被 pin 就信任任意 C 函数。当前实现已落地作用域冻结、不可逃逸、`var` 实参拒绝与 `leave`/返回逃逸检查；
+作用域内禁止 COW 替换、扩容、移动、释放及地址逃逸。只允许已审查的 FFI 包装调用，不能因为被 pin 就信任任意 C 函数。当前实现已落地作用域冻结、不可逃逸、`inout` 实参拒绝与 `leave`/返回逃逸检查；
 对象稳定性、嵌套 pin 与 C ABI 交互的完整规则处于设计阶段。
 
 核心语义与类型的最终位置（栈、region 或堆）解耦。第一版的安全借用引用只存在于作用域内，用户可书写的 lifetime 参数属于未选择方案（§15.8）。
@@ -457,14 +457,14 @@ atomicType  = path ["<" type {"," type} ">"]
             | "(" type ")" | "(" type "," type {"," type} ")"
             | ("fun" | "act") "(" [paramTypes] ")" "->" returnSpec
             | "[" constSize "]" atomicType ;
-paramTypes  = ["var"] type {"," ["var"] type} ;
+paramTypes  = ["val" | "var" | "inout"] type {"," ["val" | "var" | "inout"] type} ;
 path        = NAME {"::" NAME} ;
 block       = "{" {statement} [tailExpr] "}" ;
 statement   = ("val" | "var") NAME [":" type] "=" expr SEP
             | place "=" expr SEP | "return" [expr] SEP | "leave" [expr] SEP
             | "while" expr block | "break" SEP | "continue" SEP
             | expr SEP ;
-callArg     = expr | "var" place ;
+callArg     = expr ;
 wrapExpr    = "wrap" callOperand ;
 lambda      = "{" [params] "->" {statement} [tailExpr] "}" ;
 match       = "match" expr "{" {pattern "=>" expr SEP} "}" ;
@@ -474,7 +474,7 @@ pattern     = "_" | literal | NAME
 ```
 
 其中 lambda 第一阶段把 params 限制为 val 参数。
-带 var 的 lambda 以写回函数值 ABI 为开放前提。
+带 inout 的 lambda 以写回函数值 ABI 为开放前提。
 `expr` 包含调用、wrapExpr、构造、字段、下标、if、match、lambda、块和运算。
 `callOperand` 是调用表达式或其括号分组，另由类型检查限定为立即处理型调用。
 `place` 是可赋值位置的语法类，表达式形态由该类别限定。
@@ -501,20 +501,20 @@ pattern     = "_" | literal | NAME
 ```text
 enum Error { negative }
 
-fun append_checked(var xs: Vec[i32], n: i32) -> Unit or Error {
+fun append_checked(inout xs: Vec[i32], n: i32) -> Unit or Error {
     if n < 0 { fail Error::negative }
-    push(var xs, n)
+    push(xs, n)
     return ()
 }
 
 act main() -> i32 {
     var xs: Vec[i32] = vec_empty()
-    append_checked(var xs, 3) or {
+    append_checked(xs, 3) or {
         print("append failed")
         return 1
     }
     val old = xs
-    append_checked(var xs, 4) or {
+    append_checked(xs, 4) or {
         print("append failed")
         return 1
     }
@@ -533,8 +533,8 @@ act main() -> i32 {
 
 - 每种 flat/boxed 表示下，复制后修改对旧值不可见，包括嵌套对象。
 - 非最后使用借用、多实参嵌套调用、返回实参、字段保存及失败路径不会提前释放。
-- 多个 var 参数全部成功提交或全部失败保留；同根重叠拒绝。
-- act 失败保留 I/O 和身份写效果，同时不提交普通 var 输出。
+- 多个 `inout` 参数全部成功提交或全部失败保留；同根重叠拒绝。
+- act 失败保留 I/O 和身份写效果，同时不提交普通 `inout` 输出。
 - Result 恢复仅一次求值；Never 分支不导致错误的结果类型；嵌套 Result 不自动压平。
 - T or E 调用直接绑定、传参、返回、匹配或丢弃均被拒绝；or/wrap 后可进入相应普通值上下文。
 - 普通 Result 可以保存后使用 or；wrap 立即执行一次且不改变错误、写回和外部效果；冗余 wrap 被拒绝。

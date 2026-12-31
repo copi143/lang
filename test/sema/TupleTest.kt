@@ -92,7 +92,7 @@ class TupleTest : LumosTest() {
 
     @Test
     fun broadcastDoesNotDuplicateScalarEvaluation() = this run """
-    act next(rw n: i32) -> i32 {
+    act next(inout n: i32) -> i32 {
         n += 1
         return n
     }

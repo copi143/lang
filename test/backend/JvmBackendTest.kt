@@ -270,13 +270,13 @@ class JvmBackendTest {
         "-1\n1\n2\n8\n9\n8\n21\n",
         """
         variant Err { bad }
-        fun update(rw xs: [i32], rw n: i32, flag: i32) -> i32 or Err {
+        fun update(inout xs: [i32], inout n: i32, flag: i32) -> i32 or Err {
             xs[0] = 9
             n = 8
             if flag < 0 { return fail Err.bad }
             return n
         }
-        fun swap(rw a: i32, rw b: i32) { val t = a; a = b; b = t }
+        fun swap(inout a: i32, inout b: i32) { val t = a; a = b; b = t }
         act main -> i32 {
             var xs = array(1)
             xs[0] = 1

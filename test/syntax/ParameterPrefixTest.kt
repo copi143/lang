@@ -1,33 +1,27 @@
 package lumos
 
 import lumos.entry.Compiler
-import lumos.shared.diag.Category
 import lumos.shared.diag.CompileError
-import lumos.shared.diag.Diag
-import lumos.shared.diag.Diagnostic
-import lumos.shared.diag.LintSettings
 import lumos.shared.diag.Severity
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 /**
  * 参数可变性前缀测试：
- * - rw: 可读写副本(成功写回/失败回滚)，BindKind.Inout
- * - var: 可重绑定局部(已有语义)，BindKind.Var
- * - val: 只读副本(默认)，显式书写输出冗余警告，BindKind.Val
+ * - x / val: 只读副本（默认），BindKind.Val
+ * - var: 函数内可重绑定的局部副本，不写回调用方，BindKind.Var
+ * - inout: 可读写副本（成功写回/失败回滚），BindKind.Inout
  *
- * ro/wo 保留语法位置但 v1 未实现，应报编译错误。
- * def 函数只接受 val 参数。
- * 身份类型参数只收 val。
+ * 旧前缀 rw 已移除；ro/wo 保留语法位置但 v1 未实现，应报编译错误。
+ * def 函数只接受 val 参数；身份类型参数只收 val。
  */
 class ParameterPrefixTest : LumosTest() {
 
-    // ---------- rw 参数：写回与回滚 ----------
+    // ---------- inout 参数：写回与回滚 ----------
 
     @Test
-    fun rwScalarWriteback() = this run """
-    fun bump(rw n: i32) {
+    fun inoutScalarWriteback() = this run """
+    fun bump(inout n: i32) {
         n = n + 1
     }
     act main -> i32 {
@@ -39,9 +33,9 @@ class ParameterPrefixTest : LumosTest() {
     """ expect "2\n"
 
     @Test
-    fun rwObjectWriteback() = this run """
+    fun inoutObjectWriteback() = this run """
     struct Point { x: i32, y: i32 }
-    fun bump(rw p: Point) -> i32 {
+    fun bump(inout p: Point) -> i32 {
         p.x = p.x + 1
         return p.x
     }
@@ -55,10 +49,10 @@ class ParameterPrefixTest : LumosTest() {
     """ expect "2\n2\n"
 
     @Test
-    fun rwFailRollback() = this run """
+    fun inoutFailRollback() = this run """
     struct Point { x: i32, y: i32 }
     variant Err {boom}
-    fun bump(rw p: Point) -> i32 or Err {
+    fun bump(inout p: Point) -> i32 or Err {
         p.x = p.x + 1
         fail boom
     }
@@ -69,6 +63,140 @@ class ParameterPrefixTest : LumosTest() {
         return 0
     }
     """ expect "0\n1\n"
+
+    @Test
+    fun inoutRequiresWritableBinding() {
+        this run """
+        fun bump(inout n: i32) {
+            n = n + 1
+        }
+        act main -> i32 {
+            val x = 1
+            bump(x)
+            return 0
+        }
+        """ compile "inout 实参必须是可写绑定"
+    }
+
+    @Test
+    fun inoutParamFunctionValueRejected() {
+        this run """
+        fun bump(inout n: i32) -> i32 {
+            n = n + 1
+            return n
+        }
+        act main -> i32 {
+            val f = bump
+            return 0
+        }
+        """ compile "带 inout 参数的函数不能作为函数值"
+    }
+
+    @Test
+    fun rwPrefixRejected() {
+        this run """
+        fun bump(rw n: i32) {
+            n = n + 1
+        }
+        act main -> i32 { return 0 }
+        """ compile "未知参数前缀 'rw'"
+    }
+
+    // ---------- var 参数：局部副本，不写回 ----------
+
+    @Test
+    fun varParamScalarLocalCopy() = this run """
+    fun bump(var n: i32) -> i32 {
+        n = n + 1
+        return n
+    }
+    act main -> i32 {
+        var x = 1
+        val y = 4
+        print(bump(x))
+        print(x)
+        print(bump(y))
+        print(y)
+        print(bump(7))
+        return 0
+    }
+    """ expect "2\n1\n5\n4\n8\n"
+
+    @Test
+    fun varParamObjectMutationIsolated() = this run """
+    struct Point { x: i32, y: i32 }
+    fun bump(var p: Point) -> i32 {
+        p.x = p.x + 1
+        return p.x
+    }
+    act main -> i32 {
+        var p = Point#{ x: 1, y: 2 }
+        val q = p
+        print(bump(p))
+        print(p.x)
+        print(q.x)
+        return 0
+    }
+    """ expect "2\n1\n1\n"
+
+    @Test
+    fun varParamRebindIsolated() = this run """
+    struct Point { x: i32, y: i32 }
+    fun reset(var p: Point) -> i32 {
+        p = Point#{ x: 10, y: 20 }
+        return p.x
+    }
+    act main -> i32 {
+        var p = Point#{ x: 1, y: 2 }
+        print(reset(p))
+        print(p.x)
+        return 0
+    }
+    """ expect "10\n1\n"
+
+    @Test
+    fun varParamFailableFailureIsolated() = this run """
+    struct Point { x: i32, y: i32 }
+    variant Err {boom}
+    fun bump(var p: Point) -> i32 or Err {
+        p.x = 9
+        fail boom
+    }
+    act main -> i32 {
+        var p = Point#{ x: 1, y: 2 }
+        print(bump(p) or 0)
+        print(p.x)
+        return 0
+    }
+    """ expect "0\n1\n"
+
+    @Test
+    fun varParamCanBePassedToInout() = this run """
+    fun inc(inout n: i32) {
+        n = n + 1
+    }
+    fun local(var n: i32) -> i32 {
+        inc(n)
+        return n
+    }
+    act main -> i32 {
+        print(local(5))
+        return 0
+    }
+    """ expect "6\n"
+
+    @Test
+    fun varParamFunctionValueAllowed() = this run """
+    fun bump(var n: i32) -> i32 {
+        n = n + 1
+        return n
+    }
+    act main -> i32 {
+        val f = bump
+        print(f(4))
+        return 0
+    }
+    """ expect "5\n"
 
     // ---------- val 参数：只读，修改应报错 ----------
 
@@ -102,9 +230,9 @@ class ParameterPrefixTest : LumosTest() {
     // ---------- def 只接受 val 参数 ----------
 
     @Test
-    fun defOnlyAcceptsValParam() {
+    fun defOnlyAcceptsInoutParam() {
         this run """
-        def bump(rw n: i32) -> i32 { return n + 1 }
+        def bump(inout n: i32) -> i32 { return n + 1 }
         act main -> i32 { return 0 }
         """ compile "def 只接受 val 参数"
     }
@@ -132,7 +260,16 @@ class ParameterPrefixTest : LumosTest() {
     fun identityTypeOnlyVal() {
         this run """
         identity struct Cell { v: i32 }
-        fun bump(rw c: Cell) -> i32 { return c.v }
+        fun bump(inout c: Cell) -> i32 { return c.v }
+        act main -> i32 { return 0 }
+        """ compile "身份类型参数只收 val"
+    }
+
+    @Test
+    fun identityTypeRejectsVar() {
+        this run """
+        identity struct Cell { v: i32 }
+        fun bump(var c: Cell) -> i32 { return c.v }
         act main -> i32 { return 0 }
         """ compile "身份类型参数只收 val"
     }
@@ -165,21 +302,6 @@ class ParameterPrefixTest : LumosTest() {
         act main -> i32 { return 0 }
         """ compile "参数前缀 'wo' 在 v1 中未实现"
     }
-
-    // ---------- var 作为参数前缀仍可用（兼容性） ----------
-
-    @Test
-    fun varParamStillWorks() = this run """
-    fun bump(var n: i32) {
-        n = n + 1
-    }
-    act main -> i32 {
-        var x = 1
-        bump(x)
-        print(x)
-        return 0
-    }
-    """ expect "2\n"
 
     // ---------- 无效前缀：当作 val 但报错 ----------
 

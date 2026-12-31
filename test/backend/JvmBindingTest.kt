@@ -379,7 +379,7 @@ class JvmBindingTest : LumosTest() {
                 "@normal @jvmStatic(\"java.lang.Math\", \"abs\", \"(I)I\") @jvmNew(\"java.lang.StringBuilder\", \"()V\")\nffi fun f(x: i32) -> i32\nact main -> i32 {\n    return 0\n}",
             ),
         )
-        assertTrue("JVM 绑定的参数只收 val" in oneError("@normal @jvmStatic(\"java.lang.Math\", \"abs\", \"(I)I\")\nffi fun f(rw x: i32) -> i32\nact main -> i32 {\n    return 0\n}"))
+        assertTrue("JVM 绑定的参数只收 val" in oneError("@normal @jvmStatic(\"java.lang.Math\", \"abs\", \"(I)I\")\nffi fun f(inout x: i32) -> i32\nact main -> i32 {\n    return 0\n}"))
         assertTrue("JVM 绑定不支持 vararg 尾位" in oneError("@normal @jvmStatic(\"java.lang.Math\", \"max\", \"(II)I\")\nffi fun f(x: i32, ...: i32) -> i32\nact main -> i32 {\n    return 0\n}"))
     }
 

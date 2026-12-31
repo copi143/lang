@@ -1,6 +1,6 @@
 # lumos
 
-一门实验性编译型语言：值语义 struct、tagged union（variant）、数据表 enum、`Result[T, E]` 错误处理、lambda 与非局部退出、显式所有权（`val` / `var` / `rw` 参数）、
+一门实验性编译型语言：值语义 struct、tagged union（variant）、数据表 enum、`Result[T, E]` 错误处理、lambda 与非局部退出、显式所有权（`val` / `var` / `inout` 参数）、
 泛型与契约、use 文件模块（别名 / 可见性 prv·默认包内可见·pub / 通配 / 目录导入）。
 编译到 LLVM IR，自带小型 C 运行时（引用计数）；另一个后端直接生成 JVM 字节码（`--emit-jvm`）。
 
@@ -14,7 +14,7 @@
 - **标准库 std**：随编译器分发的普通依赖包，提供 syscall、I/O、文件、时间、文本、数学、集合、路径、格式化与随机数模块，见 [系统级编程](docs/system-programming.md) §6。
 - **错误处理**：`Result[T, E]` 可存储数据类型，返回位置的 `T or E` 要求调用方立即处理，`or`/`fail`/`as Result` 构成立即处理契约。
 - **lambda 与非局部退出**：捕获快照、颜色推断（fun/act）、`leave` 关键字、函数值存储/传参/返回/调用、非局部 `return`。
-- **显式所有权**：`val` / `var` / `rw` 参数，写回与回滚，末次使用分析（LastUse）、失败回滚（FailOrder）、唯一性数据流（Uniq）。
+- **显式所有权**：`val` / `var` / `inout` 参数（`val` 只读副本、`var` 函数内可重绑定局部副本、`inout` 事务性写回与回滚），末次使用分析（LastUse）、失败回滚（FailOrder）、唯一性数据流（Uniq）。
 - **编译期整数**：`int` / `sint` / `uint` 提供任意精度阶段计算；签名含这些类型的 `def` 强制编译期执行并消去，`as/to` 显式物化为定宽整数。
 - **三值逻辑**：`tribool` 取 `true` / `false` / `unknown`，`!`、`&&`、`||` 按 Kleene 三值逻辑运算，`match` 须覆盖全部三个值，见 [语言设计](docs/language-design.md)「类型与表达式」。
 - **泛型与契约**：混合单态化通道，泛型 fun/act 与泛型 struct，契约定义需求集，方法式调用解析到唯一身份或 `default` 行指定的默认身份，其余身份用限定式。

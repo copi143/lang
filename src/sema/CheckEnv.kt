@@ -13,7 +13,7 @@ import lumos.standard.ast.*
  *   绑定名是隐式参数）；块头 `@env { ... }` 与声明级注解合并；
  * - 间接依赖由本模块的推导 pass 求传递闭包（fixpoint，递归环安全）；
  * - 调用点提供方解析：with 遮蔽栈（内层优先）→ 当前函数自身依赖集；
- * - 穿参在 Desugar 复用 var 参数的 inout ABI（调用方传槽地址，返回时提交）。
+ * - 穿参在 Desugar 复用 inout 参数的 inout ABI（调用方传槽地址，返回时提交）。
  *
  * 时序：registerDecls 解析声明位 → 体检查记录全部直接调用边（含 with 栈
  * 快照）→ 体检查完毕后 fixpoint 推导 → 回头解析每个记录的调用点的提供方

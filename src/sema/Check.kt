@@ -568,7 +568,7 @@ class Check(
                     val pty = resolveType(p.type)
                     contractParams += p to pty
                     // 身份类型的参数边界:只收 val——传递即共享;
-                    // var 的事务性回滚对共享对象不成立;rw 的写回对共享对象也不成立。
+                    // var 的局部副本隔离对共享对象不成立;inout 的写回对共享对象也不成立。
                     if (identityType(pty) && p.kind != BindKind.Val) {
                         diagnostics.error(
                             Category.Alias, p.span,
@@ -582,8 +582,8 @@ class Check(
                             "参数前缀 '${p.paramPrefix}' 在 v1 中未实现"
                         )
                     }
-                    // 未知前缀：当作 val 处理但报错（防止用户误写 rw/var/val）
-                    if (p.paramPrefix != null && p.paramPrefix !in setOf("rw", "var", "val", "ro", "wo")) {
+                    // 未知前缀：当作 val 处理但报错（防止用户误写 inout/var/val）
+                    if (p.paramPrefix != null && p.paramPrefix !in setOf("inout", "var", "val", "ro", "wo")) {
                         diagnostics.error(
                             Category.Syntax, p.span,
                             "未知参数前缀 '${p.paramPrefix}'"
@@ -598,14 +598,14 @@ class Check(
                     }
                     define(ParamSymbol(p.name, pty, p.kind), p.span)
                 }
-                // env 声明位(@env):隐式可变参数——体内可指名读写(t.seed = ...),
+                // env 声明位(@env):隐式 inout 参数——体内可指名读写(t.seed = ...),
                 // 更新经 inout ABI 在返回时提交给调用方槽;推断位匿名号源不可指名。
                 for (dep in decl.envDeps) {
                     val bindName = dep.bindName ?: continue
-                    define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Var), decl.span)
+                    define(ParamSymbol(bindName, dep.sema ?: SemaType.Struct(dep.typeName), BindKind.Inout), decl.span)
                 }
                 // 契约条件作用域:参数全部按 val 绑定——条件只读,不能把参数传给
-                // rw/var 形参(现有可写绑定检查直接拒绝);独立作用域不影响函数体。
+                // inout 形参(现有可写绑定检查直接拒绝);独立作用域不影响函数体。
                 // 条件当作 fun 体内的表达式检查(所属函数是 act 时也一样):调用 act、写身份
                 // 对象、写指针目标都按 fun 的效果规则拒绝——条件在入口/出口检查时求值,
                 // 里面的副作用会真的发生(改掉调用方的变量、打印、改掉参数盒的内容)。
@@ -871,7 +871,7 @@ class Check(
     /** 布尔表达式求值结束时，为真 / 为假两条路径上的 [FlowState] 快照。 */
     internal val condStates = IdentityHashMap<StandardExpr, CondStates>()
 
-    /** 符号写入版本号（赋值 / rw 实参 / pin / 循环失效递增），用于识别同一表达式内发生的改写。 */
+    /** 符号写入版本号（赋值 / inout 实参 / pin / 循环失效递增），用于识别同一表达式内发生的改写。 */
     internal val domainVersion = IdentityHashMap<Symbol, Int>()
 
     /** 跨函数闭域返回摘要（computeFunReturnDomains 在 checkDecls 之前填充）。 */

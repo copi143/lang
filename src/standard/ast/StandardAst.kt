@@ -164,7 +164,7 @@ data class ContinueExpr(val label: String?, override val span: Span) : StandardE
     var crossesLambda: Boolean = false
 }
 
-/** `pin x { ... }` / `pin x = expr { ... }`：x 在块内冻结，禁止赋值/移动/释放/传给 var 参数/返回。
+/** `pin x { ... }` / `pin x = expr { ... }`：x 在块内冻结，禁止赋值/移动/释放/传给 inout 参数/返回。
  * `pin x` 钉住已有本地绑定或参数；`pin x = expr` 先在外层求值 expr，再新建块级绑定 x 并钉住其槽。
  * 块内 `x` 以指针视图使用，`&x.field` 仅在 pin 块内有效，不可逃逸。
  * 表达式值 = 块最后一条表达式语句的值（tailExpr），无则为 Unit。 */

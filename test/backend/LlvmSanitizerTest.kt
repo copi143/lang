@@ -40,7 +40,7 @@ class LlvmSanitizerTest {
             """
             struct Box {s: string, n: i32}
             variant Err {bad}
-            fun set(rw b: Box) -> i32 or Err {
+            fun set(inout b: Box) -> i32 or Err {
                 b.s = "new"
                 fail bad
             }
@@ -519,7 +519,7 @@ class LlvmSanitizerTest {
         runs(
             """
             variant Err {bad}
-            fun pick(rw g: fun (i32) -> i32, x: i32) -> i32 or Err {
+            fun pick(inout g: fun (i32) -> i32, x: i32) -> i32 or Err {
                 if x < 0 { fail bad }
                 return g(x)
             }

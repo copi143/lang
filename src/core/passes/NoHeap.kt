@@ -27,8 +27,8 @@ import lumos.shared.identitySet
  * 2. **分配可达性验证**（递归、带 visited）：local 函数体内每个分配形态
  *    逐一裁决——栈化构造✓、字符串字面量✓（静态 Obj 零分配）、flat 分派✓
  *    （递归验证被调体内）、escapeBox 装箱被 flat 消解✓/未消解✗、未栈化
- *    构造✗、数组/Map 字面量✗、分配类内建✗、闭包✗、var 对象参数（入口
- *    clone）✗。违规收集后一次抛出（CoreEval 的 bag 模式）。
+ *    构造✗、数组/Map 字面量✗、分配类内建✗、闭包✗、inout/var 对象参数（入口
+ *    clone/COW）✗。违规收集后一次抛出（CoreEval 的 bag 模式）。
  *
  * v1 裁决边界（保守）：local 函数对被调的普通（非 flat）调用要求被调自身
  * 也标注 @mem(local)——"未标注但整函数无堆"的静默证明通道留给后续
@@ -934,10 +934,10 @@ private class RegionEscapeCheck(
             }
         }.walkBlock(fn.body)
 
-        // v1 契约形态边界:var 对象参数的入口 clone 是堆分配。
+        // v1 契约形态边界:inout/var 对象参数需要入口克隆/COW 分配。
         fn.params.forEach { p ->
             if (p.kind != BindKind.Val && p.type.isObjTypeish) {
-                fail(fn.body.span, "$at var/mut 对象参数 ${p.name}(入口克隆分配)")
+                fail(fn.body.span, "$at inout/var 对象参数 ${p.name}(入口克隆/COW 分配)")
             }
         }
 

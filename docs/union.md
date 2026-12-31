@@ -99,7 +99,7 @@ act main -> i32 {
 - `as (A | B)` 的转换语义未定（只保证解析）；按成员取值只有 match。
 - 含类型参数的联合（`(T | Err)`）不支持（同泛型 variant）。
 - 成员本身是具名 variant 时按两级匹配：先按类型（`x: Io => …`），再按该 variant 的构造器。
-- `val`/`var` 绑定与参数位写 `T or E` 的既有纪律不变（RES-001 与硬错误），联合不受影响。
+- `val`/`var`/`inout` 绑定与参数位写 `T or E` 的既有纪律不变（RES-001 与硬错误），联合不受影响。
 
 验证：`./gradlew --offline test`。`test/sema/UnionTypeTest.kt` 覆盖上述规则与运行行为；
 ASan 覆盖见重型测试 `LlvmSanitizerTest.unionWideningIsCleanUnderAsan`（`./gradlew heavyTest --offline`）。

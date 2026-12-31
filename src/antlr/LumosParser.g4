@@ -125,10 +125,10 @@ constraint: qualifiedName (PLUS qualifiedName)*;
 paramList: LPAREN (param (COMMA param)*)? (COMMA ELLIPSIS (COLON type)?)? RPAREN;
 
 // 参数前缀：
-// - val 默认前缀
-// - var 函数内可换绑，无法影响外部
-// - rw 内部修改后随函数返回传递给外部
-// - 其余视为 val 保证函数类型正常解析，后续 pass 拒绝
+// - val 默认前缀（只读副本，不写回）
+// - var 函数内可重绑定的局部副本，不写回调用方
+// - inout 可读写副本，成功返回时写回、失败回滚
+// - 其余（含旧前缀 rw、未实现的 ro/wo）视为 val 保证函数类型正常解析，后续 pass 拒绝
 param: annotation* (VAL | VAR | NAME)? NAME COLON type;
 
 // 值类型或身份类型

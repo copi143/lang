@@ -6,7 +6,7 @@ import kotlin.test.Test
  * variant 可能性集合的全链路追踪（[lumos.sema.FunReturnFlow] + [lumos.sema.ValueFlow]）：
  * - 跨函数返回值（前向调用、自递归、互递归、函数内局部 var/循环、带载荷变体、非局部 return）；
  * - T or E / Result 的 ok 与 err 载荷变体集合（fail、or fail、自动失败传播、as Result、match 载荷）；
- * - 循环内改写的 variant 变量（有限构造器集合不动点、while 退出收窄、break/rw/遮蔽可靠性边界）；
+ * - 循环内改写的 variant 变量（有限构造器集合不动点、while 退出收窄、break/inout/遮蔽可靠性边界）；
  * - val 别名双向同步收窄；
  * - 非身份 struct / 元组字段里的 variant（构造、字段更新、字段比较细化、模式解构；identity struct 绝不追踪）；
  * - 局部 lambda 返回值集合与空 variant（`match e {}`）。
@@ -347,10 +347,10 @@ class VariantSetFlowTest : LumosTest() {
         act main -> i32 { print(badShadowParam(State.done, 1)); return 0 }
         """ compile "match 表达式需要穷尽:未覆盖 mid、done"
 
-        // 循环内经 rw 参数改写：必须保守退回全集。
+        // 循环内经 inout 参数改写：必须保守退回全集。
         this run """
         $decls
-        act finish(rw s: State) { s = State.done }
+        act finish(inout s: State) { s = State.done }
         act badRw(n: i32) -> i32 {
             var s = State.init
             for i in 0..n {

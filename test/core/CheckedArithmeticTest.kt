@@ -378,27 +378,27 @@ class CheckedArithmeticTest : LumosTest() {
 
     @Test
     fun contractConditionsBindParamsAsVal() {
-        // @requires/@ensures 条件内参数按 val 绑定:传给 rw/var 形参被现有可写绑定检查拒绝
-        val bump = "fun bump(rw x: i32) -> i32 { x = x + 1; return x }"
+        // @requires/@ensures 条件内参数按 val 绑定:传给 inout/var 形参被现有可写绑定检查拒绝
+        val bump = "fun bump(inout x: i32) -> i32 { x = x + 1; return x }"
         this run """
             $bump
             @checked
             @requires(bump(x) >= 0)
-            fun f(rw x: i32) -> i32 { return x }
-        """.trimIndent() compile "var 实参必须是可写绑定"
+            fun f(inout x: i32) -> i32 { return x }
+        """.trimIndent() compile "inout 实参必须是可写绑定"
         this run """
             $bump
             @checked
             @ensures(bump(x) >= 0)
-            fun f(rw x: i32) -> i32 { return x }
-        """.trimIndent() compile "var 实参必须是可写绑定"
-        // 纯条件照常通过,函数体内 rw 参数仍可写
+            fun f(inout x: i32) -> i32 { return x }
+        """.trimIndent() compile "inout 实参必须是可写绑定"
+        // 纯条件照常通过,函数体内 inout 参数仍可写
         val ok = """
             $bump
             @checked
             @requires(x >= 0)
             @ensures(result >= x)
-            fun f(rw x: i32) -> i32 { x = bump(x); return x }
+            fun f(inout x: i32) -> i32 { x = bump(x); return x }
             act main -> i32 { var v = 1; print(f(v)); return 0 }
         """.trimIndent()
         assertEquals("2\n", runProgram(ok))
@@ -1669,7 +1669,7 @@ class CheckedArithmeticTest : LumosTest() {
     @Test
     fun checkedInductionRejectsCallWriteback() {
         val src = """
-            fun flip(var x: i32) { x = 0 - x }
+            fun flip(inout x: i32) { x = 0 - x }
             @checked
             fun unstableFlip(a: [i32, 4], n: i32) -> i32 {
                 var b = a
@@ -1705,7 +1705,7 @@ class CheckedArithmeticTest : LumosTest() {
     @Test
     fun checkedInductionRejectsCallWritebackBound() {
         val src = """
-            fun bump(var x: i32) { x = x + 2 }
+            fun bump(inout x: i32) { x = x + 2 }
             @checked
             fun unstableBoundCall(a: [i32, 4]) -> i32 {
                 var b = a
@@ -1740,7 +1740,7 @@ class CheckedArithmeticTest : LumosTest() {
     @Test
     fun checkedInductionRejectsCallWritebackStep() {
         val src = """
-            fun flip(var x: i32) { x = 0 - x }
+            fun flip(inout x: i32) { x = 0 - x }
             @checked
             fun unstableStepWriteback(a: [i32, 10], n: i32) -> i32 {
                 var b = a
@@ -1812,7 +1812,7 @@ class CheckedArithmeticTest : LumosTest() {
     @Test
     fun checkedCallWritebackInvalidatesFacts() {
         val src = """
-            fun flip(var x: i32) { x = 0 - x }
+            fun flip(inout x: i32) { x = 0 - x }
             @checked
             fun straightWriteback(a: [i32, 4]) -> i32 {
                 var k = 1
@@ -2196,7 +2196,7 @@ class CheckedArithmeticTest : LumosTest() {
         // 仍按旧事实判定 invariant 成立,断言被错误消除。
         val sources = listOf(
             """
-            fun inc(var x: i32) { x = x + 1 }
+            fun inc(inout x: i32) { x = x + 1 }
             @checked
             fun f() -> i32 {
                 var x = 0
@@ -2208,7 +2208,7 @@ class CheckedArithmeticTest : LumosTest() {
             act main -> i32 { print(f()); return 0 }
             """,
             """
-            fun inc(var x: i32) -> i32 { x = x + 1; return x }
+            fun inc(inout x: i32) -> i32 { x = x + 1; return x }
             @checked
             fun f() -> i32 {
                 var x = 0
@@ -2243,7 +2243,7 @@ class CheckedArithmeticTest : LumosTest() {
     fun checkedBranchConditionWritebackInvalidatesNarrowing() {
         // else-if 条件调用写回 x=10 后,条件为真分支里 x 不再是 [.., 4]。
         val src = """
-            fun bump(var x: i32) -> bool { x = 10; return true }
+            fun bump(inout x: i32) -> bool { x = 10; return true }
             @checked
             fun f(a: [i32, 5], c: bool) -> i32 {
                 var x = 0
@@ -2279,7 +2279,7 @@ class CheckedArithmeticTest : LumosTest() {
             act main -> i32 { print(f()); return 0 }
             """,
             """
-            fun flip(var x: i32) -> bool { x = 10; return true }
+            fun flip(inout x: i32) -> bool { x = 10; return true }
             @checked
             fun f(a: [i32, 5]) -> i32 {
                 var x = 0
@@ -2292,7 +2292,7 @@ class CheckedArithmeticTest : LumosTest() {
             act main -> i32 { print(f(#[1, 2, 3, 4, 5])); return 0 }
             """,
             """
-            fun shrink(var arr: [i32]) { arr = array(2) }
+            fun shrink(inout arr: [i32]) { arr = array(2) }
             @checked
             fun f(c: bool) -> i32 {
                 var arr = array(5)
@@ -2313,7 +2313,7 @@ class CheckedArithmeticTest : LumosTest() {
         // 运行期越界,运行时检查必须还在。
         val sources = listOf(
             """
-            fun flip(var x: i32) { x = 10 }
+            fun flip(inout x: i32) { x = 10 }
             @checked
             fun f(a: [i32, 5]) -> i32 {
                 var x = 0
@@ -2444,7 +2444,7 @@ class CheckedArithmeticTest : LumosTest() {
     fun checkedInvariantRejectsConditionCallWriteback() {
         // 循环条件里的调用写回每轮都会改变变量,invariant 证明必须保守保留 assert。
         val src = """
-            fun flip(var x: i32) -> bool { x = 10; return true }
+            fun flip(inout x: i32) -> bool { x = 10; return true }
             @checked
             fun f() -> i32 {
                 var x = 0

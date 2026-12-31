@@ -271,7 +271,7 @@ internal fun Check.updateSymbolPayload(sym: Symbol, payload: PayloadDomains?, mu
     else payloadDomains.remove(key)
 }
 
-/** 失效一个符号的全部域（用于 rw 实参 / 未知整体写入）。 */
+/** 失效一个符号的全部域（用于 inout 实参 / 未知整体写入）。 */
 internal fun Check.invalidateSymbolFlow(sym: Symbol) {
     markDomainMutated(sym)
     val key = aliasKey(sym)
@@ -1116,7 +1116,7 @@ internal class LoopAssign(
     val localVals: Map<String, StandardExpr?>,
 )
 
-/** 循环内可能的写点分类：普通赋值（可求闭域不动点）、硬写（rw / 并行 / 复合 / pin）、字段写、pin。 */
+/** 循环内可能的写点分类：普通赋值（可求闭域不动点）、硬写（inout / 并行 / 复合 / pin）、字段写、pin。 */
 internal class LoopWrites(
     val simpleAssigns: Map<String, List<LoopAssign>>,
     val hardWrites: Set<String>,
@@ -1126,7 +1126,7 @@ internal class LoopWrites(
     val allWrittenNames: Set<String> get() = simpleAssigns.keys + hardWrites + pinnedNames
 }
 
-/** 进循环前扫描所有可能的写点：区分普通整变量赋值与 rw / pin / 复合 / 并行 / 字段写。 */
+/** 进循环前扫描所有可能的写点：区分普通整变量赋值与 inout / pin / 复合 / 并行 / 字段写。 */
 internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block, invariant: StandardExpr? = null): LoopWrites {
     val simpleAssigns = HashMap<String, MutableList<LoopAssign>>()
     val hardWrites = HashSet<String>()
@@ -1246,20 +1246,20 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block, invariant
                     when {
                         sym is BuiltinSymbol -> Unit
                         sym is FunSymbol -> {
-                            if (sym.paramKinds.any { it != BindKind.Val }) {
+                            if (sym.paramKinds.any { it == BindKind.Inout }) {
                                 val hasNamed = call.args.any { it is NamedArgExpr }
                                 if (hasNamed) {
                                     call.args.forEach { markArgWrite(it, locals) }
                                 } else {
                                     call.args.forEachIndexed { i, arg ->
-                                        if (sym.paramKinds.getOrNull(i) != BindKind.Val) markArgWrite(arg, locals)
+                                        if (sym.paramKinds.getOrNull(i) == BindKind.Inout) markArgWrite(arg, locals)
                                     }
                                 }
                             }
                         }
                         callee.name in genericFuns -> {
                             val decl = genericFuns[callee.name]!!
-                            if (decl.params.any { it.kind != BindKind.Val }) {
+                            if (decl.params.any { it.kind == BindKind.Inout }) {
                                 call.args.forEach { markArgWrite(it, locals) }
                             }
                         }
@@ -1270,8 +1270,8 @@ internal fun Check.collectLoopWrites(cond: StandardExpr?, body: Block, invariant
                     val sym = lookupQuiet(callee.field)
                     val allVal = when {
                         sym is BuiltinSymbol -> true
-                        sym is FunSymbol -> sym.paramKinds.all { it == BindKind.Val }
-                        callee.field in genericFuns -> genericFuns[callee.field]!!.params.all { it.kind == BindKind.Val }
+                        sym is FunSymbol -> sym.paramKinds.none { it == BindKind.Inout }
+                        callee.field in genericFuns -> genericFuns[callee.field]!!.params.none { it.kind == BindKind.Inout }
                         else -> false
                     }
                     if (!allVal) {
@@ -1605,7 +1605,7 @@ internal fun Check.provenIntRangeOf(e: StandardExpr): Pair<BigInteger, BigIntege
 }
 
 /**
- * 把作用域内从未被写入（无赋值、无 rw 实参、无 pin）的普通 `var` 绑定标记为 [BindStmt.effectivelyVal]，
+ * 把作用域内从未被写入（无赋值、无 inout 实参、无 pin）的普通 `var` 绑定标记为 [BindStmt.effectivelyVal]，
  * Desugar 据此产出 `BindKind.Val`，让 Stackify / StackifyLambda / BoundsProve / NoHeap 直接受益。
  * 必须在全部函数体与常量检查结束后调用（确保 [Check.writtenSymbols] 完整）。
  */

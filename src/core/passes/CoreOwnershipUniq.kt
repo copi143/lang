@@ -22,7 +22,7 @@ internal fun CoreOwnership.analyzeFun(coreFun: CoreFunction, varParamsUnique: Bo
     scopes.push()
     for (p in coreFun.params) {
         if (!isTrackable(p.type)) continue
-        val st = if ((p.kind == BindKind.Var || p.kind == BindKind.Inout) &&
+        val st = if (p.kind == BindKind.Inout &&
             (varParamsUnique || (failable && cloneAtEntry(coreFun)))
         ) State.Uniq else State.Shared
         scopes.define(p.name, st)
@@ -400,10 +400,10 @@ internal fun CoreOwnership.call(e: CoreCallExpr): Set<String>? {
     val provs = runtimeArgs.map { expr(it.expr) }
     // Result 可持有对象实参；即使返回值本身不是 Obj*，也会产生共享。
     val retObj = fn.retType?.isObjType == true || fn.retType.resultParts != null
-    val hasVarMutObjParam = fn.params.any { it.kind != BindKind.Val && it.type.isObjType }
-    // 所有 var 对象实参都可证唯一 → 可调用被调方的唯一变体
+    val hasInoutObjParam = fn.params.any { it.kind == BindKind.Inout && it.type.isObjType }
+    // 所有 inout 对象实参都可证唯一 → 可调用被调方的唯一变体（var 局部副本无写回通道）
     if (needsUniqueVariant(fn) && fn.params.withIndex().all { (i, p) ->
-            p.kind != BindKind.Var || !p.type.isObjType ||
+            p.kind != BindKind.Inout || !p.type.isObjType ||
                     unwrapCoreName(
                         runtimeArgs.getOrNull(i)?.expr ?: return@all false
                     )?.let { stateOf(it.name) == State.Uniq } == true
@@ -417,27 +417,29 @@ internal fun CoreOwnership.call(e: CoreCallExpr): Set<String>? {
         if (i >= runtimeArgs.size || !p.type.isObjType) return@forEachIndexed
         val arg = runtimeArgs[i].expr
         when (p.kind) {
-            BindKind.Val -> {
-                val mv = moved(arg)
-                if (mv != null) {
-                    // move 实参：所有权随调用转移，源死亡，不构成别名
-                    delete(mv.name)
-                    return@forEachIndexed
-                }
-                if (retObj || hasVarMutObjParam) provs[i]?.forEach(::markShared)
-                if (retObj) {
-                    val pr = provs[i]
-                    if (pr == null) unknown = true else result += pr
-                }
-            }
-
-            else -> {
+            BindKind.Inout -> {
                 if (retObj) {
                     val a = unwrapCoreName(arg)
                     if (a != null) {
                         result += a.name
                         markShared(a.name)
                     }
+                }
+            }
+
+            else -> {
+                // val 与 var 都按值传入：调用方实参不被写回；仅当被调返回对象
+                // 或含 inout 对象参数可能把实参别名带出时保守标记共享。
+                val mv = moved(arg)
+                if (mv != null) {
+                    // move 实参：所有权随调用转移，源死亡，不构成别名
+                    delete(mv.name)
+                    return@forEachIndexed
+                }
+                if (retObj || hasInoutObjParam) provs[i]?.forEach(::markShared)
+                if (retObj) {
+                    val pr = provs[i]
+                    if (pr == null) unknown = true else result += pr
                 }
             }
         }

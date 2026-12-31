@@ -24,8 +24,8 @@ class UnimplementedTest : LumosTest() {
         val cases = listOf(
             // 局部数组元素的字段写
             "$header act main() -> i32 {\n    var xs = #[S#{ v: 7 }]\n    xs[0].v = 9\n    print(xs[0].v)\n    return 0\n}",
-            // 经 rw 数组形参
-            """$header fun bump(rw xs: [S], i: i32) {
+            // 经 inout 数组形参
+            """$header fun bump(inout xs: [S], i: i32) {
     xs[i].v = xs[i].v + 1
 }
 act main() -> i32 {
@@ -50,7 +50,7 @@ act main() -> i32 {
     fun nestedElementIndexWriteIsRejected() {
         val cases = listOf(
             "act main() -> i32 {\n    var xss = #[#[1, 2]]\n    xss[0][0] = 9\n    print(xss[0][0])\n    return 0\n}",
-            """fun bump(rw xss: [[i32]]) {
+            """fun bump(inout xss: [[i32]]) {
     xss[0][0] = 9
 }
 act main() -> i32 {
@@ -93,7 +93,7 @@ act main() -> i32 {
         struct S {
             v: i32,
         }
-        fun bump(rw xs: [S], i: i32) {
+        fun bump(inout xs: [S], i: i32) {
             var e = xs[i]
             e.v = e.v + 1
             xs[i] = e

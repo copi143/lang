@@ -382,7 +382,7 @@ internal fun Check.paramEscapes(decl: FunDecl, index: Int): Boolean {
 
 private fun Check.escapeFactsOf(key: ParamKey): EscapeFacts {
     val param = funDeclsByName[key.name]?.params?.getOrNull(key.index)
-    // 可写形参(rw / var)可能被重绑:按直接逃逸处理。
+    // 非 val 形参(var 局部副本 / inout 写回)可能被重绑:按直接逃逸处理(保守)。
     if (param == null || param.kind != BindKind.Val) return EscapeFacts(direct = true, forwards = emptySet())
     val scan = EscapeScan(this, param.name)
     scan.scanBlock(funDeclsByName.getValue(key.name).body)

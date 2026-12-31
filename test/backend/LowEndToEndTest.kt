@@ -68,7 +68,7 @@ class LowEndToEndTest : LumosTest() {
                 """
                 struct Box { n: [i32],
                     len: i32 }
-                fun put(rw b: Box, x: i32) {
+                fun put(inout b: Box, x: i32) {
                     b.n[b.len] = x
                     b.len = b.len + 1
                 }
@@ -194,7 +194,7 @@ class LowEndToEndTest : LumosTest() {
                     name: string }
                 variant Err {boom}
                 act run(f: act() -> unit) -> unit { f() }
-                act bump(rw p: Point) -> i32 or Err {
+                act bump(inout p: Point) -> i32 or Err {
                     p.x = p.x + 10
                     p.name = "b"
                     val n = p.x
@@ -263,7 +263,7 @@ class LowEndToEndTest : LumosTest() {
                     name: string }
                 variant Err {boom}
                 act run(f: act() -> unit) -> unit { f() }
-                act bump(rw p: Point) -> i32 or Err {
+                act bump(inout p: Point) -> i32 or Err {
                     val local = p.name
                     p.x = p.x + 10
                     p.name = "b"

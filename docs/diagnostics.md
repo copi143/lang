@@ -31,7 +31,7 @@
 | TYP | 类型 | 219 | 匹配、转换、数值域、伪类型、FFI 类型通道、联合类型(内部以 slug 命名空间细分,如 `type/ffi-*`) |
 | EFF | 效果 | 15 | fun/act 颜色、能力域、env、短路门、兄弟效果(中心化发射位一地多种) |
 | RES | 错误处理 | 26 | or/Result/fail/as Result 契约;`T or E` 绑定标注 lint(RES-001,默认 Error 维持拦截) |
-| ALI | 别名 | 24 | val/var/COW、重叠读写、写回 |
+| ALI | 别名 | 24 | val/var/inout/COW、重叠读写、写回 |
 | CHR | 字符 | 2 | char/string 标量模型 |
 | LIM | 未实现 | 81 | 核心子集边界点名——状态段:实现落地后条目迁出到领域段,编号废弃留空 |
 

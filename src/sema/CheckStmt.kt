@@ -235,7 +235,7 @@ internal fun Check.rejectPinnedEscape(value: StandardExpr?, span: Span, verb: St
     }
 }
 
-/** 纯调用作为语句:仅当是 act、ffi fun 或带非 val 参数( inout 有副作用)时放行。 */
+/** 纯调用作为语句:仅当是 act、ffi fun 或带 inout 参数(写回有副作用)时放行。 */
 internal fun Check.checkUnusedCall(call: CallExpr) {
     val sym = when (val c = call.callee) {
         // 泛型调用会把 callee 改写为带合成 FunSymbol 的名字；优先复用该符号，
@@ -247,7 +247,7 @@ internal fun Check.checkUnusedCall(call: CallExpr) {
         is FunSymbol -> {
             // ffi 外部函数忽略返回值是合理的(C 语言惯例)
             if (sym.isFfi) Unit
-            else if (sym.type.color != Color.Act && sym.paramKinds.all { it == BindKind.Val }) {
+            else if (sym.type.color != Color.Act && sym.paramKinds.none { it == BindKind.Inout }) {
                 diagnostics.error(
                     Category.Effect, call.span, "函数调用结果未被使用：无副作用的操作不能作为语句"
                 )

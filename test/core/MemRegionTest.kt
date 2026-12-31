@@ -309,7 +309,7 @@ class MemRegionTest : LumosTest() {
         rejects(
             """
             @mem("region")
-            fun leakStr(rw out: [string], tag: string) -> i32 {
+            fun leakStr(inout out: [string], tag: string) -> i32 {
                 var s = "X" + tag + "Y"
                 out[0] = s
                 return 1
@@ -385,7 +385,7 @@ class MemRegionTest : LumosTest() {
         rejects(
             """
             @mem("region")
-            fun fill(rw out: [string], tag: string) -> i32 {
+            fun fill(inout out: [string], tag: string) -> i32 {
                 var s = ""
                 var i = 0
                 while i < 2 {
@@ -417,7 +417,7 @@ class MemRegionTest : LumosTest() {
         rejects(
             """
             @mem("region")
-            fun leakElem(rw out: [string], tag: string) -> i32 {
+            fun leakElem(inout out: [string], tag: string) -> i32 {
                 var xs: [string] = array(2)
                 xs[0] = "X" + tag + "Y"
                 out[0] = xs[0]
@@ -483,7 +483,7 @@ class MemRegionTest : LumosTest() {
         // 管 be/holdBind,taint(穿透写)不可擦。
         this run """
             @mem("region")
-            fun f(tag: string, rw out: [string]) -> i32 {
+            fun f(tag: string, inout out: [string]) -> i32 {
                 var s = tag
                 if tag == "a" { var s = "A" + tag }
                 out[0] = s
@@ -527,7 +527,7 @@ class MemRegionTest : LumosTest() {
         // 无 @mem("region")——lowerToCore 跑全管道(含 NoHeap 验证会先抛诊断);
         // 事实层测试要的是 escape check 之前的树(NoHeap 只验证不改结构)。
         val src = """
-            fun fill(rw out: [string], tag: string) -> i32 {
+            fun fill(inout out: [string], tag: string) -> i32 {
                 var s = ""
                 var i = 0
                 while i < 2 {
@@ -595,7 +595,7 @@ class MemRegionTest : LumosTest() {
         // rt_region_materialize 不发射 → 外部容器拿到悬垂 region 指针。
         val src = """
             @mem("region")
-            fun fill(rw out: [[i32]], n: i32) -> i32 {
+            fun fill(inout out: [[i32]], n: i32) -> i32 {
                 var xs = array(n)
                 xs[0] = n
                 var ys = array(n)

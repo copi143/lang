@@ -3,7 +3,7 @@ package lumos.core.lowering
 /**
  * P4 非局部退出（FunctionLowering 扩展）：目标函数的 NlRet 帧分配、lambda 内
  * return / fail 写目标帧（lowerNonLocalExit）、每个调用点后的传播检查
- * （propagationCheck）与目标帧消费（按 Result ok 位提交 / 回滚 var 写回）。
+ * （propagationCheck）与目标帧消费（按 Result ok 位提交 / 回滚 inout 写回）。
  * 程序级状态经 `ctx` 访问。
  */
 
@@ -96,7 +96,7 @@ internal fun CoreToLow.FunctionLowering.regionTeardown() {
 /**
  * 调用点传播检查（程序含非局部 lambda 时在每个直接 / 间接调用后）：
  * pending 未置则继续；本帧命中（NlRet.pending=1）则消费并返回真实结果；
- * 否则丢弃 var 写回、释放本地、返回零值继续上抛。
+ * 否则丢弃 inout 写回、释放本地、返回零值继续上抛。
  */
 internal fun CoreToLow.FunctionLowering.propagationCheck(
     pend: List<Pair<LowValue, SemaType>> = emptyList(),

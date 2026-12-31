@@ -55,18 +55,18 @@ internal class CheckedArithmetic(
     /** 被调方契约表:@ensures 传播只在被调方是 @checked(出口被验证)时可信。 */
     private val functionTable = program.functions.associateBy { it.name }
 
-    /** 函数名 → 各形参是否非 Val(rw / var 实参可写回重绑,归纳守卫按重绑对待)。 */
-    private val nonValParamFlags: Map<String, List<Boolean>> =
-        program.functions.associate { fn -> fn.name to fn.params.map { it.kind != BindKind.Val } }
+    /** 函数名 → 各形参是否 inout(inout 实参可写回重绑,归纳守卫按重绑对待)。 */
+    private val inoutParamFlags: Map<String, List<Boolean>> =
+        program.functions.associate { fn -> fn.name to fn.params.map { it.kind == BindKind.Inout } }
 
-    /** 调用中传给 rw/var 形参的裸名实参(被调方成功时写回——值在调用点变化,
+    /** 调用中传给 inout 形参的裸名实参(被调方成功时写回——值在调用点变化,
      *  对归纳守卫计为重绑;与 BoundsProve 的 callWrittenArgNames 同口径)。 */
     private fun callWrittenArgNames(call: CoreCallExpr): List<String> {
         val callee = call.callee as? CoreNameExpr ?: return emptyList()
         val flags = when (val sym = callee.symbol) {
-            is FunSymbol -> sym.paramKinds.takeIf { it.isNotEmpty() }?.map { it != BindKind.Val }
-                ?: nonValParamFlags[callee.name] ?: return emptyList()
-            null -> nonValParamFlags[callee.name] ?: return emptyList()
+            is FunSymbol -> sym.paramKinds.takeIf { it.isNotEmpty() }?.map { it == BindKind.Inout }
+                ?: inoutParamFlags[callee.name] ?: return emptyList()
+            null -> inoutParamFlags[callee.name] ?: return emptyList()
             else -> return emptyList()
         }
         if (flags.none { it }) return emptyList()
@@ -1109,7 +1109,7 @@ internal class CheckedArithmetic(
      * 共享:恰好绑定一次的单赋值绑定(ANF 临时、块内 val)可递归解析到绑定
      * 值;同名多绑定(兄弟作用域遮蔽)无法归值,一律拒绝解析。
      *
-     * 「改写」含调用写回:传给 rw/var 形参的裸名实参被调方成功时写回,值
+     * 「改写」含调用写回:传给 inout 形参的裸名实参被调方成功时写回,值
      * 在调用点变化而无赋值语句——写回名字计入 assigned(步长守卫),写回
      * 循环变量本身则单调性被任意跳跃破坏,直接 NonMonotonic。
      */
@@ -1283,7 +1283,7 @@ internal class CheckedArithmetic(
     }
 
     /** 循环域(cond、body 与 step,含嵌套块/分支)内被整体重绑的名字集合:裸名
-     *  赋值目标,或调用写回(传给 rw/var 形参的裸名实参——被调方成功时写回,
+     *  赋值目标,或调用写回(传给 inout 形参的裸名实参——被调方成功时写回,
      *  值在调用点变化而无赋值语句)。条件界的稳定性守卫与循环后的事实恢复
      *  以此为准(cond 每轮求值,其中的写回同样使事实跨迭代失效)。 */
     private fun rebindsIn(stmt: CoreWhileStmt): Set<String> {
@@ -1516,7 +1516,7 @@ internal class CheckedArithmetic(
     }
 
     /**
-     * 调用写回失效:传给 rw/var 形参的裸名实参被调方成功时写回(失败路径的
+     * 调用写回失效:传给 inout 形参的裸名实参被调方成功时写回(失败路径的
      * 回滚静态不可分辨),值可任意变化——调用点即失效该名字的事实(值域全域、
      * 长度与条件事实清除),陈旧事实会误证消除检查。保守纪律:不做跨函数
      * 分析(不看被调方是否真写该形参),与 BoundsProve 的 callWrittenArgNames

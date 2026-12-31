@@ -121,7 +121,7 @@ internal class MemoryFlow(private val program: CoreProgram) : StructuredFlow<Set
      */
     /**
      * 表达式的求值结果是否是已初始化的 mut 盒。
-     * 名字走数据流事实(悬空名 fail-closed 拦截;val/var 参数与绑定均有事实);
+     * 名字走数据流事实(悬空名 fail-closed 拦截;参数与绑定均有事实);
      * 非名字形态走类型捷径——mut[T] 类型的值恒是已初始化盒(语言不变量:
      * mut 绑定只能由 mut(v) 构造或别名产生、函数返回的 mut[T] 是 act 域
      * 共享盒、match 结果槽的 zero 占位由穷尽 match 的臂赋值覆盖),构造、

@@ -940,7 +940,7 @@ class CoreVerifier(private val program: CoreProgram) {
                 "函数符号 ${symbol.name} 没有对应的可执行 Core 函数",
             )
         }
-        // env 线程化:实例签名尾部追加隐式 var 参数(envDeps);符号签名只载源级
+        // env 线程化:实例签名尾部追加隐式 inout 参数(envDeps);符号签名只载源级
         // 参数,比对前剥掉实例的 env 尾部。
         val envCount = symbol.envDeps.size
         val targetStripped = target.copy(params = target.params.dropLast(envCount))
@@ -967,13 +967,13 @@ class CoreVerifier(private val program: CoreProgram) {
             symbol.declSpan,
             "函数符号 ${symbol.name} 的参数种类 $runtimeKinds 与实例 ${targetStripped.params.map { it.kind }} 不一致",
         )
-        // env 隐式参数一律是 var(inout)。
+        // env 隐式参数一律是 inout。
         failIf(
-            target.params.takeLast(envCount).any { it.kind != BindKind.Var },
+            target.params.takeLast(envCount).any { it.kind != BindKind.Inout },
             stage,
             "core-call-env-kinds",
             symbol.declSpan,
-            "函数 ${symbol.name} 的 env 隐式参数必须是 var(inout)",
+            "函数 ${symbol.name} 的 env 隐式参数必须是 inout",
         )
         failIf(
             symbol.color != target.color || symbol.isFfi != target.isFfi,

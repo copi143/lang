@@ -59,15 +59,15 @@ import lumos.proof.range.RangeEnvironment
  */
 class BoundsProve(private val program: CoreProgram) {
 
-    /** 函数名 -> 各形参是否非 Val（rw / var 实参可写回重绑，需令数组长度与值事实失效）。 */
-    private val nonValParamFlags: Map<String, List<Boolean>> =
-        program.functions.associate { fn -> fn.name to fn.params.map { it.kind != BindKind.Val } }
+    /** 函数名 -> 各形参是否 inout（inout 实参可写回重绑，需令数组长度与值事实失效）。 */
+    private val inoutParamFlags: Map<String, List<Boolean>> =
+        program.functions.associate { fn -> fn.name to fn.params.map { it.kind == BindKind.Inout } }
 
-    /** 一次调用中被传给 rw/var 形参的裸名实参列表（可能被被调方重绑）。 */
+    /** 一次调用中被传给 inout 形参的裸名实参列表（可能被被调方重绑）。 */
     private fun callWrittenArgNames(call: CoreCallExpr): List<String> {
         val callee = call.callee as? CoreNameExpr ?: return emptyList()
-        val flags = (callee.symbol as? FunSymbol)?.paramKinds?.takeIf { it.isNotEmpty() }?.map { it != BindKind.Val }
-            ?: nonValParamFlags[callee.name]
+        val flags = (callee.symbol as? FunSymbol)?.paramKinds?.takeIf { it.isNotEmpty() }?.map { it == BindKind.Inout }
+            ?: inoutParamFlags[callee.name]
             ?: return emptyList()
         if (flags.none { it }) return emptyList()
         val out = ArrayList<String>()
@@ -193,7 +193,7 @@ class BoundsProve(private val program: CoreProgram) {
 
         fun run(fn: CoreFunction) {
             scopes.addLast(mutableMapOf())
-            // 参数是绑定:val 参数不可重绑(可作 LenOf 目标),inout(var)按可写处理。
+            // 参数是绑定:val 参数不可重绑(可作 LenOf 目标),var/inout 按可写处理。
             for (p in fn.params) {
                 // 边界可信判定(F3-D):调用方带入的长度事实——该数组参数的
                 // arrayLen 就是 k,常量下标/UpToConst 循环由此可证。

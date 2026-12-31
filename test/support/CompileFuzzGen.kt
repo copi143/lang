@@ -12,7 +12,7 @@ import kotlin.random.Random
  * 检查规则产出"类型正确的特性组合"——
  * - 同型运算(具体类型变量不隐式提升,无后缀字面量只在期望位自适应);
  * - fun/act 颜色(fun 不调 act、不 print;条件位无效果——短路效果门);
- * - rw 实参可写,且同一调用内不与其余实参重叠;
+ * - inout 实参可写,且同一调用内不与其余实参重叠;
  * - 立即处理契约(T or E 调用必经 or / as Result;Result 绑定必消费;
  *   `or fail` 与自动传播只在返回 T or E 的同错误类型函数内);
  * - lambda 只捕获 val 绑定;存储的 lambda 只能 leave,尾随回调可非局部 return;
@@ -22,7 +22,7 @@ import kotlin.random.Random
  *
  * 覆盖面:整数宽度域/浮点/bool/char/string、值 struct 与 identity struct、
  * variant、Result 全家、数组(动态/定长/对象元素)与 Map、元组与并行赋值、
- * rw 参数与写回、mut[T] 盒、lambda(尾随回调/值化/捕获/嵌套/it)、match
+ * inout 参数与写回、var 局部副本参数、mut[T] 盒、lambda(尾随回调/值化/捕获/嵌套/it)、match
  * (字面量/范围/or/守卫/变体/Result/struct/元组模式,臂尾跳转)、标签循环、
  * run 块、块尾值与值位 if、转换族(as/to/as?/bitcast)、轻量泛型。
  *
@@ -57,7 +57,7 @@ class CompileFuzzGen(seed: Long) {
         val printable: Boolean
         /** 可作 struct 字段 / variant 载荷 / 数组元素。 */
         val storable: Boolean get() = true
-        /** 可作 rw 参数(身份类型与 mut 盒只收 val;函数值/Result 不写回)。 */
+        /** 可作 inout 参数(身份类型与 mut 盒只收 val;函数值/Result 不写回)。 */
         val rwAble: Boolean get() = false
     }
 
@@ -163,7 +163,7 @@ class CompileFuzzGen(seed: Long) {
     private class Member(val name: String, val payload: Ty?)
     private class VariantInfo(val name: String, val members: List<Member>)
 
-    private enum class PKind { VAL, RW }
+    private enum class PKind { VAL, VAR, INOUT }
 
     private class Param(val name: String, val ty: Ty, val kind: PKind = PKind.VAL, val callback: Boolean = false)
 
@@ -358,7 +358,13 @@ class CompileFuzzGen(seed: Long) {
             val act = chance(45)
             val params = (0 until rng.nextInt(0, 4)).map {
                 val t = paramType(act)
-                Param(fresh("a"), t, if (chance(28) && t.rwAble) PKind.RW else PKind.VAL)
+                val kind = when {
+                    !t.rwAble -> PKind.VAL
+                    chance(22) -> PKind.INOUT
+                    chance(18) -> PKind.VAR
+                    else -> PKind.VAL
+                }
+                Param(fresh("a"), t, kind)
             }
             // 回调形参放末位(尾随 lambda 位);带回调的函数不返回 T or E(包装形态互扰)
             val ordered = params.sortedBy { if (it.ty is FunTy) 1 else 0 }
@@ -408,7 +414,7 @@ class CompileFuzzGen(seed: Long) {
          *  (存储的/非直接实参)内另起一套。 */
         val loops = ArrayList<String>()
         val lambdas = ArrayList<LambdaCtx>()
-        /** 生成 rw 实参所在调用的其余实参时,被写回的绑定不可引用(读写重叠拒绝)。 */
+        /** 生成 inout 实参所在调用的其余实参时,被写回的绑定不可引用(读写重叠拒绝)。 */
         val hidden = HashSet<String>()
         var stmts = 0
         /** 当前路径上已打开的花括号块数(语句块与表达式块都计)。 */
@@ -440,7 +446,7 @@ class CompileFuzzGen(seed: Long) {
         fun vars(): List<VarInfo> {
             val all = scopes.flatten()
             val visible = if (lambdas.isEmpty()) all.filter { !it.directOnly } else all.filter { it.capturable && !it.directOnly }
-            // hidden:本次调用里被 rw 实参写回的绑定——其余实参一律不得读写(字段/下标/
+            // hidden:本次调用里被 inout 实参写回的绑定——其余实参一律不得读写(字段/下标/
             // Map 读取也算读:同一绑定不能在多个实参中同时读写)。
             return visible.filter { it.name !in hidden }
         }
@@ -537,12 +543,18 @@ class CompileFuzzGen(seed: Long) {
 
     private fun genFunction(f: FnInfo, sb: StringBuilder) {
         sb.append(if (f.act) "act " else "fun ").append(f.name).append('(')
-        sb.append(f.params.joinToString(", ") { (if (it.kind == PKind.RW) "rw " else "") + "${it.name}: ${it.ty.name}" })
+        sb.append(f.params.joinToString(", ") {
+            when (it.kind) {
+                PKind.INOUT -> "inout "
+                PKind.VAR -> "var "
+                PKind.VAL -> ""
+            } + "${it.name}: ${it.ty.name}"
+        })
         sb.append(')').append(retText(f.ret)).append(" {\n")
         val c = BodyCtx(f)
         c.push()
         for (p in f.params) {
-            c.declare(p.name, p.ty, writable = p.kind == PKind.RW, capturable = p.kind == PKind.VAL, directOnly = p.callback)
+            c.declare(p.name, p.ty, writable = p.kind != PKind.VAL, capturable = p.kind == PKind.VAL, directOnly = p.callback)
         }
         val terminated = genStmts(c, sb, "    ", 3, 1, 4)
         genTail(c, sb, terminated)
@@ -1356,10 +1368,10 @@ class CompileFuzzGen(seed: Long) {
     }
 
     private fun FnInfo.satisfiable(c: BodyCtx, pure: Boolean): Boolean {
-        if (pure && (act || params.any { it.kind == PKind.RW })) return false
+        if (pure && (act || params.any { it.kind == PKind.INOUT })) return false
         val used = HashSet<String>()
         for (p in params) {
-            if (p.kind == PKind.RW) {
+            if (p.kind == PKind.INOUT) {
                 val v = c.vars().filter { it.writable && it.ty == p.ty && it.name !in used }.pickOrNull() ?: return false
                 used += v.name
             }
@@ -1385,25 +1397,25 @@ class CompileFuzzGen(seed: Long) {
 
     private fun callCandidates(c: BodyCtx, ty: Ty, pure: Boolean): List<Candidate> = candidates(c, pure, ty)
 
-    /** 实参生成(rw 位先占,其余实参生成期间屏蔽被写回的绑定)。 */
+    /** 实参生成(inout 位先占,其余实参生成期间屏蔽被写回的绑定)。 */
     private fun argsFor(c: BodyCtx, fn: FnInfo, d: Int, ind: String, pure: Boolean, simple: Boolean, dropLast: Boolean): List<String>? {
-        val rw = HashMap<Int, VarInfo>()
+        val inout = HashMap<Int, VarInfo>()
         for ((i, p) in fn.params.withIndex()) {
-            if (p.kind == PKind.RW) {
-                val taken = rw.values.map { it.name }.toSet()
+            if (p.kind == PKind.INOUT) {
+                val taken = inout.values.map { it.name }.toSet()
                 val v = c.vars().filter { it.writable && it.ty == p.ty && it.name !in taken }.pickOrNull() ?: return null
-                rw[i] = v
+                inout[i] = v
             }
         }
         val saved = HashSet(c.hidden)
-        rw.values.forEach { c.hidden += it.name }
+        inout.values.forEach { c.hidden += it.name }
         try {
             val args = mutableListOf<String>()
             for ((i, p) in fn.params.withIndex()) {
                 val last = i == fn.params.lastIndex
                 when {
                     dropLast && last -> Unit
-                    rw.containsKey(i) -> args += rw.getValue(i).name
+                    inout.containsKey(i) -> args += inout.getValue(i).name
                     p.callback -> args += callbackArg(c, p.ty as FunTy, ind, pure)
                     else -> args += expr(c, p.ty, d - 1, ind, pure, simple, noPseudo = false)
                 }
@@ -1418,7 +1430,7 @@ class CompileFuzzGen(seed: Long) {
     /** 非尾随位的回调实参:函数值变量 / 具名纯函数 / lambda 字面量。 */
     private fun callbackArg(c: BodyCtx, ft: FunTy, ind: String, pure: Boolean): String {
         val named = fns.filter {
-            !it.act && it.params.none { pg -> pg.kind == PKind.RW } && it.params.map { pg -> pg.ty } == ft.params &&
+            !it.act && it.params.none { pg -> pg.kind == PKind.INOUT } && it.params.map { pg -> pg.ty } == ft.params &&
                 it.ret is RetVal && (it.ret as RetVal).ty == ft.ret
         }
         val options = ArrayList<Pair<Int, () -> String>>()
@@ -1468,7 +1480,7 @@ class CompileFuzzGen(seed: Long) {
     }
 
     /**
-     * 语句位调用文本:act 调用(结果可丢弃)或带 rw 实参的调用——纯 fun 的值
+     * 语句位调用文本:act 调用(结果可丢弃)或带 inout 实参的调用——纯 fun 的值
      * 丢弃是"结果未被使用"诊断,不进候选。无候选返回 null。
      */
     /** Unit 返回的调用文本(match 语句臂的裸臂体——臂是非 Unit 值即"结果未被使用");无候选返回 null。 */
@@ -1480,7 +1492,7 @@ class CompileFuzzGen(seed: Long) {
             val fn = cd.fn
             val discardsResultOk = fn.ret is RetUnit || (fn.ret is RetVal && (fn.ret as RetVal).ty !is ResultTy)
             discardsResultOk && cd.form == Form.PLAIN &&
-                (fn.params.any { it.kind == PKind.RW } || (fn.act && !c.pure))
+                (fn.params.any { it.kind == PKind.INOUT } || (fn.act && !c.pure))
         }
         val cd = cs.pickOrNull() ?: return null
         val call = rawCall(c, cd.fn, 2, ind, c.pure, simple = false) ?: return null
@@ -1585,7 +1597,7 @@ class CompileFuzzGen(seed: Long) {
             val call = rawCall(c, fn, 2, ind, c.pure, simple = false) ?: return
             // 裸调用作语句只在有效果时合法(act,或带非 val 参数);纯 fun 即便返回 Unit
             // 也是"函数调用结果未被使用"——其值绑定丢弃。
-            val effectful = (fn.act && !c.pure) || fn.params.any { it.kind == PKind.RW }
+            val effectful = (fn.act && !c.pure) || fn.params.any { it.kind == PKind.INOUT }
             if (fn.ret == RetUnit && effectful) sb.line(ind, call) else useValue(c, sb, ind, call, fn.valueTy)
         }
     }

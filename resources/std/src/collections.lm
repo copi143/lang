@@ -18,7 +18,7 @@ pub fun listSize(xs: ListI32) -> i32 = xs.len
 
 pub fun listIsEmpty(xs: ListI32) -> bool = xs.len == 0
 
-pub fun listPush(rw xs: ListI32, x: i32) {
+pub fun listPush(inout xs: ListI32, x: i32) {
     val cap = len(xs.buf)
     if xs.len >= cap {
         val n = if cap == 0 { 4 } else { cap * 2 }
@@ -32,7 +32,7 @@ pub fun listPush(rw xs: ListI32, x: i32) {
     xs.len = xs.len + 1
 }
 
-pub fun listPop(rw xs: ListI32) -> i32 or ListError {
+pub fun listPop(inout xs: ListI32) -> i32 or ListError {
     if xs.len == 0 {
         fail ListError.empty(0)
     }
@@ -47,7 +47,7 @@ pub fun listGet(xs: ListI32, i: i32) -> i32 or ListError {
     return xs.buf[i]
 }
 
-pub fun listSet(rw xs: ListI32, i: i32, x: i32) -> unit or ListError {
+pub fun listSet(inout xs: ListI32, i: i32, x: i32) -> unit or ListError {
     if i < 0 || i >= xs.len {
         fail ListError.outOfBounds(0)
     }
@@ -55,7 +55,7 @@ pub fun listSet(rw xs: ListI32, i: i32, x: i32) -> unit or ListError {
     return ()
 }
 
-pub fun listClear(rw xs: ListI32) {
+pub fun listClear(inout xs: ListI32) {
     xs.len = 0
 }
 
@@ -89,7 +89,7 @@ pub fun listIndexOf(xs: ListI32, x: i32) -> i32 {
     return -1
 }
 
-pub fun listReverse(rw xs: ListI32) {
+pub fun listReverse(inout xs: ListI32) {
     var i = 0
     var j = xs.len - 1
     while i < j {
@@ -101,7 +101,7 @@ pub fun listReverse(rw xs: ListI32) {
     }
 }
 
-pub fun listSort(rw xs: ListI32) {
+pub fun listSort(inout xs: ListI32) {
     var i = 1
     while i < xs.len {
         val key = xs.buf[i]

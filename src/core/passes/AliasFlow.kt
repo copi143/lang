@@ -36,16 +36,16 @@ internal class AliasFlow(
     private val onCall: ((CoreCallExpr, AliasFacts) -> Unit)? = null,
 ) : StructuredFlow<AliasFacts>(maxRounds = 8) {
 
-    /** 函数名 → 各形参是否非 Val(var/rw 实参写回可能改变调用方别名关系)。 */
-    private val nonValParamFlags: Map<String, List<Boolean>> =
-        program.functions.associate { fn -> fn.name to fn.params.map { it.kind != BindKind.Val } }
+    /** 函数名 → 各形参是否 inout(实参写回可能改变调用方别名关系；var 是局部副本不写回)。 */
+    private val inoutParamFlags: Map<String, List<Boolean>> =
+        program.functions.associate { fn -> fn.name to fn.params.map { it.kind == BindKind.Inout } }
 
     private fun callWrittenArgIndices(call: CoreCallExpr): List<Int> {
         val callee = call.callee as? CoreNameExpr ?: return emptyList()
         val flags = when (val sym = callee.symbol) {
-            is FunSymbol -> sym.paramKinds.takeIf { it.isNotEmpty() }?.map { it != BindKind.Val }
-                ?: nonValParamFlags[callee.name] ?: return emptyList()
-            null -> nonValParamFlags[callee.name] ?: return emptyList()
+            is FunSymbol -> sym.paramKinds.takeIf { it.isNotEmpty() }?.map { it == BindKind.Inout }
+                ?: inoutParamFlags[callee.name] ?: return emptyList()
+            null -> inoutParamFlags[callee.name] ?: return emptyList()
             else -> return emptyList()
         }
         if (flags.none { it }) return emptyList()
@@ -207,7 +207,7 @@ internal class AliasFlow(
             var s = flowExpr(expr.callee, f)
             for (a in expr.args) s = flowExpr(a, s)
             if (recording) onCall?.invoke(expr, s)
-            // var/rw 实参写回可能把调用方变量重绑到任意盒/指针(甚至别名到
+            // inout 实参写回可能把调用方变量重绑到任意盒/指针(甚至别名到
             // 其他实参),调用后无法再维持任何精确别名组:整体保守失效。
             val written = callWrittenArgIndices(expr)
             if (written.any { aliasRelevant(expr.args[it].type) }) {

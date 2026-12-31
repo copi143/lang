@@ -166,7 +166,7 @@ private fun Check.analyzeFunDeclReturns(
     val autoFailEnabled =
         decl.color == Color.Fun && decl.annotations.none { it.name == "noautofail" } && retOr != null
 
-    // 第一步：统计函数内所有局部绑定名（防遮蔽）与可能经 rw / pin / 解构改写的名字。
+    // 第一步：统计函数内所有局部绑定名（防遮蔽）与可能经 inout / pin / 解构改写的名字。
     val bindCounts = HashMap<String, Int>()
     val paramNames = HashSet<String>()
     for (p in decl.params) {
@@ -261,11 +261,11 @@ private fun Check.analyzeFunDeclReturns(
                 is CallExpr -> {
                     walkExpr(e.callee)
                     e.args.forEach(::walkExpr)
-                    // 凡传给可能含 rw 形参函数的裸名实参一律标脏（保守）。
+                    // 凡传给可能含 inout 形参函数的裸名实参一律标脏（保守）。
                     val calleeSym = resolveStaticCallee(e.callee)
                     val mayWrite = when (calleeSym) {
                         is BuiltinSymbol -> false
-                        is FunSymbol -> calleeSym.paramKinds.any { it != BindKind.Val }
+                        is FunSymbol -> calleeSym.paramKinds.any { it == BindKind.Inout }
                         else -> true
                     }
                     if (mayWrite) {

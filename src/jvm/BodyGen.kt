@@ -665,7 +665,7 @@ class BodyGen(
         terminated = true
     }
 
-    /** rw 参数的写回:成功提交,失败丢弃。 */
+    /** inout 参数的写回:成功提交,失败丢弃。 */
     private fun commit() {
         for (io in inouts) {
             Asm.load(mv, io.cellDesc, io.cell)
@@ -1776,7 +1776,7 @@ class BodyGen(
         }
     }
 
-    /** 具名函数调用。rw 实参:求值后装进单元素数组传入;调用返回后成功才写回实参位置。 */
+    /** 具名函数调用。inout 实参:求值后装进单元素数组传入;调用返回后成功才写回实参位置。 */
     private fun namedCall(fnName: String, args: List<CoreExpr>, result: SemaType? = null) {
         val callee = be.functions[fnName] ?: throw JvmUnsupported("函数 `$fnName` 没有 JVM 实现(ffi、运行时模块或未生成)")
         val params = if (callee.sourceParams.size == args.size) callee.sourceParams else callee.params
@@ -1835,7 +1835,7 @@ class BodyGen(
         }
     }
 
-    /** 把临时槽里的值写回 rw 实参的位置(名字、字段、下标、盒内容)。 */
+    /** 把临时槽里的值写回 inout 实参的位置(名字、字段、下标、盒内容)。 */
     private fun storeBack(arg: CoreExpr, temp: Int, wd: String) {
         when (arg) {
             is CoreNameExpr -> {
@@ -1861,7 +1861,7 @@ class BodyGen(
                 Asm.load(mv, wd, temp)
                 storeSlot(MUT_CLASS, (arg.type as? SemaType.Mut)?.elem ?: arg.type)
             }
-            else -> throw JvmUnsupported("rw 实参 ${arg::class.simpleName}")
+            else -> throw JvmUnsupported("inout 实参 ${arg::class.simpleName}")
         }
     }
 
