@@ -61,3 +61,68 @@ size_t strlen(const char *s) {
     while (s[n] != '\0') n++;
     return n;
 }
+
+#if defined(__arm__) || defined(__thumb__)
+/* ARM EABI 运行时辅助入口：clang 在 -O2 下会把定长 memset/memcpy 调用
+   降为 __aeabi_* 符号，裸机通道没有 libc/libgcc 提供它们，统一转发到
+   本文件的自备实现（lm_string.h 的标准名符号）。 */
+LM_NO_BUILTIN
+void __aeabi_memclr(void *dst, size_t n) {
+    memset(dst, 0, n);
+}
+
+LM_NO_BUILTIN
+void __aeabi_memclr4(void *dst, size_t n) {
+    memset(dst, 0, n);
+}
+
+LM_NO_BUILTIN
+void __aeabi_memclr8(void *dst, size_t n) {
+    memset(dst, 0, n);
+}
+
+LM_NO_BUILTIN
+void __aeabi_memset(void *dst, size_t n, int c) {
+    memset(dst, c, n);
+}
+
+LM_NO_BUILTIN
+void __aeabi_memset4(void *dst, size_t n, int c) {
+    memset(dst, c, n);
+}
+
+LM_NO_BUILTIN
+void __aeabi_memset8(void *dst, size_t n, int c) {
+    memset(dst, c, n);
+}
+
+LM_NO_BUILTIN
+void *__aeabi_memcpy(void *dst, const void *src, size_t n) {
+    return memcpy(dst, src, n);
+}
+
+LM_NO_BUILTIN
+void *__aeabi_memcpy4(void *dst, const void *src, size_t n) {
+    return memcpy(dst, src, n);
+}
+
+LM_NO_BUILTIN
+void *__aeabi_memcpy8(void *dst, const void *src, size_t n) {
+    return memcpy(dst, src, n);
+}
+
+LM_NO_BUILTIN
+void *__aeabi_memmove(void *dst, const void *src, size_t n) {
+    return memmove(dst, src, n);
+}
+
+LM_NO_BUILTIN
+void *__aeabi_memmove4(void *dst, const void *src, size_t n) {
+    return memmove(dst, src, n);
+}
+
+LM_NO_BUILTIN
+void *__aeabi_memmove8(void *dst, const void *src, size_t n) {
+    return memmove(dst, src, n);
+}
+#endif

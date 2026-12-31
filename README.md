@@ -61,7 +61,7 @@ build/install/lumos/bin/lumos run --manifest examples/with-manifest/apps/greeter
 
 CLI 用法：`lumos [--emit-llvm | --emit-jvm] [--arch <key>] [--env <spec>] [--mode fast|full] [-Xno-verify] [-O0..-O3] [--lint <slug>=<level>] [-o out] <file>`。
 默认编译到二进制，`--emit-llvm` 输出 LLVM IR 文本，`--emit-jvm` 生成 JVM 字节码（`-o x.jar` 可执行 jar，`java -jar` 直接运行；`-o 目录` 类目录；见 [JVM 字节码后端](docs/jvm-backend.md)）；`--arch`/`--env` 声明目标（缺省宿主，见 [系统级编程](docs/system-programming.md) §2），
-`--mode fast` 把代码生成档收缩为外部可达闭包（缺省 `full`，见 [编译管线](docs/pipeline.md)），`-Xno-verify` 关闭 Core 形态逐 pass 验证，`-O0..-O3` 是 clang 优化级别。
+`--mode fast` 把代码生成档收缩为外部可达闭包（缺省 `full`，见 [编译管线](docs/pipeline.md)），`-Xno-verify` 关闭 Core 形态逐 pass 验证，`-O0..-O3` 是 clang 优化级别（默认 `-O2`）。
 清单模式：在含 `lumos.toml` 的目录下 `lumos`、`lumos run` 或 `lumos build`，也可用 `--manifest <path>` 显式指定清单，见 [项目清单规范](docs/manifest.md)。
 `--lint <slug>=error|warning|ignore` 按 slug 调整诊断级别（如 `--lint sibling-effect=error`）；slug 与默认级别见 [诊断编号索引](docs/diagnostics.md)。
 按文件的级别用文件头注解 `@file [ @lint("sibling-effect=error"), ]`，只作用于所在文件（见 [语言设计](docs/language-design.md)「文件头」）。

@@ -352,7 +352,7 @@ private data class Args(
     val emitJvm: Boolean = false,
     val lint: LintSettings = LintSettings(),
     val verify: Boolean = true,
-    val optLevel: Int = 0,
+    val optLevel: Int = 2,
     val target: Target = Target.host(),
     val mode: CompilerMode = CompilerMode.Full,
 ) {
@@ -363,7 +363,7 @@ private data class Args(
             var output: Path? = null
             var lint = LintSettings()
             var verify = true
-            var optLevel = 0
+            var optLevel = 2
             var archKey: String? = null
             var envKey: String? = null
             var mode = CompilerMode.Full

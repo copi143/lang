@@ -40,8 +40,8 @@ class Compiler(
     val lint: LintSettings = LintSettings(),
     /** Core 形态验证开关(-Xno-verify;默认开,见 CorePipeline 同名参数)。 */
     val verify: Boolean = true,
-    /** clang 优化级别(-O0..-O3;默认 0,作用于用户 IR 与 rt.o 缓存键)。 */
-    val optLevel: Int = 0,
+    /** clang 优化级别(-O0..-O3;默认 2,作用于用户 IR 与 rt.o 缓存键)。 */
+    val optLevel: Int = 2,
     /** 编译目标(--arch/清单 arch 键;默认宿主,产物与历史行为一致)。 */
     val target: Target = Target.host(),
     /** 代码生成档(--mode;默认 full)。检查档两模式同面:体检查全量,诊断不受影响。 */
